@@ -20,6 +20,6 @@
     "build:self": "tsc -p tsconfig.build.json"
   },
   "devDependencies": {
-    "@mui/material": "^9.5.0"
+    "@mui/material": "^9.6.0"
   }
 }
