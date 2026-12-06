@@ -39,7 +39,7 @@ require (
 	github.com/swaggest/openapi-go v0.2.61
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common v1.3.217
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/sms v1.3.172
-	github.com/twilio/twilio-go v1.33.1
+	github.com/twilio/twilio-go v1.34.0
 	github.com/wneessen/go-mail v0.8.2
 	go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin v0.72.0
 	go.opentelemetry.io/otel v1.47.0
