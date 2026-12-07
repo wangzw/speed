@@ -100,19 +100,28 @@ func TestAnUnknownServerIsSkippedWithInfo(t *testing.T) {
 // TestAnUnusableInstructionIsRefused checks that a bad server name or a blank text is
 // refused.
 func TestAnUnusableInstructionIsRefused(t *testing.T) {
-	for name, declaration := range map[string]Instructions{
-		"bad server": {Server: "Agent", Text: "text"},
-		"blank text": {Server: "agent", Text: "  \n"},
+	for name, tc := range map[string]struct {
+		declaration Instructions
+		wants       []string
+	}{
+		"bad server": {
+			declaration: Instructions{Server: "Agent", Text: "text"},
+			wants:       []string{"billing", "Agent"},
+		},
+		"blank text": {
+			declaration: Instructions{Server: "agent", Text: "  \n"},
+			wants:       []string{"billing", "agent"},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := newAssembly(t, workingSections(nil))
 			suppliedProduct(t, a)
-			a.reg.Register(instructionModule("billing", declaration))
+			a.reg.Register(instructionModule("billing", tc.declaration))
 			err := a.drive(t, core.StageInit, instructionsParticipants("billing"), nil, nil)
 			if !errors.Is(err, ErrInvalidInstructions) {
 				t.Fatalf("the assembly returned %v, want ErrInvalidInstructions", err)
 			}
-			for _, want := range []string{"billing", "agent"} {
+			for _, want := range tc.wants {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("the error does not name %q: %v", want, err)
 				}

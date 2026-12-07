@@ -1,3 +1,5 @@
+// Package mcp mounts configured MCP servers on the entry point's endpoints and
+// answers the MCP protocol over them.
 package mcp
 
 import (
@@ -121,12 +123,12 @@ func initModule(_ context.Context, reg *core.Registry, instance any) error {
 	if err != nil {
 		return fmt.Errorf("mcp: taking up the entry point's router to mount the servers: %w", err)
 	}
-	if _, err := core.Resolve[http.Dispatcher](reg); err != nil {
+	if _, dispatcherErr := core.Resolve[http.Dispatcher](reg); dispatcherErr != nil {
 		return fmt.Errorf("mcp: taking up the in-process dispatcher tool calls replay "+
-			"through: %w", err)
+			"through: %w", dispatcherErr)
 	}
-	if err := collectInstructions(reg, p.servers, p.logger); err != nil {
-		return err
+	if instructionErr := collectInstructions(reg, p.servers, p.logger); instructionErr != nil {
+		return instructionErr
 	}
 	gate, err := resolveGate(reg)
 	if err != nil {

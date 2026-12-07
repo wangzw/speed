@@ -41,7 +41,7 @@ var modulesThatMustNotImportMCP = []string{
 
 // TestMCPImportsOnlyItsDesignSet pins the direct imports to design-mcp.md "依赖".
 func TestMCPImportsOnlyItsDesignSet(t *testing.T) {
-	direct := goList(t, "-f", "{{range .Imports}}{{.}}\n{{end}}", "./mcp")
+	direct := goList(t, "-f", "{{range .Imports}}{{.}}\n{{end}}", ".")
 	var repoImports []string
 	for _, imp := range direct {
 		switch {

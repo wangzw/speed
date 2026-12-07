@@ -56,6 +56,27 @@ They are matched with `errors.Is`, and their texts name the configuration key
 or the module and the fault; a configuration fault names the full key path and
 the value.
 
+## The endpoint
+
+Each server mounts `POST <path>` on its endpoint through `Endpoint.Route`. The
+route answers stateless JSON-RPC: no `Mcp-Session-Id` is sent, each request gets
+a server of its own, and `GET` and `DELETE` get the endpoint's 405 with
+`Allow: POST`. A JSON array of messages is refused with a 400 problem document
+before the SDK sees it.
+
+The route needs the entry point's `Router` and `Dispatcher`. When an `authz.Gate`
+is assembled the route is registered open, because an MCP request performs no
+operation of its own; when another module already declares that method and path,
+`Init` fails with `ErrInvalidConfig` and leaves that declaration in place. An
+endpoint the configuration does not declare fails `Init` with an error wrapping
+`http.ErrUnknownEndpoint`; a path outside the endpoint's claimed prefixes fails
+`Serve` with `http.ErrUnclaimedRoute`.
+
+## Dependencies
+
+The official Go SDK is pinned at `github.com/modelcontextprotocol/go-sdk`
+v1.9.0, required by `pkg/go.mod`.
+
 ## Running the tests
 
 `go -C pkg test ./mcp/...` from the repository root. The cases build a private

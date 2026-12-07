@@ -51,7 +51,7 @@ core.Module{
 }
 ```
 
-**`Requires` 约束的主体是把本模块纳入命令的每个宿主。** `Router` 与 `Dispatcher` 必需：挂路由与重放都经入口模块。`tenant.Addresser` 可选，缺席时租户寻址的工具不提供；它列进 `Requires`，是为了让租户解析模块在 `Start` 关闭取法的登记窗口、定下选定的取法之后，本模块的 `Start` 才判定写入是否可用。`tenant.NameResolver` 可选，缺席时租户寻址的工具同样不提供：限定租户是内部标识，换不成名字就写不进重放。`Logger` 可选，在场时 SDK 的日志与本模块的诊断写进它。`authz.Gate` 不列入 `Requires`，在 `Init` 经 `core.Resolve` 取用。本模块不交付功能，依赖闭包不会把它带进参与集，宿主在命令树上点名 `mcp.ModuleName`。
+**`Requires` 约束的主体是把本模块纳入命令的每个宿主。** `Router` 与 `Dispatcher` 必需：挂路由与重放都经入口模块。`tenant.Addresser` 可选，缺席时租户寻址的工具不提供；它列进 `Requires`，是为了让租户解析模块在 `Start` 关闭取法的登记窗口、定下选定的取法之后，本模块的 `Start` 才判定写入是否可用。`tenant.NameResolver` 可选，缺席时租户寻址的工具同样不提供：限定租户是内部标识，换不成名字就写不进重放。`Logger` 可选，在场时 SDK 的日志与本模块的诊断写进它；SDK 自身低于 Warn 的日志行按 Debug 写出，Warn 与 Error 保持原级别，无状态模式下每个请求的几条生命周期行因此不会涌进 Info。`authz.Gate` 不列入 `Requires`，在 `Init` 经 `core.Resolve` 取用。本模块不交付功能，依赖闭包不会把它带进参与集，宿主在命令树上点名 `mcp.ModuleName`。
 
 ### 配置
 
@@ -79,7 +79,8 @@ mcp:
 - 每个服务器在点名的端点上以 `Endpoint.Route` 挂 `POST <path>`。`GET` 与 `DELETE` 得到该端点的 405 加 `Allow: POST`（见 [http](http/design-http.md) 的路由引擎）。
 - 应答是 `application/json` 的 JSON-RPC 消息，不发 `Mcp-Session-Id`；协议版本在 SDK 支持的集合里协商。
 - 请求体是 JSON 数组，即一组批量消息时，经入口模块的 `Fail` 答 400，不交给 SDK（[ADR-mcp-scope](../../adr/adr-mcp-scope.md)）。
-- 服务器信息的名字是服务器名；应答 `initialize` 时带上该服务器的使用说明，没有说明时不带。服务器只声明工具这一项能力，不声明列表变更通知。
+- SDK 对不合适的 `Content-Type` 或 `Accept` 答纯文本的 415 或 400，这些是协议层的应答，沿用原样。
+- 服务器信息的名字是服务器名，版本是宿主二进制的 main 模块版本，取 `runtime/debug.ReadBuildInfo` 的 `Main.Version`；没有版本信息的构建与取不到构建信息的构建都报 `(devel)`。应答 `initialize` 时带上该服务器的使用说明，没有说明时不带。服务器只声明工具这一项能力，不声明列表变更通知。
 - `tools/list` 答服务器的全部工具，不随调用方变化：列表描述接口，调用是否获准在重放时判定。
 - SDK 的本机保护关闭（[ADR-mcp-scope](../../adr/adr-mcp-scope.md)）；跨源请求由所在端点的跨源层处理。
 - 路由不登记豁免与可选认证，受所在端点的认证网关守卫；也不登记可冒充，网关拒绝冒充身份的 MCP 请求（见 [authn-gate](authn/design-authn-gate.md)）。
@@ -398,7 +399,7 @@ type tool struct {
 
 | 能力 | 状态 | 代码 |
 |---|---|---|
-| 模块、配置与服务器路由，批量消息的拒绝 | 未实现 | — |
+| 模块、配置与服务器路由，批量消息的拒绝 | 已实现 | `pkg/mcp` |
 | 从契约片段生成工具 | 未实现 | — |
 | 重放与工具结果 | 未实现 | — |
 | 租户寻址的工具：取限定租户、换名与写入判定 | 未实现 | — |

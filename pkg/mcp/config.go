@@ -45,6 +45,16 @@ type serverConfig struct {
 	Unknown map[string]any `config:",remain"`
 }
 
+// server is one configured MCP server: its name, the endpoint and path its
+// route is mounted on, the instructions merged for it, and the tools it offers.
+type server struct {
+	name         string
+	endpoint     string
+	path         string
+	instructions string
+	tools        []*tool
+}
+
 // configDefaults is the prototype this module declares. The server set is empty
 // in it: a default server would need an endpoint and a path nobody wrote, and
 // the "no server is configured" stance could never be taken.
