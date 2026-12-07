@@ -55,7 +55,7 @@ restates nothing another file already carries:
 1. **`main` always passes the gate; a commit inside a landing need not.** Every state `main` reaches, the tip after each landing, builds and passes the checks, so a branch cut from `main` at any moment never carries another task's partial, ungated work. A landing that brings several commits onto `main` at once is checked as a whole: the gate runs on its final commit, and an intermediate commit need not compile or pass on its own. A `git bisect` across such a landing may have to `git bisect skip` its intermediate commits.
 2. **Any change to an exported signature is breaking**, even when the internal behaviour is unchanged. These are libraries consumed through `go get` and `npm install`, so a consumer sees the signature.
 3. **Do not tag a release by hand.** How versions are cut is a design decision, settled in `docs/design` and `docs/adr`.
-4. **An OpenAPI declaration change commits its regenerated artifacts together.** The merged contract and both generated clients land in the same commit (`make api-docs`, then `api:gen` in `web` and in `starters/demo/web`). Use the `api` type when the contract is the change.
+4. **An OpenAPI declaration change commits its regenerated artifacts together.** The merged contract and both generated clients land in the same commit (`make api-docs`, then `pnpm -C web run api:gen` for the platform client and `pnpm -C web --filter demo-web run api:gen` for the demo host). Use the `api` type when the contract is the change.
 5. **New user-facing text is bilingual in the same commit** — zh-CN and en-US both, with matching key sets.
 6. **Test helper directories are not scopes.** A change to `testutil` or `testdata` commits under the domain scope it serves, e.g. `test(billing): ...`.
 
@@ -205,9 +205,11 @@ The heavy legs run apart from it: `make test-integration`,
 
 **Before asking for review**, also check:
 - A change to an OpenAPI declaration or fragment regenerates all three
-  artifacts in the same commit (`make api-docs`, then `api:gen` in `web` and in
-  `starters/demo/web`) and runs the demo server's `TestCommittedMergedDocument`,
-  which compares the merged contract byte for byte.
+  artifacts in the same commit (`make api-docs`, then
+  `pnpm -C web run api:gen` for the platform client and
+  `pnpm -C web --filter demo-web run api:gen` for the demo host) and runs the
+  demo server's `TestCommittedMergedDocument`, which compares the merged
+  contract byte for byte.
 
 `starters/demo` carries a Makefile of its own. That one is the copyable
 skeleton's entry point — what a tree lifted out of this repository runs —
