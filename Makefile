@@ -91,10 +91,14 @@ test: modules-present ## Test every module (unit cases only)
 	  if ! listing=$$(GOMAXPROCS=$(GATE_JOBS) go -C $$it list -p=$(GATE_JOBS) -f '{{.ImportPath}} {{.Dir}}' ./...); then \
 	    failed="$${failed:+$$failed; }test $$it (go list)"; continue; \
 	  fi; \
+	  uncached_physical=; for u in $(uncached-dirs); do \
+	    [ -d "$$u" ] && uncached_physical="$$uncached_physical $$(cd "$$u" && pwd -P)"; \
+	  done; \
 	  cached= uncached=; \
 	  while read -r ip dir; do \
 	    [ -n "$$ip" ] || continue; \
-	    hit=; for u in $(uncached-dirs); do [ "$$dir" = "$$u" ] && hit=1; done; \
+	    package_dir=; [ -d "$$dir" ] && package_dir=$$(cd "$$dir" && pwd -P); \
+	    hit=; for u in $$uncached_physical; do [ "$$package_dir" = "$$u" ] && hit=1; done; \
 	    if [ -n "$$hit" ]; then uncached="$$uncached $$ip"; else cached="$$cached $$ip"; fi; \
 	  done <<< "$$listing"; \
 	  if [ -n "$$cached" ]; then \
@@ -118,10 +122,14 @@ test-race: modules-present ## Test every module under the race detector (unit ca
 	  if ! listing=$$(GOMAXPROCS=$(GATE_JOBS) go -C $$it list -p=$(GATE_JOBS) -f '{{.ImportPath}} {{.Dir}}' ./...); then \
 	    failed="$${failed:+$$failed; }test -race $$it (go list)"; continue; \
 	  fi; \
+	  uncached_physical=; for u in $(uncached-dirs); do \
+	    [ -d "$$u" ] && uncached_physical="$$uncached_physical $$(cd "$$u" && pwd -P)"; \
+	  done; \
 	  cached= uncached=; \
 	  while read -r ip dir; do \
 	    [ -n "$$ip" ] || continue; \
-	    hit=; for u in $(uncached-dirs); do [ "$$dir" = "$$u" ] && hit=1; done; \
+	    package_dir=; [ -d "$$dir" ] && package_dir=$$(cd "$$dir" && pwd -P); \
+	    hit=; for u in $$uncached_physical; do [ "$$package_dir" = "$$u" ] && hit=1; done; \
 	    if [ -n "$$hit" ]; then uncached="$$uncached $$ip"; else cached="$$cached $$ip"; fi; \
 	  done <<< "$$listing"; \
 	  if [ -n "$$cached" ]; then \

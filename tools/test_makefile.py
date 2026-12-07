@@ -589,6 +589,116 @@ class LoopingLegTests(unittest.TestCase):
             uncached_pass["args"],
         )
 
+    def symlinked_start_tree(self) -> tuple[pathlib.Path, pathlib.Path]:
+        """A start root holding the default packages, and a symlink to it."""
+        physical = self.scratch / "physical-start"
+        module = physical / "starters" / "demo" / "server"
+        for name in ("cachedpkg", "treecheck", "e2e/factorseed"):
+            path = module / name
+            path.mkdir(parents=True)
+            (path / "p.go").write_text(f"package {path.name}\n", encoding="utf-8")
+        link = self.scratch / "link-start"
+        link.symlink_to(physical, target_is_directory=True)
+        return physical, link
+
+    def assert_split_through_symlinks(
+        self,
+        leg: str,
+        expected_cached: list[pathlib.Path],
+        expected_uncached: list[pathlib.Path],
+    ) -> None:
+        """The module splits into a cached and an uncached pass, with -count=1
+        on the uncached pass alone."""
+        passes = self.go_test_calls("server")
+        self.assertEqual(
+            len(passes),
+            2,
+            f"{leg}: expected a cached pass and an uncached pass, got {passes}",
+        )
+        cached_pass, uncached_pass = passes
+        self.assertNotIn("-count=1", cached_pass["args"], cached_pass["args"])
+        self.assertEqual(
+            sorted(self.package_args(cached_pass)),
+            sorted(str(path) for path in expected_cached),
+            cached_pass["args"],
+        )
+        self.assertIn("-count=1", uncached_pass["args"], uncached_pass["args"])
+        self.assertEqual(
+            sorted(self.package_args(uncached_pass)),
+            sorted(str(path) for path in expected_uncached),
+            uncached_pass["args"],
+        )
+        for call in passes:
+            self.assertEqual(
+                "-race" in call["args"], leg == "test-race", call["args"]
+            )
+
+    def test_the_default_relative_packages_match_through_a_symlinked_start_directory(
+        self,
+    ) -> None:
+        """The default relative entries still select their packages when the run
+        starts through a symlink: the spellings differ, the directories are the
+        same."""
+        _physical, link = self.symlinked_start_tree()
+        module = link / "starters" / "demo" / "server"
+        for leg in ("test", "test-race"):
+            with self.subTest(leg=leg):
+                self.log.unlink(missing_ok=True)
+                result = self.make(
+                    leg, "link-start/starters/demo/server", start_dir=link
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assert_split_through_symlinks(
+                    leg,
+                    [module / "cachedpkg"],
+                    [module / "treecheck", module / "e2e" / "factorseed"],
+                )
+
+    def test_an_entry_matches_when_modules_is_spelled_through_a_symlink(self) -> None:
+        """The default relative entries still select their packages when the run
+        starts from the physical directory while MODULES is spelled through a
+        symlink."""
+        physical, link = self.symlinked_start_tree()
+        module = link / "starters" / "demo" / "server"
+        for leg in ("test", "test-race"):
+            with self.subTest(leg=leg):
+                self.log.unlink(missing_ok=True)
+                result = self.make(
+                    leg, "link-start/starters/demo/server", start_dir=physical
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assert_split_through_symlinks(
+                    leg,
+                    [module / "cachedpkg"],
+                    [module / "treecheck", module / "e2e" / "factorseed"],
+                )
+
+    def test_an_absolute_entry_spelled_through_a_symlink_matches(self) -> None:
+        """An absolute UNCACHED_PACKAGES entry reached through a symlink selects
+        the package whose go list .Dir is the physical spelling, and go test
+        still receives the import path go list gave."""
+        physical, link = self.symlinked_start_tree()
+        physical_module = physical / "starters" / "demo" / "server"
+        for leg in ("test", "test-race"):
+            with self.subTest(leg=leg):
+                self.log.unlink(missing_ok=True)
+                result = self.make(
+                    leg,
+                    "physical-start/starters/demo/server",
+                    uncached_packages=[
+                        str(link / "starters" / "demo" / "server" / "treecheck")
+                    ],
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assert_split_through_symlinks(
+                    leg,
+                    [
+                        physical_module / "cachedpkg",
+                        physical_module / "e2e" / "factorseed",
+                    ],
+                    [physical_module / "treecheck"],
+                )
+
     def test_the_makefile_names_the_uncached_packages(self) -> None:
         """Test that the makefile names the uncached packages."""
         result = subprocess.run(
