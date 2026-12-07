@@ -14,6 +14,7 @@
 - 为不经请求侧的路径提供进入单个租户的途径，进入之前经名册核对：一条进入正被服务的租户，另一条不论状态（停用或已删除）都进入，供停用期间或删除之后仍属于那个租户的工作使用。
 - 把租户标识作为关联字段绑上 logger，使请求路径上的日志按租户归因。
 - 定义取法的接口，使新增一种从请求侧取出租户名的方式经登记接入，并让解析层按配置选定其中一个。
+- 按选定的取法把租户名写进进程内构造的请求，使它经解析层解析为该租户；选定的取法不支持写入时如实报告。
 - 在已认定身份与租户的请求上，判定这个账户是否被准入这个租户，并执行租户对其成员的认证强度要求与冒充的租户范围；这一层是准入层，全文见 [design-tenant-admission](design-tenant-admission.md)。
 - 把调用方本人持有有效成员关系的租户读成一个列表：一条不解析租户的路由，身份取自请求上下文，成员关系读自认证，租户的状态与名称读自名册。
 
@@ -75,7 +76,7 @@
 
 ### 交付的功能
 
-功能标识的元素类型必须是接口，取用写作 `core.Resolve[tenant.Resolution](reg)` 与 `core.Resolve[tenant.Catalog](reg)`。
+功能标识的元素类型必须是接口，取用写作 `core.Resolve[tenant.Resolution](reg)`、`core.Resolve[tenant.Addresser](reg)` 与 `core.Resolve[tenant.Catalog](reg)`。
 
 ```go
 // Resolution 是解析模块交付的功能，同时是取法的登记接口。
@@ -83,6 +84,16 @@ type Resolution interface {
     // Register 登记一个具名取法，供配置按名选定。
     // 名字非空且不含空白；重名终止启动。
     Register(name string, e Extractor)
+}
+
+// Addresser 是解析模块交付的功能：把一个租户名写进进程内构造的请求，
+// 使选定的取法从它读出同一个名字。
+type Addresser interface {
+    // Addressable 报告选定的取法是否支持写入。Start 之前恒为假，之后不再变化。
+    Addressable() bool
+    // Address 按选定的取法把 name 写进 r。取法不支持写入、或 r 上没有容纳它的位置时
+    // 返回包装了 ErrNotAddressable 的错误，r 不变。
+    Address(r *nethttp.Request, name string) error
 }
 
 // Catalog 是名册模块交付的功能：名册的读写接口。
@@ -122,7 +133,7 @@ type Catalog interface {
 }
 ```
 
-解析模块与名册模块的交付声明分别写作 `Provides: []core.Provision{{Token: (*Resolution)(nil), Exclusive: true}}` 与 `Provides: []core.Provision{{Token: (*Catalog)(nil), Exclusive: true}}`。**这两个模块的排他性不可局部违反**：解析排他，因为两层解析同时在链上时上下文里那个租户由哪一层写的说不清；名册排他，因为两份名册等于两个权威来源（[ADR-tenant-packaging](../../../adr/adr-tenant-packaging.md)）。准入模块的交付声明与排他见 [design-tenant-admission](design-tenant-admission.md)。
+解析模块与名册模块的交付声明分别写作 `Provides: []core.Provision{{Token: (*Resolution)(nil), Exclusive: true}, {Token: (*Addresser)(nil), Exclusive: true}}` 与 `Provides: []core.Provision{{Token: (*Catalog)(nil), Exclusive: true}}`。`Addresser` 随解析排他：写入要与读取用同一种取法，它只能出自选定取法的那一个解析模块。**这两个模块的排他性不可局部违反**：解析排他，因为两层解析同时在链上时上下文里那个租户由哪一层写的说不清；名册排他，因为两份名册等于两个权威来源（[ADR-tenant-packaging](../../../adr/adr-tenant-packaging.md)）。准入模块的交付声明与排他见 [design-tenant-admission](design-tenant-admission.md)。
 
 **解析模块与名册模块的表态只能是 `StateEnabled`，永不 `StateAuto`**（形态与理由见认证网关的那一条，[ADR-authn-packaging](../../../adr/adr-authn-packaging.md)）：排他加 `StateAuto` 正是消解要禁用的那一格。表态不表达跑不跑，被这条命令纳入的模块缺项即启动失败（[ADR-module-enablement](../../../adr/adr-module-enablement.md)）。解析模块在 `Prepare` 里缺端点清单或选定的取法时报故障，启动终止，错误点名缺的是哪一个键；**名册模块没有可缺的输入项**（刷新周期有默认值），配置缺项这一档对它不存在，不想要名册的命令不纳入它。**本人租户读取模块同样表态 `StateEnabled`**：它不交付功能，`StateAuto` 会让它在没有消费者引用时被消解掉，而它存在的意义正是被宿主显式点名；它在 `Prepare` 里缺端点清单时报故障，错误点名 `tenant.self.endpoints`。
 
@@ -220,6 +231,17 @@ type Extractor interface {
 本模块内建的取法是 `header`、`subdomain` 与 `path`（封闭集），按这几个名字登记，分别从一个请求头、从子域名、从路径前缀取。它们的参数与选定项并列挂在 `tenant.resolve` 下：`header-name` 给头名，`subdomain-index` 与 `path-index` 给取第几段。
 
 **子域名取法把读到的那一段标签转成小写再交出。** 主机名不区分大小写，`ACME.example.com` 与 `acme.example.com` 是同一个主机，必须落到同一个租户上；名册按字节比对名称，两种写法合成一个名字只能在这里做。经子域名取法服务的租户，名称因而登记成小写。请求头与路径段的取值区分大小写，另两种取法原样交出。
+
+**取法可以另实现写入接口，供 `Addresser` 使用。** 进程内构造请求的模块（MCP 模块的重放即是，见 [mcp](../design-mcp.md)）不知道配置选了哪种取法，写入因而归取法自己：
+
+```go
+// Placer 是取法可选实现的写入：把名字写进 r，使同一取法的 Extract 读出它。
+type Placer interface {
+    Place(r *nethttp.Request, name string) error
+}
+```
+
+`Addresser` 在 `Start` 定下选定的取法之后，按它是否实现 `Placer` 回答 `Addressable`，`Address` 委托给它的 `Place`。内建的三种都实现：`header` 把名字设成那个请求头的唯一取值；`subdomain` 把 `Host` 里第 `subdomain-index` 段标签换成小写的名字，`Host` 的标签不够、或名字里有 `.` 时失败；`path` 把路径里第 `path-index` 段换成转义后的名字，路径的段不够时失败。失败一律包装 `ErrNotAddressable`，请求原样不动。
 
 **经 `Resolution.Register` 接入的取法，把参数声明在它自己所属模块的命名空间下。** 输入项的清单收集覆盖全部已注册模块，与本次选中哪条命令无关（见 [config](../design-config.md)），因而一个取法模块有自己的命名空间可用。把它挂进 `tenant.resolve` 会与内建项同处一个命名空间，键一旦撞上就是收集阶段的冲突，进程起不来；两个模块的命名空间可以相同，前提是输入项路径不相交，而把这件事交给第三方去保证，不如给它一个自己的命名空间。
 
@@ -479,7 +501,7 @@ func CrossTenant(ctx context.Context) context.Context
 
 ### 对外接口
 
-`Resolution`、`Catalog`、`Extractor`、`Tenant`、`ID`、`IsIdentifier`、`Status`、`DisabledBy`、`Model` 与 `CrossTenant`、`FromContext` 是本模块与其他模块之间的接口。`WriteGuard`、`WriteOp` 与它的两个取值同样属于对外接口：宿主据它决定哪些租户拒绝停用与删除。`Provisioner` 的签名同样属于对外接口：宿主据它把租户与首任管理员一次建立。`OrganizationWriter` 的签名同样属于对外接口：平台管理面与租户面都经它发起或取消所有者转移请求、删除组织，见 [design-tenant-ownership](design-tenant-ownership.md)。`OwnershipTarget` 的签名同样属于对外接口：目标面经它读取、确认或拒绝自己名下的请求。`TransferRequest`、`TransferStatus` 与 `ErrOwnerNotMember`、`ErrOwnerInactive`、`ErrOwnerChanged`、`ErrNoOwner`、`ErrTransferNotFound`、`ErrTransferNotTarget`、`ErrTransferNotPending`、`ErrTransferExpired`、`ErrTransferAlreadyPending`、`ErrTransferTargetIsOwner` 同样在接口上。`Catalog` 里 `Delete`、`SetStatusByAccount`、`SetOwner`、`SetOwnerIfEmpty` 与 `SetProfile` 的加入、`Status` 多出的取值与 `Tenant` 多出的字段同样在接口上。`Status` 与 `DisabledBy` 的字符串形式（`active`、`disabled`、`deleted` 与 `operator`、`account`）是管理面视图的取值来源，同样在接口上。中间件在链上代表的那个功能标识与描述符里的交付标识同为 `(*Resolution)(nil)`，别的模块据它排序，取值属于对外接口，改动它是破坏性变更。约定里那一列的名字 `tenant_id`、它的非空约束与它在主键里的位置同样属于对外接口：迁移文件由声明方写，改名或改键都是一次全库迁移。准入层的定序锚点 `Admission` 与它交付的守卫见 [design-tenant-admission](design-tenant-admission.md) 的对外接口。
+`Resolution`、`Addresser`、`Catalog`、`Extractor`、`Placer`、`Tenant`、`ID`、`IsIdentifier`、`Status`、`DisabledBy`、`Model` 与 `CrossTenant`、`FromContext` 是本模块与其他模块之间的接口。`WriteGuard`、`WriteOp` 与它的两个取值同样属于对外接口：宿主据它决定哪些租户拒绝停用与删除。`Provisioner` 的签名同样属于对外接口：宿主据它把租户与首任管理员一次建立。`OrganizationWriter` 的签名同样属于对外接口：平台管理面与租户面都经它发起或取消所有者转移请求、删除组织，见 [design-tenant-ownership](design-tenant-ownership.md)。`OwnershipTarget` 的签名同样属于对外接口：目标面经它读取、确认或拒绝自己名下的请求。`TransferRequest`、`TransferStatus` 与 `ErrOwnerNotMember`、`ErrOwnerInactive`、`ErrOwnerChanged`、`ErrNoOwner`、`ErrTransferNotFound`、`ErrTransferNotTarget`、`ErrTransferNotPending`、`ErrTransferExpired`、`ErrTransferAlreadyPending`、`ErrTransferTargetIsOwner` 同样在接口上。`Catalog` 里 `Delete`、`SetStatusByAccount`、`SetOwner`、`SetOwnerIfEmpty` 与 `SetProfile` 的加入、`Status` 多出的取值与 `Tenant` 多出的字段同样在接口上。`Status` 与 `DisabledBy` 的字符串形式（`active`、`disabled`、`deleted` 与 `operator`、`account`）是管理面视图的取值来源，同样在接口上。中间件在链上代表的那个功能标识与描述符里的交付标识同为 `(*Resolution)(nil)`，别的模块据它排序，取值属于对外接口，改动它是破坏性变更。约定里那一列的名字 `tenant_id`、它的非空约束与它在主键里的位置同样属于对外接口：迁移文件由声明方写，改名或改键都是一次全库迁移。准入层的定序锚点 `Admission` 与它交付的守卫见 [design-tenant-admission](design-tenant-admission.md) 的对外接口。
 
 **本人租户读取的路由与应答同样在对外接口上**：路径 `GET /api/v1/auth/me/tenants`、应答成员 `tenants`、每项的 `name` 与 `kind`、`kind` 的闭集取值 `business` 与 `personal`、按名称升序与 `[]` 的空结果写法，以及“要求已认证、不要求权限、登记为可冒充且冒充身份的应答收窄到授予租户”；前端与生成的客户端据这些取值分支。`Kind` 与 `KindResolver` 的签名同样在接口上：`tenant.personal` 据它给出种类，改动它改变每一个承载个人租户的装配。配置键 `tenant.self.endpoints` 与它的必填、只收具体端名同样在接口上，改动它们是宿主可见的破坏性变更。
 
@@ -537,6 +559,15 @@ classDiagram
         <<interface>>
         +Extract(r *nethttp.Request) string, bool
     }
+    class Addresser {
+        <<interface>>
+        +Addressable() bool
+        +Address(r *nethttp.Request, name string) error
+    }
+    class Placer {
+        <<interface>>
+        +Place(r *nethttp.Request, name string) error
+    }
     class Tenant {
         +ID ID
         +Name string
@@ -569,7 +600,9 @@ classDiagram
         -column string
     }
     Resolution <|.. resolver : 实现
+    Addresser <|.. resolver : 实现
     Extractor ..> resolver : 按名登记、配置选定一个
+    Placer ..> resolver : 选定的取法实现它时用于写入
     resolver --> Catalog : 按名称查
     Catalog --> Tenant : 交出
     Tenant --> Status : 携带
@@ -827,6 +860,7 @@ flowchart TD
 | `ErrNoExtractor` | `Start` 关窗后，配置选定的取法名没有任何一条登记 | 点名该名字与本模块内建的取法名 `header`、`subdomain`、`path`；改配置，或登记一个取法 |
 | `ErrExtractorConflict` | `Start` 关窗后，两条登记用了同一个名字 | 点名那个名字与两处登记的实现类型。**登记接口拿不到登记方的身份**，因而点不到模块名：与认证的路由登记一致（见 [authn-gate](../authn/design-authn-gate.md) 的网关交付的功能） |
 | `ErrInvalidExtractor` | `Start` 关窗后，一条登记的名字为空或含空白（任何一个 Unicode 算作空白的字符，出现在哪里都算），或者实现为空 | 点名那个名字与实现类型；实现为空时类型打不出来，错误文本点明“有一条实现为空的登记” |
+| `ErrNotAddressable` | `Address` 写不进请求：选定的取法没有实现 `Placer`，或请求上没有容纳名字的位置（`Host` 的标签或路径的段不够、子域名取法收到含 `.` 的名字）。请求期返回给调用方，不终止启动 | 点名选定的取法与写不进的原因；调用方据 `Addressable` 事先避开前一种 |
 | `ErrRosterMissing` | 名册表不在：`Init` 装载时它还没建，或此后被删。名册自己的一条语句（整张名册的读、进入方法按标识的那一读、写入与写入里的核对读），失败之后，在同一条连接上、事务之外问库里有没有这张表，没有时以它作答，那条语句的错误留在错误链里（[ADR-tenant-directory-connection](../../../adr/adr-tenant-directory-connection.md)）。别的原因失败的语句（引擎放弃了等锁、连接断开、对表或对表所在模式没有权限），不以它作答，这一问本身失败时也不；语句因调用方的上下文结束、或因取不到连接而没有执行的，同样不以它作答。快照尚未发布时名册被读或被进入，也以它作答 | 点名那张表与施加迁移的那条命令；把它写进那条命令的声明集 |
 | `ErrNoConnection` | 名册自己的一条语句在数据库模块的 `Connection` 给的五秒之内没有从交付连接池取到连接，那次读或写因而没有发生（[ADR-tenant-directory-connection](../../../adr/adr-tenant-directory-connection.md)）；只开一条连接的库上，调用方在交付句柄上的事务里调用名册即是这一档 | 点明是在等连接与那个界；把这次调用挪到那个事务之外，事件在提交之后发布；连接池被别的调用方长时间占满时，按负载给池扩容。它不是拒绝：表没有读，对那个租户没有答案 |
 | `ErrInvalidTenant` | 一个本模块不予处置的租户：`Put` 或 `Create` 的标识或名称为空、含空白或控制字符；`SetStatus`、`SetStatusByAccount`、`SetOwner`、`SetOwnerIfEmpty`、`Delete`、`Enter` 或 `EnterRegistered` 给的标识在名册表里没有任何一行，或本身不在取值域内，`SetOwner` 或 `SetOwnerIfEmpty` 给的所有者为空或含空白或控制字符；`SetStatus` 或 `SetStatusByAccount` 的目标状态是已删除：删除只有 `Delete` 一条路；`Put` 或 `Create` 的记录把停用来源写成账户；或者装载与刷新读到的某一行本身就是这样一个租户；或者这样一个标识被写进租户列：跨租户的写给了含空白或控制字符的字面值，或者它在任何句柄上被绑定进语句 | 点名那个字段、那个标识或那张表。**字段为空与字段含空白或控制字符是两档，文本上分开说**：前者要补一个值，后者要改掉那个值，改法不同。哨兵仍只有一个：调用方对这一类的处置相同，都是检查它传进来的那个值 |
@@ -950,7 +984,7 @@ flowchart TD
 - 名字非空且不含空白。名字出现在配置里与启动诊断里。
 - 它必须响应传入的 `nethttp.Request` 的上下文取消，不得在 `Extract` 里做任何阻塞等待：这个方法跑在每一条请求的路径上。
 
-**取法的登记接口**由解析模块交付，别的模块与宿主经它接入自己那一种。内建取法 `header`、`subdomain`、`path` 走的就是这条接口，没有特权。
+**取法的登记接口**由解析模块交付，别的模块与宿主经它接入自己那一种。内建取法 `header`、`subdomain`、`path` 走的就是这条接口，没有特权。**写入是取法可选的一半**：接入的取法另实现 `Placer` 时，选定它的装配里 `Addressable` 为真；不实现时进程内构造的请求写不进租户名，读取不受影响。
 
 **受约束模型的约定**不是一个扩展点：它是本模块定义的一个类型，模型内嵌它即可，没有需要实现的方法，也没有登记。
 
@@ -972,6 +1006,7 @@ flowchart TD
 | 快照的周期刷新与 `Stop` 取消，整表读一次一个、按读的先后发布 | 已实现 | `pkg/tenant/catalog/roster.go` `start`、`stop`、`refreshOnce`、`read`、`acquire` |
 | 内建取法 `header`、`subdomain`、`path` | 已实现 | `pkg/tenant/resolve/extract.go` `headerExtractor`、`subdomainExtractor`、`pathExtractor` |
 | 取法的登记接口与冻结 | 已实现 | `pkg/tenant/resolve/resolve.go` `Register`、`open`、`seal` |
+| 写入功能 `Addresser`、取法的写入接口 `Placer`、内建取法的写入与 `ErrNotAddressable` | 未实现 | — |
 | 请求期的解析、日志字段绑定与收口 | 已实现 | `pkg/tenant/resolve/resolve.go` `handle`、`admit`、`refuse`、`middlewareFor` |
 | 受约束模型的约定与按来源的识别，内嵌前缀改过的列照样认，填列与核对作用于 GORM 绑到租户列上的字段，取不出一个租户列的模型一律拒绝 | 已实现 | `pkg/tenant/model.go` `Model`；`pkg/tenant/catalog/plugin.go` `conventionFieldOf`、`isConvention`、`embedsConvention`、`unreadConvention`、`taggedEmbedded`、`scopeOf` |
 | 隔离插件的作用点、分档判定与显式租户列的核对，只核对 GORM 写出的字段，拒绝不带租户列的插入行 | 已实现 | `pkg/tenant/catalog/plugin.go` `Initialize`、`scopeRead`、`scopeDelete`、`scopeUpdate`、`applyCondition`、`scopeTerm`、`grouped`、`fillKey`、`inKey`、`fillColumn`、`writeRows`、`insertSelects`、`leftOut`、`otherSpellings`、`insertWrites`、`judgeSpellings`、`writeMap`、`assignedValues`、`destinationValues`、`upsertValues`、`keyReaches`、`keyColumn`、`targetReaches` |

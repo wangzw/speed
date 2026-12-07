@@ -9,6 +9,7 @@ http 是入口[模块](../../../glossary.md)，位于依赖图上层：它不认
 - 依据配置打开各条监听，在 `Serve` 阶段绑定其地址并开始接受请求；多个端点可挂在同一条监听上，共享它的套接字。
 - 提供路由与中间件的登记接口，写入闸门借用 `Migrate` 与 `Start` 阶段位，框住全局 `Init` 阶段。
 - 按各中间件声明的阶段与阶段内约束组装每个端点的链，交给该端的 gin（[REF-gin](../../../references.md)）引擎；监听持有一个分派 handler，按配置认领的前缀把请求交给认领它的端点，选端只由配置决定（[ADR-http-dispatch](../../../adr/adr-http-dispatch.md)）。
+- 把进程内构造的请求交给一个端点所在监听的分派 handler，与经套接字到达的请求走同一条选端与链，并计入该监听的在途请求（[ADR-mcp-tools-from-operations](../../../adr/adr-mcp-tools-from-operations.md)）。
 - 接住各登记层与 handler 抛出的 panic，收口一次响应并记一行日志（[ADR-http-recovery](../../../adr/adr-http-recovery.md)）。
 - 为每个到达该端的请求写一条访问记录，成功与被拒的都在内（[ADR-http-access-log](../../../adr/adr-http-access-log.md)）。
 - 按该端配置的 `max-body-bytes` 施加请求体上限，超限的请求体被限界并留下记录（[ADR-http-body-limit](../../../adr/adr-http-body-limit.md)）。
@@ -16,6 +17,7 @@ http 是入口[模块](../../../glossary.md)，位于依赖图上层：它不认
 - 停机时由 `Stop` 关闭各条监听的套接字，并等在途请求排空结束才返回（[ADR-http-shutdown](../../../adr/adr-http-shutdown.md)）；排空开始时向不会自行结束的响应发出信号。
 - 报告各端点是否仍在接受请求，其状态取自该端点所属的监听。
 - 定义资源类型 `Spec`，供模块声明自己的 OpenAPI（[REF-openapi](../../../references.md)）文档片段，并在启动时校验其结构。
+- 在 operation 声明上接受导出为 MCP 工具的选项，由生成器把它写进片段的扩展 `x-speed-mcp`。
 - 定义默认的错误响应结构，经可选接口接受定制，并提供写出它的入口，供各层与 handler 取用（[ADR-http-errors](../../../adr/adr-http-errors.md)）。
 - 提供一个请求体绑定的入口 `BindJSON`，把绑定与校验的失败归成 413、400 或 422，并经写出入口答出（[ADR-http-bind-and-error-shape](../../../adr/adr-http-bind-and-error-shape.md)）。
 
@@ -48,7 +50,7 @@ http 是入口[模块](../../../glossary.md)，位于依赖图上层：它不认
 
 ## 外部接口契约
 
-本模块交付一个功能，定义一种资源类型供其他模块声明，另有写出错误响应的入口与排空信号供 handler 与各层取用，另有一个供其他模块实现的可选接口 `ErrorResponder`。本模块自己写出的拒绝从它自己声明的消息目录渲染文本，并把 `i18n.Localizer` 与 `i18n.Resolver` 作为可选依赖取用（见错误响应一节）。
+本模块交付登记接口 `Router` 与进程内分派 `Dispatcher`，定义一种资源类型供其他模块声明，另有写出错误响应的入口、排空信号与接入记录供 handler 与各层取用，另有一个供其他模块实现的可选接口 `ErrorResponder`。本模块自己写出的拒绝从它自己声明的消息目录渲染文本，并把 `i18n.Localizer` 与 `i18n.Resolver` 作为可选依赖取用（见错误响应一节）。
 
 **交付的功能**。功能标识的元素类型必须是接口，取用写作 `core.Resolve[http.Router](reg)`：
 
@@ -91,7 +93,7 @@ type Endpoint interface {
 
 **`core` 不会导出这个判定**：它导出的包级函数受架构不变量约束，限于注册表的构造函数、进程级注册表变量、哨兵错误与需要类型参数的泛型封装，判定函数不在其中。本模块这份判定与那条比对测试因而是常设的，不是等上游补齐的临时措施。
 
-本模块排他地交付 `(*Router)(nil)`：两个入口模块同时启用时，登记方无从知道自己登记到了哪一个，而“只能整体取出”对登记没有意义。本模块由根包在包初始化时登记，模块名是 `http`（导出为 `ModuleName`），**宿主在命令树上以这个名字点名它**：它排他交付，依赖闭包不替宿主挑，宿主没有写下的入口模块不进参与集，为它预置了实例的除外（见 [core](../design-core.md)）。
+本模块排他地交付 `(*Router)(nil)`：两个入口模块同时启用时，登记方无从知道自己登记到了哪一个，而“只能整体取出”对登记没有意义。`(*Dispatcher)(nil)` 同样排他交付：分派经本模块组装的监听，另一个入口模块的分派到不了这些监听。本模块由根包在包初始化时登记，模块名是 `http`（导出为 `ModuleName`），**宿主在命令树上以这个名字点名它**：它排他交付，依赖闭包不替宿主挑，宿主没有写下的入口模块不进参与集，为它预置了实例的除外（见 [core](../design-core.md)）。
 
 **排他声明多数时候并不是冲突真正暴露的地方。** 另一个交付 `Router` 的模块若同样使用 `http` 这个配置命名空间，同名输入项在 `config` 收集清单时就会失败，走不到消解阶段；同名登记更早，`core.Register` 在 `init` 期即 panic。排他声明因而是一条契约陈述，它在两个入口模块各自声明了不相交输入项这种情形下才是实际的拦截点。
 
@@ -201,6 +203,36 @@ type Spec struct {
 **请求体按 `RequestMediaType` 绑定**：JSON 用 `json` tag、表单用 `form` tag、multipart 用 `form`/`file` tag、二进制用唯一的 `raw` tag 字段；未知成员按类别拒绝，`In` 的 `Validate()` 失败答 422。参数从 `path`/`query`/`header`/`cookie` tag 绑定，它们对每种媒体类型都生效。handler 因此拿不到请求本身，读不到声明没带的参数，也写不出声明没描述的字段。
 
 **访问级别是 operation 声明的一部分。** `Operation` 与 `ReplyOperation` 的 `Access` 取 `AccessRequired`（零值）、`AccessOptional` 或 `AccessPublic`；后两者经构造选项 `Public()`、`Optional()` 设置。生成器把它写为该 operation 的 `security` 要求：受保护的是 `bearerAuth` 与 `sessionCookie` 两个载体，可选的在它们之外再加一个空要求（不带凭据的请求），公开的是空数组（要求被移除）。认证能力的路由挂载按同一字段选级别（`mount.Declared` 读描述符分派到网关的豁免、可选与受保护三种登记），声明与挂载因而不是两份事实。**公开是显式声明，受保护是缺省**：合并时，片段里没有 `security` 的 operation 被补上受保护要求（[ADR-http-contract-metadata](../../../adr/adr-http-contract-metadata.md)）。
+
+**operation 可以导出为 MCP 工具。** 构造选项 `ExportTool` 把一条 operation 标为提供给 MCP 服务器的工具，描述符的 `Tool` 字段承载它（[ADR-mcp-tools-from-operations](../../../adr/adr-mcp-tools-from-operations.md)）：
+
+```go
+// Tool 声明一条 operation 以工具的形态提供给哪些 MCP 服务器。
+type Tool struct {
+    Servers     []string // 提供它的服务器名，至少一个
+    Description string   // 给模型读的说明；为空时取 operation 自己的说明
+    ReadOnly    *bool    // 不改变状态；为空时 GET 为真，其余为假
+    Destructive *bool    // 可能删除或覆盖已有数据；为空时 DELETE 为真，其余为假
+    Idempotent  *bool    // 重复调用没有额外效果；为空时 GET、PUT、DELETE 为真，其余为假
+    OpenWorld   *bool    // 与本系统之外的实体交互；为空时不声明
+}
+
+func ExportTool(t Tool) OperationOption
+```
+
+`Servers` 为空、服务器名不合写法（小写字母、数字与 `-`，以字母开头）都在构造时 panic，与访问级别取值非法同类。生成器把导出写成该 operation 的 OpenAPI 扩展 `x-speed-mcp`，提示写推定之后的取值，`description` 为空时省略，`open_world` 未声明时省略：
+
+```json
+"x-speed-mcp": {
+  "servers": ["agent"],
+  "description": "按标识读取一个任务",
+  "read_only": true,
+  "destructive": false,
+  "idempotent": true
+}
+```
+
+本模块只承载这份声明，不解释它：工具的形态、哪些 operation 建不成工具，由读它的 [mcp](../design-mcp.md) 定义。扩展随片段合并发布，读规格的人看得到哪些 operation 是工具。
 
 **应答是封闭集，动态部分运行期核对。** 状态必须已声明；媒体类型必须与该状态的声明一致（声明 `*/*` 表示由 handler 在该状态内选择）；动态响应头的名字必须已声明；JSON 应答的 body 类型必须等于声明的结构；未声明或类型不符按内部错误答 500，不写出未声明的应答。这类拒绝在构建 handler 时也会对明显无法描述的声明生效：空媒体类型的 body、无结构的 JSON body、204/304 带 body、简单形态的多个 2xx。
 
@@ -312,6 +344,38 @@ func Draining(ctx context.Context) <-chan struct{}
 
 **排空不取消在途请求的 context**：普通请求要能对着一个完整的系统走完，取消它的 context 会让它中途失败。只看自己 context 的长连接 handler 因而得不到任何通知，一直跑到排空时限把它切断，停机随之报排空超时；这个信号与请求的 context 分开，正是为此。它由端点的服务器放进每个请求的上下文，不经登记接口，也不占链上的位置。**不是派生自请求上下文的 context 取不到它**，返回 `nil`，一个永远不会就绪的通道。
 
+**进程内分派**。一个模块要让进程内构造的请求得到与经套接字到达的请求相同的处理时，经这个功能把它交给一个端点所在的监听；MCP 模块以它重放工具调用（[ADR-mcp-tools-from-operations](../../../adr/adr-mcp-tools-from-operations.md)）。取用写作 `core.Resolve[http.Dispatcher](reg)`：
+
+```go
+// Dispatcher 把进程内构造的请求交给一个端点所在监听的分派 handler。
+type Dispatcher interface {
+    // Dispatch 把 r 交给 endpoint 挂靠的监听，应答写进 w，链走完时返回。
+    // from 是分派方正在处理的那个请求的上下文，r 继承它的接入端点。
+    // endpoint 未声明时返回 ErrUnknownEndpoint，该监听不在接受请求时
+    // 返回 ErrNotAccepting，两者都不写 w。
+    Dispatch(from context.Context, endpoint string, w nethttp.ResponseWriter, r *nethttp.Request) error
+}
+```
+
+**`endpoint` 只用来找监听，作答的端点仍由选端决定。** 请求进入该监听的分派 handler，按 `r` 的路径与各端点的认领选端、跑选中端点的链，与经套接字到达、路径相同的请求由同一个端点作答；路径落在同一监听上另一个端点的认领之下时，作答的是那个端点。请求上下文按经套接字到达的请求建立：logger 与 `ErrorResponder` 由请求上下文的建立放进去，排空信号取该监听的。来源地址、`Host`、TLS 状态与请求头由调用方写在 `r` 上，链上各层据此判定；套接字一侧的设定不作用于它，即读取请求头的时限、请求头的大小上限与 TLS 握手。`w` 由调用方提供，它不实现 `Flusher` 或 `Hijacker` 时，流式应答与协议升级在这条路径上不可用。
+
+**接入记录**。每个经本模块交给端点的请求都带一份接入记录，说明它从哪个端点进入本进程：
+
+```go
+// Entry 是一个请求的接入记录。
+type Entry struct {
+    Endpoint string // 接入端点的端名
+    Derived  bool   // 请求由另一个请求经进程内分派派生，Endpoint 是那个请求的接入端点
+}
+
+// EntryOf 取请求的接入记录。ctx 不是派生自经本模块交给端点的请求时，ok 为假。
+func EntryOf(ctx context.Context) (e Entry, ok bool)
+```
+
+**接入记录在选端时写下，经分派继承。** 经套接字到达的请求，监听的分派 handler 把选中的端点记为[接入端点](../../../glossary.md)，`Derived` 为假。`Dispatch` 从 `from` 取接入记录，以同一个端名、`Derived` 为真写进 `r` 的上下文，选端不改写它；`from` 里没有接入记录时，分派方不在处理一个经本模块交来的请求，`r` 按一次新的进入记录，接入端点是选中的端点，`Derived` 为假。记录只在请求上下文里，请求的发送方写不进也改不了它。
+
+**监听处于监听中时才接受分派。** 绑定之前、排空中与已关闭的监听都以 `ErrNotAccepting` 拒绝，接受循环异常退出、`Accepting` 返回 `false` 之后同样拒绝。判定状态与计入在途是同一步，见排空的界。
+
 ### 对宿主的要求
 
 认领之内的路径由认领它的端点作答，认领之外的由兜底端点或分派作答，认领集合因此是一份对未认证者可读的配置。宿主写认领时守下列各条，这份清单是穷举的（[ADR-http-dispatch](../../../adr/adr-http-dispatch.md)）：
@@ -382,6 +446,22 @@ classDiagram
         +Scope Scope
         +Document []byte
     }
+    class Dispatcher {
+        <<interface>>
+        +Dispatch(from Context, endpoint string, w ResponseWriter, r Request) error
+    }
+    class Entry {
+        +Endpoint string
+        +Derived bool
+    }
+    class Tool {
+        +Servers []string
+        +Description string
+        +ReadOnly *bool
+        +Destructive *bool
+        +Idempotent *bool
+        +OpenWorld *bool
+    }
     class ErrorResponder {
         <<interface>>
         +RespondError(w, r, p Problem)
@@ -424,10 +504,12 @@ classDiagram
     dispatch "1" --> "*" prefixEntry : 从长到短
     prefixEntry ..> Endpoint : 认领它的端点
     Spec ..> Endpoint : 按端名指向
+    Dispatcher ..> listener : 按端名找到并交给其分派
+    Dispatcher ..> Entry : 派生请求继承
     ErrorResponder ..> Problem : 接收
 ```
 
-`Spec` 与 `Endpoint` 之间是虚线：`Spec` 只按端名指向一个端点，不参与该端的组装。一层 `Middleware` 声明自己所属的 `Stage` 与在本阶段内的 `Order`，链按阶段顺序、阶段内的 `Order` 取舍，以及阶段内的 `After` 与 `Before` 排出。`listener` 未导出，`Serve` 阶段由它持有服务器、套接字、开始排空信号与排空结束信号、在途 handler 的计数，以及挂在它上面的各 `Endpoint`。**一个 `Endpoint` 有它自己的 gin 引擎，`listener` 持有的 `dispatch` 由另一台分派引擎承载**：端点的引擎承载它的路由与登记层；`dispatch` 的内容全部取自配置：`entries` 是挂在该监听上的各端点在 `http.endpoints.<端>.prefixes` 里认领的非 `/` 前缀，每项连同认领它的端点，从长到短排列，`fallback` 是认领 `/` 的端点，没有则为空。分派按 `entries` 把每个请求交给认领它的端点，不落在任何一项之下时交给 `fallback`，`fallback` 为空则自答 404。端点的路由表不进入 `dispatch`。`dispatch`、`prefixEntry` 与两处 `GinEngine` 都未导出。`ErrorResponder` 由其他模块交付，`Problem` 是它接收的内容。
+`Spec` 与 `Endpoint` 之间是虚线：`Spec` 只按端名指向一个端点，不参与该端的组装。一层 `Middleware` 声明自己所属的 `Stage` 与在本阶段内的 `Order`，链按阶段顺序、阶段内的 `Order` 取舍，以及阶段内的 `After` 与 `Before` 排出。`listener` 未导出，`Serve` 阶段由它持有服务器、套接字、开始排空信号与排空结束信号、在途 handler 的计数，以及挂在它上面的各 `Endpoint`。**一个 `Endpoint` 有它自己的 gin 引擎，`listener` 持有的 `dispatch` 由另一台分派引擎承载**：端点的引擎承载它的路由与登记层；`dispatch` 的内容全部取自配置：`entries` 是挂在该监听上的各端点在 `http.endpoints.<端>.prefixes` 里认领的非 `/` 前缀，每项连同认领它的端点，从长到短排列，`fallback` 是认领 `/` 的端点，没有则为空。分派按 `entries` 把每个请求交给认领它的端点，不落在任何一项之下时交给 `fallback`，`fallback` 为空则自答 404。端点的路由表不进入 `dispatch`。`dispatch`、`prefixEntry` 与两处 `GinEngine` 都未导出。`Dispatcher` 按端名找到端点挂靠的 `listener`，把请求交给它的 `dispatch`，此后与经套接字到达的请求同路；派生请求的 `Entry` 取自分派方的请求。`Tool` 是 operation 声明上的导出选项，与 `Spec` 一样不参与路由。`ErrorResponder` 由其他模块交付，`Problem` 是它接收的内容。
 
 一次装配中跨模块的交互：
 
@@ -606,7 +688,7 @@ stateDiagram-v2
 
 ### 访问日志
 
-**访问日志是引擎上的一个 handler，名字是 `http:access-log`，落在 `holdAllow` 之后、观测阶段之外，每端唯一。** 它在每一个到达该端的请求上写一行记录，被拒的请求与匹配不到路由的请求都在内（[ADR-http-access-log](../../../adr/adr-http-access-log.md)）。记录写到请求上下文里的 logger（`log.FromContext`），即入口模块注入的那一个，因而观测层绑进上下文的 trace 与 span 标识作为那个 logger 的属性一并写出，本层不点名它们。记录带端名、方法、`c.FullPath` 给出的路由、路径、状态码与响应体大小。它不在登记接口上，不参与排序，也不出现在任何一层的约束里；它在链清单里列作 `http:access-log`。
+**访问日志是引擎上的一个 handler，名字是 `http:access-log`，落在 `holdAllow` 之后、观测阶段之外，每端唯一。** 它在每一个到达该端的请求上写一行记录，被拒的请求与匹配不到路由的请求都在内（[ADR-http-access-log](../../../adr/adr-http-access-log.md)）。记录写到请求上下文里的 logger（`log.FromContext`），即入口模块注入的那一个，因而观测层绑进上下文的 trace 与 span 标识作为那个 logger 的属性一并写出，本层不点名它们。记录带端名、方法、`c.FullPath` 给出的路由、路径、状态码与响应体大小；派生的请求另带接入端点，与经套接字直接到达的请求分得开。它不在登记接口上，不参与排序，也不出现在任何一层的约束里；它在链清单里列作 `http:access-log`。
 
 **排在观测阶段之外，是为了让被拒的请求也留下记录。** 排在观测阶段之内时，一个观测层拒掉或中止的请求就看不到这一行；排在这个位置，本层读到的是整条链跑完之后的结果。
 
@@ -679,6 +761,8 @@ stateDiagram-v2
 
 **被接管的连接同样算在途。** handler 接管连接之后（WebSocket 一类的协议升级即是如此），协议层不再跟踪那条连接，它的关停既不等它、也切不断它。本模块另按 handler 的调用计数等待：一次请求在它的 handler 返回之前都算在途，排空要等计数归零，以同一个排空时限为界，到期未归零同样是排空超时。这类连接与流式响应一样不会自行结束，它们的 handler 在 `Draining` 关闭时收尾，排空才能在时限之内走完（见外部接口契约）。**接受的代价**：时限到期时被接管的连接切不断，它归 handler 所有，本模块手里没有它；handler 把连接交给自己另起的协程后即返回的，那些协程不在排空的覆盖之内。
 
+**经进程内分派交来的请求同样算在途。** `Dispatch` 在判定监听处于监听中的同一步把请求计入该监听的 handler 调用计数，排空等它走完；`Stop` 关闭套接字之后开始的分派一律拒绝，排空因而不会被新的分派拖长。一次分派常常发生在另一条监听的在途请求里，两条监听各自排空，各以自己的时限为界。
+
 `Stop` 先关闭全部监听的套接字，再逐条监听等待，各条监听的排空因而并行进行。一条监听的排空超时不缩短其余监听的等待，逐条监听的失败聚合后由 `Stop` 一并返回，每一条的失败只报一次。
 
 **时限从该监听关闭套接字起算**，即排空真正开始的那一刻。它限的是排空这件事本身，本模块关闭其余监听套接字所花的时间不计入其中。
@@ -701,6 +785,7 @@ stateDiagram-v2
 
 - **接受循环异常退出**：记入日志，该端此后不再接受请求，`Accepting` 随之返回 `false`。绑定已在 `Serve` 的同步部分成功，此后的退出不再有终止启动这条路；`Run` 此刻阻塞等待宿主取消，本模块没有唤醒它的途径（[ADR-lifecycle-stages](../../../adr/adr-lifecycle-stages.md)）。本模块不判定这是否构成不健康，那归读取 `Accepting` 的一方。**接受的代价**：进程活着但该端不再接受请求，察觉它要靠有人去读这个状态，而不是靠进程退出。
 - **排空时限到期**：仍在途的请求被切断，失败在 `Stop` 阶段以 `ErrDrainTimeout` 报出。
+- **进程内分派被拒**：目标监听不处于监听中时 `Dispatch` 返回 `ErrNotAccepting`，端名未声明时返回 `ErrUnknownEndpoint`，两者都不写应答，由调用方决定怎样答它自己的调用者。
 - **错误响应的写出**：响应已经开始流出去时，`Fail` 不写入，只中止其后的 handler，已提交的状态码与响应体不被改写。
 - **各登记层与 handler 的 panic**：兜底层接住它并记一行日志，该请求随后结束，同一进程的其余连接照常服务。响应那一侧分两档：handler 尚未写出任何输出时，经错误响应的接口写出一次 500；头部已经提交之后再 panic 时状态码无法改写，该请求以已提交的形态结束，日志照写。**观测阶段自身的 panic 不由它应答**：那一次越过兜底层抵达 `net/http`，连接被关闭，调用方拿到连接中断。
 
@@ -722,7 +807,7 @@ stateDiagram-v2
 
 组装好的链此后结构不变，可被多协程并发调用。每个请求的上下文各自派生，链上各层绑定的属性落在派生出的上下文里，不共享。
 
-监听的可变状态是它的绑定与排空：绑定由 `Serve` 写入，关闭由 `Stop` 写入，排空结果由后台协程写入并经一个通道通知等待它的 `Stop`。`Accepting` 读的正是这份状态，但报出的是端点的值：一个端点经它所属的监听读这份状态，因而同一条监听上的各端点报同一个值。调用可能来自任何协程、任何时刻，这份状态与各写入点之间因而要有同步。`Stop` 可能在一条从未监听过的监听上被调用，也可能被重复调用，两者都不产生失败。
+监听的可变状态是它的绑定与排空：绑定由 `Serve` 写入，关闭由 `Stop` 写入，排空结果由后台协程写入并经一个通道通知等待它的 `Stop`。`Accepting` 读的正是这份状态，但报出的是端点的值：一个端点经它所属的监听读这份状态，因而同一条监听上的各端点报同一个值。调用可能来自任何协程、任何时刻，这份状态与各写入点之间因而要有同步。`Stop` 可能在一条从未监听过的监听上被调用，也可能被重复调用，两者都不产生失败。`Dispatch` 可以在任何协程、任何时刻调用：它读监听状态与计入在途在同一把锁下，与 `Stop` 推进状态互斥。
 
 本模块不为 handler 与中间件的调用加锁，也不保证它们的调用来自单一协程：每个请求各占一个协程，这是 `net/http` 的形态。
 
@@ -761,3 +846,6 @@ gin 的 `*gin.Context` 只在它所属那次请求的处理期间有效：handle
 | 路径作用域与 API 根 | 已实现 | `pkg/http/scope.go` `Scope`、`Scope.Valid`；`pkg/http/surface.go` `Spec.Scope`、`Spec.APIRoot`、`Spec.ResolvePath`；`pkg/http/spec.go` `validateSpecRoot`、`validateDocumentPaths` |
 | operation 声明资源与 OpenAPI 片段生成 | 已实现 | `pkg/http/operation.go` `Operations`、`Operation`、`ProblemDocument`；`pkg/internal/openapigen` `Generate`；`pkg/http/openapigen` `Generate`（给宿主模块的转出口） |
 | 排空信号 | 已实现 | `pkg/http/draining.go` `Draining`、`pkg/http/listener.go` `(*listener).start`、`(*listener).stop` |
+| 进程内分派 `Dispatcher`、`ErrNotAccepting` 与分派请求的在途计数 | 未实现 | — |
+| 接入记录 `Entry`、`EntryOf`，访问记录里派生请求的接入端点 | 未实现 | — |
+| 工具导出的声明选项 `ExportTool` 与片段里的 `x-speed-mcp` | 未实现 | — |
