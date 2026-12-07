@@ -27,7 +27,7 @@ const (
 	aliyunCarrierLeaf = smsRootPath + "/aliyun"
 
 	tencentSDKPath     = "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/sms"
-	tencentSDKVersion  = "v1.3.172"
+	tencentSDKVersion  = "v1.3.222"
 	tencentCarrierLeaf = smsRootPath + "/tencent"
 
 	awsSDKPath     = "github.com/aws/aws-sdk-go-v2/service/pinpointsmsvoicev2"
