@@ -31,6 +31,11 @@ The API is the package's godoc.
   with identity `c` and tenant `a` with identity `b:c` build one key and share
   one count across two tenants, with nothing reporting it. The percent sign is
   escaped first, so the escape of a colon is not escaped twice.
+- **The counting key's first segment is the endpoint.** `countKey` takes the
+  endpoint whose layer makes the decision and escapes it like the other
+  segments, so two endpoints never share a key and a colon in an endpoint name
+  cannot collide with the tenant segment. The format is
+  `ratelimit:{endpoint}:{tenant}:{subject}:{window}`.
 - **The expiry covers two windows.** The key written in the previous window has
   to stay readable throughout the current one, and its expiry was fixed when it
   was created — a live key never has its expiry extended. At one window's
@@ -84,8 +89,19 @@ The API is the package's godoc.
   entry, then the generic value. A text outside the domain trips the threshold
   domain class, as a generic value outside its domain does
   (`TestThresholdsMergesEndpointLimitsPerField`).
-- **Both settings domains exclude zero, and the window has an upper bound.** A
-  limit of zero would refuse every request carrying an identity string, since
+- **`endpoint-limits` has one domain predicate and a cache of parses.**
+  `endpointLimitsInDomain` judges both the write and the read: one JSON object
+  whose keys are endpoint names (non-empty, not `*`, no white space or control
+  character) and whose values hold only a positive integer `limit` and a window
+  `window`, each optional and neither `null`; unknown members, duplicate keys,
+  trailing data, a fractional or exponent `limit` and an out-of-domain window
+  are outside. Keys compare exactly, and the domain does not check them against
+  the declared endpoints, so a misspelt name silently never applies. The parse
+  is cached by text on the limiter, at most 64 texts, clearing the whole cache
+  at the 65th.
+- **The window and limit domains exclude zero, and the window has an upper
+  bound.** A limit of zero would refuse every request carrying an identity
+  string, since
   the increment comes first and the current count is at least one; a window of
   zero leaves the window index undefined; a window too long to double leaves
   the counting key written with a non-positive expiry, which the key-value
