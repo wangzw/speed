@@ -19,7 +19,7 @@ var auditDetailKeys = []string{
 	"method", "delivery", "reason_class", "sid", "peer", "identifier_mac", "factor_id",
 	"kind", "scope", "by", "channel", "tenant", "change", "provider", "ttl_seconds",
 	"parent_sid", "secret_id", "source", "on_behalf_of", "impersonation_scope",
-	"session", "grant_id", "action_id", "role", "invited_by",
+	"session", "grant_id", "action_id", "role", "invited_by", "issuer", "subject",
 }
 
 var metricAttributeKeys = []string{

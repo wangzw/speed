@@ -1,6 +1,7 @@
 package authn
 
 import (
+	"context"
 	"time"
 
 	"github.com/vislake/speed/pkg/authn/internal/model"
@@ -449,6 +450,21 @@ type AccessToken = model.AccessToken
 // RefreshToken is an issued refresh token. Value is a credential, and ExpiresAt
 // is the idle expiry of the token's row, not the session's absolute end.
 type RefreshToken = model.RefreshToken
+
+// Workload is what a verified identity token states: the issuer, the subject and
+// the token's full claim set.
+type Workload = model.Workload
+
+// WorkloadGrant is the host's decision about one workload: the account it acts
+// as, the facts bound to the access and the tenant it is restricted to.
+type WorkloadGrant = model.WorkloadGrant
+
+// WorkloadResolver is the host's hook that decides which account a workload acts
+// as. Returning ErrWorkloadRejected refuses the exchange; any other error is
+// treated as the dependency being unavailable.
+type WorkloadResolver interface {
+	Resolve(ctx context.Context, w Workload) (WorkloadGrant, error)
+}
 
 // The purposes a verification code may be sent for. The set is closed.
 const (

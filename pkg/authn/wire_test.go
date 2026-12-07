@@ -46,6 +46,8 @@ func TestTheNewValueTypesAreTheModelsOwn(t *testing.T) {
 		{reflect.TypeFor[RefreshToken](), reflect.TypeFor[model.RefreshToken]()},
 		{reflect.TypeFor[SendCode](), reflect.TypeFor[model.SendCode]()},
 		{reflect.TypeFor[SSOProvider](), reflect.TypeFor[model.SSOProvider]()},
+		{reflect.TypeFor[Workload](), reflect.TypeFor[model.Workload]()},
+		{reflect.TypeFor[WorkloadGrant](), reflect.TypeFor[model.WorkloadGrant]()},
 	} {
 		if c.root != c.model {
 			t.Errorf("the root's %s is not the model's %s", c.root, c.model)

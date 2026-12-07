@@ -435,6 +435,10 @@ var (
 	// turns it into a 401 and the cause goes to the log.
 	ErrTokenInvalid = errors.New("authn: the access token is not valid")
 
+	// ErrWorkloadRejected reports that the host's WorkloadResolver refused an
+	// identity token. The token endpoint answers invalid_request.
+	ErrWorkloadRejected = errors.New("authn: the host rejected the workload")
+
 	// ErrInvalidGrant reports a refresh token that is not valid or already used,
 	// and a session of a kind that has no refresh token. At the token endpoint it
 	// is invalid_grant.

@@ -59,6 +59,7 @@ var designSentinels = map[string]error{
 	"ErrEmailUncertain": ErrEmailUncertain, "ErrHumanVerificationRequired": ErrHumanVerificationRequired,
 	"ErrHumanProofTooLong": ErrHumanProofTooLong,
 	"ErrInvalidTarget":     ErrInvalidTarget,
+	"ErrWorkloadRejected":  ErrWorkloadRejected,
 }
 
 func declaredSentinels(t *testing.T) []string {
@@ -147,6 +148,14 @@ func TestASentinelSurvivesWrapping(t *testing.T) {
 	}
 	if errors.Is(err, ErrUnavailable) || errors.Is(err, ErrAccountNotFound) {
 		t.Error("a wrapped ErrCleanupIncomplete reads as another sentinel")
+	}
+
+	rejected := fmt.Errorf("outer: %w", fmt.Errorf("inner: %w", ErrWorkloadRejected))
+	if !errors.Is(rejected, ErrWorkloadRejected) {
+		t.Error("a wrapped ErrWorkloadRejected is not found")
+	}
+	if errors.Is(rejected, ErrTokenInvalid) || errors.Is(rejected, ErrUnavailable) {
+		t.Error("a wrapped ErrWorkloadRejected reads as another sentinel")
 	}
 }
 

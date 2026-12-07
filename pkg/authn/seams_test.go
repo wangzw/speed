@@ -255,6 +255,9 @@ var seamSignatures = map[string][]string{
 	"ScopeGuard": {
 		"Covers(endpoint string) bool",
 	},
+	"WorkloadResolver": {
+		"Resolve(ctx context.Context, w Workload) (WorkloadGrant, error)",
+	},
 }
 
 // interfaceMethods reads the interfaces declared in the non-test files of the

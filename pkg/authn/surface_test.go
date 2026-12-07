@@ -528,6 +528,12 @@ var exportedSurface = []string{
 	"field TokenReuseDetected.SessionID",
 	"field Verification.Via",
 	"field VerifyResult.MustChange",
+	"field Workload.Claims",
+	"field Workload.Issuer",
+	"field Workload.Subject",
+	"field WorkloadGrant.Account",
+	"field WorkloadGrant.Attributes",
+	"field WorkloadGrant.BoundTenant",
 	"func AccessFromContext",
 	"func Authenticated",
 	"func Denied",
@@ -889,6 +895,10 @@ var exportedSurface = []string{
 	"type Verification",
 	"type Verifier",
 	"type VerifyResult",
+	"type Workload",
+	"type WorkloadGrant",
+	"type WorkloadResolver",
+	"method WorkloadResolver.Resolve",
 	"var ErrAccessConflict",
 	"var ErrAccountExists",
 	"var ErrAccountLastTenantAdmin",
@@ -975,6 +985,7 @@ var exportedSurface = []string{
 	"var ErrUnsupportedRegion",
 	"var ErrUsernameImmutable",
 	"var ErrUsernameReserved",
+	"var ErrWorkloadRejected",
 	"func IsUsernameShape",
 	"func UsernameShape",
 }
@@ -1020,6 +1031,7 @@ var forbiddenNames = []string{
 // "sub", not the credential backend's subject.
 var forbiddenExceptions = []string{
 	"field External.Subject", "field ExternalLink.Subject", "field ExternalBinding.Subject",
+	"field Workload.Subject",
 }
 
 // surfaceOf type-checks the non-test files of dir and renders the exported
