@@ -2155,3 +2155,140 @@ func TestEachAccessLevelIsPublishedAsItsSecurityRequirement(t *testing.T) {
 		t.Errorf("the public operation carries security %s, want the empty array", public)
 	}
 }
+
+func boolPtr(value bool) *bool { return &value }
+
+// TestAnExportedOperationCarriesTheToolExtension checks that an exported simple
+// operation publishes x-speed-mcp with its hints resolved and both servers in
+// declared order.
+func TestAnExportedOperationCarriesTheToolExtension(t *testing.T) {
+	doc := generate(t, speedhttp.Operations{speedhttp.NewOperation[struct{}, struct{}](
+		"the.module.read", http.MethodGet, "/items", "", "", nil,
+		[]speedhttp.Response{{Status: http.StatusNoContent, Description: "No content"}},
+		speedhttp.ExportTool(speedhttp.Tool{
+			Servers:     []string{"agent", "admin"},
+			Description: "read one item",
+		}),
+	)})
+	operation := operationOfMethod(t, doc, "get")
+	extension, ok := operation[speedhttp.ToolExtensionKey].(map[string]interface{})
+	if !ok {
+		t.Fatalf("the operation carries no %s: %v", speedhttp.ToolExtensionKey, operation)
+	}
+	want := map[string]interface{}{
+		"servers":     []interface{}{"agent", "admin"},
+		"description": "read one item",
+		"read_only":   true,
+		"destructive": false,
+		"idempotent":  true,
+	}
+	if !reflect.DeepEqual(extension, want) {
+		t.Errorf("the extension reads %v, want %v", extension, want)
+	}
+}
+
+// TestAnExportedReplyOperationCarriesTheToolExtension holds the reply form and
+// the omitted members: an empty description and an unset open_world leave their
+// keys out while DELETE resolves destructive and idempotent true.
+func TestAnExportedReplyOperationCarriesTheToolExtension(t *testing.T) {
+	doc := generate(t, speedhttp.Operations{speedhttp.NewReplyOperation[struct{}](
+		"the.module.delete", http.MethodDelete, "/items", "", "", nil,
+		[]speedhttp.Response{{Status: http.StatusNoContent, Description: "No content"}},
+		speedhttp.ExportTool(speedhttp.Tool{Servers: []string{"agent"}}),
+	)})
+	extension, ok := operationOfMethod(t, doc, "delete")[speedhttp.ToolExtensionKey].(map[string]interface{})
+	if !ok {
+		t.Fatalf("the reply operation carries no %s", speedhttp.ToolExtensionKey)
+	}
+	want := map[string]interface{}{
+		"servers":     []interface{}{"agent"},
+		"read_only":   false,
+		"destructive": true,
+		"idempotent":  true,
+	}
+	if !reflect.DeepEqual(extension, want) {
+		t.Errorf("the extension reads %v, want %v", extension, want)
+	}
+}
+
+// TestAnExplicitToolHintOverridesTheMethodDefault checks that a declared pointer
+// wins over the method table and an open world is published when set.
+func TestAnExplicitToolHintOverridesTheMethodDefault(t *testing.T) {
+	doc := generate(t, speedhttp.Operations{speedhttp.NewOperation[struct{}, struct{}](
+		"the.module.read", http.MethodGet, "/items", "", "", nil,
+		[]speedhttp.Response{{Status: http.StatusNoContent, Description: "No content"}},
+		speedhttp.ExportTool(speedhttp.Tool{
+			Servers:   []string{"agent"},
+			ReadOnly:  boolPtr(false),
+			OpenWorld: boolPtr(true),
+		}),
+	)})
+	extension := operationOfMethod(t, doc, "get")[speedhttp.ToolExtensionKey].(map[string]interface{})
+	want := map[string]interface{}{
+		"servers":     []interface{}{"agent"},
+		"read_only":   false,
+		"destructive": false,
+		"idempotent":  true,
+		"open_world":  true,
+	}
+	if !reflect.DeepEqual(extension, want) {
+		t.Errorf("the extension reads %v, want %v", extension, want)
+	}
+}
+
+// TestAnUnexportedOperationCarriesNoToolExtension checks that an operation
+// without the option carries no x-speed-mcp key at all.
+func TestAnUnexportedOperationCarriesNoToolExtension(t *testing.T) {
+	doc := generate(t, speedhttp.Operations{speedhttp.NewOperation[struct{}, struct{}](
+		"the.module.read", http.MethodGet, "/items", "", "", nil,
+		[]speedhttp.Response{{Status: http.StatusNoContent, Description: "No content"}},
+	)})
+	if _, declared := operationOfMethod(t, doc, "get")[speedhttp.ToolExtensionKey]; declared {
+		t.Errorf("an unexported operation carries %s", speedhttp.ToolExtensionKey)
+	}
+}
+
+// TestOnlyTheExportedOperationOfAFragmentCarriesTheToolExtension checks that the
+// extension lands on the exported operation and not on an unexported one of the
+// same fragment.
+func TestOnlyTheExportedOperationOfAFragmentCarriesTheToolExtension(t *testing.T) {
+	doc := generate(t, speedhttp.Operations{
+		speedhttp.NewOperation[struct{}, struct{}]("the.module.read", http.MethodGet, "/items", "", "", nil,
+			[]speedhttp.Response{{Status: http.StatusNoContent, Description: "No content"}},
+			speedhttp.ExportTool(speedhttp.Tool{Servers: []string{"agent"}})),
+		speedhttp.NewOperation[struct{}, struct{}]("the.module.create", http.MethodPost, "/items", "", "", nil,
+			[]speedhttp.Response{{Status: http.StatusNoContent, Description: "No content"}}),
+	})
+	if _, declared := operationOfMethod(t, doc, "get")[speedhttp.ToolExtensionKey]; !declared {
+		t.Errorf("the exported GET carries no %s", speedhttp.ToolExtensionKey)
+	}
+	if _, declared := operationOfMethod(t, doc, "post")[speedhttp.ToolExtensionKey]; declared {
+		t.Errorf("the unexported POST carries %s", speedhttp.ToolExtensionKey)
+	}
+}
+
+// TestGenerateRefusesAnEmptyOperationIdentifier checks that an operation with no
+// operationId is refused.
+func TestGenerateRefusesAnEmptyOperationIdentifier(t *testing.T) {
+	_, err := Generate("the.module", "1.0.0", speedhttp.Operations{speedhttp.NewOperation[struct{}, struct{}](
+		"", http.MethodGet, "/items", "", "", nil,
+		[]speedhttp.Response{{Status: http.StatusNoContent, Description: "No content"}},
+	)})
+	if err == nil {
+		t.Fatal("generating accepted an operation with no identifier")
+	}
+}
+
+// TestGenerateRefusesARepeatedOperationIdentifier checks that two operations
+// sharing one operationId are refused.
+func TestGenerateRefusesARepeatedOperationIdentifier(t *testing.T) {
+	_, err := Generate("the.module", "1.0.0", speedhttp.Operations{
+		speedhttp.NewOperation[struct{}, struct{}]("the.module.item", http.MethodGet, "/items", "", "", nil,
+			[]speedhttp.Response{{Status: http.StatusNoContent, Description: "No content"}}),
+		speedhttp.NewOperation[struct{}, struct{}]("the.module.item", http.MethodPost, "/items", "", "", nil,
+			[]speedhttp.Response{{Status: http.StatusNoContent, Description: "No content"}}),
+	})
+	if err == nil {
+		t.Fatal("generating accepted two operations sharing one identifier")
+	}
+}

@@ -109,6 +109,10 @@ The library's defaults are not the platform's shape, so `Generate` normalises:
   so every nullable field a fragment publishes was declared that way;
 - a parameter's schema does not repeat the parameter's description;
 - response headers carry no `style`;
+- an exported operation carries the `x-speed-mcp` extension (`ToolExtensionKey`)
+  with its hints resolved against its method, from `Tool.Extension`; an
+  operation with no export option carries no such key, and every other byte of
+  its fragment is unchanged;
 - components are named by their Go type without the declaring package's prefix.
 
 Changing a normalisation rule changes the contract bytes for every generated

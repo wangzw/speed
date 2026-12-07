@@ -102,12 +102,24 @@ func Generate(title, version string, operations speedhttp.Operations) ([]byte, e
 
 	bodyNames := map[string]string{}
 	access := map[string]speedhttp.Access{}
+	tools := map[string]speedhttp.Tool{}
+	seenIDs := make(map[string]bool, len(operations))
 	for index, declared := range operations {
 		operation := declared.Descriptor()
+		if operation.ID == "" {
+			return nil, fmt.Errorf("openapigen: the %s %s operation carries no identifier", operation.Method, operation.Path)
+		}
+		if seenIDs[operation.ID] {
+			return nil, fmt.Errorf("openapigen: the operation identifier %q is declared more than once", operation.ID)
+		}
+		seenIDs[operation.ID] = true
 		if operation.Request != nil && operation.Request.Name != "" {
 			bodyNames[operation.ID] = operation.Request.Name
 		}
 		access[operation.ID] = operation.Access
+		if operation.Tool != nil {
+			tools[operation.ID] = *operation.Tool
+		}
 		if operation.Simple && countSuccess(operation.Responses) != 1 {
 			return nil, fmt.Errorf("openapigen: %s: a simple operation must declare exactly one 2xx response", operation.ID)
 		}
@@ -145,7 +157,7 @@ func Generate(title, version string, operations speedhttp.Operations) ([]byte, e
 	if err != nil {
 		return nil, fmt.Errorf("openapigen: writing the fragment: %w", err)
 	}
-	return normalise(raw, bodyNames, access)
+	return normalise(raw, bodyNames, access, tools)
 }
 
 func addParameters(ctx openapi.OperationContext, operation speedhttp.OperationDescriptor) error {
@@ -869,7 +881,7 @@ func ginPathToOpenAPI(path string) string {
 	return strings.Join(segments, "/")
 }
 
-func normalise(raw []byte, bodyNames map[string]string, access map[string]speedhttp.Access) ([]byte, error) {
+func normalise(raw []byte, bodyNames map[string]string, access map[string]speedhttp.Access, tools map[string]speedhttp.Tool) ([]byte, error) {
 	var doc map[string]interface{}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, fmt.Errorf("openapigen: reading the generated fragment: %w", err)
@@ -877,6 +889,9 @@ func normalise(raw []byte, bodyNames map[string]string, access map[string]speedh
 	walk(doc)
 	normaliseSurfaces(doc)
 	if err := applySecurity(doc, access); err != nil {
+		return nil, err
+	}
+	if err := applyTools(doc, tools); err != nil {
 		return nil, err
 	}
 	if err := nameRequestBodies(doc, bodyNames); err != nil {
@@ -927,6 +942,47 @@ func applySecurity(doc map[string]interface{}, access map[string]speedhttp.Acces
 				return fmt.Errorf("openapigen: the %s %s operation carries no declared access level", strings.ToUpper(method), path)
 			}
 			operation["security"] = securityFor(level)
+		}
+	}
+	return nil
+}
+
+// applyTools writes the x-speed-mcp extension of every exported operation, with
+// its hints resolved against the operation's method.
+func applyTools(doc map[string]interface{}, tools map[string]speedhttp.Tool) error {
+	if len(tools) == 0 {
+		return nil
+	}
+	paths, ok := doc["paths"].(map[string]interface{})
+	if !ok {
+		return nil
+	}
+	for path, rawItem := range paths {
+		item, ok := rawItem.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		for _, method := range methodKeys {
+			operation, ok := item[method].(map[string]interface{})
+			if !ok {
+				continue
+			}
+			id, _ := operation["operationId"].(string)
+			tool, exported := tools[id]
+			if !exported {
+				continue
+			}
+			encoded, err := json.Marshal(tool.Extension(method))
+			if err != nil {
+				return fmt.Errorf("openapigen: writing the tool of the %s %s operation: %w",
+					strings.ToUpper(method), path, err)
+			}
+			var value interface{}
+			if err := json.Unmarshal(encoded, &value); err != nil {
+				return fmt.Errorf("openapigen: reading the tool of the %s %s operation: %w",
+					strings.ToUpper(method), path, err)
+			}
+			operation[speedhttp.ToolExtensionKey] = value
 		}
 	}
 	return nil
