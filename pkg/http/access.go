@@ -28,4 +28,5 @@ func Optional() OperationOption { return func(o *operationOptions) { o.access = 
 
 type operationOptions struct {
 	access Access
+	tool   *Tool
 }

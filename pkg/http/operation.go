@@ -42,6 +42,8 @@ type OperationDescriptor struct {
 	Simple bool
 	// Access is the level of caller identity the route admits.
 	Access Access
+	// Tool is the MCP tool export, or nil when the operation is not exported.
+	Tool *Tool
 	// Responses is the closed set of answers, the success one included.
 	Responses []Response
 }
@@ -64,6 +66,8 @@ type Operation[In, Out any] struct {
 	// Access is the level of caller identity the route admits. Its zero value
 	// admits only an identified caller.
 	Access Access
+	// Tool is the MCP tool export, or nil when the operation is not exported.
+	Tool *Tool
 	// Responses is the closed set of answers. Exactly one must be 2xx, and
 	// that one's body is Out.
 	Responses []Response
@@ -101,12 +105,13 @@ func NewOperation[In, Out any](
 		Description: description,
 		Request:     request,
 		Access:      options.access,
+		Tool:        options.tool,
 		Responses:   responses,
 	}
 }
 
 // OperationOption sets one thing about an operation beyond its shape: the access level
-// its route admits.
+// its route admits or the MCP tool it exports.
 type OperationOption func(*operationOptions)
 
 func resolveOptions(opts []OperationOption) operationOptions {
@@ -117,6 +122,7 @@ func resolveOptions(opts []OperationOption) operationOptions {
 	if !options.access.Valid() {
 		panic(fmt.Sprintf("http: the operation declares the access level %d, which is not one of the declared levels", options.access))
 	}
+	validateTool(options.tool)
 	return options
 }
 
@@ -147,6 +153,7 @@ func (o Operation[In, Out]) Descriptor() OperationDescriptor {
 		SuccessBody:   body,
 		Simple:        true,
 		Access:        o.Access,
+		Tool:          cloneToolPtr(o.Tool),
 		Responses:     o.Responses,
 	}
 }
@@ -174,6 +181,8 @@ type ReplyOperation[In any] struct {
 	// Access is the level of caller identity the route admits. Its zero value
 	// admits only an identified caller.
 	Access Access
+	// Tool is the MCP tool export, or nil when the operation is not exported.
+	Tool *Tool
 	// Responses is the closed set of answers.
 	Responses []Response
 }
@@ -195,6 +204,7 @@ func NewReplyOperation[In any](
 		Description: description,
 		Request:     request,
 		Access:      options.access,
+		Tool:        options.tool,
 		Responses:   responses,
 	}
 }
@@ -215,6 +225,7 @@ func (o ReplyOperation[In]) Descriptor() OperationDescriptor {
 		SuccessBody:   nil,
 		Simple:        false,
 		Access:        o.Access,
+		Tool:          cloneToolPtr(o.Tool),
 		Responses:     o.Responses,
 	}
 }
