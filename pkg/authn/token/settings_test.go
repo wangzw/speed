@@ -52,9 +52,11 @@ func TestTheSettingDomainsAdmitTheirBounds(t *testing.T) {
 }
 
 // TestEachSettingReadsAsItsDefaultWithoutAStore holds that an assembly with no
-// settings store runs on the declared defaults.
+// settings store runs on the declared defaults, and that an absent store is not
+// a fault: reading every setting logs nothing.
 func TestEachSettingReadsAsItsDefaultWithoutAStore(t *testing.T) {
-	r := newSettingReader(slog.Default())
+	logs := &logBuffer{}
+	r := newSettingReader(logs.logger())
 	if got := r.accessTTL(); got != defaults.AccessTTL {
 		t.Errorf("access-ttl read %v, want the default %v", got, defaults.AccessTTL)
 	}
@@ -66,6 +68,9 @@ func TestEachSettingReadsAsItsDefaultWithoutAStore(t *testing.T) {
 	}
 	if got := r.refreshGrace(); got != defaults.RefreshGrace {
 		t.Errorf("refresh-grace read %v, want the default %v", got, defaults.RefreshGrace)
+	}
+	if got := logs.String(); got != "" {
+		t.Errorf("reading the defaults without a store logged %q, want no line", got)
 	}
 }
 
@@ -115,12 +120,21 @@ func TestASettingOutsideItsDomainReadsAsTheDefault(t *testing.T) {
 }
 
 // TestASettingThatCannotBeReadReadsAsTheDefault holds the failure direction: a
-// read error is not served as the stored value, the declared default is used.
+// read error is not served as the stored value, the declared default is used,
+// and the fault is reported at Error naming the setting.
 func TestASettingThatCannotBeReadReadsAsTheDefault(t *testing.T) {
-	reader := newSettingReader(slog.Default())
+	logs := &logBuffer{}
+	reader := newSettingReader(logs.logger())
 	reader.store = &steerStore{errKey: leewayPath, err: errors.New("boom")}
 	if got := reader.leeway(); got != defaults.Leeway {
 		t.Errorf("an unreadable leeway read %v, want the default %v", got, defaults.Leeway)
+	}
+	line := logs.String()
+	if !strings.Contains(line, "level=ERROR") {
+		t.Errorf("the failed read was not reported at Error:\n%s", line)
+	}
+	if !strings.Contains(line, leewayPath) {
+		t.Errorf("the Error line does not name the setting %s:\n%s", leewayPath, line)
 	}
 }
 
