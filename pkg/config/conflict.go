@@ -80,7 +80,7 @@ func (m *manifest) declareSections(module, namespace string) error {
 	}
 	for _, path := range append(ancestors(namespace), namespace) {
 		if item, taken := m.byPath[path]; taken {
-			return sectionLeafConflict(item.module, item.path, module, path)
+			return sectionLeafConflict(item.module, item.path, module)
 		}
 		if _, taken := m.sections[path]; !taken {
 			m.sections[path] = module
@@ -126,7 +126,7 @@ func (m *manifest) checkPath(item *manifestItem) error {
 			ErrConfigConflict, other.module, item.module, item.path)
 	}
 	if section, taken := m.sections[item.path]; taken {
-		return sectionLeafConflict(section, item.path, item.module, item.path)
+		return sectionLeafConflict(section, item.path, item.module)
 	}
 	if other, taken := m.interior[item.path]; taken {
 		return pathIntersects(other, other.path, item, item.path)
@@ -146,7 +146,7 @@ func pathIntersects(first *manifestItem, firstPath string, second *manifestItem,
 		ErrConfigConflict, first.module, firstPath, second.module, secondPath)
 }
 
-func sectionLeafConflict(sectionModule, sectionPath, itemModule, itemPath string) error {
+func sectionLeafConflict(sectionModule, sectionPath, itemModule string) error {
 	first, second := sectionModule, itemModule
 	if second < first {
 		first, second = second, first
