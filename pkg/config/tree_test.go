@@ -286,6 +286,38 @@ func TestTheLocatorVariableIsReadFromTheProcessEnvironment(t *testing.T) {
 	}
 }
 
+// TestAClientNodeTakesNoModuleAndStaysOutOfTheLayers checks that a client command holds no participant and is not walked for flag binding.
+func TestAClientNodeTakesNoModuleAndStaysOutOfTheLayers(t *testing.T) {
+	a, _, _ := treeApp(treeRegistry(t, &treeRun{}, nil))
+	a.Root().Include("cache")
+	params := struct{ Project string }{}
+	submit := a.Root().Sub("task").Sub("submit")
+	submit.Client(ClientSpec{
+		Params: &params,
+		Items:  map[string]Item{"project": {Origins: OriginFlag, FlagName: "project"}},
+	}, nil)
+
+	p := planOf(t, a)
+	node := p.selected([]string{"task", "submit"})
+	if node.decl.client == nil {
+		t.Fatalf("the selected node is %q rather than the client command", node.decl.path())
+	}
+	if got := node.participants; len(got) != 0 {
+		t.Errorf("the client node assembles %v, want no module at all", got)
+	}
+	if got := node.added(); len(got) != 0 {
+		t.Errorf("the client node registers %v, want no module at all", got)
+	}
+	if got := node.flagModules(); len(got) != 0 {
+		t.Errorf("the client node carries the flags of %v, want only its own", got)
+	}
+	for _, walked := range p.allNodes() {
+		if walked.decl == submit {
+			t.Errorf("allNodes returned the client command %q", submit.path())
+		}
+	}
+}
+
 // TestTheReservedArgumentCarriesItsOwnPlaceholder checks that the reserved argument carries its own placeholder.
 func TestTheReservedArgumentCarriesItsOwnPlaceholder(t *testing.T) {
 	a, stdout, _ := treeApp(treeRegistry(t, &treeRun{}, nil), "--help")

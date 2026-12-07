@@ -59,7 +59,16 @@ func unclaimedEnvVariables(m *manifest, values map[string]string) []unclaimedEnv
 		if _, claimed := m.byEnv[name]; claimed {
 			continue
 		}
-		unclaimed = append(unclaimed, unclaimedEnv{name: name, declared: unreachable[name]})
+		if declared, unreachable := unreachable[name]; unreachable {
+			unclaimed = append(unclaimed, unclaimedEnv{name: name, declared: declared})
+			continue
+		}
+		// A client command's name hides the "unclaimed" report only, not the one
+		// naming a path whose origins exclude the environment.
+		if _, claimed := m.clientEnv[name]; claimed {
+			continue
+		}
+		unclaimed = append(unclaimed, unclaimedEnv{name: name})
 	}
 	slices.SortFunc(unclaimed, func(a, b unclaimedEnv) int { return strings.Compare(a.name, b.name) })
 	return unclaimed

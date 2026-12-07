@@ -453,7 +453,7 @@ speed 不引入进程边界。宿主是单一进程，注册表与全部模块�
 | 模块 | 状态 |
 |---|---|
 | [core](modules/design-core.md) | 已实现 |
-| [config](modules/design-config.md) | 部分实现 |
+| [config](modules/design-config.md) | 已实现 |
 | [log](modules/design-log.md) | 已实现 |
 | [db](modules/design-db.md) | 已实现 |
 | [http](modules/http/design-http.md) | 部分实现 |

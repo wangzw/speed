@@ -62,8 +62,10 @@ import _ "github.com/vislake/speed/pkg/config/format/yaml"
 
 ## Client commands
 
-A command-tree node is either a server command or a client command. A client
-command is declared by `Command.Client` (`pkg/config/clientcmd.go`).
+A command-tree node is either a server command or a client command. A server
+command includes modules, loads configuration and drives the registry; a
+client command does none of these. It is a leaf with arguments and positional
+arguments of its own, declared by `Command.Client` (`pkg/config/clientcmd.go`).
 
 - **A client command is declared once, on a node that has nothing under it.**
   It must have no subcommands, no inclusions and no `Do` when `Client` is

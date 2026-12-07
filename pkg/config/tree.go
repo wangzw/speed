@@ -21,6 +21,8 @@ type planNode struct {
 	// participants is the drive's set, deduplicated and in name order; an empty set is an empty slice, never nil.
 	participants  []string
 	declaringOnly []collectedModule
+	// clientPlan is set on a client node and nil on a server command.
+	clientPlan *clientPlan
 }
 
 type plan struct {
@@ -42,12 +44,17 @@ func (a *App) compile(l *loader) (*plan, error) {
 	}
 	p.root = root
 
-	root.cmd.PersistentFlags().String(locatorFlag, "", locatorUsage)
-	p.locator = root.cmd.PersistentFlags().Lookup(locatorFlag)
+	if root.decl.client == nil {
+		root.cmd.PersistentFlags().String(locatorFlag, "", locatorUsage)
+		p.locator = root.cmd.PersistentFlags().Lookup(locatorFlag)
+	}
 	return p, nil
 }
 
 func (a *App) assemble(l *loader, p *plan, decl *Command, parent *planNode, mods []core.Module) (*planNode, error) {
+	if decl.client != nil {
+		return a.assembleClient(l, p, decl, parent)
+	}
 	participants, declaringOnly, err := a.setsOf(decl, parent, mods)
 	if err != nil {
 		return nil, err
@@ -87,6 +94,83 @@ func (a *App) assemble(l *loader, p *plan, decl *Command, parent *planNode, mods
 		node.cmd.AddCommand(childNode.cmd)
 	}
 	return node, nil
+}
+
+// assembleClient builds the leaf of a client command: its own argument set, its
+// positional arguments and the action that replaces the loading and the drive.
+func (a *App) assembleClient(l *loader, p *plan, decl *Command, parent *planNode) (*planNode, error) {
+	spec := decl.client.spec
+	leaves, err := expandSchema(decl.path(), Schema{
+		Mounts: []Mount{{Value: spec.Params}},
+		Items:  spec.Items,
+	}, "")
+	if err != nil {
+		return nil, err
+	}
+	client := &clientPlan{
+		spec:   spec,
+		byPath: make(map[string]*manifestItem, len(leaves)),
+		argAt:  make(map[string]int, len(spec.Args)),
+		manual: parent != nil,
+	}
+	for _, leaf := range leaves {
+		client.byPath[leaf.path] = leaf
+	}
+	for at, arg := range spec.Args {
+		client.argAt[arg.Path] = at
+	}
+	client.flags = newClientFlags(decl, leaves)
+	client.flagUsage = client.flags.FlagUsages()
+
+	node := &planNode{
+		decl:         decl,
+		parent:       parent,
+		participants: []string{},
+		clientPlan:   client,
+	}
+	node.cmd = &cobra.Command{
+		Use:                   clientUse(decl, spec),
+		Short:                 spec.Short,
+		Long:                  spec.Long,
+		SilenceUsage:          true,
+		DisableFlagsInUseLine: true,
+	}
+	node.cmd.Flags().AddFlagSet(client.flags)
+	if client.manual {
+		// cobra merges an ancestor's persistent flags into a command before
+		// parsing it, so this command parses its own argument set in runClient.
+		node.cmd.DisableFlagParsing = true
+		node.cmd.Args = cobra.ArbitraryArgs
+	} else {
+		node.cmd.Args = clientArgs(decl, spec)
+	}
+	node.cmd.SetHelpFunc(clientHelp(node))
+	node.cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		return a.runClient(cmd.Context(), l, node, args)
+	}
+	p.byCommand[node.cmd] = node
+	return node, nil
+}
+
+// shadowInheritedFlags gives a nested client command a hidden flag for every
+// persistent flag an ancestor declares. The command never parses these, and
+// they only keep the completion machinery from offering an ancestor's flag
+// that the client command rejects.
+func (p *plan) shadowInheritedFlags() {
+	for _, node := range p.byCommand {
+		if node.clientPlan == nil || !node.clientPlan.manual {
+			continue
+		}
+		for parent := node.cmd.Parent(); parent != nil; parent = parent.Parent() {
+			parent.PersistentFlags().VisitAll(func(flag *pflag.Flag) {
+				if node.cmd.Flags().Lookup(flag.Name) != nil {
+					return
+				}
+				node.cmd.Flags().Bool(flag.Name, false, "")
+				_ = node.cmd.Flags().MarkHidden(flag.Name)
+			})
+		}
+	}
 }
 
 func (a *App) setsOf(decl *Command, parent *planNode, mods []core.Module) (
@@ -176,10 +260,13 @@ func includedAt(c *Command, mods []core.Module) []string {
 }
 
 func (p *plan) allNodes() []*planNode {
-	out := []*planNode{p.root}
+	var out []*planNode
+	if p.root.decl.client == nil {
+		out = append(out, p.root)
+	}
 	for at := 0; at < len(out); at++ {
 		for _, child := range out[at].cmd.Commands() {
-			if node, declared := p.byCommand[child]; declared {
+			if node, declared := p.byCommand[child]; declared && node.decl.client == nil {
 				out = append(out, node)
 			}
 		}
@@ -188,6 +275,9 @@ func (p *plan) allNodes() []*planNode {
 }
 
 func (n *planNode) added() []string {
+	if n.decl.client != nil {
+		return nil
+	}
 	if n.parent == nil {
 		return n.flagModules()
 	}
@@ -235,6 +325,9 @@ func (p *plan) collectedAt(cmd *cobra.Command) []string {
 }
 
 func (n *planNode) flagModules() []string {
+	if n.decl.client != nil {
+		return nil
+	}
 	out := slices.Clone(n.participants)
 	for _, d := range n.declaringOnly {
 		if d.withFlags {

@@ -54,8 +54,11 @@ func NewApp(reg *core.Registry) *App {
 func (a *App) Root() *Command { return a.root }
 
 // Execute runs the tree: it assembles the commands, reads the command line,
-// loads the configuration of the selected command, supplies the reader to the
-// config module and drives the lifecycle as that command asked.
+// loads the configuration of the selected server command, supplies the reader
+// to the config module and drives the lifecycle as that command asked. A
+// selected client command instead runs its action against its own parsed
+// arguments, loading no configuration and driving nothing, and returns the
+// action's error as is.
 //
 // Help, and a command line, primary source or validation failure, end the run
 // before the drive begins and return nil or the error. The lifecycle is driven
@@ -81,6 +84,9 @@ func (a *App) Execute(ctx context.Context) error {
 	root.SetOut(a.stdout)
 	root.SetErr(a.stderr)
 	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
+		if node, declared := p.byCommand[cmd]; declared && node.decl.client != nil {
+			return clientCommandLineError(node, err)
+		}
 		return l.ClassifyParseError(err, p.collectedAt(cmd))
 	})
 
@@ -90,6 +96,7 @@ func (a *App) Execute(ctx context.Context) error {
 			return a.reportEarly(err)
 		}
 	}
+	p.shadowInheritedFlags()
 	root.InitDefaultHelpCmd()
 	return root.ExecuteContext(ctx)
 }

@@ -1,16 +1,22 @@
 package config
 
 import (
+	"context"
 	"errors"
+	"os"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/vislake/speed/pkg/core"
 )
 
 func validateClientSpec(t *testing.T, m *manifest, spec ClientSpec) error {
 	t.Helper()
 	c := &Command{use: "app"}
 	c.Client(spec, nil)
-	return validateClient(m, c)
+	_, err := validateClient(m, c)
+	return err
 }
 
 func rejectsClientSpec(t *testing.T, m *manifest, spec ClientSpec, class error, want string) {
@@ -313,5 +319,765 @@ func TestExecuteSurfacesAClientEnvironmentConflict(t *testing.T) {
 	err := executesWithoutPanicking(t, a)
 	if !errors.Is(err, ErrConfigConflict) {
 		t.Fatalf("Execute returned %v, want the client environment name's ErrConfigConflict", err)
+	}
+}
+
+// TestAClientCommandRunsWithoutLoadingOrDriving checks that a client command skips the loader, the supplied reader and the drive.
+func TestAClientCommandRunsWithoutLoadingOrDriving(t *testing.T) {
+	run := &treeRun{}
+	reg := treeRegistry(t, run, nil)
+	t.Setenv("MYAPP_CONFIG", "nosuchscheme://nowhere")
+	params := struct{ Project string }{}
+	acted := false
+	a, _, _ := treeApp(reg, "task", "submit")
+	a.Root().Sub("task").Sub("submit").Client(ClientSpec{
+		Params: &params,
+		Items:  map[string]Item{"project": {Origins: OriginFlag, FlagName: "project"}},
+	}, func(context.Context, Invocation) error {
+		acted = true
+		return nil
+	})
+
+	if err := executesWithoutPanicking(t, a); err != nil {
+		t.Fatalf("the client run failed: %v", err)
+	}
+	if !acted {
+		t.Fatal("the client command's action did not run")
+	}
+	if len(run.steps) != 0 {
+		t.Fatalf("%v ran under a client command", run.steps)
+	}
+	if _, err := reg.Resolve((*Reader)(nil)); !errors.Is(err, core.ErrMissingProvider) {
+		t.Errorf("the reader is in the registry (%v), and a client command supplies nothing", err)
+	}
+}
+
+// TestAClientCommandLayersCommandLineThenEnvironmentThenFieldValue checks the precedence of the three sources.
+func TestAClientCommandLayersCommandLineThenEnvironmentThenFieldValue(t *testing.T) {
+	type params struct {
+		Project string
+		Server  string
+		Text    string
+	}
+	run := func(t *testing.T, env string, args ...string) params {
+		t.Helper()
+		reg := treeRegistry(t, &treeRun{}, nil)
+		if env != "" {
+			name, value, _ := strings.Cut(env, "=")
+			t.Setenv(name, value)
+		}
+		got := params{}
+		prototype := params{Project: "field-project", Server: "field-server"}
+		a, _, _ := treeApp(reg, args...)
+		a.Root().Sub("task").Sub("submit").Client(ClientSpec{
+			Params: &prototype,
+			Items: map[string]Item{
+				"project": {Origins: OriginFlag, FlagName: "project"},
+				"server":  {Origins: OriginFlag | OriginEnv, FlagName: "server", EnvName: "MYAPP_TASK_SERVER"},
+			},
+			Args: []Arg{{Path: "text", Name: "TEXT", Required: true}},
+		}, func(_ context.Context, in Invocation) error { return in.Decode(&got) })
+		if err := a.Execute(t.Context()); err != nil {
+			t.Fatalf("the client run failed: %v", err)
+		}
+		return got
+	}
+
+	if got := run(t, "", "task", "submit", "hello"); got != (params{Project: "field-project", Server: "field-server", Text: "hello"}) {
+		t.Errorf("with nothing given the command read %+v, want the field values and the positional", got)
+	}
+	if got := run(t, "MYAPP_TASK_SERVER=env-server", "task", "submit", "hello"); got.Server != "env-server" {
+		t.Errorf("the environment gave server %q, want it to beat the field value", got.Server)
+	}
+	if got := run(t, "MYAPP_TASK_SERVER=env-server", "task", "submit", "--server=flag-server", "--project=flag-project", "hello"); got.Server != "flag-server" || got.Project != "flag-project" {
+		t.Errorf("the command line read %+v, want the flags to beat the environment and the field value", got)
+	}
+}
+
+// TestAClientCommandReadsTheEnvironmentSnapshotTakenAtExecuteStart checks that a later change to the process environment does not reach Decode.
+func TestAClientCommandReadsTheEnvironmentSnapshotTakenAtExecuteStart(t *testing.T) {
+	reg := treeRegistry(t, &treeRun{}, nil)
+	t.Setenv("MYAPP_TASK_SERVER", "at-start")
+	got := ""
+	params := struct{ Server string }{}
+	a, _, _ := treeApp(reg, "task", "submit")
+	a.Root().Sub("task").Sub("submit").Client(ClientSpec{
+		Params: &params,
+		Items:  map[string]Item{"server": {Origins: OriginEnv, EnvName: "MYAPP_TASK_SERVER"}},
+	}, func(_ context.Context, in Invocation) error {
+		if err := os.Setenv("MYAPP_TASK_SERVER", "changed"); err != nil {
+			return err
+		}
+		var read struct{ Server string }
+		if err := in.Decode(&read); err != nil {
+			return err
+		}
+		got = read.Server
+		return nil
+	})
+
+	if err := a.Execute(t.Context()); err != nil {
+		t.Fatalf("the client run failed: %v", err)
+	}
+	if got != "at-start" {
+		t.Errorf("the command read %q, want the snapshot taken when Execute began", got)
+	}
+}
+
+// TestAClientCommandRaisesMissingRequiredOnlyAtDecode checks that a missing value does not fail the run before the action reads it.
+func TestAClientCommandRaisesMissingRequiredOnlyAtDecode(t *testing.T) {
+	check := func(t *testing.T, spec ClientSpec, target any) {
+		t.Helper()
+		reg := treeRegistry(t, &treeRun{}, nil)
+		ran := false
+		a, _, _ := treeApp(reg, "task", "submit")
+		a.Root().Sub("task").Sub("submit").Client(spec, func(_ context.Context, in Invocation) error {
+			ran = true
+			return in.Decode(target)
+		})
+		err := executesWithoutPanicking(t, a)
+		if !ran {
+			t.Fatal("the action did not run, so requiredness was judged before Decode")
+		}
+		if !errors.Is(err, ErrMissingRequired) {
+			t.Fatalf("Decode returned %v, want ErrMissingRequired", err)
+		}
+	}
+
+	t.Run("a flag", func(t *testing.T) {
+		params := struct{ Project string }{}
+		check(t, ClientSpec{
+			Params: &params,
+			Items:  map[string]Item{"project": {Origins: OriginFlag, FlagName: "project", Required: true}},
+		}, &struct{ Project string }{})
+	})
+	t.Run("an environment variable", func(t *testing.T) {
+		params := struct{ Server string }{}
+		check(t, ClientSpec{
+			Params: &params,
+			Items:  map[string]Item{"server": {Origins: OriginEnv, EnvName: "MYAPP_TASK_SERVER", Required: true}},
+		}, &struct{ Server string }{})
+	})
+	t.Run("a positional", func(t *testing.T) {
+		params := struct{ Text string }{}
+		check(t, ClientSpec{
+			Params: &params,
+			Args:   []Arg{{Path: "text", Name: "TEXT", Required: true}},
+		}, &struct{ Text string }{})
+	})
+}
+
+// TestAClientCommandRejectsExtraPositionals checks that a positional the declaration does not name is a malformed command line.
+func TestAClientCommandRejectsExtraPositionals(t *testing.T) {
+	reg := treeRegistry(t, &treeRun{}, nil)
+	params := struct{ Text string }{}
+	ran := false
+	a, _, _ := treeApp(reg, "task", "submit", "one", "two")
+	a.Root().Sub("task").Sub("submit").Client(ClientSpec{
+		Params: &params,
+		Args:   []Arg{{Path: "text", Name: "TEXT"}},
+	}, func(context.Context, Invocation) error {
+		ran = true
+		return nil
+	})
+
+	err := executesWithoutPanicking(t, a)
+	if !errors.Is(err, ErrMalformedCommandLine) {
+		t.Fatalf("two positionals where one is declared returned %v, want ErrMalformedCommandLine", err)
+	}
+	if ran {
+		t.Error("the action ran although the command line did not fit it")
+	}
+}
+
+// TestAClientCommandCollectsTheRestIntoAVariadic checks that a variadic positional takes every remaining word.
+func TestAClientCommandCollectsTheRestIntoAVariadic(t *testing.T) {
+	reg := treeRegistry(t, &treeRun{}, nil)
+	params := struct {
+		Text string
+		Tags []string
+	}{}
+	var got struct {
+		Text string
+		Tags []string
+	}
+	a, _, _ := treeApp(reg, "task", "submit", "hello", "a", "b", "c")
+	a.Root().Sub("task").Sub("submit").Client(ClientSpec{
+		Params: &params,
+		Args: []Arg{
+			{Path: "text", Name: "TEXT", Required: true},
+			{Path: "tags", Name: "TAG", Variadic: true},
+		},
+	}, func(_ context.Context, in Invocation) error { return in.Decode(&got) })
+
+	if err := a.Execute(t.Context()); err != nil {
+		t.Fatalf("the client run failed: %v", err)
+	}
+	if got.Text != "hello" || !slices.Equal(got.Tags, []string{"a", "b", "c"}) {
+		t.Errorf("the command read %+v, want the first word and the rest in the variadic", got)
+	}
+}
+
+// TestAClientCommandRejectsAFlagOfACommandAboveIt checks that an inherited flag is an unknown key with a client-specific message.
+func TestAClientCommandRejectsAFlagOfACommandAboveIt(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		args []string
+		add  func(*App)
+	}{
+		{name: "the config locator", args: []string{"task", "submit", "--config=file:///etc/app.yaml"}},
+		{
+			name: "a module the command above takes in",
+			args: []string{"task", "submit", "--cache-addr=x"},
+			add:  func(a *App) { a.Root().Include("cache") },
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			reg := treeRegistry(t, &treeRun{}, nil)
+			params := struct{ Project string }{}
+			ran := false
+			a, _, _ := treeApp(reg, c.args...)
+			if c.add != nil {
+				c.add(a)
+			}
+			a.Root().Sub("task").Sub("submit").Client(ClientSpec{
+				Params: &params,
+				Items:  map[string]Item{"project": {Origins: OriginFlag, FlagName: "project"}},
+			}, func(context.Context, Invocation) error {
+				ran = true
+				return nil
+			})
+
+			err := executesWithoutPanicking(t, a)
+			if !errors.Is(err, ErrUnknownKey) {
+				t.Fatalf("an inherited flag returned %v, want ErrUnknownKey", err)
+			}
+			if !strings.Contains(err.Error(), "client command") {
+				t.Errorf("the rejection reads %q, which is not about a client command", err)
+			}
+			if ran {
+				t.Error("the action ran although the command line carried a flag it does not take")
+			}
+		})
+	}
+}
+
+// TestAClientCommandsHelpShowsItsUsageAndRequiredMark checks the usage line, the required mark and the absence of inherited flags.
+func TestAClientCommandsHelpShowsItsUsageAndRequiredMark(t *testing.T) {
+	reg := treeRegistry(t, &treeRun{}, nil)
+	params := struct {
+		Project string
+		Text    string
+		Tags    []string
+	}{}
+	a, stdout, _ := treeApp(reg, "help", "task", "submit")
+	a.Root().Include("cache")
+	a.Root().Sub("task").Sub("submit").Client(ClientSpec{
+		Short:  "submit a task",
+		Long:   "Submit a task for execution.",
+		Params: &params,
+		Items: map[string]Item{"project": {
+			Origins: OriginFlag, FlagName: "project", Description: "the project", Required: true,
+		}},
+		Args: []Arg{
+			{Path: "text", Name: "TEXT", Required: true},
+			{Path: "tags", Name: "TAG", Variadic: true},
+		},
+	}, nil)
+
+	if err := a.Execute(t.Context()); err != nil {
+		t.Fatalf("asking for help returned %v", err)
+	}
+	help := stdout.String()
+	if !strings.Contains(help, "Submit a task for execution.") {
+		t.Errorf("the help reads\n%s\nand does not show Long", help)
+	}
+	if !strings.Contains(help, "app task submit TEXT TAG...") {
+		t.Errorf("the help reads\n%s\nand carries no usage line with the positional placeholders", help)
+	}
+	if !strings.Contains(help, "(required)") {
+		t.Errorf("the help reads\n%s\nand does not mark the required argument", help)
+	}
+	for _, hidden := range []string{"--config", "--cache-addr"} {
+		if strings.Contains(help, hidden) {
+			t.Errorf("the help reads\n%s\nand lists %s, which belongs to a command above", help, hidden)
+		}
+	}
+}
+
+// TestClientHelpFallsBackToShortWhenLongIsEmpty checks that the command's own help shows Short in its body when it declares no Long.
+func TestClientHelpFallsBackToShortWhenLongIsEmpty(t *testing.T) {
+	reg := treeRegistry(t, &treeRun{}, nil)
+	params := struct{ Project string }{}
+	a, stdout, _ := treeApp(reg, "help", "task", "submit")
+	a.Root().Sub("task").Sub("submit").Client(ClientSpec{
+		Short:  "submit a task",
+		Params: &params,
+		Items:  map[string]Item{"project": {Origins: OriginFlag, FlagName: "project"}},
+	}, nil)
+
+	if err := a.Execute(t.Context()); err != nil {
+		t.Fatalf("asking for help returned %v", err)
+	}
+	if help := stdout.String(); !strings.HasPrefix(help, "submit a task\n\n") {
+		t.Errorf("the help reads\n%s\nand does not open with Short", help)
+	}
+}
+
+// TestAClientCommandsActionErrorComesBackAsIs checks that the action's failure is neither classified nor wrapped.
+func TestAClientCommandsActionErrorComesBackAsIs(t *testing.T) {
+	reg := treeRegistry(t, &treeRun{}, nil)
+	params := struct{ Project string }{}
+	boom := errors.New("the task service is unavailable")
+	a, _, _ := treeApp(reg, "task", "submit")
+	a.Root().Sub("task").Sub("submit").Client(ClientSpec{
+		Params: &params,
+		Items:  map[string]Item{"project": {Origins: OriginFlag, FlagName: "project"}},
+	}, func(context.Context, Invocation) error { return boom })
+
+	err := executesWithoutPanicking(t, a)
+	if !errors.Is(err, boom) {
+		t.Fatalf("Execute returned %v, want the action's error itself", err)
+	}
+	for _, sentinel := range []error{ErrUnknownKey, ErrMalformedCommandLine, ErrMissingRequired, ErrConfigConflict, ErrInvalidSchema} {
+		if errors.Is(err, sentinel) {
+			t.Errorf("the action's error was classified as %v", sentinel)
+		}
+	}
+}
+
+// TestAManifestConflictStillFailsAClientRun checks that the static checks of the binary run before a client action.
+func TestAManifestConflictStillFailsAClientRun(t *testing.T) {
+	reg := treeRegistry(t, &treeRun{}, nil)
+	reg.Register(declaring("clone", Schema{Namespace: "cache", Mounts: []Mount{{Value: &treeAddr{}}}}))
+	params := struct{ Project string }{}
+	ran := false
+	a, _, _ := treeApp(reg, "task", "submit")
+	a.Root().Sub("task").Sub("submit").Client(ClientSpec{
+		Params: &params,
+		Items:  map[string]Item{"project": {Origins: OriginFlag, FlagName: "project"}},
+	}, func(context.Context, Invocation) error {
+		ran = true
+		return nil
+	})
+
+	if err := executesWithoutPanicking(t, a); !errors.Is(err, ErrConfigConflict) {
+		t.Fatalf("a conflicting declaration let the run return %v, want ErrConfigConflict", err)
+	}
+	if ran {
+		t.Error("the action ran although the binary's declarations conflict")
+	}
+}
+
+// TestAClientEnvironmentNameIsNotReportedUnclaimed checks that a client name counts as claimed by a server command's diagnostic.
+func TestAClientEnvironmentNameIsNotReportedUnclaimed(t *testing.T) {
+	reg := treeRegistry(t, &treeRun{}, nil)
+	t.Setenv("MYAPP_TASK_SERVER", "set")
+	t.Setenv("MYAPP_NOBODY_READS", "set")
+	params := struct{ Server string }{}
+	a, _, stderr := treeApp(reg, "version")
+	a.Root().Sub("version").Do(core.StagePrepare, nil)
+	a.Root().Sub("task").Sub("submit").Client(ClientSpec{
+		Params: &params,
+		Items:  map[string]Item{"server": {Origins: OriginEnv, EnvName: "MYAPP_TASK_SERVER"}},
+	}, nil)
+
+	if err := a.Execute(t.Context()); err != nil {
+		t.Fatalf("the server run failed: %v", err)
+	}
+	report := stderr.String()
+	if strings.Contains(report, "MYAPP_TASK_SERVER") {
+		t.Errorf("the diagnostics read\n%s\nand report a name a client command reads", report)
+	}
+	if !strings.Contains(report, "MYAPP_NOBODY_READS") {
+		t.Errorf("the diagnostics read\n%s\nand miss a name nothing claims", report)
+	}
+}
+
+// TestAClientCommandCanBeTheRoot checks that Client works on the root node.
+func TestAClientCommandCanBeTheRoot(t *testing.T) {
+	reg := treeRegistry(t, &treeRun{}, nil)
+	params := struct {
+		Project string
+		Text    string
+	}{}
+	var got struct {
+		Project string
+		Text    string
+	}
+	a, _, _ := treeApp(reg, "--project=p", "hello")
+	a.Root().Client(ClientSpec{
+		Params: &params,
+		Items:  map[string]Item{"project": {Origins: OriginFlag, FlagName: "project"}},
+		Args:   []Arg{{Path: "text", Name: "TEXT", Required: true}},
+	}, func(_ context.Context, in Invocation) error { return in.Decode(&got) })
+
+	if err := a.Execute(t.Context()); err != nil {
+		t.Fatalf("the root client run failed: %v", err)
+	}
+	if got.Project != "p" || got.Text != "hello" {
+		t.Errorf("the root client read %+v, want the flag and the positional", got)
+	}
+}
+
+// TestInvocationDecodeLeavesUndeclaredFieldsAlone checks that a target may carry fields outside Params.
+func TestInvocationDecodeLeavesUndeclaredFieldsAlone(t *testing.T) {
+	reg := treeRegistry(t, &treeRun{}, nil)
+	params := struct{ Project string }{}
+	got := struct {
+		Project string
+		Extra   string
+	}{Extra: "keep"}
+	a, _, _ := treeApp(reg, "task", "submit", "--project=p")
+	a.Root().Sub("task").Sub("submit").Client(ClientSpec{
+		Params: &params,
+		Items:  map[string]Item{"project": {Origins: OriginFlag, FlagName: "project"}},
+	}, func(_ context.Context, in Invocation) error { return in.Decode(&got) })
+
+	if err := a.Execute(t.Context()); err != nil {
+		t.Fatalf("the client run failed: %v", err)
+	}
+	if got.Project != "p" {
+		t.Errorf("the target read project %q, want the command line's value", got.Project)
+	}
+	if got.Extra != "keep" {
+		t.Errorf("the target read extra %q, and a path the command does not declare leaves it alone", got.Extra)
+	}
+}
+
+type levelCarrier struct{ Level string }
+
+func levelModule() core.Module {
+	return declaring("leveler", Schema{
+		Namespace: "leveler",
+		Mounts:    []Mount{{Value: &levelCarrier{}}},
+		Items:     map[string]Item{"level": {Origins: OriginFlag, FlagName: "level", FlagShort: "l"}},
+	})
+}
+
+// TestAClientCommandParsesOnlyItsOwnFlags checks that an ancestor's persistent flags never take part in parsing a client command line, and that the command's own short name may equal one of them.
+func TestAClientCommandParsesOnlyItsOwnFlags(t *testing.T) {
+	newApp := func(t *testing.T, args ...string) (*App, *strings.Builder) {
+		t.Helper()
+		reg := treeRegistry(t, &treeRun{}, nil)
+		reg.Register(levelModule())
+		a, stdout, _ := treeApp(reg, args...)
+		a.Root().Include("leveler")
+		return a, stdout
+	}
+	limitSpec := func(params *struct{ Limit int }) ClientSpec {
+		return ClientSpec{
+			Params: params,
+			Items:  map[string]Item{"limit": {Origins: OriginFlag, FlagName: "limit", FlagShort: "l"}},
+		}
+	}
+
+	t.Run("no arguments", func(t *testing.T) {
+		a, _ := newApp(t, "task", "submit")
+		ran := false
+		params := struct{ Limit int }{}
+		a.Root().Sub("task").Sub("submit").Client(limitSpec(&params), func(context.Context, Invocation) error {
+			ran = true
+			return nil
+		})
+		if err := executesWithoutPanicking(t, a); err != nil {
+			t.Fatalf("the client run failed: %v", err)
+		}
+		if !ran {
+			t.Fatal("the action did not run")
+		}
+	})
+
+	for _, args := range [][]string{
+		{"task", "submit", "--limit=3"},
+		{"task", "submit", "-l", "3"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			a, _ := newApp(t, args...)
+			params := struct{ Limit int }{}
+			got := struct{ Limit int }{}
+			a.Root().Sub("task").Sub("submit").Client(limitSpec(&params), func(_ context.Context, in Invocation) error {
+				return in.Decode(&got)
+			})
+			if err := a.Execute(t.Context()); err != nil {
+				t.Fatalf("the client run failed: %v", err)
+			}
+			if got.Limit != 3 {
+				t.Errorf("the command read limit %d, want the value its own short name carried", got.Limit)
+			}
+		})
+	}
+
+	t.Run("its own --help", func(t *testing.T) {
+		a, stdout := newApp(t, "task", "submit", "--help")
+		params := struct{ Limit int }{}
+		a.Root().Sub("task").Sub("submit").Client(limitSpec(&params), nil)
+		if err := executesWithoutPanicking(t, a); err != nil {
+			t.Fatalf("asking for help returned %v", err)
+		}
+		if !strings.Contains(stdout.String(), "app task submit") {
+			t.Errorf("the help reads\n%s\nand carries no usage line", stdout)
+		}
+	})
+
+	t.Run("help task submit", func(t *testing.T) {
+		a, stdout := newApp(t, "help", "task", "submit")
+		params := struct{ Limit int }{}
+		a.Root().Sub("task").Sub("submit").Client(limitSpec(&params), nil)
+		if err := executesWithoutPanicking(t, a); err != nil {
+			t.Fatalf("asking for help returned %v", err)
+		}
+		if !strings.Contains(stdout.String(), "app task submit") {
+			t.Errorf("the help reads\n%s\nand carries no usage line", stdout)
+		}
+	})
+
+	for _, arg := range []string{"--level=x", "--level", "--config", "--config=x", "--nosuch"} {
+		t.Run(arg, func(t *testing.T) {
+			a, _ := newApp(t, "task", "submit", arg)
+			params := struct{ Limit int }{}
+			ran := false
+			a.Root().Sub("task").Sub("submit").Client(limitSpec(&params), func(context.Context, Invocation) error {
+				ran = true
+				return nil
+			})
+			err := executesWithoutPanicking(t, a)
+			if !errors.Is(err, ErrUnknownKey) {
+				t.Fatalf("%s returned %v, want ErrUnknownKey", arg, err)
+			}
+			if !strings.Contains(err.Error(), "client command") {
+				t.Errorf("the rejection reads %q, which is not about a client command", err)
+			}
+			if ran {
+				t.Error("the action ran although the command line carried an argument it does not take")
+			}
+		})
+	}
+}
+
+// TestAClientCommandsCompletionOffersItsOwnFlags checks that completion offers a client command's own flags and none inherited from a command above it.
+func TestAClientCommandsCompletionOffersItsOwnFlags(t *testing.T) {
+	reg := treeRegistry(t, &treeRun{}, nil)
+	reg.Register(levelModule())
+	params := struct{ Limit int }{}
+	a, stdout, _ := treeApp(reg, "__complete", "task", "submit", "--")
+	a.Root().Include("leveler")
+	a.Root().Sub("task").Sub("submit").Client(ClientSpec{
+		Params: &params,
+		Items:  map[string]Item{"limit": {Origins: OriginFlag, FlagName: "limit"}},
+	}, nil)
+
+	if err := executesWithoutPanicking(t, a); err != nil {
+		t.Fatalf("completion returned %v", err)
+	}
+	offered := completionNames(stdout.String())
+	for _, want := range []string{"--limit", "--help"} {
+		if !slices.Contains(offered, want) {
+			t.Errorf("completion offered %v, want it to offer %s", offered, want)
+		}
+	}
+	for _, unwanted := range []string{"--config", "--level"} {
+		if slices.Contains(offered, unwanted) {
+			t.Errorf("completion offered %v, want it to leave out %s, which the command rejects", offered, unwanted)
+		}
+	}
+}
+
+// completionNames reads the candidate names out of a __complete run's output, which writes one name and its description per line, then a directive line.
+func completionNames(out string) []string {
+	names := []string{}
+	for _, line := range strings.Split(strings.TrimSuffix(out, "\n"), "\n") {
+		if line == "" || strings.HasPrefix(line, ":") {
+			continue
+		}
+		name, _, _ := strings.Cut(line, "\t")
+		names = append(names, name)
+	}
+	return names
+}
+
+type storeCarrier struct{ Level string }
+
+// TestAClientCommandsShortAppearsInTheParentsList checks that the parent lists the client command by its Short.
+func TestAClientCommandsShortAppearsInTheParentsList(t *testing.T) {
+	reg := treeRegistry(t, &treeRun{}, nil)
+	params := struct{ Project string }{}
+	a, stdout, _ := treeApp(reg, "task", "--help")
+	a.Root().Sub("task").Sub("submit").Client(ClientSpec{
+		Short:  "submit a task",
+		Params: &params,
+		Items:  map[string]Item{"project": {Origins: OriginFlag, FlagName: "project"}},
+	}, nil)
+
+	if err := a.Execute(t.Context()); err != nil {
+		t.Fatalf("asking for the parent's help returned %v", err)
+	}
+	if !strings.Contains(stdout.String(), "submit a task") {
+		t.Errorf("the parent's help reads\n%s\nand does not list the client command by its Short", stdout)
+	}
+}
+
+// TestAClientEnvironmentNameDoesNotHideADerivedPathDiagnostic checks that a client name exempts its variable only from the unclaimed report, not from the report naming a path whose origins exclude the environment.
+func TestAClientEnvironmentNameDoesNotHideADerivedPathDiagnostic(t *testing.T) {
+	reg := treeRegistry(t, &treeRun{}, nil)
+	reg.Register(declaring("store", Schema{
+		Namespace: "store",
+		Mounts:    []Mount{{Value: &storeCarrier{}}},
+		Items:     map[string]Item{"level": {Origins: OriginPrimary}},
+	}))
+	t.Setenv("MYAPP_STORE__LEVEL", "debug")
+	params := struct{ Server string }{}
+	a, _, stderr := treeApp(reg, "version")
+	a.Root().Sub("version").Do(core.StagePrepare, nil)
+	a.Root().Sub("task").Sub("submit").Client(ClientSpec{
+		Params: &params,
+		Items:  map[string]Item{"server": {Origins: OriginEnv, EnvName: "MYAPP_STORE__LEVEL"}},
+	}, nil)
+
+	if err := executesWithoutPanicking(t, a); err != nil {
+		t.Fatalf("the server run failed: %v", err)
+	}
+	report := stderr.String()
+	if !strings.Contains(report, "store.level") {
+		t.Errorf("the diagnostics read\n%s\nand do not name the path whose derived variable is set", report)
+	}
+	if !strings.Contains(report, "only accepts the primary config source") {
+		t.Errorf("the diagnostics read\n%s\nand do not say which sources the path accepts", report)
+	}
+}
+
+// TestARootClientCommandRejectsTheConfigArgument checks that a client root gets no reserved argument either.
+func TestARootClientCommandRejectsTheConfigArgument(t *testing.T) {
+	reg := treeRegistry(t, &treeRun{}, nil)
+	params := struct{ Project string }{}
+	ran := false
+	a, _, _ := treeApp(reg, "--config=file:///etc/app.yaml")
+	a.Root().Client(ClientSpec{
+		Params: &params,
+		Items:  map[string]Item{"project": {Origins: OriginFlag, FlagName: "project"}},
+	}, func(context.Context, Invocation) error {
+		ran = true
+		return nil
+	})
+
+	err := executesWithoutPanicking(t, a)
+	if !errors.Is(err, ErrUnknownKey) {
+		t.Fatalf("a root client given --config returned %v, want ErrUnknownKey", err)
+	}
+	if !strings.Contains(err.Error(), "client command") {
+		t.Errorf("the rejection reads %q, which is not about a client command", err)
+	}
+	if ran {
+		t.Error("the action ran although the root client does not take --config")
+	}
+}
+
+// TestAClientCommandRaisesMissingRequiredForAnEmptyVariadic checks that a required variadic given no word is missing.
+func TestAClientCommandRaisesMissingRequiredForAnEmptyVariadic(t *testing.T) {
+	reg := treeRegistry(t, &treeRun{}, nil)
+	params := struct{ Tags []string }{}
+	ran := false
+	a, _, _ := treeApp(reg, "task", "submit")
+	a.Root().Sub("task").Sub("submit").Client(ClientSpec{
+		Params: &params,
+		Args:   []Arg{{Path: "tags", Name: "TAG", Required: true, Variadic: true}},
+	}, func(_ context.Context, in Invocation) error {
+		ran = true
+		return in.Decode(&struct{ Tags []string }{})
+	})
+
+	err := executesWithoutPanicking(t, a)
+	if !ran {
+		t.Fatal("the action did not run, so requiredness was judged before Decode")
+	}
+	if !errors.Is(err, ErrMissingRequired) {
+		t.Fatalf("an empty required variadic returned %v, want ErrMissingRequired", err)
+	}
+}
+
+// TestClientCommandsMayShareAnEnvironmentNameThroughExecute checks that the full run accepts two client commands reading one variable.
+func TestClientCommandsMayShareAnEnvironmentNameThroughExecute(t *testing.T) {
+	reg := treeRegistry(t, &treeRun{}, nil)
+	ran := 0
+	a, _, _ := treeApp(reg, "task", "submit")
+	task := a.Root().Sub("task")
+	first := struct{ Server string }{}
+	task.Sub("submit").Client(ClientSpec{
+		Params: &first,
+		Items:  map[string]Item{"server": {Origins: OriginEnv, EnvName: "MYAPP_TASK_SERVER"}},
+	}, func(context.Context, Invocation) error {
+		ran++
+		return nil
+	})
+	second := struct{ Server string }{}
+	task.Sub("sync").Client(ClientSpec{
+		Params: &second,
+		Items:  map[string]Item{"server": {Origins: OriginEnv, EnvName: "MYAPP_TASK_SERVER"}},
+	}, nil)
+
+	if err := executesWithoutPanicking(t, a); err != nil {
+		t.Fatalf("two client commands sharing an environment name failed the run: %v", err)
+	}
+	if ran != 1 {
+		t.Errorf("the selected action ran %d time(s), want once", ran)
+	}
+}
+
+// TestClientHelpMarksAnOptionalPositional checks that an optional positional is written between brackets in the usage line.
+func TestClientHelpMarksAnOptionalPositional(t *testing.T) {
+	reg := treeRegistry(t, &treeRun{}, nil)
+	params := struct{ Text string }{}
+	a, stdout, _ := treeApp(reg, "help", "task", "submit")
+	a.Root().Sub("task").Sub("submit").Client(ClientSpec{
+		Params: &params,
+		Args:   []Arg{{Path: "text", Name: "NAME"}},
+	}, nil)
+
+	if err := a.Execute(t.Context()); err != nil {
+		t.Fatalf("asking for help returned %v", err)
+	}
+	if !strings.Contains(stdout.String(), "[NAME]") {
+		t.Errorf("the help reads\n%s\nand does not bracket the optional positional", stdout)
+	}
+}
+
+// TestAClientCommandReportsAnEnvironmentValueThatDoesNotConvert checks that Decode classifies a failed environment conversion.
+func TestAClientCommandReportsAnEnvironmentValueThatDoesNotConvert(t *testing.T) {
+	reg := treeRegistry(t, &treeRun{}, nil)
+	t.Setenv("MYAPP_TASK_COUNT", "many")
+	params := struct{ Count int }{}
+	a, _, _ := treeApp(reg, "task", "submit")
+	a.Root().Sub("task").Sub("submit").Client(ClientSpec{
+		Params: &params,
+		Items:  map[string]Item{"count": {Origins: OriginEnv, EnvName: "MYAPP_TASK_COUNT"}},
+	}, func(_ context.Context, in Invocation) error {
+		return in.Decode(&struct{ Count int }{})
+	})
+
+	err := executesWithoutPanicking(t, a)
+	if !errors.Is(err, ErrTypeMismatch) {
+		t.Fatalf("an environment value that does not convert returned %v, want ErrTypeMismatch", err)
+	}
+}
+
+// TestAClientCommandReadsAContainerLeafFromTheEnvironment checks that a container leaf takes the environment's JSON value.
+func TestAClientCommandReadsAContainerLeafFromTheEnvironment(t *testing.T) {
+	reg := treeRegistry(t, &treeRun{}, nil)
+	t.Setenv("MYAPP_TASK_LABELS", `{"team":"core"}`)
+	params := struct{ Labels map[string]string }{}
+	var got struct{ Labels map[string]string }
+	a, _, _ := treeApp(reg, "task", "submit")
+	a.Root().Sub("task").Sub("submit").Client(ClientSpec{
+		Params: &params,
+		Items:  map[string]Item{"labels": {Origins: OriginEnv, EnvName: "MYAPP_TASK_LABELS"}},
+	}, func(_ context.Context, in Invocation) error {
+		return in.Decode(&got)
+	})
+
+	if err := a.Execute(t.Context()); err != nil {
+		t.Fatalf("the client run failed: %v", err)
+	}
+	if got.Labels["team"] != "core" {
+		t.Errorf("the container reads %v, want the environment's JSON value", got.Labels)
 	}
 }

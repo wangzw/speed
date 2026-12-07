@@ -15,25 +15,27 @@ const (
 )
 
 type manifest struct {
-	items    []*manifestItem
-	byPath   map[string]*manifestItem
-	byFlag   map[string]*manifestItem
-	byShort  map[string]*manifestItem
-	byEnv    map[string]*manifestItem
-	interior map[string]*manifestItem
-	sections map[string]string
-	host     HostIdentity
-	hasHost  bool
+	items     []*manifestItem
+	byPath    map[string]*manifestItem
+	byFlag    map[string]*manifestItem
+	byShort   map[string]*manifestItem
+	byEnv     map[string]*manifestItem
+	clientEnv map[string]*manifestItem
+	interior  map[string]*manifestItem
+	sections  map[string]string
+	host      HostIdentity
+	hasHost   bool
 }
 
 func newManifest(reg *core.Registry) (*manifest, error) {
 	m := &manifest{
-		byPath:   make(map[string]*manifestItem),
-		byFlag:   make(map[string]*manifestItem),
-		byShort:  make(map[string]*manifestItem),
-		byEnv:    make(map[string]*manifestItem),
-		interior: make(map[string]*manifestItem),
-		sections: make(map[string]string),
+		byPath:    make(map[string]*manifestItem),
+		byFlag:    make(map[string]*manifestItem),
+		byShort:   make(map[string]*manifestItem),
+		byEnv:     make(map[string]*manifestItem),
+		clientEnv: make(map[string]*manifestItem),
+		interior:  make(map[string]*manifestItem),
+		sections:  make(map[string]string),
 	}
 	if err := m.collectHost(reg); err != nil {
 		return nil, err

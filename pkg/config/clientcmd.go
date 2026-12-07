@@ -2,7 +2,15 @@ package config
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 // ClientSpec is what a client command accepts: a carrier struct with its
@@ -87,22 +95,40 @@ func (c *Command) Client(spec ClientSpec, action ClientAction) {
 }
 
 // validateClients checks every client command's specification against the full
-// manifest. It runs from Execute, in the phase of the other schema checks,
-// because a client environment variable name is judged against the whole
-// manifest and that manifest is complete only there.
+// manifest and records the environment variable names the commands claim.
 func validateClients(m *manifest, c *Command) error {
+	var claimed []*manifestItem
+	if err := validateClientNodes(m, c, &claimed); err != nil {
+		return err
+	}
+	for _, leaf := range claimed {
+		if leaf.envName != "" && leaf.item.Origins.has(OriginEnv) {
+			m.clientEnv[leaf.envName] = leaf
+		}
+	}
+	return nil
+}
+
+func validateClientNodes(m *manifest, c *Command, claimed *[]*manifestItem) error {
 	if c.client != nil {
-		return validateClient(m, c)
+		leaves, err := validateClient(m, c)
+		if err != nil {
+			return err
+		}
+		*claimed = append(*claimed, leaves...)
+		return nil
 	}
 	for _, child := range c.children {
-		if err := validateClients(m, child); err != nil {
+		if err := validateClientNodes(m, child, claimed); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func validateClient(m *manifest, c *Command) error {
+// validateClient returns the leaves of the command that take their value from
+// the command line or the environment.
+func validateClient(m *manifest, c *Command) ([]*manifestItem, error) {
 	spec := c.client.spec
 	label := c.path()
 	leaves, err := expandSchema(label, Schema{
@@ -110,37 +136,37 @@ func validateClient(m *manifest, c *Command) error {
 		Items:  spec.Items,
 	}, "")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	bound, err := validateClientArgs(label, leaves, spec.Args)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	declared := make([]*manifestItem, 0, len(leaves))
 	for _, leaf := range leaves {
 		_, inItems := spec.Items[leaf.path]
 		if _, inArg := bound[leaf.path]; inArg {
 			if inItems {
-				return fmt.Errorf("%w: client command %q declares %q in Items and also binds it "+
+				return nil, fmt.Errorf("%w: client command %q declares %q in Items and also binds it "+
 					"to a positional argument. A leaf takes its value from one of the two, not "+
 					"both", ErrInvalidSchema, label, leaf.path)
 			}
 			continue
 		}
 		if !inItems {
-			return fmt.Errorf("%w: client command %q gives the leaf %q no source. Every leaf is "+
+			return nil, fmt.Errorf("%w: client command %q gives the leaf %q no source. Every leaf is "+
 				"either an Items entry or the target of a positional argument",
 				ErrInvalidSchema, label, leaf.path)
 		}
 		if err := validateClientLeaf(label, leaf); err != nil {
-			return err
+			return nil, err
 		}
 		declared = append(declared, leaf)
 	}
 	if err := validateClientFlags(label, declared); err != nil {
-		return err
+		return nil, err
 	}
-	return validateClientEnvNames(m, label, declared)
+	return declared, validateClientEnvNames(m, label, declared)
 }
 
 // validateClientArgs checks the positional arguments and returns the leaf each
@@ -276,4 +302,256 @@ func validateClientEnvNames(m *manifest, label string, leaves []*manifestItem) e
 		}
 	}
 	return nil
+}
+
+// clientPlan is what one client command needs at run time: the leaves of its
+// carrier struct, the leaf each positional argument binds, the declaration, and
+// its own argument set, which no ancestor contributes to.
+type clientPlan struct {
+	spec   ClientSpec
+	byPath map[string]*manifestItem
+	argAt  map[string]int
+	// flags are the command's own arguments and the help argument. They are the
+	// program's own set when the client command is the root, and are parsed by
+	// runClient otherwise.
+	flags     *pflag.FlagSet
+	flagUsage string
+	// manual reports whether the command sits under another, so runClient parses its argument set.
+	manual bool
+}
+
+func clientUse(decl *Command, spec ClientSpec) string {
+	use := decl.use
+	for _, arg := range spec.Args {
+		switch {
+		case arg.Variadic:
+			use += " " + arg.Name + "..."
+		case arg.Required:
+			use += " " + arg.Name
+		default:
+			use += " [" + arg.Name + "]"
+		}
+	}
+	return use
+}
+
+// clientArgs rejects only positionals the declaration does not name. A missing
+// one is not a command-line defect: Decode reports it when the action reads the
+// value.
+func clientArgs(decl *Command, spec ClientSpec) cobra.PositionalArgs {
+	if variadic(spec) {
+		return cobra.ArbitraryArgs
+	}
+	return func(_ *cobra.Command, args []string) error {
+		return clientPositionals(decl, spec, args)
+	}
+}
+
+func clientPositionals(decl *Command, spec ClientSpec, args []string) error {
+	if variadic(spec) || len(args) <= len(spec.Args) {
+		return nil
+	}
+	return fmt.Errorf("%w: client command %q takes %d positional argument(s), and the "+
+		"command line gave %d. The arguments it accepts are the ones its declaration names",
+		ErrMalformedCommandLine, decl.path(), len(spec.Args), len(args))
+}
+
+func variadic(spec ClientSpec) bool {
+	return len(spec.Args) > 0 && spec.Args[len(spec.Args)-1].Variadic
+}
+
+// newClientFlags builds a client command's own argument set: the flags its items
+// declare and the help flag. No flag of a command above it is added.
+func newClientFlags(decl *Command, leaves []*manifestItem) *pflag.FlagSet {
+	flags := pflag.NewFlagSet(decl.path(), pflag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	for _, leaf := range leaves {
+		if !leaf.item.Origins.has(OriginFlag) {
+			continue
+		}
+		value, noOptDefVal := newFlagValue(leaf)
+		flags.AddFlag(&pflag.Flag{
+			Name:        leaf.item.FlagName,
+			Shorthand:   leaf.item.FlagShort,
+			Usage:       flagUsage(leaf, true),
+			Value:       value,
+			DefValue:    value.String(),
+			NoOptDefVal: noOptDefVal,
+		})
+	}
+	flags.BoolP(helpFlag, helpShort, false, "help for "+decl.path())
+	return flags
+}
+
+// clientHelp renders a client command's own help: its description, its usage
+// line with the positional placeholders and its own flags only.
+func clientHelp(node *planNode) func(*cobra.Command, []string) {
+	return func(cmd *cobra.Command, _ []string) {
+		plan := node.clientPlan
+		var help strings.Builder
+		description := plan.spec.Long
+		if description == "" {
+			description = plan.spec.Short
+		}
+		if description != "" {
+			help.WriteString(description)
+			help.WriteString("\n\n")
+		}
+		help.WriteString("Usage:\n  ")
+		help.WriteString(cmd.UseLine())
+		help.WriteString("\n")
+		if plan.flagUsage != "" {
+			help.WriteString("\nFlags:\n")
+			help.WriteString(plan.flagUsage)
+		}
+		//nolint:errcheck // help goes to the command's output; a failed write
+		// has nowhere left to be reported to.
+		fmt.Fprint(cmd.OutOrStdout(), help.String())
+	}
+}
+
+func (a *App) runClient(ctx context.Context, l *loader, node *planNode, args []string) error {
+	plan := node.clientPlan
+	positionals := args
+	if plan.manual {
+		if err := plan.flags.Parse(args); err != nil {
+			return clientCommandLineError(node, err)
+		}
+		if help, _ := plan.flags.GetBool(helpFlag); help {
+			return node.cmd.Help()
+		}
+		positionals = plan.flags.Args()
+		if err := clientPositionals(node.decl, plan.spec, positionals); err != nil {
+			return err
+		}
+	}
+	action := node.decl.client.action
+	if action == nil {
+		return nil
+	}
+	return action(ctx, &invocation{plan: plan, l: l, args: positionals})
+}
+
+// invocation is one run's values: the parsed argument set, the positional
+// arguments and the environment snapshot Execute took.
+type invocation struct {
+	plan *clientPlan
+	l    *loader
+	args []string
+}
+
+var _ Invocation = (*invocation)(nil)
+
+func (in *invocation) Decode(target any) error {
+	v := reflect.ValueOf(target)
+	if v.Kind() != reflect.Pointer || v.IsNil() {
+		panic(fmt.Sprintf("config: Decode was given %T, and it writes into a non-nil pointer to "+
+			"a struct. Pass the address of a carrier struct shaped like the command's Params", target))
+	}
+	v = v.Elem()
+	if v.Kind() != reflect.Struct {
+		panic(fmt.Sprintf("config: Decode was given %T, which points at %s, and it writes into "+
+			"a struct. Pass the address of a carrier struct shaped like the command's Params",
+			target, v.Kind()))
+	}
+	return walkStruct(&clientResolver{in: in}, v, "", []reflect.Type{v.Type()})
+}
+
+type clientResolver struct{ in *invocation }
+
+// leaf resolves one field: the command line or a positional first, then the
+// environment, then the value the field already holds.
+func (r *clientResolver) leaf(path string, fv reflect.Value) error {
+	item, declared := r.in.plan.byPath[path]
+	if !declared {
+		return nil
+	}
+	raw, given := r.in.value(item)
+	if !given {
+		if r.in.required(item) {
+			return fmt.Errorf("%w: %q is required and the command line, the positional arguments "+
+				"and the environment gave it no value. The field value in the carrier struct does "+
+				"not count", ErrMissingRequired, path)
+		}
+		if meansUnset(reflect.ValueOf(item.def)) {
+			return nil
+		}
+		raw = item.def
+	}
+	if !fv.CanSet() {
+		return nil
+	}
+	if item.kind == kindContainer {
+		if !given {
+			return convert(item, path, raw, fv)
+		}
+		text, isText := raw.(string)
+		if !isText {
+			return fmt.Errorf("%w: %q takes a container, and only an environment variable can "+
+				"give it a value", ErrTypeMismatch, path)
+		}
+		return envContainer(item, text, fv)
+	}
+	return convert(item, path, raw, fv)
+}
+
+func (in *invocation) value(item *manifestItem) (any, bool) {
+	if at, bound := in.plan.argAt[item.path]; bound {
+		if in.plan.spec.Args[at].Variadic {
+			if len(in.args) > at {
+				return slices.Clone(in.args[at:]), true
+			}
+			return nil, false
+		}
+		if at < len(in.args) {
+			return in.args[at], true
+		}
+		return nil, false
+	}
+	if item.item.Origins.has(OriginFlag) {
+		if flag := in.plan.flags.Lookup(item.item.FlagName); flag != nil && flag.Changed {
+			return flag.Value.String(), true
+		}
+	}
+	if item.item.Origins.has(OriginEnv) && item.envName != "" {
+		if text, set := in.l.env[item.envName]; set {
+			return text, true
+		}
+	}
+	return nil, false
+}
+
+func (in *invocation) required(item *manifestItem) bool {
+	if at, bound := in.plan.argAt[item.path]; bound {
+		return in.plan.spec.Args[at].Required
+	}
+	return item.item.Required
+}
+
+// clientCommandLineError classifies a parse failure of a client command's own
+// argument set.
+func clientCommandLineError(node *planNode, err error) error {
+	var unknown *pflag.NotExistError
+	if errors.As(err, &unknown) {
+		written := "--" + unknown.GetSpecifiedName()
+		if unknown.GetSpecifiedShortnames() != "" {
+			written = "-" + unknown.GetSpecifiedName()
+		}
+		return fmt.Errorf("%w: client command %q has no argument %s. It runs no module and loads "+
+			"no configuration, so it accepts only the arguments it declares, and none from a "+
+			"command above it", ErrUnknownKey, node.decl.path(), written)
+	}
+	var missing *pflag.ValueRequiredError
+	if errors.As(err, &missing) {
+		return fmt.Errorf("%w: %w", ErrMalformedCommandLine, err)
+	}
+	var syntax *pflag.InvalidSyntaxError
+	if errors.As(err, &syntax) {
+		return fmt.Errorf("%w: %w", ErrMalformedCommandLine, err)
+	}
+	var bad *pflag.InvalidValueError
+	if errors.As(err, &bad) {
+		return fmt.Errorf("%w: %w", ErrTypeMismatch, err)
+	}
+	return err
 }
