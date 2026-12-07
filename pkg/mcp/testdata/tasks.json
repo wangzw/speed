@@ -98,7 +98,7 @@
         }
       }
     },
-    "/unexported": {
+    "/{tenant}/unexported": {
       "get": {
         "operationId": "tasks.unexported",
         "summary": "Not offered as a tool",

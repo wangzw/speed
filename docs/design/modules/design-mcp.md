@@ -103,7 +103,7 @@ MCP 客户端在 `initialize` 的应答里读到服务器的 `instructions`，�
 - **标题**取 operation 的 `Summary`；**说明**取导出声明的 `Description`，为空时取 operation 的 `Description`，再空取 `Summary`。
 - **注解** `readOnlyHint`、`destructiveHint`、`idempotentHint`、`openWorldHint` 取自片段里的导出扩展 `x-speed-mcp`，扩展里没有 `open_world` 时不写 `openWorldHint`。
 - **输入模式**是 `type: object`、`additionalProperties: false` 的对象：路径参数各成一个必填属性；查询参数各成一个属性，按片段里的 `required` 定是否必填；operation 有 JSON 请求体时另有属性 `body`，模式即请求体的模式，按请求体的 `required` 定是否必填。参数的 `description` 照抄到属性上。
-- **输出模式**只在成功应答体的模式是对象时给出。
+- **输出模式**只在成功应答体的模式是对象时给出，根上写 `type: object`：根是一个 `$ref` 时就地解引用，被引用的组件成为根。
 - 两种模式里经 `#/components/schemas/` 引用的模式搬进 `$defs`，引用改写为 `#/$defs/`，它们传递引用的模式一并搬入。
 
 **租户寻址的工具从令牌的限定租户取得租户。** 片段里 `tenants` 作用域的路径以 `/{tenant}/` 开头，`tenant` 本就是一个路径参数。输入模式去掉 `tenant` 属性，调用方不能点名租户：租户取自 MCP 请求身份的限定租户（[ADR-authn-bound-tenant](../../adr/adr-authn-bound-tenant.md)），令牌没有限定租户时，调用得到错误结果。
@@ -189,14 +189,19 @@ classDiagram
         +Text string
     }
     class tool {
+        -def Tool
+        -target target
+        -tenanted bool
+        -call func
+    }
+    class target {
+        -module string
         -endpoint string
         -method string
         -path string
-        -pathArgs []string
-        -queryArgs map
+        -pathParams []string
+        -query []string
         -body bool
-        -tenant bool
-        -def Tool
     }
     class Spec {
         +Endpoint string
@@ -226,6 +231,7 @@ classDiagram
         +BoundTenant() string, bool
     }
     server "1" --> "*" tool : 提供
+    tool *-- target : 重放的目标
     server ..> Instructions : 按服务器名合成
     tool ..> Spec : 生成自片段
     server ..> Router : 挂 POST 路由
@@ -270,14 +276,19 @@ sequenceDiagram
 
 ```go
 type tool struct {
-    endpoint  string          // 目标端点，取自 Spec.Endpoint
-    method    string
-    path      string          // 完整路径模板，如 /api/v1/tenants/{tenant}/tasks/{task}
-    pathArgs  []string        // 路径参数名，按模板里的次序
-    queryArgs map[string]bool // 查询参数名到它是否为数组
-    body      bool            // 有 JSON 请求体
-    tenant    bool            // 租户寻址：租户取自身份的限定租户
-    def       *mcpsdk.Tool    // 名字、标题、说明、注解、输入与输出模式
+    def      *mcpsdk.Tool // 名字、标题、说明、注解、输入与输出模式
+    target   target       // 重放的目标
+    tenanted bool         // 租户寻址：租户取自身份的限定租户
+    call     func(r *nethttp.Request, args json.RawMessage) (*mcpsdk.CallToolResult, error) // 重放；接通前为 nil
+}
+type target struct {
+    module     string   // 声明 Spec 的模块
+    endpoint   string   // Spec.Endpoint
+    method     string
+    path       string   // 绝对路径模板，取自 Spec.ResolvePath
+    pathParams []string // 路径参数名，按模板里的次序
+    query      []string // 查询参数名
+    body       bool     // 取 "body" 属性作 JSON 请求体
 }
 ```
 
@@ -315,9 +326,13 @@ type tool struct {
 - 查询参数的模式不是标量或标量的数组；
 - 有参数名为 `body`，或者路径参数与查询参数同名；
 - operation 的标识不合 MCP 的工具名写法：1 到 128 个字符，只含字母、数字、`_`、`-` 与 `.`；
+- 路径项自带 `parameters`，或者一个参数、请求体、应答写成 `$ref`；
+- 模式的 `$ref` 指向 `#/components/schemas/` 之外，或者模式自带 `$defs`；
+- 路径参数与模板里的名字不一致或重名，或者参数的 `in` 不是路径、查询、请求头、cookie；
+- 租户作用域的 operation 把 `tenant` 声明成非路径参数，调用方仍能点名租户；
 - 导出扩展的形态不对。
 
-**工具在这里一次建成并校验**，因为 SDK 对不合法的模式在登记时 panic、对不合法的工具名只记日志，而登记发生在每个请求新建服务器的时候；启动时校验过的工具，请求期登记不会失败。
+**工具在这里一次建成并校验**：每个建成的工具在一个一次性的 SDK 服务器上登记一次，登记 panic 或出错都以 `ErrUnsupportedOperation` 失败。SDK 对不合法的模式在登记时 panic，对不合法的工具名只记日志，而请求期每条请求都新建服务器；启动时校验过的工具，请求期登记不会失败。
 
 `Start` 里，`tenant.Addresser` 缺席、`Addressable()` 为假或 `tenant.NameResolver` 缺席时，从各服务器去掉租户寻址的工具，记一行 Warn 点名它们。随后逐个服务器写一行 Info：服务器名、端点、路径与工具名；没有工具的服务器记 Warn。
 
@@ -400,7 +415,7 @@ type tool struct {
 | 能力 | 状态 | 代码 |
 |---|---|---|
 | 模块、配置与服务器路由，批量消息的拒绝 | 已实现 | `pkg/mcp` |
-| 从契约片段生成工具 | 未实现 | — |
+| 从契约片段生成工具 | 已实现 | `pkg/mcp` |
 | 重放与工具结果 | 未实现 | — |
 | 租户寻址的工具：取限定租户、换名与写入判定 | 未实现 | — |
 | 资源类型 `Instructions` 与服务器的使用说明 | 已实现 | `pkg/mcp` |

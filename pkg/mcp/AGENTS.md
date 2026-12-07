@@ -48,13 +48,39 @@ declaration that names a server the configuration does not define is logged at
 info and skipped; a `Server` that is not a server name, or an empty `Text`, fails
 the startup with `ErrInvalidInstructions`.
 
+## Tools
+
+At `Init` the module builds each configured server's tools from the
+`x-speed-mcp` extensions of the enabled set's `http.Spec` fragments. The
+fragment's operation supplies the name (its `operationId`), the title (its
+`summary`), the descriptions, the parameters and the request and success
+schemas; the extension supplies the servers and the resolved hints. A
+`tenants`-scope operation drops the `tenant` parameter, because the tenant
+comes from the request identity's bound tenant. A module that is disabled, or
+reached only through `AllResources`, contributes no tool: this process mounts
+no route for it.
+
+The extension is decoded strictly. A missing hint, an unknown member, a
+`null` extension, a member of the wrong type, or an empty or malformed server
+list makes the operation unsupported rather than a tool with zero-valued
+hints. An operation that cannot be a tool fails `Init` with
+`ErrUnsupportedOperation`. Two tools of one name on one server fail `Init`
+with `ErrToolConflict`. A Spec naming an endpoint the assembly does not
+declare fails `Init` with an error wrapping `http.ErrUnknownEndpoint`.
+
+`tools/list` reports the built tools and is the same for every caller. A call
+answers an error result, "the tool is not available", until the replay is
+wired.
+
 ## Sentinels
 
-`ErrInvalidConfig` is `errors.New("mcp: invalid configuration value")` and
-`ErrInvalidInstructions` is `errors.New("mcp: instructions are not usable")`.
-They are matched with `errors.Is`, and their texts name the configuration key
-or the module and the fault; a configuration fault names the full key path and
-the value.
+`ErrInvalidConfig` is `errors.New("mcp: invalid configuration value")`,
+`ErrInvalidInstructions` is `errors.New("mcp: instructions are not usable")`,
+`ErrUnsupportedOperation` is `errors.New("mcp: an exported operation cannot be
+a tool")` and `ErrToolConflict` is `errors.New("mcp: two tools on one server
+share a name")`. They are matched with `errors.Is`, and their texts name the
+configuration key or the module and the fault; a configuration fault names the
+full key path and the value.
 
 ## The endpoint
 

@@ -31,4 +31,9 @@ var (
 	// at registration, or a malformed x-speed-mcp extension. The text names the
 	// module, the operation identifier and the fault.
 	ErrUnsupportedOperation = errors.New("mcp: an exported operation cannot be a tool")
+
+	// ErrToolConflict reports two tools of the same name on one server, whether
+	// from two modules or from one operation exported twice. The text names the
+	// server, the tool and the two declaring modules.
+	ErrToolConflict = errors.New("mcp: two tools on one server share a name")
 )

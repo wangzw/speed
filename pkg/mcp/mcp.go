@@ -127,6 +127,9 @@ func initModule(_ context.Context, reg *core.Registry, instance any) error {
 		return fmt.Errorf("mcp: taking up the in-process dispatcher tool calls replay "+
 			"through: %w", dispatcherErr)
 	}
+	if buildErr := buildTools(reg, p.servers); buildErr != nil {
+		return buildErr
+	}
 	if instructionErr := collectInstructions(reg, p.servers, p.logger); instructionErr != nil {
 		return instructionErr
 	}
