@@ -1547,7 +1547,7 @@ export interface AuthnTokenJWKS {
 }
 
 /**
- * The machine-readable failure code, one of `invalid_request`, `invalid_client`, `invalid_grant`, `unsupported_grant_type` and `temporarily_unavailable`.
+ * The machine-readable failure code, one of `invalid_request`, `invalid_client`, `invalid_grant`, `invalid_target`, `unsupported_grant_type` and `temporarily_unavailable`.
  */
 export type AuthnTokenOAuthErrorError = typeof AuthnTokenOAuthErrorError[keyof typeof AuthnTokenOAuthErrorError];
 
@@ -1556,6 +1556,7 @@ export const AuthnTokenOAuthErrorError = {
   invalid_request: 'invalid_request',
   invalid_client: 'invalid_client',
   invalid_grant: 'invalid_grant',
+  invalid_target: 'invalid_target',
   unsupported_grant_type: 'unsupported_grant_type',
   temporarily_unavailable: 'temporarily_unavailable',
 } as const;
@@ -1564,19 +1565,21 @@ export const AuthnTokenOAuthErrorError = {
  * The failure body of RFC 6749 §5.2, which the token and revocation endpoints answer in place of the entry point's problem+json. Its only member is `error`; no `error_description` accompanies it.
  */
 export interface AuthnTokenOAuthError {
-  /** The machine-readable failure code, one of `invalid_request`, `invalid_client`, `invalid_grant`, `unsupported_grant_type` and `temporarily_unavailable`. */
+  /** The machine-readable failure code, one of `invalid_request`, `invalid_client`, `invalid_grant`, `invalid_target`, `unsupported_grant_type` and `temporarily_unavailable`. */
   error: AuthnTokenOAuthErrorError;
 }
 
 /**
- * The success body of `POST /auth/token`, per RFC 6749 §5.1. A `client_credentials` response carries no `refresh_token`.
+ * The success body of `POST /auth/token`, per RFC 6749 §5.1. A `client_credentials` response carries no `refresh_token`, and `issued_token_type` appears only in a token exchange.
  */
 export interface AuthnTokenResponse {
   /** The signed access token: a compact JWT, presented as a `Bearer` credential. */
   access_token: string;
   /** The access token's remaining lifetime in whole seconds */
   expires_in: number;
-  /** Present only for the refresh_token grant */
+  /** Present only for the token exchange: the type of the issued token, urn:ietf:params:oauth:token-type:access_token */
+  issued_token_type?: string;
+  /** Present only when a refresh token is issued: the refresh_token grant, and a registered grant whose handler returns one */
   refresh_token?: string;
   /** Always Bearer */
   token_type: string;
@@ -2869,7 +2872,7 @@ export type AuthnSsoDiscover200 = {
 };
 
 /**
- * The grant to perform, one of `client_credentials` and `refresh_token`. Required; any other value answers `unsupported_grant_type`.
+ * The grant to perform: `client_credentials` or `refresh_token`, or one of the registered grants `authorization_code` and `urn:ietf:params:oauth:grant-type:token-exchange`. Required; a registered grant answers `unsupported_grant_type` unless the assembly registers it.
  */
 export type AuthnTokenIssueBodyGrantType = typeof AuthnTokenIssueBodyGrantType[keyof typeof AuthnTokenIssueBodyGrantType];
 
@@ -2877,17 +2880,39 @@ export type AuthnTokenIssueBodyGrantType = typeof AuthnTokenIssueBodyGrantType[k
 export const AuthnTokenIssueBodyGrantType = {
   client_credentials: 'client_credentials',
   refresh_token: 'refresh_token',
+  authorization_code: 'authorization_code',
+  'urn:ietf:params:oauth:grant-type:token-exchange': 'urn:ietf:params:oauth:grant-type:token-exchange',
 } as const;
 
 export type AuthnTokenIssueBody = {
-  /** The service account identifier, read together with `client_secret` only when the request has no usable `Authorization: Basic` header. */
+  /** Not supported: the token-exchange grant answers `invalid_request` when it is given. */
+  actor_token?: string;
+  /** The audience the exchange asks for; a registered grant answers `invalid_target` when it is not an address within the audience. */
+  audience?: string;
+  /** The service account identifier, read together with `client_secret` only when the request has no usable `Authorization: Basic` header; the `authorization_code` grant reads it as the client the code was issued to. */
   client_id?: string;
   /** The service account secret, read together with `client_id`. A missing identifier or secret answers `invalid_client`. */
   client_secret?: string;
-  /** The grant to perform, one of `client_credentials` and `refresh_token`. Required; any other value answers `unsupported_grant_type`. */
+  /** The authorization code to redeem, read only for the `authorization_code` grant. */
+  code?: string;
+  /** The PKCE code verifier (RFC 7636) whose transform must equal the challenge recorded with the code. */
+  code_verifier?: string;
+  /** The grant to perform: `client_credentials` or `refresh_token`, or one of the registered grants `authorization_code` and `urn:ietf:params:oauth:grant-type:token-exchange`. Required; a registered grant answers `unsupported_grant_type` unless the assembly registers it. */
   grant_type?: AuthnTokenIssueBodyGrantType;
+  /** The redirect URI of the authorization request, checked against the code record. */
+  redirect_uri?: string;
   /** The refresh token to rotate, read only for the `refresh_token` grant, where a missing value answers `invalid_request`. The response carries the rotated replacement. */
   refresh_token?: string;
+  /** The requested result type; when given it must be `urn:ietf:params:oauth:token-type:access_token`. */
+  requested_token_type?: string;
+  /** The resource the token is for (RFC 8707); a registered grant answers `invalid_target` when it is not an address within the audience. */
+  resource?: string;
+  /** Ignored: the module accepts no scopes. */
+  scope?: string;
+  /** The identity token to exchange, read only for the token-exchange grant. */
+  subject_token?: string;
+  /** The type of `subject_token`: `urn:ietf:params:oauth:token-type:jwt` or `urn:ietf:params:oauth:token-type:id_token`. */
+  subject_token_type?: string;
 };
 
 export type AuthnTokenRevokeBody = {
@@ -7077,8 +7102,8 @@ export function useAuthnSsoSamlMetadata<TData = Awaited<ReturnType<typeof authnS
 
 
 /**
- * The RFC 6749 token endpoint. The body is `application/x-www-form-urlencoded` and is capped at 8 KiB; a body that is not a form, is over the limit, or omits `grant_type` answers `invalid_request`, and a `grant_type` outside the closed set `client_credentials` and `refresh_token` answers `unsupported_grant_type`. Client authentication is read from `Authorization: Basic` first and from the `client_id` and `client_secret` form fields only when no usable Basic header is present. A success carries `Cache-Control: no-store` and `Pragma: no-cache`; failures carry the RFC 6749 §5.2 body whose only member is `error`, with no `error_description`, and are never problem+json.
- * @summary Exchange a client credential or a refresh token for an access token
+ * The RFC 6749 token endpoint. The body is `application/x-www-form-urlencoded` and is capped at 8 KiB; a body that is not a form, is over the limit, or omits `grant_type` answers `invalid_request`, and a `grant_type` outside the closed set `client_credentials`, `refresh_token`, `authorization_code` and `urn:ietf:params:oauth:grant-type:token-exchange` answers `unsupported_grant_type`; a registered grant answers it too unless the assembly registers it. Client authentication is read from `Authorization: Basic` first and from the `client_id` and `client_secret` form fields only when no usable Basic header is present, and the registered grants take none. A success carries `Cache-Control: no-store` and `Pragma: no-cache`; failures carry the RFC 6749 §5.2 body whose only member is `error`, with no `error_description`, and are never problem+json.
+ * @summary Exchange a client credential, a refresh token, an authorization code or a subject token for an access token
  */
 export const authnTokenIssue = (
     authnTokenIssueBody?: AuthnTokenIssueBody,
@@ -7086,17 +7111,47 @@ export const authnTokenIssue = (
 ) => {
 
       const formUrlEncoded = new URLSearchParams();
+if(authnTokenIssueBody?.actor_token !== undefined) {
+ formUrlEncoded.append(`actor_token`, authnTokenIssueBody.actor_token);
+ }
+if(authnTokenIssueBody?.audience !== undefined) {
+ formUrlEncoded.append(`audience`, authnTokenIssueBody.audience);
+ }
 if(authnTokenIssueBody?.client_id !== undefined) {
  formUrlEncoded.append(`client_id`, authnTokenIssueBody.client_id);
  }
 if(authnTokenIssueBody?.client_secret !== undefined) {
  formUrlEncoded.append(`client_secret`, authnTokenIssueBody.client_secret);
  }
+if(authnTokenIssueBody?.code !== undefined) {
+ formUrlEncoded.append(`code`, authnTokenIssueBody.code);
+ }
+if(authnTokenIssueBody?.code_verifier !== undefined) {
+ formUrlEncoded.append(`code_verifier`, authnTokenIssueBody.code_verifier);
+ }
 if(authnTokenIssueBody?.grant_type !== undefined) {
  formUrlEncoded.append(`grant_type`, authnTokenIssueBody.grant_type);
  }
+if(authnTokenIssueBody?.redirect_uri !== undefined) {
+ formUrlEncoded.append(`redirect_uri`, authnTokenIssueBody.redirect_uri);
+ }
 if(authnTokenIssueBody?.refresh_token !== undefined) {
  formUrlEncoded.append(`refresh_token`, authnTokenIssueBody.refresh_token);
+ }
+if(authnTokenIssueBody?.requested_token_type !== undefined) {
+ formUrlEncoded.append(`requested_token_type`, authnTokenIssueBody.requested_token_type);
+ }
+if(authnTokenIssueBody?.resource !== undefined) {
+ formUrlEncoded.append(`resource`, authnTokenIssueBody.resource);
+ }
+if(authnTokenIssueBody?.scope !== undefined) {
+ formUrlEncoded.append(`scope`, authnTokenIssueBody.scope);
+ }
+if(authnTokenIssueBody?.subject_token !== undefined) {
+ formUrlEncoded.append(`subject_token`, authnTokenIssueBody.subject_token);
+ }
+if(authnTokenIssueBody?.subject_token_type !== undefined) {
+ formUrlEncoded.append(`subject_token_type`, authnTokenIssueBody.subject_token_type);
  }
 
       return speedRequestCredentialless<AuthnTokenResponse>(
@@ -7141,7 +7196,7 @@ const {mutation: mutationOptions} = options ?
     export type AuthnTokenIssueMutationError = AuthnTokenOAuthError | Problem
 
     /**
- * @summary Exchange a client credential or a refresh token for an access token
+ * @summary Exchange a client credential, a refresh token, an authorization code or a subject token for an access token
  */
 export const useAuthnTokenIssue = <TError = AuthnTokenOAuthError | Problem,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnTokenIssue>>, TError,{data?: AuthnTokenIssueBody}, TContext>, }

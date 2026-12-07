@@ -60,9 +60,10 @@ func mountRel(declared string) string {
 const formMediaType = "application/x-www-form-urlencoded"
 
 // AuthnTokenResponse is the success body of POST /auth/token, per RFC 6749
-// §5.1. A client_credentials response carries no refresh_token.
+// §5.1. A client_credentials response carries no refresh_token, and
+// issued_token_type appears only in a token exchange.
 type AuthnTokenResponse struct {
-	_ struct{} "description:\"The success body of `POST /auth/token`, per RFC 6749 §5.1. A `client_credentials` response carries no `refresh_token`.\""
+	_ struct{} "description:\"The success body of `POST /auth/token`, per RFC 6749 §5.1. A `client_credentials` response carries no `refresh_token`, and `issued_token_type` appears only in a token exchange.\""
 
 	// AccessToken is the issued access token.
 	AccessToken string "json:\"access_token\" required:\"true\" description:\"The signed access token: a compact JWT, presented as a `Bearer` credential.\""
@@ -71,7 +72,9 @@ type AuthnTokenResponse struct {
 	// ExpiresIn is the access token lifetime in seconds.
 	ExpiresIn int `json:"expires_in" required:"true" description:"The access token's remaining lifetime in whole seconds"`
 	// RefreshToken is the issued refresh token, when one is issued.
-	RefreshToken string `json:"refresh_token,omitempty" description:"Present only for the refresh_token grant"`
+	RefreshToken string `json:"refresh_token,omitempty" description:"Present only when a refresh token is issued: the refresh_token grant, and a registered grant whose handler returns one"`
+	// IssuedType is the type of the issued token of a token exchange.
+	IssuedType string `json:"issued_token_type,omitempty" description:"Present only for the token exchange: the type of the issued token, urn:ietf:params:oauth:token-type:access_token"`
 }
 
 // AuthnTokenJWKS is the public key set published on GET /auth/jwks.json,
@@ -117,17 +120,27 @@ type AuthnTokenOAuthError struct {
 	_ struct{} "description:\"The failure body of RFC 6749 §5.2, which the token and revocation endpoints answer in place of the entry point's problem+json. Its only member is `error`; no `error_description` accompanies it.\""
 
 	// Error is the RFC 6749 error code.
-	Error string "json:\"error\" required:\"true\" enum:\"invalid_request,invalid_client,invalid_grant,unsupported_grant_type,temporarily_unavailable\" description:\"The machine-readable failure code, one of `invalid_request`, `invalid_client`, `invalid_grant`, `unsupported_grant_type` and `temporarily_unavailable`.\""
+	Error string "json:\"error\" required:\"true\" enum:\"invalid_request,invalid_client,invalid_grant,invalid_target,unsupported_grant_type,temporarily_unavailable\" description:\"The machine-readable failure code, one of `invalid_request`, `invalid_client`, `invalid_grant`, `invalid_target`, `unsupported_grant_type` and `temporarily_unavailable`.\""
 }
 
 // tokenIssueInput is the declared form of POST /auth/token: every field is
 // optional to the binder because the endpoint answers a missing one in its own
 // RFC 6749 §5.2 shape; a Basic credential is read from the header, not the form.
 type tokenIssueInput struct {
-	GrantType    string "form:\"grant_type\" enum:\"client_credentials,refresh_token\" description:\"The grant to perform, one of `client_credentials` and `refresh_token`. Required; any other value answers `unsupported_grant_type`.\""
-	RefreshToken string "form:\"refresh_token\" description:\"The refresh token to rotate, read only for the `refresh_token` grant, where a missing value answers `invalid_request`. The response carries the rotated replacement.\""
-	ClientID     string "form:\"client_id\" description:\"The service account identifier, read together with `client_secret` only when the request has no usable `Authorization: Basic` header.\""
-	ClientSecret string "form:\"client_secret\" description:\"The service account secret, read together with `client_id`. A missing identifier or secret answers `invalid_client`.\""
+	GrantType     string "form:\"grant_type\" enum:\"client_credentials,refresh_token,authorization_code,urn:ietf:params:oauth:grant-type:token-exchange\" description:\"The grant to perform: `client_credentials` or `refresh_token`, or one of the registered grants `authorization_code` and `urn:ietf:params:oauth:grant-type:token-exchange`. Required; a registered grant answers `unsupported_grant_type` unless the assembly registers it.\""
+	RefreshToken  string "form:\"refresh_token\" description:\"The refresh token to rotate, read only for the `refresh_token` grant, where a missing value answers `invalid_request`. The response carries the rotated replacement.\""
+	ClientID      string "form:\"client_id\" description:\"The service account identifier, read together with `client_secret` only when the request has no usable `Authorization: Basic` header; the `authorization_code` grant reads it as the client the code was issued to.\""
+	ClientSecret  string "form:\"client_secret\" description:\"The service account secret, read together with `client_id`. A missing identifier or secret answers `invalid_client`.\""
+	Code          string "form:\"code\" description:\"The authorization code to redeem, read only for the `authorization_code` grant.\""
+	RedirectURI   string "form:\"redirect_uri\" description:\"The redirect URI of the authorization request, checked against the code record.\""
+	CodeVerifier  string "form:\"code_verifier\" description:\"The PKCE code verifier (RFC 7636) whose transform must equal the challenge recorded with the code.\""
+	Resource      string "form:\"resource\" description:\"The resource the token is for (RFC 8707); a registered grant answers `invalid_target` when it is not an address within the audience.\""
+	SubjectToken  string "form:\"subject_token\" description:\"The identity token to exchange, read only for the token-exchange grant.\""
+	SubjectType   string "form:\"subject_token_type\" description:\"The type of `subject_token`: `urn:ietf:params:oauth:token-type:jwt` or `urn:ietf:params:oauth:token-type:id_token`.\""
+	RequestedType string "form:\"requested_token_type\" description:\"The requested result type; when given it must be `urn:ietf:params:oauth:token-type:access_token`.\""
+	Audience      string "form:\"audience\" description:\"The audience the exchange asks for; a registered grant answers `invalid_target` when it is not an address within the audience.\""
+	ActorToken    string "form:\"actor_token\" description:\"Not supported: the token-exchange grant answers `invalid_request` when it is given.\""
+	Scope         string "form:\"scope\" description:\"Ignored: the module accepts no scopes.\""
 }
 
 // revokeInput is the declaration's input for POST /auth/token/revoke: its only
@@ -213,20 +226,22 @@ var tokenOperation = speedhttp.NewReplyOperation[tokenIssueInput](
 	"authn.token.issue",
 	http.MethodPost,
 	pathIssuance,
-	"Exchange a client credential or a refresh token for an access token",
+	"Exchange a client credential, a refresh token, an authorization code or a subject token for an access token",
 	"The RFC 6749 token endpoint. The body is `application/x-www-form-urlencoded` and is capped at 8 "+
 		"KiB; a body that is not a form, is over the limit, or omits `grant_type` answers "+
-		"`invalid_request`, and a `grant_type` outside the closed set `client_credentials` and "+
-		"`refresh_token` answers `unsupported_grant_type`. Client authentication is read from "+
+		"`invalid_request`, and a `grant_type` outside the closed set `client_credentials`, "+
+		"`refresh_token`, `authorization_code` and `urn:ietf:params:oauth:grant-type:token-exchange` "+
+		"answers `unsupported_grant_type`; a registered grant answers it too unless the assembly "+
+		"registers it. Client authentication is read from "+
 		"`Authorization: Basic` first and from the `client_id` and `client_secret` form fields only "+
-		"when no usable Basic header is present. A success carries `Cache-Control: no-store` and "+
+		"when no usable Basic header is present, and the registered grants take none. A success carries `Cache-Control: no-store` and "+
 		"`Pragma: no-cache`; failures carry the RFC 6749 §5.2 body whose only member is `error`, with "+
 		"no `error_description`, and are never problem+json.",
 	tokenRequest,
 	[]speedhttp.Response{
 		{
 			Status:      http.StatusOK,
-			Description: "The access token, and a refresh token for the refresh_token grant",
+			Description: "The access token, a refresh token when one is issued, and the issued token type of a token exchange",
 			Headers: []speedhttp.Header{{
 				Name:        "Pragma",
 				Description: "RFC 6749 §5.1 asks for no-cache, for a client that only understands the older header.",
@@ -238,7 +253,7 @@ var tokenOperation = speedhttp.NewReplyOperation[tokenIssueInput](
 			},
 		},
 		oauthErrorResponse(http.StatusBadRequest,
-			"invalid_request / unsupported_grant_type / invalid_grant"),
+			"invalid_request / unsupported_grant_type / invalid_grant / invalid_target"),
 		invalidClientResponse,
 		oauthErrorResponse(http.StatusServiceUnavailable, "temporarily_unavailable"),
 	},
