@@ -1,0 +1,422 @@
+package mcp
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"fmt"
+	"io"
+	nethttp "net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	speedhttp "github.com/vislake/speed/pkg/http"
+)
+
+// fixtureTool builds one tool out of the shared fragment fixture.
+func fixtureTool(t *testing.T, operationID string) *tool {
+	t.Helper()
+	operations, components, err := parseFragment(tasksDocument(t))
+	if err != nil {
+		t.Fatalf("reading the fragment fixture: %v", err)
+	}
+	spec := tasksSpec(t, "api", speedhttp.ScopeTenants)
+	for _, op := range operations {
+		if op.OperationID != operationID {
+			continue
+		}
+		extension, reason := decodeToolExtension(op.Extension)
+		if reason != "" {
+			t.Fatalf("the fixture extension of %q is malformed: %s", operationID, reason)
+		}
+		built, err := buildTool(op, spec, "test.tasks", components, extension)
+		if err != nil {
+			t.Fatalf("building the tool %q: %v", operationID, err)
+		}
+		return built
+	}
+	t.Fatalf("the fixture has no operation %q", operationID)
+	return nil
+}
+
+func replayFrom(t *testing.T, ctx context.Context) *nethttp.Request {
+	t.Helper()
+	req := httptest.NewRequest(nethttp.MethodPost, "http://mcp.test/mcp/agent", strings.NewReader("{}"))
+	req.RemoteAddr = "192.0.2.7:4321"
+	req.Host = "mcp.test"
+	return req.WithContext(ctx)
+}
+
+func arguments(t *testing.T, value map[string]any) json.RawMessage {
+	t.Helper()
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		t.Fatalf("encoding the arguments: %v", err)
+	}
+	return encoded
+}
+
+// TestArgumentCheckRefusesWhatTheInputSchemaDoesNotAdmit holds the argument
+// check cases, each naming the argument at fault.
+func TestArgumentCheckRefusesWhatTheInputSchemaDoesNotAdmit(t *testing.T) {
+	built := fixtureTool(t, "tasks.get")
+	cases := map[string]struct {
+		args map[string]any
+		arg  string
+	}{
+		"missing path argument":     {map[string]any{}, "task"},
+		"unknown argument":          {map[string]any{"task": "42", "extra": "x"}, "extra"},
+		"the caller names a tenant": {map[string]any{"task": "42", "tenant": "acme"}, "tenant"},
+		"path argument an object":   {map[string]any{"task": map[string]any{"id": "42"}}, "task"},
+		"path argument null":        {map[string]any{"task": nil}, "task"},
+		"empty path argument":       {map[string]any{"task": ""}, "task"},
+		"dot path argument":         {map[string]any{"task": "."}, "task"},
+		"dot dot path argument":     {map[string]any{"task": ".."}, "task"},
+		"slash path argument":       {map[string]any{"task": "a/b"}, "task"},
+		"body the operation does not take": {map[string]any{
+			"task": "42",
+			"body": map[string]any{},
+		}, "body"},
+		"query argument an object": {map[string]any{
+			"task":   "42",
+			"fields": map[string]any{"a": "b"},
+		}, "fields"},
+		"query array carrying an object": {map[string]any{
+			"task":   "42",
+			"fields": []any{map[string]any{"a": "b"}},
+		}, "fields"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := built.argumentValues(arguments(t, tc.args))
+			if err == nil {
+				t.Fatalf("the arguments %v were accepted, want a refusal", tc.args)
+			}
+			if !strings.Contains(err.Error(), fmt.Sprintf("%q", tc.arg)) {
+				t.Errorf("the refusal does not name %q: %v", tc.arg, err)
+			}
+		})
+	}
+}
+
+// TestArgumentsAcceptScalarsAndScalarArrays checks the values a call may carry:
+// strings, numbers and booleans in the path, and a scalar or a scalar array in a
+// query parameter.
+func TestArgumentsAcceptScalarsAndScalarArrays(t *testing.T) {
+	built := fixtureTool(t, "tasks.get")
+	for name, args := range map[string]map[string]any{
+		"string and scalar query": {"task": "42", "fields": "id"},
+		"number path":             {"task": 42},
+		"boolean path":            {"task": true},
+		"array query":             {"task": "42", "fields": []any{"id", "title"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := built.argumentValues(arguments(t, args)); err != nil {
+				t.Errorf("the arguments %v were refused: %v", args, err)
+			}
+		})
+	}
+}
+
+// TestReplayRequestCarriesThePathQueryBodyAndHeaders checks the replay's path
+// escaping, its query, its body and the header set it keeps and drops.
+func TestReplayRequestCarriesThePathQueryBodyAndHeaders(t *testing.T) {
+	built := fixtureTool(t, "tasks.patch")
+	values := map[string]json.RawMessage{
+		"task":   json.RawMessage(`"a b"`),
+		"tenant": json.RawMessage(`"acme"`),
+		"body":   json.RawMessage(`{"title":"x"}`),
+	}
+	req := replayFrom(t, context.Background())
+	req.TLS = &tls.ConnectionState{}
+	for name, value := range map[string]string{
+		"Authorization":        "Bearer token",
+		"Cookie":               "sid=1",
+		"Accept-Language":      "zh-CN",
+		"Origin":               "http://example.test",
+		"X-Forwarded-For":      "203.0.113.9",
+		"Content-Type":         "application/json",
+		"Content-Length":       "2",
+		"Content-Encoding":     "gzip",
+		"Accept":               "application/json, text/event-stream",
+		"Accept-Encoding":      "gzip",
+		"Last-Event-ID":        "7",
+		"Mcp-Session-Id":       "session",
+		"Mcp-Protocol-Version": "2025-06-18",
+		"Keep-Alive":           "timeout=5",
+		"Proxy-Authenticate":   "Basic realm=x",
+		"Proxy-Authorization":  "Basic x",
+		"TE":                   "trailers",
+		"Trailer":              "X-Checksum",
+		"Transfer-Encoding":    "chunked",
+		"Upgrade":              "h2c",
+		"Connection":           "X-Hop",
+		"X-Hop":                "drop",
+	} {
+		req.Header.Set(name, value)
+	}
+
+	replay, cancel, err := built.buildReplay(req, values, "acme")
+	if err != nil {
+		t.Fatalf("building the replay: %v", err)
+	}
+	defer cancel()
+
+	if want := "/api/v1/tenants/acme/tasks/a b"; replay.URL.Path != want {
+		t.Errorf("the replay path is %q, want %q", replay.URL.Path, want)
+	}
+	if want := "/api/v1/tenants/acme/tasks/a%20b"; replay.URL.EscapedPath() != want {
+		t.Errorf("the escaped replay path is %q, want %q", replay.URL.EscapedPath(), want)
+	}
+	if got := replay.URL.Query()["fields"]; len(got) != 0 {
+		t.Errorf("the replay carries the query fields %v", got)
+	}
+	for name, want := range map[string]string{
+		"Authorization":   "Bearer token",
+		"Cookie":          "sid=1",
+		"Accept-Language": "zh-CN",
+		"Origin":          "http://example.test",
+		"X-Forwarded-For": "203.0.113.9",
+	} {
+		if got := replay.Header.Get(name); got != want {
+			t.Errorf("the replay header %s is %q, want %q", name, got, want)
+		}
+	}
+	for _, name := range []string{
+		"Content-Length", "Content-Encoding",
+		"Accept-Encoding", "Last-Event-ID", "Mcp-Session-Id", "Mcp-Protocol-Version",
+		"Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "TE", "Trailer",
+		"Transfer-Encoding", "Upgrade", "Connection", "X-Hop",
+	} {
+		if got := replay.Header.Values(name); len(got) != 0 {
+			t.Errorf("the replay keeps the MCP-message header %s: %v", name, got)
+		}
+	}
+	if got := replay.Header.Get("Accept"); got != "application/json" {
+		t.Errorf("Accept is %q, want application/json", got)
+	}
+	if got := replay.Header.Get("Content-Type"); got != "application/json" {
+		t.Errorf("the body's Content-Type is %q, want application/json", got)
+	}
+	body, err := io.ReadAll(replay.Body)
+	if err != nil {
+		t.Fatalf("reading the replay body: %v", err)
+	}
+	if string(body) != `{"title":"x"}` {
+		t.Errorf("the replay body is %q", body)
+	}
+	if replay.Method != nethttp.MethodPatch {
+		t.Errorf("the replay method is %s, want PATCH", replay.Method)
+	}
+	if replay.Host != "mcp.test" {
+		t.Errorf("the replay Host is %q, want mcp.test", replay.Host)
+	}
+	if replay.RemoteAddr != "192.0.2.7:4321" {
+		t.Errorf("the replay RemoteAddr is %q", replay.RemoteAddr)
+	}
+	if replay.TLS != req.TLS {
+		t.Error("the replay does not carry the MCP request's TLS state")
+	}
+	if replay.Proto != req.Proto || replay.ProtoMajor != req.ProtoMajor ||
+		replay.ProtoMinor != req.ProtoMinor {
+		t.Errorf("the replay protocol is %s, want %s", replay.Proto, req.Proto)
+	}
+}
+
+// TestReplayPathDecodesTheValueAndEscapesItSegmentWise checks that a non-ASCII
+// path value is kept decoded in URL.Path and percent-encoded in its escaped form.
+func TestReplayPathDecodesTheValueAndEscapesItSegmentWise(t *testing.T) {
+	built := fixtureTool(t, "tasks.get")
+	values := map[string]json.RawMessage{"task": json.RawMessage(`"任务"`)}
+	replay, cancel, err := built.buildReplay(replayFrom(t, context.Background()), values, "acme")
+	if err != nil {
+		t.Fatalf("building the replay: %v", err)
+	}
+	defer cancel()
+	if want := "/api/v1/tenants/acme/tasks/任务"; replay.URL.Path != want {
+		t.Errorf("the replay path is %q, want %q", replay.URL.Path, want)
+	}
+	if want := "/api/v1/tenants/acme/tasks/%E4%BB%BB%E5%8A%A1"; replay.URL.EscapedPath() != want {
+		t.Errorf("the escaped replay path is %q, want %q", replay.URL.EscapedPath(), want)
+	}
+}
+
+// TestReplayRefusesAPathValueWithASlash checks that a slash cannot become a
+// segment boundary, so the replay is never built.
+func TestReplayRefusesAPathValueWithASlash(t *testing.T) {
+	built := fixtureTool(t, "tasks.get")
+	for _, value := range []string{"a/b", "a b/c", "/"} {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatalf("encoding the path value: %v", err)
+		}
+		_, _, err = built.buildReplay(replayFrom(t, context.Background()),
+			map[string]json.RawMessage{"task": raw}, "acme")
+		if err == nil || !strings.Contains(err.Error(), `"task"`) {
+			t.Errorf("the path value %q returned %v, want a refusal naming task", value, err)
+		}
+	}
+}
+
+// TestAScalarQueryParameterRefusesAnArray checks that only a query parameter the
+// input schema declares as an array takes one.
+func TestAScalarQueryParameterRefusesAnArray(t *testing.T) {
+	built := scalarQueryTool(t)
+	_, err := built.argumentValues(arguments(t, map[string]any{
+		"task": "42", "probe": []any{"a", "b"},
+	}))
+	if err == nil || !strings.Contains(err.Error(), `"probe"`) {
+		t.Errorf("an array in the scalar query parameter returned %v, want a refusal naming probe",
+			err)
+	}
+	if _, acceptErr := built.argumentValues(arguments(t, map[string]any{
+		"task": "42", "probe": "x",
+	})); acceptErr != nil {
+		t.Errorf("a scalar in the scalar query parameter was refused: %v", acceptErr)
+	}
+	values := map[string]json.RawMessage{
+		"task":  json.RawMessage(`"42"`),
+		"probe": json.RawMessage(`["a","b"]`),
+	}
+	replay, cancel, err := built.buildReplay(replayFrom(t, context.Background()), values, "acme")
+	if err != nil {
+		t.Fatalf("building the replay: %v", err)
+	}
+	defer cancel()
+	if got := replay.URL.Query()["probe"]; len(got) != 0 {
+		t.Errorf("the replay wrote an array into the scalar query parameter: %v", got)
+	}
+}
+
+// scalarQueryTool builds tasks.get with an added scalar query parameter.
+func scalarQueryTool(t *testing.T) *tool {
+	t.Helper()
+	document := tasksDocumentWith(t, func(document map[string]any) {
+		operation := fragmentOperationDocument(t, document, tasksPath, "get")
+		parameters, _ := operation["parameters"].([]any)
+		operation["parameters"] = append(parameters, map[string]any{
+			"name": "probe", "in": "query", "schema": map[string]any{"type": "string"},
+		})
+	})
+	operations, components, err := parseFragment(document)
+	if err != nil {
+		t.Fatalf("reading the mutated fragment: %v", err)
+	}
+	spec := speedhttp.Spec{
+		Endpoint: "api",
+		Prefix:   "api",
+		Version:  "v1",
+		Scope:    speedhttp.ScopeTenants,
+		Document: document,
+	}
+	for _, op := range operations {
+		if op.OperationID != "tasks.get" {
+			continue
+		}
+		extension, reason := decodeToolExtension(op.Extension)
+		if reason != "" {
+			t.Fatalf("the fixture extension of tasks.get is malformed: %s", reason)
+		}
+		built, err := buildTool(op, spec, "test.tasks", components, extension)
+		if err != nil {
+			t.Fatalf("building the tool tasks.get: %v", err)
+		}
+		return built
+	}
+	t.Fatal("the mutated fragment has no tasks.get operation")
+	return nil
+}
+
+// TestAReplayWithANullBodyHasNoBodyAndNoContentType checks that a body argument
+// written as null sends no body and sets no Content-Type.
+func TestAReplayWithANullBodyHasNoBodyAndNoContentType(t *testing.T) {
+	built := fixtureTool(t, "tasks.patch")
+	values := map[string]json.RawMessage{
+		"task": json.RawMessage(`"42"`),
+		"body": json.RawMessage(`null`),
+	}
+	replay, cancel, err := built.buildReplay(replayFrom(t, context.Background()), values, "acme")
+	if err != nil {
+		t.Fatalf("building the replay: %v", err)
+	}
+	defer cancel()
+	if replay.Body != nil {
+		t.Error("the replay has a body, and the call carried a null")
+	}
+	if got := replay.Header.Get("Content-Type"); got != "" {
+		t.Errorf("the replay names the Content-Type %q, and it carries no body", got)
+	}
+}
+
+// TestReplayQueryRepeatsAnArrayParameter checks that an array argument writes one
+// parameter per element.
+func TestReplayQueryRepeatsAnArrayParameter(t *testing.T) {
+	built := fixtureTool(t, "tasks.get")
+	values := map[string]json.RawMessage{
+		"task":   json.RawMessage(`"42"`),
+		"fields": json.RawMessage(`["id","title"]`),
+	}
+	replay, cancel, err := built.buildReplay(replayFrom(t, context.Background()), values, "acme")
+	if err != nil {
+		t.Fatalf("building the replay: %v", err)
+	}
+	defer cancel()
+	if got := replay.URL.Query()["fields"]; len(got) != 2 || got[0] != "id" || got[1] != "title" {
+		t.Errorf("the query carries fields %v, want [id title]", got)
+	}
+}
+
+// TestReplayWithoutABodyHasNoBodyAndNoContentType checks that an absent body
+// argument sends no body and sets no Content-Type.
+func TestReplayWithoutABodyHasNoBodyAndNoContentType(t *testing.T) {
+	built := fixtureTool(t, "tasks.get")
+	values := map[string]json.RawMessage{"task": json.RawMessage(`"42"`)}
+	req := replayFrom(t, context.Background())
+	req.Header.Set("Content-Type", "application/json")
+	replay, cancel, err := built.buildReplay(req, values, "acme")
+	if err != nil {
+		t.Fatalf("building the replay: %v", err)
+	}
+	defer cancel()
+	if replay.Body != nil {
+		t.Error("the replay has a body, and the call carried none")
+	}
+	if got := replay.Header.Get("Content-Type"); got != "" {
+		t.Errorf("the replay names the Content-Type %q, and it carries no body", got)
+	}
+}
+
+// TestReplayContextFollowsTheMCPRequest checks that the replay's context keeps the
+// MCP request's deadline and cancellation and exposes none of its values.
+func TestReplayContextFollowsTheMCPRequest(t *testing.T) {
+	built := fixtureTool(t, "tasks.get")
+	deadline := time.Now().Add(time.Minute)
+	parent, cancelParent := context.WithDeadline(context.Background(), deadline)
+	defer cancelParent()
+	parent = context.WithValue(parent, probeKey{}, "secret")
+
+	values := map[string]json.RawMessage{"task": json.RawMessage(`"42"`)}
+	replay, cancel, err := built.buildReplay(replayFrom(t, parent), values, "acme")
+	if err != nil {
+		t.Fatalf("building the replay: %v", err)
+	}
+	defer cancel()
+
+	got, ok := replay.Context().Deadline()
+	if !ok || !got.Equal(deadline) {
+		t.Errorf("the replay deadline is %v (present %v), want %v", got, ok, deadline)
+	}
+	if value := replay.Context().Value(probeKey{}); value != nil {
+		t.Errorf("the replay context exposes the MCP request's value %v", value)
+	}
+	cancelParent()
+	select {
+	case <-replay.Context().Done():
+	case <-time.After(time.Second):
+		t.Error("cancelling the MCP request left the replay's context live")
+	}
+}
+
+type probeKey struct{}
