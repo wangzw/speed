@@ -46,6 +46,12 @@ type verifyClaims struct {
 
 	ClientID string `json:"client_id"`
 
+	// Tenant is the bound tenant the token was issued for. When the session row
+	// is read it must equal the row's bound tenant, one side empty included; it
+	// is the identity's bound tenant only in the stateless mode, where the row is
+	// not read.
+	Tenant string `json:"tenant"`
+
 	// The impersonation claims, present only on an impersonation token. imp_tenant
 	// is not read here; the scope comes from the impersonation record.
 	Actor *actorClaim `json:"act"`
@@ -221,6 +227,9 @@ func (p *product) authenticate(ctx context.Context, vc verifyClaims, sub authn.A
 		if service && s.Kind != authn.SessionService {
 			return p.deny(ctx, slog.LevelInfo, "a service-account token names a session that is not a service session")
 		}
+		if vc.Tenant != s.BoundTenant {
+			return p.deny(ctx, slog.LevelInfo, "the token's tenant claim differs from the session's bound tenant")
+		}
 		status = s
 		haveSession = true
 	}
@@ -279,11 +288,13 @@ func (p *product) authenticate(ctx context.Context, vc verifyClaims, sub authn.A
 			principal.IDPAssured = status.IDPAssured
 			principal.AuthTime = status.AuthTime
 			principal.Provider = status.Provider
+			principal.BoundTenant = status.BoundTenant
 			principal.Attributes = principalAttributes(acct.Attributes, status.Attributes)
 		} else {
 			principal.Methods = methodsOf(vc.Methods)
 			principal.Assurance = assuranceOf(vc.Assurance)
 			principal.AuthTime = authTimeOf(vc)
+			principal.BoundTenant = vc.Tenant
 			principal.Attributes = principalAttributes(acct.Attributes, nil)
 		}
 	}

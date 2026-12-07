@@ -48,6 +48,20 @@ func TestTheCheckSessionSettingOffLetsARevokedSessionVerify(t *testing.T) {
 	}
 }
 
+// TestWithCheckSessionOffTheBoundTenantComesFromTheClaim holds that, with the
+// session step skipped, the identity takes the bound tenant from the token's own
+// tenant claim, not from a row it no longer reads.
+func TestWithCheckSessionOffTheBoundTenantComesFromTheClaim(t *testing.T) {
+	v := newVfy(t)
+	v.st.setBool(checkSessionPath, false)
+	v.sess.status.BoundTenant = "tenant-row"
+	claims := vfyClaims()
+	claims["tenant"] = "tenant-claim"
+	if got := principalOf(v.verify(v.sign(claims, v.header()))).BoundTenant; got != "tenant-claim" {
+		t.Errorf("the principal's bound tenant is %q, want the token's claim tenant-claim", got)
+	}
+}
+
 // TestRelaxingTheCheckSessionSettingWritesAWarnAndAnAuditRecord writes one Warn
 // naming the key and never its value, plus one best-effort audit record.
 func TestRelaxingTheCheckSessionSettingWritesAWarnAndAnAuditRecord(t *testing.T) {

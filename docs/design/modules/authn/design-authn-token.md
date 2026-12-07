@@ -208,7 +208,7 @@ var ErrInvalidRequest = errors.New("grant: invalid request")
 | `act` | `{"sub": "<操作者>"}`，仅冒充（RFC 8693 §4.1，[REF-rfc8693](../../../references.md)） | 与会话账户一致 |
 | `imp` | 冒充记录标识，仅冒充 | `Impersonation.Active(imp)` 有效，其目标等于 `sub`、操作者等于 `act.sub` |
 | `imp_tenant` | 冒充记录的租户标识，仅冒充 | 只供外部校验方读到冒充的范围；本进程校验时范围取自冒充记录，不取这个声明 |
-| `tenant` | 限定租户的标识，只在限定了租户的令牌里出现 | 本进程校验时限定租户取自会话行；`check-session` 为假时取这个声明 |
+| `tenant` | 限定租户的标识，只在限定了租户的令牌里出现 | 本进程读会话行时，声明必须等于会话行的限定租户，任一方向不同（含一侧为空）判 `Denied`；普通令牌与 workload 种令牌的限定租户取自会话行，`check-session` 为假时取这个声明 |
 | `client_id` | RFC 9068 必备：service 种与 workload 种令牌取账户标识；会话记下了客户端的（授权码换来的会话）取该客户端标识；其余会话换来的令牌取 `authn.token.client-id`，缺省 `speed` | 非空 |
 
 `amr`、`acr`、`auth_time` 只为让外部资源服务器不必再查会话。本进程校验时身份的这几项取自会话行（`check-session` 关闭时取自令牌，见[校验次序](#校验次序)），所以加强认证之前签发、仍在有效期内的访问令牌继续有效，它的 `acr` 偏低是保守的一侧。冒充令牌的 `amr`、`acr` 与 `auth_time` 取自发起的会话，与发起者本人的令牌同源：冒充期间身份的认证事实取自发起者。签发的 `amr` 与 `acr` 取自 `Method` 与 `Assurance` 的闭集（[ADR-authn-mfa](../../../adr/adr-authn-mfa.md)）；校验不对 `amr`、`acr` 与 `auth_time` 的取值设拒绝条件。
@@ -449,7 +449,7 @@ CREATE INDEX authn_refresh_tokens_expiry  ON authn_refresh_tokens (idle_expires_
 
 **会话与冒充记录。**
 
-- `check-session` 为真（缺省）：`Sessions.Status(sid)` 必须有效，该判据已含各种类的期限条件与账户、`valid_after` 的核对（[design-authn-session](design-authn-session.md)）；会话的账户必须等于 `act.sub`（冒充令牌）或 `sub`（其余）；service 种令牌的 `sid` 必须指向 `service` 种的行。
+- `check-session` 为真（缺省）：`Sessions.Status(sid)` 必须有效，该判据已含各种类的期限条件与账户、`valid_after` 的核对（[design-authn-session](design-authn-session.md)）；会话的账户必须等于 `act.sub`（冒充令牌）或 `sub`（其余）；service 种令牌的 `sid` 必须指向 `service` 种的行；令牌的 `tenant` 声明必须等于会话行的限定租户，任一方向不同（含一侧为空）判 `Denied`。
 - `imp` 非空时，**一律**读 `Impersonation.Active(imp)`，不论 `check-session`。`Active` 本身核对：记录未结束且未到期、所绑管理员会话仍活、管理员与目标仍启用、目标仍是该租户的有效成员。
 - 令牌带 `sid` 或 `imp`，而对应的会话或冒充能力缺席，判 `Denied`。
 - db 不可用时：缓存命中按缓存，未命中判 `Unavailable`（网关收口 503），**不放行**。
@@ -458,7 +458,7 @@ CREATE INDEX authn_refresh_tokens_expiry  ON authn_refresh_tokens (idle_expires_
 
 | 令牌种类 | `Account` | `Actor` | `Session` | `Methods`、`Assurance`、`AuthTime` | `IDPAssured` | `Scope` | `BoundTenant` |
 |---|---|---|---|---|---|---|---|
-| 普通令牌 | `sub` | 零值 | `sid` | 取自会话行 | 取自会话行 | 空 | 取自会话行（`check-session` 为假时取声明 `tenant`） |
+| 普通令牌 | `sub` | 零值 | `sid` | 取自会话行 | 取自会话行 | 空 | 取自会话行（读行时声明须与它相等，见“会话与冒充记录”；`check-session` 为假时取声明 `tenant`） |
 | service 种令牌 | `sub` | 零值 | `sid` | `Methods` 为 `[client-secret]`，`Assurance` 为 `AssuranceSingle`，`AuthTime` 取令牌的 `iat`；会话行里的认证时刻只在创建时写，不随每次换令牌更新 | 假 | 空 | 空 |
 | workload 种令牌 | `sub` | 零值 | `sid` | 取自会话行：`Methods` 为 `[workload]`，`Assurance` 为 `AssuranceSingle`，`AuthTime` 是交换的时刻 | 假 | 空 | 取自会话行（`check-session` 为假时取声明 `tenant`） |
 | 冒充令牌 | `sub` | `act.sub` | `sid` | 方式集、等级与认证时刻取自会话行，不封顶（`check-session` 为假时取自令牌） | 取自会话行（`check-session` 为假时为假） | 取自冒充记录 `grant.Tenant`，不取令牌的 `imp_tenant` | 空 |
@@ -473,7 +473,7 @@ CREATE INDEX authn_refresh_tokens_expiry  ON authn_refresh_tokens (idle_expires_
 
 1. 没有签名私钥则返回 `ErrNoSigningKey`。
 2. `ImpersonationID` 非空时读冒充记录：能力缺席返回 `ErrUnavailable`，`Active` 读失败返回 `ErrUnavailable`，记录不生效返回 `ErrNotImpersonating`，都不签发；记录有效时取剩余时限参与下一步。
-3. `BoundTenant` 与 `ImpersonationID` 同时非空，以 `authn.ErrInvalidArgument` 拒绝。
+3. `BoundTenant` 与 `ImpersonationID` 同时非空，或方法集含 `client-secret` 时 `BoundTenant` 非空，以 `authn.ErrInvalidArgument` 拒绝：服务凭据不绑定租户。
 4. 确定有效期：取值规则见[声明集](#声明集)的 `exp` 行，冒充令牌取 `min(access-ttl, 记录剩余时限)`；取值不大于 0 或使 `exp - iat` 超过 1 小时，以 `authn.ErrInvalidArgument` 拒绝：这是调用方传错了 TTL，不是请求的错误。
 5. 调用全部 `ClaimsContributor`，每个交回的映射含保留名即以 `ErrReservedClaim` 拒绝整次签发；交回 error 同样拒绝。
 6. 按[声明集](#声明集)构造声明，冒充令牌另带该表里仅冒充的声明，`BoundTenant` 非空时另带 `tenant`；`acr` 取 `Assurance` 的十进制文本。
@@ -682,7 +682,7 @@ service 种访问令牌的撤销是无操作：该会话行由同一密钥签出
 | `pkg/go.mod` 对 `go-jose` 的下限要求与 `UnsafeClaimsWithoutVerification` 的静态检查 | 已实现 | `pkg/go.mod`（对 `github.com/go-jose/go-jose/v4` 的要求）；`pkg/authn/deps_test.go`（`goJoseFloor` 为 v4.1.5，`TestTheTokenBridgeIsTheOnlyGoJoseUserAndTheFloorIsHeld`） |
 | grant 登记点 `grant.Registrar` 与 `invalid_target` | 已实现 | `pkg/authn/token/grants.go` `Handle`、`Grants`、`openGrants`、`sealGrants`、`serveRegisteredGrant`、`registeredGrantFailure`；`pkg/authn/token/module.go` `Migrate`、`Start`；`pkg/authn/token/routes.go` `handleToken` |
 | 授权码与令牌交换的接入、刷新时核对会话记下的客户端、workload 种令牌 | 未实现 | — |
-| 限定租户：`IssueToken.BoundTenant`、声明 `tenant`、校验时取自会话行或声明、刷新时沿用 | 未实现 | — |
+| 限定租户：`IssueToken.BoundTenant`、声明 `tenant`、校验时取自会话行或声明、刷新时沿用 | 已实现 | `pkg/authn/token/issue.go`（`Issue`、`signAccess`、`checkBoundTenant`）、`verify.go`（`authenticate`）、`refresh.go`（`issuedFromStatus`） |
 | operation 声明与 OpenAPI（[REF-openapi](../../../references.md)）片段生成 | 已实现 | `pkg/authn/token/operations.go`；`pkg/authn/token/openapi_generated_test.go`；片段 `pkg/authn/token/openapi/token.json` |
 
 指标、事件与审计的名字、属性与档位由 [design-authn-events](design-authn-events.md) 承载；配置键与设置键的取值域由 [design-authn-config](design-authn-config.md) 承载。

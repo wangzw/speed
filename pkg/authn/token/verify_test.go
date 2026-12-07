@@ -305,6 +305,73 @@ func TestAGoodTokenAuthenticatesWithTheSessionFacts(t *testing.T) {
 	}
 }
 
+// TestTheTenantClaimMustMatchTheSessionRow holds that, when the session step
+// runs, the token's tenant claim must equal the row's bound tenant and any
+// difference, one side empty included, is refused; a matching pair passes and
+// the principal carries the row's value.
+func TestTheTenantClaimMustMatchTheSessionRow(t *testing.T) {
+	cases := []struct {
+		name          string
+		row           string
+		claim         string
+		impersonation bool
+		authentic     bool
+	}{
+		{"the same tenant", "tenant-a", "tenant-a", false, true},
+		{"both empty", "", "", false, true},
+		{"a row with no claim", "tenant-a", "", false, false},
+		{"a claim with no row", "", "tenant-a", false, false},
+		{"different tenants", "tenant-a", "tenant-b", false, false},
+		// An impersonation token carries no tenant claim, so a bound row on the
+		// operator's session refuses it like any other claimless token.
+		{"an impersonation token with a bound row", "tenant-a", "", true, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			v := newVfy(t)
+			v.sess.status.BoundTenant = c.row
+			var got authn.Verdict
+			if c.impersonation {
+				got = v.verify(v.impersonationTokenWithTenant(c.claim))
+			} else {
+				claims := vfyClaims()
+				if c.claim != "" {
+					claims["tenant"] = c.claim
+				}
+				got = v.verify(v.sign(claims, v.header()))
+			}
+			if !c.authentic {
+				requireDenied(t, got)
+				return
+			}
+			if g := principalOf(got); g.BoundTenant != c.row {
+				t.Errorf("the principal's bound tenant is %q, want the session row's %q", g.BoundTenant, c.row)
+			}
+		})
+	}
+}
+
+// TestAnImpersonationOrServiceTokenCarriesNoBoundTenant holds that neither of
+// those kinds takes a bound tenant, neither the row's nor the claim's.
+func TestAnImpersonationOrServiceTokenCarriesNoBoundTenant(t *testing.T) {
+	v := newVfy(t)
+	v.sess.status.BoundTenant = "tenant-row"
+	tok := v.impersonationTokenWithTenant("tenant-row")
+	if got := principalOf(v.verify(tok)).BoundTenant; got != "" {
+		t.Errorf("an impersonation token carries bound tenant %q, want none", got)
+	}
+
+	v = newVfy(t)
+	claims := vfyClaims()
+	claims["amr"] = []string{string(authn.MethodClientSecret)}
+	claims["tenant"] = "tenant-row"
+	v.sess.status.Kind = authn.SessionService
+	v.sess.status.BoundTenant = "tenant-row"
+	if got := principalOf(v.verify(v.sign(claims, v.header()))).BoundTenant; got != "" {
+		t.Errorf("a service token carries bound tenant %q, want none", got)
+	}
+}
+
 // TestATokenThatFailsAStepIsRefused refuses a token that fails any verifying step.
 func TestATokenThatFailsAStepIsRefused(t *testing.T) {
 	cases := []struct {
@@ -538,12 +605,17 @@ func TestAServiceTokenMustNameAServiceSession(t *testing.T) {
 	}
 }
 
-func (v *vfy) impersonationToken() string {
+func (v *vfy) impersonationToken() string { return v.impersonationTokenWithTenant("") }
+
+func (v *vfy) impersonationTokenWithTenant(tenant string) string {
 	c := vfyClaims()
 	c["sub"] = string(vfyBob)
 	c["act"] = map[string]any{"sub": string(vfyAdmin)}
 	c["imp"] = "imp-1"
 	c["imp_tenant"] = "acme"
+	if tenant != "" {
+		c["tenant"] = tenant
+	}
 	v.sess.status.Account = vfyAdmin
 	v.imp.grant = authn.ImpersonationGrant{
 		ID: "imp-1", Actor: vfyAdmin, Target: vfyBob, Tenant: "acme", SessionID: vfySession,

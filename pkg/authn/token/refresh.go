@@ -279,15 +279,17 @@ func (p *product) refreshDenied(ctx context.Context, outcome string, err error) 
 }
 
 // issuedFromStatus is the issue facts of a refresh: the account, the
-// authentication facts and the session, all taken from the session row, so the
-// rotation widens neither the level nor the authentication time.
+// authentication facts, the session and the bound tenant, all taken from the
+// session row, so the rotation widens neither the level nor the authentication
+// time and does not change the tenant it is restricted to.
 func issuedFromStatus(status authn.SessionStatus, session authn.SessionID) authn.IssueToken {
 	return authn.IssueToken{
-		Account:   status.Account,
-		Session:   session,
-		Methods:   status.Methods,
-		Assurance: status.Assurance,
-		AuthTime:  status.AuthTime,
+		Account:     status.Account,
+		Session:     session,
+		Methods:     status.Methods,
+		Assurance:   status.Assurance,
+		AuthTime:    status.AuthTime,
+		BoundTenant: status.BoundTenant,
 	}
 }
 

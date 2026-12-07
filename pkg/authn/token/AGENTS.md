@@ -105,7 +105,10 @@ The API is the package's godoc.
   `Issue` refuses with `ErrInvalidArgument` a bound tenant that accompanies an
   impersonation or a service credential (the methods include `client-secret`)
   and one that is not tenant-shaped, and a contributor reads the issue's
-  `BoundTenant` off the principal it is handed.
+  `BoundTenant` off the principal it is handed. With the session step on,
+  verification refuses a token whose `tenant` claim differs from the session
+  row's bound tenant, one side empty included; with the step off, the claim is
+  the identity's bound tenant.
 - **The refresh-token credential format and the stable names are a closed set.**
   The claim names, the `typ` value, the routes, the two token prefixes and the
   JWKS content type are written down by a reader outside the module; a change to

@@ -17,7 +17,14 @@ import (
 
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/authntest"
+	"github.com/vislake/speed/pkg/authn/gate"
+	"github.com/vislake/speed/pkg/authn/internal/mount"
 	"github.com/vislake/speed/pkg/authn/internal/mount/mounttest"
+	"github.com/vislake/speed/pkg/authn/session"
+	"github.com/vislake/speed/pkg/config"
+	"github.com/vislake/speed/pkg/core"
+	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/internal/dbtest"
 	"github.com/vislake/speed/pkg/settings"
@@ -485,6 +492,39 @@ func applyTokenMigration(t *testing.T, handle *gorm.DB) {
 	}
 }
 
+// applyModuleMigrations applies each module's SQLite migration set to handle, in
+// the order the modules are given, so an assembly test owns every table the
+// modules it drives would create.
+func applyModuleMigrations(t *testing.T, handle *gorm.DB, modules ...core.Module) {
+	t.Helper()
+	for _, module := range modules {
+		for _, resource := range module.Resources {
+			declared, ok := resource.(db.Migrations)
+			if !ok {
+				continue
+			}
+			files, err := fs.Glob(declared.FS, string(db.SQLite)+"/*.sql")
+			if err != nil {
+				t.Fatalf("finding %s's SQLite migrations: %v", module.Name, err)
+			}
+			for _, name := range files {
+				body, err := fs.ReadFile(declared.FS, name)
+				if err != nil {
+					t.Fatalf("reading %s: %v", name, err)
+				}
+				for statement := range strings.SplitSeq(string(body), ";") {
+					if strings.TrimSpace(statement) == "" {
+						continue
+					}
+					if err := handle.Exec(statement).Error; err != nil {
+						t.Fatalf("applying %s: %v", name, err)
+					}
+				}
+			}
+		}
+	}
+}
+
 func (r *rig) rowByDigest(value string) refreshRow {
 	r.t.Helper()
 	var out []refreshRow
@@ -869,6 +909,131 @@ func TestARotationCarriesAMultiFactorSessionAsMulti(t *testing.T) {
 	}
 	if claims := r.issuedClaims(access.Value); claims["acr"] != "2" {
 		t.Errorf("the rotated token's acr is %v, want the session's 2", claims["acr"])
+	}
+}
+
+// TestTheBoundTenantSurvivesARefresh holds that a rotation and a sibling issued
+// inside the grace window both carry the session row's bound tenant as the new
+// access token's tenant claim.
+func TestTheBoundTenantSurvivesARefresh(t *testing.T) {
+	r := newRig(t)
+	r.settings.set(refreshGracePath, 30*time.Second)
+	id := authn.SessionID("sess-token-1")
+	r.sessions.put(id, authn.SessionStatus{
+		Active: true, Account: account, Kind: authn.SessionToken,
+		Methods:   []authn.Method{authn.MethodPassword},
+		Assurance: authn.AssuranceSingle, AuthTime: epoch, BoundTenant: "tenant-a",
+	})
+	first, err := r.p.NewRefresh(context.Background(), id)
+	if err != nil {
+		t.Fatalf("NewRefresh: %v", err)
+	}
+
+	rotated, _, err := r.p.Refresh(context.Background(), first.Value)
+	if err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if got := r.issuedClaims(rotated.Value)["tenant"]; got != "tenant-a" {
+		t.Errorf("the rotation's tenant claim is %v, want tenant-a", got)
+	}
+
+	sibling, _, err := r.p.Refresh(context.Background(), first.Value)
+	if err != nil {
+		t.Fatalf("the grace-window refresh: %v", err)
+	}
+	if got := r.issuedClaims(sibling.Value)["tenant"]; got != "tenant-a" {
+		t.Errorf("the sibling's tenant claim is %v, want tenant-a", got)
+	}
+}
+
+// TestTheBoundTenantSurvivesIssueVerifyAndRefresh assembles the real session and
+// token modules over SQLite: a bound token session is created, an access token
+// is issued and verified, refreshed and verified again, and each identity
+// carries the session row's bound tenant.
+func TestTheBoundTenantSurvivesIssueVerifyAndRefresh(t *testing.T) {
+	database := dbtest.SQLite(t, filepath.Join(t.TempDir(), "assembly.db")+"?_pragma=busy_timeout(5000)", nil)
+	applyModuleMigrations(t, database.DB(), Module(), session.Module())
+
+	mounter := mounttest.New(t)
+	keyPath := generatedKey(t, algES256)
+	body := `{"authn":{"gate":{"mount":{"public-url":"https://app.example.com"}},"token":{` +
+		`"issuer":"https://auth.example.com","algorithm":"ES256","signing-key-file":"` + keyPath + `"}}}`
+	reader := authntest.ConfigReaderAll(t, body, Module(), session.Module(), gate.Module())
+	accounts := &vfyAccounts{accounts: map[authn.AccountID]authn.Account{account: activeAccount(account)}}
+
+	reg := core.New()
+	reg.Register(Module())
+	reg.Register(session.Module())
+	reg.Register(standIn(dbStandIn, (*db.Database)(nil)))
+	reg.Register(standIn(mountStandIn, (*mount.Mounter)(nil)))
+	reg.Register(standIn(accountsStandIn, (*authn.Accounts)(nil)))
+	reg.Register(standIn(passwordsStandIn, (*authn.Passwords)(nil)))
+	reg.Register(standIn(throttleStandIn, (*authn.Throttle)(nil)))
+	reg.Register(config.Module())
+	reg.Supply(database, dbStandIn)
+	reg.Supply(mounter, mountStandIn)
+	reg.Supply(accounts, accountsStandIn)
+	reg.Supply(newFakePasswords(), passwordsStandIn)
+	reg.Supply(newFakeThrottle(), throttleStandIn)
+	reg.Supply(reader, config.ModuleName)
+
+	var sessions authn.Sessions
+	var tokens authn.Tokens
+	err := reg.Drive(t.Context(), core.Drive{
+		Depth: core.StageInit,
+		Participants: []string{
+			ModuleName, session.ModuleName, dbStandIn, mountStandIn, accountsStandIn,
+			passwordsStandIn, throttleStandIn, config.ModuleName,
+		},
+		Action: func(_ context.Context, reg *core.Registry) error {
+			var err error
+			if sessions, err = core.Resolve[authn.Sessions](reg); err != nil {
+				return err
+			}
+			tokens, err = core.Resolve[authn.Tokens](reg)
+			return err
+		},
+	})
+	if err != nil {
+		t.Fatalf("the drive failed: %v", err)
+	}
+	verifier, ok := tokens.(authn.Verifier)
+	if !ok {
+		t.Fatal("the token product does not verify")
+	}
+
+	ctx := context.Background()
+	authTime := time.Now().UTC()
+	issued, err := sessions.Create(ctx, authn.NewSession{
+		Account: account, Kind: authn.SessionToken, BoundTenant: "tenant-a",
+		Methods: []authn.Method{authn.MethodPassword}, Assurance: authn.AssuranceSingle, AuthTime: authTime,
+	})
+	if err != nil {
+		t.Fatalf("creating the bound token session: %v", err)
+	}
+	refresh, err := tokens.NewRefresh(ctx, issued.ID)
+	if err != nil {
+		t.Fatalf("NewRefresh: %v", err)
+	}
+	access, err := tokens.Issue(ctx, authn.IssueToken{
+		Account: account, Session: issued.ID, BoundTenant: "tenant-a",
+		Methods: []authn.Method{authn.MethodPassword}, Assurance: authn.AssuranceSingle, AuthTime: authTime,
+	})
+	if err != nil {
+		t.Fatalf("Issue: %v", err)
+	}
+	credential := authn.Credential{Scheme: schemeBearer, Value: access.Value}
+	if got := principalOf(verifier.Verify(ctx, credential)).BoundTenant; got != "tenant-a" {
+		t.Errorf("the issued token's identity carries bound tenant %q, want tenant-a", got)
+	}
+
+	rotated, _, err := tokens.Refresh(ctx, refresh.Value)
+	if err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	credential = authn.Credential{Scheme: schemeBearer, Value: rotated.Value}
+	if got := principalOf(verifier.Verify(ctx, credential)).BoundTenant; got != "tenant-a" {
+		t.Errorf("the refreshed token's identity carries bound tenant %q, want tenant-a", got)
 	}
 }
 
