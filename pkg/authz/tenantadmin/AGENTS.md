@@ -121,8 +121,9 @@ The action names are `authz.tenant.role.put`, `authz.tenant.role.delete`,
 ## Registration gate
 
 A write from an account whose self-registration has not proved an email address
-is a 403 `contact-required`; an unreadable state is 503. Service accounts and
-accounts with no email address are exempt, and reads do not consult the state.
+is a 403 `contact-required`; an unreadable state is 503. Service accounts —
+identities whose methods contain `client-secret` or `workload` — and accounts
+with no email address are exempt, and reads do not consult the state.
 
 ## Configuration
 

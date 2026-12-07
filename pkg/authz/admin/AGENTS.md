@@ -84,7 +84,8 @@ write that lands answers 204 and no body.
   `authn.ContactRequiredProblemType`, not this surface's own code) — and the
   action does not run. The subject is the actor and not the account the request
   is taken to be from, so under an impersonation the operator's state is read and
-  the target's does not participate. A service account, a static-table
+  the target's does not participate. A service account — an identity whose
+  methods contain `client-secret` or `workload` — a static-table
   subject and an account created outside self-registration are exempt, and a read
   route never consults the state. A state that cannot be read is a 503 and is
   never read as verified: the gate only narrows what a caller may do, so a
