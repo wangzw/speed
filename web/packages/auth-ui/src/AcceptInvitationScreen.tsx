@@ -184,6 +184,7 @@ type ScreenState =
   | { readonly status: 'retrying'; readonly code: string }
   | {
       readonly status: 'loaded'
+      readonly token: string
       readonly invitation: InvitationSummary
       readonly eligibility: Eligibility
       readonly accepted: boolean
@@ -221,22 +222,57 @@ export function AcceptInvitationScreen({
   const [tenantInactive, setTenantInactive] = useState(false)
   const proofRef = useStepFocus(unproved ? 'email-unproved' : null)
 
-  // One read per attempt; a cancelled closure never writes state. The
-  // eligibility read runs only for a signed-in host: its 401 is an anonymous
-  // visitor, and any other failure leaves the proof decision to the backend.
+  // Reading operations through a ref keeps a new operations object for the
+  // same token from re-arming the read.
+  const invitationsRef = useRef(invitations)
+  // A late acceptance outcome reaches the host callback supplied last, not the
+  // one captured when the acceptance started.
+  const onAcceptedRef = useRef(onAccepted)
+  useLayoutEffect(() => {
+    invitationsRef.current = invitations
+    onAcceptedRef.current = onAccepted
+  })
+
+  // An acceptance belongs to the read it was made on: a later read or an
+  // unmount makes its outcome stale.
+  const readGenerationRef = useRef(0)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  // A different link or a different session starts over: the previous screen's
+  // refusal, proof step and tenant note no longer describe this one. A re-read
+  // of the same token keeps them, so the 409 re-read still shows its refusal.
+  useEffect(() => {
+    setAcceptError(null)
+    setUnproved(false)
+    setTenantInactive(false)
+  }, [token, signedIn])
+
+  // One read per token, retry or session change; a cancelled closure never
+  // writes state. The eligibility read runs only for a signed-in host: its 401
+  // is an anonymous visitor, and any other failure leaves the proof decision to
+  // the backend.
   useEffect(() => {
     let cancelled = false
+    const operations = invitationsRef.current
+    readGenerationRef.current += 1
     // A retried read keeps its failure face mounted, so the retry control
     // stays in the document and holds focus while the read is in flight.
     setState((current) =>
       current.status === 'retrying' ? current : { status: 'loading' },
     )
+    setAccepting(false)
     const read = async (): Promise<void> => {
-      const invitation = await invitations.readInvitation(token)
+      const invitation = await operations.readInvitation(token)
       let eligibility: Eligibility = { kind: 'anonymous' }
-      if (signedIn && invitations.readEligibility !== undefined) {
+      if (signedIn && operations.readEligibility !== undefined) {
         try {
-          const answer = await invitations.readEligibility(token)
+          const answer = await operations.readEligibility(token)
           eligibility = answer.emailProved
             ? { kind: 'proved', state: answer.state }
             : { kind: 'unproved', state: answer.state }
@@ -249,7 +285,13 @@ export function AcceptInvitationScreen({
         eligibility = { kind: 'unknown' }
       }
       if (!cancelled) {
-        setState({ status: 'loaded', invitation, eligibility, accepted: false })
+        setState({
+          status: 'loaded',
+          token,
+          invitation,
+          eligibility,
+          accepted: false,
+        })
       }
     }
     read().then(undefined, (error: unknown) => {
@@ -260,7 +302,7 @@ export function AcceptInvitationScreen({
     return () => {
       cancelled = true
     }
-  }, [token, attempt, invitations, signedIn])
+  }, [token, attempt, signedIn])
 
   const accepted = state.status === 'loaded' && state.accepted
 
@@ -316,23 +358,36 @@ export function AcceptInvitationScreen({
   }
 
   const accept = (): void => {
+    // The acceptance belongs to the invitation the screen read and shows; a
+    // token prop committed since then has not been read yet.
+    if (state.status !== 'loaded') {
+      return
+    }
+    const acceptedToken = state.token
+    const generation = readGenerationRef.current
     setAcceptError(null)
     setUnproved(false)
     setTenantInactive(false)
     setAccepting(true)
-    invitations.acceptInvitation(token).then(
+    invitations.acceptInvitation(acceptedToken).then(
       () => {
+        if (!mountedRef.current || readGenerationRef.current !== generation) {
+          return
+        }
         setAccepting(false)
         setState((prev) =>
           prev.status === 'loaded' ? { ...prev, accepted: true } : prev,
         )
         try {
-          onAccepted?.()
+          onAcceptedRef.current?.()
         } catch {
           // A throwing host callback is not a failure of the acceptance.
         }
       },
       (error: unknown) => {
+        if (!mountedRef.current || readGenerationRef.current !== generation) {
+          return
+        }
         setAccepting(false)
         const code = errorCodeOf(error)
         if (code === UNPROVED_EMAIL_CODE) {

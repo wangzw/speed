@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { act, screen, waitFor } from '@testing-library/react'
+import { useLayoutEffect } from 'react'
+import { act, configure, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AcceptInvitationScreen } from './AcceptInvitationScreen.js'
 import type { InvitationOperations } from './AcceptInvitationScreen.js'
@@ -57,6 +58,19 @@ function invitedSentence(
   tenant: string,
 ): string {
   return bundle.acceptInvitation.invited.replace('{{tenant}}', tenant)
+}
+
+/** Clicks accept in a layout effect once the token prop changes, before the
+ * screen's read effect has committed the new invitation. */
+function AcceptOnTokenChange({ token }: { readonly token: string }): null {
+  useLayoutEffect(() => {
+    if (token === 'tok-2') {
+      screen
+        .getByRole('button', { name: zhCN.acceptInvitation.accept })
+        .click()
+    }
+  }, [token])
+  return null
 }
 
 describe('AcceptInvitationScreen', () => {
@@ -448,6 +462,520 @@ describe('AcceptInvitationScreen', () => {
     expect(onAccepted).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps an acceptance in flight when the host hands over new operations', async () => {
+    const pending = deferred<void>()
+    const acceptInvitation = vi.fn(() => pending.promise)
+    const onAccepted = vi.fn()
+    const user = userEvent.setup()
+    const view = renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ acceptInvitation })}
+        signedIn={true}
+        onAccepted={onAccepted}
+      />,
+    )
+    const accept = await screen.findByRole('button', {
+      name: zhCN.acceptInvitation.accept,
+    })
+    await user.click(accept)
+    const secondRead = vi.fn(() => Promise.resolve(INVITATION))
+    view.rerender(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ readInvitation: secondRead, acceptInvitation })}
+        signedIn={true}
+        onAccepted={onAccepted}
+      />,
+    )
+    expect(secondRead).not.toHaveBeenCalled()
+    expect(acceptInvitation).toHaveBeenCalledTimes(1)
+    expect(accept).toHaveFocus()
+    expect(accept).toHaveAttribute('aria-disabled', 'true')
+    expect(accept).toHaveAttribute('aria-busy', 'true')
+    await act(async () => {
+      pending.resolve()
+    })
+    expect(
+      await screen.findByText(zhCN.acceptInvitation.accepted.title),
+    ).toBeInTheDocument()
+    expect(onAccepted).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not reopen a settled acceptance when the host hands over new operations', async () => {
+    const onAccepted = vi.fn()
+    const user = userEvent.setup()
+    const view = renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations()}
+        signedIn={true}
+        onAccepted={onAccepted}
+      />,
+    )
+    await user.click(
+      await screen.findByRole('button', {
+        name: zhCN.acceptInvitation.accept,
+      }),
+    )
+    await screen.findByText(zhCN.acceptInvitation.accepted.title)
+    const secondRead = vi.fn(() => Promise.resolve(INVITATION))
+    view.rerender(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ readInvitation: secondRead })}
+        signedIn={true}
+        onAccepted={onAccepted}
+      />,
+    )
+    expect(secondRead).not.toHaveBeenCalled()
+    expect(
+      screen.getByText(zhCN.acceptInvitation.accepted.title),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: zhCN.acceptInvitation.accept }),
+    ).not.toBeInTheDocument()
+    expect(onAccepted).toHaveBeenCalledTimes(1)
+  })
+
+  it('delivers a late acceptance to the latest onAccepted', async () => {
+    const pending = deferred<void>()
+    const acceptInvitation = vi.fn(() => pending.promise)
+    const first = vi.fn()
+    const second = vi.fn()
+    const user = userEvent.setup()
+    const view = renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ acceptInvitation })}
+        signedIn={true}
+        onAccepted={first}
+      />,
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.acceptInvitation.accept }),
+    )
+    view.rerender(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ acceptInvitation })}
+        signedIn={true}
+        onAccepted={second}
+      />,
+    )
+    await act(async () => {
+      pending.resolve()
+    })
+    expect(
+      await screen.findByText(zhCN.acceptInvitation.accepted.title),
+    ).toBeInTheDocument()
+    expect(second).toHaveBeenCalledTimes(1)
+    expect(first).not.toHaveBeenCalled()
+  })
+
+  it('discards an acceptance outcome that lands after the token changed', async () => {
+    const firstRead = deferred<typeof INVITATION>()
+    const secondRead = deferred<typeof INVITATION>()
+    const acceptance = deferred<void>()
+    const readInvitation = vi.fn((token: string) =>
+      token === 'tok-1' ? firstRead.promise : secondRead.promise,
+    )
+    const acceptInvitation = vi.fn(() => acceptance.promise)
+    const onAccepted = vi.fn()
+    const user = userEvent.setup()
+    const view = renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ readInvitation, acceptInvitation })}
+        signedIn={true}
+        onAccepted={onAccepted}
+      />,
+    )
+    await act(async () => {
+      firstRead.resolve(INVITATION)
+    })
+    await user.click(
+      screen.getByRole('button', { name: zhCN.acceptInvitation.accept }),
+    )
+    expect(acceptInvitation).toHaveBeenCalledWith('tok-1')
+    view.rerender(
+      <AcceptInvitationScreen
+        token="tok-2"
+        invitations={operations({ readInvitation, acceptInvitation })}
+        signedIn={true}
+        onAccepted={onAccepted}
+      />,
+    )
+    await act(async () => {
+      secondRead.resolve({
+        ...INVITATION,
+        tenant: 'Other',
+        tenantDisplayName: 'Other',
+      })
+    })
+    await act(async () => {
+      acceptance.resolve()
+    })
+    expect(onAccepted).not.toHaveBeenCalled()
+    expect(
+      screen.queryByText(zhCN.acceptInvitation.accepted.title),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: zhCN.acceptInvitation.accept }),
+    ).not.toHaveAttribute('aria-disabled', 'true')
+    expect(
+      screen.getByText(invitedSentence(zhCN, 'Other')),
+    ).toBeInTheDocument()
+  })
+
+  it('discards a refusal that lands after the token changed', async () => {
+    const acceptance = deferred<void>()
+    const readInvitation = vi.fn((token: string) =>
+      Promise.resolve(
+        token === 'tok-1'
+          ? INVITATION
+          : { ...INVITATION, tenant: 'Other', tenantDisplayName: 'Other' },
+      ),
+    )
+    const acceptInvitation = vi.fn(() => acceptance.promise)
+    const user = userEvent.setup()
+    const view = renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ readInvitation, acceptInvitation })}
+        signedIn={true}
+      />,
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.acceptInvitation.accept }),
+    )
+    view.rerender(
+      <AcceptInvitationScreen
+        token="tok-2"
+        invitations={operations({ readInvitation, acceptInvitation })}
+        signedIn={true}
+      />,
+    )
+    expect(
+      await screen.findByText(invitedSentence(zhCN, 'Other')),
+    ).toBeInTheDocument()
+    await act(async () => {
+      acceptance.reject({ status: 503, code: 'authn.unavailable' })
+    })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: zhCN.acceptInvitation.accept }),
+    ).not.toHaveAttribute('aria-disabled', 'true')
+  })
+
+  it('sends the shown invitation’s token when the token prop just changed', async () => {
+    const acceptInvitation = vi.fn(() => new Promise<void>(() => {}))
+    const view = renderWithProviders(
+      <>
+        <AcceptInvitationScreen
+          token="tok-1"
+          invitations={operations({ acceptInvitation })}
+          signedIn={true}
+        />
+        <AcceptOnTokenChange token="tok-1" />
+      </>,
+    )
+    await screen.findByRole('button', { name: zhCN.acceptInvitation.accept })
+    view.rerender(
+      <>
+        <AcceptInvitationScreen
+          token="tok-2"
+          invitations={operations({ acceptInvitation })}
+          signedIn={true}
+        />
+        <AcceptOnTokenChange token="tok-2" />
+      </>,
+    )
+    expect(acceptInvitation).toHaveBeenCalledWith('tok-1')
+  })
+
+  it('discards an acceptance that lands after the token was replaced and restored', async () => {
+    const reads: Array<ReturnType<typeof deferred<typeof INVITATION>>> = []
+    const readInvitation = vi.fn(() => {
+      const read = deferred<typeof INVITATION>()
+      reads.push(read)
+      return read.promise
+    })
+    const acceptance = deferred<void>()
+    const acceptInvitation = vi.fn(() => acceptance.promise)
+    const onAccepted = vi.fn()
+    const user = userEvent.setup()
+    const view = renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ readInvitation, acceptInvitation })}
+        signedIn={true}
+        onAccepted={onAccepted}
+      />,
+    )
+    await act(async () => {
+      reads[0]?.resolve(INVITATION)
+    })
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.acceptInvitation.accept }),
+    )
+    expect(acceptInvitation).toHaveBeenCalledTimes(1)
+    for (const token of ['tok-2', 'tok-1']) {
+      view.rerender(
+        <AcceptInvitationScreen
+          token={token}
+          invitations={operations({ readInvitation, acceptInvitation })}
+          signedIn={true}
+          onAccepted={onAccepted}
+        />,
+      )
+      await act(async () => {
+        reads[reads.length - 1]?.resolve(INVITATION)
+      })
+    }
+    expect(acceptInvitation).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      acceptance.resolve()
+    })
+    expect(onAccepted).not.toHaveBeenCalled()
+    expect(
+      screen.queryByText(zhCN.acceptInvitation.accepted.title),
+    ).not.toBeInTheDocument()
+  })
+
+  it('discards an acceptance that lands after the session state changed', async () => {
+    const reads: Array<ReturnType<typeof deferred<typeof INVITATION>>> = []
+    const readInvitation = vi.fn(() => {
+      const read = deferred<typeof INVITATION>()
+      reads.push(read)
+      return read.promise
+    })
+    const acceptance = deferred<void>()
+    const acceptInvitation = vi.fn(() => acceptance.promise)
+    const onAccepted = vi.fn()
+    const user = userEvent.setup()
+    const view = renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ readInvitation, acceptInvitation })}
+        signedIn={true}
+        onAccepted={onAccepted}
+      />,
+    )
+    await act(async () => {
+      reads[0]?.resolve(INVITATION)
+    })
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.acceptInvitation.accept }),
+    )
+    expect(acceptInvitation).toHaveBeenCalledTimes(1)
+    view.rerender(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ readInvitation, acceptInvitation })}
+        signedIn={false}
+        onAccepted={onAccepted}
+      />,
+    )
+    await act(async () => {
+      reads[reads.length - 1]?.resolve(INVITATION)
+    })
+    await act(async () => {
+      acceptance.resolve()
+    })
+    expect(onAccepted).not.toHaveBeenCalled()
+    expect(
+      screen.queryByText(zhCN.acceptInvitation.accepted.title),
+    ).not.toBeInTheDocument()
+  })
+
+  it('discards an acceptance that lands after the screen unmounted', async () => {
+    const pending = deferred<void>()
+    const acceptInvitation = vi.fn(() => pending.promise)
+    const onAccepted = vi.fn()
+    const user = userEvent.setup()
+    const view = renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ acceptInvitation })}
+        signedIn={true}
+        onAccepted={onAccepted}
+      />,
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.acceptInvitation.accept }),
+    )
+    view.unmount()
+    await act(async () => {
+      pending.resolve()
+    })
+    expect(onAccepted).not.toHaveBeenCalled()
+  })
+
+  it('keeps an acceptance after the StrictMode double mount', async () => {
+    configure({ reactStrictMode: true })
+    try {
+      const acceptInvitation = vi.fn(() => Promise.resolve())
+      const onAccepted = vi.fn()
+      const user = userEvent.setup()
+      renderWithProviders(
+        <AcceptInvitationScreen
+          token="tok-1"
+          invitations={operations({ acceptInvitation })}
+          signedIn={true}
+          onAccepted={onAccepted}
+        />,
+      )
+      await user.click(
+        await screen.findByRole('button', {
+          name: zhCN.acceptInvitation.accept,
+        }),
+      )
+      expect(
+        await screen.findByText(zhCN.acceptInvitation.accepted.title),
+      ).toBeInTheDocument()
+      expect(onAccepted).toHaveBeenCalledTimes(1)
+    } finally {
+      configure({ reactStrictMode: false })
+    }
+  })
+
+  it('does not carry a refusal into the next token’s screen', async () => {
+    const acceptInvitation = vi.fn(() =>
+      Promise.reject({ status: 503, code: 'authn.unavailable' }),
+    )
+    const user = userEvent.setup()
+    const view = renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ acceptInvitation })}
+        signedIn={true}
+      />,
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.acceptInvitation.accept }),
+    )
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      zhCN.errors.authn.unavailable,
+    )
+    view.rerender(
+      <AcceptInvitationScreen
+        token="tok-2"
+        invitations={operations({
+          readInvitation: () =>
+            Promise.resolve({
+              ...INVITATION,
+              tenant: 'Other',
+              tenantDisplayName: 'Other',
+            }),
+          acceptInvitation,
+        })}
+        signedIn={true}
+      />,
+    )
+    expect(
+      await screen.findByText(invitedSentence(zhCN, 'Other')),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('closes the proof step when the token changes', async () => {
+    const acceptInvitation = vi.fn(() => Promise.reject(UNPROVED))
+    const user = userEvent.setup()
+    const view = renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ acceptInvitation })}
+        signedIn={true}
+      />,
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.acceptInvitation.accept }),
+    )
+    expect(
+      await screen.findByText(zhCN.acceptInvitation.unproved.title),
+    ).toBeInTheDocument()
+    view.rerender(
+      <AcceptInvitationScreen
+        token="tok-2"
+        invitations={operations({ acceptInvitation })}
+        signedIn={true}
+      />,
+    )
+    expect(
+      await screen.findByRole('button', { name: zhCN.acceptInvitation.accept }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(zhCN.acceptInvitation.unproved.title),
+    ).not.toBeInTheDocument()
+  })
+
+  it('closes the tenant note when the token changes', async () => {
+    const acceptInvitation = vi.fn(() =>
+      Promise.reject({ status: 409, code: 'authn.invitation_tenant_inactive' }),
+    )
+    const user = userEvent.setup()
+    const view = renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ acceptInvitation })}
+        signedIn={true}
+      />,
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.acceptInvitation.accept }),
+    )
+    expect(
+      await screen.findByText(zhCN.acceptInvitation.tenantInactive.title),
+    ).toBeInTheDocument()
+    view.rerender(
+      <AcceptInvitationScreen
+        token="tok-2"
+        invitations={operations({ acceptInvitation })}
+        signedIn={true}
+      />,
+    )
+    expect(
+      await screen.findByRole('button', { name: zhCN.acceptInvitation.accept }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(zhCN.acceptInvitation.tenantInactive.title),
+    ).not.toBeInTheDocument()
+  })
+
+  it('clears a stale refusal when the session state changes', async () => {
+    const acceptInvitation = vi.fn(() =>
+      Promise.reject({ status: 503, code: 'authn.unavailable' }),
+    )
+    const user = userEvent.setup()
+    const view = renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ acceptInvitation })}
+        signedIn={true}
+      />,
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.acceptInvitation.accept }),
+    )
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      zhCN.errors.authn.unavailable,
+    )
+    for (const nextSignedIn of [false, true]) {
+      view.rerender(
+        <AcceptInvitationScreen
+          token="tok-1"
+          invitations={operations({ acceptInvitation })}
+          signedIn={nextSignedIn}
+        />,
+      )
+    }
+    expect(
+      await screen.findByRole('button', { name: zhCN.acceptInvitation.accept }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('keeps the accept control focused and marked busy while the acceptance runs', async () => {
     const pending = deferred<void>()
     const acceptInvitation = vi.fn(() => pending.promise)
@@ -670,7 +1198,11 @@ describe('AcceptInvitationScreen', () => {
   })
 
   it('keeps the refusal visible when a 409 re-read still answers pending', async () => {
-    const readInvitation = vi.fn(() => Promise.resolve(INVITATION))
+    const reread = deferred<typeof INVITATION>()
+    const readInvitation = vi
+      .fn()
+      .mockImplementationOnce(() => Promise.resolve(INVITATION))
+      .mockImplementationOnce(() => reread.promise)
     const acceptInvitation = vi.fn(() =>
       Promise.reject({ status: 409, code: 'authn.invitation_terminal' }),
     )
@@ -690,7 +1222,18 @@ describe('AcceptInvitationScreen', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       zhCN.errors.authn.invitation_terminal,
     )
-    expect(readInvitation).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(readInvitation).toHaveBeenCalledTimes(2))
+    await act(async () => {
+      reread.resolve(INVITATION)
+    })
+    expect(
+      await screen.findByRole('button', {
+        name: zhCN.acceptInvitation.accept,
+      }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      zhCN.errors.authn.invitation_terminal,
+    )
   })
 
   it('renders the dedicated text when a non-user account is refused', async () => {
