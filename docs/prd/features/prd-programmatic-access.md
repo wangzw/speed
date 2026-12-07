@@ -31,40 +31,40 @@
 系统必须让客户端程序在用户的浏览器里请求代表该用户的访问：已登录的用户看到客户端的名字、回跳地址的主机，以及该客户端是部署者登记的还是自述的，由用户批准或拒绝；批准时用户可以把这次访问限定到本人所属的一个组织。未登录的用户先登录，再回到同一个请求。冒充中的运营者不能批准。
 
 - **验收**：客户端发起请求后，已登录的用户看到上述三项与本人所属的组织，批准后客户端取得访问令牌与刷新令牌；拒绝后客户端得到拒绝的结果，取不到令牌；未登录的用户登录之后回到这次请求；以冒充身份提交批准被拒绝，客户端取不到令牌。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-client-program-authorization.spec.ts` `client-program-authorization: a user approves a registered tool for one organization and revokes it`、`client-program-authorization: a redirect sign-in returns to the same request`、`client-program-authorization: a denial leaves the tool without access`；`starters/demo/server/e2e_authorize_test.go` `TestE2EAnImpersonatedSessionCannotDecide`
 
 ### REQ-programmatic-access-002
 
 客户端程序取得的访问必须不超过批准它的用户本人：批准不额外授予权限；批准时限定了组织的，访问不能进入别的组织，进入时得到与组织不存在相同的结果。用户被停用、失去某个组织的成员关系或改了口令之后，客户端随之失去相应的访问。
 
 - **验收**：客户端以取得的令牌调用一个用户本人有权调用的操作成功，调用一个用户本人无权调用的操作被拒绝；批准时限定到组织 A 的客户端进入组织 B 被拒绝，结果与组织 B 不存在相同；用户失去某组织的成员关系后，客户端进入该组织被拒绝；用户被停用或改口令后，客户端的令牌与刷新令牌都不再被接受。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-client-program-authorization.spec.ts` `client-program-authorization: a user approves a registered tool for one organization and revokes it`、`client-program-authorization: the tool loses access with the user's`
 
 ### REQ-programmatic-access-003
 
 用户必须能在本人的会话列表里看到每个已授权的客户端程序，带客户端的名字与批准时刻，并能撤销其中任一个；撤销之后，该客户端的访问令牌与刷新令牌都不再被接受。
 
 - **验收**：批准一个客户端后，会话列表里出现一项，标出客户端的名字；撤销该项后，客户端以原访问令牌调用被拒绝，以刷新令牌换新令牌被拒绝；同一用户的其他会话与其他客户端不受影响。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-client-program-authorization.spec.ts` `client-program-authorization: a user approves a registered tool for one organization and revokes it`
 
 ### REQ-programmatic-access-004
 
 系统必须只接受部署者登记的客户端程序，以及平台运营者开启之后以 https 地址自述名字与回跳地址的客户端程序；缺省不接受自述的客户端。请求给出的回跳地址必须在该客户端登记或自述的回跳地址之列，否则拒绝这次请求，且不把用户代理送往请求给出的地址。
 
 - **验收**：未登记的客户端发起请求被拒绝；运营者开启后，自述文档合规的客户端可以发起请求，批准页面标明它是自述的；关闭后同一客户端被拒绝；回跳地址不在列表里时，用户看到一个错误页面，浏览器没有被送往该地址。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-client-program-authorization.spec.ts` `client-program-authorization: an unknown tool or a foreign return address stops on the consent page`、`client-program-authorization: a self-described tool is accepted only while the operator allows it`
 
 ### REQ-programmatic-access-005
 
 一次批准的结果必须只能由发起请求的那个客户端程序兑换，且只能兑换一次：截获回跳的第三方取不到令牌；同一结果兑换第二次被拒绝，并使第一次兑换取得的令牌失效。
 
 - **验收**：以截获的批准结果、但不持有发起请求时的秘密去兑换，被拒绝；同一结果兑换两次，第二次被拒绝，第一次取得的访问令牌与刷新令牌随后都不再被接受；批准结果超过有效期后兑换被拒绝。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`starters/demo/server/e2e_authorize_test.go` `TestE2EACodeIsRedeemedOnceAndOnlyWithItsVerifier`；授权码到期由 `pkg/authn/authorize` 的包内用例覆盖
 
 ### REQ-programmatic-access-006
 

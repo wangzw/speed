@@ -121,6 +121,7 @@ import {
   NotFoundPage,
   TENANT_HOME_PATH,
 } from './pages/not-found-page.js'
+import { OAuthConsentPage } from './pages/oauth-consent-page.js'
 import { SignInView } from './pages/sign-in-view.js'
 import {
   ACCOUNT_PATH,
@@ -138,6 +139,7 @@ import {
 import type { SelfTenantState } from './tenant-self.js'
 import {
   AUTH_CALLBACK_PATH,
+  consentRoutes,
   invitationRoutes,
   navIconFor,
   NOTIFICATIONS_PATH,
@@ -276,6 +278,10 @@ function AppFrame({
 
   if (match !== undefined && match.declaration === invitationRoutes[0]) {
     return <AcceptInvitationPage token={match.context.params.token ?? ''} />
+  }
+
+  if (match !== undefined && match.declaration === consentRoutes[0]) {
+    return <OAuthConsentPage />
   }
 
   if (pathname === AUTH_CALLBACK_PATH) {

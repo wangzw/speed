@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   e2eImpersonationAdmin,
   e2eOrdinaryMember,
+  e2eProgrammaticUser,
   e2eSystemTenantAdmin,
   e2eTenantAdmin,
   e2eTenantPolicies,
@@ -201,6 +202,32 @@ describe('the e2e configuration', () => {
         new RegExp(`^${platformOnly.replace('.', '\\.')}(\\.|$)`),
       )
     }
+  })
+
+  it('keeps the authorize outbound seams at the deployment defaults', async () => {
+    const body = await rendered({})
+    expect(body).toContain(
+      '          - http://127.0.0.1/callback\n    allow-loopback: false\n    root-ca-file: ""',
+    )
+    expect(body).toContain('      - id: e2e-cli')
+  })
+
+  it('rewrites the authorize outbound seams at their one anchor on request', async () => {
+    const caFile = '/tmp/speed-e2e-client/ca.pem'
+    const body = await rendered({
+      authorizeProvider: { rootCAFile: caFile },
+      seedProgrammaticUser: true,
+    })
+    expect(body).not.toContain(
+      '          - http://127.0.0.1/callback\n    allow-loopback: false\n    root-ca-file: ""',
+    )
+    expect(body).toContain(
+      `    allow-loopback: true\n    root-ca-file: ${JSON.stringify(caFile)}`,
+    )
+    expect(body.match(/^    allow-loopback: true$/gm)).toHaveLength(1)
+    expect(body).toContain(
+      `    - identifier: ${JSON.stringify(e2eProgrammaticUser.identifier)}`,
+    )
   })
 
   it("registers the enterprise journey's second organization on request", async () => {

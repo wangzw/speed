@@ -46,6 +46,9 @@ export const test = base.extend<{
   seedInvitee: boolean
   invitationMail: boolean
   seedSocialAccount: boolean
+  seedProgrammaticUser: boolean
+  authorizeProvider: { readonly rootCAFile: string } | undefined
+  clientMetadataDocument: { readonly clientName: string } | undefined
   socialIdentityProvider: boolean
   enterpriseSSO: boolean
   samlIdentityProvider: boolean
@@ -65,6 +68,9 @@ export const test = base.extend<{
   seedInvitee: [false, { option: true }],
   invitationMail: [true, { option: true }],
   seedSocialAccount: [false, { option: true }],
+  seedProgrammaticUser: [false, { option: true }],
+  authorizeProvider: [undefined, { option: true }],
+  clientMetadataDocument: [undefined, { option: true }],
   socialIdentityProvider: [false, { option: true }],
   enterpriseSSO: [false, { option: true }],
   samlIdentityProvider: [false, { option: true }],
@@ -85,6 +91,9 @@ export const test = base.extend<{
       seedInvitee,
       invitationMail,
       seedSocialAccount,
+      seedProgrammaticUser,
+      authorizeProvider,
+      clientMetadataDocument,
       socialIdentityProvider,
       enterpriseSSO,
       samlIdentityProvider,
@@ -108,6 +117,9 @@ export const test = base.extend<{
       seedInvitee,
       invitationMail,
       seedSocialAccount,
+      seedProgrammaticUser,
+      authorizeProvider,
+      clientMetadataDocument,
       socialIdentityProvider,
       enterpriseSSO,
       samlIdentityProvider,

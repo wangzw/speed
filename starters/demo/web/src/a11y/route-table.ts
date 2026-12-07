@@ -1,8 +1,10 @@
 import { act } from '@testing-library/react'
 import { accountUiResources } from '@speed/account-ui'
 import { adminUiResources } from '@speed/admin-ui'
+import { authUiResources } from '@speed/auth-ui'
 import { orgCreateUiResources } from '@speed/org-create-ui'
 import demoEnUS from '../locales/en-US.json' with { type: 'json' }
+import { CONSENT_PATH } from '../paths.js'
 import { routes } from '../routes.js'
 import {
   authenticatedSnapshot,
@@ -41,6 +43,17 @@ export const ROUTE_PATHS = [
   ...new Set(routes.map((route) => concretize(route.path))),
 ]
 
+const authEnUS = authUiResources['en-US'] as unknown as {
+  readonly authorize: {
+    readonly title: string
+    readonly error: { readonly title: string }
+    readonly requestInvalid: { readonly title: string }
+  }
+}
+
+// The consent screen reads the request named by the query; a scan needs one.
+export const CONSENT_SCAN_PATH = `${CONSENT_PATH}?request=sample`
+
 export const EXPECTED_ROUTE_PATHS = [
   '/',
   '/account',
@@ -56,6 +69,7 @@ export const EXPECTED_ROUTE_PATHS = [
   '/sign-in/callback',
   '/invitations/sample',
   '/password-reset',
+  CONSENT_PATH,
   '/admin',
   '/admin/tenants',
   '/admin/tenants/new',
@@ -83,6 +97,7 @@ export const ORGANIZATION_MEMBERS_ROLE_DEEP_LINK =
 export const SWEEP_PATHS = [
   ...ROUTE_PATHS,
   ORGANIZATION_MEMBERS_ROLE_DEEP_LINK,
+  CONSENT_SCAN_PATH,
 ] as const
 
 export const ERROR_PLACEHOLDER_BY_PATH: Readonly<Record<string, string>> = {
@@ -91,6 +106,7 @@ export const ERROR_PLACEHOLDER_BY_PATH: Readonly<Record<string, string>> = {
       readonly profile: { readonly error: { readonly title: string } }
     }
   ).profile.error.title,
+  [CONSENT_SCAN_PATH]: authEnUS.authorize.error.title,
   '/admin/audit': (
     adminUiResources['en-US'] as unknown as {
       readonly audit: { readonly error: { readonly title: string } }
@@ -106,6 +122,8 @@ export const ERROR_PLACEHOLDER_BY_PATH: Readonly<Record<string, string>> = {
 }
 
 export const EXPECTED_HEADING_BY_PATH: Readonly<Record<string, string>> = {
+  [CONSENT_PATH]: authEnUS.authorize.requestInvalid.title,
+  [CONSENT_SCAN_PATH]: authEnUS.authorize.title,
   '/admin/tenants/new': (
     adminUiResources['en-US'] as unknown as {
       readonly tenants: { readonly create: { readonly title: string } }

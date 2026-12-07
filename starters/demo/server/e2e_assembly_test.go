@@ -75,6 +75,7 @@ func e2eConfigBody(t *testing.T, root, backendAddress, dsn string) string {
 		{`dsn: "./var/e2e.db"`, fmt.Sprintf("dsn: %q", dsn)},
 		{`signing-key-file: var/token-signing-key.pem`, fmt.Sprintf("signing-key-file: %q", key)},
 		{`root: "./var/objects"`, fmt.Sprintf("root: %q", filepath.Join(root, "objects"))},
+		{`public-url: "http://localhost:8080"`, fmt.Sprintf("public-url: %q", "http://localhost"+strings.TrimPrefix(backendAddress, "127.0.0.1"))},
 	} {
 		if !strings.Contains(body, edit[0]) {
 			t.Fatalf("the e2e configuration holds no %q to replace", edit[0])

@@ -54,6 +54,14 @@ authn:
     allow-loopback: false
     root-ca-file: ""
     issuers: []
+  authorize:
+    clients:
+      - id: e2e-cli
+        name: E2E CLI
+        redirect-uris:
+          - http://127.0.0.1/callback
+    allow-loopback: false
+    root-ca-file: ""
   token:
     signing-key-file: var/token-signing-key.pem
   mfa:

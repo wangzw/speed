@@ -11,6 +11,7 @@ import type {
   AuthnAdminMemberList,
   AuthnAdminProvider,
   AuthnAdminProviderList,
+  AuthnAuthorizeRequest,
   AuthnImpersonationGrantEnvelope,
   AuthnInviteInvitation,
   AuthnInvitePage,
@@ -362,6 +363,13 @@ const INVITATION: AuthnInviteView = {
   },
 }
 
+const AUTHORIZE_REQUEST: AuthnAuthorizeRequest = {
+  client: { id: 'sample-cli', name: 'Sample CLI', self_described: false },
+  redirect_host: '127.0.0.1',
+  resource: '',
+  tenants: [TENANT.name, 'globex'],
+}
+
 const IMPERSONATION_RECORD: AuthnAdminImpersonation = {
   id: 'imp-1',
   actor: 'account-1',
@@ -568,6 +576,10 @@ export const PATTERNS: readonly (readonly [RegExp, RouteAnswer])[] = [
       { state: 'pending', email_proved: true },
       { state: 'pending', email_proved: true },
     ),
+  ],
+  [
+    /^\/api\/v1\/auth\/authorize\/requests\/[^/]+$/,
+    answer(AUTHORIZE_REQUEST, { ...AUTHORIZE_REQUEST, tenants: [] }),
   ],
   [
     /^\/api\/v1\/tenants\/[^/]+\/invitations$/,

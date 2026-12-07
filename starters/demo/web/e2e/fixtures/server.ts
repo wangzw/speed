@@ -13,6 +13,10 @@ import {
   writeServerConfig,
   type ServerConfig,
 } from './config'
+import {
+  startClientMetadataDocument,
+  type ClientMetadataDocument,
+} from './client-metadata-document'
 import { startDNSStub, type DNSStub } from './dns-stub'
 import { readSeededFactors } from './factor-seed'
 import {
@@ -515,6 +519,7 @@ export interface E2EServer {
   readonly enterpriseIdentityProvider?: EnterpriseIdentityProvider
   readonly dnsStub?: DNSStub
   readonly samlIdentityProvider?: SamlIdentityProvider
+  readonly clientMetadataDocument?: ClientMetadataDocument
   readonly log: ProcessLog
   readonly stderr: string
   waitForCarrierMessage(
@@ -547,6 +552,13 @@ export async function startE2EServer(
     readonly seedInvitee?: boolean
     readonly invitationMail?: boolean
     readonly seedSocialAccount?: boolean
+    readonly seedProgrammaticUser?: boolean
+    readonly authorizeProvider?: {
+      readonly rootCAFile: string
+    }
+    readonly clientMetadataDocument?: {
+      readonly clientName: string
+    }
     readonly socialIdentityProvider?: boolean
     readonly enterpriseSSO?: boolean
     readonly samlIdentityProvider?: boolean
@@ -570,6 +582,7 @@ export async function startE2EServer(
   let enterpriseProvider: EnterpriseIdentityProvider | undefined
   let dnsStub: DNSStub | undefined
   let samlProvider: SamlIdentityProvider | undefined
+  let clientMetadata: ClientMetadataDocument | undefined
   const log = new ProcessLog()
   const stderrLines: string[] = []
   let stopped = false
@@ -627,6 +640,15 @@ export async function startE2EServer(
         signer: manifest.samlSigner,
       })
     }
+    if (options.clientMetadataDocument !== undefined) {
+      // The OAuth client's listener takes a free port; loopback redirect URIs
+      // compare without it, so the document names the bare callback.
+      clientMetadata = await startClientMetadataDocument({
+        dir,
+        clientName: options.clientMetadataDocument.clientName,
+        redirectURIs: ['http://127.0.0.1/callback'],
+      })
+    }
     const ssoProvider =
       enterpriseProvider === undefined || dnsStub === undefined
         ? undefined
@@ -647,6 +669,7 @@ export async function startE2EServer(
       seedInvitee: options.seedInvitee,
       invitationMail: options.invitationMail,
       seedSocialAccount: options.seedSocialAccount,
+      seedProgrammaticUser: options.seedProgrammaticUser,
       tenantSSO: options.tenantSSO,
       seedTenantAdmin: options.seedTenantAdmin,
       seedUnprovedTenantAdmin: options.seedUnprovedTenantAdmin,
@@ -655,6 +678,11 @@ export async function startE2EServer(
       tenantRequireMFA: options.tenantRequireMFA,
       tenantAdmins: options.tenantAdmins,
       socialProvider,
+      authorizeProvider:
+        options.authorizeProvider ??
+        (clientMetadata === undefined
+          ? undefined
+          : { rootCAFile: clientMetadata.rootCAPath }),
       ssoProvider,
       recentWindow: options.recentWindow,
       mfaRequired: options.mfaRequired,
@@ -705,6 +733,7 @@ export async function startE2EServer(
         seedInvitee: options.seedInvitee,
         invitationMail: options.invitationMail,
         seedSocialAccount: options.seedSocialAccount,
+        seedProgrammaticUser: options.seedProgrammaticUser,
         tenantSSO: options.tenantSSO,
         seedTenantAdmin: options.seedTenantAdmin,
         seedUnprovedTenantAdmin: options.seedUnprovedTenantAdmin,
@@ -713,6 +742,11 @@ export async function startE2EServer(
         tenantRequireMFA: options.tenantRequireMFA,
         tenantAdmins: options.tenantAdmins,
         socialProvider,
+        authorizeProvider:
+          options.authorizeProvider ??
+          (clientMetadata === undefined
+            ? undefined
+            : { rootCAFile: clientMetadata.rootCAPath }),
         ssoProvider,
         recentWindow: options.recentWindow,
         mfaRequired: options.mfaRequired,
@@ -810,6 +844,7 @@ export async function startE2EServer(
       await enterpriseProvider?.stop()
       await dnsStub?.stop()
       await samlProvider?.stop()
+      await clientMetadata?.stop()
       if (options.keep !== true) {
         await rm(dir, { recursive: true, force: true })
       }
@@ -825,6 +860,7 @@ export async function startE2EServer(
       enterpriseIdentityProvider: enterpriseProvider,
       dnsStub,
       samlIdentityProvider: samlProvider,
+      clientMetadataDocument: clientMetadata,
       log,
       get stderr(): string {
         return stderrLines.join('\n')
@@ -958,6 +994,7 @@ export async function startE2EServer(
     await enterpriseProvider?.stop()
     await dnsStub?.stop()
     await samlProvider?.stop()
+    await clientMetadata?.stop()
     await rm(dir, { recursive: true, force: true })
     throw error
   }

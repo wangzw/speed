@@ -15,6 +15,10 @@ export interface ServerConfigInput {
   readonly seedInvitee?: boolean
   readonly invitationMail?: boolean
   readonly seedSocialAccount?: boolean
+  readonly seedProgrammaticUser?: boolean
+  readonly authorizeProvider?: {
+    readonly rootCAFile: string
+  }
   readonly socialProvider?: {
     readonly issuer: string
     readonly rootCAFile: string
@@ -120,6 +124,13 @@ export const e2eImpersonationAdmin = {
   identifier: 'acme-owner',
   password: 'acme-owner-secret',
   displayName: 'Acme Owner',
+} as const
+
+export const e2eProgrammaticUser = {
+  identifier: 'programmatic@demo.test',
+  username: 'programmatic',
+  password: 'programmatic-dev-secret',
+  displayName: 'Programmatic User',
 } as const
 
 export const e2eImpersonationFactors = {
@@ -433,6 +444,19 @@ export async function writeServerConfig(
       'enterprise SSO seams',
     )
   }
+  if (input.authorizeProvider !== undefined) {
+    const authorizeDefaults = `          - http://127.0.0.1/callback
+    allow-loopback: false
+    root-ca-file: ""`
+    body = replaceOnce(
+      body,
+      authorizeDefaults,
+      `          - http://127.0.0.1/callback
+    allow-loopback: true
+    root-ca-file: ${quoted(input.authorizeProvider.rootCAFile)}`,
+      'authorize outbound seams',
+    )
+  }
   body = replaceOnce(
     body,
     '    - name: acme\n      admins:\n        - member\n',
@@ -466,6 +490,9 @@ export async function writeServerConfig(
   }
   if (input.seedImpersonation === true) {
     extraAccounts.push(seedAccountEntry(e2eImpersonationAdmin))
+  }
+  if (input.seedProgrammaticUser === true) {
+    extraAccounts.push(seedAccountEntry(e2eProgrammaticUser))
   }
   if (extraAccounts.length > 0) {
     body = replaceOnce(

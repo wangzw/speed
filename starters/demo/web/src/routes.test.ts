@@ -15,6 +15,7 @@ import {
   ADMIN_LANDING_PATH,
   ADMIN_PREFIX,
   adminShellRoutes,
+  consentRoutes,
   invitationRoutes,
   isAdminPath,
   navIconFor,
@@ -26,6 +27,7 @@ import {
 } from './routes.js'
 import {
   ACCOUNT_SECTION_PATHS,
+  CONSENT_PATH,
   INVITATION_PREFIX,
   ORGANIZATIONS_NEW_PATH,
   PASSWORD_RESET_PATH,
@@ -129,6 +131,12 @@ describe('the route table', () => {
     expect(passwordResetRoutes[0]?.requires).toBeUndefined()
   })
 
+  it('mounts the consent page at its own path, unlabelled and ungated', () => {
+    expect(consentRoutes.map((route) => route.path)).toEqual([CONSENT_PATH])
+    expect(consentRoutes[0]?.label).toBeUndefined()
+    expect(consentRoutes[0]?.requires).toBeUndefined()
+  })
+
   it('gates only on names the platform feature vocabulary declares', () => {
     const known = new Set<string>(FEATURE_NAMES)
     let gated = 0
@@ -152,12 +160,13 @@ describe('the route table', () => {
     ).toContain('org.create')
   })
 
-  it('combines the business slot, the callback, invitation and reset routes and the admin pages', () => {
+  it('combines the business slot, the callback, invitation, reset and consent routes and the admin pages', () => {
     expect(routes).toHaveLength(
       businessRoutes.length +
         authCallbackRoutes.length +
         invitationRoutes.length +
         passwordResetRoutes.length +
+        consentRoutes.length +
         adminShellRoutes.length +
         organizationAdminShellRoutes.length,
     )

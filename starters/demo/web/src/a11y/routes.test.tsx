@@ -20,11 +20,12 @@ import {
   setTenantNames,
 } from '../chrome.js'
 import { clearSelfTenants } from '../tenant-self.js'
-import { ACCOUNT_SECTION_PATHS, ACCOUNT_SECTIONS } from '../paths.js'
+import { ACCOUNT_SECTION_PATHS, ACCOUNT_SECTIONS, CONSENT_PATH } from '../paths.js'
 import { PlatformPermissions } from '../platform-permissions.js'
 import { createBackend } from './backends.js'
 import type { BackendMode } from './backends.js'
 import {
+  CONSENT_SCAN_PATH,
   ERROR_PLACEHOLDER_BY_PATH,
   EXPECTED_HEADING_BY_PATH,
   EXPECTED_ROUTE_PATHS,
@@ -295,6 +296,81 @@ describe('route-level accessibility (WCAG 2.1 AA)', () => {
     if (failing.length > 0) {
       expect.fail(
         `route / [anonymous] has ${failing.length} serious/critical axe violation(s):\n` +
+          formatFindings(failing),
+      )
+    }
+  })
+
+  it('scans the consent page anonymous state', async () => {
+    const unscripted: string[] = []
+    bindRequestFn(createBackend('data', (url) => unscripted.push(url)))
+    window.history.replaceState({}, '', CONSENT_SCAN_PATH)
+    const { container } = renderDemoApp()
+    expect(container.innerHTML).not.toBe('')
+    await settle()
+    expect(
+      unscripted,
+      'the anonymous consent page issued read(s) the scripted backend does not answer',
+    ).toEqual([])
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: demoEnUS.signIn.heading,
+      }),
+    ).toBeInTheDocument()
+    const result = await scanPage()
+    const findings = recordScan(
+      `${CONSENT_SCAN_PATH} [anonymous]`,
+      CONSENT_SCAN_PATH,
+      'anonymous',
+      result,
+    )
+    const failing = findings.filter(isFailing)
+    warnNonFailing(
+      CONSENT_SCAN_PATH,
+      'anonymous',
+      findings.filter((f) => !isFailing(f)),
+    )
+    if (failing.length > 0) {
+      expect.fail(
+        `route ${CONSENT_SCAN_PATH} [anonymous] has ${failing.length} serious/critical axe violation(s):\n` +
+          formatFindings(failing),
+      )
+    }
+  })
+
+  it('scans the consent page fragment-error terminal state', async () => {
+    const unscripted: string[] = []
+    bindRequestFn(createBackend('data', (url) => unscripted.push(url)))
+    const path = `${CONSENT_PATH}#authn_error=client-unknown`
+    window.history.replaceState({}, '', path)
+    const { container } = renderDemoApp({ session: staffSession() })
+    expect(container.innerHTML).not.toBe('')
+    await settle()
+    expect(
+      unscripted,
+      'the consent page fragment-error state issued read(s) the scripted backend does not answer',
+    ).toEqual([])
+    const clientUnknown = (
+      authUiResources['en-US'] as unknown as {
+        readonly authorize: {
+          readonly clientUnknown: { readonly title: string }
+        }
+      }
+    ).authorize.clientUnknown.title
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: clientUnknown,
+      }),
+    ).toBeInTheDocument()
+    const result = await scanPage()
+    const findings = recordScan(`${path} [data]`, CONSENT_PATH, 'data', result)
+    const failing = findings.filter(isFailing)
+    warnNonFailing(CONSENT_PATH, 'data', findings.filter((f) => !isFailing(f)))
+    if (failing.length > 0) {
+      expect.fail(
+        `route ${path} [data] has ${failing.length} serious/critical axe violation(s):\n` +
           formatFindings(failing),
       )
     }

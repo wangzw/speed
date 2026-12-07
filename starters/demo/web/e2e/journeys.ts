@@ -74,8 +74,7 @@ export const journeys: readonly JourneyEntry[] = [
   },
   {
     journey: 'journey-client-program-authorization.md',
-    status: 'unimplemented',
-    reason: 'the demo assembly has no consent page and registers no client yet',
+    status: 'covered',
     covers: [
       'REQ-programmatic-access-001',
       'REQ-programmatic-access-002',

@@ -17,6 +17,7 @@ import { AcceptInvitationPage } from './pages/accept-invitation-page.js'
 import { AuthCallbackPage } from './pages/auth-callback-page.js'
 import { HomePage } from './pages/home-page.js'
 import { NotificationsPage } from './pages/notifications-page.js'
+import { OAuthConsentPage } from './pages/oauth-consent-page.js'
 import { OrganizationCreateRoute } from './pages/organization-create-page.js'
 import { TENANT_HOME_PATH } from './pages/not-found-page.js'
 import { PasswordResetPage } from './pages/password-reset-page.js'
@@ -27,6 +28,7 @@ import {
   ACCOUNT_SECTION_PATHS,
   ACCOUNT_SECTIONS,
   AUTH_CALLBACK_PATH,
+  CONSENT_PATH,
   INVITATION_PREFIX,
   ORGANIZATIONS_NEW_PATH,
   PASSWORD_RESET_PATH,
@@ -163,11 +165,19 @@ export const passwordResetRoutes: RouteTable = [
   },
 ] satisfies readonly HostRouteDeclaration[]
 
+export const consentRoutes: RouteTable = [
+  {
+    path: CONSENT_PATH,
+    view: () => <OAuthConsentPage />,
+  },
+] satisfies readonly HostRouteDeclaration[]
+
 export const routes: RouteTable = [
   ...businessRoutes,
   ...authCallbackRoutes,
   ...invitationRoutes,
   ...passwordResetRoutes,
+  ...consentRoutes,
   ...adminShellRoutes,
   ...organizationAdminShellRoutes,
 ]

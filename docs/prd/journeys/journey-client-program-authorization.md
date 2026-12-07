@@ -42,4 +42,11 @@
 
 ## 端到端测试
 
-未实现
+`starters/demo/web/e2e/specs/journey-client-program-authorization.spec.ts`：
+
+- `client-program-authorization: a user approves a registered tool for one organization and revokes it`
+- `client-program-authorization: a redirect sign-in returns to the same request`
+- `client-program-authorization: a denial leaves the tool without access`
+- `client-program-authorization: the tool loses access with the user's`
+- `client-program-authorization: an unknown tool or a foreign return address stops on the consent page`
+- `client-program-authorization: a self-described tool is accepted only while the operator allows it`
