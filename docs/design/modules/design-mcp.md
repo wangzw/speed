@@ -69,7 +69,7 @@ mcp:
 
 - `servers`：服务器名到条目的映射。服务器名由小写字母、数字与 `-` 组成，以字母开头，与 `http.Tool.Servers` 的写法相同。映射为空或缺席时本模块在 `Prepare` 表态关闭，原因说明没有配置服务器（[ADR-module-enablement](../../adr/adr-module-enablement.md)）。宿主因此可以在每次构建里点名本模块，只在写出服务器的运行里启动它；没有导出工具的运行不写服务器，也就不带一个没有工具的服务器。
 - `servers.<名>.endpoint`：挂路由的端名，必填。
-- `servers.<名>.path`：路由的路径，必填，取 gin 规整后的写法（见 [http](http/design-http.md) 的登记接口）；不允许动态段与通配段。
+- `servers.<名>.path`：路由的路径，必填，取 gin 规整后的写法（见 [http](http/design-http.md) 的登记接口）；每一段只含 RFC 3986 的 `pchar`，段与段之间用 `/` 分隔，段内不允许 `:` 或 `*`（gin 把段内的冒号或星号读作参数标记），也不允许百分号编码：路由按解码后的路径匹配，`%XX` 写出来的路径到不了。
 - `max-result-bytes`：一次重放的应答体上限，缺省 1 MiB，必须为正。
 
 各项只从主配置源取值。取值错误在 `Prepare` 以 `ErrInvalidConfig` 失败，错误点名完整键路径与原值；服务器条目里认不出的键同样失败，错误点名可用的键。
