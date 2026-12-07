@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -18,6 +19,7 @@ import (
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/internal/clock"
+	"github.com/vislake/speed/pkg/authn/internal/grant"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
@@ -91,6 +93,13 @@ type product struct {
 
 	refresh *refreshStore
 
+	// grantsMu guards the registration table and the phase of the window
+	// Migrate opens and Start seals.
+	grantsMu       sync.Mutex
+	grantsPhase    grantPhase
+	grantsHandlers map[string]grant.Handler
+	grantsNames    []string
+
 	// cacheSlot holds the two read-through caches the verifying backend serves
 	// from, rebuilt when check-ttl changes.
 	cacheSlot atomic.Pointer[cacheSet]
@@ -129,6 +138,8 @@ func newProduct(cfg resolved, keys *keySet, database db.Database, mounter mount.
 		throttle:  throttle,
 		refresh:   &refreshStore{handle: database.DB(), dialect: database.Dialect(), now: now},
 		seen:      newSeenEvents(),
+
+		grantsHandlers: make(map[string]grant.Handler),
 	}
 	p.settings = newSettingReader(p.logger)
 	return p

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/grant"
 	"github.com/vislake/speed/pkg/authn/internal/mount/mounttest"
 )
 
@@ -498,6 +500,247 @@ func TestARefreshGrantWithoutATokenIsInvalidRequest(t *testing.T) {
 	if body := decodeError(t, rec); body["error"] != errInvalidRequest {
 		t.Errorf("error = %v, want %s", body["error"], errInvalidRequest)
 	}
+}
+
+// grantAccess is the access token a registered grant hands back in these tests.
+func grantAccess() authn.AccessToken {
+	return authn.AccessToken{Value: "grant-access", ExpiresAt: epoch.Add(time.Hour)}
+}
+
+// mountGrant registers h under grantType as the module's stages would and mounts
+// the token endpoint.
+func (r *rig) mountGrant(grantType string, h grant.Handler) *mounttest.Mounter {
+	r.t.Helper()
+	r.p.openGrants()
+	r.p.Handle(grantType, h)
+	r.p.sealGrants()
+	return r.mountToken()
+}
+
+// TestAnUnregisteredGrantAnswersUnsupportedGrantType checks that the two
+// contract values are refused until a module registers them.
+func TestAnUnregisteredGrantAnswersUnsupportedGrantType(t *testing.T) {
+	for _, name := range []string{grant.AuthorizationCode, grant.TokenExchange} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			m := r.mountToken()
+			rec := form(m, m.BaseIn("")+tokenPath, url.Values{"grant_type": {name}})
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400: %s", rec.Code, rec.Body.String())
+			}
+			if body := decodeError(t, rec); body["error"] != errUnsupportedGrantType {
+				t.Errorf("error = %v, want %q", body["error"], errUnsupportedGrantType)
+			}
+		})
+	}
+}
+
+// TestARegisteredGrantDoesNotDispatchTheOtherConstant checks that registering one
+// of the two grant constants leaves the other one refused.
+func TestARegisteredGrantDoesNotDispatchTheOtherConstant(t *testing.T) {
+	r := newRig(t)
+	m := r.mountGrant(grant.AuthorizationCode, noopGrantHandler)
+	rec := form(m, m.BaseIn("")+tokenPath, url.Values{"grant_type": {grant.TokenExchange}})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	if body := decodeError(t, rec); body["error"] != errUnsupportedGrantType {
+		t.Errorf("error = %v, want %q", body["error"], errUnsupportedGrantType)
+	}
+}
+
+// TestARegisteredGrantFormIsTheBodyOnly holds that the client credential of an
+// Authorization: Basic header is not folded into the form a registered grant
+// reads.
+func TestARegisteredGrantFormIsTheBodyOnly(t *testing.T) {
+	r := newRig(t)
+	var got url.Values
+	m := r.mountGrant(grant.AuthorizationCode, func(_ context.Context, request grant.Request) (grant.Response, error) {
+		got = request.Form
+		return grant.Response{Access: grantAccess()}, nil
+	})
+
+	req := httptest.NewRequest(http.MethodPost, m.BaseIn("")+tokenPath, strings.NewReader(url.Values{
+		"grant_type": {grant.AuthorizationCode},
+		"client_id":  {string(account)},
+	}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetBasicAuth("header-client", "header-secret")
+	rec := m.Do(req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+
+	if _, ok := got["client_secret"]; ok {
+		t.Errorf("the handler read client_secret %q, want none from the Basic header", got.Get("client_secret"))
+	}
+	if got.Get("client_id") != string(account) {
+		t.Errorf("the handler read client_id %q, want the form's %q", got.Get("client_id"), account)
+	}
+}
+
+// TestARegisteredGrantGetsTheDeclaredFormAndTheCaller passes the reduced form and
+// the caller to the handler, with no client authentication.
+func TestARegisteredGrantGetsTheDeclaredFormAndTheCaller(t *testing.T) {
+	r := newRig(t)
+	var got grant.Request
+	m := r.mountGrant(grant.AuthorizationCode, func(_ context.Context, request grant.Request) (grant.Response, error) {
+		got = request
+		return grant.Response{Access: grantAccess()}, nil
+	})
+
+	req := httptest.NewRequest(http.MethodPost, m.BaseIn("")+tokenPath, strings.NewReader(url.Values{
+		"grant_type":      {grant.AuthorizationCode},
+		"code":            {"first", "second"},
+		"client_id":       {string(account)},
+		"redirect_uri":    {"https://client.example/cb"},
+		"foo":             {"dropped"},
+		"token_type_hint": {"ignored"},
+	}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("User-Agent", "agent-1")
+	req.RemoteAddr = "192.0.2.10:4711"
+	rec := m.Do(req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+
+	if values := got.Form["code"]; len(values) != 1 || values[0] != "first" {
+		t.Errorf("the handler read code %q, want the first value alone", values)
+	}
+	if got.Form.Get("client_id") != string(account) {
+		t.Errorf("the handler read client_id %q, want %q", got.Form.Get("client_id"), account)
+	}
+	if got.Form.Get("redirect_uri") != "https://client.example/cb" {
+		t.Errorf("the handler read redirect_uri %q", got.Form.Get("redirect_uri"))
+	}
+	for _, undeclared := range []string{"foo", "token_type_hint"} {
+		if _, ok := got.Form[undeclared]; ok {
+			t.Errorf("the handler read the undeclared field %q", undeclared)
+		}
+	}
+	if got.Client.IP != "192.0.2.10" || got.Client.UserAgent != "agent-1" {
+		t.Errorf("the handler read the client as %+v, want the caller's address and user agent", got.Client)
+	}
+}
+
+// TestEveryRegisteredGrantErrorMapsToItsOAuthAnswer maps each sentinel, bare and
+// wrapped, and answers an unknown error as a defect.
+func TestEveryRegisteredGrantErrorMapsToItsOAuthAnswer(t *testing.T) {
+	wrapped := func(err error) error { return fmt.Errorf("the handler's cause: %w", err) }
+	cases := []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantError  string
+	}{
+		{"an invalid request", grant.ErrInvalidRequest, http.StatusBadRequest, errInvalidRequest},
+		{"a wrapped invalid request", wrapped(grant.ErrInvalidRequest), http.StatusBadRequest, errInvalidRequest},
+		{"an invalid request that is also an unavailable dependency", fmt.Errorf("%w: %w", grant.ErrInvalidRequest, authn.ErrUnavailable), http.StatusBadRequest, errInvalidRequest},
+		{"a token that did not verify", authn.ErrTokenInvalid, http.StatusBadRequest, errInvalidRequest},
+		{"a wrapped token that did not verify", wrapped(authn.ErrTokenInvalid), http.StatusBadRequest, errInvalidRequest},
+		{"an invalid grant", authn.ErrInvalidGrant, http.StatusBadRequest, errInvalidGrant},
+		{"a wrapped invalid grant", wrapped(authn.ErrInvalidGrant), http.StatusBadRequest, errInvalidGrant},
+		{"an invalid target", authn.ErrInvalidTarget, http.StatusBadRequest, errInvalidTarget},
+		{"a wrapped invalid target", wrapped(authn.ErrInvalidTarget), http.StatusBadRequest, errInvalidTarget},
+		{"an unavailable dependency", authn.ErrUnavailable, http.StatusServiceUnavailable, errTemporarilyUnavail},
+		{"a wrapped unavailable dependency", wrapped(authn.ErrUnavailable), http.StatusServiceUnavailable, errTemporarilyUnavail},
+		{"no signing key", authn.ErrNoSigningKey, http.StatusServiceUnavailable, errTemporarilyUnavail},
+		{"a wrapped no signing key", wrapped(authn.ErrNoSigningKey), http.StatusServiceUnavailable, errTemporarilyUnavail},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			m := r.mountGrant(grant.AuthorizationCode, func(context.Context, grant.Request) (grant.Response, error) {
+				return grant.Response{}, c.err
+			})
+			rec := form(m, m.BaseIn("")+tokenPath, url.Values{"grant_type": {grant.AuthorizationCode}})
+			if rec.Code != c.wantStatus {
+				t.Fatalf("status = %d, want %d: %s", rec.Code, c.wantStatus, rec.Body.String())
+			}
+			body := decodeError(t, rec)
+			if len(body) != 1 {
+				t.Errorf("the body is %v, want error alone and no error_description", body)
+			}
+			if body["error"] != c.wantError {
+				t.Errorf("error = %v, want %q", body["error"], c.wantError)
+			}
+			if logs := r.logs.String(); strings.Contains(logs, "level=ERROR") {
+				t.Errorf("a sentinel error was logged as a handler defect:\n%s", logs)
+			}
+		})
+	}
+
+	t.Run("an unknown error", func(t *testing.T) {
+		r := newRig(t)
+		m := r.mountGrant(grant.TokenExchange, func(context.Context, grant.Request) (grant.Response, error) {
+			return grant.Response{}, errors.New("boom")
+		})
+		rec := form(m, m.BaseIn("")+tokenPath, url.Values{"grant_type": {grant.TokenExchange}})
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status = %d, want 503: %s", rec.Code, rec.Body.String())
+		}
+		if body := decodeError(t, rec); body["error"] != errTemporarilyUnavail {
+			t.Errorf("error = %v, want %q", body["error"], errTemporarilyUnavail)
+		}
+		if logs := r.logs.String(); !strings.Contains(logs, "level=ERROR") {
+			t.Errorf("an unknown handler error was not logged at Error:\n%s", logs)
+		}
+	})
+}
+
+// TestARegisteredGrantReplyCarriesOnlyTheSetOptionalFields checks the two
+// optional members and the no-cache headers.
+func TestARegisteredGrantReplyCarriesOnlyTheSetOptionalFields(t *testing.T) {
+	refresh := authn.RefreshToken{Value: "spd_rt_grant", ExpiresAt: epoch.Add(time.Hour)}
+	const issuedType = "urn:ietf:params:oauth:token-type:access_token"
+	cases := []struct {
+		name        string
+		response    grant.Response
+		wantRefresh string
+		wantIssued  string
+	}{
+		{"neither optional member", grant.Response{Access: grantAccess()}, "", ""},
+		{"a refresh token", grant.Response{Access: grantAccess(), Refresh: &refresh}, refresh.Value, ""},
+		{"an issued token type", grant.Response{Access: grantAccess(), IssuedType: issuedType}, "", issuedType},
+		{"both", grant.Response{Access: grantAccess(), Refresh: &refresh, IssuedType: issuedType}, refresh.Value, issuedType},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			m := r.mountGrant(grant.TokenExchange, func(context.Context, grant.Request) (grant.Response, error) {
+				return c.response, nil
+			})
+			rec := form(m, m.BaseIn("")+tokenPath, url.Values{"grant_type": {grant.TokenExchange}})
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+			}
+			var body map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("the body is not a JSON object: %v", err)
+			}
+			if got := body["refresh_token"]; got != optionalString(c.wantRefresh) {
+				t.Errorf("refresh_token = %v, want %v", got, optionalString(c.wantRefresh))
+			}
+			if got := body["issued_token_type"]; got != optionalString(c.wantIssued) {
+				t.Errorf("issued_token_type = %v, want %v", got, optionalString(c.wantIssued))
+			}
+			if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+				t.Errorf("Cache-Control = %q, want no-store", got)
+			}
+			if got := rec.Header().Get("Pragma"); got != "no-cache" {
+				t.Errorf("Pragma = %q, want no-cache", got)
+			}
+		})
+	}
+}
+
+// optionalString renders an absent optional member as nil and a set one as its value.
+func optionalString(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
 }
 
 // TestAClaimsContributorDefectIsLoggedAtError answers 503 and logs at Error when a

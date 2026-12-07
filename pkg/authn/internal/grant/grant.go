@@ -20,7 +20,10 @@ const (
 
 // Request is the part of a token endpoint request a handler receives.
 type Request struct {
-	Form   url.Values       // the declared form fields, first value of each
+	// Form holds the request body's declared fields, first value of each. The
+	// Basic header's client credential is never folded in, so a client sending
+	// one still sees its own form's client_id and no client_secret.
+	Form   url.Values
 	Client authn.ClientInfo // the caller's address and user agent
 }
 

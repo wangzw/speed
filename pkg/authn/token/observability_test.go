@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/grant"
 	"github.com/vislake/speed/pkg/event"
 )
 
@@ -355,6 +356,45 @@ func auditFailurePoints(t *testing.T, rm metricdata.ResourceMetrics) map[bool]in
 		}
 	}
 	return nil
+}
+
+// TestTheOperationsCounterRecordsRegisteredGrants holds the two operation values
+// and the outcome each answer records.
+func TestTheOperationsCounterRecordsRegisteredGrants(t *testing.T) {
+	pair := func(op, outcome string) [2]string { return [2]string{op, outcome} }
+	cases := []struct {
+		name      string
+		grantType string
+		err       error
+		want      [2]string
+	}{
+		{"an authorization code succeeds", grant.AuthorizationCode, nil, pair(operationAuthorizationCode, outcomeOK)},
+		{"a token exchange succeeds", grant.TokenExchange, nil, pair(operationTokenExchange, outcomeOK)},
+		{"a refused request", grant.AuthorizationCode, authn.ErrInvalidTarget, pair(operationAuthorizationCode, outcomeInvalid)},
+		{"an unavailable dependency", grant.TokenExchange, authn.ErrUnavailable, pair(operationTokenExchange, outcomeUnavailable)},
+		{"a handler defect", grant.TokenExchange, errors.New("boom"), pair(operationTokenExchange, outcomeUnavailable)},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			collected := r.tokenMeter()
+			m := r.mountGrant(c.grantType, func(context.Context, grant.Request) (grant.Response, error) {
+				if c.err != nil {
+					return grant.Response{}, c.err
+				}
+				return grant.Response{Access: grantAccess()}, nil
+			})
+			form(m, m.BaseIn("")+tokenPath, url.Values{"grant_type": {c.grantType}})
+
+			points := collectedPoints(t, collected)
+			if len(points) != 1 {
+				t.Fatalf("the counter reported %v, want exactly one (operation, outcome) pair", points)
+			}
+			if points[c.want] != 1 {
+				t.Errorf("the counter reported %v, want %v once", points, c.want)
+			}
+		})
+	}
 }
 
 // TestADetectedReuseReportsAnAuditWriteFailure holds a failed audit write reported with mandatory=false.

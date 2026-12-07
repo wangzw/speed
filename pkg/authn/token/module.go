@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/grant"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
@@ -55,9 +56,9 @@ var migrationsFS = func() fs.FS {
 
 func init() { core.ProcessRegistry.Register(Module()) }
 
-// Module is the descriptor a host registers. Tokens is delivered exclusively and
-// Verifier non-exclusively; the stance is StateEnabled, so a configuration the
-// module cannot run on is an error from Prepare.
+// Module is the descriptor a host registers. Tokens and the grant registrar are
+// delivered exclusively and Verifier non-exclusively; the stance is StateEnabled,
+// so a configuration the module cannot run on is an error from Prepare.
 func Module() core.Module {
 	return core.Module{
 		Name: ModuleName,
@@ -74,6 +75,7 @@ func Module() core.Module {
 		Provides: []core.Provision{
 			{Token: (*authn.Tokens)(nil), Exclusive: true},
 			{Token: (*authn.Verifier)(nil)},
+			{Token: (*grant.Registrar)(nil), Exclusive: true},
 		},
 		Resources: []any{
 			schema(), settingsSchema(),
@@ -136,6 +138,14 @@ func Module() core.Module {
 			return p, nil
 		},
 
+		// Migrate opens the grant registration window, which Start seals.
+		Migrate: func(_ context.Context, _ *core.Registry, instance any) error {
+			if p, ok := productOf(instance); ok {
+				p.openGrants()
+			}
+			return nil
+		},
+
 		Init: func(_ context.Context, reg *core.Registry, instance any) error {
 			p, ok := productOf(instance)
 			if !ok {
@@ -178,10 +188,11 @@ func readerOf(reg *core.Registry) (config.Reader, error) {
 	return reader, nil
 }
 
-// start probes the module's table and then launches the refresh-token sweep: the
-// probe comes first because New does not touch the table, which a first start
-// only has once the migration has run.
+// start seals the grant registration table, probes the module's table and then
+// launches the refresh-token sweep: the probe comes first because New does not
+// touch the table, which a first start only has once the migration has run.
 func (p *product) start(ctx context.Context) error {
+	p.sealGrants()
 	if err := p.probe(ctx); err != nil {
 		return err
 	}

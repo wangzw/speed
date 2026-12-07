@@ -76,14 +76,25 @@ The API is the package's godoc.
   cannot drift.
 - **The two POST endpoints read their form the way RFC 6749 and RFC 7009 fix
   it, not the way the entry point binds a form.** Before the binding runs, the
-  route reduces the body to the declared `grant_type`, `refresh_token`,
-  `client_id`, `client_secret` and `token` fields: the body is capped at 8 KiB,
+  route reduces the body to the declared form fields: the body is capped at 8 KiB,
   a body that is not a urlencoded form reads as no form, an extra parameter is
   ignored and a repeated key keeps its first value. A usable
   `Authorization: Basic` header is folded into `client_id` and `client_secret`
-  first. The entry point's binding would refuse an unknown key with a problem
+  first, into the endpoint's own typed input only. The entry point's binding
+  would refuse an unknown key with a problem
   document, which an OAuth client sending `token_type_hint` or `scope` could
   not read, and the answer has to stay the RFC 6749 §5.2 body.
+- **The grant registration point takes other modules' grants in a window that
+  spans `Init`.** The module provides `grant.Registrar` exclusively from
+  `pkg/authn/internal/grant`: a module declares it in `Requires` and calls
+  `Handle` from its own `Init`; `Start` seals the table, and `Grants` then
+  answers the two built-ins and the registered names in ascending order.
+  `Handle` panics outside that window, on a duplicate, on a built-in name and
+  on a name outside the two grant constants, because the metric's operation
+  values are a closed set. A registered grant takes no client authentication:
+  the endpoint hands it the request body's declared form fields, first value of
+  each and never the Basic header's, and the caller, writes the reply, maps its
+  error by sentinel and records `authorization-code` or `token-exchange`.
 - **The key set is public; every other response is not.** `GET B/jwks.json`
   is registered through `mount.Public` and writes its own
   `Cache-Control: public, max-age=300` over the mounter's `no-store`, because

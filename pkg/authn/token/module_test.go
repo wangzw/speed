@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/grant"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
 	"github.com/vislake/speed/pkg/authn/internal/mount/mounttest"
 	"github.com/vislake/speed/pkg/core"
@@ -76,6 +77,7 @@ func TestTheModuleDeclaresWhatTheDesignSays(t *testing.T) {
 	wantProvides := []core.Provision{
 		{Token: (*authn.Tokens)(nil), Exclusive: true},
 		{Token: (*authn.Verifier)(nil)},
+		{Token: (*grant.Registrar)(nil), Exclusive: true},
 	}
 	if !reflect.DeepEqual(m.Provides, wantProvides) {
 		t.Errorf("Provides is %v, want %v", m.Provides, wantProvides)

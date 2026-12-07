@@ -43,6 +43,7 @@ const (
 	errInvalidRequest       = "invalid_request"
 	errInvalidClient        = "invalid_client"
 	errInvalidGrant         = "invalid_grant"
+	errInvalidTarget        = "invalid_target"
 	errUnsupportedGrantType = "unsupported_grant_type"
 	errTemporarilyUnavail   = "temporarily_unavailable"
 )
@@ -77,18 +78,22 @@ func (p *product) mountTokenRoutes() {
 }
 
 // formBody reduces the body to the declared form fields and folds in a Basic
-// client credential; it caps the body at formLimit and keeps the answers in the
-// RFC 6749 §5.2 shape, with unknown keys ignored and a repeated key keeping its first.
+// client credential, carrying the body's own fields to a registered grant; it
+// caps the body at formLimit and keeps the answers in the RFC 6749 §5.2 shape,
+// with unknown keys ignored and a repeated key keeping its first.
 func formBody(fields []string, basicClient bool, next gin.HandlerFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		values := declaredForm(c, fields)
+		ctx := withGrantForm(c.Request.Context(), values)
 		if basicClient {
+			values = values.Clone()
 			applyBasicCredential(c.GetHeader("Authorization"), values)
 		}
 		encoded := values.Encode()
 		c.Request.Body = io.NopCloser(strings.NewReader(encoded))
 		c.Request.ContentLength = int64(len(encoded))
 		c.Request.Header.Set("Content-Type", formMediaType)
+		c.Request = c.Request.WithContext(withUserAgent(ctx, c.GetHeader("User-Agent")))
 		next(c)
 	}
 }
@@ -126,10 +131,10 @@ func mediaTypeOf(raw string) string {
 	return strings.ToLower(mediaType)
 }
 
-// handleToken serves POST B/token: the two grants of the closed set. A body
-// that is not a form, one past the limit, and a missing grant_type are
-// invalid_request; a grant_type outside the set is unsupported_grant_type.
-func (p *product) handleToken(ctx context.Context, in tokenIssueInput, _ *speedhttp.Meta) (speedhttp.Reply, error) {
+// handleToken serves POST B/token: the two built-in grants and the registered
+// ones. A body that is not a form, one past the limit, and a missing grant_type
+// are invalid_request; a grant_type outside the set is unsupported_grant_type.
+func (p *product) handleToken(ctx context.Context, in tokenIssueInput, meta *speedhttp.Meta) (speedhttp.Reply, error) {
 	switch in.GrantType {
 	case grantClientCredentials:
 		return p.grantClientCredentials(ctx, in)
@@ -138,6 +143,9 @@ func (p *product) handleToken(ctx context.Context, in tokenIssueInput, _ *speedh
 	case "":
 		return oauthReply(http.StatusBadRequest, errInvalidRequest), nil
 	default:
+		if h, ok := p.grantHandler(in.GrantType); ok {
+			return p.serveRegisteredGrant(ctx, in, meta, h), nil
+		}
 		return oauthReply(http.StatusBadRequest, errUnsupportedGrantType), nil
 	}
 }
