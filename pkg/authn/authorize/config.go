@@ -1,12 +1,15 @@
 package authorize
 
 import (
+	"crypto/x509"
 	"fmt"
 	"log/slog"
 	"net/url"
+	"strings"
 	"sync"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/egress"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
 	"github.com/vislake/speed/pkg/authn/internal/tokenaddr"
 	"github.com/vislake/speed/pkg/config"
@@ -20,6 +23,8 @@ const (
 	clientsItem       = "clients"
 	clientMetadataKey = "client-metadata"
 	consentPathKey    = "consent-path"
+	allowLoopbackItem = "allow-loopback"
+	rootCAFileItem    = "root-ca-file"
 
 	defaultConsentPath = "/oauth/consent"
 )
@@ -32,7 +37,18 @@ type clientConfig struct {
 }
 
 type moduleConfig struct {
-	Clients []clientConfig `config:"clients"`
+	Clients       []clientConfig `config:"clients"`
+	AllowLoopback bool           `config:"allow-loopback"`
+	RootCAFile    string         `config:"root-ca-file"`
+}
+
+// resolvedConfig is what the module runs on: the registered clients, the
+// issuer and audience view, and the restricted egress client's settings.
+type resolvedConfig struct {
+	clients       registeredClients
+	addresses     tokenaddr.Addresses
+	allowLoopback bool
+	rootCAs       *x509.CertPool
 }
 
 func schema() config.Schema {
@@ -45,6 +61,17 @@ func schema() config.Schema {
 				Description: "the clients this deployment registers, each with an identifier, a name and its " +
 					"redirect URIs; empty is legal and leaves only self-described clients able to start an " +
 					"authorization",
+			},
+			allowLoopbackItem: {
+				Origins: config.OriginPrimary,
+				Description: "admit loopback addresses through the restricted client that fetches a client " +
+					"metadata document; development and testing only, and it never admits plain HTTP",
+			},
+			rootCAFileItem: {
+				Origins: config.OriginPrimary,
+				Description: "a PEM file whose certificates are appended to the system roots the client " +
+					"metadata document is fetched under, not a replacement for them; empty uses the system " +
+					"roots alone",
 			},
 		},
 	}
@@ -76,30 +103,41 @@ func settingsSchema() settings.Schema {
 	}
 }
 
-// readConfig reads the registered clients and the issuer and audience view the
-// module runs on, refusing a startup it cannot serve.
-func readConfig(reader config.Reader) (registeredClients, tokenaddr.Addresses, error) {
+// readConfig reads the registered clients, the issuer and audience view the
+// module runs on, and the restricted client's settings, refusing a startup it
+// cannot serve.
+func readConfig(reader config.Reader) (resolvedConfig, error) {
 	var cfg moduleConfig
 	if err := reader.Decode(ConfigNamespace, &cfg); err != nil {
-		return nil, tokenaddr.Addresses{}, err
+		return resolvedConfig{}, err
 	}
 	addresses, err := tokenaddr.Resolve(reader)
 	if err != nil {
-		return nil, tokenaddr.Addresses{}, err
+		return resolvedConfig{}, err
 	}
 	if addresses.PublicURL == "" {
-		return nil, tokenaddr.Addresses{}, fmt.Errorf("%w: %s.%s is empty, and the authorize endpoint sends "+
+		return resolvedConfig{}, fmt.Errorf("%w: %s.%s is empty, and the authorize endpoint sends "+
 			"the user agent to the consent page at that address", authn.ErrInvalidConfig, "authn.gate.mount",
 			"public-url")
 	}
 	if err = checkIssuer(addresses.Issuer); err != nil {
-		return nil, tokenaddr.Addresses{}, err
+		return resolvedConfig{}, err
 	}
 	clients, err := registeredClientsOf(cfg.Clients)
 	if err != nil {
-		return nil, tokenaddr.Addresses{}, err
+		return resolvedConfig{}, err
 	}
-	return clients, addresses, nil
+	rootCAs, err := egress.RootCAsFromFile(strings.TrimSpace(cfg.RootCAFile))
+	if err != nil {
+		return resolvedConfig{}, fmt.Errorf("%w: %s.%s: %w", authn.ErrInvalidConfig, ConfigNamespace,
+			rootCAFileItem, err)
+	}
+	return resolvedConfig{
+		clients:       clients,
+		addresses:     addresses,
+		allowLoopback: cfg.AllowLoopback,
+		rootCAs:       rootCAs,
+	}, nil
 }
 
 // checkIssuer holds authn.token.issuer to the shape the authorize endpoint
@@ -111,6 +149,10 @@ func checkIssuer(issuer string) error {
 		return fmt.Errorf("%w: %s.%s is not an absolute URL without a query or fragment", authn.ErrInvalidConfig,
 			"authn.token", "issuer")
 	}
+	if !serveableIssuerPath(issuer, u) {
+		return fmt.Errorf("%w: %s.%s has a path the discovery route cannot be mounted at",
+			authn.ErrInvalidConfig, "authn.token", "issuer")
+	}
 	switch u.Scheme {
 	case "https":
 		return nil
@@ -120,6 +162,21 @@ func checkIssuer(issuer string) error {
 		}
 	}
 	return fmt.Errorf("%w: %s.%s is not https", authn.ErrInvalidConfig, "authn.token", "issuer")
+}
+
+// serveableIssuerPath reports whether the issuer's path can be appended to the
+// well-known prefix and matched as a route.
+func serveableIssuerPath(raw string, u *url.URL) bool {
+	if u.Path != "" && (hasDotSegment(u.Path) || strings.Contains(u.Path, "//") ||
+		strings.ContainsAny(u.Path, ":*")) {
+		return false
+	}
+	afterScheme := raw[len(u.Scheme)+len("://"):]
+	if slash := strings.IndexByte(afterScheme, '/'); slash >= 0 &&
+		strings.ContainsRune(afterScheme[slash:], '%') {
+		return false
+	}
+	return true
 }
 
 // settingReader reads this module's two settings. A tuning setting that cannot
@@ -151,6 +208,21 @@ func (r *settingReader) consentPath() (string, bool) {
 		return "", false
 	}
 	return value, true
+}
+
+// clientMetadata reports whether self-described clients are accepted. A read
+// failure takes the declared default, false, and is reported at Error.
+func (r *settingReader) clientMetadata() bool {
+	if r.store == nil {
+		return declaredSettings.ClientMetadata
+	}
+	value, err := settings.Get[bool](r.store, settings.Global(), ConfigNamespace+"."+clientMetadataKey)
+	if err != nil {
+		r.report(clientMetadataKey, "the setting cannot be read, so its declared default is used", err.Error())
+		return declaredSettings.ClientMetadata
+	}
+	r.report(clientMetadataKey, "", "")
+	return value
 }
 
 func (r *settingReader) report(key, problem, detail string) {

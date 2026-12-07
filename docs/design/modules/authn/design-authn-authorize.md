@@ -88,7 +88,7 @@ authn:
 | `authorization_response_iss_parameter_supported` | `true`（RFC 9207，[REF-rfc9207](../../../references.md)） |
 | `client_id_metadata_document_supported` | 设置 `authn.authorize.client-metadata` 的当前值 |
 
-受保护资源元数据挂在 `/.well-known/oauth-protected-resource` 与它之下的任意路径上：去掉这个前缀之后剩下的路径接在 `public-url` 的来源之后，得到的 URL 是受众之内的地址时，答这个 URL 的元数据，否则 404。MCP 客户端按服务地址推出的路径探测得到的因此就是该服务自己的元数据。不同源的受众属于外部资源服务器，不由本模块发布。文档的 `resource` 是推出的那个 URL，`authorization_servers` 是 `[issuer]`，`bearer_methods_supported` 是 `["header"]`。
+受保护资源元数据挂在 `/.well-known/oauth-protected-resource` 与它之下的任意路径上：去掉这个前缀之后剩下的路径接在 `public-url` 的来源之后，得到的 URL 是受众之内的地址时，答这个 URL 的元数据，否则 404。受众的路径是 `/` 或空时，这个资源就是来源，不带末尾斜杠，挂在裸的 well-known 路径上。MCP 客户端按服务地址推出的路径探测得到的因此就是该服务自己的元数据。不同源的受众属于外部资源服务器，不由本模块发布。文档的 `resource` 是推出的那个 URL，`authorization_servers` 是 `[issuer]`，`bearer_methods_supported` 是 `["header"]`。
 
 ### 授权端点
 
@@ -136,11 +136,12 @@ authn:
 
 ### 客户端元数据文档的取用
 
-设置为真且 `client_id` 是带路径、不带查询与片段的 https URL 时，本模块按下列规则取文档：
+设置为真且 `client_id` 是带路径、不带查询与片段、没有点段（`.` 或 `..`）且不带片段标记（`#`）的 https URL 时，本模块按下列规则取文档：
 
 - 经受限出站客户端 `internal/egress` 取（规则见 [design-authn-sso](design-authn-sso.md) 的受限出站客户端；回环地址与额外信任根取自 `allow-loopback` 与 `root-ca-file`），期限 5 秒，文档上限 16 KiB，只接受 200 与 JSON。
 - 文档的 `client_id` 与 URL 逐字相等；`client_name` 非空，展示时截到 100 个字符；`redirect_uris` 非空，每一项满足登记客户端的同一条规则；`token_endpoint_auth_method` 缺省或为 `none`。其余字段忽略。
 - 合规的文档在进程内按 URL 缓存，时长取应答的 `max-age`，夹在 1 分钟到 1 小时之间，没有缓存头取 5 分钟；不合规与取不到的结果不缓存。同一 URL 的并发取用合并成一次，全进程同时进行的取用至多 8 个，满时按取不到处理。
+- 缓存至多保留 1024 个文档。一次写入先丢弃已到期的条目；写完仍然满时，这次取到的文档只用于当前请求，不写入缓存，后续请求重新取用，同样受 8 个并发上限约束。
 
 ### 回跳地址的比对
 
@@ -164,7 +165,9 @@ authn:
 | `TenantNameResolver`、`TenantDirectory` | 可选 | 租户标识与名称的互换；缺席时同意接口不列租户，也不接受限定租户 |
 | `http.Router`、`Gate` | `Init` 里 `core.Resolve` | 登记根路径的元数据路由与豁免 |
 | `settings.Store` | 可选 | 读两项设置；缺席取声明的缺省值 |
+| `event.Bus` | 可选 | 订阅 `settings.changed`，监视 `authn.authorize.client-metadata` 的放宽变更 |
 | `audit.Audit` | 可选 | 批准、拒绝与授权码重用的尽力档审计 |
+| `observability.MeterProvider` | 可选 | `authn.audit.write-failures` 计数，标记 `mandatory=false` |
 | `log.Logger` | 可选 | 诊断；客户端元数据文档的取用记录 |
 
 `authn.token` 之外交付 `Tokens` 的等价模块不交付 `grant.Registrar` 时，纳入本模块的装配在构造之前以 `core.ErrMissingProvider` 失败。本模块不 import `pkg/tenant` 与授权功能目录。
@@ -354,6 +357,6 @@ stateDiagram-v2
 | 授权码记录与兑换会话上的限定租户 | 已实现 | `pkg/authn/authorize/grant.go`（`handleCodeGrant` 的 `Sessions.Create` 与 `IssueToken`） |
 | 授权码 grant、授权码记录的阶段与重用撤销 | 已实现 | `pkg/authn/authorize/grant.go`（`handleCodeGrant`、`auditCodeReuse`、`revokeSession`）、`store.go`（`beginExchange`、`finishExchange`、`markSpent`） |
 | 登记客户端 | 已实现 | `pkg/authn/authorize/clients.go`（`registeredClientsOf`、`lookup`、`redirectMatches`）、`config.go`（`readConfig`） |
-| 客户端元数据文档的取用 | 未实现 | — |
-| 授权服务器元数据与受保护资源元数据 | 未实现 | — |
-| 客户端元数据文档的出站客户端：回环开关与额外信任根 | 未实现 | — |
+| 客户端元数据文档的取用 | 已实现 | `pkg/authn/authorize/cimd.go`（`chainedClients`、`metadataDocuments`、`clientMetadataDocument.client`、`cacheTTL`）、`config.go`（`settingReader.clientMetadata`） |
+| 授权服务器元数据与受保护资源元数据 | 已实现 | `pkg/authn/authorize/metadata.go`（`mountMetadata`、`registerMetadata`、`authorizationServerMetadataPath`、`handleAuthorizationServerMetadata`、`handleProtectedResourceMetadata`） |
+| 客户端元数据文档的出站客户端：回环开关与额外信任根 | 已实现 | `pkg/authn/authorize/config.go`（`allow-loopback`、`root-ca-file`、`readConfig` 的 `egress.RootCAsFromFile`）、`module.go`（`egress.New`）、`relax.go`（`diagnose` 的回环 `Warn`） |

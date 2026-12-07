@@ -212,6 +212,7 @@ func (p *product) auditCodeReuse(ctx context.Context, clientID string, session a
 		Outcome: outcomeDetected,
 		Detail:  map[string]string{"client_id": clientID},
 	}); err != nil {
+		p.meters.auditFailed(writeCtx)
 		p.logger.Error(diagnosticPrefix+ModuleName+": the code-reuse audit row could not be written",
 			slog.String("cause", err.Error()))
 	}

@@ -424,4 +424,5 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | 授权端点的 kv 不可用方向：回跳 `temporarily_unavailable` | 已实现 | `pkg/authn/authorize/endpoint.go` `handleAuthorizeStart` |
 | 同意接口的 kv 不可用方向：503 | 已实现 | `pkg/authn/authorize/consent.go` `requestFailure` |
 | 兑换的 kv 不可用方向：`temporarily_unavailable` | 已实现 | `pkg/authn/authorize/grant.go` `handleCodeGrant` |
-| 客户端元数据文档与签发方元数据的方向 | 未实现 | — |
+| 客户端元数据文档的方向：取不到、超时或不合规即客户端不成立，失败不缓存 | 已实现 | `pkg/authn/authorize/cimd.go` `chainedClients.lookup`、`metadataDocuments.lookup`；`endpoint.go` `handleAuthorizeStart` |
+| 签发方元数据的方向 | 未实现 | — |

@@ -552,7 +552,7 @@ flowchart TD
 | `authn.login.wechat-web` 与 `authn.login.wechat-mp` 各自的凭据只给一半（两项都空时方法自行关闭，不算失败）；`authn.mfa.webauthn.rp-id` 等于基址主机或其父域；短信模板覆盖本模块所需的（模板，语言，参数）组合（在 `New` 核对载体声明）；SAML 的 `sign_requests` 有 SP 密钥；`authn.account.password-memory-budget-mib` 不低于 `m` 取值域上限的两倍 | `ErrInvalidConfig` |
 | `authn.humanverify.mode` 或 `authn.humanverify.phone-mode` 不在 `off`、`pow`、`captcha`、`turnstile` 内；任一面选 `turnstile` 而 `site-key`、`secret-key`、`hostname` 或 `action` 为空，`verify-url` 不是带主机的绝对 https URL，或 `timeout` 不在 1s 到 30s；任一面选 `pow`、`captcha` 或 `turnstile` 而运行没有交付键值存储；任一面选 `pow` 或 `captcha` 而没有路由挂载口 | `ErrInvalidConfig` |
 | 纳入 `authn.login` 而没有任何 `LoginMethod`；纳入 `authn.mfa` 而没有任何 `Factor`，却设了 `global-required` 或库里已有账户登记了某个种类而该种类没有实现 | `ErrNoLoginMethod`、`ErrNoFactor` |
-| `authn.authorize.clients` 的项缺字段、`id` 重复或以 `https://` 起头、某个回跳地址既不是回环回跳地址也不是不带片段的 https 绝对 URL；纳入 `authn.authorize` 时 `authn.token.issuer` 不是 https URL（主机是回环主机时可以是 http）或带查询与片段；`authn.workload.issuers` 的项缺 `issuer` 或 `audiences`，`issuer` 不是 https URL、带查询与片段或重复，`algorithms` 含可选集合之外的取值；`authn.authorize.root-ca-file` 或 `authn.workload.root-ca-file` 非空而读不到或不含证书 | `ErrInvalidConfig` |
+| `authn.authorize.clients` 的项缺字段、`id` 重复或以 `https://` 起头、某个回跳地址既不是回环回跳地址也不是不带片段的 https 绝对 URL；纳入 `authn.authorize` 时 `authn.token.issuer` 不是 https URL（主机是回环主机时可以是 http）、带查询与片段，或路径带点段、`//`、`:`、`*` 或百分号编码；`authn.workload.issuers` 的项缺 `issuer` 或 `audiences`，`issuer` 不是 https URL、带查询与片段或重复，`algorithms` 含可选集合之外的取值；`authn.authorize.root-ca-file` 或 `authn.workload.root-ca-file` 非空而读不到或不含证书 | `ErrInvalidConfig` |
 | 带表模块的迁移已施加（`Start` 里探测自己的表） | `ErrNotMigrated` |
 | `Requires` 里的排他功能齐备（在构造之前） | `core.ErrMissingProvider` |
 
@@ -671,4 +671,4 @@ flowchart TD
 | `authn.login.disabled-methods` 的取值域排除 `password`；空串与 `[]` 在域内；读取侧过滤含 `password` 的原生值 | 已实现 | `pkg/authn/login/config.go` `disabledMethodsTextInDomain`、`withoutPassword`、`parseList`、`(*reader).disabledMethods`；`pkg/authn/login/relax.go` `withoutPasswordMember` |
 | 工作负载的配置项 `authn.workload.issuers`、`authn.workload.allow-loopback`、`authn.workload.root-ca-file` 与启动期自检 | 已实现 | `pkg/authn/workload/config.go` `schema`、`moduleConfig`、`resolveIssuers`、`readConfig`、`newEgressClient`；`pkg/authn/workload/module.go` `prepare` |
 | 授权码的配置项 `authn.authorize.clients` 与设置项 `authn.authorize.consent-path`，以及它们的启动期自检 | 已实现 | `pkg/authn/authorize/config.go` `schema`、`settingsSchema`、`readConfig`、`registeredClientsOf`、`checkIssuer` |
-| `authn.authorize.client-metadata` 的放宽监视、`authn.authorize.allow-loopback` 与 `authn.authorize.root-ca-file` | 未实现 | — |
+| `authn.authorize.client-metadata` 的放宽监视、`authn.authorize.allow-loopback` 与 `authn.authorize.root-ca-file` | 已实现 | 声明与读取 `pkg/authn/authorize/config.go` `allowLoopbackItem`、`rootCAFileItem`、`readConfig`、`(*settingReader).clientMetadata`；放宽方向 `pkg/authn/authorize/relax.go` `clientMetadataPath`、`onSettingsChanged`、`diagnose`；`pkg/authn/authorize/relax_test.go`、`config_test.go` |

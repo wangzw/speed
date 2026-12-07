@@ -231,6 +231,7 @@ func (p *product) auditDecision(ctx context.Context, identity authn.Identity, cl
 		Outcome: outcome,
 		Detail:  detail,
 	}); err != nil {
+		p.meters.auditFailed(ctx)
 		p.logger.Error(diagnosticPrefix+ModuleName+": the consent decision's audit row could not be written",
 			slog.String("cause", err.Error()))
 	}

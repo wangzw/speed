@@ -12,11 +12,32 @@ The API is the package's godoc.
 
 ## Boundaries
 
-- **The client comes from the registered list.** `clients.go` holds the registered source and the redirect match;
-  an id that does not hold wraps `authn.ErrClientUnknown`. The redirect comparison
-  is exact except for a loopback URI, which ignores the port; nothing is
-  normalised, so case, a trailing slash and a percent-encoding difference are
-  differences.
+- **The client comes from the registered list, or with the switch on, from its
+  own metadata document.** `clients.go` holds the registered source and the
+  redirect match; an id that does not hold wraps `authn.ErrClientUnknown`.
+  `cimd.go` holds the document source: with
+  `authn.authorize.client-metadata` true, an https client id with a path, no
+  dot segment and no fragment marker is fetched through the restricted
+  `internal/egress` client, held to the document rules, and cached on the
+  module instance. A document that does not hold is an unknown client, not an
+  outage. The redirect comparison is exact except for a loopback URI, which
+  ignores the port; nothing is normalised, so case, a trailing slash and a
+  percent-encoding difference are differences.
+- **The two metadata documents are root-path routes, not operations.** `Init`
+  takes up `http.Router` and `authn.Gate`, registers `GET
+  /.well-known/oauth-authorization-server<issuer path>` and the two
+  `/.well-known/oauth-protected-resource` routes on `Mounter.Endpoint()`, and
+  exempts each in the same loop. `grant_types_supported` comes from
+  `grant.Registrar.Grants()` and the client-metadata switch from the setting,
+  both read per request; the protected-resource document answers only an
+  address within the audience.
+- **The document cache and fetch pool are the instance's.** One URL is fetched
+  once at a time and at most eight fetches run at once; a full pool counts as
+  not fetchable. A successful document is cached for its `max-age` clamped to
+  between one minute and one hour, five minutes without a header; a failure is
+  never cached. The cache holds at most 1024 documents: a write first drops the
+  expired entries, and a document that does not fit answers its request without
+  being stored.
 - **A code record only moves by compare-and-swap, and a swap keeps its expiry.**
   The pending request is claimed by a swap to a tombstone because the key-value
   contract has no compare-and-delete; a second taker loses. The code record's
@@ -31,11 +52,13 @@ The API is the package's godoc.
   impostor session is refused. Approval reads the account's memberships and, when
   a tenant is chosen, resolves it through the optional `TenantDirectory` and
   confirms it through `Memberships.IsMember`.
-- **The code grant builds its own session and token; it records no metric.** The
-  token endpoint counts the operation. A second redemption revokes the first
-  session with `authn.ReasonCodeReuse`; a session whose token could not be issued
-  is revoked with `authn.ReasonIssueFailed`. Errors leave through the grant
-  sentinels only.
+- **The code grant builds its own session and token; it records no operation
+  metric.** The token endpoint counts the operation. A failed best-effort audit
+  write anywhere in the module (a consent decision, a code-reuse row, the
+  relaxed-setting watch) adds one to `authn.audit.write-failures` with
+  `mandatory=false`. A second redemption revokes the first session with
+  `authn.ReasonCodeReuse`; a session whose token could not be issued is revoked
+  with `authn.ReasonIssueFailed`. Errors leave through the grant sentinels only.
 - **The settings are optional.** Without a settings store each takes its
   declared value. `authn.authorize.consent-path` cannot fall back when it is
   present and unusable: a page the module cannot name is no place to send the user

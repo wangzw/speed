@@ -1,7 +1,13 @@
 package authorize
 
 import (
+	"encoding/pem"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -10,8 +16,68 @@ import (
 
 func configFor(t *testing.T, body string) (registeredClients, error) {
 	t.Helper()
-	clients, _, err := readConfig(configReader(t, body))
-	return clients, err
+	cfg, err := readConfig(configReader(t, body))
+	return cfg.clients, err
+}
+
+func readConfigBody(t *testing.T, authorizeBody string) (resolvedConfig, error) {
+	t.Helper()
+	return readConfig(configReader(t, fmt.Sprintf(`{
+		"authn": {
+			"gate": {"mount": {"public-url": "https://app.example.com"}},
+			"token": {"issuer": "https://issuer.example.com"},
+			"authorize": {%s}
+		}
+	}`, authorizeBody)))
+}
+
+func writeCertificate(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	t.Cleanup(srv.Close)
+	path := filepath.Join(t.TempDir(), "ca.pem")
+	encoded := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	if err := os.WriteFile(path, encoded, 0o600); err != nil {
+		t.Fatalf("writing the certificate file: %v", err)
+	}
+	return path
+}
+
+// The loopback switch and the extra root file are read into the resolved
+// configuration the egress client is built from.
+func TestTheLoopbackSwitchAndRootCAFileAreRead(t *testing.T) {
+	path := writeCertificate(t)
+	cfg, err := readConfigBody(t, fmt.Sprintf(`"allow-loopback": true, "root-ca-file": %q`, path))
+	if err != nil {
+		t.Fatalf("readConfig: %v", err)
+	}
+	if !cfg.allowLoopback {
+		t.Error("allow-loopback = false, want true")
+	}
+	if cfg.rootCAs == nil {
+		t.Error("root-ca-file was read as no pool, want the certificates appended")
+	}
+}
+
+// A root file that cannot be read, or holds no certificate, stops the startup
+// and names the item.
+func TestAnUnusableRootCAFileStopsTheStartup(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "absent.pem")
+	empty := filepath.Join(t.TempDir(), "empty.pem")
+	if err := os.WriteFile(empty, []byte("not a certificate"), 0o600); err != nil {
+		t.Fatalf("writing the empty file: %v", err)
+	}
+	for name, path := range map[string]string{"missing": missing, "empty": empty} {
+		t.Run(name, func(t *testing.T) {
+			_, err := readConfigBody(t, fmt.Sprintf(`"root-ca-file": %q`, path))
+			if !errors.Is(err, authn.ErrInvalidConfig) {
+				t.Fatalf("readConfig: %v, want ErrInvalidConfig", err)
+			}
+			if !strings.Contains(err.Error(), rootCAFileItem) {
+				t.Errorf("the refusal does not name %q: %v", rootCAFileItem, err)
+			}
+		})
+	}
 }
 
 // The configured clients are registered and keyed by id.
@@ -126,6 +192,36 @@ func TestAStartupRefusalNamesWhatToCorrect(t *testing.T) {
 		{
 			name: "an issuer with a fragment",
 			body: `{"authn": {"gate": {"mount": {"public-url": "https://app.example.com"}}, "token": {"issuer": "https://issuer.example.com#x"},
+				"authorize": {"clients": []}}}`,
+			want: "authn.token.issuer",
+		},
+		{
+			name: "an issuer path with a dot segment",
+			body: `{"authn": {"gate": {"mount": {"public-url": "https://app.example.com"}}, "token": {"issuer": "https://issuer.example.com/a/../b"},
+				"authorize": {"clients": []}}}`,
+			want: "authn.token.issuer",
+		},
+		{
+			name: "an issuer path with a double slash",
+			body: `{"authn": {"gate": {"mount": {"public-url": "https://app.example.com"}}, "token": {"issuer": "https://issuer.example.com/a//b"},
+				"authorize": {"clients": []}}}`,
+			want: "authn.token.issuer",
+		},
+		{
+			name: "an issuer path with a colon",
+			body: `{"authn": {"gate": {"mount": {"public-url": "https://app.example.com"}}, "token": {"issuer": "https://issuer.example.com/a:b"},
+				"authorize": {"clients": []}}}`,
+			want: "authn.token.issuer",
+		},
+		{
+			name: "an issuer path with a star",
+			body: `{"authn": {"gate": {"mount": {"public-url": "https://app.example.com"}}, "token": {"issuer": "https://issuer.example.com/a*b"},
+				"authorize": {"clients": []}}}`,
+			want: "authn.token.issuer",
+		},
+		{
+			name: "an issuer path with percent-encoding",
+			body: `{"authn": {"gate": {"mount": {"public-url": "https://app.example.com"}}, "token": {"issuer": "https://issuer.example.com/a%20b"},
 				"authorize": {"clients": []}}}`,
 			want: "authn.token.issuer",
 		},

@@ -168,7 +168,7 @@
 | 授权码重放 | 记录的阶段经比较并交换推进，至多兑换一次；再次兑换撤销首次兑换建立的会话 | [design-authn-authorize](design-authn-authorize.md) | 首次兑换的令牌在撤销之前可用；kv 丢失后“已兑换”标记随之消失，再次兑换只得到 `invalid_grant`，不撤销首次的会话 |
 | 超大的 `state` 或 `resource` 占满 kv | `state` 超过 1024 字节的授权请求回跳 `invalid_request`，`resource` 超过 1024 字节的回跳 `invalid_target`，都不写待批准请求 | [design-authn-authorize](design-authn-authorize.md) | 两者各在 1024 字节以内时，攻击者仍可反复写待批准请求，直到 kv 的容量或 10 分钟期限；匿名请求不需要凭据 |
 | 开放重定向（授权请求的 `redirect_uri`） | 与客户端登记或自述的回跳地址逐字比对，只有回环地址不比端口；客户端或回跳地址不成立时不回跳，同意页显示错误 | [design-authn-authorize](design-authn-authorize.md) | 自述客户端的回跳地址由它自己声明，它只能回到自己声明的地址 |
-| 以客户端元数据文档的地址为跳板请求内网或拖慢服务 | 只在设置开启时取；经受限出站客户端（只连公网单播地址、只用 https、不跟随重定向）；期限 5 秒、文档上限 16 KiB；同一地址的并发取用合并，全进程同时至多 8 个，满时按取不到处理 | [design-authn-authorize](design-authn-authorize.md) | 匿名的授权请求能让服务端发出公网请求，频率受上述并发上限与宿主的地址防护层约束 |
+| 以客户端元数据文档的地址为跳板请求内网或拖慢服务 | 只在设置开启时取；经受限出站客户端（只连公网单播地址、只用 https、不跟随重定向）；期限 5 秒、文档上限 16 KiB；同一地址的并发取用合并，全进程同时至多 8 个，满时按取不到处理；缓存至多 1024 个文档，写入前先丢弃到期条目，写满时这次取到的文档不缓存 | [design-authn-authorize](design-authn-authorize.md) | 匿名的授权请求能让服务端发出公网请求，频率受上述并发上限与宿主的地址防护层约束；取用池满时的 5 秒窗口内，尚未缓存的自述客户端一律按 `client-unknown` 处理 |
 | 令牌的受众是整个系统，客户端调用它没有请求的资源 | `resource` 必须是受众之内的地址；令牌的权能等于批准它的用户，限定了租户时只能进入那个租户 | [design-authn-authorize](design-authn-authorize.md) | 不按资源收窄受众，也没有范围。**接受**（[ADR-authn-authorization-code](../../../adr/adr-authn-authorization-code.md)） |
 | 匿名的授权请求写入无界增长的记录 | `GET B/authorize` 每次调用写一条 10 分钟的待批准请求；模块不设内建限流，宿主经 `ratelimit` 的地址与端点预算限制该端 | [design-authn-authorize](design-authn-authorize.md)、[design-ratelimit](../design-ratelimit.md) | 未装限流的部署承受匿名写入；待批准请求随到期自行消失。**接受** |
 | 大量批准挤掉用户的浏览器会话 | 授权码换来的 `token` 种会话计入 `authn.session.max-per-account`，超出时最久未使用的会话（浏览器会话也包括在内）被撤销；workload 种会话不计入这个上限 | [design-authn-session](design-authn-session.md)、[design-authn-authorize](design-authn-authorize.md) | 被攻破的客户端反复批准会让用户的浏览器会话被淘汰，用户因此重新登录。**接受** |
@@ -467,3 +467,4 @@ flowchart LR
 | 匿名口令重置的资格判定、一致应答、抑制记录、独立绑定与强制审计 | 已实现 | `pkg/authn/login/reset.go` `(*routes).resetEligible`、`resetRecordEligible`、`resetOpen`、`resetChannelReady`、`resetChannelAvailable`、`passwordResetStart`、`passwordResetVerify`、`passwordResetComplete`、`resetCookieName`、`setResetCookie`；`pkg/authn/login/reset_test.go` |
 | 工作负载令牌的对策（签发方信任、身份令牌校验、密钥集限频、承接挂钩） | 已实现 | `pkg/authn/workload/config.go`、`issuer.go`、`exchange.go`、`module.go`；`pkg/authn/internal/egress` `New` |
 | 授权码与授权端点的对策 | 已实现 | `pkg/authn/authorize` 的 `endpoint.go`、`consent.go`、`clients.go`、`grant.go`；`redirectMatches`、`browserSession`、`bindTenant`、`handleCodeGrant` |
+| 以客户端元数据文档的地址为跳板的出站取用 | 已实现 | `pkg/authn/authorize/cimd.go` `metadataDocuments`、`eligibleMetadataClientID`、`cacheTTL`；`config.go` `allowLoopbackItem`、`rootCAFileItem`；`module.go`（`egress.New`） |

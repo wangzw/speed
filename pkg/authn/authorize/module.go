@@ -13,13 +13,16 @@ import (
 
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/egress"
 	"github.com/vislake/speed/pkg/authn/internal/grant"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
 	"github.com/vislake/speed/pkg/authn/internal/tokenaddr"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
+	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/kv"
 	"github.com/vislake/speed/pkg/log"
+	"github.com/vislake/speed/pkg/observability"
 	"github.com/vislake/speed/pkg/settings"
 )
 
@@ -35,10 +38,13 @@ func init() { core.ProcessRegistry.Register(Module()) }
 type product struct {
 	clients   clientSource
 	addresses tokenaddr.Addresses
+	origin    string
 	store     *store
 
-	mounter   mount.Mounter
-	registrar grant.Registrar
+	documents     *metadataDocuments
+	allowLoopback bool
+	mounter       mount.Mounter
+	registrar     grant.Registrar
 
 	sessions    authn.Sessions
 	tokens      authn.Tokens
@@ -48,8 +54,10 @@ type product struct {
 	names     authn.TenantNameResolver
 	directory authn.TenantDirectory
 
+	bus     event.Bus
 	setting *settingReader
 	audit   audit.Audit
+	meters  *meters
 	logger  *slog.Logger
 }
 
@@ -70,7 +78,9 @@ func Module() core.Module {
 			{Token: (*authn.TenantNameResolver)(nil), Optional: true},
 			{Token: (*authn.TenantDirectory)(nil), Optional: true},
 			{Token: (*settings.Store)(nil), Optional: true},
+			{Token: (*event.Bus)(nil), Optional: true},
 			{Token: (*audit.Audit)(nil), Optional: true},
+			{Token: (*observability.MeterProvider)(nil), Optional: true},
 			{Token: (*log.Logger)(nil), Optional: true},
 		},
 		Resources: []any{
@@ -85,7 +95,7 @@ func Module() core.Module {
 			if err != nil {
 				return core.Enablement{}, err
 			}
-			if _, _, err := readConfig(reader); err != nil {
+			if _, err := readConfig(reader); err != nil {
 				return core.Enablement{}, err
 			}
 			return core.Enablement{State: core.StateEnabled}, nil
@@ -95,13 +105,18 @@ func Module() core.Module {
 			return newProduct(reg)
 		},
 
-		Init: func(_ context.Context, _ *core.Registry, instance any) error {
+		Init: func(_ context.Context, reg *core.Registry, instance any) error {
 			p, ok := instance.(*product)
 			if !ok || p == nil {
 				return nil
 			}
 			p.mountRoutes()
+			if err := p.mountMetadata(reg); err != nil {
+				return err
+			}
 			p.registerCodeGrant()
+			p.subscribe()
+			p.diagnose()
 			return nil
 		},
 	}
@@ -121,9 +136,13 @@ func newProduct(reg *core.Registry) (*product, error) {
 	if err != nil {
 		return nil, err
 	}
-	clients, addresses, err := readConfig(reader)
+	cfg, err := readConfig(reader)
 	if err != nil {
 		return nil, err
+	}
+	origin, err := mount.Origin(cfg.addresses.PublicURL)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s.%s: %w", authn.ErrInvalidConfig, "authn.gate.mount", "public-url", err)
 	}
 	mounter, err := core.Resolve[mount.Mounter](reg)
 	if err != nil {
@@ -155,16 +174,17 @@ func newProduct(reg *core.Registry) (*product, error) {
 	}
 
 	p := &product{
-		clients:     clients,
-		addresses:   addresses,
-		store:       newStore(records),
-		mounter:     mounter,
-		registrar:   registrar,
-		sessions:    sessions,
-		tokens:      tokens,
-		accounts:    accounts,
-		memberships: memberships,
-		logger:      log.Default(),
+		addresses:     cfg.addresses,
+		origin:        origin,
+		store:         newStore(records),
+		allowLoopback: cfg.allowLoopback,
+		mounter:       mounter,
+		registrar:     registrar,
+		sessions:      sessions,
+		tokens:        tokens,
+		accounts:      accounts,
+		memberships:   memberships,
+		logger:        log.Default(),
 	}
 	if delivered, err := core.Resolve[log.Logger](reg); err == nil {
 		p.logger = delivered.Named(ModuleName)
@@ -186,13 +206,34 @@ func newProduct(reg *core.Registry) (*product, error) {
 		return nil, fmt.Errorf("%s%s: taking up the settings store: %w", diagnosticPrefix, ModuleName, err)
 	}
 	p.setting = newSettingReader(store, p.logger)
+	if value, err := core.Resolve[event.Bus](reg); err == nil {
+		p.bus = value
+	} else if !errors.Is(err, core.ErrMissingProvider) {
+		return nil, fmt.Errorf("%s%s: taking up the event bus: %w", diagnosticPrefix, ModuleName, err)
+	}
 	if recorder, err := core.Resolve[audit.Audit](reg); err == nil {
 		p.audit = recorder
 	} else if !errors.Is(err, core.ErrMissingProvider) {
 		return nil, fmt.Errorf("%s%s: taking up the audit capability: %w", diagnosticPrefix, ModuleName, err)
 	}
+	if provider, err := core.Resolve[observability.MeterProvider](reg); err == nil {
+		if p.meters, err = newMeters(provider); err != nil {
+			return nil, fmt.Errorf("%s%s: %w", diagnosticPrefix, ModuleName, err)
+		}
+	} else if !errors.Is(err, core.ErrMissingProvider) {
+		return nil, fmt.Errorf("%s%s: taking up the metric capability: %w", diagnosticPrefix, ModuleName, err)
+	}
 
-	if len(clients) == 0 {
+	documentsClient := egress.New(egress.Options{AllowLoopback: cfg.allowLoopback, RootCAs: cfg.rootCAs})
+	documentsClient.Transport = observability.Transport(log.Transport(documentsClient.Transport))
+	p.documents = newMetadataDocuments(
+		documentsClient,
+		p.setting.clientMetadata,
+		p.logger,
+	)
+	p.clients = chainedClients{registered: cfg.clients, documents: p.documents}
+
+	if len(cfg.clients) == 0 {
 		p.logger.Info(diagnosticPrefix + ModuleName + ": no client is registered; only a self-described client " +
 			"can start an authorization while " + ConfigNamespace + "." + clientMetadataKey + " is true")
 	}
