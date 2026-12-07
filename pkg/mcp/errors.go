@@ -17,4 +17,18 @@ var (
 	// used: a Server that is not a server name, or a Text with nothing in it. The
 	// text names the declaring module and the fault.
 	ErrInvalidInstructions = errors.New("mcp: instructions are not usable")
+
+	// ErrUnsupportedOperation reports an exported operation that cannot be
+	// built as a tool: a parameter read from a header or cookie or from an
+	// unknown location, a non-JSON request body or success response, a success
+	// response missing or carrying a non-JSON body, a query parameter that is
+	// not a scalar or an array of scalars, a parameter named "body" or a name
+	// shared by a path and a query parameter, an operation identifier that is
+	// not a tool name, a tenants-scope operation that lets the caller name the
+	// tenant, a path item or a $ref the reader does not resolve, a schema that
+	// carries its own $defs or a $ref outside the component schemas, path
+	// parameters that do not match the path template, a schema the SDK refuses
+	// at registration, or a malformed x-speed-mcp extension. The text names the
+	// module, the operation identifier and the fault.
+	ErrUnsupportedOperation = errors.New("mcp: an exported operation cannot be a tool")
 )
