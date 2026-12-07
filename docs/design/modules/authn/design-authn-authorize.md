@@ -346,7 +346,7 @@ stateDiagram-v2
 
 | 能力 | 状态 | 代码 |
 |---|---|---|
-| 授权端点、待批准请求与同意页的送达 | 未实现 | — |
+| 授权端点、待批准请求与同意页的送达 | 已实现 | `pkg/authn/authorize/endpoint.go`（`handleAuthorizeStart`、`landOnConsent`、`redirectToClient`）、`store.go`（`createPending`） |
 | 同意接口与浏览器会话的要求 | 未实现 | — |
 | 同意接口的租户列表、限定租户的核对，授权码记录与兑换会话上的限定租户 | 未实现 | — |
 | 授权码 grant、授权码记录的阶段与重用撤销 | 未实现 | — |

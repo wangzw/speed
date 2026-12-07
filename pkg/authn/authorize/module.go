@@ -6,6 +6,7 @@ package authorize
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -23,6 +24,9 @@ import (
 )
 
 const diagnosticPrefix = "authn: "
+
+//go:embed openapi/authorize.json
+var authorizeFragment []byte
 
 func init() { core.ProcessRegistry.Register(Module()) }
 
@@ -72,6 +76,8 @@ func Module() core.Module {
 		Resources: []any{
 			schema(),
 			settingsSchema(),
+			authorizeSpec,
+			operations,
 		},
 
 		Prepare: func(_ context.Context, reg *core.Registry) (core.Enablement, error) {
@@ -87,6 +93,15 @@ func Module() core.Module {
 
 		New: func(_ context.Context, reg *core.Registry) (any, error) {
 			return newProduct(reg)
+		},
+
+		Init: func(_ context.Context, _ *core.Registry, instance any) error {
+			p, ok := instance.(*product)
+			if !ok || p == nil {
+				return nil
+			}
+			p.mountRoutes()
+			return nil
 		},
 	}
 }

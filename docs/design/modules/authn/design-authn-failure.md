@@ -421,4 +421,5 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | `ErrInvalidTarget` 与受众之内的地址核对 | 已实现 | `pkg/authn/errors.go` `ErrInvalidTarget`；`pkg/authn/internal/tokenaddr/tokenaddr.go` `Addresses.Within`；`pkg/authn/errors_test.go`；`pkg/authn/internal/tokenaddr/tokenaddr_test.go` |
 | 工作负载交换的哨兵 `ErrWorkloadRejected` 与 `WorkloadResolver` 的方向 | 已实现 | `pkg/authn/errors.go` `ErrWorkloadRejected`；`pkg/authn/ids.go` `WorkloadResolver`；`pkg/authn/workload/exchange.go` `exchange`；`pkg/authn/token/grants.go` `registeredGrantFailure` |
 | 授权码的哨兵 `ErrClientUnknown`、`ErrRedirectMismatch`、`ErrAuthorizeRequestInvalid`、`ErrBrowserSessionRequired`、`ErrBoundTenantInvalid` 与问题码 `authorize-request-invalid`、`authorize-tenant-invalid`、`browser-session-required` | 已实现 | `pkg/authn/errors.go` `ErrClientUnknown`、`ErrRedirectMismatch`、`ErrAuthorizeRequestInvalid`、`ErrBrowserSessionRequired`、`ErrBoundTenantInvalid`；`pkg/authn/internal/mount/problem.go` `CodeAuthorizeTenantInvalid`、`CodeBrowserSessionRequired`、`CodeAuthorizeRequestInvalid`；`pkg/authn/internal/mount/problem_test.go` |
-| kv、客户端元数据文档与签发方元数据的方向 | 未实现 | — |
+| 授权端点的 kv 不可用方向：回跳 `temporarily_unavailable` | 已实现 | `pkg/authn/authorize/endpoint.go` `handleAuthorizeStart` |
+| 同意接口与兑换的 kv 方向，客户端元数据文档与签发方元数据的方向 | 未实现 | — |

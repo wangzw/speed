@@ -17,6 +17,7 @@ import (
 
 const assemblyConfig = `{
 	"authn": {
+		"gate": {"mount": {"public-url": "https://app.example.com"}},
 		"token": {"issuer": "https://issuer.example.com"},
 		"authorize": {"clients": [
 			{"id": "cli", "name": "Example CLI", "redirect-uris": ["http://127.0.0.1/callback"]}

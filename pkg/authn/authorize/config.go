@@ -87,6 +87,11 @@ func readConfig(reader config.Reader) (registeredClients, tokenaddr.Addresses, e
 	if err != nil {
 		return nil, tokenaddr.Addresses{}, err
 	}
+	if addresses.PublicURL == "" {
+		return nil, tokenaddr.Addresses{}, fmt.Errorf("%w: %s.%s is empty, and the authorize endpoint sends "+
+			"the user agent to the consent page at that address", authn.ErrInvalidConfig, "authn.gate.mount",
+			"public-url")
+	}
 	if err = checkIssuer(addresses.Issuer); err != nil {
 		return nil, tokenaddr.Addresses{}, err
 	}

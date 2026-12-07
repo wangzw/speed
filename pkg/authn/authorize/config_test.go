@@ -18,6 +18,7 @@ func configFor(t *testing.T, body string) (registeredClients, error) {
 func TestTheConfiguredClientsAreRegistered(t *testing.T) {
 	clients, err := configFor(t, `{
 		"authn": {
+			"gate": {"mount": {"public-url": "https://app.example.com"}},
 			"token": {"issuer": "https://issuer.example.com"},
 			"authorize": {"clients": [
 				{"id": "cli", "name": "Example CLI", "redirect-uris": ["http://127.0.0.1/callback", "https://example.com/cb"]},
@@ -48,7 +49,7 @@ func TestTheConfiguredClientsAreRegistered(t *testing.T) {
 
 // An empty client list is legal.
 func TestAnEmptyClientListIsLegal(t *testing.T) {
-	clients, err := configFor(t, `{"authn": {"token": {"issuer": "https://issuer.example.com"}}}`)
+	clients, err := configFor(t, `{"authn": {"gate": {"mount": {"public-url": "https://app.example.com"}}, "token": {"issuer": "https://issuer.example.com"}}}`)
 	if err != nil {
 		t.Fatalf("readConfig: %v", err)
 	}
@@ -66,25 +67,25 @@ func TestAStartupRefusalNamesWhatToCorrect(t *testing.T) {
 	}{
 		{
 			name: "an id is empty",
-			body: `{"authn": {"token": {"issuer": "https://issuer.example.com"},
+			body: `{"authn": {"gate": {"mount": {"public-url": "https://app.example.com"}}, "token": {"issuer": "https://issuer.example.com"},
 				"authorize": {"clients": [{"name": "n", "redirect-uris": ["https://example.com/cb"]}]}}}`,
 			want: "clients[0]",
 		},
 		{
 			name: "a name is empty",
-			body: `{"authn": {"token": {"issuer": "https://issuer.example.com"},
+			body: `{"authn": {"gate": {"mount": {"public-url": "https://app.example.com"}}, "token": {"issuer": "https://issuer.example.com"},
 				"authorize": {"clients": [{"id": "c", "redirect-uris": ["https://example.com/cb"]}]}}}`,
 			want: "clients[0]",
 		},
 		{
 			name: "no redirect URI",
-			body: `{"authn": {"token": {"issuer": "https://issuer.example.com"},
+			body: `{"authn": {"gate": {"mount": {"public-url": "https://app.example.com"}}, "token": {"issuer": "https://issuer.example.com"},
 				"authorize": {"clients": [{"id": "c", "name": "n"}]}}}`,
 			want: "clients[0]",
 		},
 		{
 			name: "a duplicate id",
-			body: `{"authn": {"token": {"issuer": "https://issuer.example.com"},
+			body: `{"authn": {"gate": {"mount": {"public-url": "https://app.example.com"}}, "token": {"issuer": "https://issuer.example.com"},
 				"authorize": {"clients": [
 					{"id": "c", "name": "n", "redirect-uris": ["https://example.com/cb"]},
 					{"id": "c", "name": "m", "redirect-uris": ["https://example.com/cb"]}]}}}`,
@@ -92,39 +93,39 @@ func TestAStartupRefusalNamesWhatToCorrect(t *testing.T) {
 		},
 		{
 			name: "an https id",
-			body: `{"authn": {"token": {"issuer": "https://issuer.example.com"},
+			body: `{"authn": {"gate": {"mount": {"public-url": "https://app.example.com"}}, "token": {"issuer": "https://issuer.example.com"},
 				"authorize": {"clients": [{"id": "https://example.com/client.json", "name": "n",
 					"redirect-uris": ["https://example.com/cb"]}]}}}`,
 			want: "https://",
 		},
 		{
 			name: "an insecure redirect",
-			body: `{"authn": {"token": {"issuer": "https://issuer.example.com"},
+			body: `{"authn": {"gate": {"mount": {"public-url": "https://app.example.com"}}, "token": {"issuer": "https://issuer.example.com"},
 				"authorize": {"clients": [{"id": "c", "name": "n", "redirect-uris": ["http://example.com/cb"]}]}}}`,
 			want: "redirect URI",
 		},
 		{
 			name: "a redirect with a fragment",
-			body: `{"authn": {"token": {"issuer": "https://issuer.example.com"},
+			body: `{"authn": {"gate": {"mount": {"public-url": "https://app.example.com"}}, "token": {"issuer": "https://issuer.example.com"},
 				"authorize": {"clients": [{"id": "c", "name": "n",
 					"redirect-uris": ["https://example.com/cb#x"]}]}}}`,
 			want: "redirect URI",
 		},
 		{
 			name: "an http issuer off loopback",
-			body: `{"authn": {"token": {"issuer": "http://issuer.example.com"},
+			body: `{"authn": {"gate": {"mount": {"public-url": "https://app.example.com"}}, "token": {"issuer": "http://issuer.example.com"},
 				"authorize": {"clients": []}}}`,
 			want: "authn.token.issuer",
 		},
 		{
 			name: "an issuer with a query",
-			body: `{"authn": {"token": {"issuer": "https://issuer.example.com?x=1"},
+			body: `{"authn": {"gate": {"mount": {"public-url": "https://app.example.com"}}, "token": {"issuer": "https://issuer.example.com?x=1"},
 				"authorize": {"clients": []}}}`,
 			want: "authn.token.issuer",
 		},
 		{
 			name: "an issuer with a fragment",
-			body: `{"authn": {"token": {"issuer": "https://issuer.example.com#x"},
+			body: `{"authn": {"gate": {"mount": {"public-url": "https://app.example.com"}}, "token": {"issuer": "https://issuer.example.com#x"},
 				"authorize": {"clients": []}}}`,
 			want: "authn.token.issuer",
 		},

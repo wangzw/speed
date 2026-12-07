@@ -77,7 +77,8 @@ func invalidClient(index int, why string) error {
 // without a fragment.
 func validRedirectURI(raw string) bool {
 	if _, ok := loopbackURI(raw); ok {
-		return true
+		u, err := url.Parse(raw)
+		return err == nil && u.Fragment == "" && u.RawFragment == ""
 	}
 	u, err := url.Parse(raw)
 	if err != nil || !u.IsAbs() || u.Scheme != "https" || u.Host == "" {
