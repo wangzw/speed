@@ -35,7 +35,7 @@ const (
 	awsCarrierLeaf = smsRootPath + "/aws"
 
 	twilioSDKPath     = "github.com/twilio/twilio-go"
-	twilioSDKVersion  = "v1.33.1"
+	twilioSDKVersion  = "v1.34.0"
 	twilioCarrierLeaf = smsRootPath + "/twilio"
 )
 
