@@ -88,7 +88,7 @@ MCP 端点必须让遵循 MCP 授权规范的客户端程序只凭端点地址�
 
 - **验收**：受信签发方签发、受众相符的令牌换取成功；签发方未声明、受众不符、已过期或签名无效的令牌各自被拒绝；没有声明签发方的部署上，换取被拒绝。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/server/e2e_workload_test.go` 的 `TestE2EWorkloadExchangeTrustsOnlyTheDeclaredIssuer`、`TestE2ERunWithoutIssuersRefusesTheExchange`
 
 ### REQ-programmatic-access-009
 
@@ -96,4 +96,4 @@ MCP 端点必须让遵循 MCP 授权规范的客户端程序只凭端点地址�
 
 - **验收**：换取成功后，以访问令牌调用接口，身份是宿主指定的服务账户，并带有宿主绑定的事实；访问令牌在一小时内到期，应答里没有刷新令牌；宿主拒绝的声明组合得不到访问令牌；宿主指定的账户不是已启用的服务账户时换取被拒绝；宿主把访问限定到组织 A 时，以访问令牌进入组织 B 被拒绝。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/server/e2e_workload_test.go` 的 `TestE2EWorkloadTokenCarriesTheHostsDecision`

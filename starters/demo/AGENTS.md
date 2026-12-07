@@ -366,6 +366,33 @@ default: the SMS second factor is in the capability ceiling every run compiles
 in, while `authn.impersonation.max-auth-age` still declares five minutes when no
 configuration narrows it.
 
+#### The end-to-end assembly's workload issuer
+
+`server/e2e_workload_issuer_test.go` gives the workload server cases an issuer
+outside the process: per case, a fresh root certificate written under the
+case's temporary directory, an HTTPS server on `127.0.0.1:0` whose certificate
+that root signs, a discovery document and a key set, and the keys to sign RS256
+and ES256 identity tokens. It is a test fixture, not part of the assembly:
+nothing in the program imports it and it adds no dependency to the module.
+
+A workload case copies `e2e/config.yaml`, replaces the `authn.workload` block
+with `allow-loopback: true`, the written root certificate and one declared
+issuer with its audience, and replaces `demo.workload.bindings` with the
+mapping its token needs. The unmodified template keeps the issuer list and the
+binding list empty, so the exchange stands itself down there; only a case turns
+it on. The case creates the bound service account through the administration
+interface and writes its membership and tenant-administrator binding, so the
+host's decision is read from the running platform. Each case has its own root,
+keys, database and ports; no case shares an issuer with another.
+
+`server/e2e_workload_test.go` carries the cases: the declared issuer exchanges
+while an undeclared issuer, a disjoint audience, an expired token and a key
+outside the key set are refused; a run without issuers answers
+`unsupported_grant_type`; and the exchanged token names the host's service
+account, carries the bound facts, reads the bound tenant even where
+multi-factor is required, is refused in another tenant, and leaves the host's
+rejections as audit rows.
+
 ### The token signing key
 
 `authn.token.signing-key-file` names `var/token-signing-key.pem`, a path relative

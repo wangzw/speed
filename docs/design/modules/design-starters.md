@@ -626,5 +626,5 @@ flowchart TD
 | 端到端配置模板的工作负载出站一节：`authn.workload.allow-loopback`、`authn.workload.root-ca-file`、空的 `authn.workload.issuers` 与空的 `demo.workload.bindings` | 已实现 | `starters/demo/server/e2e/config.yaml`；`starters/demo/AGENTS.md` |
 | 端到端配置模板的登记客户端与服务器 `agent`，以及授权码出站开关 `authn.authorize.allow-loopback` 与 `authn.authorize.root-ca-file` | 未实现 | — |
 | 授权码的浏览器走查与服务端用例（REQ-programmatic-access-001 至 005、007 的元数据） | 未实现 | — |
-| 工作负载的服务端用例与本地签发方（REQ-programmatic-access-008、009） | 未实现 | — |
+| 工作负载的服务端用例与本地签发方（REQ-programmatic-access-008、009） | 已实现 | `starters/demo/server/e2e_workload_test.go` `TestE2EWorkloadExchangeTrustsOnlyTheDeclaredIssuer`、`TestE2ERunWithoutIssuersRefusesTheExchange`、`TestE2EWorkloadTokenCarriesTheHostsDecision`；`starters/demo/server/e2e_workload_issuer_test.go` `newLocalWorkloadIssuer`、`(*localWorkloadIssuer).mint`；`starters/demo/AGENTS.md` "The end-to-end assembly's workload issuer" |
 | MCP 的浏览器走查与服务端用例（REQ-programmatic-access-006、007） | 未实现 | — |
