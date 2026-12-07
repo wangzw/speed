@@ -110,3 +110,39 @@ describe("the preset's browser connect timeout", () => {
     )
   })
 })
+
+describe("the preset's browser iframe-ready timeout", () => {
+  it.each([
+    '../vitest.browser.config.ts',
+    '../vitest.browser.injected-scale.config.ts',
+  ])("keeps Vitest's 60 s default in %s when the scale is unset", async (path) => {
+    vi.stubEnv('GATE_TIME_SCALE', undefined)
+    vi.resetModules()
+    const config = (await import(path)).default
+    expect(config.test?.env?.VITEST_BROWSER_IFRAME_TIMEOUT).toBe('60000')
+  })
+
+  it.each([
+    '../vitest.browser.config.ts',
+    '../vitest.browser.injected-scale.config.ts',
+  ])('gives %s three times the default at a scale of 3', async (path) => {
+    vi.stubEnv('GATE_TIME_SCALE', '3')
+    vi.resetModules()
+    const config = (await import(path)).default
+    expect(config.test?.env?.VITEST_BROWSER_IFRAME_TIMEOUT).toBe('180000')
+  })
+
+  it('is absent when the caller configures no browser', () => {
+    expect(sharedTestOptions().env?.VITEST_BROWSER_IFRAME_TIMEOUT).toBeUndefined()
+  })
+
+  it('merges the caller env, keeping the preset value', () => {
+    vi.stubEnv('GATE_TIME_SCALE', '2')
+    const options = sharedTestOptions({
+      browser: { enabled: true },
+      env: { OTHER: 'kept', VITEST_BROWSER_IFRAME_TIMEOUT: '1' },
+    })
+    expect(options.env?.OTHER).toBe('kept')
+    expect(options.env?.VITEST_BROWSER_IFRAME_TIMEOUT).toBe('120000')
+  })
+})

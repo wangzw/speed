@@ -102,14 +102,14 @@ change spends most of its time on the side that did not move.
 
 `GATE_TIME_SCALE` (a Make variable, read from the same-named environment
 variable, default 1) multiplies the frontend suites' wait limits: Vitest's
-test and hook budget, the browser tier's connect timeout for its test
-iframe, Testing Library's async budget, and `vi.waitFor`
-through the shared `waitForCondition` helper. `vi.waitUntil` has no budget
-the setup reaches and is not wrapped: the workspace guard rejects every
-member access to `vi.waitFor` or `vi.waitUntil` in a test source — a call,
-a destructured alias, an argument, a property value, an arrow's return or
-a reference kept uncalled — and every `vi.waitFor` goes through
-`waitForCondition`. Testing Library's `waitFor` and `findBy*` queries wait
+test and hook budget, the browser tier's session connect timeout and the
+test iframe's readiness timeout, Testing Library's async budget, and
+`vi.waitFor` through the shared `waitForCondition` helper. `vi.waitUntil`
+has no budget the setup reaches and is not wrapped: the workspace guard
+rejects every member access to `vi.waitFor` or `vi.waitUntil` in a test
+source — a call, a destructured alias, an argument, a property value, an
+arrow's return or a reference kept uncalled — and every `vi.waitFor` goes
+through `waitForCondition`. Testing Library's `waitFor` and `findBy*` queries wait
 under the async budget instead, without going through the helper. A
 normal run leaves it at 1; a run that shares the machine with other heavy
 work raises it. It must be a

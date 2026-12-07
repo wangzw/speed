@@ -23,6 +23,11 @@ export const SHARED_TIMEOUT_MS = 60_000
 // fixed 60 s.
 export const BROWSER_CONNECT_TIMEOUT_MS = 60_000
 
+// The orchestrator's default for the test iframe's readiness wait, read from
+// config.env.VITEST_BROWSER_IFRAME_TIMEOUT and separate from the session
+// connect timeout above.
+export const BROWSER_IFRAME_TIMEOUT_MS = 60_000
+
 // Decimal only: `Number` would also take hex, binary, octal, underscores,
 // Infinity and NaN.
 const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
@@ -79,6 +84,12 @@ export function sharedTestOptions(
           browser: {
             ...overrides.browser,
             connectTimeout: browserConnectTimeoutMs(),
+          },
+          env: {
+            ...overrides.env,
+            VITEST_BROWSER_IFRAME_TIMEOUT: String(
+              BROWSER_IFRAME_TIMEOUT_MS * gateTimeScale(),
+            ),
           },
         }),
     coverage: { ...sharedCoverage, ...overrides.coverage },
