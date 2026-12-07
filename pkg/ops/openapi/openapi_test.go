@@ -3,12 +3,14 @@ package openapi
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/vislake/speed/pkg/core"
 	speedhttp "github.com/vislake/speed/pkg/http"
+	"github.com/vislake/speed/pkg/internal/openapigen"
 )
 
 func spec(module, endpoint, document string) core.Resource[speedhttp.Spec] {
@@ -364,4 +366,65 @@ func equalJSONValue(a, b any) bool {
 	left, errLeft := json.Marshal(a)
 	right, errRight := json.Marshal(b)
 	return errLeft == nil && errRight == nil && string(left) == string(right)
+}
+
+// TestMergeKeepsTheToolExtension checks that the x-speed-mcp extension a
+// generated fragment carries survives the merge unchanged beside the added
+// x-endpoint.
+func TestMergeKeepsTheToolExtension(t *testing.T) {
+	fragment, err := openapigen.Generate("alpha", "1.0.0", speedhttp.Operations{
+		speedhttp.NewOperation[struct{}, struct{}](
+			"alpha.read", http.MethodGet, "/items", "", "", nil,
+			[]speedhttp.Response{{Status: http.StatusNoContent, Description: "No content"}},
+			speedhttp.ExportTool(speedhttp.Tool{Servers: []string{"agent"}}),
+		),
+	})
+	if err != nil {
+		t.Fatalf("generating the fragment: %v", err)
+	}
+	merged, err := Merge([]core.Resource[speedhttp.Spec]{
+		{Module: "alpha", Value: speedhttp.Spec{Endpoint: "api", Document: fragment}},
+	}, Options{})
+	if err != nil {
+		t.Fatalf("merging the fragment: %v", err)
+	}
+	operation := nested(t, parse(t, merged), "paths", "/items", "get")
+	extension, ok := operation[speedhttp.ToolExtensionKey].(map[string]any)
+	if !ok {
+		t.Fatalf("the merged operation carries no %s: %v", speedhttp.ToolExtensionKey, operation)
+	}
+	if extension["read_only"] != true || extension["idempotent"] != true || extension["destructive"] != false {
+		t.Errorf("the merged extension reads %v, want GET's resolved hints", extension)
+	}
+	servers, _ := extension["servers"].([]any)
+	if len(servers) != 1 || servers[0] != "agent" {
+		t.Errorf("the merged extension's servers read %v", extension["servers"])
+	}
+	if operation[endpointExtension] != "api" {
+		t.Errorf("the merged operation carries %s %v, want api", endpointExtension, operation[endpointExtension])
+	}
+}
+
+// TestMergeLeavesAnUnexportedOperationWithoutTheToolExtension checks the other
+// side: a fragment that exports no tool merges with no x-speed-mcp key.
+func TestMergeLeavesAnUnexportedOperationWithoutTheToolExtension(t *testing.T) {
+	fragment, err := openapigen.Generate("alpha", "1.0.0", speedhttp.Operations{
+		speedhttp.NewOperation[struct{}, struct{}](
+			"alpha.read", http.MethodGet, "/items", "", "", nil,
+			[]speedhttp.Response{{Status: http.StatusNoContent, Description: "No content"}},
+		),
+	})
+	if err != nil {
+		t.Fatalf("generating the fragment: %v", err)
+	}
+	merged, err := Merge([]core.Resource[speedhttp.Spec]{
+		{Module: "alpha", Value: speedhttp.Spec{Endpoint: "api", Document: fragment}},
+	}, Options{})
+	if err != nil {
+		t.Fatalf("merging the fragment: %v", err)
+	}
+	operation := nested(t, parse(t, merged), "paths", "/items", "get")
+	if _, declared := operation[speedhttp.ToolExtensionKey]; declared {
+		t.Errorf("an unexported operation carries %s after the merge: %v", speedhttp.ToolExtensionKey, operation)
+	}
 }
