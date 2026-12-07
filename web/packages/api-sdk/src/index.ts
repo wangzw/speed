@@ -20,6 +20,74 @@ import type {
 import { speedRequest } from './runtime.js';
 import { speedRequestCredentialless } from './runtime.js';
 /**
+ * An RFC 9457 problem document. This is the entry point's default error shape, which a host-supplied ErrorResponder may replace.
+ */
+export interface Problem {
+  /** A longer explanation of this occurrence, present only when the answering module has one to give. It may be a sentence rendered in the request language or a language-neutral token such as "forbidden", so clients must not parse it. */
+  detail?: string;
+  /** A URI identifying this occurrence; absent when there is none to give. */
+  instance?: string;
+  /** The HTTP status code the response is written with, repeated from the status line. */
+  status: number;
+  /** A short summary of the kind of problem. A module that sets none gets the standard English status text for the status code. */
+  title?: string;
+  /** The machine-readable code identifying the kind of problem. A module that sets none gets the RFC 9457 default about:blank; codes this platform defines are URNs of the form urn:speed:<capability>:<code>. */
+  type: string;
+}
+
+/**
+ * The client an authorization request names, as the consent page shows it.
+ */
+export interface AuthnAuthorizeClient {
+  /** The client identifier the request named. */
+  id: string;
+  /** The name the consent page shows. */
+  name: string;
+  /** Whether the client described itself in a metadata document rather than being registered by the deployment. */
+  self_described: boolean;
+}
+
+/**
+ * A pending authorization request as the consent page reads it.
+ */
+export interface AuthnAuthorizeRequest {
+  /** The client the request names. */
+  client: AuthnAuthorizeClient;
+  /** The host and port of the redirect URI the request will return to. */
+  redirect_host: string;
+  /** The resource the request named, empty when it named none. */
+  resource: string;
+  /** The names of the tenants the user is an effective member of, sorted; empty when none or when no resolver is assembled. */
+  tenants: string[];
+}
+
+/**
+ * The decision: approve or deny.
+ */
+export type AuthnAuthorizeDecisionDecision = typeof AuthnAuthorizeDecisionDecision[keyof typeof AuthnAuthorizeDecisionDecision];
+
+
+export const AuthnAuthorizeDecisionDecision = {
+  approve: 'approve',
+  deny: 'deny',
+} as const;
+
+export interface AuthnAuthorizeDecision {
+  /** The decision: approve or deny. */
+  decision: AuthnAuthorizeDecisionDecision;
+  /** A tenant name to bind the token to; only read with approve. */
+  tenant?: string;
+}
+
+/**
+ * The URL the consent page navigates the user agent to after a decision.
+ */
+export interface AuthnAuthorizeRedirect {
+  /** The client's redirect URI, carrying the code or the error, and the state and iss parameters. */
+  redirect_to: string;
+}
+
+/**
  * One second factor the flow offers to verify: its identifier, its kind and a display label. It carries nothing secret.
  */
 export interface AuthnLoginFactor {
@@ -87,22 +155,6 @@ export interface AuthnLoginFlow {
   seq: number;
   /** The flow's state: first, signup, second, enroll, reprove, ready, processing, done or failed */
   state: string;
-}
-
-/**
- * An RFC 9457 problem document. This is the entry point's default error shape, which a host-supplied ErrorResponder may replace.
- */
-export interface Problem {
-  /** A longer explanation of this occurrence, present only when the answering module has one to give. It may be a sentence rendered in the request language or a language-neutral token such as "forbidden", so clients must not parse it. */
-  detail?: string;
-  /** A URI identifying this occurrence; absent when there is none to give. */
-  instance?: string;
-  /** The HTTP status code the response is written with, repeated from the status line. */
-  status: number;
-  /** A short summary of the kind of problem. A module that sets none gets the standard English status text for the status code. */
-  title?: string;
-  /** The machine-readable code identifying the kind of problem. A module that sets none gets the RFC 9457 default about:blank; codes this platform defines are URNs of the form urn:speed:<capability>:<code>. */
-  type: string;
 }
 
 /**
@@ -2529,6 +2581,41 @@ export interface OpsReadiness {
   status: OpsReadinessStatus;
 }
 
+export type AuthnAuthorizeStartParams = {
+/**
+ * The response type; the module accepts only code.
+ */
+response_type?: string;
+/**
+ * The client identifier.
+ */
+client_id?: string;
+/**
+ * The redirect URI, required; it must be one of the client's.
+ */
+redirect_uri?: string;
+/**
+ * The PKCE code challenge, 43 base64url characters.
+ */
+code_challenge?: string;
+/**
+ * The PKCE challenge method; the module accepts only S256.
+ */
+code_challenge_method?: string;
+/**
+ * An opaque value returned to the client unchanged.
+ */
+state?: string;
+/**
+ * The resource the token is for (RFC 8707); it must be an address within the audience.
+ */
+resource?: string;
+/**
+ * Ignored: the module accepts no scopes.
+ */
+scope?: string;
+};
+
 /**
  * The new display label of one factor the caller's account registered.
  */
@@ -3482,6 +3569,213 @@ export type SettingsTenantadminSettingsSetBody = {
   /** The value to store, in the JSON form the item's declared type is read from: a boolean for a switch. It is encoded under the declared type and then held to the item's declared domain; a value that cannot be encoded, lies outside the domain, or exceeds the size limit answers 422. The mask string a sensitive item is shown as is refused with 422 masked-value before anything runs. */
   value: unknown;
 };
+
+/**
+ * The authorization endpoint. The client and its redirect URI are resolved first: an unknown client lands the user agent on the consent page with `#authn_error=client-unknown`, and a redirect URI that is not the client's lands there with `#authn_error=redirect-uri-mismatch`. Neither redirect is followed because the redirect URI is not yet verified. Once both hold, a response_type other than `code`, a missing PKCE S256 challenge, or a `resource` outside the audience is answered by a 303 to the client's redirect URI carrying `error`, `state` when the request gave one, and `iss`. A `resource` longer than 1024 bytes is refused with `invalid_target` as well. A successful request writes a pending request for ten minutes and answers a 303 to the consent page with `?request=<id>`. A consent page setting that cannot be read or is outside its domain answers a problem document instead.
+ * @summary Start an authorization request
+ */
+export const authnAuthorizeStart = (
+    params?: AuthnAuthorizeStartParams,
+ signal?: AbortSignal
+) => {
+
+
+      return speedRequest<unknown>(
+      {url: `/api/v1/auth/authorize`, method: 'GET',
+        params, signal
+    },
+      );
+    }
+
+
+
+
+export const getAuthnAuthorizeStartQueryKey = (params?: AuthnAuthorizeStartParams,) => {
+    return [
+    `/api/v1/auth/authorize`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getAuthnAuthorizeStartQueryOptions = <TData = Awaited<ReturnType<typeof authnAuthorizeStart>>, TError = void | Problem>(params?: AuthnAuthorizeStartParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof authnAuthorizeStart>>, TError, TData>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAuthnAuthorizeStartQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof authnAuthorizeStart>>> = ({ signal }) => authnAuthorizeStart(params, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof authnAuthorizeStart>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type AuthnAuthorizeStartQueryResult = NonNullable<Awaited<ReturnType<typeof authnAuthorizeStart>>>
+export type AuthnAuthorizeStartQueryError = void | Problem
+
+
+/**
+ * @summary Start an authorization request
+ */
+
+export function useAuthnAuthorizeStart<TData = Awaited<ReturnType<typeof authnAuthorizeStart>>, TError = void | Problem>(
+ params?: AuthnAuthorizeStartParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof authnAuthorizeStart>>, TError, TData>, }
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getAuthnAuthorizeStartQueryOptions(params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+/**
+ * The consent page's read of a pending request. The caller must be a browser session: a token or service identity is answered 403 `browser-session-required`, and the gateway answers an impersonating identity 401 because the route is not impersonable. A request that is missing, expired or already decided is answered 404 `authorize-request-invalid`. The answer names the client, the redirect URI's host, the resource the request named, and the names of the tenants the user is an effective member of, sorted; a tenant the resolver cannot name is left out, and an assembly with no resolver lists none.
+ * @summary Read a pending authorization request
+ */
+export const authnAuthorizeReadRequest = (
+    id: string,
+ signal?: AbortSignal
+) => {
+
+
+      return speedRequest<AuthnAuthorizeRequest>(
+      {url: `/api/v1/auth/authorize/requests/${encodeURIComponent(String(id))}`, method: 'GET', signal
+    },
+      );
+    }
+
+
+
+
+export const getAuthnAuthorizeReadRequestQueryKey = (id: string,) => {
+    return [
+    `/api/v1/auth/authorize/requests/${id}`
+    ] as const;
+    }
+
+
+export const getAuthnAuthorizeReadRequestQueryOptions = <TData = Awaited<ReturnType<typeof authnAuthorizeReadRequest>>, TError = Problem>(id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof authnAuthorizeReadRequest>>, TError, TData>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAuthnAuthorizeReadRequestQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof authnAuthorizeReadRequest>>> = ({ signal }) => authnAuthorizeReadRequest(id, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof authnAuthorizeReadRequest>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type AuthnAuthorizeReadRequestQueryResult = NonNullable<Awaited<ReturnType<typeof authnAuthorizeReadRequest>>>
+export type AuthnAuthorizeReadRequestQueryError = Problem
+
+
+/**
+ * @summary Read a pending authorization request
+ */
+
+export function useAuthnAuthorizeReadRequest<TData = Awaited<ReturnType<typeof authnAuthorizeReadRequest>>, TError = Problem>(
+ id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof authnAuthorizeReadRequest>>, TError, TData>, }
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getAuthnAuthorizeReadRequestQueryOptions(id,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+/**
+ * The consent page's answer to a pending request. The caller must be a browser session: a token or service identity is answered 403 `browser-session-required`, and the gateway answers an impersonating identity 401 because the route is not impersonable; the route keeps the cross-origin check. A request that is missing, expired or already decided is answered 404 `authorize-request-invalid`; concurrent decisions take it once. An approval writes the authorization code record and answers the client's redirect URI with `code`; deny answers it with `error=access_denied`. Both carry the request's `state` and the issuer. A tenant name that does not resolve, a missing directory and a non-membership are one 400 `authorize-tenant-invalid` and leave the request in place.
+ * @summary Decide a pending authorization request
+ */
+export const authnAuthorizeDecide = (
+    id: string,
+    authnAuthorizeDecision: AuthnAuthorizeDecision,
+ signal?: AbortSignal
+) => {
+
+
+      return speedRequest<AuthnAuthorizeRedirect>(
+      {url: `/api/v1/auth/authorize/requests/${encodeURIComponent(String(id))}`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: authnAuthorizeDecision, signal
+    },
+      );
+    }
+
+
+
+export const getAuthnAuthorizeDecideMutationOptions = <TError = Problem,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnAuthorizeDecide>>, TError,{id: string;data: AuthnAuthorizeDecision}, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof authnAuthorizeDecide>>, TError,{id: string;data: AuthnAuthorizeDecision}, TContext> => {
+
+const mutationKey = ['authnAuthorizeDecide'];
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof authnAuthorizeDecide>>, {id: string;data: AuthnAuthorizeDecision}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  authnAuthorizeDecide(id,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AuthnAuthorizeDecideMutationResult = NonNullable<Awaited<ReturnType<typeof authnAuthorizeDecide>>>
+    export type AuthnAuthorizeDecideMutationBody = AuthnAuthorizeDecision
+    export type AuthnAuthorizeDecideMutationError = Problem
+
+    /**
+ * @summary Decide a pending authorization request
+ */
+export const useAuthnAuthorizeDecide = <TError = Problem,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnAuthorizeDecide>>, TError,{id: string;data: AuthnAuthorizeDecision}, TContext>, }
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof authnAuthorizeDecide>>,
+        TError,
+        {id: string;data: AuthnAuthorizeDecision},
+        TContext
+      > => {
+      return useMutation(getAuthnAuthorizeDecideMutationOptions(options));
+    }
 
 /**
  * Handles a provider's callback as a top-level browser navigation. The callback is bound through the flow cookie only, because a navigation cannot set a request header; the path's provider must equal the provider recorded in the flow and the flow must be at its first factor, otherwise the call is a 401 flow-invalid before any method is asked. The engine moves the flow to processing before calling the method, so a replayed authorization code or assertion loses the compare-and-swap and gets 401 flow-invalid. A GET callback that carries no flow cookie is always 401 flow-invalid: an identity-provider-initiated sign-in is served only as a POST. A cookie login that completes on this route answers 303 to the flow's stored return target instead of a body. A token-delivery login whose request declares a navigation (`Sec-Fetch-Mode: navigate`) answers 303 the same way, with no session made and the flow left at ready; without that declaration it is answered the completion body. A callback of a purpose other than login (a link, or a step-up of an account with no factor) that reaches ready answers 303 the same way, with no session made: the flow stays in the cookie at ready for the host's callback page to read with `GET /auth/flows/current` and complete with `POST /auth/flows/answer`.

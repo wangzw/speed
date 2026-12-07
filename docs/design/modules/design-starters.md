@@ -64,7 +64,7 @@ starters/demo/
 
 容器入口 `deploy/entrypoint.sh` 把 `deploy/fly.yaml.tmpl` 渲染成 `/data/config.yaml`：公开来源由 `FLY_APP_NAME` 推出，自定域由 `DEMO_PUBLIC_URL` 给出；运营账户与库加密根键取自 Fly secret。模板不承载凭据，镜像不含开发值。SMTP 的主机、发件地址与凭据也取自 Fly secret：入口要求主机与发件地址，端口缺省 587、TLS 姿态缺省 `starttls`，用户名与口令为空表示不使用 AUTH。两家身份提供方的应用标识与密钥同取自 Fly secret，入口缺任一项即拒绝启动。两者登记给提供方的回调地址由公开来源推出，不另设配置项：`<公开来源>/api/v1/auth/callback/google` 与 `<公开来源>/api/v1/auth/callback/github`。人机验证的两个发送面各由一项环境变量选择：其余面取 `DEMO_HUMANVERIFY_MODE`、缺省 `pow`，手机号面取 `DEMO_HUMANVERIFY_PHONE_MODE`、缺省 `captcha`。两个自托管机制都不需要额外凭据；任一面的模式是 `turnstile` 时要求 `DEMO_TURNSTILE_SITE_KEY` 与 `DEMO_TURNSTILE_SECRET_KEY` 两项 Fly secret，入口只在某一面选择该模式时要求它们，控件必须运行的主机名取公开来源的域名，控件渲染时使用的 action 取 `DEMO_TURNSTILE_ACTION`、缺省 `login`，siteverify 的答案按它核对。入口渲染的这些值在交给进程之前从环境里删除，避免它们被当作未登记的配置项而报出诊断。模板的 `http` 节承载模块级的代理信任设置：可信代理网段取 Fly Proxy 进入 Machine 的地址段，来源地址头名取 `Fly-Client-IP`。入口取得卷的所有权后降权运行，先执行 `sqlite seed`，再把进程交给 `sqlite serve`；`seed` 只写缺失项，重启不覆盖运营者经界面做的修改。`serve` 带上基线的后台模块，不再另起进程。
 
-**模板整份写出端点表。** 编译默认值把每个端点都挂在后端监听器上，`ops` 的探针端点也在其中；模板为部署另起一条 `ops` 监听（`0.0.0.0:8083`），端点表因此由模板整份声明，把 `ops` 端指向这条监听、独占它，其余端点留在后端监听器上。`http.endpoints` 是容器叶子：配置文件给出监听器而省略端点表时，端点表取编译默认值，`ops` 监听上没有端认领，成为空监听，`fly.toml` 在 `8083` 上探 `GET /ready` 的顶层就绪检查因此失效。
+**模板整份写出端点表。** 编译默认值把每个端点都挂在后端监听器上，`ops` 的探针端点也在其中；模板为部署另起一条 `ops` 监听（`0.0.0.0:8083`），端点表因此由模板整份声明，把 `ops` 端指向这条监听、独占它，其余端点留在后端监听器上。模板给 `ops` 写出三条探针前缀，与默认认领集一致。`http.endpoints` 是容器叶子：配置文件给出监听器而省略端点表时，端点表取编译默认值，`ops` 监听上没有端认领，成为空监听，`fly.toml` 在 `8083` 上探 `GET /ready` 的顶层就绪检查因此失效。
 
 **Fly 部署开放注册，口令、社交与手机号入口都开。** 镜像是默认构建：全部能力都编译在内（`capabilityModules`），由入口渲染的配置决定哪些启动；`deploy/fly.yaml.tmpl` 的 `mail.smtp` 与 `authn.login` 节由入口从 Fly secret 渲染，`seed.settings` 把 `authn.account.password-signup` 与 `authn.account.signup` 都写为 `open`。手机号入口走同一条开户路径：`authn.account.signup` 为 `open` 使得首次手机号登录能开户，`authn.sms.allowed-prefixes` 写出可发送的 E.164 前缀，列表外的号码答 `unsupported-region`。入口缺 SMTP 主机或发件地址时拒绝启动，因此开放注册不会落在没有投递通道的机器上。社交首登开户只取提供方给的显示名，提供方声明的地址不写入账户：既不作标识，也不作联系方式或账户资料；该地址已登记在现有账户的邮箱标识上时，登录不进入该账户、也不另开账户，而答 `link-required`，当事人以自己的登录方式登录后在账户页显式绑定（REQ-signup-044、REQ-signup-048、REQ-signup-049、REQ-signin-017）。基线、Fly 部署与端到端装配各自由配置决定哪些能力启动，三套运行因此能力集不同而二进制相同。人机验证闸在基线里，部署与默认构建都带着它、两个面都取自自托管的缺省机制（手机号面人机验证码、其余面工作量证明）；把任一面改成 `off` 或 `turnstile` 是部署配置的选择，不改变点名集。
 
@@ -204,7 +204,7 @@ starters/demo/
 **认领由测试守住。**
 
 - **认领覆盖平台命名空间。** 示范测试读在服的 `/openapi.json` 与本程序 `gen` 写出的合并文档，对其中每个 operation 取 `x-endpoint`，在该端所在的监听上按请求期的选端规则核对：配置的认领选中的正是这个端；已提交的 `contracts/api.json` 与这份合并文档一致，由 `treecheck` 的 `TestCommittedMergedDocument` 保证。`testdata/` 的每份配置都过同一判定。
-- **清单与配置一致。** `backend-prefixes.json` 这份手写清单、差分测试里写定的前缀归属表，以及每份配置在 `backend` 监听上的非 `/` 认领，彼此相等：`treecheck` 包把清单与归属表双向比对，主包把每份配置与归属表双向比对，两份比对合起来保证清单、归属表与配置认领彼此相等。
+- **清单与配置一致。** `backend-prefixes.json` 这份手写清单、差分测试里写定的前缀归属表，以及每份配置的非 `/` 认领，彼此相等：`treecheck` 包把清单与归属表双向比对，主包把每份配置与归属表双向比对。配置这一侧的相等带监听维度：除 `ops` 的三条探针前缀外，归属表里每条前缀都由表上点名的端认领在与 `web` 认领 `/` 相同的监听上，`ops` 的三条前缀改为落在只有 `ops` 一条端声明的监听上也可以；归属表里没有的前缀一律报错。两份比对合起来保证清单、归属表与配置认领彼此相等。
 - **页面路径不相交。** 前端测试断言页面表里的每个页面路径与页面前缀，按段边界都不落在清单的任何前缀之下；每个代理键匹配前缀之下的路径，不匹配任何页面路径。
 - **去掉路由模块前后的未认证应答逐字节比较。** 差分测试在合一与分离两种拓扑下，以去掉若干路由模块的变体进程与基线进程比较未认证请求的应答，要求除 `Date` 外逐字节相同。凭据后端这类对端上每个请求都起作用的模块不在去掉之列；至少在一次运行中命中[匿名路由](../../glossary.md)的请求不发送、不比较。同一端上匿名路由与其余路由的匹配域不相交，由同一测试从网关冻结的登记表与在服的 `/openapi.json` 静态核对（[authn-gate](authn/design-authn-gate.md) 的对宿主的要求）；这一核对通过时，不发送的请求正是 [http](http/design-http.md) 术语表所界定的豁免请求。
 
@@ -616,8 +616,9 @@ flowchart TD
 | 邀请通知的邮件渲染器编入每次构建，端到端与本地配置给出接受来源并选日志邮件载体 | 已实现 | `starters/demo/server/capabilities.go` `capabilityModules`；`starters/demo/server/e2e/config.yaml`（`authn.invitemail.accept-base-url`、`mail.carrier`）；`starters/demo/server/local.yaml.example`；`starters/demo/server/capabilities_test.go` `TestTheDefaultBuildCarriesTheInvitationNotifier` |
 | 组织管理面页头的两层面包屑（组织 → 页面） | 已实现 | `starters/demo/web/src/app.tsx` `AppFrame`；`starters/demo/web/src/locales/zh-CN.json`、`en-US.json` `nav.organizationAdmin` |
 | 程序化访问的点名（工作负载）：`capabilityModules` 点名 `authn.workload` 与 `demo.workload` | 已实现 | `starters/demo/server/capabilities.go` `capabilityModules`；`starters/demo/server/assembly_deps_test.go` `TestTheDemoAssemblyProvidesWhatTheWorkloadModuleRequires`；`starters/demo/server/capabilities_test.go` `TestTheDefaultBuildCarriesTheWorkloadModules`、`TestTheWorkloadModulesStandDownWithoutAnIssuer` |
-| 程序化访问的点名：`baselineServe` 点名 `authn.authorize`，`capabilityModules` 点名 `mcp` | 未实现 | — |
-| `account` 端认领两份元数据的前缀，后端前缀清单、前缀归属表与开发代理随之列出 | 未实现 | — |
+| `baselineServe` 点名 `authn.authorize` | 已实现 | `starters/demo/server/main.go` `baselineServe`；`starters/demo/server/authorize_assembly_test.go` |
+| `capabilityModules` 点名 `mcp` | 未实现 | — |
+| `account` 端认领两份元数据的前缀，后端前缀清单、前缀归属表与开发代理随之列出 | 已实现 | `starters/demo/server/defaults.go` `platformDefaultsDocument` 的 `http.endpoints`；`starters/demo/server/internal/demotest/owners.go` `ExpectedOwners`；`starters/demo/web/backend-prefixes.json`；`starters/demo/deploy/fly.yaml.tmpl` |
 | `mcp` 端的声明与认领，该端列入 `authn.gate.endpoints` 与 `ratelimit.endpoints` | 未实现 | — |
 | 工具夹具 `demo.context` 的路由、权限 `demo.context.read`、审计行、两语言说明与启用开关，`capabilityModules` 点名 `demo.context`（不含 `http.ExportTool` 导出） | 已实现 | `starters/demo/server/capabilities.go` `capabilityModules`；`starters/demo/server/context_fixture.go` `demoContextModule`、`demoContextPermissionSpec`、`demoContextTranslationSpec`、`(*demoContextProduct).handleGet`、`workloadAttributes`；`starters/demo/server/context_fixture_test.go`；`starters/demo/server/openapi/demo.context.json`；`starters/demo/server/e2e/config.yaml`（`demo.context.enabled`）；`contracts/api.json`；`starters/demo/web/src/app-api/index.ts` |
 | 工具夹具经 `http.ExportTool` 导出的 `demo.context.get` 与服务器 `agent` | 未实现 | — |

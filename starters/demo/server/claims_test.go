@@ -241,59 +241,132 @@ func checkClaimsCover(t *testing.T, configName, documentName string,
 	}
 }
 
-const platformListener = "backend"
+type prefixClaim struct {
+	endpoint string
+	listener string
+}
 
-func nonRootBackendClaims(claims map[string]endpointClaim) map[string][]string {
-	claimed := map[string][]string{}
+func (c prefixClaim) String() string {
+	return c.endpoint + " on " + c.listener
+}
+
+func nonRootClaims(claims map[string]endpointClaim) map[string][]prefixClaim {
+	claimed := map[string][]prefixClaim{}
 	for endpoint, claim := range claims {
-		if claim.listener != platformListener {
-			continue
-		}
 		for _, prefix := range claim.prefixes {
 			if prefix == "/" {
 				continue
 			}
-			claimed[prefix] = append(claimed[prefix], endpoint)
+			claimed[prefix] = append(claimed[prefix], prefixClaim{endpoint: endpoint, listener: claim.listener})
 		}
 	}
 	for prefix := range claimed {
-		sort.Strings(claimed[prefix])
+		sort.Slice(claimed[prefix], func(i, j int) bool {
+			if claimed[prefix][i].endpoint != claimed[prefix][j].endpoint {
+				return claimed[prefix][i].endpoint < claimed[prefix][j].endpoint
+			}
+			return claimed[prefix][i].listener < claimed[prefix][j].listener
+		})
 	}
 	return claimed
 }
 
-// checkClaimsExact holds each configuration's non-root backend claims to the
-// ownership table, reporting a namespace claimed from outside the table.
-func checkClaimsExact(t *testing.T, configName string, claims map[string]endpointClaim) {
-	t.Helper()
-	claimed := nonRootBackendClaims(claims)
-	expectedOwners := demotest.ExpectedOwners()
-	for prefix, owner := range expectedOwners {
-		endpoints, ok := claimed[prefix]
-		switch {
-		case !ok:
-			t.Errorf("%s: no endpoint on the %s listener claims %q, which the ownership table gives to %q",
-				configName, platformListener, prefix, owner)
-		case len(endpoints) > 1:
-			t.Errorf("%s: the %s listener claims %q from more than one endpoint (%s), and the ownership table gives it to %q",
-				configName, platformListener, prefix, strings.Join(endpoints, ", "), owner)
-		case endpoints[0] != owner:
-			t.Errorf("%s: the %s listener claims %q for %q, but the ownership table gives it to %q",
-				configName, platformListener, prefix, endpoints[0], owner)
+// bundleListener answers the listener whose endpoint claims "/", the one every
+// request not falling under a longer claim reaches.
+func bundleListener(claims map[string]endpointClaim) (string, bool) {
+	listener := ""
+	for _, claim := range claims {
+		if !slices.Contains(claim.prefixes, "/") {
+			continue
+		}
+		if listener != "" && listener != claim.listener {
+			return "", false
+		}
+		listener = claim.listener
+	}
+	return listener, listener != ""
+}
+
+// soleEndpoints answers each listener that exactly one endpoint is declared on,
+// mapped to that endpoint's name.
+func soleEndpoints(claims map[string]endpointClaim) map[string]string {
+	byListener := map[string][]string{}
+	for endpoint, claim := range claims {
+		byListener[claim.listener] = append(byListener[claim.listener], endpoint)
+	}
+	sole := map[string]string{}
+	for listener, endpoints := range byListener {
+		if len(endpoints) == 1 {
+			sole[listener] = endpoints[0]
 		}
 	}
-	for prefix, endpoints := range claimed {
+	return sole
+}
+
+// checkClaimsExact holds each configuration's non-root claims to the ownership
+// table. Every prefix outside the operations set must be claimed by the
+// endpoint the table names on the listener that claims "/" for the bundle, so
+// the deployment routes each namespace where the table places it. The
+// operations prefixes may instead sit on a listener only the operations
+// endpoint is declared on. A namespace claimed from outside the table is
+// reported too.
+func checkClaimsExact(t *testing.T, configName string, claims map[string]endpointClaim) {
+	t.Helper()
+	claimed := nonRootClaims(claims)
+	expectedOwners := demotest.ExpectedOwners()
+	bundle, ok := bundleListener(claims)
+	if !ok {
+		t.Errorf("%s: no single listener claims %q, so the listener the bundle answers on is not determined",
+			configName, "/")
+		return
+	}
+	sole := soleEndpoints(claims)
+	for prefix, owner := range expectedOwners {
+		entries, ok := claimed[prefix]
+		switch {
+		case !ok:
+			t.Errorf("%s: no endpoint claims %q, which the ownership table gives to %q",
+				configName, prefix, owner)
+		case len(entries) > 1:
+			t.Errorf("%s: %q is claimed by more than one endpoint (%s), and the ownership table gives it to %q",
+				configName, prefix, joinPrefixClaims(entries), owner)
+		case entries[0].endpoint != owner:
+			t.Errorf("%s: %q is claimed for %q, but the ownership table gives it to %q",
+				configName, prefix, entries[0].endpoint, owner)
+		case owner == "ops":
+			if entries[0].listener != bundle && sole[entries[0].listener] != "ops" {
+				t.Errorf("%s: %q is claimed by %q on listener %q; the operations prefixes may sit on the "+
+					"listener that claims %q for the bundle (%q) or on one only ops is declared on",
+					configName, prefix, entries[0].endpoint, entries[0].listener, "/", bundle)
+			}
+		case entries[0].listener != bundle:
+			t.Errorf("%s: %q is claimed by %q on listener %q, but every namespace the table gives to a "+
+				"non-ops endpoint must sit on the listener that claims %q for the bundle (%q)",
+				configName, prefix, entries[0].endpoint, entries[0].listener, "/", bundle)
+		}
+	}
+	for prefix, entries := range claimed {
 		if _, owned := expectedOwners[prefix]; owned {
 			continue
 		}
-		t.Errorf("%s: %s claims %q on the %s listener, which the ownership table gives to no endpoint: "+
+		t.Errorf("%s: %s claims %q, which the ownership table gives to no endpoint: "+
 			"paths under it would reach that endpoint instead of the bundle",
-			configName, strings.Join(endpoints, ", "), prefix, platformListener)
+			configName, joinPrefixClaims(entries), prefix)
 	}
 }
 
-// TestTheConfigurationsClaimExactlyTheOwnershipTable checks that each configuration's non-root backend
-// claims give every prefix the ownership table's endpoint.
+func joinPrefixClaims(entries []prefixClaim) string {
+	names := make([]string, len(entries))
+	for i, entry := range entries {
+		names[i] = entry.endpoint
+	}
+	return strings.Join(names, ", ")
+}
+
+// TestTheConfigurationsClaimExactlyTheOwnershipTable checks that each configuration's non-root claims
+// give every prefix the ownership table's endpoint on the listener the table requires: every non-ops
+// namespace shares the listener that claims "/" for the bundle, and the ops prefixes may sit on a
+// listener only ops is declared on.
 func TestTheConfigurationsClaimExactlyTheOwnershipTable(t *testing.T) {
 	t.Parallel()
 	configurations := []namedClaims{{

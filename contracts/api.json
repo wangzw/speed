@@ -11,6 +11,316 @@
     }
   ],
   "paths": {
+    "/api/v1/auth/authorize": {
+      "get": {
+        "description": "The authorization endpoint. The client and its redirect URI are resolved first: an unknown client lands the user agent on the consent page with `#authn_error=client-unknown`, and a redirect URI that is not the client's lands there with `#authn_error=redirect-uri-mismatch`. Neither redirect is followed because the redirect URI is not yet verified. Once both hold, a response_type other than `code`, a missing PKCE S256 challenge, or a `resource` outside the audience is answered by a 303 to the client's redirect URI carrying `error`, `state` when the request gave one, and `iss`. A `resource` longer than 1024 bytes is refused with `invalid_target` as well. A successful request writes a pending request for ten minutes and answers a 303 to the consent page with `?request=\u003cid\u003e`. A consent page setting that cannot be read or is outside its domain answers a problem document instead.",
+        "operationId": "authn.authorize.start",
+        "parameters": [
+          {
+            "description": "The response type; the module accepts only code.",
+            "in": "query",
+            "name": "response_type",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The client identifier.",
+            "in": "query",
+            "name": "client_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The redirect URI, required; it must be one of the client's.",
+            "in": "query",
+            "name": "redirect_uri",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The PKCE code challenge, 43 base64url characters.",
+            "in": "query",
+            "name": "code_challenge",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The PKCE challenge method; the module accepts only S256.",
+            "in": "query",
+            "name": "code_challenge_method",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "An opaque value returned to the client unchanged.",
+            "in": "query",
+            "name": "state",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The resource the token is for (RFC 8707); it must be an address within the audience.",
+            "in": "query",
+            "name": "resource",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Ignored: the module accepts no scopes.",
+            "in": "query",
+            "name": "scope",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "The user agent is sent to the consent page, or back to the client's redirect URI carrying an error.",
+            "headers": {
+              "Location": {
+                "description": "The consent page, or the client's redirect URI carrying the outcome.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The consent page setting is unusable, so the user agent cannot be landed on it"
+          }
+        },
+        "security": [],
+        "summary": "Start an authorization request",
+        "tags": [
+          "authn.authorize"
+        ],
+        "x-endpoint": "account"
+      }
+    },
+    "/api/v1/auth/authorize/requests/{id}": {
+      "get": {
+        "description": "The consent page's read of a pending request. The caller must be a browser session: a token or service identity is answered 403 `browser-session-required`, and the gateway answers an impersonating identity 401 because the route is not impersonable. A request that is missing, expired or already decided is answered 404 `authorize-request-invalid`. The answer names the client, the redirect URI's host, the resource the request named, and the names of the tenants the user is an effective member of, sorted; a tenant the resolver cannot name is left out, and an assembly with no resolver lists none.",
+        "operationId": "authn.authorize.readRequest",
+        "parameters": [
+          {
+            "description": "The pending request's identifier, as the authorize endpoint issued it.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthnAuthorizeRequest"
+                }
+              }
+            },
+            "description": "The pending request as the consent page shows it"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No usable credential, or the caller is impersonating",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The capability's challenge: the Bearer and Cookie schemes, never Basic.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The caller is not a browser session"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request is missing, expired or decided"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A dependency could not answer"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Read a pending authorization request",
+        "tags": [
+          "authn.authorize"
+        ],
+        "x-endpoint": "account"
+      },
+      "post": {
+        "description": "The consent page's answer to a pending request. The caller must be a browser session: a token or service identity is answered 403 `browser-session-required`, and the gateway answers an impersonating identity 401 because the route is not impersonable; the route keeps the cross-origin check. A request that is missing, expired or already decided is answered 404 `authorize-request-invalid`; concurrent decisions take it once. An approval writes the authorization code record and answers the client's redirect URI with `code`; deny answers it with `error=access_denied`. Both carry the request's `state` and the issuer. A tenant name that does not resolve, a missing directory and a non-membership are one 400 `authorize-tenant-invalid` and leave the request in place.",
+        "operationId": "authn.authorize.decide",
+        "parameters": [
+          {
+            "description": "The pending request's identifier, as the authorize endpoint issued it.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthnAuthorizeDecision"
+              }
+            }
+          },
+          "description": "The user's decision: approve or deny, and optionally a tenant name to bind the token to.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthnAuthorizeRedirect"
+                }
+              }
+            },
+            "description": "The client's redirect URI with the outcome"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is malformed or the decision is not approve or deny, or the tenant name does not resolve, no directory is assembled, or the account is not a member"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No usable credential, or the caller is impersonating",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The capability's challenge: the Bearer and Cookie schemes, never Basic.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The caller is not a browser session"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request is missing, expired or decided"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the endpoint's limit"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A dependency could not answer"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Decide a pending authorization request",
+        "tags": [
+          "authn.authorize"
+        ],
+        "x-endpoint": "account"
+      }
+    },
     "/api/v1/auth/callback/{provider}": {
       "get": {
         "description": "Handles a provider's callback as a top-level browser navigation. The callback is bound through the flow cookie only, because a navigation cannot set a request header; the path's provider must equal the provider recorded in the flow and the flow must be at its first factor, otherwise the call is a 401 flow-invalid before any method is asked. The engine moves the flow to processing before calling the method, so a replayed authorization code or assertion loses the compare-and-swap and gets 401 flow-invalid. A GET callback that carries no flow cookie is always 401 flow-invalid: an identity-provider-initiated sign-in is served only as a POST. A cookie login that completes on this route answers 303 to the flow's stored return target instead of a body. A token-delivery login whose request declares a navigation (`Sec-Fetch-Mode: navigate`) answers 303 the same way, with no session made and the flow left at ready; without that declaration it is answered the completion body. A callback of a purpose other than login (a link, or a step-up of an account with no factor) that reaches ready answers 303 the same way, with no session made: the flow stays in the cookie at ready for the host's callback page to read with `GET /auth/flows/current` and complete with `POST /auth/flows/answer`.",
@@ -16842,6 +17152,94 @@
         ],
         "type": "object"
       },
+      "AuthnAuthorizeClient": {
+        "description": "The client an authorization request names, as the consent page shows it.",
+        "properties": {
+          "id": {
+            "description": "The client identifier the request named.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name the consent page shows.",
+            "type": "string"
+          },
+          "self_described": {
+            "description": "Whether the client described itself in a metadata document rather than being registered by the deployment.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "self_described"
+        ],
+        "type": "object"
+      },
+      "AuthnAuthorizeDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "description": "The decision: approve or deny.",
+            "enum": [
+              "approve",
+              "deny"
+            ],
+            "type": "string"
+          },
+          "tenant": {
+            "description": "A tenant name to bind the token to; only read with approve.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "type": "object"
+      },
+      "AuthnAuthorizeRedirect": {
+        "description": "The URL the consent page navigates the user agent to after a decision.",
+        "properties": {
+          "redirect_to": {
+            "description": "The client's redirect URI, carrying the code or the error, and the state and iss parameters.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "redirect_to"
+        ],
+        "type": "object"
+      },
+      "AuthnAuthorizeRequest": {
+        "description": "A pending authorization request as the consent page reads it.",
+        "properties": {
+          "client": {
+            "$ref": "#/components/schemas/AuthnAuthorizeClient",
+            "description": "The client the request names."
+          },
+          "redirect_host": {
+            "description": "The host and port of the redirect URI the request will return to.",
+            "type": "string"
+          },
+          "resource": {
+            "description": "The resource the request named, empty when it named none.",
+            "type": "string"
+          },
+          "tenants": {
+            "description": "The names of the tenants the user is an effective member of, sorted; empty when none or when no resolver is assembled.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "client",
+          "redirect_host",
+          "resource",
+          "tenants"
+        ],
+        "type": "object"
+      },
       "AuthnImpersonationGrant": {
         "description": "An impersonation record as a client sees it. The reason and the administrator's identity are not part of it.",
         "properties": {
@@ -20029,6 +20427,9 @@
       "name": "authn.admin"
     },
     {
+      "name": "authn.authorize"
+    },
+    {
       "name": "authn.humanverify"
     },
     {
@@ -20119,6 +20520,10 @@
     {
       "module": "authn.admin",
       "endpoint": "api"
+    },
+    {
+      "module": "authn.authorize",
+      "endpoint": "account"
     },
     {
       "module": "authn.humanverify",

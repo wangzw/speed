@@ -25,6 +25,14 @@ type deployHTTPSection struct {
 	} `config:"endpoints"`
 }
 
+// TestTheDeployTemplateClaimsTheOwnershipTable holds the rendered template's non-root claims to the
+// ownership table in both directions.
+func TestTheDeployTemplateClaimsTheOwnershipTable(t *testing.T) {
+	t.Parallel()
+	checkClaimsExact(t, "deploy/fly.yaml.tmpl",
+		claimsFromConfig(t, "deploy/fly.yaml.tmpl", []byte(renderDeployTemplate(t))))
+}
+
 // TestTheDeployTemplateKeepsTheReadinessOnTheOperationsListener holds that the rendered template keeps
 // the probes on the operations listener, so fly.toml's readiness check reaches them.
 func TestTheDeployTemplateKeepsTheReadinessOnTheOperationsListener(t *testing.T) {

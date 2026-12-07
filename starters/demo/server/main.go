@@ -30,6 +30,7 @@ import (
 	auditjournal "github.com/vislake/speed/pkg/audit/journal"
 	authnaccount "github.com/vislake/speed/pkg/authn/account"
 	authnadmin "github.com/vislake/speed/pkg/authn/admin"
+	"github.com/vislake/speed/pkg/authn/authorize"
 	"github.com/vislake/speed/pkg/authn/gate"
 	"github.com/vislake/speed/pkg/authn/humanverify"
 	"github.com/vislake/speed/pkg/authn/impersonation"
@@ -177,6 +178,7 @@ var (
 		gate.ModuleName,
 		authnaccount.ModuleName,
 		authnadmin.ModuleName,
+		authorize.ModuleName,
 		session.ModuleName,
 		login.ModuleName,
 		loginpassword.ModuleName,

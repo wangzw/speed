@@ -233,8 +233,11 @@ func TestTheCompiledDefaultsHoldTheTopologyAndTheLocalRun(t *testing.T) {
 		}
 	}
 	wantEndpoints := map[string]compiledEndpoint{
-		"api":     {Listener: "backend", Prefixes: []string{"/api"}},
-		"account": {Listener: "backend", Prefixes: []string{"/api/v1/auth", "/api/v1/features", "/api/v1/orgs"}},
+		"api": {Listener: "backend", Prefixes: []string{"/api"}},
+		"account": {Listener: "backend", Prefixes: []string{
+			"/api/v1/auth", "/api/v1/features", "/api/v1/orgs",
+			"/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource",
+		}},
 		"admin": {Listener: "backend", Prefixes: []string{
 			"/api/v1/system/audit", "/api/v1/system/auth", "/api/v1/system/permissions",
 			"/api/v1/system/settings", "/api/v1/system/sms", "/api/v1/system/tenants",

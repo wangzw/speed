@@ -11,7 +11,7 @@ http:
       prefixes: ["/api"]
     account:
       listener: backend
-      prefixes: ["/api/v1/auth", "/api/v1/features", "/api/v1/orgs"]
+      prefixes: ["/api/v1/auth", "/api/v1/features", "/api/v1/orgs", "/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource"]
     admin:
       listener: backend
       prefixes: ["/api/v1/system/audit", "/api/v1/system/auth", "/api/v1/system/permissions", "/api/v1/system/settings", "/api/v1/system/sms", "/api/v1/system/tenants"]
@@ -21,6 +21,7 @@ http:
       max-body-bytes: 0
     ops:
       listener: ops
+      prefixes: ["/health", "/ready", "/openapi.json"]
     web:
       listener: backend
       prefixes: ["/"]

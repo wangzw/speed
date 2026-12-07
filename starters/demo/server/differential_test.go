@@ -218,9 +218,14 @@ func hitsAnonymousSurface(table frozenTable, ops []anonRoute, p probe) bool {
 
 // routeMatches reports whether a request path matches a registered route
 // pattern: ":p" matches one segment, "*p" the rest, and trailing slashes are
-// significant.
+// significant except after a wildcard, which matches the bare prefix and the
+// prefix with a trailing slash alike.
 func routeMatches(pattern, path string) bool {
-	if strings.HasSuffix(pattern, "/") != strings.HasSuffix(path, "/") {
+	wildcardTail := false
+	if segments := querylessSegments(pattern); len(segments) > 0 {
+		wildcardTail = strings.HasPrefix(segments[len(segments)-1], "*")
+	}
+	if !wildcardTail && strings.HasSuffix(pattern, "/") != strings.HasSuffix(path, "/") {
 		return false
 	}
 	patternSegments := querylessSegments(pattern)
@@ -746,7 +751,7 @@ const splitEndpoints = `  endpoints:
       prefixes: ["/api"]
     account:
       listener: backend
-      prefixes: ["/api/v1/auth", "/api/v1/features", "/api/v1/orgs"]
+      prefixes: ["/api/v1/auth", "/api/v1/features", "/api/v1/orgs", "/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource"]
     admin:
       listener: backend
       prefixes: ["/api/v1/system/audit", "/api/v1/system/auth", "/api/v1/system/permissions", "/api/v1/system/settings", "/api/v1/system/sms", "/api/v1/system/tenants"]
@@ -1129,25 +1134,33 @@ func runDifferential(t *testing.T, topo topology) {
 	}
 
 	checkPreGateLayers(t, chains)
+	opsRoutes := opsSurface(t, document.body)
 
 	client := &http.Client{Timeout: probeTimeout()}
 	for prefix, endpoint := range demotest.ExpectedOwners() {
 		if !guarded[endpoint] {
 			continue
 		}
-		answer := sendProbe(t, client, ports, probe{
+		absent := probe{
 			listener: "backend", method: http.MethodGet,
 			path: prefix + "/zz-absent", endpoint: endpoint,
-		})
+		}
+		// An exempt route answers without a credential even where its endpoint
+		// is guarded: the protected-resource document is served for any path
+		// under its prefix, so the 401 the claim loop asserts does not apply.
+		if hitsAnonymousSurface(table, opsRoutes, absent) {
+			continue
+		}
+		answer := sendProbe(t, client, ports, absent)
 		if answer.status != http.StatusUnauthorized {
 			t.Errorf("GET %s answered %d, want 401 from the %s endpoint:\n%s",
-				prefix+"/zz-absent", answer.status, endpoint, answer.body)
+				absent.path, answer.status, endpoint, answer.body)
 			continue
 		}
 		if challenge := answer.header.Get("Www-Authenticate"); !strings.Contains(challenge, `realm="`+endpoint+`"`) {
 			t.Errorf("GET %s answered a 401 with %q, want a challenge for the %s realm: "+
 				"the expectation table and the run disagree about who answers it",
-				prefix+"/zz-absent", challenge, endpoint)
+				absent.path, challenge, endpoint)
 		}
 	}
 
@@ -1157,12 +1170,10 @@ func runDifferential(t *testing.T, topo topology) {
 		t.Errorf("the comparator reports two identical requests as different: %s", difference)
 	}
 	methods := getRaw(t, fmt.Sprintf("http://127.0.0.1:%d/api/v1/auth/methods", ports["backend"]))
-	absent := getRaw(t, fmt.Sprintf("http://127.0.0.1:%d/api/v1/auth/zz", ports["backend"]))
-	if firstDifference(methods, absent) == "" {
+	absentAuth := getRaw(t, fmt.Sprintf("http://127.0.0.1:%d/api/v1/auth/zz", ports["backend"]))
+	if firstDifference(methods, absentAuth) == "" {
 		t.Errorf("the comparator reports GET /api/v1/auth/methods and GET /api/v1/auth/zz as identical")
 	}
-
-	opsRoutes := opsSurface(t, document.body)
 
 	baselineAnswers := map[probe]rawResponse{}
 	compared := 0

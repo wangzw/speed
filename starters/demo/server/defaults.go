@@ -40,7 +40,10 @@ func platformDefaultsDocument() map[string]any {
 				},
 				"account": map[string]any{
 					"listener": "backend",
-					"prefixes": []any{"/api/v1/auth", "/api/v1/features", "/api/v1/orgs"},
+					"prefixes": []any{
+						"/api/v1/auth", "/api/v1/features", "/api/v1/orgs",
+						"/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource",
+					},
 				},
 				"admin": map[string]any{
 					"listener": "backend",

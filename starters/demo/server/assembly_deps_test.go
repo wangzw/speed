@@ -1,10 +1,12 @@
 package main
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/authorize"
 	"github.com/vislake/speed/pkg/authn/invite"
 	authnworkload "github.com/vislake/speed/pkg/authn/workload"
 	"github.com/vislake/speed/pkg/core"
@@ -85,5 +87,66 @@ func TestTheDemoAssemblyProvidesWhatTheWorkloadModuleRequires(t *testing.T) {
 		if !slices.Contains(capabilityModules, name) {
 			t.Errorf("capabilityModules does not name %q", name)
 		}
+	}
+}
+
+// TestTheDemoAssemblyProvidesWhatTheAuthorizeModuleRequires holds that the
+// serve assembly satisfies every required capability of authn.authorize,
+// either through the baseline roster or through the stack's kv and event
+// backends.
+func TestTheDemoAssemblyProvidesWhatTheAuthorizeModuleRequires(t *testing.T) {
+	t.Parallel()
+	authorizeModule, ok := core.ProcessRegistry.Lookup(authorize.ModuleName)
+	if !ok {
+		t.Fatalf("the demo build registers no %q", authorize.ModuleName)
+	}
+	if !slices.Contains(baselineServe, authorize.ModuleName) {
+		t.Fatalf("baselineServe does not name %q", authorize.ModuleName)
+	}
+
+	roster := slices.Clone(baselineServe)
+	for _, stack := range stacks {
+		roster = append(roster, stack.kv, stack.event)
+	}
+	type servedProvision struct {
+		token  core.Token
+		module string
+	}
+	var provided []servedProvision
+	for _, name := range roster {
+		module, ok := core.ProcessRegistry.Lookup(name)
+		if !ok {
+			t.Errorf("the serve roster names %q, which no module registers", name)
+			continue
+		}
+		for _, provision := range module.Provides {
+			provided = append(provided, servedProvision{token: provision.Token, module: name})
+		}
+	}
+	provider := func(token core.Token) string {
+		for _, entry := range provided {
+			if reflect.DeepEqual(entry.token, token) {
+				return entry.module
+			}
+		}
+		return ""
+	}
+
+	for _, requirement := range authorizeModule.Requires {
+		if requirement.Optional {
+			continue
+		}
+		if provider(requirement.Token) == "" {
+			t.Errorf("the serve assembly provides no %T, which %q requires", requirement.Token, authorize.ModuleName)
+		}
+	}
+	memberships := provider((*authn.Memberships)(nil))
+	if memberships == "" {
+		t.Fatalf("the serve assembly provides no authn.Memberships, which %q requires for the consent tenants",
+			authorize.ModuleName)
+	}
+	if !slices.Contains(baselineServe, memberships) {
+		t.Errorf("authn.Memberships comes from %q, which baselineServe does not name: the demo is not "+
+			"the platform baseline for this capability", memberships)
 	}
 }
