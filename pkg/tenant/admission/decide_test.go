@@ -425,6 +425,26 @@ func TestRowExemption(t *testing.T) {
 		notFound(t, "a service account of another tenant", r.serve(r.as(acme,
 			authntest.WithAccount("stranger"), authntest.WithMethods(authn.MethodClientSecret))))
 	})
+	t.Run("a workload identity is not asked for multi-factor or SSO", func(t *testing.T) {
+		r := withRequirements(t)
+		rp := r.serve(r.as(acme, authntest.WithAccount("svc"), authntest.WithMethods(authn.MethodWorkload)))
+		if !rp.reached() {
+			t.Fatalf("answered %d %q, want it admitted", rp.status, rp.body)
+		}
+		r.onlyCounted(admitted)
+	})
+	t.Run("a workload identity still has to be a member", func(t *testing.T) {
+		r := withRequirements(t)
+		notFound(t, "a workload identity of another tenant", r.serve(r.as(acme,
+			authntest.WithAccount("stranger"), authntest.WithMethods(authn.MethodWorkload))))
+	})
+	t.Run("a workload identity bound to another tenant is refused 404", func(t *testing.T) {
+		r := withRequirements(t)
+		notFound(t, "a workload identity bound elsewhere", r.serve(r.as(acme,
+			authntest.WithAccount("svc"), authntest.WithMethods(authn.MethodWorkload),
+			authntest.WithBoundTenant(globex))))
+		r.onlyCounted(boundMismatch)
+	})
 	t.Run("a member signed in with a password is asked", func(t *testing.T) {
 		r := withRequirements(t)
 		stepUp(t, "a password session", r.serve(r.as(acme)), acrMultiFactor)

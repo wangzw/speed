@@ -439,7 +439,7 @@ flowchart TD
 | `endpoints` 的必填、空清单与 `*` 的拒绝、端名核对，以及它是 `tenant.resolve.endpoints` 的子集 | 已实现 | `pkg/tenant/admission/config.go` `(moduleConfig).resolve`、`checkResolutionCoverage` |
 | 判定次序：租户上下文、身份、冒充范围、成员、豁免、多因素强度、SSO 强度 | 已实现 | `pkg/tenant/admission/decide.go` `decide` |
 | 限定租户的判定行与成因 `bound-mismatch` | 已实现 | `pkg/tenant/admission/decide.go` `decide`；`pkg/tenant/admission/outcome.go` `outcome` |
-| 豁免行对 `workload` 方式的判定 | 未实现 | — |
+| 豁免行对 `workload` 方式的判定 | 已实现 | `pkg/tenant/admission/decide.go` `(*judging).judge` |
 | 经 `Decider` 的 `authn.tenant.access` 放行 | 已实现 | `pkg/tenant/admission/decide.go`；`pkg/authn/decide.go` `Decider` |
 | 成员、豁免与放行结果的缓存，以及 `authn.membership.changed` 订阅 | 已实现 | `pkg/tenant/admission/cache.go`；`pkg/tenant/admission/admission.go` |
 | 租户设置 `require-mfa`、`require-sso` 与 `check-ttl` 的声明与读取 | 已实现 | `pkg/tenant/admission/config.go`；`pkg/tenant/admission/admission.go` |

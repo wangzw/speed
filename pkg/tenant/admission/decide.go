@@ -68,7 +68,8 @@ func (j *judging) judge(scoped bool) decision {
 		return j.outsider(scoped)
 	}
 
-	if j.id.Impersonating() || slices.Contains(j.id.Methods(), authn.MethodClientSecret) {
+	if j.id.Impersonating() || slices.Contains(j.id.Methods(), authn.MethodClientSecret) ||
+		slices.Contains(j.id.Methods(), authn.MethodWorkload) {
 		return decision{outcome: admitted}
 	}
 	return j.requirements()

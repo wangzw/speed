@@ -70,7 +70,8 @@ descriptor, and `decide`'s before changing the judgement order.
   it** (`decide`). Strength rows come after the membership row, so a caller that is
   not a member never meets a prompt only a member would meet and every refusal of a
   non-member is the same 404 (`TestStrengthComesAfterMembership`, the `TestRow*`
-  cases). An impersonation and a service account still go through the membership
+  cases). An impersonation and a service account — an identity whose methods
+  contain `client-secret` or `workload` — still go through the membership
   row, which is what makes a removed member's impersonation stop working. The
   account an impersonation is checked for is the impersonated one — `Account()` is
   the effective account — so removing the member ends the impersonation
