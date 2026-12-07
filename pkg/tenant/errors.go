@@ -26,6 +26,13 @@ var (
 	// carrying a blank, or a nil implementation.
 	ErrInvalidExtractor = errors.New("tenant: an extractor registration is not well formed")
 
+	// ErrNotAddressable reports a write that cannot place a tenant name in a
+	// request: the selected extractor has no Placer, the request has no place for
+	// a name, the name is empty or carries a blank or control character, or the
+	// extractor does not read back what it wrote. The callers of Address and Place
+	// see it, never startup.
+	ErrNotAddressable = errors.New("tenant: the request cannot carry a tenant name")
+
 	// ErrRosterMissing reports that the roster table is not there — never created or dropped since —
 	// or has not been read yet. The failed statement's error stays in the chain; a failure for another
 	// reason, such as a lock, a lost connection or a refused permission, does not carry it.

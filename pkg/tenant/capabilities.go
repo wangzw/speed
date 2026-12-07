@@ -12,6 +12,12 @@ type Extractor interface {
 	Extract(r *nethttp.Request) (string, bool)
 }
 
+// Placer is the write half an extractor may add: it writes name into r so that this extractor's
+// Extract reads it back. A failure wraps ErrNotAddressable and leaves r unchanged.
+type Placer interface {
+	Place(r *nethttp.Request, name string) error
+}
+
 // Resolution is the capability the resolving subpackage delivers and the surface an extractor is
 // registered on. Registration is accepted from Migrate through Start; a call outside that window
 // panics, because a registering module declares no dependency on this one.
@@ -20,6 +26,19 @@ type Resolution interface {
 	// by. The name is non-empty and free of blanks; two registrations under one
 	// name fail the startup, naming the name and both implementation types.
 	Register(name string, e Extractor)
+}
+
+// Addresser is the capability the resolving subpackage delivers: it writes a tenant name into a
+// request built inside the process, so the selected extractor reads the same name back.
+type Addresser interface {
+	// Addressable reports whether the selected extractor supports writing. It is always false
+	// before Start and does not change after it.
+	Addressable() bool
+	// Address writes name into r with the selected extractor. An extractor without a Placer, an
+	// r with no place for the name, a name that is empty or carries a blank or control character,
+	// or one the extractor does not read back is an error wrapping ErrNotAddressable, and r is
+	// unchanged then.
+	Address(r *nethttp.Request, name string) error
 }
 
 // Admission is the capability the admission subpackage delivers: the layer that decides whether an
