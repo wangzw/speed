@@ -394,7 +394,7 @@ handler 返回错误，或执行上下文到期，都是本次执行失败：`at
 | 能力 | 状态 | 代码 |
 |---|---|---|
 | `Queue` 实现（`Enqueue`、`Get`、`Cancel`） | 已实现 | `pkg/jobs/db/store.go` `Enqueue`、`Get`、`Cancel` |
-| `txqueue.Queue` 实现（事务内入队） | 未实现 | — |
+| `txqueue.Queue` 实现（事务内入队） | 已实现 | `pkg/jobs/db/txqueue.go` `EnqueueTx`、`judge` |
 | `Handlers` 登记接口与 handler 集 | 已实现 | `pkg/jobs/db/jobs.go` `Register`、`Registered`、`handlerOf` |
 | 作业表、迁移集与幂等唯一索引 | 已实现 | `pkg/jobs/db/statements.go` `tableName`、`build`；`pkg/jobs/db/migrations` |
 | 一轮认领、执行、结清 | 已实现 | `pkg/jobs/db/loop.go` `pass`、`claim`、`execute`、`settle` |

@@ -1,24 +1,26 @@
 # pkg/jobs/db
 
-The persistent, cross-replica job queue. It delivers the two seams `pkg/jobs`
-declares — `jobs.Queue` for submitting, reading back and cancelling a job, and
-`jobs.Handlers` for registering the code that runs one — over a single table,
-and it drives the executions. The submitting side calls `Enqueue` in a tenant's
-context and a row lands in the table; the executing side is a set of coroutines
-that read the due rows, claim a batch of them, enter each row's tenant, hand the
-job to the handler registered for its type, and settle the row by the result.
+The persistent, cross-replica job queue. It delivers three seams over a single
+table: `jobs.Queue` for submitting, reading back and cancelling a job,
+`jobs.Handlers` for registering the code that runs one, both declared by
+`pkg/jobs`, and `txqueue.Queue` from `pkg/jobs/txqueue` for submitting a job in
+the caller's transaction. It drives the executions. The submitting side calls
+`Enqueue` in a tenant's context and a row lands in the table; the executing side
+is a set of coroutines that read the due rows, claim a batch of them, enter each
+row's tenant, hand the job to the handler registered for its type, and settle
+the row by the result.
 
 The module registers the name `jobs.db`, and its configuration namespace is the
-same string. Both capabilities are delivered **exclusively**: a process holds
-exactly one queue, and two providers of either seam fail the startup rather than
-one silently winning.
+same string. All three capabilities are delivered **exclusively**: a process
+holds exactly one queue, and two providers of any seam fail the startup rather
+than one silently winning.
 
 The root package `pkg/jobs` is the interface package; it registers no module and
 imports nothing of this repository. `pkg/jobs/scheduler` (a separate module)
 enqueues periodic jobs through `Queue`; it does not import this package, and
 this package does not import it.
 
-## The two seams
+## The three seams
 
 ```go
 type Queue interface {
@@ -31,12 +33,16 @@ type Handlers interface {
     Register(h Handler) error
     Registered() []string
 }
+
+type Queue interface { // pkg/jobs/txqueue
+    EnqueueTx(tx *gorm.DB, t jobs.Task, opts ...jobs.EnqueueOption) (jobs.JobID, error)
+}
 ```
 
-Take them up with `core.Resolve[jobs.Queue](reg)` and
-`core.Resolve[jobs.Handlers](reg)`; declare them as
-`core.Requirement{Token: (*jobs.Queue)(nil)}` and the same for
-`(*jobs.Handlers)(nil)`.
+Take them up with `core.Resolve[jobs.Queue](reg)`,
+`core.Resolve[jobs.Handlers](reg)` and `core.Resolve[txqueue.Queue](reg)`;
+declare them as `core.Requirement{Token: (*jobs.Queue)(nil)}` and the same for
+`(*jobs.Handlers)(nil)` and `(*txqueue.Queue)(nil)`.
 
 ### Queue
 
@@ -76,6 +82,21 @@ Take them up with `core.Resolve[jobs.Queue](reg)` and
   `ErrDuplicateHandler`, `ErrInvalidHandler` (twice) and `ErrHandlerSetFrozen`
   respectively.
 - **`Registered` lists the registered types**, sorted, as a copy.
+
+### TxQueue
+
+- **The row is written on `tx`'s own session, under `tx`'s context.** It commits
+  or rolls back with the caller's statements and is claimable only after the
+  caller commits: a sleeping claim loop notices it within `poll-interval`, and
+  no commit hook nudges the loop.
+- **`tx` is judged before every other check.** A session outside a transaction,
+  and a transaction whose statement or context is nil, are
+  `txqueue.ErrNoTransaction`; a transaction on another connection pool is
+  `txqueue.ErrOtherDatabase`. Nothing is written on either.
+- **The tenant comes from `tx`'s context**, and a context with no tenant is
+  `tenant.ErrNoTenantInContext`, with nothing written.
+- **Validation, handler lookup, running state, idempotency and options follow
+  `Enqueue`**, and the idempotency read-back runs on the same session.
 
 ## The lifecycle
 
@@ -255,8 +276,9 @@ execution outlasts its claim may be taken over and run a second time.
   `statementsFor`, plus a subdirectory of the same name under `migrations/`.
   A dialect with no statements written is refused in `New` rather than starting
   an executor that cannot read the table.
-- **Another queue backend** implements `jobs.Queue` and `jobs.Handlers` and
-  delivers both exclusively; it conflicts with this module in resolution, and
+- **Another queue backend** implements `jobs.Queue` and `jobs.Handlers`, and
+  `txqueue.Queue` when its job table sits in the same delivered database,
+  delivering each exclusively; it conflicts with this module in resolution, and
   the host picks one.
 
 ## Running it

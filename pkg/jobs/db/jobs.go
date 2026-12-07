@@ -1,10 +1,11 @@
-// Package db is the persistent job queue: it delivers jobs.Queue and
-// jobs.Handlers over one table and drives the executions. It registers the
-// module jobs.db, whose configuration namespace is its own name.
+// Package db is the persistent job queue: it delivers jobs.Queue,
+// jobs.Handlers and txqueue.Queue over one table and drives the executions. It
+// registers the module jobs.db, whose configuration namespace is its own name.
 package db
 
 import (
 	"context"
+	"database/sql"
 	"embed"
 	"errors"
 	"fmt"
@@ -25,6 +26,7 @@ import (
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/jobs"
+	"github.com/vislake/speed/pkg/jobs/txqueue"
 	"github.com/vislake/speed/pkg/log"
 	"github.com/vislake/speed/pkg/settings"
 	"github.com/vislake/speed/pkg/tenant"
@@ -84,11 +86,12 @@ func init() { core.ProcessRegistry.Register(Module()) }
 var (
 	_ jobs.Queue    = (*queue)(nil)
 	_ jobs.Handlers = (*queue)(nil)
+	_ txqueue.Queue = (*queue)(nil)
 )
 
 // Module is the descriptor a host registers. The database and the tenant roster
 // are required; the event bus, the logging capability and the settings store are
-// optional. Both capabilities are delivered exclusively.
+// optional. All three capabilities are delivered exclusively.
 func Module() core.Module {
 	return core.Module{
 		Name: ModuleName,
@@ -102,6 +105,7 @@ func Module() core.Module {
 		Provides: []core.Provision{
 			{Token: (*jobs.Queue)(nil), Exclusive: true},
 			{Token: (*jobs.Handlers)(nil), Exclusive: true},
+			{Token: (*txqueue.Queue)(nil), Exclusive: true},
 		},
 		Resources: []any{schema(), settingsSchema(), db.Migrations{FS: migrationsFS}},
 
@@ -181,8 +185,14 @@ func newQueue(reg *core.Registry) (*queue, error) {
 	if err != nil {
 		return nil, err
 	}
+	handle := database.DB()
+	pool, err := handle.DB()
+	if err != nil {
+		return nil, fmt.Errorf("%s: the delivered handle has no connection pool: %w", ModuleName, err)
+	}
 	q := &queue{
-		handle:   database.DB(),
+		handle:   handle,
+		pool:     pool,
 		sql:      stmts,
 		catalog:  catalog,
 		logger:   log.Default(),
@@ -228,6 +238,7 @@ func takeSettings(reg *core.Registry) (settings.Store, error) {
 
 type queue struct {
 	handle  *gorm.DB
+	pool    *sql.DB
 	sql     statements
 	catalog tenant.Catalog
 	bus     event.Bus

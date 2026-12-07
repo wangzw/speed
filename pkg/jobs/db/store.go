@@ -89,9 +89,9 @@ func keyPtr(key string) *string {
 	return &key
 }
 
-func (q *queue) nowMilli(ctx context.Context) (int64, error) {
+func (q *queue) nowMilli(session *gorm.DB) (int64, error) {
 	var now int64
-	if err := q.handle.WithContext(ctx).Raw("SELECT " + q.sql.now).Row().Scan(&now); err != nil {
+	if err := session.Raw("SELECT " + q.sql.now).Row().Scan(&now); err != nil {
 		return 0, fmt.Errorf("reading the database's clock: %w", err)
 	}
 	return now, nil
@@ -101,17 +101,31 @@ func (q *queue) Enqueue(ctx context.Context, t jobs.Task, opts ...jobs.EnqueueOp
 	if !q.running.Load() {
 		return "", fmt.Errorf("%w: the queue has not started or has stopped", jobs.ErrNotRunning)
 	}
+	if err := q.validate(t); err != nil {
+		return "", err
+	}
+	return q.enqueue(q.handle.WithContext(ctx), t, opts...)
+}
+
+func (q *queue) validate(t jobs.Task) error {
 	if strings.TrimSpace(t.Type) == "" {
-		return "", fmt.Errorf("%w: the task names no type", jobs.ErrInvalidTask)
+		return fmt.Errorf("%w: the task names no type", jobs.ErrInvalidTask)
 	}
 	if _, ok := q.handlerOf(t.Type); !ok {
-		return "", fmt.Errorf("%w: no handler is registered for %q", jobs.ErrNoHandler, t.Type)
+		return fmt.Errorf("%w: no handler is registered for %q", jobs.ErrNoHandler, t.Type)
 	}
+	return nil
+}
+
+// enqueue writes the job on session; the tenant, the clock and the idempotency
+// read-back all go through it, so a caller's transaction and the handle share
+// this path.
+func (q *queue) enqueue(session *gorm.DB, t jobs.Task, opts ...jobs.EnqueueOption) (jobs.JobID, error) {
 	options := jobs.NewEnqueueOptions()
 	for _, opt := range opts {
 		opt(options)
 	}
-	now, err := q.nowMilli(ctx)
+	now, err := q.nowMilli(session)
 	if err != nil {
 		return "", fmt.Errorf("%s: writing a %q job: %w", ModuleName, t.Type, err)
 	}
@@ -134,7 +148,7 @@ func (q *queue) Enqueue(ctx context.Context, t jobs.Task, opts ...jobs.EnqueueOp
 		CreatedAt:       now,
 		UpdatedAt:       now,
 	}
-	written := q.handle.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
+	written := session.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
 	if written.Error != nil {
 		return "", fmt.Errorf("%s: writing a %q job: %w", ModuleName, t.Type, written.Error)
 	}
@@ -144,12 +158,12 @@ func (q *queue) Enqueue(ctx context.Context, t jobs.Task, opts ...jobs.EnqueueOp
 	if t.IdempotencyKey == "" {
 		return "", fmt.Errorf("%s: writing a %q job matched no row and reported no conflict", ModuleName, t.Type)
 	}
-	return q.existingByKey(ctx, t.IdempotencyKey)
+	return q.existingByKey(session, t.IdempotencyKey)
 }
 
-func (q *queue) existingByKey(ctx context.Context, key string) (jobs.JobID, error) {
+func (q *queue) existingByKey(session *gorm.DB, key string) (jobs.JobID, error) {
 	var held job
-	err := q.handle.WithContext(ctx).Where("idempotency_key = ?", key).First(&held).Error
+	err := session.Where("idempotency_key = ?", key).First(&held).Error
 	if err != nil {
 		return "", fmt.Errorf("%s: reading the job the idempotency key already belongs to: %w", ModuleName, err)
 	}
@@ -186,7 +200,7 @@ func (q *queue) Cancel(ctx context.Context, id jobs.JobID) error {
 	if jobs.Status(row.Status).Terminal() {
 		return nil
 	}
-	now, err := q.nowMilli(ctx)
+	now, err := q.nowMilli(q.handle.WithContext(ctx))
 	if err != nil {
 		return fmt.Errorf("%s: cancelling the job %s: %w", ModuleName, id, err)
 	}
