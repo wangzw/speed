@@ -12,4 +12,9 @@ var (
 	// inside a server entry that names none of the entry's fields, or a path
 	// another module already declares that Init would open over.
 	ErrInvalidConfig = errors.New("mcp: invalid configuration value")
+
+	// ErrInvalidInstructions reports an Instructions declaration that cannot be
+	// used: a Server that is not a server name, or a Text with nothing in it. The
+	// text names the declaring module and the fault.
+	ErrInvalidInstructions = errors.New("mcp: instructions are not usable")
 )

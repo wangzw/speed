@@ -71,8 +71,9 @@ func (l captureLogger) Named(string) *slog.Logger { return l.logger }
 func (captureLogger) Redaction() speedlog.Redaction { return nil }
 
 type assembly struct {
-	reg  *core.Registry
-	logs *syncBuffer
+	reg    *core.Registry
+	logs   *syncBuffer
+	logger *slog.Logger
 }
 
 var defaultParticipants = []string{
@@ -82,14 +83,15 @@ var defaultParticipants = []string{
 func newAssembly(t *testing.T, sections map[string]any) *assembly {
 	t.Helper()
 	logs := &syncBuffer{}
+	logger := slog.New(slog.NewJSONHandler(logs, nil))
 	reg := core.New()
 	reg.Register(config.Module())
 	reg.Register(speedlog.Module())
 	reg.Register(speedhttp.Module())
 	reg.Register(Module())
 	reg.Supply(newStaticReader(sections), config.ModuleName)
-	reg.Supply(captureLogger{logger: slog.New(slog.NewJSONHandler(logs, nil))}, speedlog.ModuleName)
-	return &assembly{reg: reg, logs: logs}
+	reg.Supply(captureLogger{logger: logger}, speedlog.ModuleName)
+	return &assembly{reg: reg, logs: logs, logger: logger}
 }
 
 func (a *assembly) drive(t *testing.T, depth core.Stage, participants []string,

@@ -30,10 +30,30 @@ with the reason, rather than failing: a host may name the module in every build
 and only write servers in a run that has tools to offer. A malformed entry still
 fails with `ErrInvalidConfig`.
 
+## What a module declares
+
+A module that wants its tools used together on one server declares an
+`Instructions` resource:
+
+```go
+mcp.Instructions{Server: "agent", Text: "…"}
+```
+
+The text reaches the client in the `initialize` answer, so it says how that
+server's tools fit together. The module must be in this run's participating set;
+a declaration from a module that is disabled, or reached only through
+`AllResources`, contributes nothing. Several modules' texts for one server are
+joined in ascending module-name order with a blank line between them. A
+declaration that names a server the configuration does not define is logged at
+info and skipped; a `Server` that is not a server name, or an empty `Text`, fails
+the startup with `ErrInvalidInstructions`.
+
 ## Sentinels
 
-`ErrInvalidConfig` is `errors.New("mcp: invalid configuration value")`. It is
-matched with `errors.Is`; its text names the full configuration key path and
+`ErrInvalidConfig` is `errors.New("mcp: invalid configuration value")` and
+`ErrInvalidInstructions` is `errors.New("mcp: instructions are not usable")`.
+They are matched with `errors.Is`, and their texts name the configuration key
+or the module and the fault; a configuration fault names the full key path and
 the value.
 
 ## Running the tests
