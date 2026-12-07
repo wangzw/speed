@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
@@ -314,9 +315,9 @@ func TestCountStandsAsideOnAKeyHoldingNoNumber(t *testing.T) {
 	}
 }
 
-// TestThresholdsReadsTheLayerItIsGiven checks that thresholds reads the named
-// layer's window and limit.
-func TestThresholdsReadsTheLayerItIsGiven(t *testing.T) {
+// TestThresholdsReadsTheWindowAndLimit checks that thresholds reads the
+// request's window and limit through the store.
+func TestThresholdsReadsTheWindowAndLimit(t *testing.T) {
 	store := &fakeStore{values: map[string]any{
 		windowPath: 2 * time.Minute,
 		limitPath:  42,
@@ -325,7 +326,7 @@ func TestThresholdsReadsTheLayerItIsGiven(t *testing.T) {
 	l.store = store
 
 	var d decision
-	window, limit := l.thresholds(settings.Global(), &d)
+	window, limit := l.thresholds(testEndpoint, "", &d)
 	if d.tripped != "" {
 		t.Fatalf("tripped %q", d.tripped)
 	}
@@ -350,7 +351,7 @@ func TestThresholdsReadsTheDeclaredPathOfEachItem(t *testing.T) {
 	l.store = store
 
 	var quota decision
-	l.thresholds(settings.Global(), &quota)
+	l.thresholds(testEndpoint, "", &quota)
 	if quota.tripped != "" {
 		t.Fatalf("the quota tripped %q; the store serves every key, so no read should fail", quota.tripped)
 	}
@@ -362,11 +363,6 @@ func TestThresholdsReadsTheDeclaredPathOfEachItem(t *testing.T) {
 
 	want := make([]string, 0, len(declared.Items))
 	for key := range declared.Items {
-		// TODO(#129): read endpoint-limits in the per-endpoint merge, then hold
-		// its path here too.
-		if key == endpointLimitsKey {
-			continue
-		}
 		want = append(want, declared.Namespace+"."+key)
 	}
 	got := slices.Clone(store.keys)
@@ -377,6 +373,38 @@ func TestThresholdsReadsTheDeclaredPathOfEachItem(t *testing.T) {
 	}
 }
 
+// TestThresholdsReadsBothEndpointLimitsLayersOnOneSnapshot checks that a tenant
+// request reads endpoint-limits once, for the global layer and the tenant's, in
+// that order.
+func TestThresholdsReadsBothEndpointLimitsLayersOnOneSnapshot(t *testing.T) {
+	store := &readRecordingStore{fakeStore: fakeStore{values: map[string]any{
+		windowPath: time.Minute,
+		limitPath:  10,
+	}}}
+	l := newLimiter(nil)
+	l.store = store
+
+	var d decision
+	l.thresholds(testEndpoint, "acme", &d)
+	if d.tripped != "" {
+		t.Fatalf("tripped %q", d.tripped)
+	}
+
+	var reads []readCall
+	for _, call := range store.reads {
+		if call.key == endpointLimitsPath {
+			reads = append(reads, call)
+		}
+	}
+	if len(reads) != 1 {
+		t.Fatalf("endpoint-limits was read in %d calls, want one read of both layers", len(reads))
+	}
+	want := []settings.Layer{settings.Global(), settings.ForTenant("acme")}
+	if !slices.Equal(reads[0].layers, want) {
+		t.Fatalf("the layers read are %v, want %v", reads[0].layers, want)
+	}
+}
+
 // TestThresholdsStandsAsideWhenTheReadFails checks that a failed threshold read
 // trips its class.
 func TestThresholdsStandsAsideWhenTheReadFails(t *testing.T) {
@@ -384,7 +412,7 @@ func TestThresholdsStandsAsideWhenTheReadFails(t *testing.T) {
 	l.store = &fakeStore{err: settings.ErrUnknownKey}
 
 	var d decision
-	l.thresholds(settings.Global(), &d)
+	l.thresholds(testEndpoint, "", &d)
 	if d.tripped != reasonThresholdRead {
 		t.Fatalf("tripped %q, want %q", d.tripped, reasonThresholdRead)
 	}
@@ -403,11 +431,114 @@ func TestThresholdsStandsAsideOutsideTheDomain(t *testing.T) {
 		l := newLimiter(nil)
 		l.store = &fakeStore{values: values}
 		var d decision
-		l.thresholds(settings.Global(), &d)
+		l.thresholds(testEndpoint, "", &d)
 		if d.tripped != reasonThresholdDomain {
 			t.Errorf("%s: tripped %q, want %q", name, d.tripped, reasonThresholdDomain)
 		}
 	}
+}
+
+// TestThresholdsMergesEndpointLimitsPerField checks the per-field merge over the
+// tenant entry, the global entry and the generic values.
+func TestThresholdsMergesEndpointLimitsPerField(t *testing.T) {
+	withDeliveredStore(t, func(ctx context.Context, store settings.Store) {
+		write := func(layer settings.Layer, key string, value any) {
+			t.Helper()
+			if err := store.Set(ctx, settings.Write{Layer: layer, Key: key, Value: value, Actor: "test"}); err != nil {
+				t.Fatalf("writing %s on %v: %v", key, layer, err)
+			}
+		}
+		write(settings.Global(), windowPath, 2*time.Minute)
+		write(settings.Global(), limitPath, 100)
+		write(settings.Global(), endpointLimitsPath,
+			`{"api": {"limit": 2, "window": "30s"}, "mcp": {"limit": 3, "window": "45s"}, "limitonly": {"limit": 7}, "windowonly": {"limit": 2, "window": "30s"}}`)
+		write(settings.ForTenant("acme"), windowPath, 3*time.Minute)
+		write(settings.ForTenant("acme"), limitPath, 999)
+		write(settings.ForTenant("acme"), endpointLimitsPath,
+			`{"mcp": {"limit": 5}, "windowonly": {"window": "10s"}}`)
+
+		l := newLimiter(nil)
+		l.store = store
+
+		cases := []struct {
+			name     string
+			endpoint string
+			tenant   string
+			window   time.Duration
+			limit    int
+		}{
+			{"the tenant entry supplies the limit and the global entry the window it leaves out", "mcp", "acme", 45 * time.Second, 5},
+			{"the tenant entry supplies the window and the global entry the limit it leaves out", "windowonly", "acme", 10 * time.Second, 2},
+			{"the global entry covers an endpoint the tenant row omits, and the tenant's generic values do not reach it", "api", "acme", 30 * time.Second, 2},
+			{"an entry with only a limit takes the tenant's generic window", "limitonly", "acme", 3 * time.Minute, 7},
+			{"no entry falls back to the tenant's generic values", "other", "acme", 3 * time.Minute, 999},
+			{"a layer with no row yields no entries", "api", "unwritten", 30 * time.Second, 2},
+			{"a request without a tenant reads the global row only", "api", "", 30 * time.Second, 2},
+			{"a request without a tenant falls back to the global generic values", "other", "", 2 * time.Minute, 100},
+			{"endpoint names are compared exactly", "API", "acme", 3 * time.Minute, 999},
+		}
+		for _, c := range cases {
+			var d decision
+			window, limit := l.thresholds(c.endpoint, c.tenant, &d)
+			if d.tripped != "" {
+				t.Errorf("%s: tripped %q", c.name, d.tripped)
+				continue
+			}
+			if window != c.window || limit != c.limit {
+				t.Errorf("%s: window = %v, limit = %d, want %v and %d", c.name, window, limit, c.window, c.limit)
+			}
+		}
+	})
+}
+
+// TestABadEndpointLimitsTextFailsOpenForItsTenantOnly checks that one tenant's
+// text outside the domain trips the domain class for that tenant alone and
+// writes one line.
+func TestABadEndpointLimitsTextFailsOpenForItsTenantOnly(t *testing.T) {
+	withDeliveredStoreSeeded(t, func(handle *gorm.DB) {
+		if err := handle.Exec("INSERT INTO settings (tenant_id, key, value, version, updated_at) "+
+			"VALUES (?, ?, ?, 1, ?)", "acme", endpointLimitsPath, `{"api": {"limit": 0}}`, time.Now().UTC()).Error; err != nil {
+			t.Fatalf("planting a bad tenant row: %v", err)
+		}
+	}, func(ctx context.Context, store settings.Store) {
+		if err := store.Set(ctx, settings.Write{
+			Layer: settings.Global(), Key: endpointLimitsPath,
+			Value: `{"api": {"limit": 2, "window": "30s"}}`, Actor: "test",
+		}); err != nil {
+			t.Fatalf("writing the global row: %v", err)
+		}
+
+		var out lockedBuffer
+		l := newLimiter(nil)
+		l.store = store
+		l.signal = newSignalTo(&out)
+
+		for range 3 {
+			var d decision
+			d.tenant = "acme"
+			l.thresholds("api", "acme", &d)
+			if d.tripped != reasonThresholdDomain {
+				t.Fatalf("tripped %q, want %q", d.tripped, reasonThresholdDomain)
+			}
+			l.signal.settle(d)
+		}
+
+		var other decision
+		window, limit := l.thresholds("api", "other", &other)
+		if other.tripped != "" {
+			t.Fatalf("another tenant tripped %q", other.tripped)
+		}
+		if window != 30*time.Second || limit != 2 {
+			t.Fatalf("another tenant reads window %v and limit %d, want 30s and 2", window, limit)
+		}
+
+		if got := strings.Count(out.String(), "letting requests through"); got != 1 {
+			t.Fatalf("three failing requests wrote %d failure lines, want 1:\n%s", got, out.String())
+		}
+		if !strings.Contains(out.String(), `"acme"`) {
+			t.Errorf("the line does not name the tenant the failure was first seen for:\n%s", out.String())
+		}
+	})
 }
 
 // TestARequestWithoutAnIdentityIsLetThroughAndNotCounted checks that a request
@@ -461,6 +592,43 @@ func TestARequestPastTheLimitIsAnsweredTooManyRequestsWithRetryAfter(t *testing.
 		if d.tripped != "" {
 			t.Fatalf("decision %d tripped %q", i, d.tripped)
 		}
+	}
+}
+
+// TestEndpointLimitsGiveEachGuardedEndpointItsOwnLimit checks that two guarded
+// endpoints are refused at the request their own entry names.
+func TestEndpointLimitsGiveEachGuardedEndpointItsOwnLimit(t *testing.T) {
+	l := pinned("public", "mcp")
+	counters := newFakeKV()
+	l.counters = counters
+	l.store = &fakeStore{values: map[string]any{
+		windowPath:         time.Minute,
+		limitPath:          100,
+		endpointLimitsPath: `{"public": {"limit": 1}, "mcp": {"limit": 3}}`,
+	}}
+	h := startHost(t, hostOptions{limiter: l, viaModule: true, extraEndpoints: []string{"mcp"}})
+
+	if got := h.send(t, nethttp.MethodGet, "/things", as(ordinaryCaller)); got.status != nethttp.StatusNoContent {
+		t.Fatalf("the public endpoint's first request was answered %d, want the route's 204", got.status)
+	}
+	requireThrottledProblem(t, h.send(t, nethttp.MethodGet, "/things", as(ordinaryCaller)))
+
+	for i := 1; i <= 3; i++ {
+		if got := h.send(t, nethttp.MethodGet, "/mcp/things", as(ordinaryCaller)); got.status != nethttp.StatusNoContent {
+			t.Fatalf("the mcp endpoint's request %d was answered %d, want the route's 204", i, got.status)
+		}
+	}
+	requireThrottledProblem(t, h.send(t, nethttp.MethodGet, "/mcp/things", as(ordinaryCaller)))
+
+	index := pinnedAt.UnixNano() / int64(time.Minute)
+	if got := counters.value(countKey("public", "", callerKey(t, ordinaryCaller), index)); got != 2 {
+		t.Errorf("the public endpoint's window holds %v, want its two requests", got)
+	}
+	if got := counters.value(countKey("mcp", "", callerKey(t, ordinaryCaller), index)); got != 4 {
+		t.Errorf("the mcp endpoint's window holds %v, want its four requests", got)
+	}
+	if got := counters.size(); got != 2 {
+		t.Errorf("the store holds %d keys, want one per guarded endpoint", got)
 	}
 }
 
@@ -908,7 +1076,7 @@ func TestThresholdsStandsAsideOnAWindowTooLongToDouble(t *testing.T) {
 		limitPath:  10,
 	}}
 	var d decision
-	l.thresholds(settings.Global(), &d)
+	l.thresholds(testEndpoint, "", &d)
 	if d.tripped != reasonThresholdDomain {
 		t.Fatalf("tripped %q, want %q", d.tripped, reasonThresholdDomain)
 	}
@@ -957,6 +1125,8 @@ func (s *recordingStore) Get(_ settings.Layer, key string, target any) error {
 		*out = time.Minute
 	case *int:
 		*out = 10
+	case *string:
+		*out = "{}"
 	default:
 		return errors.New("unsupported target")
 	}
@@ -989,6 +1159,25 @@ func (s *recordingStore) Read(key string, reads ...settings.LayerRead) ([]settin
 	return results, nil
 }
 
+type readCall struct {
+	key    string
+	layers []settings.Layer
+}
+
+type readRecordingStore struct {
+	fakeStore
+	reads []readCall
+}
+
+func (s *readRecordingStore) Read(key string, reads ...settings.LayerRead) ([]settings.LayerReadResult, error) {
+	layers := make([]settings.Layer, len(reads))
+	for i, read := range reads {
+		layers[i] = read.Layer
+	}
+	s.reads = append(s.reads, readCall{key: key, layers: layers})
+	return s.fakeStore.Read(key, reads...)
+}
+
 type fakeStore struct {
 	values map[string]any
 	err    error
@@ -1000,6 +1189,10 @@ func (s *fakeStore) Get(_ settings.Layer, key string, target any) error {
 	}
 	value, ok := s.values[key]
 	if !ok {
+		if out, isString := target.(*string); isString && key == endpointLimitsPath {
+			*out = "{}"
+			return nil
+		}
 		return settings.ErrUnknownKey
 	}
 	switch out := target.(type) {
@@ -1007,6 +1200,8 @@ func (s *fakeStore) Get(_ settings.Layer, key string, target any) error {
 		*out = value.(time.Duration)
 	case *int:
 		*out = value.(int)
+	case *string:
+		*out = value.(string)
 	default:
 		return errors.New("unsupported target")
 	}

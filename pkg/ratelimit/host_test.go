@@ -42,6 +42,7 @@ type hostOptions struct {
 	responder      speedhttp.ErrorResponder
 	routeStatus    int
 	trustedProxies []string
+	extraEndpoints []string
 	register       func(ep speedhttp.Endpoint)
 }
 
@@ -132,25 +133,36 @@ func startHost(t *testing.T, opts hostOptions) *host {
 			if err != nil {
 				return err
 			}
-			ep, err := router.Endpoint(guardedEndpoint)
-			if err != nil {
+			install := func(name, route string) error {
+				ep, err := router.Endpoint(name)
+				if err != nil {
+					return err
+				}
+				ep.Use(stampingLayer(t))
+				if name == guardedEndpoint && !opts.viaModule {
+					ep.Use(recordingLayer(l, h.decisions))
+				}
+				if name == guardedEndpoint && opts.register != nil {
+					opts.register(ep)
+				}
+				status := opts.routeStatus
+				if status == 0 {
+					status = nethttp.StatusNoContent
+				}
+				ep.Route(nethttp.MethodGet, route, func(c *gin.Context) {
+					h.reached.inc()
+					c.Status(status)
+				})
+				return nil
+			}
+			if err := install(guardedEndpoint, "/things"); err != nil {
 				return err
 			}
-			ep.Use(stampingLayer(t))
-			if !opts.viaModule {
-				ep.Use(recordingLayer(l, h.decisions))
+			for _, name := range opts.extraEndpoints {
+				if err := install(name, "/"+name+"/things"); err != nil {
+					return err
+				}
 			}
-			if opts.register != nil {
-				opts.register(ep)
-			}
-			status := opts.routeStatus
-			if status == 0 {
-				status = nethttp.StatusNoContent
-			}
-			ep.Route(nethttp.MethodGet, "/things", func(c *gin.Context) {
-				h.reached.inc()
-				c.Status(status)
-			})
 			return nil
 		},
 		Serve: func(context.Context, *core.Registry, any) error {
@@ -211,10 +223,14 @@ func loadReader(t *testing.T, opts hostOptions) config.Reader {
 	if len(opts.trustedProxies) > 0 {
 		endpoint["trusted-proxies"] = opts.trustedProxies
 	}
+	endpoints := map[string]any{guardedEndpoint: endpoint}
+	for _, name := range opts.extraEndpoints {
+		endpoints[name] = map[string]any{"listener": guardedEndpoint, "prefixes": []string{"/" + name}}
+	}
 	document, err := json.Marshal(map[string]any{
 		"http": map[string]any{
 			"listeners": map[string]any{guardedEndpoint: map[string]any{"address": "127.0.0.1:0"}},
-			"endpoints": map[string]any{guardedEndpoint: endpoint},
+			"endpoints": endpoints,
 		},
 	})
 	if err != nil {

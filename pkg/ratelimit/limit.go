@@ -113,9 +113,9 @@ func (l *limiter) decide(c *gin.Context, endpoint string, identity authn.Identit
 	}
 
 	ctx := c.Request.Context()
-	layer, tenantSegment := l.scopeOf(ctx)
+	tenantSegment := l.tenantOf(ctx)
 	d := decision{tenant: tenantSegment}
-	window, limit := l.thresholds(layer, &d)
+	window, limit := l.thresholds(endpoint, tenantSegment, &d)
 	if d.tripped != "" {
 		c.Next()
 		return d
@@ -138,19 +138,26 @@ func (l *limiter) decide(c *gin.Context, endpoint string, identity authn.Identit
 	return d
 }
 
-func (l *limiter) scopeOf(ctx context.Context) (settings.Layer, string) {
+func (l *limiter) tenantOf(ctx context.Context) string {
 	if id, ok := tenant.FromContext(ctx); ok {
-		return settings.ForTenant(string(id)), string(id)
+		return string(id)
 	}
-	return settings.Global(), ""
+	return ""
 }
 
 // maxWindow is the longest window whose double still fits a time.Duration; a
 // larger one writes a counting key with no expiry.
 const maxWindow = time.Duration(math.MaxInt64) / 2
 
-func (l *limiter) thresholds(layer settings.Layer, d *decision) (time.Duration, int) {
+func (l *limiter) thresholds(endpoint, tenantID string, d *decision) (time.Duration, int) {
 	d.evaluated = append(d.evaluated, reasonThresholdRead)
+
+	layer := settings.Global()
+	layers := []settings.Layer{settings.Global()}
+	if tenantID != "" {
+		layer = settings.ForTenant(tenantID)
+		layers = append(layers, layer)
+	}
 
 	var window time.Duration
 	if err := l.store.Get(layer, windowPath, &window); err != nil {
@@ -162,8 +169,38 @@ func (l *limiter) thresholds(layer settings.Layer, d *decision) (time.Duration, 
 		d.tripped = reasonThresholdRead
 		return 0, 0
 	}
+	values, err := settings.ReadLayers[string](l.store, endpointLimitsPath, layers...)
+	if err != nil {
+		d.tripped = reasonThresholdRead
+		return 0, 0
+	}
 
 	d.evaluated = append(d.evaluated, reasonThresholdDomain)
+	global := l.endpointLimits(values[0].Value)
+	if !global.ok {
+		d.tripped = reasonThresholdDomain
+		return 0, 0
+	}
+	tenant := &endpointLimitsParse{ok: true}
+	if len(values) > 1 {
+		tenant = l.endpointLimits(values[1].Value)
+		if !tenant.ok {
+			d.tripped = reasonThresholdDomain
+			return 0, 0
+		}
+	}
+
+	if entry, ok := tenant.entries[endpoint]; ok && entry.limit != 0 {
+		limit = entry.limit
+	} else if entry, ok := global.entries[endpoint]; ok && entry.limit != 0 {
+		limit = entry.limit
+	}
+	if entry, ok := tenant.entries[endpoint]; ok && entry.window != 0 {
+		window = entry.window
+	} else if entry, ok := global.entries[endpoint]; ok && entry.window != 0 {
+		window = entry.window
+	}
+
 	if !windowInDomain(window) || !limitInDomain(limit) {
 		d.tripped = reasonThresholdDomain
 		return 0, 0

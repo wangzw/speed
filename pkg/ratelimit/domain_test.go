@@ -121,7 +121,7 @@ func TestARefusedLimitLeavesTheStoredOneInForce(t *testing.T) {
 		l := pinned()
 		l.store = store
 		var d decision
-		window, limit := l.thresholds(layer, &d)
+		window, limit := l.thresholds(testEndpoint, "acme", &d)
 		if d.tripped != "" || limit != 3 || window != defaults.Window {
 			t.Errorf("the layer reads window %v and limit %d (tripped %q), want %v and 3",
 				window, limit, d.tripped, defaults.Window)
@@ -139,7 +139,7 @@ func standsAsideOn(v thresholdValue) bool {
 	l := newLimiter(nil)
 	l.store = &fakeStore{values: values}
 	var d decision
-	l.thresholds(settings.Global(), &d)
+	l.thresholds(testEndpoint, "", &d)
 	return d.tripped == reasonThresholdDomain
 }
 
@@ -164,8 +164,16 @@ func heldAsDeclared(v thresholdValue) (any, bool) {
 
 func withDeliveredStore(t *testing.T, body func(ctx context.Context, store settings.Store)) {
 	t.Helper()
+	withDeliveredStoreSeeded(t, nil, body)
+}
+
+func withDeliveredStoreSeeded(t *testing.T, seed func(*gorm.DB), body func(ctx context.Context, store settings.Store)) {
+	t.Helper()
 	database := dbtest.SQLite(t, filepath.Join(t.TempDir(), "settings.db"), nil)
 	applySettingsMigrations(t, database.DB())
+	if seed != nil {
+		seed(database.DB())
+	}
 
 	reg := core.New()
 	reg.Register(config.Module())

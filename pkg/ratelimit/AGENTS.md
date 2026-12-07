@@ -76,6 +76,14 @@ The API is the package's godoc.
   paths from the namespace and the item keys, and have to stay in step with
   what `settingsSchema` registers. There is a test holding the read paths
   against the declaration (`TestThresholdsReadsTheDeclaredPathOfEachItem`).
+- **`thresholds` merges `endpoint-limits` per field.** It reads the generic
+  `window` and `limit` through `Store.Get` on the request's layer, then reads
+  the `endpoint-limits` text of the global row and, when the request carries a
+  tenant, the tenant row, through one `settings.ReadLayers` snapshot. For each
+  field it takes the tenant row's entry for the endpoint, then the global row's
+  entry, then the generic value. A text outside the domain trips the threshold
+  domain class, as a generic value outside its domain does
+  (`TestThresholdsMergesEndpointLimitsPerField`).
 - **Both settings domains exclude zero, and the window has an upper bound.** A
   limit of zero would refuse every request carrying an identity string, since
   the increment comes first and the current count is at least one; a window of

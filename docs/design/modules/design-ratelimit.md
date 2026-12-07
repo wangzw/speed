@@ -513,7 +513,7 @@ sequenceDiagram
 | 键的构造与转义 | 已实现 | `pkg/ratelimit/key.go` `countKey`、`escape` |
 | 计数键的端点段（取本层所在的端点） | 已实现 | `pkg/ratelimit/key.go` `countKey` |
 | 计数键的租户段取限定租户，接入记录（`http.EntryOf`）决定计数端点，接入端点受守卫的派生请求不计数，地址防护层对派生请求的令牌豁免 | 未实现 | — |
-| 按端点的额度与窗口 `endpoint-limits`：解析、按文本缓存与按项合并的读取 | 未实现 | — |
+| 按端点的额度与窗口 `endpoint-limits`：解析、按文本缓存与按项合并的读取 | 已实现 | `pkg/ratelimit/endpointlimits.go` `endpointLimitsInDomain`、`endpointLimitsCache`；`pkg/ratelimit/limit.go` `thresholds`；`pkg/ratelimit/ratelimit.go` `settingsSchema` |
 | 地址防护层：来源地址取键、令牌桶判定与按结果计费，超限时写出 429 | 已实现 | `pkg/ratelimit/address.go` `addressMiddleware`、`shield`、`addressKey`、`addressGuard`、`spend`、`retryAfterFor` |
 | 地址防护层的取值域与设置键表 | 已实现 | `pkg/ratelimit/address.go` `addressRateInDomain`、`addressBurstInDomain`、`addressPenaltyInDomain`、`shieldThresholds`；`pkg/ratelimit/ratelimit.go` `settingsSchema`、`defaults` |
 | 地址防护层的失败类别 | 已实现 | `pkg/ratelimit/signal.go` `reasonShieldRead`、`reasonShieldDomain` |
