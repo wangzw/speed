@@ -15,6 +15,9 @@ var mayLeaveRouteCountUnchanged = map[string]string{
 	"sms.admin": "its management routes are mounted only on the endpoints sms.admin.endpoints names, " +
 		"and the item has no default: the baseline template mounts no SMS management surface because " +
 		"an SMS vendor account is not part of the baseline, so this removal is vacuous",
+	"demo.context": "the fixture mounts its route only while demo.context.enabled is true, and the " +
+		"baseline configuration leaves the switch off: the route is not delivered there, so this " +
+		"removal is vacuous",
 }
 
 // TestTheBaselineRouteCountExemptionsAreTrueForItsConfiguration holds each baseline exemption to its

@@ -615,13 +615,16 @@ flowchart TD
 | 两个租户管理面模块的装配：`authz.tenantadmin`、`settings.tenantadmin` 的端点配置、`baselineServe` 点名、静态特性与契约再生成 | 已实现 | `starters/demo/server/defaults.go` `platformDefaultsDocument`；`starters/demo/server/main.go` `baselineServe`；`starters/demo/server/tenancy.go` `settingsWriteGuardModule`、`settingsWriteGuard.Denied`；`contracts/features.json`；`web/packages/api-sdk/src/features.ts` |
 | 邀请通知的邮件渲染器编入每次构建，端到端与本地配置给出接受来源并选日志邮件载体 | 已实现 | `starters/demo/server/capabilities.go` `capabilityModules`；`starters/demo/server/e2e/config.yaml`（`authn.invitemail.accept-base-url`、`mail.carrier`）；`starters/demo/server/local.yaml.example`；`starters/demo/server/capabilities_test.go` `TestTheDefaultBuildCarriesTheInvitationNotifier` |
 | 组织管理面页头的两层面包屑（组织 → 页面） | 已实现 | `starters/demo/web/src/app.tsx` `AppFrame`；`starters/demo/web/src/locales/zh-CN.json`、`en-US.json` `nav.organizationAdmin` |
-| 程序化访问的点名：`baselineServe` 点名 `authn.authorize`，`capabilityModules` 点名 `mcp`、`authn.workload`、`demo.workload` 与 `demo.context` | 未实现 | — |
+| 程序化访问的点名（工作负载）：`capabilityModules` 点名 `authn.workload` 与 `demo.workload` | 已实现 | `starters/demo/server/capabilities.go` `capabilityModules`；`starters/demo/server/assembly_deps_test.go` `TestTheDemoAssemblyProvidesWhatTheWorkloadModuleRequires`；`starters/demo/server/capabilities_test.go` `TestTheDefaultBuildCarriesTheWorkloadModules`、`TestTheWorkloadModulesStandDownWithoutAnIssuer` |
+| 程序化访问的点名：`baselineServe` 点名 `authn.authorize`，`capabilityModules` 点名 `mcp` | 未实现 | — |
 | `account` 端认领两份元数据的前缀，后端前缀清单、前缀归属表与开发代理随之列出 | 未实现 | — |
 | `mcp` 端的声明与认领，该端列入 `authn.gate.endpoints` 与 `ratelimit.endpoints` | 未实现 | — |
-| 工具夹具 `demo.context` 与它导出的 `demo.context.get` | 未实现 | — |
+| 工具夹具 `demo.context` 的路由、权限 `demo.context.read`、审计行、两语言说明与启用开关，`capabilityModules` 点名 `demo.context`（不含 `http.ExportTool` 导出） | 已实现 | `starters/demo/server/capabilities.go` `capabilityModules`；`starters/demo/server/context_fixture.go` `demoContextModule`、`demoContextPermissionSpec`、`demoContextTranslationSpec`、`(*demoContextProduct).handleGet`、`workloadAttributes`；`starters/demo/server/context_fixture_test.go`；`starters/demo/server/openapi/demo.context.json`；`starters/demo/server/e2e/config.yaml`（`demo.context.enabled`）；`contracts/api.json`；`starters/demo/web/src/app-api/index.ts` |
+| 工具夹具经 `http.ExportTool` 导出的 `demo.context.get` 与服务器 `agent` | 未实现 | — |
 | 宿主的承接模块 `demo.workload` 与配置 `demo.workload.bindings` | 已实现 | `starters/demo/server/workload_resolver.go` `demoWorkloadModule`、`(*demoWorkloadResolver).Resolve`、`checkDemoWorkloadBindings`；`starters/demo/server/workload_resolver_test.go` |
 | 授权同意页 `/oauth/consent`：片段错误码、嵌入登录与重定向方法往返后的回到 | 未实现 | — |
-| 端到端配置模板的登记客户端、服务器 `agent`、工具夹具开关与出站一节 | 未实现 | — |
+| 端到端配置模板的工作负载出站一节：`authn.workload.allow-loopback`、`authn.workload.root-ca-file`、空的 `authn.workload.issuers` 与空的 `demo.workload.bindings` | 已实现 | `starters/demo/server/e2e/config.yaml`；`starters/demo/AGENTS.md` |
+| 端到端配置模板的登记客户端与服务器 `agent`，以及授权码出站开关 `authn.authorize.allow-loopback` 与 `authn.authorize.root-ca-file` | 未实现 | — |
 | 授权码的浏览器走查与服务端用例（REQ-programmatic-access-001 至 005、007 的元数据） | 未实现 | — |
 | 工作负载的服务端用例与本地签发方（REQ-programmatic-access-008、009） | 未实现 | — |
 | MCP 的浏览器走查与服务端用例（REQ-programmatic-access-006、007） | 未实现 | — |

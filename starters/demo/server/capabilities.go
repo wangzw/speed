@@ -12,6 +12,7 @@ import (
 	authnsms "github.com/vislake/speed/pkg/authn/sms"
 	ssooidc "github.com/vislake/speed/pkg/authn/sso/oidc"
 	ssosaml "github.com/vislake/speed/pkg/authn/sso/saml"
+	authnworkload "github.com/vislake/speed/pkg/authn/workload"
 	maillog "github.com/vislake/speed/pkg/mail/log"
 	"github.com/vislake/speed/pkg/mail/smtp"
 	smsadmin "github.com/vislake/speed/pkg/sms/admin"
@@ -41,6 +42,11 @@ var capabilityModules = []string{
 	invitemail.ModuleName,
 
 	smslog.ModuleName,
+
+	authnworkload.ModuleName,
+	demoWorkloadModuleName,
+
+	demoContextModuleName,
 
 	demoNotificationModuleName,
 }

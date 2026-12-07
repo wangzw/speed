@@ -11813,6 +11813,88 @@
         "x-endpoint": "api"
       }
     },
+    "/api/v1/tenants/{tenant}/demo/context": {
+      "get": {
+        "description": "Reads the caller's context in one tenant: the tenant's name, the account identifier the identity acts as, and the identity's authn.workload.* attributes keyed by their full names. A workload access token therefore reads back the facts the host bound to it. The caller needs demo.context.read in the tenant's policy domain; a successful call writes one audit row with the action demo.context.read.",
+        "operationId": "demo.context.get",
+        "parameters": [
+          {
+            "description": "The tenant's name the caller reads its context in. The path-tenant layer holds it to the tenant the request resolved to and answers the bare 404 when the two differ.",
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/demoContextBody"
+                }
+              }
+            },
+            "description": "The caller's context in the tenant"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request carries no identity"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The caller holds no demo.context.read in the tenant's policy domain"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No tenant carries the path tenant, or it is not the tenant the request resolved to"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A dependency could not answer"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Read the caller's workload context",
+        "tags": [
+          "speed.application"
+        ],
+        "x-endpoint": "api"
+      }
+    },
     "/api/v1/tenants/{tenant}/invitations": {
       "get": {
         "description": "Returns one page of the tenant's invitations in four groups: unexpired pending first, then expired pending, then accepted, then revoked. Each group is ordered by creation time descending with the identifier as the tie-break, and the cursor carries the group so the next page resumes after it; a row that crosses its deadline between two pages moves to a later group and can therefore be repeated at the boundary, never skipped, because the clock only moves a row forward. The status query narrows the page: pending is a pending invitation whose deadline has not passed, expired is a pending invitation whose deadline has passed, and accepted and revoked are the terminal stored states; an absent status lists every state, and a value outside the set is refused with 400. Expiry is derived from the deadline, not stored, so an expired row still reads status pending. The cursor is opaque: pass the previous page's next_cursor as after to resume, and a cursor this build did not mint, including one in an earlier format or carrying an unknown version, is refused with 400 rather than served as the first page. A read writes no audit row.",
@@ -19897,6 +19979,32 @@
           "status"
         ],
         "type": "object"
+      },
+      "demoContextBody": {
+        "description": "The caller's context for one tenant: the tenant it resolved to, the account the identity acts as, and the workload facts bound to the access.",
+        "properties": {
+          "account_id": {
+            "description": "The identifier of the account the identity acts as.",
+            "type": "string"
+          },
+          "attributes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The identity's authn.workload.* attributes, keyed by their full names; an empty object when it carries none.",
+            "type": "object"
+          },
+          "tenant": {
+            "description": "The tenant's name the request resolved to.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tenant",
+          "account_id",
+          "attributes"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -19987,6 +20095,9 @@
       "name": "sms.admin"
     },
     {
+      "name": "speed.application"
+    },
+    {
       "name": "tenant.admin"
     },
     {
@@ -20063,6 +20174,10 @@
     },
     {
       "module": "authz.tenantadmin",
+      "endpoint": "api"
+    },
+    {
+      "module": "demo.context",
       "endpoint": "api"
     },
     {

@@ -50,6 +50,10 @@ authn:
       enabled: true
     saml:
       enabled: true
+  workload:
+    allow-loopback: false
+    root-ca-file: ""
+    issuers: []
   token:
     signing-key-file: var/token-signing-key.pem
   mfa:
@@ -180,6 +184,10 @@ seed:
 demo:
   notification:
     enabled: true
+  context:
+    enabled: true
+  workload:
+    bindings: []
 
 jobs:
   scheduler:

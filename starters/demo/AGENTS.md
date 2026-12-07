@@ -82,11 +82,17 @@ always names because they start without a credential, an external account or a
 service outside the deployment stack. `capabilities.go` carries
 `capabilityModules`, the compile-time ceiling: every other capability the
 program can run — the social login methods, the enterprise OIDC and SAML
-methods, the SMS family, the mail carriers and the verification-code sender, and
-the notification fixture — compiled into every build and named by `serve`. A
+methods, the SMS family, the mail carriers and the verification-code sender, the
+notification fixture, the context fixture, the workload token exchange and the
+host's workload resolver — compiled into every build and named by `serve`. A
 module in that list is considered, not started: each states in `Prepare` whether
 its configuration lets it run, so one binary serves both a bare run and a fully
-configured deployment. `worker` names the background modules that need neither a
+configured deployment. `authn.workload` states `StateDisabled` on an empty
+`authn.workload.issuers`, which is what the baseline and the unmodified
+end-to-end template give it, so the token endpoint answers
+`unsupported_grant_type` for the exchange there. `demo.workload` delivers
+`authn.WorkloadResolver` and has no switch: with the exchange standing down it
+has no caller. `worker` names the background modules that need neither a
 router nor a gateway — the roster, settings, the job queue and its scheduler, and
 the outbox relay. The stack's engine, key-value backend, event backend and export
 provider are named on the commands rather than on the stack node, so `migrate`
@@ -188,7 +194,10 @@ journeys read that control rather than sleeping.
 person can walk the flow, points the database, key and object root under
 `var/`, names the endpoints `sms.admin` mounts on, states the log SMS carrier's
 per-template verdicts in `sms.log.approvals` (en-US approved, zh-CN pending),
-opens the notification fixture with `demo.notification.enabled: true`, and
+opens the notification fixture with `demo.notification.enabled: true`, opens the
+context fixture with `demo.context.enabled: true`, writes the workload outbound
+section (`authn.workload.allow-loopback` false, `authn.workload.root-ca-file`
+empty, the issuer list and the binding list empty), and
 lowers `sms.registry.poll-interval` to 200ms so the registry reads those
 verdicts on the next list read. Baseline `serve` names the same capability
 roster but its configuration leaves the carriers unconfigured and registration

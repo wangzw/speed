@@ -2537,6 +2537,23 @@ export interface TenantTransferView {
 }
 
 /**
+ * The identity's authn.workload.* attributes, keyed by their full names; an empty object when it carries none.
+ */
+export type DemoContextBodyAttributes = {[key: string]: string};
+
+/**
+ * The caller's context for one tenant: the tenant it resolved to, the account the identity acts as, and the workload facts bound to the access.
+ */
+export interface DemoContextBody {
+  /** The identifier of the account the identity acts as. */
+  account_id: string;
+  /** The identity's authn.workload.* attributes, keyed by their full names; an empty object when it carries none. */
+  attributes: DemoContextBodyAttributes;
+  /** The tenant's name the request resolved to. */
+  tenant: string;
+}
+
+/**
  * The new display label of one factor the caller's account registered.
  */
 export type AuthnMfaUpdateFactorBody = {
@@ -12685,6 +12702,100 @@ export const useAuthzTenantadminBindingsPut = <TError = Problem,
       > => {
       return useMutation(getAuthzTenantadminBindingsPutMutationOptions(options), queryClient);
     }
+
+/**
+ * Reads the caller's context in one tenant: the tenant's name, the account identifier the identity acts as, and the identity's authn.workload.* attributes keyed by their full names. A workload access token therefore reads back the facts the host bound to it. The caller needs demo.context.read in the tenant's policy domain; a successful call writes one audit row with the action demo.context.read.
+ * @summary Read the caller's workload context
+ */
+export const demoContextGet = (
+    tenant: string,
+ signal?: AbortSignal
+) => {
+
+
+      return speedRequest<DemoContextBody>(
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/demo/context`, method: 'GET', signal
+    },
+      );
+    }
+
+
+
+
+export const getDemoContextGetQueryKey = (tenant: string,) => {
+    return [
+    `/api/v1/tenants/${tenant}/demo/context`
+    ] as const;
+    }
+
+
+export const getDemoContextGetQueryOptions = <TData = Awaited<ReturnType<typeof demoContextGet>>, TError = Problem>(tenant: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof demoContextGet>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getDemoContextGetQueryKey(tenant);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof demoContextGet>>> = ({ signal }) => demoContextGet(tenant, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: tenant !== null && tenant !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof demoContextGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type DemoContextGetQueryResult = NonNullable<Awaited<ReturnType<typeof demoContextGet>>>
+export type DemoContextGetQueryError = Problem
+
+
+export function useDemoContextGet<TData = Awaited<ReturnType<typeof demoContextGet>>, TError = Problem>(
+ tenant: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof demoContextGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof demoContextGet>>,
+          TError,
+          Awaited<ReturnType<typeof demoContextGet>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useDemoContextGet<TData = Awaited<ReturnType<typeof demoContextGet>>, TError = Problem>(
+ tenant: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof demoContextGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof demoContextGet>>,
+          TError,
+          Awaited<ReturnType<typeof demoContextGet>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useDemoContextGet<TData = Awaited<ReturnType<typeof demoContextGet>>, TError = Problem>(
+ tenant: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof demoContextGet>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Read the caller's workload context
+ */
+
+export function useDemoContextGet<TData = Awaited<ReturnType<typeof demoContextGet>>, TError = Problem>(
+ tenant: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof demoContextGet>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getDemoContextGetQueryOptions(tenant,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
 
 /**
  * Returns one page of the tenant's invitations in four groups: unexpired pending first, then expired pending, then accepted, then revoked. Each group is ordered by creation time descending with the identifier as the tie-break, and the cursor carries the group so the next page resumes after it; a row that crosses its deadline between two pages moves to a later group and can therefore be repeated at the boundary, never skipped, because the clock only moves a row forward. The status query narrows the page: pending is a pending invitation whose deadline has not passed, expired is a pending invitation whose deadline has passed, and accepted and revoked are the terminal stored states; an absent status lists every state, and a value outside the set is refused with 400. Expiry is derived from the deadline, not stored, so an expired row still reads status pending. The cursor is opaque: pass the previous page's next_cursor as after to resume, and a cursor this build did not mint, including one in an earlier format or carrying an unknown version, is refused with 400 rather than served as the first page. A read writes no audit row.
