@@ -232,7 +232,7 @@ func ExportTool(t Tool) OperationOption
 }
 ```
 
-本模块只承载这份声明，不解释它：工具的形态、哪些 operation 建不成工具，由读它的 [mcp](../design-mcp.md) 定义。扩展随片段合并发布，读规格的人看得到哪些 operation 是工具。
+本模块只承载这份声明，不解释它：工具的形态、哪些 operation 建不成工具，由读它的 [mcp](../design-mcp.md) 定义。扩展的键 `ToolExtensionKey`（`x-speed-mcp`）与它的 JSON 形状 `ToolExtension`（由 `Tool.Extension` 按方法推定提示后得到）都由本模块导出，读这份契约的 [mcp](../design-mcp.md) 直接导入它们，不再另写一份。扩展随片段合并发布，读规格的人看得到哪些 operation 是工具。
 
 **应答是封闭集，动态部分运行期核对。** 状态必须已声明；媒体类型必须与该状态的声明一致（声明 `*/*` 表示由 handler 在该状态内选择）；动态响应头的名字必须已声明；JSON 应答的 body 类型必须等于声明的结构；未声明或类型不符按内部错误答 500，不写出未声明的应答。这类拒绝在构建 handler 时也会对明显无法描述的声明生效：空媒体类型的 body、无结构的 JSON body、204/304 带 body、简单形态的多个 2xx。
 

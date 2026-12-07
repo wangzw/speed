@@ -98,6 +98,18 @@ value, `AccessOptional` or `AccessPublic`, set through the `Public()` and
 the route at the level the declaration names, so the two cannot disagree. A
 route that leaves the field out admits only an identified caller.
 
+**An operation may be offered as an MCP tool.** The `ExportTool` constructor
+option stores a `Tool` on `Operation.Tool` (and on a reply operation's), and the
+descriptor carries it in `OperationDescriptor.Tool`, nil when the operation is
+not exported. `Tool` names at least one server and declares the hints a tool
+consumer reads; empty `Servers` or a server name outside `^[a-z][a-z0-9-]*$`
+panics at construction, like an invalid access level. `Tool.Extension(method)`
+resolves the hints for the operation's method: an explicit pointer wins, a nil
+one takes the method default, and `OpenWorld` stays nil when unset. `pkg/http`
+owns and exports both the `x-speed-mcp` key (`ToolExtensionKey`) and the JSON
+shape it carries (`ToolExtension`); `pkg/internal/openapigen` writes the
+extension into the operation's fragment.
+
 **A request body is bound by its declared media type.**
 `Operation.Request` (and a reply operation's) is a `*RequestBody`, nil when the
 operation takes no body; its media type selects the reader:
