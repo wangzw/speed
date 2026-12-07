@@ -91,7 +91,7 @@
 | `assurance` | `authn.login.succeeded` | 保障等级的字符串形式，不用数值 |
 | `scope` | `authn.throttle.engaged` | `identifier`、`account`、`factor`、`phone`、`client`、`signup-username`，与 `authn.throttle.engagements` 的 `scope` 同一集合 |
 
-**授权码与令牌交换的写行。** `authn.authorize.decide` 写在同意接口上，`actor` 是批准或拒绝的用户，明细带 `sid`。`authn.authorize.code-reuse` 与 `authn.workload.exchange` 写在令牌端点上，那是豁免路由，`actor` 为空：前者的明细带 `client_id`，后者的明细在签发方与主体校验过之后带 `issuer` 与 `subject`。`authn.workload.exchange` 的结果除 `success` 外是被拒的类别：`issuer` 是签发方未声明，`token` 是身份令牌的签名、受众、期限或主体不合格，`rejected` 是宿主的挂钩拒绝，`account` 是交回的账户不是启用的服务账户；签发方不可达与依赖故障不写行。
+**授权码与令牌交换的写行。** `authn.authorize.decide` 写在同意接口上，`actor` 是批准或拒绝的用户，明细带 `sid`，批准时选定了限定租户的另带 `tenant`（租户标识）。`authn.authorize.code-reuse` 与 `authn.workload.exchange` 写在令牌端点上，那是豁免路由，`actor` 为空：前者的明细带 `client_id`，后者的明细在签发方与主体校验过之后带 `issuer` 与 `subject`。`authn.workload.exchange` 的结果除 `success` 外是被拒的类别：`issuer` 是签发方未声明，`token` 是身份令牌的签名、受众、期限或主体不合格，`rejected` 是宿主的挂钩拒绝，`account` 是交回的账户不是启用的服务账户；签发方不可达与依赖故障不写行。
 
 `reason_class` 是类别名，不是自由文本；它的取值是下列封闭集合，调用方传入的 `reason` 取自这个集合，集合外的值不得传入。
 

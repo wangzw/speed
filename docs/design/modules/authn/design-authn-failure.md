@@ -268,6 +268,7 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | `ErrClientUnknown`、`ErrRedirectMismatch` | 授权请求的客户端未登记，或自述客户端未开启、元数据文档取不到或不合规；回跳地址不在该客户端的列表里 | 不回跳：303 到同意页，片段 `client-unknown`、`redirect-uri-mismatch` |
 | `ErrInvalidTarget` | 授权码或令牌交换的 `resource` 不是受众之内的地址（[design-authn-token](design-authn-token.md)） | 授权端点回跳 `invalid_target`；令牌端点 400 `invalid_target` |
 | `ErrAuthorizeRequestInvalid`、`ErrBrowserSessionRequired` | 同意接口读不到待批准请求（过期、已决定或不存在）；同意接口的身份不是浏览器会话 | 404 `authorize-request-invalid`；403 `browser-session-required` |
+| `ErrBoundTenantInvalid` | 批准时给出的租户解析不到、目录缺席，或账户不是它的有效成员，三者不区分 | 400 `authorize-tenant-invalid` |
 | `ErrWorkloadRejected` | 宿主的 `WorkloadResolver` 拒绝这枚身份令牌 | 令牌端点 400 `invalid_request` |
 | `ErrImpersonationRestricted`、`ErrImpersonationActive`、`ErrNotImpersonating`、`ErrImpersonationNeedsSession` | 违反冒充的硬性限制；该会话上已有未结束的冒充；结束时没有未结束的记录；调用方没有会话可绑 | 403 `impersonation-restricted`；409；404；403 `impersonation-restricted` |
 | `ErrForbidden`、`ErrAuditRequired` | `Decider` 判否；强制档动作写审计失败 | 403 `forbidden`；503 |
@@ -417,4 +418,4 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | 人机验证的问题码 `human-verification-required` 与运行时映射 | 已实现 | `pkg/authn/internal/mount/problem.go` `CodeHumanVerificationRequired`、`statusOf`、`Forbidden`；`pkg/authn/login/routes.go` `(*routes).fail`；`pkg/authn/login/internal/selfservice/call.go` `(*routes).fail` |
 | 匿名口令重置的问题码 `password-reset-closed`、`password-reset-unavailable` 与运行时映射 | 已实现 | `pkg/authn/internal/mount/problem.go` `CodePasswordResetClosed`、`CodePasswordResetUnavailable`；`pkg/authn/login/reset.go` `(*routes).resetOpen`、`passwordResetStart`、`passwordResetCurrent`、`passwordResetVerify`、`passwordResetComplete`；`pkg/authn/internal/mount/problem_test.go`；`pkg/authn/login/reset_test.go` |
 | 删除用户名标识的 `ErrUsernameImmutable` 与 409 `username-immutable` 映射 | 已实现 | `pkg/authn/errors.go` `ErrUsernameImmutable`；`pkg/authn/internal/mount/problem.go` `CodeUsernameImmutable`、`statusOf`；`pkg/authn/admin/pipeline.go` `(*product).answer`；`pkg/authn/login/internal/selfservice/call.go` `(*routes).fail`；`pkg/authn/account/errors.go` `domainErrors` |
-| 授权码与令牌交换的哨兵 `ErrClientUnknown`、`ErrRedirectMismatch`、`ErrInvalidTarget`、`ErrAuthorizeRequestInvalid`、`ErrBrowserSessionRequired`、`ErrWorkloadRejected`，问题码 `authorize-request-invalid`、`browser-session-required`，以及 kv、客户端元数据文档、签发方元数据与 `WorkloadResolver` 的方向 | 未实现 | — |
+| 授权码与令牌交换的哨兵 `ErrClientUnknown`、`ErrRedirectMismatch`、`ErrInvalidTarget`、`ErrAuthorizeRequestInvalid`、`ErrBrowserSessionRequired`、`ErrBoundTenantInvalid`、`ErrWorkloadRejected`，问题码 `authorize-request-invalid`、`authorize-tenant-invalid`、`browser-session-required`，以及 kv、客户端元数据文档、签发方元数据与 `WorkloadResolver` 的方向 | 未实现 | — |

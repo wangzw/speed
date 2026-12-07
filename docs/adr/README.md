@@ -235,6 +235,7 @@
 | [令牌：JWT 访问令牌与不透明刷新令牌，签名密钥放文件，服务账户走 client_credentials](adr-authn-token.md) |
 | [授权码授权只服务公开客户端，客户端来自部署者登记或自述的元数据文档，令牌的权能等于批准它的用户](adr-authn-authorization-code.md) |
 | [工作负载以外部签发的身份令牌换取访问令牌，签发方由部署者在配置里声明，承接的账户由宿主的挂钩决定](adr-authn-workload-identity.md) |
+| [访问令牌可以在签发时限定到一个租户，经它的请求只能进入这个租户](adr-authn-bound-tenant.md) |
 | [冒充：有期限的记录、能力取自被冒充者、结构性限制、租户范围的联合执行、审计先于动作](adr-authn-impersonation.md) |
 
 ## 企业 SSO

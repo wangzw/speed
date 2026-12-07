@@ -20,7 +20,7 @@ auth-ui 是登录组件族，位于 ui-kit 与 auth-core 之上，由[宿主](..
 - `SessionEndedScreen` 是宿主挂在一处已认证视图刚翻成匿名时的占位屏。它的文案不陈述成因：显式登出与会话死亡在快照上是同一个翻转，本包区分不了，所以屏上的话对两者都成立：已退出，或登录状态已失效，再次登录即可继续。
 - `AcceptInvitationScreen` 渲染邀请受理页：读取令牌指向的邀请（acceptView）；宿主报告会话已登录时再读当前账户的资格（eligibility），让未证明受邀地址的访问者在打开页面时就见到证明步骤；受理走 accept。它驱动的不是会话操作，而是宿主交给它的三个邀请操作。落地页对匿名访客公开：邀请人显示名、受邀角色、组织、打码地址与期限，加宿主给的两个入口，不落成通用登录页。
 - `PasswordResetScreen` 渲染匿名口令重置页：用户选择部署提供的邮箱或短信渠道，提交该渠道的标识，取得验证码后提交验证码与新口令。它驱动的不是会话操作，而是宿主交给它的重置操作；成功不建立会话，屏幕只报告完成，由宿主导航回登录页。**短信渠道的标识用与登录页相同的两部分控件**：国家/地区由选择器选定、本地号码单独输入，提交时组装为 E.164（[REF-itu-t-e164](../../../references.md)）（[ui-kit](design-web-ui-kit.md) 的 `PhoneNumberField` 与 `toE164`）；邮箱渠道是普通邮箱字段。两者都不要求用户自己敲国际区号。“返回登录”在表单阶段（选择渠道、提交标识、验证码与新口令以及“已发送”的等待态）与提交键**同一行**，紧邻提交键左侧，与登录页的“忘记口令”一致；完成态它是唯一的主操作，不可用态它是唯一的次要操作。完成写入落地、宿主未绑 `onDone` 时，这次提交随表单卸载：焦点原在提交键上就交给完成标题（`tabIndex={-1}`，程序化目标，不进 Tab 序列），“返回登录”是它之后的下一站。宿主绑了 `onDone` 由导航后的新页面接手焦点，本屏不移；操作者在写入期间把焦点移到别的仍挂载的控件上，那处停留不抢。发送把 `request` 换成 `sent` 时，标识字段随请求面卸载，焦点交给 `sent` 面的首个控件（验证码框）；只有提交时的焦点仍在原处或已落回文档主体时才移交。“返回登录”与提交键在两段都常驻，操作者在发送在途时把焦点移到它们上，那处停留不抢。
-- `AuthorizeConsentScreen` 渲染授权同意页：客户端程序请求代表当前用户访问时，读出待批准的请求，展示客户端的名字、回跳地址的主机，以及客户端是部署者登记的还是自述的，由用户批准或拒绝（REQ-programmatic-access-001）。它驱动的不是会话操作，而是宿主交给它的两个授权操作；决定落地后把服务端给出的回跳地址交给宿主导航。
+- `AuthorizeConsentScreen` 渲染授权同意页：客户端程序请求代表当前用户访问时，读出待批准的请求，展示客户端的名字、回跳地址的主机，以及客户端是部署者登记的还是自述的，由用户批准或拒绝，批准时可以把访问限定到本人所属的一个组织（REQ-programmatic-access-001）。它驱动的不是会话操作，而是宿主交给它的两个授权操作；决定落地后把服务端给出的回跳地址交给宿主导航。
 - `ImpersonationBanner` 渲染冒充期间应用壳顶部栏之下的横幅：谁被冒充、租户、到期时刻与“结束冒充”，并带一个隐藏控件。`ImpersonationIndicator` 是顶部栏里的身份指示，冒充期间始终渲染，同时是横幅的显示开关。`ImpersonationEndMenuItem` 是宿主账户菜单里的“结束冒充”项。`ImpersonationNoticeProvider` 把 `ImpersonationBanner`、`ImpersonationIndicator` 与 `ImpersonationEndMenuItem` 连到同一个隐藏状态与宿主的同一次结束尝试。`ImpersonationNoticeBanner` 与 `ImpersonationNoticeIndicator` 是读提供者的同名绑定：宿主不必手工把受控属性逐项接上。这些部件都不驱动会话，也不发请求，结束操作由宿主交给提供者。
 
 驱动会话的组件各持有一个 `session` 属性，会话由宿主传入；`AcceptInvitationScreen` 不驱动会话，它的三个操作经属性的 `invitations` 取用；`PasswordResetScreen` 也不驱动会话，它的重置操作经属性的 `operations` 取用，`session` 只用于取得人机证明；`AuthorizeConsentScreen` 不持 `session`，它的两个操作经属性的 `operations` 取用（见“外部接口契约”）。组件不消费 auth-core 的**钩子**（`useAuthState`、`usePermission`），只经属性调用会话的**操作**：发现读取（`listMethods`、`discoverSso`）即在其列（见“非职责”）。内建文案一律取自 `auth-ui` 命名空间；品牌名（提供方自己的名字）由发现文档带，不进命名空间。
@@ -193,12 +193,13 @@ type AuthorizeDecision = 'approve' | 'deny'
 
 interface AuthorizeOperations {
   readonly readRequest: (request: string) => Promise<AuthorizeRequestSummary>
-  readonly decide: (request: string, decision: AuthorizeDecision) => Promise<{ readonly redirectTo: string }>
+  readonly decide: (request: string, decision: AuthorizeDecision, tenant?: string) => Promise<{ readonly redirectTo: string }> // tenant 是组织名，不给即不限定
 }
 
 interface AuthorizeRequestSummary {
   readonly client: { readonly id: string; readonly name: string; readonly selfDescribed: boolean }
   readonly redirectHost: string                 // 回跳地址的主机与端口
+  readonly tenants: readonly string[]           // 用户所属组织的名称，可选作限定
 }
 
 // SignOutMenuItem：账户菜单里的登出项。先调 onActivate，再驱动 logout，吞掉拒绝。
@@ -471,8 +472,9 @@ sequenceDiagram
 
 1. `initialError` 给出时只渲染它的终态说明，不读请求、不渲染批准与拒绝：`authn.client_unknown` 说明发起请求的程序无法识别，`authn.redirect_uri_mismatch` 说明程序给出的回跳地址不在它登记或自述的地址之列；两者都请用户回到程序重新发起，屏幕不导航到任何地方（REQ-programmatic-access-004）。
 2. 否则挂载时经 `operations.readRequest(request)` 读一次请求，读取中渲染一条 `role="status"` 通知。读取成功后渲染客户端的名字、回跳地址的主机与客户端的来源：`selfDescribed` 为真时在名字旁标明“自述”，并说明名字由程序自己声明、未经部署者登记；为假时标明“已登记”。批准与拒绝是同级的两个按钮。
-3. 用户选定后以 `operations.decide(request, decision)` 提交；在途时两个按钮都呈不可用（仍可聚焦）并标忙。落地后把应答的 `redirectTo` 交给 `onRedirect`，由宿主导航；批准与拒绝都经这一路，拒绝的结果由服务端写在回跳地址里。抛出的宿主回调被包住，不改变决定已落定的事实。
-4. 页内标题按 `headingLevel` 渲染，说明与终态的小标题取它的下一级。
+3. `tenants` 非空时，批准与拒绝之上渲染一组单选：每个组织一项，另有一项“不限定组织”，说明选定组织后这个程序只能在该组织内操作。只有一个组织时预选它；有多个时不预选，选定之前批准呈不可用，拒绝不受影响。`tenants` 为空时不渲染这组选择，批准即不限定。
+4. 用户选定后以 `operations.decide(request, decision, tenant)` 提交，批准且选了组织时 `tenant` 是它的名称，其余情形不给；在途时两个按钮都呈不可用（仍可聚焦）并标忙。落地后把应答的 `redirectTo` 交给 `onRedirect`，由宿主导航；批准与拒绝都经这一路，拒绝的结果由服务端写在回跳地址里。抛出的宿主回调被包住，不改变决定已落定的事实。
+5. 页内标题按 `headingLevel` 渲染，说明与终态的小标题取它的下一级。
 
 ### 冒充横幅
 
@@ -544,6 +546,7 @@ sequenceDiagram
 | 同意页带入 `authn.client_unknown` 或 `authn.redirect_uri_mismatch` | 渲染该码的终态说明，请用户回到程序重新发起；不读请求，不渲染批准与拒绝，不导航 |
 | 授权请求读取或决定答 404 `authorize-request-invalid` | 终态说明“这次授权请求已过期或已处理，请回到程序重新发起”；不渲染批准与拒绝 |
 | 授权请求读取或决定答 403 | 终态说明当前登录状态不能批准，需要本人在浏览器里登录后再从程序发起；冒充身份与令牌换来的身份都落到这一行 |
+| 批准答 400 `authorize-tenant-invalid` | 一条 `role="alert"` 横幅说明所选组织不可用、请改选；选择与批准、拒绝恢复可用，选择保持原样 |
 | 授权请求读取或决定的其它失败 | 一条 `role="alert"` 横幅渲染应答的错误码文本，加一个重试按钮：读取失败时重读，决定失败时批准与拒绝恢复可用 |
 | 冒充的结束被拒或传输失败（任一结束入口发起） | 横幅内一条 `role="alert"` 渲染应答的错误码文本，结束控件保持可重试；横幅此刻被隐藏时先复位隐藏状态使它出现 |
 | 冒充的结束尝试兑现 | 渲染“冒充已结束”的成功文案；横幅随宿主把 `impersonation` 置空而消失，文案留在仍挂载的区域里 |

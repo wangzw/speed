@@ -1,6 +1,6 @@
 # tenant-admission
 
-本[模块](../../../glossary.md)是租户能力的准入层，位置在请求链的授权阶段：身份与租户都已认定之后，它判定这个身份能否进入这个租户，并执行租户的认证强度要求与冒充范围。它拥有成员准入、强度判定、冒充范围核对与 `authn.ScopeGuard`，不拥有身份认定、成员关系存储与租户解析。读职责清单前应持有的一句话心智模型是：上游给的是“谁”与“哪个租户”，本层只回答“让不让进”。
+本[模块](../../../glossary.md)是租户能力的准入层，位置在请求链的授权阶段：身份与租户都已认定之后，它判定这个身份能否进入这个租户，并执行租户的认证强度要求、冒充范围与[限定租户](../../../glossary.md)。它拥有成员准入、强度判定、冒充范围与限定租户的核对和 `authn.ScopeGuard`，不拥有身份认定、成员关系存储与租户解析。读职责清单前应持有的一句话心智模型是：上游给的是“谁”与“哪个租户”，本层只回答“让不让进”。
 
 第一遍的次序是职责与非职责、术语表、外部接口契约、依赖与 UML 图、核心数据结构与核心算法与流程：职责与非职责给出边界，术语表固定所守的端与有效保障等级，外部接口契约按“哪些路由落在所守的端上”“登记单元与名字”“交付的功能”“链上的位置”“请求期的应答”“配置与设置”逐节展开，依赖与 UML 图给出读取的接口与缓存失效路径；核心数据结构之后是核心算法与流程，判定次序是全文的主干。错误与失败语义、并发与事务边界属查阅用，非保证、威胁与对策与竞态情形是最后的自检项；扩展点与实现状态在主体之后回看。
 
@@ -12,6 +12,7 @@
 - 就非成员询问判定接口：不带冒充范围的非成员可经 `Decider` 的 `authn.tenant.access` 动作放行，缺省拒绝（[ADR-authn-decision-seam](../../../adr/adr-authn-decision-seam.md)）。
 - 执行租户级的认证强度要求：租户设置 `tenant.admission.require-mfa` 与 `tenant.admission.require-sso`。请求期的准入判定是这类要求对访问的执行点：两项要求都只约束认证时刻不早于起算时刻的会话，更早建立的会话按原强度继续工作，开启策略不使其失效，开启之后的每一次登录都受约束；准入层读取有效值时一并取得起算时刻。登录时认证侧还经本层交付的 `authn.TenantMFARequirement` 读同一份有效值：账户是哪一个租户的成员由账户解析确定，不依赖请求里的范围线索；任一租户要求而账户没有因素时，这次登录只能登记一个因素，登记完成后重证口令并用新因素通过第二因素，登录期间不发放会话。这条登录时判定是“不让下一次登录以低于多因素的强度进来”的前置条件，不替代请求期对既有会话的判定。`tenant.admission.sso-exempt-tenants` 列出的租户不受 SSO 要求约束：该要求问的是“这次会话是不是经本租户自己的身份提供方登录”，而一个没有提供方的租户永远答不出是：平台自己的 `system` 租户就是这种租户，对它执行这条要求会拒绝该租户上的每一个请求，管理后台一并被关掉。成员关系与多因素要求对这些租户照常生效。
 - 执行冒充身份的租户范围：身份携带的 `Scope()` 与请求的租户不符，或请求没有租户上下文时拒绝（[ADR-authn-impersonation](../../../adr/adr-authn-impersonation.md)）。
+- 执行限定租户：身份带的 `BoundTenant()` 与请求的租户不符时拒绝；请求没有租户上下文时不受限定约束（[ADR-authn-bound-tenant](../../../adr/adr-authn-bound-tenant.md)）。
 - 交付 `authn.ScopeGuard`：声明自己守哪些端，使网关与 `authn.impersonation` 不 import `pkg/tenant` 即可得知冒充身份能被放进哪些端。
 - 交付定序锚点 `(*tenant.Admission)(nil)`：授权功能目录（[authz](../design-authz.md)）与宿主自己的层在授权阶段之内用 `After` 指向它，落在准入层之内。
 - 报出每次判定的结果：指标 `tenant.admission.decisions`，以及每次拒绝一行日志。
@@ -101,7 +102,7 @@ type TenantMFARequirement interface {
 
 | 状态码 | 判据 | 说明 |
 |---|---|---|
-| 404 | 请求不属于这个身份可进入的租户 | 与解析层的 404 一致，只有状态码，不区分原因：“租户不存在”“已停用”“不是成员”“冒充范围不符”读起来相同，所以没有租户枚举预言机 |
+| 404 | 请求不属于这个身份可进入的租户 | 与解析层的 404 一致，只有状态码，不区分原因：“租户不存在”“已停用”“不是成员”“冒充范围不符”“限定租户不符”读起来相同，所以没有租户枚举预言机 |
 | 401 | 缺身份而路由必需认证；或强度要求未满足 | 强度未满足时带加强认证挑战，见下 |
 | 503 | 成员核对、`Decider` 或 IdP 归属的读取出错 | 不放行，不当作拒绝 |
 
@@ -178,6 +179,7 @@ classDiagram
     class Identity {
         +Account() AccountID
         +Scope() string, bool
+        +BoundTenant() string, bool
         +Assurance() Assurance
         +AssuranceFromIDP() bool
         +Provider() string
@@ -240,6 +242,7 @@ sequenceDiagram
 | `admitted-by-policy` | 非成员经 `Decider` 的 `authn.tenant.access` 放行 |
 | `not-member` | 非成员且未经放行，404 |
 | `scope-mismatch` | 冒充身份的范围与本租户不符，或冒充身份到了没有租户上下文的路由，404 |
+| `bound-mismatch` | 身份的限定租户与本租户不符，404 |
 | `step-up-mfa` | 租户要求多因素而有效保障等级不足，401 `insufficient_user_authentication` |
 | `step-up-sso` | 租户要求 SSO 而身份未经本租户的提供方登录，401 `sso_required` |
 | `no-identity` | 无身份而路由必需认证或访问级别未知，401 |
@@ -253,9 +256,10 @@ sequenceDiagram
 
 | 行 | 条件 | 结果 |
 |---|---|---|
-| 无租户上下文 | `tenant.FromContext` 取不到租户 | 有身份且 `Identity.Scope()` 有值（冒充身份到了没有租户上下文的路由）：**404**，与解析层一致；否则放行：请求不是租户域的，租户上下文缺席时受约束模型本就会被 db 插件拒绝 |
+| 无租户上下文 | `tenant.FromContext` 取不到租户 | 有身份且 `Identity.Scope()` 有值（冒充身份到了没有租户上下文的路由）：**404**，与解析层一致；否则放行，带限定租户的身份同样放行：请求不是租户域的，租户上下文缺席时受约束模型本就会被 db 插件拒绝 |
 | 无身份 | 上下文里没有身份 | `AccessFromContext` 为 `Open` 或 `Optional`：放行，路由本来就允许匿名；为 `Required` 或 `Unknown`：**401** 并记 Error，链上没有网关或网关没守这个端是配置缺陷，失败时拒绝 |
 | 冒充范围 | `Identity.Scope()` 有值且不等于本租户 | **404**，与解析层的 404 一致，不区分原因 |
+| 限定租户 | `Identity.BoundTenant()` 有值且不等于本租户 | **404**，与解析层的 404 一致，不区分原因 |
 | 成员 | `Memberships.IsMember(Account(), 租户)` 为假 | `Decider` 在场且 `Scope()` 为空：询问 `Decide(Decision{Action: ActionTenantAccess, Actor, Tenant})`，为真则终止判定并放行（计 `admitted-by-policy`），否则 **404**；`Decider` 缺席或身份带冒充范围时直接 **404** |
 | 成员出错 | `IsMember` 或 `Decide` 返回 error | **503**，不放行 |
 | 豁免 | 身份是冒充身份，或 `Methods` 含 `client-secret`（服务账户以服务密钥换得）或 `workload`（服务账户以工作负载的令牌交换换得） | 跳过多因素强度与 SSO 强度的判定 |
@@ -275,7 +279,9 @@ flowchart TD
     a -- "Required 或 Unknown" --> r401a["401 并记 Error"]
     i -- 是 --> s{"冒充范围与本租户不符?"}
     s -- 是 --> r404b["404"]
-    s -- 否 --> m{"账户是成员?"}
+    s -- 否 --> b{"限定租户与本租户不符?"}
+    b -- 是 --> r404d["404"]
+    b -- 否 --> m{"账户是成员?"}
     m -- 出错 --> r503["503"]
     m -- 是 --> sk{"冒充身份或服务账户?"}
     m -- 否 --> d{"Decider 在场、无冒充范围、放行?"}
@@ -290,7 +296,7 @@ flowchart TD
     sso -- 否 --> pass
 ```
 
-判定次序固定的约束：404 的各条路径（冒充身份无租户上下文、冒充范围不符、非成员）一致；强度判定整体在成员判定之后，非成员得到的恒是 404 或放行，看不到只有成员才会收到的强度提示；冒充身份与服务账户仍要先过成员判定。冒充身份核对的成员是被冒充者：`Account()` 是生效账户，冒充开始时被冒充者已核对为该租户的成员，请求期再核对一次，成员被移除后冒充随之失效。
+判定次序固定的约束：404 的各条路径（冒充身份无租户上下文、冒充范围不符、限定租户不符、非成员）一致；强度判定整体在成员判定之后，非成员得到的恒是 404 或放行，看不到只有成员才会收到的强度提示；冒充身份与服务账户仍要先过成员判定。冒充身份核对的成员是被冒充者：`Account()` 是生效账户，冒充开始时被冒充者已核对为该租户的成员，请求期再核对一次，成员被移除后冒充随之失效。
 
 经 `authn.tenant.access` 放行的非成员终止判定，不再适用该租户的 `require-mfa` 与 `require-sso`：租户级强度要求约束的是该租户的成员，对放行者的强度要求由 `Decider` 的实现方决定。
 
@@ -432,6 +438,7 @@ flowchart TD
 | `authn.ScopeGuard` 与 `Covers` | 已实现 | `pkg/authn/scope.go` `ScopeGuard`；`pkg/tenant/admission/admission.go` `(*layer).Covers` |
 | `endpoints` 的必填、空清单与 `*` 的拒绝、端名核对，以及它是 `tenant.resolve.endpoints` 的子集 | 已实现 | `pkg/tenant/admission/config.go` `(moduleConfig).resolve`、`checkResolutionCoverage` |
 | 判定次序：租户上下文、身份、冒充范围、成员、豁免、多因素强度、SSO 强度 | 已实现 | `pkg/tenant/admission/decide.go` `decide` |
+| 限定租户的判定行与成因 `bound-mismatch` | 未实现 | — |
 | 豁免行对 `workload` 方式的判定 | 未实现 | — |
 | 经 `Decider` 的 `authn.tenant.access` 放行 | 已实现 | `pkg/tenant/admission/decide.go`；`pkg/authn/decide.go` `Decider` |
 | 成员、豁免与放行结果的缓存，以及 `authn.membership.changed` 订阅 | 已实现 | `pkg/tenant/admission/cache.go`；`pkg/tenant/admission/admission.go` |

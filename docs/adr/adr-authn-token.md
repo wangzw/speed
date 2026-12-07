@@ -83,7 +83,7 @@
 **载体与撤销路径**
 
 - 访问令牌与刷新令牌的撤销粒度是登录会话（`sid`），撤销与会话落在同一个撤销路径上。令牌侧不设按 `jti` 的清单；账户级 `valid_after` 使该时刻之前签发的令牌一律失效。
-- 令牌的声明集不含授权相关的声明，角色、租户、权限与范围是其中的例子。宿主经 `ClaimsContributor` 追加声明时，追加的名字不得与本模块使用的保留名冲突，冲突以 `ErrReservedClaim` 拒绝；把角色放进令牌是宿主的选择，角色在令牌有效期内无法撤销是该选择的后果。
+- 令牌的声明集不含授权相关的声明，角色、权限与范围是其中的例子；限定租户的声明 `tenant` 收窄令牌能进入的租户，不授予什么（[ADR-authn-bound-tenant](adr-authn-bound-tenant.md)）。宿主经 `ClaimsContributor` 追加声明时，追加的名字不得与本模块使用的保留名冲突，冲突以 `ErrReservedClaim` 拒绝；把角色放进令牌是宿主的选择，角色在令牌有效期内无法撤销是该选择的后果。
 - authn 不是 OIDC（[REF-openid-connect-core](../references.md)）的 OP：不签发 ID 令牌，不提供 userinfo 端点。令牌端点受理的 grant 是封闭集：`client_credentials`、`refresh_token`、授权码（[ADR-authn-authorization-code](adr-authn-authorization-code.md)）与令牌交换（[ADR-authn-workload-identity](adr-authn-workload-identity.md)）；后两种由各自的模块在场时经 authn 内部的登记点接入，令牌端点自己不实现它们。不提供个人访问令牌。交互式脚本与应用经授权码授权或登录流程的 `delivery=token` 取令牌对。
 - `authn.token` 作为校验后端登记，只认领 `Authorization` 的 `bearer`（[REF-rfc6750](../references.md)）方案；登记的账户命名空间与能力声明见设计文档。
 
