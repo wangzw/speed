@@ -92,7 +92,7 @@ func (q *queue) runWorker(w *worker) {
 
 func (q *queue) pass(w *worker) (time.Duration, bool) {
 	poll := q.tuned.poll(q.logger)
-	q.republish(w)
+	q.republish()
 	for {
 		if q.isStopping() {
 			return 0, false
@@ -322,7 +322,7 @@ func (q *queue) release(token string) {
 	}
 }
 
-func (q *queue) republish(w *worker) {
+func (q *queue) republish() {
 	if q.bus == nil {
 		return
 	}
