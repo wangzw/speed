@@ -143,14 +143,14 @@ var (
 ```go
 // 功能标识为 (*txqueue.Queue)(nil)。
 type Queue interface {
-    Enqueue(tx *gorm.DB, t jobs.Task, opts ...jobs.EnqueueOption) (jobs.JobID, error)
+    EnqueueTx(tx *gorm.DB, t jobs.Task, opts ...jobs.EnqueueOption) (jobs.JobID, error)
 }
 
 var ErrNoTransaction error // 会话不在事务中
 var ErrOtherDatabase error // 事务不在交付的连接池上
 ```
 
-`txqueue.Queue` 约束的主体是每个交付它的队列模块。`Enqueue` 把作业行写在 `tx` 自己的会话上、在 `tx` 的上下文下，随调用方的语句一同提交或回滚：调用方回滚，作业不存在；调用方提交之后，作业才可被认领。`tx` 不在事务中以 `ErrNoTransaction` 拒绝，不出自交付句柄的连接池以 `ErrOtherDatabase` 拒绝，都什么也不写；判据与事件发件箱的 `Outbox.Stage` 相同（见 [outbox](../event/design-event-outbox.md)）。格式校验、`ErrNoHandler`、`ErrNotRunning`、幂等键与入队选项的语义与 `jobs.Queue.Enqueue` 相同，租户取自 `tx` 的上下文。
+`txqueue.Queue` 约束的主体是每个交付它的队列模块。`EnqueueTx` 把作业行写在 `tx` 自己的会话上、在 `tx` 的上下文下，随调用方的语句一同提交或回滚：调用方回滚，作业不存在；调用方提交之后，作业才可被认领。`tx` 不在事务中以 `ErrNoTransaction` 拒绝，不出自交付句柄的连接池以 `ErrOtherDatabase` 拒绝，都什么也不写；判据与事件发件箱的 `Outbox.Stage` 相同（见 [outbox](../event/design-event-outbox.md)）。格式校验、`ErrNoHandler`、`ErrNotRunning`、幂等键与入队选项的语义与 `jobs.Queue.Enqueue` 相同，租户取自 `tx` 的上下文。
 
 ### 登记单元与名字
 
@@ -186,8 +186,8 @@ var ErrOtherDatabase error // 事务不在交付的连接池上
 | `ErrInvalidTask` | `pkg/jobs` | `Task` 的格式不合法（例如 `Type` 为空） |
 | `ErrNoHandler` | `pkg/jobs` | `Enqueue` 遇一个没有已登记 handler 的 `Type`，拒绝且不写行 |
 | `ErrNotRunning` | `pkg/jobs` | 队列未在运行（`Start` 之前 / `Stop` 之后） |
-| `ErrNoTransaction` | `pkg/jobs/txqueue` | 交给 `txqueue.Queue.Enqueue` 的会话不在事务中，什么都不写 |
-| `ErrOtherDatabase` | `pkg/jobs/txqueue` | 交给 `txqueue.Queue.Enqueue` 的事务不出自交付句柄的连接池，什么都不写 |
+| `ErrNoTransaction` | `pkg/jobs/txqueue` | 交给 `txqueue.Queue.EnqueueTx` 的会话不在事务中，什么都不写 |
+| `ErrOtherDatabase` | `pkg/jobs/txqueue` | 交给 `txqueue.Queue.EnqueueTx` 的事务不出自交付句柄的连接池，什么都不写 |
 
 调用方以 `errors.Is` 判别，包裹一律用 `%w`。哨兵定义在接口包，消费者用同一个身份判别队列模块答出的错误。
 
@@ -220,7 +220,7 @@ classDiagram
     }
     class TxQueue {
         <<interface>>
-        +Enqueue(tx, t, opts) JobID
+        +EnqueueTx(tx, t, opts) JobID
     }
     class Handlers {
         <<interface>>
@@ -323,7 +323,7 @@ stateDiagram-v2
 
 ## 核心算法与流程
 
-**提交一次作业。** 调用方构造 `Task` 并经 `Enqueue` 交来；实现校验格式、从 `ctx` 解析租户、把入队参数落成作业行的各列，写下一行并返回 `JobID`。`IdempotencyKey` 非空时以 `(tenant_id, idempotency_key)` 唯一索引收敛重复提交：重复的 `Enqueue` 返回既有作业的 `JobID`。无租户的上下文以租户的错误拒绝。经 `txqueue.Queue` 提交时，同样的一行写在调用方的事务里，读回既有作业也在这个事务里进行；调用方提交之前，这一行对认领不可见。
+**提交一次作业。** 调用方构造 `Task` 并经 `Enqueue` 交来；实现校验格式、从 `ctx` 解析租户、把入队参数落成作业行的各列，写下一行并返回 `JobID`。`IdempotencyKey` 非空时以 `(tenant_id, idempotency_key)` 唯一索引收敛重复提交：重复的 `Enqueue` 返回既有作业的 `JobID`。无租户的上下文以租户的错误拒绝。经 `txqueue.Queue.EnqueueTx` 提交时，同样的一行写在调用方的事务里，读回既有作业也在这个事务里进行；调用方提交之前，这一行对认领不可见。
 
 **认领与执行。** 消费者在自己的协程上按 `poll-interval` 读作业表，用一条语句认领至多 `claim-batch` 行到期的作业，写下认领者与到期时刻，然后逐个执行：先经 `tenant.Catalog.Enter(ctx, id)` 进入作业所属租户，再把作业交给按 `Type` 找出的 `Handler`，在 `Timeout` 之内跑 `Handle`。执行成功进终态 `succeeded` 并记下 `Result`；失败则按退避重排或进 `dead_letter`（细则见 [jobs.db](design-jobs-db.md)）。
 
@@ -362,8 +362,8 @@ stateDiagram-v2
 | `Get` 或 `Cancel` 点名本租户看不见的作业 | `ErrJobNotFound`，未知 id、他人租户的 id、已不可见的 id 不作区分，不泄露存在性 |
 | 队列未在运行 | `ErrNotRunning`（`Start` 之前 / `Stop` 之后） |
 | `Enqueue` 的 `Type` 没有已登记的 handler | 以 `ErrNoHandler` 拒绝，不写行 |
-| 交给 `txqueue.Queue.Enqueue` 的会话不在事务中 | `ErrNoTransaction`，什么都不写 |
-| 交给 `txqueue.Queue.Enqueue` 的事务不出自交付句柄的连接池 | `ErrOtherDatabase`，什么都不写 |
+| 交给 `txqueue.Queue.EnqueueTx` 的会话不在事务中 | `ErrNoTransaction`，什么都不写 |
+| 交给 `txqueue.Queue.EnqueueTx` 的事务不出自交付句柄的连接池 | `ErrOtherDatabase`，什么都不写 |
 | 调用方的事务回滚 | 事务里入队的作业随之不存在，不会被认领 |
 | `Handle` 返回错误，`Attempts` 未超过 `MaxRetries` | 作业进 `retrying`，退避到期后重新可被认领 |
 | `Handle` 返回错误，`Attempts` 超过 `MaxRetries` | 作业进终态 `dead_letter` |
@@ -385,7 +385,7 @@ stateDiagram-v2
 
 ## 扩展点
 
-**新增一种队列后端。** 一个模块实现 `Queue` 与 `Handlers` 两个接口并各排他交付，持自己的存储与认领机制，`pkg/jobs/db` 是默认实现。作业表与业务数据同在交付的库里的后端才交付 `txqueue.Queue`；不交付它的后端被纳入时，取用它的模块在消解阶段因依赖不满足而失败。拒绝的条件是：根包必须保持接口包的身份、不登记模块；同一个功能标识 `(*jobs.Queue)(nil)` 或 `(*jobs.Handlers)(nil)` 上同时纳入两个实现时，在消解阶段以排他冲突失败。
+**新增一种队列后端。** 一个模块实现 `Queue`、`Handlers` 与 `txqueue.Queue` 三个接口并各排他交付，持自己的存储与认领机制，`pkg/jobs/db` 是默认实现。其中 `txqueue.Queue` 只由作业表与业务数据同在交付的库里的后端交付；不交付它的后端被纳入时，取用它的模块在消解阶段因依赖不满足而失败。拒绝的条件是：根包必须保持接口包的身份、不登记模块；同一个功能标识 `(*jobs.Queue)(nil)`、`(*jobs.Handlers)(nil)` 或 `(*txqueue.Queue)(nil)` 上同时纳入多于一个实现时，在消解阶段以排他冲突失败。
 
 **新增一种触发方式。** 触发是入队的另一种来路：一个模块取用 `Queue`，按它自己的规则（cron 表达式、外部事件、命令行动作）入队，`jobs.scheduler` 是周期触发的默认实现。新的触发方式不修改根包，也不修改 `jobs.db`：它只依赖提交接口。
 

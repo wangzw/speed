@@ -23,6 +23,11 @@ The seams it defines:
 - **`Handler`** is what a module registers: `Type` names the kind of job, and
   `Handle` runs one and hands back a `Result` or an error.
 
+Submission that must share the caller's transaction goes through a separate
+interface package, `pkg/jobs/txqueue`: its `Queue.EnqueueTx` writes the job row
+on the caller's GORM session, so the row commits or rolls back with the caller's
+own statements. A module that only submits a job does not import it.
+
 `Task` is what a caller submits — a type, a payload and an optional idempotency
 key. `Job` is the read-only view a caller reads back. `Schedule` is a periodic
 job a business module declares as a resource. The package's godoc is the API;
@@ -33,10 +38,11 @@ consumer.
 
 The root package registers no module. The modules are subpackages:
 
-- **`db`** (module `jobs.db`) delivers `Queue` and `Handlers`, both exclusively.
-  It holds the job table, the claim loop, the lease, backoff and the terminal
-  statuses, and it drives the consumers. It is the only database-backed queue;
-  another of this shape would conflict with it in resolution.
+- **`db`** (module `jobs.db`) delivers `Queue`, `Handlers` and
+  `txqueue.Queue`, all exclusively. It holds the job table, the claim loop, the
+  lease, backoff and the terminal statuses, and it drives the consumers. It is
+  the only database-backed queue; another of this shape would conflict with it
+  in resolution.
 - **`scheduler`** (module `jobs.scheduler`) delivers no capability. It collects
   the `Schedule` declarations business modules place in their resources, and on
   a tick it enqueues one job per window. A run that only executes jobs takes
@@ -63,7 +69,9 @@ import `db`, and `db` does not import `scheduler`.
   repository.** The types it carries reach the standard library alone. Nothing
   holds that at compile time, because a subpackage and the root package are one
   module, and the gate that stands in for it is
-  `TestRootPackageDependsOnTheStandardLibraryAlone` in `deps_test.go`.
+  `TestRootPackageDependsOnTheStandardLibraryAlone` in `deps_test.go`. The
+  transactional submission face is the exception: it lives in
+  `pkg/jobs/txqueue`, because it names GORM's session type.
 - **`Queue` and `Handlers` are delivered exclusively, by one module.** A
   process has exactly one queue. A command that named two queue backends fails
   in resolution rather than silently picking one.

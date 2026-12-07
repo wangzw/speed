@@ -6,9 +6,9 @@
 
 ## 职责
 
-`jobs.db` 交付**跨副本的持久作业队列**与**handler 登记接口**：`Queue`（提交、查询、取消）与 `Handlers`（登记执行者）两个接口、一张作业表 `jobs`，以及把到期作业认领、执行、结清的驱动器。提交方经 `Queue.Enqueue` 在一个租户的上下文里落一行作业；每个副本的若干执行协程从这张表认领到期的行，经 `tenant.Catalog.Enter` 进入该行的租户，把行交给按 `Type` 登记的 `Handler` 执行，再按结果结清那一行：成功、按退避重试或进入死信。作业因此至少执行一次；多副本之间靠有时限的认领分摊同一张表，不选主、不引入中间件（[ADR-jobs-claim](../../../adr/adr-jobs-claim.md)）。
+`jobs.db` 交付**跨副本的持久作业队列**与**handler 登记接口**：`Queue`（提交、查询、取消）、`Handlers`（登记执行者）与 `txqueue.Queue`（事务内入队）三个接口、一张作业表 `jobs`，以及把到期作业认领、执行、结清的驱动器。提交方经 `Queue.Enqueue` 在一个租户的上下文里落一行作业；每个副本的若干执行协程从这张表认领到期的行，经 `tenant.Catalog.Enter` 进入该行的租户，把行交给按 `Type` 登记的 `Handler` 执行，再按结果结清那一行：成功、按退避重试或进入死信。作业因此至少执行一次；多副本之间靠有时限的认领分摊同一张表，不选主、不引入中间件（[ADR-jobs-claim](../../../adr/adr-jobs-claim.md)）。
 
-`Queue` 与 `Handlers` 都由本模块**排他交付**：一个进程里恰好一个队列。根包 `pkg/jobs` 是接口包与公共类型，不登记模块；本子包登记模块 `jobs.db`，配置命名空间取同一个取值（[ADR-jobs-packaging](../../../adr/adr-jobs-packaging.md)）。本模块还排他交付接口包 `pkg/jobs/txqueue` 的 `Queue`：提交方在自己的事务里写下作业行，作业随它提交或回滚（[ADR-jobs-transactional-enqueue](../../../adr/adr-jobs-transactional-enqueue.md)）。
+`Queue`、`Handlers` 与 `txqueue.Queue` 都由本模块**排他交付**：一个进程里恰好一个队列。根包 `pkg/jobs` 是接口包与公共类型，不登记模块；本子包登记模块 `jobs.db`，配置命名空间取同一个取值（[ADR-jobs-packaging](../../../adr/adr-jobs-packaging.md)）。经 `txqueue.Queue.EnqueueTx` 提交时，提交方在自己的事务里写下作业行，作业随它提交或回滚（[ADR-jobs-transactional-enqueue](../../../adr/adr-jobs-transactional-enqueue.md)）。
 
 ### 非职责
 
@@ -74,7 +74,7 @@ type Handler interface {
 ```go
 // 功能标识为 (*txqueue.Queue)(nil)。
 type Queue interface {
-    Enqueue(tx *gorm.DB, t jobs.Task, opts ...jobs.EnqueueOption) (jobs.JobID, error)
+    EnqueueTx(tx *gorm.DB, t jobs.Task, opts ...jobs.EnqueueOption) (jobs.JobID, error)
 }
 ```
 
@@ -82,13 +82,13 @@ type Queue interface {
 
 - **作业行写在 `tx` 自己的会话上、在 `tx` 的上下文下。** `tx` 是交付句柄上一个事务的会话：`Transaction` 交给闭包的那个，`Begin` 返回的那个，在经 `db.Connection` 钉住的会话上开的事务同样可以。这一行随调用方自己的语句一同提交或回滚，不另取连接。
 
-  | 交给 `Enqueue` 的会话 | 结果 |
+  | 交给 `EnqueueTx` 的会话 | 结果 |
   |---|---|
   | 交付句柄上的一个事务 | 写入一行，调用方提交之后可被认领 |
   | 交付句柄本身，或由它派生、不在事务中的会话 | `ErrNoTransaction`，什么都不写 |
   | `Open` 自建的连接、宿主自建的句柄、别的装配的句柄上的事务 | `ErrOtherDatabase`，什么都不写 |
 
-  是否在事务中、是不是交付的库，判据与事件发件箱的 `Stage` 相同：前者按 GORM 自己的判断，后者按事务出自的连接池（见 [outbox](../event/design-event-outbox.md)）。
+  是否在事务中、是不是交付的库，判据与事件发件箱的 `Stage` 相同：前者按 GORM 自己的判断，后者按事务出自的连接池（见 [outbox](../event/design-event-outbox.md)）。`tx` 先于其他所有检查判定：不在事务中，或 `Statement` 及其上下文任一为 nil，都是 `ErrNoTransaction`，什么都不写。
 - **租户取自 `tx` 的上下文。** 上下文里没有租户时以 `tenant.ErrNoTenantInContext` 拒绝，什么都不写。
 - **其余语义与 `jobs.Queue.Enqueue` 相同。** 格式校验、`ErrNoHandler`、`ErrNotRunning`、选项的应用次序与缺省值都照上文；读时钟、写行与幂等冲突后读回既有作业，都经 `tx` 发出。
 - **写行失败时返回的错误包着数据库的错误。** PostgreSQL 上这之后事务提交不了，调用方回滚，改动与作业都不发生。
@@ -128,8 +128,8 @@ type Queue interface {
 | `ErrInvalidTask` | `pkg/jobs` | `Task` 的格式不合法（`Type` 为空） |
 | `ErrNoHandler` | `pkg/jobs` | `Enqueue` 遇一个没有已登记 handler 的 `Type`，拒绝且不写行 |
 | `ErrNotRunning` | `pkg/jobs` | 队列未在运行：`Start` 之前或 `Stop` 之后 |
-| `ErrNoTransaction` | `pkg/jobs/txqueue` | 交给事务内入队的会话不在事务中 |
-| `ErrOtherDatabase` | `pkg/jobs/txqueue` | 交给事务内入队的事务不出自交付句柄的连接池 |
+| `ErrNoTransaction` | `pkg/jobs/txqueue` | 交给 `EnqueueTx` 的会话不在事务中 |
+| `ErrOtherDatabase` | `pkg/jobs/txqueue` | 交给 `EnqueueTx` 的事务不出自交付句柄的连接池 |
 | `ErrInvalidConfig` | `pkg/jobs/db` | 本模块的某个配置项取值超出队列可运行的范围，`Prepare` 拒绝并点名那一项 |
 | `ErrInvalidHandler` | `pkg/jobs/db` | `Register` 收到 `nil` 或 `Type()` 为空的 handler |
 | `ErrDuplicateHandler` | `pkg/jobs/db` | `Register` 遇一个已被别的 handler 登记的类型 |
@@ -387,7 +387,7 @@ handler 返回错误，或执行上下文到期，都是本次执行失败：`at
 
 **新方言**：给出那个引擎的时钟表达式与认领时的锁子句（照 `pkg/event/outbox/relay/statements.go` 的 `statementsFor`），并在迁移集里增加同名子目录。没有写好语句的方言在 `New` 被拒绝，不会带着一个读不了表的执行者启动：认领的取行、加锁与时钟表达式按方言而异，缺一个就没法既取到该取的到期行又不与别的副本重复认领，因此宁可启动失败，也不带一个会重复执行作业的队列起来。
 
-**队列后端**：`jobs.db` 是持久队列的默认实现，也是 `(*jobs.Queue)(nil)` 与 `(*jobs.Handlers)(nil)` 的排他提供者。另一个要点名同样两个功能标识的实现与它排他冲突，在消解阶段失败，宿主选其一；换一个后端不改变调用方的代码，也不改变作业表的既有语义。
+**队列后端**：`jobs.db` 是持久队列的默认实现，也是 `(*jobs.Queue)(nil)`、`(*jobs.Handlers)(nil)` 与 `(*txqueue.Queue)(nil)` 的排他提供者。另一个要点名同样这些功能标识的实现与它排他冲突，在消解阶段失败，宿主选其一；换一个后端不改变调用方的代码，也不改变作业表的既有语义。
 
 ## 实现状态
 
