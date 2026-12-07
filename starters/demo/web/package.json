@@ -17,7 +17,7 @@
   "dependencies": {
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
-    "@mui/material": "^9.5.0",
+    "@mui/material": "^9.6.0",
     "@speed/account-ui": "^0.0.1",
     "@speed/api-client": "^0.0.1",
     "@speed/api-sdk": "^0.0.1",
@@ -33,26 +33,26 @@
     "@speed/tenancy-ui": "^0.0.1",
     "@speed/theme-presets": "^0.0.1",
     "@speed/ui-kit": "^0.0.1",
-    "@tanstack/react-query": "^5.108.2",
+    "@tanstack/react-query": "^5.108.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-hook-form": "^7.92.0",
-    "react-router-dom": "^7.18.6"
+    "react-router-dom": "^7.18.7"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.1",
+    "@playwright/test": "^1.65.2",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
-    "@testing-library/user-event": "^14.6.13",
-    "@types/node": "^26.6.6",
-    "@types/react": "^19.2.18",
+    "@testing-library/user-event": "^14.6.14",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.2.5",
     "axe-core": "^4.14.1",
-    "eslint": "^10.15.0",
+    "eslint": "^10.16.0",
     "jsdom": "^31.0.1",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.73.0",
-    "vite": "^8.3.8",
-    "vitest": "^5.1.1"
+    "typescript-eslint": "^8.74.0",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   }
 }

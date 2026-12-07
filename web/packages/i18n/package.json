@@ -28,7 +28,7 @@
     "build:self": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
-    "i18next": "^27.2.3",
+    "i18next": "^27.2.10",
     "react-i18next": "^18.0.3"
   },
   "peerDependencies": {
@@ -41,9 +41,9 @@
     }
   },
   "devDependencies": {
-    "@mui/material": "^9.5.0",
-    "@types/node": "^26.6.6",
-    "@types/react": "^19.0.0",
+    "@mui/material": "^9.6.0",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
     "react": "^19.3.1"
   }
 }
