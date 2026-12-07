@@ -511,11 +511,11 @@ sequenceDiagram
 | 检查项 | 内容 |
 |---|---|
 | 账户标识格式 | `Account` 通过 `ParseAccountID`；`Actor` 非零时同样通过 |
-| `Actor` 的关系 | `Actor` 非零时不等于 `Account`，且 `Session` 与 `Scope` 非空；`Scope` 非零时 `Actor` 非零：`Scope` 只随冒充出现，单独出现的 `Scope` 不视为收窄，按拒绝处置 |
+| `Actor` 的关系 | `Actor` 非零时不等于 `Account`，且 `Session` 与 `Scope` 非空；`Scope` 非零时 `Actor` 非零：`Scope` 只随冒充出现，单独出现的 `Scope` 不视为收窄，按拒绝处置；`BoundTenant` 非零时 `Actor` 为零：冒充身份的租户范围只由 `Scope` 表达 |
 | 方式集 | `Methods` 非空、每项在闭集内、无重复，至多 8 项 |
 | 等级 | `Assurance` 不超过 `AssuranceMulti`（零值按 `AssuranceSingle`）；`IDPAssured` 为真时等级为多因素且 `Provider` 非空 |
 | 认证时刻 | `AuthTime` 非零且不晚于网关时钟加 120 秒；120 秒是网关里的常量，不是输入项，与令牌后端自己的时钟容差设置无关 |
-| 范围与提供方的格式 | `Scope` 非空时具有租户标识的格式（非空、无空白与控制字符，同 `tenant.ID` 的值域；本包不 import tenant，只复核格式）；`Provider` 非空时是 UUID 文本的小写规范写法（8-4-4-4-12，大写拒绝）：提供方标识按字符串比较，一个值只有一种写法 |
+| 范围与提供方的格式 | `Scope` 与 `BoundTenant` 非空时具有租户标识的格式（非空、无空白与控制字符，同 `tenant.ID` 的值域；本包不 import tenant，只复核格式）；`Provider` 非空时是 UUID 文本的小写规范写法（8-4-4-4-12，大写拒绝）：提供方标识按字符串比较，一个值只有一种写法 |
 | 属性集 | 符合下方的界限 |
 | 后端名 | `Verifier.Name()` 符合准入条件里的格式 `[a-z0-9][a-z0-9.-]*`，与装配期是同一条判据，此处复核 |
 | 账户命名空间 | 见下 |
@@ -709,6 +709,7 @@ sequenceDiagram
 | 校验后端接口：`Accepts`、`Credential` 的 `Cookie` 与 `Peer`、`Verify` 去掉主体入参、`Challenger`、`CookieClearer` | 已实现 | `pkg/authn/authn.go` |
 | 按载体分派表与准入条件、cookie 凭据来源、浏览器可能自己附带的载体的跨源检查、被认领 cookie 并存时的整体拒绝 | 已实现 | `pkg/authn/gate/dispatch.go` `buildDispatch`、`admitBackend`；`pkg/authn/gate/serve.go` `credentialOf`、`identify`、`scriptWrittenScheme`、`attachedByBrowser`；`pkg/authn/gate/gate.go` `newGateway`；`pkg/authn/internal/mount/origin.go` `Origin`、`TrustedOrigins`、`CrossOrigin`；`pkg/authn/mount/mounter.go` |
 | 出口检查：账户命名空间核对、能力声明核对、`Principal` 的结构与属性集界限、盖章 | 已实现 | `pkg/authn/gate/exitcheck.go` `checkPrincipal`；`pkg/authn/gate/dispatch.go` `inNamespace`；`pkg/authn/gate/serve.go` `identify` |
+| 出口检查对 `BoundTenant` 的格式与它与 `Actor` 互斥的核对 | 未实现 | — |
 | 会话载荷里 `authn.workload.*` 的分项上限 | 未实现 | — |
 | 冒充范围核对与 `ScopeGuard` 的可选取用 | 已实现 | `pkg/authn/gate/serve.go` `impersonationAdmitted`；`pkg/authn/gate/gate.go` `wire` |
 | `endpoints` 缺省守全部端（`Router.Endpoints()` 展开、`*`、空清单与混写的 `ErrInvalidConfig`） | 已实现 | `pkg/authn/gate/gate.go` `expandGuarded`；`pkg/authn/gate/config.go` `checkEndpoints` |

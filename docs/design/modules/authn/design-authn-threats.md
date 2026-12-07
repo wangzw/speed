@@ -168,7 +168,7 @@
 | 授权码重放 | 记录的阶段经比较并交换推进，至多兑换一次；再次兑换撤销首次兑换建立的会话 | [design-authn-authorize](design-authn-authorize.md) | 首次兑换的令牌在撤销之前可用；kv 丢失后“已兑换”标记随之消失，再次兑换只得到 `invalid_grant`，不撤销首次的会话 |
 | 开放重定向（授权请求的 `redirect_uri`） | 与客户端登记或自述的回跳地址逐字比对，只有回环地址不比端口；客户端或回跳地址不成立时不回跳，同意页显示错误 | [design-authn-authorize](design-authn-authorize.md) | 自述客户端的回跳地址由它自己声明，它只能回到自己声明的地址 |
 | 以客户端元数据文档的地址为跳板请求内网或拖慢服务 | 只在设置开启时取；经受限出站客户端（只连公网单播地址、只用 https、不跟随重定向）；期限 5 秒、文档上限 16 KiB；同一地址的并发取用合并，全进程同时至多 8 个，满时按取不到处理 | [design-authn-authorize](design-authn-authorize.md) | 匿名的授权请求能让服务端发出公网请求，频率受上述并发上限与宿主的地址防护层约束 |
-| 令牌的受众是整个系统，客户端调用它没有请求的资源 | `resource` 必须是受众之内的地址；令牌的权能等于批准它的用户 | [design-authn-authorize](design-authn-authorize.md) | 不按资源收窄受众，也没有范围。**接受**（[ADR-authn-authorization-code](../../../adr/adr-authn-authorization-code.md)） |
+| 令牌的受众是整个系统，客户端调用它没有请求的资源 | `resource` 必须是受众之内的地址；令牌的权能等于批准它的用户，限定了租户时只能进入那个租户 | [design-authn-authorize](design-authn-authorize.md) | 不按资源收窄受众，也没有范围。**接受**（[ADR-authn-authorization-code](../../../adr/adr-authn-authorization-code.md)） |
 | 身份令牌被截获后重放 | 身份令牌的签名、签发方、受众与期限都要核对；换出的访问令牌期限不超过 `authn.token.access-ttl`，没有刷新令牌 | [design-authn-workload](design-authn-workload.md) | 截获的身份令牌在过期之前能换多次。**接受** |
 | 签发方覆盖面过宽：同一签发方为别人的仓库签出令牌 | 每个签发方声明可接受的受众；承接与拒绝由宿主的挂钩按声明判定 | [design-authn-workload](design-authn-workload.md) | 受众写宽了、或挂钩只看签发方，别人仓库签出的令牌同样能换到账户，没有第二道防线。**接受**（[ADR-authn-workload-identity](../../../adr/adr-authn-workload-identity.md)） |
 | 伪造的身份令牌：`none`、对称算法、未知 `kid` 引起的重取风暴 | 每个签发方的算法白名单不含对称算法与 `none`；没有 `kid` 的令牌拒绝；未知 `kid` 的重取每个签发方每分钟至多一次 | [design-authn-workload](design-authn-workload.md) | 签发方轮换密钥后，限频期内签出的新令牌可能被拒 |

@@ -142,6 +142,7 @@ func (Identity) AuthTime() time.Time
 func (Identity) Backend() string                  // 取自 Verifier.Name()，网关盖章
 func (Identity) Challenge() string                // 重新认证时 WWW-Authenticate 用的方案名
 func (Identity) Scope() (string, bool)            // 冒充限定的租户
+func (Identity) BoundTenant() (string, bool)      // 限定租户
 func (Identity) Provider() string                 // SSO 提供方标识，没有则空
 func (Identity) Attribute(key string) (string, bool)
 func (Identity) Attributes() map[string]string    // 副本
@@ -150,7 +151,7 @@ func (Identity) Satisfies(r Requirement, now time.Time) bool
 func FromContext(ctx context.Context) (Identity, bool) // 无回退
 ```
 
-**身份以账户为中心，不带归属。** 身份的字段集是封闭的：账户、实际操作者、会话、方式集、保障等级、`AssuranceFromIDP`、认证时刻、后端名、挑战方案名、提供方、冒充范围与属性集；后端名与挑战方案名由网关按校验后端与凭据载体盖章，不取自后端交出的任何值（[ADR-authn-identity](../../../adr/adr-authn-identity.md)）。没有角色，没有租户；属性集对每个校验后端都是可选的，承载宿主与 IdP 映射出的业务属性，不承载上述任何类型化事实，所以租户仍取自请求一侧、不从身份派生，成员关系是表而不是属性。注册验证状态也不在字段集里：它不是认证事实，请求期由 `SignupVerification.SignupStateOf` 与 `GET B/me` 活读，不复制进身份、会话或访问令牌。
+**身份以账户为中心，不带归属。** 身份的字段集是封闭的：账户、实际操作者、会话、方式集、保障等级、`AssuranceFromIDP`、认证时刻、后端名、挑战方案名、提供方、冒充范围、[限定租户](../../../glossary.md)与属性集；后端名与挑战方案名由网关按校验后端与凭据载体盖章，不取自后端交出的任何值（[ADR-authn-identity](../../../adr/adr-authn-identity.md)）。没有角色；租户只以冒充范围与限定租户两种限制出现，它们收窄身份能进入的租户，不表示账户与租户的关系（[ADR-authn-bound-tenant](../../../adr/adr-authn-bound-tenant.md)）。属性集对每个校验后端都是可选的，承载宿主与 IdP 映射出的业务属性，不承载上述任何类型化事实，所以租户解析仍取自请求一侧、不从身份派生，成员关系是表而不是属性。注册验证状态也不在字段集里：它不是认证事实，请求期由 `SignupVerification.SignupStateOf` 与 `GET B/me` 活读，不复制进身份、会话或访问令牌。
 
 **`Account()` 与生效主体是同一个值，不设两个字段**：它是授权与审计把这次请求当作“谁的请求”的账户，冒充时就是被冒充者。`Actor()` 是实际操作者，不冒充时与 `Account()` 相同。身份是单一的，没有第二份“被冒充者身份”：下游每一层读哪一个账户由方法名显式给出。
 
@@ -193,6 +194,7 @@ type Principal struct {
     IDPAssured bool              // 多因素等级来自企业 IdP 的声明而不是本地验证过的因素；为真时 Assurance 必为 AssuranceMulti、Provider 必非空
     AuthTime   time.Time         // 最近一次交互式认证的时刻；口令表凭据每个请求都是一次认证，取此刻
     Scope      string            // 冒充限定的租户标识；其余为空
+    BoundTenant string           // 限定租户的标识；不限定时为空，冒充时必为空
     Provider   string            // 企业 SSO 提供方标识（UUID 文本）；其余为空
     Attributes map[string]string // 界限见属性集的界限
 }
@@ -410,6 +412,7 @@ classDiagram
         +IDPAssured bool
         +AuthTime time.Time
         +Scope string
+        +BoundTenant string
         +Provider string
         +Attributes map
     }
@@ -775,6 +778,7 @@ type Provisioner interface {
 | 属性集的分项上限与检查，账户与会话载荷里的 `idp.*` 各一份上限，合计低于盖章处的总上限 | 已实现 | `pkg/authn/internal/model/bounds.go` `CheckAccountAttributes`、`CheckIDPAttributes`、`TruncateUTF8`；`pkg/authn/gate/attribute_bounds_test.go` |
 | 路由共用部件：问题码与 `Fail` 一类、`Decode`、`Wrap`、`AllowCallback`，与测试用的 `Mounter` | 已实现 | `pkg/authn/internal/mount/problem.go`；`pkg/authn/internal/mount/decode.go`；`pkg/authn/internal/mount/wrap.go`；`pkg/authn/internal/mount/mounttest/mounttest.go` |
 | 身份的类型化字段与责任键 | 已实现 | `pkg/authn/internal/identity/identity.go` `Identity`、`New`、`Key`、`Satisfies`；`pkg/authn/identity.go` `Identity` |
+| 限定租户：`Principal.BoundTenant`、`Identity.BoundTenant` 与网关的出口检查 | 未实现 | — |
 | 身份的上下文承载：无回退、注入口不导出 | 已实现 | `pkg/authn/internal/identity/identity.go` `With`、`From`；`pkg/authn/identity.go` `FromContext` |
 | 访问级别 `Access` 的承载与 `AccessFromContext` | 已实现 | `pkg/authn/internal/identity/identity.go` `WithAccess`、`AccessFrom`；`pkg/authn/identity.go` `AccessFromContext`；`pkg/authn/gate/serve.go` `admit` |
 | 根包依赖守卫 `deps_test.go` | 已实现 | `pkg/authn/deps_test.go`；`pkg/authn/internal/model/deps_test.go` |

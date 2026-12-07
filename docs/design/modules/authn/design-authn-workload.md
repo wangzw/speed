@@ -10,7 +10,7 @@
 
 - **令牌交换 grant。** 向令牌端点登记 `urn:ietf:params:oauth:grant-type:token-exchange` 的处理器（登记点见 [design-authn-token](design-authn-token.md)）。
 - **身份令牌的校验。** 签发方取自配置，签名、签发方、受众、有效期与算法由本模块核对；签发方的发现文档（[REF-openid-connect-discovery](../../../references.md)）与 JWKS（[REF-rfc7517](../../../references.md)）经受限出站客户端取得。
-- **承接与绑定。** 把校验过的事实交给宿主交付的 `WorkloadResolver`，按它交回的服务账户建 `workload` 种会话，把交回的属性写进会话载荷。
+- **承接与绑定。** 把校验过的事实交给宿主交付的 `WorkloadResolver`，按它交回的服务账户建 `workload` 种会话，把交回的属性与[限定租户](../../../glossary.md)写进会话（[ADR-authn-bound-tenant](../../../adr/adr-authn-bound-tenant.md)）。
 - **签发。** 经 `Tokens.Issue` 签出一枚访问令牌，方式 `workload`，单因素，没有刷新令牌。
 
 ### 非职责
@@ -51,6 +51,7 @@ type Workload struct {
 type WorkloadGrant struct {
     Account    AccountID
     Attributes map[string]string // 绑定到这次访问的事实；键不带前缀
+    BoundTenant string           // 限定租户的标识；空表示不限定
 }
 
 // WorkloadResolver 由宿主排他交付，authn.workload 把它当必需依赖。
@@ -64,6 +65,7 @@ type WorkloadResolver interface {
 - 同一个签发方为它服务的全部仓库签发令牌：受众相符只说明令牌是签给本系统的，不说明它来自哪个仓库，分辨由挂钩完成。
 - `Attributes` 的键匹配 `^[a-z0-9][a-z0-9._-]*$`，本模块加上前缀 `authn.workload.` 写进会话载荷；前缀加键至多 48 字节，值至多 128 字节，至多 8 项。越界是宿主的缺陷：这次交换答 `temporarily_unavailable`，记 Error。
 - 带这枚访问令牌的请求，身份的属性集里有这些键（[design-authn-token](design-authn-token.md) 的构造 `Principal`），宿主据此把访问限定在这次运行上。
+- `BoundTenant` 是租户的内部标识，宿主按自己的状态定，例如一次运行所属项目的租户。本模块只复核它具有租户标识的格式，不核对租户是否存在、服务账户是不是成员：进入租户时由准入层逐个请求核对。格式不符是宿主的缺陷，处置同属性越界。
 
 ### 配置
 
@@ -188,9 +190,9 @@ type issuerState struct {
 3. 第一次用到这个签发方时经 `oidc.NewProvider` 取发现文档，失败答 `temporarily_unavailable`，不保留失败的结果。
 4. 以 go-oidc 的校验器验签并核对 `iss` 与 `exp`，算法限于该签发方的 `algorithms`，客户端标识的核对关闭；之后本模块自己核对 `aud` 与 `audiences` 有交集、`sub` 非空。
 5. 调 `WorkloadResolver.Resolve`。
-6. 核对交回的账户是启用的服务账户、属性在界限之内。
-7. `Sessions.Create`：`workload` 种，方式 `[workload]`，`AssuranceSingle`，认证时刻取现在，属性加前缀，`Client` 取请求的来源地址与用户代理，`AbsoluteTTL` 取 `access-ttl`。
-8. `Tokens.Issue`：`ClientID` 取账户标识，`TTL` 取同一个 `access-ttl`。
+6. 核对交回的账户是启用的服务账户、属性在界限之内、`BoundTenant` 为空或具有租户标识的格式。
+7. `Sessions.Create`：`workload` 种，方式 `[workload]`，`AssuranceSingle`，认证时刻取现在，属性加前缀，`BoundTenant` 取交回的限定租户，`Client` 取请求的来源地址与用户代理，`AbsoluteTTL` 取 `access-ttl`。
+8. `Tokens.Issue`：`ClientID` 取账户标识，`BoundTenant` 同上，`TTL` 取同一个 `access-ttl`。
 9. 写审计；应答。
 
 第 7 步之后失败即撤销刚建的会话，原因 `issue-failed`。被拒的交换写审计 `authn.workload.exchange`，结果是被拒的类别，取值与明细见 [design-authn-events](design-authn-events.md)。
@@ -232,5 +234,5 @@ type issuerState struct {
 |---|---|---|
 | 令牌交换 grant 与请求字段的核对 | 未实现 | — |
 | 签发方配置、发现文档、远程密钥集与未知 `kid` 的限频 | 未实现 | — |
-| `WorkloadResolver` 与属性的绑定 | 未实现 | — |
+| `WorkloadResolver` 与属性、限定租户的绑定 | 未实现 | — |
 | `workload` 种会话与方式 `workload` | 未实现 | — |
