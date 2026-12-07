@@ -8,7 +8,7 @@
 
 本能力交付**面向分布式部署的作业执行**：一件要在稍后的某个时刻做、或要离开当前请求路径在别处做的活，落成一条持久的作业记录，由任一在运行的副本认领并执行。同一张作业表承载三类需求：**定时一次**（在一个远期的时刻做一件事）、**周期**（每隔一段做一次）、**异步执行**（把一件耗时的活推迟到请求路径之外）。提交侧只依赖提交接口 `Queue`，执行侧由业务模块登记 `Handler`。
 
-根包 `pkg/jobs` 是接口包与公共类型，不登记模块。队列与登记接口由 `pkg/jobs/db` 排他交付，它持一张作业表并组织消费者。周期调度由 `pkg/jobs/scheduler` 承担，它按业务模块声明的 `Schedule` 在 tick 上入队（[ADR-jobs-packaging](../../../adr/adr-jobs-packaging.md)）。
+根包 `pkg/jobs` 是接口包与公共类型，不登记模块。队列与登记接口由 `pkg/jobs/db` 排他交付，它持一张作业表并组织消费者。周期调度由 `pkg/jobs/scheduler` 承担，它按业务模块声明的 `Schedule` 在 tick 上入队（[ADR-jobs-packaging](../../../adr/adr-jobs-packaging.md)）。在调用方事务里入队的接口由接口包 `pkg/jobs/txqueue` 声明，同样由 `pkg/jobs/db` 排他交付：作业行写进调用方的事务，与调用方的改动同成同败（[ADR-jobs-transactional-enqueue](../../../adr/adr-jobs-transactional-enqueue.md)）。
 
 ### 非职责
 
@@ -138,15 +138,30 @@ var (
 
 `Schedule` 是业务模块在 `Resources` 里声明的周期任务，由 `jobs.scheduler` 消费；字段语义见下一节的取材域裁定与 [jobs.scheduler](design-jobs-scheduler.md)。
 
+接口包 `pkg/jobs/txqueue` 声明在调用方事务里入队的接口：
+
+```go
+// 功能标识为 (*txqueue.Queue)(nil)。
+type Queue interface {
+    Enqueue(tx *gorm.DB, t jobs.Task, opts ...jobs.EnqueueOption) (jobs.JobID, error)
+}
+
+var ErrNoTransaction error // 会话不在事务中
+var ErrOtherDatabase error // 事务不在交付的连接池上
+```
+
+`txqueue.Queue` 约束的主体是每个交付它的队列模块。`Enqueue` 把作业行写在 `tx` 自己的会话上、在 `tx` 的上下文下，随调用方的语句一同提交或回滚：调用方回滚，作业不存在；调用方提交之后，作业才可被认领。`tx` 不在事务中以 `ErrNoTransaction` 拒绝，不出自交付句柄的连接池以 `ErrOtherDatabase` 拒绝，都什么也不写；判据与事件发件箱的 `Outbox.Stage` 相同（见 [outbox](../event/design-event-outbox.md)）。格式校验、`ErrNoHandler`、`ErrNotRunning`、幂等键与入队选项的语义与 `jobs.Queue.Enqueue` 相同，租户取自 `tx` 的上下文。
+
 ### 登记单元与名字
 
 | 包 | 模块名 | 交付 | 排他 |
 |---|---|---|---|
 | `pkg/jobs` | 不登记 | `Queue`、`Handlers`、`Handler`、`Task`、`Job`、`JobID`、`Status`、`Priority`、`Result`、`ProgressFn`、`Schedule`、`EnqueueOption`、`NewEnqueueOptions` 与 `With*` 构造函数、常量与哨兵 | — |
-| `pkg/jobs/db` | `jobs.db` | `(*jobs.Queue)(nil)`、`(*jobs.Handlers)(nil)` | 两者都排他 |
+| `pkg/jobs/txqueue` | 不登记 | `Queue`、`ErrNoTransaction`、`ErrOtherDatabase` | — |
+| `pkg/jobs/db` | `jobs.db` | `(*jobs.Queue)(nil)`、`(*jobs.Handlers)(nil)`、`(*txqueue.Queue)(nil)` | 三者都排他 |
 | `pkg/jobs/scheduler` | `jobs.scheduler` | 不交付功能接口，只 tick 并入队 | — |
 
-模块名照顶层能力：裸名 `jobs`，叶子 `jobs.<名>`，配置与设置的命名空间取同一个取值（对照 `kv`/`kv.redis`、`event`/`event.nats`）。`jobs.db` 同时排他交付提交接口与登记接口，使一个进程里恰好一个队列后端生效；`jobs.scheduler` 不交付任何功能接口，取用 `Queue`（入队）、`Handlers`（`Start` 经 `Registered` 校验声明类型）与 `tenant.Catalog`（按名册逐租户展开）。
+模块名照顶层能力：裸名 `jobs`，叶子 `jobs.<名>`，配置与设置的命名空间取同一个取值（对照 `kv`/`kv.redis`、`event`/`event.nats`）。`jobs.db` 同时排他交付提交接口、事务内的提交接口与登记接口，使一个进程里恰好一个队列后端生效；`jobs.scheduler` 不交付任何功能接口，取用 `Queue`（入队）、`Handlers`（`Start` 经 `Registered` 校验声明类型）与 `tenant.Catalog`（按名册逐租户展开）。
 
 ### 周期声明与取材域
 
@@ -157,6 +172,7 @@ var (
 ### 对外接口
 
 - `Queue`、`Handlers`、`Handler`、`Task`、`Job`、`JobID`、`Status` 及其闭集与 `Terminal`、`Priority`、`Result`、`ProgressFn`、`Schedule`、`EnqueueOption` 与 `NewEnqueueOptions` 及 `With*` 构造函数的字段与方法集，以及本能力的全部哨兵，是对调用方的接口。加方法、改签名或改字段名对实现了接口的队列模块与取用它们的调用方都是不兼容变更。
+- `txqueue.Queue` 的方法集、`ErrNoTransaction` 与 `ErrOtherDatabase`，以及“作业行随调用方的事务提交或回滚”这条语义，是接口包 `pkg/jobs/txqueue` 对调用方的接口。
 - `Task` 的字段语义：`Type` 对应某个已登记 `Handler` 的 `Type()`，`Payload` 对 `pkg/jobs` 不透明，`IdempotencyKey` 非空时使 `Enqueue` 幂等。`Job` 的字段语义、`Status` 的闭集与 `Terminal` 的判定同属接口。
 - **`Schedule` 的结构**：`Key` 全局唯一、`Type` 必须与某个已登记 handler 的 `Type()` 相同、`Interval > 0`；改这些字段使既有声明成为坏声明。
 - **宿主可见的接口**：模块名 `jobs.db`、`jobs.scheduler`，配置与设置的命名空间 `jobs.db`、`jobs.scheduler` 及其输入项，表名 `jobs`。改动它们是宿主可见的破坏性变更。
@@ -170,8 +186,10 @@ var (
 | `ErrInvalidTask` | `pkg/jobs` | `Task` 的格式不合法（例如 `Type` 为空） |
 | `ErrNoHandler` | `pkg/jobs` | `Enqueue` 遇一个没有已登记 handler 的 `Type`，拒绝且不写行 |
 | `ErrNotRunning` | `pkg/jobs` | 队列未在运行（`Start` 之前 / `Stop` 之后） |
+| `ErrNoTransaction` | `pkg/jobs/txqueue` | 交给 `txqueue.Queue.Enqueue` 的会话不在事务中，什么都不写 |
+| `ErrOtherDatabase` | `pkg/jobs/txqueue` | 交给 `txqueue.Queue.Enqueue` 的事务不出自交付句柄的连接池，什么都不写 |
 
-调用方以 `errors.Is` 判别，包裹一律用 `%w`。哨兵定义在根包，消费者用同一个身份判别队列模块答出的错误。
+调用方以 `errors.Is` 判别，包裹一律用 `%w`。哨兵定义在接口包，消费者用同一个身份判别队列模块答出的错误。
 
 ## 依赖
 
@@ -184,12 +202,13 @@ var (
 | `pkg/event` | `jobs.db`（可选）：终态事件 `jobs.job.succeeded`、`jobs.job.dead_letter`、`jobs.job.cancelled` |
 | `pkg/settings` | `jobs.db`（可选）：运行期可调的轮询间隔、认领批量、认领期限与两个退避边界 |
 | `pkg/log` | `jobs.db` 与 `jobs.scheduler`（可选）：诊断 |
+| GORM | `pkg/jobs/txqueue`：事务会话的类型；`jobs.db`：写行与认领的语句 |
 
-**根包不 import 任何上层功能目录。** 它只依赖标准库，位置与 `pkg/kv`、`pkg/event` 同级，任何要交活的模块都能只依赖 `pkg/jobs` 的提交接口而不背上存储与租户。方向是调用方 import `pkg/jobs` 根包，根包不 import 调用方。**本能力不引入新的第三方依赖**：根包只用标准库，`jobs.db` 经 `pkg/db` 触达存储、经 `pkg/tenant` 取租户作用域，两者都是仓库既有的依赖。`jobs.scheduler` 只经 `Queue` 接口入队，不 import `jobs.db` 的实现。
+**根包不 import 任何上层功能目录。** 它只依赖标准库，位置与 `pkg/kv`、`pkg/event` 同级，任何要交活的模块都能只依赖 `pkg/jobs` 的提交接口而不背上存储与租户。方向是调用方 import `pkg/jobs` 根包，根包不 import 调用方。**本能力不引入新的第三方依赖**：根包只用标准库，`jobs.db` 经 `pkg/db` 触达存储、经 `pkg/tenant` 取租户作用域，两者都是仓库既有的依赖。`jobs.scheduler` 只经 `Queue` 接口入队，不 import `jobs.db` 的实现。接口包 `pkg/jobs/txqueue` 只依赖根包与 GORM（[REF-gorm](../../../references.md)），在事务里入队的模块才 import 它。
 
 ## UML 图
 
-本能力的结构是两个接口、一个资源类型与它们的实现之间的关系。图里看不出的约束：`Queue` 与 `Handlers` 由同一个模块 `jobs.db` **排他**交付，`jobs.scheduler` 不交付任何功能接口；`Schedule` 不由任何实现模块定义，它是业务模块放进自己 `Resources` 的声明，消费者是 `jobs.scheduler`；排他性由描述符声明、由消解阶段裁定，不是类型之间的关系。
+本能力的结构是提交、事务内提交与登记三个接口、一个资源类型与它们的实现之间的关系。图里看不出的约束：`Queue`、`TxQueue`（即 `txqueue.Queue`）与 `Handlers` 由同一个模块 `jobs.db` **排他**交付，`jobs.scheduler` 不交付任何功能接口；`Schedule` 不由任何实现模块定义，它是业务模块放进自己 `Resources` 的声明，消费者是 `jobs.scheduler`；排他性由描述符声明、由消解阶段裁定，不是类型之间的关系。
 
 ```mermaid
 classDiagram
@@ -198,6 +217,10 @@ classDiagram
         +Enqueue(ctx, t, opts) JobID
         +Get(ctx, id) *Job
         +Cancel(ctx, id)
+    }
+    class TxQueue {
+        <<interface>>
+        +Enqueue(tx, t, opts) JobID
     }
     class Handlers {
         <<interface>>
@@ -227,6 +250,9 @@ classDiagram
     Queue ..> Job
     Queue ..> JobID
     Queue ..> EnqueueOption
+    TxQueue ..> Task
+    TxQueue ..> JobID
+    TxQueue ..> EnqueueOption
     Handlers ..> Handler
     Handler ..> Job
     Handler ..> Result
@@ -237,6 +263,7 @@ classDiagram
     Job ..> Result
     dbQueue ..|> Queue
     dbQueue ..|> Handlers
+    dbQueue ..|> TxQueue
     scheduler ..> Queue
     scheduler ..> Handlers
     scheduler ..> Schedule
@@ -296,7 +323,7 @@ stateDiagram-v2
 
 ## 核心算法与流程
 
-**提交一次作业。** 调用方构造 `Task` 并经 `Enqueue` 交来；实现校验格式、从 `ctx` 解析租户、把入队参数落成作业行的各列，写下一行并返回 `JobID`。`IdempotencyKey` 非空时以 `(tenant_id, idempotency_key)` 唯一索引收敛重复提交：重复的 `Enqueue` 返回既有作业的 `JobID`。无租户的上下文以租户的错误拒绝。
+**提交一次作业。** 调用方构造 `Task` 并经 `Enqueue` 交来；实现校验格式、从 `ctx` 解析租户、把入队参数落成作业行的各列，写下一行并返回 `JobID`。`IdempotencyKey` 非空时以 `(tenant_id, idempotency_key)` 唯一索引收敛重复提交：重复的 `Enqueue` 返回既有作业的 `JobID`。无租户的上下文以租户的错误拒绝。经 `txqueue.Queue` 提交时，同样的一行写在调用方的事务里，读回既有作业也在这个事务里进行；调用方提交之前，这一行对认领不可见。
 
 **认领与执行。** 消费者在自己的协程上按 `poll-interval` 读作业表，用一条语句认领至多 `claim-batch` 行到期的作业，写下认领者与到期时刻，然后逐个执行：先经 `tenant.Catalog.Enter(ctx, id)` 进入作业所属租户，再把作业交给按 `Type` 找出的 `Handler`，在 `Timeout` 之内跑 `Handle`。执行成功进终态 `succeeded` 并记下 `Result`；失败则按退避重排或进 `dead_letter`（细则见 [jobs.db](design-jobs-db.md)）。
 
@@ -311,6 +338,7 @@ stateDiagram-v2
 | 语义 | 归属 | 概要 |
 |---|---|---|
 | 提交侧幂等 | [jobs.db](design-jobs-db.md) | `IdempotencyKey` 非空时 `(tenant_id, idempotency_key)` 唯一；重复 `Enqueue` 返回既有 `JobID` |
+| 事务内入队 | [jobs.db](design-jobs-db.md) | 作业行写在调用方事务的会话上，随它提交或回滚；提交之前不可被认领 |
 | 认领与租约 | [jobs.db](design-jobs-db.md) | 一条语句取至多 `claim-batch` 行到期作业，按优先级降序、`available_at` 升序、跨租户轮转取，写下认领者与到期时刻；行锁裁定并发认领 |
 | 至少一次与使用方幂等 | [jobs.db](design-jobs-db.md) | 作业至少执行一次；重复执行不重放结果，由使用方按 `IdempotencyKey` 自行幂等 |
 | 崩溃恢复 | [jobs.db](design-jobs-db.md) | 认领到期后由别的副本接手，遗留的 `running` 行照此处置 |
@@ -334,6 +362,9 @@ stateDiagram-v2
 | `Get` 或 `Cancel` 点名本租户看不见的作业 | `ErrJobNotFound`，未知 id、他人租户的 id、已不可见的 id 不作区分，不泄露存在性 |
 | 队列未在运行 | `ErrNotRunning`（`Start` 之前 / `Stop` 之后） |
 | `Enqueue` 的 `Type` 没有已登记的 handler | 以 `ErrNoHandler` 拒绝，不写行 |
+| 交给 `txqueue.Queue.Enqueue` 的会话不在事务中 | `ErrNoTransaction`，什么都不写 |
+| 交给 `txqueue.Queue.Enqueue` 的事务不出自交付句柄的连接池 | `ErrOtherDatabase`，什么都不写 |
+| 调用方的事务回滚 | 事务里入队的作业随之不存在，不会被认领 |
 | `Handle` 返回错误，`Attempts` 未超过 `MaxRetries` | 作业进 `retrying`，退避到期后重新可被认领 |
 | `Handle` 返回错误，`Attempts` 超过 `MaxRetries` | 作业进终态 `dead_letter` |
 | 单次执行超过 `Timeout` | 按一次失败处置，进入退避或 `dead_letter` |
@@ -344,6 +375,7 @@ stateDiagram-v2
 ## 并发与事务边界
 
 - **提交接口可被多个协程并发调用。** 每次 `Enqueue` 是一行插入，幂等由唯一索引裁定，一个调用不阻塞另一个。
+- **事务内入队在调用方的事务里、调用方的连接上写行**，不取别的连接；这一行的锁与可见性随调用方的事务（细则见 [jobs.db](design-jobs-db.md)）。
 - **认领由一条语句裁定。** PostgreSQL 上认领对取到的行加锁并跳过另一个认领正锁着的行，SQLite 上一次只有一个写者、认领语句本身即原子；两种方言共用同一条代码路径（细则见 [jobs.db](design-jobs-db.md)）。
 - **执行不持有认领语句的事务与连接。** 消费者认领之后在事务之外执行 `Handle`，执行期间占的是自己的协程。
 - **执行一个作业前先进入它的租户。** 作业在 `tenant.Catalog.Enter(ctx, id)` 之后的上下文里跑，模型内嵌的 `tenant.Model` 使语句落在该租户作用域内。
@@ -353,7 +385,7 @@ stateDiagram-v2
 
 ## 扩展点
 
-**新增一种队列后端。** 一个模块实现 `Queue` 与 `Handlers` 两个接口并各排他交付，持自己的存储与认领机制，`pkg/jobs/db` 是默认实现。拒绝的条件是：根包必须保持接口包的身份、不登记模块；同一个功能标识 `(*jobs.Queue)(nil)` 或 `(*jobs.Handlers)(nil)` 上同时纳入两个实现时，在消解阶段以排他冲突失败。
+**新增一种队列后端。** 一个模块实现 `Queue` 与 `Handlers` 两个接口并各排他交付，持自己的存储与认领机制，`pkg/jobs/db` 是默认实现。作业表与业务数据同在交付的库里的后端才交付 `txqueue.Queue`；不交付它的后端被纳入时，取用它的模块在消解阶段因依赖不满足而失败。拒绝的条件是：根包必须保持接口包的身份、不登记模块；同一个功能标识 `(*jobs.Queue)(nil)` 或 `(*jobs.Handlers)(nil)` 上同时纳入两个实现时，在消解阶段以排他冲突失败。
 
 **新增一种触发方式。** 触发是入队的另一种来路：一个模块取用 `Queue`，按它自己的规则（cron 表达式、外部事件、命令行动作）入队，`jobs.scheduler` 是周期触发的默认实现。新的触发方式不修改根包，也不修改 `jobs.db`：它只依赖提交接口。
 
@@ -362,5 +394,6 @@ stateDiagram-v2
 | 能力 | 状态 | 代码 |
 |---|---|---|
 | 接口与根包类型（`Queue`、`Handlers`、`Handler`、`Task`、`Job`、`JobID`、`Status`、`Priority`、`Result`、`ProgressFn`、`Schedule`、`EnqueueOption`、`NewEnqueueOptions` 与 `With*` 构造函数、常量与哨兵） | 已实现 | `pkg/jobs/jobs.go` `Queue`、`Handlers`、`Handler`、`Task`、`Job`、`JobID`、`Status`、`Priority`、`Result`、`ProgressFn`、`EnqueueOption`、`NewEnqueueOptions`、`WithPriority`、`WithDelay`、`WithScheduledAt`、`WithMaxRetries`、`WithTimeout` 及哨兵；`pkg/jobs/schedule.go` `Schedule` |
+| 事务内入队的接口包 `pkg/jobs/txqueue` 与 `jobs.db` 对它的交付 | 未实现 | — |
 | 作业队列与登记接口 `jobs.db` | 已实现 | `pkg/jobs/db/jobs.go` `Module`、`ModuleName`、`Register`、`Registered`；`pkg/jobs/db/store.go` `Enqueue`、`Get`、`Cancel`；`pkg/jobs/db/loop.go` `pass`、`claim`、`execute`、`settle`；`pkg/jobs/db/config.go` `schema`、`readSettings`；`pkg/jobs/db/tunables.go` `settingsSchema`、`retryAfter`；`pkg/jobs/db/migrations` |
 | 周期调度 `jobs.scheduler` | 已实现 | `pkg/jobs/scheduler/scheduler.go` `Module`、`ModuleName`、`collectSchedules`、`validate`、`tickOnce`、`windowStart`、`windowKey`；`pkg/jobs/scheduler/config.go` `schema`、`readSettings` |
