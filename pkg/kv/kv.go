@@ -35,7 +35,8 @@ type KV interface {
 	IncrByFloatWithTTL(ctx context.Context, key string, delta float64, ttl time.Duration) (float64, error)
 
 	// CompareAndSwap replaces the value under key with newVal only if the current value equals old,
-	// and reports whether the swap happened.
+	// and reports whether the swap happened. A swap that happens keeps the key's expiry: the key
+	// still expires at the instant it was given, neither later nor never.
 	CompareAndSwap(ctx context.Context, key string, old, newVal []byte) (bool, error)
 
 	// SetIfAbsent stores value under key with ttl as its expiry, only if the key is missing or
