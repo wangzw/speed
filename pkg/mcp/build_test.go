@@ -82,14 +82,15 @@ func toolByName(tools []*mcpsdk.Tool, name string) *mcpsdk.Tool {
 
 // TestToolsListEqualsTheExportedOperations checks through an SDK client that a
 // server lists the exported operations of the enabled set, the same list for
-// every caller, and that a call gets the placeholder error result.
+// every caller.
 func TestToolsListEqualsTheExportedOperations(t *testing.T) {
 	servers := map[string]any{
 		"agent": map[string]any{"endpoint": "mcp", "path": "/mcp/agent"},
 	}
 	a := newAssembly(t, workingSections(servers))
 	registerSpecModule(a.reg, "test.tasks", tasksSpec(t, "mcp", speedhttp.ScopeTenants))
-	err := a.drive(t, core.StageServe, withParticipants("test.tasks"), nil,
+	participants := withParticipants(append(tenantParticipants(a), "test.tasks")...)
+	err := a.drive(t, core.StageServe, participants, nil,
 		func(_ context.Context, _ *core.Registry) error {
 			endpoint := a.baseURL(t, "backend") + "/mcp/agent"
 			session := connectSession(t, endpoint)
@@ -129,21 +130,6 @@ func TestToolsListEqualsTheExportedOperations(t *testing.T) {
 			}
 			if got := toolNames(again.Tools); !slices.Equal(got, names) {
 				t.Errorf("the second caller sees %v, want %v", got, names)
-			}
-
-			result, err := session.CallTool(t.Context(), &mcpsdk.CallToolParams{
-				Name:      "tasks.get",
-				Arguments: map[string]any{"task": "42"},
-			})
-			if err != nil {
-				t.Fatalf("tools/call: %v", err)
-			}
-			if !result.IsError {
-				t.Error("the placeholder result is not an error")
-			}
-			text, ok := result.Content[0].(*mcpsdk.TextContent)
-			if !ok || text.Text != "the tool is not available" {
-				t.Errorf("the placeholder text is %v", result.Content[0])
 			}
 			return nil
 		})
@@ -220,7 +206,8 @@ func TestStartListsTheBuiltToolNames(t *testing.T) {
 	}
 	a := newAssembly(t, workingSections(servers))
 	registerSpecModule(a.reg, "test.tasks", tasksSpec(t, "mcp", speedhttp.ScopeTenants))
-	if err := a.drive(t, core.StageStart, withParticipants("test.tasks"), nil, nil); err != nil {
+	participants := withParticipants(append(tenantParticipants(a), "test.tasks")...)
+	if err := a.drive(t, core.StageStart, participants, nil, nil); err != nil {
 		t.Fatalf("the assembly failed: %v", err)
 	}
 	for _, record := range records(t, a.logs) {

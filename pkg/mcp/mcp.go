@@ -173,10 +173,17 @@ func resolveGate(reg *core.Registry) (authz.Gate, error) {
 	return gate, nil
 }
 
-func startModule(_ context.Context, _ *core.Registry, instance any) error {
+func startModule(_ context.Context, reg *core.Registry, instance any) error {
 	p, ok := instance.(*product)
 	if !ok || p == nil {
 		return nil
+	}
+	reason, err := tenantedTools(reg)
+	if err != nil {
+		return err
+	}
+	if reason != "" {
+		dropTenantedTools(p.servers, p.logger, reason)
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.servers)) {
 		s := p.servers[name]
