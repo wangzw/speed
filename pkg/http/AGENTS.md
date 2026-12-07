@@ -31,6 +31,29 @@ select the endpoint that registered it, or the startup fails with
 `ErrUnclaimedRoute`. Two endpoints claiming one prefix on a listener, `/`
 included, fail the startup as `ErrClaimConflict`.
 
+**A module may hand the entry point an in-process request.** `Dispatcher`
+(taken up with `core.Resolve[http.Dispatcher](reg)`) takes the request, the
+context of the request the caller is serving, and the endpoint whose listener
+should answer it, then runs the request through the same chain a socket
+request takes: the endpoint name only finds the listener, and the path's claim
+selects the endpoint that answers. The request carries the context the socket
+path builds — the injected logger, the `ErrorResponder` and that listener's
+`Draining` signal — and counts as in flight for the drain. An undeclared
+endpoint returns `ErrUnknownEndpoint`; a listener that is not accepting returns
+`ErrNotAccepting`; neither writes the response, so the caller decides how to
+answer its own request. The module delivers the capability exclusively, from
+the same instance as `Router`, so a host that supplies its own instance for
+this module must implement both.
+
+**Every request handed to an endpoint carries an entry record.** `EntryOf`
+reads it: `Entry.Endpoint` is the endpoint the request entered through, and
+`Entry.Derived` says another request derived it through `Dispatch`. Selection
+writes the record of a socket request; a dispatched request inherits the entry
+endpoint of the request it came from, with `Derived` true, and selection does
+not overwrite it. There is no exported writer: the record lives only in the
+request context, and no header or other sender-controlled input reaches it. The
+access log line adds the attribute `entry_endpoint` for a derived request only.
+
 **A `Spec` carries the path its fragment is relative to.** `Endpoint` names the
 logical endpoint; `Prefix`, `Version` and `Scope` are bare segments the reader
 joins into the API root (`api` and `v1` compose `/api/v1`; adding `system`

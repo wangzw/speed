@@ -93,7 +93,7 @@ type Endpoint interface {
 
 **`core` 不会导出这个判定**：它导出的包级函数受架构不变量约束，限于注册表的构造函数、进程级注册表变量、哨兵错误与需要类型参数的泛型封装，判定函数不在其中。本模块这份判定与那条比对测试因而是常设的，不是等上游补齐的临时措施。
 
-本模块排他地交付 `(*Router)(nil)`：两个入口模块同时启用时，登记方无从知道自己登记到了哪一个，而“只能整体取出”对登记没有意义。`(*Dispatcher)(nil)` 同样排他交付：分派经本模块组装的监听，另一个入口模块的分派到不了这些监听。本模块由根包在包初始化时登记，模块名是 `http`（导出为 `ModuleName`），**宿主在命令树上以这个名字点名它**：它排他交付，依赖闭包不替宿主挑，宿主没有写下的入口模块不进参与集，为它预置了实例的除外（见 [core](../design-core.md)）。
+本模块排他地交付 `(*Router)(nil)`：两个入口模块同时启用时，登记方无从知道自己登记到了哪一个，而“只能整体取出”对登记没有意义。`(*Dispatcher)(nil)` 同样排他交付：分派经本模块组装的监听，另一个入口模块的分派到不了这些监听。为它预置实例的宿主，所交实例须同时实现 `Router` 与 `Dispatcher`：只实现其一的实例被 `Supply` 拒收，理由是它缺模块声明的能力，与任何别的预置实例一样。本模块由根包在包初始化时登记，模块名是 `http`（导出为 `ModuleName`），**宿主在命令树上以这个名字点名它**：它排他交付，依赖闭包不替宿主挑，宿主没有写下的入口模块不进参与集，为它预置了实例的除外（见 [core](../design-core.md)）。
 
 **排他声明多数时候并不是冲突真正暴露的地方。** 另一个交付 `Router` 的模块若同样使用 `http` 这个配置命名空间，同名输入项在 `config` 收集清单时就会失败，走不到消解阶段；同名登记更早，`core.Register` 在 `init` 期即 panic。排他声明因而是一条契约陈述，它在两个入口模块各自声明了不相交输入项这种情形下才是实际的拦截点。
 
@@ -846,6 +846,6 @@ gin 的 `*gin.Context` 只在它所属那次请求的处理期间有效：handle
 | 路径作用域与 API 根 | 已实现 | `pkg/http/scope.go` `Scope`、`Scope.Valid`；`pkg/http/surface.go` `Spec.Scope`、`Spec.APIRoot`、`Spec.ResolvePath`；`pkg/http/spec.go` `validateSpecRoot`、`validateDocumentPaths` |
 | operation 声明资源与 OpenAPI 片段生成 | 已实现 | `pkg/http/operation.go` `Operations`、`Operation`、`ProblemDocument`；`pkg/internal/openapigen` `Generate`；`pkg/http/openapigen` `Generate`（给宿主模块的转出口） |
 | 排空信号 | 已实现 | `pkg/http/draining.go` `Draining`、`pkg/http/listener.go` `(*listener).start`、`(*listener).stop` |
-| 进程内分派 `Dispatcher`、`ErrNotAccepting` 与分派请求的在途计数 | 未实现 | — |
-| 接入记录 `Entry`、`EntryOf`，访问记录里派生请求的接入端点 | 未实现 | — |
+| 进程内分派 `Dispatcher`、`ErrNotAccepting` 与分派请求的在途计数 | 已实现 | `pkg/http/dispatcher.go` `Dispatcher`、`(*router).Dispatch`，`pkg/http/errors.go` `ErrNotAccepting`，`pkg/http/listener.go` `(*listener).dispatch`、`inFlight`，`pkg/http/module.go` `Module` |
+| 接入记录 `Entry`、`EntryOf`，访问记录里派生请求的接入端点 | 已实现 | `pkg/http/entry.go` `Entry`、`EntryOf`，`pkg/http/dispatch.go` `(*dispatch).handler`，`pkg/http/accesslog.go` `accessLog` |
 | 工具导出的声明选项 `ExportTool` 与片段里的 `x-speed-mcp` | 未实现 | — |

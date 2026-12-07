@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	nethttp "net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -80,7 +81,10 @@ func fingerprintOf(a answer) replyFingerprint {
 	return replyFingerprint{status: a.status, headers: strings.Join(lines, "\n"), body: a.body}
 }
 
-func probeAssembly(t *testing.T, topology string, v differentialAssembly) (map[string]replyFingerprint, error) {
+// probeRig starts the differential assembly and takes out what both comparisons need: the
+// Dispatcher and the address of the guarded listener, which is where every endpoint of the
+// assembly hangs.
+func probeRig(t *testing.T, topology string, v differentialAssembly) (Dispatcher, string, error) {
 	t.Helper()
 
 	var cfg moduleConfig
@@ -104,7 +108,7 @@ func probeAssembly(t *testing.T, topology string, v differentialAssembly) (map[s
 			c.String(nethttp.StatusOK, "other")
 		}))
 	default:
-		return nil, fmt.Errorf("unknown topology %q", topology)
+		return nil, "", fmt.Errorf("unknown topology %q", topology)
 	}
 	for _, r := range v.routes {
 		steps = append(steps, routeOn("guarded", r[0], r[1], func(c *gin.Context) {
@@ -129,13 +133,26 @@ func probeAssembly(t *testing.T, topology string, v differentialAssembly) (map[s
 		a.mu.Lock()
 		a.finished, a.err = true, err
 		a.mu.Unlock()
-		return nil, err
+		return nil, "", err
 	}
 	r, err := routerFrom(a.reg)
 	if err != nil {
-		return nil, err
+		return nil, "", err
+	}
+	d, err := core.Resolve[Dispatcher](a.reg)
+	if err != nil {
+		return nil, "", fmt.Errorf("taking up the Dispatcher capability: %w", err)
 	}
 	addr, err := boundAddr(r, "guarded")
+	if err != nil {
+		return nil, "", err
+	}
+	return d, addr, nil
+}
+
+func probeAssembly(t *testing.T, topology string, v differentialAssembly) (map[string]replyFingerprint, error) {
+	t.Helper()
+	_, addr, err := probeRig(t, topology, v)
 	if err != nil {
 		return nil, err
 	}
@@ -214,5 +231,87 @@ func TestAnUnauthenticatedAnswerDoesNotDependOnTheAssembledRoutes(t *testing.T) 
 				}
 			})
 		}
+	}
+}
+
+// transportHeaders are added by net/http as it writes a response on the wire and never by the
+// layers or a recorder, so a socket response and a dispatched one are compared without them.
+var transportHeaders = map[string]bool{
+	"Date":           true,
+	"Content-Length": true,
+	"Connection":     true,
+}
+
+func comparableFingerprint(status int, header nethttp.Header, body string) replyFingerprint {
+	names := make([]string, 0, len(header))
+	for name := range header {
+		if transportHeaders[nethttp.CanonicalHeaderKey(name)] {
+			continue
+		}
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	lines := make([]string, 0, len(names))
+	for _, name := range names {
+		lines = append(lines, name+": "+strings.Join(header[name], "\x00"))
+	}
+	return replyFingerprint{status: status, headers: strings.Join(lines, "\n"), body: body}
+}
+
+// TestADispatchedRequestIsAnsweredLikeASocketRequest checks that the same request through the
+// socket and through Dispatch gets the same answer from the same layers. HEAD is left out
+// because net/http suppresses its body on the socket and a recorder does not.
+func TestADispatchedRequestIsAnsweredLikeASocketRequest(t *testing.T) {
+	all := differentialAssembly{
+		name: "all routes",
+		routes: [][2]string{
+			{nethttp.MethodGet, "/m/items"},
+			{nethttp.MethodPost, "/m/items/:id"},
+			{nethttp.MethodGet, "/m/public"},
+			{nethttp.MethodGet, "/m/deep/x/y"},
+		},
+	}
+	methods := []string{
+		nethttp.MethodGet, nethttp.MethodPost, nethttp.MethodDelete, nethttp.MethodOptions,
+	}
+
+	for _, topology := range []string{topologyWithFallback, topologyWithoutFallback} {
+		t.Run(topology, func(t *testing.T) {
+			dispatcher, addr, err := probeRig(t, topology, all)
+			if err != nil {
+				t.Fatalf("the %s assembly did not start: %v", topology, err)
+			}
+			for _, method := range methods {
+				for _, path := range differentialPaths {
+					for _, cred := range differentialCredentials {
+						key := method + " " + path + " (" + cred.name + ")"
+
+						overSocket, err := exchange(context.Background(), method, addr, path, cred.header)
+						if err != nil {
+							t.Fatalf("%s over the socket: %v", key, err)
+						}
+
+						req := httptest.NewRequest(method, path, nil)
+						for name, values := range cred.header {
+							for _, value := range values {
+								req.Header.Add(name, value)
+							}
+						}
+						rec := httptest.NewRecorder()
+						if err := dispatcher.Dispatch(context.Background(), "guarded", rec, req); err != nil {
+							t.Fatalf("%s through Dispatch: %v", key, err)
+						}
+
+						want := comparableFingerprint(overSocket.status, overSocket.header, overSocket.body)
+						got := comparableFingerprint(rec.Code, rec.Header(), rec.Body.String())
+						if got != want {
+							t.Errorf("the answer to %s depends on how the request reached the "+
+								"listener; the same request through Dispatch must be answered by the "+
+								"same layers:\n  socket:   %s\n  dispatch: %s", key, want, got)
+						}
+					}
+				}
+			}
+		})
 	}
 }

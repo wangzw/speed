@@ -123,17 +123,21 @@ func TestPrepareAndNewReadOneSection(t *testing.T) {
 	}
 }
 
-// TestModuleProvidesRouterExclusively pins the delivery declaration.
-func TestModuleProvidesRouterExclusively(t *testing.T) {
+// TestModuleProvidesRouterAndDispatcherExclusively pins the delivery declaration: both
+// capabilities come from the module's one instance, each delivered exclusively.
+func TestModuleProvidesRouterAndDispatcherExclusively(t *testing.T) {
 	provides := Module().Provides
-	if len(provides) != 1 {
+	want := []reflect.Type{reflect.TypeFor[*Router](), reflect.TypeFor[*Dispatcher]()}
+	if len(provides) != len(want) {
 		t.Fatalf("the module declares %d capabilities: %+v", len(provides), provides)
 	}
-	if got := reflect.TypeOf(provides[0].Token); got != reflect.TypeFor[*Router]() {
-		t.Errorf("the capability delivered is %v, and it has to be (*Router)(nil)", got)
-	}
-	if !provides[0].Exclusive {
-		t.Error("Router is delivered without the exclusive claim")
+	for i, typ := range want {
+		if got := reflect.TypeOf(provides[i].Token); got != typ {
+			t.Errorf("capability %d is %v, and it has to be %v", i, got, typ)
+		}
+		if !provides[i].Exclusive {
+			t.Errorf("%v is delivered without the exclusive claim", typ)
+		}
 	}
 }
 
@@ -288,9 +292,10 @@ func TestTheModuleIsRegisteredWithTheProcessRegistryUnderItsName(t *testing.T) {
 			"package registers", len(registered), ModuleName)
 	}
 	provides := registered[0].Provides
-	if len(provides) != 1 || reflect.TypeOf(provides[0].Token) != reflect.TypeFor[*Router]() ||
-		!provides[0].Exclusive {
-		t.Errorf("the registered module provides %+v, want Router, exclusively", provides)
+	if len(provides) != 2 ||
+		reflect.TypeOf(provides[0].Token) != reflect.TypeFor[*Router]() || !provides[0].Exclusive ||
+		reflect.TypeOf(provides[1].Token) != reflect.TypeFor[*Dispatcher]() || !provides[1].Exclusive {
+		t.Errorf("the registered module provides %+v, want Router and Dispatcher, exclusively", provides)
 	}
 }
 

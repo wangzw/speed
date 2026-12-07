@@ -20,7 +20,40 @@ func (f *foreignRouter) Endpoint(name string) (Endpoint, error) {
 
 func (f *foreignRouter) Endpoints() []string { return nil }
 
-var _ Router = (*foreignRouter)(nil)
+func (f *foreignRouter) Dispatch(_ context.Context, endpoint string, _ nethttp.ResponseWriter, _ *nethttp.Request) error {
+	return fmt.Errorf("%w: %q (%s)", ErrUnknownEndpoint, endpoint, f.label)
+}
+
+var (
+	_ Router     = (*foreignRouter)(nil)
+	_ Dispatcher = (*foreignRouter)(nil)
+)
+
+// routerOnly delivers Router and nothing else, standing in for a supplied instance that lacks
+// the Dispatcher capability.
+type routerOnly struct{}
+
+func (routerOnly) Endpoint(name string) (Endpoint, error) {
+	return nil, fmt.Errorf("%w: %q", ErrUnknownEndpoint, name)
+}
+
+func (routerOnly) Endpoints() []string { return nil }
+
+var _ Router = routerOnly{}
+
+// TestSupplyRefusesAnInstanceThatDeliversNoDispatcher checks that an instance supplied for this
+// module must deliver every capability the module declares, Dispatcher included.
+func TestSupplyRefusesAnInstanceThatDeliversNoDispatcher(t *testing.T) {
+	entry := Module()
+	reg := core.New()
+	supplyConfig(reg, moduleConfig{})
+	reg.Register(entry)
+
+	text := wantPanic(t, "supplying a Router without a Dispatcher", func() {
+		reg.Supply(routerOnly{}, entry.Name)
+	})
+	mustContain(t, text, "Dispatcher", "the capability the supplied instance lacks")
+}
 
 type wrappedRouter struct{ *router }
 

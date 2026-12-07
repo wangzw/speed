@@ -104,7 +104,7 @@ func (d *dispatch) handler(localizer i18n.Localizer) nethttp.Handler {
 		}
 		if e != nil {
 			r := c.Request
-			// A record already on the request was written by dispatch and must survive selection.
+			// A record already on the request was written by an in-process Dispatch and must survive selection.
 			if _, ok := EntryOf(r.Context()); !ok {
 				r = r.WithContext(withEntry(r.Context(), Entry{Endpoint: e.settings.name}))
 			}

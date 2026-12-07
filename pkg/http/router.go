@@ -38,7 +38,10 @@ type router struct {
 	logger *slog.Logger
 }
 
-var _ Router = (*router)(nil)
+var (
+	_ Router     = (*router)(nil)
+	_ Dispatcher = (*router)(nil)
+)
 
 func newRouter(listeners []listenerSettings, endpoints []endpointSettings) *router {
 	setReleaseMode()

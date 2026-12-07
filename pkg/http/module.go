@@ -28,7 +28,10 @@ func Module() core.Module {
 			{Token: (*i18n.Localizer)(nil), Optional: true},
 			{Token: (*i18n.Resolver)(nil), Optional: true},
 		},
-		Provides:  []core.Provision{{Token: (*Router)(nil), Exclusive: true}},
+		Provides: []core.Provision{
+			{Token: (*Router)(nil), Exclusive: true},
+			{Token: (*Dispatcher)(nil), Exclusive: true},
+		},
 		Resources: []any{schema(), messageCatalog},
 
 		Prepare: func(_ context.Context, reg *core.Registry) (core.Enablement, error) {
