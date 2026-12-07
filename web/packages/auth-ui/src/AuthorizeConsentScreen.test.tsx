@@ -1092,6 +1092,150 @@ describe('AuthorizeConsentScreen', () => {
     expect(readRequest).toHaveBeenCalledTimes(2)
   })
 
+  it('keeps the retry control focused and busy through a retried read that fails again', async () => {
+    const second = deferred<AuthorizeRequestSummary>()
+    let reads = 0
+    const readRequest = vi.fn(() => {
+      reads += 1
+      return reads === 1
+        ? Promise.reject({ status: 503, code: 'authn.unavailable' })
+        : second.promise
+    })
+    const user = userEvent.setup()
+    renderWithProviders(
+      <AuthorizeConsentScreen
+        request="req-1"
+        operations={operations({ readRequest })}
+        onRedirect={() => undefined}
+      />,
+    )
+    const retry = await screen.findByRole('button', {
+      name: zhCN.authorize.retry,
+    })
+    await user.click(retry)
+    expect(readRequest).toHaveBeenCalledTimes(2)
+    expect(retry).toBeInTheDocument()
+    expect(retry).toHaveFocus()
+    expect(retry).toHaveAttribute('aria-busy', 'true')
+    expect(retry).toHaveAttribute('aria-disabled', 'true')
+    await user.click(retry)
+    await user.keyboard('{Enter}')
+    await user.keyboard(' ')
+    expect(readRequest).toHaveBeenCalledTimes(2)
+    await act(async () => {
+      second.reject({ status: 503, code: 'authn.unavailable' })
+    })
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      zhCN.errors.authn.unavailable,
+    )
+    expect(retry).toBeInTheDocument()
+    expect(retry).toHaveFocus()
+  })
+
+  it('keeps the retry control busy and unavailable while the retried read never resolves', async () => {
+    const second = deferred<AuthorizeRequestSummary>()
+    let reads = 0
+    const readRequest = vi.fn(() => {
+      reads += 1
+      return reads === 1
+        ? Promise.reject({ status: 503, code: 'authn.unavailable' })
+        : second.promise
+    })
+    const user = userEvent.setup()
+    renderWithProviders(
+      <AuthorizeConsentScreen
+        request="req-1"
+        operations={operations({ readRequest })}
+        onRedirect={() => undefined}
+      />,
+    )
+    const retry = await screen.findByRole('button', {
+      name: zhCN.authorize.retry,
+    })
+    await user.click(retry)
+    expect(readRequest).toHaveBeenCalledTimes(2)
+    expect(retry).toBeInTheDocument()
+    expect(retry).toHaveFocus()
+    expect(retry).toHaveAttribute('aria-busy', 'true')
+    expect(retry).toHaveAttribute('aria-disabled', 'true')
+    await user.click(retry)
+    await user.keyboard('{Enter}')
+    await user.keyboard(' ')
+    expect(readRequest).toHaveBeenCalledTimes(2)
+  })
+
+  it('moves focus to the title when a retried read succeeds', async () => {
+    const second = deferred<AuthorizeRequestSummary>()
+    let reads = 0
+    const readRequest = vi.fn(() => {
+      reads += 1
+      return reads === 1
+        ? Promise.reject({ status: 503, code: 'authn.unavailable' })
+        : second.promise
+    })
+    const user = userEvent.setup()
+    renderWithProviders(
+      <AuthorizeConsentScreen
+        request="req-1"
+        operations={operations({ readRequest })}
+        onRedirect={() => undefined}
+      />,
+    )
+    const retry = await screen.findByRole('button', {
+      name: zhCN.authorize.retry,
+    })
+    await user.click(retry)
+    expect(retry).toBeInTheDocument()
+    expect(retry).toHaveAttribute('aria-busy', 'true')
+    await act(async () => {
+      second.resolve(ONE_TENANT)
+    })
+    const heading = await screen.findByRole('heading', {
+      name: zhCN.authorize.title,
+    })
+    await waitFor(() => expect(heading).toHaveFocus())
+    expect(heading).toHaveAttribute('tabindex', '-1')
+    expect(
+      screen.queryByRole('button', { name: zhCN.authorize.retry }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('leaves focus where the viewer moved it through a retried read', async () => {
+    const second = deferred<AuthorizeRequestSummary>()
+    let reads = 0
+    const readRequest = vi.fn(() => {
+      reads += 1
+      return reads === 1
+        ? Promise.reject({ status: 503, code: 'authn.unavailable' })
+        : second.promise
+    })
+    const user = userEvent.setup()
+    renderWithProviders(
+      <>
+        <AuthorizeConsentScreen
+          request="req-1"
+          operations={operations({ readRequest })}
+          onRedirect={() => undefined}
+        />
+        <button type="button">Elsewhere</button>
+      </>,
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.authorize.retry }),
+    )
+    const elsewhere = screen.getByRole('button', { name: 'Elsewhere' })
+    await user.click(elsewhere)
+    expect(elsewhere).toHaveFocus()
+    await act(async () => {
+      second.resolve(ONE_TENANT)
+    })
+    const heading = await screen.findByRole('heading', {
+      name: zhCN.authorize.title,
+    })
+    expect(elsewhere).toHaveFocus()
+    expect(heading).not.toHaveFocus()
+  })
+
   it('renders a decision failure and restores both actions', async () => {
     const decide = vi.fn(() =>
       Promise.reject({ status: 503, code: 'authn.unavailable' }),

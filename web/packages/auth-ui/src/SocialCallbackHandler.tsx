@@ -1,6 +1,6 @@
 /** Resumes a social sign-in at the host's callback route. */
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import Box from '@mui/material/Box'
 import CircularProgress from '@mui/material/CircularProgress'
@@ -19,7 +19,7 @@ import {
 } from './internal/flow-step.js'
 import { FlowExpired } from './internal/flow-expired.js'
 import { retryWaitMs } from './internal/retry-wait.js'
-import { stepKey, useStepFocus } from './internal/step-focus.js'
+import { firstControl, stepKey, useStepFocus } from './internal/step-focus.js'
 import { useFlowDriver } from './internal/use-flow-driver.js'
 
 /** The host supplies the session that resumes the flow, and optionally the
@@ -79,6 +79,7 @@ export function SocialCallbackHandler({
   // Stable identities, read by the mount effect without re-arming it.
   const { fail: failFeedback, reset: resetFeedback } = feedback
   const [failed, setFailed] = useState(false)
+  const [retrying, setRetrying] = useState(false)
   const [flowExpired, setFlowExpired] = useState(false)
   const [absentShown, setAbsentShown] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -131,6 +132,8 @@ export function SocialCallbackHandler({
       // With `absent`, first settle whether any method could have returned
       // here; a failed discovery read keeps the old answer.
       if (session.getSnapshot().state === 'authenticated') {
+        setFailed(false)
+        setRetrying(false)
         if (absent !== undefined) {
           let offers: boolean | null = null
           try {
@@ -155,12 +158,14 @@ export function SocialCallbackHandler({
       } catch (error) {
         failFeedback(errorCodeOf(error), retryWaitMs(error))
         setFailed(true)
+        setRetrying(false)
         return
       }
       if (reply === null) {
         // With `absent`, no redirect/enterprise method means nothing returns
         // to this route and the host's 404 answers; otherwise (or when the
-        // discovery read fails) the failure banner stays.
+        // discovery read fails) the failure banner stays. The retry control
+        // stays busy until that discovery read settles.
         if (absent !== undefined) {
           let offers: boolean | null = null
           try {
@@ -170,24 +175,32 @@ export function SocialCallbackHandler({
           }
           if (offers === false) {
             setAbsentShown(true)
+            setFailed(false)
+            setRetrying(false)
             return
           }
         }
+        setRetrying(false)
         if (onSignInRef.current !== undefined) {
           setFlowExpired(true)
+          setFailed(false)
           return
         }
         failFeedback(NO_FLOW)
         setFailed(true)
         return
       }
-      await driverRef.current.absorb(reply)
+      const absorbed = await driverRef.current.absorb(reply)
+      setRetrying(false)
+      if (absorbed) {
+        setFailed(false)
+      }
     })()
   }, [absent, attempt, session, onSignedIn, failFeedback])
 
   const retry = (): void => {
     resetFeedback()
-    setFailed(false)
+    setRetrying(true)
     setFlowExpired(false)
     setAttempt((value) => value + 1)
   }
@@ -195,11 +208,53 @@ export function SocialCallbackHandler({
   // The step read back after readFlow is a first appearance and moves no
   // focus; a later step does. With no step left, the page's heading takes the
   // dropped focus.
+  const unrenderableStep =
+    driver.step !== null && driver.step.next.kind === 'redirect'
+  const terminalNotice =
+    onSignIn !== undefined && (flowExpired || unrenderableStep)
   const errorHeadingRef = useRef<HTMLHeadingElement>(null)
-  const surfaceRef = useStepFocus(stepKey(driver.step), {
+  const failedSurfaceRef = useRef<HTMLDivElement>(null)
+  const surfaceRef = useStepFocus(terminalNotice ? null : stepKey(driver.step), {
     focusFirstStep: false,
     emptyTarget: errorHeadingRef,
   })
+  const previousRetrying = useRef(false)
+  useLayoutEffect(() => {
+    const wasRetrying = previousRetrying.current
+    previousRetrying.current = retrying
+    if (!wasRetrying || retrying) {
+      return
+    }
+    const active = document.activeElement
+    const dropped =
+      active === null ||
+      active === document.body ||
+      active === document.documentElement ||
+      !(active instanceof HTMLElement) ||
+      !active.isConnected
+    if (terminalNotice) {
+      if (dropped) {
+        errorHeadingRef.current?.focus()
+      }
+      return
+    }
+    if (failed) {
+      if (dropped) {
+        const surface = failedSurfaceRef.current
+        if (surface !== null) {
+          firstControl(surface)?.focus()
+        }
+      }
+      return
+    }
+    const container = surfaceRef.current
+    if (container === null) {
+      return
+    }
+    if (dropped) {
+      firstControl(container)?.focus()
+    }
+  }, [retrying, terminalNotice, failed, surfaceRef])
   // A signup step's field refusals render under their field, not as the banner.
   const failureCode =
     feedback.outcome === null || feedback.outcome.kind !== 'failure'
@@ -219,12 +274,7 @@ export function SocialCallbackHandler({
     return <>{absent}</>
   }
 
-  // A redirect step belongs to the host's navigation, so with the host's exit
-  // it is the same terminal state as a gone flow.
-  const unrenderableStep =
-    driver.step !== null && driver.step.next.kind === 'redirect'
-
-  if (onSignIn !== undefined && (flowExpired || unrenderableStep)) {
+  if (terminalNotice) {
     return (
       <>
         {framed(
@@ -260,6 +310,7 @@ export function SocialCallbackHandler({
       <>
         {framed(
           <Box
+            ref={failedSurfaceRef}
             sx={{
               display: 'flex',
               flexDirection: 'column',
@@ -277,7 +328,11 @@ export function SocialCallbackHandler({
               {t('socialCallback.incompleteTitle')}
             </Typography>
             <ChannelFeedbackRegion feedback={feedback} />
-            <RetryAction label={t('socialCallback.retry')} onClick={retry} />
+            <RetryAction
+              label={t('socialCallback.retry')}
+              busy={retrying}
+              onClick={retry}
+            />
           </Box>,
         )}
       </>

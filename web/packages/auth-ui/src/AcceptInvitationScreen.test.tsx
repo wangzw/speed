@@ -44,10 +44,12 @@ const anonymousActions = {
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>((settle) => {
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((settle, fail) => {
     resolve = settle
+    reject = fail
   })
-  return { promise, resolve }
+  return { promise, resolve, reject }
 }
 
 function invitedSentence(
@@ -1087,6 +1089,304 @@ describe('AcceptInvitationScreen', () => {
       screen.getByRole('button', { name: zhCN.acceptInvitation.retry }),
     )
     expect(readInvitation).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the retry control focused and busy through a retried read that fails again', async () => {
+    const second = deferred<typeof INVITATION>()
+    let reads = 0
+    const readInvitation = vi.fn(() => {
+      reads += 1
+      return reads === 1
+        ? Promise.reject({ status: 503, code: 'authn.unavailable' })
+        : second.promise
+    })
+    const user = userEvent.setup()
+    renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ readInvitation })}
+      />,
+    )
+    const retry = await screen.findByRole('button', {
+      name: zhCN.acceptInvitation.retry,
+    })
+    await user.click(retry)
+    expect(readInvitation).toHaveBeenCalledTimes(2)
+    expect(retry).toBeInTheDocument()
+    expect(retry).toHaveFocus()
+    expect(retry).toHaveAttribute('aria-busy', 'true')
+    expect(retry).toHaveAttribute('aria-disabled', 'true')
+    await user.click(retry)
+    await user.keyboard('{Enter}')
+    await user.keyboard(' ')
+    expect(readInvitation).toHaveBeenCalledTimes(2)
+    await act(async () => {
+      second.reject({ status: 503, code: 'authn.unavailable' })
+    })
+    expect(
+      await screen.findByText(zhCN.errors.authn.unavailable),
+    ).toBeInTheDocument()
+    expect(retry).toBeInTheDocument()
+    expect(retry).toHaveFocus()
+  })
+
+  it('moves focus to the screen heading when a retried read succeeds', async () => {
+    const second = deferred<typeof INVITATION>()
+    let reads = 0
+    const readInvitation = vi.fn(() => {
+      reads += 1
+      return reads === 1
+        ? Promise.reject({ status: 503, code: 'authn.unavailable' })
+        : second.promise
+    })
+    const user = userEvent.setup()
+    renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ readInvitation })}
+      />,
+    )
+    const retry = await screen.findByRole('button', {
+      name: zhCN.acceptInvitation.retry,
+    })
+    await user.click(retry)
+    expect(retry).toBeInTheDocument()
+    expect(retry).toHaveAttribute('aria-busy', 'true')
+    await act(async () => {
+      second.resolve(INVITATION)
+    })
+    const heading = await screen.findByRole('heading', {
+      name: zhCN.acceptInvitation.title,
+    })
+    await waitFor(() => expect(heading).toHaveFocus())
+    expect(heading).toHaveAttribute('tabindex', '-1')
+    expect(
+      screen.queryByRole('button', { name: zhCN.acceptInvitation.retry }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('keeps the retry control busy and unavailable while the retried read never resolves', async () => {
+    const second = deferred<typeof INVITATION>()
+    let reads = 0
+    const readInvitation = vi.fn(() => {
+      reads += 1
+      return reads === 1
+        ? Promise.reject({ status: 503, code: 'authn.unavailable' })
+        : second.promise
+    })
+    const user = userEvent.setup()
+    renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ readInvitation })}
+      />,
+    )
+    const retry = await screen.findByRole('button', {
+      name: zhCN.acceptInvitation.retry,
+    })
+    await user.click(retry)
+    expect(readInvitation).toHaveBeenCalledTimes(2)
+    expect(retry).toBeInTheDocument()
+    expect(retry).toHaveFocus()
+    expect(retry).toHaveAttribute('aria-busy', 'true')
+    expect(retry).toHaveAttribute('aria-disabled', 'true')
+    await user.click(retry)
+    await user.keyboard('{Enter}')
+    await user.keyboard(' ')
+    expect(readInvitation).toHaveBeenCalledTimes(2)
+  })
+
+  it('moves focus to the terminal heading when a retried read lands in the accepted state', async () => {
+    const second = deferred<typeof INVITATION>()
+    let reads = 0
+    const readInvitation = vi.fn(() => {
+      reads += 1
+      return reads === 1
+        ? Promise.reject({ status: 503, code: 'authn.unavailable' })
+        : second.promise
+    })
+    const user = userEvent.setup()
+    renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ readInvitation })}
+        signedIn={true}
+        isMemberOf={() => false}
+      />,
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.acceptInvitation.retry }),
+    )
+    await act(async () => {
+      second.resolve({ ...INVITATION, status: 'accepted' })
+    })
+    const heading = await screen.findByRole('heading', {
+      name: zhCN.acceptInvitation.used.title,
+    })
+    await waitFor(() => expect(heading).toHaveFocus())
+    expect(heading).toHaveAttribute('tabindex', '-1')
+    expect(
+      screen.queryByRole('button', { name: zhCN.acceptInvitation.retry }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('moves focus to the title when a retried read lands in the membership-waiting state', async () => {
+    const second = deferred<typeof INVITATION>()
+    let reads = 0
+    const readInvitation = vi.fn(() => {
+      reads += 1
+      return reads === 1
+        ? Promise.reject({ status: 503, code: 'authn.unavailable' })
+        : second.promise
+    })
+    const user = userEvent.setup()
+    renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ readInvitation })}
+        signedIn={true}
+        isMemberOf={() => undefined}
+      />,
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.acceptInvitation.retry }),
+    )
+    await act(async () => {
+      second.resolve({ ...INVITATION, status: 'accepted' })
+    })
+    expect(
+      await screen.findByText(zhCN.acceptInvitation.loading),
+    ).toBeInTheDocument()
+    const heading = await screen.findByRole('heading', {
+      name: zhCN.acceptInvitation.title,
+    })
+    await waitFor(() => expect(heading).toHaveFocus())
+    expect(document.activeElement).toBe(heading)
+    expect(heading).toHaveAttribute('tabindex', '-1')
+  })
+
+  it('lands on the not-found heading when a retried read answers 404', async () => {
+    const second = deferred<typeof INVITATION>()
+    let reads = 0
+    const readInvitation = vi.fn(() => {
+      reads += 1
+      return reads === 1
+        ? Promise.reject({ status: 503, code: 'authn.unavailable' })
+        : second.promise
+    })
+    const user = userEvent.setup()
+    renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ readInvitation })}
+      />,
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.acceptInvitation.retry }),
+    )
+    await act(async () => {
+      second.reject({ status: 404, code: 'client.http.404' })
+    })
+    const heading = await screen.findByRole('heading', {
+      name: zhCN.acceptInvitation.missing.title,
+    })
+    await waitFor(() => expect(heading).toHaveFocus())
+    expect(heading).toHaveAttribute('tabindex', '-1')
+  })
+
+  it('lands on the unavailable heading when a retried read answers 409', async () => {
+    const second = deferred<typeof INVITATION>()
+    let reads = 0
+    const readInvitation = vi.fn(() => {
+      reads += 1
+      return reads === 1
+        ? Promise.reject({ status: 503, code: 'authn.unavailable' })
+        : second.promise
+    })
+    const user = userEvent.setup()
+    renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ readInvitation })}
+      />,
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.acceptInvitation.retry }),
+    )
+    await act(async () => {
+      second.reject({ status: 409, code: 'authn.invitation_terminal' })
+    })
+    const heading = await screen.findByRole('heading', {
+      name: zhCN.acceptInvitation.unavailable.title,
+    })
+    await waitFor(() => expect(heading).toHaveFocus())
+    expect(heading).toHaveAttribute('tabindex', '-1')
+  })
+
+  it('leaves focus where the viewer moved it through a retried read', async () => {
+    const second = deferred<typeof INVITATION>()
+    let reads = 0
+    const readInvitation = vi.fn(() => {
+      reads += 1
+      return reads === 1
+        ? Promise.reject({ status: 503, code: 'authn.unavailable' })
+        : second.promise
+    })
+    const user = userEvent.setup()
+    renderWithProviders(
+      <>
+        <AcceptInvitationScreen
+          token="tok-1"
+          invitations={operations({ readInvitation })}
+        />
+        <button type="button">Elsewhere</button>
+      </>,
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.acceptInvitation.retry }),
+    )
+    const elsewhere = screen.getByRole('button', { name: 'Elsewhere' })
+    await user.click(elsewhere)
+    expect(elsewhere).toHaveFocus()
+    await act(async () => {
+      second.resolve(INVITATION)
+    })
+    const heading = await screen.findByRole('heading', {
+      name: zhCN.acceptInvitation.title,
+    })
+    expect(elsewhere).toHaveFocus()
+    expect(heading).not.toHaveFocus()
+  })
+
+  it('lands on the member heading when a retried read finds the session already a member', async () => {
+    const second = deferred<typeof INVITATION>()
+    let reads = 0
+    const readInvitation = vi.fn(() => {
+      reads += 1
+      return reads === 1
+        ? Promise.reject({ status: 503, code: 'authn.unavailable' })
+        : second.promise
+    })
+    const user = userEvent.setup()
+    renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ readInvitation })}
+        signedIn={true}
+        isMemberOf={() => true}
+      />,
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.acceptInvitation.retry }),
+    )
+    await act(async () => {
+      second.resolve({ ...INVITATION, status: 'accepted' })
+    })
+    const heading = await screen.findByRole('heading', {
+      name: zhCN.acceptInvitation.member.title.replace('{{tenant}}', 'Acme'),
+    })
+    await waitFor(() => expect(heading).toHaveFocus())
+    expect(heading).toHaveAttribute('tabindex', '-1')
   })
 
   it('renders in the en-US bundle on an English-starting instance', async () => {

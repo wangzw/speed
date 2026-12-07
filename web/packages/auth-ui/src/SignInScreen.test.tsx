@@ -469,6 +469,163 @@ describe('SignInScreen', () => {
     expect(attempts).toBe(2)
   })
 
+  it('keeps the retry control busy and unavailable while the retried discovery read never resolves', async () => {
+    let attempts = 0
+    const harness = makeHarness({
+      [LOGIN_METHODS]: () => {
+        attempts += 1
+        if (attempts === 1) {
+          throw apiError(500, 'authn.unavailable')
+        }
+        return new Promise(() => {})
+      },
+    })
+    const user = userEvent.setup()
+    renderWithProviders(<SignInScreen session={harness.session} />)
+    const retry = await screen.findByRole('button', {
+      name: zhCN.discovery.retry,
+    })
+    await user.click(retry)
+    expect(attempts).toBe(2)
+    expect(retry).toBeInTheDocument()
+    expect(retry).toHaveFocus()
+    expect(retry).toHaveAttribute('aria-busy', 'true')
+    expect(retry).toHaveAttribute('aria-disabled', 'true')
+    await user.click(retry)
+    await user.keyboard('{Enter}')
+    await user.keyboard(' ')
+    expect(attempts).toBe(2)
+  })
+
+  it('keeps the retry control focused through a retried discovery read that fails again', async () => {
+    let rejectSecond!: (reason?: unknown) => void
+    let attempts = 0
+    const harness = makeHarness({
+      [LOGIN_METHODS]: () => {
+        attempts += 1
+        if (attempts === 1) {
+          throw apiError(500, 'authn.unavailable')
+        }
+        return new Promise<AuthnMethodList>((_resolve, reject) => {
+          rejectSecond = reject
+        })
+      },
+    })
+    const user = userEvent.setup()
+    renderWithProviders(<SignInScreen session={harness.session} />)
+    const retry = await screen.findByRole('button', {
+      name: zhCN.discovery.retry,
+    })
+    await user.click(retry)
+    expect(attempts).toBe(2)
+    expect(retry).toBeInTheDocument()
+    expect(retry).toHaveFocus()
+    expect(retry).toHaveAttribute('aria-busy', 'true')
+    await act(async () => {
+      rejectSecond(apiError(500, 'authn.unavailable'))
+    })
+    expect(
+      await screen.findByText(zhCN.errors.authn.unavailable),
+    ).toBeInTheDocument()
+    expect(retry).toBeInTheDocument()
+    expect(retry).toHaveFocus()
+  })
+
+  it('moves focus to the settled heading when a retried discovery read succeeds', async () => {
+    let attempts = 0
+    const harness = makeHarness({
+      [LOGIN_METHODS]: () => {
+        attempts += 1
+        if (attempts === 1) {
+          throw apiError(500, 'authn.unavailable')
+        }
+        return BOTH_FORMS
+      },
+    })
+    const user = userEvent.setup()
+    renderWithProviders(
+      <SignInScreen session={harness.session} mode="register" />,
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.discovery.retry }),
+    )
+    const heading = await screen.findByRole('heading', {
+      name: zhCN.mode.registerTitle,
+    })
+    await waitFor(() => expect(heading).toHaveFocus())
+    expect(document.activeElement).toBe(heading)
+    expect(heading).toHaveAttribute('tabindex', '-1')
+  })
+
+  it('lands on the sign-in form’s first control when a retried discovery read succeeds with sign-up open', async () => {
+    let attempts = 0
+    const harness = makeHarness({
+      [LOGIN_METHODS]: () => {
+        attempts += 1
+        if (attempts === 1) {
+          throw apiError(500, 'authn.unavailable')
+        }
+        return methodList(
+          [
+            { name: 'password', kind: 'form' },
+            { name: 'sms', kind: 'form' },
+          ],
+          { signup: true, signupPassword: true },
+        )
+      },
+    })
+    const user = userEvent.setup()
+    renderWithProviders(<SignInScreen session={harness.session} />)
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.discovery.retry }),
+    )
+    const identifier = await screen.findByLabelText(
+      zhCN.passwordSignIn.identifierLabel,
+    )
+    await waitFor(() => expect(identifier).toHaveFocus())
+    expect(
+      screen.getByRole('button', { name: zhCN.mode.registerEntry }),
+    ).not.toHaveFocus()
+  })
+
+  it('leaves focus where the viewer moved it through a retried discovery read', async () => {
+    let release: (value: AuthnMethodList) => void = () => {}
+    const held = new Promise<AuthnMethodList>((resolve) => {
+      release = resolve
+    })
+    let attempts = 0
+    const harness = makeHarness({
+      [LOGIN_METHODS]: () => {
+        attempts += 1
+        if (attempts === 1) {
+          throw apiError(500, 'authn.unavailable')
+        }
+        return held
+      },
+    })
+    const user = userEvent.setup()
+    renderWithProviders(
+      <>
+        <SignInScreen session={harness.session} />
+        <button type="button">Elsewhere</button>
+      </>,
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.discovery.retry }),
+    )
+    const elsewhere = screen.getByRole('button', { name: 'Elsewhere' })
+    await user.click(elsewhere)
+    expect(elsewhere).toHaveFocus()
+    await act(async () => {
+      release(BOTH_FORMS)
+    })
+    const identifier = await screen.findByLabelText(
+      zhCN.passwordSignIn.identifierLabel,
+    )
+    expect(elsewhere).toHaveFocus()
+    expect(identifier).not.toHaveFocus()
+  })
+
   it('render redirect methods from discovery as buttons that hand over the authorize URL', async () => {
     const harness = makeHarness({
       [LOGIN_START]: () =>
@@ -2520,5 +2677,28 @@ describe('SignInScreen', () => {
         harness.calls.filter((call) => call.path === '/api/v1/auth/flows'),
       ).toHaveLength(1),
     )
+  })
+})
+
+describe('SignInScreen retry fallback with no form method', () => {
+  it('lands on the ready surface’s first control when a retried discovery read has no form method', async () => {
+    let attempts = 0
+    const harness = makeHarness({
+      [LOGIN_METHODS]: () => {
+        attempts += 1
+        if (attempts === 1) {
+          throw apiError(500, 'authn.unavailable')
+        }
+        return methodList([{ name: 'google', kind: 'redirect' }])
+      },
+    })
+    const user = userEvent.setup()
+    renderWithProviders(<SignInScreen session={harness.session} />)
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.discovery.retry }),
+    )
+    const google = await screen.findByRole('button', { name: 'Google' })
+    await waitFor(() => expect(google).toHaveFocus())
+    expect(document.body).not.toHaveFocus()
   })
 })

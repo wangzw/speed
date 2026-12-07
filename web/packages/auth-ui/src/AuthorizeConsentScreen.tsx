@@ -102,6 +102,7 @@ type TerminalReason =
 type Phase =
   | { readonly kind: 'loading' }
   | { readonly kind: 'readFailed'; readonly code: string }
+  | { readonly kind: 'retrying'; readonly code: string }
   | {
       readonly kind: 'ready'
       readonly request: string
@@ -219,7 +220,11 @@ export function AuthorizeConsentScreen({
       return
     }
     let cancelled = false
-    setPhase({ kind: 'loading' })
+    // A retried read keeps its failure face mounted, so the retry control
+    // stays in the document and holds focus while the read is in flight.
+    setPhase((current) =>
+      current.kind === 'retrying' ? current : { kind: 'loading' },
+    )
     setChoice(null)
     setPending(false)
     setSettled(false)
@@ -268,6 +273,34 @@ export function AuthorizeConsentScreen({
     }
     terminalHeading.current?.focus()
   }, [phase])
+
+  const readyHeading = useRef<HTMLHeadingElement>(null)
+  const previousPhaseKind = useRef<Phase['kind']>(phase.kind)
+  useLayoutEffect(() => {
+    const retried = previousPhaseKind.current === 'retrying'
+    previousPhaseKind.current = phase.kind
+    if (!retried || phase.kind !== 'ready') {
+      return
+    }
+    const active = document.activeElement
+    if (
+      active !== null &&
+      active !== document.body &&
+      (!(active instanceof HTMLElement) || active.isConnected)
+    ) {
+      return
+    }
+    readyHeading.current?.focus()
+  }, [phase])
+
+  const retry = (): void => {
+    setPhase((current) =>
+      current.kind === 'readFailed'
+        ? { kind: 'retrying', code: current.code }
+        : current,
+    )
+    setAttempt((value) => value + 1)
+  }
 
   const decide = (decision: AuthorizeDecision): void => {
     if (phase.kind !== 'ready' || pending || settled) {
@@ -379,7 +412,7 @@ export function AuthorizeConsentScreen({
     )
   }
 
-  if (phase.kind === 'readFailed') {
+  if (phase.kind === 'readFailed' || phase.kind === 'retrying') {
     return (
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
         <Typography component={headingLevel} variant="h5">
@@ -388,7 +421,8 @@ export function AuthorizeConsentScreen({
         <InlineError code={phase.code} />
         <RetryAction
           label={t('authorize.retry')}
-          onClick={() => setAttempt((value) => value + 1)}
+          busy={phase.kind === 'retrying'}
+          onClick={retry}
         />
       </Box>
     )
@@ -404,7 +438,12 @@ export function AuthorizeConsentScreen({
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-      <Typography component={headingLevel} variant="h5">
+      <Typography
+        ref={readyHeading}
+        component={headingLevel}
+        variant="h5"
+        tabIndex={-1}
+      >
         {t('authorize.title')}
       </Typography>
       <Typography>

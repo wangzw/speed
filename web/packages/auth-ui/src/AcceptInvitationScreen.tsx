@@ -2,6 +2,7 @@
  * to and accepts it, through host-bound operations. */
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { Ref } from 'react'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import CircularProgress from '@mui/material/CircularProgress'
@@ -180,6 +181,7 @@ type Eligibility =
 
 type ScreenState =
   | { readonly status: 'loading' }
+  | { readonly status: 'retrying'; readonly code: string }
   | {
       readonly status: 'loaded'
       readonly invitation: InvitationSummary
@@ -224,7 +226,11 @@ export function AcceptInvitationScreen({
   // visitor, and any other failure leaves the proof decision to the backend.
   useEffect(() => {
     let cancelled = false
-    setState({ status: 'loading' })
+    // A retried read keeps its failure face mounted, so the retry control
+    // stays in the document and holds focus while the read is in flight.
+    setState((current) =>
+      current.status === 'retrying' ? current : { status: 'loading' },
+    )
     const read = async (): Promise<void> => {
       const invitation = await invitations.readInvitation(token)
       let eligibility: Eligibility = { kind: 'anonymous' }
@@ -276,6 +282,39 @@ export function AcceptInvitationScreen({
     completionHeading.current?.focus()
   }, [accepted])
 
+  const readyHeading = useRef<HTMLHeadingElement>(null)
+  const previousStatus = useRef<ScreenState['status']>(state.status)
+  useLayoutEffect(() => {
+    const retried = previousStatus.current === 'retrying'
+    previousStatus.current = state.status
+    const landed =
+      state.status === 'loaded' ||
+      (state.status === 'failed' &&
+        (state.failure.kind === 'missing' ||
+          state.failure.kind === 'unavailable'))
+    if (!retried || !landed) {
+      return
+    }
+    const active = document.activeElement
+    if (
+      active !== null &&
+      active !== document.body &&
+      (!(active instanceof HTMLElement) || active.isConnected)
+    ) {
+      return
+    }
+    readyHeading.current?.focus()
+  }, [state])
+
+  const retry = (): void => {
+    setState((current) =>
+      current.status === 'failed' && current.failure.kind === 'error'
+        ? { status: 'retrying', code: current.failure.code }
+        : current,
+    )
+    setAttempt((value) => value + 1)
+  }
+
   const accept = (): void => {
     setAcceptError(null)
     setUnproved(false)
@@ -326,6 +365,20 @@ export function AcceptInvitationScreen({
     )
   }
 
+  const retryFace = (code: string, busy: boolean) => (
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+      <Typography component={headingLevel} variant="h5">
+        {t('acceptInvitation.error.title')}
+      </Typography>
+      <InlineError code={code} />
+      <RetryAction
+        label={t('acceptInvitation.retry')}
+        busy={busy}
+        onClick={retry}
+      />
+    </Box>
+  )
+
   if (state.status === 'loading') {
     return (
       <Box
@@ -338,11 +391,20 @@ export function AcceptInvitationScreen({
     )
   }
 
+  if (state.status === 'retrying') {
+    return retryFace(state.code, true)
+  }
+
   if (state.status === 'failed') {
     if (state.failure.kind === 'missing') {
       return (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-          <Typography component={headingLevel} variant="h5">
+          <Typography
+            ref={readyHeading}
+            component={headingLevel}
+            variant="h5"
+            tabIndex={-1}
+          >
             {t('acceptInvitation.missing.title')}
           </Typography>
           <Typography color="text.secondary">
@@ -357,7 +419,12 @@ export function AcceptInvitationScreen({
     if (state.failure.kind === 'unavailable') {
       return (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-          <Typography component={headingLevel} variant="h5">
+          <Typography
+            ref={readyHeading}
+            component={headingLevel}
+            variant="h5"
+            tabIndex={-1}
+          >
             {t('acceptInvitation.unavailable.title')}
           </Typography>
           <Typography color="text.secondary">
@@ -366,18 +433,7 @@ export function AcceptInvitationScreen({
         </Box>
       )
     }
-    return (
-      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-        <Typography component={headingLevel} variant="h5">
-          {t('acceptInvitation.error.title')}
-        </Typography>
-        <InlineError code={state.failure.code} />
-        <RetryAction
-          label={t('acceptInvitation.retry')}
-          onClick={() => setAttempt((v) => v + 1)}
-        />
-      </Box>
-    )
+    return retryFace(state.failure.code, false)
   }
 
   const { invitation, eligibility } = state
@@ -388,6 +444,7 @@ export function AcceptInvitationScreen({
       return (
         <TerminalBlock
           headingLevel={headingLevel}
+          titleRef={readyHeading}
           title={t('acceptInvitation.expired.title')}
           description={t('acceptInvitation.expired.description')}
         />
@@ -397,6 +454,7 @@ export function AcceptInvitationScreen({
       return (
         <TerminalBlock
           headingLevel={headingLevel}
+          titleRef={readyHeading}
           title={t('acceptInvitation.revoked.title')}
           description={t('acceptInvitation.revoked.description')}
         />
@@ -408,24 +466,39 @@ export function AcceptInvitationScreen({
       // tell a member their own link was used.
       if (signedIn && isMemberOf !== undefined && member === undefined) {
         return (
-          <Box
-            role="status"
-            sx={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 1.5,
-              width: '100%',
-            }}
-          >
-            <CircularProgress size={18} aria-hidden={true} />
-            <Typography>{t('acceptInvitation.loading')}</Typography>
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+            <Typography
+              ref={readyHeading}
+              component={headingLevel}
+              variant="h5"
+              tabIndex={-1}
+            >
+              {t('acceptInvitation.title')}
+            </Typography>
+            <Box
+              role="status"
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 1.5,
+                width: '100%',
+              }}
+            >
+              <CircularProgress size={18} aria-hidden={true} />
+              <Typography>{t('acceptInvitation.loading')}</Typography>
+            </Box>
           </Box>
         )
       }
       if (member === true) {
         return (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-            <Typography component={headingLevel} variant="h5">
+            <Typography
+              ref={readyHeading}
+              component={headingLevel}
+              variant="h5"
+              tabIndex={-1}
+            >
               {t('acceptInvitation.member.title', {
                 tenant: organizationName(invitation),
               })}
@@ -455,6 +528,7 @@ export function AcceptInvitationScreen({
       return (
         <TerminalBlock
           headingLevel={headingLevel}
+          titleRef={readyHeading}
           title={t('acceptInvitation.used.title')}
           description={t('acceptInvitation.used.description')}
         />
@@ -464,6 +538,7 @@ export function AcceptInvitationScreen({
       return (
         <TerminalBlock
           headingLevel={headingLevel}
+          titleRef={readyHeading}
           title={t('acceptInvitation.unavailable.title')}
           description={t('acceptInvitation.unavailable.description')}
         />
@@ -482,7 +557,12 @@ export function AcceptInvitationScreen({
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-      <Typography component={headingLevel} variant="h5">
+      <Typography
+        ref={readyHeading}
+        component={headingLevel}
+        variant="h5"
+        tabIndex={-1}
+      >
         {t('acceptInvitation.title')}
       </Typography>
       {expiry !== '' ? (
@@ -689,14 +769,21 @@ function TerminalBlock({
   headingLevel,
   title,
   description,
+  titleRef,
 }: {
   readonly headingLevel: HeadingLevel
   readonly title: string
   readonly description: string
+  readonly titleRef?: Ref<HTMLHeadingElement>
 }) {
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-      <Typography component={headingLevel} variant="h5">
+      <Typography
+        ref={titleRef}
+        component={headingLevel}
+        variant="h5"
+        tabIndex={-1}
+      >
         {title}
       </Typography>
       <Typography color="text.secondary">{description}</Typography>

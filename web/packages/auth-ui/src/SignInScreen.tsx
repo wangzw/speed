@@ -205,6 +205,52 @@ export function SignInScreen({
   })
   const state: SignInDiscovery =
     discovery === undefined ? fetched : { status: 'ready', discovery }
+  const [retrying, setRetrying] = useState(false)
+  const retryingCode = useRef<string | null>(null)
+  const readySurface = useRef<HTMLDivElement | null>(null)
+  const previousDiscoveryStatus = useRef(state.status)
+  useLayoutEffect(() => {
+    const wasLoading = previousDiscoveryStatus.current === 'loading'
+    previousDiscoveryStatus.current = state.status
+    if (!retrying || state.status === 'loading') {
+      return
+    }
+    if (!wasLoading) {
+      return
+    }
+    setRetrying(false)
+    if (state.status !== 'ready') {
+      return
+    }
+    const surface = readySurface.current
+    if (surface === null) {
+      return
+    }
+    const active = document.activeElement
+    if (
+      active !== null &&
+      active !== document.body &&
+      (!(active instanceof HTMLElement) || active.isConnected)
+    ) {
+      return
+    }
+    if (activeMode === 'register') {
+      const heading = surface.querySelector(
+        'h1[tabindex="-1"], h2[tabindex="-1"], h3[tabindex="-1"], h4[tabindex="-1"], h5[tabindex="-1"], h6[tabindex="-1"]',
+      )
+      if (heading instanceof HTMLElement) {
+        heading.focus()
+        return
+      }
+    }
+    const landing = formSurfaceRef.current ?? surface
+    firstControl(landing)?.focus()
+  }, [state, retrying])
+  const retryDiscovery = (code: string): void => {
+    retryingCode.current = code
+    setRetrying(true)
+    setAttempt((value) => value + 1)
+  }
   // Uncontrolled until the host takes the switch; then `mode` is the only
   // source.
   const [internalMode, setInternalMode] = useState<SignInMode>(mode)
@@ -299,7 +345,7 @@ export function SignInScreen({
     }
   })
 
-  if (state.status === 'loading') {
+  if (state.status === 'loading' && !retrying) {
     return (
       <Box
         role="status"
@@ -311,7 +357,10 @@ export function SignInScreen({
     )
   }
 
-  if (state.status === 'error') {
+  if (state.status === 'loading' || state.status === 'error') {
+    const retryingRead = state.status === 'loading'
+    const code =
+      state.status === 'error' ? state.code : (retryingCode.current ?? '')
     return (
       <Box
         sx={{
@@ -322,10 +371,11 @@ export function SignInScreen({
           width: '100%',
         }}
       >
-        <InlineError code={state.code} />
+        <InlineError code={code} />
         <RetryAction
           label={t('discovery.retry')}
-          onClick={() => setAttempt((value) => value + 1)}
+          busy={retryingRead}
+          onClick={() => retryDiscovery(code)}
         />
       </Box>
     )
@@ -622,10 +672,17 @@ export function SignInScreen({
   }
 
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, width: '100%' }}>
+    <Box
+      ref={readySurface}
+      sx={{ display: 'flex', flexDirection: 'column', gap: 2, width: '100%' }}
+    >
       {activeMode === 'register' ? (
         <>
-          <Typography variant="h5" component={headingLevel}>
+          <Typography
+            variant="h5"
+            component={headingLevel}
+            tabIndex={-1}
+          >
             {t('mode.registerTitle')}
           </Typography>
           <Typography variant="body2" color="text.secondary">

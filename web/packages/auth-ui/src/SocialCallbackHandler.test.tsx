@@ -166,6 +166,74 @@ describe('SocialCallbackHandler', () => {
     expect(harness.store.get()).toBe('access-1')
   })
 
+  it('keeps the retry control busy through a retried read and focused after it fails again', async () => {
+    let rejectSecond!: (reason?: unknown) => void
+    let attempts = 0
+    const harness = makeHarness({
+      [LOGIN_CURRENT]: () => {
+        attempts += 1
+        if (attempts === 1) {
+          throw apiError(503, 'authn.unavailable')
+        }
+        return new Promise<never>((_resolve, reject) => {
+          rejectSecond = reject
+        })
+      },
+    })
+    const user = userEvent.setup()
+    renderWithProviders(<SocialCallbackHandler session={harness.session} />)
+    const retry = await screen.findByRole('button', {
+      name: zhCN.socialCallback.retry,
+    })
+    await user.click(retry)
+    expect(attempts).toBe(2)
+    expect(retry).toBeInTheDocument()
+    expect(retry).toHaveFocus()
+    expect(retry).toHaveAttribute('aria-busy', 'true')
+    expect(retry).toHaveAttribute('aria-disabled', 'true')
+    await user.click(retry)
+    await user.keyboard('{Enter}')
+    await user.keyboard(' ')
+    expect(attempts).toBe(2)
+    await act(async () => {
+      rejectSecond(apiError(503, 'authn.unavailable'))
+    })
+    expect(
+      await screen.findByText(zhCN.errors.authn.unavailable),
+    ).toBeInTheDocument()
+    expect(retry).toBeInTheDocument()
+    expect(retry).toHaveFocus()
+  })
+
+  it('moves focus to the settled step’s first control when a retried read succeeds', async () => {
+    let attempts = 0
+    const harness = makeHarness({
+      [LOGIN_CURRENT]: () => {
+        attempts += 1
+        if (attempts === 1) {
+          throw apiError(503, 'authn.unavailable')
+        }
+        return openFlow({
+          seq: 1,
+          state: 'first',
+          next: {
+            kind: 'challenge',
+            fields: [{ name: 'code', kind: 'code', secret: true }],
+          },
+        })
+      },
+    })
+    const user = userEvent.setup()
+    renderWithProviders(<SocialCallbackHandler session={harness.session} />)
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.socialCallback.retry }),
+    )
+    const code = await screen.findByLabelText(zhCN.smsSignIn.codeLabel)
+    await waitFor(() => expect(code).toHaveFocus())
+    expect(screen.queryByRole('button', { name: zhCN.socialCallback.retry }))
+      .not.toBeInTheDocument()
+  })
+
   it('mount the pending live region empty on a retry re-entry, then fill it (mount-with-text regression)', async () => {
     let attempts = 0
     const harness = makeHarness({
@@ -1234,5 +1302,265 @@ describe('SocialCallbackHandler error-page focus', () => {
     })
     expect(elsewhere).toHaveFocus()
     expect(heading).not.toHaveFocus()
+  })
+})
+
+describe('SocialCallbackHandler retry focus', () => {
+  it('keeps the retry control busy through the absent discovery read and lands on the expired heading', async () => {
+    let attempts = 0
+    let releaseMethods: ((value: unknown) => void) | undefined
+    const harness = makeHarness({
+      [LOGIN_CURRENT]: () => {
+        attempts += 1
+        if (attempts === 1) {
+          throw apiError(503, 'authn.unavailable')
+        }
+        throw apiError(401, 'authn.flow_invalid')
+      },
+      [LOGIN_METHODS]: () =>
+        new Promise((resolve) => {
+          releaseMethods = resolve
+        }),
+    })
+    const onSignIn = vi.fn()
+    const user = userEvent.setup()
+    renderWithProviders(
+      <SocialCallbackHandler
+        session={harness.session}
+        absent={<p>No such page</p>}
+        onSignIn={onSignIn}
+      />,
+    )
+    const retry = await screen.findByRole('button', {
+      name: zhCN.socialCallback.retry,
+    })
+    await user.click(retry)
+    await waitFor(() => expect(releaseMethods).toBeDefined())
+    expect(retry).toHaveAttribute('aria-busy', 'true')
+    expect(retry).toHaveAttribute('aria-disabled', 'true')
+    const reads = harness.calls.filter(
+      (call) => call.path === '/api/v1/auth/flows/current',
+    ).length
+    await user.click(retry)
+    await user.keyboard('{Enter}')
+    expect(
+      harness.calls.filter(
+        (call) => call.path === '/api/v1/auth/flows/current',
+      ),
+    ).toHaveLength(reads)
+    await act(async () => {
+      releaseMethods?.(methodList([{ name: 'google', kind: 'redirect' }]))
+    })
+    const heading = await screen.findByRole('heading', {
+      name: zhCN.socialCallback.incompleteTitle,
+    })
+    await waitFor(() => expect(heading).toHaveFocus())
+    expect(onSignIn).not.toHaveBeenCalled()
+  })
+
+  it('lands on the expired heading when a retried complete answer is refused as flow-invalid', async () => {
+    let reads = 0
+    const harness = makeHarness({
+      [LOGIN_CURRENT]: () => {
+        reads += 1
+        if (reads === 1) {
+          throw apiError(503, 'authn.unavailable')
+        }
+        return completeFlow(1)
+      },
+      [LOGIN_ANSWER]: () => {
+        throw apiError(401, 'authn.flow_invalid')
+      },
+    })
+    const onSignIn = vi.fn()
+    const user = userEvent.setup()
+    renderWithProviders(
+      <SocialCallbackHandler session={harness.session} onSignIn={onSignIn} />,
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.socialCallback.retry }),
+    )
+    const heading = await screen.findByRole('heading', {
+      name: zhCN.socialCallback.incompleteTitle,
+    })
+    await waitFor(() => expect(heading).toHaveFocus())
+    expect(onSignIn).not.toHaveBeenCalled()
+  })
+
+  it('leaves the focus the viewer moved through a retried read that finds the flow gone', async () => {
+    let refuseRead: (reason?: unknown) => void = () => {}
+    let reads = 0
+    const harness = makeHarness({
+      [LOGIN_CURRENT]: () => {
+        reads += 1
+        if (reads === 1) {
+          throw apiError(503, 'authn.unavailable')
+        }
+        return new Promise<never>((_resolve, reject) => {
+          refuseRead = reject
+        })
+      },
+    })
+    const onSignIn = vi.fn()
+    const user = userEvent.setup()
+    renderWithProviders(
+      <>
+        <SocialCallbackHandler session={harness.session} onSignIn={onSignIn} />
+        <button type="button">Elsewhere</button>
+      </>,
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.socialCallback.retry }),
+    )
+    const elsewhere = screen.getByRole('button', { name: 'Elsewhere' })
+    await user.click(elsewhere)
+    expect(elsewhere).toHaveFocus()
+    await act(async () => {
+      refuseRead(apiError(401, 'authn.flow_invalid'))
+      await Promise.resolve()
+    })
+    const heading = await screen.findByRole('heading', {
+      name: zhCN.socialCallback.incompleteTitle,
+    })
+    expect(elsewhere).toHaveFocus()
+    expect(heading).not.toHaveFocus()
+  })
+
+  it('leaves the focus the viewer moved through a retried read that settles on a step', async () => {
+    let releaseRead: ((value: unknown) => void) | undefined
+    let reads = 0
+    const harness = makeHarness({
+      [LOGIN_CURRENT]: () => {
+        reads += 1
+        if (reads === 1) {
+          throw apiError(503, 'authn.unavailable')
+        }
+        return new Promise((resolve) => {
+          releaseRead = resolve
+        })
+      },
+    })
+    const user = userEvent.setup()
+    renderWithProviders(
+      <>
+        <SocialCallbackHandler session={harness.session} />
+        <button type="button">Elsewhere</button>
+      </>,
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.socialCallback.retry }),
+    )
+    const elsewhere = screen.getByRole('button', { name: 'Elsewhere' })
+    await user.click(elsewhere)
+    expect(elsewhere).toHaveFocus()
+    await act(async () => {
+      releaseRead?.(
+        openFlow({
+          seq: 1,
+          state: 'first',
+          next: {
+            kind: 'challenge',
+            fields: [{ name: 'code', kind: 'code', secret: true }],
+          },
+        }),
+      )
+    })
+    const code = await screen.findByLabelText(zhCN.smsSignIn.codeLabel)
+    expect(elsewhere).toHaveFocus()
+    expect(code).not.toHaveFocus()
+  })
+
+  it('lands on the expired heading when a retried read finds the flow gone', async () => {
+    let reads = 0
+    const harness = makeHarness({
+      [LOGIN_CURRENT]: () => {
+        reads += 1
+        if (reads === 1) {
+          throw apiError(503, 'authn.unavailable')
+        }
+        throw apiError(401, 'authn.flow_invalid')
+      },
+    })
+    const onSignIn = vi.fn()
+    const user = userEvent.setup()
+    renderWithProviders(
+      <SocialCallbackHandler session={harness.session} onSignIn={onSignIn} />,
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.socialCallback.retry }),
+    )
+    const heading = await screen.findByRole('heading', {
+      name: zhCN.socialCallback.incompleteTitle,
+    })
+    await waitFor(() => expect(heading).toHaveFocus())
+  })
+})
+
+describe('SocialCallbackHandler re-review focus', () => {
+  it('keeps focus on the re-reading retry when the unsupported step’s read fails again', async () => {
+    let reads = 0
+    const harness = makeHarness({
+      [LOGIN_CURRENT]: () => {
+        reads += 1
+        if (reads === 1) {
+          return openFlow({
+            seq: 1,
+            state: 'first',
+            next: {
+              kind: 'redirect',
+              url: 'https://idp.example/authorize',
+              method: 'oidc',
+            },
+          })
+        }
+        throw apiError(503, 'authn.unavailable')
+      },
+    })
+    const user = userEvent.setup()
+    renderWithProviders(<SocialCallbackHandler session={harness.session} />)
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.socialCallback.retry }),
+    )
+    expect(
+      await screen.findByText(zhCN.errors.authn.unavailable),
+    ).toBeInTheDocument()
+    const retry = screen.getByRole('button', { name: zhCN.socialCallback.retry })
+    await waitFor(() => expect(retry).toHaveFocus())
+  })
+
+  it('lands on the terminal heading when a retry reads back a redirect step', async () => {
+    let reads = 0
+    const harness = makeHarness({
+      [LOGIN_CURRENT]: () => {
+        reads += 1
+        if (reads === 1) {
+          throw apiError(503, 'authn.unavailable')
+        }
+        return openFlow({
+          seq: 1,
+          state: 'first',
+          next: {
+            kind: 'redirect',
+            url: 'https://idp.example/authorize',
+            method: 'oidc',
+          },
+        })
+      },
+    })
+    const onSignIn = vi.fn()
+    const user = userEvent.setup()
+    renderWithProviders(
+      <SocialCallbackHandler session={harness.session} onSignIn={onSignIn} />,
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.socialCallback.retry }),
+    )
+    const heading = await screen.findByRole('heading', {
+      name: zhCN.socialCallback.incompleteTitle,
+    })
+    await waitFor(() => expect(heading).toHaveFocus())
+    expect(
+      screen.getByRole('button', { name: zhCN.signInFlow.signInAgain }),
+    ).not.toHaveFocus()
   })
 })

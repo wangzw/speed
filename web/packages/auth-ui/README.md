@@ -697,7 +697,10 @@ tenant list cannot make a member's own link read as used. The four states are
 the server's answer; the screen renders the state it is given and never
 derives "expired" from the deadline on the local clock. A bare 404 renders
 the invalid-link text with the "if you received several invitation emails,
-use the most recent one" hint.
+use the most recent one" hint. A read failure that is not a terminal answer
+renders the code's banner and a retry; the retry stays in the document and
+reports busy while it reads again, and focus moves to the screen's heading
+when that read succeeds, since the retry held it as it left the document.
 
 When `signedIn` is true the screen also reads the caller's eligibility
 (`readEligibility`, the guarded eligibility endpoint), so an account that has
@@ -809,7 +812,9 @@ unknown client, a redirect mismatch, an invalid or handled request, or a
 sign-in state that cannot approve -- renders its explanation with no
 actions and moves focus to its title. A failure that leaves the request
 readable renders the code's banner, and a failed read adds a retry that
-reads again. The scope radios stay focusable and report `aria-disabled`
+reads again. The retry stays in the document and reports busy while it
+reads; on success, when it held focus as it left the document, focus moves
+to the title. The scope radios stay focusable and report `aria-disabled`
 while the decision is in flight, and stay unavailable once it lands.
 
 | Prop | Type | Notes |
