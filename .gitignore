@@ -46,3 +46,4 @@ coverage/
 .claude/dashboard/
 .claude/settings.local.json
 .playwright-cli/
+/.workflow/
