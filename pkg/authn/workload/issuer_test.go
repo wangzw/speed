@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +21,7 @@ import (
 	jose "github.com/go-jose/go-jose/v4"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/log"
 )
 
@@ -28,6 +30,30 @@ const testAudience = "speed"
 func testContext(t *testing.T) context.Context {
 	t.Helper()
 	return log.WithLogger(t.Context(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+// fakeClock is a verifier clock a test moves by hand. go-oidc reads it from its
+// own key-set fetch goroutine, so reads and advances go through a mutex. The
+// mutex is defensive synchronisation, not a fix for a proven data race: the
+// goroutine reads the clock inside allowKeyFetch before it closes its completion
+// channel, after the test goroutine's write, so that ordering held.
+type fakeClock struct {
+	mu sync.Mutex
+	at time.Time
+}
+
+func newFakeClock(at time.Time) *fakeClock { return &fakeClock{at: at} }
+
+func (c *fakeClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.at
+}
+
+func (c *fakeClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.at = c.at.Add(d)
 }
 
 func useClient(t *testing.T, client *http.Client) {
@@ -59,6 +85,101 @@ func mustSign(t *testing.T, d *localIssuer, claims map[string]any, kid string) s
 		t.Fatalf("signing an identity token: %v", err)
 	}
 	return raw
+}
+
+// verifyAfterTheRefetchInterval verifies raw once the verifier has made its own
+// key-set fetch after the clock moved past the refetch interval. go-oidc shares
+// one key-set fetch among callers and closes its in-flight slot before clearing
+// it, so a verification arriving in that window receives the earlier attempt's
+// answer instead of starting its own fetch. A stale answer repeats the previous
+// verification's fetch failure, or, when that fetch succeeded, repeats as a
+// signature failure on the new key; only a repeated answer is retried, within a
+// coretest.Scale budget. A fresh fetch that fails fails the test.
+func verifyAfterTheRefetchInterval(t *testing.T, v *verifier, d *localIssuer, raw string, previous error) {
+	t.Helper()
+	deadline := time.Now().Add(coretest.Scale(5 * time.Second))
+	var pending error
+	repeated := false
+	for {
+		_, before := d.counts()
+		_, err := v.verify(testContext(t), raw)
+		_, after := d.counts()
+		switch {
+		case err == nil && after > before:
+			if pending != nil && !repeated {
+				t.Fatalf("verifying after the interval: %v did not repeat, so it was not the stale answer", pending)
+			}
+			return
+		case err == nil:
+			t.Fatalf("verifying after the interval succeeded without fetching the key set")
+		case after > before:
+			t.Fatalf("verifying after the interval: %v", err)
+		case time.Now().After(deadline):
+			t.Fatalf("the key set was not fetched anew within the budget: %v", err)
+		case repeatsFetchFailure(err, previous), previous == nil && isSignatureFailure(err):
+			// The stale answer repeats the previous verification's fetch. Yield
+			// and verify again until go-oidc has cleared the slot.
+		case pending == nil:
+			pending = err
+		case !sameAnswer(err, pending):
+			t.Fatalf("verifying after the interval: %v, not the stale answer %v", err, pending)
+		default:
+			repeated = true
+		}
+		runtime.Gosched()
+	}
+}
+
+// repeatsFetchFailure reports whether err wraps the same key-set fetch failure
+// as previous. go-oidc hands a later caller the inflight fetch's stored error,
+// so a stale answer repeats it while a fresh refusal builds a new one. The class
+// sentinels every refusal shares are leaves and do not count.
+func repeatsFetchFailure(err, previous error) bool {
+	if err == nil || previous == nil {
+		return false
+	}
+	for _, node := range fetchFailureNodes(previous) {
+		if isLeaf(node) {
+			continue
+		}
+		if errors.Is(err, node) {
+			return true
+		}
+	}
+	return false
+}
+
+// fetchFailureNodes returns err and every error it wraps.
+func fetchFailureNodes(err error) []error {
+	if err == nil {
+		return nil
+	}
+	nodes := []error{err}
+	if joined, ok := any(err).(interface{ Unwrap() []error }); ok {
+		for _, child := range joined.Unwrap() {
+			nodes = append(nodes, fetchFailureNodes(child)...)
+		}
+	} else if wrapped, ok := any(err).(interface{ Unwrap() error }); ok {
+		nodes = append(nodes, fetchFailureNodes(wrapped.Unwrap())...)
+	}
+	return nodes
+}
+
+func isLeaf(err error) bool {
+	_, single := any(err).(interface{ Unwrap() error })
+	_, multi := any(err).(interface{ Unwrap() []error })
+	return !single && !multi
+}
+
+func sameAnswer(a, b error) bool {
+	return a != nil && b != nil && a.Error() == b.Error()
+}
+
+// isSignatureFailure reports whether err is the new key's signature not
+// verifying against the keys already in the cache, which is how a successful
+// fetch left in the in-flight slot answers a later caller.
+func isSignatureFailure(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "signature does not verify")
 }
 
 // TestADeclaredIssuerIsVerifiedOnFirstUse checks that a declared issuer's token
@@ -278,8 +399,8 @@ func TestAKeySetThatDoesNotDecodeLeavesTheFetchFailed(t *testing.T) {
 	d := newLocalIssuer(t)
 	d.addRSAKey("rsa")
 	v := testVerifier(t, d, []string{testAudience}, []string{"RS256"})
-	clock := time.Now()
-	v.now = func() time.Time { return clock }
+	clock := newFakeClock(time.Now())
+	v.now = clock.now
 
 	d.setJWKSBody(`{"keys": not json`)
 	_, err := v.verify(testContext(t), mustSign(t, d, d.claims(), "rsa"))
@@ -296,7 +417,7 @@ func TestAKeySetThatDoesNotDecodeLeavesTheFetchFailed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clock = clock.Add(time.Second)
+	clock.advance(time.Second)
 	_, err = v.verify(testContext(t), raw)
 	if !errors.Is(err, authn.ErrUnavailable) {
 		t.Fatalf("a new key within the interval after a failed decode gave %v, want ErrUnavailable", err)
@@ -330,8 +451,8 @@ func TestASecondUnknownKeyWithinAMinuteIsRefused(t *testing.T) {
 	d := newLocalIssuer(t)
 	d.addRSAKey("rsa")
 	v := testVerifier(t, d, []string{testAudience}, []string{"RS256"})
-	clock := time.Now()
-	v.now = func() time.Time { return clock }
+	clock := newFakeClock(time.Now())
+	v.now = clock.now
 
 	if _, err := v.verify(testContext(t), mustSign(t, d, d.claims(), "rsa")); err != nil {
 		t.Fatalf("verifying the first token: %v", err)
@@ -358,8 +479,8 @@ func TestAnUnknownKeyIsAllowedAfterAMinute(t *testing.T) {
 	d := newLocalIssuer(t)
 	d.addRSAKey("rsa")
 	v := testVerifier(t, d, []string{testAudience}, []string{"RS256"})
-	clock := time.Now()
-	v.now = func() time.Time { return clock }
+	clock := newFakeClock(time.Now())
+	v.now = clock.now
 
 	if _, err := v.verify(testContext(t), mustSign(t, d, d.claims(), "rsa")); err != nil {
 		t.Fatalf("verifying the first token: %v", err)
@@ -369,10 +490,8 @@ func TestAnUnknownKeyIsAllowedAfterAMinute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clock = clock.Add(time.Minute + time.Second)
-	if _, err := v.verify(testContext(t), raw); err != nil {
-		t.Fatalf("verifying a new key after the interval: %v", err)
-	}
+	clock.advance(time.Minute + time.Second)
+	verifyAfterTheRefetchInterval(t, v, d, raw, nil)
 	if _, jwks := d.counts(); jwks != 2 {
 		t.Errorf("the key set was fetched %d times, want the initial fetch and the one after the interval", jwks)
 	}
@@ -429,8 +548,8 @@ func TestAValidTokenVerifiesAfterAThrottledUnknownKey(t *testing.T) {
 	d := newLocalIssuer(t)
 	d.addRSAKey("rsa")
 	v := testVerifier(t, d, []string{testAudience}, []string{"RS256"})
-	clock := time.Now()
-	v.now = func() time.Time { return clock }
+	clock := newFakeClock(time.Now())
+	v.now = clock.now
 
 	other, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -444,7 +563,7 @@ func TestAValidTokenVerifiesAfterAThrottledUnknownKey(t *testing.T) {
 		t.Fatalf("a forged unknown key gave %v, want ErrTokenInvalid", err)
 	}
 
-	clock = clock.Add(5 * time.Second)
+	clock.advance(5 * time.Second)
 	valid := mustSign(t, d, d.claims(), "rsa")
 	if _, err := v.verify(testContext(t), valid); err != nil {
 		t.Fatalf("verifying a valid token after a throttled unknown key: %v", err)
@@ -460,8 +579,8 @@ func TestAKeySetFailureBeforeTheIntervalOnlyAnswersUnavailable(t *testing.T) {
 	d := newLocalIssuer(t)
 	d.addRSAKey("rsa")
 	v := testVerifier(t, d, []string{testAudience}, []string{"RS256"})
-	clock := time.Now()
-	v.now = func() time.Time { return clock }
+	clock := newFakeClock(time.Now())
+	v.now = clock.now
 	raw := mustSign(t, d, d.claims(), "rsa")
 
 	d.setJWKSStatus(http.StatusServiceUnavailable)
@@ -469,17 +588,16 @@ func TestAKeySetFailureBeforeTheIntervalOnlyAnswersUnavailable(t *testing.T) {
 		t.Fatalf("a failed key-set fetch gave %v, want ErrUnavailable", err)
 	}
 	d.setJWKSStatus(0)
+	var previous error
 	for i := range 3 {
-		clock = clock.Add(time.Second)
-		_, err := v.verify(testContext(t), raw)
-		if err != nil && !errors.Is(err, authn.ErrUnavailable) {
-			t.Fatalf("attempt %d within the minute gave %v, want success or ErrUnavailable", i, err)
+		clock.advance(time.Second)
+		_, previous = v.verify(testContext(t), raw)
+		if previous != nil && !errors.Is(previous, authn.ErrUnavailable) {
+			t.Fatalf("attempt %d within the minute gave %v, want success or ErrUnavailable", i, previous)
 		}
 	}
-	clock = clock.Add(time.Minute)
-	if _, err := v.verify(testContext(t), raw); err != nil {
-		t.Fatalf("verifying after the interval: %v", err)
-	}
+	clock.advance(time.Minute)
+	verifyAfterTheRefetchInterval(t, v, d, raw, previous)
 }
 
 // TestADiscoveryIssuerMismatchIsUnavailable checks that a discovery document
@@ -698,8 +816,8 @@ func TestAKeySetReadFailureLeavesTheFetchFailed(t *testing.T) {
 	v := newVerifier(resolved{
 		issuers: []issuerConfig{{Issuer: d.issuerURL(), Audiences: []string{testAudience}, Algorithms: []string{"RS256"}}},
 	})
-	clock := time.Now()
-	v.now = func() time.Time { return clock }
+	clock := newFakeClock(time.Now())
+	v.now = clock.now
 
 	if _, err := v.verify(testContext(t), mustSign(t, d, d.claims(), "rsa")); !errors.Is(err, authn.ErrUnavailable) {
 		t.Fatalf("a key-set body that cannot be read gave %v, want ErrUnavailable", err)
@@ -709,7 +827,7 @@ func TestAKeySetReadFailureLeavesTheFetchFailed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clock = clock.Add(time.Second)
+	clock.advance(time.Second)
 	if _, err := v.verify(testContext(t), raw); !errors.Is(err, authn.ErrUnavailable) {
 		t.Fatalf("a new key within the minute after a failed read gave %v, want ErrUnavailable", err)
 	} else if errors.Is(err, authn.ErrTokenInvalid) {
