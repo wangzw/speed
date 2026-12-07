@@ -9,6 +9,7 @@ import (
 
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/gate"
+	"github.com/vislake/speed/pkg/authn/internal/tokenaddr"
 	"github.com/vislake/speed/pkg/config"
 	jsonformat "github.com/vislake/speed/pkg/config/format/json"
 	filesource "github.com/vislake/speed/pkg/config/source/file"
@@ -24,23 +25,17 @@ func baseConfig() moduleConfig {
 	return moduleConfig{ClientID: clientIDDefault, Algorithm: algES256}
 }
 
-// TestAnEmptyAudienceIsRefused refuses an audience with nothing to default it to.
-func TestAnEmptyAudienceIsRefused(t *testing.T) {
-	_, err := baseConfig().resolve(gateMount{})
-	if !errors.Is(err, authn.ErrInvalidConfig) {
-		t.Fatalf("an audience with nothing to default to gave %v, want ErrInvalidConfig", err)
-	}
-	if !strings.Contains(err.Error(), audienceItem) {
-		t.Errorf("the refusal %q does not name the %s item", err, audienceItem)
-	}
+// addresses is a resolved issuer and audience as tokenaddr hands it over.
+func addresses(issuer string, audience ...string) tokenaddr.Addresses {
+	return tokenaddr.Addresses{Issuer: issuer, Audience: audience}
 }
 
-// TestTheIssuerAndAudienceDefaultToThePublicAddress defaults both to the public address.
-func TestTheIssuerAndAudienceDefaultToThePublicAddress(t *testing.T) {
+// TestTheIssuerAndAudienceComeFromTheResolvedAddresses holds that the module takes them from tokenaddr.
+func TestTheIssuerAndAudienceComeFromTheResolvedAddresses(t *testing.T) {
 	const public = "https://auth.example.com"
-	cfg, err := baseConfig().resolve(gateMount{PublicURL: public})
+	cfg, err := loadConfig(t, `{"authn":{"gate":{"mount":{"public-url":"`+public+`"}}}}`)
 	if err != nil {
-		t.Fatalf("resolving: %v", err)
+		t.Fatalf("loading: %v", err)
 	}
 	if cfg.issuer != public {
 		t.Errorf("the issuer is %q, want the public address %q", cfg.issuer, public)
@@ -50,28 +45,11 @@ func TestTheIssuerAndAudienceDefaultToThePublicAddress(t *testing.T) {
 	}
 }
 
-// TestAConfiguredAudienceAndIssuerWin keeps a configured audience and issuer.
-func TestAConfiguredAudienceAndIssuerWin(t *testing.T) {
-	cfg := baseConfig()
-	cfg.Issuer = "https://issuer.example.com"
-	cfg.Audience = []string{"https://one.example.com", "https://two.example.com"}
-	got, err := cfg.resolve(gateMount{PublicURL: "https://public.example.com"})
-	if err != nil {
-		t.Fatalf("resolving: %v", err)
-	}
-	if got.issuer != cfg.Issuer {
-		t.Errorf("the issuer is %q, want the configured %q", got.issuer, cfg.Issuer)
-	}
-	if len(got.audience) != 2 || got.audience[0] != cfg.Audience[0] {
-		t.Errorf("the audience is %v, want the configured %v", got.audience, cfg.Audience)
-	}
-}
-
 // TestAnUnsupportedAlgorithmIsRefused refuses an algorithm other than ES256 or RS256.
 func TestAnUnsupportedAlgorithmIsRefused(t *testing.T) {
 	cfg := baseConfig()
 	cfg.Algorithm = "HS256"
-	_, err := cfg.resolve(gateMount{PublicURL: "https://auth.example.com"})
+	_, err := cfg.resolve(addresses("https://auth.example.com", "https://auth.example.com"))
 	if !errors.Is(err, authn.ErrInvalidConfig) {
 		t.Fatalf("a symmetric algorithm gave %v, want ErrInvalidConfig", err)
 	}
@@ -184,7 +162,7 @@ func TestACommandLineArgumentCannotTurnTheSessionCheckOff(t *testing.T) {
 func TestAnRS256ConfigurationResolves(t *testing.T) {
 	cfg := baseConfig()
 	cfg.Algorithm = algRS256
-	got, err := cfg.resolve(gateMount{PublicURL: "https://auth.example.com"})
+	got, err := cfg.resolve(addresses("https://auth.example.com", "https://auth.example.com"))
 	if err != nil {
 		t.Fatalf("an RS256 configuration gave %v, want it to resolve", err)
 	}
@@ -193,29 +171,12 @@ func TestAnRS256ConfigurationResolves(t *testing.T) {
 	}
 }
 
-// TestAnEmptyIssuerWithAnAudienceIsRefused refuses an empty issuer when the
-// audience is configured and no public address is there to default it to.
-func TestAnEmptyIssuerWithAnAudienceIsRefused(t *testing.T) {
-	cfg := baseConfig()
-	cfg.Audience = []string{"https://api.example.com"}
-	cfg.Issuer = ""
-	_, err := cfg.resolve(gateMount{})
-	if !errors.Is(err, authn.ErrInvalidConfig) {
-		t.Fatalf("an empty issuer gave %v, want ErrInvalidConfig", err)
-	}
-	if !strings.Contains(err.Error(), issuerItem) {
-		t.Errorf("the refusal %q does not name the %s item", err, issuerItem)
-	}
-}
-
 // TestAnEmptyClientIDIsRefused refuses an explicit empty client-id rather than
 // signing a token with an empty client_id.
 func TestAnEmptyClientIDIsRefused(t *testing.T) {
 	cfg := baseConfig()
-	cfg.Issuer = "https://iss.example.com"
-	cfg.Audience = []string{"https://api.example.com"}
 	cfg.ClientID = ""
-	_, err := cfg.resolve(gateMount{})
+	_, err := cfg.resolve(addresses("https://iss.example.com", "https://api.example.com"))
 	if !errors.Is(err, authn.ErrInvalidConfig) {
 		t.Fatalf("an empty client-id gave %v, want ErrInvalidConfig", err)
 	}
@@ -224,19 +185,14 @@ func TestAnEmptyClientIDIsRefused(t *testing.T) {
 	}
 }
 
-// TestBlankAudienceAndVerifyFileEntriesAreDropped holds that blank and
-// whitespace-only entries are dropped from both lists.
-func TestBlankAudienceAndVerifyFileEntriesAreDropped(t *testing.T) {
+// TestBlankVerifyFileEntriesAreDropped holds that blank and whitespace-only
+// entries are dropped from the verify key file list.
+func TestBlankVerifyFileEntriesAreDropped(t *testing.T) {
 	cfg := baseConfig()
-	cfg.Issuer = "https://iss.example.com"
-	cfg.Audience = []string{"", "  ", "https://api.example.com"}
 	cfg.VerifyKeyFiles = []string{"", "  ", "/tmp/k.pem"}
-	got, err := cfg.resolve(gateMount{})
+	got, err := cfg.resolve(addresses("https://iss.example.com", "https://api.example.com"))
 	if err != nil {
 		t.Fatalf("resolving: %v", err)
-	}
-	if len(got.audience) != 1 || got.audience[0] != "https://api.example.com" {
-		t.Errorf("the audience is %v, want the one non-blank entry", got.audience)
 	}
 	if len(got.verifyFiles) != 1 || got.verifyFiles[0] != "/tmp/k.pem" {
 		t.Errorf("the verify files are %v, want the one non-blank entry", got.verifyFiles)

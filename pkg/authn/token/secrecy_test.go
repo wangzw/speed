@@ -19,9 +19,9 @@ func TestAConfigurationErrorNeverRepeatsTheSigningKeyMaterial(t *testing.T) {
 	if err := os.WriteFile(keyFile, []byte(secret), 0o600); err != nil {
 		t.Fatalf("writing the key file: %v", err)
 	}
-	cfg, err := baseConfig().resolve(gateMount{PublicURL: "https://auth.example.com"})
+	cfg, err := loadConfig(t, `{"authn":{"gate":{"mount":{"public-url":"https://auth.example.com"}}}}`)
 	if err != nil {
-		t.Fatalf("resolving the base configuration: %v", err)
+		t.Fatalf("loading the configuration: %v", err)
 	}
 	cfg.signingFile = keyFile
 	_, _, err = loadKeySet(cfg)

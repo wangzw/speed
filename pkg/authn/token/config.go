@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/tokenaddr"
 	"github.com/vislake/speed/pkg/config"
 )
 
@@ -18,13 +19,6 @@ const (
 	algorithmItem      = "algorithm"
 	signingKeyFileItem = "signing-key-file"
 	verifyKeyFilesItem = "verify-key-files"
-)
-
-// gateNamespace and gatePublicURLItem are the gateway's, read for the issuer
-// default.
-const (
-	gateNamespace     = "authn.gate"
-	gatePublicURLItem = "mount.public-url"
 )
 
 // clientIDDefault is the client identifier a token issued for a session carries
@@ -54,10 +48,6 @@ var configDefaults = moduleConfig{
 	Algorithm: algES256,
 }
 
-type gateMount struct {
-	PublicURL string `config:"public-url"`
-}
-
 type resolved struct {
 	issuer      string
 	audience    []string
@@ -68,34 +58,14 @@ type resolved struct {
 }
 
 // resolve turns decoded configuration into what the module runs on, or says
-// which item to correct; the issuer and audience default from the public address.
-func (c moduleConfig) resolve(gm gateMount) (resolved, error) {
+// which item to correct.
+func (c moduleConfig) resolve(addresses tokenaddr.Addresses) (resolved, error) {
 	r := resolved{
+		issuer:      addresses.Issuer,
+		audience:    addresses.Audience,
 		clientID:    strings.TrimSpace(c.ClientID),
 		algorithm:   strings.TrimSpace(c.Algorithm),
 		signingFile: strings.TrimSpace(c.SigningKeyFile),
-	}
-
-	r.issuer = strings.TrimSpace(c.Issuer)
-	if r.issuer == "" {
-		r.issuer = strings.TrimSpace(gm.PublicURL)
-	}
-
-	for _, a := range c.Audience {
-		if a = strings.TrimSpace(a); a != "" {
-			r.audience = append(r.audience, a)
-		}
-	}
-	if len(r.audience) == 0 {
-		if r.issuer == "" {
-			return resolved{}, fmt.Errorf("%w: %s.%s is empty, and no %s.%s is configured to default it to",
-				authn.ErrInvalidConfig, ConfigNamespace, audienceItem, gateNamespace, gatePublicURLItem)
-		}
-		r.audience = []string{r.issuer}
-	}
-	if r.issuer == "" {
-		return resolved{}, fmt.Errorf("%w: %s.%s is empty, and an access token carries it as its issuer",
-			authn.ErrInvalidConfig, ConfigNamespace, issuerItem)
 	}
 
 	switch r.algorithm {
@@ -155,9 +125,9 @@ func readConfig(reader config.Reader) (resolved, error) {
 	if err := reader.Decode(ConfigNamespace, &cfg); err != nil {
 		return resolved{}, err
 	}
-	var gm gateMount
-	if err := reader.Decode(gateNamespace+".mount", &gm); err != nil {
+	addresses, err := tokenaddr.Resolve(reader)
+	if err != nil {
 		return resolved{}, err
 	}
-	return cfg.resolve(gm)
+	return cfg.resolve(addresses)
 }
