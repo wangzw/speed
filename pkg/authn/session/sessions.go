@@ -128,8 +128,9 @@ func (p *product) commitBrowser(ctx context.Context, c client, pl payload) (stri
 }
 
 // checkNew refuses what a session is not made from: a kind Create does not make,
-// an account no session may be for, a method set, level or provider the gateway
-// would refuse at the exit check, and attributes beyond the bounds of its kind.
+// an account no session may be for, a method set the kind does not carry, level
+// or provider the gateway would refuse at the exit check, and attributes beyond
+// the bounds of its kind.
 func checkNew(in authn.NewSession) error {
 	switch in.Kind {
 	case authn.SessionBrowser, authn.SessionToken, authn.SessionWorkload:
@@ -206,6 +207,9 @@ func checkKindMethods(kind authn.SessionKind, methods []authn.Method) error {
 	}
 	if slices.Contains(methods, authn.MethodWorkload) {
 		return fmt.Errorf("%w: the workload method is only for a workload session", authn.ErrInvalidArgument)
+	}
+	if kind != authn.SessionService && slices.Contains(methods, authn.MethodClientSecret) {
+		return fmt.Errorf("%w: the client-secret method is only for a service session", authn.ErrInvalidArgument)
 	}
 	return nil
 }

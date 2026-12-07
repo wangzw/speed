@@ -105,10 +105,9 @@ The API is the package's godoc.
   payload carries `authn.workload.*` entries and no `idp.*`.
 - **A bound tenant is a payload fact of a token or workload session, never of
   a browser session.** It is stored under `bound_tenant`; `Create` refuses with
-  `ErrInvalidArgument` a browser session that names one, a session whose methods
-  include `client-secret` that names one, and a value that is not tenant-shaped:
-  a service credential is never bound; `Status` and `StatusFresh` fill
-  `SessionStatus.BoundTenant` from it; an inactive status carries it empty; a
+  `ErrInvalidArgument` a browser session that names one, and a value that is not
+  tenant-shaped: a service credential is never bound; `Status` and `StatusFresh`
+  fill `SessionStatus.BoundTenant` from it; an inactive status carries it empty; a
   stored browser row whose payload names one is corrupt and authenticates
   nobody; the listing and `SessionInfo` do not show it.
 - **An OAuth client is a payload fact of a token session.** It is stored

@@ -77,6 +77,12 @@ func TestCreateRefusesWhatASessionIsNotMadeFrom(t *testing.T) {
 		"the workload method on a token session": func(in *authn.NewSession) {
 			in.Kind, in.Methods = authn.SessionToken, []authn.Method{authn.MethodWorkload}
 		},
+		"the client-secret method on a browser session": func(in *authn.NewSession) {
+			in.Methods = []authn.Method{authn.MethodClientSecret}
+		},
+		"the client-secret method on a token session": func(in *authn.NewSession) {
+			in.Kind, in.Methods = authn.SessionToken, []authn.Method{authn.MethodClientSecret}
+		},
 		"too many methods": func(in *authn.NewSession) {
 			in.Methods = []authn.Method{
 				authn.MethodPassword, authn.MethodSMS, authn.MethodTOTP, authn.MethodWebAuthn,
@@ -1418,6 +1424,22 @@ func TestAMethodTheKindCannotCarryIsRefusedOnEveryWrite(t *testing.T) {
 			make: func() authn.SessionID { return f.create(newToken1(alice)).ID },
 			run: func(id authn.SessionID) error {
 				_, err := f.p.Elevate(ctx, id, stepUp(authn.MethodWorkload))
+				return err
+			},
+		},
+		{
+			name: "the client-secret method on a browser session",
+			make: func() authn.SessionID { return f.create(newBrowser(alice)).ID },
+			run: func(id authn.SessionID) error {
+				_, err := f.p.Elevate(ctx, id, stepUp(authn.MethodPassword, authn.MethodClientSecret))
+				return err
+			},
+		},
+		{
+			name: "the client-secret method on a token session",
+			make: func() authn.SessionID { return f.create(newToken1(alice)).ID },
+			run: func(id authn.SessionID) error {
+				_, err := f.p.Elevate(ctx, id, stepUp(authn.MethodClientSecret))
 				return err
 			},
 		},
