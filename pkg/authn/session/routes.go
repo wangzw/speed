@@ -140,10 +140,14 @@ func (p *product) handleSessions(ctx context.Context, _ struct{}) (AuthnSessionL
 	}
 	items := make([]AuthnSessionItem, len(rows))
 	for i, r := range rows {
+		info := p.info(r)
 		items[i] = AuthnSessionItem{
 			ID: r.ID, Kind: r.Kind, CreatedAt: r.CreatedAt, LastSeenAt: r.LastSeenAt,
 			ExpiresAt: r.ExpiresAt.Time, ClientIP: r.ClientIP, UserAgent: r.UserAgent,
 			Current: r.ID == string(id.Session()),
+		}
+		if info.OAuthClient.ID != "" {
+			items[i].Client = &AuthnSessionClient{ID: info.OAuthClient.ID, Name: info.OAuthClient.Name}
 		}
 	}
 	return AuthnSessionList{Sessions: items}, nil

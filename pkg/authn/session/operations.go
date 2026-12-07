@@ -50,6 +50,17 @@ type AuthnSessionView struct {
 	Provider string `json:"provider,omitempty" description:"The backend that verified the credential"`
 }
 
+// AuthnSessionClient is the client application a session was approved for, as
+// the listing reports it.
+type AuthnSessionClient struct {
+	_ struct{} `description:"The client application a session was approved for, as the listing reports it."`
+
+	// ID is the client's identifier.
+	ID string `json:"id" required:"true" description:"The client's identifier, as the authorization request named it."`
+	// Name is the name the consent page showed at approval.
+	Name string `json:"name" required:"true" description:"The client's name, as the consent page showed it at approval."`
+}
+
 // AuthnSessionItem is one live session of the caller's, as the listing reports
 // it.
 type AuthnSessionItem struct {
@@ -59,6 +70,8 @@ type AuthnSessionItem struct {
 	ID string `json:"id" required:"true" description:"The public session identifier; it names the row and is not a credential."`
 	// Kind is the session kind.
 	Kind string `json:"kind" required:"true" description:"The session kind, browser or token; service-account sessions are never listed."`
+	// Client is the client application the session was approved for.
+	Client *AuthnSessionClient `json:"client,omitempty" description:"The client application the session was approved for; present only for a session an authorization code was exchanged into."`
 	// CreatedAt is when the session was created.
 	CreatedAt time.Time `json:"created_at" required:"true" description:"When the session was created, as an RFC 3339 instant in UTC."`
 	// LastSeenAt is the last activity the row was written for.

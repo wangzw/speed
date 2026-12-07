@@ -160,6 +160,51 @@ func TestTheListingAndSessionInfoDoNotShowTheBoundTenant(t *testing.T) {
 	}
 }
 
+// TestTheListingShowsTheOAuthClientOnlyWhereThereIsOne checks that the listing
+// carries the client of a session an authorization code was exchanged into, and
+// omits the key for a session with no client.
+func TestTheListingShowsTheOAuthClientOnlyWhereThereIsOne(t *testing.T) {
+	f := newFixture(t, dialects[0])
+	f.accounts.add(alice, nil)
+	withClient := newToken1(alice)
+	withClient.OAuthClient = authn.OAuthClient{ID: "client-1", Name: "Acme App"}
+	approved := f.create(withClient)
+	plain := f.create(newBrowser(alice))
+	f.mounter.As(authntest.WithAccount(alice), authntest.WithSession(approved.ID))
+
+	rec := get(t, f, "/api/v1/auth/sessions")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var body AuthnSessionList
+	noErr(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	var sawApproved, sawPlain bool
+	for _, item := range body.Sessions {
+		switch item.ID {
+		case string(approved.ID):
+			sawApproved = true
+			if item.Client == nil || item.Client.ID != "client-1" || item.Client.Name != "Acme App" {
+				t.Errorf("the approved session carries client %+v, want client-1/Acme App", item.Client)
+			}
+		case string(plain.ID):
+			sawPlain = true
+			if item.Client != nil {
+				t.Errorf("a session with no client carries %+v", item.Client)
+			}
+		}
+	}
+	if !sawApproved || !sawPlain {
+		t.Fatalf("the listing holds approved=%v plain=%v, want both", sawApproved, sawPlain)
+	}
+	raw := rec.Body.String()
+	if got := strings.Count(raw, `"client"`); got != 1 {
+		t.Errorf("the listing writes the client key %d times, want once:\n%s", got, raw)
+	}
+	if !strings.Contains(raw, `"client":{"id":"client-1","name":"Acme App"}`) {
+		t.Errorf("the listing does not carry the approved client:\n%s", raw)
+	}
+}
+
 // Logout revokes the session the request carries and clears the cookie.
 func TestLogoutRevokesTheCallersSession(t *testing.T) {
 	f := newFixture(t, dialects[0])

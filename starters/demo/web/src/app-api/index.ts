@@ -1402,9 +1402,21 @@ export interface AuthnProfileProfile {
 }
 
 /**
+ * The client application a session was approved for, as the listing reports it.
+ */
+export interface AuthnSessionClient {
+  /** The client's identifier, as the authorization request named it. */
+  id: string;
+  /** The client's name, as the consent page showed it at approval. */
+  name: string;
+}
+
+/**
  * One live session of the caller's, as the listing reports it.
  */
 export interface AuthnSessionItem {
+  /** The client application the session was approved for; present only for a session an authorization code was exchanged into. */
+  client?: AuthnSessionClient;
   /** Empty when the session carries none */
   client_ip: string;
   /** When the session was created, as an RFC 3339 instant in UTC. */
