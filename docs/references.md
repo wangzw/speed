@@ -55,14 +55,18 @@
 | REF-rfc7517 | RFC 7517: JSON Web Key (JWK) | IETF 标准，定义以 JSON 表示密钥的 JWK 与密钥集 JWK Set | <https://www.rfc-editor.org/info/rfc7517/> | — |
 | REF-rfc7518 | RFC 7518: JSON Web Algorithms (JWA) | IETF 标准，定义 JOSE 使用的算法标识，如 `ES256`、`RS256`、`HS256`、`none` | <https://www.rfc-editor.org/info/rfc7518/> | — |
 | REF-rfc7519 | RFC 7519: JSON Web Token (JWT) | IETF 标准，定义 JSON Web 令牌的结构与注册声明 | <https://www.rfc-editor.org/info/rfc7519/> | — |
+| REF-rfc7591 | RFC 7591: OAuth 2.0 Dynamic Client Registration Protocol | IETF 标准，定义客户端经注册端点向授权服务器自行登记的协议与客户端元数据 | <https://www.rfc-editor.org/info/rfc7591/> | — |
 | REF-rfc7636 | RFC 7636: Proof Key for Code Exchange by OAuth Public Clients | IETF 标准，定义 OAuth 授权码交换的 PKCE 机制及 `S256` 变换 | <https://www.rfc-editor.org/info/rfc7636/> | — |
 | REF-rfc7638 | RFC 7638: JSON Web Key (JWK) Thumbprint | IETF 标准，定义 JWK 指纹的计算方法 | <https://www.rfc-editor.org/info/rfc7638/> | — |
 | REF-rfc8018 | RFC 8018: PKCS #5: Password-Based Cryptography Specification Version 2.1 | IETF 信息性规范，定义基于口令的密钥派生函数 PBKDF2 | <https://www.rfc-editor.org/info/rfc8018/> | — |
 | REF-rfc8089 | RFC 8089: The "file" URI Scheme | IETF 标准，定义 `file` URI 方案 | <https://www.rfc-editor.org/info/rfc8089/> | — |
+| REF-rfc8252 | RFC 8252: OAuth 2.0 for Native Apps | IETF 当前最佳实践，规定原生应用经外部用户代理授权、回环与私有方案回跳及其端口处理 | <https://www.rfc-editor.org/info/rfc8252/> | — |
 | REF-rfc8297 | RFC 8297: An HTTP Status Code for Indicating Hints | IETF 规范，定义信息性状态码 103 Early Hints | <https://www.rfc-editor.org/info/rfc8297/> | — |
+| REF-rfc8414 | RFC 8414: OAuth 2.0 Authorization Server Metadata | IETF 标准，定义授权服务器在 well-known 路径发布的元数据文档 | <https://www.rfc-editor.org/info/rfc8414/> | — |
 | REF-rfc8555 | RFC 8555: Automatic Certificate Management Environment (ACME) | IETF 标准，定义自动签发证书的 ACME 协议及 HTTP-01 等挑战 | <https://www.rfc-editor.org/info/rfc8555/> | — |
 | REF-rfc8615 | RFC 8615: Well-Known Uniform Resource Identifiers (URIs) | IETF 标准，定义 `/.well-known/` 路径前缀及其登记规则 | <https://www.rfc-editor.org/info/rfc8615/> | — |
 | REF-rfc8693 | RFC 8693: OAuth 2.0 Token Exchange | IETF 标准，定义 OAuth 2.0 令牌交换及 `act` 等声明 | <https://www.rfc-editor.org/info/rfc8693/> | — |
+| REF-rfc8707 | RFC 8707: Resource Indicators for OAuth 2.0 | IETF 标准，定义授权与令牌请求中点名目标资源的 `resource` 参数及 `invalid_target` 错误 | <https://www.rfc-editor.org/info/rfc8707/> | — |
 | REF-rfc8705 | RFC 8705: OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens | IETF 标准，定义以双向 TLS 认证 OAuth 客户端并把访问令牌绑定到证书 | <https://www.rfc-editor.org/info/rfc8705/> | — |
 | REF-rfc9068 | RFC 9068: JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens | IETF 标准，定义以 JWT 承载 OAuth 2.0 访问令牌的格式与 `at+jwt` 类型 | <https://www.rfc-editor.org/info/rfc9068/> | — |
 | REF-rfc9106 | RFC 9106: Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications | IETF 信息性规范，定义 Argon2 系列内存困难函数（Argon2d、Argon2i、Argon2id） | <https://www.rfc-editor.org/info/rfc9106/> | — |
@@ -75,6 +79,7 @@
 | REF-rfc9602 | RFC 9602: Segment Routing over IPv6 (SRv6) Segment Identifiers in the IPv6 Addressing Architecture | IETF 信息性规范，为 SRv6 段标识分配 `5f00::/16` 地址块 | <https://www.rfc-editor.org/info/rfc9602/> | — |
 | REF-rfc9637 | RFC 9637: Expanding the IPv6 Documentation Space | IETF 信息性规范，新增 IPv6 文档用地址块 `3fff::/20` | <https://www.rfc-editor.org/info/rfc9637/> | — |
 | REF-rfc9700 | RFC 9700: Best Current Practice for OAuth 2.0 Security | IETF 当前最佳实践，汇总 OAuth 2.0 的安全威胁与对策 | <https://www.rfc-editor.org/info/rfc9700/> | — |
+| REF-rfc9728 | RFC 9728: OAuth 2.0 Protected Resource Metadata | IETF 标准，定义受保护资源发布的元数据文档、它的 well-known 路径与质询里的 `resource_metadata` 参数 | <https://www.rfc-editor.org/info/rfc9728/> | — |
 | REF-rfc9780 | RFC 9780: Bidirectional Forwarding Detection (BFD) for Multipoint Networks over Point-to-Multipoint MPLS Label Switched Paths (LSPs) | IETF 标准，定义点到多点 MPLS 上的 BFD，并登记 IPv6 特殊用途地址块 `100:0:0:1::/64` | <https://www.rfc-editor.org/info/rfc9780/> | — |
 | REF-saml2 | Security Assertion Markup Language (SAML) V2.0 | OASIS 标准，定义 SAML 断言、协议、绑定与元数据 | <https://docs.oasis-open.org/security/saml/v2.0/> | 2.0 |
 | REF-trai-tcccpr | TRAI Telecom Commercial Communications Customer Preference Regulations, 2018 | 印度电信管理局的商业通信法规，要求发送方实体与短信模板在 DLT 平台登记 | <https://www.trai.gov.in/tcccpr> | 2018 |
@@ -203,6 +208,7 @@
 | REF-aws-end-user-messaging-sms | AWS End User Messaging SMS (Amazon Pinpoint SMS and Voice, version 2) API | AWS 短信与语音发送服务的 API 文档，含 `SendTextMessage` | <https://docs.aws.amazon.com/pinpoint/latest/apireference_smsvoicev2/Welcome.html> | v2 |
 | REF-cloudflare-turnstile | Cloudflare Turnstile | Cloudflare 的人机验证服务，含服务端校验接口 siteverify | <https://developers.cloudflare.com/turnstile/> | — |
 | REF-fly-io | Fly.io | 应用部署平台，含 Machines、卷、机密、Fly Proxy 与 `Fly-Client-IP` 头 | <https://docs.fly.io/> | — |
+| REF-github-actions-oidc | GitHub Actions OpenID Connect 参考 | Actions 为一次运行签发的 OIDC 令牌：所需权限、签发者、受众和声明 | <https://docs.github.com/en/actions/reference/security/oidc> | — |
 | REF-github-oauth-apps | GitHub: Authorizing OAuth apps | GitHub OAuth 应用的授权码流程文档 | <https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps> | — |
 | REF-github-rest-users | GitHub REST API: Users | GitHub REST API 的用户端点文档，含 `/user` 与 `/user/emails` | <https://docs.github.com/en/rest/users> | — |
 | REF-gmail-dots | Gmail: Dots don't matter in Gmail addresses | Gmail 帮助文档，说明地址局部部分的点号不影响收件箱 | <https://support.google.com/mail/answer/7436150> | — |

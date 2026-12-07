@@ -48,6 +48,8 @@
 | `authn.account` | [design-authn-account](design-authn-account.md) | 配置与设置 |
 | `authn.session` | [design-authn-session](design-authn-session.md) | 配置与设置 |
 | `authn.token` | [design-authn-token](design-authn-token.md) | 配置与设置 |
+| `authn.authorize` | [design-authn-authorize](design-authn-authorize.md) | 配置与设置 |
+| `authn.workload` | [design-authn-workload](design-authn-workload.md) | 配置 |
 | `authn.login` | [design-authn-login](design-authn-login.md) | 设置 |
 | `authn.login.google`、`authn.login.github`、`authn.login.wechat-web`、`authn.login.wechat-mp` | [design-authn-login](design-authn-login.md) | 配置 |
 | `authn.mfa` | [design-authn-mfa](design-authn-mfa.md) | 设置 |
@@ -90,7 +92,7 @@
 
 口令表后端的失败退避表另有一个不是输入项的界限：固定键之外至多记 16384 个键，常量 `MaxThrottleKeys` 在 `internal/password`。它是内存上界而不是调参旋钮，所以不设键；口令表里每个主体的键是固定键，不占这些名额，也不会被挤出，机制见 [design-authn-gate](design-authn-gate.md)。
 
-下表是账户、会话与令牌的配置项（封闭集合）。
+下表是账户、会话、令牌、授权码与工作负载的配置项（封闭集合）。
 
 | 键 | 类型 | 缺省 | 来源 | 标记 | 说明 |
 |---|---|---|---|---|---|
@@ -101,10 +103,12 @@
 | `authn.session.same-site` | 字符串 | `lax` | 默认 | | `lax` 或 `strict`；`none` 被拒绝 |
 | `authn.token.issuer` | 字符串 | `authn.gate.mount.public-url` | 默认 | | 访问令牌的 `iss` |
 | `authn.token.audience` | 字符串列表 | `[issuer]` | 默认 | | 访问令牌的 `aud`；缺省为空时取 `[issuer]` |
-| `authn.token.client-id` | 字符串 | `speed` | 默认 | | 会话换来的令牌的 `client_id` 声明 |
+| `authn.token.client-id` | 字符串 | `speed` | 默认 | | 会话换来的令牌的 `client_id` 声明；授权码换来的会话取客户端标识，不取它 |
 | `authn.token.algorithm` | 字符串 | `ES256`（[REF-rfc7518](../../../references.md)） | 默认 | | 签名算法，`ES256` 或 `RS256` |
 | `authn.token.signing-key-file` | 字符串，文件路径 | 无 | 默认 | 敏 | 当前签名私钥，PKCS#8（[REF-rfc5958](../../../references.md)） PEM（[REF-rfc7468](../../../references.md)）；不填则本模块只验证、不签发 |
 | `authn.token.verify-key-files` | 字符串列表，文件路径 | 空 | 默认 | | 只用来验签与发布的密钥文件 |
+| `authn.authorize.clients` | 结构体列表，字段 `id`、`name`、`redirect-uris` | 空 | 主 | | 部署者登记的客户端；字段规则见 [design-authn-authorize](design-authn-authorize.md) |
+| `authn.workload.issuers` | 结构体列表，字段 `issuer`、`audiences`、`algorithms` | 空 | 主 | | 受信的工作负载签发方；为空时 `authn.workload` 自行关闭；字段规则见 [design-authn-workload](design-authn-workload.md) |
 
 下表是登录方式与多因素的配置项（封闭集合）。提供方的客户端标识与密钥在声明里标 `Required`，用途是让方法分得出“一个来源都没给”；它们不再是“缺了就一定启动失败”的启动必须项：两项都没有时方法在 `Prepare` 里自行关闭，只给了一项时是半配置，启动失败并点名缺的那项（[design-config](../design-config.md)、[ADR-module-enablement](../../../adr/adr-module-enablement.md)）。
 
@@ -187,7 +191,7 @@
 - **放宽方向**列给出该键取值朝哪个方向改动即放宽校验或扩大发送范围；空白表示该键的改动不放宽校验，不被监视。判据与监视见[放宽变更的监视](#放宽变更的监视)。
 - 数字缺省值是起点，不是对规范条文的引用。NIST SP 800-63B-4（[REF-nist-sp-800-63b](../../../references.md)）与 ASVS 5.0（[REF-owasp-asvs](../../../references.md)）给的是上界与定性要求：验证码长度至少 6、有效期至多 10 分钟、单次有效、重发不清零失败计数、尝试次数上界 100；规范没有给出重发频率与发送预算的数字。这些条文的条号未逐条核对，缺省值不构成合规声明。
 
-下表是会话与令牌的设置项（封闭集合）。
+下表是会话、令牌与授权码的设置项（封闭集合）。
 
 | 键 | 类型 | 缺省 | 取值域 | 租 | 放宽方向 |
 |---|---|---|---|---|---|
@@ -204,6 +208,8 @@
 | `authn.token.refresh-idle-ttl` | `time.Duration` | `168h` | 1h 到 2160h | | 增大 |
 | `authn.token.refresh-grace` | `time.Duration` | `0` | 0 到 60s | | 增大 |
 | `authn.token.check-session` | 布尔 | `true` | 布尔 | | 改为 `false`，关闭整个会话步骤（含 service 种令牌的 `sid` 种类核对） |
+| `authn.authorize.client-metadata` | 布尔 | `false` | 布尔 | | 改为 `true`，接受自述客户端 |
+| `authn.authorize.consent-path` | 字符串 | `/oauth/consent` | 以 `/` 起头的站内相对路径 | | |
 
 下表是口令表与账户的设置项（封闭集合）。口令表的进程内退避与校验缓存的参数是设置，`settings` 缺席时取缺省值；缓存容量与并发是配置（见上）。
 
@@ -352,9 +358,10 @@ Argon2id 的 `memory-kib`、`iterations`、`parallelism` 各自只能在单项�
 | `authn.account.signup` | `open` | `closed` | `closed` 或 `open` |
 | `authn.account.password-signup` | `open` | `closed` | `closed` 或 `open` |
 | `authn.token.check-session` | `false` | `true` | 布尔 |
+| `authn.authorize.client-metadata` | `true` | `false` | 布尔 |
 | `authn.login.password-reset` | `open` | `closed` | `closed` 或 `open` |
 
-这些开关都是设置项，审计与日志里的方向取 `relax`（判据与理由见 [design-authn-events](design-authn-events.md) 的放宽方向取值）。读它的模块在每次决定时读当前值：`authn.account.signup` 由登录发现端点、首登开户的解析与短信方法的投递决定读，`authn.account.password-signup` 由 `Signups.Register` 读（权威检查），注册路由与发现端点读它只作预检查，`authn.token.check-session` 在每次令牌校验、会话步骤之前读，`authn.login.password-reset` 由发现端点与匿名口令重置的路由读。声明模块（`pkg/authn/account`、`pkg/authn/token` 与 `pkg/authn/login`）另在启动诊断各读一次，用来写启动时已是放宽值的 `Warn`。设置缺席或读取出错时取声明默认值，即严格一侧，读取出错另记 `Error`。它们不取环境变量与命令行；配置不再承载这些设置项，旧配置里仍写着它们的宿主在启动时按未知键失败（[ADR-authn-settings-and-secrets](../../../adr/adr-authn-settings-and-secrets.md)）。运行期改动到放宽方向时，声明该键的模块写一行 `Warn` 并记一条尽力档 `authn.settings.relaxed`；启动时取值已经是放宽值时写同一行 `Warn`（[放宽变更的监视](#放宽变更的监视)、[启动诊断](#启动诊断)）。
+这些开关都是设置项，审计与日志里的方向取 `relax`（判据与理由见 [design-authn-events](design-authn-events.md) 的放宽方向取值）。读它的模块在每次决定时读当前值：`authn.account.signup` 由登录发现端点、首登开户的解析与短信方法的投递决定读，`authn.account.password-signup` 由 `Signups.Register` 读（权威检查），注册路由与发现端点读它只作预检查，`authn.token.check-session` 在每次令牌校验、会话步骤之前读，`authn.login.password-reset` 由发现端点与匿名口令重置的路由读，`authn.authorize.client-metadata` 由授权端点与授权服务器元数据在每次请求时读。声明模块（`pkg/authn/account`、`pkg/authn/token`、`pkg/authn/login` 与 `pkg/authn/authorize`）另在启动诊断各读一次，用来写启动时已是放宽值的 `Warn`。设置缺席或读取出错时取声明默认值，即严格一侧，读取出错另记 `Error`。它们不取环境变量与命令行；配置不再承载这些设置项，旧配置里仍写着它们的宿主在启动时按未知键失败（[ADR-authn-settings-and-secrets](../../../adr/adr-authn-settings-and-secrets.md)）。运行期改动到放宽方向时，声明该键的模块写一行 `Warn` 并记一条尽力档 `authn.settings.relaxed`；启动时取值已经是放宽值时写同一行 `Warn`（[放宽变更的监视](#放宽变更的监视)、[启动诊断](#启动诊断)）。
 
 `authn.account.reserved-usernames` 不取“开关”的形态，因此不在上表的放宽开关之列，但它在放宽方向上受同样的监视：生效集合是内置清单与设置值的并集，设置只能追加、不能移除内置项，追加项只增加被拒绝的用户名；删去追加项使集合回退到内置清单，方向取 `relax`，按放宽开关同一条通道记录一行 `Warn` 与 `authn.settings.relaxed`。
 
@@ -541,6 +548,7 @@ flowchart TD
 | `authn.login.wechat-web` 与 `authn.login.wechat-mp` 各自的凭据只给一半（两项都空时方法自行关闭，不算失败）；`authn.mfa.webauthn.rp-id` 等于基址主机或其父域；短信模板覆盖本模块所需的（模板，语言，参数）组合（在 `New` 核对载体声明）；SAML 的 `sign_requests` 有 SP 密钥；`authn.account.password-memory-budget-mib` 不低于 `m` 取值域上限的两倍 | `ErrInvalidConfig` |
 | `authn.humanverify.mode` 或 `authn.humanverify.phone-mode` 不在 `off`、`pow`、`captcha`、`turnstile` 内；任一面选 `turnstile` 而 `site-key`、`secret-key`、`hostname` 或 `action` 为空，`verify-url` 不是带主机的绝对 https URL，或 `timeout` 不在 1s 到 30s；任一面选 `pow`、`captcha` 或 `turnstile` 而运行没有交付键值存储；任一面选 `pow` 或 `captcha` 而没有路由挂载口 | `ErrInvalidConfig` |
 | 纳入 `authn.login` 而没有任何 `LoginMethod`；纳入 `authn.mfa` 而没有任何 `Factor`，却设了 `global-required` 或库里已有账户登记了某个种类而该种类没有实现 | `ErrNoLoginMethod`、`ErrNoFactor` |
+| `authn.authorize.clients` 的项缺字段、`id` 重复或以 `https://` 起头、某个回跳地址既不是回环回跳地址也不是不带片段的 https 绝对 URL；纳入 `authn.authorize` 时 `authn.token.issuer` 不是 https URL（主机是回环主机时可以是 http）或带查询与片段；`authn.workload.issuers` 的项缺 `issuer` 或 `audiences`，`issuer` 不是 https URL、带查询与片段或重复，`algorithms` 含可选集合之外的取值 | `ErrInvalidConfig` |
 | 带表模块的迁移已施加（`Start` 里探测自己的表） | `ErrNotMigrated` |
 | `Requires` 里的排他功能齐备（在构造之前） | `core.ErrMissingProvider` |
 
@@ -563,6 +571,7 @@ flowchart TD
 - 任一 IdP 的 `allow_idp_initiated` 或 `allow_sha1`。
 - `authn.account.signup` 为 `open`。
 - `authn.account.password-signup` 为 `open`。
+- `authn.authorize.client-metadata` 为真。
 - `authn.sso.allow-private-egress` 为真。
 - 口令表里低于策略下限的条目与遗留写法的条目。
 - `authn.session.cookie-domain` 非空：`__Host-`（[REF-rfc6265bis](../../../references.md)）前缀所保证的“子域不可写”随之失去。
@@ -655,3 +664,4 @@ flowchart TD
 | `authn.account.signup-concurrency` 配置项 | 已实现 | `pkg/authn/account/config.go` `signupConcurrencyItem`、`configDefaults`、`(moduleConfig).resolve`；`pkg/authn/account/account.go` `newProduct`（`signupGov`） |
 | `authn.login.password-reset`、`authn.login.password-reset-ticket-ttl` 与 `authn.sms.global-hourly-reset`、`authn.sms.global-attempt-hourly-reset` 的设置项与放宽监视 | 已实现 | 声明与读取 `pkg/authn/login/config.go` `passwordResetKey`、`passwordResetTicketTTLKey`、`(*reader).passwordReset`、`(*reader).passwordResetTicketTTL`；`pkg/authn/sms/settings.go` `globalResetKey`、`globalAttemptResetKey`、`(*reader).globalHourly`、`globalAttemptHourly`；放宽方向 `pkg/authn/login/relax.go` `passwordResetPath`、`passwordResetTicketTTLPath`、`pkg/authn/sms/relax.go` `globalResetPath`、`globalAttemptResetPath`；`pkg/authn/login/relax_test.go`、`pkg/authn/sms/settings_test.go` |
 | `authn.login.disabled-methods` 的取值域排除 `password`；空串与 `[]` 在域内；读取侧过滤含 `password` 的原生值 | 已实现 | `pkg/authn/login/config.go` `disabledMethodsTextInDomain`、`withoutPassword`、`parseList`、`(*reader).disabledMethods`；`pkg/authn/login/relax.go` `withoutPasswordMember` |
+| 授权码与工作负载的配置项、`authn.authorize.client-metadata` 与 `authn.authorize.consent-path` 的设置项、它们的启动期自检与放宽监视 | 未实现 | — |

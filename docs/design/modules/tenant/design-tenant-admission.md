@@ -258,7 +258,7 @@ sequenceDiagram
 | 冒充范围 | `Identity.Scope()` 有值且不等于本租户 | **404**，与解析层的 404 一致，不区分原因 |
 | 成员 | `Memberships.IsMember(Account(), 租户)` 为假 | `Decider` 在场且 `Scope()` 为空：询问 `Decide(Decision{Action: ActionTenantAccess, Actor, Tenant})`，为真则终止判定并放行（计 `admitted-by-policy`），否则 **404**；`Decider` 缺席或身份带冒充范围时直接 **404** |
 | 成员出错 | `IsMember` 或 `Decide` 返回 error | **503**，不放行 |
-| 豁免 | 身份是冒充身份，或 `Methods` 含 `client-secret`（服务账户） | 跳过多因素强度与 SSO 强度的判定 |
+| 豁免 | 身份是冒充身份，或 `Methods` 含 `client-secret`（服务账户以服务密钥换得）或 `workload`（服务账户以工作负载的令牌交换换得） | 跳过多因素强度与 SSO 强度的判定 |
 | 多因素强度 | `tenant.admission.require-mfa` 的有效值为真（平台层 OR 租户层）、会话的认证时刻不早于起算时刻，且有效保障等级低于多因素（起算时刻见“强度要求的起算时刻”，等级的导出见“有效保障等级”） | **401** `insufficient_user_authentication`，`acr_values="2"` |
 | SSO 强度 | `tenant.admission.require-sso` 的有效值为真（平台层 OR 租户层）、会话的认证时刻不早于起算时刻，且 `Identity.Provider()` 为空或对应提供方不属于本租户（起算时刻见“强度要求的起算时刻”）；成员的 `sso_exempt` 为真时改为只要求多因素 | **401** `sso_required`，`acr_values="sso"`；`sso_exempt` 成员未达多因素时，应答同多因素强度判定 |
 | 通过 | 以上均未命中 | 放行 |
@@ -423,7 +423,7 @@ flowchart TD
 
 ## 实现状态
 
-下表的状态以代码为准。准入层在 `pkg/tenant/admission` 已实现，逐项状态与代码如下。
+下表的状态以代码为准。准入层在 `pkg/tenant/admission` 实现，逐项状态与代码如下。
 
 | 能力 | 状态 | 代码 |
 |---|---|---|
@@ -432,6 +432,7 @@ flowchart TD
 | `authn.ScopeGuard` 与 `Covers` | 已实现 | `pkg/authn/scope.go` `ScopeGuard`；`pkg/tenant/admission/admission.go` `(*layer).Covers` |
 | `endpoints` 的必填、空清单与 `*` 的拒绝、端名核对，以及它是 `tenant.resolve.endpoints` 的子集 | 已实现 | `pkg/tenant/admission/config.go` `(moduleConfig).resolve`、`checkResolutionCoverage` |
 | 判定次序：租户上下文、身份、冒充范围、成员、豁免、多因素强度、SSO 强度 | 已实现 | `pkg/tenant/admission/decide.go` `decide` |
+| 豁免行对 `workload` 方式的判定 | 未实现 | — |
 | 经 `Decider` 的 `authn.tenant.access` 放行 | 已实现 | `pkg/tenant/admission/decide.go`；`pkg/authn/decide.go` `Decider` |
 | 成员、豁免与放行结果的缓存，以及 `authn.membership.changed` 订阅 | 已实现 | `pkg/tenant/admission/cache.go`；`pkg/tenant/admission/admission.go` |
 | 租户设置 `require-mfa`、`require-sso` 与 `check-ttl` 的声明与读取 | 已实现 | `pkg/tenant/admission/config.go`；`pkg/tenant/admission/admission.go` |

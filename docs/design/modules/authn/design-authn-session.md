@@ -6,14 +6,14 @@
 
 ## 职责
 
-`authn.session` 是登录会话的唯一持有者。浏览器的 cookie 会话、非浏览器客户端的访问令牌与刷新令牌所挂靠的会话、服务账户每个密钥对应的会话，共用一张表 `authn_sessions` 与一套撤销入口。包为 `pkg/authn/session`，模块名为 `authn.session`。本文的“会话”一律指登录会话。取舍见 [ADR-authn-session](../../../adr/adr-authn-session.md)，状态放置的判据见 [ADR-authn-state-placement](../../../adr/adr-authn-state-placement.md)。
+`authn.session` 是登录会话的唯一持有者。浏览器的 cookie 会话、非浏览器客户端的访问令牌与刷新令牌所挂靠的会话、服务账户每个密钥对应的会话、工作负载每次交换得来的会话，共用一张表 `authn_sessions` 与一套撤销入口。包为 `pkg/authn/session`，模块名为 `authn.session`。本文的“会话”一律指登录会话。取舍见 [ADR-authn-session](../../../adr/adr-authn-session.md)，状态放置的判据见 [ADR-authn-state-placement](../../../adr/adr-authn-state-placement.md)。
 
 本模块负责下列事项（封闭集合，不在其内的事项归非职责一节点名的模块）：
 
 - 交付 `Sessions`：会话的创建、读取、列出、撤销、轮换、提权、冒充挂接、按服务密钥取或建与撤销。权威存放在 db 的 `authn_sessions`，不在 kv。
 - 写出、清除与读取登录会话 cookie，这是全目录的唯一一处：cookie 的名字、前缀、`SameSite`（[REF-rfc6265bis](../../../references.md)）、`Domain`、`Secure` 只在本模块决定，别的模块只经 `Sessions.SetCookie` 与 `Sessions.ClearCookie` 写 cookie。
 - 认领会话 cookie 并把它校验成一份 `Principal`：先查进程内缓存，再读库，再核对账户状态与冒充记录（冒充记录的有效性同样经进程内缓存），最后交给网关盖章。
-- 按种类判定会话是否有效：`browser`、`token`、`service` 各有自己的期限语义。
+- 按种类判定会话是否有效：`browser`、`token`、`service`、`workload` 各有自己的期限语义。
 - 维护唯一的撤销入口：撤销一个会话即撤销挂在它上面的访问令牌、刷新令牌与冒充记录，撤销以会话行的 `revoked_at` 为准，不比较时间。
 - 实现 `AccountLifecycle`：账户停用、删除与服务密钥撤销之后清理本模块的行与缓存；账户启用时它没有要恢复的东西，返回 nil。
 - 经 `authn.mount` 登记 `B/session`、`B/logout`、`B/sessions` 一组自助路由（`B` 是路由基路径）。
@@ -81,12 +81,12 @@ type Sessions interface {
 
 | 方法 | 承诺 |
 |---|---|
-| `Create` | 建一个 `browser` 或 `token` 种会话；`service` 种被拒绝，只经 `ForCredential` 建。`Issued.Token` 是秘密，只此一次交出：`browser` 种是 cookie 的值，其余种类为空。期限由 `Create` 统一计算（见“期限的计算”）。属性集越过根包规定的界限，或载荷超过 8 KiB，拒绝写入。账户的 `browser` 与 `token` 种会话数超过 `max-per-account` 时，撤销该账户最久未使用的会话。 |
+| `Create` | 建一个 `browser`、`token` 或 `workload` 种会话；`service` 种被拒绝，只经 `ForCredential` 建。`Issued.Token` 是秘密，只此一次交出：`browser` 种是 cookie 的值，其余种类为空。期限由 `Create` 统一计算（见“期限的计算”）。属性集越过根包规定的界限，或载荷超过 8 KiB，拒绝写入。账户的 `browser` 与 `token` 种会话数超过 `max-per-account` 时，撤销该账户最久未使用的会话。 |
 | `Get` | 按公开标识读一行，含已撤销与已过期的行；没有则 `ErrSessionNotFound`。 |
-| `List` | 只含该账户活的 `browser` 与 `token` 种；`service` 种不列出。 |
-| `RevocableSessions` | 交出该账户未撤销的 `browser` 与 `token` 行，条件是 `RevokeAccount` 的那一条。`except` 为空时读到的集合就是那条语句改动的集合，管理面的批量撤销读它正是为此；`except` 非空时它不扣掉那一个，读到的集合大于被改动的集合。已过期而未撤销的行在其中：那条语句会结束它，按行写审计的调用方因此得点名它。`service` 种不在其内。 |
+| `List` | 只含该账户活的 `browser` 与 `token` 种；`service` 与 `workload` 种不列出。 |
+| `RevocableSessions` | 交出该账户未撤销的 `browser` 与 `token` 行，条件是 `RevokeAccount` 的那一条。`except` 为空时读到的集合就是那条语句改动的集合，管理面的批量撤销读它正是为此；`except` 非空时它不扣掉那一个，读到的集合大于被改动的集合。已过期而未撤销的行在其中：那条语句会结束它，按行写审计的调用方因此得点名它。`service` 与 `workload` 种不在其内。 |
 | `Revoke` | 幂等。置 `revoked_at` 与 `revoke_reason`，清本副本缓存，发布 `authn.session.revoked`。刷新令牌随之失效：刷新每次都核对会话行，本方法不级联写刷新令牌表。对 `service` 种的行同样置 `revoked_at`，之后 `ForCredential` 对该密钥返回 `ErrSessionRevoked`；访问令牌的撤销接口对 `service` 种是无操作，持有访问令牌的人走不到这一路径。 |
-| `RevokeAccount` | 对该账户的 `browser` 与 `token` 种做一条 `UPDATE`；`except` 非空则保留那一个会话，为空则全撤；交出撤销的标识。`service` 种不在其内。 |
+| `RevokeAccount` | 对该账户的 `browser` 与 `token` 种做一条 `UPDATE`；`except` 非空则保留那一个会话，为空则全撤；交出撤销的标识。`service` 与 `workload` 种不在其内：它们属于服务账户，随账户停用失效。 |
 | `Rotate` | 为当前会话换令牌，保留标识、等级与期限；只对 `browser` 种有内容，其余种类无事可做。它与 `RevokeAccount` 是两个动作：前者换当前会话的令牌，后者撤销其余会话。 |
 | `Elevate` | 加强认证完成后更新等级、认证时刻、方式集与 `IDPAssured`，并对 `browser` 种换令牌；保留标识与绝对期限，不建新会话。 |
 | `SetImpersonation` | 写入冒充记录标识，空串表示结束。写入非空标识时对 `browser` 种换令牌；空串（结束）只清除标识、不换令牌，旧令牌继续有效。保留标识与期限。 |
@@ -106,7 +106,7 @@ type Sessions interface {
 |---|---|---|
 | `GET B/session` | Optional，`Impersonable` | 返回当前会话摘要；无凭据时返回 `{"authenticated": false}`，使前端启动时不产生 401；带了过期的 cookie 仍是 401。冒充中仍可读。 |
 | `POST B/logout` | Required，`Impersonable` | CSRF；调用 `Sessions.Revoke`，应答清除 cookie。冒充中登出的是发起者自己的会话，冒充随之结束。 |
-| `GET B/sessions` | Required，`Impersonable` | 调用 `Sessions.List`，只含活的 `browser` 与 `token` 种：`id`、种类、创建时刻、最近使用时刻、到期时刻、来源地址、用户代理与 `current` 标记。 |
+| `GET B/sessions` | Required，`Impersonable` | 调用 `Sessions.List`，只含活的 `browser` 与 `token` 种：`id`、种类、创建时刻、最近使用时刻、到期时刻、来源地址、用户代理与 `current` 标记；授权码换来的会话另带 `client`（客户端标识与名字）。 |
 | `DELETE B/sessions` | Required，`Impersonable` | CSRF；撤销除当前会话外的全部会话；冒充期间撤销的是被冒充账户的会话，发起者自己的会话不在其中。 |
 | `DELETE B/sessions/:id` | Required，`Impersonable` | CSRF；只能撤销自己的会话；冒充期间“自己的会话”是被冒充账户的会话，点名发起者自己的会话找不到对应行。 |
 
@@ -129,13 +129,13 @@ https 基址上 cookie 恒带 `Secure`，没有开关能去掉它。`public-url`
 - `sso-absolute-timeout`：凡 `Provider` 非空的会话，不论种类，绝对期限与各自种类的绝对期限取较小者。
 - `touch-interval`：`browser` 种空闲续期的节流间隔。
 - `check-ttl`：会话校验缓存、账户快照缓存与冒充记录缓存的有效期；0 表示每个请求都读库。
-- `max-per-account`：每账户 `browser` 与 `token` 种会话数上限；`service` 种不占，冒充不占。
+- `max-per-account`：每账户 `browser` 与 `token` 种会话数上限；`service` 与 `workload` 种不占，冒充不占。
 - `retention`：到期之后的行（`service` 种为已撤销之后的行）保留多久，留作审计与列出已撤销记录之用。
 
 ### 对外接口
 
 - `Sessions` 与它的值类型位于 `pkg/authn` 根包。`Sessions` 是宿主可以预置自己实现的接口：加方法与改签名对预置了自己实现的宿主是不兼容变更。
-- `SessionKind` 的取值集合是封闭的：`browser`、`token`、`service`。
+- `SessionKind` 的取值集合是封闭的：`browser`、`token`、`service`、`workload`。
 - 会话 cookie 的名字与属性、`Sessions` 的方法集、路由表里的路径与访问级别、设置键的名字，都是宿主可见的接口；变更它们是不兼容变更。
 
 ## 依赖
@@ -162,6 +162,8 @@ authn 树内取用 `Sessions` 的模块如下（宿主自写的取用者不在�
 |---|---|
 | `authn.login` | `Create`（`browser` 种，`delivery=token` 时建 `token` 种）、`Current`、`Revoke`（登录完成时撤销旧会话）、`StatusFresh`、`Elevate`、`Rotate`、`SetCookie`、`RevokeAccount`（改口令、关联与解绑外部身份、启用因素、添加用户名、把已证明的邮箱或手机选作登录方式之后） |
 | `authn.token` | `Status`、`StatusFresh`、`ForCredential`、`Revoke` |
+| `authn.authorize` | `Status`（批准时读浏览器会话）、`Create`（`token` 种，记下客户端）、`Revoke`（授权码重用或兑换失败时） |
+| `authn.workload` | `Create`（`workload` 种）、`Revoke`（签发失败时） |
 | `authn.mfa` | `RevokeAccount`（删除已启用因素之后，由用户侧路由发起；重置因素之后）、`Rotate` 与 `SetCookie`（同一路由在撤销之后轮换发起会话并写回） |
 | `authn.impersonation` | `SetImpersonation`、`SetCookie`、`Status` |
 | `authn.admin` | `Get`、`List`、`Revoke`、`RevocableSessions`（批量撤销在动作前读它要结束的那一组，好逐会话写审计行）、`RevokeAccount` |
@@ -294,10 +296,17 @@ sequenceDiagram
 type SessionKind string
 
 const (
-	SessionBrowser SessionKind = "browser" // cookie
-	SessionToken   SessionKind = "token"   // 访问令牌加刷新令牌
-	SessionService SessionKind = "service" // 服务账户的客户端凭据，每个密钥一行
+	SessionBrowser  SessionKind = "browser"  // cookie
+	SessionToken    SessionKind = "token"    // 访问令牌加刷新令牌
+	SessionService  SessionKind = "service"  // 服务账户的客户端凭据，每个密钥一行
+	SessionWorkload SessionKind = "workload" // 工作负载的令牌交换，每次交换一行
 )
+
+// OAuthClient 是授权码换来的会话记下的客户端程序。
+type OAuthClient struct {
+	ID   string
+	Name string // 批准时同意页展示的名字
+}
 
 type ClientInfo struct {
 	IP        string // 来源地址；未配置可信代理而位于代理之后时是代理地址，仅供记录与展示
@@ -306,15 +315,16 @@ type ClientInfo struct {
 
 type NewSession struct {
 	Account     AccountID
-	Kind        SessionKind       // browser 或 token；service 种只经 ForCredential 建，Create 拒绝它
+	Kind        SessionKind       // browser、token 或 workload；service 种只经 ForCredential 建，Create 拒绝它
 	Methods     []Method
 	Assurance   Assurance
 	IDPAssured  bool              // 多因素来自企业 IdP 的声明
 	AuthTime    time.Time
 	Provider    string            // SSO 提供方标识
-	Attributes  map[string]string // 属性映射得到的 idp.* 快照
+	Attributes  map[string]string // 属性映射得到的 idp.* 快照；workload 种是 authn.workload.* 属性
 	Client      ClientInfo
-	AbsoluteTTL time.Duration     // 零表示取设置里该种会话的绝对期限；非零时不得超过该种的设置值
+	OAuthClient OAuthClient       // token 种：授权码换来的会话记下的客户端；其余为零值
+	AbsoluteTTL time.Duration     // 零表示取设置里该种会话的绝对期限；非零时不得超过该种的设置值；workload 种必须非零且至多 1 小时
 }
 
 // Issued 是一次建会话的结果。Token 是秘密，只此一次交出。
@@ -332,6 +342,7 @@ type SessionInfo struct {
 	AuthTime        time.Time
 	ImpersonationID string
 	CredentialID    string    // service 种：对应的服务密钥标识
+	OAuthClient     OAuthClient
 	CreatedAt       time.Time
 	LastSeenAt      time.Time
 	ExpiresAt       time.Time // service 种可为零值，表示随密钥
@@ -351,6 +362,7 @@ type SessionStatus struct {
 	Attributes      map[string]string
 	ImpersonationID string
 	CredentialID    string
+	OAuthClientID   string // 刷新时据此核对请求的 client_id 并写进新令牌
 	CreatedAt       time.Time
 	ExpiresAt       time.Time
 }
@@ -376,7 +388,7 @@ CREATE TABLE authn_sessions (
     id                TEXT        NOT NULL PRIMARY KEY,      -- SessionID，公开标识，不是凭据
     token_hash        TEXT        NULL UNIQUE,               -- scs 交给存储的键（令牌的 SHA-256，base64url）；token 与 service 种为空
     account_id        TEXT        NOT NULL,
-    kind              TEXT        NOT NULL CHECK (kind IN ('browser', 'token', 'service')),
+    kind              TEXT        NOT NULL CHECK (kind IN ('browser', 'token', 'service', 'workload')),
     credential_id     TEXT        NULL UNIQUE,               -- service 种：一个密钥一行
     impersonation_id  TEXT        NULL,                      -- 当前挂在本会话上的冒充记录
     data              TEXT        NOT NULL CHECK (length(data) <= 8192),  -- 编解码器写出的 JSON
@@ -390,20 +402,21 @@ CREATE TABLE authn_sessions (
     revoke_reason     TEXT        NULL,
     CHECK ((kind = 'browser' AND idle_expires_at IS NOT NULL AND expires_at IS NOT NULL)
         OR (kind = 'token'   AND idle_expires_at IS NULL     AND expires_at IS NOT NULL)
-        OR (kind = 'service' AND idle_expires_at IS NULL))
+        OR (kind = 'service' AND idle_expires_at IS NULL)
+        OR (kind = 'workload' AND idle_expires_at IS NULL AND expires_at IS NOT NULL))
 );
 CREATE INDEX authn_sessions_account ON authn_sessions (account_id, revoked_at);
 CREATE INDEX authn_sessions_expires ON authn_sessions (expires_at);
 ```
 
 - 行里不存令牌明文，只存令牌的 SHA-256，库转储得不到可用的 cookie。
-- `data` 是编解码器写出的 JSON，承载校验后端建立身份所需、又不是独立列的会话事实：会话标识（`sid`）、账户、种类、方式集、等级、`IDPAssured` 标记、认证时刻、提供方、`idp.*` 属性、绝对期限（`exp`）与空闲期限（`idle`）。载荷里的属性集不越过根包规定的界限，`idp.*` 受 [design-authn-gate](design-authn-gate.md#出口检查) 属性集界限表里的分项上限约束（条数、键长、值长以那一份为准）；超过 8 KiB 拒绝写入。
-- `idle_expires_at` 只对 `browser` 种有意义；`token` 种的空闲约束由刷新令牌行承担，`service` 种没有空闲期限。
+- `data` 是编解码器写出的 JSON，承载校验后端建立身份所需、又不是独立列的会话事实：会话标识（`sid`）、账户、种类、方式集、等级、`IDPAssured` 标记、认证时刻、提供方、`idp.*` 或 `authn.workload.*` 属性、授权码换来的会话记下的客户端标识与名字、绝对期限（`exp`）与空闲期限（`idle`）。载荷里的属性集不越过根包规定的界限，`idp.*` 与 `authn.workload.*` 受 [design-authn-gate](design-authn-gate.md#出口检查) 属性集界限表里的分项上限约束（条数、键长、值长以那一份为准）；超过 8 KiB 拒绝写入。
+- `idle_expires_at` 只对 `browser` 种有意义；`token` 种的空闲约束由刷新令牌行承担，`service` 与 `workload` 种没有空闲期限。
 - `revoked_at` 是撤销的唯一依据，不与任何时间比较。
 
 ### 状态一览
 
-会话的种类（`browser`、`token`、`service`）决定期限条件，不是状态；下表只列一行会话的去向。过期是读时判定，不写库；已撤销由 `revoked_at` 表示。
+会话的种类（`browser`、`token`、`service`、`workload`）决定期限条件，不是状态；下表只列一行会话的去向。过期是读时判定，不写库；已撤销由 `revoked_at` 表示。
 
 | 状态 | 一句话含义 | 当前动作（本模块） | 直觉画面 |
 |---|---|---|---|
@@ -423,7 +436,7 @@ CREATE INDEX authn_sessions_expires ON authn_sessions (expires_at);
 | 1 | 登录完成，`Sessions.Create` | 新增一行：`kind = browser`、`token_hash` 存 cookie 令牌的 SHA-256（base64url）、`idle_expires_at = now + idle-timeout`、`expires_at = now + absolute-timeout`、`revoked_at` 为空；`data` 里写入 `sid`、方式集、等级与期限。 |
 | 2 | 后续请求带 cookie | `last_seen_at` 前移，`idle_expires_at` 按 `touch-interval` 节流重算；`WHERE revoked_at IS NULL` 使续期写不会把已撤销的行写回。 |
 | 3 | 用户登出，`Sessions.Revoke` | `revoked_at` 与 `revoke_reason` 写入；本副本缓存清除，发布 `authn.session.revoked`；`token_hash` 仍在，但校验按 `revoked_at IS NULL` 拒绝。 |
-| 4 | 到期并过 `retention` | 清扫协程批量删除行：`browser` 与 `token` 种按 `expires_at` 判到期，`service` 种只在已撤销且过了 `retention` 之后删除。 |
+| 4 | 到期并过 `retention` | 清扫协程批量删除行：`browser`、`token` 与 `workload` 种按 `expires_at` 判到期，`service` 种只在已撤销且过了 `retention` 之后删除。 |
 
 撤销这一步固定了一条边界：撤销只写 `revoked_at`，不与任何时间比较；行在保留期内还在，但不能再换出身份。
 
@@ -436,6 +449,7 @@ CREATE INDEX authn_sessions_expires ON authn_sessions (expires_at);
 | `browser` | 取 `idle-timeout`，空闲续期 | 取 `absolute-timeout`；`Provider` 非空则与 `sso-absolute-timeout` 取较小者 | `revoked_at IS NULL` 且 `idle_expires_at > now` 且 `expires_at > now` | 按 `touch-interval` 节流 |
 | `token` | 空：空闲约束由刷新令牌行承担，每次轮换重置 | 取 `token-absolute-timeout`；`Provider` 非空则与 `sso-absolute-timeout` 取较小者；刷新令牌的绝对期限就是它 | `revoked_at IS NULL` 且 `expires_at > now` | 无：访问令牌校验后端不续期，也无需续期 |
 | `service` | 空 | 空表示随密钥：`ForCredential` 每次换令牌时按密钥当前的到期时刻写入，密钥不过期则为空 | `revoked_at IS NULL` 且（`expires_at` 为空或 `> now`） | 无 |
+| `workload` | 空 | 取 `AbsoluteTTL`，等于这次交换签出的访问令牌的期限 | `revoked_at IS NULL` 且 `expires_at > now` | 无：一次交换一行，不复用 |
 
 `service` 种的行随密钥终结：
 
@@ -530,7 +544,7 @@ stateDiagram-v2
 |---|---|
 | 登出 | `POST B/logout`：`Sessions.Revoke`，应答清除 cookie。 |
 | 凭据与绑定变更 | 改口令、删除已启用因素、添加用户名、把一条已证明的邮箱或手机选作登录方式、解绑外部身份成功之后，以及登记因素、关联外部身份完成之后，处理器调 `RevokeAccount(except = 当前会话)`（删除因素的处理器是它的 DELETE 路由）。登记并验证一条邮箱或手机不在此列（其证明可能要求新鲜认证，但不撤销会话）。 |
-| 列出自己的会话 | `GET B/sessions`：只含活的 `browser` 与 `token` 种，带 `current` 标记。 |
+| 列出自己的会话 | `GET B/sessions`：只含活的 `browser` 与 `token` 种，带 `current` 标记；授权码换来的会话带客户端的标识与名字，撤销它即撤销该客户端的访问（REQ-programmatic-access-003）。 |
 | 踢下线（自己的） | `DELETE B/sessions/:id` 只能撤销自己的；`DELETE B/sessions` 撤销除当前外的全部；冒充期间两者作用于被冒充账户的会话。 |
 | 踢下线（他人的）、批量撤销 | 由 `authn.admin` 的管理面路由调用 `Revoke`、`RevokeAccount`；判定与强制审计在 `authn.admin`。 |
 | 超出 `max-per-account` | `Create` 撤销该账户最久未使用的会话，`reason` 为 `evicted`。 |
@@ -545,7 +559,7 @@ stateDiagram-v2
 
 | 钩子 | 本模块的动作 |
 |---|---|
-| `AccountDisabled` | 调 `RevokeAccount` 撤销该账户的 `browser` 与 `token` 种会话，并清缓存；`service` 种靠 `valid_after` 与账户状态失效，重新启用后经 `ForCredential` 恢复。 |
+| `AccountDisabled` | 调 `RevokeAccount` 撤销该账户的 `browser` 与 `token` 种会话，并清缓存；`service` 种靠 `valid_after` 与账户状态失效，重新启用后经 `ForCredential` 恢复；`workload` 种同样靠 `valid_after` 与账户状态失效，不恢复。 |
 | `AccountEnabled` | 无动作。旧会话因 `valid_after` 不回退而不复活，本模块没有要恢复的东西。 |
 | `AccountDeleted` | 撤销并删除该账户的全部会话行，并清缓存。 |
 | `ServiceSecretRevoked` | 调 `RevokeCredential` 撤销该密钥那一行 `service` 种会话。 |
@@ -556,7 +570,7 @@ stateDiagram-v2
 
 ### 到期行的清扫
 
-`Start` 起一个常驻协程，每 10 分钟批量删除到期并过了 `retention` 的行，每批至多 1000 行（`DELETE … WHERE id IN (SELECT id … LIMIT 1000)`，两个方言通用）。`browser` 与 `token` 种按 `expires_at` 判到期；`service` 种的行只在已撤销且过了 `retention` 之后删除，随密钥的行不按期限删。每个副本都跑，条件删除互不冲突。`Stop` 以自带的 5 秒为界等协程退出（`Stop` 的 context 已去掉取消）。每批删除后本模块上报 `authn.session.operations`。
+`Start` 起一个常驻协程，每 10 分钟批量删除到期并过了 `retention` 的行，每批至多 1000 行（`DELETE … WHERE id IN (SELECT id … LIMIT 1000)`，两个方言通用）。`browser`、`token` 与 `workload` 种按 `expires_at` 判到期；`service` 种的行只在已撤销且过了 `retention` 之后删除，随密钥的行不按期限删。每个副本都跑，条件删除互不冲突。`Stop` 以自带的 5 秒为界等协程退出（`Stop` 的 context 已去掉取消）。每批删除后本模块上报 `authn.session.operations`。
 
 ### 浏览器自行附带的凭据下的跨源检查
 
@@ -682,6 +696,7 @@ stateDiagram-v2
 | `Verifier`：cookie 校验、会话校验缓存、账户核对与冒充记录缓存 | 已实现 | `pkg/authn/session/verify.go` `Verify`、`Accepts`、`Name`；`pkg/authn/session/cache.go` |
 | 账户快照的进程内缓存 `internal/acctcache`，供会话校验后端核对账户 | 已实现 | `pkg/authn/internal/acctcache/acctcache.go` `Cache`、`Epoch`、`PutIfEpoch`；`pkg/authn/session/cache.go` |
 | `CookieClearer` | 已实现 | `pkg/authn/session/sessions.go` `ClearCookie`；`pkg/authn/session.go` `CookieClearer` |
+| `workload` 种会话、授权码会话记下的客户端（`OAuthClient`）与列表里的客户端字段 | 未实现 | — |
 | `service` 种：`ForCredential` 与 `RevokeCredential` | 已实现 | `pkg/authn/session/sessions.go` `ForCredential`、`RevokeCredential` |
 | `AccountLifecycle` 钩子与事件补偿订阅 | 已实现 | `pkg/authn/session/lifecycle.go` `AccountDisabled`、`AccountEnabled`、`AccountDeleted`、`ServiceSecretRevoked`；`pkg/authn/session/lifecycle_test.go` |
 | 自助路由 `B/session`、`B/logout`、`B/sessions` | 已实现 | `pkg/authn/session/routes.go` |

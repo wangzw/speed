@@ -304,7 +304,7 @@ type AccountLifecycle interface {
 | 方法 | 实现者的义务 |
 |---|---|
 | `AccountCreated` | 补完个人租户及其成员关系、租户管理员角色与绑定中 `AccountProvisioning` 未完成的部分，并收敛这些数据；账户已被删除时什么也不做。 |
-| `AccountDisabled` | 撤销该账户的 browser 与 token 种登录会话并清缓存；service 种会话靠 `valid_after` 与账户状态失效，重新启用后经 `Sessions.ForCredential` 恢复；因素与短信挑战不动，重新启用后仍属于账户。 |
+| `AccountDisabled` | 撤销该账户的 browser 与 token 种登录会话并清缓存；service 种会话靠 `valid_after` 与账户状态失效，重新启用后经 `Sessions.ForCredential` 恢复；workload 种会话同样靠 `valid_after` 与账户状态失效，不恢复；因素与短信挑战不动，重新启用后仍属于账户。 |
 | `AccountEnabled` | 恢复与账户同一生命周期持有的东西。会话、因素与短信挑战没有要恢复的（旧会话因 `valid_after` 不回退而不复活，因素与挑战留在原处），这些实现返回 nil。 |
 | `AccountDeleted` | 抹除本模块持有的该账户数据：会话行、因素与其子表数据、短信挑战行。 |
 | `ServiceSecretRevoked` | 撤销该密钥对应的 service 种会话。 |
