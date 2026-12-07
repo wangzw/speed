@@ -195,10 +195,10 @@ func startHost(t *testing.T, opts hostOptions) *host {
 }
 
 func recordingLayer(l *limiter, made *decisions) speedhttp.Middleware {
-	mw := l.middleware()
+	mw := l.middleware(guardedEndpoint)
 	mw.Handler = func(c *gin.Context) {
 		id, identified := authn.FromContext(c.Request.Context())
-		d := l.decide(c, id, identified)
+		d := l.decide(c, guardedEndpoint, id, identified)
 		l.signal.settle(d)
 		made.add(d)
 	}

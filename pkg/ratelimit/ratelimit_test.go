@@ -31,6 +31,8 @@ func init() {
 
 var pinnedAt = time.Date(2026, 9, 22, 12, 0, 0, 0, time.UTC)
 
+const testEndpoint = "public"
+
 func pinned(endpoints ...string) *limiter {
 	l := newLimiter(endpoints)
 	l.now = func() time.Time { return pinnedAt }
@@ -40,17 +42,55 @@ func pinned(endpoints ...string) *limiter {
 // TestEscapeKeepsTwoDistinctPairsApart checks that a colon in a tenant segment
 // cannot make two distinct pairs share one key.
 func TestEscapeKeepsTwoDistinctPairsApart(t *testing.T) {
-	first := countKey("a:b", "c", 7)
-	second := countKey("a", "b:c", 7)
+	first := countKey(testEndpoint, "a:b", "c", 7)
+	second := countKey(testEndpoint, "a", "b:c", 7)
 	if first == second {
 		t.Fatalf("two distinct pairs built the same key %q", first)
+	}
+}
+
+// TestTwoEndpointsNeverShareAKey checks that the endpoint is its own segment.
+func TestTwoEndpointsNeverShareAKey(t *testing.T) {
+	key := accountKey(t)
+	if countKey("api", "acme", key, 7) == countKey("admin", "acme", key, 7) {
+		t.Fatal("two endpoints built the same key")
+	}
+}
+
+// TestAColonInTheEndpointCannotCollide checks that a colon in the endpoint name
+// cannot make two distinct triples share one key.
+func TestAColonInTheEndpointCannotCollide(t *testing.T) {
+	first := countKey("a:b", "c", "d", 7)
+	second := countKey("a", "b:c", "d", 7)
+	if first == second {
+		t.Fatalf("two distinct triples built the same key %q", first)
+	}
+}
+
+// TestAPercentInASegmentCannotCollide checks that a segment carrying a colon and
+// one carrying a literal escape build distinct keys, in the endpoint and the
+// tenant segment alike.
+func TestAPercentInASegmentCannotCollide(t *testing.T) {
+	if countKey("a:", "t", "s", 7) == countKey("a%3A", "t", "s", 7) {
+		t.Fatal("an endpoint name with a colon and one with a literal escape built the same key")
+	}
+	if countKey("e", "a:", "s", 7) == countKey("e", "a%3A", "s", 7) {
+		t.Fatal("a tenant segment with a colon and one with a literal escape built the same key")
+	}
+}
+
+// TestTheEndpointSegmentIsEscaped checks the exact form of the endpoint segment.
+func TestTheEndpointSegmentIsEscaped(t *testing.T) {
+	const want = "ratelimit:a%3Ab%25:t:s:7"
+	if got := countKey("a:b%", "t", "s", 7); got != want {
+		t.Fatalf("key = %q, want %q", got, want)
 	}
 }
 
 // TestEscapeLeavesOrdinarySegmentsAlone checks that an ordinary key is unchanged.
 func TestEscapeLeavesOrdinarySegmentsAlone(t *testing.T) {
 	key := accountKey(t)
-	if got := countKey("acme", key, 7); got != "ratelimit:acme:"+key+":7" {
+	if got := countKey("api", "acme", key, 7); got != "ratelimit:api:acme:"+key+":7" {
 		t.Fatalf("key = %q", got)
 	}
 }
@@ -91,7 +131,7 @@ func TestCountLetsThroughUpToTheLimit(t *testing.T) {
 
 	for i := 1; i <= 5; i++ {
 		var d decision
-		allowed, _ := l.count(context.Background(), accountKey(t), "acme", time.Minute, 5, &d)
+		allowed, _ := l.count(context.Background(), testEndpoint, accountKey(t), "acme", time.Minute, 5, &d)
 		if d.tripped != "" {
 			t.Fatalf("request %d tripped %q", i, d.tripped)
 		}
@@ -101,7 +141,7 @@ func TestCountLetsThroughUpToTheLimit(t *testing.T) {
 	}
 
 	var d decision
-	allowed, retry := l.count(context.Background(), accountKey(t), "acme", time.Minute, 5, &d)
+	allowed, retry := l.count(context.Background(), testEndpoint, accountKey(t), "acme", time.Minute, 5, &d)
 	if d.tripped != "" {
 		t.Fatalf("tripped %q", d.tripped)
 	}
@@ -121,9 +161,9 @@ func TestCountSpendsOnRefusedRequestsToo(t *testing.T) {
 	l.counters = kv
 
 	for i := 0; i < 3; i++ {
-		l.count(context.Background(), accountKey(t), "acme", time.Minute, 2, &decision{})
+		l.count(context.Background(), testEndpoint, accountKey(t), "acme", time.Minute, 2, &decision{})
 	}
-	key := countKey("acme", accountKey(t), pinnedAt.UnixNano()/int64(time.Minute))
+	key := countKey(testEndpoint, "acme", accountKey(t), pinnedAt.UnixNano()/int64(time.Minute))
 	if got := kv.value(key); got != 3 {
 		t.Fatalf("count = %v, want 3: refused requests did not consume", got)
 	}
@@ -136,9 +176,9 @@ func TestCountStaysRefusedAfterTheFirstRefusal(t *testing.T) {
 	l := pinned()
 	l.counters = kv
 
-	l.count(context.Background(), accountKey(t), "acme", time.Minute, 1, &decision{})
+	l.count(context.Background(), testEndpoint, accountKey(t), "acme", time.Minute, 1, &decision{})
 	for i := 0; i < 4; i++ {
-		allowed, _ := l.count(context.Background(), accountKey(t), "acme", time.Minute, 1, &decision{})
+		allowed, _ := l.count(context.Background(), testEndpoint, accountKey(t), "acme", time.Minute, 1, &decision{})
 		if allowed {
 			t.Fatalf("request %d past the limit was allowed", i+2)
 		}
@@ -153,10 +193,10 @@ func TestCountAsksForTwoWindowsOfExpiry(t *testing.T) {
 	l.counters = kv
 
 	const window = time.Minute
-	l.count(context.Background(), accountKey(t), "acme", window, 10, &decision{})
+	l.count(context.Background(), testEndpoint, accountKey(t), "acme", window, 10, &decision{})
 
 	index := pinnedAt.UnixNano() / int64(window)
-	ttl := kv.ttlOf(countKey("acme", accountKey(t), index))
+	ttl := kv.ttlOf(countKey(testEndpoint, "acme", accountKey(t), index))
 	if ttl < 2*window {
 		t.Fatalf("ttl = %v, want at least %v: the previous window's key would lapse", ttl, 2*window)
 	}
@@ -171,11 +211,11 @@ func TestCountCarriesThePreviousWindowOver(t *testing.T) {
 
 	const window = time.Minute
 	width := int64(window)
-	previous := countKey("acme", accountKey(t), pinnedAt.UnixNano()/width-1)
+	previous := countKey(testEndpoint, "acme", accountKey(t), pinnedAt.UnixNano()/width-1)
 	kv.seed(previous, 10)
 
 	var d decision
-	allowed, _ := l.count(context.Background(), accountKey(t), "acme", window, 5, &d)
+	allowed, _ := l.count(context.Background(), testEndpoint, accountKey(t), "acme", window, 5, &d)
 	if d.tripped != "" {
 		t.Fatalf("tripped %q", d.tripped)
 	}
@@ -203,10 +243,10 @@ func TestCountWeighsThePreviousWindowByWhatHasNotElapsed(t *testing.T) {
 		l := pinned()
 		l.counters = kv
 		l.now = func() time.Time { return time.Unix(0, start+3*width/4) }
-		kv.seed(countKey("acme", accountKey(t), start/width-1), 10)
+		kv.seed(countKey(testEndpoint, "acme", accountKey(t), start/width-1), 10)
 
 		var d decision
-		allowed, retry := l.count(context.Background(), accountKey(t), "acme", window, c.limit, &d)
+		allowed, retry := l.count(context.Background(), testEndpoint, accountKey(t), "acme", window, c.limit, &d)
 		if d.tripped != "" {
 			t.Fatalf("limit %d: tripped %q", c.limit, d.tripped)
 		}
@@ -227,7 +267,7 @@ func TestCountStandsAsideWhenTheReadFails(t *testing.T) {
 	l.counters = &fakeKV{readErr: errors.New("backend down")}
 
 	var d decision
-	allowed, _ := l.count(context.Background(), accountKey(t), "acme", time.Minute, 5, &d)
+	allowed, _ := l.count(context.Background(), testEndpoint, accountKey(t), "acme", time.Minute, 5, &d)
 	if d.tripped != reasonCounterRead {
 		t.Fatalf("tripped %q, want %q", d.tripped, reasonCounterRead)
 	}
@@ -245,7 +285,7 @@ func TestCountStandsAsideWhenTheIncrementFails(t *testing.T) {
 	l.counters = kv
 
 	var d decision
-	allowed, _ := l.count(context.Background(), accountKey(t), "acme", time.Minute, 5, &d)
+	allowed, _ := l.count(context.Background(), testEndpoint, accountKey(t), "acme", time.Minute, 5, &d)
 	if d.tripped != reasonCounterIncrement {
 		t.Fatalf("tripped %q, want %q", d.tripped, reasonCounterIncrement)
 	}
@@ -262,10 +302,10 @@ func TestCountStandsAsideOnAKeyHoldingNoNumber(t *testing.T) {
 	l.counters = kv
 
 	width := int64(time.Minute)
-	kv.putRaw(countKey("acme", accountKey(t), pinnedAt.UnixNano()/width-1), "not a number")
+	kv.putRaw(countKey(testEndpoint, "acme", accountKey(t), pinnedAt.UnixNano()/width-1), "not a number")
 
 	var d decision
-	allowed, _ := l.count(context.Background(), accountKey(t), "acme", time.Minute, 5, &d)
+	allowed, _ := l.count(context.Background(), testEndpoint, accountKey(t), "acme", time.Minute, 5, &d)
 	if d.tripped != reasonCounterNotNumeric {
 		t.Fatalf("tripped %q, want %q", d.tripped, reasonCounterNotNumeric)
 	}
@@ -466,7 +506,7 @@ func TestARequestMatchingNoRouteIsCountedAndRefusedLikeAnyOther(t *testing.T) {
 	requireThrottledProblem(t, refused)
 	requireRetryAfter(t, refused)
 	index := pinnedAt.UnixNano() / int64(time.Minute)
-	if got := counters.value(countKey("", accountKey(t), index)); got != 2 {
+	if got := counters.value(countKey(guardedEndpoint, "", accountKey(t), index)); got != 2 {
 		t.Fatalf("the window holds a count of %v, want both requests counted", got)
 	}
 	if got := h.reached.count(); got != 0 {
@@ -702,7 +742,7 @@ func TestInitWiresOnlyThisModulesOwnProduct(t *testing.T) {
 // TestMiddlewareCarriesItsTokenAndItsStage checks the quota layer's token, stage
 // and name.
 func TestMiddlewareCarriesItsTokenAndItsStage(t *testing.T) {
-	mw := newLimiter(nil).middleware()
+	mw := newLimiter(nil).middleware(testEndpoint)
 
 	if mw.Handler == nil {
 		t.Fatal("the layer has no handler")
@@ -887,7 +927,7 @@ func decideOnce(t testing.TB, l *limiter, ctx context.Context) decision {
 	if !identified {
 		t.Fatal("authntest.Context left no identity on the request")
 	}
-	d := l.decide(c, id, identified)
+	d := l.decide(c, testEndpoint, id, identified)
 	l.signal.settle(d)
 	return d
 }

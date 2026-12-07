@@ -122,10 +122,10 @@ func TestTheLayerCountsARequestUnderTheKeyOfTheIdentityItCarries(t *testing.T) {
 	}
 	requireThrottledProblem(t, h.send(t, nethttp.MethodGet, "/things", as(ordinaryCaller)))
 
-	if got := counters.value(countKey("", callerKey(t, ordinaryCaller), windowIndex())); got != 2 {
+	if got := counters.value(countKey(guardedEndpoint, "", callerKey(t, ordinaryCaller), windowIndex())); got != 2 {
 		t.Errorf("the first caller's window holds %v, want both of its requests, the refused one included", got)
 	}
-	if got := counters.value(countKey("", callerKey(t, otherCaller), windowIndex())); got != 1 {
+	if got := counters.value(countKey(guardedEndpoint, "", callerKey(t, otherCaller), windowIndex())); got != 1 {
 		t.Errorf("the second caller's window holds %v, want its one request", got)
 	}
 	if got := counters.size(); got != 2 {
@@ -159,10 +159,10 @@ func TestAnImpersonationIsCountedUnderTheActorAndNotTheImpersonatedAccount(t *te
 	}
 	requireThrottledProblem(t, h.send(t, nethttp.MethodGet, "/things", as(operatorCaller)))
 
-	if got := counters.value(countKey("", string(operatorAccount), windowIndex())); got != 2 {
+	if got := counters.value(countKey(guardedEndpoint, "", string(operatorAccount), windowIndex())); got != 2 {
 		t.Errorf("the operator's window holds %v, want the impersonation and its own refused request", got)
 	}
-	if got := counters.value(countKey("", string(victimAccount), windowIndex())); got != 1 {
+	if got := counters.value(countKey(guardedEndpoint, "", string(victimAccount), windowIndex())); got != 1 {
 		t.Errorf("the victim's window holds %v, want its own request alone", got)
 	}
 	if got := counters.size(); got != 2 {

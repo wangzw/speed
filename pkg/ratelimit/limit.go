@@ -61,7 +61,7 @@ func (l *limiter) wire(reg *core.Registry) error {
 		if err != nil {
 			return takeUp("endpoint "+strconv.Quote(name), err)
 		}
-		endpoint.Use(l.middleware())
+		endpoint.Use(l.middleware(name))
 	}
 	for _, name := range l.addressEndpoints {
 		endpoint, err := router.Endpoint(name)
@@ -77,20 +77,21 @@ func takeUp(what string, err error) error {
 	return fmt.Errorf("%s: taking up %s: %w", ModuleName, what, err)
 }
 
-// middleware is the quota layer. It sits in the throttling stage, after identity
-// is settled and before recording, and Provides carries the Limiter token.
-func (l *limiter) middleware() speedhttp.Middleware {
+// middleware is the quota layer for one guarded endpoint. It sits in the
+// throttling stage, after identity is settled and before recording, and
+// Provides carries the Limiter token.
+func (l *limiter) middleware(endpoint string) speedhttp.Middleware {
 	return speedhttp.Middleware{
 		Name:     ModuleName,
 		Provides: []core.Token{(*Limiter)(nil)},
 		Stage:    speedhttp.StageThrottle,
-		Handler:  l.handle,
+		Handler:  func(c *gin.Context) { l.handle(c, endpoint) },
 	}
 }
 
-func (l *limiter) handle(c *gin.Context) {
+func (l *limiter) handle(c *gin.Context, endpoint string) {
 	identity, identified := authn.FromContext(c.Request.Context())
-	l.signal.settle(l.decide(c, identity, identified))
+	l.signal.settle(l.decide(c, endpoint, identity, identified))
 }
 
 type decision struct {
@@ -104,7 +105,7 @@ type decision struct {
 // decide runs one request through the count: it hands the request on with
 // c.Next or refuses it with a 429 and Retry-After, and every failing path lets
 // the request through.
-func (l *limiter) decide(c *gin.Context, identity authn.Identity, identified bool) decision {
+func (l *limiter) decide(c *gin.Context, endpoint string, identity authn.Identity, identified bool) decision {
 	if !identified {
 		c.Next()
 		return decision{}
@@ -119,7 +120,7 @@ func (l *limiter) decide(c *gin.Context, identity authn.Identity, identified boo
 		return d
 	}
 
-	allowed, retryAfter := l.count(ctx, identity.Key(), tenantSegment, window, limit, &d)
+	allowed, retryAfter := l.count(ctx, endpoint, identity.Key(), tenantSegment, window, limit, &d)
 	if d.tripped != "" {
 		c.Next()
 		return d
@@ -172,14 +173,14 @@ func (l *limiter) thresholds(layer settings.Layer, d *decision) (time.Duration, 
 // count decides against the current window's count plus the previous window's
 // weighted by the part of this window that has not elapsed; the increment
 // happens before the decision, so a refused request still consumes.
-func (l *limiter) count(ctx context.Context, subject, tenantSegment string, window time.Duration, limit int, d *decision) (bool, int) {
+func (l *limiter) count(ctx context.Context, endpoint, subject, tenantSegment string, window time.Duration, limit int, d *decision) (bool, int) {
 	now := l.now().UnixNano()
 	width := int64(window)
 	index := now / width
 	elapsed := now % width
 	weight := float64(width-elapsed) / float64(width)
 
-	previous, present, err := l.counters.Get(ctx, countKey(tenantSegment, subject, index-1))
+	previous, present, err := l.counters.Get(ctx, countKey(endpoint, tenantSegment, subject, index-1))
 	if err != nil && cancelled(ctx) {
 		return true, 0
 	}
@@ -202,7 +203,7 @@ func (l *limiter) count(ctx context.Context, subject, tenantSegment string, wind
 
 	// The expiry covers two windows, so the key written in the previous window
 	// is still readable throughout this one.
-	current, err := l.counters.IncrByFloatWithTTL(ctx, countKey(tenantSegment, subject, index), 1, 2*window)
+	current, err := l.counters.IncrByFloatWithTTL(ctx, countKey(endpoint, tenantSegment, subject, index), 1, 2*window)
 	if err != nil && cancelled(ctx) {
 		return true, 0
 	}
