@@ -1464,6 +1464,7 @@ export const AuthnSessionViewMethodsItem = {
   saml: 'saml',
   static: 'static',
   'client-secret': 'client-secret',
+  workload: 'workload',
 } as const;
 
 /**

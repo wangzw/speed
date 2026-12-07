@@ -102,10 +102,7 @@ func TestAccountIDString(t *testing.T) {
 // checks that Valid accepts a method in the closed set and refuses one
 // outside it.
 func TestMethodValid(t *testing.T) {
-	for _, m := range []Method{
-		MethodPassword, MethodSMS, MethodTOTP, MethodWebAuthn, MethodOAuth,
-		MethodOIDC, MethodSAML, MethodStatic, MethodClientSecret,
-	} {
+	for _, m := range Methods() {
 		if !m.Valid() {
 			t.Errorf("Method(%q).Valid() = false, want true: it is a constant of the closed set", m)
 		}
@@ -117,13 +114,23 @@ func TestMethodValid(t *testing.T) {
 	}
 }
 
+// TestSessionKindsAreValidFromTheClosedSet checks that every kind the model
+// exposes as the closed set is one Valid admits, so the two read one list.
+func TestSessionKindsAreValidFromTheClosedSet(t *testing.T) {
+	for _, k := range SessionKinds() {
+		if !k.Valid() {
+			t.Errorf("SessionKind(%q).Valid() = false, want true: it is in the closed set", k)
+		}
+	}
+}
+
 // The wire texts are fixed by RFC 8176 for three of the values and are what a
 // token's amr claim carries.
 func TestMethodTexts(t *testing.T) {
 	for m, want := range map[Method]string{
 		MethodPassword: "pwd", MethodSMS: "sms", MethodTOTP: "otp", MethodWebAuthn: "webauthn",
 		MethodOAuth: "oauth", MethodOIDC: "oidc", MethodSAML: "saml", MethodStatic: "static",
-		MethodClientSecret: "client-secret",
+		MethodClientSecret: "client-secret", MethodWorkload: "workload",
 	} {
 		if string(m) != want {
 			t.Errorf("method constant reads %q, want %q", m, want)

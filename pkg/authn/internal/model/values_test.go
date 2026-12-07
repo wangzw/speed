@@ -136,6 +136,8 @@ func TestWireValuesAreFrozen(t *testing.T) {
 		t.Errorf("factor statuses read %d, %d, %d, want 0, 1, 2 (the status column)", FactorPending, FactorActive, FactorDisabled)
 	}
 	for _, c := range [][2]string{
+		{string(MethodWorkload), "workload"},
+		{string(SessionWorkload), "workload"},
 		{string(FactorTOTP), "totp"},
 		{string(FactorSMS), "sms"},
 		{string(FactorWebAuthn), "webauthn"},
@@ -150,6 +152,27 @@ func TestWireValuesAreFrozen(t *testing.T) {
 		got, want := c[0], c[1]
 		if got != want {
 			t.Errorf("constant reads %q, want %q", got, want)
+		}
+	}
+}
+
+// TestWorkloadIsInBothClosedSets holds the workload method and session kind in
+// their closed sets and refuses the values near them.
+func TestWorkloadIsInBothClosedSets(t *testing.T) {
+	if !MethodWorkload.Valid() {
+		t.Errorf("Method(%q).Valid() = false, want true: it is a constant of the closed set", MethodWorkload)
+	}
+	if !SessionWorkload.Valid() {
+		t.Errorf("SessionKind(%q).Valid() = false, want true: it is a constant of the closed set", SessionWorkload)
+	}
+	for _, m := range []Method{"Workload", "WORKLOAD", " workload", "workload ", "workloads", "work loads", "workload\x00"} {
+		if m.Valid() {
+			t.Errorf("Method(%q).Valid() = true, want false: it is outside the closed set", m)
+		}
+	}
+	for _, k := range []SessionKind{"Workload", "WORKLOAD", " workload", "workload ", "workloads", "work load", "workload\x00"} {
+		if k.Valid() {
+			t.Errorf("SessionKind(%q).Valid() = true, want false: it is outside the closed set", k)
 		}
 	}
 }

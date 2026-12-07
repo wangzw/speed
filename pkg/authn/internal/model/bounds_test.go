@@ -8,7 +8,7 @@ import (
 	"unicode/utf8"
 )
 
-// TestEveryRefusalOfAnAttributeSetIsAnInvalidArgument checks every refusal either
+// TestEveryRefusalOfAnAttributeSetIsAnInvalidArgument checks every refusal any
 // check makes is ErrInvalidArgument.
 func TestEveryRefusalOfAnAttributeSetIsAnInvalidArgument(t *testing.T) {
 	account := map[string]map[string]string{
@@ -37,6 +37,18 @@ func TestEveryRefusalOfAnAttributeSetIsAnInvalidArgument(t *testing.T) {
 			t.Errorf("CheckIDPAttributes(%s) = %v, want ErrInvalidArgument", name, err)
 		}
 	}
+	workload := map[string]map[string]string{
+		"count": entries(SessionWorkloadAttributesMax+1, func(i int) string {
+			return fmt.Sprintf("%sa%d", ReservedPrefixWorkload, i)
+		}, "v"),
+		"key":   {ReservedPrefixWorkload + "Bad": "v"},
+		"value": {ReservedPrefixWorkload + "g": strings.Repeat("v", SessionWorkloadValueMax+1)},
+	}
+	for name, m := range workload {
+		if err := CheckWorkloadAttributes(m); !errors.Is(err, ErrInvalidArgument) {
+			t.Errorf("CheckWorkloadAttributes(%s) = %v, want ErrInvalidArgument", name, err)
+		}
+	}
 }
 
 // TestTheBoundsAreTheDesignsNumbers pins the sub-bounds and checks both writers'
@@ -53,6 +65,9 @@ func TestTheBoundsAreTheDesignsNumbers(t *testing.T) {
 		{"SessionIDPAttributesMax", SessionIDPAttributesMax, 8},
 		{"SessionIDPKeyMax", SessionIDPKeyMax, 32},
 		{"SessionIDPValueMax", SessionIDPValueMax, 128},
+		{"SessionWorkloadAttributesMax", SessionWorkloadAttributesMax, 8},
+		{"SessionWorkloadKeyMax", SessionWorkloadKeyMax, 48},
+		{"SessionWorkloadValueMax", SessionWorkloadValueMax, 128},
 		{"IdentityAttributesMax", IdentityAttributesMax, 32},
 		{"IdentityAttributeBytesMax", IdentityAttributeBytesMax, 4 * 1024},
 	} {
@@ -60,8 +75,9 @@ func TestTheBoundsAreTheDesignsNumbers(t *testing.T) {
 			t.Errorf("%s = %d, want %d", c.name, c.got, c.want)
 		}
 	}
-	if ReservedPrefixIDP != "idp." || ReservedPrefixAuthn != "authn." {
-		t.Errorf("the reserved prefixes read %q and %q, want idp. and authn.", ReservedPrefixIDP, ReservedPrefixAuthn)
+	if ReservedPrefixIDP != "idp." || ReservedPrefixAuthn != "authn." || ReservedPrefixWorkload != "authn.workload." {
+		t.Errorf("the reserved prefixes read %q, %q and %q, want idp., authn. and authn.workload.",
+			ReservedPrefixIDP, ReservedPrefixAuthn, ReservedPrefixWorkload)
 	}
 
 	if got := AccountAttributesMax + SessionIDPAttributesMax; got > IdentityAttributesMax {
@@ -76,6 +92,20 @@ func TestTheBoundsAreTheDesignsNumbers(t *testing.T) {
 	}
 	if got := SessionIDPKeyMax - len(ReservedPrefixIDP); got != 28 {
 		t.Errorf("a mapped attribute name may be %d bytes, want 28", got)
+	}
+
+	if got := AccountAttributesMax + SessionWorkloadAttributesMax; got > IdentityAttributesMax {
+		t.Errorf("the entries of an account and a workload set come to %d, over the gateway's %d", got, IdentityAttributesMax)
+	}
+	workloadWorst := AccountAttributeBytesMax + SessionWorkloadAttributesMax*(SessionWorkloadKeyMax+SessionWorkloadValueMax)
+	if workloadWorst != 3456 {
+		t.Errorf("the worst case of an account and a workload set is %d bytes, want 3456", workloadWorst)
+	}
+	if workloadWorst > IdentityAttributeBytesMax {
+		t.Errorf("the worst case of an account and a workload set is %d bytes, over the gateway's %d", workloadWorst, IdentityAttributeBytesMax)
+	}
+	if got := SessionWorkloadKeyMax - len(ReservedPrefixWorkload); got != 33 {
+		t.Errorf("a workload attribute name may be %d bytes, want 33", got)
 	}
 }
 
@@ -147,6 +177,7 @@ func TestTheAccountCheckNeverEchoesWhatItRefused(t *testing.T) {
 		{"k": "SECRET-VALUE\x01"},
 		{"idp.SECRET-KEY": "v"},
 		{"authn.secret": "v"},
+		{ReservedPrefixWorkload + "g": "SECRET\x01"},
 	} {
 		if err := CheckAccountAttributes(m); err == nil {
 			t.Fatalf("%v was accepted", m)
@@ -156,6 +187,12 @@ func TestTheAccountCheckNeverEchoesWhatItRefused(t *testing.T) {
 	}
 	if err := CheckIDPAttributes(map[string]string{"idp.SECRET": "v"}); err == nil || strings.Contains(strings.ToLower(err.Error()), "secret") {
 		t.Errorf("the idp error is %v, want a refusal that does not echo the key", err)
+	}
+	if err := CheckWorkloadAttributes(map[string]string{ReservedPrefixWorkload + "SECRET": "v"}); err == nil || strings.Contains(strings.ToLower(err.Error()), "secret") {
+		t.Errorf("the workload error is %v, want a refusal that does not echo the key", err)
+	}
+	if err := CheckWorkloadAttributes(map[string]string{ReservedPrefixWorkload + "g": "SECRET\x01"}); err == nil || strings.Contains(strings.ToLower(err.Error()), "secret") {
+		t.Errorf("the workload error is %v, want a refusal that does not echo the value", err)
 	}
 }
 
@@ -190,6 +227,51 @@ func TestIDPAttributesAreHeldToTheirBounds(t *testing.T) {
 			err := CheckIDPAttributes(c.m)
 			if (err == nil) != c.ok {
 				t.Errorf("CheckIDPAttributes = %v, want ok = %v", err, c.ok)
+			}
+		})
+	}
+}
+
+// TestWorkloadAttributesAreHeldToTheirBounds puts each bound of the session
+// payload's authn.workload.* set to a value on either side of it.
+func TestWorkloadAttributesAreHeldToTheirBounds(t *testing.T) {
+	key := func(i int) string { return fmt.Sprintf("%sa%d", ReservedPrefixWorkload, i) }
+	name := func(s string) map[string]string { return map[string]string{ReservedPrefixWorkload + s: "v"} }
+	for _, c := range []struct {
+		name string
+		m    map[string]string
+		ok   bool
+	}{
+		{"nil", nil, true},
+		{"empty", map[string]string{}, true},
+		{"one", map[string]string{ReservedPrefixWorkload + "job": "42"}, true},
+		{"8 entries", entries(8, key, "v"), true},
+		{"9 entries", entries(9, key, "v"), false},
+		{"a key of 48 bytes", map[string]string{ReservedPrefixWorkload + strings.Repeat("a", 33): "v"}, true},
+		{"a key of 49 bytes", map[string]string{ReservedPrefixWorkload + strings.Repeat("a", 34): "v"}, false},
+		{"the prefix alone", map[string]string{ReservedPrefixWorkload: "v"}, false},
+		{"no prefix", map[string]string{"job": "42"}, false},
+		{"an idp. key", map[string]string{"idp.job": "42"}, false},
+		{"the bare authn. prefix", map[string]string{"authn.job": "42"}, false},
+		{"the prefix without its dot", map[string]string{"authn.workloadjob": "42"}, false},
+		{"a name starting with a dash", name("-job"), false},
+		{"a name starting with a dot", name(".job"), false},
+		{"a capital in the name", name("Job"), false},
+		{"a space in the name", name("jo b"), false},
+		{"a name with every permitted punctuation", name("a.b_c-d9"), true},
+		{"a value of 128 bytes", map[string]string{ReservedPrefixWorkload + "g": strings.Repeat("v", 128)}, true},
+		{"a value of 129 bytes", map[string]string{ReservedPrefixWorkload + "g": strings.Repeat("v", 129)}, false},
+		{"an empty value", map[string]string{ReservedPrefixWorkload + "g": ""}, true},
+		{"a value with a control character", map[string]string{ReservedPrefixWorkload + "g": "a\x01b"}, false},
+		{"a value with a newline", map[string]string{ReservedPrefixWorkload + "g": "a\nb"}, false},
+		{"a value that is not UTF-8", map[string]string{ReservedPrefixWorkload + "g": "a\xffb"}, false},
+		{"a multi-byte value of 126 bytes", map[string]string{ReservedPrefixWorkload + "g": strings.Repeat("用", 42)}, true},
+		{"a multi-byte value of 129 bytes", map[string]string{ReservedPrefixWorkload + "g": strings.Repeat("用", 43)}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			err := CheckWorkloadAttributes(c.m)
+			if (err == nil) != c.ok {
+				t.Errorf("CheckWorkloadAttributes = %v, want ok = %v", err, c.ok)
 			}
 		})
 	}

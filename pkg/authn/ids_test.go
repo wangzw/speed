@@ -21,6 +21,7 @@ func TestMethodTexts(t *testing.T) {
 		{MethodSAML, "saml"},
 		{MethodStatic, "static"},
 		{MethodClientSecret, "client-secret"},
+		{MethodWorkload, "workload"},
 	} {
 		if string(tc.got) != tc.want {
 			t.Errorf("method constant reads %q, want %q", tc.got, tc.want)

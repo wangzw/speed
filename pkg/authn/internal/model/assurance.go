@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // Method is one way an authentication was done. The set is closed: Valid says
 // whether a value is in it. Pwd, sms and otp are RFC 8176 amr values, the rest
@@ -26,17 +29,24 @@ const (
 	MethodStatic Method = "static"
 	// MethodClientSecret is a service account's client credential.
 	MethodClientSecret Method = "client-secret"
+	// MethodWorkload is a workload's token exchange.
+	MethodWorkload Method = "workload"
 )
 
-// Valid reports whether m is one of the constants above.
-func (m Method) Valid() bool {
-	switch m {
-	case MethodPassword, MethodSMS, MethodTOTP, MethodWebAuthn, MethodOAuth,
-		MethodOIDC, MethodSAML, MethodStatic, MethodClientSecret:
-		return true
-	}
-	return false
+// methodSet is the closed set of methods, in the order the constants are
+// declared. Valid and the contract tests read it so that no member can be valid
+// without the tests seeing it.
+var methodSet = []Method{
+	MethodPassword, MethodSMS, MethodTOTP, MethodWebAuthn, MethodOAuth,
+	MethodOIDC, MethodSAML, MethodStatic, MethodClientSecret, MethodWorkload,
 }
+
+// Methods returns the closed set of authentication methods. The caller gets a
+// copy.
+func Methods() []Method { return slices.Clone(methodSet) }
+
+// Valid reports whether m is one of the constants above.
+func (m Method) Valid() bool { return slices.Contains(methodSet, m) }
 
 // Assurance is the strength an authentication reached, derived from how many
 // kinds of factor were proven. Its numbers 0, 1 and 2 are the text of a token's

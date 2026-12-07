@@ -14,12 +14,14 @@ import (
 // value.
 var ErrInvalidArgument = errors.New("authn: an argument is outside what the call admits")
 
-// Reserved attribute-key prefixes: a key under either belongs to this
+// Reserved attribute-key prefixes: a key under any of them belongs to this
 // capability, not to a host. idp. carries the IdP mapping's attributes for one
-// login; authn. is kept for what the capability itself may write.
+// login; authn. is kept for what the capability itself may write, and
+// authn.workload. carries the facts recorded for one workload exchange.
 const (
-	ReservedPrefixIDP   = "idp."
-	ReservedPrefixAuthn = "authn."
+	ReservedPrefixIDP      = "idp."
+	ReservedPrefixAuthn    = "authn."
+	ReservedPrefixWorkload = "authn.workload."
 )
 
 // The bounds of the account attribute set, the host-writable part of
@@ -52,6 +54,21 @@ const (
 	SessionIDPValueMax = 128
 )
 
+// The bounds of the authn.workload.* attributes a workload session payload
+// carries, which are recorded for one exchange and live and die with that
+// session. The key bound counts the prefix.
+const (
+	// SessionWorkloadAttributesMax is the most authn.workload.* entries a
+	// session payload may carry.
+	SessionWorkloadAttributesMax = 8
+	// SessionWorkloadKeyMax is the longest an authn.workload.* key may be,
+	// prefix included, in bytes.
+	SessionWorkloadKeyMax = 48
+	// SessionWorkloadValueMax is the longest an authn.workload.* value may be,
+	// in bytes.
+	SessionWorkloadValueMax = 128
+)
+
 // IdentityAttributesMax and IdentityAttributeBytesMax are the totals the gateway
 // holds a stamped identity's attributes to.
 const (
@@ -60,6 +77,8 @@ const (
 )
 
 var attributeKeyShape = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+
+var workloadKeyShape = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
 var (
 	errAttributeCount    = fmt.Errorf("%w: too many attributes", ErrInvalidArgument)
@@ -108,6 +127,26 @@ func CheckIDPAttributes(m map[string]string) error {
 			return errAttributeKey
 		}
 		if !plainText(v, SessionIDPValueMax) {
+			return errAttributeValue
+		}
+	}
+	return nil
+}
+
+// CheckWorkloadAttributes reports whether m is an admissible set of a session
+// payload's authn.workload.* attributes: the bounds above, every key
+// ReservedPrefixWorkload followed by a name of the attribute shape, and every
+// value plain text within its bound. Nothing is cut; this refuses what is over.
+func CheckWorkloadAttributes(m map[string]string) error {
+	if len(m) > SessionWorkloadAttributesMax {
+		return errAttributeCount
+	}
+	for k, v := range m {
+		name, ok := strings.CutPrefix(k, ReservedPrefixWorkload)
+		if !ok || !workloadKeyShape.MatchString(name) || len(k) > SessionWorkloadKeyMax {
+			return errAttributeKey
+		}
+		if !plainText(v, SessionWorkloadValueMax) {
 			return errAttributeValue
 		}
 	}

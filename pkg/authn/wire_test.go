@@ -69,9 +69,11 @@ func TestTheWireValuesOfTheNewConstantsAreFrozen(t *testing.T) {
 	for _, c := range [][2]string{
 		{string(KindUser), "user"},
 		{string(KindService), "service"},
+		{string(MethodWorkload), "workload"},
 		{string(SessionBrowser), "browser"},
 		{string(SessionToken), "token"},
 		{string(SessionService), "service"},
+		{string(SessionWorkload), "workload"},
 		{PurposeLogin, "login"},
 		{PurposeLink, "link"},
 		{PurposeStepUp, "step-up"},
@@ -101,6 +103,7 @@ func TestTheWireValuesOfTheNewConstantsAreFrozen(t *testing.T) {
 		{EndStartFailed, "start-failed"},
 		{ReservedPrefixIDP, "idp."},
 		{ReservedPrefixAuthn, "authn."},
+		{ReservedPrefixWorkload, "authn.workload."},
 	} {
 		if c[0] != c[1] {
 			t.Errorf("constant reads %q, want %q", c[0], c[1])
@@ -152,6 +155,9 @@ func TestTheAttributeBoundsAreTheDesignsNumbers(t *testing.T) {
 		{"SessionIDPAttributesMax", SessionIDPAttributesMax, 8},
 		{"SessionIDPKeyMax", SessionIDPKeyMax, 32},
 		{"SessionIDPValueMax", SessionIDPValueMax, 128},
+		{"SessionWorkloadAttributesMax", SessionWorkloadAttributesMax, 8},
+		{"SessionWorkloadKeyMax", SessionWorkloadKeyMax, 48},
+		{"SessionWorkloadValueMax", SessionWorkloadValueMax, 128},
 		{"DefaultPageLimit", DefaultPageLimit, 100},
 		{"MaxPageLimit", MaxPageLimit, 1000},
 	} {
@@ -164,5 +170,11 @@ func TestTheAttributeBoundsAreTheDesignsNumbers(t *testing.T) {
 	}
 	if got := AccountAttributeBytesMax + SessionIDPAttributesMax*(SessionIDPKeyMax+SessionIDPValueMax); got != 3328 {
 		t.Errorf("the worst case of both writers is %d bytes, want 3328", got)
+	}
+	if got := AccountAttributesMax + SessionWorkloadAttributesMax; got != 32 {
+		t.Errorf("the entries of an account and a workload set come to %d, want 32", got)
+	}
+	if got := AccountAttributeBytesMax + SessionWorkloadAttributesMax*(SessionWorkloadKeyMax+SessionWorkloadValueMax); got != 3456 {
+		t.Errorf("the worst case of an account and a workload set is %d bytes, want 3456", got)
 	}
 }

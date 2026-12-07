@@ -91,6 +91,7 @@ func TestTheKindsAreClosedSets(t *testing.T) {
 		{string(SessionBrowser), "browser", SessionKind("browser").Valid()},
 		{string(SessionToken), "token", SessionKind("token").Valid()},
 		{string(SessionService), "service", SessionKind("service").Valid()},
+		{string(SessionWorkload), "workload", SessionKind("workload").Valid()},
 	} {
 		if c.got != c.want || !c.valid {
 			t.Errorf("a kind reads %q valid=%v, want %q valid", c.got, c.valid, c.want)

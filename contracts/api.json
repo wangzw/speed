@@ -18093,7 +18093,8 @@
                 "oidc",
                 "saml",
                 "static",
-                "client-secret"
+                "client-secret",
+                "workload"
               ],
               "type": "string"
             },

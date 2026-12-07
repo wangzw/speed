@@ -51,6 +51,7 @@ const (
 	MethodSAML         = model.MethodSAML
 	MethodStatic       = model.MethodStatic
 	MethodClientSecret = model.MethodClientSecret
+	MethodWorkload     = model.MethodWorkload // a workload's token exchange
 )
 
 // Assurance is the strength an authentication reached, derived from how many
@@ -186,13 +187,15 @@ func FreshFirstFactor() Requirement { return model.FreshFirstFactor() }
 // satisfies, never as one that asks for no freshness.
 func FreshLocalMulti(window time.Duration) Requirement { return model.FreshLocalMulti(window) }
 
-// The bounds of an identity's attribute set, which has two writers: the account
-// attributes a host sets and the idp.* attributes the IdP mapping of one login
-// puts into the session. Each writer is held to its own bound so that the two
-// merged stay inside what the gateway stamps: 24 and 8 entries come to 32, and
-// 2 KiB plus 8 keys of 32 bytes and values of 128 bytes come to 3328 bytes,
-// below 4 KiB. The numbers are declared once, in the model package, and the
-// account, session and login modules refer to them.
+// The bounds of an identity's attribute set, which has three producers: the
+// account attributes a host sets, the idp.* attributes the IdP mapping of one
+// login puts into a session, and the authn.workload.* attributes a workload
+// exchange records. A stamped identity merges the account's set with one
+// session's, and each is held to its own bound so that the merged stays inside
+// what the gateway stamps: 24 and 8 entries come to 32, and 2 KiB plus 8 keys
+// of 48 bytes and values of 128 bytes come to 3456 bytes, below 4 KiB. The
+// numbers are declared once, in the model package, and the account, session and
+// login modules refer to them.
 const (
 	// AccountAttributesMax is the most attributes an account may carry.
 	AccountAttributesMax = model.AccountAttributesMax
@@ -219,6 +222,18 @@ const (
 	// ReservedPrefixAuthn is the key prefix reserved for this capability. No
 	// account attribute may use it.
 	ReservedPrefixAuthn = model.ReservedPrefixAuthn
+	// SessionWorkloadAttributesMax is the most authn.workload.* attributes a
+	// session payload may carry.
+	SessionWorkloadAttributesMax = model.SessionWorkloadAttributesMax
+	// SessionWorkloadKeyMax is the longest an authn.workload.* key may be,
+	// prefix included, in bytes.
+	SessionWorkloadKeyMax = model.SessionWorkloadKeyMax
+	// SessionWorkloadValueMax is the longest an authn.workload.* value may be,
+	// in bytes.
+	SessionWorkloadValueMax = model.SessionWorkloadValueMax
+	// ReservedPrefixWorkload is the key prefix of the attributes a workload
+	// session records. No account attribute may use it.
+	ReservedPrefixWorkload = model.ReservedPrefixWorkload
 )
 
 // AccountKind is the kind of an account: KindUser or KindService. The set is
@@ -328,9 +343,10 @@ type SessionKind = model.SessionKind
 
 // The kinds of session.
 const (
-	SessionBrowser = model.SessionBrowser // a cookie
-	SessionToken   = model.SessionToken   // an access token with a refresh token
-	SessionService = model.SessionService // a service account's client credential, one row per secret
+	SessionBrowser  = model.SessionBrowser  // a cookie
+	SessionToken    = model.SessionToken    // an access token with a refresh token
+	SessionService  = model.SessionService  // a service account's client credential, one row per secret
+	SessionWorkload = model.SessionWorkload // a workload's token exchange, one row per exchange
 )
 
 // ClientInfo describes where a request came from, for logs and display. It is no

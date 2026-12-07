@@ -48,7 +48,7 @@ var metricAttributeValues = map[string][]string{
 		"accepted", "signature", "audience", "time", "in-response-to", "issuer", "destination", "other",
 		"started", "ended", "verified", "completed",
 	},
-	"method":    {"pwd", "sms", "otp", "webauthn", "oauth", "oidc", "saml", "static", "client-secret"},
+	"method":    {"pwd", "sms", "otp", "webauthn", "oauth", "oidc", "saml", "static", "client-secret", "workload"},
 	"factor":    {"totp", "sms", "webauthn"},
 	"scope":     {"identifier", "account", "factor", "phone", "client", "signup-username"},
 	"operation": {"created", "elevated", "revoked", "revoked-all", "purged", "issued", "refreshed", "client-credentials", "send", "verify", "complete"},

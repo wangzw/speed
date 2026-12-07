@@ -41,7 +41,7 @@ type AuthnSessionView struct {
 	// Impersonating reports whether the identity is acting as another account.
 	Impersonating bool `json:"impersonating,omitempty" description:"True only while the identity is impersonating another account; absent otherwise."`
 	// Methods are the authentication methods the identity completed.
-	Methods []authn.Method `json:"methods,omitempty" items.enum:"pwd,sms,otp,webauthn,oauth,oidc,saml,static,client-secret" description:"The authentication methods the identity completed, each from the closed set named by the enum; absent when the session records none."`
+	Methods []authn.Method `json:"methods,omitempty" items.enum:"pwd,sms,otp,webauthn,oauth,oidc,saml,static,client-secret,workload" description:"The authentication methods the identity completed, each from the closed set named by the enum; absent when the session records none."`
 	// Assurance is the level the authentication reached.
 	Assurance string `json:"assurance,omitempty" enum:"none,single,multi" description:"The assurance level the authentication reached; \"none\" when the identity carries no level."`
 	// AuthTime is the instant of the last interactive authentication.

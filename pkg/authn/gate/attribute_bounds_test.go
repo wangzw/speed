@@ -42,6 +42,19 @@ func worstIDPAttributes(t *testing.T) map[string]string {
 	return m
 }
 
+func worstWorkloadAttributes(t *testing.T) map[string]string {
+	t.Helper()
+	m := make(map[string]string, model.SessionWorkloadAttributesMax)
+	for i := range model.SessionWorkloadAttributesMax {
+		k := fmt.Sprintf("%s%0*d", model.ReservedPrefixWorkload, model.SessionWorkloadKeyMax-len(model.ReservedPrefixWorkload), i)
+		m[k] = strings.Repeat("v", model.SessionWorkloadValueMax)
+	}
+	if err := model.CheckWorkloadAttributes(m); err != nil {
+		t.Fatalf("the worst workload set is not admissible to the model: %v", err)
+	}
+	return m
+}
+
 // TestTheModelsTotalsAreTheExitChecksOwn holds the model's repeated totals equal
 // to the constants the exit check enforces.
 func TestTheModelsTotalsAreTheExitChecksOwn(t *testing.T) {
@@ -59,19 +72,43 @@ func TestTheModelsTotalsAreTheExitChecksOwn(t *testing.T) {
 	}
 }
 
-// TestTheSubBoundsAddUpToLessThanTheStampedTotals holds the two writers'
-// sub-bounds to totals the exit check admits.
+// TestTheSubBoundsAddUpToLessThanTheStampedTotals holds each session writer's
+// sub-bounds, merged with the account's, to totals the exit check admits.
 func TestTheSubBoundsAddUpToLessThanTheStampedTotals(t *testing.T) {
-	entries := model.AccountAttributesMax + model.SessionIDPAttributesMax
-	if entries != 32 || entries > maxAttributes {
-		t.Errorf("the entries of both writers come to %d, want 32 and no more than the exit check's %d", entries, maxAttributes)
-	}
-	worst := model.AccountAttributeBytesMax + model.SessionIDPAttributesMax*(model.SessionIDPKeyMax+model.SessionIDPValueMax)
-	if worst != 3328 || worst > maxAttributeBytes {
-		t.Errorf("the worst size of both writers is %d bytes, want 3328 and no more than the exit check's %d", worst, maxAttributeBytes)
-	}
-	if model.SessionIDPKeyMax > maxAttributeKey || model.SessionIDPValueMax > maxAttributeValue {
-		t.Errorf("an idp.* key or value may be longer than the exit check's bounds: %d and %d", model.SessionIDPKeyMax, model.SessionIDPValueMax)
+	for _, c := range []struct {
+		name     string
+		entries  int
+		bytes    int
+		want     int
+		keyMax   int
+		valueMax int
+	}{
+		{
+			name:     "the idp.* writer",
+			entries:  model.AccountAttributesMax + model.SessionIDPAttributesMax,
+			bytes:    model.AccountAttributeBytesMax + model.SessionIDPAttributesMax*(model.SessionIDPKeyMax+model.SessionIDPValueMax),
+			want:     3328,
+			keyMax:   model.SessionIDPKeyMax,
+			valueMax: model.SessionIDPValueMax,
+		},
+		{
+			name:     "the workload writer",
+			entries:  model.AccountAttributesMax + model.SessionWorkloadAttributesMax,
+			bytes:    model.AccountAttributeBytesMax + model.SessionWorkloadAttributesMax*(model.SessionWorkloadKeyMax+model.SessionWorkloadValueMax),
+			want:     3456,
+			keyMax:   model.SessionWorkloadKeyMax,
+			valueMax: model.SessionWorkloadValueMax,
+		},
+	} {
+		if c.entries != 32 || c.entries > maxAttributes {
+			t.Errorf("%s: the entries come to %d, want 32 and no more than the exit check's %d", c.name, c.entries, maxAttributes)
+		}
+		if c.bytes != c.want || c.bytes > maxAttributeBytes {
+			t.Errorf("%s: the worst size is %d bytes, want %d and no more than the exit check's %d", c.name, c.bytes, c.want, maxAttributeBytes)
+		}
+		if c.keyMax > maxAttributeKey || c.valueMax > maxAttributeValue {
+			t.Errorf("%s: a key or value may be longer than the exit check's bounds: %d and %d", c.name, c.keyMax, c.valueMax)
+		}
 	}
 }
 
@@ -126,6 +163,57 @@ func TestTheLargestSetOfBothWritersPassesTheExitCheckAndAuthntest(t *testing.T) 
 
 	check("exactly the byte total", bytesOf(model.IdentityAttributeBytesMax), true)
 	check("one byte past the byte total", bytesOf(model.IdentityAttributeBytesMax+1), false)
+}
+
+// TestTheLargestSetOfTheAccountAndWorkloadWritersPassesTheExitCheckAndAuthntest
+// admits the merged worst set of an account and a workload exchange to the exit
+// check and authntest.
+func TestTheLargestSetOfTheAccountAndWorkloadWritersPassesTheExitCheckAndAuthntest(t *testing.T) {
+	d := exitTable(t)
+	capable := backendNamed(t, d, "capable")
+
+	merged := map[string]string{}
+	for _, m := range []map[string]string{worstAccountAttributes(t), worstWorkloadAttributes(t)} {
+		for k, v := range m {
+			merged[k] = v
+		}
+	}
+	if len(merged) != maxAttributes {
+		t.Fatalf("the merged set has %d entries, want exactly the exit check's %d", len(merged), maxAttributes)
+	}
+	total := 0
+	for k, v := range merged {
+		total += len(k) + len(v)
+	}
+	if total != 3456 {
+		t.Fatalf("the merged set is %d bytes, want 3456", total)
+	}
+
+	with := func(m map[string]string) authn.Principal {
+		p := wellFormed()
+		p.Attributes = m
+		return p
+	}
+	check := func(name string, m map[string]string, want bool) {
+		t.Helper()
+		p := with(m)
+		_, reason := checkPrincipal(p, anchor, capable, d)
+		if got := reason == ""; got != want {
+			t.Errorf("%s: the exit check accepts it = %v (reason %q), want %v", name, got, reason, want)
+		}
+		if got := stampedByAuthntest(p, capable.name); got != want {
+			t.Errorf("%s: authntest accepts it = %v, want %v", name, got, want)
+		}
+	}
+
+	check("the largest set of the account and workload writers", merged, true)
+
+	over := map[string]string{}
+	for k, v := range merged {
+		over[k] = v
+	}
+	over["one-more"] = "v"
+	check("one entry past the total", over, false)
 }
 
 // TestEachWritersLargestKeyAndValueAreKeysAndValuesTheExitCheckKnows admits each

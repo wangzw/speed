@@ -11,15 +11,21 @@ type SessionKind string
 
 // The kinds of session.
 const (
-	SessionBrowser SessionKind = "browser" // a cookie
-	SessionToken   SessionKind = "token"   // an access token and a refresh token
-	SessionService SessionKind = "service" // a service account's client credential, one row per secret
+	SessionBrowser  SessionKind = "browser"  // a cookie
+	SessionToken    SessionKind = "token"    // an access token and a refresh token
+	SessionService  SessionKind = "service"  // a service account's client credential, one row per secret
+	SessionWorkload SessionKind = "workload" // a workload's token exchange, one row per exchange
 )
 
+// sessionKindSet is the closed set of session kinds, in the order the constants
+// are declared. Valid and any closed-set test read it.
+var sessionKindSet = []SessionKind{SessionBrowser, SessionToken, SessionService, SessionWorkload}
+
+// SessionKinds returns the closed set of session kinds. The caller gets a copy.
+func SessionKinds() []SessionKind { return slices.Clone(sessionKindSet) }
+
 // Valid reports whether k is one of the constants above.
-func (k SessionKind) Valid() bool {
-	return k == SessionBrowser || k == SessionToken || k == SessionService
-}
+func (k SessionKind) Valid() bool { return slices.Contains(sessionKindSet, k) }
 
 // ClientInfo describes where a request came from, for logs and for showing to
 // the user. It is no ground for a judgement or a binding.
