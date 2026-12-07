@@ -240,7 +240,7 @@ starters/demo/
 | `tenant` | [限定租户](../../glossary.md)的名称，可选 |
 | `attributes` | 属性键到声明名的映射，可选；键不带前缀 `authn.workload.` |
 
-`Resolve` 按列表次序取第一条命中的项，交回 `authn.WorkloadGrant`：`account` 经 `Accounts.Lookup` 以 `authn.IdentifierUsername` 换成账户标识写进 `Account`，`tenant` 经 `TenantDirectory.TenantIDOf` 换成租户标识写进 `BoundTenant`，`attributes` 点名的每个声明取其字符串值写进 `Attributes`。没有一项命中、用户名或租户名查不到、点名的声明缺失、不是字符串或长于属性值的上限，都返回 `authn.ErrWorkloadRejected`；查询本身出错时原样返回，令牌端点按依赖不可用作答。承接的账户是不是启用的服务账户由 `authn.workload` 核对，`demo.workload` 不重复核对。`claims` 必填且非空，一项因此不会命中签发方签给本系统的全部令牌（[authn-workload](authn/design-authn-workload.md) 的非保证）。列表为空时每次交换都被拒绝。某一项缺 `issuer`、`claims` 或 `account`，或 `attributes` 的键不合 `authn.workload` 对属性键的写法、加上前缀后超长或项数超限，都在 `Prepare` 以启动失败报出，错误点名完整键路径。
+`Resolve` 按列表次序取第一条命中的项，交回 `authn.WorkloadGrant`：`account` 经 `Accounts.Lookup` 以 `authn.IdentifierUsername` 换成账户标识写进 `Account`，`tenant` 经 `TenantDirectory.TenantIDOf` 换成租户标识写进 `BoundTenant`，`attributes` 点名的每个声明取其字符串值写进 `Attributes`。没有一项命中、用户名或租户名查不到、点名的声明缺失、不是字符串、长于属性值的上限，或值不是纯文本（带控制字符或不是合法 UTF-8），都返回 `authn.ErrWorkloadRejected`；查询本身出错时原样返回，令牌端点按依赖不可用作答。承接的账户是不是启用的服务账户由 `authn.workload` 核对，`demo.workload` 不重复核对。`claims` 必填且非空，也不能只点名 `iss`、`aud`、`exp`、`iat`、`nbf`、`jti` 这些注册声明，一项因此不会命中签发方签给本系统的全部令牌（[authn-workload](authn/design-authn-workload.md) 的非保证）。列表为空时每次交换都被拒绝。某一项缺 `issuer`、`claims` 或 `account`，或 `attributes` 的键不合 `authn.workload` 对属性键的写法、加上前缀后超长或项数超限，都在 `Prepare` 以启动失败报出，错误点名完整键路径。
 
 **出站开关只在测试里打开。** `authn.authorize` 取客户端元数据文档、`authn.workload` 取签发方的发现文档与 JWKS 都经受限出站客户端。端到端的用例把自述客户端的文档与本地签发方放在回环地址上，以自签根证书签出的证书提供 https，因此按用例写出 `authn.authorize.allow-loopback`、`authn.authorize.root-ca-file`、`authn.workload.allow-loopback` 与 `authn.workload.root-ca-file`（[authn-config](authn/design-authn-config.md)）。平台默认文档、`testdata/` 与 Fly 部署模板都不写这几项，开关保持关闭。
 
@@ -619,7 +619,7 @@ flowchart TD
 | `account` 端认领两份元数据的前缀，后端前缀清单、前缀归属表与开发代理随之列出 | 未实现 | — |
 | `mcp` 端的声明与认领，该端列入 `authn.gate.endpoints` 与 `ratelimit.endpoints` | 未实现 | — |
 | 工具夹具 `demo.context` 与它导出的 `demo.context.get` | 未实现 | — |
-| 宿主的承接模块 `demo.workload` 与配置 `demo.workload.bindings` | 未实现 | — |
+| 宿主的承接模块 `demo.workload` 与配置 `demo.workload.bindings` | 已实现 | `starters/demo/server/workload_resolver.go` `demoWorkloadModule`、`(*demoWorkloadResolver).Resolve`、`checkDemoWorkloadBindings`；`starters/demo/server/workload_resolver_test.go` |
 | 授权同意页 `/oauth/consent`：片段错误码、嵌入登录与重定向方法往返后的回到 | 未实现 | — |
 | 端到端配置模板的登记客户端、服务器 `agent`、工具夹具开关与出站一节 | 未实现 | — |
 | 授权码的浏览器走查与服务端用例（REQ-programmatic-access-001 至 005、007 的元数据） | 未实现 | — |
