@@ -100,10 +100,12 @@ authn:
 | 回跳地址缺失或不在该客户端的回跳地址之列 | `303` 到同意页，片段 `#authn_error=redirect-uri-mismatch` |
 | `response_type` 不是 `code` | `303` 到回跳地址，`error=unsupported_response_type` |
 | 缺 `code_challenge`，或 `code_challenge_method` 不是 `S256`，或挑战不是 43 个 base64url 字符 | `303` 到回跳地址，`error=invalid_request` |
-| `resource` 给出而不是受众之内的地址 | `303` 到回跳地址，`error=invalid_target` |
+| `resource` 给出而不是受众之内的地址，或超过 1024 字节 | `303` 到回跳地址，`error=invalid_target` |
 | kv 不可用 | `303` 到回跳地址，`error=temporarily_unavailable` |
 
 前两种失败不回跳：回跳地址没有核实之前，把用户代理送过去就是开放重定向（REQ-programmatic-access-004）。同意页路径的设置读不出或不合规时退回问题文档，与回跳失败的落地规则相同（[ADR-authn-callback-failure-landing](../../../adr/adr-authn-callback-failure-landing.md)）。回跳到客户端的应答都带 `state`（请求给出时）与 `iss`。
+
+本端点读取的每个参数（`scope` 也在内，尽管它不参与请求）至多出现一次（RFC 6749 §3.1）。`client_id` 或 `redirect_uri` 重复时按它各自的失败行落到同意页（`client-unknown`、`redirect-uri-mismatch`）；其余参数重复即视为该参数取值不合法，回跳 `invalid_request`。`state` 超过 1024 字节同样回跳 `invalid_request`，`resource` 超过 1024 字节回跳 `invalid_target`，都不写待批准请求，匿名请求因此不能用超大的 `state` 或 `resource` 占用 kv。回跳到客户端的应答保留登记回跳地址原有的查询串，`;` 也照原样保留，再把 `error` 或 `code`、`state` 与 `iss` 追加在后面（RFC 6749 §3.1.2）。
 
 成功时写待批准请求，`303` 到 `public-url` 加同意页路径加 `?request=<标识>`。浏览器没有会话时，同意页所在的前端路由按宿主的路由守卫先去登录，登录后回到同一个地址。
 
@@ -347,8 +349,9 @@ stateDiagram-v2
 | 能力 | 状态 | 代码 |
 |---|---|---|
 | 授权端点、待批准请求与同意页的送达 | 已实现 | `pkg/authn/authorize/endpoint.go`（`handleAuthorizeStart`、`landOnConsent`、`redirectToClient`）、`store.go`（`createPending`） |
-| 同意接口与浏览器会话的要求 | 未实现 | — |
-| 同意接口的租户列表、限定租户的核对，授权码记录与兑换会话上的限定租户 | 未实现 | — |
+| 同意接口与浏览器会话的要求 | 已实现 | `pkg/authn/authorize/consent.go`（`handleReadRequest`、`handleDecide`、`browserSession`） |
+| 同意接口的租户列表与限定租户的核对 | 已实现 | `pkg/authn/authorize/consent.go`（`tenantNames`、`bindTenant`） |
+| 授权码记录与兑换会话上的限定租户 | 未实现 | — |
 | 授权码 grant、授权码记录的阶段与重用撤销 | 未实现 | — |
 | 登记客户端 | 已实现 | `pkg/authn/authorize/clients.go`（`registeredClientsOf`、`lookup`、`redirectMatches`）、`config.go`（`readConfig`） |
 | 客户端元数据文档的取用 | 未实现 | — |

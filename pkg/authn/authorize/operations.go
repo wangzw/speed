@@ -2,6 +2,7 @@ package authorize
 
 import (
 	"net/http"
+	"reflect"
 
 	"github.com/vislake/speed/pkg/authn/internal/mount"
 	speedhttp "github.com/vislake/speed/pkg/http"
@@ -14,9 +15,23 @@ const (
 
 const (
 	pathAuthorize = "/auth/authorize"
+	pathRequest   = "/auth/authorize/requests/:id"
 )
 
 const defaultEndpoint = "account"
+
+// challengeHeader is the header every 401 on this module's routes carries: the
+// gateway's challenge when it refuses first, or a handler's own fault.
+var challengeHeader = speedhttp.Header{
+	Name:        "WWW-Authenticate",
+	Description: "The capability's challenge: the Bearer and Cookie schemes, never Basic.",
+}
+
+func unauthorized(description string) speedhttp.Response {
+	response := speedhttp.ProblemResponse(http.StatusUnauthorized, description)
+	response.Headers = []speedhttp.Header{challengeHeader}
+	return response
+}
 
 // authorizeSpec is the API root this module's fragment and routes hang off; the
 // fragment writes the capability's own segment, so a declared path begins below
@@ -107,6 +122,7 @@ var authorizeStartOperation = speedhttp.NewReplyOperation[authorizeStartInput](
 		"is followed because the redirect URI is not yet verified. Once both hold, a response_type other "+
 		"than `code`, a missing PKCE S256 challenge, or a `resource` outside the audience is answered by a "+
 		"303 to the client's redirect URI carrying `error`, `state` when the request gave one, and `iss`. "+
+		"A `resource` longer than 1024 bytes is refused with `invalid_target` as well. "+
 		"A successful request writes a pending request for ten minutes and answers a 303 to the consent "+
 		"page with `?request=<id>`. A consent page setting that cannot be read or is outside its domain "+
 		"answers a problem document instead.",
@@ -119,6 +135,87 @@ var authorizeStartOperation = speedhttp.NewReplyOperation[authorizeStartInput](
 	speedhttp.Public(),
 )
 
+type requestInput struct {
+	ID string `path:"id" description:"The pending request's identifier, as the authorize endpoint issued it."`
+}
+
+var authorizeReadRequestOperation = speedhttp.NewReplyOperation[requestInput](
+	"authn.authorize.readRequest",
+	http.MethodGet,
+	pathRequest,
+	"Read a pending authorization request",
+	"The consent page's read of a pending request. The caller must be a browser session: a token or "+
+		"service identity is answered 403 `browser-session-required`, and the gateway answers an "+
+		"impersonating identity 401 because the route is not impersonable. A request that is missing, "+
+		"expired or already decided is answered 404 `authorize-request-invalid`. The answer names the "+
+		"client, the redirect URI's host, the resource the request named, and the names of the tenants "+
+		"the user is an effective member of, sorted; a tenant the resolver cannot name is left out, and an "+
+		"assembly with no resolver lists none.",
+	nil,
+	[]speedhttp.Response{
+		{
+			Status:      http.StatusOK,
+			Description: "The pending request as the consent page shows it",
+			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeOf(AuthnAuthorizeRequest{})},
+		},
+		unauthorized("No usable credential, or the caller is impersonating"),
+		speedhttp.ProblemResponseOf(http.StatusForbidden,
+			"The caller is not a browser session", typePrefix+mount.CodeBrowserSessionRequired),
+		speedhttp.ProblemResponseOf(http.StatusNotFound,
+			"The request is missing, expired or decided", typePrefix+mount.CodeAuthorizeRequestInvalid),
+		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
+	},
+)
+
+type decideInput struct {
+	ID       string `path:"id" description:"The pending request's identifier, as the authorize endpoint issued it."`
+	Decision string `json:"decision" required:"true" enum:"approve,deny" description:"The decision: approve or deny."`
+	Tenant   string `json:"tenant,omitempty" description:"A tenant name to bind the token to; only read with approve."`
+}
+
+var decideRequest = &speedhttp.RequestBody{
+	MediaType:   "application/json",
+	Description: "The user's decision: approve or deny, and optionally a tenant name to bind the token to.",
+	Required:    true,
+	Name:        "AuthnAuthorizeDecision",
+}
+
+var authorizeDecideOperation = speedhttp.NewReplyOperation[decideInput](
+	"authn.authorize.decide",
+	http.MethodPost,
+	pathRequest,
+	"Decide a pending authorization request",
+	"The consent page's answer to a pending request. The caller must be a browser session: a token or "+
+		"service identity is answered 403 `browser-session-required`, and the gateway answers an "+
+		"impersonating identity 401 because the route is not impersonable; the route keeps the cross-origin "+
+		"check. A request that is missing, expired or already decided is answered 404 "+
+		"`authorize-request-invalid`; concurrent decisions take it once. An approval writes the "+
+		"authorization code record and answers the client's redirect URI with `code`; deny answers it with "+
+		"`error=access_denied`. Both carry the request's `state` and the issuer. A tenant name that does not "+
+		"resolve, a missing directory and a non-membership are one 400 `authorize-tenant-invalid` and leave "+
+		"the request in place.",
+	decideRequest,
+	[]speedhttp.Response{
+		{
+			Status:      http.StatusOK,
+			Description: "The client's redirect URI with the outcome",
+			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeOf(AuthnAuthorizeRedirect{})},
+		},
+		unauthorized("No usable credential, or the caller is impersonating"),
+		speedhttp.ProblemResponseOf(http.StatusBadRequest,
+			"The body is malformed or the decision is not approve or deny, or the tenant name does not "+
+				"resolve, no directory is assembled, or the account is not a member",
+			typePrefix+mount.CodeBadRequest),
+		speedhttp.ProblemResponseOf(http.StatusForbidden,
+			"The caller is not a browser session", typePrefix+mount.CodeBrowserSessionRequired),
+		speedhttp.ProblemResponseOf(http.StatusNotFound,
+			"The request is missing, expired or decided", typePrefix+mount.CodeAuthorizeRequestInvalid),
+		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
+	},
+)
+
 var operations = speedhttp.Operations{
 	authorizeStartOperation,
+	authorizeReadRequestOperation,
+	authorizeDecideOperation,
 }

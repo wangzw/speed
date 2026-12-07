@@ -480,6 +480,8 @@ audit.Entry{
 | `reason_class` 的 `issue-failed` | 已实现 | `pkg/authn/events.go` `ReasonIssueFailed`、`ValidReasonClass`、`ValidPayloadReasonClass`；`pkg/authn/events_test.go` |
 | `reason_class` 的 `code-reuse` | 已实现 | `pkg/authn/events.go` `ReasonCodeReuse`、`ValidReasonClass`、`ValidPayloadReasonClass`；`pkg/authn/events_test.go` |
 | 指标的 `authorization-code` 与 `token-exchange` | 已实现 | `pkg/authn/token/grants.go` `grantOperationValues`、`(*product).serveRegisteredGrant` |
-| 授权码与令牌交换的审计动作、明细键 `client_id`、`issuer`、`subject` | 部分实现 | 令牌交换部分：`pkg/authn/workload/audit.go` `actionExchange`、`record`；明细键 `issuer`、`subject` 见 `pkg/authn/workload/audit.go` 与 `pkg/authn/summary_test.go` `auditDetailKeys`；授权码部分未实现 |
+| 令牌交换的审计动作、明细键 `issuer`、`subject` | 已实现 | `pkg/authn/workload/audit.go` `actionExchange`、`record`；明细键 `issuer`、`subject` 见 `pkg/authn/workload/audit.go` 与 `pkg/authn/summary_test.go` `auditDetailKeys` |
+| 审计动作 `authn.authorize.decide` | 已实现 | `pkg/authn/authorize/consent.go` `actionDecide`、`auditDecision`；`consent_test.go` |
+| 授权码交换的其余审计动作与明细键 `client_id` | 未实现 | — |
 
 事件、审计与指标在各模块里的发出点，随各模块的实现状态由 [design-authn-session](design-authn-session.md) 等文档承载。

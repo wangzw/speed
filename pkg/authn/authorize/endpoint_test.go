@@ -46,6 +46,7 @@ func newEndpointRig(t *testing.T, mutate func(*product)) *product {
 	return p
 }
 
+// An unknown client lands on the consent page with client-unknown.
 func TestAnUnknownClientLandsOnTheConsentPage(t *testing.T) {
 	p := newEndpointRig(t, nil)
 	rec := doAuthorize(t, p, url.Values{
@@ -65,6 +66,7 @@ func TestAnUnknownClientLandsOnTheConsentPage(t *testing.T) {
 	}
 }
 
+// A missing or mismatched redirect URI lands on the consent page.
 func TestARedirectMismatchLandsOnTheConsentPage(t *testing.T) {
 	for _, redirect := range []string{"", "https://attacker.example/cb", "http://127.0.0.1:7777/other"} {
 		t.Run(redirect, func(t *testing.T) {
@@ -85,6 +87,7 @@ func TestARedirectMismatchLandsOnTheConsentPage(t *testing.T) {
 	}
 }
 
+// A request failure redirects to the client with the error, state and iss.
 func TestARequestFailureRedirectsToTheClientWithStateAndIss(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -108,6 +111,14 @@ func TestARequestFailureRedirectsToTheClientWithStateAndIss(t *testing.T) {
 			want: "invalid_request",
 		},
 		{
+			name: "a missing challenge method",
+			query: url.Values{
+				"client_id": {"example-cli"}, "redirect_uri": {"https://example.com/cb"},
+				"response_type": {"code"}, "code_challenge": {validChallenge},
+			},
+			want: "invalid_request",
+		},
+		{
 			name: "a plain challenge method",
 			query: url.Values{
 				"client_id": {"example-cli"}, "redirect_uri": {"https://example.com/cb"},
@@ -120,6 +131,38 @@ func TestARequestFailureRedirectsToTheClientWithStateAndIss(t *testing.T) {
 			query: url.Values{
 				"client_id": {"example-cli"}, "redirect_uri": {"https://example.com/cb"},
 				"response_type": {"code"}, "code_challenge": {validChallenge[:42]}, "code_challenge_method": {"S256"},
+			},
+			want: "invalid_request",
+		},
+		{
+			name: "a challenge with padding",
+			query: url.Values{
+				"client_id": {"example-cli"}, "redirect_uri": {"https://example.com/cb"},
+				"response_type": {"code"}, "code_challenge": {validChallenge[:42] + "="}, "code_challenge_method": {"S256"},
+			},
+			want: "invalid_request",
+		},
+		{
+			name: "a challenge with a plus",
+			query: url.Values{
+				"client_id": {"example-cli"}, "redirect_uri": {"https://example.com/cb"},
+				"response_type": {"code"}, "code_challenge": {validChallenge[:42] + "+"}, "code_challenge_method": {"S256"},
+			},
+			want: "invalid_request",
+		},
+		{
+			name: "a challenge with a slash",
+			query: url.Values{
+				"client_id": {"example-cli"}, "redirect_uri": {"https://example.com/cb"},
+				"response_type": {"code"}, "code_challenge": {validChallenge[:42] + "/"}, "code_challenge_method": {"S256"},
+			},
+			want: "invalid_request",
+		},
+		{
+			name: "a long challenge",
+			query: url.Values{
+				"client_id": {"example-cli"}, "redirect_uri": {"https://example.com/cb"},
+				"response_type": {"code"}, "code_challenge": {validChallenge + "A"}, "code_challenge_method": {"S256"},
 			},
 			want: "invalid_request",
 		},
@@ -158,6 +201,7 @@ func TestARequestFailureRedirectsToTheClientWithStateAndIss(t *testing.T) {
 	}
 }
 
+// A successful request writes the pending request and lands on the consent page.
 func TestASuccessfulRequestSendsTheUserAgentToTheConsentPage(t *testing.T) {
 	p := newEndpointRig(t, nil)
 	rec := doAuthorize(t, p, url.Values{
@@ -198,6 +242,7 @@ func TestASuccessfulRequestSendsTheUserAgentToTheConsentPage(t *testing.T) {
 	}
 }
 
+// A store outage redirects with temporarily_unavailable.
 func TestAStoreOutageRedirectsWithTemporarilyUnavailable(t *testing.T) {
 	p := newEndpointRig(t, func(p *product) { p.store = newStore(brokenKV{}) })
 	rec := doAuthorize(t, p, url.Values{
@@ -215,6 +260,7 @@ func TestAStoreOutageRedirectsWithTemporarilyUnavailable(t *testing.T) {
 	}
 }
 
+// An unusable consent path answers a problem document.
 func TestAnUnusableConsentPathAnswersAProblem(t *testing.T) {
 	p := newEndpointRig(t, func(p *product) {
 		p.setting = newSettingReader(stubSettings{values: map[string]any{
@@ -236,6 +282,154 @@ func TestAnUnusableConsentPathAnswersAProblem(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "urn:speed:authn:unavailable") {
 		t.Fatalf("the problem document does not carry the unavailable code: %s", rec.Body.String())
+	}
+}
+
+// TestARepeatedAuthorizeParameterIsAnInvalidValue holds a repeated query
+// parameter to an invalid value: a repeat of the client or redirect lands on
+// the consent page, and any other repeat redirects invalid_request.
+func TestARepeatedAuthorizeParameterIsAnInvalidValue(t *testing.T) {
+	base := func() url.Values {
+		return url.Values{
+			"response_type":         {"code"},
+			"client_id":             {"example-cli"},
+			"redirect_uri":          {"https://example.com/cb"},
+			"code_challenge":        {validChallenge},
+			"code_challenge_method": {"S256"},
+		}
+	}
+	t.Run("a repeated client_id lands as an unknown client", func(t *testing.T) {
+		p := newEndpointRig(t, nil)
+		query := base()
+		query["client_id"] = []string{"example-cli", "example-cli"}
+		rec := doAuthorize(t, p, query)
+		u := parseLocation(t, rec)
+		if u.Host != "app.example.com" || u.Fragment != "authn_error=client-unknown" {
+			t.Fatalf("landed on %s, want the consent page with client-unknown", u)
+		}
+	})
+	t.Run("a repeated redirect_uri lands as a mismatch", func(t *testing.T) {
+		p := newEndpointRig(t, nil)
+		query := base()
+		query["redirect_uri"] = []string{"https://example.com/cb", "https://example.com/cb"}
+		rec := doAuthorize(t, p, query)
+		u := parseLocation(t, rec)
+		if u.Host != "app.example.com" || u.Fragment != "authn_error=redirect-uri-mismatch" {
+			t.Fatalf("landed on %s, want the consent page with redirect-uri-mismatch", u)
+		}
+	})
+	for name, value := range map[string]string{
+		"response_type":         "code",
+		"code_challenge":        validChallenge,
+		"code_challenge_method": "S256",
+		"state":                 "state-1",
+		"resource":              "https://api.example.com/mcp",
+		"scope":                 "read",
+	} {
+		t.Run("a repeated "+name, func(t *testing.T) {
+			p := newEndpointRig(t, nil)
+			query := base()
+			query[name] = []string{value, value}
+			rec := doAuthorize(t, p, query)
+			if rec.Code != http.StatusSeeOther {
+				t.Fatalf("status = %d, want 303", rec.Code)
+			}
+			u := parseLocation(t, rec)
+			if u.Host != "example.com" || u.Path != "/cb" {
+				t.Fatalf("redirected to %s, want the client's redirect URI", u)
+			}
+			if got := u.Query().Get("error"); got != "invalid_request" {
+				t.Fatalf("error = %q, want invalid_request", got)
+			}
+		})
+	}
+}
+
+// TestAnOversizedStateIsInvalidRequest holds the state bound and keeps a large
+// but allowed state working.
+func TestAnOversizedStateIsInvalidRequest(t *testing.T) {
+	p := newEndpointRig(t, nil)
+	rec := doAuthorize(t, p, url.Values{
+		"response_type":         {"code"},
+		"client_id":             {"example-cli"},
+		"redirect_uri":          {"https://example.com/cb"},
+		"code_challenge":        {validChallenge},
+		"code_challenge_method": {"S256"},
+		"state":                 {strings.Repeat("a", 1024)},
+	})
+	if u := parseLocation(t, rec); u.Host != "app.example.com" {
+		t.Fatalf("a 1024-byte state landed on %s, want the consent page", u)
+	}
+
+	rec = doAuthorize(t, p, url.Values{
+		"response_type":         {"code"},
+		"client_id":             {"example-cli"},
+		"redirect_uri":          {"https://example.com/cb"},
+		"code_challenge":        {validChallenge},
+		"code_challenge_method": {"S256"},
+		"state":                 {strings.Repeat("a", 1025)},
+	})
+	u := parseLocation(t, rec)
+	if u.Host != "example.com" || u.Query().Get("error") != "invalid_request" {
+		t.Fatalf("a 1025-byte state went to %s, want the client's redirect with invalid_request", u)
+	}
+}
+
+// TestAnOversizedResourceIsInvalidTargetAndWritesNothing holds a resource over
+// 1024 bytes to the invalid_target redirect without a pending request, even
+// when the address is otherwise within the audience.
+func TestAnOversizedResourceIsInvalidTargetAndWritesNothing(t *testing.T) {
+	p := newEndpointRig(t, nil)
+	recorder := &recordingKV{KV: p.store.kv}
+	p.store = newStore(recorder)
+	oversized := "https://api.example.com/" + strings.Repeat("a", 1024)
+	rec := doAuthorize(t, p, url.Values{
+		"response_type":         {"code"},
+		"client_id":             {"example-cli"},
+		"redirect_uri":          {"https://example.com/cb"},
+		"code_challenge":        {validChallenge},
+		"code_challenge_method": {"S256"},
+		"resource":              {oversized},
+		"state":                 {"state-1"},
+	})
+	u := parseLocation(t, rec)
+	if u.Host != "example.com" || u.Query().Get("error") != "invalid_target" {
+		t.Fatalf("an oversized resource went to %s, want the client's redirect with invalid_target", u)
+	}
+	for _, key := range recorder.setKeys() {
+		if strings.HasPrefix(key, pendingKeyPrefix) {
+			t.Fatalf("an oversized resource wrote a pending request under %q", key)
+		}
+	}
+}
+
+// TestTheClientRedirectKeepsTheRegisteredQueryVerbatim holds the registered
+// query, a semicolon included, and appends the response parameters to it.
+func TestTheClientRedirectKeepsTheRegisteredQueryVerbatim(t *testing.T) {
+	for _, tc := range []struct{ registered, kept string }{
+		{"https://example.com/cb?x=1", "x=1"},
+		{"https://example.com/cb?a=1;b=2", "a=1;b=2"},
+		{"https://example.com/cb", ""},
+	} {
+		t.Run(tc.registered, func(t *testing.T) {
+			got := clientRedirectURL(tc.registered, "state-1", "https://issuer.example.com",
+				url.Values{"code": {"the-code"}})
+			u, err := url.Parse(got)
+			if err != nil {
+				t.Fatalf("the redirect is not a URL: %v", err)
+			}
+			want := tc.kept
+			if want != "" {
+				want += "&"
+			}
+			want += "code=the-code&iss=https%3A%2F%2Fissuer.example.com&state=state-1"
+			if u.RawQuery != want {
+				t.Fatalf("the query is %q, want %q", u.RawQuery, want)
+			}
+			if u.Fragment != "" || u.RawFragment != "" {
+				t.Fatalf("the redirect carries a fragment: %s", got)
+			}
+		})
 	}
 }
 

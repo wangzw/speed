@@ -166,6 +166,7 @@
 | 同意钓鱼：自述客户端冒用知名工具的名字，诱用户批准 | 自述客户端缺省关闭，由放宽开关开启；同意页标明客户端是登记的还是自述的，并给出回跳地址的主机 | [design-authn-authorize](design-authn-authorize.md) | 用户批准冒名的自述客户端，即把本人的全部权能交给它，直到撤销；开启自述客户端的部署**接受** |
 | 授权码截获：回环端口上的别的程序、浏览器历史与日志 | PKCE 一律 S256，缺 PKCE 的请求被拒；授权码 60 秒有效，kv 里只存摘要；兑换核对 `client_id` 与 `redirect_uri` | [design-authn-authorize](design-authn-authorize.md) | 同机的恶意程序能同时截获回跳与读取客户端的内存时没有防线。**接受** |
 | 授权码重放 | 记录的阶段经比较并交换推进，至多兑换一次；再次兑换撤销首次兑换建立的会话 | [design-authn-authorize](design-authn-authorize.md) | 首次兑换的令牌在撤销之前可用；kv 丢失后“已兑换”标记随之消失，再次兑换只得到 `invalid_grant`，不撤销首次的会话 |
+| 超大的 `state` 或 `resource` 占满 kv | `state` 超过 1024 字节的授权请求回跳 `invalid_request`，`resource` 超过 1024 字节的回跳 `invalid_target`，都不写待批准请求 | [design-authn-authorize](design-authn-authorize.md) | 两者各在 1024 字节以内时，攻击者仍可反复写待批准请求，直到 kv 的容量或 10 分钟期限；匿名请求不需要凭据 |
 | 开放重定向（授权请求的 `redirect_uri`） | 与客户端登记或自述的回跳地址逐字比对，只有回环地址不比端口；客户端或回跳地址不成立时不回跳，同意页显示错误 | [design-authn-authorize](design-authn-authorize.md) | 自述客户端的回跳地址由它自己声明，它只能回到自己声明的地址 |
 | 以客户端元数据文档的地址为跳板请求内网或拖慢服务 | 只在设置开启时取；经受限出站客户端（只连公网单播地址、只用 https、不跟随重定向）；期限 5 秒、文档上限 16 KiB；同一地址的并发取用合并，全进程同时至多 8 个，满时按取不到处理 | [design-authn-authorize](design-authn-authorize.md) | 匿名的授权请求能让服务端发出公网请求，频率受上述并发上限与宿主的地址防护层约束 |
 | 令牌的受众是整个系统，客户端调用它没有请求的资源 | `resource` 必须是受众之内的地址；令牌的权能等于批准它的用户，限定了租户时只能进入那个租户 | [design-authn-authorize](design-authn-authorize.md) | 不按资源收窄受众，也没有范围。**接受**（[ADR-authn-authorization-code](../../../adr/adr-authn-authorization-code.md)） |
