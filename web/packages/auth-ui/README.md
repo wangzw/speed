@@ -50,6 +50,7 @@ storage and navigates nowhere.
 | `SessionEndedScreen.tsx` | `SessionEndedScreen`, `SessionEndedScreenProps` |
 | `AcceptInvitationScreen.tsx` | `AcceptInvitationScreen`, `AcceptInvitationScreenProps`, `InvitationOperations`, `InvitationSummary`, `InvitationEligibility` |
 | `PasswordResetScreen.tsx` | `PasswordResetScreen`, `PasswordResetScreenProps`, `PasswordResetOperations`, `PasswordResetRequest`, `PasswordResetSent`, `PasswordResetVerified`, `PasswordResetChannel` (re-exported from `@speed/auth-core`) |
+| `AuthorizeConsentScreen.tsx` | `AuthorizeConsentScreen`, `AuthorizeConsentScreenProps`, `AuthorizeOperations`, `AuthorizeRequestSummary`, `AuthorizeDecision` |
 | `ImpersonationBanner.tsx` | `ImpersonationBanner`, `ImpersonationBannerProps`, `ImpersonationBannerState` |
 | `ImpersonationNotice.tsx` | `ImpersonationNoticeProvider`, `ImpersonationNoticeProviderProps`, `ImpersonationIndicator`, `ImpersonationIndicatorProps`, `ImpersonationEndMenuItem`, `ImpersonationEndMenuItemProps`, `ImpersonationNoticeBanner`, `ImpersonationNoticeBannerProps`, `ImpersonationNoticeIndicator`, `useImpersonationNotice`, `ImpersonationNotice` |
 | `resources.ts` | `AUTH_UI_NAMESPACE`, `authUiResources` |
@@ -785,6 +786,40 @@ them while the send runs keeps it; the switch does not take it back.
 | `onDone` | `() => void` | fired once after the password write lands; the host navigates |
 | `onBackToSignIn` | `() => void` | reports the return-to-sign-in request after abandoning the record |
 
+## AuthorizeConsentScreen
+
+The consent surface a client program's authorization request lands on.
+The screen holds no session: the host binds `readRequest` and `decide`
+(`AuthorizeOperations`), passes the request identifier and a landing error
+it normalized from the consent fragment, and receives the server's
+redirect URL through `onRedirect`. On mount the screen reads the request
+once and shows the client's name with whether it is registered or
+self-described, the redirect host, and the viewer's organizations as the
+access scope. One organization preselects it; several start unchosen, so
+approval is unavailable until the viewer chooses and deny stays available;
+none omits the scope group and approves unrestricted. The decision belongs
+to its request: a new `operations` object with the same request neither
+reads again nor reopens a pending or settled decision, and a decision that
+lands after the request changed is discarded. Approve carries the chosen
+tenant name only, and deny never carries one. Both actions stay
+focusable and report busy while the decision is in flight; when it lands
+the server's URL goes to `onRedirect`, and a throwing callback is
+contained because the decision already happened. A terminal refusal -- an
+unknown client, a redirect mismatch, an invalid or handled request, or a
+sign-in state that cannot approve -- renders its explanation with no
+actions and moves focus to its title. A failure that leaves the request
+readable renders the code's banner, and a failed read adds a retry that
+reads again. The scope radios stay focusable and report `aria-disabled`
+while the decision is in flight, and stay unavailable once it lands.
+
+| Prop | Type | Notes |
+|---|---|---|
+| `request` | `string` | the pending request's identifier; may be omitted when `initialError` already ends the screen |
+| `operations` | `AuthorizeOperations` (required) | the host-bound `readRequest` and `decide`; a refusal's `status` and `code` are read off the error the host's API client throws |
+| `initialError` | `string` | a landing error normalized to an `authn.<code>` key such as `authn.client_unknown` or `authn.redirect_uri_mismatch`; the screen reads no request and offers no decision |
+| `onRedirect` | `(url: string) => void` (required) | receives the server's redirect URL once the decision lands; the host navigates |
+| `headingLevel` | `'h1'…'h6'` | the title's heading element; defaults to `'h1'` |
+
 ## Impersonation notice
 
 Six pieces over one host-owned state: the visible banner, the provider
@@ -876,6 +911,7 @@ enforced by registration):
 | `signOut.*` | the sign-out button: label and busy state |
 | `sessionEnded.*` | the session-ended screen: title, description, sign-in-again action |
 | `acceptInvitation.*` | the invitation landing: title, loading notice, the inviter / role / organization sentence and its inviter-only and role-only variants, the organization and masked email and expiry facts, the accept and anonymous sign-in / create-account actions, the retry action, the proof step for an unproved invited address, the accepted confirmation, the member state with its open-organization action, the disabled-organization notice, and the expired, revoked, used, not-found (with its most-recent-email hint), and no-longer-valid states |
+| `authorize.*` | the consent screen: title, loading notice, the client name and registration marker, the redirect host, the organization scope legend, hint, the choose prompt and unrestricted option, approve / deny / retry, the submitted and redirecting notices, and the terminal texts (unrecognized client, redirect mismatch, invalid request, cannot approve, generic read failure) |
 | `impersonation.*` | the impersonation notice: the region name, the acting-as / tenant / expiry statements, the management-unavailable notice, the end action with its ending and ended messages, the hide control's name, and the header chip's visible text with its hide/show hints |
 | `errors.*` | code-to-text answers (see below) |
 
@@ -901,6 +937,7 @@ login-flow endpoints answer with, plus the transport codes of the
 | Area | Codes with dedicated text |
 |---|---|
 | Login flow (a refused credential, an expired or consumed flow, a disabled method, an unavailable account, a conflict, a throttle, an unavailable dependency, an unsupported phone region, a malformed body) | `authn.login_failed`, `authn.flow_invalid`, `authn.link_required`, `authn.method_disabled`, `authn.account_unavailable`, `authn.conflict`, `authn.throttled`, `authn.unavailable`, `authn.unsupported_region`, `authn.bad_request` |
+| Authorization (the consent screen's request read and decision) | `authn.client_unknown`, `authn.redirect_uri_mismatch`, `authn.authorize_request_invalid`, `authn.browser_session_required`, `authn.authorize_tenant_invalid` |
 | Transport (the api-client contract) | `client.network`, `client.timeout`, `client.protocol` |
 
 A `client.http.<status>` answer (the bare non-2xx the api-client

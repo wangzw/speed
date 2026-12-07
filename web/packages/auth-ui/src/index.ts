@@ -58,6 +58,13 @@ export {
   type InvitationOperations,
   type InvitationSummary,
 } from './AcceptInvitationScreen.js'
+export {
+  AuthorizeConsentScreen,
+  type AuthorizeConsentScreenProps,
+  type AuthorizeDecision,
+  type AuthorizeOperations,
+  type AuthorizeRequestSummary,
+} from './AuthorizeConsentScreen.js'
 export { type PasswordResetChannel } from '@speed/auth-core'
 export {
   PasswordResetScreen,

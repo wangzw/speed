@@ -471,10 +471,10 @@ sequenceDiagram
 ### 授权同意
 
 1. `initialError` 给出时只渲染它的终态说明，不读请求、不渲染批准与拒绝：`authn.client_unknown` 说明发起请求的程序无法识别，`authn.redirect_uri_mismatch` 说明程序给出的回跳地址不在它登记或自述的地址之列；两者都请用户回到程序重新发起，屏幕不导航到任何地方（REQ-programmatic-access-004）。
-2. 否则挂载时经 `operations.readRequest(request)` 读一次请求，读取中渲染一条 `role="status"` 通知。读取成功后渲染客户端的名字、回跳地址的主机与客户端的来源：`selfDescribed` 为真时在名字旁标明“自述”，并说明名字由程序自己声明、未经部署者登记；为假时标明“已登记”。批准与拒绝是同级的两个按钮。
+2. 否则挂载时经 `operations.readRequest(request)` 读一次请求，读取中渲染一条 `role="status"` 通知。读取成功后渲染客户端的名字、回跳地址的主机与客户端的来源：`selfDescribed` 为真时在名字下方另起一行标明“自述”，并说明名字由程序自己声明、未经部署者登记；为假时标明“已登记”。批准与拒绝是同级的两个按钮。
 3. `tenants` 非空时，批准与拒绝之上渲染一组单选：每个组织一项，另有一项“不限定组织”，说明选定组织后这个程序只能在该组织内操作。只有一个组织时预选它；有多个时不预选，选定之前批准呈不可用，拒绝不受影响。`tenants` 为空时不渲染这组选择，批准即不限定。
 4. 用户选定后以 `operations.decide(request, decision, tenant)` 提交，批准且选了组织时 `tenant` 是它的名称，其余情形不给；在途时两个按钮都呈不可用（仍可聚焦）并标忙。落地后把应答的 `redirectTo` 交给 `onRedirect`，由宿主导航；批准与拒绝都经这一路，拒绝的结果由服务端写在回跳地址里。抛出的宿主回调被包住，不改变决定已落定的事实。
-5. 页内标题按 `headingLevel` 渲染，说明与终态的小标题取它的下一级。
+5. 标题一律按 `headingLevel` 渲染：页内标题、终态标题与读取失败的标题都取它，不另取下一级（终态替换整页，与受理页相同）；说明文字不是标题。
 
 ### 冒充横幅
 
@@ -545,7 +545,7 @@ sequenceDiagram
 | 邀请受理被拒（其余码） | 一条 `role="alert"` 横幅渲染应答的错误码文本，受理动作保持可重试 |
 | 同意页带入 `authn.client_unknown` 或 `authn.redirect_uri_mismatch` | 渲染该码的终态说明，请用户回到程序重新发起；不读请求，不渲染批准与拒绝，不导航 |
 | 授权请求读取或决定答 404 `authorize-request-invalid` | 终态说明“这次授权请求已过期或已处理，请回到程序重新发起”；不渲染批准与拒绝 |
-| 授权请求读取或决定答 403 | 终态说明当前登录状态不能批准，需要本人在浏览器里登录后再从程序发起；冒充身份与令牌换来的身份都落到这一行 |
+| 授权请求读取或决定答 401 或 403，或答码 `authn.client_unknown`、`authn.redirect_uri_mismatch` | 结束屏幕，批准与拒绝都不渲染。读取答 401（冒充身份由门禁答出）与决定答 401（登录状态已不在，重试无济于事）都说明当前登录状态不能批准，需要本人登录后再从程序发起；令牌换来的身份答 403 与决定答 403 同此。`authn.client_unknown` 说明程序无法识别，`authn.redirect_uri_mismatch` 说明回跳地址不在其登记或自述之列，两者在读取或决定任一路答出都请用户回到程序重新发起 |
 | 批准答 400 `authorize-tenant-invalid` | 一条 `role="alert"` 横幅说明所选组织不可用、请改选；选择与批准、拒绝恢复可用，选择保持原样 |
 | 授权请求读取或决定的其它失败 | 一条 `role="alert"` 横幅渲染应答的错误码文本，加一个重试按钮：读取失败时重读，决定失败时批准与拒绝恢复可用 |
 | 冒充的结束被拒或传输失败（任一结束入口发起） | 横幅内一条 `role="alert"` 渲染应答的错误码文本，结束控件保持可重试；横幅此刻被隐藏时先复位隐藏状态使它出现 |
@@ -616,4 +616,4 @@ sequenceDiagram
 | 匿名口令重置屏 `PasswordResetScreen`（宿主绑定的重置操作与渠道选择） | 已实现 | `web/packages/auth-ui/src/PasswordResetScreen.tsx` `PasswordResetScreen`、`PasswordResetOperations`、`PasswordResetScreenProps`；`web/packages/auth-ui/src/index.ts`；`web/packages/auth-ui/src/PasswordResetScreen.test.tsx` |
 | `passwordReset` i18n 节与 `passwordSignIn.forgotPassword`（zh-CN 与 en-US 键集一致） | 已实现 | `web/packages/auth-ui/src/locales/en-US.json`、`zh-CN.json`；`web/packages/auth-ui/src/resources.test.ts` |
 | 首登开户步（社交取用户名与口令的完整开户界面、短信取用户名、可选的显示名与口令、企业即时开通只取用户名；含只读提供方邮箱、口令策略与三条用户名拒绝） | 已实现 | `web/packages/auth-ui/src/internal/flow-step.tsx` `FlowStepFields`；`web/packages/auth-ui/src/internal/use-flow-driver.ts` `useFlowDriver`；`web/packages/auth-ui/src/SocialCallbackHandler.tsx` `SocialCallbackHandler`；`web/packages/auth-core/src/session.ts`（解析 `provided_email`）；`web/packages/auth-ui/src/internal/labels.ts` `fieldLabel` |
-| 授权同意页 `AuthorizeConsentScreen` 与 `AuthorizeOperations` | 未实现 | — |
+| 授权同意页 `AuthorizeConsentScreen` 与 `AuthorizeOperations` | 已实现 | `web/packages/auth-ui/src/AuthorizeConsentScreen.tsx` `AuthorizeConsentScreen`、`AuthorizeOperations`、`AuthorizeRequestSummary`、`AuthorizeDecision`；`web/packages/auth-ui/src/index.ts`；`web/packages/auth-ui/src/AuthorizeConsentScreen.test.tsx` |

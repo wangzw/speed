@@ -97,4 +97,16 @@ describe('error-text whitelist', () => {
       ]),
     )
   })
+
+  it('cover the authorization problem set the consent screen renders', () => {
+    expect(ERROR_TEXT_CODES).toEqual(
+      expect.arrayContaining([
+        'authn.client_unknown',
+        'authn.redirect_uri_mismatch',
+        'authn.authorize_request_invalid',
+        'authn.browser_session_required',
+        'authn.authorize_tenant_invalid',
+      ]),
+    )
+  })
 })

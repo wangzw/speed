@@ -246,6 +246,46 @@
       "description": "The organization that invited you is disabled, so you cannot join right now. Contact the person who invited you."
     }
   },
+  "authorize": {
+    "title": "Authorize access",
+    "loading": "Loading the authorization request…",
+    "clientName": "Application requesting access: {{name}}",
+    "registered": "Registered",
+    "selfDescribed": "Self-described",
+    "selfDescribedNote": "The application declared this name itself; the deployment has not registered it.",
+    "redirectHost": "Redirect host: {{host}}",
+    "tenants": {
+      "legend": "Organization scope for this access",
+      "hint": "If you choose an organization, this application can act on your behalf only within it.",
+      "unrestricted": "No organization restriction",
+      "choose": "Choose an organization scope first."
+    },
+    "approve": "Approve",
+    "deny": "Deny",
+    "retry": "Retry",
+    "redirecting": "Your decision was submitted. Redirecting to the application…",
+    "decided": "The decision was submitted.",
+    "error": {
+      "title": "The authorization request could not be loaded",
+      "description": "Go back to the application and start again."
+    },
+    "clientUnknown": {
+      "title": "Unrecognized application",
+      "description": "The application that started this request cannot be recognized, so access cannot be granted. Go back to the application and start again."
+    },
+    "redirectMismatch": {
+      "title": "Redirect address mismatch",
+      "description": "The redirect address the application gave is not one of its registered or self-described addresses, so access cannot be granted. Go back to the application and start again."
+    },
+    "requestInvalid": {
+      "title": "Authorization request no longer valid",
+      "description": "This authorization request has expired or has already been handled. Go back to the application and start again."
+    },
+    "cannotApprove": {
+      "title": "Cannot approve here",
+      "description": "The current sign-in state cannot approve this request. Sign in yourself in this browser, then start again from the application."
+    }
+  },
   "impersonation": {
     "regionLabel": "Impersonation notice",
     "actingAs": "You are operating as {{subject}}.",
@@ -287,7 +327,12 @@
       "invitation_email_unproved": "Prove that the invited email address belongs to you in your account settings before accepting the invitation.",
       "membership_inactive": "Your membership in this organization is suspended, so you cannot accept the invitation. Contact an organization administrator.",
       "invitation_target_invalid": "This account cannot accept the invitation.",
-      "invitation_terminal": "This invitation cannot be accepted right now. Try again later or contact the inviter."
+      "invitation_terminal": "This invitation cannot be accepted right now. Try again later or contact the inviter.",
+      "client_unknown": "The application that started this authorization request cannot be recognized.",
+      "redirect_uri_mismatch": "The redirect address the application gave is not one of its registered or self-described addresses.",
+      "authorize_request_invalid": "This authorization request has expired or has already been handled. Go back to the application and start again.",
+      "browser_session_required": "The current sign-in state cannot approve this request. Sign in yourself in this browser, then start again from the application.",
+      "authorize_tenant_invalid": "The chosen organization is unavailable. Choose another one and try again."
     },
     "client": {
       "network": "No network connection. Check your connection and try again.",

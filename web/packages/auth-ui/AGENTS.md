@@ -6,8 +6,9 @@ discovery document and grouped by kind -- the password and SMS-code forms
 behind a tab strip, the redirect section and the callback handler that
 resumes its flow, the enterprise email-first entry, the passkey ceremony
 -- assembled in `SignInScreen`, plus `SignOutButton` and the
-`SessionEndedScreen` placeholder, and the anonymous reset surface
-`PasswordResetScreen`. The package sits at the same
+`SessionEndedScreen` placeholder, the anonymous reset surface
+`PasswordResetScreen`, and the consent screen `AuthorizeConsentScreen`
+a client program's authorization request lands on. The package sits at the same
 auth-agnostic tier as `@speed/ui-kit` and `@speed/layout-kit`: it depends
 on nothing auth- or routing-shaped beyond auth-core's session and hooks,
 and it never decides what happens after a sign-in. It ships one
@@ -127,6 +128,22 @@ account-resolution outcome where the deployment enables that.
   social-callback, descriptor or passkey login reaches an SMS second
   factor with a proof. `useFlowDriver.answer` carries the proof in the
   answer body's `human_proof` member.
+- **The consent screen drives host-bound authorization operations.**
+  `AuthorizeConsentScreen` holds no session: the host binds `readRequest`
+  and `decide`, passes the request identifier, a landing error it normalized
+  from the consent fragment, and `onRedirect`. The screen reads the request
+  once, shows the client's name and registration marker, its redirect host
+  and the viewer's organizations, and submits the decision. An organization
+  scope with one tenant preselects it; with several it starts unchosen and
+  approval is unavailable until the viewer chooses; with none the screen
+  renders no scope and approval is unrestricted. Approve carries the chosen
+  tenant name only; deny never carries one. A refusal that leaves nothing to
+  read (an unknown client, a redirect mismatch, an expired or handled
+  request, or a sign-in state that cannot approve) renders a terminal
+  explanation with no actions; an impersonated read is answered `401` by the
+  gate and lands on that last terminal, not on a `403` message. Both actions
+  stay focusable and busy while a decision is in flight, and a throwing
+  `onRedirect` is contained: the decision already landed.
 - **Headless logic lives in `@speed/auth-core`.** `startFlow`,
   `answerFlow`, `startAuthenticatedFlow`, `readFlow`, `abandonFlow`,
   `register`, `listMethods`, `discoverSso`, `logout`, `refresh` -- the
@@ -238,11 +255,12 @@ account-resolution outcome where the deployment enables that.
    true; any component behaviour change ships with its README section
    updated in the same commit.
 7. **The sign-in surface and the screens stay separate.**
-   `SessionEndedScreen` never signs in -- it hands back to the host. The
-   screens that exist in this package are `SignInScreen` and
-   `SessionEndedScreen`; everything else is a section, form or action the
-   host composes. The authenticated-purpose surfaces (`link`, `step-up`,
-   `enroll`) are `@speed/account-ui`'s, not this package's.
+   `SessionEndedScreen`, `AcceptInvitationScreen`, `PasswordResetScreen` and
+   `AuthorizeConsentScreen` never sign in -- they hand back to the host. The
+   screens that exist in this package are `SignInScreen` alongside those
+   four; everything else is a section, form or action the host composes. The
+   authenticated-purpose surfaces (`link`, `step-up`, `enroll`) are
+   `@speed/account-ui`'s, not this package's.
 8. **`SessionEndedScreen`'s title is a real page heading.** The screen
    replaces the whole authenticated page (product-shell's ended branch
    mounts it with no ancestor heading), so its `EmptyState` title renders
@@ -263,7 +281,9 @@ not a closed set -- and `SocialProviderConfig`, `SocialCallbackHandler`),
 `AcceptInvitationScreen` with its operation shapes,
 `PasswordResetScreen` with `PasswordResetOperations`,
 `PasswordResetRequest`, `PasswordResetSent`, `PasswordResetVerified` and
-the re-exported `PasswordResetChannel`, the impersonation
+the re-exported `PasswordResetChannel`, `AuthorizeConsentScreen` with
+`AuthorizeConsentScreenProps`, `AuthorizeOperations`,
+`AuthorizeRequestSummary` and `AuthorizeDecision`, the impersonation
 surface (`ImpersonationBanner`, the notice provider and its consumers --
 including the provider-reading `ImpersonationNoticeBanner` and
 `ImpersonationNoticeIndicator`), and the resource pair

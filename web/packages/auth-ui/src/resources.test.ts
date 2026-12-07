@@ -39,6 +39,7 @@ describe('auth-ui resources', () => {
     const sections = Object.keys(authUiResources['zh-CN']!).sort()
     expect(sections).toEqual([
       'acceptInvitation',
+      'authorize',
       'discovery',
       'enterprise',
       'errors',

@@ -246,6 +246,46 @@
       "description": "邀请你的组织已停用，暂时无法加入。请联系邀请人。"
     }
   },
+  "authorize": {
+    "title": "授权访问",
+    "loading": "正在读取授权请求…",
+    "clientName": "请求访问的程序：{{name}}",
+    "registered": "已登记",
+    "selfDescribed": "自述",
+    "selfDescribedNote": "这个名称由程序自己声明，未经部署者登记。",
+    "redirectHost": "回跳地址的主机：{{host}}",
+    "tenants": {
+      "legend": "授予访问的组织范围",
+      "hint": "选定组织后，这个程序只能在该组织内代表你操作。",
+      "unrestricted": "不限定组织",
+      "choose": "请先选择组织范围。"
+    },
+    "approve": "批准",
+    "deny": "拒绝",
+    "retry": "重试",
+    "redirecting": "已提交你的决定，正在前往程序…",
+    "decided": "决定已提交。",
+    "error": {
+      "title": "授权请求读取失败",
+      "description": "请回到程序重新发起。"
+    },
+    "clientUnknown": {
+      "title": "无法识别的程序",
+      "description": "发起这次请求的程序无法识别，无法授权。请回到程序重新发起。"
+    },
+    "redirectMismatch": {
+      "title": "回跳地址不匹配",
+      "description": "程序给出的回跳地址不在它登记或自述的地址之列，无法授权。请回到程序重新发起。"
+    },
+    "requestInvalid": {
+      "title": "授权请求已失效",
+      "description": "这次授权请求已过期或已处理，请回到程序重新发起。"
+    },
+    "cannotApprove": {
+      "title": "无法在这里批准",
+      "description": "当前登录状态不能批准这次请求。请本人在浏览器里登录后再从程序发起。"
+    }
+  },
   "impersonation": {
     "regionLabel": "冒充提示",
     "actingAs": "你正在以 {{subject}} 的身份操作。",
@@ -287,7 +327,12 @@
       "invitation_email_unproved": "接受邀请前，请先在账户设置中证明被邀请的邮箱地址属于你。",
       "membership_inactive": "你在这个组织中的成员身份已停用，无法接受邀请。请联系组织管理员。",
       "invitation_target_invalid": "该账户不能接受邀请。",
-      "invitation_terminal": "这条邀请暂时无法接受，请稍后重试或联系邀请人。"
+      "invitation_terminal": "这条邀请暂时无法接受，请稍后重试或联系邀请人。",
+      "client_unknown": "发起这次授权请求的程序无法识别。",
+      "redirect_uri_mismatch": "程序给出的回跳地址不在它登记或自述的地址之列。",
+      "authorize_request_invalid": "这次授权请求已过期或已处理，请回到程序重新发起。",
+      "browser_session_required": "当前登录状态不能批准这次请求。请本人在浏览器里登录后再从程序发起。",
+      "authorize_tenant_invalid": "所选组织不可用，请改选后再试。"
     },
     "client": {
       "network": "网络连接不可用，请检查网络后重试。",
