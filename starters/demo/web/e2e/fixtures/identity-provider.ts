@@ -87,11 +87,11 @@ interface AuthorizationRequest {
 
 const OPENSSL_TIMEOUT_MS = 30_000
 
-function base64url(value: Buffer | string): string {
+export function base64url(value: Buffer | string): string {
   return Buffer.from(value).toString('base64url')
 }
 
-function s256(verifier: string): string {
+export function s256(verifier: string): string {
   return createHash('sha256').update(verifier).digest('base64url')
 }
 
