@@ -27,10 +27,18 @@ func (r *reader) Decode(path string, target any) error {
 			"writes into a struct. Pass the address of the carrier struct declared for this path",
 			target, pathLabel(path), v.Kind()))
 	}
-	return r.decodeStruct(v, path, []reflect.Type{v.Type()})
+	return walkStruct(r, v, path, []reflect.Type{v.Type()})
 }
 
-func (r *reader) decodeStruct(v reflect.Value, prefix string, chain []reflect.Type) error {
+// leafResolver supplies the value of one leaf. The walk over a carrier struct is
+// the same whatever a leaf takes its value from, so every source shares it and
+// differs only in the resolver.
+type leafResolver interface {
+	leaf(path string, fv reflect.Value) error
+}
+
+// walkStruct walks v field by field and hands each leaf to resolver.
+func walkStruct(resolver leafResolver, v reflect.Value, prefix string, chain []reflect.Type) error {
 	t := v.Type()
 	for i := range t.NumField() {
 		f := t.Field(i)
@@ -47,7 +55,7 @@ func (r *reader) decodeStruct(v reflect.Value, prefix string, chain []reflect.Ty
 			continue
 		}
 		if inline {
-			if err := r.descend(inner, prefix, chain, f); err != nil {
+			if err := descendStruct(resolver, inner, prefix, chain, f); err != nil {
 				return err
 			}
 			continue
@@ -61,27 +69,27 @@ func (r *reader) decodeStruct(v reflect.Value, prefix string, chain []reflect.Ty
 				if fv.IsNil() {
 					continue
 				}
-				if err := r.descend(fv.Elem(), key, chain, f); err != nil {
+				if err := descendStruct(resolver, fv.Elem(), key, chain, f); err != nil {
 					return err
 				}
 				continue
 			}
 		case reflect.Struct:
 			if !decodesFromText(f.Type) {
-				if err := r.descend(fv, key, chain, f); err != nil {
+				if err := descendStruct(resolver, fv, key, chain, f); err != nil {
 					return err
 				}
 				continue
 			}
 		}
-		if err := r.leaf(key, fv); err != nil {
+		if err := resolver.leaf(key, fv); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (r *reader) descend(v reflect.Value, key string, chain []reflect.Type, f reflect.StructField) error {
+func descendStruct(resolver leafResolver, v reflect.Value, key string, chain []reflect.Type, f reflect.StructField) error {
 	st := v.Type()
 	if slices.Contains(chain, st) {
 		panic(fmt.Sprintf("config: decoding %s reaches %s again through field %s, so walking "+
@@ -89,7 +97,7 @@ func (r *reader) descend(v reflect.Value, key string, chain []reflect.Type, f re
 			"the field, or mirror the part of it that is meant to be configurable",
 			pathLabel(key), typeName(st), f.Name))
 	}
-	return r.decodeStruct(v, key, append(chain, st))
+	return walkStruct(resolver, v, key, append(chain, st))
 }
 
 func (r *reader) leaf(path string, fv reflect.Value) error {
