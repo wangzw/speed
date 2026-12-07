@@ -4,13 +4,19 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/tenant"
 )
 
-type hostResolution struct{ tenant.Resolution }
+type hostResolution struct {
+	tenant.Resolution
+	tenant.Addresser
+}
+
+type resolutionOnly struct{ tenant.Resolution }
 
 type wrappedResolver struct{ *resolver }
 
@@ -47,6 +53,19 @@ func TestCallbacksActOnTheModulesOwnProduct(t *testing.T) {
 	}
 	if r.selected == nil {
 		t.Error("Start did not settle the extractor of this module's own product")
+	}
+}
+
+// TestSupplyRefusesAResolverThatDoesNotAddress checks that an instance named for
+// tenant.resolve must deliver everything the module declares: one that resolves but
+// cannot address is refused before the drive begins.
+func TestSupplyRefusesAResolverThatDoesNotAddress(t *testing.T) {
+	reg := core.New()
+	reg.Register(Module())
+
+	text := wantPanicMessage(t, func() { reg.Supply(resolutionOnly{}, ModuleName) })
+	if !strings.Contains(text, "Addresser") {
+		t.Fatalf("the panic text %q does not name the missing Addresser capability", text)
 	}
 }
 

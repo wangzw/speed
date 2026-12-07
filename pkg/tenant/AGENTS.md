@@ -222,6 +222,18 @@ before writing a scoped model.
   module registering an extractor declares no dependency on this one, so it may
   legally register from an `Init` that runs first. Opening it in `Init` would
   turn a legal registration into a panic.
+- **The write half is delivered with the read half, exclusively.** `Module`
+  provides `tenant.Addresser` beside `tenant.Resolution`, each `Exclusive`,
+  because a name written for one extraction is not the name another reads:
+  writing and reading have to be the same module's. The selection is made in
+  `Start` (`seal`) under the resolver's mutex, and `Addressable` and `Address`
+  read it through that same mutex. Before `Start` nothing is selected and
+  `Addressable` is false; afterwards it reports whether the selected extractor
+  implements `tenant.Placer`, and the answer does not change. `Address` delegates
+  to the selected extractor's `Place`; an unsettled or non-`Placer` selection is
+  `tenant.ErrNotAddressable` naming the configured extraction and leaves the
+  request untouched. A host that supplies an instance for this module has to
+  deliver both capabilities (`resolve/supplied_test.go`).
 - **The callbacks act on this module's own product and on nothing else.** The
   roster and the resolver each recognise the one type they build
   (`productOf` in `catalog/catalog.go` and `resolve/resolve.go`), and an

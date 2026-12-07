@@ -39,9 +39,10 @@ var contextLogger = tenantctx.Logger{With: log.WithAttrs, Without: log.WithoutAt
 
 func init() { core.ProcessRegistry.Register(Module()) }
 
-// Module is the descriptor a host registers. It delivers the resolving layer as tenant.Resolution,
-// exclusively, and the two route guards as speedhttp.RouteGuard and speedhttp.TenantAdminRouteGuard. The
-// roster is required and must be loaded before this module registers its layer.
+// Module is the descriptor a host registers. It delivers the resolving layer as tenant.Resolution
+// and its write half as tenant.Addresser, both exclusively, and the two route guards as
+// speedhttp.RouteGuard and speedhttp.TenantAdminRouteGuard. The roster is required and must be
+// loaded before this module registers its layer.
 func Module() core.Module {
 	return core.Module{
 		Name: ModuleName,
@@ -51,6 +52,7 @@ func Module() core.Module {
 		},
 		Provides: []core.Provision{
 			{Token: (*tenant.Resolution)(nil), Exclusive: true},
+			{Token: (*tenant.Addresser)(nil), Exclusive: true},
 			{Token: (*speedhttp.RouteGuard)(nil), Exclusive: true},
 			{Token: (*speedhttp.TenantAdminRouteGuard)(nil), Exclusive: true},
 		},

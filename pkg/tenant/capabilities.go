@@ -39,7 +39,8 @@ type Addresser interface {
 	// Address writes name into r with the selected extractor. An extractor without a Placer, an
 	// r with no place for the name, a name that is empty or carries a blank or control character,
 	// or one the extractor does not read back is an error wrapping ErrNotAddressable, and r is
-	// unchanged then.
+	// unchanged then. The subdomain extraction writes the name in lower case, because its Extract
+	// reads hosts that way.
 	Address(r *nethttp.Request, name string) error
 }
 
