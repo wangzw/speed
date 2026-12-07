@@ -171,7 +171,7 @@ describe('the README quick start, exercised over a real api-client', () => {
 
     const revokeAria = zhCN.sessions.revokeAriaWithDevice.replace(
       '{{device}}',
-      zhCN.sessions.deviceUnknown,
+      `\u2068${zhCN.sessions.deviceUnknown}\u2069`,
     )
     await user.click(screen.getByRole('button', { name: revokeAria }))
     await waitFor(() => {

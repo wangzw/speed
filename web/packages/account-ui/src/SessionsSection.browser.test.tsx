@@ -2,7 +2,7 @@
  * SessionsSection in a real browser: every row's sign-out action closes on one right rail.
  */
 import { describe, expect, it } from 'vitest'
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { page } from 'vitest/browser'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
@@ -22,6 +22,7 @@ const PROFILE_PATH = '/api/v1/auth/me'
 const DESKTOP_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
 const CLI_UA = 'curl/8.4.0'
+const CLIENT_NAME = 'Docs Portal'
 
 function session(id: string, userAgent: string) {
   return {
@@ -42,14 +43,24 @@ const responder: RealResponder = (call: RealCall) => {
   }
   if (call.method === 'GET' && call.path === SESSIONS_PATH) {
     return jsonResponse(200, {
-      sessions: [session('session-2', DESKTOP_UA), session('session-3', CLI_UA)],
+      sessions: [
+        session('session-2', DESKTOP_UA),
+        session('session-3', CLI_UA),
+        {
+          ...session('session-client', ''),
+          client: { id: 'client-1', name: CLIENT_NAME },
+        },
+      ],
     })
   }
   return jsonResponse(404, { code: 'client.not_found' })
 }
 
 function revokeAria(device: string): string {
-  return zhCN.sessions.revokeAriaWithDevice.replace('{{device}}', device)
+  return zhCN.sessions.revokeAriaWithDevice.replace(
+    '{{device}}',
+    `\u2068${device}\u2069`,
+  )
 }
 
 function deviceOf(userAgent: string): string {
@@ -73,17 +84,28 @@ describe('SessionsSection action rail in Chromium', () => {
     const second = await screen.findByRole('button', {
       name: revokeAria(deviceOf(CLI_UA)),
     })
+    const clientAction = await screen.findByRole('button', {
+      name: revokeAria(CLIENT_NAME),
+    })
     expect(first.querySelector('svg')).not.toBeNull()
     expect(second.querySelector('svg')).not.toBeNull()
+    expect(clientAction.querySelector('svg')).not.toBeNull()
     expect(first).toHaveTextContent(zhCN.sessions.revokeRowLabel)
     expect(second).toHaveTextContent(zhCN.sessions.revokeRowLabel)
+    expect(clientAction).toHaveTextContent(zhCN.sessions.revokeRowLabel)
+    expect(screen.getByText(CLIENT_NAME)).toBeTruthy()
     await document.fonts.ready
 
     const firstRight = first.getBoundingClientRect().right
     const secondRight = second.getBoundingClientRect().right
+    const clientRight = clientAction.getBoundingClientRect().right
     expect(
       Math.abs(firstRight - secondRight),
       `desktop=${firstRight} cli=${secondRight}`,
+    ).toBeLessThanOrEqual(0.5)
+    expect(
+      Math.abs(firstRight - clientRight),
+      `desktop=${firstRight} client=${clientRight}`,
     ).toBeLessThanOrEqual(0.5)
 
     const list = screen.getByRole('list')
@@ -93,6 +115,68 @@ describe('SessionsSection action rail in Chromium', () => {
       Math.abs(buttonRight - listRight),
       `button=${buttonRight} list=${listRight}`,
     ).toBeLessThanOrEqual(0.5)
+    expect(
+      Math.abs(clientRight - listRight),
+      `client=${clientRight} list=${listRight}`,
+    ).toBeLessThanOrEqual(0.5)
+  })
+
+  it('keeps focus on a client row’s sign-out control while its revoke is in flight', async () => {
+    await page.viewport(900, 900)
+    let revoked = false
+    let release!: (response: Response) => void
+    const clientResponder: RealResponder = (call: RealCall) => {
+      if (call.path === PROFILE_PATH) {
+        return jsonResponse(200, { time_zone: '' })
+      }
+      if (call.method === 'GET' && call.path === SESSIONS_PATH) {
+        return jsonResponse(200, {
+          sessions: [
+            { ...session('session-current', ''), current: true },
+            ...(revoked
+              ? []
+              : [
+                  {
+                    ...session('session-client', ''),
+                    client: { id: 'client-1', name: CLIENT_NAME },
+                  },
+                ]),
+          ],
+        })
+      }
+      if (
+        call.method === 'DELETE' &&
+        call.path === `${SESSIONS_PATH}/session-client`
+      ) {
+        return new Promise<Response>((resolve) => {
+          release = resolve
+        })
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    }
+    const rig = makeRealClientRigWithoutSession(clientResponder)
+    rig.store.set('access-1')
+    renderWithProviders(<SessionsSection />)
+    const user = userEvent.setup()
+
+    const revoke = await screen.findByRole('button', {
+      name: revokeAria(CLIENT_NAME),
+    })
+    await user.click(revoke)
+    await waitFor(() => expect(revoke).toHaveAttribute('aria-busy', 'true'))
+    expect(document.activeElement).toBe(revoke)
+    expect(revoke).toHaveAttribute('aria-disabled', 'true')
+    expect(revoke).not.toHaveAttribute('disabled')
+
+    await act(async () => {
+      revoked = true
+      release(new Response(null, { status: 204 }))
+    })
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: revokeAria(CLIENT_NAME) }),
+      ).toBeNull(),
+    )
   })
 
   it('lands focus on the list with a shell drawer dialog mounted', async () => {

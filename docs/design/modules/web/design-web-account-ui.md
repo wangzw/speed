@@ -415,7 +415,7 @@ sequenceDiagram
 | “验证码已发送”的 live region 与焦点 | 已实现 | `web/packages/account-ui/src/ContactVerificationSection.tsx` `ContactVerificationSection`；`web/packages/account-ui/src/PhoneSection.tsx` `PhoneSection`；`web/packages/account-ui/src/IdentifiersSection.tsx` `IdentifiersSection` |
 | 绑定回调完成阶段的成功文案 | 已实现 | `web/packages/account-ui/src/BindingCallbackHandler.tsx` `BindingCallbackHandler` |
 | 会话列表与撤销 | 已实现 | `web/packages/account-ui/src/SessionsSection.tsx` `SessionsSection` |
-| 授权码换来的会话在列表里显示客户端名字与批准时间，撤销可及名与成功文案点名客户端 | 未实现 | `web/packages/account-ui/src/SessionsSection.tsx` `SessionsSection`；`web/packages/account-ui/src/locales/en-US.json`、`zh-CN.json` `sessions.clientRowDetail`、`sessions.clientRowActivity` |
+| 授权码换来的会话在列表里显示客户端名字与批准时间，撤销可及名与成功文案点名客户端 | 已实现 | `web/packages/account-ui/src/SessionsSection.tsx` `SessionsSection`；`web/packages/account-ui/src/locales/en-US.json`、`zh-CN.json` `sessions.clientRowDetail`、`sessions.clientRowActivity` |
 | 社交绑定与回调 | 已实现 | `web/packages/account-ui/src/SocialBindingsSection.tsx` `SocialBindingsSection`；`web/packages/account-ui/src/BindingCallbackHandler.tsx` `BindingCallbackHandler` |
 | 两步验证设置 | 已实现 | `web/packages/account-ui/src/MfaSection.tsx` `MfaSection` |
 | 取消登记面板或面板开着时卸载，释放登记流程 | 已实现 | `web/packages/account-ui/src/MfaSection.tsx` `MfaSection`、`releaseEnrollFlow`；`web/packages/auth-core/src/session.ts` `AuthSession.abandonFlow` |

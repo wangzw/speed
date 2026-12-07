@@ -125,7 +125,9 @@
     },
     "retry": "Retry",
     "rowDetail": "{{address}} · Last active {{time}}",
-    "rowActivity": "Last active {{time}}"
+    "rowActivity": "Last active {{time}}",
+    "clientRowDetail": "{{address}} · Approved at {{time}}",
+    "clientRowActivity": "Approved at {{time}}"
   },
   "bindings": {
     "title": "Linked social accounts",

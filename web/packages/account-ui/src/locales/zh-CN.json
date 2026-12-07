@@ -125,7 +125,9 @@
     },
     "retry": "重试",
     "rowDetail": "{{address}} · 最近活动 {{time}}",
-    "rowActivity": "最近活动 {{time}}"
+    "rowActivity": "最近活动 {{time}}",
+    "clientRowDetail": "{{address}} · 批准于 {{time}}",
+    "clientRowActivity": "批准于 {{time}}"
   },
   "bindings": {
     "title": "绑定的社交账号",

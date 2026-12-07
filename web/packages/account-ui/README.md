@@ -481,7 +481,12 @@ The sessions-and-devices list, read from `GET /api/v1/auth/sessions` -- the
 server lists only live sessions, so a row is never revoked or expired.
 The current session (the request's own) carries a badge and no revoke
 affordance; every other row has a row-end sign-out button
-(`DELETE /api/v1/auth/sessions/{id}`). The "sign out other devices" bulk
+(`DELETE /api/v1/auth/sessions/{id}`). A session an authorization code was
+exchanged into carries its client: the row labels it with the client's name
+instead of the device, its second line carries the approval instant -- the
+session's creation -- instead of the last activity (the address stays when
+present), and the row-end control and its success message name the client.
+The "sign out other devices" bulk
 action (`DELETE /api/v1/auth/sessions`) revokes every other session at once and
 sits behind the ui-kit danger confirm -- a single confirming click, not
 the heavier two-step arm, because the action is recoverable (a signed-out

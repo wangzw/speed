@@ -68,8 +68,19 @@ function HostedSessionsSection(): ReactElement {
   )
 }
 
+function isolated(name: string): string {
+  return `\u2068${name}\u2069`
+}
+
 function revokeAria(device: string): string {
-  return zhCN.sessions.revokeAriaWithDevice.replace('{{device}}', device)
+  return zhCN.sessions.revokeAriaWithDevice.replace(
+    '{{device}}',
+    isolated(device),
+  )
+}
+
+function revokedOne(device: string): string {
+  return zhCN.sessions.revokedOne.replace('{{device}}', isolated(device))
 }
 
 function deferredResponse(): {
@@ -102,6 +113,20 @@ function rowDetail(address: string, time: string): string {
     .replace('{{address}}', address)
     .replace('{{time}}', time)
 }
+
+function clientRowDetail(address: string, time: string): string {
+  return zhCN.sessions.clientRowDetail
+    .replace('{{address}}', address)
+    .replace('{{time}}', time)
+}
+
+function clientRowActivity(time: string): string {
+  return zhCN.sessions.clientRowActivity.replace('{{time}}', time)
+}
+
+const CLIENT_NAME = 'Docs Portal'
+
+const BIDI_CLIENT_NAME = 'Docs\u202Elatrop'
 
 function renderedInstant(instant: string, zone: string = TEST_TIME_ZONE): string {
   return formatInstant(instant, 'zh-CN', { timeZone: zone })
@@ -222,6 +247,222 @@ describe('SessionsSection', () => {
         rowDetail('198.51.100.4', renderedInstant(SESSION_INSTANT)),
       ),
     ).toBeNull()
+  })
+
+  it('names a client session by its client and shows the approval time', async () => {
+    const respond: RealResponder = (call: RealCall) => {
+      if (call.path === PROFILE_PATH) {
+        return PROFILE
+      }
+      if (call.method === 'GET' && call.path === SESSIONS_PATH) {
+        return jsonResponse(200, {
+          sessions: [
+            session({ id: 'session-current', current: true }),
+            session({
+              id: 'session-client',
+              user_agent: '',
+              client: { id: 'client-1', name: CLIENT_NAME },
+              last_seen_at: SESSION_LAST_SEEN,
+            }),
+            session({
+              id: 'session-plain',
+              user_agent: '',
+              last_seen_at: SESSION_LAST_SEEN,
+            }),
+          ],
+        })
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    }
+    mountSection(respond)
+
+    await waitFor(() => expect(bodyRows()).toHaveLength(3))
+    const clientRow = bodyRows()[1] as HTMLElement
+    expect(within(clientRow).getByText(CLIENT_NAME)).toBeTruthy()
+    expect(within(clientRow).queryByText(zhCN.sessions.deviceUnknown)).toBeNull()
+    expect(
+      within(clientRow).getByText(
+        clientRowDetail('198.51.100.4', renderedInstant(SESSION_INSTANT)),
+      ),
+    ).toBeTruthy()
+    expect(
+      within(clientRow).queryByText(
+        clientRowDetail('198.51.100.4', renderedInstant(SESSION_LAST_SEEN)),
+      ),
+    ).toBeNull()
+
+    const plainRow = bodyRows()[2] as HTMLElement
+    expect(within(plainRow).getByText(zhCN.sessions.deviceUnknown)).toBeTruthy()
+    expect(
+      within(plainRow).getByText(
+        rowDetail('198.51.100.4', renderedInstant(SESSION_LAST_SEEN)),
+      ),
+    ).toBeTruthy()
+
+    await expectNoAxeViolations()
+  })
+
+  it('keeps the approval time without an address for a client session', async () => {
+    const respond: RealResponder = (call: RealCall) => {
+      if (call.path === PROFILE_PATH) {
+        return PROFILE
+      }
+      if (call.method === 'GET' && call.path === SESSIONS_PATH) {
+        return jsonResponse(200, {
+          sessions: [
+            session({
+              id: 'session-client',
+              user_agent: '',
+              client_ip: '',
+              client: { id: 'client-1', name: CLIENT_NAME },
+              last_seen_at: SESSION_LAST_SEEN,
+            }),
+          ],
+        })
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    }
+    mountSection(respond)
+
+    await waitFor(() => expect(bodyRows()).toHaveLength(1))
+    const row = bodyRows()[0] as HTMLElement
+    expect(within(row).getByText(CLIENT_NAME)).toBeTruthy()
+    expect(
+      within(row).getByText(clientRowActivity(renderedInstant(SESSION_INSTANT))),
+    ).toBeTruthy()
+    expect(
+      within(row).queryByText(
+        clientRowActivity(renderedInstant(SESSION_LAST_SEEN)),
+      ),
+    ).toBeNull()
+  })
+
+  it('falls back to the device label when a client session has no name', async () => {
+    const respond: RealResponder = (call: RealCall) => {
+      if (call.path === PROFILE_PATH) {
+        return PROFILE
+      }
+      if (call.method === 'GET' && call.path === SESSIONS_PATH) {
+        return jsonResponse(200, {
+          sessions: [
+            session({
+              id: 'session-client',
+              user_agent: '',
+              client: { id: 'client-1', name: '' },
+              last_seen_at: SESSION_LAST_SEEN,
+            }),
+          ],
+        })
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    }
+    mountSection(respond)
+
+    await waitFor(() => expect(bodyRows()).toHaveLength(1))
+    const row = bodyRows()[0] as HTMLElement
+    expect(within(row).getByText(zhCN.sessions.deviceUnknown)).toBeTruthy()
+    expect(
+      within(row).getByText(
+        clientRowDetail('198.51.100.4', renderedInstant(SESSION_INSTANT)),
+      ),
+    ).toBeTruthy()
+    expect(
+      within(row).queryByText(
+        rowDetail('198.51.100.4', renderedInstant(SESSION_LAST_SEEN)),
+      ),
+    ).toBeNull()
+  })
+
+  it('isolates a client name that carries bidi controls', async () => {
+    let revoked = false
+    const respond: RealResponder = (call: RealCall) => {
+      if (call.path === PROFILE_PATH) {
+        return PROFILE
+      }
+      if (call.method === 'GET' && call.path === SESSIONS_PATH) {
+        return jsonResponse(200, {
+          sessions: [
+            session({ id: 'session-current', current: true }),
+            ...(revoked
+              ? []
+              : [
+                  session({
+                    id: 'session-client',
+                    user_agent: '',
+                    client: { id: 'client-1', name: BIDI_CLIENT_NAME },
+                  }),
+                ]),
+          ],
+        })
+      }
+      if (
+        call.method === 'DELETE' &&
+        call.path === `${SESSIONS_PATH}/session-client`
+      ) {
+        revoked = true
+        return new Response(null, { status: 204 })
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    }
+    mountSection(respond)
+    const user = userEvent.setup()
+
+    await waitFor(() => expect(bodyRows()).toHaveLength(2))
+    const clientRow = bodyRows()[1] as HTMLElement
+    expect(within(clientRow).getByText(BIDI_CLIENT_NAME).tagName).toBe('BDI')
+
+    const revoke = screen.getByRole('button', {
+      name: revokeAria(BIDI_CLIENT_NAME),
+    })
+    await user.click(revoke)
+
+    expect(await screen.findByText(revokedOne(BIDI_CLIENT_NAME))).toBeTruthy()
+  })
+
+  it('names the client in a client session’s revoke control and confirmation', async () => {
+    let revoked = false
+    const respond: RealResponder = (call: RealCall) => {
+      if (call.path === PROFILE_PATH) {
+        return PROFILE
+      }
+      if (call.method === 'GET' && call.path === SESSIONS_PATH) {
+        return jsonResponse(200, {
+          sessions: [
+            session({ id: 'session-current', current: true }),
+            ...(revoked
+              ? []
+              : [
+                  session({
+                    id: 'session-client',
+                    user_agent: '',
+                    client: { id: 'client-1', name: CLIENT_NAME },
+                  }),
+                ]),
+          ],
+        })
+      }
+      if (
+        call.method === 'DELETE' &&
+        call.path === `${SESSIONS_PATH}/session-client`
+      ) {
+        revoked = true
+        return new Response(null, { status: 204 })
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    }
+    mountSection(respond)
+    const user = userEvent.setup()
+
+    await waitFor(() => expect(bodyRows()).toHaveLength(2))
+    const revoke = screen.getByRole('button', { name: revokeAria(CLIENT_NAME) })
+    await user.click(revoke)
+
+    expect(
+      await screen.findByText(
+        revokedOne(CLIENT_NAME),
+      ),
+    ).toBeTruthy()
+    await expectNoAxeViolations()
   })
 
   it('renders the sessions as list items, never as a table', async () => {
@@ -640,10 +881,7 @@ describe('SessionsSection', () => {
     await user.click(revokeButtons()[7] as HTMLElement)
     expect(
       await screen.findByText(
-        zhCN.sessions.revokedOne.replace(
-          '{{device}}',
-          zhCN.sessions.deviceUnknown,
-        ),
+        revokedOne(zhCN.sessions.deviceUnknown),
       ),
     ).toBeTruthy()
     const buttons = revokeButtons()
@@ -681,10 +919,7 @@ describe('SessionsSection', () => {
     await user.click(revokeButtons()[0] as HTMLElement)
     expect(
       await screen.findByText(
-        zhCN.sessions.revokedOne.replace(
-          '{{device}}',
-          zhCN.sessions.deviceUnknown,
-        ),
+        revokedOne(zhCN.sessions.deviceUnknown),
       ),
     ).toBeTruthy()
     await waitFor(() => expect(bodyRows()).toHaveLength(8))
@@ -838,10 +1073,7 @@ describe('SessionsSection', () => {
     await user.click(triggering)
     expect(
       await screen.findByText(
-        zhCN.sessions.revokedOne.replace(
-          '{{device}}',
-          zhCN.sessions.deviceUnknown,
-        ),
+        revokedOne(zhCN.sessions.deviceUnknown),
       ),
     ).toBeTruthy()
     expect(revokeButtons()).toHaveLength(1)
@@ -888,10 +1120,7 @@ describe('SessionsSection', () => {
     await waitFor(() => expect(target()).toBeNull())
     expect(
       await screen.findByText(
-        zhCN.sessions.revokedOne.replace(
-          '{{device}}',
-          zhCN.sessions.deviceUnknown,
-        ),
+        revokedOne(zhCN.sessions.deviceUnknown),
       ),
     ).toBeTruthy()
     expect(zhCN.sessions.revokedOne).toContain('{{device}}')
@@ -906,10 +1135,7 @@ describe('SessionsSection', () => {
       ).length,
     ).toBeGreaterThanOrEqual(2)
     const confirmation = screen.getByText(
-      zhCN.sessions.revokedOne.replace(
-        '{{device}}',
-        zhCN.sessions.deviceUnknown,
-      ),
+      revokedOne(zhCN.sessions.deviceUnknown),
     )
     expect(
       screen
@@ -946,10 +1172,7 @@ describe('SessionsSection', () => {
     })
     await user.click(revokeButtons[2] as HTMLElement)
 
-    const confirmation = zhCN.sessions.revokedOne.replace(
-      '{{device}}',
-      zhCN.sessions.deviceUnknown,
-    )
+    const confirmation = revokedOne(zhCN.sessions.deviceUnknown)
     expect(await screen.findByText(confirmation)).toBeTruthy()
 
     await user.click(

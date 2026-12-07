@@ -63,6 +63,11 @@ function parseDate(iso: string | undefined): Date | null {
   return Number.isNaN(date.getTime()) ? null : date
 }
 
+/** Wraps a third-party name in bidi isolates so it cannot reorder its sentence. */
+function isolateName(name: string): string {
+  return `\u2068${name}\u2069`
+}
+
 type PendingWrite =
   | { readonly kind: 'others' }
   | { readonly kind: 'row'; readonly id: string }
@@ -169,7 +174,7 @@ export function SessionsSection({
 
   function handleRevokeSession(
     sessionId: string,
-    deviceLabel: string,
+    rowLabel: string,
   ): Promise<void> {
     if (pendingWrite !== null) {
       return Promise.resolve()
@@ -193,7 +198,7 @@ export function SessionsSection({
           queryKey: getAuthnSessionListQueryKey(),
         })
         return t('sessions.revokedOne', {
-          device: deviceLabel,
+          device: isolateName(rowLabel),
           interpolation: { escapeValue: false },
         })
       } catch (error) {
@@ -400,23 +405,39 @@ export function SessionsSection({
                 const summary =
                   agent !== null ? summarizeUserAgent(agent) : null
                 const deviceLabel = summary ?? t('sessions.deviceUnknown')
+                const client = session.client ?? null
+                const rowLabel =
+                  client !== null && client.name !== ''
+                    ? client.name
+                    : deviceLabel
                 const created = parseDate(session.created_at)
                 const lastSeen = parseDate(session.last_seen_at)
-                const activity = lastSeen ?? created
+                const shownAt =
+                  client !== null ? created : (lastSeen ?? created)
                 const address = session.client_ip ?? ''
-                const time = activity === null ? '' : formatTime(activity)
+                const time = shownAt === null ? '' : formatTime(shownAt)
                 const detail =
                   address !== '' && time !== ''
-                    ? t('sessions.rowDetail', {
-                        address,
-                        time,
-                        interpolation: { escapeValue: false },
-                      })
-                    : time !== ''
-                      ? t('sessions.rowActivity', {
+                    ? t(
+                        client !== null
+                          ? 'sessions.clientRowDetail'
+                          : 'sessions.rowDetail',
+                        {
+                          address,
                           time,
                           interpolation: { escapeValue: false },
-                        })
+                        },
+                      )
+                    : time !== ''
+                      ? t(
+                          client !== null
+                            ? 'sessions.clientRowActivity'
+                            : 'sessions.rowActivity',
+                          {
+                            time,
+                            interpolation: { escapeValue: false },
+                          },
+                        )
                       : address
                 return (
                   <Box
@@ -437,7 +458,7 @@ export function SessionsSection({
                           variant="body1"
                           sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}
                         >
-                          {deviceLabel}
+                          <bdi>{rowLabel}</bdi>
                         </Typography>
                         {current ? (
                           <Chip
@@ -473,7 +494,7 @@ export function SessionsSection({
                         size="small"
                         tone="danger"
                         aria-label={t('sessions.revokeAriaWithDevice', {
-                          device: deviceLabel,
+                          device: isolateName(rowLabel),
                           interpolation: { escapeValue: false },
                         })}
                         busy={
@@ -489,7 +510,7 @@ export function SessionsSection({
                         }
                         onClick={() => {
                           if (id !== null) {
-                            void handleRevokeSession(id, deviceLabel)
+                            void handleRevokeSession(id, rowLabel)
                           }
                         }}
                         startIcon={<SignOutIcon size={16} />}
