@@ -25,6 +25,7 @@ type limiter struct {
 	counters         kv.KV
 	signal           *signal
 	guard            *addressGuard
+	limitsCache      endpointLimitsCache
 
 	now func() time.Time
 }

@@ -16,7 +16,7 @@ const (
 	reasonCounterNotNumeric reason = "the previous window's key holds no number"
 	reasonCounterIncrement  reason = "incrementing the current window's count failed"
 	reasonThresholdRead     reason = "reading the thresholds failed"
-	reasonThresholdDomain   reason = "the window or the limit is outside its domain"
+	reasonThresholdDomain   reason = "the window, the limit or the endpoint-limits text is outside its domain"
 
 	reasonShieldRead   reason = "reading the address shield's thresholds failed"
 	reasonShieldDomain reason = "an address shield threshold is outside its domain"

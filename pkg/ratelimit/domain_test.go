@@ -73,6 +73,30 @@ func TestAThresholdOutsideItsDomainIsRefusedWhereItIsWritten(t *testing.T) {
 	})
 }
 
+// TestEndpointLimitsOutsideItsDomainIsRefusedWhereItIsWritten checks that the
+// store refuses every text the read predicate reads outside the domain, and
+// takes the empty object and the design example.
+func TestEndpointLimitsOutsideItsDomainIsRefusedWhereItIsWritten(t *testing.T) {
+	withDeliveredStore(t, func(ctx context.Context, store settings.Store) {
+		for _, v := range endpointLimitsValues {
+			err := store.Set(ctx, settings.Write{
+				Layer: settings.Global(),
+				Key:   endpointLimitsPath,
+				Value: v.text,
+				Actor: "test",
+			})
+			switch {
+			case v.inside && err != nil:
+				t.Errorf("%s: writing %q failed: %v, want it stored", v.name, v.text, err)
+			case !v.inside && !errors.Is(err, settings.ErrInvalidValue):
+				t.Errorf("%s: writing %q answered %v, want ErrInvalidValue", v.name, v.text, err)
+			case !v.inside && !strings.Contains(err.Error(), endpointLimitsPath):
+				t.Errorf("%s: the refusal %q does not name %s", v.name, err, endpointLimitsPath)
+			}
+		}
+	})
+}
+
 // TestARefusedLimitLeavesTheStoredOneInForce checks that a refused write leaves
 // the stored limit and the layer keeps limiting by it.
 func TestARefusedLimitLeavesTheStoredOneInForce(t *testing.T) {

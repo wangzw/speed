@@ -19,11 +19,13 @@ const ConfigNamespace = ModuleName
 const typePrefix = "urn:speed:ratelimit:"
 
 const (
-	windowKey = "window"
-	limitKey  = "limit"
+	windowKey         = "window"
+	limitKey          = "limit"
+	endpointLimitsKey = "endpoint-limits"
 
-	windowPath = ConfigNamespace + "." + windowKey
-	limitPath  = ConfigNamespace + "." + limitKey
+	windowPath         = ConfigNamespace + "." + windowKey
+	limitPath          = ConfigNamespace + "." + limitKey
+	endpointLimitsPath = ConfigNamespace + "." + endpointLimitsKey
 )
 
 // Limiter is the capability this module delivers; a layer writes it into its own
@@ -50,8 +52,9 @@ type Config struct {
 }
 
 type options struct {
-	Window time.Duration `config:"window"`
-	Limit  int           `config:"limit"`
+	Window         time.Duration `config:"window"`
+	Limit          int           `config:"limit"`
+	EndpointLimits string        `config:"endpoint-limits"`
 
 	AddressRate    int `config:"address-rate"`
 	AddressBurst   int `config:"address-burst"`
@@ -59,8 +62,9 @@ type options struct {
 }
 
 var defaults = options{
-	Window: time.Minute,
-	Limit:  100,
+	Window:         time.Minute,
+	Limit:          100,
+	EndpointLimits: "{}",
 
 	AddressRate:    4,
 	AddressBurst:   80,
@@ -105,6 +109,14 @@ func settingsSchema() settings.Schema {
 				Description: "the requests one identity string may make in one window " +
 					"within one tenant, which must be positive",
 				Domain: settings.DomainOf("the positive integers", limitInDomain),
+			},
+			endpointLimitsKey: {
+				Description: "a JSON object from endpoint name to that endpoint's own limit " +
+					"and window, each of them optional; an endpoint without an entry takes " +
+					"the generic limit and window",
+				Domain: settings.DomainOf("a JSON object from endpoint name to an object "+
+					"holding only a positive integer limit and a window duration, both optional",
+					endpointLimitsInDomain),
 			},
 			addressRateKey: {
 				Description: "the requests per second the address shield admits from one " +
