@@ -351,8 +351,8 @@ stateDiagram-v2
 | 授权端点、待批准请求与同意页的送达 | 已实现 | `pkg/authn/authorize/endpoint.go`（`handleAuthorizeStart`、`landOnConsent`、`redirectToClient`）、`store.go`（`createPending`） |
 | 同意接口与浏览器会话的要求 | 已实现 | `pkg/authn/authorize/consent.go`（`handleReadRequest`、`handleDecide`、`browserSession`） |
 | 同意接口的租户列表与限定租户的核对 | 已实现 | `pkg/authn/authorize/consent.go`（`tenantNames`、`bindTenant`） |
-| 授权码记录与兑换会话上的限定租户 | 未实现 | — |
-| 授权码 grant、授权码记录的阶段与重用撤销 | 未实现 | — |
+| 授权码记录与兑换会话上的限定租户 | 已实现 | `pkg/authn/authorize/grant.go`（`handleCodeGrant` 的 `Sessions.Create` 与 `IssueToken`） |
+| 授权码 grant、授权码记录的阶段与重用撤销 | 已实现 | `pkg/authn/authorize/grant.go`（`handleCodeGrant`、`auditCodeReuse`、`revokeSession`）、`store.go`（`beginExchange`、`finishExchange`、`markSpent`） |
 | 登记客户端 | 已实现 | `pkg/authn/authorize/clients.go`（`registeredClientsOf`、`lookup`、`redirectMatches`）、`config.go`（`readConfig`） |
 | 客户端元数据文档的取用 | 未实现 | — |
 | 授权服务器元数据与受保护资源元数据 | 未实现 | — |

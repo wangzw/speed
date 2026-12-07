@@ -101,6 +101,7 @@ func Module() core.Module {
 				return nil
 			}
 			p.mountRoutes()
+			p.registerCodeGrant()
 			return nil
 		},
 	}

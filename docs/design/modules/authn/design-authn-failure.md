@@ -423,4 +423,5 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | 授权码的哨兵 `ErrClientUnknown`、`ErrRedirectMismatch`、`ErrAuthorizeRequestInvalid`、`ErrBrowserSessionRequired`、`ErrBoundTenantInvalid` 与问题码 `authorize-request-invalid`、`authorize-tenant-invalid`、`browser-session-required` | 已实现 | `pkg/authn/errors.go` `ErrClientUnknown`、`ErrRedirectMismatch`、`ErrAuthorizeRequestInvalid`、`ErrBrowserSessionRequired`、`ErrBoundTenantInvalid`；`pkg/authn/internal/mount/problem.go` `CodeAuthorizeTenantInvalid`、`CodeBrowserSessionRequired`、`CodeAuthorizeRequestInvalid`；`pkg/authn/internal/mount/problem_test.go` |
 | 授权端点的 kv 不可用方向：回跳 `temporarily_unavailable` | 已实现 | `pkg/authn/authorize/endpoint.go` `handleAuthorizeStart` |
 | 同意接口的 kv 不可用方向：503 | 已实现 | `pkg/authn/authorize/consent.go` `requestFailure` |
-| 兑换的 kv 方向，客户端元数据文档与签发方元数据的方向 | 未实现 | — |
+| 兑换的 kv 不可用方向：`temporarily_unavailable` | 已实现 | `pkg/authn/authorize/grant.go` `handleCodeGrant` |
+| 客户端元数据文档与签发方元数据的方向 | 未实现 | — |

@@ -482,6 +482,6 @@ audit.Entry{
 | 指标的 `authorization-code` 与 `token-exchange` | 已实现 | `pkg/authn/token/grants.go` `grantOperationValues`、`(*product).serveRegisteredGrant` |
 | 令牌交换的审计动作、明细键 `issuer`、`subject` | 已实现 | `pkg/authn/workload/audit.go` `actionExchange`、`record`；明细键 `issuer`、`subject` 见 `pkg/authn/workload/audit.go` 与 `pkg/authn/summary_test.go` `auditDetailKeys` |
 | 审计动作 `authn.authorize.decide` | 已实现 | `pkg/authn/authorize/consent.go` `actionDecide`、`auditDecision`；`consent_test.go` |
-| 授权码交换的其余审计动作与明细键 `client_id` | 未实现 | — |
+| 审计动作 `authn.authorize.code-reuse` 与明细键 `client_id` | 已实现 | `pkg/authn/authorize/grant.go` `actionCodeReuse`、`auditCodeReuse`；`pkg/authn/summary_test.go` `auditDetailKeys` |
 
 事件、审计与指标在各模块里的发出点，随各模块的实现状态由 [design-authn-session](design-authn-session.md) 等文档承载。

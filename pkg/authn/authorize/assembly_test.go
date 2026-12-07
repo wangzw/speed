@@ -130,7 +130,8 @@ func TestARealRegistryBuildsTheModule(t *testing.T) {
 	reg.Supply(configReader(t, assemblyConfig), config.ModuleName)
 	reg.Register(standIn("stand-in.mounter", mounttest.New(t), (*mount.Mounter)(nil)))
 	names = append(names, "stand-in.mounter")
-	reg.Register(standIn("stand-in.grant", granttestpkg.New(), (*grant.Registrar)(nil)))
+	registrar := granttestpkg.New()
+	reg.Register(standIn("stand-in.grant", registrar, (*grant.Registrar)(nil)))
 	names = append(names, "stand-in.grant")
 	reg.Register(standIn("stand-in.kv", memoryKV(t), (*kv.KV)(nil)))
 	names = append(names, "stand-in.kv")
@@ -143,8 +144,11 @@ func TestARealRegistryBuildsTheModule(t *testing.T) {
 	reg.Register(standIn("stand-in.memberships", &standInMemberships{}, (*authn.Memberships)(nil)))
 	names = append(names, "stand-in.memberships")
 
-	if err := reg.Drive(t.Context(), core.Drive{Depth: core.StageNew, Participants: names}); err != nil {
+	if err := reg.Drive(t.Context(), core.Drive{Depth: core.StageInit, Participants: names}); err != nil {
 		t.Fatalf("building the module through a real registry: %v", err)
+	}
+	if _, ok := registrar.Handler(grant.AuthorizationCode); !ok {
+		t.Fatal("the module registered no authorization_code handler")
 	}
 }
 

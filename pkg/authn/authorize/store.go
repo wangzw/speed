@@ -267,3 +267,9 @@ func (s *store) finishExchange(ctx context.Context, code string, raw []byte, rec
 	_, swapped, err := s.advance(ctx, code, raw, rec, phaseRedeemed)
 	return swapped, err
 }
+
+// markSpent ends a record whose exchange failed a check.
+func (s *store) markSpent(ctx context.Context, code string, raw []byte, rec codeRecord) error {
+	_, _, err := s.advance(ctx, code, raw, rec, phaseSpent)
+	return err
+}
