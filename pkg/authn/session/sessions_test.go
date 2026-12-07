@@ -95,6 +95,17 @@ func TestCreateRefusesWhatASessionIsNotMadeFrom(t *testing.T) {
 			in.AbsoluteTTL = defaults.AbsoluteTimeout + time.Second
 		},
 		"a bound browser session": func(in *authn.NewSession) { in.BoundTenant = "tenant-a" },
+		"an OAuth client on a browser session": func(in *authn.NewSession) {
+			in.OAuthClient = authn.OAuthClient{ID: "client-1", Name: "Acme App"}
+		},
+		"an OAuth client on a workload session": func(in *authn.NewSession) {
+			in.Kind, in.Methods = authn.SessionWorkload, []authn.Method{authn.MethodWorkload}
+			in.AbsoluteTTL = time.Hour
+			in.OAuthClient = authn.OAuthClient{ID: "client-1", Name: "Acme App"}
+		},
+		"an OAuth client without an identifier": func(in *authn.NewSession) {
+			in.Kind, in.OAuthClient = authn.SessionToken, authn.OAuthClient{Name: "Acme App"}
+		},
 		"a malformed bound tenant on a token session": func(in *authn.NewSession) {
 			in.Kind, in.BoundTenant = authn.SessionToken, "a b"
 		},
@@ -145,6 +156,76 @@ func TestATokenSessionCarriesItsBoundTenant(t *testing.T) {
 		noErr(t, err)
 		if st.Active || st.BoundTenant != "" {
 			t.Errorf("an inactive status carries %+v, want no bound tenant", st)
+		}
+	})
+}
+
+// TestATokenSessionCarriesItsOAuthClient checks that a token session created for
+// an OAuth client returns it from Get, List, Status and StatusFresh, and that an
+// inactive status carries no client.
+func TestATokenSessionCarriesItsOAuthClient(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, d dialectCase) {
+		f := newFixture(t, d)
+		f.accounts.add(alice, nil)
+		in := newToken1(alice)
+		in.OAuthClient = authn.OAuthClient{ID: "client-1", Name: "Acme App"}
+		issued := f.create(in)
+
+		info, err := f.p.Get(context.Background(), issued.ID)
+		noErr(t, err)
+		want := authn.OAuthClient{ID: "client-1", Name: "Acme App"}
+		if info.OAuthClient != want {
+			t.Errorf("Get carries the OAuth client %+v, want %+v", info.OAuthClient, want)
+		}
+		list, err := f.p.List(context.Background(), alice)
+		noErr(t, err)
+		var found bool
+		for _, it := range list {
+			if it.ID == issued.ID {
+				found = true
+				if it.OAuthClient != want {
+					t.Errorf("List carries the OAuth client %+v, want %+v", it.OAuthClient, want)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("List does not hold the token session %s", issued.ID)
+		}
+		if st := f.status(issued.ID); st.OAuthClientID != "client-1" {
+			t.Errorf("Status carries the OAuth client %q, want client-1", st.OAuthClientID)
+		}
+		st, err := f.p.StatusFresh(context.Background(), issued.ID)
+		noErr(t, err)
+		if st.OAuthClientID != "client-1" {
+			t.Errorf("StatusFresh carries the OAuth client %q, want client-1", st.OAuthClientID)
+		}
+
+		f.disable(alice)
+		st, err = f.p.StatusFresh(context.Background(), issued.ID)
+		noErr(t, err)
+		if st.Active || st.OAuthClientID != "" {
+			t.Errorf("an inactive status carries %+v, want no OAuth client", st)
+		}
+	})
+}
+
+// TestASessionPayloadWithoutTheClientKeyDecodesWithNoClient checks that a token
+// session created with no client stores no key and reads back as the zero client.
+func TestASessionPayloadWithoutTheClientKeyDecodesWithNoClient(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, d dialectCase) {
+		f := newFixture(t, d)
+		f.accounts.add(alice, nil)
+		issued := f.create(newToken1(alice))
+		if data := f.row(issued.ID).Data; strings.Contains(data, "oauth_client") {
+			t.Fatalf("a session created with no client stores the key: %s", data)
+		}
+		info, err := f.p.Get(context.Background(), issued.ID)
+		noErr(t, err)
+		if info.OAuthClient != (authn.OAuthClient{}) {
+			t.Errorf("Get carries the OAuth client %+v, want the zero value", info.OAuthClient)
+		}
+		if st := f.status(issued.ID); !st.Active || st.OAuthClientID != "" {
+			t.Errorf("Status = %+v, want an active status with no client", st)
 		}
 	})
 }

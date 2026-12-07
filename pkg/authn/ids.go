@@ -350,6 +350,11 @@ const (
 	SessionWorkload = model.SessionWorkload // a workload's token exchange, one row per exchange
 )
 
+// OAuthClient is the client application a session was approved for: the
+// identifier an authorize request resolves against, and the name the consent
+// page showed at approval.
+type OAuthClient = model.OAuthClient
+
 // ClientInfo describes where a request came from, for logs and display. It is no
 // ground for a judgement or a binding.
 type ClientInfo = model.ClientInfo

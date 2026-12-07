@@ -27,6 +27,14 @@ func SessionKinds() []SessionKind { return slices.Clone(sessionKindSet) }
 // Valid reports whether k is one of the constants above.
 func (k SessionKind) Valid() bool { return slices.Contains(sessionKindSet, k) }
 
+// OAuthClient is the client application a session was approved for: the
+// identifier an authorize request resolves against, and the name the consent
+// page showed at approval.
+type OAuthClient struct {
+	ID   string
+	Name string
+}
+
 // ClientInfo describes where a request came from, for logs and for showing to
 // the user. It is no ground for a judgement or a binding.
 type ClientInfo struct {
@@ -50,6 +58,9 @@ type NewSession struct {
 	Attributes map[string]string // the idp.* snapshot the attribute mapping produced, or a workload session's authn.workload.* attributes
 	// Client describes where the request came from.
 	Client ClientInfo
+	// OAuthClient is the client an authorization code exchanged into the
+	// session; it is zero on every kind but token.
+	OAuthClient OAuthClient
 	// BoundTenant is the tenant the session is restricted to; empty means not
 	// restricted. A browser session and one whose methods include client-secret
 	// must leave it empty, and a value that is set must be tenant-shaped.
@@ -89,6 +100,8 @@ type SessionInfo struct {
 	// ImpersonationID is the attached impersonation record, empty when none.
 	ImpersonationID string
 	CredentialID    string // a service session: the secret it stands for
+	// OAuthClient is the client the session was approved for, zero when none.
+	OAuthClient OAuthClient
 	// CreatedAt is when the session was created.
 	CreatedAt time.Time
 	// LastSeenAt is the last activity the row was written for.
@@ -125,6 +138,10 @@ type SessionStatus struct {
 	ImpersonationID string
 	// CredentialID is the service secret the session stands for.
 	CredentialID string
+	// OAuthClientID is the client an authorization code was exchanged into the
+	// session for; refresh checks the requested client_id against it and writes
+	// it into the new token. Empty when the session has no client.
+	OAuthClientID string
 	// BoundTenant is the tenant the session is restricted to; empty means not
 	// restricted. Verification and refresh write it into the principal and the
 	// new tokens, and verification, with session checking on, refuses a token

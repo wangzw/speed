@@ -106,6 +106,7 @@ func (p *product) entryOf(ctx context.Context, cs *cacheSet, row sessionRow, fre
 	e.status.AuthTime = pl.AuthTime
 	e.status.Provider = pl.Provider
 	e.status.Attributes = pl.Attributes
+	e.status.OAuthClientID = pl.OAuthClient.ID
 	e.status.BoundTenant = pl.BoundTenant
 	e.status.Active = row.live(p.now()) && accountPermits(acct, row.CreatedAt)
 	if !e.status.Active {
@@ -140,6 +141,9 @@ func rowPayload(row sessionRow) (payload, error) {
 		return payload{}, errCorrupt
 	}
 	if pl.Kind == string(authn.SessionBrowser) && pl.BoundTenant != "" {
+		return payload{}, errCorrupt
+	}
+	if pl.Kind != string(authn.SessionToken) && pl.OAuthClient != (payloadClient{}) {
 		return payload{}, errCorrupt
 	}
 	if pl.Kind == string(authn.SessionWorkload) {

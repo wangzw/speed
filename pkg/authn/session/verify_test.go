@@ -413,6 +413,28 @@ func TestABrowserRowWhosePayloadCarriesABoundTenantAuthenticatesNobody(t *testin
 	})
 }
 
+// TestABrowserRowWhosePayloadCarriesAnOAuthClientAuthenticatesNobody checks that
+// a stored non-token row whose payload carries an OAuth client is corrupt and
+// never authenticates.
+func TestABrowserRowWhosePayloadCarriesAnOAuthClientAuthenticatesNobody(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, d dialectCase) {
+		f := newFixture(t, d)
+		f.accounts.add(alice, nil)
+		issued := f.create(newBrowser(alice))
+		data := addPayloadKey(t, f.row(issued.ID).Data, "oauth_client",
+			map[string]any{"id": "client-1", "name": "Acme App"})
+		f.exec("UPDATE "+tableName+" SET data = ? WHERE id = ?", data, string(issued.ID))
+		f.p.caches().forgetSession(issued.ID)
+
+		if got := outcomeOf(f.verify(issued.Token)); got.String() != "denied" {
+			t.Errorf("a browser payload with an OAuth client is %s, want denied", got)
+		}
+		if st := f.status(issued.ID); st.Active {
+			t.Error("the status of a browser payload with an OAuth client is active")
+		}
+	})
+}
+
 // addPayloadKey returns data with key set beside the fields the payload already holds.
 func addPayloadKey(t *testing.T, data, key string, value any) string {
 	t.Helper()

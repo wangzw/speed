@@ -72,6 +72,7 @@ func (p *product) Create(ctx context.Context, in authn.NewSession) (authn.Issued
 		AuthTime:    clock.UTC(in.AuthTime),
 		Provider:    in.Provider,
 		Attributes:  in.Attributes,
+		OAuthClient: payloadClient{ID: in.OAuthClient.ID, Name: in.OAuthClient.Name},
 		BoundTenant: in.BoundTenant,
 		Expires:     now.Add(ttl),
 	}
@@ -164,6 +165,14 @@ func checkNew(in authn.NewSession) error {
 		}
 		if !model.TenantShaped(in.BoundTenant) {
 			return fmt.Errorf("%w: the bound tenant is not tenant-shaped", authn.ErrInvalidArgument)
+		}
+	}
+	if in.OAuthClient != (authn.OAuthClient{}) {
+		if in.Kind != authn.SessionToken {
+			return fmt.Errorf("%w: only a token session may record an OAuth client", authn.ErrInvalidArgument)
+		}
+		if in.OAuthClient.ID == "" {
+			return fmt.Errorf("%w: the OAuth client has no identifier", authn.ErrInvalidArgument)
 		}
 	}
 	if in.IDPAssured && (in.Assurance != authn.AssuranceMulti || in.Provider == "") {
@@ -296,6 +305,7 @@ func (p *product) info(r sessionRow) authn.SessionInfo {
 	if pl, ok, err := decodePayload([]byte(r.Data)); err == nil && ok {
 		info.Assurance = pl.Assurance
 		info.AuthTime = pl.AuthTime
+		info.OAuthClient = authn.OAuthClient{ID: pl.OAuthClient.ID, Name: pl.OAuthClient.Name}
 	}
 	return info
 }

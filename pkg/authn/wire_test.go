@@ -27,6 +27,7 @@ func TestTheNewValueTypesAreTheModelsOwn(t *testing.T) {
 		{reflect.TypeFor[VerifyResult](), reflect.TypeFor[model.VerifyResult]()},
 		{reflect.TypeFor[SetPasswordOptions](), reflect.TypeFor[model.SetPasswordOptions]()},
 		{reflect.TypeFor[SessionKind](), reflect.TypeFor[model.SessionKind]()},
+		{reflect.TypeFor[OAuthClient](), reflect.TypeFor[model.OAuthClient]()},
 		{reflect.TypeFor[ClientInfo](), reflect.TypeFor[model.ClientInfo]()},
 		{reflect.TypeFor[NewSession](), reflect.TypeFor[model.NewSession]()},
 		{reflect.TypeFor[Issued](), reflect.TypeFor[model.Issued]()},

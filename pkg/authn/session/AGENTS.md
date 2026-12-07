@@ -111,6 +111,13 @@ The API is the package's godoc.
   `SessionStatus.BoundTenant` from it; an inactive status carries it empty; a
   stored browser row whose payload names one is corrupt and authenticates
   nobody; the listing and `SessionInfo` do not show it.
+- **An OAuth client is a payload fact of a token session.** It is stored
+  under `oauth_client` as an identifier and the name the consent page showed;
+  `Create` refuses with `ErrInvalidArgument` a non-zero client on a kind other
+  than `token`, and one with an empty identifier. `Status` and `StatusFresh`
+  fill `SessionStatus.OAuthClientID` from it; an inactive status carries it
+  empty; `SessionInfo` carries the whole value; a stored row without the key
+  decodes with a zero client.
 - **A setting moved toward more lenient is visible after the fact, never
   blocked.** The subscription to `settings.changed` writes a `Warn` and a
   best-effort `authn.settings.relaxed` audit row naming the key and the

@@ -28,6 +28,14 @@ const maxMethods = 8
 // the row it sits in. Such a row never authenticates anybody.
 var errCorrupt = errors.New("session: the stored payload is not one this module wrote")
 
+// payloadClient is the OAuth client a token session was approved for, as the
+// payload stores it: the identifier an authorize request resolves against and
+// the name the consent page showed.
+type payloadClient struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 // payload is what the data column holds: the facts a verifying backend builds an
 // identity from that are not columns of their own. The identifier, account and
 // kind repeat the row's, which is how a payload moved onto another row is caught.
@@ -41,6 +49,7 @@ type payload struct {
 	AuthTime    time.Time         `json:"auth_time"`
 	Provider    string            `json:"provider,omitempty"`
 	Attributes  map[string]string `json:"attributes,omitempty"`
+	OAuthClient payloadClient     `json:"oauth_client,omitzero"`
 	BoundTenant string            `json:"bound_tenant,omitempty"`
 	Expires     time.Time         `json:"exp,omitzero"`
 	Idle        time.Time         `json:"idle,omitzero"`
