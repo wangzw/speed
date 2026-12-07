@@ -108,7 +108,11 @@
 | `authn.token.signing-key-file` | 字符串，文件路径 | 无 | 默认 | 敏 | 当前签名私钥，PKCS#8（[REF-rfc5958](../../../references.md)） PEM（[REF-rfc7468](../../../references.md)）；不填则本模块只验证、不签发 |
 | `authn.token.verify-key-files` | 字符串列表，文件路径 | 空 | 默认 | | 只用来验签与发布的密钥文件 |
 | `authn.authorize.clients` | 结构体列表，字段 `id`、`name`、`redirect-uris` | 空 | 主 | | 部署者登记的客户端；字段规则见 [design-authn-authorize](design-authn-authorize.md) |
+| `authn.authorize.allow-loopback` | 布尔 | `false` | 主 | | 仅开发与测试用：取客户端元数据文档的受限出站客户端放开对回环地址的拒绝；不放开明文 http |
+| `authn.authorize.root-ca-file` | 字符串，文件路径 | 无 | 主 | | 追加到该出站客户端系统根的 PEM 文件，不替换系统根；启动时须可读且含至少一张证书，空只用系统根 |
 | `authn.workload.issuers` | 结构体列表，字段 `issuer`、`audiences`、`algorithms` | 空 | 主 | | 受信的工作负载签发方；为空时 `authn.workload` 自行关闭；字段规则见 [design-authn-workload](design-authn-workload.md) |
+| `authn.workload.allow-loopback` | 布尔 | `false` | 主 | | 仅开发与测试用：取签发方发现文档与 JWKS 的受限出站客户端放开对回环地址的拒绝；不放开明文 http |
+| `authn.workload.root-ca-file` | 字符串，文件路径 | 无 | 主 | | 追加到该出站客户端系统根的 PEM 文件，不替换系统根；启动时须可读且含至少一张证书，空只用系统根 |
 
 下表是登录方式与多因素的配置项（封闭集合）。提供方的客户端标识与密钥在声明里标 `Required`，用途是让方法分得出“一个来源都没给”；它们不再是“缺了就一定启动失败”的启动必须项：两项都没有时方法在 `Prepare` 里自行关闭，只给了一项时是半配置，启动失败并点名缺的那项（[design-config](../design-config.md)、[ADR-module-enablement](../../../adr/adr-module-enablement.md)）。
 
@@ -548,7 +552,7 @@ flowchart TD
 | `authn.login.wechat-web` 与 `authn.login.wechat-mp` 各自的凭据只给一半（两项都空时方法自行关闭，不算失败）；`authn.mfa.webauthn.rp-id` 等于基址主机或其父域；短信模板覆盖本模块所需的（模板，语言，参数）组合（在 `New` 核对载体声明）；SAML 的 `sign_requests` 有 SP 密钥；`authn.account.password-memory-budget-mib` 不低于 `m` 取值域上限的两倍 | `ErrInvalidConfig` |
 | `authn.humanverify.mode` 或 `authn.humanverify.phone-mode` 不在 `off`、`pow`、`captcha`、`turnstile` 内；任一面选 `turnstile` 而 `site-key`、`secret-key`、`hostname` 或 `action` 为空，`verify-url` 不是带主机的绝对 https URL，或 `timeout` 不在 1s 到 30s；任一面选 `pow`、`captcha` 或 `turnstile` 而运行没有交付键值存储；任一面选 `pow` 或 `captcha` 而没有路由挂载口 | `ErrInvalidConfig` |
 | 纳入 `authn.login` 而没有任何 `LoginMethod`；纳入 `authn.mfa` 而没有任何 `Factor`，却设了 `global-required` 或库里已有账户登记了某个种类而该种类没有实现 | `ErrNoLoginMethod`、`ErrNoFactor` |
-| `authn.authorize.clients` 的项缺字段、`id` 重复或以 `https://` 起头、某个回跳地址既不是回环回跳地址也不是不带片段的 https 绝对 URL；纳入 `authn.authorize` 时 `authn.token.issuer` 不是 https URL（主机是回环主机时可以是 http）或带查询与片段；`authn.workload.issuers` 的项缺 `issuer` 或 `audiences`，`issuer` 不是 https URL、带查询与片段或重复，`algorithms` 含可选集合之外的取值 | `ErrInvalidConfig` |
+| `authn.authorize.clients` 的项缺字段、`id` 重复或以 `https://` 起头、某个回跳地址既不是回环回跳地址也不是不带片段的 https 绝对 URL；纳入 `authn.authorize` 时 `authn.token.issuer` 不是 https URL（主机是回环主机时可以是 http）或带查询与片段；`authn.workload.issuers` 的项缺 `issuer` 或 `audiences`，`issuer` 不是 https URL、带查询与片段或重复，`algorithms` 含可选集合之外的取值；`authn.authorize.root-ca-file` 或 `authn.workload.root-ca-file` 非空而读不到或不含证书 | `ErrInvalidConfig` |
 | 带表模块的迁移已施加（`Start` 里探测自己的表） | `ErrNotMigrated` |
 | `Requires` 里的排他功能齐备（在构造之前） | `core.ErrMissingProvider` |
 
@@ -573,6 +577,7 @@ flowchart TD
 - `authn.account.password-signup` 为 `open`。
 - `authn.authorize.client-metadata` 为真。
 - `authn.sso.allow-private-egress` 为真。
+- `authn.authorize.allow-loopback` 或 `authn.workload.allow-loopback` 为真。
 - 口令表里低于策略下限的条目与遗留写法的条目。
 - `authn.session.cookie-domain` 非空：`__Host-`（[REF-rfc6265bis](../../../references.md)）前缀所保证的“子域不可写”随之失去。
 - 签名私钥与 SAML 私钥的文件对其他用户可读。

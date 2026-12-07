@@ -67,7 +67,7 @@ mcp:
       path: /mcp/user
 ```
 
-- `servers`：服务器名到条目的映射，至少一项。服务器名由小写字母、数字与 `-` 组成，以字母开头，与 `http.Tool.Servers` 的写法相同。
+- `servers`：服务器名到条目的映射。服务器名由小写字母、数字与 `-` 组成，以字母开头，与 `http.Tool.Servers` 的写法相同。映射为空或缺席时本模块在 `Prepare` 表态关闭，原因说明没有配置服务器（[ADR-module-enablement](../../adr/adr-module-enablement.md)）。宿主因此可以在每次构建里点名本模块，只在写出服务器的运行里启动它；没有导出工具的运行不写服务器，也就不带一个没有工具的服务器。
 - `servers.<名>.endpoint`：挂路由的端名，必填。
 - `servers.<名>.path`：路由的路径，必填，取 gin 规整后的写法（见 [http](http/design-http.md) 的登记接口）；不允许动态段与通配段。
 - `max-result-bytes`：一次重放的应答体上限，缺省 1 MiB，必须为正。
@@ -352,7 +352,7 @@ type tool struct {
 
 | 阶段 | 行为 |
 |---|---|
-| `Prepare` | 读配置并校验。 |
+| `Prepare` | 读配置并校验；`servers` 为空时表态关闭。 |
 | `Init` | 取 `Router` 与 `Dispatcher`；按工具的生成建工具，收集并合成各服务器的使用说明；为每个服务器取端点、以 `Route` 挂 `POST` 路由；取得到 `authz.Gate` 时以 `Open(POST, path)` 登记各服务器的路由。 |
 | `Start` | 按 `tenant.Addresser` 与 `tenant.NameResolver` 定下租户寻址的工具，写诊断。 |
 
@@ -364,7 +364,7 @@ type tool struct {
 
 | 错误 | 判据 | 错误点名 |
 |---|---|---|
-| `ErrInvalidConfig` | 配置取值错误：没有服务器、服务器名不合写法、缺 `endpoint` 或 `path`、路径不是规整写法或带动态段、`max-result-bytes` 不为正、条目里有认不出的键 | 完整键路径与原值，认不出的键另带可用的键 |
+| `ErrInvalidConfig` | 配置取值错误：服务器名不合写法、缺 `endpoint` 或 `path`、路径不是规整写法或带动态段、`max-result-bytes` 不为正、条目里有认不出的键 | 完整键路径与原值，认不出的键另带可用的键 |
 | `http.ErrUnknownEndpoint`（包装） | 服务器或导出 operation 所在的 `Spec` 点名的端点未声明 | 服务器名或模块名，与可用的端名 |
 | `ErrUnsupportedOperation` | 导出的 operation 建不成工具 | 模块名、operation 标识与建不成的原因 |
 | `ErrToolConflict` | 同一服务器上两个工具同名 | 服务器名、工具名与两处来源的模块名 |

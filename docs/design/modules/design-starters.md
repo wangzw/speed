@@ -139,6 +139,29 @@ starters/demo/
 
 **构建与运行**：端到端的全局设置（`web/e2e/global-setup.ts`）以 `go -C starters/demo/server build -tags e2e` 构建 `demo-e2e`，产物落在端到端自己的运行目录，不写工作树；同一次设置构建 `server/e2e` 下的辅助命令。每个用例的夹具把模板复制进临时目录并改写监听端口与库定位，再以 `--config file:<副本>` 先执行 `sqlite seed`、再执行 `sqlite serve`；`seed` 幂等。模板本身也能直接运行：在 `starters/demo/server` 下以默认构建的二进制加 `--config file:e2e/config.yaml` 执行同样两条命令，相对路径落在该目录的 `var/` 下。
 
+**程序化访问在端到端配置模板里的取值。** 模板在 `authn.authorize.clients` 里登记客户端 `e2e-cli`，名字 `E2E CLI`，回跳地址只有回环回跳地址 `http://127.0.0.1/callback`：比对不看端口，扮演客户端的夹具在任意空闲端口上收回跳。模板写出 `mcp.servers`，只有服务器 `agent`，挂在 `mcp` 端的 `/mcp/agent`；模板把 `demo.context.enabled` 写为真，`agent` 因此有工具 `demo.context.get`。授权码与工作负载的出站一节写出缺省值：`authn.authorize.allow-loopback` 与 `authn.workload.allow-loopback` 为假，两个 `root-ca-file` 为空，`authn.workload.issuers` 与 `demo.workload.bindings` 为空，与企业 SSO 的出站一节同一写法；要用本地签发方或自述客户端的用例在副本里替换这一节，模板本身保持关闭。模板的种子设置不写 `ratelimit.endpoint-limits`，`mcp` 端取通用额度；核对 `mcp` 端额度的用例在运行中经平台设置接口写入一个小额度。
+
+**客户端程序与 agent 由夹具扮演。** 浏览器走查只驱动产品的界面，`tools/check_e2e_honesty.py` 不许规格与辅助层直接发 HTTP；客户端程序本来就在产品之外，它的 HTTP 由 `starters/demo/web/e2e/fixtures` 下的夹具发出。OAuth 客户端夹具生成 PKCE（[REF-rfc7636](../../references.md)）、在回环地址上收回跳、在令牌端点兑换；MCP 客户端夹具只拿到服务器的 URL，按 MCP 授权规范（[REF-mcp](../../references.md)）从网关的 401 出发，经受保护资源元数据与授权服务器元数据找到授权入口，再发 `initialize`、`tools/list` 与 `tools/call`。夹具按规范的步骤自行实现，不引入 MCP 的客户端 SDK。自述客户端的元数据文档由同一层夹具在回环地址上以 https 发布，证书由夹具自签的根证书签出，与企业身份提供方的夹具同一做法。
+
+**程序化访问的需求由浏览器走查与服务端用例分担。** 浏览器走查是 `starters/demo/web/e2e/specs` 下的规格，由 `make e2e` 运行，每个规格挂在一份旅程文档上；服务端用例指 `starters/demo/server` 包里以端到端配置运行示范二进制、经 HTTP 驱动它的 Go 用例，由 `make test` 运行，承担没有浏览器参与的路径。服务端用例经口令登录取得浏览器会话，再经授权端点、同意接口与令牌端点取得令牌。下表是穷举的：
+
+| 需求 | 档位 | 用例 |
+|---|---|---|
+| REQ-programmatic-access-001 | 浏览器走查 | `starters/demo/web/e2e/specs/journey-client-program-authorization.spec.ts` 的 `client-program-authorization: a user approves a registered tool for one organization and revokes it`、`client-program-authorization: a redirect sign-in returns to the same request`、`client-program-authorization: a denial leaves the tool without access` |
+| REQ-programmatic-access-001 | 服务端用例 | `starters/demo/server/e2e_authorize_test.go` 的 `TestE2EAnImpersonatedSessionCannotDecide` |
+| REQ-programmatic-access-002 | 浏览器走查 | `journey-client-program-authorization.spec.ts` 的 `client-program-authorization: a user approves a registered tool for one organization and revokes it`、`client-program-authorization: the tool loses access with the user's` |
+| REQ-programmatic-access-003 | 浏览器走查 | `journey-client-program-authorization.spec.ts` 的 `client-program-authorization: a user approves a registered tool for one organization and revokes it` |
+| REQ-programmatic-access-004 | 浏览器走查 | `journey-client-program-authorization.spec.ts` 的 `client-program-authorization: an unknown tool or a foreign return address stops on the consent page`、`client-program-authorization: a self-described tool is accepted only while the operator allows it` |
+| REQ-programmatic-access-005 | 服务端用例 | `starters/demo/server/e2e_authorize_test.go` 的 `TestE2EACodeIsRedeemedOnceAndOnlyWithItsVerifier`；授权码到期不在端到端档位，由 `pkg/authn/authorize` 的包内用例覆盖 |
+| REQ-programmatic-access-006 | 浏览器走查 | `starters/demo/web/e2e/specs/journey-agent-calls-tools.spec.ts` 的 `agent-calls-tools: an agent given only the endpoint address authorizes and calls a tool`、`agent-calls-tools: a tool call outside the approval returns an error result` |
+| REQ-programmatic-access-006 | 服务端用例 | `starters/demo/server/e2e_mcp_test.go` 的 `TestE2EAToolCallAnswersAndAuditsLikeTheHTTPCall`、`TestE2EToolCallsCountAgainstTheMCPEndpoint` |
+| REQ-programmatic-access-007 | 浏览器走查 | `journey-agent-calls-tools.spec.ts` 的 `agent-calls-tools: an agent given only the endpoint address authorizes and calls a tool` |
+| REQ-programmatic-access-007 | 服务端用例 | `starters/demo/server/e2e_authorize_test.go` 的 `TestE2ETheMetadataIsServedFromTheBackendListener` |
+| REQ-programmatic-access-008 | 服务端用例 | `starters/demo/server/e2e_workload_test.go` 的 `TestE2EWorkloadExchangeTrustsOnlyTheDeclaredIssuer`、`TestE2ERunWithoutIssuersRefusesTheExchange` |
+| REQ-programmatic-access-009 | 服务端用例 | `starters/demo/server/e2e_workload_test.go` 的 `TestE2EWorkloadTokenCarriesTheHostsDecision` |
+
+工作负载的服务端用例在回环地址上起一个以自签根证书出 https 的 OIDC 签发方，发布发现文档（[REF-openid-connect-discovery](../../references.md)）与 JWKS（[REF-rfc7517](../../references.md)），为每个用例签出身份令牌；用例在副本里写出 `authn.workload.issuers`、两个出站开关与 `demo.workload.bindings`，经平台管理接口建出带绑定所点名用户名的服务账户。签发方与示范进程各取空闲端口，各用例的签发方与根证书互不共享。
+
 ### `gen` 命令
 
 `gen` 把二进制里各模块声明的 OpenAPI（[REF-openapi](../../references.md)）片段合并成一份文档并写出。它调 [ops](design-ops.md) 的导出包 `pkg/ops/openapi` 里的 `Merge`，即**一个纯函数**，模块在 `Init` 里合并、`/openapi.json` 交出的是它的结果，`gen` 写出制品时用的也是它。**不驱动生命周期、不绑端口、不构造任何模块**：合并读的是各模块的静态声明，不需要把任何模块跑起来，也不需要入口模块的登记接口。这与 `ops` 模块在 `Init` 里合并、在运行期经 `/openapi.json` 交出是同一份合并逻辑的两种用法：运行期服务于一个活着的进程，`gen` 服务于构建与发布，把这份文档写进制品，供前端据它生成自己的 API 接口。
@@ -147,7 +170,7 @@ starters/demo/
 
 ### 端点集合
 
-端点是产品自己划的流量边界：`api`、`account`、`admin`、`ops`、`web`。哪个端装哪些层是配置，示范在这里说的是哪类流量属于哪个端。基线在这些端上装好网关、租户解析与准入、鉴权、限流、审计、平台管理面与特性文档，逐端的固定装法写在编译进二进制的平台默认文档 `server/defaults.go` 里，配置文件只写部署差异。分离部署下拉起前端的那条通配路由独占 `web` 端（[webui](design-webui.md)）。
+端点是产品自己划的流量边界：`api`、`account`、`admin`、`ops`、`mcp`、`web`。哪个端装哪些层是配置，示范在这里说的是哪类流量属于哪个端。基线在这些端上装好网关、租户解析与准入、鉴权、限流、审计、平台管理面与特性文档，逐端的固定装法写在编译进二进制的平台默认文档 `server/defaults.go` 里，配置文件只写部署差异。分离部署下拉起前端的那条通配路由独占 `web` 端（[webui](design-webui.md)）。
 
 **通知接口的授权是宿主侧的。** 通知能力（`notification.inbox`、`notification.stream`、`notification.preferences`）按设计不声明任何权限点（[notification](notification/design-notification.md)）：它的路由不带权限闸，谁可读由宿主决定。示范作为宿主把这个决定写下来：`server/notification.go` 的 `notification.access` 模块在 `Init` 里把 `/api/v1/notifications` 下的收件箱、偏好与推送路由在 `authz.guard` 的声明接口上登记为开放：网关照常认证、授权层放行、handler 按调用方身份作答；不登记时它们落在缺省关闭的授权层下答 403。登记为开放而非挂权限点，是因为这些路由按调用方身份划界而不是按谁的权限划界：收件箱与推送读的是调用方自己的账户，偏好矩阵读的是宿主身份与授权侧给出的收件人（`preferences.WithRecipient`）。基线的示范不接线那个收件人，通知夹具的开关在基线配置里关闭，偏好矩阵因此在基线里恒为空集，收件人这一步在基线里不出现；启用了通知类型的宿主需另把调用方账户写进偏好路由的请求上下文。端到端装配正是这样的宿主：`server/notification_fixture.go` 声明通知类型 `demo.notice`（默认渠道为收件箱、邮件与短信），端到端配置模板打开 `demo.notification.enabled`，由定时任务每 10 秒按租户为可寻址的成员派发一次，`wireDemoRecipient` 在认证网关的记录阶段把调用方的有效账户写进 `preferences.WithRecipient`，偏好矩阵因此有内容可读。
 
@@ -158,9 +181,10 @@ starters/demo/
 | 端 | `prefixes` |
 |---|---|
 | `api` | `/api` |
-| `account` | `/api/v1/auth`、`/api/v1/features`、`/api/v1/orgs` |
+| `account` | `/api/v1/auth`、`/api/v1/features`、`/api/v1/orgs`、`/.well-known/oauth-authorization-server`、`/.well-known/oauth-protected-resource` |
 | `admin` | `/api/v1/system/audit`、`/api/v1/system/auth`、`/api/v1/system/permissions`、`/api/v1/system/settings`、`/api/v1/system/sms`、`/api/v1/system/tenants` |
 | `ops` | `/health`、`/ready`、`/openapi.json` |
+| `mcp` | `/mcp` |
 | `web` | `/`：`backend` 监听的[兜底端点](../../glossary.md)，`webui` 的通配路由挂在这里 |
 
 `ops` 与其余端同挂 `backend` 监听，因此显式写出三条探针前缀，而不是靠省略 `prefixes` 认领 `/`：`/` 已由 `web` 认领，同一监听上只能有一个端认领一个前缀。
@@ -186,6 +210,40 @@ starters/demo/
 
 **特性文档挂在 `account` 端。** `testdata/` 的每份配置都以 `feature.board.endpoint: account` 点名它：该端受认证网关守卫、不解析租户，并认领 `/api/v1/features`，满足 [feature](design-feature.md) 对宿主的要求，匿名者读不到特性文档，选定租户之前的前端读得到（[ADR-feature-document](../../adr/adr-feature-document.md)）。
 
+### 程序化访问
+
+示范把程序化访问的各条途径装进同一个 `serve`：[客户端程序](../../glossary.md)经授权码取得代表用户的访问（[authn-authorize](authn/design-authn-authorize.md)），[工作负载](../../glossary.md)以外部签发的身份令牌换取访问令牌（[authn-workload](authn/design-authn-workload.md)），agent 经 MCP 端点调用导出为工具的 operation（[mcp](design-mcp.md)）。对应的需求是 REQ-programmatic-access-001 至 REQ-programmatic-access-009。
+
+**点名按平台基线的判据分在两处。** `baselineServe` 点名 `authn.authorize`：它不要凭据、不要外部账号，也不要部署栈之外的服务就能启动。`capabilityModules` 点名 `mcp`、`authn.workload`、宿主的承接模块 `demo.workload` 与工具夹具 `demo.context`：基线给不出一个有工具的 MCP 服务器，`mcp.servers` 为空时 `mcp` 自行关闭（见“基线不运行 `mcp`”一条）；工作负载的签发方是部署栈之外的服务，`authn.workload.issuers` 为空时 `authn.workload` 自行关闭；`demo.workload` 交付 `authn.WorkloadResolver`，没有开关，`authn.workload` 关闭时它没有调用方；`demo.context` 由 `demo.context.enabled` 决定是否运行，只有端到端配置模板打开它。`worker` 不纳入其中任何一个模块：它们只服务请求。
+
+**授权码的路由都在 `account` 端。** `authn.gate.mount.endpoints.default` 是 `account`，授权端点 `GET /api/v1/auth/authorize`、同意接口 `/api/v1/auth/authorize/requests/:id` 与令牌端点 `POST /api/v1/auth/token` 都落在该端认领的 `/api/v1/auth` 之下，受地址防护层限制。示范不为授权端点与令牌交换另设限额，它们按来源的上界就是这一层（[authn-threats](authn/design-authn-threats.md)）。`authn.token.issuer` 与 `authn.token.audience` 不写，取 `authn.gate.mount.public-url` 推出的缺省值：签发方没有路径，授权服务器元数据因此在 `/.well-known/oauth-authorization-server`；受众是公开来源本身，MCP 服务器的 URL 在它之下，是受众之内的地址（[authn-token](authn/design-authn-token.md) 的 grant 登记点）。
+
+**登记客户端由配置给出，平台默认文档不登记任何客户端。** 基线与 Fly 部署的 `authn.authorize.clients` 为空，`authn.authorize.client-metadata` 取缺省的关闭，这两种运行里没有客户端能发起授权，启动诊断为此写一行说明；拷走示范的产品在配置里登记自己的命令行工具。端到端配置模板登记一个客户端，见“端到端装配”。同意页的路径取设置 `authn.authorize.consent-path` 的缺省值 `/oauth/consent`，前端的同意页声明写同一条路径（见“前端的页面表”）；部署改这项设置时，前端的声明一并改。
+
+**元数据路由由 `account` 认领。** 授权服务器元数据与受保护资源元数据挂在 `mount.Mounter.Endpoint()` 那个端上，即 `account`；平台默认文档因此给 `account` 加上 `/.well-known/oauth-authorization-server` 与 `/.well-known/oauth-protected-resource` 的认领，元数据路由才落在该端的认领之内，否则入口模块在 `Serve` 以 `http.ErrUnclaimedRoute` 终止启动。监听按认领从长到短选端，这些前缀之下的请求在落到 `web` 的兜底认领之前就交给了 `account`；`webui` 为 `.well-known` 保留的静态资源命名空间（[webui](design-webui.md)）只接住其余的 well-known 路径，答 404。元数据路由经网关豁免，匿名可读。后端前缀清单 `backend-prefixes.json` 与差分测试的前缀归属表随之列出这些前缀与 `/mcp`，开发代理把它们转给后端。
+
+**MCP 服务器挂在专用的 `mcp` 端上。** 平台默认文档在 `backend` 监听上声明端点 `mcp`，认领 `/mcp`，端点表因此在每种运行里相同；端到端配置模板的 `mcp.servers` 只有服务器 `agent`，挂在该端的 `/mcp/agent`，它的 URL 是公开来源加 `/mcp/agent`。该端满足 [mcp](design-mcp.md) 对宿主的要求：列在 `authn.gate.endpoints` 里，未认证的 MCP 请求得到网关的 401；列在 `ratelimit.endpoints` 里，MCP 是单独的限流单元，协议消息与工具调用都记在 `mcp` 名下。它不列在 `tenant.resolve.endpoints`、`tenant.admission.endpoints`、`authz.guard.endpoints` 与 `audit.journal.endpoints` 里：租户、准入、授权与审计都落在重放所到的目标端点上，一次工具调用的审计行只由重放写出。`demo.context.get` 是租户作用域的 operation，`mcp` 经 `tenant.Addresser` 把租户名写进重放：`tenant.resolve` 选定的取法 `header` 实现写入，`tenant.catalog` 交付 `tenant.NameResolver`，这个工具因此在 `mcp` 的 `Start` 之后仍留在 `agent` 上。整份写出端点表的配置（Fly 部署模板）同样写出 `mcp` 端与它的认领，以及 `account` 新增的认领。
+
+**`mcp` 端的额度由运行 MCP 的部署单设。** agent 在一次任务里连续发出的工具调用多于一页浏览器请求，`mcp` 端的额度经 `ratelimit.endpoint-limits` 单设，例如 `{"mcp": {"limit": 300}}`，没写的窗口取通用的 `ratelimit.window`（[ratelimit](design-ratelimit.md) 的设置项）。示范的配置都不种这项设置：基线与 Fly 部署不运行 `mcp`，端到端装配取通用额度（见“端到端装配”）。按限定租户计数、派生请求不重复计数由 `ratelimit` 与 `mcp` 保证，示范只给出端。
+
+**基线不运行 `mcp`。** 示范不内建业务域，平台模块也不为某个部署的服务器名导出工具，基线因此没有可作工具的 operation。配置了服务器却没有工具时，`mcp` 每次启动都写一行 `Warn`（[mcp](design-mcp.md) 的工具的生成），而默认的 `serve` 不写警告：平台默认文档、`testdata/` 与 Fly 部署模板都不写 `mcp.servers`，`mcp` 按自己的配置自行关闭，启动诊断写一行原因。这与空态的页面同理：工具由拷走示范的产品的业务模块导出，产品在配置里写出自己的服务器。端到端配置模板写出服务器 `agent` 并打开工具夹具，`agent` 才有工具。
+
+**工具夹具 `demo.context` 导出一条租户作用域的 operation。** 模块在 `server/context_fixture.go`，它的 `Spec` 落在 `api` 端、`tenants` 作用域，声明 operation `demo.context.get`：`GET /api/v1/tenants/{tenant}/demo/context`，经 `http.ExportTool` 导出给服务器 `agent`，只读。应答是调用方在这次请求里的上下文：目标端点解析出的租户名称、身份的账户标识，以及身份属性里以 `authn.workload.` 起头的各项；同一身份经 HTTP 与经工具调用它，应答逐字相同。该 operation 要求租户域权限 `demo.context.read`。夹具以自己的 `authz.PermissionSpec` 声明它并列入 `TenantGoverned`，`DescriptionKeys` 给出它的说明键，zh-CN 与 en-US 的说明文本由夹具的消息目录（`i18n.Catalog` 资源）承载，与其他权限的做法相同（[authz](design-authz.md)）；业务租户的 `tenant-admin` 经 `seed` 种入的治理集持有它，个人租户的允许集不含它。每次成功的调用经 `audit.Audit` 写一行审计，动作 `demo.context.read`，对象是租户标识。这条 operation 属应用所有，进合并文档与应用自己的第二级契约；夹具不运行时它的片段仍在合并文档里，与 `sms.admin` 同理（见“平台基线”）。
+
+**工作负载由 `demo.workload` 承接。** 该模块排他交付 `authn.WorkloadResolver`，`Requires` 取 `authn.Accounts` 与 `authn.TenantDirectory`，按配置 `demo.workload.bindings` 作答。`bindings` 是结构体列表，只取主配置源，每一项的字段如下：
+
+| 字段 | 取值 |
+|---|---|
+| `issuer` | 签发方标识，与 `Workload.Issuer` 逐字比较，必填 |
+| `claims` | 声明名到字符串取值的映射，必填且非空；令牌里每一项点名的声明都是字符串且与取值逐字相等，这一项才命中 |
+| `account` | 承接的服务账户的用户名，必填 |
+| `tenant` | [限定租户](../../glossary.md)的名称，可选 |
+| `attributes` | 属性键到声明名的映射，可选；键不带前缀 `authn.workload.` |
+
+`Resolve` 按列表次序取第一条命中的项，交回 `authn.WorkloadGrant`：`account` 经 `Accounts.Lookup` 以 `authn.IdentifierUsername` 换成账户标识写进 `Account`，`tenant` 经 `TenantDirectory.TenantIDOf` 换成租户标识写进 `BoundTenant`，`attributes` 点名的每个声明取其字符串值写进 `Attributes`。没有一项命中、用户名或租户名查不到、点名的声明缺失、不是字符串或长于属性值的上限，都返回 `authn.ErrWorkloadRejected`；查询本身出错时原样返回，令牌端点按依赖不可用作答。承接的账户是不是启用的服务账户由 `authn.workload` 核对，`demo.workload` 不重复核对。`claims` 必填且非空，一项因此不会命中签发方签给本系统的全部令牌（[authn-workload](authn/design-authn-workload.md) 的非保证）。列表为空时每次交换都被拒绝。某一项缺 `issuer`、`claims` 或 `account`，或 `attributes` 的键不合 `authn.workload` 对属性键的写法、加上前缀后超长或项数超限，都在 `Prepare` 以启动失败报出，错误点名完整键路径。
+
+**出站开关只在测试里打开。** `authn.authorize` 取客户端元数据文档、`authn.workload` 取签发方的发现文档与 JWKS 都经受限出站客户端。端到端的用例把自述客户端的文档与本地签发方放在回环地址上，以自签根证书签出的证书提供 https，因此按用例写出 `authn.authorize.allow-loopback`、`authn.authorize.root-ca-file`、`authn.workload.allow-loopback` 与 `authn.workload.root-ca-file`（[authn-config](authn/design-authn-config.md)）。平台默认文档、`testdata/` 与 Fly 部署模板都不写这几项，开关保持关闭。
+
 ### `main.go` 的保留内容
 
 `main.go` 与 `host.go` 只保留“这个产品自己做主”的东西：
@@ -208,12 +266,14 @@ starters/demo/
 | `/transfer-requests`、`/transfer-requests/:request` | 无 | 示范 |
 | `/notifications` | `notification.inbox` | notification-ui 的 `notificationRoutes`（[notification-ui](web/design-web-notification-ui.md)） |
 | `/invitations/:token` | 无 | 示范 |
+| `/oauth/consent` | 无 | 示范 |
 | `/sign-in/callback`、`/account/callback` | 无 | 示范 |
 
 `/transfer-requests` 是账户级路由，不进任何外壳的租户作用域：请求指向登录的人，不指向组织，目标不需要组织权限，也不要求该组织是当前租户；列表页由账户菜单进入，详情地址是通知链接的落点。`/sign-in/callback` 与 `/account/callback` 依赖的是登录前的事实（部署有没有重定向类与企业类登录方式），它不在特性文档里，部署没有这类登录方式时它们怎样呈现，见“租户框架与回调落点”。管理后台区的声明由 admin-ui 导出，示范把它们挂在 `/admin` 前缀下，`requires` 与权限码随声明自带（[admin-ui](web/design-web-admin-ui.md)）。
 
 - **页面表里的每个 `requires` 都属于 `@speed/api-sdk/features` 的 `FEATURE_NAMES`**，含 admin-ui 与 notification-ui 的声明：示范的测试逐项断言，示范自己的声明以 `satisfies` 收紧到 `FeatureName`（[ADR-feature-vocabulary](../../adr/adr-feature-vocabulary.md)）。
 - **邀请落点不带 `requires`。** 特性文档只对已认证调用者可读，匿名访客读不到 `authn.invitations`，带门控的声明会恰好把链接指向的匿名访问者挡在门外。页面自己读公开邀请；装配没有邀请面时，公开读取的 404 落成页面的链接无效状态。
+- **同意页不带 `requires`，也不进租户框架。** 只有授权端点把浏览器送到这里，来访者可能尚未登录，读不到特性文档；页面自己读待批准请求。装配没有 `authn.authorize` 时没有地址指向它，直达访问的读取答 404，页面按读取失败呈现。
 - **页面路径不落在 `backend-prefixes.json` 里任何前缀之下**，由测试守住，见“端点集合”（[ADR-http-dispatch](../../adr/adr-http-dispatch.md)）。
 
 ## 依赖
@@ -257,8 +317,8 @@ flowchart TD
     path["当前路径"] --> cb{"是 /sign-in/callback？"}
     cb -->|是| cbpage["回调页，不经会话门"]
     cb -->|否| area{"在 /admin 前缀下？"}
-    area -->|否| inv{"useMatch 命中邀请声明？"}
-    inv -->|是| accept["接受邀请页"]
+    area -->|否| inv{"useMatch 命中邀请或同意页声明？"}
+    inv -->|是| accept["接受邀请页或授权同意页"]
     inv -->|否| tframe["TenantFrame"]
     tframe --> tauth{"已认证？"}
     tauth -->|否| tanon["登录页或会话结束页"]
@@ -318,7 +378,7 @@ flowchart TD
 
 1. **回调落点先于任何会话门。** 路径是 `/sign-in/callback` 时，不论会话状态，直接渲染回调页（`AuthCallbackPage`）：重定向类与企业类登录的回调到达时会话尚不存在，回调处理器自己完成在途流程、渲染宿主给的 `absent` 视图或显示横幅（见“租户框架与回调落点”）。开户步骤（社交首登取用户名与口令，短信首登取用户名、可选的显示名与口令，企业即时开通只取用户名）渲染在与登录页**同一张卡片**里：相同的品牌与页面标题版式，步骤只提供卡片内的内容，因此首次社交登录看到的不是一张自成一体、缺少设计的页面。**这张卡片在回调路由上不带登录页那句副标题**：开户步骤自带的两句就是这一屏的说明，再叠一句“使用你的账户继续”会把同一件事说两遍，而那两句正是为取代它写的。
 2. **区域按路径前缀判定。** 路径在 `/admin` 前缀下的进管理后台区，其余进租户区。区域与哪些页面特性在场无关。
-3. **租户区**：路径是邀请落点时，`useMatch()` 命中的邀请声明渲染接受邀请页；该声明不带特性门，匿名访客也命中，因为特性文档对匿名调用者不可读。页面自己读公开邀请：匿名渲染邀请摘要与登录、注册两个入口；宿主报告已登录时另读资格，未证明受邀地址时直接渲染证明步骤，已接受且当前会话已是该组织成员时给出“进入组织”。接受应答带被接受租户的名称，宿主以它为目标，另读一次本人租户读取取得显示名并落定选择器：两者都对上时把该租户设为当前租户，并落到它的租户区首页（REQ-tenancy-021）；读失败或已落定的清单不含该名称时仍落到租户区首页，但不写当前租户：无法命名的租户会让每个租户域请求带着一个没有来源的名称发出。其余情况进租户框架 `TenantFrame`：匿名者首访看到登录页，会话中途结束后看到会话结束页，已认证者进入存在性判定。`/account/callback` 在这里不拦截，它是租户区的一条普通声明。
+3. **租户区**：路径是邀请落点时，`useMatch()` 命中的邀请声明渲染接受邀请页；该声明不带特性门，匿名访客也命中，因为特性文档对匿名调用者不可读。路径是同意页时，`useMatch()` 命中的同意页声明渲染授权同意页，同样不带特性门，也不进租户框架（见“租户框架与回调落点”）。页面自己读公开邀请：匿名渲染邀请摘要与登录、注册两个入口；宿主报告已登录时另读资格，未证明受邀地址时直接渲染证明步骤，已接受且当前会话已是该组织成员时给出“进入组织”。接受应答带被接受租户的名称，宿主以它为目标，另读一次本人租户读取取得显示名并落定选择器：两者都对上时把该租户设为当前租户，并落到它的租户区首页（REQ-tenancy-021）；读失败或已落定的清单不含该名称时仍落到租户区首页，但不写当前租户：无法命名的租户会让每个租户域请求带着一个没有来源的名称发出。其余情况进租户框架 `TenantFrame`：匿名者首访看到登录页，会话中途结束后看到会话结束页，已认证者进入存在性判定。`/account/callback` 在这里不拦截，它是租户区的一条普通声明。
 4. **管理后台区**先确保当前租户已落定：未知时按**本人租户读取**落定：`GET /api/v1/auth/me/tenants` 对任何已认证者可读、且不需要租户名，首选其中不是个人租户的第一项，没有这样的项时取其第一项；冒充期间服务端把它的应答收窄到授予租户。这条读对所有身份都成立，因此**没有一次注定被拒的请求**，当前租户也不会因为某次读被拒而停在未知。当前租户落定后读两域权限集（该端点受租户解析守护，需要租户名）。**平台名册只在平台权限集持有 `tenant.read` 时读**，用于名称与租户切换器；平台权限集不含它时不发这条请求。随后依次判定，先成立的分支即结果：
    - 匿名则进登录页（`SessionGate`）；
    - 特性态为 `pending` 则进无框架的等待；为 `failed` 则进无框架的失败视图，带重试；
@@ -349,6 +409,7 @@ flowchart TD
 
 - **`/sign-in/callback`**：回调页给 auth-ui 的 `SocialCallbackHandler` 传 `absent`，取值是 `TenantFrame` 包住的 `NotFoundPage`。何时渲染它由回调处理器判定（[auth-ui](web/design-web-auth-ui.md)）：匿名者看到 `ProductShell` 的登录页或会话结束页，已认证者看到租户框架内的 404，都与一条不存在的路径相同。
 - **`/account/callback`**：只有已认证者能到达，渲染在租户框架里。账户绑定回调页先读 URL 片段里的 `authn_error`（与登录回跳同一格式，读后清掉片段），把问题码交给 account-ui `BindingCallbackHandler` 的 `initialError`，并给它的 `onDismiss` 传返回账户设置的导航；没有片段时才由处理器读回流程。`absent` 取值是 `NotFoundPage`（[account-ui](web/design-web-account-ui.md)）。账户页给 `SocialBindingsSection` 传 `returnTo`，取值是 `/account/callback`，绑定流程据此回到这条声明。
+- **授权同意页 `/oauth/consent`**：渲染在租户框架之外，与邀请落点同一层级。页面先读 URL 片段里的 `authn_error`：授权端点因客户端不成立或回跳地址不符把浏览器送来时带着它，页面按回跳片段的同一规则把码里的 `-` 换成 `_` 并加前缀 `authn.`，得到 `authn.client_unknown` 或 `authn.redirect_uri_mismatch`，交给 auth-ui `AuthorizeConsentScreen` 的 `initialError` 并清掉片段；租户框架不挂载，外壳的片段兜底不会先读走它。没有片段时，已认证者看到同意屏：`request` 取查询参数 `request`，`operations` 的 `readRequest` 与 `decide` 分别调用同意接口的 `authn.authorize.readRequest` 与 `authn.authorize.decide`，`onRedirect` 以整页导航把浏览器送往应答的 `redirect_to`（[auth-ui](web/design-web-auth-ui.md)）。匿名访问者在同一地址看到嵌入的登录屏：口令与短信登录不导航，会话翻转后同一地址渲染成同意屏，待批准请求仍在；重定向与企业方法出发前把同意页地址连同查询记进本标签页的会话存储，`AuthCallbackPage` 收到成功回调时清掉记录并回到该地址，与邀请落点的往返是同一机制。口令注册仍落在 `/account?verify=1`，不回到同意页：待批准请求 10 分钟到期，用户从程序重新发起。同意接口不登记 `Impersonable`，冒充身份的读取由网关拒绝（[authn-authorize](authn/design-authn-authorize.md)），页面读不到请求，不给出批准与拒绝。
 - **回跳片段的兜底**：外壳在每次落地时读一次 URL 片段里的 `authn_error`，落点页面（登录页、`/account/callback`、加强认证与登记对话框所在的页面）已经消费时它不再呈现；没有落点页面消费时（例如 `authn.login.callback-error-return-to` 被配到 `/`，而落地者是已认证访客），外壳在租户框架里以一次性提示呈现该码的文案并清掉片段，拒绝因此不会静默消失。发起重定向类流程的界面同样把 `return_to` 指向自己（账户页与管理后台的加强认证对话框、登记向导），使落点本来就是会读片段的那一页。
 
 ### 租户清单为空或读不到时
@@ -436,7 +497,7 @@ flowchart TD
 | 注册模式下短信登录之后的落点（`SignInView`） | 启用个人租户的部署去租户区首页，未启用的去账户页 `/account`；登录屏由邀请落点就地打开时留在原地址，会话翻转把落点页重新渲染成已登录的形态 |
 | 短信登录的落点（`SignInView`） | 不导航：会话翻转后当前地址自行渲染（租户区首页，或邀请声明命中的接受页） |
 | 口令注册之后的落点（`SignInView`） | 一律去 `/account?verify=1` 的账户页验证节，与个人租户特性无关；注册屏在邀请链接上时该邀请路径记入本标签页的会话存储，验证完成后账户页回到它 |
-| 重定向与企业方法的回调落点（`AuthCallbackPage`） | 从邀请链接出发的往返成功后回到该邀请路径（记录在本标签页会话存储，读走即清）；其它出发地落租户区首页 |
+| 重定向与企业方法的回调落点（`AuthCallbackPage`） | 从邀请链接或授权同意页出发的往返成功后回到出发的地址（记录在本标签页会话存储，读走即清）；其它出发地落租户区首页 |
 | 平台权限集与租户权限集的读取（`platform-permissions.tsx`） | 特性态为 `ready` 且当前租户已落定时读调用方自身的权限读取路由（`GET /api/v1/authz/me/permissions`）；`pending`、`failed` 或当前租户未定时两域保持未知；读被拒或失败时两域挂空集 |
 | 账户菜单的管理后台条目与首页的管理后台卡片 | 持有平台权限、管理后台声明经 `presentDeclarations` 收窄后非空、且当前租户是 `system` 时出现，冒充期间两者都不出现；目标是第一条特性在场、且持有其权限码的管理后台导航项 |
 | 首页的通知卡片 | `useHasRoute('/notifications')`：入口跟随目标页 |
@@ -463,7 +524,7 @@ flowchart TD
   - 管理后台区：`/admin/sms` 特性缺席与 `/admin` 下一条不存在的路径，都在管理后台框架内渲染 `NotFoundPage`；管理后台声明全部特性缺席时，两者都落到租户区的 404。
   - 回调落点：见“租户框架与回调落点”。
   - 合一拓扑下，不落在 `/` 以外任何认领前缀之下、末段不带扩展名的深链接在 HTTP 层得到入口文档与 200（[webui](design-webui.md)），404 完全由前端渲染。
-- **匿名访问者在两个区里看到什么只取决于区域与会话史，与特性无关**：租户区首访是登录页，会话中途结束后是会话结束页；管理后台区是登录页。邀请落点是租户区之外的自有落点页，匿名访问者看到邀请摘要与登录、注册入口；渲染 `absent` 视图的回调落点仍在租户区里。
+- **匿名访问者在两个区里看到什么只取决于区域与会话史，与特性无关**：租户区首访是登录页，会话中途结束后是会话结束页；管理后台区是登录页。邀请落点是租户区之外的自有落点页，匿名访问者看到邀请摘要与登录、注册入口；授权同意页同样在租户区之外，匿名访问者看到嵌入的登录屏；渲染 `absent` 视图的回调落点仍在租户区里。
 - **部署前提**：同一个源背后的全部 `serve` 副本跑同一条命令、同一份配置。`serve` 纳入日志功能，每个 `serve` 进程在 `Start` 写出一行特性集摘要，供运维逐副本比对；副本间不一致时的表现见 [feature](design-feature.md) 的非保证。
 
 ## 扩展点
@@ -552,3 +613,13 @@ flowchart TD
 | 两个租户管理面模块的装配：`authz.tenantadmin`、`settings.tenantadmin` 的端点配置、`baselineServe` 点名、静态特性与契约再生成 | 已实现 | `starters/demo/server/defaults.go` `platformDefaultsDocument`；`starters/demo/server/main.go` `baselineServe`；`starters/demo/server/tenancy.go` `settingsWriteGuardModule`、`settingsWriteGuard.Denied`；`contracts/features.json`；`web/packages/api-sdk/src/features.ts` |
 | 邀请通知的邮件渲染器编入每次构建，端到端与本地配置给出接受来源并选日志邮件载体 | 已实现 | `starters/demo/server/capabilities.go` `capabilityModules`；`starters/demo/server/e2e/config.yaml`（`authn.invitemail.accept-base-url`、`mail.carrier`）；`starters/demo/server/local.yaml.example`；`starters/demo/server/capabilities_test.go` `TestTheDefaultBuildCarriesTheInvitationNotifier` |
 | 组织管理面页头的两层面包屑（组织 → 页面） | 已实现 | `starters/demo/web/src/app.tsx` `AppFrame`；`starters/demo/web/src/locales/zh-CN.json`、`en-US.json` `nav.organizationAdmin` |
+| 程序化访问的点名：`baselineServe` 点名 `authn.authorize`，`capabilityModules` 点名 `mcp`、`authn.workload`、`demo.workload` 与 `demo.context` | 未实现 | — |
+| `account` 端认领两份元数据的前缀，后端前缀清单、前缀归属表与开发代理随之列出 | 未实现 | — |
+| `mcp` 端的声明与认领，该端列入 `authn.gate.endpoints` 与 `ratelimit.endpoints` | 未实现 | — |
+| 工具夹具 `demo.context` 与它导出的 `demo.context.get` | 未实现 | — |
+| 宿主的承接模块 `demo.workload` 与配置 `demo.workload.bindings` | 未实现 | — |
+| 授权同意页 `/oauth/consent`：片段错误码、嵌入登录与重定向方法往返后的回到 | 未实现 | — |
+| 端到端配置模板的登记客户端、服务器 `agent`、工具夹具开关与出站一节 | 未实现 | — |
+| 授权码的浏览器走查与服务端用例（REQ-programmatic-access-001 至 005、007 的元数据） | 未实现 | — |
+| 工作负载的服务端用例与本地签发方（REQ-programmatic-access-008、009） | 未实现 | — |
+| MCP 的浏览器走查与服务端用例（REQ-programmatic-access-006、007） | 未实现 | — |

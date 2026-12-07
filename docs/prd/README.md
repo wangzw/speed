@@ -36,6 +36,8 @@
 | 上线一条短信模板并投入发送 | [上线一条短信模板并投入发送](journeys/journey-sms-template-rollout.md) |
 | 按偏好调整界面 | [按偏好调整界面](journeys/journey-personalize-interface.md) |
 | 把 demo 部署到云主机并让运营者能登录 | [把 demo 部署到云主机并让运营者能登录](journeys/journey-deploy-and-operate.md) |
+| 授权一个命令行工具代表本人访问 | [授权一个命令行工具代表本人访问](journeys/journey-client-program-authorization.md) |
+| 让 agent 经 MCP 调用组织内的操作 | [让 agent 经 MCP 调用组织内的操作](journeys/journey-agent-calls-tools.md) |
 
 ### 能力
 

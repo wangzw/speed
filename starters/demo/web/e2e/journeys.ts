@@ -53,6 +53,16 @@ export const journeys: readonly JourneyEntry[] = [
     ],
   },
   {
+    journey: 'journey-agent-calls-tools.md',
+    status: 'unimplemented',
+    reason: 'the demo assembly serves no MCP endpoint and no exported operation yet',
+    covers: [
+      'REQ-programmatic-access-001',
+      'REQ-programmatic-access-006',
+      'REQ-programmatic-access-007',
+    ],
+  },
+  {
     journey: 'journey-audit-export.md',
     status: 'covered',
     covers: [
@@ -60,6 +70,17 @@ export const journeys: readonly JourneyEntry[] = [
       'REQ-platform-admin-111',
       'REQ-platform-admin-112',
       'REQ-platform-admin-113',
+    ],
+  },
+  {
+    journey: 'journey-client-program-authorization.md',
+    status: 'unimplemented',
+    reason: 'the demo assembly has no consent page and registers no client yet',
+    covers: [
+      'REQ-programmatic-access-001',
+      'REQ-programmatic-access-002',
+      'REQ-programmatic-access-003',
+      'REQ-programmatic-access-004',
     ],
   },
   {

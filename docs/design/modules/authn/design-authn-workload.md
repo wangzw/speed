@@ -17,7 +17,7 @@
 
 - **不决定承接的账户。** 哪个服务账户承接一个工作负载、拒不拒绝，由宿主的挂钩按声明与宿主自己的状态决定。
 - **不记录用过的身份令牌。** 同一枚身份令牌在有效期内可以换多次。
-- **不接受内网签发方。** 发现文档与 JWKS 经受限出站客户端取得，它只连公网地址（[design-authn-sso](design-authn-sso.md) 的受限出站客户端）。
+- **不接受内网签发方。** 发现文档与 JWKS 经受限出站客户端取得，它只连公网地址（[design-authn-sso](design-authn-sso.md) 的受限出站客户端）；开发开关 `authn.workload.allow-loopback` 只放开回环地址。
 - **不做客户端认证。** 身份令牌本身就是凭据。
 - **不持有会话与账户。** 会话归 `authn.session`，账户归 `authn.account`；本模块经 `Sessions` 与 `Accounts` 取用。
 - **不 import JOSE 库。** 签名校验经 go-oidc（[REF-go-oidc](../../../references.md)），令牌头里的 `kid` 以 base64url 与 JSON 解出。
@@ -86,6 +86,8 @@ authn:
           - https://example.com
 ```
 
+`authn.workload.allow-loopback` 与 `authn.workload.root-ca-file` 作用于取发现文档与 JWKS 的受限出站客户端，都只取主配置源。前者缺省 `false`，为真时放开对回环地址的拒绝，不放开明文 http，只用于开发与测试，开启时启动诊断写一行 `Warn`；后者缺省空，非空时文件里的 PEM 证书追加到系统根证书，不替换系统根，启动时须可读且含至少一张证书。
+
 本模块另按路径读设置 `authn.token.access-ttl`，使会话与访问令牌取同一个期限，不重复声明。
 
 ### 令牌交换请求
@@ -112,7 +114,7 @@ authn:
 
 ### 对外接口
 
-下列名字被模块之外的程序读取，更名或改义是不兼容变更：grant 名与上表的字段和取值，属性前缀 `authn.workload.`，方式名 `workload`，配置键 `authn.workload.issuers` 及其字段，以及根包的 `Workload`、`WorkloadGrant`、`WorkloadResolver` 与 `ErrWorkloadRejected`。
+下列名字被模块之外的程序读取，更名或改义是不兼容变更：grant 名与上表的字段和取值，属性前缀 `authn.workload.`，方式名 `workload`，配置键 `authn.workload.issuers` 及其字段、`authn.workload.allow-loopback` 与 `authn.workload.root-ca-file`，以及根包的 `Workload`、`WorkloadGrant`、`WorkloadResolver` 与 `ErrWorkloadRejected`。
 
 ## 依赖
 
@@ -201,7 +203,7 @@ type issuerState struct {
 
 - 远程密钥集由 `oidc.NewRemoteKeySet` 以发现文档里的 `jwks_uri` 构造；它自己按 `kid` 缓存，遇到未知 `kid` 时重取。
 - 本模块在它外面包一层：头里的 `kid` 在 `known` 里就直接交给远程密钥集；不在时，距该签发方的 `lastMiss` 不足 1 分钟即拒绝，否则记下 `lastMiss` 再交给远程密钥集。验签成功的 `kid` 加入 `known`。没有 `kid` 的令牌一律拒绝。
-- 取发现文档与 JWKS 的 `http.Client` 是受限出站客户端，另设总期限 5 秒：远程密钥集的重取发生在它构造时的上下文里，不带调用方的期限。客户端经 `oidc.ClientContext` 注入，未经注入的出站调用是缺陷。
+- 取发现文档与 JWKS 的 `http.Client` 是受限出站客户端，回环开关与额外信任根取自 `allow-loopback` 与 `root-ca-file`，另设总期限 5 秒：远程密钥集的重取发生在它构造时的上下文里，不带调用方的期限。客户端经 `oidc.ClientContext` 注入，未经注入的出站调用是缺陷。
 
 ## 错误与失败语义
 
@@ -214,7 +216,7 @@ type issuerState struct {
 
 **依赖不可用时一律拒绝**，方向表见 [design-authn-failure](design-authn-failure.md)。签发方不可达只影响这个签发方的交换。
 
-**启动期。** `authn.workload.issuers` 的项缺 `issuer` 或 `audiences`，`issuer` 不是 https URL 或带查询与片段，`issuer` 重复，`algorithms` 含列表之外的取值，都以 `ErrInvalidConfig` 终止启动。签发方的发现文档不在启动时取。
+**启动期。** `authn.workload.issuers` 的项缺 `issuer` 或 `audiences`，`issuer` 不是 https URL 或带查询与片段，`issuer` 重复，`algorithms` 含列表之外的取值，`authn.workload.root-ca-file` 非空而读不到或不含证书，都以 `ErrInvalidConfig` 终止启动。签发方的发现文档不在启动时取。
 
 **非保证。** 挂钩是唯一分辨仓库与运行的地方；挂钩只看签发方而不看声明时，该签发方为任何仓库签出的、受众相符的令牌都能换到账户。身份令牌在过期之前可以重放。
 
@@ -236,3 +238,4 @@ type issuerState struct {
 | 签发方配置、发现文档、远程密钥集与未知 `kid` 的限频 | 未实现 | — |
 | `WorkloadResolver` 与属性、限定租户的绑定 | 未实现 | — |
 | `workload` 种会话与方式 `workload` | 未实现 | — |
+| 发现文档与 JWKS 的出站客户端：回环开关与额外信任根 | 未实现 | — |

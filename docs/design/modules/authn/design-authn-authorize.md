@@ -56,6 +56,8 @@
 - **`authn.authorize.clients`**：登记客户端的列表，只取主配置源。每一项有 `id`、`name` 与 `redirect-uris`。`id` 不得以 `https://` 起头，那一类标识留给客户端元数据文档；`redirect-uris` 的每一项是回环回跳地址，或不带片段的 https 绝对 URL。
 - **`authn.authorize.client-metadata`**：设置，布尔，缺省 `false`。为真时接受自述客户端。它是放宽开关，每次授权请求读当前值。
 - **`authn.authorize.consent-path`**：设置，前端同意页的路径，缺省 `/oauth/consent`，按 `return_to` 的相对路径规则校验（[design-authn-login](design-authn-login.md)）。
+- **`authn.authorize.allow-loopback`**：配置，布尔，缺省 `false`，只取主配置源。为真时，取客户端元数据文档的受限出站客户端放开对回环地址的拒绝，不放开明文 http；只用于开发与测试，开启时启动诊断写一行 `Warn`。
+- **`authn.authorize.root-ca-file`**：配置，PEM 文件路径，缺省空，只取主配置源。文件里的证书追加到该出站客户端的系统根证书，不替换系统根；非空时启动时须可读且含至少一张证书。
 
 本模块另在 `Prepare` 里读 `authn.gate.mount.public-url`、`authn.token.issuer` 与 `authn.token.audience`，不重复声明：签发方定出授权服务器元数据的路径与 `issuer`，受众定出受保护资源与 `resource` 的可接受取值（受众之内的地址，见 [design-authn-token](design-authn-token.md) 的 grant 登记点）。
 
@@ -134,7 +136,7 @@ authn:
 
 设置为真且 `client_id` 是带路径、不带查询与片段的 https URL 时，本模块按下列规则取文档：
 
-- 经受限出站客户端 `internal/egress` 取（规则见 [design-authn-sso](design-authn-sso.md) 的受限出站客户端），期限 5 秒，文档上限 16 KiB，只接受 200 与 JSON。
+- 经受限出站客户端 `internal/egress` 取（规则见 [design-authn-sso](design-authn-sso.md) 的受限出站客户端；回环地址与额外信任根取自 `allow-loopback` 与 `root-ca-file`），期限 5 秒，文档上限 16 KiB，只接受 200 与 JSON。
 - 文档的 `client_id` 与 URL 逐字相等；`client_name` 非空，展示时截到 100 个字符；`redirect_uris` 非空，每一项满足登记客户端的同一条规则；`token_endpoint_auth_method` 缺省或为 `none`。其余字段忽略。
 - 合规的文档在进程内按 URL 缓存，时长取应答的 `max-age`，夹在 1 分钟到 1 小时之间，没有缓存头取 5 分钟；不合规与取不到的结果不缓存。同一 URL 的并发取用合并成一次，全进程同时进行的取用至多 8 个，满时按取不到处理。
 
@@ -144,7 +146,7 @@ authn:
 
 ### 对外接口
 
-下列名字被模块之外的程序读取，更名或改义是不兼容变更：同意接口的路由、请求与应答字段，问题码 `authorize-request-invalid`、`authorize-tenant-invalid` 与 `browser-session-required`，同意页片段里的 `client-unknown` 与 `redirect-uri-mismatch`，两份元数据的路径与字段，以及三项配置与设置的键名。
+下列名字被模块之外的程序读取，更名或改义是不兼容变更：同意接口的路由、请求与应答字段，问题码 `authorize-request-invalid`、`authorize-tenant-invalid` 与 `browser-session-required`，同意页片段里的 `client-unknown` 与 `redirect-uri-mismatch`，两份元数据的路径与字段，以及“配置与设置”一节列出的配置与设置的键名。
 
 ## 依赖
 
@@ -325,7 +327,7 @@ stateDiagram-v2
 
 **依赖不可用时一律拒绝。** kv 不可用时授权端点、同意接口与兑换都失败，不退回任何不经 kv 的路径；客户端元数据文档取不到即客户端不成立。哨兵的全集与方向表见 [design-authn-failure](design-authn-failure.md)。
 
-**启动期。** `authn.authorize.clients` 的项缺字段、`id` 重复或以 `https://` 起头、某个回跳地址不合规，`authn.token.issuer` 不是 https URL（主机是回环主机时可以是 http）或带查询与片段，都以 `ErrInvalidConfig` 终止启动；客户端列表为空不算失败，启动诊断写一行，说明只有设置开启时的自述客户端能发起授权。
+**启动期。** `authn.authorize.clients` 的项缺字段、`id` 重复或以 `https://` 起头、某个回跳地址不合规，`authn.authorize.root-ca-file` 非空而读不到或不含证书，`authn.token.issuer` 不是 https URL（主机是回环主机时可以是 http）或带查询与片段，都以 `ErrInvalidConfig` 终止启动；客户端列表为空不算失败，启动诊断写一行，说明只有设置开启时的自述客户端能发起授权。
 
 **非保证。** 自述客户端的名字是它自己写的，同意页的“自述”标记与回跳主机是用户能核对的全部；用户批准一个冒名的自述客户端，本模块分辨不出。
 
@@ -350,3 +352,4 @@ stateDiagram-v2
 | 授权码 grant、授权码记录的阶段与重用撤销 | 未实现 | — |
 | 登记客户端与客户端元数据文档的取用 | 未实现 | — |
 | 授权服务器元数据与受保护资源元数据 | 未实现 | — |
+| 客户端元数据文档的出站客户端：回环开关与额外信任根 | 未实现 | — |
