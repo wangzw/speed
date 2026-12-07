@@ -1224,3 +1224,71 @@ func TestTheDiagnosisOfAnUnknownArgumentIsAboutTheSelectedCommand(t *testing.T) 
 		t.Errorf("the failure reads %q, which does not say the module is outside this command", err)
 	}
 }
+
+// TestTypeMismatchNamesTheItemWithoutAnEmptyValueName checks that a type mismatch
+// reported through the server's command names the item once and carries no empty
+// value name.
+func TestTypeMismatchNamesTheItemWithoutAnEmptyValueName(t *testing.T) {
+	type portCarrier struct {
+		Port int
+	}
+	serveWith := func(t *testing.T, content map[string]any, env []string, args ...string) error {
+		t.Helper()
+		for _, entry := range env {
+			name, value, _ := strings.Cut(entry, "=")
+			t.Setenv(name, value)
+		}
+		reg := core.New()
+		reg.Register(Module())
+		reg.Register(identifying("host", HostIdentity{Prefix: "MYAPP"}))
+		reg.Register(providing("source", fakeSource{scheme: "file", data: []byte("x"), format: "yaml"}))
+		reg.Register(providing("format", fakeFormat{name: "yaml", content: content}))
+		reg.Register(declaring("ported", Schema{
+			Namespace: "ported",
+			Mounts:    []Mount{{Value: &portCarrier{}}},
+			Items: map[string]Item{
+				"port": {Origins: OriginPrimary | OriginEnv | OriginFlag, FlagName: "ported-port"},
+			},
+		}))
+		a, _, _ := treeApp(reg, args...)
+		serve := a.Root().Sub("serve")
+		serve.Include("ported")
+		serve.Do(core.StagePrepare, func(_ context.Context, reg *core.Registry) error {
+			var opts portCarrier
+			return readerFrom(t, reg).Decode("ported", &opts)
+		})
+		return a.Execute(t.Context())
+	}
+	for name, give := range map[string]func(*testing.T) error{
+		"the command line": func(t *testing.T) error {
+			return serveWith(t, nil, nil, "serve", "--ported-port=not-a-number")
+		},
+		"the environment": func(t *testing.T) error {
+			return serveWith(t, nil, []string{"MYAPP_PORTED__PORT=not-a-number"}, "serve")
+		},
+		"the config source": func(t *testing.T) error {
+			return serveWith(t, map[string]any{"ported": map[string]any{"port": "not-a-number"}}, nil,
+				"--config=file:///app.yaml", "serve")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := give(t)
+			if !errors.Is(err, ErrTypeMismatch) {
+				t.Fatalf("a non-number for an int item returned %v, want ErrTypeMismatch", err)
+			}
+			text := err.Error()
+			if strings.Contains(text, "''") {
+				t.Fatalf("the rejection reads %q, which carries an empty value name", text)
+			}
+			if got := strings.Count(text, `"ported.port"`); got != 1 {
+				t.Fatalf("the rejection reads %q, which names the item's path %d times, want once", text, got)
+			}
+			if got := strings.Count(text, "int"); got != 1 {
+				t.Fatalf("the rejection reads %q, which names the target type %d times, want once", text, got)
+			}
+			if !strings.Contains(text, "not a whole number") {
+				t.Fatalf("the rejection reads %q, which drops the library's reason", text)
+			}
+		})
+	}
+}

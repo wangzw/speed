@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -52,10 +53,21 @@ func decodeValue(path string, raw any, target reflect.Value, exactNames bool) er
 			ErrTypeMismatch, path, typeName(target.Type()), err)
 	}
 	if err := decoder.Decode(raw); err != nil {
-		return fmt.Errorf("%w: %q takes %s, and %w", ErrTypeMismatch, path, typeName(target.Type()), err)
+		return fmt.Errorf("%w: %q takes %s, and %w", ErrTypeMismatch, path, typeName(target.Type()), reasonOf(err))
 	}
 	target.Set(out.Elem())
 	return nil
+}
+
+// reasonOf drops the empty field name the decoder puts in front of a reason it
+// reports at the root, where the item's path already names the value. The name
+// is empty only there; every nested error names its field or element.
+func reasonOf(err error) error {
+	var decode *mapstructure.DecodeError
+	if errors.As(err, &decode) && decode.Name() == "" {
+		return decode.Unwrap()
+	}
+	return err
 }
 
 func containerKeyHook(from, to reflect.Value) (any, error) {
