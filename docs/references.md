@@ -18,6 +18,7 @@
 | REF-iso8601 | ISO 8601: Date and time format | 国际标准，定义日期与时间的表示格式 | <https://www.iso.org/iso-8601-date-and-time-format.html> | — |
 | REF-itu-t-e164 | ITU-T Recommendation E.164: The international public telecommunication numbering plan | 国际电信联盟建议书，定义国际公共电话号码的编号格式 | <https://www.itu.int/rec/T-REC-E.164> | — |
 | REF-json-schema | JSON Schema | 描述与校验 JSON 数据结构的规范 | <https://json-schema.org/specification> | 2020-12 |
+| REF-mcp | Model Context Protocol Specification | 规定 LLM 应用与外部工具、数据源之间的协议，含传输、工具调用与基于 OAuth 的授权 | <https://modelcontextprotocol.io/specification/2026-07-28> | 2026-07-28 |
 | REF-ndjson | NDJSON: Newline Delimited JSON | 以换行符分隔 JSON 文本的流式格式规范 | <https://github.com/ndjson/ndjson-spec> | — |
 | REF-nist-sp-800-131a | NIST SP 800-131A: Transitioning the Use of Cryptographic Algorithms and Key Lengths | 美国国家标准与技术研究院的指南，规定密码算法与密钥长度的最低安全强度 | <https://csrc.nist.gov/pubs/sp/800/131/a/r2/final> | Rev. 2 |
 | REF-nist-sp-800-63b | NIST SP 800-63B: Digital Identity Guidelines: Authentication and Authenticator Management | 美国国家标准与技术研究院的数字身份指南，规定认证器类别与认证要求 | <https://pages.nist.gov/800-63-4/sp800-63b.html> | SP 800-63B-4 |
