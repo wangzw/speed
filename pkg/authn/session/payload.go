@@ -32,17 +32,18 @@ var errCorrupt = errors.New("session: the stored payload is not one this module 
 // identity from that are not columns of their own. The identifier, account and
 // kind repeat the row's, which is how a payload moved onto another row is caught.
 type payload struct {
-	SID        string            `json:"sid"`
-	Account    string            `json:"account"`
-	Kind       string            `json:"kind"`
-	Methods    []authn.Method    `json:"methods"`
-	Assurance  authn.Assurance   `json:"assurance"`
-	IDPAssured bool              `json:"idp_assured,omitempty"`
-	AuthTime   time.Time         `json:"auth_time"`
-	Provider   string            `json:"provider,omitempty"`
-	Attributes map[string]string `json:"attributes,omitempty"`
-	Expires    time.Time         `json:"exp,omitzero"`
-	Idle       time.Time         `json:"idle,omitzero"`
+	SID         string            `json:"sid"`
+	Account     string            `json:"account"`
+	Kind        string            `json:"kind"`
+	Methods     []authn.Method    `json:"methods"`
+	Assurance   authn.Assurance   `json:"assurance"`
+	IDPAssured  bool              `json:"idp_assured,omitempty"`
+	AuthTime    time.Time         `json:"auth_time"`
+	Provider    string            `json:"provider,omitempty"`
+	Attributes  map[string]string `json:"attributes,omitempty"`
+	BoundTenant string            `json:"bound_tenant,omitempty"`
+	Expires     time.Time         `json:"exp,omitzero"`
+	Idle        time.Time         `json:"idle,omitzero"`
 }
 
 type jsonCodec struct{}

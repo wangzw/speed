@@ -106,6 +106,7 @@ func (p *product) entryOf(ctx context.Context, cs *cacheSet, row sessionRow, fre
 	e.status.AuthTime = pl.AuthTime
 	e.status.Provider = pl.Provider
 	e.status.Attributes = pl.Attributes
+	e.status.BoundTenant = pl.BoundTenant
 	e.status.Active = row.live(p.now()) && accountPermits(acct, row.CreatedAt)
 	if !e.status.Active {
 		e.status = inactive(e.status)
@@ -136,6 +137,9 @@ func rowPayload(row sessionRow) (payload, error) {
 		return payload{}, errCorrupt
 	}
 	if pl.SID != row.ID || pl.Account != row.AccountID || pl.Kind != row.Kind {
+		return payload{}, errCorrupt
+	}
+	if pl.Kind == string(authn.SessionBrowser) && pl.BoundTenant != "" {
 		return payload{}, errCorrupt
 	}
 	if model.CheckIDPAttributes(pl.Attributes) != nil {

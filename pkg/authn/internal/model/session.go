@@ -45,7 +45,8 @@ type NewSession struct {
 	// Client describes where the request came from.
 	Client ClientInfo
 	// BoundTenant is the tenant the session is restricted to; empty means not
-	// restricted.
+	// restricted. A browser session and one whose methods include client-secret
+	// must leave it empty, and a value that is set must be tenant-shaped.
 	BoundTenant string
 	AbsoluteTTL time.Duration // zero: the setting for the kind; non-zero may not exceed it
 }
@@ -119,7 +120,9 @@ type SessionStatus struct {
 	// CredentialID is the service secret the session stands for.
 	CredentialID string
 	// BoundTenant is the tenant the session is restricted to; empty means not
-	// restricted.
+	// restricted. Verification and refresh write it into the principal and the
+	// new tokens, and verification, with session checking on, refuses a token
+	// whose tenant claim differs from it.
 	BoundTenant string
 	// CreatedAt is when the session was created.
 	CreatedAt time.Time

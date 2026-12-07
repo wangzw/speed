@@ -21,11 +21,13 @@ import (
 // token alike.
 type Sessions interface {
 	// Create makes a browser or a token session. A service session is refused,
-	// and so is an attribute set beyond the bounds of SessionIDPAttributesMax and
-	// the constants beside it, or a payload over 8 KiB; each is
-	// ErrInvalidArgument. The expiry is computed here from the kind's settings.
-	// When the account would exceed the per-account limit, its least recently
-	// used browser or token session is revoked.
+	// and so are a browser session that names a bound tenant, a session whose
+	// methods include client-secret that names one, a bound tenant that is not
+	// tenant-shaped, an attribute set beyond the bounds of
+	// SessionIDPAttributesMax and the constants beside it, or a payload over
+	// 8 KiB; each is ErrInvalidArgument. The expiry is computed here from the
+	// kind's settings. When the account would exceed the per-account limit, its
+	// least recently used browser or token session is revoked.
 	Create(ctx context.Context, in NewSession) (Issued, error)
 	// Get reads a session row by its public identifier, a revoked or expired one
 	// included. A session that is not there is ErrSessionNotFound.

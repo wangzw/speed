@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"strings"
@@ -389,6 +390,46 @@ func TestARowWhosePayloadIsNotItsOwnAuthenticatesNobody(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestABrowserRowWhosePayloadCarriesABoundTenantAuthenticatesNobody checks that
+// a stored browser row whose payload carries a bound tenant is corrupt and
+// never authenticates.
+func TestABrowserRowWhosePayloadCarriesABoundTenantAuthenticatesNobody(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, d dialectCase) {
+		f := newFixture(t, d)
+		f.accounts.add(alice, nil)
+		issued := f.create(newBrowser(alice))
+		data := addPayloadKey(t, f.row(issued.ID).Data, "bound_tenant", "tenant-a")
+		f.exec("UPDATE "+tableName+" SET data = ? WHERE id = ?", data, string(issued.ID))
+		f.p.caches().forgetSession(issued.ID)
+
+		if got := outcomeOf(f.verify(issued.Token)); got.String() != "denied" {
+			t.Errorf("a browser payload with a bound tenant is %s, want denied", got)
+		}
+		if st := f.status(issued.ID); st.Active {
+			t.Error("the status of a browser payload with a bound tenant is active")
+		}
+	})
+}
+
+// addPayloadKey returns data with key set beside the fields the payload already holds.
+func addPayloadKey(t *testing.T, data, key string, value any) string {
+	t.Helper()
+	var doc map[string]any
+	noErr(t, json.Unmarshal([]byte(data), &doc))
+	values, ok := doc["values"].(map[string]any)
+	if !ok {
+		t.Fatalf("the stored document holds no values: %s", data)
+	}
+	pl, ok := values[payloadKey].(map[string]any)
+	if !ok {
+		t.Fatalf("the stored document holds no payload: %s", data)
+	}
+	pl[key] = value
+	b, err := json.Marshal(doc)
+	noErr(t, err)
+	return string(b)
 }
 
 func mustPayload(t *testing.T, pl payload) string {

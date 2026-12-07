@@ -81,7 +81,7 @@ type Sessions interface {
 
 | 方法 | 承诺 |
 |---|---|
-| `Create` | 建一个 `browser`、`token` 或 `workload` 种会话；`service` 种被拒绝，只经 `ForCredential` 建。`Issued.Token` 是秘密，只此一次交出：`browser` 种是 cookie 的值，其余种类为空。期限由 `Create` 统一计算（见“期限的计算”）。属性集越过根包规定的界限，或载荷超过 8 KiB，或 `browser` 种带了限定租户，拒绝写入。账户的 `browser` 与 `token` 种会话数超过 `max-per-account` 时，撤销该账户最久未使用的会话。 |
+| `Create` | 建一个 `browser`、`token` 或 `workload` 种会话；`service` 种被拒绝，只经 `ForCredential` 建。`Issued.Token` 是秘密，只此一次交出：`browser` 种是 cookie 的值，其余种类为空。期限由 `Create` 统一计算（见“期限的计算”）。属性集越过根包规定的界限，或载荷超过 8 KiB，或 `browser` 种带了限定租户，或方法集含 `client-secret` 时带了限定租户，拒绝写入：服务凭据不绑定租户。账户的 `browser` 与 `token` 种会话数超过 `max-per-account` 时，撤销该账户最久未使用的会话。 |
 | `Get` | 按公开标识读一行，含已撤销与已过期的行；没有则 `ErrSessionNotFound`。 |
 | `List` | 只含该账户活的 `browser` 与 `token` 种；`service` 与 `workload` 种不列出。 |
 | `RevocableSessions` | 交出该账户未撤销的 `browser` 与 `token` 行，条件是 `RevokeAccount` 的那一条。`except` 为空时读到的集合就是那条语句改动的集合，管理面的批量撤销读它正是为此；`except` 非空时它不扣掉那一个，读到的集合大于被改动的集合。已过期而未撤销的行在其中：那条语句会结束它，按行写审计的调用方因此得点名它。`service` 与 `workload` 种不在其内。 |
@@ -699,7 +699,7 @@ stateDiagram-v2
 | 账户快照的进程内缓存 `internal/acctcache`，供会话校验后端核对账户 | 已实现 | `pkg/authn/internal/acctcache/acctcache.go` `Cache`、`Epoch`、`PutIfEpoch`；`pkg/authn/session/cache.go` |
 | `CookieClearer` | 已实现 | `pkg/authn/session/sessions.go` `ClearCookie`；`pkg/authn/session.go` `CookieClearer` |
 | `workload` 种会话、授权码会话记下的客户端（`OAuthClient`）与列表里的客户端字段 | 未实现 | — |
-| 会话的限定租户：`NewSession.BoundTenant`、`SessionStatus.BoundTenant` 与载荷 | 未实现 | — |
+| 会话的限定租户：`NewSession.BoundTenant`、`SessionStatus.BoundTenant` 与载荷 | 已实现 | `pkg/authn/session/payload.go`（`payload.BoundTenant`）；`pkg/authn/session/sessions.go`（`Create`、`checkNew`）；`pkg/authn/session/status.go`（`entryOf`、`rowPayload`）；`pkg/authn/session/sessions_test.go`、`pkg/authn/session/verify_test.go`、`pkg/authn/session/routes_test.go` |
 | `service` 种：`ForCredential` 与 `RevokeCredential` | 已实现 | `pkg/authn/session/sessions.go` `ForCredential`、`RevokeCredential` |
 | `AccountLifecycle` 钩子与事件补偿订阅 | 已实现 | `pkg/authn/session/lifecycle.go` `AccountDisabled`、`AccountEnabled`、`AccountDeleted`、`ServiceSecretRevoked`；`pkg/authn/session/lifecycle_test.go` |
 | 自助路由 `B/session`、`B/logout`、`B/sessions` | 已实现 | `pkg/authn/session/routes.go` |

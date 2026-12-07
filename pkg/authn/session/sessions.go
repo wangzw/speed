@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -62,16 +63,17 @@ func (p *product) Create(ctx context.Context, in authn.NewSession) (authn.Issued
 	now := p.now()
 	id := authn.SessionID(event.NewID())
 	pl := payload{
-		SID:        string(id),
-		Account:    string(in.Account),
-		Kind:       string(in.Kind),
-		Methods:    in.Methods,
-		Assurance:  in.Assurance,
-		IDPAssured: in.IDPAssured,
-		AuthTime:   clock.UTC(in.AuthTime),
-		Provider:   in.Provider,
-		Attributes: in.Attributes,
-		Expires:    now.Add(ttl),
+		SID:         string(id),
+		Account:     string(in.Account),
+		Kind:        string(in.Kind),
+		Methods:     in.Methods,
+		Assurance:   in.Assurance,
+		IDPAssured:  in.IDPAssured,
+		AuthTime:    clock.UTC(in.AuthTime),
+		Provider:    in.Provider,
+		Attributes:  in.Attributes,
+		BoundTenant: in.BoundTenant,
+		Expires:     now.Add(ttl),
 	}
 	if in.Kind == authn.SessionBrowser {
 		pl.Idle = now.Add(tm.idle)
@@ -144,6 +146,17 @@ func checkNew(in authn.NewSession) error {
 	}
 	if err := checkProvider(in.Provider); err != nil {
 		return err
+	}
+	if in.BoundTenant != "" {
+		if in.Kind == authn.SessionBrowser {
+			return fmt.Errorf("%w: a browser session cannot be bound to a tenant", authn.ErrInvalidArgument)
+		}
+		if slices.Contains(in.Methods, authn.MethodClientSecret) {
+			return fmt.Errorf("%w: a service credential cannot be bound to a tenant", authn.ErrInvalidArgument)
+		}
+		if !model.TenantShaped(in.BoundTenant) {
+			return fmt.Errorf("%w: the bound tenant is not tenant-shaped", authn.ErrInvalidArgument)
+		}
 	}
 	if in.IDPAssured && (in.Assurance != authn.AssuranceMulti || in.Provider == "") {
 		return fmt.Errorf("%w: an IdP's multi-factor declaration needs the multi-factor level and a provider", authn.ErrInvalidArgument)

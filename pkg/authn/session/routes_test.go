@@ -125,6 +125,41 @@ func TestTheListingShowsTheCallersSessions(t *testing.T) {
 	}
 }
 
+// TestTheListingAndSessionInfoDoNotShowTheBoundTenant checks that neither the
+// listing nor SessionInfo shows a session's bound tenant.
+func TestTheListingAndSessionInfoDoNotShowTheBoundTenant(t *testing.T) {
+	f := newFixture(t, dialects[0])
+	f.accounts.add(alice, nil)
+	in := newToken1(alice)
+	in.BoundTenant = "tenant-a"
+	issued := f.create(in)
+	f.mounter.As(authntest.WithAccount(alice), authntest.WithSession(issued.ID))
+
+	rec := get(t, f, "/api/v1/auth/sessions")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if body := rec.Body.String(); strings.Contains(body, "tenant-a") || strings.Contains(body, "bound_tenant") {
+		t.Errorf("the listing shows the bound tenant:\n%s", body)
+	}
+
+	info, err := f.p.Get(context.Background(), issued.ID)
+	noErr(t, err)
+	raw, err := json.Marshal(info)
+	noErr(t, err)
+	if strings.Contains(string(raw), "tenant-a") || strings.Contains(string(raw), "bound_tenant") {
+		t.Errorf("SessionInfo shows the bound tenant: %s", raw)
+	}
+
+	list, err := f.p.List(context.Background(), alice)
+	noErr(t, err)
+	raw, err = json.Marshal(list)
+	noErr(t, err)
+	if strings.Contains(string(raw), "tenant-a") || strings.Contains(string(raw), "bound_tenant") {
+		t.Errorf("List shows the bound tenant: %s", raw)
+	}
+}
+
 // Logout revokes the session the request carries and clears the cookie.
 func TestLogoutRevokesTheCallersSession(t *testing.T) {
 	f := newFixture(t, dialects[0])

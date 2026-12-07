@@ -83,6 +83,16 @@ func TestCreateRefusesWhatASessionIsNotMadeFrom(t *testing.T) {
 		"a period past the setting": func(in *authn.NewSession) {
 			in.AbsoluteTTL = defaults.AbsoluteTimeout + time.Second
 		},
+		"a bound browser session": func(in *authn.NewSession) { in.BoundTenant = "tenant-a" },
+		"a malformed bound tenant on a token session": func(in *authn.NewSession) {
+			in.Kind, in.BoundTenant = authn.SessionToken, "a b"
+		},
+		"a control character in the bound tenant": func(in *authn.NewSession) {
+			in.Kind, in.BoundTenant = authn.SessionToken, "a\tb"
+		},
+		"a client-secret session with a bound tenant": func(in *authn.NewSession) {
+			in.Kind, in.Methods, in.BoundTenant = authn.SessionToken, []authn.Method{authn.MethodClientSecret}, "tenant-a"
+		},
 	}
 	for name, mutate := range bad {
 		t.Run(name, func(t *testing.T) {
@@ -97,6 +107,35 @@ func TestCreateRefusesWhatASessionIsNotMadeFrom(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestATokenSessionCarriesItsBoundTenant checks that a token session created
+// with a bound tenant returns it from Status and StatusFresh, and that an
+// inactive status carries it empty.
+func TestATokenSessionCarriesItsBoundTenant(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, d dialectCase) {
+		f := newFixture(t, d)
+		f.accounts.add(alice, nil)
+		in := newToken1(alice)
+		in.BoundTenant = "tenant-a"
+		issued := f.create(in)
+
+		if st := f.status(issued.ID); st.BoundTenant != "tenant-a" {
+			t.Errorf("Status carries the bound tenant %q, want tenant-a", st.BoundTenant)
+		}
+		st, err := f.p.StatusFresh(context.Background(), issued.ID)
+		noErr(t, err)
+		if st.BoundTenant != "tenant-a" {
+			t.Errorf("StatusFresh carries the bound tenant %q, want tenant-a", st.BoundTenant)
+		}
+
+		f.disable(alice)
+		st, err = f.p.StatusFresh(context.Background(), issued.ID)
+		noErr(t, err)
+		if st.Active || st.BoundTenant != "" {
+			t.Errorf("an inactive status carries %+v, want no bound tenant", st)
+		}
+	})
 }
 
 // the period of a session follows its kind, the caller's request and the SSO
