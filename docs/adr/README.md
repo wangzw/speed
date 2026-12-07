@@ -389,6 +389,7 @@
 | [多副本靠有时限的认领分摊一张作业表，至少一次、不选主、只做数据库后端](adr-jobs-claim.md) |
 | [周期调度靠窗口幂等键收敛，声明按租户经名册展开，取材域取参与集](adr-jobs-schedule.md) |
 | [作业进入终态时发事件，发布义务记在作业行自己身上，事件总线因此是可选依赖](adr-jobs-terminal-event.md) |
+| [在调用方事务里入队的接口单列一个接口包，由 jobs.db 交付](adr-jobs-transactional-enqueue.md) |
 
 ## 通知
 

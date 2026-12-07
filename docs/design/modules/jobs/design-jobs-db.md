@@ -8,7 +8,7 @@
 
 `jobs.db` 交付**跨副本的持久作业队列**与**handler 登记接口**：`Queue`（提交、查询、取消）与 `Handlers`（登记执行者）两个接口、一张作业表 `jobs`，以及把到期作业认领、执行、结清的驱动器。提交方经 `Queue.Enqueue` 在一个租户的上下文里落一行作业；每个副本的若干执行协程从这张表认领到期的行，经 `tenant.Catalog.Enter` 进入该行的租户，把行交给按 `Type` 登记的 `Handler` 执行，再按结果结清那一行：成功、按退避重试或进入死信。作业因此至少执行一次；多副本之间靠有时限的认领分摊同一张表，不选主、不引入中间件（[ADR-jobs-claim](../../../adr/adr-jobs-claim.md)）。
 
-`Queue` 与 `Handlers` 都由本模块**排他交付**：一个进程里恰好一个队列。根包 `pkg/jobs` 是接口包与公共类型，不登记模块；本子包登记模块 `jobs.db`，配置命名空间取同一个取值（[ADR-jobs-packaging](../../../adr/adr-jobs-packaging.md)）。
+`Queue` 与 `Handlers` 都由本模块**排他交付**：一个进程里恰好一个队列。根包 `pkg/jobs` 是接口包与公共类型，不登记模块；本子包登记模块 `jobs.db`，配置命名空间取同一个取值（[ADR-jobs-packaging](../../../adr/adr-jobs-packaging.md)）。本模块还排他交付接口包 `pkg/jobs/txqueue` 的 `Queue`：提交方在自己的事务里写下作业行，作业随它提交或回滚（[ADR-jobs-transactional-enqueue](../../../adr/adr-jobs-transactional-enqueue.md)）。
 
 ### 非职责
 
@@ -29,7 +29,8 @@
 | 登记单元 | 模块名 | 交付 | 排他 | 构造期依赖 |
 |---|---|---|---|---|
 | 接口包 `pkg/jobs` | 不登记 | `Queue`、`Handlers`、`Handler`、`Task`、`Job`、`Result`、`Schedule`、`Status`、`Priority`、`ProgressFn`、`EnqueueOption` 及哨兵 | — | — |
-| 子包 `pkg/jobs/db` | `jobs.db` | `(*jobs.Queue)(nil)` 与 `(*jobs.Handlers)(nil)` | 两者都排他 | 必需 `(*db.Database)(nil)`、`(*tenant.Catalog)(nil)`；可选 `(*event.Bus)(nil)`、`(*settings.Store)(nil)`、`(*log.Logger)(nil)` |
+| 接口包 `pkg/jobs/txqueue` | 不登记 | `Queue`、`ErrNoTransaction`、`ErrOtherDatabase` | — | — |
+| 子包 `pkg/jobs/db` | `jobs.db` | `(*jobs.Queue)(nil)`、`(*jobs.Handlers)(nil)` 与 `(*txqueue.Queue)(nil)` | 三者都排他 | 必需 `(*db.Database)(nil)`、`(*tenant.Catalog)(nil)`；可选 `(*event.Bus)(nil)`、`(*settings.Store)(nil)`、`(*log.Logger)(nil)` |
 
 ### 交付的功能
 
@@ -70,6 +71,28 @@ type Handler interface {
 - **`Start` 之后登记以 `ErrHandlerSetFrozen` 拒绝。** 执行期间的 handler 集不再变化。
 - **`Registered` 列出已登记的类型名。** 它返回一份只读的类型名切片，供使用方在 `Start` 校验自己的声明类型已登记。
 
+```go
+// 功能标识为 (*txqueue.Queue)(nil)。
+type Queue interface {
+    Enqueue(tx *gorm.DB, t jobs.Task, opts ...jobs.EnqueueOption) (jobs.JobID, error)
+}
+```
+
+取用写作 `core.Resolve[txqueue.Queue](reg)`，依赖声明写作 `core.Requirement{Token: (*txqueue.Queue)(nil)}`。`txqueue.Queue` 的契约，约束的主体是本模块交付的这一个 `txqueue.Queue`：
+
+- **作业行写在 `tx` 自己的会话上、在 `tx` 的上下文下。** `tx` 是交付句柄上一个事务的会话：`Transaction` 交给闭包的那个，`Begin` 返回的那个，在经 `db.Connection` 钉住的会话上开的事务同样可以。这一行随调用方自己的语句一同提交或回滚，不另取连接。
+
+  | 交给 `Enqueue` 的会话 | 结果 |
+  |---|---|
+  | 交付句柄上的一个事务 | 写入一行，调用方提交之后可被认领 |
+  | 交付句柄本身，或由它派生、不在事务中的会话 | `ErrNoTransaction`，什么都不写 |
+  | `Open` 自建的连接、宿主自建的句柄、别的装配的句柄上的事务 | `ErrOtherDatabase`，什么都不写 |
+
+  是否在事务中、是不是交付的库，判据与事件发件箱的 `Stage` 相同：前者按 GORM 自己的判断，后者按事务出自的连接池（见 [outbox](../event/design-event-outbox.md)）。
+- **租户取自 `tx` 的上下文。** 上下文里没有租户时以 `tenant.ErrNoTenantInContext` 拒绝，什么都不写。
+- **其余语义与 `jobs.Queue.Enqueue` 相同。** 格式校验、`ErrNoHandler`、`ErrNotRunning`、选项的应用次序与缺省值都照上文；读时钟、写行与幂等冲突后读回既有作业，都经 `tx` 发出。
+- **写行失败时返回的错误包着数据库的错误。** PostgreSQL 上这之后事务提交不了，调用方回滚，改动与作业都不发生。
+
 `Job`、`Task`、`Result`、`JobID`、`Status`、`Priority`、`ProgressFn` 与 `EnqueueOption` 的结构由 [design-jobs](design-jobs.md) 的接口契约给出；本模块交付的实现按它们的语义填值。
 
 ### 宿主可见的接口
@@ -92,6 +115,7 @@ type Handler interface {
 ### 对外接口
 
 - `Queue`、`Handlers`、`Handler`、`Task`、`Job`、`Result`、`Schedule`、`Status`、`Priority`、`ProgressFn`、`EnqueueOption` 与根包的哨兵是根包对调用方的接口，本模块交付的实现的语义与之一致。加方法、改签名或改字段名，对实现这些接口的模块与取用它们的调用方都是不兼容变更。
+- `txqueue.Queue`、`ErrNoTransaction` 与 `ErrOtherDatabase` 是接口包 `pkg/jobs/txqueue` 对调用方的接口，“作业行随调用方的事务提交或回滚”同属接口。
 - **表 `jobs` 属于本模块，宿主不读写它。** 它的列供运维查看积压、重试与死信，不在对外接口内。
 - **宿主可见的接口**：模块名 `jobs.db`、配置与设置的命名空间 `jobs.db` 与其中的输入项与设置项，改动它们是宿主可见的破坏性变更。设置项是 `poll-interval`、`claim-batch`、`lease`、`retry-base`、`retry-max`；配置项是 `workers`、`shutdown-grace`。
 - **事件类型名**：`jobs.job.succeeded`、`jobs.job.dead_letter`、`jobs.job.cancelled` 是发布方与订阅方之间的接口，改名改变订阅方的配置。
@@ -104,6 +128,8 @@ type Handler interface {
 | `ErrInvalidTask` | `pkg/jobs` | `Task` 的格式不合法（`Type` 为空） |
 | `ErrNoHandler` | `pkg/jobs` | `Enqueue` 遇一个没有已登记 handler 的 `Type`，拒绝且不写行 |
 | `ErrNotRunning` | `pkg/jobs` | 队列未在运行：`Start` 之前或 `Stop` 之后 |
+| `ErrNoTransaction` | `pkg/jobs/txqueue` | 交给事务内入队的会话不在事务中 |
+| `ErrOtherDatabase` | `pkg/jobs/txqueue` | 交给事务内入队的事务不出自交付句柄的连接池 |
 | `ErrInvalidConfig` | `pkg/jobs/db` | 本模块的某个配置项取值超出队列可运行的范围，`Prepare` 拒绝并点名那一项 |
 | `ErrInvalidHandler` | `pkg/jobs/db` | `Register` 收到 `nil` 或 `Type()` 为空的 handler |
 | `ErrDuplicateHandler` | `pkg/jobs/db` | `Register` 遇一个已被别的 handler 登记的类型 |
@@ -120,6 +146,7 @@ type Handler interface {
 | `pkg/config` | 声明本模块的配置项 |
 | `pkg/settings` | 可选：声明并读取五个运行期调参 |
 | `pkg/jobs` | 根包：接口、公共类型与哨兵 |
+| `pkg/jobs/txqueue` | 接口包：事务内入队的接口与它的哨兵 |
 | `pkg/db` | 作业表所在之处、迁移集、方言与交付句柄 |
 | `pkg/tenant` | 租户列（`tenant.Model`）、`Catalog.Enter`、`FromContext` |
 | `pkg/event` | 可选：终态事件 |
@@ -191,7 +218,7 @@ stateDiagram-v2
 
 **作业表 `jobs`**，一行一条作业。**行模型由本模块持有**（未导出的 `job`），它内嵌 `tenant.Model`：租户列 `tenant_id` 由此落下，本模块的模型语句据它填列与过滤。根包的 `Job` 是这张表的一行在调用方一侧的**只读视图**，不带租户字段。
 
-**全部时刻列是 epoch 毫秒的整数**（PostgreSQL `BIGINT`、SQLite `INTEGER`）：认领、结清与租约到期都是原生 SQL 算术，两个方言对时间戳字面量的拼写不同而整数相同，整数因而是在两个方言上一条语句判定“到点”与“持有到何时”的形态（形态照 `pkg/event/outbox/relay` 的迁移）。认领循环的每条语句读数据库自己的时钟（`pkg/jobs/db/statements.go` 的 `statements.now`），多副本的执行协程因此按同一个时钟判断到期与认领；`Enqueue` 写行时读提交方进程的时钟（`pkg/jobs/db/store.go` 的 `Enqueue` 里的 `time.Now`），那是经模型的一次单行写入。
+**全部时刻列是 epoch 毫秒的整数**（PostgreSQL `BIGINT`、SQLite `INTEGER`）：认领、结清与租约到期都是原生 SQL 算术，两个方言对时间戳字面量的拼写不同而整数相同，整数因而是在两个方言上一条语句判定“到点”与“持有到何时”的形态（形态照 `pkg/event/outbox/relay` 的迁移）。认领循环的每条语句读数据库自己的时钟（`pkg/jobs/db/statements.go` 的 `statements.now`），多副本的执行协程因此按同一个时钟判断到期与认领；`Enqueue` 写行之前也先向数据库读一次时钟（`pkg/jobs/db/store.go` 的 `nowMilli`），再经模型写下一行，入队时刻与认领时刻因此出自同一个时钟。事务内入队的这次读经调用方的 `tx` 发出。
 
 | 列 | 含义 |
 |---|---|
@@ -312,6 +339,10 @@ handler 返回错误，或执行上下文到期，都是本次执行失败：`at
 | `Task.Type` 为空 | `ErrInvalidTask`，不写行 |
 | `Task.Type` 没有已登记的 handler | `ErrNoHandler`，不写行 |
 | 幂等键已被占用 | 返回既有作业的 `JobID`，不新建、不报错 |
+| 事务内入队的会话不在事务中 | `ErrNoTransaction`，什么都不写 |
+| 事务内入队的事务不出自交付句柄的连接池 | `ErrOtherDatabase`，什么都不写 |
+| 事务内入队写行失败 | 返回包着数据库错误的错误；PostgreSQL 上调用方的事务随之提交不了 |
+| 事务内入队之后调用方回滚 | 作业行随之撤销，不会被认领 |
 | `Get`／`Cancel` 点名未知 id、他人的 id、不可见的行 | `ErrJobNotFound`（相同，不泄露存在性） |
 | 队列未在运行 | `ErrNotRunning` |
 | 本模块的输入项取值超出可运行范围（间隔、计数或时长非正，退避上限低于起点） | `Prepare` 以 `ErrInvalidConfig` 拒绝，点名那一项与取值 |
@@ -347,7 +378,9 @@ handler 返回错误，或执行上下文到期，都是本次执行失败：`at
 - **认领是一次语句，执行在事务之外。** 认领写完 `claimed_by` 与 `claim_expires_at` 即返回，执行不持任何事务与连接，handler 需要事务就自己开。结清是另一次语句，以 `claimed_by` 为条件，认领已被接手的行结清命中 0 行。
 - **本模块自己的每条语句有上限**，停止应答的数据库拖住一轮而不是拖住整个队列，形态照 `pkg/event/outbox/relay` 的语句上界。
 - **SQLite 文件库上，另一条连接上开着的事务让认领、结清与交还等待。** 这几条是另一条连接上的写入；等满忙等时限即以 `SQLITE_BUSY` 失败，认领失败按读表失败处置，行不动（见 [db](../design-db.md) 的并发与事务边界）。
-- **`Enqueue` 的单行写入与唯一索引一起做幂等。** 两个并发提交带同一个幂等键，一行插入成功，另一行在唯一索引上冲突后读回既有作业的 `JobID` 并返回，不新建第二行。
+- **`Enqueue` 的单行写入与唯一索引一起做幂等。** 两个并发提交带同一个幂等键，一行插入成功，另一行在唯一索引上冲突后读回既有作业的 `JobID` 并返回，不新建第二行。事务内入队时，先占住这个键的若是另一个尚未结束的事务，PostgreSQL 上本次插入等那个事务结束：它回滚，本次写入自己的一行；它提交，读已提交级别下本次读回它的作业，可重复读及以上级别下本次以序列化失败报出，由调用方处置。
+- **事务内入队在调用方的事务里、调用方的连接上进行**，不取别的连接。SQLite 上这一行要的写锁与事务里的其他写入同一把；事务以 `IMMEDIATE` 开启时开启处就拿到这把锁，定位符让事务以 `DEFERRED` 开启、事务先读后写而写锁在别的连接手里时，这一行当即以 `SQLITE_BUSY` 失败，由调用方处置（见 [db](../design-db.md) 的并发与事务边界）。
+- **只开一条连接的库上，事务内入队的调用方持有那条连接时，认领循环等它结束。** 认领要一条连接，等的是调用方提交或回滚；那段时间里本副本不认领任何作业，调用方的事务不因此受阻。
 - **执行协程的上下文不随驱动的取消而结束**：宿主一开始停机，驱动的上下文就被取消，早于任何模块的 `Stop`，而执行协程运行到本模块自己的 `Stop` 为止。
 
 ## 扩展点
@@ -361,6 +394,7 @@ handler 返回错误，或执行上下文到期，都是本次执行失败：`at
 | 能力 | 状态 | 代码 |
 |---|---|---|
 | `Queue` 实现（`Enqueue`、`Get`、`Cancel`） | 已实现 | `pkg/jobs/db/store.go` `Enqueue`、`Get`、`Cancel` |
+| `txqueue.Queue` 实现（事务内入队） | 未实现 | — |
 | `Handlers` 登记接口与 handler 集 | 已实现 | `pkg/jobs/db/jobs.go` `Register`、`Registered`、`handlerOf` |
 | 作业表、迁移集与幂等唯一索引 | 已实现 | `pkg/jobs/db/statements.go` `tableName`、`build`；`pkg/jobs/db/migrations` |
 | 一轮认领、执行、结清 | 已实现 | `pkg/jobs/db/loop.go` `pass`、`claim`、`execute`、`settle` |
