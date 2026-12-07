@@ -16,18 +16,19 @@ import (
 // caller. Whether a request has an identity is told by From's second result,
 // never by the key being non-empty.
 type Identity struct {
-	account    model.AccountID
-	actor      model.AccountID // empty means the same as account
-	session    model.SessionID
-	methods    []model.Method
-	assurance  model.Assurance
-	fromIDP    bool
-	authTime   time.Time
-	backend    string
-	challenge  string
-	scope      string
-	provider   string
-	attributes map[string]string
+	account     model.AccountID
+	actor       model.AccountID // empty means the same as account
+	session     model.SessionID
+	methods     []model.Method
+	assurance   model.Assurance
+	fromIDP     bool
+	authTime    time.Time
+	backend     string
+	challenge   string
+	scope       string
+	boundTenant string
+	provider    string
+	attributes  map[string]string
 }
 
 // New makes an identity from a principal, storing it as it is and settling
@@ -35,18 +36,19 @@ type Identity struct {
 // and nothing a backend hands over may reach them. The principal is copied.
 func New(p model.Principal, backend, challenge string) Identity {
 	return Identity{
-		account:    p.Account,
-		actor:      p.Actor,
-		session:    p.Session,
-		methods:    slices.Clone(p.Methods),
-		assurance:  p.Assurance,
-		fromIDP:    p.IDPAssured,
-		authTime:   p.AuthTime,
-		backend:    backend,
-		challenge:  challenge,
-		scope:      p.Scope,
-		provider:   p.Provider,
-		attributes: maps.Clone(p.Attributes),
+		account:     p.Account,
+		actor:       p.Actor,
+		session:     p.Session,
+		methods:     slices.Clone(p.Methods),
+		assurance:   p.Assurance,
+		fromIDP:     p.IDPAssured,
+		authTime:    p.AuthTime,
+		backend:     backend,
+		challenge:   challenge,
+		scope:       p.Scope,
+		boundTenant: p.BoundTenant,
+		provider:    p.Provider,
+		attributes:  maps.Clone(p.Attributes),
 	}
 }
 
@@ -99,6 +101,10 @@ func (i Identity) Challenge() string { return i.challenge }
 // Scope is the tenant an impersonation is confined to. The second result is
 // false when the request is not an impersonation.
 func (i Identity) Scope() (string, bool) { return i.scope, i.scope != "" }
+
+// BoundTenant is the tenant an access token was restricted to at issuance. The
+// second result is false when the token is unrestricted.
+func (i Identity) BoundTenant() (string, bool) { return i.boundTenant, i.boundTenant != "" }
 
 // Provider is the enterprise SSO provider the identity came through, empty when
 // none did.

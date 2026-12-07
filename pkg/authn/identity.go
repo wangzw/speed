@@ -13,9 +13,10 @@ import (
 // authentication methods, the assurance level and whether it is an IdP's
 // declaration, the time of the last interactive authentication, the name of
 // the backend that verified the credential, the scheme name a
-// re-authentication challenge uses, the impersonation scope, the enterprise SSO
-// provider, and a bounded attribute set. Backend and Challenge are stamped by
-// the gateway and come from nothing a backend handed over.
+// re-authentication challenge uses, the impersonation scope, the bound tenant,
+// the enterprise SSO provider, and a bounded attribute set. Backend and
+// Challenge are stamped by the gateway and come from nothing a backend handed
+// over.
 //
 // Its methods are:
 //
@@ -31,6 +32,7 @@ import (
 //	Backend() string
 //	Challenge() string
 //	Scope() (string, bool)            the tenant an impersonation is confined to
+//	BoundTenant() (string, bool)      the tenant an access token is restricted to
 //	Provider() string
 //	Attribute(key string) (string, bool)
 //	Attributes() map[string]string    a copy

@@ -353,9 +353,13 @@ field comments before writing a backend.
   totals of an identity's attribute set and the longest key and value an entry
   may have are not copied: it reads them from `internal/model/bounds.go`, and
   `gate/attribute_bounds_test.go` holds the exit check's own constants equal to
-  them. The other shapes and bounds it restates, the method count, the account
-  format, the backend name and the provider's UUID text, are a second copy of the
-  gateway's, and a change to one is a change to the other;
+  them. The shape of a tenant identifier is shared the same way: the
+  impersonation scope and the bound tenant are both held to
+  `model.TenantShaped` in `internal/model/tenant.go`, by `Context` and by the
+  exit check alike, so it is no second copy. The other shapes and bounds it
+  restates, the method count, the account format, the backend name and the
+  provider's UUID text, are a second copy of the gateway's, and a change to one
+  is a change to the other;
   `TestAuthntestAndTheExitCheckAgreeOnEveryShapeAndBound` in
   `gate/exitcheck_parity_test.go` is the only thing that holds those two
   together. A `testing.TB` is no barrier to

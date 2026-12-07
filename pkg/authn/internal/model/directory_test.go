@@ -277,7 +277,7 @@ func fullNewSession() NewSession {
 	return NewSession{
 		Account: "a", Kind: SessionBrowser, Methods: []Method{MethodPassword, MethodTOTP}, Assurance: AssuranceMulti,
 		IDPAssured: true, AuthTime: at, Provider: "p", Attributes: map[string]string{"idp.k": "v"},
-		Client: ClientInfo{IP: "192.0.2.1", UserAgent: "ua"}, AbsoluteTTL: time.Hour,
+		Client: ClientInfo{IP: "192.0.2.1", UserAgent: "ua"}, BoundTenant: "tenant-a", AbsoluteTTL: time.Hour,
 	}
 }
 
@@ -285,7 +285,7 @@ func fullSessionStatus() SessionStatus {
 	return SessionStatus{
 		Active: true, Account: "a", Kind: SessionToken, Methods: []Method{MethodPassword}, Assurance: AssuranceSingle,
 		IDPAssured: true, AuthTime: at, Provider: "p", Attributes: map[string]string{"idp.k": "v"},
-		ImpersonationID: "i", CredentialID: "c", CreatedAt: at, ExpiresAt: at,
+		ImpersonationID: "i", CredentialID: "c", BoundTenant: "tenant-a", CreatedAt: at, ExpiresAt: at,
 	}
 }
 
@@ -296,7 +296,7 @@ func fullElevation() Elevation {
 func fullIssueToken() IssueToken {
 	return IssueToken{
 		Account: "a", Actor: "b", Session: "s", Methods: []Method{MethodPassword}, Assurance: AssuranceSingle,
-		AuthTime: at, ImpersonationID: "i", Scope: "t", ClientID: "c", TTL: time.Minute,
+		AuthTime: at, ImpersonationID: "i", Scope: "t", BoundTenant: "tenant-a", ClientID: "c", TTL: time.Minute,
 	}
 }
 

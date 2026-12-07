@@ -62,19 +62,20 @@ var (
 
 // spec is what the options write into before Context builds the identity.
 type spec struct {
-	account    authn.AccountID
-	actor      authn.AccountID
-	session    authn.SessionID
-	methods    []authn.Method
-	assurance  authn.Assurance
-	idpAssured bool
-	authTime   time.Time
-	backend    string
-	challenge  string
-	provider   string
-	scope      string
-	attributes map[string]string
-	access     authn.Access
+	account     authn.AccountID
+	actor       authn.AccountID
+	session     authn.SessionID
+	methods     []authn.Method
+	assurance   authn.Assurance
+	idpAssured  bool
+	authTime    time.Time
+	backend     string
+	challenge   string
+	provider    string
+	scope       string
+	boundTenant string
+	attributes  map[string]string
+	access      authn.Access
 }
 
 // Option sets one field of the identity Context builds, or the access level.
@@ -135,6 +136,11 @@ func WithProvider(id string) Option { return func(s *spec) { s.provider = id } }
 // without it: a scope belongs to an impersonation.
 func WithScope(tenant string) Option { return func(s *spec) { s.scope = tenant } }
 
+// WithBoundTenant sets the identity's bound tenant: the tenant identifier an
+// access token was restricted to at issuance. It is non-empty, with no white
+// space or control character, and fails the test combined with WithActor.
+func WithBoundTenant(tenant string) Option { return func(s *spec) { s.boundTenant = tenant } }
+
 // WithAttributes sets the read-only attribute set, copied. Keys are
 // [a-z0-9][a-z0-9._-]{0,63} and values valid UTF-8 of at most 256 bytes, at most
 // 32 entries and 4 KiB together; the reserved idp. and authn. prefixes are not checked.
@@ -174,16 +180,17 @@ func Context(t testing.TB, ctx context.Context, opts ...Option) context.Context 
 	}
 
 	id := identity.New(model.Principal{
-		Account:    s.account,
-		Actor:      s.actor,
-		Session:    s.session,
-		Methods:    s.methods,
-		Assurance:  s.assurance,
-		IDPAssured: s.idpAssured,
-		AuthTime:   s.authTime,
-		Scope:      s.scope,
-		Provider:   s.provider,
-		Attributes: s.attributes,
+		Account:     s.account,
+		Actor:       s.actor,
+		Session:     s.session,
+		Methods:     s.methods,
+		Assurance:   s.assurance,
+		IDPAssured:  s.idpAssured,
+		AuthTime:    s.authTime,
+		Scope:       s.scope,
+		BoundTenant: s.boundTenant,
+		Provider:    s.provider,
+		Attributes:  s.attributes,
 	}, s.backend, s.challenge)
 	return identity.WithAccess(identity.With(ctx, id), s.access)
 }
@@ -241,8 +248,16 @@ func (s *spec) check() error {
 	if s.authTime.IsZero() {
 		return errors.New("the time of authentication is the zero time")
 	}
-	if s.scope != "" && !isTenantShape(s.scope) {
+	if s.scope != "" && !model.TenantShaped(s.scope) {
 		return errors.New("the scope is not the shape of a tenant identifier")
+	}
+	if s.boundTenant != "" {
+		if s.actor != "" {
+			return errors.New("WithBoundTenant with WithActor: an impersonation is not bound to a tenant")
+		}
+		if !model.TenantShaped(s.boundTenant) {
+			return errors.New("the bound tenant is not the shape of a tenant identifier")
+		}
 	}
 	if s.provider != "" && !uuidText.MatchString(s.provider) {
 		return errors.New("the provider is not UUID text")
@@ -324,10 +339,6 @@ func challengeScheme(v string) bool {
 		}
 	}
 	return true
-}
-
-func isTenantShape(v string) bool {
-	return strings.IndexFunc(v, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) < 0
 }
 
 func checkAttributes(m map[string]string) error {

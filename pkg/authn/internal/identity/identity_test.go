@@ -85,6 +85,21 @@ func TestScope(t *testing.T) {
 	}
 }
 
+// checks that the bound tenant is reported, and empty when there is none.
+func TestBoundTenant(t *testing.T) {
+	if b, ok := identity.New(principal(), "b", "c").BoundTenant(); ok || b != "" {
+		t.Errorf("BoundTenant() = %q, %v on an unrestricted identity; want empty, false", b, ok)
+	}
+	p := principal()
+	p.BoundTenant = "tenant-a"
+	if b, ok := identity.New(p, "b", "c").BoundTenant(); !ok || b != "tenant-a" {
+		t.Errorf("BoundTenant() = %q, %v on an identity bound to tenant-a; want tenant-a, true", b, ok)
+	}
+	if b, ok := (identity.Identity{}).BoundTenant(); ok || b != "" {
+		t.Errorf("BoundTenant() = %q, %v on the zero identity; want empty, false", b, ok)
+	}
+}
+
 // TestFieldsAreTheOnesStamped checks that fields are the ones stamped.
 func TestFieldsAreTheOnesStamped(t *testing.T) {
 	p := principal()

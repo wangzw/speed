@@ -132,6 +132,11 @@ func TestEachOptionIsReadBackThroughTheRootPackage(t *testing.T) {
 			func(i authn.Identity, _ authn.Access) any { s, _ := i.Scope(); return s }, "tenant-b",
 		},
 		{
+			"bound tenant",
+			[]authntest.Option{authntest.WithBoundTenant("tenant-b")},
+			func(i authn.Identity, _ authn.Access) any { s, _ := i.BoundTenant(); return s }, "tenant-b",
+		},
+		{
 			"attribute",
 			[]authntest.Option{authntest.WithAttributes(map[string]string{"region": "eu"})},
 			func(i authn.Identity, _ authn.Access) any { v, _ := i.Attribute("region"); return v }, "eu",
@@ -224,6 +229,9 @@ func TestUnsaidFieldsTakeTheDocumentedDefaults(t *testing.T) {
 	}
 	if scope, ok := id.Scope(); ok || scope != "" {
 		t.Errorf("the default identity is confined to the scope %q", scope)
+	}
+	if bound, ok := id.BoundTenant(); ok || bound != "" {
+		t.Errorf("the default identity is bound to the tenant %q", bound)
 	}
 	if got := id.Attributes(); got == nil || len(got) != 0 {
 		t.Errorf("the default attributes are %v, want an empty set that can be written into", got)
@@ -364,6 +372,9 @@ func TestACombinationTheGatewayWouldRefuseFailsTheTest(t *testing.T) {
 		{"a scope with a tab", append([]authntest.Option{authntest.WithActor("acct-admin"), authntest.WithSession(sessionID)}, authntest.WithScope("tenant\ta")), "scope"},
 		{"a scope with a line feed", append([]authntest.Option{authntest.WithActor("acct-admin"), authntest.WithSession(sessionID)}, authntest.WithScope("tenant\na")), "scope"},
 		{"a scope with a NUL", append([]authntest.Option{authntest.WithActor("acct-admin"), authntest.WithSession(sessionID)}, authntest.WithScope("tenant\x00a")), "scope"},
+		{"a bound tenant with a space", []authntest.Option{authntest.WithBoundTenant("tenant a")}, "bound tenant"},
+		{"a bound tenant with a control character", []authntest.Option{authntest.WithBoundTenant("tenant\x00a")}, "bound tenant"},
+		{"a bound tenant beside an actor", append([]authntest.Option{authntest.WithActor("acct-admin"), authntest.WithBoundTenant("tenant-b")}, actorOK...), "WithBoundTenant"},
 		{"an attribute key of 65 bytes", []authntest.Option{authntest.WithAttributes(map[string]string{strings.Repeat("k", 65): "v"})}, "key"},
 		{"an attribute key that starts with a dot", []authntest.Option{authntest.WithAttributes(map[string]string{".k": "v"})}, "key"},
 		{"attributes of 4097 bytes together", []authntest.Option{authntest.WithAttributes(attributesOf(4097))}, "bytes"},
@@ -425,6 +436,7 @@ func TestTheNeighbouringAdmissibleCombinationsPass(t *testing.T) {
 		{"a scope with a hyphen and a dot", []authntest.Option{
 			authntest.WithActor("acct-admin"), authntest.WithSession(sessionID), authntest.WithScope("tenant-a.eu"),
 		}},
+		{"an identity bound to a tenant", []authntest.Option{authntest.WithBoundTenant("tenant-a.eu")}},
 		{"an actor of the static namespace on the static backend", []authntest.Option{
 			authntest.WithAccount("static.ops"), authntest.WithBackend("static"), authntest.WithActor("static.root"),
 			authntest.WithSession(sessionID), authntest.WithScope("tenant-a"),

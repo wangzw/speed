@@ -21,10 +21,13 @@ type Principal struct {
 	// locally verified factors. When true, Assurance is multi-factor and Provider
 	// is set.
 	IDPAssured bool
-	AuthTime   time.Time         // when the last interactive authentication happened
-	Scope      string            // the tenant an impersonation is confined to; empty otherwise
-	Provider   string            // the enterprise SSO provider, a UUID text; empty otherwise
-	Attributes map[string]string // bounded by the gateway
+	AuthTime   time.Time // when the last interactive authentication happened
+	Scope      string    // the tenant an impersonation is confined to; empty otherwise
+	// BoundTenant is the tenant an access token was restricted to at issuance;
+	// empty when unrestricted, and always empty on an impersonation.
+	BoundTenant string
+	Provider    string            // the enterprise SSO provider, a UUID text; empty otherwise
+	Attributes  map[string]string // bounded by the gateway
 }
 
 // Clone returns a copy that shares no slice or map with p.

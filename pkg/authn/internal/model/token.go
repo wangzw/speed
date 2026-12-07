@@ -21,6 +21,7 @@ type IssueToken struct {
 	AuthTime        time.Time
 	ImpersonationID string        // an impersonation token
 	Scope           string        // an impersonation token: the record's tenant, written as the imp_tenant claim
+	BoundTenant     string        // the tenant the token is restricted to; empty means not restricted; always empty on an impersonation token
 	ClientID        string        // a service account's client identifier; a token issued for a session takes the configured one
 	TTL             time.Duration // zero: the access-ttl setting
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/model"
 	"github.com/vislake/speed/pkg/event"
 )
 
@@ -179,7 +180,7 @@ func (m *product) checkTarget(ctx context.Context, actor authn.Identity, r authn
 }
 
 func (m *product) checkParams(ctx context.Context, actor authn.Identity, r authn.ImpersonationRequest) (time.Duration, error) {
-	if !validTenant(r.Tenant) {
+	if !model.TenantShaped(r.Tenant) {
 		return 0, authn.ErrImpersonationRestricted
 	}
 	if reason := strings.TrimSpace(r.Reason); !validReason(reason) {
@@ -368,12 +369,6 @@ func (m *product) record(ctx context.Context, actor authn.Identity, r authn.Impe
 		m.publishEnded(ctx, *settled)
 	}
 	return g, nil
-}
-
-func validTenant(s string) bool {
-	return s != "" && strings.IndexFunc(s, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsControl(r)
-	}) < 0
 }
 
 func validReason(reason string) bool {

@@ -43,7 +43,10 @@ type NewSession struct {
 	Provider   string            // the SSO provider
 	Attributes map[string]string // the idp.* snapshot the attribute mapping produced
 	// Client describes where the request came from.
-	Client      ClientInfo
+	Client ClientInfo
+	// BoundTenant is the tenant the session is restricted to; empty means not
+	// restricted.
+	BoundTenant string
 	AbsoluteTTL time.Duration // zero: the setting for the kind; non-zero may not exceed it
 }
 
@@ -115,6 +118,9 @@ type SessionStatus struct {
 	ImpersonationID string
 	// CredentialID is the service secret the session stands for.
 	CredentialID string
+	// BoundTenant is the tenant the session is restricted to; empty means not
+	// restricted.
+	BoundTenant string
 	// CreatedAt is when the session was created.
 	CreatedAt time.Time
 	// ExpiresAt is the absolute expiry.
