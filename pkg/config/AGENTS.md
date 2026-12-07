@@ -37,7 +37,8 @@ import _ "github.com/vislake/speed/pkg/config/format/yaml"
   does.
 - **The command tree is the host's.** Nothing here names a subcommand, and
   no module contributes one: which commands exist, and which modules each
-  one includes, is written in the host's `main`.
+  one includes, is written in the host's `main`. A node may instead be a
+  client command, a leaf that includes no module (`Command.Client`).
 - **The root package registers one module, `config`, and it declares only
   the delivery of the reader** (`pkg/config/module.go`): no callback, so no
   `New` and no `Prepare`, no `Resources` and no `Exclusive` claim. Loading
@@ -58,6 +59,40 @@ import _ "github.com/vislake/speed/pkg/config/format/yaml"
   may not share a path, since no source can read one path as a value on one
   side and a section on the other; two modules sharing a namespace may, since
   that only divides paths between them.
+
+## Client commands
+
+A command-tree node is either a server command or a client command. A client
+command is declared by `Command.Client` (`pkg/config/clientcmd.go`).
+
+- **A client command is declared once, on a node that has nothing under it.**
+  It must have no subcommands, no inclusions and no `Do` when `Client` is
+  called, and nothing may be added to it afterwards. Violating either side, or
+  calling `Client` twice on one node, panics at the call site: these are
+  programming errors, like two subcommands with one name.
+- **`Params` follows a `Mount`.** The carrier struct is read for its field
+  structure and its defaults, and the field names reach paths and environment
+  names by the same rules. A nil or non-struct `Params` is `ErrInvalidSchema`,
+  as a `Mount` value is.
+- **Sources are the command line and the environment only.** `Origins` is
+  stated for every leaf and may hold only `OriginFlag` and `OriginEnv`. An
+  environment item pins its `EnvName`; nothing is derived, because a client
+  command has no configuration path to derive from.
+- **Every leaf has exactly one source.** A leaf is either an `Items` entry or
+  the target of an `Arg`, never both and never neither.
+- **Positional arguments follow `Args` order.** Required ones come before
+  optional ones. `Variadic` is allowed only on the last argument, whose leaf
+  must be a list of strings; a plain argument must be a scalar. A repeated or
+  unmatched `Arg.Path` and an empty `Arg.Name` are `ErrInvalidSchema`.
+- **Flag names are per command.** A long or short name needs to be unique only
+  on its own command, and may not be `--help` or `-h`. Environment variable
+  names may be shared across client commands, but not with a name the full
+  manifest reads or with `<PREFIX>_CONFIG`; that collision is
+  `ErrConfigConflict`.
+- **The specification is judged from `Execute`.** `validateClients` runs in
+  `compile`, in the phase of the other schema checks, because the full manifest
+  is the only thing that can judge an environment variable name collision. The
+  errors surface from the run, not from `Client`.
 
 ## The host defaults document
 

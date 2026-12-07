@@ -30,6 +30,9 @@ type plan struct {
 }
 
 func (a *App) compile(l *loader) (*plan, error) {
+	if err := validateClients(l.Manifest(), a.root); err != nil {
+		return nil, err
+	}
 	mods := a.reg.Modules()
 	p := &plan{byCommand: make(map[*cobra.Command]*planNode)}
 

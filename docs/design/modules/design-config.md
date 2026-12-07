@@ -383,6 +383,8 @@ submit.Client(config.ClientSpec{
 
 **名字按命令判定冲突。** 客户端命令的长名与短名只需在这条命令上唯一，且不与 `--help`、`-h` 相同；两条客户端命令可以各有一个 `--project`。环境变量名可以由几条客户端命令共用，同一个服务地址变量因此供每条客户端命令读取；但它不得与完整清单里的任何环境变量名相同，也不得是 `<前缀>_CONFIG`。
 
+**声明自身的缺陷在 `Execute` 的静态检查阶段报告，不在 `Client` 的调用点 panic。** `ClientSpec` 的校验要对照完整清单判定环境变量名是否撞车，而清单到 `Execute` 开始时才完整；越出上述规则的 `ClientSpec` 因此与其余 schema 检查在同一阶段失败，归 `ErrInvalidSchema`，环境变量名撞车的归 `ErrConfigConflict`。`Client` 调用点的 panic 只留给用法错误：`Client` 两次、节点已有子命令或纳入、在客户端命令上再加子命令、纳入或驱动深度。**根节点也可以是一条客户端命令**：`Client` 不要求节点挂在别的命令之下。
+
 **取值分三层**：命令行与位置参数高于环境变量，环境变量高于 `Params` 的字段取值。环境变量取自 `Execute` 开始时的那一份进程环境快照。`Required` 的项在命令行、位置参数与环境变量都没有给出时，`Decode` 返回 `ErrMissingRequired`；必填的位置参数缺席同样如此。`Invocation.Decode` 的 `target` 非法时 panic，判法与读取接口的 `Decode` 相同。
 
 **对外接口**：`Source` 与 `Format` 是子包作者与根包之间的接口。新增一种传输或格式不修改根包。`App`、`Command`、`ClientSpec`、`Arg`、`ClientAction`、`Invocation`、`ModuleName` 与 `Module` 是本模块与宿主的接口；`HostIdentity` 与 `Defaults` 是宿主声明的资源类型，同属这一组。
@@ -843,7 +845,7 @@ kv.redis.pool-size   ->   MYAPP_KV__REDIS__POOL_SIZE
 | `ErrSourceUnavailable` | `Fetch` 失败：文件不存在、远程不可达、权限不足 |
 | `ErrMalformedConfig` | 数据无法按选定格式解析，或解析得通而同一个键、同一条路径给出了两次（见格式的选定） |
 | `ErrConfigConflict` | 两份声明在同一个全局命名空间上撞车：路径、命令行名、环境变量名、传输 scheme、格式名、宿主身份、默认文档，判据与示例见输入项清单一节的冲突表；客户端命令的环境变量名与完整清单里的环境变量名或 `<前缀>_CONFIG` 相同 |
-| `ErrInvalidSchema` | 单个声明自身的缺陷：不涉及第二方，仅凭这一份声明即可判定不可用（判据与示例见输入项清单一节末尾）；客户端命令的 `ClientSpec` 违反“外部接口契约”里客户端命令的各条声明规则 |
+| `ErrInvalidSchema` | 单个声明自身的缺陷：不涉及第二方，仅凭这一份声明即可判定不可用（判据与示例见输入项清单一节末尾）；客户端命令的 `ClientSpec` 违反“外部接口契约”里客户端命令的各条声明规则，包括 `Origins` 未给出或超出 `OriginFlag` 与 `OriginEnv`、含环境来源的项缺 `EnvName`、叶子既在 `Items` 中声明来源又被一个 `Arg` 承接或两者都没有、`Arg` 的次序或可变性不合规、非可变的位置参数接到容器叶子、`Arg.Path` 重复或无对应叶子、`Arg.Name` 为空、命令行长名或短名在这条命令上重复或与 `--help`、`-h` 相同 |
 | `ErrMalformedCommandLine` | 命令行库报告的语法错误，例如某个参数缺少取值，或客户端命令收到多于它声明的位置参数。具体形态由该库的语法决定，本模块只做归类，不在此枚举 |
 | `ErrUnknownKey` | 主配置源、宿主默认文档或命令行给出了它不接受的键：清单中没有，或清单中有而未声明这一来源。主配置源与宿主默认文档按完整清单判定，命令行按命令树决定的参与集判定，环境变量层不触发（见取值与校验） |
 | `ErrTypeMismatch` | 来源给出的值无法转换为目标字段的类型 |
@@ -869,7 +871,7 @@ kv.redis.pool-size   ->   MYAPP_KV__REDIS__POOL_SIZE
 | 输入项声明与收集 | 已实现 | `pkg/config/schema.go`、`pkg/config/manifest.go` |
 | 冲突判据 | 已实现 | `pkg/config/conflict.go` |
 | 命令树与参与集 | 已实现 | `pkg/config/app.go`、`pkg/config/command.go`、`pkg/config/tree.go` |
-| 客户端命令 | 未实现 | — |
+| 客户端命令 | 部分实现 | `pkg/config/command.go`、`pkg/config/clientcmd.go` |
 | 纳入分级与两个修饰 | 已实现 | `pkg/config/command.go` `IncludeDeclarations`、`IncludeAllDeclarations`，`pkg/config/tree.go` `setsOf` |
 | 读取接口交付 | 已实现 | `pkg/config/module.go` `ModuleName`、`Module`、`init`，`pkg/config/load.go` `Load`，`pkg/config/app.go` `NewApp`、`(*App).run` |
 | 配置定位符 | 已实现 | `pkg/config/locator.go` |

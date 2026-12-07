@@ -28,12 +28,27 @@ type Command struct {
 	depth        core.Stage
 	action       Action
 	hasDo        bool
+	client       *clientCommand
+}
+
+// mustNotBeClient refuses a declaration on a node Client already made a leaf.
+func (c *Command) mustNotBeClient(what string) {
+	if c.client == nil {
+		return
+	}
+	panic(fmt.Sprintf("config: %s is a client command, and a client command %s. It is a leaf: "+
+		"it takes no subcommands, no modules and no drive depth", c.path(), what))
+}
+
+func (c *Command) takesInSomething() bool {
+	return len(c.include) > 0 || c.includeAll || len(c.declIncludes) > 0
 }
 
 // Sub adds a command under this one and returns it. use is the single word that
 // selects the command; Sub panics on a word that cannot select one or that a
 // sibling already uses.
 func (c *Command) Sub(use string) *Command {
+	c.mustNotBeClient("cannot take a subcommand")
 	if use == "" {
 		panic("config: a subcommand of " + c.path() + " was declared with an empty name. The " +
 			"name is the word that selects the command on the command line")
@@ -66,6 +81,7 @@ func (c *Command) Sub(use string) *Command {
 // exclusive delivery is not among them. What a level takes in holds for every
 // command under it. Naming a module twice takes it in once.
 func (c *Command) Include(names ...string) {
+	c.mustNotBeClient("cannot take a module in")
 	for _, name := range names {
 		if name == "" {
 			panic("config: " + c.path() + " includes a module under an empty name. A module " +
@@ -82,7 +98,10 @@ func (c *Command) Include(names ...string) {
 // is what the host's imports reach, including modules an indirect dependency
 // registers. Every name it expands to joins at run level and has to start; a
 // command that wants the declarations alone uses IncludeAllDeclarations.
-func (c *Command) IncludeAll() { c.includeAll = true }
+func (c *Command) IncludeAll() {
+	c.mustNotBeClient("cannot take a module in")
+	c.includeAll = true
+}
 
 type declarationInclusion struct {
 	names        []string
@@ -112,6 +131,7 @@ type Inclusion struct {
 // required items are never checked. A name no module registered is
 // core.ErrUnknownParticipant.
 func (c *Command) IncludeDeclarations(names ...string) *Inclusion {
+	c.mustNotBeClient("cannot take a module in")
 	for _, name := range names {
 		if name == "" {
 			panic("config: " + c.path() + " includes a module under an empty name. A module " +
@@ -127,6 +147,7 @@ func (c *Command) IncludeDeclarations(names ...string) *Inclusion {
 // declarations alone. It adds nothing to the command line or to a run's
 // obligations.
 func (c *Command) IncludeAllDeclarations() *Inclusion {
+	c.mustNotBeClient("cannot take a module in")
 	c.declIncludes = append(c.declIncludes, declarationInclusion{all: true})
 	return &Inclusion{cmd: c, at: len(c.declIncludes) - 1}
 }
@@ -150,6 +171,7 @@ func (i *Inclusion) AllResources() *Inclusion {
 // where the lifecycle stops. A second call panics, as does a depth that is not
 // one of the stages.
 func (c *Command) Do(depth core.Stage, action Action) {
+	c.mustNotBeClient("does not drive a lifecycle")
 	if c.hasDo {
 		panic("config: " + c.path() + " declares Do twice. A command drives to one depth and " +
 			"does one thing on arrival")

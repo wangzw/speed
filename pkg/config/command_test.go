@@ -129,3 +129,88 @@ func TestDoAtTheZeroDepthIsADeclaration(t *testing.T) {
 		t.Fatal("Do at the zero depth left the command indistinguishable from one without it")
 	}
 }
+
+func client(use string) *Command {
+	root := &Command{use: use}
+	root.Client(ClientSpec{}, func(context.Context, Invocation) error { return nil })
+	return root
+}
+
+// TestClientMakesALeafOnTheRoot checks that a client command may be the root node.
+func TestClientMakesALeafOnTheRoot(t *testing.T) {
+	root := client("app")
+	if root.client == nil {
+		t.Fatal("Client left the node without a client specification")
+	}
+}
+
+// TestClientRefusesASubcommand checks that a client command takes no subcommand.
+func TestClientRefusesASubcommand(t *testing.T) {
+	root := declaredTree().Sub("task")
+	root.Client(ClientSpec{}, nil)
+	message := panicsWith(t, `Sub on a client command`, func() { root.Sub("submit") })
+	if !strings.Contains(message, "app task") {
+		t.Fatalf("the message reads %q, which does not name the command", message)
+	}
+}
+
+// TestClientRefusesAnInclusion checks that a client command takes no module in.
+func TestClientRefusesAnInclusion(t *testing.T) {
+	cases := map[string]func(*Command){
+		"Include":                func(c *Command) { c.Include("cache") },
+		"IncludeAll":             func(c *Command) { c.IncludeAll() },
+		"IncludeDeclarations":    func(c *Command) { c.IncludeDeclarations("cache") },
+		"IncludeAllDeclarations": func(c *Command) { c.IncludeAllDeclarations() },
+	}
+	for name, declare := range cases {
+		t.Run(name, func(t *testing.T) {
+			command := client("app")
+			message := panicsWith(t, name+" on a client command", func() { declare(command) })
+			if !strings.Contains(message, "app") {
+				t.Fatalf("the message reads %q, which does not name the command", message)
+			}
+		})
+	}
+}
+
+// TestClientRefusesADriveDepth checks that a client command drives nothing.
+func TestClientRefusesADriveDepth(t *testing.T) {
+	command := client("app")
+	message := panicsWith(t, "Do on a client command", func() { command.Do(core.StagePrepare, nil) })
+	if !strings.Contains(message, "app") {
+		t.Fatalf("the message reads %q, which does not name the command", message)
+	}
+}
+
+// TestClientRefusesANodeThatIsNoLongerALeaf checks that a node with a subcommand, an inclusion or a drive depth cannot become a client command.
+func TestClientRefusesANodeThatIsNoLongerALeaf(t *testing.T) {
+	cases := map[string]func(*Command){
+		"a subcommand":              func(c *Command) { c.Sub("serve") },
+		"an inclusion":              func(c *Command) { c.Include("cache") },
+		"an IncludeAll":             func(c *Command) { c.IncludeAll() },
+		"an IncludeDeclarations":    func(c *Command) { c.IncludeDeclarations("cache") },
+		"an IncludeAllDeclarations": func(c *Command) { c.IncludeAllDeclarations() },
+		"a drive depth": func(c *Command) {
+			c.Do(core.StagePrepare, func(context.Context, *core.Registry) error { return nil })
+		},
+	}
+	for name, prepare := range cases {
+		t.Run(name, func(t *testing.T) {
+			root := declaredTree()
+			prepare(root)
+			message := panicsWith(t, "Client on a node with "+name, func() { root.Client(ClientSpec{}, nil) })
+			if !strings.Contains(message, "app") {
+				t.Fatalf("the message reads %q, which does not name the command", message)
+			}
+		})
+	}
+}
+
+// TestClientTwiceIsAProgrammingError checks that a second Client on one node panics.
+func TestClientTwiceIsAProgrammingError(t *testing.T) {
+	root := client("app")
+	message := panicsWith(t, "a second Client", func() { root.Client(ClientSpec{}, nil) })
+	if !strings.Contains(message, "app") {
+		t.Fatalf("the message reads %q, which does not name the command", message)
+	}
+}
