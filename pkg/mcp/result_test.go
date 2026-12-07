@@ -233,6 +233,36 @@ func TestADrainingTargetGivesThe503Result(t *testing.T) {
 	}
 }
 
+// TestTheCallCancelsTheReplayWhenItReturns checks that the replay's context is
+// canceled once the dispatcher has returned.
+func TestTheCallCancelsTheReplayWhenItReturns(t *testing.T) {
+	built := fixtureTool(t, "tasks.get")
+	dispatcher := &capturingDispatcher{}
+	built.call = built.makeCall(dispatcher, &stubAddresser{addressable: true},
+		stubNames{name: "acme"}, 1<<20)
+	ctx := authntest.Context(t, context.Background(), authntest.WithBoundTenant("tenant-id"))
+	if _, err := built.call(replayFrom(t, ctx), json.RawMessage(`{"task":"42"}`)); err != nil {
+		t.Fatalf("the call returned %v", err)
+	}
+	if dispatcher.replay == nil {
+		t.Fatal("the dispatcher received no replay")
+	}
+	select {
+	case <-dispatcher.replay.Context().Done():
+	default:
+		t.Error("the replay's context is live after the call returned")
+	}
+}
+
+type capturingDispatcher struct{ replay *nethttp.Request }
+
+func (d *capturingDispatcher) Dispatch(_ context.Context, _ string,
+	_ nethttp.ResponseWriter, r *nethttp.Request,
+) error {
+	d.replay = r
+	return nil
+}
+
 type refusingDispatcher struct{ err error }
 
 func (d refusingDispatcher) Dispatch(context.Context, string, nethttp.ResponseWriter,

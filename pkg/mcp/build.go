@@ -1,13 +1,17 @@
 package mcp
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	nethttp "net/http"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/vislake/speed/pkg/core"
 	speedhttp "github.com/vislake/speed/pkg/http"
+	"github.com/vislake/speed/pkg/tenant"
 )
 
 // buildTools fills each configured server's tools from the x-speed-mcp
@@ -20,6 +24,27 @@ func buildTools(reg *core.Registry, servers map[string]*server) error {
 	if err != nil {
 		return fmt.Errorf("mcp: taking up the entry point's router to check the endpoints "+
 			"the tools' Specs name: %w", err)
+	}
+	dispatcher, err := core.Resolve[speedhttp.Dispatcher](reg)
+	if err != nil {
+		return fmt.Errorf("mcp: taking up the in-process dispatcher tool calls replay "+
+			"through: %w", err)
+	}
+	addresser, err := optionalAddresser(reg)
+	if err != nil {
+		return err
+	}
+	names, err := optionalNameResolver(reg)
+	if err != nil {
+		return err
+	}
+	cfg, err := readConfig(reg)
+	if err != nil {
+		return err
+	}
+	_, maxResultBytes, err := cfg.resolve()
+	if err != nil {
+		return err
 	}
 	logger, err := moduleLogger(reg)
 	if err != nil {
@@ -56,6 +81,7 @@ func buildTools(reg *core.Registry, servers map[string]*server) error {
 				if err != nil {
 					return err
 				}
+				built.call = built.makeCall(dispatcher, addresser, names, maxResultBytes)
 				if err := checkToolRegisters(built); err != nil {
 					return fmt.Errorf("%w: the operation %q of module %q: %w",
 						ErrUnsupportedOperation, op.OperationID, resource.Module, err)
@@ -106,4 +132,63 @@ func enabledDeclarer(reg *core.Registry, module string) bool {
 		return true
 	}
 	return verdict.State != core.StateDisabled
+}
+
+// makeCall binds the tool to the endpoint chain: it checks the arguments, takes
+// the tenant of a tenant-addressed call, builds the replay, addresses it, and
+// dispatches it. The recorded answer becomes the tool result.
+func (t *tool) makeCall(dispatcher speedhttp.Dispatcher, addresser tenant.Addresser,
+	names tenant.NameResolver, maxResultBytes int64,
+) func(r *nethttp.Request, args json.RawMessage) (*mcpsdk.CallToolResult, error) {
+	return func(r *nethttp.Request, args json.RawMessage) (*mcpsdk.CallToolResult, error) {
+		values, err := t.argumentValues(args)
+		if err != nil {
+			return errorResult(err.Error()), nil
+		}
+		tenantName, err := t.tenantName(r, names)
+		if err != nil {
+			return errorResult(err.Error()), nil
+		}
+		replay, cancel, err := t.buildReplay(r, values, tenantName)
+		if err != nil {
+			return errorResult(err.Error()), nil
+		}
+		defer cancel()
+		if err := t.addressReplay(addresser, replay, tenantName); err != nil {
+			return errorResult(err.Error()), nil
+		}
+		recorder := newResultRecorder(maxResultBytes)
+		if err := dispatcher.Dispatch(r.Context(), t.target.endpoint, recorder, replay); err != nil {
+			return dispatchRefusalResult(err), nil
+		}
+		return t.callResult(recorder), nil
+	}
+}
+
+// optionalAddresser returns the assembled tenant addresser, or nil when the
+// assembly delivers none.
+func optionalAddresser(reg *core.Registry) (tenant.Addresser, error) {
+	addresser, err := core.Resolve[tenant.Addresser](reg)
+	if err != nil {
+		if errors.Is(err, core.ErrMissingProvider) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("mcp: taking up the tenant addresser for tenant-addressed tool "+
+			"calls: %w", err)
+	}
+	return addresser, nil
+}
+
+// optionalNameResolver returns the assembled tenant name resolver, or nil when
+// the assembly delivers none.
+func optionalNameResolver(reg *core.Registry) (tenant.NameResolver, error) {
+	names, err := core.Resolve[tenant.NameResolver](reg)
+	if err != nil {
+		if errors.Is(err, core.ErrMissingProvider) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("mcp: taking up the tenant name resolver for tenant-addressed "+
+			"tool calls: %w", err)
+	}
+	return names, nil
 }

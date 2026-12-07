@@ -47,12 +47,11 @@ func Module() core.Module {
 	}
 }
 
-// product is this module's state: the configured servers, the result cap every
-// replay shares, and the logger its diagnostics go to.
+// product is this module's state: the configured servers and the logger its
+// diagnostics go to.
 type product struct {
-	servers        map[string]*server
-	maxResultBytes int64
-	logger         *slog.Logger
+	servers map[string]*server
+	logger  *slog.Logger
 }
 
 func prepare(_ context.Context, reg *core.Registry) (core.Enablement, error) {
@@ -78,7 +77,7 @@ func newModule(_ context.Context, reg *core.Registry) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	servers, maxResultBytes, err := cfg.resolve()
+	servers, _, err := cfg.resolve()
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +85,7 @@ func newModule(_ context.Context, reg *core.Registry) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &product{servers: servers, maxResultBytes: maxResultBytes, logger: logger}, nil
+	return &product{servers: servers, logger: logger}, nil
 }
 
 func readConfig(reg *core.Registry) (moduleConfig, error) {

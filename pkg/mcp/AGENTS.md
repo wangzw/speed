@@ -68,9 +68,18 @@ hints. An operation that cannot be a tool fails `Init` with
 with `ErrToolConflict`. A Spec naming an endpoint the assembly does not
 declare fails `Init` with an error wrapping `http.ErrUnknownEndpoint`.
 
-`tools/list` reports the built tools and is the same for every caller. A call
-answers an error result, "the tool is not available", until the replay is
-wired.
+`tools/list` reports the built tools and is the same for every caller. A
+`tools/call` checks the arguments against the tool's input schema, takes the
+bound tenant for a tenant-addressed tool, builds an HTTP request from the
+operation's path template, query parameters and `body` argument, copies the MCP
+request's headers and connection attributes, and hands it to the target endpoint
+through `http.Dispatcher`. The target endpoint's chain decides access, resolves
+the tenant and audits the call, exactly as it does for a request that arrived
+over the socket. The answer becomes the tool result: a 2xx body is the text,
+with `structuredContent` when the tool has an output schema; a non-2xx body is
+an error result, as are a body past `mcp.max-result-bytes`, a refused dispatch,
+and a call that cannot be built. No tool-call failure changes the MCP request's
+status.
 
 ## Sentinels
 

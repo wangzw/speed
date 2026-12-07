@@ -143,6 +143,8 @@ MCP 客户端在 `initialize` 的应答里读到服务器的 `instructions`，�
 
 参数不成立指：缺必填的路径参数，出现输入模式没有声明的参数，路径参数的取值不是标量，查询参数的取值不是标量或标量的数组。请求体的校验交给 operation 自己：绑定失败的 400 与 422 照常成为错误结果。JSON-RPC 层面的错误，例如消息不合法、工具名不存在，由 SDK 按协议答出。
 
+本模块自己写出的结果文本是协议层的英文字面量，不是面向用户的产品文案，不随请求语言本地化。
+
 ### 对宿主的要求
 
 - **命令点名 `mcp` 与入口模块。** 要提供租户寻址的工具，命令同时纳入租户解析模块与交付 `tenant.NameResolver` 的租户名册，且选定的取法支持写入；内建的 `header`、`subdomain` 与 `path` 都支持（见 [tenant](tenant/design-tenant.md) 的取法的接口）。调用这些工具的令牌要带限定租户：授权码由用户在同意页选定，令牌交换由宿主的挂钩给出（见 [authn-authorize](authn/design-authn-authorize.md) 与 [authn-workload](authn/design-authn-workload.md)）。
@@ -416,6 +418,6 @@ type target struct {
 |---|---|---|
 | 模块、配置与服务器路由，批量消息的拒绝 | 已实现 | `pkg/mcp` |
 | 从契约片段生成工具 | 已实现 | `pkg/mcp` |
-| 重放与工具结果 | 未实现 | — |
-| 租户寻址的工具：取限定租户、换名与写入判定 | 未实现 | — |
+| 重放与工具结果 | 已实现 | `pkg/mcp` |
+| 租户寻址的工具：取限定租户、换名与写入判定 | 已实现 | `pkg/mcp` |
 | 资源类型 `Instructions` 与服务器的使用说明 | 已实现 | `pkg/mcp` |
