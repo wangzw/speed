@@ -1197,7 +1197,7 @@ func runDifferential(t *testing.T, topo topology) {
 				}
 				return
 			}
-			checkVariantRemoval(t, baseline, variant, group, chains)
+			checkVariantRemoval(t, variant, group, chains)
 			mismatches := 0
 			for _, p := range probes {
 				if hitsAnonymousSurface(table, opsRoutes, p) {
@@ -1246,7 +1246,7 @@ func checkPreGateLayers(t *testing.T, chains map[string]chainLine) {
 	}
 }
 
-func checkVariantRemoval(t *testing.T, baseline, variant *variantProcess, group variantGroup,
+func checkVariantRemoval(t *testing.T, variant *variantProcess, group variantGroup,
 	baselineChains map[string]chainLine,
 ) {
 	t.Helper()
