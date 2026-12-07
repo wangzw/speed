@@ -343,3 +343,36 @@ func TestTheCheckSessionSwitchIsReadAfterTheSettingsSnapshotLoads(t *testing.T) 
 		t.Errorf("the startup diagnostic does not name the relaxed switch and its direction:\n%s", out)
 	}
 }
+
+// TestTheStatelessWorkloadTokenFollowsTheTokenAndItsTenantClaim reads a workload
+// token's facts from the token and its bound tenant from the tenant claim once
+// the session step is off.
+func TestTheStatelessWorkloadTokenFollowsTheTokenAndItsTenantClaim(t *testing.T) {
+	v := newVfy(t)
+	v.st.setBool(checkSessionPath, false)
+	v.sess.notFound = true
+
+	c := vfyClaims()
+	c["amr"] = []string{string(authn.MethodWorkload)}
+	c["tenant"] = "tenant-a"
+	got := principalOf(v.verify(v.sign(c, v.header())))
+
+	if len(got.Methods) != 1 || got.Methods[0] != authn.MethodWorkload {
+		t.Errorf("the methods are %v, want [workload]", got.Methods)
+	}
+	if got.Assurance != authn.AssuranceSingle {
+		t.Errorf("the assurance is %v, want single", got.Assurance)
+	}
+	if !got.AuthTime.Equal(vfyNow) {
+		t.Errorf("the authentication time is %v, want the token's auth_time %v", got.AuthTime, vfyNow)
+	}
+	if got.IDPAssured {
+		t.Error("a workload principal declares an IdP's assurance")
+	}
+	if got.BoundTenant != "tenant-a" {
+		t.Errorf("the bound tenant is %q, want the tenant claim", got.BoundTenant)
+	}
+	if len(got.Attributes) != 0 {
+		t.Errorf("the attributes are %v, want none: the session's are not read", got.Attributes)
+	}
+}

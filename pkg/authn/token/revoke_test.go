@@ -227,3 +227,29 @@ func TestRevokeOfATokenForAnAbsentSessionStillSucceeds(t *testing.T) {
 		t.Errorf("a no-op revocation acted: %v", r.sessions.revoked)
 	}
 }
+
+// TestRevokeOfAWorkloadAccessTokenRevokesItsOwnRow checks that revoking a
+// workload access token revokes the row it names and no other.
+func TestRevokeOfAWorkloadAccessTokenRevokesItsOwnRow(t *testing.T) {
+	r := newRig(t)
+	workload := authn.SessionID("sess-workload-1")
+	other := authn.SessionID("sess-other-1")
+	r.sessions.put(workload, authn.SessionStatus{
+		Active: true, Account: account, Kind: authn.SessionWorkload,
+		Methods: []authn.Method{authn.MethodWorkload}, Assurance: authn.AssuranceSingle, AuthTime: epoch,
+	})
+	r.sessions.put(other, authn.SessionStatus{Active: true, Account: account, Kind: authn.SessionToken})
+
+	in := normalIssue(workload)
+	in.Methods = []authn.Method{authn.MethodWorkload}
+	access, err := r.p.Issue(context.Background(), in)
+	if err != nil {
+		t.Fatalf("Issue: %v", err)
+	}
+	if err := r.p.Revoke(context.Background(), access.Value); err != nil {
+		t.Fatalf("Revoke: %v", err)
+	}
+	if got := r.sessions.revoked; len(got) != 1 || got[0] != workload {
+		t.Errorf("Revoke revoked %v, want only the workload session %s", got, workload)
+	}
+}

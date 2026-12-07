@@ -55,6 +55,13 @@ The API is the package's godoc.
   `authn.gate.mount.public-url` and the audience takes the issuer, so an
   assembly that names neither still issues tokens a verifier can compare. An
   audience that resolves empty is `ErrInvalidConfig`.
+- **The token's `amr` selects the row it must name.** A client-secret token's
+  `sid` must name a `service` row, and a workload token's a `workload` row. A
+  workload principal takes the workload method alone, a single factor, the
+  row's exchange time, the account's attributes over the row's
+  `authn.workload.*` entries and the row's bound tenant; with `check-session`
+  off it takes the token's facts and reads the bound tenant from the `tenant`
+  claim. Revoking such a token revokes its own row.
 - **`check-session` is a setting, declared here and read before the session
   step of every verification.** It defaults to `true`; `false` is the relaxing
   value, so the `settings.changed` subscriber writes a `Warn` and a best-effort

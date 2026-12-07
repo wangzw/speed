@@ -195,6 +195,7 @@ func (p *product) checkRequiredClaims(ctx context.Context, vc verifyClaims) *aut
 func (p *product) authenticate(ctx context.Context, vc verifyClaims, sub authn.AccountID, acct authn.Account) authn.Verdict {
 	sid := authn.SessionID(vc.Session)
 	service := slices.Contains(vc.Methods, string(authn.MethodClientSecret))
+	workload := slices.Contains(vc.Methods, string(authn.MethodWorkload))
 	impersonation := vc.Imp != ""
 	var actor authn.AccountID
 	if vc.Actor != nil {
@@ -226,6 +227,9 @@ func (p *product) authenticate(ctx context.Context, vc verifyClaims, sub authn.A
 		}
 		if service && s.Kind != authn.SessionService {
 			return p.deny(ctx, slog.LevelInfo, "a service-account token names a session that is not a service session")
+		}
+		if workload && s.Kind != authn.SessionWorkload {
+			return p.deny(ctx, slog.LevelInfo, "a workload token names a session that is not a workload session")
 		}
 		if vc.Tenant != s.BoundTenant {
 			return p.deny(ctx, slog.LevelInfo, "the token's tenant claim differs from the session's bound tenant")
@@ -281,6 +285,18 @@ func (p *product) authenticate(ctx context.Context, vc verifyClaims, sub authn.A
 		principal.Assurance = authn.AssuranceSingle
 		principal.AuthTime = time.Unix(*vc.IssuedAt, 0)
 		principal.Attributes = principalAttributes(acct.Attributes, nil)
+	case workload:
+		principal.Methods = []authn.Method{authn.MethodWorkload}
+		principal.Assurance = authn.AssuranceSingle
+		if haveSession {
+			principal.AuthTime = status.AuthTime
+			principal.Attributes = principalAttributes(acct.Attributes, status.Attributes)
+			principal.BoundTenant = status.BoundTenant
+		} else {
+			principal.AuthTime = authTimeOf(vc)
+			principal.Attributes = principalAttributes(acct.Attributes, nil)
+			principal.BoundTenant = vc.Tenant
+		}
 	default:
 		if haveSession {
 			principal.Methods = slices.Clone(status.Methods)

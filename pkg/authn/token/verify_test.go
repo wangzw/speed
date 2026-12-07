@@ -14,12 +14,14 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/authntest"
 	"github.com/vislake/speed/pkg/authn/internal/verdict"
 )
 
@@ -1112,4 +1114,150 @@ func TestTheLeewaySettingIsRead(t *testing.T) {
 	if got := outcomeOf(v.verify(v.sign(c, v.header()))); got != verdict.Authenticated {
 		t.Errorf("a token within the configured leeway is %s, want authenticated", got)
 	}
+}
+
+// workloadStatus is the session a workload exchange stands behind.
+func workloadStatus() authn.SessionStatus {
+	return authn.SessionStatus{
+		Active:      true,
+		Account:     vfyAlice,
+		Kind:        authn.SessionWorkload,
+		Methods:     []authn.Method{authn.MethodWorkload},
+		Assurance:   authn.AssuranceSingle,
+		AuthTime:    vfyNow.Add(-2 * time.Minute),
+		Attributes:  map[string]string{"authn.workload.job": "42"},
+		BoundTenant: "tenant-a",
+	}
+}
+
+func (v *vfy) workloadToken() string {
+	c := vfyClaims()
+	c["tenant"] = workloadStatus().BoundTenant
+	c["amr"] = []string{string(authn.MethodWorkload)}
+	return v.sign(c, v.header())
+}
+
+// TestAWorkloadTokenAuthenticatesOverItsSession builds the workload principal
+// from the row: the workload method alone, single factor, the exchange time,
+// the account's attributes over the row's authn.workload.* entries, and the
+// row's bound tenant.
+func TestAWorkloadTokenAuthenticatesOverItsSession(t *testing.T) {
+	v := newVfy(t)
+	v.acct.accounts[vfyAlice] = authn.Account{
+		ID: vfyAlice, Status: authn.StatusActive, Attributes: map[string]string{"dept": "eng"},
+	}
+	v.sess.status = workloadStatus()
+
+	got := principalOf(v.verify(v.workloadToken()))
+	if got.Account != vfyAlice || got.Session != vfySession {
+		t.Errorf("the principal is account %s session %s, want %s and %s", got.Account, got.Session, vfyAlice, vfySession)
+	}
+	if got.Actor != "" || got.Scope != "" {
+		t.Errorf("the principal is actor %q scope %q, want neither", got.Actor, got.Scope)
+	}
+	if len(got.Methods) != 1 || got.Methods[0] != authn.MethodWorkload {
+		t.Errorf("the methods are %v, want [workload]", got.Methods)
+	}
+	if got.Assurance != authn.AssuranceSingle {
+		t.Errorf("the assurance is %v, want single", got.Assurance)
+	}
+	if !got.AuthTime.Equal(vfyNow.Add(-2 * time.Minute)) {
+		t.Errorf("the authentication time is %v, want the exchange time %v", got.AuthTime, vfyNow.Add(-2*time.Minute))
+	}
+	if got.IDPAssured {
+		t.Error("a workload principal declares an IdP's assurance")
+	}
+	if got.Provider != "" {
+		t.Errorf("the provider is %q, want none", got.Provider)
+	}
+	want := map[string]string{"dept": "eng", "authn.workload.job": "42"}
+	if !maps.Equal(got.Attributes, want) {
+		t.Errorf("the attributes are %v, want %v", got.Attributes, want)
+	}
+	if got.BoundTenant != "tenant-a" {
+		t.Errorf("the bound tenant is %q, want tenant-a", got.BoundTenant)
+	}
+}
+
+// TestAWorkloadTokenMustNameAWorkloadSession refuses a workload token whose
+// sid names a row of another kind.
+func TestAWorkloadTokenMustNameAWorkloadSession(t *testing.T) {
+	for _, kind := range []authn.SessionKind{
+		authn.SessionBrowser, authn.SessionToken, authn.SessionService,
+	} {
+		v := newVfy(t)
+		st := workloadStatus()
+		st.Kind = kind
+		v.sess.status = st
+		requireDenied(t, v.verify(v.workloadToken()))
+	}
+}
+
+// TestAWorkloadTokenWithCheckSessionOffTakesItsFactsFromTheToken holds the
+// workload branch when the session step is skipped: the token's acr does not
+// raise the exchange's single factor.
+func TestAWorkloadTokenWithCheckSessionOffTakesItsFactsFromTheToken(t *testing.T) {
+	v := newVfy(t)
+	v.st.setBool(checkSessionPath, false)
+	c := vfyClaims()
+	c["amr"] = []string{string(authn.MethodWorkload)}
+	c["acr"] = "2"
+	c["tenant"] = "tenant-a"
+
+	got := principalOf(v.verify(v.sign(c, v.header())))
+	if got.Assurance != authn.AssuranceSingle {
+		t.Errorf("a workload token whose acr is 2 yields assurance %v with the session step off, want single", got.Assurance)
+	}
+	if len(got.Methods) != 1 || got.Methods[0] != authn.MethodWorkload {
+		t.Errorf("the methods are %v, want [workload]", got.Methods)
+	}
+	if got.BoundTenant != "tenant-a" {
+		t.Errorf("the bound tenant is %q, want the token's claim tenant-a", got.BoundTenant)
+	}
+}
+
+// TestAWorkloadTokensTenantMustMatchTheSession refuses a workload token whose
+// tenant claim and the row's bound tenant differ in either direction, one side
+// empty included.
+func TestAWorkloadTokensTenantMustMatchTheSession(t *testing.T) {
+	cases := []struct {
+		name   string
+		tenant string
+		row    string
+	}{
+		{"another tenant", "tenant-b", "tenant-a"},
+		{"no claim against a bound row", "", "tenant-a"},
+		{"a claim against an unbound row", "tenant-a", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			v := newVfy(t)
+			st := workloadStatus()
+			st.BoundTenant = tc.row
+			v.sess.status = st
+			c := vfyClaims()
+			c["amr"] = []string{string(authn.MethodWorkload)}
+			if tc.tenant != "" {
+				c["tenant"] = tc.tenant
+			}
+			requireDenied(t, v.verify(v.sign(c, v.header())))
+		})
+	}
+}
+
+// TestTheWorkloadPrincipalIsOneTheGatewayStamps holds the principal built from a
+// workload session to the shape rules the exit check and authntest share.
+func TestTheWorkloadPrincipalIsOneTheGatewayStamps(t *testing.T) {
+	v := newVfy(t)
+	v.sess.status = workloadStatus()
+	got := principalOf(v.verify(v.workloadToken()))
+	authntest.Context(t, context.Background(),
+		authntest.WithAccount(got.Account),
+		authntest.WithSession(got.Session),
+		authntest.WithMethods(got.Methods...),
+		authntest.WithAssurance(got.Assurance),
+		authntest.WithAuthTime(got.AuthTime),
+		authntest.WithBoundTenant(got.BoundTenant),
+		authntest.WithAttributes(got.Attributes),
+	)
 }

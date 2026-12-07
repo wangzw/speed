@@ -789,7 +789,8 @@ type Provisioner interface {
 | 登录会话 `authn.session` | 部分实现 | `pkg/authn/session/session.go` `Module`；会话记下的客户端未实现 |
 | 访问令牌、刷新令牌与服务账户 `authn.token` | 部分实现 | `pkg/authn/token` 的 `Module`；配置、迁移、路由、清扫与事件订阅俱在 |
 | 授权码 `authn.authorize` | 未实现 | — |
-| 工作负载身份 `authn.workload`、`WorkloadResolver` 与认证方式 `workload` | 未实现 | — |
+| 工作负载身份 `authn.workload` 与 `WorkloadResolver` | 未实现 | — |
+| 认证方式 `workload` 与会话种类 `workload` | 已实现 | `pkg/authn/internal/model/assurance.go` `MethodWorkload`；`pkg/authn/internal/model/session.go` `SessionWorkload`；`pkg/authn/session/sessions.go` `Create`；`pkg/authn/token/verify.go` `(*product).authenticate` |
 | 登录引擎 `authn.login` 与全部登录方式 | 部分实现 | `pkg/authn/login/login.go` `Module`；`pkg/authn/login/password/password.go`、`pkg/authn/login/sms/sms.go`、`pkg/authn/login/google/google.go`、`pkg/authn/login/github/github.go`、`pkg/authn/login/wechatweb/wechatweb.go`、`pkg/authn/login/wechatmp/wechatmp.go` 各自的 `Module` |
 | 多因素编排 `authn.mfa` 与全部因素 | 部分实现 | `pkg/authn/mfa/mfa.go` `Module`；`pkg/authn/mfa/totp`、`pkg/authn/mfa/sms`、`pkg/authn/mfa/webauthn` |
 | 短信验证码 `authn.sms` | 部分实现 | `pkg/authn/sms` 的 `Module` |
