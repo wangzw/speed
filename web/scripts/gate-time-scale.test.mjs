@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { gateTimeScale } from '../vitest.shared'
+import {
+  BROWSER_CONNECT_TIMEOUT_MS,
+  gateTimeScale,
+  sharedTestOptions,
+} from '../vitest.shared'
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -70,5 +74,39 @@ describe("the preset's caller time scale", () => {
     vi.resetModules()
     const config = (await import('../vitest.browser.config.ts')).default
     expect(config.define?.__SPEED_GATE_TIME_SCALE__).toBe('2.5')
+  })
+})
+
+describe("the preset's browser connect timeout", () => {
+  it("keeps Vitest's 60 s default when the scale is unset", () => {
+    vi.stubEnv('GATE_TIME_SCALE', undefined)
+    expect(BROWSER_CONNECT_TIMEOUT_MS).toBe(60_000)
+    const options = sharedTestOptions({ browser: { enabled: true } })
+    expect(options.browser?.connectTimeout).toBe(60_000)
+  })
+
+  it('is absent when the caller configures no browser', () => {
+    expect(sharedTestOptions().browser).toBeUndefined()
+  })
+
+  it.each([
+    '../vitest.browser.config.ts',
+    '../vitest.browser.injected-scale.config.ts',
+  ])('gives %s three times the default at a scale of 3', async (path) => {
+    vi.stubEnv('GATE_TIME_SCALE', '3')
+    vi.resetModules()
+    const config = (await import(path)).default
+    expect(config.test?.browser?.connectTimeout).toBe(180_000)
+  })
+
+  it.each([
+    '../vitest.browser.config.ts',
+    '../vitest.browser.injected-scale.config.ts',
+  ])('fails %s on an invalid scale', async (path) => {
+    vi.stubEnv('GATE_TIME_SCALE', 'abc')
+    vi.resetModules()
+    await expect(import(path)).rejects.toThrow(
+      /GATE_TIME_SCALE must be a finite number of at least 1.*"abc"/,
+    )
   })
 })

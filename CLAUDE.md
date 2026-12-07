@@ -102,7 +102,8 @@ change spends most of its time on the side that did not move.
 
 `GATE_TIME_SCALE` (a Make variable, read from the same-named environment
 variable, default 1) multiplies the frontend suites' wait limits: Vitest's
-test and hook budget, Testing Library's async budget, and `vi.waitFor`
+test and hook budget, the browser tier's connect timeout for its test
+iframe, Testing Library's async budget, and `vi.waitFor`
 through the shared `waitForCondition` helper. `vi.waitUntil` has no budget
 the setup reaches and is not wrapped: the workspace guard rejects every
 member access to `vi.waitFor` or `vi.waitUntil` in a test source — a call,

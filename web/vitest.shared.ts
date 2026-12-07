@@ -18,6 +18,11 @@ export const sharedCoverage = {
 // Must stay finite: Vitest reads 0 as no limit.
 export const SHARED_TIMEOUT_MS = 60_000
 
+// Vitest's own default for browser.connectTimeout, so the browser tier waits
+// for its browser session connection under the caller's scale rather than a
+// fixed 60 s.
+export const BROWSER_CONNECT_TIMEOUT_MS = 60_000
+
 // Decimal only: `Number` would also take hex, binary, octal, underscores,
 // Infinity and NaN.
 const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
@@ -42,6 +47,10 @@ export function sharedTimeoutMs(): number {
   return SHARED_TIMEOUT_MS * gateTimeScale()
 }
 
+export function browserConnectTimeoutMs(): number {
+  return BROWSER_CONNECT_TIMEOUT_MS * gateTimeScale()
+}
+
 // A pinned reporter list turns off Vitest's own default, which adds the
 // github-actions annotation only when Vitest chose the reporters; append it
 // explicitly so CI still gets the annotation.
@@ -64,6 +73,14 @@ export function sharedTestOptions(
     ...overrides,
     testTimeout: sharedTimeoutMs(),
     hookTimeout: sharedTimeoutMs(),
+    ...(overrides.browser === undefined
+      ? {}
+      : {
+          browser: {
+            ...overrides.browser,
+            connectTimeout: browserConnectTimeoutMs(),
+          },
+        }),
     coverage: { ...sharedCoverage, ...overrides.coverage },
   }
 }
