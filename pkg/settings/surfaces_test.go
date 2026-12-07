@@ -128,7 +128,7 @@ func TestASchemaWithoutTenantFacingStaysOffTheTenantSurface(t *testing.T) {
 			if err != nil {
 				t.Fatalf("resolving the settings surface: %v", err)
 			}
-			engine := router.endpoint(endpointName).engine
+			engine := router.endpoint().engine
 			do := func(method, target string, body any) *httptest.ResponseRecorder {
 				t.Helper()
 				var payload []byte
@@ -312,4 +312,4 @@ func (r *surfaceRouter) Endpoint(name string) (speedhttp.Endpoint, error) {
 
 func (r *surfaceRouter) Endpoints() []string { return []string{r.name} }
 
-func (r *surfaceRouter) endpoint(name string) *surfaceEndpoint { return r.ep }
+func (r *surfaceRouter) endpoint() *surfaceEndpoint { return r.ep }
