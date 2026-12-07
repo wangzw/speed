@@ -172,7 +172,7 @@ func TestTheModuleNamesItsStableSurfaceAsTheDesignFixesIt(t *testing.T) {
 
 	wantClaims := []string{
 		"iss", "sub", "aud", "exp", "nbf", "iat", "jti", "sid",
-		"amr", "acr", "auth_time", "act", "imp", "imp_tenant", "client_id", "typ",
+		"amr", "acr", "auth_time", "act", "imp", "imp_tenant", "tenant", "client_id", "typ",
 	}
 	if len(reservedClaims) != len(wantClaims) {
 		t.Errorf("the reserved claim set holds %d names, want %d", len(reservedClaims), len(wantClaims))
@@ -192,7 +192,7 @@ func TestAContributorThatReturnsAReservedClaimFailsTheIssue(t *testing.T) {
 	if err := checkContributorClaims(nil); err != nil {
 		t.Errorf("an empty claim set was refused: %v", err)
 	}
-	for _, name := range []string{"sub", "exp", "imp", "typ"} {
+	for _, name := range []string{"sub", "exp", "imp", "typ", "tenant"} {
 		err := checkContributorClaims(map[string]any{name: "x"})
 		if !errors.Is(err, authn.ErrReservedClaim) {
 			t.Errorf("the reserved claim %q gave %v, want ErrReservedClaim", name, err)

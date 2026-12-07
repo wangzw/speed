@@ -96,11 +96,91 @@ func TestTheIssuedClaimSetIsTheDesignsTable(t *testing.T) {
 	if claims["client_id"] != clientIDDefault {
 		t.Errorf("client_id is %v, want %s", claims["client_id"], clientIDDefault)
 	}
-	for _, absent := range []string{"act", "imp", "imp_tenant", "role"} {
+	for _, absent := range []string{"act", "imp", "imp_tenant", "tenant", "role"} {
 		if _, ok := claims[absent]; ok {
 			t.Errorf("an ordinary token carries %q: %v", absent, claims[absent])
 		}
 	}
+}
+
+// TestABoundTenantIsTheTenantClaim checks that an access token carries the
+// tenant claim exactly when the issue names a bound tenant.
+func TestABoundTenantIsTheTenantClaim(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+
+	ordinary, err := r.p.Issue(ctx, normalIssue("sess-1"))
+	if err != nil {
+		t.Fatalf("Issue: %v", err)
+	}
+	if _, ok := r.issuedClaims(ordinary.Value)["tenant"]; ok {
+		t.Error("an unbound token carries a tenant claim")
+	}
+
+	in := normalIssue("sess-2")
+	in.BoundTenant = "tenant-a"
+	bound, err := r.p.Issue(ctx, in)
+	if err != nil {
+		t.Fatalf("Issue: %v", err)
+	}
+	if got := r.issuedClaims(bound.Value)["tenant"]; got != "tenant-a" {
+		t.Errorf("the tenant claim is %v, want tenant-a", got)
+	}
+}
+
+// TestABoundTenantIsRefusedWithAnImpersonationAnActorAServiceCredentialOrAMalformedValue
+// checks that Issue refuses a bound tenant that accompanies an impersonation, an
+// actor or a client-secret method, and one that is not tenant-shaped.
+func TestABoundTenantIsRefusedWithAnImpersonationAnActorAServiceCredentialOrAMalformedValue(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("with an impersonation", func(t *testing.T) {
+		r := newRig(t)
+		r.activeRecord("grant-1", epoch.Add(time.Hour))
+		in := normalIssue("sess-1")
+		in.Actor, in.ImpersonationID, in.BoundTenant = "acct-ops", "grant-1", "tenant-a"
+		if _, err := r.p.Issue(ctx, in); !errors.Is(err, authn.ErrInvalidArgument) {
+			t.Fatalf("a bound impersonation gave %v, want ErrInvalidArgument", err)
+		}
+	})
+
+	t.Run("with an actor", func(t *testing.T) {
+		r := newRig(t)
+		in := normalIssue("sess-1")
+		in.Actor, in.BoundTenant = "acct-ops", "tenant-a"
+		if _, err := r.p.Issue(ctx, in); !errors.Is(err, authn.ErrInvalidArgument) {
+			t.Fatalf("a bound tenant with an actor gave %v, want ErrInvalidArgument", err)
+		}
+	})
+
+	t.Run("on a client-secret method", func(t *testing.T) {
+		r := newRig(t)
+		in := normalIssue("sess-1")
+		in.Methods, in.BoundTenant = []authn.Method{authn.MethodClientSecret}, "tenant-a"
+		if _, err := r.p.Issue(ctx, in); !errors.Is(err, authn.ErrInvalidArgument) {
+			t.Fatalf("a bound service credential gave %v, want ErrInvalidArgument", err)
+		}
+	})
+
+	t.Run("the record is read before the bound tenant is checked", func(t *testing.T) {
+		r := newRig(t)
+		in := normalIssue("sess-1")
+		in.Actor, in.ImpersonationID, in.BoundTenant = "acct-ops", "grant-1", "tenant-a"
+		if _, err := r.p.Issue(ctx, in); !errors.Is(err, authn.ErrNotImpersonating) {
+			t.Fatalf("an inactive record with a bound tenant gave %v, want ErrNotImpersonating", err)
+		}
+	})
+
+	t.Run("a malformed value", func(t *testing.T) {
+		r := newRig(t)
+		for _, tenant := range []string{"a b", "a\tb", " "} {
+			in := normalIssue("sess-1")
+			in.BoundTenant = tenant
+			if _, err := r.p.Issue(ctx, in); !errors.Is(err, authn.ErrInvalidArgument) {
+				t.Errorf("the bound tenant %q gave %v, want ErrInvalidArgument", tenant, err)
+			}
+		}
+	})
 }
 
 // TestAnImpersonationTokenCarriesTheOperatorsLevelAndTheActor checks that an
@@ -219,34 +299,68 @@ func TestAContributorThatReturnsAReservedClaimOrAnErrorFailsTheIssue(t *testing.
 			t.Errorf("the contributor's claim did not reach the token: %v", got)
 		}
 	})
+	t.Run("the tenant name", func(t *testing.T) {
+		r := newRig(t)
+		r.p.claims = []authn.ClaimsContributor{contributor{claims: map[string]any{"tenant": "tenant-a"}}}
+		in := normalIssue("sess-1")
+		in.BoundTenant = "tenant-a"
+		if _, err := r.p.Issue(ctx, in); !errors.Is(err, authn.ErrReservedClaim) {
+			t.Fatalf("a contributor's tenant claim gave %v, want ErrReservedClaim", err)
+		}
+	})
 }
 
 // checks that a contributor sees the issue's own facts.
 func TestAContributorSeesTheIssuesOwnFacts(t *testing.T) {
-	r := newRig(t)
-	var seen authn.Principal
-	r.p.claims = []authn.ClaimsContributor{contributor{seen: &seen}}
+	ctx := context.Background()
 
-	in := normalIssue("sess-1")
-	in.Actor = authn.AccountID("acct-ops")
-	in.Scope = "acme"
-	if _, err := r.p.Issue(context.Background(), in); err != nil {
-		t.Fatalf("Issue: %v", err)
+	check := func(t *testing.T, in authn.IssueToken, seen authn.Principal) {
+		t.Helper()
+		if seen.Account != in.Account || seen.Actor != in.Actor || seen.Session != in.Session {
+			t.Errorf("the contributor saw %s/%s/%s, want %s/%s/%s",
+				seen.Account, seen.Actor, seen.Session, in.Account, in.Actor, in.Session)
+		}
+		if seen.Assurance != in.Assurance || !seen.AuthTime.Equal(in.AuthTime) {
+			t.Errorf("the contributor saw assurance %v at %s, want %v at %s",
+				seen.Assurance, seen.AuthTime, in.Assurance, in.AuthTime)
+		}
+		if seen.Scope != in.Scope {
+			t.Errorf("the contributor saw scope %q, want %q", seen.Scope, in.Scope)
+		}
+		if seen.BoundTenant != in.BoundTenant {
+			t.Errorf("the contributor saw bound tenant %q, want %q", seen.BoundTenant, in.BoundTenant)
+		}
+		if !slices.Equal(seen.Methods, in.Methods) {
+			t.Errorf("the contributor saw methods %v, want %v", seen.Methods, in.Methods)
+		}
 	}
-	if seen.Account != in.Account || seen.Actor != in.Actor || seen.Session != in.Session {
-		t.Errorf("the contributor saw %s/%s/%s, want %s/%s/%s",
-			seen.Account, seen.Actor, seen.Session, in.Account, in.Actor, in.Session)
-	}
-	if seen.Assurance != in.Assurance || !seen.AuthTime.Equal(in.AuthTime) {
-		t.Errorf("the contributor saw assurance %v at %s, want %v at %s",
-			seen.Assurance, seen.AuthTime, in.Assurance, in.AuthTime)
-	}
-	if seen.Scope != in.Scope {
-		t.Errorf("the contributor saw scope %q, want %q", seen.Scope, in.Scope)
-	}
-	if !slices.Equal(seen.Methods, in.Methods) {
-		t.Errorf("the contributor saw methods %v, want %v", seen.Methods, in.Methods)
-	}
+
+	t.Run("an impersonation", func(t *testing.T) {
+		r := newRig(t)
+		var seen authn.Principal
+		r.p.claims = []authn.ClaimsContributor{contributor{seen: &seen}}
+
+		in := normalIssue("sess-1")
+		in.Actor = authn.AccountID("acct-ops")
+		in.Scope = "acme"
+		if _, err := r.p.Issue(ctx, in); err != nil {
+			t.Fatalf("Issue: %v", err)
+		}
+		check(t, in, seen)
+	})
+
+	t.Run("a bound tenant", func(t *testing.T) {
+		r := newRig(t)
+		var seen authn.Principal
+		r.p.claims = []authn.ClaimsContributor{contributor{seen: &seen}}
+
+		in := normalIssue("sess-1")
+		in.BoundTenant = "tenant-a"
+		if _, err := r.p.Issue(ctx, in); err != nil {
+			t.Fatalf("Issue: %v", err)
+		}
+		check(t, in, seen)
+	})
 }
 
 // checks that an over-long lifetime is refused and a zero one takes the

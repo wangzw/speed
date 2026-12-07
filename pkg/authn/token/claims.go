@@ -33,6 +33,7 @@ var reservedClaims = map[string]struct{}{
 	"act":        {},
 	"imp":        {},
 	"imp_tenant": {},
+	"tenant":     {},
 	"client_id":  {},
 	"typ":        {},
 }
@@ -59,6 +60,9 @@ type tokenClaims struct {
 	AuthTime  int64    `json:"auth_time,omitempty"`
 
 	ClientID string `json:"client_id"`
+
+	// Tenant is the bound tenant, present only on a token restricted to one.
+	Tenant string `json:"tenant,omitempty"`
 
 	// The impersonation claims, present only on an impersonation token.
 	Actor               *actorClaim `json:"act,omitempty"`

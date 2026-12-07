@@ -13,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/model"
 )
 
 // The assertion that this module delivers the token surface. It is the module's
@@ -79,6 +80,9 @@ func (p *product) signAccess(ctx context.Context, in authn.IssueToken) (authn.Ac
 			return authn.AccessToken{}, err
 		}
 	}
+	if err = checkBoundTenant(in); err != nil {
+		return authn.AccessToken{}, err
+	}
 	extra, err := p.contributorClaims(ctx, in)
 	if err != nil {
 		return authn.AccessToken{}, err
@@ -102,6 +106,7 @@ func (p *product) signAccess(ctx context.Context, in authn.IssueToken) (authn.Ac
 		AuthTime:  in.AuthTime.Unix(),
 		ClientID:  p.clientIDFor(in),
 		Extra:     extra,
+		Tenant:    in.BoundTenant,
 	}
 	if in.Actor != "" {
 		claims.Actor = &actorClaim{Subject: in.Actor.String()}
@@ -133,6 +138,25 @@ func (p *product) issueTTL(requested time.Duration) (time.Duration, error) {
 			"most %s", authn.ErrInvalidArgument, ttl, accessTTLUpperBound)
 	}
 	return ttl, nil
+}
+
+// checkBoundTenant refuses a bound tenant the token cannot carry: one named by
+// an impersonation token or alongside an actor, one carried by a service
+// credential, and one that is not tenant-shaped.
+func checkBoundTenant(in authn.IssueToken) error {
+	if in.BoundTenant == "" {
+		return nil
+	}
+	if in.ImpersonationID != "" || in.Actor != "" {
+		return fmt.Errorf("%w: an impersonation token cannot be bound to a tenant", authn.ErrInvalidArgument)
+	}
+	if slices.Contains(in.Methods, authn.MethodClientSecret) {
+		return fmt.Errorf("%w: a service credential cannot be bound to a tenant", authn.ErrInvalidArgument)
+	}
+	if !model.TenantShaped(in.BoundTenant) {
+		return fmt.Errorf("%w: the bound tenant is not tenant-shaped", authn.ErrInvalidArgument)
+	}
+	return nil
 }
 
 // recordTTL caps an impersonation token's lifetime at the time the record has
@@ -171,13 +195,14 @@ func (p *product) contributorClaims(ctx context.Context, in authn.IssueToken) (m
 		return nil, nil
 	}
 	principal := authn.Principal{
-		Account:   in.Account,
-		Actor:     in.Actor,
-		Session:   in.Session,
-		Methods:   slices.Clone(in.Methods),
-		Assurance: in.Assurance,
-		AuthTime:  in.AuthTime,
-		Scope:     in.Scope,
+		Account:     in.Account,
+		Actor:       in.Actor,
+		Session:     in.Session,
+		Methods:     slices.Clone(in.Methods),
+		Assurance:   in.Assurance,
+		AuthTime:    in.AuthTime,
+		Scope:       in.Scope,
+		BoundTenant: in.BoundTenant,
 	}
 	var merged map[string]any
 	for _, contributor := range p.claims {

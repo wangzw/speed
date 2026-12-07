@@ -1303,7 +1303,7 @@ func TestTheClaimsContributorDocHoldsTheDesignClaimSet(t *testing.T) {
 	got := reservedClaimNamesFromDoc(t)
 	want := []string{
 		"iss", "sub", "aud", "exp", "nbf", "iat", "jti", "sid",
-		"amr", "acr", "auth_time", "act", "imp", "imp_tenant", "client_id", "typ",
+		"amr", "acr", "auth_time", "act", "imp", "imp_tenant", "tenant", "client_id", "typ",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("the doc's reserved claim set is %q; the design's is %q", got, want)

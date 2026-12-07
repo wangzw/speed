@@ -100,6 +100,12 @@ The API is the package's godoc.
   `Cache-Control: public, max-age=300` over the mounter's `no-store`, because
   its body holds no secret and its lifetime is the wait a key rotation counts
   on.
+- **A bound tenant is written as the `tenant` claim, and only there.** The
+  name is reserved, so a `ClaimsContributor` returning it fails the issue.
+  `Issue` refuses with `ErrInvalidArgument` a bound tenant that accompanies an
+  impersonation or a service credential (the methods include `client-secret`)
+  and one that is not tenant-shaped, and a contributor reads the issue's
+  `BoundTenant` off the principal it is handed.
 - **The refresh-token credential format and the stable names are a closed set.**
   The claim names, the `typ` value, the routes, the two token prefixes and the
   JWKS content type are written down by a reader outside the module; a change to
