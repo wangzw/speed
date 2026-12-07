@@ -81,6 +81,9 @@ func (m *product) checkActor(ctx context.Context, actor authn.Identity) error {
 	if actor.Impersonating() {
 		return authn.ErrImpersonationRestricted
 	}
+	if _, bound := actor.BoundTenant(); bound {
+		return authn.ErrImpersonationRestricted
+	}
 	account := actor.Account()
 	if account == "" || account.IsStatic() {
 		return authn.ErrImpersonationRestricted

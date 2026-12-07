@@ -278,6 +278,33 @@ func TestStartRefusesEachStructuralRestriction(t *testing.T) {
 	}
 }
 
+// TestStartRefusesABoundInitiator checks that a bound initiator is refused with the group's sentinel and no record, while the same initiator unbound starts.
+func TestStartRefusesABoundInitiator(t *testing.T) {
+	onEachDialect(t, func(t *testing.T, r *rig) {
+		bound := adminIdentity(t, authntest.WithBoundTenant(tenantB))
+		if _, err := r.p.Start(context.Background(), bound, request()); !errors.Is(err, authn.ErrImpersonationRestricted) {
+			t.Fatalf("Start with a bound initiator = %v, want ErrImpersonationRestricted", err)
+		}
+		if r.recordCount() != 0 {
+			t.Errorf("a refused start wrote %d records, want none", r.recordCount())
+		}
+		rows := r.audit.entries()
+		if len(rows) != 1 || rows[0].Outcome != outcomeDenied {
+			t.Errorf("the audit rows are %+v, want one denied attempt", rows)
+		}
+		if got := r.counter(outcomeDenied); got != 1 {
+			t.Errorf("the denied counter reads %d, want 1", got)
+		}
+
+		if _, err := r.p.Start(context.Background(), adminIdentity(t), request()); err != nil {
+			t.Fatalf("Start with an unbound initiator: %v", err)
+		}
+		if r.recordCount() != 1 {
+			t.Errorf("the table holds %d records, want one", r.recordCount())
+		}
+	})
+}
+
 // TestStartRefusesASecondRecordOnOneSession checks that a session that already carries a valid record is refused with ErrImpersonationActive.
 func TestStartRefusesASecondRecordOnOneSession(t *testing.T) {
 	onEachDialect(t, func(t *testing.T, r *rig) {

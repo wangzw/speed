@@ -99,6 +99,13 @@ The API is the package's godoc.
   identity's `Account()` is the target, whose state never takes part, and
   `Start` is a host-visible seam that judges this itself rather than relying on
   the handler having refused the impersonating identity first.
+- **A bound initiator cannot start an impersonation.** An identity whose
+  `BoundTenant()` is non-empty is refused by the actor's group with
+  `ErrImpersonationRestricted` (403 `impersonation-restricted`), and the denied
+  audit is best-effort like every other structural violation. The check sits
+  with the other actor-group conditions, before the `Decider` is asked;
+  `Start` judges it itself, so a token bound to one tenant cannot leave it
+  through the platform's impersonation start.
 - **The required dependency `ScopeGuard` is held, not called, by the module's
   own logic beyond the endpoint check.** It is what makes the absence of the
   admission layer fail the assembly before any instance is built. The scope
