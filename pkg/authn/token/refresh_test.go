@@ -946,6 +946,99 @@ func TestTheBoundTenantSurvivesARefresh(t *testing.T) {
 	}
 }
 
+// TestAGraceSiblingCarriesTheSessionsClient holds that a retry inside the grace
+// window issues a sibling access token whose client_id is the session's client.
+func TestAGraceSiblingCarriesTheSessionsClient(t *testing.T) {
+	r := newRig(t)
+	r.settings.set(refreshGracePath, 30*time.Second)
+	id := authn.SessionID("sess-token-1")
+	r.sessions.put(id, authn.SessionStatus{
+		Active: true, Account: account, Kind: authn.SessionToken,
+		Methods: []authn.Method{authn.MethodPassword}, Assurance: authn.AssuranceSingle,
+		AuthTime: epoch, OAuthClientID: "client-1",
+	})
+	first, err := r.p.NewRefresh(context.Background(), id)
+	if err != nil {
+		t.Fatalf("NewRefresh: %v", err)
+	}
+	ctx := context.Background()
+	if _, _, err = r.p.refreshWith(ctx, first.Value, "client-1"); err != nil {
+		t.Fatalf("the first rotation: %v", err)
+	}
+	sibling, _, err := r.p.refreshWith(ctx, first.Value, "client-1")
+	if err != nil {
+		t.Fatalf("the grace-window refresh: %v", err)
+	}
+	if got := r.issuedClaims(sibling.Value)["client_id"]; got != "client-1" {
+		t.Errorf("the sibling's client_id is %v, want client-1", got)
+	}
+}
+
+// TestARefreshForAnotherClientIsInvalidGrantAndConsumesNothing holds that a
+// refresh naming a client other than the session's is refused before the token
+// is consumed, and that the right client then rotates it into a token carrying
+// the session's client.
+func TestARefreshForAnotherClientIsInvalidGrantAndConsumesNothing(t *testing.T) {
+	r := newRig(t)
+	id := authn.SessionID("sess-token-1")
+	r.sessions.put(id, authn.SessionStatus{
+		Active: true, Account: account, Kind: authn.SessionToken,
+		Methods: []authn.Method{authn.MethodPassword}, Assurance: authn.AssuranceSingle,
+		AuthTime: epoch, OAuthClientID: "client-1",
+	})
+	first, err := r.p.NewRefresh(context.Background(), id)
+	if err != nil {
+		t.Fatalf("NewRefresh: %v", err)
+	}
+
+	if _, _, mismatch := r.p.refreshWith(context.Background(), first.Value, "client-2"); !errors.Is(mismatch, authn.ErrInvalidGrant) {
+		t.Fatalf("a refresh for another client gave %v, want ErrInvalidGrant", mismatch)
+	}
+	if row := r.rowByDigest(first.Value); row.UsedAt.Valid || row.ReplacedBy.Valid {
+		t.Errorf("a refused client consumed the refresh token: %+v", row)
+	}
+
+	rotated, _, err := r.p.refreshWith(context.Background(), first.Value, "client-1")
+	if err != nil {
+		t.Fatalf("the right client's refresh: %v", err)
+	}
+	if got := r.issuedClaims(rotated.Value)["client_id"]; got != "client-1" {
+		t.Errorf("the rotated token's client_id is %v, want client-1", got)
+	}
+}
+
+// TestARefreshSkipsTheClientCheckWhenEitherSideIsEmpty holds that no client on
+// the request, and a session that records none, both skip the check.
+func TestARefreshSkipsTheClientCheckWhenEitherSideIsEmpty(t *testing.T) {
+	t.Run("the request names no client", func(t *testing.T) {
+		r := newRig(t)
+		id := authn.SessionID("sess-token-1")
+		r.sessions.put(id, authn.SessionStatus{
+			Active: true, Account: account, Kind: authn.SessionToken,
+			Methods: []authn.Method{authn.MethodPassword}, Assurance: authn.AssuranceSingle,
+			AuthTime: epoch, OAuthClientID: "client-1",
+		})
+		first, err := r.p.NewRefresh(context.Background(), id)
+		if err != nil {
+			t.Fatalf("NewRefresh: %v", err)
+		}
+		access, _, err := r.p.Refresh(context.Background(), first.Value)
+		if err != nil {
+			t.Fatalf("a refresh naming no client: %v", err)
+		}
+		if got := r.issuedClaims(access.Value)["client_id"]; got != "client-1" {
+			t.Errorf("the rotated token's client_id is %v, want the session's client-1", got)
+		}
+	})
+	t.Run("the session records no client", func(t *testing.T) {
+		r := newRig(t)
+		_, first := r.issueRefresh()
+		if _, _, err := r.p.refreshWith(context.Background(), first.Value, "client-2"); err != nil {
+			t.Fatalf("a refresh of a session with no client: %v", err)
+		}
+	})
+}
+
 // TestTheBoundTenantSurvivesIssueVerifyAndRefresh assembles the real session and
 // token modules over SQLite: a bound token session is created, an access token
 // is issued and verified, refreshed and verified again, and each identity
@@ -1034,6 +1127,111 @@ func TestTheBoundTenantSurvivesIssueVerifyAndRefresh(t *testing.T) {
 	credential = authn.Credential{Scheme: schemeBearer, Value: rotated.Value}
 	if got := principalOf(verifier.Verify(ctx, credential)).BoundTenant; got != "tenant-a" {
 		t.Errorf("the refreshed token's identity carries bound tenant %q, want tenant-a", got)
+	}
+}
+
+// TestTheOAuthClientSurvivesIssueVerifyAndRefresh assembles the real session and
+// token modules over SQLite: a token session records the client it was approved
+// for, and the issued and refreshed access tokens both carry it as client_id.
+func TestTheOAuthClientSurvivesIssueVerifyAndRefresh(t *testing.T) {
+	database := dbtest.SQLite(t, filepath.Join(t.TempDir(), "assembly.db")+"?_pragma=busy_timeout(5000)", nil)
+	applyModuleMigrations(t, database.DB(), Module(), session.Module())
+
+	mounter := mounttest.New(t)
+	keyPath := generatedKey(t, algES256)
+	body := `{"authn":{"gate":{"mount":{"public-url":"https://app.example.com"}},"token":{` +
+		`"issuer":"https://auth.example.com","algorithm":"ES256","signing-key-file":"` + keyPath + `"}}}`
+	reader := authntest.ConfigReaderAll(t, body, Module(), session.Module(), gate.Module())
+	accounts := &vfyAccounts{accounts: map[authn.AccountID]authn.Account{account: activeAccount(account)}}
+
+	reg := core.New()
+	reg.Register(Module())
+	reg.Register(session.Module())
+	reg.Register(standIn(dbStandIn, (*db.Database)(nil)))
+	reg.Register(standIn(mountStandIn, (*mount.Mounter)(nil)))
+	reg.Register(standIn(accountsStandIn, (*authn.Accounts)(nil)))
+	reg.Register(standIn(passwordsStandIn, (*authn.Passwords)(nil)))
+	reg.Register(standIn(throttleStandIn, (*authn.Throttle)(nil)))
+	reg.Register(config.Module())
+	reg.Supply(database, dbStandIn)
+	reg.Supply(mounter, mountStandIn)
+	reg.Supply(accounts, accountsStandIn)
+	reg.Supply(newFakePasswords(), passwordsStandIn)
+	reg.Supply(newFakeThrottle(), throttleStandIn)
+	reg.Supply(reader, config.ModuleName)
+
+	var sessions authn.Sessions
+	var tokens authn.Tokens
+	err := reg.Drive(t.Context(), core.Drive{
+		Depth: core.StageInit,
+		Participants: []string{
+			ModuleName, session.ModuleName, dbStandIn, mountStandIn, accountsStandIn,
+			passwordsStandIn, throttleStandIn, config.ModuleName,
+		},
+		Action: func(_ context.Context, reg *core.Registry) error {
+			var err error
+			if sessions, err = core.Resolve[authn.Sessions](reg); err != nil {
+				return err
+			}
+			tokens, err = core.Resolve[authn.Tokens](reg)
+			return err
+		},
+	})
+	if err != nil {
+		t.Fatalf("the drive failed: %v", err)
+	}
+
+	keys, _, err := loadKeySet(resolved{algorithm: algES256, signingFile: keyPath})
+	if err != nil {
+		t.Fatalf("loading the key set: %v", err)
+	}
+	claimsOf := func(raw string) map[string]any {
+		t.Helper()
+		parsed, parseErr := parseSigned(raw, keys.algorithms)
+		if parseErr != nil {
+			t.Fatalf("parsing the token: %v", parseErr)
+		}
+		var claims map[string]any
+		if verifyErr := parsed.verify(keys.signing.pub, &claims); verifyErr != nil {
+			t.Fatalf("verifying the token: %v", verifyErr)
+		}
+		return claims
+	}
+
+	ctx := context.Background()
+	authTime := time.Now().UTC()
+	issued, err := sessions.Create(ctx, authn.NewSession{
+		Account: account, Kind: authn.SessionToken,
+		OAuthClient: authn.OAuthClient{ID: "client-1", Name: "Acme App"},
+		Methods:     []authn.Method{authn.MethodPassword}, Assurance: authn.AssuranceSingle, AuthTime: authTime,
+	})
+	if err != nil {
+		t.Fatalf("creating the token session: %v", err)
+	}
+	if st, statusErr := sessions.StatusFresh(ctx, issued.ID); statusErr != nil || st.OAuthClientID != "client-1" {
+		t.Fatalf("the session's client is %q (err %v), want client-1", st.OAuthClientID, statusErr)
+	}
+	refresh, err := tokens.NewRefresh(ctx, issued.ID)
+	if err != nil {
+		t.Fatalf("NewRefresh: %v", err)
+	}
+	access, err := tokens.Issue(ctx, authn.IssueToken{
+		Account: account, Session: issued.ID, ClientID: "client-1",
+		Methods: []authn.Method{authn.MethodPassword}, Assurance: authn.AssuranceSingle, AuthTime: authTime,
+	})
+	if err != nil {
+		t.Fatalf("Issue: %v", err)
+	}
+	if got := claimsOf(access.Value)["client_id"]; got != "client-1" {
+		t.Errorf("the issued token's client_id is %v, want client-1", got)
+	}
+
+	rotated, _, err := tokens.Refresh(ctx, refresh.Value)
+	if err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if got := claimsOf(rotated.Value)["client_id"]; got != "client-1" {
+		t.Errorf("the refreshed token's client_id is %v, want client-1", got)
 	}
 }
 

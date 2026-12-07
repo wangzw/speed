@@ -183,6 +183,12 @@ func (p *product) NewRefresh(ctx context.Context, session authn.SessionID) (auth
 // consuming the row with a conditional update whose affected-row count decides the
 // winner. A missing row is ErrInvalidGrant; one used past the grace is ErrRefreshReuse.
 func (p *product) Refresh(ctx context.Context, presented string) (authn.AccessToken, authn.RefreshToken, error) {
+	return p.refreshWith(ctx, presented, "")
+}
+
+// refreshWith is Refresh for a request that named a client: an identifier other
+// than the session's is refused before the token is consumed.
+func (p *product) refreshWith(ctx context.Context, presented, clientID string) (authn.AccessToken, authn.RefreshToken, error) {
 	now := p.clock.Now()
 	row, err := p.refresh.byHash(ctx, digestRefreshToken(presented))
 	switch {
@@ -204,6 +210,10 @@ func (p *product) Refresh(ctx context.Context, presented string) (authn.AccessTo
 	if !status.Active || status.Kind != authn.SessionToken || status.ImpersonationID != "" ||
 		!row.IdleExpiresAt.After(now) {
 		return p.refreshDenied(ctx, outcomeInvalid, authn.ErrInvalidGrant)
+	}
+	if status.OAuthClientID != "" && clientID != "" && status.OAuthClientID != clientID {
+		return p.refreshDenied(ctx, outcomeInvalid,
+			fmt.Errorf("%w: the refresh belongs to another client", authn.ErrInvalidGrant))
 	}
 
 	value, err := newRefreshToken()
@@ -279,9 +289,9 @@ func (p *product) refreshDenied(ctx context.Context, outcome string, err error) 
 }
 
 // issuedFromStatus is the issue facts of a refresh: the account, the
-// authentication facts, the session and the bound tenant, all taken from the
-// session row, so the rotation widens neither the level nor the authentication
-// time and does not change the tenant it is restricted to.
+// authentication facts, the session, the bound tenant and the OAuth client, all
+// taken from the session row, so the rotation widens neither the level nor the
+// authentication time and does not change the tenant it is restricted to.
 func issuedFromStatus(status authn.SessionStatus, session authn.SessionID) authn.IssueToken {
 	return authn.IssueToken{
 		Account:     status.Account,
@@ -290,6 +300,7 @@ func issuedFromStatus(status authn.SessionStatus, session authn.SessionID) authn
 		Assurance:   status.Assurance,
 		AuthTime:    status.AuthTime,
 		BoundTenant: status.BoundTenant,
+		ClientID:    status.OAuthClientID,
 	}
 }
 

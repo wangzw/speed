@@ -116,6 +116,14 @@ The API is the package's godoc.
   verification refuses a token whose `tenant` claim differs from the session
   row's bound tenant, one side empty included; with the step off, the claim is
   the identity's bound tenant.
+- **A refresh request is checked against the client the session was approved
+  for.** The `refresh_token` grant passes the form's `client_id` to an internal
+  variant of `Refresh`; a session that records a client and a request naming a
+  different non-empty one is refused `ErrInvalidGrant` before the token is
+  consumed, and a rotated or grace-sibling token carries the session's client as
+  its `client_id` claim. `Tokens.Refresh` keeps its signature and names no
+  client, so a session without a client and a request without one both skip the
+  check.
 - **The refresh-token credential format and the stable names are a closed set.**
   The claim names, the `typ` value, the routes, the two token prefixes and the
   JWKS content type are written down by a reader outside the module; a change to

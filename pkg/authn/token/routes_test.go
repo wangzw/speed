@@ -144,6 +144,48 @@ func TestTheTokenEndpointAnswersARefreshWithANewPair(t *testing.T) {
 	}
 }
 
+// TestTheTokenEndpointRefusesARefreshFromAnotherClient holds that the
+// refresh_token grant passes the form's client_id to the session's check: a
+// mismatch answers invalid_grant and leaves the token unconsumed.
+func TestTheTokenEndpointRefusesARefreshFromAnotherClient(t *testing.T) {
+	r := newRig(t)
+	m := r.mountToken()
+	id := authn.SessionID("sess-token-1")
+	r.sessions.put(id, authn.SessionStatus{
+		Active: true, Account: account, Kind: authn.SessionToken,
+		Methods: []authn.Method{authn.MethodPassword}, Assurance: authn.AssuranceSingle,
+		AuthTime: epoch, OAuthClientID: "client-1",
+	})
+	first, err := r.p.NewRefresh(context.Background(), id)
+	if err != nil {
+		t.Fatalf("NewRefresh: %v", err)
+	}
+
+	rec := form(m, m.BaseIn("")+tokenPath, url.Values{
+		"grant_type":    {grantRefreshToken},
+		"refresh_token": {first.Value},
+		"client_id":     {"client-2"},
+	})
+	if rec.Code != http.StatusBadRequest || decodeError(t, rec)["error"] != errInvalidGrant {
+		t.Fatalf("a refresh from another client answered %d %s, want 400 invalid_grant", rec.Code, rec.Body.String())
+	}
+	if row := r.rowByDigest(first.Value); row.UsedAt.Valid {
+		t.Error("a refused client consumed the refresh token")
+	}
+
+	rec = form(m, m.BaseIn("")+tokenPath, url.Values{
+		"grant_type":    {grantRefreshToken},
+		"refresh_token": {first.Value},
+		"client_id":     {"client-1"},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("the right client's refresh answered %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := r.issuedClaims(decodeToken(t, rec).AccessToken)["client_id"]; got != "client-1" {
+		t.Errorf("the rotated token's client_id is %v, want client-1", got)
+	}
+}
+
 // TestTheTokenEndpointFailuresAreTheOAuthShape answers each failure of the closed
 // set with its status and error alone.
 func TestTheTokenEndpointFailuresAreTheOAuthShape(t *testing.T) {

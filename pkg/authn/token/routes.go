@@ -170,7 +170,7 @@ func (p *product) grantRefreshToken(ctx context.Context, in tokenIssueInput) (sp
 	if in.RefreshToken == "" {
 		return oauthReply(http.StatusBadRequest, errInvalidRequest), nil
 	}
-	access, refresh, err := p.Refresh(ctx, in.RefreshToken)
+	access, refresh, err := p.refreshWith(ctx, in.RefreshToken, in.ClientID)
 	if err != nil {
 		return p.answerGrantError(ctx, err), nil
 	}
