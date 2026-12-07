@@ -304,7 +304,7 @@ stateDiagram-v2
    | `redeemed` | `Sessions.Revoke(记录的会话, "code-reuse")`，写审计 `authn.authorize.code-reuse` |
    | `reused`、`spent` | 无 |
 
-2. 把 `issued` 改成 `exchanging`；比较并交换失败即回到第 1 步重读一次。
+2. 把 `issued` 改成 `exchanging`；比较并交换失败即回到第 1 步重读，直到读到稳定阶段。阶段只向前走，所以循环有界。
 3. 核对 `client_id`、`redirect_uri` 与记录逐字相等，`BASE64URL(SHA-256(code_verifier))` 与挑战常量时间相等，`resource` 按授权码 grant 的错误表；不符即把记录改成 `spent`，应答对应的 `error`。
 4. 读账户快照：账户须是启用的用户账户，否则改成 `spent`，`invalid_grant`。
 5. `Sessions.Create`：`token` 种，账户、方式集、等级、`IDPAssured`、认证时刻、提供方与 `idp.*` 取自记录，`OAuthClient` 取记录里的客户端标识与名字，`BoundTenant` 取记录里的限定租户，`Client` 取这次令牌请求的来源地址与用户代理。
