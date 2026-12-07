@@ -59,7 +59,8 @@ func (p *product) caller(c *gin.Context) (authn.Identity, bool) {
 // It reads the request's actor, never the impersonation target; a state that cannot be read is a 503, never verified.
 func (p *product) requireVerifiedAccount(c *gin.Context, id authn.Identity) bool {
 	actor := id.Actor()
-	if actor == "" || actor.IsStatic() || slices.Contains(id.Methods(), authn.MethodClientSecret) {
+	if actor == "" || actor.IsStatic() || slices.Contains(id.Methods(), authn.MethodClientSecret) ||
+		slices.Contains(id.Methods(), authn.MethodWorkload) {
 		return true
 	}
 	status, err := p.verification.SignupStateOf(c.Request.Context(), actor)

@@ -118,6 +118,21 @@ func TestAServiceAccountAndAStaticSubjectAreExempt(t *testing.T) {
 		}
 	})
 
+	t.Run("a workload identity", func(t *testing.T) {
+		r := newRig(t)
+		declareGateItem(r)
+		r.signup.answer(authn.SignupPending, errors.New("the account store is down"))
+
+		w := r.do(http.MethodPut, gateWriteTarget, map[string]any{"value": "on"},
+			authntest.WithMethods(authn.MethodWorkload))
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("status = %d, want 204: %s", w.Code, w.Body.String())
+		}
+		if reads := r.signup.readCount(); reads != 0 {
+			t.Errorf("a workload identity's state was read %d time(s), want none", reads)
+		}
+	})
+
 	t.Run("a static subject", func(t *testing.T) {
 		r := newRig(t)
 		declareGateItem(r)
