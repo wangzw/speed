@@ -130,7 +130,8 @@ func (p *product) guardSelfRoute(verify bool, next gin.HandlerFunc) gin.HandlerF
 
 func (p *product) requireVerifiedAccount(c *gin.Context, id authn.Identity) bool {
 	actor := id.Actor()
-	if actor == "" || actor.IsStatic() || slices.Contains(id.Methods(), authn.MethodClientSecret) {
+	if actor == "" || actor.IsStatic() || slices.Contains(id.Methods(), authn.MethodClientSecret) ||
+		slices.Contains(id.Methods(), authn.MethodWorkload) {
 		return true
 	}
 	status, err := p.verification.SignupStateOf(c.Request.Context(), actor)

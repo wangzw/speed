@@ -162,7 +162,7 @@ sequenceDiagram
 
 1. 已认证；没有身份答 401。
 2. 冒充身份答 403，先于一切读取。
-3. 服务账户与静态主体答 403。
+3. 服务账户（`Methods` 含 `client-secret` 或 `workload`）与静态主体答 403。
 4. 邮箱证明：`SignupPending` 答 403 `authn.contact_required`；读取失败答 503；`SignupNone` 与已证明放行。
 5. 资料与名称的结构：显示名为空、资料越界、名称不是 slug，或保留名，答 400。
 6. 名称可用：名册上作为名称或标识被占用，答 409 `org.identifier_unavailable`。
@@ -201,7 +201,7 @@ sequenceDiagram
 | 情形 | 结果 |
 |---|---|
 | 没有身份 | 401 |
-| 冒充、服务账户、静态主体 | 403 |
+| 冒充、服务账户（`Methods` 含 `client-secret` 或 `workload`）、静态主体 | 403 |
 | 邮箱未证明 | 403 `contact-required` |
 | 邮箱状态读取失败 | 503 |
 | 显示名或名称格式不合法，或名称是保留名 | 400 |

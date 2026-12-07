@@ -427,6 +427,10 @@ func TestCreateRefusesImpersonation(t *testing.T) {
 func TestCreateRefusesServiceAccountsAndStaticSubjects(t *testing.T) {
 	for name, options := range map[string][]authntest.Option{
 		"a service account": {authntest.WithAccount("api-client"), authntest.WithMethods(authn.MethodClientSecret)},
+		"a workload identity": {
+			authntest.WithAccount("workload-svc"),
+			authntest.WithMethods(authn.MethodWorkload),
+		},
 		"a static subject": {
 			authntest.WithAccount("static.ops"),
 			authntest.WithBackend("static"),

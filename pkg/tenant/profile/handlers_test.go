@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/authntest"
 	"github.com/vislake/speed/pkg/authz"
 	"github.com/vislake/speed/pkg/tenant"
 )
@@ -299,6 +300,23 @@ func TestTheWriteRefusesAnEmailStateThatCannotBeRead(t *testing.T) {
 	}
 	if rows := r.audit.entries(); len(rows) != 0 {
 		t.Errorf("the failed gate wrote %d audit rows, want none", len(rows))
+	}
+}
+
+// TestTheWriteDoesNotReadAServiceAccountsSignupState holds that a workload
+// identity, like a client-secret one, writes without the state being read: a
+// fake that would answer 503 proves the gate never consults it.
+func TestTheWriteDoesNotReadAServiceAccountsSignupState(t *testing.T) {
+	r := newRig(t)
+	r.catalog.held = sampleTenant()
+	r.signup.answer(authn.SignupPending, errors.New("the account store is down"))
+
+	w := r.do(http.MethodPatch, profileTarget, validWrite(), authntest.WithMethods(authn.MethodWorkload))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body %q", w.Code, w.Body.String())
+	}
+	if reads := r.signup.readCount(); reads != 0 {
+		t.Errorf("the write read the signup state %d time(s), want none", reads)
 	}
 }
 

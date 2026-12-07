@@ -54,7 +54,8 @@ func (p *product) handleCreate(ctx context.Context, in createInput) (Organizatio
 	if identity.Impersonating() {
 		return OrganizationCreatedReply{}, speedhttp.Fault{Status: http.StatusForbidden}
 	}
-	if slices.Contains(identity.Methods(), authn.MethodClientSecret) {
+	if slices.Contains(identity.Methods(), authn.MethodClientSecret) ||
+		slices.Contains(identity.Methods(), authn.MethodWorkload) {
 		return OrganizationCreatedReply{}, speedhttp.Fault{Status: http.StatusForbidden}
 	}
 	account := identity.Account()
