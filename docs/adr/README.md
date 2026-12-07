@@ -350,7 +350,8 @@
 |---|
 | [限流交付速率限制，不承载配额](adr-ratelimit-scope.md) |
 | [限流不算架构的安全边界](adr-ratelimit-boundary.md) |
-| [速率限制按责任键计数，取不到身份即放行](adr-ratelimit-dimension.md) |
+| [速率限制按接入端点与责任键计数，取不到身份即放行](adr-ratelimit-dimension.md) |
+| [按端点的额度与窗口存在一项 JSON 字符串设置里，两层按项合并，端点自己的项优先于通用项](adr-ratelimit-endpoint-limits.md) |
 | [限流以两个固定窗口加权近似滑动窗口](adr-ratelimit-algorithm.md) |
 | [超限以 429 与 Retry-After 收口](adr-ratelimit-verdict.md) |
 | [计数后端不可达时限流放行](adr-ratelimit-failure.md) |

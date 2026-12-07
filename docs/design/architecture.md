@@ -140,7 +140,7 @@ graph TD
 
 运维模块 `ops`（[ops](modules/design-ops.md)）是 `pkg` 里的一个实现：它不 `Provides` 任何功能，靠生命周期回调与一份 `speedhttp.Spec` 资源登记为一个模块。它 import `pkg/core` 与 `pkg/http` 的接口包，以及可选的 `pkg/log`、`pkg/db`，方向与其余实现子包一致，不 import 任何更上层的能力目录。
 
-MCP 模块 `mcp`（[mcp](modules/design-mcp.md)）同样是 `pkg` 里的一个实现，不交付功能。它 import `pkg/core`、`pkg/config`、`pkg/http`，可选的 `pkg/log`、`pkg/tenant` 根包与 `pkg/authz` 根包，以及官方 MCP SDK（[REF-mcp-go-sdk](../references.md)）；它不被任何模块 import，SDK 因而只进 import 它的宿主的依赖闭包。
+MCP 模块 `mcp`（[mcp](modules/design-mcp.md)）同样是 `pkg` 里的一个实现，不交付功能。它 import `pkg/core`、`pkg/config`、`pkg/http`、`pkg/authn` 根包，可选的 `pkg/log`、`pkg/tenant` 根包与 `pkg/authz` 根包，以及官方 MCP SDK（[REF-mcp-go-sdk](../references.md)）；它不被任何模块 import，SDK 因而只进 import 它的宿主的依赖闭包。
 
 图中编码了以下约束。
 
@@ -374,7 +374,7 @@ speed 不引入进程边界。宿主是单一进程，注册表与全部模块�
 
 认证交付身份系统：登录、会话、令牌、多因素、企业 SSO、冒充、账户存储，以及客户端程序经用户批准取得的授权码与工作负载的令牌交换；授权由 [authz](modules/design-authz.md) 承载，接口只有 `Decider` 一处（[ADR-authn-scope](../adr/adr-authn-scope.md)、[ADR-authn-decision-seam](../adr/adr-authn-decision-seam.md)、[ADR-authz-decision-seam](../adr/adr-authz-decision-seam.md)）。归属认证的判据是判定所需的输入：只需要凭据、账户、标识、会话、令牌、因素、IdP 配置与冒充记录这类认证事实的归认证，还需要资源、动作与策略的归授权。判定接口 `Decider` 缺席即全拒：认证自己的管理面与冒充的开始都不在它缺席时放行。网关与 `tenant.admission` 不写 403，认证强度不足答 401，非成员与冒充范围不符答 404，403 出现在认证自己的处理器里与 `authz.guard`（[authn](modules/authn/design-authn.md)、[authn-failure](modules/authn/design-authn-failure.md)、[authz](modules/design-authz.md)）。
 
-**MCP 工具调用不另设判定点**。一次工具调用在进程内重放成一次 HTTP 请求，带着 MCP 请求的凭据，经目标端点的网关、租户解析、准入、限流、审计与授权，与以同一凭据经 HTTP 调用同一操作走同一条链；MCP 模块自己不读身份与权限（[mcp](modules/design-mcp.md)、[ADR-mcp-tools-from-operations](../adr/adr-mcp-tools-from-operations.md)）。
+**MCP 工具调用不另设判定点**。一次工具调用在进程内重放成一次 HTTP 请求，带着 MCP 请求的凭据，经目标端点的网关、租户解析、准入、限流、审计与授权，与以同一凭据经 HTTP 调用同一操作走同一条链；MCP 模块自己不读权限，从身份只取[限定租户](../glossary.md)，用来填写重放的租户（[mcp](modules/design-mcp.md)、[ADR-mcp-tools-from-operations](../adr/adr-mcp-tools-from-operations.md)、[ADR-authn-bound-tenant](../adr/adr-authn-bound-tenant.md)）。限流按[接入端点](../glossary.md)分开计数，一次工具调用只计一次，记在 MCP 服务器所在端点名下，租户取令牌的限定租户（[ADR-ratelimit-dimension](../adr/adr-ratelimit-dimension.md)）；各端点的额度与窗口可以单设，也可以按租户调（[ADR-ratelimit-endpoint-limits](../adr/adr-ratelimit-endpoint-limits.md)）。
 
 **身份由网关盖章**。校验后端只交出判决，不写请求上下文；网关在出口检查全部成立之后才把身份写进上下文，注入口不导出（[ADR-authn-verdict](../adr/adr-authn-verdict.md)）。身份的实际操作者 `Actor()` 是真正动手的账户，冒充时与生效账户 `Account()` 不同；授权的判定取生效账户 `Account()`，冒充期间替谁行事就按谁的权限判，发起者的权限不生效；限流、审计与设置的归责取责任键 `Key()`，即实际操作者（[ADR-authn-identity](../adr/adr-authn-identity.md)）。
 
@@ -466,7 +466,7 @@ speed 不引入进程边界。宿主是单一进程，注册表与全部模块�
 | [event](modules/event/design-event.md) | 已实现 |
 | [audit](modules/audit/design-audit.md) | 已实现 |
 | [settings](modules/settings/design-settings.md) | 部分实现 |
-| [ratelimit](modules/design-ratelimit.md) | 已实现 |
+| [ratelimit](modules/design-ratelimit.md) | 部分实现 |
 | [observability](modules/design-observability.md) | 已实现 |
 | [i18n](modules/design-i18n.md) | 已实现 |
 | [jobs](modules/jobs/design-jobs.md) | 部分实现 |
