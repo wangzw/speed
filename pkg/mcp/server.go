@@ -28,22 +28,6 @@ func implementationVersion() string {
 	return info.Main.Version
 }
 
-// tool is one tool a server offers.
-type tool struct {
-	// def is the tool as tools/list reports it.
-	def *mcpsdk.Tool
-}
-
-// handlerFor binds the tool to the request it is called under.
-func (t *tool) handlerFor(*nethttp.Request) mcpsdk.ToolHandler {
-	return func(context.Context, *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
-		return &mcpsdk.CallToolResult{
-			IsError: true,
-			Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: "the tool is not available"}},
-		}, nil
-	}
-}
-
 // mount returns the gin handler for this server's route: a batch body is
 // refused with a problem document, and every other request goes to the SDK.
 func (s *server) mount() gin.HandlerFunc {
