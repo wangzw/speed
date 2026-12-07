@@ -103,7 +103,12 @@ func (d *dispatch) handler(localizer i18n.Localizer) nethttp.Handler {
 			e = d.fallback
 		}
 		if e != nil {
-			e.handler.ServeHTTP(c.Writer, c.Request)
+			r := c.Request
+			// A record already on the request was written by dispatch and must survive selection.
+			if _, ok := EntryOf(r.Context()); !ok {
+				r = r.WithContext(withEntry(r.Context(), Entry{Endpoint: e.settings.name}))
+			}
+			e.handler.ServeHTTP(c.Writer, r)
 			return
 		}
 		Fail(c, Problem{

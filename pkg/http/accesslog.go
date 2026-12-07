@@ -16,14 +16,18 @@ func accessLog(endpoint string) gin.HandlerFunc {
 		// Read c.Request again: an inner layer replaces it with a request whose
 		// context carries its bindings.
 		r := c.Request
-		log.FromContext(r.Context()).Info("an HTTP request was served",
+		attrs := []any{
 			"endpoint", endpoint,
 			"method", r.Method,
 			"route", c.FullPath(),
 			"path", r.URL.Path,
 			"status", answeredWith(c.Writer.Status()),
 			"size", c.Writer.Size(),
-		)
+		}
+		if entry, ok := EntryOf(r.Context()); ok && entry.Derived {
+			attrs = append(attrs, "entry_endpoint", entry.Endpoint)
+		}
+		log.FromContext(r.Context()).Info("an HTTP request was served", attrs...)
 	}
 }
 
