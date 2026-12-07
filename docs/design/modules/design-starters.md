@@ -372,6 +372,8 @@ flowchart TD
 
 **`gen`**：静态级纳入取全部声明，合并各模块的 `http.Spec` 片段，再写出文档；`--features` 点名路径时，另把可用集里的全部 `feature.Spec` 声明写到那里。不推进生命周期。文档的 `info.title` 与 `info.version` 由 `--title`、`--version` 点名，缺省取程序自己的名字与版本；`info.description` 与顶层 `servers` 由 `--description`、`--servers` 点名，缺省取宿主声明的默认值：宿主对自己的描述是宿主的声明，再生成命令与契约一致性用例因此都不必重复这段文字。
 
+**示范前端的生成**：`starters/demo/web/orval.config.ts` 设 `urlEncodeParameters: true`；示范的 `api:gen` 由 `contracts/api.json` 生成 `src/app-api/index.ts` 时，每个操作把每个路径参数百分号编码为请求路径中的一个段，参数值里的斜杠、问号与片段符号因此不改变路径结构。
+
 ### 前端的组合次序
 
 `starters/demo/web/src/app.tsx` 的 `AppFrame` 对每条路径按下列次序判定。`DemoApp` 给 `RouteProvider` 传 `presence`（auth-core 的 `featurePresence` 由特性态得出），以及 `pending`、`failed` 视图，route-kit 据此处理带 `requires` 的声明（[route-kit](web/design-web-route-kit.md)、[ADR-web-route-kit](../../adr/adr-web-route-kit.md)）。

@@ -60,7 +60,9 @@ function documentOperations(document: MergedDocument): Operation[] {
 }
 
 function toContractPath(url: string): string {
-  return url.replace(/\$\{([^}]+)\}/g, '{$1}')
+  return url
+    .replace(/\$\{encodeURIComponent\(String\(([^)]+)\)\)\}/g, '{$1}')
+    .replace(/\$\{([^}]+)\}/g, '{$1}')
 }
 
 function generatedCalls(source: string): Set<string> {
@@ -205,6 +207,15 @@ describe('the surface comparison', () => {
       paths: { '/api/v1/things/{type_key}': { get: { operationId: 'things.get' } } },
     }
     const source = "speedRequest({url: `/api/v1/things/${typeKey}`, method: 'GET', signal})"
+    expect(surfaceDrift(document, source)).toEqual({ missing: [], extra: [] })
+  })
+
+  it('holds the encoded interpolation orval emits to the operation it names', () => {
+    const document: MergedDocument = {
+      paths: { '/api/v1/things/{type_key}': { get: { operationId: 'things.get' } } },
+    }
+    const source =
+      "speedRequest({url: `/api/v1/things/${encodeURIComponent(String(typeKey))}`, method: 'GET', signal})"
     expect(surfaceDrift(document, source)).toEqual({ missing: [], extra: [] })
   })
 })

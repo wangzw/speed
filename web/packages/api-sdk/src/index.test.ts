@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, createElement, type ReactNode } from 'react'
@@ -6,6 +9,7 @@ import type { RequestFn, RequestOptions } from '@speed/api-client'
 import { bindRequestFn } from './runtime'
 import {
   auditAdminRecordsList,
+  authnInviteAcceptView,
   getAuthnProfileGetQueryKey,
   getAuthnSessionListQueryKey,
   useAuthnLoginStart,
@@ -98,6 +102,17 @@ describe('useAuthnLoginStart', () => {
   })
 })
 
+describe('path parameter encoding', () => {
+  it('percent-encodes a path parameter as one segment', async () => {
+    await authnInviteAcceptView('a/b?c#d %')
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.path).toBe(
+      '/api/v1/auth/invitations/a%2Fb%3Fc%23d%20%25',
+    )
+    expect(calls[0]?.options?.query).toBeUndefined()
+  })
+})
+
 describe('auditAdminRecordsList', () => {
   it('passes a repeated (array) query parameter through the bound request function', async () => {
     await auditAdminRecordsList({ action: ['login.create', 'login.failed'] })
@@ -110,5 +125,29 @@ describe('auditAdminRecordsList', () => {
         },
       },
     ])
+  })
+})
+
+describe('generated url templates', () => {
+  it('wraps every interpolated path parameter in encodeURIComponent(String(...))', () => {
+    const clientSource = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), 'index.ts'),
+      'utf8',
+    )
+    const templates = [...clientSource.matchAll(/url: `([^`]*)`/g)].map(
+      (match) => match[1] ?? '',
+    )
+    expect(templates.length).toBeGreaterThan(0)
+
+    const encodedParameter =
+      /^\$\{encodeURIComponent\(String\([A-Za-z_$][A-Za-z0-9_$]*\)\)\}$/
+    let interpolations = 0
+    for (const template of templates) {
+      for (const interpolation of template.match(/\$\{[^}]*\}/g) ?? []) {
+        interpolations += 1
+        expect(interpolation).toMatch(encodedParameter)
+      }
+    }
+    expect(interpolations).toBeGreaterThan(0)
   })
 })

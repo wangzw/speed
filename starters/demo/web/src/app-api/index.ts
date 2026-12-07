@@ -3501,7 +3501,7 @@ export const authnLoginCallbackGet = (
 
 
       return speedRequest<AuthnLoginFlow>(
-      {url: `/api/v1/auth/callback/${provider}`, method: 'GET', signal
+      {url: `/api/v1/auth/callback/${encodeURIComponent(String(provider))}`, method: 'GET', signal
     },
       );
     }
@@ -3595,7 +3595,7 @@ export const authnLoginCallbackPost = (
 
 
       return speedRequest<string>(
-      {url: `/api/v1/auth/callback/${provider}`, method: 'POST', signal
+      {url: `/api/v1/auth/callback/${encodeURIComponent(String(provider))}`, method: 'POST', signal
     },
       );
     }
@@ -3658,7 +3658,7 @@ export const authnLoginCallbackResume = (
 
 
       return speedRequest<AuthnLoginFlow>(
-      {url: `/api/v1/auth/callback/${provider}/resume`, method: 'POST', signal
+      {url: `/api/v1/auth/callback/${encodeURIComponent(String(provider))}/resume`, method: 'POST', signal
     },
       );
     }
@@ -3815,7 +3815,7 @@ export const authnMfaRemoveFactor = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/auth/factors/${id}`, method: 'DELETE', signal
+      {url: `/api/v1/auth/factors/${encodeURIComponent(String(id))}`, method: 'DELETE', signal
     },
       );
     }
@@ -3879,7 +3879,7 @@ export const authnMfaUpdateFactor = (
 
 
       return speedRequest<AuthnMfaFactor>(
-      {url: `/api/v1/auth/factors/${id}`, method: 'PATCH',
+      {url: `/api/v1/auth/factors/${encodeURIComponent(String(id))}`, method: 'PATCH',
       headers: {'Content-Type': 'application/json', },
       data: authnMfaUpdateFactorBody, signal
     },
@@ -4554,7 +4554,7 @@ export const authnLoginRemoveIdentifier = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/auth/identifiers/${id}`, method: 'DELETE', signal
+      {url: `/api/v1/auth/identifiers/${encodeURIComponent(String(id))}`, method: 'DELETE', signal
     },
       );
     }
@@ -4618,7 +4618,7 @@ export const authnLoginUpdateIdentifier = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/auth/identifiers/${id}`, method: 'PUT',
+      {url: `/api/v1/auth/identifiers/${encodeURIComponent(String(id))}`, method: 'PUT',
       headers: {'Content-Type': 'application/json', },
       data: authnLoginUpdateIdentifierBody, signal
     },
@@ -4905,7 +4905,7 @@ export const authnInviteAcceptView = (
 
 
       return speedRequest<AuthnInviteView>(
-      {url: `/api/v1/auth/invitations/${token}`, method: 'GET', signal
+      {url: `/api/v1/auth/invitations/${encodeURIComponent(String(token))}`, method: 'GET', signal
     },
       );
     }
@@ -5000,7 +5000,7 @@ export const authnInviteAccept = (
 
 
       return speedRequest<AuthnInviteAccept>(
-      {url: `/api/v1/auth/invitations/${token}`, method: 'POST',
+      {url: `/api/v1/auth/invitations/${encodeURIComponent(String(token))}`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: authnInviteAcceptBody, signal
     },
@@ -5065,7 +5065,7 @@ export const authnInviteEligibility = (
 
 
       return speedRequest<AuthnInviteEligibility>(
-      {url: `/api/v1/auth/invitations/${token}/eligibility`, method: 'GET', signal
+      {url: `/api/v1/auth/invitations/${encodeURIComponent(String(token))}/eligibility`, method: 'GET', signal
     },
       );
     }
@@ -5253,7 +5253,7 @@ export const authnLoginUnlink = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/auth/links/${id}`, method: 'DELETE', signal
+      {url: `/api/v1/auth/links/${encodeURIComponent(String(id))}`, method: 'DELETE', signal
     },
       );
     }
@@ -5632,7 +5632,7 @@ export const tenantAdminMeTransferRequest = (
 
 
       return speedRequest<TenantAdminMeTransferRequest200>(
-      {url: `/api/v1/auth/me/owner-transfer-requests/${request}`, method: 'GET', signal
+      {url: `/api/v1/auth/me/owner-transfer-requests/${encodeURIComponent(String(request))}`, method: 'GET', signal
     },
       );
     }
@@ -5726,7 +5726,7 @@ export const tenantAdminMeConfirmTransfer = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/auth/me/owner-transfer-requests/${request}/confirm`, method: 'POST', signal
+      {url: `/api/v1/auth/me/owner-transfer-requests/${encodeURIComponent(String(request))}/confirm`, method: 'POST', signal
     },
       );
     }
@@ -5789,7 +5789,7 @@ export const tenantAdminMeDeclineTransfer = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/auth/me/owner-transfer-requests/${request}/decline`, method: 'POST', signal
+      {url: `/api/v1/auth/me/owner-transfer-requests/${encodeURIComponent(String(request))}/decline`, method: 'POST', signal
     },
       );
     }
@@ -6903,7 +6903,7 @@ export const authnSessionRevokeOne = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/auth/sessions/${id}`, method: 'DELETE', signal
+      {url: `/api/v1/auth/sessions/${encodeURIComponent(String(id))}`, method: 'DELETE', signal
     },
       );
     }
@@ -7031,7 +7031,7 @@ export const authnSsoSamlMetadata = (
 
 
       return speedRequest<string>(
-      {url: `/api/v1/auth/sso/saml/${provider}/metadata`, method: 'GET', signal
+      {url: `/api/v1/auth/sso/saml/${encodeURIComponent(String(provider))}/metadata`, method: 'GET', signal
     },
       );
     }
@@ -7742,7 +7742,7 @@ export const notificationInboxMarkMessageRead = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/notifications/messages/${messageId}/read`, method: 'POST', signal
+      {url: `/api/v1/notifications/messages/${encodeURIComponent(String(messageId))}/read`, method: 'POST', signal
     },
       );
     }
@@ -7901,7 +7901,7 @@ export const notificationPreferencesUpdatePreference = (
 
 
       return speedRequest<NotificationPreferencesUpdatePreference200>(
-      {url: `/api/v1/notifications/preferences/${typeKey}/${channel}`, method: 'PUT',
+      {url: `/api/v1/notifications/preferences/${encodeURIComponent(String(typeKey))}/${encodeURIComponent(String(channel))}`, method: 'PUT',
       headers: {'Content-Type': 'application/json', },
       data: notificationSetPreferenceRequest, signal
     },
@@ -8410,7 +8410,7 @@ export const auditAdminRecordsGet = (
 
 
       return speedRequest<AuditAdminRecord>(
-      {url: `/api/v1/system/audit/records/${id}`, method: 'GET', signal
+      {url: `/api/v1/system/audit/records/${encodeURIComponent(String(id))}`, method: 'GET', signal
     },
       );
     }
@@ -8664,7 +8664,7 @@ export const authnAdminAccountsDelete = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/system/auth/accounts/${id}`, method: 'DELETE', signal
+      {url: `/api/v1/system/auth/accounts/${encodeURIComponent(String(id))}`, method: 'DELETE', signal
     },
       );
     }
@@ -8727,7 +8727,7 @@ export const authnAdminAccountsGet = (
 
 
       return speedRequest<AuthnAdminAccountEnvelope>(
-      {url: `/api/v1/system/auth/accounts/${id}`, method: 'GET', signal
+      {url: `/api/v1/system/auth/accounts/${encodeURIComponent(String(id))}`, method: 'GET', signal
     },
       );
     }
@@ -8822,7 +8822,7 @@ export const authnAdminAccountsPatch = (
 
 
       return speedRequest<AuthnAdminAccountEnvelope>(
-      {url: `/api/v1/system/auth/accounts/${id}`, method: 'PATCH',
+      {url: `/api/v1/system/auth/accounts/${encodeURIComponent(String(id))}`, method: 'PATCH',
       headers: {'Content-Type': 'application/json', },
       data: authnAdminAccountPatch, signal
     },
@@ -8887,7 +8887,7 @@ export const authnAdminAccountsFactors = (
 
 
       return speedRequest<AuthnAdminFactorList>(
-      {url: `/api/v1/system/auth/accounts/${id}/factors`, method: 'GET', signal
+      {url: `/api/v1/system/auth/accounts/${encodeURIComponent(String(id))}/factors`, method: 'GET', signal
     },
       );
     }
@@ -8982,7 +8982,7 @@ export const authnAdminAccountsAddIdentifier = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/system/auth/accounts/${id}/identifiers`, method: 'POST',
+      {url: `/api/v1/system/auth/accounts/${encodeURIComponent(String(id))}/identifiers`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: authnAdminIdentifierWrite, signal
     },
@@ -9048,7 +9048,7 @@ export const authnAdminAccountsRemoveIdentifier = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/system/auth/accounts/${id}/identifiers/${identifier}`, method: 'DELETE', signal
+      {url: `/api/v1/system/auth/accounts/${encodeURIComponent(String(id))}/identifiers/${encodeURIComponent(String(identifier))}`, method: 'DELETE', signal
     },
       );
     }
@@ -9112,7 +9112,7 @@ export const authnAdminAccountsSetMFARequired = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/system/auth/accounts/${id}/mfa-required`, method: 'POST',
+      {url: `/api/v1/system/auth/accounts/${encodeURIComponent(String(id))}/mfa-required`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: authnAdminMFARequired, signal
     },
@@ -9177,7 +9177,7 @@ export const authnAdminAccountsResetMFA = (
 
 
       return speedRequest<AuthnAdminRemoved>(
-      {url: `/api/v1/system/auth/accounts/${id}/mfa-reset`, method: 'POST', signal
+      {url: `/api/v1/system/auth/accounts/${encodeURIComponent(String(id))}/mfa-reset`, method: 'POST', signal
     },
       );
     }
@@ -9241,7 +9241,7 @@ export const authnAdminAccountsResetPassword = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/system/auth/accounts/${id}/password`, method: 'POST',
+      {url: `/api/v1/system/auth/accounts/${encodeURIComponent(String(id))}/password`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: authnAdminPasswordReset, signal
     },
@@ -9306,7 +9306,7 @@ export const authnAdminAccountsRevokeSessions = (
 
 
       return speedRequest<AuthnAdminRevoked>(
-      {url: `/api/v1/system/auth/accounts/${id}/revoke-sessions`, method: 'POST', signal
+      {url: `/api/v1/system/auth/accounts/${encodeURIComponent(String(id))}/revoke-sessions`, method: 'POST', signal
     },
       );
     }
@@ -9369,7 +9369,7 @@ export const authnAdminAccountsSecretsList = (
 
 
       return speedRequest<AuthnAdminSecretList>(
-      {url: `/api/v1/system/auth/accounts/${id}/secrets`, method: 'GET', signal
+      {url: `/api/v1/system/auth/accounts/${encodeURIComponent(String(id))}/secrets`, method: 'GET', signal
     },
       );
     }
@@ -9464,7 +9464,7 @@ export const authnAdminAccountsSecretsCreate = (
 
 
       return speedRequest<AuthnAdminSecretCreated>(
-      {url: `/api/v1/system/auth/accounts/${id}/secrets`, method: 'POST',
+      {url: `/api/v1/system/auth/accounts/${encodeURIComponent(String(id))}/secrets`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: authnAdminSecretCreate, signal
     },
@@ -9530,7 +9530,7 @@ export const authnAdminAccountsSecretsRevoke = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/system/auth/accounts/${id}/secrets/${secret}`, method: 'DELETE', signal
+      {url: `/api/v1/system/auth/accounts/${encodeURIComponent(String(id))}/secrets/${encodeURIComponent(String(secret))}`, method: 'DELETE', signal
     },
       );
     }
@@ -9593,7 +9593,7 @@ export const authnAdminAccountsSessions = (
 
 
       return speedRequest<AuthnAdminSessionList>(
-      {url: `/api/v1/system/auth/accounts/${id}/sessions`, method: 'GET', signal
+      {url: `/api/v1/system/auth/accounts/${encodeURIComponent(String(id))}/sessions`, method: 'GET', signal
     },
       );
     }
@@ -9688,7 +9688,7 @@ export const authnAdminAccountsStatus = (
 
 
       return speedRequest<AuthnAdminAccountEnvelope>(
-      {url: `/api/v1/system/auth/accounts/${id}/status`, method: 'POST',
+      {url: `/api/v1/system/auth/accounts/${encodeURIComponent(String(id))}/status`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: authnAdminAccountStatus, signal
     },
@@ -9753,7 +9753,7 @@ export const authnAdminSessionsRevoke = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/system/auth/sessions/${id}`, method: 'DELETE', signal
+      {url: `/api/v1/system/auth/sessions/${encodeURIComponent(String(id))}`, method: 'DELETE', signal
     },
       );
     }
@@ -10006,7 +10006,7 @@ export const settingsAdminSettingsListNamespace = (
 
 
       return speedRequest<SettingsAdminSetting[]>(
-      {url: `/api/v1/system/settings/${namespace}`, method: 'GET',
+      {url: `/api/v1/system/settings/${encodeURIComponent(String(namespace))}`, method: 'GET',
         params, signal
     },
       );
@@ -10109,7 +10109,7 @@ export const settingsAdminSettingsRemove = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/system/settings/${namespace}/${key}`, method: 'DELETE',
+      {url: `/api/v1/system/settings/${encodeURIComponent(String(namespace))}/${encodeURIComponent(String(key))}`, method: 'DELETE',
         params, signal
     },
       );
@@ -10176,7 +10176,7 @@ export const settingsAdminSettingsSet = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/system/settings/${namespace}/${key}`, method: 'PUT',
+      {url: `/api/v1/system/settings/${encodeURIComponent(String(namespace))}/${encodeURIComponent(String(key))}`, method: 'PUT',
       headers: {'Content-Type': 'application/json', },
       data: settingsAdminSettingsSetBody,
         params, signal
@@ -10561,7 +10561,7 @@ export const smsAdminTemplatesRemove = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/system/sms/templates/${name}`, method: 'DELETE', signal
+      {url: `/api/v1/system/sms/templates/${encodeURIComponent(String(name))}`, method: 'DELETE', signal
     },
       );
     }
@@ -10625,7 +10625,7 @@ export const smsAdminTemplatesSetEnabled = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/system/sms/templates/${name}/enabled`, method: 'POST',
+      {url: `/api/v1/system/sms/templates/${encodeURIComponent(String(name))}/enabled`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: smsAdminTemplatesSetEnabledBody, signal
     },
@@ -10849,7 +10849,7 @@ export const tenantAdminTenantsDelete = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/system/tenants/${tenant}`, method: 'DELETE', signal
+      {url: `/api/v1/system/tenants/${encodeURIComponent(String(tenant))}`, method: 'DELETE', signal
     },
       );
     }
@@ -10912,7 +10912,7 @@ export const tenantAdminTenantsGet = (
 
 
       return speedRequest<TenantAdminTenantsGet200>(
-      {url: `/api/v1/system/tenants/${tenant}`, method: 'GET', signal
+      {url: `/api/v1/system/tenants/${encodeURIComponent(String(tenant))}`, method: 'GET', signal
     },
       );
     }
@@ -11006,7 +11006,7 @@ export const authzAdminBindingsList = (
 
 
       return speedRequest<AuthzAdminBindingsList200>(
-      {url: `/api/v1/system/tenants/${tenant}/bindings`, method: 'GET', signal
+      {url: `/api/v1/system/tenants/${encodeURIComponent(String(tenant))}/bindings`, method: 'GET', signal
     },
       );
     }
@@ -11101,7 +11101,7 @@ export const authzAdminBindingsOf = (
 
 
       return speedRequest<AuthzAdminBindingsOf200>(
-      {url: `/api/v1/system/tenants/${tenant}/bindings/${account}`, method: 'GET', signal
+      {url: `/api/v1/system/tenants/${encodeURIComponent(String(tenant))}/bindings/${encodeURIComponent(String(account))}`, method: 'GET', signal
     },
       );
     }
@@ -11203,7 +11203,7 @@ export const authzAdminBindingsDelete = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/system/tenants/${tenant}/bindings/${account}/${role}`, method: 'DELETE', signal
+      {url: `/api/v1/system/tenants/${encodeURIComponent(String(tenant))}/bindings/${encodeURIComponent(String(account))}/${encodeURIComponent(String(role))}`, method: 'DELETE', signal
     },
       );
     }
@@ -11268,7 +11268,7 @@ export const authzAdminBindingsPut = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/system/tenants/${tenant}/bindings/${account}/${role}`, method: 'PUT', signal
+      {url: `/api/v1/system/tenants/${encodeURIComponent(String(tenant))}/bindings/${encodeURIComponent(String(account))}/${encodeURIComponent(String(role))}`, method: 'PUT', signal
     },
       );
     }
@@ -11332,7 +11332,7 @@ export const authnAdminImpersonationsList = (
 
 
       return speedRequest<AuthnAdminImpersonationList>(
-      {url: `/api/v1/system/tenants/${tenant}/impersonations`, method: 'GET',
+      {url: `/api/v1/system/tenants/${encodeURIComponent(String(tenant))}/impersonations`, method: 'GET',
         params, signal
     },
       );
@@ -11434,7 +11434,7 @@ export const authnAdminImpersonationsRevoke = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/system/tenants/${tenant}/impersonations/${id}`, method: 'DELETE', signal
+      {url: `/api/v1/system/tenants/${encodeURIComponent(String(tenant))}/impersonations/${encodeURIComponent(String(id))}`, method: 'DELETE', signal
     },
       );
     }
@@ -11498,7 +11498,7 @@ export const tenantAdminTenantsRequestTransfer = (
 
 
       return speedRequest<TenantAdminTenantsRequestTransfer201>(
-      {url: `/api/v1/system/tenants/${tenant}/owner/requests`, method: 'POST',
+      {url: `/api/v1/system/tenants/${encodeURIComponent(String(tenant))}/owner/requests`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: tenantAdminTenantOwnerTransferRequest, signal
     },
@@ -11563,7 +11563,7 @@ export const tenantAdminTenantsPendingTransfer = (
 
 
       return speedRequest<TenantAdminTenantsPendingTransfer200>(
-      {url: `/api/v1/system/tenants/${tenant}/owner/requests/pending`, method: 'GET', signal
+      {url: `/api/v1/system/tenants/${encodeURIComponent(String(tenant))}/owner/requests/pending`, method: 'GET', signal
     },
       );
     }
@@ -11658,7 +11658,7 @@ export const tenantAdminTenantsCancelTransfer = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/system/tenants/${tenant}/owner/requests/${request}`, method: 'DELETE', signal
+      {url: `/api/v1/system/tenants/${encodeURIComponent(String(tenant))}/owner/requests/${encodeURIComponent(String(request))}`, method: 'DELETE', signal
     },
       );
     }
@@ -11722,7 +11722,7 @@ export const tenantAdminTenantsProfile = (
 
 
       return speedRequest<TenantAdminTenantsProfile200>(
-      {url: `/api/v1/system/tenants/${tenant}/profile`, method: 'PATCH',
+      {url: `/api/v1/system/tenants/${encodeURIComponent(String(tenant))}/profile`, method: 'PATCH',
       headers: {'Content-Type': 'application/json', },
       data: tenantAdminTenantProfileWrite, signal
     },
@@ -11787,7 +11787,7 @@ export const authzAdminRolesList = (
 
 
       return speedRequest<AuthzAdminRolesList200>(
-      {url: `/api/v1/system/tenants/${tenant}/roles`, method: 'GET', signal
+      {url: `/api/v1/system/tenants/${encodeURIComponent(String(tenant))}/roles`, method: 'GET', signal
     },
       );
     }
@@ -11882,7 +11882,7 @@ export const authzAdminRolesDelete = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/system/tenants/${tenant}/roles/${role}`, method: 'DELETE', signal
+      {url: `/api/v1/system/tenants/${encodeURIComponent(String(tenant))}/roles/${encodeURIComponent(String(role))}`, method: 'DELETE', signal
     },
       );
     }
@@ -11947,7 +11947,7 @@ export const authzAdminRolesPut = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/system/tenants/${tenant}/roles/${role}`, method: 'PUT',
+      {url: `/api/v1/system/tenants/${encodeURIComponent(String(tenant))}/roles/${encodeURIComponent(String(role))}`, method: 'PUT',
       headers: {'Content-Type': 'application/json', },
       data: authzAdminRoleWrite, signal
     },
@@ -12013,7 +12013,7 @@ export const authzAdminGrantsList = (
 
 
       return speedRequest<AuthzAdminGrantsList200>(
-      {url: `/api/v1/system/tenants/${tenant}/roles/${role}/grants`, method: 'GET', signal
+      {url: `/api/v1/system/tenants/${encodeURIComponent(String(tenant))}/roles/${encodeURIComponent(String(role))}/grants`, method: 'GET', signal
     },
       );
     }
@@ -12115,7 +12115,7 @@ export const authzAdminGrantsDelete = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/system/tenants/${tenant}/roles/${role}/grants/${permission}`, method: 'DELETE', signal
+      {url: `/api/v1/system/tenants/${encodeURIComponent(String(tenant))}/roles/${encodeURIComponent(String(role))}/grants/${encodeURIComponent(String(permission))}`, method: 'DELETE', signal
     },
       );
     }
@@ -12180,7 +12180,7 @@ export const authzAdminGrantsPut = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/system/tenants/${tenant}/roles/${role}/grants/${permission}`, method: 'PUT', signal
+      {url: `/api/v1/system/tenants/${encodeURIComponent(String(tenant))}/roles/${encodeURIComponent(String(role))}/grants/${encodeURIComponent(String(permission))}`, method: 'PUT', signal
     },
       );
     }
@@ -12244,7 +12244,7 @@ export const tenantAdminTenantsSetStatus = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/system/tenants/${tenant}/status`, method: 'POST',
+      {url: `/api/v1/system/tenants/${encodeURIComponent(String(tenant))}/status`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: tenantAdminTenantsSetStatusBody, signal
     },
@@ -12309,7 +12309,7 @@ export const tenantAdminOwnerDelete = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/tenants/${tenant}`, method: 'DELETE', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}`, method: 'DELETE', signal
     },
       );
     }
@@ -12372,7 +12372,7 @@ export const authzTenantadminBindingsList = (
 
 
       return speedRequest<AuthzTenantadminBindingsList200>(
-      {url: `/api/v1/tenants/${tenant}/bindings`, method: 'GET', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/bindings`, method: 'GET', signal
     },
       );
     }
@@ -12467,7 +12467,7 @@ export const authzTenantadminBindingsOf = (
 
 
       return speedRequest<AuthzTenantadminBindingsOf200>(
-      {url: `/api/v1/tenants/${tenant}/bindings/${account}`, method: 'GET', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/bindings/${encodeURIComponent(String(account))}`, method: 'GET', signal
     },
       );
     }
@@ -12569,7 +12569,7 @@ export const authzTenantadminBindingsDelete = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/tenants/${tenant}/bindings/${account}/${role}`, method: 'DELETE', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/bindings/${encodeURIComponent(String(account))}/${encodeURIComponent(String(role))}`, method: 'DELETE', signal
     },
       );
     }
@@ -12634,7 +12634,7 @@ export const authzTenantadminBindingsPut = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/tenants/${tenant}/bindings/${account}/${role}`, method: 'PUT', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/bindings/${encodeURIComponent(String(account))}/${encodeURIComponent(String(role))}`, method: 'PUT', signal
     },
       );
     }
@@ -12698,7 +12698,7 @@ export const authnInviteList = (
 
 
       return speedRequest<AuthnInvitePage>(
-      {url: `/api/v1/tenants/${tenant}/invitations`, method: 'GET',
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/invitations`, method: 'GET',
         params, signal
     },
       );
@@ -12800,7 +12800,7 @@ export const authnInviteIssue = (
 
 
       return speedRequest<AuthnInviteIssued>(
-      {url: `/api/v1/tenants/${tenant}/invitations`, method: 'POST',
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/invitations`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: authnInviteIssueBody, signal
     },
@@ -12866,7 +12866,7 @@ export const authnInviteRevoke = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/tenants/${tenant}/invitations/${id}`, method: 'DELETE', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/invitations/${encodeURIComponent(String(id))}`, method: 'DELETE', signal
     },
       );
     }
@@ -12930,7 +12930,7 @@ export const authnInviteResend = (
 
 
       return speedRequest<AuthnInviteIssued>(
-      {url: `/api/v1/tenants/${tenant}/invitations/${id}/resend`, method: 'POST', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/invitations/${encodeURIComponent(String(id))}/resend`, method: 'POST', signal
     },
       );
     }
@@ -12994,7 +12994,7 @@ export const authnAdminMembersList = (
 
 
       return speedRequest<AuthnAdminMemberList>(
-      {url: `/api/v1/tenants/${tenant}/members`, method: 'GET',
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/members`, method: 'GET',
         params, signal
     },
       );
@@ -13096,7 +13096,7 @@ export const authnAdminMembersRemove = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/tenants/${tenant}/members/${account}`, method: 'DELETE', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/members/${encodeURIComponent(String(account))}`, method: 'DELETE', signal
     },
       );
     }
@@ -13161,7 +13161,7 @@ export const authnAdminMembersPut = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/tenants/${tenant}/members/${account}`, method: 'PUT',
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/members/${encodeURIComponent(String(account))}`, method: 'PUT',
       headers: {'Content-Type': 'application/json', },
       data: authnAdminMemberWrite, signal
     },
@@ -13228,7 +13228,7 @@ export const authnAdminMembersSsoExempt = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/tenants/${tenant}/members/${account}/sso-exempt`, method: 'PUT',
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/members/${encodeURIComponent(String(account))}/sso-exempt`, method: 'PUT',
       headers: {'Content-Type': 'application/json', },
       data: authnAdminMemberSSOExempt, signal
     },
@@ -13294,7 +13294,7 @@ export const tenantAdminOwnerRequestTransfer = (
 
 
       return speedRequest<TenantAdminOwnerRequestTransfer201>(
-      {url: `/api/v1/tenants/${tenant}/owner/requests`, method: 'POST',
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/owner/requests`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: tenantOwnerTransferRequest, signal
     },
@@ -13359,7 +13359,7 @@ export const tenantAdminOwnerPendingTransfer = (
 
 
       return speedRequest<TenantAdminOwnerPendingTransfer200>(
-      {url: `/api/v1/tenants/${tenant}/owner/requests/pending`, method: 'GET', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/owner/requests/pending`, method: 'GET', signal
     },
       );
     }
@@ -13454,7 +13454,7 @@ export const tenantAdminOwnerCancelTransfer = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/tenants/${tenant}/owner/requests/${request}`, method: 'DELETE', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/owner/requests/${encodeURIComponent(String(request))}`, method: 'DELETE', signal
     },
       );
     }
@@ -13517,7 +13517,7 @@ export const authzTenantadminPermissionsList = (
 
 
       return speedRequest<AuthzTenantadminPermissionsList200>(
-      {url: `/api/v1/tenants/${tenant}/permissions`, method: 'GET', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/permissions`, method: 'GET', signal
     },
       );
     }
@@ -13611,7 +13611,7 @@ export const tenantProfileGet = (
 
 
       return speedRequest<TenantProfileGet200>(
-      {url: `/api/v1/tenants/${tenant}/profile`, method: 'GET', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/profile`, method: 'GET', signal
     },
       );
     }
@@ -13706,7 +13706,7 @@ export const tenantProfileUpdate = (
 
 
       return speedRequest<TenantProfileUpdate200>(
-      {url: `/api/v1/tenants/${tenant}/profile`, method: 'PATCH',
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/profile`, method: 'PATCH',
       headers: {'Content-Type': 'application/json', },
       data: tenantProfileWrite, signal
     },
@@ -13771,7 +13771,7 @@ export const authzTenantadminRolesList = (
 
 
       return speedRequest<AuthzTenantadminRolesList200>(
-      {url: `/api/v1/tenants/${tenant}/roles`, method: 'GET', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/roles`, method: 'GET', signal
     },
       );
     }
@@ -13866,7 +13866,7 @@ export const authzTenantadminRolesDelete = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/tenants/${tenant}/roles/${role}`, method: 'DELETE', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/roles/${encodeURIComponent(String(role))}`, method: 'DELETE', signal
     },
       );
     }
@@ -13931,7 +13931,7 @@ export const authzTenantadminRolesPut = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/tenants/${tenant}/roles/${role}`, method: 'PUT',
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/roles/${encodeURIComponent(String(role))}`, method: 'PUT',
       headers: {'Content-Type': 'application/json', },
       data: authzTenantAdminRoleWrite, signal
     },
@@ -13998,7 +13998,7 @@ export const authzTenantadminRolesBindingsList = (
 
 
       return speedRequest<AuthzTenantadminRolesBindingsList200>(
-      {url: `/api/v1/tenants/${tenant}/roles/${role}/bindings`, method: 'GET',
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/roles/${encodeURIComponent(String(role))}/bindings`, method: 'GET',
         params, signal
     },
       );
@@ -14106,7 +14106,7 @@ export const authzTenantadminGrantsList = (
 
 
       return speedRequest<AuthzTenantadminGrantsList200>(
-      {url: `/api/v1/tenants/${tenant}/roles/${role}/grants`, method: 'GET', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/roles/${encodeURIComponent(String(role))}/grants`, method: 'GET', signal
     },
       );
     }
@@ -14208,7 +14208,7 @@ export const authzTenantadminGrantsDelete = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/tenants/${tenant}/roles/${role}/grants/${permission}`, method: 'DELETE', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/roles/${encodeURIComponent(String(role))}/grants/${encodeURIComponent(String(permission))}`, method: 'DELETE', signal
     },
       );
     }
@@ -14273,7 +14273,7 @@ export const authzTenantadminGrantsPut = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/tenants/${tenant}/roles/${role}/grants/${permission}`, method: 'PUT', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/roles/${encodeURIComponent(String(role))}/grants/${encodeURIComponent(String(permission))}`, method: 'PUT', signal
     },
       );
     }
@@ -14336,7 +14336,7 @@ export const settingsTenantadminSettingsList = (
 
 
       return speedRequest<SettingsTenantAdminSettings>(
-      {url: `/api/v1/tenants/${tenant}/settings`, method: 'GET', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/settings`, method: 'GET', signal
     },
       );
     }
@@ -14432,7 +14432,7 @@ export const settingsTenantadminSettingsRemove = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/tenants/${tenant}/settings/${namespace}/${key}`, method: 'DELETE', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/settings/${encodeURIComponent(String(namespace))}/${encodeURIComponent(String(key))}`, method: 'DELETE', signal
     },
       );
     }
@@ -14498,7 +14498,7 @@ export const settingsTenantadminSettingsSet = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/tenants/${tenant}/settings/${namespace}/${key}`, method: 'PUT',
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/settings/${encodeURIComponent(String(namespace))}/${encodeURIComponent(String(key))}`, method: 'PUT',
       headers: {'Content-Type': 'application/json', },
       data: settingsTenantadminSettingsSetBody, signal
     },
@@ -14563,7 +14563,7 @@ export const authnAdminSsoProvidersList = (
 
 
       return speedRequest<AuthnAdminProviderList>(
-      {url: `/api/v1/tenants/${tenant}/sso/providers`, method: 'GET', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/sso/providers`, method: 'GET', signal
     },
       );
     }
@@ -14658,7 +14658,7 @@ export const authnAdminSsoProvidersCreate = (
 
 
       return speedRequest<AuthnAdminProviderEnvelope>(
-      {url: `/api/v1/tenants/${tenant}/sso/providers`, method: 'POST',
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/sso/providers`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: authnAdminProviderWrite, signal
     },
@@ -14724,7 +14724,7 @@ export const authnAdminSsoProvidersDelete = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/tenants/${tenant}/sso/providers/${id}`, method: 'DELETE', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/sso/providers/${encodeURIComponent(String(id))}`, method: 'DELETE', signal
     },
       );
     }
@@ -14788,7 +14788,7 @@ export const authnAdminSsoProvidersGet = (
 
 
       return speedRequest<AuthnAdminProviderEnvelope>(
-      {url: `/api/v1/tenants/${tenant}/sso/providers/${id}`, method: 'GET', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/sso/providers/${encodeURIComponent(String(id))}`, method: 'GET', signal
     },
       );
     }
@@ -14890,7 +14890,7 @@ export const authnAdminSsoProvidersUpdate = (
 
 
       return speedRequest<AuthnAdminProviderEnvelope>(
-      {url: `/api/v1/tenants/${tenant}/sso/providers/${id}`, method: 'PUT',
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/sso/providers/${encodeURIComponent(String(id))}`, method: 'PUT',
       headers: {'Content-Type': 'application/json', },
       data: authnAdminProviderWrite, signal
     },
@@ -14957,7 +14957,7 @@ export const authnAdminSsoProvidersClaimDomain = (
 
 
       return speedRequest<AuthnAdminVerifyToken>(
-      {url: `/api/v1/tenants/${tenant}/sso/providers/${id}/domains`, method: 'POST',
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/sso/providers/${encodeURIComponent(String(id))}/domains`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: authnAdminDomainClaim, signal
     },
@@ -15024,7 +15024,7 @@ export const authnAdminSsoProvidersRemoveDomain = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/tenants/${tenant}/sso/providers/${id}/domains/${domain}`, method: 'DELETE', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/sso/providers/${encodeURIComponent(String(id))}/domains/${encodeURIComponent(String(domain))}`, method: 'DELETE', signal
     },
       );
     }
@@ -15089,7 +15089,7 @@ export const authnAdminSsoProvidersVerifyDomain = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/tenants/${tenant}/sso/providers/${id}/domains/${domain}/verify`, method: 'POST', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/sso/providers/${encodeURIComponent(String(id))}/domains/${encodeURIComponent(String(domain))}/verify`, method: 'POST', signal
     },
       );
     }
@@ -15153,7 +15153,7 @@ export const authnAdminSsoProvidersRefreshMetadata = (
 
 
       return speedRequest<AuthnAdminProviderEnvelope>(
-      {url: `/api/v1/tenants/${tenant}/sso/providers/${id}/metadata/refresh`, method: 'POST', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/sso/providers/${encodeURIComponent(String(id))}/metadata/refresh`, method: 'POST', signal
     },
       );
     }
@@ -15217,7 +15217,7 @@ export const authnAdminSsoProvidersReverifyDomains = (
 
 
       return speedRequest<void>(
-      {url: `/api/v1/tenants/${tenant}/sso/providers/${id}/reverify-domains`, method: 'POST', signal
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/sso/providers/${encodeURIComponent(String(id))}/reverify-domains`, method: 'POST', signal
     },
       );
     }

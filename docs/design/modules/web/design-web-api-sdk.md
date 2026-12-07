@@ -144,7 +144,7 @@ flowchart LR
 ### 生成
 
 1. 输入是合并的平台文档：各平台模块 HTTP 片段经示范宿主的 `gen` 命令合并出的那份（落 `contracts/api.json`）。一个有 HTTP 片段的平台模块是成员；应用所有的片段也在这份文档里，本包的生成按所有者标记过滤掉它们。一个平台片段只有进入合并才到达本包。
-2. `web/orval.config.ts` 定下 `client: 'react-query'`（生成 TanStack Query 钩子）与 `httpClient: 'axios'`；`httpClient` 使生成的调用是 axios 格式的选项对象，路由到 `src/runtime.ts` 导出的 `speedRequest`。`mode: 'single'` 使全部输出落进单个 `src/index.ts`。
+2. `web/orval.config.ts` 定下 `client: 'react-query'`（生成 TanStack Query 钩子）、`httpClient: 'axios'`、`urlEncodeParameters: true` 与 `mode: 'single'`；`httpClient` 使生成的调用是 axios 格式的选项对象，路由到 `src/runtime.ts` 导出的 `speedRequest`；`urlEncodeParameters` 使生成的操作把每个路径参数百分号编码为请求路径中的一个段，参数值里的斜杠、问号与片段符号因此不改变路径结构；`mode: 'single'` 使全部输出落进单个 `src/index.ts`。
 3. 一个操作改走另一个 mutator：`authn.token.issue` 在配置里被覆写为 `speedRequestCredentialless`（见“转发的结构”的凭据为空一档）。
 4. orval 的若干行为在配置与后处理里被规避：它把每个 mutator 的 import 写得没有文件扩展名（在 nodenext 构建下报错），`web/scripts/orval-nodenext-fixup.mjs` 在每次生成后确定性地把它们改写为显式 `./runtime.js`，并覆盖按操作覆写能产出的每一个 mutator 名；一次已修好的文件（import 已带 `.js`）退出 0，因而 fixup 可自由重跑。生成的 `src/index.ts` 与 fixup 后的结构是提交进仓库的产物。
 5. DO-NOT-EDIT 头锚定着生成器版本（当前 `8.17.0`），故生成器与产物之间的漂移在头的 diff 里可见。

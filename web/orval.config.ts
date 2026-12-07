@@ -14,6 +14,7 @@ export default {
       client: 'react-query',
       httpClient: 'axios',
       mode: 'single',
+      urlEncodeParameters: true,
       override: {
         // The trailing newline is load-bearing: orval concatenates the header
         // with the file body.
