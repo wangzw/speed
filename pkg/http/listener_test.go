@@ -7,10 +7,16 @@ import (
 	"log/slog"
 	"net"
 	nethttp "net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/vislake/speed/pkg/core/coretest"
 )
 
 func startTestEndpoint(t *testing.T, s listenerSettings, h nethttp.Handler, logger *slog.Logger) (*listener, string) {
@@ -486,4 +492,252 @@ func TestTheServersOwnRecordsGoToTheModulesLogger(t *testing.T) {
 			len(written), written)
 	}
 	mustContain(t, written[0], "net/http writing for itself", "the text net/http wrote")
+}
+
+func assertDispatchRefused(t *testing.T, l *listener) {
+	t.Helper()
+	w := newSpyWriter()
+	err := l.dispatch(w, httptest.NewRequest(nethttp.MethodGet, "/", nil))
+	if !errors.Is(err, ErrNotAccepting) {
+		t.Fatalf("dispatch returned %v, want ErrNotAccepting", err)
+	}
+	if w.wroteHeader || len(w.body) != 0 {
+		t.Errorf("a refused dispatch wrote to the writer: status %d, body %q", w.status, w.body)
+	}
+	if header := w.Header(); len(header) != 0 {
+		t.Errorf("a refused dispatch wrote headers: %v", header)
+	}
+}
+
+// TestDispatchBeforeTheListenerIsBoundIsRefused checks that a listener that never served
+// refuses dispatch with ErrNotAccepting and leaves the writer untouched.
+func TestDispatchBeforeTheListenerIsBoundIsRefused(t *testing.T) {
+	var l listener
+	assertDispatchRefused(t, &l)
+}
+
+// TestDispatchAfterStopIsRefused checks that a stopped listener refuses dispatch with
+// ErrNotAccepting and leaves the writer untouched.
+func TestDispatchAfterStopIsRefused(t *testing.T) {
+	logger, _ := newRecordingLogger()
+	l, _ := startTestEndpoint(t, testListener("public"), nethttp.NotFoundHandler(), logger)
+
+	if err := l.stop(context.Background()); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	assertDispatchRefused(t, l)
+}
+
+// TestDispatchAfterTheAcceptLoopExitedOnItsOwnIsRefused checks that a listener whose accept
+// loop failed refuses dispatch once it no longer reports that it accepts requests.
+func TestDispatchAfterTheAcceptLoopExitedOnItsOwnIsRefused(t *testing.T) {
+	logger, _ := newRecordingLogger()
+	broken := &failingListener{err: errors.New("the socket is beyond repair"), closed: make(chan struct{})}
+	l := &listener{listen: func(string, string) (net.Listener, error) { return broken, nil }}
+	if err := l.start(testListener("public"), nethttp.NotFoundHandler(), logger); err != nil {
+		t.Fatalf("binding the listener: %v", err)
+	}
+	t.Cleanup(func() { _ = l.close(context.Background()) })
+
+	waitUntil(t, "the listener to stop accepting requests", func() bool { return !l.isAccepting() })
+	assertDispatchRefused(t, l)
+}
+
+// TestDispatchWhileTheListenerIsStoppingIsRefused checks that a dispatch arriving while the
+// listener is draining is refused rather than added to the count the drain waits on.
+func TestDispatchWhileTheListenerIsStoppingIsRefused(t *testing.T) {
+	gate := newGateHandler(t)
+	logger, _ := newRecordingLogger()
+	l, _ := startTestEndpoint(t, testListener("public"), gate, logger)
+
+	served := make(chan error, 1)
+	go func() {
+		served <- l.dispatch(newSpyWriter(), httptest.NewRequest(nethttp.MethodGet, "/", nil))
+	}()
+	waitFor(t, gate.entered, "the dispatched request to reach the handler")
+
+	if err := l.stop(context.Background()); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	assertDispatchRefused(t, l)
+
+	gate.letGo()
+	if err := <-served; err != nil {
+		t.Errorf("the admitted dispatch returned %v", err)
+	}
+	if err := l.close(context.Background()); err != nil {
+		t.Errorf("close: %v", err)
+	}
+}
+
+// TestADispatchSeesTheListenersDrainingChannel checks that a dispatched request carries this
+// listener's Draining signal, which closes when Stop begins, and leaves the count at zero
+// once it returns.
+func TestADispatchSeesTheListenersDrainingChannel(t *testing.T) {
+	seen := make(chan (<-chan struct{}), 1)
+	h := nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		seen <- Draining(r.Context())
+		w.WriteHeader(nethttp.StatusNoContent)
+	})
+	logger, _ := newRecordingLogger()
+	l, _ := startTestEndpoint(t, testListener("public"), h, logger)
+
+	if err := l.dispatch(newSpyWriter(), httptest.NewRequest(nethttp.MethodGet, "/", nil)); err != nil {
+		t.Fatalf("dispatch: %v", err)
+	}
+	got := <-seen
+	if got == nil {
+		t.Fatal("the dispatched request carries no draining channel")
+	}
+	l.mu.Lock()
+	want := l.draining
+	l.mu.Unlock()
+	if got != want {
+		t.Errorf("the dispatched request carries a draining channel that is not this listener's")
+	}
+	select {
+	case <-got:
+		t.Fatal("the draining channel was closed before Stop")
+	default:
+	}
+	select {
+	case <-l.handlers.idle():
+	default:
+		t.Error("the in-flight count was not zero after the dispatch returned")
+	}
+
+	if err := l.stop(context.Background()); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	select {
+	case <-got:
+	case <-time.After(waitDeadline()):
+		t.Fatal("the draining channel did not close when Stop began")
+	}
+}
+
+// TestDispatchRacingStopIsAdmittedOrRefused checks that an admitted dispatch holds the drain
+// open until its handler returns: a dispatch admitted without being counted would let the
+// drain finish while its handler still runs.
+func TestDispatchRacingStopIsAdmittedOrRefused(t *testing.T) {
+	const (
+		rounds      = 30
+		dispatchers = 8
+	)
+
+	for round := range rounds {
+		release := make(chan struct{})
+		letGo := func() {
+			select {
+			case <-release:
+			default:
+				close(release)
+			}
+		}
+		t.Cleanup(letGo)
+		entered := make(chan struct{}, dispatchers)
+		h := nethttp.HandlerFunc(func(w nethttp.ResponseWriter, _ *nethttp.Request) {
+			entered <- struct{}{}
+			<-release
+			w.WriteHeader(nethttp.StatusNoContent)
+		})
+		logger, _ := newRecordingLogger()
+		l, _ := startTestEndpoint(t, testListener("public"), h, logger)
+
+		var admitted, refused int32
+		var wg sync.WaitGroup
+		for range dispatchers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				err := l.dispatch(newSpyWriter(), httptest.NewRequest(nethttp.MethodGet, "/", nil))
+				switch {
+				case err == nil:
+					atomic.AddInt32(&admitted, 1)
+				case errors.Is(err, ErrNotAccepting):
+					atomic.AddInt32(&refused, 1)
+				default:
+					t.Errorf("round %d: dispatch returned %v", round, err)
+				}
+			}()
+		}
+		// Let a dispatch reach the listener before Stop does, so a round exercises the window
+		// in which a dispatch can already be admitted rather than only refusals.
+		runtime.Gosched()
+		if err := l.stop(context.Background()); err != nil {
+			t.Fatalf("round %d: stop: %v", round, err)
+		}
+
+		allDone := make(chan struct{})
+		go func() {
+			wg.Wait()
+			close(allDone)
+		}()
+
+		observed := false
+		select {
+		case <-entered:
+			observed = true
+		case <-allDone:
+		case <-time.After(waitDeadline()):
+			t.Fatalf("round %d: no dispatch was admitted and none came back", round)
+		}
+		if observed {
+			// At least one admitted handler is running and blocked, so the drain must not
+			// complete until it is released.
+			select {
+			case <-l.drained:
+				t.Errorf("round %d: the drain completed while an admitted dispatch's handler "+
+					"was still running", round)
+			case <-time.After(coretest.Scale(20 * time.Millisecond)):
+			}
+		}
+
+		letGo()
+		<-allDone
+		select {
+		case <-l.drained:
+		case <-time.After(waitDeadline()):
+			t.Fatalf("round %d: the drain did not finish after the admitted handlers were released",
+				round)
+		}
+		select {
+		case <-l.handlers.idle():
+		default:
+			t.Errorf("round %d: the in-flight count did not return to zero", round)
+		}
+		if admitted+refused != dispatchers {
+			t.Errorf("round %d: %d admitted and %d refused do not add up to %d",
+				round, admitted, refused, dispatchers)
+		}
+	}
+}
+
+// TestADispatchWhoseHandlerPanicsLeavesTheCountBalanced checks that a panic out of a
+// dispatched handler still leaves no request counted in flight, so the drain does not wait on
+// a request that has failed.
+func TestADispatchWhoseHandlerPanicsLeavesTheCountBalanced(t *testing.T) {
+	h := nethttp.HandlerFunc(func(nethttp.ResponseWriter, *nethttp.Request) {
+		panic("the handler failed")
+	})
+	logger, _ := newRecordingLogger()
+	l, _ := startTestEndpoint(t, testListener("public"), h, logger)
+
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("a dispatched handler's panic did not reach the caller of dispatch")
+			}
+		}()
+		_ = l.dispatch(newSpyWriter(), httptest.NewRequest(nethttp.MethodGet, "/", nil))
+	}()
+
+	select {
+	case <-l.handlers.idle():
+	default:
+		t.Error("the in-flight count was not zero after a dispatched handler panicked")
+	}
+	if err := l.close(context.Background()); err != nil {
+		t.Errorf("close after a dispatched handler panicked: %v", err)
+	}
 }

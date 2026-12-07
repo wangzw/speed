@@ -187,6 +187,7 @@ var exportedSurface = []string{
 	"var ErrInvalidSpec",
 	"var ErrListen",
 	"var ErrMiddlewareCycle",
+	"var ErrNotAccepting",
 	"var ErrRouteConflict",
 	"var ErrStageConflict",
 	"var ErrUnclaimedRoute",

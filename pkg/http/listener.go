@@ -24,6 +24,9 @@ type listener struct {
 
 	server *nethttp.Server
 	socket net.Listener
+	// handler is what dispatch serves: the handler start was given, without the socket-side
+	// tracking track adds.
+	handler nethttp.Handler
 
 	// bound says the address was bound at least once. Stop and Close on a
 	// listener that never got there return nil: a startup failure rolls back
@@ -108,6 +111,7 @@ func (l *listener) start(s listenerSettings, h nethttp.Handler, logger *slog.Log
 	l.drainTimeout = s.drainTimeout
 	l.server = server
 	l.socket = socket
+	l.handler = h
 	l.bound = true
 	l.accepting = true
 	l.draining = draining
@@ -256,6 +260,25 @@ func (l *listener) track(next nethttp.Handler) nethttp.Handler {
 		defer l.handlers.leave()
 		next.ServeHTTP(w, r)
 	})
+}
+
+// dispatch serves r through the listener's handler with the listener's draining signal on
+// its context, and returns ErrNotAccepting, without touching w, when the listener is not
+// listening. The accepting check and the in-flight count are one critical section, so Stop
+// cannot begin the drain between them.
+func (l *listener) dispatch(w nethttp.ResponseWriter, r *nethttp.Request) error {
+	l.mu.Lock()
+	if !l.accepting || l.stopping {
+		l.mu.Unlock()
+		return ErrNotAccepting
+	}
+	l.handlers.enter()
+	draining, handler := l.draining, l.handler
+	l.mu.Unlock()
+
+	defer l.handlers.leave()
+	handler.ServeHTTP(w, r.WithContext(withDraining(r.Context(), draining)))
+	return nil
 }
 
 // inFlight counts calls under way and tells a waiter when none is left. A sync.WaitGroup does not fit: the count may rise again after a waiter has begun, when a request read just before the socket closed reaches its handler, and a WaitGroup forbids an Add from zero concurrent with a Wait.

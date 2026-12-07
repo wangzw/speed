@@ -22,6 +22,7 @@ var sentinels = map[string]error{
 	"ErrInvalidSpec":     ErrInvalidSpec,
 	"ErrListen":          ErrListen,
 	"ErrDrainTimeout":    ErrDrainTimeout,
+	"ErrNotAccepting":    ErrNotAccepting,
 }
 
 // TestSentinelsAreDistinct checks that no two of them are interchangeable, wrapped or bare, and

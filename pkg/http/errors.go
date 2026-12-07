@@ -42,4 +42,8 @@ var (
 	// ErrDrainTimeout reports that a listener's in-flight requests had not finished when
 	// its configured drain timeout expired.
 	ErrDrainTimeout = errors.New("http: listener did not drain within its timeout")
+	// ErrNotAccepting reports a dispatch to a listener that is not listening: before it bound
+	// its address, while it drains, after it stops, or once its accept loop has exited on
+	// its own.
+	ErrNotAccepting = errors.New("http: the listener is not accepting requests")
 )

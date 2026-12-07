@@ -7,8 +7,11 @@ import (
 	"log/slog"
 	"net"
 	nethttp "net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/vislake/speed/pkg/core/coretest"
 )
 
 // TestTheBoundAddressIsReported pins the record a host reads the real address from.
@@ -210,6 +213,74 @@ func TestALongLivedHandlerLearnsTheDrainHasBegun(t *testing.T) {
 func TestDrainingOutsideAnEndpointNeverCloses(t *testing.T) {
 	if ch := Draining(context.Background()); ch != nil {
 		t.Fatalf("Draining on a context no endpoint created returned %v, want nil", ch)
+	}
+}
+
+// TestADispatchUnderWayDelaysTheDrain checks that a dispatched request counts as in
+// flight, so the drain waits for it to return.
+func TestADispatchUnderWayDelaysTheDrain(t *testing.T) {
+	gate := newGateHandler(t)
+	logger, _ := newRecordingLogger()
+	l, _ := startTestEndpoint(t, testListener("public"), gate, logger)
+
+	served := make(chan error, 1)
+	go func() {
+		served <- l.dispatch(newSpyWriter(), httptest.NewRequest(nethttp.MethodGet, "/", nil))
+	}()
+	waitFor(t, gate.entered, "the dispatched request to reach the handler")
+
+	if err := l.stop(context.Background()); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- l.close(context.Background()) }()
+	select {
+	case err := <-closed:
+		t.Fatalf("the drain ended while a dispatched request was still in flight: %v", err)
+	case <-time.After(coretest.Scale(100 * time.Millisecond)):
+	}
+
+	gate.letGo()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Errorf("the drain reported a failure once the dispatch returned: %v", err)
+		}
+	case <-time.After(waitDeadline()):
+		t.Fatal("the drain did not end after the dispatch returned")
+	}
+	if err := <-served; err != nil {
+		t.Errorf("the admitted dispatch returned %v", err)
+	}
+}
+
+// TestAStuckDispatchRunsOutTheDrainTimeout checks that a dispatched request still running
+// at the drain limit is reported as ErrDrainTimeout.
+func TestAStuckDispatchRunsOutTheDrainTimeout(t *testing.T) {
+	gate := newGateHandler(t)
+	logger, _ := newRecordingLogger()
+	s := testListener("public")
+	s.drainTimeout = 100 * time.Millisecond
+	l, _ := startTestEndpoint(t, s, gate, logger)
+
+	served := make(chan error, 1)
+	go func() {
+		served <- l.dispatch(newSpyWriter(), httptest.NewRequest(nethttp.MethodGet, "/", nil))
+	}()
+	waitFor(t, gate.entered, "the dispatched request to reach the handler")
+
+	if err := l.stop(context.Background()); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	err := l.close(context.Background())
+	if !errors.Is(err, ErrDrainTimeout) {
+		t.Fatalf("a drain that ran out of time did not report ErrDrainTimeout: %v", err)
+	}
+	mustContain(t, err.Error(), `"public"`, "the listener that did not drain")
+
+	gate.letGo()
+	if err := <-served; err != nil {
+		t.Errorf("the admitted dispatch returned %v", err)
 	}
 }
 
