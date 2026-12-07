@@ -302,7 +302,7 @@ type Requirement struct {
 | `authn/emailcode` | `authn.emailcode` | `EmailCodeSender`、`EmailResetCodeSender` | 是 | `mail.Sender` | `i18n.Localizer` | 无 |
 | `authn/session` | `authn.session` | `Sessions`；`Verifier`（认领会话 cookie）；`AccountLifecycle` | `Sessions` 是 | `db.Database`、`mount.Mounter`、`Accounts` | `Impersonation` ○、`settings.Store` ○、`event.Bus` ○ | `authn_sessions` |
 | `authn/token` | `authn.token` | `Tokens`；`Verifier`（认领 `bearer`）；内部 `grant.Registrar` | `Tokens` 与 `grant.Registrar` 是 | `db.Database`、`mount.Mounter`、`Accounts`、`Sessions`、`Passwords`、`Throttle` | `Impersonation` ○、全部 `ClaimsContributor`、`settings.Store` ○、`event.Bus` ○、`audit.Audit` ○ | `authn_refresh_tokens` |
-| `authn/authorize` | `authn.authorize` | 无（挂授权端点、同意接口与两份元数据，向令牌端点登记授权码） | — | `mount.Mounter`、`grant.Registrar`、`kv.KV`、`Sessions`、`Tokens`、`Accounts` | `http.Router`、`Gate`、`settings.Store` ○、`audit.Audit` ○ | 无 |
+| `authn/authorize` | `authn.authorize` | 无（挂授权端点、同意接口与两份元数据，向令牌端点登记授权码） | — | `mount.Mounter`、`grant.Registrar`、`kv.KV`、`Sessions`、`Tokens`、`Accounts`、`Memberships` | `http.Router`、`Gate`、`TenantNameResolver` ○、`TenantDirectory` ○、`settings.Store` ○、`audit.Audit` ○、`log.Logger` ○ | 无 |
 | `authn/workload` | `authn.workload` | 无（向令牌端点登记令牌交换） | — | `grant.Registrar`、`WorkloadResolver`、`Accounts`、`Sessions`、`Tokens` | `settings.Store` ○、`audit.Audit` ○ | 无 |
 | `authn/login` | `authn.login` | `LoginMethodSwitch` | 是 | `mount.Mounter`、`kv.KV`、`Accounts`、`AccountAdmin`、`Passwords`、`Memberships`、`Throttle`、`Sessions`、`MFA`、`HumanVerifier`、`Signups`、`SignupVerification` | 全部 `LoginMethod`、`Tokens` ○、`SMSCodes` ○、`EmailCodeSender` ○、`EmailResetCodeSender` ○、`SSOProviders` ○、`Provisioner` ○、`settings.Store` ○、`audit.Audit` ○、`event.Bus` ○ | 无 |
 | `authn/login/password` | `authn.login.password` | `LoginMethod` | 否 | `Passwords`、`Throttle` | 无 | 无 |
@@ -788,7 +788,7 @@ type Provisioner interface {
 | 账户存储 `authn.account` | 部分实现 | `pkg/authn/account/account.go` `Module` |
 | 登录会话 `authn.session` | 部分实现 | `pkg/authn/session/session.go` `Module`；会话记下的客户端未实现 |
 | 访问令牌、刷新令牌与服务账户 `authn.token` | 部分实现 | `pkg/authn/token` 的 `Module`；配置、迁移、路由、清扫与事件订阅俱在 |
-| 授权码 `authn.authorize` | 未实现 | — |
+| 授权码 `authn.authorize` | 部分实现 | `pkg/authn/authorize` 的 `Module`；登记客户端、授权端点、同意接口与授权码 grant 在后续单元补齐 |
 | 工作负载身份 `authn.workload` 与 `WorkloadResolver` | 已实现 | `pkg/authn/workload/module.go` `Module`；`pkg/authn/workload/exchange.go` `exchange`；`pkg/authn/ids.go` `WorkloadResolver` |
 | 认证方式 `workload` 与会话种类 `workload` | 已实现 | `pkg/authn/internal/model/assurance.go` `MethodWorkload`；`pkg/authn/internal/model/session.go` `SessionWorkload`；`pkg/authn/session/sessions.go` `Create`；`pkg/authn/token/verify.go` `(*product).authenticate` |
 | 登录引擎 `authn.login` 与全部登录方式 | 部分实现 | `pkg/authn/login/login.go` `Module`；`pkg/authn/login/password/password.go`、`pkg/authn/login/sms/sms.go`、`pkg/authn/login/google/google.go`、`pkg/authn/login/github/github.go`、`pkg/authn/login/wechatweb/wechatweb.go`、`pkg/authn/login/wechatmp/wechatmp.go` 各自的 `Module` |

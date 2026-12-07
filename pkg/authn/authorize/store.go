@@ -79,11 +79,11 @@ type codeRecord struct {
 type exchangeState uint8
 
 const (
-	exchangeGone exchangeState = iota // no record, or one this exchange may not touch
-	exchangeWon                       // the caller owns the record in exchanging
-	exchangeRedeemed                  // an earlier exchange completed
-	exchangeReused                    // an earlier exchange was still running
-	exchangeSpent                     // a check failed and the record is dead
+	exchangeGone     exchangeState = iota // no record, or one this exchange may not touch
+	exchangeWon                           // the caller owns the record in exchanging
+	exchangeRedeemed                      // an earlier exchange completed
+	exchangeReused                        // an earlier exchange was still running
+	exchangeSpent                         // a check failed and the record is dead
 )
 
 // store keeps both records in the key-value store; the TTLs are fields so a
@@ -266,10 +266,4 @@ func (s *store) finishExchange(ctx context.Context, code string, raw []byte, rec
 	rec.Session = session
 	_, swapped, err := s.advance(ctx, code, raw, rec, phaseRedeemed)
 	return swapped, err
-}
-
-// markSpent ends a record whose exchange failed a check.
-func (s *store) markSpent(ctx context.Context, code string, raw []byte, rec codeRecord) error {
-	_, _, err := s.advance(ctx, code, raw, rec, phaseSpent)
-	return err
 }
