@@ -6,9 +6,9 @@ answers the three questions neither neighbour can. Authentication knows who the
 caller is and not which tenant the request is for; tenant resolution knows the
 tenant and does not read the caller. This layer reads both — whether the account
 is a member of the tenant, whether it meets the tenant's own requirements of how
-its members authenticate, and whether an impersonating identity is confined to
-this tenant — and it never answers 403, because what a member may do once inside
-is the permission model's.
+its members authenticate, and whether an impersonating identity or an access
+token is confined to this tenant — and it never answers 403, because what a
+member may do once inside is the permission model's.
 
 It is a module of the tenant directory rather than of the authentication one:
 it reads an identity and a tenant context at once, and the authentication tree
@@ -74,14 +74,18 @@ descriptor, and `decide`'s before changing the judgement order.
   row, which is what makes a removed member's impersonation stop working. The
   account an impersonation is checked for is the impersonated one — `Account()` is
   the effective account — so removing the member ends the impersonation
-  (`TestAnImpersonationIsKeyedByTheImpersonatedAccount`). A non-member the
-  permission model let in leaves the judgement there: the tenant's strength
-  requirements bind the tenant's members, not the platform role that was let past.
-- **Every 404 is the same bytes, and 403 is not in the status set.** The three
+  (`TestAnImpersonationIsKeyedByTheImpersonatedAccount`). The bound-tenant row
+  follows the impersonation-scope row and precedes the membership row, so an
+  identity whose access token was bound to another tenant gets `bound-mismatch`
+  whether or not it is a member of the tenant it enters (`TestRowBoundTenant`).
+  A non-member the permission model let in leaves the judgement there: the
+  tenant's strength requirements bind the tenant's members, not the platform role
+  that was let past.
+- **Every 404 is the same bytes, and 403 is not in the status set.** The four
   404 paths — an impersonation with no tenant, a scope that does not match the
-  tenant, a non-member — are answered with the status and nothing that tells them
-  apart, so there is no tenant-enumeration oracle
-  (`TestEveryNotFoundIsTheSameBytes`). The status set is closed at 404, 401 and
+  tenant, a bound tenant that does not match, a non-member — are answered with
+  the status and nothing that tells them apart, so there is no
+  tenant-enumeration oracle (`TestEveryNotFoundIsTheSameBytes`). The status set is closed at 404, 401 and
   503 (`TestTheStatusSetIsClosed`); the answer goes through the entry point's
   `Fail` with the status as the only member of the `Problem`, and a step-up answer
   sets its `WWW-Authenticate` first.

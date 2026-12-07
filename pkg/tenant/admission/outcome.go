@@ -9,6 +9,7 @@ const (
 	admittedByPolicy
 	notMember
 	scopeMismatch
+	boundMismatch
 	stepUpMFA
 	stepUpSSO
 	noIdentity
@@ -22,6 +23,7 @@ var names = [outcomeCount]string{
 	admittedByPolicy: "admitted-by-policy",
 	notMember:        "not-member",
 	scopeMismatch:    "scope-mismatch",
+	boundMismatch:    "bound-mismatch",
 	stepUpMFA:        "step-up-mfa",
 	stepUpSSO:        "step-up-sso",
 	noIdentity:       "no-identity",
@@ -34,7 +36,7 @@ func (o outcome) passes() bool { return o == admitted || o == admittedByPolicy }
 
 func (o outcome) status() int {
 	switch o {
-	case notMember, scopeMismatch:
+	case notMember, scopeMismatch, boundMismatch:
 		return nethttp.StatusNotFound
 	case stepUpMFA, stepUpSSO, noIdentity:
 		return nethttp.StatusUnauthorized

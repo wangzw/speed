@@ -22,7 +22,7 @@ import (
 	"github.com/vislake/speed/pkg/tenant"
 )
 
-// TestEveryNotFoundIsTheSameBytes holds that the five ways to be turned away with a
+// TestEveryNotFoundIsTheSameBytes holds that the seven ways to be turned away with a
 // 404 are indistinguishable to a caller.
 func TestEveryNotFoundIsTheSameBytes(t *testing.T) {
 	impersonating := func(r *rig, scope string) context.Context {
@@ -46,6 +46,10 @@ func TestEveryNotFoundIsTheSameBytes(t *testing.T) {
 		{
 			"an impersonation confined to another tenant", func(*rig) {},
 			func(r *rig) context.Context { return impersonating(r, globex) }, scopeMismatch,
+		},
+		{
+			"an identity bound to another tenant", func(*rig) {},
+			func(r *rig) context.Context { return r.as(acme, authntest.WithBoundTenant(globex)) }, boundMismatch,
 		},
 		{
 			"a non-member, no decider", func(*rig) {},
@@ -91,14 +95,19 @@ func TestEveryNotFoundIsTheSameBytes(t *testing.T) {
 	if len(first.header.Values("WWW-Authenticate")) != 0 {
 		t.Fatalf("the 404 carries a challenge: %v", first.header)
 	}
-	if strings.Contains(first.body, "member") || strings.Contains(first.body, "tenant") || strings.Contains(first.body, "scope") {
+	if strings.Contains(first.body, "member") || strings.Contains(first.body, "tenant") || strings.Contains(first.body, "scope") ||
+		strings.Contains(first.body, "bound") {
 		t.Fatalf("the 404 body says why: %q", first.body)
+	}
+	const resolution404 = `{"type":"about:blank","title":"Not Found","status":404}`
+	if first.body != resolution404 {
+		t.Fatalf("the 404 body is %q, want the resolution layer's for a missing tenant %q", first.body, resolution404)
 	}
 }
 
 func equalValues(a, b []string) bool { return strings.Join(a, "\x00") == strings.Join(b, "\x00") }
 
-// TestEveryOutcomeIsCountedOnceAndOnlyOnce holds that each of the eight outcomes is
+// TestEveryOutcomeIsCountedOnceAndOnlyOnce holds that each of the nine outcomes is
 // reached by a request of its own and counted under exactly one.
 func TestEveryOutcomeIsCountedOnceAndOnlyOnce(t *testing.T) {
 	r := newRig(t)
@@ -117,6 +126,7 @@ func TestEveryOutcomeIsCountedOnceAndOnlyOnce(t *testing.T) {
 		{admittedByPolicy, r.as(acme, authntest.WithAccount(bob)), func() { decider.allow = true }},
 		{notMember, r.as(acme, authntest.WithAccount("carol")), func() { decider.allow = false }},
 		{scopeMismatch, r.as("", authntest.WithActor(bob), authntest.WithSession("s"), authntest.WithScope(acme)), nil},
+		{boundMismatch, r.as(acme, authntest.WithBoundTenant(globex)), nil},
 		{stepUpMFA, r.as(globex), nil},
 		{stepUpSSO, r.as(acme), func() { store.set(settings.ForTenant(acme), requireSSOKey, true) }},
 		{noIdentity, r.bare(acme), nil},
@@ -154,7 +164,7 @@ func TestEveryOutcomeIsCountedOnceAndOnlyOnce(t *testing.T) {
 // which a dashboard is written against.
 func TestTheOutcomeNamesAreTheDocumentedClosedSet(t *testing.T) {
 	want := []string{
-		"admitted", "admitted-by-policy", "not-member", "scope-mismatch",
+		"admitted", "admitted-by-policy", "not-member", "scope-mismatch", "bound-mismatch",
 		"step-up-mfa", "step-up-sso", "no-identity", "unavailable",
 	}
 	if int(outcomeCount) != len(want) {
@@ -383,6 +393,9 @@ func TestARefusalLeavesOneLineThroughTheRequestsLogger(t *testing.T) {
 		{"not a member", notMember, func(r *rig) context.Context { return r.as(acme, authntest.WithAccount(bob)) }},
 		{"another tenant's scope", scopeMismatch, func(r *rig) context.Context {
 			return r.as(acme, authntest.WithActor(bob), authntest.WithSession("s"), authntest.WithScope(globex))
+		}},
+		{"another tenant's bound tenant", boundMismatch, func(r *rig) context.Context {
+			return r.as(acme, authntest.WithBoundTenant(globex))
 		}},
 		{"multi-factor", stepUpMFA, func(r *rig) context.Context {
 			r.withSettings().set(settings.ForTenant(acme), requireMFAKey, true)

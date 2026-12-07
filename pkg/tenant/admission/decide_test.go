@@ -150,6 +150,78 @@ func TestRowImpersonationScope(t *testing.T) {
 	})
 }
 
+// TestRowBoundTenant holds the row between the impersonation scope and the
+// membership: an identity is confined to the tenant its access token was issued
+// for.
+func TestRowBoundTenant(t *testing.T) {
+	t.Run("an identity bound to another tenant is refused 404 before anything is read", func(t *testing.T) {
+		r := newRig(t)
+		rp := r.serve(r.as(globex, authntest.WithBoundTenant(acme)))
+		notFound(t, "an identity bound to another tenant", rp)
+		if n, _ := r.members.reads(); n != 0 {
+			t.Fatalf("the membership was read %d times for a request refused on its bound tenant", n)
+		}
+		r.onlyCounted(boundMismatch)
+	})
+	t.Run("membership of the tenant it enters does not lift the bound tenant", func(t *testing.T) {
+		r := newRig(t)
+		r.members.add(alice, globex)
+		rp := r.serve(r.as(globex, authntest.WithBoundTenant(acme)))
+		notFound(t, "a member of the entered tenant, bound elsewhere", rp)
+		if n, _ := r.members.reads(); n != 0 {
+			t.Fatalf("the membership was read %d times for a request refused on its bound tenant", n)
+		}
+		r.onlyCounted(boundMismatch)
+	})
+	t.Run("a decider that allows does not lift the bound tenant", func(t *testing.T) {
+		r := newRig(t)
+		r.withDecider(true)
+		rp := r.serve(r.as(globex, authntest.WithAccount(bob), authntest.WithBoundTenant(acme)))
+		notFound(t, "a non-member bound elsewhere the decider would admit", rp)
+		if n := len(r.decider.questions()); n != 0 {
+			t.Fatalf("the decider was asked %d questions for a request refused on its bound tenant", n)
+		}
+		if n, _ := r.members.reads(); n != 0 {
+			t.Fatalf("the membership was read %d times for a request refused on its bound tenant", n)
+		}
+		r.onlyCounted(boundMismatch)
+	})
+	t.Run("an identity bound to the tenant it enters moves on to the membership row", func(t *testing.T) {
+		r := newRig(t)
+		rp := r.serve(r.as(acme, authntest.WithBoundTenant(acme)))
+		if !rp.reached() {
+			t.Fatalf("answered %d %q, want it admitted", rp.status, rp.body)
+		}
+		if n, _ := r.members.reads(); n != 1 {
+			t.Fatalf("the membership was read %d times, want 1", n)
+		}
+		r.onlyCounted(admitted)
+	})
+	t.Run("a bound non-member is not-member", func(t *testing.T) {
+		r := newRig(t)
+		notFound(t, "a bound non-member", r.serve(r.as(acme, authntest.WithAccount(bob), authntest.WithBoundTenant(acme))))
+		r.onlyCounted(notMember)
+	})
+	t.Run("an identity bound to a tenant is admitted on a request with no tenant context", func(t *testing.T) {
+		r := newRig(t)
+		rp := r.serve(r.as("", authntest.WithBoundTenant(acme)))
+		if !rp.reached() {
+			t.Fatalf("answered %d %q, want it admitted", rp.status, rp.body)
+		}
+		if n, _ := r.members.reads(); n != 0 {
+			t.Fatalf("the membership was read %d times for a request with no tenant", n)
+		}
+		r.onlyCounted(admitted)
+	})
+	t.Run("an unbound identity behaves as before", func(t *testing.T) {
+		r := newRig(t)
+		if rp := r.serve(r.as(acme)); !rp.reached() {
+			t.Fatalf("a member answered %d %q, want it admitted", rp.status, rp.body)
+		}
+		notFound(t, "a non-member", r.serve(r.as(acme, authntest.WithAccount(bob))))
+	})
+}
+
 // TestRowMembership holds the fourth row and the error row that goes with it.
 func TestRowMembership(t *testing.T) {
 	t.Run("a member is admitted", func(t *testing.T) {

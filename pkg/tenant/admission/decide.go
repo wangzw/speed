@@ -39,6 +39,9 @@ func (l *layer) decide(ctx context.Context) decision {
 	if scoped && scope != string(owner) {
 		return decision{outcome: scopeMismatch}
 	}
+	if bound, bounded := id.BoundTenant(); bounded && bound != string(owner) {
+		return decision{outcome: boundMismatch}
+	}
 
 	j := &judging{layer: l, ctx: ctx, id: id, tenant: owner, ttl: l.checkTTL()}
 	return j.judge(scoped)
