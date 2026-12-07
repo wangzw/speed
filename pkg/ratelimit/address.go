@@ -112,10 +112,11 @@ func (l *limiter) addressMiddleware() speedhttp.Middleware {
 }
 
 func (l *limiter) handleAddress(c *gin.Context) {
-	l.signal.settle(l.shield(c))
+	entry, recorded := speedhttp.EntryOf(c.Request.Context())
+	l.signal.settle(l.shield(c, entry, recorded))
 }
 
-func (l *limiter) shield(c *gin.Context) decision {
+func (l *limiter) shield(c *gin.Context, entry speedhttp.Entry, recorded bool) decision {
 	var d decision
 
 	key := addressKey(c.ClientIP())
@@ -126,9 +127,12 @@ func (l *limiter) shield(c *gin.Context) decision {
 		return d
 	}
 
+	// Exempt skips the token only; the penalty below still applies.
+	exempt := recorded && entry.Derived && l.addressExempt(entry.Endpoint)
+
 	now := l.now()
 	lim := l.guard.bucket(key, limits, now)
-	if !lim.AllowN(now, 1) {
+	if !exempt && !lim.AllowN(now, 1) {
 		c.Header("Retry-After", strconv.Itoa(retryAfterFor(lim, now)))
 		speedhttp.Fail(c, speedhttp.Problem{
 			Status: nethttp.StatusTooManyRequests,
@@ -145,6 +149,13 @@ func (l *limiter) shield(c *gin.Context) decision {
 		spend(lim, now, limits.penalty)
 	}
 	return d
+}
+
+// addressExempt reports whether a derived request's entry endpoint is one the
+// shield guards.
+func (l *limiter) addressExempt(endpoint string) bool {
+	_, exempt := l.addressGuarded[endpoint]
+	return exempt
 }
 
 func (l *limiter) shieldThresholds(d *decision) shieldLimits {

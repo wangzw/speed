@@ -35,7 +35,7 @@ var pinnedAt = time.Date(2026, 9, 22, 12, 0, 0, 0, time.UTC)
 const testEndpoint = "public"
 
 func pinned(endpoints ...string) *limiter {
-	l := newLimiter(endpoints)
+	l := newLimiter(endpoints, nil)
 	l.now = func() time.Time { return pinnedAt }
 	return l
 }
@@ -127,7 +127,7 @@ func TestRetryAfterRoundsUpAndNeverReachesZero(t *testing.T) {
 // the next with a retry hint.
 func TestCountLetsThroughUpToTheLimit(t *testing.T) {
 	kv := newFakeKV()
-	l := newLimiter(nil)
+	l := newLimiter(nil, nil)
 	l.counters = kv
 
 	for i := 1; i <= 5; i++ {
@@ -264,7 +264,7 @@ func TestCountWeighsThePreviousWindowByWhatHasNotElapsed(t *testing.T) {
 // TestCountStandsAsideWhenTheReadFails checks that a failed read lets the request
 // through and trips the read class.
 func TestCountStandsAsideWhenTheReadFails(t *testing.T) {
-	l := newLimiter(nil)
+	l := newLimiter(nil, nil)
 	l.counters = &fakeKV{readErr: errors.New("backend down")}
 
 	var d decision
@@ -282,7 +282,7 @@ func TestCountStandsAsideWhenTheReadFails(t *testing.T) {
 func TestCountStandsAsideWhenTheIncrementFails(t *testing.T) {
 	kv := newFakeKV()
 	kv.incrementErr = errors.New("backend down")
-	l := newLimiter(nil)
+	l := newLimiter(nil, nil)
 	l.counters = kv
 
 	var d decision
@@ -322,7 +322,7 @@ func TestThresholdsReadsTheWindowAndLimit(t *testing.T) {
 		windowPath: 2 * time.Minute,
 		limitPath:  42,
 	}}
-	l := newLimiter(nil)
+	l := newLimiter(nil, nil)
 	l.store = store
 
 	var d decision
@@ -347,7 +347,7 @@ func TestThresholdsReadsTheDeclaredPathOfEachItem(t *testing.T) {
 	}
 
 	store := &recordingStore{}
-	l := newLimiter(nil)
+	l := newLimiter(nil, nil)
 	l.store = store
 
 	var quota decision
@@ -381,7 +381,7 @@ func TestThresholdsReadsBothEndpointLimitsLayersOnOneSnapshot(t *testing.T) {
 		windowPath: time.Minute,
 		limitPath:  10,
 	}}}
-	l := newLimiter(nil)
+	l := newLimiter(nil, nil)
 	l.store = store
 
 	var d decision
@@ -408,7 +408,7 @@ func TestThresholdsReadsBothEndpointLimitsLayersOnOneSnapshot(t *testing.T) {
 // TestThresholdsStandsAsideWhenTheReadFails checks that a failed threshold read
 // trips its class.
 func TestThresholdsStandsAsideWhenTheReadFails(t *testing.T) {
-	l := newLimiter(nil)
+	l := newLimiter(nil, nil)
 	l.store = &fakeStore{err: settings.ErrUnknownKey}
 
 	var d decision
@@ -428,7 +428,7 @@ func TestThresholdsStandsAsideOutsideTheDomain(t *testing.T) {
 		"negative window": {windowPath: -time.Minute, limitPath: 10},
 	}
 	for name, values := range cases {
-		l := newLimiter(nil)
+		l := newLimiter(nil, nil)
 		l.store = &fakeStore{values: values}
 		var d decision
 		l.thresholds(testEndpoint, "", &d)
@@ -457,7 +457,7 @@ func TestThresholdsMergesEndpointLimitsPerField(t *testing.T) {
 		write(settings.ForTenant("acme"), endpointLimitsPath,
 			`{"mcp": {"limit": 5}, "windowonly": {"window": "10s"}}`)
 
-		l := newLimiter(nil)
+		l := newLimiter(nil, nil)
 		l.store = store
 
 		cases := []struct {
@@ -509,7 +509,7 @@ func TestABadEndpointLimitsTextFailsOpenForItsTenantOnly(t *testing.T) {
 		}
 
 		var out lockedBuffer
-		l := newLimiter(nil)
+		l := newLimiter(nil, nil)
 		l.store = store
 		l.signal = newSignalTo(&out)
 
@@ -565,6 +565,87 @@ func TestARequestWithoutAnIdentityIsLetThroughAndNotCounted(t *testing.T) {
 	}
 	if out.String() != "" {
 		t.Fatalf("the layer reported on a request it had nothing to decide on: %q", out.String())
+	}
+}
+
+// TestDecideCountsUnderTheEntryEndpointsName checks that a request carrying an
+// entry record is counted under that endpoint's name, not the layer's own.
+func TestDecideCountsUnderTheEntryEndpointsName(t *testing.T) {
+	counters := newFakeKV()
+	l := pinned("public")
+	l.counters = counters
+	l.store = &fakeStore{values: map[string]any{windowPath: time.Minute, limitPath: 10}}
+
+	d, _ := decideWith(t, l, context.Background(), speedhttp.Entry{Endpoint: "mcp"}, true)
+	if d.tripped != "" {
+		t.Fatalf("tripped %q", d.tripped)
+	}
+	if got := counters.value(countKey("mcp", "", accountKey(t), windowIndex())); got != 1 {
+		t.Errorf("the entry endpoint's window holds %v, want the one request", got)
+	}
+	if got := counters.value(countKey("public", "", accountKey(t), windowIndex())); got != 0 {
+		t.Errorf("the layer's own endpoint counted %v, want nothing", got)
+	}
+}
+
+// TestADerivedRequestWithAGuardedEntryEndpointIsNotCounted checks that a
+// derived request whose entry endpoint is guarded reads no threshold, writes no
+// counter and evaluates no class.
+func TestADerivedRequestWithAGuardedEntryEndpointIsNotCounted(t *testing.T) {
+	counters := newFakeKV()
+	store := &recordingStore{}
+	l := pinned("mcp")
+	l.counters = counters
+	l.store = store
+
+	d, _ := decideWith(t, l, context.Background(),
+		speedhttp.Entry{Endpoint: "mcp", Derived: true}, true)
+	if d.tripped != "" || len(d.evaluated) != 0 {
+		t.Fatalf("the decision is %+v, want one that evaluated nothing", d)
+	}
+	if len(store.keys) != 0 {
+		t.Errorf("the decision read %v, want no threshold read", store.keys)
+	}
+	if got := counters.size(); got != 0 {
+		t.Errorf("the decision wrote %d counter keys, want none", got)
+	}
+}
+
+// TestADerivedRequestWithAnUnguardedEntryEndpointCountsUnderThatEndpoint checks
+// that the target layer counts under the entry endpoint's name and applies that
+// endpoint's endpoint-limits entry.
+func TestADerivedRequestWithAnUnguardedEntryEndpointCountsUnderThatEndpoint(t *testing.T) {
+	counters := newFakeKV()
+	l := pinned("api")
+	l.counters = counters
+	l.store = &fakeStore{values: map[string]any{
+		windowPath:         time.Minute,
+		limitPath:          10,
+		endpointLimitsPath: `{"mcp": {"limit": 2}}`,
+	}}
+	entry := speedhttp.Entry{Endpoint: "mcp", Derived: true}
+
+	for i := 1; i <= 2; i++ {
+		d, c := decideWith(t, l, context.Background(), entry, true)
+		if d.tripped != "" {
+			t.Fatalf("request %d tripped %q", i, d.tripped)
+		}
+		if got := c.Writer.Status(); got != nethttp.StatusOK {
+			t.Fatalf("request %d was answered %d, want the decision to let it through", i, got)
+		}
+	}
+	d, c := decideWith(t, l, context.Background(), entry, true)
+	if d.tripped != "" {
+		t.Fatalf("the third request tripped %q", d.tripped)
+	}
+	if got := c.Writer.Status(); got != nethttp.StatusTooManyRequests {
+		t.Fatalf("the third request was answered %d, want the entry endpoint's limit of 2", got)
+	}
+	if got := counters.value(countKey("mcp", "", accountKey(t), windowIndex())); got != 3 {
+		t.Errorf("the entry endpoint's window holds %v, want all three requests", got)
+	}
+	if got := counters.value(countKey("api", "", accountKey(t), windowIndex())); got != 0 {
+		t.Errorf("the target endpoint counted %v, want nothing", got)
 	}
 }
 
@@ -889,7 +970,7 @@ func TestInitWiresOnlyThisModulesOwnProduct(t *testing.T) {
 		wired    bool
 	}{
 		{"an instance of the host's own shape", hostLimiter{}, false},
-		{"this module's own product", newLimiter([]string{"public"}), true},
+		{"this module's own product", newLimiter([]string{"public"}, nil), true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -915,7 +996,7 @@ func TestInitWiresOnlyThisModulesOwnProduct(t *testing.T) {
 // TestMiddlewareCarriesItsTokenAndItsStage checks the quota layer's token, stage
 // and name.
 func TestMiddlewareCarriesItsTokenAndItsStage(t *testing.T) {
-	mw := newLimiter(nil).middleware(testEndpoint)
+	mw := newLimiter(nil, nil).middleware(testEndpoint)
 
 	if mw.Handler == nil {
 		t.Fatal("the layer has no handler")
@@ -948,7 +1029,7 @@ func TestTheLayerSitsInsideIdentityAndOutsideTheJournal(t *testing.T) {
 			Handler:  func(c *gin.Context) { c.Next() },
 		}
 	}
-	h := startHost(t, hostOptions{limiter: l, register: func(ep speedhttp.Endpoint) {
+	h := startHost(t, hostOptions{limiter: l, register: func(_ string, ep speedhttp.Endpoint, _ speedhttp.Dispatcher) {
 		ep.Use(standingFor("gate", speedhttp.StageIdentify, (*authn.Gate)(nil)))
 		ep.Use(standingFor("resolution", speedhttp.StageIdentify, (*tenant.Resolution)(nil)))
 		ep.Use(standingFor("audit", speedhttp.StageRecord, (*audit.Audit)(nil)))
@@ -971,7 +1052,7 @@ func TestTheLayerSitsInsideIdentityAndOutsideTheJournal(t *testing.T) {
 
 // TestProductDeliversTheLimiter checks that the product implements Limiter.
 func TestProductDeliversTheLimiter(t *testing.T) {
-	var delivered any = newLimiter(nil)
+	var delivered any = newLimiter(nil, nil)
 	if _, ok := delivered.(Limiter); !ok {
 		t.Fatal("the product does not implement Limiter")
 	}
@@ -1070,7 +1151,7 @@ func TestDecideClearsOnlyTheClassesItEvaluated(t *testing.T) {
 // TestThresholdsStandsAsideOnAWindowTooLongToDouble checks that a window whose
 // double overflows the duration type trips the domain class.
 func TestThresholdsStandsAsideOnAWindowTooLongToDouble(t *testing.T) {
-	l := newLimiter(nil)
+	l := newLimiter(nil, nil)
 	l.store = &fakeStore{values: map[string]any{
 		windowPath: 150 * 365 * 24 * time.Hour,
 		limitPath:  10,
@@ -1093,6 +1174,12 @@ func containsLine(out, first, second string) bool {
 
 func decideOnce(t testing.TB, l *limiter, ctx context.Context) decision {
 	t.Helper()
+	d, _ := decideWith(t, l, ctx, speedhttp.Entry{}, false)
+	return d
+}
+
+func decideWith(t testing.TB, l *limiter, ctx context.Context, entry speedhttp.Entry, recorded bool) (decision, *gin.Context) {
+	t.Helper()
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(nethttp.MethodGet, "/things", nil).
 		WithContext(authntest.Context(t, ctx))
@@ -1100,9 +1187,9 @@ func decideOnce(t testing.TB, l *limiter, ctx context.Context) decision {
 	if !identified {
 		t.Fatal("authntest.Context left no identity on the request")
 	}
-	d := l.decide(c, testEndpoint, id, identified)
+	d := l.decide(c, testEndpoint, id, identified, entry, recorded)
 	l.signal.settle(d)
-	return d
+	return d, c
 }
 
 func declaredSettingsSchema() (settings.Schema, bool) {

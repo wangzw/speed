@@ -31,11 +31,26 @@ The API is the package's godoc.
   with identity `c` and tenant `a` with identity `b:c` build one key and share
   one count across two tenants, with nothing reporting it. The percent sign is
   escaped first, so the escape of a colon is not escaped twice.
-- **The counting key's first segment is the endpoint.** `countKey` takes the
-  endpoint whose layer makes the decision and escapes it like the other
-  segments, so two endpoints never share a key and a colon in an endpoint name
-  cannot collide with the tenant segment. The format is
+- **The counting key's first segment is the request's entry endpoint.**
+  `countKey` takes the endpoint the request entered through, read from
+  `http.EntryOf` in `handle`; a request with no entry record counts under the
+  layer's own endpoint. It is escaped like the other segments, so two endpoints
+  never share a key and a colon in an endpoint name cannot collide with the
+  tenant segment. The format is
   `ratelimit:{endpoint}:{tenant}:{subject}:{window}`.
+- **A derived request from a guarded entry endpoint is not counted.** It already
+  counted when it entered, so `decide` lets it through before the identity is
+  read: no threshold, no counter, no signal. A derived request whose entry
+  endpoint is not in `endpoints` counts under that endpoint's name with the
+  tenant it resolved, so the target's layer still applies and one tool call is
+  counted once. The guarded set is built from `endpoints` once, when the limiter
+  is built.
+- **The tenant segment falls back to the bound tenant.** It is the request's
+  tenant context, otherwise `Identity.BoundTenant()`, otherwise the empty
+  segment, which selects the global layer. An impersonation has no bound tenant,
+  so it counts under the empty segment when the request carries no tenant. The
+  decision does not check that the tenant exists or that the account belongs to
+  it: that is admission's.
 - **The expiry covers two windows.** The key written in the previous window has
   to stay readable throughout the current one, and its expiry was fixed when it
   was created — a live key never has its expiry extended. At one window's
@@ -148,15 +163,18 @@ The API is the package's godoc.
   endpoint, including one that matches no route and one whose method the path
   does not allow, and counts them like any other; a branch on `c.FullPath()`
   would let the requests the entry point answers itself escape the limit.
-- **Reading the identity is the one step a test here cannot drive.** Go keeps
-  the package that writes an identity to the authentication capability
-  directory, so `decide` takes the identity as an argument and `handle` is the
-  only place that calls `authn.FromContext`. Everything below that call is
+- **Reading the identity and the entry record is the one step a test here cannot
+  drive.** Go keeps the package that writes an identity to the authentication
+  capability directory, and `pkg/http` exports no writer for an entry record, so
+  `decide` takes both as arguments and `handle` is the only place that calls
+  `authn.FromContext` and `http.EntryOf`. Everything below those calls is
   exercisable in this package; keep it that way when changing the signature.
+  Decision cases pass `http.Entry` values to `decide`; host cases get a record
+  only through the real entry point module and `Dispatcher.Dispatch`.
   `host_test.go` reaches the layer in the two ways that leaves: through the
-  module's descriptor with the product supplied, where the real `handle` runs on
-  requests that carry no identity, and through the layer registered with the
-  metadata `middleware` declares in front of a handler that fixes the identity.
+  module's descriptor with the product supplied, where the real `handle` runs,
+  and through the layer registered with the metadata `middleware` declares in
+  front of a handler that fixes the identity.
 - **Time is read through `l.now`, never `time.Now` directly.** The weight a
   decision applies depends on where in the window the request lands, so a test
   letting the clock run would pass or fail with the time of day. The shield
@@ -210,6 +228,14 @@ The API is the package's godoc.
   and let the source straight back in. Both halves of that are held by a test
   (`TestSpendTakesWhatTheBucketHoldsAndNoMore`,
   `TestTheShieldStopsARefusedSourceAndKeepsAddressesApart`).
+- **A derived request from a shielded entry endpoint takes no token but pays the
+  penalty.** When its entry endpoint is in `address-endpoints`, the token was
+  spent on the way in, so the shield skips the `AllowN` gate and never answers
+  429 from the bucket; it still reads its thresholds, fetches the bucket and
+  runs `spend` after `c.Next` by status, because the replay's answer can differ
+  from the entry request's. An entry endpoint outside the set takes the token as
+  a direct request does. The set is built from `address-endpoints` once, when
+  the limiter is built.
 - **The shield's endpoints are their own item, and the layer is off unless one
   names it.** `address-endpoints` is separate from `endpoints` so the two layers
   are switched apart; an endpoint named in both carries both. The shield's

@@ -136,7 +136,7 @@ func standsAsideOn(v thresholdValue) bool {
 		return false
 	}
 	values[v.key] = held
-	l := newLimiter(nil)
+	l := newLimiter(nil, nil)
 	l.store = &fakeStore{values: values}
 	var d decision
 	l.thresholds(testEndpoint, "", &d)

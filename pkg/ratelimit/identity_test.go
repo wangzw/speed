@@ -3,6 +3,8 @@ package ratelimit
 import (
 	"context"
 	nethttp "net/http"
+	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -11,6 +13,8 @@ import (
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/authntest"
 	speedhttp "github.com/vislake/speed/pkg/http"
+	"github.com/vislake/speed/pkg/settings"
+	"github.com/vislake/speed/pkg/tenant"
 )
 
 const (
@@ -21,7 +25,10 @@ const (
 	victimCaller        = "victim"
 	operatorCaller      = "operator"
 	impersonationCaller = "impersonation"
+	boundCaller         = "bound"
 )
+
+const boundTenant = "acme"
 
 const (
 	otherAccount    authn.AccountID = "other-account"
@@ -44,6 +51,7 @@ var callers = map[string][]authntest.Option{
 		authntest.WithSession(impersonationSession),
 		authntest.WithScope(impersonationScope),
 	},
+	boundCaller: {authntest.WithBoundTenant(boundTenant)},
 }
 
 func identityOf(t testing.TB, opts ...authntest.Option) authn.Identity {
@@ -167,5 +175,159 @@ func TestAnImpersonationIsCountedUnderTheActorAndNotTheImpersonatedAccount(t *te
 	}
 	if got := counters.size(); got != 2 {
 		t.Errorf("the store holds %d keys, want one for the operator and one for the victim", got)
+	}
+}
+
+func decideAs(t testing.TB, l *limiter, ctx context.Context, opts ...authntest.Option) (decision, *gin.Context) {
+	t.Helper()
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(nethttp.MethodGet, "/things", nil).
+		WithContext(authntest.Context(t, ctx, opts...))
+	id, identified := authn.FromContext(c.Request.Context())
+	if !identified {
+		t.Fatal("authntest.Context left no identity on the request")
+	}
+	d := l.decide(c, testEndpoint, id, identified, speedhttp.Entry{}, false)
+	l.signal.settle(d)
+	return d, c
+}
+
+type layerRecordingStore struct {
+	fakeStore
+	layers []settings.Layer
+}
+
+func (s *layerRecordingStore) Get(layer settings.Layer, key string, target any) error {
+	s.layers = append(s.layers, layer)
+	return s.fakeStore.Get(layer, key, target)
+}
+
+// TestABoundTenantIsTheTenantSegment checks that a token bound to a tenant counts
+// under it and reads its settings row when the request carries no tenant.
+func TestABoundTenantIsTheTenantSegment(t *testing.T) {
+	counters := newFakeKV()
+	store := &layerRecordingStore{fakeStore: fakeStore{values: map[string]any{
+		windowPath: time.Minute, limitPath: 10,
+	}}}
+	l := pinned("public")
+	l.counters = counters
+	l.store = store
+
+	d, _ := decideAs(t, l, context.Background(), callers[boundCaller]...)
+	if d.tripped != "" {
+		t.Fatalf("tripped %q", d.tripped)
+	}
+	if d.tenant != boundTenant {
+		t.Fatalf("the tenant segment is %q, want the bound tenant %q", d.tenant, boundTenant)
+	}
+	if got := counters.value(countKey(guardedEndpoint, boundTenant, callerKey(t, boundCaller), windowIndex())); got != 1 {
+		t.Errorf("the bound tenant's window holds %v, want the one request", got)
+	}
+	if want := settings.ForTenant(boundTenant); !slices.Contains(store.layers, want) {
+		t.Errorf("the decision read layers %v, want %v among them", store.layers, want)
+	}
+}
+
+// TestWithoutATenantOrABoundTenantTheSegmentIsEmpty checks the empty segment and
+// the global layer.
+func TestWithoutATenantOrABoundTenantTheSegmentIsEmpty(t *testing.T) {
+	counters := newFakeKV()
+	store := &layerRecordingStore{fakeStore: fakeStore{values: map[string]any{
+		windowPath: time.Minute, limitPath: 10,
+	}}}
+	l := pinned("public")
+	l.counters = counters
+	l.store = store
+
+	d, _ := decideAs(t, l, context.Background())
+	if d.tripped != "" {
+		t.Fatalf("tripped %q", d.tripped)
+	}
+	if d.tenant != "" {
+		t.Fatalf("the tenant segment is %q, want empty", d.tenant)
+	}
+	if got := counters.value(countKey(guardedEndpoint, "", accountKey(t), windowIndex())); got != 1 {
+		t.Errorf("the tenantless window holds %v, want the one request", got)
+	}
+	if !slices.Contains(store.layers, settings.Global()) {
+		t.Errorf("the decision read layers %v, want the global layer among them", store.layers)
+	}
+}
+
+// TestAnImpersonationHasNoTenantSegment checks that an impersonation does not
+// count under its scope when the request carries no tenant.
+func TestAnImpersonationHasNoTenantSegment(t *testing.T) {
+	counters := newFakeKV()
+	l := pinned("public")
+	l.counters = counters
+	l.store = &fakeStore{values: map[string]any{windowPath: time.Minute, limitPath: 10}}
+
+	d, _ := decideAs(t, l, context.Background(), callers[impersonationCaller]...)
+	if d.tripped != "" {
+		t.Fatalf("tripped %q", d.tripped)
+	}
+	if d.tenant != "" {
+		t.Fatalf("the tenant segment is %q, want empty: an impersonation has no bound tenant", d.tenant)
+	}
+	if got := counters.value(countKey(guardedEndpoint, "", callerKey(t, impersonationCaller), windowIndex())); got != 1 {
+		t.Errorf("the tenantless window holds %v, want the one request", got)
+	}
+}
+
+// TestABoundTenantWithoutARowReadsTheGlobalRow checks that a bound tenant with no
+// settings row falls back to the global row.
+func TestABoundTenantWithoutARowReadsTheGlobalRow(t *testing.T) {
+	withDeliveredStore(t, func(ctx context.Context, store settings.Store) {
+		if err := store.Set(ctx, settings.Write{
+			Layer: settings.Global(), Key: limitPath, Value: 1, Actor: "test",
+		}); err != nil {
+			t.Fatalf("writing the global limit: %v", err)
+		}
+		l := pinned("public")
+		l.counters = newFakeKV()
+		l.store = store
+
+		first, _ := decideAs(t, l, context.Background(), callers[boundCaller]...)
+		if first.tripped != "" {
+			t.Fatalf("the first request tripped %q", first.tripped)
+		}
+		second, c := decideAs(t, l, context.Background(), callers[boundCaller]...)
+		if second.tripped != "" {
+			t.Fatalf("the second request tripped %q", second.tripped)
+		}
+		if got := c.Writer.Status(); got != nethttp.StatusTooManyRequests {
+			t.Fatalf("the second request was answered %d, want the global limit of 1", got)
+		}
+	})
+}
+
+// TestATenantContextBeatsTheBoundTenant checks that a request that resolved a
+// tenant counts under it rather than under the token's bound tenant.
+func TestATenantContextBeatsTheBoundTenant(t *testing.T) {
+	counters := newFakeKV()
+	l := pinned("public")
+	l.counters = counters
+	l.store = &fakeStore{values: map[string]any{windowPath: time.Minute, limitPath: 10}}
+	h := startHost(t, hostOptions{
+		limiter:   l,
+		viaModule: true,
+		tenantRoster: func(name string) (tenant.Tenant, bool) {
+			if name == "acme-name" {
+				return tenant.Tenant{ID: "t-acme", Name: "acme-name", Status: tenant.StatusActive}, true
+			}
+			return tenant.Tenant{}, false
+		},
+	})
+
+	header := map[string]string{"X-Tenant": "acme-name", callerHeader: boundCaller}
+	if got := h.send(t, nethttp.MethodGet, "/things", header); got.status != nethttp.StatusNoContent {
+		t.Fatalf("the request was answered %d, want the route's 204 (body %q)", got.status, got.body)
+	}
+	key := callerKey(t, boundCaller)
+	if got := counters.value(countKey(guardedEndpoint, "t-acme", key, windowIndex())); got != 1 {
+		t.Errorf("the resolved tenant's window holds %v, want the one request", got)
+	}
+	if got := counters.value(countKey(guardedEndpoint, boundTenant, key, windowIndex())); got != 0 {
+		t.Errorf("the bound tenant's window holds %v, want the resolved tenant to win", got)
 	}
 }

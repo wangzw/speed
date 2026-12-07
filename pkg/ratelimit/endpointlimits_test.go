@@ -72,7 +72,7 @@ func TestTheEndpointLimitsReadHoldsTheDeclaredDomain(t *testing.T) {
 // TestEndpointLimitsCacheAnswersTheSameParseForAnUnchangedText checks that a
 // repeated text is answered from the cache instead of being parsed again.
 func TestEndpointLimitsCacheAnswersTheSameParseForAnUnchangedText(t *testing.T) {
-	l := newLimiter(nil)
+	l := newLimiter(nil, nil)
 	text := `{"api": {"limit": 3}, "mcp": {"window": "30s"}}`
 
 	first := l.endpointLimits(text)
@@ -94,7 +94,7 @@ func TestEndpointLimitsCacheAnswersTheSameParseForAnUnchangedText(t *testing.T) 
 // TestEndpointLimitsCacheKeepsAnOutsideDomainOutcome checks that a text outside
 // the domain is cached by its outcome, not parsed again.
 func TestEndpointLimitsCacheKeepsAnOutsideDomainOutcome(t *testing.T) {
-	l := newLimiter(nil)
+	l := newLimiter(nil, nil)
 	text := `{"api": {"limit": 0}}`
 
 	first := l.endpointLimits(text)
@@ -110,7 +110,7 @@ func TestEndpointLimitsCacheKeepsAnOutsideDomainOutcome(t *testing.T) {
 // TestEndpointLimitsCacheClearsWholeWhenFull checks that a 65th text empties the
 // cache rather than evicting one entry.
 func TestEndpointLimitsCacheClearsWholeWhenFull(t *testing.T) {
-	l := newLimiter(nil)
+	l := newLimiter(nil, nil)
 	text := func(i int) string { return fmt.Sprintf(`{"a%d": {"limit": 1}}`, i) }
 	first := l.endpointLimits(text(0))
 	for i := 1; i < endpointLimitsCacheSize; i++ {
@@ -161,7 +161,7 @@ func TestEndpointLimitKeysAreComparedExactly(t *testing.T) {
 // TestEndpointLimitsCacheServesConcurrentReaders checks the cache under concurrent
 // readers; run with -race.
 func TestEndpointLimitsCacheServesConcurrentReaders(t *testing.T) {
-	l := newLimiter(nil)
+	l := newLimiter(nil, nil)
 	padding := strings.Repeat(" ", 1024)
 	texts := []string{
 		`{"api": {"limit": 1}}`,

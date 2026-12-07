@@ -7,6 +7,8 @@ import (
 	"io"
 	"log/slog"
 	nethttp "net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -26,6 +28,8 @@ import (
 	"github.com/vislake/speed/pkg/kv"
 	"github.com/vislake/speed/pkg/log"
 	"github.com/vislake/speed/pkg/settings"
+	"github.com/vislake/speed/pkg/tenant"
+	"github.com/vislake/speed/pkg/tenant/resolve"
 )
 
 func waitLimit() time.Duration {
@@ -43,7 +47,8 @@ type hostOptions struct {
 	routeStatus    int
 	trustedProxies []string
 	extraEndpoints []string
-	register       func(ep speedhttp.Endpoint)
+	register       func(name string, ep speedhttp.Endpoint, dispatch speedhttp.Dispatcher)
+	tenantRoster   func(name string) (tenant.Tenant, bool)
 }
 
 type host struct {
@@ -99,6 +104,16 @@ func startHost(t *testing.T, opts hostOptions) *host {
 	reg.Register(config.Module())
 	reg.Supply(loadReader(t, opts), config.ModuleName)
 	reg.Register(speedhttp.Module())
+	if opts.tenantRoster != nil {
+		reg.Register(resolve.Module())
+		reg.Register(core.Module{
+			Name:     "stand-in.tenant-catalog",
+			Provides: []core.Provision{{Token: (*tenant.Catalog)(nil)}},
+			New: func(context.Context, *core.Registry) (any, error) {
+				return rosterStub{byName: opts.tenantRoster}, nil
+			},
+		})
+	}
 	reg.Register(core.Module{
 		Name:     "stand-in.logger",
 		Provides: []core.Provision{{Token: (*log.Logger)(nil)}},
@@ -133,6 +148,10 @@ func startHost(t *testing.T, opts hostOptions) *host {
 			if err != nil {
 				return err
 			}
+			dispatch, err := core.Resolve[speedhttp.Dispatcher](reg)
+			if err != nil {
+				return err
+			}
 			install := func(name, route string) error {
 				ep, err := router.Endpoint(name)
 				if err != nil {
@@ -142,8 +161,8 @@ func startHost(t *testing.T, opts hostOptions) *host {
 				if name == guardedEndpoint && !opts.viaModule {
 					ep.Use(recordingLayer(l, h.decisions))
 				}
-				if name == guardedEndpoint && opts.register != nil {
-					opts.register(ep)
+				if opts.register != nil {
+					opts.register(name, ep, dispatch)
 				}
 				status := opts.routeStatus
 				if status == 0 {
@@ -209,8 +228,10 @@ func startHost(t *testing.T, opts hostOptions) *host {
 func recordingLayer(l *limiter, made *decisions) speedhttp.Middleware {
 	mw := l.middleware(guardedEndpoint)
 	mw.Handler = func(c *gin.Context) {
-		id, identified := authn.FromContext(c.Request.Context())
-		d := l.decide(c, guardedEndpoint, id, identified)
+		ctx := c.Request.Context()
+		id, identified := authn.FromContext(ctx)
+		entry, recorded := speedhttp.EntryOf(ctx)
+		d := l.decide(c, guardedEndpoint, id, identified, entry, recorded)
 		l.signal.settle(d)
 		made.add(d)
 	}
@@ -227,19 +248,28 @@ func loadReader(t *testing.T, opts hostOptions) config.Reader {
 	for _, name := range opts.extraEndpoints {
 		endpoints[name] = map[string]any{"listener": guardedEndpoint, "prefixes": []string{"/" + name}}
 	}
-	document, err := json.Marshal(map[string]any{
+	body := map[string]any{
 		"http": map[string]any{
 			"listeners": map[string]any{guardedEndpoint: map[string]any{"address": "127.0.0.1:0"}},
 			"endpoints": endpoints,
 		},
-	})
+	}
+	var extra []core.Module
+	if opts.tenantRoster != nil {
+		body["tenant"] = map[string]any{"resolve": map[string]any{
+			"endpoints": append([]string{guardedEndpoint}, opts.extraEndpoints...),
+			"extractor": "header",
+		}}
+		extra = append(extra, resolve.Module())
+	}
+	document, err := json.Marshal(body)
 	if err != nil {
 		t.Fatalf("marshalling the config document: %v", err)
 	}
-	return loadDocument(t, document)
+	return loadDocument(t, document, extra...)
 }
 
-func loadDocument(t *testing.T, document []byte) config.Reader {
+func loadDocument(t *testing.T, document []byte, extra ...core.Module) config.Reader {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.json")
 	if err := os.WriteFile(path, document, 0o600); err != nil {
@@ -254,6 +284,9 @@ func loadDocument(t *testing.T, document []byte) config.Reader {
 	})
 	reg.Register(core.Module{Name: speedhttp.ModuleName, Resources: speedhttp.Module().Resources})
 	reg.Register(core.Module{Name: ModuleName, Resources: Module().Resources})
+	for _, module := range extra {
+		reg.Register(core.Module{Name: module.Name, Resources: module.Resources})
+	}
 
 	reader, err := config.Load(t.Context(), reg, nil)
 	if err != nil {
@@ -296,6 +329,33 @@ func (h *host) send(t *testing.T, method, path string, header map[string]string)
 func (h *host) get(t *testing.T, path string) response {
 	t.Helper()
 	return h.send(t, nethttp.MethodGet, path, nil)
+}
+
+// dispatchTo is a handler that replays the request it is serving to another
+// endpoint, as an MCP tool call does.
+func dispatchTo(dispatch speedhttp.Dispatcher, endpoint, path string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		req := c.Request.Clone(c.Request.Context())
+		req.URL = &url.URL{Path: path}
+		if err := dispatch.Dispatch(c.Request.Context(), endpoint, c.Writer, req); err != nil {
+			speedhttp.Fail(c, speedhttp.Problem{Status: nethttp.StatusInternalServerError})
+		}
+	}
+}
+
+// bufferedDispatch replays the request it is serving to another endpoint,
+// discards the replay's answer and answers 200 itself, as an MCP tool call does.
+func bufferedDispatch(dispatch speedhttp.Dispatcher, endpoint, path string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		req := c.Request.Clone(c.Request.Context())
+		req.URL = &url.URL{Path: path}
+		rec := httptest.NewRecorder()
+		if err := dispatch.Dispatch(c.Request.Context(), endpoint, rec, req); err != nil {
+			speedhttp.Fail(c, speedhttp.Problem{Status: nethttp.StatusInternalServerError})
+			return
+		}
+		c.Status(nethttp.StatusOK)
+	}
 }
 
 func requireProblem(t *testing.T, got response, status int) {
@@ -427,6 +487,17 @@ func (r *entryRecorder) listed() (addr, chain string) {
 	return r.addr, r.chain
 }
 
+// rosterStub answers the one lookup the resolving layer makes on a request.
+type rosterStub struct {
+	tenant.Catalog
+	byName func(string) (tenant.Tenant, bool)
+}
+
+func (s rosterStub) ByName(_ context.Context, name string) (tenant.Tenant, bool, error) {
+	found, ok := s.byName(name)
+	return found, ok, nil
+}
+
 type standInLogger struct{ logs *entryRecorder }
 
 func (l standInLogger) Named(string) *slog.Logger { return slog.New(l.logs) }
@@ -454,4 +525,109 @@ func (b *lockedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+// TestADerivedRequestThroughAGuardedEntryEndpointReachesTheTarget checks that a
+// replayed request whose entry endpoint is guarded is served by the target and
+// counted once, under the entry endpoint.
+func TestADerivedRequestThroughAGuardedEntryEndpointReachesTheTarget(t *testing.T) {
+	counters := newFakeKV()
+	l := pinned("mcp", "api")
+	l.counters = counters
+	l.store = &fakeStore{values: map[string]any{windowPath: time.Minute, limitPath: 10}}
+	h := startHost(t, hostOptions{
+		limiter:        l,
+		viaModule:      true,
+		extraEndpoints: []string{"mcp", "api"},
+		register: func(name string, ep speedhttp.Endpoint, dispatch speedhttp.Dispatcher) {
+			if name != "mcp" {
+				return
+			}
+			ep.Route(nethttp.MethodGet, "/mcp/replay", dispatchTo(dispatch, "api", "/api/things"))
+		},
+	})
+
+	if got := h.send(t, nethttp.MethodGet, "/mcp/replay", as(ordinaryCaller)); got.status != nethttp.StatusNoContent {
+		t.Fatalf("the replayed request was answered %d, want the target route's 204 (body %q)", got.status, got.body)
+	}
+	key := callerKey(t, ordinaryCaller)
+	if got := counters.value(countKey("mcp", "", key, windowIndex())); got != 1 {
+		t.Errorf("the mcp window holds %v, want the one entry request", got)
+	}
+	if got := counters.value(countKey("api", "", key, windowIndex())); got != 0 {
+		t.Errorf("the api window holds %v, want the replayed request to pass uncounted", got)
+	}
+	if got := counters.size(); got != 1 {
+		t.Errorf("the store holds %d keys, want one", got)
+	}
+}
+
+// TestAToolCallCountsOnceUnderItsEntryEndpoint checks that a replayed call with
+// both endpoints guarded counts once under the entry endpoint and its tenant.
+func TestAToolCallCountsOnceUnderItsEntryEndpoint(t *testing.T) {
+	counters := newFakeKV()
+	l := pinned("mcp", "api")
+	l.counters = counters
+	l.store = &fakeStore{values: map[string]any{windowPath: time.Minute, limitPath: 100}}
+	h := startHost(t, hostOptions{
+		limiter:        l,
+		viaModule:      true,
+		extraEndpoints: []string{"mcp", "api"},
+		register: func(name string, ep speedhttp.Endpoint, dispatch speedhttp.Dispatcher) {
+			if name == "mcp" {
+				ep.Route(nethttp.MethodGet, "/mcp/replay", dispatchTo(dispatch, "api", "/api/things"))
+			}
+		},
+	})
+
+	if got := h.send(t, nethttp.MethodGet, "/mcp/replay", as(boundCaller)); got.status != nethttp.StatusNoContent {
+		t.Fatalf("the tool call was answered %d, want the target route's 204 (body %q)", got.status, got.body)
+	}
+	key := callerKey(t, boundCaller)
+	if got := counters.value(countKey("mcp", boundTenant, key, windowIndex())); got != 1 {
+		t.Errorf("the (mcp, acme) window holds %v, want the one tool call, not two", got)
+	}
+	if got := counters.value(countKey("api", boundTenant, key, windowIndex())); got != 0 {
+		t.Errorf("the (api, acme) window holds %v, want the replay to pass uncounted", got)
+	}
+	if got := counters.value(countKey("mcp", "", key, windowIndex())); got != 0 {
+		t.Errorf("the (mcp, tenantless) window holds %v, want nothing", got)
+	}
+	if got := counters.size(); got != 1 {
+		t.Errorf("the store holds %d keys, want one", got)
+	}
+}
+
+// TestAReplayFromAnUnguardedEntryEndpointCountsUnderThatEndpoint checks the
+// reverse case: the target's layer counts the replay once, under the entry
+// endpoint's name and the replay's own tenant.
+func TestAReplayFromAnUnguardedEntryEndpointCountsUnderThatEndpoint(t *testing.T) {
+	counters := newFakeKV()
+	l := pinned("api")
+	l.counters = counters
+	l.store = &fakeStore{values: map[string]any{windowPath: time.Minute, limitPath: 100}}
+	h := startHost(t, hostOptions{
+		limiter:        l,
+		viaModule:      true,
+		extraEndpoints: []string{"mcp", "api"},
+		register: func(name string, ep speedhttp.Endpoint, dispatch speedhttp.Dispatcher) {
+			if name == "mcp" {
+				ep.Route(nethttp.MethodGet, "/mcp/replay", dispatchTo(dispatch, "api", "/api/things"))
+			}
+		},
+	})
+
+	if got := h.send(t, nethttp.MethodGet, "/mcp/replay", as(boundCaller)); got.status != nethttp.StatusNoContent {
+		t.Fatalf("the replayed request was answered %d, want the target route's 204 (body %q)", got.status, got.body)
+	}
+	key := callerKey(t, boundCaller)
+	if got := counters.value(countKey("mcp", boundTenant, key, windowIndex())); got != 1 {
+		t.Errorf("the (mcp, acme) window holds %v, want the replay counted once under the entry endpoint", got)
+	}
+	if got := counters.value(countKey("api", boundTenant, key, windowIndex())); got != 0 {
+		t.Errorf("the (api, acme) window holds %v, want nothing: the count follows the entry endpoint", got)
+	}
+	if got := counters.size(); got != 1 {
+		t.Errorf("the store holds %d keys, want one", got)
+	}
 }

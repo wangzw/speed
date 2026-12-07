@@ -99,18 +99,24 @@ func smallShieldValues() map[string]any {
 	}
 }
 
+// shieldGuards sets the endpoints l's shield guards.
+func shieldGuards(l *limiter, endpoints ...string) {
+	l.addressEndpoints = append([]string(nil), endpoints...)
+	l.addressGuarded = endpointSet(endpoints)
+}
+
 // TestAStepUpRefusalDoesNotSpendThePenalty checks that a marked step-up 401 pays
 // no penalty and four of them reach the route.
 func TestAStepUpRefusalDoesNotSpendThePenalty(t *testing.T) {
 	l := pinned()
-	l.addressEndpoints = []string{guardedEndpoint}
+	shieldGuards(l, guardedEndpoint)
 	l.counters = newFakeKV()
 	l.store = &fakeStore{values: smallShieldValues()}
 	var reached counter
 	h := startHost(t, hostOptions{
 		limiter:   l,
 		viaModule: true,
-		register: func(ep speedhttp.Endpoint) {
+		register: func(_ string, ep speedhttp.Endpoint, _ speedhttp.Dispatcher) {
 			ep.Route(nethttp.MethodGet, "/step-up", func(c *gin.Context) {
 				reached.inc()
 				speedhttp.MarkStepUp(c)
@@ -137,7 +143,7 @@ func TestAStepUpRefusalDoesNotSpendThePenalty(t *testing.T) {
 // the penalty and shuts the source out.
 func TestACredentialRefusalStillSpendsThePenalty(t *testing.T) {
 	l := pinned()
-	l.addressEndpoints = []string{guardedEndpoint}
+	shieldGuards(l, guardedEndpoint)
 	l.counters = newFakeKV()
 	l.store = &fakeStore{values: smallShieldValues()}
 	h := startHost(t, hostOptions{limiter: l, viaModule: true, routeStatus: nethttp.StatusUnauthorized})
@@ -154,7 +160,7 @@ func TestACredentialRefusalStillSpendsThePenalty(t *testing.T) {
 // TestANotFoundStillSpendsThePenalty checks that a 404 spends the penalty.
 func TestANotFoundStillSpendsThePenalty(t *testing.T) {
 	l := pinned()
-	l.addressEndpoints = []string{guardedEndpoint}
+	shieldGuards(l, guardedEndpoint)
 	l.counters = newFakeKV()
 	l.store = &fakeStore{values: smallShieldValues()}
 	h := startHost(t, hostOptions{limiter: l, viaModule: true})
@@ -167,7 +173,7 @@ func TestANotFoundStillSpendsThePenalty(t *testing.T) {
 // guard's untyped 401 is charged and its typed step-up 401 is exempt.
 func TestTheGuardDistinguishesItsAnonymousRefusalFromTheStepUp(t *testing.T) {
 	l := pinned()
-	l.addressEndpoints = []string{guardedEndpoint}
+	shieldGuards(l, guardedEndpoint)
 	l.counters = newFakeKV()
 	l.store = &fakeStore{values: smallShieldValues()}
 	below := authntest.Context(t, context.Background())
@@ -176,7 +182,7 @@ func TestTheGuardDistinguishesItsAnonymousRefusalFromTheStepUp(t *testing.T) {
 		limiter:        l,
 		viaModule:      true,
 		trustedProxies: []string{"127.0.0.1/32"},
-		register: func(ep speedhttp.Endpoint) {
+		register: func(_ string, ep speedhttp.Endpoint, _ speedhttp.Dispatcher) {
 			ep.Route(nethttp.MethodGet, "/guard-anonymous", guard.Require(req))
 			ep.Route(nethttp.MethodGet, "/guard-below",
 				func(c *gin.Context) { c.Request = c.Request.WithContext(below) },
@@ -205,7 +211,7 @@ func TestTheGuardDistinguishesItsAnonymousRefusalFromTheStepUp(t *testing.T) {
 // TestAddressMiddlewareCarriesItsStageAndNoToken checks the shield's stage, zero
 // order, absent constraints and distinct name.
 func TestAddressMiddlewareCarriesItsStageAndNoToken(t *testing.T) {
-	mw := newLimiter(nil).addressMiddleware()
+	mw := newLimiter(nil, nil).addressMiddleware()
 
 	if mw.Handler == nil {
 		t.Fatal("the shield has no handler")
@@ -232,7 +238,7 @@ func TestAddressMiddlewareCarriesItsStageAndNoToken(t *testing.T) {
 // source is drained while another address keeps its own bucket.
 func TestTheShieldStopsARefusedSourceAndKeepsAddressesApart(t *testing.T) {
 	on := pinned()
-	on.addressEndpoints = []string{guardedEndpoint}
+	shieldGuards(on, guardedEndpoint)
 	on.counters = newFakeKV()
 	on.store = &fakeStore{values: shieldValues()}
 	serving := startHost(t, hostOptions{
@@ -282,7 +288,7 @@ func TestTheShieldStopsARefusedSourceAndKeepsAddressesApart(t *testing.T) {
 // and the burst count passes before the next is refused.
 func TestTheShieldChargesOneTokenForASuccess(t *testing.T) {
 	l := pinned()
-	l.addressEndpoints = []string{guardedEndpoint}
+	shieldGuards(l, guardedEndpoint)
 	l.counters = newFakeKV()
 	l.store = &fakeStore{values: shieldValues()}
 	h := startHost(t, hostOptions{limiter: l, viaModule: true})
@@ -303,7 +309,7 @@ func TestTheShieldChargesOneTokenForASuccess(t *testing.T) {
 // the guard stage ahead of the quota in the throttling stage.
 func TestTheShieldAndTheQuotaAreDistinctLayers(t *testing.T) {
 	l := pinned("public")
-	l.addressEndpoints = []string{"public"}
+	shieldGuards(l, "public")
 	l.counters = newFakeKV()
 	l.store = &fakeStore{values: map[string]any{
 		windowPath:         time.Minute,
@@ -332,7 +338,7 @@ func TestTheShieldAndTheQuotaAreDistinctLayers(t *testing.T) {
 func TestTheShieldLetsRequestsThroughWhenItsThresholdsAreUnreadable(t *testing.T) {
 	var out lockedBuffer
 	l := pinned()
-	l.addressEndpoints = []string{guardedEndpoint}
+	shieldGuards(l, guardedEndpoint)
 	l.counters = newFakeKV()
 	l.store = &fakeStore{err: settings.ErrUnknownKey}
 	l.signal = newSignalTo(&out)
@@ -365,7 +371,7 @@ func TestTheShieldStandsAsideOnAThresholdOutsideItsDomain(t *testing.T) {
 		"negative penalty": {addressRatePath: 1, addressBurstPath: 10, addressPenaltyPath: -1},
 	}
 	for name, values := range cases {
-		l := newLimiter(nil)
+		l := newLimiter(nil, nil)
 		l.store = &fakeStore{values: values}
 		var d decision
 		l.shieldThresholds(&d)
@@ -432,7 +438,7 @@ func shieldStandsAsideOn(key string, value int) bool {
 		addressPenaltyPath: defaults.AddressPenalty,
 	}
 	values[key] = value
-	l := newLimiter(nil)
+	l := newLimiter(nil, nil)
 	l.store = &fakeStore{values: values}
 	var d decision
 	l.shieldThresholds(&d)
@@ -470,6 +476,135 @@ func TestReadConfigDecodesBothEndpointLists(t *testing.T) {
 	if !slices.Equal(cfg.AddressEndpoints, []string{"public", "auth"}) {
 		t.Errorf("AddressEndpoints = %v, want [public auth]", cfg.AddressEndpoints)
 	}
+}
+
+// tokensOf reports what the bucket for address holds at the pinned clock.
+func tokensOf(t *testing.T, l *limiter, address string) float64 {
+	t.Helper()
+	key := addressKey(address)
+	l.guard.mu.Lock()
+	defer l.guard.mu.Unlock()
+	b, ok := l.guard.buckets[key]
+	if !ok {
+		t.Fatalf("no bucket exists for %s", address)
+	}
+	return b.lim.TokensAt(l.now())
+}
+
+// TestADerivedRequestWhoseEntryEndpointIsShieldedTakesNoToken checks that a
+// replayed request from a shielded entry endpoint takes no token from a bucket
+// that still holds some.
+func TestADerivedRequestWhoseEntryEndpointIsShieldedTakesNoToken(t *testing.T) {
+	l := pinned()
+	shieldGuards(l, "mcp", "api")
+	l.counters = newFakeKV()
+	l.store = &fakeStore{values: map[string]any{
+		addressRatePath:    defaults.AddressRate,
+		addressBurstPath:   defaults.AddressBurst,
+		addressPenaltyPath: 0,
+	}}
+	h := startHost(t, hostOptions{
+		limiter:        l,
+		viaModule:      true,
+		extraEndpoints: []string{"mcp", "api"},
+		register: func(name string, ep speedhttp.Endpoint, dispatch speedhttp.Dispatcher) {
+			if name == "mcp" {
+				ep.Route(nethttp.MethodGet, "/mcp/replay", dispatchTo(dispatch, "api", "/api/things"))
+			}
+		},
+	})
+
+	if got := h.send(t, nethttp.MethodGet, "/mcp/replay", nil); got.status != nethttp.StatusNoContent {
+		t.Fatalf("the replayed request was answered %d, want the target route's 204 (body %q): "+
+			"a bucket with tokens left must not stop a derived request", got.status, got.body)
+	}
+	want := float64(defaults.AddressBurst - 1)
+	if got := tokensOf(t, l, "127.0.0.1"); got != want {
+		t.Fatalf("the bucket holds %v tokens, want %v: the entry spent one and the replay took none", got, want)
+	}
+}
+
+// TestADerivedRequestsNotFoundStillPaysThePenalty checks that a replayed 404
+// spends the shield's penalty from the entry request's bucket.
+func TestADerivedRequestsNotFoundStillPaysThePenalty(t *testing.T) {
+	l := pinned()
+	shieldGuards(l, "mcp", "api")
+	l.counters = newFakeKV()
+	l.store = &fakeStore{values: shieldValues()}
+	h := startHost(t, hostOptions{
+		limiter:        l,
+		viaModule:      true,
+		extraEndpoints: []string{"mcp", "api"},
+		register: func(name string, ep speedhttp.Endpoint, dispatch speedhttp.Dispatcher) {
+			if name == "mcp" {
+				ep.Route(nethttp.MethodGet, "/mcp/replay", dispatchTo(dispatch, "api", "/api/missing"))
+			}
+		},
+	})
+
+	requireProblem(t, h.send(t, nethttp.MethodGet, "/mcp/replay", nil), nethttp.StatusNotFound)
+	// The entry request spent one token; the replay's 404 and the entry's own 404
+	// answer each spend the penalty from the same bucket.
+	want := float64(defaults.AddressBurst - 1 - 2*defaults.AddressPenalty)
+	if got := tokensOf(t, l, "127.0.0.1"); got != want {
+		t.Fatalf("the bucket holds %v tokens, want %v: a replayed 404 must pay the penalty", got, want)
+	}
+}
+
+// TestADerivedRequestsNotFoundBufferedByTheEntryPaysOnceAtTheTarget checks that
+// a replayed 404 the entry answers 200 over spends the penalty once, from the
+// target's shield.
+func TestADerivedRequestsNotFoundBufferedByTheEntryPaysOnceAtTheTarget(t *testing.T) {
+	l := pinned()
+	shieldGuards(l, "mcp", "api")
+	l.counters = newFakeKV()
+	l.store = &fakeStore{values: shieldValues()}
+	h := startHost(t, hostOptions{
+		limiter:        l,
+		viaModule:      true,
+		extraEndpoints: []string{"mcp", "api"},
+		register: func(name string, ep speedhttp.Endpoint, dispatch speedhttp.Dispatcher) {
+			if name == "mcp" {
+				ep.Route(nethttp.MethodGet, "/mcp/replay", bufferedDispatch(dispatch, "api", "/api/missing"))
+			}
+		},
+	})
+
+	if got := h.send(t, nethttp.MethodGet, "/mcp/replay", nil); got.status != nethttp.StatusOK {
+		t.Fatalf("the buffered replay was answered %d, want the entry's own 200 (body %q)", got.status, got.body)
+	}
+	want := float64(defaults.AddressBurst - 1 - defaults.AddressPenalty)
+	if got := tokensOf(t, l, "127.0.0.1"); got != want {
+		t.Fatalf("the bucket holds %v tokens, want %v: the entry spent one and the target's 404 paid the penalty once", got, want)
+	}
+}
+
+// TestADerivedRequestFromAnUnshieldedEntryEndpointPaysToken checks that a replay
+// whose entry endpoint the shield does not guard takes a token and can be refused.
+func TestADerivedRequestFromAnUnshieldedEntryEndpointPaysToken(t *testing.T) {
+	l := pinned()
+	shieldGuards(l, "api")
+	l.counters = newFakeKV()
+	l.store = &fakeStore{values: map[string]any{
+		addressRatePath:    defaults.AddressRate,
+		addressBurstPath:   1,
+		addressPenaltyPath: 0,
+	}}
+	h := startHost(t, hostOptions{
+		limiter:        l,
+		viaModule:      true,
+		extraEndpoints: []string{"mcp", "api"},
+		register: func(name string, ep speedhttp.Endpoint, dispatch speedhttp.Dispatcher) {
+			if name == "mcp" {
+				ep.Route(nethttp.MethodGet, "/mcp/replay", dispatchTo(dispatch, "api", "/api/things"))
+			}
+		},
+	})
+
+	if got := h.send(t, nethttp.MethodGet, "/mcp/replay", nil); got.status != nethttp.StatusNoContent {
+		t.Fatalf("the first replayed request was answered %d, want the target route's 204 (body %q)", got.status, got.body)
+	}
+	requireThrottledProblem(t, h.send(t, nethttp.MethodGet, "/mcp/replay", nil))
 }
 
 func shieldValues() map[string]any {

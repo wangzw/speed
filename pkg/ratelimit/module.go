@@ -45,8 +45,7 @@ func Module() core.Module {
 			if err != nil {
 				return nil, err
 			}
-			l := newLimiter(cfg.Endpoints)
-			l.addressEndpoints = append([]string(nil), cfg.AddressEndpoints...)
+			l := newLimiter(cfg.Endpoints, cfg.AddressEndpoints)
 			return l, nil
 		},
 

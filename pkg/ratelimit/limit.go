@@ -20,7 +20,9 @@ import (
 
 type limiter struct {
 	endpoints        []string
+	guarded          map[string]struct{}
 	addressEndpoints []string
+	addressGuarded   map[string]struct{}
 	store            settings.Store
 	counters         kv.KV
 	signal           *signal
@@ -30,13 +32,25 @@ type limiter struct {
 	now func() time.Time
 }
 
-func newLimiter(endpoints []string) *limiter {
+func newLimiter(endpoints, addressEndpoints []string) *limiter {
 	return &limiter{
-		endpoints: append([]string(nil), endpoints...),
-		signal:    newSignal(),
-		guard:     newAddressGuard(),
-		now:       time.Now,
+		endpoints:        append([]string(nil), endpoints...),
+		guarded:          endpointSet(endpoints),
+		addressEndpoints: append([]string(nil), addressEndpoints...),
+		addressGuarded:   endpointSet(addressEndpoints),
+		signal:           newSignal(),
+		guard:            newAddressGuard(),
+		now:              time.Now,
 	}
+}
+
+// endpointSet indexes a list of endpoint names for membership tests.
+func endpointSet(names []string) map[string]struct{} {
+	set := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		set[name] = struct{}{}
+	}
+	return set
 }
 
 func (*limiter) limit() {}
@@ -91,8 +105,10 @@ func (l *limiter) middleware(endpoint string) speedhttp.Middleware {
 }
 
 func (l *limiter) handle(c *gin.Context, endpoint string) {
-	identity, identified := authn.FromContext(c.Request.Context())
-	l.signal.settle(l.decide(c, endpoint, identity, identified))
+	ctx := c.Request.Context()
+	identity, identified := authn.FromContext(ctx)
+	entry, recorded := speedhttp.EntryOf(ctx)
+	l.signal.settle(l.decide(c, endpoint, identity, identified, entry, recorded))
 }
 
 type decision struct {
@@ -103,25 +119,34 @@ type decision struct {
 	tenant string
 }
 
-// decide runs one request through the count: it hands the request on with
-// c.Next or refuses it with a 429 and Retry-After, and every failing path lets
-// the request through.
-func (l *limiter) decide(c *gin.Context, endpoint string, identity authn.Identity, identified bool) decision {
+// decide hands the request on with c.Next, or refuses it with a 429 and
+// Retry-After; every failing path lets it through.
+func (l *limiter) decide(c *gin.Context, endpoint string, identity authn.Identity, identified bool, entry speedhttp.Entry, recorded bool) decision {
+	counting := endpoint
+	if recorded {
+		counting = entry.Endpoint
+	}
+	// A derived request whose entry endpoint was guarded already counted when it
+	// entered; counting it again would count one call twice.
+	if _, guarded := l.guarded[counting]; recorded && entry.Derived && guarded {
+		c.Next()
+		return decision{}
+	}
 	if !identified {
 		c.Next()
 		return decision{}
 	}
 
 	ctx := c.Request.Context()
-	tenantSegment := l.tenantOf(ctx)
+	tenantSegment := l.scopeOf(ctx, identity)
 	d := decision{tenant: tenantSegment}
-	window, limit := l.thresholds(endpoint, tenantSegment, &d)
+	window, limit := l.thresholds(counting, tenantSegment, &d)
 	if d.tripped != "" {
 		c.Next()
 		return d
 	}
 
-	allowed, retryAfter := l.count(ctx, endpoint, identity.Key(), tenantSegment, window, limit, &d)
+	allowed, retryAfter := l.count(ctx, counting, identity.Key(), tenantSegment, window, limit, &d)
 	if d.tripped != "" {
 		c.Next()
 		return d
@@ -138,9 +163,14 @@ func (l *limiter) decide(c *gin.Context, endpoint string, identity authn.Identit
 	return d
 }
 
-func (l *limiter) tenantOf(ctx context.Context) string {
+// scopeOf returns the tenant segment a decision counts under: the request's
+// tenant, otherwise the identity's bound tenant, otherwise the empty segment.
+func (l *limiter) scopeOf(ctx context.Context, identity authn.Identity) string {
 	if id, ok := tenant.FromContext(ctx); ok {
 		return string(id)
+	}
+	if bound, ok := identity.BoundTenant(); ok {
+		return bound
 	}
 	return ""
 }
