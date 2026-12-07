@@ -252,7 +252,8 @@ func (p *product) middlewareFor(endpoint string) speedhttp.Middleware {
 	}
 }
 
-// handle reads the declaration table top down and stops at the first matching row.
+// handle decides one request. A requirement is checked before the open
+// registration, so a route carrying a permission is never served open.
 func (p *product) handle(c *gin.Context, realm string) {
 	path := c.FullPath()
 	if path == "" {
@@ -260,22 +261,22 @@ func (p *product) handle(c *gin.Context, realm string) {
 		return
 	}
 	method := c.Request.Method
+	perm, required := p.gate.requirement(method, path)
+	if required {
+		p.enforce(c, perm, realm)
+		return
+	}
 	if p.gate.isOpen(method, path) {
 		p.conclude(c, decision{outcome: allowed}, realm)
 		c.Next()
 		return
 	}
-	perm, required := p.gate.requirement(method, path)
-	if !required {
-		if p.cfg.undeclared == undeclaredOpen {
-			p.conclude(c, decision{outcome: allowed}, realm)
-			c.Next()
-			return
-		}
-		p.conclude(c, decision{outcome: unguarded}, realm)
+	if p.cfg.undeclared == undeclaredOpen {
+		p.conclude(c, decision{outcome: allowed}, realm)
+		c.Next()
 		return
 	}
-	p.enforce(c, perm, realm)
+	p.conclude(c, decision{outcome: unguarded}, realm)
 }
 
 func (p *product) enforce(c *gin.Context, perm authz.Permission, realm string) {

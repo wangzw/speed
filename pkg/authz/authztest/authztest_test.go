@@ -213,16 +213,16 @@ func TestGateRecordsDeclarations(t *testing.T) {
 	}
 
 	g.Open("GET", "/accounts")
-	if _, ok := g.Requirement("GET", "/accounts"); ok {
-		t.Error("a route redeclared open still carries its requirement")
+	if p, ok := g.Requirement("GET", "/accounts"); !ok || p != authz.PermissionAccountRead {
+		t.Error("an Open dropped the requirement of the same route")
 	}
 	if !g.IsOpen("GET", "/accounts") {
 		t.Error("a route redeclared open is not open")
 	}
 
 	g.Require("GET", "/health", authz.PermissionAccountRead)
-	if g.IsOpen("GET", "/health") {
-		t.Error("a route redeclared as requiring is still open")
+	if !g.IsOpen("GET", "/health") {
+		t.Error("a Require dropped the open registration of the same route")
 	}
 	if p, ok := g.Requirement("GET", "/health"); !ok || p != authz.PermissionAccountRead {
 		t.Errorf("Requirement(GET /health) = %q, %v after redeclaring", p, ok)

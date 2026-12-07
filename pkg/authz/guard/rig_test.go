@@ -549,7 +549,9 @@ func TestTheDecisionCountReachesTheMetricCapability(t *testing.T) {
 	}
 
 	r.enforcer.answer = func(authz.Query) (bool, error) { return true, nil }
-	r.orders(caller(t), openOrders)
+	r.send(caller(t), nethttp.MethodGet, "/open-orders", "/open-orders", func(g *gate) {
+		g.Open(nethttp.MethodGet, "/open-orders")
+	})
 	r.orders(caller(t), func(g *gate) { requireAccountRead(g); r.gateDeny() })
 	r.orders(base(), nil)
 	r.send(caller(t), nethttp.MethodGet, "/plain", "/plain", nil)

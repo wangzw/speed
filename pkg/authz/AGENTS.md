@@ -287,6 +287,14 @@ implementation.
   `authz.role.*` and `settings.*` — and the tenant codes —
   `authz.tenant.role.*` and `settings.tenant.*` — to their own translation
   pairs.
+- **One (method, path) has one outcome, and conflicting declarations fail the
+  startup.** `Gate.Require` and `Gate.Open` record without deleting each other's
+  declaration. At `Start`, the gate's `verify` refuses a (method, path) carrying
+  different outcomes — open and a permission, or two different permissions —
+  with `authz.ErrUnknownPermission`, naming the method, the path and both
+  outcomes; the same declaration made twice is not a conflict. The request-time
+  table still looks a route up by (method, path) alone, so a declaration covers
+  every guarded endpoint.
 - **The sentinel set in the root package is closed over what this directory
   judges for itself.** A new class of failure is a decision, not an addition.
   Errors that pass through from an external library — Casbin's matcher errors,

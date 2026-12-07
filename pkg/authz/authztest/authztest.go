@@ -188,24 +188,20 @@ func NewGate() *Gate {
 	return &Gate{reqs: map[routeKey]authz.Permission{}, open: map[routeKey]bool{}}
 }
 
-// Require implements authz.Gate. A route already declared open is recorded as
-// requiring, and the open registration is dropped.
+// Require implements authz.Gate. It records the permission for the route. An
+// open registration for the same route stays recorded.
 func (g *Gate) Require(method, path string, perm authz.Permission) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	k := routeKey{method, path}
-	g.reqs[k] = perm
-	delete(g.open, k)
+	g.reqs[routeKey{method, path}] = perm
 }
 
-// Open implements authz.Gate. A route already declared to require a permission
-// is recorded as open, and the requirement is dropped.
+// Open implements authz.Gate. It records the route open. A requirement for the
+// same route stays recorded.
 func (g *Gate) Open(method, path string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	k := routeKey{method, path}
-	g.open[k] = true
-	delete(g.reqs, k)
+	g.open[routeKey{method, path}] = true
 }
 
 // Covered implements authz.Gate.

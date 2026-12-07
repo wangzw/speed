@@ -38,33 +38,108 @@ func TestGateRecordsRequirementsAndOpenRoutes(t *testing.T) {
 	}
 }
 
-// TestGateDeclarationIsOneOrTheOther checks that gate declaration is one or the other.
-func TestGateDeclarationIsOneOrTheOther(t *testing.T) {
-	t.Run("a Require drops the open registration of the same route", func(t *testing.T) {
+// TestGateKeepsEveryDeclaration checks that a Require and an Open for the same
+// (method, path) are both recorded in either order; the conflict is left to the
+// startup check.
+func TestGateKeepsEveryDeclaration(t *testing.T) {
+	t.Run("Open then Require", func(t *testing.T) {
 		g := newGate(authztest.NewCatalog(authz.PermissionAccountRead))
 		g.Open("GET", "/accounts")
 		g.Require("GET", "/accounts", authz.PermissionAccountRead)
 
-		if g.isOpen("GET", "/accounts") {
-			t.Error("the open registration survived a Require on the same route")
+		if !g.isOpen("GET", "/accounts") {
+			t.Error("isOpen(GET /accounts) = false after an Open and a Require on the same route")
 		}
 		if perm, ok := g.requirement("GET", "/accounts"); !ok || perm != authz.PermissionAccountRead {
 			t.Errorf("requirement(GET /accounts) = %q, %t; want the declared permission", perm, ok)
 		}
+		if !g.Covered("GET", "/accounts") {
+			t.Error("Covered(GET /accounts) = false for a route declared both open and requiring")
+		}
 	})
 
-	t.Run("an Open drops the requirement of the same route", func(t *testing.T) {
+	t.Run("Require then Open", func(t *testing.T) {
 		g := newGate(authztest.NewCatalog(authz.PermissionAccountRead))
 		g.Require("GET", "/accounts", authz.PermissionAccountRead)
 		g.Open("GET", "/accounts")
 
-		if _, ok := g.requirement("GET", "/accounts"); ok {
-			t.Error("the requirement survived an Open on the same route")
+		if perm, ok := g.requirement("GET", "/accounts"); !ok || perm != authz.PermissionAccountRead {
+			t.Errorf("requirement(GET /accounts) = %q, %t after an Open; want the declared permission to remain", perm, ok)
 		}
 		if !g.isOpen("GET", "/accounts") {
-			t.Error("isOpen(GET /accounts) = false after an Open on the same route")
+			t.Error("isOpen(GET /accounts) = false for a route declared open")
+		}
+		if !g.Covered("GET", "/accounts") {
+			t.Error("Covered(GET /accounts) = false for a route declared both requiring and open")
 		}
 	})
+}
+
+// TestGateVerifyRefusesConflictingDeclarations checks that one method and path
+// with different outcomes fails the startup, naming the method, the path and
+// both outcomes.
+func TestGateVerifyRefusesConflictingDeclarations(t *testing.T) {
+	t.Run("open and a permission", func(t *testing.T) {
+		g := newGate(authztest.NewCatalog(authz.PermissionAccountRead))
+		g.Open("POST", "/x")
+		g.Require("POST", "/x", authz.PermissionAccountRead)
+
+		err := g.verify()
+		if !errors.Is(err, authz.ErrUnknownPermission) {
+			t.Fatalf("verify() = %v, want an error wrapping ErrUnknownPermission", err)
+		}
+		for _, want := range []string{"POST", "/x", "open", string(authz.PermissionAccountRead)} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("verify()'s error %q does not name %q", err, want)
+			}
+		}
+	})
+
+	t.Run("a permission and open", func(t *testing.T) {
+		g := newGate(authztest.NewCatalog(authz.PermissionAccountRead))
+		g.Require("POST", "/x", authz.PermissionAccountRead)
+		g.Open("POST", "/x")
+
+		err := g.verify()
+		if !errors.Is(err, authz.ErrUnknownPermission) {
+			t.Fatalf("verify() = %v, want an error wrapping ErrUnknownPermission", err)
+		}
+		for _, want := range []string{"POST", "/x", "open", string(authz.PermissionAccountRead)} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("verify()'s error %q does not name %q", err, want)
+			}
+		}
+	})
+
+	t.Run("two different permissions", func(t *testing.T) {
+		g := newGate(authztest.NewCatalog(authz.PermissionAccountRead, authz.PermissionAccountCreate))
+		g.Require("POST", "/x", authz.PermissionAccountRead)
+		g.Require("POST", "/x", authz.PermissionAccountCreate)
+
+		err := g.verify()
+		if !errors.Is(err, authz.ErrUnknownPermission) {
+			t.Fatalf("verify() = %v, want an error wrapping ErrUnknownPermission", err)
+		}
+		for _, want := range []string{"POST", "/x", string(authz.PermissionAccountRead), string(authz.PermissionAccountCreate)} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("verify()'s error %q does not name %q", err, want)
+			}
+		}
+	})
+}
+
+// TestGateVerifyAllowsAnIdenticalRepeat checks that the same declaration made
+// twice is not a conflict.
+func TestGateVerifyAllowsAnIdenticalRepeat(t *testing.T) {
+	g := newGate(authztest.NewCatalog(authz.PermissionAccountRead))
+	g.Require("POST", "/x", authz.PermissionAccountRead)
+	g.Require("POST", "/x", authz.PermissionAccountRead)
+	g.Open("GET", "/health")
+	g.Open("GET", "/health")
+
+	if err := g.verify(); err != nil {
+		t.Fatalf("verify() = %v, want nil for a repeated identical declaration", err)
+	}
 }
 
 // TestGateVerifyHoldsPermissionsToTheCatalog checks that gate verify holds permissions to the catalog.
