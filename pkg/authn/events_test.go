@@ -242,10 +242,11 @@ func TestAThrottleEventCarriesAnAccountOnlyForTheScopesThatHaveOne(t *testing.T)
 	}
 }
 
-// reasonClasses is the closed set, in the table's order.
+// reasonClasses is the closed set, in the order the design lists them.
 var reasonClasses = []string{
 	"admin", "self", "password-change", "factor-reset", "refresh-reuse",
-	"expired", "account-disabled", "account-deleted", "evicted", "throttled",
+	"expired", "account-disabled", "account-deleted", "evicted",
+	"issue-failed", "throttled",
 	"invitation-membership-inactive", "invitation-tenant-deleted", "invitation-role-withdrawn",
 }
 
@@ -257,6 +258,7 @@ func TestTheReasonClassesAreTheDesignsSet(t *testing.T) {
 		"ReasonFactorReset": ReasonFactorReset, "ReasonRefreshReuse": ReasonRefreshReuse,
 		"ReasonExpired": ReasonExpired, "ReasonAccountDisabled": ReasonAccountDisabled,
 		"ReasonAccountDeleted": ReasonAccountDeleted, "ReasonEvicted": ReasonEvicted, "ReasonThrottled": ReasonThrottled,
+		"ReasonIssueFailed":                  ReasonIssueFailed,
 		"ReasonInvitationMembershipInactive": ReasonInvitationMembershipInactive,
 		"ReasonInvitationTenantDeleted":      ReasonInvitationTenantDeleted,
 		"ReasonInvitationRoleWithdrawn":      ReasonInvitationRoleWithdrawn,

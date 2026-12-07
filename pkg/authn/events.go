@@ -173,6 +173,7 @@ const (
 	ReasonAccountDisabled = "account-disabled" // the account was disabled
 	ReasonAccountDeleted  = "account-deleted"  // the account was deleted
 	ReasonEvicted         = "evicted"          // over the per-account session limit, the least recently used was revoked
+	ReasonIssueFailed     = "issue-failed"     // a session was created and its token was not issued, so the session was revoked
 	ReasonThrottled       = "throttled"        // a back-off began: only in the log line of the back-off, never in an event payload or an audit detail
 
 	// The classes an acceptance's system revocation records: the invitation could
@@ -187,7 +188,7 @@ const (
 func ValidReasonClass(s string) bool {
 	switch s {
 	case ReasonAdmin, ReasonSelf, ReasonPasswordChange, ReasonFactorReset, ReasonRefreshReuse,
-		ReasonExpired, ReasonAccountDisabled, ReasonAccountDeleted, ReasonEvicted, ReasonThrottled,
+		ReasonExpired, ReasonAccountDisabled, ReasonAccountDeleted, ReasonEvicted, ReasonIssueFailed, ReasonThrottled,
 		ReasonInvitationMembershipInactive, ReasonInvitationTenantDeleted, ReasonInvitationRoleWithdrawn:
 		return true
 	}

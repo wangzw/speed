@@ -28,6 +28,7 @@ const (
 	factorStorePath  = rootPath + "/mfa/internal/factorstore"
 	totpSeedPath     = rootPath + "/mfa/internal/totpseed"
 	mounttestPath    = internalPrefix + "mount/mounttest"
+	granttestPath    = internalPrefix + "grant/granttest"
 	internalPrefix   = rootPath + "/internal/"
 	modelPath        = internalPrefix + "model"
 	identityPath     = internalPrefix + "identity"
@@ -309,6 +310,9 @@ func authntestViolations(pkgs []listed) []string {
 		}
 		if p.ImportPath != mfatestPath && slices.Contains(p.Imports, mfatestPath) {
 			out = append(out, p.ImportPath+" imports mfatest outside a test file")
+		}
+		if p.ImportPath != granttestPath && slices.Contains(p.Imports, granttestPath) {
+			out = append(out, p.ImportPath+" imports granttest outside a test file")
 		}
 	}
 	slices.Sort(out)
@@ -654,6 +658,7 @@ import (
 		"testsmfatest/testsmfatest.go":        "package testsmfatest\n",
 		"testsmfatest/testsmfatest_test.go":   "package testsmfatest\n\nimport _ \"" + mfatestPath + "\"\n",
 		"usesmounttest/usesmounttest.go":      "package usesmounttest\n\nimport _ \"" + mounttestPath + "\"\n",
+		"usesgranttest/usesgranttest.go":      "package usesgranttest\n\nimport _ \"" + granttestPath + "\"\n",
 		"mounttestonly/mounttestonly.go":      "package mounttestonly\n",
 		"mounttestonly/mounttestonly_test.go": "package mounttestonly\n\nimport _ \"" + mounttestPath + "\"\n",
 		"authn/static/inject.go":              "package static\n\nimport _ \"" + identityPath + "\"\n",
@@ -725,7 +730,7 @@ func TestTheDependencyRulesFailOnAViolatingTree(t *testing.T) {
 			name, _, _ := strings.Cut(v, " ")
 			names = append(names, strings.TrimPrefix(name, moduleImportPath+"/"))
 		}
-		want := []string{"onlytagged", "platform", "production", "tagged", "usesmfatest", "usesmounttest"}
+		want := []string{"onlytagged", "platform", "production", "tagged", "usesgranttest", "usesmfatest", "usesmounttest"}
 		if !slices.Equal(names, want) {
 			t.Errorf("violations name %q, want %q: a test file's import is allowed, authntest's own import of the root "+
 				"is not an import of itself, a file another platform or a custom build tag leaves out of the build "+
@@ -815,6 +820,8 @@ func TestTheDependencyRulesPassOnACleanTree(t *testing.T) {
 		"testonly/mfatestonly_test.go":        "package testonly\n\nimport _ \"" + mfatestPath + "\"\n",
 		"mounttestonly/mounttestonly.go":      "package mounttestonly\n",
 		"mounttestonly/mounttestonly_test.go": "package mounttestonly\n\nimport _ \"" + mounttestPath + "\"\n",
+		"granttestonly/granttestonly.go":      "package granttestonly\n",
+		"granttestonly/granttestonly_test.go": "package granttestonly\n\nimport _ \"" + granttestPath + "\"\n",
 		"authn/gate/gate.go":                  "package gate\n\nimport _ \"" + identityPath + "\"\n",
 		"authn/login/login.go":                "package login\n\nimport _ \"" + identityPath + "\"\n",
 		"authn/guard/guard.go":                "package guard\n\nimport (\n\t_ \"time\"\n\t_ \"" + rootPath + "\"\n\t_ \"" + speedHTTPPath + "\"\n\t_ \"" + ginPath + "\"\n)\n",

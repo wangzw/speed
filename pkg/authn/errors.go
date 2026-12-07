@@ -440,6 +440,10 @@ var (
 	// is invalid_grant.
 	ErrInvalidGrant = errors.New("authn: the grant is not valid")
 
+	// ErrInvalidTarget reports a resource that is not an address within the
+	// audience. The token endpoint answers 400 invalid_target.
+	ErrInvalidTarget = errors.New("authn: the resource is not an address within the audience")
+
 	// ErrRefreshReuse reports that a refresh token which was already used was
 	// presented past the grace: the whole family of the session has been revoked.
 	// At the token endpoint it is invalid_grant.

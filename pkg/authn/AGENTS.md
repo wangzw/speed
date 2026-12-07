@@ -17,7 +17,9 @@ request, and the configuration reader a backend's tests need, for the tests of
 modules that read an identity.
 The value types and the units the modules share live in `pkg/authn/internal/`,
 which only this directory can import; among them `internal/mount/mounttest` is
-a `Mounter` for the tests of the modules that mount routes. The literal-redaction
+a `Mounter` for the tests of the modules that mount routes, and
+`internal/grant/granttest` stands in for a grant registrar in the tests of the
+token endpoint. The literal-redaction
 register is the one shared unit outside it: it is `pkg/internal/literal`, used by
 the four login leaves here and by the two SMS carriers under `pkg/sms`, because a
 package under `pkg/sms` cannot import an `internal` package of this directory.

@@ -58,6 +58,7 @@ var designSentinels = map[string]error{
 	"ErrRoleUnknown": ErrRoleUnknown, "ErrRoleProtected": ErrRoleProtected,
 	"ErrEmailUncertain": ErrEmailUncertain, "ErrHumanVerificationRequired": ErrHumanVerificationRequired,
 	"ErrHumanProofTooLong": ErrHumanProofTooLong,
+	"ErrInvalidTarget":     ErrInvalidTarget,
 }
 
 func declaredSentinels(t *testing.T) []string {
@@ -170,6 +171,14 @@ func TestContactRequiredProblemTypeIsTheWireValue(t *testing.T) {
 	if ContactRequiredProblemType != "urn:speed:authn:contact-required" {
 		t.Errorf("ContactRequiredProblemType = %q, want %q",
 			ContactRequiredProblemType, "urn:speed:authn:contact-required")
+	}
+}
+
+// TestErrInvalidTargetStatesTheAddressRule pins the sentinel's exact text.
+func TestErrInvalidTargetStatesTheAddressRule(t *testing.T) {
+	const want = "authn: the resource is not an address within the audience"
+	if got := ErrInvalidTarget.Error(); got != want {
+		t.Errorf("ErrInvalidTarget reads %q, want %q", got, want)
 	}
 }
 
