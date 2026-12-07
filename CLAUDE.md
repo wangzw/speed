@@ -173,6 +173,17 @@ ESLint plugin's `meta.version` hashes the rule sources and
 cache; the per-file cache stays sound only while no lint rule reads type
 information or another file.
 
+**The browser tier can run off the host's network.** `WEB_BROWSER_NETNS` (a
+Make variable, read from the same-named environment variable) is `off` by
+default and `on` to run each `web-browser` command in a loopback-only
+network namespace through `tools/web_browser_netns.sh`, which keeps host
+interface churn from aborting Chromium with `ERR_NETWORK_CHANGED`; any other
+value fails the leg. The choice is the caller's: the Makefile neither
+detects the host nor falls back to a plain run, and the wrapper exits
+non-zero with the reason when `bwrap` is missing or the namespace cannot be
+created. The train on this host sets `WEB_BROWSER_NETNS=on` for
+`make web-browser`; that is the engineer's process, not a gate default.
+
 **The test reporter is pinned, not selected by the runner**, so a warning a
 passing case prints is in the log whichever way the gate was started. Under
 GitHub Actions the pinned `default` is followed by the `github-actions`

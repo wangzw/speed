@@ -26,6 +26,14 @@ WEB_CACHE ?= $(if $(filter-out false,$(CI)),off,on)
 WEB_CACHE_LINT_ARGS := $(if $(filter on,$(WEB_CACHE)),--cache --cache-strategy content --cache-location node_modules/.cache/eslint/)
 WEB_CACHE_TYPECHECK_ARGS := $(if $(filter on,$(WEB_CACHE)),--incremental)
 
+# `on` runs the web-browser leg under tools/web_browser_netns.sh, which puts it
+# in a loopback-only network namespace so host interface churn cannot abort it;
+# `off` runs it as-is. Any other value fails the leg. The choice is the
+# caller's: there is no host detection and no fallback to a plain run.
+WEB_BROWSER_NETNS ?= off
+
+WEB_BROWSER_NETNS_RUN := $(if $(filter on,$(WEB_BROWSER_NETNS)),$(REPO_ROOT)/tools/web_browser_netns.sh)
+
 # The caches only serve a local rerun in place, and the lint cache is keyed by
 # file content rather than mtime.
 # The lint cache covers a local rule only while its implementation lives under
@@ -236,8 +244,9 @@ web-a11y: ## Run the frontend's route-level accessibility sweep
 	@pnpm -C web --filter demo-web --fail-if-no-match run test:a11y --maxWorkers=$(GATE_JOBS)
 
 web-browser: ## Run the frontend's browser tier in Chromium (geometry, focus order, focusability)
-	@pnpm -C web exec vitest run --config vitest.browser.config.ts --maxWorkers=$(GATE_JOBS)
-	@pnpm -C web exec vitest run --config vitest.browser.injected-scale.config.ts --maxWorkers=$(GATE_JOBS)
+	@case '$(WEB_BROWSER_NETNS)' in on|off) ;; *) echo "WEB_BROWSER_NETNS must be 'on' or 'off', not '$(WEB_BROWSER_NETNS)'" >&2; exit 1;; esac
+	@$(WEB_BROWSER_NETNS_RUN) pnpm -C web exec vitest run --config vitest.browser.config.ts --maxWorkers=$(GATE_JOBS)
+	@$(WEB_BROWSER_NETNS_RUN) pnpm -C web exec vitest run --config vitest.browser.injected-scale.config.ts --maxWorkers=$(GATE_JOBS)
 
 e2e-install: ## Install the Chromium and WebKit builds the end-to-end tier drives
 	@pnpm -C web exec playwright install chromium webkit

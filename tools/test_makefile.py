@@ -103,6 +103,17 @@ elif command == "env":
 sys.exit(0)
 """
 
+# A stand-in for tools/web_browser_netns.sh: it records that the Makefile
+# routed a command through the wrapper, then runs that command.
+NETNS_WRAPPER = """\
+#!{python}
+import json, os, sys
+args = sys.argv[1:]
+with open(os.environ["STAND_IN_LOG"], "a", encoding="utf-8") as log:
+    log.write(json.dumps({{"tool": "wrapper", "args": args}}) + "\\n")
+os.execvp(args[0], args)
+"""
+
 EXPECTED_BACKEND_ENV = {
     "SPEED_TEST_PG_ADDR": "127.0.0.1:15432",
     "SPEED_TEST_REDIS_ADDR": "127.0.0.1:16379",
@@ -153,6 +164,7 @@ MAKE_ENVIRONMENT = (
     "GATE_TIME_SCALE",
     "UNCACHED_PACKAGES",
     "WEB_CACHE",
+    "WEB_BROWSER_NETNS",
     "CI",
 )
 
@@ -1260,6 +1272,73 @@ class LoopingLegTests(unittest.TestCase):
             [call for call in self.calls() if call["tool"] == "pnpm"],
             "the leg ran pnpm before refusing the WEB_CACHE value",
         )
+
+    def test_an_unknown_web_browser_netns_value_fails_the_browser_leg(self) -> None:
+        self.log.unlink(missing_ok=True)
+        result = self.make(
+            "web-browser", "green", env_extra={"WEB_BROWSER_NETNS": "maybe"}
+        )
+        self.assertNotEqual(
+            result.returncode, 0, "the leg accepted WEB_BROWSER_NETNS=maybe"
+        )
+        self.assertIn("WEB_BROWSER_NETNS", result.stderr)
+        self.assertFalse(
+            [call for call in self.calls() if call["tool"] == "pnpm"],
+            "the leg ran pnpm before refusing the WEB_BROWSER_NETNS value",
+        )
+
+    def install_netns_wrapper(self, repo: str = "green") -> pathlib.Path:
+        tools = self.repos / repo / "tools"
+        tools.mkdir(parents=True, exist_ok=True)
+        path = tools / "web_browser_netns.sh"
+        path.write_text(NETNS_WRAPPER.format(python=sys.executable), encoding="utf-8")
+        path.chmod(0o755)
+        return path
+
+    def browser_calls(self, env_extra: dict[str, str] | None) -> list[dict]:
+        self.log.unlink(missing_ok=True)
+        result = self.make("web-browser", "green", env_extra=env_extra)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return self.calls()
+
+    @staticmethod
+    def browser_route(calls: list[dict]) -> list[str]:
+        """The tools the browser leg started, in order. `go` is the package
+        listing the Makefile runs while it parses MODULES, not the leg."""
+        return [call["tool"] for call in calls if call["tool"] in ("pnpm", "wrapper")]
+
+    def test_the_browser_leg_runs_both_vitest_commands_through_the_wrapper_only_when_on(
+        self,
+    ) -> None:
+        """`on` puts each of the leg's two vitest runs behind the wrapper; `off`
+        and an unset value run pnpm directly."""
+        self.install_netns_wrapper()
+        for label, env_extra in (
+            ("unset", None),
+            ("off", {"WEB_BROWSER_NETNS": "off"}),
+        ):
+            with self.subTest(case=label):
+                calls = self.browser_calls(env_extra)
+                self.assertEqual(
+                    self.browser_route(calls),
+                    ["pnpm", "pnpm"],
+                    f"{label}: the leg reached the wrapper although the namespace is off",
+                )
+        calls = self.browser_calls({"WEB_BROWSER_NETNS": "on"})
+        self.assertEqual(
+            self.browser_route(calls),
+            ["wrapper", "pnpm", "wrapper", "pnpm"],
+            "WEB_BROWSER_NETNS=on did not route each vitest run through the wrapper",
+        )
+        wrapped = [call for call in calls if call["tool"] == "wrapper"]
+        self.assertEqual(len(wrapped), 2, f"the leg wrapped {len(wrapped)} runs: {calls}")
+        for call in wrapped:
+            self.assertEqual(
+                call["args"][:4],
+                ["pnpm", "-C", "web", "exec"],
+                f"the wrapper did not receive the pnpm command: {call['args']}",
+            )
+            self.assertIn("vitest", call["args"], call["args"])
 
     def test_every_frontend_leg_takes_its_width_from_gate_jobs(self) -> None:
         """Test that every frontend leg takes its width from gate jobs."""

@@ -201,6 +201,20 @@ the next build while the other module's own entry is gone. That case is what
 holds the hour above to Go's behaviour; a release that changed when mtimes
 are refreshed would fail it.
 
+## The browser tier's network namespace
+
+`web_browser_netns.sh` is not a gate either. It runs the command it is given
+inside a loopback-only network namespace through `bwrap --unshare-net
+--die-with-parent --dev-bind / /`, so host interface churn cannot abort a
+browser driven by the `web-browser` leg with `ERR_NETWORK_CHANGED`. The
+Makefile's `WEB_BROWSER_NETNS` variable selects it: `on` routes each
+`web-browser` command through the wrapper and `off`, the default, runs it
+as-is; any other value fails the leg. The wrapper never falls back to a
+plain run: when `bwrap` is missing or the namespace cannot be created, it
+reports the reason on stderr and exits non-zero. Its suite,
+`test_web_browser_netns.py`, runs with `make tools-test` and drives it with
+a stub `bwrap` on `PATH`.
+
 ## The scripts
 
 `check_toolchain.py` — fails when a version pinned in the root
