@@ -172,7 +172,8 @@ func grantSuccess(response grant.Response, now time.Time) speedhttp.Reply {
 // sentinels and is a handler defect.
 func registeredGrantFailure(err error) (grantFailure, bool) {
 	switch {
-	case errors.Is(err, grant.ErrInvalidRequest), errors.Is(err, authn.ErrTokenInvalid):
+	case errors.Is(err, grant.ErrInvalidRequest), errors.Is(err, authn.ErrWorkloadRejected),
+		errors.Is(err, authn.ErrTokenInvalid):
 		return grantFailure{status: http.StatusBadRequest, code: errInvalidRequest}, true
 	case errors.Is(err, authn.ErrInvalidGrant):
 		return grantFailure{status: http.StatusBadRequest, code: errInvalidGrant}, true

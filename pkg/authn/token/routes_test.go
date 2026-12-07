@@ -639,6 +639,8 @@ func TestEveryRegisteredGrantErrorMapsToItsOAuthAnswer(t *testing.T) {
 		{"an invalid request that is also an unavailable dependency", fmt.Errorf("%w: %w", grant.ErrInvalidRequest, authn.ErrUnavailable), http.StatusBadRequest, errInvalidRequest},
 		{"a token that did not verify", authn.ErrTokenInvalid, http.StatusBadRequest, errInvalidRequest},
 		{"a wrapped token that did not verify", wrapped(authn.ErrTokenInvalid), http.StatusBadRequest, errInvalidRequest},
+		{"a workload the host rejected", authn.ErrWorkloadRejected, http.StatusBadRequest, errInvalidRequest},
+		{"a wrapped workload the host rejected", wrapped(authn.ErrWorkloadRejected), http.StatusBadRequest, errInvalidRequest},
 		{"an invalid grant", authn.ErrInvalidGrant, http.StatusBadRequest, errInvalidGrant},
 		{"a wrapped invalid grant", wrapped(authn.ErrInvalidGrant), http.StatusBadRequest, errInvalidGrant},
 		{"an invalid target", authn.ErrInvalidTarget, http.StatusBadRequest, errInvalidTarget},
