@@ -74,7 +74,7 @@ func TestAForbiddenWriteIsA403WithTheModuleType(t *testing.T) {
 	details := map[string]string{}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			rp := capture(t, func(gc *gin.Context) { forbidden(gc, c.outcome, c.perm) })
+			rp := capture(t, func(gc *gin.Context) { forbidden(gc, c.outcome) })
 			if rp.status != nethttp.StatusForbidden {
 				t.Fatalf("answered %d, want 403", rp.status)
 			}
@@ -226,7 +226,7 @@ func TestTheDecisionKeepsThePermissionAndCauseOutOfTheResponse(t *testing.T) {
 	if d.outcome != denied {
 		t.Fatalf("the fixture set the outcome to %s, want %s", d.outcome, denied)
 	}
-	rp := capture(t, func(c *gin.Context) { forbidden(c, denied, d.permission) })
+	rp := capture(t, func(c *gin.Context) { forbidden(c, denied) })
 	rp.assertAbsent(t, string(d.permission))
 	rp.assertAbsent(t, d.cause.Error())
 }

@@ -61,7 +61,7 @@ const (
 	forbiddenDetail = forbiddenCode
 )
 
-func forbidden(c *gin.Context, o outcome, perm authz.Permission) {
+func forbidden(c *gin.Context, o outcome) {
 	speedhttp.Fail(c, speedhttp.Problem{
 		Status: o.status(),
 		Type:   typePrefix + forbiddenCode,

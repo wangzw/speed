@@ -323,13 +323,13 @@ func (p *product) conclude(c *gin.Context, d decision, realm string) {
 	switch d.outcome {
 	case denied:
 		logger.Info(ModuleName+": request refused", outcomeAttribute, d.outcome.String())
-		forbidden(c, d.outcome, d.permission)
+		forbidden(c, d.outcome)
 	case unguarded:
 		logger.Error(ModuleName+": a route on a guarded endpoint carries no declaration and "+
 			"undeclared is closed: declare the route's permission, register it open, or set "+
 			undeclaredKey+" to "+openValue, outcomeAttribute, d.outcome.String(),
 			"error", authz.ErrUndeclaredRoute)
-		forbidden(c, d.outcome, d.permission)
+		forbidden(c, d.outcome)
 	case noIdentity:
 		logger.Error(ModuleName+": a request with no identity reached a route that needs one. "+
 			"The gateway is not in front of this endpoint or does not guard it",
@@ -384,7 +384,7 @@ func (p *product) requireIn(c *gin.Context, perm authz.Permission, domain authz.
 		return false
 	}
 	if !allow {
-		forbidden(c, denied, perm)
+		forbidden(c, denied)
 		return false
 	}
 	return true
