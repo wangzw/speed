@@ -309,7 +309,7 @@ func (p *product) deny(ctx context.Context, level slog.Level, reason string, arg
 // denyUnavailable answers Unavailable for a store that cannot be reached, which
 // is a 503 and never a pass. The cause wraps the dependency's own error.
 func (p *product) denyUnavailable(ctx context.Context, op string, err error) authn.Verdict {
-	p.logger.Warn(diagnosticPrefix+ModuleName+": "+op+" failed, so the token is neither accepted nor refused",
+	p.logger.WarnContext(ctx, diagnosticPrefix+ModuleName+": "+op+" failed, so the token is neither accepted nor refused",
 		slog.Any("error", err))
 	return authn.Unavailable(fmt.Errorf("%w: %s: %w", authn.ErrUnavailable, op, err))
 }

@@ -282,7 +282,7 @@ func TestAProviderChangeDropsTheCachedServiceProvider(t *testing.T) {
 	providers := newFakeProviders(row)
 	p, _ := newTestProduct(t, providers)
 
-	if _, err := p.serviceProvider(context.Background(), row); err != nil {
+	if _, err := p.serviceProvider(row); err != nil {
 		t.Fatalf("building the service provider: %v", err)
 	}
 	if len(p.cache.m) != 1 {
@@ -301,7 +301,7 @@ func TestAProviderChangeWithAnUnreadablePayloadDropsEverything(t *testing.T) {
 	idp := newIDP(t)
 	row := providerRow(providerConfigJSON(t, idp, nil))
 	p, _ := newTestProduct(t, newFakeProviders(row))
-	if _, err := p.serviceProvider(context.Background(), row); err != nil {
+	if _, err := p.serviceProvider(row); err != nil {
 		t.Fatalf("building the service provider: %v", err)
 	}
 	if err := p.onIDPChanged(context.Background(), event.Event{Payload: nil}); err != nil {

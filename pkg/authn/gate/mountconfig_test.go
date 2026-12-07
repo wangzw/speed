@@ -313,7 +313,7 @@ func TestAMountEndpointLeftEmptyIsNotJudgedWhenNoModuleMountsRoutes(t *testing.T
 		body:     `{"authn":{"gate":{"endpoints":["public"]}},"tenant":{"resolve":{"endpoints":["public"]}}}`,
 		backends: []authn.Verifier{basicBackend("static", "static.")},
 		router:   routerWith("public"),
-		modules:  []core.Module{resolutionLayer("")},
+		modules:  []core.Module{resolutionLayer()},
 		supplied: []supply{{module: "stand-in.admission", token: (*authn.ScopeGuard)(nil), instance: fakeScope{"public": true}}},
 	}.drive(t, nothing)
 	if err != nil {
@@ -349,14 +349,14 @@ func TestAMountEndpointLeftEmptyIsJudgedWhenAModuleMountsRoutes(t *testing.T) {
 		{
 			"the resolution layer resolves a tenant on the only endpoint",
 			`{"authn":{"gate":{"endpoints":["public"]}},"tenant":{"resolve":{"endpoints":["public"]}}}`,
-			[]core.Module{resolutionLayer("")},
+			[]core.Module{resolutionLayer()},
 			[]supply{mounting()},
 			"tenant.resolve.endpoints",
 		},
 		{
 			"the resolution layer resolves a tenant on another endpoint",
 			`{"authn":{"gate":{"endpoints":["public"]}},"tenant":{"resolve":{"endpoints":["admin"]}}}`,
-			[]core.Module{resolutionLayer("")},
+			[]core.Module{resolutionLayer()},
 			[]supply{mounting()},
 			"",
 		},
@@ -416,26 +416,26 @@ func TestTheTenantScopesMountEndpointMustBeCoveredByBothTenantLayers(t *testing.
 		{
 			name:    "covered by both layers",
 			body:    `{"authn":{"gate":{"endpoints":["account","api"],"mount":{"endpoints":{"default":"account","tenants":"api"}}}},` + resolved + `}`,
-			modules: []core.Module{resolutionLayer("")},
+			modules: []core.Module{resolutionLayer()},
 			scope:   fakeScope{"api": true},
 		},
 		{
 			name:    "the admission layer does not cover it",
 			body:    `{"authn":{"gate":{"endpoints":["account","api"],"mount":{"endpoints":{"default":"account","tenants":"api"}}}},` + resolved + `}`,
-			modules: []core.Module{resolutionLayer("")},
+			modules: []core.Module{resolutionLayer()},
 			scope:   fakeScope{"other": true},
 			want:    "tenant admission layer",
 		},
 		{
 			name:    "no admission layer is in the command",
 			body:    `{"authn":{"gate":{"endpoints":["account","api"],"mount":{"endpoints":{"default":"account","tenants":"api"}}}},` + resolved + `}`,
-			modules: []core.Module{resolutionLayer("")},
+			modules: []core.Module{resolutionLayer()},
 			want:    "tenant admission layer",
 		},
 		{
 			name:    "the resolution layer does not resolve on it",
 			body:    `{"authn":{"gate":{"endpoints":["account","api"],"mount":{"endpoints":{"default":"account","tenants":"api"}}}},"tenant":{"resolve":{"endpoints":["other"]}}}`,
-			modules: []core.Module{resolutionLayer("")},
+			modules: []core.Module{resolutionLayer()},
 			scope:   fakeScope{"api": true},
 			want:    "tenant.resolve.endpoints",
 		},

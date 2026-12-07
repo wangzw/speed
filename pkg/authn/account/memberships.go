@@ -142,7 +142,7 @@ func (p *product) Put(ctx context.Context, m authn.Membership) error {
 	}
 	b := &batch{}
 	err = p.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		_, inErr := p.putMembershipIn(ctx, tx, m, status, b)
+		_, inErr := p.putMembershipIn(tx, m, status, b)
 		return inErr
 	})
 	if err != nil {
@@ -158,7 +158,7 @@ func (p *product) PutMembershipTx(ctx context.Context, tx *gorm.DB, m authn.Memb
 		return nil, err
 	}
 	b := &batch{}
-	changed, err := p.putMembershipIn(ctx, tx, m, status, b)
+	changed, err := p.putMembershipIn(tx, m, status, b)
 	if err != nil {
 		return nil, failed("writing a membership", err)
 	}
@@ -183,7 +183,7 @@ func (p *product) PutJoining(ctx context.Context, m authn.Membership, wasActive 
 	joined := false
 	err = p.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		var inErr error
-		joined, inErr = p.putJoiningIn(ctx, tx, m, status, wasActive, b)
+		joined, inErr = p.putJoiningIn(tx, m, status, wasActive, b)
 		return inErr
 	})
 	if err != nil {
@@ -202,7 +202,7 @@ func (p *product) PutJoiningTx(ctx context.Context, tx *gorm.DB, m authn.Members
 		return false, nil, invalid("a joining membership must be active")
 	}
 	b := &batch{}
-	joined, err := p.putJoiningIn(ctx, tx, m, status, wasActive, b)
+	joined, err := p.putJoiningIn(tx, m, status, wasActive, b)
 	if err != nil {
 		return false, nil, failed("writing a joining membership", err)
 	}
@@ -215,7 +215,7 @@ func (p *product) PutJoiningTx(ctx context.Context, tx *gorm.DB, m authn.Members
 	}, nil
 }
 
-func (p *product) putJoiningIn(ctx context.Context, tx *gorm.DB, m authn.Membership, status int16, wasActive bool, b *batch) (bool, error) {
+func (p *product) putJoiningIn(tx *gorm.DB, m authn.Membership, status int16, wasActive bool, b *batch) (bool, error) {
 	if _, err := p.lock(tx, m.Account); err != nil {
 		return false, err
 	}
@@ -311,7 +311,7 @@ func (p *product) heldMembership(tx *gorm.DB, m authn.Membership) ([]membershipR
 	return held, err
 }
 
-func (p *product) putMembershipIn(ctx context.Context, tx *gorm.DB, m authn.Membership, status int16, b *batch) (bool, error) {
+func (p *product) putMembershipIn(tx *gorm.DB, m authn.Membership, status int16, b *batch) (bool, error) {
 	if _, err := p.lock(tx, m.Account); err != nil {
 		return false, err
 	}

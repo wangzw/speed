@@ -209,7 +209,7 @@ func TestTheMountEndpointIsHeldToBeingGuardedAndOutsideTheAdmissionLayer(t *test
 
 // resolutionLayer is a stand-in for the tenant resolution layer's configuration
 // section: its endpoint list is required, as in the real layer's schema.
-func resolutionLayer(endpoints string) core.Module {
+func resolutionLayer() core.Module {
 	type shape struct {
 		Endpoints []string `config:"endpoints"`
 	}
@@ -240,7 +240,7 @@ func TestTheMountEndpointIsNotOneTheResolutionLayerResolvesATenantOn(t *testing.
 				body:     c.body,
 				backends: []authn.Verifier{basicBackend("static", "static.")},
 				router:   routerWith("public", "admin"),
-				modules:  []core.Module{resolutionLayer("")},
+				modules:  []core.Module{resolutionLayer()},
 			}.drive(t, nothing)
 			if !c.wantErr {
 				if err != nil {

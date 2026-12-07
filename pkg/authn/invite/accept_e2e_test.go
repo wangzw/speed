@@ -28,7 +28,7 @@ func TestAcceptAddsAMembershipForAProvenAccountThroughTheRealAccountModule(t *te
 		verification authn.SignupVerification, memberships authn.Memberships,
 	) {
 		applyMigrations(t, handle)
-		p := newRealProduct(t, handle, admin, accounts, verification, memberships)
+		p := newRealProduct(t, handle, accounts, verification, memberships)
 
 		ctx := context.Background()
 		created, err := admin.Create(ctx, authn.CreateAccount{
@@ -86,7 +86,7 @@ func TestAcceptRefusesAnAccountWithoutTheInvitedAddressThroughTheRealAccountModu
 		verification authn.SignupVerification, memberships authn.Memberships,
 	) {
 		applyMigrations(t, handle)
-		p := newRealProduct(t, handle, admin, accounts, verification, memberships)
+		p := newRealProduct(t, handle, accounts, verification, memberships)
 
 		ctx := context.Background()
 		created, err := admin.Create(ctx, authn.CreateAccount{
@@ -125,7 +125,7 @@ func TestAFreshlyRegisteredAccountCannotAcceptUntilItProvesTheInvitedAddress(t *
 		accounts authn.Accounts, verification authn.SignupVerification, memberships authn.Memberships,
 	) {
 		applyMigrations(t, handle)
-		p := newRealProduct(t, handle, admin, accounts, verification, memberships)
+		p := newRealProduct(t, handle, accounts, verification, memberships)
 
 		ctx := context.Background()
 		registered, err := signups.Register(ctx, authn.RegisterAccount{
@@ -188,7 +188,7 @@ func TestAcceptRefusesASuspendedMembershipThroughTheRealAccountModule(t *testing
 		verification authn.SignupVerification, memberships authn.Memberships,
 	) {
 		applyMigrations(t, handle)
-		p := newRealProduct(t, handle, admin, accounts, verification, memberships)
+		p := newRealProduct(t, handle, accounts, verification, memberships)
 
 		ctx := context.Background()
 		created, err := admin.Create(ctx, authn.CreateAccount{
@@ -235,7 +235,7 @@ func TestAcceptPreservesAnExistingMembershipsSourceAndExemptionThroughTheRealAcc
 		verification authn.SignupVerification, memberships authn.Memberships,
 	) {
 		applyMigrations(t, handle)
-		p := newRealProduct(t, handle, admin, accounts, verification, memberships)
+		p := newRealProduct(t, handle, accounts, verification, memberships)
 
 		ctx := context.Background()
 		created, err := admin.Create(ctx, authn.CreateAccount{
@@ -270,7 +270,7 @@ func TestAcceptPreservesAnExistingMembershipsSourceAndExemptionThroughTheRealAcc
 	})
 }
 
-func newRealProduct(t *testing.T, handle *gorm.DB, admin authn.AccountAdmin, accounts authn.Accounts,
+func newRealProduct(t *testing.T, handle *gorm.DB, accounts authn.Accounts,
 	verification authn.SignupVerification, memberships authn.Memberships,
 ) *product {
 	t.Helper()

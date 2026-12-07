@@ -23,7 +23,7 @@ func TestABindingFailureRollsTheAcceptanceBack(t *testing.T) {
 		verification authn.SignupVerification, memberships authn.Memberships,
 	) {
 		applyMigrations(t, handle)
-		p := newRealProduct(t, handle, admin, accounts, verification, memberships)
+		p := newRealProduct(t, handle, accounts, verification, memberships)
 		p.rolePolicy = &fakeRolePolicy{}
 		p.roleBinder = failingBinder{err: errors.New("the policy store refused the binding")}
 

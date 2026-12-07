@@ -420,14 +420,14 @@ func TestAnswerReadsTheProviderFromTheFlowState(t *testing.T) {
 	o.inResponseTo = ""
 	o.scdInResponse = ""
 	response := signResponse(t, idp, o)
-	callback := func(provider string) authn.StepInput {
+	callback := func() authn.StepInput {
 		return authn.StepInput{
 			Action: authn.InputCallback,
 			Form:   url.Values{"SAMLResponse": {response}, "RelayState": {""}},
 		}
 	}
 
-	got, err := p.Answer(context.Background(), authn.FlowState{Purpose: authn.PurposeLogin, Provider: row.ID}, callback(row.ID))
+	got, err := p.Answer(context.Background(), authn.FlowState{Purpose: authn.PurposeLogin, Provider: row.ID}, callback())
 	if err != nil {
 		t.Fatalf("Answer: %v", err)
 	}
@@ -435,7 +435,7 @@ func TestAnswerReadsTheProviderFromTheFlowState(t *testing.T) {
 		t.Fatalf("answer = %s, want proven (%v)", step.KindOf(got), step.CauseOf(got))
 	}
 
-	got, err = p.Answer(context.Background(), authn.FlowState{Purpose: authn.PurposeLogin}, callback(row.ID))
+	got, err = p.Answer(context.Background(), authn.FlowState{Purpose: authn.PurposeLogin}, callback())
 	if err != nil {
 		t.Fatalf("Answer without a provider: %v", err)
 	}

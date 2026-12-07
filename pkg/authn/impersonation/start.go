@@ -284,7 +284,7 @@ func (m *product) mandatoryAudit(ctx context.Context, actor authn.Identity, r au
 		Object:  audit.AccountObject(string(r.Target)),
 		Outcome: outcomeGranted,
 		Purpose: strings.TrimSpace(r.Reason),
-		Detail:  startDetail(actor, r, grantID, ttl, tenantName),
+		Detail:  startDetail(actor, grantID, ttl, tenantName),
 	})
 	if err != nil {
 		return authn.ErrAuditRequired
@@ -294,7 +294,7 @@ func (m *product) mandatoryAudit(ctx context.Context, actor authn.Identity, r au
 
 // startDetail writes the session as sid, never session, which the journal owns on
 // an impersonating row.
-func startDetail(actor authn.Identity, r authn.ImpersonationRequest, grantID string, ttl time.Duration, tenantName string) map[string]string {
+func startDetail(actor authn.Identity, grantID string, ttl time.Duration, tenantName string) map[string]string {
 	return map[string]string{
 		detailTenant:     tenantName,
 		detailTTLSeconds: strconv.FormatInt(int64(ttl/time.Second), 10),

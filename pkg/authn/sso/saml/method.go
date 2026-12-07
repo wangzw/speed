@@ -54,7 +54,7 @@ func (p *product) Begin(ctx context.Context, s authn.Start) (authn.Step, error) 
 	if !row.Enabled || row.Protocol != providerProtocol {
 		return authn.StepRefused(errProviderUsable), nil
 	}
-	b, err := p.serviceProvider(ctx, row)
+	b, err := p.serviceProvider(row)
 	if err != nil {
 		return stepUnavailable("building the service provider", err), nil
 	}
@@ -108,7 +108,7 @@ func (p *product) Answer(ctx context.Context, f authn.FlowState, in authn.StepIn
 	if encoded == "" {
 		return p.reject(ctx, row.ID, outcomeOther, "the callback carries no assertion"), nil
 	}
-	b, err := p.serviceProvider(ctx, row)
+	b, err := p.serviceProvider(row)
 	if err != nil {
 		return p.reject(ctx, row.ID, outcomeOther, "the provider's configuration cannot be read"), nil
 	}
@@ -136,7 +136,7 @@ func randomRelay() (string, error) {
 	return hex.EncodeToString(raw[:]), nil
 }
 
-func (p *product) serviceProvider(ctx context.Context, row authn.SSOProvider) (built, error) {
+func (p *product) serviceProvider(row authn.SSOProvider) (built, error) {
 	ttl := p.settings.providerCacheTTL()
 	now := p.clock.Now()
 	return p.cache.get(row, ttl, now, func() (built, error) {

@@ -275,7 +275,7 @@ func TestAnAbsentResolutionLayerListIsNotAShapeTheGatewayCouldNotRead(t *testing
 	} {
 		t.Run(name, func(t *testing.T) {
 			gateModule := Module()
-			reader := authntest.ConfigReaderAll(t, c.body, gateModule, resolutionLayer(""))
+			reader := authntest.ConfigReaderAll(t, c.body, gateModule, resolutionLayer())
 			reg := core.New()
 			reg.Register(config.Module())
 			reg.Supply(reader, config.ModuleName)

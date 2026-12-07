@@ -68,7 +68,7 @@ func (m *githubMock) route(w http.ResponseWriter, r *http.Request) {
 	case "/user":
 		m.readUser(w, r)
 	case "/user/emails":
-		m.readEmails(w, r)
+		m.readEmails(w)
 	default:
 		http.NotFound(w, r)
 	}
@@ -125,7 +125,7 @@ func (m *githubMock) readUser(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
-func (m *githubMock) readEmails(w http.ResponseWriter, r *http.Request) {
+func (m *githubMock) readEmails(w http.ResponseWriter) {
 	m.mu.Lock()
 	m.emailsCalls++
 	status, emails := m.emailsStatus, m.emails

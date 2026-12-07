@@ -19,7 +19,7 @@ func TestTheGrantAndAuditNameTheName(t *testing.T) {
 	if got := currentGrant(grant, "acme").Tenant; got != "acme" {
 		t.Errorf("the current grant names %q, want the name acme", got)
 	}
-	detail := startDetail(authn.Identity{}, authn.ImpersonationRequest{Tenant: "t1"}, "g1", time.Minute, "acme")
+	detail := startDetail(authn.Identity{}, "g1", time.Minute, "acme")
 	if detail[detailTenant] != "acme" {
 		t.Errorf("the audit detail names %q, want the name acme", detail[detailTenant])
 	}

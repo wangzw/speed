@@ -86,7 +86,7 @@ func (p *product) onSettingsChanged(ctx context.Context, evt event.Event) error 
 
 func relaxes(direction, key, oldText string, oldEmpty bool, newText string, newEmpty bool) bool {
 	if direction == dirAddMember {
-		return addsPrefix(prefixesValue(key, oldText, oldEmpty), prefixesValue(key, newText, newEmpty))
+		return addsPrefix(prefixesValue(oldText, oldEmpty), prefixesValue(newText, newEmpty))
 	}
 	before, okBefore := numberValue(key, oldText, oldEmpty)
 	after, okAfter := numberValue(key, newText, newEmpty)
@@ -99,7 +99,7 @@ func relaxes(direction, key, oldText string, oldEmpty bool, newText string, newE
 	return after < before
 }
 
-func prefixesValue(key, text string, empty bool) []string {
+func prefixesValue(text string, empty bool) []string {
 	if empty {
 		list, _ := parsePrefixes(defaults.AllowedPrefixes)
 		return list
