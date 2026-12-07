@@ -997,7 +997,7 @@ var pinnedLibraries = []pinnedLibrary{
 // above a floor in floorLibraries.
 const (
 	goOIDCPath         = "github.com/coreos/go-oidc/v3"
-	goOIDCVersion      = "v3.21.0"
+	goOIDCVersion      = "v3.22.0"
 	xOAuth2Path        = "golang.org/x/oauth2"
 	xOAuth2Floor       = "v0.37.0"
 	googlePackagePath  = rootPath + "/login/google"

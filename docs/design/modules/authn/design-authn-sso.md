@@ -180,7 +180,7 @@ type SSOMetadataRefresher interface {
 
 - `pkg/authn/internal/egress`：受限出站客户端，`authn.sso`、协议模块与登录方式叶子包共用。
 - `pkg/authn/internal/clock`：写入数据库与绑定为查询参数的时间的来源，一律 UTC。
-- 第三方库（版本写在 `pkg/go.mod`，由 `pkg/authn/deps_test.go` 的守卫按下面的形式钉住）：`authn.sso.saml` 用 gosaml2 v0.12.0 与 goxmldsig 不低于 v1.6.1；`authn.sso.oidc` 用 go-oidc v3.21.0 与 x/oauth2 不低于 v0.37.0。goxmldsig 与 x/oauth2 是下限（对应签名绕过与畸形输入的历史缺陷，见 [design-authn-threats](design-authn-threats.md)），gosaml2 与 go-oidc 固定到精确版本。go-oidc 与 x/oauth2 另被社交登录方式 import，见“登记单元与名字”。
+- 第三方库（版本写在 `pkg/go.mod`，由 `pkg/authn/deps_test.go` 的守卫按下面的形式钉住）：`authn.sso.saml` 用 gosaml2 v0.12.0 与 goxmldsig 不低于 v1.6.1；`authn.sso.oidc` 用 go-oidc v3.22.0 与 x/oauth2 不低于 v0.37.0。goxmldsig 与 x/oauth2 是下限（对应签名绕过与畸形输入的历史缺陷，见 [design-authn-threats](design-authn-threats.md)），gosaml2 与 go-oidc 固定到精确版本。go-oidc 与 x/oauth2 另被社交登录方式 import，见“登记单元与名字”。
 
 依赖方向满足架构不变量：
 
