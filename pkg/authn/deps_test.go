@@ -919,9 +919,9 @@ func TestTheListOfWritersIsHeldToTheCodeBehindIt(t *testing.T) {
 	})
 }
 
-// The token bridge is the only non-test importer of the JOSE library, no
-// non-test file names the claims-without-verification escape hatch, and
-// pkg/go.mod requires at least the version fixed here.
+// The token bridge and the workload verifier are the only non-test importers of
+// the JOSE library, no non-test file names the claims-without-verification
+// escape hatch, and pkg/go.mod requires at least the version fixed here.
 const (
 	goJosePath       = "github.com/go-jose/go-jose/v4"
 	goJoseFloor      = "v4.1.5"
@@ -969,7 +969,7 @@ type bridgeLibrary struct {
 
 // bridgeLibraries are the libraries held to a leaf package by the package name,
 // so the leaf's own files may grow without the guard changing. The JOSE bridge
-// is held separately by file, in TestTheTokenBridgeIsTheOnlyGoJoseUserAndTheFloorIsHeld.
+// is held separately by file, in TestTheJoseUsersAndTheFloorAreHeld.
 var bridgeLibraries = []bridgeLibrary{
 	{path: otpPath, leaf: totpPackagePath},
 	{path: webauthnPath, leaf: webauthnPackagePath},
@@ -1003,13 +1003,14 @@ var pinnedLibraries = []pinnedLibrary{
 // go-oidc's version is pinned in pinnedLibraries and x/oauth2 is held at or
 // above a floor in floorLibraries.
 const (
-	goOIDCPath         = "github.com/coreos/go-oidc/v3"
-	goOIDCVersion      = "v3.22.0"
-	xOAuth2Path        = "golang.org/x/oauth2"
-	xOAuth2Floor       = "v0.37.0"
-	googlePackagePath  = rootPath + "/login/google"
-	githubPackagePath  = rootPath + "/login/github"
-	ssoOIDCPackagePath = rootPath + "/sso/oidc"
+	goOIDCPath          = "github.com/coreos/go-oidc/v3"
+	goOIDCVersion       = "v3.22.0"
+	xOAuth2Path         = "golang.org/x/oauth2"
+	xOAuth2Floor        = "v0.37.0"
+	googlePackagePath   = rootPath + "/login/google"
+	githubPackagePath   = rootPath + "/login/github"
+	ssoOIDCPackagePath  = rootPath + "/sso/oidc"
+	workloadPackagePath = rootPath + "/workload"
 )
 
 // multiLeafBridge is one third-party library bound to a set of leaf packages:
@@ -1022,7 +1023,7 @@ type multiLeafBridge struct {
 // multiLeafLibraries are the libraries more than one package bridges, each held
 // to the leaves that bridge it.
 var multiLeafLibraries = []multiLeafBridge{
-	{path: goOIDCPath, leaves: []string{googlePackagePath, ssoOIDCPackagePath}},
+	{path: goOIDCPath, leaves: []string{googlePackagePath, ssoOIDCPackagePath, workloadPackagePath}},
 	{path: xOAuth2Path, leaves: []string{googlePackagePath, githubPackagePath, ssoOIDCPackagePath}},
 }
 
@@ -1167,15 +1168,19 @@ func compareVersions(a, b string) int {
 	return 0
 }
 
-// checks that the token bridge is the only non-test importer of go-jose and
-// that pkg/go.mod holds the library at or above its floor.
-func TestTheTokenBridgeIsTheOnlyGoJoseUserAndTheFloorIsHeld(t *testing.T) {
+// checks that the token bridge and the workload verifier are the only non-test
+// importers of go-jose and that pkg/go.mod holds the library at or above its
+// floor.
+func TestTheJoseUsersAndTheFloorAreHeld(t *testing.T) {
 	root := moduleRoot(t)
 	pkgs := listModule(t, root, nil)
 
-	t.Run("only the token bridge imports the JOSE library", func(t *testing.T) {
+	t.Run("only the token bridge and the workload verifier import the JOSE library", func(t *testing.T) {
 		got := libraryImporters(t, root, pkgs, goJosePath)
-		want := []string{strings.TrimPrefix(tokenPackagePath, moduleImportPath+"/") + "/jose.go"}
+		want := []string{
+			strings.TrimPrefix(tokenPackagePath, moduleImportPath+"/") + "/jose.go",
+			strings.TrimPrefix(workloadPackagePath, moduleImportPath+"/") + "/issuer.go",
+		}
 		if !slices.Equal(got, want) {
 			t.Errorf("the non-test files importing %s are %v, want %v", goJosePath, got, want)
 		}

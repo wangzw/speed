@@ -20,7 +20,7 @@
 - **不接受内网签发方。** 发现文档与 JWKS 经受限出站客户端取得，它只连公网地址（[design-authn-sso](design-authn-sso.md) 的受限出站客户端）；开发开关 `authn.workload.allow-loopback` 只放开回环地址。
 - **不做客户端认证。** 身份令牌本身就是凭据。
 - **不持有会话与账户。** 会话归 `authn.session`，账户归 `authn.account`；本模块经 `Sessions` 与 `Accounts` 取用。
-- **不 import JOSE 库。** 签名校验经 go-oidc（[REF-go-oidc](../../../references.md)），令牌头里的 `kid` 以 base64url 与 JSON 解出。
+- **不自己校验签名。** 签名校验经 go-oidc（[REF-go-oidc](../../../references.md)），令牌头经 go-jose 解析，按它的大小写规则取 `kid`。
 
 ## 外部接口契约
 
@@ -129,12 +129,13 @@ authn:
 | `audit.Audit` | 可选 | 交换的尽力档审计 |
 | `log.Logger` | 可选 | 诊断；出站请求的记录经 `log.Transport` |
 | `go-oidc/v3`（[REF-go-oidc](../../../references.md)） | 库 | 发现文档、远程密钥集与身份令牌的校验 |
+| `go-jose/v4` | 库 | 解析令牌头，读 `kid` |
 
 本模块不 import `pkg/tenant` 与授权功能目录。
 
 ## UML 图
 
-下图是一次成功的交换。图里看不出的约束：令牌端点只负责按 grant 分派与写出应答，身份令牌的解析与校验都在本模块；签发方的发现文档与 JWKS 只在第一次用到该签发方、或遇到未知 `kid` 时经受限出站客户端取得，不在每次交换里取；会话先于令牌建立，令牌签不出时撤销会话。
+下图是一次成功的交换。图里看不出的约束：令牌端点只负责按 grant 分派与写出应答，身份令牌的解析与校验都在本模块；签发方的发现文档与 JWKS 只在第一次用到该签发方、或需要重取密钥集时经受限出站客户端取得，每个签发方的密钥集请求每分钟至多一次，不在每次交换里取；会话先于令牌建立，令牌签不出时撤销会话。
 
 ```mermaid
 sequenceDiagram
@@ -162,11 +163,11 @@ sequenceDiagram
 
 ```go
 type issuerState struct {
-    config   issuerConfig        // issuer、audiences、algorithms
-    provider *oidc.Provider      // 发现文档；第一次交换时取，成功后保留
-    keys     oidc.KeySet         // 远程密钥集外面包一层未知 kid 的限频
-    known    map[string]struct{} // 验签成功过的 kid
-    lastMiss time.Time           // 上一次放未知 kid 进远程密钥集的时刻
+    config      issuerConfig     // issuer、audiences、algorithms
+    provider    *oidc.Provider   // 发现文档；第一次交换时取，成功后保留
+    keys        oidc.KeySet      // 远程密钥集，外面包一层按签发方限频的 HTTP 客户端
+    lastFetch   time.Time        // 上一次取密钥集的时刻
+    lastFetchOK bool             // 上一次取密钥集是否成功
 }
 ```
 
@@ -190,7 +191,7 @@ type issuerState struct {
 1. 核对表单字段（令牌交换请求一节的规则）。
 2. 不验签解出身份令牌的 `iss`，按它逐字取签发方配置；取不到即 `invalid_request`。
 3. 第一次用到这个签发方时经 `oidc.NewProvider` 取发现文档，失败答 `temporarily_unavailable`，不保留失败的结果。
-4. 以 go-oidc 的校验器验签并核对 `iss` 与 `exp`，算法限于该签发方的 `algorithms`，客户端标识的核对关闭；之后本模块自己核对 `aud` 与 `audiences` 有交集、`sub` 非空。
+4. 以 go-oidc 的校验器验签并核对 `iss` 与 `exp`，算法限于该签发方的 `algorithms`，客户端标识的核对关闭。时间声明按 go-oidc 的内建规则：`exp` 必填，`nbf` 按它内建的 5 分钟时钟偏差校验，`iat` 不校验，`exp` 不设上限。之后本模块自己核对 `aud` 与 `audiences` 有交集、`sub` 非空。
 5. 调 `WorkloadResolver.Resolve`。
 6. 核对交回的账户是启用的服务账户、属性在界限之内、`BoundTenant` 为空或具有租户标识的格式。
 7. `Sessions.Create`：`workload` 种，方式 `[workload]`，`AssuranceSingle`，认证时刻取现在，属性加前缀，`BoundTenant` 取交回的限定租户，`Client` 取请求的来源地址与用户代理，`AbsoluteTTL` 取 `access-ttl`。
@@ -201,9 +202,11 @@ type issuerState struct {
 
 ### 密钥集与未知 `kid`
 
-- 远程密钥集由 `oidc.NewRemoteKeySet` 以发现文档里的 `jwks_uri` 构造；它自己按 `kid` 缓存，遇到未知 `kid` 时重取。
-- 本模块在它外面包一层：头里的 `kid` 在 `known` 里就直接交给远程密钥集；不在时，距该签发方的 `lastMiss` 不足 1 分钟即拒绝，否则记下 `lastMiss` 再交给远程密钥集。验签成功的 `kid` 加入 `known`。没有 `kid` 的令牌一律拒绝。
-- 取发现文档与 JWKS 的 `http.Client` 是受限出站客户端，回环开关与额外信任根取自 `allow-loopback` 与 `root-ca-file`，另设总期限 5 秒：远程密钥集的重取发生在它构造时的上下文里，不带调用方的期限。客户端经 `oidc.ClientContext` 注入，未经注入的出站调用是缺陷。
+- 远程密钥集由 `oidc.NewRemoteKeySet` 以发现文档里的 `jwks_uri` 构造；它自己按 `kid` 缓存，缓存里没有这枚 `kid` 时重取。
+- 本模块在它外面包一层 HTTP 客户端，限频落在密钥集请求本身上：每个签发方的密钥集请求，第一次放行；此后距上一次请求不足 1 分钟即直接失败，不发出请求。缓存里有的 key 照常验签，签名不符也会走到重取这一步，所以已知 `kid` 的坏签名同样受这条限制，不会每次触发重取。
+- 限频拒绝后按上一次取密钥集的结果分类：上一次成功答 `ErrTokenInvalid`（密钥集里确实没有这枚 key），上一次失败答 `ErrUnavailable`（签发方还没恢复，不能当成令牌无效）。
+- `kid` 从解析后的 JOSE 头读取，大小写敏感；没有 `kid` 的令牌一律拒绝。
+- 取发现文档与 JWKS 的 `http.Client` 是受限出站客户端，回环开关与额外信任根取自 `allow-loopback` 与 `root-ca-file`，另设总期限 5 秒。密钥集以 `oidc.ClientContext(context.Background(), client)` 构造，重取不带调用方的期限与取消。客户端经 `oidc.ClientContext` 注入，未经注入的出站调用是缺陷。
 
 ## 错误与失败语义
 
@@ -212,7 +215,7 @@ type issuerState struct {
 | `ErrTokenInvalid` | 身份令牌的校验 | `invalid_request` |
 | `ErrWorkloadRejected` | 挂钩拒绝 | `invalid_request` |
 | `ErrInvalidTarget` | `resource` 或 `audience` 的核对 | `invalid_target` |
-| `ErrUnavailable` | 签发方不可达；挂钩返回其余 error；db 不可用 | `temporarily_unavailable` |
+| `ErrUnavailable` | 签发方不可达；密钥集取不到且限频期间上一次取失败；挂钩返回其余 error；db 不可用 | `temporarily_unavailable` |
 
 **依赖不可用时一律拒绝**，方向表见 [design-authn-failure](design-authn-failure.md)。签发方不可达只影响这个签发方的交换。
 
@@ -223,7 +226,7 @@ type issuerState struct {
 ## 并发与事务边界
 
 - 每次交换建自己的会话行，交换之间不共享可写的状态；会话的建立与令牌的签发不在一个事务里，签发失败时撤销会话。
-- `known` 与 `lastMiss` 按签发方加锁；远程密钥集自己合并并发的重取。各副本各有一份，限频按副本计。
+- `lastFetch` 与 `lastFetchOK` 按签发方加锁；远程密钥集自己合并并发的重取。发现文档的请求不在签发方的锁里进行，同时到达的等待者按自己的 ctx 返回。各副本各有一份，限频按副本计。
 
 ## 扩展点
 
