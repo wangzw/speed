@@ -25,6 +25,10 @@ const keySetRefetchInterval = time.Minute
 // verifier can classify the refusal.
 var errKeySetRefetchLimited = errors.New("the key set was fetched less than a minute ago")
 
+// errIssuerNotDeclared marks an identity token whose issuer the configuration
+// does not declare, so the exchange can name that rejection's class.
+var errIssuerNotDeclared = errors.New("the issuer is not declared")
+
 // verifier verifies identity tokens against the declared issuers.
 type verifier struct {
 	client  *http.Client
@@ -79,7 +83,7 @@ func (v *verifier) verify(ctx context.Context, raw string) (authn.Workload, erro
 	}
 	state, ok := v.issuers[issuer]
 	if !ok {
-		return authn.Workload{}, fmt.Errorf("%w: the issuer %q is not declared", authn.ErrTokenInvalid, issuer)
+		return authn.Workload{}, fmt.Errorf("%w: %w: %q", authn.ErrTokenInvalid, errIssuerNotDeclared, issuer)
 	}
 	if err = state.discover(ctx); err != nil {
 		return authn.Workload{}, err

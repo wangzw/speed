@@ -7,7 +7,8 @@ credential backend, whose subject table comes from configuration,
 `pkg/authn/mount`, which mounts a module's routes under the base path with the
 access level the gateway applies to each, the modules of the identity system —
 `pkg/authn/account`, `pkg/authn/session`, `pkg/authn/mfa`, `pkg/authn/token`,
-`pkg/authn/sso`, `pkg/authn/impersonation`, `pkg/authn/admin`, the login methods
+`pkg/authn/workload`, `pkg/authn/sso`, `pkg/authn/impersonation`, `pkg/authn/admin`,
+the login methods
 under `pkg/authn/login` and `pkg/authn/emailcode`, the optional channel that
 renders a self-service email verification code into a `pkg/mail` message —
 `pkg/authn/guard`, which writes the step-up challenge of a route that requires a
@@ -19,7 +20,7 @@ The value types and the units the modules share live in `pkg/authn/internal/`,
 which only this directory can import; among them `internal/mount/mounttest` is
 a `Mounter` for the tests of the modules that mount routes, and
 `internal/grant/granttest` stands in for a grant registrar in the tests of the
-token endpoint. The literal-redaction
+token endpoint and of the modules that register a grant there. The literal-redaction
 register is the one shared unit outside it: it is `pkg/internal/literal`, used by
 the four login leaves here and by the two SMS carriers under `pkg/sms`, because a
 package under `pkg/sms` cannot import an `internal` package of this directory.

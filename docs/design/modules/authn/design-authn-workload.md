@@ -237,8 +237,8 @@ type issuerState struct {
 
 | 能力 | 状态 | 代码 |
 |---|---|---|
-| 令牌交换 grant 与请求字段的核对 | 未实现 | — |
-| 签发方配置、发现文档、远程密钥集与未知 `kid` 的限频 | 未实现 | — |
-| `WorkloadResolver` 与属性、限定租户的绑定 | 未实现 | — |
+| 令牌交换 grant 与请求字段的核对 | 已实现 | `pkg/authn/workload/module.go`（`Module`、`(*product).wire`）；`pkg/authn/workload/exchange.go`（`exchange`、`checkExchangeForm`）；`pkg/authn/token/grants.go`（`registeredGrantFailure`） |
+| 签发方配置、发现文档、远程密钥集与未知 `kid` 的限频 | 已实现 | `pkg/authn/workload/config.go`（`schema`、`resolveIssuers`、`readConfig`）；`pkg/authn/workload/issuer.go`（`verifier`、`issuerState`、`keyFetchTransport`、`*issuerState.VerifySignature`） |
+| `WorkloadResolver` 与属性、限定租户的绑定 | 已实现 | `pkg/authn/workload/exchange.go`（`exchange`、`bindAttributes`）；`pkg/authn/internal/model/bounds.go`（`CheckWorkloadAttributes`）；`pkg/authn/internal/model/tenant.go`（`TenantShaped`）；`pkg/authn/session/sessions.go`（`checkNew`） |
 | `workload` 种会话与方式 `workload` | 已实现 | `pkg/authn/internal/model/session.go`（`SessionWorkload`）；`pkg/authn/internal/model/assurance.go`（`MethodWorkload`）；`pkg/authn/session/sessions.go`（`Create`、`checkNew`、`period`）；`pkg/authn/session/migrations/{postgres,sqlite}/0002_workload_kind.sql` |
-| 发现文档与 JWKS 的出站客户端：回环开关与额外信任根 | 未实现 | — |
+| 发现文档与 JWKS 的出站客户端：回环开关与额外信任根 | 已实现 | `pkg/authn/workload/config.go`（`newEgressClient`、`newClient`）；`pkg/authn/internal/egress` `New` |

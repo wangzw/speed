@@ -173,6 +173,8 @@
 | 签发方覆盖面过宽：同一签发方为别人的仓库签出令牌 | 每个签发方声明可接受的受众；承接与拒绝由宿主的挂钩按声明判定 | [design-authn-workload](design-authn-workload.md) | 受众写宽了、或挂钩只看签发方，别人仓库签出的令牌同样能换到账户，没有第二道防线。**接受**（[ADR-authn-workload-identity](../../../adr/adr-authn-workload-identity.md)） |
 | 伪造的身份令牌：`none`、对称算法、未知 `kid` 引起的重取风暴 | 每个签发方的算法白名单不含对称算法与 `none`；没有 `kid` 的令牌拒绝；未知 `kid` 的重取每个签发方每分钟至多一次 | [design-authn-workload](design-authn-workload.md) | 签发方轮换密钥后，限频期内签出的新令牌可能被拒 |
 
+授权码兑换与工作负载交换都挂在令牌端点这条豁免路由上，没有内建的频率限制。按来源地址的限制由宿主的 `ratelimit` 给出（[ratelimit](../design-ratelimit.md) 的地址防护层）；工作负载交换在本模块内只限制每个签发方的密钥集重取，见 [design-authn-workload](design-authn-workload.md)。
+
 #### 基础设施与服务端
 
 | 威胁 | 对策 | 落点 | 残余风险 |
@@ -460,4 +462,5 @@ flowchart LR
 | 注册验证状态的门控与未验证账户的清理 | 已实现 | `pkg/authn/login/start.go` `startAuthenticated`；`pkg/authn/invite/pipeline.go` `gateSignup`；`pkg/authn/admin/pipeline.go` `gateSignup`；`pkg/authn/impersonation/start.go` `checkSignup`；`pkg/authn/account/sweep.go` `sweepUnverified` |
 | 邮箱验证码的按地址、按账户、按来源与全局预算，收件箱别名归一，以及发送失败时的预算退还 | 已实现 | `pkg/authn/login/internal/selfservice/addidentifier.go` `(*routes).addEmail`、`reserveEmailBudgets`、`refundEmailBudgets`、`refundEmailBudget`、`emailCertifiesNotSent`、`untilNextEmailBucket`、`emailTakenByAnother`；`pkg/authn/internal/budgetalias` `Canonical`；`pkg/authn/emailcode` `(*product).SendCode`、`publishUncertain`、`(*product).CertifiesNotSent`；`pkg/authn/email.go` `ErrEmailUncertain`；`pkg/authn/login/internal/selfservice/settings.go` `(*counts).get`；`pkg/authn/login/config.go` `settingsSchema`、`emailPerAddressHourlyInDomain`、`emailPerAddressDailyInDomain`、`emailPerAccountHourlyInDomain`、`emailPerAccountDailyInDomain`、`emailPerSourceHourlyInDomain`、`emailPerSourceDailyInDomain`、`emailGlobalHourlyInDomain`；`pkg/authn/login/internal/selfservice/emailbudget_test.go`、`emailabuse_test.go`、`settings_test.go`；`pkg/authn/internal/budgetalias/budgetalias_test.go` |
 | 匿名口令重置的资格判定、一致应答、抑制记录、独立绑定与强制审计 | 已实现 | `pkg/authn/login/reset.go` `(*routes).resetEligible`、`resetRecordEligible`、`resetOpen`、`resetChannelReady`、`resetChannelAvailable`、`passwordResetStart`、`passwordResetVerify`、`passwordResetComplete`、`resetCookieName`、`setResetCookie`；`pkg/authn/login/reset_test.go` |
-| 授权码与工作负载令牌的对策 | 未实现 | — |
+| 工作负载令牌的对策（签发方信任、身份令牌校验、密钥集限频、承接挂钩） | 已实现 | `pkg/authn/workload/config.go`、`issuer.go`、`exchange.go`、`module.go`；`pkg/authn/internal/egress` `New` |
+| 授权码的对策 | 未实现 | — |
