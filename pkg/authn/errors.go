@@ -448,6 +448,27 @@ var (
 	// audience. The token endpoint answers 400 invalid_target.
 	ErrInvalidTarget = errors.New("authn: the resource is not an address within the audience")
 
+	// ErrClientUnknown reports an authorize request whose client is not
+	// registered or whose metadata document does not hold.
+	ErrClientUnknown = errors.New("authn: the client is not registered or its metadata document does not hold")
+
+	// ErrRedirectMismatch reports an authorize request whose redirect URI is not
+	// one of the client's.
+	ErrRedirectMismatch = errors.New("authn: the redirect URI is not one of the client's")
+
+	// ErrAuthorizeRequestInvalid reports a consent call that reads no pending
+	// authorization request: it expired, was decided, or does not exist.
+	ErrAuthorizeRequestInvalid = errors.New("authn: the authorization request is unknown, expired or decided")
+
+	// ErrBrowserSessionRequired reports a consent call whose identity is not a
+	// browser session.
+	ErrBrowserSessionRequired = errors.New("authn: the call needs a browser session")
+
+	// ErrBoundTenantInvalid reports a tenant chosen at approval that cannot bind
+	// the token: it does not resolve, no directory is there, or the account is
+	// not an effective member. The three are not told apart.
+	ErrBoundTenantInvalid = errors.New("authn: the tenant cannot bind the token")
+
 	// ErrRefreshReuse reports that a refresh token which was already used was
 	// presented past the grace: the whole family of the session has been revoked.
 	// At the token endpoint it is invalid_grant.

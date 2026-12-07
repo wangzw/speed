@@ -246,7 +246,7 @@ func TestAThrottleEventCarriesAnAccountOnlyForTheScopesThatHaveOne(t *testing.T)
 var reasonClasses = []string{
 	"admin", "self", "password-change", "factor-reset", "refresh-reuse",
 	"expired", "account-disabled", "account-deleted", "evicted",
-	"issue-failed", "throttled",
+	"issue-failed", "code-reuse", "throttled",
 	"invitation-membership-inactive", "invitation-tenant-deleted", "invitation-role-withdrawn",
 }
 
@@ -257,8 +257,8 @@ func TestTheReasonClassesAreTheDesignsSet(t *testing.T) {
 		"ReasonAdmin": ReasonAdmin, "ReasonSelf": ReasonSelf, "ReasonPasswordChange": ReasonPasswordChange,
 		"ReasonFactorReset": ReasonFactorReset, "ReasonRefreshReuse": ReasonRefreshReuse,
 		"ReasonExpired": ReasonExpired, "ReasonAccountDisabled": ReasonAccountDisabled,
-		"ReasonAccountDeleted": ReasonAccountDeleted, "ReasonEvicted": ReasonEvicted, "ReasonThrottled": ReasonThrottled,
-		"ReasonIssueFailed":                  ReasonIssueFailed,
+		"ReasonAccountDeleted": ReasonAccountDeleted, "ReasonEvicted": ReasonEvicted,
+		"ReasonIssueFailed": ReasonIssueFailed, "ReasonCodeReuse": ReasonCodeReuse, "ReasonThrottled": ReasonThrottled,
 		"ReasonInvitationMembershipInactive": ReasonInvitationMembershipInactive,
 		"ReasonInvitationTenantDeleted":      ReasonInvitationTenantDeleted,
 		"ReasonInvitationRoleWithdrawn":      ReasonInvitationRoleWithdrawn,

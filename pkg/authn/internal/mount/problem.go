@@ -26,6 +26,7 @@ const (
 	CodeInvitationTargetInvalid        = "invitation-target-invalid"        // 400
 	CodeInvitationExpiryTooLong        = "invitation-expiry-too-long"       // 400
 	CodeInvitationRoleUnknown          = "invitation-role-unknown"          // 400
+	CodeAuthorizeTenantInvalid         = "authorize-tenant-invalid"         // 400
 	CodeLoginFailed                    = "login-failed"                     // 401
 	CodeFlowInvalid                    = "flow-invalid"                     // 401
 	CodeLinkRequired                   = "link-required"                    // 401
@@ -38,12 +39,14 @@ const (
 	CodeSignupClosed                   = "signup-closed"                    // 403
 	CodeContactRequired                = "contact-required"                 // 403
 	CodePhoneRequired                  = "phone-required"                   // 403
+	CodeBrowserSessionRequired         = "browser-session-required"         // 403
 	CodeHumanVerificationRequired      = "human-verification-required"      // 403
 	CodePasswordResetClosed            = "password-reset-closed"            // 403
 	CodePasswordResetUnavailable       = "password-reset-unavailable"       // 403
 	CodeInvitationEmailUnproved        = "invitation-email-unproved"        // 403
 	CodeInvitationRoleProtected        = "invitation-role-protected"        // 403
 	CodeFactorNotFound                 = "factor-not-found"                 // 404
+	CodeAuthorizeRequestInvalid        = "authorize-request-invalid"        // 404
 	CodeConflict                       = "conflict"                         // 409
 	CodeAccountLastTenantAdmin         = "account-last-tenant-admin"        // 409
 	CodeAccountOrganizationOwner       = "account-organization-owner"       // 409
@@ -70,6 +73,7 @@ var statusOf = map[string]int{
 	CodeInvitationTargetInvalid:        http.StatusBadRequest,
 	CodeInvitationExpiryTooLong:        http.StatusBadRequest,
 	CodeInvitationRoleUnknown:          http.StatusBadRequest,
+	CodeAuthorizeTenantInvalid:         http.StatusBadRequest,
 	CodeLoginFailed:                    http.StatusUnauthorized,
 	CodeFlowInvalid:                    http.StatusUnauthorized,
 	CodeLinkRequired:                   http.StatusUnauthorized,
@@ -82,12 +86,14 @@ var statusOf = map[string]int{
 	CodeSignupClosed:                   http.StatusForbidden,
 	CodeContactRequired:                http.StatusForbidden,
 	CodePhoneRequired:                  http.StatusForbidden,
+	CodeBrowserSessionRequired:         http.StatusForbidden,
 	CodeHumanVerificationRequired:      http.StatusForbidden,
 	CodePasswordResetClosed:            http.StatusForbidden,
 	CodePasswordResetUnavailable:       http.StatusForbidden,
 	CodeInvitationEmailUnproved:        http.StatusForbidden,
 	CodeInvitationRoleProtected:        http.StatusForbidden,
 	CodeFactorNotFound:                 http.StatusNotFound,
+	CodeAuthorizeRequestInvalid:        http.StatusNotFound,
 	CodeConflict:                       http.StatusConflict,
 	CodeAccountLastTenantAdmin:         http.StatusConflict,
 	CodeAccountOrganizationOwner:       http.StatusConflict,

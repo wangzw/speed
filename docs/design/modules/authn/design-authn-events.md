@@ -478,7 +478,8 @@ audit.Entry{
 | 指标 `authn.password.reset.operations` | 已实现 | `pkg/authn/login/metrics.go` `resetOpsInstrument`、`resetOperation`；`pkg/authn/login/reset.go` 的发送、核验与完成路径 |
 | 匿名注册的尽力档审计 `authn.signup` | 已实现 | `pkg/authn/login/signup_audit.go` `(*routes).auditSignup`、`signupAuditOutcome`；`pkg/authn/login/register.go` `(*routes).register`、`(*routes).failRegister`、`(*routes).signupSourceAllow`、`(*routes).signupGlobalAllow`；`pkg/authn/login/metrics.go` `newMeters`、`meters.auditFailed` |
 | `reason_class` 的 `issue-failed` | 已实现 | `pkg/authn/events.go` `ReasonIssueFailed`、`ValidReasonClass`、`ValidPayloadReasonClass`；`pkg/authn/events_test.go` |
+| `reason_class` 的 `code-reuse` | 已实现 | `pkg/authn/events.go` `ReasonCodeReuse`、`ValidReasonClass`、`ValidPayloadReasonClass`；`pkg/authn/events_test.go` |
 | 指标的 `authorization-code` 与 `token-exchange` | 已实现 | `pkg/authn/token/grants.go` `grantOperationValues`、`(*product).serveRegisteredGrant` |
-| 授权码与令牌交换的审计动作、明细键 `client_id`、`issuer`、`subject`，`reason_class` 的 `code-reuse` | 部分实现 | 令牌交换部分：`pkg/authn/workload/audit.go` `actionExchange`、`record`；明细键 `issuer`、`subject` 见 `pkg/authn/workload/audit.go` 与 `pkg/authn/summary_test.go` `auditDetailKeys`；授权码部分未实现 |
+| 授权码与令牌交换的审计动作、明细键 `client_id`、`issuer`、`subject` | 部分实现 | 令牌交换部分：`pkg/authn/workload/audit.go` `actionExchange`、`record`；明细键 `issuer`、`subject` 见 `pkg/authn/workload/audit.go` 与 `pkg/authn/summary_test.go` `auditDetailKeys`；授权码部分未实现 |
 
 事件、审计与指标在各模块里的发出点，随各模块的实现状态由 [design-authn-session](design-authn-session.md) 等文档承载。
