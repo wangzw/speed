@@ -13,7 +13,7 @@ speed 是一个配置驱动的模块化应用程序框架，以 Go 库的形式�
 | [config](modules/design-config.md) | 启动期的值的加载：输入项收集、传输与格式扩展点、各来源的覆盖 |
 | [log](modules/design-log.md) | 结构化日志：处理链、内置的格式与目的地、上下文传递、脱敏、文件滚动与清理 |
 | [db](modules/design-db.md) | 数据库访问：连接的建立与关闭、迁移的收齐与应用、插件扩展点 |
-| [http](modules/http/README.md) | HTTP 入口：监听与端点、路由与中间件的登记、监听级分派、中间件排序、请求上下文、panic 兜底、停机排空；跨源层为其子模块 |
+| [http](modules/http/README.md) | HTTP 入口：监听与端点、路由与中间件的登记、监听级分派与进程内分派、中间件排序、请求上下文、panic 兜底、停机排空；跨源层为其子模块 |
 | [authn](modules/authn/README.md) | 认证：身份系统的职责边界、模块清单与依赖、身份与判决的结构、状态放置、链上次序；网关、账户、登录、会话、令牌、授权码、工作负载身份、多因素、短信、企业 SSO、冒充、管理面、配置、事件、失败语义、威胁模型为其子模块 |
 | [tenant](modules/tenant/README.md) | 租户：请求侧的租户解析、名册与生命周期、共享表加租户列的语句过滤；租户准入层为其子模块 |
 | [authz](modules/design-authz.md) | 授权：职责边界、模块清单与依赖、判定引擎与策略存储、中间件与路由声明、管理面、承接的权限点 |
@@ -31,6 +31,7 @@ speed 是一个配置驱动的模块化应用程序框架，以 Go 库的形式�
 | [objectstore](modules/design-objectstore.md) | 对象存储：对象的声明与生命周期、上传窗口与过期清扫，字节经可插拔接口存取；本地目录与 S3（[REF-amazon-s3](../references.md)）各为一个后端 |
 | [feature](modules/design-feature.md) | 特性：模块以资源声明的特性、条件特性在运行期的报告、按启用集算出并只对已认证者发布的特性文档 |
 | [ops](modules/design-ops.md) | 运维模块：探针路由与合并后的 API 规格，读取各模块声明的 OpenAPI（[REF-openapi](../references.md)）片段 |
+| [mcp](modules/design-mcp.md) | MCP 服务器：从导出的 operation 的契约片段生成工具，工具调用在进程内经目标端点的链重放 |
 | [web](modules/web/README.md) | 前端：包的分层与判据、契约边界、装配与内容分离、装配入口与对外接口；设计令牌、i18n、组件族、传输运行时、生成的契约接口、路由、会话与各能力 UI 包为其子模块 |
 | [webui](modules/design-webui.md) | 前端产物交付：静态应答、客户端路由回退、缓存口径 |
 | [starters](modules/design-starters.md) | 脚手架 starters/demo：可运行的示范骨架，命令树、部署栈、前端应用与打包约定 |

@@ -161,6 +161,7 @@
 | REF-kubernetes | Kubernetes | 开源的容器编排系统，含 ConfigMap 与 Secret 的配置挂载 | <https://kubernetes.io/> | — |
 | REF-libphonenumber-js | libphonenumber-js | Google libphonenumber 的 JavaScript 移植，提供电话号码解析、格式化与校验 | <https://github.com/catamphetamine/libphonenumber-js> | v1 |
 | REF-mapstructure | mapstructure | Go 语言把通用映射解码进结构体的库 | <https://github.com/go-viper/mapstructure> | v2 |
+| REF-mcp-go-sdk | MCP Go SDK | Model Context Protocol 的官方 Go 实现，提供服务端、客户端与可流式 HTTP 等传输 | <https://github.com/modelcontextprotocol/go-sdk> | v1.9.0 |
 | REF-micronaut | Micronaut | JVM 上的应用框架，以命名的过滤器阶段排序 HTTP 过滤器 | <https://micronaut.io/> | — |
 | REF-minio-go | MinIO Go Client SDK | 兼容 Amazon S3 的对象存储 Go 客户端，含预签名地址 | <https://github.com/minio/minio-go> | v7 |
 | REF-mise | mise | 开发工具链版本管理与环境加载工具 | <https://mise.jdx.dev/> | — |

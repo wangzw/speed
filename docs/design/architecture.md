@@ -80,6 +80,7 @@ flowchart TD
 | 生命周期如何按固定次序展开并在停机时先排空入口 | 固定阶段集合与驱动深度；入口模块的 `Stop` 等排空结束才返回 | [core](modules/design-core.md)、[http](modules/http/design-http.md) |
 | 一个进程如何对外暴露一组确定的请求路径 | 入口模块按配置的监听、端点与认领前缀组装分派，中间件按阶段与阶段内约束排序 | [http](modules/http/design-http.md) |
 | 横切能力如何取得业务事实而不耦合每个业务模块 | 事件总线按类型订阅，审计经捕获通路把事实写入自有表 | [event](modules/event/design-event.md)、[audit](modules/audit/design-audit.md) |
+| agent 如何以与 HTTP 调用相同的准入调用接口操作 | operation 声明导出为工具，MCP 模块从契约片段生成工具，工具调用经进程内分派在目标端点的整条链上重放 | [mcp](modules/design-mcp.md)、[http](modules/http/design-http.md) |
 
 ### 装配与驱动
 
@@ -138,6 +139,8 @@ graph TD
 箭头表示 import。依赖方向自上而下收敛于 `pkg/core`，`core` 不 import 任何模块。
 
 运维模块 `ops`（[ops](modules/design-ops.md)）是 `pkg` 里的一个实现：它不 `Provides` 任何功能，靠生命周期回调与一份 `speedhttp.Spec` 资源登记为一个模块。它 import `pkg/core` 与 `pkg/http` 的接口包，以及可选的 `pkg/log`、`pkg/db`，方向与其余实现子包一致，不 import 任何更上层的能力目录。
+
+MCP 模块 `mcp`（[mcp](modules/design-mcp.md)）同样是 `pkg` 里的一个实现，不交付功能。它 import `pkg/core`、`pkg/config`、`pkg/http`，可选的 `pkg/log`、`pkg/tenant` 根包与 `pkg/authz` 根包，以及官方 MCP SDK（[REF-mcp-go-sdk](../references.md)）；它不被任何模块 import，SDK 因而只进 import 它的宿主的依赖闭包。
 
 图中编码了以下约束。
 
@@ -371,6 +374,8 @@ speed 不引入进程边界。宿主是单一进程，注册表与全部模块�
 
 认证交付身份系统：登录、会话、令牌、多因素、企业 SSO、冒充、账户存储，以及客户端程序经用户批准取得的授权码与工作负载的令牌交换；授权由 [authz](modules/design-authz.md) 承载，接口只有 `Decider` 一处（[ADR-authn-scope](../adr/adr-authn-scope.md)、[ADR-authn-decision-seam](../adr/adr-authn-decision-seam.md)、[ADR-authz-decision-seam](../adr/adr-authz-decision-seam.md)）。归属认证的判据是判定所需的输入：只需要凭据、账户、标识、会话、令牌、因素、IdP 配置与冒充记录这类认证事实的归认证，还需要资源、动作与策略的归授权。判定接口 `Decider` 缺席即全拒：认证自己的管理面与冒充的开始都不在它缺席时放行。网关与 `tenant.admission` 不写 403，认证强度不足答 401，非成员与冒充范围不符答 404，403 出现在认证自己的处理器里与 `authz.guard`（[authn](modules/authn/design-authn.md)、[authn-failure](modules/authn/design-authn-failure.md)、[authz](modules/design-authz.md)）。
 
+**MCP 工具调用不另设判定点**。一次工具调用在进程内重放成一次 HTTP 请求，带着 MCP 请求的凭据，经目标端点的网关、租户解析、准入、限流、审计与授权，与以同一凭据经 HTTP 调用同一操作走同一条链；MCP 模块自己不读身份与权限（[mcp](modules/design-mcp.md)、[ADR-mcp-tools-from-operations](../adr/adr-mcp-tools-from-operations.md)）。
+
 **身份由网关盖章**。校验后端只交出判决，不写请求上下文；网关在出口检查全部成立之后才把身份写进上下文，注入口不导出（[ADR-authn-verdict](../adr/adr-authn-verdict.md)）。身份的实际操作者 `Actor()` 是真正动手的账户，冒充时与生效账户 `Account()` 不同；授权的判定取生效账户 `Account()`，冒充期间替谁行事就按谁的权限判，发起者的权限不生效；限流、审计与设置的归责取责任键 `Key()`，即实际操作者（[ADR-authn-identity](../adr/adr-authn-identity.md)）。
 
 **会话与令牌的撤销入口只有登录会话**。登录会话权威存放在 db，撤销以会话行的撤销标记为准；刷新令牌与冒充记录挂在会话上，撤销会话即撤销它们；访问令牌不另设撤销清单，校验时核对它所属的会话与账户的 `valid_after`。账户停用与删除经认证模块自己的事务、`AccountLifecycle` 钩子与事件补偿清理，清理没做完时，`valid_after` 与账户状态兜底，残留的行不能用于认证（[ADR-authn-session](../adr/adr-authn-session.md)、[ADR-authn-account-lifecycle](../adr/adr-authn-account-lifecycle.md)）。撤销在各副本上的生效有上界，上界取自校验缓存的有效期，属于下文有界放宽的一部分。
@@ -451,7 +456,7 @@ speed 不引入进程边界。宿主是单一进程，注册表与全部模块�
 | [config](modules/design-config.md) | 部分实现 |
 | [log](modules/design-log.md) | 已实现 |
 | [db](modules/design-db.md) | 已实现 |
-| [http](modules/http/design-http.md) | 已实现 |
+| [http](modules/http/design-http.md) | 部分实现 |
 | [authn](modules/authn/design-authn.md) | 部分实现 |
 | [tenant](modules/tenant/design-tenant.md) | 部分实现 |
 | [authz](modules/design-authz.md) | 部分实现 |
@@ -469,6 +474,7 @@ speed 不引入进程边界。宿主是单一进程，注册表与全部模块�
 | [objectstore](modules/design-objectstore.md) | 已实现 |
 | [feature](modules/design-feature.md) | 已实现 |
 | [ops](modules/design-ops.md) | 已实现 |
+| [mcp](modules/design-mcp.md) | 未实现 |
 | [web](modules/web/design-web.md) | 部分实现 |
 | [webui](modules/design-webui.md) | 已实现 |
 | [starters](modules/design-starters.md) | 部分实现 |
