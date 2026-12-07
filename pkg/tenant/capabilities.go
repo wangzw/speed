@@ -13,7 +13,9 @@ type Extractor interface {
 }
 
 // Placer is the write half an extractor may add: it writes name into r so that this extractor's
-// Extract reads it back. A failure wraps ErrNotAddressable and leaves r unchanged.
+// Extract reads it back. An extractor may normalize the name it writes: the subdomain extraction
+// writes it in lower case, because its Extract reads hosts that way. A failure wraps
+// ErrNotAddressable and leaves r unchanged.
 type Placer interface {
 	Place(r *nethttp.Request, name string) error
 }
