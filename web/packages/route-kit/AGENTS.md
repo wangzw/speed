@@ -98,7 +98,10 @@ not exported.
   uses react-router-dom's `matchPath`; links and history use its `Link` and
   `useNavigate`. The package adds the *registration surface* — which pages
   exist, which is selected, how they are collected — never a parallel
-  matching engine or history stack.
+  matching engine or history stack. A matched parameter reaches the page
+  percent-decoded once, segment by segment; a segment with a malformed escape
+  matches no parameterized declaration, so it falls to `fallback` like any
+  other miss rather than throwing or handing the raw text on.
 - **The consistency check runs at assembly.** `RouteProvider` calls
   `assertRouteTable` before rendering children, so a duplicate pattern, an
   ambiguity the declaration order cannot resolve, a malformed declaration, a

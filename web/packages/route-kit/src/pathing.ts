@@ -84,20 +84,28 @@ export function matchDeclaration(
 ): RouteMatch | undefined {
   for (const declaration of table) {
     const matched = matchPath({ path: declaration.path, end: true }, pathname)
-    if (matched !== null) {
-      return {
-        declaration,
-        context: { path: pathname, params: stringParams(matched.params) },
-      }
+    if (matched === null) continue
+    const params = decodedParams(matched.params)
+    if (params === undefined) continue
+    return {
+      declaration,
+      context: { path: pathname, params },
     }
   }
   return undefined
 }
 
-function stringParams(params: Record<string, string | undefined>): RouteParams {
+function decodedParams(
+  params: Record<string, string | undefined>,
+): RouteParams | undefined {
   const result: Record<string, string> = {}
   for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined) result[key] = value
+    if (value === undefined) continue
+    try {
+      result[key] = decodeURIComponent(value)
+    } catch {
+      return undefined
+    }
   }
   return result
 }

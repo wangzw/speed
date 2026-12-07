@@ -2,14 +2,14 @@
 
 import type { MouseEventHandler, ReactNode } from 'react'
 
-/** The values a matched path pattern captured, keyed by `:name`. */
+/** The values a matched path pattern captured, each decoded once, keyed by `:name`. */
 export type RouteParams = Readonly<Record<string, string>>
 
 /** One match: the path that was hit and the params it captured. */
 export interface RouteContext {
   /** The matched path, without its query string. */
   readonly path: string
-  /** The captured path params (empty for a literal-pattern match). */
+  /** The captured path params, each decoded once (empty for a literal-pattern match). */
   readonly params: RouteParams
 }
 

@@ -49,7 +49,7 @@ type RouteParams = Readonly<Record<string, string>>
 // 一次匹配的上下文：命中的路径与它的参数。
 interface RouteContext {
   readonly path: string            // 命中的路径（不含查询串）
-  readonly params: RouteParams     // 路径参数
+  readonly params: RouteParams     // 路径参数（解码一次）
 }
 
 // 一份页面声明。
@@ -71,7 +71,7 @@ type RoutePresence =
   | { readonly state: 'ready'; readonly has: (name: string) => boolean }
 ```
 
-**`path` 是路径 pattern**：字面段按字面匹配，`:name` 段匹配任意一个路径段并从匹配结果取出为 `RouteContext.params` 的一项。
+**`path` 是路径 pattern**：字面段按字面匹配，`:name` 段匹配任意一个路径段并从匹配结果取出为 `RouteContext.params` 的一项。这一项是解码一次后的值：匹配完成后逐段调用 `decodeURIComponent` 解码，页面不自行解码。一个参数段的百分号转义畸形（如 `%E0%A4%A`）时，这条声明不算命中，匹配继续到下一份声明；它不向页面抛错，也不把原始文本交出。
 
 **`label` 是导航参与标记**：一条声明带 `label` 即向导航贡献一条目；不带 `label` 的路由（详情页、回调页、分享页这类）仍可被 URL 命中并渲染，却不进导航。（一个页面组若要在导航里隐藏某些页面，就让那几条声明不带标签，而不是让本包按权限过滤。）
 
@@ -299,7 +299,7 @@ flowchart TD
 ### 一次渲染的匹配
 
 1. `RouteProvider` 从当前 URL 取路径（不含查询串）与历史状态。
-2. 按 `table` 里各声明的 `path` 在**全表**上逐条匹配：字面段按字面相等，`:name` 段收下该段的值。先声明者先命中；表通过顺序消解字面与 `:name` 的重叠，因此一条路径至多命中一条声明。
+2. 按 `table` 里各声明的 `path` 在**全表**上逐条匹配：字面段按字面相等，`:name` 段收下该段的值，收下后逐段 `decodeURIComponent` 解码一次；某段的转义畸形时这条声明不算命中，继续试下一条。先声明者先命中；表通过顺序消解字面与 `:name` 的重叠，因此一条路径至多命中一条声明。
 3. 无命中即渲染 `fallback(context)`；`context.path` 是未命中的路径。
 4. 命中一条不带 `requires` 的声明，即以其 `view(context)` 渲染，`context.params` 是收下的路径参数。
 5. 命中一条带 `requires` 的声明，按在场谓词分派：就绪且全部在场，渲染其视图；就绪且有特性缺席，渲染 `fallback(context)`，与未命中同一分支，该声明的视图不被调用；读取中渲染 `pending(context)`；读取失败渲染 `failed(context)`。
@@ -347,6 +347,7 @@ flowchart TD
 | 情形 | 表现 |
 |---|---|
 | 没有登记项匹配当前 URL | 渲染 `fallback`；不抛错、不回退到某个未声明的页面 |
+| 一个参数段的百分号转义畸形（如 `%E0%A4%A`） | 该声明不命中，匹配继续到下一份声明；全部不中即渲染 `fallback`；不向页面抛错，也不交出原始文本 |
 | 命中一条带 `requires` 的声明，谓词就绪且有特性缺席 | 渲染 `fallback`，与未命中同一分支；该声明的视图不被调用；导航里没有该项 |
 | 命中一条带 `requires` 的声明，谓词读取中 | 渲染 `pending`；`fallback` 不被调用；导航里不出现门控项 |
 | 命中一条带 `requires` 的声明，谓词读取失败 | 渲染 `failed`；导航里不出现门控项；不带 `requires` 的页面照常渲染 |

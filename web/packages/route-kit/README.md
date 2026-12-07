@@ -134,7 +134,11 @@ interface NavItem {
 ```
 
 - **`path` is a pattern.** Literal segments match by equality; a `:name`
-  segment matches any one segment and is captured into `params`.
+  segment matches any one segment and is captured into `params`, decoded once,
+  segment by segment. A segment whose percent escape is malformed (such as
+  `%E0%A4%A`) makes that declaration not match, so the search moves on and the
+  URL falls to `fallback` like any other miss; the page never receives the raw
+  text.
 - **`label` decides navigation.** A declaration with a label contributes a
   nav item; one without (a detail page, a callback) still matches and renders
   but stays out of navigation. Hiding a page from the nav means giving its
@@ -387,6 +391,7 @@ breaking change, labelled with a `!` scope and a `BREAKING CHANGE` footer.
 | Situation | Behavior |
 |---|---|
 | No declaration matches the URL | `fallback` renders; nothing throws |
+| A captured param's percent escape is malformed (such as `%E0%A4%A`) | that declaration does not match; the search moves on and, if none match, the URL falls to `fallback`; nothing is thrown to the page and the raw text is never handed on |
 | A gated declaration's features are absent | the same `fallback` renders, with the requested path and no params, exactly as for a miss; the declaration's `view` is never called and it has no nav entry |
 | A gated path while the predicate is pending | `pending` renders; `fallback` is not called and gated nav entries are withheld |
 | A gated path while the predicate has failed | `failed` renders; ungated pages and nav entries are unaffected |

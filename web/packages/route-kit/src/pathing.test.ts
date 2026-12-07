@@ -132,4 +132,16 @@ describe('matchDeclaration', () => {
     const table: RouteTable = [{ path: '/cases', view }]
     expect(matchDeclaration(table, '/cases')?.context.params).toEqual({})
   })
+
+  it('decodes a captured param once, a value encoded with encodeURIComponent', () => {
+    const table: RouteTable = [{ path: '/cases/:caseId', view }]
+    const value = 'a/b?c#d%e f日本'
+    const match = matchDeclaration(table, `/cases/${encodeURIComponent(value)}`)
+    expect(match?.context.params).toEqual({ caseId: value })
+  })
+
+  it('does not match a declaration whose captured param has a malformed escape', () => {
+    const table: RouteTable = [{ path: '/cases/:caseId', view }]
+    expect(matchDeclaration(table, '/cases/%E0%A4%A')).toBeUndefined()
+  })
 })
