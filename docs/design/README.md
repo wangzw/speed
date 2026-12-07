@@ -23,7 +23,7 @@ speed 是一个配置驱动的模块化应用程序框架，以 Go 库的形式�
 | [event](modules/event/README.md) | 事件总线：按类型发布与订阅、载荷的结构化读取、投递承诺的下界；事务发件箱为其子模块 |
 | [audit](modules/audit/README.md) | 审计：语句、事件、请求与记录接口的捕获通路、审计表、明细的脱敏；检索接口为其子模块 |
 | [settings](modules/settings/README.md) | 设置：模块声明的运行期参数、三级回退、以快照读取、变更事件的发布与订阅；管理面为其子模块 |
-| [ratelimit](modules/design-ratelimit.md) | 限流：租户内按责任键的请求速率限制、从设置读取额度与窗口、经键值原语按窗口计数 |
+| [ratelimit](modules/design-ratelimit.md) | 限流：按接入端点与租户分开、以责任键计数的请求速率限制、从设置读取额度与窗口并可按端点单设、经键值原语按窗口计数 |
 | [observability](modules/design-observability.md) | 运行期遥测：上游 SDK 的 provider、请求路径的采集、出站注入、导出后端 |
 | [i18n](modules/design-i18n.md) | 面向用户文本的渲染机制：消息目录的收集与装载、语言与时区的解析链、Accept-Language 协商、账户偏好的存取 |
 | [jobs](modules/jobs/README.md) | 作业队列：必须跨副本收敛的定时、周期与异步执行，作业生命周期与多副本认领；数据库后端与周期调度器为其子模块 |
