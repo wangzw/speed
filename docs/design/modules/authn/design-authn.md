@@ -778,7 +778,7 @@ type Provisioner interface {
 | 属性集的分项上限与检查，账户与会话载荷里的 `idp.*` 各一份上限，合计低于盖章处的总上限 | 已实现 | `pkg/authn/internal/model/bounds.go` `CheckAccountAttributes`、`CheckIDPAttributes`、`TruncateUTF8`；`pkg/authn/gate/attribute_bounds_test.go` |
 | 路由共用部件：问题码与 `Fail` 一类、`Decode`、`Wrap`、`AllowCallback`，与测试用的 `Mounter` | 已实现 | `pkg/authn/internal/mount/problem.go`；`pkg/authn/internal/mount/decode.go`；`pkg/authn/internal/mount/wrap.go`；`pkg/authn/internal/mount/mounttest/mounttest.go` |
 | 身份的类型化字段与责任键 | 已实现 | `pkg/authn/internal/identity/identity.go` `Identity`、`New`、`Key`、`Satisfies`；`pkg/authn/identity.go` `Identity` |
-| 限定租户：`Principal.BoundTenant`、`Identity.BoundTenant` 与网关的出口检查 | 未实现 | — |
+| 限定租户：`Principal.BoundTenant`、`Identity.BoundTenant` 与网关的出口检查 | 已实现 | `pkg/authn/internal/model/principal.go` `Principal`；`pkg/authn/internal/identity/identity.go` `BoundTenant`；`pkg/authn/gate/exitcheck.go` `checkPrincipal` |
 | 身份的上下文承载：无回退、注入口不导出 | 已实现 | `pkg/authn/internal/identity/identity.go` `With`、`From`；`pkg/authn/identity.go` `FromContext` |
 | 访问级别 `Access` 的承载与 `AccessFromContext` | 已实现 | `pkg/authn/internal/identity/identity.go` `WithAccess`、`AccessFrom`；`pkg/authn/identity.go` `AccessFromContext`；`pkg/authn/gate/serve.go` `admit` |
 | 根包依赖守卫 `deps_test.go` | 已实现 | `pkg/authn/deps_test.go`；`pkg/authn/internal/model/deps_test.go` |

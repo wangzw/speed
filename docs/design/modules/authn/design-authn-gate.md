@@ -709,7 +709,7 @@ sequenceDiagram
 | 校验后端接口：`Accepts`、`Credential` 的 `Cookie` 与 `Peer`、`Verify` 去掉主体入参、`Challenger`、`CookieClearer` | 已实现 | `pkg/authn/authn.go` |
 | 按载体分派表与准入条件、cookie 凭据来源、浏览器可能自己附带的载体的跨源检查、被认领 cookie 并存时的整体拒绝 | 已实现 | `pkg/authn/gate/dispatch.go` `buildDispatch`、`admitBackend`；`pkg/authn/gate/serve.go` `credentialOf`、`identify`、`scriptWrittenScheme`、`attachedByBrowser`；`pkg/authn/gate/gate.go` `newGateway`；`pkg/authn/internal/mount/origin.go` `Origin`、`TrustedOrigins`、`CrossOrigin`；`pkg/authn/mount/mounter.go` |
 | 出口检查：账户命名空间核对、能力声明核对、`Principal` 的结构与属性集界限、盖章 | 已实现 | `pkg/authn/gate/exitcheck.go` `checkPrincipal`；`pkg/authn/gate/dispatch.go` `inNamespace`；`pkg/authn/gate/serve.go` `identify` |
-| 出口检查对 `BoundTenant` 的格式与它与 `Actor` 互斥的核对 | 未实现 | — |
+| 出口检查对 `BoundTenant` 的格式与它与 `Actor` 互斥的核对 | 已实现 | `pkg/authn/gate/exitcheck.go` `checkPrincipal`；`pkg/authn/internal/model/tenant.go` `TenantShaped` |
 | 会话载荷里 `authn.workload.*` 的分项上限 | 未实现 | — |
 | 冒充范围核对与 `ScopeGuard` 的可选取用 | 已实现 | `pkg/authn/gate/serve.go` `impersonationAdmitted`；`pkg/authn/gate/gate.go` `wire` |
 | `endpoints` 缺省守全部端（`Router.Endpoints()` 展开、`*`、空清单与混写的 `ErrInvalidConfig`） | 已实现 | `pkg/authn/gate/gate.go` `expandGuarded`；`pkg/authn/gate/config.go` `checkEndpoints` |

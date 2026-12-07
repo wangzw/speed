@@ -27,7 +27,8 @@ func stampedByAuthntest(p authn.Principal, backendName string) bool {
 		authntest.WithMethods(p.Methods...), authntest.WithAssurance(p.Assurance),
 		authntest.WithIDPAssured(p.IDPAssured), authntest.WithAuthTime(p.AuthTime),
 		authntest.WithBackend(backendName), authntest.WithProvider(p.Provider),
-		authntest.WithScope(p.Scope), authntest.WithAttributes(p.Attributes))
+		authntest.WithScope(p.Scope), authntest.WithBoundTenant(p.BoundTenant),
+		authntest.WithAttributes(p.Attributes))
 	return !tb.refused
 }
 
@@ -100,6 +101,12 @@ func TestAuthntestAndTheExitCheckAgreeOnEveryShapeAndBound(t *testing.T) {
 		{"a scope with a space", imp(func(p *authn.Principal) { p.Scope = "tenant a" }), capable},
 		{"a scope with a tab", imp(func(p *authn.Principal) { p.Scope = "tenant\ta" }), capable},
 		{"a scope with a NUL", imp(func(p *authn.Principal) { p.Scope = "tenant\x00a" }), capable},
+		{"a bound tenant", with(func(p *authn.Principal) { p.BoundTenant = "tenant-a" }), capable},
+		{"a bound tenant on a backend with no capability", with(func(p *authn.Principal) { p.BoundTenant = "tenant-a" }), backendNamed(t, d, "plain")},
+		{"a bound tenant with a space", with(func(p *authn.Principal) { p.BoundTenant = "tenant a" }), capable},
+		{"a bound tenant with a tab", with(func(p *authn.Principal) { p.BoundTenant = "tenant\ta" }), capable},
+		{"a bound tenant with a NUL", with(func(p *authn.Principal) { p.BoundTenant = "tenant\x00a" }), capable},
+		{"a bound tenant beside an actor", imp(func(p *authn.Principal) { p.BoundTenant = "tenant-a" }), capable},
 		{"an actor of the static namespace", imp(func(p *authn.Principal) { p.Actor = "static.ops" }), capable},
 		{"no methods", with(func(p *authn.Principal) { p.Methods = nil }), capable},
 		{"eight methods", with(func(p *authn.Principal) { p.Methods = eight }), capable},

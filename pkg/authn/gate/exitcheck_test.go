@@ -181,6 +181,17 @@ func TestThePrincipalABackendHandsOverIsHeldToItsShapesAndBounds(t *testing.T) {
 			p.Scope = "tenant\x07a"
 		}, true},
 
+		{"a bound tenant", func(p *authn.Principal) { p.BoundTenant = "tenant-a" }, false},
+		{"a bound tenant with a hyphen and a dot", func(p *authn.Principal) { p.BoundTenant = "tenant-a.eu" }, false},
+		{"a bound tenant with a space", func(p *authn.Principal) { p.BoundTenant = "tenant a" }, true},
+		{"a bound tenant with a tab", func(p *authn.Principal) { p.BoundTenant = "tenant\ta" }, true},
+		{"a bound tenant with a newline", func(p *authn.Principal) { p.BoundTenant = "tenant\na" }, true},
+		{"a bound tenant with a control character", func(p *authn.Principal) { p.BoundTenant = "tenant\x07a" }, true},
+		{"a bound tenant beside an actor", func(p *authn.Principal) {
+			*p = impersonating()
+			p.BoundTenant = "tenant-a"
+		}, true},
+
 		{"an SSO provider", func(p *authn.Principal) { p.Provider = "0198f0aa-0000-7000-8000-000000000001" }, false},
 		{"an SSO provider in capitals", func(p *authn.Principal) { p.Provider = "0198F0AA-0000-7000-8000-00000000000A" }, true},
 		{"an SSO provider with one capital", func(p *authn.Principal) { p.Provider = "0198f0aa-0000-7000-8000-00000000000A" }, true},
@@ -311,6 +322,25 @@ func TestACapabilityABackendDidNotDeclareIsNotOneItMayUse(t *testing.T) {
 	}
 }
 
+// TestABoundTenantNeedsNoCapabilityDeclaration holds that a backend declaring
+// no capability may still hand back a bound tenant: unlike an impersonation or
+// an SSO claim, every backend may set it.
+func TestABoundTenantNeedsNoCapabilityDeclaration(t *testing.T) {
+	d := exitTable(t)
+	for name, b := range map[string]*backend{
+		"no capability declared": backendNamed(t, d, "plain"),
+		"impersonation declared": backendNamed(t, d, "capable"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := wellFormed()
+			p.BoundTenant = "tenant-a"
+			if _, reason := checkPrincipal(p, anchor, b, d); reason != "" {
+				t.Errorf("a bound tenant was refused (%s), want it to pass", reason)
+			}
+		})
+	}
+}
+
 // TestTheNamespaceCheckAppliesToTheActorAsWellAsTheAccount holds both identifiers of an impersonation to the backend's namespace.
 func TestTheNamespaceCheckAppliesToTheActorAsWellAsTheAccount(t *testing.T) {
 	d := exitTable(t)
@@ -375,6 +405,7 @@ func TestTheReasonAnExitCheckGivesEchoesNothingTheBackendWrote(t *testing.T) {
 		"an account":           func(p *authn.Principal) { p.Account = "s3cret account" },
 		"an actor":             func(p *authn.Principal) { *p = impersonating(); p.Actor = "s3cret actor" },
 		"a scope":              func(p *authn.Principal) { *p = impersonating(); p.Scope = "s3cret scope" },
+		"a bound tenant":       func(p *authn.Principal) { p.BoundTenant = "s3cret tenant" },
 		"a provider":           func(p *authn.Principal) { p.Provider = "s3cret provider" },
 		"an attribute key":     func(p *authn.Principal) { p.Attributes = map[string]string{"S3cret Key": "v"} },
 		"a method":             func(p *authn.Principal) { p.Methods = []authn.Method{"s3cret-method"} },

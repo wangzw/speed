@@ -101,13 +101,16 @@ field comments before writing a backend.
 - **A pass is a claim until the gateway has checked it.** The principal a
   backend returns is held to the exit check in `gate/exitcheck.go` — the account
   format, the actor's relation to the account with a session and a scope beside
-  it and a scope never without an actor, the method set, the assurance, the
-  authentication time no more than 120 seconds ahead of the gateway's clock, the
-  shapes of the scope and the provider, the attribute bounds, the namespace, and
-  that an actor or a scope, a provider or an IdP's assurance were declared in
-  `Accepts` — and an unstated assurance is stamped as a single factor there.
-  `Backend` and `Challenge` on the identity come from the verifier's name and
-  the credential's scheme and from nothing a backend handed over. A refusal of
+  it, a scope never without an actor and a bound tenant never beside one, the
+  method set, the assurance, the authentication time no more than 120 seconds
+  ahead of the gateway's clock, the shapes of the scope, the bound tenant and the
+  provider, the attribute bounds, the namespace, and that an actor or a scope, a
+  provider or an IdP's assurance were declared in `Accepts` — and an unstated
+  assurance is stamped as a single factor there. No `Accepts` flag gates a bound
+  tenant: every backend may set it, and a non-empty one must have the shape of a
+  tenant identifier. `Backend` and `Challenge` on the identity come from the
+  verifier's name and the credential's scheme and from nothing a backend handed
+  over. A refusal of
   this kind is charged to the gateway and written at Error, and its reason never
   carries a value the backend put in the principal. The reserved attribute
   prefixes `idp.` and `authn.` are kept by whoever writes an attribute, not

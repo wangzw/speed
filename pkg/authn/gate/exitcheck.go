@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/model"
 )
 
 // The bounds the exit check holds a principal to. They are constants of the
@@ -47,6 +48,9 @@ func checkPrincipal(p authn.Principal, now time.Time, b *backend, d *dispatch) (
 	if p.Actor == "" && p.Scope != "" {
 		return p, "the principal names an impersonation scope without an actor to confine"
 	}
+	if p.BoundTenant != "" && p.Actor != "" {
+		return p, "an impersonation is not bound to a tenant"
+	}
 	if reason := checkMethods(p.Methods); reason != "" {
 		return p, reason
 	}
@@ -67,10 +71,11 @@ func checkPrincipal(p authn.Principal, now time.Time, b *backend, d *dispatch) (
 		return p, "the authentication time is ahead of the gateway's clock by more than the " +
 			"allowed skew"
 	}
-	if p.Scope != "" && strings.ContainsFunc(p.Scope, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsControl(r)
-	}) {
+	if p.Scope != "" && !model.TenantShaped(p.Scope) {
 		return p, "the impersonation scope is not the shape of a tenant identifier"
+	}
+	if p.BoundTenant != "" && !model.TenantShaped(p.BoundTenant) {
+		return p, "the bound tenant is not the shape of a tenant identifier"
 	}
 	if p.Provider != "" && !uuidShape(p.Provider) {
 		return p, "the SSO provider is not UUID text in its canonical form"
