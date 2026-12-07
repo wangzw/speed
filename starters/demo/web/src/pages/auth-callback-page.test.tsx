@@ -10,9 +10,10 @@ import {
   setTenantNames,
 } from '../chrome.js'
 import {
-  pendingInvitationLanding,
-  rememberInvitationLanding,
-} from '../invitation-return.js'
+  pendingSignInReturn,
+  rememberInvitationReturn,
+  rememberSignInReturn,
+} from '../sign-in-return.js'
 import { AUTH_CALLBACK_PATH } from '../routes.js'
 import { methodList } from '../test-utils/session-harness.js'
 import { renderDemoApp } from '../test-utils/render.js'
@@ -122,12 +123,24 @@ describe('the auth callback route', () => {
 
   it('returns a viewer who left an invitation link to that landing', async () => {
     const landing = '/invitations/tok-invite'
-    rememberInvitationLanding(landing)
+    rememberInvitationReturn(landing)
     bindRequestFn(createBackend('data'))
     renderDemoApp({ session: providerSession() })
 
     await waitFor(() => expect(window.location.pathname).toBe(landing))
-    expect(pendingInvitationLanding()).toBeNull()
+    expect(pendingSignInReturn()).toBeNull()
+  })
+
+  it('returns a viewer who signed in on the consent page to the same request', async () => {
+    const landing = '/oauth/consent?request=req-123'
+    rememberSignInReturn(landing)
+    bindRequestFn(createBackend('data'))
+    renderDemoApp({ session: providerSession() })
+
+    await waitFor(() =>
+      expect(window.location.pathname + window.location.search).toBe(landing),
+    )
+    expect(pendingSignInReturn()).toBeNull()
   })
 
   it('lands a viewer home when the provider detour started elsewhere', async () => {

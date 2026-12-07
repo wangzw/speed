@@ -68,3 +68,7 @@ export const INVITATION_PREFIX = '/invitations'
 export function invitationPath(token: string): string {
   return `${INVITATION_PREFIX}/${encodeURIComponent(token)}`
 }
+
+// The consent page path the host declares; it mirrors the default of
+// authn.authorize.consent-path.
+export const CONSENT_PATH = '/oauth/consent'

@@ -11,7 +11,7 @@ import { useLocationPath, useNavigate } from '@speed/route-kit'
 import { useMemo, useState } from 'react'
 import type { ReactElement } from 'react'
 import { useAppServices } from '../app-services.js'
-import { rememberInvitationLanding } from '../invitation-return.js'
+import { rememberInvitationReturn, rememberSignInReturn } from '../sign-in-return.js'
 import {
   ACCOUNT_PATH,
   AUTH_CALLBACK_PATH,
@@ -23,11 +23,11 @@ import { useCallbackLanding } from '../use-callback-landing.js'
 import { AuthCard } from './auth-card.js'
 import { TENANT_HOME_PATH } from './not-found-page.js'
 
-function socialSignIn(pathname: string): SocialSignInOptions {
+function socialSignIn(returnTo: string): SocialSignInOptions {
   return {
     returnTo: AUTH_CALLBACK_PATH,
     onAuthorizeUrl: (_provider: string, authorizeUrl: string): void => {
-      rememberInvitationLanding(pathname)
+      rememberSignInReturn(returnTo)
       navigateToAuthorizationUrl(authorizeUrl)
     },
   }
@@ -47,8 +47,9 @@ export function SignInView({
   const { session } = useAppServices()
   const { t } = useTranslation(DEMO_NAMESPACE)
   const navigate = useNavigate()
-  const { path: pathname } = useLocationPath()
-  const social = useMemo(() => socialSignIn(pathname), [pathname])
+  const { path: pathname, search } = useLocationPath()
+  const returnTo = `${pathname}${search}`
+  const social = useMemo(() => socialSignIn(returnTo), [returnTo])
   const [mode, setMode] = useState<SignInMode>(initialMode)
   const { landing, dismiss } = useCallbackLanding()
   const initialError = landing?.code
@@ -59,7 +60,7 @@ export function SignInView({
       return
     }
     if (context.channel === 'password') {
-      rememberInvitationLanding(pathname)
+      rememberInvitationReturn(pathname)
       navigate(`${ACCOUNT_PATH}?verify=1`)
       return
     }

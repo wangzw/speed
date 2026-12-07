@@ -4,10 +4,7 @@ import { SocialCallbackHandler } from '@speed/auth-ui'
 import { useTranslation } from '@speed/i18n'
 import { useNavigate } from '@speed/route-kit'
 import { useAppServices } from '../app-services.js'
-import {
-  forgetInvitationLanding,
-  pendingInvitationLanding,
-} from '../invitation-return.js'
+import { forgetSignInReturn, pendingSignInReturn } from '../sign-in-return.js'
 import { DEMO_NAMESPACE } from '../resources.js'
 import { AuthCard } from './auth-card.js'
 import { TENANT_HOME_PATH } from './not-found-page.js'
@@ -21,12 +18,12 @@ export function AuthCallbackPage({
   const navigate = useNavigate()
   const { t } = useTranslation(DEMO_NAMESPACE)
   const onSignedIn = (): void => {
-    const landing = pendingInvitationLanding()
+    const landing = pendingSignInReturn()
     if (landing === null) {
       navigate(TENANT_HOME_PATH)
       return
     }
-    forgetInvitationLanding()
+    forgetSignInReturn()
     navigate(landing)
   }
   const onSignIn = (): void => {

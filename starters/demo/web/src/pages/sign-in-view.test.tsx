@@ -20,7 +20,7 @@ import {
   principal,
 } from '../test-utils/session-harness.js'
 import demoEnUS from '../locales/en-US.json' with { type: 'json' }
-import { pendingInvitationLanding } from '../invitation-return.js'
+import { pendingInvitationReturn } from '../sign-in-return.js'
 import {
   ACCOUNT_PATH,
   ACCOUNT_SECTION_PATHS,
@@ -277,7 +277,7 @@ describe('the sign-in surface', () => {
     await waitFor(() =>
       expect(navigateToAuthorizationUrl).toHaveBeenCalledWith(AUTHORIZE_URL),
     )
-    expect(pendingInvitationLanding()).toBe(landing)
+    expect(pendingInvitationReturn()).toBe(landing)
   })
 
   it('lands a registration completed through SMS on the account profile page', async () => {
@@ -700,7 +700,7 @@ describe('the sign-in surface', () => {
       expect(window.location.pathname).toBe(ACCOUNT_SECTION_PATHS.profile)
       expect(window.location.search).toBe('?verify=1')
     })
-    expect(pendingInvitationLanding()).toBeNull()
+    expect(pendingInvitationReturn()).toBeNull()
   })
 
   it('lands a refused callback with the refusal and its masked address', async () => {

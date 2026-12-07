@@ -71,9 +71,9 @@ import {
   persistThemePreset,
 } from '../chrome.js'
 import {
-  forgetInvitationLanding,
-  pendingInvitationLanding,
-} from '../invitation-return.js'
+  forgetSignInReturn,
+  pendingInvitationReturn,
+} from '../sign-in-return.js'
 import type { AccountSection } from '../paths.js'
 import {
   ACCOUNT_CALLBACK_PATH,
@@ -470,12 +470,12 @@ export function AccountSettingsPage({
   const showSocialCard =
     (profile.data?.links?.length ?? 0) > 0 ||
     (!socialMethods.pending && socialMethods.available)
-  const returnTo = verifyLanding ? pendingInvitationLanding() : null
+  const returnTo = verifyLanding ? pendingInvitationReturn() : null
   useEffect(() => {
     if (returnTo === null || profile.data?.verification?.state !== 'verified') {
       return
     }
-    forgetInvitationLanding()
+    forgetSignInReturn()
     navigate(returnTo)
   }, [navigate, profile.data, returnTo])
   const phoneServed = useFeature('authn.phone')
