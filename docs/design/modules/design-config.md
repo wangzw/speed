@@ -9,7 +9,7 @@
 `pkg/config` 承载启动期的值的加载（数据库可用之前就需要，或塑造启动结构、改变要重启），以及命令树的组装：
 
 - 定义输入项声明、传输与格式这些资源类型，遍历注册表收齐它们，汇总为完整的输入项清单并校验冲突。
-- 组装命令树。宿主在其上写出子命令，并列举每个命令纳入哪些模块；本模块据此得出命令树为每一层决定的参与集与该层的命令行参数（[ADR-command-tree](../../adr/adr-command-tree.md)）。
+- 组装命令树。宿主在其上写出子命令，并列举每个命令纳入哪些模块；本模块据此得出命令树为每一层决定的参与集与该层的命令行参数（[ADR-command-tree](../../adr/adr-command-tree.md)）。命令树上另有[客户端命令](../../glossary.md)：它不运行模块、不加载配置，参数与位置参数由它自己声明（[ADR-command-tree-client-commands](../../adr/adr-command-tree-client-commands.md)）。
 - 把清单交给解析工具，不自行解析：命令行与命令树交给 pflag（[REF-pflag](../../references.md)）与 cobra（[REF-cobra](../../references.md)），主配置源与层叠交给 viper（[REF-viper](../../references.md)），文本到目标类型的转换交给 mapstructure（[REF-mapstructure](../../references.md)）（[ADR-config-parsing](../../adr/adr-config-parsing.md)）。环境变量层是例外：viper 每次取值都重新读一遍进程环境，与配置是启动时的快照相悖（[ADR-config-lifecycle](../../adr/adr-config-lifecycle.md)），本模块因此在加载开始时取下一份进程环境，环境变量层从这份快照里读，在层叠中的位置不变。各输入项只从自己声明的来源取值，这一约束由本模块施加在解析工具之上。
 - 给出了配置定位符时，按其 scheme 选定主配置源、按格式选定解析器并读入数据；未给出则跳过这一层。
 - 读入宿主随二进制编译进来的默认文档，把它的取值折进默认值层。文档可缺席，一次运行至多一份。
@@ -324,7 +324,68 @@ err := app.Execute(ctx)
 
 **驱动有没有开始，宿主在 `Execute` 返回之后查参与结果得知。** `Execute` 在发起驱动之前就返回的情形（只由命令行库应答了请求（帮助与补全即是），或命令行解析、主配置源读取、校验失败）与驱动正常结束、驱动途中失败，从返回值上分不开：命令行库应答请求与驱动正常结束都返回 `nil`，发起驱动之前的失败与驱动途中的失败都返回错误。宿主自己在 `Execute` 之前预置了实例时，这决定那个实例归谁释放（见 [core](design-core.md) 的预置实例）。判据是那个实例所属模块的 `Participating`：驱动开始时注册表把预置了实例的模块并入参与集，此后这个查询答真；`Execute` 在发起驱动之前已经校验过命令树上的每个名字，驱动开始之后不会在并入之前失败；驱动没有开始时，这个查询一律为假。
 
-**对外接口**：`Source` 与 `Format` 是子包作者与根包之间的接口。新增一种传输或格式不修改根包。`App`、`Command`、`ModuleName` 与 `Module` 是本模块与宿主的接口；`HostIdentity` 与 `Defaults` 是宿主声明的资源类型，同属这一组。
+**客户端命令是命令树上的另一种叶子**（[ADR-command-tree-client-commands](../../adr/adr-command-tree-client-commands.md)）：
+
+```go
+// 叶子：不纳入模块，不加载配置，不驱动注册表。
+func (c *Command) Client(spec ClientSpec, action ClientAction)
+
+type ClientSpec struct {
+    Short  string          // 父命令帮助里的一行说明
+    Long   string          // 本命令帮助的正文
+    Params any             // 承载结构体，字段的当前取值即默认值
+    Items  map[string]Item // 路径 -> 来源与元信息，形态同 Schema.Items
+    Args   []Arg           // 位置参数，按出现的次序
+}
+
+type Arg struct {
+    Path     string // Params 里承接它的叶子
+    Name     string // 帮助里的占位名
+    Required bool
+    Variadic bool // 收下余下的全部位置参数；只许最后一个，叶子必须是字符串列表
+}
+
+type ClientAction func(ctx context.Context, in Invocation) error
+
+type Invocation interface {
+    Decode(target any) error // 按 Params 的路径把本次的取值解进 target
+}
+```
+
+一条提交任务的客户端命令：
+
+```go
+submit := app.Root().Sub("task").Sub("submit")
+submit.Client(config.ClientSpec{
+    Short:  "submit a task",
+    Params: &submitParams{},
+    Items: map[string]config.Item{
+        "project": {Origins: config.OriginFlag, FlagName: "project", FlagShort: "p", Required: true},
+        "server":  {Origins: config.OriginFlag | config.OriginEnv, FlagName: "server", EnvName: "MYAPP_SERVER"},
+    },
+    Args: []config.Arg{{Path: "text", Name: "TEXT", Required: true}},
+}, func(ctx context.Context, in config.Invocation) error {
+    var p submitParams
+    if err := in.Decode(&p); err != nil {
+        return err
+    }
+    return submitTask(ctx, p)
+})
+```
+
+**`Client` 把一个节点定为客户端命令，它此后只是叶子。** 对它再调用 `Sub`、任一纳入或 `Do`，对已有子命令、纳入或驱动深度的节点调用 `Client`，或对同一节点调用两次 `Client`，都 panic：与同级重名同属调用点的编程错误。
+
+**`Execute` 选中客户端命令时不加载配置、不驱动注册表。** 命令树的组装、全部已登记模块的输入项收集与冲突校验照常进行，它们是对这份二进制的静态检查；主配置源不定位、不读取，读取接口不预置，注册表不驱动，任何模块都不构造。命令行解析完毕，`Execute` 以本次的取值调用 `action`，原样返回它的错误。祖先节点纳入的模块对客户端命令不生效：它们的参数不在这条命令上，`--config` 也不在，给出即 `ErrUnknownKey`。
+
+**参数沿用输入项的声明形态，来源只有命令行与环境变量。** `Params` 按 `Mount` 的规则展开：字段名到路径、可解码字段、`TextUnmarshaler`、容器与字符串列表都照“名字的派生与映射”与“取值与校验”。`Items` 给出每个叶子的来源与元信息，`Origins` 必须显式给出，且只能是 `OriginFlag` 与 `OriginEnv` 的组合；含 `OriginEnv` 的项必须给出 `EnvName`，客户端命令的环境变量名不派生。每个叶子要么在 `Items` 里声明了来源，要么由一个 `Arg` 承接，不能两者兼有。
+
+**位置参数按 `Args` 的次序承接。** 必填的排在可选的之前，`Variadic` 只许最后一个，承接它的叶子必须是字符串列表。用法行里必填的位置参数写作 `NAME`，可选的写作 `[NAME]`，可变的写作 `NAME...`。
+
+**名字按命令判定冲突。** 客户端命令的长名与短名只需在这条命令上唯一，且不与 `--help`、`-h` 相同；两条客户端命令可以各有一个 `--project`。环境变量名可以由几条客户端命令共用，同一个服务地址变量因此供每条客户端命令读取；但它不得与完整清单里的任何环境变量名相同，也不得是 `<前缀>_CONFIG`。
+
+**取值分三层**：命令行与位置参数高于环境变量，环境变量高于 `Params` 的字段取值。环境变量取自 `Execute` 开始时的那一份进程环境快照。`Required` 的项在命令行、位置参数与环境变量都没有给出时，`Decode` 返回 `ErrMissingRequired`；必填的位置参数缺席同样如此。`Invocation.Decode` 的 `target` 非法时 panic，判法与读取接口的 `Decode` 相同。
+
+**对外接口**：`Source` 与 `Format` 是子包作者与根包之间的接口。新增一种传输或格式不修改根包。`App`、`Command`、`ClientSpec`、`Arg`、`ClientAction`、`Invocation`、`ModuleName` 与 `Module` 是本模块与宿主的接口；`HostIdentity` 与 `Defaults` 是宿主声明的资源类型，同属这一组。
 
 ## 依赖
 
@@ -368,6 +429,7 @@ classDiagram
         +IncludeDeclarations(names) Inclusion
         +IncludeAllDeclarations() Inclusion
         +Do(depth, action)
+        +Client(spec, action)
     }
     class Inclusion {
         +WithFlags() Inclusion
@@ -686,7 +748,7 @@ kv.redis.pool-size   ->   MYAPP_KV__REDIS__POOL_SIZE
 **前缀与钉死的名字限于 shell 能导出的变量名**：字母、数字与下划线，不以数字开头；钉死的名字保留原样的大小写，`http_proxy` 这类小写的约定名因此照常可用。派生规则把段内短横线转成下划线，为的就是让派生名落在这个集合里，前缀或钉死名越出它，就把这一点从另一头破坏掉：含等号的名字放不进任何环境，含短横线或空格的名字 shell 导不出来，本该由它给出的值于是一律退回默认值，却没有任何提示。两者都仅凭这一份声明即可判定，归 `ErrInvalidSchema`。
 
 - **命令行长名不派生**，含 `OriginFlag` 的输入项必须给出 `FlagName`。命令行是人机界面，名字应当刻意选取，而由路径派生出的 `--kv-redis-pool-size` 往往不是想要的那个。
-- **命令行语法以命令行库的 POSIX 约定为准**（[ADR-config-parsing](../../adr/adr-config-parsing.md)）。短名聚合、`--` 终止符、布尔项省略取值，以及其余每一处行为，一律照该库的语义，本模块不为任何一处另立规则。这里也不逐条复述那份语义：复述出来的是一份会过期的副本，而使用者对命令行的预期本来就来自其他命令行程序，不来自本项目的文档。子命令出自同一条语法。**位置参数一概不接受**：命令携带的信息只有“是哪条命令”和“各输入项取什么值”，`Action` 收到的是上下文与注册表，没有承接位置参数的地方；给出位置参数即报错，由命令行库判定。
+- **命令行语法以命令行库的 POSIX 约定为准**（[ADR-config-parsing](../../adr/adr-config-parsing.md)）。短名聚合、`--` 终止符、布尔项省略取值，以及其余每一处行为，一律照该库的语义，本模块不为任何一处另立规则。这里也不逐条复述那份语义：复述出来的是一份会过期的副本，而使用者对命令行的预期本来就来自其他命令行程序，不来自本项目的文档。子命令出自同一条语法。**服务端命令不接受位置参数**：命令携带的信息只有“是哪条命令”和“各输入项取什么值”，`Action` 收到的是上下文与注册表，没有承接位置参数的地方；给出位置参数即报错，由命令行库判定。位置参数只属于客户端命令，由它的 `Args` 承接（见“外部接口契约”）。
 - **实现了 `encoding.TextUnmarshaler` 的类型按标量叶子处理，不展开**（类型本身或其指针实现均可）。`time.Time`、`netip.Addr` 这类能从文本解出自己的结构体若照嵌套结构体展开，只会碰到一片未导出字段，结果是该输入项消失，既不报错也不可配，属于静默失效。这与取值层“`TextUnmarshaler` 交由它自己解析”是同一条规则的两端。**判据是能不能从文本解出自己，不是有没有字符串表示**：`url.URL` 有 `String`，却只实现二进制形式的 `UnmarshalBinary`、不实现 `UnmarshalText`，因而照普通结构体逐字段展开成 `scheme`、`host` 这类子键，整个 URL 没有自己的键；URL 输入项因此声明为它的字符串写法，由模块自己解析。
 - **不可解码的字段自动跳过**。判据是：该字段无法由任何来源给出，或者展开它得不到可读的默认值。符合判据的字段类型一律跳过，不限于下列这些：未导出字段，函数、通道、接口类型的字段，以及取值为 `nil` 的结构体指针字段，都不进清单，既不出现在配置数据里，也不产生环境变量名或命令行参数。未导出字段、函数、通道与接口类型的字段无法由任何来源给出；`nil` 的结构体指针则没有可读出的默认值，展开它只会产出一片无默认值的键。第三方结构体中的连接钩子由函数一类排除，未设置的 TLS 配置指针由 `nil` 一类排除。要让其中某些项可配，把该指针在承载结构体中设为非 `nil`，它随即按嵌套结构体展开，其字段的当前取值即默认值。
   跳过只针对**结构体**指针，因为跳过的是展开这个动作。`*int`、`*bool` 这类指向标量的 nil 指针照常作为叶子进入清单，默认值就是 `nil`，来源给出值时分配一个。
@@ -724,6 +786,8 @@ kv.redis.pool-size   ->   MYAPP_KV__REDIS__POOL_SIZE
 **标记按帮助所属的那条命令判定。** 输入项所属的模块由这条命令运行级纳入时带标记；这条命令只为声明而静态级纳入它、经 `WithFlags` 把参数放上命令行时不带：那个模块不构造，不给这个值照样启动得了。同一个输入项在整棵命令树上只有一个取值，各条命令展示的是它的一个侧面：兄弟命令各有各的标记，同一路径上浅层只收集、深层才运行的，深层也有自己的那一面；无论参数写在哪条命令、路径上的哪一层，读到的都是同一个值。
 
 命令行库还自行向命令树挂上 `help` 与 `completion` 两条命令。它们不由宿主写出，也不出自任何模块，是委托解析一并接过来的东西：[ADR-config-parsing](../../adr/adr-config-parsing.md) 在后果里记的“帮助输出、shell 补全、子命令的组织由命令行库提供”正是它们。这与本模块不定义任何子命令并不冲突：那一条说的是本模块与宿主的分工，这一句说的是库的贡献。
+
+客户端命令的帮助列出 `Short`、`Long`、带位置参数占位名的用法行，以及它自己的参数；说明、占位符、默认值、敏感项与必填标记照上面各条，必填标记只看 `Required`，客户端命令没有宿主默认文档这一层。
 
 参数的分组不由声明表达。命令行库按命令组织参数，一条命令的参数就是命令树为它决定的参与集内的那些，`migrate` 的帮助里因而不会出现只有 `serve` 才运行级纳入的那些模块的参数，**而那些模块的迁移照样施加**，参数与声明的生效范围是两件事（见 [db](design-db.md)）。
 
@@ -778,14 +842,14 @@ kv.redis.pool-size   ->   MYAPP_KV__REDIS__POOL_SIZE
 | `ErrUnknownFormat` | 格式已确定，但没有匹配的 `Format` |
 | `ErrSourceUnavailable` | `Fetch` 失败：文件不存在、远程不可达、权限不足 |
 | `ErrMalformedConfig` | 数据无法按选定格式解析，或解析得通而同一个键、同一条路径给出了两次（见格式的选定） |
-| `ErrConfigConflict` | 两份声明在同一个全局命名空间上撞车：路径、命令行名、环境变量名、传输 scheme、格式名、宿主身份、默认文档，判据与示例见输入项清单一节的冲突表 |
-| `ErrInvalidSchema` | 单个声明自身的缺陷：不涉及第二方，仅凭这一份声明即可判定不可用（判据与示例见输入项清单一节末尾） |
-| `ErrMalformedCommandLine` | 命令行库报告的语法错误，例如某个参数缺少取值。具体形态由该库的语法决定，本模块只做归类，不在此枚举 |
+| `ErrConfigConflict` | 两份声明在同一个全局命名空间上撞车：路径、命令行名、环境变量名、传输 scheme、格式名、宿主身份、默认文档，判据与示例见输入项清单一节的冲突表；客户端命令的环境变量名与完整清单里的环境变量名或 `<前缀>_CONFIG` 相同 |
+| `ErrInvalidSchema` | 单个声明自身的缺陷：不涉及第二方，仅凭这一份声明即可判定不可用（判据与示例见输入项清单一节末尾）；客户端命令的 `ClientSpec` 违反“外部接口契约”里客户端命令的各条声明规则 |
+| `ErrMalformedCommandLine` | 命令行库报告的语法错误，例如某个参数缺少取值，或客户端命令收到多于它声明的位置参数。具体形态由该库的语法决定，本模块只做归类，不在此枚举 |
 | `ErrUnknownKey` | 主配置源、宿主默认文档或命令行给出了它不接受的键：清单中没有，或清单中有而未声明这一来源。主配置源与宿主默认文档按完整清单判定，命令行按命令树决定的参与集判定，环境变量层不触发（见取值与校验） |
 | `ErrTypeMismatch` | 来源给出的值无法转换为目标字段的类型 |
-| `ErrMissingRequired` | 标注 `Required` 的输入项在主配置源、环境变量、命令行与宿主默认文档中都没有值；文档写成空值的键不算给出 |
+| `ErrMissingRequired` | 标注 `Required` 的输入项在主配置源、环境变量、命令行与宿主默认文档中都没有值；文档写成空值的键不算给出。客户端命令的必填项在命令行、位置参数与环境变量中都没有值 |
 
-全部错误都发生在启动期并中止启动流程。帮助的请求与未知的子命令都不在此列：帮助的请求由命令行库处理后正常返回，不经由任何哨兵；未知的子命令由它报告，本模块不为此另立一个。配置加载不重试：`Fetch` 的重试策略由各 `Source` 实现自行定义，远程配置中心的瞬时不可达属于该实现的职责范围。
+全部错误都发生在启动期并中止启动流程。客户端命令的动作返回的错误不在此列：`Execute` 原样返回它，不归类。帮助的请求与未知的子命令都不在此列：帮助的请求由命令行库处理后正常返回，不经由任何哨兵；未知的子命令由它报告，本模块不为此另立一个。配置加载不重试：`Fetch` 的重试策略由各 `Source` 实现自行定义，远程配置中心的瞬时不可达属于该实现的职责范围。
 
 `NewApp` 在注册表里没有 `config` 模块时 panic，不返回错误：缺登记是调用点的编程错误，与数据无关，首次执行即确定暴露，判法与 `target` 非法时的 panic 同一条（见取值与校验）。`Execute` 内的 `Supply` 另在以下情形 panic，规则见 [core](design-core.md)，下列是经 `Execute` 走得到的全部：注册表已经被驱动过，例如此前对它调用过 `Run` 或 `Drive`，或另一个 `App` 已在它上面执行过；`config` 模块已被预置过；读取接口不满足以 `config` 这个名字登记的模块声明的功能：`NewApp` 只按名字查登记，以这个名字登记的若不是 `config.Module()`，就可能如此。以这个名字登记的模块不声明 `Provides` 时，指名的预置照常成功，读取接口却不在任何功能的匹配域里，按功能取用取不到它。这些 panic 都发生在命令行解析与主配置源读取之后、本次 `Execute` 发起驱动之前：满足与否凭读取接口这个实例判定，而它到加载完成才存在；注册表是否已被驱动过也到这一步才查，此前 `Execute` 只读注册表的登记与资源。
 
@@ -805,6 +869,7 @@ kv.redis.pool-size   ->   MYAPP_KV__REDIS__POOL_SIZE
 | 输入项声明与收集 | 已实现 | `pkg/config/schema.go`、`pkg/config/manifest.go` |
 | 冲突判据 | 已实现 | `pkg/config/conflict.go` |
 | 命令树与参与集 | 已实现 | `pkg/config/app.go`、`pkg/config/command.go`、`pkg/config/tree.go` |
+| 客户端命令 | 未实现 | — |
 | 纳入分级与两个修饰 | 已实现 | `pkg/config/command.go` `IncludeDeclarations`、`IncludeAllDeclarations`，`pkg/config/tree.go` `setsOf` |
 | 读取接口交付 | 已实现 | `pkg/config/module.go` `ModuleName`、`Module`、`init`，`pkg/config/load.go` `Load`，`pkg/config/app.go` `NewApp`、`(*App).run` |
 | 配置定位符 | 已实现 | `pkg/config/locator.go` |
