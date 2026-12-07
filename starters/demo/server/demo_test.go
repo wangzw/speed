@@ -360,6 +360,7 @@ type process struct {
 	readers  sync.WaitGroup
 
 	waitErr  error
+	readErr  error
 	stopOnce sync.Once
 }
 
@@ -434,6 +435,12 @@ func (p *process) consume(r io.Reader, diagnostic bool) {
 			p.readyOne.Do(func() { close(p.ready) })
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		p.mu.Lock()
+		p.readErr = err
+		p.mu.Unlock()
+	}
+	_, _ = io.Copy(io.Discard, r)
 }
 
 func (p *process) output() string {
@@ -477,6 +484,12 @@ func (p *process) stop(t *testing.T) {
 			t.Errorf("serve did not leave within %s of SIGTERM\n%s", limit, p.output())
 		}
 		p.readers.Wait()
+		p.mu.Lock()
+		readErr := p.readErr
+		p.mu.Unlock()
+		if readErr != nil {
+			t.Errorf("reading the child's output: %v", readErr)
+		}
 	})
 }
 
