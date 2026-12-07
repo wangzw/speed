@@ -1,6 +1,6 @@
 import { useLayoutEffect } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { act, configure, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, configure, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AuthorizeConsentScreen } from './AuthorizeConsentScreen.js'
 import type {
@@ -72,7 +72,7 @@ function ApproveOnRequestChange({
       name: zhCN.authorize.approve,
     })
     if (approve !== null) {
-      fireEvent.click(approve)
+      approve.click()
     }
   }, [request])
   return null
@@ -612,19 +612,21 @@ describe('AuthorizeConsentScreen', () => {
       </>,
     )
     await screen.findByRole('button', { name: zhCN.authorize.approve })
-    view.rerender(
-      <>
-        <AuthorizeConsentScreen
-          request="req-2"
-          operations={operations({
-            readRequest: () => Promise.resolve(ONE_TENANT),
-            decide,
-          })}
-          onRedirect={() => undefined}
-        />
-        <ApproveOnRequestChange request="req-2" />
-      </>,
-    )
+    await act(async () => {
+      view.rerender(
+        <>
+          <AuthorizeConsentScreen
+            request="req-2"
+            operations={operations({
+              readRequest: () => Promise.resolve(ONE_TENANT),
+              decide,
+            })}
+            onRedirect={() => undefined}
+          />
+          <ApproveOnRequestChange request="req-2" />
+        </>,
+      )
+    })
     expect(decide).toHaveBeenCalledTimes(1)
     expect(decide).toHaveBeenCalledWith('req-1', 'approve', 'Acme')
   })
