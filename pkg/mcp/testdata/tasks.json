@@ -1,0 +1,131 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "tasks",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/{tenant}/tasks/{task}": {
+      "get": {
+        "operationId": "tasks.get",
+        "summary": "Read a task",
+        "description": "Reads one task and answers it.",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "description": "任务的标识",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "description": "Fields to return.",
+            "schema": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The task",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Task" }
+              }
+            }
+          }
+        },
+        "x-speed-mcp": {
+          "servers": ["agent"],
+          "description": "Read a task by its identifier",
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true
+        }
+      },
+      "patch": {
+        "operationId": "tasks.patch",
+        "summary": "Update a task",
+        "description": "Updates one task.",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "description": "任务的标识",
+            "schema": { "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/TaskPatch" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated task",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Task" }
+              }
+            }
+          }
+        },
+        "x-speed-mcp": {
+          "servers": ["agent"],
+          "read_only": false,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      }
+    },
+    "/unexported": {
+      "get": {
+        "operationId": "tasks.unexported",
+        "summary": "Not offered as a tool",
+        "responses": {
+          "204": {
+            "description": "No content"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Task": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "patch": { "$ref": "#/components/schemas/TaskPatch" }
+        },
+        "required": ["id"]
+      },
+      "TaskPatch": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string" }
+        }
+      }
+    }
+  }
+}
