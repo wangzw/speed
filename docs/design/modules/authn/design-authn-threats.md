@@ -159,6 +159,20 @@
 | ID 令牌重放、`nonce` 缺失、`sub` 不一致 | 自己发 `nonce`、自己比对；校验 `aud`、`azp`、`iss`；不调 userinfo | [design-authn-login](design-authn-login.md) | 无已知剩余项 |
 | 微信无 PKCE、无 `nonce`、无 ID 令牌，`secret` 在查询串里 | `state`（64 个十六进制字符）加流程绑定；不信任昵称与头像；不合成邮箱；库错误剥去 URL，不记 URL，`app-secret` 登记字面量脱敏 | [design-authn-login](design-authn-login.md) | CSRF 防线比其他提供方少一层；漏净化一处即泄露。**接受** |
 
+#### 授权码与工作负载令牌
+
+| 威胁 | 对策 | 落点 | 残余风险 |
+|---|---|---|---|
+| 同意钓鱼：自述客户端冒用知名工具的名字，诱用户批准 | 自述客户端缺省关闭，由放宽开关开启；同意页标明客户端是登记的还是自述的，并给出回跳地址的主机 | [design-authn-authorize](design-authn-authorize.md) | 用户批准冒名的自述客户端，即把本人的全部权能交给它，直到撤销；开启自述客户端的部署**接受** |
+| 授权码截获：回环端口上的别的程序、浏览器历史与日志 | PKCE 一律 S256，缺 PKCE 的请求被拒；授权码 60 秒有效，kv 里只存摘要；兑换核对 `client_id` 与 `redirect_uri` | [design-authn-authorize](design-authn-authorize.md) | 同机的恶意程序能同时截获回跳与读取客户端的内存时没有防线。**接受** |
+| 授权码重放 | 记录的阶段经比较并交换推进，至多兑换一次；再次兑换撤销首次兑换建立的会话 | [design-authn-authorize](design-authn-authorize.md) | 首次兑换的令牌在撤销之前可用；kv 丢失后“已兑换”标记随之消失，再次兑换只得到 `invalid_grant`，不撤销首次的会话 |
+| 开放重定向（授权请求的 `redirect_uri`） | 与客户端登记或自述的回跳地址逐字比对，只有回环地址不比端口；客户端或回跳地址不成立时不回跳，同意页显示错误 | [design-authn-authorize](design-authn-authorize.md) | 自述客户端的回跳地址由它自己声明，它只能回到自己声明的地址 |
+| 以客户端元数据文档的地址为跳板请求内网或拖慢服务 | 只在设置开启时取；经受限出站客户端（只连公网单播地址、只用 https、不跟随重定向）；期限 5 秒、文档上限 16 KiB；同一地址的并发取用合并，全进程同时至多 8 个，满时按取不到处理 | [design-authn-authorize](design-authn-authorize.md) | 匿名的授权请求能让服务端发出公网请求，频率受上述并发上限与宿主的地址防护层约束 |
+| 令牌的受众是整个系统，客户端调用它没有请求的资源 | `resource` 必须是受众之内的地址；令牌的权能等于批准它的用户 | [design-authn-authorize](design-authn-authorize.md) | 不按资源收窄受众，也没有范围。**接受**（[ADR-authn-authorization-code](../../../adr/adr-authn-authorization-code.md)） |
+| 身份令牌被截获后重放 | 身份令牌的签名、签发方、受众与期限都要核对；换出的访问令牌期限不超过 `authn.token.access-ttl`，没有刷新令牌 | [design-authn-workload](design-authn-workload.md) | 截获的身份令牌在过期之前能换多次。**接受** |
+| 签发方覆盖面过宽：同一签发方为别人的仓库签出令牌 | 每个签发方声明可接受的受众；承接与拒绝由宿主的挂钩按声明判定 | [design-authn-workload](design-authn-workload.md) | 受众写宽了、或挂钩只看签发方，别人仓库签出的令牌同样能换到账户，没有第二道防线。**接受**（[ADR-authn-workload-identity](../../../adr/adr-authn-workload-identity.md)） |
+| 伪造的身份令牌：`none`、对称算法、未知 `kid` 引起的重取风暴 | 每个签发方的算法白名单不含对称算法与 `none`；没有 `kid` 的令牌拒绝；未知 `kid` 的重取每个签发方每分钟至多一次 | [design-authn-workload](design-authn-workload.md) | 签发方轮换密钥后，限频期内签出的新令牌可能被拒 |
+
 #### 基础设施与服务端
 
 | 威胁 | 对策 | 落点 | 残余风险 |
@@ -272,10 +286,12 @@ flowchart LR
         smsvendor["短信厂商"]
         turnstile["Cloudflare Turnstile：仅在选定该机制时"]
         rs["外部资源服务器"]
+        cimd["客户端元数据文档的发布方：仅在开启自述客户端时"]
+        wli["工作负载签发方：部署者在配置里声明的"]
     end
     subgraph process["authn 所在进程"]
         gate["网关与校验后端"]
-        engine["登录引擎、会话、令牌、因素、冒充、管理面"]
+        engine["登录引擎、会话、令牌、授权码、工作负载、因素、冒充、管理面"]
         hv["人机验证：自托管人机验证码或工作量证明"]
         adm["tenant.admission"]
     end
@@ -293,6 +309,8 @@ flowchart LR
     engine -->|"发送前把证明交去校验，只接受一次"| hv
     hv -->|"仅在选定 turnstile 时经受限出站客户端"| turnstile
     rs -->|"按 JWKS 验签，自行读 imp_tenant"| engine
+    cimd -->|"名字与回跳地址，经受限出站客户端，按自述展示"| engine
+    wli -->|"发现文档与 JWKS，经受限出站客户端，验签之后才采信身份令牌"| engine
     engine -->|"权威状态，撤销依据"| db
     engine -->|"流程记录，丢失只令流程失败"| kv
     host -->|"前提：时钟、秘密、Decider、前端响应头"| engine
@@ -300,6 +318,8 @@ flowchart LR
 
 - 调用方与攻击者在同一侧：所有凭据按不可信处理，校验后端交出事实，网关复核后才盖章（见 [design-authn-gate](design-authn-gate.md)）。
 - 外部身份提供方的信任有范围：IdP 声明的多因素只在该提供方所属租户内算数；邮箱验证声明不用于解析账户或关联提供方，只用于判定需先绑定，以及与该租户预置账户的邮箱标识比对；租户 IdP 管理员只对自己租户新建的账户有登录控制权。
+- 客户端元数据文档的发布方只决定客户端的名字与回跳地址：名字只作展示并标明是自述的，回跳地址只约束这个客户端自己的授权；它取得的权能来自用户的批准（见 [design-authn-authorize](design-authn-authorize.md)）。
+- 工作负载签发方的信任有范围：只接受部署者声明的签发方与受众，签名经它公开的密钥核对；身份令牌由哪个账户承接、是否接受，由宿主的挂钩决定（见 [design-authn-workload](design-authn-workload.md)）。
 - 外部资源服务器是令牌的校验方，不是 authn 的一部分：冒充范围与密钥撤销能否对它生效，取决于它读不读 `imp_tenant` 与何时刷新 JWKS（见[部署层前提](#部署层前提)）。
 - 人机验证的机制按发送面选择：自托管的工作量证明与自托管人机验证码都在进程内校验、不经外部方，因此 `hv` 在进程内；自托管人机验证码的挑战形式由服务端在图片与可键盘操作的滑块拼图之间轮换，客户端能请求且会被采纳的只有作为无障碍替代的音频；Turnstile 由进程经受限出站客户端调用，是唯一的外部校验方。证明的有效性与一次性由提供方、它自己的存储或本模块的键值存储保证（Turnstile 的已消费令牌由本模块以摘要声明），校验失败时发送不发生（见 [design-authn-login](design-authn-login.md)、[design-authn-config](design-authn-config.md)）。
 - db 持有权威状态，丢失会放宽校验的状态都在 db；kv 只持有丢失只会让流程失败的状态（[ADR-authn-state-placement](../../../adr/adr-authn-state-placement.md)）。
@@ -440,3 +460,4 @@ flowchart LR
 | 注册验证状态的门控与未验证账户的清理 | 已实现 | `pkg/authn/login/start.go` `startAuthenticated`；`pkg/authn/invite/pipeline.go` `gateSignup`；`pkg/authn/admin/pipeline.go` `gateSignup`；`pkg/authn/impersonation/start.go` `checkSignup`；`pkg/authn/account/sweep.go` `sweepUnverified` |
 | 邮箱验证码的按地址、按账户、按来源与全局预算，收件箱别名归一，以及发送失败时的预算退还 | 已实现 | `pkg/authn/login/internal/selfservice/addidentifier.go` `(*routes).addEmail`、`reserveEmailBudgets`、`refundEmailBudgets`、`refundEmailBudget`、`emailCertifiesNotSent`、`untilNextEmailBucket`、`emailTakenByAnother`；`pkg/authn/internal/budgetalias` `Canonical`；`pkg/authn/emailcode` `(*product).SendCode`、`publishUncertain`、`(*product).CertifiesNotSent`；`pkg/authn/email.go` `ErrEmailUncertain`；`pkg/authn/login/internal/selfservice/settings.go` `(*counts).get`；`pkg/authn/login/config.go` `settingsSchema`、`emailPerAddressHourlyInDomain`、`emailPerAddressDailyInDomain`、`emailPerAccountHourlyInDomain`、`emailPerAccountDailyInDomain`、`emailPerSourceHourlyInDomain`、`emailPerSourceDailyInDomain`、`emailGlobalHourlyInDomain`；`pkg/authn/login/internal/selfservice/emailbudget_test.go`、`emailabuse_test.go`、`settings_test.go`；`pkg/authn/internal/budgetalias/budgetalias_test.go` |
 | 匿名口令重置的资格判定、一致应答、抑制记录、独立绑定与强制审计 | 已实现 | `pkg/authn/login/reset.go` `(*routes).resetEligible`、`resetRecordEligible`、`resetOpen`、`resetChannelReady`、`resetChannelAvailable`、`passwordResetStart`、`passwordResetVerify`、`passwordResetComplete`、`resetCookieName`、`setResetCookie`；`pkg/authn/login/reset_test.go` |
+| 授权码与工作负载令牌的对策 | 未实现 | — |

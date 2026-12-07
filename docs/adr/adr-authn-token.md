@@ -36,7 +36,7 @@
 
 密钥与算法成对给出，默认校验声明，`jku` 须显式开启；自带 JWKS 远程缓存。
 
-**否决**：它区别于其他库的能力是从远程抓取并缓存 JWKS，而令牌校验只用本地密钥集、从不抓取头里指向的任何地址，这项能力没有用处。当前主版本依赖一个预发布版本的 `option/v3`，上一主版本只接收常规修复，`SECURITY.md` 自述维护者人数有限，链接的模块数远多于 `go-jose`，并且与 `go-oidc` 并存仍是两套 JOSE。
+**否决**：它区别于其他库的能力是从远程抓取并缓存 JWKS。本系统签发的令牌只用本地密钥集校验，从不抓取头里指向的任何地址；外部签发方的 JWKS 由 `authn.workload` 按自己的重取规则抓取（[ADR-authn-workload-identity](adr-authn-workload-identity.md)），用不上库的远程缓存。当前主版本依赖一个预发布版本的 `option/v3`，上一主版本只接收常规修复，`SECURITY.md` 自述维护者人数有限，链接的模块数远多于 `go-jose`，并且与 `go-oidc` 并存仍是两套 JOSE。
 
 ### 刷新令牌也用 JWT，或访问令牌用不透明串加自省
 
@@ -60,7 +60,7 @@
 
 ### OAuth 范围与按资源的 `aud`；发送方约束（DPoP、mTLS）；整套 OAuth 服务端框架
 
-**否决**：当前的需求只有 JWT 认证，令牌的权能等于主体的权能，限制权能是授权模块与 `ClaimsContributor` 的事。authn 不是 OP，只需要 `client_credentials`（[REF-rfc6749](../references.md)）与 `refresh_token` 这些 grant（封闭集，见决策），整套框架（`fosite`，[REF-fosite](../references.md)、`go-oauth2`，[REF-go-oauth2](../references.md)）带入授权码、范围、同意等当前不使用的功能；这些 grant 只需要令牌端点与刷新令牌表，不需要框架的客户端注册、同意与授权码存储。发送方约束没有需求。
+**否决**：令牌的权能等于主体的权能，限制权能是授权模块与 `ClaimsContributor` 的事，范围与按资源的 `aud` 没有需求。令牌端点受理的 grant 是封闭集（见决策，[REF-rfc6749](../references.md)），整套框架（`fosite`，[REF-fosite](../references.md)、`go-oauth2`，[REF-go-oauth2](../references.md)）的客户端存储、范围策略与令牌存储要么用不上，要么与刷新令牌表和会话的撤销路径并存两套；授权码同样不用框架（[ADR-authn-authorization-code](adr-authn-authorization-code.md)）。发送方约束没有需求。
 
 ### 个人访问令牌
 
@@ -84,7 +84,7 @@
 
 - 访问令牌与刷新令牌的撤销粒度是登录会话（`sid`），撤销与会话落在同一个撤销路径上。令牌侧不设按 `jti` 的清单；账户级 `valid_after` 使该时刻之前签发的令牌一律失效。
 - 令牌的声明集不含授权相关的声明，角色、租户、权限与范围是其中的例子。宿主经 `ClaimsContributor` 追加声明时，追加的名字不得与本模块使用的保留名冲突，冲突以 `ErrReservedClaim` 拒绝；把角色放进令牌是宿主的选择，角色在令牌有效期内无法撤销是该选择的后果。
-- authn 不是 OIDC（[REF-openid-connect-core](../references.md)）的 OP：不实现授权端点与授权码授权；支持的 grant 是封闭集：`client_credentials` 与 `refresh_token`。不提供个人访问令牌。交互式脚本与应用经登录流程的 `delivery=token` 取令牌对。
+- authn 不是 OIDC（[REF-openid-connect-core](../references.md)）的 OP：不签发 ID 令牌，不提供 userinfo 端点。令牌端点受理的 grant 是封闭集：`client_credentials`、`refresh_token`、授权码（[ADR-authn-authorization-code](adr-authn-authorization-code.md)）与令牌交换（[ADR-authn-workload-identity](adr-authn-workload-identity.md)）；后两种由各自的模块在场时经 authn 内部的登记点接入，令牌端点自己不实现它们。不提供个人访问令牌。交互式脚本与应用经授权码授权或登录流程的 `delivery=token` 取令牌对。
 - `authn.token` 作为校验后端登记，只认领 `Authorization` 的 `bearer`（[REF-rfc6750](../references.md)）方案；登记的账户命名空间与能力声明见设计文档。
 
 **JOSE 桥与使用策略**
@@ -122,7 +122,7 @@
 - 重用宽限缺省关闭，即严格；宽限若开，上限由设置的取值范围约束，窗口内重复出示视为客户端重试。
 - 刷新时会话强制新读，不走缓存。消费是对“尚未被用过”这一条件的原子更新，以影响行数判胜负，不依赖 `RETURNING`。刷新不抬高保障等级：新访问令牌的 `acr` 与 `auth_time` 取自会话行。
 - 绝对期限是会话的 `expires_at`，取值规则见 design-authn-session；空闲期限在刷新令牌行上，每次轮换重置。`token` 种会话不受浏览器会话的空闲期限约束。改口令、停用账户、会话被撤销，都使整组失效，因为每次刷新都核对会话行。
-- 冒充会话与客户端凭据不签发刷新令牌。
+- 冒充会话、客户端凭据与令牌交换不签发刷新令牌。
 
 **服务账户与令牌端点**
 
@@ -130,7 +130,7 @@
 - `client_credentials` 的客户端标识是账户标识。校验失败的退避键是出示的 `client_id` 字符串，与该账户是否存在无关，应答统一为 `invalid_client`（[ADR-authn-throttling](adr-authn-throttling.md)）。服务账户不经 `Basic` 校验后端。
 - 成功时取得或创建该密钥对应的 `service` 种会话，会话的有效性随密钥，只经撤销密钥终结（[ADR-authn-account-lifecycle](adr-authn-account-lifecycle.md)）；只签发访问令牌，没有刷新令牌。这类令牌的身份是方式 `client-secret`、单因素。
 - `Tokens.Revoke` 遵循 RFC 7009（[REF-rfc7009](../references.md)），出示的令牌有效、无效或不存在都答 200，使出示者无从探测令牌的状态；依赖答不出来时答 503，不报一个没有发生的撤销。撤销只作用于出示的令牌对应的最小对象：刷新令牌撤其会话；冒充令牌结束它的冒充记录而不撤管理员的会话；`service` 种访问令牌上无操作，因为该行由同一密钥签出的全部令牌共享，按令牌撤销会连带终结其余令牌，要立即失效只能撤销密钥或前移账户的 `valid_after`。
-- 令牌端点自带客户端认证。失败应答用 RFC 6749 §5.2 的 JSON 结构，不走入口模块 `Fail` 的缺省结构：OAuth 客户端库按 `error` 字段解析，读不懂 `problem+json`（[REF-rfc9457](../references.md)）。这是对“拒绝经 `Fail` 写出”的有意例外。db 不可用答 503 `temporarily_unavailable`，不是 `invalid_grant`，客户端据此保留刷新令牌重试。
+- 令牌端点为 `client_credentials` 自带客户端认证；授权码与令牌交换不做客户端认证，理由在各自的记录里。失败应答用 RFC 6749 §5.2 的 JSON 结构，不走入口模块 `Fail` 的缺省结构：OAuth 客户端库按 `error` 字段解析，读不懂 `problem+json`（[REF-rfc9457](../references.md)）。这是对“拒绝经 `Fail` 写出”的有意例外。db 不可用答 503 `temporarily_unavailable`，不是 `invalid_grant`，客户端据此保留刷新令牌重试。
 
 ## 后果
 
@@ -149,7 +149,7 @@
 - JWT 载荷只编码不加密：令牌里的账户标识、认证方式与会话标识对持有者可读。
 - `go-jose` 披露过高危公告，版本要紧跟；下限只靠 `pkg/go.mod` 里的一条要求维持，删去它会使依赖图里 `go-oidc` 的要求把版本带回受影响的 v4.1.4。
 - 依赖图里同时存在 `go-jose` 与 `golang-jwt`（后者经 `go-webauthn` 进入）：`authn/token` 不使用后者，但它仍在图里，其公告同样需要关注。
-- 不提供个人访问令牌，也不是 OP：需要长期凭据的人工使用者没有现成的出口，只能经服务账户，或经 `delivery=token` 的登录取得会过期的令牌对。
+- 不提供个人访问令牌：需要长期凭据的人工使用者没有现成的出口，只能经服务账户，或经授权码授权与 `delivery=token` 的登录取得会过期的令牌对。
 
 ## 失效条件
 
@@ -162,4 +162,4 @@
 - 假设 `check-session=false` 不使冒充令牌失去可撤销性。守住它的测试：该开关下结束冒充后，同一冒充令牌被拒；冒充令牌打到不在准入层所守的端得 401，打到别的租户得 404。
 - 假设外部资源服务器接受“离线验签读不到撤销”。若出现要求外部资源服务器即时感知撤销的场景，需要自省端点或更短的访问令牌有效期，本记录里“不设自省”的判据随之失效。
 - 假设人工两相轮换与应急撤销的运维成本可接受。若合规要求自动轮换，或要求密钥不落在进程可读的文件里，需要 KMS 或 HSM 的签名扩展点，“密钥放文件”的判据随之失效。
-- 假设没有第三方应用需要经授权码授权取得本系统的令牌，也没有需要长寿命个人令牌的人工使用者。任何一项成立，“不是 OP、无个人访问令牌”的判据重议，选用整套 OAuth 服务端框架的评估重新开始。
+- 假设没有需要长寿命个人令牌的人工使用者。成立时，“无个人访问令牌”的判据重议。

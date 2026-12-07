@@ -175,7 +175,7 @@ type ThrottledError struct{ RetryAfter time.Duration }
 2. 否则，路径是否属于不越过权威状态的缺口：是，则按方向表里该行声明的方向。
 3. 否则拒绝：答 503，不答 200，也不答 401。
 
-接口（`Decider`、`Provisioner`、`ClaimsContributor`）返回 error 时同样按拒绝处理：不带着半份结果放行。
+接口（`Decider`、`Provisioner`、`ClaimsContributor`、`WorkloadResolver`）返回 error 时同样按拒绝处理：不带着半份结果放行。
 
 ### 补充校验的优先级
 
@@ -265,6 +265,10 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | `ErrFactorNotSeasoned` | 冒充发起、管理员重置因素与重置口令时，发起者名下没有启用已满 `sensitive-min-age` 的非短信因素 | 403 `factor-not-seasoned` |
 | `ErrSessionNotFound`、`ErrCSRF` | 会话不存在、已撤销或已过期；跨源检查不符 | 网关：401（`Denied`，成因进日志） |
 | `ErrTokenInvalid`、`ErrInvalidGrant`、`ErrRefreshReuse`、`ErrNoSigningKey`、`ErrReservedClaim` | 访问令牌不合法；刷新令牌不合法或已用；重用命中（整组已撤销）；要签发而没有签名密钥；`ClaimsContributor` 返回了保留名 | 401；令牌端点 `invalid_grant`；签发路径 503；`ErrReservedClaim` 是宿主实现的配置缺陷 |
+| `ErrClientUnknown`、`ErrRedirectMismatch` | 授权请求的客户端未登记，或自述客户端未开启、元数据文档取不到或不合规；回跳地址不在该客户端的列表里 | 不回跳：303 到同意页，片段 `client-unknown`、`redirect-uri-mismatch` |
+| `ErrInvalidTarget` | 授权码或令牌交换的 `resource` 不是受众之内的地址（[design-authn-token](design-authn-token.md)） | 授权端点回跳 `invalid_target`；令牌端点 400 `invalid_target` |
+| `ErrAuthorizeRequestInvalid`、`ErrBrowserSessionRequired` | 同意接口读不到待批准请求（过期、已决定或不存在）；同意接口的身份不是浏览器会话 | 404 `authorize-request-invalid`；403 `browser-session-required` |
+| `ErrWorkloadRejected` | 宿主的 `WorkloadResolver` 拒绝这枚身份令牌 | 令牌端点 400 `invalid_request` |
 | `ErrImpersonationRestricted`、`ErrImpersonationActive`、`ErrNotImpersonating`、`ErrImpersonationNeedsSession` | 违反冒充的硬性限制；该会话上已有未结束的冒充；结束时没有未结束的记录；调用方没有会话可绑 | 403 `impersonation-restricted`；409；404；403 `impersonation-restricted` |
 | `ErrForbidden`、`ErrAuditRequired` | `Decider` 判否；强制档动作写审计失败 | 403 `forbidden`；503 |
 | `ErrUnsupportedRegion` | 号码前缀不在放行表 | 400 `unsupported-region` |
@@ -301,6 +305,7 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | db | `authn.static` 的 Basic | 不受影响（配置里的表、进程内退避、进程内缓存） | — |
 | db | 失败退避（`Throttle`），含登录路径与匿名注册的 `signup-username` 范围 | 503，不校验；注册答 `unavailable` 而不是放过 | 拒 |
 | kv | 开始与继续登录流程、WebAuthn 仪式、匿名口令重置的记录与尝试计数 | 503；重置不发送、不校验，记录丢失只使该次重置失败 | 拒 |
+| kv | 授权请求、同意与授权码兑换 | 授权端点回跳 `temporarily_unavailable`，同意接口 503，兑换答 `temporarily_unavailable`；兑换中途改写失败时撤销刚建的会话；进行中的授权由用户重新发起 | 拒 |
 | kv | 已建立的会话、访问令牌、刷新令牌 | 不受影响（在 db） | — |
 | kv | 按来源地址的前置减负（若开；含登录与匿名注册的来源分钟预算） | 跳过该层，写 Warn 与计数 | 放：权威退避在 db 或 `Signups.Register`，上界是退避的自由次数 |
 | kv | 匿名注册的全局小时预算（若开） | 503 `unavailable`，不开户 | 拒：全局预算是这条路径唯一的全局上界 |
@@ -318,9 +323,11 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | IdP（OIDC 发现、JWKS、令牌端点，[REF-openid-connect-discovery](../../../references.md)、[REF-rfc7517](../../../references.md)） | 企业 OIDC 与社交登录 | 该 IdP 的登录 503，流程保留至到期，其他 IdP 不受影响 | 拒 |
 | 受限出站客户端拒绝的连接（目的地不是公网地址、方案不是 https、响应体超上限） | IdP 的发现文档、JWKS、元数据与 userinfo 的出站请求 | 与该 IdP 不可用一致：该 IdP 的登录 503，流程保留至到期，其他 IdP 不受影响；成因进日志，不进应答 | 拒 |
 | IdP 元数据（SAML） | 证书更新 | 不自动刷新；管理员触发的刷新失败保留上一份有效配置并记 Warn | 有界放：IdP 元数据的证书陈旧 |
+| 客户端元数据文档（经受限出站客户端） | 自述客户端的授权请求 | 取不到、超时或不合规即客户端不成立：不回跳，同意页显示 `client-unknown`；不缓存失败的结果 | 拒 |
+| 工作负载签发方的发现文档与 JWKS（经受限出站客户端） | 该签发方的令牌交换 | 令牌端点 `temporarily_unavailable`，其他签发方不受影响；未知 `kid` 的重取按签发方限频，限频期内拒绝 | 拒 |
 | 签名密钥文件 | 签发 | 没有签名密钥则 503；验证用启动时已装入内存的密钥集，不依赖运行期读文件 | 拒 |
 | `db` 根密钥缺失 | 加密列读写 | 503；启动期自检已拦 | 拒 |
-| `Decider`、`Provisioner`、`ClaimsContributor` 返回 error | 管理面、冒充、首登开户、令牌签发 | 503，不带着半份结果放行 | 拒 |
+| `Decider`、`Provisioner`、`ClaimsContributor`、`WorkloadResolver` 返回 error | 管理面、冒充、首登开户、令牌签发、令牌交换 | 503，不带着半份结果放行；令牌交换答 `temporarily_unavailable` | 拒 |
 
 ### 没答与答了拒绝
 
@@ -410,3 +417,4 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | 人机验证的问题码 `human-verification-required` 与运行时映射 | 已实现 | `pkg/authn/internal/mount/problem.go` `CodeHumanVerificationRequired`、`statusOf`、`Forbidden`；`pkg/authn/login/routes.go` `(*routes).fail`；`pkg/authn/login/internal/selfservice/call.go` `(*routes).fail` |
 | 匿名口令重置的问题码 `password-reset-closed`、`password-reset-unavailable` 与运行时映射 | 已实现 | `pkg/authn/internal/mount/problem.go` `CodePasswordResetClosed`、`CodePasswordResetUnavailable`；`pkg/authn/login/reset.go` `(*routes).resetOpen`、`passwordResetStart`、`passwordResetCurrent`、`passwordResetVerify`、`passwordResetComplete`；`pkg/authn/internal/mount/problem_test.go`；`pkg/authn/login/reset_test.go` |
 | 删除用户名标识的 `ErrUsernameImmutable` 与 409 `username-immutable` 映射 | 已实现 | `pkg/authn/errors.go` `ErrUsernameImmutable`；`pkg/authn/internal/mount/problem.go` `CodeUsernameImmutable`、`statusOf`；`pkg/authn/admin/pipeline.go` `(*product).answer`；`pkg/authn/login/internal/selfservice/call.go` `(*routes).fail`；`pkg/authn/account/errors.go` `domainErrors` |
+| 授权码与令牌交换的哨兵 `ErrClientUnknown`、`ErrRedirectMismatch`、`ErrInvalidTarget`、`ErrAuthorizeRequestInvalid`、`ErrBrowserSessionRequired`、`ErrWorkloadRejected`，问题码 `authorize-request-invalid`、`browser-session-required`，以及 kv、客户端元数据文档、签发方元数据与 `WorkloadResolver` 的方向 | 未实现 | — |

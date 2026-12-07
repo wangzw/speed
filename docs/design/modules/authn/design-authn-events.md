@@ -91,6 +91,8 @@
 | `assurance` | `authn.login.succeeded` | 保障等级的字符串形式，不用数值 |
 | `scope` | `authn.throttle.engaged` | `identifier`、`account`、`factor`、`phone`、`client`、`signup-username`，与 `authn.throttle.engagements` 的 `scope` 同一集合 |
 
+**授权码与令牌交换的写行。** `authn.authorize.decide` 写在同意接口上，`actor` 是批准或拒绝的用户，明细带 `sid`。`authn.authorize.code-reuse` 与 `authn.workload.exchange` 写在令牌端点上，那是豁免路由，`actor` 为空：前者的明细带 `client_id`，后者的明细在签发方与主体校验过之后带 `issuer` 与 `subject`。`authn.workload.exchange` 的结果除 `success` 外是被拒的类别：`issuer` 是签发方未声明，`token` 是身份令牌的签名、受众、期限或主体不合格，`rejected` 是宿主的挂钩拒绝，`account` 是交回的账户不是启用的服务账户；签发方不可达与依赖故障不写行。
+
 `reason_class` 是类别名，不是自由文本；它的取值是下列封闭集合，调用方传入的 `reason` 取自这个集合，集合外的值不得传入。
 
 | 取值 | 含义 |
@@ -104,6 +106,8 @@
 | `account-disabled` | 账户被停用 |
 | `account-deleted` | 账户被删除 |
 | `evicted` | 超出每账户会话上限，最久未使用的会话被撤销 |
+| `code-reuse` | 同一授权码再次兑换，首次兑换建立的会话撤销 |
+| `issue-failed` | 会话建成之后令牌没有签出，刚建的会话撤销 |
 | `throttled` | 失败退避开始：一个键越过自由次数而进入等待；只出现在退避那一行日志，不进事件载荷与审计明细 |
 | `invitation-membership-inactive` | 接受时被邀请人的成员关系已停用，待接受邀请被撤销 |
 | `invitation-tenant-deleted` | 接受时租户已删除，待接受邀请被撤销 |
@@ -138,7 +142,7 @@
 - 匿名注册没有身份：成功时以新账户标识作 `actor`，与登录引擎同一做法，派生的上下文只交给这一次 `Record`；失败时 `actor` 为空。注册的审计行不带邮箱明文与验证码。
 - 匿名口令重置的 `attempted`、`success` 与 `denied` 行都以被重置的账户标识作 `actor`，派生的上下文只交给这一次 `Record`；每行的明细带 `channel` 与 `action_id`。不合格与抑制目标不写审计行。审计行不带邮箱、手机、验证码、新旧口令与重置令牌。
 
-**明细键名**是下列封闭集合：`method`、`delivery`、`reason_class`、`sid`、`peer`、`identifier_mac`、`factor_id`、`kind`、`scope`、`by`、`channel`、`tenant`、`change`、`provider`、`ttl_seconds`、`parent_sid`、`secret_id`、`source`、`on_behalf_of`、`impersonation_scope`、`session`、`grant_id`、`action_id`、`role`、`invited_by`。明细键名不得取的名字有两部分：[design-audit](../audit/design-audit.md) 的审计敏感闭集，以及下列禁用名的封闭集合：`code`、`otp`、`refresh_token`、`id_token`、`assertion`、`state`。值只放标识、枚举、计数与密钥摘要的前缀：
+**明细键名**是下列封闭集合：`method`、`delivery`、`reason_class`、`sid`、`peer`、`identifier_mac`、`factor_id`、`kind`、`scope`、`by`、`channel`、`tenant`、`change`、`provider`、`ttl_seconds`、`parent_sid`、`secret_id`、`source`、`on_behalf_of`、`impersonation_scope`、`session`、`grant_id`、`action_id`、`role`、`invited_by`、`client_id`、`issuer`、`subject`。明细键名不得取的名字有两部分：[design-audit](../audit/design-audit.md) 的审计敏感闭集，以及下列禁用名的封闭集合：`code`、`otp`、`refresh_token`、`id_token`、`assertion`、`state`。值只放标识、枚举、计数与密钥摘要的前缀：
 
 - `identifier_mac` 是保留键，本实现不写它：带密钥的摘要的前 16 个十六进制字符原本用来关联同一标识的多次失败而不存标识，本实现不写任何标识值。
 - `grant_id` 是冒充开始的动作标识，在 `Decide` 通过之后、审计写入之前预先生成。
@@ -168,6 +172,9 @@
 | `authn.impersonation.start` | 目标账户标识 | `granted`、`denied`、`failed` | 强制；`Purpose` 是理由 |
 | `authn.impersonation.end`、`authn.impersonation.revoke` | 目标账户标识 | `success` | 尽力；结束总是允许 |
 | `authn.token.refresh-reuse` | 会话标识 | `detected` | 尽力 |
+| `authn.authorize.decide` | 客户端标识 | `approved`、`denied` | 尽力 |
+| `authn.authorize.code-reuse` | 首次兑换建立的会话标识 | `detected` | 尽力 |
+| `authn.workload.exchange` | 承接的服务账户标识（挂钩交回之前被拒时为空） | `success`、`issuer`、`token`、`rejected`、`account` | 尽力 |
 | `authn.sso.reject` | IdP 标识 | `signature`、`audience`、`time`、`replay`、`in-response-to`、`issuer`、`destination`、`other` | 尽力 |
 
 **邀请的写行都带 `action_id` 与 `tenant`，签发另带 `role`，接受另带 `role` 与 `invited_by`。** `authn.invitation.issue`、`authn.invitation.accept`、`authn.invitation.resend`、`authn.invitation.revoke` 与 `authn.invitation.deliver` 的对象都是邀请标识。签发带角色时明细写 `role`，邀请没有角色时不写这个键；接受写实际绑定角色，有就写，并写邀请人的账户标识。接受结算的三处系统撤销——接受遇到已停用的成员关系、接受遇到已删除的租户、接受时角色复核失败——各写一条尽力档撤销行，明细在 `action_id` 与 `tenant` 之外带 `reason_class`，取上表对应的 `invitation-*` 类别；这些行的 `actor` 是正在接受邀请的账户，即请求上下文的责任键，不是邀请人或管理员。强制档的成功行与通知失败的尽力档行在明细里带 `action_id` 与 `tenant`；动作失败时补写的行明细只带 `action_id`，以它关联同一次动作的成功行。明细都不带地址与令牌。
@@ -254,7 +261,7 @@
 | `authn.password.reset.operations` | `{operation}` | `operation`：`send`、`verify`、`complete`；`channel`：`email`、`sms`；`outcome`：`sent`、`suppressed`、`verified`、`completed`、`failed`、`throttled`、`unavailable` |
 | `authn.mfa.verifications` | `{verification}` | `factor`：`totp`、`sms`、`webauthn`；`outcome`：`ok`、`bad`、`replay`、`throttled`、`unavailable` |
 | `authn.session.operations` | `{operation}` | `operation`：`created`、`elevated`、`revoked`、`revoked-all`、`purged` |
-| `authn.token.operations` | `{operation}` | `operation`：`issued`、`refreshed`、`revoked`、`client-credentials`；`outcome`：`ok`、`invalid`、`reuse-detected`、`unavailable` |
+| `authn.token.operations` | `{operation}` | `operation`：`issued`、`refreshed`、`revoked`、`client-credentials`、`authorization-code`、`token-exchange`；`outcome`：`ok`、`invalid`、`reuse-detected`、`unavailable` |
 | `authn.throttle.engagements` | `{engagement}` | `scope`：`identifier`、`account`、`factor`、`phone`、`client`、`signup-username` |
 | `authn.sms.sends` | `{message}` | `outcome`：`sent`、`uncertain`、`throttled`、`rejected`、`unroutable`（当前部署无法送到这个目的地，确定失败）、`not-sendable`（模板被禁用或审核未过，未发）、`unsupported-region`、`budget-exhausted`、`suppressed`（号码未登记且注册关闭，未发）、`dropped`（队列满） |
 | `authn.sms.budget.utilization`（仪表） | `{ratio}` | `channel`：`authn`；`purpose`：`login`、`mfa`、`enroll`、`reset`、`shared`；`dimension`：`ceiling`、`phone`、`source`、`source-distinct`、`source-attempt`、`global`、`global-attempt`、`account` |
@@ -470,5 +477,6 @@ audit.Entry{
 | 审计动作 `authn.password.reset` 与匿名口令重置的 `attempted`、`success`、`denied` 行 | 已实现 | `pkg/authn/login/reset.go` `actionPasswordReset`、`(*routes).passwordResetComplete`；`pkg/authn/login/reset_test.go` |
 | 指标 `authn.password.reset.operations` | 已实现 | `pkg/authn/login/metrics.go` `resetOpsInstrument`、`resetOperation`；`pkg/authn/login/reset.go` 的发送、核验与完成路径 |
 | 匿名注册的尽力档审计 `authn.signup` | 已实现 | `pkg/authn/login/signup_audit.go` `(*routes).auditSignup`、`signupAuditOutcome`；`pkg/authn/login/register.go` `(*routes).register`、`(*routes).failRegister`、`(*routes).signupSourceAllow`、`(*routes).signupGlobalAllow`；`pkg/authn/login/metrics.go` `newMeters`、`meters.auditFailed` |
+| 授权码与令牌交换的审计动作、明细键 `client_id`、`issuer`、`subject`，`reason_class` 的 `code-reuse` 与 `issue-failed`，指标的 `authorization-code` 与 `token-exchange` | 未实现 | — |
 
 事件、审计与指标在各模块里的发出点，随各模块的实现状态由 [design-authn-session](design-authn-session.md) 等文档承载。

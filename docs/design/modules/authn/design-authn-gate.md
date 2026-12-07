@@ -535,9 +535,9 @@ sequenceDiagram
 |---|---|
 | 键 | 匹配 `^[a-z0-9][a-z0-9._-]{0,63}$`。保留前缀 `idp.`（只由登录引擎按 IdP 的属性映射写入）与 `authn.`（留给 authn 内部）不在盖章处判定：网关分不出 authn 自己的后端与宿主自写的后端，也不知道一个后端交出的 `idp.*` 键是否真出自映射，所以保留前缀由写属性的一方保证，账户上由管理员或宿主设置的属性不得使用 `idp.` 与 `authn.` 前缀，由账户的写入接口拒绝 |
 | 条数与大小 | 至多 32 项，键与值合计至多 4 KiB；值为合法 UTF-8、无控制字符、至多 256 字节 |
-| 分项上限 | 账户属性至多 24 项、键与值合计至多 2 KiB；会话载荷里的 `idp.*` 至多 8 项，键（含前缀）至多 32 字节、值至多 128 字节。分项上限保证各来源合并后不超过盖章处的界限（条数 24 + 8 = 32；大小最坏 2 KiB + 8 × (32 + 128) 字节 = 3328 字节，在 4 KiB 之内），盖章处的检查只是纵深；登录引擎写入 `idp.*`、会话写载荷都按本行的数，两处不另立数字 |
+| 分项上限 | 账户属性至多 24 项、键与值合计至多 2 KiB；会话载荷里的 `idp.*` 至多 8 项，键（含前缀）至多 32 字节、值至多 128 字节；会话载荷里的 `authn.workload.*` 至多 8 项，键（含前缀）至多 48 字节、值至多 128 字节。一行会话的载荷只带其中一类：`workload` 种会话不经外部身份提供方登录。分项上限保证各来源合并后不超过盖章处的界限（条数 24 + 8 = 32；大小最坏 2 KiB + 8 × (48 + 128) 字节 = 3456 字节，在 4 KiB 之内），盖章处的检查只是纵深；登录引擎写入 `idp.*`、工作负载模块写入 `authn.workload.*`、会话写载荷都按本行的数，各处不另立数字 |
 | 拷贝 | 盖章时深拷贝；`Attributes()` 每次返回副本；没有写入口 |
-| 来源 | 账户属性（经账户快照读）并上登录会话里记下的 `idp.*`（该次登录的属性映射结果，随会话终结，不写入账户） |
+| 来源 | 账户属性（经账户快照读）并上会话载荷里记下的属性：登录会话的 `idp.*`（该次登录的属性映射结果），或 `workload` 种会话的 `authn.workload.*`（宿主挂钩交回的事实）；两者都随会话终结，不写入账户 |
 
 属性集是独立的袋子，键不得与类型化字段竞争：认证方式、等级、会话、冒充范围、提供方只经类型化字段传递。
 
@@ -709,6 +709,7 @@ sequenceDiagram
 | 校验后端接口：`Accepts`、`Credential` 的 `Cookie` 与 `Peer`、`Verify` 去掉主体入参、`Challenger`、`CookieClearer` | 已实现 | `pkg/authn/authn.go` |
 | 按载体分派表与准入条件、cookie 凭据来源、浏览器可能自己附带的载体的跨源检查、被认领 cookie 并存时的整体拒绝 | 已实现 | `pkg/authn/gate/dispatch.go` `buildDispatch`、`admitBackend`；`pkg/authn/gate/serve.go` `credentialOf`、`identify`、`scriptWrittenScheme`、`attachedByBrowser`；`pkg/authn/gate/gate.go` `newGateway`；`pkg/authn/internal/mount/origin.go` `Origin`、`TrustedOrigins`、`CrossOrigin`；`pkg/authn/mount/mounter.go` |
 | 出口检查：账户命名空间核对、能力声明核对、`Principal` 的结构与属性集界限、盖章 | 已实现 | `pkg/authn/gate/exitcheck.go` `checkPrincipal`；`pkg/authn/gate/dispatch.go` `inNamespace`；`pkg/authn/gate/serve.go` `identify` |
+| 会话载荷里 `authn.workload.*` 的分项上限 | 未实现 | — |
 | 冒充范围核对与 `ScopeGuard` 的可选取用 | 已实现 | `pkg/authn/gate/serve.go` `impersonationAdmitted`；`pkg/authn/gate/gate.go` `wire` |
 | `endpoints` 缺省守全部端（`Router.Endpoints()` 展开、`*`、空清单与混写的 `ErrInvalidConfig`） | 已实现 | `pkg/authn/gate/gate.go` `expandGuarded`；`pkg/authn/gate/config.go` `checkEndpoints` |
 | 入口模块的端枚举与保留端名 `*` | 已实现 | `pkg/http/router.go` `(*router).Endpoints`；`pkg/http/config.go` `reservedEndpointName` |

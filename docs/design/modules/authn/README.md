@@ -1,6 +1,6 @@
 # 认证
 
-认证功能的文档索引。主文档给出职责边界、模块清单与依赖、身份与判决的结构、状态放置与链上次序；网关、账户、登录、会话、令牌、多因素、短信、企业 SSO、冒充、管理面、邀请、用户档案及各项横切主题各一份子模块文档。
+认证功能的文档索引。主文档给出职责边界、模块清单与依赖、身份与判决的结构、状态放置与链上次序；网关、账户、登录、会话、令牌、授权码、工作负载、多因素、短信、企业 SSO、冒充、管理面、邀请、用户档案及各项横切主题各一份子模块文档。
 
 ## 索引
 
@@ -12,8 +12,10 @@
 | [authn-login](design-authn-login.md) | 登录：引擎与流程记录、登录方式的接口、口令（用户名或选作登录方式的已验证邮箱）、社交与微信方式、认证前的失败退避 |
 | [authn-sms](design-authn-sms.md) | 短信验证码：挑战状态机、发送预算与尝试上限、发送方接口 |
 | [authn-mfa](design-authn-mfa.md) | 多因素：因素登记簿、第二因素的策略判定、因素的登记与校验编排、保障等级的合成 |
-| [authn-session](design-authn-session.md) | 登录会话：浏览器、令牌、服务三种会话的存放与期限、cookie 与 CSRF、撤销接口 |
-| [authn-token](design-authn-token.md) | 令牌与服务账户：JWT（[REF-rfc7519](../../../references.md)）访问令牌、不透明刷新令牌、签名密钥与 JWKS（[REF-rfc7517](../../../references.md)）、令牌端点 |
+| [authn-session](design-authn-session.md) | 登录会话：各种类会话的存放与期限、cookie 与 CSRF、撤销接口 |
+| [authn-token](design-authn-token.md) | 令牌与服务账户：JWT（[REF-rfc7519](../../../references.md)）访问令牌、不透明刷新令牌、签名密钥与 JWKS（[REF-rfc7517](../../../references.md)）、令牌端点与 grant 登记点 |
+| [authn-authorize](design-authn-authorize.md) | 授权码：授权端点、同意接口、客户端的登记与元数据文档、授权码的兑换、两份 well-known 元数据 |
+| [authn-workload](design-authn-workload.md) | 工作负载身份：签发方的声明与密钥、令牌交换、宿主的承接挂钩 |
 | [authn-sso](design-authn-sso.md) | 企业单点登录：租户自有身份提供方的登记、邮箱域所有权与发现、SAML（[REF-saml2](../../../references.md)）与企业 OIDC（[REF-openid-connect-core](../../../references.md)）的校验 |
 | [authn-impersonation](design-authn-impersonation.md) | 冒充：有期限的冒充记录、结构性限制、有效性判定、审计先于动作 |
 | [authn-admin](design-authn-admin.md) | 对授权的承诺：判定接口、管理面模块、自助范围的判据、403 的收窄 |
@@ -28,19 +30,21 @@
 
 | 子模块 | 状态 |
 |---|---|
-| [authn-gate](design-authn-gate.md) | 已实现 |
+| [authn-gate](design-authn-gate.md) | 部分实现 |
 | [authn-account](design-authn-account.md) | 部分实现 |
 | [authn-login](design-authn-login.md) | 部分实现 |
 | [authn-sms](design-authn-sms.md) | 已实现 |
 | [authn-mfa](design-authn-mfa.md) | 已实现 |
-| [authn-session](design-authn-session.md) | 已实现 |
-| [authn-token](design-authn-token.md) | 已实现 |
+| [authn-session](design-authn-session.md) | 部分实现 |
+| [authn-token](design-authn-token.md) | 部分实现 |
+| [authn-authorize](design-authn-authorize.md) | 未实现 |
+| [authn-workload](design-authn-workload.md) | 未实现 |
 | [authn-sso](design-authn-sso.md) | 已实现 |
 | [authn-impersonation](design-authn-impersonation.md) | 部分实现 |
 | [authn-admin](design-authn-admin.md) | 部分实现 |
-| [authn-config](design-authn-config.md) | 已实现 |
-| [authn-events](design-authn-events.md) | 已实现 |
-| [authn-failure](design-authn-failure.md) | 已实现 |
-| [authn-threats](design-authn-threats.md) | 已实现 |
+| [authn-config](design-authn-config.md) | 部分实现 |
+| [authn-events](design-authn-events.md) | 部分实现 |
+| [authn-failure](design-authn-failure.md) | 部分实现 |
+| [authn-threats](design-authn-threats.md) | 部分实现 |
 | [authn-invite](design-authn-invite.md) | 部分实现 |
 | [authn-profile](design-authn-profile.md) | 部分实现 |
