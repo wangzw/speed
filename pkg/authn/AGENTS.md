@@ -76,17 +76,22 @@ field comments before writing a backend.
   fixtures included. `deps_test.go` holds the import lines of the root package
   and of those four.
 - **The sub-bounds of an attribute set are declared once, in
-  `internal/model/bounds.go`.** An identity's attributes come from two writers:
-  the account module, which stores the host-writable set, and the login engine,
-  which puts the `idp.*` entries of one login into the session payload. Each is
-  held to bounds of its own, and the two together to less than the totals the
-  gateway stamps; the account module holds its set to `CheckAccountAttributes`,
-  the session module holds a session payload to `CheckIDPAttributes` and cuts the
-  client fields with `TruncateUTF8`, and the login engine writes its `idp.*`
-  snapshot to the model's own numbers (`SessionIDPAttributesMax`,
-  `SessionIDPKeyMax`, `SessionIDPValueMax`), cutting each value at a character
-  boundary to the value bound; none of the three writes a number of its own. A
-  set the checks refuse is `ErrInvalidArgument`. The totals are the gateway's,
+  `internal/model/bounds.go`.** An identity's attributes come from the account
+  module, which stores the host-writable set, and from a session payload, which
+  carries either the login engine's `idp.*` entries of one login or a workload
+  exchange's `authn.workload.*` facts, never both. Each writer is
+  held to bounds of its own, and the account set together with either payload
+  set to less than the totals the gateway stamps; the account module holds its
+  set to `CheckAccountAttributes`, the session module holds the payload to
+  `CheckIDPAttributes` or `CheckWorkloadAttributes` by kind and cuts the client
+  fields with `TruncateUTF8`, and the login engine writes its `idp.*` snapshot
+  to the model's own numbers (`SessionIDPAttributesMax`, `SessionIDPKeyMax`,
+  `SessionIDPValueMax`), cutting each value at a character boundary to the value
+  bound. A workload exchange writes its names under `ReservedPrefixWorkload`
+  within `SessionWorkloadAttributesMax`, `SessionWorkloadKeyMax` and
+  `SessionWorkloadValueMax`, and the session store refuses what is over. None of
+  the writers states a number of its own. A set the checks refuse is
+  `ErrInvalidArgument`. The totals are the gateway's,
   kept in `gate/exitcheck.go`, and `gate/attribute_bounds_test.go` holds them
   equal to the model's copy and puts the largest set of each writer, merged, to
   the exit check.

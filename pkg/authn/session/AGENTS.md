@@ -2,8 +2,9 @@
 
 The session module: the login sessions of the identity system. A browser
 session is a cookie, a token session stands behind an access token and a
-refresh token, and a service session is one row per service-account secret.
-The three share one table, `authn_sessions`, and one revocation surface.
+refresh token, a service session is one row per service-account secret, and a
+workload session is one row per token exchange. They share one table,
+`authn_sessions`, and one revocation surface.
 
 The module is the only place the session cookie is named, written, cleared
 and read. It delivers the session store (`authn.Sessions`, exclusively), a
@@ -50,8 +51,9 @@ The API is the package's godoc.
   the cookie is left for the browser to send again; a cookie that does not
   hold is `Denied` and the gateway clears it. A cache entry the idle period
   ran out of, and an entry past `check-ttl`, are both re-read.
-- **The table is this module's.** `migrations/{postgres,sqlite}` hold the one
-  migration that creates `authn_sessions`; `Start` probes the table and
+- **The table is this module's.** `migrations/{postgres,sqlite}` hold the
+  migrations that create `authn_sessions` and widen its kind check; `Start`
+  probes the table and
   fails with `ErrNotMigrated` when it is absent, because `New` does not touch
   it (on a first start it is not there until the migration runs). Rows carry
   no foreign key; every time in them is UTC, and a read normalises the zone.
@@ -96,14 +98,19 @@ The API is the package's godoc.
   reader of the table** belongs in this module only as a deliberate change,
   because the periods, the validity judgement and the revocation surface are
   settled here.
-- **A bound tenant is a payload fact of a token session, never of a browser
-  session.** It is stored under `bound_tenant`; `Create` refuses
-  with `ErrInvalidArgument` a browser session that names one, a session whose
-  methods include `client-secret` that names one, and a value that
-  is not tenant-shaped: a service credential is never bound; `Status` and
-  `StatusFresh` fill `SessionStatus.BoundTenant` from it; an inactive status
-  carries it empty; a stored browser row whose payload names one is corrupt and
-  authenticates nobody; the listing and `SessionInfo` do not show it.
+- **A workload row is outside the self-service surface.** It is not listed, it
+  is not among the rows `RevocableSessions` and `RevokeAccount` end, and it
+  takes no `max-per-account` slot; it ends at its absolute period alone, which
+  `Create` holds to an hour, and the sweep deletes it by `expires_at`. Its
+  payload carries `authn.workload.*` entries and no `idp.*`.
+- **A bound tenant is a payload fact of a token or workload session, never of
+  a browser session.** It is stored under `bound_tenant`; `Create` refuses with
+  `ErrInvalidArgument` a browser session that names one, a session whose methods
+  include `client-secret` that names one, and a value that is not tenant-shaped:
+  a service credential is never bound; `Status` and `StatusFresh` fill
+  `SessionStatus.BoundTenant` from it; an inactive status carries it empty; a
+  stored browser row whose payload names one is corrupt and authenticates
+  nobody; the listing and `SessionInfo` do not show it.
 - **A setting moved toward more lenient is visible after the fact, never
   blocked.** The subscription to `settings.changed` writes a `Warn` and a
   best-effort `authn.settings.relaxed` audit row naming the key and the

@@ -3,13 +3,18 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/event"
 )
 
@@ -66,6 +71,12 @@ func TestCreateRefusesWhatASessionIsNotMadeFrom(t *testing.T) {
 		"no method":                func(in *authn.NewSession) { in.Methods = nil },
 		"a method twice":           func(in *authn.NewSession) { in.Methods = []authn.Method{authn.MethodSMS, authn.MethodSMS} },
 		"a method outside the set": func(in *authn.NewSession) { in.Methods = []authn.Method{"telepathy"} },
+		"the workload method on a browser session": func(in *authn.NewSession) {
+			in.Methods = []authn.Method{authn.MethodWorkload}
+		},
+		"the workload method on a token session": func(in *authn.NewSession) {
+			in.Kind, in.Methods = authn.SessionToken, []authn.Method{authn.MethodWorkload}
+		},
 		"too many methods": func(in *authn.NewSession) {
 			in.Methods = []authn.Method{
 				authn.MethodPassword, authn.MethodSMS, authn.MethodTOTP, authn.MethodWebAuthn,
@@ -1118,4 +1129,435 @@ func TestALiveRowWhoseAbsolutePeriodEndsExactlyNowIsNotListed(t *testing.T) {
 	if len(live) != 0 {
 		t.Errorf("a row whose absolute period ends exactly now is listed: %+v", live)
 	}
+}
+
+// applyMigrationFile runs one of the module's migration files for the fixture's
+// dialect, statement by statement.
+func applyMigrationFile(t testing.TB, handle *gorm.DB, dialect db.Dialect, name string) {
+	t.Helper()
+	body, err := fs.ReadFile(migrationsFS, string(dialect)+"/"+name)
+	if err != nil {
+		t.Fatalf("reading %s: %v", name, err)
+	}
+	for statement := range strings.SplitSeq(string(body), ";") {
+		if strings.TrimSpace(statement) == "" {
+			continue
+		}
+		if err := handle.Exec(statement).Error; err != nil {
+			t.Fatalf("applying %s: %v", name, err)
+		}
+	}
+}
+
+// applyWorkloadKindMigration widens the fixture's table to admit the workload
+// kind, the way the module's second migration does.
+func applyWorkloadKindMigration(t *testing.T, f *fixture) {
+	t.Helper()
+	applyMigrationFile(t, f.p.handle, f.d.dialect, "0002_workload_kind.sql")
+}
+
+// hasIndex reports whether the fixture's table still carries the named index.
+func (f *fixture) hasIndex(name string) bool {
+	f.t.Helper()
+	var n int64
+	var err error
+	switch f.d.dialect {
+	case db.Postgres:
+		err = f.p.handle.Raw("SELECT COUNT(*) FROM pg_indexes WHERE tablename = 'authn_sessions' AND indexname = ?",
+			name).Scan(&n).Error
+	default:
+		err = f.p.handle.Raw("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?",
+			name).Scan(&n).Error
+	}
+	if err != nil {
+		f.t.Fatalf("looking up the index %s: %v", name, err)
+	}
+	return n > 0
+}
+
+// rewritePayload changes a session's stored payload through the test's own
+// encoding, as a store that wrote something else would.
+func rewritePayload(t *testing.T, f *fixture, id authn.SessionID, mutate func(*payload)) {
+	t.Helper()
+	row := f.row(id)
+	pl, ok, err := decodePayload([]byte(row.Data))
+	if err != nil || !ok {
+		t.Fatalf("reading the payload of %s: read %v, error %v", id, ok, err)
+	}
+	mutate(&pl)
+	blob, err := encodePayload(pl)
+	if err != nil {
+		t.Fatalf("encoding the payload of %s: %v", id, err)
+	}
+	f.exec("UPDATE "+tableName+" SET data = ? WHERE id = ?", string(blob), string(id))
+}
+
+func newWorkload(account authn.AccountID) authn.NewSession {
+	return authn.NewSession{
+		Account:     account,
+		Kind:        authn.SessionWorkload,
+		Methods:     []authn.Method{authn.MethodWorkload},
+		Assurance:   authn.AssuranceSingle,
+		AuthTime:    epoch,
+		Attributes:  map[string]string{"authn.workload.job": "42"},
+		BoundTenant: "tenant-a",
+		Client:      authn.ClientInfo{IP: "192.0.2.7", UserAgent: "test-agent"},
+		AbsoluteTTL: time.Hour,
+	}
+}
+
+// TestAWorkloadSessionCarriesItsFacts creates a workload session and reads its
+// methods, assurance, authentication time, attributes, bound tenant and period
+// back from the store.
+func TestAWorkloadSessionCarriesItsFacts(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, d dialectCase) {
+		f := newFixture(t, d)
+		applyWorkloadKindMigration(t, f)
+		f.accounts.add(alice, nil)
+
+		issued := f.create(newWorkload(alice))
+		if issued.Token != "" {
+			t.Errorf("a workload session handed over the token %q, want none", issued.Token)
+		}
+		if !issued.ExpiresAt.Equal(epoch.Add(time.Hour)) {
+			t.Errorf("the workload session expires at %v, want %v", issued.ExpiresAt, epoch.Add(time.Hour))
+		}
+		row := f.row(issued.ID)
+		if row.Kind != string(authn.SessionWorkload) {
+			t.Errorf("the row kind is %q, want workload", row.Kind)
+		}
+		if row.IdleExpiresAt.Valid {
+			t.Error("a workload row carries an idle period")
+		}
+
+		st := f.status(issued.ID)
+		if !st.Active {
+			t.Fatal("a fresh workload session is inactive")
+		}
+		if st.Kind != authn.SessionWorkload {
+			t.Errorf("the status kind is %q, want workload", st.Kind)
+		}
+		if len(st.Methods) != 1 || st.Methods[0] != authn.MethodWorkload {
+			t.Errorf("the methods are %v, want [workload]", st.Methods)
+		}
+		if st.Assurance != authn.AssuranceSingle {
+			t.Errorf("the assurance is %v, want single", st.Assurance)
+		}
+		if !st.AuthTime.Equal(epoch) {
+			t.Errorf("the authentication time is %v, want %v", st.AuthTime, epoch)
+		}
+		if st.BoundTenant != "tenant-a" {
+			t.Errorf("the bound tenant is %q, want tenant-a", st.BoundTenant)
+		}
+		if st.Attributes["authn.workload.job"] != "42" {
+			t.Errorf("the attributes are %v, want the workload job 42", st.Attributes)
+		}
+		if !st.ExpiresAt.Equal(epoch.Add(time.Hour)) {
+			t.Errorf("the status expiry is %v, want %v", st.ExpiresAt, epoch.Add(time.Hour))
+		}
+	})
+}
+
+// TestCreateRefusesWhatAWorkloadSessionIsNotMadeFrom holds Create to the rules
+// of the workload kind: the workload method alone, a single factor, a positive
+// period of at most an hour, workload attributes within the bounds and a
+// well-formed bound tenant.
+func TestCreateRefusesWhatAWorkloadSessionIsNotMadeFrom(t *testing.T) {
+	f := newFixture(t, dialects[0])
+	applyWorkloadKindMigration(t, f)
+	f.accounts.add(alice, nil)
+	bad := map[string]func(*authn.NewSession){
+		"no period":             func(in *authn.NewSession) { in.AbsoluteTTL = 0 },
+		"a period over an hour": func(in *authn.NewSession) { in.AbsoluteTTL = time.Hour + time.Second },
+		"a negative period":     func(in *authn.NewSession) { in.AbsoluteTTL = -time.Second },
+		"another method":        func(in *authn.NewSession) { in.Methods = []authn.Method{authn.MethodPassword} },
+		"the workload method beside another": func(in *authn.NewSession) {
+			in.Methods = []authn.Method{authn.MethodWorkload, authn.MethodPassword}
+		},
+		"a multi-factor level": func(in *authn.NewSession) { in.Assurance = authn.AssuranceMulti },
+		"an idp attribute on a workload session": func(in *authn.NewSession) {
+			in.Attributes = map[string]string{"idp.dept": "eng"}
+		},
+		"a workload attribute without its prefix": func(in *authn.NewSession) {
+			in.Attributes = map[string]string{"job": "42"}
+		},
+		"too many workload attributes": func(in *authn.NewSession) {
+			m := make(map[string]string, authn.SessionWorkloadAttributesMax+1)
+			for i := 0; i <= authn.SessionWorkloadAttributesMax; i++ {
+				m[fmt.Sprintf("authn.workload.k%d", i)] = "v"
+			}
+			in.Attributes = m
+		},
+		"a workload attribute value over the bound": func(in *authn.NewSession) {
+			in.Attributes = map[string]string{"authn.workload.job": strings.Repeat("x", authn.SessionWorkloadValueMax+1)}
+		},
+		"a malformed bound tenant": func(in *authn.NewSession) { in.BoundTenant = "a b" },
+	}
+	for name, mutate := range bad {
+		t.Run(name, func(t *testing.T) {
+			in := newWorkload(alice)
+			mutate(&in)
+			if _, err := f.p.Create(context.Background(), in); !errors.Is(err, authn.ErrInvalidArgument) {
+				t.Errorf("Create = %v, want ErrInvalidArgument", err)
+			}
+			if n := f.count(alice); n != 0 {
+				t.Errorf("a refused workload session left %d rows", n)
+			}
+		})
+	}
+}
+
+// TestAMethodTheKindCannotCarryIsRefusedOnEveryWrite holds Elevate to the same
+// per-kind method rule Create applies, and refuses a workload session a step-up
+// or an impersonation record the way a service session is refused. The row is
+// unchanged in every case.
+func TestAMethodTheKindCannotCarryIsRefusedOnEveryWrite(t *testing.T) {
+	f := newFixture(t, dialects[0])
+	applyWorkloadKindMigration(t, f)
+	f.accounts.add(alice, nil)
+	ctx := context.Background()
+	stepUp := func(methods ...authn.Method) authn.Elevation {
+		return authn.Elevation{Methods: methods, Assurance: authn.AssuranceSingle, AuthTime: epoch}
+	}
+	cases := []struct {
+		name string
+		make func() authn.SessionID
+		run  func(authn.SessionID) error
+	}{
+		{
+			name: "the workload method on a browser session",
+			make: func() authn.SessionID { return f.create(newBrowser(alice)).ID },
+			run: func(id authn.SessionID) error {
+				_, err := f.p.Elevate(ctx, id, stepUp(authn.MethodPassword, authn.MethodWorkload))
+				return err
+			},
+		},
+		{
+			name: "the workload method on a token session",
+			make: func() authn.SessionID { return f.create(newToken1(alice)).ID },
+			run: func(id authn.SessionID) error {
+				_, err := f.p.Elevate(ctx, id, stepUp(authn.MethodWorkload))
+				return err
+			},
+		},
+		{
+			name: "a step-up of a workload session",
+			make: func() authn.SessionID { return f.create(newWorkload(alice)).ID },
+			run: func(id authn.SessionID) error {
+				step := stepUp(authn.MethodWorkload)
+				step.AuthTime = epoch.Add(time.Minute)
+				_, err := f.p.Elevate(ctx, id, step)
+				return err
+			},
+		},
+		{
+			name: "an impersonation record on a workload session",
+			make: func() authn.SessionID { return f.create(newWorkload(alice)).ID },
+			run: func(id authn.SessionID) error {
+				_, err := f.p.SetImpersonation(ctx, id, "grant-1")
+				return err
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			id := tc.make()
+			before := f.row(id)
+			if err := tc.run(id); !errors.Is(err, authn.ErrInvalidArgument) {
+				t.Errorf("%s = %v, want ErrInvalidArgument", tc.name, err)
+			}
+			after := f.row(id)
+			if after.Data != before.Data || after.TokenHash != before.TokenHash ||
+				after.ImpersonationID != before.ImpersonationID {
+				t.Error("a refused write changed the row")
+			}
+		})
+	}
+}
+
+// TestAWorkloadSessionExpiresAtItsDeadline checks that a workload row is live
+// until its expires_at and inactive at that instant.
+func TestAWorkloadSessionExpiresAtItsDeadline(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, d dialectCase) {
+		f := newFixture(t, d)
+		applyWorkloadKindMigration(t, f)
+		f.accounts.add(alice, nil)
+		ctx := context.Background()
+		issued := f.create(newWorkload(alice))
+
+		f.clock.Advance(time.Hour - time.Second)
+		st, err := f.p.StatusFresh(ctx, issued.ID)
+		noErr(t, err)
+		if !st.Active {
+			t.Error("a workload session one second before its deadline is inactive")
+		}
+
+		f.clock.Advance(time.Second)
+		st, err = f.p.StatusFresh(ctx, issued.ID)
+		noErr(t, err)
+		if st.Active {
+			t.Error("a workload session is active at its deadline")
+		}
+	})
+}
+
+// TestCreatingAWorkloadSessionEvictsNothing checks that making a workload
+// session runs no eviction, even after max-per-account is lowered below the
+// number of browser sessions the account already holds.
+func TestCreatingAWorkloadSessionEvictsNothing(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, d dialectCase) {
+		f := newFixture(t, d)
+		applyWorkloadKindMigration(t, f)
+		f.accounts.add(alice, nil)
+		first := f.create(newBrowser(alice))
+		second := f.create(newBrowser(alice))
+
+		f.settings.set(maxPerAccountPath, 1)
+		f.create(newWorkload(alice))
+
+		for _, id := range []authn.SessionID{first.ID, second.ID} {
+			if st := f.status(id); !st.Active {
+				t.Errorf("the browser session %s was evicted by a workload create", id)
+			}
+		}
+	})
+}
+
+// TestTheWorkloadRowCheckRefusesARowOutsideTheKindsShape checks the migration's
+// per-kind CHECK: a workload row carries no idle period and a non-null expiry.
+func TestTheWorkloadRowCheckRefusesARowOutsideTheKindsShape(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, d dialectCase) {
+		f := newFixture(t, d)
+		applyWorkloadKindMigration(t, f)
+		f.accounts.add(alice, nil)
+		ctx := context.Background()
+		base := func(id string) sessionRow {
+			return sessionRow{
+				ID: id, AccountID: string(alice), Kind: string(authn.SessionWorkload),
+				Data: "{}", CreatedAt: epoch, LastSeenAt: epoch, ExpiresAt: nullTime(epoch.Add(time.Hour)),
+			}
+		}
+
+		if err := f.p.insert(ctx, base("sid-workload-ok")); err != nil {
+			t.Fatalf("a workload row with an expiry and no idle period was refused: %v", err)
+		}
+		withIdle := base("sid-workload-idle")
+		withIdle.IdleExpiresAt = nullTime(epoch.Add(time.Hour))
+		if err := f.p.insert(ctx, withIdle); err == nil {
+			t.Error("a workload row carrying an idle period was written")
+		}
+		withoutExpiry := base("sid-workload-no-expiry")
+		withoutExpiry.ExpiresAt = nullTime(time.Time{})
+		if err := f.p.insert(ctx, withoutExpiry); err == nil {
+			t.Error("a workload row without an expiry was written")
+		}
+	})
+}
+
+// TestAWorkloadSessionStaysOutsideTheListingRevocationAndTheAccountLimit
+// checks that a workload row is not listed, is not among the rows RevokeAccount
+// ends, and takes no max-per-account slot.
+func TestAWorkloadSessionStaysOutsideTheListingRevocationAndTheAccountLimit(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, d dialectCase) {
+		f := newFixture(t, d)
+		applyWorkloadKindMigration(t, f)
+		f.accounts.add(alice, nil)
+		f.settings.set(maxPerAccountPath, 1)
+
+		browser := f.create(newBrowser(alice))
+		workload := f.create(newWorkload(alice))
+
+		if st := f.status(browser.ID); !st.Active {
+			t.Error("a browser session was evicted by a workload session")
+		}
+		list, err := f.p.List(context.Background(), alice)
+		noErr(t, err)
+		if len(list) != 1 || list[0].ID != browser.ID {
+			t.Errorf("the listing is %v, want only the browser session %s", list, browser.ID)
+		}
+		revocable, err := f.p.RevocableSessions(context.Background(), alice)
+		noErr(t, err)
+		if len(revocable) != 1 || revocable[0] != browser.ID {
+			t.Errorf("the revocable set is %v, want only the browser session %s", revocable, browser.ID)
+		}
+		ended, err := f.p.RevokeAccount(context.Background(), alice, "", authn.ReasonAdmin)
+		noErr(t, err)
+		if len(ended) != 1 || ended[0] != browser.ID {
+			t.Errorf("RevokeAccount ended %v, want only the browser session %s", ended, browser.ID)
+		}
+		if row := f.row(workload.ID); row.RevokedAt.Valid {
+			t.Error("RevokeAccount revoked the workload session")
+		}
+		if st := f.status(workload.ID); !st.Active {
+			t.Error("the workload session is no longer active after RevokeAccount")
+		}
+	})
+}
+
+// TestAWorkloadRowCarryingIdPAttributesAuthenticatesNobody checks that a payload
+// of another origin is corrupt and takes the session out of use.
+func TestAWorkloadRowCarryingIdPAttributesAuthenticatesNobody(t *testing.T) {
+	f := newFixture(t, dialects[0])
+	applyWorkloadKindMigration(t, f)
+	f.accounts.add(alice, nil)
+	issued := f.create(newWorkload(alice))
+	rewritePayload(t, f, issued.ID, func(pl *payload) {
+		pl.Attributes = map[string]string{"idp.dept": "eng"}
+	})
+	st, err := f.p.StatusFresh(context.Background(), issued.ID)
+	noErr(t, err)
+	if st.Active {
+		t.Error("a workload row carrying idp.* attributes is active")
+	}
+}
+
+// TestABrowserOrTokenRowCarryingWorkloadAttributesAuthenticatesNobody checks the
+// other direction of the same rule.
+func TestABrowserOrTokenRowCarryingWorkloadAttributesAuthenticatesNobody(t *testing.T) {
+	f := newFixture(t, dialects[0])
+	f.accounts.add(alice, nil)
+
+	browser := f.create(newBrowser(alice))
+	rewritePayload(t, f, browser.ID, func(pl *payload) {
+		pl.Attributes = map[string]string{"authn.workload.job": "42"}
+	})
+	if got := outcomeOf(f.verify(browser.Token)); got.String() != "denied" {
+		t.Errorf("a browser row carrying authn.workload.* attributes is %s, want denied", got)
+	}
+
+	token := f.create(newToken1(alice))
+	rewritePayload(t, f, token.ID, func(pl *payload) {
+		pl.Attributes = map[string]string{"authn.workload.job": "42"}
+	})
+	st, err := f.p.StatusFresh(context.Background(), token.ID)
+	noErr(t, err)
+	if st.Active {
+		t.Error("a token row carrying authn.workload.* attributes is active")
+	}
+}
+
+// TestMigration0002WidensTheKindAndKeepsTheRowsAndIndexes applies the second
+// migration over an existing table and checks that the rows and the lookup
+// indexes survive and that a workload session is admitted.
+func TestMigration0002WidensTheKindAndKeepsTheRowsAndIndexes(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, d dialectCase) {
+		f := newFixture(t, d)
+		f.accounts.add(alice, nil)
+		browser := f.create(newBrowser(alice))
+		token := f.create(newToken1(alice))
+
+		applyWorkloadKindMigration(t, f)
+
+		for _, id := range []authn.SessionID{browser.ID, token.ID} {
+			if _, err := f.p.byID(context.Background(), id); err != nil {
+				t.Errorf("the row %s did not survive the migration: %v", id, err)
+			}
+		}
+		for _, name := range []string{"authn_sessions_account", "authn_sessions_expires"} {
+			if !f.hasIndex(name) {
+				t.Errorf("the index %s did not survive the migration", name)
+			}
+		}
+		f.create(newWorkload(alice))
+	})
 }

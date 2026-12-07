@@ -142,7 +142,11 @@ func rowPayload(row sessionRow) (payload, error) {
 	if pl.Kind == string(authn.SessionBrowser) && pl.BoundTenant != "" {
 		return payload{}, errCorrupt
 	}
-	if model.CheckIDPAttributes(pl.Attributes) != nil {
+	if pl.Kind == string(authn.SessionWorkload) {
+		if model.CheckWorkloadAttributes(pl.Attributes) != nil {
+			return payload{}, errCorrupt
+		}
+	} else if model.CheckIDPAttributes(pl.Attributes) != nil {
 		return payload{}, errCorrupt
 	}
 	return pl, nil

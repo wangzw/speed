@@ -38,7 +38,7 @@ type ClientInfo struct {
 type NewSession struct {
 	// Account is the account the session is for.
 	Account AccountID
-	Kind    SessionKind // browser or token; a service session is made only by ForCredential
+	Kind    SessionKind // browser, token or workload; a service session is made only by ForCredential
 	// Methods are the authentication methods completed.
 	Methods []Method
 	// Assurance is the level the authentication reached.
@@ -47,7 +47,7 @@ type NewSession struct {
 	// AuthTime is when the last interactive authentication happened.
 	AuthTime   time.Time
 	Provider   string            // the SSO provider
-	Attributes map[string]string // the idp.* snapshot the attribute mapping produced
+	Attributes map[string]string // the idp.* snapshot the attribute mapping produced, or a workload session's authn.workload.* attributes
 	// Client describes where the request came from.
 	Client ClientInfo
 	// BoundTenant is the tenant the session is restricted to; empty means not

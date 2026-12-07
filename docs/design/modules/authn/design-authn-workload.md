@@ -237,5 +237,5 @@ type issuerState struct {
 | 令牌交换 grant 与请求字段的核对 | 未实现 | — |
 | 签发方配置、发现文档、远程密钥集与未知 `kid` 的限频 | 未实现 | — |
 | `WorkloadResolver` 与属性、限定租户的绑定 | 未实现 | — |
-| `workload` 种会话与方式 `workload` | 未实现 | — |
+| `workload` 种会话与方式 `workload` | 已实现 | `pkg/authn/internal/model/session.go`（`SessionWorkload`）；`pkg/authn/internal/model/assurance.go`（`MethodWorkload`）；`pkg/authn/session/sessions.go`（`Create`、`checkNew`、`period`）；`pkg/authn/session/migrations/{postgres,sqlite}/0002_workload_kind.sql` |
 | 发现文档与 JWKS 的出站客户端：回环开关与额外信任根 | 未实现 | — |

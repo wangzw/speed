@@ -104,8 +104,9 @@ func (p *product) sweepLoop(ctx context.Context, cancel context.CancelFunc, done
 }
 
 // sweepOnce deletes the ended rows past retention in batches and returns how many.
-// A browser or token row ends at its absolute period; a service row is deleted only
-// once revoked and past retention, and one with no expiry never by the clock.
+// A browser, token or workload row ends at its absolute period; a service row is
+// deleted only once revoked and past retention, and one with no expiry never by
+// the clock.
 func (p *product) sweepOnce(ctx context.Context) (int, error) {
 	cutoff := clock.UTC(p.now().Add(-p.settings.retention()))
 	total := 0
@@ -115,7 +116,7 @@ func (p *product) sweepOnce(ctx context.Context) (int, error) {
 		}
 		n, err := p.exec(ctx, "deleting ended sessions",
 			"DELETE FROM "+tableName+" WHERE id IN (SELECT id FROM "+tableName+
-				" WHERE (kind IN ('browser', 'token') AND expires_at < ?)"+
+				" WHERE (kind IN ('browser', 'token', 'workload') AND expires_at < ?)"+
 				" OR (kind = 'service' AND revoked_at IS NOT NULL AND revoked_at < ?) LIMIT ?)",
 			cutoff, cutoff, sweepBatch)
 		if err != nil {

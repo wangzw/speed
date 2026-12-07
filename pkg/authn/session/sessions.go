@@ -48,7 +48,7 @@ const retryLimit = 3
 // concurrent change more often than retryLimit allows.
 var errChanged = fmt.Errorf("%w: the session kept changing under the update", authn.ErrUnavailable)
 
-// Create makes a browser or a token session.
+// Create makes a browser, token or workload session.
 func (p *product) Create(ctx context.Context, in authn.NewSession) (authn.Issued, error) {
 	in = in.Clone()
 	if err := checkNew(in); err != nil {
@@ -101,7 +101,9 @@ func (p *product) Create(ctx context.Context, in authn.NewSession) (authn.Issued
 		return authn.Issued{}, err
 	}
 
-	p.evict(ctx, in.Account, id)
+	if in.Kind != authn.SessionWorkload {
+		p.evict(ctx, in.Account, id)
+	}
 	p.count(ctx, opCreated)
 	return issued, nil
 }
@@ -126,14 +128,14 @@ func (p *product) commitBrowser(ctx context.Context, c client, pl payload) (stri
 
 // checkNew refuses what a session is not made from: a kind Create does not make,
 // an account no session may be for, a method set, level or provider the gateway
-// would refuse at the exit check, and attributes beyond the bounds.
+// would refuse at the exit check, and attributes beyond the bounds of its kind.
 func checkNew(in authn.NewSession) error {
 	switch in.Kind {
-	case authn.SessionBrowser, authn.SessionToken:
+	case authn.SessionBrowser, authn.SessionToken, authn.SessionWorkload:
 	case authn.SessionService:
 		return fmt.Errorf("%w: a service session is made through ForCredential", authn.ErrInvalidArgument)
 	default:
-		return fmt.Errorf("%w: the session kind is not browser or token", authn.ErrInvalidArgument)
+		return fmt.Errorf("%w: the session kind is not browser, token or workload", authn.ErrInvalidArgument)
 	}
 	if err := checkAccount(in.Account); err != nil {
 		return err
@@ -141,8 +143,14 @@ func checkNew(in authn.NewSession) error {
 	if err := checkMethods(in.Methods); err != nil {
 		return err
 	}
+	if err := checkKindMethods(in.Kind, in.Methods); err != nil {
+		return err
+	}
 	if err := checkAssurance(in.Assurance); err != nil {
 		return err
+	}
+	if in.Kind == authn.SessionWorkload && in.Assurance != authn.AssuranceSingle {
+		return fmt.Errorf("%w: a workload session is single-factor", authn.ErrInvalidArgument)
 	}
 	if err := checkProvider(in.Provider); err != nil {
 		return err
@@ -164,10 +172,33 @@ func checkNew(in authn.NewSession) error {
 	if in.AuthTime.IsZero() {
 		return fmt.Errorf("%w: the authentication time is not set", authn.ErrInvalidArgument)
 	}
-	if in.AbsoluteTTL < 0 {
+	if in.Kind == authn.SessionWorkload {
+		if in.AbsoluteTTL <= 0 {
+			return fmt.Errorf("%w: a workload session needs a positive absolute period", authn.ErrInvalidArgument)
+		}
+		if in.AbsoluteTTL > time.Hour {
+			return fmt.Errorf("%w: a workload session's absolute period is longer than one hour", authn.ErrInvalidArgument)
+		}
+	} else if in.AbsoluteTTL < 0 {
 		return fmt.Errorf("%w: the absolute period is negative", authn.ErrInvalidArgument)
 	}
+	if in.Kind == authn.SessionWorkload {
+		return model.CheckWorkloadAttributes(in.Attributes)
+	}
 	return model.CheckIDPAttributes(in.Attributes)
+}
+
+func checkKindMethods(kind authn.SessionKind, methods []authn.Method) error {
+	if kind == authn.SessionWorkload {
+		if len(methods) != 1 || methods[0] != authn.MethodWorkload {
+			return fmt.Errorf("%w: a workload session carries the workload method alone", authn.ErrInvalidArgument)
+		}
+		return nil
+	}
+	if slices.Contains(methods, authn.MethodWorkload) {
+		return fmt.Errorf("%w: the workload method is only for a workload session", authn.ErrInvalidArgument)
+	}
+	return nil
 }
 
 func checkAccount(id authn.AccountID) error {
@@ -181,19 +212,25 @@ func checkAccount(id authn.AccountID) error {
 }
 
 // period computes the absolute period of a new session: the setting of its kind,
-// or the shorter the caller asked for, which may not exceed it, and for a session
-// that came from SSO the shorter of that and the SSO setting.
+// or the shorter the caller asked for, which may not exceed it; a workload
+// session takes the caller's period, which checkNew holds to an hour. For a
+// session that came from SSO the shorter of that and the SSO setting.
 func period(in authn.NewSession, tm timing) (time.Duration, error) {
-	limit := tm.absolute
-	if in.Kind == authn.SessionToken {
-		limit = tm.tokenAbsolute
-	}
-	ttl := limit
-	if in.AbsoluteTTL > 0 {
-		if in.AbsoluteTTL > limit {
-			return 0, fmt.Errorf("%w: the absolute period is longer than the setting for the kind", authn.ErrInvalidArgument)
-		}
+	var ttl time.Duration
+	if in.Kind == authn.SessionWorkload {
 		ttl = in.AbsoluteTTL
+	} else {
+		limit := tm.absolute
+		if in.Kind == authn.SessionToken {
+			limit = tm.tokenAbsolute
+		}
+		ttl = limit
+		if in.AbsoluteTTL > 0 {
+			if in.AbsoluteTTL > limit {
+				return 0, fmt.Errorf("%w: the absolute period is longer than the setting for the kind", authn.ErrInvalidArgument)
+			}
+			ttl = in.AbsoluteTTL
+		}
 	}
 	if in.Provider != "" && tm.ssoAbsolute < ttl {
 		ttl = tm.ssoAbsolute
@@ -402,13 +439,19 @@ func (p *product) change(ctx context.Context, id authn.SessionID, c change) (aut
 			return authn.Issued{}, authn.ErrSessionNotFound
 		}
 		issued := authn.Issued{ID: id, ExpiresAt: row.ExpiresAt.Time}
-		if authn.SessionKind(row.Kind) == authn.SessionService {
+		kind := authn.SessionKind(row.Kind)
+		if c.elevation != nil {
+			if methodErr := checkKindMethods(kind, c.elevation.Methods); methodErr != nil {
+				return authn.Issued{}, methodErr
+			}
+		}
+		if kind == authn.SessionService || kind == authn.SessionWorkload {
 			if c.changesRow() {
-				return authn.Issued{}, fmt.Errorf("%w: a service session has no step-up and no impersonation", authn.ErrInvalidArgument)
+				return authn.Issued{}, fmt.Errorf("%w: a %s session has no step-up and no impersonation", authn.ErrInvalidArgument, kind)
 			}
 			return issued, nil
 		}
-		if !c.changesRow() && authn.SessionKind(row.Kind) != authn.SessionBrowser {
+		if !c.changesRow() && kind != authn.SessionBrowser {
 			return issued, nil
 		}
 
@@ -426,7 +469,7 @@ func (p *product) change(ctx context.Context, id authn.SessionID, c change) (aut
 			sets = append(sets, "impersonation_id = ?")
 			args = append(args, optionalText(*c.impersonation))
 		}
-		browser := authn.SessionKind(row.Kind) == authn.SessionBrowser
+		browser := kind == authn.SessionBrowser
 		if browser && c.rotate {
 			token, tokenErr := newToken()
 			if tokenErr != nil {

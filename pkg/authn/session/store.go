@@ -45,7 +45,7 @@ func (r sessionRow) live(now time.Time) bool {
 	case authn.SessionBrowser:
 		return r.IdleExpiresAt.Valid && r.IdleExpiresAt.Time.After(now) &&
 			r.ExpiresAt.Valid && r.ExpiresAt.Time.After(now)
-	case authn.SessionToken:
+	case authn.SessionToken, authn.SessionWorkload:
 		return r.ExpiresAt.Valid && r.ExpiresAt.Time.After(now)
 	case authn.SessionService:
 		return !r.ExpiresAt.Valid || r.ExpiresAt.Time.After(now)

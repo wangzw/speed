@@ -53,11 +53,12 @@ func TestStartAndStopDriveTheSweep(t *testing.T) {
 	}
 }
 
-// The sweep deletes browser and token rows whose absolute period ended past
-// retention, and service rows only once revoked and past retention.
+// The sweep deletes browser, token and workload rows whose absolute period
+// ended past retention, and service rows only once revoked and past retention.
 func TestTheSweepDeletesEndedRowsPastRetentionAndNoOthers(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, d dialectCase) {
 		f := newFixture(t, d)
+		applyWorkloadKindMigration(t, f)
 		f.accounts.add(alice, nil)
 		f.settings.set(retentionPath, time.Hour)
 		ctx := context.Background()
@@ -65,6 +66,8 @@ func TestTheSweepDeletesEndedRowsPastRetentionAndNoOthers(t *testing.T) {
 		endedBrowser := f.create(newBrowser(alice))
 		endedToken := f.create(newToken1(alice))
 		freshBrowser := f.create(newBrowser(alice))
+		endedWorkload := f.create(newWorkload(alice))
+		freshWorkload := f.create(newWorkload(alice))
 
 		secret, err := f.p.ForCredential(ctx, alice, "secret-live", nil)
 		noErr(t, err)
@@ -78,25 +81,27 @@ func TestTheSweepDeletesEndedRowsPastRetentionAndNoOthers(t *testing.T) {
 		now := f.clock.Now()
 		f.exec("UPDATE "+tableName+" SET expires_at = ? WHERE id = ?", now.Add(-2*time.Hour), string(endedBrowser.ID))
 		f.exec("UPDATE "+tableName+" SET expires_at = ? WHERE id = ?", now.Add(-2*time.Hour), string(endedToken.ID))
+		f.exec("UPDATE "+tableName+" SET expires_at = ? WHERE id = ?", now.Add(-2*time.Hour), string(endedWorkload.ID))
 		f.exec("UPDATE "+tableName+" SET expires_at = ? WHERE id = ?", now.Add(-30*time.Minute), string(freshBrowser.ID))
+		f.exec("UPDATE "+tableName+" SET expires_at = ? WHERE id = ?", now.Add(-30*time.Minute), string(freshWorkload.ID))
 		f.exec("UPDATE "+tableName+" SET revoked_at = ? WHERE id = ?", now.Add(-2*time.Hour), string(endedSecret))
 		f.exec("UPDATE "+tableName+" SET revoked_at = ? WHERE id = ?", now.Add(-30*time.Minute), string(freshSecret))
 
 		n, err := f.p.sweepOnce(ctx)
 		noErr(t, err)
-		if n != 3 {
-			t.Errorf("the sweep deleted %d rows, want 3", n)
+		if n != 4 {
+			t.Errorf("the sweep deleted %d rows, want 4", n)
 		}
 
 		remaining := func(id authn.SessionID) bool {
 			_, err := f.p.byID(ctx, id)
 			return err == nil
 		}
-		if remaining(endedBrowser.ID) || remaining(endedToken.ID) {
-			t.Error("a browser or token row past retention was kept")
+		if remaining(endedBrowser.ID) || remaining(endedToken.ID) || remaining(endedWorkload.ID) {
+			t.Error("a browser, token or workload row past retention was kept")
 		}
-		if !remaining(freshBrowser.ID) {
-			t.Error("a browser row within retention was deleted")
+		if !remaining(freshBrowser.ID) || !remaining(freshWorkload.ID) {
+			t.Error("a browser or workload row within retention was deleted")
 		}
 		if !remaining(secret) {
 			t.Error("a live service row was deleted by the clock")
