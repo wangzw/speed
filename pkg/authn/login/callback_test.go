@@ -14,6 +14,7 @@ import (
 
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/mount"
 	"github.com/vislake/speed/pkg/authn/internal/mount/mounttest"
 	speedhttp "github.com/vislake/speed/pkg/http"
 )
@@ -876,12 +877,12 @@ func TestAMaskedAddressTravelsOnlyWithLinkRequired(t *testing.T) {
 		if c.failureEmail != tc.email {
 			t.Errorf("%s: failureEmail = %q, want %q", tc.name, c.failureEmail, tc.email)
 		}
-		target := landingTarget("/", c.failureEmail, c.err)
+		target := mount.FailureLanding("/", problemCode(c.err), c.failureEmail)
 		if target != tc.fragment {
-			t.Errorf("%s: landingTarget = %q, want %q", tc.name, target, tc.fragment)
+			t.Errorf("%s: FailureLanding = %q, want %q", tc.name, target, tc.fragment)
 		}
-		if tc.email == "" && strings.Contains(target, landingEmailKey+"=") {
-			t.Errorf("%s: the fragment %q carries an %s key, want none", tc.name, target, landingEmailKey)
+		if tc.email == "" && strings.Contains(target, mount.LandingEmailKey+"=") {
+			t.Errorf("%s: the fragment %q carries an %s key, want none", tc.name, target, mount.LandingEmailKey)
 		}
 	}
 }

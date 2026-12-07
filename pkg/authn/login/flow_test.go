@@ -94,25 +94,6 @@ func flowProviderOf(t *testing.T, r *rig, cookie string) string {
 	return rec.Provider
 }
 
-// TestCheckReturnToAcceptsARelativePathOrATrustedAbsoluteURL holds that an absolute return target is accepted only for a trusted origin.
-func TestCheckReturnToAcceptsARelativePathOrATrustedAbsoluteURL(t *testing.T) {
-	trusted := []string{"https://app.example.org"}
-	for _, ok := range []string{"/", "/orders", "/orders/42?x=1", "https://app.example.org/after"} {
-		if err := checkReturnTo(ok, trusted); err != nil {
-			t.Errorf("checkReturnTo(%q) = %v, want nil", ok, err)
-		}
-	}
-	bad := []string{
-		"", "//evil.example.org", "/a\\b", "/a@b", "/a\nb", "https://evil.example.org/x",
-		"http://app.example.org/x", "javascript:alert(1)", "/" + strings.Repeat("a", maxReturnToBytes),
-	}
-	for _, v := range bad {
-		if err := checkReturnTo(v, trusted); err == nil {
-			t.Errorf("checkReturnTo(%q) = nil, want a refusal", v)
-		}
-	}
-}
-
 // TestIDPAttributesAreTrimmedToTheDeclaredBounds holds the count, key and value bounds, the value cut at a character boundary.
 func TestIDPAttributesAreTrimmedToTheDeclaredBounds(t *testing.T) {
 	attrs := map[string]string{}

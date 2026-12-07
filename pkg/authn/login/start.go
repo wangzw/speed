@@ -50,7 +50,7 @@ func (r *routes) startFlow(ctx context.Context, in startInput, meta *speedhttp.M
 		return c.result()
 	}
 	if in.ReturnTo != "" {
-		if verr := checkReturnTo(in.ReturnTo, r.trustedOrigins); verr != nil {
+		if verr := mount.CheckReturnTo(in.ReturnTo, r.trustedOrigins); verr != nil {
 			r.fail(c, verr)
 			return c.result()
 		}
@@ -130,7 +130,7 @@ func (r *routes) startAuthenticated(ctx context.Context, in startAuthenticatedIn
 		return c.result()
 	}
 	if in.ReturnTo != "" {
-		if err := checkReturnTo(in.ReturnTo, r.trustedOrigins); err != nil {
+		if err := mount.CheckReturnTo(in.ReturnTo, r.trustedOrigins); err != nil {
 			r.fail(c, err)
 			return c.result()
 		}

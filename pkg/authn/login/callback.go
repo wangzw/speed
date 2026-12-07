@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 	"strings"
 	"unicode/utf8"
 
@@ -33,10 +32,6 @@ func (r *routes) callbackResume(ctx context.Context, in callbackInput, meta *spe
 	return r.landCallbackFailure(c, reply, err)
 }
 
-const landingFragment = "authn_error"
-
-const landingEmailKey = "authn_email"
-
 func (r *routes) landCallbackFailure(c *call, reply speedhttp.Reply, err error) (speedhttp.Reply, error) {
 	if err == nil || !c.navigation() {
 		return reply, err
@@ -45,14 +40,11 @@ func (r *routes) landCallbackFailure(c *call, reply speedhttp.Reply, err error) 
 	if landing == "" {
 		landing = r.settings.callbackErrorReturnTo()
 	}
-	if checkReturnTo(landing, r.trustedOrigins) != nil {
+	if mount.CheckReturnTo(landing, r.trustedOrigins) != nil {
 		return reply, err
 	}
-	if i := strings.IndexByte(landing, '#'); i >= 0 {
-		landing = landing[:i]
-	}
 	c.err = nil
-	c.redirect(http.StatusSeeOther, landingTarget(landing, c.failureEmail, err))
+	c.redirect(http.StatusSeeOther, mount.FailureLanding(landing, problemCode(err), c.failureEmail))
 	return c.result()
 }
 
@@ -63,14 +55,6 @@ func maskEmail(address string) string {
 	}
 	first, _ := utf8.DecodeRuneInString(local)
 	return string(first) + "***@" + domain
-}
-
-func landingTarget(landing, email string, err error) string {
-	target := landing + "#" + landingFragment + "=" + url.QueryEscape(problemCode(err))
-	if email != "" {
-		target += "&" + landingEmailKey + "=" + url.QueryEscape(email)
-	}
-	return target
 }
 
 func problemCode(err error) string {
@@ -279,7 +263,7 @@ func (r *routes) callbackIDPInitiated(c *call, provider string) {
 
 func (r *routes) defaultReturnTarget() string {
 	ret := r.settings.defaultReturnTo()
-	if verr := checkReturnTo(ret, r.trustedOrigins); verr != nil {
+	if verr := mount.CheckReturnTo(ret, r.trustedOrigins); verr != nil {
 		return "/"
 	}
 	return ret

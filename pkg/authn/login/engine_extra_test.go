@@ -730,9 +730,9 @@ func TestTheAssuranceNamesAndTheIDPKeyBoundArePinned(t *testing.T) {
 
 // TestTheFlowBoundsArePinned pins the flow bounds to literal values, so a changed constant is caught rather than followed.
 func TestTheFlowBoundsArePinned(t *testing.T) {
-	if maxAnswers != 8 || maxInputFields != 8 || maxStartFieldBytes != 512 || maxAnswerFieldBytes != 8<<10 || maxReturnToBytes != 2048 {
+	if maxAnswers != 8 || maxInputFields != 8 || maxStartFieldBytes != 512 || maxAnswerFieldBytes != 8<<10 || mount.MaxReturnToBytes != 2048 {
 		t.Errorf("the flow bounds changed: answers %d, input fields %d, start field bytes %d, answer field bytes %d, return_to bytes %d",
-			maxAnswers, maxInputFields, maxStartFieldBytes, maxAnswerFieldBytes, maxReturnToBytes)
+			maxAnswers, maxInputFields, maxStartFieldBytes, maxAnswerFieldBytes, mount.MaxReturnToBytes)
 	}
 }
 

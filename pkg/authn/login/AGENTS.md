@@ -274,7 +274,7 @@ does.
   'none'`); it carries no product text. Chromium and WebKit hold `form-action`
   to every redirect the submission follows, so its list covers each target the
   resume route redirects to: a relative return target or failure landing is
-  `'self'`, an absolute one has passed `checkReturnTo` against the trusted
+  `'self'`, an absolute one has passed `mount.CheckReturnTo` against the trusted
   origins (`TestTheBouncePagesFormActionAdmitsEveryTrustedOrigin`). The
   resume route is registered with `mount.Declared`, not `Callback`, so it keeps
   the cross-origin check; it runs the callback (binding, then the method, or

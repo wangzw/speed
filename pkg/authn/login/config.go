@@ -5,14 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/vislake/speed/pkg/authn"
-	"github.com/vislake/speed/pkg/authn/internal/mount"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/settings"
 )
@@ -97,8 +94,6 @@ const (
 const (
 	deliverySession = "session"
 	deliveryToken   = "token"
-
-	maxReturnToBytes = 2048
 )
 
 const (
@@ -695,59 +690,4 @@ func readResolveEndpoints(reader config.Reader) (endpoints []string, ok bool) {
 		return nil, false
 	}
 	return r.Endpoints, true
-}
-
-func checkReturnTo(value string, trusted []string) error {
-	if value == "" {
-		return fmt.Errorf("%w: the return target is empty", authn.ErrInvalidArgument)
-	}
-	if len(value) > maxReturnToBytes {
-		return fmt.Errorf("%w: the return target is longer than %d bytes", authn.ErrInvalidArgument, maxReturnToBytes)
-	}
-	if strings.HasPrefix(value, "/") {
-		if relativeReturnTo(value) {
-			return nil
-		}
-		return fmt.Errorf("%w: the return target is not a well-formed relative path", authn.ErrInvalidArgument)
-	}
-	origin, ok := originOf(value)
-	if !ok {
-		return fmt.Errorf("%w: the return target is neither a relative path nor an absolute URL", authn.ErrInvalidArgument)
-	}
-	if slices.Contains(trusted, origin) {
-		return nil
-	}
-	return fmt.Errorf("%w: the return target's origin is not a trusted origin", authn.ErrInvalidArgument)
-}
-
-func originOf(raw string) (string, bool) {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.Opaque != "" {
-		return "", false
-	}
-	bare := *u
-	bare.Path, bare.RawPath = "", ""
-	bare.RawQuery, bare.ForceQuery = "", false
-	bare.Fragment, bare.RawFragment = "", ""
-	origin, err := mount.Origin(bare.String())
-	if err != nil || origin == "" {
-		return "", false
-	}
-	return origin, true
-}
-
-func relativeReturnTo(value string) bool {
-	if !strings.HasPrefix(value, "/") || strings.HasPrefix(value, "//") {
-		return false
-	}
-	for i := 0; i < len(value); i++ {
-		ch := value[i]
-		switch {
-		case ch == '\\' || ch == '@':
-			return false
-		case ch < 0x20 || ch == 0x7f:
-			return false
-		}
-	}
-	return true
 }

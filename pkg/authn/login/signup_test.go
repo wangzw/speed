@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/mount"
 )
 
 func socialProofMethod() *redirectMethod {
@@ -100,8 +101,8 @@ func TestAnAddressLostToTheAccountRaceAnswersLinkRequiredWithItsMask(t *testing.
 		t.Errorf("failureEmail = %q, want the masked address", c.failureEmail)
 	}
 	want := "/#authn_error=link-required&authn_email=a%2A%2A%2A%40x.org"
-	if got := landingTarget("/", c.failureEmail, c.err); got != want {
-		t.Errorf("landingTarget = %q, want %q", got, want)
+	if got := mount.FailureLanding("/", problemCode(c.err), c.failureEmail); got != want {
+		t.Errorf("FailureLanding = %q, want %q", got, want)
 	}
 	if len(r.admin.links) != 0 {
 		t.Errorf("the refused signup made %d binding(s), want none", len(r.admin.links))
