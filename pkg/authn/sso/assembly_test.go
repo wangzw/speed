@@ -16,6 +16,7 @@ import (
 	"github.com/vislake/speed/pkg/authn/authntest"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
 	"github.com/vislake/speed/pkg/authn/internal/mount/mounttest"
+	"github.com/vislake/speed/pkg/authn/provisioning"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
@@ -113,17 +114,23 @@ func (a assembly) drive(t *testing.T, action func(ctx context.Context, reg *core
 	})
 }
 
-// TestTheDescriptorNamesWhatItDeliversAndRequires checks that the descriptor claims SSOProviders exclusively, requires the database and mounter, and keeps optional capabilities unclaimed.
+// TestTheDescriptorNamesWhatItDeliversAndRequires checks that the descriptor claims SSOProviders and the release seam exclusively, requires the database and mounter, and keeps optional capabilities unclaimed.
 func TestTheDescriptorNamesWhatItDeliversAndRequires(t *testing.T) {
 	m := Module()
 	if m.Name != ModuleName || ModuleName != "authn.sso" {
 		t.Errorf("module name = %q (constant %q), want authn.sso", m.Name, ModuleName)
 	}
-	if len(m.Provides) != 1 {
-		t.Fatalf("Provides = %+v, want the SSO provider register alone", m.Provides)
+	wantProvides := []core.Provision{
+		{Token: (*authn.SSOProviders)(nil), Exclusive: true},
+		{Token: (*provisioning.TenantSSOReleaser)(nil), Exclusive: true},
 	}
-	if p := m.Provides[0]; p.Token != core.Token((*authn.SSOProviders)(nil)) || !p.Exclusive {
-		t.Errorf("Provides[0] = %+v, want authn.SSOProviders exclusively", p)
+	if len(m.Provides) != len(wantProvides) {
+		t.Fatalf("Provides = %+v, want the SSO provider register and the release seam", m.Provides)
+	}
+	for i, want := range wantProvides {
+		if m.Provides[i] != want {
+			t.Errorf("Provides[%d] = %+v, want %+v", i, m.Provides[i], want)
+		}
 	}
 	var required []core.Token
 	for _, r := range m.Requires {
@@ -159,8 +166,10 @@ func TestImportingThePackageRegistersTheModuleWithTheProcess(t *testing.T) {
 	if !ok {
 		t.Fatalf("the process registry holds no module named %s", ModuleName)
 	}
-	if len(got.Provides) != 1 || got.Provides[0].Token != core.Token((*authn.SSOProviders)(nil)) {
-		t.Errorf("the registered module delivers %+v, want the SSO provider register", got.Provides)
+	if len(got.Provides) != 2 ||
+		got.Provides[0].Token != core.Token((*authn.SSOProviders)(nil)) ||
+		got.Provides[1].Token != core.Token((*provisioning.TenantSSOReleaser)(nil)) {
+		t.Errorf("the registered module delivers %+v, want the SSO provider register and the release seam", got.Provides)
 	}
 }
 
@@ -177,6 +186,34 @@ func TestARealRegistryDeliversSSOProviders(t *testing.T) {
 	}
 	if providers == nil {
 		t.Fatal("the registry delivered nothing for the capability the descriptor claims")
+	}
+}
+
+// TestTheReleaseSeamIsTheSameProductAsTheProviderRegister checks that one registry resolves both delivered interfaces to the module's one product.
+func TestTheReleaseSeamIsTheSameProductAsTheProviderRegister(t *testing.T) {
+	var providers authn.SSOProviders
+	var releaser provisioning.TenantSSOReleaser
+	err := assembly{migrate: true, withAdmission: true}.drive(t, func(_ context.Context, reg *core.Registry) error {
+		var err error
+		if providers, err = core.Resolve[authn.SSOProviders](reg); err != nil {
+			return err
+		}
+		releaser, err = core.Resolve[provisioning.TenantSSOReleaser](reg)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("the drive failed: %v", err)
+	}
+	byProvider, ok := any(providers).(*product)
+	if !ok {
+		t.Fatalf("the registry delivered %T for authn.SSOProviders, want the module's own product", providers)
+	}
+	byReleaser, ok := any(releaser).(*product)
+	if !ok {
+		t.Fatalf("the registry delivered %T for the release seam, want the module's own product", releaser)
+	}
+	if byProvider != byReleaser {
+		t.Errorf("the registry delivered two products, want the same one for both interfaces")
 	}
 }
 

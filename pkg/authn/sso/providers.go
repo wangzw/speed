@@ -150,7 +150,7 @@ func (p *product) Discover(ctx context.Context, emailDomain string) ([]authn.SSO
 	return out, nil
 }
 
-// Put creates or updates a provider; a nil secret keeps the stored one. The config is validated, an update may not change the tenant, and a committed write publishes authn.idp.changed.
+// Put creates or updates a provider; a nil secret keeps the stored one. The config is validated, an update may not change the tenant, and a committed write publishes authn.idp.changed. A released provider is ErrProviderNotFound and is not written.
 func (p *product) Put(ctx context.Context, in authn.SSOProvider, secret *string) (authn.SSOProvider, error) {
 	cfg, err := validateConfig(in.Protocol, in.Config, p.spKeyConfigured())
 	if err != nil {
@@ -210,8 +210,10 @@ func (p *product) Put(ctx context.Context, in authn.SSOProvider, secret *string)
 			s := *secret
 			row.ClientSecret = &s
 		}
-		if err := p.register.saveIDP(ctx, row); err != nil {
+		if wrote, err := p.register.saveIDP(ctx, row); err != nil {
 			return authn.SSOProvider{}, p.unavailable(err)
+		} else if !wrote {
+			return authn.SSOProvider{}, ErrProviderNotFound
 		}
 	}
 
@@ -310,7 +312,7 @@ func (p *product) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-// ClaimDomain records an unverified claim of an email domain and returns the token to publish in its TXT record. A domain another provider has verified is ErrDomainClaimed.
+// ClaimDomain records an unverified claim of an email domain and returns the token to publish in its TXT record. A domain another provider has verified and not released is ErrDomainClaimed. A released provider, or a released claim it already holds, is ErrProviderNotFound, and no row is written.
 func (p *product) ClaimDomain(ctx context.Context, idpID, domain string) (string, error) {
 	normalized, err := normalizeDomain(domain)
 	if err != nil {
@@ -321,6 +323,13 @@ func (p *product) ClaimDomain(ctx context.Context, idpID, domain string) (string
 		return "", p.unavailable(err)
 	}
 	if !ok {
+		return "", ErrProviderNotFound
+	}
+	released, err := p.register.providerReleased(ctx, idpID)
+	if err != nil {
+		return "", p.unavailable(err)
+	}
+	if released {
 		return "", ErrProviderNotFound
 	}
 	taken, err := p.register.domainVerifiedElsewhere(ctx, normalized, idpID)
@@ -334,13 +343,17 @@ func (p *product) ClaimDomain(ctx context.Context, idpID, domain string) (string
 	if err != nil {
 		return "", err
 	}
-	if err := p.register.claimDomain(ctx, row.TenantID, idpID, normalized, token, p.now()); err != nil {
+	wrote, err := p.register.claimDomain(ctx, row.TenantID, idpID, normalized, token, p.now())
+	if err != nil {
 		return "", p.unavailable(err)
+	}
+	if !wrote {
+		return "", ErrProviderNotFound
 	}
 	return token, nil
 }
 
-// VerifyDomain checks the TXT record and marks the claim verified when it holds the token. A domain another provider has verified, or one lost to the unique constraint, is ErrDomainClaimed.
+// VerifyDomain checks the TXT record and marks the claim verified when it holds the token. A domain another provider has verified, or one lost to the unique constraint, is ErrDomainClaimed. A claim of a released provider is answered as missing, before the lookup.
 func (p *product) VerifyDomain(ctx context.Context, idpID, domain string) error {
 	normalized, err := normalizeDomain(domain)
 	if err != nil {
@@ -351,6 +364,13 @@ func (p *product) VerifyDomain(ctx context.Context, idpID, domain string) error 
 		return p.unavailable(err)
 	}
 	if !ok {
+		return errNoDomainClaim
+	}
+	released, err := p.register.providerReleased(ctx, idpID)
+	if err != nil {
+		return p.unavailable(err)
+	}
+	if released {
 		return errNoDomainClaim
 	}
 	records, err := p.lookup(ctx, txtName(normalized))
@@ -413,10 +433,11 @@ func (p *product) ReverifyDomains(ctx context.Context, idpID string) error {
 		if holdsToken(records, row.VerifyToken) {
 			continue
 		}
-		if err := p.register.withdrawVerification(ctx, idpID, row.Domain); err != nil {
+		if changed, err := p.register.withdrawVerification(ctx, idpID, row.Domain); err != nil {
 			return p.unavailable(err)
+		} else if changed {
+			p.publishChange(ctx, idpID, changeDomainUnverified)
 		}
-		p.publishChange(ctx, idpID, changeDomainUnverified)
 	}
 	return errors.Join(failures...)
 }

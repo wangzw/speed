@@ -4,7 +4,8 @@ The enterprise single sign-on module of the authentication capability: the
 register of the identity providers (IdPs) of tenants, the ownership proof of
 their email domains and the domain discovery route. It holds the three tables
 `authn_idps`, `authn_idp_domains` and `authn_saml_assertions` and delivers
-`authn.SSOProviders` exclusively. The SAML and OIDC login methods are the
+`authn.SSOProviders` and `provisioning.TenantSSOReleaser`, each exclusively. The
+SAML and OIDC login methods are the
 separate modules `authn.sso.saml` and `authn.sso.oidc` under this directory,
 which this module does not import.
 
@@ -30,12 +31,46 @@ The API is the package's godoc. Read the `SSOProviders` comments in
   proves the key is usable with a rolled-back round trip that ends the startup
   with `ErrNoEncryptionKey` without one (`register.roundTrip`,
   `TestStartRefusesWithoutARootKey`).
-- **A verified domain is globally unique; unverified claims are not.** The unique
-  index `authn_idp_domains_verified` on the verified rows is the arbiter, not an
+- **A verified, unreleased domain is globally unique; unverified and released
+  claims are not.** The unique index `authn_idp_domains_verified` on the verified
+  rows that carry no `released_at` is the arbiter, not an
   application-level read-then-write, so two providers verifying one domain at once
   have exactly one winner and the rest get `ErrDomainClaimed` (`markVerified`,
-  `TestTwoProvidersVerifyingOneDomainHaveOneWinner`). A claim another provider has
-  verified is refused up front too (`TestClaimRefusedOnceAnotherProviderVerifiedIt`).
+  `TestTwoProvidersVerifyingOneDomainHaveOneWinner`). A claim another provider
+  has verified is refused up front too (`TestClaimRefusedOnceAnotherProviderVerifiedIt`).
+  **A released claim is never rewritten.** The verification write, the withdrawal
+  and the claim upsert's conflict update each carry the claim's own
+  `released_at IS NULL` in that statement, so a claim released while the call is
+  in flight is neither marked, withdrawn nor rewritten
+  (`TestVerifyDomainDoesNotVerifyAClaimReleasedDuringTheLookup`,
+  `TestClaimDomainDoesNotRewriteAReleasedClaim`). **A released provider is
+  missing at the first read.** `ClaimDomain` checks the provider's release marker
+  before the another-provider check, and `VerifyDomain` checks it before the TXT
+  lookup, so both answer as for a missing provider or claim without a lookup
+  (`TestClaimDomainAnswersNotFoundForAReleasedProviderBeforeTheClaimedDomain`,
+  `TestVerifyDomainAnswersNoClaimForAReleasedProviderWithoutALookup`). **A
+  release that lands after the first read is refused at the write.** The claim
+  upsert and `markVerified` repeat the provider's `released_at IS NULL` inside
+  the same statement, and on PostgreSQL the claim statement takes `FOR SHARE` on
+  the provider row, so a provider released between the call's reads and its write
+  is refused rather than written and a concurrent release waits and rechecks
+  (`TestClaimDomainWritesNothingWhenTheProviderIsReleasedDuringTheCall`,
+  `TestVerifyDomainWritesNothingWhenTheProviderIsReleasedBeforeTheWrite`,
+  `TestClaimDomainWaitsForAConcurrentReleaseOnPostgres`). `Put`'s update path
+  carries the same provider condition in its own statement and answers
+  `ErrProviderNotFound` without writing
+  (`TestPutDoesNotReenableAReleasedProvider`).
+- **The organization deletion releases the tenant's SSO in its own
+  transaction.** `ReleaseTenantSSOTx` disables the tenant's enabled providers,
+  bumping each `version`, marks every provider and claim released, and changes
+  nothing on a second call, writing only through the handed transaction and
+  keeping every row; its `after` publishes one `disabled` change per provider it
+  disabled, and a failing publication is a `Warn` (`ReleaseTenantSSOTx`,
+  `TestReleaseTenantSSOTxReleasesProvidersAndClaims`,
+  `TestARepeatedReleaseChangesNothing`,
+  `TestAReleaseInARolledBackTransactionLeavesEveryRow`). `Put` writes a provider
+  row only while its `released_at` is empty and answers `ErrProviderNotFound`
+  once it is not (`saveIDP`, `TestPutDoesNotReenableAReleasedProvider`).
 - **The config is validated on write and an unknown key refused.** A wrong shape,
   a missing required key, an OIDC issuer that is not a concrete https one, an
   `algs` set holding `none` or an `HS*`, a SAML provider missing one of its three
@@ -60,17 +95,21 @@ The API is the package's godoc. Read the `SSOProviders` comments in
   the lookup dials (`systemLookup`, `resolverLookup`, `lookupTXT`,
   `TestAnUnsetResolverUsesTheSystemResolver`,
   `TestAConfiguredResolverCarriesTheTXTLookup`). The TXT name, the
-  `speed-authn=<token>` comparison and the failure direction do not change.
+  `speed-authn=<token>` comparison and the failure direction do not change. A
+  withdrawal that changes no row publishes nothing
+  (`TestReverifyPublishesNothingWhenTheClaimIsReleasedDuringTheLookup`).
   `authn.sso.oidc-ca-file` is declared here because this module owns the
   namespace; the enterprise OIDC method reads it and appends its certificates to
   the system roots (`trustRoots`). Both items take the primary configuration
   source alone and default to the system resolver and the system roots, so a
   deployment that configures neither behaves as before.
 - **The sweep is bounded and each table has its own period.** Unverified claims
-  go after seven days (hourly), assertion identifiers as soon as their condition
+  that carry no `released_at` go after seven days (hourly), a released claim stays
+  until compliance deletion, assertion identifiers as soon as their condition
   passes (every ten minutes), a batch at a time until one comes back short, and
   `Stop` waits at most five seconds for the goroutine (`startSweep`, `Sweep`,
-  `TestSweepRemovesStaleUnverifiedClaims`, `TestSweepRemovesExpiredAssertions`).
+  `TestSweepRemovesStaleUnverifiedClaims`, `TestSweepKeepsAReleasedClaim`,
+  `TestSweepRemovesExpiredAssertions`).
   Every time is read through `internal/clock` and is UTC, so the text SQLite
   compares is UTC on both sides under any local zone
   (`TestTheSweepsHoldUnderAnotherLocalZone`).
@@ -112,7 +151,10 @@ The API is the package's godoc. Read the `SSOProviders` comments in
 - **The change event is a hint, never the authority.** `Put` and `Delete` publish
   `authn.idp.changed` after the commit, and a domain verification, withdrawal or
   removal publishes its own change; a publication that fails is a `Warn` and never
-  fails the write (`publishChange`, `TestPutAndDeletePublishTheChange`).
+  fails the write (`publishChange`, `TestPutAndDeletePublishTheChange`). A
+  re-verification publishes `domain-unverified` only when its conditional
+  withdrawal changed a row (`withdrawVerification`,
+  `TestReverifyPublishesNothingWhenTheClaimIsReleasedDuringTheLookup`).
 - **A setting moved toward more lenient is visible after the fact, never
   blocked.** The subscription to `settings.changed` writes a `Warn` and a
   best-effort `authn.settings.relaxed` audit row naming the key and the

@@ -72,6 +72,17 @@ type RoleBinder interface {
 	BindRoleTx(ctx context.Context, tx *gorm.DB, tenant, account, role string) (after func(context.Context) error, err error)
 }
 
+// TenantSSOReleaser releases what a tenant holds in SSO inside the transaction
+// that deletes the tenant. The SSO module delivers it exclusively, and the
+// tenant module takes it up optionally.
+type TenantSSOReleaser interface {
+	// ReleaseTenantSSOTx disables the tenant's enabled providers, marks its
+	// providers and domain claims released, writes only through the transaction
+	// it is handed, keeps every row, and is idempotent. after runs once the
+	// caller's transaction has committed, and is nil when nothing changed.
+	ReleaseTenantSSOTx(ctx context.Context, tx *gorm.DB, tenant string) (after func(context.Context) error, err error)
+}
+
 type afterCommitKey struct{}
 
 // WithAfterCommit returns a context carrying a fresh collector, and the

@@ -276,7 +276,7 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | `sms.ErrThrottled`、`sms.ErrRejected`、`sms.ErrUnroutable`、`sms.ErrUncertain` | 发送方限流；模板、签名或号码被拒；当前部署送不到这个目的地（确定失败）；发送后超时、不知是否送达（不得盲目重发）。由本模块的工作池归类 | 不外露，只记指标与日志，对触发发送的请求的应答不变；确定失败（`ErrThrottled`、`ErrRejected`、`ErrUnroutable`）退还本次预算并使验证码失效，`ErrUncertain` 保留预算 |
 | `ErrEmailUncertain` | 邮箱验证码的发送结果不确定：载体调用失败的方式使其无法断定消息没有离开。自带的邮箱通道 `authn.emailcode` 把 `mail.ErrUncertain` 包成它；宿主自建的通道不发布分类，一律按不确定处理 | 不外露：与任何发送失败同答 503，成因只进日志；预算上它保留本次尝试占用的计数，只有能证明未发出的失败才退还 |
 | `ErrDomainClaimed`、`ErrAssertionReplay` | 域名已被另一个 IdP 验证过；SAML 断言标识已见过 | 409；登录失败，记 Warn 与指标 |
-| `ErrProviderNotFound` | 点名的身份提供方行不存在（`SSOProviders` 的 `Get`、`Secret`、`Tenant`、`Put` 的更新路径、`Delete`、`ClaimDomain` 如此报告） | 管理面 404：裸 404，不带本能力的 problem 码，与同表内 `ErrAccountNotFound`、`ErrNotImpersonating` 的处置一致 |
+| `ErrProviderNotFound` | 点名的身份提供方行不存在（`SSOProviders` 的 `Get`、`Secret`、`Tenant`、`Put` 的更新路径、`Delete`、`ClaimDomain` 如此报告），或 `Put` 的更新路径与 `ClaimDomain` 点名的提供方已释放 | 管理面 404：裸 404，不带本能力的 problem 码，与同表内 `ErrAccountNotFound`、`ErrNotImpersonating` 的处置一致 |
 | `ErrUnavailable`、`ErrBusy` | kv、db、发送方、IdP 不可用（外部库错误由它包住）；口令派生的并发上限或内存预算已满，或自助注册派生的并发名额已满；注册验证状态读取失败 | 503；503 并带 `Retry-After: 1` |
 
 **403 只出现在 authn 自己的处理器里**，范围见“对调用方的承诺”。`ErrUnavailable` 只指外部依赖不可用这一类，不是全部运行期失败的总称：调用方要区分配置缺陷、被拒绝与后端故障，补救动作不同。

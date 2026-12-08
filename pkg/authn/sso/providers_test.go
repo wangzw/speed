@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/db"
 )
 
 // TestPutRefusesAConfigItCannotRunOn checks that Put refuses a configuration it cannot run on.
@@ -228,47 +229,50 @@ func TestPutRefusesAConfigItCannotRunOn(t *testing.T) {
 
 // TestPutCreateAndUpdateVersionAndKeepTheSecret checks that Put raises the version on create and update and keeps a nil secret.
 func TestPutCreateAndUpdateVersionAndKeepTheSecret(t *testing.T) {
-	r := newRigSQLite(t)
-	created := r.putOIDC("tenant-a", "idp")
+	run := func(t *testing.T, database db.Database, _ string) {
+		r := newRig(t, database)
+		created := r.putOIDC("tenant-a", "idp")
 
-	if created.Version != 1 {
-		t.Errorf("a created provider has version %d, want 1", created.Version)
-	}
-	if created.Config == nil || !json.Valid(created.Config) {
-		t.Fatalf("the read provider's config %q is not JSON", created.Config)
-	}
-	got, err := r.p.Secret(context.Background(), created.ID)
-	if err != nil {
-		t.Fatalf("Secret: %v", err)
-	}
-	if got != "shh-idp" {
-		t.Errorf("Secret = %q, want the value written", got)
-	}
+		if created.Version != 1 {
+			t.Errorf("a created provider has version %d, want 1", created.Version)
+		}
+		if created.Config == nil || !json.Valid(created.Config) {
+			t.Fatalf("the read provider's config %q is not JSON", created.Config)
+		}
+		got, err := r.p.Secret(context.Background(), created.ID)
+		if err != nil {
+			t.Fatalf("Secret: %v", err)
+		}
+		if got != "shh-idp" {
+			t.Errorf("Secret = %q, want the value written", got)
+		}
 
-	updated, err := r.p.Put(context.Background(), authn.SSOProvider{
-		ID: created.ID, Tenant: "tenant-a", Protocol: "oidc", Name: "renamed", Enabled: true,
-		Provisioning: "jit", UsernameStrategy: "user-confirm", Config: oidcConfig(),
-	}, nil)
-	if err != nil {
-		t.Fatalf("Put (update, nil secret): %v", err)
-	}
-	if updated.Version != 2 {
-		t.Errorf("an updated provider has version %d, want 2", updated.Version)
-	}
-	if s, _ := r.p.Secret(context.Background(), created.ID); s != "shh-idp" {
-		t.Errorf("the secret did not survive an update with a nil secret: %q", s)
-	}
+		updated, err := r.p.Put(context.Background(), authn.SSOProvider{
+			ID: created.ID, Tenant: "tenant-a", Protocol: "oidc", Name: "renamed", Enabled: true,
+			Provisioning: "jit", UsernameStrategy: "user-confirm", Config: oidcConfig(),
+		}, nil)
+		if err != nil {
+			t.Fatalf("Put (update, nil secret): %v", err)
+		}
+		if updated.Version != 2 {
+			t.Errorf("an updated provider has version %d, want 2", updated.Version)
+		}
+		if s, _ := r.p.Secret(context.Background(), created.ID); s != "shh-idp" {
+			t.Errorf("the secret did not survive an update with a nil secret: %q", s)
+		}
 
-	replacement := "new-secret"
-	if _, err := r.p.Put(context.Background(), authn.SSOProvider{
-		ID: created.ID, Tenant: "tenant-a", Protocol: "oidc", Name: "renamed", Enabled: true,
-		Provisioning: "jit", UsernameStrategy: "user-confirm", Config: oidcConfig(),
-	}, &replacement); err != nil {
-		t.Fatalf("Put (update, new secret): %v", err)
+		replacement := "new-secret"
+		if _, err := r.p.Put(context.Background(), authn.SSOProvider{
+			ID: created.ID, Tenant: "tenant-a", Protocol: "oidc", Name: "renamed", Enabled: true,
+			Provisioning: "jit", UsernameStrategy: "user-confirm", Config: oidcConfig(),
+		}, &replacement); err != nil {
+			t.Fatalf("Put (update, new secret): %v", err)
+		}
+		if s, _ := r.p.Secret(context.Background(), created.ID); s != replacement {
+			t.Errorf("Secret = %q, want %q after a non-nil secret", s, replacement)
+		}
 	}
-	if s, _ := r.p.Secret(context.Background(), created.ID); s != replacement {
-		t.Errorf("Secret = %q, want %q after a non-nil secret", s, replacement)
-	}
+	forEachDialect(t, run)
 }
 
 // TestTheReadsNeverHoldTheSecret checks that no read returns the provider secret.

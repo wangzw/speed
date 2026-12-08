@@ -34,13 +34,15 @@ type SSOProviders interface {
 	// names UsernameStrategy, claim or user-confirm; a claim strategy names
 	// UsernameClaim, preferred_username or email, no other strategy carries one,
 	// and an incomplete or unknown combination is ErrInvalidConfig. Every write
-	// raises Version by one.
+	// raises Version by one. A released provider is ErrProviderNotFound and is
+	// not written.
 	Put(ctx context.Context, p SSOProvider, secret *string) (SSOProvider, error)
 	// Delete deletes a provider row and its domain claims in one transaction.
 	Delete(ctx context.Context, id string) error
 	// ClaimDomain records an unverified claim of an email domain for a provider
-	// and returns the token to publish. A domain another provider has verified is
-	// ErrDomainClaimed.
+	// and returns the token to publish. A domain another provider has verified and
+	// not released is ErrDomainClaimed. A released provider is ErrProviderNotFound
+	// and no claim is written.
 	ClaimDomain(ctx context.Context, idpID, domain string) (verifyToken string, err error)
 	// VerifyDomain looks up the TXT record _speed-authn.<domain> and, when it is
 	// speed-authn=<token>, marks the claim verified. A domain another provider

@@ -149,7 +149,7 @@ func (g *register) discover(ctx context.Context, domain string) ([]idpRow, error
 			"i.username_claim, i.trust_idp_mfa, i.merge_existing, i.allow_idp_initiated, i.allow_sha1, "+
 			"i.config, i.version, i.created_at, i.updated_at").
 		Joins("JOIN "+domainTable+" AS d ON d.idp_id = i.id").
-		Where("d.domain = ? AND d.verified_at IS NOT NULL AND i.status = 1", domain).
+		Where("d.domain = ? AND d.verified_at IS NOT NULL AND d.released_at IS NULL AND i.status = 1", domain).
 		Order("i.id ASC").Find(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("discovering the identity providers of a domain: %w", err)
@@ -168,20 +168,21 @@ func (g *register) insertIDP(ctx context.Context, row idpRow) error {
 	return nil
 }
 
-func (g *register) saveIDP(ctx context.Context, row idpRow) error {
-	if err := g.session(ctx).Save(&row).Error; err != nil {
-		return fmt.Errorf("updating an identity provider: %w", err)
+func (g *register) saveIDP(ctx context.Context, row idpRow) (bool, error) {
+	res := g.session(ctx).Model(&row).Where("released_at IS NULL").Select("*").Omit("id").Updates(row)
+	if res.Error != nil {
+		return false, fmt.Errorf("updating an identity provider: %w", res.Error)
 	}
-	return nil
+	return res.RowsAffected > 0, nil
 }
 
 func (g *register) deleteIDP(ctx context.Context, id string) error {
 	return g.session(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec("DELETE FROM "+domainTable+" WHERE idp_id = ?", id).Error; err != nil {
-			return fmt.Errorf("deleting the domains of an identity provider: %w", err)
-		}
 		if err := tx.Exec("DELETE FROM "+idpTable+" WHERE id = ?", id).Error; err != nil {
 			return fmt.Errorf("deleting an identity provider: %w", err)
+		}
+		if err := tx.Exec("DELETE FROM "+domainTable+" WHERE idp_id = ?", id).Error; err != nil {
+			return fmt.Errorf("deleting the domains of an identity provider: %w", err)
 		}
 		return nil
 	})
@@ -190,22 +191,40 @@ func (g *register) deleteIDP(ctx context.Context, id string) error {
 func (g *register) domainVerifiedElsewhere(ctx context.Context, domain, idpID string) (bool, error) {
 	var n int64
 	err := g.session(ctx).Table(domainTable).
-		Where("domain = ? AND verified_at IS NOT NULL AND idp_id <> ?", domain, idpID).Count(&n).Error
+		Where("domain = ? AND verified_at IS NOT NULL AND released_at IS NULL AND idp_id <> ?", domain, idpID).Count(&n).Error
 	if err != nil {
 		return false, fmt.Errorf("checking a domain claim: %w", err)
 	}
 	return n > 0, nil
 }
 
-func (g *register) claimDomain(ctx context.Context, tenant, idpID, domain, token string, now time.Time) error {
-	err := g.session(ctx).Exec("INSERT INTO "+domainTable+
-		" (domain, idp_id, tenant_id, verify_token, verified_at, created_at) VALUES (?, ?, ?, ?, NULL, ?) "+
-		"ON CONFLICT (domain, idp_id) DO UPDATE SET verify_token = excluded.verify_token, created_at = excluded.created_at",
-		domain, idpID, tenant, token, clock.UTC(now)).Error
+func (g *register) providerReleased(ctx context.Context, id string) (bool, error) {
+	var n int64
+	err := g.session(ctx).Table(idpTable).Where("id = ? AND released_at IS NOT NULL", id).Count(&n).Error
 	if err != nil {
-		return fmt.Errorf("claiming a domain: %w", err)
+		return false, fmt.Errorf("reading an identity provider's release marker: %w", err)
 	}
-	return nil
+	return n > 0, nil
+}
+
+func (g *register) claimDomain(ctx context.Context, tenant, idpID, domain, token string, now time.Time) (bool, error) {
+	share := ""
+	if g.dialect == db.Postgres {
+		share = " FOR SHARE"
+	}
+	res := g.session(ctx).Exec("INSERT INTO "+domainTable+
+		" (domain, idp_id, tenant_id, verify_token, verified_at, created_at) "+
+		"SELECT ?, ?, ?, ?, NULL, ? "+
+		"WHERE EXISTS (SELECT 1 FROM "+idpTable+" WHERE id = ? AND released_at IS NULL"+share+") "+
+		"ON CONFLICT (domain, idp_id) DO UPDATE SET verify_token = excluded.verify_token, "+
+		"created_at = excluded.created_at "+
+		"WHERE "+domainTable+".released_at IS NULL "+
+		"AND EXISTS (SELECT 1 FROM "+idpTable+" WHERE id = excluded.idp_id AND released_at IS NULL)",
+		domain, idpID, tenant, token, clock.UTC(now), idpID)
+	if res.Error != nil {
+		return false, fmt.Errorf("claiming a domain: %w", res.Error)
+	}
+	return res.RowsAffected > 0, nil
 }
 
 func (g *register) claim(ctx context.Context, idpID, domain string) (domainRow, bool, error) {
@@ -222,8 +241,10 @@ func (g *register) claim(ctx context.Context, idpID, domain string) (domainRow, 
 }
 
 func (g *register) markVerified(ctx context.Context, idpID, domain string, now time.Time) error {
-	res := g.session(ctx).Exec("UPDATE "+domainTable+" SET verified_at = ? WHERE idp_id = ? AND domain = ?",
-		clock.UTC(now), idpID, domain)
+	res := g.session(ctx).Exec("UPDATE "+domainTable+
+		" SET verified_at = ? WHERE idp_id = ? AND domain = ? AND released_at IS NULL "+
+		"AND EXISTS (SELECT 1 FROM "+idpTable+" WHERE id = ? AND released_at IS NULL)",
+		clock.UTC(now), idpID, domain, idpID)
 	if res.Error != nil {
 		return fmt.Errorf("marking a domain verified: %w", res.Error)
 	}
@@ -267,25 +288,27 @@ func (g *register) domainsMany(ctx context.Context, ids []string) ([]domainRow, 
 func (g *register) verifiedDomains(ctx context.Context, idpID string) ([]domainRow, error) {
 	var rows []domainRow
 	err := g.session(ctx).Table(domainTable).
-		Where("idp_id = ? AND verified_at IS NOT NULL", idpID).Order("domain ASC").Scan(&rows).Error
+		Where("idp_id = ? AND verified_at IS NOT NULL AND released_at IS NULL", idpID).Order("domain ASC").Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("reading the verified domains of an identity provider: %w", err)
 	}
 	return rows, nil
 }
 
-func (g *register) withdrawVerification(ctx context.Context, idpID, domain string) error {
-	if err := g.session(ctx).Exec("UPDATE "+domainTable+" SET verified_at = NULL WHERE idp_id = ? AND domain = ?",
-		idpID, domain).Error; err != nil {
-		return fmt.Errorf("withdrawing a domain verification: %w", err)
+func (g *register) withdrawVerification(ctx context.Context, idpID, domain string) (bool, error) {
+	res := g.session(ctx).Exec("UPDATE "+domainTable+
+		" SET verified_at = NULL WHERE idp_id = ? AND domain = ? AND released_at IS NULL",
+		idpID, domain)
+	if res.Error != nil {
+		return false, fmt.Errorf("withdrawing a domain verification: %w", res.Error)
 	}
-	return nil
+	return res.RowsAffected > 0, nil
 }
 
 func (g *register) removeStaleClaims(ctx context.Context, cutoff time.Time) (int64, error) {
 	res := g.session(ctx).Exec("DELETE FROM "+domainTable+
 		" WHERE (domain, idp_id) IN (SELECT domain, idp_id FROM "+domainTable+
-		" WHERE verified_at IS NULL AND created_at < ? LIMIT ?)",
+		" WHERE verified_at IS NULL AND released_at IS NULL AND created_at < ? LIMIT ?)",
 		clock.UTC(cutoff), sweepBatch)
 	if res.Error != nil {
 		return 0, fmt.Errorf("removing the unverified domain claims: %w", res.Error)

@@ -18,6 +18,7 @@ import (
 	"github.com/vislake/speed/pkg/authn/internal/clock"
 	"github.com/vislake/speed/pkg/authn/internal/model"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
+	"github.com/vislake/speed/pkg/authn/provisioning"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
@@ -72,9 +73,12 @@ var migrationsFS = func() fs.FS {
 
 func init() { core.ProcessRegistry.Register(Module()) }
 
-var _ authn.SSOProviders = (*product)(nil)
+var (
+	_ authn.SSOProviders             = (*product)(nil)
+	_ provisioning.TenantSSOReleaser = (*product)(nil)
+)
 
-// Module is the descriptor a host registers. It requires the database and the mounter, takes the settings store as optional so it is initialised first, and takes the bus, audit, login-method switch and logger up in Init. It claims authn.SSOProviders exclusively and states the enabled stance.
+// Module is the descriptor a host registers. It requires the database and the mounter, takes the settings store as optional so it is initialised first, and takes the bus, audit, login-method switch and logger up in Init. It claims authn.SSOProviders and the tenant SSO release seam exclusively and states the enabled stance.
 func Module() core.Module {
 	return core.Module{
 		Name: ModuleName,
@@ -86,6 +90,7 @@ func Module() core.Module {
 		},
 		Provides: []core.Provision{
 			{Token: (*authn.SSOProviders)(nil), Exclusive: true},
+			{Token: (*provisioning.TenantSSOReleaser)(nil), Exclusive: true},
 		},
 		Resources: []any{
 			configSchema(),
