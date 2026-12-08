@@ -37,6 +37,7 @@ func Module() core.Module {
 			{Token: (*http.Dispatcher)(nil)},
 			{Token: (*tenant.Addresser)(nil), Optional: true},
 			{Token: (*tenant.NameResolver)(nil), Optional: true},
+			{Token: (*tenant.Catalog)(nil), Optional: true},
 			{Token: (*log.Logger)(nil), Optional: true},
 		},
 		Resources: []any{schema()},

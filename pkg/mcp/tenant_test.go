@@ -52,6 +52,19 @@ type stubNames struct {
 
 func (s stubNames) NameOf(context.Context, tenant.ID) (string, error) { return s.name, s.err }
 
+type stubCatalog struct {
+	tenant.Catalog
+	row   tenant.Tenant
+	found bool
+	err   error
+	id    tenant.ID
+}
+
+func (s *stubCatalog) Get(_ context.Context, id tenant.ID) (tenant.Tenant, bool, error) {
+	s.id = id
+	return s.row, s.found, s.err
+}
+
 type stubAddresser struct {
 	addressable bool
 	err         error
@@ -73,6 +86,10 @@ func (s *stubAddresser) Address(r *nethttp.Request, name string) error {
 func TestTheTenantNameComesFromTheBoundTenant(t *testing.T) {
 	tenanted := fixtureTool(t, "tasks.get")
 	plain := &tool{}
+	boundContext := func() context.Context {
+		return authntest.Context(t, context.Background(), authntest.WithBoundTenant("tenant-id"))
+	}
+	var deletedRefusal string
 
 	t.Run("an ordinary tool asks for no tenant", func(t *testing.T) {
 		name, err := plain.tenantName(replayFrom(t, context.Background()), stubNames{name: "acme"})
@@ -96,29 +113,168 @@ func TestTheTenantNameComesFromTheBoundTenant(t *testing.T) {
 		}
 	})
 
-	t.Run("the name is resolved", func(t *testing.T) {
-		ctx := authntest.Context(t, context.Background(), authntest.WithBoundTenant("tenant-id"))
-		name, err := tenanted.tenantName(replayFrom(t, ctx), stubNames{name: "acme"})
+	t.Run("an absent catalog returns the name", func(t *testing.T) {
+		tenanted.catalog = nil
+		name, err := tenanted.tenantName(replayFrom(t, boundContext()), stubNames{name: "acme"})
 		if err != nil || name != "acme" {
 			t.Errorf("the name is %q (%v), want acme", name, err)
 		}
 	})
 
 	t.Run("an empty name", func(t *testing.T) {
-		ctx := authntest.Context(t, context.Background(), authntest.WithBoundTenant("tenant-id"))
-		_, err := tenanted.tenantName(replayFrom(t, ctx), stubNames{})
-		if err == nil || !strings.Contains(err.Error(), "does not exist") {
-			t.Errorf("an empty tenant name returned %v", err)
+		_, err := tenanted.tenantName(replayFrom(t, boundContext()), stubNames{})
+		if err == nil || !strings.Contains(err.Error(), "does not exist") ||
+			!strings.Contains(err.Error(), "authorize again and choose a tenant") {
+			t.Errorf("an empty tenant name returned %v, want a refusal that asks for "+
+				"reauthorization", err)
 		}
 	})
 
-	t.Run("a resolver error", func(t *testing.T) {
-		ctx := authntest.Context(t, context.Background(), authntest.WithBoundTenant("tenant-id"))
-		_, err := tenanted.tenantName(replayFrom(t, ctx), stubNames{err: errNoName})
-		if err == nil || !strings.Contains(err.Error(), "does not exist") {
-			t.Errorf("a resolver failure returned %v", err)
+	t.Run("a resolver error is not a missing tenant", func(t *testing.T) {
+		_, err := tenanted.tenantName(replayFrom(t, boundContext()), stubNames{err: errNoName})
+		if err == nil {
+			t.Fatal("a resolver error returned no error")
+		}
+		if strings.Contains(err.Error(), "does not exist") {
+			t.Errorf("a resolver error was reported as a missing tenant: %v", err)
 		}
 	})
+
+	t.Run("a deleted tenant is refused", func(t *testing.T) {
+		catalog := &stubCatalog{
+			row:   tenant.Tenant{ID: "tenant-id", Name: "gone", Status: tenant.StatusDeleted},
+			found: true,
+		}
+		tenanted.catalog = catalog
+		_, err := tenanted.tenantName(replayFrom(t, boundContext()), stubNames{name: "gone"})
+		if err == nil || !strings.Contains(err.Error(), "does not exist") ||
+			!strings.Contains(err.Error(), "authorize again and choose a tenant") {
+			t.Errorf("a deleted bound tenant returned %v, want a refusal that asks for "+
+				"reauthorization", err)
+		}
+		if err != nil {
+			deletedRefusal = err.Error()
+		}
+		if catalog.id != "tenant-id" {
+			t.Errorf("the catalog was read for %q, want the bound identifier tenant-id", catalog.id)
+		}
+	})
+
+	t.Run("a disabled tenant returns the name", func(t *testing.T) {
+		tenanted.catalog = &stubCatalog{
+			row:   tenant.Tenant{ID: "tenant-id", Name: "acme", Status: tenant.StatusDisabled},
+			found: true,
+		}
+		name, err := tenanted.tenantName(replayFrom(t, boundContext()), stubNames{name: "acme"})
+		if err != nil || name != "acme" {
+			t.Errorf("a disabled tenant returned %q (%v), want acme to replay", name, err)
+		}
+	})
+
+	t.Run("an active tenant returns the name", func(t *testing.T) {
+		tenanted.catalog = &stubCatalog{
+			row:   tenant.Tenant{ID: "tenant-id", Name: "acme", Status: tenant.StatusActive},
+			found: true,
+		}
+		name, err := tenanted.tenantName(replayFrom(t, boundContext()), stubNames{name: "acme"})
+		if err != nil || name != "acme" {
+			t.Errorf("an active tenant returned %q (%v), want acme to replay", name, err)
+		}
+	})
+
+	t.Run("a status value the constants do not declare replays", func(t *testing.T) {
+		tenanted.catalog = &stubCatalog{
+			row:   tenant.Tenant{ID: "tenant-id", Name: "acme", Status: tenant.Status(99)},
+			found: true,
+		}
+		name, err := tenanted.tenantName(replayFrom(t, boundContext()), stubNames{name: "acme"})
+		if err != nil || name != "acme" {
+			t.Errorf("an unknown status returned %q (%v), want acme to replay", name, err)
+		}
+	})
+
+	t.Run("a missing row is refused", func(t *testing.T) {
+		tenanted.catalog = &stubCatalog{found: false}
+		_, err := tenanted.tenantName(replayFrom(t, boundContext()), stubNames{name: "acme"})
+		if err == nil || err.Error() != deletedRefusal {
+			t.Errorf("a missing row returned %v, want the deleted tenant's refusal %q",
+				err, deletedRefusal)
+		}
+	})
+
+	t.Run("a catalog error is not a missing tenant", func(t *testing.T) {
+		tenanted.catalog = &stubCatalog{err: errNoName}
+		_, err := tenanted.tenantName(replayFrom(t, boundContext()), stubNames{name: "acme"})
+		if err == nil {
+			t.Fatal("a catalog error returned no error")
+		}
+		if strings.Contains(err.Error(), "does not exist") {
+			t.Errorf("a catalog error was reported as a missing tenant: %v", err)
+		}
+	})
+}
+
+// TestANameResolverErrorAnswersThe503Result checks that a name lookup failure
+// answers as an undispatched call does, without asking for reauthorization,
+// and makes no replay.
+func TestANameResolverErrorAnswersThe503Result(t *testing.T) {
+	built := fixtureTool(t, "tasks.get")
+	dispatcher := &capturingDispatcher{}
+	built.call = built.makeCall(dispatcher, &stubAddresser{addressable: true},
+		stubNames{err: errNoName}, 1<<20)
+	ctx := authntest.Context(t, context.Background(), authntest.WithBoundTenant("tenant-id"))
+	result, err := built.call(replayFrom(t, ctx), json.RawMessage(`{"task":"42"}`))
+	if err != nil {
+		t.Fatalf("the call returned %v", err)
+	}
+	if dispatcher.replay != nil {
+		t.Error("the call made a replay although the bound tenant's name was unreadable")
+	}
+	if !result.IsError {
+		t.Fatal("the result is not an error")
+	}
+	text, _ := result.Content[0].(*mcpsdk.TextContent)
+	if text == nil {
+		t.Fatalf("the result carries %T", result.Content[0])
+	}
+	if !strings.Contains(text.Text, `"status":503`) {
+		t.Errorf("the result text is not the 503 problem document: %s", text.Text)
+	}
+	if strings.Contains(text.Text, "authorize again") {
+		t.Errorf("the result asks for reauthorization: %s", text.Text)
+	}
+}
+
+// TestACatalogErrorAnswersThe503Result checks that a transient read failure of
+// the bound tenant's row answers as an undispatched call does, without asking
+// for reauthorization, and makes no replay.
+func TestACatalogErrorAnswersThe503Result(t *testing.T) {
+	built := fixtureTool(t, "tasks.get")
+	built.catalog = &stubCatalog{err: errNoName}
+	dispatcher := &capturingDispatcher{}
+	built.call = built.makeCall(dispatcher, &stubAddresser{addressable: true},
+		stubNames{name: "acme"}, 1<<20)
+	ctx := authntest.Context(t, context.Background(), authntest.WithBoundTenant("tenant-id"))
+	result, err := built.call(replayFrom(t, ctx), json.RawMessage(`{"task":"42"}`))
+	if err != nil {
+		t.Fatalf("the call returned %v", err)
+	}
+	if dispatcher.replay != nil {
+		t.Error("the call made a replay although the bound tenant's state was unreadable")
+	}
+	if !result.IsError {
+		t.Fatal("the result is not an error")
+	}
+	text, _ := result.Content[0].(*mcpsdk.TextContent)
+	if text == nil {
+		t.Fatalf("the result carries %T", result.Content[0])
+	}
+	if !strings.Contains(text.Text, `"status":503`) {
+		t.Errorf("the result text is not the 503 problem document: %s", text.Text)
+	}
+	if strings.Contains(text.Text, "authorize again") {
+		t.Errorf("the result asks for reauthorization: %s", text.Text)
+	}
 }
 
 // TestReplayTakesTheBoundTenantThroughTheAddresser checks that the bound tenant

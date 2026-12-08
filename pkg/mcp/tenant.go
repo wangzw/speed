@@ -12,28 +12,54 @@ import (
 	"github.com/vislake/speed/pkg/tenant"
 )
 
+const (
+	missingBoundTenant = "this call carries no bound tenant; authorize again and choose a tenant"
+	goneBoundTenant    = "the bound tenant does not exist; authorize again and choose a tenant"
+)
+
+// tenantLookupFailure is a transient failure to resolve the bound tenant, from
+// the name lookup or the catalog read. It is not a missing tenant: the call
+// makes no replay and answers with the 503 problem document an undispatched
+// call carries.
+type tenantLookupFailure struct{ err error }
+
+func (e *tenantLookupFailure) Error() string { return e.err.Error() }
+func (e *tenantLookupFailure) Unwrap() error { return e.err }
+
 // tenantName returns the name a tenant-addressed call replays into. The tenant
-// comes from the MCP request's identity, is resolved from its identifier, and an
-// ordinary tool asks for none.
+// comes from the MCP request's identity and is resolved from its identifier; an
+// ordinary tool asks for none. A deleted bound tenant is refused when a catalog
+// is assembled, before any replay.
 func (t *tool) tenantName(r *nethttp.Request, names tenant.NameResolver) (string, error) {
 	if !t.tenanted {
 		return "", nil
 	}
-	missing := "this call carries no bound tenant; authorize again and choose a tenant"
 	identity, ok := authn.FromContext(r.Context())
 	if !ok {
-		return "", refuse("%s", missing)
+		return "", refuse("%s", missingBoundTenant)
 	}
 	bound, ok := identity.BoundTenant()
 	if !ok {
-		return "", refuse("%s", missing)
+		return "", refuse("%s", missingBoundTenant)
 	}
 	if names == nil {
-		return "", refuse("the bound tenant does not exist")
+		return "", refuse("%s", goneBoundTenant)
 	}
 	name, err := names.NameOf(r.Context(), tenant.ID(bound))
-	if err != nil || name == "" {
-		return "", refuse("the bound tenant does not exist")
+	if err != nil {
+		return "", &tenantLookupFailure{err: err}
+	}
+	if name == "" {
+		return "", refuse("%s", goneBoundTenant)
+	}
+	if t.catalog != nil {
+		found, present, err := t.catalog.Get(r.Context(), tenant.ID(bound))
+		if err != nil {
+			return "", &tenantLookupFailure{err: err}
+		}
+		if !present || found.Status == tenant.StatusDeleted {
+			return "", refuse("%s", goneBoundTenant)
+		}
 	}
 	return name, nil
 }

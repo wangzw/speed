@@ -177,6 +177,7 @@ func TestModuleDeclaresItsNameAndDependencies(t *testing.T) {
 	wantOptional := map[reflect.Type]bool{
 		reflect.TypeFor[*tenant.Addresser]():    true,
 		reflect.TypeFor[*tenant.NameResolver](): true,
+		reflect.TypeFor[*tenant.Catalog]():      true,
 		reflect.TypeFor[*speedlog.Logger]():     true,
 	}
 	seen := map[reflect.Type]bool{}
@@ -215,6 +216,37 @@ func TestModuleDeclaresItsNameAndDependencies(t *testing.T) {
 	}
 	if !schemaDeclared {
 		t.Error("the module declares no configuration schema")
+	}
+}
+
+// TestACatalogLookupFailureFailsInit checks that a catalog lookup failing for
+// a reason other than the absence of a provider fails Init and names the
+// catalog.
+func TestACatalogLookupFailureFailsInit(t *testing.T) {
+	servers := map[string]any{
+		"agent": map[string]any{"endpoint": "mcp", "path": "/mcp/agent"},
+	}
+	a := newAssembly(t, workingSections(servers))
+	participants := append([]string(nil), defaultParticipants...)
+	for _, name := range []string{"test.catalog.one", "test.catalog.two"} {
+		a.reg.Register(core.Module{
+			Name:     name,
+			Provides: []core.Provision{{Token: (*tenant.Catalog)(nil)}},
+			New: func(context.Context, *core.Registry) (any, error) {
+				return &stubCatalog{}, nil
+			},
+		})
+		participants = append(participants, name)
+	}
+	err := a.drive(t, core.StageInit, participants, nil, nil)
+	if err == nil {
+		t.Fatal("Init succeeded although the catalog lookup could not choose a provider")
+	}
+	if errors.Is(err, core.ErrMissingProvider) {
+		t.Errorf("Init reported the missing-provider error %v, want the catalog lookup failure", err)
+	}
+	if !strings.Contains(err.Error(), "tenant catalog") {
+		t.Errorf("the error does not name the catalog: %v", err)
 	}
 }
 

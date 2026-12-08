@@ -38,6 +38,10 @@ func buildTools(reg *core.Registry, servers map[string]*server) error {
 	if err != nil {
 		return err
 	}
+	catalog, err := optionalCatalog(reg)
+	if err != nil {
+		return err
+	}
 	cfg, err := readConfig(reg)
 	if err != nil {
 		return err
@@ -81,6 +85,7 @@ func buildTools(reg *core.Registry, servers map[string]*server) error {
 				if err != nil {
 					return err
 				}
+				built.catalog = catalog
 				built.call = built.makeCall(dispatcher, addresser, names, maxResultBytes)
 				if err := checkToolRegisters(built); err != nil {
 					return fmt.Errorf("%w: the operation %q of module %q: %w",
@@ -147,6 +152,10 @@ func (t *tool) makeCall(dispatcher speedhttp.Dispatcher, addresser tenant.Addres
 		}
 		tenantName, err := t.tenantName(r, names)
 		if err != nil {
+			var unavailable *tenantLookupFailure
+			if errors.As(err, &unavailable) {
+				return dispatchRefusalResult(unavailable), nil
+			}
 			return errorResult(err.Error()), nil
 		}
 		replay, cancel, err := t.buildReplay(r, values, tenantName)
@@ -191,4 +200,18 @@ func optionalNameResolver(reg *core.Registry) (tenant.NameResolver, error) {
 			"tool calls: %w", err)
 	}
 	return names, nil
+}
+
+// optionalCatalog returns the assembled tenant catalog, or nil when the
+// assembly delivers none.
+func optionalCatalog(reg *core.Registry) (tenant.Catalog, error) {
+	catalog, err := core.Resolve[tenant.Catalog](reg)
+	if err != nil {
+		if errors.Is(err, core.ErrMissingProvider) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("mcp: taking up the tenant catalog to read the bound tenant's "+
+			"state on tenant-addressed tool calls: %w", err)
+	}
+	return catalog, nil
 }

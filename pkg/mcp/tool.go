@@ -13,6 +13,7 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	speedhttp "github.com/vislake/speed/pkg/http"
+	"github.com/vislake/speed/pkg/tenant"
 )
 
 // tool is one tool a server offers, built once from an exported operation and
@@ -21,6 +22,7 @@ type tool struct {
 	def      *mcpsdk.Tool
 	target   target
 	tenanted bool
+	catalog  tenant.Catalog
 	call     func(r *nethttp.Request, args json.RawMessage) (*mcpsdk.CallToolResult, error)
 }
 

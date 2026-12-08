@@ -73,13 +73,17 @@ declare fails `Init` with an error wrapping `http.ErrUnknownEndpoint`.
 bound tenant for a tenant-addressed tool, builds an HTTP request from the
 operation's path template, query parameters and `body` argument, copies the MCP
 request's headers and connection attributes, and hands it to the target endpoint
-through `http.Dispatcher`. The target endpoint's chain decides access, resolves
-the tenant and audits the call, exactly as it does for a request that arrived
-over the socket. The answer becomes the tool result: a 2xx body is the text,
-with `structuredContent` when the tool has an output schema; a non-2xx body is
-an error result, as are a body past `mcp.max-result-bytes`, a refused dispatch,
-and a call that cannot be built. No tool-call failure changes the MCP request's
-status.
+through `http.Dispatcher`. When a roster is assembled, a tenant-addressed call
+whose bound tenant it reports as deleted, or whose bound tenant has no row, is
+refused without a replay, and the error result tells the client to authorize
+again and choose a tenant. A roster that cannot be read answers as a refused
+dispatch does, with the 503 problem document. The target endpoint's chain
+decides access, resolves the tenant and audits the call, exactly as it does for
+a request that arrived over the socket. The answer becomes the tool result: a
+2xx body is the text, with `structuredContent` when the tool has an output
+schema; a non-2xx body is an error result, as are a body past
+`mcp.max-result-bytes`, a refused dispatch, and a call that cannot be built. No
+tool-call failure changes the MCP request's status.
 
 ## Sentinels
 

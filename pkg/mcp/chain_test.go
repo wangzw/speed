@@ -103,6 +103,12 @@ func (credentials) Verify(_ context.Context, c authn.Credential) authn.Verdict {
 		bound = "acme"
 	case "alice-globex", "bob-globex":
 		bound = "globex"
+	case "alice-deleted":
+		bound = "gone"
+	case "alice-paused":
+		bound = "paused"
+	case "alice-unknown":
+		bound = "nowhere"
 	default:
 		return authn.Denied(nil)
 	}
@@ -125,6 +131,10 @@ func (rosterStub) Get(_ context.Context, id tenant.ID) (tenant.Tenant, bool, err
 	switch string(id) {
 	case "acme", "globex":
 		return tenant.Tenant{ID: id, Name: string(id), Status: tenant.StatusActive}, true, nil
+	case "gone":
+		return tenant.Tenant{ID: id, Name: string(id), Status: tenant.StatusDeleted}, true, nil
+	case "paused":
+		return tenant.Tenant{ID: id, Name: string(id), Status: tenant.StatusDisabled}, true, nil
 	}
 	return tenant.Tenant{}, false, nil
 }
@@ -149,7 +159,7 @@ type names struct{}
 
 func (names) NameOf(_ context.Context, id tenant.ID) (string, error) {
 	switch string(id) {
-	case "acme", "globex":
+	case "acme", "globex", "gone", "paused":
 		return string(id), nil
 	}
 	return "", nil
@@ -256,7 +266,7 @@ func taskHandler(c *gin.Context) {
 // gate, tenant resolution with the header extraction, admission, the audit
 // journal on SQLite and the authorization guard.
 func assembly(t *testing.T, use func(t *testing.T, ctx context.Context, reg *core.Registry,
-	apiAddress, mcpAddress string),
+	apiAddress, mcpAddress string, logs *syncBuffer),
 ) {
 	t.Helper()
 	assemblyWithResultCap(t, 0, use)
@@ -266,7 +276,7 @@ func assembly(t *testing.T, use func(t *testing.T, ctx context.Context, reg *cor
 // when maxResultBytes is positive.
 func assemblyWithResultCap(t *testing.T, maxResultBytes int64,
 	use func(t *testing.T, ctx context.Context, reg *core.Registry,
-		apiAddress, mcpAddress string),
+		apiAddress, mcpAddress string, logs *syncBuffer),
 ) {
 	t.Helper()
 	gin.SetMode(gin.ReleaseMode)
@@ -352,7 +362,7 @@ func assemblyWithResultCap(t *testing.T, maxResultBytes int64,
 		Participants: participants,
 		Action: func(ctx context.Context, reg *core.Registry) error {
 			address := addressOf(t, logs, "backend")
-			use(t, ctx, reg, address, address)
+			use(t, ctx, reg, address, address, logs)
 			return nil
 		},
 	})
@@ -464,7 +474,7 @@ func sameAuditRow(a, b journal.Row) bool {
 // error result.
 func TestTheWalkThroughHolds(t *testing.T) {
 	assembly(t, func(t *testing.T, ctx context.Context, reg *core.Registry,
-		apiAddress, mcpAddress string,
+		apiAddress, mcpAddress string, _ *syncBuffer,
 	) {
 		attached := session(t, mcpAddress, "alice")
 
@@ -522,7 +532,7 @@ func TestTheWalkThroughHolds(t *testing.T) {
 // non-ASCII character reach the handler exactly as a direct call carries them.
 func TestTheReplayCarriesAPathValueLikeADirectCall(t *testing.T) {
 	assembly(t, func(t *testing.T, ctx context.Context, reg *core.Registry,
-		apiAddress, mcpAddress string,
+		apiAddress, mcpAddress string, _ *syncBuffer,
 	) {
 		attached := session(t, mcpAddress, "alice")
 		for _, c := range []struct{ value, escaped string }{
@@ -551,7 +561,7 @@ func TestTheReplayCarriesAPathValueLikeADirectCall(t *testing.T) {
 // refused before the replay reaches the endpoint.
 func TestAPathValueWithASlashMakesNoRequest(t *testing.T) {
 	assembly(t, func(t *testing.T, ctx context.Context, reg *core.Registry,
-		apiAddress, mcpAddress string,
+		apiAddress, mcpAddress string, _ *syncBuffer,
 	) {
 		attached := session(t, mcpAddress, "alice")
 		before := len(auditRows(t, ctx, reg))
@@ -572,7 +582,7 @@ func TestAPathValueWithASlashMakesNoRequest(t *testing.T) {
 // bounds the recorded body of a call.
 func TestTheConfiguredResultCapStopsALongerBody(t *testing.T) {
 	assemblyWithResultCap(t, 8, func(t *testing.T, ctx context.Context, reg *core.Registry,
-		apiAddress, mcpAddress string,
+		apiAddress, mcpAddress string, _ *syncBuffer,
 	) {
 		attached := session(t, mcpAddress, "alice")
 		result := call(t, attached, "tasks.get", map[string]any{"task": "42"})
@@ -590,7 +600,7 @@ func TestTheConfiguredResultCapStopsALongerBody(t *testing.T) {
 // into globex for an account that is a member of it.
 func TestTheBoundTenantNamesTheReplay(t *testing.T) {
 	assembly(t, func(t *testing.T, ctx context.Context, reg *core.Registry,
-		apiAddress, mcpAddress string,
+		apiAddress, mcpAddress string, _ *syncBuffer,
 	) {
 		attached := session(t, mcpAddress, "bob-globex")
 		result := call(t, attached, "tasks.get", map[string]any{"task": "42"})
@@ -611,7 +621,7 @@ func TestTheBoundTenantNamesTheReplay(t *testing.T) {
 // cannot enter gives the same answer as a tenant that does not exist.
 func TestABoundTenantTheAccountCannotEnter(t *testing.T) {
 	assembly(t, func(t *testing.T, ctx context.Context, reg *core.Registry,
-		apiAddress, mcpAddress string,
+		apiAddress, mcpAddress string, _ *syncBuffer,
 	) {
 		attached := session(t, mcpAddress, "alice-globex")
 		notMember := direct(t, apiAddress, "/api/v1/tenants/globex/tasks/42", "alice-globex", "globex")
@@ -637,6 +647,87 @@ func TestABoundTenantTheAccountCannotEnter(t *testing.T) {
 		if mismatch.body != missing.body {
 			t.Errorf("the bound mismatch answered %s, and the missing tenant answered %s",
 				mismatch.body, missing.body)
+		}
+	})
+}
+
+// logRecords decodes the JSON log lines the assembly wrote.
+func logRecords(t *testing.T, logs *syncBuffer) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for _, line := range strings.Split(logs.String(), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var record map[string]any
+		if json.Unmarshal([]byte(line), &record) != nil {
+			continue
+		}
+		out = append(out, record)
+	}
+	return out
+}
+
+// TestTheDeletedBoundTenantIsRefusedBeforeTheReplay checks that a token bound
+// to a deleted tenant answers the same refusal as one bound to an unknown
+// tenant, and that the deleted tenant's call makes no replay.
+func TestTheDeletedBoundTenantIsRefusedBeforeTheReplay(t *testing.T) {
+	assembly(t, func(t *testing.T, ctx context.Context, reg *core.Registry,
+		apiAddress, mcpAddress string, logs *syncBuffer,
+	) {
+		deleted := call(t, session(t, mcpAddress, "alice-deleted"), "tasks.get",
+			map[string]any{"task": "42"})
+		if !deleted.IsError {
+			t.Fatalf("the deleted bound tenant call is not an error: %s", resultText(t, deleted))
+		}
+		unknown := call(t, session(t, mcpAddress, "alice-unknown"), "tasks.get",
+			map[string]any{"task": "42"})
+		if !unknown.IsError {
+			t.Fatalf("the unknown bound tenant call is not an error: %s", resultText(t, unknown))
+		}
+		if got, want := resultText(t, deleted), resultText(t, unknown); got != want {
+			t.Errorf("the deleted bound tenant answered %q, and the unknown one answered %q",
+				got, want)
+		}
+		for _, record := range logRecords(t, logs) {
+			if record["msg"] == "tenant: tenant.resolve: request refused" {
+				t.Errorf("the deleted tenant's call reached the target endpoint and was refused "+
+					"there: %v", record)
+			}
+		}
+	})
+}
+
+// TestADisabledBoundTenantStillReplays checks that a disabled bound tenant
+// takes the replay path and answers the target endpoint's 404, equal to a
+// direct call's body.
+func TestADisabledBoundTenantStillReplays(t *testing.T) {
+	assembly(t, func(t *testing.T, ctx context.Context, reg *core.Registry,
+		apiAddress, mcpAddress string, logs *syncBuffer,
+	) {
+		directReply := direct(t, apiAddress, "/api/v1/tenants/paused/tasks/42",
+			"alice-paused", "paused")
+		if directReply.status != nethttp.StatusNotFound {
+			t.Fatalf("the direct call answered %d: %s", directReply.status, directReply.body)
+		}
+		result := call(t, session(t, mcpAddress, "alice-paused"), "tasks.get",
+			map[string]any{"task": "42"})
+		if !result.IsError {
+			t.Fatal("the disabled bound tenant call is not an error")
+		}
+		if got := resultText(t, result); got != directReply.body {
+			t.Errorf("the tool answered %s, and the direct call answered %s", got, directReply.body)
+		}
+		var replayed bool
+		for _, record := range logRecords(t, logs) {
+			if record["msg"] == "tenant: tenant.resolve: request refused" &&
+				record["path"] == "/api/v1/tenants/paused/tasks/42" {
+				replayed = true
+			}
+		}
+		if !replayed {
+			t.Error("the disabled tenant's call did not reach the target endpoint's resolution " +
+				"layer")
 		}
 	})
 }
