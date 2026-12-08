@@ -246,6 +246,7 @@ type fakeProviders struct {
 	mu        sync.Mutex
 	rows      map[string]authn.SSOProvider
 	secrets   map[string]string
+	getErr    error
 	secretErr error
 }
 
@@ -263,9 +264,12 @@ func (f *fakeProviders) put(p authn.SSOProvider, secret string) {
 func (f *fakeProviders) Get(_ context.Context, id string) (authn.SSOProvider, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.getErr != nil {
+		return authn.SSOProvider{}, f.getErr
+	}
 	row, ok := f.rows[id]
 	if !ok {
-		return authn.SSOProvider{}, fmt.Errorf("%w: no such provider", authn.ErrAccountNotFound)
+		return authn.SSOProvider{}, fmt.Errorf("%w: no such provider", authn.ErrProviderNotFound)
 	}
 	return row, nil
 }

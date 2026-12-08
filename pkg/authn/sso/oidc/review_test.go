@@ -1,9 +1,11 @@
 package oidc
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -175,8 +177,8 @@ func TestServesLinkAndStepUp(t *testing.T) {
 	}
 }
 
-// TestProtocolMismatchIsAnOutage checks that a provider of another protocol is an outage.
-func TestProtocolMismatchIsAnOutage(t *testing.T) {
+// TestProtocolMismatchIsRefused checks that a provider of another protocol is refused on both steps.
+func TestProtocolMismatchIsRefused(t *testing.T) {
 	m := newMockIDP(t)
 	r := newRig(t, m)
 	row := r.putProvider("idp-1", "tenant-a", m, nil)
@@ -187,9 +189,7 @@ func TestProtocolMismatchIsAnOutage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Begin: %v", err)
 	}
-	if step.KindOf(begin) != step.KindUnavailable {
-		t.Errorf("Begin on a non-OIDC provider answered %s, want unavailable", step.KindOf(begin))
-	}
+	assertRefusedCause(t, begin)
 
 	state := "the-state"
 	private := writeState("idp-1", digest(state), "verifier", "nonce")
@@ -200,9 +200,7 @@ func TestProtocolMismatchIsAnOutage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Answer: %v", err)
 	}
-	if step.KindOf(ans) != step.KindUnavailable {
-		t.Errorf("Answer on a non-OIDC provider answered %s, want unavailable", step.KindOf(ans))
-	}
+	assertRefusedCause(t, ans)
 }
 
 // TestMissingIdTokenIsAnOutage checks that a token response without an identity token is an outage.
@@ -266,19 +264,36 @@ func TestSubjectMappedToAnAbsentClaimIsRefused(t *testing.T) {
 	}
 }
 
-// TestSecretReadFailureIsAnOutage checks that a failed secret read is an outage.
+// TestSecretReadFailureIsAnOutage checks that a secret read failure other than a missing row is an outage on both steps, logging a Warn naming the provider.
 func TestSecretReadFailureIsAnOutage(t *testing.T) {
 	m := newMockIDP(t)
-	r := newRig(t, m)
-	r.putProvider("idp-1", "tenant-a", m, nil)
-	r.providers.secretErr = errors.New("the secret store is down")
+	for _, path := range []string{"begin", "answer"} {
+		t.Run(path, func(t *testing.T) {
+			r := newRig(t, m)
+			r.putProvider("idp-1", "tenant-a", m, nil)
+			r.providers.secretErr = errors.New("the secret store is down")
+			var buf bytes.Buffer
+			r.p.logger = slog.New(slog.NewTextHandler(&buf, nil))
 
-	got, err := r.p.Begin(t.Context(), authn.Start{Purpose: authn.PurposeLogin, Fields: map[string]string{fieldProvider: "idp-1"}})
-	if err != nil {
-		t.Fatalf("Begin: %v", err)
-	}
-	if step.KindOf(got) != step.KindUnavailable {
-		t.Fatalf("Begin answered %s, want unavailable", step.KindOf(got))
+			var got authn.Step
+			if path == "begin" {
+				var err error
+				got, err = r.p.Begin(t.Context(), authn.Start{Purpose: authn.PurposeLogin, Fields: map[string]string{fieldProvider: "idp-1"}})
+				if err != nil {
+					t.Fatalf("Begin: %v", err)
+				}
+			} else {
+				state := "the-state"
+				private := writeState("idp-1", digest(state), "verifier", "nonce")
+				got = r.answer(private, url.Values{"state": {state}, "code": {"c"}, "iss": {m.issuer()}})
+			}
+			if step.KindOf(got) != step.KindUnavailable {
+				t.Fatalf("%s answered %s, want unavailable", path, step.KindOf(got))
+			}
+			if !strings.Contains(buf.String(), "level=WARN") || !strings.Contains(buf.String(), "idp-1") {
+				t.Errorf("%s logged %q, want a Warn naming the provider", path, buf.String())
+			}
+		})
 	}
 }
 

@@ -1,9 +1,13 @@
 package oidc
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/url"
+	"strings"
 	"testing"
 
 	jose "github.com/go-jose/go-jose/v4"
@@ -261,20 +265,156 @@ func TestMissingProviderIsRefused(t *testing.T) {
 	}
 }
 
-// TestDisabledProviderIsAnOutage checks that a disabled provider is an outage.
-func TestDisabledProviderIsAnOutage(t *testing.T) {
-	m := newMockIDP(t)
-	r := newRig(t, m)
-	row := r.putProvider("idp-1", "tenant-a", m, nil)
-	row.Enabled = false
-	r.providers.put(row, testClientSecret)
-
-	got, err := r.p.Begin(t.Context(), authn.Start{Purpose: authn.PurposeLogin, Fields: map[string]string{fieldProvider: "idp-1"}})
-	if err != nil {
-		t.Fatalf("Begin: %v", err)
+// TestBeginRefusesAnUnusableProvider checks that a missing row, a disabled provider, a provider of another protocol and a row deleted between the reads are refusals on the initiate step, not outages.
+func TestBeginRefusesAnUnusableProvider(t *testing.T) {
+	cases := map[string]struct {
+		id     string
+		mutate func(r *rig, m *mockIDP)
+	}{
+		"missing row": {"no-such-provider", func(*rig, *mockIDP) {}},
+		"disabled": {"idp-1", func(r *rig, m *mockIDP) {
+			row := r.putProvider("idp-1", "tenant-a", m, nil)
+			row.Enabled = false
+			r.providers.put(row, testClientSecret)
+		}},
+		"other protocol": {"idp-1", func(r *rig, m *mockIDP) {
+			row := r.putProvider("idp-1", "tenant-a", m, nil)
+			row.Protocol = "saml"
+			r.providers.put(row, testClientSecret)
+		}},
+		"secret row deleted": {"idp-1", func(r *rig, m *mockIDP) {
+			r.putProvider("idp-1", "tenant-a", m, nil)
+			r.providers.secretErr = authn.ErrProviderNotFound
+		}},
 	}
-	if step.KindOf(got) != step.KindUnavailable {
-		t.Fatalf("Begin answered %s, want unavailable", step.KindOf(got))
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			m := newMockIDP(t)
+			r := newRig(t, m)
+			tc.mutate(r, m)
+			var buf bytes.Buffer
+			r.p.logger = slog.New(slog.NewTextHandler(&buf, nil))
+
+			got, err := r.p.Begin(t.Context(), authn.Start{Purpose: authn.PurposeLogin, Fields: map[string]string{fieldProvider: tc.id}})
+			if err != nil {
+				t.Fatalf("Begin: %v", err)
+			}
+			assertRefusedCause(t, got)
+			if n := counterValue(t, r.metrics, assertionsName); n != 0 {
+				t.Errorf("assertions recorded = %d, want none for an unusable provider", n)
+			}
+			if rows := r.audit.all(); len(rows) != 0 {
+				t.Errorf("audit rows = %v, want none for an unusable provider", rows)
+			}
+			if strings.Contains(buf.String(), "level=WARN") {
+				t.Errorf("Begin logged a Warn for an unusable provider: %s", buf.String())
+			}
+		})
+	}
+}
+
+// TestAnswerRefusesAnUnusableProvider checks that the same four cases are refusals with outcome other on the callback step, not outages.
+func TestAnswerRefusesAnUnusableProvider(t *testing.T) {
+	cases := map[string]struct {
+		id     string
+		mutate func(r *rig, m *mockIDP)
+	}{
+		"missing row": {"no-such-provider", func(*rig, *mockIDP) {}},
+		"disabled": {"idp-1", func(r *rig, m *mockIDP) {
+			row := r.putProvider("idp-1", "tenant-a", m, nil)
+			row.Enabled = false
+			r.providers.put(row, testClientSecret)
+		}},
+		"other protocol": {"idp-1", func(r *rig, m *mockIDP) {
+			row := r.putProvider("idp-1", "tenant-a", m, nil)
+			row.Protocol = "saml"
+			r.providers.put(row, testClientSecret)
+		}},
+		"secret row deleted": {"idp-1", func(r *rig, m *mockIDP) {
+			r.putProvider("idp-1", "tenant-a", m, nil)
+			r.providers.secretErr = authn.ErrProviderNotFound
+		}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			m := newMockIDP(t)
+			r := newRig(t, m)
+			tc.mutate(r, m)
+			var buf bytes.Buffer
+			r.p.logger = slog.New(slog.NewTextHandler(&buf, nil))
+
+			state := "the-state"
+			private := writeState(tc.id, digest(state), "verifier", "nonce")
+			query := url.Values{"state": {state}, "code": {"c"}, "iss": {m.issuer()}}
+			got := r.answer(private, query)
+			assertRefusedCause(t, got)
+			if n := r.assertionCount(protocolOIDC, outcomeOther); n != 1 {
+				t.Errorf("assertions for outcome other = %d, want 1", n)
+			}
+			rows := r.audit.all()
+			if len(rows) != 1 || rows[0].Action != actionReject || rows[0].Object != tc.id || rows[0].Outcome != outcomeOther {
+				t.Errorf("audit rows = %+v, want one reject row for %s with outcome other", rows, tc.id)
+			}
+			if strings.Contains(buf.String(), "level=WARN") {
+				t.Errorf("Answer logged a Warn for an unusable provider: %s", buf.String())
+			}
+		})
+	}
+}
+
+// TestAnUnreadableProviderIsAnOutage checks that a provider read error other than the not-found sentinel stays an outage and logs a Warn naming the provider.
+func TestAnUnreadableProviderIsAnOutage(t *testing.T) {
+	for _, path := range []string{"begin", "answer"} {
+		t.Run(path, func(t *testing.T) {
+			m := newMockIDP(t)
+			r := newRig(t, m)
+			r.putProvider("idp-1", "tenant-a", m, nil)
+			r.providers.getErr = errors.New("the database is down")
+			var buf bytes.Buffer
+			r.p.logger = slog.New(slog.NewTextHandler(&buf, nil))
+
+			var got authn.Step
+			if path == "begin" {
+				var err error
+				got, err = r.p.Begin(t.Context(), authn.Start{Purpose: authn.PurposeLogin, Fields: map[string]string{fieldProvider: "idp-1"}})
+				if err != nil {
+					t.Fatalf("Begin: %v", err)
+				}
+			} else {
+				state := "the-state"
+				private := writeState("idp-1", digest(state), "verifier", "nonce")
+				got = r.answer(private, url.Values{"state": {state}, "code": {"c"}, "iss": {m.issuer()}})
+			}
+			if step.KindOf(got) != step.KindUnavailable {
+				t.Fatalf("%s answered %s, want unavailable", path, step.KindOf(got))
+			}
+			if !strings.Contains(buf.String(), "level=WARN") || !strings.Contains(buf.String(), "idp-1") {
+				t.Errorf("%s logged %q, want a Warn naming the provider", path, buf.String())
+			}
+		})
+	}
+}
+
+func assertRefusedCause(t *testing.T, got authn.Step) {
+	t.Helper()
+	if step.KindOf(got) != step.KindRefused {
+		t.Fatalf("the step is %s, want refused", step.KindOf(got))
+	}
+	cause := step.CauseOf(got)
+	if !errors.Is(cause, authn.ErrInvalidCredentials) {
+		t.Errorf("the cause %v does not wrap ErrInvalidCredentials", cause)
+	}
+	for _, other := range []error{
+		authn.ErrInvalidArgument,
+		authn.ErrInvalidIdentifier,
+		authn.ErrUnsupportedRegion,
+		authn.ErrHumanVerificationRequired,
+		authn.ErrHumanProofTooLong,
+		authn.ErrUnavailable,
+	} {
+		if errors.Is(cause, other) {
+			t.Errorf("the cause %v wraps %v, which refusedStep answers otherwise", cause, other)
+		}
 	}
 }
 

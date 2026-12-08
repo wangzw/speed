@@ -51,7 +51,7 @@ func (p *product) Describe() authn.MethodDescriptor {
 	}
 }
 
-// Begin reads the named provider, keeps the state, PKCE verifier and nonce in the flow's private state, and answers the authorization URL. A provider that is absent, disabled, of another protocol or undiscoverable is an outage.
+// Begin reads the named provider, keeps the state, PKCE verifier and nonce in the flow's private state, and answers the authorization URL. A provider that is absent, disabled or of another protocol is refused; a provider read, configuration read, secret read or discovery that fails otherwise is an outage.
 func (p *product) Begin(ctx context.Context, s authn.Start) (authn.Step, error) {
 	if !servesPurpose(s.Purpose) {
 		return refusePurpose(s.Purpose), nil
@@ -61,11 +61,15 @@ func (p *product) Begin(ctx context.Context, s authn.Start) (authn.Step, error) 
 		return authn.StepRefused(errNoProvider), nil
 	}
 	prov, err := p.sso.Get(ctx, id)
-	if err != nil {
+	switch {
+	case err == nil:
+	case errors.Is(err, authn.ErrProviderNotFound):
+		return authn.StepRefused(errProviderNotUsable), nil
+	default:
 		return p.outage(ctx, id, "reading the provider", err), nil
 	}
 	if !prov.Enabled || prov.Protocol != authn.SSOProtocolOIDC {
-		return p.outage(ctx, id, "using the provider", errProviderNotUsable), nil
+		return authn.StepRefused(errProviderNotUsable), nil
 	}
 	cfg, err := decodeProviderConfig(prov.Config)
 	if err != nil {
@@ -73,6 +77,9 @@ func (p *product) Begin(ctx context.Context, s authn.Start) (authn.Step, error) 
 	}
 	secret, err := p.sso.Secret(ctx, id)
 	if err != nil {
+		if errors.Is(err, authn.ErrProviderNotFound) {
+			return authn.StepRefused(errProviderNotUsable), nil
+		}
 		return p.outage(ctx, id, "reading the provider's client secret", err), nil
 	}
 	state, err := randomToken()
@@ -119,11 +126,15 @@ func (p *product) Answer(ctx context.Context, f authn.FlowState, in authn.StepIn
 		return p.reject(ctx, id, outcomeOther, errRefused), nil
 	}
 	prov, err := p.sso.Get(ctx, id)
-	if err != nil {
+	switch {
+	case err == nil:
+	case errors.Is(err, authn.ErrProviderNotFound):
+		return p.reject(ctx, id, outcomeOther, errProviderNotUsable), nil
+	default:
 		return p.outage(ctx, id, "reading the provider", err), nil
 	}
 	if !prov.Enabled || prov.Protocol != authn.SSOProtocolOIDC {
-		return p.outage(ctx, id, "using the provider", errProviderNotUsable), nil
+		return p.reject(ctx, id, outcomeOther, errProviderNotUsable), nil
 	}
 	cfg, err := decodeProviderConfig(prov.Config)
 	if err != nil {
@@ -139,6 +150,9 @@ func (p *product) Answer(ctx context.Context, f authn.FlowState, in authn.StepIn
 	}
 	secret, err := p.sso.Secret(ctx, id)
 	if err != nil {
+		if errors.Is(err, authn.ErrProviderNotFound) {
+			return p.reject(ctx, id, outcomeOther, errProviderNotUsable), nil
+		}
 		return p.outage(ctx, id, "reading the provider's client secret", err), nil
 	}
 	dctx, cancel := context.WithTimeout(ctx, p.settings.egressTimeout())
@@ -258,7 +272,7 @@ func (p *product) outage(ctx context.Context, idpID, doing string, cause error) 
 	return authn.StepUnavailable(fmt.Errorf("%s: %s: %w", ModuleName, doing, cause))
 }
 
-var errProviderNotUsable = errors.New("the provider is not a usable OIDC provider")
+var errProviderNotUsable = fmt.Errorf("%s: the provider is not a usable OIDC provider: %w", ModuleName, authn.ErrInvalidCredentials)
 
 func servesPurpose(purpose string) bool {
 	switch purpose {

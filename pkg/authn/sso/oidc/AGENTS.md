@@ -67,11 +67,13 @@ The API is the package's godoc, and the `LoginMethod`, `Start`, `FlowState`,
   that fails is not cached, ends that provider's calls with `StepUnavailable`
   and touches no other provider.
 - **An outage is an outage and a refusal is a refusal.** A provider row that is
-  absent, disabled or of another protocol, a discovery failure, a token
-  endpoint's server error and a token response with no identity token are
-  `StepUnavailable`; a state that does not match, a token that does not verify,
-  a nonce that does not match, an authorized party that is not this client, an
-  empty subject and a token endpoint that refused the code are `StepRefused`.
+  absent, disabled or of another protocol is refused, and so is a secret read
+  whose row was deleted between the two reads; a provider read that fails
+  otherwise, a discovery failure, a token endpoint's server error and a token
+  response with no identity token are `StepUnavailable`; a state that does not
+  match, a token that does not verify, a nonce that does not match, an
+  authorized party that is not this client, an empty subject and a token
+  endpoint that refused the code are `StepRefused`.
   The one place the two cannot be told apart is the library's key-set fetch: it
   runs under the provider's own context, not the call's, and its failure is
   flattened into the same error as a signature failure, so a key set that could
@@ -131,9 +133,9 @@ each negative vector (a mismatched state, an `iss` parameter that is not the
 configured issuer verbatim, a token issuer, an audience and a subject the
 verifier refuses, an expired token, a missing or changed nonce, a missing client
 id in the audience, a mismatched authorized party, `alg=none` and HS256, a
-missing code, a refused verifier, a provider error, a missing or disabled
-provider, and the outages, including one provider's discovery failure leaving
-another unaffected). `cache_test.go` drives the provider cache: a hit, a version
-change, an `idp.changed` drop and an expiry. `claims_test.go` holds the attribute
-mapping and the refusal classifier. `assembly_test.go` drives a real registry
-through the descriptor.
+missing code, a refused verifier, a provider error, a missing, disabled or
+other-protocol provider, and the outages, including a provider read failure and
+one provider's discovery failure leaving another unaffected). `cache_test.go`
+drives the provider cache: a hit, a version change, an `idp.changed` drop and
+an expiry. `claims_test.go` holds the attribute mapping and the refusal
+classifier. `assembly_test.go` drives a real registry through the descriptor.
