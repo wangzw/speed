@@ -294,6 +294,27 @@ describe('ImpersonationsPage', () => {
     }
   })
 
+  it('seeds from the query string when only onTenantChange is given', async () => {
+    window.history.replaceState({}, '', '/admin/impersonations?tenant=acme')
+    try {
+      const onTenantChange = vi.fn()
+      const listImpersonations = vi.fn(() => Promise.resolve([]))
+      const operations = withPage({ listImpersonations })
+      renderWithProviders(
+        <ImpersonationsPage onTenantChange={onTenantChange} />,
+        { operations },
+      )
+      expect(
+        await screen.findByText(zhCN.impersonations.empty.title),
+      ).toBeInTheDocument()
+      expect(screen.getByLabelText(zhCN.common.tenant)).toHaveTextContent('Acme')
+      expect(listImpersonations).toHaveBeenCalledWith({ tenant: 'acme' })
+      expect(onTenantChange).not.toHaveBeenCalled()
+    } finally {
+      window.history.replaceState({}, '', '/')
+    }
+  })
+
   it('renders the empty state when there is no record', async () => {
     const user = userEvent.setup()
     const operations = withPage()

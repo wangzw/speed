@@ -245,8 +245,9 @@ invitations and membership, SSO) and the impersonation page read the
 `tenant` query parameter as their selector's initial value. Each of those
 pages also takes optional `tenant` (controlled: supplied locks the value
 and hides the selector), `defaultTenant` (initial value, winning over the
-URL) and `onTenantChange` (reported on every change); supplying none of
-them keeps the URL-seeded behavior.
+URL) and `onTenantChange` (reported on every change); when neither
+`tenant` nor `defaultTenant` is supplied, the URL seeds the initial
+value, whether or not `onTenantChange` is given.
 
 The navigation is a flat single column by default -- one entry per
 labelled declaration, in declaration order. Pass `navGroups` (the

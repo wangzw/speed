@@ -359,6 +359,31 @@ describe('InvitationsPage', () => {
     }
   })
 
+  it('seeds from the query string when only onTenantChange is given', async () => {
+    window.history.replaceState({}, '', '/admin/invitations?tenant=acme')
+    try {
+      const onTenantChange = vi.fn()
+      const listInvitations = vi.fn(() =>
+        Promise.resolve({ invitations: [invitation()], next_cursor: '' }),
+      )
+      const listMembers = vi.fn(() => Promise.resolve([member()]))
+      const operations = withTenant({ listInvitations, listMembers })
+      renderWithProviders(
+        <InvitationsPage onTenantChange={onTenantChange} />,
+        { operations },
+      )
+      expect(await screen.findByText('ada@example.com')).toBeInTheDocument()
+      expect(screen.getByLabelText(zhCN.common.tenant)).toHaveTextContent('Acme')
+      expect(listInvitations).toHaveBeenCalledWith(
+        'acme',
+        expect.objectContaining({ limit: 50, status: 'pending' }),
+      )
+      expect(onTenantChange).not.toHaveBeenCalled()
+    } finally {
+      window.history.replaceState({}, '', '/')
+    }
+  })
+
   it('lists the tenant invitations and members', async () => {
     const user = userEvent.setup()
     const operations = withTenant({

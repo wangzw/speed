@@ -275,6 +275,26 @@ describe('SsoPage', () => {
     }
   })
 
+  it('seeds from the query string when only onTenantChange is given', async () => {
+    window.history.replaceState({}, '', '/admin/sso?tenant=acme')
+    try {
+      const onTenantChange = vi.fn()
+      const listSsoProviders = vi.fn(() =>
+        Promise.resolve([providerFixture({ name: 'Acme IdP' })]),
+      )
+      const operations = withProviders({ listSsoProviders })
+      renderWithProviders(<SsoPage onTenantChange={onTenantChange} />, {
+        operations,
+      })
+      expect(await screen.findByText('Acme IdP')).toBeInTheDocument()
+      expect(screen.getByLabelText(zhCN.common.tenant)).toHaveTextContent('Acme')
+      expect(listSsoProviders).toHaveBeenCalledWith('acme')
+      expect(onTenantChange).not.toHaveBeenCalled()
+    } finally {
+      window.history.replaceState({}, '', '/')
+    }
+  })
+
   it('lists the tenant providers', async () => {
     const user = userEvent.setup()
     const operations = withProviders()

@@ -419,6 +419,25 @@ describe('PermissionsPage', () => {
     }
   })
 
+  it('seeds from the query string when only onTenantChange is given', async () => {
+    window.history.replaceState({}, '', '/admin/permissions?tenant=acme')
+    try {
+      const onTenantChange = vi.fn()
+      const listRoles = vi.fn(() => Promise.resolve([role()]))
+      const operations = withAuthz({ listRoles })
+      renderWithProviders(
+        <PermissionsPage onTenantChange={onTenantChange} />,
+        { operations },
+      )
+      expect(await screen.findByText('editor')).toBeInTheDocument()
+      expect(screen.getByLabelText(zhCN.common.tenant)).toHaveTextContent('Acme')
+      expect(listRoles).toHaveBeenCalledWith('acme')
+      expect(onTenantChange).not.toHaveBeenCalled()
+    } finally {
+      window.history.replaceState({}, '', '/')
+    }
+  })
+
   it('locks the scope to a controlled tenant and hides the selector', async () => {
     window.history.replaceState({}, '', '/admin/permissions?tenant=globex')
     try {
