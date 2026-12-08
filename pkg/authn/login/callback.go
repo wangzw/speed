@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -219,7 +220,13 @@ func (r *routes) callbackIDPInitiated(c *call, provider string) {
 	}
 	row, err := r.sso.Get(c.ctx, provider)
 	if err != nil {
-		c.unauthorized(mount.CodeFlowInvalid)
+		if errors.Is(err, authn.ErrProviderNotFound) {
+			c.unauthorized(mount.CodeFlowInvalid)
+			return
+		}
+		r.logger.Warn(ModuleName+": reading the SSO provider failed",
+			slog.String("provider", provider), slog.String("cause", err.Error()))
+		c.unavailable()
 		return
 	}
 	if !row.AllowIDPInitiated || !row.Enabled {

@@ -1,10 +1,12 @@
 package login
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -521,6 +523,60 @@ func TestCallbackIDPInitiatedIsGated(t *testing.T) {
 			t.Errorf("the redirect went to %q, want the default return target", loc)
 		}
 	})
+}
+
+// TestCallbackIDPInitiatedReadErrorIsUnavailable holds that an unreadable provider row answers 503, asks no method, writes no flow and leaves no flow cookie, logging a Warn naming the provider.
+func TestCallbackIDPInitiatedReadErrorIsUnavailable(t *testing.T) {
+	m := &redirectMethod{}
+	r := newRigMethod(t, m)
+	r.allow("acct1")
+	r.p.sso = &fakeSSO{err: errors.New("the register is down")}
+	var buf bytes.Buffer
+	r.p.logger = slog.New(slog.NewTextHandler(&buf, nil))
+
+	out := r.send(http.MethodPost, "/api/v1/auth/callback/ent/resume", "")
+	if out.Code != http.StatusServiceUnavailable {
+		t.Fatalf("a provider read failure answered %d, want 503: %s", out.Code, out.Body.String())
+	}
+	if got := decode(t, out.Body.String())["type"]; got != "urn:speed:authn:unavailable" {
+		t.Errorf("a provider read failure answered problem type %v, want unavailable", got)
+	}
+	if n := m.calls.Load(); n != 0 {
+		t.Errorf("the method was asked %d times, want none", n)
+	}
+	if keys := r.kv.keys(); len(keys) != 0 {
+		t.Errorf("a provider read failure left records %v, want none", keys)
+	}
+	for _, c := range out.Result().Cookies() {
+		if strings.Contains(c.Name, "authn-flow") {
+			t.Errorf("a provider read failure set the flow cookie %s=%s, want none", c.Name, c.Value)
+		}
+	}
+	if !strings.Contains(buf.String(), "level=WARN") || !strings.Contains(buf.String(), "provider=ent") {
+		t.Errorf("a provider read failure logged %q, want a Warn naming the provider", buf.String())
+	}
+}
+
+// TestCallbackIDPInitiatedNotFoundStaysFlowInvalid holds that a missing provider row answers 401 without asking the method.
+func TestCallbackIDPInitiatedNotFoundStaysFlowInvalid(t *testing.T) {
+	m := &redirectMethod{}
+	r := newRigMethod(t, m)
+	r.allow("acct1")
+	r.p.sso = &fakeSSO{err: authn.ErrProviderNotFound}
+
+	out := r.send(http.MethodPost, "/api/v1/auth/callback/ent/resume", "")
+	if out.Code != http.StatusUnauthorized {
+		t.Errorf("a missing provider row answered %d, want 401: %s", out.Code, out.Body.String())
+	}
+	if got := decode(t, out.Body.String())["type"]; got != "urn:speed:authn:flow-invalid" {
+		t.Errorf("a missing provider row answered problem type %v, want flow-invalid", got)
+	}
+	if n := m.calls.Load(); n != 0 {
+		t.Errorf("the method was asked %d times, want none", n)
+	}
+	if keys := r.kv.keys(); len(keys) != 0 {
+		t.Errorf("a missing provider row left records %v, want none", keys)
+	}
 }
 
 // TestACallbackMustNameTheFlowsProvider holds that a path provider differing from the recorded one is refused before any method runs.
