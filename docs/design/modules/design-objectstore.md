@@ -559,13 +559,15 @@ blob.Size != row.DeclaredSize
 
 ### 过期清扫的 ticker
 
-`metadata` 模块在 `Start` 起一个 ticker、`Stop` 停，间隔取 `objectstore.metadata.sweep-interval`，**`≤0` 即关闭**（与既有各模块自起的 ticker 一致：间隔 `≤0` 关掉，失败只 `Warn`，各自持有停机制约）。每 tick 跑一次清扫 pass：
+`metadata` 模块在 `Start` 起一个 ticker、`Stop` 停，间隔取 `objectstore.metadata.sweep-interval`，**`≤0` 即关闭**（与既有各模块自起的 ticker 一致：间隔 `≤0` 关掉，失败只 `Warn`（模块停止中除外），各自持有停机制约）。每 tick 跑一次清扫 pass：
 
 - `pending` 且 `upload_expires_at < now`：窗口已关。**不能假定后端没有字节**（一次 `Put` 成功而置行失败的上传会让字节暂留在后端），所以先经 `Store.Delete(内部键)` 删字节（`Delete` 幂等），再把行置 `deleted` 墓碑。
 - `completed` 且 `expires_at` 非空且 `< now`：先经 `Store.Delete(内部键)` 删字节（`Delete` 幂等），再把行置 `deleted` 墓碑。
 - 删掉 `expires_at < now` 的授权行。正确性不依赖这一条（每次使用都比对到期），它只负责让表不无限增长。
 
 一次 pass 的读与写都在数据库自己的事务里，`Store.Delete` 在数据库事务之外发出（后端不在数据库事务里）。删除字节失败只记 `Warn`、行不动，下一个 pass 重试。时间判定取**数据库的时钟**。同一行上的两次清扫、清扫与并发的 `Delete` 之间以行的状态为条件（`WHERE id = ? AND state <> 'deleted'`），因此幂等。清扫与授权行查找是跨租户的读，二者都不接受请求方指定的租户。
+
+`Stop` 取消清扫的 context 后，正在执行的 pass 里任何语句或字节操作的失败都来自停止本身，只记 `Debug`、不写 `Warn`。判断只看清扫 context 的 `Err()`，不比对驱动返回的错误文本；其余失败照旧记 `Warn`。
 
 ### 工厂的构造次序
 
@@ -655,7 +657,7 @@ type Spec[C any] struct {
 | `URL()` 的读址请求落在非 `completed` 的对象上，或写址请求落在 `completed` 的对象上 | `ErrStateConflict` |
 | `URL()` 的读址请求遇到剩余寿命不足 1 秒 | `ErrObjectNotFound` |
 | `URL()` 的写址请求遇到上传窗口剩余不足 1 秒 | `ErrStateConflict` |
-| 清扫时删字节失败 | 记 `Warn`，行不动，下一个 pass 重试 |
+| 清扫时删字节失败 | 记 `Warn`（模块正在停止时除外，只记 `Debug`），行不动，下一个 pass 重试 |
 | 缺配置项（`fs.root`、`s3.bucket` 等）、配置跑不起来 | `ErrInvalidConfig`，`Prepare` 或 `New` 阶段失败即启动失败，错误点名缺的是哪一项 |
 | 有路由器、后端不交付 `DirectURL`，而内容路由的端名清单为空 | `ErrInvalidConfig`，`Init` 阶段失败即启动失败，错误点名 `objectstore.metadata.content-endpoints` |
 | 内容路由的令牌缺失、畸形、未知、方法与用途不符，或对象不可见、未完成、字节不在 | 404，不说明原因 |

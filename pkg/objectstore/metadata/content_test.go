@@ -599,8 +599,9 @@ func TestTheContentTokenTravelsOnlyInTheQuery(t *testing.T) {
 }
 
 type lineCapture struct {
-	mu    sync.Mutex
-	wrote []string
+	mu     sync.Mutex
+	wrote  []string
+	levels []slog.Level
 }
 
 func (h *lineCapture) Enabled(context.Context, slog.Level) bool { return true }
@@ -614,6 +615,7 @@ func (h *lineCapture) Handle(_ context.Context, r slog.Record) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.wrote = append(h.wrote, line)
+	h.levels = append(h.levels, r.Level)
 	return nil
 }
 
@@ -624,4 +626,16 @@ func (h *lineCapture) lines() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return append([]string(nil), h.wrote...)
+}
+
+func (h *lineCapture) warnings() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []string
+	for i, level := range h.levels {
+		if level >= slog.LevelWarn {
+			out = append(out, h.wrote[i])
+		}
+	}
+	return out
 }

@@ -239,6 +239,7 @@ type fakeStore struct {
 	delErr      error
 	notSeekable bool
 	deleted     []string
+	deleteHook  func()
 }
 
 func newFakeStore() *fakeStore { return &fakeStore{blobs: map[string][]byte{}} }
@@ -298,6 +299,12 @@ func (s *fakeStore) Stat(_ context.Context, key string) (objectstore.Blob, error
 }
 
 func (s *fakeStore) Delete(_ context.Context, key string) error {
+	s.mu.Lock()
+	hook := s.deleteHook
+	s.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.delErr != nil {

@@ -3,6 +3,8 @@ package metadata
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -164,6 +166,86 @@ func TestSweepIsIdempotent(t *testing.T) {
 
 			if len(store.deletions()) != 1 {
 				t.Errorf("two passes deleted %d blobs, want one", len(store.deletions()))
+			}
+			return nil
+		})
+	})
+}
+
+// TestSweepStoppedByTheModuleWritesNoWarning holds that a sweep statement failing because the
+// module stopped the sweep is not reported: the stop cancelled the statement, so it says nothing
+// about the statement's health.
+func TestSweepStoppedByTheModuleWritesNoWarning(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		store := newFakeStore()
+		h := e.on(t, harness{store: store})
+		h.drive(t, func(ctx context.Context, reg *core.Registry) error {
+			objects := objectsOf(t, reg)
+			tctx := tenantCtx(t, reg, "acme")
+			id := declare(t, tctx, objects, "temp", "body")
+			setColumn(t, reg, "expires_at", time.Now().Add(-time.Minute).UnixMilli(), "acme", id)
+
+			product := productOfAssembly(t, reg)
+			capture := &lineCapture{}
+			product.logger = slog.New(capture)
+
+			inStatement := make(chan struct{})
+			release := make(chan struct{})
+			store.mu.Lock()
+			store.deleteHook = func() {
+				close(inStatement)
+				<-release
+			}
+			store.mu.Unlock()
+
+			sweepCtx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				product.sweepOnce(sweepCtx)
+			}()
+			<-inStatement
+			cancel()
+			close(release)
+			<-done
+
+			if warnings := capture.warnings(); len(warnings) != 0 {
+				t.Errorf("a sweep stopped by the module wrote %d warning(s), want none:\n%s",
+					len(warnings), strings.Join(warnings, "\n"))
+			}
+			return nil
+		})
+	})
+}
+
+// TestSweepFailureWithALiveContextWarns holds that a sweep statement failing while the module is
+// live still writes the warning the next pass relies on.
+func TestSweepFailureWithALiveContextWarns(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		store := newFakeStore()
+		h := e.on(t, harness{store: store})
+		h.drive(t, func(ctx context.Context, reg *core.Registry) error {
+			objects := objectsOf(t, reg)
+			tctx := tenantCtx(t, reg, "acme")
+			id := declare(t, tctx, objects, "temp", "body")
+			setColumn(t, reg, "expires_at", time.Now().Add(-time.Minute).UnixMilli(), "acme", id)
+
+			product := productOfAssembly(t, reg)
+			capture := &lineCapture{}
+			product.logger = slog.New(capture)
+
+			store.mu.Lock()
+			store.delErr = errors.New("the backend is unreachable")
+			store.mu.Unlock()
+			product.sweepOnce(t.Context())
+
+			warnings := capture.warnings()
+			if len(warnings) == 0 {
+				t.Fatal("a sweep statement failed with the module live and wrote no warning")
+			}
+			if !strings.Contains(warnings[0], "could not remove an expired object's bytes") {
+				t.Errorf("the warning is %q, want the expired object's byte removal", warnings[0])
 			}
 			return nil
 		})

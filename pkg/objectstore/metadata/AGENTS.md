@@ -177,7 +177,8 @@ things:
    through the seam, and tombstones its row. A pending row cannot be assumed to
    have no bytes: a `Store.Put` that succeeded with a state advance that did not
    leaves bytes behind. A byte removal that fails is a warning and leaves the row
-   as it is for the next pass.
+   as it is for the next pass; a failure that arrives after the module stopped
+   the sweep is Debug only, because the stop caused it.
 2. Removes the grants past their expiry. Correctness does not depend on this —
    every use compares the expiry — it only keeps the table bounded. This step
    runs whatever became of the object pass.
