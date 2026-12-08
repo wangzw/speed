@@ -1648,6 +1648,58 @@ func TestCreatingATenantWritesTheFirstTenantAdminBinding(t *testing.T) {
 	}
 }
 
+// TestAPolicyWriteOnADeletedTenantIsRefusedInTheDemoAssembly holds that the demo's real roster
+// reaches the deleted-tenant check on the management surface.
+func TestAPolicyWriteOnADeletedTenantIsRefusedInTheDemoAssembly(t *testing.T) {
+	t.Parallel()
+	dsn := filepath.Join(t.TempDir(), "demo.db")
+	config := writeConfigWith(t, freePorts(t, listenerCount), dsn)
+	if res := runCommand(t, config, "sqlite", seedCommand); res.err != nil {
+		t.Fatalf("seed failed: %v\n%s", res.err, res.combined())
+	}
+	_, ports := startServing(t, func(ports []int) *process {
+		return start(t, writeConfigWith(t, ports, dsn), "sqlite", serveCommand)
+	})
+
+	base := fmt.Sprintf("http://127.0.0.1:%d", ports[backendListener])
+	client := &http.Client{Timeout: probeTimeout()}
+	token := signIn(t, base, seedIdentifier, seedPassword)
+	auth := map[string]string{"Authorization": "Bearer " + token}
+
+	const created = "deletedco"
+	registered := send(t, client, http.MethodPost, base+"/api/v1/system/tenants",
+		map[string]any{"name": created}, auth)
+	if registered.status != http.StatusCreated {
+		t.Fatalf("registering a tenant answered %d, want 201:\n%s", registered.status, registered.body)
+	}
+
+	removed := send(t, client, http.MethodDelete, base+"/api/v1/system/tenants/"+created, nil, auth)
+	if removed.status != http.StatusNoContent {
+		t.Fatalf("deleting the tenant answered %d, want 204:\n%s", removed.status, removed.body)
+	}
+
+	written := send(t, client, http.MethodPut, base+"/api/v1/system/tenants/"+created+"/roles/auditor",
+		map[string]any{"description": "Reads the audit trail."}, auth)
+	if written.status != http.StatusConflict {
+		t.Fatalf("a policy write on a deleted tenant answered %d, want 409:\n%s",
+			written.status, written.body)
+	}
+	var problem struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(written.body, &problem); err != nil {
+		t.Fatalf("reading the refusal's problem details: %v\n%s", err, written.body)
+	}
+	if problem.Type != "urn:speed:authz:conflict" {
+		t.Errorf("the refusal's problem type = %q, want urn:speed:authz:conflict", problem.Type)
+	}
+
+	read := send(t, client, http.MethodGet, base+"/api/v1/system/tenants/"+created+"/roles", nil, auth)
+	if read.status != http.StatusOK {
+		t.Errorf("reading a deleted tenant's roles answered %d, want 200:\n%s", read.status, read.body)
+	}
+}
+
 // TestRemovingASystemMembershipWithdrawsThePlatformBinding holds that removing an active system
 // membership withdraws the platform-administrator binding.
 func TestRemovingASystemMembershipWithdrawsThePlatformBinding(t *testing.T) {
