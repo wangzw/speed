@@ -205,6 +205,9 @@ func (p *product) handleTenantSetProfile(ctx context.Context, in setProfileInput
 	if !ok {
 		return speedhttp.EmptyReply(http.StatusNotFound), nil
 	}
+	if got.Status == tenant.StatusDeleted {
+		return nil, speedhttp.Fault{Status: http.StatusConflict, Type: typePrefix + conflictCode}
+	}
 
 	name, nameErr := p.nameOf(ctx, tenant.ID(in.ID))
 	if nameErr != nil {

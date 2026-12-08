@@ -158,10 +158,37 @@ func TestTheProfileUpdateWritesTheMandatoryAuditFirst(t *testing.T) {
 	}
 }
 
-// A roster refusal closes the permitted row with a linked failed one carrying
-// the same surface; a tombstone is the refusal this route maps to a 409.
-func TestTheProfileUpdateOnATombstoneIsAConflict(t *testing.T) {
+// A row the read returns as a tombstone is refused with the route's conflict
+// before the mandatory audit lands and without asking the roster to write.
+func TestTheProfileUpdateOnATombstoneIsRefusedBeforeTheAudit(t *testing.T) {
 	r := newRig(t)
+	r.catalog.held = tenant.Tenant{ID: "t_acme", Name: "acme", Status: tenant.StatusDeleted}
+	r.catalog.found = true
+	r.catalog.setProfileErr = tenant.ErrTenantDeleted
+
+	w := r.do(http.MethodPatch, pathTenants+"/t_acme/profile", fullProfile())
+	if w.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409 (body %s)", w.Code, w.Body.String())
+	}
+	if p := problemOf(t, w); p.Type != typePrefix+conflictCode {
+		t.Errorf("problem type = %q, want %q", p.Type, typePrefix+conflictCode)
+	}
+	if rows := r.audit.entries(); len(rows) != 0 {
+		t.Errorf("audit rows = %+v, want none before the refusal", rows)
+	}
+	for _, call := range r.catalog.recorded() {
+		if call.op == "SetProfile" {
+			t.Error("the profile was written although the row read as a tombstone")
+		}
+	}
+}
+
+// The tenant is read live and deleted before SetProfile runs: the roster's
+// refusal closes the permitted row with a linked failed one carrying the same
+// surface, and this route maps it to a 409.
+func TestTheProfileUpdateOnATenantDeletedBetweenReadAndWriteIsAConflict(t *testing.T) {
+	r := newRig(t)
+	r.catalog.held = tenant.Tenant{ID: "t_acme", Name: "acme", Status: tenant.StatusActive}
 	r.catalog.found = true
 	r.catalog.setProfileErr = tenant.ErrTenantDeleted
 
