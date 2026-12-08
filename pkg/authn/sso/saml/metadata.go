@@ -49,6 +49,7 @@ func (p *product) serveMetadata(ctx context.Context, in metadataInput, _ *speedh
 	case errors.Is(err, authn.ErrProviderNotFound):
 		return notFoundReply(), nil
 	case err != nil:
+		p.warnProviderRead(ctx, in.Provider, err)
 		return nil, unavailableFault()
 	}
 	if !row.Enabled || row.Protocol != providerProtocol {

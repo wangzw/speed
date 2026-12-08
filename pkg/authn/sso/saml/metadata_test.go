@@ -1,6 +1,7 @@
 package saml
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -10,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -124,6 +126,29 @@ func TestTheMetadataRouteAnswersTheRegisterFailure(t *testing.T) {
 	}
 	if got := problemType(t, rec); got != typePrefix+mount.CodeUnavailable {
 		t.Errorf("a register outage carries the problem type %q, want %q", got, typePrefix+mount.CodeUnavailable)
+	}
+}
+
+// TestTheMetadataRouteLogsTheRegisterFailure checks that the metadata route logs a Warn naming the provider when the register cannot be read.
+func TestTheMetadataRouteLogsTheRegisterFailure(t *testing.T) {
+	idp := newIDP(t)
+	row := providerRow(providerConfigJSON(t, idp, nil))
+	providers := newFakeProviders(row)
+	providers.getErr = errors.New("the database is down")
+	p, _ := newTestProduct(t, providers)
+	p.sp = generateSPKeys(t)
+	p.mountMetadata()
+	var buf bytes.Buffer
+	p.logger = slog.New(slog.NewTextHandler(&buf, nil))
+
+	m := p.mounter.(*mounttest.Mounter)
+	req := httptest.NewRequest(http.MethodGet, testBasePath+"/sso/saml/"+testProviderID+"/metadata", nil)
+	rec := m.Do(req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("metadata under a register outage answered %d, want 503", rec.Code)
+	}
+	if !strings.Contains(buf.String(), "level=WARN") || !strings.Contains(buf.String(), testProviderID) {
+		t.Errorf("the metadata route logged %q, want a Warn naming the provider", buf.String())
 	}
 }
 

@@ -3,6 +3,7 @@ package saml
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -69,6 +70,12 @@ func (p *product) accept(ctx context.Context) {
 
 func stepUnavailable(doing string, err error) authn.Step {
 	return authn.StepUnavailable(fmt.Errorf("%w: %s: %w", authn.ErrUnavailable, ModuleName+" "+doing, err))
+}
+
+// warnProviderRead logs a provider read failure other than a missing row.
+func (p *product) warnProviderRead(ctx context.Context, id string, err error) {
+	attrs := []slog.Attr{slog.String("idp", id), slog.String("cause", err.Error())}
+	p.logger.LogAttrs(ctx, slog.LevelWarn, diagnosticPrefix+ModuleName+": reading the provider failed", attrs...)
 }
 
 func (p *product) auditReject(ctx context.Context, idpID, outcome string) {

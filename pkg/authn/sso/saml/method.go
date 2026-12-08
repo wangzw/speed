@@ -49,6 +49,7 @@ func (p *product) Begin(ctx context.Context, s authn.Start) (authn.Step, error) 
 	case errors.Is(err, authn.ErrProviderNotFound):
 		return authn.StepRefused(errProviderUsable), nil
 	default:
+		p.warnProviderRead(ctx, id, err)
 		return stepUnavailable("reading the provider", err), nil
 	}
 	if !row.Enabled || row.Protocol != providerProtocol {
@@ -99,6 +100,7 @@ func (p *product) Answer(ctx context.Context, f authn.FlowState, in authn.StepIn
 	case errors.Is(err, authn.ErrProviderNotFound):
 		return p.reject(ctx, st.Provider, outcomeOther, "the provider does not exist"), nil
 	default:
+		p.warnProviderRead(ctx, st.Provider, err)
 		return stepUnavailable("reading the provider", err), nil
 	}
 	if !row.Enabled || row.Protocol != providerProtocol {
