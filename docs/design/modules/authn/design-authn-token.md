@@ -682,7 +682,7 @@ service 种访问令牌的撤销是无操作：该会话行由同一密钥签出
 | `pkg/go.mod` 对 `go-jose` 的下限要求与 `UnsafeClaimsWithoutVerification` 的静态检查 | 已实现 | `pkg/go.mod`（对 `github.com/go-jose/go-jose/v4` 的要求）；`pkg/authn/deps_test.go`（`goJoseFloor` 为 v4.1.5，`TestTheJoseUsersAndTheFloorAreHeld`） |
 | grant 登记点 `grant.Registrar` 与 `invalid_target` | 已实现 | `pkg/authn/token/grants.go` `Handle`、`Grants`、`openGrants`、`sealGrants`、`serveRegisteredGrant`、`registeredGrantFailure`；`pkg/authn/token/module.go` `Migrate`、`Start`；`pkg/authn/token/routes.go` `handleToken` |
 | 令牌交换的接入 | 已实现 | `pkg/authn/workload/module.go` `Module`、`(*product).wire`；`pkg/authn/workload/exchange.go` `exchange`、`checkExchangeForm` |
-| 授权码的接入 | 未实现 | — |
+| 授权码的接入 | 已实现 | `pkg/authn/authorize/module.go` `Module`；`pkg/authn/authorize/grant.go` `(*product).registerCodeGrant`、`(*product).handleCodeGrant` |
 | 刷新时核对会话记下的客户端 | 已实现 | `pkg/authn/token/refresh.go`（`refreshWith`、`issuedFromStatus`）、`pkg/authn/token/routes.go`（`grantRefreshToken`）；`pkg/authn/token/refresh_test.go`、`pkg/authn/token/routes_test.go` |
 | workload 种令牌：`amr` 为 `["workload"]` 的令牌对 `workload` 种会话的校验与撤销 | 已实现 | `pkg/authn/token/verify.go`（`authenticate`）；`pkg/authn/token/revoke.go`（`Revoke`） |
 | 限定租户：`IssueToken.BoundTenant`、声明 `tenant`、校验时取自会话行或声明、刷新时沿用 | 已实现 | `pkg/authn/token/issue.go`（`Issue`、`signAccess`、`checkBoundTenant`）、`verify.go`（`authenticate`）、`refresh.go`（`issuedFromStatus`） |

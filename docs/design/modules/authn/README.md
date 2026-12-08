@@ -36,7 +36,7 @@
 | [authn-sms](design-authn-sms.md) | 已实现 |
 | [authn-mfa](design-authn-mfa.md) | 已实现 |
 | [authn-session](design-authn-session.md) | 部分实现 |
-| [authn-token](design-authn-token.md) | 部分实现 |
+| [authn-token](design-authn-token.md) | 已实现 |
 | [authn-authorize](design-authn-authorize.md) | 已实现 |
 | [authn-workload](design-authn-workload.md) | 已实现 |
 | [authn-sso](design-authn-sso.md) | 部分实现 |

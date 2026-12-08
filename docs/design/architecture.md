@@ -465,7 +465,7 @@ speed 不引入进程边界。宿主是单一进程，注册表与全部模块�
 | [mail](modules/design-mail.md) | 已实现 |
 | [event](modules/event/design-event.md) | 已实现 |
 | [audit](modules/audit/design-audit.md) | 已实现 |
-| [settings](modules/settings/design-settings.md) | 部分实现 |
+| [settings](modules/settings/design-settings.md) | 已实现 |
 | [ratelimit](modules/design-ratelimit.md) | 部分实现 |
 | [observability](modules/design-observability.md) | 已实现 |
 | [i18n](modules/design-i18n.md) | 已实现 |
