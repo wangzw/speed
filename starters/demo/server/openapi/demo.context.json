@@ -140,7 +140,15 @@
             "sessionCookie": []
           }
         ],
-        "summary": "Read the caller's workload context"
+        "summary": "Read the caller's workload context",
+        "x-speed-mcp": {
+          "destructive": false,
+          "idempotent": true,
+          "read_only": true,
+          "servers": [
+            "agent"
+          ]
+        }
       }
     }
   }

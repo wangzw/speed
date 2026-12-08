@@ -12202,7 +12202,15 @@
         "tags": [
           "speed.application"
         ],
-        "x-endpoint": "api"
+        "x-endpoint": "api",
+        "x-speed-mcp": {
+          "destructive": false,
+          "idempotent": true,
+          "read_only": true,
+          "servers": [
+            "agent"
+          ]
+        }
       }
     },
     "/api/v1/tenants/{tenant}/invitations": {

@@ -40,6 +40,9 @@ const demoContextDescriptionKey = "demo.context.read"
 
 const demoContextObject = "demo_context"
 
+// demoContextToolServer is the MCP server the fixture exports its operation to.
+const demoContextToolServer = "agent"
+
 //go:embed openapi/demo.context.json
 var demoContextFragment []byte
 
@@ -131,6 +134,7 @@ var demoContextGet = speedhttp.NewReplyOperation[demoContextInput](
 			"The caller holds no demo.context.read in the tenant's policy domain"),
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
 	},
+	speedhttp.ExportTool(speedhttp.Tool{Servers: []string{demoContextToolServer}}),
 )
 
 var demoContextOperations = speedhttp.Operations{demoContextGet}

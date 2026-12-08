@@ -208,6 +208,53 @@ func TestContextFixtureDeclaresItsPermission(t *testing.T) {
 	}
 }
 
+// TestContextFixtureFragmentExportsTheTool holds the generated fragment to the
+// operation's shape and its x-speed-mcp export to the agent server.
+func TestContextFixtureFragmentExportsTheTool(t *testing.T) {
+	t.Parallel()
+	var doc struct {
+		Paths map[string]struct {
+			Get struct {
+				OperationID string `json:"operationId"`
+				Extension   *struct {
+					Servers     []string `json:"servers"`
+					ReadOnly    bool     `json:"read_only"`
+					Destructive bool     `json:"destructive"`
+					Idempotent  bool     `json:"idempotent"`
+				} `json:"x-speed-mcp"`
+			} `json:"get"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal(demoContextFragment, &doc); err != nil {
+		t.Fatalf("the embedded fragment is not JSON: %v", err)
+	}
+	path, found := doc.Paths["/{tenant}/demo/context"]
+	if !found {
+		t.Fatalf("the fragment carries no /{tenant}/demo/context path: %v", doc.Paths)
+	}
+	if path.Get.OperationID != "demo.context.get" {
+		t.Errorf("the operation id is %q, want demo.context.get", path.Get.OperationID)
+	}
+	if path.Get.Extension == nil {
+		t.Fatal("the operation carries no x-speed-mcp extension")
+	}
+	if len(path.Get.Extension.Servers) != 1 || path.Get.Extension.Servers[0] != demoContextToolServer {
+		t.Errorf("the export names servers %v, want [%q]", path.Get.Extension.Servers, demoContextToolServer)
+	}
+	if !path.Get.Extension.ReadOnly {
+		t.Error("the export is not read-only, want the GET default")
+	}
+	if path.Get.Extension.Destructive {
+		t.Error("the export is destructive, want the GET default of false")
+	}
+	if !path.Get.Extension.Idempotent {
+		t.Error("the export is not idempotent, want the GET default")
+	}
+	if demoContextGet.Tool == nil {
+		t.Fatal("the operation's descriptor carries no tool")
+	}
+}
+
 func containsPermission(list []authz.Permission, want authz.Permission) bool {
 	for _, permission := range list {
 		if permission == want {
