@@ -9,12 +9,15 @@ import (
 	"testing"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/provisioning"
+	authnsso "github.com/vislake/speed/pkg/authn/sso"
 	"github.com/vislake/speed/pkg/authz"
 	authzpolicy "github.com/vislake/speed/pkg/authz/policy"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/log"
 	"github.com/vislake/speed/pkg/tenant"
+	tenantownership "github.com/vislake/speed/pkg/tenant/ownership"
 	tenantpersonal "github.com/vislake/speed/pkg/tenant/personal"
 	tenantprofile "github.com/vislake/speed/pkg/tenant/profile"
 )
@@ -807,6 +810,46 @@ func TestTheBaselineAssemblesTheTenantAdminCounter(t *testing.T) {
 	}
 	t.Errorf("%q is in the baseline roster but does not provide authz.TenantAdminCounter: "+
 		"the account deletion would lose the last-administrator guard", authzpolicy.ModuleName)
+}
+
+// TestTheBaselineAssemblesTheSSOReleaseForOrganizationDeletion holds that the baseline serve roster's
+// authn.sso provides provisioning.TenantSSOReleaser and tenant.ownership requires it.
+func TestTheBaselineAssemblesTheSSOReleaseForOrganizationDeletion(t *testing.T) {
+	t.Parallel()
+	modules := assembledDescriptors(t)
+	want := reflect.TypeOf((*provisioning.TenantSSOReleaser)(nil))
+
+	sso, ok := modules[authnsso.ModuleName]
+	if !ok {
+		t.Fatalf("the baseline serve roster does not assemble %q", authnsso.ModuleName)
+	}
+	provided := false
+	for _, token := range sso.provides {
+		if reflect.TypeOf(token) == want {
+			provided = true
+			break
+		}
+	}
+	if !provided {
+		t.Errorf("%q is in the baseline roster but does not provide provisioning.TenantSSOReleaser: "+
+			"the organization deletion would leave the tenant's SSO enabled", authnsso.ModuleName)
+	}
+
+	ownership, ok := modules[tenantownership.ModuleName]
+	if !ok {
+		t.Fatalf("the baseline serve roster does not assemble %q", tenantownership.ModuleName)
+	}
+	required := false
+	for _, requirement := range ownership.requires {
+		if reflect.TypeOf(requirement.Token) == want {
+			required = true
+			break
+		}
+	}
+	if !required {
+		t.Errorf("%q is in the baseline roster but does not require provisioning.TenantSSOReleaser: "+
+			"the deletion would never release the tenant's SSO", tenantownership.ModuleName)
+	}
 }
 
 // TestTheBaselineServesTheOrganizationProfile holds that the profile module is in the baseline serve
