@@ -6,7 +6,7 @@
 
 ## 职责
 
-`jobs.db` 交付**跨副本的持久作业队列**与**handler 登记接口**：`Queue`（提交、查询、取消）、`Handlers`（登记执行者）与 `txqueue.Queue`（事务内入队）三个接口、一张作业表 `jobs`，以及把到期作业认领、执行、结清的驱动器。提交方经 `Queue.Enqueue` 在一个租户的上下文里落一行作业；每个副本的若干执行协程从这张表认领到期的行，经 `tenant.Catalog.Enter` 进入该行的租户，把行交给按 `Type` 登记的 `Handler` 执行，再按结果结清那一行：成功、按退避重试或进入死信。作业因此至少执行一次；多副本之间靠有时限的认领分摊同一张表，不选主、不引入中间件（[ADR-jobs-claim](../../../adr/adr-jobs-claim.md)）。
+`jobs.db` 交付**跨副本的持久作业队列**与**handler 登记接口**：`Queue`（提交、查询、取消）、`Handlers`（登记执行者）与 `txqueue.Queue`（事务内入队）三个接口、一张作业表 `jobs`，以及把到期作业认领、执行、结清的驱动器。提交方经 `Queue.Enqueue` 在一个租户的上下文里落一行作业；每个副本的若干执行协程从这张表认领到期的行，经 `tenant.Catalog.Enter` 进入该行的租户，把行交给按 `Type` 登记的 `Handler` 执行，再按结果结清那一行：成功、按退避重试或进入死信；该租户已删除时不交 handler，直接结清为取消。作业因此至少执行一次；多副本之间靠有时限的认领分摊同一张表，不选主、不引入中间件（[ADR-jobs-claim](../../../adr/adr-jobs-claim.md)）。
 
 `Queue`、`Handlers` 与 `txqueue.Queue` 都由本模块**排他交付**：一个进程里恰好一个队列。根包 `pkg/jobs` 是接口包与公共类型，不登记模块；本子包登记模块 `jobs.db`，配置命名空间取同一个取值（[ADR-jobs-packaging](../../../adr/adr-jobs-packaging.md)）。经 `txqueue.Queue.EnqueueTx` 提交时，提交方在自己的事务里写下作业行，作业随它提交或回滚（[ADR-jobs-transactional-enqueue](../../../adr/adr-jobs-transactional-enqueue.md)）。
 
@@ -192,7 +192,7 @@ sequenceDiagram
     end
 ```
 
-一行作业的生命周期。图里看不出的约束：`succeeded`、`dead_letter`、`cancelled` 是终态，进入之后不再改变；未认领的行（`pending` 或 `retrying`）被 `Cancel` 时在一条语句里直接进入 `cancelled`，已认领的行由认领者在执行前观察到取消请求后进入 `cancelled`；一条遗留的 `running` 行由认领到期后的接手处置，接手不改变它的状态取值；交还把一行送回可认领的状态，未曾执行的回 `pending`，曾经失败的回 `retrying`。
+一行作业的生命周期。图里看不出的约束：`succeeded`、`dead_letter`、`cancelled` 是终态，进入之后不再改变；未认领的行（`pending` 或 `retrying`）被 `Cancel` 时在一条语句里直接进入 `cancelled`，已认领的行由认领者在执行前观察到取消请求后进入 `cancelled`；一条遗留的 `running` 行由认领到期后的接手处置，接手不改变它的状态取值；交还把一行送回可认领的状态，未曾执行的回 `pending`，曾经失败的回 `retrying`；进入租户得到 `ErrTenantDeleted` 的行不交 handler，进入 `cancelled`。
 
 ```mermaid
 stateDiagram-v2
@@ -205,6 +205,7 @@ stateDiagram-v2
     running --> retrying: 执行失败，attempts 未超过 max_retries
     running --> dead_letter: 执行失败，attempts 超过 max_retries
     running --> cancelled: 认领后见 cancel_requested
+    running --> cancelled: 该租户已删除
     running --> pending: 交还，未曾执行
     running --> retrying: 交还，曾经失败
     succeeded --> [*]
@@ -260,7 +261,7 @@ stateDiagram-v2
 | `retrying` | 上一次执行失败，等退避到期 | 队列等到 `available_at` 再把它交给下一个认领者 | 被叫回重排队尾的号 |
 | `succeeded` | 终态，handler 返回成功 | 队列不再认领，终态事件的发布义务记在行的 `terminal_published_at` 上 | 已盖章归档的凭据 |
 | `dead_letter` | 终态，重试次数用尽 | 队列不再认领，行留在表里等运维处置 | 退到死信架上的卷宗 |
-| `cancelled` | 终态，取消请求已生效 | 队列不再认领，不交 handler | 被撕掉的号 |
+| `cancelled` | 终态，取消请求已生效，或行所属的租户已删除 | 队列不再认领，不交 handler | 被撕掉的号 |
 
 ## 核心算法与流程
 
@@ -309,7 +310,7 @@ stateDiagram-v2
 
 ### 执行与租户进入
 
-把行交给 handler 之前，先以该行的 `tenant_id` 调 `tenant.Catalog.Enter(ctx, id)`，进入那个租户，再交 handler。进入之后 handler 里的受约束语句按该租户过滤、按该租户填列，与一条解析成功的请求相同。进入失败（名册里没有这一行，或该租户已停用）即本次执行失败，以租户的错误记下并按退避处置，不交 handler。**执行时的租户取自作业行，提交时的租户取自 `ctx`，两端是同一条租户作用域规则**：作业行内嵌 `tenant.Model`，租户列在入队时由上下文落下，执行时再进入同一个租户。
+把行交给 handler 之前，先以该行的 `tenant_id` 调 `tenant.Catalog.Enter(ctx, id)`，进入那个租户，再交 handler。进入之后 handler 里的受约束语句按该租户过滤、按该租户填列，与一条解析成功的请求相同。该租户已删除（`ErrTenantDeleted`）时，这件工作再也做不成：不交 handler、不退避，把行结清为 `cancelled`，`error` 记下租户的错误，照常发 `jobs.job.cancelled`，不发 `jobs.job.dead_letter`（[ADR-tenant-deletion](../../../adr/adr-tenant-deletion.md)）。其余进入失败（名册里没有这一行、该租户已停用，或名册读不出）即本次执行失败，以租户的错误记下并按退避处置，不交 handler：停用的租户可能恢复，读不出的名册可能好转。**执行时的租户取自作业行，提交时的租户取自 `ctx`，两端是同一条租户作用域规则**：作业行内嵌 `tenant.Model`，租户列在入队时由上下文落下，执行时再进入同一个租户。
 
 ### 退避与死信
 
@@ -351,7 +352,8 @@ handler 返回错误，或执行上下文到期，都是本次执行失败：`at
 | `Start` 之后 `Register` | `ErrHandlerSetFrozen`，handler 集不变 |
 | handler 返回错误 | `attempts` 加一，退避后重试；超过 `max_retries` 进 `dead_letter` |
 | 执行上下文到期（作业 `timeout_ms` 到） | 同一次失败，退避后重试 |
-| `tenant.Catalog.Enter` 失败（不在册、已停用） | 本次执行失败，退避后重试，不交 handler |
+| `tenant.Catalog.Enter` 答 `ErrTenantDeleted` | 结清为 `cancelled`（终态），不交 handler、不退避 |
+| `tenant.Catalog.Enter` 其余失败（名册里没有这一行、已停用、名册读不出） | 本次执行失败，退避后重试，不交 handler |
 | 未认领的行被 `Cancel` | 一条语句直接置 `cancelled`（终态） |
 | 认领后见 `cancel_requested` | 结清为 `cancelled`（终态），不交 handler |
 | 终态行被 `Cancel` | 幂等空操作，返回 `nil`、不改任何行 |
@@ -399,5 +401,6 @@ handler 返回错误，或执行上下文到期，都是本次执行失败：`at
 | 作业表、迁移集与幂等唯一索引 | 已实现 | `pkg/jobs/db/statements.go` `tableName`、`build`；`pkg/jobs/db/migrations` |
 | 一轮认领、执行、结清 | 已实现 | `pkg/jobs/db/loop.go` `pass`、`claim`、`execute`、`settle` |
 | 退避、死信与取消 | 已实现 | `pkg/jobs/db/tunables.go` `retryAfter`；`pkg/jobs/db/loop.go` `settleFailure`、`cancelCheck` |
+| 已删除租户的作业结清为 `cancelled`，不退避、不进死信 | 未实现 | — |
 | 终态事件、发布义务与补发 | 已实现 | `pkg/jobs/db/loop.go` `publishTerminal`、`terminalEventType`、`republish`、`owing` |
 | 各方言的认领语句 | 已实现 | `pkg/jobs/db/statements.go` `statementsFor`、`build` |

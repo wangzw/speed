@@ -17,7 +17,7 @@
 - **不承载单个进程内循环。** 快照刷新、过期行清扫、文件轮转、轮询外部这类活每个副本各做各的，不需要在副本之间收敛，由需要它的那个模块自己起 ticker；本模块只承载必须跨副本收敛的周期（[ADR-jobs-scope](../../../adr/adr-jobs-scope.md)）。
 - **不补跑。** 本模块不在磁盘或表里记“已调度到哪个窗口”。一个进程停在启动之前或停机期间跨过的窗口，不由它补入队。
 - **不认识作业类型，也不持有 handler 名册。** 本模块在 `Start` 经 `jobs.Handlers.Registered` 校验每一条启用声明的 `Type` 都已登记，缺一个即启动失败；`Type` 的含义与它对应的执行由别的模块定义。
-- **不要求宿主提供租户清单。** 每条周期声明按名册里的租户展开，经租户名册 `tenant.Catalog.List` 列出在册租户、逐个 `Enter`；宿主不在配置或资源里为本模块提供任何租户清单扩展点。
+- **不要求宿主提供租户清单。** 每条周期声明按名册里的租户展开，经租户名册 `tenant.Catalog.List` 读出名册，取其中在册的租户逐个 `Enter`；宿主不在配置或资源里为本模块提供任何租户清单扩展点。
 
 ## 外部接口契约
 
@@ -97,7 +97,7 @@ sequenceDiagram
     participant TK as ticker
     participant CT as tenant.Catalog
     participant Q as jobs.Queue
-    TK->>CT: List 读一次在册租户
+    TK->>CT: List 读一次名册，只留在册租户
     loop 冻结声明集里的每一条声明
         loop 本轮覆盖的每一个窗口
             loop 在册租户里的每一个租户
@@ -117,7 +117,7 @@ sequenceDiagram
 
 本模块不持存储状态：没有表，没有迁移集，没有需要释放的句柄。运行期它在进程内只持有冻结的声明集与一个 ticker。
 
-`Schedule.Key` 是全局唯一的字符串，形如 `<模块>.<用途>`，既用来点名一条声明，也用作窗口幂等键的输入。`Schedule.Interval` 是周期，`>0`；它同时是窗口的长度。每条声明都按名册逐租户展开：`tenant.Catalog.List` 给出在册租户，`tenant.Catalog.Enter` 逐个进入，各入队一条。
+`Schedule.Key` 是全局唯一的字符串，形如 `<模块>.<用途>`，既用来点名一条声明，也用作窗口幂等键的输入。`Schedule.Interval` 是周期，`>0`；它同时是窗口的长度。每条声明都按名册逐租户展开：`tenant.Catalog.List` 读出名册，本模块只留在册的租户，`tenant.Catalog.Enter` 逐个进入，各入队一条。
 
 ## 核心算法与流程
 
@@ -125,7 +125,7 @@ sequenceDiagram
 
 初始状态：周期声明 `Key` 为 `billing.reconcile`、`Type` 为 `billing.reconcile`、`Interval` 为一小时；租户名册里有 `acme` 与 `globex`；作业表里没有这个窗口的行。
 
-1. 一次 tick 先经 `tenant.Catalog.List` 读一次在册租户，得到 `acme` 与 `globex`；按窗口起点算出本轮的（声明，窗口）对，幂等键为 `hex(sha256("billing.reconcile" + 窗口起点的十进制 UnixNano))`。
+1. 一次 tick 先经 `tenant.Catalog.List` 读一次名册，在册的是 `acme` 与 `globex`；按窗口起点算出本轮的（声明，窗口）对，幂等键为 `hex(sha256("billing.reconcile" + 窗口起点的十进制 UnixNano))`。
 2. 对 `acme`：`tenant.Catalog.Enter` 进入它，在该上下文上 `Enqueue`。作业表里多一行 `(acme, K)`，状态为 `pending`。对 `globex` 重复同一步：作业表里再多一行 `(globex, K)`。两行的 `idempotency_key` 相同，但唯一约束是 `(tenant_id, idempotency_key)`，租户是其中一维，所以两行并存。
 3. 另一个副本在同一个窗口里跑它自己的 tick。它算出同一个 `K`，两次 `Enqueue` 各自命中既有的那一行，返回同一条作业的标识，作业表没有新增行。
 4. 下一次 tick 覆盖下一个窗口，算出一个新的 `K`，为两个租户各入队一条新作业。进程在两次 tick 之间停过、跨过了整个窗口时，本模块不补那个窗口的入队。
@@ -159,7 +159,7 @@ sequenceDiagram
 ### 一次 tick
 
 1. 冻结的声明集为空即本轮结束，不读名册。
-2. 经 `tenant.Catalog.List` 读一次在册租户。**一次 tick 只读一次名册**，本轮的每一条声明、每一个窗口共用这一份在册租户；读失败即本轮一条都不展开，记一条警告，下一个 tick 重来。
+2. 经 `tenant.Catalog.List` 读一次名册，只留状态为在册的租户，停用与已删除的行不展开。**一次 tick 只读一次名册**，本轮的每一条声明、每一个窗口共用这一份在册租户；读失败即本轮一条都不展开，记一条警告，下一个 tick 重来。
 3. 按窗口算出本轮要入队的（声明，窗口起点）对：窗口起点落在 `(now - tick, now]` 里的每一个窗口，对每一条声明各一对；`Start` 里那次 tick 额外把启动时刻所在的那个窗口算进来。
 4. 对每一对算出幂等键 `hex(sha256(声明.Key + 窗口起点的十进制 UnixNano))`（`pkg/jobs/scheduler` 的 `windowKey`），作为 `Task.IdempotencyKey`。
 5. 对每一对里的每个在册租户，`tenant.Catalog.Enter(ctx, 租户)` 得到那个租户的上下文，再在该上下文上入队一条。作业行的租户列由队列侧的模型内嵌 `tenant.Model` 落下。
@@ -167,9 +167,9 @@ sequenceDiagram
 
 ### 按租户展开
 
-每条周期声明都按名册里的租户展开：这次运行里每个在册租户各做一次这条活。展开读的是租户名册，不是配置：本模块不认识也不持有租户清单，`tenant.Catalog.List` 给出当时的在册租户，`tenant.Catalog.Enter` 逐个给出以该租户为作用域的上下文。同一个窗口里每个租户的作业共用同一个 `IdempotencyKey`（幂等键里只含声明键与窗口起点、不含租户），它们各自成行，因为作业行的唯一约束是 `(tenant_id, idempotency_key)`，租户是其中的一维。
+每条周期声明都按名册里的租户展开：这次运行里每个在册租户各做一次这条活。展开读的是租户名册，不是配置：本模块不认识也不持有租户清单，`tenant.Catalog.List` 给出当时的名册，本模块只取其中在册的租户，`tenant.Catalog.Enter` 逐个给出以该租户为作用域的上下文。同一个窗口里每个租户的作业共用同一个 `IdempotencyKey`（幂等键里只含声明键与窗口起点、不含租户），它们各自成行，因为作业行的唯一约束是 `(tenant_id, idempotency_key)`，租户是其中的一维。
 
-一个租户在两次 tick 之间被创建或删除，下一个 tick 的展开随之增减，本模块不为此记账：新建的租户从它下一次出现在名册时起被覆盖，删除的租户不再被 `Enter`，其已有的作业照常按队列的规则处置。
+一个租户在两次 tick 之间被创建或删除，下一个 tick 的展开随之增减，本模块不为此记账：新建的租户从它下一次出现在名册时起被覆盖；停用与删除的租户不再展开，停用的租户恢复之后从下一个 tick 起重新覆盖；它们已有的作业照常按队列的规则处置。
 
 ## 错误与失败语义
 
@@ -181,7 +181,7 @@ sequenceDiagram
 | 启用声明的 `Type` 没有已登记的 handler | `Start` 以 `ErrMissingHandler` 失败，点名那条声明（`Handlers.Registered` 里没有它的 `Type`） |
 | 一次 `Enqueue` 失败（队列未运行 `ErrNotRunning`、租户拒绝、队列返回的其它错误） | 记一条警告日志，点名声明键、作业类型与窗口起点；本轮继续处理其余的对 |
 | `tenant.Catalog.List` 失败 | 本轮不展开，记一条警告；下一个 tick 重来 |
-| `tenant.Catalog.Enter` 失败 | `ErrTenantDisabled` 的租户本轮跳过（那个停用租户本窗口的工作不做），记一条警告；`ErrInvalidTenant` 不该出现（名册刚列出的租户）；其余在册租户照常 |
+| `tenant.Catalog.Enter` 失败 | 名册在 `List` 之后变了，那个租户刚停用（`ErrTenantDisabled`）或刚删除（`ErrTenantDeleted`）：本轮跳过它，记一条警告；`ErrInvalidTenant` 不该出现（名册刚列出的租户）；其余在册租户照常 |
 | `tick` ≤0，或进程停在 `Start` 之前 | 没有 ticker 在跑，不排任何入队；周期声明的效果不发生，本模块不报错也不降级 |
 | 缺少 `jobs.Queue` 或 `jobs.Handlers`（没有 `jobs.db`、也没有预置实例） | 构造期缺必需提供者，启动失败 |
 
@@ -209,4 +209,5 @@ sequenceDiagram
 | 声明格式校验 | 已实现 | `pkg/jobs/scheduler/scheduler.go` `validate` |
 | ticker 与窗口计算、幂等键 | 已实现 | `pkg/jobs/scheduler/scheduler.go` `start`、`tickOnce`、`windowStart`、`windowKey` |
 | 按名册逐租户展开 | 已实现 | `pkg/jobs/scheduler/scheduler.go` `enqueueSchedule`、`enqueueOne` |
+| 展开前只留在册租户，停用与已删除的租户不再逐个 `Enter` | 未实现 | — |
 | 启动期声明类型校验 | 已实现 | `pkg/jobs/scheduler/scheduler.go` `checkHandlers` |
