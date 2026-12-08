@@ -9,13 +9,13 @@ mcp 位于入口模块之上：它在配置点名的端点上挂具名的 MCP（
 - 为每个 MCP 服务器在它点名的端点上挂一条 `POST` 路由，经官方 Go SDK（[REF-mcp-go-sdk](../../references.md)）的可流式 HTTP 传输在无状态模式下应答，只提供工具（[ADR-mcp-scope](../../adr/adr-mcp-scope.md)）。
 - 在 `Init` 读启用集里各模块的 `http.Spec` 片段，为每个导出的 operation 在它点名的服务器上建一个工具，定出名字、说明、注解、输入模式与输出模式；导出的 operation 不能成为工具时启动失败。
 - 把一次工具调用的参数构造成 HTTP 请求，带上 MCP 请求的凭据与连接属性，经 `http.Dispatcher` 交给 operation 所在端点的监听，再把应答转成工具结果。
-- 为租户寻址的工具取得租户：取 MCP 请求身份的[限定租户](../../glossary.md)，换成租户名，经 `tenant.Addresser` 写进重放的请求；写入或换名不可用时不提供这些工具，并写一行诊断。
+- 为租户寻址的工具取得租户：取 MCP 请求身份的[限定租户](../../glossary.md)，换成租户名，经 `tenant.Addresser` 写进重放的请求；限定租户不存在或已删除时在任何重放之前拒绝这次调用，答复提示客户端重新授权并选定租户；写入或换名不可用时不提供这些工具，并写一行诊断。
 - 把启用模块为各服务器声明的使用说明合成一份，在应答 `initialize` 时交给客户端。
 - 取得到 `authz.Gate` 时把各服务器的路由登记为开放：MCP 请求本身不执行任何操作，授权落在重放上。
 
 ### 非职责
 
-- **不判定访问。** 一次工具调用是否获准，由重放经过的链判定，与以同一凭据经 HTTP 调用同一操作的判定相同。本模块不读权限，从身份只取限定租户，用来填写重放的租户；限定租户是否存在、账户是不是它的成员，都由目标端点的准入层核对。工具调用没有绕开那条链的路径。
+- **不判定访问。** 一次工具调用是否获准，由重放经过的链判定，与以同一凭据经 HTTP 调用同一操作的判定相同。本模块不读权限，从身份只取限定租户，用来填写重放的租户，并在发出重放之前拒绝限定租户不存在或已删除的调用；账户是不是限定租户的成员，由目标端点的准入层核对。工具调用没有绕开那条链的路径。
 - **不承担授权流程。** 未认证的 MCP 请求得到网关的 401，客户端经授权码模块发布的元数据找到授权入口，令牌由令牌端点签发（[authn-authorize](authn/design-authn-authorize.md)）。
 - **不决定哪些 operation 是工具。** 这由声明 operation 的模块经 `http.ExportTool` 决定（见 [http](http/design-http.md) 的工具导出）。
 - **不提供资源、提示与补全，不向客户端发起请求，不保存会话**（[ADR-mcp-scope](../../adr/adr-mcp-scope.md)）。
@@ -52,7 +52,7 @@ core.Module{
 }
 ```
 
-**`Requires` 约束的主体是把本模块纳入命令的每个宿主。** `Router` 与 `Dispatcher` 必需：挂路由与重放都经入口模块。`tenant.Addresser` 可选，缺席时租户寻址的工具不提供；它列进 `Requires`，是为了让租户解析模块在 `Start` 关闭取法的登记窗口、定下选定的取法之后，本模块的 `Start` 才判定写入是否可用。`tenant.NameResolver` 可选，缺席时租户寻址的工具同样不提供：限定租户是内部标识，换不成名字就写不进重放。`tenant.Catalog` 可选，在场时据它认出已删除的限定租户；缺席的装配没有名册，也就没有已删除的租户。`Logger` 可选，在场时 SDK 的日志与本模块的诊断写进它；SDK 自身低于 Warn 的日志行按 Debug 写出，Warn 与 Error 保持原级别，无状态模式下每个请求的几条生命周期行因此不会涌进 Info。`authz.Gate` 不列入 `Requires`，在 `Init` 经 `core.Resolve` 取用。本模块不交付功能，依赖闭包不会把它带进参与集，宿主在命令树上点名 `mcp.ModuleName`。
+**`Requires` 约束的主体是把本模块纳入命令的每个宿主。** `Router` 与 `Dispatcher` 必需：挂路由与重放都经入口模块。`tenant.Addresser` 可选，缺席时租户寻址的工具不提供；它列进 `Requires`，是为了让租户解析模块在 `Start` 关闭取法的登记窗口、定下选定的取法之后，本模块的 `Start` 才判定写入是否可用。`tenant.NameResolver` 可选，缺席时租户寻址的工具同样不提供：限定租户是内部标识，换不成名字就写不进重放。`tenant.Catalog` 可选，在场时据它认出名册里没有或已删除的限定租户；缺席的装配没有名册，也就没有已删除的租户。`Logger` 可选，在场时 SDK 的日志与本模块的诊断写进它；SDK 自身低于 Warn 的日志行按 Debug 写出，Warn 与 Error 保持原级别，无状态模式下每个请求的几条生命周期行因此不会涌进 Info。`authz.Gate` 不列入 `Requires`，在 `Init` 经 `core.Resolve` 取用。本模块不交付功能，依赖闭包不会把它带进参与集，宿主在命令树上点名 `mcp.ModuleName`。
 
 ### 配置
 
@@ -137,9 +137,9 @@ MCP 客户端在 `initialize` 的应答里读到服务器的 `instructions`，�
 | 非 2xx | `isError` 为真，文本是应答体原文；应答体为空时是状态码与它的标准说明 |
 | 未发出：参数不成立 | `isError` 为真，文本点名出错的参数 |
 | 未发出：令牌没有限定租户 | `isError` 为真，文本说明这次访问没有限定租户，要重新授权并选定租户 |
-| 未发出：限定租户换不出名字，或已删除 | `isError` 为真，文本说明限定的租户不存在，要重新授权并选定租户 |
+| 未发出：限定租户换出空名、名册里没有它，或它已删除 | `isError` 为真，文本说明限定的租户不存在，要重新授权并选定租户 |
 | 未发出：租户名写不进重放 | `isError` 为真，文本说明写入失败的原因 |
-| 未发出：分派拒绝 | `isError` 为真，文本是状态为 503 的 RFC 9457（[REF-rfc9457](../../references.md)）问题文档 |
+| 未发出：分派拒绝，或限定租户的换名、名册读取失败 | `isError` 为真，文本是状态为 503 的 RFC 9457（[REF-rfc9457](../../references.md)）问题文档 |
 | 应答体超过 `max-result-bytes` | `isError` 为真，文本写明超限与上限 |
 
 参数不成立指：缺必填的路径参数，出现输入模式没有声明的参数，路径参数的取值不是标量，查询参数的取值不是标量或标量的数组。请求体的校验交给 operation 自己：绑定失败的 400 与 422 照常成为错误结果。JSON-RPC 层面的错误，例如消息不合法、工具名不存在，由 SDK 按协议答出。
@@ -167,7 +167,7 @@ MCP 客户端在 `initialize` 的应答里读到服务器的 `instructions`，�
 | `pkg/http` | `Router` 挂路由，`Dispatcher` 重放，`Spec` 读片段 |
 | gin（[REF-gin](../../references.md)） | 路由的 handler 是 `gin.HandlerFunc`；已在 `pkg/http` 的依赖闭包里 |
 | `pkg/authn` 根包 | 从 MCP 请求的上下文取身份，读它的限定租户 |
-| `pkg/tenant` 根包 | 可选：`Addresser` 写入租户名，`NameResolver` 把限定租户换成名字，`Catalog` 读限定租户的状态 |
+| `pkg/tenant` 根包 | 可选：`Addresser` 写入租户名，`NameResolver` 把限定租户换成名字，`Catalog` 读限定租户的行 |
 | `pkg/authz` 根包 | 可选：`Gate`，登记开放 |
 | `pkg/log` | 可选：SDK 的日志与启动诊断 |
 | 官方 Go SDK（[REF-mcp-go-sdk](../../references.md)） | 协议、可流式 HTTP 传输、工具的登记与分发 |
@@ -195,6 +195,7 @@ classDiagram
         -def Tool
         -target target
         -tenanted bool
+        -catalog Catalog
         -call func
     }
     class target {
@@ -230,6 +231,10 @@ classDiagram
         <<interface>>
         +NameOf(ctx Context, id ID) string, error
     }
+    class Catalog {
+        <<interface>>
+        +Get(ctx Context, id ID) Tenant, bool, error
+    }
     class Identity {
         +BoundTenant() string, bool
     }
@@ -241,10 +246,11 @@ classDiagram
     tool ..> Dispatcher : 重放
     tool ..> Identity : 读限定租户
     tool ..> NameResolver : 换成租户名
+    tool ..> Catalog : 读限定租户的行
     tool ..> Addresser : 写入租户名
 ```
 
-`server` 与 `tool` 未导出，`Init` 建成、`Start` 定下之后只读。`tool` 由一条导出的 operation 与它所在的 `Spec` 建成：`Spec` 给出目标端点与 API 根，片段给出路径模板、参数与模式。`Instructions` 由各模块声明，本模块按服务器名合成为 `server` 的说明。`Router`、`Dispatcher` 与 `Spec` 属于入口模块；`Addresser` 由租户解析模块交付，`NameResolver` 由租户名册交付，`Identity` 是认证根包的类型。
+`server` 与 `tool` 未导出，`Init` 建成、`Start` 定下之后只读。`tool` 由一条导出的 operation 与它所在的 `Spec` 建成：`Spec` 给出目标端点与 API 根，片段给出路径模板、参数与模式。`Instructions` 由各模块声明，本模块按服务器名合成为 `server` 的说明。`Router`、`Dispatcher` 与 `Spec` 属于入口模块；`Addresser` 由租户解析模块交付，`NameResolver` 与 `Catalog` 由租户名册交付，`Identity` 是认证根包的类型。`tool` 的 `catalog` 字段是 `tenant.Catalog`：本模块在 `Init` 取得可选的名册时设进每个工具，缺席时为空，租户寻址的调用据它读限定租户的行。
 
 一次工具调用的消息次序：
 
@@ -279,9 +285,10 @@ sequenceDiagram
 
 ```go
 type tool struct {
-    def      *mcpsdk.Tool // 名字、标题、说明、注解、输入与输出模式
-    target   target       // 重放的目标
-    tenanted bool         // 租户寻址：租户取自身份的限定租户
+    def      *mcpsdk.Tool   // 名字、标题、说明、注解、输入与输出模式
+    target   target         // 重放的目标
+    tenanted bool           // 租户寻址：租户取自身份的限定租户
+    catalog  tenant.Catalog // 可选的名册，读限定租户的行；缺席为 nil
     call     func(r *nethttp.Request, args json.RawMessage) (*mcpsdk.CallToolResult, error) // 重放；接通前为 nil
 }
 type target struct {
@@ -310,7 +317,7 @@ type target struct {
 5. `Dispatch(MCP 请求的上下文, "api", 记录器, 重放)`：重放继承[接入端点](../../glossary.md) `mcp`，分派按 `/api` 选中 `api`；网关以同一枚令牌认定 alice，租户解析得到 acme，准入核对限定租户与 acme 一致、alice 是成员；配额层看到接入端点 `mcp` 受守卫的派生请求，不计数；handler 答 200 与任务的 JSON，审计层写出一行，访问记录写一行，带接入端点 `mcp`。审计行与访问记录各有改动。
 6. 记录器收下 200 与应答体，未超限。工具结果的文本是应答体，`structuredContent` 是解析后的对象，SDK 写出 JSON-RPC 应答。
 
-令牌签发之后 alice 被移出 acme 时，第 5 步由准入答 404，第 6 步得到 `isError` 为真、文本是那份 404 问题文档的结果，与 acme 不存在时相同（REQ-programmatic-access-006）。令牌没有限定租户时，第 4 步返回错误结果，不发重放。
+令牌签发之后 alice 被移出 acme 时，第 5 步由准入答 404，第 6 步得到 `isError` 为真、文本是那份 404 问题文档的结果，与经 HTTP 直接调用而 acme 不存在时准入层的作答相同（REQ-programmatic-access-006）。令牌没有限定租户时，第 4 步返回错误结果，不发重放。
 
 ### 工具的生成
 
@@ -348,7 +355,7 @@ type target struct {
 一次工具调用依次：
 
 1. 按输入模式核对参数，不成立时返回错误结果，不发重放。
-2. 租户名：租户寻址的工具经 `authn.FromContext` 从 MCP 请求的上下文取身份，读 `BoundTenant()`；没有限定租户时返回错误结果，不发重放。限定租户是内部标识，经 `NameOf` 换成租户名，换出空名或出错时同样返回错误结果。已删除租户的名字照样换得出，所以名册在场时另经 `Catalog.Get` 读它的状态：已删除即返回同一个错误结果，不发重放，客户端据此重新授权；停用的租户照常重放，由请求侧作答（[ADR-tenant-deletion](../../adr/adr-tenant-deletion.md)）。
+2. 租户名：租户寻址的工具经 `authn.FromContext` 从 MCP 请求的上下文取身份，读 `BoundTenant()`；没有限定租户时返回错误结果，不发重放。限定租户是内部标识，经 `NameOf` 换成租户名，换出空名时返回限定租户不存在的错误结果，不发重放。已删除租户的名字照样换得出，所以名册在场时另经 `Catalog.Get` 读它的行：名册里没有这一行或它已删除，返回同一个错误结果，不发重放，客户端据此重新授权；停用的租户照常重放，由请求侧作答（[ADR-tenant-deletion](../../adr/adr-tenant-deletion.md)）。`NameOf` 或 `Catalog.Get` 返回错误时不发重放，按分派拒绝作答：错误结果的文本是状态为 503 的问题文档，不要求重新授权。
 3. 路径：把模板里的 `{名}` 换成参数值，逐段转义。字符串原样，数字按 JSON 的字面写法，布尔写 `true` 或 `false`。租户名同样填进 `{tenant}`。
 4. 查询：标量写一次；数组按元素各写一次同名参数。
 5. 请求体：`body` 参数按 JSON 写出，带 `Content-Type: application/json`；没有给出时不带请求体。
@@ -422,4 +429,5 @@ type target struct {
 | 重放与工具结果 | 已实现 | `pkg/mcp` |
 | 租户寻址的工具：取限定租户、换名与写入判定 | 已实现 | `pkg/mcp` |
 | 限定租户已删除时不发重放，提示重新授权 | 已实现 | `pkg/mcp` |
+| 限定租户的换名或名册读取失败时不发重放，答 503 问题文档 | 已实现 | `pkg/mcp/tenant.go` `(*tool).tenantName`、`tenantLookupFailure` |
 | 资源类型 `Instructions` 与服务器的使用说明 | 已实现 | `pkg/mcp` |

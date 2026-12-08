@@ -269,7 +269,7 @@ classDiagram
     scheduler ..> Schedule
 ```
 
-一行作业在一个副本上的生命周期。图里看不出的约束：`pending` 在到期之前一直等着被认领（延迟与定时一次都落在这个状态里）；`retrying` 是失败之后、退避到期之前的状态；未认领的行（`pending` 或 `retrying`）被 `Cancel` 时在一条语句里直接进入 `cancelled`，已认领的行由认领者在执行前观察到取消请求后进入 `cancelled`；`succeeded`、`dead_letter`、`cancelled` 是终态，进入其一向总线发事件、不再被认领；认领之后持有而尚未执行的行在停机或认领到期时交还，回到可认领的状态：未曾执行的回 `pending`，曾经失败的回 `retrying`。
+一行作业在一个副本上的生命周期。图里看不出的约束：`pending` 在到期之前一直等着被认领（延迟与定时一次都落在这个状态里）；`retrying` 是失败之后、退避到期之前的状态；未认领的行（`pending` 或 `retrying`）被 `Cancel` 时在一条语句里直接进入 `cancelled`，已认领的行由认领者在执行前观察到取消请求后进入 `cancelled`；认领者进入作业所属租户时该租户已删除，行不交 handler、不退避、不进 `dead_letter`，直接进入 `cancelled`（[ADR-tenant-deletion](../../../adr/adr-tenant-deletion.md)）；`succeeded`、`dead_letter`、`cancelled` 是终态，进入其一向总线发事件、不再被认领；认领之后持有而尚未执行的行在停机或认领到期时交还，回到可认领的状态：未曾执行的回 `pending`，曾经失败的回 `retrying`。
 
 ```mermaid
 stateDiagram-v2
@@ -280,6 +280,7 @@ stateDiagram-v2
     running --> retrying: Handle 返回错误，Attempts 未超过 MaxRetries
     running --> dead_letter: Handle 返回错误，Attempts 超过 MaxRetries
     running --> cancelled: 观察到 cancel_requested
+    running --> cancelled: 该租户已删除
     running --> pending: 交还，未曾执行
     running --> retrying: 交还，曾经失败
     retrying --> running: 退避到期，重新认领
@@ -319,13 +320,13 @@ stateDiagram-v2
 | `retrying` | 上一次执行失败，等待退避到期 | 队列到期后重新认领，重试次数用尽则进死信 | 被叫回队尾的号 |
 | `succeeded` | 终态，handler 返回成功 | 队列不再认领，结果留在作业行上供查询 | 已归档的凭据 |
 | `dead_letter` | 终态，重试次数用尽 | 队列不再认领，行留在表里等运维处置 | 退到死信架上的卷宗 |
-| `cancelled` | 终态，取消请求已生效 | 队列不再认领，不再交 handler | 被撕掉的号 |
+| `cancelled` | 终态，取消请求已生效，或作业所属的租户已删除 | 队列不再认领，不再交 handler | 被撕掉的号 |
 
 ## 核心算法与流程
 
 **提交一次作业。** 调用方构造 `Task` 并经 `Enqueue` 交来；实现校验格式、从 `ctx` 解析租户、把入队参数落成作业行的各列，写下一行并返回 `JobID`。`IdempotencyKey` 非空时以 `(tenant_id, idempotency_key)` 唯一索引收敛重复提交：重复的 `Enqueue` 返回既有作业的 `JobID`。无租户的上下文以租户的错误拒绝。经 `txqueue.Queue.EnqueueTx` 提交时，同样的一行写在调用方的事务里，读回既有作业也在这个事务里进行；调用方提交之前，这一行对认领不可见。
 
-**认领与执行。** 消费者在自己的协程上按 `poll-interval` 读作业表，用一条语句认领至多 `claim-batch` 行到期的作业，写下认领者与到期时刻，然后逐个执行：先经 `tenant.Catalog.Enter(ctx, id)` 进入作业所属租户，再把作业交给按 `Type` 找出的 `Handler`，在 `Timeout` 之内跑 `Handle`。执行成功进终态 `succeeded` 并记下 `Result`；失败则按退避重排或进 `dead_letter`（细则见 [jobs.db](design-jobs-db.md)）。
+**认领与执行。** 消费者在自己的协程上按 `poll-interval` 读作业表，用一条语句认领至多 `claim-batch` 行到期的作业，写下认领者与到期时刻，然后逐个执行：先经 `tenant.Catalog.Enter(ctx, id)` 进入作业所属租户，再把作业交给按 `Type` 找出的 `Handler`，在 `Timeout` 之内跑 `Handle`。执行成功进终态 `succeeded` 并记下 `Result`；失败则按退避重排或进 `dead_letter`；所属租户已删除则不交 handler，直接进终态 `cancelled`（细则见 [jobs.db](design-jobs-db.md)）。
 
 **周期入队。** `jobs.scheduler` 按 `tick` 读全部 `jobs.Schedule` 声明，对每个到期的周期以窗口幂等键入队一条：键是 `sha256(声明键 + 窗口起点的十进制 UnixNano)` 的十六进制（不含租户），作为 `IdempotencyKey`，同一窗口的多次 tick 因此在唯一索引上收敛成一个作业。在册租户在每次 tick 里读一次（`tenant.Catalog.List`），本轮的每条声明与每个窗口共用这一份，逐个 `Enter` 后各入队一条（细则见 [jobs.scheduler](design-jobs-scheduler.md)）。
 
