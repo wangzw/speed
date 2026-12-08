@@ -37,6 +37,7 @@ export const ERROR_TEXT_CODES = [
   'authn.last_login_method',
   'authn.username_immutable',
   'authn.contact_required',
+  'authn.domain_verification_failed',
   'authn.forbidden',
   'authn.impersonation_restricted',
   'authn.invitation_target_invalid',

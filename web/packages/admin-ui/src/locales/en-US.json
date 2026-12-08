@@ -22,6 +22,7 @@
       "last_login_method": "This is the account's only remaining way to sign in. Give it a password or another sign-in way before removing this one.",
       "username_immutable": "A username cannot be changed or removed.",
       "contact_required": "Verify your email address on the account verification page before continuing.",
+      "domain_verification_failed": "No DNS TXT record matching the verification token was found, so the domain is still unverified. Make sure the record is published and has taken effect, then verify again.",
       "invitation_member": "That email address is already a member of this organization, so no invitation is needed.",
       "invitation_pending": "That email address already has a pending invitation. Resend it from the invitations list.",
       "invitation_target_invalid": "That address cannot be invited.",

@@ -22,6 +22,7 @@
       "last_login_method": "这是该账号最后一种可用的登录方式。请先为它设置密码或添加其他登录方式，再移除这一项。",
       "username_immutable": "用户名不可更改或删除。",
       "contact_required": "请先在账户验证页验证邮箱地址，再继续此操作。",
+      "domain_verification_failed": "没有找到与验证令牌相符的 DNS TXT 记录，这个域仍未验证。请确认记录已经发布并生效，然后重新验证。",
       "invitation_member": "该邮箱地址已是本组织成员，无需再邀请。",
       "invitation_pending": "该邮箱地址已有一条待接受的邀请，可在邀请列表中重发。",
       "invitation_target_invalid": "不能邀请该地址。",

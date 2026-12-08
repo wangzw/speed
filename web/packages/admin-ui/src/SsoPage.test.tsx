@@ -562,6 +562,44 @@ describe('SsoPage', () => {
     expect(verifies).toEqual(['acme.example'])
   })
 
+  it('shows the verification-failed copy and keeps the domain unverified when a verify answers 409', async () => {
+    const user = userEvent.setup()
+    const operations = withProviders({
+      listSsoProviders: () =>
+        Promise.resolve([
+          providerFixture({
+            name: 'Acme IdP',
+            domains: [{ domain: 'acme.example', verified: false }],
+          }),
+        ]),
+      verifySsoDomain: () =>
+        Promise.reject({
+          status: 409,
+          code: 'authn.domain_verification_failed',
+        }),
+    })
+    renderWithProviders(<SsoPage />, { operations })
+    await pickTenant(user)
+    await screen.findByText('Acme IdP')
+    await pickProvider(user)
+    expect(
+      within(
+        await screen.findByRole('list', { name: zhCN.sso.domains.listLabel }),
+      ).getByText(zhCN.sso.domains.state.unverified),
+    ).toBeInTheDocument()
+
+    await chooseDomainAction(user, 'acme.example', zhCN.sso.domains.verify)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(
+      zhCN.errors.authn.domain_verification_failed,
+    )
+    const list = screen.getByRole('list', { name: zhCN.sso.domains.listLabel })
+    expect(
+      within(list).getByText(zhCN.sso.domains.state.unverified),
+    ).toBeInTheDocument()
+  })
+
   it('removes a declared domain through its row control', async () => {
     const user = userEvent.setup()
     const removed: string[] = []
