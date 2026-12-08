@@ -11,7 +11,8 @@
 本功能包括下列部分（封闭集合，不在其内的事项归非职责一节点名的模块）：
 
 - **登记提供方。** `SSOProviders` 由 `authn.sso` 排他交付，读写 `authn_idps`；提供方是表里的数据，不是模块，不进设置也不进配置：运行期才出现、数量不定、带秘密的配置是数据（[ADR-authn-sso](../../../adr/adr-authn-sso.md)）。`client_secret` 在加密列里，读取接口不交出它。
-- **证明域所有权并回答发现。** 受理租户为提供方声明邮箱域，经 DNS TXT 证明所有权；已验证的域全局唯一；`POST B/sso/discover` 按已验证的域返回入口列表。数据在 `authn_idp_domains`。
+- **证明域所有权并回答发现。** 受理租户为提供方声明邮箱域，经 DNS TXT 证明所有权；已验证且未释放的域全局唯一；`POST B/sso/discover` 按这些域返回入口列表。数据在 `authn_idp_domains`。
+- **组织删除时释放租户的 SSO。** `authn.sso` 排他交付 `provisioning.TenantSSOReleaser`，在组织删除的那条事务里停用该租户的全部提供方、释放它的全部域声明；两张表的行都保留到合规删除，已释放的声明不占域名（[ADR-tenant-deletion](../../../adr/adr-tenant-deletion.md)）。
 - **提供 SAML 登录方式。** `authn.sso.saml` 交付 `LoginMethod`（名 `saml`）：发起、SP 元数据、断言消费与逐项补充校验。断言标识的去重由 `authn.sso` 承担：`authn.sso` 经 `RememberAssertion` 把 `authn.sso.saml` 在断言消费时交来的断言标识写入 `authn_saml_assertions`，撞唯一约束即返回 `ErrAssertionReplay` 拒绝重放；清扫删除 `not_on_or_after` 已过的行。
 - **提供企业 OIDC 登录方式。** `authn.sso.oidc` 交付 `LoginMethod`（名 `oidc`），与社交登录的 Google 走同一条校验代码路径，差别只在配置来源。
 - **刷新元数据。** `authn.sso.saml` 交付 `SSOMetadataRefresher`，由管理员或宿主触发，不在后台自动运行。
@@ -37,13 +38,13 @@
 
 | 包 | 模块名 | 交付 | 排他 | 构造期依赖 | 其余取用（缺席合法） | 表 |
 |---|---|---|---|---|---|---|
-| `pkg/authn/sso` | `authn.sso` | `SSOProviders` | 是 | `db.Database`、`mount.Mounter` | `LoginMethodSwitch`、`settings.Store`、`event.Bus`、`log.Logger` | `authn_idps`、`authn_idp_domains`、`authn_saml_assertions` |
+| `pkg/authn/sso` | `authn.sso` | `SSOProviders`、`provisioning.TenantSSOReleaser` | 是 | `db.Database`、`mount.Mounter` | `LoginMethodSwitch`、`settings.Store`、`event.Bus`、`log.Logger` | `authn_idps`、`authn_idp_domains`、`authn_saml_assertions` |
 | `pkg/authn/sso/saml` | `authn.sso.saml` | `LoginMethod`（名 `saml`）、`SSOMetadataRefresher` | 否 | `SSOProviders`、`Accounts`、`mount.Mounter` | `settings.Store`、`event.Bus`、`audit.Audit`、`observability.MeterProvider`、`log.Logger` | 无 |
 | `pkg/authn/sso/oidc` | `authn.sso.oidc` | `LoginMethod`（名 `oidc`） | 否 | `SSOProviders`、`Accounts` | `settings.Store`、`event.Bus`、`audit.Audit`、`observability.MeterProvider`、`log.Logger` | 无 |
 
-`SSOProviders`、`SSOMetadataRefresher` 与 `LoginMethod` 的接口定义在 `pkg/authn` 根包，根包自身不登记模块。每个登记模块的包导出 `ModuleName`，配置命名空间取同一个取值。`authn.sso` 的 `Prepare` 只表态 `StateEnabled`。两个协议模块各读自己的启用开关（`authn.sso.saml.enabled`、`authn.sso.oidc.enabled`，缺省都关闭）：关闭时 `Prepare` 表态 `StateDisabled`，方法不交付；开启时 `Prepare` 校验本模块其余的配置，不合法即启动失败，合法则表态 `StateEnabled`。三个模块都不表态 `StateAuto`。
+`SSOProviders`、`SSOMetadataRefresher` 与 `LoginMethod` 的接口定义在 `pkg/authn` 根包，根包自身不登记模块；`TenantSSOReleaser` 带事务句柄，与成员关系的事务内写面同在 `pkg/authn/provisioning`。每个登记模块的包导出 `ModuleName`，配置命名空间取同一个取值。`authn.sso` 的 `Prepare` 只表态 `StateEnabled`。两个协议模块各读自己的启用开关（`authn.sso.saml.enabled`、`authn.sso.oidc.enabled`，缺省都关闭）：关闭时 `Prepare` 表态 `StateDisabled`，方法不交付；开启时 `Prepare` 校验本模块其余的配置，不合法即启动失败，合法则表态 `StateEnabled`。三个模块都不表态 `StateAuto`。
 
-- **排他与并立。** `SSOProviders` 排他：宿主点名 `authn.sso.saml` 或 `authn.sso.oidc` 而漏点名 `authn.sso`，在 `Requires` 消解阶段以 `core.ErrMissingProvider` 失败。`LoginMethod` 与 `SSOMetadataRefresher` 并立，由使用方 `ResolveAll` 取用，从不写进 `Requires`（[ADR-authn-wiring](../../../adr/adr-authn-wiring.md)）。
+- **排他与并立。** `SSOProviders` 排他：宿主点名 `authn.sso.saml` 或 `authn.sso.oidc` 而漏点名 `authn.sso`，在 `Requires` 消解阶段以 `core.ErrMissingProvider` 失败。`TenantSSOReleaser` 同样排他，`tenant.ownership` 可选取用它。`LoginMethod` 与 `SSOMetadataRefresher` 并立，由使用方 `ResolveAll` 取用，从不写进 `Requires`（[ADR-authn-wiring](../../../adr/adr-authn-wiring.md)）。
 - **一个模块一个方法名。** `authn.sso.saml` 的 `LoginMethod.Name()` 恒为 `saml`，`authn.sso.oidc` 的恒为 `oidc`；全局重名即 `ErrMethodConflict`。
 - **方法名两两不相交。** `authn.sso.saml` 交付的接口方法名为 `Name`、`Begin`、`Answer` 与 `Protocol`、`Refresh`，互不相交；包内为每个交付的接口加 `var _ authn.X = (*product)(nil)` 编译期断言。
 - **库只在叶子包里。** gosaml2（[REF-gosaml2](../../../references.md)）与 goxmldsig（[REF-goxmldsig](../../../references.md)）只被 `authn.sso.saml` import；`authn.sso` 不 import 任何协议库，宿主只纳入 `authn.sso.oidc` 时 gosaml2 不进它的依赖闭包。**在 `authn.sso` 模块内**，go-oidc（[REF-go-oidc](../../../references.md)）只被 `authn.sso.oidc` import，x/oauth2（[REF-golang-x-oauth2](../../../references.md)）同样只被它 import；**在 `pkg/authn` 全树内**这两个库另被社交登录方式 import（go-oidc 另被 `authn.login.google` import，x/oauth2 另被 `authn.login.google` 与 `authn.login.github` import），因为它们与 Google 走同一条 OAuth/OIDC 共同事务（见 [design-authn-login](design-authn-login.md) 的“社交登录与企业 OIDC 的共同事务”）。
@@ -95,13 +96,13 @@ type SSOProviders interface {
 |---|---|
 | `Get`、`List`、`Tenant` | 读提供方行。读出的 `SSOProvider` 不含 `client_secret`，`Config` 里也没有任何秘密；应答里只有“是否已设置”。`List` 按租户列出，含停用的行。`Tenant` 只回答所属租户，供租户准入层核对会话的提供方是否属于请求所在的租户。 |
 | `Secret` | 单独取 `client_secret`，只给协议模块用。取用者是 `authn.sso.oidc`；管理面、日志、审计、事件与指标都不经它。OIDC 以外的提供方没有秘密。 |
-| `Discover` | 只在“域已验证且提供方已启用”的行里找，规范化与失败应答的结构见“域所有权与发现”一节。 |
+| `Discover` | 只在“域已验证、未释放且提供方已启用”的行里找，规范化与失败应答的结构见“域所有权与发现”一节。 |
 | `Put` | 新建或更新。`secret` 为 `nil` 表示保持原值，非 `nil` 表示写入该值。校验 `Config`（写入时校验，未知键拒绝）；更新时 `Tenant` 不可变，与已存的不同即 `ErrInvalidConfig`；创建时 `Tenant` 取调用方给的值，管理面要求它与路径里的租户一致。`Provisioning` 无默认值，取值不在 `jit`、`preprovisioned` 之内即 `ErrInvalidConfig`。`username_strategy` 与 `username_claim` 按“即时开通的用户名”一节校验，不完整的组合即 `ErrInvalidConfig`。每次写入使 `version` 加一。 |
 | `Delete` | 删除提供方行及其域声明，在同一个事务里完成。 |
-| `ClaimDomain` | 为提供方声明一个邮箱域，写入一行未验证的声明并返回 `verifyToken`；该域已被另一个提供方验证时返回 `ErrDomainClaimed`。未验证的声明可以并存。声明本身不改变发现所依据的已生效状态，所以不发 `authn.idp.changed`（`change` 闭集里没有 `domain-added`）；验证命中时才发 `domain-verified`。提供方不存在返回 `ErrProviderNotFound`。 |
-| `VerifyDomain` | 查 `_speed-authn.<域>` 的 TXT 记录，内容为 `speed-authn=<token>`；命中则置 `verified_at`。该域已被另一个提供方验证，或并发验证败于唯一约束，返回 `ErrDomainClaimed`。失败不改状态。 |
+| `ClaimDomain` | 为提供方声明一个邮箱域，写入一行未验证的声明并返回 `verifyToken`；该域已被另一个提供方验证且未释放时返回 `ErrDomainClaimed`。未验证的声明可以并存。声明本身不改变发现所依据的已生效状态，所以不发 `authn.idp.changed`（`change` 闭集里没有 `domain-added`）；验证命中时才发 `domain-verified`。提供方不存在返回 `ErrProviderNotFound`。 |
+| `VerifyDomain` | 查 `_speed-authn.<域>` 的 TXT 记录，内容为 `speed-authn=<token>`；命中则置 `verified_at`。该域已被另一个提供方验证且未释放，或并发验证败于唯一约束，返回 `ErrDomainClaimed`。失败不改状态。 |
 | `RemoveDomain` | 移除一条域声明，已验证或未验证的都可以。 |
-| `ReverifyDomains` | 对该提供方全部已验证的域重查 TXT，查不到的域撤回验证（`verified_at` 置空）并发 `authn.idp.changed`，`change` 取 `domain-unverified`。不自动运行，由宿主调度或经管理面触发。 |
+| `ReverifyDomains` | 对该提供方全部已验证、未释放的域重查 TXT，查不到的域撤回验证（`verified_at` 置空）并发 `authn.idp.changed`，`change` 取 `domain-unverified`。不自动运行，由宿主调度或经管理面触发。 |
 
 `Put`、`Delete`、`ClaimDomain`、`VerifyDomain`、`RemoveDomain`、`ReverifyDomains` 是写入接口，只经 `authn.admin` 由 `Decider` 放行后作为 HTTP 路由对外提供（动作 `authn.idp.manage`，强制审计，见 [design-authn-admin](design-authn-admin.md)）；本模块自己不判定调用者有无权限。
 
@@ -110,6 +111,20 @@ type SSOProviders interface {
 **断言重放行的写入接口。** 断言标识的去重表 `authn_saml_assertions` 归本模块，写这一行是登记方的活，所以协议方法不直接持有 `db.Database`。`authn.sso` 除 `SSOProviders` 外另行交付 `RememberAssertion(ctx, idpID, assertionID, notOnOrAfter)`：插入断言标识，撞唯一约束即 `ErrAssertionReplay`。`authn.sso.saml` 在构造期把它取到的 `SSOProviders` 值断言到这个扩展结构上，断不上即构造失败：没有它一条断言可在有效期内被重放，所以这是构造期要求而非可选。`SSOProviders` 的公开方法集不变：这个扩展是登记方必须额外满足的结构，宿主换用自写实现时同样要交付它。
 
 **域声明的读取接口。** 管理面的提供方视图要列出该提供方声明过的邮箱域及其验证状态：运营者必须看清哪些域还在等 DNS 记录、哪些已经验证，而只有已验证的域参与按邮箱域的登录发现，未验证的声明若不出现在读取结果里就无从看到。`SSOProviders` 的公开方法集不含域读，所以 `authn.sso` 除 `SSOProviders` 外另行交付两个读取方法：`Domains(ctx, idpID)` 读一个提供方的全部声明，`DomainsMany(ctx, ids)` 一次读多个提供方的声明，供列表一次取回整页。两者都返回 `authn.SSOProviderDomain`（`domain` 是规范化后的域，`verified` 是该域是否已验证），按域升序；`Domains` 对不存在的提供方返回 `ErrProviderNotFound`，`DomainsMany` 为每个点名的提供方都给一个条目，没有声明时为空切片。`authn.admin` 在 `Init` 接线时把交付的 `SSOProviders` 值断言到这个扩展结构上，断不上即不挂 SSO 提供方组：管理面的提供方读必须带域，缺了它的登记方不能提供这一组。`SSOProviders` 的公开方法集不变，宿主换用自写实现时同样要交付这个扩展。
+
+### TenantSSOReleaser
+
+```go
+// TenantSSOReleaser 在组织删除的事务里释放该租户在 SSO 里占着的东西。
+type TenantSSOReleaser interface {
+    // ReleaseTenantSSOTx 停用租户的全部提供方、释放它的全部域声明；after 在提交之后运行。
+    ReleaseTenantSSOTx(ctx context.Context, tx *gorm.DB, tenant string) (after func(context.Context) error, err error)
+}
+```
+
+调用方是 `tenant.ownership` 的组织删除，它在写墓碑的同一条事务里调用一次（[design-tenant-ownership](../tenant/design-tenant-ownership.md)）。`ReleaseTenantSSOTx` 在交来的事务里写两条更新：该租户启用的提供方改为停用，`version` 加一，`updated_at` 写当时；该租户 `released_at` 为空的域声明写 `released_at`，`verified_at` 与其余列不动。两张表的行都不删除，留到合规删除。对同一个租户重复调用什么也不改。任一条更新失败即返回错误，调用方据此回滚整条删除。`after` 为每个由启用改为停用的提供方发 `authn.idp.changed`，`change` 取 `disabled`，各副本据此丢弃缓存；发布失败只记 `Warn`，`version` 已变，缓存照样失效。
+
+释放之后，那些域可以由别的租户的提供方声明并验证；已删除租户的提供方在发起与回调路径上按已停用处置，并入“方法不可用”或 `login-failed`。只靠这些提供方登录的账户从此不能经 SSO 登录，要用账户上别的登录方式。
 
 ### SSOMetadataRefresher
 
@@ -290,9 +305,11 @@ stateDiagram-v2
     未验证 --> [*] : RemoveDomain 或清扫
     已验证 --> [*] : RemoveDomain 或 Delete
     未验证 --> [*] : Delete
+    未验证 --> 已释放 : 组织删除
+    已验证 --> 已释放 : 组织删除
 ```
 
-`ReverifyDomains` 撤回验证只置空 `verified_at`，行保留，`created_at` 不变；清扫按 `created_at` 计，所以声明早于 7 天的行在撤回验证后的下一轮清扫即被删除。
+`ReverifyDomains` 撤回验证只置空 `verified_at`，行保留，`created_at` 不变；清扫按 `created_at` 计，所以声明早于 7 天的行在撤回验证后的下一轮清扫即被删除。已释放是终态：行保留到合规删除，不受唯一索引约束，不参与发现，清扫也不删它。
 
 ## 核心数据结构
 
@@ -329,11 +346,12 @@ CREATE TABLE authn_idp_domains (
     tenant_id    TEXT        NOT NULL CHECK (tenant_id <> ''),
     verify_token TEXT        NOT NULL,                      -- 随机，放进 DNS TXT 记录
     verified_at  TIMESTAMPTZ NULL,
+    released_at  TIMESTAMPTZ NULL,                      -- 组织删除时写入；非空即已释放
     created_at   TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (domain, idp_id)
 );
--- 已验证的域全局唯一；未验证的声明可并存，使抢注占不了名额
-CREATE UNIQUE INDEX authn_idp_domains_verified ON authn_idp_domains (domain) WHERE verified_at IS NOT NULL;
+-- 已验证且未释放的域全局唯一；未验证的声明可并存，使抢注占不了名额
+CREATE UNIQUE INDEX authn_idp_domains_verified ON authn_idp_domains (domain) WHERE verified_at IS NOT NULL AND released_at IS NULL;
 
 CREATE TABLE authn_saml_assertions (                        -- 断言标识去重集，唯一约束即重放防线
     idp_id          TEXT        NOT NULL,
@@ -403,12 +421,13 @@ CREATE INDEX authn_saml_assertions_expiry ON authn_saml_assertions (not_on_or_af
 
 ### 状态一览
 
-一条域声明的状态由 `verified_at` 推出，取值是封闭集；提供方行的 `status` 另有一条停用与启用的轴，不是域声明的子状态。下表说明域声明每个取值的运行含义。
+一条域声明的状态由 `verified_at` 与 `released_at` 推出，取值是封闭集；提供方行的 `status` 另有一条停用与启用的轴，不是域声明的子状态。下表说明域声明每个取值的运行含义。
 
 | 状态 | 一句话含义 | 当前动作（本模块） | 直觉画面 |
 |---|---|---|---|
-| 未验证 | `verified_at` 为空，只是一个占位声明 | 不把它列入发现结果，允许同一域有多条并存的声明 | 门上贴了一张没盖章的认领条 |
-| 已验证 | `verified_at` 非空，域归这个提供方 | 按它回答发现，并用全局唯一索引保证一个域只有一个主人 | 认领条盖了章，别人再贴也不算 |
+| 未验证 | `verified_at` 与 `released_at` 都为空，只是一个占位声明 | 不把它列入发现结果，允许同一域有多条并存的声明 | 门上贴了一张没盖章的认领条 |
+| 已验证 | `verified_at` 非空、`released_at` 为空，域归这个提供方 | 按它回答发现，并用全局唯一索引保证一个域只有一个主人 | 认领条盖了章，别人再贴也不算 |
+| 已释放 | `released_at` 非空，所属租户已删除 | 不列入发现，不占唯一索引，清扫不删，行留到合规删除 | 认领条作废归档，门让给后来者 |
 
 ## 核心算法与流程
 
@@ -441,11 +460,11 @@ CREATE INDEX authn_saml_assertions_expiry ON authn_saml_assertions (not_on_or_af
 
 **声明与验证。** `ClaimDomain` 写一行未验证声明，生成随机 `verify_token`，由租户管理员写进 `_speed-authn.<域>` 的 TXT 记录，内容为 `speed-authn=<token>`。`VerifyDomain` 经 `net.Resolver.LookupTXT` 查该记录，超时 5 秒，命中则置 `verified_at`。解析器缺省是系统解析器，配置 `authn.sso.dns-resolver` 时改为该地址上的解析器；记录的内容与比对不随之改变。验证不要求 DNSSEC，解析器被投毒时验证可被骗过，写进非保证；验证失败不改状态。
 
-**已验证的域全局唯一**，由 `authn_idp_domains_verified` 唯一索引保证，所以并发地为同一个域验证两个提供方，败者得到 `ErrDomainClaimed`。未验证的声明可以并存，抢注占不了名额，久未验证的声明由清扫回收。
+**已验证且未释放的域全局唯一**，由 `authn_idp_domains_verified` 唯一索引保证，所以并发地为同一个域验证两个提供方，败者得到 `ErrDomainClaimed`。未验证的声明可以并存，抢注占不了名额，久未验证的声明由清扫回收。
 
 **复验。** 已验证的域不做周期性复验：域名易主后旧认领继续有效，直到管理者移除或重验失败。`ReverifyDomains` 是重验的入口，对该提供方全部已验证的域重查 TXT；解析成功而没有匹配记录的域撤回验证，解析本身失败（超时、服务端错误）的域状态不变，调用以错误返回。它默认不自动运行，由宿主按需调度，或经管理面的 `reverify-domains` 路由触发，避免 `authn` 在后台无界地发 DNS 请求。
 
-**发现。** `POST B/sso/discover {email}`（Open）取邮箱的域，在 `authn_idp_domains` 里只查已验证、且所属提供方已启用的行。应答再排除协议的登录方式在本次运行没有交付、或已被 `authn.login.disabled-methods` 在运行期关闭的提供方；交付了哪些协议，模块在 Init 阶段经 `ResolveAll[LoginMethod]` 得知。`Discover` 接口本身不按协议过滤，因为域归属判定也用它。运行期开关每次发现请求读一次，读在查询之前、不按提供方逐个读，读到的关闭集合与交付集合一起在内存里过滤，所以改值立即生效；开关读失败时发现答 503 `unavailable`，与域是否匹配无关，不回退成全部列出。邮箱的本地部分不被查询，所以不泄露账户存在性。应答恒为 `{"providers":[{id, name, protocol}]}`，无匹配时为空数组，匹配与否的应答结构与耗时一致。发现只返回“有哪些入口”，不决定登录。
+**发现。** `POST B/sso/discover {email}`（Open）取邮箱的域，在 `authn_idp_domains` 里只查已验证、未释放、且所属提供方已启用的行。应答再排除协议的登录方式在本次运行没有交付、或已被 `authn.login.disabled-methods` 在运行期关闭的提供方；交付了哪些协议，模块在 Init 阶段经 `ResolveAll[LoginMethod]` 得知。`Discover` 接口本身不按协议过滤，因为域归属判定也用它。运行期开关每次发现请求读一次，读在查询之前、不按提供方逐个读，读到的关闭集合与交付集合一起在内存里过滤，所以改值立即生效；开关读失败时发现答 503 `unavailable`，与域是否匹配无关，不回退成全部列出。邮箱的本地部分不被查询，所以不泄露账户存在性。应答恒为 `{"providers":[{id, name, protocol}]}`，无匹配时为空数组，匹配与否的应答结构与耗时一致。发现只返回“有哪些入口”，不决定登录。
 
 ### SAML：SP 元数据与发起
 
@@ -561,7 +580,7 @@ SSO 不做单点登出：IdP 一侧的登出与停用都不终止 speed 的会�
 
 | 表 | 删什么 | 周期 |
 |---|---|---|
-| `authn_idp_domains`（未验证的声明） | `verified_at` 为空且 `created_at` 早于 7 天 | 1 小时 |
+| `authn_idp_domains`（未验证的声明） | `verified_at` 与 `released_at` 都为空，且 `created_at` 早于 7 天 | 1 小时 |
 | `authn_saml_assertions` | `not_on_or_after < now` | 10 分钟 |
 
 `Start` 的检查（封闭集合），任一失败即终止启动：
@@ -608,7 +627,7 @@ SSO 不做单点登出：IdP 一侧的登出与停用都不终止 speed 的会�
 
 ### 非保证
 
-下列是不保证的事项，列表是封闭集，各项的代价与取舍见 [ADR-authn-sso](../../../adr/adr-authn-sso.md)，威胁与对应的缓解见 [design-authn-threats](design-authn-threats.md)：
+下列是不保证的事项，列表是封闭集，各项的代价与取舍见 [ADR-authn-sso](../../../adr/adr-authn-sso.md)（与组织删除交错的一项见 [ADR-tenant-deletion](../../../adr/adr-tenant-deletion.md)），威胁与对应的缓解见 [design-authn-threats](design-authn-threats.md)：
 
 - **IdP 一侧停用不立即生效。** 员工在 IdP 被停用后，其会话要到空闲或绝对期限才失效；`sso-absolute-timeout` 给出上限，只是缓解，不是消除。
 - **IdP 发起登录无法防登录 CSRF。** 开启后攻击者可把自己的断言投给受害者的浏览器；缓解只有断言新鲜度、标识唯一、受众与接收者精确、已签名。
@@ -621,6 +640,7 @@ SSO 不做单点登出：IdP 一侧的登出与停用都不终止 speed 的会�
 - **补充校验的每一项都是 speed 自写的安全部件。** 漏一项就是静默放行，所以每一项都要有负向测试；库的新缺陷在发现到升级之间有窗口，版本固定，升级走专门变更。
 - **受限出站客户端是自写的安全部件。** 特殊用途段表与登记表的一致要靠核对与测试；连接按地址逐个尝试，不做并行回退，多地址主机的首个地址不可达时多花一份期限；每个提供方在进程内缓存一份库实例，租户很多时内存随之增长。
 - **SHA-1 预检可能误拒。** 预检扫描 XML 文本，保守的判断会拒掉不含 SHA-1 签名的少数文档，靠测试向量守住边界。
+- **组织删除与未完成的企业登录交错时，可能留下一条成员关系。** 一次登录在删除提交之前读到启用的提供方、在提交之后即时开通，会在已删除的租户里写下一条成员关系；请求侧对已删除的租户答 404，这条成员关系进不了那个租户，与该租户的其余数据一起留到合规删除。
 - **发现的耗时只能证否，不能证真。** 应答结构与耗时的差别由统一路径压到最小，对照不出差别不构成证明。
 
 ### 假设与守住它们的测试
@@ -637,7 +657,7 @@ SSO 不做单点登出：IdP 一侧的登出与停用都不终止 speed 的会�
 
 ## 并发与事务边界
 
-- **提供方行与域声明的写走模型路径。** 加密列的序列化器只对模型字段起作用；写入在本模块自己的事务里，对账户事务不可见。`pkg/db` 没有跨模块传递事务句柄的通道，本模块只写自己的表。
+- **提供方行与域声明的写走模型路径。** 加密列的序列化器只对模型字段起作用；写入在本模块自己的事务里，对账户事务不可见。例外只有组织删除的释放：它在 `tenant.ownership` 经 `TenantSSOReleaser` 交来的事务里写，与墓碑一同提交或回滚。本模块只写自己的表。
 - **断言标识去重是单语句插入。** 并发提交同一个断言，只有一条插入成功，败者撞唯一约束得到 `ErrAssertionReplay`；这条插入在其余校验通过之后、主体提取之前执行。
 - **域的全局唯一由唯一索引裁决。** `VerifyDomain` 的并发败者得到 `ErrDomainClaimed`，不靠应用层的先读后写。
 - **多副本。** 本模块的表在 db，所有副本共享；协议模块的缓存在进程内，每个副本各一份，靠 `version`、有效期与 `authn.idp.changed` 失效；事件不保证次序与次数，订阅处理函数幂等，只做丢弃本地缓存。清扫每个副本都跑。
@@ -665,6 +685,8 @@ SSO 不做单点登出：IdP 一侧的登出与停用都不终止 speed 的会�
 | 域所有权证明的解析器来源：`authn.sso.dns-resolver` | 已实现 | `pkg/authn/sso/config.go` `moduleConfig`、`validateResolverAddress`；`pkg/authn/sso/module.go` `resolverLookup`、`lookupTXT` |
 | 企业 OIDC 出站客户端的额外信任根：`authn.sso.oidc-ca-file` | 已实现 | `pkg/authn/sso/oidc/config.go` `trustRoots`；`pkg/authn/sso/oidc/oidc.go` `newProduct` |
 | 发现：`Discover` 与 `POST B/sso/discover`，含按运行期开关过滤 | 已实现 | `pkg/authn/sso/providers.go` `Discover`；`pkg/authn/sso/routes.go` `handleDiscover`、`mountRoutes`；`pkg/authn/sso/module.go` `(*product).wire` 的 `optional` 取用、`deliveredProtocols`；`pkg/authn/login.go` `LoginMethodSwitch` |
+| 组织删除时的释放：`provisioning.TenantSSOReleaser`、`released_at` 列与它的迁移、唯一索引只约束未释放的已验证声明 | 未实现 | — |
+| 发现、声明、验证、复验与清扫避开已释放的声明 | 未实现 | — |
 | 清扫：未验证的域声明与过期的断言标识 | 已实现 | `pkg/authn/sso/sweep.go` `startSweep`、`sweepClaims`、`sweepAssertions`；`pkg/authn/sso/register.go` `removeStaleClaims`、`removeExpiredAssertions` |
 | `Start` 的表存在性探测与加密列探针 | 已实现 | `pkg/authn/sso/start.go` `start`；`pkg/authn/sso/register.go` `probe`、`roundTrip` |
 | 租户准入层缺席时的 `Warn` | 已实现 | `pkg/authn/sso/start.go` `start`（`reg.Participating(admissionModule)`） |

@@ -8,7 +8,7 @@
 - 由目标确认一条待处理请求：在一条事务里重新校验请求者仍是所有者、目标的账户仍活跃且仍是活跃成员，授予 tenant-admin，写名册的所有者列并把请求标为 confirmed。原所有者保留其成员关系与全部绑定。
 - 由目标拒绝一条待处理请求，所有权不变；由当前所有者或平台员工取消一条待处理请求，所有权不变。
 - 惰性结算到期请求：每次读取或动作先用条件更新把窗口已过的请求标为 expired，不依赖后台任务。
-- 删除一个组织：写名册的墓碑，并在同一条事务里清除该组织的成员关系、绑定、角色与授予，取消它的待处理请求；标识与名称留在墓碑上，永不复用。提交之后请可选的 `authn.InvitationRevoker` 收回该组织的全部待接受邀请；收回失败只记警告，不把已经落地的删除报成失败。
+- 删除一个组织：写名册的墓碑，并在同一条事务里清除该组织的成员关系、绑定、角色与授予，取消它的待处理请求，停用它的 SSO 提供方并释放它的域声明；标识与名称留在墓碑上，永不复用。提交之后请可选的 `authn.InvitationRevoker` 收回该组织的全部待接受邀请；收回失败只记警告，不把已经落地的删除报成失败。
 - 在请求、确认、拒绝、取消与删除上取同一个按租户的锁，使它们不能交错。
 - 把跨模块事务的成功与失败如实交出：事务中的任一步失败都回滚整条事务；提交之后才运行名册与策略的快照重读。
 - 在请求、确认与拒绝时向相关账户派发站内信，正文按收件人账户存下的语言偏好渲染，不用发起人请求上下文里的语言。读取某个 Profile 的语言偏好失败时记一条 Warn 并继续问其余 Profile，其余 Profile 也没有答案时用部署的默认语言。到期不派发。派发失败只记日志，不改变已落地的事实。
@@ -17,7 +17,7 @@
 
 - **不判定谁能发起。** 平台员工与组织所有者的区分在 [tenant.admin](design-tenant-admin.md) 的 handler 里做出；本模块收到的是已经通过判定的调用。
 - **不拥有名册、策略或成员关系。** 名册归 [tenant.catalog](design-tenant.md)，角色、授予与绑定归授权，成员关系归 [authn.account](../authn/design-authn-account.md)；本模块只调用它们的事务内写面。
-- **不删除其他模块的租户数据。** 受租户约束表里的业务数据原样保留，直到合规删除（[ADR-tenant-deletion](../../../adr/adr-tenant-deletion.md)）；本模块只清核心关系。邀请行归 `authn.invite`，本模块只经 `authn.InvitationRevoker` 请它收回，不直接读写那张表。
+- **不删除其他模块的租户数据。** 受租户约束表里的业务数据原样保留，直到合规删除（[ADR-tenant-deletion](../../../adr/adr-tenant-deletion.md)）；本模块只清核心关系。邀请行归 `authn.invite`，本模块只经 `authn.InvitationRevoker` 请它收回，不直接读写那张表；SSO 的提供方与域声明归 `authn.sso`，本模块只经 `provisioning.TenantSSOReleaser` 请它在删除的事务里释放，行由它保留。
 - **不提供恢复。** 组织删除是终态，没有撤销路径；要重新开始只能登记一个新组织。
 - **不发送邮件或短信。** 转移通知只走站内信：目标不保证有已验证的邮箱地址，而目标页是账户级入口，站内信只是提示。
 
@@ -65,17 +65,18 @@ type OwnershipTarget interface {
 | `pkg/authn` 根包 | 账户读取接口 `Accounts`（目标的状态） |
 | `pkg/authn/provisioning` | `MembershipWriter` 的 `MembershipTx`、`RemoveTenantMembershipsTx` |
 | `pkg/authn` 根包 | 可选的 `InvitationRevoker`：删除提交之后收回该组织的待接受邀请 |
+| `pkg/authn/provisioning` | 可选的 `TenantSSOReleaser`：在删除的事务里停用该组织的 SSO 提供方、释放它的域声明 |
 | `pkg/authz` 根包 | 可选的 `TenantLock`、`Role` 与 `TenantAdminRole` |
 | `pkg/notification` | 可选的 `Dispatcher`；四种通知类型的声明 |
 | `pkg/tenant` 根包的 `Catalog` | 可选的 `EnterRegistered`，把通知的租户放进派发上下文 |
 | `pkg/i18n` | 文案目录资源；可选的 `Profile`（收件人存下的语言偏好）与 `Resolver`（部署的默认语言） |
 | `pkg/core`、`pkg/log` | 模块描述符、功能取用与可选日志 |
 
-数据库、名册的事务写面、策略的事务写面、成员关系的事务写面与账户读取面都是必需依赖，缺席即启动失败。租户锁、通知派发面与名册读取面可选：装配提供一个租户锁时，本模块与策略的绑定删除、成员关系守卫取同一个对象；不提供时它用自己的进程内实现，只串行本模块的写。没有通知派发面时请求与结果照常成立，只记一条 Warn。`i18n.Profile` 与 `i18n.Resolver` 可选：有 Profile 时按其存储的语言偏好渲染通知，没有偏好或没有 Profile 时用 Resolver 给出的部署默认语言；Profile 报告读取失败时，记一条带通知类型与租户、不带收件人标识的 Warn，并继续问其余 Profile，其余来源也没有答案时才用默认语言；两者都取不到语言时通知不派发，只记一条 Warn，这条分支只在宿主自带派发面且未装 i18n 引擎时可达。`authn.InvitationRevoker` 可选：装配提供它时，删除提交之后收回该组织的待接受邀请；不提供时删除照常成立，留下的待接受邀请由接受侧的租户状态拒绝。
+数据库、名册的事务写面、策略的事务写面、成员关系的事务写面与账户读取面都是必需依赖，缺席即启动失败。租户锁、通知派发面与名册读取面可选：装配提供一个租户锁时，本模块与策略的绑定删除、成员关系守卫取同一个对象；不提供时它用自己的进程内实现，只串行本模块的写。没有通知派发面时请求与结果照常成立，只记一条 Warn。`i18n.Profile` 与 `i18n.Resolver` 可选：有 Profile 时按其存储的语言偏好渲染通知，没有偏好或没有 Profile 时用 Resolver 给出的部署默认语言；Profile 报告读取失败时，记一条带通知类型与租户、不带收件人标识的 Warn，并继续问其余 Profile，其余来源也没有答案时才用默认语言；两者都取不到语言时通知不派发，只记一条 Warn，这条分支只在宿主自带派发面且未装 i18n 引擎时可达。`authn.InvitationRevoker` 可选：装配提供它时，删除提交之后收回该组织的待接受邀请；不提供时删除照常成立，留下的待接受邀请由接受侧的租户状态拒绝。`provisioning.TenantSSOReleaser` 可选：装配提供它时，删除在同一条事务里释放该组织的 SSO；不提供时装配里没有 SSO 的表，也就没有要释放的东西。
 
 ## UML 图
 
-下图固定一次请求与确认的调用序。删除组织取同一把锁，并在同一条事务里依次写墓碑、清策略、清成员关系、取消待处理请求，并在提交之后请 `InvitationRevoker` 收回该组织的待接受邀请；两条路径的区别在写的内容，不在事务与锁的结构。
+下图固定一次请求与确认的调用序。删除组织取同一把锁，并在同一条事务里依次写墓碑、清策略、清成员关系、取消待处理请求、释放 SSO，并在提交之后请 `InvitationRevoker` 收回该组织的待接受邀请；两条路径的区别在写的内容，不在事务与锁的结构。
 
 ```mermaid
 sequenceDiagram
@@ -191,7 +192,7 @@ sequenceDiagram
 
 1. 调用方取租户锁；事务开始，`GetTx` 读行。
 2. 行不存在报 `ErrInvalidTenant`；行是墓碑报 `ErrTenantDeleted`；`expectedOwner` 非空且与行上所有者不同报 `ErrOwnerChanged`。三种拒绝都在写入之前。
-3. `DeleteTx` 写状态与删除时刻；`DeleteTenantPolicyTx` 删除该租户的授予、绑定与角色；`RemoveTenantMembershipsTx` 删除该租户的全部成员关系；条件更新把该组织的 pending 请求结算为 cancelled。
+3. `DeleteTx` 写状态与删除时刻；`DeleteTenantPolicyTx` 删除该租户的授予、绑定与角色；`RemoveTenantMembershipsTx` 删除该租户的全部成员关系；条件更新把该组织的 pending 请求结算为 cancelled；装配交付了 `provisioning.TenantSSOReleaser` 时，`ReleaseTenantSSOTx` 停用该组织的 SSO 提供方、释放它的域声明，行都保留（[design-authn-sso](../authn/design-authn-sso.md)）。
 4. 提交；提交后重读名册与策略的快照。
 5. 装配交付了 `authn.InvitationRevoker` 时，在事务之外请它收回该组织的全部待接受邀请。收回以“状态仍为待接受”为条件，失败只记一行 Warn，不回滚已经提交的删除；接受侧按租户状态拒绝尚未收回的行。
 6. 标识与名称留在墓碑上：`Create` 对同一标识报 `ErrTenantExists`，对同一名称报 `ErrNameConflict`。
@@ -222,7 +223,7 @@ sequenceDiagram
 
 ## 并发与事务边界
 
-- **一条事务。** 请求、确认与删除各自在 `db.Database.DB()` 上开一条事务；每一步都接收同一个 `*gorm.DB`，没有一步另开连接。任一步失败，涉及的各存储一起回退：确认回退名册、策略与请求行，删除回退名册、策略、成员关系与请求行。拒绝与取消是单条条件更新，条件本身是仲裁。收回邀请不在那条事务里：它在删除提交之后进行，以“状态仍为待接受”为条件，幂等，失败不回滚删除。
+- **一条事务。** 请求、确认与删除各自在 `db.Database.DB()` 上开一条事务；每一步都接收同一个 `*gorm.DB`，没有一步另开连接。任一步失败，涉及的各存储一起回退：确认回退名册、策略与请求行，删除回退名册、策略、成员关系、请求行与 SSO 的释放。拒绝与取消是单条条件更新，条件本身是仲裁。收回邀请不在那条事务里：它在删除提交之后进行，以“状态仍为待接受”为条件，幂等，失败不回滚删除。
 - **一把锁。** 请求、确认、拒绝、取消与删除都在事务之前取 `authz.TenantLock` 的租户锁，在事务提交与提交后重读都结束之后释放。装配把策略的绑定删除与成员关系守卫接到同一个锁对象时，这些路径在同一租户上互相排除。
 - **只有一方胜出。** 一次确认与一次所有者发起的删除并发时，锁把两者排成先后：删除先到，确认读到墓碑并被拒；确认先到，删除观察到的所有者已经改变，以 `ErrOwnerChanged` 被拒。一次确认与一次取消并发时，先写入条件更新的一方胜出，另一方读到零行。
 - **到期结算不需要锁。** 条件更新不改所有权，并与确认的条件更新在数据库上串行。
@@ -242,4 +243,5 @@ sequenceDiagram
 | 名册的事务内读写 | 已实现 | `pkg/tenant/catalog/tx.go` `GetTx`、`SetOwnerTx`、`DeleteTx` |
 | 策略的事务内清理与授予 | 已实现 | `pkg/authz/policy/tx.go` `DeleteTenantPolicyTx`、`PutBindingTx` |
 | 成员关系的事务内读取与删除 | 已实现 | `pkg/authn/account/memberships.go` `MembershipTx`、`RemoveTenantMembershipsTx` |
+| 组织删除时释放 SSO 的提供方与域声明 | 未实现 | — |
 | 组织删除后收回待接受邀请 | 已实现 | `pkg/tenant/ownership/delete.go` `(*product).DeleteOrganization`；`pkg/authn/invite/lifecycle.go` `(*product).RevokeTenantInvitations` |
