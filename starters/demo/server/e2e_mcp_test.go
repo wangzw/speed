@@ -35,10 +35,10 @@ func e2eMCPRun(
 	t *testing.T,
 	edit func(*testing.T, string) string,
 	afterSeed func(*testing.T, string),
-) string {
+) (string, *process) {
 	t.Helper()
 	binary := e2eBinary(t)
-	_, ports := startServing(t, func(ports []int) *process {
+	child, ports := startServing(t, func(ports []int) *process {
 		backend := fmt.Sprintf("127.0.0.1:%d", ports[backendListener])
 		root := t.TempDir()
 		body := e2eConfigBody(t, root, backend, filepath.Join(root, "e2e.db"))
@@ -56,7 +56,21 @@ func e2eMCPRun(
 		}
 		return startE2E(t, binary, config)
 	})
-	return fmt.Sprintf("http://127.0.0.1:%d", ports[backendListener])
+	return fmt.Sprintf("http://127.0.0.1:%d", ports[backendListener]), child
+}
+
+// e2eMCPNoWarning holds the template's start to the no-warning promise: with
+// the server and the fixture both on, the mcp module warns about nothing.
+func e2eMCPNoWarning(t *testing.T, child *process) {
+	t.Helper()
+	for _, line := range strings.Split(child.output(), "\n") {
+		if !strings.HasPrefix(line, "time=") || !strings.Contains(line, "level=WARN") {
+			continue
+		}
+		if strings.Contains(line, "module=mcp") {
+			t.Errorf("the mcp module warned on the e2e template:\n%s", line)
+		}
+	}
 }
 
 // withMCPTestAccounts adds a second acme administrator, so the run can suspend
@@ -383,7 +397,8 @@ func e2eMCPAuditRecords(
 // is an error result indistinguishable from a missing tenant.
 func TestE2EAToolCallAnswersAndAuditsLikeTheHTTPCall(t *testing.T) {
 	t.Parallel()
-	base := e2eMCPRun(t, withMCPTestAccounts, nil)
+	base, child := e2eMCPRun(t, withMCPTestAccounts, nil)
+	e2eMCPNoWarning(t, child)
 	mcpURL := base + e2eMCPPath
 	operator := e2eBrowserSession(t, base, e2eOperatorUsername, e2eOperatorPassword)
 	token := e2eMCPToken(t, base, "member", "member-dev-secret", e2eMCPTenant)
@@ -522,7 +537,7 @@ func TestE2EAToolCallAnswersAndAuditsLikeTheHTTPCall(t *testing.T) {
 func TestE2EToolCallsCountAgainstTheMCPEndpoint(t *testing.T) {
 	t.Parallel()
 	var operatorSecret string
-	base := e2eMCPRun(t, nil, func(t *testing.T, path string) {
+	base, _ := e2eMCPRun(t, nil, func(t *testing.T, path string) {
 		operatorSecret = seedE2EOperatorFactors(t, path)
 	})
 	mcpURL := base + e2eMCPPath
