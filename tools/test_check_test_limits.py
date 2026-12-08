@@ -17,6 +17,7 @@ REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
 import check_test_limits as m  # noqa: E402
+import tools_test_support as support  # noqa: E402
 
 PRESET = """\
 /** The workspace's one test budget. */
@@ -132,6 +133,7 @@ class GateCase(unittest.TestCase):
         self.write(
             "starters/demo/web/e2e/specs/journey-alpha.spec.ts", PLAYWRIGHT_SPEC
         )
+        support.init_repository(self.root)
 
     def write(self, relative: str, text: str) -> None:
         path = os.path.join(self.root, relative)
@@ -1606,6 +1608,63 @@ class TestTheSharedDefaultsHoldTheirFloors(GateCase):
         self.assertIn("no top-level timeout", err)
 
 
+BAD_WIDTH = (
+    'package bad\n\nimport (\n\t"runtime"\n\t"testing"\n)\n\n'
+    "func TestWidth(t *testing.T) {\n\t_ = runtime.NumCPU()\n}\n"
+)
+
+
+class TestFileSelection(GateCase):
+    def test_a_finding_in_an_ignored_directory_is_not_reported(self) -> None:
+        """Only what git tracks or would add is read; an ignored file is neither."""
+        self.write(".gitignore", "pkg/ignored/\n")
+        self.write("pkg/ignored/bad_test.go", BAD_WIDTH)
+        self.assert_clean()
+
+    def test_a_finding_in_a_nested_worktree_is_not_reported(self) -> None:
+        """A nested worktree is another checkout, not this repository's files."""
+        support.add_nested_worktree(
+            self.root, "nested", {"pkg/nested/bad_test.go": BAD_WIDTH}
+        )
+        self.assert_clean()
+
+    def test_a_finding_in_an_untracked_file_is_reported(self) -> None:
+        """An untracked file git would add is part of the repository."""
+        self.write("pkg/extra/bad_test.go", BAD_WIDTH)
+        self.assert_finding("pkg/extra/bad_test.go", "runtime.NumCPU")
+
+    def test_a_root_outside_a_git_repository_is_an_infrastructure_error(self) -> None:
+        """A check outside git fails rather than falling back to walking."""
+        plain = tempfile.mkdtemp(prefix="test-limits-plain-")
+        self.addCleanup(shutil.rmtree, plain, ignore_errors=True)
+        os.makedirs(os.path.join(plain, "pkg"))
+        with open(os.path.join(plain, "pkg", "bad_test.go"), "w", encoding="utf-8") as fh:
+            fh.write(BAD_WIDTH)
+        code, _, err = self.run_gate(plain)
+        self.assertEqual(2, code)
+        self.assertIn("is not a git work tree", err)
+
+    def test_a_tracked_file_deleted_without_git_rm_is_not_read(self) -> None:
+        """A file deleted from the working tree is not a candidate, so nothing changes."""
+        self.write("web/packages/alpha/src/extra.test.ts", VITEST_CASE)
+        support.commit_all(self.root)
+        before = self.run_gate()
+        os.remove(os.path.join(self.root, "web/packages/alpha/src/extra.test.ts"))
+        after = self.run_gate()
+        self.assertEqual(after, before)
+
+    def test_a_root_inside_an_ignored_directory_is_an_infrastructure_error(self) -> None:
+        """A root its enclosing repository ignores lists no file, so the check refuses it."""
+        plain, outer = support.ignored_root("test-limits")
+        self.addCleanup(shutil.rmtree, outer, ignore_errors=True)
+        os.makedirs(os.path.join(plain, "pkg"))
+        with open(os.path.join(plain, "pkg", "bad_test.go"), "w", encoding="utf-8") as fh:
+            fh.write(BAD_WIDTH)
+        code, _, err = self.run_gate(plain)
+        self.assertEqual(2, code)
+        self.assertIn("is ignored by the git work tree at", err)
+
+
 class TestExitCodes(GateCase):
     def test_a_root_that_is_not_a_directory_exits_2(self) -> None:
         """Test that a root that is not a directory exits 2."""
@@ -1617,6 +1676,7 @@ class TestExitCodes(GateCase):
         """Test that a tree with no test file exits 2."""
         empty = tempfile.mkdtemp(prefix="test-limits-empty-")
         self.addCleanup(shutil.rmtree, empty, ignore_errors=True)
+        support.init_repository(empty)
         code, _, err = self.run_gate(empty)
         self.assertEqual(2, code)
         self.assertIn("nothing was checked", err)

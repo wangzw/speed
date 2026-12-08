@@ -9,6 +9,8 @@ import pathlib
 import re
 import sys
 
+from repository_files import RepositoryError, repository_files
+
 SCOPE = "starters/demo/server"
 VARIABLE = "UNCACHED_PACKAGES"
 
@@ -190,7 +192,19 @@ def main(argv: list[str] | None = None) -> int:
     if not scope.is_dir():
         print(f"out-of-root-reads: {SCOPE} is not a directory", file=sys.stderr)
         return 2
-    files = sorted(scope.rglob("*.go"))
+    try:
+        selected = [
+            pathlib.Path(path) for path in repository_files(str(root))
+        ]
+    except RepositoryError as exc:
+        print(f"out-of-root-reads: {exc}", file=sys.stderr)
+        return 2
+    scope_resolved = scope.resolve()
+    files = sorted(
+        path
+        for path in selected
+        if path.is_relative_to(scope_resolved) and path.suffix == ".go"
+    )
     if not files:
         print(f"out-of-root-reads: no Go file under {SCOPE}", file=sys.stderr)
         return 2
@@ -203,7 +217,10 @@ def main(argv: list[str] | None = None) -> int:
         uncached.add(path.resolve())
         if not path.is_dir():
             findings.append(f"{entry}: listed in {VARIABLE} but is not a directory")
-        elif not any(path.glob("*.go")):
+        elif not any(
+            candidate.parent == path.resolve() and candidate.suffix == ".go"
+            for candidate in selected
+        ):
             findings.append(f"{entry}: listed in {VARIABLE} but carries no Go file")
 
     for path in files:

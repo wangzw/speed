@@ -8,6 +8,8 @@ import os
 import re
 import sys
 
+from repository_files import RepositoryError, repository_files
+
 # The directories that are not this repository's own code: the package
 # manager's copy of someone else's files, and the session directories that
 # carry no Go module of this repository.
@@ -98,13 +100,20 @@ def _infra(message: str) -> None:
 def walk_go_files(root: str):
     """Yield every Go file under root that belongs to this repository.
 
-    Skipped directories are matched by name at any depth.
+    Candidates are what git tracks or would add, so an ignored path or a
+    nested worktree contributes nothing. Skipped directories are matched by
+    name at any depth.
     """
-    for current, dirs, files in os.walk(root):
-        dirs[:] = [d for d in dirs if d not in SKIPPED_DIRS]
-        for name in files:
-            if name.endswith(".go"):
-                yield os.path.join(current, name)
+    try:
+        candidates = repository_files(root)
+    except RepositoryError as exc:
+        _infra(f"error: {exc}")
+    for path in candidates:
+        parts = os.path.relpath(path, root).split(os.sep)
+        if any(part in SKIPPED_DIRS for part in parts[:-1]):
+            continue
+        if path.endswith(".go"):
+            yield path
 
 
 def head_of(path: str) -> list[str]:

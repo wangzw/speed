@@ -15,6 +15,15 @@ A script named `check_*.py` is a gate: it takes no arguments, it reports
 against the current directory, and `make repo-check` runs every one of
 them, so a gate added here is wired by its name alone.
 
+The checks that scan the tree read what git tracks or would add:
+`repository_files.py` lists `git ls-files --cached --others
+--exclude-standard` under the root, drops a path the working tree no longer
+holds, and each check applies its own filters to that set. An ignored
+directory is not the repository's source, and a nested worktree is another
+checkout whose files are not listed. A check run outside a git work tree, or
+on a root its enclosing repository ignores, reports that and exits 2 rather
+than reading an empty set as clean.
+
 `make repo-check` also runs `make actionlint`, which is a Makefile target
 rather than a script here, because its linter is a pinned binary. It lints
 every `.yml` and `.yaml` file directly under `.github/workflows/`, from the

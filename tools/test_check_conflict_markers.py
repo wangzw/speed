@@ -17,6 +17,7 @@ REPO = HERE.parent
 sys.path.insert(0, str(HERE))
 
 import check_conflict_markers as m  # noqa: E402
+import tools_test_support as support  # noqa: E402
 
 LT, EQ, GT, PIPE = "<" * 7, "=" * 7, ">" * 7, "|" * 7
 
@@ -38,6 +39,7 @@ class GateCase(unittest.TestCase):
     def setUp(self) -> None:
         self.root = tempfile.mkdtemp(prefix="conflict-markers-")
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        support.init_repository(self.root)
 
     def write(self, name: str, text: str | bytes) -> str:
         path = pathlib.Path(self.root) / name
@@ -123,6 +125,41 @@ class TestCriterion(GateCase):
         self.assertEqual(code, 0)
         self.assertEqual(out, "")
 
+    def test_a_marker_in_an_ignored_directory_is_not_reported(self) -> None:
+        """Only what git tracks or would add is read; an ignored file is neither."""
+        self.write(".gitignore", "ignored/\n")
+        self.write("ignored/doc.md", BLOCK)
+        self.write("keep.md", "text\n")
+        code, out, _ = self.run_gate()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out, "")
+
+    def test_a_marker_in_a_nested_worktree_is_not_reported(self) -> None:
+        """A nested worktree is another checkout, not this repository's files."""
+        self.write("keep.md", "text\n")
+        support.add_nested_worktree(self.root, "nested", {"doc.md": BLOCK})
+        code, out, _ = self.run_gate()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out, "")
+
+    def test_a_marker_in_an_untracked_file_is_reported(self) -> None:
+        """An untracked file git would add is part of the repository."""
+        self.write("keep.md", "text\n")
+        self.write("plain.md", BLOCK)
+        code, out, _ = self.run_gate()
+        self.assertEqual(code, 1)
+        self.assertIn("plain.md:2: <<<<<<< HEAD", out)
+
+    def test_a_tracked_file_deleted_without_git_rm_is_not_read(self) -> None:
+        """A file deleted from the working tree is not a candidate, so nothing changes."""
+        self.write("keep.md", "text\n")
+        self.write("extra.md", "text\n")
+        support.commit_all(self.root)
+        before = self.run_gate()
+        pathlib.Path(self.root, "extra.md").unlink()
+        after = self.run_gate()
+        self.assertEqual(after, before)
+
 
 class TestExitCodes(GateCase):
     def test_a_root_that_is_not_a_directory_is_an_infrastructure_error(self) -> None:
@@ -139,6 +176,28 @@ class TestExitCodes(GateCase):
         code, _, err = self.run_gate()
         self.assertEqual(code, 2)
         self.assertIn("read nothing", err)
+
+    def test_a_root_outside_a_git_repository_is_an_infrastructure_error(self) -> None:
+        """A check outside git fails rather than falling back to walking."""
+        plain = tempfile.mkdtemp(prefix="conflict-markers-plain-")
+        self.addCleanup(shutil.rmtree, plain, ignore_errors=True)
+        pathlib.Path(plain, "doc.md").write_text(BLOCK, encoding="utf-8")
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = m.main(["--root", plain])
+        self.assertEqual(code, 2)
+        self.assertIn("is not a git work tree", err.getvalue())
+
+    def test_a_root_inside_an_ignored_directory_is_an_infrastructure_error(self) -> None:
+        """A root its enclosing repository ignores lists no file, so the check refuses it."""
+        plain, outer = support.ignored_root("conflict-markers")
+        self.addCleanup(shutil.rmtree, outer, ignore_errors=True)
+        pathlib.Path(plain, "doc.md").write_text(BLOCK, encoding="utf-8")
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = m.main(["--root", plain])
+        self.assertEqual(code, 2)
+        self.assertIn("is ignored by the git work tree at", err.getvalue())
 
 
 class TestTheRepositoryItself(unittest.TestCase):

@@ -19,6 +19,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from repository_files import RepositoryError, repository_files
+
 
 _EXCLUDED_DIR_NAMES = {".git", "node_modules", "vendor"}
 
@@ -113,24 +115,34 @@ def _in_scope(rel: str, module_dirs: frozenset[str]) -> bool:
     )
 
 
+def _candidate_paths(root: Path) -> list[str]:
+    """Repository-relative markdown candidates, in scope directories only.
+
+    Candidates are what git tracks or would add, so an ignored path and a
+    nested worktree contribute nothing.
+    """
+    found: list[str] = []
+    for path in repository_files(str(root)):
+        rel = Path(path).relative_to(root).as_posix()
+        parts = rel.split("/")
+        if not rel.endswith(".md"):
+            continue
+        if any(part in _EXCLUDED_DIR_NAMES for part in parts[:-1]):
+            continue
+        if any(
+            "/".join(parts[:depth]) in NON_SCANNED_DIR_PATHS
+            for depth in range(1, len(parts))
+        ):
+            continue
+        found.append(rel)
+    return found
+
+
 def discover_markdown_files(root: Path, module_dirs: frozenset[str]) -> list[str]:
     """Return in-scope markdown file paths, relative to root, posix-style."""
-    found = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        rel_dir = Path(dirpath).relative_to(root)
-        dirnames[:] = [
-            d for d in dirnames
-            if d not in _EXCLUDED_DIR_NAMES
-            and (rel_dir / d).as_posix() not in NON_SCANNED_DIR_PATHS
-        ]
-        for fn in filenames:
-            if not fn.endswith(".md"):
-                continue
-            full = Path(dirpath) / fn
-            rel = full.relative_to(root).as_posix()
-            if _in_scope(rel, module_dirs):
-                found.append(rel)
-    return sorted(found)
+    return sorted(
+        rel for rel in _candidate_paths(root) if _in_scope(rel, module_dirs)
+    )
 
 
 def discover_out_of_scope_go_blocks(
@@ -140,28 +152,17 @@ def discover_out_of_scope_go_blocks(
     check, per top-level directory, reported by --survey. Never affects the
     pass/fail result."""
     counts: dict[str, int] = {}
-    for dirpath, dirnames, filenames in os.walk(root):
-        rel_dir = Path(dirpath).relative_to(root)
-        dirnames[:] = [
-            d for d in dirnames
-            if d not in _EXCLUDED_DIR_NAMES
-            and (rel_dir / d).as_posix() not in NON_SCANNED_DIR_PATHS
-        ]
-        for fn in filenames:
-            if not fn.endswith(".md"):
-                continue
-            full = Path(dirpath) / fn
-            rel = full.relative_to(root).as_posix()
-            if _in_scope(rel, module_dirs):
-                continue
-            try:
-                text = full.read_text(encoding="utf-8")
-            except OSError:
-                continue
-            n = len(extract_go_blocks(text))
-            if n:
-                tree = rel.split("/")[0] if "/" in rel else "."
-                counts[tree] = counts.get(tree, 0) + n
+    for rel in _candidate_paths(root):
+        if _in_scope(rel, module_dirs):
+            continue
+        try:
+            text = (root / rel).read_text(encoding="utf-8")
+        except OSError:
+            continue
+        n = len(extract_go_blocks(text))
+        if n:
+            tree = rel.split("/")[0] if "/" in rel else "."
+            counts[tree] = counts.get(tree, 0) + n
     return counts
 
 
@@ -431,10 +432,20 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
-    files = discover_markdown_files(root, workspace.module_dirs)
+    try:
+        files = discover_markdown_files(root, workspace.module_dirs)
+    except RepositoryError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
 
     if args.survey:
-        out_of_scope = discover_out_of_scope_go_blocks(root, workspace.module_dirs)
+        try:
+            out_of_scope = discover_out_of_scope_go_blocks(
+                root, workspace.module_dirs
+            )
+        except RepositoryError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
         total_blocks = 0
         total_complete = 0
         total_fragment = 0

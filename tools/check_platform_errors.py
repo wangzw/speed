@@ -9,6 +9,8 @@ import os
 import re
 import sys
 
+from repository_files import RepositoryError, repository_files
+
 # The two modules `go.work` lists, relative to the repository root. A module
 # added there but not here would have its codes reported as extras.
 BACKEND_ROOTS = ("pkg", "starters")
@@ -212,23 +214,36 @@ def _infra(message: str) -> None:
     raise SystemExit(2)
 
 
+def _selected(root: str) -> list[str]:
+    """The files git tracks or would add under root, or an infrastructure error."""
+    try:
+        return repository_files(root)
+    except RepositoryError as exc:
+        _infra(f"error: {exc}")
+
+
 def go_files(root: str) -> list[str]:
     """Every non-test Go file under the backend roots, sorted.
 
     A root the workspace names but that is not a directory is an
-    infrastructure error, not an empty module.
+    infrastructure error, not an empty module. Candidates are what git tracks
+    or would add, so an ignored path or a nested worktree contributes nothing.
     """
-    found: list[str] = []
     for name in BACKEND_ROOTS:
         base = os.path.join(root, name)
         if not os.path.isdir(base):
             _infra(f"error: the backend root {name}/ is missing, so the backend's "
                    "writable code set has no subject")
-        for current, dirs, files in os.walk(base):
-            dirs[:] = [d for d in dirs if d not in SKIPPED_DIRS]
-            for filename in files:
-                if filename.endswith(".go") and not filename.endswith("_test.go"):
-                    found.append(os.path.join(current, filename))
+    found: list[str] = []
+    for path in _selected(root):
+        parts = os.path.relpath(path, root).split(os.sep)
+        if parts[0] not in BACKEND_ROOTS:
+            continue
+        if any(part in SKIPPED_DIRS for part in parts[1:-1]):
+            continue
+        filename = parts[-1]
+        if filename.endswith(".go") and not filename.endswith("_test.go"):
+            found.append(path)
     return sorted(found)
 
 
@@ -425,26 +440,28 @@ def load_bundle(root: str, language: str) -> tuple[set[str], list[str], str]:
 
 
 def referenced_frontend_files(root: str) -> list[tuple[str, str]]:
-    """Return (relative path, text) for the frontend tree's source and tests."""
+    """Return (relative path, text) for the frontend tree's source and tests.
+
+    Candidates are what git tracks or would add, so an ignored path or a
+    nested worktree contributes nothing.
+    """
     found: list[tuple[str, str]] = []
     suffixes = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".json", ".md"}
     catalog_dir = os.path.join(root, LOCALE_DIR) + os.sep
-    for base in ("web", "starters"):
-        directory = os.path.join(root, base)
-        if not os.path.isdir(directory):
+    for path in _selected(root):
+        parts = os.path.relpath(path, root).split(os.sep)
+        if parts[0] not in ("web", "starters"):
             continue
-        for current, dirs, files in os.walk(directory):
-            dirs[:] = [d for d in dirs if d not in FRONTEND_SKIPPED_DIRS]
-            for filename in files:
-                if os.path.splitext(filename)[1] not in suffixes:
-                    continue
-                path = os.path.join(current, filename)
-                if path.startswith(catalog_dir):
-                    continue
-                try:
-                    found.append((os.path.relpath(path, root), _read(path)))
-                except OSError:
-                    continue
+        if any(part in FRONTEND_SKIPPED_DIRS for part in parts[1:-1]):
+            continue
+        if os.path.splitext(parts[-1])[1] not in suffixes:
+            continue
+        if path.startswith(catalog_dir):
+            continue
+        try:
+            found.append((os.path.relpath(path, root), _read(path)))
+        except OSError:
+            continue
     return found
 
 

@@ -8,6 +8,8 @@ import os
 import re
 import sys
 
+from repository_files import RepositoryError, repository_files
+
 JOURNEYS_DIR = os.path.join("docs", "prd", "journeys")
 E2E_DIR = os.path.join("starters", "demo", "web", "e2e")
 SPECS_DIR = os.path.join(E2E_DIR, "specs")
@@ -319,13 +321,21 @@ def read_text(path: str) -> str:
 
 
 def walk_files(root: str, suffix: str | tuple[str, ...]) -> list[str]:
-    """Every file under root ending with suffix, in a stable order."""
+    """Every file under root ending with suffix, in a stable order.
+
+    Candidates are what git tracks or would add under that directory; an
+    ignored path and a nested worktree contribute nothing.
+    """
+    try:
+        candidates = repository_files(root)
+    except RepositoryError as exc:
+        raise Infrastructure(str(exc)) from exc
     found: list[str] = []
-    for directory, subdirs, files in os.walk(root):
-        subdirs[:] = sorted(d for d in subdirs if d != "node_modules")
-        for name in sorted(files):
-            if name.endswith(suffix):
-                found.append(os.path.join(directory, name))
+    for path in candidates:
+        if "node_modules" in os.path.relpath(path, root).split(os.sep):
+            continue
+        if path.endswith(suffix):
+            found.append(path)
     return found
 
 
@@ -888,7 +898,11 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
-    documents = journey_documents(journeys_dir)
+    try:
+        documents = journey_documents(journeys_dir)
+    except Infrastructure as error:
+        print(f"e2e-honesty: {error}", file=sys.stderr)
+        return 2
     if not documents:
         print(
             f"e2e-honesty: {JOURNEYS_DIR} holds no journey document, so the gate "
@@ -906,17 +920,16 @@ def main(argv: list[str] | None = None) -> int:
     try:
         registry, registry_findings = check_registry(root, documents)
         declared_journeys, spec_findings = check_specs(root, documents)
+        findings: list[str] = []
+        findings.extend(registry_findings)
+        findings.extend(spec_findings)
+        findings.extend(check_coverage(documents, declared_journeys, registry))
+        findings.extend(check_sources(root))
+        findings.extend(check_playwright_artifacts(root))
+        findings.extend(check_makefile(root))
     except Infrastructure as error:
         print(f"e2e-honesty: {error}", file=sys.stderr)
         return 2
-
-    findings: list[str] = []
-    findings.extend(registry_findings)
-    findings.extend(spec_findings)
-    findings.extend(check_coverage(documents, declared_journeys, registry))
-    findings.extend(check_sources(root))
-    findings.extend(check_playwright_artifacts(root))
-    findings.extend(check_makefile(root))
 
     for finding in findings:
         print(finding)

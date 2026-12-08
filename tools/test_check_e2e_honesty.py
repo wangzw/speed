@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import pathlib
 import shutil
 import sys
@@ -16,6 +17,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import check_e2e_honesty as m  # noqa: E402
+import tools_test_support as support  # noqa: E402
 
 JOURNEY_ALPHA = """\
 # Alpha
@@ -101,6 +103,7 @@ class GateCase(unittest.TestCase):
         self.root = tempfile.mkdtemp(prefix="e2e-honesty-")
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         self.build_baseline()
+        support.init_repository(self.root)
 
     def write(self, relative: str, text: str) -> str:
         path = pathlib.Path(self.root) / relative
@@ -133,6 +136,76 @@ class TestBaseline(GateCase):
             "e2e-honesty: 2 journey document(s): "
             "1 covered, 0 pending, 1 unreachable, 0 unimplemented\n",
         )
+
+
+BAD_SPEC = (
+    "import { test } from '@playwright/test'\n\n"
+    "test('bad', async () => {\n  await fetch('/x')\n})\n"
+)
+
+
+class TestFileSelection(GateCase):
+    def test_a_finding_in_an_ignored_directory_is_not_reported(self) -> None:
+        """Only what git tracks or would add is read; an ignored file is neither."""
+        ignored = "starters/demo/web/e2e/specs/ignored/"
+        self.write(".gitignore", ignored + "\n")
+        self.write(ignored + "bad.spec.ts", BAD_SPEC)
+        code, out, _ = self.run_gate()
+        self.assertEqual(code, 0, out)
+
+    def test_a_finding_in_a_nested_worktree_is_not_reported(self) -> None:
+        """A nested worktree is another checkout, not this repository's files."""
+        support.add_nested_worktree(
+            self.root,
+            "starters/demo/web/e2e/specs/nested",
+            {"bad.spec.ts": BAD_SPEC},
+        )
+        code, out, _ = self.run_gate()
+        self.assertEqual(code, 0, out)
+
+    def test_a_finding_in_an_untracked_file_is_reported(self) -> None:
+        """An untracked file git would add is part of the repository."""
+        self.write("starters/demo/web/e2e/specs/bad.spec.ts", BAD_SPEC)
+        code, out, _ = self.run_gate()
+        self.assertEqual(code, 1)
+        self.assertIn("direct HTTP", out)
+
+    def test_a_tracked_file_deleted_without_git_rm_is_not_read(self) -> None:
+        """A file deleted from the working tree is not a candidate, so nothing changes."""
+        self.write("starters/demo/web/e2e/helpers/extra.ts", "export const x = 1\n")
+        support.commit_all(self.root)
+        before = self.run_gate()
+        os.remove(os.path.join(self.root, "starters/demo/web/e2e/helpers/extra.ts"))
+        after = self.run_gate()
+        self.assertEqual(after, before)
+
+    def test_a_root_outside_a_git_repository_is_an_infrastructure_error(self) -> None:
+        """A check outside git fails rather than falling back to walking."""
+        plain = tempfile.mkdtemp(prefix="e2e-honesty-plain-")
+        self.addCleanup(shutil.rmtree, plain, ignore_errors=True)
+        os.makedirs(os.path.join(plain, "docs", "prd", "journeys"))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = m.main(["--root", plain])
+        self.assertEqual(code, 2)
+        self.assertIn("is not a git work tree", err.getvalue())
+
+    def test_a_root_inside_an_ignored_directory_is_an_infrastructure_error(self) -> None:
+        """A root its enclosing repository ignores lists no file, so the check refuses it."""
+        plain, outer = support.ignored_root("e2e-honesty")
+        self.addCleanup(shutil.rmtree, outer, ignore_errors=True)
+        os.makedirs(os.path.join(plain, "docs", "prd", "journeys"))
+        with open(
+            os.path.join(plain, "docs", "prd", "journeys", "journey-alpha.md"),
+            "w",
+            encoding="utf-8",
+        ) as handle:
+            handle.write(JOURNEY_ALPHA)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = m.main(["--root", plain])
+        self.assertEqual(code, 2)
+        self.assertIn("is ignored by the git work tree at", err.getvalue())
 
 
 class TestCoverage(GateCase):

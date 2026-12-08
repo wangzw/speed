@@ -20,6 +20,7 @@ REPO = HERE.parent
 sys.path.insert(0, str(HERE))
 
 import check_test_tiers as m  # noqa: E402
+import tools_test_support as support  # noqa: E402
 
 MAKEFILE = """check:
 \t@$(MAKE) test
@@ -67,6 +68,7 @@ class GateCase(unittest.TestCase):
     def setUp(self) -> None:
         self.root = tempfile.mkdtemp(prefix="test-tiers-")
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        support.init_repository(self.root)
 
     def write(self, relative: str, text: str) -> None:
         path = os.path.join(self.root, relative)
@@ -88,6 +90,86 @@ class GateCase(unittest.TestCase):
         self.write("Makefile", makefile)
         for relative, text in dict(BASELINE if baseline else {}, **files).items():
             self.write(relative, text)
+
+
+BAD_TAG = case_file("//go:build intergration")
+
+
+class TestFileSelection(GateCase):
+    def test_a_finding_in_an_ignored_directory_is_not_reported(self) -> None:
+        """Only what git tracks or would add is read; an ignored file is neither."""
+        self.tree()
+        self.write(".gitignore", "pkg/ignored/\n")
+        self.write("pkg/ignored/bad_test.go", BAD_TAG)
+        code, out, _ = self.run_gate()
+        self.assertEqual(0, code, out)
+
+    def test_a_finding_in_a_nested_worktree_is_not_reported(self) -> None:
+        """A nested worktree is another checkout, not this repository's files."""
+        self.tree()
+        support.add_nested_worktree(
+            self.root, "nested", {"pkg/nested/bad_test.go": BAD_TAG}
+        )
+        code, out, _ = self.run_gate()
+        self.assertEqual(0, code, out)
+
+    def test_a_finding_in_an_untracked_file_is_reported(self) -> None:
+        """An untracked file git would add is part of the repository."""
+        self.tree()
+        self.write("pkg/bad_test.go", BAD_TAG)
+        code, out, _ = self.run_gate()
+        self.assertEqual(1, code)
+        self.assertIn("pkg/bad_test.go", out)
+
+    def test_a_root_outside_a_git_repository_is_an_infrastructure_error(self) -> None:
+        """A check outside git fails rather than falling back to walking."""
+        plain = tempfile.mkdtemp(prefix="test-tiers-plain-")
+        self.addCleanup(shutil.rmtree, plain, ignore_errors=True)
+        with open(os.path.join(plain, "Makefile"), "w", encoding="utf-8") as fh:
+            fh.write(MAKEFILE)
+        for relative, text in BASELINE.items():
+            target = os.path.join(plain, relative)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "w", encoding="utf-8") as fh:
+                fh.write(text)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = m.main(["--root", plain])
+            except SystemExit as exc:
+                code = exc.code
+        self.assertEqual(2, code)
+        self.assertIn("is not a git work tree", err.getvalue())
+
+    def test_a_tracked_file_deleted_without_git_rm_is_not_read(self) -> None:
+        """A file deleted from the working tree is not a candidate, so nothing changes."""
+        self.tree()
+        self.write("pkg/clean.go", "package pkg\n")
+        support.commit_all(self.root)
+        before = self.run_gate()
+        os.remove(os.path.join(self.root, "pkg", "clean.go"))
+        after = self.run_gate()
+        self.assertEqual(after, before)
+
+    def test_a_root_inside_an_ignored_directory_is_an_infrastructure_error(self) -> None:
+        """A root its enclosing repository ignores lists no file, so the check refuses it."""
+        plain, outer = support.ignored_root("test-tiers")
+        self.addCleanup(shutil.rmtree, outer, ignore_errors=True)
+        with open(os.path.join(plain, "Makefile"), "w", encoding="utf-8") as fh:
+            fh.write(MAKEFILE)
+        for relative, text in BASELINE.items():
+            target = os.path.join(plain, relative)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "w", encoding="utf-8") as fh:
+                fh.write(text)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = m.main(["--root", plain])
+            except SystemExit as exc:
+                code = exc.code
+        self.assertEqual(2, code)
+        self.assertIn("is ignored by the git work tree at", err.getvalue())
 
 
 class TestTheTagsAgreeWithTheLegs(GateCase):

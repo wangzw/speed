@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import pathlib
 import shutil
 import sys
@@ -16,6 +17,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import check_out_of_root_reads as m  # noqa: E402
+import tools_test_support as support  # noqa: E402
 
 
 class GateCase(unittest.TestCase):
@@ -24,6 +26,7 @@ class GateCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         self.makefile()
         self.write("starters/demo/server/clean_test.go", "package server\n")
+        support.init_repository(self.root)
 
     def write(self, name: str, text: str) -> pathlib.Path:
         path = pathlib.Path(self.root) / name
@@ -37,10 +40,10 @@ class GateCase(unittest.TestCase):
     def go(self, name: str, body: str) -> None:
         self.write(f"starters/demo/server/{name}", f"package server\n\n{body}\n")
 
-    def run_gate(self) -> tuple[int, str, str]:
+    def run_gate(self, root: str | None = None) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = m.main(["--root", self.root])
+            code = m.main(["--root", root or self.root])
         return code, out.getvalue(), err.getvalue()
 
 
@@ -143,6 +146,80 @@ class TestCriterion(GateCase):
         self.assertEqual(code, 1)
         self.assertNotIn("uncached/read_test.go:", out)
         self.assertIn("uncached/sub/read_test.go:", out)
+
+
+BAD_READ = 'package bad\n\nconst p = "../../../contracts/api.json"\n'
+
+
+class TestFileSelection(GateCase):
+    def test_a_finding_in_an_ignored_directory_is_not_reported(self) -> None:
+        """Only what git tracks or would add is read; an ignored file is neither."""
+        self.write(".gitignore", "starters/demo/server/ignored/\n")
+        self.write("starters/demo/server/ignored/bad_test.go", BAD_READ)
+        code, out, _ = self.run_gate()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out, "")
+
+    def test_a_finding_in_a_nested_worktree_is_not_reported(self) -> None:
+        """A nested worktree is another checkout, not this repository's files."""
+        support.add_nested_worktree(
+            self.root,
+            "starters/demo/server/nested",
+            {"bad_test.go": BAD_READ},
+        )
+        code, out, _ = self.run_gate()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out, "")
+
+    def test_a_finding_in_an_untracked_file_is_reported(self) -> None:
+        """An untracked file git would add is part of the repository."""
+        self.write("starters/demo/server/sub/bad_test.go", BAD_READ)
+        code, out, _ = self.run_gate()
+        self.assertEqual(code, 1)
+        self.assertIn("starters/demo/server/sub/bad_test.go:3:", out)
+
+    def test_a_root_outside_a_git_repository_is_an_infrastructure_error(self) -> None:
+        """A check outside git fails rather than falling back to walking."""
+        plain = tempfile.mkdtemp(prefix="out-of-root-reads-plain-")
+        self.addCleanup(shutil.rmtree, plain, ignore_errors=True)
+        with open(os.path.join(plain, "Makefile"), "w", encoding="utf-8") as fh:
+            fh.write("UNCACHED_PACKAGES ?=\n")
+        os.makedirs(os.path.join(plain, "starters", "demo", "server"))
+        with open(
+            os.path.join(plain, "starters", "demo", "server", "clean_test.go"),
+            "w",
+            encoding="utf-8",
+        ) as fh:
+            fh.write("package server\n")
+        code, _, err = self.run_gate(plain)
+        self.assertEqual(2, code)
+        self.assertIn("is not a git work tree", err)
+
+    def test_a_tracked_file_deleted_without_git_rm_is_not_read(self) -> None:
+        """A file deleted from the working tree is not a candidate, so nothing changes."""
+        self.write("starters/demo/server/extra_test.go", "package server\n")
+        support.commit_all(self.root)
+        before = self.run_gate()
+        os.remove(os.path.join(self.root, "starters/demo/server/extra_test.go"))
+        after = self.run_gate()
+        self.assertEqual(after, before)
+
+    def test_a_root_inside_an_ignored_directory_is_an_infrastructure_error(self) -> None:
+        """A root its enclosing repository ignores lists no file, so the check refuses it."""
+        plain, outer = support.ignored_root("out-of-root-reads")
+        self.addCleanup(shutil.rmtree, outer, ignore_errors=True)
+        with open(os.path.join(plain, "Makefile"), "w", encoding="utf-8") as fh:
+            fh.write("UNCACHED_PACKAGES ?=\n")
+        os.makedirs(os.path.join(plain, "starters", "demo", "server"))
+        with open(
+            os.path.join(plain, "starters", "demo", "server", "clean_test.go"),
+            "w",
+            encoding="utf-8",
+        ) as fh:
+            fh.write("package server\n")
+        code, _, err = self.run_gate(plain)
+        self.assertEqual(2, code)
+        self.assertIn("is ignored by the git work tree at", err)
 
 
 class TestExitCodes(GateCase):

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import pathlib
 import shutil
 import sys
@@ -17,12 +18,14 @@ REPO = HERE.parent
 sys.path.insert(0, str(HERE))
 
 import check_observability_readiness as g  # noqa: E402
+import tools_test_support as support  # noqa: E402
 
 
 class GateCase(unittest.TestCase):
     def setUp(self) -> None:
         self.root = tempfile.mkdtemp(prefix="observability-readiness-")
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        support.init_repository(self.root)
 
     def write(self, rel: str, text: str) -> None:
         path = pathlib.Path(self.root, rel)
@@ -94,6 +97,70 @@ class TestCompliantTree(GateCase):
         code, out, _ = self.run_gate()
         self.assertEqual(code, 0, out)
         self.assertEqual(out, "")
+
+
+BAD_EGRESS = "package bad\n\nfunc build() {\n\t_ = egress.New(egress.Options{})\n}\n"
+
+
+class TestFileSelection(GateCase):
+    def test_a_finding_in_an_ignored_directory_is_not_reported(self) -> None:
+        """Only what git tracks or would add is read; an ignored file is neither."""
+        self.seed_anchors()
+        self.write(".gitignore", "pkg/ignored/\n")
+        self.write("pkg/ignored/client.go", BAD_EGRESS)
+        code, out, _ = self.run_gate()
+        self.assertEqual(code, 0, out)
+
+    def test_a_finding_in_a_nested_worktree_is_not_reported(self) -> None:
+        """A nested worktree is another checkout, not this repository's files."""
+        self.seed_anchors()
+        support.add_nested_worktree(
+            self.root, "pkg/nested", {"client.go": BAD_EGRESS}
+        )
+        code, out, _ = self.run_gate()
+        self.assertEqual(code, 0, out)
+
+    def test_a_finding_in_an_untracked_file_is_reported(self) -> None:
+        """An untracked file git would add is part of the repository."""
+        self.seed_anchors()
+        self.write("pkg/acme/client.go", BAD_EGRESS)
+        code, out, _ = self.run_gate()
+        self.assertEqual(code, 1)
+        self.assertIn("pkg/acme/client.go", out)
+
+    def test_a_root_outside_a_git_repository_is_an_infrastructure_error(self) -> None:
+        """A check outside git fails rather than falling back to walking."""
+        plain = tempfile.mkdtemp(prefix="observability-readiness-plain-")
+        self.addCleanup(shutil.rmtree, plain, ignore_errors=True)
+        os.makedirs(os.path.join(plain, "pkg"))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = g.main(["--root", plain])
+        self.assertEqual(code, 2)
+        self.assertIn("is not a git work tree", err.getvalue())
+
+    def test_a_tracked_file_deleted_without_git_rm_is_not_read(self) -> None:
+        """A file deleted from the working tree is not a candidate, so nothing changes."""
+        self.seed_anchors()
+        self.write("pkg/clean.go", "package a\n")
+        support.commit_all(self.root)
+        before = self.run_gate()
+        os.remove(os.path.join(self.root, "pkg", "clean.go"))
+        after = self.run_gate()
+        self.assertEqual(after, before)
+
+    def test_a_root_inside_an_ignored_directory_is_an_infrastructure_error(self) -> None:
+        """A root its enclosing repository ignores lists no file, so the check refuses it."""
+        plain, outer = support.ignored_root("observability-readiness")
+        self.addCleanup(shutil.rmtree, outer, ignore_errors=True)
+        os.makedirs(os.path.join(plain, "pkg"))
+        with open(os.path.join(plain, "pkg", "clean.go"), "w", encoding="utf-8") as handle:
+            handle.write("package a\n")
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = g.main(["--root", plain])
+        self.assertEqual(code, 2)
+        self.assertIn("is ignored by the git work tree at", err.getvalue())
 
 
 class TestLoggingDependency(GateCase):

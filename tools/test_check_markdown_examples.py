@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import pathlib
+import shutil
 import sys
 import tempfile
 import textwrap
@@ -14,6 +17,7 @@ from unittest import mock
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import check_markdown_examples as m  # noqa: E402
+import tools_test_support as support  # noqa: E402
 
 
 ROSTER = frozenset({"pkg/core", "pkg/config", "starters/demo"})
@@ -113,8 +117,12 @@ class NestedCheckoutTests(unittest.TestCase):
             (wt / "pkg" / "core" / "README.md").write_text(
                 "# nested readme\n", encoding="utf-8"
             )
+            support.init_repository(root)
+            candidates = m._candidate_paths(root)
             found = m.discover_markdown_files(root, ROSTER)
-            self.assertEqual(found, ["AGENTS.md"])
+        self.assertEqual(found, ["AGENTS.md"])
+        self.assertNotIn(".claude/worktrees/wt/AGENTS.md", candidates)
+        self.assertNotIn(".claude/worktrees/wt/pkg/core/README.md", candidates)
 
 
 class ExtractGoBlocksTests(unittest.TestCase):
@@ -509,12 +517,100 @@ class CheckCompleteBlockWidthTests(unittest.TestCase):
             )
 
 
+BROKEN = "# Fake\n\n```go\nnot go at all {{{ ]]]\n```\n"
+
+
+class FileSelectionTests(unittest.TestCase):
+    def _tree(self, root: pathlib.Path) -> None:
+        write_workspace(root, ["pkg/core"])
+        (root / "AGENTS.md").write_text("# root\n", encoding="utf-8")
+        support.init_repository(root)
+
+    def _run(self, root: pathlib.Path) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = m.main(["--root", str(root)])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_a_finding_in_an_ignored_directory_is_not_reported(self) -> None:
+        """Only what git tracks or would add is read; an ignored file is neither."""
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            self._tree(root)
+            (root / ".gitignore").write_text("pkg/core/ignored/\n", encoding="utf-8")
+            target = root / "pkg" / "core" / "ignored" / "AGENTS.md"
+            target.parent.mkdir(parents=True)
+            target.write_text(BROKEN, encoding="utf-8")
+            rc = m.main(["--root", td])
+        self.assertEqual(rc, 0)
+
+    def test_a_finding_in_a_nested_worktree_is_not_reported(self) -> None:
+        """A nested worktree is another checkout, not this repository's files."""
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            self._tree(root)
+            support.add_nested_worktree(
+                root, "pkg/core/nested", {"AGENTS.md": BROKEN}
+            )
+            rc = m.main(["--root", td])
+        self.assertEqual(rc, 0)
+
+    def test_a_finding_in_an_untracked_file_is_reported(self) -> None:
+        """An untracked file git would add is part of the repository."""
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            self._tree(root)
+            target = root / "pkg" / "core" / "AGENTS.md"
+            target.parent.mkdir(parents=True)
+            target.write_text(BROKEN, encoding="utf-8")
+            rc = m.main(["--root", td])
+        self.assertEqual(rc, 1)
+
+    def test_a_tracked_file_deleted_without_git_rm_is_not_read(self) -> None:
+        """A file deleted from the working tree is not a candidate, so nothing changes."""
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            self._tree(root)
+            extra = root / "pkg" / "core" / "extra"
+            extra.mkdir(parents=True)
+            (extra / "README.md").write_text("# extra\n", encoding="utf-8")
+            support.commit_all(root)
+            before = self._run(root)
+            (extra / "README.md").unlink()
+            after = self._run(root)
+        self.assertEqual(after, before)
+
+    def test_a_root_outside_a_git_repository_is_an_infrastructure_error(self) -> None:
+        """A check outside git fails rather than falling back to walking."""
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            write_workspace(root, ["pkg/core"])
+            (root / "AGENTS.md").write_text("# root\n", encoding="utf-8")
+            rc, _, err = self._run(root)
+        self.assertEqual(rc, 2)
+        self.assertIn("is not a git work tree", err)
+
+    def test_a_root_inside_an_ignored_directory_is_an_infrastructure_error(self) -> None:
+        """A root its enclosing repository ignores lists no file, so the check refuses it."""
+        plain, outer = support.ignored_root("markdown-examples")
+        try:
+            root = pathlib.Path(plain)
+            write_workspace(root, ["pkg/core"])
+            (root / "AGENTS.md").write_text("# root\n", encoding="utf-8")
+            rc, _, err = self._run(root)
+        finally:
+            shutil.rmtree(outer, ignore_errors=True)
+        self.assertEqual(rc, 2)
+        self.assertIn("is ignored by the git work tree at", err)
+
+
 class MainExitCodeTests(unittest.TestCase):
     def _tree(self, root: pathlib.Path, prose: str, rel: str = "AGENTS.md") -> None:
         write_workspace(root, ["pkg/core"])
         target = root / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(prose, encoding="utf-8")
+        support.init_repository(root)
 
     def test_missing_root_is_infrastructure_error(self):
         """Test that missing root is infrastructure error."""

@@ -11,6 +11,8 @@ import os
 import re
 import sys
 
+from repository_files import RepositoryError, repository_files
+
 SKIPPED_DIRS = {".git", "node_modules", "dist", ".cache", "__pycache__", "vendor"}
 
 # The floors the shared defaults must clear, before any caller's scale. They
@@ -1705,37 +1707,39 @@ class Gate:
         """
         found_vitest = False
         found_playwright_scope = False
-        for directory, subdirs, files in os.walk(self.root):
-            relative_dir = os.path.relpath(directory, self.root)
-            subdirs[:] = sorted(
-                name
-                for name in subdirs
-                if name not in SKIPPED_DIRS
-                and os.path.normpath(os.path.join(relative_dir, name))
-                != os.path.join(".claude", "worktrees")
-            )
-            for name in sorted(files):
-                path = os.path.join(directory, name)
-                if os.path.islink(path):
-                    continue
-                relative = os.path.relpath(path, self.root)
-                is_go = relative.endswith(".go")
-                if not is_go and not is_test_file(relative):
-                    continue
-                try:
-                    with open(path, encoding="utf-8") as handle:
-                        text = handle.read()
-                except (OSError, UnicodeDecodeError):
-                    continue
-                if is_go and not go_is_test_scope(relative, text):
-                    continue
-                self.files.append((relative, text))
-                if is_go:
-                    continue
-                if is_playwright_spec(relative) or is_e2e_support(relative):
-                    found_playwright_scope = True
-                elif is_vitest_scope(relative):
-                    found_vitest = True
+        try:
+            candidates = repository_files(self.root)
+        except RepositoryError as exc:
+            print(f"test-limits: {exc}", file=sys.stderr)
+            return 2
+        for path in candidates:
+            relative = os.path.relpath(path, self.root)
+            parts = relative.split(os.sep)
+            if any(part in SKIPPED_DIRS for part in parts[:-1]):
+                continue
+            if os.path.normpath(os.path.join(*parts[:2])) == os.path.join(
+                ".claude", "worktrees"
+            ):
+                continue
+            if os.path.islink(path):
+                continue
+            is_go = relative.endswith(".go")
+            if not is_go and not is_test_file(relative):
+                continue
+            try:
+                with open(path, encoding="utf-8") as handle:
+                    text = handle.read()
+            except (OSError, UnicodeDecodeError):
+                continue
+            if is_go and not go_is_test_scope(relative, text):
+                continue
+            self.files.append((relative, text))
+            if is_go:
+                continue
+            if is_playwright_spec(relative) or is_e2e_support(relative):
+                found_playwright_scope = True
+            elif is_vitest_scope(relative):
+                found_vitest = True
 
         if not self.files:
             print(

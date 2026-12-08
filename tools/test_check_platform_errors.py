@@ -18,6 +18,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import check_platform_errors as m  # noqa: E402
+import tools_test_support as support  # noqa: E402
 
 CATALOG = os.path.join(m.LOCALE_DIR, "en-US.json")
 CATALOG_ZH = os.path.join(m.LOCALE_DIR, "zh-CN.json")
@@ -96,6 +97,7 @@ class DerivationTest(unittest.TestCase):
         write(self.root / "pkg" / "beta" / "beta.go", BETA)
         write(self.root / "pkg" / "mount" / "mount.go", MOUNT)
         (self.root / "starters").mkdir()
+        support.init_repository(self.root)
 
     def tearDown(self) -> None:
         shutil.rmtree(self.root)
@@ -130,6 +132,7 @@ class DerivationTest(unittest.TestCase):
                 ")\n",
             )
             (root / "starters").mkdir()
+            support.init_repository(root)
             derived, _, _ = m.derive(str(root))
             self.assertEqual(derived, {"gamma.gone_code"})
         finally:
@@ -141,6 +144,7 @@ class DerivationTest(unittest.TestCase):
         try:
             (empty / "pkg").mkdir()
             (empty / "starters").mkdir()
+            support.init_repository(empty)
             code, _, err = run(empty)
             self.assertEqual(code, 2)
             self.assertIn("no Go file", err)
@@ -152,6 +156,7 @@ class DerivationTest(unittest.TestCase):
         root = pathlib.Path(tempfile.mkdtemp(prefix="platform-errors-missing-"))
         try:
             write(root / "pkg" / "alpha" / "alpha.go", ALPHA)
+            support.init_repository(root)
             code, _, err = run(root)
             self.assertEqual(code, 2)
             self.assertIn("backend root starters/ is missing", err)
@@ -167,11 +172,98 @@ class DerivationTest(unittest.TestCase):
             (root / "pkg" / "alpha" / "broken.go").symlink_to(
                 root / "pkg" / "alpha" / "absent.go"
             )
+            support.init_repository(root)
             code, _, err = run(root)
             self.assertEqual(code, 2)
             self.assertIn("could not be read", err)
         finally:
             shutil.rmtree(root)
+
+
+class TestFileSelection(unittest.TestCase):
+    KEYS = [
+        "alpha.literal_code",
+        "alpha.inline_code",
+        "alpha.conflict",
+        "alpha.throttled",
+        "alpha.bad_request",
+        "alpha.arg_code",
+    ]
+    BAD_GO = 'package bad\n\nconst extra = "urn:speed:alpha:unlisted"\n'
+
+    def setUp(self) -> None:
+        self.root = pathlib.Path(tempfile.mkdtemp(prefix="platform-errors-select-"))
+        write(self.root / "pkg" / "alpha" / "alpha.go", ALPHA)
+        write(self.root / "pkg" / "mount" / "mount.go", MOUNT)
+        (self.root / "starters").mkdir()
+        write_bundle(self.root, "en-US", self.KEYS)
+        write_bundle(self.root, "zh-CN", self.KEYS)
+        support.init_repository(self.root)
+        self.saved_kept = dict(m.KEPT)
+        self.saved_duplicates = dict(m.DUPLICATES)
+        m.KEPT = {}
+        m.DUPLICATES = {}
+
+    def tearDown(self) -> None:
+        m.KEPT = self.saved_kept
+        m.DUPLICATES = self.saved_duplicates
+        shutil.rmtree(self.root)
+
+    def test_a_finding_in_an_ignored_directory_is_not_reported(self) -> None:
+        """Only what git tracks or would add is read; an ignored file is neither."""
+        write(self.root / ".gitignore", "pkg/ignored/\n")
+        write(self.root / "pkg" / "ignored" / "bad.go", self.BAD_GO)
+        code, out, err = run(self.root)
+        self.assertEqual(0, code, out + err)
+
+    def test_a_finding_in_a_nested_worktree_is_not_reported(self) -> None:
+        """A nested worktree is another checkout, not this repository's files."""
+        support.add_nested_worktree(
+            self.root, "pkg/nested", {"bad.go": self.BAD_GO}
+        )
+        code, out, err = run(self.root)
+        self.assertEqual(0, code, out + err)
+
+    def test_a_finding_in_an_untracked_file_is_reported(self) -> None:
+        """An untracked file git would add is part of the repository."""
+        write(self.root / "pkg" / "extra" / "bad.go", self.BAD_GO)
+        code, out, _ = run(self.root)
+        self.assertEqual(1, code)
+        self.assertIn("alpha.unlisted", out)
+
+    def test_a_root_outside_a_git_repository_is_an_infrastructure_error(self) -> None:
+        """A check outside git fails rather than falling back to walking."""
+        plain = pathlib.Path(tempfile.mkdtemp(prefix="platform-errors-plain-"))
+        try:
+            write(plain / "pkg" / "alpha" / "alpha.go", ALPHA)
+            (plain / "starters").mkdir()
+            code, _, err = run(plain)
+            self.assertEqual(2, code)
+            self.assertIn("is not a git work tree", err)
+        finally:
+            shutil.rmtree(plain)
+
+    def test_a_tracked_file_deleted_without_git_rm_is_not_read(self) -> None:
+        """A file deleted from the working tree is not a candidate, so nothing changes."""
+        write(self.root / "pkg" / "alpha" / "extra.go", "package alpha\n")
+        support.commit_all(self.root)
+        before = run(self.root)
+        (self.root / "pkg" / "alpha" / "extra.go").unlink()
+        after = run(self.root)
+        self.assertEqual(after, before)
+
+    def test_a_root_inside_an_ignored_directory_is_an_infrastructure_error(self) -> None:
+        """A root its enclosing repository ignores lists no file, so the check refuses it."""
+        plain, outer = support.ignored_root("platform-errors")
+        try:
+            root = pathlib.Path(plain)
+            write(root / "pkg" / "alpha" / "alpha.go", ALPHA)
+            (root / "starters").mkdir()
+            code, _, err = run(root)
+        finally:
+            shutil.rmtree(outer, ignore_errors=True)
+        self.assertEqual(2, code)
+        self.assertIn("is ignored by the git work tree at", err)
 
 
 class CatalogTest(unittest.TestCase):
@@ -180,6 +272,7 @@ class CatalogTest(unittest.TestCase):
         write(self.root / "pkg" / "alpha" / "alpha.go", ALPHA)
         write(self.root / "pkg" / "mount" / "mount.go", MOUNT)
         (self.root / "starters").mkdir()
+        support.init_repository(self.root)
         self.saved_kept = dict(m.KEPT)
         self.saved_duplicates = dict(m.DUPLICATES)
         m.KEPT = {}

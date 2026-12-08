@@ -8,6 +8,8 @@ import os
 import re
 import sys
 
+from repository_files import RepositoryError, repository_files
+
 # The three markers git labels: seven characters, a space, then the ref
 # or name the merge wrote. A run of seven alone is not one of them --
 # `<<<<<<<` with nothing after it does not occur in a real conflict.
@@ -43,15 +45,20 @@ def is_text(path: str) -> bool:
 
 
 def walk(root: str) -> list[str]:
-    """List every candidate file under root, in a stable order."""
+    """List every candidate file under root, in a stable order.
+
+    Candidates are what git tracks or would add; an ignored path and a nested
+    worktree's files are neither. The skip set filters the relative path, so
+    a tracked file inside one of those directories is skipped too.
+    """
     found: list[str] = []
-    for directory, subdirs, files in os.walk(root):
-        subdirs[:] = sorted(d for d in subdirs if d not in SKIPPED_DIRS)
-        for name in sorted(files):
-            path = os.path.join(directory, name)
-            if os.path.islink(path) or not os.path.isfile(path):
-                continue
-            found.append(path)
+    for path in repository_files(root):
+        relative = os.path.relpath(path, root)
+        if any(part in SKIPPED_DIRS for part in relative.split(os.sep)):
+            continue
+        if os.path.islink(path) or not os.path.isfile(path):
+            continue
+        found.append(path)
     return found
 
 
@@ -90,9 +97,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"conflict-markers: {args.root} is not a directory", file=sys.stderr)
         return 2
 
+    try:
+        candidates = walk(root)
+    except RepositoryError as exc:
+        print(f"conflict-markers: {exc}", file=sys.stderr)
+        return 2
+
     scanned = 0
     hits = 0
-    for path in walk(root):
+    for path in candidates:
         if not is_text(path):
             continue
         scanned += 1

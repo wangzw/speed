@@ -8,6 +8,8 @@ import os
 import re
 import sys
 
+from repository_files import RepositoryError, repository_files
+
 # Directories whose contents are not this repository's own Go source.
 SKIPPED_DIRS = {".git", "node_modules", "testdata", "vendor"}
 
@@ -185,24 +187,32 @@ def _mask_code(text: str) -> str:
 
 
 def _collect(pkg_root: str, root: str) -> list[Source]:
-    """Read every Go file under pkg_root, in a stable order."""
+    """Read every Go file under pkg_root, in a stable order.
+
+    Candidates are what git tracks or would add, so an ignored path or a
+    nested worktree contributes nothing.
+    """
     sources: list[Source] = []
-    for directory, subdirs, files in os.walk(pkg_root):
-        subdirs[:] = sorted(d for d in subdirs if d not in SKIPPED_DIRS)
-        for name in sorted(files):
-            if not name.endswith(".go"):
-                continue
-            path = os.path.join(directory, name)
-            if os.path.islink(path):
-                continue
-            try:
-                with open(path, encoding="utf-8") as handle:
-                    text = handle.read()
-            except (OSError, UnicodeDecodeError):
-                continue
-            rel = os.path.relpath(path, root)
-            pkgdir = os.path.relpath(directory, root)
-            sources.append(Source(rel, pkgdir, text, name.endswith("_test.go")))
+    prefix = os.path.relpath(pkg_root, root)
+    for path in repository_files(root):
+        rel = os.path.relpath(path, root)
+        parts = rel.split(os.sep)
+        if not rel.startswith(prefix + os.sep):
+            continue
+        if any(part in SKIPPED_DIRS for part in parts[:-1]):
+            continue
+        name = os.path.basename(path)
+        if not name.endswith(".go"):
+            continue
+        if os.path.islink(path):
+            continue
+        try:
+            with open(path, encoding="utf-8") as handle:
+                text = handle.read()
+        except (OSError, UnicodeDecodeError):
+            continue
+        pkgdir = os.path.dirname(rel)
+        sources.append(Source(rel, pkgdir, text, name.endswith("_test.go")))
     return sources
 
 
@@ -619,7 +629,10 @@ def _run(root: str, given: str) -> list[str]:
     if not os.path.isdir(pkg_root):
         _infra(f"observability-readiness: {os.path.relpath(pkg_root, root)} is missing")
 
-    sources = _collect(pkg_root, root)
+    try:
+        sources = _collect(pkg_root, root)
+    except RepositoryError as exc:
+        _infra(f"observability-readiness: {exc}")
     if not sources:
         _infra(f"observability-readiness: no Go file under {os.path.relpath(pkg_root, root)}, "
                "so the scan read nothing")

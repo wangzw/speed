@@ -18,6 +18,7 @@ REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
 import check_pnpm_filters as m  # noqa: E402
+import tools_test_support as support  # noqa: E402
 
 WORKSPACE = """packages:
   - packages/*
@@ -68,6 +69,7 @@ class GateCase(unittest.TestCase):
         )
         self.write("web/packages/beta/package.json", manifest("@speed/beta", "tsc"))
         self.write("host/package.json", manifest("host-web"))
+        support.init_repository(self.root)
 
     def write(self, relative: str, text: str) -> None:
         path = os.path.join(self.root, relative)
@@ -95,6 +97,74 @@ class GateCase(unittest.TestCase):
         for text in wanted:
             self.assertIn(text, out)
         return out
+
+
+BAD_MAKEFILE = """build:
+	@pnpm -C web --filter @speed/alpha run build
+"""
+
+
+class TestFileSelection(GateCase):
+    def test_a_finding_in_an_ignored_directory_is_not_reported(self) -> None:
+        """Only what git tracks or would add is read; an ignored file is neither."""
+        self.write(".gitignore", "ignored/\n")
+        self.write("ignored/Makefile", BAD_MAKEFILE)
+        self.assert_clean()
+
+    def test_a_finding_in_a_nested_worktree_is_not_reported(self) -> None:
+        """A nested worktree is another checkout, not this repository's files."""
+        support.add_nested_worktree(
+            self.root, "nested", {"Makefile": BAD_MAKEFILE}
+        )
+        self.assert_clean()
+
+    def test_a_finding_in_an_untracked_file_is_reported(self) -> None:
+        """An untracked file git would add is part of the repository."""
+        self.write("plain/Makefile", BAD_MAKEFILE)
+        self.assert_finding("plain/Makefile", "--fail-if-no-match")
+
+    def test_a_root_outside_a_git_repository_is_an_infrastructure_error(self) -> None:
+        """A check outside git fails rather than falling back to walking."""
+        plain = tempfile.mkdtemp(prefix="pnpm-filters-plain-")
+        self.addCleanup(shutil.rmtree, plain, ignore_errors=True)
+        os.makedirs(os.path.join(plain, "web", "packages", "alpha"))
+        with open(os.path.join(plain, "web", "pnpm-workspace.yaml"), "w") as fh:
+            fh.write(WORKSPACE)
+        with open(
+            os.path.join(plain, "web", "packages", "alpha", "package.json"), "w"
+        ) as fh:
+            fh.write(manifest("@speed/alpha", "tsc"))
+        with open(os.path.join(plain, "Makefile"), "w", encoding="utf-8") as fh:
+            fh.write(BAD_MAKEFILE)
+        code, _, err = self.run_gate(plain)
+        self.assertEqual(2, code)
+        self.assertIn("is not a git work tree", err)
+
+    def test_a_tracked_file_deleted_without_git_rm_is_not_read(self) -> None:
+        """A file deleted from the working tree is not a candidate, so nothing changes."""
+        self.write("plain/Makefile", "all:\n")
+        support.commit_all(self.root)
+        before = self.run_gate()
+        os.remove(os.path.join(self.root, "plain", "Makefile"))
+        after = self.run_gate()
+        self.assertEqual(after, before)
+
+    def test_a_root_inside_an_ignored_directory_is_an_infrastructure_error(self) -> None:
+        """A root its enclosing repository ignores lists no file, so the check refuses it."""
+        plain, outer = support.ignored_root("pnpm-filters")
+        self.addCleanup(shutil.rmtree, outer, ignore_errors=True)
+        os.makedirs(os.path.join(plain, "web", "packages", "alpha"))
+        with open(os.path.join(plain, "web", "pnpm-workspace.yaml"), "w") as fh:
+            fh.write(WORKSPACE)
+        with open(
+            os.path.join(plain, "web", "packages", "alpha", "package.json"), "w"
+        ) as fh:
+            fh.write(manifest("@speed/alpha", "tsc"))
+        with open(os.path.join(plain, "Makefile"), "w", encoding="utf-8") as fh:
+            fh.write(BAD_MAKEFILE)
+        code, _, err = self.run_gate(plain)
+        self.assertEqual(2, code)
+        self.assertIn("is ignored by the git work tree at", err)
 
 
 class TestTheFlagGuardsEverySource(GateCase):

@@ -12,6 +12,8 @@ import re
 import shlex
 import sys
 
+from repository_files import RepositoryError, repository_files
+
 WORKSPACE_FILE = os.path.join("web", "pnpm-workspace.yaml")
 
 FLAG = "--fail-if-no-match"
@@ -240,39 +242,42 @@ def yaml_run_blocks(text: str) -> list[tuple[int, str]]:
 
 
 def sources(root: str) -> list[tuple[str, list[tuple[int, str]]]]:
+    """Read every file this gate knows how to parse, in a stable order.
+
+    Candidates are what git tracks or would add, so an ignored path or a
+    nested worktree contributes nothing.
+    """
     found: list[tuple[str, list[tuple[int, str]]]] = []
-    for directory, subdirs, files in os.walk(root):
-        relative_dir = os.path.relpath(directory, root)
-        subdirs[:] = sorted(
-            d
-            for d in subdirs
-            if d not in SKIPPED_DIRS
-            and os.path.normpath(os.path.join(relative_dir, d)) != os.path.join(".claude", "worktrees")
-        )
-        for name in sorted(files):
-            path = os.path.join(directory, name)
-            relative = os.path.relpath(path, root)
-            parts = relative.split(os.sep)
-            reader = None
-            if name == "Makefile" or name.endswith(".mk"):
-                reader = makefile_scripts
-            elif name == "Dockerfile" or name.startswith("Dockerfile.") or name.endswith(".Dockerfile"):
-                reader = dockerfile_scripts
-            elif name == "package.json":
-                reader = package_json_scripts
-            elif (
-                parts[:2] == [".github", "workflows"] and len(parts) == 3 and name.endswith((".yml", ".yaml"))
-            ) or (
-                parts[:2] == [".github", "actions"] and len(parts) == 4 and name in ("action.yml", "action.yaml")
-            ):
-                reader = yaml_run_blocks
-            if reader is None or os.path.islink(path):
-                continue
-            try:
-                with open(path, encoding="utf-8") as handle:
-                    found.append((relative, reader(handle.read())))
-            except (OSError, UnicodeDecodeError):
-                continue
+    for path in repository_files(root):
+        relative = os.path.relpath(path, root)
+        parts = relative.split(os.sep)
+        if any(d in SKIPPED_DIRS for d in parts[:-1]):
+            continue
+        if os.path.normpath(os.path.join(*parts[:2])) == os.path.join(
+            ".claude", "worktrees"
+        ):
+            continue
+        name = parts[-1]
+        reader = None
+        if name == "Makefile" or name.endswith(".mk"):
+            reader = makefile_scripts
+        elif name == "Dockerfile" or name.startswith("Dockerfile.") or name.endswith(".Dockerfile"):
+            reader = dockerfile_scripts
+        elif name == "package.json":
+            reader = package_json_scripts
+        elif (
+            parts[:2] == [".github", "workflows"] and len(parts) == 3 and name.endswith((".yml", ".yaml"))
+        ) or (
+            parts[:2] == [".github", "actions"] and len(parts) == 4 and name in ("action.yml", "action.yaml")
+        ):
+            reader = yaml_run_blocks
+        if reader is None or os.path.islink(path):
+            continue
+        try:
+            with open(path, encoding="utf-8") as handle:
+                found.append((relative, reader(handle.read())))
+        except (OSError, UnicodeDecodeError):
+            continue
     return found
 
 
@@ -302,8 +307,14 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
+    try:
+        scanned = sources(root)
+    except RepositoryError as exc:
+        print(f"pnpm-filters: {exc}", file=sys.stderr)
+        return 2
+
     hits = 0
-    for relative, scripts in sources(root):
+    for relative, scripts in scanned:
         for number, script in scripts:
             for offset, line in logical_lines(script):
                 for command in commands_in(line):
