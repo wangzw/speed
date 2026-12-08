@@ -54,8 +54,7 @@ export const journeys: readonly JourneyEntry[] = [
   },
   {
     journey: 'journey-agent-calls-tools.md',
-    status: 'unimplemented',
-    reason: 'the demo assembly serves no MCP endpoint and no exported operation yet',
+    status: 'covered',
     covers: [
       'REQ-programmatic-access-001',
       'REQ-programmatic-access-006',

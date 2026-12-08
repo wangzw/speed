@@ -71,16 +71,16 @@
 系统必须以 MCP 工具提供它导出给 agent 的接口操作：工具的列表与参数来自导出的操作，一次工具调用的结果与以同一身份经 HTTP 接口调用同一操作相同，准入、授权、审计与限流同样适用。组织内的操作落在这次访问限定的组织里，调用方不能另行点名组织；访问没有限定组织时，组织内的工具调用以错误结果返回。
 
 - **验收**：agent 列出的工具与导出的操作一一对应；以同一身份分别经工具与 HTTP 接口调用同一操作，得到相同的结果与相同的审计记录；调用一个无权调用的操作，工具调用以错误结果返回；以限定到一个组织的访问调用组织内的工具，操作落在这个组织里；访问没有限定组织时，组织内的工具调用以错误结果返回；限定的组织是调用者不能进入的组织时，得到与组织不存在相同的结果。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-agent-calls-tools.spec.ts` `agent-calls-tools: an agent given only the endpoint address authorizes and calls a tool`、`agent-calls-tools: a tool call outside the approval returns an error result`；`starters/demo/server/e2e_mcp_test.go` `TestE2EAToolCallAnswersAndAuditsLikeTheHTTPCall`、`TestE2EToolCallsCountAgainstTheMCPEndpoint`
 
 ### REQ-programmatic-access-007
 
 MCP 端点必须让遵循 MCP 授权规范的客户端程序只凭端点地址找到授权入口并完成授权，不需要用户另外配置授权地址。
 
 - **验收**：一个只配置了 MCP 端点地址的客户端，首次调用被拒绝后找到授权入口，经用户批准取得令牌，再次调用成功。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-agent-calls-tools.spec.ts` `agent-calls-tools: an agent given only the endpoint address authorizes and calls a tool`；`starters/demo/server/e2e_authorize_test.go` `TestE2ETheMetadataIsServedFromTheBackendListener`
 
 ### REQ-programmatic-access-008
 

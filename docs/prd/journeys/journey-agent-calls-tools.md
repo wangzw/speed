@@ -35,4 +35,7 @@
 
 ## 端到端测试
 
-未实现
+`starters/demo/web/e2e/specs/journey-agent-calls-tools.spec.ts`：
+
+- `agent-calls-tools: an agent given only the endpoint address authorizes and calls a tool`
+- `agent-calls-tools: a tool call outside the approval returns an error result`
