@@ -53,7 +53,8 @@ The API is the package's godoc. Read the `SSOProviders` comments in
   upsert and `markVerified` repeat the provider's `released_at IS NULL` inside
   the same statement, and on PostgreSQL the claim statement takes `FOR SHARE` on
   the provider row, so a provider released between the call's reads and its write
-  is refused rather than written and a concurrent release waits and rechecks
+  is refused rather than written, and the claim statement waits for a concurrent
+  release to finish and then rechecks the provider's `released_at`
   (`TestClaimDomainWritesNothingWhenTheProviderIsReleasedDuringTheCall`,
   `TestVerifyDomainWritesNothingWhenTheProviderIsReleasedBeforeTheWrite`,
   `TestClaimDomainWaitsForAConcurrentReleaseOnPostgres`). `Put`'s update path
