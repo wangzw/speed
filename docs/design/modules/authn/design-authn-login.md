@@ -1046,7 +1046,7 @@ SP 发起的应答只在绑定分支里被接受，那里 `InResponseTo` 与 `Re
 | 短信发送的每流程上限（`SendsLeft`、`Step.WithSends`） | 已实现 | `pkg/authn/login/engine.go`；`pkg/authn/internal/step/step.go` `(Step).WithSends`、`SendsOf`；`pkg/authn/internal/model/flow.go` `Start`、`FlowState` |
 | 跨站回跳 POST 的转投与续接路由 | 已实现 | `pkg/authn/login/bounce.go` `(*routes).bounce`；`pkg/authn/login/callback.go` `(*routes).callbackPost`、`(*routes).callbackResume` |
 | IdP 发起的 SAML 的流程创建 | 已实现 | `pkg/authn/login/callback.go` `callbackIDPInitiated`；`pkg/authn/login/flow.go` `flowProvider`（社交方法的记录取方法名、企业 SSO 的记录取 `input.provider`；`FlowState.Provider` 同源交给方法） |
-| IdP 发起的回跳读提供方行失败答 503 `unavailable`，行不存在或已停用仍答 `flow-invalid` | 未实现 | — |
+| IdP 发起的回跳读提供方行失败答 503 `unavailable`，行不存在或已停用仍答 `flow-invalid` | 已实现 | `pkg/authn/login/callback.go` `callbackIDPInitiated`；`callback_test.go` `TestCallbackIDPInitiatedReadErrorIsUnavailable`、`TestCallbackIDPInitiatedNotFoundStaysFlowInvalid` |
 | 路由、请求与应答的结构、问题码 | 已实现 | `pkg/authn/login/routes.go`、`pkg/authn/login/respond.go`；`pkg/authn/login/answer.go`；`pkg/authn/internal/mount/problem.go` |
 | 账户凭据自助路由与手机号验证 | 已实现 | `pkg/authn/login/internal/selfservice` `Service`、`Deps`；`pkg/authn/login/routes.go` |
 | 登录标识的自助添加（用户名一次写入、邮箱经验证码证明） | 部分实现 | `pkg/authn/login/internal/selfservice/addidentifier.go` `(routes).addIdentifier`、`(routes).verifyIdentifier`；`pkg/authn/email.go` `EmailCodeSender`；`pkg/authn/login/login.go` `(*product).emailSender` |

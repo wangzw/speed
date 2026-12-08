@@ -712,8 +712,8 @@ SSO 不做单点登出：IdP 一侧的登出与停用都不终止 speed 的会�
 | `authn.sso.saml`：`SSOMetadataRefresher.Refresh` 与元数据解析 | 已实现 | `pkg/authn/sso/saml/refresh.go` `Protocol`、`Refresh`、`fetchMetadata`、`mergeMetadata`；`pkg/authn/sso/saml/metadata.go` `parseIDPMetadata` |
 | `authn.sso.oidc`：`LoginMethod` 与提供方缓存 | 已实现 | `pkg/authn/sso/oidc/method.go` `Begin`、`Answer`、`exchange`；`pkg/authn/sso/oidc/cache.go` `providerCache` `get`、`drop` |
 | `authn.sso.saml`：已停用、行不存在、协议与路径不符的提供方在发起路径与 SP 发起的回跳上答 `login-failed`，读提供方行失败答 503 | 已实现 | `pkg/authn/sso/saml/method.go` `Begin`、`Answer`；`pkg/authn/sso/saml/reject.go` `reject`、`stepUnavailable` |
-| `authn.sso.saml`：读提供方行失败时按故障记 `Warn` | 未实现 | — |
-| `authn.sso.oidc`：已停用、行不存在、协议与路径不符的提供方在发起与回调路径上答 `login-failed`，不按不可用处置 | 未实现 | — |
+| `authn.sso.saml`：读提供方行失败时按故障记 `Warn` | 已实现 | `pkg/authn/sso/saml/method.go` `Begin`、`Answer`；`pkg/authn/sso/saml/metadata.go` `serveMetadata`；`pkg/authn/sso/saml/reject.go` `warnProviderRead`；`method_test.go` `TestBeginLogsAProviderReadError`、`TestAnswerLogsAProviderReadError`；`metadata_test.go` `TestTheMetadataRouteLogsTheRegisterFailure` |
+| `authn.sso.oidc`：已停用、行不存在、协议与路径不符的提供方在发起与回调路径上答 `login-failed`，不按不可用处置 | 已实现 | `pkg/authn/sso/oidc/method.go` `Begin`、`Answer`、`reject`；`method_test.go` `TestBeginRefusesAnUnusableProvider`、`TestAnswerRefusesAnUnusableProvider`、`TestAnUnreadableProviderIsAnOutage`；`review_test.go` `TestProtocolMismatchIsRefused` |
 | 企业登录方式的启用开关：`authn.sso.saml.enabled`、`authn.sso.oidc.enabled` | 已实现 | `pkg/authn/sso/saml/saml.go` `prepare`；`pkg/authn/sso/saml/config.go` `readEnabled`；`pkg/authn/sso/oidc/oidc.go` `prepare`；`pkg/authn/sso/oidc/config.go` `readEnabled` |
 | `authn.idp.changed` 的发布与缓存失效订阅 | 已实现 | `pkg/authn/sso/providers.go` `publishChange`、`events.go`；`pkg/authn/sso/oidc/subscribe.go` `subscribe`、`onIDPChanged`；`pkg/authn/sso/saml/events.go` `subscribe`、`onIDPChanged`、`spCache.flush` |
 | 指标 `authn.sso.assertions` 与审计动作 `authn.sso.reject` 的写入点 | 已实现 | `pkg/authn/sso/saml/reject.go` `newMeters`、`actionSSOReject`；`pkg/authn/sso/oidc/metrics.go` `assertionsName`；`pkg/authn/sso/oidc/method.go` `reject`、`logRefusal`、`actionReject` |
