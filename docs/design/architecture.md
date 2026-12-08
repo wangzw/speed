@@ -471,7 +471,7 @@ speed 不引入进程边界。宿主是单一进程，注册表与全部模块�
 | [i18n](modules/design-i18n.md) | 已实现 |
 | [jobs](modules/jobs/design-jobs.md) | 部分实现 |
 | [notification](modules/notification/design-notification.md) | 已实现 |
-| [objectstore](modules/design-objectstore.md) | 已实现 |
+| [objectstore](modules/design-objectstore.md) | 部分实现 |
 | [feature](modules/design-feature.md) | 已实现 |
 | [ops](modules/design-ops.md) | 已实现 |
 | [mcp](modules/design-mcp.md) | 已实现 |
