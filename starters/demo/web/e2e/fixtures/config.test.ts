@@ -218,6 +218,7 @@ describe('the e2e configuration', () => {
       authorizeProvider: { rootCAFile: caFile },
       seedProgrammaticUser: true,
     })
+    // The workload block keeps the same pair at its own defaults; only the authorize block moves.
     expect(body).not.toContain(
       '          - http://127.0.0.1/callback\n    allow-loopback: false\n    root-ca-file: ""',
     )

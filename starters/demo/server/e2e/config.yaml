@@ -197,6 +197,12 @@ demo:
   workload:
     bindings: []
 
+mcp:
+  servers:
+    agent:
+      endpoint: mcp
+      path: /mcp/agent
+
 jobs:
   scheduler:
     tick: 2s
