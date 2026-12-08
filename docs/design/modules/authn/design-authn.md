@@ -786,7 +786,7 @@ type Provisioner interface {
 | 测试构造口 `authntest` | 已实现 | `pkg/authn/authntest`；`pkg/authn/deps_test.go`；`pkg/authn/gate/exitcheck_parity_test.go` `TestAuthntestAndTheExitCheckAgreeOnEveryShapeAndBound` |
 | 挂路由口 `authn.mount` 与 `mount.Mounter` | 已实现 | `pkg/authn/mount/mount.go` `Module`；`pkg/authn/internal/mount/mount.go` `Mounter`；`pkg/authn/internal/mount/mounttest/mounttest.go` |
 | 账户存储 `authn.account` | 部分实现 | `pkg/authn/account/account.go` `Module` |
-| 登录会话 `authn.session` | 部分实现 | `pkg/authn/session/session.go` `Module`；会话记下的客户端未实现 |
+| 登录会话 `authn.session` | 已实现 | `pkg/authn/session/session.go` `Module` |
 | 访问令牌、刷新令牌与服务账户 `authn.token` | 部分实现 | `pkg/authn/token` 的 `Module`；配置、迁移、路由、清扫与事件订阅俱在 |
 | 授权码 `authn.authorize`：登记客户端、自述客户端、授权端点、同意接口、授权码 grant 与两份元数据 | 已实现 | `pkg/authn/authorize` 的 `Module`、`clients.go`、`cimd.go`、`endpoint.go`、`consent.go`、`grant.go`、`metadata.go` |
 | 客户端元数据文档与授权服务器、受保护资源元数据 | 已实现 | `pkg/authn/authorize/cimd.go`、`metadata.go`、`config.go`（`allow-loopback`、`root-ca-file`） |
