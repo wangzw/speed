@@ -64,7 +64,7 @@ import { useAdminInvitationLink } from './internal/invitation-link.js'
 import { RefreshButton } from '@speed/ui-kit'
 import { ADMIN_UI_NAMESPACE } from './resources.js'
 import { useAdminSession } from './internal/session.js'
-import { TenantScope, tenantFromLocation } from './internal/tenant-scope.js'
+import { TenantScope, useTenantUrlSeed } from './internal/tenant-scope.js'
 import { useAdminUiTranslation } from './internal/translation.js'
 import {
   pageRefreshRead,
@@ -145,8 +145,9 @@ export function InvitationsPage({
   const roleMenu = useInertSelectMenu()
   const statusFilterMenu = useInertSelectMenu()
 
+  const urlSeed = useTenantUrlSeed(defaultTenant)
   const [innerTenant, setInnerTenant] = useState(
-    () => defaultTenant ?? tenantFromLocation(),
+    () => defaultTenant ?? urlSeed.tenant,
   )
   const tenant = controlledTenant ?? innerTenant
   const tenantControlled = controlledTenant !== undefined
@@ -946,6 +947,9 @@ export function InvitationsPage({
           <TenantScope
             value={tenant}
             onSelect={changeTenant}
+            seed={urlSeed.tenant}
+            seedPending={urlSeed.pending}
+            onSeedCleared={() => setInnerTenant('')}
             disabled={invitationFeedback.pending || membersFeedback.pending}
             trailing={
               <RefreshButton

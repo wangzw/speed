@@ -295,6 +295,48 @@ describe('SsoPage', () => {
     }
   })
 
+  it('treats a query-string tenant the roster lists as deleted as no selection', async () => {
+    window.history.replaceState({}, '', '/admin/sso?tenant=gone')
+    try {
+      const user = userEvent.setup()
+      const operations = withProviders({
+        listTenants: () =>
+          Promise.resolve([
+            tenantFixture({ name: 'gone', display_name: 'Gone', status: 'deleted' }),
+            TENANT,
+          ]),
+      })
+      renderWithProviders(<SsoPage />, { operations })
+      expect(await screen.findByText(zhCN.sso.needTenant.title)).toBeInTheDocument()
+      const selector = screen.getByLabelText(zhCN.common.tenant)
+      expect(selector).not.toHaveTextContent(/gone/i)
+      await user.click(selector)
+      expect(
+        await screen.findByRole('option', { name: zhCN.common.tenantNone }),
+      ).toHaveAttribute('aria-selected', 'true')
+      expect(screen.queryByRole('option', { name: /gone/i })).toBeNull()
+    } finally {
+      window.history.replaceState({}, '', '/')
+    }
+  })
+
+  it('keeps a defaultTenant the roster lists as deleted', async () => {
+    const operations = withProviders({
+      listTenants: () =>
+        Promise.resolve([
+          tenantFixture({ name: 'gone', display_name: 'Gone', status: 'deleted' }),
+        ]),
+    })
+    renderWithProviders(<SsoPage defaultTenant="gone" />, { operations })
+    await waitForCondition(() => {
+      expect(screen.queryByText(zhCN.common.tenantLoading)).toBeNull()
+    })
+    expect(screen.queryByText(zhCN.sso.needTenant.title)).toBeNull()
+    const selector = screen.getByLabelText(zhCN.common.tenant)
+    expect(selector).toHaveTextContent('gone')
+    expect(selector).not.toHaveTextContent('Gone')
+  })
+
   it('lists the tenant providers', async () => {
     const user = userEvent.setup()
     const operations = withProviders()

@@ -247,7 +247,14 @@ pages also takes optional `tenant` (controlled: supplied locks the value
 and hides the selector), `defaultTenant` (initial value, winning over the
 URL) and `onTenantChange` (reported on every change); when neither
 `tenant` nor `defaultTenant` is supplied, the URL seeds the initial
-value, whether or not `onTenantChange` is given.
+value, whether or not `onTenantChange` is given. A name the roster lists as
+deleted counts as no selection: the selector offers no deleted tenant, and
+a seed naming one is cleared once the roster first settles. A tenant
+supplied through `defaultTenant` (which wins over the URL) or through a
+controlled `tenant` (which locks the value and hides the selector) is kept
+as given and is not cleared this way. `onTenantChange` reports each
+re-selection made in the selector; clearing a deleted seed is not a
+re-selection and is not reported.
 
 The navigation is a flat single column by default -- one entry per
 labelled declaration, in declaration order. Pass `navGroups` (the

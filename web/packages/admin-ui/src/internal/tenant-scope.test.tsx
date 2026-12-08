@@ -5,6 +5,7 @@ import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { TenantScope } from './tenant-scope.js'
 import { renderWithProviders } from '../../test-utils/render.js'
+import { useAdminOperations } from '../operations.js'
 import {
   createAdminOperations,
   makeAdminBackend,
@@ -19,6 +20,28 @@ const TENANT_LABEL = zhCN.common.tenant
 function Scope({ initial = '' }: { readonly initial?: string }) {
   const [tenant, setTenant] = useState(initial)
   return <TenantScope value={tenant} onSelect={setTenant} />
+}
+
+function SeededScope({ seed }: { readonly seed: string }) {
+  const [tenant, setTenant] = useState(seed)
+  return (
+    <TenantScope
+      value={tenant}
+      onSelect={setTenant}
+      seed={seed}
+      onSeedCleared={() => setTenant('')}
+    />
+  )
+}
+
+function RosterReload() {
+  const operations = useAdminOperations()
+  const tenants = operations.useTenants()
+  return (
+    <button type="button" onClick={() => void tenants.refetch()}>
+      reload roster
+    </button>
+  )
 }
 
 describe('TenantScope', () => {
@@ -62,6 +85,181 @@ describe('TenantScope', () => {
     await user.click(screen.getByLabelText(TENANT_LABEL))
     expect(await screen.findByRole('option', { name: 'Acme' })).toBeInTheDocument()
     expect(container).toHaveAttribute('inert')
+  })
+
+  it('leaves a deleted tenant out of the options', async () => {
+    const user = userEvent.setup()
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenants: () =>
+          Promise.resolve([
+            tenantFixture({ name: 'acme', display_name: 'Acme', status: 'active' }),
+            tenantFixture({ name: 'halted', display_name: 'Halted', status: 'disabled' }),
+            tenantFixture({ name: 'gone', display_name: 'Gone', status: 'deleted' }),
+          ]),
+      }),
+    )
+    renderWithProviders(<Scope />, { operations })
+    await waitForCondition(() => {
+      expect(screen.queryByText(zhCN.common.tenantLoading)).toBeNull()
+    })
+    await user.click(screen.getByLabelText(TENANT_LABEL))
+    expect(await screen.findByRole('option', { name: 'Acme' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Halted' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'Gone' })).toBeNull()
+  })
+
+  it('clears a tenant seeded from the URL once the roster lists it as deleted', async () => {
+    const user = userEvent.setup()
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenants: () =>
+          Promise.resolve([
+            tenantFixture({ name: 'acme', display_name: 'Acme', status: 'active' }),
+            tenantFixture({ name: 'gone', display_name: 'Gone', status: 'deleted' }),
+          ]),
+      }),
+    )
+    renderWithProviders(<SeededScope seed="gone" />, { operations })
+    await waitForCondition(() => {
+      expect(screen.getByLabelText(TENANT_LABEL)).not.toHaveTextContent('gone')
+    })
+    const selector = screen.getByLabelText(TENANT_LABEL)
+    expect(selector).not.toHaveTextContent('Gone')
+    await user.click(selector)
+    expect(
+      await screen.findByRole('option', { name: zhCN.common.tenantNone }),
+    ).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByRole('option', { name: /gone/i })).toBeNull()
+  })
+
+  it('keeps a seed the roster does not list shown', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({ listTenants: () => Promise.resolve([TENANT]) }),
+    )
+    renderWithProviders(<SeededScope seed="ghost" />, { operations })
+    await waitForCondition(() => {
+      expect(screen.queryByText(zhCN.common.tenantLoading)).toBeNull()
+    })
+    expect(screen.getByLabelText(TENANT_LABEL)).toHaveTextContent('ghost')
+  })
+
+  it('keeps a seed while the roster read is pending', () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenants: () => new Promise<readonly AdminTenant[]>(() => undefined),
+      }),
+    )
+    renderWithProviders(<SeededScope seed="gone" />, { operations })
+    expect(screen.getByLabelText(TENANT_LABEL)).toHaveTextContent('gone')
+  })
+
+  it('keeps a seed the roster answers 403 for', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenants: () =>
+          Promise.reject({ status: 403, code: 'client.http.403' }),
+      }),
+    )
+    renderWithProviders(<SeededScope seed="gone" />, { operations })
+    expect(
+      await screen.findByText(zhCN.common.tenantForbidden),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText(TENANT_LABEL)).toHaveTextContent('gone')
+  })
+
+  it('keeps a seed when the roster read fails', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({ listTenants: () => Promise.reject(new Error('boom')) }),
+    )
+    renderWithProviders(<SeededScope seed="gone" />, { operations })
+    expect(
+      await screen.findByText(zhCN.common.tenantLoadFailed),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText(TENANT_LABEL)).toHaveTextContent('gone')
+  })
+
+  it('keeps a seed when the roster is empty', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({ listTenants: () => Promise.resolve([]) }),
+    )
+    renderWithProviders(<SeededScope seed="gone" />, { operations })
+    expect(await screen.findByText(zhCN.common.tenantEmpty)).toBeInTheDocument()
+    expect(screen.getByLabelText(TENANT_LABEL)).toHaveTextContent('gone')
+  })
+
+  it('keeps a seed the roster lists as disabled', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenants: () =>
+          Promise.resolve([
+            tenantFixture({ name: 'gone', display_name: 'Gone', status: 'disabled' }),
+          ]),
+      }),
+    )
+    renderWithProviders(<SeededScope seed="gone" />, { operations })
+    await waitForCondition(() => {
+      expect(screen.queryByText(zhCN.common.tenantLoading)).toBeNull()
+    })
+    expect(screen.getByLabelText(TENANT_LABEL)).toHaveTextContent('Gone')
+  })
+
+  it('does not clear a seed again when a later roster read lists it as deleted', async () => {
+    const user = userEvent.setup()
+    const listTenants = vi
+      .fn()
+      .mockResolvedValueOnce([TENANT])
+      .mockResolvedValue([
+        tenantFixture({ name: 'acme', display_name: 'Acme', status: 'deleted' }),
+      ])
+    const operations = createAdminOperations(makeAdminBackend({ listTenants }))
+    renderWithProviders(
+      <>
+        <SeededScope seed="acme" />
+        <RosterReload />
+      </>,
+      { operations },
+    )
+    await waitForCondition(() => {
+      expect(screen.queryByText(zhCN.common.tenantLoading)).toBeNull()
+    })
+    await user.click(screen.getByRole('button', { name: 'reload roster' }))
+    await waitForCondition(() => {
+      expect(screen.getByLabelText(TENANT_LABEL)).toHaveTextContent('acme')
+    })
+  })
+
+  it('does not clear a re-selected seed when a later roster read lists it as deleted', async () => {
+    const user = userEvent.setup()
+    const listTenants = vi
+      .fn()
+      .mockResolvedValueOnce([
+        TENANT,
+        tenantFixture({ name: 'beta', display_name: 'Beta', status: 'active' }),
+      ])
+      .mockResolvedValue([
+        tenantFixture({ name: 'acme', display_name: 'Acme', status: 'deleted' }),
+        tenantFixture({ name: 'beta', display_name: 'Beta', status: 'active' }),
+      ])
+    const operations = createAdminOperations(makeAdminBackend({ listTenants }))
+    renderWithProviders(
+      <>
+        <SeededScope seed="acme" />
+        <RosterReload />
+      </>,
+      { operations },
+    )
+    await waitForCondition(() => {
+      expect(screen.queryByText(zhCN.common.tenantLoading)).toBeNull()
+    })
+    await user.click(screen.getByLabelText(TENANT_LABEL))
+    await user.click(await screen.findByRole('option', { name: 'Beta' }))
+    await user.click(screen.getByLabelText(TENANT_LABEL))
+    await user.click(await screen.findByRole('option', { name: 'Acme' }))
+    await user.click(screen.getByRole('button', { name: 'reload roster' }))
+    await waitForCondition(() => {
+      expect(screen.getByLabelText(TENANT_LABEL)).toHaveTextContent('acme')
+    })
   })
 
   it('says a 403 refused the roster and offers no retry', async () => {

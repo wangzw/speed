@@ -43,7 +43,7 @@ import {
   permissionGroupKey,
   permissionGroupOf,
 } from './internal/roles/PermissionName.js'
-import { TenantScope, tenantFromLocation } from './internal/tenant-scope.js'
+import { TenantScope, useTenantUrlSeed } from './internal/tenant-scope.js'
 import { useAdminUiTranslation } from './internal/translation.js'
 import {
   pageRefreshRead,
@@ -281,8 +281,9 @@ function PermissionsPageBody({
   const { t } = useAdminUiTranslation()
   const grantMenu = useInertSelectMenu()
 
+  const urlSeed = useTenantUrlSeed(defaultTenant)
   const [innerTenant, setInnerTenant] = useState(
-    () => defaultTenant ?? tenantFromLocation(),
+    () => defaultTenant ?? urlSeed.tenant,
   )
   const tenant = controlledTenant ?? innerTenant
   const tenantControlled = controlledTenant !== undefined
@@ -1184,6 +1185,9 @@ function PermissionsPageBody({
           <TenantScope
             value={tenant}
             onSelect={changeTenant}
+            seed={urlSeed.tenant}
+            seedPending={urlSeed.pending}
+            onSeedCleared={() => setInnerTenant('')}
             disabled={anyPending}
             trailing={
               <RefreshButton

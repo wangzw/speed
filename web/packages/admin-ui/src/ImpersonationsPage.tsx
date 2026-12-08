@@ -49,7 +49,7 @@ import { useAdminImpersonationStarting } from './internal/impersonation-starting
 import { useAdminSession } from './internal/session.js'
 import { StepUpChallenge } from './internal/step-up-challenge.js'
 import { ADMIN_UI_NAMESPACE } from './resources.js'
-import { TenantScope, tenantFromLocation } from './internal/tenant-scope.js'
+import { TenantScope, useTenantUrlSeed } from './internal/tenant-scope.js'
 import { useAdminUiTranslation } from './internal/translation.js'
 import { WriteFeedbackRegion } from './internal/write-feedback.js'
 import { useSectionHeadingFocus } from './internal/section-heading-focus.js'
@@ -153,8 +153,9 @@ export function ImpersonationsPage({
   const formatTime = useFormatInstant()
   const queryClient = useQueryClient()
 
+  const urlSeed = useTenantUrlSeed(defaultTenant)
   const [innerTenant, setInnerTenant] = useState(
-    () => defaultTenant ?? tenantFromLocation(),
+    () => defaultTenant ?? urlSeed.tenant,
   )
   const tenant = controlledTenant ?? innerTenant
   const tenantControlled = controlledTenant !== undefined
@@ -518,6 +519,9 @@ export function ImpersonationsPage({
                   setInnerTenant(next)
                   onTenantChange?.(next)
                 }}
+                seed={urlSeed.tenant}
+                seedPending={urlSeed.pending}
+                onSeedCleared={() => setInnerTenant('')}
                 disabled={currentFeedback.pending || recordsFeedback.pending}
               />
             </SectionCard>

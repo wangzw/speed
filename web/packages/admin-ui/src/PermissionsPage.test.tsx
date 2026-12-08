@@ -438,6 +438,101 @@ describe('PermissionsPage', () => {
     }
   })
 
+  it('treats a query-string tenant the roster lists as deleted as no selection', async () => {
+    window.history.replaceState({}, '', '/admin/permissions?tenant=gone')
+    try {
+      const user = userEvent.setup()
+      const onTenantChange = vi.fn()
+      const operations = withAuthz({
+        listTenants: () =>
+          Promise.resolve([
+            tenantFixture({ name: 'gone', display_name: 'Gone', status: 'deleted' }),
+            TENANT,
+          ]),
+      })
+      renderWithProviders(<PermissionsPage onTenantChange={onTenantChange} />, {
+        operations,
+      })
+      expect(
+        await screen.findByText(zhCN.permissions.needTenant.title),
+      ).toBeInTheDocument()
+      expect(onTenantChange).not.toHaveBeenCalled()
+      const selector = screen.getByLabelText(zhCN.common.tenant)
+      expect(selector).not.toHaveTextContent(/gone/i)
+      await user.click(selector)
+      expect(
+        await screen.findByRole('option', { name: zhCN.common.tenantNone }),
+      ).toHaveAttribute('aria-selected', 'true')
+      expect(screen.queryByRole('option', { name: /gone/i })).toBeNull()
+    } finally {
+      window.history.replaceState({}, '', '/')
+    }
+  })
+
+  it('allows a re-selection after a deleted seed clears', async () => {
+    window.history.replaceState({}, '', '/admin/permissions?tenant=gone')
+    try {
+      const user = userEvent.setup()
+      const operations = withAuthz({
+        listTenants: () =>
+          Promise.resolve([
+            tenantFixture({ name: 'gone', display_name: 'Gone', status: 'deleted' }),
+            TENANT,
+          ]),
+      })
+      renderWithProviders(<PermissionsPage />, { operations })
+      expect(
+        await screen.findByText(zhCN.permissions.needTenant.title),
+      ).toBeInTheDocument()
+      await user.click(screen.getByLabelText(zhCN.common.tenant))
+      await user.click(await screen.findByRole('option', { name: 'Acme' }))
+      await waitForCondition(() => {
+        expect(screen.queryByText(zhCN.permissions.needTenant.title)).toBeNull()
+      })
+      expect(screen.getByLabelText(zhCN.common.tenant)).toHaveTextContent('Acme')
+    } finally {
+      window.history.replaceState({}, '', '/')
+    }
+  })
+
+  it('keeps a defaultTenant the roster lists as deleted', async () => {
+    const operations = withAuthz({
+      listTenants: () =>
+        Promise.resolve([
+          tenantFixture({ name: 'gone', display_name: 'Gone', status: 'deleted' }),
+        ]),
+      listRoles: () => Promise.resolve([role()]),
+    })
+    renderWithProviders(<PermissionsPage defaultTenant="gone" />, { operations })
+    expect(await screen.findByText('editor')).toBeInTheDocument()
+    expect(screen.queryByText(zhCN.permissions.needTenant.title)).toBeNull()
+    const selector = screen.getByLabelText(zhCN.common.tenant)
+    expect(selector).toHaveTextContent('gone')
+    expect(selector).not.toHaveTextContent('Gone')
+  })
+
+  it('keeps a defaultTenant that names the same deleted tenant as the URL', async () => {
+    window.history.replaceState({}, '', '/admin/permissions?tenant=gone')
+    try {
+      const operations = withAuthz({
+        listTenants: () =>
+          Promise.resolve([
+            tenantFixture({ name: 'gone', display_name: 'Gone', status: 'deleted' }),
+          ]),
+      })
+      renderWithProviders(<PermissionsPage defaultTenant="gone" />, {
+        operations,
+      })
+      await waitForCondition(() => {
+        expect(screen.queryByText(zhCN.common.tenantLoading)).toBeNull()
+      })
+      expect(screen.queryByText(zhCN.permissions.needTenant.title)).toBeNull()
+      expect(screen.getByLabelText(zhCN.common.tenant)).toHaveTextContent('gone')
+    } finally {
+      window.history.replaceState({}, '', '/')
+    }
+  })
+
   it('locks the scope to a controlled tenant and hides the selector', async () => {
     window.history.replaceState({}, '', '/admin/permissions?tenant=globex')
     try {

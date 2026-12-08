@@ -823,7 +823,7 @@ graph TD
 | 审计查询页（筛选、游标分页、操作者可读身份） | 已实现 | `web/packages/admin-ui/src/AuditPage.tsx` `AuditPage`；`web/packages/admin-ui/src/routes.tsx` `auditAdminRoutes` |
 | 审计查询页的导出控件（按已应用的筛选下载 NDJSON 文件） | 已实现 | `web/packages/admin-ui/src/AuditPage.tsx` `AuditPage`、`startExport`；`web/packages/admin-ui/src/operations.tsx` `exportAuditRecords`；`web/packages/admin-ui/src/internal/export-file.ts` `exportFileName`、`saveBlob`；`web/packages/admin-ui/src/locales/zh-CN.json`、`en-US.json` |
 | 按租户寻址页面的租户选择器 | 已实现 | `web/packages/admin-ui/src/internal/tenant-scope.tsx` `TenantScope` |
-| 租户选择器不列已删除的租户，`tenant` 查询参数点名已删除的租户视同未选 | 未实现 | — |
+| 租户选择器不列已删除的租户，`tenant` 查询参数点名已删除的租户视同未选 | 已实现 | `web/packages/admin-ui/src/internal/tenant-scope.tsx` `TenantScope`、`useTenantUrlSeed`；测试 `tenant-scope.test.tsx`、`InvitationsPage.test.tsx`、`PermissionsPage.test.tsx`、`SsoPage.test.tsx`、`ImpersonationsPage.test.tsx` |
 | 账户选择器（按显示名或登录标识检索，交出账户 id） | 已实现 | `web/packages/admin-ui/src/internal/account-selector.tsx` `AccountSelector` |
 | 账户的创建、改动、状态变更、MFA 要求、口令重置、标识新增、服务密钥新建 | 已实现 | `web/packages/admin-ui/src/AccountsPage.tsx` `AccountCreateForm`、`AccountDetailWrites`；`web/packages/admin-ui/src/operations.tsx` `useCreateAccount`、`usePatchAccount`、`useSetAccountStatus`、`useSetMFARequired`、`useResetPassword`、`useAddIdentifier`、`useCreateSecret` |
 | SSO 提供方的创建与改动、域名的认领、验证、移除与重新验证 | 已实现 | `web/packages/admin-ui/src/SsoPage.tsx` `SsoProviderWriteForm`、`ClaimTokenNotice`；`web/packages/admin-ui/src/operations.tsx` `useCreateSsoProvider`、`useUpdateSsoProvider`、`useClaimSsoDomain`、`useVerifySsoDomain`、`useRemoveSsoDomain`、`useReverifySsoDomains` |

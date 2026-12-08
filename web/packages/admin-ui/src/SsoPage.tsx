@@ -35,7 +35,7 @@ import { useAdminUiErrorText } from './internal/error-text.js'
 import { useAdminHasFeature } from './internal/features.js'
 import { ADMIN_UI_NAMESPACE } from './resources.js'
 import { useAdminSession } from './internal/session.js'
-import { TenantScope, tenantFromLocation } from './internal/tenant-scope.js'
+import { TenantScope, useTenantUrlSeed } from './internal/tenant-scope.js'
 import { useAdminUiTranslation } from './internal/translation.js'
 import {
   failureTextOf,
@@ -100,8 +100,9 @@ export function SsoPage({
   const editProviderMenu = useInertSelectMenu()
   const domainProviderMenu = useInertSelectMenu()
 
+  const urlSeed = useTenantUrlSeed(defaultTenant)
   const [innerTenant, setInnerTenant] = useState(
-    () => defaultTenant ?? tenantFromLocation(),
+    () => defaultTenant ?? urlSeed.tenant,
   )
   const tenant = controlledTenant ?? innerTenant
   const tenantControlled = controlledTenant !== undefined
@@ -406,6 +407,9 @@ export function SsoPage({
           <TenantScope
             value={tenant}
             onSelect={changeTenant}
+            seed={urlSeed.tenant}
+            seedPending={urlSeed.pending}
+            onSeedCleared={() => setInnerTenant('')}
             disabled={anyPending}
           />
         </SectionCard>

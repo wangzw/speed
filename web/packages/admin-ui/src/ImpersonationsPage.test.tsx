@@ -315,6 +315,52 @@ describe('ImpersonationsPage', () => {
     }
   })
 
+  it('treats a query-string tenant the roster lists as deleted as no selection', async () => {
+    window.history.replaceState({}, '', '/admin/impersonations?tenant=gone')
+    try {
+      const user = userEvent.setup()
+      const operations = withPage({
+        listTenants: () =>
+          Promise.resolve([
+            tenantFixture({ name: 'gone', display_name: 'Gone', status: 'deleted' }),
+            TENANT,
+          ]),
+      })
+      renderWithProviders(<ImpersonationsPage />, { operations })
+      expect(
+        await screen.findByText(zhCN.impersonations.needTenant.title),
+      ).toBeInTheDocument()
+      const selector = screen.getByLabelText(zhCN.common.tenant)
+      expect(selector).not.toHaveTextContent(/gone/i)
+      await user.click(selector)
+      expect(
+        await screen.findByRole('option', { name: zhCN.common.tenantNone }),
+      ).toHaveAttribute('aria-selected', 'true')
+      expect(screen.queryByRole('option', { name: /gone/i })).toBeNull()
+    } finally {
+      window.history.replaceState({}, '', '/')
+    }
+  })
+
+  it('keeps a defaultTenant the roster lists as deleted', async () => {
+    const operations = withPage({
+      listTenants: () =>
+        Promise.resolve([
+          tenantFixture({ name: 'gone', display_name: 'Gone', status: 'deleted' }),
+        ]),
+    })
+    renderWithProviders(<ImpersonationsPage defaultTenant="gone" />, {
+      operations,
+    })
+    await waitForCondition(() => {
+      expect(screen.queryByText(zhCN.common.tenantLoading)).toBeNull()
+    })
+    expect(screen.queryByText(zhCN.impersonations.needTenant.title)).toBeNull()
+    const selector = screen.getByLabelText(zhCN.common.tenant)
+    expect(selector).toHaveTextContent('gone')
+    expect(selector).not.toHaveTextContent('Gone')
+  })
+
   it('renders the empty state when there is no record', async () => {
     const user = userEvent.setup()
     const operations = withPage()
@@ -1269,6 +1315,62 @@ describe('ImpersonationsPage', () => {
     await waitForCondition(() => {
       expect(backend.ended).toHaveLength(1)
     })
+  })
+
+  it('does not re-judge the URL seed when the selector remounts after an impersonation', async () => {
+    window.history.replaceState({}, '', '/admin/impersonations?tenant=acme')
+    try {
+      let rosterDeleted = false
+      const caller = makeCallerSessionBackend()
+      bindRequestFn(caller.fn)
+      const user = userEvent.setup()
+      const { queryClient } = renderWithProviders(<ImpersonationsPage />, {
+        operations: withPage({
+          listTenants: () =>
+            Promise.resolve([
+              tenantFixture({
+                name: 'acme',
+                display_name: 'Acme',
+                status: rosterDeleted ? 'deleted' : 'active',
+              }),
+            ]),
+        }),
+      })
+
+      await waitForCondition(() => {
+        expect(screen.getByLabelText(zhCN.common.tenant)).toHaveTextContent(
+          'Acme',
+        )
+      })
+      await pickStartAccount(user, 'acc-9')
+      await user.click(
+        screen.getByRole('button', { name: zhCN.impersonations.start.submit }),
+      )
+      await screen.findByText(targetLine('Target One'))
+      expect(screen.queryByLabelText(zhCN.common.tenant)).toBeNull()
+
+      rosterDeleted = true
+      await act(async () => {
+        queryClient.removeQueries({
+          predicate: (query) => query.queryKey.includes('tenants'),
+        })
+      })
+      await user.click(
+        screen.getByRole('button', { name: zhCN.impersonations.current.end }),
+      )
+
+      await screen.findByLabelText(zhCN.common.tenant)
+      await waitForCondition(() => {
+        expect(screen.getByLabelText(zhCN.common.tenant)).toHaveTextContent(
+          'acme',
+        )
+      })
+      expect(
+        screen.queryByText(zhCN.impersonations.needTenant.title),
+      ).toBeNull()
+    } finally {
+      window.history.replaceState({}, '', '/')
+    }
   })
 
   it('treats the status read\'s bare 404 as a settled "not impersonating" answer', async () => {

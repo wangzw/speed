@@ -3,7 +3,8 @@
  * request argument, seeded by the `tenant` query parameter.
  */
 
-import type { ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import MenuItem from '@mui/material/MenuItem'
@@ -30,11 +31,37 @@ export function tenantFromLocation(): string {
     : tenantFromSearch(window.location.search)
 }
 
+export interface TenantUrlSeed {
+  /** The `tenant` query parameter's tenant, or '' when `defaultTenant` wins. */
+  readonly tenant: string
+  /** False once the seed has been judged; the page holds it across remounts. */
+  readonly pending: RefObject<boolean>
+}
+
+/** The URL-seeded tenant and the ref that marks the seed judged. */
+export function useTenantUrlSeed(defaultTenant: string | undefined): TenantUrlSeed {
+  const [tenant] = useState(() =>
+    defaultTenant === undefined ? tenantFromLocation() : '',
+  )
+  const pending = useRef(tenant !== '')
+  return { tenant, pending }
+}
+
 export interface TenantScopeProps {
   /** The chosen tenant name, or '' when none is chosen. */
   readonly value: string
   /** Reports the chosen tenant name ('' clears the selection). */
   readonly onSelect: (tenant: string) => void
+  /**
+   * The tenant the page seeded from the URL ('' when none). Once the roster
+   * first settles listing it as deleted, it is cleared through
+   * `onSeedCleared`.
+   */
+  readonly seed?: string
+  /** The seed's pending flag; the page holds it so a remount does not re-judge. */
+  readonly seedPending?: RefObject<boolean>
+  /** Clears a URL-seeded tenant the roster first settled listing as deleted. */
+  readonly onSeedCleared?: () => void
   /**
    * Whether the selector is disabled. It stays natively disabled while a
    * write into any scope the chosen tenant addresses is in flight; the
@@ -49,6 +76,9 @@ export interface TenantScopeProps {
 export function TenantScope({
   value,
   onSelect,
+  seed,
+  seedPending,
+  onSeedCleared,
   disabled = false,
   trailing,
 }: TenantScopeProps) {
@@ -56,16 +86,39 @@ export function TenantScope({
   const operations = useAdminOperations()
   const tenantMenu = useInertSelectMenu()
   const tenants = operations.useTenants()
-  const options = tenants.data ?? []
+  const roster = tenants.data
+  const options =
+    roster === undefined
+      ? []
+      : roster.filter((tenant) => tenant.status !== 'deleted')
   // A value seeded from the query string shows before the roster read
   // settles (and stays shown if the roster does not list it).
   const listed = options.some((tenant) => tenant.name === value)
+  // value === seed: no re-selection has replaced the seed.
+  const seedJudged = seed !== undefined && seed !== '' && value === seed
+  const localSeedPending = useRef(seed !== undefined && seed !== '')
+  const seedPendingRef = seedPending ?? localSeedPending
+
+  useEffect(() => {
+    if (!seedPendingRef.current || roster === undefined) {
+      return
+    }
+    seedPendingRef.current = false
+    const seededDeleted =
+      seedJudged &&
+      roster.some(
+        (tenant) => tenant.name === seed && tenant.status === 'deleted',
+      )
+    if (seededDeleted) {
+      onSeedCleared?.()
+    }
+  }, [seedPendingRef, roster, seed, seedJudged, onSeedCleared])
 
   const loading = tenants.isPending
   const forbidden = isForbidden(tenants.error)
   const failed =
     !loading && !forbidden && tenants.error !== null && tenants.error !== undefined
-  const empty = tenants.data !== undefined && tenants.data.length === 0
+  const empty = roster !== undefined && roster.length === 0
 
   let helperText: ReactNode
   if (loading) {
@@ -99,7 +152,10 @@ export function TenantScope({
       value={value}
       disabled={disabled || loading}
       helperText={helperText}
-      onChange={(event) => onSelect(event.target.value)}
+      onChange={(event) => {
+        seedPendingRef.current = false
+        onSelect(event.target.value)
+      }}
       sx={{ minWidth: trailing === undefined ? 240 : 0 }}
     >
       <MenuItem value="">{t('common.tenantNone')}</MenuItem>
