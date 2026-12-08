@@ -243,7 +243,7 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | `ErrPasswordPolicy`、`ErrInvalidIdentifier`（邮箱或手机） | 口令不合策略（过短、超长、等于本人标识、低于 OWASP 下限、与当前口令相同，[REF-owasp-password-storage](../../../references.md)）；邮箱或手机的规范化失败 | 400 `bad-request` |
 | `ErrInvalidIdentifier`（用户名） | 用户名的规范化失败：格式不合、以 `static.` 起头或为 UUID 格式 | 400 `username-invalid` |
 | `ErrUsernameReserved` | 用户名落在保留用户名集合里（内置清单与 `authn.account.reserved-usernames` 的并集） | 400 `username-reserved` |
-| `ErrInvalidArgument` | 写入的值越过调用允许的域：属性集越界、显示名过长、`via` 不在 `Verification` 接受的形式内、`reason` 不在 `ReasonClass` 闭集 | 管理路由 400 `bad-request`；模块在自己写下的值（会话载荷的 `idp.*` 属性）上遇到它是自身的缺陷，503 |
+| `ErrInvalidArgument` | 写入的值越过调用允许的域：属性集越界、显示名过长、`via` 不在 `Verification` 接受的形式内、`reason` 不在 `ReasonClass` 闭集、声明的邮箱域无法规范化 | 管理路由 400 `bad-request`；模块在自己写下的值（会话载荷的 `idp.*` 属性）上遇到它是自身的缺陷，503 |
 | `ErrFactorLimit`、`ErrIdentifierRequired` | 某种因素已达 `max-per-kind`；账户没有用户名也没有选作登录方式的已验证邮箱而要设口令，或带口令凭据的账户删除最后一个被选作登录方式的已验证邮箱（`DELETE /auth/identifiers/:id`） | 409 `conflict`、409 `login-identifier-required` |
 | `ErrUsernameImmutable` | 用户名一经写入不可删除、不可更换，删除用户名标识被拒；账户整体删除不受此限（[ADR-authn-username-permanent](../../../adr/adr-authn-username-permanent.md)） | 409 `username-immutable` |
 | `ErrAccountUnavailable`、`ErrMethodDisabled` | 账户不可用：外部登录路径上账户停用，或要求状态、凭据行或标识行的写入发现它不满足；方法被 `disabled-methods` 关掉（口令方式不在可关闭集合内） | 外部登录 403 `account-unavailable`；匿名口令重置 403 `password-reset-unavailable`；403 `method-disabled` |
@@ -277,6 +277,8 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | `ErrEmailUncertain` | 邮箱验证码的发送结果不确定：载体调用失败的方式使其无法断定消息没有离开。自带的邮箱通道 `authn.emailcode` 把 `mail.ErrUncertain` 包成它；宿主自建的通道不发布分类，一律按不确定处理 | 不外露：与任何发送失败同答 503，成因只进日志；预算上它保留本次尝试占用的计数，只有能证明未发出的失败才退还 |
 | `ErrDomainClaimed`、`ErrAssertionReplay` | 域名已被另一个 IdP 验证过；SAML 断言标识已见过 | 409；登录失败，记 Warn 与指标 |
 | `ErrProviderNotFound` | 点名的身份提供方行不存在（`SSOProviders` 的 `Get`、`Secret`、`Tenant`、`Put` 的更新路径、`Delete`、`ClaimDomain` 如此报告），或 `Put` 的更新路径与 `ClaimDomain` 点名的提供方已释放 | 管理面 404：裸 404，不带本能力的 problem 码，与同表内 `ErrAccountNotFound`、`ErrNotImpersonating` 的处置一致 |
+| `ErrDomainClaimNotFound` | 提供方对点名的域没有声明（`SSOProviders` 的 `VerifyDomain` 如此报告），含已释放的提供方或声明，以及无法规范化的域 | 管理面裸 404，与 `ErrProviderNotFound` 的处置一致，不记 `Error` |
+| `ErrDomainVerificationFailed` | 域的验证查询 `_speed-authn.<域>` 解析成功，而没有一条记录持有 `speed-authn=<token>`；解析器答该名字或它的 TXT 数据不存在也算解析成功 | 409 `domain-verification-failed`，不记 `Error` |
 | `ErrUnavailable`、`ErrBusy` | kv、db、发送方、IdP 不可用（外部库错误由它包住）；口令派生的并发上限或内存预算已满，或自助注册派生的并发名额已满；注册验证状态读取失败 | 503；503 并带 `Retry-After: 1` |
 
 **403 只出现在 authn 自己的处理器里**，范围见“对调用方的承诺”。`ErrUnavailable` 只指外部依赖不可用这一类，不是全部运行期失败的总称：调用方要区分配置缺陷、被拒绝与后端故障，补救动作不同。
@@ -426,3 +428,4 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | 兑换的 kv 不可用方向：`temporarily_unavailable` | 已实现 | `pkg/authn/authorize/grant.go` `handleCodeGrant` |
 | 客户端元数据文档的方向：取不到、超时或不合规即客户端不成立，失败不缓存 | 已实现 | `pkg/authn/authorize/cimd.go` `chainedClients.lookup`、`metadataDocuments.lookup`；`endpoint.go` `handleAuthorizeStart` |
 | 签发方元数据的方向 | 未实现 | — |
+| 域声明的哨兵 `ErrDomainClaimNotFound`、`ErrDomainVerificationFailed` 与 409 `domain-verification-failed` 映射 | 已实现 | `pkg/authn/errors.go` `ErrDomainClaimNotFound`、`ErrDomainVerificationFailed`；`pkg/authn/internal/mount/problem.go` `CodeDomainVerificationFailed`；`pkg/authn/admin/pipeline.go` `(*product).answer`；`pkg/authn/sso/providers.go` `VerifyDomain`；`pkg/authn/sso/domain_answers_test.go` `TestVerifyDomainAnswersVerificationFailedForRecordsWithoutTheToken`、`TestVerifyDomainTreatsTheResolversNotFoundAnswerAsNoRecord` |

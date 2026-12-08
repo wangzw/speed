@@ -427,6 +427,8 @@ flowchart TD
 | `Decide` 返回 error 或 panic | 503 `urn:speed:authn:unavailable`（`ErrUnavailable`），成因只进日志，动作不执行 | 拒 |
 | 租户在路径、请求体与已存记录之间不一致 | 400，不询问 `Decider` | 拒 |
 | 对象不存在（`ErrAccountNotFound`、`ErrSessionNotFound` 及对应的提供方、冒充记录） | 404 | 拒 |
+| 验证的域在该提供方上没有声明（`ErrDomainClaimNotFound`） | 裸 404，与提供方不存在相同，不带问题码，不记 `Error` | 拒 |
+| 域的验证查询解析成功而没有一条记录持有该声明的令牌，解析器答该名字或它的 TXT 数据不存在也算（`ErrDomainVerificationFailed`） | 409 `domain-verification-failed`，域保持未验证，不记 `Error` | 拒 |
 | 管理员停用自己的成员关系 | 409 `cannot-suspend-self`（`ErrCannotSuspendSelf`），不写审计、不调成员存储 | 拒 |
 | `role` 筛选而装配没有成员角色读，或角色读失败 | 503 `urn:speed:authn:unavailable`（`ErrUnavailable`），不返回未过滤的一页 | 拒 |
 | 普通成员列表的角色读失败 | 列表照常 200，角色为空数组，记一行 `Warn` | 降级 |
@@ -512,6 +514,7 @@ flowchart TD
 | 管理面删除用户名标识答 409 `username-immutable`，最后一个登录名保护只约束邮箱 | 已实现 | `pkg/authn/admin/pipeline.go` `(*product).answer`（`authn.ErrUsernameImmutable` 映射到 `mount.CodeUsernameImmutable`）；`pkg/authn/account/admin.go` `(*product).RemoveIdentifier`、`loginNameCount`；`pkg/authn/admin/account.go` `handleIdentifierRemove` |
 | 会话组、因素与口令组、服务密钥组路由 | 已实现 | `pkg/authn/admin/session.go` `handleAccountSessions`、`handleRevokeAccountSessions`、`handleSessionRevoke`；`pkg/authn/admin/factor.go` `handleFactorList`、`handleMFARequired`、`handleMFAReset`、`handlePasswordReset`；`pkg/authn/admin/secret.go` `handleSecretList`、`handleSecretCreate`、`handleSecretRevoke`；`pkg/authn/admin/routes.go` `mountSessionRoutes`、`mountSecretRoutes` |
 | SSO 提供方组、元数据刷新与冒充记录组路由 | 已实现 | `pkg/authn/admin/sso.go` `handleProviderList`、`handleProviderCreate`、`handleProviderGet`、`handleProviderUpdate`、`handleProviderDelete`、`handleDomainClaim`、`handleDomainRemove`、`handleDomainVerify`、`handleReverifyDomains`、`handleMetadataRefresh`、`refresherFor`；`pkg/authn/admin/impersonation.go` `handleImpersonationList`、`handleImpersonationRevoke`；`pkg/authn/admin/routes.go` `mountSSORoutes`、`mountImpersonationRoutes` |
+| 域验证的应答：没有声明答裸 404，解析成功而无匹配记录答 409 `domain-verification-failed`，两者都不记 `Error` | 已实现 | `pkg/authn/admin/pipeline.go` `(*product).answer`；`pkg/authn/internal/mount/problem.go` `CodeDomainVerificationFailed`；`pkg/authn/sso/providers.go` `VerifyDomain`；`pkg/authn/admin/sso_domain_answers_test.go` `TestVerifyingADomainTheProviderHasNotClaimedAnswersNotFound`、`TestVerifyingWithoutAMatchingRecordAnswersDomainVerificationFailed` |
 | 守住性质的测试与装配测试 | 部分实现 | `pkg/authn/admin/admin_test.go` `TestDecisionFill`、`TestNoDeciderDeniesEveryRoute`、`TestTheMandatoryAuditLandsBeforeTheWrite`、`TestAStrengthShortfallIsAStepUp`、`TestTheImpersonationRecordGroup`；`pkg/authn/admin/assembly_test.go` `TestARealRegistryMountsTheManagementRoutes` |
 | 注册验证状态的门控 | 已实现 | `pkg/authn/admin/pipeline.go` `(*product).gateSignup`；`pkg/authn/admin/account.go`、`factor.go`、`membership.go`、`session.go`、`secret.go`、`sso.go`、`impersonation.go` 的各写处理器；`pkg/authn/admin/admin.go` `Module`、`product.verification` |
 | 根包的 import 白名单与网关闭包的禁止表 | 已实现 | `pkg/authn/deps_test.go` `TestTheRootPackageImportsOnlyWhatItMay`、`TestTheRootPackageClosureHoldsNoThirdPartyPackage` |

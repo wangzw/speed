@@ -99,10 +99,10 @@ type SSOProviders interface {
 | `Discover` | 只在“域已验证、未释放且提供方已启用”的行里找，规范化与失败应答的结构见“域所有权与发现”一节。 |
 | `Put` | 新建或更新。`secret` 为 `nil` 表示保持原值，非 `nil` 表示写入该值。校验 `Config`（写入时校验，未知键拒绝）；更新时 `Tenant` 不可变，与已存的不同即 `ErrInvalidConfig`；创建时 `Tenant` 取调用方给的值，管理面要求它与路径里的租户一致。`Provisioning` 无默认值，取值不在 `jit`、`preprovisioned` 之内即 `ErrInvalidConfig`。`username_strategy` 与 `username_claim` 按“即时开通的用户名”一节校验，不完整的组合即 `ErrInvalidConfig`。每次写入使 `version` 加一。 |
 | `Delete` | 删除提供方行及其域声明，在同一个事务里完成。 |
-| `ClaimDomain` | 为提供方声明一个邮箱域，写入一行未验证的声明并返回 `verifyToken`；该域已被另一个提供方验证且未释放时返回 `ErrDomainClaimed`。未验证的声明可以并存。声明本身不改变发现所依据的已生效状态，所以不发 `authn.idp.changed`（`change` 闭集里没有 `domain-added`）；验证命中时才发 `domain-verified`。提供方不存在或已释放返回 `ErrProviderNotFound`，不写任何行。 |
-| `VerifyDomain` | 查 `_speed-authn.<域>` 的 TXT 记录，内容为 `speed-authn=<token>`；命中则置 `verified_at`。该域已被另一个提供方验证且未释放，或并发验证败于唯一约束，返回 `ErrDomainClaimed`。失败不改状态。提供方已释放时按没有这条声明应答，不写任何行。 |
-| `RemoveDomain` | 移除一条域声明，已验证或未验证的都可以。 |
-| `ReverifyDomains` | 对该提供方全部已验证、未释放的域重查 TXT，查不到的域撤回验证（`verified_at` 置空）并发 `authn.idp.changed`，`change` 取 `domain-unverified`。不自动运行，由宿主调度或经管理面触发。 |
+| `ClaimDomain` | 为提供方声明一个邮箱域，写入一行未验证的声明并返回 `verifyToken`；该域已被另一个提供方验证且未释放时返回 `ErrDomainClaimed`。未验证的声明可以并存。声明本身不改变发现所依据的已生效状态，所以不发 `authn.idp.changed`（`change` 闭集里没有 `domain-added`）；验证命中时才发 `domain-verified`。提供方不存在或已释放返回 `ErrProviderNotFound`，域无法规范化返回与 `ErrInvalidArgument` 匹配的错误，两者都不写任何行。 |
+| `VerifyDomain` | 查 `_speed-authn.<域>` 的 TXT 记录，内容为 `speed-authn=<token>`；命中则置 `verified_at`。提供方对该域没有声明返回 `ErrDomainClaimNotFound`，已释放的提供方或声明、无法规范化的域同样按没有声明应答，不查 TXT。查询解析成功而没有一条记录持有 `speed-authn=<token>` 返回 `ErrDomainVerificationFailed`，解析器答该名字或它的 TXT 数据不存在也算解析成功；查询本身失败（超时、服务端错误）返回 `ErrUnavailable`。该域已被另一个提供方验证且未释放，或并发验证败于唯一约束，返回 `ErrDomainClaimed`。失败不改状态，不写任何行。 |
+| `RemoveDomain` | 移除一条域声明，已验证或未验证的都可以。提供方对该域没有声明，或域无法规范化，不移除任何行并返回 nil。 |
+| `ReverifyDomains` | 对该提供方全部已验证、未释放的域重查 TXT。解析成功而没有匹配记录的域撤回验证（`verified_at` 置空）并发 `authn.idp.changed`，`change` 取 `domain-unverified`；解析器答该名字或它的 TXT 数据不存在，按解析成功而没有匹配记录处理。查询本身失败（超时、服务端错误）的域保持已验证，调用以错误返回。不自动运行，由宿主调度或经管理面触发。 |
 
 `Put`、`Delete`、`ClaimDomain`、`VerifyDomain`、`RemoveDomain`、`ReverifyDomains` 是写入接口，只经 `authn.admin` 由 `Decider` 放行后作为 HTTP 路由对外提供（动作 `authn.idp.manage`，强制审计，见 [design-authn-admin](design-authn-admin.md)）；本模块自己不判定调用者有无权限。
 
@@ -301,7 +301,7 @@ sequenceDiagram
 stateDiagram-v2
     [*] --> 未验证 : ClaimDomain
     未验证 --> 已验证 : VerifyDomain 命中 TXT 且无他处已验证
-    已验证 --> 未验证 : ReverifyDomains 查不到 TXT
+    已验证 --> 未验证 : ReverifyDomains 解析成功而无匹配记录
     未验证 --> [*] : RemoveDomain 或清扫
     已验证 --> [*] : RemoveDomain 或 Delete
     未验证 --> [*] : Delete
@@ -443,7 +443,7 @@ CREATE INDEX authn_saml_assertions_expiry ON authn_saml_assertions (not_on_or_af
 |---|---|---|
 | 1 | `ClaimDomain` | 新增一行 `(domain, idp_id)`，`verify_token` 为随机值，`verified_at` 为空，`created_at` 写入；同一域的其他未验证声明可以并存。 |
 | 2 | 租户管理员把 `speed-authn=<token>` 写进 `_speed-authn.<域>` 的 TXT 记录后调 `VerifyDomain` | 解析命中即把该行 `verified_at` 置为当前时刻；已验证的域受全局唯一索引约束，另一个提供方并发验证同一个域会得到 `ErrDomainClaimed`。 |
-| 3 | 域名易主，`ReverifyDomains` 查不到 TXT | 只把 `verified_at` 置空，行保留，`created_at` 不变。 |
+| 3 | 域名易主，`ReverifyDomains` 的查询解析成功而没有匹配记录（解析器答该名字或它的 TXT 数据不存在也算） | 只把 `verified_at` 置空，行保留，`created_at` 不变。 |
 | 4 | 清扫协程 | 该行 `verified_at` 为空且 `created_at` 早于 7 天，被删除，域释放给别的提供方。 |
 
 复验撤回验证时固定了一条边界：撤回不改 `created_at`，所以撤回后的声明在下一轮清扫即被回收，不会长期占着未验证声明。
@@ -460,15 +460,15 @@ CREATE INDEX authn_saml_assertions_expiry ON authn_saml_assertions (not_on_or_af
 
 ### 域所有权与发现
 
-**域的规范化。** 邮箱的域取小写 ASCII 的 punycode（[REF-rfc3492](../../../references.md)）形式，规范化规则与标识的规范化同一套（[design-authn-account](design-authn-account.md)）；含非 ASCII 字符而无法规范化的域，发现请求以 400 `bad-request` 拒绝，声明写入同样拒绝。
+**域的规范化。** 邮箱的域取小写 ASCII 的 punycode（[REF-rfc3492](../../../references.md)）形式，规范化规则与标识的规范化同一套（[design-authn-account](design-authn-account.md)）；含非 ASCII 字符而无法规范化的域，发现请求以 400 `bad-request` 拒绝。无法规范化的域，`ClaimDomain` 以 `ErrInvalidArgument` 拒绝（管理面 400 `bad-request`），`VerifyDomain` 与 `RemoveDomain` 按没有这条声明处置。
 
-**声明与验证。** `ClaimDomain` 写一行未验证声明，生成随机 `verify_token`，由租户管理员写进 `_speed-authn.<域>` 的 TXT 记录，内容为 `speed-authn=<token>`。`VerifyDomain` 经 `net.Resolver.LookupTXT` 查该记录，超时 5 秒，命中则置 `verified_at`。解析器缺省是系统解析器，配置 `authn.sso.dns-resolver` 时改为该地址上的解析器；记录的内容与比对不随之改变。验证不要求 DNSSEC，解析器被投毒时验证可被骗过，写进非保证；验证失败不改状态。
+**声明与验证。** `ClaimDomain` 写一行未验证声明，生成随机 `verify_token`，由租户管理员写进 `_speed-authn.<域>` 的 TXT 记录，内容为 `speed-authn=<token>`。`VerifyDomain` 经 `net.Resolver.LookupTXT` 查该记录，超时 5 秒，命中则置 `verified_at`；解析成功而没有一条记录持有该令牌即 `ErrDomainVerificationFailed`，解析器答该名字或它的 TXT 数据不存在也算解析成功，查询本身失败（超时、服务端错误）是 `ErrUnavailable`。解析器缺省是系统解析器，配置 `authn.sso.dns-resolver` 时改为该地址上的解析器；记录的内容与比对不随之改变。验证不要求 DNSSEC，解析器被投毒时验证可被骗过，写进非保证；验证失败不改状态。
 
-**已释放的提供方不受理声明与验证。** `ClaimDomain` 读到的提供方已释放，即返回 `ErrProviderNotFound`；`VerifyDomain` 读声明时，已释放的提供方的声明按没有这条声明应答；两者都不写任何行。这两次读取只决定应答，与组织删除交错的调用由写入语句自己的条件挡住：`ClaimDomain` 写声明的语句与 `VerifyDomain` 置 `verified_at` 的语句都带所属提供方的 `released_at` 为空这一条件；`ClaimDomain` 的语句遇到这个提供方对同一个域已有的声明时，还带这条声明的 `released_at` 为空这一条件。一次调用在组织删除提交之前读过、在提交之后才写，这条语句不写任何行，应答同上。删除的事务提交之前就执行的写入语句怎样处置，见“并发与事务边界”。
+**已释放的提供方不受理声明与验证。** `ClaimDomain` 读到的提供方已释放，即返回 `ErrProviderNotFound`；`VerifyDomain` 读声明时，已释放的提供方的声明按没有这条声明应答（`ErrDomainClaimNotFound`）；两者都不写任何行。这两次读取只决定应答，与组织删除交错的调用由写入语句自己的条件挡住：`ClaimDomain` 写声明的语句与 `VerifyDomain` 置 `verified_at` 的语句都带所属提供方的 `released_at` 为空这一条件；`ClaimDomain` 的语句遇到这个提供方对同一个域已有的声明时，还带这条声明的 `released_at` 为空这一条件。一次调用在组织删除提交之前读过、在提交之后才写，这条语句不写任何行，应答同上。删除的事务提交之前就执行的写入语句怎样处置，见“并发与事务边界”。
 
 **已验证且未释放的域全局唯一**，由 `authn_idp_domains_verified` 唯一索引保证，所以并发地为同一个域验证两个提供方，败者得到 `ErrDomainClaimed`。未验证的声明可以并存，抢注占不了名额，久未验证的声明由清扫回收。
 
-**复验。** 已验证的域不做周期性复验：域名易主后旧认领继续有效，直到管理者移除或重验失败。`ReverifyDomains` 是重验的入口，对该提供方已验证且未释放的域重查 TXT；解析成功而没有匹配记录的域撤回验证，解析本身失败（超时、服务端错误）的域状态不变，调用以错误返回。它默认不自动运行，由宿主按需调度，或经管理面的 `reverify-domains` 路由触发，避免 `authn` 在后台无界地发 DNS 请求。
+**复验。** 已验证的域不做周期性复验：域名易主后旧认领继续有效，直到管理者移除或重验失败。`ReverifyDomains` 是重验的入口，对该提供方已验证且未释放的域重查 TXT；解析成功而没有匹配记录的域撤回验证，解析器答该名字或它的 TXT 数据不存在也算解析成功；解析本身失败（超时、服务端错误）的域状态不变，调用以错误返回。它默认不自动运行，由宿主按需调度，或经管理面的 `reverify-domains` 路由触发，避免 `authn` 在后台无界地发 DNS 请求。
 
 **发现。** `POST B/sso/discover {email}`（Open）取邮箱的域，在 `authn_idp_domains` 里只查已验证、未释放、且所属提供方已启用的行。应答再排除协议的登录方式在本次运行没有交付、或已被 `authn.login.disabled-methods` 在运行期关闭的提供方；交付了哪些协议，模块在 Init 阶段经 `ResolveAll[LoginMethod]` 得知。`Discover` 接口本身不按协议过滤，因为域归属判定也用它。运行期开关每次发现请求读一次，读在查询之前、不按提供方逐个读，读到的关闭集合与交付集合一起在内存里过滤，所以改值立即生效；开关读失败时发现答 503 `unavailable`，与域是否匹配无关，不回退成全部列出。邮箱的本地部分不被查询，所以不泄露账户存在性。应答恒为 `{"providers":[{id, name, protocol}]}`，无匹配时为空数组，匹配与否的应答结构与耗时一致。发现只返回“有哪些入口”，不决定登录。
 
@@ -603,7 +603,10 @@ SSO 不做单点登出：IdP 一侧的登出与停用都不终止 speed 的会�
 | 哨兵 | 产生处 | 含义 | 对外 |
 |---|---|---|---|
 | `ErrInvalidConfig` | `Put`、构造 | `config` 格式不合法、含未知键、`provisioning` 缺失、用户名策略与声明的组合不完整、更新时 `Tenant` 与已存的不同、`sign_requests` 为真而没有 SP 密钥 | 管理面 400，点名不合法之处；启动期启动失败 |
+| `ErrInvalidArgument` | `ClaimDomain` | 声明的域无法规范化 | 管理面 400 `bad-request` |
 | `ErrDomainClaimed` | `ClaimDomain`、`VerifyDomain` | 该域已被另一个提供方验证过 | 409 |
+| `ErrDomainClaimNotFound` | `VerifyDomain` | 提供方对该域没有声明，含已释放的提供方或声明与无法规范化的域 | 管理面裸 404（不带问题码），不记 `Error` |
+| `ErrDomainVerificationFailed` | `VerifyDomain` | `_speed-authn.<域>` 的查询解析成功而没有一条记录持有 `speed-authn=<token>`；解析器答该名字或它的 TXT 数据不存在也算解析成功 | 409 `domain-verification-failed`，不记 `Error` |
 | `ErrAssertionReplay` | SAML 断言消费 | 断言标识已见过 | 登录失败，统一 `login-failed`；记 `Warn` 与指标 |
 | `ErrProviderNotFound` | `Get`、`Secret`、`Tenant`、`Put`（更新路径）、`Delete`、`ClaimDomain` | 点名的提供方行不存在；对 `Put` 的更新路径与 `ClaimDomain` 还包括提供方已释放 | 管理面裸 404（不带问题码） |
 | `ErrNotProvisioned` | 引擎的账户解析，取自本模块交出的提供方 | `preprovisioned` 的提供方没有预置账户 | 401 `login-failed`，成因进日志 |
@@ -612,7 +615,7 @@ SSO 不做单点登出：IdP 一侧的登出与停用都不终止 speed 的会�
 | `ErrJITUsernameInvalid` | 引擎的账户解析 | claim 值规范化后不是合法用户名，或是保留用户名 | 401 `login-failed`，成因进日志 |
 | `ErrJITUsernameTaken` | 引擎的账户解析 | claim 值已被另一个账户作为用户名持有 | 401 `login-failed`，成因进日志 |
 | `ErrJITUsernameStrategy` | 引擎的账户解析 | 即时开通的提供方没有策略，或策略取值本构建不认识 | 401 `login-failed`，成因进日志 |
-| `ErrUnavailable` | 构造提供方、发现与 JWKS 取回、元数据刷新、db | IdP 不可用，或 db 不可用 | 503；对外不区分是哪个依赖 |
+| `ErrUnavailable` | 构造提供方、发现与 JWKS 取回、元数据刷新、域验证的 TXT 查询、db | IdP 不可用，TXT 查询失败（超时、服务端错误），或 db 不可用 | 503；对外不区分是哪个依赖 |
 | `ErrNoEncryptionKey` | `Start` | `db` 没有根密钥 | 启动失败 |
 | `ErrNotMigrated` | `Start` | 探测不到自己的表 | 启动失败，点名施加迁移的命令 |
 
@@ -646,8 +649,8 @@ SSO 不做单点登出：IdP 一侧的登出与停用都不终止 speed 的会�
 - **补充校验的每一项都是 speed 自写的安全部件。** 漏一项就是静默放行，所以每一项都要有负向测试；库的新缺陷在发现到升级之间有窗口，版本固定，升级走专门变更。
 - **受限出站客户端是自写的安全部件。** 特殊用途段表与登记表的一致要靠核对与测试；连接按地址逐个尝试，不做并行回退，多地址主机的首个地址不可达时多花一份期限；每个提供方在进程内缓存一份库实例，租户很多时内存随之增长。
 - **SHA-1 预检可能误拒。** 预检扫描 XML 文本，保守的判断会拒掉不含 SHA-1 签名的少数文档，靠测试向量守住边界。
-- **组织删除与未完成的企业登录交错时，可能留下一条成员关系。** 一次登录在删除提交之前读到启用的提供方、在提交之后即时开通，会在已删除的租户里写下一条成员关系；请求侧对已删除的租户答 404，这条成员关系进不了那个租户，与该租户的其余数据一起留到合规删除。
-- **组织删除与管理员新建提供方交错时，可能留下一个未释放的提供方。** 一次 `Put` 新建请求在删除提交之前通过了请求侧的检查，写入却落在删除的事务写释放标记之后，写下的提供方行不带释放标记，可以是启用的。它属于已删除的租户，请求侧对已删除的租户答 404，该租户的管理面路由再也够不到它，它与该租户的其余数据一起留到合规删除。封住这个窗口要一套跨模块的租户级释放机制，与一个要管理员的新建恰好与删除交错才出现的窗口不相称。
+- **组织删除与未完成的企业登录交错时，可能留下一条成员关系。** 一次登录在删除提交之前读到启用的提供方，在提交之后即时开通，会在已删除的租户里写下一条成员关系；请求侧对已删除的租户答 404，这条成员关系进不了那个租户，与该租户的其余数据一起留到合规删除。
+- **组织删除与管理员新建提供方交错时，可能留下一个未释放的提供方。** 一次 `Put` 新建请求在删除提交之前通过了请求侧的检查，写入却落在删除的事务写释放标记之后，写下的提供方行不带释放标记，可以是启用的。它属于已删除的租户，请求侧对已删除的租户答 404，该租户的管理面路由再也够不到它，它与该租户的其余数据一起留到合规删除。
 - **发现的耗时只能证否，不能证真。** 应答结构与耗时的差别由统一路径压到最小，对照不出差别不构成证明。
 
 ### 假设与守住它们的测试
@@ -689,6 +692,7 @@ SSO 不做单点登出：IdP 一侧的登出与停用都不终止 speed 的会�
 | `authn.sso` 提供方登记：`Put`、`Get`、`List`、`Secret`、`Tenant`、`Delete`、`config` 校验、`version` | 已实现 | `pkg/authn/sso/providers.go` `Get`、`Secret`、`List`、`Tenant`、`Put`、`Delete`、`checkPutShape`；`pkg/authn/sso/register.go` `readIDP`、`readSecret`、`insertIDP`、`saveIDP`；`pkg/authn/sso/config_validate.go` `validateConfig` |
 | `authn_idps`、`authn_idp_domains`、`authn_saml_assertions` 迁移集 | 已实现 | `pkg/authn/sso/migrations/{postgres,sqlite}/0001_authn_idps.sql` |
 | 域所有权：`ClaimDomain`、`VerifyDomain`、`RemoveDomain`、`ReverifyDomains` | 已实现 | `pkg/authn/sso/providers.go` `ClaimDomain`、`VerifyDomain`、`RemoveDomain`、`ReverifyDomains`、`normalizeDomain`、`txtName` |
+| 域请求的应答：`VerifyDomain` 没有声明返回 `ErrDomainClaimNotFound`，解析成功而无匹配记录返回 `ErrDomainVerificationFailed`；`ClaimDomain` 以 `ErrInvalidArgument` 拒绝无法规范化的域，`RemoveDomain` 对它返回 nil；`VerifyDomain` 与 `ReverifyDomains` 把解析器答该名字或它的 TXT 数据不存在当作解析成功而无匹配记录 | 已实现 | `pkg/authn/sso/providers.go` `VerifyDomain`、`ClaimDomain`、`RemoveDomain`、`ReverifyDomains`、`noRecords`；`pkg/authn/sso/domain_answers_test.go` `TestVerifyDomainAnswersNoClaimForAMalformedDomainWithoutALookup`、`TestClaimDomainRefusesAMalformedDomainAsInvalidArgument`、`TestRemoveDomainIgnoresAMalformedDomain`、`TestReverifyWithdrawsADomainTheResolverNoLongerFinds` |
 | 提供方的释放标记：`authn_idps.released_at`，`ClaimDomain`、`VerifyDomain` 不为已释放的提供方写入，`Put` 不更新已释放的提供方 | 已实现 | `pkg/authn/sso/migrations/{postgres,sqlite}/0003_authn_idp_domains_released.sql`；`pkg/authn/sso/release.go` `ReleaseTenantSSOTx`；`pkg/authn/sso/register.go` `claimDomain`、`markVerified`、`saveIDP`；`pkg/authn/sso/providers.go` `ClaimDomain`、`VerifyDomain`、`Put` |
 | 域声明的读取接口：`Domains`、`DomainsMany` 与 `SSOProviderDomain` | 已实现 | `pkg/authn/ids.go` `SSOProviderDomain`；`pkg/authn/sso/providers.go` `Domains`、`DomainsMany`；`pkg/authn/admin/sso.go` `domainClaims`、`providerViewOf` |
 | 域所有权证明的解析器来源：`authn.sso.dns-resolver` | 已实现 | `pkg/authn/sso/config.go` `moduleConfig`、`validateResolverAddress`；`pkg/authn/sso/module.go` `resolverLookup`、`lookupTXT` |
