@@ -147,7 +147,8 @@ func (p *product) granted(c *gin.Context, token string, want objectstore.URLAcce
 	switch {
 	case err == nil:
 		return found, entered, true
-	case errors.Is(err, tenant.ErrInvalidTenant), errors.Is(err, tenant.ErrTenantDisabled):
+	case errors.Is(err, tenant.ErrInvalidTenant), errors.Is(err, tenant.ErrTenantDisabled),
+		errors.Is(err, tenant.ErrTenantDeleted):
 		c.AbortWithStatus(http.StatusNotFound)
 		return nil, nil, false
 	default:

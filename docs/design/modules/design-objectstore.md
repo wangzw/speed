@@ -728,7 +728,7 @@ type Spec[C any] struct {
 | 哨兵错误 | 已实现 | `pkg/objectstore/objectstore.go` `ErrObjectNotFound`、`ErrStateConflict`、`ErrContentMissing`、`ErrStoreUnavailable`、`ErrInvalidConfig`、`ErrInvalidRequest`、`ErrURLUnavailable` |
 | 元数据与生命周期接口 `objectstore.metadata`（`objects` 表与迁移、上传、完成、列举、删除、过期清扫） | 已实现 | `pkg/objectstore/metadata/metadata.go` `Module`、`ModuleName`；`pkg/objectstore/metadata/store.go` `Create`、`Upload`、`Complete`、`Get`、`OpenContent`、`List`、`Delete`；`pkg/objectstore/metadata/objects.go` `internalKey`、`encodeCursor`、`decodeCursor`；`pkg/objectstore/metadata/sweep.go` `startSweep`、`sweepOnce` |
 | 直连地址的铸造与授权表 | 已实现 | `pkg/objectstore/metadata/store.go` `URL`；`pkg/objectstore/metadata/grants.go` `grant`、`mintToken`；`pkg/objectstore/metadata/migrations/postgres/0003_object_grants.sql`、`pkg/objectstore/metadata/migrations/sqlite/0003_object_grants.sql` |
-| 内容路由对已删除租户的授予答 404 | 未实现 | — |
+| 内容路由对已删除租户的授予答 404 | 已实现 | `pkg/objectstore/metadata/content_handlers.go` `granted` |
 | 内容路由（`/content` 的 GET/HEAD/PUT，令牌在查询串） | 已实现 | `pkg/objectstore/metadata/content.go` `contentURL`、`storeUpload`；`pkg/objectstore/metadata/content_handlers.go` `serveRead`、`serveWrite` |
 | 配置与设置（`content-endpoints`、`public-url`、`url-ttl`） | 已实现 | `pkg/objectstore/metadata/config.go`；`pkg/objectstore/metadata/settings.go` `urlTTL`、`settingsSchema` |
 | 对象的名字（`name` 列与迁移、入口规整、`Object.Name`） | 已实现 | `pkg/objectstore/objectstore.go` `Object`、`Declaration`；`pkg/objectstore/metadata/store.go` `Create`；`pkg/objectstore/metadata/names.go` `normalizeName`；`pkg/objectstore/metadata/migrations/postgres/0002_object_name.sql`、`pkg/objectstore/metadata/migrations/sqlite/0002_object_name.sql` |

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -353,6 +354,125 @@ func TestTheContentReadRefusesWhatItCannotServe(t *testing.T) {
 			return nil
 		})
 	})
+}
+
+// TestTheContentRouteAnswersADeletedTenantsGrantAsUnknown checks that a live read or write grant
+// whose tenant was deleted answers 404 with an empty body, indistinguishable from an unknown
+// tenant's answer, and writes nothing. An expired grant of a deleted tenant still answers 410, a
+// grant naming an unregistered tenant answers 404, and an unreadable roster answers 503 with one
+// warning.
+func TestTheContentRouteAnswersADeletedTenantsGrantAsUnknown(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		store := newFakeStore()
+		h := e.on(t, harness{store: store, router: newRecordingRouter("public")})
+		h.drive(t, func(ctx context.Context, reg *core.Registry) error {
+			objects := objectsOf(t, reg)
+			tctx := tenantCtx(t, reg, "acme")
+			completedID := declare(t, tctx, objects, "readable", "body")
+			readToken := contentToken(t, objects, tctx, completedID, objectstore.URLAccessRead)
+			expiredToken := contentToken(t, objects, tctx, completedID, objectstore.URLAccessRead)
+			pending, err := objects.Create(tctx, objectstore.Declaration{Size: 4, ContentType: "text/plain"})
+			if err != nil {
+				t.Fatalf("declaring the pending object: %v", err)
+			}
+			writeToken := contentToken(t, objects, tctx, pending.ID, objectstore.URLAccessWrite)
+			if expErr := dbHandle(t, reg).Exec(
+				"UPDATE object_grants SET expires_at = ? WHERE token_hash = ?",
+				time.Now().Add(-time.Minute).UnixMilli(), hashToken(expiredToken)).Error; expErr != nil {
+				t.Fatalf("expiring the grant: %v", expErr)
+			}
+
+			roster, err := core.Resolve[tenant.Catalog](reg)
+			if err != nil {
+				t.Fatalf("resolving the roster: %v", err)
+			}
+			if delErr := roster.Delete(ctx, tenant.ID("acme")); delErr != nil {
+				t.Fatalf("deleting the tenant: %v", delErr)
+			}
+
+			product := productOfAssembly(t, reg)
+			capture := &lineCapture{}
+			product.logger = slog.New(capture)
+			engine := contentEngine(product)
+
+			requests := []struct{ method, token string }{
+				{method: http.MethodGet, token: readToken},
+				{method: http.MethodHead, token: readToken},
+				{method: http.MethodPut, token: writeToken},
+			}
+			serve := func(request struct{ method, token string }) *httptest.ResponseRecorder {
+				var body io.Reader
+				if request.method == http.MethodPut {
+					body = strings.NewReader("body")
+				}
+				return serveContent(engine, request.method, targetFor(request.token), body)
+			}
+
+			deleted := make([]*httptest.ResponseRecorder, len(requests))
+			for i, request := range requests {
+				deleted[i] = serve(request)
+				if deleted[i].Code != http.StatusNotFound {
+					t.Errorf("a deleted tenant's %s answered %d, want 404", request.method, deleted[i].Code)
+				}
+				if deleted[i].Body.Len() != 0 {
+					t.Errorf("a deleted tenant's %s carried a body of %d bytes, want none",
+						request.method, deleted[i].Body.Len())
+				}
+			}
+
+			if gone := serveContent(engine, http.MethodGet, targetFor(expiredToken), nil); gone.Code != http.StatusGone {
+				t.Errorf("an expired grant of a deleted tenant answered %d, want 410", gone.Code)
+			}
+
+			if lines := capture.lines(); len(lines) != 0 {
+				t.Errorf("a deleted tenant's grant wrote %d log line(s), want none:\n%s",
+					len(lines), strings.Join(lines, "\n"))
+			}
+
+			for _, token := range []string{readToken, writeToken} {
+				if err := dbHandle(t, reg).Exec(
+					"UPDATE object_grants SET tenant_id = ? WHERE token_hash = ?",
+					"ghost", hashToken(token)).Error; err != nil {
+					t.Fatalf("moving the grant to an unknown tenant: %v", err)
+				}
+			}
+			for i, request := range requests {
+				unknown := serve(request)
+				if unknown.Code != http.StatusNotFound {
+					t.Errorf("an unknown tenant's %s answered %d, want 404", request.method, unknown.Code)
+				}
+				if deleted[i].Code != unknown.Code ||
+					!bytes.Equal(deleted[i].Body.Bytes(), unknown.Body.Bytes()) ||
+					!reflect.DeepEqual(deleted[i].Header(), unknown.Header()) {
+					t.Errorf("a deleted tenant's %s answered differently from an unknown tenant's: "+
+						"deleted %d/%q/%v, unknown %d/%q/%v",
+						request.method,
+						deleted[i].Code, deleted[i].Body.String(), deleted[i].Header(),
+						unknown.Code, unknown.Body.String(), unknown.Header())
+				}
+			}
+
+			product.catalog = failingCatalog{err: errors.New("the roster is unreachable")}
+			if unreachable := serveContent(engine, http.MethodGet, targetFor(readToken), nil); unreachable.Code != http.StatusServiceUnavailable {
+				t.Errorf("an unreadable roster answered %d, want 503", unreachable.Code)
+			}
+			warnings := capture.warnings()
+			if len(warnings) != 1 || !strings.Contains(warnings[0], "entering the tenant of a content grant failed") {
+				t.Errorf("an unreadable roster wrote %v, want exactly one warning naming the tenant entry", warnings)
+			}
+			return nil
+		})
+	})
+}
+
+// failingCatalog replaces the roster on a product: every Enter answers err.
+type failingCatalog struct {
+	tenant.Catalog
+	err error
+}
+
+func (c failingCatalog) Enter(context.Context, tenant.ID) (context.Context, error) {
+	return nil, c.err
 }
 
 // TestTheContentWriteStoresTheBytes holds the successful PUT: 204, the bytes behind the seam, the

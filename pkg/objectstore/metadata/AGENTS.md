@@ -123,16 +123,16 @@ segment would be recorded with it.
 A read checks, in this order: the token's shape (43 characters of unpadded
 base64url, else 404); a grant the token hash names (else 404); a grant minted for
 a read (else 404); a live grant (else 410); the tenant the grant names, entered
-on the roster (unknown or disabled is 404, an unreadable roster is 503); the
-object, which must be current and `completed` (else 404); and the backend, whose
-missing bytes are 404 and whose other failure is 503. The response carries the
-recorded media type (or `application/octet-stream`), an inline `Content-
-Disposition` built with `mime.FormatMediaType` when the object has a name, a
-private cache lifetime no longer than the grant's, `X-Content-Type-Options:
-nosniff`, `Content-Security-Policy: sandbox` and `Referrer-Policy: no-referrer`.
-A stream that implements `io.ReadSeeker` is served by `http.ServeContent`, which
-answers ranges and HEAD; any other stream is copied whole with an explicit
-`Content-Length` and `Accept-Ranges: none`.
+on the roster (unknown, disabled or deleted is 404, an unreadable roster is
+503); the object, which must be current and `completed` (else 404); and the
+backend, whose missing bytes are 404 and whose other failure is 503. The
+response carries the recorded media type (or `application/octet-stream`), an
+inline `Content-Disposition` built with `mime.FormatMediaType` when the object
+has a name, a private cache lifetime no longer than the grant's,
+`X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox` and
+`Referrer-Policy: no-referrer`. A stream that implements `io.ReadSeeker` is
+served by `http.ServeContent`, which answers ranges and HEAD; any other stream
+is copied whole with an explicit `Content-Length` and `Accept-Ranges: none`.
 
 A write shares the read's token checks, then: a deleted object is 404, a
 `completed` one 409; a closed upload window is 410; a request with no
