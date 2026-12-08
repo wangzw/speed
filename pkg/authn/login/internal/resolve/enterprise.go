@@ -44,7 +44,7 @@ func (r *Resolver) enterpriseUnbound(ctx context.Context, providerID string, l a
 	}
 	switch prov.Provisioning {
 	case authn.ProvisioningPreprovisioned:
-		return r.preprovisioned(ctx, l, ext)
+		return r.preprovisioned(ctx, l, ext, prov.Tenant)
 	case authn.ProvisioningJIT:
 		_, found, err := r.occupant(ctx, ext.Email)
 		if err != nil {
@@ -79,9 +79,9 @@ func (r *Resolver) occupant(ctx context.Context, email string) (id authn.Account
 }
 
 // preprovisioned binds the identity to the account an administrator prepared for the address:
-// one that holds it as a proven identifier or was asserted by an administrator. An invitation is
-// not a proof of the address.
-func (r *Resolver) preprovisioned(ctx context.Context, l authn.ExternalLink, ext *authn.External) (Result, error) {
+// one that holds it as a proven identifier or was asserted by an administrator, and that is an
+// active member of the provider's tenant. An invitation is not a proof of the address.
+func (r *Resolver) preprovisioned(ctx context.Context, l authn.ExternalLink, ext *authn.External, tenant string) (Result, error) {
 	id, found, err := r.occupant(ctx, ext.Email)
 	if err != nil {
 		return Result{}, err
@@ -100,10 +100,20 @@ func (r *Resolver) preprovisioned(ctx context.Context, l authn.ExternalLink, ext
 	if !prepared {
 		return Result{}, fmt.Errorf("resolve: %w", authn.ErrNotProvisioned)
 	}
+	member, err := r.memberships.IsMember(ctx, id, tenant)
+	if err != nil {
+		return Result{}, err
+	}
+	if !member {
+		return Result{}, fmt.Errorf("resolve: %w", authn.ErrNotProvisioned)
+	}
 	if err := r.externalAccount(ctx, id); err != nil {
 		return Result{}, err
 	}
-	if _, err := r.bindExisting(ctx, id, l); err != nil {
+	if err := r.admin.LinkExternalForMember(ctx, id, tenant, l); err != nil {
+		if errors.Is(err, authn.ErrNotProvisioned) {
+			return Result{}, fmt.Errorf("resolve: %w", err)
+		}
 		return Result{}, err
 	}
 	return Result{Account: id, Outcome: OutcomeMatched}, nil

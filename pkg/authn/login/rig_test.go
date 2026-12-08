@@ -447,6 +447,10 @@ func (a *fakeAdmin) LinkExternal(_ context.Context, _ authn.AccountID, l authn.E
 	return nil
 }
 
+func (a *fakeAdmin) LinkExternalForMember(ctx context.Context, id authn.AccountID, _ string, l authn.ExternalLink) error {
+	return a.LinkExternal(ctx, id, l)
+}
+
 func (a *fakeAdmin) Touch(context.Context, authn.AccountID, time.Time) error {
 	a.touch++
 	return nil

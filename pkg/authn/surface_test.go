@@ -566,6 +566,7 @@ var exportedSurface = []string{
 	"method AccountAdmin.Delete",
 	"method AccountAdmin.HasLoginWayOtherThanPasskey",
 	"method AccountAdmin.LinkExternal",
+	"method AccountAdmin.LinkExternalForMember",
 	"method AccountAdmin.RemoveIdentifier",
 	"method AccountAdmin.RevokeServiceSecret",
 	"method AccountAdmin.SetAttributes",

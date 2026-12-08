@@ -30,6 +30,7 @@ var domainErrors = []error{
 	authn.ErrAccountLastTenantAdmin,
 	authn.ErrAccountOwnsOrganization,
 	authn.ErrAccountUnavailable,
+	authn.ErrNotProvisioned,
 	authn.ErrCleanupIncomplete,
 	authn.ErrThrottled,
 	authn.ErrBusy,

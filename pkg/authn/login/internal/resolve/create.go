@@ -127,24 +127,3 @@ func (r *Resolver) binding(ctx context.Context, provider, subject string) (id au
 	}
 	return "", false, err
 }
-
-// bindExisting binds an external identity to an existing account. A binding another login
-// made for the same account is no failure; one for another account is authn.ErrBindingConflict.
-// bound reports whether this call made it.
-func (r *Resolver) bindExisting(ctx context.Context, id authn.AccountID, l authn.ExternalLink) (bound bool, err error) {
-	err = r.admin.LinkExternal(ctx, id, l)
-	switch {
-	case err == nil:
-		return true, nil
-	case !errors.Is(err, authn.ErrBindingConflict):
-		return false, err
-	}
-	owner, found, rerr := r.binding(ctx, l.Provider, l.Subject)
-	switch {
-	case rerr != nil:
-		return false, rerr
-	case found && owner == id:
-		return false, nil
-	}
-	return false, err
-}

@@ -42,6 +42,7 @@ var seamSignatures = map[string][]string{
 		"SetIdentifierFlags(ctx context.Context, id AccountID, identifierID string, flags IdentifierFlags) error",
 		"SetDefaultContact(ctx context.Context, id AccountID, identifierID string) error",
 		"LinkExternal(ctx context.Context, id AccountID, l ExternalLink) error",
+		"LinkExternalForMember(ctx context.Context, id AccountID, tenant string, l ExternalLink) error",
 		"UnlinkExternal(ctx context.Context, id AccountID, externalID string) error",
 		"HasLoginWayOtherThanPasskey(ctx context.Context, id AccountID) (bool, error)",
 		"CreateServiceSecret(ctx context.Context, id AccountID, label string, expires *time.Time) (secretID, secret string, err error)",

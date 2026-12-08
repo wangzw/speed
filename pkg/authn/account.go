@@ -123,6 +123,12 @@ type AccountAdmin interface {
 	// LinkExternal binds an external identity. One already bound to another
 	// account is ErrBindingConflict.
 	LinkExternal(ctx context.Context, id AccountID, l ExternalLink) error
+	// LinkExternalForMember binds an external identity to an account that is an
+	// active member of the tenant. The membership is checked and the binding is
+	// written in one transaction that holds the membership row's lock; an account
+	// with no membership or a suspended one is ErrNotProvisioned and nothing is
+	// bound. One already bound to another account is ErrBindingConflict.
+	LinkExternalForMember(ctx context.Context, id AccountID, tenant string, l ExternalLink) error
 	// UnlinkExternal removes a binding. When no other way to log in would remain
 	// the call is refused with ErrLastLoginMethod.
 	UnlinkExternal(ctx context.Context, id AccountID, externalID string) error

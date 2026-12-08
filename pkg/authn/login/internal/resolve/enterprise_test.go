@@ -2,6 +2,7 @@ package resolve
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/vislake/speed/pkg/authn"
@@ -81,39 +82,46 @@ func TestEnterpriseDomainIsRefusedByDefaultWhenTheRegisterFails(t *testing.T) {
 	}
 }
 
-// TestEnterprisePreprovisionedMatchesAnAdministratorsAccount holds that an administrator's assertion and a provider's proof count, while an import and an invitation do not.
+// TestEnterprisePreprovisionedMatchesAnAdministratorsAccount holds that an administrator's
+// assertion and a provider's proof count, while an import and an invitation do not, whether or
+// not the provider declares the address verified.
 func TestEnterprisePreprovisionedMatchesAnAdministratorsAccount(t *testing.T) {
 	for _, via := range []string{authn.VerifiedViaAdmin, "idp:google"} {
-		t.Run(via, func(t *testing.T) {
-			e := newEnv(t, withProvider(authn.ProvisioningPreprovisioned, false))
-			id := e.s.seed(t, seed{id: "a1", status: authn.StatusActive, email: "ann@acme.com", emailVia: via, password: true, tenants: []string{tenantAcme}})
-			res, err := e.resolve(enterprise("u1", "ann@acme.com"))
-			if err != nil || res.Account != id || res.Outcome != OutcomeMatched {
-				t.Fatalf("Resolve = %+v, %v, want a1 matched", res, err)
-			}
-			if got, ok := e.s.boundTo("oidc:"+idpAcme, "u1"); !ok || got != id {
-				t.Errorf("binding = %v, %v, want it on a1", got, ok)
-			}
-			if len(e.s.membershipPuts) != 0 || e.s.membershipRead != 0 || len(e.s.created) != 0 {
-				t.Errorf("memberships %d writes %d reads, %d accounts created, want none", len(e.s.membershipPuts), e.s.membershipRead, len(e.s.created))
-			}
-		})
+		for _, emailVerified := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/email-verified=%t", via, emailVerified), func(t *testing.T) {
+				e := newEnv(t, withProvider(authn.ProvisioningPreprovisioned, false))
+				id := e.s.seed(t, seed{id: "a1", status: authn.StatusActive, email: "ann@acme.com", emailVia: via, password: true, tenants: []string{tenantAcme}})
+				p := enterprise("u1", "ann@acme.com")
+				p.External.EmailVerified = emailVerified
+				res, err := e.resolve(p)
+				if err != nil || res.Account != id || res.Outcome != OutcomeMatched {
+					t.Fatalf("Resolve = %+v, %v, want a1 matched", res, err)
+				}
+				if got, ok := e.s.boundTo("oidc:"+idpAcme, "u1"); !ok || got != id {
+					t.Errorf("binding = %v, %v, want it on a1", got, ok)
+				}
+				if len(e.s.membershipPuts) != 0 || e.s.membershipRead != 1 || len(e.s.created) != 0 {
+					t.Errorf("memberships %d writes %d reads, %d accounts created, want one read and no writes", len(e.s.membershipPuts), e.s.membershipRead, len(e.s.created))
+				}
+			})
+		}
 	}
 }
 
 // TestEnterprisePreprovisionedRefusals checks the no-account, unproved-channel, invitation and disabled-account refusals.
 func TestEnterprisePreprovisionedRefusals(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		sd       *seed
-		disabled bool
-		want     error
+		name      string
+		sd        *seed
+		disabled  bool
+		wantReads int
+		want      error
 	}{
-		{"no account", nil, false, authn.ErrNotProvisioned},
-		{"address from an import", &seed{email: "ann@acme.com", emailVia: authn.VerifiedViaImportUnverified}, false, authn.ErrNotProvisioned},
-		{"address from an invitation", &seed{email: "ann@acme.com", emailVia: authn.VerifiedViaInvite}, false, authn.ErrNotProvisioned},
-		{"address under no channel", &seed{email: "ann@acme.com", emailVia: ""}, false, authn.ErrNotProvisioned},
-		{"account disabled", &seed{email: "ann@acme.com", emailVia: authn.VerifiedViaAdmin}, true, authn.ErrAccountUnavailable},
+		{"no account", nil, false, 0, authn.ErrNotProvisioned},
+		{"address from an import", &seed{email: "ann@acme.com", emailVia: authn.VerifiedViaImportUnverified, tenants: []string{tenantAcme}}, false, 0, authn.ErrNotProvisioned},
+		{"address from an invitation", &seed{email: "ann@acme.com", emailVia: authn.VerifiedViaInvite, tenants: []string{tenantAcme}}, false, 0, authn.ErrNotProvisioned},
+		{"address under no channel", &seed{email: "ann@acme.com", emailVia: "", tenants: []string{tenantAcme}}, false, 0, authn.ErrNotProvisioned},
+		{"account disabled", &seed{email: "ann@acme.com", emailVia: authn.VerifiedViaAdmin, tenants: []string{tenantAcme}}, true, 1, authn.ErrAccountUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, withProvider(authn.ProvisioningPreprovisioned, true), withSignup(SignupOpen))
@@ -132,7 +140,78 @@ func TestEnterprisePreprovisionedRefusals(t *testing.T) {
 			if e.s.writes() != 0 {
 				t.Errorf("%d writes, want none: a preprovisioned provider never creates an account", e.s.writes())
 			}
+			if e.s.membershipRead != tc.wantReads {
+				t.Errorf("%d membership reads, want %d", e.s.membershipRead, tc.wantReads)
+			}
 		})
+	}
+}
+
+// TestEnterprisePreprovisionedRefusesAnAccountThatIsNotTheTenants checks that holding the
+// address is not enough: the account must be an active member of the provider's tenant.
+func TestEnterprisePreprovisionedRefusesAnAccountThatIsNotTheTenants(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		sd   seed
+	}{
+		{"a proved address with no membership", seed{email: "ann@acme.com", emailVia: authn.VerifiedViaEmailCode}},
+		{"an administrator's address with a membership elsewhere", seed{email: "ann@acme.com", emailVia: authn.VerifiedViaAdmin, tenants: []string{tenantElse}}},
+		{"a suspended membership of the tenant", seed{email: "ann@acme.com", emailVia: authn.VerifiedViaAdmin, suspended: []string{tenantAcme}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, withProvider(authn.ProvisioningPreprovisioned, false))
+			sd := tc.sd
+			sd.id = "a1"
+			sd.status = authn.StatusActive
+			e.s.seed(t, sd)
+			_, err := e.resolve(enterprise("u1", "ann@acme.com"))
+			if got, ok := e.s.boundTo("oidc:"+idpAcme, "u1"); ok {
+				t.Errorf("the identity was bound to %q, want no binding", got)
+			}
+			if !errors.Is(err, authn.ErrNotProvisioned) {
+				t.Fatalf("err = %v, want ErrNotProvisioned", err)
+			}
+			if e.s.writes() != 0 {
+				t.Errorf("%d writes, want none", e.s.writes())
+			}
+		})
+	}
+}
+
+// TestEnterprisePreprovisionedRefusesADisabledNonMember checks that a non-member is
+// refused as not provisioned before the account's status is read, so the provider
+// learns nothing about a foreign account.
+func TestEnterprisePreprovisionedRefusesADisabledNonMember(t *testing.T) {
+	e := newEnv(t, withProvider(authn.ProvisioningPreprovisioned, false))
+	e.s.seed(t, seed{id: "a1", status: authn.StatusDisabled, email: "ann@acme.com", emailVia: authn.VerifiedViaAdmin})
+	_, err := e.resolve(enterprise("u1", "ann@acme.com"))
+	if !errors.Is(err, authn.ErrNotProvisioned) {
+		t.Fatalf("err = %v, want ErrNotProvisioned", err)
+	}
+	if got, ok := e.s.boundTo("oidc:"+idpAcme, "u1"); ok {
+		t.Errorf("the identity was bound to %q, want no binding", got)
+	}
+	if e.s.writes() != 0 {
+		t.Errorf("%d writes, want none", e.s.writes())
+	}
+}
+
+// TestEnterprisePreprovisionedFailsWithAnUnreadableMembership checks that a membership
+// read that fails ends the login with that error and binds nothing.
+func TestEnterprisePreprovisionedFailsWithAnUnreadableMembership(t *testing.T) {
+	boom := errors.New("membership store down")
+	e := newEnv(t, withProvider(authn.ProvisioningPreprovisioned, false))
+	e.s.seed(t, seed{id: "a1", status: authn.StatusActive, email: "ann@acme.com", emailVia: authn.VerifiedViaAdmin, tenants: []string{tenantAcme}})
+	e.s.failIsMember = boom
+	_, err := e.resolve(enterprise("u1", "ann@acme.com"))
+	if got, ok := e.s.boundTo("oidc:"+idpAcme, "u1"); ok {
+		t.Errorf("the identity was bound to %q, want no binding", got)
+	}
+	if !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want the membership read's failure", err)
+	}
+	if e.s.writes() != 0 {
+		t.Errorf("%d writes, want none", e.s.writes())
 	}
 }
 

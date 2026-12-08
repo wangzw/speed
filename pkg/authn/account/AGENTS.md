@@ -61,6 +61,16 @@ The API is the package's godoc and the interface comments in `pkg/authn`.
   suspension. The `Memberships` surface opens a transaction of its own and is
   the wrong path inside one. The tx methods ask no `MembershipGuard` and call no
   `MembershipLifecycle` hook, as `RemoveMembershipForDeletion` does not.
+- **`LinkExternalForMember` checks the membership under the membership row's
+  own lock.** In the transaction that writes the binding, it first takes the
+  account row's lock as `Put` and `Delete` do, then writes the account's
+  membership row in the tenant without changing it, which takes the row's lock
+  on PostgreSQL (the database write lock on SQLite), and then reads it. Every
+  path that removes or suspends a membership writes that row, so neither falls
+  between the check and the binding. Taking the account row first puts the
+  write behind a deletion, which erases the account and then removes the
+  membership, so a concurrently deleted account answers `ErrAccountNotFound`
+  and no binding is left on its tombstone.
 - **A table's name is one constant in three places.** A migration file, the
   model's `TableName` and the `table…` constant in `rows.go` all name the same
   table, and the `tables` list is what `Start` probes. A change to a name

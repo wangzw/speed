@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/internal/model"
@@ -839,6 +840,63 @@ func (p *product) LinkExternal(ctx context.Context, id authn.AccountID, l authn.
 	err = p.conn(ctx).Model(&externalRow{}).Where("id = ?", holder[0].ID).
 		Updates(map[string]any{"email": l.Email, "email_verified": l.EmailVerified}).Error
 	return failed("updating an external identity", err)
+}
+
+func (p *product) LinkExternalForMember(ctx context.Context, id authn.AccountID, tenant string, l authn.ExternalLink) error {
+	if err := checkTenant(tenant); err != nil {
+		return err
+	}
+	if err := checkLink(l); err != nil {
+		return err
+	}
+	rowID, err := newID()
+	if err != nil {
+		return err
+	}
+	err = p.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		if _, lockErr := p.lock(tx, id); lockErr != nil {
+			return lockErr
+		}
+		// The membership row's no-op write takes its lock on PostgreSQL; on SQLite
+		// the write takes the database's write lock. Every path that removes or
+		// suspends a membership writes this row, so one either commits before the
+		// check or waits for the binding.
+		res := tx.Exec("UPDATE "+tableMemberships+" SET updated_at = updated_at WHERE tenant_id = ? AND account_id = ?", tenant, id.String())
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return fmt.Errorf("%w", authn.ErrNotProvisioned)
+		}
+		var held []membershipRow
+		if readErr := tx.Where("tenant_id = ? AND account_id = ?", tenant, id.String()).Limit(1).Find(&held).Error; readErr != nil {
+			return readErr
+		}
+		if len(held) == 0 || held[0].Status != membershipActive {
+			return fmt.Errorf("%w", authn.ErrNotProvisioned)
+		}
+		row := externalRow{
+			ID: rowID, AccountID: id.String(), Provider: l.Provider, Subject: l.Subject,
+			Email: l.Email, EmailVerified: l.EmailVerified, CreatedAt: p.at(),
+		}
+		inserted := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
+		if inserted.Error != nil {
+			return inserted.Error
+		}
+		if inserted.RowsAffected == 1 {
+			return nil
+		}
+		var holder []externalRow
+		if readErr := tx.Where("provider = ? AND subject = ?", l.Provider, l.Subject).Find(&holder).Error; readErr != nil {
+			return readErr
+		}
+		if len(holder) == 0 || holder[0].AccountID != id.String() {
+			return fmt.Errorf("%w", authn.ErrBindingConflict)
+		}
+		return tx.Model(&externalRow{}).Where("id = ?", holder[0].ID).
+			Updates(map[string]any{"email": l.Email, "email_verified": l.EmailVerified}).Error
+	})
+	return failed("binding an external identity for a member", err)
 }
 
 func (p *product) UnlinkExternal(ctx context.Context, id authn.AccountID, externalID string) error {

@@ -139,12 +139,15 @@ func TestProvisionerIsNotAskedWhenNothingIsCreated(t *testing.T) {
 		return p, nil
 	}
 	e := newEnv(t, withProvisioner(hook), withProvider(authn.ProvisioningPreprovisioned, false))
-	e.s.seed(t, seed{id: "a1", status: authn.StatusActive, email: "ann@acme.com", emailVia: authn.VerifiedViaAdmin, bindings: [][2]string{{"google", "g1"}}, phone: "+8613800000001"})
+	id := e.s.seed(t, seed{id: "a1", status: authn.StatusActive, email: "ann@acme.com", emailVia: authn.VerifiedViaAdmin, bindings: [][2]string{{"google", "g1"}}, phone: "+8613800000001", tenants: []string{tenantAcme}})
+	res, err := e.resolve(enterprise("u1", "ann@acme.com"))
+	if err != nil || res.Account != id || res.Outcome != OutcomeMatched {
+		t.Fatalf("Resolve = %+v, %v, want a1 matched", res, err)
+	}
 	for _, p := range []authn.Proof{
 		social("google", "g1", "", false),
 		social("github", "gh1", "", false),
 		phone("+8613800000001"),
-		enterprise("u1", "ann@acme.com"),
 		enterprise("u2", "bob@acme.com"),
 		enterprise("u3", "x@elsewhere.com"),
 	} {

@@ -44,6 +44,7 @@ type store struct {
 	failByExt    error
 	failExtern   error
 	failTenants  error
+	failIsMember error
 }
 
 type record struct {
@@ -361,6 +362,16 @@ func (v adminView) LinkExternal(_ context.Context, id authn.AccountID, l authn.E
 	return nil
 }
 
+func (v adminView) LinkExternalForMember(ctx context.Context, id authn.AccountID, tenant string, l authn.ExternalLink) error {
+	v.s.mu.Lock()
+	m, ok := v.s.members[mkey(tenant, id)]
+	v.s.mu.Unlock()
+	if !ok || !m.Active {
+		return fmt.Errorf("resolve-test: %w", authn.ErrNotProvisioned)
+	}
+	return v.LinkExternal(ctx, id, l)
+}
+
 func (v adminView) Delete(ctx context.Context, id authn.AccountID, reason string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -395,6 +406,17 @@ func (v adminView) Delete(ctx context.Context, id authn.AccountID, reason string
 type membershipsView struct {
 	authn.Memberships
 	s *store
+}
+
+func (v membershipsView) IsMember(_ context.Context, id authn.AccountID, tenant string) (bool, error) {
+	v.s.mu.Lock()
+	defer v.s.mu.Unlock()
+	v.s.membershipRead++
+	if v.s.failIsMember != nil {
+		return false, v.s.failIsMember
+	}
+	m, ok := v.s.members[mkey(tenant, id)]
+	return ok && m.Active, nil
 }
 
 func (v membershipsView) Tenants(_ context.Context, id authn.AccountID) ([]authn.Membership, error) {
