@@ -50,6 +50,9 @@ func (p *product) handleBindingPut(ctx context.Context, in bindingInput) (struct
 	if err := p.requireWriteAllowed(ctx, in.Tenant, authz.WriteBinding); err != nil {
 		return struct{}{}, err
 	}
+	if err := p.requireTenantNotDeleted(ctx, in.Tenant); err != nil {
+		return struct{}{}, err
+	}
 	tenantName, nameErr := p.nameOf(ctx, in.Tenant)
 	if nameErr != nil {
 		return struct{}{}, p.failureOf("reading the tenant's name", nameErr)
@@ -80,6 +83,9 @@ func (p *product) handleBindingDelete(ctx context.Context, in bindingInput) (str
 		return struct{}{}, speedhttp.Fault{Status: http.StatusForbidden, Type: typePrefix + protectedCode}
 	}
 	if err := p.requireWriteAllowed(ctx, in.Tenant, authz.WriteBinding); err != nil {
+		return struct{}{}, err
+	}
+	if err := p.requireTenantNotDeleted(ctx, in.Tenant); err != nil {
 		return struct{}{}, err
 	}
 	tenantName, nameErr := p.nameOf(ctx, in.Tenant)

@@ -55,6 +55,7 @@ var requiredImports = []string{
 	moduleImportPath + "/audit",
 	moduleImportPath + "/core",
 	moduleImportPath + "/log",
+	tenantPath,
 	ginPath,
 }
 
@@ -81,7 +82,7 @@ func forbiddenImports(imports []string) []string {
 			strings.HasPrefix(imp, "github.com/casbin/"),
 			strings.HasPrefix(imp, "gorm.io/"),
 			imp == dbPath,
-			imp == tenantPath:
+			strings.HasPrefix(imp, tenantPath+"/"):
 			out = append(out, adminPath+" imports "+imp+
 				": the admin module imports the interface, not the policy implementation")
 		}
@@ -130,7 +131,7 @@ func TestTheBoundaryRulesFailOnAViolation(t *testing.T) {
 
 	bad := []string{
 		rootPath, policyPath, internalPath + "persist", internalPath + "policy", authztestPath,
-		"github.com/casbin/casbin/v3", "gorm.io/gorm", dbPath, tenantPath,
+		"github.com/casbin/casbin/v3", "gorm.io/gorm", dbPath, tenantPath + "/catalog",
 	}
 	want := []string{
 		adminPath + " imports " + dbPath + ": the admin module imports the interface, not the policy implementation",
@@ -138,7 +139,7 @@ func TestTheBoundaryRulesFailOnAViolation(t *testing.T) {
 		adminPath + " imports " + internalPath + "persist: the admin module imports the interface, not the policy implementation",
 		adminPath + " imports " + internalPath + "policy: the admin module imports the interface, not the policy implementation",
 		adminPath + " imports " + authztestPath + ": the admin module imports the interface, not the policy implementation",
-		adminPath + " imports " + tenantPath + ": the admin module imports the interface, not the policy implementation",
+		adminPath + " imports " + tenantPath + "/catalog: the admin module imports the interface, not the policy implementation",
 		adminPath + " imports github.com/casbin/casbin/v3: the admin module imports the interface, not the policy implementation",
 		adminPath + " imports gorm.io/gorm: the admin module imports the interface, not the policy implementation",
 	}
@@ -146,7 +147,7 @@ func TestTheBoundaryRulesFailOnAViolation(t *testing.T) {
 	if got := forbiddenImports(bad); !slices.Equal(got, want) {
 		t.Errorf("the forbidden rule reports %q, want the forbidden entries %q", got, want)
 	}
-	if got := forbiddenImports([]string{ginPath, "context", rootPath}); len(got) != 0 {
-		t.Errorf("the forbidden rule reports %q on gin and a standard-library import, want none", got)
+	if got := forbiddenImports([]string{ginPath, "context", rootPath, tenantPath}); len(got) != 0 {
+		t.Errorf("the forbidden rule reports %q on gin, a standard-library import and the tenant root, want none", got)
 	}
 }

@@ -145,7 +145,9 @@ var rolePutOperation = speedhttp.NewOperation[roleWriteInput, struct{}](
 	"Create or rewrite a role",
 	"The request carries the role's free-text description; absent leaves the stored text as it is, and an "+
 		"explicit empty string clears it. The builtin mark is not writable here: it is set by the host "+
-		"that seeds the policy data, and once set it cannot be cleared through this surface.",
+		"that seeds the policy data, and once set it cannot be cleared through this surface. A write on a "+
+		"tenant the roster holds as deleted is a 409: the tenant's policy data was cleared with its tombstone, "+
+		"and no write path changes it again.",
 	&speedhttp.RequestBody{
 		MediaType:   "application/json",
 		Description: "The role's description.",
@@ -162,7 +164,8 @@ var rolePutOperation = speedhttp.NewOperation[roleWriteInput, struct{}](
 		speedhttp.ProblemResponse(http.StatusUnauthorized, "The request carries no identity"),
 		speedhttp.ProblemResponse(http.StatusForbidden,
 			"The caller holds no role.manage in the platform domain, or the caller has not proved an email address (contact-required)"),
-		speedhttp.ProblemResponse(http.StatusConflict, "The role is builtin and cannot be changed"),
+		speedhttp.ProblemResponse(http.StatusConflict,
+			"The role is builtin and cannot be changed, or the tenant has been deleted"),
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
 	},
 )
@@ -174,8 +177,10 @@ var roleDeleteOperation = speedhttp.NewOperation[roleInput, struct{}](
 	"Remove a role, revoking its grants and bindings with it",
 	"Removes the role and, in one transaction, its permission grants and its account bindings, so no "+
 		"grant or binding outlives the role. Removing a role that does not exist succeeds with 204 and "+
-		"changes nothing. A builtin role cannot be removed. A mandatory audit row is written before the "+
-		"action; if it cannot be written the action is not carried out and the answer is 503.",
+		"changes nothing. A builtin role cannot be removed. A write on a tenant the roster holds as deleted "+
+		"is a 409: the tenant's policy data was cleared with its tombstone, and no write path changes it "+
+		"again. A mandatory audit row is written before the action; if it cannot be written the action is "+
+		"not carried out and the answer is 503.",
 	nil,
 	[]speedhttp.Response{
 		{
@@ -186,7 +191,8 @@ var roleDeleteOperation = speedhttp.NewOperation[roleInput, struct{}](
 		speedhttp.ProblemResponse(http.StatusUnauthorized, "The request carries no identity"),
 		speedhttp.ProblemResponse(http.StatusForbidden,
 			"The caller holds no role.manage in the platform domain, or the caller has not proved an email address (contact-required)"),
-		speedhttp.ProblemResponse(http.StatusConflict, "The role is builtin and cannot be removed"),
+		speedhttp.ProblemResponse(http.StatusConflict,
+			"The role is builtin and cannot be removed, or the tenant has been deleted"),
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
 	},
 )
@@ -224,8 +230,10 @@ var grantPutOperation = speedhttp.NewOperation[grantInput, struct{}](
 		"does not declare, or one with no translation row, is a 400 and no write happens. The role must "+
 		"exist in the tenant and must not be builtin: an absent role is a 400, and a builtin one is a 409, "+
 		"since its grants cannot be changed. Granting a permission the role already holds succeeds and "+
-		"leaves the existing row unchanged. A mandatory audit row is written before the action; if it "+
-		"cannot be written the action is not carried out and the answer is 503.",
+		"leaves the existing row unchanged. A write on a tenant the roster holds as deleted is a 409: the "+
+		"tenant's policy data was cleared with its tombstone, and no write path changes it again. A "+
+		"mandatory audit row is written before the action; if it cannot be written the action is not "+
+		"carried out and the answer is 503.",
 	nil,
 	[]speedhttp.Response{
 		{
@@ -238,7 +246,7 @@ var grantPutOperation = speedhttp.NewOperation[grantInput, struct{}](
 		speedhttp.ProblemResponse(http.StatusForbidden,
 			"The caller holds no role.manage in the platform domain, or the caller has not proved an email address (contact-required)"),
 		speedhttp.ProblemResponse(http.StatusConflict,
-			"The role is builtin and its grants cannot be changed"),
+			"The role is builtin and its grants cannot be changed, or the tenant has been deleted"),
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
 	},
 )
@@ -252,8 +260,9 @@ var grantDeleteOperation = speedhttp.NewOperation[grantInput, struct{}](
 		"action) pair; a permission with no translation row is a 400. Revoking a grant the role does not "+
 		"hold succeeds with 204 and changes nothing, and a role that is not in the tenant is not refused: "+
 		"no grant row matches and the answer is also 204. A builtin role's grants cannot be revoked: that "+
-		"is a 409. A mandatory audit row is written before the action; if it cannot be written the action "+
-		"is not carried out and the answer is 503.",
+		"is a 409. A write on a tenant the roster holds as deleted is a 409: the tenant's policy data was "+
+		"cleared with its tombstone, and no write path changes it again. A mandatory audit row is written "+
+		"before the action; if it cannot be written the action is not carried out and the answer is 503.",
 	nil,
 	[]speedhttp.Response{
 		{
@@ -266,7 +275,7 @@ var grantDeleteOperation = speedhttp.NewOperation[grantInput, struct{}](
 		speedhttp.ProblemResponse(http.StatusForbidden,
 			"The caller holds no role.manage in the platform domain, or the caller has not proved an email address (contact-required)"),
 		speedhttp.ProblemResponse(http.StatusConflict,
-			"The role is builtin and its grants cannot be revoked"),
+			"The role is builtin and its grants cannot be revoked, or the tenant has been deleted"),
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
 	},
 )
@@ -323,9 +332,10 @@ var bindingPutOperation = speedhttp.NewOperation[bindingInput, struct{}](
 	"Bind a role to an account within a tenant",
 	"Binds a role to an account within the tenant. The role must exist in the tenant; a builtin role may "+
 		"be bound. An empty account is refused with a 400 before anything is written. Binding a role the "+
-		"account already holds succeeds and leaves the existing row unchanged. A mandatory audit row is "+
-		"written before the action; if it cannot be written the action is not carried out and the answer "+
-		"is 503.",
+		"account already holds succeeds and leaves the existing row unchanged. A write on a tenant the "+
+		"roster holds as deleted is a 409: the tenant's policy data was cleared with its tombstone, and no "+
+		"write path changes it again. A mandatory audit row is written before the action; if it cannot be "+
+		"written the action is not carried out and the answer is 503.",
 	nil,
 	[]speedhttp.Response{
 		{
@@ -337,6 +347,7 @@ var bindingPutOperation = speedhttp.NewOperation[bindingInput, struct{}](
 		speedhttp.ProblemResponse(http.StatusUnauthorized, "The request carries no identity"),
 		speedhttp.ProblemResponse(http.StatusForbidden,
 			"The caller holds no role.manage in the platform domain, or the caller has not proved an email address (contact-required)"),
+		speedhttp.ProblemResponse(http.StatusConflict, "The tenant has been deleted"),
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
 	},
 )
@@ -349,8 +360,11 @@ var bindingDeleteOperation = speedhttp.NewOperation[bindingInput, struct{}](
 	"Removes the account's binding to the role within the tenant. An empty account is refused with a 400 "+
 		"before anything is written. A caller may not remove its own tenant-admin binding: that is refused "+
 		"with a 403 before anything is written, and another tenant administrator removes it. Removing a "+
-		"binding that does not exist succeeds with 204 and changes nothing. A mandatory audit row is "+
-		"written before the action; if it cannot be written the action is not carried out and the answer is 503.",
+		"binding that does not exist succeeds with 204 and changes nothing. Removing a domain's last "+
+		"tenant-admin binding is a 409: another tenant administrator must remain. A write on a tenant the "+
+		"roster holds as deleted is a 409: the tenant's policy data was cleared with its tombstone, and no "+
+		"write path changes it again. A mandatory audit row is written before the action; if it cannot be "+
+		"written the action is not carried out and the answer is 503.",
 	nil,
 	[]speedhttp.Response{
 		{
@@ -362,6 +376,8 @@ var bindingDeleteOperation = speedhttp.NewOperation[bindingInput, struct{}](
 		speedhttp.ProblemResponse(http.StatusForbidden,
 			"The caller holds no role.manage in the platform domain, has not proved an email address "+
 				"(contact-required), or is removing its own tenant-admin binding"),
+		speedhttp.ProblemResponse(http.StatusConflict,
+			"The tenant has been deleted, or the binding is the last tenant-admin binding of the tenant"),
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
 	},
 )

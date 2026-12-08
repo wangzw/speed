@@ -18,6 +18,7 @@ import (
 	speedhttp "github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/i18n"
 	"github.com/vislake/speed/pkg/log"
+	"github.com/vislake/speed/pkg/tenant"
 )
 
 // ModuleName is this module's name in the registry.
@@ -117,6 +118,7 @@ type product struct {
 	writeGuard authz.WriteGuard
 	localizer  i18n.Localizer
 	names      authz.TenantNameResolver
+	roster     tenant.Catalog
 	logger     *slog.Logger
 
 	cfg resolved
@@ -208,6 +210,11 @@ func (p *product) wire(reg *core.Registry) error {
 		return err
 	} else if found {
 		p.names = names
+	}
+	if roster, found, err := optional[tenant.Catalog](reg, "the tenant roster"); err != nil {
+		return err
+	} else if found {
+		p.roster = roster
 	}
 
 	router, found, err := optional[speedhttp.Router](reg, "the HTTP entry point")

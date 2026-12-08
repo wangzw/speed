@@ -315,6 +315,7 @@ type assembly struct {
 	manager  *managerStub
 	audit    *auditStub
 	resolve  bool
+	roster   tenant.Catalog
 }
 
 type rosterStub struct{ tenant.Catalog }
@@ -425,9 +426,16 @@ func (a assembly) serve(t *testing.T, use func(l *live)) {
 		}`
 		resolver := resolve.Module()
 		reg.Register(resolver)
-		reg.Register(provide("stand-in.roster", (*tenant.Catalog)(nil), rosterStub{}))
 		modules = append(modules, resolver)
-		participants = append(participants, resolve.ModuleName, "stand-in.roster")
+		participants = append(participants, resolve.ModuleName)
+	}
+	roster := a.roster
+	if roster == nil && a.resolve {
+		roster = rosterStub{}
+	}
+	if roster != nil {
+		reg.Register(provide("stand-in.roster", (*tenant.Catalog)(nil), roster))
+		participants = append(participants, "stand-in.roster")
 	}
 
 	reader := authntest.ConfigReaderAll(t, body, modules...)

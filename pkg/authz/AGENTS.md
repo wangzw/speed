@@ -62,8 +62,7 @@ refusal that names the actual obstacle. `TenantOwnerCounter` is optional where
 the account module takes it up, and an error is unavailable, never permission.
 
 `TenantNameResolver` is the id-to-name seam the management views and audit
-rows take up; the roster implements it, and this package declares it because the
-authorization management module imports no tenant package. `TenantAdminCounter`
+rows take up; the roster implements it. `TenantAdminCounter`
 is the root package's other seam over the floor, and the
 one the account-deletion path asks: `SoleTenantAdminTenant` names the active
 business tenant whose only tenant-administrator binding an account holds, and
@@ -124,8 +123,10 @@ implementation.
 - **The dependency direction is fixed.** This directory imports the
   authentication module's root package and delivers its decision seam;
   authentication imports nothing of this one. It reads the tenancy module's root
-  package — the scoped model and the cross-tenant mark — and imports none of that
-  module's subpackages. The admission layer's ordering anchor is named, not
+  package — the scoped model, the cross-tenant mark and the roster read
+  interface the management module takes up optionally to refuse a policy write
+  on a deleted tenant — and imports none of that module's subpackages. The
+  admission layer's ordering anchor is named, not
   called: an authorization layer that has to sit inside admission points at it
   in `After`.
 - **The model text is fixed in the root package.** `ModelText` is the one model

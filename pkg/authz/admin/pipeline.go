@@ -17,6 +17,7 @@ import (
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authz"
 	speedhttp "github.com/vislake/speed/pkg/http"
+	"github.com/vislake/speed/pkg/tenant"
 )
 
 const (
@@ -194,6 +195,24 @@ func (p *product) requireWriteAllowed(ctx context.Context, tenant string, op aut
 	}
 	if denied {
 		return speedhttp.Fault{Status: http.StatusForbidden, Type: typePrefix + protectedCode}
+	}
+	return nil
+}
+
+// requireTenantNotDeleted runs after the write guard and before the tenant-name read, the mandatory audit
+// and the manager.
+func (p *product) requireTenantNotDeleted(ctx context.Context, tenantID string) error {
+	if p.roster == nil {
+		return nil
+	}
+	row, ok, err := p.roster.Get(ctx, tenant.ID(tenantID))
+	if err != nil {
+		p.logger.Error(ModuleName+": the tenant's roster row could not be read, so the write was not carried out",
+			slog.String("tenant", tenantID), slog.String("cause", err.Error()))
+		return speedhttp.Fault{Status: http.StatusServiceUnavailable}
+	}
+	if ok && row.Status == tenant.StatusDeleted {
+		return conflict()
 	}
 	return nil
 }

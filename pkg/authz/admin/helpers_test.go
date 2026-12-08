@@ -19,6 +19,7 @@ import (
 	speedhttp "github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/i18n"
 	"github.com/vislake/speed/pkg/log"
+	"github.com/vislake/speed/pkg/tenant"
 )
 
 var (
@@ -31,7 +32,68 @@ var (
 	_ audit.Audit                 = (*recordingAudit)(nil)
 	_ speedhttp.Router            = (*stubRouter)(nil)
 	_ speedhttp.Endpoint          = (*stubEndpoint)(nil)
+	_ tenant.Catalog              = (*stubRoster)(nil)
+	_ authz.TenantNameResolver    = (*countingNames)(nil)
 )
+
+type countingNames struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (n *countingNames) TenantNameOf(_ context.Context, id string) (string, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.calls = append(n.calls, id)
+	return id, nil
+}
+
+func (n *countingNames) asked() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return append([]string(nil), n.calls...)
+}
+
+type stubRoster struct {
+	tenant.Catalog
+
+	mu    sync.Mutex
+	rows  map[string]tenant.Tenant
+	err   error
+	calls []string
+}
+
+func (r *stubRoster) Get(_ context.Context, id tenant.ID) (tenant.Tenant, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls = append(r.calls, string(id))
+	if r.err != nil {
+		return tenant.Tenant{}, false, r.err
+	}
+	row, ok := r.rows[string(id)]
+	return row, ok, nil
+}
+
+func (r *stubRoster) answer(id string, status tenant.Status) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.rows == nil {
+		r.rows = map[string]tenant.Tenant{}
+	}
+	r.rows[id] = tenant.Tenant{ID: tenant.ID(id), Status: status}
+}
+
+func (r *stubRoster) fail(err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.err = err
+}
+
+func (r *stubRoster) asked() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.calls...)
+}
 
 type subjectCall struct {
 	domain  authz.Domain
@@ -614,6 +676,12 @@ func (c *capturedLogs) WithAttrs(attrs []slog.Attr) slog.Handler {
 }
 
 func (c *capturedLogs) WithGroup(string) slog.Handler { return c }
+
+func (c *capturedLogs) entries() []capturedRecord {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]capturedRecord(nil), *c.records...)
+}
 
 func (c *capturedLogs) address(endpoint string) string {
 	c.mu.Lock()

@@ -130,6 +130,9 @@ func (p *product) handleRolePut(ctx context.Context, in roleWriteInput) (struct{
 	if err := p.requireWriteAllowed(ctx, in.Tenant, authz.WriteRole); err != nil {
 		return struct{}{}, err
 	}
+	if err := p.requireTenantNotDeleted(ctx, in.Tenant); err != nil {
+		return struct{}{}, err
+	}
 	tenantName, nameErr := p.nameOf(ctx, in.Tenant)
 	if nameErr != nil {
 		return struct{}{}, p.failureOf("reading the tenant's name", nameErr)
@@ -160,6 +163,9 @@ func (p *product) handleRolePut(ctx context.Context, in roleWriteInput) (struct{
 func (p *product) handleRoleDelete(ctx context.Context, in roleInput) (struct{}, error) {
 	role := authz.Role(in.Role)
 	if err := p.requireWriteAllowed(ctx, in.Tenant, authz.WriteRole); err != nil {
+		return struct{}{}, err
+	}
+	if err := p.requireTenantNotDeleted(ctx, in.Tenant); err != nil {
 		return struct{}{}, err
 	}
 	tenantName, nameErr := p.nameOf(ctx, in.Tenant)

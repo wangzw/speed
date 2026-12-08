@@ -35,6 +35,9 @@ func (p *product) handleGrantPut(ctx context.Context, in grantInput) (struct{}, 
 	if err := p.requireWriteAllowed(ctx, in.Tenant, authz.WriteGrant); err != nil {
 		return struct{}{}, err
 	}
+	if err := p.requireTenantNotDeleted(ctx, in.Tenant); err != nil {
+		return struct{}{}, err
+	}
 	tenantName, nameErr := p.nameOf(ctx, in.Tenant)
 	if nameErr != nil {
 		return struct{}{}, p.failureOf("reading the tenant's name", nameErr)
@@ -64,6 +67,9 @@ func (p *product) handleGrantDelete(ctx context.Context, in grantInput) (struct{
 		return struct{}{}, badRequest()
 	}
 	if err := p.requireWriteAllowed(ctx, in.Tenant, authz.WriteGrant); err != nil {
+		return struct{}{}, err
+	}
+	if err := p.requireTenantNotDeleted(ctx, in.Tenant); err != nil {
 		return struct{}{}, err
 	}
 	tenantName, nameErr := p.nameOf(ctx, in.Tenant)

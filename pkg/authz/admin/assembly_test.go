@@ -18,6 +18,7 @@ import (
 	"github.com/vislake/speed/pkg/core"
 	speedhttp "github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/log"
+	"github.com/vislake/speed/pkg/tenant"
 )
 
 const managementBody = `{"authz": {"admin": {"endpoints": ["public"]}}}`
@@ -48,6 +49,7 @@ type managementAssembly struct {
 	gate                                                              authz.Gate
 	writeGuard                                                        authz.WriteGuard
 	identities                                                        authz.AccountIdentityReader
+	roster                                                            tenant.Catalog
 	logger                                                            *slog.Logger
 	record                                                            *any
 }
@@ -135,6 +137,10 @@ func (a managementAssembly) drive(t *testing.T, depth core.Stage, action func(ct
 	if a.identities != nil {
 		reg.Register(standIn("stand-in.identities", a.identities, (*authz.AccountIdentityReader)(nil)))
 		names = append(names, "stand-in.identities")
+	}
+	if a.roster != nil {
+		reg.Register(standIn("stand-in.roster", a.roster, (*tenant.Catalog)(nil)))
+		names = append(names, "stand-in.roster")
 	}
 	if action == nil {
 		action = func(context.Context, *core.Registry) error { return nil }

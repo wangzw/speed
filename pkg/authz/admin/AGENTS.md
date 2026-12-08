@@ -36,7 +36,8 @@ internal identifier the policy store keys rows by before this module's handler
 runs; a name no tenant carries is a bare 404, and an identifier in the path is
 not a name. The tenant is the data the route acts on, not the scope the
 decision is made in, which is the platform domain (see "Boundaries"): this
-module holds no tenant roster and does not look the tenant up. Every role,
+module does not resolve the name, a read does not look the tenant up, and a
+write reads the tenant's roster row only to refuse a deleted tenant. Every role,
 grant and binding view and every audit `detail.tenant` names the name again
 through the optional `authz.TenantNameResolver`, which the roster delivers; an
 assembly with none names no tenant rather than exposing the identifier. The groups are the catalog, roles, grants and bindings,
@@ -131,6 +132,25 @@ write that lands answers 204 and no body.
   `TestReadsDoNotConsultTheWriteGuard`, `TestTheWriteGuardIsOptional`,
   `TestTheWriteGuardIsTakenUpFromTheAssembly`,
   `TestTheWriteGuardIsAskedAfterTheShapeChecks`.
+- **A write on a deleted tenant is refused with a 409.** After the host
+  `WriteGuard` and before the tenant-name read, the mandatory audit and the
+  `Manager`, every role, grant and binding write reads the path tenant's row
+  through the optional `tenant.Catalog`. A row whose status is
+  `tenant.StatusDeleted` is a 409 with the `conflict` type: the organization
+  deletion cleared the tenant's policy rows in the tombstone's transaction, so
+  no route changes them again. An active, disabled or unknown-status row, and a
+  tenant the roster does not hold, go on as before; a roster read that fails is
+  a 503 carrying no problem type, with the cause in the log, and lands no audit
+  row. Reads never consult the roster, so a deleted tenant's roles, grants and
+  bindings still answer. The roster is optional and taken up in `Init`: an
+  assembly that delivers none has no deleted-tenant check.
+  `TestAPolicyWriteOnADeletedTenantIsRefused`,
+  `TestADeletedTenantRefusesEveryPolicyWrite`,
+  `TestAnUnreadableRosterIsA503`, `TestReadsNeverAskTheRoster`,
+  `TestARowThatIsNotDeletedWritesAsBefore`,
+  `TestTheRefusalsBeforeTheDeletedTenantCheckStillWin`,
+  `TestTheDeletedTenantCheckPrecedesTheTenantNameRead`,
+  `TestTheRosterIsTakenUpFromTheAssembly`.
 - **The mandatory audit of a write lands before the action, outside any
   transaction.** A write's audit row is written before the `Manager` is called; a
   row that does not land is answered 503 and the action is not carried out, so a
@@ -177,15 +197,15 @@ write that lands answers 204 and no body.
   platform domain, read through the required `authz.SubjectPermissions`; a read
   that fails is a 503, never a hidden set of controls.
 - **The refusal mapping is closed and fail-closed.** An unknown role, a tenant
-  mismatch and a platform membership the checker refuses are 400s; a builtin role
-  and the last tenant administrator of a domain are 409s; any other failure of
-  the `Manager` or its store, an unreadable write guard and a mandatory audit
-  that did not land are 503s. A write the host's `WriteGuard` denies is a 403
-  with the `protected` type, kept apart from the enforcement layer's `forbidden`
-  policy denial. A 503 says a dependency could not answer and never
-  what was refused, so it carries no problem type. The cause of a 403, a 409 and
-  a 503 stays in the log and never reaches the caller; the permission a route
-  named never reaches the response.
+  mismatch and a platform membership the checker refuses are 400s; a builtin role,
+  the last tenant administrator of a domain and a write on a deleted tenant are
+  409s; any other failure of the `Manager` or its store, an unreadable write guard,
+  an unreadable roster and a mandatory audit that did not land are 503s. A write
+  the host's `WriteGuard` denies is a 403 with the `protected` type, kept apart
+  from the enforcement layer's `forbidden` policy denial. A 503 says a dependency
+  could not answer and never what was refused, so it carries no problem type. The
+  cause of a 403, a 409 and a 503 stays in the log and never reaches the caller;
+  the permission a route named never reaches the response.
 - **The binding writes refuse an empty account on shape, after the decision and
   before the manager.** The route addresses a binding by its account, and the
   empty account names the zero subject, so a request that carries one is a 400
@@ -215,13 +235,14 @@ write that lands answers 204 and no body.
   route with a refusal or a write that cannot land. The HTTP entry point is taken
   up in `Init` and is required — a command that mounts the management routes and
   has no entry point has nothing to mount on, which is `authz.ErrNoRouter`. The
-  logger, the message localizer, the host's `authz.WriteGuard` and the host's
-  `authz.AccountIdentityReader` are the optional requirements; the logger, the
-  localizer, the identity reader, the write guard and the route-declaration
-  surface are taken up in `Init`. With no localizer the catalog view's
-  description is the empty string and a builtin role answers its key; with no
-  identity reader the role list's member count is null; with no write guard a
-  write route does not consult that seam.
+  logger, the message localizer, the host's `authz.WriteGuard`, the host's
+  `authz.AccountIdentityReader` and the host's `tenant.Catalog` are the optional
+  requirements; the logger, the localizer, the identity reader, the write guard,
+  the roster and the route-declaration surface are taken up in `Init`. With no
+  localizer the catalog view's description is the empty string and a builtin role
+  answers its key; with no identity reader the role list's member count is null;
+  with no write guard a write route does not consult that seam; with no roster a
+  write route has no deleted-tenant check.
 - **The answer is a view, built field by field.** Every route answers with a view
   assembled from a root-package value and never the value as it stands, so a field
   added to a record later does not reach a client by being there.

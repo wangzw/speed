@@ -47,6 +47,7 @@ type rig struct {
 	router     *stubRouter
 	logs       *logBuffer
 	signup     *fakeSignupVerification
+	roster     *stubRoster
 	locale     i18n.Locale
 }
 
@@ -86,6 +87,17 @@ func newRig(t *testing.T, perms ...authz.Permission) *rig {
 func (r *rig) withIdentities(reader *stubIdentityReader) *rig {
 	r.identities = reader
 	r.p.identities = reader
+	return r
+}
+
+func (r *rig) withRoster(roster *stubRoster) *rig {
+	r.roster = roster
+	r.p.roster = roster
+	return r
+}
+
+func (r *rig) withNames(names authz.TenantNameResolver) *rig {
+	r.p.names = names
 	return r
 }
 
