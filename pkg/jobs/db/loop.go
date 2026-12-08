@@ -186,14 +186,18 @@ func (q *queue) execute(w *worker, row claimed) {
 		q.settleCancelled(w, row)
 		return
 	}
+	entered, err := q.catalog.Enter(q.work, tenant.ID(row.Tenant))
+	if errors.Is(err, tenant.ErrTenantDeleted) {
+		q.settleTenantDeleted(w, row, err)
+		return
+	}
+	if err != nil {
+		q.settleFailure(w, row, err)
+		return
+	}
 	handler, ok := q.handlerOf(row.Type)
 	if !ok {
 		q.settleFailure(w, row, fmt.Errorf("%w: no handler is registered for %q", jobs.ErrNoHandler, row.Type))
-		return
-	}
-	entered, err := q.catalog.Enter(q.work, tenant.ID(row.Tenant))
-	if err != nil {
-		q.settleFailure(w, row, err)
 		return
 	}
 	job := row.view()
@@ -250,6 +254,15 @@ func (q *queue) settleSucceeded(w *worker, row claimed, result jobs.Result) {
 
 func (q *queue) settleCancelled(w *worker, row claimed) {
 	if err := q.settle(q.sql.cancelled, row.ID, w.token); err != nil {
+		q.settleMissed("cancelled", row.ID, err)
+		return
+	}
+	q.publishTerminal(row, jobs.StatusCancelled)
+}
+
+func (q *queue) settleTenantDeleted(w *worker, row claimed, cause error) {
+	text := truncate(cause.Error(), errorLimit)
+	if err := q.settle(q.sql.cancelledByDeletedTenant, text, row.ID, w.token); err != nil {
 		q.settleMissed("cancelled", row.ID, err)
 		return
 	}

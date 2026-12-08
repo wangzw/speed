@@ -30,7 +30,8 @@ const (
 	// StatusDeadLetter is a job whose handler kept failing past its retry limit.
 	// It is terminal.
 	StatusDeadLetter Status = "dead_letter"
-	// StatusCancelled is a job that was cancelled. It is terminal.
+	// StatusCancelled is a job that was cancelled, or one whose tenant was
+	// found deleted when the job was next run. It is terminal.
 	StatusCancelled Status = "cancelled"
 )
 
@@ -92,7 +93,9 @@ type Job struct {
 	Payload []byte
 	// Result is what the handler returned on success, and nil until then.
 	Result *Result
-	// Error is the text of the job's most recent failure.
+	// Error is the text of the job's most recent failure. A job that settled
+	// cancelled because its tenant was deleted carries the tenant's error here
+	// instead.
 	Error string
 	// Attempts is how many times the job has been handed to a handler.
 	Attempts int

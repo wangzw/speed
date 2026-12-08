@@ -15,18 +15,19 @@ const tableName = "jobs"
 // bypasses the tenant filter and the audit capture, which a cross-tenant table
 // wants; every instant is epoch milliseconds read from the database's own clock.
 type statements struct {
-	now            string
-	dueNext        string
-	claim          string
-	cancelCheck    string
-	progress       string
-	succeed        string
-	fail           string
-	deadLetter     string
-	cancelled      string
-	release        string
-	pendingPublish string
-	markPublished  string
+	now                      string
+	dueNext                  string
+	claim                    string
+	cancelCheck              string
+	progress                 string
+	succeed                  string
+	fail                     string
+	deadLetter               string
+	cancelled                string
+	cancelledByDeletedTenant string
+	release                  string
+	pendingPublish           string
+	markPublished            string
 }
 
 func statementsFor(dialect db.Dialect) (statements, error) {
@@ -78,6 +79,9 @@ func build(now, lock string) statements {
 		cancelled: r.Replace(`UPDATE {table} SET status = 'cancelled', completed_at = {now}, ` +
 			`available_at = {now}, claimed_by = NULL, claim_expires_at = NULL, updated_at = {now} ` +
 			`WHERE id = ? AND claimed_by = ?`),
+		cancelledByDeletedTenant: r.Replace(`UPDATE {table} SET status = 'cancelled', error = ?, ` +
+			`result = NULL, completed_at = {now}, available_at = {now}, claimed_by = NULL, ` +
+			`claim_expires_at = NULL, updated_at = {now} WHERE id = ? AND claimed_by = ?`),
 		release: r.Replace(`UPDATE {table} SET claimed_by = NULL, claim_expires_at = NULL, ` +
 			`available_at = {now}, updated_at = {now}, ` +
 			`status = CASE WHEN attempts > 0 THEN 'retrying' ELSE 'pending' END ` +

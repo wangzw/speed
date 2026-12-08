@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	jsonformat "github.com/vislake/speed/pkg/config/format/json"
 	filesource "github.com/vislake/speed/pkg/config/source/file"
 	"github.com/vislake/speed/pkg/core"
+	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/db/sqlite"
 	"github.com/vislake/speed/pkg/event"
@@ -190,6 +192,7 @@ type host struct {
 	jobs     map[string]any
 	extra    []core.Module
 	depth    core.Stage
+	logFile  *string
 }
 
 func (e engine) on(t *testing.T, h host) host {
@@ -202,10 +205,14 @@ func (e engine) on(t *testing.T, h host) host {
 func (h host) drive(t *testing.T, action func(ctx context.Context, reg *core.Registry) error) {
 	t.Helper()
 	dir := t.TempDir()
+	logPath := filepath.Join(dir, "log.json")
+	if h.logFile != nil {
+		*h.logFile = logPath
+	}
 	document := map[string]any{
 		"db": map[string]any{h.section: map[string]any{"dsn": h.dsn}},
 		"log": map[string]any{"outputs": []any{
-			map[string]any{"to": "file", "format": "json", "path": filepath.Join(dir, "log.json")},
+			map[string]any{"to": "file", "format": "json", "path": logPath},
 		}},
 		"jobs": map[string]any{"db": constructionSection(h.jobs)},
 	}
@@ -422,10 +429,7 @@ func (r *recorder) order() []string {
 
 func tenantCtx(t *testing.T, reg *core.Registry, id string) context.Context {
 	t.Helper()
-	cam, err := core.Resolve[tenant.Catalog](reg)
-	if err != nil {
-		t.Fatalf("resolving the tenant roster: %v", err)
-	}
+	cam := roster(t, reg)
 	if putErr := cam.Put(t.Context(), tenant.Tenant{
 		ID: tenant.ID(id), Name: id, Status: tenant.StatusActive,
 	}); putErr != nil {
@@ -436,6 +440,15 @@ func tenantCtx(t *testing.T, reg *core.Registry, id string) context.Context {
 		t.Fatalf("entering the tenant %q: %v", id, err)
 	}
 	return ctx
+}
+
+func roster(t *testing.T, reg *core.Registry) tenant.Catalog {
+	t.Helper()
+	cam, err := core.Resolve[tenant.Catalog](reg)
+	if err != nil {
+		t.Fatalf("resolving the tenant roster: %v", err)
+	}
+	return cam
 }
 
 func queueOf(t *testing.T, reg *core.Registry) jobs.Queue {
@@ -547,8 +560,23 @@ func update(t *testing.T, reg *core.Registry, statement string, args ...any) {
 
 const settle = 10 * time.Second
 
+func logLines(t *testing.T, path string) []string {
+	t.Helper()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("reading the log %s: %v", path, err)
+	}
+	var out []string
+	for _, line := range strings.Split(string(body), "\n") {
+		if strings.TrimSpace(line) != "" {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
 func eventually(cond func() bool) bool {
-	deadline := time.Now().Add(settle)
+	deadline := time.Now().Add(coretest.Scale(settle))
 	for time.Now().Before(deadline) {
 		if cond() {
 			return true

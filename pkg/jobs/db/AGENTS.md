@@ -158,11 +158,14 @@ and dead letters; it is not a contract face, and a host does not write it.
    `status` and the database's clock into `started_at`.
 3. **Execute.** For each claimed row: read whether a cancellation was requested
    and whether the executor still holds it; enter the row's tenant through
-   `tenant.Catalog.Enter`; hand the job to its handler within the job's own
-   `timeout_ms`.
+   `tenant.Catalog.Enter`, before looking up the handler; then hand the job to
+   the handler registered for its type within the job's own `timeout_ms`. A
+   deleted tenant (`tenant.ErrTenantDeleted`) settles the row `cancelled`: the
+   handler is neither looked up nor called.
 4. **Settle.** Write the result back conditionally on the executor still holding
-   the row: `succeeded` with the handler's bytes, `retrying` after a backoff, or
-   `dead_letter` once the attempts pass the job's retry limit.
+   the row: `succeeded` with the handler's bytes, `retrying` after a backoff,
+   `dead_letter` once the attempts pass the job's retry limit, or `cancelled`
+   when the row's tenant was deleted, recording the tenant's error.
 
 A claim is one statement and the execution runs outside any transaction, holding
 no connection. Two claims running at once are decided by row locks: PostgreSQL
@@ -183,7 +186,9 @@ claimed job only records the request; the executor reads it between claiming and
 executing and settles the job `cancelled` without calling the handler. A
 cancellation that arrives while a handler is running is not observed — the
 running handler judges its own context — and a retry after that execution is
-cancelled at the next claim.
+cancelled at the next claim. A job whose tenant has been deleted settles
+`cancelled` with the tenant's error recorded, at every retry count: it is not
+retried and does not reach `dead_letter`.
 
 ### Stopping
 

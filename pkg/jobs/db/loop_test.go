@@ -3,11 +3,13 @@ package db
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/jobs"
+	"github.com/vislake/speed/pkg/tenant"
 )
 
 // TestAJobRunsAndSettles checks that an enqueued job runs, settles as succeeded,
@@ -378,4 +380,407 @@ func TestAnUnpublishedTerminalEventIsPublishedAgain(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// TestAJobOfADeletedTenantSettlesCancelled checks that a claimed job whose
+// tenant has been deleted settles as cancelled without running its handler,
+// backing off or going to dead_letter.
+func TestAJobOfADeletedTenantSettlesCancelled(t *testing.T) {
+	for _, e := range engines {
+		t.Run(e.name, func(t *testing.T) {
+			rec := &recorder{typ: jobType}
+			events := &sink{}
+			e.on(t, host{
+				bus:   true,
+				jobs:  quickJobs(),
+				extra: []core.Module{consumer(rec), events.module()},
+			}).drive(t, func(_ context.Context, reg *core.Registry) error {
+				q := queueOf(t, reg)
+				acme := tenantCtx(t, reg, "acme")
+				if err := roster(t, reg).Delete(t.Context(), "acme"); err != nil {
+					t.Errorf("deleting the tenant: %v", err)
+					return errCaseFailed
+				}
+				noRetry, err := q.Enqueue(acme, jobs.Task{Type: jobType}, jobs.WithMaxRetries(0))
+				if err != nil {
+					t.Errorf("enqueuing the job with no retries: %v", err)
+					return errCaseFailed
+				}
+				withRetry, err := q.Enqueue(acme, jobs.Task{Type: jobType})
+				if err != nil {
+					t.Errorf("enqueuing the job with the default retries: %v", err)
+					return errCaseFailed
+				}
+				if !eventually(func() bool {
+					return stateOf(t, reg, noRetry).status == string(jobs.StatusCancelled) &&
+						stateOf(t, reg, withRetry).status == string(jobs.StatusCancelled)
+				}) {
+					t.Errorf("the deleted tenant's jobs are %q and %q, want both cancelled",
+						stateOf(t, reg, noRetry).status, stateOf(t, reg, withRetry).status)
+					return errCaseFailed
+				}
+				for _, id := range []jobs.JobID{noRetry, withRetry} {
+					got := stateOf(t, reg, id)
+					if got.attempts != 0 {
+						t.Errorf("the job %s is at %d attempts, want none for a tenant that cannot be entered",
+							id, got.attempts)
+					}
+					if !strings.Contains(got.error, tenant.ErrTenantDeleted.Error()) {
+						t.Errorf("the job %s records %q, want the tenant's error", id, got.error)
+					}
+					if got.claimedBy != "" {
+						t.Errorf("the job %s is still held by %q", id, got.claimedBy)
+					}
+					if got.result != "" {
+						t.Errorf("the job %s carries the result %q, want none", id, got.result)
+					}
+				}
+				if rec.called() != 0 {
+					t.Errorf("the handler ran %d times, want none for a deleted tenant", rec.called())
+				}
+				if !eventually(func() bool { return len(events.ofType(CancelledEventType)) == 2 }) {
+					t.Errorf("the cancelled event reached its subscriber %d times, want one per job",
+						len(events.ofType(CancelledEventType)))
+					return errCaseFailed
+				}
+				seen := map[string]int{}
+				for _, eventID := range events.ofType(CancelledEventType) {
+					seen[eventID]++
+				}
+				if seen[string(noRetry)] != 1 || seen[string(withRetry)] != 1 || len(seen) != 2 {
+					t.Errorf("the cancelled events are %v, want one for %s and one for %s",
+						events.ofType(CancelledEventType), noRetry, withRetry)
+				}
+				if n := len(events.ofType(DeadLetterEventType)); n != 0 {
+					t.Errorf("the deleted tenant's jobs published %d dead_letter events, want none", n)
+				}
+				return nil
+			})
+		})
+	}
+}
+
+// TestAJobOfADeletedTenantRecordsItsCompletionTime checks that the row settled
+// cancelled for a deleted tenant carries a completion time.
+func TestAJobOfADeletedTenantRecordsItsCompletionTime(t *testing.T) {
+	for _, e := range engines {
+		t.Run(e.name, func(t *testing.T) {
+			rec := &recorder{typ: jobType}
+			e.on(t, host{
+				jobs:  quickJobs(),
+				extra: []core.Module{consumer(rec)},
+			}).drive(t, func(_ context.Context, reg *core.Registry) error {
+				q := queueOf(t, reg)
+				acme := tenantCtx(t, reg, "acme")
+				if err := roster(t, reg).Delete(t.Context(), "acme"); err != nil {
+					t.Errorf("deleting the tenant: %v", err)
+					return errCaseFailed
+				}
+				id, err := q.Enqueue(acme, jobs.Task{Type: jobType})
+				if err != nil {
+					t.Errorf("enqueuing the job: %v", err)
+					return errCaseFailed
+				}
+				if !eventually(func() bool {
+					return stateOf(t, reg, id).status == string(jobs.StatusCancelled)
+				}) {
+					t.Errorf("the job is %q, want cancelled", stateOf(t, reg, id).status)
+					return errCaseFailed
+				}
+				got, err := q.Get(acme, id)
+				if err != nil {
+					t.Errorf("reading the cancelled job back: %v", err)
+					return errCaseFailed
+				}
+				if got.Status != jobs.StatusCancelled {
+					t.Errorf("the job reads back as %q, want cancelled", got.Status)
+				}
+				if got.CompletedAt == nil {
+					t.Errorf("the cancelled job has no completion time")
+				}
+				return nil
+			})
+		})
+	}
+}
+
+// TestARetriedJobOfADeletedTenantSettlesCancelledKeepingItsAttempts checks that a
+// job of a deleted tenant that had already failed settles as cancelled, keeping
+// its attempt count and replacing its error with the tenant's.
+func TestARetriedJobOfADeletedTenantSettlesCancelledKeepingItsAttempts(t *testing.T) {
+	for _, e := range engines {
+		t.Run(e.name, func(t *testing.T) {
+			rec := &recorder{typ: jobType}
+			events := &sink{}
+			e.on(t, host{
+				bus:   true,
+				jobs:  quickJobs(),
+				extra: []core.Module{consumer(rec), events.module()},
+			}).drive(t, func(_ context.Context, reg *core.Registry) error {
+				q := queueOf(t, reg)
+				acme := tenantCtx(t, reg, "acme")
+				id, err := q.Enqueue(acme, jobs.Task{Type: jobType},
+					jobs.WithScheduledAt(time.Now().Add(time.Hour)))
+				if err != nil {
+					t.Errorf("enqueuing the job: %v", err)
+					return errCaseFailed
+				}
+				update(t, reg, "UPDATE jobs SET status = 'retrying', attempts = 2, error = ?, "+
+					"available_at = ? WHERE id = ?", "the earlier failure",
+					time.Now().Add(time.Hour).UnixMilli(), string(id))
+				if err := roster(t, reg).Delete(t.Context(), "acme"); err != nil {
+					t.Errorf("deleting the tenant: %v", err)
+					return errCaseFailed
+				}
+				update(t, reg, "UPDATE jobs SET available_at = ? WHERE id = ?", dbNowMilli(t, reg), string(id))
+				if !eventually(func() bool {
+					return stateOf(t, reg, id).status == string(jobs.StatusCancelled)
+				}) {
+					t.Errorf("the job is %q after %d runs, want cancelled",
+						stateOf(t, reg, id).status, rec.called())
+					return errCaseFailed
+				}
+				got := stateOf(t, reg, id)
+				if got.attempts != 2 {
+					t.Errorf("the cancelled job is at %d attempts, want the 2 it already had", got.attempts)
+				}
+				if !strings.Contains(got.error, tenant.ErrTenantDeleted.Error()) {
+					t.Errorf("the cancelled job records %q, want the tenant's error", got.error)
+				}
+				if got.claimedBy != "" {
+					t.Errorf("the cancelled job is still held by %q", got.claimedBy)
+				}
+				if rec.called() != 0 {
+					t.Errorf("the handler ran %d times, want none for a deleted tenant", rec.called())
+				}
+				if !eventually(func() bool { return len(events.ofType(CancelledEventType)) == 1 }) {
+					t.Errorf("the cancelled event reached its subscriber %d times, want once",
+						len(events.ofType(CancelledEventType)))
+				}
+				if n := len(events.ofType(DeadLetterEventType)); n != 0 {
+					t.Errorf("the job published %d dead_letter events, want none", n)
+				}
+				return nil
+			})
+		})
+	}
+}
+
+// TestAJobOfADeletedTenantWithNoHandlerSettlesCancelled checks that the tenant
+// is entered before the handler is looked up, so a deleted tenant's job of a
+// type with no registered handler settles cancelled instead of failing.
+func TestAJobOfADeletedTenantWithNoHandlerSettlesCancelled(t *testing.T) {
+	const missing = "demo.no_handler"
+	for _, e := range engines {
+		t.Run(e.name, func(t *testing.T) {
+			rec := &recorder{typ: jobType}
+			events := &sink{}
+			e.on(t, host{
+				bus:   true,
+				jobs:  quickJobs(),
+				extra: []core.Module{consumer(rec), events.module()},
+			}).drive(t, func(_ context.Context, reg *core.Registry) error {
+				q := queueOf(t, reg)
+				acme := tenantCtx(t, reg, "acme")
+				id, err := q.Enqueue(acme, jobs.Task{Type: jobType},
+					jobs.WithScheduledAt(time.Now().Add(time.Hour)))
+				if err != nil {
+					t.Errorf("enqueuing the job: %v", err)
+					return errCaseFailed
+				}
+				update(t, reg, "UPDATE jobs SET type = ? WHERE id = ?", missing, string(id))
+				if err := roster(t, reg).Delete(t.Context(), "acme"); err != nil {
+					t.Errorf("deleting the tenant: %v", err)
+					return errCaseFailed
+				}
+				update(t, reg, "UPDATE jobs SET available_at = ? WHERE id = ?", dbNowMilli(t, reg), string(id))
+				if !eventually(func() bool {
+					return stateOf(t, reg, id).status == string(jobs.StatusCancelled)
+				}) {
+					t.Errorf("the job is %q after %d runs, want cancelled",
+						stateOf(t, reg, id).status, rec.called())
+					return errCaseFailed
+				}
+				got := stateOf(t, reg, id)
+				if got.attempts != 0 {
+					t.Errorf("the job is at %d attempts, want none", got.attempts)
+				}
+				if !strings.Contains(got.error, tenant.ErrTenantDeleted.Error()) {
+					t.Errorf("the job records %q, want the tenant's error", got.error)
+				}
+				if strings.Contains(got.error, jobs.ErrNoHandler.Error()) {
+					t.Errorf("the job records %q, want the tenant's error rather than the missing handler", got.error)
+				}
+				if got.claimedBy != "" {
+					t.Errorf("the job is still held by %q", got.claimedBy)
+				}
+				if rec.called() != 0 {
+					t.Errorf("the handler ran %d times, want none", rec.called())
+				}
+				if !eventually(func() bool { return len(events.ofType(CancelledEventType)) == 1 }) {
+					t.Errorf("the cancelled event reached its subscriber %d times, want once",
+						len(events.ofType(CancelledEventType)))
+				}
+				return nil
+			})
+		})
+	}
+}
+
+// TestAJobOfADisabledTenantRetries checks that a disabled tenant's job backs off
+// and retries rather than settling cancelled.
+func TestAJobOfADisabledTenantRetries(t *testing.T) {
+	for _, e := range engines {
+		t.Run(e.name, func(t *testing.T) {
+			rec := &recorder{typ: jobType}
+			events := &sink{}
+			e.on(t, host{
+				bus:   true,
+				jobs:  withJobs(map[string]any{retryBaseItem: "1h", retryMaxItem: "1h"}),
+				extra: []core.Module{consumer(rec), events.module()},
+			}).drive(t, func(_ context.Context, reg *core.Registry) error {
+				q := queueOf(t, reg)
+				acme := tenantCtx(t, reg, "acme")
+				if err := roster(t, reg).SetStatus(t.Context(), "acme", tenant.StatusDisabled); err != nil {
+					t.Errorf("disabling the tenant: %v", err)
+					return errCaseFailed
+				}
+				id, err := q.Enqueue(acme, jobs.Task{Type: jobType})
+				if err != nil {
+					t.Errorf("enqueuing the job: %v", err)
+					return errCaseFailed
+				}
+				if !eventually(func() bool {
+					return stateOf(t, reg, id).status == string(jobs.StatusRetrying)
+				}) {
+					t.Errorf("the disabled tenant's job is %q after %d runs, want retrying",
+						stateOf(t, reg, id).status, rec.called())
+					return errCaseFailed
+				}
+				got := stateOf(t, reg, id)
+				if got.attempts != 1 {
+					t.Errorf("the job is at %d attempts, want one failed attempt", got.attempts)
+				}
+				if !strings.Contains(got.error, tenant.ErrTenantDisabled.Error()) {
+					t.Errorf("the job records %q, want the disabled tenant's error", got.error)
+				}
+				if rec.called() != 0 {
+					t.Errorf("the handler ran %d times, want none for a tenant that cannot be entered", rec.called())
+				}
+				if n := len(events.ofType(CancelledEventType)); n != 0 {
+					t.Errorf("the job published %d cancelled events, want none", n)
+				}
+				return nil
+			})
+		})
+	}
+}
+
+// TestAJobOfADeletedTenantSettlesWithoutALogLine checks that settling a deleted
+// tenant's job writes no warning or error about it.
+func TestAJobOfADeletedTenantSettlesWithoutALogLine(t *testing.T) {
+	for _, e := range engines {
+		t.Run(e.name, func(t *testing.T) {
+			rec := &recorder{typ: jobType}
+			events := &sink{}
+			var logPath string
+			e.on(t, host{
+				bus:     true,
+				jobs:    quickJobs(),
+				logFile: &logPath,
+				extra:   []core.Module{consumer(rec), events.module()},
+			}).drive(t, func(_ context.Context, reg *core.Registry) error {
+				q := queueOf(t, reg)
+				acme := tenantCtx(t, reg, "acme")
+				if err := roster(t, reg).Delete(t.Context(), "acme"); err != nil {
+					t.Errorf("deleting the tenant: %v", err)
+					return errCaseFailed
+				}
+				id, err := q.Enqueue(acme, jobs.Task{Type: jobType})
+				if err != nil {
+					t.Errorf("enqueuing the job: %v", err)
+					return errCaseFailed
+				}
+				if !eventually(func() bool {
+					got := stateOf(t, reg, id)
+					return got.status == string(jobs.StatusCancelled) && got.published != nil
+				}) {
+					t.Errorf("the job is %q with the publish time %v, want cancelled and published",
+						stateOf(t, reg, id).status, stateOf(t, reg, id).published)
+					return errCaseFailed
+				}
+				// The queue's single executor settles one more job after this one,
+				// so anything the cancelled row's settlement logged is on disk.
+				globex := tenantCtx(t, reg, "globex")
+				next, err := q.Enqueue(globex, jobs.Task{Type: jobType})
+				if err != nil {
+					t.Errorf("enqueuing the follow-up job: %v", err)
+					return errCaseFailed
+				}
+				if !eventually(func() bool {
+					return stateOf(t, reg, next).status == string(jobs.StatusSucceeded)
+				}) {
+					t.Errorf("the follow-up job is %q, want succeeded", stateOf(t, reg, next).status)
+					return errCaseFailed
+				}
+				for _, line := range logLines(t, logPath) {
+					if !strings.Contains(line, string(id)) {
+						continue
+					}
+					if strings.Contains(line, `"level":"WARN"`) || strings.Contains(line, `"level":"ERROR"`) {
+						t.Errorf("the cancelled job's settlement logged %s", line)
+					}
+				}
+				return nil
+			})
+		})
+	}
+}
+
+// TestACancellationRequestBeatsADeletedTenant checks that a claimed job with a
+// cancellation requested settles cancelled without the tenant's error, because
+// the cancellation check comes before the tenant is entered.
+func TestACancellationRequestBeatsADeletedTenant(t *testing.T) {
+	for _, e := range engines {
+		t.Run(e.name, func(t *testing.T) {
+			rec := &recorder{typ: jobType}
+			e.on(t, host{
+				jobs:  quickJobs(),
+				extra: []core.Module{consumer(rec)},
+			}).drive(t, func(_ context.Context, reg *core.Registry) error {
+				q := queueOf(t, reg)
+				acme := tenantCtx(t, reg, "acme")
+				id, err := q.Enqueue(acme, jobs.Task{Type: jobType},
+					jobs.WithScheduledAt(time.Now().Add(time.Hour)))
+				if err != nil {
+					t.Errorf("enqueuing the job: %v", err)
+					return errCaseFailed
+				}
+				if err := roster(t, reg).Delete(t.Context(), "acme"); err != nil {
+					t.Errorf("deleting the tenant: %v", err)
+					return errCaseFailed
+				}
+				update(t, reg, "UPDATE jobs SET cancel_requested = ?, available_at = ? WHERE id = ?",
+					true, dbNowMilli(t, reg), string(id))
+				if !eventually(func() bool {
+					return stateOf(t, reg, id).status == string(jobs.StatusCancelled)
+				}) {
+					t.Errorf("the job is %q, want cancelled", stateOf(t, reg, id).status)
+					return errCaseFailed
+				}
+				got := stateOf(t, reg, id)
+				if got.error != "" {
+					t.Errorf("the cancelled job records %q, want no tenant error for a cancellation request",
+						got.error)
+				}
+				if got.attempts != 0 {
+					t.Errorf("the cancelled job is at %d attempts, want none", got.attempts)
+				}
+				if rec.called() != 0 {
+					t.Errorf("the handler ran %d times, want none", rec.called())
+				}
+				return nil
+			})
+		})
+	}
 }
