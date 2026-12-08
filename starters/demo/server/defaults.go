@@ -38,6 +38,10 @@ func platformDefaultsDocument() map[string]any {
 					"listener": "backend",
 					"prefixes": []any{"/api"},
 				},
+				"mcp": map[string]any{
+					"listener": "backend",
+					"prefixes": []any{"/mcp"},
+				},
 				"account": map[string]any{
 					"listener": "backend",
 					"prefixes": []any{
@@ -93,7 +97,7 @@ func platformDefaultsDocument() map[string]any {
 
 		"authn": map[string]any{
 			"gate": map[string]any{
-				"endpoints": []any{"api", "account", "admin"},
+				"endpoints": []any{"api", "account", "admin", "mcp"},
 				"mount": map[string]any{
 					"public-url": "http://localhost:8081",
 					"endpoints": map[string]any{
@@ -154,7 +158,7 @@ func platformDefaultsDocument() map[string]any {
 		},
 
 		"ratelimit": map[string]any{
-			"endpoints":         []any{"api"},
+			"endpoints":         []any{"api", "mcp"},
 			"address-endpoints": []any{"account"},
 		},
 

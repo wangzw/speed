@@ -234,6 +234,7 @@ func TestTheCompiledDefaultsHoldTheTopologyAndTheLocalRun(t *testing.T) {
 	}
 	wantEndpoints := map[string]compiledEndpoint{
 		"api": {Listener: "backend", Prefixes: []string{"/api"}},
+		"mcp": {Listener: "backend", Prefixes: []string{"/mcp"}},
 		"account": {Listener: "backend", Prefixes: []string{
 			"/api/v1/auth", "/api/v1/features", "/api/v1/orgs",
 			"/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource",
@@ -282,7 +283,7 @@ func TestTheCompiledDefaultsHoldTheTopologyAndTheLocalRun(t *testing.T) {
 	wantString(t, "observability.otel.service-name", doc.Observability.OTel.ServiceName, "demo")
 	wantString(t, "webui.endpoint", doc.WebUI.Endpoint, "web")
 
-	wantStrings(t, "authn.gate.endpoints", doc.Authn.Gate.Endpoints, []string{"api", "account", "admin"})
+	wantStrings(t, "authn.gate.endpoints", doc.Authn.Gate.Endpoints, []string{"api", "account", "admin", "mcp"})
 	wantString(t, "authn.gate.mount.public-url", doc.Authn.Gate.Mount.PublicURL, "http://localhost:8081")
 	wantString(t, "authn.gate.mount.endpoints.default", doc.Authn.Gate.Mount.Endpoints.Default, "account")
 	wantString(t, "authn.gate.mount.endpoints.tenants", doc.Authn.Gate.Mount.Endpoints.Tenants, "api")
@@ -310,7 +311,7 @@ func TestTheCompiledDefaultsHoldTheTopologyAndTheLocalRun(t *testing.T) {
 		t.Errorf("audit.journal.requests = %v, want the empty sample", doc.Audit.Journal.Requests)
 	}
 	wantStrings(t, "audit.admin.endpoints", doc.Audit.Admin.Endpoints, []string{"admin"})
-	wantStrings(t, "ratelimit.endpoints", doc.Ratelimit.Endpoints, []string{"api"})
+	wantStrings(t, "ratelimit.endpoints", doc.Ratelimit.Endpoints, []string{"api", "mcp"})
 	wantStrings(t, "ratelimit.address-endpoints", doc.Ratelimit.AddressEndpoints, []string{"account"})
 	wantStrings(t, "settings.admin.endpoints", doc.Settings.Admin.Endpoints, []string{"admin"})
 	wantStrings(t, "settings.tenantadmin.endpoints", doc.Settings.TenantAdmin.Endpoints, []string{"api"})
@@ -351,7 +352,8 @@ func TestTheCompiledDefaultsHoldTheTopologyAndTheLocalRun(t *testing.T) {
 }
 
 // TestABareRunStartsOnTheCompiledDefaults runs seed and serve with no
-// configuration source and holds that the program binds, seeds and issues a token.
+// configuration source and holds that the program binds, seeds and issues a
+// token, and that it reports why mcp and demo.context are disabled.
 func TestABareRunStartsOnTheCompiledDefaults(t *testing.T) {
 	dir := t.TempDir()
 	env := func(ports []int) []string {
@@ -378,6 +380,15 @@ func TestABareRunStartsOnTheCompiledDefaults(t *testing.T) {
 		return startArgs(t, dir, []string{"sqlite", serveCommand}, env(ports))
 	})
 	backendPort := ports[backendListener]
+
+	for _, want := range []string{
+		`module "mcp" is not enabled: no MCP server is configured`,
+		`module "demo.context" is not enabled: demo.context.enabled is off`,
+	} {
+		if combined := serve.output() + "\n" + serve.stderr(); !strings.Contains(combined, want) {
+			t.Errorf("the bare run does not report %s:\n%s", want, combined)
+		}
+	}
 
 	if want := fmt.Sprintf("address=127.0.0.1:%d", backendPort); !strings.Contains(serve.output(), want) {
 		t.Errorf("the run log names no listener at %s; the environment's value did not "+

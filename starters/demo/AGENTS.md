@@ -83,11 +83,11 @@ service outside the deployment stack. `capabilities.go` carries
 `capabilityModules`, the compile-time ceiling: every other capability the
 program can run — the social login methods, the enterprise OIDC and SAML
 methods, the SMS family, the mail carriers and the verification-code sender, the
-notification fixture, the context fixture, the workload token exchange and the
-host's workload resolver — compiled into every build and named by `serve`. A
-module in that list is considered, not started: each states in `Prepare` whether
-its configuration lets it run, so one binary serves both a bare run and a fully
-configured deployment. `authn.workload` states `StateDisabled` on an empty
+MCP endpoint, the notification fixture, the context fixture, the workload token
+exchange and the host's workload resolver — compiled into every build and named
+by `serve`. A module in that list is considered, not started: each states in
+`Prepare` whether its configuration lets it run, so one binary serves both a
+bare run and a fully configured deployment. `authn.workload` states `StateDisabled` on an empty
 `authn.workload.issuers`, which is what the baseline and the unmodified
 end-to-end template give it, so the token endpoint answers
 `unsupported_grant_type` for the exchange there. `demo.workload` delivers
@@ -298,6 +298,33 @@ member gets a tenant, the worker writes the type into the inbox and the email
 renders from the catalog, the member turns the email channel off and the write
 succeeds, an anonymous caller is still refused, and the following windows send
 no email.
+
+#### The end-to-end assembly's MCP endpoint and context fixture
+
+The `mcp` module is named in `capabilityModules`, so every build can serve an
+MCP endpoint, and it states in `Prepare` whether it runs: `mcp.servers` is
+empty in a baseline or deployment, and the module stands itself down with a
+reason. The platform defaults declare the `mcp` endpoint on the `backend`
+listener claiming `/mcp` and put it in `authn.gate.endpoints` and
+`ratelimit.endpoints`; the Fly template declares the endpoint and claim and
+inherits those two lists from the defaults. A request without
+an identity therefore gets the gateway's 401, and one tool call is counted once
+on `mcp` rather than again on the endpoint it replays into. The endpoint is not
+in `tenant.resolve`, `tenant.admission`, `authz.guard` or `audit.journal`:
+those layers run on the replay's target endpoint, and the audit row belongs to
+that call.
+
+`server/context_fixture.go` is the tool the assembly serves. It declares
+`demo.context.get` (`GET /api/v1/tenants/{tenant}/demo/context`) on the `api`
+endpoint in the `tenants` scope, requiring the tenant-governed permission
+`demo.context.read` and writing an audit row with that action on each successful
+call. Its reply names the resolved tenant, the acting account and the identity's
+`authn.workload.*` attributes. The operation exports itself to the MCP server
+`agent` through `http.ExportTool`, read-only, and the module runs only while
+`demo.context.enabled` is true: the baseline and the Fly deployment leave it
+off, and the end-to-end configuration turns it on beside the server `agent` on
+`/mcp/agent`. Its fragment stays in the merged document when the module stands
+down, as a management surface's does.
 
 #### The end-to-end assembly's impersonation fixture
 
@@ -933,12 +960,13 @@ gate.
 
 ## Endpoints and guards
 
-The product declares five endpoints, and what this program says about them is
+The product declares six endpoints, and what this program says about them is
 which class of traffic belongs where:
 
 | Endpoint | Traffic |
 |---|---|
 | `api` | the product's own API, scoped to a tenant |
+| `mcp` | MCP servers; their tool calls replay into the target operation's endpoint |
 | `account` | a user who has not chosen a tenant yet |
 | `admin` | the platform's operators |
 | `ops` | probes and documents; `GET /health`, `GET /ready`, `GET /openapi.json` |
@@ -954,6 +982,7 @@ table:
 | Endpoint | Claims |
 |---|---|
 | `api` | `/api` |
+| `mcp` | `/mcp` |
 | `account` | `/api/v1/auth`, `/api/v1/features`, `/api/v1/orgs` |
 | `admin` | `/api/v1/system/audit`, `/api/v1/system/auth`, `/api/v1/system/permissions`, `/api/v1/system/settings`, `/api/v1/system/sms`, `/api/v1/system/tenants` |
 | `ops` | `/health`, `/ready`, `/openapi.json` (declared explicitly: the endpoint shares the backend listener, whose root the `web` endpoint claims) |

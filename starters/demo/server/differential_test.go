@@ -749,6 +749,9 @@ const splitEndpoints = `  endpoints:
     api:
       listener: backend
       prefixes: ["/api"]
+    mcp:
+      listener: backend
+      prefixes: ["/mcp"]
     account:
       listener: backend
       prefixes: ["/api/v1/auth", "/api/v1/features", "/api/v1/orgs", "/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource"]

@@ -18,6 +18,7 @@ func TestTheE2EConfigurationLowersTheRouteCountOfItsSwitches(t *testing.T) {
 	groups := []variantGroup{
 		variantGroupNamed(t, "authn.sso.saml"),
 		variantGroupNamed(t, "sms.admin"),
+		variantGroupNamed(t, "demo.context"),
 	}
 	topo := topology{name: "e2e", ports: listenerCount, body: e2eDifferentialConfigBody}
 	before, after := removalRouteCounts(t, topo, groups)

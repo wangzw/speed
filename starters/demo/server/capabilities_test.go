@@ -11,6 +11,7 @@ import (
 
 	"github.com/vislake/speed/pkg/authn/invitemail"
 	"github.com/vislake/speed/pkg/core"
+	"github.com/vislake/speed/pkg/mcp"
 )
 
 // TestDefaultBuildCompilesEveryCapability holds that each name in capabilityModules is registered in
@@ -241,6 +242,24 @@ func parseLogLine(line string) map[string]string {
 		rest = rest[end+1:]
 	}
 	return fields
+}
+
+// TestTheDefaultBuildCarriesTheProgrammaticAccessModules holds that the MCP
+// endpoint and the tool fixture are compiled in and named for serve.
+func TestTheDefaultBuildCarriesTheProgrammaticAccessModules(t *testing.T) {
+	t.Parallel()
+	named := make(map[string]bool, len(capabilityModules))
+	for _, name := range capabilityModules {
+		named[name] = true
+	}
+	for _, name := range []string{mcp.ModuleName, demoContextModuleName} {
+		if _, ok := core.ProcessRegistry.Lookup(name); !ok {
+			t.Errorf("the default build registers no %q", name)
+		}
+		if !named[name] {
+			t.Errorf("capabilityModules does not name %q, so no serve run considers it", name)
+		}
+	}
 }
 
 // TestDefaultBuildNamesTheDeployCapabilities holds the names the deployment variant contributed to be

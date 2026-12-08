@@ -15,6 +15,7 @@ import (
 	authnworkload "github.com/vislake/speed/pkg/authn/workload"
 	maillog "github.com/vislake/speed/pkg/mail/log"
 	"github.com/vislake/speed/pkg/mail/smtp"
+	"github.com/vislake/speed/pkg/mcp"
 	smsadmin "github.com/vislake/speed/pkg/sms/admin"
 	smslog "github.com/vislake/speed/pkg/sms/log"
 	smsregistry "github.com/vislake/speed/pkg/sms/registry"
@@ -47,6 +48,7 @@ var capabilityModules = []string{
 	demoWorkloadModuleName,
 
 	demoContextModuleName,
+	mcp.ModuleName,
 
 	demoNotificationModuleName,
 }

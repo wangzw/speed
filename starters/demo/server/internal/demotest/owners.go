@@ -5,6 +5,7 @@ package demotest
 func ExpectedOwners() map[string]string {
 	return map[string]string{
 		"/api":             "api",
+		"/mcp":             "mcp",
 		"/api/v1/auth":     "account",
 		"/api/v1/features": "account",
 		"/api/v1/orgs":     "account",
