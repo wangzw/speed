@@ -534,7 +534,7 @@ NameID 里夹带 XML 注释会被截断是一类已知的 SAML 攻击，gosaml2 
 - 是否交付由 `authn.sso.oidc.enabled` 决定，缺省关闭。提供方是运行期的行，注册表为空不表示部署不要企业登录，所以判据只能来自显式开关；开启后网关公开地址与出口项照常校验，不合法即启动失败。增删提供方不改变这项开关。
 - 回调地址 `public-url + B/callback/<提供方标识>`；每个提供方的路径不同，把 A 的回跳投给 B 因路径不同而不可能。
 - `iss` 必须逐字等于 `config.issuer`；`aud` 含 `client_id`；多受众时 `azp` 等于 `client_id`；`nonce`、`state`、PKCE 都发都校验；`sub` 非空。
-- 不调 userinfo，只取 ID 令牌里的声明；邮箱的 `EmailVerified` 取 `email_verified` 为布尔真。
+- 不调 userinfo，只取 ID 令牌里的声明。企业 OIDC 与 SAML 一样按域判定邮箱：企业提供方的账户解析不据 `email_verified` 判定，地址的可信来源见 [design-authn-account](design-authn-account.md) 的 A5。
 - `trust_idp_mfa` 为真时，断言的 `acr` 落在 `mfa_acr_values` 才置 `Proof.IDPAsserted`，`amr` 不参与比对；`auth_time` 只在加强认证里核对新鲜度。
 - `Proof` 的 `External.Provider` 为 `oidc:<提供方标识>`，`Methods` 为 `MethodOIDC`。
 - 所有出站调用经 `oidc.ClientContext(ctx, client)` 注入受限客户端，`oidc.NewProvider` 的 `ctx` 也要带它：go-oidc 未注入时用无超时的 `http.DefaultClient`，未经注入的出站调用本身是缺陷。

@@ -342,7 +342,7 @@ type Proof struct {
 | `Signups` | 是 | 匿名注册路由的开户入口；注册校验、事务与注册验证状态归账户模块 |
 | `SignupVerification` | 是 | `purpose=link` 的门控读发起者的注册验证状态；邮箱分支发码前反查地址的未证明预留；读失败答 503 |
 | `Passwords` | 是 | 自助改口令的处理器；口令方式的校验在方法包里经同一接口完成 |
-| `Memberships` | 是 | 企业 SSO 首登开户与 JIT 建户所需的成员关系读写 |
+| `Memberships` | 是 | 企业 SSO 首登：预置首登核对账户在提供方所属租户的成员关系，即时开通建户时写入成员关系 |
 | `Throttle` | 是 | 失败退避的存取接口 |
 | `Sessions` | 是 | `Create`、`Current`、`Revoke`、`StatusFresh`、`Elevate`、`RevokeAccount`、`Rotate`、`SetCookie`：`session` 与 `token` 交付都先建会话；请求带着可解析的旧会话 cookie 时撤销旧会话；`link`、`step-up`、`enroll` 的完成复核 |
 | `Impersonation` | 可选 | `Active`：完成复核确认冒充流程开始时绑定的那条记录仍然有效，并取它绑定的生效账户；缺席时冒充流程的完成一律 401 `flow-invalid` |
@@ -876,7 +876,7 @@ SP 发起的应答只在绑定分支里被接受，那里 `InResponseTo` 与 `Re
 2. `state` 经 SHA-256 后与记录里的摘要常量时间比较。
 3. 比对 `iss`（若带）。
 4. `Exchange(ctx, code, oauth2.VerifierOption(verifier))`。
-5. OIDC：`Provider.Verifier` 验 `id_token` 的签名、`iss`、`aud`、`exp`；**另自行校验** `nonce` 与多受众时的 `azp`；不调 userinfo，只取 ID 令牌里的声明；`email_verified` 为布尔真才视为已验证邮箱。
+5. OIDC：`Provider.Verifier` 验 `id_token` 的签名、`iss`、`aud`、`exp`；**另自行校验** `nonce` 与多受众时的 `azp`；不调 userinfo，只取 ID 令牌里的声明；`email_verified` 为真才视为已验证邮箱。企业 OIDC 的账户解析不据这项声明判定，地址的可信来源见 [design-authn-account](design-authn-account.md) 的 A5。
 
 回跳证明通过、账户解析判定要开户时，引擎按路径决定是否停在待建号：社交、短信与 `user-confirm` 的企业即时开通停在这一步并应答 `challenge`，用户名与口令由引擎收集，方法不与这一步交互；`claim` 的企业即时开通在同一解析里直接建户，不停在待建号。短信首登与社交首登的这一步都收集口令；短信首登的这一步另收集一个可选的显示名，`user-confirm` 的企业即时开通只收集用户名。
 
