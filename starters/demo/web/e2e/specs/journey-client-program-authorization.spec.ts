@@ -210,9 +210,12 @@ async function signInOperatorWithFactor(
   ).toBeVisible()
 }
 
-async function removeAcmeMember(page: Page, displayName: string): Promise<void> {
+async function removeAcmeMember(
+  page: Page,
+  member: { readonly displayName: string; readonly username: string },
+): Promise<void> {
   await openOrganizationPage(page, 'invitations')
-  await manageMemberButton(page, displayName).click()
+  await manageMemberButton(page, member.displayName).click()
   const panel = memberPanel(page)
   await expect(panel).toBeVisible()
   await panel
@@ -237,7 +240,19 @@ async function removeAcmeMember(page: Page, displayName: string): Promise<void> 
       exact: true,
     })
     .click()
-  await expect(panel).toHaveCount(0)
+  // The panel is a modal and the confirmation is another; while the
+  // confirmation is open MUI marks the panel aria-hidden, so the panel's role
+  // locator counts zero before the server has answered. The success notice
+  // renders only after the removal commits and the panel exits, so it is the
+  // signal that the server removed the membership.
+  await expect(
+    page.getByText(
+      copy('adminUi', 'members.removed', {
+        account: `${member.displayName} (${member.username})`,
+      }),
+      { exact: true },
+    ),
+  ).toBeVisible()
 }
 
 async function changePassword(page: Page): Promise<void> {
@@ -662,8 +677,16 @@ test.describe('the user loses access', () => {
         identifier: MEMBER.identifier,
         password: MEMBER.password,
       })
-      await removeAcmeMember(memberPage, PROGRAMMATIC.displayName)
+      await removeAcmeMember(memberPage, PROGRAMMATIC)
 
+      // The bound is the template's check-ttl (five seconds), relaxed by
+      // GATE_TIME_SCALE.
+      await expect
+        .poll(async () => (await callProfile(client, server, ACME)).status, {
+          timeout: scaledTimeout(5_000),
+          intervals: [50, 100, 250, 500],
+        })
+        .toBe(404)
       const foreign = await callProfile(client, server, ACME)
       const absent = await callProfile(client, server, UNKNOWN_ORG)
       expect(foreign.status).toBe(404)
