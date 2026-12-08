@@ -1236,6 +1236,159 @@ describe('AcceptInvitationScreen', () => {
     )
   })
 
+  it('keeps the loaded screen and the refusal while the 409 re-read is in flight', async () => {
+    const reread = deferred<typeof INVITATION>()
+    const readInvitation = vi
+      .fn()
+      .mockImplementationOnce(() => Promise.resolve(INVITATION))
+      .mockImplementationOnce(() => reread.promise)
+    const acceptInvitation = vi.fn(() =>
+      Promise.reject({ status: 409, code: 'authn.invitation_terminal' }),
+    )
+    const user = userEvent.setup()
+    renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ readInvitation, acceptInvitation })}
+        signedIn={true}
+      />,
+    )
+    await user.click(
+      await screen.findByRole('button', {
+        name: zhCN.acceptInvitation.accept,
+      }),
+    )
+    await waitFor(() => expect(readInvitation).toHaveBeenCalledTimes(2))
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      zhCN.errors.authn.invitation_terminal,
+    )
+    expect(
+      screen.queryByText(zhCN.acceptInvitation.loading),
+    ).not.toBeInTheDocument()
+    const accept = screen.getByRole('button', {
+      name: zhCN.acceptInvitation.accept,
+    })
+    expect(accept).toHaveAttribute('aria-busy', 'true')
+    await user.click(accept)
+    expect(acceptInvitation).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      reread.resolve(INVITATION)
+    })
+    const restored = await screen.findByRole('button', {
+      name: zhCN.acceptInvitation.accept,
+    })
+    expect(restored).not.toHaveAttribute('aria-busy', 'true')
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      zhCN.errors.authn.invitation_terminal,
+    )
+  })
+
+  it('keeps the refusal when the 409 re-read answers pending at once', async () => {
+    const readInvitation = vi
+      .fn()
+      .mockImplementationOnce(() => Promise.resolve(INVITATION))
+      .mockImplementationOnce(() => Promise.resolve(INVITATION))
+    const acceptInvitation = vi.fn(() =>
+      Promise.reject({ status: 409, code: 'authn.invitation_terminal' }),
+    )
+    const user = userEvent.setup()
+    renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ readInvitation, acceptInvitation })}
+        signedIn={true}
+      />,
+    )
+    await user.click(
+      await screen.findByRole('button', {
+        name: zhCN.acceptInvitation.accept,
+      }),
+    )
+    expect(
+      await screen.findByRole('button', { name: zhCN.acceptInvitation.accept }),
+    ).toBeInTheDocument()
+    expect(readInvitation).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      zhCN.errors.authn.invitation_terminal,
+    )
+    expect(
+      screen.queryByText(zhCN.acceptInvitation.loading),
+    ).not.toBeInTheDocument()
+  })
+
+  it('starts over when the token changes while the new read is deferred', async () => {
+    const secondRead = deferred<typeof INVITATION>()
+    const readInvitation = vi.fn((token: string) =>
+      token === 'tok-1' ? Promise.resolve(INVITATION) : secondRead.promise,
+    )
+    const view = renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ readInvitation })}
+        signedIn={true}
+      />,
+    )
+    expect(
+      await screen.findByText(invitedSentence(zhCN, 'Acme')),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: zhCN.acceptInvitation.accept }),
+    ).toBeInTheDocument()
+    view.rerender(
+      <AcceptInvitationScreen
+        token="tok-2"
+        invitations={operations({ readInvitation })}
+        signedIn={true}
+      />,
+    )
+    expect(
+      await screen.findByText(zhCN.acceptInvitation.loading),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(invitedSentence(zhCN, 'Acme')),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: zhCN.acceptInvitation.accept }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('starts over when the session ends while the re-read is deferred', async () => {
+    const secondRead = deferred<typeof INVITATION>()
+    const readInvitation = vi
+      .fn()
+      .mockImplementationOnce(() => Promise.resolve(INVITATION))
+      .mockImplementationOnce(() => secondRead.promise)
+    const view = renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ readInvitation })}
+        signedIn={true}
+      />,
+    )
+    expect(
+      await screen.findByText(invitedSentence(zhCN, 'Acme')),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: zhCN.acceptInvitation.accept }),
+    ).toBeInTheDocument()
+    view.rerender(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({ readInvitation })}
+        signedIn={false}
+      />,
+    )
+    expect(
+      await screen.findByText(zhCN.acceptInvitation.loading),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(invitedSentence(zhCN, 'Acme')),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: zhCN.acceptInvitation.accept }),
+    ).not.toBeInTheDocument()
+  })
+
   it('renders the dedicated text when a non-user account is refused', async () => {
     const acceptInvitation = vi.fn(() =>
       Promise.reject({ status: 403, code: 'authn.invitation_target_invalid' }),

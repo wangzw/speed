@@ -213,6 +213,9 @@ export function AcceptInvitationScreen({
   const [attempt, setAttempt] = useState(0)
   const [state, setState] = useState<ScreenState>({ status: 'loading' })
   const [accepting, setAccepting] = useState(false)
+  // A 409 re-read is in flight: the accept action stays up but cannot start a
+  // second acceptance until the read answers.
+  const [rereading, setRereading] = useState(false)
   const [acceptError, setAcceptError] = useState<string | null>(null)
   // The proof step replaces the accept action until a later attempt starts; a
   // retry refused the same way reopens it.
@@ -236,6 +239,7 @@ export function AcceptInvitationScreen({
   // An acceptance belongs to the read it was made on: a later read or an
   // unmount makes its outcome stale.
   const readGenerationRef = useRef(0)
+  const readKeyRef = useRef<string | null>(null)
   const mountedRef = useRef(true)
   useEffect(() => {
     mountedRef.current = true
@@ -251,6 +255,7 @@ export function AcceptInvitationScreen({
     setAcceptError(null)
     setUnproved(false)
     setTenantInactive(false)
+    setRereading(false)
   }, [token, signedIn])
 
   // One read per token, retry or session change; a cancelled closure never
@@ -261,10 +266,14 @@ export function AcceptInvitationScreen({
     let cancelled = false
     const operations = invitationsRef.current
     readGenerationRef.current += 1
-    // A retried read keeps its failure face mounted, so the retry control
-    // stays in the document and holds focus while the read is in flight.
+    const readKey = `${signedIn ? '1' : '0'}:${token}`
+    const startsOver = readKeyRef.current !== readKey
+    readKeyRef.current = readKey
     setState((current) =>
-      current.status === 'retrying' ? current : { status: 'loading' },
+      !startsOver &&
+      (current.status === 'retrying' || current.status === 'loaded')
+        ? current
+        : { status: 'loading' },
     )
     setAccepting(false)
     const read = async (): Promise<void> => {
@@ -285,6 +294,7 @@ export function AcceptInvitationScreen({
         eligibility = { kind: 'unknown' }
       }
       if (!cancelled) {
+        setRereading(false)
         setState({
           status: 'loaded',
           token,
@@ -296,6 +306,7 @@ export function AcceptInvitationScreen({
     }
     read().then(undefined, (error: unknown) => {
       if (!cancelled) {
+        setRereading(false)
         setState({ status: 'failed', failure: classifyReadFailure(error) })
       }
     })
@@ -411,6 +422,7 @@ export function AcceptInvitationScreen({
             // The link moved: re-read for the terminal state, keeping the code
             // in the banner in case the re-read still answers pending.
             setAcceptError(code)
+            setRereading(true)
             setAttempt((value) => value + 1)
             return
           }
@@ -747,7 +759,7 @@ export function AcceptInvitationScreen({
             <ActionButton
               type="button"
               emphasis="primary"
-              busy={accepting}
+              busy={accepting || rereading}
               onClick={accept}
               sx={{ alignSelf: 'flex-start' }}
             >
@@ -773,7 +785,7 @@ export function AcceptInvitationScreen({
           ) : null}
           <ActionButton
             emphasis="primary"
-            busy={accepting}
+            busy={accepting || rereading}
             onClick={accept}
             sx={{ alignSelf: 'flex-start' }}
           >
