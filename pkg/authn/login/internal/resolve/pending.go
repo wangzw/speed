@@ -41,9 +41,12 @@ type Pending struct {
 	// Phone is the number an SMS first login proved, empty for an external
 	// login. It is written under sms-code and is a sign-in way from the start.
 	Phone string `json:"phone,omitempty"`
-	// Email is the address a social provider declared verified and no account holds, written to
-	// the new account as a contact and never as a sign-in way. It is empty for an SMS or enterprise
-	// login, or a provider that declared no verified address.
+	// Email is the address a social provider declared verified and no account
+	// held when the login resolved. Create writes it as the new account's email
+	// identifier, verified via idp:<provider>, with its reservation, in the
+	// account's transaction: a contact, the default contact and a sign-in way. It
+	// is empty for an SMS or enterprise login, or a provider that declared no
+	// verified address.
 	Email string `json:"email,omitempty"`
 	// EmailVerifiedVia is the way Email was proved, idp: followed by the social
 	// provider's identifier. It is empty exactly when Email is.
@@ -74,9 +77,13 @@ func (p Pending) Clone() Pending {
 	return p
 }
 
-// Create opens the account a pending signup carries: the chosen username, the password a social
-// or phone first login also asked for, and the display name, in one transaction with the
-// username identifier and the binding, phone or membership. None of the failures writes anything.
+// Create opens the account a pending signup carries in one transaction: the chosen username and
+// the display name, the password a social or phone first login also asked for, the phone or the
+// provider-declared address with its reservation, and the external identity's binding and
+// enterprise tenant membership. A username another account holds creates no second account:
+// when the identity is already bound — it lost a concurrent first login, or the name was taken
+// after it was bound — Create answers OutcomeBound on the bound account; with no binding it is
+// ErrAccountExists. None of the failures writes anything.
 func (r *Resolver) Create(ctx context.Context, p Pending, username, password, name string) (Result, error) {
 	switch p.Source {
 	case SourceSocial, SourcePhone, SourceEnterprise:
@@ -89,6 +96,21 @@ func (r *Resolver) Create(ctx context.Context, p Pending, username, password, na
 	_, err := r.accounts.Lookup(ctx, authn.IdentifierUsername, username)
 	switch {
 	case err == nil:
+		// The name is held: when this identity is already bound, the other login
+		// made the account, and this one signs in to it instead of asking again.
+		if p.External != nil {
+			link := linkOf(p)
+			winner, found, rerr := r.binding(ctx, link.Provider, link.Subject)
+			switch {
+			case rerr != nil:
+				return Result{}, rerr
+			case found:
+				if aerr := r.externalAccount(ctx, winner); aerr != nil {
+					return Result{}, aerr
+				}
+				return Result{Account: winner, Outcome: OutcomeBound}, nil
+			}
+		}
 		return Result{}, fmt.Errorf("%w: resolve: the username is taken", authn.ErrAccountExists)
 	case !errors.Is(err, authn.ErrAccountNotFound):
 		return Result{}, err
@@ -104,7 +126,8 @@ func (r *Resolver) Create(ctx context.Context, p Pending, username, password, na
 
 // pendingSocial is the pending signup of a social first login. It carries the
 // provider's profile and the address the provider declared verified, when there
-// is one no account holds: the new account takes it as a contact.
+// is one no account holds: Create writes it as the new account's email
+// identifier, with its reservation, in the account's transaction.
 func pendingSocial(ext *authn.External, aliases []authn.ExternalLink, email string) Result {
 	p := Pending{
 		Source:      SourceSocial,

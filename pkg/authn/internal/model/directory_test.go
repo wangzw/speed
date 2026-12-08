@@ -266,6 +266,8 @@ func fullCreateAccount() CreateAccount {
 		PhoneFlags: IdentifierFlags{Contact: true, SignIn: true}, DefaultContact: true,
 		Password: "p", PasswordHash: "h",
 		MustChangePassword: true, MFARequired: true, Attributes: map[string]string{"k": "v"}, Via: "admin",
+		External:   &ExternalLink{Provider: "p", Subject: "s", Email: "e@x", EmailVerified: true},
+		Membership: &Membership{Account: "a", Tenant: "t", Active: true, Source: "jit:p", SSOExempt: true, CreatedAt: at},
 	}
 }
 

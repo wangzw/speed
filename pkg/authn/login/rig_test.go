@@ -439,6 +439,9 @@ func (a *fakeAdmin) Create(_ context.Context, in authn.CreateAccount) (authn.Acc
 	if a.createErr != nil {
 		return authn.Account{}, a.createErr
 	}
+	if in.External != nil {
+		a.links = append(a.links, *in.External)
+	}
 	return authn.Account{ID: "acct-created", Kind: authn.KindUser, Status: authn.StatusActive}, nil
 }
 

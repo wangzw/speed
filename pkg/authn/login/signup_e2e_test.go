@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/provisioning/provisioningtest"
 	"github.com/vislake/speed/pkg/core"
 )
 
@@ -1004,5 +1005,195 @@ func TestSocialJITSignupNamesTheAccountFromTheProviderOrTheUsername(t *testing.T
 				t.Errorf("display name = %q, want the username %q", account.DisplayName, "socialperson")
 			}
 		})
+	})
+}
+
+func (h *harness) startSocialSignupAs(c *http.Client) reply {
+	h.t.Helper()
+	start := h.postAs(c, "/api/v1/auth/flows", map[string]any{"method": "google"})
+	if start.status != http.StatusOK {
+		h.t.Fatalf("POST flows answered %d: %s", start.status, start.body)
+	}
+	return start
+}
+
+func (h *harness) startEnterpriseSignupAs(c *http.Client) reply {
+	h.t.Helper()
+	start := h.postAs(c, "/api/v1/auth/flows", map[string]any{
+		"method": "oidc-signup", "input": map[string]string{"provider": jitProviderID},
+	})
+	if start.status != http.StatusOK {
+		h.t.Fatalf("POST flows answered %d: %s", start.status, start.body)
+	}
+	return start
+}
+
+func (h *harness) answerSignupAs(c *http.Client, seq int, username, password string) reply {
+	h.t.Helper()
+	return h.postAs(c, "/api/v1/auth/flows/answer", map[string]any{
+		"seq": seq, "step": "answer", "input": map[string]string{"username": username, "password": password},
+	})
+}
+
+func (h *harness) answerUsernameAs(c *http.Client, seq int, username string) reply {
+	h.t.Helper()
+	return h.postAs(c, "/api/v1/auth/flows/answer", map[string]any{
+		"seq": seq, "step": "answer", "input": map[string]string{"username": username},
+	})
+}
+
+func (h *harness) completeAs(c *http.Client, seq int) reply {
+	h.t.Helper()
+	return h.postAs(c, "/api/v1/auth/flows/answer", map[string]any{"seq": seq, "step": "complete"})
+}
+
+func soleAccount(t *testing.T, h *harness) authn.Account {
+	t.Helper()
+	accounts, _, err := h.accounts.List(h.ctx, authn.AccountQuery{})
+	if err != nil {
+		t.Fatalf("listing the accounts: %v", err)
+	}
+	if len(accounts) != 1 {
+		t.Fatalf("accounts = %v, want exactly one", accounts)
+	}
+	return accounts[0]
+}
+
+// TestASecondSocialFirstLoginWithAnAddressSignsInToTheFirstAccount holds that
+// two sequential first logins of one social identity whose provider declares a
+// verified address end on one account: the second signs in to the first's,
+// rather than answering link-required for an identity that is bound.
+func TestASecondSocialFirstLoginWithAnAddressSignsInToTheFirstAccount(t *testing.T) {
+	seam := provisioningtest.New()
+	assembleWithSeam(t, []core.Module{socialModule()}, seam, func(h *harness) {
+		writeASetting(t, h.ctx, h.store, testSignupKey, "open")
+
+		_, firstSeq, _ := signupStep(t, h.startSocialSignupAs(h.client))
+		_, secondSeq, _ := signupStep(t, h.startSocialSignupAs(h.second))
+
+		if opened := h.answerSignupAs(h.client, firstSeq, "first-user", socialPassword); opened.status != http.StatusOK {
+			t.Fatalf("the first signup answered %d: %s", opened.status, opened.body)
+		}
+
+		second := h.answerSignupAs(h.second, secondSeq, "second-user", socialPassword)
+		if second.status != http.StatusOK {
+			t.Fatalf("the second first login answered %d %s, want 200: an identity bound by the first is not link-required", second.status, second.body)
+		}
+		state, seq, next := signupStep(t, second)
+		if state != "ready" || next["kind"] != "complete" {
+			t.Fatalf("the second first login = %s %v, want ready complete", state, next)
+		}
+		if done := h.completeAs(h.second, seq); done.status != http.StatusOK {
+			t.Fatalf("the second login's completion answered %d: %s", done.status, done.body)
+		}
+		if !h.selfStatusAs(h.second) {
+			t.Error("the second flow is not signed in")
+		}
+
+		account := soleAccount(t, h)
+		if bound, err := h.accounts.ByExternal(h.ctx, "google", "g1"); err != nil || bound != account.ID {
+			t.Errorf("the identity is bound to %q (%v), want the one account %s", bound, err, account.ID)
+		}
+		if id, err := h.accounts.Lookup(h.ctx, authn.IdentifierUsername, "first-user"); err != nil || id != account.ID {
+			t.Errorf("the first username is held by %q (%v), want %s", id, err, account.ID)
+		}
+		if id, err := h.accounts.Lookup(h.ctx, authn.IdentifierUsername, "second-user"); err == nil {
+			t.Errorf("the second username is held by %q, want nobody", id)
+		}
+		if held := identifiersOf(t, h.accounts, account.ID); !slices.ContainsFunc(held, func(i authn.Identifier) bool {
+			return i.Kind == authn.IdentifierEmail && i.Value == "ann@x.org" && i.VerifiedVia == "idp:google"
+		}) {
+			t.Errorf("identifiers = %+v, want the provider's verified address", held)
+		}
+		if deleted := seam.Deletions(); len(deleted) != 0 {
+			t.Errorf("the seam recorded %d deletion(s), want none: no account is deleted to undo a first login", len(deleted))
+		}
+	})
+}
+
+// TestASecondSocialFirstLoginWithoutAnAddressDeletesNothing holds that the
+// second of two sequential first logins of one addressless social identity ends
+// on the first's account and deletes no account on the way.
+func TestASecondSocialFirstLoginWithoutAnAddressDeletesNothing(t *testing.T) {
+	seam := provisioningtest.New()
+	assembleWithSeam(t, []core.Module{unverifiedSocialModule()}, seam, func(h *harness) {
+		writeASetting(t, h.ctx, h.store, testSignupKey, "open")
+
+		_, firstSeq, _ := signupStep(t, h.startSocialSignupAs(h.client))
+		_, secondSeq, _ := signupStep(t, h.startSocialSignupAs(h.second))
+
+		if opened := h.answerSignupAs(h.client, firstSeq, "first-user", socialPassword); opened.status != http.StatusOK {
+			t.Fatalf("the first signup answered %d: %s", opened.status, opened.body)
+		}
+		second := h.answerSignupAs(h.second, secondSeq, "second-user", socialPassword)
+		if second.status != http.StatusOK {
+			t.Fatalf("the second first login answered %d %s, want 200", second.status, second.body)
+		}
+		state, seq, _ := signupStep(t, second)
+		if state != "ready" {
+			t.Fatalf("the second first login = %s, want ready", state)
+		}
+		if done := h.completeAs(h.second, seq); done.status != http.StatusOK {
+			t.Fatalf("the second login's completion answered %d: %s", done.status, done.body)
+		}
+		if !h.selfStatusAs(h.second) {
+			t.Error("the second flow is not signed in")
+		}
+
+		account := soleAccount(t, h)
+		if bound, err := h.accounts.ByExternal(h.ctx, "google", "g2"); err != nil || bound != account.ID {
+			t.Errorf("the identity is bound to %q (%v), want the one account %s", bound, err, account.ID)
+		}
+		if id, err := h.accounts.Lookup(h.ctx, authn.IdentifierUsername, "second-user"); err == nil {
+			t.Errorf("the second username is held by %q, want nobody", id)
+		}
+		if deleted := seam.Deletions(); len(deleted) != 0 {
+			t.Errorf("the seam recorded %d deletion(s), want none: no account is deleted to undo a first login", len(deleted))
+		}
+	})
+}
+
+// TestASecondEnterpriseFirstLoginDeletesNothing holds that the second of two
+// sequential enterprise just-in-time first logins ends on the first's account,
+// which holds the membership, and deletes no account on the way.
+func TestASecondEnterpriseFirstLoginDeletesNothing(t *testing.T) {
+	seam := provisioningtest.New()
+	assembleWithSeam(t, []core.Module{jitMethodModule(), jitRegisterModule()}, seam, func(h *harness) {
+		writeASetting(t, h.ctx, h.store, testSignupKey, "open")
+
+		_, firstSeq, _ := signupStep(t, h.startEnterpriseSignupAs(h.client))
+		_, secondSeq, _ := signupStep(t, h.startEnterpriseSignupAs(h.second))
+
+		if opened := h.answerUsernameAs(h.client, firstSeq, "first-user"); opened.status != http.StatusOK {
+			t.Fatalf("the first signup answered %d: %s", opened.status, opened.body)
+		}
+		second := h.answerUsernameAs(h.second, secondSeq, "second-user")
+		if second.status != http.StatusOK {
+			t.Fatalf("the second first login answered %d %s, want 200", second.status, second.body)
+		}
+		state, seq, _ := signupStep(t, second)
+		if state != "ready" {
+			t.Fatalf("the second first login = %s, want ready", state)
+		}
+		if done := h.completeAs(h.second, seq); done.status != http.StatusOK {
+			t.Fatalf("the second login's completion answered %d: %s", done.status, done.body)
+		}
+		if !h.selfStatusAs(h.second) {
+			t.Error("the second flow is not signed in")
+		}
+
+		account := soleAccount(t, h)
+		if bound, err := h.accounts.ByExternal(h.ctx, "oidc:"+jitProviderID, "u1"); err != nil || bound != account.ID {
+			t.Errorf("the identity is bound to %q (%v), want the one account %s", bound, err, account.ID)
+		}
+		if membership, ok, err := h.memberships.Membership(h.ctx, "acme", account.ID); err != nil || !ok || !membership.Active {
+			t.Errorf("membership = %+v, %v, %v, want the provider's tenant and active", membership, ok, err)
+		}
+		if id, err := h.accounts.Lookup(h.ctx, authn.IdentifierUsername, "second-user"); err == nil {
+			t.Errorf("the second username is held by %q, want nobody", id)
+		}
+		if deleted := seam.Deletions(); len(deleted) != 0 {
+			t.Errorf("the seam recorded %d deletion(s), want none: no account is deleted to undo a first login", len(deleted))
+		}
 	})
 }

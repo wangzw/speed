@@ -29,8 +29,9 @@ type Config struct {
 	Accounts authn.Accounts
 	// Admin is the account administrator the resolver reads through. Required.
 	Admin authn.AccountAdmin
-	// Memberships reads and writes the provider tenants an account joins.
-	// Required.
+	// Memberships reads the provider tenants an account joins, for the
+	// preprovisioned match. A just-in-time first login writes its membership
+	// through the account's Create instead. Required.
 	Memberships authn.Memberships
 	// SSO is the register of enterprise providers. Without it an enterprise
 	// identity cannot be resolved without a binding.

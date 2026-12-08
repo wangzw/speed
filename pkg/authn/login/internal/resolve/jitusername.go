@@ -11,7 +11,9 @@ import (
 
 // claimEnterprise opens the account a claim-strategy just-in-time login describes. The
 // username comes from the configured claim, normalized and checked before anything is written;
-// a missing, invalid or taken name and an unusable strategy each refuse without writing.
+// a missing or invalid name and an unusable strategy refuse without writing, and a taken name
+// signs in to the account the identity is already bound to, refusing with ErrJITUsernameTaken
+// only when it has no binding.
 func (r *Resolver) claimEnterprise(ctx context.Context, prov authn.SSOProvider, ext *authn.External,
 	aliases []authn.ExternalLink,
 ) (Result, error) {
@@ -28,6 +30,18 @@ func (r *Resolver) claimEnterprise(ctx context.Context, prov authn.SSOProvider, 
 	_, err = r.accounts.Lookup(ctx, authn.IdentifierUsername, username)
 	switch {
 	case err == nil:
+		// The pre-check is only an early answer: when this identity is already
+		// bound, the race it lost made the account, and the login signs in to it.
+		winner, found, rerr := r.binding(ctx, ext.Provider, ext.Subject)
+		switch {
+		case rerr != nil:
+			return Result{}, rerr
+		case found:
+			if aerr := r.externalAccount(ctx, winner); aerr != nil {
+				return Result{}, aerr
+			}
+			return Result{Account: winner, Outcome: OutcomeBound}, nil
+		}
 		return Result{}, fmt.Errorf("resolve: %w", authn.ErrJITUsernameTaken)
 	case authn.IsUsernameShape(err), errors.Is(err, authn.ErrInvalidIdentifier):
 		return Result{}, fmt.Errorf("resolve: %w", authn.ErrJITUsernameInvalid)

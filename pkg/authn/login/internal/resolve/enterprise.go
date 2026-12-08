@@ -122,9 +122,10 @@ func (r *Resolver) preprovisioned(ctx context.Context, l authn.ExternalLink, ext
 	return Result{Account: id, Outcome: OutcomeMatched}, nil
 }
 
-// createEnterprise opens the account a pending enterprise signup describes and its membership.
-// The account takes the provider's display name and no address; a username taken in the race is
-// authn.ErrAccountExists.
+// createEnterprise opens the account a pending enterprise signup describes in one Create: the
+// account, the binding and the tenant membership. The account takes the provider's display name
+// and no address; a race lost on the binding or the username reads the binding back, and signs
+// in when it is found.
 func (r *Resolver) createEnterprise(ctx context.Context, p Pending, username string,
 	usernameVia authn.Verification,
 ) (Result, error) {

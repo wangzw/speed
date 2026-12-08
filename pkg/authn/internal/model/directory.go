@@ -203,11 +203,28 @@ type CreateAccount struct {
 	// Attributes is the initial host-writable attribute set.
 	Attributes map[string]string
 	Via        string // admin, jit, signup or import: written into the event payload
+	// External is the external identity of a first login. Given, Create writes
+	// the (provider, subject) binding in the account's transaction. Only with
+	// Via signup or jit.
+	External *ExternalLink
+	// Membership is the tenant membership an enterprise just-in-time first
+	// login writes. Given, Create writes it in the same transaction with Account
+	// set to the new account. Account must be empty on input. Only with Via jit
+	// and with External.
+	Membership *Membership
 }
 
-// Clone returns a copy that shares no map with c.
+// Clone returns a copy that shares no map or pointer with c.
 func (c CreateAccount) Clone() CreateAccount {
 	c.Attributes = maps.Clone(c.Attributes)
+	if c.External != nil {
+		external := *c.External
+		c.External = &external
+	}
+	if c.Membership != nil {
+		membership := *c.Membership
+		c.Membership = &membership
+	}
 	return c
 }
 

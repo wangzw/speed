@@ -37,9 +37,13 @@ provider's `username_strategy`. `user-confirm` parks the flow at the pending
 signup, which asks the person before anything is written. `claim` reads the
 configured claim — `preferred_username`, or the local part of the email — folds
 it with the shared username rule and opens the account in the same resolution,
-so it never reaches the pending step. A missing, invalid or taken claim, and a
-provider with no usable strategy, refuse the login with their own sentinel and
-write no account.
+so it never reaches the pending step. A missing or invalid claim, and a provider
+with no usable strategy, refuse the login with their own sentinel and write no
+account. A claimed name another account holds signs in to the account this
+identity is already bound to; only an identity with no binding is refused with
+`ErrJITUsernameTaken`. The pending signup's answered username follows the same
+rule: when it is held, a bound identity signs in to its account, and one with
+no binding is answered `ErrAccountExists`.
 
 The anonymous register route `POST /auth/register` is the one place this package
 takes part in opening an account rather than reading one, and it opens none

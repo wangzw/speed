@@ -58,59 +58,36 @@ func (r *Resolver) provision(ctx context.Context, in authn.CreateAccount, via st
 	return in, nil
 }
 
-// unwind deletes an account this login created and cannot finish, under any context, because a
-// half-made account holds a unique identifier.
-func (r *Resolver) unwind(ctx context.Context, id authn.AccountID) {
-	// The account was just created and nothing else holds it, so a failed delete
-	// leaves only one no login can reach.
-	_ = r.admin.Delete(context.WithoutCancel(ctx), id, authn.ReasonSelf)
-}
-
 type newAccount struct {
 	create     authn.CreateAccount
 	link       authn.ExternalLink
 	membership *authn.Membership
 }
 
-// createBound creates an account for an external identity, then binds it, then writes the
-// membership, so the binding's uniqueness arbitrates a race: a loser deletes its account and
-// reads the winner's binding. A failure after the account exists deletes it.
+// createBound creates an account for an external identity in one Create: the account, its
+// identifiers and credential, the provisioning seam's work, the (provider, subject) binding and
+// the enterprise tenant membership commit or roll back together. A Create that fails on the
+// binding or the address has rolled back; the binding is read back, and finding it signs in to
+// the account the winning first login made. Not finding it returns the original error.
 func (r *Resolver) createBound(ctx context.Context, n newAccount) (id authn.AccountID, created bool, err error) {
-	acct, err := r.admin.Create(ctx, n.create)
-	if errors.Is(err, authn.ErrAccountExists) {
-		winner, found, rerr := r.binding(ctx, n.link.Provider, n.link.Subject)
-		if rerr != nil {
-			return "", false, rerr
-		}
-		if found {
-			return winner, false, nil
-		}
-		return "", false, err
-	}
-	if err != nil {
-		return "", false, err
-	}
-	if err := r.admin.LinkExternal(ctx, acct.ID, n.link); err != nil {
-		r.unwind(ctx, acct.ID)
-		if !errors.Is(err, authn.ErrBindingConflict) {
-			return "", false, err
-		}
-		winner, found, rerr := r.binding(ctx, n.link.Provider, n.link.Subject)
+	link := n.link
+	create := n.create
+	// Attached after provision, so the Provisioner's input carries neither.
+	create.External = &link
+	create.Membership = n.membership
+	acct, err := r.admin.Create(ctx, create)
+	switch {
+	case errors.Is(err, authn.ErrAccountExists), errors.Is(err, authn.ErrContactTaken):
+		winner, found, rerr := r.binding(ctx, link.Provider, link.Subject)
 		switch {
 		case rerr != nil:
 			return "", false, rerr
-		case !found:
-			return "", false, err
+		case found:
+			return winner, false, nil
 		}
-		return winner, false, nil
-	}
-	if n.membership != nil {
-		m := *n.membership
-		m.Account = acct.ID
-		if err := r.memberships.Put(ctx, m); err != nil {
-			r.unwind(ctx, acct.ID)
-			return "", false, err
-		}
+		return "", false, err
+	case err != nil:
+		return "", false, err
 	}
 	return acct.ID, true, nil
 }

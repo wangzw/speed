@@ -33,9 +33,10 @@ func (r *Resolver) socialUnbound(ctx context.Context, ext *authn.External,
 	return pendingSocial(ext, aliases, declared), nil
 }
 
-// createSocial opens the account a pending social signup describes: the provider's display
-// name, the chosen username and password, and the declared verified address as contact. A
-// username taken in the race is authn.ErrAccountExists.
+// createSocial opens the account a pending social signup describes in one Create: the provider's
+// display name, the chosen username and password, the declared verified address with its
+// reservation, and the binding. A race lost on the binding or the address reads the binding
+// back; when it is found, the login signs in to that account.
 func (r *Resolver) createSocial(ctx context.Context, p Pending, username, password string) (Result, error) {
 	create := authn.CreateAccount{
 		Kind:                authn.KindUser,

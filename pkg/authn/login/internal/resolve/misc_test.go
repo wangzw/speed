@@ -54,9 +54,9 @@ func TestZeroSwitchReadsAsClosed(t *testing.T) {
 	}
 }
 
-// A failure after the account was made deletes it, so that the next attempt is
-// not met by an address or a key a half-made account holds.
-func TestAFailureAfterTheAccountIsMadeUnwindsIt(t *testing.T) {
+// A failure inside Create — the binding or the membership — leaves no account and calls no
+// Delete: a first login writes all of it in one transaction.
+func TestAFailureInsideCreateWritesNothingAndDeletesNothing(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		setup func(*env)
@@ -75,35 +75,19 @@ func TestAFailureAfterTheAccountIsMadeUnwindsIt(t *testing.T) {
 				t.Fatalf("err = %v, want %v", err, tc.want)
 			}
 			if live := e.s.live(); len(live) != 0 {
-				t.Errorf("accounts = %v, want the half-made one deleted", live)
+				t.Errorf("accounts = %v, want none: Create writes all or nothing", live)
+			}
+			if len(e.s.deleted) != 0 {
+				t.Errorf("Delete was called %v, want nothing: no account is deleted to undo a first login", e.s.deleted)
 			}
 			if _, ok := e.s.boundTo(tc.proof.External.Provider, tc.proof.External.Subject); ok {
-				t.Error("a binding survived the unwind")
+				t.Error("a binding survived the failed Create")
 			}
 			e.s.failLink, e.s.failPut = nil, nil
 			if res, err := e.resolve(tc.proof); err != nil || res.Outcome != OutcomeCreated {
 				t.Errorf("retry = %+v, %v, want an account created", res, err)
 			}
 		})
-	}
-}
-
-// TestAnUnwindSurvivesTheLogInsCancelledContext checks that the half-made account is unwound under a cancelled context.
-func TestAnUnwindSurvivesTheLogInsCancelledContext(t *testing.T) {
-	e := newEnv(t, withSignup(SignupOpen))
-	pending, err := e.pending(social("google", "g1", "", false))
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
-	ctx, cancel := contextWithCancelOnLink(e)
-	defer cancel()
-	e.s.failLink = authn.ErrUnavailable
-	_, err = e.r.Create(ctx, *pending.Pending, testUsername, passwordOf(*pending.Pending), "")
-	if err == nil {
-		t.Fatal("want a failure")
-	}
-	if len(e.s.deleted) != 1 {
-		t.Errorf("deleted %v, want the account unwound although the context was cancelled", e.s.deleted)
 	}
 }
 

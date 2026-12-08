@@ -295,7 +295,7 @@ const (
 type IdentifierFlags = model.IdentifierFlags
 
 // CreateAccount is what creating an account takes. Its Clone returns a copy that
-// shares no map with it.
+// shares no map or pointer with it.
 type CreateAccount = model.CreateAccount
 
 // AccountQuery selects accounts for Accounts.List. Its zero value asks for every

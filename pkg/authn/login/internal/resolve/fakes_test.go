@@ -51,6 +51,10 @@ type record struct {
 	authn.Account
 	identifiers []authn.Identifier
 	bindings    []authn.ExternalBinding
+	// username is registered for uniqueness in store.identifier but is not one
+	// of the record's identifiers, so a listing of them keeps its meaning. A
+	// seeded account lists its username among its identifiers instead.
+	username string
 }
 
 func newStore() *store {
@@ -279,6 +283,8 @@ func (v adminView) Create(_ context.Context, in authn.CreateAccount) (authn.Acco
 	return acct, err
 }
 
+// create decides everything in one call — the binding, the address, the phone, the username and
+// the membership — and writes all of it or nothing.
 func (v adminView) create(in authn.CreateAccount) (authn.Account, error) {
 	s := v.s
 	s.mu.Lock()
@@ -287,8 +293,21 @@ func (v adminView) create(in authn.CreateAccount) (authn.Account, error) {
 	if s.failCreate != nil {
 		return authn.Account{}, s.failCreate
 	}
-	rec := &record{}
-	var keys []string
+	if in.External != nil {
+		if s.failLink != nil {
+			return authn.Account{}, s.failLink
+		}
+		if _, taken := s.binding[bkey(in.External.Provider, in.External.Subject)]; taken {
+			return authn.Account{}, authn.ErrAccountExists
+		}
+	}
+	type held struct {
+		kind   authn.IdentifierKind
+		value  string
+		via    authn.Verification
+		signIn bool
+	}
+	var identifiers []held
 	add := func(kind authn.IdentifierKind, value string, via authn.Verification, signIn bool) error {
 		if value == "" {
 			return nil
@@ -300,17 +319,13 @@ func (v adminView) create(in authn.CreateAccount) (authn.Account, error) {
 		if err != nil {
 			return err
 		}
-		k := ikey(kind, n)
-		if _, taken := s.identifier[k]; taken {
+		if _, taken := s.identifier[ikey(kind, n)]; taken {
 			if kind == authn.IdentifierEmail {
 				return authn.ErrContactTaken
 			}
 			return authn.ErrAccountExists
 		}
-		keys = append(keys, k)
-		rec.identifiers = append(rec.identifiers, authn.Identifier{
-			ID: fmt.Sprintf("i%d", len(rec.identifiers)), Kind: kind, Value: n, VerifiedVia: via.Via, SignIn: signIn,
-		})
+		identifiers = append(identifiers, held{kind: kind, value: n, via: via, signIn: signIn})
 		return nil
 	}
 	if err := add(authn.IdentifierEmail, in.Email, in.EmailVerifiedVia, false); err != nil {
@@ -320,11 +335,47 @@ func (v adminView) create(in authn.CreateAccount) (authn.Account, error) {
 		in.PhoneVerifiedVia.Via == authn.VerifiedViaSMSCode); err != nil {
 		return authn.Account{}, err
 	}
+	usernameVia := in.UsernameVerifiedVia
+	if usernameVia == (authn.Verification{}) {
+		usernameVia = authn.Verification{Via: authn.VerifiedViaAdmin}
+	}
+	if err := add(authn.IdentifierUsername, in.Username, usernameVia, true); err != nil {
+		return authn.Account{}, err
+	}
+	if in.Membership != nil && s.failPut != nil {
+		return authn.Account{}, s.failPut
+	}
+
 	s.next++
 	id := authn.AccountID(fmt.Sprintf("acct-%d", s.next))
-	rec.Account = authn.Account{ID: id, Kind: in.Kind, Status: authn.StatusActive, DisplayName: in.DisplayName, Attributes: in.Attributes, MFARequired: in.MFARequired, PasswordSet: in.Password != "" || in.PasswordHash != ""}
-	for _, k := range keys {
-		s.identifier[k] = id
+	rec := &record{Account: authn.Account{
+		ID: id, Kind: in.Kind, Status: authn.StatusActive, DisplayName: in.DisplayName,
+		Attributes: in.Attributes, MFARequired: in.MFARequired,
+		PasswordSet: in.Password != "" || in.PasswordHash != "",
+	}}
+	for _, h := range identifiers {
+		s.identifier[ikey(h.kind, h.value)] = id
+		if h.kind == authn.IdentifierUsername {
+			rec.username = h.value
+			continue
+		}
+		rec.identifiers = append(rec.identifiers, authn.Identifier{
+			ID: fmt.Sprintf("i%d", len(rec.identifiers)), Kind: h.kind, Value: h.value,
+			VerifiedVia: h.via.Via, SignIn: h.signIn,
+		})
+	}
+	if in.External != nil {
+		s.binding[bkey(in.External.Provider, in.External.Subject)] = id
+		rec.bindings = append(rec.bindings, authn.ExternalBinding{
+			ID: fmt.Sprintf("b%d", len(rec.bindings)), Provider: in.External.Provider,
+			Subject: in.External.Subject, Email: in.External.Email, EmailVerified: in.External.EmailVerified,
+		})
+	}
+	if in.Membership != nil {
+		m := *in.Membership
+		m.Account = id
+		s.members[mkey(m.Tenant, id)] = m
+		s.membershipPuts = append(s.membershipPuts, m)
 	}
 	s.accounts[id] = rec
 	return rec.Clone(), nil
@@ -389,6 +440,9 @@ func (v adminView) Delete(ctx context.Context, id authn.AccountID, reason string
 	}
 	for _, i := range r.identifiers {
 		delete(s.identifier, ikey(i.Kind, i.Value))
+	}
+	if r.username != "" {
+		delete(s.identifier, ikey(authn.IdentifierUsername, r.username))
 	}
 	for _, b := range r.bindings {
 		delete(s.binding, bkey(b.Provider, b.Subject))
@@ -613,10 +667,4 @@ func enterpriseWithUsername(subject, email, preferredUsername string) authn.Proo
 
 func phone(value string) authn.Proof {
 	return authn.Proof{Identifier: &authn.Identifier{Kind: authn.IdentifierPhone, Value: value, VerifiedVia: authn.VerifiedViaSMSCode}}
-}
-
-func contextWithCancelOnLink(e *env) (context.Context, context.CancelFunc) {
-	ctx, cancel := context.WithCancel(context.Background())
-	e.s.beforeLink = func(authn.AccountID, authn.ExternalLink) { cancel() }
-	return ctx, cancel
 }

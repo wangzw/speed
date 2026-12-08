@@ -100,6 +100,7 @@ type harness struct {
 	ctx         context.Context
 	address     string
 	client      *http.Client
+	second      *http.Client // its own cookie jar, for a second login of one person
 	admin       authn.AccountAdmin
 	mfa         authn.MFA
 	accounts    authn.Accounts
@@ -132,6 +133,13 @@ func assembleWith(t *testing.T, extra []core.Module, use func(h *harness)) {
 	assembleWithSections(t, extra, nil, use)
 }
 
+// assembleWithSeam assembles with the given account-provisioning stand-in, so a
+// case can observe what a first login provisions inside the account transaction.
+func assembleWithSeam(t *testing.T, extra []core.Module, seam *provisioningtest.Seam, use func(h *harness)) {
+	t.Helper()
+	assembleParts(t, extra, nil, provisioningtest.ModuleWith(seam), use)
+}
+
 func authnSection(publicURL string) map[string]any {
 	return map[string]any{
 		"gate": map[string]any{"mount": map[string]any{
@@ -143,6 +151,11 @@ func authnSection(publicURL string) map[string]any {
 }
 
 func assembleWithSections(t *testing.T, extra []core.Module, sections map[string]any, use func(h *harness)) {
+	t.Helper()
+	assembleParts(t, extra, sections, provisioningtest.Module(), use)
+}
+
+func assembleParts(t *testing.T, extra []core.Module, sections map[string]any, provisioning core.Module, use func(h *harness)) {
 	t.Helper()
 
 	dsn := filepath.Join(t.TempDir(), "authn.db")
@@ -177,7 +190,7 @@ func assembleWithSections(t *testing.T, extra []core.Module, sections map[string
 		sqlite.Module(), logModule, speedhttp.Module(), kvmemory.Module(),
 		eventmemory.Module(), settings.Module(), mount.Module(), gate.Module(),
 		humanverify.Module(),
-		account.Module(), provisioningtest.Module(), session.Module(), mfa.Module(), login.Module(), password.Module(),
+		account.Module(), provisioning, session.Module(), mfa.Module(), login.Module(), password.Module(),
 	}
 	modules = append(modules, extra...)
 	reader := loadConfig(t, string(body), modules...)
@@ -203,11 +216,16 @@ func assembleWithSections(t *testing.T, extra []core.Module, sections map[string
 			if jerr != nil {
 				return jerr
 			}
+			secondJar, jerr := cookiejar.New(nil)
+			if jerr != nil {
+				return jerr
+			}
 			h := &harness{
 				t:       t,
 				ctx:     ctx,
 				address: address,
 				client:  &http.Client{Jar: jar, Timeout: requestBound()},
+				second:  &http.Client{Jar: secondJar, Timeout: requestBound()},
 			}
 			if h.admin, err = core.Resolve[authn.AccountAdmin](reg); err != nil {
 				return err
@@ -270,6 +288,10 @@ func (h *harness) createAccount(username, pw string) authn.AccountID {
 }
 
 func (h *harness) do(method, path string, body any, edits ...func(*http.Request)) reply {
+	return h.doAs(h.client, method, path, body, edits...)
+}
+
+func (h *harness) doAs(c *http.Client, method, path string, body any, edits ...func(*http.Request)) reply {
 	h.t.Helper()
 	var reader io.Reader
 	contentType := ""
@@ -299,7 +321,7 @@ func (h *harness) do(method, path string, body any, edits ...func(*http.Request)
 	for _, edit := range edits {
 		edit(req)
 	}
-	resp, err := h.client.Do(req)
+	resp, err := c.Do(req)
 	if err != nil {
 		h.t.Errorf("%s %s got no response: %v", method, path, err)
 		return reply{}
@@ -320,6 +342,14 @@ func (h *harness) post(path string, body any, edits ...func(*http.Request)) repl
 	return h.do(http.MethodPost, path, body, edits...)
 }
 
+func (h *harness) getAs(c *http.Client, path string, edits ...func(*http.Request)) reply {
+	return h.doAs(c, http.MethodGet, path, nil, edits...)
+}
+
+func (h *harness) postAs(c *http.Client, path string, body any, edits ...func(*http.Request)) reply {
+	return h.doAs(c, http.MethodPost, path, body, edits...)
+}
+
 func firstCookie(t *testing.T, header string) string {
 	t.Helper()
 	if header == "" {
@@ -331,10 +361,15 @@ func firstCookie(t *testing.T, header string) string {
 
 func (h *harness) selfStatus() bool {
 	h.t.Helper()
+	return h.selfStatusAs(h.client)
+}
+
+func (h *harness) selfStatusAs(c *http.Client) bool {
+	h.t.Helper()
 	var out struct {
 		Authenticated bool `json:"authenticated"`
 	}
-	r := h.get("/api/v1/auth/session")
+	r := h.getAs(c, "/api/v1/auth/session")
 	if r.status == http.StatusOK {
 		if err := json.Unmarshal([]byte(r.body), &out); err != nil {
 			h.t.Fatalf("decoding session status %q: %v", r.body, err)

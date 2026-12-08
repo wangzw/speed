@@ -213,7 +213,13 @@ The API is the package's godoc and the interface comments in `pkg/authn`.
   count, and removing a phone number never triggers the login-name rule.
   `Create` always writes `signup_state` 0 and writes only identifiers; an email
   address also writes a proved reservation, and a reservation another account
-  holds answers `authn.ErrContactTaken`. The way a username came about is
+  holds answers `authn.ErrContactTaken`. With `CreateAccount.External` — only
+  for `Via` `signup` or `jit` — it writes the (provider, subject) binding right
+  after the account row, in the same transaction; with
+  `CreateAccount.Membership` — only for `Via` `jit` and with the binding — it
+  writes the tenant membership through `PutMembershipTx` before the provisioning
+  seam; a field outside those rules is `authn.ErrInvalidArgument` and writes
+  nothing. The way a username came about is
   `UsernameVerifiedVia`, whose zero value is `admin`.
 - **The verification read is judged from the identifiers, not the column.**
   `SignupStateOf` reports Verified when a user account holds an email identifier

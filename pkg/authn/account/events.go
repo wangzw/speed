@@ -64,6 +64,7 @@ const (
 	byImport = "import"
 	byReset  = "reset"
 	bySignup = "signup"
+	byJit    = "jit"
 
 	channelEmail = "email"
 	channelSMS   = "sms"

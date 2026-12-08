@@ -120,11 +120,11 @@ func TestABindingOutranksAnAddressHeldByAnotherAccount(t *testing.T) {
 // TestTwoSubjectsOfOneProviderOnFirstLoginOpenTwoAccounts holds that the subject alone decides which identity a first login is.
 func TestTwoSubjectsOfOneProviderOnFirstLoginOpenTwoAccounts(t *testing.T) {
 	e := newEnv(t, withSignup(SignupOpen))
-	first, err := e.resolve(social("google", "subject-one", "", false))
+	first, err := e.resolveAs("first-user", social("google", "subject-one", "", false))
 	if err != nil || first.Outcome != OutcomeCreated {
 		t.Fatalf("the first subject = %+v, %v, want a new account", first, err)
 	}
-	second, err := e.resolve(social("google", "subject-two", "", false))
+	second, err := e.resolveAs("second-user", social("google", "subject-two", "", false))
 	if err != nil || second.Outcome != OutcomeCreated {
 		t.Fatalf("the second subject = %+v, %v, want a new account", second, err)
 	}

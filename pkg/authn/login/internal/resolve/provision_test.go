@@ -33,9 +33,17 @@ func TestProvisionerChangesDisplayNameAndAttributesAndNothingElse(t *testing.T) 
 	if gotVia != "signup" || gotIn.Email != "ann@home.org" || gotIn.Kind != authn.KindUser {
 		t.Errorf("the hook was given via %q and %+v, want signup and the account about to be made", gotVia, gotIn)
 	}
+	if gotIn.External != nil || gotIn.Membership != nil {
+		t.Errorf("the hook saw External %+v and Membership %+v, want neither: they are attached after provision",
+			gotIn.External, gotIn.Membership)
+	}
 	c := e.s.created[0]
 	if c.DisplayName != "Ann (host)" || c.Attributes["region"] != "eu" {
 		t.Errorf("Create = %+v, want the host's name and attributes", c)
+	}
+	link := authn.ExternalLink{Provider: "google", Subject: "g1", Email: "ann@home.org", EmailVerified: true}
+	if c.External == nil || *c.External != link {
+		t.Errorf("Create's external identity = %+v, want the proof's %+v", c.External, link)
 	}
 	want := authn.CreateAccount{
 		Kind: authn.KindUser, DisplayName: "Ann (host)", Username: testUsername,
@@ -45,8 +53,10 @@ func TestProvisionerChangesDisplayNameAndAttributesAndNothingElse(t *testing.T) 
 		Attributes: map[string]string{"region": "eu"},
 		Via:        "signup",
 	}
-	if fmt.Sprint(c) != fmt.Sprint(want) {
-		t.Errorf("Create = %+v, want %+v: only the display name and attributes may change", c, want)
+	got := c
+	got.External = nil
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("Create = %+v, want %+v: only the display name and attributes may change", got, want)
 	}
 	if a := e.s.account(res.Account); a.Kind != authn.KindUser || a.MFARequired || !a.PasswordSet {
 		t.Errorf("account = %+v, want the forged fields ignored and the collected password written", a)
@@ -54,16 +64,28 @@ func TestProvisionerChangesDisplayNameAndAttributesAndNothingElse(t *testing.T) 
 }
 
 // TestProvisionerSeesTheViaOfEachFirstLogin checks that the hook sees via signup
-// for a social and a phone first login and via jit for an enterprise one.
+// for a social and a phone first login and via jit for an enterprise one, and
+// that it never sees the binding or the membership attached after it runs.
 func TestProvisionerSeesTheViaOfEachFirstLogin(t *testing.T) {
 	var vias []string
 	hook := func(_ context.Context, p authn.CreateAccount, via string) (authn.CreateAccount, error) {
 		vias = append(vias, via)
+		if via == "jit" && (p.Membership != nil || p.External != nil) {
+			t.Errorf("the hook saw External %+v and Membership %+v for a just-in-time login, want neither",
+				p.External, p.Membership)
+		}
 		return p, nil
 	}
 	e := newEnv(t, withSignup(SignupOpen), withProvisioner(hook), withProvider(authn.ProvisioningJIT, false))
-	for _, p := range []authn.Proof{social("github", "gh1", "", false), phone("+8613800000001"), enterprise("u1", "ann@acme.com")} {
-		if _, err := e.resolve(p); err != nil {
+	for _, tc := range []struct {
+		username string
+		proof    authn.Proof
+	}{
+		{"social-user", social("github", "gh1", "", false)},
+		{"phone-user", phone("+8613800000001")},
+		{"enterprise-user", enterprise("u1", "ann@acme.com")},
+	} {
+		if _, err := e.resolveAs(tc.username, tc.proof); err != nil {
 			t.Fatalf("Resolve: %v", err)
 		}
 	}

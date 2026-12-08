@@ -56,14 +56,17 @@ type AccountAdmin interface {
 	// import. An empty ID generates one; a given one is for an import. An
 	// identifier, a login name or a binding that breaks a uniqueness constraint
 	// is ErrAccountExists, and a contact another account reserved or proved is
-	// ErrContactTaken. Inside the same transaction, after the account row, its
-	// identifiers and its credential and before the creation event, the required
-	// provisioning seam is called for what the account owns for the whole of its
-	// life; a failure there rolls the whole creation back. Once the transaction
-	// has committed, every
-	// AccountLifecycle.AccountCreated hook is called: a hook that fails makes the
-	// call return the created account with ErrCleanupIncomplete, and repeating the
-	// hook finishes the cleanup.
+	// ErrContactTaken. External is bound and Membership is written in the
+	// account's transaction: External only with Via signup or jit, Membership
+	// only with Via jit and with External, and anything outside that rule, a
+	// link or membership the store refuses, or a non-empty Membership.Account is
+	// ErrInvalidArgument with nothing written. Inside the same transaction, after
+	// the account row, its identifiers and its credential and before the creation
+	// event, the required provisioning seam is called for what the account owns
+	// for the whole of its life; a failure there rolls the whole creation back.
+	// Once the transaction has committed, every AccountLifecycle.AccountCreated
+	// hook is called: a hook that fails makes the call return the created account
+	// with ErrCleanupIncomplete, and repeating the hook finishes the cleanup.
 	Create(ctx context.Context, in CreateAccount) (Account, error)
 	// SetStatus moves an account between disabled and enabled, and Delete ends
 	// it. Both write the account's own tables in one transaction and then call

@@ -102,6 +102,14 @@ func (p *product) Create(ctx context.Context, in authn.CreateAccount) (authn.Acc
 		if err = tx.Create(&row).Error; err != nil {
 			return err
 		}
+		// The binding goes right after the account row, so that two first logins
+		// of one identity are decided by (provider, subject) before any other
+		// constraint.
+		if plan.external != nil {
+			if err = tx.Create(plan.external).Error; err != nil {
+				return err
+			}
+		}
 		for i := range plan.claims {
 			if err = tx.Create(&plan.claims[i]).Error; err != nil {
 				if duplicate(err) {
@@ -120,6 +128,13 @@ func (p *product) Create(ctx context.Context, in authn.CreateAccount) (authn.Acc
 				row.ID, phc, row.CreatedAt, in.MustChangePassword).Error; err != nil {
 				return err
 			}
+		}
+		if plan.membership != nil {
+			membershipAfter, memErr := p.PutMembershipTx(ctx, tx, *plan.membership)
+			if memErr != nil {
+				return memErr
+			}
+			after.Add(membershipAfter)
 		}
 		if err = p.provisioning.ProvisionAccount(ctx, tx, accountFactsFor(row, plan.username)); err != nil {
 			return err
@@ -150,6 +165,8 @@ type creation struct {
 	row         accountRow
 	identifiers []identifierRow
 	claims      []pendingContactRow
+	external    *externalRow
+	membership  *authn.Membership // Account filled with the new account
 	username    string
 	via         string
 }
@@ -168,6 +185,22 @@ func (p *product) planCreate(in authn.CreateAccount) (creation, error) {
 		return plan, err
 	}
 	plan.via = via
+	if in.External != nil {
+		if via != bySignup && via != byJit {
+			return plan, invalid("an external identity is bound only by a signup or jit account")
+		}
+		if err = checkLink(*in.External); err != nil {
+			return plan, err
+		}
+	}
+	if in.Membership != nil {
+		if via != byJit || in.External == nil {
+			return plan, invalid("a membership is written only by a jit account that carries an external identity")
+		}
+		if in.Membership.Account != "" {
+			return plan, invalid("the membership of a new account names no account")
+		}
+	}
 	username := in.Username
 	if username != "" {
 		if username, err = NormalizeIdentifier(authn.IdentifierUsername, username); err != nil {
@@ -215,6 +248,26 @@ func (p *product) planCreate(in authn.CreateAccount) (creation, error) {
 
 	if usernameRequired(kind) && username == "" {
 		return plan, authn.UsernameShape(fmt.Errorf("%w: a user account is created with a username", authn.ErrInvalidIdentifier))
+	}
+
+	if in.External != nil {
+		externalID, idErr := newID()
+		if idErr != nil {
+			return plan, idErr
+		}
+		plan.external = &externalRow{
+			ID: externalID, AccountID: id.String(), Provider: in.External.Provider,
+			Subject: in.External.Subject, Email: in.External.Email,
+			EmailVerified: in.External.EmailVerified, CreatedAt: now,
+		}
+	}
+	if in.Membership != nil {
+		m := *in.Membership
+		m.Account = id
+		if _, memErr := checkMembership(m); memErr != nil {
+			return plan, memErr
+		}
+		plan.membership = &m
 	}
 
 	add := func(k authn.IdentifierKind, value string, via string, flags authn.IdentifierFlags, defaultContact bool) error {
