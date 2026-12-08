@@ -90,11 +90,16 @@ func (h *fakeHandlers) Register(jobs.Handler) error { return nil }
 func (h *fakeHandlers) Registered() []string        { return append([]string(nil), h.types...) }
 
 type fakeCatalog struct {
-	tenants []tenant.Tenant
-	listErr error
+	mu       sync.Mutex
+	tenants  []tenant.Tenant
+	listErr  error
+	enters   map[tenant.ID]int
+	enterErr map[tenant.ID]error
 }
 
-func newCatalog(tenants ...tenant.Tenant) *fakeCatalog { return &fakeCatalog{tenants: tenants} }
+func newCatalog(tenants ...tenant.Tenant) *fakeCatalog {
+	return &fakeCatalog{tenants: tenants, enters: map[tenant.ID]int{}}
+}
 
 func active(id tenant.ID) tenant.Tenant {
 	return tenant.Tenant{ID: id, Name: string(id), Status: tenant.StatusActive}
@@ -104,7 +109,13 @@ func disabled(id tenant.ID) tenant.Tenant {
 	return tenant.Tenant{ID: id, Name: string(id), Status: tenant.StatusDisabled}
 }
 
+func deleted(id tenant.ID) tenant.Tenant {
+	return tenant.Tenant{ID: id, Name: string(id), Status: tenant.StatusDeleted}
+}
+
 func (c *fakeCatalog) List(context.Context) ([]tenant.Tenant, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.listErr != nil {
 		return nil, c.listErr
 	}
@@ -112,16 +123,54 @@ func (c *fakeCatalog) List(context.Context) ([]tenant.Tenant, error) {
 }
 
 func (c *fakeCatalog) Enter(ctx context.Context, id tenant.ID) (context.Context, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.enters[id]++
+	if err, ok := c.enterErr[id]; ok {
+		return ctx, err
+	}
 	for _, t := range c.tenants {
 		if t.ID != id {
 			continue
 		}
-		if t.Status != tenant.StatusActive {
+		switch t.Status {
+		case tenant.StatusActive:
+			return context.WithValue(ctx, tenantKey{}, id), nil
+		case tenant.StatusDeleted:
+			return ctx, tenant.ErrTenantDeleted
+		default:
 			return ctx, tenant.ErrTenantDisabled
 		}
-		return context.WithValue(ctx, tenantKey{}, id), nil
 	}
 	return ctx, tenant.ErrInvalidTenant
+}
+
+// entered counts the Enter calls the roster received for one tenant.
+func (c *fakeCatalog) entered(id tenant.ID) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.enters[id]
+}
+
+// setStatus changes a row between two ticks, as the roster row would change.
+func (c *fakeCatalog) setStatus(id tenant.ID, status tenant.Status) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i := range c.tenants {
+		if c.tenants[i].ID == id {
+			c.tenants[i].Status = status
+		}
+	}
+}
+
+// failEnter makes Enter refuse one tenant, as a row deleted after List does.
+func (c *fakeCatalog) failEnter(id tenant.ID, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.enterErr == nil {
+		c.enterErr = map[tenant.ID]error{}
+	}
+	c.enterErr[id] = err
 }
 
 func (c *fakeCatalog) Get(context.Context, tenant.ID) (tenant.Tenant, bool, error) {
@@ -157,6 +206,48 @@ func (c *fakeCatalog) EnterRegistered(ctx context.Context, id tenant.ID) (contex
 
 func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+type captureHandler struct {
+	mu      sync.Mutex
+	records []slog.Record
+}
+
+func (h *captureHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *captureHandler) Handle(_ context.Context, r slog.Record) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.records = append(h.records, r.Clone())
+	return nil
+}
+
+func (h *captureHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *captureHandler) WithGroup(string) slog.Handler      { return h }
+
+func (h *captureHandler) snapshot() []slog.Record {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]slog.Record(nil), h.records...)
+}
+
+// captureLogger returns a logger that keeps every record it is handed.
+func captureLogger() (*slog.Logger, *captureHandler) {
+	h := &captureHandler{}
+	return slog.New(h), h
+}
+
+// recordAttr reads one attribute's string value out of a captured record.
+func recordAttr(r slog.Record, key string) string {
+	var out string
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == key {
+			out = a.Value.String()
+			return false
+		}
+		return true
+	})
+	return out
 }
 
 func waitFor(t *testing.T, what string, cond func() bool) {

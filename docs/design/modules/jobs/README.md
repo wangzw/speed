@@ -15,4 +15,4 @@
 | 子模块 | 状态 |
 |---|---|
 | [jobs.db](design-jobs-db.md) | 已实现 |
-| [jobs.scheduler](design-jobs-scheduler.md) | 部分实现 |
+| [jobs.scheduler](design-jobs-scheduler.md) | 已实现 |

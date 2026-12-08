@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/jobs"
+	"github.com/vislake/speed/pkg/tenant"
 )
 
 var epochAligned = time.Unix(1_700_000_040, 0).UTC()
@@ -99,13 +101,50 @@ func TestEachTenantGetsItsOwnJobForOneWindow(t *testing.T) {
 	}
 }
 
-// TestADisabledTenantIsSkipped checks that a disabled tenant is not entered and
-// gets no job.
-func TestADisabledTenantIsSkipped(t *testing.T) {
+// TestOnlyActiveTenantsAreExpanded checks that the round enters and enqueues for
+// the active tenants alone: a disabled or deleted tenant is dropped after the one
+// roster read, without an Enter and without a log line.
+func TestOnlyActiveTenantsAreExpanded(t *testing.T) {
 	q := newQueue()
-	s := newTestScheduler(q, handlersFor("orders.reconcile"), newCatalog(active("acme"), disabled("globex")),
+	cat := newCatalog(active("acme"), disabled("globex"), deleted("initech"))
+	s := newTestScheduler(q, handlersFor("orders.reconcile"), cat,
 		time.Minute, epochAligned,
 		jobs.Schedule{Key: "orders.reconcile", Type: "orders.reconcile", Interval: time.Minute})
+	logger, captured := captureLogger()
+	s.logger = logger
+
+	s.tickOnce(context.Background(), false)
+	s.tickOnce(context.Background(), false)
+
+	accepted := q.acceptedJobs()
+	if len(accepted) != 1 || accepted[0].tenant != "acme" {
+		t.Fatalf("two rounds accepted %+v, want one job for acme", accepted)
+	}
+	if got := cat.entered("acme"); got != 2 {
+		t.Errorf("the active tenant was entered %d times over two ticks, want 2", got)
+	}
+	for _, id := range []tenantID{"globex", "initech"} {
+		if got := cat.entered(id); got != 0 {
+			t.Errorf("the round entered %s %d times, want 0: a tenant not active is never entered", id, got)
+		}
+	}
+	if records := captured.snapshot(); len(records) != 0 {
+		t.Errorf("the round wrote %d log records, want none: a tenant not active is not logged about", len(records))
+	}
+}
+
+// TestATenantDeletedAfterTheRosterReadIsSkippedWithAWarning checks that a tenant
+// the roster lists as active but Enter then refuses as deleted gets no job and one
+// warning naming it, while the other tenants still get theirs.
+func TestATenantDeletedAfterTheRosterReadIsSkippedWithAWarning(t *testing.T) {
+	q := newQueue()
+	cat := newCatalog(active("acme"), active("globex"))
+	cat.failEnter("globex", tenant.ErrTenantDeleted)
+	s := newTestScheduler(q, handlersFor("orders.reconcile"), cat,
+		time.Minute, epochAligned,
+		jobs.Schedule{Key: "orders.reconcile", Type: "orders.reconcile", Interval: time.Minute})
+	logger, captured := captureLogger()
+	s.logger = logger
 
 	s.tickOnce(context.Background(), false)
 
@@ -113,8 +152,46 @@ func TestADisabledTenantIsSkipped(t *testing.T) {
 	if len(accepted) != 1 || accepted[0].tenant != "acme" {
 		t.Fatalf("the round accepted %+v, want one job for acme", accepted)
 	}
-	if got := q.tried(); got != 1 {
-		t.Errorf("the round made %d enqueue attempts, want 1: a disabled tenant is not entered", got)
+	records := captured.snapshot()
+	if len(records) != 1 {
+		t.Fatalf("the round wrote %d log records, want one warning for the tenant deleted after the read",
+			len(records))
+	}
+	if got := records[0].Level; got != slog.LevelWarn {
+		t.Errorf("the record's level is %s, want WARN", got)
+	}
+	if got := recordAttr(records[0], "tenant"); got != "globex" {
+		t.Errorf("the warning names tenant %q, want globex", got)
+	}
+}
+
+// TestADisabledTenantIsCoveredAgainOnceReEnabled checks that a tenant disabled at
+// one tick and active at the next is entered and gets its job from that tick.
+func TestADisabledTenantIsCoveredAgainOnceReEnabled(t *testing.T) {
+	q := newQueue()
+	cat := newCatalog(active("acme"), disabled("globex"))
+	s := newTestScheduler(q, handlersFor("orders.reconcile"), cat,
+		time.Minute, epochAligned,
+		jobs.Schedule{Key: "orders.reconcile", Type: "orders.reconcile", Interval: time.Minute})
+
+	s.tickOnce(context.Background(), false)
+	if got := cat.entered("globex"); got != 0 {
+		t.Fatalf("the first tick entered the disabled tenant %d times, want 0", got)
+	}
+
+	cat.setStatus("globex", tenant.StatusActive)
+	s.tickOnce(context.Background(), false)
+
+	if got := cat.entered("globex"); got != 1 {
+		t.Errorf("the tick after re-enabling entered globex %d times, want 1", got)
+	}
+	var tenants []tenantID
+	for _, j := range q.acceptedJobs() {
+		tenants = append(tenants, j.tenant)
+	}
+	slices.Sort(tenants)
+	if !slices.Equal(tenants, []tenantID{"acme", "globex"}) {
+		t.Errorf("the accepted jobs are scoped to %v, want acme and globex", tenants)
 	}
 }
 

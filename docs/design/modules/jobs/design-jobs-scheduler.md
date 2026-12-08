@@ -209,5 +209,5 @@ sequenceDiagram
 | 声明格式校验 | 已实现 | `pkg/jobs/scheduler/scheduler.go` `validate` |
 | ticker 与窗口计算、幂等键 | 已实现 | `pkg/jobs/scheduler/scheduler.go` `start`、`tickOnce`、`windowStart`、`windowKey` |
 | 按名册逐租户展开 | 已实现 | `pkg/jobs/scheduler/scheduler.go` `enqueueSchedule`、`enqueueOne` |
-| 展开前只留在册租户，停用与已删除的租户不再逐个 `Enter` | 未实现 | — |
+| 展开前只留在册租户，停用与已删除的租户不再逐个 `Enter` | 已实现 | `pkg/jobs/scheduler/scheduler.go` `tickOnce`、`activeTenants` |
 | 启动期声明类型校验 | 已实现 | `pkg/jobs/scheduler/scheduler.go` `checkHandlers` |

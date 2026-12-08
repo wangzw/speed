@@ -1,6 +1,7 @@
 // Package scheduler is the periodic-trigger module, registered as
 // jobs.scheduler. On every window start it enqueues one job per window per
-// tenant from the periodic declarations business modules place in their resources.
+// active tenant from the periodic declarations business modules place in their
+// resources.
 package scheduler
 
 import (
@@ -280,10 +281,25 @@ func (s *scheduler) tickOnce(ctx context.Context, startup bool) {
 			"error", err)
 		return
 	}
+	tenants = activeTenants(tenants)
 	now := s.now()
 	for _, sched := range s.schedules {
 		s.enqueueSchedule(ctx, now, tenants, sched, startup)
 	}
+}
+
+// activeTenants keeps the tenants the roster lists as active. A disabled or
+// deleted tenant refuses Enter on every tick and never leaves the roster, so
+// entering it would only write a warning per declaration and window for as long
+// as the process runs.
+func activeTenants(tenants []tenant.Tenant) []tenant.Tenant {
+	active := make([]tenant.Tenant, 0, len(tenants))
+	for _, t := range tenants {
+		if t.Status == tenant.StatusActive {
+			active = append(active, t)
+		}
+	}
+	return active
 }
 
 // enqueueSchedule enqueues one job per (window, tenant) pair for the windows

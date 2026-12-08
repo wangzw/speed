@@ -74,12 +74,14 @@ in is dropped. A module the host put every declaration in force for
 
 ## Expanding per tenant
 
-Every declaration is expanded per the tenants the roster holds, not per a list in
-the configuration. One tick reads the roster once with `tenant.Catalog.List`;
-for each tenant it enters with `tenant.Catalog.Enter` and enqueues one job. A
-tenant the roster refuses as disabled is skipped for that window; the other
-tenants carry on. A roster read that fails leaves the round unexpanded and is
-retried on the next tick.
+Every declaration is expanded per the active tenants the roster holds, not per a
+list in the configuration. One tick reads the roster once with
+`tenant.Catalog.List` and keeps the tenants whose status is active; a disabled
+or deleted tenant, and any status this version does not know, is dropped without
+an `Enter` and without a log line. For each kept tenant it enters with
+`tenant.Catalog.Enter` and enqueues one job. The filtered set is computed once
+per tick and shared by every declaration and window. A roster read that fails
+leaves the round unexpanded and is retried on the next tick.
 
 ## Boundaries
 
@@ -95,8 +97,8 @@ retried on the next tick.
   `Type` has no registered handler fails `Start`.
 - **A failed enqueue does not stop the round.** It is logged and skipped, and the
   next tick derives the same window start and the same key, so that window is
-  retried for as long as the ticker runs. A tenant that cannot be entered is
-  skipped the same way.
+  retried for as long as the ticker runs. A tenant the filter kept that `Enter`
+  still refuses, because the roster changed after `List`, is skipped the same way.
 - **At most one tick runs at a time.** The ticker is a single goroutine, so a
   tick never overlaps the next; the schedule set and the dependencies are
   read-only once `New` has built the product.

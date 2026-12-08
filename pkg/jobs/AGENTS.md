@@ -100,8 +100,8 @@ import `db`, and `db` does not import `scheduler`.
   built, has no handler, and its declaration does not fire; a module that loses
   resolution drops out. The window idempotency key is derived from the
   declaration's `Key` and the window start and does **not** include the tenant,
-  so each tenant in the roster gets its own row per window while repeated ticks
-  within a window converge to one job per tenant.
+  so each active tenant in the roster gets its own row per window while repeated
+  ticks within a window converge to one job per tenant.
 - **`cancelled`, `succeeded` and `dead_letter` are terminal.** A job enters one
   of them and never leaves. Cancelling a job that is already terminal changes
   nothing and returns nil.
