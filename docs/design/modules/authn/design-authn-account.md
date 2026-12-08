@@ -146,7 +146,7 @@ type Signups interface {
 
 | 方法 | 承诺 |
 |---|---|
-| `Register` | 读设置 `authn.account.password-signup`，取值不是 `open` 时返回 `ErrSignupClosed`；设置存储缺席按声明的缺省 `closed` 处理。**这里的判定是注册开关的权威检查**：注册路由与发现端点读同一个键只作预检查，便于在参数校验之前早拒，不替代本方法的判定，也不构成第二处权威。用户名与邮箱先规范化，规范化失败返回 `ErrInvalidIdentifier`；用户名随后过保留字校验，命中返回 `ErrUsernameReserved`，不计一次 `signup-username` 失败；口令经口令策略校验。查用户名之前先按 `ThrottleScope` 的 `signup-username` 读一次退避（键是规范化用户名的摘要），退避中返回 `ErrThrottled`（429）；再按 `authn_identifiers` 的 `(kind, value)` 唯一索引查用户名是否已被占用，占用时计一次失败并返回 `ErrAccountExists`；两者都在口令派生之前，避免对必然失败的请求做 Argon2（[REF-rfc9106](../../../references.md)）。一次事务写入启用的账户（`signup_state = 1`）、`via = self` 的用户名标识、口令凭据与一条 `email` 未证明预留；这条预留不是标识，既不作登录方式，也不作联系方式或默认联系地址（REQ-signup-007）；预留的插入是地址的唯一仲裁点，唯一索引冲突返回 `ErrContactTaken` 并回滚整个事务，注册不在插入之前读邮箱占用。不写任何待验证的标识行，不发送邮件，不建立会话；同一事务内在账户行与标识写入之后调用 `AccountProvisioning.ProvisionAccount`，失败回滚整个注册；成功后把 `signup-username` 的失败计数清零，提交之后调用全部 `AccountLifecycle.AccountCreated`，失败返回 `ErrCleanupIncomplete`。开户事件 `authn.account.created` 的 `via` 取 `signup`。派生受独立的并发名额约束（`authn.account.signup-concurrency`，见 [design-authn-config](design-authn-config.md)），不另设内存预算，单次派生的内存由该名额的上界约束；名额耗尽返回 `ErrBusy`（503），不占口令登录的并发名额。 |
+| `Register` | 读设置 `authn.account.password-signup`，取值不是 `open` 时返回 `ErrSignupClosed`；设置存储缺席按声明的缺省 `closed` 处理。**这里的判定是注册开关的权威检查**：注册路由与发现端点读同一个键只作预检查，便于在参数校验之前早拒，不替代本方法的判定，也不构成第二处权威。用户名与邮箱先规范化，规范化失败返回 `ErrInvalidIdentifier`；用户名随后过保留字校验，命中返回 `ErrUsernameReserved`，不计一次 `signup-username` 失败；口令经口令策略校验。查用户名之前先按 `ThrottleScope` 的 `signup-username` 读一次退避（键是规范化用户名的摘要），退避中返回 `ErrThrottled`（429）；再按 `authn_identifiers` 的 `(kind, value)` 唯一索引查用户名是否已被在用账户持有，持有时计一次失败并返回 `ErrAccountExists`；两者都在口令派生之前，名字被在用账户持有的请求不做 Argon2（[REF-rfc9106](../../../references.md)）。一次事务写入启用的账户（`signup_state = 1`）、`via = self` 的用户名标识、口令凭据与一条 `email` 未证明预留；这条预留不是标识，既不作登录方式，也不作联系方式或默认联系地址（REQ-signup-007）；预留的插入是地址的唯一仲裁点，唯一索引冲突返回 `ErrContactTaken` 并回滚整个事务，注册不在插入之前读邮箱占用。不写任何待验证的标识行，不发送邮件，不建立会话；同一事务内在账户行与标识写入之后调用 `AccountProvisioning.ProvisionAccount`，失败回滚整个注册；成功后把 `signup-username` 的失败计数清零，提交之后调用全部 `AccountLifecycle.AccountCreated`，失败返回 `ErrCleanupIncomplete`。开户事件 `authn.account.created` 的 `via` 取 `signup`。派生受独立的并发名额约束（`authn.account.signup-concurrency`，见 [design-authn-config](design-authn-config.md)），不另设内存预算，单次派生的内存由该名额的上界约束；名额耗尽返回 `ErrBusy`（503），不占口令登录的并发名额。 |
 
 ### SignupVerification
 
@@ -771,7 +771,7 @@ CREATE INDEX authn_throttles_decay ON authn_throttles (last_failure_at);   -- �
 - `authn_identifiers` 没有“待验证”的行：`verified_at` 非空，`verified_via` 非空；证明强度由 `verified_via` 决定，读取标识的路径据此区分真实证明与未证明渠道。`sign_in` 与 `contact` 相互独立：用户名行恒为 `sign_in = TRUE`、`contact = FALSE`；邮箱与手机行恒为 `contact = TRUE`，`sign_in` 由持有人选择，经 `SetIdentifierFlags` 置为真要求该行已证明（`Proves`）。`default_contact` 是默认联系地址，只落在已证明的邮箱行上；部分唯一索引使每账户至多一条，账户有已证明邮箱时恰有一条：账户没有默认联系地址而出现已证明邮箱时，最早证明的那一封成为默认（同一时刻按标识 ID 取第一个），持有人可改选，删除默认地址时转给剩余已证明邮箱中最早的一封，没有剩余时清空。新写入的邮箱与手机行 `contact` 为真、`sign_in` 为假，例外有两处：短信首登开户以 `sms-code` 写下的手机是那次登录签入所用的方式，建号时 `sign_in` 为真，持有人之后可以取消登录方式（REQ-account-014、REQ-account-064）；账户唯一的邮箱地址在被证明时（含建号即以证明渠道写下）置 `sign_in = TRUE`，持有人之后可以按 REQ-account-069 的门槛取消（REQ-account-068）；旧行为写下的行由 `0004` 的一次性回填置 `sign_in = TRUE`，邮箱行另置 `contact = TRUE`，已有已证明邮箱的账户另按最早证明的一封置 `default_contact = TRUE`；`0005` 再把邮箱与手机行的 `contact` 一律置真。此后按回填后的标记读出，不再随写入时的事实变化（REQ-signup-050、REQ-signin-037）：旧行为写下的邮箱标识继续是登录方式并视为联系方式，旧行为写下的手机标识继续是登录方式并视为联系方式。回填不改写 `verified_at`、`verified_via` 等既有事实列；导入路径按源记录写入登录方式与默认联系地址，登记的地址恒为联系方式。迁移回填与导入写下的 `sign_in` 不受“为真要求该行已证明”这条约束，它们复原的是旧行为。
 - `authn_pending_contacts` 的 `UNIQUE (kind, value)` 使一个邮箱地址只属于一个账户：注册在同一事务里插入未证明预留，唯一索引是占用判定的唯一仲裁点；`AddIdentifier` 与 `Create` 写邮箱时插入或提升本账户的预留，别的账户持有即 `ErrContactTaken`。表上没有“每账户每类至多一条”的约束，一个账户可以持有多个邮箱。这张表只承载地址的预留与占用仲裁，联系方式、登录方式与默认联系地址不在这里。**未证明预留不是标识**：它不在 `authn_identifiers` 里，`Lookup`、口令登录名与提供方登录都看不到它，因此它不能用于登录，也不能作默认联系地址，也不是联系方式（REQ-account-065、REQ-account-066）；证明之后它在 `authn_identifiers` 里有自己的行，登记即成为联系方式，登录方式由持有人另选；账户此前没有默认联系地址时，证明时它按不变式成为默认联系地址。
 - `signup_state` 只有 `0`、`1`、`2` 三个取值，`signup_verified_at` 在任一账户第一次写入 `Proves` 为真的邮箱时赋值；账户状态与它互不影响，会话、身份与访问令牌都不携带它。**验证读不从这两列判定**：`SignupStateOf` 从标识与预留现算，因此管理员预置与导入的账户（`signup_state = 0`）同样读得出未验证。两列保留的理由是清理（只挑 `1`）与首次证明时刻（`Since`）。
-- `UNIQUE (provider, subject)` 使一个外部身份只属于一个账户，并发首登靠它仲裁（A9）。
+- `UNIQUE (provider, subject)` 使一个外部身份只属于一个账户，并发首登靠它与社交首登所写地址的预留仲裁（A9）。
 - `authn_memberships` 的主键是（租户，账户），次级索引以账户打头，服务按账户跨租户列出；租户列由 `Memberships` 的实现在每条语句里显式带上。
 - `authn_service_secrets.secret_hash` 唯一，按摘要取行。
 
@@ -838,7 +838,7 @@ flowchart TD
     SB -- 是 --> LR2["应答 link-required A3"]
     SB -- 否 --> SC{"signup"}
     SC -- closed --> F4["login-failed A3"]
-    SC -- open --> PR["取得用户名 Provisioner 在场则先调用 再新建只带显示名的账户 不建成员关系"]
+    SC -- open --> PR["取得用户名与口令 Provisioner 在场则先调用 再新建账户 写下提供方声明为已验证且无人持有的地址 不建成员关系"]
 ```
 
 账户确定之后，账户非启用则解析失败；其余路径不读不写成员关系，除非是上图里新建账户并建 T 的成员关系的那一支。
@@ -847,13 +847,13 @@ flowchart TD
 |---|---|
 | A1 | 外部身份的键是（提供方，主体），绝不用邮箱。各提供方的主体：Google（[REF-google-openid-connect](../../../references.md)）的 `sub`；GitHub（[REF-github-rest-users](../../../references.md)）的数字 `id`（`login` 会变，只作展示）；企业 OIDC（[REF-openid-connect-core](../../../references.md)）的 `sub`，SAML（[REF-saml2](../../../references.md)）的 `NameID` 或映射指定的属性，命名空间是 `oidc:<IdP 标识>`、`saml:<IdP 标识>`；微信（[REF-wechat-website-login](../../../references.md)、[REF-wechat-oa-web-auth](../../../references.md)）取 `unionid`，没有则 `wechat-openid:<appid>` 加 `openid`。 |
 | A2 | 已有绑定：直接登录那个账户。账户非启用则失败：口令与短信路径与密码错误一致，外部登录路径因调用方已在 IdP 处认证过而报 403 `account-unavailable`。提供方声明的邮箱变化不更新账户的邮箱标识，只更新绑定行里仅作展示的字段。 |
-| A3 | 无绑定、来源是社交：不关联。仅当 `External.EmailVerified` 为真且该邮箱已登记在现有账户的邮箱标识上时应答 `link-required`（请先用原有方式登录，再在账户页显式绑定该提供方）；不进入该账户、不建绑定、不另开账户（REQ-signin-017）。提供方自称未验证的邮箱（Google 在某些账号上给 `email_verified=false`）不作线索，按“无邮箱线索”处理，走首登开户或统一的 `login-failed`。所以 `link-required` 只在调用者已被提供方证明拥有该邮箱时才给，不构成对陌生人的枚举预言机。地址未被命中且开户开放时，取得用户名与口令后新建账户：账户带提供方给的显示名，提供方声明为已验证的那个地址写成该账户的邮箱标识（`verified_via = idp:<提供方标识>`），按 `Create` 的规则成为联系方式与默认通讯邮箱；账户此刻只有这一条邮箱地址，它同时被选作登录方式，因此可以作口令登录名（REQ-account-068、REQ-signup-048、REQ-signin-038、REQ-account-063）。**`via = signup` 的建户必须带口令**：短信首登开户与社交首登开户都要在建号之前取得一个合法口令，`Create` 拒绝 `via = signup` 而没有口令的建户（`ErrPasswordPolicy` 一类的拒绝在策略校验处给出），这条判据按路径事实判定，将来新增同类建户路径要按它同步；企业即时开通走 `via = jit`，不设口令。建户事务里该地址若已被另一个账户取得（判定与写入之间输了竞态），`Create` 返回 `ErrContactTaken`，登录按 `link-required` 作答，与该地址早已登记时同一结果（[design-authn-login](design-authn-login.md) 的回跳结局表）。 |
+| A3 | 无绑定、来源是社交：不关联。仅当 `External.EmailVerified` 为真且该邮箱已登记在现有账户的邮箱标识上时应答 `link-required`（请先用原有方式登录，再在账户页显式绑定该提供方）；不进入该账户、不建绑定、不另开账户（REQ-signin-017）。提供方自称未验证的邮箱（Google 在某些账号上给 `email_verified=false`）不作线索，按“无邮箱线索”处理，走首登开户或统一的 `login-failed`。所以 `link-required` 只在调用者已被提供方证明拥有该邮箱时才给，不构成对陌生人的枚举预言机。地址未被命中且开户开放时，取得用户名与口令后新建账户：账户带提供方给的显示名，提供方声明为已验证的那个地址写成该账户的邮箱标识（`verified_via = idp:<提供方标识>`），按 `Create` 的规则成为联系方式与默认通讯邮箱；账户此刻只有这一条邮箱地址，它同时被选作登录方式，因此可以作口令登录名（REQ-account-068、REQ-signup-048、REQ-signin-038、REQ-account-063）。**`via = signup` 的建户必须带口令**：短信首登开户与社交首登开户都要在建号之前取得一个合法口令，`Create` 拒绝 `via = signup` 而没有口令的建户（`ErrPasswordPolicy` 一类的拒绝在策略校验处给出），这条判据按路径事实判定，将来新增同类建户路径要按它同步；企业即时开通走 `via = jit`，不设口令。建户事务撞上该地址预留或（提供方，主体）绑定的唯一约束时，事务整体回滚，登录在回滚之后另起一次读，按（提供方，主体）回读绑定：读到即是同一外部身份的并发首登，登录胜者的账户（A9）；只有这个身份没有绑定、该地址由另一个账户预留或持有时，登录按 `link-required` 作答，与该地址早已登记时同一结果（[design-authn-login](design-authn-login.md) 的回跳结局表）。 |
 | A4 | 自动关联退役：设置 `authn.account.auto-link` 不再存在，除 A5 的企业预置外，任何一次登录都不按提供方声明的地址把外部身份关联或登录到一个既有账户（REQ-signup-049）；A5 的预置开户匹配是租户预先开户的合同，不是关联，也是这条退役规则唯一的例外。地址未命中时的开户写提供方的显示名，并把提供方声明为已验证的地址写成联系方式（默认通讯邮箱）与登录方式（REQ-account-068）；企业即时开通不写该地址。旧行为下由自动关联写下的绑定保留在账户上，继续按写入时的方式工作，不回溯改写或删除（REQ-signup-050）。显式绑定是账户页的 `purpose=link` 流程（A6），入口见 [design-authn-login](design-authn-login.md)。 |
 | A5 | 企业 SSO（提供方属租户 T）无绑定时：提供方声明的邮箱，其域必须属于 T 已验证的域，否则 `ErrDomainMismatch`，防止恶意租户管理员用自己配置的 IdP 声明别家用户的邮箱。**企业预置是自动关联退役后的唯一例外**：`provisioning` 为 `preprovisioned` 且提供方声明该邮箱已验证时，只匹配管理员为租户 T 预先建好、且带该邮箱标识的账户（标识的验证渠道必须构成归属证明或是 `admin`，即 `admin`、`email-code`、`sms-code` 或 `idp:*`；`admin` 的断言在这里算数，预置账户就是管理员为这个人建的；`invite` 不算，邀请令牌不证明被邀请地址的归属），匹配不上即 `ErrNotProvisioned`；这是租户预先开户的合同，不是按声明地址关联一个既有账户，也不把提供方声明写入该账户（REQ-signin-021、REQ-signup-049）。其余路径不受这个例外影响：`jit` 才可新建账户并建 T 的成员关系（`source = jit:<提供方标识>`），建户之前按提供方的用户名策略取得一个合法用户名（`claim` 取断言声明，`user-confirm` 向当事人索取），没有合法用户名不建户；新建的账户只带提供方给的显示名，不写声明邮箱，也不设口令（REQ-signup-048、REQ-signup-044）。除预置匹配外，邮箱已登记在现有账户时一律应答 `link-required`，不并入、不建绑定、不另开账户（REQ-signin-017、REQ-signup-049）；域匹配已由 IdP 的域证明替代 A3 的 `EmailVerified` 前提。提供方行的 `merge_existing` 不再打开并入；旧行为下已并入的账户按写入时的方式继续工作（REQ-signin-034）。成员关系只在建绑定的开户这一次里新建：已有绑定的后续登录不读不写成员关系（A2），所以管理员暂停或移除的成员不会被 JIT 复活或重建；下线人员要么暂停成员关系，要么在 IdP 侧停用。 |
 | A6 | 解绑与关联要新鲜的本地多因素认证（账户有因素时，`Requirement.Local`，IdP 声明的多因素不算）；解绑后账户至少还剩一种非因素的登录方式（口令、被选作登录方式的已验证手机号、另一条绑定；未证明或未被选中的手机号不算），否则 `ErrLastLoginMethod`；因素不算登录方式，只有因素可退的账户同样被拒；关联是账户页的显式动作（`purpose=link`），不因任何登录按提供方声明的地址自动发生（REQ-account-067、REQ-signin-017）；解绑与关联成功后处理器调 `Sessions.RevokeAccount(except = 当前会话)` 撤销其余登录会话，并发 `authn.binding.changed`。 |
 | A7 | 手机的变更与添加经短信验证（新号码的验证码，`verified_via = sms-code`）；通过后是已证明的手机记录，不自动选作登录方式（REQ-account-014）。邮箱除经管理员登记成为标识外，还可由本人自助添加：发码到地址、兑现码后写标识（`verified_via = email-code`）；通过后是已证明的邮箱记录，它从登记起就是联系方式，`sign_in` 为假，由持有人按 REQ-account-064 选择。用户名由管理员添加或由本人自助写入时是一条未证明的登录名（`verified_via = self`），这条添加只对绕过写入接口而没有用户名的账户可达；首登开户建号前收集的用户名与邀请受理写入的用户名同取 `self`；企业即时开通按提供方的用户名策略取值：`user-confirm` 取 `self`，`claim` 取 `idp:<提供方标识>`。自助添加的路由、验证回路与 `verified_via` 归属见 [design-authn-login](design-authn-login.md)。添加用户名要求新鲜的本地多因素，成功后处理器调 `Sessions.RevokeAccount(except = 当前会话)`；登记并证明一条邮箱或手机本身不要求新鲜认证、也不撤销会话，但一条将取代默认联系地址或成为唯一邮箱地址（因而自动登录方式）的邮箱、一个将取代已启用短信因素发码目标的新手机号，其证明要求新鲜认证。 |
 | A8 | 微信后来收到 `unionid` 时，若没有账户占用该 `unionid`，给同一账户补一条以 `unionid` 为键的绑定；若已被别的账户占用，报 `ErrBindingConflict`，不自动合并。 |
-| A9 | 同一个（提供方，主体）并发首登：唯一约束让败者回读绑定后继续，幂等。 |
+| A9 | 同一个（提供方，主体）并发首登由唯一约束裁决，只开出一个账户：开户的各行在一个事务里写入，败者撞上的无论是 `UNIQUE (provider, subject)` 还是社交首登所写地址的预留，事务都整体回滚，不留下任何行；败者在自己的事务回滚之后另起一次读，按（提供方，主体）回读绑定，读到即登录胜者的账户；读不到绑定、地址由另一个账户预留或持有时按 A3 应答 `link-required`。在 PostgreSQL 上，败者的插入等胜者提交之后才报唯一冲突，所以回滚之后的新读看得到胜者的绑定；胜者回滚时败者的插入成功，不发生回读。 |
 | A10 | 自动并入不再发生：A4 与 A5 的并入路径退役，任何登录都不撤销既有会话、不删除口令凭据。旧行为下已并入的账户按写入时的方式继续工作，不回溯改写（REQ-signin-034）。显式关联（A6）同样不触发它。 |
 
 ### 首登开户
@@ -863,9 +863,11 @@ flowchart TD
 - `closed`：无绑定、且提供方声明的地址没有命中现有账户时，统一应答 `login-failed`；命中的仍按 A3 或 A5 应答 `link-required`。
 - `open`：建 `kind = user`、启用的账户，写绑定或手机标识，**不建任何成员关系**：账户能登录，访问任何租户资源得 404，成员关系要管理员或邀请授予。短信首登开户写下的手机标识在建号时即为登录方式：那次登录就是它把人签入的，账户在会话结束后仍能凭它登录；它同时是联系方式，持有人之后可以取消它的登录方式（REQ-account-014、REQ-account-064）。
 - 建户之前先取得用户名。社交与短信路径在账户解析判定“要开户”之后停在待建号，向用户索取用户名（流程与状态见 [design-authn-login](design-authn-login.md) 的“待建号”）；企业 JIT 按提供方的用户名策略取得：`user-confirm` 同样停在待建号，`claim` 在解析内从 `preferred_username` 或邮箱本地部分取值。用户名经规范化与保留字校验通过后才建户，账户与用户名标识在同一事务里写入；没有合法用户名不建账户，账户行、绑定、手机标识与成员关系都不写入。**短信首登与社交首登在同一事务里还写入口令凭据**：两者都要在建号之前取得一个合法口令，口令不合策略不建户；企业即时开通不取口令，建出的账户没有口令凭据。用户名的规则与校验位置见[标识的规范化](#标识的规范化)。
-- **邮箱与联系方式：** 新开立的账户不写提供方声明的地址：既不作邮箱标识，也不作联系方式、默认联系地址或账户资料；账户取自提供方的资料只有显示名（REQ-signup-048、REQ-signup-044）。微信与短信开户同样没有邮箱。
+- **邮箱与联系方式：** 社交首登把提供方声明为已验证、且没有账户持有的地址写成新账户的邮箱标识（`verified_via = idp:<提供方标识>`），连同它的预留在开户事务里写入，按 `Create` 的规则成为联系方式、默认联系地址与登录方式（A3、REQ-signup-048）；提供方没有声明已验证的地址时不写地址。企业即时开通不写提供方声明的地址：既不作邮箱标识，也不作联系方式、默认联系地址或账户资料。两条路径取自提供方的资料，除社交首登的这条地址外只有显示名（REQ-signup-044）。微信与短信开户没有邮箱。
 - 显示名按来源取得：短信首登取当事人在开户一步选填的值，社交首登与企业即时开通取提供方给出的名字。取到的值去掉无效文本与控制字符、去首尾空白并截断到 100 个字符，不当作任何判定依据；没有给出显示名时账户以用户名作显示名（`displayNameOrDefault`，REQ-signup-051）。
-- 企业 SSO 按提供方的 `provisioning` 开户（A5）。
+- 社交首登的开户是一个事务：账户、用户名标识、口令凭据、经 `AccountProvisioning` 写入的个人租户与（提供方，主体）外部绑定在本模块的同一事务里写入，提供方声明为已验证的地址写成的邮箱标识与它的预留（A3）也在这个事务里写入，各行一同提交、一同回滚（[ADR-authn-external-binding](../../../adr/adr-authn-external-binding.md)）。任一写入失败或进程在提交之前崩溃，这些行一行也不留下，所选用户名不被占用。同一（提供方，主体）的两次并发首登由唯一约束裁决（A9）：败者撞上地址预留或绑定的唯一约束，事务都整体回滚，不留下任何行；败者在回滚之后按（提供方，主体）回读绑定，读到即登录胜者的账户，只有这个身份没有绑定、地址由另一个账户预留或持有时才应答 `link-required`（A3）。
+- 短信首登的开户同样是一个事务，没有外部绑定：手机标识经 `CreateAccount.Phone` 交给 `Create`，与账户、用户名标识、口令凭据和经 `AccountProvisioning` 写入的个人租户在同一事务里写入，任一写入失败整个事务回滚。同一号码的两次并发首登由手机标识的唯一约束裁决：败者的事务回滚，回读持有该号码的账户后登录它。
+- 企业 SSO 按提供方的 `provisioning` 开户（A5），其中即时开通的开户同样是一个事务：账户、用户名标识、个人租户与外部绑定之外，`source = jit:<提供方标识>` 的租户成员关系也在这个事务里写入，一同提交、一同回滚；即时开通不写口令凭据。成员关系经 `provisioning.MembershipWriter.PutMembershipTx` 在该事务内写入，与个人租户的成员关系同一写法。写入失败、提交前崩溃与并发首登的结果与社交首登相同（A9）。
 - `Provisioner` 在场时在用户名取得之后、账户创建之前调用，宿主可改写拟创建的账户或拒绝开户（[扩展点](#扩展点)）；钩子收到的 `CreateAccount` 已带用户名，钩子只可改显示名与属性。
 - 没有可作登录名的标识的账户（没有用户名、也没有被选作登录方式的已验证邮箱）设口令得到 409 `login-identifier-required`：口令登录要有登录名，登录名是用户名或被选作登录方式的已验证邮箱（REQ-account-012、REQ-signin-006），证明渠道只决定它是否 `proven`，不决定它是否在登录方式里（REQ-account-064）；用户名由管理员经管理面添加，或由本人经自助路由添加。新开户的账户在建号时已带用户名，只有绕过写入接口、库中没有用户名的行才到达这一状态（见下段）。
 - 带口令凭据的账户不能删除最后一个被选作登录方式的邮箱：`RemoveIdentifier` 在事务内返回 `ErrIdentifierRequired`，删除不生效（REQ-account-044、[ADR-authn-login-identifier](../../../adr/adr-authn-login-identifier.md)）；最后登录名保护只约束这条邮箱，用户名不参与，因为它不可删除。任何账户删除标识后若不再持有口令凭据、被选作登录方式的已验证手机号与外部身份中的任何一种（通行密钥不算，未证明或未被选中的手机号也不算），返回 `ErrLastLoginMethod`，删除不生效。用户名一经写入，在账户存续期内不可删除、不可更换，删除用户名返回 `ErrUsernameImmutable`，对外答 409 `username-immutable`（REQ-account-070、[ADR-authn-username-permanent](../../../adr/adr-authn-username-permanent.md)）；账户整体删除不受此限。
@@ -881,7 +883,7 @@ flowchart TD
 1. 读设置 `authn.account.password-signup`，不是 `open` 即 `ErrSignupClosed`。这是注册开关的权威检查；注册路由与发现端点读同一个键只作预检查。
 2. 规范化用户名与邮箱，用户名随后过保留字校验（`ErrInvalidIdentifier`、`ErrUsernameReserved`），经口令策略校验口令。
 3. 按 `ThrottleScope` 的 `signup-username` 读一次退避，键是规范化用户名的摘要；退避中即 `ErrThrottled`，对外 429 带 `Retry-After`，不查唯一性、不派生。
-4. 再按 `(kind, value)` 唯一索引查用户名是否已被占用；占用即计一次 `signup-username` 失败并返回 `ErrAccountExists`。这两步都在口令派生之前，避免对必然失败的请求做 Argon2。并发同名注册由用户名的唯一约束仲裁，败者计一次失败并返回 `ErrAccountExists`。
+4. 再按 `(kind, value)` 唯一索引查用户名是否已被在用账户持有；持有即计一次 `signup-username` 失败并返回 `ErrAccountExists`。这两步都在口令派生之前，名字被在用账户持有的请求不做 Argon2。只由个人租户墓碑持有的名字不在 `authn_identifiers` 里，这一步查不到它：请求照常派生口令，到写入事务里才失败并返回 `ErrAccountExists`，不计 `signup-username` 失败（名字的去向见[账户状态与生命周期](#账户状态与生命周期)里删除后保留的内容）。并发同名注册由用户名的唯一约束仲裁，败者计一次失败并返回 `ErrAccountExists`。
 5. 在独立的并发名额（`authn.account.signup-concurrency`）内派生口令；不另设内存预算，单次派生的 Argon2 内存由该名额的上界约束。名额耗尽返回 `ErrBusy`，不占口令登录的并发名额。
 6. 一次事务写入：启用的账户（`signup_state = 1`、`signup_verified_at` 为空，显示名与 `i18n.locale`、`i18n.tz` 属性取请求给的取值）、`via = self` 的用户名标识、口令凭据、一条 `email` 未证明预留。这条预留不是标识，既不作登录方式，也不作联系方式或默认联系地址（REQ-signup-007）。预留的插入是地址的唯一仲裁点：唯一索引冲突返回 `ErrContactTaken` 并回滚整个事务；注册不在插入之前读邮箱占用。注册不发送邮件、不建立会话、不写待验证的标识行。事务提交之后把 `signup-username` 的失败计数清零。
 7. 邮箱占用的结果在注册应答里可见：地址已被别的账户预留或持有时返回 `ErrContactTaken`，对外 409 `email-taken`。并发同名注册由用户名的唯一约束仲裁，并发同地址注册由预留的唯一索引仲裁，败者都整体回滚。
@@ -905,7 +907,7 @@ flowchart TD
 
 未证明预留不是标识。它不在 `authn_identifiers` 里，所以 `Lookup`、口令登录名与提供方登录都看不到它；`AddIdentifier` 把它写成邮箱标识之后，它才是已证明的邮箱记录，证明渠道只决定它的 `proven`，不改变登录方式上的选择；账户此前没有默认联系地址时它成为默认联系地址。只有持有人把它选作登录方式，它才成为口令登录名（REQ-account-064）。手机验证不解除限制（REQ-signup-026），手机仍可被选作登录方式或作额外安全因素。
 
-**清理。** 删除只针对 `signup_state = 1`、`signup_verified_at IS NULL`、没有任何 `Proves` 为真的邮箱且长期未登录的自助注册账户（闲置期以 `COALESCE(last_login_at, created_at)` 计，从未登录的账户从创建时刻起算）。这些条件在挑选批次时判一次，在每次删除自己的事务里锁住账户行后重判一次：窗口内账户被证明了邮箱或登录过，删除跳过该账户。删除在本模块的事务里抹除账户，连带清掉标识、口令凭据、联系方式预留与会话；被删预留的地址随即释放给其他账户。`signup_state = 0` 与 `signup_state = 2` 的账户永不因未验证被清理；管理员预置与导入的账户恒为 `0`，因此它们在未验证状态下不会被自动删除，验证状态由本人证明或管理员处置（停用、删除、改写邮箱）结束。期限与周期的设置项见 [design-authn-config](design-authn-config.md)。
+**清理。** 删除只针对 `signup_state = 1`、`signup_verified_at IS NULL`、没有任何 `Proves` 为真的邮箱且长期未登录的自助注册账户（闲置期以 `COALESCE(last_login_at, created_at)` 计，从未登录的账户从创建时刻起算）。这些条件在挑选批次时判一次，在每次删除自己的事务里锁住账户行后重判一次：窗口内账户被证明了邮箱或登录过，删除跳过该账户。删除在本模块的事务里抹除账户，连带清掉标识、口令凭据、联系方式预留与会话；被删预留的地址随即释放给其他账户。清理同样在抹除之后调用 `ProvisionAccountDeletion`，用户名的去向与删除账户相同，见[账户状态与生命周期](#账户状态与生命周期)里删除后保留的内容。`signup_state = 0` 与 `signup_state = 2` 的账户永不因未验证被清理；管理员预置与导入的账户恒为 `0`，因此它们在未验证状态下不会被自动删除，验证状态由本人证明或管理员处置（停用、删除、改写邮箱）结束。期限与周期的设置项见 [design-authn-config](design-authn-config.md)。
 
 ### 账户状态与生命周期
 
@@ -927,7 +929,7 @@ flowchart TD
 
 **补偿。** `authn.session`、`authn.mfa`、`authn.sms` 订阅 `authn.account.status-changed` 与 `authn.account.deleted`（发件箱在场时至少一次，按 `Event.ID` 去重），重做各自的清理，处理函数幂等。没有发件箱的装配里，崩溃窗口内的残留行不能用于认证，但抹除不保证，启动诊断写一行 Warn 说明。
 
-**删除后保留的内容。** 软删除用墓碑行：行内的个人数据被抹除，并记录删除者（[ADR-authn-accounts](../../../adr/adr-authn-accounts.md)）。宿主表里引用账户标识的行不由 authn 清理，宿主订阅 `authn.account.deleted`。同一邮箱此后再注册得到新账户、新标识；审计行与 `authz.policy` 的角色绑定里残留的是不指向任何个人数据的旧标识。`authn_impersonations` 的记录按“谁冒充过谁”保留，只含标识与冒充理由，保留期是宿主的合规策略；冒充理由是管理员写的自由文本，可能含个人信息，是已知残留。法规要求连标识都不得留存时，本设计不满足。
+**删除后保留的内容。** 软删除用墓碑行：行内的个人数据被抹除，并记录删除者（[ADR-authn-accounts](../../../adr/adr-authn-accounts.md)）。宿主表里引用账户标识的行不由 authn 清理，宿主订阅 `authn.account.deleted`。同一邮箱此后再注册得到新账户、新标识。用户名的去向取决于 `AccountProvisioning` 的实现：装配 [tenant.personal](../tenant/design-tenant-personal.md) 时，个人租户的墓碑保留名称，同一个用户名此后的开户在账户事务里因名称已被墓碑持有而回滚，以 `ErrAccountExists` 拒绝，与用户名被在用账户持有时同一结果；实现不写个人租户时，用户名随标识行抹除而释放（[ADR-authn-username-permanent](../../../adr/adr-authn-username-permanent.md)）。审计行与 `authz.policy` 的角色绑定里残留的是不指向任何个人数据的旧标识。`authn_impersonations` 的记录按“谁冒充过谁”保留，只含标识与冒充理由，保留期是宿主的合规策略；冒充理由是管理员写的自由文本，可能含个人信息，是已知残留。法规要求连标识都不得留存时，本设计不满足。
 
 ### 口令凭据（PHC）
 
@@ -1081,7 +1083,7 @@ flowchart TD
 - `Memberships.Put` 幂等：新增、暂停、恢复由同一个调用按 `Membership` 的取值表达，重复调用不改变结果。
 - `Signups.Register` 不幂等：重放同一请求由用户名唯一约束拒绝，返回 `ErrAccountExists`。
 - 管理面写入靠唯一约束与条件更新保证幂等与互斥，不靠先读后写。
-- 同一（提供方，主体）并发首登靠 `UNIQUE (provider, subject)` 仲裁，败者回读绑定后继续（A9）。
+- 同一（提供方，主体）并发首登靠 `UNIQUE (provider, subject)` 与社交首登所写地址的预留仲裁，败者的开户事务整体回滚，不留下任何行；败者撞上哪一个唯一约束都在回滚之后回读绑定，读到即登录胜者的账户；读不到绑定、地址由另一个账户预留或持有时按 A3 应答 `link-required`（A9）。同一号码的并发短信首登靠手机标识的唯一约束仲裁，败者回读持有该号码的账户。
 
 ### 非保证
 
@@ -1096,11 +1098,11 @@ flowchart TD
 - **按显示名前缀的列表过滤扫全表。** `authn_accounts` 上没有覆盖 `display_name` 的索引，这个条件无法走索引；过滤本身收缩的是返回集，不是读的成本，成本随表里账户数线性增长，上界是整张 `authn_accounts`。缓解是分页上限与把这一读留在平台运营侧（`authn.admin`），普通租户侧不提供它。
 - **没有外键。** 孤儿行靠写入方在自己的事务里清理、跨模块靠钩子与事件补偿避免，数据库不替它兜底。
 - **匿名注册不经人机验证，也不做一次性邮箱识别。** 注册不发送消息，人机验证闸的是发送，因此注册路径不问它；批量注册的上界由按来源地址的分钟预算、全局小时预算、入口层限流与按用户名的退避给出；自动化与一次性邮箱不被检测，这是残余风险。
-- **未验证账户会存在。** 长期不活动且不验证的自助注册账户在被清理之前占着用户名与一条未证明的邮箱预留，地址因此对其他账户不可用；清理是删除账户的破坏性动作，期限由 `authn.account.unverified-ttl` 给出，取 `0` 时关闭。持续登录但不验证的自助注册账户不被清理，预留一直保持。管理员预置与导入的未验证账户不在清理范围内，在本人证明或管理员处置之前一直停在受限状态，并一直占着它写下的邮箱地址。
+- **未验证账户会存在。** 长期不活动且不验证的自助注册账户在被清理之前占着用户名与一条未证明的邮箱预留，地址因此对其他账户不可用；清理是删除账户的破坏性动作，期限由 `authn.account.unverified-ttl` 给出，取 `0` 时关闭。清理释放预留的地址；装配个人租户时，用户名在清理之后仍占着，不回到命名空间（[ADR-authn-username-permanent](../../../adr/adr-authn-username-permanent.md)）。持续登录但不验证的自助注册账户不被清理，预留一直保持。管理员预置与导入的未验证账户不在清理范围内，在本人证明或管理员处置之前一直停在受限状态，并一直占着它写下的邮箱地址。
 - **没有邮件通道的部署无法解除限制。** 自助注册开关关闭只挡住注册入口；管理员预置与导入的账户仍可能带着未证明的邮箱，它们要等到部署能投递验证码、本人兑现后才能使用受限能力。
 - **账户模块自身不带任何邮件通道。** 口令的写入路径如下：已认证账户在账户设置里改口令，需要当前口令；匿名口令重置走登录模块的路由，凭账户已证明的邮箱或手机重置，账户模块只执行写入口令与状态复核；管理员重置仍由管理面发起。自助添加邮箱与匿名口令重置的验证码都经宿主提供的发送接口投递，账户模块不经手发送（[design-authn-login](design-authn-login.md)、[ADR-authn-mfa-recovery](../../../adr/adr-authn-mfa-recovery.md)）。
 - **提供方声明的地址不能把外部身份并入既有账户。** 地址命中现有账户时登录停在需先绑定，当事人必须用自己的登录方式登录后显式绑定；只有该提供方一种入口的当事人没有完成路径（[ADR-authn-contact-and-login-ways](../../../adr/adr-authn-contact-and-login-ways.md)）。
-- **没有已证明邮箱的账户没有默认联系地址。** 首登开户不写提供方声明的地址，自助注册的邮箱只是一条未证明预留，两者在本人添加并证明邮箱之前都没有默认联系地址；需要通知目标的邮件在此期间没有落点（REQ-signup-048）。邮箱一经证明即成为默认联系地址，不需要额外选择；账户此后有多个已证明邮箱时，默认仍是持有人指定或最早证明的那一封。
+- **没有已证明邮箱的账户没有默认联系地址。** 企业即时开通与短信首登不写邮箱，社交首登只在提供方声明了已验证、无人持有的地址时写下它（REQ-signup-048），自助注册的邮箱只是一条未证明预留；没有写下地址的首登账户与自助注册的账户，在本人添加并证明邮箱之前都没有默认联系地址，需要通知目标的邮件在此期间没有落点。邮箱一经证明即成为默认联系地址，不需要额外选择；账户此后有多个已证明邮箱时，默认仍是持有人指定或最早证明的那一封。
 - **遗留写法的解析要一直维护。** 口令表里的遗留条目与 PHC 条目并存读取；自写的 PBKDF2 PHC 方言与 passlib（[REF-passlib](../../../references.md)）一派不能互读，用 Python 工具写表的运维改用 `static.Hash`。
 - **口令派生的并发内存峰值未实测**，见[口令凭据](#口令凭据phc)里的假设。
 
@@ -1114,8 +1116,10 @@ flowchart TD
 - 随机标识洪泛之后，清扫把 `authn_throttles` 回收到洪泛前的量级。
 - SQLite 夹具在 `TZ=America/New_York` 下用非 UTC 的 `time.Time` 写入，每个带时间比较的条件结果仍然正确。
 - 模型路径的写之后，审计行里不出现任何秘密字节。
-- 首登开户（社交、短信、企业即时开通）写下的账户没有提供方声明的地址作任何记录；社交首登与企业即时开通的显示名取提供方的值，短信首登取当事人选填的值，没有给出时取用户名。
+- 社交首登写下的账户持有提供方声明为已验证、无人持有的地址作邮箱标识，连同它的预留；提供方未声明已验证的地址时账户没有邮箱。企业即时开通写下的账户没有提供方声明的地址作任何记录。社交首登与企业即时开通的显示名取提供方的值，短信首登取当事人选填的值，没有给出时取用户名。
 - 提供方声明的地址命中现有账户的邮箱标识时，登录应答 `link-required`，不进入该账户、不建绑定、不建账户。
+- 同一社交身份带着提供方声明为已验证的地址并发首登两次，败者登录胜者的账户，只开出一个账户。
+- 社交首登的开户事务撞上地址预留的唯一约束、而该地址由另一个账户预留或持有时，登录应答 `link-required`，不留下任何行。
 - 未证明的邮箱或手机不能登录，也不能成为默认联系地址；已证明但未被选作登录方式的邮箱不能用于口令登录。
 - 自助注册、短信与社交首登开户、企业即时开通、管理面预置、初始装配与导入各自建出的用户账户都带用户名；任一路径缺用户名时不产生账户；服务账户缺用户名照常建立。
 - 删除用户名标识被拒，返回 `ErrUsernameImmutable`，标识仍在，账户的其余标识不变。
@@ -1127,8 +1131,9 @@ flowchart TD
 
 ## 并发与事务边界
 
-- **每个模块只在自己的事务里写自己的表。** `pkg/db` 没有跨模块传递事务句柄的通道，别的模块的表可能因模块未纳入而不存在。账户事务只写本模块的表与暂存的发件箱事件；会话、因素、短信挑战的清理在提交之后经钩子与事件完成。
-- **自助注册是一次事务。** `Signups.Register` 在一个事务里写账户、用户名标识、口令凭据与未证明预留；不发邮件、不建会话、不写别的模块的表。预留的插入是地址的唯一仲裁点，用户名唯一性检查与口令派生的次序、独立派生预算见“自助注册与注册验证状态”。
+- **每个模块只在自己的事务里写自己的表。** `pkg/db` 没有跨模块传递事务句柄的通道，别的模块的表可能因模块未纳入而不存在。账户事务只写本模块的表、暂存的发件箱事件与经 `AccountProvisioning` 写入的账户固有数据；会话、因素、短信挑战的清理在提交之后经钩子与事件完成。
+- **自助注册是一次事务。** `Signups.Register` 在一个事务里写账户、用户名标识、口令凭据、未证明预留与经 `AccountProvisioning` 写入的账户固有数据；不发邮件、不建会话，别的模块的表只经这个 seam 写入。预留的插入是地址的唯一仲裁点，用户名唯一性检查与口令派生的次序、独立派生预算见“自助注册与注册验证状态”。
+- **首登开户各是一次事务。** 短信首登写账户、用户名标识、手机标识、口令凭据与经 `AccountProvisioning` 写入的个人租户；社交首登写账户、用户名标识、口令凭据、个人租户与外部绑定，以及提供方声明为已验证的地址写成的邮箱标识与它的预留；企业即时开通写账户、用户名标识、个人租户、外部绑定与成员关系。每条路径的各行在同一事务里提交或回滚，见“首登开户”。同一（提供方，主体）并发首登的败者在自己的事务回滚之后才回读绑定，回读是事务之外的一次新读（A9）。
 - **钩子在事务之外。** 钩子在账户事务提交之后同步调用，不在事务里；状态迁移与删除的实现不得读账户行，`AccountCreated` 可以读它。
 - **审计接口不在账户事务里调用。** 接口级审计写入另占一条连接，在调用方事务里调用它在 SQLite 上会等锁失败；强制档审计由调用方在事务之外、动作之前写。
 - **并发的仲裁靠唯一约束与条件更新。** `UNIQUE (kind, value)`（标识与联系方式预留各一个）、`UNIQUE (provider, subject)`、`secret_hash` 的唯一约束、成员关系的主键、部分唯一索引都是仲裁点；口令哈希的再哈希是对旧哈希的比较并替换。默认联系地址的部分唯一索引是改选、证明首条邮箱与删除默认地址时建立或转移的仲裁点。
@@ -1179,8 +1184,11 @@ type Provisioner interface {
 | `AccountEnabled` 钩子与启用之后的恢复调用 | 已实现 | `pkg/authn/lifecycle.go` `AccountLifecycle.AccountEnabled`；`pkg/authn/account/lifecycle.go` `SetStatus`；`pkg/authn/session/lifecycle.go`、`pkg/authn/mfa/manage.go`、`pkg/authn/sms/lifecycle.go`、`pkg/authz/policy/lifecycle.go` 的 `AccountEnabled`；`pkg/authn/account/lifecycle_test.go` `TestEnablingCallsTheEnabledHook`、`TestSetStatusToActiveOnAnActiveAccountRunsTheEnabledHook` |
 | 显式成员关系删除的守卫与生命周期钩子 | 已实现 | `pkg/authn/membership.go` `MembershipLifecycle`、`MembershipGuard`、`SharedMembershipLock`；`pkg/authn/account/account.go` `(*product).membershipGuards`、`wire`；`pkg/authn/account/memberships.go` `(*product).Remove`、`lockMembershipRemoval`、`membershipExists`、`checkMembershipRemoval`；`pkg/authn/account/lifecycle.go` `callMembershipHooks`；`pkg/authz/policy/lifecycle.go` `MembershipRemoved`、`CheckMembershipRemoval`；`starters/demo/server/tenancy.go` `(*tenancyProduct).CheckMembershipRemoval`、`(*tenancyProduct).MembershipLock`；`pkg/authn/account/membership_lifecycle_test.go` `TestEveryMembershipGuardIsAsked`、`TestTwoGuardsSharingOneLockTakeItOnce` |
 | 外部身份绑定、首登开户与账户解析（执行在 `authn.login` 的账户解析步） | 部分实现 | `pkg/authn/account/admin.go` `LinkExternal`、`UnlinkExternal`、`AddIdentifier`、`RemoveIdentifier`；`pkg/authn/account/accounts.go` `ByExternal`；`pkg/authn/account/admin.go` `Create`；`pkg/authn/login/internal/resolve` |
+| 企业即时开通的一次开户：账户、用户名标识、经 `AccountProvisioning` 写入的个人租户、外部绑定与 `jit:<提供方标识>` 成员关系在同一事务里提交或回滚 | 未实现 | — |
+| 社交首登的一次开户：账户、用户名标识、口令凭据、经 `AccountProvisioning` 写入的个人租户、外部绑定，以及提供方声明为已验证的地址写成的邮箱标识与它的预留，在同一事务里提交或回滚，并发首登的败者不留下任何行；败者撞上地址预留或绑定的唯一约束都在回滚之后回读绑定、登录胜者的账户，只有这个身份没有绑定、地址由另一个账户预留或持有时应答 `link-required` | 未实现 | — |
+| 短信首登的一次开户：手机标识经 `CreateAccount.Phone` 在账户事务里写入，并发首登由手机标识的唯一约束裁决 | 已实现 | `pkg/authn/login/internal/resolve` `createPhone`；`pkg/authn/account/admin.go` `Create`；`pkg/authn/login/internal/resolve/race_test.go` `TestConcurrentFirstLoginOfAPhoneMakesOneAccount` |
 | 标识的联系方式与登录方式标记、默认联系地址与账户页的选择 | 已实现 | `pkg/authn/account/admin.go` `AccountAdmin.SetIdentifierFlags`、`AccountAdmin.SetDefaultContact`；`web/packages/account-ui/src/IdentifiersSection.tsx` `IdentifiersSection` |
-| 提供方声明的地址不写入新账户，自动关联退役，命中现有账户应答 `link-required` | 已实现 | `pkg/authn/login/internal/resolve`（首登开户不写提供方地址）；`pkg/authn/account/config.go` `settingsSchema`（`auto-link` 移除）；`pkg/authn/login/engine.go`（需先绑定） |
+| 社交首登把提供方声明为已验证、无人持有的地址写成新账户的邮箱标识与它的预留，企业即时开通不写提供方声明的地址，自动关联退役，命中现有账户应答 `link-required` | 已实现 | `pkg/authn/login/internal/resolve/social.go` `socialUnbound`、`createSocial`；`pkg/authn/login/internal/resolve/pending.go` `pendingSocial`；`pkg/authn/login/internal/resolve/enterprise.go` `createEnterprise`；`pkg/authn/account/admin.go` `Create`；`pkg/authn/login/internal/resolve/social_test.go` `TestSocialOpenSignupWritesTheVerifiedAddressNoAccountHolds`；`pkg/authn/account/config.go` `settingsSchema`（`auto-link` 移除）；`pkg/authn/login/engine.go`（需先绑定） |
 | 口令登录只接受用户名或被选作登录方式的已验证邮箱 | 已实现 | `pkg/authn/account/password.go` `loginIdentifiers` |
 | 非因素登录方式的计数与查询（口令凭据、被选作登录方式的已验证手机号、外部身份任一即真，通行密钥不算，未证明或未被选中的手机号不算） | 部分实现 | `pkg/authn/account/admin.go` `loginWayHeld`、`HasLoginWayOtherThanPasskey` |
 | 口令凭据的 PHC 编解码、解析界限、强度下限、再哈希、内存预算 | 已实现 | `pkg/authn/account/password.go` `Verify`；`pkg/authn/account/credentials.go` `Set`、`Clear`、`ImportHash`；`pkg/authn/internal/password` `Parse`、`Params`、`Governor`、`Decoy` |

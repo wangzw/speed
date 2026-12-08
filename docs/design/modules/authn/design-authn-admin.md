@@ -177,7 +177,7 @@ type ScopeGuard interface {
 |---|---|---|---|
 | 账户 | `GET\|POST B/accounts` | `account.read`、`account.create` | 列表键集分页（`Accounts.List`），可按状态、种类、标识前缀、显示名前缀过滤，标识前缀精确到一种标识类型；列表的查询参数是封闭集，出现集合外的参数即 400，已接受的过滤给空值即不过滤（显示名前缀按字节前缀、大小写敏感，不是合法 UTF-8 即 400）；创建的**用户**账户必须带一个合法用户名；没有用户名的请求在写入之前 400，不留下无法以口令登录的账户；邮箱已被别的账户预留或持有答 409 `email-taken`；服务账户以服务密钥登录，不受这条要求；创建服务账户另要 `client.manage`；强制审计 |
 | 账户 | `GET\|PATCH\|DELETE B/accounts/:id` | `account.read`、`account.update`、`account.delete` | `PATCH` 改显示名、属性与 `protected`（`SetDisplayName`、`SetAttributes`、`SetProtected`）；删除要新鲜的本地多因素；删除的审计在提交之后尽力写，事务失败补一条 `failed` 行；账户拥有活跃业务组织时删除答 409 `account-organization-owner`；其余写强制审计 |
-| 因素与口令 | `POST B/accounts/:id/password` | `account.update` | 管理员提交临时口令，放在请求体里，从不回显、不进日志与审计，缺省置 `must_change`；发起者新鲜的本地多因素且 `MFA.Seasoned`；强制审计；成功后撤销该账户的全部会话 |
+| 因素与口令 | `POST B/accounts/:id/password` | `account.update` | 管理员提交临时口令，放在请求体里，从不回显、不进日志与审计，缺省置 `must_change`；不要求账户已有口令，账户没有口令时它就是首个口令；发起者新鲜的本地多因素且 `MFA.Seasoned`；强制审计；成功后撤销该账户的全部会话 |
 | 账户 | `POST B/accounts/:id/identifiers`、`DELETE B/accounts/:id/identifiers/:identifier` | `account.update` | 添加用户名（登录名）与管理员断言的邮箱；邮箱是新的或尚未证明时 `verified_via` 写 `admin`，已有证明的同值行保留原证明；管理员断言的邮箱登记为联系方式，不使它成为登录方式，也不在证明之前作默认联系地址；归属视为未证明直到本人以证明渠道证明，登录方式仍由持有人另选；邮箱已被别的账户预留或持有答 409 `email-taken`；删除用户名答 409 `username-immutable`（`ErrUsernameImmutable`），删除不生效，这条规则先于下一条；删除带口令凭据账户的最后一个被选作登录方式的已验证邮箱答 409 `login-identifier-required`；删除任何标识后账户若不再持有口令凭据、被选作登录方式的已验证手机号与外部身份中的任何一种，答 409 `last-login-method`（`ErrLastLoginMethod`），通行密钥不算，未验证的手机号也不算；强制审计 |
 | 账户 | `POST B/accounts/:id/status` | `account.disable` | 新鲜的本地多因素；强制审计；账户拥有活跃业务组织时停用答 409 `account-organization-owner`；停用后同步清理会话（`AccountLifecycle`），清理失败 503，重试幂等 |
 | 会话 | `GET B/accounts/:id/sessions`、`POST B/accounts/:id/revoke-sessions`、`DELETE B/sessions/:id` | `session.read`、`session.revoke` | `GET B/accounts/:id/sessions` 的每一行带 `current` 标记：该行是调用方自己的会话时为真，取自调用方身份的会话标识，其余为假，与自助路由 `GET B/sessions` 的同名标记同义；`DELETE B/sessions/:id` 先 `Sessions.Get` 解析会话所属账户，`Decision.Target` 填会话标识、`TargetAccount` 填账户；强制审计 |
@@ -214,7 +214,7 @@ type ScopeGuard interface {
 注册验证状态是账户上的独立事实，判定二值：账户持有至少一条已证明归属的邮箱标识即已验证；持有邮箱而没有一条已证明的即未验证；一条邮箱也没有即不适用本规则。它不是账户状态，账户状态仍只有启用、停用、删除；未验证账户是启用账户，会话照常建立，管理面的列表、读取与过滤照常看得见它。判定从标识与联系方式预留现算（`SignupVerification.SignupStateOf`），与账户怎么创建无关：管理员预置的账户、导入的账户与自助注册的账户读同一套状态。`signup_state` 列只记账户怎么来，`0` 的账户一样可能视为未验证。
 
 - **判据与应答。** 发起者是用户账户且状态视为未验证（`SignupPending`）时，管理面的人类写答 403 `contact-required`（`ErrContactRequired`）；冒充发起按同一判据拒绝，它的路由在 `authn.impersonation`。读路由不受影响。
-- **豁免。** 服务账户（`AccountKind` 为 `service`）与没有任何邮箱的账户（`SignupNone`）不受门控约束。管理员预置与导入写出的账户不豁免：它们带着邮箱而未证明时照样被拦，直到本人经账户页的验证节证明该地址。社交登录与企业即时开通新开立的账户不写入提供方声明的地址（REQ-signup-048），没有邮箱时视为 `SignupNone`，不受这条门控约束。
+- **豁免。** 服务账户（`AccountKind` 为 `service`）与没有任何邮箱的账户（`SignupNone`）不受门控约束。管理员预置与导入写出的账户不豁免：它们带着邮箱而未证明时照样被拦，直到本人经账户页的验证节证明该地址。社交首登写下的提供方声明地址以 `idp:<提供方标识>` 为证明渠道，已证明归属，账户因此视为已验证；企业即时开通不写入提供方声明的地址（REQ-signup-048）；首登开户的账户没有邮箱时视为 `SignupNone`，不受这条门控约束。
 - **位置。** 门控在身份确定之后、`Decider` 与强度核验之前；它只收紧不放行。被拦下的请求既不询问 `Decider`，也不询问强度，也不写强制档审计。状态经 `SignupVerification.SignupStateOf` 读当前值，读失败答 503，不按放行处理。
 - **与冒充的关系。** 冒充发起要求发起者是有会话的用户账户，未验证账户的发起被同一条判据拒；`authn.impersonation` 在它的结构性限制里、强度类条件与 `Decider` 之前答同一个 403 `contact-required`（[design-authn-impersonation](design-authn-impersonation.md)）。被冒充的目标账户的验证状态不参与判定。
 

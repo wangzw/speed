@@ -124,7 +124,7 @@ type TenantSSOReleaser interface {
 
 调用方是 `tenant.ownership` 的组织删除，它在写墓碑的同一条事务里调用一次（[design-tenant-ownership](../tenant/design-tenant-ownership.md)）。`ReleaseTenantSSOTx` 在交来的事务里依次写三条更新：该租户 `released_at` 为空的提供方写 `released_at`，`version` 与 `updated_at` 不动；该租户启用的提供方改为停用，`version` 加一，`updated_at` 写当时；该租户 `released_at` 为空的域声明写 `released_at`，`verified_at` 与其余列不动。两张表的行都不删除，留到合规删除。对同一个租户重复调用什么也不改。任一条更新失败即返回错误，调用方据此回滚整条删除。`after` 为每个由启用改为停用的提供方发 `authn.idp.changed`，`change` 取 `disabled`，各副本据此丢弃缓存；发布失败只记 `Warn`，`version` 已变，缓存照样失效。
 
-释放之后，那些域可以由别的租户的提供方声明并验证；已删除租户的提供方在发起与回调路径上按已停用处置，并入“方法不可用”或 `login-failed`。只靠这些提供方登录的账户从此不能经 SSO 登录，要用账户上别的登录方式。
+释放之后，那些域可以由别的租户的提供方声明并验证；已删除租户的提供方在发起与回调路径上按已停用处置（见“错误与失败语义”）。只靠这些提供方登录的账户从此不能经 SSO 登录；其中没有登记通行密钥的账户也没有自助找回途径：即时开通建出的账户，登录凭据只有（提供方，主体）绑定，不写提供方声明的邮箱，不设口令，也没有手机（[design-authn-account](design-authn-account.md) 的 A5，REQ-signup-048），没有口令的预置账户处境相同；匿名口令重置只替换已有的口令，经 `PUT B/password` 设置首个口令要求新鲜认证，而这类账户只能经 SSO 取得新鲜认证。登记了通行密钥的账户仍可凭通行密钥登录（[design-authn-mfa](design-authn-mfa.md)），取得新鲜认证后经 `PUT B/password` 自设首个口令。没有登记通行密钥的这类账户由平台管理员核实当事人身份后，经 `POST B/accounts/:id/password` 设一个登录后必须更换的临时口令（`must_change`）恢复（[design-authn-admin](design-authn-admin.md)）；如何核实身份由运营者决定。恢复必须有人介入，这是组织删除接受的代价（[ADR-tenant-deletion](../../../adr/adr-tenant-deletion.md)）。
 
 ### SSOMetadataRefresher
 
@@ -406,9 +406,11 @@ CREATE INDEX authn_saml_assertions_expiry ON authn_saml_assertions (not_on_or_af
 
 写入时按上表的组合校验：`jit` 必须给出策略；`claim` 必须给出两个取值之一；`user-confirm` 不带 `username_claim`；`preprovisioned` 的策略与 `username_claim` 都为空；`username_claim` 不得在没有策略时出现。任一不成立即 `ErrInvalidConfig`。
 
-**claim 模式。** 取值经与用户名、租户名称同一套规范化（NFKC、转小写、`^[a-z0-9][a-z0-9-]{2,62}$`）后作为用户名。断言没有该声明、取值规范化为空或不合法、落在保留用户名清单内、已被另一个账户作为用户名持有，或已被业务组织占用为租户名称，都拒绝登录：依次为 `ErrJITUsernameMissing`、`ErrJITUsernameInvalid`、`ErrJITUsernameTaken`，对外一律 401 `login-failed`，成因进日志。前三类与账户已被占用的那一类都发生在任何写入之前；名称冲突只在账户事务写入租户行时由名称的唯一约束仲裁，事务回滚后不留下任何行。无论哪一种，账户、绑定、成员关系与个人租户都不存在；claim 模式不向用户索取输入，当事人无法自行纠正，错误文案指向联系管理员。
+**claim 模式。** 取值经与用户名、租户名称同一套规范化（NFKC、转小写、`^[a-z0-9][a-z0-9-]{2,62}$`）后作为用户名。断言没有该声明、取值规范化为空或不合法、落在保留用户名清单内、已被另一个账户作为用户名持有，或已是名册上任一租户的名称（含业务组织与已删除账户的个人租户墓碑），都拒绝登录：依次为 `ErrJITUsernameMissing`、`ErrJITUsernameInvalid`、`ErrJITUsernameTaken`，对外一律 401 `login-failed`，成因进日志。前三类与账户已被占用的那一类都发生在任何写入之前；名称冲突只在账户事务写入租户行时判定，事务回滚后不留下任何行。无论哪一种，账户、绑定、成员关系与个人租户都不存在；claim 模式不向用户索取输入，当事人无法自行纠正，错误文案指向联系管理员。
 
-**user-confirm 模式。** 首次登录停在登录引擎的待建号步骤，流程记录里只有开户所需的事实，没有任何账户行。当事人提交的用户名经同一套规范化与保留字校验通过后，账户、用户名标识与个人租户在账户模块的同一事务里写入；外部绑定与租户成员关系在此之后分两步写入，任一步失败都会删除刚建成的账户（个人租户随账户删除写成墓碑），而进程在这两步之间崩溃会留下一个没有绑定或成员关系的账户与个人租户。用户名此后不可删除、不可更换（[ADR-authn-username-permanent](../../../adr/adr-authn-username-permanent.md)）。
+**user-confirm 模式。** 首次登录停在登录引擎的待建号步骤，流程记录里只有开户所需的事实，没有任何账户行。当事人提交的用户名经同一套规范化与保留字校验通过后才开户。用户名此后不可删除、不可更换（[ADR-authn-username-permanent](../../../adr/adr-authn-username-permanent.md)）。
+
+**开户是一个事务。** 两种模式取得合法用户名之后，账户、用户名标识、个人租户、（提供方，主体）外部绑定与该提供方所属租户的成员关系在账户模块的同一事务里写入，一同提交、一同回滚（[ADR-authn-external-binding](../../../adr/adr-authn-external-binding.md)，写法见 [design-authn-account](design-authn-account.md#首登开户)）。任一写入失败或进程在提交之前崩溃，这些行一行也不留下，所选用户名不被占用。
 
 **存量行。** 迁移前写入的即时开通提供方没有策略。这类行在登录时以 `ErrJITUsernameStrategy` 拒绝，不建账户；管理员补全策略后才能使用。平台不设派生名称或空用户名回退。
 
@@ -466,7 +468,7 @@ CREATE INDEX authn_saml_assertions_expiry ON authn_saml_assertions (not_on_or_af
 
 **已验证且未释放的域全局唯一**，由 `authn_idp_domains_verified` 唯一索引保证，所以并发地为同一个域验证两个提供方，败者得到 `ErrDomainClaimed`。未验证的声明可以并存，抢注占不了名额，久未验证的声明由清扫回收。
 
-**复验。** 已验证的域不做周期性复验：域名易主后旧认领继续有效，直到管理者移除或重验失败。`ReverifyDomains` 是重验的入口，对该提供方全部已验证的域重查 TXT；解析成功而没有匹配记录的域撤回验证，解析本身失败（超时、服务端错误）的域状态不变，调用以错误返回。它默认不自动运行，由宿主按需调度，或经管理面的 `reverify-domains` 路由触发，避免 `authn` 在后台无界地发 DNS 请求。
+**复验。** 已验证的域不做周期性复验：域名易主后旧认领继续有效，直到管理者移除或重验失败。`ReverifyDomains` 是重验的入口，对该提供方已验证且未释放的域重查 TXT；解析成功而没有匹配记录的域撤回验证，解析本身失败（超时、服务端错误）的域状态不变，调用以错误返回。它默认不自动运行，由宿主按需调度，或经管理面的 `reverify-domains` 路由触发，避免 `authn` 在后台无界地发 DNS 请求。
 
 **发现。** `POST B/sso/discover {email}`（Open）取邮箱的域，在 `authn_idp_domains` 里只查已验证、未释放、且所属提供方已启用的行。应答再排除协议的登录方式在本次运行没有交付、或已被 `authn.login.disabled-methods` 在运行期关闭的提供方；交付了哪些协议，模块在 Init 阶段经 `ResolveAll[LoginMethod]` 得知。`Discover` 接口本身不按协议过滤，因为域归属判定也用它。运行期开关每次发现请求读一次，读在查询之前、不按提供方逐个读，读到的关闭集合与交付集合一起在内存里过滤，所以改值立即生效；开关读失败时发现答 503 `unavailable`，与域是否匹配无关，不回退成全部列出。邮箱的本地部分不被查询，所以不泄露账户存在性。应答恒为 `{"providers":[{id, name, protocol}]}`，无匹配时为空数组，匹配与否的应答结构与耗时一致。发现只返回“有哪些入口”，不决定登录。
 
@@ -614,7 +616,7 @@ SSO 不做单点登出：IdP 一侧的登出与停用都不终止 speed 的会�
 | `ErrNoEncryptionKey` | `Start` | `db` 没有根密钥 | 启动失败 |
 | `ErrNotMigrated` | `Start` | 探测不到自己的表 | 启动失败，点名施加迁移的命令 |
 
-提供方行不存在（`ErrProviderNotFound`）、已停用、协议与路径不符，在回调与发起路径上一律并入“方法不可用”或 `login-failed`，不区分成因；在管理面路径上按行不存在应答。SAML 断言与 OIDC ID 令牌的每一项校验失败，对外都是 `login-failed`，成因只进日志、指标与审计。
+提供方已停用（含已删除组织的提供方）、提供方行不存在（`Get` 返回 `ErrProviderNotFound`）、提供方的协议与路径不符，三种成因作同一处置，对外不作区分，也不按 IdP 不可用处置：SAML 与企业 OIDC 的 `Begin` 与 `Answer` 都交 `StepRefused`，引擎在发起与回调路径上都答 401 `login-failed`，不答 503，也不按故障记 `Warn`。读提供方行本身失败（`Get` 返回 `ErrProviderNotFound` 之外的错误，例如存储不可用）仍是暂时不可用：方法交 `StepUnavailable`，引擎在发起与回调路径上都答 503 `unavailable`，SAML 与企业 OIDC 都按故障记 `Warn`；暂时的故障不变成登录失败。IdP 发起的回跳由引擎先读提供方行并核对它已启用：行不存在或已停用答 `flow-invalid`，读提供方行本身失败同样答 503 `unavailable`，两种情形都不调用方法（[design-authn-login](design-authn-login.md)）。在管理面路径上，提供方行不存在按行不存在应答。SAML 断言与 OIDC ID 令牌的每一项校验失败，对外都是 `login-failed`，成因只进日志、指标与审计。
 
 ### 失败方向
 
@@ -705,6 +707,9 @@ SSO 不做单点登出：IdP 一侧的登出与停用都不终止 speed 的会�
 | 提供方行不存在的哨兵 `ErrProviderNotFound` | 已实现 | `pkg/authn/errors.go` `ErrProviderNotFound`；`pkg/authn/sso/providers.go` |
 | `authn.sso.saml`：`SSOMetadataRefresher.Refresh` 与元数据解析 | 已实现 | `pkg/authn/sso/saml/refresh.go` `Protocol`、`Refresh`、`fetchMetadata`、`mergeMetadata`；`pkg/authn/sso/saml/metadata.go` `parseIDPMetadata` |
 | `authn.sso.oidc`：`LoginMethod` 与提供方缓存 | 已实现 | `pkg/authn/sso/oidc/method.go` `Begin`、`Answer`、`exchange`；`pkg/authn/sso/oidc/cache.go` `providerCache` `get`、`drop` |
+| `authn.sso.saml`：已停用、行不存在、协议与路径不符的提供方在发起路径与 SP 发起的回跳上答 `login-failed`，读提供方行失败答 503 | 已实现 | `pkg/authn/sso/saml/method.go` `Begin`、`Answer`；`pkg/authn/sso/saml/reject.go` `reject`、`stepUnavailable` |
+| `authn.sso.saml`：读提供方行失败时按故障记 `Warn` | 未实现 | — |
+| `authn.sso.oidc`：已停用、行不存在、协议与路径不符的提供方在发起与回调路径上答 `login-failed`，不按不可用处置 | 未实现 | — |
 | 企业登录方式的启用开关：`authn.sso.saml.enabled`、`authn.sso.oidc.enabled` | 已实现 | `pkg/authn/sso/saml/saml.go` `prepare`；`pkg/authn/sso/saml/config.go` `readEnabled`；`pkg/authn/sso/oidc/oidc.go` `prepare`；`pkg/authn/sso/oidc/config.go` `readEnabled` |
 | `authn.idp.changed` 的发布与缓存失效订阅 | 已实现 | `pkg/authn/sso/providers.go` `publishChange`、`events.go`；`pkg/authn/sso/oidc/subscribe.go` `subscribe`、`onIDPChanged`；`pkg/authn/sso/saml/events.go` `subscribe`、`onIDPChanged`、`spCache.flush` |
 | 指标 `authn.sso.assertions` 与审计动作 `authn.sso.reject` 的写入点 | 已实现 | `pkg/authn/sso/saml/reject.go` `newMeters`、`actionSSOReject`；`pkg/authn/sso/oidc/metrics.go` `assertionsName`；`pkg/authn/sso/oidc/method.go` `reject`、`logRefusal`、`actionReject` |

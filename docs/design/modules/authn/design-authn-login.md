@@ -674,7 +674,7 @@ cookie 的属性是 `Secure; HttpOnly; Path=/`（http 基址上不带 `Secure`�
 | `first` | `submit`，`StepProven` | 账户解析，随后按策略判定落入 `second`、`enroll` 或 `ready`；解析判定要用户在开户前给出用户名时落入 `signup`，`claim` 策略的企业即时开通在解析时直接建户；解析失败落入 `failed` | 200 或 401 | 见“账户解析与策略判定”；落入 `signup` 时写 `pending` |
 | `first` | `callback` | 先交换成 `processing`，再调 `Answer` | 无 | 无 |
 | `processing` | `StepProven` | 同上，账户解析与策略判定；判定要用户在开户前给出用户名时落入 `signup`，`claim` 策略的企业即时开通在解析时直接建户 | 303；例外：`delivery=token` 且无后续步骤、回跳又不是顶层导航时答 200 | 落入 `signup` 时写 `pending` |
-| `signup` | `submit`，合法用户名（短信首登与社交首登另需合法口令） | 建号，随后按策略判定落入 `second`、`enroll` 或 `ready` | 200 | 账户与 `via = self` 的用户名标识在同一事务写入，绑定或手机标识随开户写入（短信首登写下的手机标识建号时即为登录方式，见 [authn-account](design-authn-account.md)）；短信首登与社交首登在同一事务写入口令凭据，企业即时开通不写口令；`pending` 清空，`account` 写入；显示名取待建号的显示名，去掉无效文本与控制字符、去首尾空白并截断到 100 个字符，待建号没有显示名时由账户模块建号时取用户名，这条回退覆盖短信、社交与企业即时开通三条首登开户路径（`pkg/authn/account/admin.go` `displayNameOrDefault`） |
+| `signup` | `submit`，合法用户名（短信首登与社交首登另需合法口令） | 建号，随后按策略判定落入 `second`、`enroll` 或 `ready` | 200 | 账户、`via = self` 的用户名标识与经 `AccountProvisioning` 写入的个人租户在同一事务写入；短信首登的手机标识，社交首登的外部绑定以及提供方声明为已验证的地址写成的邮箱标识与它的预留，企业即时开通的外部绑定与租户成员关系，也在这个事务里写入，任一写入失败整个事务回滚，这些行一行也不留下（[authn-account](design-authn-account.md#首登开户)）；短信首登写下的手机标识建号时即为登录方式（见 [authn-account](design-authn-account.md)）；短信首登与社交首登在同一事务写入口令凭据，企业即时开通不写口令；`pending` 清空，`account` 写入；显示名取待建号的显示名，去掉无效文本与控制字符、去首尾空白并截断到 100 个字符，待建号没有显示名时由账户模块建号时取用户名，这条回退覆盖短信、社交与企业即时开通三条首登开户路径（`pkg/authn/account/admin.go` `displayNameOrDefault`） |
 | `signup` | `submit`，口令不合策略或缺失（短信首登与社交首登） | `signup`，`seq` 不变，`answers` 加一，受 8 次上限 | 400 `bad-request` | 不建号 |
 | `signup` | `submit`，用户名格式不合或保留字 | `signup`，`seq` 不变，`answers` 加一，受 8 次上限 | 400 `username-invalid` 或 `username-reserved` | 不建号 |
 | `signup` | `submit`，用户名已被占用 | `signup`，`seq` 不变，`answers` 加一，受 8 次上限 | 409 `username-taken` | 不建号 |
@@ -726,7 +726,7 @@ SAML 的 SP 发起登录里，IdP 页面把断言以跨站 POST 送到 ACS `POST
 
 - `Account` 非空：引擎仍读取账户并核对状态为启用，不信任方法的断言。
 - `Identifier` 非空（短信验证的手机）：按标识查账户；查到而该手机未被持有人选作登录方式时按凭据失败处理（401 `login-failed`），不当作未知标识、不进入开户（REQ-signin-011）；查不到时按注册设置决定开户或失败；决定开户时不立即建户，而是把流程停到待建号，取得用户名之后建户，建号时该手机即为登录方式（见 [authn-account](design-authn-account.md) 的首登开户）。
-- `External` 非空：按（提供方，主体）查绑定；无绑定时不按提供方声明的地址关联一个既有账户或建立绑定（企业预置的匹配是唯一例外，归 A5）：该地址已登记在现有账户的邮箱标识上时按 `ErrLinkRequired` 拒绝，否则按外部身份的来源与设置走首登开户。社交与短信的首登开户先停到待建号；企业即时开通按提供方的用户名策略分成两种情形：`user-confirm` 停到待建号，`claim` 在解析内取得用户名、校验后直接建户。新建的账户只带提供方给的显示名，提供方没有给出时取用户名（REQ-signin-017、REQ-signup-048、REQ-signup-049、REQ-signup-051）。`Aliases` 用于旧键升级。键永远是（提供方，主体），不用邮箱。社交证明的提供方不带 `oidc:`、`saml:` 命名空间，企业证明的提供方属于一个租户；社交证明落在 `oidc:`、`saml:` 命名空间，或企业证明的 `ext.Tenant` 与提供方行的租户不一致，都按 `ErrInvalidArgument` 拒绝（fail-closed，判据隐含于 A1 的命名空间与 A5 的租户归属）。
+- `External` 非空：按（提供方，主体）查绑定；无绑定时不按提供方声明的地址关联一个既有账户或建立绑定（企业预置的匹配是唯一例外，归 A5）：该地址已登记在现有账户的邮箱标识上时按 `ErrLinkRequired` 拒绝，否则按外部身份的来源与设置走首登开户。社交与短信的首登开户先停到待建号；企业即时开通按提供方的用户名策略分成两种情形：`user-confirm` 停到待建号，`claim` 在解析内取得用户名、校验后直接建户。新建的账户带提供方给的显示名，提供方没有给出时取用户名；社交首登另把提供方声明为已验证、无人持有的地址写成邮箱标识（[authn-account](design-authn-account.md) 的 A3），企业即时开通不写它（REQ-signin-017、REQ-signup-048、REQ-signup-049、REQ-signup-051）。`Aliases` 用于旧键升级。键永远是（提供方，主体），不用邮箱。社交证明的提供方不带 `oidc:`、`saml:` 命名空间，企业证明的提供方属于一个租户；社交证明落在 `oidc:`、`saml:` 命名空间，或企业证明的 `ext.Tenant` 与提供方行的租户不一致，都按 `ErrInvalidArgument` 拒绝（fail-closed，判据隐含于 A1 的命名空间与 A5 的租户归属）。
 
 已有绑定或已有标识的账户直接进入策略判定，不进入待建号；待建号只在账户解析判定“要开户”且这条路径需要用户给出用户名时进入。企业即时开通的 `claim` 策略在同一解析内取得用户名、过滤失败并直接建户，因此不进入待建号；它的用户名取自 `preferred_username` 或邮箱本地部分，经共享的 slug 规则规范化，缺失、不合法、保留字或已被占用时以 `ErrJITUsernameMissing`、`ErrJITUsernameInvalid`、`ErrJITUsernameTaken` 拒绝，不写任何行。提供方没有策略或策略取值不认识时以 `ErrJITUsernameStrategy` 拒绝。库中没有用户名的行只来自绕过写入接口，照常以它已有的标识登录。
 
@@ -741,7 +741,7 @@ SAML 的 SP 发起登录里，IdP 页面把断言以跨站 POST 送到 ACS `POST
 | 无绑定且注册关闭（`ErrSignupClosed`）、域不符（`ErrDomainMismatch`）、未预开户（`ErrNotProvisioned`）、宿主拒绝开户（`ErrProvisionRefused`） | `failed` | 401 `login-failed`，成因进日志 |
 | 即时开通的用户名取不到或不合法（`ErrJITUsernameMissing`、`ErrJITUsernameInvalid`、`ErrJITUsernameTaken`、`ErrJITUsernameStrategy`） | `failed` | 401 `login-failed`，成因进日志 |
 | 无绑定而提供方声明的地址已登记在现有账户的邮箱标识上，且不属于企业预置的匹配（`ErrLinkRequired`） | `failed` | 401 `link-required` |
-| 开户事务里提供方声明的地址被另一个账户取得（`ErrContactTaken`：判定“无人持有”到建户之间输了竞态） | `failed` | 401 `link-required`，与该地址早已登记时同一结果；落地的片段同样带掩码地址 |
+| 社交首登的开户事务撞上地址预留的唯一约束，回滚之后按（提供方，主体）回读不到绑定，该地址由另一个账户预留或持有（`ErrContactTaken`）；回读到绑定时按“账户确定”进入胜者的账户（[authn-account](design-authn-account.md) 的 A9） | `failed` | 401 `link-required`，与该地址早已登记时同一结果；落地的片段同样带掩码地址 |
 | 外部身份已被别的账户占用（`ErrBindingConflict`） | `failed` | 409 `conflict` |
 
 “对外”一列是问题文档的结构。回跳请求是顶层导航时，同一失败改按“回跳的失败落地”答 `303` 并携带同一个码；表里这些拒绝本身不变。
@@ -809,7 +809,7 @@ Location: <落地页>#authn_error=<码>[&authn_email=<掩码地址>]
 
 ### IdP 发起的 SAML
 
-转投之后的 `POST B/callback/:provider/resume` 没有绑定，即没有流程 cookie，或流程 cookie 指不到能接这次回跳的流程（见“回跳类的一步”）时，引擎依次核对：请求是 `POST`；提供方行存在且启用；`allow_idp_initiated` 为真；提供方的协议是已登记的方法。任一项不过即答 `flow-invalid`，不调方法、不写记录。全部通过时，引擎当场新建一条 `purpose=login`、`delivery=session` 的流程记录，`return_to` 取设置 `authn.login.default-return-to`（按 `return_to` 的规则校验），并直接置 `processing`，其余同回跳。方法不创建流程记录。
+转投之后的 `POST B/callback/:provider/resume` 没有绑定，即没有流程 cookie，或流程 cookie 指不到能接这次回跳的流程（见“回跳类的一步”）时，引擎依次核对：请求是 `POST`；提供方行存在且启用；`allow_idp_initiated` 为真；提供方的协议是已登记的方法。任一项不过即答 `flow-invalid`，不调方法、不写记录；读提供方行本身失败（`Get` 返回 `ErrProviderNotFound` 之外的错误）是暂时不可用，答 503 `unavailable`，同样不调方法、不写记录。全部通过时，引擎当场新建一条 `purpose=login`、`delivery=session` 的流程记录，`return_to` 取设置 `authn.login.default-return-to`（按 `return_to` 的规则校验），并直接置 `processing`，其余同回跳。方法不创建流程记录。
 
 新流程 cookie 只在这次回跳没有失败时随应答设立，供第二因素或用户名一步经 `flows/current` 续上。方法拒绝或请求失败时应答不带流程 cookie，浏览器原有的流程 cookie 与它指向的流程都不动，当场建的记录留作 `failed` 墓碑。
 
@@ -880,7 +880,7 @@ SP 发起的应答只在绑定分支里被接受，那里 `InResponseTo` 与 `Re
 
 回跳证明通过、账户解析判定要开户时，引擎按路径决定是否停在待建号：社交、短信与 `user-confirm` 的企业即时开通停在这一步并应答 `challenge`，用户名与口令由引擎收集，方法不与这一步交互；`claim` 的企业即时开通在同一解析里直接建户，不停在待建号。短信首登与社交首登的这一步都收集口令；短信首登的这一步另收集一个可选的显示名，`user-confirm` 的企业即时开通只收集用户名。
 
-出站客户端全经 `internal/egress`：超时、体上限、不跟随重定向、连接时拒绝非公网地址；并以 `oidc.ClientContext` 注入，未注入时库用无超时的默认客户端，所以未经注入的出站调用本身是缺陷。`google`、`github` 与企业 `oidc`、`saml` 的客户端在 `observability.Transport` 之内套 `log.Transport`，每次出站请求成功与失败各写一条记录：方法、主机、不含 query 的路径、对端状态、`outcome` 与耗时，无应答时带底层成因；授权码与令牌都不进记录，请求头与正文同样不记。方法交出的 `Proof.External` 带（提供方，主体）、邮箱与 `EmailVerified`，邮箱只是线索：除企业预置的匹配（A5）外，引擎不用它解析账户，也不把它写入新账户；它只在提供方声明已验证且该地址已登记在现有账户时触发 `link-required`（REQ-signin-017、REQ-signup-048）。
+出站客户端全经 `internal/egress`：超时、体上限、不跟随重定向、连接时拒绝非公网地址；并以 `oidc.ClientContext` 注入，未注入时库用无超时的默认客户端，所以未经注入的出站调用本身是缺陷。`google`、`github` 与企业 `oidc`、`saml` 的客户端在 `observability.Transport` 之内套 `log.Transport`，每次出站请求成功与失败各写一条记录：方法、主机、不含 query 的路径、对端状态、`outcome` 与耗时，无应答时带底层成因；授权码与令牌都不进记录，请求头与正文同样不记。方法交出的 `Proof.External` 带（提供方，主体）、邮箱与 `EmailVerified`，邮箱只是线索：除企业预置的匹配（A5）外，引擎不用它解析账户；它只在提供方声明已验证且该地址已登记在现有账户时触发 `link-required`（REQ-signin-017）。社交首登把提供方声明为已验证、无人持有的地址写成新账户的邮箱标识（[authn-account](design-authn-account.md) 的 A3），企业即时开通不写它（REQ-signup-048）。
 
 `google` 与 `github` 各有一组可选覆盖项把方法指向别的提供方：前者是 `authn.login.google.issuer`，后者是 `authn.login.github.authorize-url`、`token-url` 与 `api-base`；缺省值就是内置的 Google issuer 与 GitHub 端点。两者的受限出站客户端另由 `allow-loopback` 与 `root-ca-file` 成形：缺省为拒回环、用系统根，根证书文件追加到系统根（不替换）并在启动时读取。指向自定义端点即由部署方承担对该端点与其证书的信任；缺省路径上的校验与行为不变（[ADR-authn-social-endpoints](../../../adr/adr-authn-social-endpoints.md)）。
 
@@ -924,7 +924,7 @@ SP 发起的应答只在绑定分支里被接受，那里 `InResponseTo` 与 `Re
 | `DELETE B/identifiers/:id` | 删本人持有的标识；标识不属本人与不存在不作区分，都答 400 `bad-request`；删除用户名答 409 `username-immutable`（`ErrUsernameImmutable`），删除不生效（[ADR-authn-username-permanent](../../../adr/adr-authn-username-permanent.md)）；带口令凭据的账户删除最后一个被选作登录方式的已验证邮箱时答 409 `login-identifier-required`，删除不生效，这条规则先于下一条且答案不变；删除任何标识后，账户若不再持有口令凭据、被选作登录方式的已验证手机号与外部身份中的任何一种，答 409 `last-login-method`，删除不生效，通行密钥不算，未证明或未被选中的手机号也不算，无口令账户的最后一个登录名也按此判；不撤销会话；`authn.identifier.changed` 由 [authn-account](design-authn-account.md) 在删除时发布 |
 | `DELETE B/links/:id` | 解绑外部身份；账户有因素时，IdP 声明的多因素不算；解绑后账户至少还剩一种可用登录方式（口令凭据、被选作登录方式的已验证手机号或另一绑定；未证明或未被选中的手机号不算），否则 409 `last-login-method`；成功后撤销其余会话并发 `authn.binding.changed` |
 
-**设置首个口令只在账户自助进行。** 没有口令的账户经 `PUT B/password` 设第一个口令，当前口令可空；这是首个口令唯一的设置入口。
+**首个口令在路由上有两个设置入口：账户自助与管理员的临时口令。** 没有口令的账户经 `PUT B/password` 设第一个口令，当前口令可空，与改口令一样要求新鲜认证；管理员经 `POST B/accounts/:id/password` 提交的临时口令不要求账户已有口令，账户没有口令时它就是首个口令，登录后必须更换（[design-authn-admin](design-authn-admin.md)）。匿名口令重置只替换已有的口令，不是首个口令的入口。
 
 邮箱与用户名此前只由管理员或 IdP 断言成为标识；自助添加见上表的 `POST B/identifiers` 与 `POST B/identifiers/verify`，登录方式与默认联系地址的选择见 `PUT B/identifiers/:id`，`verified_via` 的归属与验证回路见 [ADR-authn-selfservice-identifier](../../../adr/adr-authn-selfservice-identifier.md)。证明只回答所有权，不决定它是否作登录方式（REQ-account-062）。规则的判据归 [authn-account](design-authn-account.md)。
 
@@ -1038,12 +1038,14 @@ SP 发起的应答只在绑定分支里被接受，那里 `InResponseTo` 与 `Re
 | 租户要求引起的登录内登记：`reprove` 状态、`mfa.enroll_multi`、登记后重证口令并使用新因素 | 已实现 | `pkg/authn/login/flow.go` `stateReprove`、`mfaState.EnrollMulti`；`pkg/authn/login/engine.go` `(*routes).decidePolicy`、`(*routes).tenantRequiresMFA`；`pkg/authn/login/start.go` `(*routes).applyEnroll`；`pkg/authn/login/answer.go`、`pkg/authn/login/respond.go` `(*routes).nextOf`；`pkg/authn/login/login.go` `product.tenantMFA` |
 | 流程令牌的承载与绑定（cookie 与请求头载体） | 已实现 | `pkg/authn/login/flow.go`、`pkg/authn/login/callback.go` |
 | 账户解析与策略判定的引擎侧编排 | 部分实现 | `pkg/authn/login/engine.go`、`pkg/authn/login/identity.go`；`pkg/authn/login/internal/resolve` `Resolver`、`Result`、`Outcome` |
-| 首登开户建号前的一步（`signup` 状态、流程记录的 `pending`、用户名与口令答复及建号） | 已实现 | `pkg/authn/login/engine.go`、`pkg/authn/login/flow.go`、`pkg/authn/login/answer.go`、`pkg/authn/login/internal/resolve` |
+| 首登开户建号前的一步（`signup` 状态、流程记录的 `pending`、用户名与口令答复）与短信首登的建号 | 已实现 | `pkg/authn/login/engine.go`、`pkg/authn/login/flow.go`、`pkg/authn/login/answer.go`、`pkg/authn/login/internal/resolve` |
+| 社交首登与企业即时开通的建号：外部绑定与企业即时开通的租户成员关系在建号事务里写入，并发首登的败者不留下任何行，在回滚之后回读绑定并登录胜者的账户 | 未实现 | — |
 | 终态动作（`login`、`link`、`step-up`、`enroll`）与完成复核 | 已实现 | `pkg/authn/login/action.go` |
 | 在已登录身份上开始流程（`POST B/flows/authenticated`） | 已实现 | `pkg/authn/login/start.go` |
 | 短信发送的每流程上限（`SendsLeft`、`Step.WithSends`） | 已实现 | `pkg/authn/login/engine.go`；`pkg/authn/internal/step/step.go` `(Step).WithSends`、`SendsOf`；`pkg/authn/internal/model/flow.go` `Start`、`FlowState` |
 | 跨站回跳 POST 的转投与续接路由 | 已实现 | `pkg/authn/login/bounce.go` `(*routes).bounce`；`pkg/authn/login/callback.go` `(*routes).callbackPost`、`(*routes).callbackResume` |
 | IdP 发起的 SAML 的流程创建 | 已实现 | `pkg/authn/login/callback.go` `callbackIDPInitiated`；`pkg/authn/login/flow.go` `flowProvider`（社交方法的记录取方法名、企业 SSO 的记录取 `input.provider`；`FlowState.Provider` 同源交给方法） |
+| IdP 发起的回跳读提供方行失败答 503 `unavailable`，行不存在或已停用仍答 `flow-invalid` | 未实现 | — |
 | 路由、请求与应答的结构、问题码 | 已实现 | `pkg/authn/login/routes.go`、`pkg/authn/login/respond.go`；`pkg/authn/login/answer.go`；`pkg/authn/internal/mount/problem.go` |
 | 账户凭据自助路由与手机号验证 | 已实现 | `pkg/authn/login/internal/selfservice` `Service`、`Deps`；`pkg/authn/login/routes.go` |
 | 登录标识的自助添加（用户名一次写入、邮箱经验证码证明） | 部分实现 | `pkg/authn/login/internal/selfservice/addidentifier.go` `(routes).addIdentifier`、`(routes).verifyIdentifier`；`pkg/authn/email.go` `EmailCodeSender`；`pkg/authn/login/login.go` `(*product).emailSender` |

@@ -114,7 +114,7 @@ sequenceDiagram
 - **授权行**：`tenant-admin` 角色（描述键 `authz.role.tenantAdmin`）与账户到该角色的绑定；角色在允许集内的授予只在允许集非空时写入。
 - **审计行**：创建与删除各一行，结果取 `success` 或 `failed`。
 
-删除把租户行写成墓碑：`Status` 变成 `deleted`，名称保留，标识因此不可复用。
+删除把租户行写成墓碑：`Status` 变成 `deleted`，标识与名称都留在行上，不可复用。名称就是用户名，同一个用户名此后的开户在账户事务里因名称已被墓碑持有而回滚（[ADR-authn-username-permanent](../../../adr/adr-authn-username-permanent.md)）。
 
 ## 核心算法与流程
 
