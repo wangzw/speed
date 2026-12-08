@@ -17,7 +17,7 @@
 
 - **不判定谁能发起。** 平台员工与组织所有者的区分在 [tenant.admin](design-tenant-admin.md) 的 handler 里做出；本模块收到的是已经通过判定的调用。
 - **不拥有名册、策略或成员关系。** 名册归 [tenant.catalog](design-tenant.md)，角色、授予与绑定归授权，成员关系归 [authn.account](../authn/design-authn-account.md)；本模块只调用它们的事务内写面。
-- **不删除其他模块的租户数据。** 受租户约束表里的业务数据由声明那些表的模块在墓碑之后处理；本模块只清核心关系。邀请行归 `authn.invite`，本模块只经 `authn.InvitationRevoker` 请它收回，不直接读写那张表。
+- **不删除其他模块的租户数据。** 受租户约束表里的业务数据原样保留，直到合规删除（[ADR-tenant-deletion](../../../adr/adr-tenant-deletion.md)）；本模块只清核心关系。邀请行归 `authn.invite`，本模块只经 `authn.InvitationRevoker` 请它收回，不直接读写那张表。
 - **不提供恢复。** 组织删除是终态，没有撤销路径；要重新开始只能登记一个新组织。
 - **不发送邮件或短信。** 转移通知只走站内信：目标不保证有已验证的邮箱地址，而目标页是账户级入口，站内信只是提示。
 

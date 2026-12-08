@@ -257,7 +257,7 @@
 | [自助创建是公共模块，带上界与审计，不做人机验证](adr-tenant-self-service-creation.md) |
 | [租户名册由本模块自带表承载，状态是一个封闭集合，停用不删数据](adr-tenant-directory.md) |
 | [名册自己的语句经数据库模块的 Connection 取交付连接，取不到、表不在与其余失败分开作答](adr-tenant-directory-connection.md) |
-| [已删除的租户是名册上的终态行，标识与名称不再复用](adr-tenant-deletion.md) |
+| [租户删除是软删除：名册行写成终态，标识与名称不再复用，数据保留到合规删除](adr-tenant-deletion.md) |
 | [隔离落在共享表加租户列，过滤经 GORM 插件，模型按约定声明自己受约束](adr-tenant-isolation.md) |
 | [条件里以表名限定各列的整键元组按上下文填租户那一半，多对多关联的连接表按所连模型写进它的租户列判定](adr-tenant-isolation-joins.md) |
 | [上下文无租户时受约束模型的语句拒绝执行，跨租户必须在调用点字面写出](adr-tenant-scoping.md) |
