@@ -86,17 +86,23 @@ The API is the package's godoc. Read the `SSOProviders` comments in
   and a stored `jit` row with no usable strategy is refused at login
   (`checkUsernameStrategy`, `TestPutHoldsTheUsernameStrategyToItsCombinations`).
 - **The failure direction is closed.** A database that cannot be read is
-  `ErrUnavailable` on every method; a domain verification that finds no record
-  changes nothing; a re-verification whose lookup fails keeps the verification and
-  returns the failure (`TestReverifyKeepsAPageableLookupFailure`).
+  `ErrUnavailable` on every method; a claim the provider does not hold is
+  `ErrDomainClaimNotFound`; a verification that finds no record holding the token
+  is `ErrDomainVerificationFailed` and changes nothing; a re-verification whose
+  lookup resolves without a matching record withdraws the verification, while one
+  whose lookup fails keeps it and returns the failure
+  (`TestReverifyKeepsAPageableLookupFailure`,
+  `TestReverifyWithdrawsADomainTheResolverNoLongerFinds`).
 - **The TXT lookup has one path and one comparison.** `VerifyDomain` and
   `ReverifyDomains` go through `p.lookup`; an unset `authn.sso.dns-resolver`
   leaves `net.DefaultResolver` in place, and a set one replaces only the resolver
   the lookup dials (`systemLookup`, `resolverLookup`, `lookupTXT`,
   `TestAnUnsetResolverUsesTheSystemResolver`,
-  `TestAConfiguredResolverCarriesTheTXTLookup`). The TXT name, the
-  `speed-authn=<token>` comparison and the failure direction do not change. A
-  withdrawal that changes no row publishes nothing
+  `TestAConfiguredResolverCarriesTheTXTLookup`). The TXT name and the
+  `speed-authn=<token>` comparison do not change. A resolver answer that the name
+  or its TXT data does not exist (`*net.DNSError` with `IsNotFound`) counts as
+  resolved with no records; timeouts and other resolver errors are failed lookups
+  (`noRecords`). A withdrawal that changes no row publishes nothing
   (`TestReverifyPublishesNothingWhenTheClaimIsReleasedDuringTheLookup`).
   `authn.sso.oidc-ca-file` is declared here because this module owns the
   namespace; the enterprise OIDC method reads it and appends its certificates to

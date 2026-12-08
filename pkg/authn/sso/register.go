@@ -249,7 +249,7 @@ func (g *register) markVerified(ctx context.Context, idpID, domain string, now t
 		return fmt.Errorf("marking a domain verified: %w", res.Error)
 	}
 	if res.RowsAffected == 0 {
-		return errNoDomainClaim
+		return authn.ErrDomainClaimNotFound
 	}
 	return nil
 }

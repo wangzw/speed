@@ -39,8 +39,8 @@ func TestClaimAndVerifyDomain(t *testing.T) {
 		t.Fatal("a fresh claim is verified")
 	}
 
-	if err := r.p.VerifyDomain(context.Background(), idp.ID, "example.com"); !errors.Is(err, errTXTNotFound) {
-		t.Errorf("VerifyDomain without a record returned %v, want errTXTNotFound", err)
+	if err := r.p.VerifyDomain(context.Background(), idp.ID, "example.com"); !errors.Is(err, authn.ErrDomainVerificationFailed) {
+		t.Errorf("VerifyDomain without a record returned %v, want authn.ErrDomainVerificationFailed", err)
 	}
 	if r.verifyState(idp.ID, "example.com") {
 		t.Fatal("a failed verification changed the state")

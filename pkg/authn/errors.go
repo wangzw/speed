@@ -523,6 +523,17 @@ var (
 	// into a 404. It names a class and no identifier.
 	ErrProviderNotFound = errors.New("authn: the identity provider was not found")
 
+	// ErrDomainClaimNotFound reports an identity provider that holds no claim
+	// on an email domain, as SSOProviders.VerifyDomain says it for a missing
+	// claim, a released provider's claim and a domain that does not normalize.
+	// The management routes turn it into a 404. It names a class and no domain.
+	ErrDomainClaimNotFound = errors.New("authn: the provider holds no claim on the domain")
+
+	// ErrDomainVerificationFailed reports a TXT lookup that resolved without a
+	// record holding speed-authn=<token>, as SSOProviders.VerifyDomain says it.
+	// The claim stays unverified. The management routes turn it into a 409.
+	ErrDomainVerificationFailed = errors.New("authn: the domain's TXT records do not hold the verification token")
+
 	// ErrAssertionReplay reports a SAML assertion identifier that was seen
 	// already. The login fails, and a Warn and a metric record it.
 	ErrAssertionReplay = errors.New("authn: the assertion was already used")

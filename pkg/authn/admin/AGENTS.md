@@ -65,6 +65,11 @@ The API is the package's godoc.
   belongs to another tenant answers not found, the same answer an absent object
   gets, so the path cannot be used to probe another tenant's objects. `PUT` may
   not change a provider's tenant.
+- **A domain answer names what happened.** A domain claim the provider does not
+  hold answers 404 without a problem code; a malformed claim is 400
+  `bad-request`; a verification whose TXT lookup resolved without a record
+  holding the token is 409 `domain-verification-failed`; only a failed lookup is
+  503. None of the three non-503 answers writes an Error record (`answer`).
 - **The member listing carries roles, the join instant and the next page's
   cursor, and its role read is optional.** Each row carries the tenant's role
   names for the account, ascending and without duplicates, and the membership's

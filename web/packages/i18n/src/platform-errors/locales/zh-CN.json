@@ -12,6 +12,7 @@
     "authn.cannot_suspend_self": "不能停用自己的成员身份。请让另一位管理员操作。",
     "authn.conflict": "账户信息可能已发生变化，请刷新页面后重试。",
     "authn.contact_required": "请先验证邮箱地址再继续。",
+    "authn.domain_verification_failed": "没有找到与验证令牌相符的 DNS TXT 记录，这个域仍未验证。请确认记录已经发布并生效，然后重新验证。",
     "authn.email_taken": "该邮箱已被另一账户使用。",
     "authn.factor_not_found": "这个两步验证方式已不存在，可能已在其他设备上删除。列表已刷新。",
     "authn.factor_not_seasoned": "此操作需要一个已启用满规定时长的非短信验证方式（认证器应用或通行密钥）。刚添加的验证方式需要先等待一段时间。",

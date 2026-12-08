@@ -204,7 +204,8 @@ func (m *product) answer(ctx context.Context, op string, err error) error {
 	}
 	switch {
 	case errors.Is(err, authn.ErrAccountNotFound), errors.Is(err, authn.ErrSessionNotFound),
-		errors.Is(err, authn.ErrProviderNotFound), errors.Is(err, authn.ErrNotImpersonating):
+		errors.Is(err, authn.ErrProviderNotFound), errors.Is(err, authn.ErrDomainClaimNotFound),
+		errors.Is(err, authn.ErrNotImpersonating):
 		return errNotFound
 	case authn.IsUsernameShape(err):
 		return authnFailure(http.StatusBadRequest, mount.CodeUsernameInvalid)
@@ -229,6 +230,8 @@ func (m *product) answer(ctx context.Context, op string, err error) error {
 		return authnFailure(http.StatusConflict, mount.CodeLastLoginMethod)
 	case errors.Is(err, authn.ErrCannotSuspendSelf):
 		return authnFailure(http.StatusConflict, codeCannotSuspendSelf)
+	case errors.Is(err, authn.ErrDomainVerificationFailed):
+		return authnFailure(http.StatusConflict, mount.CodeDomainVerificationFailed)
 	case errors.Is(err, authn.ErrUnsupportedRegion):
 		return authnFailure(http.StatusBadRequest, mount.CodeUnsupportedRegion)
 	default:

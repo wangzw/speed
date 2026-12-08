@@ -185,8 +185,8 @@ func TestTheNotFoundSentinelsHold(t *testing.T) {
 func TestVerifyDomainWithoutAClaimIsRefused(t *testing.T) {
 	r := newRigSQLite(t)
 	r.txt[txtName("example.com")] = []string{"speed-authn=whatever"}
-	if err := r.p.VerifyDomain(context.Background(), "0192f5a0-0000-7000-8000-000000000000", "example.com"); !errors.Is(err, errNoDomainClaim) {
-		t.Errorf("VerifyDomain without a claim = %v, want errNoDomainClaim", err)
+	if err := r.p.VerifyDomain(context.Background(), "0192f5a0-0000-7000-8000-000000000000", "example.com"); !errors.Is(err, authn.ErrDomainClaimNotFound) {
+		t.Errorf("VerifyDomain without a claim = %v, want authn.ErrDomainClaimNotFound", err)
 	}
 }
 
@@ -194,8 +194,8 @@ func TestVerifyDomainWithoutAClaimIsRefused(t *testing.T) {
 func TestMarkVerifiedWithoutAClaimIsRefused(t *testing.T) {
 	r := newRigSQLite(t)
 	idp := r.putOIDC("tenant-a", "idp")
-	if err := r.p.register.markVerified(context.Background(), idp.ID, "example.com", r.p.now()); !errors.Is(err, errNoDomainClaim) {
-		t.Errorf("markVerified with no claim = %v, want errNoDomainClaim", err)
+	if err := r.p.register.markVerified(context.Background(), idp.ID, "example.com", r.p.now()); !errors.Is(err, authn.ErrDomainClaimNotFound) {
+		t.Errorf("markVerified with no claim = %v, want authn.ErrDomainClaimNotFound", err)
 	}
 }
 

@@ -40,20 +40,27 @@ type SSOProviders interface {
 	// Delete deletes a provider row and its domain claims in one transaction.
 	Delete(ctx context.Context, id string) error
 	// ClaimDomain records an unverified claim of an email domain for a provider
-	// and returns the token to publish. A domain another provider has verified and
-	// not released is ErrDomainClaimed. A released provider is ErrProviderNotFound
-	// and no claim is written.
+	// and returns the token to publish. A domain that does not normalize is
+	// ErrInvalidArgument. A domain another provider has verified and not released
+	// is ErrDomainClaimed. A released provider is ErrProviderNotFound and no
+	// claim is written.
 	ClaimDomain(ctx context.Context, idpID, domain string) (verifyToken string, err error)
 	// VerifyDomain looks up the TXT record _speed-authn.<domain> and, when it is
-	// speed-authn=<token>, marks the claim verified. A domain another provider
-	// verified, or one lost to the uniqueness constraint in a race, is
-	// ErrDomainClaimed. A failure changes nothing.
+	// speed-authn=<token>, marks the claim verified. A missing claim, a released
+	// provider or claim, and a domain that does not normalize are
+	// ErrDomainClaimNotFound, answered without a lookup. A lookup that resolved
+	// without a record holding the token, the resolver's not-found answer
+	// included, is ErrDomainVerificationFailed and changes nothing. A failed
+	// lookup is ErrUnavailable. A domain another provider verified, or one lost
+	// to the uniqueness constraint in a race, is ErrDomainClaimed.
 	VerifyDomain(ctx context.Context, idpID, domain string) error
-	// RemoveDomain removes a claim, verified or not.
+	// RemoveDomain removes a claim, verified or not. A domain that does not
+	// normalize removes nothing and is not an error.
 	RemoveDomain(ctx context.Context, idpID, domain string) error
 	// ReverifyDomains looks up again every verified domain of a provider and
-	// withdraws the verification of those no longer found. It does not run by
-	// itself.
+	// withdraws the verification of those no longer found, the resolver's
+	// not-found answer included. Only a failed lookup keeps its verification;
+	// the failed lookups are returned joined. It does not run by itself.
 	ReverifyDomains(ctx context.Context, idpID string) error
 }
 

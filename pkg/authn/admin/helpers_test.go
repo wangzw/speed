@@ -585,6 +585,7 @@ type fakeProviders struct {
 	putErr      error
 	getErr      error
 	claimErr    error
+	verifyErr   error
 	domainErr   error
 	claimTok    string
 	onPutCall   func()
@@ -714,7 +715,7 @@ func (f *fakeProviders) VerifyDomain(_ context.Context, _, domain string) error 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.domains = append(f.domains, "verify:"+domain)
-	return nil
+	return f.verifyErr
 }
 
 func (f *fakeProviders) RemoveDomain(_ context.Context, _, domain string) error {

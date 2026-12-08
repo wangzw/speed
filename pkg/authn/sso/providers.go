@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -20,11 +21,14 @@ import (
 // ErrProviderNotFound reports that no identity provider row answers an identifier.
 var ErrProviderNotFound = authn.ErrProviderNotFound
 
-var errInvalidDomain = errors.New("authn.sso: the email domain is not well formed")
+var errInvalidDomain = fmt.Errorf("%w: the email domain is not well formed", authn.ErrInvalidArgument)
 
-var errNoDomainClaim = errors.New("authn.sso: the provider holds no such domain claim")
-
-var errTXTNotFound = errors.New("authn.sso: the verification record was not found")
+// noRecords reports whether a lookup's failure is the resolver's not-found
+// answer for the name or its TXT data.
+func noRecords(err error) bool {
+	var dnsErr *net.DNSError
+	return errors.As(err, &dnsErr) && dnsErr.IsNotFound
+}
 
 const maxNameChars = 64
 
@@ -312,7 +316,7 @@ func (p *product) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-// ClaimDomain records an unverified claim of an email domain and returns the token to publish in its TXT record. A domain another provider has verified and not released is ErrDomainClaimed. A released provider, or a released claim it already holds, is ErrProviderNotFound, and no row is written.
+// ClaimDomain records an unverified claim of an email domain and returns the token to publish in its TXT record. A domain that does not normalize is ErrInvalidArgument. A domain another provider has verified and not released is ErrDomainClaimed. A released provider, or a released claim it already holds, is ErrProviderNotFound, and no row is written.
 func (p *product) ClaimDomain(ctx context.Context, idpID, domain string) (string, error) {
 	normalized, err := normalizeDomain(domain)
 	if err != nil {
@@ -353,36 +357,36 @@ func (p *product) ClaimDomain(ctx context.Context, idpID, domain string) (string
 	return token, nil
 }
 
-// VerifyDomain checks the TXT record and marks the claim verified when it holds the token. A domain another provider has verified, or one lost to the unique constraint, is ErrDomainClaimed. A claim of a released provider is answered as missing, before the lookup.
+// VerifyDomain checks the TXT record and marks the claim verified when it holds the token. A missing claim, a released provider or claim, and a domain that does not normalize are ErrDomainClaimNotFound, answered before the lookup. A lookup that resolved without a record holding the token, the resolver's not-found answer included, is ErrDomainVerificationFailed; a failed lookup is ErrUnavailable. A domain another provider has verified, or one lost to the unique constraint, is ErrDomainClaimed.
 func (p *product) VerifyDomain(ctx context.Context, idpID, domain string) error {
 	normalized, err := normalizeDomain(domain)
 	if err != nil {
-		return err
+		return authn.ErrDomainClaimNotFound
 	}
 	claim, ok, err := p.register.claim(ctx, idpID, normalized)
 	if err != nil {
 		return p.unavailable(err)
 	}
 	if !ok {
-		return errNoDomainClaim
+		return authn.ErrDomainClaimNotFound
 	}
 	released, err := p.register.providerReleased(ctx, idpID)
 	if err != nil {
 		return p.unavailable(err)
 	}
 	if released {
-		return errNoDomainClaim
+		return authn.ErrDomainClaimNotFound
 	}
 	records, err := p.lookup(ctx, txtName(normalized))
-	if err != nil {
+	if err != nil && !noRecords(err) {
 		return fmt.Errorf("%w: %w", authn.ErrUnavailable, err)
 	}
 	if !holdsToken(records, claim.VerifyToken) {
-		return errTXTNotFound
+		return authn.ErrDomainVerificationFailed
 	}
 	if err := p.register.markVerified(ctx, idpID, normalized, p.now()); err != nil {
-		if errors.Is(err, errNoDomainClaim) {
-			return errNoDomainClaim
+		if errors.Is(err, authn.ErrDomainClaimNotFound) {
+			return authn.ErrDomainClaimNotFound
 		}
 		return p.markVerifiedOutcome(err)
 	}
@@ -398,11 +402,12 @@ func (p *product) markVerifiedOutcome(err error) error {
 }
 
 // RemoveDomain removes a claim, verified or not, and publishes the change when
-// there was one.
+// there was one. A domain that does not normalize removes nothing and is not an
+// error.
 func (p *product) RemoveDomain(ctx context.Context, idpID, domain string) error {
 	normalized, err := normalizeDomain(domain)
 	if err != nil {
-		return err
+		return nil
 	}
 	had, ok, err := p.register.claim(ctx, idpID, normalized)
 	if err != nil {
@@ -417,7 +422,7 @@ func (p *product) RemoveDomain(ctx context.Context, idpID, domain string) error 
 	return nil
 }
 
-// ReverifyDomains looks up every verified domain again and withdraws the verification of those no longer found. A failed lookup keeps its verification and is returned.
+// ReverifyDomains looks up every verified domain again and withdraws the verification of those no longer found, the resolver's not-found answer included. Only a failed lookup keeps its verification; the failed lookups are returned joined.
 func (p *product) ReverifyDomains(ctx context.Context, idpID string) error {
 	rows, err := p.register.verifiedDomains(ctx, idpID)
 	if err != nil {
@@ -426,7 +431,7 @@ func (p *product) ReverifyDomains(ctx context.Context, idpID string) error {
 	var failures []error
 	for _, row := range rows {
 		records, lookupErr := p.lookup(ctx, txtName(row.Domain))
-		if lookupErr != nil {
+		if lookupErr != nil && !noRecords(lookupErr) {
 			failures = append(failures, fmt.Errorf("resolving %s: %w", row.Domain, lookupErr))
 			continue
 		}

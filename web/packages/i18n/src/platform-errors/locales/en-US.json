@@ -12,6 +12,7 @@
     "authn.cannot_suspend_self": "You cannot suspend your own membership. Ask another administrator to do it.",
     "authn.conflict": "Your account may have changed. Refresh the page and try again.",
     "authn.contact_required": "Verify your email address before continuing.",
+    "authn.domain_verification_failed": "No DNS TXT record matching the verification token was found, so the domain is still unverified. Make sure the record is published and has taken effect, then verify again.",
     "authn.email_taken": "That email address is already used by another account.",
     "authn.factor_not_found": "This two-step verification method no longer exists. It may have been removed on another device; the list has been refreshed.",
     "authn.factor_not_seasoned": "This requires a non-SMS verification method (an authenticator app or a passkey) that has been active for the required period. A newly added method must wait first.",

@@ -15558,7 +15558,7 @@
                 }
               }
             },
-            "description": "The body could not be read, or the domain field is empty. A non-empty domain that is not well formed is refused by the domain normalizer, whose failure this route does not map and answers 503."
+            "description": "The body could not be read, the domain field is empty, or the domain is not well formed"
           },
           "401": {
             "content": {
@@ -15713,7 +15713,7 @@
             "description": "The caller may not write domains"
           },
           "404": {
-            "description": "No such provider; removing a claim the provider does not hold succeeds without changing anything and answers 204"
+            "description": "No such provider; removing a claim the provider does not hold, or naming a domain that is not well formed, succeeds without changing anything and answers 204"
           },
           "503": {
             "content": {
@@ -15807,7 +15807,7 @@
             "description": "The caller may not write domains"
           },
           "404": {
-            "description": "No such provider; a domain with no claim and a TXT record without the token are not mapped by this route and answer 503"
+            "description": "No such provider, or the provider holds no claim on the domain"
           },
           "409": {
             "content": {
@@ -15817,7 +15817,7 @@
                 }
               }
             },
-            "description": "Another provider has verified the domain, so the uniqueness index refuses this verification"
+            "description": "Another provider has verified the domain, so the uniqueness index refuses this verification (conflict), or no TXT record at _speed-authn.\u003cdomain\u003e holds the verification token (domain-verification-failed)"
           },
           "503": {
             "content": {

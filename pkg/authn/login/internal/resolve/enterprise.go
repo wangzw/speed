@@ -36,6 +36,9 @@ func (r *Resolver) enterpriseUnbound(ctx context.Context, providerID string, l a
 		return Result{}, fmt.Errorf("resolve: %w", authn.ErrDomainMismatch)
 	}
 	providers, err := r.sso.Discover(ctx, domain)
+	if errors.Is(err, authn.ErrInvalidArgument) {
+		return Result{}, fmt.Errorf("resolve: %w", authn.ErrDomainMismatch)
+	}
 	if err != nil {
 		return Result{}, err
 	}

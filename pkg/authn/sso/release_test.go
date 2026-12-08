@@ -468,8 +468,8 @@ func TestVerifyDomainWritesNothingOnAReleasedClaim(t *testing.T) {
 	}
 	r.publishTXT("example.com", token)
 
-	if err := r.p.VerifyDomain(ctx, idp.ID, "example.com"); !errors.Is(err, errNoDomainClaim) {
-		t.Errorf("VerifyDomain on a released claim returned %v, want errNoDomainClaim", err)
+	if err := r.p.VerifyDomain(ctx, idp.ID, "example.com"); !errors.Is(err, authn.ErrDomainClaimNotFound) {
+		t.Errorf("VerifyDomain on a released claim returned %v, want authn.ErrDomainClaimNotFound", err)
 	}
 	claims := r.claimsOf("acme")
 	if len(claims) != 1 || claims[0].VerifiedAt != nil || claims[0].ReleasedAt == nil {
@@ -495,8 +495,8 @@ func TestVerifyDomainDoesNotVerifyAClaimReleasedDuringTheLookup(t *testing.T) {
 			return []string{"speed-authn=" + token}, nil
 		}
 
-		if err := r.p.VerifyDomain(ctx, idp.ID, "example.com"); !errors.Is(err, errNoDomainClaim) {
-			t.Errorf("VerifyDomain of a claim released during the lookup returned %v, want errNoDomainClaim", err)
+		if err := r.p.VerifyDomain(ctx, idp.ID, "example.com"); !errors.Is(err, authn.ErrDomainClaimNotFound) {
+			t.Errorf("VerifyDomain of a claim released during the lookup returned %v, want authn.ErrDomainClaimNotFound", err)
 		}
 		claims := r.claimsOf("acme")
 		if len(claims) != 1 || claims[0].VerifiedAt != nil || claims[0].ReleasedAt == nil {
@@ -559,8 +559,8 @@ func TestVerifyDomainWritesNothingWhenTheProviderIsReleasedBeforeTheWrite(t *tes
 		r.publishTXT("example.com", token)
 		r.releaseProviderBeforeVerify(idp.ID, base)
 
-		if err := r.p.VerifyDomain(ctx, idp.ID, "example.com"); !errors.Is(err, errNoDomainClaim) {
-			t.Errorf("VerifyDomain on a provider released before the write returned %v, want errNoDomainClaim", err)
+		if err := r.p.VerifyDomain(ctx, idp.ID, "example.com"); !errors.Is(err, authn.ErrDomainClaimNotFound) {
+			t.Errorf("VerifyDomain on a provider released before the write returned %v, want authn.ErrDomainClaimNotFound", err)
 		}
 		claims := r.claimsOf("acme")
 		if len(claims) != 1 || claims[0].VerifiedAt != nil || claims[0].ReleasedAt != nil {
@@ -610,8 +610,8 @@ func TestVerifyDomainAnswersNoClaimForAReleasedProvider(t *testing.T) {
 		}
 		r.publishTXT("example.com", token)
 
-		if err := r.p.VerifyDomain(ctx, idp.ID, "example.com"); !errors.Is(err, errNoDomainClaim) {
-			t.Errorf("VerifyDomain on a released provider returned %v, want errNoDomainClaim", err)
+		if err := r.p.VerifyDomain(ctx, idp.ID, "example.com"); !errors.Is(err, authn.ErrDomainClaimNotFound) {
+			t.Errorf("VerifyDomain on a released provider returned %v, want authn.ErrDomainClaimNotFound", err)
 		}
 		claims := r.claimsOf("acme")
 		if len(claims) != 1 || claims[0].VerifiedAt != nil {
@@ -640,8 +640,8 @@ func TestVerifyDomainAnswersNoClaimForAReleasedProviderWithoutALookup(t *testing
 			return nil, errors.New("the lookup must not run")
 		}
 
-		if err := r.p.VerifyDomain(ctx, idp.ID, "example.com"); !errors.Is(err, errNoDomainClaim) {
-			t.Errorf("VerifyDomain of a released provider returned %v, want errNoDomainClaim", err)
+		if err := r.p.VerifyDomain(ctx, idp.ID, "example.com"); !errors.Is(err, authn.ErrDomainClaimNotFound) {
+			t.Errorf("VerifyDomain of a released provider returned %v, want authn.ErrDomainClaimNotFound", err)
 		}
 		if lookups != 0 {
 			t.Errorf("VerifyDomain looked up %d times, want none for a released provider", lookups)
