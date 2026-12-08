@@ -64,6 +64,13 @@ func (p *product) DeleteOrganization(ctx context.Context, id tenant.ID, expected
 			Updates(map[string]any{"status": statusCancelled, "resolved_at": now}).Error; writeErr != nil {
 			return fmt.Errorf("cancelling the organization's pending owner-transfer requests: %w", writeErr)
 		}
+		if p.ssoReleaser != nil {
+			sso, writeErr := p.ssoReleaser.ReleaseTenantSSOTx(ctx, tx, string(id))
+			if writeErr != nil {
+				return fmt.Errorf("releasing the organization's SSO: %w", writeErr)
+			}
+			after = append(after, sso)
+		}
 		if p.invitations != nil {
 			after = append(after, func(ctx context.Context) error {
 				return p.invitations.RevokeTenantInvitations(ctx, string(id))

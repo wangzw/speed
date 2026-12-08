@@ -15,6 +15,7 @@ import (
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/account"
+	"github.com/vislake/speed/pkg/authn/provisioning"
 	"github.com/vislake/speed/pkg/authz"
 	authzpolicy "github.com/vislake/speed/pkg/authz/policy"
 	"github.com/vislake/speed/pkg/config"
@@ -63,12 +64,17 @@ type assembly struct {
 type recordingInvitationRevoker struct {
 	mu      sync.Mutex
 	tenants []string
+	record  func(string)
 }
 
 func (r *recordingInvitationRevoker) RevokeTenantInvitations(_ context.Context, tenant string) error {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.tenants = append(r.tenants, tenant)
+	record := r.record
+	r.mu.Unlock()
+	if record != nil {
+		record("invitations")
+	}
 	return nil
 }
 
@@ -76,6 +82,60 @@ func (r *recordingInvitationRevoker) revoked() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]string(nil), r.tenants...)
+}
+
+const ssoReleaseProbe = "sso_release_probe"
+
+type recordingReleaser struct {
+	mu       sync.Mutex
+	tenants  []string
+	after    []string
+	afterSaw []int64
+	fail     bool
+	handle   *gorm.DB
+	record   func(string)
+}
+
+func (r *recordingReleaser) ReleaseTenantSSOTx(ctx context.Context, tx *gorm.DB, tenant string) (func(context.Context) error, error) {
+	r.mu.Lock()
+	r.tenants = append(r.tenants, tenant)
+	fail := r.fail
+	r.mu.Unlock()
+	if err := tx.WithContext(ctx).Exec("INSERT INTO "+ssoReleaseProbe+" (tenant_id) VALUES (?)", tenant).Error; err != nil {
+		return nil, err
+	}
+	if fail {
+		return nil, errors.New("induced release failure")
+	}
+	return func(context.Context) error {
+		var seen int64
+		if r.handle != nil {
+			if err := r.handle.Table(ssoReleaseProbe).Where("tenant_id = ?", tenant).Count(&seen).Error; err != nil {
+				return err
+			}
+		}
+		r.mu.Lock()
+		r.after = append(r.after, tenant)
+		r.afterSaw = append(r.afterSaw, seen)
+		record := r.record
+		r.mu.Unlock()
+		if record != nil {
+			record("release")
+		}
+		return nil
+	}, nil
+}
+
+func (r *recordingReleaser) calls() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.tenants...)
+}
+
+func (r *recordingReleaser) afterRuns() ([]string, []int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.after...), append([]int64(nil), r.afterSaw...)
 }
 
 type recordingDispatcher struct {
@@ -125,7 +185,13 @@ func withNoI18nEngine(t *testing.T, body func(t *testing.T, a *assembly)) {
 	withI18n(t, []core.Module{i18naccount.Module()}, "", body)
 }
 
-func withI18n(t *testing.T, i18nModules []core.Module, defaultLocale string, body func(t *testing.T, a *assembly)) {
+func withReleaseAssembly(t *testing.T, releaser *recordingReleaser, body func(t *testing.T, a *assembly)) {
+	t.Helper()
+	withI18n(t, []core.Module{i18ncatalog.Module(), i18naccount.Module()}, testDefaultLocale, body,
+		standIn("stand-in.sso-releaser", releaser, (*provisioning.TenantSSOReleaser)(nil)))
+}
+
+func withI18n(t *testing.T, i18nModules []core.Module, defaultLocale string, body func(t *testing.T, a *assembly), extra ...core.Module) {
 	t.Helper()
 	dsn := "file:" + filepath.Join(t.TempDir(), "ownership.db")
 	configuration := fmt.Sprintf(`{"db":{"sqlite":{"dsn":%q}}}`, dsn)
@@ -151,6 +217,7 @@ func withI18n(t *testing.T, i18nModules []core.Module, defaultLocale string, bod
 		standIn("stand-in.logger", recordingLogger{handler: logs}, (*speedlog.Logger)(nil)),
 	}
 	modules = append(modules, i18nModules...)
+	modules = append(modules, extra...)
 	reader := configtest.Reader(t, configuration, modules...)
 
 	reg := core.New()
@@ -543,6 +610,44 @@ func TestDeleteOrganizationWritesTheTombstoneAndCleansTheCoreRelations(t *testin
 		}
 		if got := a.invitations.revoked(); len(got) != 1 || got[0] != "acme" {
 			t.Errorf("the invitation revoker was asked for %v, want [acme]", got)
+		}
+	})
+}
+
+// TestDeleteOrganizationReleasesTheTenantsSSO checks that the deletion calls the releaser once inside its transaction and runs its after only after the commit.
+func TestDeleteOrganizationReleasesTheTenantsSSO(t *testing.T) {
+	var order []string
+	releaser := &recordingReleaser{record: func(name string) { order = append(order, name) }}
+	withReleaseAssembly(t, releaser, func(t *testing.T, a *assembly) {
+		releaser.handle = a.handle
+		a.invitations.record = func(name string) { order = append(order, name) }
+		owner := a.user(t, "alice")
+		a.organization(t, "acme", "acme-org", owner)
+		if err := a.handle.Exec("CREATE TABLE " + ssoReleaseProbe + " (tenant_id TEXT)").Error; err != nil {
+			t.Fatalf("creating the release probe table: %v", err)
+		}
+
+		if err := a.writer.DeleteOrganization(t.Context(), "acme", ""); err != nil {
+			t.Fatalf("deleting the organization: %v", err)
+		}
+		if got := releaser.calls(); len(got) != 1 || got[0] != "acme" {
+			t.Errorf("the releaser was called for %v, want [acme]", got)
+		}
+		if status, deletedAt := a.rosterRow(t, "acme"); status != tenant.StatusDeleted || deletedAt == nil {
+			t.Errorf("the deletion left status %q and deleted_at %v, want the tombstone", status, deletedAt)
+		}
+		if n := a.count(t, ssoReleaseProbe, "tenant_id = ?", "acme"); n != 1 {
+			t.Errorf("the release wrote %d row(s), want the one the transaction committed", n)
+		}
+		runs, saw := releaser.afterRuns()
+		if len(runs) != 1 || runs[0] != "acme" {
+			t.Errorf("the release's after ran for %v, want [acme]", runs)
+		}
+		if len(saw) != 1 || saw[0] != 1 {
+			t.Errorf("the release's after saw %v probe row(s), want the committed one", saw)
+		}
+		if len(order) != 2 || order[0] != "release" || order[1] != "invitations" {
+			t.Errorf("the after-commit work ran in the order %v, want the release before the invitation revocation", order)
 		}
 	})
 }

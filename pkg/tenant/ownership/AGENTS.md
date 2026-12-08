@@ -93,10 +93,14 @@ pending and resolved requests.
 - **The deletion writes the tombstone and cleans the core relations.** It
   writes the roster tombstone, deletes the tenant's grants, bindings and roles,
   deletes its memberships and cancels its pending transfer requests, all in that
-  one transaction. It never writes another module's scoped table; those modules
-  clean their data under the tombstone. The identifier and the name stay on the
-  tombstone and are never reusable. The optional `authn.InvitationRevoker` is
-  asked once the deletion has committed to withdraw the tenant's pending
+  one transaction. When the assembly provides the optional
+  `provisioning.TenantSSOReleaser`, it calls `ReleaseTenantSSOTx` once inside the
+  same transaction, after the pending requests are cancelled; a failure rolls the
+  whole deletion back, and the releaser's after-commit work runs before the
+  invitation revocation. It never writes another module's scoped table; those
+  modules clean their data under the tombstone. The identifier and the name stay
+  on the tombstone and are never reusable. The optional `authn.InvitationRevoker`
+  is asked once the deletion has committed to withdraw the tenant's pending
   invitations; the invitation module owns those rows, and a failure is a warning
   rather than a failed deletion.
 - **`expectedOwner` is the optimistic check that makes a race one-sided.** The
@@ -134,7 +138,10 @@ non-member, an inactive account and a deleted account are refused, a transfer
 from an owner the row no longer carries is refused with `ErrOwnerChanged`, a
 missing tenant and a tombstone are reported before the membership, a deletion
 cleans the core relations including a seeded grant and leaves the identifier and
-name unusable, a failed step rolls the whole deletion back, a confirmation
+name unusable, a deletion calls the optional SSO releaser once inside its
+transaction and runs its after-commit work before the invitation revocation, a
+releaser failure rolls the deletion and the releaser's own write back, a failed
+step rolls the whole deletion back, a confirmation
 against the old owner's deletion leaves exactly one winner, an account owning an
 active organization cannot be deleted or suspended, the account-administration
 lock covers a member-only account so a request to it blocks, and the previous

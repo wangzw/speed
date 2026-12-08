@@ -21,6 +21,6 @@
 | [tenant-admission](design-tenant-admission.md) | 已实现 |
 | [tenant-admin](design-tenant-admin.md) | 已实现 |
 | [tenant-profile](design-tenant-profile.md) | 已实现 |
-| [tenant-ownership](design-tenant-ownership.md) | 部分实现 |
+| [tenant-ownership](design-tenant-ownership.md) | 已实现 |
 | [tenant-personal](design-tenant-personal.md) | 已实现 |
 | [tenant-selfcreate](design-tenant-selfcreate.md) | 已实现 |

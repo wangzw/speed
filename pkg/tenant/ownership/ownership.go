@@ -81,7 +81,9 @@ func init() { core.ProcessRegistry.Register(Module()) }
 
 // Module is the descriptor a host registers. It delivers
 // tenant.OrganizationWriter and tenant.OwnershipTarget. The tenant lock is
-// optional and defaults to the in-process implementation.
+// optional and defaults to the in-process implementation, and the tenant SSO
+// releaser is optional and releases the organization's SSO in the deletion
+// when the assembly provides one.
 func Module() core.Module {
 	return core.Module{
 		Name: ModuleName,
@@ -92,6 +94,7 @@ func Module() core.Module {
 			{Token: (*provisioning.MembershipWriter)(nil)},
 			{Token: (*authn.Accounts)(nil)},
 			{Token: (*authn.InvitationRevoker)(nil), Optional: true},
+			{Token: (*provisioning.TenantSSOReleaser)(nil), Optional: true},
 			{Token: (*authz.TenantLock)(nil), Optional: true},
 			{Token: (*log.Logger)(nil), Optional: true},
 			{Token: (*notification.Dispatcher)(nil), Optional: true},
@@ -130,6 +133,7 @@ type product struct {
 	membershipWriter provisioning.MembershipWriter
 	accounts         authn.Accounts
 	invitations      authn.InvitationRevoker
+	ssoReleaser      provisioning.TenantSSOReleaser
 	lock             authz.TenantLock
 	logger           *slog.Logger
 	dispatcher       notification.Dispatcher
@@ -205,6 +209,13 @@ func (p *product) wire(reg *core.Registry) error {
 	}
 	if revokerFound {
 		p.invitations = revoker
+	}
+	releaser, releaserFound, err := optional[provisioning.TenantSSOReleaser](reg, "the tenant SSO releaser")
+	if err != nil {
+		return err
+	}
+	if releaserFound {
+		p.ssoReleaser = releaser
 	}
 	dispatcher, dispatcherFound, err := optional[notification.Dispatcher](reg, "the notification dispatcher")
 	if err != nil {

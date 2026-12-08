@@ -136,6 +136,43 @@ func TestDeleteOrganizationRollsBackAFailureAtEachCleanupStep(t *testing.T) {
 			})
 		})
 	}
+	t.Run("the SSO release", func(t *testing.T) {
+		releaser := &recordingReleaser{fail: true}
+		withReleaseAssembly(t, releaser, func(t *testing.T, a *assembly) {
+			owner := a.user(t, "alice")
+			a.organization(t, "acme", "acme-org", owner)
+			if _, err := a.seeder.SeedGrants(t.Context(), "acme", authz.TenantAdminRole,
+				[]authz.Grant{{Resource: "deal", Action: "read"}}); err != nil {
+				t.Fatalf("seeding a grant: %v", err)
+			}
+			if err := a.handle.Exec("CREATE TABLE " + ssoReleaseProbe + " (tenant_id TEXT)").Error; err != nil {
+				t.Fatalf("creating the release probe table: %v", err)
+			}
+
+			if err := a.writer.DeleteOrganization(t.Context(), "acme", ""); err == nil {
+				t.Fatal("the deletion succeeded though the SSO release failed")
+			}
+			if status, deletedAt := a.rosterRow(t, "acme"); status != tenant.StatusActive || deletedAt != nil {
+				t.Errorf("the rollback left status %q and deleted_at %v, want the active row", status, deletedAt)
+			}
+			for table, want := range map[string]int64{
+				"authn_memberships": 1,
+				"authz_roles":       1,
+				"authz_bindings":    1,
+				"authz_grants":      1,
+			} {
+				if n := a.count(t, table, "tenant_id = ?", "acme"); n != want {
+					t.Errorf("the rollback left %d row(s) in %s, want %d", n, table, want)
+				}
+			}
+			if n := a.count(t, ssoReleaseProbe, "tenant_id = ?", "acme"); n != 0 {
+				t.Errorf("the rollback left %d release probe row(s), want none", n)
+			}
+			if runs, _ := releaser.afterRuns(); len(runs) != 0 {
+				t.Errorf("a rolled-back deletion ran the release's after for %v, want none", runs)
+			}
+		})
+	})
 }
 
 // TestADeletedTenantIsNotRecreatedWithItsIdentifierOrName checks that a

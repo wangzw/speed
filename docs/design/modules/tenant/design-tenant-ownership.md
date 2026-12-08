@@ -243,5 +243,5 @@ sequenceDiagram
 | 名册的事务内读写 | 已实现 | `pkg/tenant/catalog/tx.go` `GetTx`、`SetOwnerTx`、`DeleteTx` |
 | 策略的事务内清理与授予 | 已实现 | `pkg/authz/policy/tx.go` `DeleteTenantPolicyTx`、`PutBindingTx` |
 | 成员关系的事务内读取与删除 | 已实现 | `pkg/authn/account/memberships.go` `MembershipTx`、`RemoveTenantMembershipsTx` |
-| 组织删除时释放 SSO 的提供方与域声明 | 未实现 | — |
+| 组织删除时释放 SSO 的提供方与域声明 | 已实现 | `pkg/tenant/ownership/delete.go` `(*product).DeleteOrganization`；`pkg/tenant/ownership/ownership.go` `Module`、`wire`（可选 `provisioning.TenantSSOReleaser`）；`pkg/authn/sso/release.go` `(*product).ReleaseTenantSSOTx` |
 | 组织删除后收回待接受邀请 | 已实现 | `pkg/tenant/ownership/delete.go` `(*product).DeleteOrganization`；`pkg/authn/invite/lifecycle.go` `(*product).RevokeTenantInvitations` |
