@@ -42,7 +42,7 @@
   },
   "devDependencies": {
     "@mui/material": "^9.6.0",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "react": "^19.3.1"
   }
