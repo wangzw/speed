@@ -24,7 +24,7 @@ var leftToUpstream = map[string]string{
 	"OTEL_SPAN_LINK_COUNT_LIMIT":             "a span limit",
 	"OTEL_LINK_ATTRIBUTE_COUNT_LIMIT":        "a span limit",
 	"OTEL_METRICS_EXEMPLAR_FILTER":           "the exemplar filter",
-	"OTEL_GO_X_CARDINALITY_LIMIT":            "the cardinality limit",
+	"OTEL_METRIC_EXPORT_MAX_BATCH_SIZE":      "the metric export batch limit",
 }
 
 var upstreamSources = []struct{ module, file string }{
@@ -50,6 +50,12 @@ func TestNoUpstreamVariableIsLeftOffTheOverriddenList(t *testing.T) {
 	}
 	if !read["OTEL_SERVICE_NAME"] {
 		t.Fatalf("the upstream sources name no OTEL_SERVICE_NAME, so the scan read nothing: %v", read)
+	}
+
+	for name := range leftToUpstream {
+		if !read[name] {
+			t.Errorf("%s is left to the upstream and the upstream sources no longer read it", name)
+		}
 	}
 
 	listed := map[string]bool{}

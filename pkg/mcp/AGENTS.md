@@ -143,7 +143,7 @@ endpoint the configuration does not declare fails `Init` with an error wrapping
 ## Dependencies
 
 The official Go SDK is pinned at `github.com/modelcontextprotocol/go-sdk`
-v1.9.0, required by `pkg/go.mod`.
+v1.9.1, required by `pkg/go.mod`.
 
 ## Running the tests
 

@@ -368,14 +368,14 @@
 | [根包是接口包且不登记模块，装配器排他、导出后端非排他](adr-observability-packaging.md) |
 | [provider 经注册表交付，不装成上游的全局，也不装进程级的错误处理器](adr-observability-provider.md) |
 | [采样、批处理、导出周期、停机上界与采集面清单归配置，输入项不接受命令行来源](adr-observability-config.md) |
-| [请求计量与服务端跨度取上游采集库的完整属性面，本模块只补端名；服务端跨度以方法与路由模板定名](adr-observability-instruments.md) |
+| [请求计量与服务端跨度取上游采集库的完整属性面，本模块补端名并脱敏跨度的路径与查询串；服务端跨度以方法与路由模板定名](adr-observability-instruments.md) |
 | [不订阅事件总线，领域事件不转成跨度](adr-observability-events.md) |
 | [传播器单点定义，入站提取在采集层、出站注入由调用点选用的工具承载](adr-observability-propagation.md) |
 | [端点不可达默认是运行期事实，探测是配置开关，导出失败不暴露为观测面](adr-observability-failure.md) |
 | [刷出落在关闭阶段，以配置的上界为界](adr-observability-shutdown.md) |
 | [采集层的锚点用本模块交付的功能，本层自带记录后重抛](adr-observability-anchor.md) |
 | [存在与覆盖面是装配与配置的结果，不是框架的承诺](adr-observability-coverage.md) |
-| [请求路径的采集以上游 gin 采集库为基座，本模块只补日志关联与端名](adr-observability-request-layer.md) |
+| [请求路径的采集以上游 gin 采集库为基座，本模块只补日志关联与端名并脱敏跨度的路径与查询串](adr-observability-request-layer.md) |
 
 ## 国际化
 

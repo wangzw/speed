@@ -19,7 +19,10 @@ import (
 // the only place the span records which endpoint a request arrived on.
 var attrEndpointName = attribute.Key("speed.endpoint.name")
 
-var attrURLPath = attribute.Key("url.path")
+var (
+	attrURLPath  = attribute.Key("url.path")
+	attrURLQuery = attribute.Key("url.query")
+)
 
 // credentialSegmentPrefix begins every opaque credential the
 // authentication capability issues: a refresh token, a service secret and
@@ -95,6 +98,9 @@ func (p *providers) guard(endpoint string) http.Middleware {
 				if redacted := redactPath(path); redacted != path {
 					span.SetAttributes(attrURLPath.String(redacted))
 				}
+			}
+			if c.Request.URL.RawQuery != "" {
+				span.SetAttributes(attrURLQuery.String(redactedSegment))
 			}
 			ctx = log.WithAttrs(ctx,
 				observability.TraceIDKey, span.SpanContext().TraceID().String(),

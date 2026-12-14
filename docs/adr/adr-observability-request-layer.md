@@ -1,4 +1,4 @@
-# 请求路径的采集以上游 gin 采集库为基座，本模块只补日志关联与端名
+# 请求路径的采集以上游 gin 采集库为基座，本模块只补日志关联与端名并脱敏跨度的路径与查询串
 
 ## 背景
 
@@ -12,10 +12,10 @@
 
 上游采集库的行为：
 
-- 响应体大小直方图记 `c.Writer.Size()`，gin 的写出者在没有任何写入之前返回 `-1`；没有写出响应体的请求，包括空 `200` 与 `204`，记 `-1`，总和可以为负。请求体大小直方图记请求的 `ContentLength`，长度未知时为 `-1`。服务端跨度只在写出字节数大于零时带 `http.response.body.size`。
+- 响应体大小直方图记写出者的 `Size`，gin 的写出者在没有任何写入之前返回 `-1`，上游把它取为 `0`；没有写出响应体的请求，包括空 `200` 与 `204`，记 `0`。请求体大小直方图记请求的 `ContentLength`，长度未知（`-1`）时不记该请求的样本。服务端跨度只在写出字节数大于零时带 `http.response.body.size`，没有写出响应体时不带。
 - 没有匹配路由的请求，服务端跨度带 `http.route` 属性且取值为空串；计量侧此时不带 `http.route`。
 - 跨度名取 `c.FullPath()` 非空时的“方法 路由模板”，否则只取方法。方法不在 `GET`、`HEAD`、`POST`、`PUT`、`PATCH`、`DELETE`、`CONNECT`、`OPTIONS`、`TRACE` 之内时，跨度名里写作 `HTTP`，而 `http.request.method` 属性写作 `_OTHER`，原值另记在跨度的 `http.request.method_original` 上。
-- 计量属性含 `http.request.method`、`http.response.status_code`、`http.route`（匹配时）、`url.scheme`、`server.address`、`server.port`、`network.protocol.name`、`network.protocol.version`，以及 `error.type`（请求带有错误或请求上下文已结束时）。`server.address` 取自请求的 `Host`。服务端跨度另带 `url.path`、`client.address`、`user_agent.original`、`network.peer.address`、`network.peer.port`。
+- 计量属性含 `http.request.method`、`http.response.status_code`、`http.route`（匹配时）、`url.scheme`、`network.protocol.name`、`network.protocol.version`，以及 `error.type`（请求带有错误或请求上下文已结束时）；服务端名留空，计量不带 `server.address` 与 `server.port`。服务端跨度另带 `url.path`、请求带查询串时的 `url.query`、`client.address`、`user_agent.original`、`network.peer.address`、`network.peer.port`；其中 `server.address` 与 `server.port` 取自请求的 `Host` 头，`url.path` 里以 `spd_` 起头的凭据段被替换为 `[REDACTED]`，查询串非空时 `url.query` 整个改写为 `[REDACTED]`，查询串为空时该属性不带。
 - 跨度与计量的仪器作用域名是上游采集库自己的 `ScopeName`，不是本模块的。
 - 状态码取调用返回时写出者持有的值，不对 1xx 做折叠。
 
@@ -47,19 +47,19 @@
 
 ### 上游采集库加 View、写出者包装与跨度名覆盖，保持方法与状态码的闭集属性面与 1xx 的折叠口径
 
-采纳它意味着用 OpenTelemetry（[REF-opentelemetry-go](../references.md)）的 View 把计量的属性收回方法与状态码、丢掉请求体大小与响应体大小的直方图，用一个包装 `c.Writer` 的层把 1xx 折叠为最终状态并让无响应体的请求记 `0`，用跨度名格式化函数把非标准方法折成 `_OTHER`。
+采纳它意味着用 OpenTelemetry（[REF-opentelemetry-go](../references.md)）的 View 把计量的属性收回方法与状态码、丢掉请求体大小与响应体大小的直方图，用一个包装 `c.Writer` 的层把 1xx 折叠为最终状态，用跨度名格式化函数把非标准方法折成 `_OTHER`。
 
 **否决**：每一项都是改上游采集库的行为：View 作用在整个 meter provider 上，要对着上游的仪器名与作用域名写，上游改名即失效；写出者包装要转发写出者携带的 `Flusher`、`Hijacker` 与 `Unwrap`，漏掉一个会让每个被采集的端静默退化；跨度名格式化与状态折叠把上游约定的形式拉回自写的一份。采纳上游采集库的目的是不再持有这一部分，这些做法把它又收了回来，并且每一项都要随上游的版本维护。
 
 ## 决策
 
-采纳：**请求路径的采集以上游 gin 采集库为基座，本模块只补它没有的：日志关联字段与端名属性。** 对每个被采集的端登记外层与守护层：外层是上游采集库的中间件，配置的是本模块的 tracer provider、meter provider 与传播器，服务端名留空，位于观测阶段的最外侧；守护层以 `After` 指向追踪 provider 的功能标识放在外层之内，把跨度的标识绑进日志上下文，并给跨度写端名属性，不代表任何功能。
+采纳：**请求路径的采集以上游 gin 采集库为基座，本模块只补它没有的：日志关联字段与端名属性，并把跨度的 `url.path` 凭据段与 `url.query` 改写为脱敏形态。** 对每个被采集的端登记外层与守护层：外层是上游采集库的中间件，配置的是本模块的 tracer provider、meter provider 与传播器，服务端名留空，位于观测阶段的最外侧；守护层以 `After` 指向追踪 provider 的功能标识放在外层之内，把跨度的标识绑进日志上下文，给跨度写端名属性，并在路径有以 `spd_` 起头的段时把 `url.path` 的该段替换为 `[REDACTED]`、在查询串非空时把 `url.query` 整个改写为 `[REDACTED]`，不代表任何功能。
 
 上游采集库的行为原样保留：不加 View，不包装 `c.Writer`，不改 `WriteHeaderNow` 的时机，不覆盖跨度名格式化。守护层与外层的相对位置由守护层的 `After`（指向追踪 provider 的功能标识）给出，不由相邻给出。
 
 panic 的处理不归本模块。入口模块的恢复层内建在 gin 引擎之内，位置是观测阶段之内、其余各阶段之外，handler 的 panic 在采集层看到之前被它接住、应答 `500`，并把一个定型的错误登记进请求的错误列表；上游采集库据此把跨度标为错误、带上 `error.type`（那个定型错误的名字）与 `http.response.status_code` `500`，请求按 `500` 进时长直方图（[ADR-http-recovery](adr-http-recovery.md)）。
 
-请求计量的属性面与服务端跨度的名称、属性取上游采集库的完整输出（[ADR-observability-instruments](adr-observability-instruments.md)）。
+请求计量的属性面与服务端跨度的名称、属性取上游采集库的输出（[ADR-observability-instruments](adr-observability-instruments.md)）；服务端跨度的 `url.path` 凭据段与 `url.query` 由守护层改写为脱敏形态。
 
 ## 后果
 
@@ -67,10 +67,10 @@ panic 的处理不归本模块。入口模块的恢复层内建在 gin 引擎之
 
 **接受的代价：**
 
-- **属性面是上游采集库的，不是闭集。** 计量带 `server.address`，取值取自请求的 `Host` 头，调用方可写，一个不在反向代理之后固定 `Host` 的宿主，其基数随调用方写下的主机名增长；服务端跨度带请求路径、客户端地址与 `User-Agent`。属性面的取舍见 [ADR-observability-instruments](adr-observability-instruments.md)。
+- **属性面是上游采集库的，不是闭集。** 计量的路由模板取值随宿主登记的路由集合增长；请求计量不带 `server.address` 与 `server.port`，服务端跨度的这两个属性取自请求的 `Host` 头，调用方可写，一个不在反向代理之后固定 `Host` 的宿主，其取值随调用方写下的主机名增长；服务端跨度带请求路径、查询串、客户端地址与 `User-Agent`，其中路径里的凭据段与整个查询串经守护层脱敏。属性面的取舍见 [ADR-observability-instruments](adr-observability-instruments.md)。
 - **属性集合与仪器作用域名是上游采集库的，宿主按它们写看板与告警的查询。** 计量的属性集合与仪器作用域名（上游采集库的 `ScopeName`）都是宿主读到的东西，随上游采集库的版本而定。除请求时长 `http.server.request.duration` 之外，`http.server.request.body.size` 与 `http.server.response.body.size` 的直方图也被导出。
 - **1xx 状态不折叠。** 处理器只设了 1xx（101 除外）就写出响应体时，调用方收到的最终状态是 `200`，写出者持有的仍是那个 1xx，计量与跨度记 1xx。这是一条非保证。
-- **无响应体的请求在响应体大小直方图里记 `-1`。** 空 `200` 与 `204` 都是如此，该直方图的总和因此可以为负。这是上游采集库的缺陷，本模块不修补。panic 的请求不在此列：恢复层以 problem 响应应答，写出者有正文可记。
+- **无响应体的请求在响应体大小直方图里记 `0`，长度未知的请求在请求体大小直方图里没有样本。** 空 `200` 与 `204` 都是如此，服务端跨度此时不带 `http.response.body.size`；请求的 `ContentLength` 为 `-1` 时请求体大小直方图不给该请求记点。这是上游采集库的行为，本模块不修补。panic 的请求不在此列：恢复层以 problem 响应应答，写出者有正文可记。
 - **没有匹配路由的请求，服务端跨度带取值为空的 `http.route`。** 上游采集库的行为，本模块不修补。
 - **非标准方法在跨度名与属性里的写法不同。** 跨度名里是 `HTTP`，`http.request.method` 属性里是 `_OTHER`；上游语义约定列为开发中取值的 `QUERY` 同样落在这两处。
 - **上游采集库的版本是对外接口的一部分。** 它换版可以改属性、仪器与作用域；请求时长仪器 `http.server.request.duration` 的名称、单位与桶边界由测试钉住，`http.server.request.body.size`、`http.server.response.body.size` 与属性集合不由测试钉住。
@@ -83,4 +83,4 @@ panic 的处理不归本模块。入口模块的恢复层内建在 gin 引擎之
 
 ## 失效条件
 
-若上游采集库不再提供请求计量，或其属性面的基数在宿主的部署里不可接受（`server.address` 随调用方写下的 `Host` 增长到指标后端的基数限制）则属性面应当由本模块自己持有，回到自写的采集层。
+若上游采集库不再提供请求计量，或其属性面的基数在宿主的部署里不可接受（路由模板或其他计量属性的取值增长到指标后端的基数限制）则属性面应当由本模块自己持有，回到自写的采集层。

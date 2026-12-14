@@ -124,17 +124,21 @@ assembly-time diagnostics architecture.
   there would make such a command fail over an endpoint it was never going to
   send to.
 - **The request instruments and the server span are the upstream gin
-  instrumentation's, and this module changes none of it.** The outer layer is
-  `otelgin.Middleware` configured with this module's tracer provider, meter
-  provider and propagator and an empty server name; the one attribute this module
-  puts on the span is `speed.endpoint.name`, written by the guard. No
-  OpenTelemetry View, no `c.Writer` wrapper, no `WriteHeaderNow` trick and no
-  span-name formatter override: each would put a copy of the upstream's
-  behaviour here, to be kept in step with it. The attribute set is the upstream's
-  and is not closed:
-  `http.route` takes the templates the host registers, and `server.address`
-  takes the `Host` the caller wrote. The duration histogram's name, unit and
-  bucket boundaries are pinned (`TestTheRequestDurationBucketsAreInSeconds`,
+  instrumentation's; this module adds the endpoint name and rewrites two span
+  attributes.** The outer layer is `otelgin.Middleware` configured with this
+  module's tracer provider, meter provider and propagator and an empty server
+  name; the one attribute this module adds to the span is `speed.endpoint.name`,
+  written by the guard, and the guard rewrites `url.path` and `url.query` as
+  described below. No OpenTelemetry View, no `c.Writer` wrapper, no
+  `WriteHeaderNow` trick and no span-name formatter override: each would put a
+  copy of the upstream's behaviour here, to be kept in step with it. The
+  attribute set is the upstream's and is not closed: on the span `http.route`
+  takes the templates the host registers and `server.address` and, for a
+  non-default port, `server.port` take the `Host` the caller wrote, while the
+  request metrics carry neither `server.address` nor `server.port` because the
+  server name is empty. The
+  duration histogram's name, unit and bucket boundaries are pinned
+  (`TestTheRequestDurationBucketsAreInSeconds`,
   `TestTheRequestDurationInstrumentKeepsItsNameUnitAndSeconds`); the attribute
   set and the `http.server.request.body.size` and `http.server.response.body.size`
   instruments are not, so a new version of the upstream
@@ -145,12 +149,13 @@ assembly-time diagnostics architecture.
 - **The server span is named by the upstream: the method and the route
   template, `GET /orders/:id`, or the method alone when no route matched.** The
   name is decided when the span starts, from `c.FullPath()`. A request that
-  matched no route carries `http.route` with an empty value and the path the
-  caller wrote in `url.path`, never in the name. The endpoint name goes on as
-  `speed.endpoint.name` from the guard, a value the configuration lists: it is
-  the only place the span records the endpoint, and it is not in the name. The
-  sampler reads the parent and the trace identifier, not the name or the
-  attributes.
+  matched no route carries `http.route` with an empty value, the path the caller
+  wrote in `url.path` with `spd_`-prefixed segments replaced by `[REDACTED]`,
+  and, when the request had a query string, `url.query` as `[REDACTED]`, never
+  in the name. The endpoint name goes on as `speed.endpoint.name` from the
+  guard, a value the configuration lists: it is the only place the span records
+  the endpoint, and it is not in the name. The sampler reads the parent and the
+  trace identifier, not the name or the attributes.
 - **A non-standard method is written two ways.** The histograms' and the span's
   `http.request.method` attribute carry `_OTHER` (the original method is on the
   span as `http.request.method_original`), and the span name carries `HTTP`,
@@ -160,10 +165,14 @@ assembly-time diagnostics architecture.
 - **The request layers are `gin.HandlerFunc`s, and neither wraps `c.Writer`.**
   The outer layer (`instrumentation`) is the upstream middleware alone,
   configured with this module's tracer provider, meter provider and propagator
-  and an empty server name. The guard (`guard`) stands inside it and does two
-  things: it writes `speed.endpoint.name` onto the span, and it binds the trace
-  and span identifiers into the request context for the log module. It does not
-  touch a panic. The upstream reads the outcome from `c.Writer.Status()` and
+  and an empty server name. The guard (`guard`) stands inside it and does three
+  things: it writes `speed.endpoint.name` onto the span, it rewrites the span's
+  `url.path` and `url.query`, and it binds the trace and span identifiers into
+  the request context for the log module. For `url.path`, every segment that
+  starts with `spd_` is replaced by `[REDACTED]` and the other segments stay as
+  the caller wrote them; a non-empty raw query replaces the whole `url.query`
+  with `[REDACTED]`, and an empty raw query leaves `url.query` absent. It does
+  not touch a panic. The upstream reads the outcome from `c.Writer.Status()` and
   `Size()` after `c.Next()`. The writer already carries `Flusher`, `Hijacker`
   and `Unwrap`, so a wrapper here would only have to forward them, and one that
   forgot a method would degrade every instrumented endpoint with nothing said. The status recorded is whatever the writer holds,
@@ -225,16 +234,16 @@ assembly-time diagnostics architecture.
   under `GODEBUG=panicnil=1` — is neither recorded nor thrown on, so the call it
   passed through is swallowed. This module does not turn that recording off; it
   is a property of the upstream library, not of these layers.
-- **The upstream defects stay as they are.** The response-body-size histogram
-  records `-1` for a request that wrote no body — an empty `200`, a `204` —
-  because gin's `Writer.Size()` is `-1` until a write, so its sum can go
-  negative, while the span leaves `http.response.body.size` off; the
-  request-body-size histogram records the request's `ContentLength`, `-1` when
-  unknown; a request matching no route gets `http.route` with an empty value on
-  the span. A panicked request is not one of these: the recovery answers it with
-  a problem body, so its response-body-size is that body's length. Repairing any
-  of them here would take a View or a wrapper, which is a change of the decision,
-  not a repair.
+- **The upstream behaviours stay as they are.** The response-body-size
+  histogram records `0` for a request that wrote no body — an empty `200`, a
+  `204` — because the upstream clamps gin's `Writer.Size()` of `-1` to `0`,
+  while the span leaves `http.response.body.size` off; the request-body-size
+  histogram records the request's `ContentLength` and records no point when it
+  is unknown (`-1`); a request matching no route gets `http.route` with an empty
+  value on the span. A panicked request is not one of these: the recovery
+  answers it with a problem body, so its response-body-size is that body's
+  length. Repairing any of them here would take a View or a wrapper, which is a
+  change of the decision, not a repair.
 - **A name written twice in `endpoints` is registered once.** The loop
   registers unconditionally and the entry module does not dedupe, so a repeat
   would double every request in the histogram and open two spans for it. The
@@ -271,7 +280,10 @@ assembly-time diagnostics architecture.
   variables that still apply are not on the lists: `OTEL_SERVICE_NAME` where
   `service-name` is not configured, `OTEL_RESOURCE_ATTRIBUTES` beneath the
   attributes this module gives, the span limits, the exemplar filter, the
-  cardinality limit, and the exporters' timeout and compression. An attribute
+  metric export batch limit, and the exporters' timeout and compression. The
+  SDK's cardinality limit still defaults to `2000` and is configurable with
+  `WithCardinalityLimit`, but the upstream SDK v1.48.0 reads no standard
+  environment variable for it. An attribute
   `OTEL_SERVICE_NAME` or `OTEL_RESOURCE_ATTRIBUTES` gives that this module
   also gives — `service.instance.id`, and the service name under a configured
   `service-name` — is replaced, and that is not warned about.
@@ -284,10 +296,10 @@ assembly-time diagnostics architecture.
   package reads the upstream files its `upstreamSources` names — the ones the
   list rests on, and for `otel` also those of the variables left to the
   upstream — from the module directory `go list -m` reports, and fails when a
-  variable named there is neither on the list nor left to the upstream, or a
-  listed one is no longer read: an upgrade is where the list goes stale. A
-  variable an upgrade starts reading in a file outside `upstreamSources` is
-  outside its reach.
+  variable named there is neither on the list nor left to the upstream, or an
+  entry on either list is no longer read: an upgrade is where the list goes
+  stale. A variable an upgrade starts reading in a file outside `upstreamSources`
+  is outside its reach.
 - **The environment is a source only under the host's prefix.** Every
   variable name is derived from `config.HostIdentity.Prefix` and the item's
   path, so a host that declares no prefix gives these items no environment name

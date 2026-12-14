@@ -65,11 +65,12 @@ func linesWith(logged, text string) []string {
 }
 
 var offTheList = map[string]string{
-	"OTEL_SERVICE_NAME":               "named-by-the-environment",
-	"OTEL_RESOURCE_ATTRIBUTES":        "deployment.environment=staging",
-	"OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT": "64",
-	"OTEL_METRICS_EXEMPLAR_FILTER":    "always_off",
-	"OTEL_EXPORTER_OTLP_TIMEOUT":      "5000",
+	"OTEL_SERVICE_NAME":                 "named-by-the-environment",
+	"OTEL_RESOURCE_ATTRIBUTES":          "deployment.environment=staging",
+	"OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT":   "64",
+	"OTEL_METRICS_EXEMPLAR_FILTER":      "always_off",
+	"OTEL_EXPORTER_OTLP_TIMEOUT":        "5000",
+	"OTEL_METRIC_EXPORT_MAX_BATCH_SIZE": "41737",
 }
 
 // TestASetStandardVariableThisModuleOverridesIsNamedOnce pins the line

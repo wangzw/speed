@@ -66,7 +66,11 @@ func layerUnderTest(t *testing.T) (*providers, *recordingSpanExporter, *sdkmetri
 	return &providers{cfg: prototype(), tp: tp, mp: mp}, rec, reader
 }
 
-const requestDurationName = "http.server.request.duration"
+const (
+	requestDurationName  = "http.server.request.duration"
+	requestBodySizeName  = "http.server.request.body.size"
+	responseBodySizeName = "http.server.response.body.size"
+)
 
 const otherMethod = "_OTHER"
 
@@ -103,6 +107,22 @@ func durationPoint(t *testing.T, reader *sdkmetric.ManualReader) metricdata.Hist
 		t.Fatalf("%s has %d data points, want 1", requestDurationName, len(hist.DataPoints))
 	}
 	return hist.DataPoints[0]
+}
+
+func metricOf(t *testing.T, reader *sdkmetric.ManualReader, name string) (metricdata.Metrics, bool) {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name == name {
+				return m, true
+			}
+		}
+	}
+	return metricdata.Metrics{}, false
 }
 
 func durationPoints(t *testing.T, reader *sdkmetric.ManualReader) map[string]metricdata.HistogramDataPoint[float64] {
@@ -313,6 +333,118 @@ func TestTheLayerRecordsTheStatusEvenWhenTheHandlerNeverWritesOne(t *testing.T) 
 				t.Errorf("the status attribute is %q, want 200", got)
 			}
 		})
+	}
+}
+
+// TestAnEmptyResponseBodyRecordsAZeroSizeSample pins the response body size
+// an empty 200 or 204 response yields.
+func TestAnEmptyResponseBodyRecordsAZeroSizeSample(t *testing.T) {
+	for _, status := range []int{nethttp.StatusOK, nethttp.StatusNoContent} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			p, _, reader := layerUnderTest(t)
+			serve(t, p, routes{
+				{nethttp.MethodGet, "/x"}: func(c *gin.Context) { c.Status(status) },
+			}.register, func(h *entryHost) {
+				if got := h.status(t, nethttp.MethodGet, "/x"); got != status {
+					t.Fatalf("the client was answered %d, want %d", got, status)
+				}
+			})
+
+			m, ok := metricOf(t, reader, responseBodySizeName)
+			if !ok {
+				t.Fatalf("no %s sample was recorded for an empty %d response, want a sample of 0",
+					responseBodySizeName, status)
+			}
+			hist, ok := m.Data.(metricdata.Histogram[int64])
+			if !ok {
+				t.Fatalf("%s carries %T, want an int64 histogram", responseBodySizeName, m.Data)
+			}
+			if len(hist.DataPoints) != 1 {
+				t.Fatalf("%s has %d data points, want 1", responseBodySizeName, len(hist.DataPoints))
+			}
+			point := hist.DataPoints[0]
+			if point.Count != 1 || point.Sum != 0 {
+				t.Errorf("an empty %d response recorded %d sample(s) with sum %d, want one sample of 0",
+					status, point.Count, point.Sum)
+			}
+		})
+	}
+}
+
+// TestAnUnknownRequestBodyLengthRecordsNoRequestBodySizeSample pins that a
+// request whose length the server cannot know yields no request body size
+// sample.
+func TestAnUnknownRequestBodyLengthRecordsNoRequestBodySizeSample(t *testing.T) {
+	p, _, reader := layerUnderTest(t)
+	var seenLength atomic.Int64
+	serve(t, p, routes{
+		{nethttp.MethodPost, "/x"}: func(c *gin.Context) {
+			seenLength.Store(c.Request.ContentLength)
+			_, _ = io.Copy(io.Discard, c.Request.Body)
+			c.Status(nethttp.StatusOK)
+		},
+	}.register, func(h *entryHost) {
+		req, err := nethttp.NewRequestWithContext(t.Context(), nethttp.MethodPost, h.base+"/x",
+			struct{ io.Reader }{strings.NewReader("payload")})
+		if err != nil {
+			t.Fatalf("building the request: %v", err)
+		}
+		req.ContentLength = -1
+		resp, err := h.client.Do(req)
+		if err != nil {
+			t.Fatalf("the request got no response: %v", err)
+		}
+		defer resp.Body.Close()
+		_, _ = io.Copy(io.Discard, resp.Body)
+	})
+
+	if got := seenLength.Load(); got != -1 {
+		t.Fatalf("the server received ContentLength %d, want -1 so this case has an unknown length", got)
+	}
+	if m, ok := metricOf(t, reader, requestBodySizeName); ok {
+		t.Errorf("a request of unknown length recorded %s=%v, want the metric absent",
+			requestBodySizeName, m.Data)
+	}
+}
+
+// TestTheRequestMetricOmitsTheHostThatTheSpanKeeps pins the server name each
+// signal carries when the module passes none.
+func TestTheRequestMetricOmitsTheHostThatTheSpanKeeps(t *testing.T) {
+	p, rec, reader := layerUnderTest(t)
+	serve(t, p, routes{
+		{nethttp.MethodGet, "/x"}: func(c *gin.Context) { c.Status(nethttp.StatusOK) },
+	}.register, func(h *entryHost) {
+		req, err := nethttp.NewRequestWithContext(t.Context(), nethttp.MethodGet, h.base+"/x", nil)
+		if err != nil {
+			t.Fatalf("building the request: %v", err)
+		}
+		req.Host = "orders.example:8443"
+		resp, err := h.client.Do(req)
+		if err != nil {
+			t.Fatalf("the request got no response: %v", err)
+		}
+		defer resp.Body.Close()
+		_, _ = io.Copy(io.Discard, resp.Body)
+	})
+
+	point := durationPoint(t, reader)
+	for _, key := range []attribute.Key{"server.address", "server.port"} {
+		if v, ok := point.Attributes.Value(key); ok {
+			t.Errorf("the request metric carries %s=%q, want it absent: the module passes no server name",
+				key, v.String())
+		}
+	}
+
+	spans := rec.recorded()
+	if len(spans) != 1 {
+		t.Fatalf("the layer ended %d spans, want 1", len(spans))
+	}
+	attrs := attribute.NewSet(spans[0].Attributes()...)
+	if got := attributeOf(t, attrs, "server.address"); got != "orders.example" {
+		t.Errorf("the span's server.address is %q, want the Host-derived orders.example", got)
+	}
+	if got := attributeOf(t, attrs, "server.port"); got != "8443" {
+		t.Errorf("the span's server.port is %q, want the Host-derived 8443", got)
 	}
 }
 
@@ -1158,6 +1290,76 @@ func TestACredentialInThePathIsRedactedFromTheExportedSpan(t *testing.T) {
 			}
 			if strings.Contains(got, token) {
 				t.Errorf("the exported url.path carries the token: %q", got)
+			}
+		})
+	}
+}
+
+// TestAQueryStringIsRedactedFromTheExportedSpan holds that no query value
+// leaves on a span.
+func TestAQueryStringIsRedactedFromTheExportedSpan(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		requested string
+		secret    string
+		wantQuery string
+		hasQuery  bool
+	}{
+		{
+			name:      "an authorization code",
+			requested: "/x?code=4/0AbCd",
+			secret:    "4/0AbCd",
+			wantQuery: redactedSegment,
+			hasQuery:  true,
+		},
+		{
+			name:      "an access token",
+			requested: "/x?access_token=at-123",
+			secret:    "at-123",
+			wantQuery: redactedSegment,
+			hasQuery:  true,
+		},
+		{name: "no query", requested: "/x"},
+		{name: "an empty query", requested: "/x?"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, rec, _ := layerUnderTest(t)
+			serve(t, p, routes{
+				{nethttp.MethodGet, "/x"}: func(c *gin.Context) { c.Status(nethttp.StatusOK) },
+			}.register, func(h *entryHost) {
+				if got := h.status(t, nethttp.MethodGet, tc.requested); got != nethttp.StatusOK {
+					t.Fatalf("the request was answered %d, want 200", got)
+				}
+			})
+
+			spans := rec.recorded()
+			if len(spans) != 1 {
+				t.Fatalf("the layer ended %d spans, want 1", len(spans))
+			}
+			attrs := attribute.NewSet(spans[0].Attributes()...)
+			if !tc.hasQuery {
+				if v, ok := attrs.Value("url.query"); ok {
+					t.Errorf("a request with no query exported url.query=%q, want the attribute absent", v.AsString())
+				}
+				return
+			}
+			if got := attributeOf(t, attrs, "url.query"); got != tc.wantQuery {
+				t.Errorf("the exported url.query is %q, want %q", got, tc.wantQuery)
+			}
+			values := []string{spans[0].Name()}
+			for _, kv := range spans[0].Attributes() {
+				values = append(values, kv.Value.String())
+			}
+			for _, event := range spans[0].Events() {
+				values = append(values, event.Name)
+				for _, kv := range event.Attributes {
+					values = append(values, kv.Value.String())
+				}
+			}
+			for _, v := range values {
+				if strings.Contains(v, tc.secret) {
+					t.Errorf("an exported span value %q contains the query secret %q", v, tc.secret)
+				}
 			}
 		})
 	}
