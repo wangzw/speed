@@ -39,10 +39,22 @@ with open(os.environ["FAKE_DOCKER_LOG"], "a", encoding="utf-8") as log:
     }}) + "\\n")
 
 delay = float(os.environ.get("FAKE_DOCKER_SLEEP_" + kind.upper(), "0") or "0")
-if delay:
-    message = os.environ.get("FAKE_DOCKER_MESSAGE_" + kind.upper(), "")
+message = os.environ.get("FAKE_DOCKER_MESSAGE_" + kind.upper(), "")
+if os.environ.get("FAKE_DOCKER_CLOSE_STREAMS_" + kind.upper()):
     if message:
         print(message, flush=True)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    sys.stdout.close()
+    sys.stderr.close()
+    for stream_fd in (1, 2):
+        try:
+            os.close(stream_fd)
+        except OSError:
+            pass
+elif delay and message:
+    print(message, flush=True)
+if delay:
     time.sleep(delay)
 
 if kind == "ps":
@@ -227,10 +239,12 @@ class ComposeTests(unittest.TestCase):
         ps_output: str = "",
         sleep_seconds: dict[str, float] | None = None,
         messages: dict[str, str] | None = None,
+        close_streams: set[str] | None = None,
     ) -> tuple[int, str, str]:
         self.ps_output.write_text(ps_output, encoding="utf-8")
         sleep_seconds = sleep_seconds or {}
         messages = messages or {}
+        close_streams = close_streams or set()
         environment = {
             "FAKE_DOCKER_LOG": str(self.log),
             "FAKE_DOCKER_COUNT": str(self.count),
@@ -242,13 +256,18 @@ class ComposeTests(unittest.TestCase):
             suffix = kind.upper()
             environment[f"FAKE_DOCKER_SLEEP_{suffix}"] = str(sleep_seconds.get(kind, 0))
             environment[f"FAKE_DOCKER_MESSAGE_{suffix}"] = messages.get(kind, "")
+            environment[f"FAKE_DOCKER_CLOSE_STREAMS_{suffix}"] = (
+                "1" if kind in close_streams else ""
+            )
 
         def record_sleep(seconds: float) -> None:
             with self.log.open("a", encoding="utf-8") as log:
                 log.write(json.dumps({"sleep": seconds}) + "\n")
 
+        time_double = mock.Mock()
+        time_double.sleep.side_effect = record_sleep
         stdout, stderr = io.StringIO(), io.StringIO()
-        with mock.patch("time.sleep", side_effect=record_sleep) as sleep, mock.patch.dict(
+        with mock.patch.object(backends, "time", time_double), mock.patch.dict(
             os.environ, environment
         ), contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             if action == "up":
@@ -257,7 +276,7 @@ class ComposeTests(unittest.TestCase):
                 code = backends.down(self.state, root=self.root, docker=str(self.docker))
             else:
                 raise AssertionError(action)
-        self.backoffs = [call.args[0] for call in sleep.call_args_list]
+        self.backoffs = [call.args[0] for call in time_double.sleep.call_args_list]
         return code, stdout.getvalue(), stderr.getvalue()
 
     def records(self) -> list[dict]:
@@ -424,6 +443,31 @@ class ComposeTests(unittest.TestCase):
                 "up",
                 "down",
                 "sleep(5)",
+                "up",
+                "down",
+                "sleep(15)",
+                "up",
+                "down",
+            ],
+        )
+
+    def test_polling_a_slow_child_exit_does_not_enter_the_backoff_record(self) -> None:
+        """Test that polling a slow child exit does not enter the backoff record."""
+        with mock.patch.object(backends, "BACKOFF_SECONDS", (0.05, 15)):
+            code, _, _ = self.run_with(
+                "up",
+                up_failures=99,
+                sleep_seconds={"down": 0.05},
+                close_streams={"down"},
+            )
+        self.assertNotEqual(code, 0)
+        self.assertEqual(self.backoffs, [0.05, 15])
+        self.assertEqual(
+            self.events(),
+            [
+                "up",
+                "down",
+                "sleep(0.05)",
                 "up",
                 "down",
                 "sleep(15)",
