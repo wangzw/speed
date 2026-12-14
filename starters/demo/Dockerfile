@@ -29,7 +29,7 @@ WORKDIR /src/starters/demo/server
 
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/demo .
 
-FROM alpine:3.24
+FROM alpine:3.25
 
 RUN apk add --no-cache ca-certificates tzdata su-exec \
     && addgroup -S -g 10001 demo \
