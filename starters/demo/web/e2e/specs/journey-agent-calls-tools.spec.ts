@@ -18,7 +18,11 @@ import {
 } from '../helpers/organization-admin'
 import { e2eOrdinaryMember, e2eProgrammaticUser } from '../fixtures/config'
 import { expect, test } from '../fixtures/demo'
-import { startMcpClient, type McpClient } from '../fixtures/mcp-client'
+import {
+  startMcpClient,
+  type McpClient,
+  type McpToolCall,
+} from '../fixtures/mcp-client'
 import type { E2EServer } from '../fixtures/server'
 import { scaledTimeout } from '../fixtures/time-scale'
 
@@ -34,6 +38,20 @@ const CLIENT_NAME = 'E2E CLI'
 
 function mcpURL(server: E2EServer): string {
   return `${server.url}/mcp/agent`
+}
+
+function toolCallStatus(call: McpToolCall): number | undefined {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(call.text) as unknown
+  } catch {
+    return undefined
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return undefined
+  }
+  const status = (parsed as Record<string, unknown>).status
+  return typeof status === 'number' ? status : undefined
 }
 
 async function removeMember(page: Page, displayName: string): Promise<void> {
@@ -197,14 +215,14 @@ test.describe('an agent outside a grant', () => {
       await removeMember(memberPage, PROGRAMMATIC.displayName)
 
       await expect
-        .poll(
-          async () => (await acme.callTool('demo.context.get')).isError,
-          { timeout: scaledTimeout(30_000) },
-        )
-        .toBe(true)
+        .poll(async () => toolCallStatus(await acme.callTool('demo.context.get')), {
+          timeout: scaledTimeout(5_000),
+          intervals: [50, 100, 250, 500],
+        })
+        .toBe(404)
       const lost = await acme.callTool('demo.context.get')
       expect(lost.isError).toBe(true)
-      expect(lost.text).toContain('"status":404')
+      expect(toolCallStatus(lost)).toBe(404)
     } finally {
       await memberContext?.close()
       await noTenant?.dispose()
