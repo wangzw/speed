@@ -42,7 +42,7 @@
 
 采纳：**仓库根的 `compose.yaml` 声明 PostgreSQL、Redis、NATS 与 Memcached 四个服务，`docker compose up -d --wait` 是把它们起来的唯一方式，也是唯一管它们的东西。** 每个服务自带 healthcheck，`--wait` 因此返回即就绪。
 
-**镜像固定到精确版本标签与摘要。** `compose.yaml` 的四个镜像写成 `<名称>:<版本>-alpine@sha256:<摘要>`，版本分别留在 PostgreSQL 17、Redis 7、NATS 2、Memcached 1.6 线上；摘要取注册表该标签的清单摘要，标签重打不改变仓库实际运行的镜像。`.github/dependabot.yml` 用 `docker-compose` 生态每周检查仓库根的 `compose.yaml`，按组提出次要版本与补丁版本的更新，标签与摘要一同更新，因此镜像刷新不靠人手工改文件。
+**镜像固定到精确版本标签与摘要。** `compose.yaml` 的四个镜像写成 `<名称>:<版本>-alpine@sha256:<摘要>`，版本分别留在 PostgreSQL 19、Redis 8、NATS 2、Memcached 1.6 线上；摘要取注册表该标签的清单摘要，标签重打不改变仓库实际运行的镜像。`.github/dependabot.yml` 用 `docker-compose` 生态每周检查仓库根的 `compose.yaml`，按组提出次要版本与补丁版本的更新，标签与摘要一同更新，因此镜像刷新不靠人手工改文件。
 
 **一套栈属于一个检出，端口按需分配。** 每个服务的宿主端口由 `SPEED_TEST_PG_PORT`、`SPEED_TEST_REDIS_PORT`、`SPEED_TEST_NATS_PORT`、`SPEED_TEST_MEMCACHED_PORT` 指定，变量缺省时取 5432、6379、4222、11211。`make deps-up` 调用 `tools/backends.py up`：项目名由检出根路径的散列派生（`speed-test-<12 位十六进制>`，同一检出稳定、不同检出不同），脚本在 `127.0.0.1` 上绑定 `:0` 取四个互不相同的空闲端口，把项目名与端口写入仓库根的 `.cache/test-backends.env`，再以该项目名执行 `docker compose up -d --wait --wait-timeout 180`。每次 compose 调用都有超时：`up` 为 600 秒，`down` 为 120 秒，`ps` 为 60 秒。状态文件存在且该项目的容器全部健康时直接复用；`up` 失败或超时时重新取端口重试，至多三次；每次重试前先以有界的 `down` 清掉残留容器，清理失败只报告并继续，随后按 5 秒、15 秒退避。最终失败先取下这一套栈，取下成功则删掉状态文件，取下本身失败或超时则保留状态文件供 `make deps-down` 清除残留容器，并报出最后一次完整输出。`make deps-down` 只按状态文件里的项目名取下这一套栈，随后删除状态文件。直接执行 `docker compose up` 仍按默认端口起栈。
 

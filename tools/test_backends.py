@@ -598,8 +598,8 @@ class PinnedBackendImageTests(unittest.TestCase):
         images = compose_images((ROOT / "compose.yaml").read_text(encoding="utf-8"))
         self.assertEqual(set(images), set(backends.EXPECTED_SERVICES))
         tag_prefixes = {
-            "postgres": "postgres:17.",
-            "redis": "redis:7.",
+            "postgres": "postgres:19.",
+            "redis": "redis:8.",
             "nats": "nats:2.",
             "memcached": "memcached:1.6.",
         }
