@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:17-alpine
+    image: postgres:17.12-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
     environment:
       POSTGRES_USER: speed
       POSTGRES_PASSWORD: speed
@@ -15,7 +15,7 @@ services:
       retries: 30
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     ports:
       - "127.0.0.1:${SPEED_TEST_REDIS_PORT:-6379}:6379"
     healthcheck:
@@ -25,7 +25,7 @@ services:
       retries: 30
 
   nats:
-    image: nats:2-alpine
+    image: nats:2.15.3-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a
     command: ["-js"]
     ports:
       - "127.0.0.1:${SPEED_TEST_NATS_PORT:-4222}:4222"
@@ -36,7 +36,7 @@ services:
       retries: 30
 
   memcached:
-    image: memcached:1.6-alpine
+    image: memcached:1.6.46-alpine@sha256:9924dbe5afe16c70bec5e61ff080891a2d7717c4b8ff0326982d0c3639dfd673
     ports:
       - "127.0.0.1:${SPEED_TEST_MEMCACHED_PORT:-11211}:11211"
     healthcheck:

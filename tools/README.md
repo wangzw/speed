@@ -114,7 +114,10 @@ successful run dispatched on `main` and to refusing a push run, a pull-request
 run or a run on another branch, to granting `actions: read` to `decide` alone,
 to the gate
 step carrying no `continue-on-error` and only the tip guard that lets it run,
-and to installing go alone through the setup action's `tools` input.
+and to installing go alone through the setup action's `tools` input. It also
+holds the setup action's two Playwright install steps to the exact coreutils
+`timeout --kill-after=30s 15m` wrapper and holds the integration, browser and
+end-to-end job timeouts to their unchanged values.
 
 `test_gate_width_workflows.py` is likewise no script's suite: it reads
 `.github/` and holds the frontend installs that run outside the `Makefile` to
@@ -172,12 +175,19 @@ account or a real deployment.
 `backends.py` is not a gate and takes no part in `make repo-check`. It brings
 this checkout's integration backends up and down: `up` derives a compose
 project name from the checkout root, allocates four free loopback ports, writes
-them with the project name to `.cache/test-backends.env`, and runs compose,
-retrying with a fresh allocation if a start fails; `down` takes down only that
-project and deletes the state file; `env` prints the four `SPEED_TEST_*`
-addresses for the Makefile to export. The root `Makefile` reaches it through
-`make deps-up`, `make deps-down` and the integration legs. Its suite is
-`test_backends.py`, which `make tools-test` runs as well.
+them with the project name to `.cache/test-backends.env`, and runs
+`docker compose up -d --wait --wait-timeout 180`, with every compose call
+bounded (600 seconds for `up`, 120 for `down`, 60 for `ps`). An attempt that
+fails or times out is cleaned up with a bounded `down`, then retried after a 5
+second then 15 second backoff, at most three attempts with a fresh allocation;
+the final failure takes the stack down and deletes the state file, or keeps it
+when teardown fails or times out. `down` takes down only that project and
+deletes the state file; `env` prints the four `SPEED_TEST_*` addresses for the
+Makefile to export. The root `Makefile` reaches it through `make deps-up`,
+`make deps-down` and the integration legs. Its suite is `test_backends.py`,
+which `make tools-test` runs as well; the cases cover timeouts, backoff order
+and cleanup against a stand-in docker, and hold root `compose.yaml` images to
+a pinned tag and digest and `.github/dependabot.yml` to covering that file.
 
 ## Trimming the Go build cache
 

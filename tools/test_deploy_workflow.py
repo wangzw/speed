@@ -78,6 +78,29 @@ def run_script_of_step(step: str) -> str:
     return script_from(lines, start)
 
 
+def step_blocks(text: str) -> list[str]:
+    """Split the `- name:` steps of a workflow or composite action."""
+    lines = text.splitlines()
+    starts = [i for i, line in enumerate(lines) if re.match(r"^\s+- name: ", line)]
+    blocks = []
+    for index, start in enumerate(starts):
+        end = starts[index + 1] if index + 1 < len(starts) else len(lines)
+        blocks.append("\n".join(lines[start:end]))
+    return blocks
+
+
+def step_script(step: str) -> str:
+    """The command a step's `run:` executes, single-line or block scalar."""
+    lines = step.splitlines()
+    for index, line in enumerate(lines):
+        if re.match(r"^\s+run: \|\s*$", line):
+            return script_from(lines, index)
+        match = re.match(r"^\s+run:\s+(\S.*)$", line)
+        if match:
+            return match.group(1).strip() + "\n"
+    raise AssertionError(f"step has no run: command:\n{step}")
+
+
 class TestADispatchOutsideMainFails(unittest.TestCase):
     def setUp(self) -> None:
         self.text = WORKFLOW.read_text(encoding="utf-8")
@@ -408,6 +431,87 @@ class TestTheDeployJobInstallsGoAlone(unittest.TestCase):
             )
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertEqual("MISE_ENABLE_TOOLS=go,node\n", out.read_text(encoding="utf-8"))
+
+
+class TestPlaywrightInstallsAreBounded(unittest.TestCase):
+    def setUp(self) -> None:
+        self.action = SETUP_ACTION.read_text(encoding="utf-8")
+
+    def test_the_two_playwright_install_steps_wrap_their_commands_in_timeout(self) -> None:
+        """Test that the two Playwright install steps wrap their commands in timeout."""
+        installs = {
+            "system libraries": (
+                "Install the system libraries the Playwright browsers need",
+                r"pnpm -C web exec playwright install-deps\b",
+            ),
+            "browsers": (
+                "Install the Playwright browsers",
+                r"pnpm -C web exec playwright install(?!-deps)\b",
+            ),
+        }
+        for label, (step_name, command_pattern) in installs.items():
+            with self.subTest(install=label):
+                matches = [
+                    (block, step_script(block))
+                    for block in step_blocks(self.action)
+                    if re.search(rf"(?m)^\s+- name: {re.escape(step_name)}\s*$", block)
+                ]
+                self.assertEqual(
+                    len(matches),
+                    1,
+                    f"expected one Playwright install step for {label}, found {len(matches)}",
+                )
+                block, script = matches[0]
+                self.assertEqual("inputs.playwright == 'true'", condition_of(block))
+                self.assertRegex(block, r"(?m)^\s+shell: bash\s*$")
+                self.assertRegex(block, r"(?m)^\s+run: \|\s*$")
+                self.assertIn(
+                    'read -r -a browsers <<< "${PLAYWRIGHT_BROWSERS:?the validation step did not set PLAYWRIGHT_BROWSERS}"',
+                    script,
+                )
+                commands = [
+                    line.strip()
+                    for line in script.splitlines()
+                    if re.search(command_pattern, line)
+                ]
+                self.assertEqual(
+                    len(commands),
+                    1,
+                    f"expected one install command in the {label} step: {commands}",
+                )
+                self.assertRegex(
+                    commands[0],
+                    rf'^timeout --kill-after=30s 15m {command_pattern} "\$\{{browsers\[@\]\}}"$',
+                )
+
+    def test_no_composite_step_carries_timeout_minutes(self) -> None:
+        """Test that no composite step carries timeout minutes."""
+        self.assertNotIn("timeout-minutes", self.action)
+
+    def test_scheduled_workflows_keep_their_job_timeouts(self) -> None:
+        """Test that scheduled workflows keep their job timeouts."""
+        expected = {
+            "integration.yml": 240,
+            "browser.yml": 45,
+            "e2e.yml": 90,
+        }
+        for filename, minutes in expected.items():
+            with self.subTest(workflow=filename):
+                text = (ROOT / ".github" / "workflows" / filename).read_text(encoding="utf-8")
+                jobs = re.search(r"(?ms)^jobs:\n(.*)", text)
+                self.assertIsNotNone(jobs, f"{filename} has no jobs block")
+                assert jobs is not None
+                timeouts = [
+                    int(value)
+                    for value in re.findall(
+                        r"(?m)^    timeout-minutes: (\d+)$", jobs.group(1)
+                    )
+                ]
+                self.assertTrue(timeouts, f"{filename} declares no job timeout")
+                self.assertTrue(
+                    all(timeout == minutes for timeout in timeouts),
+                    f"{filename} job timeouts are {timeouts}, expected every job to use {minutes}",
+                )
 
 
 if __name__ == "__main__":

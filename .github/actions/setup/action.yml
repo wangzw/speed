@@ -88,11 +88,11 @@ runs:
       shell: bash
       run: |
         read -r -a browsers <<< "${PLAYWRIGHT_BROWSERS:?the validation step did not set PLAYWRIGHT_BROWSERS}"
-        pnpm -C web exec playwright install-deps "${browsers[@]}"
+        timeout --kill-after=30s 15m pnpm -C web exec playwright install-deps "${browsers[@]}"
 
     - name: Install the Playwright browsers
       if: inputs.playwright == 'true'
       shell: bash
       run: |
         read -r -a browsers <<< "${PLAYWRIGHT_BROWSERS:?the validation step did not set PLAYWRIGHT_BROWSERS}"
-        pnpm -C web exec playwright install "${browsers[@]}"
+        timeout --kill-after=30s 15m pnpm -C web exec playwright install "${browsers[@]}"

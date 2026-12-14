@@ -11,6 +11,7 @@ import pathlib
 import socket
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -19,6 +20,11 @@ DEFAULT_STATE = ROOT / ".cache" / "test-backends.env"
 PROJECT_PREFIX = "speed-test"
 
 ATTEMPTS = 3
+UP_WAIT_TIMEOUT_SECONDS = 180
+UP_TIMEOUT_SECONDS = 600
+DOWN_TIMEOUT_SECONDS = 120
+PS_TIMEOUT_SECONDS = 60
+BACKOFF_SECONDS = (5, 15)
 
 # Each service, the variable compose reads for its host port, the variable the
 # fixture reads for its address, and the address template. The order is the
@@ -135,9 +141,14 @@ def compose(
     root: str | os.PathLike[str],
     project: str,
     *arguments: str,
+    timeout: float,
     extra_env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Run docker compose for one project, capturing its output."""
+    """Run docker compose for one project, capturing its output.
+
+    The command is killed and `subprocess.TimeoutExpired` raised after
+    `timeout` seconds.
+    """
     environment = os.environ.copy()
     if extra_env:
         environment.update(extra_env)
@@ -155,7 +166,39 @@ def compose(
         capture_output=True,
         text=True,
         check=False,
+        timeout=timeout,
     )
+
+
+def timeout_output(exc: subprocess.TimeoutExpired, timeout: float) -> str:
+    """Describe a timed-out compose command and include its captured output."""
+    streams: list[str] = []
+    for stream in (exc.stdout, exc.stderr):
+        if not stream:
+            continue
+        if isinstance(stream, bytes):
+            stream = stream.decode("utf-8", errors="replace")
+        streams.append(stream.strip())
+    return "\n".join([f"timed out after {timeout:g} seconds", *streams])
+
+
+def take_down(
+    docker: str,
+    root: str | os.PathLike[str],
+    project: str,
+) -> tuple[bool, str]:
+    """Run a bounded compose down for one project, returning success and output."""
+    try:
+        process = compose(docker, root, project, "down", timeout=DOWN_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as exc:
+        return False, timeout_output(exc, DOWN_TIMEOUT_SECONDS)
+    except OSError as exc:
+        return False, f"cannot run {docker}: {exc}"
+    if process.returncode != 0:
+        return False, "\n".join(
+            part for part in (process.stdout, process.stderr) if part
+        ).strip()
+    return True, ""
 
 
 def containers_healthy(output: str) -> bool:
@@ -186,8 +229,16 @@ def containers_healthy(output: str) -> bool:
 def stack_healthy(docker: str, root: str | os.PathLike[str], project: str) -> bool:
     """Report whether the named project's four containers are up and healthy."""
     try:
-        process = compose(docker, root, project, "ps", "--format", "json")
-    except OSError:
+        process = compose(
+            docker,
+            root,
+            project,
+            "ps",
+            "--format",
+            "json",
+            timeout=PS_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired):
         return False
     return process.returncode == 0 and containers_healthy(process.stdout)
 
@@ -219,33 +270,43 @@ def up(
         write_state(state_path, project, ports)
         extra_env = dict(zip(PORT_VARIABLES, (str(port) for port in ports)))
         try:
-            process = compose(docker, root, project, "up", "-d", "--wait", extra_env=extra_env)
+            process = compose(
+                docker,
+                root,
+                project,
+                "up",
+                "-d",
+                "--wait",
+                "--wait-timeout",
+                str(UP_WAIT_TIMEOUT_SECONDS),
+                timeout=UP_TIMEOUT_SECONDS,
+                extra_env=extra_env,
+            )
+        except subprocess.TimeoutExpired as exc:
+            last_output = timeout_output(exc, UP_TIMEOUT_SECONDS)
+            print(f"backends: attempt {attempt} failed: {last_output}", file=sys.stderr)
         except OSError as exc:
             last_output = f"cannot run {docker}: {exc}"
             print(f"backends: attempt {attempt} failed: {last_output}", file=sys.stderr)
-            continue
-        if process.returncode == 0:
-            print(f"backends: started {describe(project, ports)}")
-            return 0
-        last_output = "\n".join(
-            part for part in (process.stdout, process.stderr) if part
-        ).strip()
-        print(f"backends: attempt {attempt} failed:\n{last_output}", file=sys.stderr)
-
-    cleanup_failed = False
-    cleanup_output = ""
-    try:
-        takedown = compose(docker, root, project, "down")
-    except OSError as exc:
-        cleanup_failed = True
-        cleanup_output = f"cannot run {docker}: {exc}"
-    else:
-        if takedown.returncode != 0:
-            cleanup_failed = True
-            cleanup_output = "\n".join(
-                part for part in (takedown.stdout, takedown.stderr) if part
+        else:
+            if process.returncode == 0:
+                print(f"backends: started {describe(project, ports)}")
+                return 0
+            last_output = "\n".join(
+                part for part in (process.stdout, process.stderr) if part
             ).strip()
-    if cleanup_failed:
+            print(f"backends: attempt {attempt} failed:\n{last_output}", file=sys.stderr)
+        if attempt < ATTEMPTS:
+            cleanup_ok, cleanup_output = take_down(docker, root, project)
+            if not cleanup_ok:
+                print(
+                    f"backends: cleanup after attempt {attempt} failed:\n{cleanup_output}",
+                    file=sys.stderr,
+                )
+            time.sleep(BACKOFF_SECONDS[attempt - 1])
+
+    cleanup_ok, cleanup_output = take_down(docker, root, project)
+    if not cleanup_ok:
         print(
             f"backends: no stack for {project} after {ATTEMPTS} attempts; last output:\n{last_output}\n"
             f"backends: taking the project down failed, so {state_path} is kept for "
@@ -280,7 +341,20 @@ def down(
         )
         return 1
     try:
-        process = compose(docker, root, state.project, "down")
+        process = compose(
+            docker,
+            root,
+            state.project,
+            "down",
+            timeout=DOWN_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as exc:
+        print(
+            f"backends: taking down {state.project} failed:\n"
+            f"{timeout_output(exc, DOWN_TIMEOUT_SECONDS)}",
+            file=sys.stderr,
+        )
+        return 1
     except OSError as exc:
         print(f"backends: cannot run {docker}: {exc}", file=sys.stderr)
         return 1
