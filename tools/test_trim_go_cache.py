@@ -840,10 +840,8 @@ BUILD_RESTORE_KEYS = {
         LEGACY_RACE_PKG_KEY,
     ],
     "go-race-demo": ["go-build-go-race-demo-${{ runner.os }}-"],
-    "go-race-pkg": [LEGACY_RACE_PKG_RESTORE_KEY],
 }
 RESTORE_KEY_TO_BUILD = {value: job for job, value in BUILD_KEY.items()}
-RESTORE_KEY_TO_BUILD[LEGACY_RACE_PKG_KEY] = "go-race-pkg"
 BUILD_STEP_ID = {
     "go-test": "build-test",
     "go-race-pkg-1": "test-race",
@@ -872,6 +870,17 @@ INTEGRATION_JOBS = (
     "integration-race-pkg",
     "integration-race-demo",
 )
+INTEGRATION_TIMEOUT_MINUTES = 240
+EXPECTED_INTEGRATION_COMMANDS = {
+    "integration-pkg": "make test-integration MODULES=./pkg",
+    "integration-demo": "make test-integration MODULES=./starters/demo/server",
+    "integration-race-pkg": "make test-integration-race MODULES=./pkg",
+    "integration-race-demo": "make test-integration-race MODULES=./starters/demo/server",
+}
+INTEGRATION_RESTORE_IDS = {
+    "go-race-pkg-1": "race-pkg-1-build-cache-restore",
+    "go-race-pkg-2": "race-pkg-2-build-cache-restore",
+}
 MODULE_RESTORE_ID = "mod-cache-restore"
 MODULE_PRUNE_ID = "mod-cache-prune"
 MAIN_ONLY = "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
@@ -919,7 +928,7 @@ EXPECTED_BUILD_RESTORES = {
     ("ci.yml", "go-race-demo"): ("go-race-demo",),
     ("integration.yml", "integration-pkg"): ("go-test",),
     ("integration.yml", "integration-demo"): ("go-test",),
-    ("integration.yml", "integration-race-pkg"): ("go-race-pkg",),
+    ("integration.yml", "integration-race-pkg"): ("go-race-pkg-1", "go-race-pkg-2"),
     ("integration.yml", "integration-race-demo"): ("go-race-demo",),
     ("e2e.yml", "e2e"): ("go-test",),
 }
@@ -1047,8 +1056,11 @@ def normalized_script_lines(block: str) -> list[str]:
 
 
 def restore_id_for(label: str, build_job: str) -> str:
-    if label == "integration.yml" and build_job in ("go-race-pkg", "go-race-demo"):
-        return "race-build-cache-restore"
+    if label == "integration.yml":
+        if build_job in INTEGRATION_RESTORE_IDS:
+            return INTEGRATION_RESTORE_IDS[build_job]
+        if build_job == "go-race-demo":
+            return "race-build-cache-restore"
     return "build-cache-restore"
 
 
@@ -1180,6 +1192,7 @@ def build_restore_problems(
                 continue
             expected = EXPECTED_BUILD_RESTORES[(label, job)]
             found: dict[str, list[tuple[str, dict[str, list[str]]]]] = {}
+            order: list[str] = []
             unexpected: list[str] = []
             for step in jobs[job]:
                 if cache_action(step) != "restore":
@@ -1190,6 +1203,7 @@ def build_restore_problems(
                 if key in RESTORE_KEY_TO_BUILD:
                     build_job = RESTORE_KEY_TO_BUILD[key]
                     found.setdefault(build_job, []).append((step, values))
+                    order.append(build_job)
                 elif key.startswith("go-") and not key.startswith("go-mod-"):
                     unexpected.append(key)
             if sorted(found) != sorted(expected) or any(
@@ -1199,6 +1213,11 @@ def build_restore_problems(
                     f"{label} {job}: build cache restores are "
                     f"{sorted((name, len(entries)) for name, entries in found.items())}, "
                     f"not one each of {list(expected)}"
+                )
+            elif order != list(expected):
+                problems.append(
+                    f"{label} {job}: build cache restore steps are ordered {order}, "
+                    f"not {list(expected)}"
                 )
             if unexpected:
                 problems.append(f"{label} {job}: unexpected Go cache restore keys {unexpected}")
@@ -1604,6 +1623,113 @@ def restore_only_problems(text: str, label: str) -> list[str]:
     return problems
 
 
+def yaml_mapping_keys(block: list[str]) -> list[tuple[int, str]]:
+    """Each mapping key in a YAML block with its indentation, skipping block scalar bodies."""
+    keys: list[tuple[int, str]] = []
+    scalar_indent: int | None = None
+    for line in block:
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip())
+        if scalar_indent is not None:
+            if indent > scalar_indent:
+                continue
+            scalar_indent = None
+        if line.lstrip().startswith("#"):
+            continue
+        match = re.match(
+            r"^(\s*)(?:-\s+)?[\"']?([A-Za-z0-9_-]+)[\"']?:\s*(.*)$", line
+        )
+        if match is None:
+            continue
+        key = match.group(2)
+        keys.append((indent, key))
+        value = match.group(3).strip()
+        if re.fullmatch(r"[|>][+-]?\d*(?:\s+#.*)?", value):
+            scalar_indent = indent
+    return keys
+
+
+def integration_invariant_problems(text: str) -> list[str]:
+    """Checks integration.yml's job set, step ordering and restore-only constraints."""
+    problems: list[str] = []
+    sections = job_sections(text)
+    names = [name for name, _, _ in sections]
+    if names != list(INTEGRATION_JOBS):
+        problems.append(
+            f"integration.yml: job names are {names}, not {list(INTEGRATION_JOBS)}"
+        )
+    lines = text.splitlines()
+    jobs = job_steps(text)
+    for name, start, end in sections:
+        if name not in EXPECTED_INTEGRATION_COMMANDS:
+            continue
+        block = lines[start:end]
+        for indent, key in yaml_mapping_keys(block):
+            if indent == 4 and key in ("needs", "strategy", "matrix"):
+                problems.append(f"integration.yml {name}: job sets {key}:")
+            elif indent == 6 and key == "matrix":
+                problems.append(f"integration.yml {name}: job sets matrix:")
+        timeouts = [
+            int(match.group(1))
+            for line in block
+            if (match := re.match(r"^    timeout-minutes:\s*(\d+)\s*$", line))
+        ]
+        if timeouts != [INTEGRATION_TIMEOUT_MINUTES]:
+            problems.append(
+                f"integration.yml {name}: timeout-minutes is {timeouts}, "
+                f"not {INTEGRATION_TIMEOUT_MINUTES}"
+            )
+        if any(re.match(r"^    continue-on-error:", line) for line in block):
+            problems.append(f"integration.yml {name}: job sets continue-on-error")
+        steps = jobs[name]
+        tests = [
+            (index, step)
+            for index, step in enumerate(steps)
+            if re.search(r"(?<![\w./-])make\s+test-", run_script(step))
+        ]
+        expected_command = EXPECTED_INTEGRATION_COMMANDS[name]
+        if len(tests) != 1:
+            problems.append(
+                f"integration.yml {name}: {len(tests)} make test steps, not one"
+            )
+        elif normalized_script(tests[0][1]) != expected_command:
+            problems.append(
+                f"integration.yml {name}: test command is "
+                f"{normalized_script(tests[0][1])!r}, not {expected_command!r}"
+            )
+        resolves = [
+            index
+            for index, step in enumerate(steps)
+            if step_name(step) == "Resolve the Go cache directories"
+        ]
+        resolve_index = resolves[0] if len(resolves) == 1 else None
+        test_index = tests[0][0] if len(tests) == 1 else None
+        for index, step in enumerate(steps):
+            if cache_action(step) != "restore":
+                continue
+            if resolve_index is not None and index <= resolve_index:
+                problems.append(
+                    f"integration.yml {name}: a restore step is before the go-cache step"
+                )
+            if test_index is not None and index >= test_index:
+                problems.append(
+                    f"integration.yml {name}: a restore step is not before the test step"
+                )
+        for step in steps:
+            if cache_action(step) != "restore" and step_attribute(
+                step, "continue-on-error"
+            ) is not None:
+                problems.append(
+                    f"integration.yml {name}: step {step_name(step)!r} sets continue-on-error"
+                )
+    if re.search(r"(?<![\w-])actions:\s*['\"]?write\b", text):
+        problems.append("integration.yml: the workflow requests actions: write")
+    if "GITHUB_TOKEN" in text:
+        problems.append("integration.yml: the workflow references GITHUB_TOKEN")
+    return problems
+
+
 def workflow_env_values(text: str) -> dict[str, str]:
     lines = text.splitlines()
     start = next((i for i, line in enumerate(lines) if line.rstrip() == "env:"), None)
@@ -1730,6 +1856,7 @@ def policy_problems(ci_text: str, integration_text: str, e2e_text: str) -> list[
     problems.extend(reporting_problems(ci_text))
     problems.extend(restore_only_problems(integration_text, "integration.yml"))
     problems.extend(restore_only_problems(e2e_text, "e2e.yml"))
+    problems.extend(integration_invariant_problems(integration_text))
     return problems
 
 
@@ -1871,6 +1998,80 @@ def move_started_after_restore(text: str) -> str:
                 lines[first:last] = lines[later:last] + lines[first:stop]
                 return "\n".join(lines) + "\n"
     raise AssertionError("ci.yml records the start time after restoring the caches")
+
+
+def move_test_before_restores(text: str, job: str) -> str:
+    """Move a job's make test step before its first cache restore step."""
+    lines = text.splitlines()
+    for name, start, end in job_sections(text):
+        if name != job:
+            continue
+        spans = step_spans(lines, start, end)
+        blocks = ["\n".join(lines[first:stop]) for first, stop in spans]
+        test_index = next(
+            (
+                index
+                for index, block in enumerate(blocks)
+                if re.search(r"(?<![\w./-])make\s+test-", run_script(block))
+            ),
+            None,
+        )
+        restore_index = next(
+            (
+                index
+                for index, block in enumerate(blocks)
+                if cache_action(block) == "restore"
+            ),
+            None,
+        )
+        if test_index is None or restore_index is None or test_index <= restore_index:
+            raise AssertionError("the job does not run its test step after its restores")
+        test_first, test_stop = spans[test_index]
+        test_lines = lines[test_first:test_stop]
+        del lines[test_first:test_stop]
+        restore_first = spans[restore_index][0]
+        if restore_first > test_first:
+            restore_first -= test_stop - test_first
+        lines[restore_first:restore_first] = test_lines
+        return "\n".join(lines) + "\n"
+    raise AssertionError(f"workflow has no job {job}")
+
+
+def move_resolve_after_restore(text: str, job: str) -> str:
+    """Move a job's go-cache resolve step after its cache restore steps."""
+    lines = text.splitlines()
+    for name, start, end in job_sections(text):
+        if name != job:
+            continue
+        spans = step_spans(lines, start, end)
+        blocks = ["\n".join(lines[first:stop]) for first, stop in spans]
+        resolve_index = next(
+            (
+                index
+                for index, block in enumerate(blocks)
+                if step_name(block) == "Resolve the Go cache directories"
+            ),
+            None,
+        )
+        restore_indexes = [
+            index
+            for index, block in enumerate(blocks)
+            if cache_action(block) == "restore"
+        ]
+        if (
+            resolve_index is None
+            or not restore_indexes
+            or resolve_index > max(restore_indexes)
+        ):
+            raise AssertionError("the resolve step does not precede the restores")
+        resolve_first, resolve_stop = spans[resolve_index]
+        resolve_lines = lines[resolve_first:resolve_stop]
+        del lines[resolve_first:resolve_stop]
+        shift = resolve_stop - resolve_first
+        insert_at = spans[max(restore_indexes)][1] - shift
+        lines[insert_at:insert_at] = resolve_lines
+        return "\n".join(lines) + "\n"
+    raise AssertionError(f"workflow has no job {job}")
 
 
 class WorkflowGuardTests(unittest.TestCase):
@@ -2469,6 +2670,348 @@ class WorkflowGuardTests(unittest.TestCase):
                 any("build restore sets continue-on-error: true" in problem for problem in problems),
                 "writer restore mutation not reported:\n" + "\n".join(problems),
             )
+
+
+    def test_integration_jobs_restore_only_their_matching_build_cache(self) -> None:
+        """Checks integration.yml's job invariants and each job's module and build restore keys."""
+        _, integration_text, _ = self.workflows()
+        problems = integration_invariant_problems(integration_text)
+        self.assertEqual([], problems, "\n".join(problems))
+        jobs = job_steps(integration_text)
+        for job in INTEGRATION_JOBS:
+            restores = [
+                (
+                    mapping(step, "with").get("key", [""])[0],
+                    mapping(step, "with").get("path"),
+                )
+                for step in jobs[job]
+                if cache_action(step) == "restore"
+            ]
+            expected = [(MODULE_KEY, [MODULE_PATH])] + [
+                (BUILD_KEY[build_job], [BUILD_PATH])
+                for build_job in EXPECTED_BUILD_RESTORES[("integration.yml", job)]
+            ]
+            self.assertEqual(expected, restores, job)
+
+    def test_integration_restore_guard_reports_each_mismatch(self) -> None:
+        """Checks the guard flags each broken State B restore or integration invariant."""
+        ci_text, integration_text, e2e_text = self.workflows()
+
+        def race_pkg_restore(key: str) -> Callable[[str], bool]:
+            return lambda block: cache_action(block) == "restore" and mapping(
+                block, "with"
+            ).get("key") == [key]
+
+        extra_restore = (
+            "      - name: Restore an extra Go build cache\n"
+            "        continue-on-error: true\n"
+            "        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0\n"
+            "        with:\n"
+            "          path: ${{ steps.go-cache.outputs.buildcache }}\n"
+            "          key: go-build-go-evil-${{ runner.os }}-v1\n"
+            "          restore-keys: |\n"
+            "            go-build-go-evil-${{ runner.os }}-\n\n"
+        )
+        race_pkg_into_plain = (
+            "      - name: Restore an unused race build cache\n"
+            "        continue-on-error: true\n"
+            f"        uses: actions/cache/restore@{CACHE_PIN} # v6.1.0\n"
+            "        with:\n"
+            f"          path: {BUILD_PATH}\n"
+            f"          key: {BUILD_KEY['go-race-pkg-1']}\n"
+            "          restore-keys: |\n"
+            f"            {BUILD_KEY['go-race-pkg-1']}\n"
+            f"            {LEGACY_RACE_PKG_KEY}\n\n"
+        )
+        plain_into_race = (
+            "      - name: Restore an unused plain build cache\n"
+            "        continue-on-error: true\n"
+            f"        uses: actions/cache/restore@{CACHE_PIN} # v6.1.0\n"
+            "        with:\n"
+            f"          path: {BUILD_PATH}\n"
+            f"          key: {BUILD_KEY['go-test']}\n"
+            "          restore-keys: |\n"
+            f"            {BUILD_RESTORE_KEYS['go-test'][0]}\n\n"
+        )
+        mutations: dict[str, tuple[str, str]] = {
+            "missing v2-2 restore": (
+                mutate_step_in_job(
+                    integration_text,
+                    "integration-race-pkg",
+                    race_pkg_restore(BUILD_KEY["go-race-pkg-2"]),
+                    lambda block: None,
+                ),
+                "build cache restores are",
+            ),
+            "wrong v2-1 restore-keys order": (
+                mutate_step_in_job(
+                    integration_text,
+                    "integration-race-pkg",
+                    race_pkg_restore(BUILD_KEY["go-race-pkg-1"]),
+                    lambda block: block.replace(
+                        f"            {BUILD_KEY['go-race-pkg-1']}\n"
+                        f"            {LEGACY_RACE_PKG_KEY}\n",
+                        f"            {LEGACY_RACE_PKG_KEY}\n"
+                        f"            {BUILD_KEY['go-race-pkg-1']}\n",
+                        1,
+                    ),
+                ),
+                "build restore-keys are",
+            ),
+            "missing v1 fallback": (
+                mutate_step_in_job(
+                    integration_text,
+                    "integration-race-pkg",
+                    race_pkg_restore(BUILD_KEY["go-race-pkg-1"]),
+                    lambda block: block.replace(
+                        f"            {LEGACY_RACE_PKG_KEY}\n", "", 1
+                    ),
+                ),
+                "build restore-keys are",
+            ),
+            "split restore id renamed": (
+                integration_text.replace(
+                    "        id: race-pkg-1-build-cache-restore\n",
+                    "        id: race-build-restore\n",
+                    1,
+                ),
+                "race-pkg-1-build-cache-restore",
+            ),
+            "unexpected Go restore key": (
+                integration_text.replace(
+                    "      - name: Run the pkg integration cases\n",
+                    extra_restore + "      - name: Run the pkg integration cases\n",
+                    1,
+                ),
+                "unexpected Go",
+            ),
+            "build restore path uses modcache": (
+                mutate_step_in_job(
+                    integration_text,
+                    "integration-pkg",
+                    race_pkg_restore(BUILD_KEY["go-test"]),
+                    lambda block: block.replace(
+                        f"          path: {BUILD_PATH}\n",
+                        f"          path: {MODULE_PATH}\n",
+                        1,
+                    ),
+                ),
+                "build restore path is",
+            ),
+            "wrong build restore key": (
+                mutate_step_in_job(
+                    integration_text,
+                    "integration-demo",
+                    race_pkg_restore(BUILD_KEY["go-test"]),
+                    lambda block: block.replace(
+                        f"          key: {BUILD_KEY['go-test']}\n",
+                        f"          key: {BUILD_KEY['go-race-demo']}\n",
+                        1,
+                    ),
+                ),
+                "build cache restores are",
+            ),
+            "build restore action becomes save": (
+                mutate_step_in_job(
+                    integration_text,
+                    "integration-demo",
+                    race_pkg_restore(BUILD_KEY["go-test"]),
+                    lambda block: block.replace(
+                        f"uses: actions/cache/restore@{CACHE_PIN}",
+                        f"uses: actions/cache/save@{CACHE_PIN}",
+                        1,
+                    ),
+                ),
+                "restore-only workflow saves Go cache",
+            ),
+            "build restore action pin changed": (
+                mutate_step_in_job(
+                    integration_text,
+                    "integration-demo",
+                    race_pkg_restore(BUILD_KEY["go-test"]),
+                    lambda block: block.replace(
+                        f"uses: actions/cache/restore@{CACHE_PIN}",
+                        "uses: actions/cache/restore@" + "0" * 40,
+                        1,
+                    ),
+                ),
+                "build restore does not use the pinned cache restore action",
+            ),
+            "module restore deleted": (
+                mutate_step_in_job(
+                    integration_text,
+                    "integration-demo",
+                    lambda block: step_name(block) == "Restore the Go module cache",
+                    lambda block: None,
+                ),
+                "0 module cache restore steps, not one",
+            ),
+            "race-pkg restore injected into plain job": (
+                integration_text.replace(
+                    "      - name: Run the pkg integration cases\n",
+                    race_pkg_into_plain
+                    + "      - name: Run the pkg integration cases\n",
+                    1,
+                ),
+                "build cache restores are",
+            ),
+            "plain restore injected into race-pkg job": (
+                integration_text.replace(
+                    "      - name: Run the pkg integration cases under the race detector\n",
+                    plain_into_race
+                    + "      - name: Run the pkg integration cases under the race detector\n",
+                    1,
+                ),
+                "build cache restores are",
+            ),
+            "extra job name": (
+                integration_text.replace(
+                    "  integration-demo:\n", "  integration-extra:\n", 1
+                ),
+                "job names are",
+            ),
+            "job needs another job": (
+                mutate_job(
+                    integration_text,
+                    "integration-pkg",
+                    lambda block: block.replace(
+                        "    runs-on: ubuntu-26.04\n",
+                        "    runs-on: ubuntu-26.04\n    needs: integration-demo\n",
+                        1,
+                    ),
+                ),
+                "job sets needs:",
+            ),
+            "job uses a strategy matrix": (
+                mutate_job(
+                    integration_text,
+                    "integration-demo",
+                    lambda block: block.replace(
+                        "    runs-on: ubuntu-26.04\n",
+                        "    runs-on: ubuntu-26.04\n    strategy:\n"
+                        "      matrix:\n"
+                        "        os: [ubuntu-26.04]\n",
+                        1,
+                    ),
+                ),
+                "job sets matrix:",
+            ),
+            "job sets strategy": (
+                mutate_job(
+                    integration_text,
+                    "integration-demo",
+                    lambda block: block.replace(
+                        "    runs-on: ubuntu-26.04\n",
+                        "    runs-on: ubuntu-26.04\n    strategy:\n"
+                        "      fail-fast: false\n",
+                        1,
+                    ),
+                ),
+                "job sets strategy:",
+            ),
+            "timeout changed": (
+                mutate_job(
+                    integration_text,
+                    "integration-race-pkg",
+                    lambda block: block.replace(
+                        "    timeout-minutes: 240\n", "    timeout-minutes: 200\n", 1
+                    ),
+                ),
+                "timeout-minutes is",
+            ),
+            "test command changed": (
+                mutate_job(
+                    integration_text,
+                    "integration-demo",
+                    lambda block: block.replace(
+                        "run: make test-integration MODULES=./starters/demo/server",
+                        "run: make test-integration MODULES=./pkg",
+                        1,
+                    ),
+                ),
+                "test command is",
+            ),
+            "restore after the test step": (
+                move_test_before_restores(integration_text, "integration-pkg"),
+                "a restore step is not before the test step",
+            ),
+            "resolve after the restores": (
+                move_resolve_after_restore(integration_text, "integration-demo"),
+                "a restore step is before the go-cache step",
+            ),
+            "test step continue-on-error": (
+                mutate_step_in_job(
+                    integration_text,
+                    "integration-pkg",
+                    lambda block: "make test-integration MODULES=./pkg"
+                    in run_script(block),
+                    lambda block: block.replace(
+                        "        run: make test-integration MODULES=./pkg",
+                        "        continue-on-error: true\n"
+                        "        run: make test-integration MODULES=./pkg",
+                        1,
+                    ),
+                ),
+                "sets continue-on-error",
+            ),
+            "workflow requests actions write": (
+                mutate_job(
+                    integration_text,
+                    "integration-race-demo",
+                    lambda block: block.replace(
+                        "    runs-on: ubuntu-26.04\n",
+                        "    runs-on: ubuntu-26.04\n    permissions:\n"
+                        "      actions: write\n",
+                        1,
+                    ),
+                ),
+                "actions: write",
+            ),
+            "workflow references GITHUB_TOKEN": (
+                mutate_step_in_job(
+                    integration_text,
+                    "integration-pkg",
+                    lambda block: "make test-integration MODULES=./pkg"
+                    in run_script(block),
+                    lambda block: block.replace(
+                        "        run: make test-integration MODULES=./pkg",
+                        "        env:\n          GITHUB_TOKEN: ${{ github.token }}\n"
+                        "        run: make test-integration MODULES=./pkg",
+                        1,
+                    ),
+                ),
+                "references GITHUB_TOKEN",
+            ),
+        }
+        for label, (mutated_integration, fragment) in mutations.items():
+            with self.subTest(label):
+                self.assertNotEqual(
+                    integration_text, mutated_integration,
+                    f"{label}: the mutation changed nothing",
+                )
+                problems = policy_problems(ci_text, mutated_integration, e2e_text)
+                self.assertTrue(
+                    any(fragment in problem for problem in problems),
+                    f"{label}: the guard did not report {fragment!r}:\n"
+                    + "\n".join(problems),
+                )
+
+        with self.subTest("run script mentions matrix and strategy"):
+            mutated_integration = mutate_step_in_job(
+                integration_text,
+                "integration-pkg",
+                lambda block: "state=.cache/test-backends.env" in run_script(block),
+                lambda block: block.replace(
+                    "          state=.cache/test-backends.env\n",
+                    "          state=.cache/test-backends.env\n"
+                    "          echo \"matrix: not a job key\"\n"
+                    "          strategy:\n",
+                    1,
+                ),
+            )
+            self.assertNotEqual(integration_text, mutated_integration)
+            problems = integration_invariant_problems(mutated_integration)
+            self.assertEqual([], problems, "\n".join(problems))
 
 
 if __name__ == "__main__":

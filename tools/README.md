@@ -231,10 +231,15 @@ cache save deletes every older `go-mod-<runner.os>-` entry except its own.
 Together with the one-time deletion of the legacy `go-<runner.os>-...` and
 `go-race-demo-<runner.os>-...` entries, the repository holds at most one
 module cache entry and one build cache entry per writer job.
-`integration.yml` and `e2e.yml` are restore-only and never
-write, trim or delete a cache; `integration.yml`'s
-`go-build-go-race-pkg-<runner.os>-` restore-key prefix matches both split
-build keys and restores the most recent one; their Go cache restores set
+`integration.yml` and `e2e.yml` are restore-only and never write, trim or
+delete a cache. Each `integration.yml` job restores the module cache and only
+the build cache its leg uses: `integration-pkg` and `integration-demo` restore
+`go-build-go-test-<runner.os>-v1`; `integration-race-pkg` restores
+`go-build-go-race-pkg-<runner.os>-v2-1` and
+`go-build-go-race-pkg-<runner.os>-v2-2` in two restore steps, each falling
+back to `go-build-go-race-pkg-<runner.os>-v1` while that entry exists; and
+`integration-race-demo` restores `go-build-go-race-demo-<runner.os>-v1`.
+Their Go cache restores set
 `continue-on-error: true`, so a cache service error falls back to a cold
 build instead of failing the job, while the `ci.yml` restores stay strict.
 The module cache save and its prune also require the build and test step

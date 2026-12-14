@@ -168,15 +168,27 @@ jobs:
           restore-keys: |
             go-mod-${{ runner.os }}-
 
-      - name: Restore the Go build cache
-        id: race-build-cache-restore
+      - name: Restore the go-race-pkg-1 build cache
+        id: race-pkg-1-build-cache-restore
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.go-cache.outputs.buildcache }}
-          key: go-build-go-race-pkg-${{ runner.os }}-v1
+          key: go-build-go-race-pkg-${{ runner.os }}-v2-1
           restore-keys: |
-            go-build-go-race-pkg-${{ runner.os }}-
+            go-build-go-race-pkg-${{ runner.os }}-v2-1
+            go-build-go-race-pkg-${{ runner.os }}-v1
+
+      - name: Restore the go-race-pkg-2 build cache
+        id: race-pkg-2-build-cache-restore
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-cache.outputs.buildcache }}
+          key: go-build-go-race-pkg-${{ runner.os }}-v2-2
+          restore-keys: |
+            go-build-go-race-pkg-${{ runner.os }}-v2-2
+            go-build-go-race-pkg-${{ runner.os }}-v1
 
       - name: Run the pkg integration cases under the race detector
         run: make test-integration-race MODULES=./pkg
