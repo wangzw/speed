@@ -15,6 +15,7 @@
 - 把租户标识作为关联字段绑上 logger，使请求路径上的日志按租户归因。
 - 定义取法的接口，使新增一种从请求侧取出租户名的方式经登记接入，并让解析层按配置选定其中一个。
 - 按选定的取法把租户名写进进程内构造的请求，使它经解析层解析为该租户；选定的取法不支持写入时如实报告。
+- 回答一个端点上的请求是否由本模块解析租户，供进程内构造请求的模块决定重放是否写入租户名。
 - 在已认定身份与租户的请求上，判定这个账户是否被准入这个租户，并执行租户对其成员的认证强度要求与冒充的租户范围；这一层是准入层，全文见 [design-tenant-admission](design-tenant-admission.md)。
 - 把调用方本人持有有效成员关系的租户读成一个列表：一条不解析租户的路由，身份取自请求上下文，成员关系读自认证，租户的状态与名称读自名册。
 
@@ -76,7 +77,7 @@
 
 ### 交付的功能
 
-功能标识的元素类型必须是接口，取用写作 `core.Resolve[tenant.Resolution](reg)`、`core.Resolve[tenant.Addresser](reg)` 与 `core.Resolve[tenant.Catalog](reg)`。
+功能标识的元素类型必须是接口，取用写作 `core.Resolve[tenant.Resolution](reg)`、`core.Resolve[tenant.Addresser](reg)`、`core.Resolve[tenant.EndpointTenancy](reg)` 与 `core.Resolve[tenant.Catalog](reg)`。
 
 ```go
 // Resolution 是解析模块交付的功能，同时是取法的登记接口。
@@ -94,6 +95,13 @@ type Addresser interface {
     // Address 按选定的取法把 name 写进 r。取法不支持写入、或 r 上没有容纳它的位置时
     // 返回包装了 ErrNotAddressable 的错误，r 不变。
     Address(r *nethttp.Request, name string) error
+}
+
+// EndpointTenancy 是解析模块交付的功能：回答一个端点上的请求是否由解析层认定租户。
+type EndpointTenancy interface {
+    // ResolvesTenant 报告名为 endpoint 的端点上的请求是否由选定的取法解析租户。
+    // 未经本模块守护的端点返回假。
+    ResolvesTenant(endpoint string) bool
 }
 
 // Catalog 是名册模块交付的功能：名册的读写接口。
@@ -133,7 +141,7 @@ type Catalog interface {
 }
 ```
 
-解析模块与名册模块的交付声明分别写作 `Provides: []core.Provision{{Token: (*Resolution)(nil), Exclusive: true}, {Token: (*Addresser)(nil), Exclusive: true}}` 与 `Provides: []core.Provision{{Token: (*Catalog)(nil), Exclusive: true}}`。`Addresser` 随解析排他：写入要与读取用同一种取法，它只能出自选定取法的那一个解析模块。**这两个模块的排他性不可局部违反**：解析排他，因为两层解析同时在链上时上下文里那个租户由哪一层写的说不清；名册排他，因为两份名册等于两个权威来源（[ADR-tenant-packaging](../../../adr/adr-tenant-packaging.md)）。准入模块的交付声明与排他见 [design-tenant-admission](design-tenant-admission.md)。
+解析模块与名册模块的交付声明分别写作 `Provides: []core.Provision{{Token: (*Resolution)(nil), Exclusive: true}, {Token: (*Addresser)(nil), Exclusive: true}, {Token: (*EndpointTenancy)(nil), Exclusive: true}}` 与 `Provides: []core.Provision{{Token: (*Catalog)(nil), Exclusive: true}}`。`Addresser` 与 `EndpointTenancy` 随解析排他：写入要与读取用同一种取法，一个端点是否解析租户也只由守住它的那一个解析模块回答，它们只能出自选定取法的那一个解析模块；解析模块在 `Init` 按配置点名的端点登记守护清单，之后 `ResolvesTenant` 对清单里的端点返回真。**这两个模块的排他性不可局部违反**：解析排他，因为两层解析同时在链上时上下文里那个租户由哪一层写的说不清；名册排他，因为两份名册等于两个权威来源（[ADR-tenant-packaging](../../../adr/adr-tenant-packaging.md)）。准入模块的交付声明与排他见 [design-tenant-admission](design-tenant-admission.md)。
 
 **解析模块与名册模块的表态只能是 `StateEnabled`，永不 `StateAuto`**（形态与理由见认证网关的那一条，[ADR-authn-packaging](../../../adr/adr-authn-packaging.md)）：排他加 `StateAuto` 正是消解要禁用的那一格。表态不表达跑不跑，被这条命令纳入的模块缺项即启动失败（[ADR-module-enablement](../../../adr/adr-module-enablement.md)）。解析模块在 `Prepare` 里缺端点清单或选定的取法时报故障，启动终止，错误点名缺的是哪一个键；**名册模块没有可缺的输入项**（刷新周期有默认值），配置缺项这一档对它不存在，不想要名册的命令不纳入它。**本人租户读取模块同样表态 `StateEnabled`**：它不交付功能，`StateAuto` 会让它在没有消费者引用时被消解掉，而它存在的意义正是被宿主显式点名；它在 `Prepare` 里缺端点清单时报故障，错误点名 `tenant.self.endpoints`。
 
@@ -232,7 +240,7 @@ type Extractor interface {
 
 **子域名取法把读到的那一段标签转成小写再交出。** 主机名不区分大小写，`ACME.example.com` 与 `acme.example.com` 是同一个主机，必须落到同一个租户上；名册按字节比对名称，两种写法合成一个名字只能在这里做。经子域名取法服务的租户，名称因而登记成小写。请求头与路径段的取值区分大小写，另两种取法原样交出。
 
-**取法可以另实现写入接口，供 `Addresser` 使用。** 进程内构造请求的模块（MCP 模块的重放即是，见 [mcp](../design-mcp.md)）不知道配置选了哪种取法，写入因而归取法自己：
+**取法可以另实现写入接口，供 `Addresser` 使用。** 构造重放的模块（MCP 模块的重放即是，见 [mcp](../design-mcp.md)）不知道配置选了哪种取法，写入因而归取法自己。构造重放的模块是否写入租户名，由 `EndpointTenancy` 回答：目标端点落在解析模块守护清单里的 operation，其重放同样要写入租户名，不限于路径带 `/{tenant}/` 的 `tenants` 作用域 operation。
 
 ```go
 // Placer 是取法可选实现的写入：把名字写进 r，使同一取法的 Extract 读出它。
@@ -501,7 +509,7 @@ func CrossTenant(ctx context.Context) context.Context
 
 ### 对外接口
 
-`Resolution`、`Addresser`、`Catalog`、`Extractor`、`Placer`、`Tenant`、`ID`、`IsIdentifier`、`Status`、`DisabledBy`、`Model` 与 `CrossTenant`、`FromContext` 是本模块与其他模块之间的接口。`WriteGuard`、`WriteOp` 与它的两个取值同样属于对外接口：宿主据它决定哪些租户拒绝停用与删除。`Provisioner` 的签名同样属于对外接口：宿主据它把租户与首任管理员一次建立。`OrganizationWriter` 的签名同样属于对外接口：平台管理面与租户面都经它发起或取消所有者转移请求、删除组织，见 [design-tenant-ownership](design-tenant-ownership.md)。`OwnershipTarget` 的签名同样属于对外接口：目标面经它读取、确认或拒绝自己名下的请求。`TransferRequest`、`TransferStatus` 与 `ErrOwnerNotMember`、`ErrOwnerInactive`、`ErrOwnerChanged`、`ErrNoOwner`、`ErrTransferNotFound`、`ErrTransferNotTarget`、`ErrTransferNotPending`、`ErrTransferExpired`、`ErrTransferAlreadyPending`、`ErrTransferTargetIsOwner` 同样在接口上。`Catalog` 里 `Delete`、`SetStatusByAccount`、`SetOwner`、`SetOwnerIfEmpty` 与 `SetProfile` 的加入、`Status` 多出的取值与 `Tenant` 多出的字段同样在接口上。`Status` 与 `DisabledBy` 的字符串形式（`active`、`disabled`、`deleted` 与 `operator`、`account`）是管理面视图的取值来源，同样在接口上。中间件在链上代表的那个功能标识与描述符里的交付标识同为 `(*Resolution)(nil)`，别的模块据它排序，取值属于对外接口，改动它是破坏性变更。约定里那一列的名字 `tenant_id`、它的非空约束与它在主键里的位置同样属于对外接口：迁移文件由声明方写，改名或改键都是一次全库迁移。准入层的定序锚点 `Admission` 与它交付的守卫见 [design-tenant-admission](design-tenant-admission.md) 的对外接口。
+`Resolution`、`Addresser`、`EndpointTenancy`、`Catalog`、`Extractor`、`Placer`、`Tenant`、`ID`、`IsIdentifier`、`Status`、`DisabledBy`、`Model` 与 `CrossTenant`、`FromContext` 是本模块与其他模块之间的接口。`WriteGuard`、`WriteOp` 与它的两个取值同样属于对外接口：宿主据它决定哪些租户拒绝停用与删除。`Provisioner` 的签名同样属于对外接口：宿主据它把租户与首任管理员一次建立。`OrganizationWriter` 的签名同样属于对外接口：平台管理面与租户面都经它发起或取消所有者转移请求、删除组织，见 [design-tenant-ownership](design-tenant-ownership.md)。`OwnershipTarget` 的签名同样属于对外接口：目标面经它读取、确认或拒绝自己名下的请求。`TransferRequest`、`TransferStatus` 与 `ErrOwnerNotMember`、`ErrOwnerInactive`、`ErrOwnerChanged`、`ErrNoOwner`、`ErrTransferNotFound`、`ErrTransferNotTarget`、`ErrTransferNotPending`、`ErrTransferExpired`、`ErrTransferAlreadyPending`、`ErrTransferTargetIsOwner` 同样在接口上。`Catalog` 里 `Delete`、`SetStatusByAccount`、`SetOwner`、`SetOwnerIfEmpty` 与 `SetProfile` 的加入、`Status` 多出的取值与 `Tenant` 多出的字段同样在接口上。`Status` 与 `DisabledBy` 的字符串形式（`active`、`disabled`、`deleted` 与 `operator`、`account`）是管理面视图的取值来源，同样在接口上。中间件在链上代表的那个功能标识与描述符里的交付标识同为 `(*Resolution)(nil)`，别的模块据它排序，取值属于对外接口，改动它是破坏性变更。约定里那一列的名字 `tenant_id`、它的非空约束与它在主键里的位置同样属于对外接口：迁移文件由声明方写，改名或改键都是一次全库迁移。准入层的定序锚点 `Admission` 与它交付的守卫见 [design-tenant-admission](design-tenant-admission.md) 的对外接口。
 
 **本人租户读取的路由与应答同样在对外接口上**：路径 `GET /api/v1/auth/me/tenants`、应答成员 `tenants`、每项的 `name` 与 `kind`、`kind` 的闭集取值 `business` 与 `personal`、按名称升序与 `[]` 的空结果写法，以及“要求已认证、不要求权限、登记为可冒充且冒充身份的应答收窄到授予租户”；前端与生成的客户端据这些取值分支。`Kind` 与 `KindResolver` 的签名同样在接口上：`tenant.personal` 据它给出种类，改动它改变每一个承载个人租户的装配。配置键 `tenant.self.endpoints` 与它的必填、只收具体端名同样在接口上，改动它们是宿主可见的破坏性变更。
 
@@ -564,6 +572,10 @@ classDiagram
         +Addressable() bool
         +Address(r *nethttp.Request, name string) error
     }
+    class EndpointTenancy {
+        <<interface>>
+        +ResolvesTenant(endpoint string) bool
+    }
     class Placer {
         <<interface>>
         +Place(r *nethttp.Request, name string) error
@@ -601,6 +613,7 @@ classDiagram
     }
     Resolution <|.. resolver : 实现
     Addresser <|.. resolver : 实现
+    EndpointTenancy <|.. resolver : 实现
     Extractor ..> resolver : 按名登记、配置选定一个
     Placer ..> resolver : 选定的取法实现它时用于写入
     resolver --> Catalog : 按名称查
@@ -1007,6 +1020,7 @@ flowchart TD
 | 内建取法 `header`、`subdomain`、`path` | 已实现 | `pkg/tenant/resolve/extract.go` `headerExtractor`、`subdomainExtractor`、`pathExtractor` |
 | 取法的登记接口与冻结 | 已实现 | `pkg/tenant/resolve/resolve.go` `Register`、`open`、`seal` |
 | 写入功能 `Addresser`、取法的写入接口 `Placer`、内建取法的写入与 `ErrNotAddressable` | 已实现 | `pkg/tenant/capabilities.go` `Addresser`、`Placer`；`pkg/tenant/errors.go` `ErrNotAddressable`；`pkg/tenant/resolve/addresser.go` `(*resolver).Addressable`、`(*resolver).Address`；`pkg/tenant/resolve/extract.go` `headerExtractor.Place`、`subdomainExtractor.Place`、`pathExtractor.Place` |
+| 端点租户判定 `EndpointTenancy` | 未实现 | — |
 | 请求期的解析、日志字段绑定与收口 | 已实现 | `pkg/tenant/resolve/resolve.go` `handle`、`admit`、`refuse`、`middlewareFor` |
 | 受约束模型的约定与按来源的识别，内嵌前缀改过的列照样认，填列与核对作用于 GORM 绑到租户列上的字段，取不出一个租户列的模型一律拒绝 | 已实现 | `pkg/tenant/model.go` `Model`；`pkg/tenant/catalog/plugin.go` `conventionFieldOf`、`isConvention`、`embedsConvention`、`unreadConvention`、`taggedEmbedded`、`scopeOf` |
 | 隔离插件的作用点、分档判定与显式租户列的核对，只核对 GORM 写出的字段，拒绝不带租户列的插入行 | 已实现 | `pkg/tenant/catalog/plugin.go` `Initialize`、`scopeRead`、`scopeDelete`、`scopeUpdate`、`applyCondition`、`scopeTerm`、`grouped`、`fillKey`、`inKey`、`fillColumn`、`writeRows`、`insertSelects`、`leftOut`、`otherSpellings`、`insertWrites`、`judgeSpellings`、`writeMap`、`assignedValues`、`destinationValues`、`upsertValues`、`keyReaches`、`keyColumn`、`targetReaches` |
