@@ -1375,7 +1375,7 @@ class LoopingLegTests(unittest.TestCase):
                 for call in workflows:
                     self.assertEqual(call["gomaxprocs"], width, f"{call['args']}: GOMAXPROCS")
 
-    def test_the_frontend_cache_stays_local(self) -> None:
+    def test_the_frontend_cache_follows_web_cache(self) -> None:
         # The stand-in strips `-C <dir>`, so these are the arguments after it.
         lint = [
             "-r", "--workspace-concurrency=4", "--no-sort",
@@ -1384,9 +1384,10 @@ class LoopingLegTests(unittest.TestCase):
         typecheck = [
             "-r", "--workspace-concurrency=4", "--no-sort", "typecheck",
         ]
+        cache_location = str(self.repos / "green" / ".cache" / "eslint") + "/"
         cache_flags = [
             "--cache", "--cache-strategy", "content",
-            "--cache-location", "node_modules/.cache/eslint/",
+            "--cache-location", cache_location,
         ]
         cases = (
             ("CI unset", {}, True),
@@ -1414,11 +1415,19 @@ class LoopingLegTests(unittest.TestCase):
                     )
                     continue
                 calls = self.leg_calls("web-check-static", env_extra=env_extra)
+                lint_args = self.pnpm_call(calls, "lint")["args"]
                 self.assertEqual(
-                    self.pnpm_call(calls, "lint")["args"],
+                    lint_args,
                     lint + cache_flags if cached else lint,
                     f"{label}: the lint command does not match the cache setting",
                 )
+                if cached:
+                    location = lint_args[lint_args.index("--cache-location") + 1]
+                    self.assertNotIn(
+                        "node_modules",
+                        location,
+                        f"{label}: the lint cache sits inside node_modules",
+                    )
                 self.assertEqual(
                     self.pnpm_call(calls, "typecheck")["args"],
                     typecheck + (["--incremental"] if cached else []),

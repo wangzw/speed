@@ -27,7 +27,7 @@ export GATE_TIME_SCALE
 # otherwise; an empty or any other value fails web-check-static.
 WEB_CACHE ?= $(if $(filter-out false,$(CI)),off,on)
 
-WEB_CACHE_LINT_ARGS := $(if $(filter on,$(WEB_CACHE)),--cache --cache-strategy content --cache-location node_modules/.cache/eslint/)
+WEB_CACHE_LINT_ARGS := $(if $(filter on,$(WEB_CACHE)),--cache --cache-strategy content --cache-location $(REPO_ROOT)/.cache/eslint/)
 WEB_CACHE_TYPECHECK_ARGS := $(if $(filter on,$(WEB_CACHE)),--incremental)
 
 # `on` runs the web-browser leg under tools/web_browser_netns.sh, which puts it
@@ -38,8 +38,10 @@ WEB_BROWSER_NETNS ?= off
 
 WEB_BROWSER_NETNS_RUN := $(if $(filter on,$(WEB_BROWSER_NETNS)),$(REPO_ROOT)/tools/web_browser_netns.sh)
 
-# The caches only serve a local rerun in place, and the lint cache is keyed by
-# file content rather than mtime.
+# The caches serve local reruns and the CI web-static-build job, and the lint
+# cache is keyed by file content rather than mtime. Its directory sits at the
+# repository root outside node_modules; ESLint writes one .cache_<hash> file per
+# member working directory, so `pnpm install` cannot remove it.
 # The lint cache covers a local rule only while its implementation lives under
 # web/eslint-rules/ and its options are plain values.
 # A lint rule that becomes type-aware, or reads files besides the one it lints,
