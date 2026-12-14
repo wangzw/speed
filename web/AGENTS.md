@@ -105,9 +105,15 @@ this file adds what is specific to the npm side.
   159 does not restore on Linux.
 - CI runs `pnpm install --frozen-lockfile` from `web/`, then
   lint/typecheck/test/build per package with the root-provided toolchain.
-  The browser tier is a separate job (`.github/workflows/browser.yml`) that
-  runs daily on a schedule and on manual dispatch, because Chromium is not
-  part of the `.mise.toml` toolchain.
+  The `web-static-build` job runs with `WEB_CACHE=on` and restores and
+  saves the ESLint cache under the repository root's `.cache/eslint/`
+  (one `.cache_<hash>` file per member working directory) and the
+  typecheck `tsconfig*.tsbuildinfo` files beside each config, keyed by the
+  lockfile, tsconfigs, ESLint config/rules/scripts and `.mise.toml`; only
+  a manual dispatch on `main` refreshes the cache. The browser tier is a
+  separate job (`.github/workflows/browser.yml`) that runs daily on a
+  schedule and on manual dispatch, because Chromium is not part of the
+  `.mise.toml` toolchain.
 
 ## Cross-package duplication kept in lockstep
 

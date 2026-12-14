@@ -34,6 +34,15 @@ has its own type-check:
 pnpm -C web --filter demo-web run typecheck:e2e
 ```
 
+`typecheck:e2e` runs `tsc -p e2e/tsconfig.json --incremental`, writing
+`e2e/tsconfig.tsbuildinfo`, and the global setup's demo build runs
+`tsc -p tsconfig.json --incremental`, writing `tsconfig.tsbuildinfo` beside
+the demo config; both are git-ignored. `.github/workflows/e2e.yml` restores
+these files before installing dependencies and saves them only when a manual
+dispatch on `main` succeeds, keyed by the lockfile, the demo and e2e
+tsconfigs, `.mise.toml` and the tool versions they pin; scheduled and
+non-`main` dispatches restore only.
+
 The tier is deliberately **not** part of `make check`: it needs the browsers and a
 built backend, and it is slower than the commit gate. `tools/check_e2e_honesty.py`
 (the `repo-check` leg) holds both facts — that `e2e` exists and that `check`

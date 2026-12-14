@@ -60,6 +60,12 @@ the dev server.
 pnpm -C web --filter demo-web run build   # tsc typecheck, then vite build into ../server/dist
 ```
 
+The `build` script runs `tsc -p tsconfig.json --incremental`, writing
+`tsconfig.tsbuildinfo` beside `tsconfig.json` (git-ignored), and the
+`typecheck:e2e` script likewise runs `tsc -p e2e/tsconfig.json --incremental`
+into `e2e/tsconfig.tsbuildinfo`. The `e2e` workflow restores and saves both
+files under a key built from the lockfile, tsconfigs and `.mise.toml`.
+
 The output is one entry document (`index.html`) plus a content-addressed
 `assets/` subtree, written into the Go module beside this directory: the Go
 program embeds `../server/dist`, so **the frontend is built first and the Go

@@ -236,8 +236,13 @@ rather than in the commit gate.
   the dist/ tree plus the docs travel with the package; the negated entry
   keeps the incremental build info out of the tarball (see below).
 - `tsconfig.json` (typecheck) extends `../../tsconfig.base.json` with
-  `noEmit`; a local gate run appends `--incremental`, which writes a
-  `tsconfig*.tsbuildinfo` beside the config, and CI does not append it;
+  `noEmit`; `web-check-static` appends `--incremental` when `WEB_CACHE` is
+  `on` (the local default, and what CI's `web-static-build` job sets),
+  which writes a `tsconfig*.tsbuildinfo` beside the config. The ESLint
+  content cache lives in the repository root's `.cache/eslint/` (one
+  `.cache_<hash>` file per member working directory), and the
+  `web-static-build` job restores and saves that directory and the
+  typecheck buildinfo files;
   `tsconfig.build.json` emits declarations into `dist/` with
   `rootDir: src` so tests and `test-utils/` never leak into the artifact.
   The build program is incremental: `incremental: true` with

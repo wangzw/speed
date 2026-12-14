@@ -161,17 +161,24 @@ vitest process runs every workspace member's suite as a project of
 `GATE_JOBS` cores, so a caller running segments in parallel divides its budget
 between the two.
 
-**Local frontend reruns reuse caches; CI does not.** `WEB_CACHE` (a Make
-variable, read from the same-named environment variable) is `off` when
-`CI` is set to anything but `false` and `on` otherwise; any other value
-fails the leg, and `WEB_CACHE=off` gives a cold run. When it is `on`,
-`web-check-static` runs ESLint with a content-hashed cache under each
-member's `node_modules/.cache/eslint/` and tsc with `--incremental`,
-which writes a `tsconfig*.tsbuildinfo` beside each config. The local
-ESLint plugin's `meta.version` hashes the rule sources and
+**Frontend caches are restored in CI; only a manual `main` dispatch saves
+them.** `WEB_CACHE` (a Make variable, read from the same-named environment
+variable) is `off` when `CI` is set to anything but `false` and `on`
+otherwise; any other value fails the leg, and `WEB_CACHE=off` gives a cold
+run. When it is `on`, `web-check-static` runs ESLint with a content-hashed
+cache in the repository root's `.cache/eslint/` directory (ESLint names one
+`.cache_<hash>` file per member working directory) and tsc with
+`--incremental`, which writes a `tsconfig*.tsbuildinfo` beside each config.
+The local ESLint plugin's `meta.version` hashes the rule sources and
 `web/pnpm-lock.yaml`, so a rule or dependency change invalidates the lint
 cache; the per-file cache stays sound only while no lint rule reads type
-information or another file.
+information or another file. The `web-static-build` job restores the ESLint
+and typecheck caches under keys hashing the lockfile, tsconfigs, ESLint
+config, rules, scripts and `.mise.toml`, and `e2e` restores and saves the
+`typecheck:e2e` and demo build buildinfo under the same rule; in both
+workflows only a `workflow_dispatch` on `main` deletes the old key prefix
+and saves the refreshed cache, while pull-request, merge-group, scheduled
+and off-main runs restore only.
 
 **The browser tier can run off the host's network.** `WEB_BROWSER_NETNS` (a
 Make variable, read from the same-named environment variable) is `off` by

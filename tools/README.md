@@ -97,7 +97,10 @@ test` and `go list`, and to refusing an empty value before go runs. The cases
 for the gate's structure read the `Makefile` rather than drive it: a
 segment dropped from the gate runs nowhere else, so the expectation is
 written out in the test instead of derived from the file. The width cases
-drive the legs under the stand-ins and read what each tool was handed.
+drive the legs under the stand-ins and read what each tool was handed. It
+also holds `WEB_CACHE`'s default and explicit values and its cache flags,
+including the ESLint cache directory outside `node_modules` under the
+repository root's `.cache/eslint/`.
 
 `.github/workflows/ci.yml` triggers on `pull_request`, `merge_group` and
 `workflow_dispatch` only, so checks on `main` run only by manual dispatch; its
@@ -135,6 +138,18 @@ action's Playwright browser selection to the `browsers` input: the default
 `e2e.yml` takes the default, the validation step rejects an empty selection
 and any name outside `chromium`, `webkit` and `firefox`, and both Playwright
 install commands consume the validated list.
+
+`test_web_cache_workflows.py` is likewise no script's suite: it reads
+`.github/workflows/ci.yml`, `.github/workflows/e2e.yml`, the Makefile and the
+demo host's manifest to hold the frontend CI cache policy. The keys hash the
+lockfile, relevant tsconfigs, ESLint config/rules/scripts and `.mise.toml`
+with no commit SHA; restore steps run before install and the paths stay
+outside `node_modules`; each save is preceded by a matching
+`prune_github_caches.py` delete step; saves and deletes run only on a
+successful `workflow_dispatch` on `main` with `actions: write` on the writer
+jobs alone; and the gate commands, widths, job topology and timeouts stay
+unchanged. The demo build and `typecheck:e2e` scripts must pass
+`--incremental`.
 
 `test_coretest_cache_key.py` is likewise no script's suite: it builds a
 scratch module from the copied non-test coretest sources and runs `go test
