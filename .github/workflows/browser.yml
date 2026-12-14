@@ -30,10 +30,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up the toolchain, Chromium and WebKit
+      - name: Set up the toolchain and Chromium
         uses: ./.github/actions/setup
         with:
           playwright: "true"
+          browsers: "chromium"
 
       - name: Run the browser tier
         run: make web-browser

@@ -123,7 +123,12 @@ the workspace's shared lockfile in one pass, with `--child-concurrency` taken
 from `GATE_JOBS` (and `--workspace-concurrency`, which the install ignores on
 a shared lockfile, written alongside it to make the width explicit); the
 setup action fails when the calling workflow omits it, and the scheduled
-workflows that call it declare it at workflow level.
+workflows that call it declare it at workflow level. It also holds the setup
+action's Playwright browser selection to the `browsers` input: the default
+`chromium webkit` installs both, `browser.yml` asks for `chromium` alone,
+`e2e.yml` takes the default, the validation step rejects an empty selection
+and any name outside `chromium`, `webkit` and `firefox`, and both Playwright
+install commands consume the validated list.
 
 `test_coretest_cache_key.py` is likewise no script's suite: it builds a
 scratch module from the copied non-test coretest sources and runs `go test

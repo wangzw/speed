@@ -1,6 +1,6 @@
 
 name: setup
-description: Install the .mise.toml toolchain, or a named subset of it, and optionally the frontend dependencies and Playwright's Chromium and WebKit
+description: Install the .mise.toml toolchain, or a named subset of it, and optionally the frontend dependencies and the selected Playwright browsers (Chromium and WebKit by default)
 
 inputs:
   tools:
@@ -13,7 +13,7 @@ inputs:
     default: ""
   playwright:
     description: >-
-      Install Playwright's Chromium and WebKit with the system libraries they
+      Install the selected Playwright browsers with the system libraries they
       need, after installing the frontend workspace's dependencies from its
       shared lockfile (`pnpm -C web install --frozen-lockfile
       --workspace-concurrency=1 --child-concurrency="${GATE_JOBS}"`): the
@@ -27,6 +27,14 @@ inputs:
       the dependencies for itself.
     required: false
     default: "false"
+  browsers:
+    description: >-
+      The Playwright browsers to install when `playwright` is `"true"`, as a
+      single-line, space-separated list of names from `chromium`, `webkit` and
+      `firefox`. The default installs both Chromium and WebKit; the browser
+      tier drives Chromium only and the end-to-end tier uses the default.
+    required: false
+    default: "chromium webkit"
 
 runs:
   using: composite
@@ -48,12 +56,43 @@ runs:
       shell: bash
       run: pnpm -C web install --frozen-lockfile --workspace-concurrency=1 --child-concurrency="${GATE_JOBS:?the calling workflow must set GATE_JOBS}"
 
-    - name: Install the system libraries Chromium and WebKit need
+    - name: Validate the Playwright browser selection
       if: inputs.playwright == 'true'
       shell: bash
-      run: pnpm -C web exec playwright install-deps chromium webkit
+      env:
+        BROWSERS: ${{ inputs.browsers }}
+      run: |
+        if [[ "${BROWSERS}" == *$'\n'* || "${BROWSERS}" == *$'\r'* ]]; then
+          echo "setup: browsers must be a single line of space-separated names" >&2
+          exit 1
+        fi
+        read -r -a requested <<< "${BROWSERS}"
+        selected=()
+        for browser in "${requested[@]}"; do
+          case "${browser}" in
+            chromium|webkit|firefox) selected+=("${browser}") ;;
+            *)
+              echo "setup: unsupported Playwright browser '${browser}' in browsers; choose from chromium, webkit and firefox" >&2
+              exit 1
+              ;;
+          esac
+        done
+        if [ "${#selected[@]}" -eq 0 ]; then
+          echo "setup: browsers must name at least one of chromium, webkit and firefox" >&2
+          exit 1
+        fi
+        printf 'PLAYWRIGHT_BROWSERS=%s\n' "${selected[*]}" >> "${GITHUB_ENV}"
 
-    - name: Install Chromium and WebKit
+    - name: Install the system libraries the Playwright browsers need
       if: inputs.playwright == 'true'
       shell: bash
-      run: make e2e-install
+      run: |
+        read -r -a browsers <<< "${PLAYWRIGHT_BROWSERS:?the validation step did not set PLAYWRIGHT_BROWSERS}"
+        pnpm -C web exec playwright install-deps "${browsers[@]}"
+
+    - name: Install the Playwright browsers
+      if: inputs.playwright == 'true'
+      shell: bash
+      run: |
+        read -r -a browsers <<< "${PLAYWRIGHT_BROWSERS:?the validation step did not set PLAYWRIGHT_BROWSERS}"
+        pnpm -C web exec playwright install "${browsers[@]}"
