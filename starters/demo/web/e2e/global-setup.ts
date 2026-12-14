@@ -13,6 +13,16 @@ import {
   SERVER_DIR,
   WEB_DIR,
 } from './fixtures/paths'
+import {
+  aggregateFailures,
+  BUILD_MAX_BUFFER_BYTES,
+  BUILD_TIMEOUT_MS,
+  type BuildOutput,
+  type BuildTask,
+  goBuildWidths,
+  scheduleBuilds,
+  successfulStderr,
+} from './fixtures/build-runner'
 import { FRONT_END_BUILD_ARGS } from './fixtures/front-end-build'
 import { GATE_JOBS_ENV, parseGateJobs } from './fixtures/gate-jobs'
 import {
@@ -20,26 +30,13 @@ import {
   removeExpiredRunDirectories,
 } from './fixtures/retention'
 
-const BUILD_TIMEOUT_MS = 10 * 60_000
-
-const WARNING_LINE = /(^|[\s[])(warning|warn)(:|\b)/i
-
-function warningLines(output: string): string[] {
-  return output
-    .split('\n')
-    .map((line) => line.trimEnd())
-    .filter((line) => line !== '' && WARNING_LINE.test(line))
-}
-
-// A successful build still prints standard error, and a warning in either stream fails the run.
-function build(
+function runBuild(
   file: string,
   args: readonly string[],
   cwd: string,
-  what: string,
   env: NodeJS.ProcessEnv = {},
-): Promise<void> {
-  return new Promise((resolve, reject) => {
+): Promise<BuildOutput> {
+  return new Promise((resolve) => {
     execFile(
       file,
       [...args],
@@ -47,39 +44,21 @@ function build(
         cwd,
         env: { ...process.env, ...env },
         timeout: BUILD_TIMEOUT_MS,
-        maxBuffer: 32 * 1024 * 1024,
+        maxBuffer: BUILD_MAX_BUFFER_BYTES,
       },
       (error, stdout, stderr) => {
-        // Standard error is diagnostics even when the command succeeded.
-        if (stderr.trim() !== '') {
-          process.stderr.write(stderr.endsWith('\n') ? stderr : `${stderr}\n`)
-        }
-        if (error !== null) {
-          reject(
-            new Error(
-              `${what} failed: ${error.message}\nstandard output:\n${stdout}\nstandard error:\n${stderr}`,
-            ),
-          )
-          return
-        }
-        const warnings = [...warningLines(stdout), ...warningLines(stderr)]
-        if (warnings.length > 0) {
-          reject(
-            new Error(
-              `${what} reported warning(s); warnings are first-class and fail ` +
-                `the harness until they are fixed:\n${warnings.join('\n')}`,
-            ),
-          )
-          return
-        }
-        resolve()
+        resolve({
+          stdout,
+          stderr,
+          error: error === null ? null : new Error(error.message),
+        })
       },
     )
   })
 }
 
 export default async function globalSetup(): Promise<void> {
-  const width = parseGateJobs(process.env[GATE_JOBS_ENV])
+  const gateJobs = parseGateJobs(process.env[GATE_JOBS_ENV])
 
   const expired = await removeExpiredRunDirectories()
   for (const path of expired) {
@@ -101,40 +80,94 @@ export default async function globalSetup(): Promise<void> {
       .filter((name) => name !== 'placeholder.txt')
       .map((name) => rm(join(bundleDir, name), { recursive: true, force: true })),
   )
-  await build(
-    'pnpm',
-    FRONT_END_BUILD_ARGS,
-    REPO_ROOT,
-    'building the demo front end',
-    { DEMO_WEB_OUT_DIR: join(SERVER_DIR, 'dist-e2e') },
-  )
 
+  const widths = goBuildWidths(gateJobs)
   const binary = join(HARNESS_DIR, BINARY_NAME)
-  await build(
-    'go',
-    ['-C', SERVER_DIR, 'build', `-p=${width}`, '-tags', 'e2e', '-o', binary, '.'],
-    REPO_ROOT,
-    'building the e2e binary',
-    { GOMAXPROCS: String(width) },
-  )
-
   const samlSigner = join(HARNESS_DIR, SAML_SIGNER_NAME)
-  await build(
-    'go',
-    ['-C', SERVER_DIR, 'build', `-p=${width}`, '-o', samlSigner, './e2e/samlsign'],
-    REPO_ROOT,
-    'building the SAML signing helper',
-    { GOMAXPROCS: String(width) },
-  )
-
   const factorSeed = join(HARNESS_DIR, FACTOR_SEED_NAME)
-  await build(
-    'go',
-    ['-C', SERVER_DIR, 'build', `-p=${width}`, '-o', factorSeed, './e2e/factorseed'],
-    REPO_ROOT,
-    'building the factor seeding helper',
-    { GOMAXPROCS: String(width) },
-  )
+  const tasks: BuildTask[] = [
+    {
+      id: 'front-end',
+      what: 'building the demo front end',
+      run: () =>
+        runBuild('pnpm', FRONT_END_BUILD_ARGS, REPO_ROOT, {
+          DEMO_WEB_OUT_DIR: bundleDir,
+        }),
+    },
+    {
+      id: 'e2e-binary',
+      what: 'building the e2e binary',
+      dependsOn: ['front-end'],
+      goWidth: widths.e2eBinary,
+      run: () =>
+        runBuild(
+          'go',
+          [
+            '-C',
+            SERVER_DIR,
+            'build',
+            `-p=${widths.e2eBinary}`,
+            '-tags',
+            'e2e',
+            '-o',
+            binary,
+            '.',
+          ],
+          REPO_ROOT,
+          { GOMAXPROCS: String(widths.e2eBinary) },
+        ),
+    },
+    {
+      id: 'saml-signer',
+      what: 'building the SAML signing helper',
+      goWidth: widths.helper,
+      run: () =>
+        runBuild(
+          'go',
+          [
+            '-C',
+            SERVER_DIR,
+            'build',
+            `-p=${widths.helper}`,
+            '-o',
+            samlSigner,
+            './e2e/samlsign',
+          ],
+          REPO_ROOT,
+          { GOMAXPROCS: String(widths.helper) },
+        ),
+    },
+    {
+      id: 'factor-seed',
+      what: 'building the factor seeding helper',
+      goWidth: widths.helper,
+      run: () =>
+        runBuild(
+          'go',
+          [
+            '-C',
+            SERVER_DIR,
+            'build',
+            `-p=${widths.helper}`,
+            '-o',
+            factorSeed,
+            './e2e/factorseed',
+          ],
+          REPO_ROOT,
+          { GOMAXPROCS: String(widths.helper) },
+        ),
+    },
+  ]
+
+  const results = await scheduleBuilds(tasks, gateJobs)
+  const standardError = successfulStderr(results)
+  if (standardError !== '') {
+    process.stderr.write(standardError)
+  }
+  const failure = aggregateFailures(results)
+  if (failure !== null) {
+    throw failure
+  }
 
   const manifest = {
     binary,

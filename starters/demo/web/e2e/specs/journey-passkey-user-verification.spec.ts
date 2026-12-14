@@ -91,29 +91,38 @@ function passkeyFailure(page: Page): Locator {
   })
 }
 
-let lastCodeStep = -1
+interface TotpWindowTracker {
+  lastCodeStep: number
+}
 
-test.beforeEach(() => {
-  lastCodeStep = -1
-})
+function newTotpWindowTracker(): TotpWindowTracker {
+  return { lastCodeStep: -1 }
+}
 
 // A code for the next window this spec has not used; a code accepted once is refused in the same window.
-async function nextTotpCode(secret: string): Promise<string> {
+async function nextTotpCode(
+  tracker: TotpWindowTracker,
+  secret: string,
+): Promise<string> {
   const stepMs = 30_000
   let step = Math.floor(Date.now() / stepMs)
-  if (step <= lastCodeStep) {
-    const resumeAt = (lastCodeStep + 1) * stepMs + 500
+  if (step <= tracker.lastCodeStep) {
+    const resumeAt = (tracker.lastCodeStep + 1) * stepMs + 500
     const wait = resumeAt - Date.now()
     if (wait > 0) {
       await new Promise<void>((resolve) => setTimeout(resolve, wait))
     }
     step = Math.floor(Date.now() / stepMs)
   }
-  lastCodeStep = step
+  tracker.lastCodeStep = step
   return totpCode(secret, new Date(step * stepMs))
 }
 
-async function completeTotpFactor(page: Page, secret: string): Promise<void> {
+async function completeTotpFactor(
+  page: Page,
+  tracker: TotpWindowTracker,
+  secret: string,
+): Promise<void> {
   const panel = page.getByRole('tabpanel', {
     name: copy('authUi', 'passwordSignIn.title'),
     exact: true,
@@ -130,7 +139,7 @@ async function completeTotpFactor(page: Page, secret: string): Promise<void> {
     exact: true,
   })
   await expect(codeField).toBeVisible()
-  await codeField.fill(await nextTotpCode(secret))
+  await codeField.fill(await nextTotpCode(tracker, secret))
   await panel
     .getByRole('button', {
       name: copy('authUi', 'signInFlow.submit'),
@@ -153,7 +162,10 @@ async function revealedTotpSecret(mfa: Locator): Promise<string> {
   return (await secret.innerText()).replace(/\s+/gu, '')
 }
 
-async function enrolTotp(page: Page): Promise<string> {
+async function enrolTotp(
+  page: Page,
+  tracker: TotpWindowTracker,
+): Promise<string> {
   const mfa = mfaSection(page)
   await addFactorAction(page, 'totp').click()
   await expect(
@@ -176,7 +188,7 @@ async function enrolTotp(page: Page): Promise<string> {
     exact: true,
   })
   await expect(codeField).toBeVisible()
-  await codeField.fill(await nextTotpCode(secret))
+  await codeField.fill(await nextTotpCode(tracker, secret))
   await mfa
     .getByRole('button', {
       name: copy('accountUi', 'mfa.enroll.confirmLabel'),
@@ -256,6 +268,7 @@ test('passkey-user-verification: a user-verifying passkey signs in without a sec
   const accounts: Accounts = demo.accounts
   const account = accounts.unique('passkey-uv')
   const passkeyOnly = accounts.unique('passkey-only')
+  const totpWindow = newTotpWindowTracker()
   let authenticator: VirtualAuthenticator | undefined
   let otherContext: BrowserContext | undefined
   let otherAuthenticator: VirtualAuthenticator | undefined
@@ -272,7 +285,7 @@ test('passkey-user-verification: a user-verifying passkey signs in without a sec
     await test.step('step 1: the account enrols the authenticator app as its second factor', async () => {
       await selectAccountSection(page, 'security')
       await expandAccountRows(page)
-      secret = await enrolTotp(page)
+      secret = await enrolTotp(page, totpWindow)
       await expect(
         mfaGroup(page, 'totp').getByRole('listitem'),
       ).toHaveCount(1)
@@ -284,7 +297,7 @@ test('passkey-user-verification: a user-verifying passkey signs in without a sec
         identifier: account.username,
         password: account.password,
       })
-      await completeTotpFactor(page, secret)
+      await completeTotpFactor(page, totpWindow, secret)
       await openAccountSection(page, 'security')
       await expandAccountRows(page)
     })

@@ -10,7 +10,7 @@ export default defineConfig({
   expect: {
     timeout: scaledTimeout(30_000),
   },
-  fullyParallel: false,
+  fullyParallel: true,
   outputDir: `${ARTIFACT_ROOT}/artifacts`,
   reporter: [
     ['list'],

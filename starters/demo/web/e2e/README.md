@@ -22,9 +22,10 @@ GATE_JOBS=8 pnpm -C web --filter demo-web exec playwright test \
   --config e2e/playwright.config.ts -g first-registration
 ```
 
-The global setup hands `GATE_JOBS` to its three Go builds as `-p` and
-`GOMAXPROCS`, so it must be set: a run without it fails rather than choosing a
-width of its own. `make e2e` passes it from the gate's CPU budget.
+The global setup hands `GATE_JOBS` to its Go builds as `-p` and `GOMAXPROCS`,
+splitting the budget across the builds that run together so their combined
+width never exceeds it; it must be set, and a run without it fails rather than
+choosing a width of its own. `make e2e` passes it from the gate's CPU budget.
 
 The Playwright runner transpiles TypeScript but does not check it, so the tier
 has its own type-check:
@@ -62,13 +63,19 @@ keeps. One project is run on its own with `--project webkit`.
   there: the harness passes the directory's absolute path, and a person
   reproducing the command by hand writes the web-root-relative
   `../server/dist-e2e`, because vite resolves a relative `outDir` against the
-  web package. It then builds three Go targets. The e2e binary:
-  `go -C starters/demo/server build -tags e2e -p=$GATE_JOBS -o
+  web package. It then builds three Go targets concurrently where their inputs
+  allow. The e2e binary:
+  `go -C starters/demo/server build -tags e2e -p=<width> -o
   <root>/harness/demo-e2e .`; the SAML signing helper:
-  `go -C starters/demo/server build -p=$GATE_JOBS -o
+  `go -C starters/demo/server build -p=1 -o
   <root>/harness/saml-signer ./e2e/samlsign`; and the factor seeding helper:
-  `go -C starters/demo/server build -p=$GATE_JOBS -o
-  <root>/harness/factorseed ./e2e/factorseed`. The `e2e` tag changes only the
+  `go -C starters/demo/server build -p=1 -o
+  <root>/harness/factorseed ./e2e/factorseed`. The front end, SAML helper and
+  factor seeding helper start together when `GATE_JOBS >= 2`; with `GATE_JOBS=1`
+  the second Go helper queues behind the first. The e2e binary starts only after
+  the front end completes, with width `max(1, GATE_JOBS - 2)`, and each Go build
+  receives its width as both `-p` and `GOMAXPROCS`. A Go build is admitted only
+  while the active Go widths sum to `GATE_JOBS` or less. The `e2e` tag changes only the
   embedded front-end bundle; the capability roster is the default one, and
   run-time configuration decides which capabilities start. The deployment
   journey runs the same e2e binary over its rendered template. All three go
@@ -76,11 +83,24 @@ keeps. One project is run on its own with `--project webkit`.
   came from. The bundle stays in `starters/demo/server/dist-e2e`, outside the
   tree `make dev` builds into, so the run never touches
   `starters/demo/server/dist`. Every per-test server starts its binary from
-  that build; a failed build fails the run with the command's whole output. A successful build still prints its
-  standard error, and a warning in either stream fails the run: the harness
-  does not swallow a bundler or compiler warning.
-- **One server per spec** (`fixtures/server.ts`). The server fixture creates a
-  temporary directory, seeds the database with the binary, then asks the
+  that build; a failed build fails the run with the command's whole output. All
+  started builds are allowed to settle; a build whose prerequisite failed is
+  not started, and failures and warnings are listed in fixed order (front end,
+  e2e binary, SAML helper, factor seeding helper): a command failure carries
+  the command's whole output, while a warning failure lists the warning lines
+  it found. A successful build still prints its standard error, in that same
+  fixed order, and a warning in either stream fails the run: the harness does
+  not swallow a bundler or compiler warning.
+- **Cases within a spec run in parallel** (`playwright.config.ts` sets
+  `fullyParallel: true`). Every case owns its server, temporary directory,
+  sqlite file and loopback ports, so cases from one spec file can run on
+  separate workers while the worker count stays `GATE_JOBS` from `make e2e`.
+  No module-level mutable state may cross cases: a per-case tracker lives
+  inside the case (or is reset in `beforeEach`). A spec that needs declaration
+  order keeps only that file or describe serial with the reason stated in a
+  comment; none does today.
+- **One server per case** (`fixtures/server.ts`). Each case's server fixture
+  creates a temporary directory, seeds the database with the binary, then asks the
   kernel for free loopback ports and copies the e2e assembly's own
   `server/e2e/config.yaml`, substituting every value that names a shared resource
   (both listener addresses, the sqlite DSN, the token signing key, the

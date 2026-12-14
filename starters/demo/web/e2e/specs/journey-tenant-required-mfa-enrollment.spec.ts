@@ -16,8 +16,6 @@ const TENANT = e2eMember.tenant
 
 const STEP_MS = 30_000
 
-let lastCodeStep = -1
-
 test.use({ seedMember: true, tenantRequireMFA: true })
 
 function passwordPanel(page: Page): Locator {
@@ -27,18 +25,29 @@ function passwordPanel(page: Page): Locator {
   })
 }
 
+interface TotpWindowTracker {
+  lastCodeStep: number
+}
+
+function newTotpWindowTracker(): TotpWindowTracker {
+  return { lastCodeStep: -1 }
+}
+
 // A code for the next window this spec has not used: a code accepted once is refused in the same window.
-async function nextCode(secret: string): Promise<string> {
+async function nextCode(
+  tracker: TotpWindowTracker,
+  secret: string,
+): Promise<string> {
   let step = Math.floor(Date.now() / STEP_MS)
-  if (step <= lastCodeStep) {
-    const resumeAt = (lastCodeStep + 1) * STEP_MS + 500
+  if (step <= tracker.lastCodeStep) {
+    const resumeAt = (tracker.lastCodeStep + 1) * STEP_MS + 500
     const wait = resumeAt - Date.now()
     if (wait > 0) {
       await new Promise<void>((resolve) => setTimeout(resolve, wait))
     }
     step = Math.floor(Date.now() / STEP_MS)
   }
-  lastCodeStep = step
+  tracker.lastCodeStep = step
   return totpCode(secret, new Date(step * STEP_MS))
 }
 
@@ -61,6 +70,7 @@ test('tenant-required-mfa-enrollment: a required factor is enrolled, the passwor
   test.setTimeout(scaledTimeout(180_000))
   const { page, server, accounts } = demo
   const panel = passwordPanel(page)
+  const codeWindow = newTotpWindowTracker()
 
   await test.step('the member signs in with the password and the flow stops at a required registration', async () => {
     await accounts.signIn({
@@ -117,7 +127,7 @@ test('tenant-required-mfa-enrollment: a required factor is enrolled, the passwor
         name: copy('authUi', 'signInFlow.codeLabel'),
         exact: true,
       })
-      .fill(await nextCode(secret))
+      .fill(await nextCode(codeWindow, secret))
     await panel
       .getByRole('button', {
         name: copy('authUi', 'signInFlow.submit'),
@@ -160,7 +170,7 @@ test('tenant-required-mfa-enrollment: a required factor is enrolled, the passwor
       exact: true,
     })
     await expect(code).toBeVisible()
-    await code.fill(await nextCode(secret))
+    await code.fill(await nextCode(codeWindow, secret))
     await panel
       .getByRole('button', {
         name: copy('authUi', 'signInFlow.submit'),

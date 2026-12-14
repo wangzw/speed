@@ -166,30 +166,38 @@ function signInButton(page: Page): Locator {
   })
 }
 
+interface TotpWindowTracker {
+  lastCodeStep: number
+}
+
+function newTotpWindowTracker(): TotpWindowTracker {
+  return { lastCodeStep: -1 }
+}
+
 // TOTP codes are single use per thirty-second window, and a window is shorter than some of these steps; track the window last used and wait for the next before presenting another.
-let lastCodeStep = -1
-
-// The tracker belongs to one test's run; a repeat must not inherit an earlier window.
-test.beforeEach(() => {
-  lastCodeStep = -1
-})
-
-async function nextTotpCode(secret: string): Promise<string> {
+async function nextTotpCode(
+  tracker: TotpWindowTracker,
+  secret: string,
+): Promise<string> {
   const stepMs = 30_000
   let step = Math.floor(Date.now() / stepMs)
-  if (step <= lastCodeStep) {
-    const resumeAt = (lastCodeStep + 1) * stepMs + 500
+  if (step <= tracker.lastCodeStep) {
+    const resumeAt = (tracker.lastCodeStep + 1) * stepMs + 500
     const wait = resumeAt - Date.now()
     if (wait > 0) {
       await new Promise<void>((resolve) => setTimeout(resolve, wait))
     }
     step = Math.floor(Date.now() / stepMs)
   }
-  lastCodeStep = step
+  tracker.lastCodeStep = step
   return totpCode(secret, new Date(step * stepMs))
 }
 
-async function completeTotpFactor(page: Page, secret: string): Promise<void> {
+async function completeTotpFactor(
+  page: Page,
+  tracker: TotpWindowTracker,
+  secret: string,
+): Promise<void> {
   const panel = page.getByRole('tabpanel', {
     name: copy('authUi', 'passwordSignIn.title'),
     exact: true,
@@ -206,7 +214,7 @@ async function completeTotpFactor(page: Page, secret: string): Promise<void> {
     exact: true,
   })
   await expect(codeField).toBeVisible()
-  await codeField.fill(await nextTotpCode(secret))
+  await codeField.fill(await nextTotpCode(tracker, secret))
   await panel
     .getByRole('button', {
       name: copy('authUi', 'signInFlow.submit'),
@@ -254,6 +262,7 @@ test('account-security-hardening: an account enrols two factors, ends another de
   const { page, server } = demo
   const accounts: Accounts = demo.accounts
   const account = accounts.unique('security')
+  const totpWindow = newTotpWindowTracker()
   let secret = ''
   let deviceBContext: BrowserContext | undefined
   let oldPasswordContext: BrowserContext | undefined
@@ -363,7 +372,7 @@ test('account-security-hardening: an account enrols two factors, ends another de
         exact: true,
       })
       await expect(codeField).toBeVisible()
-      await codeField.fill(await nextTotpCode(secret))
+      await codeField.fill(await nextTotpCode(totpWindow, secret))
       await mfa
         .getByRole('button', {
           name: copy('accountUi', 'mfa.enroll.confirmLabel'),
@@ -409,7 +418,7 @@ test('account-security-hardening: an account enrols two factors, ends another de
         }),
       ).toBeVisible()
       await expect(homeHeading(page)).toHaveCount(0)
-      await completeTotpFactor(page, secret)
+      await completeTotpFactor(page, totpWindow, secret)
     })
 
     await test.step('step 4b: cancelling an enrollment wizard leaves the factor list as it was', async () => {
@@ -557,7 +566,7 @@ test('account-security-hardening: an account enrols two factors, ends another de
         identifier: account.username,
         password: account.password,
       })
-      await completeTotpFactor(page, secret)
+      await completeTotpFactor(page, totpWindow, secret)
       step6AuthenticatedAt = Date.now()
     })
 
@@ -615,7 +624,7 @@ test('account-security-hardening: an account enrols two factors, ends another de
         identifier: account.username,
         password: account.password,
       })
-      await completeTotpFactor(deviceBPage, secret)
+      await completeTotpFactor(deviceBPage, totpWindow, secret)
       await expect(paneHeading(page, 'security')).toBeVisible()
     })
 
@@ -746,7 +755,7 @@ test('account-security-hardening: an account enrols two factors, ends another de
         identifier: account.username,
         password: NEW_PASSWORD,
       })
-      await completeTotpFactor(deviceBPage, secret)
+      await completeTotpFactor(deviceBPage, totpWindow, secret)
 
       await openAccountSection(page, 'sessions')
       const sessions = sessionsSection(page)
