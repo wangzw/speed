@@ -66,12 +66,12 @@ jobs:
             echo "::error::could not list the check workflow runs for ${COMMIT} through the Actions API"
             exit 1
           fi
-          succeeded="$(printf '%s' "${response}" | jq '[.workflow_runs[] | select(.head_branch == "main" and (.event == "push" or .event == "workflow_dispatch") and .conclusion == "success")] | length')"
+          succeeded="$(printf '%s' "${response}" | jq '[.workflow_runs[] | select(.head_branch == "main" and .event == "workflow_dispatch" and .conclusion == "success")] | length')"
           if [ "${succeeded}" -gt 0 ]; then
             exit 0
           fi
           runs="$(printf '%s' "${response}" | jq -r '.workflow_runs | if length == 0 then "none" else map("\(.conclusion // .status) (\(.event) on \(.head_branch // "no branch"))") | join(", ") end')"
-          echo "::error::deploy requires a successful check run for ${COMMIT} from a push or a dispatch on main: its check workflow runs are ${runs}; dispatch the check workflow on main for that commit (or re-run its push run), and deploy again after it passes"
+          echo "::error::deploy requires a successful check run for ${COMMIT} from a dispatch on main: its check workflow runs are ${runs}; dispatch the check workflow on main for that commit, and deploy again after it passes"
           exit 1
 
   deploy:

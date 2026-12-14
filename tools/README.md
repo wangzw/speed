@@ -96,6 +96,13 @@ segment dropped from the gate runs nowhere else, so the expectation is
 written out in the test instead of derived from the file. The width cases
 drive the legs under the stand-ins and read what each tool was handed.
 
+`.github/workflows/ci.yml` triggers on `pull_request`, `merge_group` and
+`workflow_dispatch` only, so checks on `main` run only by manual dispatch; its
+Go cache trim and save steps fire only for a `workflow_dispatch` on `main`, and
+pull-request, merge-group and off-main runs restore only. The deploy workflow
+accepts a successful `check` run only from a `workflow_dispatch` on `main` on
+the tip of `main`.
+
 `test_deploy_workflow.py` is likewise no script's suite: it holds
 `.github/workflows/deploy.yml` to running only on a manual dispatch, to failing
 a dispatch outside `main` (it runs the `refuse` job's script and requires a
@@ -103,9 +110,9 @@ non-zero exit and an error naming the ref), to keeping `decide` on `main`, and
 to refusing a commit whose `check` did not succeed (it runs the gate
 against a stubbed Actions API with failed, cancelled, queued or in-progress,
 empty and successful run sets, and with a failing query), to counting a
-successful push run or a run dispatched on `main` and to refusing a
-pull-request run or a run on another branch, to granting `actions: read` to
-`decide` alone, to the gate
+successful run dispatched on `main` and to refusing a push run, a pull-request
+run or a run on another branch, to granting `actions: read` to `decide` alone,
+to the gate
 step carrying no `continue-on-error` and only the tip guard that lets it run,
 and to installing go alone through the setup action's `tools` input.
 

@@ -2,8 +2,6 @@
 name: check
 
 on:
-  push:
-    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
@@ -12,9 +10,10 @@ on:
 permissions:
   contents: read
 
-# Do not cancel a run on main: a cancelled push run leaves its commit without a
-# verdict. The group also keys on the event and the PR number or ref, so a run
-# dispatched by hand does not replace a push run.
+# Do not cancel a run on main: a cancelled dispatch run leaves its commit
+# without a verdict. The group keys on the event and the PR number or ref, so a
+# run dispatched on main never shares a group with a pull-request or merge-group
+# run.
 concurrency:
   group: check-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -111,7 +110,7 @@ jobs:
         run: make build test
 
       - name: Trim the Go build cache to this run's entries
-        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache-restore.outcome == 'success' && steps.go-cache-restore.outputs.cache-hit != 'true'
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.go-cache-restore.outcome == 'success' && steps.go-cache-restore.outputs.cache-hit != 'true'
         env:
           STARTED: ${{ steps.go-cache.outputs.started }}
           GOCACHE_DIR: ${{ steps.go-cache.outputs.buildcache }}
@@ -122,7 +121,7 @@ jobs:
           du -sh "${GOCACHE_DIR}" "${GOMODCACHE_DIR}"
 
       - name: Save the Go caches
-        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache-restore.outcome == 'success' && steps.go-cache-restore.outputs.cache-hit != 'true'
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.go-cache-restore.outcome == 'success' && steps.go-cache-restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -172,7 +171,7 @@ jobs:
         run: make test-race MODULES=./pkg
 
       - name: Trim the Go build cache to this run's entries
-        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache-restore.outcome == 'success' && steps.go-cache-restore.outputs.cache-hit != 'true'
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.go-cache-restore.outcome == 'success' && steps.go-cache-restore.outputs.cache-hit != 'true'
         env:
           STARTED: ${{ steps.go-cache.outputs.started }}
           GOCACHE_DIR: ${{ steps.go-cache.outputs.buildcache }}
@@ -183,7 +182,7 @@ jobs:
           du -sh "${GOCACHE_DIR}" "${GOMODCACHE_DIR}"
 
       - name: Save the pkg race build outputs
-        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache-restore.outcome == 'success' && steps.go-cache-restore.outputs.cache-hit != 'true'
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.go-cache-restore.outcome == 'success' && steps.go-cache-restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -230,7 +229,7 @@ jobs:
         run: make test-race MODULES=./starters/demo/server
 
       - name: Trim the Go build cache to this run's entries
-        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache-restore.outcome == 'success' && steps.go-cache-restore.outputs.cache-hit != 'true'
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.go-cache-restore.outcome == 'success' && steps.go-cache-restore.outputs.cache-hit != 'true'
         env:
           STARTED: ${{ steps.go-cache.outputs.started }}
           GOCACHE_DIR: ${{ steps.go-cache.outputs.buildcache }}
@@ -241,7 +240,7 @@ jobs:
           du -sh "${GOCACHE_DIR}" "${GOMODCACHE_DIR}"
 
       - name: Save the demo server race build outputs
-        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache-restore.outcome == 'success' && steps.go-cache-restore.outputs.cache-hit != 'true'
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.go-cache-restore.outcome == 'success' && steps.go-cache-restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |

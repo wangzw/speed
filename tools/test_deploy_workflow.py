@@ -191,8 +191,8 @@ class TestTheDeployRefusesAnUncheckedCommit(unittest.TestCase):
         for job in ("refuse", "deploy"):
             self.assertNotIn("actions: read", job_block(self.text, job))
 
-    def test_the_gate_reads_push_and_dispatched_runs_on_main(self) -> None:
-        """Test that the gate reads push and dispatched runs on main."""
+    def test_the_gate_reads_dispatched_runs_on_main(self) -> None:
+        """Test that the gate reads dispatched runs on main."""
         script = run_script_of_step(
             step_block(self.decide, "Refuse a commit whose check did not succeed")
         )
@@ -201,8 +201,11 @@ class TestTheDeployRefusesAnUncheckedCommit(unittest.TestCase):
         )
         self.assertNotIn("event=push", script)
         self.assertIn(
-            '(.event == "push" or .event == "workflow_dispatch")', script
+            '.head_branch == "main" and .event == "workflow_dispatch" '
+            'and .conclusion == "success"',
+            script,
         )
+        self.assertNotIn('.event == "push"', script)
         self.assertIn('.head_branch == "main"', script)
         self.assertIn("Authorization: Bearer ${GITHUB_TOKEN}", script)
         self.assertIn("GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}", self.decide)
@@ -211,8 +214,8 @@ class TestTheDeployRefusesAnUncheckedCommit(unittest.TestCase):
         """Test that a successful check lets the run through."""
         result = self.run_gate(
             '{"workflow_runs":['
-            '{"event":"push","head_branch":"main","conclusion":"failure"},'
-            '{"event":"push","head_branch":"main","conclusion":"success"}]}'
+            '{"event":"workflow_dispatch","head_branch":"main","conclusion":"failure"},'
+            '{"event":"workflow_dispatch","head_branch":"main","conclusion":"success"}]}'
         )
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
@@ -224,6 +227,20 @@ class TestTheDeployRefusesAnUncheckedCommit(unittest.TestCase):
         )
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
+    def test_a_push_run_does_not_count(self) -> None:
+        """Test that a push run does not count."""
+        result = self.run_gate(
+            '{"workflow_runs":[{"event":"push",'
+            '"head_branch":"main","conclusion":"success"}]}'
+        )
+        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn(
+            "::error::deploy requires a successful check run for 0123456789abcdef "
+            "from a dispatch on main: its check workflow runs are "
+            "success (push on main);",
+            result.stdout,
+        )
+
     def test_a_pull_request_run_does_not_count(self) -> None:
         """Test that a pull request run does not count."""
         result = self.run_gate(
@@ -233,7 +250,7 @@ class TestTheDeployRefusesAnUncheckedCommit(unittest.TestCase):
         self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn(
             "::error::deploy requires a successful check run for 0123456789abcdef "
-            "from a push or a dispatch on main: its check workflow runs are "
+            "from a dispatch on main: its check workflow runs are "
             "success (pull_request on main);",
             result.stdout,
         )
@@ -248,7 +265,7 @@ class TestTheDeployRefusesAnUncheckedCommit(unittest.TestCase):
         self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn(
             "::error::deploy requires a successful check run for 0123456789abcdef "
-            "from a push or a dispatch on main: its check workflow runs are "
+            "from a dispatch on main: its check workflow runs are "
             "success (workflow_dispatch on feature);",
             result.stdout,
         )
@@ -257,15 +274,15 @@ class TestTheDeployRefusesAnUncheckedCommit(unittest.TestCase):
         """Test that a failed check refuses the run."""
         result = self.run_gate(
             '{"workflow_runs":['
-            '{"event":"push","head_branch":"main","conclusion":"failure"},'
-            '{"event":"push","head_branch":"main","conclusion":null,"status":"in_progress"}]}'
+            '{"event":"workflow_dispatch","head_branch":"main","conclusion":"failure"},'
+            '{"event":"workflow_dispatch","head_branch":"main","conclusion":null,"status":"in_progress"}]}'
         )
         self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn(
             "::error::deploy requires a successful check run for 0123456789abcdef "
-            "from a push or a dispatch on main: "
+            "from a dispatch on main: "
             "its check workflow runs are "
-            "failure (push on main), in_progress (push on main);",
+            "failure (workflow_dispatch on main), in_progress (workflow_dispatch on main);",
             result.stdout,
         )
 
@@ -275,7 +292,7 @@ class TestTheDeployRefusesAnUncheckedCommit(unittest.TestCase):
         self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn(
             "::error::deploy requires a successful check run for 0123456789abcdef "
-            "from a push or a dispatch on main: "
+            "from a dispatch on main: "
             "its check workflow runs are none;",
             result.stdout,
         )
@@ -283,13 +300,13 @@ class TestTheDeployRefusesAnUncheckedCommit(unittest.TestCase):
     def test_only_cancelled_runs_refuse_the_run(self) -> None:
         """Test that only cancelled runs refuse the run."""
         result = self.run_gate(
-            '{"workflow_runs":[{"event":"push","head_branch":"main","conclusion":"cancelled"}]}'
+            '{"workflow_runs":[{"event":"workflow_dispatch","head_branch":"main","conclusion":"cancelled"}]}'
         )
         self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn(
             "::error::deploy requires a successful check run for 0123456789abcdef "
-            "from a push or a dispatch on main: "
-            "its check workflow runs are cancelled (push on main);",
+            "from a dispatch on main: "
+            "its check workflow runs are cancelled (workflow_dispatch on main);",
             result.stdout,
         )
 
@@ -297,15 +314,15 @@ class TestTheDeployRefusesAnUncheckedCommit(unittest.TestCase):
         """Test that only queued or in progress runs refuse the run."""
         result = self.run_gate(
             '{"workflow_runs":['
-            '{"event":"push","head_branch":"main","conclusion":null,"status":"queued"},'
-            '{"event":"push","head_branch":"main","conclusion":null,"status":"in_progress"}]}'
+            '{"event":"workflow_dispatch","head_branch":"main","conclusion":null,"status":"queued"},'
+            '{"event":"workflow_dispatch","head_branch":"main","conclusion":null,"status":"in_progress"}]}'
         )
         self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn(
             "::error::deploy requires a successful check run for 0123456789abcdef "
-            "from a push or a dispatch on main: "
+            "from a dispatch on main: "
             "its check workflow runs are "
-            "queued (push on main), in_progress (push on main);",
+            "queued (workflow_dispatch on main), in_progress (workflow_dispatch on main);",
             result.stdout,
         )
 
