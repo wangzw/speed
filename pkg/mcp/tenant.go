@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	nethttp "net/http"
 	"net/url"
 	"slices"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/core"
+	"github.com/vislake/speed/pkg/mcp/manifest"
 	"github.com/vislake/speed/pkg/tenant"
 )
 
@@ -108,88 +110,90 @@ func tenantedTools(reg *core.Registry) (tenant.Addresser, string, error) {
 	return addresser, "", nil
 }
 
-// dropTenantedTools removes the tenant-addressed tools from every server and
-// writes one warning naming them, sorted.
-func dropTenantedTools(servers map[string]*server, logger *slog.Logger, reason string) {
-	dropped := dropTools(servers, func(t *tool) (string, bool) {
-		if t.tenanted {
-			return reason, true
-		}
-		return "", false
-	})
-	if len(dropped) == 0 {
-		return
-	}
-	slices.Sort(dropped)
-	logger.Warn("mcp: tenanted tools are not offered", "tools", dropped, "reason", reason)
-}
-
-// dropPathUnaddressableTenantedTools removes every tenant-addressed tool whose
-// replay path the addresser cannot carry the tenant name in. With the path
-// extraction, a tool whose path names no tenant segment would have another
-// segment rewritten, so it is not offered.
-func dropPathUnaddressableTenantedTools(servers map[string]*server, logger *slog.Logger,
-	addresser tenant.Addresser,
-) {
-	reasons := make(map[string][]string)
-	dropTools(servers, func(t *tool) (string, bool) {
-		if !t.tenanted || addresser == nil {
-			return "", false
-		}
-		reason := pathAddressingReason(addresser, t)
-		if reason == "" {
-			return "", false
-		}
-		reasons[reason] = append(reasons[reason], t.def.Name)
-		return reason, true
-	})
-	grouped := make([]string, 0, len(reasons))
-	for reason := range reasons {
-		grouped = append(grouped, reason)
-	}
-	slices.Sort(grouped)
-	for _, reason := range grouped {
-		names := reasons[reason]
-		slices.Sort(names)
-		logger.Warn("mcp: tenanted tools are not offered", "tools", names, "reason", reason)
-	}
-}
-
-// dropTools removes the tools for which drop answers true and returns their
-// names.
-func dropTools(servers map[string]*server, drop func(*tool) (string, bool)) []string {
-	var dropped []string
-	for _, s := range servers {
-		var kept []*tool
-		for _, t := range s.tools {
-			if _, remove := drop(t); remove {
-				dropped = append(dropped, t.def.Name)
-				continue
+// filterServerTools removes the tools the offering cannot provide, replacing
+// each server's tools with the kept ones and warning about each dropped group.
+// Servers are visited in sorted-name order.
+func filterServerTools(servers map[string]*server, logger *slog.Logger, offering manifest.Offering) {
+	names := slices.Sorted(maps.Keys(servers))
+	current := make([]manifest.Server, 0, len(names))
+	originals := make(map[string]map[string]*tool, len(names))
+	for _, name := range names {
+		s := servers[name]
+		byName := make(map[string]*tool, len(s.tools))
+		tools := make([]manifest.Tool, len(s.tools))
+		for i, t := range s.tools {
+			tools[i] = manifestTool(t)
+			if t.def != nil {
+				byName[t.def.Name] = t
 			}
-			kept = append(kept, t)
 		}
-		s.tools = kept
+		originals[name] = byName
+		current = append(current, manifest.Server{Name: name, Tools: tools})
 	}
-	return dropped
+	kept, dropped := manifest.FilterForOffering(current, offering)
+	for _, keptServer := range kept {
+		s := servers[keptServer.Name]
+		if s == nil {
+			continue
+		}
+		byName := originals[keptServer.Name]
+		var next []*tool
+		for _, keptTool := range keptServer.Tools {
+			if original := byName[keptTool.Definition.Name]; original != nil {
+				next = append(next, original)
+			}
+		}
+		s.tools = next
+	}
+	for _, group := range dropped {
+		logger.Warn("mcp: tenanted tools are not offered", "tools", group.Tools,
+			"reason", group.Reason)
+	}
+}
+
+// manifestTool exposes a runtime tool's facts to the offering filter.
+func manifestTool(t *tool) manifest.Tool {
+	return manifest.Tool{
+		Definition:       t.def,
+		Module:           t.target.module,
+		Endpoint:         t.target.endpoint,
+		Method:           t.target.method,
+		Path:             t.target.path,
+		PathParams:       t.target.pathParams,
+		Query:            t.target.query,
+		Body:             t.target.body,
+		SuccessMediaType: t.successMediaType,
+		Stream:           t.target.stream,
+		Tenanted:         t.tenanted,
+	}
+}
+
+// pathReason adapts the addresser's path probe to an offering callback.
+func pathReason(addresser tenant.Addresser) func(method, path string, pathParams []string) string {
+	return func(method, path string, pathParams []string) string {
+		return pathAddressingReason(addresser, method, path, pathParams)
+	}
 }
 
 // pathAddressingReason reports why the addresser cannot write a tenant name
-// into the replay of t without changing the path the operation names, or ""
-// when it can. The probe fills the path template with a name and a placeholder
-// and checks that Address leaves the path as it was: the header and subdomain
-// extractions do, and the path extraction does only when its configured index
-// is the tenant path segment.
-func pathAddressingReason(addresser tenant.Addresser, t *tool) string {
+// into the replay of a tool without changing the path the operation names, or
+// "" when it can. The probe fills the path template with a name and a
+// placeholder and checks that Address leaves the path as it was: the header
+// and subdomain extractions do, and the path extraction does only when its
+// configured index is the tenant path segment.
+func pathAddressingReason(addresser tenant.Addresser, method, template string,
+	pathParams []string,
+) string {
 	const placeholder = "mcp-probe-value"
 	name := "mcp-probe-tenant"
-	segments := strings.Split(strings.Trim(t.target.path, "/"), "/")
+	segments := strings.Split(strings.Trim(template, "/"), "/")
 	for slices.Contains(segments, name) || name == placeholder {
 		name += "x"
 	}
-	path, escaped := t.target.path, t.target.path
-	for _, param := range t.target.pathParams {
+	path, escaped := template, template
+	for _, param := range pathParams {
 		value := placeholder
-		if t.tenanted && param == "tenant" {
+		if param == "tenant" {
 			value = name
 		}
 		path = strings.ReplaceAll(path, "{"+param+"}", value)
@@ -198,7 +202,7 @@ func pathAddressingReason(addresser tenant.Addresser, t *tool) string {
 	var lastErr error
 	for _, host := range probeHosts() {
 		probe := &nethttp.Request{
-			Method: t.target.method,
+			Method: method,
 			URL:    &url.URL{Path: path, RawPath: escaped},
 			Header: make(nethttp.Header),
 			Host:   host,

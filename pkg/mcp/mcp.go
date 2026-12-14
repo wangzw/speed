@@ -18,6 +18,7 @@ import (
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/log"
+	"github.com/vislake/speed/pkg/mcp/manifest"
 	"github.com/vislake/speed/pkg/tenant"
 )
 
@@ -183,11 +184,11 @@ func startModule(_ context.Context, reg *core.Registry, instance any) error {
 	if err != nil {
 		return err
 	}
-	if reason != "" {
-		dropTenantedTools(p.servers, p.logger, reason)
-	} else {
-		dropPathUnaddressableTenantedTools(p.servers, p.logger, addresser)
+	offering := manifest.Offering{TenantedReason: reason}
+	if reason == "" && addresser != nil {
+		offering.PathReason = pathReason(addresser)
 	}
+	filterServerTools(p.servers, p.logger, offering)
 	for _, name := range slices.Sorted(maps.Keys(p.servers)) {
 		s := p.servers[name]
 		names := make([]string, len(s.tools))

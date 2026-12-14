@@ -1,4 +1,4 @@
-package mcp
+package manifest
 
 import (
 	"bytes"
@@ -10,10 +10,6 @@ import (
 
 	speedhttp "github.com/vislake/speed/pkg/http"
 )
-
-// operationMethods is the order operations of one path are read in, matching
-// the order the contract generator writes them.
-var operationMethods = []string{"get", "put", "post", "delete", "options", "head", "patch", "trace"}
 
 // fragmentOperation is one operation read out of a Spec's OpenAPI fragment.
 // Extension is nil when the operation carries no x-speed-mcp extension.
@@ -68,11 +64,14 @@ func parseFragment(document []byte) ([]fragmentOperation, map[string]json.RawMes
 	if err := json.Unmarshal(document, &top); err != nil {
 		return nil, nil, fmt.Errorf("reading the fragment: %w", err)
 	}
+	// The order operations of one path are read in, matching the order the
+	// contract generator writes them.
+	methods := [...]string{"get", "put", "post", "delete", "options", "head", "patch", "trace"}
 	var operations []fragmentOperation
 	for _, path := range slices.Sorted(maps.Keys(top.Paths)) {
 		item := top.Paths[path]
 		_, pathItemParameters := item["parameters"]
-		for _, method := range operationMethods {
+		for _, method := range methods {
 			raw, ok := item[method]
 			if !ok {
 				continue

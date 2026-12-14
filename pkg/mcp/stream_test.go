@@ -20,6 +20,7 @@ import (
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/core/coretest"
 	speedhttp "github.com/vislake/speed/pkg/http"
+	"github.com/vislake/speed/pkg/mcp/manifest"
 	"github.com/vislake/speed/pkg/tenant"
 )
 
@@ -32,7 +33,6 @@ const pushEventDocument = `{
     "/events": {
       "get": {
         "operationId": "events.stream",
-        "summary": "Stream events",
         "responses": {
           "200": {
             "description": "The event stream",
@@ -44,137 +44,6 @@ const pushEventDocument = `{
     }
   }
 }`
-
-// pushFragment is an operation whose sole success response is an event stream.
-func pushOperation() fragmentOperation {
-	return fragmentOperation{
-		OperationID: "events.stream",
-		Method:      "get",
-		Path:        "/events",
-		Responses: map[string]fragmentResponse{
-			"200": {Content: map[string]fragmentMediaType{
-				"text/event-stream": {Schema: json.RawMessage(`{"type":"string"}`)},
-			}},
-		},
-	}
-}
-
-var pushExtension = speedhttp.ToolExtension{
-	Servers: []string{"agent"}, ReadOnly: true, Idempotent: true,
-}
-
-// TestSuccessShapeClassifiesPushResponses checks the acceptance rule: exactly
-// one 2xx response whose sole media type is text/event-stream makes a push
-// tool, and every other success shape is refused with a reason.
-func TestSuccessShapeClassifiesPushResponses(t *testing.T) {
-	push := func() fragmentOperation {
-		return pushOperation()
-	}
-	cases := []struct {
-		name   string
-		op     func() fragmentOperation
-		stream bool
-		want   string
-	}{
-		{
-			name:   "one SSE success response",
-			op:     push,
-			stream: true,
-		},
-		{
-			name: "an SSE media type with parameters and another case",
-			op: func() fragmentOperation {
-				op := push()
-				op.Responses["200"] = fragmentResponse{Content: map[string]fragmentMediaType{
-					"Text/Event-Stream; Charset=UTF-8": {Schema: json.RawMessage(`{"type":"string"}`)},
-				}}
-				return op
-			},
-			stream: true,
-		},
-		{
-			name: "two success statuses",
-			op: func() fragmentOperation {
-				op := push()
-				op.Responses["201"] = op.Responses["200"]
-				return op
-			},
-			want: "exactly one text/event-stream response",
-		},
-		{
-			name: "SSE mixed with JSON in one response",
-			op: func() fragmentOperation {
-				op := push()
-				op.Responses["200"] = fragmentResponse{Content: map[string]fragmentMediaType{
-					"text/event-stream": {Schema: json.RawMessage(`{}`)},
-					jsonMediaType:       {Schema: json.RawMessage(`{}`)},
-				}}
-				return op
-			},
-			want: "only text/event-stream",
-		},
-		{
-			name: "a non-SSE success response",
-			op: func() fragmentOperation {
-				op := push()
-				op.Responses["200"] = fragmentResponse{Content: map[string]fragmentMediaType{
-					"text/html": {Schema: json.RawMessage(`{"type":"string"}`)},
-				}}
-				return op
-			},
-			want: "text/html",
-		},
-		{
-			name: "no success response",
-			op: func() fragmentOperation {
-				op := push()
-				op.Responses = map[string]fragmentResponse{"404": {}}
-				return op
-			},
-			want: "no 2xx response",
-		},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			stream, reason := successShape(c.op())
-			if c.want != "" {
-				if reason == "" {
-					t.Fatal("the shape was accepted, want a refusal")
-				}
-				if !strings.Contains(reason, c.want) {
-					t.Errorf("the reason %q does not name %q", reason, c.want)
-				}
-				return
-			}
-			if reason != "" {
-				t.Fatalf("the shape was refused: %s", reason)
-			}
-			if stream != c.stream {
-				t.Errorf("stream is %v, want %v", stream, c.stream)
-			}
-		})
-	}
-}
-
-// TestAPushToolHasNoOutputSchema checks that a push tool keeps the input schema
-// and generates no output schema.
-func TestAPushToolHasNoOutputSchema(t *testing.T) {
-	spec := speedhttp.Spec{Endpoint: "api", Prefix: "api", Version: "v1", Scope: speedhttp.ScopeSystem}
-	built, err := buildToolFor(pushOperation(), spec, "test.events", nil, pushExtension, false)
-	if err != nil {
-		t.Fatalf("building the push tool: %v", err)
-	}
-	if !built.target.stream {
-		t.Error("the tool is not marked as a push tool")
-	}
-	if built.def.OutputSchema != nil {
-		t.Errorf("the push tool has an output schema: %v", built.def.OutputSchema)
-	}
-	input, ok := built.def.InputSchema.(map[string]any)
-	if !ok || input["type"] != "object" {
-		t.Errorf("the input schema is %v", built.def.InputSchema)
-	}
-}
 
 // TestPushCallRefusalNamesTheCondition checks the two gates a push call must
 // satisfy before any replay.
@@ -504,14 +373,48 @@ func (l *progressLog) snapshot() []mcpsdk.ProgressNotificationParams {
 	return slices.Clone(l.params)
 }
 
-// newPushTool builds the push tool of pushOperation with the given dispatcher.
+// pingDocument is a fragment with one ordinary JSON operation for runtime tests.
+const pingDocument = `{
+  "openapi": "3.1.0",
+  "info": {"title": "ping", "version": "1.0.0"},
+  "paths": {
+    "/ping": {
+      "get": {
+        "operationId": "ping",
+        "responses": {
+          "200": {
+            "description": "The ping answer",
+            "content": {"application/json": {"schema": {"type": "object", "properties": {"ok": {"type": "boolean"}}}}}
+          }
+        },
+        "x-speed-mcp": {"servers": ["agent"], "read_only": true, "destructive": false, "idempotent": true}
+      }
+    }
+  }
+}`
+
+func runtimeToolFromManifest(t *testing.T, module string, spec speedhttp.Spec, name string) *tool {
+	t.Helper()
+	tools := buildRuntimeTools(t, []core.Resource[speedhttp.Spec]{
+		{Module: module, Value: spec},
+	}, manifest.Options{DeclaredEndpoints: []string{"api"}, Servers: []string{"agent"}})
+	for _, built := range tools {
+		if built.def.Name == name {
+			return built
+		}
+	}
+	t.Fatalf("the fragment has no tool %q", name)
+	return nil
+}
+
+// newPushTool builds the push tool of the event stream fragment with the given dispatcher.
 func newPushTool(t *testing.T, dispatcher speedhttp.Dispatcher, resolvedLimits limits) *tool {
 	t.Helper()
-	spec := speedhttp.Spec{Endpoint: "api", Prefix: "api", Version: "v1", Scope: speedhttp.ScopeSystem}
-	built, err := buildToolFor(pushOperation(), spec, "test.events", nil, pushExtension, false)
-	if err != nil {
-		t.Fatalf("building the push tool: %v", err)
+	spec := speedhttp.Spec{
+		Endpoint: "api", Prefix: "api", Version: "v1", Scope: speedhttp.ScopeSystem,
+		Document: []byte(pushEventDocument),
 	}
+	built := runtimeToolFromManifest(t, "test.events", spec, "events.stream")
 	built.call = built.makeCall(dispatcher, nil, nil, resolvedLimits)
 	return built
 }
@@ -519,25 +422,11 @@ func newPushTool(t *testing.T, dispatcher speedhttp.Dispatcher, resolvedLimits l
 // newOrdinaryTool builds a JSON tool whose replay answers the given dispatcher.
 func newOrdinaryTool(t *testing.T, dispatcher speedhttp.Dispatcher) *tool {
 	t.Helper()
-	op := fragmentOperation{
-		OperationID: "ping",
-		Method:      "get",
-		Path:        "/ping",
-		Responses: map[string]fragmentResponse{
-			"200": {Content: map[string]fragmentMediaType{
-				jsonMediaType: {Schema: json.RawMessage(
-					`{"type":"object","properties":{"ok":{"type":"boolean"}}}`)},
-			}},
-		},
+	spec := speedhttp.Spec{
+		Endpoint: "api", Prefix: "api", Version: "v1", Scope: speedhttp.ScopeSystem,
+		Document: []byte(pingDocument),
 	}
-	extension := speedhttp.ToolExtension{
-		Servers: []string{"agent"}, ReadOnly: true, Idempotent: true,
-	}
-	spec := speedhttp.Spec{Endpoint: "api", Prefix: "api", Version: "v1", Scope: speedhttp.ScopeSystem}
-	built, err := buildTool(op, spec, "test.ping", nil, extension)
-	if err != nil {
-		t.Fatalf("building the ordinary tool: %v", err)
-	}
+	built := runtimeToolFromManifest(t, "test.ping", spec, "ping")
 	built.call = built.makeCall(dispatcher, nil, nil, testLimits)
 	return built
 }

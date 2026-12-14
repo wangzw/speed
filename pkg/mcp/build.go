@@ -3,20 +3,23 @@ package mcp
 import (
 	"errors"
 	"fmt"
-	"log/slog"
+	"maps"
+	"slices"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/vislake/speed/pkg/core"
 	speedhttp "github.com/vislake/speed/pkg/http"
+	"github.com/vislake/speed/pkg/mcp/manifest"
 	"github.com/vislake/speed/pkg/tenant"
 )
 
 // buildTools fills each configured server's tools from the x-speed-mcp
 // extensions of the enabled set's Spec fragments. An operation that cannot be a
 // tool fails with ErrUnsupportedOperation, two tools of one name on one server
-// fail with ErrToolConflict, and a Spec naming an endpoint this assembly does
-// not declare fails with an error wrapping http.ErrUnknownEndpoint.
+// fail with ErrToolConflict, and a Spec naming an endpoint the Router does not
+// accept fails with the error Router.Endpoint returns, which wraps
+// http.ErrUnknownEndpoint for the built-in Router.
 func buildTools(reg *core.Registry, servers map[string]*server) error {
 	router, err := core.Resolve[speedhttp.Router](reg)
 	if err != nil {
@@ -56,81 +59,55 @@ func buildTools(reg *core.Registry, servers map[string]*server) error {
 	if err != nil {
 		return err
 	}
-	sources := make(map[string]map[string]string, len(servers))
+	declared := slices.Sorted(slices.Values(router.Endpoints()))
+	endpointSet := make(map[string]bool, len(declared))
+	for _, endpoint := range declared {
+		endpointSet[endpoint] = true
+	}
+	var specs []core.Resource[speedhttp.Spec]
 	for _, resource := range core.Resources[speedhttp.Spec](reg) {
 		if !enabledDeclarer(reg, resource.Module) {
 			continue
 		}
-		operations, components, err := parseFragment(resource.Value.Document)
-		if err != nil {
-			return fmt.Errorf("mcp: reading the fragment of module %q: %w",
-				resource.Module, err)
-		}
-		for _, op := range operations {
-			if op.Extension == nil {
-				continue
-			}
-			extension, reason := decodeToolExtension(op.Extension)
-			if reason != "" {
-				return fmt.Errorf("%w: the operation %q of module %q: %s",
-					ErrUnsupportedOperation, op.OperationID, resource.Module, reason)
-			}
-			for _, name := range extension.Servers {
-				s, configured := servers[name]
-				if !configured {
-					logger.Info("mcp: an operation exports a tool to a server the configuration "+
-						"does not define", "module", resource.Module, "operation", op.OperationID,
-						"server", name)
-					continue
-				}
-				tenanted := resource.Value.Scope == speedhttp.ScopeTenants ||
-					endpointTenancy != nil && endpointTenancy.ResolvesTenant(resource.Value.Endpoint)
-				built, err := buildToolFor(op, resource.Value, resource.Module, components,
-					extension, tenanted)
-				if err != nil {
-					return err
-				}
-				built.catalog = catalog
-				built.call = built.makeCall(dispatcher, addresser, names, resolvedLimits)
-				if err := checkToolRegisters(built); err != nil {
-					return fmt.Errorf("%w: the operation %q of module %q: %w",
-						ErrUnsupportedOperation, op.OperationID, resource.Module, err)
-				}
-				if _, err := router.Endpoint(resource.Value.Endpoint); err != nil {
-					return fmt.Errorf("mcp: the operation %q of module %q declares a tool on "+
-						"the endpoint %q of its Spec: %w", op.OperationID, resource.Module,
-						resource.Value.Endpoint, err)
-				}
-				if sources[name] == nil {
-					sources[name] = make(map[string]string, len(s.tools)+1)
-				}
-				if first, taken := sources[name][built.def.Name]; taken {
-					return fmt.Errorf("%w: on the server %q the tool %q comes from both the "+
-						"module %q and the module %q", ErrToolConflict, name, built.def.Name,
-						first, resource.Module)
-				}
-				sources[name][built.def.Name] = resource.Module
-				s.tools = append(s.tools, built)
+		specs = append(specs, resource)
+		endpointSet[resource.Value.Endpoint] = true
+	}
+	var tenantResolving []string
+	if endpointTenancy != nil {
+		for _, endpoint := range slices.Sorted(maps.Keys(endpointSet)) {
+			if endpointTenancy.ResolvesTenant(endpoint) {
+				tenantResolving = append(tenantResolving, endpoint)
 			}
 		}
 	}
-	return nil
-}
-
-// checkToolRegisters registers one built tool on a throwaway SDK server. The
-// SDK panics on a schema it refuses, and a fresh server is built for every
-// request, so the fault has to fail Init here.
-func checkToolRegisters(built *tool) (failure error) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			failure = fmt.Errorf("the SDK refuses the tool: %v", recovered)
+	built, err := manifest.Build(specs, manifest.Options{
+		DeclaredEndpoints:        declared,
+		TenantResolvingEndpoints: tenantResolving,
+		Servers:                  slices.Sorted(maps.Keys(servers)),
+		CheckEndpoint: func(endpoint string) error {
+			_, endpointErr := router.Endpoint(endpoint)
+			return endpointErr
+		},
+		OnUnknownServer: func(module, operation, server string) {
+			logger.Info("mcp: an operation exports a tool to a server the configuration "+
+				"does not define", "module", module, "operation", operation, "server", server)
+		},
+	})
+	if err != nil {
+		return err
+	}
+	for _, builtServer := range built {
+		s := servers[builtServer.Name]
+		if s == nil {
+			continue
 		}
-	}()
-	server := mcpsdk.NewServer(
-		&mcpsdk.Implementation{Name: "check", Version: "0"},
-		&mcpsdk.ServerOptions{Logger: slog.New(slog.DiscardHandler)},
-	)
-	server.AddTool(built.def, built.handlerFor(nil))
+		for _, manifestTool := range builtServer.Tools {
+			builtTool := runtimeTool(manifestTool)
+			builtTool.catalog = catalog
+			builtTool.call = builtTool.makeCall(dispatcher, addresser, names, resolvedLimits)
+			s.tools = append(s.tools, builtTool)
+		}
+	}
 	return nil
 }
 

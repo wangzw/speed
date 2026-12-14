@@ -1,6 +1,10 @@
 package mcp
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/vislake/speed/pkg/mcp/manifest"
+)
 
 // The sentinel errors this module produces. A caller tells the classes apart
 // with errors.Is, and the text locates the cause and states the fixing action.
@@ -31,10 +35,10 @@ var (
 	// parameters that do not match the path template, a schema the SDK refuses
 	// at registration, or a malformed x-speed-mcp extension. The text names the
 	// module, the operation identifier and the fault.
-	ErrUnsupportedOperation = errors.New("mcp: an exported operation cannot be a tool")
+	ErrUnsupportedOperation = manifest.ErrUnsupportedOperation
 
 	// ErrToolConflict reports two tools of the same name on one server, whether
 	// from two modules or from one operation exported twice. The text names the
 	// server, the tool and the two declaring modules.
-	ErrToolConflict = errors.New("mcp: two tools on one server share a name")
+	ErrToolConflict = manifest.ErrToolConflict
 )

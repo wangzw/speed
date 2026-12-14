@@ -12,30 +12,51 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vislake/speed/pkg/core"
 	speedhttp "github.com/vislake/speed/pkg/http"
+	"github.com/vislake/speed/pkg/mcp/manifest"
 )
+
+// buildRuntimeTools builds runtime tools through manifest.Build.
+func buildRuntimeTools(t *testing.T, specs []core.Resource[speedhttp.Spec],
+	opts manifest.Options,
+) []*tool {
+	t.Helper()
+	servers, err := manifest.Build(specs, opts)
+	if err != nil {
+		t.Fatalf("building the manifest: %v", err)
+	}
+	var tools []*tool
+	for _, s := range servers {
+		for _, built := range s.Tools {
+			tools = append(tools, runtimeTool(built))
+		}
+	}
+	return tools
+}
+
+func runtimeToolNamed(t *testing.T, tools []*tool, name string) *tool {
+	t.Helper()
+	for _, built := range tools {
+		if built.def.Name == name {
+			return built
+		}
+	}
+	t.Fatalf("no runtime tool %q", name)
+	return nil
+}
 
 // fixtureTool builds one tool out of the shared fragment fixture.
 func fixtureTool(t *testing.T, operationID string) *tool {
 	t.Helper()
-	operations, components, err := parseFragment(tasksDocument(t))
-	if err != nil {
-		t.Fatalf("reading the fragment fixture: %v", err)
-	}
 	spec := tasksSpec(t, "api", speedhttp.ScopeTenants)
-	for _, op := range operations {
-		if op.OperationID != operationID {
-			continue
+	tools := buildRuntimeTools(t, []core.Resource[speedhttp.Spec]{
+		{Module: "test.tasks", Value: spec},
+	}, manifest.Options{DeclaredEndpoints: []string{"api"}, Servers: []string{"agent"}})
+	for _, built := range tools {
+		if built.def.Name == operationID {
+			return built
 		}
-		extension, reason := decodeToolExtension(op.Extension)
-		if reason != "" {
-			t.Fatalf("the fixture extension of %q is malformed: %s", operationID, reason)
-		}
-		built, err := buildTool(op, spec, "test.tasks", components, extension)
-		if err != nil {
-			t.Fatalf("building the tool %q: %v", operationID, err)
-		}
-		return built
 	}
 	t.Fatalf("the fixture has no operation %q", operationID)
 	return nil
@@ -300,10 +321,6 @@ func scalarQueryTool(t *testing.T) *tool {
 			"name": "probe", "in": "query", "schema": map[string]any{"type": "string"},
 		})
 	})
-	operations, components, err := parseFragment(document)
-	if err != nil {
-		t.Fatalf("reading the mutated fragment: %v", err)
-	}
 	spec := speedhttp.Spec{
 		Endpoint: "api",
 		Prefix:   "api",
@@ -311,19 +328,13 @@ func scalarQueryTool(t *testing.T) *tool {
 		Scope:    speedhttp.ScopeTenants,
 		Document: document,
 	}
-	for _, op := range operations {
-		if op.OperationID != "tasks.get" {
-			continue
+	tools := buildRuntimeTools(t, []core.Resource[speedhttp.Spec]{
+		{Module: "test.tasks", Value: spec},
+	}, manifest.Options{DeclaredEndpoints: []string{"api"}, Servers: []string{"agent"}})
+	for _, built := range tools {
+		if built.def.Name == "tasks.get" {
+			return built
 		}
-		extension, reason := decodeToolExtension(op.Extension)
-		if reason != "" {
-			t.Fatalf("the fixture extension of tasks.get is malformed: %s", reason)
-		}
-		built, err := buildTool(op, spec, "test.tasks", components, extension)
-		if err != nil {
-			t.Fatalf("building the tool tasks.get: %v", err)
-		}
-		return built
 	}
 	t.Fatal("the mutated fragment has no tasks.get operation")
 	return nil

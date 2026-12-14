@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	nethttp "net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,12 +17,13 @@ import (
 	"github.com/vislake/speed/pkg/authz"
 	"github.com/vislake/speed/pkg/core"
 	speedhttp "github.com/vislake/speed/pkg/http"
+	"github.com/vislake/speed/pkg/mcp/manifest"
 )
 
 // tasksDocument reads the fragment fixture as bytes, for a Spec declaration.
 func tasksDocument(t *testing.T) []byte {
 	t.Helper()
-	document, err := os.ReadFile(filepath.Join("testdata", "tasks.json"))
+	document, err := os.ReadFile(filepath.Join("manifest", "testdata", "tasks.json"))
 	if err != nil {
 		t.Fatalf("reading the fragment fixture: %v", err)
 	}
@@ -275,6 +278,100 @@ func TestAnUndeclaredSpecEndpointFailsInit(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the error does not name %s: %v", want, err)
 		}
+	}
+}
+
+// hostRouter is a Router the host supplied in place of the built-in one. Its
+// Endpoint refuses every name with a marker text of its own, and Endpoints
+// declares nothing.
+type hostRouter struct{ endpointErr error }
+
+func (r hostRouter) Endpoint(string) (speedhttp.Endpoint, error) { return nil, r.endpointErr }
+
+func (hostRouter) Endpoints() []string { return nil }
+
+func (hostRouter) Dispatch(context.Context, string, nethttp.ResponseWriter,
+	*nethttp.Request,
+) error {
+	return nil
+}
+
+// TestASuppliedRouterEndpointTextIsPreserved checks that Init passes the
+// Router's own acceptance decision and error text through CheckEndpoint rather
+// than replacing them with the built-in router's wording.
+func TestASuppliedRouterEndpointTextIsPreserved(t *testing.T) {
+	const marker = "the router the host supplied rejects every endpoint"
+	servers := map[string]any{
+		"agent": map[string]any{"endpoint": "mcp", "path": "/mcp/agent"},
+	}
+	a := newAssembly(t, workingSections(servers))
+	a.reg.Supply(hostRouter{
+		endpointErr: fmt.Errorf("%w: %s", speedhttp.ErrUnknownEndpoint, marker),
+	}, speedhttp.ModuleName)
+	registerSpecModule(a.reg, "test.tasks", tasksSpec(t, "api", speedhttp.ScopeSystem))
+	err := a.drive(t, core.StageInit, withParticipants("test.tasks"), nil, nil)
+	if !errors.Is(err, speedhttp.ErrUnknownEndpoint) {
+		t.Fatalf("Init returned %v, want an error wrapping http.ErrUnknownEndpoint", err)
+	}
+	if !strings.Contains(err.Error(), marker) {
+		t.Errorf("the error does not preserve the supplied Router text: %v", err)
+	}
+	want := `core: module "mcp" Init: mcp: the operation "tasks.get" of module ` +
+		`"test.tasks" declares a tool on the endpoint "api" of its Spec: ` +
+		`http: endpoint name was never declared: ` + marker
+	if err.Error() != want {
+		t.Errorf("the error is\n%s\nwant\n%s", err.Error(), want)
+	}
+}
+
+// TestBuiltInRouterAndManifestAgreeOnUnknownEndpointText checks that the
+// built-in Router's unknown-endpoint text and manifest.Build's endpoint check
+// produce the same wording, both directly and through Init.
+func TestBuiltInRouterAndManifestAgreeOnUnknownEndpointText(t *testing.T) {
+	a := newAssembly(t, workingSections(nil))
+	var manifestText string
+	err := a.drive(t, core.StageInit, defaultParticipants, nil,
+		func(_ context.Context, reg *core.Registry) error {
+			router, err := core.Resolve[speedhttp.Router](reg)
+			if err != nil {
+				return err
+			}
+			_, routerErr := router.Endpoint("missing")
+			if routerErr == nil {
+				t.Fatal("the built-in router accepted an unknown endpoint")
+			}
+			want := fmt.Sprintf("mcp: the operation %q of module %q declares a tool on "+
+				"the endpoint %q of its Spec: %s", "tasks.get", "test.tasks", "missing",
+				routerErr.Error())
+			_, buildErr := manifest.Build([]core.Resource[speedhttp.Spec]{
+				{Module: "test.tasks", Value: tasksSpec(t, "missing", speedhttp.ScopeSystem)},
+			}, manifest.Options{
+				DeclaredEndpoints: router.Endpoints(),
+				Servers:           []string{"agent"},
+			})
+			if buildErr == nil {
+				t.Fatal("manifest.Build accepted an unknown endpoint")
+			}
+			if buildErr.Error() != want {
+				t.Errorf("manifest.Build error is\n%s\nwant\n%s", buildErr.Error(), want)
+			}
+			manifestText = want
+			return nil
+		})
+	if err != nil {
+		t.Fatalf("the drive returned %v", err)
+	}
+
+	b := newAssembly(t, workingSections(map[string]any{
+		"agent": map[string]any{"endpoint": "mcp", "path": "/mcp/agent"},
+	}))
+	registerSpecModule(b.reg, "test.tasks", tasksSpec(t, "missing", speedhttp.ScopeSystem))
+	runtimeErr := b.drive(t, core.StageInit, withParticipants("test.tasks"), nil, nil)
+	if runtimeErr == nil {
+		t.Fatal("Init accepted an unknown endpoint")
+	}
+	if want := `core: module "mcp" Init: ` + manifestText; runtimeErr.Error() != want {
+		t.Errorf("Init error is\n%s\nwant\n%s", runtimeErr.Error(), want)
 	}
 }
 
@@ -586,6 +683,41 @@ func TestASchemaThatRelocationCannotKeepFailsInit(t *testing.T) {
 			assertInitRejectsFragment(t, c.document(t), c.operation, "test.tasks")
 		})
 	}
+}
+
+// TestManifestErrorsMatchTheMCPSentinels checks errors returned by
+// manifest.Build match both packages' sentinel values.
+func TestManifestErrorsMatchTheMCPSentinels(t *testing.T) {
+	t.Run("unsupported operation", func(t *testing.T) {
+		document := tasksDocumentWith(t, func(document map[string]any) {
+			extensionDocument(t, document, tasksPath, "get")["color"] = "red"
+		})
+		_, err := manifest.Build([]core.Resource[speedhttp.Spec]{
+			{Module: "test.tasks", Value: tasksSpecDocument(t, document, "api", speedhttp.ScopeTenants)},
+		}, manifest.Options{DeclaredEndpoints: []string{"api"}, Servers: []string{"agent"}})
+		if !errors.Is(err, ErrUnsupportedOperation) {
+			t.Fatalf("manifest.Build returned %v, want the pkg/mcp sentinel", err)
+		}
+		if !errors.Is(err, manifest.ErrUnsupportedOperation) {
+			t.Fatalf("manifest.Build returned %v, want the manifest sentinel", err)
+		}
+	})
+	t.Run("tool conflict", func(t *testing.T) {
+		specs := []core.Resource[speedhttp.Spec]{
+			{Module: "aaa.one", Value: tasksSpec(t, "api", speedhttp.ScopeTenants)},
+			{Module: "bbb.two", Value: tasksSpec(t, "api", speedhttp.ScopeTenants)},
+		}
+		_, err := manifest.Build(specs, manifest.Options{
+			DeclaredEndpoints: []string{"api"},
+			Servers:           []string{"agent"},
+		})
+		if !errors.Is(err, ErrToolConflict) {
+			t.Fatalf("manifest.Build returned %v, want the pkg/mcp sentinel", err)
+		}
+		if !errors.Is(err, manifest.ErrToolConflict) {
+			t.Fatalf("manifest.Build returned %v, want the manifest sentinel", err)
+		}
+	})
 }
 
 // TestBuildingToolsHappensBeforeTheGateOpens pins the Init order: a fragment

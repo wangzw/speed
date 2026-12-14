@@ -8,6 +8,7 @@ mcp 位于入口模块之上：它在配置点名的端点上挂具名的 MCP（
 
 - 为每个 MCP 服务器在它点名的端点上挂一条 `POST` 路由，经官方 Go SDK（[REF-mcp-go-sdk](../../references.md)）的可流式 HTTP 传输在无状态模式下应答，只提供工具（[ADR-mcp-scope](../../adr/adr-mcp-scope.md)）。
 - 在 `Init` 读启用集里各模块的 `http.Spec` 片段，为每个导出的 operation 在它点名的服务器上建一个工具，定出名字、说明、注解、输入模式与输出模式；成功应答为 `text/event-stream` 的 operation 建为推送工具，不给输出模式；导出的 operation 不能成为工具时启动失败。
+- 把工具清单的构造与按装配的筛选实现为纯子包 `pkg/mcp/manifest`，供本模块与离线生成器共用；这个包不读注册表、不取能力、不碰生命周期、不在 import 时登记模块。
 - 把普通工具的参数构造成 HTTP 请求，带上 MCP 请求的凭据与连接属性，经 `http.Dispatcher` 交给 operation 所在端点的监听，再把应答转成工具结果。
 - 为推送工具检查协议版本与进度令牌，调用期间经流式重放持续读取目标事件，把每条完整事件作为 `notifications/progress` 发在这次工具调用的应答流上；事件流结束、调用方关闭请求或服务端排空时结束调用，不存储、不补发事件（REQ-programmatic-access-010、012、013、014，[ADR-mcp-push-tools](../../adr/adr-mcp-push-tools.md)）。
 - 为租户寻址的工具取得租户：`tenants` 作用域的 operation 导出的工具，以及目标端点由租户解析层守护的 operation 导出的工具，都是租户寻址的工具；调用时取 MCP 请求身份的[限定租户](../../glossary.md)，经 `tenant.NameResolver`（`NameOf`）换成租户名，再经 `tenant.Addresser` 写进重放的请求。限定租户不存在或已删除时在任何重放之前拒绝这次调用，答复提示客户端重新授权并选定租户；写入或换名不可用时不提供这些工具，并写一行诊断（REQ-programmatic-access-011）。
@@ -37,7 +38,7 @@ mcp 位于入口模块之上：它在配置点名的端点上挂具名的 MCP（
 
 ## 外部接口契约
 
-本模块不交付功能，也不定义供其他模块实现的接口；它定义一种资源类型 `Instructions`，供模块为服务器声明使用说明。它对外承诺的是模块名、配置键、这种资源类型、MCP 端点的协议形态与工具的形态。
+本模块不交付功能，也不定义供其他模块实现的接口；它定义一种资源类型 `Instructions`，供模块为服务器声明使用说明。它对外承诺的是模块名、配置键、这种资源类型、导出包 `pkg/mcp/manifest` 的接口、MCP 端点的协议形态与工具的形态。
 
 ### 模块
 
@@ -59,6 +60,63 @@ core.Module{
 ```
 
 **`Requires` 约束的主体是把本模块纳入命令的每个宿主。** `Router` 与 `Dispatcher` 必需：挂路由与重放都经入口模块。`tenant.Addresser` 可选，缺席时租户寻址的工具不提供；它列进 `Requires`，是为了让租户解析模块在 `Start` 关闭取法的登记窗口、定下选定的取法之后，本模块的 `Start` 才判定写入是否可用。`tenant.EndpointTenancy` 可选，在场时据它认出目标端点在租户解析层守护清单里的 operation 也是租户寻址的工具；它列进 `Requires`，是为了让租户解析模块的 `Init` 先于本模块的 `Init`，本模块建工具时守护清单已经登记；缺席时只有 `tenants` 作用域的 operation 导出的工具租户寻址。`tenant.NameResolver` 可选，缺席时租户寻址的工具同样不提供：限定租户是内部标识，换不成名字就写不进重放。`tenant.Catalog` 可选，在场时据它认出名册里没有或已删除的限定租户；缺席的装配没有名册，也就没有已删除的租户。`Logger` 可选，在场时 SDK 的日志与本模块的诊断写进它；SDK 自身低于 Warn 的日志行按 Debug 写出，Warn 与 Error 保持原级别，无状态模式下每个请求的几条生命周期行因此不会涌进 Info。`authz.Gate` 不列入 `Requires`，在 `Init` 经 `core.Resolve` 取用。本模块不交付功能，依赖闭包不会把它带进参与集，宿主在命令树上点名 `mcp.ModuleName`。
+
+### 导出包 `pkg/mcp/manifest`
+
+工具清单的构造与按装配的筛选是一个导出的纯子包 `pkg/mcp/manifest`：本模块的 `Init` 与 `Start` 调它，离线生成工具清单的构建工具也调它。它不读注册表、不取能力、不碰生命周期、不在 import 时登记模块，只 import `pkg/core`、`pkg/http` 与官方 Go SDK。它对外给出：
+
+```go
+type Tool struct {
+    Definition       *mcpsdk.Tool
+    Module           string
+    Endpoint         string
+    Method           string
+    Path             string
+    PathParams       []string
+    Query            []string
+    Body             bool
+    SuccessMediaType string
+    Stream           bool
+    Tenanted         bool
+}
+
+type Server struct {
+    Name  string
+    Tools []Tool
+}
+
+type Options struct {
+    DeclaredEndpoints        []string
+    TenantResolvingEndpoints []string
+    Servers                  []string
+    CheckEndpoint            func(endpoint string) error
+    OnUnknownServer          func(module, operation, server string)
+}
+
+type Offering struct {
+    TenantedReason string
+    PathReason     func(method, path, pathParams []string) string
+}
+
+type Dropped struct {
+    Reason string
+    Tools  []string
+}
+
+func Build(specs []core.Resource[speedhttp.Spec], opts Options) ([]Server, error)
+func FilterForOffering(servers []Server, offering Offering) (kept []Server, dropped []Dropped)
+
+var (
+    ErrUnsupportedOperation = errors.New("mcp: an exported operation cannot be a tool")
+    ErrToolConflict         = errors.New("mcp: two tools on one server share a name")
+)
+```
+
+`Build` 按片段、路径、方法与服务器列出的次序为每个配置的服务器建工具，返回的服务器按名字升序，每个配置的服务器都有一项（没有工具的也有条目），服务器的工具保持运行期的次序。`Options` 的 `DeclaredEndpoints` 与 `TenantResolvingEndpoints` 分别是已声明的端名与解析租户的端名；`Servers` 是配置里的服务器名集合；`CheckEndpoint` 非空时，`Build` 在构造并校验工具之后调用它判断 `Spec` 的端点，返回非空错误时以既有的外层文本包装，为 nil 时按 `DeclaredEndpoints` 判断端点；`OnUnknownServer` 在每个导出 operation 点名未配置的服务器时被调用，本模块据它写出那行 Info，离线生成器可传 nil。`Build` 不按启用集筛选，调用方只传入要取材的 `Spec` 资源。`Tool.SuccessMediaType` 是成功应答的基媒体类型：推送工具为 `text/event-stream`，任一 2xx 应答声明了应答体时为 `application/json`，全部 2xx 应答都无体时为空串；`Stream` 表示推送工具，`Tenanted` 表示租户寻址的工具。
+
+`Build` 对不能成为工具的 operation、两个工具同名与端点检查不通过，仍沿用原错误文本：`ErrUnsupportedOperation` 与 `ErrToolConflict` 由本包声明，`pkg/mcp` 以同一错误值转出，`errors.Is` 在两个包上都成立；本模块把 `Router.Endpoint` 交给 `Options.CheckEndpoint`，宿主自备的 `Router` 因而保留自己的接受范围与拒绝文本，内置 `Router` 的端点错误仍包装 `http.ErrUnknownEndpoint`。
+
+`FilterForOffering` 返回装配能提供的工具与按原因分组的被去掉的工具，不改动入参。`Offering.TenantedReason` 非空时去掉所有租户寻址的工具并忽略 `PathReason`；为空时对每个租户寻址的工具调用 `PathReason`，返回非空原因时去掉它。`Dropped` 按原因升序，同一原因下的工具名按升序；普通工具不受影响。离线生成器据此得到与运行期相同的工具清单；本模块的 `Start` 据返回的 `Dropped` 写出与原先相同的 Warn，并把保留的工具装回各服务器。
 
 ### 配置
 
@@ -187,6 +245,7 @@ MCP 客户端在 `initialize` 的应答里读到服务器的 `instructions`，�
 | `pkg/core` | 描述符、`Resources`、`Enablement`、`Resolve` |
 | `pkg/config` | 声明并读取 `mcp.*` |
 | `pkg/http` | `Router` 挂路由，`Dispatcher` 重放，`Spec` 读片段 |
+| `pkg/mcp/manifest` | 本模块的纯子包：从 `http.Spec` 建工具并按装配筛选；本模块与离线生成器共用 |
 | gin（[REF-gin](../../references.md)） | 路由的 handler 是 `gin.HandlerFunc`；已在 `pkg/http` 的依赖闭包里 |
 | `pkg/authn` 根包 | 从 MCP 请求的上下文取身份，读它的限定租户 |
 | `pkg/tenant` 根包 | 可选：`Addresser` 写入租户名，`EndpointTenancy` 判断目标端点是否解析租户，`NameResolver` 把限定租户换成名字，`Catalog` 读限定租户的行 |
@@ -194,7 +253,7 @@ MCP 客户端在 `initialize` 的应答里读到服务器的 `instructions`，�
 | `pkg/log` | 可选：SDK 的日志与启动诊断 |
 | 官方 Go SDK（[REF-mcp-go-sdk](../../references.md)） | 协议、可流式 HTTP 传输、工具的登记与分发、进度通知的发送 |
 
-**依赖方向自上而下。** 本模块位于 `pkg/http`、`pkg/authn` 根包、`pkg/tenant` 根包与 `pkg/authz` 根包之上，它们都不 import `pkg/mcp`；`pkg/mcp` 不被任何模块 import。SDK 与它的依赖只进 import 本模块的包的依赖闭包：宿主，以及为取得 `Instructions` 类型而 import `pkg/mcp` 的模块。
+**依赖方向自上而下。** 本模块位于 `pkg/http`、`pkg/authn` 根包、`pkg/tenant` 根包与 `pkg/authz` 根包之上，它们都不 import `pkg/mcp`；`pkg/mcp` 不被任何模块 import。纯子包 `pkg/mcp/manifest` 只 import `pkg/core`、`pkg/http` 与官方 SDK，位于本模块之下；下面的模块同样不得 import 它。SDK 与它的依赖只进 import 本模块或 `pkg/mcp/manifest` 的包的依赖闭包：宿主、为取得 `Instructions` 类型而 import `pkg/mcp` 的模块，以及离线生成工具清单而 import `pkg/mcp/manifest` 的构建工具。`pkg/mcp/deps_test.go` 校验本模块与 `pkg/mcp/manifest` 的直接 import 都在设计的依赖集合内，并校验下面的模块的闭包不含这两者。
 
 ## UML 图
 
@@ -278,7 +337,7 @@ classDiagram
     tool ..> EndpointTenancy : 判断目标端点是否解析租户
 ```
 
-`server` 与 `tool` 未导出，`Init` 建成、`Start` 定下之后只读。`tool` 由一条导出的 operation 与它所在的 `Spec` 建成：`Spec` 给出目标端点与 API 根，片段给出路径模板、参数与模式。`Instructions` 由各模块声明，本模块按服务器名合成为 `server` 的说明。`Router`、`Dispatcher` 与 `Spec` 属于入口模块；`Addresser` 与 `EndpointTenancy` 由租户解析模块交付，`NameResolver` 与 `Catalog` 由租户名册交付，`Identity` 是认证根包的类型。`tool` 的 `catalog` 字段是 `tenant.Catalog`：本模块在 `Init` 取得可选的名册时设进每个工具，缺席时为空，租户寻址的调用据它读限定租户的行。`target.stream` 为真表示成功应答是 `text/event-stream`，调用按推送工具处理。
+`server` 与 `tool` 未导出，`Init` 建成、`Start` 定下之后只读。`tool` 由一条导出的 operation 与它所在的 `Spec` 建成：`Spec` 给出目标端点与 API 根，片段给出路径模板、参数与模式。`Instructions` 由各模块声明，本模块按服务器名合成为 `server` 的说明。`Router`、`Dispatcher` 与 `Spec` 属于入口模块；`Addresser` 与 `EndpointTenancy` 由租户解析模块交付，`NameResolver` 与 `Catalog` 由租户名册交付，`Identity` 是认证根包的类型。`tool` 的 `catalog` 字段是 `tenant.Catalog`：本模块在 `Init` 取得可选的名册时设进每个工具，缺席时为空，租户寻址的调用据它读限定租户的行。`target.stream` 为真表示成功应答是 `text/event-stream`，调用按推送工具处理。工具清单的构造与按装配的筛选在 `pkg/mcp/manifest`（见外部接口契约的导出包一节），上图只画本模块运行期的结构。
 
 一次工具调用的消息次序：
 
@@ -343,11 +402,12 @@ sequenceDiagram
 
 ```go
 type tool struct {
-    def      *mcpsdk.Tool   // 名字、标题、说明、注解、输入与输出模式
-    target   target         // 重放的目标
-    tenanted bool           // 租户寻址：租户取自身份的限定租户
-    catalog  tenant.Catalog // 可选的名册，读限定租户的行；缺席为 nil
-    call     func(call) (*mcpsdk.CallToolResult, error) // 重放；接通前为 nil
+    def              *mcpsdk.Tool   // 名字、标题、说明、注解、输入与输出模式
+    target           target         // 重放的目标
+    successMediaType string         // 成功应答的基媒体类型：application/json、text/event-stream 或空
+    tenanted         bool           // 租户寻址：租户取自身份的限定租户
+    catalog          tenant.Catalog // 可选的名册，读限定租户的行；缺席为 nil
+    call             func(call) (*mcpsdk.CallToolResult, error) // 重放；接通前为 nil
 }
 type target struct {
     module     string   // 声明 Spec 的模块
@@ -426,12 +486,14 @@ func (p *sseParser) feed(chunk []byte, emit func(sseEvent) error) error
 
 ### 工具的生成
 
-`Init` 里依次：
+`Init` 把启用集里各模块的 `http.Spec` 片段交给 `pkg/mcp/manifest` 的 `Build`，依次：
 
-1. 取 `core.Resources[http.Spec](reg)`，只留启用集里的模块的（见取材域）。
+1. 取 `core.Resources[http.Spec](reg)`，只留启用集里的模块的（见取材域），把留下的片段连同已声明的端名、解析租户的端名与配置的服务器名交给 `Build`。
 2. 解析每份 `Document`，逐条读 `paths` 下的 operation，没有 `x-speed-mcp` 的跳过。
-3. 对扩展点名的每个服务器：配置里没有这个服务器时记一行 Info，跳过；有时按工具的形态建工具（成功应答是 `text/event-stream` 时 `target.stream` 为真），建不成即以 `ErrUnsupportedOperation` 失败。所在 `Spec` 的 `Endpoint` 不是已声明的端名时，以包装了 `http.ErrUnknownEndpoint` 的错误失败。
+3. 对扩展点名的每个服务器：配置里没有这个服务器时记一行 Info（由 `Options.OnUnknownServer` 写出），跳过；有时按工具的形态建工具（成功应答是 `text/event-stream` 时 `Stream` 为真，并记下成功媒体类型），建不成即以 `ErrUnsupportedOperation` 失败。`Spec` 的 `Endpoint` 过不了 `Options.CheckEndpoint`（本模块传 `Router.Endpoint`；为 nil 时看它是否在 `DeclaredEndpoints` 里）时，返回包装该错误的错误；内置 `Router` 的该类错误包装 `http.ErrUnknownEndpoint`。
 4. 同一服务器上两个工具同名时以 `ErrToolConflict` 失败。
+
+`Build` 返回的服务器按名字升序，每个配置的服务器都有一项，工具保持遍历片段、路径、方法与服务器列表得到的运行期次序。
 
 **导出的 operation 在下列情形下建不成工具**，这份清单是穷举的：
 
@@ -448,15 +510,15 @@ func (p *sseParser) feed(chunk []byte, emit func(sseEvent) error) error
 - 租户寻址的工具所对应的 operation 把 `tenant` 声明成非路径参数，调用方仍能点名租户；
 - 导出扩展的形态不对。
 
-**工具在这里一次建成并校验**：每个建成的工具在一个一次性的 SDK 服务器上登记一次，登记 panic 或出错都以 `ErrUnsupportedOperation` 失败。SDK 对不合法的模式在登记时 panic，对不合法的工具名只记日志，而请求期每条请求都新建服务器；启动时校验过的工具，请求期登记不会失败。
+**`Build` 把工具一次建成并校验**：每个建成的工具在一个一次性的 SDK 服务器上登记一次，登记 panic 或出错都以 `ErrUnsupportedOperation` 失败。SDK 对不合法的模式在登记时 panic，对不合法的工具名只记日志，而请求期每条请求都新建服务器；启动时校验过的工具，请求期登记不会失败。
 
-`Start` 里，`tenant.Addresser` 缺席、`Addressable()` 为假或 `tenant.NameResolver` 缺席时，从各服务器去掉租户寻址的工具（含目标端点解析租户的），记一行 Warn 点名它们。取法在场但对某个租户寻址工具的重放路径探测失败时（例如 `path` 取法碰到没有租户路径段的路径，或取法无法把名字写进该路径），同样从服务器去掉这个工具并记一行 Warn。随后逐个服务器写一行 Info：服务器名、端点、路径与工具名；没有工具的服务器记 Warn。
+`Start` 把装配能提供的租户能力整理成 `manifest.Offering` 交给 `FilterForOffering`：`tenant.Addresser` 缺席、`Addressable()` 为假或 `tenant.NameResolver` 缺席时，`TenantedReason` 写原因，去掉租户寻址的工具（含目标端点解析租户的），记一行 Warn 点名它们。取法在场时 `PathReason` 对每个租户寻址工具的重放路径做本节下一段的探测；探测给出原因时（例如 `path` 取法碰到没有租户路径段的路径，或取法无法把名字写进该路径），`FilterForOffering` 去掉这个工具，本模块按返回的 `Dropped` 记 Warn。随后逐个服务器写一行 Info：服务器名、端点、路径与工具名；没有工具的服务器记 Warn。
 
-`path` 取法的探测对路径模板填占位参数后调用 `Addresser.Address`，确认调用前后的路径不变；`header` 与 `subdomain` 取法不改路径，因而不受影响。
+`path` 取法的探测对路径模板填占位参数后调用 `Addresser.Address`，确认调用前后的路径不变；`header` 与 `subdomain` 取法不改路径，因而不受影响。本模块把这项探测包成 `Offering.PathReason`，`FilterForOffering` 只按回调给的原因筛选。
 
 ### 取材域
 
-工具的生成按类型收集 `http.Spec`，取**启用集**，做减法（架构不变量 15）：工具调用在本进程里重放，只有本次运行的模块在本进程挂着路由，消解落选与自行关闭的模块不提供工具。**`AllResources` 覆盖不影响工具**：它点名的模块不在本进程运行，本进程没有它的路由，为它建的工具每次调用都会得到 404。使用说明按类型收集 `Instructions`，取材域与工具相同，覆盖同样不影响它：说明描述的是本进程提供的工具。
+工具的生成按类型收集 `http.Spec`，取**启用集**，做减法（架构不变量 15）：工具调用在本进程里重放，只有本次运行的模块在本进程挂着路由，消解落选与自行关闭的模块不提供工具。**`AllResources` 覆盖不影响工具**：它点名的模块不在本进程运行，本进程没有它的路由，为它建的工具每次调用都会得到 404。使用说明按类型收集 `Instructions`，取材域与工具相同，覆盖同样不影响它：说明描述的是本进程提供的工具。`manifest.Build` 自身不读启用集，调用方传入哪些片段就取哪些；运行期与离线生成器各自按参与集筛选后传入。
 
 ### 普通工具的重放
 
@@ -499,8 +561,8 @@ func (p *sseParser) feed(chunk []byte, emit func(sseEvent) error) error
 | 阶段 | 行为 |
 |---|---|
 | `Prepare` | 读配置并校验；`servers` 为空时表态关闭。 |
-| `Init` | 取 `Router` 与 `Dispatcher`；按工具的生成建工具（经 `tenant.EndpointTenancy` 判定目标端点解析租户的 operation 导出的工具也是租户寻址的工具），收集并合成各服务器的使用说明；为每个服务器取端点、以 `Route` 挂 `POST` 路由；取得到 `authz.Gate` 时以 `Open(POST, path)` 登记各服务器的路由。 |
-| `Start` | 按 `tenant.Addresser` 与 `tenant.NameResolver` 定下租户寻址的工具，写诊断。 |
+| `Init` | 取 `Router` 与 `Dispatcher`；经 `manifest.Build` 按工具的生成建工具（经 `tenant.EndpointTenancy` 判定目标端点解析租户的 operation 导出的工具也是租户寻址的工具），收集并合成各服务器的使用说明；为每个服务器取端点、以 `Route` 挂 `POST` 路由；取得到 `authz.Gate` 时以 `Open(POST, path)` 登记各服务器的路由。 |
+| `Start` | 按 `tenant.Addresser` 与 `tenant.NameResolver` 定下租户寻址的工具（经 `manifest.FilterForOffering` 筛选），写诊断。 |
 
 其余阶段无动作。请求由入口模块的监听交来，本模块不持有需要停止的资源。
 
@@ -511,7 +573,7 @@ func (p *sseParser) feed(chunk []byte, emit func(sseEvent) error) error
 | 错误 | 判据 | 错误点名 |
 |---|---|---|
 | `ErrInvalidConfig` | 配置取值错误：服务器名不合写法、缺 `endpoint` 或 `path`、路径不是规整写法或带动态段、`max-result-bytes` 或 `max-event-bytes` 不为正、条目里有认不出的键 | 完整键路径与原值，认不出的键另带可用的键 |
-| `http.ErrUnknownEndpoint`（包装） | 服务器或导出 operation 所在的 `Spec` 点名的端点未声明 | 服务器名或模块名，与可用的端名 |
+| `Router.Endpoint` 的错误（内置 `Router` 包装 `http.ErrUnknownEndpoint`） | 服务器或导出 operation 所在的 `Spec` 点名的端点未被 `Router` 接受 | 服务器名或模块名，与 `Router` 给出的原因及可用的端名 |
 | `ErrUnsupportedOperation` | 导出的 operation 建不成工具 | 模块名、operation 标识与建不成的原因 |
 | `ErrToolConflict` | 同一服务器上两个工具同名 | 服务器名、工具名与两处来源的模块名 |
 | `ErrInvalidInstructions` | 一份使用说明的 `Server` 不合服务器名的写法，或 `Text` 为空 | 声明它的模块名与不合之处 |
@@ -550,12 +612,13 @@ func (p *sseParser) feed(chunk []byte, emit func(sseEvent) error) error
 | 能力 | 状态 | 代码 |
 |---|---|---|
 | 模块、配置与服务器路由，批量消息的拒绝 | 已实现 | `pkg/mcp` |
-| 从契约片段生成工具 | 已实现 | `pkg/mcp` |
+| 从契约片段生成工具 | 已实现 | `pkg/mcp/manifest` `Build`；`pkg/mcp/build.go` `buildTools` |
+| 离线工具清单与按装配筛选 | 已实现 | `pkg/mcp/manifest` `Build`、`FilterForOffering` |
 | 重放与工具结果 | 已实现 | `pkg/mcp` |
 | 租户寻址的工具：取限定租户、换名与写入判定 | 已实现 | `pkg/mcp` |
 | 限定租户已删除时不发重放，提示重新授权 | 已实现 | `pkg/mcp` |
 | 限定租户的换名或名册读取失败时不发重放，答 503 问题文档 | 已实现 | `pkg/mcp/tenant.go` `(*tool).tenantName`、`tenantLookupFailure` |
 | 资源类型 `Instructions` 与服务器的使用说明 | 已实现 | `pkg/mcp` |
-| 推送工具：从 SSE 成功应答建工具、流式重放与进度通知 | 已实现 | `pkg/mcp/stream.go` `(*tool).streamCall`、`streamRecorder`、`sseParser`；`pkg/mcp/unsupported.go` `successShape`；`pkg/mcp/server.go` `(*server).serve`、`(*server).mount`；`pkg/mcp/build.go` `buildTools`、`(*tool).makeCall` |
+| 推送工具：从 SSE 成功应答建工具、流式重放与进度通知 | 已实现 | `pkg/mcp/stream.go` `(*tool).streamCall`、`streamRecorder`、`sseParser`；`pkg/mcp/manifest/unsupported.go` `successShape`；`pkg/mcp/server.go` `(*server).serve`、`(*server).mount`；`pkg/mcp/build.go` `buildTools`、`(*tool).makeCall` |
 | 目标端点解析租户的 operation 导出的工具租户寻址（`tenant.EndpointTenancy`） | 已实现 | `pkg/tenant/capabilities.go` `EndpointTenancy`；`pkg/tenant/resolve/tenancy.go`；`pkg/mcp/build.go` `buildTools` |
 | `mcp.max-event-bytes` 配置 | 已实现 | `pkg/mcp/config.go` `maxEventBytesItem`、`moduleConfig.resolve` |

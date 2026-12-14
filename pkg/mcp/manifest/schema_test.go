@@ -1,4 +1,4 @@
-package mcp
+package manifest
 
 import (
 	"encoding/json"
@@ -262,7 +262,7 @@ func TestOutputSchemaFindsTheJSONMediaTypeByBaseType(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the tool: %v", err)
 	}
-	if built.def.OutputSchema == nil {
+	if built.Definition.OutputSchema == nil {
 		t.Error("the built tool has no output schema although its success media type is JSON with a parameter")
 	}
 }

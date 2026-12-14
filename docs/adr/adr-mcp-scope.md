@@ -55,7 +55,7 @@ MCP 规范给服务端定义了工具、资源与提示三类功能，另有服�
 - 按 2025-03-26 版发送批量消息的客户端得到 400。
 - 每个请求新建服务器对象，开销随该服务器上的工具数增长。
 - 支持哪些协议版本由所用的 SDK 版本决定。
-- SDK 与它的依赖进入 import MCP 模块的宿主的依赖闭包。
+- SDK 与它的依赖只进 import MCP 模块或 `pkg/mcp/manifest` 的包的依赖闭包：宿主、为取得 `Instructions` 类型而 import `pkg/mcp` 的模块，以及离线生成工具清单而 import `pkg/mcp/manifest` 的构建工具。
 
 ## 失效条件
 

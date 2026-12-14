@@ -16,6 +16,7 @@ import (
 	"github.com/vislake/speed/pkg/authn/authntest"
 	"github.com/vislake/speed/pkg/core"
 	speedhttp "github.com/vislake/speed/pkg/http"
+	"github.com/vislake/speed/pkg/mcp/manifest"
 	"github.com/vislake/speed/pkg/tenant"
 )
 
@@ -368,11 +369,17 @@ func TestACatalogErrorAnswersThe503Result(t *testing.T) {
 // result without dispatching or delivering a notification.
 func TestAPushToolRefusesMissingOrDeletedBoundTenantBeforeReplay(t *testing.T) {
 	t.Helper()
-	spec := speedhttp.Spec{Endpoint: "api", Prefix: "api", Version: "v1", Scope: speedhttp.ScopeSystem}
-	built, err := buildToolFor(pushOperation(), spec, "test.events", nil, pushExtension, true)
-	if err != nil {
-		t.Fatalf("building the tenanted push tool: %v", err)
+	spec := speedhttp.Spec{
+		Endpoint: "api", Prefix: "api", Version: "v1", Scope: speedhttp.ScopeSystem,
+		Document: []byte(pushEventDocument),
 	}
+	built := runtimeToolNamed(t, buildRuntimeTools(t, []core.Resource[speedhttp.Spec]{
+		{Module: "test.events", Value: spec},
+	}, manifest.Options{
+		DeclaredEndpoints:        []string{"api"},
+		TenantResolvingEndpoints: []string{"api"},
+		Servers:                  []string{"agent"},
+	}), "events.stream")
 	dispatched := false
 	dispatcher := dispatchFunc(func(context.Context, string, nethttp.ResponseWriter,
 		*nethttp.Request,
@@ -500,7 +507,9 @@ func TestDroppedTenantToolsAreNamedInOneWarning(t *testing.T) {
 			{def: &mcpsdk.Tool{Name: "tasks.get"}, tenanted: true},
 		}},
 	}
-	dropTenantedTools(servers, logger, "no tenant addresser is assembled")
+	filterServerTools(servers, logger, manifest.Offering{
+		TenantedReason: "no tenant addresser is assembled",
+	})
 	var warnings []map[string]any
 	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
 		if line == "" {
@@ -678,21 +687,42 @@ func TestAnEndpointGuardedOrdinaryToolUsesItsTargetEndpoint(t *testing.T) {
 // its input schema, refuses a tenant query parameter as tenant-addressed, and
 // replays with the tenant name written by the addresser.
 func TestAnEndpointGuardedOrdinaryToolSchemaAndCall(t *testing.T) {
-	tenantedTool := func(t *testing.T, op fragmentOperation, spec speedhttp.Spec) *tool {
+	const itemsDocument = `{
+  "openapi": "3.1.0",
+  "info": {"title": "api", "version": "1.0.0"},
+  "paths": {
+    "/items": {
+      "get": {
+        "operationId": "api.items.list",
+        "summary": "Read an item",
+        "responses": {
+          "200": {
+            "description": "The item",
+            "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "string"}}}}}
+          }
+        },
+        "x-speed-mcp": {"servers": ["agent"], "read_only": true, "destructive": false, "idempotent": true}
+      }
+    }
+  }
+}`
+	options := manifest.Options{
+		DeclaredEndpoints:        []string{"api"},
+		TenantResolvingEndpoints: []string{"api"},
+		Servers:                  []string{"agent"},
+	}
+	tenantedTool := func(t *testing.T, spec speedhttp.Spec) *tool {
 		t.Helper()
-		built, err := buildToolFor(op, spec, "test.api", nil,
-			speedhttp.ToolExtension{Servers: []string{"agent"}, ReadOnly: true, Idempotent: true}, true)
-		if err != nil {
-			t.Fatalf("building the tenanted ordinary tool: %v", err)
+		tools := buildRuntimeTools(t, []core.Resource[speedhttp.Spec]{
+			{Module: "test.api", Value: spec},
+		}, options)
+		if len(tools) != 1 {
+			t.Fatalf("building the tenanted ordinary tool returned %d tools", len(tools))
 		}
-		return built
+		return tools[0]
 	}
 
-	operations, _, err := parseFragment(apiTenantPathSpec.Document)
-	if err != nil || len(operations) != 1 {
-		t.Fatalf("parsing the api tenant path fragment: %v (%d operations)", err, len(operations))
-	}
-	built := tenantedTool(t, operations[0], apiTenantPathSpec)
+	built := tenantedTool(t, apiTenantPathSpec)
 	properties := built.inputProperties()
 	if _, kept := properties["tenant"]; kept {
 		t.Error("the tenant-addressed ordinary tool keeps the tenant path property")
@@ -701,12 +731,9 @@ func TestAnEndpointGuardedOrdinaryToolSchemaAndCall(t *testing.T) {
 		t.Error("the tenant-addressed ordinary tool dropped the item property")
 	}
 
-	queryOps, _, err := parseFragment(apiTenantQuerySpec.Document)
-	if err != nil || len(queryOps) != 1 {
-		t.Fatalf("parsing the api tenant query fragment: %v", err)
-	}
-	_, err = buildToolFor(queryOps[0], apiTenantQuerySpec, "test.api", nil,
-		speedhttp.ToolExtension{Servers: []string{"agent"}, ReadOnly: true, Idempotent: true}, true)
+	_, err := manifest.Build([]core.Resource[speedhttp.Spec]{
+		{Module: "test.api", Value: apiTenantQuerySpec},
+	}, options)
 	if !errors.Is(err, ErrUnsupportedOperation) {
 		t.Fatalf("the tenant query parameter returned %v, want ErrUnsupportedOperation", err)
 	}
@@ -717,12 +744,9 @@ func TestAnEndpointGuardedOrdinaryToolSchemaAndCall(t *testing.T) {
 		t.Errorf("the error %q calls a guarded ordinary operation tenant-scoped", err)
 	}
 
-	itemOp := operations[0]
-	itemOp.Path = "/items"
-	itemOp.Parameters = []fragmentParameter{}
-	itemOp.OperationID = "api.items.list"
-	built = tenantedTool(t, itemOp, speedhttp.Spec{
+	built = tenantedTool(t, speedhttp.Spec{
 		Endpoint: "api", Prefix: "api", Version: "v1", Scope: speedhttp.ScopeSystem,
+		Document: []byte(itemsDocument),
 	})
 	var replay *nethttp.Request
 	dispatcher := dispatchFunc(func(_ context.Context, _ string, w nethttp.ResponseWriter,

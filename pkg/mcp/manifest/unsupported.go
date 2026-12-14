@@ -1,12 +1,22 @@
-package mcp
+package manifest
 
 import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"mime"
 	"slices"
 	"strings"
 )
+
+// baseMediaType returns the lower-case base type of a media type, so parameters
+// and case do not take part in a comparison.
+func baseMediaType(value string) string {
+	if parsed, _, err := mime.ParseMediaType(value); err == nil {
+		return strings.ToLower(parsed)
+	}
+	return strings.ToLower(strings.TrimSpace(value))
+}
 
 // unsupportedReason returns why op cannot be built as a tool, or "" when it
 // can. The shape of the export extension is judged where it is decoded.
@@ -145,6 +155,21 @@ func successShape(op fragmentOperation) (stream bool, reason string) {
 		}
 	}
 	return false, ""
+}
+
+// successMediaType classifies the built tool's success response family: push
+// tools answer text/event-stream, a family with any declared 2xx body answers
+// application/json, and a bodiless family answers "".
+func successMediaType(op fragmentOperation, stream bool) string {
+	if stream {
+		return "text/event-stream"
+	}
+	for _, status := range successStatuses(op.Responses) {
+		if len(op.Responses[status].Content) > 0 {
+			return jsonMediaType
+		}
+	}
+	return ""
 }
 
 // schemaShapesReason checks the schemas a tool moves into $defs: one that

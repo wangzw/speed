@@ -140,7 +140,7 @@ graph TD
 
 运维模块 `ops`（[ops](modules/design-ops.md)）是 `pkg` 里的一个实现：它不 `Provides` 任何功能，靠生命周期回调与一份 `speedhttp.Spec` 资源登记为一个模块。它 import `pkg/core` 与 `pkg/http` 的接口包，以及可选的 `pkg/log`、`pkg/db`，方向与其余实现子包一致，不 import 任何更上层的能力目录。
 
-MCP 模块 `mcp`（[mcp](modules/design-mcp.md)）同样是 `pkg` 里的一个实现，不交付功能。它 import `pkg/core`、`pkg/config`、`pkg/http`、`pkg/authn` 根包，可选的 `pkg/log`、`pkg/tenant` 根包与 `pkg/authz` 根包，以及官方 MCP SDK（[REF-mcp-go-sdk](../references.md)）；它不被任何模块 import，SDK 因而只进 import 它的宿主的依赖闭包。
+MCP 模块 `mcp`（[mcp](modules/design-mcp.md)）同样是 `pkg` 里的一个实现，不交付功能。它 import `pkg/core`、`pkg/config`、`pkg/http`、`pkg/authn` 根包，可选的 `pkg/log`、`pkg/tenant` 根包与 `pkg/authz` 根包；纯子包 `pkg/mcp/manifest` 只 import `pkg/core`、`pkg/http` 与官方 MCP SDK（[REF-mcp-go-sdk](../references.md)）。它不被任何模块 import，SDK 与它的依赖只进 import 本模块或 `pkg/mcp/manifest` 的包的依赖闭包：宿主、为取得 `Instructions` 类型而 import `pkg/mcp` 的模块，以及离线生成工具清单而 import `pkg/mcp/manifest` 的构建工具。
 
 图中编码了以下约束。
 

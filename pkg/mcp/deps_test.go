@@ -10,21 +10,41 @@ import (
 const (
 	modulePrefix = "github.com/vislake/speed/pkg"
 	mcpPath      = modulePrefix + "/mcp"
+	manifestPath = mcpPath + "/manifest"
 	sdkPath      = "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // designDependencies is the import set design-mcp.md "依赖" names: the packages
 // this module may take directly, and the SDK it serves the protocol through.
 var designDependencies = map[string]bool{
-	modulePrefix + "/core":   true,
-	modulePrefix + "/config": true,
-	modulePrefix + "/http":   true,
-	modulePrefix + "/authn":  true,
-	modulePrefix + "/tenant": true,
-	modulePrefix + "/authz":  true,
-	modulePrefix + "/log":    true,
-	sdkPath:                  true,
+	modulePrefix + "/core":         true,
+	modulePrefix + "/config":       true,
+	modulePrefix + "/http":         true,
+	modulePrefix + "/authn":        true,
+	modulePrefix + "/tenant":       true,
+	modulePrefix + "/authz":        true,
+	modulePrefix + "/log":          true,
+	modulePrefix + "/mcp/manifest": true,
+	sdkPath:                        true,
 }
+
+// designThirdParty is the third-party import set design-mcp.md "依赖" names for
+// pkg/mcp: gin for the handlers, and the official Go SDK.
+var designThirdParty = map[string]bool{
+	"github.com/gin-gonic/gin": true,
+	sdkPath:                    true,
+}
+
+// manifestDependencies is the direct import set pkg/mcp/manifest is allowed.
+var manifestDependencies = map[string]bool{
+	modulePrefix + "/core": true,
+	modulePrefix + "/http": true,
+	sdkPath:                true,
+}
+
+// manifestThirdParty is the third-party import set pkg/mcp/manifest is allowed:
+// the official Go SDK only.
+var manifestThirdParty = map[string]bool{sdkPath: true}
 
 // modulesThatMustNotImportMCP are the modules the design says sit below this
 // one: none of them may grow a dependency on it, because the SDK would then
@@ -41,39 +61,65 @@ var modulesThatMustNotImportMCP = []string{
 
 // TestMCPImportsOnlyItsDesignSet pins the direct imports to design-mcp.md "依赖".
 func TestMCPImportsOnlyItsDesignSet(t *testing.T) {
-	direct := goList(t, "-f", "{{range .Imports}}{{.}}\n{{end}}", ".")
+	checkDesignImports(t, ".", "pkg/mcp", designDependencies, designThirdParty,
+		[]string{modulePrefix + "/core", modulePrefix + "/config", modulePrefix + "/http", manifestPath})
+}
+
+// TestManifestImportsOnlyItsDesignSet pins the manifest's direct imports to the
+// design's pure dependency face.
+func TestManifestImportsOnlyItsDesignSet(t *testing.T) {
+	checkDesignImports(t, manifestPath, "pkg/mcp/manifest", manifestDependencies,
+		manifestThirdParty, []string{modulePrefix + "/core", modulePrefix + "/http"})
+}
+
+func checkDesignImports(t *testing.T, pkg, label string, allowed map[string]bool,
+	thirdParty map[string]bool, required []string,
+) {
+	t.Helper()
+	direct := goList(t, "-f", "{{range .Imports}}{{.}}\n{{end}}", pkg)
 	var repoImports []string
 	for _, imp := range direct {
-		switch {
-		case imp == sdkPath:
-			// in the declared set below
-		case strings.HasPrefix(imp, modulePrefix):
+		if strings.HasPrefix(imp, modulePrefix) {
 			repoImports = append(repoImports, imp)
+			if !allowed[imp] {
+				t.Errorf("%s imports %s, which design-mcp.md \"依赖\" does not list", label, imp)
+			}
+			continue
 		}
-		if strings.HasPrefix(imp, modulePrefix) && !designDependencies[imp] {
-			t.Errorf("pkg/mcp imports %s, which design-mcp.md \"依赖\" does not list", imp)
+		if first, _, _ := strings.Cut(imp, "/"); !strings.Contains(first, ".") {
+			continue
+		}
+		if !thirdParty[imp] {
+			t.Errorf("%s imports %s, which design-mcp.md \"依赖\" does not allow as a "+
+				"third-party package", label, imp)
 		}
 	}
-	for _, required := range []string{modulePrefix + "/core", modulePrefix + "/config", modulePrefix + "/http"} {
-		if !contains(repoImports, required) {
-			t.Errorf("pkg/mcp does not import %s, and the design makes it a dependency", required)
+	for _, need := range required {
+		if !contains(repoImports, need) {
+			t.Errorf("%s does not import %s, and the design makes it a dependency", label, need)
 		}
 	}
 	if !contains(direct, sdkPath) {
-		t.Errorf("pkg/mcp does not import the official Go SDK %s; the MCP protocol is served "+
-			"through it", sdkPath)
+		t.Errorf("%s does not import the official Go SDK %s; the MCP protocol is served "+
+			"through it", label, sdkPath)
 	}
 }
 
 // TestNoModuleBelowMCPImportsIt guards the dependency direction: the closure of
-// every module under this one stays free of pkg/mcp, so the SDK reaches only the
-// binaries that assemble it.
+// every module under this one stays free of pkg/mcp and pkg/mcp/manifest, so
+// the SDK reaches only the binaries that assemble it.
 func TestNoModuleBelowMCPImportsIt(t *testing.T) {
 	for _, module := range modulesThatMustNotImportMCP {
 		closure := goList(t, "-deps", "-f", "{{.ImportPath}}", module)
-		if contains(closure, mcpPath) {
-			t.Errorf("the closure of %s holds %s, so the SDK enters a module's closure "+
-				"without an assembly asking for it", module, mcpPath)
+		for _, forbidden := range []string{mcpPath, manifestPath} {
+			if contains(closure, forbidden) {
+				t.Errorf("the closure of %s holds %s, so the SDK enters a module's closure "+
+					"without an assembly asking for it", module, forbidden)
+			}
+		}
+		if contains(closure, sdkPath) {
+			t.Errorf("the closure of %s holds the SDK %s, so the SDK enters a module's "+
+				"closure without an assembly asking for it", module, sdkPath)
 		}
 	}
 }

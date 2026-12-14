@@ -4,9 +4,11 @@ The MCP module: it mounts a named MCP server on an endpoint at a path and
 answers the MCP protocol over it. It delivers no capability. It registers the
 module named `mcp`.
 
-A host names it in a command; a module imports it only to declare `Instructions`,
-so the official Go SDK and its dependencies enter only the closure of a binary
-that assembles this module.
+A host names it in a command; a module imports it only to declare
+`Instructions`. The pure subpackage `pkg/mcp/manifest` builds tool manifests and
+is shared with offline generation, so the official Go SDK and its dependencies
+enter the closure of a binary that assembles this module or imports
+`pkg/mcp/manifest`.
 
 ## Configuration
 
@@ -31,6 +33,34 @@ with the reason, rather than failing: a host may name the module in every build
 and only write servers in a run that has tools to offer. A malformed entry still
 fails with `ErrInvalidConfig`.
 
+## The manifest package
+
+Tool-list construction and offering-time filtering live in the pure subpackage
+`pkg/mcp/manifest`, shared by this module and offline generation. It imports
+only `pkg/core`, `pkg/http` and the official Go SDK; it reads no registry,
+resolves no capability, touches no lifecycle and registers no module when
+imported.
+
+`manifest.Build(specs, opts)` takes the `http.Spec` resources to include (the
+caller filters enablement), the declared endpoint names, the tenant-resolving
+endpoint names, the configured server names and an optional endpoint check. It
+returns one `manifest.Server` per configured server, sorted by name, with tools
+in runtime order and each tool's definition, replay facts, `SuccessMediaType`,
+`Stream` and `Tenanted` flags. It reports an operation naming an unconfigured
+server through `Options.OnUnknownServer`, and fails with the same text and
+identities as `Init`: `ErrUnsupportedOperation`, `ErrToolConflict` and the
+endpoint error. This module sets `Options.CheckEndpoint` to call
+`Router.Endpoint`, so a supplied `Router` keeps its own acceptance and error
+text while a built-in `Router`'s wording still wraps `http.ErrUnknownEndpoint`;
+with a nil `CheckEndpoint`, `Build` checks `Options.DeclaredEndpoints` instead.
+
+`manifest.FilterForOffering(servers, offering)` returns the servers with the
+tools the assembly can offer and the withheld tools grouped by reason, without
+modifying its input. A non-empty `Offering.TenantedReason` withholds every
+tenant-addressed tool; otherwise `Offering.PathReason` decides each
+tenant-addressed tool. `Start` logs the withheld groups with the same warning
+as before.
+
 ## What a module declares
 
 A module that wants its tools used together on one server declares an
@@ -51,21 +81,22 @@ the startup with `ErrInvalidInstructions`.
 
 ## Tools
 
-At `Init` the module builds each configured server's tools from the
-`x-speed-mcp` extensions of the enabled set's `http.Spec` fragments. The
-fragment's operation supplies the name (its `operationId`), the title (its
-`summary`), the descriptions, the parameters and the request and success
-schemas; the extension supplies the servers and the resolved hints. A
-`tenants`-scope operation drops the `tenant` parameter, because the tenant
-comes from the request identity's bound tenant. An operation whose target
-endpoint is guarded by `tenant.EndpointTenancy` is tenant-addressed too, even
-outside the `tenants` scope. At `Start`, the tenant-addressed tools whose replay
-path the selected addresser cannot carry the tenant name in without rewriting
-another segment are dropped and named in a warning: with the `path` extraction,
-a tool whose path template names no tenant segment is not offered, because the
-extraction would replace the configured `path-index` segment. A module that is
-disabled, or reached only through `AllResources`, contributes no tool: this
-process mounts no route for it.
+At `Init` the module builds each configured server's tools through
+`manifest.Build` from the `x-speed-mcp` extensions of the enabled set's
+`http.Spec` fragments. The fragment's operation supplies the name (its
+`operationId`), the title (its `summary`), the descriptions, the parameters and
+the request and success schemas; the extension supplies the servers and the
+resolved hints. A `tenants`-scope operation drops the `tenant` parameter,
+because the tenant comes from the request identity's bound tenant. An operation
+whose target endpoint is guarded by `tenant.EndpointTenancy` is tenant-addressed
+too, even outside the `tenants` scope. At `Start`, the module passes the
+assembly's tenant capability to `manifest.FilterForOffering`; the
+tenant-addressed tools whose replay path the selected addresser cannot carry
+the tenant name in without rewriting another segment are dropped and named in a
+warning: with the `path` extraction, a tool whose path template names no tenant
+segment is not offered, because the extraction would replace the configured
+`path-index` segment. A module that is disabled, or reached only through
+`AllResources`, contributes no tool: this process mounts no route for it.
 
 An operation whose 2xx responses are exactly one status whose sole content
 type is `text/event-stream` builds a push tool. It keeps the input schema and
@@ -78,8 +109,9 @@ The extension is decoded strictly. A missing hint, an unknown member, a
 list makes the operation unsupported rather than a tool with zero-valued
 hints. An operation that cannot be a tool fails `Init` with
 `ErrUnsupportedOperation`. Two tools of one name on one server fail `Init`
-with `ErrToolConflict`. A Spec naming an endpoint the assembly does not
-declare fails `Init` with an error wrapping `http.ErrUnknownEndpoint`.
+with `ErrToolConflict`. A Spec naming an endpoint the Router does not accept
+fails `Init` with the error `Router.Endpoint` returns, which wraps
+`http.ErrUnknownEndpoint` for the built-in `Router`.
 
 `tools/list` reports the built tools and is the same for every caller. A
 `tools/call` checks the arguments against the tool's input schema, takes the
@@ -122,7 +154,9 @@ result.
 a tool")` and `ErrToolConflict` is `errors.New("mcp: two tools on one server
 share a name")`. They are matched with `errors.Is`, and their texts name the
 configuration key or the module and the fault; a configuration fault names the
-full key path and the value.
+full key path and the value. `ErrUnsupportedOperation` and `ErrToolConflict`
+are declared in `pkg/mcp/manifest` and re-exported here as aliases to the same
+error values, so `errors.Is` matches them across both packages.
 
 ## The endpoint
 
@@ -143,9 +177,15 @@ endpoint the configuration does not declare fails `Init` with an error wrapping
 ## Dependencies
 
 The official Go SDK is pinned at `github.com/modelcontextprotocol/go-sdk`
-v1.9.1, required by `pkg/go.mod`.
+v1.9.1, required by `pkg/go.mod`. Tool construction and offering filtering
+live in `pkg/mcp/manifest`, which shares that dependency; `deps_test.go`
+checks that `pkg/mcp` and `pkg/mcp/manifest` stay inside the design import
+set and that no module below `pkg/mcp` reaches either package, so the SDK
+stays out of those closures.
 
 ## Running the tests
 
 `go -C pkg test ./mcp/...` from the repository root. The cases build a private
-registry per test, and one that starts a listener binds port 0.
+registry per test, and one that starts a listener binds port 0. The `./mcp/...`
+pattern includes `pkg/mcp/manifest`; `env -C pkg golangci-lint run ./mcp/...`
+lints both.

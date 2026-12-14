@@ -1,9 +1,12 @@
-package mcp
+package manifest
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
+
+	speedhttp "github.com/vislake/speed/pkg/http"
 )
 
 // supportedOperation is the smallest operation that builds a tool; each case
@@ -254,5 +257,212 @@ func TestAToolNameAtTheBoundaryIsAccepted(t *testing.T) {
 		if validToolName(name) {
 			t.Errorf("%q is accepted as a tool name", name)
 		}
+	}
+}
+
+// pushOperation is an operation whose sole success response is an event stream.
+func pushOperation() fragmentOperation {
+	return fragmentOperation{
+		OperationID: "events.stream",
+		Method:      "get",
+		Path:        "/events",
+		Responses: map[string]fragmentResponse{
+			"200": {Content: map[string]fragmentMediaType{
+				"text/event-stream": {Schema: json.RawMessage(`{"type":"string"}`)},
+			}},
+		},
+	}
+}
+
+var pushExtension = speedhttp.ToolExtension{
+	Servers: []string{"agent"}, ReadOnly: true, Idempotent: true,
+}
+
+// TestSuccessShapeClassifiesPushResponses checks the acceptance rule: exactly
+// one 2xx response whose sole media type is text/event-stream makes a push
+// tool, and every other success shape is refused with a reason.
+func TestSuccessShapeClassifiesPushResponses(t *testing.T) {
+	push := func() fragmentOperation {
+		return pushOperation()
+	}
+	cases := []struct {
+		name   string
+		op     func() fragmentOperation
+		stream bool
+		want   string
+	}{
+		{
+			name:   "one SSE success response",
+			op:     push,
+			stream: true,
+		},
+		{
+			name: "an SSE media type with parameters and another case",
+			op: func() fragmentOperation {
+				op := push()
+				op.Responses["200"] = fragmentResponse{Content: map[string]fragmentMediaType{
+					"Text/Event-Stream; Charset=UTF-8": {Schema: json.RawMessage(`{"type":"string"}`)},
+				}}
+				return op
+			},
+			stream: true,
+		},
+		{
+			name: "two success statuses",
+			op: func() fragmentOperation {
+				op := push()
+				op.Responses["201"] = op.Responses["200"]
+				return op
+			},
+			want: "exactly one text/event-stream response",
+		},
+		{
+			name: "SSE mixed with JSON in one response",
+			op: func() fragmentOperation {
+				op := push()
+				op.Responses["200"] = fragmentResponse{Content: map[string]fragmentMediaType{
+					"text/event-stream": {Schema: json.RawMessage(`{}`)},
+					jsonMediaType:       {Schema: json.RawMessage(`{}`)},
+				}}
+				return op
+			},
+			want: "only text/event-stream",
+		},
+		{
+			name: "a non-SSE success response",
+			op: func() fragmentOperation {
+				op := push()
+				op.Responses["200"] = fragmentResponse{Content: map[string]fragmentMediaType{
+					"text/html": {Schema: json.RawMessage(`{"type":"string"}`)},
+				}}
+				return op
+			},
+			want: "text/html",
+		},
+		{
+			name: "no success response",
+			op: func() fragmentOperation {
+				op := push()
+				op.Responses = map[string]fragmentResponse{"404": {}}
+				return op
+			},
+			want: "no 2xx response",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			stream, reason := successShape(c.op())
+			if c.want != "" {
+				if reason == "" {
+					t.Fatal("the shape was accepted, want a refusal")
+				}
+				if !strings.Contains(reason, c.want) {
+					t.Errorf("the reason %q does not name %q", reason, c.want)
+				}
+				return
+			}
+			if reason != "" {
+				t.Fatalf("the shape was refused: %s", reason)
+			}
+			if stream != c.stream {
+				t.Errorf("stream is %v, want %v", stream, c.stream)
+			}
+		})
+	}
+}
+
+// TestAPushToolHasNoOutputSchema checks that a push tool keeps the input schema
+// and generates no output schema.
+func TestAPushToolHasNoOutputSchema(t *testing.T) {
+	spec := speedhttp.Spec{Endpoint: "api", Prefix: "api", Version: "v1", Scope: speedhttp.ScopeSystem}
+	built, err := buildToolFor(pushOperation(), spec, "test.events", nil, pushExtension, false)
+	if err != nil {
+		t.Fatalf("building the push tool: %v", err)
+	}
+	if !built.Stream {
+		t.Error("the tool is not marked as a push tool")
+	}
+	if built.Definition.OutputSchema != nil {
+		t.Errorf("the push tool has an output schema: %v", built.Definition.OutputSchema)
+	}
+	input, ok := built.Definition.InputSchema.(map[string]any)
+	if !ok || input["type"] != "object" {
+		t.Errorf("the input schema is %v", built.Definition.InputSchema)
+	}
+	if built.SuccessMediaType != "text/event-stream" {
+		t.Errorf("the success media type is %q, want text/event-stream", built.SuccessMediaType)
+	}
+}
+
+// TestATenantScopedToolCannotSetTheTenant tries a tenants-scope operation that
+// names the tenant only as a query parameter: the tool would let the caller
+// choose the tenant, so it cannot be built.
+func TestATenantScopedToolCannotSetTheTenant(t *testing.T) {
+	op := fragmentOperation{
+		OperationID: "tasks.list",
+		Method:      "get",
+		Path:        "/tasks",
+		Parameters: []fragmentParameter{
+			{Name: "tenant", In: "query", Schema: json.RawMessage(`{"type":"string"}`)},
+		},
+		Responses: map[string]fragmentResponse{
+			"200": {Content: map[string]fragmentMediaType{
+				jsonMediaType: {Schema: json.RawMessage(`{"type":"object"}`)},
+			}},
+		},
+	}
+	_, err := buildTool(op, speedhttp.Spec{Endpoint: "api", Scope: speedhttp.ScopeTenants},
+		"test.tasks", nil, speedhttp.ToolExtension{Servers: []string{"agent"}})
+	if !errors.Is(err, ErrUnsupportedOperation) {
+		t.Fatalf("buildTool returned %v, want ErrUnsupportedOperation", err)
+	}
+}
+
+// TestAnOutputSchemaThatCannotBeBuiltIsUnsupported checks that an output schema
+// build failure carries the sentinel rather than a plain error.
+func TestAnOutputSchemaThatCannotBeBuiltIsUnsupported(t *testing.T) {
+	op := fragmentOperation{
+		OperationID: "tasks.get",
+		Method:      "get",
+		Path:        "/{task}",
+		Parameters: []fragmentParameter{
+			{Name: "task", In: "path", Required: true, Schema: json.RawMessage(`{"type":"string"}`)},
+		},
+		Responses: map[string]fragmentResponse{
+			"200": {Content: map[string]fragmentMediaType{
+				jsonMediaType: {Schema: json.RawMessage(`"not a schema"`)},
+			}},
+		},
+	}
+	_, err := buildTool(op, speedhttp.Spec{Endpoint: "api", Scope: speedhttp.ScopeSystem},
+		"test.tasks", nil, speedhttp.ToolExtension{Servers: []string{"agent"}})
+	if !errors.Is(err, ErrUnsupportedOperation) {
+		t.Fatalf("buildTool returned %v, want ErrUnsupportedOperation", err)
+	}
+	if !strings.Contains(err.Error(), "output schema") {
+		t.Errorf("the error does not name the output schema: %v", err)
+	}
+}
+
+// TestASchemaThatCannotBeBuiltIsUnsupported checks that a schema build failure
+// carries the sentinel rather than a plain error.
+func TestASchemaThatCannotBeBuiltIsUnsupported(t *testing.T) {
+	op := fragmentOperation{
+		OperationID: "tasks.get",
+		Method:      "get",
+		Path:        "/{task}",
+		Parameters: []fragmentParameter{
+			{Name: "task", In: "path", Required: true, Schema: json.RawMessage(`"not a schema"`)},
+		},
+		Responses: map[string]fragmentResponse{
+			"200": {Content: map[string]fragmentMediaType{
+				jsonMediaType: {Schema: json.RawMessage(`{"type":"object"}`)},
+			}},
+		},
+	}
+	_, err := buildTool(op, speedhttp.Spec{Endpoint: "api", Scope: speedhttp.ScopeSystem},
+		"test.tasks", nil, speedhttp.ToolExtension{Servers: []string{"agent"}})
+	if !errors.Is(err, ErrUnsupportedOperation) {
+		t.Fatalf("buildTool returned %v, want ErrUnsupportedOperation", err)
 	}
 }
