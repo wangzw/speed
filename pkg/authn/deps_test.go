@@ -954,7 +954,7 @@ const (
 	uuidPath        = "github.com/google/uuid"
 	uuidVersion     = "v1.6.0"
 	xCryptoPath     = "golang.org/x/crypto"
-	xCryptoVersion  = "v0.60.0"
+	xCryptoVersion  = "v0.61.0"
 	xTextPath       = "golang.org/x/text"
 	xTextVersion    = "v0.45.0"
 )
