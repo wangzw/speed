@@ -14,6 +14,8 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { constants, tmpdir } from 'node:os'
@@ -212,6 +214,57 @@ describe('typecheck forwarding', () => {
       '--incremental',
     ])
     expect(restored.status, restored.output).toBe(0)
+  })
+})
+
+describe('the incremental buildinfo', () => {
+  it('cold-compiles a program and writes its buildinfo', () => {
+    const dir = sandbox('buildinfo-cold')
+    write(join(dir, 'a.ts'), 'export const a: number = 1\n')
+    write(join(dir, 'tsconfig.json'), config(['a.ts']))
+
+    const run = tsc(dir, ['-p', 'tsconfig.json', '--incremental'])
+
+    expect(run.status, run.output).toBe(0)
+    expect(existsSync(join(dir, 'tsconfig.tsbuildinfo'))).toBe(true)
+  })
+
+  it('rejects a type error whose mtime is older than the buildinfo', () => {
+    const dir = sandbox('buildinfo-stale-mtime')
+    const source = join(dir, 'a.ts')
+    write(source, 'export const a: number = 1\n')
+    write(join(dir, 'tsconfig.json'), config(['a.ts']))
+    const buildinfo = join(dir, 'tsconfig.tsbuildinfo')
+
+    const cold = tsc(dir, ['-p', 'tsconfig.json', '--incremental'])
+    expect(cold.status, cold.output).toBe(0)
+    const earlier = new Date(statSync(buildinfo).mtimeMs - 60_000)
+
+    write(source, 'export const a: number = "not a number"\n')
+    utimesSync(source, earlier, earlier)
+    const stale = tsc(dir, ['-p', 'tsconfig.json', '--incremental'])
+    expect(stale.status).not.toBe(0)
+    expect(stale.output).toMatch(/error TS2322/)
+
+    write(source, 'export const a: number = 1\n')
+    const restored = tsc(dir, ['-p', 'tsconfig.json', '--incremental'])
+    expect(restored.status, restored.output).toBe(0)
+  })
+
+  it('rebuilds a missing buildinfo and succeeds', () => {
+    const dir = sandbox('buildinfo-missing')
+    const buildinfo = join(dir, 'tsconfig.tsbuildinfo')
+    write(join(dir, 'a.ts'), 'export const a: number = 1\n')
+    write(join(dir, 'tsconfig.json'), config(['a.ts']))
+
+    const cold = tsc(dir, ['-p', 'tsconfig.json', '--incremental'])
+    expect(cold.status, cold.output).toBe(0)
+    expect(existsSync(buildinfo)).toBe(true)
+    rmSync(buildinfo)
+
+    const rebuilt = tsc(dir, ['-p', 'tsconfig.json', '--incremental'])
+    expect(rebuilt.status, rebuilt.output).toBe(0)
+    expect(existsSync(buildinfo)).toBe(true)
   })
 })
 
