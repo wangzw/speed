@@ -31,7 +31,7 @@ const (
 	tencentCarrierLeaf = smsRootPath + "/tencent"
 
 	awsSDKPath     = "github.com/aws/aws-sdk-go-v2/service/pinpointsmsvoicev2"
-	awsSDKVersion  = "v1.42.11"
+	awsSDKVersion  = "v1.43.0"
 	awsCarrierLeaf = smsRootPath + "/aws"
 
 	twilioSDKPath     = "github.com/twilio/twilio-go"
