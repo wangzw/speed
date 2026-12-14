@@ -245,12 +245,17 @@ describe('the self-service creation success flow', () => {
         return Promise.resolve({ tenant: created } as T)
       }
       if (path === '/api/v1/authz/me/permissions') {
-        return Promise.resolve({ platform: [], tenant: [] } as T)
+        return Promise.resolve({
+          platform: [],
+          tenant: ['tenant.profile.read'],
+        } as T)
       }
       return Promise.reject(new Error(`unexpected request: ${path}`))
     })
     window.history.replaceState({}, '', '/organizations/new')
-    renderDemoApp({ session: sessionWith(readyFeatures('org.create')) })
+    renderDemoApp({
+      session: sessionWith(readyFeatures('org.create', 'tenant.profile')),
+    })
 
     expect(
       await screen.findByRole('heading', {

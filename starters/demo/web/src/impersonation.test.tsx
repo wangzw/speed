@@ -2247,8 +2247,10 @@ describe('the impersonation shell', () => {
         `section[aria-label="${tAuth('impersonation.regionLabel')}"]`,
       ),
     ).toBeNull()
-    expect(announcementRegion()).toHaveTextContent(
-      tAuth('impersonation.actingAs', { subject: 'Target One' }),
+    await waitFor(() =>
+      expect(announcementRegion()).toHaveTextContent(
+        tAuth('impersonation.actingAs', { subject: 'Target One' }),
+      ),
     )
 
     const chip = screen.getByRole('button', {
