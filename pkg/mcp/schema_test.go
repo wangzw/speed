@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	speedhttp "github.com/vislake/speed/pkg/http"
 )
 
 // tasksFixture reads the hand-written fragment the tool tests share.
@@ -214,6 +216,54 @@ func TestOutputSchemaDereferencesTheRootAndMovesTransitiveReferences(t *testing.
 	}
 	if got, want := canonicalJSON(t, got), canonicalJSON(t, want); got != want {
 		t.Errorf("the output schema is\n%s\nwant\n%s", got, want)
+	}
+}
+
+// TestOutputSchemaFindsTheJSONMediaTypeByBaseType checks that a success JSON
+// media type with parameters or different case is found by its base type, in
+// the output schema and the request body schema alike.
+func TestOutputSchemaFindsTheJSONMediaTypeByBaseType(t *testing.T) {
+	op := fragmentOperation{
+		OperationID: "items.create",
+		Summary:     "Create an item",
+		Method:      "post",
+		Path:        "/items",
+		RequestBody: &fragmentRequestBody{Content: map[string]fragmentMediaType{
+			"Application/JSON; Charset=UTF-8": {Schema: json.RawMessage(
+				`{"type":"object","properties":{"name":{"type":"string"}}}`)},
+		}},
+		Responses: map[string]fragmentResponse{
+			"200": {Content: map[string]fragmentMediaType{
+				"application/json; charset=utf-8": {Schema: json.RawMessage(
+					`{"type":"object","properties":{"id":{"type":"string"}}}`)},
+			}},
+		},
+	}
+	output, err := op.outputSchema(nil)
+	if err != nil {
+		t.Fatalf("building the output schema: %v", err)
+	}
+	if output == nil {
+		t.Fatal("the output schema was dropped although the success media type is JSON with a parameter")
+	}
+	if output["type"] != "object" {
+		t.Errorf("the output schema root type is %v, want object", output["type"])
+	}
+	input, err := op.inputSchema(nil, false)
+	if err != nil {
+		t.Fatalf("building the input schema: %v", err)
+	}
+	properties, _ := input["properties"].(map[string]any)
+	if _, ok := properties["body"]; !ok {
+		t.Errorf("the request body schema was dropped although its media type is JSON in another case: %v", input)
+	}
+	built, err := buildToolFor(op, speedhttp.Spec{Endpoint: "api", Scope: speedhttp.ScopeSystem},
+		"test.items", nil, speedhttp.ToolExtension{Servers: []string{"agent"}, ReadOnly: true, Idempotent: true}, false)
+	if err != nil {
+		t.Fatalf("building the tool: %v", err)
+	}
+	if built.def.OutputSchema == nil {
+		t.Error("the built tool has no output schema although its success media type is JSON with a parameter")
 	}
 }
 

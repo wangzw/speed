@@ -8,9 +8,9 @@ var (
 	// ErrInvalidConfig reports a value error read out of configuration: a server
 	// name that is not in the domain, a missing endpoint or path, a path gin
 	// would rewrite, that carries a dynamic or percent-encoded segment or a
-	// character no literal route path admits, a non-positive result cap, a key
-	// inside a server entry that names none of the entry's fields, or a path
-	// another module already declares that Init would open over.
+	// character no literal route path admits, a non-positive result cap or event
+	// cap, a key inside a server entry that names none of the entry's fields, or
+	// a path another module already declares that Init would open over.
 	ErrInvalidConfig = errors.New("mcp: invalid configuration value")
 
 	// ErrInvalidInstructions reports an Instructions declaration that cannot be
@@ -21,12 +21,13 @@ var (
 	// ErrUnsupportedOperation reports an exported operation that cannot be
 	// built as a tool: a parameter read from a header or cookie or from an
 	// unknown location, a non-JSON request body or success response, a success
-	// response missing or carrying a non-JSON body, a query parameter that is
-	// not a scalar or an array of scalars, a parameter named "body" or a name
-	// shared by a path and a query parameter, an operation identifier that is
-	// not a tool name, a tenants-scope operation that lets the caller name the
-	// tenant, a path item or a $ref the reader does not resolve, a schema that
-	// carries its own $defs or a $ref outside the component schemas, path
+	// response missing or carrying a non-JSON body other than the one
+	// text/event-stream response that builds a push tool, a query parameter
+	// that is not a scalar or an array of scalars, a parameter named "body" or a
+	// name shared by a path and a query parameter, an operation identifier that
+	// is not a tool name, a tenant-addressed operation that lets the caller name
+	// the tenant, a path item or a $ref the reader does not resolve, a schema
+	// that carries its own $defs or a $ref outside the component schemas, path
 	// parameters that do not match the path template, a schema the SDK refuses
 	// at registration, or a malformed x-speed-mcp extension. The text names the
 	// module, the operation identifier and the fault.

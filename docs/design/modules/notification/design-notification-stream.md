@@ -6,7 +6,7 @@
 
 本模块交付**站内信实时推送**：把“收件箱刚写入一行”这件事推给已经连着的客户端，使它不必轮询。它是 `notification.inbox.created` 的订阅者，把事件按（租户，收件人）投给在该作用域上订阅的连接。
 
-订阅 operation `notification.stream.subscribe` 同时声明为导出给 MCP 服务器 `agent` 的推送工具（`http.ExportTool`）：配置了名为 `agent` 的服务器时，agent 以一次工具调用订阅该事件流，每条事件作为进度通知送到调用方（[mcp](../design-mcp.md)、[ADR-mcp-push-tools](../../../adr/adr-mcp-push-tools.md)）。MCP 协议的实现与事件到进度通知的转换归 mcp 模块，本模块只声明导出并继续通过 `GET /stream` 写出原有的事件帧。导出这个工具要求租户解析选 `header` 或 `subdomain` 取法：本模块的路径不带租户段，`path` 取法无法把租户名写进重放。
+订阅 operation `notification.stream.subscribe` 同时声明为导出给 MCP 服务器 `agent` 的推送工具（`http.ExportTool`）：配置了名为 `agent` 的服务器时，agent 以一次工具调用订阅该事件流，每条事件作为进度通知送到调用方（[mcp](../design-mcp.md)、[ADR-mcp-push-tools](../../../adr/adr-mcp-push-tools.md)）。MCP 协议的实现与事件到进度通知的转换归 mcp 模块，本模块只声明导出并继续通过 `GET /stream` 写出原有的事件帧。导出这个工具要求租户解析选 `header` 或 `subdomain` 取法：本模块的路径不带租户段，`path` 取法下 mcp 在 `Start` 去掉这个工具并写一行 Warn。
 
 **行先提交、事件后发。** 收件箱先把行落库并提交，之后才发 `notification.inbox.created`（[ADR-notification-stream](../../../adr/adr-notification-stream.md)）。由此推出一条：一次送不到任何人的通告什么都不丢：没有客户端连着、事件在总线上丢失、本副本的 Hub 为空，都只把这次推送的延迟变成“客户端下一次回读”，那一行已经在表里。
 
@@ -206,4 +206,4 @@ classDiagram
 | 停机与注销 | 已实现 | `pkg/notification/stream/stream.go` `Module`；`pkg/notification/stream/hub.go` `Close`、`closeAll`、`remove` |
 | operation 声明（SSE 应答）与 OpenAPI（[REF-openapi](../../../references.md)）片段生成 | 已实现 | `pkg/notification/stream/operations.go`；`pkg/notification/stream/openapi_generated_test.go`；片段 `pkg/notification/stream/openapi/stream.json` |
 | 静态特性 `notification.stream` 的 `feature.Spec` 声明 | 已实现 | `pkg/notification/stream/stream.go` `Module`；`pkg/notification/stream/feature_test.go` `TestTheModuleDeclaresTheStreamFeature` |
-| 导出为 MCP 推送工具（服务器 `agent`） | 未实现 | — |
+| 导出为 MCP 推送工具（服务器 `agent`） | 已实现 | `pkg/notification/stream/operations.go` `subscribeOperation`；`pkg/notification/stream/openapi/stream.json` |

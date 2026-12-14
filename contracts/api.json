@@ -5458,7 +5458,15 @@
         "tags": [
           "notification.inbox"
         ],
-        "x-endpoint": "api"
+        "x-endpoint": "api",
+        "x-speed-mcp": {
+          "destructive": false,
+          "idempotent": true,
+          "read_only": true,
+          "servers": [
+            "agent"
+          ]
+        }
       }
     },
     "/api/v1/notifications/messages/read-all": {
@@ -5580,7 +5588,15 @@
         "tags": [
           "notification.inbox"
         ],
-        "x-endpoint": "api"
+        "x-endpoint": "api",
+        "x-speed-mcp": {
+          "destructive": false,
+          "idempotent": true,
+          "read_only": true,
+          "servers": [
+            "agent"
+          ]
+        }
       }
     },
     "/api/v1/notifications/messages/{message_id}/read": {
@@ -5905,7 +5921,16 @@
         "tags": [
           "notification.stream"
         ],
-        "x-endpoint": "api"
+        "x-endpoint": "api",
+        "x-speed-mcp": {
+          "description": "A long-lived push subscription: one call stays open and delivers each inbox event's data as a progress notification. The call must carry a progress token and use MCP protocol 2026-07-28 or later; a call missing either is refused before the stream starts.",
+          "destructive": false,
+          "idempotent": true,
+          "read_only": true,
+          "servers": [
+            "agent"
+          ]
+        }
       }
     },
     "/api/v1/notifications/types": {

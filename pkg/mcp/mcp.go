@@ -36,6 +36,7 @@ func Module() core.Module {
 			{Token: (*http.Router)(nil)},
 			{Token: (*http.Dispatcher)(nil)},
 			{Token: (*tenant.Addresser)(nil), Optional: true},
+			{Token: (*tenant.EndpointTenancy)(nil), Optional: true},
 			{Token: (*tenant.NameResolver)(nil), Optional: true},
 			{Token: (*tenant.Catalog)(nil), Optional: true},
 			{Token: (*log.Logger)(nil), Optional: true},
@@ -178,12 +179,14 @@ func startModule(_ context.Context, reg *core.Registry, instance any) error {
 	if !ok || p == nil {
 		return nil
 	}
-	reason, err := tenantedTools(reg)
+	addresser, reason, err := tenantedTools(reg)
 	if err != nil {
 		return err
 	}
 	if reason != "" {
 		dropTenantedTools(p.servers, p.logger, reason)
+	} else {
+		dropPathUnaddressableTenantedTools(p.servers, p.logger, addresser)
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.servers)) {
 		s := p.servers[name]

@@ -3,6 +3,7 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -29,21 +30,25 @@ func implementationVersion() string {
 }
 
 // mount returns the gin handler for this server's route: a batch body is
-// refused with a problem document, and every other request goes to the SDK.
+// refused with a problem document, and every other request goes to the SDK. A
+// push tool call is answered with an SSE stream; every other request keeps the
+// JSON answer.
 func (s *server) mount() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if s.refuseBatch(c) {
+		body, ok := s.readBody(c)
+		if !ok {
 			return
 		}
-		s.serve(c.Writer, c.Request)
+		s.serve(c.Writer, c.Request, s.pushCall(body))
 	}
 }
 
-// refuseBatch answers a request whose body is a JSON array, and reports whether
-// it did. The body is read and put back, so the SDK receives the same bytes.
-func (s *server) refuseBatch(c *gin.Context) bool {
+// readBody reads the request body, refuses a batch with a problem document, and
+// puts the bytes back so the SDK receives the same message. It reports whether
+// the request may go on.
+func (s *server) readBody(c *gin.Context) ([]byte, bool) {
 	if c.Request.Body == nil {
-		return false
+		return nil, true
 	}
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
@@ -54,26 +59,49 @@ func (s *server) refuseBatch(c *gin.Context) bool {
 				Detail: "the request body exceeds the endpoint's limit",
 				Cause:  err,
 			})
-			return true
+			return nil, false
 		}
 		http.Fail(c, http.Problem{
 			Status: nethttp.StatusBadRequest,
 			Detail: "the request body could not be read",
 			Cause:  err,
 		})
-		return true
+		return nil, false
 	}
 	_ = c.Request.Body.Close()
 	c.Request.Body = io.NopCloser(bytes.NewReader(body))
-	if firstNonBlank(body) != '[' {
+	if firstNonBlank(body) == '[' {
+		http.Fail(c, http.Problem{
+			Status: nethttp.StatusBadRequest,
+			Detail: "this MCP endpoint accepts one JSON-RPC message per request; a JSON array " +
+				"of messages is not accepted",
+		})
+		return nil, false
+	}
+	return body, true
+}
+
+// pushCall reports whether body is a tools/call of one of this server's push
+// tools. It reads only the method and the tool name.
+func (s *server) pushCall(body []byte) bool {
+	if len(body) == 0 {
 		return false
 	}
-	http.Fail(c, http.Problem{
-		Status: nethttp.StatusBadRequest,
-		Detail: "this MCP endpoint accepts one JSON-RPC message per request; a JSON array " +
-			"of messages is not accepted",
-	})
-	return true
+	var message struct {
+		Method string `json:"method"`
+		Params struct {
+			Name string `json:"name"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(body, &message) != nil || message.Method != "tools/call" {
+		return false
+	}
+	for _, t := range s.tools {
+		if t.def.Name == message.Params.Name {
+			return t.target.stream
+		}
+	}
+	return false
 }
 
 func firstNonBlank(body []byte) byte {
@@ -87,9 +115,10 @@ func firstNonBlank(body []byte) byte {
 	return 0
 }
 
-// serve builds an SDK server for one MCP request, stateless and answering JSON,
-// registers this server's tools on it, and serves the request.
-func (s *server) serve(w nethttp.ResponseWriter, r *nethttp.Request) {
+// serve builds an SDK server for one MCP request and serves it. The answer is a
+// JSON body unless push reports a push tool call, whose answer is an SSE stream
+// carrying the call's progress notifications.
+func (s *server) serve(w nethttp.ResponseWriter, r *nethttp.Request, push bool) {
 	logger := slog.New(debugBelowWarn{log.FromContext(r.Context()).Handler()})
 	sdkServer := mcpsdk.NewServer(
 		&mcpsdk.Implementation{Name: s.name, Version: implementationVersion()},
@@ -105,10 +134,11 @@ func (s *server) serve(w nethttp.ResponseWriter, r *nethttp.Request) {
 	handler := mcpsdk.NewStreamableHTTPHandler(
 		func(*nethttp.Request) *mcpsdk.Server { return sdkServer },
 		&mcpsdk.StreamableHTTPOptions{
-			Stateless:                  true,
-			JSONResponse:               true,
-			Logger:                     logger,
-			DisableLocalhostProtection: true,
+			Stateless:                    true,
+			JSONResponse:                 !push,
+			PropagateRequestCancellation: push,
+			Logger:                       logger,
+			DisableLocalhostProtection:   true,
 		},
 	)
 	handler.ServeHTTP(w, r)

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
@@ -37,7 +38,8 @@ func clearHostEnvironment(t *testing.T) {
 }
 
 type compiledListener struct {
-	Address string `config:"address"`
+	Address      string         `config:"address"`
+	WriteTimeout *time.Duration `config:"write-timeout"`
 }
 
 type compiledEndpoint struct {
@@ -441,6 +443,11 @@ func TestTheCompiledDefaultsNameOneListenerAndTheOpsPrefixes(t *testing.T) {
 		t.Fatalf("http.listeners names no backend listener: %v", doc.HTTP.Listeners)
 	}
 	wantString(t, "http.listeners.backend.address", backend.Address, "127.0.0.1:8081")
+	if backend.WriteTimeout == nil || *backend.WriteTimeout != 0 {
+		t.Errorf("http.listeners.backend.write-timeout = %v, want 0 (no bound): the backend listener "+
+			"hosts mcp and api, and a push tool call holds its response open for the event stream",
+			backend.WriteTimeout)
+	}
 
 	ops, declared := doc.HTTP.Endpoints["ops"]
 	if !declared {
@@ -474,10 +481,29 @@ func TestTheSampleStacksBindTheCompiledListener(t *testing.T) {
 			var doc compiledDefaults
 			readEffective(t, name, "file:"+filepath.Join("testdata", sample), "", &doc)
 			wantString(t, "http.listeners.backend.address", doc.HTTP.Listeners["backend"].Address, wantAddress)
+			if timeout := doc.HTTP.Listeners["backend"].WriteTimeout; timeout == nil || *timeout != 0 {
+				t.Errorf("http.listeners.backend.write-timeout = %v, want 0 (no bound): the backend "+
+					"listener hosts mcp and api, and a push tool call holds its response open for "+
+					"the event stream", timeout)
+			}
 			wantStrings(t, "ops.servers", doc.Ops.Servers, wantServers)
 			wantString(t, "authn.gate.mount.public-url", doc.Authn.Gate.Mount.PublicURL, wantPublicURL)
 			wantStrings(t, "authn.mfa.webauthn.origins", doc.Authn.MFA.WebAuthn.Origins, wantOrigins)
 		})
+	}
+}
+
+// TestTheE2EConfigurationUnboundsTheBackendWrite checks that the end-to-end
+// configuration keeps the backend listener's write timeout off, because it hosts
+// the mcp endpoint and the push tool's response stays open for the stream.
+func TestTheE2EConfigurationUnboundsTheBackendWrite(t *testing.T) {
+	clearHostEnvironment(t)
+	var doc struct {
+		Listeners map[string]compiledListener `config:"listeners"`
+	}
+	readEffective(t, "e2e/config.yaml", "file:e2e/config.yaml", "http", &doc)
+	if timeout := doc.Listeners["backend"].WriteTimeout; timeout == nil || *timeout != 0 {
+		t.Errorf("http.listeners.backend.write-timeout = %v, want 0 (no bound)", timeout)
 	}
 }
 

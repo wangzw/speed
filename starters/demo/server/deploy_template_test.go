@@ -3,6 +3,7 @@ package main
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/vislake/speed/pkg/authn/humanverify"
 	githublogin "github.com/vislake/speed/pkg/authn/login/github"
@@ -16,7 +17,8 @@ type socialCredentials struct {
 
 type deployHTTPSection struct {
 	Listeners map[string]struct {
-		Address string `config:"address"`
+		Address      string         `config:"address"`
+		WriteTimeout *time.Duration `config:"write-timeout"`
 	} `config:"listeners"`
 	Endpoints map[string]struct {
 		Listener     string   `config:"listener"`
@@ -55,6 +57,11 @@ func TestTheDeployTemplateKeepsTheReadinessOnTheOperationsListener(t *testing.T)
 	}
 	if listener := got.Endpoints["web"].Listener; listener != "backend" {
 		t.Errorf("http.endpoints.web.listener = %q, want the backend listener", listener)
+	}
+	if timeout := got.Listeners["backend"].WriteTimeout; timeout == nil || *timeout != 0 {
+		t.Errorf("http.listeners.backend.write-timeout = %v, want 0 (no bound): the backend listener "+
+			"hosts mcp and api, and a push tool call holds its response open for the event stream",
+			timeout)
 	}
 }
 

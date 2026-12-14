@@ -175,6 +175,75 @@ func TestCloseAllEndsEveryConnection(t *testing.T) {
 	}
 }
 
+// A publish made before a connection exists is not replayed to a later
+// subscriber: a connection receives only what is published while it is open.
+func TestPublishBeforeSubscribeIsNotReplayed(t *testing.T) {
+	h := &Hub{}
+	h.Publish(inboxEvent("t1", "u1"))
+
+	conn := h.Subscribe("t1", "u1")
+	select {
+	case f := <-conn.ch:
+		t.Fatalf("a new connection received an earlier frame: %s", f.data)
+	default:
+	}
+
+	h.Publish(inboxEvent("t1", "u1"))
+	if got := len(conn.ch); got != 1 {
+		t.Errorf("the connection holds %d frames after one publish, want 1", got)
+	}
+}
+
+// Closing a connection unregisters it, and a connection opened afterwards does
+// not receive the events published while none was open.
+func TestReopenDoesNotReplayEventsPublishedWhileClosed(t *testing.T) {
+	h := &Hub{}
+	first := h.Subscribe("t1", "u1")
+	h.Publish(inboxEventWithMessage("t1", "u1", "message-1"))
+	h.Close(first)
+
+	h.Publish(inboxEventWithMessage("t1", "u1", "message-2"))
+
+	reopened := h.Subscribe("t1", "u1")
+	select {
+	case f := <-reopened.ch:
+		t.Fatalf("the reopened connection received a frame published while it was closed: %s", f.data)
+	default:
+	}
+
+	h.Publish(inboxEventWithMessage("t1", "u1", "message-3"))
+	select {
+	case f := <-reopened.ch:
+		var fields map[string]any
+		if err := json.Unmarshal(f.data, &fields); err != nil {
+			t.Fatalf("the frame's data %q is not a JSON object: %v", f.data, err)
+		}
+		if fields["message_id"] != "message-3" {
+			t.Errorf("the reopened connection received message_id %v, want message-3", fields["message_id"])
+		}
+	default:
+		t.Fatal("the reopened connection received no frame for the new publish")
+	}
+}
+
+// Two Hub instances are separate per-replica registries: a publish on one does
+// not reach a connection of the other.
+func TestHubsAreIsolatedFromEachOther(t *testing.T) {
+	first := &Hub{}
+	second := &Hub{}
+	mine := first.Subscribe("t1", "u1")
+	theirs := second.Subscribe("t1", "u1")
+
+	first.Publish(inboxEvent("t1", "u1"))
+
+	if got := len(mine.ch); got != 1 {
+		t.Errorf("the first hub's connection holds %d frames, want 1", got)
+	}
+	if got := len(theirs.ch); got != 0 {
+		t.Errorf("the second hub's connection holds %d frames, want 0", got)
+	}
+}
+
 // Concurrent publishes against a closing and reopening connection never
 // panic.
 func TestConcurrentPublishAndCloseDoNotPanic(t *testing.T) {

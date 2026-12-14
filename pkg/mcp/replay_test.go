@@ -158,7 +158,7 @@ func TestReplayRequestCarriesThePathQueryBodyAndHeaders(t *testing.T) {
 		req.Header.Set(name, value)
 	}
 
-	replay, cancel, err := built.buildReplay(req, values, "acme")
+	replay, cancel, err := built.buildReplay(req, values, "acme", false)
 	if err != nil {
 		t.Fatalf("building the replay: %v", err)
 	}
@@ -230,7 +230,7 @@ func TestReplayRequestCarriesThePathQueryBodyAndHeaders(t *testing.T) {
 func TestReplayPathDecodesTheValueAndEscapesItSegmentWise(t *testing.T) {
 	built := fixtureTool(t, "tasks.get")
 	values := map[string]json.RawMessage{"task": json.RawMessage(`"任务"`)}
-	replay, cancel, err := built.buildReplay(replayFrom(t, context.Background()), values, "acme")
+	replay, cancel, err := built.buildReplay(replayFrom(t, context.Background()), values, "acme", false)
 	if err != nil {
 		t.Fatalf("building the replay: %v", err)
 	}
@@ -253,7 +253,7 @@ func TestReplayRefusesAPathValueWithASlash(t *testing.T) {
 			t.Fatalf("encoding the path value: %v", err)
 		}
 		_, _, err = built.buildReplay(replayFrom(t, context.Background()),
-			map[string]json.RawMessage{"task": raw}, "acme")
+			map[string]json.RawMessage{"task": raw}, "acme", false)
 		if err == nil || !strings.Contains(err.Error(), `"task"`) {
 			t.Errorf("the path value %q returned %v, want a refusal naming task", value, err)
 		}
@@ -280,7 +280,7 @@ func TestAScalarQueryParameterRefusesAnArray(t *testing.T) {
 		"task":  json.RawMessage(`"42"`),
 		"probe": json.RawMessage(`["a","b"]`),
 	}
-	replay, cancel, err := built.buildReplay(replayFrom(t, context.Background()), values, "acme")
+	replay, cancel, err := built.buildReplay(replayFrom(t, context.Background()), values, "acme", false)
 	if err != nil {
 		t.Fatalf("building the replay: %v", err)
 	}
@@ -337,7 +337,7 @@ func TestAReplayWithANullBodyHasNoBodyAndNoContentType(t *testing.T) {
 		"task": json.RawMessage(`"42"`),
 		"body": json.RawMessage(`null`),
 	}
-	replay, cancel, err := built.buildReplay(replayFrom(t, context.Background()), values, "acme")
+	replay, cancel, err := built.buildReplay(replayFrom(t, context.Background()), values, "acme", false)
 	if err != nil {
 		t.Fatalf("building the replay: %v", err)
 	}
@@ -358,7 +358,7 @@ func TestReplayQueryRepeatsAnArrayParameter(t *testing.T) {
 		"task":   json.RawMessage(`"42"`),
 		"fields": json.RawMessage(`["id","title"]`),
 	}
-	replay, cancel, err := built.buildReplay(replayFrom(t, context.Background()), values, "acme")
+	replay, cancel, err := built.buildReplay(replayFrom(t, context.Background()), values, "acme", false)
 	if err != nil {
 		t.Fatalf("building the replay: %v", err)
 	}
@@ -375,7 +375,7 @@ func TestReplayWithoutABodyHasNoBodyAndNoContentType(t *testing.T) {
 	values := map[string]json.RawMessage{"task": json.RawMessage(`"42"`)}
 	req := replayFrom(t, context.Background())
 	req.Header.Set("Content-Type", "application/json")
-	replay, cancel, err := built.buildReplay(req, values, "acme")
+	replay, cancel, err := built.buildReplay(req, values, "acme", false)
 	if err != nil {
 		t.Fatalf("building the replay: %v", err)
 	}
@@ -398,7 +398,7 @@ func TestReplayContextFollowsTheMCPRequest(t *testing.T) {
 	parent = context.WithValue(parent, probeKey{}, "secret")
 
 	values := map[string]json.RawMessage{"task": json.RawMessage(`"42"`)}
-	replay, cancel, err := built.buildReplay(replayFrom(t, parent), values, "acme")
+	replay, cancel, err := built.buildReplay(replayFrom(t, parent), values, "acme", false)
 	if err != nil {
 		t.Fatalf("building the replay: %v", err)
 	}

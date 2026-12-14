@@ -761,3 +761,25 @@ func TestABareStatusThenAPanicIsAnswered(t *testing.T) {
 			nethttp.StatusInternalServerError)
 	}
 }
+
+type abortListener struct {
+	nethttp.ResponseWriter
+	aborted bool
+}
+
+func (a *abortListener) HandlerAborted() { a.aborted = true }
+
+type unwrappingWriter struct{ nethttp.ResponseWriter }
+
+func (u unwrappingWriter) Unwrap() nethttp.ResponseWriter { return u.ResponseWriter }
+
+// TestAnAbnormalEndReachesTheWriterBehindWrappers checks that the recovery
+// layer's abnormal-end notification walks an Unwrap chain to the writer that
+// implements HandlerAborted.
+func TestAnAbnormalEndReachesTheWriterBehindWrappers(t *testing.T) {
+	listener := &abortListener{ResponseWriter: httptest.NewRecorder()}
+	notifyHandlerAborted(unwrappingWriter{ResponseWriter: listener})
+	if !listener.aborted {
+		t.Error("notifyHandlerAborted did not reach the listener behind the wrapper")
+	}
+}

@@ -78,6 +78,7 @@ var listMessagesOperation = speedhttp.NewOperation[ListMessagesInput, messagePag
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable,
 			"The inbox could not answer"),
 	},
+	speedhttp.ExportTool(speedhttp.Tool{Servers: []string{"agent"}}),
 )
 
 var unreadCountOperation = speedhttp.NewOperation[struct{}, unreadCountBody](
@@ -98,6 +99,7 @@ var unreadCountOperation = speedhttp.NewOperation[struct{}, unreadCountBody](
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable,
 			"The inbox could not answer"),
 	},
+	speedhttp.ExportTool(speedhttp.Tool{Servers: []string{"agent"}}),
 )
 
 var markAllMessagesReadOperation = speedhttp.NewOperation[struct{}, readAllBody](

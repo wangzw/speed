@@ -39,10 +39,10 @@ var contextLogger = tenantctx.Logger{With: log.WithAttrs, Without: log.WithoutAt
 
 func init() { core.ProcessRegistry.Register(Module()) }
 
-// Module is the descriptor a host registers. It delivers the resolving layer as tenant.Resolution
-// and its write half as tenant.Addresser, both exclusively, and the two route guards as
-// speedhttp.RouteGuard and speedhttp.TenantAdminRouteGuard. The roster is required and must be
-// loaded before this module registers its layer.
+// Module is the descriptor a host registers. It delivers the resolving layer as tenant.Resolution,
+// its write half as tenant.Addresser and its endpoint question as tenant.EndpointTenancy, all
+// exclusively, and the two route guards as speedhttp.RouteGuard and speedhttp.TenantAdminRouteGuard.
+// The roster is required and must be loaded before this module registers its layer.
 func Module() core.Module {
 	return core.Module{
 		Name: ModuleName,
@@ -53,6 +53,7 @@ func Module() core.Module {
 		Provides: []core.Provision{
 			{Token: (*tenant.Resolution)(nil), Exclusive: true},
 			{Token: (*tenant.Addresser)(nil), Exclusive: true},
+			{Token: (*tenant.EndpointTenancy)(nil), Exclusive: true},
 			{Token: (*speedhttp.RouteGuard)(nil), Exclusive: true},
 			{Token: (*speedhttp.TenantAdminRouteGuard)(nil), Exclusive: true},
 		},
@@ -130,7 +131,10 @@ type resolver struct {
 
 	selected tenant.Extractor
 	guarded  []string
-	logger   *slog.Logger
+	// guardedEndpoints is the same set as guarded, keyed for the query ResolvesTenant
+	// answers. Both are written in wire under mu, so a query is safe at any moment.
+	guardedEndpoints map[string]struct{}
+	logger           *slog.Logger
 }
 
 var (
@@ -140,10 +144,11 @@ var (
 
 func newResolver(set settings, roster tenant.Catalog) *resolver {
 	return &resolver{
-		settings:   set,
-		roster:     roster,
-		extractors: make(map[string]tenant.Extractor),
-		logger:     log.Default(),
+		settings:         set,
+		roster:           roster,
+		extractors:       make(map[string]tenant.Extractor),
+		guardedEndpoints: make(map[string]struct{}),
+		logger:           log.Default(),
 	}
 }
 
@@ -198,7 +203,10 @@ func (r *resolver) wire(reg *core.Registry) error {
 				tenant.ErrUnknownEndpoint, name, err)
 		}
 		endpoint.Use(r.middlewareFor())
+		r.mu.Lock()
 		r.guarded = append(r.guarded, name)
+		r.guardedEndpoints[name] = struct{}{}
+		r.mu.Unlock()
 	}
 	return nil
 }

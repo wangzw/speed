@@ -14,9 +14,15 @@ import (
 type hostResolution struct {
 	tenant.Resolution
 	tenant.Addresser
+	tenant.EndpointTenancy
 }
 
 type resolutionOnly struct{ tenant.Resolution }
+
+type noEndpointTenancy struct {
+	tenant.Resolution
+	tenant.Addresser
+}
 
 type wrappedResolver struct{ *resolver }
 
@@ -66,6 +72,19 @@ func TestSupplyRefusesAResolverThatDoesNotAddress(t *testing.T) {
 	text := wantPanicMessage(t, func() { reg.Supply(resolutionOnly{}, ModuleName) })
 	if !strings.Contains(text, "Addresser") {
 		t.Fatalf("the panic text %q does not name the missing Addresser capability", text)
+	}
+}
+
+// TestSupplyRefusesAResolverWithoutEndpointTenancy checks that an instance that
+// resolves and addresses but cannot answer which endpoints resolve tenants is
+// refused, naming EndpointTenancy.
+func TestSupplyRefusesAResolverWithoutEndpointTenancy(t *testing.T) {
+	reg := core.New()
+	reg.Register(Module())
+
+	text := wantPanicMessage(t, func() { reg.Supply(noEndpointTenancy{}, ModuleName) })
+	if !strings.Contains(text, "EndpointTenancy") {
+		t.Fatalf("the panic text %q does not name the missing EndpointTenancy capability", text)
 	}
 }
 

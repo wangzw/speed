@@ -23,7 +23,7 @@ type tool struct {
 	target   target
 	tenanted bool
 	catalog  tenant.Catalog
-	call     func(r *nethttp.Request, args json.RawMessage) (*mcpsdk.CallToolResult, error)
+	call     func(call) (*mcpsdk.CallToolResult, error)
 }
 
 // target is the operation a tool replays: the endpoint and absolute path
@@ -36,19 +36,44 @@ type target struct {
 	pathParams []string
 	query      []string
 	body       bool
+	// stream reports that the operation's success response is
+	// text/event-stream, so a call is a push tool call.
+	stream bool
+}
+
+// call is one tool call: the MCP HTTP request it arrived on, the arguments, the
+// SDK handler context the progress notifications must use, the session they
+// route through, and the caller's progress token.
+type call struct {
+	request       *nethttp.Request
+	args          json.RawMessage
+	ctx           context.Context
+	session       *mcpsdk.ServerSession
+	progressToken any
 }
 
 // handlerFor binds the tool to the MCP request it is called under. While call
-// is nil, every call answers the placeholder error result.
+// is nil, every call answers the placeholder error result. A push tool call is
+// checked for its protocol version and progress token before any replay.
 func (t *tool) handlerFor(r *nethttp.Request) mcpsdk.ToolHandler {
-	return func(_ context.Context, request *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
-		if t.call != nil {
-			return t.call(r, request.Params.Arguments)
+	return func(ctx context.Context, request *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
+		if t.call == nil {
+			return &mcpsdk.CallToolResult{
+				IsError: true,
+				Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: "the tool is not available"}},
+			}, nil
 		}
-		return &mcpsdk.CallToolResult{
-			IsError: true,
-			Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: "the tool is not available"}},
-		}, nil
+		c := call{request: r, ctx: ctx, session: request.Session}
+		if request.Params != nil {
+			c.args = request.Params.Arguments
+			c.progressToken = request.Params.GetProgressToken()
+		}
+		if t.target.stream {
+			if refusal := pushCallRefusal(request.ProtocolVersion(), c.progressToken); refusal != "" {
+				return errorResult(refusal), nil
+			}
+		}
+		return t.call(c)
 	}
 }
 
@@ -205,15 +230,29 @@ func decodeMember[T any](raw json.RawMessage) (T, bool) {
 }
 
 // buildTool builds one tool from an exported operation, or reports why it
-// cannot be a tool.
+// cannot be a tool. The operation is tenant-addressed when its Spec is
+// tenants-scope; buildToolFor adds the endpoint-tenancy case.
 func buildTool(op fragmentOperation, spec speedhttp.Spec, module string,
 	components map[string]json.RawMessage, extension speedhttp.ToolExtension,
+) (*tool, error) {
+	return buildToolFor(op, spec, module, components, extension,
+		spec.Scope == speedhttp.ScopeTenants)
+}
+
+// buildToolFor builds one tool, given whether the operation is tenant-addressed.
+func buildToolFor(op fragmentOperation, spec speedhttp.Spec, module string,
+	components map[string]json.RawMessage, extension speedhttp.ToolExtension,
+	tenanted bool,
 ) (*tool, error) {
 	if reason := unsupportedReason(op, components); reason != "" {
 		return nil, fmt.Errorf("%w: the operation %q of module %q: %s",
 			ErrUnsupportedOperation, op.OperationID, module, reason)
 	}
-	tenanted := spec.Scope == speedhttp.ScopeTenants
+	stream, reason := successShape(op)
+	if reason != "" {
+		return nil, fmt.Errorf("%w: the operation %q of module %q: %s",
+			ErrUnsupportedOperation, op.OperationID, module, reason)
+	}
 	if tenanted {
 		if reason := tenantParameterReason(op); reason != "" {
 			return nil, fmt.Errorf("%w: the operation %q of module %q: %s",
@@ -225,10 +264,13 @@ func buildTool(op fragmentOperation, spec speedhttp.Spec, module string,
 		return nil, fmt.Errorf("%w: building the input schema of the tool %q of module "+
 			"%q: %w", ErrUnsupportedOperation, op.OperationID, module, err)
 	}
-	output, err := op.outputSchema(components)
-	if err != nil {
-		return nil, fmt.Errorf("%w: building the output schema of the tool %q of module "+
-			"%q: %w", ErrUnsupportedOperation, op.OperationID, module, err)
+	var output map[string]any
+	if !stream {
+		output, err = op.outputSchema(components)
+		if err != nil {
+			return nil, fmt.Errorf("%w: building the output schema of the tool %q of module "+
+				"%q: %w", ErrUnsupportedOperation, op.OperationID, module, err)
+		}
 	}
 	description := extension.Description
 	if description == "" {
@@ -262,18 +304,19 @@ func buildTool(op fragmentOperation, spec speedhttp.Spec, module string,
 			pathParams: pathParameterNames(op.Path),
 			query:      queryParameterNames(op.Parameters),
 			body:       op.RequestBody != nil,
+			stream:     stream,
 		},
 		tenanted: tenanted,
 	}, nil
 }
 
-// tenantParameterReason reports why a tenants-scope operation cannot be a tool:
-// a parameter named "tenant" that is not the path parameter would let the
-// caller choose the tenant, and the tenant comes from the bound identity.
+// tenantParameterReason reports why a tenant-addressed operation cannot be a
+// tool: a parameter named "tenant" that is not the path parameter would let
+// the caller choose the tenant, and the tenant comes from the bound identity.
 func tenantParameterReason(op fragmentOperation) string {
 	for _, parameter := range op.Parameters {
 		if parameter.Name == "tenant" && parameter.In != "path" {
-			return fmt.Sprintf("the operation is tenant-scoped, and its %s parameter %q "+
+			return fmt.Sprintf("the operation is tenant-addressed, and its %s parameter %q "+
 				"would let the caller name the tenant", parameter.In, parameter.Name)
 		}
 	}
