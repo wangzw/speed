@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Delete the Go build cache entries that this run did not use.
+"""Age or trim the Go build cache entries of a run.
 
-The command line, the deletion rule and the exit codes are in tools/README.md.
+The command line, the rules and the exit codes are in tools/README.md.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from collections.abc import Iterator
 # Go refreshes an entry's mtime on use at most once an hour, so an entry this
 # run used can read as an hour older than the run's start.
 MARGIN_SECONDS = 3600
+AGE_MARGIN_SECONDS = 2 * MARGIN_SECONDS
 
 GO_CACHE_README_FIRST_LINE = (
     "This directory holds cached build artifacts from the Go build system."
@@ -172,39 +173,79 @@ def trim(cache_dir: pathlib.Path, started: int) -> int:
     return 0
 
 
-def _refuse(reason: str) -> int:
-    print(f"trim_go_cache: refusing to trim: {reason}", file=sys.stderr)
+def age(cache_dir: pathlib.Path, started: int) -> int:
+    """Set every candidate entry's mtime to two hours before the run's start."""
+    target = started - AGE_MARGIN_SECONDS
+    print(f"trim_go_cache: aging {cache_dir}; entries are set to {target}")
+    entries, failures = _collect(cache_dir)
+    if failures:
+        print(
+            f"trim_go_cache: {failures} entries could not be collected, aged nothing",
+            file=sys.stderr,
+        )
+        return 1
+
+    aged_entries = aged_bytes = 0
+    for path, _, is_directory, _ in entries:
+        size = _entry_bytes(path, is_directory)
+        try:
+            os.utime(path, (target, target), follow_symlinks=False)
+        except (OSError, OverflowError) as error:
+            print(f"trim_go_cache: cannot age {path}: {error}", file=sys.stderr)
+            failures += 1
+            continue
+        aged_entries += 1
+        aged_bytes += size
+
+    print(f"trim_go_cache: aged {aged_entries} entries ({aged_bytes} bytes)")
+    if failures:
+        print(f"trim_go_cache: {failures} entries could not be aged", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _refuse(reason: str, action: str = "trim") -> int:
+    print(f"trim_go_cache: refusing to {action}: {reason}", file=sys.stderr)
     return 2
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Trim the cache at --cache-dir; 0 done, 2 refused, 1 on an error."""
+    """Age or trim the cache at --cache-dir; 0 done, 2 refused, 1 on an error."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--cache-dir", type=pathlib.Path, help="the Go build cache to trim")
+    parser.add_argument("--cache-dir", type=pathlib.Path, help="the Go build cache to handle")
     parser.add_argument("--started", help="the Unix time, in seconds, this run started")
     parser.add_argument("--now", help="the current Unix time in seconds (default: the system clock)")
+    parser.add_argument(
+        "--age",
+        action="store_true",
+        help="set candidate entries to started minus two hours instead of trimming",
+    )
     args = parser.parse_args(argv)
+    action = "age" if args.age else "trim"
 
     if args.cache_dir is None:
-        return _refuse("no --cache-dir was given")
+        return _refuse("no --cache-dir was given", action)
     if args.started is None:
-        return _refuse("no --started timestamp was given")
+        return _refuse("no --started timestamp was given", action)
     try:
         started = int(args.started)
     except ValueError:
-        return _refuse(f"--started {args.started!r} is not an integer number of seconds")
+        return _refuse(f"--started {args.started!r} is not an integer number of seconds", action)
     try:
         now = int(args.now) if args.now is not None else int(time.time())
     except ValueError:
-        return _refuse(f"--now {args.now!r} is not an integer number of seconds")
+        return _refuse(f"--now {args.now!r} is not an integer number of seconds", action)
     if started > now:
-        return _refuse(f"--started {started} is later than the current time {now}")
+        return _refuse(f"--started {started} is later than the current time {now}", action)
     if not args.cache_dir.is_dir():
-        return _refuse(f"{args.cache_dir} is not a directory")
+        return _refuse(f"{args.cache_dir} is not a directory", action)
     if not _is_go_cache(args.cache_dir):
         return _refuse(
-            f"{args.cache_dir} has no README written by the Go command, so it is not a GOCACHE"
+            f"{args.cache_dir} has no README written by the Go command, so it is not a GOCACHE",
+            action,
         )
+    if args.age:
+        return age(args.cache_dir, started)
     return trim(args.cache_dir, started)
 
 

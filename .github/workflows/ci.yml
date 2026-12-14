@@ -47,17 +47,23 @@ jobs:
           echo "modcache=$(go env GOMODCACHE)" >> "${GITHUB_OUTPUT}"
           echo "buildcache=$(go env GOCACHE)" >> "${GITHUB_OUTPUT}"
 
-      - name: Restore the Go caches
-        id: go-cache-restore
+      - name: Restore the Go module cache
+        id: mod-cache-restore
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ${{ steps.go-cache.outputs.modcache }}
-            ${{ steps.go-cache.outputs.buildcache }}
-          key: go-${{ runner.os }}-${{ hashFiles('go.work', '**/go.sum', '.mise.toml') }}-${{ github.sha }}
+          path: ${{ steps.go-cache.outputs.modcache }}
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.work', '**/go.sum', '.mise.toml') }}
           restore-keys: |
-            go-${{ runner.os }}-${{ hashFiles('go.work', '**/go.sum', '.mise.toml') }}-
-            go-${{ runner.os }}-
+            go-mod-${{ runner.os }}-
+
+      - name: Restore the Go build cache
+        id: build-cache-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-cache.outputs.buildcache }}
+          key: go-build-go-test-${{ runner.os }}-v1
+          restore-keys: |
+            go-build-go-test-${{ runner.os }}-
 
       - name: Restore the golangci-lint cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -76,6 +82,9 @@ jobs:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-26.04
     timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: write
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -94,23 +103,42 @@ jobs:
             echo "started=$(date +%s)"
           } >> "${GITHUB_OUTPUT}"
 
-      - name: Restore the Go caches
-        id: go-cache-restore
+      - name: Restore the Go module cache
+        id: mod-cache-restore
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ${{ steps.go-cache.outputs.modcache }}
-            ${{ steps.go-cache.outputs.buildcache }}
-          key: go-${{ runner.os }}-${{ hashFiles('go.work', '**/go.sum', '.mise.toml') }}-${{ github.sha }}
+          path: ${{ steps.go-cache.outputs.modcache }}
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.work', '**/go.sum', '.mise.toml') }}
           restore-keys: |
-            go-${{ runner.os }}-${{ hashFiles('go.work', '**/go.sum', '.mise.toml') }}-
-            go-${{ runner.os }}-
+            go-mod-${{ runner.os }}-
+
+      - name: Restore the Go build cache
+        id: build-cache-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-cache.outputs.buildcache }}
+          key: go-build-go-test-${{ runner.os }}-v1
+          restore-keys: |
+            go-build-go-test-${{ runner.os }}-
+
+      - name: Age the restored Go build cache
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.build-cache-restore.outcome == 'success'
+        env:
+          STARTED: ${{ steps.go-cache.outputs.started }}
+          GOCACHE_DIR: ${{ steps.go-cache.outputs.buildcache }}
+        run: |
+          if [ -d "${GOCACHE_DIR}" ]; then
+            python tools/trim_go_cache.py --cache-dir "${GOCACHE_DIR}" --started "${STARTED}" --age
+          else
+            echo "no restored Go build cache at ${GOCACHE_DIR}; skipping age"
+          fi
 
       - name: Run the Go build and unit tests
+        id: build-test
         run: make build test
 
       - name: Trim the Go build cache to this run's entries
-        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.go-cache-restore.outcome == 'success' && steps.go-cache-restore.outputs.cache-hit != 'true'
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.build-cache-restore.outcome == 'success'
         env:
           STARTED: ${{ steps.go-cache.outputs.started }}
           GOCACHE_DIR: ${{ steps.go-cache.outputs.buildcache }}
@@ -120,19 +148,43 @@ jobs:
           python tools/trim_go_cache.py --cache-dir "${GOCACHE_DIR}" --started "${STARTED}"
           du -sh "${GOCACHE_DIR}" "${GOMODCACHE_DIR}"
 
-      - name: Save the Go caches
-        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.go-cache-restore.outcome == 'success' && steps.go-cache-restore.outputs.cache-hit != 'true'
+      - name: Delete superseded Go build cache entries
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.build-cache-restore.outcome == 'success'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CACHE_OS: ${{ runner.os }}
+        run: python tools/prune_github_caches.py --prefix "go-build-go-test-${CACHE_OS}-" --prefix "go-${CACHE_OS}-"
+
+      - name: Save the Go build cache
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.build-cache-restore.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ${{ steps.go-cache.outputs.modcache }}
-            ${{ steps.go-cache.outputs.buildcache }}
-          key: go-${{ runner.os }}-${{ hashFiles('go.work', '**/go.sum', '.mise.toml') }}-${{ github.sha }}
+          path: ${{ steps.go-cache.outputs.buildcache }}
+          key: go-build-go-test-${{ runner.os }}-v1
+
+      - name: Delete superseded Go module cache entries
+        id: mod-cache-prune
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.mod-cache-restore.outcome == 'success' && steps.mod-cache-restore.outputs.cache-hit != 'true' && steps.build-test.outcome == 'success'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CACHE_OS: ${{ runner.os }}
+          MODULE_KEY: go-mod-${{ runner.os }}-${{ hashFiles('go.work', '**/go.sum', '.mise.toml') }}
+        run: python tools/prune_github_caches.py --prefix "go-mod-${CACHE_OS}-" --keep "${MODULE_KEY}"
+
+      - name: Save the Go module cache
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.mod-cache-restore.outcome == 'success' && steps.mod-cache-restore.outputs.cache-hit != 'true' && steps.build-test.outcome == 'success' && steps.mod-cache-prune.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-cache.outputs.modcache }}
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.work', '**/go.sum', '.mise.toml') }}
 
   go-race-pkg:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-26.04
     timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: write
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -151,27 +203,42 @@ jobs:
             echo "started=$(date +%s)"
           } >> "${GITHUB_OUTPUT}"
 
-      - name: Restore the Go caches
-        id: go-cache-restore
+      - name: Restore the Go module cache
+        id: mod-cache-restore
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ${{ steps.go-cache.outputs.modcache }}
-            ${{ steps.go-cache.outputs.buildcache }}
-          # -race builds different object IDs, so each race job keeps its own
-          # go-race-<job>-... key; the plain go-... key is a last-resort restore
-          # only, since reusing it re-instruments the standard library each run.
-          key: go-race-pkg-${{ runner.os }}-${{ hashFiles('go.work', '**/go.sum', '.mise.toml') }}-${{ github.sha }}
+          path: ${{ steps.go-cache.outputs.modcache }}
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.work', '**/go.sum', '.mise.toml') }}
           restore-keys: |
-            go-race-pkg-${{ runner.os }}-${{ hashFiles('go.work', '**/go.sum', '.mise.toml') }}-
-            go-race-pkg-${{ runner.os }}-
-            go-${{ runner.os }}-${{ hashFiles('go.work', '**/go.sum', '.mise.toml') }}-
+            go-mod-${{ runner.os }}-
+
+      - name: Restore the Go build cache
+        id: build-cache-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-cache.outputs.buildcache }}
+          key: go-build-go-race-pkg-${{ runner.os }}-v1
+          restore-keys: |
+            go-build-go-race-pkg-${{ runner.os }}-
+
+      - name: Age the restored Go build cache
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.build-cache-restore.outcome == 'success'
+        env:
+          STARTED: ${{ steps.go-cache.outputs.started }}
+          GOCACHE_DIR: ${{ steps.go-cache.outputs.buildcache }}
+        run: |
+          if [ -d "${GOCACHE_DIR}" ]; then
+            python tools/trim_go_cache.py --cache-dir "${GOCACHE_DIR}" --started "${STARTED}" --age
+          else
+            echo "no restored Go build cache at ${GOCACHE_DIR}; skipping age"
+          fi
 
       - name: Run the pkg race detector
+        id: test-race
         run: make test-race MODULES=./pkg
 
       - name: Trim the Go build cache to this run's entries
-        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.go-cache-restore.outcome == 'success' && steps.go-cache-restore.outputs.cache-hit != 'true'
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.build-cache-restore.outcome == 'success'
         env:
           STARTED: ${{ steps.go-cache.outputs.started }}
           GOCACHE_DIR: ${{ steps.go-cache.outputs.buildcache }}
@@ -181,19 +248,27 @@ jobs:
           python tools/trim_go_cache.py --cache-dir "${GOCACHE_DIR}" --started "${STARTED}"
           du -sh "${GOCACHE_DIR}" "${GOMODCACHE_DIR}"
 
+      - name: Delete superseded Go build cache entries
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.build-cache-restore.outcome == 'success'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CACHE_OS: ${{ runner.os }}
+        run: python tools/prune_github_caches.py --prefix "go-build-go-race-pkg-${CACHE_OS}-" --prefix "go-race-pkg-${CACHE_OS}-"
+
       - name: Save the pkg race build outputs
-        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.go-cache-restore.outcome == 'success' && steps.go-cache-restore.outputs.cache-hit != 'true'
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.build-cache-restore.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ${{ steps.go-cache.outputs.modcache }}
-            ${{ steps.go-cache.outputs.buildcache }}
-          key: go-race-pkg-${{ runner.os }}-${{ hashFiles('go.work', '**/go.sum', '.mise.toml') }}-${{ github.sha }}
+          path: ${{ steps.go-cache.outputs.buildcache }}
+          key: go-build-go-race-pkg-${{ runner.os }}-v1
 
   go-race-demo:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-26.04
     timeout-minutes: 150
+    permissions:
+      contents: read
+      actions: write
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -212,24 +287,42 @@ jobs:
             echo "started=$(date +%s)"
           } >> "${GITHUB_OUTPUT}"
 
-      - name: Restore the Go caches
-        id: go-cache-restore
+      - name: Restore the Go module cache
+        id: mod-cache-restore
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ${{ steps.go-cache.outputs.modcache }}
-            ${{ steps.go-cache.outputs.buildcache }}
-          key: go-race-demo-${{ runner.os }}-${{ hashFiles('go.work', '**/go.sum', '.mise.toml') }}-${{ github.sha }}
+          path: ${{ steps.go-cache.outputs.modcache }}
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.work', '**/go.sum', '.mise.toml') }}
           restore-keys: |
-            go-race-demo-${{ runner.os }}-${{ hashFiles('go.work', '**/go.sum', '.mise.toml') }}-
-            go-race-demo-${{ runner.os }}-
-            go-${{ runner.os }}-${{ hashFiles('go.work', '**/go.sum', '.mise.toml') }}-
+            go-mod-${{ runner.os }}-
+
+      - name: Restore the Go build cache
+        id: build-cache-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-cache.outputs.buildcache }}
+          key: go-build-go-race-demo-${{ runner.os }}-v1
+          restore-keys: |
+            go-build-go-race-demo-${{ runner.os }}-
+
+      - name: Age the restored Go build cache
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.build-cache-restore.outcome == 'success'
+        env:
+          STARTED: ${{ steps.go-cache.outputs.started }}
+          GOCACHE_DIR: ${{ steps.go-cache.outputs.buildcache }}
+        run: |
+          if [ -d "${GOCACHE_DIR}" ]; then
+            python tools/trim_go_cache.py --cache-dir "${GOCACHE_DIR}" --started "${STARTED}" --age
+          else
+            echo "no restored Go build cache at ${GOCACHE_DIR}; skipping age"
+          fi
 
       - name: Run the demo server race detector
+        id: test-race
         run: make test-race MODULES=./starters/demo/server
 
       - name: Trim the Go build cache to this run's entries
-        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.go-cache-restore.outcome == 'success' && steps.go-cache-restore.outputs.cache-hit != 'true'
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.build-cache-restore.outcome == 'success'
         env:
           STARTED: ${{ steps.go-cache.outputs.started }}
           GOCACHE_DIR: ${{ steps.go-cache.outputs.buildcache }}
@@ -239,14 +332,19 @@ jobs:
           python tools/trim_go_cache.py --cache-dir "${GOCACHE_DIR}" --started "${STARTED}"
           du -sh "${GOCACHE_DIR}" "${GOMODCACHE_DIR}"
 
+      - name: Delete superseded Go build cache entries
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.build-cache-restore.outcome == 'success'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CACHE_OS: ${{ runner.os }}
+        run: python tools/prune_github_caches.py --prefix "go-build-go-race-demo-${CACHE_OS}-" --prefix "go-race-demo-${CACHE_OS}-"
+
       - name: Save the demo server race build outputs
-        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.go-cache-restore.outcome == 'success' && steps.go-cache-restore.outputs.cache-hit != 'true'
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.build-cache-restore.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ${{ steps.go-cache.outputs.modcache }}
-            ${{ steps.go-cache.outputs.buildcache }}
-          key: go-race-demo-${{ runner.os }}-${{ hashFiles('go.work', '**/go.sum', '.mise.toml') }}-${{ github.sha }}
+          path: ${{ steps.go-cache.outputs.buildcache }}
+          key: go-build-go-race-demo-${{ runner.os }}-v1
 
   web-static-build:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}

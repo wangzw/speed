@@ -189,48 +189,107 @@ which `make tools-test` runs as well; the cases cover timeouts, backoff order
 and cleanup against a stand-in docker, and hold root `compose.yaml` images to
 a pinned tag and digest and `.github/dependabot.yml` to covering that file.
 
+## The CI Go cache policy
+
+The Go module cache (`GOMODCACHE`) is stored once per dependency state under
+`go-mod-<runner.os>-<hash of go.work, every go.sum and .mise.toml>` and is
+restored by every Go job: the four Go jobs in `ci.yml`, the four
+integration jobs in `integration.yml` and the `e2e` job in `e2e.yml`,
+nine Go jobs in all. Only `go-test` saves it, on a manual dispatch on `main` when
+the exact key missed; `restore-keys` falls back to `go-mod-<runner.os>-`
+across a dependency change. Each Go build cache (`GOCACHE`) is stored
+separately under a fixed per-job key, `go-build-go-test-<runner.os>-v1`,
+`go-build-go-race-pkg-<runner.os>-v1` or
+`go-build-go-race-demo-<runner.os>-v1`, with no `github.sha` and no module
+cache in its path. On a manual dispatch on `main` the three writer jobs trim
+their build cache, delete the superseded GitHub Actions cache entries with
+`prune_github_caches.py`, then save the fixed key; the module cache save
+deletes every older `go-mod-<runner.os>-` entry except its own. Together
+with the one-time deletion of the legacy `go-<runner.os>-...`,
+`go-race-pkg-<runner.os>-...` and `go-race-demo-<runner.os>-...` entries,
+the repository holds at most one module cache entry and one build cache
+entry per job. `integration.yml` and `e2e.yml` are restore-only and never
+write, trim or delete a cache; their Go cache restores set
+`continue-on-error: true`, so a cache service error falls back to a cold
+build instead of failing the job, while the `ci.yml` restores stay strict.
+The module cache save and its prune also require the build and test step
+to succeed, and the module save requires its prune step to succeed, so a
+failed build can neither prune the old module cache nor save an incomplete
+one under the new hash key.
+
+`prune_github_caches.py` is not a gate either. It deletes the repository's
+GitHub Actions cache entries whose keys match any `--prefix` except
+`--keep`:
+
+```
+python3 tools/prune_github_caches.py --prefix <key-prefix> [--prefix <key-prefix> ...] [--keep <key>]
+```
+
+It reads `GITHUB_TOKEN` and `GITHUB_REPOSITORY` (and `GITHUB_API_URL`,
+default `https://api.github.com`) from the environment, lists
+`/repos/<owner>/<repo>/actions/caches` page by page for each prefix,
+deletes each matching cache by id, and prints the deleted keys. Exit codes:
+0 done, including when nothing matched; 2 refused with nothing changed when
+a prefix is empty or absent, `--keep` is given empty, or the token or
+repository is missing, and also 2 when the argument parser rejects an
+unknown, abbreviated or valueless flag; 1 any HTTP or JSON error. Its
+suite, `test_prune_github_caches.py`, drives it against a local HTTP stub
+and runs with `make tools-test`.
+
 ## Trimming the Go build cache
 
-`trim_go_cache.py` is not a gate either. A CI job that restores a Go build
-cache and then saves it stores the restored entries back along with the
-objects the run added, so every save grows the store. This script deletes
-the restored entries the run did not use, keeping the entries the run used
-and the outputs they record, so the save holds only this run's entries and
-their outputs:
+`trim_go_cache.py` is not a gate either. The pinned actions/cache v6.1.0
+restores entries with the mtimes stored in the archive: its tar invocation
+has no touch flag. A recent archive therefore restores entries newer than
+the run's start minus an hour, and Go's own five-day trim has already
+dropped anything older, so trimming straight after a restore deletes
+nothing. Before a job builds, it runs the same script with `--age`, which
+sets every candidate entry in the 256 two-hex subdirectories to the run's
+start minus two hours: old enough that Go's `markUsed`, which touches an
+entry only when its mtime is at least an hour old, refreshes every entry
+the run uses (action `-a` and output `-d`, including directory entries),
+yet newer than Go's five-day trim limit so Go's own `Trim` does not remove
+them during the run. After the build, the script without `--age`
+deletes entries older than the start minus one hour and keeps the ones the
+build touched, along with the outputs a kept `-a` entry records:
 
 ```
 python3 tools/trim_go_cache.py --cache-dir <directory> --started <Unix seconds> [--now <Unix seconds>]
+python3 tools/trim_go_cache.py --cache-dir <directory> --started <Unix seconds> --age [--now <Unix seconds>]
 ```
 
-It deletes the same shapes Go's own `trimSubdir` deletes — the entries named
-`-a` or `-d` in the 256 two-hex subdirectories, a directory entry removed
-whole — but against this run's cutoff rather than Go's five-day limit: an
-entry goes when its mtime is older than the start minus an hour. The hour is
-Go's own refresh interval: it updates an entry's mtime on use at most once
-an hour, so an entry this run used can read as an hour old. An output entry
-(`-d`) also stays when a kept action entry (`-a`) records its output ID,
-whatever its own mtime: Go's `copyFile` leaves an existing output's mtime
-alone, so a fresh `-a` can name a `-d` that reads old. Everything else
-(`README`, `trim.txt`, `testexpire.txt`, `fuzz/`, any other file) is left
-alone. `--now` exists for the suite; the default is the system clock. Exit
-codes: 0 done, with the deleted and kept entry counts and bytes printed; 2
-refused with nothing changed, when `--cache-dir` or `--started` is missing,
-when the timestamp is not an integer or later than now, when the directory
-does not exist, or when it carries no `README` whose first line is Go's
-(which keeps a GOMODCACHE or a repository root from being trimmed by
+Both modes touch the same shapes Go's own `trimSubdir` handles: the entries
+named `-a` or `-d` in the 256 two-hex subdirectories, a directory entry
+whole. Trim keeps an entry when its mtime is at least the start minus an
+hour, and keeps an output entry (`-d`) when a kept action entry (`-a`)
+records its output ID whatever its own mtime: Go's `copyFile` leaves an
+existing output's mtime alone, so a fresh `-a` can name a `-d` that reads
+old. Everything else (`README`, `trim.txt`, `testexpire.txt`, `fuzz/`, any
+other file) is left alone. `--age` prints the aged entry count and bytes;
+trim prints the deleted and kept entry counts and bytes. `--now` exists for
+the suite; the default is the system clock. Exit codes for both modes: 0
+done; 2 refused with nothing changed, when `--cache-dir` or `--started` is
+missing, when the timestamp is not an integer or later than now, when the
+directory does not exist, or when it carries no `README` whose first line is
+Go's (which keeps a GOMODCACHE or a repository root from being touched by
 mistake); any other non-zero value means an error, and an error while
 collecting the entries (scanning a subdirectory, stating an entry or reading
-an `-a`) stops before anything is deleted, while an error removing one entry
-is reported and the rest are still handled.
+an `-a`) stops before anything is changed, while an error aging or removing
+one entry (including a timestamp the platform cannot represent) is reported
+and the rest are still handled. `--age` sets a symlink entry's own mtime
+without following it, so a link inside the cache never alters an outside
+target.
 
 The workflows call it; `make repo-check` does not, and its name does not
 start with `check_`, so no gate picks it up. Its suite,
-`test_trim_go_cache.py`, runs with `make tools-test`. One of its cases drives
-the real Go toolchain: it builds two stdlib-only modules, ages every cache
-entry, rebuilds one, trims, and requires that module to compile nothing on
-the next build while the other module's own entry is gone. That case is what
-holds the hour above to Go's behaviour; a release that changed when mtimes
-are refreshed would fail it.
+`test_trim_go_cache.py`, runs with `make tools-test`. Its real-toolchain
+cases drive Go: one builds two stdlib-only modules, ages every cache entry
+past the margin, rebuilds one, trims, and requires that module to compile
+nothing on the next build while the other module's own entry is gone; the
+other sets every entry's mtime to the current time (a fresh-mtime cache such
+as a recent archive restores), shows a direct trim deletes nothing, runs
+`--age`, rebuilds one, trims, and asserts the same, which holds the
+fresh-cache premise and the hour above to Go's behaviour.
 
 ## The browser tier's network namespace
 
