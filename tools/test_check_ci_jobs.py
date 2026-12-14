@@ -93,6 +93,71 @@ jobs:
         run: make test-race MODULES=./starters/demo/server
 """
 
+PKG_GROUP_1 = "./authn/account/... ./authn/admin/... ./observability/..."
+PKG_GROUP_2 = "./authn ./authn/login/... ./authn/mfa/... ./tenant/..."
+
+PACKAGE_RACE_CI = GATE_ENV + f"""\
+jobs:
+  static:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Static checks
+        run: make lint test
+  race-pkg-1:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: pkg race group 1
+        run: make test-race MODULES=./pkg PACKAGES='{PKG_GROUP_1}'
+  race-pkg-2:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: pkg race group 2
+        run: make test-race MODULES=./pkg PACKAGES='{PKG_GROUP_2}'
+  race-demo:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: demo race
+        run: make test-race MODULES=./starters/demo/server
+"""
+
+EMPTY_MODULE_CI = GATE_ENV + """\
+jobs:
+  static:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Static checks
+        run: make lint test
+  race-pkg:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: pkg race
+        run: make test-race MODULES=./pkg
+  race-demo:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: demo race
+        run: make test-race MODULES=./starters/demo/server
+"""
+
+ROOT_RACE_CI = GATE_ENV + """\
+jobs:
+  static:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Static checks
+        run: make lint test
+  race-pkg:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: pkg race
+        run: make test-race MODULES=./pkg PACKAGES='./...'
+  race-demo:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: demo race
+        run: make test-race MODULES=./starters/demo/server
+"""
+
 
 class GateCase(unittest.TestCase):
     makefile = MAKEFILE
@@ -114,6 +179,12 @@ class GateCase(unittest.TestCase):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as handle:
             handle.write(content)
+
+    def write_package(self, module: str, directory: str, name: str) -> None:
+        path = os.path.join(self.root, module, directory)
+        os.makedirs(path, exist_ok=True)
+        with open(os.path.join(path, f"{name}.go"), "w", encoding="utf-8") as handle:
+            handle.write("package p\n")
 
     def run_gate(self, root: str | None = None) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
@@ -232,6 +303,325 @@ class TestASplitLegMustCoverTheRoster(GateCase):
             os.path.join(".github", "workflows", "ci.yml"),
             SPLIT_RACE_CI.replace(" MODULES=./pkg", "").split("  race-demo:")[0],
         )
+        code, out, err = self.run_gate()
+        self.assertEqual(0, code, out + err)
+
+
+class TestAPackageSplitLegMustCoverEveryPackage(GateCase):
+    makefile = RACE_MAKEFILE
+    workflow = PACKAGE_RACE_CI
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.write_package("pkg", "authn", "root")
+        self.write_package("pkg", "authn/account", "account")
+        self.write_package("pkg", "authn/admin", "admin")
+        self.write_package("pkg", "authn/login", "login")
+        self.write_package("pkg", "authn/mfa", "mfa")
+        self.write_package("pkg", "observability", "observability")
+        self.write_package("pkg", "observability/otlp", "otlp")
+        self.write_package("pkg", "tenant/catalog", "catalog")
+        self.write_package("starters/demo/server", "", "server")
+
+    def write_workflow(self, workflow: str) -> None:
+        self.write(os.path.join(".github", "workflows", "ci.yml"), workflow)
+
+    def finding_line(self, out: str, needle: str) -> str:
+        for line in out.splitlines():
+            if needle in line:
+                return line
+        self.fail(f"no finding mentions {needle!r}:\n{out}")
+
+    def test_a_complete_disjoint_two_group_partition_passes(self) -> None:
+        """Test that a complete disjoint package partition over quoted patterns passes."""
+        code, out, err = self.run_gate()
+        self.assertEqual(0, code, out + err)
+        self.assertIn("run the 3 leg(s)", out)
+
+    def test_a_package_no_pattern_covers_is_a_finding(self) -> None:
+        """Test that a package no pattern selects is reported as missing."""
+        self.write_workflow(
+            PACKAGE_RACE_CI.replace(
+                PKG_GROUP_1, "./authn/account/... ./authn/admin/..."
+            )
+        )
+        code, out, err = self.run_gate()
+        self.assertEqual(1, code, out + err)
+        line = self.finding_line(out, "observability")
+        self.assertIn("pkg", line)
+        self.assertIn("covered by no job", line)
+        self.assertIn("race-pkg-1", line)
+        self.assertIn("race-pkg-2", line)
+
+    def test_a_narrowed_pattern_that_drops_a_subpackage_is_a_finding(self) -> None:
+        """Test that narrowing a subtree pattern reports the dropped subpackage."""
+        self.write_workflow(
+            PACKAGE_RACE_CI.replace(
+                PKG_GROUP_1,
+                "./authn/account/... ./authn/admin/... ./observability",
+            )
+        )
+        code, out, err = self.run_gate()
+        self.assertEqual(1, code, out + err)
+        line = self.finding_line(out, "observability/otlp")
+        self.assertIn("pkg", line)
+        self.assertIn("covered by no job", line)
+
+    def test_a_package_two_jobs_select_is_a_finding(self) -> None:
+        """Test that overlapping package selections across jobs are reported."""
+        self.write_workflow(
+            PACKAGE_RACE_CI.replace(PKG_GROUP_2, "./authn/... ./tenant/...")
+        )
+        code, out, err = self.run_gate()
+        self.assertEqual(1, code, out + err)
+        line = self.finding_line(out, "authn/account")
+        self.assertIn("pkg", line)
+        self.assertIn("overlap", line)
+        self.assertIn("race-pkg-1", line)
+        self.assertIn("race-pkg-2", line)
+
+    def test_two_patterns_in_one_job_selecting_a_package_is_a_finding(self) -> None:
+        """Test that overlapping patterns inside one job are reported."""
+        self.write_workflow(
+            PACKAGE_RACE_CI.replace(
+                f"PACKAGES='{PKG_GROUP_1}'",
+                f"PACKAGES='{PKG_GROUP_1} ./observability/otlp/...'",
+            )
+        )
+        code, out, err = self.run_gate()
+        self.assertEqual(1, code, out + err)
+        line = self.finding_line(out, "observability/otlp")
+        self.assertIn("pkg", line)
+        self.assertIn("race-pkg-1", line)
+        self.assertIn("more than once", line)
+
+    def test_a_new_top_level_package_no_pattern_matches_is_a_finding(self) -> None:
+        """Test that a new top-level package directory no pattern matches is missing."""
+        self.write_package("pkg", "brandnew", "brandnew")
+        code, out, err = self.run_gate()
+        self.assertEqual(1, code, out + err)
+        line = self.finding_line(out, "brandnew")
+        self.assertIn("pkg", line)
+        self.assertIn("covered by no job", line)
+
+    def test_empty_packages_assignments_are_findings(self) -> None:
+        """Test that an empty PACKAGES assignment is a finding."""
+        for value in ("", "''"):
+            with self.subTest(value=value):
+                self.write_workflow(
+                    PACKAGE_RACE_CI.replace(
+                        f"PACKAGES='{PKG_GROUP_1}'", f"PACKAGES={value}"
+                    )
+                )
+                code, out, err = self.run_gate()
+                self.assertEqual(1, code, out + err)
+                self.assertIn(
+                    "job race-pkg-1 runs `test-race` with PACKAGES= naming no package",
+                    out,
+                )
+
+    def test_a_pattern_matching_no_package_is_a_finding(self) -> None:
+        """Test that a pattern matching no package is a finding naming the module."""
+        self.write_workflow(
+            PACKAGE_RACE_CI.replace(
+                f"PACKAGES='{PKG_GROUP_1}'",
+                f"PACKAGES='{PKG_GROUP_1} ./missing/...'",
+            )
+        )
+        code, out, err = self.run_gate()
+        self.assertEqual(1, code, out + err)
+        line = self.finding_line(out, "package pattern './missing/...'")
+        self.assertIn("race-pkg-1", line)
+        self.assertIn("test-race", line)
+        self.assertIn("module pkg", line)
+
+    def test_invalid_package_patterns_are_findings(self) -> None:
+        """Test that invalid package patterns name the job, leg and pattern."""
+        for pattern in (
+            "../...",
+            "/abs/...",
+            "./a/../b",
+            "./authn/*",
+            "./a...",
+            ".",
+            "./a/",
+        ):
+            with self.subTest(pattern=pattern):
+                self.write_workflow(
+                    PACKAGE_RACE_CI.replace(
+                        f"PACKAGES='{PKG_GROUP_1}'",
+                        f"PACKAGES='{pattern} {PKG_GROUP_1}'",
+                    )
+                )
+                code, out, err = self.run_gate()
+                self.assertEqual(1, code, out + err)
+                line = self.finding_line(out, f"package pattern {pattern!r}")
+                self.assertIn("race-pkg-1", line)
+                self.assertIn("test-race", line)
+
+    def test_packages_without_a_single_module_are_findings(self) -> None:
+        """Test that PACKAGES on a multi-module or module-less command is a finding."""
+        cases = {
+            "multi-module": (
+                f"MODULES=./pkg PACKAGES='{PKG_GROUP_1}'",
+                f"MODULES='./pkg ./starters/demo/server' PACKAGES='{PKG_GROUP_1}'",
+                "not one",
+            ),
+            "no modules": (
+                f" MODULES=./pkg PACKAGES='{PKG_GROUP_1}'",
+                f" PACKAGES='{PKG_GROUP_1}'",
+                "no MODULES=",
+            ),
+        }
+        for label, (old, new, fragment) in cases.items():
+            with self.subTest(label):
+                self.assertIn(old, PACKAGE_RACE_CI)
+                self.write_workflow(PACKAGE_RACE_CI.replace(old, new))
+                code, out, err = self.run_gate()
+                self.assertEqual(1, code, out + err)
+                line = self.finding_line(
+                    out, "job race-pkg-1 runs `test-race` with PACKAGES="
+                )
+                self.assertIn(fragment, line)
+
+    def test_a_full_module_job_beside_split_jobs_is_an_overlap(self) -> None:
+        """Test that a full-module job beside package-split jobs is an overlap finding."""
+        full_job = """\
+  race-pkg-full:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: pkg race full
+        run: make test-race MODULES=./pkg
+"""
+        self.write_workflow(
+            PACKAGE_RACE_CI.replace("  race-demo:", full_job + "  race-demo:")
+        )
+        code, out, err = self.run_gate()
+        self.assertEqual(1, code, out + err)
+        line = self.finding_line(out, "authn/account")
+        self.assertIn("overlap", line)
+        self.assertIn("race-pkg-1", line)
+        self.assertIn("race-pkg-full", line)
+
+    def test_quoted_patterns_are_not_targets_and_step_checks_still_apply(self) -> None:
+        """Test that quoted package patterns hide no make target and keep gate-step checks."""
+        self.assertEqual(
+            ["test-race"],
+            m.call_targets(f"test-race MODULES=./pkg PACKAGES='{PKG_GROUP_1}'"),
+        )
+        code, out, err = self.run_gate()
+        self.assertEqual(0, code, out + err)
+        self.assertNotIn("which no `check` segment runs", out)
+        original = (
+            "      - name: pkg race group 1\n        run: make test-race"
+        )
+        for label, replacement, fragment in (
+            (
+                "continue-on-error",
+                "      - name: pkg race group 1\n"
+                "        continue-on-error: true\n"
+                "        run: make test-race",
+                "job race-pkg-1 step pkg race group 1 sets continue-on-error: true",
+            ),
+            (
+                "step condition",
+                "      - name: pkg race group 1\n"
+                "        if: false\n"
+                "        run: make test-race",
+                "job race-pkg-1 step pkg race group 1 runs only under if: false",
+            ),
+        ):
+            with self.subTest(label):
+                workflow = PACKAGE_RACE_CI.replace(original, replacement)
+                self.assertNotEqual(PACKAGE_RACE_CI, workflow)
+                self.write_workflow(workflow)
+                code, out, err = self.run_gate()
+                self.assertEqual(1, code, out + err)
+                self.assertIn(fragment, out)
+
+    def test_unquoted_double_quoted_and_repeated_assignments_pass(self) -> None:
+        """Test that unquoted, double-quoted and repeated PACKAGES assignments are read."""
+        cases = (
+            (
+                "unquoted",
+                ROOT_RACE_CI,
+                "PACKAGES='./...'",
+                "PACKAGES=./...",
+            ),
+            (
+                "double quoted",
+                PACKAGE_RACE_CI,
+                f"PACKAGES='{PKG_GROUP_1}'",
+                f'PACKAGES="{PKG_GROUP_1}"',
+            ),
+            (
+                "repeated",
+                PACKAGE_RACE_CI,
+                f"PACKAGES='{PKG_GROUP_1}'",
+                "PACKAGES='./authn/account/... ./authn/admin/...' "
+                "PACKAGES='./observability/...'",
+            ),
+        )
+        for label, base, old, new in cases:
+            with self.subTest(label):
+                self.assertIn(old, base)
+                self.write_workflow(base.replace(old, new))
+                code, out, err = self.run_gate()
+                self.assertEqual(0, code, out + err)
+
+    def test_package_discovery_mirrors_go_list_directory_rules(self) -> None:
+        """Test that package discovery skips excluded directories and counts test-only packages."""
+        for directory, name in (
+            (".hidden", "hidden"),
+            ("_under", "under"),
+            ("testdata", "data"),
+            ("vendor/vendored", "vendored"),
+        ):
+            self.write_package("pkg", directory, name)
+        not_go = os.path.join(self.root, "pkg", "notgo")
+        os.makedirs(not_go, exist_ok=True)
+        with open(os.path.join(not_go, "readme.txt"), "w", encoding="utf-8") as handle:
+            handle.write("not go\n")
+        self.write_package("pkg", "testonly", "only_test")
+        packages = m.module_packages(self.root, "pkg")
+        self.assertEqual(
+            {
+                "authn",
+                "authn/account",
+                "authn/admin",
+                "authn/login",
+                "authn/mfa",
+                "observability",
+                "observability/otlp",
+                "tenant/catalog",
+                "testonly",
+            },
+            packages,
+        )
+        code, out, err = self.run_gate()
+        self.assertEqual(1, code, out + err)
+        line = self.finding_line(out, "testonly")
+        self.assertIn("covered by no job", line)
+
+    def test_a_module_root_package_is_counted_and_selected_by_dot_dot_dot(self) -> None:
+        """Test that a module-root package is counted and selected by ./..."""
+        self.write_package("pkg", "", "root")
+        self.assertIn(".", m.module_packages(self.root, "pkg"))
+        code, out, err = self.run_gate()
+        self.assertEqual(1, code, out + err)
+        line = self.finding_line(out, "package directory .")
+        self.assertIn("module pkg", line)
+        self.assertIn("covered by no job", line)
+        self.write_workflow(ROOT_RACE_CI)
+        code, out, err = self.run_gate()
+        self.assertEqual(0, code, out + err)
+
+class TestAModuleWithNoPackages(GateCase):
+    makefile = RACE_MAKEFILE
+    workflow = EMPTY_MODULE_CI
+
+    def test_a_module_with_no_packages_passes(self) -> None:
+        """Test that package coverage passes when a module has no packages."""
         code, out, err = self.run_gate()
         self.assertEqual(0, code, out + err)
 

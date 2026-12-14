@@ -163,6 +163,7 @@ MAKE_ENVIRONMENT = (
     "GOFLAGS",
     "GATE_TIME_SCALE",
     "UNCACHED_PACKAGES",
+    "PACKAGES",
     "WEB_CACHE",
     "WEB_BROWSER_NETNS",
     "CI",
@@ -278,6 +279,7 @@ class LoopingLegTests(unittest.TestCase):
         repo: str | pathlib.Path = "green",
         shellcheck: str | pathlib.Path | None = None,
         uncached_packages: list[str] | None = None,
+        packages: str | None = None,
         gate_jobs: str | None = None,
         goflags: str | None = None,
         failing_tools: bool = False,
@@ -299,6 +301,8 @@ class LoopingLegTests(unittest.TestCase):
             if uncached_packages is not None
             else []
         )
+        if packages is not None:
+            extra.append(f"PACKAGES={packages}")
         if gate_jobs is not None:
             extra.append(f"GATE_JOBS={gate_jobs}")
         argv = ["make"]
@@ -452,6 +456,166 @@ class LoopingLegTests(unittest.TestCase):
                     [call for call in self.calls() if call["args"][:1] == ["list"]],
                     f"{leg} listed packages although the cache is off for the whole run",
                 )
+
+    def test_default_packages_reach_go_list_and_go_test_as_dot_dot_dot(self) -> None:
+        """Test that the default PACKAGES value reaches go list and go test as ./..."""
+        self.add_package("plain", "only")
+        for leg in ("test", "test-race"):
+            with self.subTest(leg=leg, cache="off"):
+                self.log.unlink(missing_ok=True)
+                result = self.make(leg, "plain", goflags="-count=1")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                passes = self.go_test_calls("plain")
+                self.assertEqual(len(passes), 1, f"{leg}: {passes}")
+                self.assertEqual(passes[0]["args"][-1], "./...", passes[0]["args"])
+                self.assertEqual(
+                    [c for c in self.calls() if c["args"][:1] == ["list"]],
+                    [],
+                    f"{leg} listed packages although the cache is off for the whole run",
+                )
+            with self.subTest(leg=leg, cache="on"):
+                self.log.unlink(missing_ok=True)
+                result = self.make(leg, "plain")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                listings = [
+                    call
+                    for call in self.calls()
+                    if call["tool"] == "go" and call["args"][:1] == ["list"]
+                ]
+                self.assertEqual(len(listings), 1, f"{leg}: {listings}")
+                self.assertEqual(listings[0]["args"][-1], "./...", listings[0]["args"])
+                passes = self.go_test_calls("plain")
+                self.assertEqual(len(passes), 1, f"{leg}: {passes}")
+                self.assertNotIn("./...", passes[0]["args"], passes[0]["args"])
+                self.assertEqual(
+                    self.package_args(passes[0]),
+                    [str(self.scratch / "plain" / "only")],
+                    passes[0]["args"],
+                )
+
+    def test_package_patterns_are_passed_as_separate_arguments(self) -> None:
+        """Test that a multi-pattern PACKAGES value reaches go list and go test as separate arguments."""
+        self.add_package("multi", "a")
+        self.add_package("multi", "b")
+        packages = "./a/... ./b"
+        patterns = ["./a/...", "./b"]
+        for leg in ("test", "test-race"):
+            for gate_jobs, width in ((None, "4"), ("7", "7")):
+                with self.subTest(leg=leg, gate_jobs=gate_jobs, cache="off"):
+                    self.log.unlink(missing_ok=True)
+                    result = self.make(
+                        leg,
+                        "multi",
+                        packages=packages,
+                        gate_jobs=gate_jobs,
+                        goflags="-count=1",
+                    )
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    passes = self.go_test_calls("multi")
+                    self.assertEqual(len(passes), 1, f"{leg}: {passes}")
+                    args = passes[0]["args"]
+                    self.assertEqual(args[-2:], patterns, args)
+                    self.assertNotIn(packages, args, args)
+                    self.assertIn(f"-p={width}", args, args)
+                    self.assertIn(f"-parallel={width}", args, args)
+                    self.assertEqual(passes[0]["gomaxprocs"], width, args)
+                    self.assertEqual("-race" in args, leg == "test-race", args)
+                    self.assertFalse(
+                        [
+                            call
+                            for call in self.calls()
+                            if call["tool"] == "go" and call["args"][:1] == ["list"]
+                        ],
+                        f"{leg} listed packages although the cache is off for the whole run",
+                    )
+                with self.subTest(leg=leg, gate_jobs=gate_jobs, cache="on"):
+                    self.log.unlink(missing_ok=True)
+                    result = self.make(
+                        leg, "multi", packages=packages, gate_jobs=gate_jobs
+                    )
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    listings = [
+                        call
+                        for call in self.calls()
+                        if call["tool"] == "go" and call["args"][:1] == ["list"]
+                    ]
+                    self.assertEqual(len(listings), 1, f"{leg}: {listings}")
+                    listing_args = listings[0]["args"]
+                    self.assertEqual(listing_args[-2:], patterns, listing_args)
+                    self.assertNotIn(packages, listing_args, listing_args)
+                    self.assertIn(f"-p={width}", listing_args, listing_args)
+                    self.assertEqual(listings[0]["gomaxprocs"], width, listing_args)
+                    passes = self.go_test_calls("multi")
+                    self.assertEqual(len(passes), 1, f"{leg}: {passes}")
+                    self.assertEqual(
+                        sorted(self.package_args(passes[0])),
+                        sorted(
+                            [
+                                str(self.scratch / "multi" / "a"),
+                                str(self.scratch / "multi" / "b"),
+                            ]
+                        ),
+                        passes[0]["args"],
+                    )
+                    for pattern in patterns:
+                        self.assertNotIn(pattern, passes[0]["args"], passes[0]["args"])
+                    self.assertIn(f"-p={width}", passes[0]["args"], passes[0]["args"])
+                    self.assertIn(
+                        f"-parallel={width}", passes[0]["args"], passes[0]["args"]
+                    )
+                    self.assertEqual(passes[0]["gomaxprocs"], width, passes[0]["args"])
+                    self.assertEqual(
+                        "-race" in passes[0]["args"], leg == "test-race", passes[0]["args"]
+                    )
+
+    def test_empty_packages_fail_before_go_test_or_go_list_runs(self) -> None:
+        """Test that an empty or whitespace-only PACKAGES fails both test legs before go test or go list runs."""
+        for leg in ("test", "test-race"):
+            for value in ("", "   "):
+                with self.subTest(leg=leg, value=value):
+                    self.log.unlink(missing_ok=True)
+                    result = self.make(leg, "green", packages=value)
+                    self.assertNotEqual(
+                        result.returncode,
+                        0,
+                        f"{leg} passed with PACKAGES={value!r}: {result.stdout}{result.stderr}",
+                    )
+                    self.assertIn("no packages", result.stderr)
+                    called = [
+                        call
+                        for call in self.calls()
+                        if call["tool"] == "go" and call["args"][:1] != ["work"]
+                    ]
+                    self.assertEqual(
+                        called,
+                        [],
+                        f"{leg} ran go despite PACKAGES={value!r}: {called}",
+                    )
+
+    def test_package_selection_keeps_module_logging_and_failure_reporting(self) -> None:
+        """Test that PACKAGES changes only the go list and go test package arguments."""
+        self.add_package("green", "one")
+        self.add_package("red", "two")
+        for leg in ("test", "test-race"):
+            with self.subTest(leg=leg):
+                label = "test -race" if leg == "test-race" else "test"
+                self.log.unlink(missing_ok=True)
+                result = self.make(leg, "green", "red", packages="./one/...")
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f"==> {label} {self.scratch / 'green'}", result.stdout)
+                self.assertIn(f"==> {label} {self.scratch / 'red'}", result.stdout)
+                self.assertIn("failed:", result.stderr)
+                self.assertIn(f"{label} {self.scratch / 'red'}", result.stderr)
+                for module in ("green", "red"):
+                    listings = [
+                        call
+                        for call in self.calls()
+                        if call["dir"] == module and call["args"][:1] == ["list"]
+                    ]
+                    self.assertEqual(len(listings), 1, f"{leg} {module}: {listings}")
+                    self.assertEqual(
+                        listings[0]["args"][-1], "./one/...", listings[0]["args"]
+                    )
 
     def test_a_failing_cached_pass_still_runs_the_uncached_pass(self) -> None:
         """A failure in the cached pass does not skip the uncached pass, and

@@ -91,7 +91,10 @@ the frontend gate. Every tool that takes a width setting is held to
 pnpm -r, pnpm install and ESLint must receive the width, default 4 and
 following an override, so none falls back to the host's core count, and the
 gate scripts pass `-p` and `GOMAXPROCS` on to the go commands they start. The
-cases for the gate's structure read the `Makefile` rather than drive it: a
+`test` and `test-race` cases also hold `PACKAGES` to its default `./...`, to
+passing a caller's space-separated module-relative patterns unchanged to `go
+test` and `go list`, and to refusing an empty value before go runs. The cases
+for the gate's structure read the `Makefile` rather than drive it: a
 segment dropped from the gate runs nowhere else, so the expectation is
 written out in the test instead of derived from the file. The width cases
 drive the legs under the stand-ins and read what each tool was handed.
@@ -193,23 +196,30 @@ a pinned tag and digest and `.github/dependabot.yml` to covering that file.
 
 The Go module cache (`GOMODCACHE`) is stored once per dependency state under
 `go-mod-<runner.os>-<hash of go.work, every go.sum and .mise.toml>` and is
-restored by every Go job: the four Go jobs in `ci.yml`, the four
+restored by every Go job: the five Go jobs in `ci.yml`, the four
 integration jobs in `integration.yml` and the `e2e` job in `e2e.yml`,
-nine Go jobs in all. Only `go-test` saves it, on a manual dispatch on `main` when
+ten Go jobs in all. Only `go-test` saves it, on a manual dispatch on `main` when
 the exact key missed; `restore-keys` falls back to `go-mod-<runner.os>-`
 across a dependency change. Each Go build cache (`GOCACHE`) is stored
 separately under a fixed per-job key, `go-build-go-test-<runner.os>-v1`,
-`go-build-go-race-pkg-<runner.os>-v1` or
+`go-build-go-race-pkg-<runner.os>-v2-1`,
+`go-build-go-race-pkg-<runner.os>-v2-2` or
 `go-build-go-race-demo-<runner.os>-v1`, with no `github.sha` and no module
-cache in its path. On a manual dispatch on `main` the three writer jobs trim
-their build cache, delete the superseded GitHub Actions cache entries with
-`prune_github_caches.py`, then save the fixed key; the module cache save
-deletes every older `go-mod-<runner.os>-` entry except its own. Together
-with the one-time deletion of the legacy `go-<runner.os>-...`,
-`go-race-pkg-<runner.os>-...` and `go-race-demo-<runner.os>-...` entries,
-the repository holds at most one module cache entry and one build cache
-entry per job. `integration.yml` and `e2e.yml` are restore-only and never
-write, trim or delete a cache; their Go cache restores set
+cache in its path. On a manual dispatch on `main` the four writer jobs (`go-test`,
+`go-race-pkg-1`, `go-race-pkg-2` and `go-race-demo`) trim their build
+cache, delete the superseded GitHub Actions cache entries with
+`prune_github_caches.py`, then save the fixed key; `go-race-pkg-1` also
+deletes the superseded single-job `go-build-go-race-pkg-<runner.os>-v1` and
+the legacy `go-race-pkg-<runner.os>-...` entries, and both split jobs fall
+back to the old single-job key on a restore before it is gone. The module
+cache save deletes every older `go-mod-<runner.os>-` entry except its own.
+Together with the one-time deletion of the legacy `go-<runner.os>-...` and
+`go-race-demo-<runner.os>-...` entries, the repository holds at most one
+module cache entry and one build cache entry per writer job.
+`integration.yml` and `e2e.yml` are restore-only and never
+write, trim or delete a cache; `integration.yml`'s
+`go-build-go-race-pkg-<runner.os>-` restore-key prefix matches both split
+build keys and restores the most recent one; their Go cache restores set
 `continue-on-error: true`, so a cache service error falls back to a cold
 build instead of failing the job, while the `ci.yml` restores stay strict.
 The module cache save and its prune also require the build and test step
@@ -675,20 +685,38 @@ workflow fails here rather than widening the local gate beyond what CI runs.
 A leg narrowed with `MODULES=` runs part of that leg's module loop: the union
 of its `MODULES=` values across the jobs must cover exactly the modules
 `go.work` lists, and a job running the leg without `MODULES=` covers the
-whole roster. A job calling `make check` itself is a finding, not full
-coverage, because the union of the jobs' targets must be the legs, not the
-target that runs them. Coverage alone is not enough: the run must fail when
+whole roster. The root `Makefile`'s `PACKAGES` variable (default `./...`)
+selects packages inside a module for the `test` and `test-race` legs, and
+`ci.yml` uses it to split the packages of `./pkg` across `go-race-pkg-1` and
+`go-race-pkg-2`. The gate parses each `PACKAGES=` value with shell quoting;
+every pattern must be module-relative (`./dir` for one package directory or
+`./dir/...` for that subtree) and match at least one package. Empty values,
+absolute or parent-relative patterns, patterns matching nothing, `PACKAGES=`
+on a command naming zero or more than one module, and overlapping patterns
+inside one job are findings. The gate enumerates each module's packages from
+the source tree offline with the same directory exclusions as `go list
+./...` (hidden, underscore, `testdata` and `vendor` directories skipped; a
+directory holding any non-hidden `.go` file, including test-only packages,
+is a package; build constraints are not evaluated): for every leg, each
+package of each module must be selected by exactly one job, so a missing
+package, a package selected by two jobs, or a full-module job beside a
+package-split job is a finding. A job calling `make check` itself is a
+finding, not full coverage, because the union of the jobs' targets must be
+the legs, not the target that runs them. Coverage alone is not enough: the
+run must fail when
 a leg fails, so the gate also requires the workflow-level `env:` to set
 `GATE_JOBS` and a `GOFLAGS` containing `-count=1`, and refuses a job or a
 step whose `run:` invokes a gate leg while setting `continue-on-error`
 (anything but `false`) or an `if:` other than `always()` that could skip it.
 Its suite,
 `test_check_ci_jobs.py`, drives the gate over scratch trees whose Makefile,
-workflow and `go.work` it writes. Exit codes: 0 clean, 1 a finding (a leg no
-job runs, a target that is no segment, a module no job covers, the workflow
-env missing `GATE_JOBS` or `-count=1`, or a gate job that could let a failure
-pass), 2 infrastructure error (the root is not a directory, or the Makefile,
-the workflow or `go.work` is missing or names nothing to compare).
+workflow, `go.work` and package sources it writes. Exit codes: 0 clean, 1 a
+finding (a leg no job runs, a target that is no segment, a module no job
+covers, a package no job covers or two jobs cover, an invalid or empty
+`PACKAGES=` value, the workflow env missing `GATE_JOBS` or `-count=1`, or a
+gate job that could let a failure pass), 2 infrastructure error (the root is
+not a directory, or the Makefile, the workflow or `go.work` is missing or
+names nothing to compare).
 
 `check_out_of_root_reads.py` — fails when a test under
 `starters/demo/server` reads a file outside its module root, which Go leaves

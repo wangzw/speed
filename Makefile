@@ -8,6 +8,10 @@ LINT_COMPOSITE_ACTIONS := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_
 
 MODULES := $(shell go work edit -json go.work | sed -n 's/^[[:space:]]*"DiskPath": "\(.*\)".*/\1/p')
 
+# Package patterns passed to go test and go list inside each module's test
+# legs. Module-relative patterns only; the default is every package.
+PACKAGES ?= ./...
+
 FRAGMENT_PACKAGES := $(shell paths='$(strip $(MODULES))'; if [ -n "$$paths" ]; then grep -rl --include='openapi_generated_test.go' '^package ' $$paths 2>/dev/null | sed -E 's|/[^/]+$$||' | sort -u; fi)
 
 GATES := $(wildcard tools/check_*.py)
@@ -62,7 +66,7 @@ segment-output = 2>&1 | awk '{ printf "[$(1)] %s\n", $$0; fflush() }'
 
 .PHONY: help modules deps-up deps-down build api-docs test test-race test-integration test-integration-race \
         vet-integration vet-web-bundle fmt lint tidy tidy-check actionlint repo-check tools-test check python-version \
-        modules-present web-check web-check-static web-check-test web-check-build web-a11y web-browser e2e e2e-install dev fly \
+        modules-present packages-present web-check web-check-static web-check-test web-check-build web-a11y web-browser e2e e2e-install dev fly \
         check-announce check-lint check-tidy-check check-repo-check check-tools-test check-vet-web-bundle \
         check-web-check-static check-web-check-build check-build check-vet-integration \
         check-test check-web-check-test check-test-race
@@ -88,15 +92,15 @@ deps-up: ## Bring this checkout's integration backends up
 deps-down: ## Take this checkout's integration backends down
 	@$(BACKENDS) down --state '$(TEST_BACKENDS_STATE)'
 
-test: modules-present ## Test every module (unit cases only)
+test: modules-present packages-present ## Test every module (unit cases only)
 	@failed=; for it in $(MODULES); do \
 	  echo "==> test $$it"; \
 	  if [[ " $(GOFLAGS) " == *" -count=1 "* ]]; then \
-	    GOMAXPROCS=$(GATE_JOBS) go -C $$it test -p=$(GATE_JOBS) -parallel=$(GATE_JOBS) -timeout 30m ./... \
+	    GOMAXPROCS=$(GATE_JOBS) go -C $$it test -p=$(GATE_JOBS) -parallel=$(GATE_JOBS) -timeout 30m $(PACKAGES) \
 	      || failed="$${failed:+$$failed; }test $$it"; \
 	    continue; \
 	  fi; \
-	  if ! listing=$$(GOMAXPROCS=$(GATE_JOBS) go -C $$it list -p=$(GATE_JOBS) -f '{{.ImportPath}} {{.Dir}}' ./...); then \
+	  if ! listing=$$(GOMAXPROCS=$(GATE_JOBS) go -C $$it list -p=$(GATE_JOBS) -f '{{.ImportPath}} {{.Dir}}' $(PACKAGES)); then \
 	    failed="$${failed:+$$failed; }test $$it (go list)"; continue; \
 	  fi; \
 	  uncached_physical=; for u in $(uncached-dirs); do \
@@ -119,15 +123,15 @@ test: modules-present ## Test every module (unit cases only)
 	  fi; \
 	done; $(each-end)
 
-test-race: modules-present ## Test every module under the race detector (unit cases only)
+test-race: modules-present packages-present ## Test every module under the race detector (unit cases only)
 	@failed=; for it in $(MODULES); do \
 	  echo "==> test -race $$it"; \
 	  if [[ " $(GOFLAGS) " == *" -count=1 "* ]]; then \
-	    GOMAXPROCS=$(GATE_JOBS) go -C $$it test -race -p=$(GATE_JOBS) -parallel=$(GATE_JOBS) -timeout 60m ./... \
+	    GOMAXPROCS=$(GATE_JOBS) go -C $$it test -race -p=$(GATE_JOBS) -parallel=$(GATE_JOBS) -timeout 60m $(PACKAGES) \
 	      || failed="$${failed:+$$failed; }test -race $$it"; \
 	    continue; \
 	  fi; \
-	  if ! listing=$$(GOMAXPROCS=$(GATE_JOBS) go -C $$it list -p=$(GATE_JOBS) -f '{{.ImportPath}} {{.Dir}}' ./...); then \
+	  if ! listing=$$(GOMAXPROCS=$(GATE_JOBS) go -C $$it list -p=$(GATE_JOBS) -f '{{.ImportPath}} {{.Dir}}' $(PACKAGES)); then \
 	    failed="$${failed:+$$failed; }test -race $$it (go list)"; continue; \
 	  fi; \
 	  uncached_physical=; for u in $(uncached-dirs); do \
@@ -205,6 +209,13 @@ repo-check: python-version ## Run the gates in tools/ and the workflow lint over
 
 tools-test: python-version ## Run the test suites of the scripts in tools/
 	@GOMAXPROCS=$(GATE_JOBS) GOFLAGS="$(GOFLAGS) -p=$(GATE_JOBS)" $(PYTHON) -m unittest discover -s tools -t tools -p 'test_*.py'
+
+packages-present:
+	@if [ -z "$(strip $(PACKAGES))" ]; then \
+	  echo "no packages: PACKAGES names nothing; test and test-race would run no package." >&2; \
+	  echo "Pass module-relative package patterns (the default is ./...)." >&2; \
+	  exit 1; \
+	fi
 
 modules-present:
 	@if [ -z "$(strip $(MODULES))" ]; then \

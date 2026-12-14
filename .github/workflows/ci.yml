@@ -178,7 +178,7 @@ jobs:
           path: ${{ steps.go-cache.outputs.modcache }}
           key: go-mod-${{ runner.os }}-${{ hashFiles('go.work', '**/go.sum', '.mise.toml') }}
 
-  go-race-pkg:
+  go-race-pkg-1:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-26.04
     timeout-minutes: 120
@@ -217,9 +217,10 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.go-cache.outputs.buildcache }}
-          key: go-build-go-race-pkg-${{ runner.os }}-v1
+          key: go-build-go-race-pkg-${{ runner.os }}-v2-1
           restore-keys: |
-            go-build-go-race-pkg-${{ runner.os }}-
+            go-build-go-race-pkg-${{ runner.os }}-v2-1
+            go-build-go-race-pkg-${{ runner.os }}-v1
 
       - name: Age the restored Go build cache
         if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.build-cache-restore.outcome == 'success'
@@ -233,9 +234,9 @@ jobs:
             echo "no restored Go build cache at ${GOCACHE_DIR}; skipping age"
           fi
 
-      - name: Run the pkg race detector
+      - name: Run the pkg race detector (group 1)
         id: test-race
-        run: make test-race MODULES=./pkg
+        run: make test-race MODULES=./pkg PACKAGES='./audit/... ./authn/account/... ./authn/admin/... ./authn/authntest/... ./authn/authorize/... ./authn/emailcode/... ./authn/gate/... ./authn/guard/... ./authn/humanverify/... ./authn/impersonation/... ./authn/internal/... ./authn/invite/... ./authn/invitemail/... ./authn/mount/... ./authn/profile/... ./authn/provisioning/... ./authn/session/... ./authn/sso/... ./authn/static/... ./authn/token/... ./authn/workload/... ./authz/... ./jobs/... ./observability/...'
 
       - name: Trim the Go build cache to this run's entries
         if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.build-cache-restore.outcome == 'success'
@@ -253,14 +254,99 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           CACHE_OS: ${{ runner.os }}
-        run: python tools/prune_github_caches.py --prefix "go-build-go-race-pkg-${CACHE_OS}-" --prefix "go-race-pkg-${CACHE_OS}-"
+        run: python tools/prune_github_caches.py --prefix "go-build-go-race-pkg-${CACHE_OS}-v2-1" --prefix "go-build-go-race-pkg-${CACHE_OS}-v1" --prefix "go-race-pkg-${CACHE_OS}-"
 
-      - name: Save the pkg race build outputs
+      - name: Save the pkg race build outputs (group 1)
         if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.build-cache-restore.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.go-cache.outputs.buildcache }}
-          key: go-build-go-race-pkg-${{ runner.os }}-v1
+          key: go-build-go-race-pkg-${{ runner.os }}-v2-1
+
+  go-race-pkg-2:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the toolchain
+        uses: ./.github/actions/setup
+
+      - name: Resolve the Go cache directories
+        id: go-cache
+        run: |
+          {
+            echo "modcache=$(go env GOMODCACHE)"
+            echo "buildcache=$(go env GOCACHE)"
+            echo "started=$(date +%s)"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Restore the Go module cache
+        id: mod-cache-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-cache.outputs.modcache }}
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.work', '**/go.sum', '.mise.toml') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-
+
+      - name: Restore the Go build cache
+        id: build-cache-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-cache.outputs.buildcache }}
+          key: go-build-go-race-pkg-${{ runner.os }}-v2-2
+          restore-keys: |
+            go-build-go-race-pkg-${{ runner.os }}-v2-2
+            go-build-go-race-pkg-${{ runner.os }}-v1
+
+      - name: Age the restored Go build cache
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.build-cache-restore.outcome == 'success'
+        env:
+          STARTED: ${{ steps.go-cache.outputs.started }}
+          GOCACHE_DIR: ${{ steps.go-cache.outputs.buildcache }}
+        run: |
+          if [ -d "${GOCACHE_DIR}" ]; then
+            python tools/trim_go_cache.py --cache-dir "${GOCACHE_DIR}" --started "${STARTED}" --age
+          else
+            echo "no restored Go build cache at ${GOCACHE_DIR}; skipping age"
+          fi
+
+      - name: Run the pkg race detector (group 2)
+        id: test-race
+        run: make test-race MODULES=./pkg PACKAGES='./authn ./authn/login/... ./authn/mfa/... ./authn/sms/... ./config/... ./core/... ./db/... ./event/... ./feature/... ./http/... ./i18n/... ./internal/... ./kv/... ./log/... ./mail/... ./mcp/... ./notification/... ./objectstore/... ./ops/... ./ratelimit/... ./settings/... ./sms/... ./tenant/... ./webui/...'
+
+      - name: Trim the Go build cache to this run's entries
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.build-cache-restore.outcome == 'success'
+        env:
+          STARTED: ${{ steps.go-cache.outputs.started }}
+          GOCACHE_DIR: ${{ steps.go-cache.outputs.buildcache }}
+          GOMODCACHE_DIR: ${{ steps.go-cache.outputs.modcache }}
+        run: |
+          du -sh "${GOCACHE_DIR}" "${GOMODCACHE_DIR}"
+          python tools/trim_go_cache.py --cache-dir "${GOCACHE_DIR}" --started "${STARTED}"
+          du -sh "${GOCACHE_DIR}" "${GOMODCACHE_DIR}"
+
+      - name: Delete superseded Go build cache entries
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.build-cache-restore.outcome == 'success'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CACHE_OS: ${{ runner.os }}
+        run: python tools/prune_github_caches.py --prefix "go-build-go-race-pkg-${CACHE_OS}-v2-2"
+
+      - name: Save the pkg race build outputs (group 2)
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.build-cache-restore.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-cache.outputs.buildcache }}
+          key: go-build-go-race-pkg-${{ runner.os }}-v2-2
 
   go-race-demo:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}

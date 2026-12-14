@@ -32,8 +32,8 @@ TRIM_STEP_NAME = "Trim the Go build cache to this run's entries"
 AGE_STEP_NAME = "Age the restored Go build cache"
 TRIM_CALL = "tools/trim_go_cache.py"
 PRUNE_CALL = "tools/prune_github_caches.py"
-GO_JOBS = ("go-race-demo", "go-race-pkg", "go-test")
-WRITER_JOBS = ("go-race-demo", "go-race-pkg", "go-test")
+GO_JOBS = ("go-race-demo", "go-race-pkg-1", "go-race-pkg-2", "go-test")
+WRITER_JOBS = ("go-race-demo", "go-race-pkg-1", "go-race-pkg-2", "go-test")
 
 JOB_KEY = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
 STEP_START = re.compile(r"^      - (?:name|uses|run):")
@@ -820,10 +820,52 @@ MODULE_KEY = "go-mod-${{ runner.os }}-${{ hashFiles('go.work', '**/go.sum', '.mi
 MODULE_RESTORE_KEY = "go-mod-${{ runner.os }}-"
 MODULE_PATH = "${{ steps.go-cache.outputs.modcache }}"
 BUILD_PATH = "${{ steps.go-cache.outputs.buildcache }}"
-BUILD_JOBS = ("go-test", "go-race-pkg", "go-race-demo")
-BUILD_KEY = {job: "go-build-" + job + "-${{ runner.os }}-v1" for job in BUILD_JOBS}
-BUILD_RESTORE_KEY = {job: "go-build-" + job + "-${{ runner.os }}-" for job in BUILD_JOBS}
-BUILD_STEP_ID = {"go-test": "build-test", "go-race-pkg": "test-race", "go-race-demo": "test-race"}
+BUILD_JOBS = ("go-test", "go-race-pkg-1", "go-race-pkg-2", "go-race-demo")
+BUILD_KEY = {
+    "go-test": "go-build-go-test-${{ runner.os }}-v1",
+    "go-race-pkg-1": "go-build-go-race-pkg-${{ runner.os }}-v2-1",
+    "go-race-pkg-2": "go-build-go-race-pkg-${{ runner.os }}-v2-2",
+    "go-race-demo": "go-build-go-race-demo-${{ runner.os }}-v1",
+}
+LEGACY_RACE_PKG_KEY = "go-build-go-race-pkg-${{ runner.os }}-v1"
+LEGACY_RACE_PKG_RESTORE_KEY = "go-build-go-race-pkg-${{ runner.os }}-"
+BUILD_RESTORE_KEYS = {
+    "go-test": ["go-build-go-test-${{ runner.os }}-"],
+    "go-race-pkg-1": [
+        "go-build-go-race-pkg-${{ runner.os }}-v2-1",
+        LEGACY_RACE_PKG_KEY,
+    ],
+    "go-race-pkg-2": [
+        "go-build-go-race-pkg-${{ runner.os }}-v2-2",
+        LEGACY_RACE_PKG_KEY,
+    ],
+    "go-race-demo": ["go-build-go-race-demo-${{ runner.os }}-"],
+    "go-race-pkg": [LEGACY_RACE_PKG_RESTORE_KEY],
+}
+RESTORE_KEY_TO_BUILD = {value: job for job, value in BUILD_KEY.items()}
+RESTORE_KEY_TO_BUILD[LEGACY_RACE_PKG_KEY] = "go-race-pkg"
+BUILD_STEP_ID = {
+    "go-test": "build-test",
+    "go-race-pkg-1": "test-race",
+    "go-race-pkg-2": "test-race",
+    "go-race-demo": "test-race",
+}
+RACE_PKG_GROUP_1 = (
+    "./audit/... ./authn/account/... ./authn/admin/... ./authn/authntest/... "
+    "./authn/authorize/... ./authn/emailcode/... ./authn/gate/... "
+    "./authn/guard/... ./authn/humanverify/... ./authn/impersonation/... "
+    "./authn/internal/... ./authn/invite/... ./authn/invitemail/... "
+    "./authn/mount/... ./authn/profile/... ./authn/provisioning/... "
+    "./authn/session/... ./authn/sso/... ./authn/static/... ./authn/token/... "
+    "./authn/workload/... ./authz/... ./jobs/... ./observability/..."
+)
+RACE_PKG_GROUP_2 = (
+    "./authn ./authn/login/... ./authn/mfa/... ./authn/sms/... ./config/... "
+    "./core/... ./db/... ./event/... ./feature/... ./http/... ./i18n/... "
+    "./internal/... ./kv/... ./log/... ./mail/... ./mcp/... "
+    "./notification/... ./objectstore/... ./ops/... ./ratelimit/... "
+    "./settings/... ./sms/... ./tenant/... ./webui/..."
+)
 INTEGRATION_JOBS = (
     "integration-pkg",
     "integration-demo",
@@ -854,9 +896,15 @@ EXPECTED_PRUNES = {
         'python tools/prune_github_caches.py --prefix "go-mod-${CACHE_OS}-" '
         '--keep "${MODULE_KEY}"'
     ),
-    ("go-race-pkg", "build"): (
-        'python tools/prune_github_caches.py --prefix "go-build-go-race-pkg-${CACHE_OS}-" '
+    ("go-race-pkg-1", "build"): (
+        'python tools/prune_github_caches.py '
+        '--prefix "go-build-go-race-pkg-${CACHE_OS}-v2-1" '
+        '--prefix "go-build-go-race-pkg-${CACHE_OS}-v1" '
         '--prefix "go-race-pkg-${CACHE_OS}-"'
+    ),
+    ("go-race-pkg-2", "build"): (
+        'python tools/prune_github_caches.py '
+        '--prefix "go-build-go-race-pkg-${CACHE_OS}-v2-2"'
     ),
     ("go-race-demo", "build"): (
         'python tools/prune_github_caches.py --prefix "go-build-go-race-demo-${CACHE_OS}-" '
@@ -866,7 +914,8 @@ EXPECTED_PRUNES = {
 EXPECTED_BUILD_RESTORES = {
     ("ci.yml", "static"): ("go-test",),
     ("ci.yml", "go-test"): ("go-test",),
-    ("ci.yml", "go-race-pkg"): ("go-race-pkg",),
+    ("ci.yml", "go-race-pkg-1"): ("go-race-pkg-1",),
+    ("ci.yml", "go-race-pkg-2"): ("go-race-pkg-2",),
     ("ci.yml", "go-race-demo"): ("go-race-demo",),
     ("integration.yml", "integration-pkg"): ("go-test",),
     ("integration.yml", "integration-demo"): ("go-test",),
@@ -877,7 +926,8 @@ EXPECTED_BUILD_RESTORES = {
 EXPECTED_CI_JOBS = (
     ("static", 60),
     ("go-test", 90),
-    ("go-race-pkg", 120),
+    ("go-race-pkg-1", 120),
+    ("go-race-pkg-2", 120),
     ("go-race-demo", 150),
     ("web-static-build", 60),
     ("web-test", 60),
@@ -885,10 +935,15 @@ EXPECTED_CI_JOBS = (
 EXPECTED_GATE_COMMANDS = {
     "static": "make lint tidy-check repo-check tools-test vet-web-bundle vet-integration",
     "go-test": "make build test",
-    "go-race-pkg": "make test-race MODULES=./pkg",
+    "go-race-pkg-1": f"make test-race MODULES=./pkg PACKAGES='{RACE_PKG_GROUP_1}'",
+    "go-race-pkg-2": f"make test-race MODULES=./pkg PACKAGES='{RACE_PKG_GROUP_2}'",
     "go-race-demo": "make test-race MODULES=./starters/demo/server",
     "web-static-build": "make web-check-static web-check-build",
     "web-test": "make web-check-test",
+}
+EXPECTED_GATE_STEP_NAMES = {
+    "go-race-pkg-1": "Run the pkg race detector (group 1)",
+    "go-race-pkg-2": "Run the pkg race detector (group 2)",
 }
 
 
@@ -1132,10 +1187,8 @@ def build_restore_problems(
                 values = mapping(step, "with")
                 keys = values.get("key", [])
                 key = keys[0] if keys else ""
-                if key in BUILD_KEY.values():
-                    build_job = next(
-                        name for name, value in BUILD_KEY.items() if value == key
-                    )
+                if key in RESTORE_KEY_TO_BUILD:
+                    build_job = RESTORE_KEY_TO_BUILD[key]
                     found.setdefault(build_job, []).append((step, values))
                 elif key.startswith("go-") and not key.startswith("go-mod-"):
                     unexpected.append(key)
@@ -1170,7 +1223,7 @@ def build_restore_problems(
                         f"{label} {job}: {build_job} build restore path is "
                         f"{values.get('path')!r}, not only buildcache"
                     )
-                if values.get("restore-keys") != [BUILD_RESTORE_KEY[build_job]]:
+                if values.get("restore-keys") != BUILD_RESTORE_KEYS[build_job]:
                     problems.append(
                         f"{label} {job}: {build_job} build restore-keys are "
                         f"{values.get('restore-keys')!r}"
@@ -1311,7 +1364,8 @@ def save_problems(text: str, label: str = "ci.yml") -> list[str]:
     expected_saves = [
         ("go-test", "build"),
         ("go-test", "module"),
-        ("go-race-pkg", "build"),
+        ("go-race-pkg-1", "build"),
+        ("go-race-pkg-2", "build"),
         ("go-race-demo", "build"),
     ]
     if sorted(saves) != sorted(expected_saves):
@@ -1531,7 +1585,7 @@ def restore_only_problems(text: str, label: str) -> list[str]:
                     f"action on Go cache {key!r}"
                 )
             elif action == "restore" and is_go:
-                if key != MODULE_KEY and key not in BUILD_KEY.values():
+                if key != MODULE_KEY and key not in RESTORE_KEY_TO_BUILD:
                     problems.append(f"{label} {job}: unexpected Go restore key {key!r}")
                 if paths not in ([MODULE_PATH], [BUILD_PATH]):
                     problems.append(
@@ -1596,6 +1650,15 @@ def ci_invariant_problems(text: str, label: str = "ci.yml") -> list[str]:
             )
         if job_ifs != [JOB_IF]:
             problems.append(f"{label} {name}: job if is {job_ifs}, not {JOB_IF!r}")
+        job_continue = [
+            line.strip()
+            for line in block
+            if re.match(r"^    continue-on-error:", line)
+        ]
+        if job_continue:
+            problems.append(
+                f"{label} {name}: job sets {', '.join(job_continue)}, so its failure would not fail the run"
+            )
         gate_steps = [
             step
             for step in job_steps(text).get(name, [])
@@ -1613,6 +1676,11 @@ def ci_invariant_problems(text: str, label: str = "ci.yml") -> list[str]:
             )
         if if_value(gate):
             problems.append(f"{label} {name}: gate step has if: {if_value(gate)!r}, not none")
+        if name in EXPECTED_GATE_STEP_NAMES and step_name(gate) != EXPECTED_GATE_STEP_NAMES[name]:
+            problems.append(
+                f"{label} {name}: gate step name is {step_name(gate)!r}, "
+                f"not {EXPECTED_GATE_STEP_NAMES[name]!r}"
+            )
         if "continue-on-error" in gate:
             problems.append(f"{label} {name}: gate step can fail without failing the run")
     env = workflow_env_values(text)
@@ -1634,13 +1702,20 @@ def policy_problems(ci_text: str, integration_text: str, e2e_text: str) -> list[
     problems.extend(sha_problems(workflows))
     problems.extend(permission_problems(workflows))
     problems.extend(ci_invariant_problems(ci_text))
+    ci_go_jobs = (
+        "static",
+        "go-test",
+        "go-race-pkg-1",
+        "go-race-pkg-2",
+        "go-race-demo",
+    )
     job_map = (
-        ("ci.yml", ci_text, ("static", "go-test", "go-race-pkg", "go-race-demo")),
+        ("ci.yml", ci_text, ci_go_jobs),
         ("integration.yml", integration_text, INTEGRATION_JOBS),
         ("e2e.yml", e2e_text, ("e2e",)),
     )
     build_workflows = (
-        ("ci.yml", ci_text, ("static", "go-test", "go-race-pkg", "go-race-demo")),
+        ("ci.yml", ci_text, ci_go_jobs),
         ("integration.yml", integration_text, INTEGRATION_JOBS),
         ("e2e.yml", e2e_text, ("e2e",)),
     )
@@ -1743,6 +1818,45 @@ def mutate_first_trim_step(text: str, mutate: Callable[[str], str | None]) -> st
     return mutate_first_step(text, lambda block: step_name(block) == TRIM_STEP_NAME, mutate)
 
 
+def mutate_step_in_job(
+    text: str,
+    job: str,
+    matches: Callable[[str], bool],
+    mutate: Callable[[str], str | None],
+) -> str:
+    """Apply mutate to the first matching step in one job; None deletes it."""
+    lines = text.splitlines()
+    for name, start, end in job_sections(text):
+        if name != job:
+            continue
+        for first, stop in step_spans(lines, start, end):
+            block = "\n".join(lines[first:stop])
+            if not matches(block):
+                continue
+            replacement = mutate(block)
+            if replacement is None:
+                del lines[first:stop]
+            else:
+                lines[first:stop] = replacement.splitlines()
+            return "\n".join(lines) + "\n"
+    raise AssertionError(f"ci.yml job {job} has no matching step")
+
+
+def mutate_job(text: str, job: str, mutate: Callable[[str], str]) -> str:
+    """Apply mutate to one job's text block."""
+    lines = text.splitlines()
+    for name, start, end in job_sections(text):
+        if name != job:
+            continue
+        block = "\n".join(lines[start:end])
+        replacement = mutate(block)
+        if replacement == block:
+            raise AssertionError(f"mutation changed nothing in job {job}")
+        lines[start:end] = replacement.splitlines()
+        return "\n".join(lines) + "\n"
+    raise AssertionError(f"ci.yml has no job {job}")
+
+
 def move_started_after_restore(text: str) -> str:
     """Swap a job's resolve and restore steps, so its start time is recorded late."""
     lines = text.splitlines()
@@ -1791,6 +1905,231 @@ class WorkflowGuardTests(unittest.TestCase):
         ci_text, integration_text, e2e_text = self.workflows()
         problems = policy_problems(ci_text, integration_text, e2e_text)
         self.assertEqual([], problems, "\n".join(problems))
+
+    def test_the_split_race_pkg_jobs_keep_independent_caches(self) -> None:
+        """Checks both split jobs have independent save, restore, trim and prune wiring."""
+        ci_text, _, _ = self.workflows()
+        jobs = job_steps(ci_text)
+        lines = ci_text.splitlines()
+        for job, sibling in (
+            ("go-race-pkg-1", "go-race-pkg-2"),
+            ("go-race-pkg-2", "go-race-pkg-1"),
+        ):
+            with self.subTest(job=job):
+                steps = jobs[job]
+                saves = [step for step in steps if cache_action(step) == "save"]
+                self.assertEqual(1, len(saves), saves)
+                save = mapping(saves[0], "with")
+                self.assertEqual([BUILD_KEY[job]], save.get("key"))
+                self.assertEqual([BUILD_PATH], save.get("path"))
+                restores = [
+                    step
+                    for step in steps
+                    if cache_action(step) == "restore"
+                    and mapping(step, "with").get("path") == [BUILD_PATH]
+                ]
+                self.assertEqual(1, len(restores), restores)
+                restore = mapping(restores[0], "with")
+                self.assertEqual([BUILD_KEY[job]], restore.get("key"))
+                keys = restore.get("restore-keys", [])
+                self.assertEqual(BUILD_RESTORE_KEYS[job], keys)
+                self.assertIn(LEGACY_RACE_PKG_KEY, keys)
+                self.assertNotIn(BUILD_KEY[sibling], keys)
+                for step in steps:
+                    self.assertNotIn("github.sha", step, step_name(step))
+                prunes = [
+                    step
+                    for step in steps
+                    if PRUNE_CALL in normalized_script(step)
+                ]
+                self.assertEqual(1, len(prunes), prunes)
+                self.assertEqual(
+                    EXPECTED_PRUNES[(job, "build")], normalized_script(prunes[0])
+                )
+                trims = [step for step in steps if step_name(step) == TRIM_STEP_NAME]
+                self.assertEqual(1, len(trims), trims)
+                self.assertEqual(BUILD_SAVE_IF, if_value(trims[0]))
+                self.assertEqual(BUILD_SAVE_IF, if_value(saves[0]))
+                save_index = steps.index(saves[0])
+                self.assertEqual(BUILD_SAVE_IF, if_value(steps[save_index - 1]))
+                gates = [
+                    step
+                    for step in steps
+                    if re.search(r"(?<![\w./-])make\s+", run_script(step))
+                ]
+                self.assertEqual(1, len(gates), gates)
+                self.assertEqual(EXPECTED_GATE_STEP_NAMES[job], step_name(gates[0]))
+                self.assertEqual("", if_value(gates[0]))
+                self.assertNotIn("continue-on-error", gates[0])
+                job_block = ""
+                for name, start, end in job_sections(ci_text):
+                    if name == job:
+                        job_block = "\n".join(lines[start:end])
+                self.assertNotIn("continue-on-error", job_block)
+        self.assertTrue(
+            BUILD_KEY["go-race-pkg-1"].startswith(LEGACY_RACE_PKG_RESTORE_KEY)
+        )
+        self.assertTrue(
+            BUILD_KEY["go-race-pkg-2"].startswith(LEGACY_RACE_PKG_RESTORE_KEY)
+        )
+
+    def test_the_guard_reports_split_job_cache_breaks(self) -> None:
+        """Checks removing or corrupting one split job's cache wiring is reported."""
+        ci_text, integration_text, e2e_text = self.workflows()
+        is_build_restore = (
+            lambda block: cache_action(block) == "restore"
+            and mapping(block, "with").get("path") == [BUILD_PATH]
+        )
+        fallback_line = f"            {LEGACY_RACE_PKG_KEY}\n"
+        mutations: dict[str, tuple[str, str]] = {
+            "group1 save removed": (
+                mutate_step_in_job(
+                    ci_text, "go-race-pkg-1", lambda b: cache_action(b) == "save", lambda b: None
+                ),
+                "cache saves are",
+            ),
+            "group2 save key corrupted": (
+                mutate_step_in_job(
+                    ci_text,
+                    "go-race-pkg-2",
+                    lambda b: cache_action(b) == "save",
+                    lambda b: b.replace(
+                        BUILD_KEY["go-race-pkg-2"], BUILD_KEY["go-race-pkg-1"], 1
+                    ),
+                ),
+                "build save key",
+            ),
+            "group1 trim removed": (
+                mutate_step_in_job(
+                    ci_text,
+                    "go-race-pkg-1",
+                    lambda b: step_name(b) == TRIM_STEP_NAME,
+                    lambda b: None,
+                ),
+                "the trim step is",
+            ),
+            "group2 trim condition changed": (
+                mutate_step_in_job(
+                    ci_text,
+                    "go-race-pkg-2",
+                    lambda b: step_name(b) == TRIM_STEP_NAME,
+                    lambda b: b.replace("always() && ", "", 1),
+                ),
+                "trim step's if:",
+            ),
+            "group1 prune prefix corrupted": (
+                mutate_step_in_job(
+                    ci_text,
+                    "go-race-pkg-1",
+                    lambda b: PRUNE_CALL in normalized_script(b),
+                    lambda b: b.replace(
+                        '--prefix "go-build-go-race-pkg-${CACHE_OS}-v1"',
+                        '--prefix "go-build-go-race-pkg-${CACHE_OS}-v2-1"',
+                        1,
+                    ),
+                ),
+                "prune runs",
+            ),
+            "group2 prune prefix corrupted": (
+                mutate_step_in_job(
+                    ci_text,
+                    "go-race-pkg-2",
+                    lambda b: PRUNE_CALL in normalized_script(b),
+                    lambda b: b.replace(
+                        '--prefix "go-build-go-race-pkg-${CACHE_OS}-v2-2"',
+                        '--prefix "go-build-go-race-pkg-${CACHE_OS}-v1"',
+                        1,
+                    ),
+                ),
+                "prune runs",
+            ),
+            "group1 restore includes sibling": (
+                mutate_step_in_job(
+                    ci_text,
+                    "go-race-pkg-1",
+                    is_build_restore,
+                    lambda b: b.replace(
+                        fallback_line,
+                        f"            {BUILD_KEY['go-race-pkg-2']}\n",
+                        1,
+                    ),
+                ),
+                "build restore-keys are",
+            ),
+            "group2 restore drops fallback": (
+                mutate_step_in_job(
+                    ci_text,
+                    "go-race-pkg-2",
+                    is_build_restore,
+                    lambda b: b.replace(fallback_line, "", 1),
+                ),
+                "build restore-keys are",
+            ),
+            "group1 age removed": (
+                mutate_step_in_job(
+                    ci_text,
+                    "go-race-pkg-1",
+                    lambda b: step_name(b) == AGE_STEP_NAME,
+                    lambda b: None,
+                ),
+                "age steps",
+            ),
+            "group1 gate continue-on-error": (
+                mutate_step_in_job(
+                    ci_text,
+                    "go-race-pkg-1",
+                    lambda b: re.search(r"(?<![\w./-])make\s+", run_script(b)) is not None,
+                    lambda b: b.replace(
+                        "\n        run: make test-race",
+                        "\n        continue-on-error: true\n        run: make test-race",
+                        1,
+                    ),
+                ),
+                "gate step can fail without failing the run",
+            ),
+            "group2 gate condition": (
+                mutate_step_in_job(
+                    ci_text,
+                    "go-race-pkg-2",
+                    lambda b: re.search(r"(?<![\w./-])make\s+", run_script(b)) is not None,
+                    lambda b: b.replace(
+                        "\n        run: make test-race",
+                        "\n        if: false\n        run: make test-race",
+                        1,
+                    ),
+                ),
+                "gate step has if:",
+            ),
+            "group1 loses actions write": (
+                mutate_job(
+                    ci_text,
+                    "go-race-pkg-1",
+                    lambda b: b.replace("      actions: write\n", "", 1),
+                ),
+                "go-race-pkg-1: job permissions are",
+            ),
+            "group2 job continue-on-error": (
+                mutate_job(
+                    ci_text,
+                    "go-race-pkg-2",
+                    lambda b: b.replace(
+                        "    runs-on: ubuntu-26.04\n",
+                        "    runs-on: ubuntu-26.04\n    continue-on-error: true\n",
+                        1,
+                    ),
+                ),
+                "job sets continue-on-error",
+            ),
+        }
+        for label, (mutated_ci, fragment) in mutations.items():
+            with self.subTest(label):
+                self.assertNotEqual(ci_text, mutated_ci, f"{label}: the mutation changed nothing")
+                problems = policy_problems(mutated_ci, integration_text, e2e_text)
+                self.assertTrue(
+                    any(fragment in problem for problem in problems),
+                    f"{label}: the guard did not report {fragment!r}:\n"
+                    + "\n".join(problems),
+                )
 
     def test_the_guard_reports_each_way_the_policy_can_break(self) -> None:
         """Checks the guard flags each broken wiring, from a missing step to an altered key."""

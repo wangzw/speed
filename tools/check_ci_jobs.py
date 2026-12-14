@@ -7,6 +7,7 @@ import argparse
 import os
 import posixpath
 import re
+import shlex
 import sys
 
 MAKEFILE = "Makefile"
@@ -26,7 +27,32 @@ MAKE_CALL_RE = re.compile(r"\$\(MAKE\)\s+(.*)")
 # that are not target names, which the target filter drops.
 MAKE_COMMAND_RE = re.compile(r"(?<![\w./-])make\s+([^\n]+)")
 
-MODULES_RE = re.compile(r"""MODULES=(?:"([^"]*)"|'([^']*)'|(\S*))""")
+
+def shell_words(rest: str) -> list[str]:
+    """Return a make command's shell words, keeping each quoted value whole."""
+    try:
+        return shlex.split(rest)
+    except ValueError:
+        return rest.split()
+
+
+def assignments(rest: str, name: str) -> tuple[bool, list[str]]:
+    """Return whether the command assigns name and its whitespace-split values."""
+    present = False
+    values: list[str] = []
+    prefix = name + "="
+    for token in shell_words(rest):
+        if token.startswith(prefix):
+            present = True
+            values.extend(token[len(prefix) :].split())
+    return present, values
+
+
+def unquote_scalar(value: str) -> str:
+    """Remove one pair of matching outer YAML quotes from a scalar."""
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+        return value[1:-1]
+    return value
 
 
 def makefile_rules(text: str) -> tuple[dict[str, list[str]], dict[str, str]]:
@@ -62,7 +88,7 @@ def makefile_rules(text: str) -> tuple[dict[str, list[str]], dict[str, str]]:
 def call_targets(rest: str) -> list[str]:
     """The target words of a make command, after its flags and assignments."""
     targets: list[str] = []
-    for token in rest.split():
+    for token in shell_words(rest):
         token = token.strip("\"'")
         if token.startswith("-") or "$" in token or "=" in token:
             continue
@@ -121,7 +147,7 @@ def workflow_jobs(text: str) -> dict[str, list[tuple[int, str]]]:
                 following += 1
             jobs[current].append((index + 2, "\n".join(body)))
         elif value and not value.startswith("#"):
-            jobs[current].append((index + 1, value.strip("\"'")))
+            jobs[current].append((index + 1, unquote_scalar(value)))
     return jobs
 
 
@@ -227,7 +253,7 @@ def step_key(
             step["scripts"].append((index + 2, "\n".join(body)))
             return following
         if value and not value.startswith("#"):
-            step["scripts"].append((index + 1, value.strip("\"'")))
+            step["scripts"].append((index + 1, unquote_scalar(value)))
         return index + 1
     step[key] = value.strip("\"'")
     return index + 1
@@ -413,13 +439,16 @@ def gate_step_findings(workflow: str, gate_legs: set[str]) -> int:
     return findings
 
 
-def invocations(jobs: dict[str, list[tuple[int, str]]]) -> list[tuple[str, str | None, list[str] | None, int]]:
-    """Return (job, target, modules, line) for every make target ci.yml names.
+def invocations(
+    jobs: dict[str, list[tuple[int, str]]],
+) -> list[tuple[str, str | None, list[str] | None, list[str] | None, int]]:
+    """Return (job, target, modules, packages, line) for every make target ci.yml names.
 
-    `modules` is None when the command carries no `MODULES=`; a present but
-    empty assignment covers nothing and is a finding.
+    `modules` and `packages` are None when the command carries no such
+    assignment; a present but empty assignment records an empty list and is a
+    finding.
     """
-    found: list[tuple[str, str | None, list[str] | None, int]] = []
+    found: list[tuple[str, str | None, list[str] | None, list[str] | None, int]] = []
     for job, scripts in jobs.items():
         for first, script in scripts:
             for offset, line in enumerate(script.splitlines()):
@@ -427,14 +456,12 @@ def invocations(jobs: dict[str, list[tuple[int, str]]]) -> list[tuple[str, str |
                     continue
                 for command in MAKE_COMMAND_RE.finditer(line):
                     rest = command.group(1)
-                    modules: list[str] | None = None
-                    if MODULES_RE.search(rest):
-                        modules = []
-                        for match in MODULES_RE.finditer(rest):
-                            value = next(group for group in match.groups() if group is not None)
-                            modules.extend(word for word in value.split() if word)
+                    modules_present, modules_values = assignments(rest, "MODULES")
+                    modules = modules_values if modules_present else None
+                    packages_present, packages_values = assignments(rest, "PACKAGES")
+                    packages = packages_values if packages_present else None
                     for target in call_targets(rest):
-                        found.append((job, target, modules, first + offset))
+                        found.append((job, target, modules, packages, first + offset))
     return found
 
 
@@ -471,6 +498,213 @@ def go_work_modules(text: str) -> list[str]:
 def normalise(path: str) -> str:
     """A module path in the form both go.work and a MODULES= value write."""
     return posixpath.normpath(path.strip().strip("\"'"))
+
+
+def parse_package_pattern(pattern: str) -> tuple[str, str] | None:
+    """Return a package pattern's kind and directory, or None when it is invalid.
+
+    A valid pattern is `./...` for the whole module, `./dir` for one package
+    directory or `./dir/...` for that directory and its subdirectories.
+    """
+    if not pattern or pattern != pattern.strip() or any(char.isspace() for char in pattern):
+        return None
+    if pattern == "./...":
+        return ("all", ".")
+    if not pattern.startswith("./"):
+        return None
+    remainder = pattern[2:]
+    if not remainder or remainder.startswith("/") or remainder.endswith("/"):
+        return None
+    parts = remainder.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return None
+    subtree = False
+    if parts[-1] == "...":
+        subtree = True
+        parts = parts[:-1]
+        if not parts:
+            return None
+    for part in parts:
+        if "..." in part or any(char in part for char in "*?[]\\"):
+            return None
+    directory = "/".join(parts)
+    return ("subtree" if subtree else "exact", directory)
+
+
+def expand_package_pattern(kind: str, directory: str, packages: set[str]) -> set[str]:
+    """Return the packages one parsed pattern selects from a module's packages."""
+    if kind == "all":
+        return set(packages)
+    if kind == "exact":
+        return {directory} if directory in packages else set()
+    selected = {directory} if directory in packages else set()
+    prefix = directory + "/"
+    selected.update(name for name in packages if name.startswith(prefix))
+    return selected
+
+
+def module_packages(root: str, module: str) -> set[str]:
+    """Return a module's package directories using go list ./... path discovery.
+
+    This walks the source tree offline rather than invoking go: it skips hidden,
+    underscore, testdata and vendor directories and symlinks, and counts a
+    directory as a package when it holds a non-hidden, non-underscore .go file.
+    Build constraints are not evaluated, so a directory holding only tagged Go
+    files is still conservatively required to be covered. The module root is
+    ".", and an absent module directory has no packages.
+    """
+    base = os.path.normpath(os.path.join(root, module))
+    if not os.path.isdir(base) or os.path.islink(base):
+        return set()
+    packages: set[str] = set()
+    for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
+        dirnames[:] = sorted(
+            name
+            for name in dirnames
+            if name not in ("testdata", "vendor")
+            and not name.startswith((".", "_"))
+            and not os.path.islink(os.path.join(dirpath, name))
+        )
+        if any(
+            name.endswith(".go")
+            and not name.startswith((".", "_"))
+            and not os.path.islink(os.path.join(dirpath, name))
+            and os.path.isfile(os.path.join(dirpath, name))
+            for name in filenames
+        ):
+            relative = os.path.relpath(dirpath, base).replace(os.sep, "/")
+            packages.add("." if relative == "." else relative)
+    return packages
+
+
+def package_partition_findings(
+    workflow: str,
+    check_legs: set[str],
+    calls: list[tuple[str, str | None, list[str] | None, list[str] | None, int]],
+    roster: set[str],
+    packages_of_module: dict[str, set[str]],
+    full: set[str],
+    uncovered_by_leg: dict[str, set[str]],
+) -> int:
+    """Print findings for missing, duplicated, invalid or overlapping package selections."""
+    findings = 0
+    for leg in sorted(check_legs):
+        if leg in full:
+            uncovered: set[str] = set()
+        elif leg in uncovered_by_leg:
+            uncovered = uncovered_by_leg[leg]
+        else:
+            uncovered = set(roster)
+        leg_invocations = [
+            (job, modules, packages, line)
+            for job, target, modules, packages, line in calls
+            if target == leg
+        ]
+        module_covering_jobs: dict[str, set[str]] = {
+            module: set() for module in roster
+        }
+        selections: dict[tuple[str, str], dict[str, int]] = {}
+        for job, modules, packages, line in leg_invocations:
+            if modules is None:
+                covered_modules = set(roster) if packages is None else set()
+            else:
+                covered_modules = {
+                    normalise(module)
+                    for module in modules
+                    if normalise(module) in roster
+                }
+            for module in covered_modules:
+                module_covering_jobs[module].add(job)
+            if packages is None:
+                for module in covered_modules:
+                    for package in packages_of_module[module]:
+                        counts = selections.setdefault((module, package), {})
+                        counts[job] = counts.get(job, 0) + 1
+                continue
+            if not packages:
+                findings += 1
+                print(
+                    f"ci-jobs: {workflow}:{line}: job {job} runs `{leg}` with "
+                    "PACKAGES= naming no package"
+                )
+            if modules is None:
+                findings += 1
+                print(
+                    f"ci-jobs: {workflow}:{line}: job {job} runs `{leg}` with "
+                    "PACKAGES= but no MODULES= naming its module"
+                )
+                continue
+            if len(modules) != 1:
+                findings += 1
+                print(
+                    f"ci-jobs: {workflow}:{line}: job {job} runs `{leg}` with "
+                    f"PACKAGES= but MODULES= names {len(modules)} modules, not one"
+                )
+                continue
+            module = normalise(modules[0])
+            if module not in roster:
+                continue
+            if not packages:
+                continue
+            module_packages_set = packages_of_module[module]
+            for pattern in packages:
+                parsed = parse_package_pattern(pattern)
+                if parsed is None:
+                    findings += 1
+                    print(
+                        f"ci-jobs: {workflow}:{line}: job {job} runs `{leg}` with "
+                        f"package pattern {pattern!r}, which is not a module-relative "
+                        "./dir or ./dir/... pattern"
+                    )
+                    continue
+                selected = expand_package_pattern(
+                    parsed[0], parsed[1], module_packages_set
+                )
+                if not selected:
+                    findings += 1
+                    print(
+                        f"ci-jobs: {workflow}:{line}: job {job} runs `{leg}` with "
+                        f"package pattern {pattern!r}, which matches no package in "
+                        f"module {module}"
+                    )
+                    continue
+                for package in selected:
+                    counts = selections.setdefault((module, package), {})
+                    counts[job] = counts.get(job, 0) + 1
+        for module in sorted(roster):
+            for package in sorted(packages_of_module[module]):
+                counts = selections.get((module, package), {})
+                for job in sorted(name for name, count in counts.items() if count > 1):
+                    findings += 1
+                    print(
+                        f"ci-jobs: {workflow}: job {job} runs `{leg}` over go.work "
+                        f"module {module}; package directory {package} is selected "
+                        "more than once by its PACKAGES= patterns (overlap)"
+                    )
+                jobs_selecting = sorted(name for name, count in counts.items() if count > 0)
+                if len(jobs_selecting) > 1:
+                    findings += 1
+                    print(
+                        f"ci-jobs: {workflow}: job {', '.join(jobs_selecting)} runs "
+                        f"`{leg}` over go.work module {module}; package directory "
+                        f"{package} is covered by more than one job (overlap)"
+                    )
+        for module in sorted(roster):
+            if module in uncovered:
+                continue
+            covering = sorted(module_covering_jobs.get(module, set()))
+            if not covering:
+                covering = sorted({job for job, _, _, _ in leg_invocations})
+            for package in sorted(packages_of_module[module]):
+                if (module, package) in selections:
+                    continue
+                findings += 1
+                print(
+                    f"ci-jobs: {workflow}: job {', '.join(covering)} runs `{leg}` on "
+                    f"part of go.work module {module}; package directory {package} "
+                    "is covered by no job"
+                )
+    return findings
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -526,8 +760,8 @@ def main(argv: list[str] | None = None) -> int:
         for leg in legs:
             leg_of.setdefault(leg, []).append(name)
     check_legs = set(leg_of)
-    ci_legs = {target for _, target, _, _ in calls}
-    gate_jobs = {job for job, target, _, _ in calls if target in check_legs}
+    ci_legs = {target for _, target, _, _, _ in calls}
+    gate_jobs = {job for job, target, _, _, _ in calls if target in check_legs}
 
     findings = 0
     findings += gate_env_findings(workflow_text)
@@ -540,7 +774,7 @@ def main(argv: list[str] | None = None) -> int:
             f"{', '.join(sorted(leg_of[leg]))}"
         )
     for leg in sorted(ci_legs - check_legs):
-        jobs_named = sorted({job for job, target, _, _ in calls if target == leg})
+        jobs_named = sorted({job for job, target, _, _, _ in calls if target == leg})
         findings += 1
         print(
             f"ci-jobs: {WORKFLOW}: job {', '.join(jobs_named)} runs `{leg}`, "
@@ -556,13 +790,14 @@ def main(argv: list[str] | None = None) -> int:
 
     narrowed: dict[str, list[tuple[str, list[str], int]]] = {}
     full: set[str] = set()
-    for job, target, modules, line in calls:
+    for job, target, modules, packages, line in calls:
         if target not in check_legs:
             continue
         if modules is None:
             full.add(target)
             continue
         narrowed.setdefault(target, []).append((job, modules, line))
+    uncovered_by_leg: dict[str, set[str]] = {}
     for leg in sorted(narrowed):
         if leg in full:
             continue
@@ -576,7 +811,9 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 continue
             covered.update(normalise(module) for module in modules)
-        for module in sorted(roster_set - covered):
+        missing_modules = roster_set - covered
+        uncovered_by_leg[leg] = missing_modules
+        for module in sorted(missing_modules):
             findings += 1
             print(
                 f"ci-jobs: {WORKFLOW}: job {', '.join(sorted({job for job, _, _ in narrowed[leg]}))} "
@@ -588,6 +825,19 @@ def main(argv: list[str] | None = None) -> int:
                 f"ci-jobs: {WORKFLOW}: job {', '.join(sorted({job for job, _, _ in narrowed[leg]}))} "
                 f"runs `{leg}` with MODULES={module}, which go.work does not list"
             )
+
+    packages_of_module = {
+        module: module_packages(root, module) for module in roster_set
+    }
+    findings += package_partition_findings(
+        WORKFLOW,
+        check_legs,
+        calls,
+        roster_set,
+        packages_of_module,
+        full,
+        uncovered_by_leg,
+    )
 
     if findings:
         print(
