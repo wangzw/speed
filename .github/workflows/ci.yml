@@ -436,6 +436,9 @@ jobs:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -457,8 +460,58 @@ jobs:
           restore-keys: |
             pnpm-${{ runner.os }}-
 
+      - name: Restore the ESLint cache
+        id: eslint-cache-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/eslint/
+          key: web-eslint-${{ runner.os }}-${{ hashFiles('web/pnpm-lock.yaml', 'web/pnpm-workspace.yaml', 'web/package.json', 'web/packages/*/package.json', 'web/test-utils/package.json', 'starters/demo/web/package.json', 'web/eslint.config.mjs', 'starters/demo/web/eslint.config.mjs', 'web/eslint-rules/**', 'web/scripts/eslint-cache-version.mjs', '.mise.toml') }}
+
+      - name: Restore the typecheck cache
+        id: typecheck-cache-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            web/packages/*/tsconfig*.tsbuildinfo
+            web/test-utils/tsconfig.tsbuildinfo
+            starters/demo/web/tsconfig.tsbuildinfo
+          key: web-typecheck-${{ runner.os }}-${{ hashFiles('web/pnpm-lock.yaml', 'web/pnpm-workspace.yaml', 'web/package.json', 'web/packages/*/package.json', 'web/test-utils/package.json', 'starters/demo/web/package.json', 'web/tsconfig.base.json', 'web/packages/*/tsconfig*.json', 'web/test-utils/tsconfig.json', 'starters/demo/web/tsconfig.json', 'web/scripts/typecheck-each.mjs', '.mise.toml') }}
+
       - name: Run the frontend static checks and build
+        env:
+          WEB_CACHE: "on"
         run: make web-check-static web-check-build
+
+      - name: Delete the superseded ESLint cache entries
+        if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.eslint-cache-restore.outcome == 'success'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CACHE_OS: ${{ runner.os }}
+        run: python tools/prune_github_caches.py --prefix "web-eslint-${CACHE_OS}-"
+
+      - name: Save the ESLint cache
+        if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.eslint-cache-restore.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/eslint/
+          key: web-eslint-${{ runner.os }}-${{ hashFiles('web/pnpm-lock.yaml', 'web/pnpm-workspace.yaml', 'web/package.json', 'web/packages/*/package.json', 'web/test-utils/package.json', 'starters/demo/web/package.json', 'web/eslint.config.mjs', 'starters/demo/web/eslint.config.mjs', 'web/eslint-rules/**', 'web/scripts/eslint-cache-version.mjs', '.mise.toml') }}
+
+      - name: Delete the superseded typecheck cache entries
+        if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.typecheck-cache-restore.outcome == 'success'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CACHE_OS: ${{ runner.os }}
+        run: python tools/prune_github_caches.py --prefix "web-typecheck-${CACHE_OS}-"
+
+      - name: Save the typecheck cache
+        if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.typecheck-cache-restore.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            web/packages/*/tsconfig*.tsbuildinfo
+            web/test-utils/tsconfig.tsbuildinfo
+            starters/demo/web/tsconfig.tsbuildinfo
+          key: web-typecheck-${{ runner.os }}-${{ hashFiles('web/pnpm-lock.yaml', 'web/pnpm-workspace.yaml', 'web/package.json', 'web/packages/*/package.json', 'web/test-utils/package.json', 'starters/demo/web/package.json', 'web/tsconfig.base.json', 'web/packages/*/tsconfig*.json', 'web/test-utils/tsconfig.json', 'starters/demo/web/tsconfig.json', 'web/scripts/typecheck-each.mjs', '.mise.toml') }}
 
   web-test:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
