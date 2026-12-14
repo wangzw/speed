@@ -50,7 +50,7 @@ http 是入口[模块](../../../glossary.md)，位于依赖图上层：它不认
 
 ## 外部接口契约
 
-本模块交付登记接口 `Router` 与进程内分派 `Dispatcher`，定义一种资源类型供其他模块声明，另有写出错误响应的入口、排空信号与接入记录供 handler 与各层取用，另有一个供其他模块实现的可选接口 `ErrorResponder`。本模块自己写出的拒绝从它自己声明的消息目录渲染文本，并把 `i18n.Localizer` 与 `i18n.Resolver` 作为可选依赖取用（见错误响应一节）。
+本模块交付登记接口 `Router` 与进程内分派 `Dispatcher`，定义一种资源类型供其他模块声明，另有写出错误响应的入口、排空信号、接入记录，以及 SSE 写出者与写时限供 handler 与各层取用，另有一个供其他模块实现的可选接口 `ErrorResponder`。本模块自己写出的拒绝从它自己声明的消息目录渲染文本，并把 `i18n.Localizer` 与 `i18n.Resolver` 作为可选依赖取用（见错误响应一节）。
 
 **交付的功能**。功能标识的元素类型必须是接口，取用写作 `core.Resolve[http.Router](reg)`：
 
@@ -236,6 +236,8 @@ func ExportTool(t Tool) OperationOption
 
 **应答是封闭集，动态部分运行期核对。** 状态必须已声明；媒体类型必须与该状态的声明一致（声明 `*/*` 表示由 handler 在该状态内选择）；动态响应头的名字必须已声明；JSON 应答的 body 类型必须等于声明的结构；未声明或类型不符按内部错误答 500，不写出未声明的应答。这类拒绝在构建 handler 时也会对明显无法描述的声明生效：空媒体类型的 body、无结构的 JSON body、204/304 带 body、简单形态的多个 2xx。
 
+**SSE 写出者可以设定写时限。** `NewSSEWriter` 在 `io.Writer` 与 `net/http.Flusher` 之上构造 `SSEWriter`，`Send` 写出一条事件并刷新；`SSEWriter.SetWriteDeadline(deadline time.Time) error` 经 `net/http.ResponseController` 设定底层响应写出者的写时限：过去的时刻打断阻塞中的写或刷新，使 `Send` 返回错误；零值清除写时限，包括监听配置的写时限，该请求余下的写因而不再受配置的写时限约束；底层响应写出者不支持写时限时，该方法返回匹配 `net/http.ErrNotSupported` 的错误。`NewSSEWriter` 与 `SSEReply` 的签名不变。底层响应写出者链路提供 `FlushError() error` 时，`Send` 经 `net/http.ResponseController` 报告刷新错误，否则仍调用 `http.Flusher.Flush`。handler 为单条事件设定时限后，须在 `Send` 返回后调用 `SetWriteDeadline(time.Time{})` 以零值清除该时限；为排空打断而设定的过去时刻使流以 `Send` 的错误结束，入口模块随后放弃连接，该时限不必清除。SSE 回调在另一个协程观察 `Draining(ctx)`，信号关闭时设定过去的时限，从而结束阻塞的 `Send`（[ADR-http-request-response-kinds](../../../adr/adr-http-request-response-kinds.md)）；该协程须在回调返回时退出（经回调结束时关闭的局部通道或 `ctx.Done()`），且回调返回后不得再调用 `SetWriteDeadline`，否则观察协程在回调返回后仍然存留，会与底层响应写出者随后的复用竞争。
+
 **错误应答由公共集加覆盖声明。** 模块把一组 `Response` 作为公共失败集，`Failures(common, specific...)` 按状态合并：operation 同名状态的应答覆盖公共应答，任一侧独有的状态被加入。`Fault` 承载状态、问题类型、标题与详情，handler 可以返回它，也可以 `panic` 它；入口模块只写出该 operation 声明过的状态，未声明的一律 500。恢复层把携带 Problem 的 panic 只在该状态已声明时当作拒绝写出，其余 panic 仍按缺陷处理。`Response` 携带可选的问题类型（`ProblemResponseOf` 声明它）：入口模块在 handler 运行之前以某个状态拒绝请求（请求体绑定失败）时，写出该状态声明的问题类型，一个能力的绑定拒绝与它的 handler 拒绝因而使用同一套问题代码。**错误体结构是一份声明**（`ErrorShape`）：默认是 RFC 9457（[REF-rfc9457](../../../references.md)）问题文档；宿主交付自定义 `ErrorResponder` 时，用同一个结构声明它的错误应答，片段因此描述真正会写出的内容（[ADR-http-failure-responses](../../../adr/adr-http-failure-responses.md)）。
 
 `pkg/internal/openapigen` 从同一份声明生成片段，桥接 `swaggest/openapi-go`（[REF-swaggest-openapi-go](../../../references.md)）做 JSON Schema（[REF-json-schema](../../../references.md)）反射与 OpenAPI 3.1 组装；`pkg/http/openapigen` 是它的转出口，给位于 `pkg` 树之外、Go internal 规则够不到的宿主模块（如 `starters/`）使用同一个生成器；片段因此是构建产物，生成结果与提交的片段不一致即生成测试失败；每个声明 API 的模块都从自己的 operation 声明生成片段，没有手写的片段。`Spec` 给片段的文档与 API 根，`Operations` 给文档的内容；两者都在 `Resources` 里静态声明，都不参与路由（[ADR-http-openapi-generation](../../../adr/adr-http-openapi-generation.md)）。**片段的时刻一律是带 `Z` 的 UTC ISO 8601 时间串**，契约声明为 `type: string, format: date-time`；没有值的时刻写 `null`，可空字段由生成器显式标记可空（[ADR-api-time-format](../../../adr/adr-api-time-format.md)）；接口字段一律用下划线命名（[ADR-api-field-naming](../../../adr/adr-api-field-naming.md)）。
@@ -343,6 +345,8 @@ func Draining(ctx context.Context) <-chan struct{}
 ```
 
 **排空不取消在途请求的 context**：普通请求要能对着一个完整的系统走完，取消它的 context 会让它中途失败。只看自己 context 的长连接 handler 因而得不到任何通知，一直跑到排空时限把它切断，停机随之报排空超时；这个信号与请求的 context 分开，正是为此。它由端点的服务器放进每个请求的上下文，不经登记接口，也不占链上的位置。**不是派生自请求上下文的 context 取不到它**，返回 `nil`，一个永远不会就绪的通道。
+
+**排空信号只通知，不打断阻塞的写出。** 慢客户端让 `Send` 阻塞时，SSE 回调在另一个协程收到 `Draining(ctx)` 后设定过去的写时限，阻塞的 `Send` 返回错误，回调以该错误结束，排空因而能在排空时限内走完（见外部接口契约中的 SSE 写出者与写时限）。
 
 **进程内分派**。一个模块要让进程内构造的请求得到与经套接字到达的请求相同的处理时，经这个功能把它交给一个端点所在的监听；MCP 模块以它重放工具调用（[ADR-mcp-tools-from-operations](../../../adr/adr-mcp-tools-from-operations.md)）。取用写作 `core.Resolve[http.Dispatcher](reg)`：
 
@@ -785,6 +789,7 @@ stateDiagram-v2
 
 - **接受循环异常退出**：记入日志，该端此后不再接受请求，`Accepting` 随之返回 `false`。绑定已在 `Serve` 的同步部分成功，此后的退出不再有终止启动这条路；`Run` 此刻阻塞等待宿主取消，本模块没有唤醒它的途径（[ADR-lifecycle-stages](../../../adr/adr-lifecycle-stages.md)）。本模块不判定这是否构成不健康，那归读取 `Accepting` 的一方。**接受的代价**：进程活着但该端不再接受请求，察觉它要靠有人去读这个状态，而不是靠进程退出。
 - **排空时限到期**：仍在途的请求被切断，失败在 `Stop` 阶段以 `ErrDrainTimeout` 报出。
+- **SSE 写时限到期**：阻塞的 `Send` 因写时限到期返回错误；回调返回该错误时，入口模块按流式应答失败处理，记录错误并放弃连接。`SSEWriter.SetWriteDeadline` 在底层响应写出者不支持写时限时返回匹配 `net/http.ErrNotSupported` 的错误。
 - **进程内分派被拒**：目标监听不处于监听中时 `Dispatch` 返回 `ErrNotAccepting`，端名未声明时返回 `ErrUnknownEndpoint`，两者都不写应答，由调用方决定怎样答它自己的调用者。
 - **错误响应的写出**：响应已经开始流出去时，`Fail` 不写入，只中止其后的 handler，已提交的状态码与响应体不被改写。
 - **各登记层与 handler 的 panic**：兜底层接住它并记一行日志，该请求随后结束，同一进程的其余连接照常服务。响应那一侧分两档：handler 尚未写出任何输出时，经错误响应的接口写出一次 500；头部已经提交之后再 panic 时状态码无法改写，该请求以已提交的形态结束，日志照写。**观测阶段自身的 panic 不由它应答**：那一次越过兜底层抵达 `net/http`，连接被关闭，调用方拿到连接中断。
@@ -846,6 +851,7 @@ gin 的 `*gin.Context` 只在它所属那次请求的处理期间有效：handle
 | 路径作用域与 API 根 | 已实现 | `pkg/http/scope.go` `Scope`、`Scope.Valid`；`pkg/http/surface.go` `Spec.Scope`、`Spec.APIRoot`、`Spec.ResolvePath`；`pkg/http/spec.go` `validateSpecRoot`、`validateDocumentPaths` |
 | operation 声明资源与 OpenAPI 片段生成 | 已实现 | `pkg/http/operation.go` `Operations`、`Operation`、`ProblemDocument`；`pkg/internal/openapigen` `Generate`；`pkg/http/openapigen` `Generate`（给宿主模块的转出口） |
 | 排空信号 | 已实现 | `pkg/http/draining.go` `Draining`、`pkg/http/listener.go` `(*listener).start`、`(*listener).stop` |
+| SSE 写时限 | 已实现 | `pkg/http/reply.go` `(*SSEWriter).SetWriteDeadline`、`(*SSEWriter).Send` |
 | 进程内分派 `Dispatcher`、`ErrNotAccepting` 与分派请求的在途计数 | 已实现 | `pkg/http/dispatcher.go` `Dispatcher`、`(*router).Dispatch`，`pkg/http/errors.go` `ErrNotAccepting`，`pkg/http/listener.go` `(*listener).dispatch`、`inFlight`，`pkg/http/module.go` `Module` |
 | 接入记录 `Entry`、`EntryOf`，访问记录里派生请求的接入端点 | 已实现 | `pkg/http/entry.go` `Entry`、`EntryOf`，`pkg/http/dispatch.go` `(*dispatch).handler`，`pkg/http/accesslog.go` `accessLog` |
 | 工具导出的声明选项 `ExportTool` 与片段里的 `x-speed-mcp` | 已实现 | `pkg/http/tool.go` `Tool`、`ExportTool`、`ToolExtensionKey`、`ToolExtension`、`Tool.Extension`，`pkg/http/operation.go` `resolveOptions`；`pkg/internal/openapigen` `applyTools` |

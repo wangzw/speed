@@ -1,6 +1,8 @@
 package http
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -8,8 +10,11 @@ import (
 	"net"
 	nethttp "net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/gin-gonic/gin"
 
 	"github.com/vislake/speed/pkg/core/coretest"
 )
@@ -281,6 +286,143 @@ func TestAStuckDispatchRunsOutTheDrainTimeout(t *testing.T) {
 	gate.letGo()
 	if err := <-served; err != nil {
 		t.Errorf("the admitted dispatch returned %v", err)
+	}
+}
+
+type blockedWriteObserver struct {
+	gin.ResponseWriter
+
+	mu          sync.Mutex
+	threshold   time.Duration
+	writeSeq    uint64
+	activeWrite uint64
+	blocked     chan struct{}
+	blockedOnce sync.Once
+}
+
+func newBlockedWriteObserver(threshold time.Duration) *blockedWriteObserver {
+	return &blockedWriteObserver{
+		threshold: threshold,
+		blocked:   make(chan struct{}),
+	}
+}
+
+func (w *blockedWriteObserver) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	w.writeSeq++
+	seq := w.writeSeq
+	w.activeWrite = seq
+	w.mu.Unlock()
+	slow := time.AfterFunc(w.threshold, func() {
+		w.mu.Lock()
+		blocked := w.activeWrite == seq
+		w.mu.Unlock()
+		if blocked {
+			w.blockedOnce.Do(func() { close(w.blocked) })
+		}
+	})
+	n, err := w.ResponseWriter.Write(p)
+	w.mu.Lock()
+	if w.activeWrite == seq {
+		w.activeWrite = 0
+	}
+	w.mu.Unlock()
+	slow.Stop()
+	return n, err
+}
+
+func (w *blockedWriteObserver) WriteString(s string) (int, error) {
+	return w.Write([]byte(s))
+}
+
+func (w *blockedWriteObserver) Unwrap() nethttp.ResponseWriter {
+	return w.ResponseWriter
+}
+
+// TestDrainingSSEStreamEndsWhenTheCallbackSetsAPastWriteDeadline checks that a draining SSE
+// callback stops a Send blocked on a slow client by setting a past write deadline, so Stop
+// finishes within the drain timeout instead of reporting ErrDrainTimeout.
+func TestDrainingSSEStreamEndsWhenTheCallbackSetsAPastWriteDeadline(t *testing.T) {
+	payload := bytes.Repeat([]byte("x"), 256*1024)
+	observer := newBlockedWriteObserver(coretest.Scale(100 * time.Millisecond))
+
+	operation := NewReplyOperation[struct{}]("the.module.drain", nethttp.MethodGet, "/events", "", "", nil,
+		[]Response{{Status: nethttp.StatusOK, Description: "The events", Body: &Body{MediaType: "text/event-stream"}}})
+	handler := operation.Handle(func(ctx context.Context, _ struct{}, _ *Meta) (Reply, error) {
+		return SSEReply(nethttp.StatusOK, func(events *SSEWriter) error {
+			done := make(chan struct{})
+			defer close(done)
+			go func() {
+				select {
+				case <-Draining(ctx):
+					_ = events.SetWriteDeadline(time.Now().Add(-time.Second))
+				case <-done:
+				}
+			}()
+			for {
+				if err := events.Send("tick", payload); err != nil {
+					return err
+				}
+			}
+		}), nil
+	})
+
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	engine.Use(func(c *gin.Context) {
+		observer.ResponseWriter = c.Writer
+		c.Writer = observer
+		c.Next()
+	})
+	engine.Handle(nethttp.MethodGet, "/events", handler)
+
+	logger, _ := newRecordingLogger()
+	s := testListener("public")
+	s.drainTimeout = coretest.Scale(2 * time.Second)
+	l, addr := startTestEndpoint(t, s, engine, logger)
+
+	conn, err := net.DialTimeout("tcp", addr, waitDeadline())
+	if err != nil {
+		t.Fatalf("dialling the endpoint: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if _, err := fmt.Fprintf(conn, "GET /events HTTP/1.1\r\nHost: %s\r\n\r\n", addr); err != nil {
+		t.Fatalf("writing the request: %v", err)
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(waitDeadline())); err != nil {
+		t.Fatalf("setting the client read deadline: %v", err)
+	}
+	reader := bufio.NewReader(conn)
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("reading the response headers: %v", err)
+		}
+		if line == "\r\n" {
+			break
+		}
+	}
+	// The client stops reading here, so the large events fill the socket buffers and block Send.
+	if err := conn.SetReadDeadline(time.Time{}); err != nil {
+		t.Fatalf("clearing the client read deadline: %v", err)
+	}
+	waitFor(t, observer.blocked, "an event write to block")
+
+	if err := l.stop(context.Background()); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- l.close(context.Background()) }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			if errors.Is(err, ErrDrainTimeout) {
+				t.Fatalf("the drain ran out its timeout while an SSE Send was blocked: %v", err)
+			}
+			t.Fatalf("the SSE listener's drain returned %v, want nil", err)
+		}
+	case <-time.After(waitDeadline()):
+		t.Fatal("the drain of the SSE listener did not end within the test wait")
 	}
 }
 

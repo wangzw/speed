@@ -165,6 +165,7 @@ var exportedSurface = []string{
 	"method Router.Endpoint",
 	"method Router.Endpoints",
 	"method SSEWriter.Send",
+	"method SSEWriter.SetWriteDeadline",
 	"method Access.Valid",
 	"method Scope.Valid",
 	"method Tool.Extension",

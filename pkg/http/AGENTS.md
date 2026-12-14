@@ -142,8 +142,24 @@ Content-Length (-1 when unknown), taken when the handler is called. A `Reply` is
 method. `NewSSEWriter` builds the event writer over an `io.Writer` and an
 `http.Flusher`; `SSEWriter.Send` writes one server-sent event and flushes it,
 and the reply path flushes the status and headers once before the event
-callback runs. The data is split into one `data:` field per line, with CR, LF
-and CRLF all ending a line. A reply operation implements `Declared` like the simple one; its
+callback runs. `SSEWriter.SetWriteDeadline` sets the response write deadline
+through `net/http.ResponseController`: a past deadline interrupts a blocked
+write or flush so `Send` returns an error, a zero time clears the write
+deadline, including a configured listener write timeout, for the rest of the
+request, and an underlying response writer whose chain has no write deadline
+returns an error matching `net/http.ErrNotSupported`. It may be called from
+another goroutine while `Send` is blocked in a write or flush; `NewSSEWriter`
+and `SSEReply` keep their signatures. When the underlying response writer
+chain exposes `FlushError() error`, `Send` reports flush errors through
+`net/http.ResponseController`, and otherwise flushes through the supplied
+`http.Flusher`. A handler clears a per-event deadline after `Send` by calling
+`SetWriteDeadline` with the zero time; when a past deadline interrupts a
+stream during drain, the callback returns the error and the connection is
+abandoned, so the deadline needs no clearing. The goroutine watching
+`Draining(ctx)` must exit when the callback returns, through a local done
+channel or `ctx.Done()`, and `SetWriteDeadline` must not be called after the
+callback returns, since the response writer is reused afterwards. The data is
+split into one `data:` field per line, with CR, LF and CRLF all ending a line. A reply operation implements `Declared` like the simple one; its
 descriptor's `SuccessBody` is nil, because each declared response's own
 `Structure` describes its body. A JSON answer must declare that `Structure`: the
 fragment refuses one that does not, because the entry point would accept any

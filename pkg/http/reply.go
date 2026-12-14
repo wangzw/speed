@@ -9,6 +9,7 @@ import (
 	nethttp "net/http"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -135,7 +136,10 @@ type SSEWriter struct {
 	flush  func()
 }
 
-// NewSSEWriter returns a writer that sends events to w and flushes each one to flusher.
+// NewSSEWriter returns a writer that sends events to w and flushes each one through the
+// first writer in w's Unwrap chain that provides FlushError() error, using
+// net/http.ResponseController. flusher is used only when w is not an http.ResponseWriter
+// or its chain provides no FlushError() error.
 func NewSSEWriter(writer io.Writer, flusher nethttp.Flusher) *SSEWriter {
 	writerOfEvents := &SSEWriter{writer: writer}
 	if flusher != nil {
@@ -144,8 +148,28 @@ func NewSSEWriter(writer io.Writer, flusher nethttp.Flusher) *SSEWriter {
 	return writerOfEvents
 }
 
+// SetWriteDeadline sets the write deadline of the response writer underneath w through
+// net/http.ResponseController, following its Unwrap chain. A deadline in the past interrupts
+// a pending write or flush so Send returns an error; the zero time clears the write deadline,
+// including a configured listener write timeout, for the rest of the request. It may be called
+// from another goroutine while Send is blocked in a write or flush, and must not be called
+// after the enclosing SSE callback returns. It returns an error matching
+// net/http.ErrNotSupported when w's writer is not an http.ResponseWriter or its chain does not
+// support write deadlines.
+func (w *SSEWriter) SetWriteDeadline(deadline time.Time) error {
+	response, ok := w.writer.(nethttp.ResponseWriter)
+	if !ok {
+		return fmt.Errorf("http: the SSE event writer %T is not an http.ResponseWriter: %w",
+			w.writer, nethttp.ErrNotSupported)
+	}
+	return nethttp.NewResponseController(response).SetWriteDeadline(deadline)
+}
+
 // Send writes one event and flushes it. An empty event name writes only the data field;
-// each line of data gets its own data field.
+// each line of data gets its own data field. A write error is returned without flushing;
+// after a successful write, a flush error from a response writer chain that provides
+// FlushError() error is returned, and a chain without one flushes through the supplied
+// http.Flusher.
 func (w *SSEWriter) Send(event string, data []byte) error {
 	var payload strings.Builder
 	if event != "" {
@@ -162,10 +186,30 @@ func (w *SSEWriter) Send(event string, data []byte) error {
 	if _, err := io.WriteString(w.writer, payload.String()); err != nil {
 		return err
 	}
+	if response, ok := w.writer.(nethttp.ResponseWriter); ok {
+		if flushed, err := flushResponse(response); flushed {
+			return err
+		}
+	}
 	if w.flush != nil {
 		w.flush()
 	}
 	return nil
+}
+
+// Gin's response writer implements Flush without an error, which stops ResponseController.Flush
+// before the net/http response's FlushError.
+func flushResponse(response nethttp.ResponseWriter) (bool, error) {
+	for {
+		if _, ok := response.(interface{ FlushError() error }); ok {
+			return true, nethttp.NewResponseController(response).Flush()
+		}
+		unwrapper, ok := response.(interface{ Unwrap() nethttp.ResponseWriter })
+		if !ok {
+			return false, nil
+		}
+		response = unwrapper.Unwrap()
+	}
 }
 
 // splitEventData splits one event's data into the lines that each get a data field. SSE ends a line with CRLF, LF or CR, so a bare CR must start a new line: a client would otherwise treat everything after it as an unknown field and drop it.
