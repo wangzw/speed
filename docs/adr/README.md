@@ -101,8 +101,9 @@
 
 | 记录 |
 |---|
-| [MCP 只提供工具，经官方 Go SDK 的可流式 HTTP 传输以无状态模式按 JSON 应答](adr-mcp-scope.md) |
+| [MCP 只提供工具，经官方 Go SDK 的可流式 HTTP 传输在无状态模式下服务](adr-mcp-scope.md) |
 | [MCP 工具由导出的 operation 的契约片段生成，工具调用在进程内经目标端点的整条链重放](adr-mcp-tools-from-operations.md) |
+| [SSE 接口导出为 MCP 推送工具，事件经工具调用流上的进度通知送达](adr-mcp-push-tools.md) |
 
 ## 特性
 

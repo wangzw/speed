@@ -6,6 +6,8 @@
 
 本模块交付**站内信收件箱**：一个账户在应用内的消息行，以及它的列出、未读计数与标记已读。一条站内信由[投递流水线](design-notification-delivery.md)写进来（本模块的写入口是它唯一的下游写入口），HTTP 接口把行读出来、把行标为已读，**不新建站内信行**。
 
+列出消息与未读数两个只读 operation 导出给 MCP 服务器 `agent` 的工具（`http.ExportTool`）：agent 收到站内信推送提示后，经这两个工具回读消息内容与未读数（[mcp](../design-mcp.md)、REQ-programmatic-access-010）。标记已读与全部标记已读两个写路由不导出。经工具调用时，租户由 mcp 从令牌的限定租户写进重放，调用方不能点名组织（REQ-programmatic-access-011）。
+
 行是租户作用域的：租户取自上下文，收件人是某个账户。`read_at` 是从空到一个时刻的单向变化，此后不再改写，首读时间戳因而稳定。写入口按去重键幂等，同一个去重键只落一行；标记已读由谓词给出，匹配的是“尚未标记”这个条件，与消息是否过期无关。
 
 本模块的实现子包 `pkg/notification/inbox` 登记模块 `notification.inbox`，排他交付功能 `notification.Inbox`（功能标识写作 `(*notification.Inbox)(nil)`）。根包 `pkg/notification` 是接口包，声明 `Inbox` 接口、它的输入输出类型与消息视图，不登记模块。
@@ -91,6 +93,7 @@ type Inbox interface {
 - `Inbox` 的方法集，`ListQuery`、`MessagePage` 与根包的 `Message` 视图的字段名，以及哨兵 `ErrMessageNotFound`、`ErrInvalidRequest`，是本模块对调用方的接口。加方法、改签名或改字段名对取用 `Inbox` 的调用方是不兼容变更。
 - **宿主可见的接口**：模块名 `notification.inbox`，配置键 `notification.inbox.endpoints`，路由的路径，事件类型名常量 `EventInboxCreated`（`"notification.inbox.created"`）与它的载荷字段，以及 `Problem.Type` 前缀 `urn:speed:notification:` 及其下的码（`bad-request`、`message-not-found`）。改动它们是宿主可见的破坏性变更。
 - 特性名 `notification.inbox`。前端经生成的特性名类型引用它，改名或撤去是宿主可见的破坏性变更。
+- 导出给 MCP 服务器 `agent` 的只读工具声明（`notification.inbox.listMessages`、`notification.inbox.getUnreadCount`，写在片段里的 `x-speed-mcp`）是宿主可见的接口；两个写路由不导出。导出这两个工具要求租户解析选 `header` 或 `subdomain` 取法：收件箱路径不带租户段，`path` 取法无法把租户名写进重放。
 
 ## 依赖
 
@@ -256,3 +259,4 @@ classDiagram
 | 列出、计数与标记已读 | 已实现 | `pkg/notification/inbox/store.go` `List`、`UnreadCount`、`MarkRead`、`ReadAll` |
 | operation 声明与 OpenAPI（[REF-openapi](../../../references.md)）片段生成 | 已实现 | `pkg/notification/inbox/operations.go`；`pkg/notification/inbox/openapi_generated_test.go`；片段 `pkg/notification/inbox/openapi/inbox.json` |
 | 静态特性 `notification.inbox` 的 `feature.Spec` 声明 | 已实现 | `pkg/notification/inbox/inbox.go` `Module`；`pkg/notification/inbox/feature_test.go` `TestTheModuleDeclaresTheInboxFeature` |
+| 只读 operation 导出为 MCP 工具（服务器 `agent`） | 未实现 | — |

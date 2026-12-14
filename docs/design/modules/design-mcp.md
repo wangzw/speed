@@ -1,15 +1,16 @@
 # mcp
 
-mcp 位于入口模块之上：它在配置点名的端点上挂具名的 MCP（[REF-mcp](../../references.md)）服务器，把启用模块导出的 operation 作为工具提供给 agent（REQ-programmatic-access-006）。它不实现任何操作，也不判定访问：它把一次工具调用构造成一个 HTTP 请求，经入口模块的进程内分派交给 operation 所在的端点，认证、租户解析、准入、审计与授权都在那个端点的链上发生（[ADR-mcp-tools-from-operations](../../adr/adr-mcp-tools-from-operations.md)）。读职责清单前应持有的一句话心智模型是：MCP 服务器是从 MCP 协议到 HTTP 接口的网关，每次工具调用都在进程内转成一次 HTTP 调用，这次调用受到的判定与以同一凭据直接调用时相同。
+mcp 位于入口模块之上：它在配置点名的端点上挂具名的 MCP（[REF-mcp](../../references.md)）服务器，把启用模块导出的 operation 作为工具提供给 agent（REQ-programmatic-access-006）。它不实现任何操作，也不判定访问：它把一次工具调用构造成一个 HTTP 请求，经入口模块的进程内分派交给 operation 所在的端点，认证、租户解析、准入、审计与授权都在那个端点的链上发生（[ADR-mcp-tools-from-operations](../../adr/adr-mcp-tools-from-operations.md)）。成功应答为 `text/event-stream` 的 operation 建为推送工具：调用期间 mcp 持续读取目标事件流，把每条完整事件作为进度通知送到这次工具调用的应答流上（[ADR-mcp-push-tools](../../adr/adr-mcp-push-tools.md)、REQ-programmatic-access-010）。读职责清单前应持有的一句话心智模型是：MCP 服务器是从 MCP 协议到 HTTP 接口的网关，每次工具调用都在进程内转成一次 HTTP 调用，这次调用受到的判定与以同一凭据直接调用时相同。
 
-职责、术语表与外部接口契约是第一遍，契约给出配置、MCP 端点的形态与工具的形态；核心算法与流程以[走查](#走查)开头，随后的工具的生成与重放的构造两节说明一个工具从哪里来、调用时发生什么；依赖、UML 图与核心数据结构供查阅；错误与失败语义里的非保证是最后的自检项。
+职责、术语表与外部接口契约是第一遍，契约给出配置、MCP 端点与普通工具、推送工具的形态；核心算法与流程以[走查](#走查)开头，随后依次说明推送工具的调用、工具的生成、普通工具的重放与推送工具的流式重放；依赖、UML 图与核心数据结构供查阅；错误与失败语义里的非保证是最后的自检项。
 
 ## 职责
 
 - 为每个 MCP 服务器在它点名的端点上挂一条 `POST` 路由，经官方 Go SDK（[REF-mcp-go-sdk](../../references.md)）的可流式 HTTP 传输在无状态模式下应答，只提供工具（[ADR-mcp-scope](../../adr/adr-mcp-scope.md)）。
-- 在 `Init` 读启用集里各模块的 `http.Spec` 片段，为每个导出的 operation 在它点名的服务器上建一个工具，定出名字、说明、注解、输入模式与输出模式；导出的 operation 不能成为工具时启动失败。
-- 把一次工具调用的参数构造成 HTTP 请求，带上 MCP 请求的凭据与连接属性，经 `http.Dispatcher` 交给 operation 所在端点的监听，再把应答转成工具结果。
-- 为租户寻址的工具取得租户：取 MCP 请求身份的[限定租户](../../glossary.md)，换成租户名，经 `tenant.Addresser` 写进重放的请求；限定租户不存在或已删除时在任何重放之前拒绝这次调用，答复提示客户端重新授权并选定租户；写入或换名不可用时不提供这些工具，并写一行诊断。
+- 在 `Init` 读启用集里各模块的 `http.Spec` 片段，为每个导出的 operation 在它点名的服务器上建一个工具，定出名字、说明、注解、输入模式与输出模式；成功应答为 `text/event-stream` 的 operation 建为推送工具，不给输出模式；导出的 operation 不能成为工具时启动失败。
+- 把普通工具的参数构造成 HTTP 请求，带上 MCP 请求的凭据与连接属性，经 `http.Dispatcher` 交给 operation 所在端点的监听，再把应答转成工具结果。
+- 为推送工具检查协议版本与进度令牌，调用期间经流式重放持续读取目标事件，把每条完整事件作为 `notifications/progress` 发在这次工具调用的应答流上；事件流结束、调用方关闭请求或服务端排空时结束调用，不存储、不补发事件（REQ-programmatic-access-010、012、013、014，[ADR-mcp-push-tools](../../adr/adr-mcp-push-tools.md)）。
+- 为租户寻址的工具取得租户：`tenants` 作用域的 operation 导出的工具，以及目标端点由租户解析层守护的 operation 导出的工具，都是租户寻址的工具；调用时取 MCP 请求身份的[限定租户](../../glossary.md)，经 `tenant.NameResolver`（`NameOf`）换成租户名，再经 `tenant.Addresser` 写进重放的请求。限定租户不存在或已删除时在任何重放之前拒绝这次调用，答复提示客户端重新授权并选定租户；写入或换名不可用时不提供这些工具，并写一行诊断（REQ-programmatic-access-011）。
 - 把启用模块为各服务器声明的使用说明合成一份，在应答 `initialize` 时交给客户端。
 - 取得到 `authz.Gate` 时把各服务器的路由登记为开放：MCP 请求本身不执行任何操作，授权落在重放上。
 
@@ -18,7 +19,8 @@ mcp 位于入口模块之上：它在配置点名的端点上挂具名的 MCP（
 - **不判定访问。** 一次工具调用是否获准，由重放经过的链判定，与以同一凭据经 HTTP 调用同一操作的判定相同。本模块不读权限，从身份只取限定租户，用来填写重放的租户，并在发出重放之前拒绝限定租户不存在或已删除的调用；账户是不是限定租户的成员，由目标端点的准入层核对。工具调用没有绕开那条链的路径。
 - **不承担授权流程。** 未认证的 MCP 请求得到网关的 401，客户端经授权码模块发布的元数据找到授权入口，令牌由令牌端点签发（[authn-authorize](authn/design-authn-authorize.md)）。
 - **不决定哪些 operation 是工具。** 这由声明 operation 的模块经 `http.ExportTool` 决定（见 [http](http/design-http.md) 的工具导出）。
-- **不提供资源、提示与补全，不向客户端发起请求，不保存会话**（[ADR-mcp-scope](../../adr/adr-mcp-scope.md)）。
+- **不提供资源、提示与补全，不向客户端发起请求，不保存会话**（[ADR-mcp-scope](../../adr/adr-mcp-scope.md)）。推送工具发出的进度通知是这次工具调用应答的一部分，不是服务端发起的请求，也不是独立的推送通道，不需要会话。
+- **不持久化、不补发推送。** 事件只在打开的工具调用期间转发；调用方断开、调用已结束或写入落在别的副本时产生的提示不保留，回读权威数据由调用方经其他工具完成（[ADR-mcp-push-tools](../../adr/adr-mcp-push-tools.md)）。
 
 ## 术语表
 
@@ -28,7 +30,10 @@ mcp 位于入口模块之上：它在配置点名的端点上挂具名的 MCP（
 | 导出的 operation | exported operation | 本文 | 声明时带 `http.ExportTool` 选项的 operation。 |
 | 重放 | replay | 本文 | 由一次工具调用构造的 HTTP 请求，以及经进程内分派把它交给目标端点所在监听的这一步。 |
 | 目标端点 | target endpoint | 本文 | 导出的 operation 所在 `http.Spec` 的 `Endpoint` 点名的端点。 |
-| 租户寻址的工具 | tenant-addressed tool | 本文 | 由 `tenants` 作用域的 operation 导出的工具。 |
+| 租户寻址的工具 | tenant-addressed tool | 本文 | 由 `tenants` 作用域的 operation，或目标端点由租户解析层守护的 operation 导出的工具。 |
+| 普通工具 | ordinary tool | 本文 | 成功应答为 JSON 或无体的导出 operation 建成的工具，与推送工具相对。 |
+| 推送工具 | push tool | 本文 | 由成功应答为 `text/event-stream` 的 operation 导出的工具；一次调用持续到事件流结束、调用方取消或停机排空。 |
+| 流式重放 | streaming replay | 本文 | 推送工具调用时构造的重放，逐条读取目标端点的 SSE 应答并转成进度通知，不缓冲整段应答体。 |
 
 ## 外部接口契约
 
@@ -43,22 +48,24 @@ core.Module{
         {Token: (*http.Router)(nil)},
         {Token: (*http.Dispatcher)(nil)},
         {Token: (*tenant.Addresser)(nil), Optional: true},
+        {Token: (*tenant.EndpointTenancy)(nil), Optional: true},
         {Token: (*tenant.NameResolver)(nil), Optional: true},
         {Token: (*tenant.Catalog)(nil), Optional: true},
         {Token: (*log.Logger)(nil), Optional: true},
     },
-    Resources: []any{schema()}, // mcp.max-result-bytes、mcp.servers
+    Resources: []any{schema()}, // mcp.max-result-bytes、mcp.max-event-bytes、mcp.servers
     Prepare: ..., Init: ..., Start: ...,
 }
 ```
 
-**`Requires` 约束的主体是把本模块纳入命令的每个宿主。** `Router` 与 `Dispatcher` 必需：挂路由与重放都经入口模块。`tenant.Addresser` 可选，缺席时租户寻址的工具不提供；它列进 `Requires`，是为了让租户解析模块在 `Start` 关闭取法的登记窗口、定下选定的取法之后，本模块的 `Start` 才判定写入是否可用。`tenant.NameResolver` 可选，缺席时租户寻址的工具同样不提供：限定租户是内部标识，换不成名字就写不进重放。`tenant.Catalog` 可选，在场时据它认出名册里没有或已删除的限定租户；缺席的装配没有名册，也就没有已删除的租户。`Logger` 可选，在场时 SDK 的日志与本模块的诊断写进它；SDK 自身低于 Warn 的日志行按 Debug 写出，Warn 与 Error 保持原级别，无状态模式下每个请求的几条生命周期行因此不会涌进 Info。`authz.Gate` 不列入 `Requires`，在 `Init` 经 `core.Resolve` 取用。本模块不交付功能，依赖闭包不会把它带进参与集，宿主在命令树上点名 `mcp.ModuleName`。
+**`Requires` 约束的主体是把本模块纳入命令的每个宿主。** `Router` 与 `Dispatcher` 必需：挂路由与重放都经入口模块。`tenant.Addresser` 可选，缺席时租户寻址的工具不提供；它列进 `Requires`，是为了让租户解析模块在 `Start` 关闭取法的登记窗口、定下选定的取法之后，本模块的 `Start` 才判定写入是否可用。`tenant.EndpointTenancy` 可选，在场时据它认出目标端点在租户解析层守护清单里的 operation 也是租户寻址的工具；它列进 `Requires`，是为了让租户解析模块的 `Init` 先于本模块的 `Init`，本模块建工具时守护清单已经登记；缺席时只有 `tenants` 作用域的 operation 导出的工具租户寻址。`tenant.NameResolver` 可选，缺席时租户寻址的工具同样不提供：限定租户是内部标识，换不成名字就写不进重放。`tenant.Catalog` 可选，在场时据它认出名册里没有或已删除的限定租户；缺席的装配没有名册，也就没有已删除的租户。`Logger` 可选，在场时 SDK 的日志与本模块的诊断写进它；SDK 自身低于 Warn 的日志行按 Debug 写出，Warn 与 Error 保持原级别，无状态模式下每个请求的几条生命周期行因此不会涌进 Info。`authz.Gate` 不列入 `Requires`，在 `Init` 经 `core.Resolve` 取用。本模块不交付功能，依赖闭包不会把它带进参与集，宿主在命令树上点名 `mcp.ModuleName`。
 
 ### 配置
 
 ```yaml
 mcp:
   max-result-bytes: 1048576
+  max-event-bytes: 1048576
   servers:
     agent:
       endpoint: mcp
@@ -71,14 +78,15 @@ mcp:
 - `servers`：服务器名到条目的映射。服务器名由小写字母、数字与 `-` 组成，以字母开头，与 `http.Tool.Servers` 的写法相同。映射为空或缺席时本模块在 `Prepare` 表态关闭，原因说明没有配置服务器（[ADR-module-enablement](../../adr/adr-module-enablement.md)）。宿主因此可以在每次构建里点名本模块，只在写出服务器的运行里启动它；没有导出工具的运行不写服务器，也就不带一个没有工具的服务器。
 - `servers.<名>.endpoint`：挂路由的端名，必填。
 - `servers.<名>.path`：路由的路径，必填，取 gin 规整后的写法（见 [http](http/design-http.md) 的登记接口）；每一段只含 RFC 3986 的 `pchar`，段与段之间用 `/` 分隔，段内不允许 `:` 或 `*`（gin 把段内的冒号或星号读作参数标记），也不允许百分号编码：路由按解码后的路径匹配，`%XX` 写出来的路径到不了。
-- `max-result-bytes`：一次重放的应答体上限，缺省 1 MiB，必须为正。
+- `max-result-bytes`：一次重放的应答体上限，用于普通工具的成功应答与任一工具缓冲的错误应答体，缺省 1 MiB，必须为正。
+- `max-event-bytes`：推送工具调用中单条 SSE 事件的字节上限，缺省 1 MiB，必须为正；事件超过它时调用以错误结果结束。
 
 各项只从主配置源取值。取值错误在 `Prepare` 以 `ErrInvalidConfig` 失败，错误点名完整键路径与原值；服务器条目里认不出的键同样失败，错误点名可用的键。
 
 ### MCP 端点
 
 - 每个服务器在点名的端点上以 `Endpoint.Route` 挂 `POST <path>`。`GET` 与 `DELETE` 得到该端点的 405 加 `Allow: POST`（见 [http](http/design-http.md) 的路由引擎）。
-- 应答是 `application/json` 的 JSON-RPC 消息，不发 `Mcp-Session-Id`；协议版本在 SDK 支持的集合里协商。
+- 应答是 `application/json` 的 JSON-RPC 消息，不发 `Mcp-Session-Id`；协议版本在 SDK 支持的集合里协商。推送工具的 `tools/call` 例外：这次请求的应答是一段 `text/event-stream`，进度通知与最终的 JSON-RPC 结果都在它上面写出；其余请求（包括 `tools/list`、`initialize` 与普通工具的调用）仍以 JSON 应答。判断一条请求是不是推送工具调用，看它的方法 `tools/call` 与工具名。
 - 请求体是 JSON 数组，即一组批量消息时，经入口模块的 `Fail` 答 400，不交给 SDK（[ADR-mcp-scope](../../adr/adr-mcp-scope.md)）。
 - SDK 对不合适的 `Content-Type` 或 `Accept` 答纯文本的 415 或 400，这些是协议层的应答，沿用原样。
 - 服务器信息的名字是服务器名，版本是宿主二进制的 main 模块版本，取 `runtime/debug.ReadBuildInfo` 的 `Main.Version`；没有版本信息的构建与取不到构建信息的构建都报 `(devel)`。应答 `initialize` 时带上该服务器的使用说明，没有说明时不带。服务器只声明工具这一项能力，不声明列表变更通知。
@@ -104,10 +112,14 @@ MCP 客户端在 `initialize` 的应答里读到服务器的 `instructions`，�
 - **标题**取 operation 的 `Summary`；**说明**取导出声明的 `Description`，为空时取 operation 的 `Description`，再空取 `Summary`。
 - **注解** `readOnlyHint`、`destructiveHint`、`idempotentHint`、`openWorldHint` 取自片段里的导出扩展 `x-speed-mcp`，扩展里没有 `open_world` 时不写 `openWorldHint`。
 - **输入模式**是 `type: object`、`additionalProperties: false` 的对象：路径参数各成一个必填属性；查询参数各成一个属性，按片段里的 `required` 定是否必填；operation 有 JSON 请求体时另有属性 `body`，模式即请求体的模式，按请求体的 `required` 定是否必填。参数的 `description` 照抄到属性上。
-- **输出模式**只在成功应答体的模式是对象时给出，根上写 `type: object`：根是一个 `$ref` 时就地解引用，被引用的组件成为根。
+- **输出模式**只在成功应答体的模式是对象时给出，根上写 `type: object`：根是一个 `$ref` 时就地解引用，被引用的组件成为根。推送工具不给输出模式。
 - 两种模式里经 `#/components/schemas/` 引用的模式搬进 `$defs`，引用改写为 `#/$defs/`，它们传递引用的模式一并搬入。
 
-**租户寻址的工具从令牌的限定租户取得租户。** 片段里 `tenants` 作用域的路径以 `/{tenant}/` 开头，`tenant` 本就是一个路径参数。输入模式去掉 `tenant` 属性，调用方不能点名租户：租户取自 MCP 请求身份的限定租户（[ADR-authn-bound-tenant](../../adr/adr-authn-bound-tenant.md)），令牌没有限定租户时，调用得到错误结果。
+**推送工具由 SSE 成功应答建出。** operation 的 2xx 应答恰好一个、且它只声明 `text/event-stream` 一种媒体类型时，建为推送工具；输入模式与普通工具相同。调用要在 2026-07-28 或更晚的协议上，并在 `tools/call` 的 `_meta` 里带进度令牌（字符串或数字）；不满足的调用在重放之前以错误结果拒绝。调用期间，每条带 `data` 的完整 SSE 事件成为该工具调用应答流上的一条 `notifications/progress`：进度令牌按调用方给出的值回显（字符串逐字，数字为 SDK 解码后的值），`progress` 从 1 递增，`message` 是事件 `data` 原文（多行按换行连接），`_meta` 的保留键 `io.speed/sse` 带 `{event, id}`（没有 `event:` 时取 `message`，没有 `id:` 时省略）。`retry` 与注释忽略。工具调用保持到事件流结束、调用方关闭请求或服务端排空；事件不缓冲、不存储、不补发（[ADR-mcp-push-tools](../../adr/adr-mcp-push-tools.md)）。
+
+工具分类与流式记录器判断媒体类型时都按基类型比较：用 `mime.ParseMediaType` 取小写媒体类型，参数与大小写不参与判定，例如 `text/event-stream; charset=utf-8` 仍是 SSE 应答。
+
+**租户寻址的工具从令牌的限定租户取得租户。** `tenants` 作用域的 operation 路径以 `/{tenant}/` 开头，`tenant` 本就是一个路径参数；目标端点由租户解析层守护的 operation 路径里没有租户名，租户同样从令牌取得。两类工具的输入模式都去掉 `tenant` 属性（若有），调用方不能点名租户：租户取自 MCP 请求身份的限定租户（[ADR-authn-bound-tenant](../../adr/adr-authn-bound-tenant.md)），令牌没有限定租户时，调用得到错误结果。
 
 一个租户作用域的工具的输入模式：
 
@@ -134,28 +146,38 @@ MCP 客户端在 `initialize` 的应答里读到服务器的 `instructions`，�
 |---|---|
 | 2xx，带 JSON 应答体 | 文本内容是应答体原文；有输出模式时，`structuredContent` 是解析后的应答体 |
 | 2xx，没有应答体 | 不带内容 |
+| 推送工具：目标 SSE 事件流正常结束 | 不带内容（空成功结果） |
 | 非 2xx | `isError` 为真，文本是应答体原文；应答体为空时是状态码与它的标准说明 |
 | 未发出：参数不成立 | `isError` 为真，文本点名出错的参数 |
+| 未发出：推送工具的调用协议版本早于 2026-07-28，或缺进度令牌，或令牌不是字符串或数字 | `isError` 为真，文本点名缺少或不合要求的条件 |
 | 未发出：令牌没有限定租户 | `isError` 为真，文本说明这次访问没有限定租户，要重新授权并选定租户 |
 | 未发出：限定租户换出空名、名册里没有它，或它已删除 | `isError` 为真，文本说明限定的租户不存在，要重新授权并选定租户 |
 | 未发出：租户名写不进重放 | `isError` 为真，文本说明写入失败的原因 |
 | 未发出：分派拒绝，或限定租户的换名、名册读取失败 | `isError` 为真，文本是状态为 503 的 RFC 9457（[REF-rfc9457](../../references.md)）问题文档 |
-| 应答体超过 `max-result-bytes` | `isError` 为真，文本写明超限与上限 |
+| 推送工具：2xx 应答的媒体类型不是 `text/event-stream` | `isError` 为真，文本点名媒体类型；不发出通知 |
+| 推送工具：SSE 帧不合法，或单条事件超过 `max-event-bytes` | `isError` 为真，文本点名不合法或超限与上限；停止读取与重放 |
+| 推送工具：目标 handler 以 `nethttp.ErrAbortHandler` 在应答头写出后中止 | `isError` 为真，文本说明事件流异常结束；已发出的通知不撤回 |
+| 推送工具：目标 handler 以其他 panic 在应答头写出后中止 | 恢复层不再写应答，流被静默结束；工具得到空成功结果，与正常结束不可区分 |
+| 推送工具：调用方关闭请求或 MCP 服务器所在端点排空 | 调用结束；调用方断开时结果无从送出，服务端排空时空成功结果 |
+| 推送工具：客户端断流使进度通知写不出 | 调用停止、重放取消；客户端收不到结果 |
+| 缓冲的应答体超过 `max-result-bytes`（普通工具的成功应答或任一工具的错误应答体） | `isError` 为真，文本写明超限与上限 |
 
 参数不成立指：缺必填的路径参数，出现输入模式没有声明的参数，路径参数的取值不是标量，查询参数的取值不是标量或标量的数组。请求体的校验交给 operation 自己：绑定失败的 400 与 422 照常成为错误结果。JSON-RPC 层面的错误，例如消息不合法、工具名不存在，由 SDK 按协议答出。
+
+推送工具的事件流因调用方关闭请求或服务端排空而结束时，不产生错误结果：调用方断开时结果无从送出，服务端排空时调用以空成功结果结束。已经发出的通知不能撤回；中途失败的错误结果只说明事件流没有正常到终。推送工具只面向 2026-07-28 或更晚的协议。
 
 本模块自己写出的结果文本是协议层的英文字面量，不是面向用户的产品文案，不随请求语言本地化。
 
 ### 对宿主的要求
 
-- **命令点名 `mcp` 与入口模块。** 要提供租户寻址的工具，命令同时纳入租户解析模块与交付 `tenant.NameResolver` 的租户名册，且选定的取法支持写入；内建的 `header`、`subdomain` 与 `path` 都支持（见 [tenant](tenant/design-tenant.md) 的取法的接口）。调用这些工具的令牌要带限定租户：授权码由用户在同意页选定，令牌交换由宿主的挂钩给出（见 [authn-authorize](authn/design-authn-authorize.md) 与 [authn-workload](authn/design-authn-workload.md)）。
+- **命令点名 `mcp` 与入口模块。** 要提供租户寻址的工具（含 `tenants` 作用域与目标端点解析租户的 operation），命令同时纳入租户解析模块与交付 `tenant.NameResolver` 的租户名册，且选定的取法支持写入；解析模块交付 `tenant.EndpointTenancy`，mcp 据它认出目标端点解析租户的操作。内建的 `header`、`subdomain` 与 `path` 都实现写入，但 `path` 只能替换配置的 `path-index` 段；路径不带租户段的 operation（例如站内信推送订阅与收件箱读取）要求选 `header` 或 `subdomain` 取法，`path` 取法下这些工具不应导出。调用这些工具的令牌要带限定租户：授权码由用户在同意页选定，令牌交换由宿主的挂钩给出（见 [authn-authorize](authn/design-authn-authorize.md) 与 [authn-workload](authn/design-authn-workload.md)）。
 - **服务器所在的端点受认证网关守卫。** MCP 客户端靠网关的 401 开始授权（REQ-programmatic-access-007）。本模块不核对这一条：不受守卫的端点上，不带凭据的请求也能列出工具，调用在重放时由目标端点拒绝。
 - **服务器挂在专用的端点上，MCP 才是单独的限流单元。** 服务器与导出的 operation 在同一个端点上时，工具调用与直接调用落进同一份计数（见限流的记账）。
 - **服务器所在的端点受配额层守卫，协议消息才受限。** 不受守卫时，只有重放在目标端点的配额层计数，`initialize`、`tools/list` 与没有走到重放的工具调用都不计数（见限流的记账）。
 - **服务器所在的端点不解析租户。** 端点上装了租户解析时，读不出租户名的 MCP 请求在到达本模块之前得到 404。重放的租户由目标端点解析，成员关系由目标端点的准入层核对。
 - **所在监听把服务器的路径交给点名的端点。** 服务器路径的字面前导路径落在该端点的认领之下，例如 `/mcp/agent` 落在认领 `/mcp` 之下；不满足时入口模块的 `Serve` 以 `http.ErrUnclaimedRoute` 终止启动（见 [http](http/design-http.md) 的分派 handler）。
 - **服务器的 URL 是受众之内的地址。** 客户端以服务器的 URL 作 `resource`，地址不在 `authn.token.audience` 之内时，授权端点答 `invalid_target`；规则见 [authn-token](authn/design-authn-token.md) 的 grant 登记点。
-- **服务器所在监听的写出时限长于最慢的导出操作。** 工具调用阻塞到重放应答为止（[ADR-mcp-scope](../../adr/adr-mcp-scope.md)）。
+- **MCP 服务器所在监听没有写出时限或时限足够长。** 推送工具的调用持续到事件流结束、调用方取消或排空；服务器所在监听的 `write-timeout` 须设为 0（无上限），或设成足以覆盖预期流时长的值。普通工具调用阻塞到重放应答为止，也受该时限约束。目标监听只在直接 SSE 客户端场景需要这一设置：重放是进程内调用，不经目标监听的套接字级写出时限（[ADR-mcp-scope](../../adr/adr-mcp-scope.md)、[ADR-mcp-push-tools](../../adr/adr-mcp-push-tools.md)）。
 - **服务器所在端点的请求体上限容得下最大的 `body` 参数。** MCP 请求整体受该端点的 `max-body-bytes` 约束，重放的请求体再受目标端点的约束。
 
 ## 依赖
@@ -167,10 +189,10 @@ MCP 客户端在 `initialize` 的应答里读到服务器的 `instructions`，�
 | `pkg/http` | `Router` 挂路由，`Dispatcher` 重放，`Spec` 读片段 |
 | gin（[REF-gin](../../references.md)） | 路由的 handler 是 `gin.HandlerFunc`；已在 `pkg/http` 的依赖闭包里 |
 | `pkg/authn` 根包 | 从 MCP 请求的上下文取身份，读它的限定租户 |
-| `pkg/tenant` 根包 | 可选：`Addresser` 写入租户名，`NameResolver` 把限定租户换成名字，`Catalog` 读限定租户的行 |
+| `pkg/tenant` 根包 | 可选：`Addresser` 写入租户名，`EndpointTenancy` 判断目标端点是否解析租户，`NameResolver` 把限定租户换成名字，`Catalog` 读限定租户的行 |
 | `pkg/authz` 根包 | 可选：`Gate`，登记开放 |
 | `pkg/log` | 可选：SDK 的日志与启动诊断 |
-| 官方 Go SDK（[REF-mcp-go-sdk](../../references.md)） | 协议、可流式 HTTP 传输、工具的登记与分发 |
+| 官方 Go SDK（[REF-mcp-go-sdk](../../references.md)） | 协议、可流式 HTTP 传输、工具的登记与分发、进度通知的发送 |
 
 **依赖方向自上而下。** 本模块位于 `pkg/http`、`pkg/authn` 根包、`pkg/tenant` 根包与 `pkg/authz` 根包之上，它们都不 import `pkg/mcp`；`pkg/mcp` 不被任何模块 import。SDK 与它的依赖只进 import 本模块的包的依赖闭包：宿主，以及为取得 `Instructions` 类型而 import `pkg/mcp` 的模块。
 
@@ -206,6 +228,7 @@ classDiagram
         -pathParams []string
         -query []string
         -body bool
+        -stream bool
     }
     class Spec {
         +Endpoint string
@@ -226,6 +249,10 @@ classDiagram
         <<interface>>
         +Addressable() bool
         +Address(r Request, name string) error
+    }
+    class EndpointTenancy {
+        <<interface>>
+        +ResolvesTenant(endpoint string) bool
     }
     class NameResolver {
         <<interface>>
@@ -248,9 +275,10 @@ classDiagram
     tool ..> NameResolver : 换成租户名
     tool ..> Catalog : 读限定租户的行
     tool ..> Addresser : 写入租户名
+    tool ..> EndpointTenancy : 判断目标端点是否解析租户
 ```
 
-`server` 与 `tool` 未导出，`Init` 建成、`Start` 定下之后只读。`tool` 由一条导出的 operation 与它所在的 `Spec` 建成：`Spec` 给出目标端点与 API 根，片段给出路径模板、参数与模式。`Instructions` 由各模块声明，本模块按服务器名合成为 `server` 的说明。`Router`、`Dispatcher` 与 `Spec` 属于入口模块；`Addresser` 由租户解析模块交付，`NameResolver` 与 `Catalog` 由租户名册交付，`Identity` 是认证根包的类型。`tool` 的 `catalog` 字段是 `tenant.Catalog`：本模块在 `Init` 取得可选的名册时设进每个工具，缺席时为空，租户寻址的调用据它读限定租户的行。
+`server` 与 `tool` 未导出，`Init` 建成、`Start` 定下之后只读。`tool` 由一条导出的 operation 与它所在的 `Spec` 建成：`Spec` 给出目标端点与 API 根，片段给出路径模板、参数与模式。`Instructions` 由各模块声明，本模块按服务器名合成为 `server` 的说明。`Router`、`Dispatcher` 与 `Spec` 属于入口模块；`Addresser` 与 `EndpointTenancy` 由租户解析模块交付，`NameResolver` 与 `Catalog` 由租户名册交付，`Identity` 是认证根包的类型。`tool` 的 `catalog` 字段是 `tenant.Catalog`：本模块在 `Init` 取得可选的名册时设进每个工具，缺席时为空，租户寻址的调用据它读限定租户的行。`target.stream` 为真表示成功应答是 `text/event-stream`，调用按推送工具处理。
 
 一次工具调用的消息次序：
 
@@ -279,6 +307,36 @@ sequenceDiagram
 
 重放在 MCP 请求的处理协程里同步执行，`Dispatch` 返回时记录器里已是完整的应答。
 
+推送工具调用的消息次序不同：应答是 SSE 流，目标事件在事件流期间逐条经这次调用的应答流转成进度通知。图里事件流每次事件都触发一条进度通知；调用方关闭请求后重放上下文取消，目标 SSE 路由退出并注销连接。目标流正常结束时本模块以空成功结果结束调用。
+
+```mermaid
+sequenceDiagram
+    participant C as MCP 客户端
+    participant M as 服务器所在端点的链
+    participant S as 本模块
+    participant D as 进程内分派
+    participant A as 目标端点的链
+    participant H as SSE operation 的 handler
+
+    C->>M: POST /mcp/agent，tools/call（带进度令牌）
+    M->>M: 网关校验令牌、配额层计数、授权层放行
+    M->>S: SDK 以 SSE 应答分发到推送工具
+    S->>S: 核对协议版本与进度令牌，构造流式重放
+    S->>D: Dispatch(MCP 请求的上下文, 目标端点, 流式记录器, 重放)
+    D->>A: 按认领前缀选端
+    A->>A: 网关、租户解析、准入、审计、授权
+    A->>H: 调用 SSE operation 的路由
+    H-->>S: 200 text/event-stream
+    loop 每条完整 SSE 事件
+        H-->>S: event: message / data: {…}
+        S-->>C: notifications/progress（message 为 data 原文）
+    end
+    C->>M: 关闭这次 HTTP 请求
+    M->>S: 请求上下文取消
+    S->>D: 重放上下文取消
+    D->>A: 目标路由退出，注销连接
+```
+
 ## 核心数据结构
 
 **工具**在 `Init` 由一条导出的 operation 建成，此后只读：
@@ -289,7 +347,7 @@ type tool struct {
     target   target         // 重放的目标
     tenanted bool           // 租户寻址：租户取自身份的限定租户
     catalog  tenant.Catalog // 可选的名册，读限定租户的行；缺席为 nil
-    call     func(r *nethttp.Request, args json.RawMessage) (*mcpsdk.CallToolResult, error) // 重放；接通前为 nil
+    call     func(call) (*mcpsdk.CallToolResult, error) // 重放；接通前为 nil
 }
 type target struct {
     module     string   // 声明 Spec 的模块
@@ -299,10 +357,46 @@ type target struct {
     pathParams []string // 路径参数名，按模板里的次序
     query      []string // 查询参数名
     body       bool     // 取 "body" 属性作 JSON 请求体
+    stream     bool     // 成功应答是 text/event-stream，调用按推送工具处理
+}
+type call struct {
+    request       *nethttp.Request       // 本次 MCP HTTP 请求，取头、来源地址与连接属性
+    args          json.RawMessage        // tools/call 的参数
+    ctx           context.Context        // SDK 传给 ToolHandler 的处理上下文，通知路由依赖它
+    session       *mcpsdk.ServerSession  // 本次调用的会话
+    progressToken any                    // 调用元数据里的进度令牌
 }
 ```
 
 完整路径模板是 `Spec` 的 API 根接上片段里的 path（见 [http](http/design-http.md) 的 API 声明资源）。**服务器**持有名字、端点、路径、合成后的使用说明与它提供的工具；租户寻址的工具在 `Start` 判定写入不可用时从中去掉。
+
+推送工具的流式重放另有一个记录器与一个 SSE 增量解析器：
+
+```go
+type streamRecorder struct {
+    limitResult int64                     // 非 2xx 或 2xx 非 SSE 应答体的上限
+    limitEvent  int64                     // 单条 SSE 事件的字节上限
+    status      int
+    header      nethttp.Header
+    streaming   bool                      // 已确认应答是 2xx 的 text/event-stream
+    parser      sseParser
+    emit        func(sseEvent) error      // 每解析出一条完整事件调用一次
+}
+type sseEvent struct {
+    Event string // event 字段，缺省为 "message"
+    ID    string // id 字段，可空
+    Data  string // data 字段，多行按换行连接
+}
+type sseParser struct {
+    event string // 当前事件的 event 字段
+    id    string // 当前事件的 id 字段
+    data  []byte // 当前事件的 data 行，按行连接
+    n     int    // 当前事件已读字节，空行派发后归零
+}
+func (p *sseParser) feed(chunk []byte, emit func(sseEvent) error) error
+```
+
+`streamRecorder` 实现 `nethttp.ResponseWriter` 与 `nethttp.Flusher`，目标 SSE 路由经 gin 的 `Flush` 找到它；`emit` 把一条完整事件转成这次工具调用的 `notifications/progress` 并同步写出。
 
 ## 核心算法与流程
 
@@ -319,43 +413,55 @@ type target struct {
 
 令牌签发之后 alice 被移出 acme 时，第 5 步由准入答 404，第 6 步得到 `isError` 为真、文本是那份 404 问题文档的结果，与经 HTTP 直接调用而 acme 不存在时准入层的作答相同（REQ-programmatic-access-006）。令牌没有限定租户时，第 4 步返回错误结果，不发重放。
 
+### 推送工具的调用
+
+初始状态：服务器 `agent` 上有推送工具 `notification.stream.subscribe`（成功应答为 `text/event-stream`）与普通工具 `notification.inbox.listMessages`；客户端按 2026-07-28 协议连接，调用元数据带进度令牌 `p1`；alice 的令牌限定在租户 acme；端点 `api` 在 `tenant.resolve.endpoints` 里，解析选定 `header` 取法。
+
+1. `Init`：读出两个导出的 operation。`notification.stream.subscribe` 的 2xx 只有 200 与 `text/event-stream`，`target.stream` 为真；`notification.inbox.listMessages` 的 200 是 JSON 对象，建普通工具。两条 operation 的目标端点 `api` 都登记在租户解析模块的守护清单里，`tenant.EndpointTenancy.ResolvesTenant("api")` 为真，导出的工具都按租户寻址；两条路径都不带租户名。
+2. 客户端送 `POST /mcp/agent`，消息是 `notification.stream.subscribe` 的 `tools/call`，`params._meta.progressToken` 为 `p1`，请求头带 2026-07-28 的协议版本与 `Authorization: Bearer <令牌>`。MCP 端点的网关认定 alice，取得限定租户 acme；配额层计一次；`mount` 从消息认出这是推送工具调用，选择 SSE 应答的 SDK handler。
+3. 工具核对协议版本与进度令牌通过；参数为空；`tenantName` 从限定租户换出名字 `acme`，名册确认存在且未删除；构造重放 `GET /api/v1/notifications/stream`，复制请求头（含 `Authorization`，设 `Accept: text/event-stream`），`Address` 按 `header` 取法把租户头设为 `acme`。
+4. `Dispatch(MCP 请求的上下文, "api", 流式记录器, 重放)`：目标端点链认定 alice、解析租户 acme、准入核对限定租户与成员关系；SSE 路由按（acme, alice）向 Hub 订阅并答 200，写 `Content-Type: text/event-stream`。
+5. 本副本为 alice 写入一条站内信，未读数随之加一，收件箱发事件；Hub 给这条连接写出 `event: message` 与 `data: {"message_id":"...","recipient_user_id":"...","type_key":"..."}`。流式记录器解析出完整事件，用 SDK 传给工具处理器的上下文调用 `NotifyProgress`：进度令牌 `p1`，`progress` 为 1，`message` 是那份 JSON 文本，`_meta` 的 `io.speed/sse` 为 `{"event":"message"}`。客户端在这一调用上收到通知，凭 `message_id` 调用 `notification.inbox.listMessages` 读取消息内容，再调用 `notification.inbox.getUnreadCount` 确认未读数。
+6. 客户端关闭第 2 步的 HTTP 请求。请求上下文取消，重放上下文取消；目标 SSE 路由从 Hub 注销并返回；目标请求的链返回后审计层写行；工具调用结束。站内信行不受 MCP 影响，本模块没有保存事件。
+
 ### 工具的生成
 
 `Init` 里依次：
 
 1. 取 `core.Resources[http.Spec](reg)`，只留启用集里的模块的（见取材域）。
 2. 解析每份 `Document`，逐条读 `paths` 下的 operation，没有 `x-speed-mcp` 的跳过。
-3. 对扩展点名的每个服务器：配置里没有这个服务器时记一行 Info，跳过；有时按工具的形态建工具，建不成即以 `ErrUnsupportedOperation` 失败。所在 `Spec` 的 `Endpoint` 不是已声明的端名时，以包装了 `http.ErrUnknownEndpoint` 的错误失败。
+3. 对扩展点名的每个服务器：配置里没有这个服务器时记一行 Info，跳过；有时按工具的形态建工具（成功应答是 `text/event-stream` 时 `target.stream` 为真），建不成即以 `ErrUnsupportedOperation` 失败。所在 `Spec` 的 `Endpoint` 不是已声明的端名时，以包装了 `http.ErrUnknownEndpoint` 的错误失败。
 4. 同一服务器上两个工具同名时以 `ErrToolConflict` 失败。
 
 **导出的 operation 在下列情形下建不成工具**，这份清单是穷举的：
 
 - 有参数在请求头或 cookie 里；
 - 请求体的媒体类型不是 `application/json`；
-- 有一个 2xx 应答既不是 `application/json`，也不是无体，或者一个 2xx 都没有；
+- 有一个 2xx 应答既不是 `application/json`、也不是 `text/event-stream`、也不是无体，或者一个 2xx 都没有；
+- 成功应答含 `text/event-stream` 时，2xx 应答不止一个，或同一应答还声明了其他媒体类型：推送工具只接唯一的 `text/event-stream` 成功应答；
 - 查询参数的模式不是标量或标量的数组；
 - 有参数名为 `body`，或者路径参数与查询参数同名；
 - operation 的标识不合 MCP 的工具名写法：1 到 128 个字符，只含字母、数字、`_`、`-` 与 `.`；
 - 路径项自带 `parameters`，或者一个参数、请求体、应答写成 `$ref`；
 - 模式的 `$ref` 指向 `#/components/schemas/` 之外，或者模式自带 `$defs`；
 - 路径参数与模板里的名字不一致或重名，或者参数的 `in` 不是路径、查询、请求头、cookie；
-- 租户作用域的 operation 把 `tenant` 声明成非路径参数，调用方仍能点名租户；
+- 租户寻址的工具所对应的 operation 把 `tenant` 声明成非路径参数，调用方仍能点名租户；
 - 导出扩展的形态不对。
 
 **工具在这里一次建成并校验**：每个建成的工具在一个一次性的 SDK 服务器上登记一次，登记 panic 或出错都以 `ErrUnsupportedOperation` 失败。SDK 对不合法的模式在登记时 panic，对不合法的工具名只记日志，而请求期每条请求都新建服务器；启动时校验过的工具，请求期登记不会失败。
 
-`Start` 里，`tenant.Addresser` 缺席、`Addressable()` 为假或 `tenant.NameResolver` 缺席时，从各服务器去掉租户寻址的工具，记一行 Warn 点名它们。随后逐个服务器写一行 Info：服务器名、端点、路径与工具名；没有工具的服务器记 Warn。
+`Start` 里，`tenant.Addresser` 缺席、`Addressable()` 为假或 `tenant.NameResolver` 缺席时，从各服务器去掉租户寻址的工具（含目标端点解析租户的），记一行 Warn 点名它们。随后逐个服务器写一行 Info：服务器名、端点、路径与工具名；没有工具的服务器记 Warn。
 
 ### 取材域
 
 工具的生成按类型收集 `http.Spec`，取**启用集**，做减法（架构不变量 15）：工具调用在本进程里重放，只有本次运行的模块在本进程挂着路由，消解落选与自行关闭的模块不提供工具。**`AllResources` 覆盖不影响工具**：它点名的模块不在本进程运行，本进程没有它的路由，为它建的工具每次调用都会得到 404。使用说明按类型收集 `Instructions`，取材域与工具相同，覆盖同样不影响它：说明描述的是本进程提供的工具。
 
-### 重放的构造
+### 普通工具的重放
 
-一次工具调用依次：
+一次普通工具调用依次：
 
 1. 按输入模式核对参数，不成立时返回错误结果，不发重放。
-2. 租户名：租户寻址的工具经 `authn.FromContext` 从 MCP 请求的上下文取身份，读 `BoundTenant()`；没有限定租户时返回错误结果，不发重放。限定租户是内部标识，经 `NameOf` 换成租户名，换出空名时返回限定租户不存在的错误结果，不发重放。已删除租户的名字照样换得出，所以名册在场时另经 `Catalog.Get` 读它的行：名册里没有这一行或它已删除，返回同一个错误结果，不发重放，客户端据此重新授权；停用的租户照常重放，由请求侧作答（[ADR-tenant-deletion](../../adr/adr-tenant-deletion.md)）。`NameOf` 或 `Catalog.Get` 返回错误时不发重放，按分派拒绝作答：错误结果的文本是状态为 503 的问题文档，不要求重新授权。
+2. 租户名：租户寻址的工具经 `authn.FromContext` 从 MCP 请求的上下文取身份，读 `BoundTenant()`；没有限定租户时返回错误结果，不发重放。限定租户是内部标识，经 `NameOf` 换成租户名，换出空名时返回限定租户不存在的错误结果，不发重放。已删除租户的名字照样换得出，所以名册在场时另经 `Catalog.Get` 读它的行：名册里没有这一行或它已删除，返回同一个错误结果，不发重放，客户端据此重新授权；停用的租户照常重放，由请求侧作答（[ADR-tenant-deletion](../../adr/adr-tenant-deletion.md)）。`NameOf` 或 `Catalog.Get` 返回错误时不发重放，按分派拒绝作答：错误结果的文本是状态为 503 的问题文档，不要求重新授权。目标端点由租户解析层守护时，路径里没有 `{tenant}` 要填，租户名只经 `Addresser` 写进重放。
 3. 路径：把模板里的 `{名}` 换成参数值，逐段转义。字符串原样，数字按 JSON 的字面写法，布尔写 `true` 或 `false`。租户名同样填进 `{tenant}`。
 4. 查询：标量写一次；数组按元素各写一次同名参数。
 5. 请求体：`body` 参数按 JSON 写出，带 `Content-Type: application/json`；没有给出时不带请求体。
@@ -363,11 +469,23 @@ type target struct {
 7. 连接属性：`RemoteAddr`、`Host`、`TLS` 与协议版本取自 MCP 请求。
 8. 租户：租户寻址的工具调用 `Addresser.Address(重放, 租户名)`，失败时返回错误结果，不发重放。
 9. 上下文：新建一个上下文，随 MCP 请求的上下文取消，带同一期限，不带它的任何值。身份、租户、logger 与排空信号都由目标端点的链重新建立；带上 MCP 请求的值，目标端点的层会读到另一条链写下的事实。接入记录也不经这个上下文传递，由分派从 MCP 请求的上下文取得。
-10. 分派：`Dispatch(MCP 请求的上下文, 目标端点, 记录器, 重放)`，重放的接入端点是 MCP 请求的接入端点。记录器收下状态码、响应头与应答体，应答体收到 `max-result-bytes` 为止，超出的写入返回错误。它不实现 `Flusher` 与 `Hijacker`：建不成工具的那些形态已经排除了流式应答。随后按工具结果一节的表转换。
+10. 分派：`Dispatch(MCP 请求的上下文, 目标端点, 记录器, 重放)`，重放的接入端点是 MCP 请求的接入端点。记录器收下状态码、响应头与应答体，应答体收到 `max-result-bytes` 为止，超出的写入返回错误。它不实现 `Flusher` 与 `Hijacker`：这条路径只接非流式应答。随后按工具结果一节的表转换。
+
+### 推送工具的流式重放
+
+推送工具调用与普通工具调用共用参数核对、租户名、重放构造与派发，差别在应答的记录与送达：
+
+1. 在主流程构造重放之前，工具先核对协议版本为 2026-07-28 或更晚，且调用元数据里有字符串或数字的进度令牌；不满足时返回错误结果，不发起重放（REQ-programmatic-access-012）。
+2. 参数、租户名、路径、查询、请求体、请求头、连接属性与上下文按普通工具重放的第 1 至 9 步构造；租户寻址的工具同样经 `Addresser` 写入租户名。流式重放的请求头把 `Accept` 设为 `text/event-stream`，普通工具保持 `application/json`。
+3. 分派时交给 `streamRecorder`。它实现 `nethttp.ResponseWriter` 与 `nethttp.Flusher`：目标 SSE 路由经 gin 的 `Flush` 找到它。目标写出响应头时，若状态是 2xx 且基媒体类型是 `text/event-stream`，它进入流式模式；否则按普通工具的记录器处理——2xx 非 SSE 以媒体类型不符返回错误结果，非 2xx 缓冲应答体至 `max-result-bytes` 后按错误结果作答。
+4. 流式模式下，每次写入的字节交给增量 SSE 解析器。解析器识别 CRLF、LF 与 CR 行尾、开头 BOM、注释行、`data`、`event`、`id`、`retry` 与未知字段；空行处派发一条事件，没有 `data` 字段的事件不派发。`max-event-bytes` 只累计当前事件从上一空行之后到这一空行的字节（含字段名、冒号、空格与行尾），空行派发后重置，不跨事件累计；超限记为超限错误，不继续读取。流中的数据不是合法 UTF-8，或流在一条事件未以空行结束时结束，记为不合法帧，不继续读取。只在读到完整事件时调用通知回调，不缓冲整段应答体。
+5. 通知回调用 SDK 传给 ToolHandler 的 `ctx` 与 `request.Session` 调用 `ServerSession.NotifyProgress`：这个 `ctx` 带 SDK 的请求标识，通知才落到本次 `tools/call` 的 POST 流；不得用 `r.Context()`、重放上下文或 `context.Background()` 发通知。进度令牌取自调用元数据，`progress` 从 1 起按事件递增，`message` 为事件 `data` 原文（多行以换行连接），`_meta` 的保留键 `io.speed/sse` 带 `{event, id}`（`event` 缺省为 `message`，没有 `id:` 时省略）。发送与事件写入在同一条链上同步，慢的客户端通过 HTTP 背压影响自己的流；通知写不出时停止读取、取消重放并结束调用。
+6. 结束条件：目标 SSE 流正常结束时返回空成功结果；目标 handler 以 `nethttp.ErrAbortHandler` 在应答头写出后中止时，入口恢复层原样放行的 panic 由 `Dispatch` 外层接住，返回事件流异常结束的错误结果；调用方关闭请求时请求上下文取消，推送工具所用的 SSE handler 设置 `StreamableHTTPOptions.PropagateRequestCancellation: true`（只对 2026-07-28 及更晚生效），重放上下文随之取消，目标 SSE 路由退出；MCP 服务器所在端点排空时，在 MCP 请求的上下文（`Dispatch` 的 `from`）上取 `speedhttp.Draining`，它关闭即取消重放，目标路由退出，调用以空成功结果结束。因调用方取消或排空结束的调用不产生错误结果。
+7. 取消或超限时，已发出的进度通知不能撤回；本模块不保存事件、不重试、不补发。工具结果按工具结果一节的表转换。
 
 ### 限流的记账
 
-一次工具调用在配额层只计一次，记在服务器所在端点名下（[ADR-ratelimit-dimension](../../adr/adr-ratelimit-dimension.md)）：
+一次工具调用在配额层只计一次，记在服务器所在端点名下（[ADR-ratelimit-dimension](../../adr/adr-ratelimit-dimension.md)）。推送工具调用按一次 MCP 请求计一次，事件流上发出的通知不另计数：
 
 - 服务器所在端点受配额层守卫时，MCP 请求在那里计数。MCP 请求没有租户上下文，租户段取令牌的限定租户，按限定租户在这个端点上的额度判定；令牌没有限定租户时不带租户段，按全局层判定。重放的接入端点受守卫，目标端点的配额层不再计数。`initialize`、`tools/list` 与没有走到重放的工具调用同样各计一次。
 - 服务器所在端点不受守卫时，重放在目标端点的配额层计数，记在接入端点即服务器所在端点名下，租户取重放解析出的租户；不派生重放的消息不计数。
@@ -379,7 +497,7 @@ type target struct {
 | 阶段 | 行为 |
 |---|---|
 | `Prepare` | 读配置并校验；`servers` 为空时表态关闭。 |
-| `Init` | 取 `Router` 与 `Dispatcher`；按工具的生成建工具，收集并合成各服务器的使用说明；为每个服务器取端点、以 `Route` 挂 `POST` 路由；取得到 `authz.Gate` 时以 `Open(POST, path)` 登记各服务器的路由。 |
+| `Init` | 取 `Router` 与 `Dispatcher`；按工具的生成建工具（经 `tenant.EndpointTenancy` 判定目标端点解析租户的 operation 导出的工具也是租户寻址的工具），收集并合成各服务器的使用说明；为每个服务器取端点、以 `Route` 挂 `POST` 路由；取得到 `authz.Gate` 时以 `Open(POST, path)` 登记各服务器的路由。 |
 | `Start` | 按 `tenant.Addresser` 与 `tenant.NameResolver` 定下租户寻址的工具，写诊断。 |
 
 其余阶段无动作。请求由入口模块的监听交来，本模块不持有需要停止的资源。
@@ -390,7 +508,7 @@ type target struct {
 
 | 错误 | 判据 | 错误点名 |
 |---|---|---|
-| `ErrInvalidConfig` | 配置取值错误：服务器名不合写法、缺 `endpoint` 或 `path`、路径不是规整写法或带动态段、`max-result-bytes` 不为正、条目里有认不出的键 | 完整键路径与原值，认不出的键另带可用的键 |
+| `ErrInvalidConfig` | 配置取值错误：服务器名不合写法、缺 `endpoint` 或 `path`、路径不是规整写法或带动态段、`max-result-bytes` 或 `max-event-bytes` 不为正、条目里有认不出的键 | 完整键路径与原值，认不出的键另带可用的键 |
 | `http.ErrUnknownEndpoint`（包装） | 服务器或导出 operation 所在的 `Spec` 点名的端点未声明 | 服务器名或模块名，与可用的端名 |
 | `ErrUnsupportedOperation` | 导出的 operation 建不成工具 | 模块名、operation 标识与建不成的原因 |
 | `ErrToolConflict` | 同一服务器上两个工具同名 | 服务器名、工具名与两处来源的模块名 |
@@ -400,7 +518,7 @@ type target struct {
 
 两个服务器在同一端点上挂同一路径，或服务器的路径与端点上的其他路由冲突，由入口模块在 `Serve` 以 `http.ErrRouteConflict` 报出。
 
-一次工具调用的失败都写成工具结果，不改变 MCP 请求的状态码（见工具结果一节）。MCP 请求的上下文取消时，重放随之取消，客户端收不到结果；本模块自身的 panic 由所在端点的兜底层接住，答 500。
+一次工具调用的失败都写成工具结果，不改变 MCP 请求的状态码（见工具结果一节）。MCP 请求的上下文取消时，重放随之取消，客户端收不到结果；本模块自身的 panic 由所在端点的兜底层接住，应答头尚未写出时答 500，已经写出后恢复层不再改写应答。推送工具调用在应答头写出后目标 handler 以 `nethttp.ErrAbortHandler` 中止时，入口恢复层原样放行的 panic 由分派调用处接住并转成错误结果；以其他 panic 中止时恢复层静默结束流，工具得到空成功结果。因调用方取消或服务端排空而结束的调用按取消处理，不报错误。
 
 ### 非保证
 
@@ -409,16 +527,21 @@ type target struct {
 - **错误结果不表示操作没有生效。** 应答体超限、MCP 请求中途断开时，操作可能已经执行完毕。
 - **重放不经目标监听的套接字级限制**：读取请求头的时限、请求头大小与 TLS 握手都只作用于 MCP 请求自己。
 - **工具集合在进程的生命期内不变。** 运行期设置关掉的能力，它的工具仍在列表里，调用得到该操作自己的应答。
+- **推送是提示，不保证送达与顺序。** 事件不存储、不重试、不补发；调用方断开、调用已结束或写入落在别的副本时收不到提示，事件到达的先后不构成业务顺序（[ADR-mcp-push-tools](../../adr/adr-mcp-push-tools.md)）。
+- **已发出的通知不能撤回。** 事件流中途因帧不合法、事件超限或目标中止而失败时，错误结果只说明流没有正常到终。
+- **长连接打开之后不再重做访问判定。** 认证、租户解析、准入与授权在重放进入目标端点链时判定一次，与直接调用同一 SSE 接口相同；这之后成员关系或授权的变化不结束已打开的流。
+- **推送工具的调用门槛由调用方满足。** 客户端须使用 2026-07-28 或更晚的协议、支持 `notifications/progress`，并在调用元数据里给出进度令牌；本模块不核对客户端能力，不满足条件的调用得到错误结果，不进入流式重放（REQ-programmatic-access-012）。
+- **长连接的调用只计一次。** 推送工具调用与普通工具调用一样按一次 MCP 请求计限流，事件本身不计数。
 
 ## 并发与事务边界
 
-服务器与工具在 `Init` 建成、`Start` 定下，此后只读，多个协程可以并发读。每个 MCP 请求各建一个 SDK 服务器对象，彼此不共享；工具调用在该请求的处理协程里同步重放。
+服务器与工具在 `Init` 建成、`Start` 定下，此后只读，多个协程可以并发读。每个 MCP 请求各建一个 SDK 服务器对象，彼此不共享；工具调用在该请求的处理协程里同步重放。推送工具调用里，目标 SSE 路由的事件写出与进度通知的转发在同一条同步调用链上，每次事件在通知写出后才返回给目标路由；慢客户端通过 HTTP 背压拖慢自己的流，不阻塞其他连接。目标 SSE 路由在调用方关闭 MCP 请求（请求上下文取消）或 MCP 服务器所在端点排空时看到上下文取消，注销连接并返回。
 
 本模块不写存储，不开事务。重放是另一次请求，目标端点的链与 handler 在里面开的事务与 MCP 请求无关。
 
 ## 扩展点
 
-**导出新的工具不修改本模块**：声明 operation 的模块给它加 `http.ExportTool` 选项、重新生成片段即可（见 [http](http/design-http.md) 的工具导出）。为服务器补充使用说明同样只需在模块的 `Resources` 里加一份 `Instructions`。
+**导出新的工具不修改本模块**：声明 operation 的模块给它加 `http.ExportTool` 选项、重新生成片段即可（见 [http](http/design-http.md) 的工具导出）。成功应答为 `text/event-stream` 的 operation 同样经这个选项导出为推送工具，不另加导出选项；`notification.stream.subscribe` 与站内信收件箱的只读操作声明为导出给服务器 `agent` 的工具。为服务器补充使用说明同样只需在模块的 `Resources` 里加一份 `Instructions`。
 
 ## 实现状态
 
@@ -431,3 +554,6 @@ type target struct {
 | 限定租户已删除时不发重放，提示重新授权 | 已实现 | `pkg/mcp` |
 | 限定租户的换名或名册读取失败时不发重放，答 503 问题文档 | 已实现 | `pkg/mcp/tenant.go` `(*tool).tenantName`、`tenantLookupFailure` |
 | 资源类型 `Instructions` 与服务器的使用说明 | 已实现 | `pkg/mcp` |
+| 推送工具：从 SSE 成功应答建工具、流式重放与进度通知 | 未实现 | — |
+| 目标端点解析租户的 operation 导出的工具租户寻址（`tenant.EndpointTenancy`） | 未实现 | — |
+| `mcp.max-event-bytes` 配置 | 未实现 | — |
