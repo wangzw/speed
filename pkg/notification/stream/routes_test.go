@@ -86,6 +86,12 @@ func TestTheHeadersAreFlushedBeforeTheFirstEvent(t *testing.T) {
 	case <-time.After(coretest.Scale(30 * time.Second)):
 		t.Fatal("the stream did not end after the request context was cancelled")
 	}
+	rig.p.hub.mu.Lock()
+	open := len(rig.p.hub.conns)
+	rig.p.hub.mu.Unlock()
+	if open != 0 {
+		t.Errorf("the cancelled stream left %d connections registered, want none", open)
+	}
 }
 
 // A request with no identity is a 401: there is no recipient to scope a
@@ -134,6 +140,12 @@ func TestTheFrameIsAnEventNamedMessageWithJsonData(t *testing.T) {
 	case <-done:
 	case <-time.After(coretest.Scale(30 * time.Second)):
 		t.Fatal("the stream did not end after the request context was cancelled")
+	}
+	rig.p.hub.mu.Lock()
+	open := len(rig.p.hub.conns)
+	rig.p.hub.mu.Unlock()
+	if open != 0 {
+		t.Errorf("the cancelled stream left %d connections registered, want none", open)
 	}
 }
 

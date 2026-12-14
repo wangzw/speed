@@ -213,6 +213,60 @@ func TestListOrdersFiltersAndPaginates(t *testing.T) {
 	})
 }
 
+// Reading messages back returns each message's own title, body, params and
+// link; the result does not change when the messages' stored order differs from
+// the order a consumer might see hints arrive in.
+func TestReadbackContentFollowsEachMessageNotItsOrder(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		e.on(t, host{}).drive(t, func(_ context.Context, reg *core.Registry) error {
+			in := inboxOf(t, reg)
+			s := product(t, reg)
+			ctx := tenantCtx(t, reg, "acme")
+
+			plant(t, s, "acme", message{
+				ID: "later", RecipientUserID: "user-1", TypeKey: "t", Group: "demo",
+				Title: "Later title", Body: "Later body",
+				Params: `{"to":"later@example.test"}`, Link: "/later",
+				CreatedAt: 200,
+			})
+			plant(t, s, "acme", message{
+				ID: "earlier", RecipientUserID: "user-1", TypeKey: "t", Group: "demo",
+				Title: "Earlier title", Body: "Earlier body",
+				Params: `{"to":"earlier@example.test"}`, Link: "/earlier",
+				CreatedAt: 100,
+			})
+
+			page, err := in.List(ctx, "user-1", notification.ListQuery{Limit: 10})
+			if err != nil {
+				t.Errorf("listing: %v", err)
+				return errCaseFailed
+			}
+			want := map[string]struct {
+				title, body, params, link string
+			}{
+				"later":   {"Later title", "Later body", "later@example.test", "/later"},
+				"earlier": {"Earlier title", "Earlier body", "earlier@example.test", "/earlier"},
+			}
+			if len(page.Items) != len(want) {
+				t.Errorf("the page holds %d messages, want %d", len(page.Items), len(want))
+			}
+			for _, got := range page.Items {
+				expected, ok := want[got.ID]
+				if !ok {
+					t.Errorf("the page carries an unexpected message %q", got.ID)
+					continue
+				}
+				if got.Title != expected.title || got.Body != expected.body ||
+					got.Link != expected.link || got.Params["to"] != expected.params {
+					t.Errorf("the message %q reads back as %+v, want title %q body %q params to=%q link %q",
+						got.ID, got, expected.title, expected.body, expected.params, expected.link)
+				}
+			}
+			return nil
+		})
+	})
+}
+
 // The listing hides expired rows.
 func TestListHidesExpiredRows(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, e engine) {

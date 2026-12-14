@@ -50,4 +50,6 @@
 
 ## 端到端测试
 
-未实现
+`starters/demo/server/e2e_mcp_push_test.go` `TestE2EPushToolDeliversInboxEvents`（步骤 2 至 6、推送提示字段与收件箱内容、未读数加一、关闭与重开不补发）、`TestE2EPushToolsRefuseCallsWithoutABoundTenant`（没有限定组织的访问）、`TestE2EPushInboxIsScopedToTheBoundTenant`（访问限定在组织 B 时只读组织 B 的消息）；`TestE2EPushToolEndsOnShutdownDrain` 覆盖服务端排空时调用结束，`TestE2EPushCallAuditsLikeADirectSSECall` 覆盖推送调用与直接 SSE 调用的审计等价。
+
+备选路径中的协议版本与令牌拒绝、已删除限定租户由 `pkg/mcp` 的包内用例覆盖，失去成员关系由 `starters/demo/server/e2e_mcp_test.go` 的 `TestE2EAToolCallAnswersAndAuditsLikeTheHTTPCall` 覆盖；断开重开不补发、Hub 无历史与按副本隔离由 `pkg/notification/stream` 的包内用例覆盖。提示到达顺序不改变回读内容：收件箱按消息标识从存储回读，不依赖推送到达顺序，由 `pkg/notification/inbox` 的 `TestReadbackContentFollowsEachMessageNotItsOrder` 覆盖。

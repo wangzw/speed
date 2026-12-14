@@ -51,10 +51,14 @@ func (b *stubBus) subscribed(eventType string) int {
 var _ event.Bus = (*stubBus)(nil)
 
 func inboxEvent(tenant, recipient string) event.Event {
+	return inboxEventWithMessage(tenant, recipient, "message-1")
+}
+
+func inboxEventWithMessage(tenant, recipient, messageID string) event.Event {
 	return event.Event{
 		Type: eventInboxCreated,
 		Payload: map[string]any{
-			"message_id":        "message-1",
+			"message_id":        messageID,
 			"tenant_id":         tenant,
 			"recipient_user_id": recipient,
 			"type_key":          "billing.invoice_paid",

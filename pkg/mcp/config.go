@@ -16,20 +16,34 @@ const (
 
 	serversItem        = "servers"
 	maxResultBytesItem = "max-result-bytes"
+	maxEventBytesItem  = "max-event-bytes"
 	endpointKey        = "endpoint"
 	pathKey            = "path"
 
 	// defaultMaxResultBytes is the cap on one replay's response body when the
 	// configuration does not set one.
 	defaultMaxResultBytes = int64(1 << 20)
+	// defaultMaxEventBytes is the cap on one SSE event in a push tool call when
+	// the configuration does not set one.
+	defaultMaxEventBytes = int64(1 << 20)
 )
 
 type moduleConfig struct {
 	// MaxResultBytes is the largest response body a replayed tool call accepts.
 	// It is a pointer so an absent key takes the default instead of reading as 0.
 	MaxResultBytes *int64 `config:"max-result-bytes"`
+	// MaxEventBytes is the largest SSE event a push tool call forwards. It is a
+	// pointer so an absent key takes the default instead of reading as 0.
+	MaxEventBytes *int64 `config:"max-event-bytes"`
 
 	Servers map[string]serverConfig `config:"servers"`
+}
+
+// limits are the two caps one replay observes: the buffered response body and
+// one SSE event of a push tool call.
+type limits struct {
+	resultBytes int64
+	eventBytes  int64
 }
 
 type serverConfig struct {
@@ -70,6 +84,11 @@ func schema() config.Schema {
 				Description: "the largest replay response body a tool call accepts, in " +
 					"bytes; leaving it out takes one mebibyte",
 			},
+			maxEventBytesItem: {
+				Origins: config.OriginPrimary,
+				Description: "the largest SSE event a push tool call forwards, in bytes; " +
+					"leaving it out takes one mebibyte",
+			},
 			serversItem: {
 				Origins: config.OriginPrimary,
 				Description: "the MCP servers, each mounted on an endpoint at one " +
@@ -80,29 +99,42 @@ func schema() config.Schema {
 }
 
 // resolve validates the configuration and returns the servers by name together
-// with the result cap. An empty server set is valid: it is what makes the module
+// with the two caps. An empty server set is valid: it is what makes the module
 // stand down in Prepare rather than fail.
-func (c moduleConfig) resolve() (map[string]*server, int64, error) {
-	maxResultBytes := defaultMaxResultBytes
+func (c moduleConfig) resolve() (map[string]*server, limits, error) {
+	resolvedLimits := limits{
+		resultBytes: defaultMaxResultBytes,
+		eventBytes:  defaultMaxEventBytes,
+	}
 	if c.MaxResultBytes != nil {
 		if *c.MaxResultBytes <= 0 {
-			return nil, 0, fmt.Errorf("%w: %s.%s is %d; it has to be positive, because it "+
+			return nil, limits{}, fmt.Errorf("%w: %s.%s is %d; it has to be positive, because it "+
 				"bounds how much of a replay's response body a tool call accepts, and leaving "+
 				"the key out takes the default of %d bytes",
 				ErrInvalidConfig, configPath, maxResultBytesItem, *c.MaxResultBytes,
 				defaultMaxResultBytes)
 		}
-		maxResultBytes = *c.MaxResultBytes
+		resolvedLimits.resultBytes = *c.MaxResultBytes
+	}
+	if c.MaxEventBytes != nil {
+		if *c.MaxEventBytes <= 0 {
+			return nil, limits{}, fmt.Errorf("%w: %s.%s is %d; it has to be positive, because it "+
+				"bounds one SSE event a push tool call forwards, and leaving the key out takes "+
+				"the default of %d bytes",
+				ErrInvalidConfig, configPath, maxEventBytesItem, *c.MaxEventBytes,
+				defaultMaxEventBytes)
+		}
+		resolvedLimits.eventBytes = *c.MaxEventBytes
 	}
 	servers := make(map[string]*server, len(c.Servers))
 	for _, name := range slices.Sorted(maps.Keys(c.Servers)) {
 		resolved, err := c.Servers[name].resolve(name)
 		if err != nil {
-			return nil, 0, err
+			return nil, limits{}, err
 		}
 		servers[name] = resolved
 	}
-	return servers, maxResultBytes, nil
+	return servers, resolvedLimits, nil
 }
 
 func (c serverConfig) resolve(name string) (*server, error) {

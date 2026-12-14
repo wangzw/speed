@@ -175,10 +175,11 @@ func TestModuleDeclaresItsNameAndDependencies(t *testing.T) {
 		reflect.TypeFor[*speedhttp.Dispatcher](): true,
 	}
 	wantOptional := map[reflect.Type]bool{
-		reflect.TypeFor[*tenant.Addresser]():    true,
-		reflect.TypeFor[*tenant.NameResolver](): true,
-		reflect.TypeFor[*tenant.Catalog]():      true,
-		reflect.TypeFor[*speedlog.Logger]():     true,
+		reflect.TypeFor[*tenant.Addresser]():       true,
+		reflect.TypeFor[*tenant.EndpointTenancy](): true,
+		reflect.TypeFor[*tenant.NameResolver]():    true,
+		reflect.TypeFor[*tenant.Catalog]():         true,
+		reflect.TypeFor[*speedlog.Logger]():        true,
 	}
 	seen := map[reflect.Type]bool{}
 	for _, req := range m.Requires {

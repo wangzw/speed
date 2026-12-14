@@ -170,7 +170,7 @@ MCP 客户端在 `initialize` 的应答里读到服务器的 `instructions`，�
 
 ### 对宿主的要求
 
-- **命令点名 `mcp` 与入口模块。** 要提供租户寻址的工具（含 `tenants` 作用域与目标端点解析租户的 operation），命令同时纳入租户解析模块与交付 `tenant.NameResolver` 的租户名册，且选定的取法支持写入；解析模块交付 `tenant.EndpointTenancy`，mcp 据它认出目标端点解析租户的操作。内建的 `header`、`subdomain` 与 `path` 都实现写入，但 `path` 只能替换配置的 `path-index` 段；路径不带租户段的 operation（例如站内信推送订阅与收件箱读取）要求选 `header` 或 `subdomain` 取法，`path` 取法下这些工具不应导出。调用这些工具的令牌要带限定租户：授权码由用户在同意页选定，令牌交换由宿主的挂钩给出（见 [authn-authorize](authn/design-authn-authorize.md) 与 [authn-workload](authn/design-authn-workload.md)）。
+- **命令点名 `mcp` 与入口模块。** 要提供租户寻址的工具（含 `tenants` 作用域与目标端点解析租户的 operation），命令同时纳入租户解析模块与交付 `tenant.NameResolver` 的租户名册，且选定的取法支持写入；解析模块交付 `tenant.EndpointTenancy`，mcp 据它认出目标端点解析租户的操作。内建的 `header`、`subdomain` 与 `path` 都实现写入，但 `path` 只能替换配置的 `path-index` 段。`Start` 对每个租户寻址工具探测选定的 `Addresser`：路径不带租户段、而 `path` 取法会改写非租户段的工具（例如站内信推送订阅与收件箱读取）从服务器去掉并写一行 Warn；部署要提供这些工具须选 `header` 或 `subdomain` 取法。调用这些工具的令牌要带限定租户：授权码由用户在同意页选定，令牌交换由宿主的挂钩给出（见 [authn-authorize](authn/design-authn-authorize.md) 与 [authn-workload](authn/design-authn-workload.md)）。
 - **服务器所在的端点受认证网关守卫。** MCP 客户端靠网关的 401 开始授权（REQ-programmatic-access-007）。本模块不核对这一条：不受守卫的端点上，不带凭据的请求也能列出工具，调用在重放时由目标端点拒绝。
 - **服务器挂在专用的端点上，MCP 才是单独的限流单元。** 服务器与导出的 operation 在同一个端点上时，工具调用与直接调用落进同一份计数（见限流的记账）。
 - **服务器所在的端点受配额层守卫，协议消息才受限。** 不受守卫时，只有重放在目标端点的配额层计数，`initialize`、`tools/list` 与没有走到重放的工具调用都不计数（见限流的记账）。
@@ -450,7 +450,9 @@ func (p *sseParser) feed(chunk []byte, emit func(sseEvent) error) error
 
 **工具在这里一次建成并校验**：每个建成的工具在一个一次性的 SDK 服务器上登记一次，登记 panic 或出错都以 `ErrUnsupportedOperation` 失败。SDK 对不合法的模式在登记时 panic，对不合法的工具名只记日志，而请求期每条请求都新建服务器；启动时校验过的工具，请求期登记不会失败。
 
-`Start` 里，`tenant.Addresser` 缺席、`Addressable()` 为假或 `tenant.NameResolver` 缺席时，从各服务器去掉租户寻址的工具（含目标端点解析租户的），记一行 Warn 点名它们。随后逐个服务器写一行 Info：服务器名、端点、路径与工具名；没有工具的服务器记 Warn。
+`Start` 里，`tenant.Addresser` 缺席、`Addressable()` 为假或 `tenant.NameResolver` 缺席时，从各服务器去掉租户寻址的工具（含目标端点解析租户的），记一行 Warn 点名它们。取法在场但对某个租户寻址工具的重放路径探测失败时（例如 `path` 取法碰到没有租户路径段的路径，或取法无法把名字写进该路径），同样从服务器去掉这个工具并记一行 Warn。随后逐个服务器写一行 Info：服务器名、端点、路径与工具名；没有工具的服务器记 Warn。
+
+`path` 取法的探测对路径模板填占位参数后调用 `Addresser.Address`，确认调用前后的路径不变；`header` 与 `subdomain` 取法不改路径，因而不受影响。
 
 ### 取材域
 
@@ -554,6 +556,6 @@ func (p *sseParser) feed(chunk []byte, emit func(sseEvent) error) error
 | 限定租户已删除时不发重放，提示重新授权 | 已实现 | `pkg/mcp` |
 | 限定租户的换名或名册读取失败时不发重放，答 503 问题文档 | 已实现 | `pkg/mcp/tenant.go` `(*tool).tenantName`、`tenantLookupFailure` |
 | 资源类型 `Instructions` 与服务器的使用说明 | 已实现 | `pkg/mcp` |
-| 推送工具：从 SSE 成功应答建工具、流式重放与进度通知 | 未实现 | — |
-| 目标端点解析租户的 operation 导出的工具租户寻址（`tenant.EndpointTenancy`） | 未实现 | — |
-| `mcp.max-event-bytes` 配置 | 未实现 | — |
+| 推送工具：从 SSE 成功应答建工具、流式重放与进度通知 | 已实现 | `pkg/mcp/stream.go` `(*tool).streamCall`、`streamRecorder`、`sseParser`；`pkg/mcp/unsupported.go` `successShape`；`pkg/mcp/server.go` `(*server).serve`、`(*server).mount`；`pkg/mcp/build.go` `buildTools`、`(*tool).makeCall` |
+| 目标端点解析租户的 operation 导出的工具租户寻址（`tenant.EndpointTenancy`） | 已实现 | `pkg/tenant/capabilities.go` `EndpointTenancy`；`pkg/tenant/resolve/tenancy.go`；`pkg/mcp/build.go` `buildTools` |
+| `mcp.max-event-bytes` 配置 | 已实现 | `pkg/mcp/config.go` `maxEventBytesItem`、`moduleConfig.resolve` |

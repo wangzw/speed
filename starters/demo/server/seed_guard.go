@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
@@ -40,7 +41,8 @@ type seedGuardHTTPConfig struct {
 }
 
 type seedGuardListener struct {
-	Address string `config:"address"`
+	Address      string         `config:"address"`
+	WriteTimeout *time.Duration `config:"write-timeout"`
 }
 
 type seedAccountsView struct {

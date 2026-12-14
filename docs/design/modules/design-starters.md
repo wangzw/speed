@@ -159,11 +159,11 @@ starters/demo/
 | REQ-programmatic-access-007 | 服务端用例 | `starters/demo/server/e2e_authorize_test.go` 的 `TestE2ETheMetadataIsServedFromTheBackendListener` |
 | REQ-programmatic-access-008 | 服务端用例 | `starters/demo/server/e2e_workload_test.go` 的 `TestE2EWorkloadExchangeTrustsOnlyTheDeclaredIssuer`、`TestE2ERunWithoutIssuersRefusesTheExchange` |
 | REQ-programmatic-access-009 | 服务端用例 | `starters/demo/server/e2e_workload_test.go` 的 `TestE2EWorkloadTokenCarriesTheHostsDecision` |
-| REQ-programmatic-access-010 | 服务端用例 | 未实现 |
-| REQ-programmatic-access-011 | 服务端用例 | 未实现 |
-| REQ-programmatic-access-012 | 服务端用例 | 未实现 |
-| REQ-programmatic-access-013 | 服务端用例 | 未实现 |
-| REQ-programmatic-access-014 | 服务端用例 | 未实现 |
+| REQ-programmatic-access-010 | 服务端用例 | `starters/demo/server/e2e_mcp_push_test.go` `TestE2EPushToolDeliversInboxEvents`；事件解析边界由 `pkg/mcp` 的包内用例覆盖 |
+| REQ-programmatic-access-011 | 服务端用例 | `starters/demo/server/e2e_mcp_push_test.go` `TestE2EPushToolDeliversInboxEvents`、`TestE2EPushToolsRefuseCallsWithoutABoundTenant`、`TestE2EPushInboxIsScopedToTheBoundTenant`；失去成员关系后的拒绝由 `starters/demo/server/e2e_mcp_test.go` `TestE2EAToolCallAnswersAndAuditsLikeTheHTTPCall` 覆盖；已删除租户与跨租户隔离另由 `pkg/mcp`、`pkg/notification/inbox` 与 `pkg/notification/stream` 的包内用例覆盖 |
+| REQ-programmatic-access-012 | 服务端用例 | `starters/demo/server/e2e_mcp_push_test.go` `TestE2EPushToolDeliversInboxEvents`、`TestE2EPushToolsRefuseCallsWithoutABoundTenant`；数字令牌、旧协议与不合要求的令牌由 `pkg/mcp` 的包内用例覆盖 |
+| REQ-programmatic-access-013 | 服务端用例 | `starters/demo/server/e2e_mcp_push_test.go` `TestE2EPushToolDeliversInboxEvents`、`TestE2EPushToolEndsOnShutdownDrain`、`TestE2EPushCallsCountAgainstTheMCPEndpoint`、`TestE2EPushCallAuditsLikeADirectSSECall`；失败分支由 `pkg/mcp` 的包内用例覆盖 |
+| REQ-programmatic-access-014 | 服务端用例 | `starters/demo/server/e2e_mcp_push_test.go` `TestE2EPushToolDeliversInboxEvents`；Hub 无历史、重开不补发与按副本隔离由 `pkg/notification/stream` 的包内用例覆盖 |
 
 工作负载的服务端用例在回环地址上起一个以自签根证书出 https 的 OIDC 签发方，发布发现文档（[REF-openid-connect-discovery](../../references.md)）与 JWKS（[REF-rfc7517](../../references.md)），为每个用例签出身份令牌；用例在副本里写出 `authn.workload.issuers`、两个出站开关与 `demo.workload.bindings`，经平台管理接口建出带绑定所点名用户名的服务账户。签发方与示范进程各取空闲端口，各用例的签发方与根证书互不共享。
 
@@ -634,4 +634,4 @@ flowchart TD
 | 授权码的浏览器走查与服务端用例（REQ-programmatic-access-001 至 005、007 的元数据） | 已实现 | `starters/demo/web/e2e/specs/journey-client-program-authorization.spec.ts`；`starters/demo/server/e2e_authorize_test.go` `TestE2EAnImpersonatedSessionCannotDecide`、`TestE2EACodeIsRedeemedOnceAndOnlyWithItsVerifier`、`TestE2ETheMetadataIsServedFromTheBackendListener` |
 | 工作负载的服务端用例与本地签发方（REQ-programmatic-access-008、009） | 已实现 | `starters/demo/server/e2e_workload_test.go` `TestE2EWorkloadExchangeTrustsOnlyTheDeclaredIssuer`、`TestE2ERunWithoutIssuersRefusesTheExchange`、`TestE2EWorkloadTokenCarriesTheHostsDecision`；`starters/demo/server/e2e_workload_issuer_test.go` `newLocalWorkloadIssuer`、`(*localWorkloadIssuer).mint`；`starters/demo/AGENTS.md` "The end-to-end assembly's workload issuer" |
 | MCP 的浏览器走查与服务端用例（REQ-programmatic-access-006、007） | 已实现 | `starters/demo/web/e2e/specs/journey-agent-calls-tools.spec.ts`；`starters/demo/server/e2e_mcp_test.go` `TestE2EAToolCallAnswersAndAuditsLikeTheHTTPCall`、`TestE2EToolCallsCountAgainstTheMCPEndpoint` |
-| 通知能力导出给服务器 `agent` 的推送与收件箱读取工具（REQ-programmatic-access-010 至 014） | 未实现 | — |
+| 通知能力导出给服务器 `agent` 的推送与收件箱读取工具（REQ-programmatic-access-010 至 014） | 已实现 | `pkg/notification/stream/operations.go` `subscribeOperation`；`pkg/notification/inbox/operations.go` `listMessagesOperation`、`unreadCountOperation`；`pkg/notification/stream/openapi/stream.json`、`pkg/notification/inbox/openapi/inbox.json`；`starters/demo/server/e2e_mcp_push_test.go` `TestE2EPushToolDeliversInboxEvents`、`TestE2EPushToolsRefuseCallsWithoutABoundTenant`、`TestE2EPushToolEndsOnShutdownDrain`、`TestE2EPushCallsCountAgainstTheMCPEndpoint`、`TestE2EPushInboxIsScopedToTheBoundTenant`、`TestE2EPushCallAuditsLikeADirectSSECall`；`starters/demo/server/defaults.go` 的 backend 监听 |

@@ -43,6 +43,91 @@ const systemFragment = `{
 
 var systemSpec = speedhttp.Spec{Endpoint: "mcp", Document: []byte(systemFragment)}
 
+// apiSystemFragment exports an ordinary-scope operation whose target endpoint
+// is api, not the endpoint the MCP server is mounted on.
+const apiSystemFragment = `{
+  "openapi": "3.1.0",
+  "info": {"title": "api", "version": "1.0.0"},
+  "paths": {
+    "/items": {
+      "get": {
+        "operationId": "api.items.list",
+        "summary": "List the items",
+        "responses": {
+          "200": {
+            "description": "The items",
+            "content": {"application/json": {"schema": {"type": "object", "properties": {"items": {"type": "array"}}}}}
+          }
+        },
+        "x-speed-mcp": {"servers": ["agent"], "read_only": true, "destructive": false, "idempotent": true}
+      }
+    }
+  }
+}`
+
+var apiSystemSpec = speedhttp.Spec{Endpoint: "api", Document: []byte(apiSystemFragment)}
+
+// apiTenantPathFragment is an ordinary-scope operation with a tenant path
+// parameter on a target endpoint tenant.resolve can guard.
+const apiTenantPathFragment = `{
+  "openapi": "3.1.0",
+  "info": {"title": "api", "version": "1.0.0"},
+  "paths": {
+    "/tenants/{tenant}/items/{item}": {
+      "get": {
+        "operationId": "api.items.get",
+        "summary": "Read an item",
+        "parameters": [
+          {"name": "tenant", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "item", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "The item",
+            "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "string"}}}}}
+          }
+        },
+        "x-speed-mcp": {"servers": ["agent"], "read_only": true, "destructive": false, "idempotent": true}
+      }
+    }
+  }
+}`
+
+var apiTenantPathSpec = speedhttp.Spec{
+	Endpoint: "api", Prefix: "api", Version: "v1", Scope: speedhttp.ScopeSystem,
+	Document: []byte(apiTenantPathFragment),
+}
+
+// apiTenantQueryFragment exports an ordinary-scope operation naming the tenant
+// only as a query parameter, so a guarded target endpoint makes it unusable.
+const apiTenantQueryFragment = `{
+  "openapi": "3.1.0",
+  "info": {"title": "api", "version": "1.0.0"},
+  "paths": {
+    "/items": {
+      "get": {
+        "operationId": "api.items.query",
+        "summary": "List items for a tenant query parameter",
+        "parameters": [
+          {"name": "tenant", "in": "query", "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "The items",
+            "content": {"application/json": {"schema": {"type": "object"}}}
+          }
+        },
+        "x-speed-mcp": {"servers": ["agent"], "read_only": true, "destructive": false, "idempotent": true}
+      }
+    }
+  }
+}`
+
+var apiTenantQuerySpec = speedhttp.Spec{
+	Endpoint: "api", Prefix: "api", Version: "v1", Scope: speedhttp.ScopeSystem,
+	Document: []byte(apiTenantQueryFragment),
+}
+
 var errNoName = errors.New("the roster is unreadable")
 
 type stubNames struct {
@@ -221,9 +306,9 @@ func TestANameResolverErrorAnswersThe503Result(t *testing.T) {
 	built := fixtureTool(t, "tasks.get")
 	dispatcher := &capturingDispatcher{}
 	built.call = built.makeCall(dispatcher, &stubAddresser{addressable: true},
-		stubNames{err: errNoName}, 1<<20)
+		stubNames{err: errNoName}, testLimits)
 	ctx := authntest.Context(t, context.Background(), authntest.WithBoundTenant("tenant-id"))
-	result, err := built.call(replayFrom(t, ctx), json.RawMessage(`{"task":"42"}`))
+	result, err := built.call(call{request: replayFrom(t, ctx), args: json.RawMessage(`{"task":"42"}`)})
 	if err != nil {
 		t.Fatalf("the call returned %v", err)
 	}
@@ -253,9 +338,9 @@ func TestACatalogErrorAnswersThe503Result(t *testing.T) {
 	built.catalog = &stubCatalog{err: errNoName}
 	dispatcher := &capturingDispatcher{}
 	built.call = built.makeCall(dispatcher, &stubAddresser{addressable: true},
-		stubNames{name: "acme"}, 1<<20)
+		stubNames{name: "acme"}, testLimits)
 	ctx := authntest.Context(t, context.Background(), authntest.WithBoundTenant("tenant-id"))
-	result, err := built.call(replayFrom(t, ctx), json.RawMessage(`{"task":"42"}`))
+	result, err := built.call(call{request: replayFrom(t, ctx), args: json.RawMessage(`{"task":"42"}`)})
 	if err != nil {
 		t.Fatalf("the call returned %v", err)
 	}
@@ -277,6 +362,62 @@ func TestACatalogErrorAnswersThe503Result(t *testing.T) {
 	}
 }
 
+// TestAPushToolRefusesMissingOrDeletedBoundTenantBeforeReplay checks that a
+// tenant-addressed push tool applies the bound-tenant checks before any replay:
+// no identity, no bound tenant, and a deleted bound tenant each answer an error
+// result without dispatching or delivering a notification.
+func TestAPushToolRefusesMissingOrDeletedBoundTenantBeforeReplay(t *testing.T) {
+	t.Helper()
+	spec := speedhttp.Spec{Endpoint: "api", Prefix: "api", Version: "v1", Scope: speedhttp.ScopeSystem}
+	built, err := buildToolFor(pushOperation(), spec, "test.events", nil, pushExtension, true)
+	if err != nil {
+		t.Fatalf("building the tenanted push tool: %v", err)
+	}
+	dispatched := false
+	dispatcher := dispatchFunc(func(context.Context, string, nethttp.ResponseWriter,
+		*nethttp.Request,
+	) error {
+		dispatched = true
+		return nil
+	})
+	built.call = built.makeCall(dispatcher, &stubAddresser{addressable: true},
+		stubNames{name: "acme"}, testLimits)
+	built.catalog = &stubCatalog{
+		row:   tenant.Tenant{ID: "tenant-id", Name: "gone", Status: tenant.StatusDeleted},
+		found: true,
+	}
+	cases := map[string]struct {
+		ctx  context.Context
+		want string
+	}{
+		"no identity":     {context.Background(), "no bound tenant"},
+		"no bound tenant": {authntest.Context(t, context.Background()), "no bound tenant"},
+		"deleted bound": {
+			authntest.Context(t, context.Background(), authntest.WithBoundTenant("tenant-id")),
+			"does not exist",
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			dispatched = false
+			result, err := built.call(call{request: replayFrom(t, c.ctx), args: json.RawMessage(`{}`)})
+			if err != nil {
+				t.Fatalf("the call returned %v", err)
+			}
+			if !result.IsError {
+				t.Fatal("the call is not an error result")
+			}
+			text, _ := result.Content[0].(*mcpsdk.TextContent)
+			if text == nil || !strings.Contains(text.Text, c.want) {
+				t.Errorf("the refusal is %v, want text naming %q", result.Content, c.want)
+			}
+			if dispatched {
+				t.Error("the refused call made a replay")
+			}
+		})
+	}
+}
+
 // TestReplayTakesTheBoundTenantThroughTheAddresser checks that the bound tenant
 // names the tenant path and reaches the replay through Address.
 func TestReplayTakesTheBoundTenantThroughTheAddresser(t *testing.T) {
@@ -292,7 +433,7 @@ func TestReplayTakesTheBoundTenantThroughTheAddresser(t *testing.T) {
 		t.Fatalf("the tenant name is %q, want acme", name)
 	}
 	values := map[string]json.RawMessage{"task": json.RawMessage(`"42"`)}
-	replay, cancel, err := built.buildReplay(req, values, name)
+	replay, cancel, err := built.buildReplay(req, values, name, false)
 	if err != nil {
 		t.Fatalf("building the replay: %v", err)
 	}
@@ -337,7 +478,7 @@ func TestATenantNameThatCannotBeAPathSegmentIsRefused(t *testing.T) {
 	built := fixtureTool(t, "tasks.get")
 	values := map[string]json.RawMessage{"task": json.RawMessage(`"42"`)}
 	for _, name := range []string{"", ".", "..", "a/b"} {
-		_, _, err := built.buildReplay(replayFrom(t, context.Background()), values, name)
+		_, _, err := built.buildReplay(replayFrom(t, context.Background()), values, name, false)
 		if err == nil || !strings.Contains(err.Error(), "tenant name") {
 			t.Errorf("the tenant name %q returned %v, want a refusal naming the tenant",
 				name, err)
@@ -393,6 +534,15 @@ func startSections() map[string]any {
 	return workingSections(map[string]any{
 		"agent": map[string]any{"endpoint": "mcp", "path": "/mcp/agent"},
 	})
+}
+
+// apiSections is startSections with the api endpoint the ordinary-scope test
+// operations target also declared on the same listener.
+func apiSections() map[string]any {
+	sections := startSections()
+	endpoints := sections["http"].(map[string]any)["endpoints"].(map[string]any)
+	endpoints["api"] = map[string]any{"listener": "backend", "prefixes": []string{"/api"}}
+	return sections
 }
 
 // startTools drives Start with the two fixture modules and returns the tools the
@@ -484,6 +634,252 @@ func TestStartDropsTheTenantedToolsWhenAddrAsUnavailable(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestAnEndpointGuardedOrdinaryToolUsesItsTargetEndpoint checks that the
+// endpoint question is asked about the operation's target endpoint, not the
+// endpoint the MCP server is mounted on, and that guarding the target endpoint
+// leaves an ordinary tool with the tenant path parameter dropped from its input.
+func TestAnEndpointGuardedOrdinaryToolUsesItsTargetEndpoint(t *testing.T) {
+	t.Run("guard on the server endpoint leaves the api-targeted tool", func(t *testing.T) {
+		a := newAssembly(t, apiSections())
+		registerSpecModule(a.reg, "test.api", apiSystemSpec)
+		tenancy := registerCapability(a.reg, "test.tenancy", (*tenant.EndpointTenancy)(nil),
+			stubEndpointTenancy{"mcp": true})
+		got := startTools(t, a, "test.api", tenancy)
+		if want := []string{"api.items.list"}; !slices.Equal(got, want) {
+			t.Errorf("the server lists %v, want %v", got, want)
+		}
+	})
+
+	t.Run("guard on the api endpoint makes the tool tenanted", func(t *testing.T) {
+		a := newAssembly(t, apiSections())
+		registerSpecModule(a.reg, "test.api", apiTenantPathSpec)
+		tenancy := registerCapability(a.reg, "test.tenancy", (*tenant.EndpointTenancy)(nil),
+			stubEndpointTenancy{"api": true})
+		// Without an addresser the tenanted tool is dropped; with one it stays.
+		got := startTools(t, a, append(tenantParticipants(a), "test.api", tenancy)...)
+		if want := []string{"api.items.get"}; !slices.Equal(got, want) {
+			t.Errorf("the server lists %v, want %v", got, want)
+		}
+
+		b := newAssembly(t, apiSections())
+		registerSpecModule(b.reg, "test.api", apiTenantPathSpec)
+		tenancyB := registerCapability(b.reg, "test.tenancy", (*tenant.EndpointTenancy)(nil),
+			stubEndpointTenancy{"api": true})
+		if got := startTools(t, b, "test.api", tenancyB); len(got) != 0 {
+			t.Errorf("the server lists %v without an addresser, want no tool", got)
+		}
+	})
+}
+
+// TestAnEndpointGuardedOrdinaryToolSchemaAndCall checks that an ordinary-scope
+// operation on a guarded target endpoint drops the tenant path parameter from
+// its input schema, refuses a tenant query parameter as tenant-addressed, and
+// replays with the tenant name written by the addresser.
+func TestAnEndpointGuardedOrdinaryToolSchemaAndCall(t *testing.T) {
+	tenantedTool := func(t *testing.T, op fragmentOperation, spec speedhttp.Spec) *tool {
+		t.Helper()
+		built, err := buildToolFor(op, spec, "test.api", nil,
+			speedhttp.ToolExtension{Servers: []string{"agent"}, ReadOnly: true, Idempotent: true}, true)
+		if err != nil {
+			t.Fatalf("building the tenanted ordinary tool: %v", err)
+		}
+		return built
+	}
+
+	operations, _, err := parseFragment(apiTenantPathSpec.Document)
+	if err != nil || len(operations) != 1 {
+		t.Fatalf("parsing the api tenant path fragment: %v (%d operations)", err, len(operations))
+	}
+	built := tenantedTool(t, operations[0], apiTenantPathSpec)
+	properties := built.inputProperties()
+	if _, kept := properties["tenant"]; kept {
+		t.Error("the tenant-addressed ordinary tool keeps the tenant path property")
+	}
+	if _, kept := properties["item"]; !kept {
+		t.Error("the tenant-addressed ordinary tool dropped the item property")
+	}
+
+	queryOps, _, err := parseFragment(apiTenantQuerySpec.Document)
+	if err != nil || len(queryOps) != 1 {
+		t.Fatalf("parsing the api tenant query fragment: %v", err)
+	}
+	_, err = buildToolFor(queryOps[0], apiTenantQuerySpec, "test.api", nil,
+		speedhttp.ToolExtension{Servers: []string{"agent"}, ReadOnly: true, Idempotent: true}, true)
+	if !errors.Is(err, ErrUnsupportedOperation) {
+		t.Fatalf("the tenant query parameter returned %v, want ErrUnsupportedOperation", err)
+	}
+	if !strings.Contains(err.Error(), "tenant-addressed") {
+		t.Errorf("the error %q does not call the operation tenant-addressed", err)
+	}
+	if strings.Contains(err.Error(), "tenant-scoped") {
+		t.Errorf("the error %q calls a guarded ordinary operation tenant-scoped", err)
+	}
+
+	itemOp := operations[0]
+	itemOp.Path = "/items"
+	itemOp.Parameters = []fragmentParameter{}
+	itemOp.OperationID = "api.items.list"
+	built = tenantedTool(t, itemOp, speedhttp.Spec{
+		Endpoint: "api", Prefix: "api", Version: "v1", Scope: speedhttp.ScopeSystem,
+	})
+	var replay *nethttp.Request
+	dispatcher := dispatchFunc(func(_ context.Context, _ string, w nethttp.ResponseWriter,
+		r *nethttp.Request,
+	) error {
+		replay = r
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(nethttp.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
+		return nil
+	})
+	addresser := &stubAddresser{addressable: true}
+	built.call = built.makeCall(dispatcher, addresser, stubNames{name: "acme"}, testLimits)
+	ctx := authntest.Context(t, context.Background(), authntest.WithBoundTenant("tenant-id"))
+	result, err := built.call(call{request: replayFrom(t, ctx), args: json.RawMessage(`{}`)})
+	if err != nil {
+		t.Fatalf("the call returned %v", err)
+	}
+	if result.IsError {
+		text, _ := result.Content[0].(*mcpsdk.TextContent)
+		t.Fatalf("the call is an error: %v", text)
+	}
+	if replay == nil {
+		t.Fatal("the call made no replay")
+	}
+	if got, want := replay.URL.Path, "/api/v1/system/items"; got != want {
+		t.Errorf("the replay path is %q, want %q", got, want)
+	}
+	if got := replay.Header.Get("X-Tenant"); got != "acme" {
+		t.Errorf("the replay carries X-Tenant %q, want acme", got)
+	}
+	if addresser.addressed != "acme" {
+		t.Errorf("the addresser received %q, want acme", addresser.addressed)
+	}
+}
+
+// TestAnEndpointTenancyQueryParameterErrorIsNotTenantScoped checks that a
+// guarded ordinary operation naming the tenant in the query is refused with
+// tenant-addressed wording, not tenants-scope wording.
+func TestAnEndpointTenancyQueryParameterErrorIsNotTenantScoped(t *testing.T) {
+	a := newAssembly(t, apiSections())
+	registerSpecModule(a.reg, "test.api", apiTenantQuerySpec)
+	tenancy := registerCapability(a.reg, "test.tenancy", (*tenant.EndpointTenancy)(nil),
+		stubEndpointTenancy{"api": true})
+	participants := withParticipants(append(tenantParticipants(a), "test.api", tenancy)...)
+	err := a.drive(t, core.StageInit, participants, nil, nil)
+	if !errors.Is(err, ErrUnsupportedOperation) {
+		t.Fatalf("Init returned %v, want ErrUnsupportedOperation", err)
+	}
+	if !strings.Contains(err.Error(), "tenant-addressed") {
+		t.Errorf("the error %q does not call the operation tenant-addressed", err)
+	}
+	if strings.Contains(err.Error(), "tenant-scoped") {
+		t.Errorf("the error %q calls a guarded ordinary operation tenant-scoped", err)
+	}
+}
+
+// pathStubAddresser reproduces the path extraction: it replaces one path
+// segment with the tenant name and leaves every other byte alone.
+type pathStubAddresser struct {
+	index       int
+	addressable bool
+}
+
+func (p pathStubAddresser) Addressable() bool { return p.addressable }
+
+func (p pathStubAddresser) Address(r *nethttp.Request, name string) error {
+	segments := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if p.index < 0 || p.index >= len(segments) {
+		return errors.New("the path index is out of range")
+	}
+	segments[p.index] = name
+	r.URL.Path = "/" + strings.Join(segments, "/")
+	return nil
+}
+
+// TestPathExtractionDropsTenantedToolsWithNoTenantPathSegment checks the path
+// extraction rule: an operation whose path names no tenant segment is not
+// offered, while one whose path names the tenant segment the index points at
+// stays and keeps its path unchanged when a tenant name is written.
+func TestPathExtractionDropsTenantedToolsWithNoTenantPathSegment(t *testing.T) {
+	noTenantPath := `{
+  "openapi": "3.1.0",
+  "info": {"title": "notifications", "version": "1.0.0"},
+  "paths": {
+    "/notifications/messages": {
+      "get": {
+        "operationId": "notification.inbox.listMessages",
+        "summary": "List the inbox messages",
+        "responses": {
+          "200": {
+            "description": "The messages",
+            "content": {"application/json": {"schema": {"type": "object"}}}
+          }
+        },
+        "x-speed-mcp": {"servers": ["agent"], "read_only": true, "destructive": false, "idempotent": true}
+      }
+    }
+  }
+}`
+	noTenantSpec := speedhttp.Spec{
+		Endpoint: "api", Prefix: "api", Version: "v1", Scope: speedhttp.ScopeSystem,
+		Document: []byte(noTenantPath),
+	}
+
+	t.Run("a path with no tenant segment is dropped", func(t *testing.T) {
+		a := newAssembly(t, apiSections())
+		registerSpecModule(a.reg, "test.notifications", noTenantSpec)
+		participants := []string{
+			registerCapability(a.reg, "test.addresser", (*tenant.Addresser)(nil),
+				pathStubAddresser{index: 0, addressable: true}),
+			registerCapability(a.reg, "test.names", (*tenant.NameResolver)(nil), stubNames{name: "acme"}),
+			registerCapability(a.reg, "test.tenancy", (*tenant.EndpointTenancy)(nil),
+				stubEndpointTenancy{"api": true}),
+			"test.notifications",
+		}
+		got := startTools(t, a, participants...)
+		if len(got) != 0 {
+			t.Fatalf("the server lists %v, want no tool", got)
+		}
+		var warned bool
+		for _, record := range records(t, a.logs) {
+			if record["msg"] != "mcp: tenanted tools are not offered" {
+				continue
+			}
+			warned = true
+			raw, _ := record["tools"].([]any)
+			if len(raw) != 1 || raw[0] != "notification.inbox.listMessages" {
+				t.Errorf("the warning names %v, want notification.inbox.listMessages", record["tools"])
+			}
+		}
+		if !warned {
+			t.Error("Start did not warn about dropping the path-unaddressable tool")
+		}
+	})
+
+	t.Run("a path naming the tenant segment stays", func(t *testing.T) {
+		a := newAssembly(t, apiSections())
+		registerSpecModule(a.reg, "test.tasks", apiTenantPathSpec)
+		participants := []string{
+			registerCapability(a.reg, "test.addresser", (*tenant.Addresser)(nil),
+				pathStubAddresser{index: 4, addressable: true}),
+			registerCapability(a.reg, "test.names", (*tenant.NameResolver)(nil), stubNames{name: "acme"}),
+			registerCapability(a.reg, "test.tenancy", (*tenant.EndpointTenancy)(nil),
+				stubEndpointTenancy{"api": true}),
+			"test.tasks",
+		}
+		got := startTools(t, a, participants...)
+		if want := []string{"api.items.get"}; !slices.Equal(got, want) {
+			t.Errorf("the server lists %v, want %v", got, want)
+		}
+		for _, record := range records(t, a.logs) {
+			if record["msg"] == "mcp: tenanted tools are not offered" {
+				t.Errorf("Start dropped a tool whose tenant path segment the path extraction can write: %v", record)
+			}
+		}
+	})
 }
 
 // TestStartKeepsTheTenantedToolsWhenTheAddresserCanWrite checks that a usable

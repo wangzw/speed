@@ -130,7 +130,7 @@ func (op fragmentOperation) inputSchema(components map[string]json.RawMessage, t
 		}
 	}
 	if op.RequestBody != nil {
-		body, ok := op.RequestBody.Content[jsonMediaType]
+		body, ok := mediaTypeEntry(op.RequestBody.Content, jsonMediaType)
 		if !ok {
 			return nil, fmt.Errorf("the request body declares no %s schema", jsonMediaType)
 		}
@@ -164,7 +164,7 @@ func (op fragmentOperation) inputSchema(components map[string]json.RawMessage, t
 // response has no body or its body schema is not an object.
 func (op fragmentOperation) outputSchema(components map[string]json.RawMessage) (map[string]any, error) {
 	for _, status := range successStatuses(op.Responses) {
-		media, ok := op.Responses[status].Content[jsonMediaType]
+		media, ok := mediaTypeEntry(op.Responses[status].Content, jsonMediaType)
 		if !ok || len(bytes.TrimSpace(media.Schema)) == 0 {
 			continue
 		}
@@ -221,6 +221,18 @@ func dereferenceRoot(schema map[string]any, components map[string]json.RawMessag
 }
 
 const jsonMediaType = "application/json"
+
+// mediaTypeEntry returns the entry of content whose media type has base as its
+// lower-case base type. Media types compare by base type, so parameters and
+// case do not take part.
+func mediaTypeEntry(content map[string]fragmentMediaType, base string) (fragmentMediaType, bool) {
+	for _, mediaType := range slices.Sorted(maps.Keys(content)) {
+		if baseMediaType(mediaType) == base {
+			return content[mediaType], true
+		}
+	}
+	return fragmentMediaType{}, false
+}
 
 // successStatuses returns the 2xx response statuses in ascending order.
 func successStatuses(responses map[string]fragmentResponse) []string {

@@ -217,10 +217,10 @@ func TestAReplayRefusalIsAnErrorResult(t *testing.T) {
 func TestADrainingTargetGivesThe503Result(t *testing.T) {
 	built := fixtureTool(t, "tasks.get")
 	built.call = built.makeCall(refusingDispatcher{err: speedhttp.ErrNotAccepting},
-		&stubAddresser{addressable: true}, stubNames{name: "acme"}, 1<<20)
+		&stubAddresser{addressable: true}, stubNames{name: "acme"}, testLimits)
 	ctx := authntest.Context(t, context.Background(), authntest.WithBoundTenant("tenant-id"))
 	req := replayFrom(t, ctx)
-	result, err := built.call(req, json.RawMessage(`{"task":"42"}`))
+	result, err := built.call(call{request: req, args: json.RawMessage(`{"task":"42"}`)})
 	if err != nil {
 		t.Fatalf("the call returned %v", err)
 	}
@@ -239,9 +239,9 @@ func TestTheCallCancelsTheReplayWhenItReturns(t *testing.T) {
 	built := fixtureTool(t, "tasks.get")
 	dispatcher := &capturingDispatcher{}
 	built.call = built.makeCall(dispatcher, &stubAddresser{addressable: true},
-		stubNames{name: "acme"}, 1<<20)
+		stubNames{name: "acme"}, testLimits)
 	ctx := authntest.Context(t, context.Background(), authntest.WithBoundTenant("tenant-id"))
-	if _, err := built.call(replayFrom(t, ctx), json.RawMessage(`{"task":"42"}`)); err != nil {
+	if _, err := built.call(call{request: replayFrom(t, ctx), args: json.RawMessage(`{"task":"42"}`)}); err != nil {
 		t.Fatalf("the call returned %v", err)
 	}
 	if dispatcher.replay == nil {
@@ -253,6 +253,9 @@ func TestTheCallCancelsTheReplayWhenItReturns(t *testing.T) {
 		t.Error("the replay's context is live after the call returned")
 	}
 }
+
+// testLimits is the cap pair a test call observes unless its case says otherwise.
+var testLimits = limits{resultBytes: 1 << 20, eventBytes: 1 << 20}
 
 type capturingDispatcher struct{ replay *nethttp.Request }
 
@@ -282,11 +285,11 @@ func TestTheCallCancelsTheReplayWithTheMCPRequest(t *testing.T) {
 		canceled: make(chan struct{}),
 	}
 	built.call = built.makeCall(dispatcher, &stubAddresser{addressable: true},
-		stubNames{name: "acme"}, 1<<20)
+		stubNames{name: "acme"}, testLimits)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, _ = built.call(replayFrom(t, ctx), json.RawMessage(`{"task":"42"}`))
+		_, _ = built.call(call{request: replayFrom(t, ctx), args: json.RawMessage(`{"task":"42"}`)})
 	}()
 	<-dispatcher.started
 	cancel()

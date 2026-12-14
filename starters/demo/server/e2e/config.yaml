@@ -3,6 +3,9 @@ http:
   listeners:
     backend:
       address: "127.0.0.1:8080"
+      # mcp and api share this listener; a push tool call keeps its response
+      # open until the event stream ends or the caller cancels. "0s" is no bound.
+      write-timeout: 0s
   cors:
     endpoints:
       api:

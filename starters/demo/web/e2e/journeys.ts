@@ -62,6 +62,25 @@ export const journeys: readonly JourneyEntry[] = [
     ],
   },
   {
+    journey: 'journey-agent-receives-notifications.md',
+    status: 'unreachable',
+    reason:
+      'the browser end-to-end tier has no rendered surface for an agent receiving MCP push notifications, and the honesty rule forbids asserting only on API or MCP responses; the server-only contract is covered by the Go server e2e test starters/demo/server/e2e_mcp_push_test.go',
+    covers: [
+      'REQ-programmatic-access-006',
+      'REQ-programmatic-access-010',
+      'REQ-programmatic-access-011',
+      'REQ-programmatic-access-012',
+      'REQ-programmatic-access-013',
+      'REQ-programmatic-access-014',
+      'REQ-notifications-001',
+      'REQ-notifications-003',
+      'REQ-notifications-013',
+      'REQ-notifications-014',
+      'REQ-notifications-015',
+    ],
+  },
+  {
     journey: 'journey-audit-export.md',
     status: 'covered',
     covers: [

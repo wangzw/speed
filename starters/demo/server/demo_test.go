@@ -190,6 +190,7 @@ const demoConfig = `http:
   listeners:
     backend:
       address: "127.0.0.1:%d"
+      write-timeout: 0s
   cors:
     endpoints:
       api:

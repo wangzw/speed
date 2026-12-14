@@ -1,11 +1,9 @@
 package mcp
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	nethttp "net/http"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -42,11 +40,15 @@ func buildTools(reg *core.Registry, servers map[string]*server) error {
 	if err != nil {
 		return err
 	}
+	endpointTenancy, err := optionalEndpointTenancy(reg)
+	if err != nil {
+		return err
+	}
 	cfg, err := readConfig(reg)
 	if err != nil {
 		return err
 	}
-	_, maxResultBytes, err := cfg.resolve()
+	_, resolvedLimits, err := cfg.resolve()
 	if err != nil {
 		return err
 	}
@@ -81,12 +83,15 @@ func buildTools(reg *core.Registry, servers map[string]*server) error {
 						"server", name)
 					continue
 				}
-				built, err := buildTool(op, resource.Value, resource.Module, components, extension)
+				tenanted := resource.Value.Scope == speedhttp.ScopeTenants ||
+					endpointTenancy != nil && endpointTenancy.ResolvesTenant(resource.Value.Endpoint)
+				built, err := buildToolFor(op, resource.Value, resource.Module, components,
+					extension, tenanted)
 				if err != nil {
 					return err
 				}
 				built.catalog = catalog
-				built.call = built.makeCall(dispatcher, addresser, names, maxResultBytes)
+				built.call = built.makeCall(dispatcher, addresser, names, resolvedLimits)
 				if err := checkToolRegisters(built); err != nil {
 					return fmt.Errorf("%w: the operation %q of module %q: %w",
 						ErrUnsupportedOperation, op.OperationID, resource.Module, err)
@@ -141,12 +146,14 @@ func enabledDeclarer(reg *core.Registry, module string) bool {
 
 // makeCall binds the tool to the endpoint chain: it checks the arguments, takes
 // the tenant of a tenant-addressed call, builds the replay, addresses it, and
-// dispatches it. The recorded answer becomes the tool result.
+// dispatches it. The recorded answer becomes the tool result. A push tool call
+// dispatches into a stream recorder instead.
 func (t *tool) makeCall(dispatcher speedhttp.Dispatcher, addresser tenant.Addresser,
-	names tenant.NameResolver, maxResultBytes int64,
-) func(r *nethttp.Request, args json.RawMessage) (*mcpsdk.CallToolResult, error) {
-	return func(r *nethttp.Request, args json.RawMessage) (*mcpsdk.CallToolResult, error) {
-		values, err := t.argumentValues(args)
+	names tenant.NameResolver, resolvedLimits limits,
+) func(call) (*mcpsdk.CallToolResult, error) {
+	return func(c call) (*mcpsdk.CallToolResult, error) {
+		r := c.request
+		values, err := t.argumentValues(c.args)
 		if err != nil {
 			return errorResult(err.Error()), nil
 		}
@@ -158,7 +165,7 @@ func (t *tool) makeCall(dispatcher speedhttp.Dispatcher, addresser tenant.Addres
 			}
 			return errorResult(err.Error()), nil
 		}
-		replay, cancel, err := t.buildReplay(r, values, tenantName)
+		replay, cancel, err := t.buildReplay(r, values, tenantName, t.target.stream)
 		if err != nil {
 			return errorResult(err.Error()), nil
 		}
@@ -166,7 +173,10 @@ func (t *tool) makeCall(dispatcher speedhttp.Dispatcher, addresser tenant.Addres
 		if err := t.addressReplay(addresser, replay, tenantName); err != nil {
 			return errorResult(err.Error()), nil
 		}
-		recorder := newResultRecorder(maxResultBytes)
+		if t.target.stream {
+			return t.streamCall(c, replay, cancel, dispatcher, resolvedLimits), nil
+		}
+		recorder := newResultRecorder(resolvedLimits.resultBytes)
 		if err := dispatcher.Dispatch(r.Context(), t.target.endpoint, recorder, replay); err != nil {
 			return dispatchRefusalResult(err), nil
 		}
@@ -200,6 +210,22 @@ func optionalNameResolver(reg *core.Registry) (tenant.NameResolver, error) {
 			"tool calls: %w", err)
 	}
 	return names, nil
+}
+
+// optionalEndpointTenancy returns the assembled endpoint-tenancy capability, or
+// nil when the assembly delivers none. When it is present, an operation whose
+// target endpoint resolves a tenant is tenant-addressed even outside the
+// tenants scope.
+func optionalEndpointTenancy(reg *core.Registry) (tenant.EndpointTenancy, error) {
+	tenancy, err := core.Resolve[tenant.EndpointTenancy](reg)
+	if err != nil {
+		if errors.Is(err, core.ErrMissingProvider) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("mcp: taking up the endpoint tenancy that marks operations "+
+			"whose target endpoint resolves a tenant: %w", err)
+	}
+	return tenancy, nil
 }
 
 // optionalCatalog returns the assembled tenant catalog, or nil when the

@@ -46,7 +46,7 @@ func readThrough(t *testing.T, document string) (moduleConfig, error, error) {
 
 // resolveDocument decodes and resolves one document, and fails the test when the
 // run or the decode broke for a reason the case does not assert.
-func resolveDocument(t *testing.T, document string) (map[string]*server, int64, error) {
+func resolveDocument(t *testing.T, document string) (map[string]*server, limits, error) {
 	t.Helper()
 	got, decodeErr, runErr := readThrough(t, document)
 	if runErr != nil {
@@ -71,6 +71,7 @@ func quote(value string) string {
 func TestTheSchemaDeclaresItsOrigins(t *testing.T) {
 	want := map[string]config.Origin{
 		maxResultBytesItem: config.OriginPrimary,
+		maxEventBytesItem:  config.OriginPrimary,
 		serversItem:        config.OriginPrimary,
 	}
 	for item, origins := range want {
@@ -82,7 +83,11 @@ func TestTheSchemaDeclaresItsOrigins(t *testing.T) {
 			t.Errorf("the %s item declares the origins %v, want %v", item, declared.Origins, origins)
 		}
 	}
-	for item, field := range map[string]string{maxResultBytesItem: "MaxResultBytes", serversItem: "Servers"} {
+	for item, field := range map[string]string{
+		maxResultBytesItem: "MaxResultBytes",
+		maxEventBytesItem:  "MaxEventBytes",
+		serversItem:        "Servers",
+	} {
 		got, ok := reflect.TypeFor[moduleConfig]().FieldByName(field)
 		if !ok {
 			t.Fatalf("moduleConfig has no %s field", field)
@@ -95,24 +100,60 @@ func TestTheSchemaDeclaresItsOrigins(t *testing.T) {
 
 // TestTheDefaultResultCapIsOneMiB checks that leaving the cap unset takes one mebibyte.
 func TestTheDefaultResultCapIsOneMiB(t *testing.T) {
-	_, cap, err := resolveDocument(t, oneServer("agent", "mcp", "/mcp/agent"))
+	_, got, err := resolveDocument(t, oneServer("agent", "mcp", "/mcp/agent"))
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if cap != 1<<20 {
-		t.Errorf("the result cap is %d, want %d", cap, 1<<20)
+	if got.resultBytes != 1<<20 {
+		t.Errorf("the result cap is %d, want %d", got.resultBytes, 1<<20)
+	}
+	if got.eventBytes != 1<<20 {
+		t.Errorf("the event cap is %d, want %d", got.eventBytes, 1<<20)
 	}
 }
 
 // TestTheResultCapIsReadFromTheValue checks that the cap is read from max-result-bytes.
 func TestTheResultCapIsReadFromTheValue(t *testing.T) {
-	_, cap, err := resolveDocument(t,
+	_, got, err := resolveDocument(t,
 		`{"mcp":{"max-result-bytes":4096,"servers":{"agent":{"endpoint":"mcp","path":"/mcp/agent"}}}}`)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if cap != 4096 {
-		t.Errorf("the result cap is %d, want 4096", cap)
+	if got.resultBytes != 4096 {
+		t.Errorf("the result cap is %d, want 4096", got.resultBytes)
+	}
+}
+
+// TestTheEventCapIsReadFromTheValue checks that the cap is read from
+// max-event-bytes.
+func TestTheEventCapIsReadFromTheValue(t *testing.T) {
+	_, got, err := resolveDocument(t,
+		`{"mcp":{"max-event-bytes":2048,"servers":{"agent":{"endpoint":"mcp","path":"/mcp/agent"}}}}`)
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if got.eventBytes != 2048 {
+		t.Errorf("the event cap is %d, want 2048", got.eventBytes)
+	}
+}
+
+// TestANonPositiveEventCapIsRefused checks that a zero or negative event cap is
+// refused, naming the key and the value.
+func TestANonPositiveEventCapIsRefused(t *testing.T) {
+	for _, value := range []string{"0", "-1"} {
+		t.Run(value, func(t *testing.T) {
+			document := `{"mcp":{"max-event-bytes":` + value +
+				`,"servers":{"agent":{"endpoint":"mcp","path":"/mcp/agent"}}}}`
+			_, _, err := resolveDocument(t, document)
+			if !errors.Is(err, ErrInvalidConfig) {
+				t.Fatalf("resolve returned %v, want ErrInvalidConfig", err)
+			}
+			for _, want := range []string{"mcp.max-event-bytes", value} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("the error does not name %q: %v", want, err)
+				}
+			}
+		})
 	}
 }
 
@@ -234,14 +275,14 @@ func TestAValueFromANonPrimarySourceIsIgnored(t *testing.T) {
 	t.Setenv("MCPTEST_MCP__SERVERS",
 		`{"from-env":{"endpoint":"mcp","path":"/mcp/env"}}`)
 
-	servers, cap, err := resolveDocument(t,
+	servers, got, err := resolveDocument(t,
 		`{"mcp":{"max-result-bytes":4096,"servers":{"agent":{"endpoint":"mcp","path":"/mcp/agent"}}}}`)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if cap != 4096 {
+	if got.resultBytes != 4096 {
 		t.Errorf("the result cap is %d, want the primary source's 4096; a value from the "+
-			"environment is ignored", cap)
+			"environment is ignored", got.resultBytes)
 	}
 	if _, ok := servers["agent"]; !ok {
 		t.Errorf("the primary source's server is missing: %v", servers)

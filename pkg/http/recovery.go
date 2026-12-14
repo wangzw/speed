@@ -111,6 +111,7 @@ func answerDefect(c *gin.Context, cause error, localizer i18n.Localizer) {
 	c.Abort()
 	_ = c.Error(handlerDefect{})
 	if c.Writer.Written() {
+		notifyHandlerAborted(c.Writer)
 		return
 	}
 	// A panic is a handler that failed without deciding anything about its response, so the headers it set describe a response it did not send; the default shape drops the ones that describe content. A delivered responder decides its own body and is handed the writer as the caller left it.
@@ -122,6 +123,25 @@ func answerDefect(c *gin.Context, cause error, localizer i18n.Localizer) {
 		Title:  refusalTitle(c.Request.Context(), localizer, nethttp.StatusInternalServerError),
 		Cause:  cause,
 	})
+}
+
+// notifyHandlerAborted tells a writer that hears about an abnormal handler end
+// that the handler panicked after its answer had started and the recovery
+// layer left the answer silently ended. An in-process caller's writer uses it
+// to tell an abnormal end from a stream that merely stopped without its
+// final event.
+func notifyHandlerAborted(w nethttp.ResponseWriter) {
+	for w != nil {
+		if listener, ok := w.(interface{ HandlerAborted() }); ok {
+			listener.HandlerAborted()
+			return
+		}
+		unwrapper, ok := w.(interface{ Unwrap() nethttp.ResponseWriter })
+		if !ok {
+			return
+		}
+		w = unwrapper.Unwrap()
+	}
 }
 
 // representationHeaders describe the content a handler meant to send: a validator, a range, a download name, and the cache directives. An error response written in the handler's place is not that content, so the default shape does not inherit them; a 500 carrying the handler's "Cache-Control: public" would be kept by a cache as the answer.

@@ -44,6 +44,15 @@ type Addresser interface {
 	Address(r *nethttp.Request, name string) error
 }
 
+// EndpointTenancy is the capability the resolving subpackage delivers: it answers whether requests
+// on an endpoint are resolved to a tenant by the selected extractor.
+type EndpointTenancy interface {
+	// ResolvesTenant reports whether requests on the endpoint named endpoint are resolved to a
+	// tenant by the selected extractor. It is false for an endpoint this subpackage does not
+	// guard, and it does not change once Init has finished.
+	ResolvesTenant(endpoint string) bool
+}
+
 // Admission is the capability the admission subpackage delivers: the layer that decides whether an
 // identified caller may enter the tenant a request resolved to. It is an ordering anchor, not a
 // surface: a layer inside it names (*tenant.Admission)(nil) in its After and calls nothing.

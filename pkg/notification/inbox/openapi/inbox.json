@@ -196,7 +196,15 @@
             "sessionCookie": []
           }
         ],
-        "summary": "One page of the caller's messages"
+        "summary": "One page of the caller's messages",
+        "x-speed-mcp": {
+          "destructive": false,
+          "idempotent": true,
+          "read_only": true,
+          "servers": [
+            "agent"
+          ]
+        }
       }
     },
     "/notifications/messages/read-all": {
@@ -310,7 +318,15 @@
             "sessionCookie": []
           }
         ],
-        "summary": "The number of the caller's unread, unexpired messages"
+        "summary": "The number of the caller's unread, unexpired messages",
+        "x-speed-mcp": {
+          "destructive": false,
+          "idempotent": true,
+          "read_only": true,
+          "servers": [
+            "agent"
+          ]
+        }
       }
     },
     "/notifications/messages/{message_id}/read": {

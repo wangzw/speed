@@ -18,6 +18,9 @@ import (
 const (
 	e2eMCPPath             = "/mcp/agent"
 	e2eMCPTool             = "demo.context.get"
+	e2eMCPStreamTool       = "notification.stream.subscribe"
+	e2eMCPListTool         = "notification.inbox.listMessages"
+	e2eMCPUnreadTool       = "notification.inbox.getUnreadCount"
 	e2eMCPAuditAction      = "demo.context.read"
 	e2eMCPAdminIdentifier  = "context-admin"
 	e2eMCPAdminPassword    = "context-admin-dev-secret"
@@ -424,8 +427,16 @@ func TestE2EAToolCallAnswersAndAuditsLikeTheHTTPCall(t *testing.T) {
 	}
 
 	e2eMCPInitialize(t, mcpURL, token)
-	if names := e2eMCPListTools(t, mcpURL, token); !slices.Equal(names, []string{e2eMCPTool}) {
-		t.Errorf("agent lists %v, want exactly the exported operation %q", names, e2eMCPTool)
+	// The template enables the context fixture and the notification modules, so
+	// the server offers the context tool beside the notification stream and the
+	// two inbox reads exported to the agent server. Compare the set, not the
+	// registration order.
+	wantTools := []string{e2eMCPTool, e2eMCPListTool, e2eMCPUnreadTool, e2eMCPStreamTool}
+	names := e2eMCPListTools(t, mcpURL, token)
+	slices.Sort(names)
+	slices.Sort(wantTools)
+	if !slices.Equal(names, wantTools) {
+		t.Errorf("agent lists %v, want exactly the exported operations %v", names, wantTools)
 	}
 
 	httpStatus, httpBody := e2eMCPHTTPCall(t, base, token, e2eMCPTenant)
@@ -528,6 +539,22 @@ func TestE2EAToolCallAnswersAndAuditsLikeTheHTTPCall(t *testing.T) {
 	}
 	if got := e2eMCPAuditRecords(t, operator, base, e2eMCPAuditAction); len(got) != 2 {
 		t.Errorf("a refused tool call wrote an audit row: the journal holds %d rows, want 2", len(got))
+	}
+
+	// The notification tools are tenant-addressed through their target endpoint
+	// and share the same admission refusal: after the membership ends, both the
+	// inbox listing and the push subscription answer the same 404 body as the
+	// direct call, making no replay.
+	lostSession := e2eMCPConnect(t, base, lostToken, &pushProgressLog{})
+	inbox := e2eMCPCallArgs(t, lostSession, e2eMCPListTool, nil, nil)
+	if !inbox.IsError || pushToolText(inbox) != string(lostBody) {
+		t.Errorf("the inbox tool after the membership ended answered isError=%v text=%q, "+
+			"want isError=true and the 404 body %q", inbox.IsError, pushToolText(inbox), lostBody)
+	}
+	push := e2eMCPStreamCallArgs(t, lostSession, "lost-membership")
+	if !push.IsError || pushToolText(push) != string(lostBody) {
+		t.Errorf("the push tool after the membership ended answered isError=%v text=%q, "+
+			"want isError=true and the 404 body %q", push.IsError, pushToolText(push), lostBody)
 	}
 }
 

@@ -4,6 +4,7 @@ http:
   listeners:
     backend:
       address: "127.0.0.1:8081"
+      write-timeout: 0s
   cors:
     endpoints:
       api:

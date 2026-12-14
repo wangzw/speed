@@ -9,6 +9,8 @@ import (
 	nethttp "net/http"
 	"net/url"
 	"strings"
+
+	speedhttp "github.com/vislake/speed/pkg/http"
 )
 
 // replayRefusal is a tool call that stops before any HTTP request is made. Its
@@ -174,15 +176,23 @@ func scalarArray(raw json.RawMessage) ([]string, bool) {
 }
 
 // buildReplay constructs the HTTP request one tool call makes. The returned
-// cancel function must be called once the dispatch has returned.
+// cancel function must be called once the dispatch has returned. A push replay
+// asks for text/event-stream and is canceled when the MCP endpoint drains.
 func (t *tool) buildReplay(r *nethttp.Request, values map[string]json.RawMessage,
-	tenantName string,
+	tenantName string, stream bool,
 ) (*nethttp.Request, context.CancelFunc, error) {
 	path, escapedPath, err := t.replayPath(values, tenantName)
 	if err != nil {
 		return nil, nil, err
 	}
 	ctx, cancel := replayContext(r.Context())
+	if stream {
+		watchDraining(r.Context(), ctx, cancel)
+	}
+	accept := jsonMediaType
+	if stream {
+		accept = "text/event-stream"
+	}
 	replay := &nethttp.Request{
 		Method: t.target.method,
 		URL: &url.URL{
@@ -190,7 +200,7 @@ func (t *tool) buildReplay(r *nethttp.Request, values map[string]json.RawMessage
 			RawPath:  escapedPath,
 			RawQuery: t.replayQuery(values),
 		},
-		Header:     replayHeaders(r.Header),
+		Header:     replayHeaders(r.Header, accept),
 		Host:       r.Host,
 		RemoteAddr: r.RemoteAddr,
 		TLS:        r.TLS,
@@ -282,8 +292,8 @@ var hopByHopHeaders = []string{
 }
 
 // replayHeaders copies the MCP request's headers, drops the MCP message's and
-// the hop-by-hop ones, and asks for a JSON answer.
-func replayHeaders(from nethttp.Header) nethttp.Header {
+// the hop-by-hop ones, and asks for the media type accept.
+func replayHeaders(from nethttp.Header, accept string) nethttp.Header {
 	header := from.Clone()
 	for _, connection := range header.Values("Connection") {
 		for _, name := range strings.Split(connection, ",") {
@@ -303,8 +313,25 @@ func replayHeaders(from nethttp.Header) nethttp.Header {
 			delete(header, name)
 		}
 	}
-	header.Set("Accept", "application/json")
+	header.Set("Accept", accept)
 	return header
+}
+
+// watchDraining cancels the replay when the MCP endpoint serving the request
+// begins draining. The goroutine ends with either signal, so a drained call
+// does not hold the drain open.
+func watchDraining(parent context.Context, replay context.Context, cancel context.CancelFunc) {
+	draining := speedhttp.Draining(parent)
+	if draining == nil {
+		return
+	}
+	go func() {
+		select {
+		case <-draining:
+			cancel()
+		case <-replay.Done():
+		}
+	}()
 }
 
 // replayContext returns a context that follows the MCP request's cancellation
