@@ -1040,8 +1040,8 @@ func TestBooleanOnAMiddleLayerDoesNotHideTheSubcommand(t *testing.T) {
 				reached = true
 				return nil
 			})
-			app.withArgs(order...)
-			app.withStreams(io.Discard, io.Discard)
+			app.WithArgs(order...)
+			app.WithStreams(io.Discard, io.Discard)
 			if err := app.Execute(t.Context()); err != nil {
 				t.Fatalf("%v failed: %v", order, err)
 			}

@@ -127,8 +127,13 @@ func (a *App) run(ctx context.Context, l *loader, p *plan, node *planNode) error
 	})
 }
 
-// The environment is read once, when Execute begins; a second way in would let one layer and another read different environments.
-func (a *App) withArgs(args ...string) *App {
+// WithArgs sets the command line Execute parses. args is the command line after
+// the program name: no program name is included. No arguments and a nil slice
+// both mean an empty argument list. It must be called before Execute.
+//
+// The environment is read once, when Execute begins; a second way in would let
+// one layer and another read different environments.
+func (a *App) WithArgs(args ...string) *App {
 	if args == nil {
 		args = []string{}
 	}
@@ -136,7 +141,10 @@ func (a *App) withArgs(args ...string) *App {
 	return a
 }
 
-func (a *App) withStreams(stdout, stderr io.Writer) *App {
+// WithStreams sets the writers that receive command output, help and errors.
+// Both writers must be non-nil; NewApp defaults them to os.Stdout and
+// os.Stderr. It must be called before Execute.
+func (a *App) WithStreams(stdout, stderr io.Writer) *App {
 	a.stdout = stdout
 	a.stderr = stderr
 	return a

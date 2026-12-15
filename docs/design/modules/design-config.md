@@ -253,6 +253,8 @@ func NewApp(reg *core.Registry) *App                // 注册表里没有 config
 
 func (a *App) Root() *Command
 func (a *App) Execute(ctx context.Context) error
+func (a *App) WithArgs(args ...string) *App          // 命令行参数，不含程序名；空表示无参数
+func (a *App) WithStreams(stdout, stderr io.Writer) *App // 帮助、输出与错误使用的标准流；未设置时取进程标准流
 
 func (c *Command) Sub(use string) *Command          // 添加一条子命令
 func (c *Command) Do(depth core.Stage, action Action)
@@ -322,6 +324,8 @@ err := app.Execute(ctx)
 
 **`Execute` 是宿主发起加载的入口。** 解析命令行、读取主配置源、确定命令树决定的参与集、校验，都在它内部按命令树逐层完成；随后它以模块名 `ModuleName` 把产出的读取接口指名预置给 `config` 模块（`Supply`，规则见 [core](design-core.md)），再按选中那条命令的深度与动作发起驱动。这一切发生在装配开始之前，因而不属于任何一个生命周期阶段（[ADR-assembly-bootstrap](../../adr/adr-assembly-bootstrap.md)）。
 
+宿主或包外测试可以在调用 `Execute` 之前用 `WithArgs` 指定不含程序名的命令行参数，用 `WithStreams` 指定帮助、输出与错误使用的标准流；不设置时分别取进程的 `os.Args[1:]`、`os.Stdout` 与 `os.Stderr`。程序名仍取进程的 `os.Args[0]`，环境变量仍取 `Execute` 开始时的那一份进程环境快照，不另开注入入口。
+
 **驱动有没有开始，宿主在 `Execute` 返回之后查参与结果得知。** `Execute` 在发起驱动之前就返回的情形（只由命令行库应答了请求（帮助与补全即是），或命令行解析、主配置源读取、校验失败）与驱动正常结束、驱动途中失败，从返回值上分不开：命令行库应答请求与驱动正常结束都返回 `nil`，发起驱动之前的失败与驱动途中的失败都返回错误。宿主自己在 `Execute` 之前预置了实例时，这决定那个实例归谁释放（见 [core](design-core.md) 的预置实例）。判据是那个实例所属模块的 `Participating`：驱动开始时注册表把预置了实例的模块并入参与集，此后这个查询答真；`Execute` 在发起驱动之前已经校验过命令树上的每个名字，驱动开始之后不会在并入之前失败；驱动没有开始时，这个查询一律为假。
 
 **客户端命令是命令树上的另一种叶子**（[ADR-command-tree-client-commands](../../adr/adr-command-tree-client-commands.md)）：
@@ -387,7 +391,7 @@ submit.Client(config.ClientSpec{
 
 **取值分三层**：命令行与位置参数高于环境变量，环境变量高于 `Params` 的字段取值。环境变量取自 `Execute` 开始时的那一份进程环境快照。`Required` 的项在命令行、位置参数与环境变量都没有给出时，`Decode` 返回 `ErrMissingRequired`；必填的位置参数缺席同样如此。`Invocation.Decode` 的 `target` 非法时 panic，判法与读取接口的 `Decode` 相同。
 
-**对外接口**：`Source` 与 `Format` 是子包作者与根包之间的接口。新增一种传输或格式不修改根包。`App`、`Command`、`ClientSpec`、`Arg`、`ClientAction`、`Invocation`、`ModuleName` 与 `Module` 是本模块与宿主的接口；`HostIdentity` 与 `Defaults` 是宿主声明的资源类型，同属这一组。
+**对外接口**：`Source` 与 `Format` 是子包作者与根包之间的接口。新增一种传输或格式不修改根包。`App`、`Command`、`ClientSpec`、`Arg`、`ClientAction`、`Invocation`、`ModuleName` 与 `Module` 是本模块与宿主的接口；`WithArgs` 与 `WithStreams` 是 `App` 上供宿主与包外测试注入命令行参数和标准流的方法；`HostIdentity` 与 `Defaults` 是宿主声明的资源类型，同属这一组。
 
 ## 依赖
 
@@ -423,6 +427,8 @@ classDiagram
     class App {
         +Root() Command
         +Execute(ctx) error
+        +WithArgs(args) App
+        +WithStreams(stdout, stderr) App
     }
     class Command {
         +Sub(use) Command

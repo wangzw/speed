@@ -74,7 +74,7 @@ func treeRegistry(t *testing.T, run *treeRun, content map[string]any) *core.Regi
 
 func treeApp(reg *core.Registry, args ...string) (*App, *strings.Builder, *strings.Builder) {
 	stdout, stderr := &strings.Builder{}, &strings.Builder{}
-	a := NewApp(reg).withArgs(args...).withStreams(stdout, stderr)
+	a := NewApp(reg).WithArgs(args...).WithStreams(stdout, stderr)
 	a.root.use = "app"
 	return a, stdout, stderr
 }
