@@ -139,7 +139,9 @@ export function useTenantSelection(
     (nextTenantName: string | null): void => {
       const previous = committed.current
       if (previous !== null && previous !== nextTenantName) {
-        session.setPermissionSet('tenant', null)
+        if (getCurrentTenant() !== nextTenantName) {
+          session.setPermissionSet('tenant', null)
+        }
         evictTenantQueries(queryClient, previous)
       }
       committed.current = nextTenantName
