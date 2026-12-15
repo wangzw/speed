@@ -31,8 +31,10 @@ import {
 import {
   adminEntry,
   closeAccountMenu,
+  expandOrganizationGroup,
   openAccountMenu,
   organizationRow,
+  waitForOrganizationGroupExpanded,
 } from '../helpers/account-menu'
 import { copy, copyKey, copyPattern } from '../helpers/i18n'
 import { totpCode } from '../helpers/totp'
@@ -219,10 +221,11 @@ async function switchOrganization(
   current: string,
   target: string,
 ): Promise<void> {
-  await openAccountMenu(page)
+  const menu = await openAccountMenu(page)
   const currentRow = organizationRow(page, current)
   await expect(currentRow).toBeVisible()
   await currentRow.click()
+  await waitForOrganizationGroupExpanded(menu)
   const row = page
     .getByRole('menu')
     .getByRole('menuitem', { name: target, exact: true })
@@ -3006,7 +3009,7 @@ async function createOrganization(
   },
 ): Promise<void> {
   const menu = await openAccountMenu(page)
-  await menu.getByRole('menuitem').first().click()
+  await expandOrganizationGroup(menu)
   await menu
     .getByRole('menuitem', {
       name: copy('demo', 'organization.create'),
@@ -3609,7 +3612,7 @@ test.describe('the organization profile page belongs to its owner', () => {
       await expect(cell(previous, rolesColumn)).toContainText('tenant-admin')
 
       const menu = await openAccountMenu(page)
-      await menu.getByRole('menuitem').first().click()
+      await expandOrganizationGroup(menu)
       await expect(
         menu.getByRole('menuitem', { name: 'acme', exact: true }),
       ).toBeVisible()
@@ -3618,7 +3621,7 @@ test.describe('the organization profile page belongs to its owner', () => {
       await expectOrganizationEntryPresent(page)
 
       const backMenu = await openAccountMenu(page)
-      await backMenu.getByRole('menuitem').first().click()
+      await expandOrganizationGroup(backMenu)
       const destination = backMenu.getByRole('menuitem', {
         name: OWNED_DISPLAY_NAME,
         exact: true,
@@ -3793,11 +3796,12 @@ test.describe('the organization profile page belongs to its owner', () => {
     const menu = await openAccountMenu(page)
     await expect(organizationRow(page, OWNED_NAME)).toBeVisible()
     await organizationRow(page, OWNED_NAME).click()
+    await waitForOrganizationGroupExpanded(menu)
     await menu.getByRole('menuitem', { name: 'acme', exact: true }).click()
     await expect(homeHeading(page)).toBeVisible()
 
     const createMenu = await openAccountMenu(page)
-    await createMenu.getByRole('menuitem').first().click()
+    await expandOrganizationGroup(createMenu)
     await createMenu
       .getByRole('menuitem', {
         name: copy('demo', 'organization.create'),

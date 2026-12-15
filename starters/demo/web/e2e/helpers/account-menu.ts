@@ -53,13 +53,35 @@ export function organizationRow(page: Page, name: string): Locator {
     .getByRole('menuitem', { name, exact: true })
 }
 
+// MUI's Collapse keeps the organization rows mounted while their height animates; a click before the transition settles can land on the moving wrapper and miss the row.
+export async function waitForOrganizationGroupExpanded(
+  menu: Locator,
+): Promise<void> {
+  await expect(
+    menu
+      .getByRole('group', {
+        name: copy('demo', 'userMenu.organizations'),
+        exact: true,
+      })
+      .locator('xpath=ancestor::div[contains(@class, "MuiCollapse-root")][1]'),
+  ).toHaveClass(/\bMuiCollapse-entered\b/)
+}
+
+export async function expandOrganizationGroup(menu: Locator): Promise<void> {
+  const toggle = menu.getByRole('menuitem').first()
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') {
+    await toggle.click()
+  }
+  await waitForOrganizationGroupExpanded(menu)
+}
+
 export async function switchOrganization(
   page: Page,
   name: string,
   surface: AccountMenuSurface = 'sidebar',
 ): Promise<void> {
   const menu = await openAccountMenu(page, surface)
-  await menu.getByRole('menuitem').first().click()
+  await expandOrganizationGroup(menu)
   await menu.getByRole('menuitem', { name, exact: true }).click()
   await expect(page.getByRole('menu')).toHaveCount(0)
 }
