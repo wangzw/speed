@@ -114,9 +114,13 @@ fails `Init` with the error `Router.Endpoint` returns, which wraps
 `http.ErrUnknownEndpoint` for the built-in `Router`.
 
 `tools/list` reports the built tools and is the same for every caller. A
-`tools/call` checks the arguments against the tool's input schema, takes the
-bound tenant for a tenant-addressed tool, builds an HTTP request from the
-operation's path template, query parameters and `body` argument, copies the MCP
+`tools/call` checks the arguments by the declared properties and scalar/path
+rules (undeclared names, missing or non-scalar path arguments, path values that
+cannot fill one segment, and non-scalar or undeclared-array query values), not
+by full JSON Schema type validation; `body` validation belongs to the
+operation's HTTP binding. It takes the bound tenant for a tenant-addressed tool,
+builds an HTTP request from the operation's path template, query parameters and
+`body` argument, copies the MCP
 request's headers and connection attributes, and hands it to the target endpoint
 through `http.Dispatcher`. When a roster is assembled, a tenant-addressed call
 whose bound tenant it reports as deleted, or whose bound tenant has no row, is
@@ -129,6 +133,11 @@ a request that arrived over the socket. The answer becomes the tool result: a
 schema; a non-2xx body is an error result, as are a body past
 `mcp.max-result-bytes`, a refused dispatch, and a call that cannot be built. No
 tool-call failure changes the MCP request's status.
+
+Argument, tenant, progress-token and result-size refusals made before or around
+replay are plain-text error results; only dispatch refusals and tenant-name or
+roster read failures carry the 503 problem document, while a non-2xx replay
+carries the target response body.
 
 A push tool call keeps the same argument, tenant and replay steps but requires
 protocol version 2026-07-28 or later and a string or numeric progress token in

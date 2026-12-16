@@ -340,9 +340,10 @@ func scalarQueryTool(t *testing.T) *tool {
 	return nil
 }
 
-// TestAReplayWithANullBodyHasNoBodyAndNoContentType checks that a body argument
-// written as null sends no body and sets no Content-Type.
-func TestAReplayWithANullBodyHasNoBodyAndNoContentType(t *testing.T) {
+// TestAReplayWithANullBodySendsNoBodyAndCarriesJSONContentType checks that a
+// call whose body argument is null sends no body bytes while the replay still
+// declares the operation's JSON request body.
+func TestAReplayWithANullBodySendsNoBodyAndCarriesJSONContentType(t *testing.T) {
 	built := fixtureTool(t, "tasks.patch")
 	values := map[string]json.RawMessage{
 		"task": json.RawMessage(`"42"`),
@@ -356,8 +357,29 @@ func TestAReplayWithANullBodyHasNoBodyAndNoContentType(t *testing.T) {
 	if replay.Body != nil {
 		t.Error("the replay has a body, and the call carried a null")
 	}
-	if got := replay.Header.Get("Content-Type"); got != "" {
-		t.Errorf("the replay names the Content-Type %q, and it carries no body", got)
+	if got := replay.Header.Get("Content-Type"); got != "application/json" {
+		t.Errorf("the replay's Content-Type is %q, want application/json", got)
+	}
+}
+
+// TestAReplayWithoutABodyArgumentSendsNoBodyAndCarriesJSONContentType checks
+// that a call omitting the body argument sends no body bytes while the replay
+// declares the operation's JSON request body.
+func TestAReplayWithoutABodyArgumentSendsNoBodyAndCarriesJSONContentType(t *testing.T) {
+	built := fixtureTool(t, "tasks.patch")
+	values := map[string]json.RawMessage{
+		"task": json.RawMessage(`"42"`),
+	}
+	replay, cancel, err := built.buildReplay(replayFrom(t, context.Background()), values, "acme", false)
+	if err != nil {
+		t.Fatalf("building the replay: %v", err)
+	}
+	defer cancel()
+	if replay.Body != nil {
+		t.Error("the replay has a body, and the call carried none")
+	}
+	if got := replay.Header.Get("Content-Type"); got != "application/json" {
+		t.Errorf("the replay's Content-Type is %q, want application/json", got)
 	}
 }
 
@@ -379,9 +401,10 @@ func TestReplayQueryRepeatsAnArrayParameter(t *testing.T) {
 	}
 }
 
-// TestReplayWithoutABodyHasNoBodyAndNoContentType checks that an absent body
-// argument sends no body and sets no Content-Type.
-func TestReplayWithoutABodyHasNoBodyAndNoContentType(t *testing.T) {
+// TestABodylessOperationReplayHasNoBodyAndNoContentType checks that an
+// operation without a request body sends no body and sets no Content-Type,
+// even when the incoming MCP request carried a Content-Type.
+func TestABodylessOperationReplayHasNoBodyAndNoContentType(t *testing.T) {
 	built := fixtureTool(t, "tasks.get")
 	values := map[string]json.RawMessage{"task": json.RawMessage(`"42"`)}
 	req := replayFrom(t, context.Background())
@@ -396,6 +419,26 @@ func TestReplayWithoutABodyHasNoBodyAndNoContentType(t *testing.T) {
 	}
 	if got := replay.Header.Get("Content-Type"); got != "" {
 		t.Errorf("the replay names the Content-Type %q, and it carries no body", got)
+	}
+}
+
+// TestAPathScalarIsWrittenAsItsJSONLiteral checks that a number or boolean path
+// argument fills the path with its JSON literal text.
+func TestAPathScalarIsWrittenAsItsJSONLiteral(t *testing.T) {
+	built := fixtureTool(t, "tasks.get")
+	for _, c := range []struct{ value, want string }{
+		{`42`, "/api/v1/tenants/acme/tasks/42"},
+		{`true`, "/api/v1/tenants/acme/tasks/true"},
+	} {
+		values := map[string]json.RawMessage{"task": json.RawMessage(c.value)}
+		replay, cancel, err := built.buildReplay(replayFrom(t, context.Background()), values, "acme", false)
+		if err != nil {
+			t.Fatalf("building the replay for %s: %v", c.value, err)
+		}
+		if got := replay.URL.Path; got != c.want {
+			t.Errorf("the replay path for %s is %q, want %q", c.value, got, c.want)
+		}
+		cancel()
 	}
 }
 

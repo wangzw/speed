@@ -220,7 +220,7 @@ MCP 客户端在 `initialize` 的应答里读到服务器的 `instructions`，�
 | 推送工具：客户端断流使进度通知写不出 | 调用停止、重放取消；客户端收不到结果 |
 | 缓冲的应答体超过 `max-result-bytes`（普通工具的成功应答或任一工具的错误应答体） | `isError` 为真，文本写明超限与上限 |
 
-参数不成立指：缺必填的路径参数，出现输入模式没有声明的参数，路径参数的取值不是标量，查询参数的取值不是标量或标量的数组。请求体的校验交给 operation 自己：绑定失败的 400 与 422 照常成为错误结果。JSON-RPC 层面的错误，例如消息不合法、工具名不存在，由 SDK 按协议答出。
+参数不成立指：缺必填的路径参数，出现输入模式没有声明的参数，路径参数的取值不是标量或不能充当一个路径段（为空、为 `.` 或 `..`、含 `/`），查询参数的取值不是标量或标量的数组。请求体的校验交给 operation 自己：绑定失败的 400 与 422 照常成为错误结果；参数不成立与其余重放前拒绝返回纯文本错误结果，不合成问题文档。参数核对不按输入模式做完整的 JSON Schema 类型校验，标量按 JSON 字面量写入路径或查询，具体类型由 operation 的 HTTP 绑定校验。JSON-RPC 层面的错误，例如消息不合法、工具名不存在，由 SDK 按协议答出。
 
 推送工具的事件流因调用方关闭请求或服务端排空而结束时，不产生错误结果：调用方断开时结果无从送出，服务端排空时调用以空成功结果结束。已经发出的通知不能撤回；中途失败的错误结果只说明事件流没有正常到终。推送工具只面向 2026-07-28 或更晚的协议。
 
@@ -528,7 +528,7 @@ func (p *sseParser) feed(chunk []byte, emit func(sseEvent) error) error
 2. 租户名：租户寻址的工具经 `authn.FromContext` 从 MCP 请求的上下文取身份，读 `BoundTenant()`；没有限定租户时返回错误结果，不发重放。限定租户是内部标识，经 `NameOf` 换成租户名，换出空名时返回限定租户不存在的错误结果，不发重放。已删除租户的名字照样换得出，所以名册在场时另经 `Catalog.Get` 读它的行：名册里没有这一行或它已删除，返回同一个错误结果，不发重放，客户端据此重新授权；停用的租户照常重放，由请求侧作答（[ADR-tenant-deletion](../../adr/adr-tenant-deletion.md)）。`NameOf` 或 `Catalog.Get` 返回错误时不发重放，按分派拒绝作答：错误结果的文本是状态为 503 的问题文档，不要求重新授权。目标端点由租户解析层守护时，路径里没有 `{tenant}` 要填，租户名只经 `Addresser` 写进重放。
 3. 路径：把模板里的 `{名}` 换成参数值，逐段转义。字符串原样，数字按 JSON 的字面写法，布尔写 `true` 或 `false`。租户名同样填进 `{tenant}`。
 4. 查询：标量写一次；数组按元素各写一次同名参数。
-5. 请求体：`body` 参数按 JSON 写出，带 `Content-Type: application/json`；没有给出时不带请求体。
+5. 请求体：operation 声明了请求体时，重放总带 `Content-Type: application/json`；`body` 参数按 JSON 写出为请求体，给出且不为 `null` 时发送请求体字节，没有给出或为 `null` 时不带请求体。
 6. 请求头：复制 MCP 请求的请求头，去掉描述 MCP 消息本身的 `Content-Type`、`Content-Length`、`Content-Encoding`、`Accept`、`Accept-Encoding`、`Last-Event-ID` 与以 `Mcp-` 开头的头，去掉逐跳头 `Connection` 及它点名的头、`Keep-Alive`、`Proxy-Authenticate`、`Proxy-Authorization`、`TE`、`Trailer`、`Transfer-Encoding` 与 `Upgrade`；再设 `Accept: application/json`。`Authorization` 与 `Cookie` 留下，重放以 MCP 请求的同一凭据认证；`Accept-Language` 留下，错误文本的语言与 MCP 请求一致；`Origin` 与来源地址头留下，跨源层与限流看到同一个来源。
 7. 连接属性：`RemoteAddr`、`Host`、`TLS` 与协议版本取自 MCP 请求。
 8. 租户：租户寻址的工具调用 `Addresser.Address(重放, 租户名)`，失败时返回错误结果，不发重放。

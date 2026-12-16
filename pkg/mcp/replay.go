@@ -23,8 +23,10 @@ func refuse(format string, args ...any) error {
 	return &replayRefusal{text: fmt.Sprintf(format, args...)}
 }
 
-// argumentValues checks one call's arguments against the tool's input schema and
-// returns them by name. A call that does not satisfy the schema is refused.
+// argumentValues checks one call's arguments by the declared properties and the
+// path/query scalar rules and returns them by name. A call that breaks those
+// rules is refused before any replay; body validation belongs to the operation's
+// HTTP binding.
 func (t *tool) argumentValues(args json.RawMessage) (map[string]json.RawMessage, error) {
 	trimmed := bytes.TrimSpace(args)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -209,12 +211,14 @@ func (t *tool) buildReplay(r *nethttp.Request, values map[string]json.RawMessage
 		ProtoMinor: r.ProtoMinor,
 	}
 	replay = replay.WithContext(ctx)
+	if t.target.body {
+		replay.Header.Set("Content-Type", "application/json")
+	}
 	if raw, present := values["body"]; present &&
 		!bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		body := append([]byte(nil), raw...)
 		replay.Body = io.NopCloser(bytes.NewReader(body))
 		replay.ContentLength = int64(len(body))
-		replay.Header.Set("Content-Type", "application/json")
 	}
 	return replay, cancel, nil
 }
