@@ -37,6 +37,7 @@ export interface ServerConfigInput {
   readonly platformRequireMFA?: boolean
   readonly tenantRequireMFA?: boolean
   readonly tenantAdmins?: Readonly<Record<string, readonly string[]>>
+  readonly periodicNotice?: boolean
 }
 
 export interface ServerConfig {
@@ -572,6 +573,15 @@ export async function writeServerConfig(
       '\n  settings:\n',
       `\n  settings:\n    - key: "ratelimit.limit"\n      value: ${quoted(input.identityQuota)}\n`,
       'per-identity quota',
+    )
+  }
+
+  if (input.periodicNotice === false) {
+    body = replaceOnce(
+      body,
+      'demo:\n  notification:\n    enabled: true',
+      'demo:\n  notification:\n    enabled: false',
+      'demo notification switch',
     )
   }
 

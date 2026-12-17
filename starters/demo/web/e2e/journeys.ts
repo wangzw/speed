@@ -304,6 +304,7 @@ export const journeys: readonly JourneyEntry[] = [
       'REQ-notifications-031',
       'REQ-notifications-051',
       'REQ-notifications-057',
+      'REQ-notifications-058',
       'REQ-tenancy-022',
       'REQ-tenancy-025',
       'REQ-tenancy-036',

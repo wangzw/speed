@@ -6,6 +6,10 @@ import {
 } from '@playwright/test'
 
 import { createAccounts, type Accounts } from '../helpers/accounts'
+import {
+  startInterruptibleProxy,
+  type InterruptibleProxy,
+} from './interruptible-proxy'
 import { startE2EServer, type E2EServer } from './server'
 
 export interface DemoTarget {
@@ -62,6 +66,8 @@ export const test = base.extend<{
   recentWindow: string | undefined
   mfaRequired: boolean
   identityQuota: string | undefined
+  periodicNotice: boolean
+  interruptibleProxy: InterruptibleProxy
 }>({
   seedMember: [false, { option: true }],
   seedImpersonation: [false, { option: true }],
@@ -84,6 +90,7 @@ export const test = base.extend<{
   recentWindow: [undefined, { option: true }],
   mfaRequired: [false, { option: true }],
   identityQuota: [undefined, { option: true }],
+  periodicNotice: [true, { option: true }],
   server: async (
     {
       seedMember,
@@ -107,6 +114,7 @@ export const test = base.extend<{
       recentWindow,
       mfaRequired,
       identityQuota,
+      periodicNotice,
     },
     use,
     testInfo,
@@ -133,6 +141,7 @@ export const test = base.extend<{
       recentWindow,
       mfaRequired,
       identityQuota,
+      periodicNotice,
     })
     try {
       await use(server)
@@ -156,6 +165,14 @@ export const test = base.extend<{
       page,
       accounts: createAccounts({ page, server }),
     })
+  },
+  interruptibleProxy: async ({}, use) => {
+    const proxy = await startInterruptibleProxy()
+    try {
+      await use(proxy)
+    } finally {
+      await proxy.stop()
+    }
   },
 })
 

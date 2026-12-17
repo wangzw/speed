@@ -130,9 +130,11 @@ the in-app column only.
   channels the deployment serves. It reads no feature state itself, and
   without it both facts fail closed.
 - **`NotificationStreamProvider`** opens the server-sent-event stream
-  (`GET /notifications/stream`) through the host opener and, on every
-  `message` frame, invalidates the acting tenant's unread count and
-  message list. Reconnecting (capped exponential backoff) and pausing
+  (`GET /notifications/stream`) through the host opener. On every
+  `message` frame, and once each time the stream opens again after it was
+  down, it invalidates the acting tenant's unread count and message list,
+  so a message written in between shows without another hint.
+  Reconnecting (capped exponential backoff) and pausing
   while the tab is hidden are the provider's policy; the transport itself
   neither times out nor reconnects.
 - **`notificationRoutes`** is the package's contribution to the

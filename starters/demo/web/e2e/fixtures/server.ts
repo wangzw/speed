@@ -572,6 +572,7 @@ export async function startE2EServer(
     readonly recentWindow?: string
     readonly mfaRequired?: boolean
     readonly identityQuota?: string
+    readonly periodicNotice?: boolean
   } = {},
 ): Promise<E2EServer> {
   const manifest = await readHarnessManifest()
@@ -687,6 +688,7 @@ export async function startE2EServer(
       recentWindow: options.recentWindow,
       mfaRequired: options.mfaRequired,
       identityQuota: options.identityQuota,
+      periodicNotice: options.periodicNotice,
     })
     await runCommand(
       manifest.binary,
@@ -751,6 +753,7 @@ export async function startE2EServer(
         recentWindow: options.recentWindow,
         mfaRequired: options.mfaRequired,
         identityQuota: options.identityQuota,
+        periodicNotice: options.periodicNotice,
       })
       const configLocator = `file:${config.path}`
       const from = log.mark()

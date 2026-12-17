@@ -26,7 +26,11 @@ live stream through the assembled client's event-stream opener.
   (`@speed/api-client`'s `EventStreamOpener`, the assembled client's
   `openEventStream`) and, on a `message` frame, invalidates the tenant's
   reads -- it never patches a cache from the frame, which names only a
-  message id (the stream module's contract). Reconnecting with capped
+  message id (the stream module's contract). It invalidates the same reads
+  once when the stream opens again after a break, a failed attempt or a
+  hidden tab, because what was written in between gives no hint. A failed
+  attempt reads nothing, and neither does the attempt made on mount when it
+  opens at once. Opening does not reset the backoff. Reconnecting with capped
   exponential backoff, pausing while the tab is hidden, and stopping the
   loop on the admission layer's bare 404 are this provider's policy,
   because the transport neither times out nor reconnects. A refusal by

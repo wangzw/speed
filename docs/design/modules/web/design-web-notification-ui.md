@@ -11,7 +11,7 @@ notification-ui 是站内通知在浏览器里的界面，位于能力 UI 包这
 - **收件箱界面**：`NotificationInbox` 读一页消息（`GET /api/v1/notifications/messages`），逐行渲染标题、正文、时间与未读/已读标记，未读行提供“标记为已读”（`POST /api/v1/notifications/messages/:id/read`），页头提供“全部标记为已读”（`POST /api/v1/notifications/messages/read-all`）。可选入参让宿主按分组过滤、按页大小翻页、在每行附上详情、把带链接的行交给宿主打开，并以嵌入形态去掉页头、改在指定层级渲染标题。
 - **偏好矩阵**：`NotificationPreferences` 读按类型的渠道矩阵（`GET /api/v1/notifications/preferences`）与类型分类法（`GET /api/v1/notifications/types`，取每类型是否可退订），写入单个渠道的目标态（`PUT /api/v1/notifications/preferences/:type_key/:channel`）。渠道列是 `in_app` 加宿主给出的、特性在场的可选渠道。
 - **通知界面**：`NotificationCenter` 是默认组合：收件箱与其下的偏好矩阵；特性 `notification.preferences` 缺席时只有收件箱。
-- **实时订阅**：`NotificationStreamProvider` 经宿主交来的开启器打开 `GET /api/v1/notifications/stream`，每来一帧 `message` 即失效当前租户的未读数与消息列表。
+- **实时订阅**：`NotificationStreamProvider` 经宿主交来的开启器打开 `GET /api/v1/notifications/stream`，每来一帧 `message`，以及连接断开后重新连上时，失效当前租户的未读数与消息列表。
 - **特性在场的接收**：`NotificationPresenceProvider` 接收宿主给出的特性在场事实（偏好界面是否在场与各可选渠道）使后代组件据此决定是否渲染偏好界面、显示哪些可选渠道。
 - **声明式入口**：`notificationRoutes` 是包对声明式注册表的贡献：通知界面在 `/notifications`，带标签因而贡献一条导航项，依赖特性 `notification.inbox`。
 - **文案命名空间**：本包以 `NOTIFICATION_UI_NAMESPACE` 声明裸名命名空间、以 `notificationUiResources` 交付双语资源，界面渲染自身文字时经它解析。
@@ -221,9 +221,11 @@ graph TD
 
 订阅在挂载、租户已知且 `enabled` 为真时打开一条连接。每来一帧 `message`，重置重连退避并失效当前租户的未读数与消息列表；帧只点名一条消息的标识（推送模块的契约），界面因而不从帧补缓存，而是回读。
 
+**断开之后重新连上时也回读一次**（REQ-notifications-058）。断开期间写入的消息不会再有提示，所以连接断开、一次尝试失败或页面隐藏之后，下一次连上时失效同样两处键，与收到一帧时走同一个函数：正在显示的查询立即重读，其余的标为陈旧，徽标与列表因此一同更新。失败的尝试不引起读取；挂载时发出的那次尝试直接连上时也不引起，界面挂载时已经读过。连上由开启器的 `onOpen` 得知，它只在应答为 2xx 时调用（[api-client](design-web-api-client.md)）。租户或生效身份改变时旧订阅先关闭，关闭之后的回调一律不起作用，因此不会为旧的租户或身份回读。
+
 订阅按（租户，收件人）登记，收件人是身份的生效账户，冒充期间是被冒充账户（[notification-stream](../notification/design-notification-stream.md)）。因此订阅不只随租户变化重开：开始或结束冒充之后，宿主以身份变更代数重建 `NotificationStreamProvider`，订阅按新的生效账户重新连接（[design-starters](../design-starters.md) 的“冒充期间的壳”）。
 
-连接结束或失败各上报一次，provider 以封顶的指数退避重开（基 1s，封顶 30s）。页面隐藏时关闭连接、可见时立即重开：后台标签页不需要一条长连接，返回的访客也不必等退避走完。撤销时关闭连接并移除可见性监听。
+连接结束或失败各上报一次，provider 以封顶的指数退避重开（基 1s，封顶 30s）。连上本身不复位退避，收到一帧或标签页由隐藏变为可见才复位。页面隐藏时关闭连接、可见时立即重开：后台标签页不需要一条长连接，返回的访客也不必等退避走完。撤销时关闭连接并移除可见性监听。
 
 ### 偏好矩阵的渲染
 
@@ -255,7 +257,7 @@ graph TD
 
 - **收件箱的标记已读与全部标记已读共用一个槽，作用域内的写入控件互锁。** 任一写入进行中，发起这次写入的控件标忙，作用域内其余写入控件（全部标记已读、各行的标记已读、可激活消息的标题与翻页）呈不可用，都保持可聚焦（见 ui-kit“写入的反馈”），与偏好矩阵一致；作用域内的尝试因此不重叠，一次全部已读的失败不会被并发的标记已读的成功替换。标记一条已读也落成功文案，不只靠行上的已读标记翻转。单行标记成功后该行的标记已读随行转为已读而卸载，焦点在同一提交内交给下一未读行的同一控件，没有则上一行，再没有则列表容器；仅当卸载使焦点落到页面主体时才移交，操作者已把焦点移开则保持不动。
 - **偏好矩阵的写入落成功文案，点明类型与渠道；失败渲染一条横幅，文本是该失败码的文本，紧贴矩阵。** 写入进行中，发起写入的单元标忙，其余单元呈不可用（都保持可聚焦）；失败的单元由矩阵回到服务端应答而可辨认，单元的 `aria-label` 给出它的类型与渠道。
-- **读的刷新失败保留旧数据并标明。** 收件箱列表与偏好矩阵在已有数据时刷新失败（标记已读或写偏好之后的失效重读、标签页重新可见的重读）都保持旧内容，其上渲染陈旧提示与重试；勾选态因此是最近一次成功读到的服务端应答。类型分类法的刷新失败不标明：分类法只作提示，不因写入而失效，缓存值仍然正确。
+- **读的刷新失败保留旧数据并标明。** 收件箱列表与偏好矩阵在已有数据时刷新失败（标记已读或写偏好之后的失效重读、标签页重新可见的重读、实时连接重新连上后的重读）都保持旧内容，其上渲染陈旧提示与重试；勾选态因此是最近一次成功读到的服务端应答。类型分类法的刷新失败不标明：分类法只作提示，不因写入而失效，缓存值仍然正确。
 - **未读铃铛没有失败态，这是有意的。** 未读数读失败时铃铛保持最后一次读到的值（从未读到过则为零），不渲染错误与重试，也不显示实时连接的状态；未读数的读失败不在任何界面上可见，收件箱列表与偏好矩阵的读失败各在自己的界面上渲染占位。
 
 ## 错误与失败语义
@@ -272,7 +274,7 @@ graph TD
 | 后端消息视图的 `read_at` 为 JSON `null` | 读成未读（`null`、`undefined`、空串等同） |
 | 未挂开启器或 `enabled` 为 false | 订阅惰性，界面仍按挂载与标签页重新可见各自读一次 |
 | 未挂 `NotificationPresenceProvider` | 按 `preferences` 为假、`channels` 为空处理：通知界面不渲染偏好矩阵、不发分类法与偏好读，单独挂载的偏好矩阵只有 `in_app` 一列 |
-| 实时连接被断开 | 一次失败上报，provider 以封顶的指数退避重开，退避随连续失败增长，在收到一帧或标签页由隐藏变为可见时复位；宿主不感知单次失败 |
+| 实时连接被断开 | 一次失败上报，provider 以封顶的指数退避重开，退避随连续失败增长，在收到一帧或标签页由隐藏变为可见时复位；重新连上后回读一次未读数与正在显示的列表，这次读失败按上面各行处置，连接不受影响；宿主不感知单次失败 |
 | 打开连接被准入层拒绝（没有问题对象的裸 404） | provider 停止重连：重试不能改变这个拒绝，每次重连都会刷新一条浏览器控制台错误；租户或生效身份改变，或标签页由隐藏变为可见时重新打开一次 |
 
 本包不重试读与写（重试归传输层与宿主的查询客户端），实时连接的重连是 provider 自己的策略。
@@ -309,3 +311,4 @@ graph TD
 | `notificationRoutes` 的 `requires` | 已实现 | `web/packages/notification-ui/src/routes.tsx` `notificationRoutes`；`web/packages/notification-ui/src/route.ts` `NotificationRoute` |
 | 准入层的裸 404 渲染为“无法访问当前组织”，不渲染成可重试的失败 | 已实现 | `web/packages/notification-ui/src/internal/tenant-section.tsx` `TenantAsyncSection`、`@speed/auth-core` 的 `isTenantAdmissionRefusal`；`web/packages/notification-ui/src/internal/error-text.ts` `useNotificationUiErrorText` |
 | 实时连接被准入层拒绝时停止重连 | 已实现 | `web/packages/notification-ui/src/NotificationStream.tsx` `NotificationStreamProvider` |
+| 实时连接重新连上后的回读 | 已实现 | `web/packages/notification-ui/src/NotificationStream.tsx` `NotificationStreamProvider` |

@@ -217,6 +217,22 @@ keeps. One project is run on its own with `--project webkit`.
   consumer service without the flow cookie and that the re-post to the resume
   route was same-origin with it.
 
+- **A proxy that can be interrupted stands for a broken connection**
+  (`fixtures/interruptible-proxy.ts`). A spec gives one browser context the
+  address of the `interruptibleProxy` fixture through
+  `browser.newContext({ proxy })`. That context reaches the server through it,
+  loopback included; every other context reaches the server directly.
+  `interrupt()` ends every connection through the proxy and holds each request
+  that arrives afterwards, and `restore()` forwards what it holds and
+  everything after it. The proxy forwards requests and answers as they are and
+  never answers a request itself: the page meets a network that was gone for a
+  while, and behind it the real server.
+- **The periodic notice can be turned off** with
+  `test.use({ periodicNotice: false })`, for a spec in which the next notice
+  would hide what it checks. The server then refuses a change of a
+  notification preference, because the same switch names the recipient of that
+  write.
+
 ## The sanctioned non-UI reads
 
 The log carriers reach no vendor or relay, so the process log is

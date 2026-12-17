@@ -69,6 +69,11 @@ import {
   organizationHomeCard,
   organizationPath,
 } from '../helpers/organization-admin'
+import {
+  ownershipSection,
+  requestOwnerTransfer,
+  transferOwnerButton,
+} from '../helpers/ownership-transfer'
 import { chooseSelectOption } from '../helpers/select-option'
 
 const TENANT = 'acme'
@@ -2805,75 +2810,11 @@ function waitForProfileOwner(
     })
 }
 
-function ownershipSection(page: Page): Locator {
-  return page.getByRole('region', {
-    name: copy('adminUi', 'tenantProfile.ownership.title'),
-    exact: true,
-  })
-}
-
-function transferOwnerButton(page: Page): Locator {
-  return page.getByRole('button', {
-    name: copy('adminUi', 'tenantProfile.ownership.transfer.button'),
-    exact: true,
-  })
-}
-
 function deleteOrganizationButton(page: Page): Locator {
   return page.getByRole('button', {
     name: copy('adminUi', 'tenantProfile.ownership.delete.button'),
     exact: true,
   })
-}
-
-async function requestOwnerTransfer(
-  page: Page,
-  target: { readonly displayName: string },
-): Promise<void> {
-  await transferOwnerButton(page).click()
-  const dialog = page.getByRole('dialog', {
-    name: copy('adminUi', 'tenantProfile.ownership.transfer.title', {
-      name: OWNED_DISPLAY_NAME,
-    }),
-    exact: true,
-  })
-  await expect(dialog).toBeVisible()
-  await chooseSelectOption(
-    dialog.getByRole('combobox', {
-      name: copy('adminUi', 'tenantProfile.ownership.transfer.targetLabel'),
-      exact: true,
-    }),
-    page.getByRole('option', {
-      name: new RegExp(`^${escapeRegExp(target.displayName)} \\(.+\\)$`),
-    }),
-  )
-
-  await dialog
-    .getByRole('button', {
-      name: copy('adminUi', 'tenantProfile.ownership.transfer.confirmLabel'),
-      exact: true,
-    })
-    .click()
-  const again = dialog.getByRole('button', {
-    name: copy('uiKit', 'confirmDialog.confirmAgainLabel'),
-    exact: true,
-  })
-  await expect(again).toBeEnabled()
-  await again.click()
-
-  await expect(
-    ownershipSection(page).getByText(
-      copyPattern('adminUi', 'tenantProfile.ownership.transfer.requested', {
-        account: `${escapeRegExp(target.displayName)} \\(.+\\)`,
-      }),
-    ),
-  ).toBeVisible()
-  await expect(
-    ownershipSection(page).getByRole('region', {
-      name: copy('adminUi', 'tenantProfile.ownership.pending.title'),
-      exact: true,
-    }),
-  ).toBeVisible()
 }
 
 async function confirmOwnerTransfer(
@@ -3526,7 +3467,11 @@ test.describe('the organization profile page belongs to its owner', () => {
       await acceptInvitationAsInvitee(invitee, link)
 
       await openOrganizationPage(page, 'profile')
-      await requestOwnerTransfer(page, e2eInvitee)
+      await requestOwnerTransfer(
+        page,
+        OWNED_DISPLAY_NAME,
+        `${e2eInvitee.displayName} (${e2eInvitee.username})`,
+      )
 
       const transferTitle = copyKey(
         'ownershipNotice',
@@ -3707,7 +3652,11 @@ test.describe('the organization profile page belongs to its owner', () => {
       await expect(homeHeading(other)).toBeVisible()
       await switchOrganization(other, 'acme', OWNED_DISPLAY_NAME)
       await openOrganizationPage(other, 'profile')
-      await requestOwnerTransfer(other, e2eInvitee)
+      await requestOwnerTransfer(
+        other,
+        OWNED_DISPLAY_NAME,
+        `${e2eInvitee.displayName} (${e2eInvitee.username})`,
+      )
 
       expect(new URL(other.url()).pathname).toBe(organizationPath('/profile'))
       await confirmOwnerTransfer(invitee, OWNED_NAME)

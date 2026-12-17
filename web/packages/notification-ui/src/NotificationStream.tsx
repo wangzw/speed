@@ -1,7 +1,8 @@
 /**
  * The live-update subscription for the notification surface: opens the
  * host-supplied stream and invalidates the acting tenant's reads on each
- * `message` frame. Reconnect and hidden-tab pausing are its own policy.
+ * `message` frame and when the stream reopens after an ended attempt or a
+ * hidden tab. Reconnect and hidden-tab pausing are its own policy.
  */
 
 import { createContext, useContext, useEffect } from 'react'
@@ -94,6 +95,7 @@ function NotificationStreamSubscriber({
     let retries = 0
     let timer: ReturnType<typeof setTimeout> | undefined
     let refused = false
+    let missed = document.visibilityState !== 'visible'
 
     const invalidate = (): void => {
       void queryClient.invalidateQueries({
@@ -131,6 +133,15 @@ function NotificationStreamSubscriber({
           retries = 0
           invalidate()
         },
+        onOpen: () => {
+          if (closed) {
+            return
+          }
+          if (missed) {
+            missed = false
+            invalidate()
+          }
+        },
         // The transport fires onError then onClose for one connection's
         // failure; only onClose schedules, or a failure would schedule twice
         // and skip the base delay.
@@ -138,6 +149,7 @@ function NotificationStreamSubscriber({
           refused = isTenantAdmissionRefusal(error)
         },
         onClose: () => {
+          missed = true
           if (refused) {
             refused = false
             handle = null
@@ -171,6 +183,7 @@ function NotificationStreamSubscriber({
         clearTimer()
         handle?.close()
         handle = null
+        missed = true
       }
     }
 

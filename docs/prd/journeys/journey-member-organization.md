@@ -38,6 +38,7 @@
 
 - 成员打开一个自己不属于的组织时（例如经旧链接）：通知页显示无法访问当前组织的空态，指引联系管理员，不提供重试。
 - 该通知类型不可退订时：偏好矩阵中该类型整行禁用，并标明该类型是必要通知、无法关闭；点击任一渠道不发起写入，该类型的生效渠道保持默认，不因这次点击改变。
+- 成员停在通知页时网络中断，其间组织所有者请求把组织转给该成员：网络恢复后，成员不做任何操作，账户头像的未读徽标增加，收件箱列表出现这则请求的通知。
 
 ```mermaid
 flowchart TD
@@ -51,9 +52,9 @@ flowchart TD
 
 ## 覆盖的需求
 
-- 通知：`REQ-notifications-001`、`REQ-notifications-003`、`REQ-notifications-004`、`REQ-notifications-009`、`REQ-notifications-010`、`REQ-notifications-013`、`REQ-notifications-025`、`REQ-notifications-028`、`REQ-notifications-029`、`REQ-notifications-030`、`REQ-notifications-031`、`REQ-notifications-051`、`REQ-notifications-057`
+- 通知：`REQ-notifications-001`、`REQ-notifications-003`、`REQ-notifications-004`、`REQ-notifications-009`、`REQ-notifications-010`、`REQ-notifications-013`、`REQ-notifications-025`、`REQ-notifications-028`、`REQ-notifications-029`、`REQ-notifications-030`、`REQ-notifications-031`、`REQ-notifications-051`、`REQ-notifications-057`、`REQ-notifications-058`
 - 组织与成员：`REQ-tenancy-022`、`REQ-tenancy-025`、`REQ-tenancy-036`
 
 ## 端到端测试
 
-`starters/demo/web/e2e/specs/journey-member-organization.spec.ts` `member-organization: a member receives, reads and configures notifications`
+`starters/demo/web/e2e/specs/journey-member-organization.spec.ts` `member-organization: a member receives, reads and configures notifications`（步骤 1 至 7）、`member-organization: a message written while the connection is down shows once it is back`（备选路径中的网络中断）

@@ -1,15 +1,21 @@
 // @journey journey-member-organization.md
-// @covers REQ-notifications-001, REQ-notifications-003, REQ-notifications-004, REQ-notifications-010, REQ-notifications-028, REQ-notifications-029, REQ-notifications-030, REQ-notifications-051, REQ-tenancy-022, REQ-tenancy-036
-import type { Locator, Page } from '@playwright/test'
+// @covers REQ-notifications-001, REQ-notifications-003, REQ-notifications-004, REQ-notifications-010, REQ-notifications-028, REQ-notifications-029, REQ-notifications-030, REQ-notifications-051, REQ-notifications-058, REQ-tenancy-022, REQ-tenancy-036
+import type { BrowserContext, Locator, Page } from '@playwright/test'
 
-import { e2eMember } from '../fixtures/config'
+import { e2eMember, e2eTenantAdmin } from '../fixtures/config'
 import { expect, test } from '../fixtures/demo'
 import {
   closeAccountMenu,
   openAccountMenu,
   organizationRow,
 } from '../helpers/account-menu'
+import { createAccounts } from '../helpers/accounts'
 import { copy, copyKey, copyPattern, type CopyLocale } from '../helpers/i18n'
+import {
+  homeHeading,
+  openOrganizationPage,
+} from '../helpers/organization-admin'
+import { requestOwnerTransfer } from '../helpers/ownership-transfer'
 import { expectClippedAnnouncement } from '../helpers/tenant-switch'
 
 test.use({ seedMember: true })
@@ -335,5 +341,147 @@ test('member-organization: a member receives, reads and configures notifications
 
     await expect(channelToggle(page, 'email')).not.toBeChecked()
     await expect(channelToggle(page, 'in_app')).toBeChecked()
+  })
+})
+
+test.describe('a message written while the connection is down', () => {
+  test.use({ seedTenantAdmin: true, periodicNotice: false })
+
+  test('member-organization: a message written while the connection is down shows once it is back', async ({
+    demo,
+    browser,
+    interruptibleProxy,
+  }) => {
+    const { page, server, accounts } = demo
+    let proxiedContext: BrowserContext | undefined
+    let ownerContext: BrowserContext | undefined
+
+    const streamAnswered = (target: Page) =>
+      target.waitForResponse((response) => {
+        if (response.request().method() !== 'GET') {
+          return false
+        }
+        if (
+          new URL(response.url()).pathname !==
+          '/api/v1/notifications/stream'
+        ) {
+          return false
+        }
+        if (response.status() !== 200) {
+          return false
+        }
+        return response.request().headers()['x-tenant'] === TENANT_NAME
+      })
+
+    try {
+      proxiedContext = await browser.newContext({
+        locale: 'en-US',
+        timezoneId: 'UTC',
+        viewport: page.viewportSize(),
+        proxy: { server: interruptibleProxy.server },
+      })
+      const proxiedPage = await proxiedContext.newPage()
+      ownerContext = await browser.newContext({
+        locale: 'en-US',
+        timezoneId: 'UTC',
+        viewport: page.viewportSize(),
+      })
+      const ownerPage = await ownerContext.newPage()
+
+      await test.step('the member signs in twice and the second page sits behind the proxy', async () => {
+        const firstStream = streamAnswered(page)
+        await accounts.signIn({
+          identifier: e2eMember.username,
+          password: e2eMember.password,
+        })
+        await expect(homeHeading(page)).toBeVisible()
+        await switchToTenant(page)
+        await firstStream
+
+        const proxiedStream = streamAnswered(proxiedPage)
+        const proxiedAccounts = createAccounts({ page: proxiedPage, server })
+        await proxiedAccounts.signIn({
+          identifier: e2eMember.username,
+          password: e2eMember.password,
+        })
+        await expect(homeHeading(proxiedPage)).toBeVisible()
+        await switchToTenant(proxiedPage)
+        await proxiedStream
+
+        const menu = await openAccountMenu(proxiedPage)
+        await menu
+          .getByRole('menuitem', {
+            name: copy('demo', 'userMenu.messages'),
+            exact: true,
+          })
+          .click()
+        await expect(
+          proxiedPage.getByRole('heading', {
+            name: copy('notificationUi', 'inbox.title'),
+            exact: true,
+          }),
+        ).toBeVisible()
+        await expect(
+          proxiedPage.getByText(copy('notificationUi', 'inbox.empty.title'), {
+            exact: true,
+          }),
+        ).toBeVisible()
+        await expect(inbox(proxiedPage).getByRole('listitem')).toHaveCount(0)
+        await expect(accountTrigger(proxiedPage)).not.toHaveAccessibleName(
+          countPhrase(),
+        )
+      })
+
+      await test.step('the owner signs in and opens the profile page', async () => {
+        const ownerAccounts = createAccounts({ page: ownerPage, server })
+        await ownerAccounts.signIn({
+          identifier: e2eTenantAdmin.username,
+          password: e2eTenantAdmin.password,
+        })
+        await expect(homeHeading(ownerPage)).toBeVisible()
+        await openOrganizationPage(ownerPage, 'profile')
+      })
+
+      await test.step('the connection is cut and the owner requests the transfer', async () => {
+        interruptibleProxy.interrupt()
+        await requestOwnerTransfer(
+          ownerPage,
+          TENANT_NAME,
+          `${e2eMember.displayName} (${e2eMember.username})`,
+        )
+        await expect
+          .poll(() => unreadCount(page), {
+            message: 'the first page did not count the transfer request',
+          })
+          .toBe(1)
+        await expect(accountTrigger(proxiedPage)).not.toHaveAccessibleName(
+          countPhrase(),
+        )
+      })
+
+      await test.step('the connection comes back and the notice shows without an action', async () => {
+        interruptibleProxy.restore()
+        const transferTitle = copyKey(
+          'ownershipNotice',
+          'tenant.owner.transfer_requested.in_app.title',
+        )
+        await expect
+          .poll(() => unreadCount(proxiedPage), {
+            message:
+              'the second page did not count the transfer request after the stream reconnected',
+          })
+          .toBe(1)
+        const notice = inbox(proxiedPage)
+          .getByRole('listitem')
+          .filter({ hasText: transferTitle })
+        await expect(notice).toHaveCount(1)
+        await expect(
+          notice.getByText(transferTitle, { exact: true }),
+        ).toBeVisible()
+      })
+    } finally {
+      await proxiedContext?.close().catch(() => undefined)
+      await ownerContext?.close().catch(() => undefined)
+    }
   })
 })

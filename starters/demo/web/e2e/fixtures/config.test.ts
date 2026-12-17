@@ -171,6 +171,27 @@ describe('the e2e configuration', () => {
     expect(body).not.toContain('protected-admin')
   })
 
+  it('turns the periodic notice off when asked and changes nothing else', async () => {
+    const withoutTempDir = (body: string): string =>
+      body.replace(/speed-e2e-config-[A-Za-z0-9]+/g, 'speed-e2e-config-TEMP')
+    const byDefault = withoutTempDir(await rendered({}))
+    const explicitlyOn = withoutTempDir(
+      await rendered({ periodicNotice: true }),
+    )
+    expect(explicitlyOn).toBe(byDefault)
+    expect(byDefault).toContain('demo:\n  notification:\n    enabled: true')
+
+    const off = withoutTempDir(await rendered({ periodicNotice: false }))
+    expect(off).toContain('demo:\n  notification:\n    enabled: false')
+    expect(off).not.toContain('demo:\n  notification:\n    enabled: true')
+    expect(
+      off.replace(
+        'demo:\n  notification:\n    enabled: false',
+        'demo:\n  notification:\n    enabled: true',
+      ),
+    ).toBe(byDefault)
+  })
+
   it('carries the log carrier\'s configured verdict and the SAML switch', async () => {
     const body = await rendered({})
     expect(body).toContain('demo-notice-en')
