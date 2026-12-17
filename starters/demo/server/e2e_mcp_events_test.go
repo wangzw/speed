@@ -716,8 +716,8 @@ func e2eEventUUID(t *testing.T) string {
 // TestE2EInboxEventsReachAnOpenSubscription holds that the demo offers the inbox
 // message event on the agent server, that a subscription opened from now
 // receives the fixture's next notice without another request with content equal
-// to the inbox listing without read_at, that the push tool stays listed, and
-// that the mcp module warns about nothing.
+// to the inbox listing without read_at, and that the mcp module warns about
+// nothing.
 func TestE2EInboxEventsReachAnOpenSubscription(t *testing.T) {
 	t.Parallel()
 	server := e2eEventStart(t, withMCPNoticeAccount)
@@ -771,24 +771,6 @@ func TestE2EInboxEventsReachAnOpenSubscription(t *testing.T) {
 	}
 	if !offered {
 		t.Errorf("events/list on agent does not offer %s:\n%s", e2eMCPEventName, body)
-	}
-
-	status, body = e2eEventModernPost(t, server.base, token, "tools-list", "tools/list", "", nil)
-	toolsEnvelope := e2eMCPEnvelopeOf(t, status, body)
-	var toolsResult struct {
-		Tools []struct {
-			Name string `json:"name"`
-		} `json:"tools"`
-	}
-	if err := json.Unmarshal(toolsEnvelope.Result, &toolsResult); err != nil {
-		t.Fatalf("the tools/list result is not JSON: %v\n%s", err, toolsEnvelope.Result)
-	}
-	names := make([]string, 0, len(toolsResult.Tools))
-	for _, tool := range toolsResult.Tools {
-		names = append(names, tool.Name)
-	}
-	if !slices.Contains(names, e2eMCPStreamTool) {
-		t.Errorf("tools/list no longer offers the push tool %s: %v", e2eMCPStreamTool, names)
 	}
 
 	stream := e2eEventOpen(t, server.base, e2eEventSpec{

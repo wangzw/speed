@@ -104,12 +104,33 @@ func TestBuildOperationBuildsAnUnexportedOperation(t *testing.T) {
 	if !reflect.DeepEqual(built.Query, []string{"fields"}) {
 		t.Errorf("the query parameters are %v", built.Query)
 	}
-	if built.Body || built.Stream || built.Tenanted {
-		t.Errorf("Body, Stream and Tenanted are %v, %v and %v, want false",
-			built.Body, built.Stream, built.Tenanted)
+	if built.Body || built.Tenanted {
+		t.Errorf("Body and Tenanted are %v and %v, want false", built.Body, built.Tenanted)
 	}
 	if built.SuccessMediaType != "application/json" {
 		t.Errorf("SuccessMediaType is %q, want application/json", built.SuccessMediaType)
+	}
+}
+
+// TestBuildOperationRefusesAnEventStream checks that an operation whose 2xx
+// response declares text/event-stream fails like Build, exact reason included.
+func TestBuildOperationRefusesAnEventStream(t *testing.T) {
+	document := fragmentDocument(t, map[string]any{
+		"/events": map[string]any{
+			"get": unexportedOperation("events.list", nil, eventStreamResponses()),
+		},
+	})
+	_, err := BuildOperation([]core.Resource[speedhttp.Spec]{
+		specResource("test.events", "api", speedhttp.ScopeSystem, document),
+	}, "events.list", Options{DeclaredEndpoints: []string{"api"}})
+	if !errors.Is(err, ErrUnsupportedOperation) {
+		t.Fatalf("BuildOperation returned %v, want ErrUnsupportedOperation", err)
+	}
+	want := `mcp: an exported operation cannot be a tool: the operation "events.list" of ` +
+		`module "test.events": the 200 response is text/event-stream, and a tool reads ` +
+		`application/json or no body; a module offers events to agents through pkg/mcp/events`
+	if err.Error() != want {
+		t.Errorf("the error is\n%s\nwant\n%s", err.Error(), want)
 	}
 }
 

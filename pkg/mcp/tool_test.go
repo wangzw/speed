@@ -33,7 +33,7 @@ func TestTheHandlerAnswersThePlaceholder(t *testing.T) {
 
 // TestRuntimeToolRoundTripsManifestTool checks that wrapping a manifest tool
 // for the runtime and exposing it back for offering filtering keeps every fact,
-// including SuccessMediaType for JSON, bodiless and push tools.
+// including SuccessMediaType for JSON and bodiless tools.
 func TestRuntimeToolRoundTripsManifestTool(t *testing.T) {
 	specs := []core.Resource[speedhttp.Spec]{
 		{Module: "test.ops", Value: speedhttp.Spec{

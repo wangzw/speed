@@ -3,8 +3,8 @@ http:
   listeners:
     backend:
       address: "0.0.0.0:8080"
-      # mcp and api share this listener; a push tool call keeps its response
-      # open until the event stream ends or the caller cancels. "0s" is no bound.
+      # The browser's notification stream on the api endpoint keeps its response
+      # open, and api is on the backend listener. "0s" is no bound.
       write-timeout: 0s
     ops:
       address: "0.0.0.0:8083"

@@ -31,9 +31,9 @@ func platformDefaultsDocument() map[string]any {
 	return map[string]any{
 		"http": map[string]any{
 			"listeners": map[string]any{
-				// The mcp and api endpoints share this listener, and a push tool
-				// call holds its response open for the life of the event stream.
-				// "0s" is the configuration's spelling of no write bound.
+				// The browser's notification stream on the api endpoint keeps its
+				// response open, and that endpoint is on this listener. "0s" is the
+				// configuration's spelling of no write bound.
 				"backend": map[string]any{
 					"address":       "127.0.0.1:8081",
 					"write-timeout": "0s",

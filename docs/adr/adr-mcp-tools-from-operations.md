@@ -2,7 +2,7 @@
 
 ## 背景
 
-MCP 工具的列表与参数要来自导出的接口操作；一次工具调用的结果要与以同一身份经 HTTP 接口调用同一操作相同，准入、授权、审计与限流同样适用；组织内的操作由调用方点名组织，只能落在调用者能进入的组织里（REQ-programmatic-access-006）。少数导出操作以事件流持续写出服务端事件，要作为推送工具提供给 agent（REQ-programmatic-access-010）；租户作用域之外、但目标端点解析租户的操作也要经工具调用落在令牌限定的组织里（REQ-programmatic-access-011）。
+MCP 工具的列表与参数要来自导出的接口操作；一次工具调用的结果要与以同一身份经 HTTP 接口调用同一操作相同，准入、授权、审计与限流同样适用；组织内的操作由调用方点名组织，只能落在调用者能进入的组织里（REQ-programmatic-access-006）。租户作用域之外、但目标端点解析租户的操作也要经工具调用落在令牌限定的组织里（REQ-programmatic-access-011）。
 
 接口操作由 operation 声明描述：同一份声明生成 OpenAPI 片段，并绑定 handler（[ADR-http-openapi-generation](adr-http-openapi-generation.md)）。片段带着参数与请求体、应答体的 JSON Schema，片段所在的 `Spec` 给出端点与 API 根；`Spec` 与 operation 声明是两份资源，一个模块可以为不同端点或版本声明多个 `Spec`。
 
@@ -35,13 +35,12 @@ MCP 工具的列表与参数要来自导出的接口操作；一次工具调用�
 采纳：**operation 以声明选项导出为工具，生成器把它写进契约片段；MCP 模块从启用模块的片段生成工具；一次工具调用被构造成一个 HTTP 请求，带着 MCP 请求的凭据与连接属性，经入口模块的进程内分派交给 operation 所在端点的监听，与经套接字到达的请求走同一条选端与链。**
 
 - 工具名是 operation 的标识。输入模式由路径参数、查询参数与一个承载请求体的 `body` 参数组成；成功应答体是对象时另给输出模式。
-- 成功应答是 `text/event-stream` 的 operation 建为推送工具：输入模式与普通工具相同（由路径参数、查询参数与一个承载请求体的 `body` 参数组成），不给输出模式；调用时重放并逐条读取事件，每条事件经该次调用应答流上的 `notifications/progress` 送给调用方（[ADR-mcp-push-tools](adr-mcp-push-tools.md)）。
-- 重放复制 MCP 请求的请求头，只去掉描述 MCP 消息本身的头与逐跳头；连接属性照搬；上下文只随 MCP 请求取消，不带它的值。推送工具的 SSE handler 须设置 `StreamableHTTPOptions.PropagateRequestCancellation`，把请求取消传到处理上下文（见 ADR-mcp-push-tools）。
+- 重放复制 MCP 请求的请求头，只去掉描述 MCP 消息本身的头与逐跳头；连接属性照搬；上下文只随 MCP 请求取消，不带它的值。
 - 重放继承 MCP 请求的接入端点：分派把它写进重放的上下文，访问记录据此把重放与直接到达的请求分开，限流据此让一次工具调用只计一次，记在 MCP 服务器所在端点名下（[ADR-ratelimit-dimension](adr-ratelimit-dimension.md)）。
 - 应答不是 2xx 时，工具结果标记为错误，文本是应答体。
 - 租户作用域的工具与目标端点由租户解析层解析租户的工具，都从令牌的限定租户取得租户，调用方不能点名租户（[ADR-authn-bound-tenant](adr-authn-bound-tenant.md)、REQ-programmatic-access-011）；把租户名写进重放的请求归租户解析模块：它交付一个写入接口，按选定的取法把名字写到取法读它的位置。
-- 导出的 operation 的形态不能成为工具时（参数在请求头或 cookie 里、请求体不是 JSON、成功应答既不是 JSON、无体，也不是恰好一个只声明 `text/event-stream` 的 2xx 应答），启动失败；具体判据的穷举清单由 [design-mcp](../design/modules/design-mcp.md) 拥有。
-- 工具清单的构造与按装配的筛选放进纯包 `pkg/mcp/manifest`：`Build` 从 `http.Spec` 片段、已声明的端名与解析租户的端名建出各服务器的工具、成功媒体类型、推送标记与租户寻址标记，`FilterForOffering` 按装配能提供的租户能力去掉租户寻址的工具。`pkg/mcp` 的 `Init` 与 `Start` 调用它，离线生成工具清单的构建工具也调用它；它不读注册表、不取能力、不碰生命周期、不在 import 时登记模块；`ErrUnsupportedOperation` 与 `ErrToolConflict` 由它声明并构造，`pkg/mcp` 以同一错误值转出，运行期的日志仍由 `pkg/mcp` 写出。工具构造与清单因而只有一份实现。
+- 导出的 operation 的形态不能成为工具时（参数在请求头或 cookie 里、请求体不是 JSON、成功应答既不是 JSON 也不是无体），启动失败；具体判据的穷举清单由 [design-mcp](../design/modules/design-mcp.md) 拥有。
+- 工具清单的构造与按装配的筛选放进纯包 `pkg/mcp/manifest`：`Build` 从 `http.Spec` 片段、已声明的端名与解析租户的端名建出各服务器的工具、成功媒体类型与租户寻址标记，`FilterForOffering` 按装配能提供的租户能力去掉租户寻址的工具。`pkg/mcp` 的 `Init` 与 `Start` 调用它，离线生成工具清单的构建工具也调用它；它不读注册表、不取能力、不碰生命周期、不在 import 时登记模块；`ErrUnsupportedOperation` 与 `ErrToolConflict` 由它声明并构造，`pkg/mcp` 以同一错误值转出，运行期的日志仍由 `pkg/mcp` 写出。工具构造与清单因而只有一份实现。
 
 ## 后果
 
@@ -51,11 +50,11 @@ MCP 模块因而是协议网关：它不另设访问判定，工具调用也绕�
 
 **接受的代价：**
 
-- 非 SSE 的流式应答、重定向、二进制应答，以及在请求头或 cookie 里取参数的操作，不能成为工具。
-- JSON 应答的结果整体缓存在内存里，设有上限；推送工具的事件流不整体缓冲，但工具调用在事件流期间保持打开。
+- 流式应答、重定向、二进制应答，以及在请求头或 cookie 里取参数的操作，不能成为工具；向 agent 送事件由 [ADR-mcp-events](adr-mcp-events.md) 规定。
+- 应答整体缓存在内存里，设有上限。
 - 重放不经过目标监听的套接字级限制，例如读取请求头的时限与请求头大小。
 
 ## 失效条件
 
-- 需要把非 SSE 的流式应答（例如 NDJSON）的操作提供给 agent 时，工具的形态要扩展。
+- 需要把流式应答的操作作为工具提供给 agent 时，工具的形态要扩展。
 - 假设链上每一层都只凭请求（方法、路径、请求头、`Host`、来源地址、TLS 状态）与请求上下文作判定，不读连接上的状态。有一层读连接时，它对重放与对套接字请求的判定不同。守住它的测试：以同一令牌分别经 HTTP 与经工具调用同一操作，比对状态码、应答体与审计行。

@@ -3,7 +3,6 @@ package mcp
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -43,8 +42,7 @@ func baseMediaType(value string) string {
 
 // mount returns the gin handler for this server's route: a batch body is
 // refused with a problem document, an event stream request is answered here,
-// and every other request goes to the SDK. A push tool call is answered with an
-// SSE stream; every other request keeps the JSON answer.
+// and every other request goes to the SDK.
 func (s *server) mount() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		body, ok := s.readBody(c)
@@ -58,7 +56,7 @@ func (s *server) mount() gin.HandlerFunc {
 			s.serveEventsStream(c.Writer, c.Request, message)
 			return
 		}
-		s.serve(c.Writer, c.Request, s.pushCall(body), modern)
+		s.serve(c.Writer, c.Request, modern)
 	}
 }
 
@@ -112,29 +110,6 @@ func (s *server) readBody(c *gin.Context) ([]byte, bool) {
 	return body, true
 }
 
-// pushCall reports whether body is a tools/call of one of this server's push
-// tools. It reads only the method and the tool name.
-func (s *server) pushCall(body []byte) bool {
-	if len(body) == 0 {
-		return false
-	}
-	var message struct {
-		Method string `json:"method"`
-		Params struct {
-			Name string `json:"name"`
-		} `json:"params"`
-	}
-	if json.Unmarshal(body, &message) != nil || message.Method != "tools/call" {
-		return false
-	}
-	for _, t := range s.tools {
-		if t.def.Name == message.Params.Name {
-			return t.target.stream
-		}
-	}
-	return false
-}
-
 func firstNonBlank(body []byte) byte {
 	for _, b := range body {
 		switch b {
@@ -147,10 +122,9 @@ func firstNonBlank(body []byte) byte {
 }
 
 // serve builds an SDK server for one MCP request and serves it. The answer is a
-// JSON body unless push reports a push tool call, whose answer is an SSE stream
-// carrying the call's progress notifications. A modern request to a server that
-// offers event types is told of the events extension and can list them.
-func (s *server) serve(w nethttp.ResponseWriter, r *nethttp.Request, push bool, modern bool) {
+// JSON body. A modern request to a server that offers event types is told of the
+// events extension and can list them.
+func (s *server) serve(w nethttp.ResponseWriter, r *nethttp.Request, modern bool) {
 	logger := slog.New(debugBelowWarn{log.FromContext(r.Context()).Handler()})
 	capabilities := &mcpsdk.ServerCapabilities{Tools: &mcpsdk.ToolCapabilities{}}
 	offerEvents := modern && len(s.events) > 0
@@ -176,11 +150,10 @@ func (s *server) serve(w nethttp.ResponseWriter, r *nethttp.Request, push bool, 
 	handler := mcpsdk.NewStreamableHTTPHandler(
 		func(*nethttp.Request) *mcpsdk.Server { return sdkServer },
 		&mcpsdk.StreamableHTTPOptions{
-			Stateless:                    true,
-			JSONResponse:                 !push,
-			PropagateRequestCancellation: push,
-			Logger:                       logger,
-			DisableLocalhostProtection:   true,
+			Stateless:                  true,
+			JSONResponse:               true,
+			Logger:                     logger,
+			DisableLocalhostProtection: true,
 		},
 	)
 	handler.ServeHTTP(w, r)

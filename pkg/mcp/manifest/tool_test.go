@@ -137,8 +137,8 @@ func TestBuildToolFillsTheDefinitionAndTarget(t *testing.T) {
 		if !built.Tenanted {
 			t.Error("the tenants-scope tool is not marked tenanted")
 		}
-		if built.SuccessMediaType != "application/json" || built.Stream {
-			t.Errorf("success media type is %q and stream is %v", built.SuccessMediaType, built.Stream)
+		if built.SuccessMediaType != "application/json" {
+			t.Errorf("success media type is %q, want application/json", built.SuccessMediaType)
 		}
 	})
 
@@ -180,8 +180,8 @@ func TestBuildToolFillsTheDefinitionAndTarget(t *testing.T) {
 		if built.Tenanted {
 			t.Error("a system-scope tool is marked tenanted")
 		}
-		if built.SuccessMediaType != "" || built.Stream {
-			t.Errorf("success media type is %q and stream is %v", built.SuccessMediaType, built.Stream)
+		if built.SuccessMediaType != "" {
+			t.Errorf("success media type is %q, want empty", built.SuccessMediaType)
 		}
 	})
 }

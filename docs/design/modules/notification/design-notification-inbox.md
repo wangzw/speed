@@ -6,7 +6,7 @@
 
 本模块交付**站内信收件箱**：一个账户在应用内的消息行，以及它的列出、未读计数与标记已读。一条站内信由[投递流水线](design-notification-delivery.md)写进来（本模块的写入口是它唯一的下游写入口），HTTP 接口把行读出来、把行标为已读，**不新建站内信行**。
 
-列出消息与未读数两个只读 operation 导出给 MCP 服务器 `agent` 的工具（`http.ExportTool`）：agent 收到站内信推送提示后，经这两个工具回读消息内容与未读数（[mcp](../design-mcp.md)、REQ-programmatic-access-010）。标记已读与全部标记已读两个写路由不导出。经工具调用时，租户由 mcp 从令牌的限定租户写进重放，调用方不能点名组织（REQ-programmatic-access-011）。
+列出消息与未读数两个只读 operation 导出给 MCP 服务器 `agent` 的工具（`http.ExportTool`）：agent 经这两个工具读取消息内容与未读数（[mcp](../design-mcp.md)、REQ-programmatic-access-006）。标记已读与全部标记已读两个写路由不导出。经工具调用时，租户由 mcp 从令牌的限定租户写进重放，调用方不能点名组织（REQ-programmatic-access-011）。
 
 新写入的站内信同时是提供给服务器 `agent` 的一种 [MCP 事件](../../../glossary.md)：本模块声明 `notification.inbox.message_created`，并登记读取它的来源。agent 订阅之后收到新消息的内容，连接断开之后从上次的[事件位置](../../../glossary.md)续读（REQ-programmatic-access-016、REQ-programmatic-access-022）。来源直接读 `in_app_messages` 表，总线事件 `notification.inbox.created` 只用来得知该去读表了。协议的应答、权限的核对与心跳归 mcp（[mcp](../design-mcp.md)）。
 

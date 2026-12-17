@@ -163,7 +163,6 @@ func manifestTool(t *tool) manifest.Tool {
 		Query:            t.target.query,
 		Body:             t.target.body,
 		SuccessMediaType: t.successMediaType,
-		Stream:           t.target.stream,
 		Tenanted:         t.tenanted,
 	}
 }

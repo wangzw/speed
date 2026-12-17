@@ -34,18 +34,17 @@ var (
 
 	// ErrUnsupportedOperation reports an exported operation that cannot be
 	// built as a tool: a parameter read from a header or cookie or from an
-	// unknown location, a non-JSON request body or success response, a success
-	// response missing or carrying a non-JSON body other than the one
-	// text/event-stream response that builds a push tool, a query parameter
-	// that is not a scalar or an array of scalars, a parameter named "body" or a
-	// name shared by a path and a query parameter, an operation identifier that
-	// is not a tool name, an operation identifier declared more than once, a
-	// tenant-addressed operation that lets the caller name the tenant, a path
-	// item or a $ref the reader does not resolve, a schema that carries its own
-	// $defs or a $ref outside the component schemas, path parameters that do not
-	// match the path template, a schema the SDK refuses at registration, or a
-	// malformed x-speed-mcp extension. The text names the module, the operation
-	// identifier and the fault.
+	// unknown location, a non-JSON request body or success response, an event
+	// stream, a success response missing or carrying a non-JSON body, a query
+	// parameter that is not a scalar or an array of scalars, a parameter named
+	// "body" or a name shared by a path and a query parameter, an operation
+	// identifier that is not a tool name, an operation identifier declared more
+	// than once, a tenant-addressed operation that lets the caller name the
+	// tenant, a path item or a $ref the reader does not resolve, a schema that
+	// carries its own $defs or a $ref outside the component schemas, path
+	// parameters that do not match the path template, a schema the SDK refuses
+	// at registration, or a malformed x-speed-mcp extension. The text names the
+	// module, the operation identifier and the fault.
 	ErrUnsupportedOperation = manifest.ErrUnsupportedOperation
 
 	// ErrToolConflict reports two tools of the same name on one server, whether

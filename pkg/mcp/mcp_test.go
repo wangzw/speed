@@ -8,6 +8,8 @@ import (
 	"io"
 	"log/slog"
 	nethttp "net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -15,6 +17,8 @@ import (
 
 	"github.com/vislake/speed/pkg/authz"
 	"github.com/vislake/speed/pkg/config"
+	jsonformat "github.com/vislake/speed/pkg/config/format/json"
+	filesource "github.com/vislake/speed/pkg/config/source/file"
 	"github.com/vislake/speed/pkg/core"
 	speedhttp "github.com/vislake/speed/pkg/http"
 	speedlog "github.com/vislake/speed/pkg/log"
@@ -91,6 +95,44 @@ func newAssembly(t *testing.T, sections map[string]any) *assembly {
 	reg.Register(speedhttp.Module())
 	reg.Register(Module())
 	reg.Supply(newStaticReader(sections), config.ModuleName)
+	reg.Supply(captureLogger{logger: logger}, speedlog.ModuleName)
+	return &assembly{reg: reg, logs: logs, logger: logger}
+}
+
+func newAssemblyWithDocument(t *testing.T, document map[string]any) *assembly {
+	t.Helper()
+	body, err := json.Marshal(document)
+	if err != nil {
+		t.Fatalf("encoding the configuration: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "config.json")
+	if writeErr := os.WriteFile(path, body, 0o600); writeErr != nil {
+		t.Fatalf("writing the configuration: %v", writeErr)
+	}
+
+	loading := core.New()
+	loading.Register(jsonformat.Module())
+	loading.Register(filesource.Module())
+	loading.Register(core.Module{
+		Name:      "host",
+		Resources: []any{config.HostIdentity{Prefix: "MCPTEST", DefaultLocator: "file:" + path}},
+	})
+	loading.Register(speedlog.Module())
+	loading.Register(speedhttp.Module())
+	loading.Register(Module())
+	reader, err := config.Load(t.Context(), loading, nil)
+	if err != nil {
+		t.Fatalf("loading the configuration: %v", err)
+	}
+
+	logs := &syncBuffer{}
+	logger := slog.New(slog.NewJSONHandler(logs, nil))
+	reg := core.New()
+	reg.Register(config.Module())
+	reg.Register(speedlog.Module())
+	reg.Register(speedhttp.Module())
+	reg.Register(Module())
+	reg.Supply(reader, config.ModuleName)
 	reg.Supply(captureLogger{logger: logger}, speedlog.ModuleName)
 	return &assembly{reg: reg, logs: logs, logger: logger}
 }

@@ -24,9 +24,8 @@ const (
 	// defaultMaxResultBytes is the cap on one replay's response body when the
 	// configuration does not set one.
 	defaultMaxResultBytes = int64(1 << 20)
-	// defaultMaxEventBytes is the cap on one SSE event of a push tool call and the
-	// payload of one event of a subscription when the configuration does not set
-	// one.
+	// defaultMaxEventBytes is the cap on the payload of one event of a
+	// subscription when the configuration does not set one.
 	defaultMaxEventBytes = int64(1 << 20)
 	// defaultGuardEvery is the interval between guard runs while a subscription
 	// lasts.
@@ -37,20 +36,17 @@ type moduleConfig struct {
 	// MaxResultBytes is the largest response body a replayed tool call accepts.
 	// It is a pointer so an absent key takes the default instead of reading as 0.
 	MaxResultBytes *int64 `config:"max-result-bytes"`
-	// MaxEventBytes is the cap on one SSE event of a push tool call and the
-	// payload of one event of a subscription. It is a pointer so an absent key
-	// takes the default instead of reading as 0.
+	// MaxEventBytes is the cap on the payload of one event of a subscription. It
+	// is a pointer so an absent key takes the default instead of reading as 0.
 	MaxEventBytes *int64 `config:"max-event-bytes"`
 
 	Servers map[string]serverConfig `config:"servers"`
 }
 
-// limits are the two caps the module observes: the buffered response body of a
-// replay, and the cap on one SSE event of a push tool call and the payload of
-// one event of a subscription.
+// limits holds the cap the module observes on the buffered response body of a
+// replay.
 type limits struct {
 	resultBytes int64
-	eventBytes  int64
 }
 
 type serverConfig struct {
@@ -68,7 +64,7 @@ type serverConfig struct {
 
 // server is one configured MCP server: its name, the endpoint and path its
 // route is mounted on, the instructions merged for it, the tools and events it
-// offers, and the limits a subscription observes.
+// offers, and the event cap a subscription observes.
 type server struct {
 	name          string
 	endpoint      string
@@ -97,9 +93,8 @@ func schema() config.Schema {
 			},
 			maxEventBytesItem: {
 				Origins: config.OriginPrimary,
-				Description: "the largest SSE event a push tool call forwards, and the " +
-					"largest payload of one event of a subscription, in bytes; leaving " +
-					"it out takes one mebibyte",
+				Description: "the largest payload of one event a subscription sends, in " +
+					"bytes; leaving it out takes one mebibyte",
 			},
 			serversItem: {
 				Origins: config.OriginPrimary,
@@ -111,13 +106,11 @@ func schema() config.Schema {
 }
 
 // resolve validates the configuration and returns the servers by name together
-// with the two caps. An empty server set is valid: it is what makes the module
+// with the result cap. An empty server set is valid: it is what makes the module
 // stand down in Prepare rather than fail.
 func (c moduleConfig) resolve() (map[string]*server, limits, error) {
-	resolvedLimits := limits{
-		resultBytes: defaultMaxResultBytes,
-		eventBytes:  defaultMaxEventBytes,
-	}
+	resolvedLimits := limits{resultBytes: defaultMaxResultBytes}
+	eventBytes := defaultMaxEventBytes
 	if c.MaxResultBytes != nil {
 		if *c.MaxResultBytes <= 0 {
 			return nil, limits{}, fmt.Errorf("%w: %s.%s is %d; it has to be positive, because it "+
@@ -131,12 +124,12 @@ func (c moduleConfig) resolve() (map[string]*server, limits, error) {
 	if c.MaxEventBytes != nil {
 		if *c.MaxEventBytes <= 0 {
 			return nil, limits{}, fmt.Errorf("%w: %s.%s is %d; it has to be positive, because it "+
-				"bounds one SSE event of a push tool call and the payload of one event of a "+
-				"subscription, and leaving the key out takes the default of %d bytes",
+				"bounds the payload of one event of a subscription, and leaving the key out "+
+				"takes the default of %d bytes",
 				ErrInvalidConfig, configPath, maxEventBytesItem, *c.MaxEventBytes,
 				defaultMaxEventBytes)
 		}
-		resolvedLimits.eventBytes = *c.MaxEventBytes
+		eventBytes = *c.MaxEventBytes
 	}
 	servers := make(map[string]*server, len(c.Servers))
 	for _, name := range slices.Sorted(maps.Keys(c.Servers)) {
@@ -144,7 +137,7 @@ func (c moduleConfig) resolve() (map[string]*server, limits, error) {
 		if err != nil {
 			return nil, limits{}, err
 		}
-		resolved.maxEventBytes = resolvedLimits.eventBytes
+		resolved.maxEventBytes = eventBytes
 		resolved.guardEvery = defaultGuardEvery
 		servers[name] = resolved
 	}

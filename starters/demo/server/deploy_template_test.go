@@ -60,7 +60,7 @@ func TestTheDeployTemplateKeepsTheReadinessOnTheOperationsListener(t *testing.T)
 	}
 	if timeout := got.Listeners["backend"].WriteTimeout; timeout == nil || *timeout != 0 {
 		t.Errorf("http.listeners.backend.write-timeout = %v, want 0 (no bound): the backend listener "+
-			"hosts mcp and api, and a push tool call holds its response open for the event stream",
+			"hosts the api endpoint, and the browser's notification stream keeps its response open",
 			timeout)
 	}
 }

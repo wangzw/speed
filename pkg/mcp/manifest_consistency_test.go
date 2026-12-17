@@ -13,25 +13,12 @@ import (
 	"github.com/vislake/speed/pkg/mcp/manifest"
 )
 
-// consistencyOpsDocument exports one ordinary JSON operation, one bodiless
-// operation offered to both servers, and one push operation for the drift test.
+// consistencyOpsDocument exports one ordinary JSON operation and one bodiless
+// operation offered to both servers for the drift test.
 const consistencyOpsDocument = `{
   "openapi": "3.1.0",
   "info": {"title": "ops", "version": "1.0.0"},
   "paths": {
-    "/events": {
-      "get": {
-        "operationId": "events.stream",
-        "summary": "Stream events",
-        "responses": {
-          "200": {
-            "description": "The event stream",
-            "content": {"text/event-stream": {"schema": {"type": "string"}}}
-          }
-        },
-        "x-speed-mcp": {"servers": ["agent"], "read_only": true, "destructive": false, "idempotent": true}
-      }
-    },
     "/ping": {
       "get": {
         "operationId": "system.ping",
@@ -205,7 +192,7 @@ func TestManifestMatchesToolsList(t *testing.T) {
 	if hasManifestTool(agent.Tools, "system.status") {
 		t.Error("the agent server received a tool exported only to ops")
 	}
-	for _, name := range []string{"tasks.get", "tasks.patch", "events.stream"} {
+	for _, name := range []string{"tasks.get", "tasks.patch"} {
 		if hasManifestTool(ops.Tools, name) {
 			t.Errorf("the ops server received %q, which is not exported to it", name)
 		}
@@ -221,28 +208,23 @@ func TestManifestMatchesToolsList(t *testing.T) {
 		!slices.Equal(get.Query, []string{"fields"}) || get.Body {
 		t.Errorf("tasks.get facts are %+v", get)
 	}
-	if get.Stream || !get.Tenanted || get.SuccessMediaType != "application/json" {
-		t.Errorf("tasks.get flags are stream=%v tenanted=%v media=%q",
-			get.Stream, get.Tenanted, get.SuccessMediaType)
+	if !get.Tenanted || get.SuccessMediaType != "application/json" {
+		t.Errorf("tasks.get flags are tenanted=%v media=%q",
+			get.Tenanted, get.SuccessMediaType)
 	}
 	patch := manifestToolOf(t, agent, "tasks.patch")
-	if patch.Stream || !patch.Tenanted || !patch.Body || patch.SuccessMediaType != "application/json" {
+	if !patch.Tenanted || !patch.Body || patch.SuccessMediaType != "application/json" {
 		t.Errorf("tasks.patch facts are %+v", patch)
 	}
 	pingAgent := manifestToolOf(t, agent, "system.ping")
-	if pingAgent.Stream || pingAgent.Tenanted || pingAgent.SuccessMediaType != "" {
-		t.Errorf("system.ping flags are stream=%v tenanted=%v media=%q",
-			pingAgent.Stream, pingAgent.Tenanted, pingAgent.SuccessMediaType)
+	if pingAgent.Tenanted || pingAgent.SuccessMediaType != "" {
+		t.Errorf("system.ping flags are tenanted=%v media=%q",
+			pingAgent.Tenanted, pingAgent.SuccessMediaType)
 	}
 	status := manifestToolOf(t, ops, "system.status")
-	if status.Stream || status.Tenanted || status.SuccessMediaType != "application/json" {
-		t.Errorf("system.status flags are stream=%v tenanted=%v media=%q",
-			status.Stream, status.Tenanted, status.SuccessMediaType)
-	}
-	stream := manifestToolOf(t, agent, "events.stream")
-	if !stream.Stream || stream.Tenanted || stream.SuccessMediaType != "text/event-stream" {
-		t.Errorf("events.stream flags are stream=%v tenanted=%v media=%q",
-			stream.Stream, stream.Tenanted, stream.SuccessMediaType)
+	if status.Tenanted || status.SuccessMediaType != "application/json" {
+		t.Errorf("system.status flags are tenanted=%v media=%q",
+			status.Tenanted, status.SuccessMediaType)
 	}
 
 	a := newAssembly(t, consistencySections())

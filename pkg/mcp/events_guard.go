@@ -54,7 +54,7 @@ func (t *tool) makeGuard(dispatcher speedhttp.Dispatcher, addresser tenant.Addre
 			}
 			return verdict{refusal: guardJSONError(guardForbiddenCode, err.Error())}, nil
 		}
-		replay, cancel, err := t.buildReplay(req, values, tenantName, false)
+		replay, cancel, err := t.buildReplay(req, values, tenantName)
 		if err != nil {
 			return verdict{}, err
 		}

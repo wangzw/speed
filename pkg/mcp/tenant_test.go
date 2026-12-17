@@ -363,23 +363,23 @@ func TestACatalogErrorAnswersThe503Result(t *testing.T) {
 	}
 }
 
-// TestAPushToolRefusesMissingOrDeletedBoundTenantBeforeReplay checks that a
-// tenant-addressed push tool applies the bound-tenant checks before any replay:
-// no identity, no bound tenant, and a deleted bound tenant each answer an error
-// result without dispatching or delivering a notification.
-func TestAPushToolRefusesMissingOrDeletedBoundTenantBeforeReplay(t *testing.T) {
+// TestAnEndpointGuardedToolRefusesAMissingOrDeletedBoundTenant checks that a
+// tenant-addressed tool applies the bound-tenant checks before any replay: no
+// identity, no bound tenant, and a deleted bound tenant each answer an error
+// result without dispatching.
+func TestAnEndpointGuardedToolRefusesAMissingOrDeletedBoundTenant(t *testing.T) {
 	t.Helper()
 	spec := speedhttp.Spec{
 		Endpoint: "api", Prefix: "api", Version: "v1", Scope: speedhttp.ScopeSystem,
-		Document: []byte(pushEventDocument),
+		Document: []byte(pingDocument),
 	}
 	built := runtimeToolNamed(t, buildRuntimeTools(t, []core.Resource[speedhttp.Spec]{
-		{Module: "test.events", Value: spec},
+		{Module: "test.ping", Value: spec},
 	}, manifest.Options{
 		DeclaredEndpoints:        []string{"api"},
 		TenantResolvingEndpoints: []string{"api"},
 		Servers:                  []string{"agent"},
-	}), "events.stream")
+	}), "ping")
 	dispatched := false
 	dispatcher := dispatchFunc(func(context.Context, string, nethttp.ResponseWriter,
 		*nethttp.Request,
@@ -440,7 +440,7 @@ func TestReplayTakesTheBoundTenantThroughTheAddresser(t *testing.T) {
 		t.Fatalf("the tenant name is %q, want acme", name)
 	}
 	values := map[string]json.RawMessage{"task": json.RawMessage(`"42"`)}
-	replay, cancel, err := built.buildReplay(req, values, name, false)
+	replay, cancel, err := built.buildReplay(req, values, name)
 	if err != nil {
 		t.Fatalf("building the replay: %v", err)
 	}
@@ -485,7 +485,7 @@ func TestATenantNameThatCannotBeAPathSegmentIsRefused(t *testing.T) {
 	built := fixtureTool(t, "tasks.get")
 	values := map[string]json.RawMessage{"task": json.RawMessage(`"42"`)}
 	for _, name := range []string{"", ".", "..", "a/b"} {
-		_, _, err := built.buildReplay(replayFrom(t, context.Background()), values, name, false)
+		_, _, err := built.buildReplay(replayFrom(t, context.Background()), values, name)
 		if err == nil || !strings.Contains(err.Error(), "tenant name") {
 			t.Errorf("the tenant name %q returned %v, want a refusal naming the tenant",
 				name, err)
@@ -594,6 +594,52 @@ func tenantParticipants(a *assembly) []string {
 		registerCapability(a.reg, "test.names", (*tenant.NameResolver)(nil),
 			stubNames{name: "acme"}),
 	}
+}
+
+// TestAnEndpointTenancyOperationIsTenanted checks that an operation whose
+// target endpoint resolves a tenant is tenant-addressed even outside the
+// tenants scope, so it drops with the tenant-addressed tools when the assembly
+// cannot write a tenant name.
+func TestAnEndpointTenancyOperationIsTenanted(t *testing.T) {
+	t.Run("without the capability the tool stays", func(t *testing.T) {
+		a := newAssembly(t, startSections())
+		registerSpecModule(a.reg, "test.system", systemSpec)
+		got := startTools(t, a, "test.system")
+		if want := []string{"system.status"}; !slices.Equal(got, want) {
+			t.Errorf("the server lists %v, want %v", got, want)
+		}
+	})
+
+	t.Run("with the capability it drops as tenanted", func(t *testing.T) {
+		a := newAssembly(t, startSections())
+		registerSpecModule(a.reg, "test.system", systemSpec)
+		tenancy := registerCapability(a.reg, "test.tenancy", (*tenant.EndpointTenancy)(nil),
+			stubEndpointTenancy{"mcp": true})
+		got := startTools(t, a, "test.system", tenancy)
+		if len(got) != 0 {
+			t.Errorf("the server lists %v, want no tool", got)
+		}
+		var warned bool
+		for _, record := range records(t, a.logs) {
+			if record["msg"] == "mcp: tenanted tools are not offered" {
+				warned = true
+			}
+		}
+		if !warned {
+			t.Error("Start wrote no warning about the dropped tool")
+		}
+	})
+
+	t.Run("an endpoint the capability does not guard keeps the tool", func(t *testing.T) {
+		a := newAssembly(t, startSections())
+		registerSpecModule(a.reg, "test.system", systemSpec)
+		tenancy := registerCapability(a.reg, "test.tenancy", (*tenant.EndpointTenancy)(nil),
+			stubEndpointTenancy{"api": true})
+		got := startTools(t, a, "test.system", tenancy)
+		if want := []string{"system.status"}; !slices.Equal(got, want) {
+			t.Errorf("the server lists %v, want %v", got, want)
+		}
+	})
 }
 
 // TestStartDropsTheTenantedToolsWhenAddrAsUnavailable checks the three

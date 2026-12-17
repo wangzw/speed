@@ -28,7 +28,7 @@ func bodilessResponses() map[string]any {
 	return map[string]any{"204": map[string]any{"description": "empty"}}
 }
 
-func pushResponses() map[string]any {
+func eventStreamResponses() map[string]any {
 	return map[string]any{
 		"200": map[string]any{
 			"description": "stream",
@@ -360,20 +360,19 @@ func TestBuildPreservesEncounterOrderOverAlphabeticalOrdering(t *testing.T) {
 	}
 }
 
-// TestBuildSuccessMediaType checks the success media type across JSON, bodiless,
-// mixed and push tools.
+// TestBuildSuccessMediaType checks the success media type across JSON, bodiless
+// and mixed success shapes.
 func TestBuildSuccessMediaType(t *testing.T) {
 	mixed := map[string]any{
 		"200": jsonResponses(map[string]any{"type": "object"})["200"],
 		"204": map[string]any{"description": "empty"},
 	}
 	cases := []struct {
-		name       string
-		response   map[string]any
-		wantType   string
-		wantStream bool
+		name     string
+		response map[string]any
+		wantType string
 	}{
-		{"json", jsonResponses(map[string]any{"type": "object"}), "application/json", false},
+		{"json", jsonResponses(map[string]any{"type": "object"}), "application/json"},
 		{"json parameters and case", map[string]any{
 			"200": map[string]any{
 				"description": "ok",
@@ -383,10 +382,9 @@ func TestBuildSuccessMediaType(t *testing.T) {
 					},
 				},
 			},
-		}, "application/json", false},
-		{"bodiless", bodilessResponses(), "", false},
-		{"mixed json and bodiless", mixed, "application/json", false},
-		{"push", pushResponses(), "text/event-stream", true},
+		}, "application/json"},
+		{"bodiless", bodilessResponses(), ""},
+		{"mixed json and bodiless", mixed, "application/json"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -405,25 +403,129 @@ func TestBuildSuccessMediaType(t *testing.T) {
 			if tool.SuccessMediaType != c.wantType {
 				t.Errorf("SuccessMediaType is %q, want %q", tool.SuccessMediaType, c.wantType)
 			}
-			if tool.Stream != c.wantStream {
-				t.Errorf("Stream is %v, want %v", tool.Stream, c.wantStream)
+		})
+	}
+}
+
+// TestBuildRefusesAnEventStreamSuccessResponse checks that an operation whose
+// 2xx responses declare text/event-stream is refused with the exact reason,
+// whatever statuses and media types accompany it.
+func TestBuildRefusesAnEventStreamSuccessResponse(t *testing.T) {
+	const reasonRest = " response is text/event-stream, and a tool reads " +
+		"application/json or no body; a module offers events to agents through pkg/mcp/events"
+	stream := func() map[string]any { return eventStreamResponses() }
+	twoStatuses := func() map[string]any {
+		responses := stream()
+		responses["201"] = responses["200"]
+		return responses
+	}
+	created := func() map[string]any {
+		return map[string]any{"201": stream()["200"]}
+	}
+	withParameters := func() map[string]any {
+		responses := stream()
+		responses["200"] = map[string]any{
+			"description": "stream",
+			"content": map[string]any{
+				"Text/Event-Stream; Charset=UTF-8": map[string]any{
+					"schema": map[string]any{"type": "string"},
+				},
+			},
+		}
+		return responses
+	}
+	mixed := func() map[string]any {
+		responses := stream()
+		responses["200"] = map[string]any{
+			"description": "stream or JSON",
+			"content": map[string]any{
+				"text/event-stream": map[string]any{"schema": map[string]any{"type": "string"}},
+				"application/json":  map[string]any{"schema": map[string]any{"type": "object"}},
+			},
+		}
+		return responses
+	}
+	jsonThenStream := func() map[string]any {
+		responses := jsonResponses(map[string]any{"type": "object"})
+		responses["201"] = map[string]any{
+			"description": "stream",
+			"content": map[string]any{
+				"text/event-stream": map[string]any{"schema": map[string]any{"type": "string"}},
+			},
+		}
+		return responses
+	}
+	cases := []struct {
+		name      string
+		responses map[string]any
+		reason    string
+	}{
+		{"only an event stream response", stream(), "the 200" + reasonRest},
+		{"a media type with parameters and another case", withParameters(), "the 200" + reasonRest},
+		{"two event stream statuses", twoStatuses(), "the 200" + reasonRest},
+		{"an event stream mixed with JSON", mixed(), "the 200" + reasonRest},
+		{"an event stream on a 201 response", created(), "the 201" + reasonRest},
+		{"a JSON 200 response and an event stream on 201", jsonThenStream(), "the 201" + reasonRest},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			document := fragmentDocument(t, map[string]any{
+				"/items": map[string]any{
+					"get": exportedOperation("items.get", []string{"agent"}, c.responses),
+				},
+			})
+			_, err := Build([]core.Resource[speedhttp.Spec]{
+				specResource("test.tools", "api", speedhttp.ScopeSystem, document),
+			}, Options{DeclaredEndpoints: []string{"api"}, Servers: []string{"agent"}})
+			if !errors.Is(err, ErrUnsupportedOperation) {
+				t.Fatalf("Build returned %v, want ErrUnsupportedOperation", err)
+			}
+			want := `mcp: an exported operation cannot be a tool: the operation "items.get" of ` +
+				`module "test.tools": ` + c.reason
+			if err.Error() != want {
+				t.Errorf("the error is\n%s\nwant\n%s", err.Error(), want)
 			}
 		})
 	}
 }
 
-// TestBuildStreamAndTenantedFlags checks Stream and Tenanted from scope and
-// tenant-resolving endpoints.
-func TestBuildStreamAndTenantedFlags(t *testing.T) {
+// TestBuildDoesNotRefuseAnEventStreamOnAnUnknownServer checks that an event
+// stream exported only to servers the configuration does not define is
+// reported and skipped rather than refused.
+func TestBuildDoesNotRefuseAnEventStreamOnAnUnknownServer(t *testing.T) {
+	document := fragmentDocument(t, map[string]any{
+		"/events": map[string]any{
+			"get": exportedOperation("events.stream", []string{"missing"}, eventStreamResponses()),
+		},
+	})
+	var reported []string
+	servers, err := Build([]core.Resource[speedhttp.Spec]{
+		specResource("test.tools", "api", speedhttp.ScopeSystem, document),
+	}, Options{
+		DeclaredEndpoints: []string{"api"},
+		Servers:           []string{"agent"},
+		OnUnknownServer: func(module, operation, server string) {
+			reported = append(reported, module+"/"+operation+"/"+server)
+		},
+	})
+	if err != nil {
+		t.Fatalf("Build returned %v", err)
+	}
+	if len(servers[0].Tools) != 0 {
+		t.Errorf("agent has %d tools, want 0", len(servers[0].Tools))
+	}
+	if want := []string{"test.tools/events.stream/missing"}; !slices.Equal(reported, want) {
+		t.Errorf("unknown server calls are %v, want %v", reported, want)
+	}
+}
+
+// TestBuildTenantedFlag checks Tenanted from scope and tenant-resolving
+// endpoints.
+func TestBuildTenantedFlag(t *testing.T) {
 	plain := fragmentDocument(t, map[string]any{
 		"/items": map[string]any{
 			"get": exportedOperation("items.get", []string{"agent"},
 				jsonResponses(map[string]any{"type": "object"})),
-		},
-	})
-	push := fragmentDocument(t, map[string]any{
-		"/events": map[string]any{
-			"get": exportedOperation("events.stream", []string{"agent"}, pushResponses()),
 		},
 	})
 	cases := []struct {
@@ -431,7 +533,6 @@ func TestBuildStreamAndTenantedFlags(t *testing.T) {
 		scope           speedhttp.Scope
 		endpoint        string
 		tenantResolving []string
-		wantStream      bool
 		wantTenanted    bool
 		document        []byte
 	}{
@@ -464,21 +565,6 @@ func TestBuildStreamAndTenantedFlags(t *testing.T) {
 			tenantResolving: []string{"api"},
 			document:        plain,
 		},
-		{
-			name:       "push tool",
-			scope:      speedhttp.ScopeSystem,
-			endpoint:   "api",
-			wantStream: true,
-			document:   push,
-		},
-		{
-			name:         "tenanted push tool",
-			scope:        speedhttp.ScopeTenants,
-			endpoint:     "api",
-			wantStream:   true,
-			wantTenanted: true,
-			document:     push,
-		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -493,9 +579,6 @@ func TestBuildStreamAndTenantedFlags(t *testing.T) {
 				t.Fatalf("Build returned %v", err)
 			}
 			tool := servers[0].Tools[0]
-			if tool.Stream != c.wantStream {
-				t.Errorf("Stream is %v, want %v", tool.Stream, c.wantStream)
-			}
 			if tool.Tenanted != c.wantTenanted {
 				t.Errorf("Tenanted is %v, want %v", tool.Tenanted, c.wantTenanted)
 			}

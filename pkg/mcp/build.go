@@ -130,8 +130,7 @@ func enabledDeclarer(reg *core.Registry, module string) bool {
 
 // makeCall binds the tool to the endpoint chain: it checks the arguments, takes
 // the tenant of a tenant-addressed call, builds the replay, addresses it, and
-// dispatches it. The recorded answer becomes the tool result. A push tool call
-// dispatches into a stream recorder instead.
+// dispatches it. The recorded answer becomes the tool result.
 func (t *tool) makeCall(dispatcher speedhttp.Dispatcher, addresser tenant.Addresser,
 	names tenant.NameResolver, resolvedLimits limits,
 ) func(call) (*mcpsdk.CallToolResult, error) {
@@ -149,16 +148,13 @@ func (t *tool) makeCall(dispatcher speedhttp.Dispatcher, addresser tenant.Addres
 			}
 			return errorResult(err.Error()), nil
 		}
-		replay, cancel, err := t.buildReplay(r, values, tenantName, t.target.stream)
+		replay, cancel, err := t.buildReplay(r, values, tenantName)
 		if err != nil {
 			return errorResult(err.Error()), nil
 		}
 		defer cancel()
 		if err := t.addressReplay(addresser, replay, tenantName); err != nil {
 			return errorResult(err.Error()), nil
-		}
-		if t.target.stream {
-			return t.streamCall(c, replay, cancel, dispatcher, resolvedLimits), nil
 		}
 		recorder := newResultRecorder(resolvedLimits.resultBytes)
 		if err := dispatcher.Dispatch(r.Context(), t.target.endpoint, recorder, replay); err != nil {

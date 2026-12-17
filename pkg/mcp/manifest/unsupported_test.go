@@ -260,78 +260,18 @@ func TestAToolNameAtTheBoundaryIsAccepted(t *testing.T) {
 	}
 }
 
-// pushOperation is an operation whose sole success response is an event stream.
-func pushOperation() fragmentOperation {
-	return fragmentOperation{
-		OperationID: "events.stream",
-		Method:      "get",
-		Path:        "/events",
-		Responses: map[string]fragmentResponse{
-			"200": {Content: map[string]fragmentMediaType{
-				"text/event-stream": {Schema: json.RawMessage(`{"type":"string"}`)},
-			}},
-		},
-	}
-}
-
-var pushExtension = speedhttp.ToolExtension{
-	Servers: []string{"agent"}, ReadOnly: true, Idempotent: true,
-}
-
-// TestSuccessShapeClassifiesPushResponses checks the acceptance rule: exactly
-// one 2xx response whose sole media type is text/event-stream makes a push
-// tool, and every other success shape is refused with a reason.
-func TestSuccessShapeClassifiesPushResponses(t *testing.T) {
-	push := func() fragmentOperation {
-		return pushOperation()
-	}
+// TestSuccessShapeRefusesNonJSONAndMissingResponses checks that a non-JSON
+// success media type and an absent 2xx response are refused.
+func TestSuccessShapeRefusesNonJSONAndMissingResponses(t *testing.T) {
 	cases := []struct {
-		name   string
-		op     func() fragmentOperation
-		stream bool
-		want   string
+		name string
+		op   func() fragmentOperation
+		want string
 	}{
-		{
-			name:   "one SSE success response",
-			op:     push,
-			stream: true,
-		},
-		{
-			name: "an SSE media type with parameters and another case",
-			op: func() fragmentOperation {
-				op := push()
-				op.Responses["200"] = fragmentResponse{Content: map[string]fragmentMediaType{
-					"Text/Event-Stream; Charset=UTF-8": {Schema: json.RawMessage(`{"type":"string"}`)},
-				}}
-				return op
-			},
-			stream: true,
-		},
-		{
-			name: "two success statuses",
-			op: func() fragmentOperation {
-				op := push()
-				op.Responses["201"] = op.Responses["200"]
-				return op
-			},
-			want: "exactly one text/event-stream response",
-		},
-		{
-			name: "SSE mixed with JSON in one response",
-			op: func() fragmentOperation {
-				op := push()
-				op.Responses["200"] = fragmentResponse{Content: map[string]fragmentMediaType{
-					"text/event-stream": {Schema: json.RawMessage(`{}`)},
-					jsonMediaType:       {Schema: json.RawMessage(`{}`)},
-				}}
-				return op
-			},
-			want: "only text/event-stream",
-		},
 		{
 			name: "a non-SSE success response",
 			op: func() fragmentOperation {
-				op := push()
+				op := supportedOperation()
 				op.Responses["200"] = fragmentResponse{Content: map[string]fragmentMediaType{
 					"text/html": {Schema: json.RawMessage(`{"type":"string"}`)},
 				}}
@@ -342,7 +282,7 @@ func TestSuccessShapeClassifiesPushResponses(t *testing.T) {
 		{
 			name: "no success response",
 			op: func() fragmentOperation {
-				op := push()
+				op := supportedOperation()
 				op.Responses = map[string]fragmentResponse{"404": {}}
 				return op
 			},
@@ -351,46 +291,14 @@ func TestSuccessShapeClassifiesPushResponses(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			stream, reason := successShape(c.op())
-			if c.want != "" {
-				if reason == "" {
-					t.Fatal("the shape was accepted, want a refusal")
-				}
-				if !strings.Contains(reason, c.want) {
-					t.Errorf("the reason %q does not name %q", reason, c.want)
-				}
-				return
+			reason := successShape(c.op())
+			if reason == "" {
+				t.Fatal("the shape was accepted, want a refusal")
 			}
-			if reason != "" {
-				t.Fatalf("the shape was refused: %s", reason)
-			}
-			if stream != c.stream {
-				t.Errorf("stream is %v, want %v", stream, c.stream)
+			if !strings.Contains(reason, c.want) {
+				t.Errorf("the reason %q does not name %q", reason, c.want)
 			}
 		})
-	}
-}
-
-// TestAPushToolHasNoOutputSchema checks that a push tool keeps the input schema
-// and generates no output schema.
-func TestAPushToolHasNoOutputSchema(t *testing.T) {
-	spec := speedhttp.Spec{Endpoint: "api", Prefix: "api", Version: "v1", Scope: speedhttp.ScopeSystem}
-	built, err := buildToolFor(pushOperation(), spec, "test.events", nil, pushExtension, false)
-	if err != nil {
-		t.Fatalf("building the push tool: %v", err)
-	}
-	if !built.Stream {
-		t.Error("the tool is not marked as a push tool")
-	}
-	if built.Definition.OutputSchema != nil {
-		t.Errorf("the push tool has an output schema: %v", built.Definition.OutputSchema)
-	}
-	input, ok := built.Definition.InputSchema.(map[string]any)
-	if !ok || input["type"] != "object" {
-		t.Errorf("the input schema is %v", built.Definition.InputSchema)
-	}
-	if built.SuccessMediaType != "text/event-stream" {
-		t.Errorf("the success media type is %q, want text/event-stream", built.SuccessMediaType)
 	}
 }
 

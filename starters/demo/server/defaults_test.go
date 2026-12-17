@@ -445,7 +445,7 @@ func TestTheCompiledDefaultsNameOneListenerAndTheOpsPrefixes(t *testing.T) {
 	wantString(t, "http.listeners.backend.address", backend.Address, "127.0.0.1:8081")
 	if backend.WriteTimeout == nil || *backend.WriteTimeout != 0 {
 		t.Errorf("http.listeners.backend.write-timeout = %v, want 0 (no bound): the backend listener "+
-			"hosts mcp and api, and a push tool call holds its response open for the event stream",
+			"hosts the api endpoint, and the browser's notification stream keeps its response open",
 			backend.WriteTimeout)
 	}
 
@@ -483,8 +483,8 @@ func TestTheSampleStacksBindTheCompiledListener(t *testing.T) {
 			wantString(t, "http.listeners.backend.address", doc.HTTP.Listeners["backend"].Address, wantAddress)
 			if timeout := doc.HTTP.Listeners["backend"].WriteTimeout; timeout == nil || *timeout != 0 {
 				t.Errorf("http.listeners.backend.write-timeout = %v, want 0 (no bound): the backend "+
-					"listener hosts mcp and api, and a push tool call holds its response open for "+
-					"the event stream", timeout)
+					"listener hosts the api endpoint, and the browser's notification stream keeps "+
+					"its response open", timeout)
 			}
 			wantStrings(t, "ops.servers", doc.Ops.Servers, wantServers)
 			wantString(t, "authn.gate.mount.public-url", doc.Authn.Gate.Mount.PublicURL, wantPublicURL)
@@ -495,7 +495,7 @@ func TestTheSampleStacksBindTheCompiledListener(t *testing.T) {
 
 // TestTheE2EConfigurationUnboundsTheBackendWrite checks that the end-to-end
 // configuration keeps the backend listener's write timeout off, because it hosts
-// the mcp endpoint and the push tool's response stays open for the stream.
+// the api endpoint and the browser's notification stream keeps its response open.
 func TestTheE2EConfigurationUnboundsTheBackendWrite(t *testing.T) {
 	clearHostEnvironment(t)
 	var doc struct {

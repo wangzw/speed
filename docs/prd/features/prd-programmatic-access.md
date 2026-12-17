@@ -6,7 +6,7 @@
 
 ## 范围
 
-本能力覆盖客户端程序取得代表用户的访问、用户查看与撤销已授权的客户端、agent 经 MCP 调用系统导出的接口操作并接收其中的服务端推送，agent 经 MCP 订阅 MCP 事件，以及[工作负载](../../glossary.md)以外部签发的身份令牌换取访问令牌。
+本能力覆盖客户端程序取得代表用户的访问、用户查看与撤销已授权的客户端、agent 经 MCP 调用系统导出的接口操作并订阅 MCP 事件，以及[工作负载](../../glossary.md)以外部签发的身份令牌换取访问令牌。
 
 ### 不在范围内
 
@@ -14,7 +14,6 @@
 - 个人访问令牌。
 - 作为 OpenID 提供方向客户端签发身份令牌。
 - 客户端程序本身：命令行工具与 agent 由产品或第三方提供，本能力只规定系统一侧。
-- 推送工具所送提示的持久存储与断线补发。
 - 以轮询或回调地址送达 MCP 事件。
 - 服务账户与服务密钥的管理，归平台运营。
 
@@ -70,7 +69,7 @@
 
 ### REQ-programmatic-access-006
 
-系统必须以 MCP 工具提供它导出给 agent 的接口操作：工具的列表与参数来自导出的操作，一次工具调用的结果与以同一身份经 HTTP 接口调用同一操作相同，准入、授权、审计与限流同样适用。组织内的操作落在这次访问限定的组织里，调用方不能另行点名组织；访问没有限定组织时，组织内的工具调用以错误结果返回。本条的结果等同要求针对一问一答的工具；成功应答为 `text/event-stream` 的推送工具由 REQ-programmatic-access-010、REQ-programmatic-access-012、REQ-programmatic-access-013 与 REQ-programmatic-access-014 规定。
+系统必须以 MCP 工具提供它导出给 agent 的接口操作：工具的列表与参数来自导出的操作，一次工具调用的结果与以同一身份经 HTTP 接口调用同一操作相同，准入、授权、审计与限流同样适用。组织内的操作落在这次访问限定的组织里，调用方不能另行点名组织；访问没有限定组织时，组织内的工具调用以错误结果返回。
 
 - **验收**：agent 列出的工具与导出的操作一一对应；以同一身份分别经工具与 HTTP 接口调用同一操作，得到相同的结果与相同的审计记录；调用一个无权调用的操作，工具调用以错误结果返回；以限定到一个组织的访问调用组织内的工具，操作落在这个组织里；访问没有限定组织时，组织内的工具调用以错误结果返回；限定的组织是调用者不能进入的组织时，得到与组织不存在相同的结果。
 - **状态**：已实现
@@ -100,45 +99,13 @@ MCP 端点必须让遵循 MCP 授权规范的客户端程序只凭端点地址�
 - **状态**：已实现
 - **端到端测试**：`starters/demo/server/e2e_workload_test.go` 的 `TestE2EWorkloadTokenCarriesTheHostsDecision`
 
-### REQ-programmatic-access-010
-
-系统必须允许把成功应答为 `text/event-stream` 的导出接口操作作为支持 MCP 推送的工具提供：调用该工具时，系统以同一凭据执行该操作并持续读取它的事件流，把每条带 `data` 的完整服务端事件作为该工具调用上的一条 MCP 进度通知送给调用方。进度通知的文本必须原样携带事件的 `data`；消息元数据必须携带事件名（事件没有 `event:` 时为 `message`），并携带 SSE 标识（事件有 `id:` 时）或省略标识（事件没有 `id:` 时）。
-
-- **验收**：以符合 REQ-programmatic-access-012 的调用打开推送工具，目标接口每写出一条带 `data` 的事件，客户端都收到一条进度通知；通知的文本等于该事件的 `data` 原文，进度序号递增；事件没有 `event:` 时通知携带的事件名为 `message`；带 `id:` 的帧在通知元数据里携带该标识，不带 `id:` 的帧不携带标识；没有 `data` 的事件不产生通知。
-- **状态**：已实现
-- **端到端测试**：`starters/demo/server/e2e_mcp_push_test.go` `TestE2EPushToolDeliversInboxEvents`（进度通知文本与事件名、旧事件不重放、取消与重开）；带 `id:` 与缺省 `id:` 的元数据、解析边界与错误分支由 `pkg/mcp` 的 `TestThePushCallForwardsEveryEvent`、`TestAnOversizedEventEndsTheCall`、`TestAnInvalidUTF8FrameIsRefused` 覆盖
-
 ### REQ-programmatic-access-011
 
 系统必须把数据属于调用方组织的接口操作，即使用路径不写组织名，也提供为落在令牌限定组织里的 MCP 工具：组织取自调用方的限定组织，调用方不能另行点名组织。令牌没有限定组织、限定的组织不存在或已删除时，系统必须在执行操作之前以错误结果拒绝。
 
-- **验收**：以限定在组织 A 的令牌调用一个数据属于组织 A、路径不带组织名的工具（例如站内信推送订阅与收件箱读取），操作落在组织 A，结果只含组织 A 的数据；调用参数里不出现组织一项，自行带上组织参数时以参数不成立得到错误结果，接口没有收到调用；令牌没有限定组织、限定的组织从未存在或已删除时得到错误结果，接口没有收到调用；组织成员关系由目标端点照常核对，失去成员关系后调用得到与组织不存在相同的错误结果。
+- **验收**：以限定在组织 A 的令牌调用一个数据属于组织 A、路径不带组织名的工具（例如收件箱读取），操作落在组织 A，结果只含组织 A 的数据；调用参数里不出现组织一项，自行带上组织参数时以参数不成立得到错误结果，接口没有收到调用；令牌没有限定组织、限定的组织从未存在或已删除时得到错误结果，接口没有收到调用；组织成员关系由目标端点照常核对，失去成员关系后调用得到与组织不存在相同的错误结果。
 - **状态**：已实现
-- **端到端测试**：`starters/demo/server/e2e_mcp_push_test.go` `TestE2EPushToolDeliversInboxEvents`（限定租户回读、显式 tenant 参数被拒）、`TestE2EPushToolsRefuseCallsWithoutABoundTenant`（无绑定租户拒绝）、`TestE2EPushInboxIsScopedToTheBoundTenant`（跨租户隔离）；已删除限定租户与无绑定租户的推送路径由 `pkg/mcp` 的 `TestAPushToolRefusesMissingOrDeletedBoundTenantBeforeReplay` 覆盖；失去成员关系后的通知工具拒绝由 `starters/demo/server/e2e_mcp_test.go` 的 `TestE2EAToolCallAnswersAndAuditsLikeTheHTTPCall` 覆盖；跨租户隔离另由 `pkg/notification/inbox` 的 `TestRowsAreScopedToTheTenant`、`pkg/notification/stream` 的 `TestPublishMatchesOnlyTheConnectionsOwnScope` 覆盖
-
-### REQ-programmatic-access-012
-
-系统必须只对使用 2026-07-28 及更晚 MCP 协议、且在工具调用元数据里给出字符串或数字进度令牌的调用提供推送工具；其余调用必须在执行接口操作之前以错误结果拒绝。
-
-- **验收**：以 2026-07-28 或更晚的协议、带字符串令牌调用推送工具，工具进入推送状态；带数字令牌同样进入；协议更早、没有进度令牌，或令牌不是字符串或数字时，得到错误结果，目标接口没有收到调用；进入推送状态后，每条进度通知回显同一令牌的值（字符串逐字一致，数字为 MCP 实现解码后的值）。
-- **状态**：已实现
-- **端到端测试**：`starters/demo/server/e2e_mcp_push_test.go` `TestE2EPushToolDeliversInboxEvents`（字符串令牌）、`TestE2EPushToolsRefuseCallsWithoutABoundTenant`（推送调用先拒绝再重放）；数字令牌、早于 2026-07-28 的协议、缺进度令牌与不合要求的令牌由 `pkg/mcp` 的 `TestANumericProgressTokenIsEchoed`、`TestPushCallRefusalNamesTheCondition`、`TestThePushGateRejectsBeforeTheReplay` 覆盖
-
-### REQ-programmatic-access-013
-
-推送工具的调用必须在目标事件流结束、调用方关闭请求或服务端停机排空时结束；目标流正常结束时返回空成功结果，目标应答非 2xx、2xx 但媒体类型不是 `text/event-stream`、SSE 帧不合法或单条事件超过上限时以错误结果结束。认证、租户解析、准入与审计与以同一凭据直接调用该 SSE 接口相同；限流按一次 MCP 请求计一次，记在 MCP 服务器所在端点名下，目标端点不再为这次派生请求计数。
-
-- **验收**：目标事件流正常结束后，工具调用以空成功结果结束；目标应答非 2xx、2xx 但媒体类型不是 `text/event-stream`、SSE 帧不合法或单条事件超过上限时，工具调用以错误结果结束；调用方取消并关闭请求后，目标事件流随之结束；服务端排空时，进行中的工具调用在排空时限内结束；一次推送调用的认证、租户解析、准入与审计与直接调用该 SSE 接口相同，限流按一次 MCP 请求计在 MCP 服务器所在端点，目标端点不重复计数。
-- **状态**：已实现
-- **端到端测试**：`starters/demo/server/e2e_mcp_push_test.go` `TestE2EPushToolDeliversInboxEvents`（取消结束）、`TestE2EPushToolEndsOnShutdownDrain`（排空时限内结束）、`TestE2EPushCallsCountAgainstTheMCPEndpoint`（限流按一次 MCP 请求计、目标端不重复计数）；目标正常结束、非 2xx、2xx 非 SSE、非法帧与超限、写出失败与分派拒绝由 `pkg/mcp` 的 `TestThePushCallForwardsEveryEvent`、`TestANon2xxPushAnswerIsAnErrorResult`、`TestANonSSESuccessIsAnErrorResult`、`TestAnInvalidFrameEndsTheCall`、`TestAnOversizedEventEndsTheCall`、`TestAWriteFailureThroughSSESendIsNotAbnormal` 覆盖；推送调用与直接 SSE 调用的审计行相同由 `TestE2EPushCallAuditsLikeADirectSSECall` 在开启该路由的请求审计后断言
-
-### REQ-programmatic-access-014
-
-推送只承载提示，不得把推送作为消息可见的前提：系统不存储事件、不重试、不补发，也不保证送达与顺序；调用方断开、调用已结束或写入落在别的副本时收不到提示，但必须能通过回读权威数据看到该事件对应的状态。
-
-- **验收**：没有推送调用打开时写入一条站内信，随后新开推送调用，不收到这条旧事件的进度通知；推送调用打开期间写入落在另一台服务实例上，当前调用收不到通知，但随后回读收件箱能看到该消息；断开推送调用后重新打开，不补发断开期间的事件；提示的到达顺序打乱不改变回读得到的消息内容。
-- **状态**：已实现
-- **端到端测试**：`starters/demo/server/e2e_mcp_push_test.go` `TestE2EPushToolDeliversInboxEvents`（打开前的旧事件不重放、断开期间不补发、重开不补发）；单实例演示不覆盖跨副本，Hub 按副本隔离与无历史由 `pkg/notification/stream` 的 `TestPublishBeforeSubscribeIsNotReplayed`、`TestReopenDoesNotReplayEventsPublishedWhileClosed`、`TestHubsAreIsolatedFromEachOther` 覆盖；回读内容不随到达顺序改变由 `pkg/notification/inbox` 的 `TestReadbackContentFollowsEachMessageNotItsOrder` 覆盖
+- **端到端测试**：`starters/demo/server/e2e_mcp_test.go` `TestE2EInboxToolsReadOnlyTheBoundTenantsInbox`（只读到限定组织的数据、自带组织参数被拒、没有限定组织被拒）、`TestE2EAToolCallAnswersAndAuditsLikeTheHTTPCall`（失去成员关系）；限定的组织不存在或已删除由 `pkg/mcp` 的 `TestAnEndpointGuardedToolRefusesAMissingOrDeletedBoundTenant`、`TestTheTenantNameComesFromTheBoundTenant` 覆盖；组织之间的隔离另由 `pkg/notification/inbox` 的 `TestRowsAreScopedToTheTenant` 覆盖
 
 ### REQ-programmatic-access-015
 

@@ -182,11 +182,6 @@ func buildToolFor(op fragmentOperation, spec speedhttp.Spec, module string,
 		return Tool{}, fmt.Errorf("%w: the operation %q of module %q: %s",
 			ErrUnsupportedOperation, op.OperationID, module, reason)
 	}
-	stream, reason := successShape(op)
-	if reason != "" {
-		return Tool{}, fmt.Errorf("%w: the operation %q of module %q: %s",
-			ErrUnsupportedOperation, op.OperationID, module, reason)
-	}
 	if tenanted {
 		if reason := tenantParameterReason(op); reason != "" {
 			return Tool{}, fmt.Errorf("%w: the operation %q of module %q: %s",
@@ -198,13 +193,10 @@ func buildToolFor(op fragmentOperation, spec speedhttp.Spec, module string,
 		return Tool{}, fmt.Errorf("%w: building the input schema of the tool %q of module "+
 			"%q: %w", ErrUnsupportedOperation, op.OperationID, module, err)
 	}
-	var output map[string]any
-	if !stream {
-		output, err = op.outputSchema(components)
-		if err != nil {
-			return Tool{}, fmt.Errorf("%w: building the output schema of the tool %q of module "+
-				"%q: %w", ErrUnsupportedOperation, op.OperationID, module, err)
-		}
+	output, err := op.outputSchema(components)
+	if err != nil {
+		return Tool{}, fmt.Errorf("%w: building the output schema of the tool %q of module "+
+			"%q: %w", ErrUnsupportedOperation, op.OperationID, module, err)
 	}
 	description := extension.Description
 	if description == "" {
@@ -237,8 +229,7 @@ func buildToolFor(op fragmentOperation, spec speedhttp.Spec, module string,
 		PathParams:       pathParameterNames(op.Path),
 		Query:            queryParameterNames(op.Parameters),
 		Body:             op.RequestBody != nil,
-		SuccessMediaType: successMediaType(op, stream),
-		Stream:           stream,
+		SuccessMediaType: successMediaType(op),
 		Tenanted:         tenanted,
 	}, nil
 }

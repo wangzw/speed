@@ -45,12 +45,6 @@ var subscribeOperation = speedhttp.NewReplyOperation[streamInput](
 		speedhttp.ProblemResponse(http.StatusInternalServerError,
 			"The response writer cannot flush a stream"),
 	},
-	speedhttp.ExportTool(speedhttp.Tool{
-		Servers: []string{"agent"},
-		Description: "A long-lived push subscription: one call stays open and delivers each inbox " +
-			"event's data as a progress notification. The call must carry a progress token and use " +
-			"MCP protocol 2026-07-28 or later; a call missing either is refused before the stream starts.",
-	}),
 )
 
 var operations = speedhttp.Operations{subscribeOperation}

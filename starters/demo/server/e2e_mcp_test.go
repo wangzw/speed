@@ -18,7 +18,6 @@ import (
 const (
 	e2eMCPPath             = "/mcp/agent"
 	e2eMCPTool             = "demo.context.get"
-	e2eMCPStreamTool       = "notification.stream.subscribe"
 	e2eMCPListTool         = "notification.inbox.listMessages"
 	e2eMCPUnreadTool       = "notification.inbox.getUnreadCount"
 	e2eMCPAuditAction      = "demo.context.read"
@@ -335,15 +334,20 @@ type e2eMCPToolResult struct {
 	Structured map[string]any
 }
 
-func e2eMCPCallTool(t *testing.T, mcpURL, token string) e2eMCPToolResult {
+func e2eMCPCallTool(t *testing.T, mcpURL, token, name string,
+	arguments map[string]any,
+) e2eMCPToolResult {
 	t.Helper()
+	if arguments == nil {
+		arguments = map[string]any{}
+	}
 	status, body := e2eMCPPost(t, mcpURL, token, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      3,
 		"method":  "tools/call",
 		"params": map[string]any{
-			"name":      e2eMCPTool,
-			"arguments": map[string]any{},
+			"name":      name,
+			"arguments": arguments,
 		},
 	})
 	envelope := e2eMCPEnvelopeOf(t, status, body)
@@ -467,10 +471,9 @@ func TestE2EAToolCallAnswersAndAuditsLikeTheHTTPCall(t *testing.T) {
 
 	e2eMCPInitialize(t, mcpURL, token)
 	// The template enables the context fixture and the notification modules, so
-	// the server offers the context tool beside the notification stream and the
-	// two inbox reads exported to the agent server. Compare the set, not the
-	// registration order.
-	wantTools := []string{e2eMCPTool, e2eMCPListTool, e2eMCPUnreadTool, e2eMCPStreamTool}
+	// the server offers the context tool beside the two inbox reads exported to
+	// the agent server. Compare the set, not the registration order.
+	wantTools := []string{e2eMCPTool, e2eMCPListTool, e2eMCPUnreadTool}
 	names := e2eMCPListTools(t, mcpURL, token)
 	slices.Sort(names)
 	slices.Sort(wantTools)
@@ -486,7 +489,7 @@ func TestE2EAToolCallAnswersAndAuditsLikeTheHTTPCall(t *testing.T) {
 		t.Fatalf("the journal holds %d %s rows after the HTTP call, want exactly 1:\n%+v",
 			len(rows), e2eMCPAuditAction, rows)
 	}
-	tool := e2eMCPCallTool(t, mcpURL, token)
+	tool := e2eMCPCallTool(t, mcpURL, token, e2eMCPTool, nil)
 	if tool.IsError {
 		t.Fatalf("the tool call answered an error result: %s", tool.Text)
 	}
@@ -532,7 +535,7 @@ func TestE2EAToolCallAnswersAndAuditsLikeTheHTTPCall(t *testing.T) {
 	}
 
 	noTenant := e2eMCPToken(t, base, "member", "member-dev-secret", "")
-	tool = e2eMCPCallTool(t, mcpURL, noTenant)
+	tool = e2eMCPCallTool(t, mcpURL, noTenant, e2eMCPTool, nil)
 	if !tool.IsError || !strings.Contains(tool.Text, "no bound tenant") {
 		t.Errorf("a grant without a tenant answered %+v, want an error result naming the missing "+
 			"bound tenant", tool)
@@ -553,7 +556,7 @@ func TestE2EAToolCallAnswersAndAuditsLikeTheHTTPCall(t *testing.T) {
 	}
 	e2eMCPWaitForAdmissionRefusal(t, base, lostToken, e2eMCPTenant)
 
-	tool = e2eMCPCallTool(t, mcpURL, lostToken)
+	tool = e2eMCPCallTool(t, mcpURL, lostToken, e2eMCPTool, nil)
 	if !tool.IsError {
 		t.Fatalf("a tool call after the membership was suspended answered %+v, want an error "+
 			"result", tool)
@@ -580,20 +583,144 @@ func TestE2EAToolCallAnswersAndAuditsLikeTheHTTPCall(t *testing.T) {
 		t.Errorf("a refused tool call wrote an audit row: the journal holds %d rows, want 2", len(got))
 	}
 
-	// The notification tools are tenant-addressed through their target endpoint
-	// and share the same admission refusal: after the membership ends, both the
-	// inbox listing and the push subscription answer the same 404 body as the
-	// direct call, making no replay.
-	lostSession := e2eMCPConnect(t, base, lostToken, &pushProgressLog{})
-	inbox := e2eMCPCallArgs(t, lostSession, e2eMCPListTool, nil, nil)
-	if !inbox.IsError || pushToolText(inbox) != string(lostBody) {
+	// The notification tool is tenant-addressed through its target endpoint and
+	// shares the same admission refusal: after the membership ends, the inbox
+	// listing answers the same 404 body as the direct call, making no replay.
+	inbox := e2eMCPCallTool(t, mcpURL, lostToken, e2eMCPListTool, nil)
+	if !inbox.IsError || inbox.Text != string(lostBody) {
 		t.Errorf("the inbox tool after the membership ended answered isError=%v text=%q, "+
-			"want isError=true and the 404 body %q", inbox.IsError, pushToolText(inbox), lostBody)
+			"want isError=true and the 404 body %q", inbox.IsError, inbox.Text, lostBody)
 	}
-	push := e2eMCPStreamCallArgs(t, lostSession, "lost-membership")
-	if !push.IsError || pushToolText(push) != string(lostBody) {
-		t.Errorf("the push tool after the membership ended answered isError=%v text=%q, "+
-			"want isError=true and the 404 body %q", push.IsError, pushToolText(push), lostBody)
+}
+
+// TestE2EInboxToolsReadOnlyTheBoundTenantsInbox holds that the inbox tools read
+// only the bound organization's messages of the account, answering what the
+// HTTP listing and unread-count routes answer, refuse an undeclared tenant
+// argument, and refuse a token without a bound organization.
+func TestE2EInboxToolsReadOnlyTheBoundTenantsInbox(t *testing.T) {
+	t.Parallel()
+	server := e2eEventStart(t, withMCPNoticeAccountNoFixture)
+	e2eMCPNoWarning(t, server.child)
+	mcpURL := server.base + e2eMCPPath
+
+	baseTime := time.Now().Add(-90 * time.Second)
+	at := func(second int) time.Time {
+		return baseTime.Add(time.Duration(second) * time.Second)
+	}
+	insert := func(tenant, title string, second int) string {
+		return e2eEventInsertRow(t, server.dbPath, e2eEventRow{
+			Tenant: tenant, Recipient: e2eMCPNoticeUser, Group: "alpha",
+			Title: title, Body: title, CreatedAt: at(second),
+		})
+	}
+	acmeOne := insert("acme", "acme message one", 0)
+	acmeTwo := insert("acme", "acme message two", 1)
+	globexOne := insert("globex", "globex message one", 2)
+
+	httpClient := &http.Client{Timeout: probeTimeout()}
+	for _, tc := range []struct {
+		tenant  string
+		wantIDs []string
+	}{
+		{tenant: "acme", wantIDs: []string{acmeOne, acmeTwo}},
+		{tenant: "globex", wantIDs: []string{globexOne}},
+	} {
+		t.Run(tc.tenant, func(t *testing.T) {
+			token := e2eMCPToken(t, server.base, e2eMCPNoticeUser, e2eMCPNoticePassword, tc.tenant)
+			headers := map[string]string{
+				"Authorization": "Bearer " + token,
+				"X-Tenant":      tc.tenant,
+			}
+
+			httpListing := send(t, httpClient, http.MethodGet,
+				server.base+"/api/v1/notifications/messages", nil, headers)
+			if httpListing.status != http.StatusOK {
+				t.Fatalf("the HTTP listing answered %d:\n%s", httpListing.status, httpListing.body)
+			}
+			listed := e2eMCPCallTool(t, mcpURL, token, e2eMCPListTool, nil)
+			if listed.IsError {
+				t.Fatalf("the %s tool answered an error result: %s", e2eMCPListTool, listed.Text)
+			}
+			if listed.Text != string(httpListing.body) {
+				t.Errorf("the %s result differs from the HTTP listing:\n tool: %s\n HTTP: %s",
+					e2eMCPListTool, listed.Text, httpListing.body)
+			}
+			var page struct {
+				Messages []struct {
+					ID string `json:"id"`
+				} `json:"messages"`
+				Total int `json:"total"`
+			}
+			if err := json.Unmarshal([]byte(listed.Text), &page); err != nil {
+				t.Fatalf("the %s result is not JSON: %v\n%s", e2eMCPListTool, err, listed.Text)
+			}
+			gotIDs := make([]string, 0, len(page.Messages))
+			for _, message := range page.Messages {
+				gotIDs = append(gotIDs, message.ID)
+			}
+			wantIDs := append([]string(nil), tc.wantIDs...)
+			slices.Sort(gotIDs)
+			slices.Sort(wantIDs)
+			if !slices.Equal(gotIDs, wantIDs) {
+				t.Errorf("the %s tool lists message ids %v, want exactly the %s messages %v",
+					e2eMCPListTool, gotIDs, tc.tenant, wantIDs)
+			}
+			if page.Total != len(tc.wantIDs) {
+				t.Errorf("the listing total is %d, want %d", page.Total, len(tc.wantIDs))
+			}
+
+			httpUnread := send(t, httpClient, http.MethodGet,
+				server.base+"/api/v1/notifications/messages/unread-count", nil, headers)
+			if httpUnread.status != http.StatusOK {
+				t.Fatalf("the HTTP unread count answered %d:\n%s",
+					httpUnread.status, httpUnread.body)
+			}
+			unread := e2eMCPCallTool(t, mcpURL, token, e2eMCPUnreadTool, nil)
+			if unread.IsError {
+				t.Fatalf("the %s tool answered an error result: %s", e2eMCPUnreadTool, unread.Text)
+			}
+			if unread.Text != string(httpUnread.body) {
+				t.Errorf("the %s result differs from the HTTP unread count:\n tool: %s\n HTTP: %s",
+					e2eMCPUnreadTool, unread.Text, httpUnread.body)
+			}
+			var count struct {
+				Unread int `json:"unread"`
+			}
+			if err := json.Unmarshal([]byte(unread.Text), &count); err != nil {
+				t.Fatalf("the %s result is not JSON: %v\n%s", e2eMCPUnreadTool, err, unread.Text)
+			}
+			if count.Unread != len(tc.wantIDs) {
+				t.Errorf("the %s tool reports %d unread, want %d",
+					e2eMCPUnreadTool, count.Unread, len(tc.wantIDs))
+			}
+
+			for _, name := range []string{e2eMCPListTool, e2eMCPUnreadTool} {
+				refused := e2eMCPCallTool(t, mcpURL, token, name,
+					map[string]any{"tenant": tc.tenant})
+				if !refused.IsError {
+					t.Fatalf("calling %s with a tenant argument answered %+v, want an error result",
+						name, refused)
+				}
+				if !strings.Contains(refused.Text, "not declared") {
+					t.Errorf("the %s refusal %q does not name the undeclared tenant argument",
+						name, refused.Text)
+				}
+			}
+		})
+	}
+
+	unbound := e2eMCPToken(t, server.base, e2eMCPNoticeUser, e2eMCPNoticePassword, "")
+	for _, name := range []string{e2eMCPListTool, e2eMCPUnreadTool} {
+		t.Run("unbound "+name, func(t *testing.T) {
+			refused := e2eMCPCallTool(t, mcpURL, unbound, name, nil)
+			if !refused.IsError {
+				t.Fatalf("the %s call without a bound organization answered %+v, want an error result",
+					name, refused)
+			}
+			if !strings.Contains(refused.Text, "no bound tenant") {
+				t.Errorf("the %s refusal %q does not name the missing bound tenant", name, refused.Text)
+			}
+		})
 	}
 }
 
@@ -619,7 +746,7 @@ func TestE2EToolCallsCountAgainstTheMCPEndpoint(t *testing.T) {
 	}
 
 	for i := 0; i < 2; i++ {
-		tool := e2eMCPCallTool(t, mcpURL, token)
+		tool := e2eMCPCallTool(t, mcpURL, token, e2eMCPTool, nil)
 		if tool.IsError {
 			t.Fatalf("tool call %d answered an error result, want a success within the mcp "+
 				"limit: %s", i+1, tool.Text)

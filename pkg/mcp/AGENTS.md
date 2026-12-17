@@ -19,7 +19,7 @@ Input items under the `mcp` namespace, read from the primary config source only:
 | Item | Meaning | Default |
 |---|---|---|
 | `mcp.max-result-bytes` | the largest replay response body a tool call accepts, in bytes; positive | 1 MiB |
-| `mcp.max-event-bytes` | the largest SSE event a push tool call forwards, and the largest payload of one event of a subscription, in bytes; positive | 1 MiB |
+| `mcp.max-event-bytes` | the largest payload of one event of a subscription, in bytes; positive | 1 MiB |
 | `mcp.servers` | the servers, each a name mapped to an entry | empty |
 | `mcp.servers.<name>.endpoint` | the endpoint the server's route is mounted on; required | — |
 | `mcp.servers.<name>.path` | the route path, in the form gin keeps it; required, literal | — |
@@ -47,8 +47,8 @@ imported.
 caller filters enablement), the declared endpoint names, the tenant-resolving
 endpoint names, the configured server names and an optional endpoint check. It
 returns one `manifest.Server` per configured server, sorted by name, with tools
-in runtime order and each tool's definition, replay facts, `SuccessMediaType`,
-`Stream` and `Tenanted` flags. It reports an operation naming an unconfigured
+in runtime order and each tool's definition, replay facts, `SuccessMediaType`
+and `Tenanted` flag. It reports an operation naming an unconfigured
 server through `Options.OnUnknownServer`, and fails with the same text and
 identities as `Init`: `ErrUnsupportedOperation`, `ErrToolConflict` and the
 endpoint error. This module sets `Options.CheckEndpoint` to call
@@ -100,11 +100,11 @@ segment is not offered, because the extraction would replace the configured
 `path-index` segment. A module that is disabled, or reached only through
 `AllResources`, contributes no tool: this process mounts no route for it.
 
-An operation whose 2xx responses are exactly one status whose sole content
-type is `text/event-stream` builds a push tool. It keeps the input schema and
-has no output schema. Every other success shape must be JSON or bodiless; a
-mixed or multiple SSE success shape is unsupported. Media types compare by
-their lower-case base type, so parameters and case do not matter.
+Every 2xx response of an exported operation is JSON or bodiless. An operation
+that answers `text/event-stream` cannot be a tool: the error says so and names
+`pkg/mcp/events`, the interface a module offers events to agents through. Media
+types compare by their lower-case base type, so parameters and case do not
+matter.
 
 The extension is decoded strictly. A missing hint, an unknown member, a
 `null` extension, a member of the wrong type, or an empty or malformed server
@@ -136,26 +136,10 @@ schema; a non-2xx body is an error result, as are a body past
 `mcp.max-result-bytes`, a refused dispatch, and a call that cannot be built. No
 tool-call failure changes the MCP request's status.
 
-Argument, tenant, progress-token and result-size refusals made before or around
-replay are plain-text error results; only dispatch refusals and tenant-name or
+Argument, tenant and result-size refusals made before or around replay are
+plain-text error results; only dispatch refusals and tenant-name or
 roster read failures carry the 503 problem document, while a non-2xx replay
 carries the target response body.
-
-A push tool call keeps the same argument, tenant and replay steps but requires
-protocol version 2026-07-28 or later and a string or numeric progress token in
-`params._meta`; without both it answers an error result before any replay. The
-replay asks for `text/event-stream`, and every complete target event becomes a
-`notifications/progress` on this call's stream: the caller's token, `progress`
-counting from 1, `message` the event data, and `_meta["io.speed/sse"]` carrying
-the event name and identifier. The stream ends normally with an empty success
-result; a non-2xx answer, a 2xx answer that is not SSE, an invalid byte sequence,
-an event over `mcp.max-event-bytes`, or a target `http.ErrAbortHandler` after
-the headers becomes an error result. A 2xx answer that is not SSE is reported
-by its media type and its body is neither buffered nor charged against
-`mcp.max-result-bytes`. A target panic the endpoint's recovery layer catches
-after the headers ends the stream silently and yields the empty success
-result. A client cancellation or endpoint drain ends the call without an error
-result.
 
 ## Events
 

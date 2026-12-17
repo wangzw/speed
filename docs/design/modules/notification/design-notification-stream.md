@@ -6,8 +6,6 @@
 
 本模块交付**站内信实时推送**：把“收件箱刚写入一行”这件事推给已经连着的客户端，使它不必轮询。它是 `notification.inbox.created` 的订阅者，把事件按（租户，收件人）投给在该作用域上订阅的连接。
 
-订阅 operation `notification.stream.subscribe` 同时声明为导出给 MCP 服务器 `agent` 的推送工具（`http.ExportTool`）：配置了名为 `agent` 的服务器时，agent 以一次工具调用订阅该事件流，每条事件作为进度通知送到调用方（[mcp](../design-mcp.md)、[ADR-mcp-push-tools](../../../adr/adr-mcp-push-tools.md)）。MCP 协议的实现与事件到进度通知的转换归 mcp 模块，本模块只声明导出并继续通过 `GET /stream` 写出原有的事件帧。导出这个工具要求租户解析选 `header` 或 `subdomain` 取法：本模块的路径不带租户段，`path` 取法下 mcp 在 `Start` 去掉这个工具并写一行 Warn。
-
 **行先提交、事件后发。** 收件箱先把行落库并提交，之后才发 `notification.inbox.created`（[ADR-notification-stream](../../../adr/adr-notification-stream.md)）。由此推出一条：一次送不到任何人的通告什么都不丢：没有客户端连着、事件在总线上丢失、本副本的 Hub 为空，都只把这次推送的延迟变成“客户端下一次回读”，那一行已经在表里。
 
 Hub 在内存里，每个副本一个，只装本副本的连接。**Hub 唯一的价值是延迟**：行已经提交，事件只说“去读那一行”；Hub 不存储、不保证送达，也不在副本之间传递事件，推送到达哪些副本上的客户端由事件总线决定（见[推送到达的范围](#推送到达的范围)）。本模块只做一件事：把事件尽快交给此刻正连着的客户端；其余由客户端回读[收件箱](design-notification-inbox.md)承担。
@@ -21,7 +19,7 @@ Hub 在内存里，每个副本一个，只装本副本的连接。**Hub 唯一�
 - **不保证送达、不保证顺序。** 客户端断开期间、慢消费者丢帧期间、事件在总线上丢失的期间，帧都可能没有到达；到达的先后也不构成业务顺序，同一条消息的帧还可能到达不止一次。需要确定内容的客户端回读那一行。
 - **不做已读、不做计数。** 标记已读与未读计数是[收件箱](design-notification-inbox.md)的路由。
 - **不判定谁能连。** 本模块不声明权限点，谁可以连 `GET /stream` 由宿主侧的授权决定。
-- **不实现 MCP 协议。** 本模块只把订阅 operation 声明为导出给服务器 `agent` 的推送工具；工具调用如何重放、事件如何经进度通知送达，归 mcp 模块。
+- **不把事件送给 agent。** agent 订阅[收件箱](design-notification-inbox.md)声明的 [MCP 事件](../../../glossary.md)，这种事件从收件箱的表里读出，不经过本模块的 Hub。
 
 ## 外部接口契约
 
@@ -69,8 +67,8 @@ Hub 在内存里，每个副本一个，只装本副本的连接。**Hub 唯一�
 ### 对外接口
 
 - **事件帧的格式属于接口**：`event: message` 这一行，`data:` 里 JSON 载荷的字段名，以及结尾的空行。改它们使已连接的客户端解析失效。
-- **宿主可见的接口**：模块名 `notification.stream`，配置键 `notification.stream.endpoints`，路由 `GET /api/v1/notifications/stream`，以及订阅 operation 导出给 MCP 服务器 `agent` 的工具声明（`x-speed-mcp`）。改动它们是宿主可见的破坏性变更。
-- **宿主须让该路由所在监听允许长连接写出**：把监听的写出时限设为 0 或足以覆盖预期流时长；托管 MCP 推送工具的 MCP 监听同样如此（见 [mcp](../design-mcp.md) 的对宿主的要求）。
+- **宿主可见的接口**：模块名 `notification.stream`，配置键 `notification.stream.endpoints`，路由 `GET /api/v1/notifications/stream`。改动它们是宿主可见的破坏性变更。
+- **宿主须让该路由所在监听允许长连接写出**：把监听的写出时限设为 0 或足以覆盖预期流时长。
 - 特性名 `notification.stream`。前端经生成的特性名类型引用它，改名或撤去是宿主可见的破坏性变更。
 - 本模块不交付功能接口，因而不在功能标识之列；一个进程里恰好一个 `notification.stream`。
 
@@ -231,4 +229,3 @@ classDiagram
 | 停机与注销 | 已实现 | `pkg/notification/stream/stream.go` `Module`；`pkg/notification/stream/hub.go` `Close`、`closeAll`、`remove` |
 | operation 声明（SSE 应答）与 OpenAPI（[REF-openapi](../../../references.md)）片段生成 | 已实现 | `pkg/notification/stream/operations.go`；`pkg/notification/stream/openapi_generated_test.go`；片段 `pkg/notification/stream/openapi/stream.json` |
 | 静态特性 `notification.stream` 的 `feature.Spec` 声明 | 已实现 | `pkg/notification/stream/stream.go` `Module`；`pkg/notification/stream/feature_test.go` `TestTheModuleDeclaresTheStreamFeature` |
-| 导出为 MCP 推送工具（服务器 `agent`） | 已实现 | `pkg/notification/stream/operations.go` `subscribeOperation`；`pkg/notification/stream/openapi/stream.json` |

@@ -455,7 +455,7 @@ func TestEventDeclarationFailures(t *testing.T) {
 					responses:   eventTestSSEResponse(),
 				})
 				oneType(t, a, typ, spec, true)
-				return []string{"test.events", typ.Name, "answers text/event-stream"}
+				return []string{"test.events", typ.Name}
 			},
 		},
 		{

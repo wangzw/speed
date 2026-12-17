@@ -113,14 +113,13 @@ test('agent-calls-tools: an agent given only the endpoint address authorizes and
     await client.initialize()
     const tools = await client.listTools()
     // The demo enables the context fixture and the notification modules, so the
-    // agent server offers the context tool beside the stream subscription and
-    // the two inbox reads. Compare the set, not the listing order.
+    // agent server offers the context tool beside the two inbox reads. Compare
+    // the set, not the listing order.
     expect(tools.map((tool) => tool.name).sort()).toEqual(
       [
         'demo.context.get',
         'notification.inbox.getUnreadCount',
         'notification.inbox.listMessages',
-        'notification.stream.subscribe',
       ].sort(),
     )
 

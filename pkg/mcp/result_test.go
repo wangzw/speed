@@ -254,8 +254,8 @@ func TestTheCallCancelsTheReplayWhenItReturns(t *testing.T) {
 	}
 }
 
-// testLimits is the cap pair a test call observes unless its case says otherwise.
-var testLimits = limits{resultBytes: 1 << 20, eventBytes: 1 << 20}
+// testLimits is the result cap a test call observes unless its case says otherwise.
+var testLimits = limits{resultBytes: 1 << 20}
 
 type capturingDispatcher struct{ replay *nethttp.Request }
 

@@ -291,11 +291,7 @@ the two tenant management modules apply `TenantAdminRouteGuard` themselves.
   in this package that calls `WriteHeader` for an error itself is the shape to
   reject. A response that has begun to go out is left as it is: `Fail` and the
   fallback both read gin's writer (`Context.Writer.Written`), and the fallback
-  writes its 500 only when nothing has been committed. When a handler panics
-  after its answer has begun, the fallback walks the writer's `Unwrap` chain
-  and calls `HandlerAborted()` on the first writer that offers it, so an
-  in-process caller's writer can tell an abnormal handler end from a normal
-  truncation.
+  writes its 500 only when nothing has been committed.
 - **A 401 that asks for a step-up is marked, not told apart by its status.**
   `MarkStepUp` and `IsStepUp` carry one boolean on the gin context, and `Fail`
   sets it for every 401 whose type is `TypeStepUp`. Every writer of that answer —

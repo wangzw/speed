@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -101,29 +102,30 @@ func TestTheSchemaDeclaresItsOrigins(t *testing.T) {
 
 // TestTheDefaultResultCapIsOneMiB checks that leaving the cap unset takes one mebibyte.
 func TestTheDefaultResultCapIsOneMiB(t *testing.T) {
-	_, got, err := resolveDocument(t, oneServer("agent", "mcp", "/mcp/agent"))
+	servers, got, err := resolveDocument(t, oneServer("agent", "mcp", "/mcp/agent"))
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
 	if got.resultBytes != 1<<20 {
 		t.Errorf("the result cap is %d, want %d", got.resultBytes, 1<<20)
 	}
-	if got.eventBytes != 1<<20 {
-		t.Errorf("the event cap is %d, want %d", got.eventBytes, 1<<20)
+	server := servers["agent"]
+	if server == nil {
+		t.Fatal("resolve returned no agent server")
+	}
+	if server.maxEventBytes != 1<<20 {
+		t.Errorf("the server's event cap is %d, want %d", server.maxEventBytes, int64(1<<20))
 	}
 }
 
 // TestServersResolveTheGuardIntervalAndEventCap checks that each resolved server takes five minutes between guard runs and the configured or default event cap.
 func TestServersResolveTheGuardIntervalAndEventCap(t *testing.T) {
 	t.Run("configured cap", func(t *testing.T) {
-		servers, got, err := resolveDocument(t,
+		servers, _, err := resolveDocument(t,
 			`{"mcp":{"max-event-bytes":2048,"servers":{"agent":{"endpoint":"mcp",`+
 				`"path":"/mcp/agent"},"worker":{"endpoint":"mcp","path":"/mcp/worker"}}}}`)
 		if err != nil {
 			t.Fatalf("resolve: %v", err)
-		}
-		if got.eventBytes != 2048 {
-			t.Errorf("the event cap is %d, want 2048", got.eventBytes)
 		}
 		if len(servers) != 2 {
 			t.Fatalf("resolve returned %d servers, want 2", len(servers))
@@ -173,13 +175,17 @@ func TestTheResultCapIsReadFromTheValue(t *testing.T) {
 // TestTheEventCapIsReadFromTheValue checks that the cap is read from
 // max-event-bytes.
 func TestTheEventCapIsReadFromTheValue(t *testing.T) {
-	_, got, err := resolveDocument(t,
+	servers, _, err := resolveDocument(t,
 		`{"mcp":{"max-event-bytes":2048,"servers":{"agent":{"endpoint":"mcp","path":"/mcp/agent"}}}}`)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if got.eventBytes != 2048 {
-		t.Errorf("the event cap is %d, want 2048", got.eventBytes)
+	server := servers["agent"]
+	if server == nil {
+		t.Fatal("resolve returned no agent server")
+	}
+	if server.maxEventBytes != 2048 {
+		t.Errorf("the server's event cap is %d, want 2048", server.maxEventBytes)
 	}
 }
 
@@ -194,13 +200,11 @@ func TestANonPositiveEventCapIsRefused(t *testing.T) {
 			if !errors.Is(err, ErrInvalidConfig) {
 				t.Fatalf("resolve returned %v, want ErrInvalidConfig", err)
 			}
-			for _, want := range []string{
-				"mcp.max-event-bytes", value,
-				"push tool call", "subscription",
-			} {
-				if !strings.Contains(err.Error(), want) {
-					t.Errorf("the error does not name %q: %v", want, err)
-				}
+			want := fmt.Sprintf("%v: mcp.max-event-bytes is %s; it has to be positive, because it "+
+				"bounds the payload of one event of a subscription, and leaving the key out "+
+				"takes the default of %d bytes", ErrInvalidConfig, value, defaultMaxEventBytes)
+			if err.Error() != want {
+				t.Errorf("the error is\n%s\nwant\n%s", err.Error(), want)
 			}
 		})
 	}

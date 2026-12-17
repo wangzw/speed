@@ -18,7 +18,6 @@ type Tool struct {
     Query            []string
     Body             bool
     SuccessMediaType string
-    Stream           bool
     Tenanted         bool
 }
 
@@ -78,11 +77,11 @@ server not listed in `Options.Servers` is reported through
 `Endpoint`, `Method`, `Path`, `PathParams`, `Query` and `Body` carry the replay
 facts; `Path` is `Spec.ResolvePath` of the template, `Method` is upper-case,
 `PathParams` follow template order and `Query` follows fragment declaration
-order. `SuccessMediaType` is `text/event-stream` for a push tool,
-`application/json` when at least one 2xx response declares a body, and empty
-when every 2xx response is bodiless. `Stream` marks a push tool; `Tenanted` is
+order. `SuccessMediaType` is `application/json` when at least one 2xx response
+declares a body, and empty when every 2xx response is bodiless. `Tenanted` is
 true for tenants-scope operations and for endpoints in
-`Options.TenantResolvingEndpoints`.
+`Options.TenantResolvingEndpoints`. An operation that answers
+`text/event-stream` cannot be a tool.
 
 An operation that cannot be a tool fails with `ErrUnsupportedOperation`; two
 tools of one name on one server fail with `ErrToolConflict`. A Spec endpoint is

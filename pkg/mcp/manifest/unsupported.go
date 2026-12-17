@@ -64,7 +64,16 @@ func unsupportedReason(op fragmentOperation, components map[string]json.RawMessa
 	}
 
 	statuses := successStatuses(op.Responses)
-	if _, reason := successShape(op); reason != "" {
+	for _, status := range statuses {
+		for mediaType := range op.Responses[status].Content {
+			if baseMediaType(mediaType) == "text/event-stream" {
+				return fmt.Sprintf("the %s response is text/event-stream, and a tool reads %s "+
+					"or no body; a module offers events to agents through pkg/mcp/events",
+					status, jsonMediaType)
+			}
+		}
+	}
+	if reason := successShape(op); reason != "" {
 		return reason
 	}
 
@@ -110,60 +119,29 @@ func unsupportedReason(op fragmentOperation, components map[string]json.RawMessa
 	return ""
 }
 
-// successShape classifies the operation's success responses. stream is true
-// when they are exactly one 2xx response whose sole media type is
-// text/event-stream, which makes a push tool. reason is non-empty when the
-// shape cannot be a tool. Media types compare by their lower-case base type, so
-// parameters and case do not take part.
-func successShape(op fragmentOperation) (stream bool, reason string) {
+// successShape reports why the operation's success responses cannot back a
+// tool, or "" when every 2xx response is JSON or bodiless. Media types compare
+// by their lower-case base type, so parameters and case do not take part.
+func successShape(op fragmentOperation) string {
 	statuses := successStatuses(op.Responses)
 	if len(statuses) == 0 {
-		return false, "the operation declares no 2xx response"
-	}
-	push := false
-	for _, status := range statuses {
-		for mediaType := range op.Responses[status].Content {
-			if baseMediaType(mediaType) == "text/event-stream" {
-				push = true
-			}
-		}
-	}
-	if push {
-		if len(statuses) != 1 {
-			return false, fmt.Sprintf("the operation's 2xx responses are %s, and a push tool "+
-				"takes exactly one text/event-stream response", quotedList(statuses))
-		}
-		content := op.Responses[statuses[0]].Content
-		if len(content) != 1 {
-			return false, fmt.Sprintf("the %s response declares %d media types, and a push tool "+
-				"takes only text/event-stream", statuses[0], len(content))
-		}
-		for mediaType := range content {
-			if baseMediaType(mediaType) != "text/event-stream" {
-				return false, fmt.Sprintf("the %s response is %s, and a push tool takes only "+
-					"text/event-stream", statuses[0], mediaType)
-			}
-		}
-		return true, ""
+		return "the operation declares no 2xx response"
 	}
 	for _, status := range statuses {
 		for mediaType := range op.Responses[status].Content {
 			if baseMediaType(mediaType) != jsonMediaType {
-				return false, fmt.Sprintf("the %s response is %s, and a tool reads %s or no "+
-					"body", status, mediaType, jsonMediaType)
+				return fmt.Sprintf("the %s response is %s, and a tool reads %s or no body",
+					status, mediaType, jsonMediaType)
 			}
 		}
 	}
-	return false, ""
+	return ""
 }
 
-// successMediaType classifies the built tool's success response family: push
-// tools answer text/event-stream, a family with any declared 2xx body answers
-// application/json, and a bodiless family answers "".
-func successMediaType(op fragmentOperation, stream bool) string {
-	if stream {
-		return "text/event-stream"
-	}
+// successMediaType classifies the built tool's success response family: a
+// family with any declared 2xx body answers application/json, and a bodiless
+// family answers "".
+func successMediaType(op fragmentOperation) string {
 	for _, status := range successStatuses(op.Responses) {
 		if len(op.Responses[status].Content) > 0 {
 			return jsonMediaType

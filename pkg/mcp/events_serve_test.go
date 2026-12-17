@@ -505,24 +505,16 @@ func TestEventsStreamWithoutAnIDIsLeftToTheSDK(t *testing.T) {
 	}
 }
 
-// TestPushOrdinaryAndStreamServeAtTheSameTime checks that a push tool call, an
-// ordinary tool call and an event stream open work together on one server.
-func TestPushOrdinaryAndStreamServeAtTheSameTime(t *testing.T) {
+// TestOrdinaryAndStreamServeAtTheSameTime checks that an ordinary tool call and
+// an event stream open work together on one server.
+func TestOrdinaryAndStreamServeAtTheSameTime(t *testing.T) {
 	releaseToolCalls := make(chan struct{})
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(releaseToolCalls) }) }
-	toolCallsStarted := make(chan string, 2)
+	toolCallsStarted := make(chan string, 1)
 	dispatcher := dispatchFunc(func(_ context.Context, _ string, w nethttp.ResponseWriter,
-		r *nethttp.Request,
+		_ *nethttp.Request,
 	) error {
-		if strings.HasSuffix(r.URL.Path, "/events") {
-			w.Header().Set("Content-Type", "text/event-stream")
-			w.WriteHeader(nethttp.StatusOK)
-			_, _ = io.WriteString(w, "event: update\nid: 1\ndata: {\"a\":1}\n\n")
-			toolCallsStarted <- "push"
-			<-releaseToolCalls
-			return nil
-		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(nethttp.StatusOK)
 		_, _ = io.WriteString(w, `{"ok":true}`)
@@ -533,15 +525,12 @@ func TestPushOrdinaryAndStreamServeAtTheSameTime(t *testing.T) {
 	source := newFakeSource()
 	kind := serveTestKind(t, serveTestType(serveTestEventName, ""), source, serveTestAllowGuard)
 	s := serveTestServer(kind)
-	s.tools = []*tool{
-		newPushTool(t, dispatcher, testLimits),
-		newOrdinaryTool(t, dispatcher),
-	}
+	s.tools = []*tool{newOrdinaryTool(t, dispatcher)}
 	server := httptest.NewServer(routeHandler(s))
 	t.Cleanup(server.Close)
 	t.Cleanup(release)
 
-	streamCtx, cancelStream := context.WithTimeout(t.Context(), pushWaitLimit())
+	streamCtx, cancelStream := context.WithTimeout(t.Context(), testWaitLimit())
 	t.Cleanup(cancelStream)
 	streamBody := serveTestModernBody(t, "stream-1", eventsStreamMethod, map[string]any{
 		"name": serveTestEventName, "arguments": map[string]any{"task": "42"},
@@ -568,55 +557,46 @@ func TestPushOrdinaryAndStreamServeAtTheSameTime(t *testing.T) {
 	}
 
 	type rawResult struct {
-		name   string
 		status int
 		header nethttp.Header
 		body   string
 		err    error
 	}
-	results := make(chan rawResult, 2)
-	startCall := func(name, tool string, extraMeta map[string]any) {
-		go func() {
-			ctx, cancel := context.WithTimeout(t.Context(), pushWaitLimit())
-			defer cancel()
-			body := serveTestModernBody(t, name+"-id", "tools/call", map[string]any{
-				"name": tool, "arguments": map[string]any{},
-			}, extraMeta)
-			req, err := nethttp.NewRequestWithContext(ctx, nethttp.MethodPost,
-				server.URL+"/mcp/agent", strings.NewReader(body))
-			if err != nil {
-				results <- rawResult{name: name, err: err}
-				return
-			}
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("Accept", "application/json, text/event-stream")
-			for header, value := range serveTestModernHeaders("tools/call", tool) {
-				req.Header.Set(header, value)
-			}
-			resp, err := server.Client().Do(req)
-			if err != nil {
-				results <- rawResult{name: name, err: err}
-				return
-			}
-			defer func() { _ = resp.Body.Close() }()
-			payload, readErr := io.ReadAll(resp.Body)
-			results <- rawResult{
-				name: name, status: resp.StatusCode, header: resp.Header,
-				body: string(payload), err: readErr,
-			}
-		}()
-	}
-	startCall("push", "events.stream", map[string]any{"progressToken": "pt"})
-	startCall("ordinary", "ping", nil)
-
-	started := map[string]bool{}
-	for len(started) < 2 {
-		select {
-		case tool := <-toolCallsStarted:
-			started[tool] = true
-		case <-time.After(pushWaitLimit()):
-			t.Fatalf("only the %v tool calls reached the dispatcher", started)
+	results := make(chan rawResult, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(t.Context(), testWaitLimit())
+		defer cancel()
+		body := serveTestModernBody(t, "ordinary-id", "tools/call", map[string]any{
+			"name": "ping", "arguments": map[string]any{},
+		}, nil)
+		req, err := nethttp.NewRequestWithContext(ctx, nethttp.MethodPost,
+			server.URL+"/mcp/agent", strings.NewReader(body))
+		if err != nil {
+			results <- rawResult{err: err}
+			return
 		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		for header, value := range serveTestModernHeaders("tools/call", "ping") {
+			req.Header.Set(header, value)
+		}
+		resp, err := server.Client().Do(req)
+		if err != nil {
+			results <- rawResult{err: err}
+			return
+		}
+		defer func() { _ = resp.Body.Close() }()
+		payload, readErr := io.ReadAll(resp.Body)
+		results <- rawResult{
+			status: resp.StatusCode, header: resp.Header,
+			body: string(payload), err: readErr,
+		}
+	}()
+
+	select {
+	case <-toolCallsStarted:
+	case <-time.After(testWaitLimit()):
+		t.Fatal("the ordinary tool call did not reach the dispatcher")
 	}
 
 	source.add(events.Event{ID: "evt-1", Time: time.Now(), Payload: map[string]any{"n": 1}})
@@ -629,19 +609,15 @@ func TestPushOrdinaryAndStreamServeAtTheSameTime(t *testing.T) {
 	}
 	release()
 
-	toolResults := map[string]rawResult{}
-	for range 2 {
-		select {
-		case result := <-results:
-			if result.err != nil {
-				t.Fatalf("the %s tool call failed: %v", result.name, result.err)
-			}
-			toolResults[result.name] = result
-		case <-time.After(pushWaitLimit()):
-			t.Fatalf("only %v tool calls returned", toolResults)
+	var ordinary rawResult
+	select {
+	case ordinary = <-results:
+		if ordinary.err != nil {
+			t.Fatalf("the ordinary tool call failed: %v", ordinary.err)
 		}
+	case <-time.After(testWaitLimit()):
+		t.Fatal("the ordinary tool call did not return")
 	}
-	ordinary := toolResults["ordinary"]
 	if ordinary.status != nethttp.StatusOK ||
 		!strings.Contains(ordinary.header.Get("Content-Type"), "application/json") {
 		t.Errorf("the ordinary call answered %d %s", ordinary.status,
@@ -650,30 +626,6 @@ func TestPushOrdinaryAndStreamServeAtTheSameTime(t *testing.T) {
 	ordinaryAnswer := serveTestDecodeObject(t, []byte(ordinary.body))
 	if _, ok := ordinaryAnswer["result"].(map[string]any); !ok {
 		t.Errorf("the ordinary call's answer is %s", ordinary.body)
-	}
-	push := toolResults["push"]
-	if push.status != nethttp.StatusOK ||
-		!strings.Contains(push.header.Get("Content-Type"), "text/event-stream") {
-		t.Errorf("the push call answered %d %s", push.status, push.header.Get("Content-Type"))
-	}
-	pushFrames := serveTestParseSSEBody(t, push.body)
-	var progress, result bool
-	for _, frame := range pushFrames {
-		if frame["method"] == "notifications/progress" {
-			params, _ := frame["params"].(map[string]any)
-			if params["progressToken"] != "pt" || params["progress"] != float64(1) ||
-				params["message"] != `{"a":1}` {
-				t.Errorf("the progress notification is %v", frame)
-			}
-			progress = true
-		}
-		if _, ok := frame["result"]; ok {
-			result = true
-		}
-	}
-	if !progress || !result {
-		t.Errorf("the push call's answer has progress=%v result=%v: %s", progress, result,
-			push.body)
 	}
 	cancelStream()
 }
@@ -750,17 +702,17 @@ func TestEventTypesBindTheirGuardToTheAssembly(t *testing.T) {
 	}
 }
 
-// TestEventCapDescriptionNamesBothLimits checks that the schema description of
-// mcp.max-event-bytes says what it bounds now.
-func TestEventCapDescriptionNamesBothLimits(t *testing.T) {
+// TestEventCapDescriptionNamesTheSubscriptionLimit checks that the schema
+// description of mcp.max-event-bytes is the wording of the subscription payload
+// limit.
+func TestEventCapDescriptionNamesTheSubscriptionLimit(t *testing.T) {
 	item, ok := schema().Items[maxEventBytesItem]
 	if !ok {
 		t.Fatal("the configuration schema declares no max-event-bytes item")
 	}
-	for _, want := range []string{"push tool call", "subscription", "payload"} {
-		if !strings.Contains(item.Description, want) {
-			t.Errorf("the description %q does not mention %q", item.Description, want)
-		}
+	const want = "the largest payload of one event a subscription sends, in bytes; leaving it out takes one mebibyte"
+	if item.Description != want {
+		t.Errorf("the description is %q, want %q", item.Description, want)
 	}
 }
 
