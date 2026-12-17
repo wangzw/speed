@@ -277,11 +277,10 @@ func statementsOnStandardOutput(t *testing.T, module, uniqueCode string, records
 		t.Errorf("the refused Scan statement is written with the classes %q, want %q and %q, though its text is "+
 			"withheld: %s", record.Attrs["classes"], refusal, uniqueCode, record.Line)
 	}
-	if record, ok := found("the lookup that finds no row", func(r Record) bool {
-		return failed(r) && strings.Contains(text(r), "secret = ")
-	}); ok && !sameClasses(record, gorm.ErrRecordNotFound.Error()) {
-		t.Errorf("the lookup that finds no row is written with the classes %q, want %q: %s",
-			record.Attrs["classes"], gorm.ErrRecordNotFound.Error(), record.Line)
+	for _, record := range records {
+		if failed(record) && strings.Contains(text(record), "secret = ") {
+			t.Errorf("the lookup that finds no row is written as a failed statement: %s", record.Line)
+		}
 	}
 	found("the read whose rows fail to scan", func(r Record) bool {
 		return failed(r) && strings.Contains(text(r), "SELECT") && strings.Contains(text(r), "note")

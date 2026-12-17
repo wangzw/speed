@@ -527,7 +527,7 @@ func TestTheLoggerWritesNoValueOnAnyPath(t *testing.T) {
 		{"slow statement", "", "VALUES (?,?)"},
 		{"statement failed", "result code 2067", "VALUES (?,?)"},
 		{"statement", "", "value = ?"},
-		{"statement failed", "record not found", "value = ?"},
+		{"slow statement", "", "value = ?"},
 	}
 	if len(records) != len(want) {
 		t.Fatalf("%d records were written, want %d:\n%v", len(records), len(want), everythingOf(records))
@@ -856,7 +856,6 @@ func TestAFailedStatementIsWrittenWithTheClassesOfItsError(t *testing.T) {
 			fmt.Errorf("%w: %w", gorm.ErrForeignKeyViolated, quotingError{failedValue, "23503"}),
 			"violates foreign key constraint, SQLSTATE 23503",
 		},
-		{"a lookup that found no row", fmt.Errorf("%s: %w", failedValue, gorm.ErrRecordNotFound), "record not found"},
 		{"a cancelled context", fmt.Errorf("%s: %w", failedValue, context.Canceled), "context canceled"},
 		{
 			"an exceeded deadline", fmt.Errorf("%s: %w", failedValue, context.DeadlineExceeded),
@@ -1440,7 +1439,7 @@ func TestTheRecordNamesTheCallSiteNotTheLogger(t *testing.T) {
 		_ = handle.Raw("SELECT id FROM logged_entries WHERE value = ?", "site-1").Row().Scan(&id)
 
 		records := rec.written()
-		wantMessages := []string{"statement", "statement", "statement failed", "statement", "statement", "statement"}
+		wantMessages := []string{"statement", "statement", "statement", "statement", "statement", "statement"}
 		if got := messagesOf(records); !slices.Equal(got, wantMessages) {
 			t.Fatalf("the statements were written as %v, want %v", got, wantMessages)
 		}
@@ -1902,5 +1901,148 @@ func TestAPanicInTheHandlerIsNotCaught(t *testing.T) {
 	}()
 	if panicked != "the handler cannot cope" {
 		t.Errorf("the statement's call ended with the panic %v, want the handler's own", panicked)
+	}
+}
+
+// TestARecordNotFoundStatementIsLoggedAsAStatementWithNoError checks that a statement whose only
+// failure is GORM's record not found is written as a statement with no error: a Warn slow statement
+// when slow, an Info statement under LogMode(logger.Info), and nothing otherwise.
+func TestARecordNotFoundStatementIsLoggedAsAStatementWithNoError(t *testing.T) {
+	errorsOf := []struct {
+		name string
+		err  func() error
+	}{
+		{"record not found", func() error { return gorm.ErrRecordNotFound }},
+		{"record not found wrapped with %w", func() error {
+			return fmt.Errorf("looking up %s: %w", failedValue, gorm.ErrRecordNotFound)
+		}},
+	}
+	cases := []struct {
+		name    string
+		level   logger.LogLevel
+		took    time.Duration
+		message string
+		atLevel slog.Level
+	}{
+		{"slow under Warn", logger.Warn, emissionTook, "slow statement", slog.LevelWarn},
+		{"slow under Info", logger.Info, emissionTook, "slow statement", slog.LevelWarn},
+		{"slow under Error", logger.Error, emissionTook, "", slog.LevelInfo},
+		{"fast under Info", logger.Info, briefly, "statement", slog.LevelInfo},
+		{"fast under Warn", logger.Warn, briefly, "", slog.LevelInfo},
+		{"fast under Error", logger.Error, briefly, "", slog.LevelInfo},
+	}
+	for _, e := range errorsOf {
+		for _, c := range cases {
+			t.Run(e.name+"/"+c.name, func(t *testing.T) {
+				rec := &recordingHandler{}
+				directLogger(rec, c.level, emissionThreshold).Trace(t.Context(), began(c.took),
+					rec.statement("SELECT ?", -1), e.err())
+
+				records := rec.written()
+				assertNoneCarries(t, records, failedValue)
+				if c.message == "" {
+					if len(records) != 0 {
+						t.Fatalf("the statement was written as %d records, want none:\n%s", len(records),
+							everythingOf(records))
+					}
+					return
+				}
+				if len(records) != 1 {
+					t.Fatalf("the statement was written as %d records, want one:\n%s", len(records),
+						everythingOf(records))
+				}
+				if records[0].Level != c.atLevel {
+					t.Errorf("the %q record is written at %s, want %s", c.message, records[0].Level, c.atLevel)
+				}
+				attrs := expectRecord(t, records[0], c.message, 0)
+				if classes, carried := textOf(attrs, "classes"); carried {
+					t.Errorf("the %q record carries the classes %q, want none for a lookup that found no row",
+						c.message, classes)
+				}
+				if statement, _ := textOf(attrs, "statement"); statement != "SELECT ?" {
+					t.Errorf("the %q record carries the statement %q, want its placeholder text", c.message, statement)
+				}
+				if c.message == "slow statement" {
+					if threshold, _ := durationOf(attrs, "threshold"); threshold != emissionThreshold {
+						t.Errorf("the slow statement carries the threshold %v, want %v", threshold, emissionThreshold)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestARecordNotFoundStatementChainedWithAnotherClassIsStillAFailedStatement checks that record not
+// found alone does not hide a failure: a statement whose error chain also carries another class stays
+// an Error statement failed record, naming record not found with the other classes.
+func TestARecordNotFoundStatementChainedWithAnotherClassIsStillAFailedStatement(t *testing.T) {
+	cases := []struct {
+		name    string
+		err     error
+		classes string
+	}{
+		{
+			"a duplicated key", fmt.Errorf("%w: %w", gorm.ErrRecordNotFound, gorm.ErrDuplicatedKey),
+			"record not found, duplicated key not allowed",
+		},
+		{
+			"a foreign key violation", fmt.Errorf("%w: %w", gorm.ErrRecordNotFound, gorm.ErrForeignKeyViolated),
+			"record not found, violates foreign key constraint",
+		},
+		{
+			"a cancelled context", fmt.Errorf("%w: %w", gorm.ErrRecordNotFound, context.Canceled),
+			"record not found, context canceled",
+		},
+		{
+			"an exceeded deadline", fmt.Errorf("%w: %w", gorm.ErrRecordNotFound, context.DeadlineExceeded),
+			"record not found, context deadline exceeded",
+		},
+		{
+			"a result code", fmt.Errorf("%w: %w", gorm.ErrRecordNotFound, resultCodeError{failedValue, 2067}),
+			"record not found, result code 2067",
+		},
+		{
+			"a SQLSTATE", fmt.Errorf("%w: %w", gorm.ErrRecordNotFound, quotingError{failedValue, "23505"}),
+			"record not found, SQLSTATE 23505",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rec := &recordingHandler{}
+			directLogger(rec, logger.Warn, emissionThreshold).Trace(t.Context(), began(emissionTook),
+				rec.statement("SELECT ?", -1), c.err)
+
+			records := rec.written()
+			if len(records) != 1 {
+				t.Fatalf("the failure was written as %d records, want one:\n%s", len(records), everythingOf(records))
+			}
+			attrs := expectRecord(t, records[0], "statement failed", 0)
+			if classes, _ := textOf(attrs, "classes"); classes != c.classes {
+				t.Errorf("the failure is written with the classes %q, want %q", classes, c.classes)
+			}
+		})
+	}
+}
+
+// TestAFirstThatFoundNoRowLeavesItsCallerTheError checks that a lookup that found no row still
+// returns gorm.ErrRecordNotFound to its caller, the same error a handle without the logger returns.
+func TestAFirstThatFoundNoRowLeavesItsCallerTheError(t *testing.T) {
+	rec := &recordingHandler{}
+	handle := loggingOn(t, rec, notSlow)
+	control := handle.Session(&gorm.Session{Logger: logger.Discard})
+
+	got := handle.Debug().Where("value = ?", "absent-"+failedValue).First(&loggedEntry{}).Error
+	want := control.Where("value = ?", "absent-"+failedValue).First(&loggedEntry{}).Error
+	if !errors.Is(got, gorm.ErrRecordNotFound) {
+		t.Fatalf("First returned %v, want gorm.ErrRecordNotFound", got)
+	}
+	if want == nil {
+		t.Fatal("the control lookup returned no error, want gorm.ErrRecordNotFound")
+	}
+	if got.Error() != want.Error() {
+		t.Errorf("First returned %q through the logger, want its own error, %q", got, want)
+	}
+	if records := rec.written(); len(records) == 0 {
+		t.Fatal("the debugged lookup wrote no record, so its statement never reached the logger")
 	}
 }

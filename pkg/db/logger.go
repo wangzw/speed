@@ -90,7 +90,7 @@ func (l statementLogger) Trace(ctx context.Context, begin time.Time, fc func() (
 		message string
 	)
 	switch {
-	case err != nil && l.level >= logger.Error:
+	case err != nil && !onlyRecordNotFound(err) && l.level >= logger.Error:
 		level, message = slog.LevelError, "statement failed"
 	case elapsed > l.slow && l.level >= logger.Warn:
 		level, message = slog.LevelWarn, "slow statement"
@@ -153,6 +153,11 @@ func (l statementLogger) write(ctx context.Context, level slog.Level, message st
 
 func gormDetail(message string, data []any) string {
 	return strings.TrimSuffix(fmt.Sprintf(message, data...), "\n")
+}
+
+func onlyRecordNotFound(err error) bool {
+	return errors.Is(err, gorm.ErrRecordNotFound) &&
+		failureClasses(err) == gorm.ErrRecordNotFound.Error()
 }
 
 func failureClasses(err error) string {
