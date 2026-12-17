@@ -8,9 +8,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"runtime"
 	"strings"
 	"sync"
@@ -92,23 +94,18 @@ func mustSign(t *testing.T, d *localIssuer, claims map[string]any, kid string) s
 // one key-set fetch among callers and closes its in-flight slot before clearing
 // it, so a verification arriving in that window receives the earlier attempt's
 // answer instead of starting its own fetch. A stale answer repeats the previous
-// verification's fetch failure, or, when that fetch succeeded, repeats as a
-// signature failure on the new key; only a repeated answer is retried, within a
-// coretest.Scale budget. A fresh fetch that fails fails the test.
+// verification's fetch failure, or, when that fetch succeeded, fails the new
+// key's signature; it is retried within a coretest.Scale budget. A fresh fetch
+// that fails, or any other error, fails the test.
 func verifyAfterTheRefetchInterval(t *testing.T, v *verifier, d *localIssuer, raw string, previous error) {
 	t.Helper()
 	deadline := time.Now().Add(coretest.Scale(5 * time.Second))
-	var pending error
-	repeated := false
 	for {
 		_, before := d.counts()
 		_, err := v.verify(testContext(t), raw)
 		_, after := d.counts()
 		switch {
 		case err == nil && after > before:
-			if pending != nil && !repeated {
-				t.Fatalf("verifying after the interval: %v did not repeat, so it was not the stale answer", pending)
-			}
 			return
 		case err == nil:
 			t.Fatalf("verifying after the interval succeeded without fetching the key set")
@@ -117,29 +114,27 @@ func verifyAfterTheRefetchInterval(t *testing.T, v *verifier, d *localIssuer, ra
 		case time.Now().After(deadline):
 			t.Fatalf("the key set was not fetched anew within the budget: %v", err)
 		case repeatsFetchFailure(err, previous), previous == nil && isSignatureFailure(err):
-			// The stale answer repeats the previous verification's fetch. Yield
+			// The stale answer repeats the previous verification's fetch, or,
+			// when that fetch succeeded, fails the new key's signature. Yield
 			// and verify again until go-oidc has cleared the slot.
-		case pending == nil:
-			pending = err
-		case !sameAnswer(err, pending):
-			t.Fatalf("verifying after the interval: %v, not the stale answer %v", err, pending)
 		default:
-			repeated = true
+			t.Fatalf("verifying after the interval: %v, not the stale answer", err)
 		}
 		runtime.Gosched()
 	}
 }
 
 // repeatsFetchFailure reports whether err wraps the same key-set fetch failure
-// as previous. go-oidc hands a later caller the inflight fetch's stored error,
-// so a stale answer repeats it while a fresh refusal builds a new one. The class
-// sentinels every refusal shares are leaves and do not count.
+// as previous. go-oidc hands a later caller the in-flight fetch's stored error,
+// so a stale answer repeats it by identity while a fresh refusal builds a new
+// one. The class sentinels every refusal shares do not count, and the 503
+// go-oidc builds without wrapping is matched by identity.
 func repeatsFetchFailure(err, previous error) bool {
 	if err == nil || previous == nil {
 		return false
 	}
 	for _, node := range fetchFailureNodes(previous) {
-		if isLeaf(node) {
+		if isSharedRefusalSentinel(node) {
 			continue
 		}
 		if errors.Is(err, node) {
@@ -147,6 +142,12 @@ func repeatsFetchFailure(err, previous error) bool {
 		}
 	}
 	return false
+}
+
+// isSharedRefusalSentinel reports whether err is a package-level value every
+// refusal shares, rather than a wrapper around one that two callers share.
+func isSharedRefusalSentinel(err error) bool {
+	return isLeaf(err) && (errors.Is(err, authn.ErrUnavailable) || errors.Is(err, errKeySetRefetchLimited))
 }
 
 // fetchFailureNodes returns err and every error it wraps.
@@ -171,15 +172,56 @@ func isLeaf(err error) bool {
 	return !single && !multi
 }
 
-func sameAnswer(a, b error) bool {
-	return a != nil && b != nil && a.Error() == b.Error()
-}
-
 // isSignatureFailure reports whether err is the new key's signature not
 // verifying against the keys already in the cache, which is how a successful
 // fetch left in the in-flight slot answers a later caller.
 func isSignatureFailure(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "signature does not verify")
+}
+
+// TestRepeatsFetchFailureMatchesTheSharedFetchError checks that a stale answer
+// is recognized by the error value go-oidc shares between callers of one
+// in-flight fetch, and that a fresh failure is not.
+func TestRepeatsFetchFailureMatchesTheSharedFetchError(t *testing.T) {
+	// go-oidc's updateKeys returns one error value to every caller of an
+	// in-flight fetch, each caller wrapping it with "fetching keys"; issuer.go
+	// then wraps the caller's error with authn.ErrUnavailable.
+	failure := func(shared error) error {
+		return fmt.Errorf("%w: fetching the issuer's keys: %w",
+			authn.ErrUnavailable, fmt.Errorf("fetching keys %w", shared))
+	}
+	refusal := func(shared error) error {
+		return fmt.Errorf("%w: the issuer's key set failed to fetch and may not be retried yet: %w",
+			authn.ErrUnavailable, fmt.Errorf("fetching keys %w", shared))
+	}
+	status503 := func() error {
+		return fmt.Errorf("oidc: get keys failed: %s %s", "503 Service Unavailable", "")
+	}
+	refetchLimited := func() error {
+		return fmt.Errorf("oidc: get keys failed %w", &url.Error{
+			Op: "Get", URL: "https://issuer.example.com/jwks", Err: errKeySetRefetchLimited,
+		})
+	}
+
+	shared503 := status503()
+	sharedRefusal := refetchLimited()
+	for _, c := range []struct {
+		name     string
+		err      error
+		previous error
+		want     bool
+	}{
+		{"a stale 503", failure(shared503), failure(shared503), true},
+		{"a stale refusal", refusal(sharedRefusal), refusal(sharedRefusal), true},
+		{"a fresh 503 with the same text", failure(status503()), failure(shared503), false},
+		{"a fresh refusal sharing only the sentinels", refusal(refetchLimited()), refusal(sharedRefusal), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := repeatsFetchFailure(c.err, c.previous); got != c.want {
+				t.Errorf("repeatsFetchFailure(%v, %v) = %v, want %v", c.err, c.previous, got, c.want)
+			}
+		})
+	}
 }
 
 // TestADeclaredIssuerIsVerifiedOnFirstUse checks that a declared issuer's token
