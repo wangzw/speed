@@ -16,11 +16,30 @@ export async function switchToTenant(
 ): Promise<void> {
   const menu = await openAccountMenu(page)
   const currentRow = currentOrganizationRow(menu)
-  if ((await currentRow.count()) === 0) {
-    // A lone organization renders a named group, not a pick; locate its row by position and prove the target by accessible name.
-    const loneRow = menu.locator(':scope > div').first()
-    await expect(loneRow).toHaveCount(1)
-    await expect(loneRow).toHaveAccessibleName(tenant)
+  const loneRow = menu.locator(':scope > div').first()
+  let settled: 'expandable' | 'lone' | null = null
+  await expect
+    .poll(
+      async () => {
+        settled = null
+        if ((await currentRow.count()) > 0) {
+          settled = 'expandable'
+        } else {
+          const loneTarget = loneRow.and(
+            menu.getByRole('group', { name: tenant, exact: true }),
+          )
+          if ((await loneTarget.count()) === 1) {
+            settled = 'lone'
+          }
+        }
+        return settled
+      },
+      {
+        message: `the organization list did not load or does not offer ${tenant}`,
+      },
+    )
+    .toBeTruthy()
+  if (settled === 'lone') {
     await closeAccountMenu(page)
     return
   }
