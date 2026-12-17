@@ -38,7 +38,7 @@ mcp 位于入口模块之上：它在配置点名的端点上挂具名的 MCP（
 
 ## 外部接口契约
 
-本模块不交付功能，也不定义供其他模块实现的接口；它定义一种资源类型 `Instructions`，供模块为服务器声明使用说明。它对外承诺的是模块名、配置键、这种资源类型、导出包 `pkg/mcp/manifest` 的接口、MCP 端点的协议形态与工具的形态。
+本模块不交付功能；它定义一种资源类型 `Instructions`，供模块为服务器声明使用说明，并以接口包 `pkg/mcp/events` 规定模块怎样提供 MCP 事件。它对外承诺的是模块名、配置键、资源类型 `Instructions`、导出包 `pkg/mcp/manifest` 的接口、接口包 `pkg/mcp/events` 的接口、MCP 端点的协议形态与工具的形态。
 
 ### 模块
 
@@ -117,6 +117,77 @@ var (
 `Build` 对不能成为工具的 operation、两个工具同名与端点检查不通过，仍沿用原错误文本：`ErrUnsupportedOperation` 与 `ErrToolConflict` 由本包声明，`pkg/mcp` 以同一错误值转出，`errors.Is` 在两个包上都成立；本模块把 `Router.Endpoint` 交给 `Options.CheckEndpoint`，宿主自备的 `Router` 因而保留自己的接受范围与拒绝文本，内置 `Router` 的端点错误仍包装 `http.ErrUnknownEndpoint`。
 
 `FilterForOffering` 返回装配能提供的工具与按原因分组的被去掉的工具，不改动入参。`Offering.TenantedReason` 非空时去掉所有租户寻址的工具并忽略 `PathReason`；为空时对每个租户寻址的工具调用 `PathReason`，返回非空原因时去掉它。`Dropped` 按原因升序，同一原因下的工具名按升序；普通工具不受影响。离线生成器据此得到与运行期相同的工具清单；本模块的 `Start` 据返回的 `Dropped` 写出与原先相同的 Warn，并把保留的工具装回各服务器。
+
+### 接口包 `pkg/mcp/events`
+
+模块经这个[接口包](../../glossary.md)提供 [MCP 事件](../../glossary.md)。MCP 的 events 扩展（[REF-mcp-events](../../references.md)）定义 agent 怎样订阅事件、服务器怎样送出事件；接口包只规定模块声明什么、事件怎样读出。
+
+提供一种 MCP 事件要做两件事：把声明 `Type` 放进模块的 `Resources`；在 `Init` 里取得 `Registry`，登记读取这种事件的来源 `Source`。声明在模块实例建成之前就要确定，来源依赖建成的实例，所以两者分开给出。模块把 `Registry` 列为可选的构造期依赖，取不到时不登记，模块的其他功能不受影响。
+
+```go
+type Type struct {
+    Name               string          // 事件在协议上的名字，在启用集内唯一
+    Title, Description string          // 给客户端展示；Description 必填
+    Servers            []string        // 提供这种事件的 MCP 服务器名
+    Arguments, Payload json.RawMessage // 订阅参数与事件内容的 JSON Schema，根是对象
+    Guard              string          // 把关接口的 operation 标识
+}
+
+type Registry interface {
+    Register(name string, source Source) error
+}
+
+type Caller struct {
+    Account string
+    Tenant  string
+}
+
+type Source interface {
+    Open(ctx context.Context, caller Caller, arguments json.RawMessage) (Stream, error)
+}
+
+type Stream interface {
+    Latest(ctx context.Context) (cursor string, err error)
+    Read(ctx context.Context, after string, notBefore time.Time) (Page, error)
+    Changed() <-chan struct{}
+    Close()
+}
+
+type Page struct {
+    Events    []Event
+    Cursor    string // 来源检查到的事件位置
+    Truncated bool   // 给定位置之后有事件丢失或被跳过
+    More      bool   // 来源还没有读到末尾
+}
+
+type Event struct {
+    ID      string
+    Cursor  string // 这条事件之后的位置
+    Time    time.Time
+    Payload any // 序列化为符合 Type.Payload 的 JSON 对象
+}
+
+var (
+    ErrEnded            = errors.New("events: the source has ended")
+    ErrInvalidArguments = errors.New("events: the subscription's arguments are invalid")
+)
+```
+
+`Register` 拒绝空的来源、已经登记过的名字，以及 `Init` 之后的调用。`Guard` 点名[把关接口](../../glossary.md)；`Open` 被调用时，调用方已经通过把关接口，来源不再判断权限。把关接口只收到与它的参数同名的订阅参数，其余参数只能在它准许的范围内缩小事件的范围。`Caller` 说明谁在订阅：请求所代表的账户，与访问令牌的[限定租户](../../glossary.md)；端点的链没有认定的一项为空。事件属于某个账户或租户时，来源只给出属于 `Caller` 的事件。
+
+每个 `Source` 与它打开的 `Stream` 遵守下列约定：
+
+- [事件位置](../../glossary.md)由来源定义，其他各方不解释它。来源给出的事件位置是合法的 UTF-8，长度在 1 到 4096 字节之间，服务重启之后仍然有效。只把事件留在内存里的来源做不到这一点，不能经这个接口提供事件。
+- `Latest` 返回现有全部事件之后的事件位置。已经写入、`Read` 还不会给出的事件算在这个位置之后。
+- `Read` 从给定的事件位置之后读起，由早到晚给出事件；`notBefore` 非零时不给出早于它的事件。从同一个事件位置重读时次序不变，重新订阅和服务重启之后也是如此。
+- 一条事件的 `ID` 在每次送出时都相同，同一种事件里没有别的事件用它。客户端凭 `ID` 去重。
+- `Page.Cursor` 是来源检查到的事件位置。被订阅参数筛掉的事件也算检查过，一页全被筛掉时它照样前进；`Read` 还不会给出的事件总在它之后。`Page.More` 为真时调用方不等信号，接着再读；还不会给出的事件不使 `More` 为真。置了 `Truncated` 或 `More` 的一页，`Cursor` 与给定的位置不同。
+- 事件位置不认识或已经过期都不是错误。来源从仍然保留、不早于 `notBefore` 的第一条事件重新读起，并置 `Truncated`；`notBefore` 使它越过本该给出的事件时同样如此。位置比来源现有的还靠后、会把以后的事件挡住时，例如存储从备份恢复之后，也算不认识。某个位置之后的事件都还在时，这个位置没有过期。
+- 置了 `Truncated` 的一页不带事件，它的 `Cursor` 是重新读起的位置，调用方随即从这里再读。调用方先把这个位置交给客户端再送事件，送到一半断开时客户端仍能从这里续读。
+- `Changed` 返回的通道在 `Read` 可能有新内容可给，或来源已经结束时关闭，它只是信号，不带内容。调用方先取通道再读，读与等待之间发生的事件因此不会漏掉；没有信号时调用方也会隔一段时间读一次，丢失一次信号只造成延迟。
+- `Open` 收到的订阅参数是符合 `Arguments` 的 JSON 对象，客户端没有给出时是 `{}`。
+- `Open`、`Latest` 与 `Read` 的错误分三类：包装 `ErrInvalidArguments` 的表示模式允许而来源不接受的参数；包装 `ErrEnded` 的表示来源已经结束，也没有事件可读了；其他错误都是暂时的失败，调用方可以在同一个 `Stream` 上再次调用。来源结束时还有事件没有读完的，`Read` 先把它们给完；`Open` 不知道位置，只在来源没有为这次订阅保留任何事件时返回 `ErrEnded`。
+- `Open` 的上下文在订阅结束时取消，来源可以留用；`Latest` 与 `Read` 的上下文只管这一次调用，可能早于订阅结束。同一个 `Stream` 的方法不会并发调用，`Close` 只调用一次。
 
 ### 配置
 
@@ -253,7 +324,7 @@ MCP 客户端在 `initialize` 的应答里读到服务器的 `instructions`，�
 | `pkg/log` | 可选：SDK 的日志与启动诊断 |
 | 官方 Go SDK（[REF-mcp-go-sdk](../../references.md)） | 协议、可流式 HTTP 传输、工具的登记与分发、进度通知的发送 |
 
-**依赖方向自上而下。** 本模块位于 `pkg/http`、`pkg/authn` 根包、`pkg/tenant` 根包与 `pkg/authz` 根包之上，它们都不 import `pkg/mcp`；`pkg/mcp` 不被任何模块 import。纯子包 `pkg/mcp/manifest` 只 import `pkg/core`、`pkg/http` 与官方 SDK，位于本模块之下；下面的模块同样不得 import 它。SDK 与它的依赖只进 import 本模块或 `pkg/mcp/manifest` 的包的依赖闭包：宿主、为取得 `Instructions` 类型而 import `pkg/mcp` 的模块，以及离线生成工具清单而 import `pkg/mcp/manifest` 的构建工具。`pkg/mcp/deps_test.go` 校验本模块与 `pkg/mcp/manifest` 的直接 import 都在设计的依赖集合内，并校验下面的模块的闭包不含这两者。
+**依赖方向自上而下。** 本模块位于 `pkg/http`、`pkg/authn` 根包、`pkg/tenant` 根包与 `pkg/authz` 根包之上，它们都不 import `pkg/mcp`；`pkg/mcp` 不被任何模块 import。纯子包 `pkg/mcp/manifest` 只 import `pkg/core`、`pkg/http` 与官方 SDK，位于本模块之下；下面的模块同样不得 import 它。SDK 与它的依赖只进 import 本模块或 `pkg/mcp/manifest` 的包的依赖闭包：宿主、为取得 `Instructions` 类型而 import `pkg/mcp` 的模块，以及离线生成工具清单而 import `pkg/mcp/manifest` 的构建工具。`pkg/mcp/deps_test.go` 校验本模块与 `pkg/mcp/manifest` 的直接 import 都在设计的依赖集合内，并校验下面的模块的闭包不含这两者。接口包 `pkg/mcp/events` 只 import 标准库，提供 MCP 事件的模块都可以 import 它，SDK 不会因此进入它们的依赖闭包；`pkg/mcp/events/deps_test.go` 校验它的依赖闭包。
 
 ## UML 图
 
@@ -619,6 +690,7 @@ func (p *sseParser) feed(chunk []byte, emit func(sseEvent) error) error
 | 限定租户已删除时不发重放，提示重新授权 | 已实现 | `pkg/mcp` |
 | 限定租户的换名或名册读取失败时不发重放，答 503 问题文档 | 已实现 | `pkg/mcp/tenant.go` `(*tool).tenantName`、`tenantLookupFailure` |
 | 资源类型 `Instructions` 与服务器的使用说明 | 已实现 | `pkg/mcp` |
+| 接口包：MCP 事件的声明、登记与读取接口 | 已实现 | `pkg/mcp/events` `Type`、`Registry`、`Source`、`Stream` |
 | 推送工具：从 SSE 成功应答建工具、流式重放与进度通知 | 已实现 | `pkg/mcp/stream.go` `(*tool).streamCall`、`streamRecorder`、`sseParser`；`pkg/mcp/manifest/unsupported.go` `successShape`；`pkg/mcp/server.go` `(*server).serve`、`(*server).mount`；`pkg/mcp/build.go` `buildTools`、`(*tool).makeCall` |
 | 目标端点解析租户的 operation 导出的工具租户寻址（`tenant.EndpointTenancy`） | 已实现 | `pkg/tenant/capabilities.go` `EndpointTenancy`；`pkg/tenant/resolve/tenancy.go`；`pkg/mcp/build.go` `buildTools` |
 | `mcp.max-event-bytes` 配置 | 已实现 | `pkg/mcp/config.go` `maxEventBytesItem`、`moduleConfig.resolve` |
