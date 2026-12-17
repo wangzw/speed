@@ -15,12 +15,13 @@ import (
 // App is one program's command tree. The host writes the tree on Root, then
 // Execute runs it.
 type App struct {
-	reg      *core.Registry
-	root     *Command
-	args     []string
-	stdout   io.Writer
-	stderr   io.Writer
-	executed bool
+	reg               *core.Registry
+	root              *Command
+	args              []string
+	stdout            io.Writer
+	stderr            io.Writer
+	executed          bool
+	withoutCompletion bool
 }
 
 // NewApp starts a command tree over a registry. The tree is empty: the host
@@ -97,6 +98,9 @@ func (a *App) Execute(ctx context.Context) error {
 		}
 	}
 	p.shadowInheritedFlags()
+	if a.withoutCompletion {
+		root.CompletionOptions.DisableDefaultCmd = true
+	}
 	root.InitDefaultHelpCmd()
 	return root.ExecuteContext(ctx)
 }
@@ -147,6 +151,14 @@ func (a *App) WithArgs(args ...string) *App {
 func (a *App) WithStreams(stdout, stderr io.Writer) *App {
 	a.stdout = stdout
 	a.stderr = stderr
+	return a
+}
+
+// WithoutCompletion leaves out the completion command the command-line library
+// adds to the tree. That command is there by default. It must be called before
+// Execute.
+func (a *App) WithoutCompletion() *App {
+	a.withoutCompletion = true
 	return a
 }
 

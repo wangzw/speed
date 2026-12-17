@@ -101,6 +101,8 @@ func (a *App) assemble(l *loader, p *plan, decl *Command, parent *planNode, mods
 	}
 	node.cmd = &cobra.Command{
 		Use:          decl.use,
+		Short:        decl.short,
+		Long:         decl.long,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 	}

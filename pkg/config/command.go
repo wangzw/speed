@@ -28,6 +28,9 @@ type Command struct {
 	depth        core.Stage
 	action       Action
 	hasDo        bool
+	short        string
+	long         string
+	described    bool
 	client       *clientCommand
 }
 
@@ -74,6 +77,28 @@ func (c *Command) Sub(use string) *Command {
 	child := &Command{use: use, parent: c}
 	c.children = append(c.children, child)
 	return child
+}
+
+// Describe sets what the help says about this command: short is the line in
+// the parent's list of commands, long the body of the command's own help,
+// which falls back to short when long is empty.
+//
+// It panics on a client command, which takes its texts from ClientSpec, on a
+// second Describe of the same command, and on an empty short with a non-empty
+// long.
+func (c *Command) Describe(short, long string) {
+	c.mustNotBeClient("takes its texts from ClientSpec")
+	if c.described {
+		panic(fmt.Sprintf("config: %s declares Describe twice. A command has one line in the "+
+			"parent's list and one help body", c.path()))
+	}
+	if short == "" && long != "" {
+		panic(fmt.Sprintf("config: %s declares Describe with an empty short and a non-empty long. "+
+			"The parent's list would show a blank for this command", c.path()))
+	}
+	c.short = short
+	c.long = long
+	c.described = true
 }
 
 // Include takes the named modules into this command, and with them the

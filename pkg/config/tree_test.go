@@ -609,3 +609,241 @@ func TestAClientCommandsOwnConfigArgument(t *testing.T) {
 		}
 	})
 }
+
+// commandListEntry returns the line in a help output that lists the named command, or "" when it does not list it.
+func commandListEntry(help, name string) string {
+	inList := false
+	for _, line := range strings.Split(help, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "Available Commands:") || strings.HasPrefix(trimmed, "Additional Commands:") {
+			inList = true
+			continue
+		}
+		if !inList {
+			continue
+		}
+		if trimmed == "" {
+			return ""
+		}
+		fields := strings.Fields(trimmed)
+		if len(fields) > 0 && fields[0] == name {
+			return line
+		}
+	}
+	return ""
+}
+
+// TestDescribeSetsTheParentListLineAndOwnHelpBody checks that Describe supplies the parent list line and the body of the command's own help.
+func TestDescribeSetsTheParentListLineAndOwnHelpBody(t *testing.T) {
+	t.Run("the root", func(t *testing.T) {
+		a, stdout, _ := treeApp(treeRegistry(t, &treeRun{}, nil), "--help")
+		a.Root().Describe("the demo program", "The demo program serves requests.")
+		a.Root().Sub("serve").Do(core.StagePrepare, nil)
+		if err := a.Execute(t.Context()); err != nil {
+			t.Fatalf("asking for help returned %v", err)
+		}
+		if !strings.HasPrefix(stdout.String(), "The demo program serves requests.\n\nUsage:") {
+			t.Fatalf("the root help reads\n%s\nwhich does not begin with the long text and the usage line", stdout)
+		}
+	})
+
+	t.Run("a grouping command in its parent's list", func(t *testing.T) {
+		a, stdout, _ := treeApp(treeRegistry(t, &treeRun{}, nil), "--help")
+		cluster := a.Root().Sub("cluster")
+		cluster.Describe("manage a cluster", "Cluster groups the cluster commands.")
+		cluster.Sub("add").Do(core.StagePrepare, nil)
+		if err := a.Execute(t.Context()); err != nil {
+			t.Fatalf("asking for help returned %v", err)
+		}
+		line := commandListEntry(stdout.String(), "cluster")
+		if got := strings.Join(strings.Fields(line), " "); got != "cluster manage a cluster" {
+			t.Fatalf("the root's list reads %q, which does not carry the grouping command's short text alone", line)
+		}
+	})
+
+	t.Run("a grouping command's own help", func(t *testing.T) {
+		a, stdout, _ := treeApp(treeRegistry(t, &treeRun{}, nil), "cluster", "--help")
+		cluster := a.Root().Sub("cluster")
+		cluster.Describe("manage a cluster", "Cluster groups the cluster commands.")
+		cluster.Sub("add").Do(core.StagePrepare, nil)
+		if err := a.Execute(t.Context()); err != nil {
+			t.Fatalf("asking for help returned %v", err)
+		}
+		if !strings.HasPrefix(stdout.String(), "Cluster groups the cluster commands.\n\nUsage:") {
+			t.Fatalf("the grouping command's help reads\n%s\nwhich does not begin with the long text and the usage line", stdout)
+		}
+	})
+
+	t.Run("a command with Do in its parent's list", func(t *testing.T) {
+		a, stdout, _ := treeApp(treeRegistry(t, &treeRun{}, nil), "--help")
+		serve := a.Root().Sub("serve")
+		serve.Describe("run the service", "Serve runs the service.")
+		serve.Do(core.StagePrepare, nil)
+		if err := a.Execute(t.Context()); err != nil {
+			t.Fatalf("asking for help returned %v", err)
+		}
+		line := commandListEntry(stdout.String(), "serve")
+		if got := strings.Join(strings.Fields(line), " "); got != "serve run the service" {
+			t.Fatalf("the root's list reads %q, which does not carry the command's short text alone", line)
+		}
+	})
+
+	t.Run("a command with Do's own help", func(t *testing.T) {
+		a, stdout, _ := treeApp(treeRegistry(t, &treeRun{}, nil), "serve", "--help")
+		serve := a.Root().Sub("serve")
+		serve.Describe("run the service", "Serve runs the service.")
+		serve.Do(core.StagePrepare, nil)
+		if err := a.Execute(t.Context()); err != nil {
+			t.Fatalf("asking for help returned %v", err)
+		}
+		if !strings.HasPrefix(stdout.String(), "Serve runs the service.\n\nUsage:") {
+			t.Fatalf("the command's help reads\n%s\nwhich does not begin with the long text and the usage line", stdout)
+		}
+	})
+}
+
+// TestDescribeFallsBackToShortForTheOwnHelpBody checks that an empty long uses the short text as the command's own help body.
+func TestDescribeFallsBackToShortForTheOwnHelpBody(t *testing.T) {
+	t.Run("the root", func(t *testing.T) {
+		a, stdout, _ := treeApp(treeRegistry(t, &treeRun{}, nil), "--help")
+		a.Root().Describe("the demo program", "")
+		a.Root().Sub("serve").Do(core.StagePrepare, nil)
+		if err := a.Execute(t.Context()); err != nil {
+			t.Fatalf("asking for help returned %v", err)
+		}
+		if !strings.HasPrefix(stdout.String(), "the demo program\n\nUsage:") {
+			t.Fatalf("the root help reads\n%s\nwhich does not begin with the short text and the usage line", stdout)
+		}
+	})
+
+	t.Run("a command with Do in its parent's list", func(t *testing.T) {
+		a, stdout, _ := treeApp(treeRegistry(t, &treeRun{}, nil), "--help")
+		serve := a.Root().Sub("serve")
+		serve.Describe("run the service", "")
+		serve.Do(core.StagePrepare, nil)
+		if err := a.Execute(t.Context()); err != nil {
+			t.Fatalf("asking for help returned %v", err)
+		}
+		line := commandListEntry(stdout.String(), "serve")
+		if got := strings.Join(strings.Fields(line), " "); got != "serve run the service" {
+			t.Fatalf("the root's list reads %q, which does not carry the command's short text alone", line)
+		}
+	})
+
+	t.Run("a command with Do", func(t *testing.T) {
+		a, stdout, _ := treeApp(treeRegistry(t, &treeRun{}, nil), "serve", "--help")
+		serve := a.Root().Sub("serve")
+		serve.Describe("run the service", "")
+		serve.Do(core.StagePrepare, nil)
+		if err := a.Execute(t.Context()); err != nil {
+			t.Fatalf("asking for help returned %v", err)
+		}
+		if !strings.HasPrefix(stdout.String(), "run the service\n\nUsage:") {
+			t.Fatalf("the command's help reads\n%s\nwhich does not begin with the short text and the usage line", stdout)
+		}
+	})
+
+	t.Run("a grouping command's own help", func(t *testing.T) {
+		a, stdout, _ := treeApp(treeRegistry(t, &treeRun{}, nil), "cluster", "--help")
+		cluster := a.Root().Sub("cluster")
+		cluster.Describe("manage a cluster", "")
+		cluster.Sub("add").Do(core.StagePrepare, nil)
+		if err := a.Execute(t.Context()); err != nil {
+			t.Fatalf("asking for help returned %v", err)
+		}
+		if !strings.HasPrefix(stdout.String(), "manage a cluster\n\nUsage:") {
+			t.Fatalf("the grouping command's help reads\n%s\nwhich does not begin with the short text and the usage line", stdout)
+		}
+	})
+}
+
+// TestWithoutCompletionLeavesOutTheCompletionCommand checks that WithoutCompletion leaves out the library's completion command and the default keeps it.
+func TestWithoutCompletionLeavesOutTheCompletionCommand(t *testing.T) {
+	t.Run("the default keeps the command", func(t *testing.T) {
+		a, stdout, _ := treeApp(treeRegistry(t, &treeRun{}, nil), "--help")
+		a.Root().Sub("serve").Do(core.StagePrepare, nil)
+		if err := a.Execute(t.Context()); err != nil {
+			t.Fatalf("asking for help returned %v", err)
+		}
+		line := commandListEntry(stdout.String(), "completion")
+		if !strings.Contains(line, "Generate the autocompletion script") {
+			t.Fatalf("the root's list reads %q, which does not offer the default completion command", line)
+		}
+	})
+
+	t.Run("the default completes", func(t *testing.T) {
+		a, stdout, _ := treeApp(treeRegistry(t, &treeRun{}, nil), "completion", "--help")
+		a.Root().Sub("serve").Do(core.StagePrepare, nil)
+		if err := a.Execute(t.Context()); err != nil {
+			t.Fatalf("asking the completion command for help returned %v", err)
+		}
+		if !strings.Contains(stdout.String(), "Generate the autocompletion script") {
+			t.Fatalf("the completion help reads %q, which is not the library's completion command", stdout)
+		}
+	})
+
+	t.Run("the option leaves it out", func(t *testing.T) {
+		a, stdout, _ := treeApp(treeRegistry(t, &treeRun{}, nil), "--help")
+		a.Root().Sub("serve").Do(core.StagePrepare, nil)
+		if got := a.WithoutCompletion(); got != a {
+			t.Fatal("WithoutCompletion did not return the App it was called on")
+		}
+		if err := a.Execute(t.Context()); err != nil {
+			t.Fatalf("asking for help returned %v", err)
+		}
+		if line := commandListEntry(stdout.String(), "completion"); line != "" {
+			t.Fatalf("the root's list reads %q, which still offers the completion command", line)
+		}
+		if strings.Contains(stdout.String(), "Generate the autocompletion script") {
+			t.Fatalf("the help reads\n%s\nwhich still carries the completion command", stdout)
+		}
+		if line := commandListEntry(stdout.String(), "help"); line == "" {
+			t.Fatalf("the help reads\n%s\nwhich leaves out the help command as well", stdout)
+		}
+	})
+
+	t.Run("the option makes running it an unknown command", func(t *testing.T) {
+		a, _, stderr := treeApp(treeRegistry(t, &treeRun{}, nil), "completion")
+		a.Root().Sub("serve").Do(core.StagePrepare, nil)
+		a.WithoutCompletion()
+		err := a.Execute(t.Context())
+		if err == nil {
+			t.Fatal("running completion succeeded although WithoutCompletion left it out")
+		}
+		if !strings.Contains(err.Error(), "unknown command") || !strings.Contains(err.Error(), "completion") {
+			t.Fatalf("running completion returned %v, which is not an unknown command naming it", err)
+		}
+		if !strings.Contains(stderr.String(), "completion") {
+			t.Fatalf("the diagnostics read %q, which do not name the unknown command", stderr)
+		}
+	})
+}
+
+// TestATreeThatUsesNeitherKeepsItsHelp checks that a tree calling neither Describe nor WithoutCompletion renders the default help byte for byte.
+func TestATreeThatUsesNeitherKeepsItsHelp(t *testing.T) {
+	a, stdout, stderr := treeApp(treeRegistry(t, &treeRun{}, nil), "--help")
+	a.Root().Sub("serve").Do(core.StagePrepare, nil)
+	if err := a.Execute(t.Context()); err != nil {
+		t.Fatalf("asking for help returned %v", err)
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("asking for help wrote %q to stderr", stderr)
+	}
+	const want = "Usage:\n" +
+		"  app [flags]\n" +
+		"  app [command]\n" +
+		"\n" +
+		"Available Commands:\n" +
+		"  completion  Generate the autocompletion script for the specified shell\n" +
+		"  help        Help about any command\n" +
+		"  serve       \n" +
+		"\n" +
+		"Flags:\n" +
+		"      --config LOCATOR      the LOCATOR of the primary config source, written as a URI\n" +
+		"  -h, --help[=true|false]   help for app\n" +
+		"\n" +
+		"Use \"app [command] --help\" for more information about a command.\n"
+	if got := stdout.String(); got != want {
+		t.Fatalf("the help reads %q, want %q", got, want)
+	}
+}

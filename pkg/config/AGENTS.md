@@ -68,10 +68,10 @@ client command does none of these. It is a leaf with arguments and positional
 arguments of its own, declared by `Command.Client` (`pkg/config/clientcmd.go`).
 
 - **A client command is declared once, on a node that has nothing under it.**
-  It must have no subcommands, no inclusions and no `Do` when `Client` is
-  called, and nothing may be added to it afterwards. Violating either side, or
-  calling `Client` twice on one node, panics at the call site: these are
-  programming errors, like two subcommands with one name.
+  It must have no subcommands, no inclusions, no `Do` and no `Describe` when
+  `Client` is called, and nothing may be added to it afterwards. Violating
+  either side, or calling `Client` twice on one node, panics at the call site:
+  these are programming errors, like two subcommands with one name.
 - **`Params` follows a `Mount`.** The carrier struct is read for its field
   structure and its defaults, and the field names reach paths and environment
   names by the same rules. A nil or non-struct `Params` is `ErrInvalidSchema`,

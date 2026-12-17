@@ -214,3 +214,41 @@ func TestClientTwiceIsAProgrammingError(t *testing.T) {
 		t.Fatalf("the message reads %q, which does not name the command", message)
 	}
 }
+
+// TestDescribeRefusesAClientCommand checks that a client command takes its texts from ClientSpec.
+func TestDescribeRefusesAClientCommand(t *testing.T) {
+	command := client("app")
+	message := panicsWith(t, "Describe on a client command", func() { command.Describe("short", "long") })
+	if !strings.Contains(message, "app") {
+		t.Fatalf("the message reads %q, which does not name the command", message)
+	}
+}
+
+// TestDescribeTwiceIsAProgrammingError checks that a second Describe on one node panics.
+func TestDescribeTwiceIsAProgrammingError(t *testing.T) {
+	root := declaredTree()
+	root.Describe("the app", "The app runs the program.")
+	message := panicsWith(t, "a second Describe", func() { root.Describe("again", "") })
+	if !strings.Contains(message, "app") {
+		t.Fatalf("the message reads %q, which does not name the command", message)
+	}
+}
+
+// TestDescribeRejectsAnEmptyShortWithALong checks that Describe refuses an empty short with a non-empty long.
+func TestDescribeRejectsAnEmptyShortWithALong(t *testing.T) {
+	serve := declaredTree().Sub("serve")
+	message := panicsWith(t, `Describe("", "long")`, func() { serve.Describe("", "Serve runs the service.") })
+	if !strings.Contains(message, "app serve") {
+		t.Fatalf("the message reads %q, which does not name the command", message)
+	}
+}
+
+// TestClientRefusesADescribedNode checks that a node already described cannot become a client command.
+func TestClientRefusesADescribedNode(t *testing.T) {
+	root := declaredTree()
+	root.Describe("the app", "")
+	message := panicsWith(t, "Client on a described node", func() { root.Client(ClientSpec{}, nil) })
+	if !strings.Contains(message, "app") {
+		t.Fatalf("the message reads %q, which does not name the command", message)
+	}
+}

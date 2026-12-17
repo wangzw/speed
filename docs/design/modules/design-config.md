@@ -255,8 +255,10 @@ func (a *App) Root() *Command
 func (a *App) Execute(ctx context.Context) error
 func (a *App) WithArgs(args ...string) *App          // 命令行参数，不含程序名；空表示无参数
 func (a *App) WithStreams(stdout, stderr io.Writer) *App // 帮助、输出与错误使用的标准流；未设置时取进程标准流
+func (a *App) WithoutCompletion() *App               // 不挂命令行库自带的 completion 命令
 
 func (c *Command) Sub(use string) *Command          // 添加一条子命令
+func (c *Command) Describe(short, long string)       // 上级命令列表里的一行说明，与本命令帮助的正文
 func (c *Command) Do(depth core.Stage, action Action)
 
 // 运行级纳入
@@ -377,7 +379,7 @@ submit.Client(config.ClientSpec{
 })
 ```
 
-**`Client` 把一个节点定为客户端命令，它此后只是叶子。** 对它再调用 `Sub`、任一纳入或 `Do`，对已有子命令、纳入或驱动深度的节点调用 `Client`，或对同一节点调用两次 `Client`，都 panic：与同级重名同属调用点的编程错误。
+**`Client` 把一个节点定为客户端命令，它此后只是叶子。** 对它再调用 `Sub`、任一纳入、`Do` 或 `Describe`，对已有子命令、纳入、驱动深度或说明的节点调用 `Client`，或对同一节点调用两次 `Client`，都 panic：与同级重名同属调用点的编程错误。
 
 **`Execute` 选中客户端命令时不加载配置、不驱动注册表。** 命令树的组装、全部已登记模块的输入项收集与冲突校验照常进行，它们是对这份二进制的静态检查；主配置源不定位、不读取，读取接口不预置，注册表不驱动，任何模块都不构造。命令行解析完毕，`Execute` 以本次的取值调用 `action`，原样返回它的错误。祖先节点纳入的模块对客户端命令不生效：它们的参数不在这条命令上，`--config` 也不在，给出即 `ErrUnknownKey`。根节点同样可以是一条客户端命令，选定它即执行它的动作。
 
@@ -387,7 +389,7 @@ submit.Client(config.ClientSpec{
 
 **名字按命令判定冲突。** 客户端命令的长名与短名只需在这条命令上唯一，且不与 `--help`、`-h` 相同；两条客户端命令可以各有一个 `--project`。环境变量名可以由几条客户端命令共用，同一个服务地址变量因此供每条客户端命令读取；但它不得与完整清单里的任何环境变量名相同，也不得是 `<前缀>_CONFIG`。
 
-**声明自身的缺陷在 `Execute` 的静态检查阶段报告，不在 `Client` 的调用点 panic。** `ClientSpec` 的校验要对照完整清单判定环境变量名是否撞车，而清单到 `Execute` 开始时才完整；越出上述规则的 `ClientSpec` 因此与其余 schema 检查在同一阶段失败，归 `ErrInvalidSchema`，环境变量名撞车的归 `ErrConfigConflict`。`Client` 调用点的 panic 只留给用法错误：`Client` 两次、节点已有子命令或纳入、在客户端命令上再加子命令、纳入或驱动深度。**根节点也可以是一条客户端命令**：`Client` 不要求节点挂在别的命令之下。
+**声明自身的缺陷在 `Execute` 的静态检查阶段报告，不在 `Client` 的调用点 panic。** `ClientSpec` 的校验要对照完整清单判定环境变量名是否撞车，而清单到 `Execute` 开始时才完整；越出上述规则的 `ClientSpec` 因此与其余 schema 检查在同一阶段失败，归 `ErrInvalidSchema`，环境变量名撞车的归 `ErrConfigConflict`。`Client` 调用点的 panic 只留给用法错误：`Client` 两次，节点已有子命令、纳入、驱动深度或说明，在客户端命令上再加其中任何一样。**根节点也可以是一条客户端命令**：`Client` 不要求节点挂在别的命令之下。
 
 **取值分三层**：命令行与位置参数高于环境变量，环境变量高于 `Params` 的字段取值。环境变量取自 `Execute` 开始时的那一份进程环境快照。`Required` 的项在命令行、位置参数与环境变量都没有给出时，`Decode` 返回 `ErrMissingRequired`；必填的位置参数缺席同样如此。`Invocation.Decode` 的 `target` 非法时 panic，判法与读取接口的 `Decode` 相同。
 
@@ -429,9 +431,11 @@ classDiagram
         +Execute(ctx) error
         +WithArgs(args) App
         +WithStreams(stdout, stderr) App
+        +WithoutCompletion() App
     }
     class Command {
         +Sub(use) Command
+        +Describe(short, long)
         +Include(names)
         +IncludeAll()
         +IncludeDeclarations(names) Inclusion
@@ -795,9 +799,11 @@ kv.redis.pool-size   ->   MYAPP_KV__REDIS__POOL_SIZE
 
 **标记按帮助所属的那条命令判定。** 输入项所属的模块由这条命令运行级纳入时带标记；这条命令只为声明而静态级纳入它、经 `WithFlags` 把参数放上命令行时不带：那个模块不构造，不给这个值照样启动得了。同一个输入项在整棵命令树上只有一个取值，各条命令展示的是它的一个侧面：兄弟命令各有各的标记，同一路径上浅层只收集、深层才运行的，深层也有自己的那一面；无论参数写在哪条命令、路径上的哪一层，读到的都是同一个值。
 
-命令行库还自行向命令树挂上 `help` 与 `completion` 两条命令。它们不由宿主写出，也不出自任何模块，是委托解析一并接过来的东西：[ADR-config-parsing](../../adr/adr-config-parsing.md) 在后果里记的“帮助输出、shell 补全、子命令的组织由命令行库提供”正是它们。这与本模块不定义任何子命令并不冲突：那一条说的是本模块与宿主的分工，这一句说的是库的贡献。
+命令行库还自行向命令树挂上 `help` 与 `completion` 两条命令。它们不由宿主写出，也不出自任何模块，是委托解析一并接过来的东西：[ADR-config-parsing](../../adr/adr-config-parsing.md) 在后果里记的“帮助输出、shell 补全、子命令的组织由命令行库提供”正是它们。这与本模块不定义任何子命令并不冲突：那一条说的是本模块与宿主的分工，这一句说的是库的贡献。宿主用 `WithoutCompletion` 可以不挂 `completion`，不调用时照常提供。
 
 客户端命令的帮助与其余命令一致：自己的帮助输出以 `Long` 为正文，`Long` 为空时用 `Short`；`Short` 出现在上级命令的命令列表里；另有带位置参数占位名的用法行，以及它自己的参数。说明、占位符、默认值、敏感项与必填标记照上面各条，必填标记只看 `Required`，客户端命令没有宿主默认文档这一层。
+
+其余命令的说明由宿主用 `Describe` 给出，根命令与中间命令也可以有。`short` 与 `long` 的用法与客户端命令的 `Short`、`Long` 相同；没有调用 `Describe` 的命令，在上级命令的列表里只有名字。
 
 参数的分组不由声明表达。命令行库按命令组织参数，一条命令的参数就是命令树为它决定的参与集内的那些，`migrate` 的帮助里因而不会出现只有 `serve` 才运行级纳入的那些模块的参数，**而那些模块的迁移照样施加**，参数与声明的生效范围是两件事（见 [db](design-db.md)）。
 
