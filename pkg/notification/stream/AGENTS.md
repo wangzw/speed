@@ -18,9 +18,21 @@ connections whose scope matches the event's `(tenant_id, recipient_user_id)`.
 ## What the Hub is and is not
 
 - **One Hub per replica, in memory.** It holds only this replica's connections,
-  by `(tenant, recipient)` scope. There is no cross-replica Hub and no
-  Pub/Sub seam: a message written on replica A cannot reach a client connected
-  to replica B.
+  by `(tenant, recipient)` scope. Hubs do not talk to each other, and this
+  module carries no event between replicas.
+- **The event bus decides how far a push reaches.** Every replica's Hub
+  subscribes to the bus, and a push reaches the clients of the replicas the bus
+  hands the event to. The in-process bus hands it only to the replica that wrote
+  the message. The Redis, PostgreSQL and NATS buses hand it to every replica by
+  default. Replicas given the same `event.redis.consumer-group` or
+  `event.nats.consumer-name` split the events between them, and a push then
+  reaches only the clients of the one replica that got the event.
+- **Delivery between replicas promises neither arrival, count nor order.** A
+  publish the bus refuses is not repeated, an event published while a replica is
+  down or cut off from the bus's backend may never reach it, and one event may
+  reach a replica more than once. The Hub does not recognise a repeat: each
+  arrival writes another frame with the same `message_id`, and the client reads
+  the same row again. Reading the inbox is how a client gets every message.
 - **The Hub's only value is latency.** The row is committed and the event
   published after it, so a push that reaches nobody loses nothing — the client
   reads the row back from the inbox. The Hub stores no message, guarantees no
@@ -62,8 +74,9 @@ connections whose scope matches the event's `(tenant_id, recipient_user_id)`.
 - **The frame** is `event: message\n`, `data: <json>\n`, and a blank line:
   `event: message\ndata: {…}\n\n`. The event name, the JSON field names and the
   trailing blank line are a promise — a client parses on them. The JSON is the
-  subscribed event's payload (`message_id`, `tenant_id`, `recipient_user_id`,
-  `type_key`); a client uses `message_id` to read the row back from the inbox.
+  subscribed event's payload without `tenant_id` (`message_id`,
+  `recipient_user_id`, `type_key`); a client uses `message_id` to read the row
+  back from the inbox.
 
 ## Boundaries
 

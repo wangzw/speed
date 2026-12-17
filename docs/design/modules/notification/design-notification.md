@@ -356,7 +356,7 @@ sequenceDiagram
             alt in_app
                 D->>I: Write（先落行）
                 I->>Bus: Publish notification.inbox.created（提交之后）
-                Bus-->>S: 分发给本副本 Hub
+                Bus-->>S: 分发给收到事件的副本上的 Hub
             else email / sms
                 D->>X: 渲染后发送
             end
@@ -427,7 +427,7 @@ idempotency_key = hex(sha256(canonicalJSON{
 
 ### SSE 推送
 
-`notification.stream` 的 Hub 是**每副本一个**的内存结构，没有跨副本的 hub、没有 Redis Pub/Sub 扩展点。它在 `Init` 里订阅 `event.Bus` 上类型名恰为 `notification.inbox.created` 的事件，载荷含 `{message_id, tenant_id, recipient_user_id, type_key}`；`GET /stream` 的连接按 `(tenant, recipient)` 作用域订阅本副本的 Hub。因为**行先提交、事件后发**（收件箱行先落库并提交，收件箱在写行提交之后才发事件），所以一次送不到任何人的通告什么都不丢：使用方可以回读那一行，Hub 唯一的价值是延迟。Hub 的并发模型见“并发与事务边界”，路由与帧格式见 [notification-stream](design-notification-stream.md)。
+`notification.stream` 的 Hub 是**每副本一个**的内存结构，Hub 之间不通信。推送到达哪些副本上的客户端，取决于装配选用的事件总线：进程内总线只把事件交给写入所在的副本，经传输投递的总线默认把它交给每个副本（见 [notification-stream](design-notification-stream.md#推送到达的范围)）。它在 `Init` 里订阅 `event.Bus` 上类型名恰为 `notification.inbox.created` 的事件，载荷含 `{message_id, tenant_id, recipient_user_id, type_key}`；`GET /stream` 的连接按 `(tenant, recipient)` 作用域订阅本副本的 Hub。因为**行先提交、事件后发**（收件箱行先落库并提交，收件箱在写行提交之后才发事件），所以一次送不到任何人的通告什么都不丢：使用方可以回读那一行，Hub 唯一的价值是延迟。Hub 的并发模型见“并发与事务边界”，路由与帧格式见 [notification-stream](design-notification-stream.md)。
 
 ## 错误与失败语义
 
