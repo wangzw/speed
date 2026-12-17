@@ -21,12 +21,9 @@ import (
 )
 
 const (
-	e2eMCPPushNoticeUser     = "push-notice"
-	e2eMCPPushNoticeEmail    = "push-notice@example.test"
-	e2eMCPPushNoticePassword = "push-notice-dev-secret"
-	e2eMCPPushToken          = "push-1"
-	e2eMCPPushToken2         = "push-2"
-	e2eMCPDrainToken         = "drain-1"
+	e2eMCPPushToken  = "push-1"
+	e2eMCPPushToken2 = "push-2"
+	e2eMCPDrainToken = "drain-1"
 
 	// e2eMCPSSEMetaKey is the progress notification's _meta key carrying the
 	// target SSE event's name and identifier.
@@ -36,41 +33,6 @@ const (
 // e2eMCPPushWait bounds how long the case waits for a fixture window, a tool
 // call, or a cancelled call to return.
 func e2eMCPPushWait() time.Duration { return coretest.Scale(60 * time.Second) }
-
-// withMCPPushNotice adds an acme member with a proved email address. The demo
-// notification fixture skips a member with neither a proved phone nor an email,
-// so this is the narrowest account that makes the fixture address a recipient.
-func withMCPPushNotice(t *testing.T, body string) string {
-	t.Helper()
-	const memberName = "      display-name: Demo Member\n"
-	if got := strings.Count(body, memberName); got != 1 {
-		t.Fatalf("the e2e template holds %d Demo Member display names, want one", got)
-	}
-	account := memberName +
-		"    - identifier: " + e2eMCPPushNoticeEmail + "\n" +
-		"      username: " + e2eMCPPushNoticeUser + "\n" +
-		"      password: " + e2eMCPPushNoticePassword + "\n" +
-		"      display-name: Demo Push Notice\n"
-	body = strings.Replace(body, memberName, account, 1)
-
-	const members = "  members:\n    - tenant: acme\n      account: member\n"
-	if got := strings.Count(body, members); got != 1 {
-		t.Fatalf("the e2e template holds %d acme member lists, want one", got)
-	}
-	body = strings.Replace(body, members,
-		members+
-			"    - tenant: acme\n      account: "+e2eMCPPushNoticeEmail+"\n"+
-			"    - tenant: globex\n      account: "+e2eMCPPushNoticeEmail+"\n", 1)
-
-	const admins = "      admins:\n        - member\n"
-	if got := strings.Count(body, admins); got != 1 {
-		t.Fatalf("the e2e template holds %d acme administrator lists, want one", got)
-	}
-	body = strings.Replace(body, admins,
-		admins+"        - "+e2eMCPPushNoticeEmail+"\n"+
-			"    - name: globex\n      admins:\n        - operator@demo.test\n", 1)
-	return body
-}
 
 // bearerTransport writes the case's access token onto every request the MCP
 // client makes.
@@ -307,10 +269,10 @@ func e2eMCPCancelOutcome(t *testing.T, got e2ePushOutcome) {
 // published while it was closed.
 func TestE2EPushToolDeliversInboxEvents(t *testing.T) {
 	t.Parallel()
-	base, child := e2eMCPRun(t, withMCPPushNotice, nil)
+	base, child := e2eMCPRun(t, withMCPNoticeAccount, nil)
 	e2eMCPNoWarning(t, child)
 
-	token := e2eMCPToken(t, base, e2eMCPPushNoticeUser, e2eMCPPushNoticePassword, e2eMCPTenant)
+	token := e2eMCPToken(t, base, e2eMCPNoticeUser, e2eMCPNoticePassword, e2eMCPTenant)
 	log := &pushProgressLog{}
 	session := e2eMCPConnect(t, base, token, log)
 
@@ -423,9 +385,9 @@ func TestE2EPushToolDeliversInboxEvents(t *testing.T) {
 	if message.Link != "" {
 		t.Errorf("the listed message %q carries link %q, want none", message.ID, message.Link)
 	}
-	if len(message.Params) != 1 || message.Params["to"] != e2eMCPPushNoticeEmail {
+	if len(message.Params) != 1 || message.Params["to"] != e2eMCPNoticeEmail {
 		t.Errorf("the listed message %q carries params %v, want only to=%q",
-			message.ID, message.Params, e2eMCPPushNoticeEmail)
+			message.ID, message.Params, e2eMCPNoticeEmail)
 	}
 	titleEN := e2eCatalogEntry(t, "en-US", "demo.notice.in_app.title")
 	bodyEN := e2eCatalogEntry(t, "en-US", "demo.notice.in_app.body")
@@ -523,9 +485,9 @@ func TestE2EPushToolDeliversInboxEvents(t *testing.T) {
 // delivering any progress notification.
 func TestE2EPushToolsRefuseCallsWithoutABoundTenant(t *testing.T) {
 	t.Parallel()
-	base, child := e2eMCPRun(t, withMCPPushNotice, nil)
+	base, child := e2eMCPRun(t, withMCPNoticeAccount, nil)
 	e2eMCPNoWarning(t, child)
-	token := e2eMCPToken(t, base, e2eMCPPushNoticeUser, e2eMCPPushNoticePassword, "")
+	token := e2eMCPToken(t, base, e2eMCPNoticeUser, e2eMCPNoticePassword, "")
 	log := &pushProgressLog{}
 	session := e2eMCPConnect(t, base, token, log)
 
@@ -558,9 +520,9 @@ func TestE2EPushToolsRefuseCallsWithoutABoundTenant(t *testing.T) {
 // because the MCP endpoint drains and cancels the replay.
 func TestE2EPushToolEndsOnShutdownDrain(t *testing.T) {
 	t.Parallel()
-	base, child := e2eMCPRun(t, withMCPPushNotice, nil)
+	base, child := e2eMCPRun(t, withMCPNoticeAccount, nil)
 	e2eMCPNoWarning(t, child)
-	token := e2eMCPToken(t, base, e2eMCPPushNoticeUser, e2eMCPPushNoticePassword, e2eMCPTenant)
+	token := e2eMCPToken(t, base, e2eMCPNoticeUser, e2eMCPNoticePassword, e2eMCPTenant)
 	log := &pushProgressLog{}
 	session := e2eMCPConnect(t, base, token, log)
 
@@ -682,11 +644,11 @@ func rawPushCall(t *testing.T, mcpURL, token, progressToken string) {
 func TestE2EPushCallsCountAgainstTheMCPEndpoint(t *testing.T) {
 	t.Parallel()
 	var operatorSecret string
-	base, _ := e2eMCPRun(t, withMCPPushNotice, func(t *testing.T, path string) {
+	base, _ := e2eMCPRun(t, withMCPNoticeAccount, func(t *testing.T, path string) {
 		operatorSecret = seedE2EOperatorFactors(t, path)
 	})
 	operatorToken := signInWithTOTP(t, base, e2eOperatorUsername, e2eOperatorPassword, operatorSecret)
-	token := e2eMCPToken(t, base, e2eMCPPushNoticeUser, e2eMCPPushNoticePassword, e2eMCPTenant)
+	token := e2eMCPToken(t, base, e2eMCPNoticeUser, e2eMCPNoticePassword, e2eMCPTenant)
 	mcpURL := base + e2eMCPPath
 
 	written := send(t, &http.Client{Timeout: probeTimeout()}, http.MethodPut,
@@ -732,11 +694,11 @@ func TestE2EPushCallsCountAgainstTheMCPEndpoint(t *testing.T) {
 // the same account receive different notices and each inbox holds only its own.
 func TestE2EPushInboxIsScopedToTheBoundTenant(t *testing.T) {
 	t.Parallel()
-	base, child := e2eMCPRun(t, withMCPPushNotice, nil)
+	base, child := e2eMCPRun(t, withMCPNoticeAccount, nil)
 	e2eMCPNoWarning(t, child)
 
-	acmeToken := e2eMCPToken(t, base, e2eMCPPushNoticeUser, e2eMCPPushNoticePassword, "acme")
-	globexToken := e2eMCPToken(t, base, e2eMCPPushNoticeUser, e2eMCPPushNoticePassword, "globex")
+	acmeToken := e2eMCPToken(t, base, e2eMCPNoticeUser, e2eMCPNoticePassword, "acme")
+	globexToken := e2eMCPToken(t, base, e2eMCPNoticeUser, e2eMCPNoticePassword, "globex")
 	acmeSession := e2eMCPConnect(t, base, acmeToken, &pushProgressLog{})
 	globexSession := e2eMCPConnect(t, base, globexToken, &pushProgressLog{})
 
@@ -794,7 +756,7 @@ func TestE2EPushCallAuditsLikeADirectSSECall(t *testing.T) {
 	t.Parallel()
 	edit := func(t *testing.T, body string) string {
 		t.Helper()
-		body = withMCPPushNotice(t, body)
+		body = withMCPNoticeAccount(t, body)
 		return body + `
 audit:
   journal:
@@ -808,7 +770,7 @@ audit:
 	}
 	base, child := e2eMCPRun(t, edit, nil)
 	e2eMCPNoWarning(t, child)
-	token := e2eMCPToken(t, base, e2eMCPPushNoticeUser, e2eMCPPushNoticePassword, e2eMCPTenant)
+	token := e2eMCPToken(t, base, e2eMCPNoticeUser, e2eMCPNoticePassword, e2eMCPTenant)
 	operator := e2eBrowserSession(t, base, e2eOperatorUsername, e2eOperatorPassword)
 
 	directSSEStream(t, base, token, e2eMCPTenant)

@@ -38,7 +38,7 @@
 | 把 demo 部署到云主机并让运营者能登录 | [把 demo 部署到云主机并让运营者能登录](journeys/journey-deploy-and-operate.md) |
 | 授权一个命令行工具代表本人访问 | [授权一个命令行工具代表本人访问](journeys/journey-client-program-authorization.md) |
 | 让 agent 经 MCP 调用组织内的操作 | [让 agent 经 MCP 调用组织内的操作](journeys/journey-agent-calls-tools.md) |
-| 让 agent 经 MCP 接收站内信推送 | [让 agent 经 MCP 接收站内信推送](journeys/journey-agent-receives-notifications.md) |
+| 让 agent 在收到站内信时继续工作 | [让 agent 在收到站内信时继续工作](journeys/journey-agent-receives-notifications.md) |
 
 ### 能力
 

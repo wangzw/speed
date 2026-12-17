@@ -18,6 +18,7 @@ import (
 	speedhttp "github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/i18n"
 	"github.com/vislake/speed/pkg/log"
+	"github.com/vislake/speed/pkg/mcp/events"
 	"github.com/vislake/speed/pkg/notification"
 	"github.com/vislake/speed/pkg/tenant"
 	"github.com/vislake/speed/pkg/tenant/catalog"
@@ -102,6 +103,7 @@ func TestTheDescriptorDeclaresItsDependencies(t *testing.T) {
 		core.Token((*event.Bus)(nil)):        true,
 		core.Token((*log.Logger)(nil)):       true,
 		core.Token((*speedhttp.Router)(nil)): true,
+		core.Token((*events.Registry)(nil)):  true,
 	}
 	seen := map[core.Token]bool{}
 	for _, req := range Module().Requires {

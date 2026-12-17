@@ -139,7 +139,7 @@ starters/demo/
 
 **构建与运行**：端到端的全局设置（`web/e2e/global-setup.ts`）以 `go -C starters/demo/server build -tags e2e` 构建 `demo-e2e`，产物落在端到端自己的运行目录，不写工作树；同一次设置构建 `server/e2e` 下的辅助命令。每个用例的夹具把模板复制进临时目录并改写监听端口与库定位，再以 `--config file:<副本>` 先执行 `sqlite seed`、再执行 `sqlite serve`；`seed` 幂等。模板本身也能直接运行：在 `starters/demo/server` 下以默认构建的二进制加 `--config file:e2e/config.yaml` 执行同样两条命令，相对路径落在该目录的 `var/` 下。
 
-**程序化访问在端到端配置模板里的取值。** 模板在 `authn.authorize.clients` 里登记客户端 `e2e-cli`，名字 `E2E CLI`，回跳地址只有回环回跳地址 `http://127.0.0.1/callback`：比对不看端口，扮演客户端的夹具在任意空闲端口上收回跳。模板写出 `mcp.servers`，只有服务器 `agent`，挂在 `mcp` 端的 `/mcp/agent`；通知能力导出给服务器 `agent` 的站内信推送订阅、收件箱列出与未读数工具因此在场，模板把 `demo.context.enabled` 写为真时 `agent` 另有工具 `demo.context.get`。授权码与工作负载的出站一节写出缺省值：`authn.authorize.allow-loopback` 与 `authn.workload.allow-loopback` 为假，两个 `root-ca-file` 为空，`authn.workload.issuers` 与 `demo.workload.bindings` 为空，与企业 SSO 的出站一节同一写法；要用本地签发方或自述客户端的用例在副本里替换这一节，模板本身保持关闭。模板的种子设置不写 `ratelimit.endpoint-limits`，`mcp` 端取通用额度；核对 `mcp` 端额度的用例在运行中经平台设置接口写入一个小额度。
+**程序化访问在端到端配置模板里的取值。** 模板在 `authn.authorize.clients` 里登记客户端 `e2e-cli`，名字 `E2E CLI`，回跳地址只有回环回跳地址 `http://127.0.0.1/callback`：比对不看端口，扮演客户端的夹具在任意空闲端口上收回跳。模板写出 `mcp.servers`，只有服务器 `agent`，挂在 `mcp` 端的 `/mcp/agent`；通知能力导出给服务器 `agent` 的站内信推送订阅、收件箱列出与未读数工具，以及 [MCP 事件](../../glossary.md) `notification.inbox.message_created` 因此在场，模板把 `demo.context.enabled` 写为真时 `agent` 另有工具 `demo.context.get`。授权码与工作负载的出站一节写出缺省值：`authn.authorize.allow-loopback` 与 `authn.workload.allow-loopback` 为假，两个 `root-ca-file` 为空，`authn.workload.issuers` 与 `demo.workload.bindings` 为空，与企业 SSO 的出站一节同一写法；要用本地签发方或自述客户端的用例在副本里替换这一节，模板本身保持关闭。模板的种子设置不写 `ratelimit.endpoint-limits`，`mcp` 端取通用额度；核对 `mcp` 端额度的用例在运行中经平台设置接口写入一个小额度。
 
 **客户端程序与 agent 由夹具扮演。** 浏览器走查只驱动产品的界面，`tools/check_e2e_honesty.py` 不许规格与辅助层直接发 HTTP；客户端程序本来就在产品之外，它的 HTTP 由 `starters/demo/web/e2e/fixtures` 下的夹具发出。OAuth 客户端夹具生成 PKCE（[REF-rfc7636](../../references.md)）、在回环地址上收回跳、在令牌端点兑换；MCP 客户端夹具只拿到服务器的 URL，按 MCP 授权规范（[REF-mcp](../../references.md)）从网关的 401 出发，经受保护资源元数据与授权服务器元数据找到授权入口，再发 `initialize`、`tools/list` 与 `tools/call`。夹具按规范的步骤自行实现，不引入 MCP 的客户端 SDK。自述客户端的元数据文档由同一层夹具在回环地址上以 https 发布，证书由夹具自签的根证书签出，与企业身份提供方的夹具同一做法。
 
@@ -164,8 +164,18 @@ starters/demo/
 | REQ-programmatic-access-012 | 服务端用例 | `starters/demo/server/e2e_mcp_push_test.go` `TestE2EPushToolDeliversInboxEvents`、`TestE2EPushToolsRefuseCallsWithoutABoundTenant`；数字令牌、旧协议与不合要求的令牌由 `pkg/mcp` 的包内用例覆盖 |
 | REQ-programmatic-access-013 | 服务端用例 | `starters/demo/server/e2e_mcp_push_test.go` `TestE2EPushToolDeliversInboxEvents`、`TestE2EPushToolEndsOnShutdownDrain`、`TestE2EPushCallsCountAgainstTheMCPEndpoint`、`TestE2EPushCallAuditsLikeADirectSSECall`；失败分支由 `pkg/mcp` 的包内用例覆盖 |
 | REQ-programmatic-access-014 | 服务端用例 | `starters/demo/server/e2e_mcp_push_test.go` `TestE2EPushToolDeliversInboxEvents`；Hub 无历史、重开不补发与按副本隔离由 `pkg/notification/stream` 的包内用例覆盖 |
+| REQ-programmatic-access-015 | 服务端用例 | `starters/demo/server/e2e_mcp_events_test.go` `TestE2EInboxEventsReachAnOpenSubscription`；不存在的 MCP 事件与不合结构的订阅参数由 `pkg/mcp` 的包内用例覆盖 |
+| REQ-programmatic-access-016 | 服务端用例 | `starters/demo/server/e2e_mcp_events_test.go` `TestE2EInboxEventsResumeAfterADisconnect`、`TestE2EInboxEventsResumeAfterARestart` |
+| REQ-programmatic-access-017 | 服务端用例 | `starters/demo/server/e2e_mcp_events_test.go` `TestE2EInboxEventsResumeAfterADisconnect`；时间下限由 `pkg/notification/inbox` 的包内用例覆盖 |
+| REQ-programmatic-access-018 | 服务端用例 | `starters/demo/server/e2e_mcp_events_test.go` `TestE2EInboxEventsNeedAccessToTheInbox` |
+| REQ-programmatic-access-019 | 服务端用例 | `starters/demo/server/e2e_mcp_events_test.go` `TestE2EInboxEventsNeedAccessToTheInbox` 核对失去成员关系之后不能再订阅；核对间隔是 5 分钟，示范的用例不等它，打开的订阅随之结束由 `pkg/mcp` 的用例缩短间隔后经 HTTP 覆盖；访问令牌到期后的结束与核对得不到结果由 `pkg/mcp` 的包内用例覆盖 |
+| REQ-programmatic-access-020 | 服务端用例 | `starters/demo/server/e2e_mcp_events_test.go` `TestE2EInboxEventsReachAnOpenSubscription` 核对两种协议下的声明；更早协议的列出与订阅请求由 `pkg/mcp` 的包内用例覆盖 |
+| REQ-programmatic-access-021 | 服务端用例 | `starters/demo/server/e2e_mcp_events_test.go` `TestE2EInboxEventsResumeAfterARestart` |
+| REQ-programmatic-access-022 | 服务端用例 | `starters/demo/server/e2e_mcp_events_test.go` `TestE2EInboxEventsReachAnOpenSubscription`、`TestE2EInboxEventsStayWithTheirRecipient`；过期的消息与跨副本的信号由 `pkg/notification/inbox` 的包内用例覆盖 |
 
 工作负载的服务端用例在回环地址上起一个以自签根证书出 https 的 OIDC 签发方，发布发现文档（[REF-openid-connect-discovery](../../references.md)）与 JWKS（[REF-rfc7517](../../references.md)），为每个用例签出身份令牌；用例在副本里写出 `authn.workload.issuers`、两个出站开关与 `demo.workload.bindings`，经平台管理接口建出带绑定所点名用户名的服务账户。签发方与示范进程各取空闲端口，各用例的签发方与根证书互不共享。
+
+MCP 事件的服务端用例直接以 HTTP 请求订阅，不经 MCP 的客户端 SDK。核对消息到达打开的订阅的用例使用通知夹具，等它派发一次；需要写入消息的其余用例在副本里关闭 `demo.notification.enabled`，把写入时间早于当前时刻的站内信直接写进该用例的库，带着之前的事件位置重新订阅，因此不等派发，也不等消息写入满 2 秒；核对失去访问的用例不改动夹具开关，也不写消息。
 
 ### `gen` 命令
 
@@ -217,7 +227,7 @@ starters/demo/
 
 ### 程序化访问
 
-示范把程序化访问的各条途径装进同一个 `serve`：[客户端程序](../../glossary.md)经授权码取得代表用户的访问（[authn-authorize](authn/design-authn-authorize.md)），[工作负载](../../glossary.md)以外部签发的身份令牌换取访问令牌（[authn-workload](authn/design-authn-workload.md)），agent 经 MCP 端点调用导出为工具的 operation（[mcp](design-mcp.md)），其中站内信推送订阅与收件箱只读操作分别作为推送工具与只读工具导出给服务器 `agent`。对应的需求是 REQ-programmatic-access-001 至 REQ-programmatic-access-014。
+示范把程序化访问的各条途径装进同一个 `serve`：[客户端程序](../../glossary.md)经授权码取得代表用户的访问（[authn-authorize](authn/design-authn-authorize.md)），[工作负载](../../glossary.md)以外部签发的身份令牌换取访问令牌（[authn-workload](authn/design-authn-workload.md)），agent 经 MCP 端点调用导出为工具的 operation（[mcp](design-mcp.md)），其中站内信推送订阅与收件箱只读操作分别作为推送工具与只读工具导出给服务器 `agent`；agent 也可以在同一个服务器上订阅新到的站内信，即 MCP 事件 `notification.inbox.message_created`。对应的需求是 REQ-programmatic-access-001 至 REQ-programmatic-access-022。
 
 **点名按平台基线的判据分在两处。** `baselineServe` 点名 `authn.authorize`：它不要凭据、不要外部账号，也不要部署栈之外的服务就能启动。`capabilityModules` 点名 `mcp`、`authn.workload`、宿主的承接模块 `demo.workload` 与工具夹具 `demo.context`：基线配置不写 `mcp.servers`，通知能力的导出工具即使存在也指向未配置的服务器 `agent`，`mcp` 自行关闭（见“基线不运行 `mcp`”一条）；工作负载的签发方是部署栈之外的服务，`authn.workload.issuers` 为空时 `authn.workload` 自行关闭；`demo.workload` 交付 `authn.WorkloadResolver`，没有开关，`authn.workload` 关闭时它没有调用方；`demo.context` 由 `demo.context.enabled` 决定是否运行，只有端到端配置模板打开它。`worker` 不纳入其中任何一个模块：它们只服务请求。
 
@@ -231,7 +241,7 @@ starters/demo/
 
 **`mcp` 端的额度由运行 MCP 的部署单设。** agent 在一次任务里连续发出的工具调用多于一页浏览器请求，`mcp` 端的额度经 `ratelimit.endpoint-limits` 单设，例如 `{"mcp": {"limit": 300}}`，没写的窗口取通用的 `ratelimit.window`（[ratelimit](design-ratelimit.md) 的设置项）。示范的配置都不种这项设置：基线与 Fly 部署不运行 `mcp`，端到端装配取通用额度（见“端到端装配”）。按限定租户计数、派生请求不重复计数由 `ratelimit` 与 `mcp` 保证，示范只给出端。
 
-**基线不运行 `mcp`。** 通知能力把站内信推送订阅与收件箱的只读操作导出给约定的服务器名 `agent`，其余平台模块不导出工具；基线配置不写 `mcp.servers`，`mcp` 因此仍按自己的配置自行关闭，启动诊断写一行原因。配置了服务器却没有工具时，`mcp` 每次启动都写一行 `Warn`（[mcp](design-mcp.md) 的工具的生成），而默认的 `serve` 不写警告：平台默认文档、`testdata/` 与 Fly 部署模板都不写 `mcp.servers`。端到端配置模板写出服务器 `agent`，`agent` 因而有站内信推送订阅、收件箱列出与未读数工具，并在打开夹具开关时另有 `demo.context.get`。
+**基线不运行 `mcp`。** 通知能力把站内信推送订阅与收件箱的只读操作导出给约定的服务器名 `agent`，并在同一个服务器名下提供 MCP 事件 `notification.inbox.message_created`，其余平台模块不导出工具，也不提供 MCP 事件；基线配置不写 `mcp.servers`，`mcp` 因此仍按自己的配置自行关闭，启动诊断写一行原因。配置了服务器却没有工具时，`mcp` 每次启动都写一行 `Warn`（[mcp](design-mcp.md) 的工具的生成），而默认的 `serve` 不写警告：平台默认文档、`testdata/` 与 Fly 部署模板都不写 `mcp.servers`。端到端配置模板写出服务器 `agent`，`agent` 因而有站内信推送订阅、收件箱列出与未读数工具，有 MCP 事件 `notification.inbox.message_created`，并在打开夹具开关时另有 `demo.context.get`。
 
 **工具夹具 `demo.context` 导出一条租户作用域的 operation。** 模块在 `server/context_fixture.go`，它的 `Spec` 落在 `api` 端、`tenants` 作用域，声明 operation `demo.context.get`：`GET /api/v1/tenants/{tenant}/demo/context`，经 `http.ExportTool` 导出给服务器 `agent`，只读。应答是调用方在这次请求里的上下文：目标端点解析出的租户名称、身份的账户标识，以及身份属性里以 `authn.workload.` 起头的各项；同一身份经 HTTP 与经工具调用它，应答逐字相同。该 operation 要求租户域权限 `demo.context.read`。夹具以自己的 `authz.PermissionSpec` 声明它并列入 `TenantGoverned`，`DescriptionKeys` 给出它的说明键，zh-CN 与 en-US 的说明文本由夹具的消息目录（`i18n.Catalog` 资源）承载，与其他权限的做法相同（[authz](design-authz.md)）；业务租户的 `tenant-admin` 经 `seed` 种入的治理集持有它，个人租户的允许集不含它。每次成功的调用经 `audit.Audit` 写一行审计，动作 `demo.context.read`，对象是租户标识。这条 operation 属应用所有，进合并文档与应用自己的第二级契约；夹具不运行时它的片段仍在合并文档里，与 `sms.admin` 同理（见“平台基线”）。
 
@@ -634,4 +644,5 @@ flowchart TD
 | 授权码的浏览器走查与服务端用例（REQ-programmatic-access-001 至 005、007 的元数据） | 已实现 | `starters/demo/web/e2e/specs/journey-client-program-authorization.spec.ts`；`starters/demo/server/e2e_authorize_test.go` `TestE2EAnImpersonatedSessionCannotDecide`、`TestE2EACodeIsRedeemedOnceAndOnlyWithItsVerifier`、`TestE2ETheMetadataIsServedFromTheBackendListener` |
 | 工作负载的服务端用例与本地签发方（REQ-programmatic-access-008、009） | 已实现 | `starters/demo/server/e2e_workload_test.go` `TestE2EWorkloadExchangeTrustsOnlyTheDeclaredIssuer`、`TestE2ERunWithoutIssuersRefusesTheExchange`、`TestE2EWorkloadTokenCarriesTheHostsDecision`；`starters/demo/server/e2e_workload_issuer_test.go` `newLocalWorkloadIssuer`、`(*localWorkloadIssuer).mint`；`starters/demo/AGENTS.md` "The end-to-end assembly's workload issuer" |
 | MCP 的浏览器走查与服务端用例（REQ-programmatic-access-006、007） | 已实现 | `starters/demo/web/e2e/specs/journey-agent-calls-tools.spec.ts`；`starters/demo/server/e2e_mcp_test.go` `TestE2EAToolCallAnswersAndAuditsLikeTheHTTPCall`、`TestE2EToolCallsCountAgainstTheMCPEndpoint` |
+| 服务器 `agent` 提供的 MCP 事件 `notification.inbox.message_created` 与它的服务端用例（REQ-programmatic-access-015 至 022） | 已实现 | `pkg/notification/inbox/events.go` `messageCreatedType`；`starters/demo/server/e2e/config.yaml`（`mcp.servers.agent`）；`starters/demo/server/e2e_mcp_events_test.go` `TestE2EInboxEventsReachAnOpenSubscription`、`TestE2EInboxEventsStayWithTheirRecipient`、`TestE2EInboxEventsResumeAfterADisconnect`、`TestE2EInboxEventsResumeAfterARestart`、`TestE2EInboxEventsNeedAccessToTheInbox` |
 | 通知能力导出给服务器 `agent` 的推送与收件箱读取工具（REQ-programmatic-access-010 至 014） | 已实现 | `pkg/notification/stream/operations.go` `subscribeOperation`；`pkg/notification/inbox/operations.go` `listMessagesOperation`、`unreadCountOperation`；`pkg/notification/stream/openapi/stream.json`、`pkg/notification/inbox/openapi/inbox.json`；`starters/demo/server/e2e_mcp_push_test.go` `TestE2EPushToolDeliversInboxEvents`、`TestE2EPushToolsRefuseCallsWithoutABoundTenant`、`TestE2EPushToolEndsOnShutdownDrain`、`TestE2EPushCallsCountAgainstTheMCPEndpoint`、`TestE2EPushInboxIsScopedToTheBoundTenant`、`TestE2EPushCallAuditsLikeADirectSSECall`；`starters/demo/server/defaults.go` 的 backend 监听 |

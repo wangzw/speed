@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -21,6 +22,7 @@ import (
 	speedhttp "github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/i18n"
 	"github.com/vislake/speed/pkg/log"
+	"github.com/vislake/speed/pkg/mcp/events"
 	"github.com/vislake/speed/pkg/notification"
 	"github.com/vislake/speed/pkg/tenant"
 )
@@ -93,6 +95,7 @@ func Module() core.Module {
 			{Token: (*event.Bus)(nil), Optional: true},
 			{Token: (*log.Logger)(nil), Optional: true},
 			{Token: (*speedhttp.Router)(nil), Optional: true},
+			{Token: (*events.Registry)(nil), Optional: true},
 		},
 		Provides: []core.Provision{{Token: (*notification.Inbox)(nil), Exclusive: true}},
 		Resources: []any{
@@ -101,6 +104,7 @@ func Module() core.Module {
 			messageCatalog,
 			inboxSpec,
 			operations,
+			messageCreatedType,
 			feature.Spec{Name: "notification.inbox"},
 		},
 
@@ -143,6 +147,7 @@ type inboxStore struct {
 	logger    *slog.Logger
 	localizer i18n.Localizer
 	endpoints []string
+	roster    tenant.Catalog
 }
 
 func readerOf(reg *core.Registry) (config.Reader, error) {
@@ -184,13 +189,15 @@ func newStore(reg *core.Registry) (*inboxStore, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: taking up the database: %w", ModuleName, err)
 	}
-	if _, err := core.Resolve[tenant.Catalog](reg); err != nil {
+	roster, err := core.Resolve[tenant.Catalog](reg)
+	if err != nil {
 		return nil, fmt.Errorf("%s: taking up the tenant roster: %w", ModuleName, err)
 	}
 	s := &inboxStore{
 		handle:    database.DB(),
 		logger:    log.Default(),
 		endpoints: cfg.endpoints,
+		roster:    roster,
 	}
 	if delivered, err := core.Resolve[log.Logger](reg); err == nil {
 		s.logger = delivered.Named(ModuleName)
@@ -207,6 +214,19 @@ func (s *inboxStore) wire(reg *core.Registry) error {
 		return err
 	} else if found {
 		s.localizer = localizer
+	}
+	registry, found, err := optional[events.Registry](reg, "the MCP event registry")
+	if err != nil {
+		return err
+	}
+	if found {
+		source := &messageSource{store: s, delay: messageEventDelay, now: time.Now}
+		if registerErr := registry.Register(messageCreatedType.Name, source); registerErr != nil {
+			return fmt.Errorf("%s: registering the MCP event source: %w", ModuleName, registerErr)
+		}
+		if s.bus != nil {
+			s.bus.Subscribe(EventInboxCreated, ModuleName, source.created)
+		}
 	}
 	router, found, err := optional[speedhttp.Router](reg, "the HTTP entry point")
 	if err != nil {

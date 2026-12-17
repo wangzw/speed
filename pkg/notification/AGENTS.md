@@ -12,7 +12,9 @@ The capability splits into modules, each with its own table and migrations:
 - **`notification.inbox`** keeps the in-app inbox — the `in_app_messages` table
   and the `Write`, `List`, `UnreadCount`, `MarkRead` and `ReadAll` behind the
   `Inbox` seam. It publishes `notification.inbox.created` after a write, and it
-  is the only publisher of that event: whoever writes the row announces it.
+  is the only publisher of that event: whoever writes the row announces it. It
+  also offers new messages to agents as the MCP event
+  `notification.inbox.message_created`, read from the table.
 - **`notification.preferences`** keeps the per-type channel matrix — the
   `notification_preferences` table and the `Preferences` seam — and is one of
   the two consumption points of the type taxonomy.

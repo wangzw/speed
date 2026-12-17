@@ -2,11 +2,11 @@
 
 ## 问题陈述
 
-终端用户不只在浏览器里使用系统：命令行工具与 agent 也要代表用户调用接口，自动化作业（例如 CI 的一次运行）也要调用接口。没有专门的途径时，用户只能把口令交给程序，或由运营者为作业创建服务密钥再分发出去：口令落在程序手里，密钥长期有效，泄露之后难以察觉。本能力规定这几类调用方如何取得访问：[客户端程序](../../glossary.md)经用户在浏览器里的批准，取得代表该用户的访问；agent 以 MCP（[REF-mcp](../../references.md)）工具调用系统的接口操作；自动化作业凭受信签发方为它签发的身份令牌，换取服务账户的短期访问。
+终端用户不只在浏览器里使用系统：命令行工具与 agent 也要代表用户调用接口，自动化作业（例如 CI 的一次运行）也要调用接口。没有专门的途径时，用户只能把口令交给程序，或由运营者为作业创建服务密钥再分发出去：口令落在程序手里，密钥长期有效，泄露之后难以察觉。本能力规定这几类调用方如何取得访问：[客户端程序](../../glossary.md)经用户在浏览器里的批准，取得代表该用户的访问；agent 以 MCP（[REF-mcp](../../references.md)）工具调用系统的接口操作，并订阅系统提供的 [MCP 事件](../../glossary.md)；自动化作业凭受信签发方为它签发的身份令牌，换取服务账户的短期访问。
 
 ## 范围
 
-本能力覆盖客户端程序取得代表用户的访问、用户查看与撤销已授权的客户端、agent 经 MCP 调用系统导出的接口操作并接收其中的服务端推送，以及[工作负载](../../glossary.md)以外部签发的身份令牌换取访问令牌。
+本能力覆盖客户端程序取得代表用户的访问、用户查看与撤销已授权的客户端、agent 经 MCP 调用系统导出的接口操作并接收其中的服务端推送，agent 经 MCP 订阅 MCP 事件，以及[工作负载](../../glossary.md)以外部签发的身份令牌换取访问令牌。
 
 ### 不在范围内
 
@@ -14,7 +14,8 @@
 - 个人访问令牌。
 - 作为 OpenID 提供方向客户端签发身份令牌。
 - 客户端程序本身：命令行工具与 agent 由产品或第三方提供，本能力只规定系统一侧。
-- 独立于工具调用的服务端消息推送、推送的持久存储与断线补发。
+- 推送工具所送提示的持久存储与断线补发。
+- 以轮询或回调地址送达 MCP 事件。
 - 服务账户与服务密钥的管理，归平台运营。
 
 ## 参与者
@@ -138,3 +139,67 @@ MCP 端点必须让遵循 MCP 授权规范的客户端程序只凭端点地址�
 - **验收**：没有推送调用打开时写入一条站内信，随后新开推送调用，不收到这条旧事件的进度通知；推送调用打开期间写入落在另一台服务实例上，当前调用收不到通知，但随后回读收件箱能看到该消息；断开推送调用后重新打开，不补发断开期间的事件；提示的到达顺序打乱不改变回读得到的消息内容。
 - **状态**：已实现
 - **端到端测试**：`starters/demo/server/e2e_mcp_push_test.go` `TestE2EPushToolDeliversInboxEvents`（打开前的旧事件不重放、断开期间不补发、重开不补发）；单实例演示不覆盖跨副本，Hub 按副本隔离与无历史由 `pkg/notification/stream` 的 `TestPublishBeforeSubscribeIsNotReplayed`、`TestReopenDoesNotReplayEventsPublishedWhileClosed`、`TestHubsAreIsolatedFromEachOther` 覆盖；回读内容不随到达顺序改变由 `pkg/notification/inbox` 的 `TestReadbackContentFollowsEachMessageNotItsOrder` 覆盖
+
+### REQ-programmatic-access-015
+
+系统必须让 agent 经 MCP 的 events 扩展（[REF-mcp-events](../../references.md)）列出它提供的 [MCP 事件](../../glossary.md)，并按名字与订阅参数订阅其中一种；订阅成立之后发生的、符合订阅参数的事件，必须连同内容送给 agent，不需要 agent 再发出请求。
+
+- **验收**：列出的每种 MCP 事件带有名字、说明、订阅参数的结构与内容的结构；订阅成立之后发生一个符合订阅参数的事件，agent 没有发出别的请求就收到它，内容符合声明的结构；订阅一种不存在的 MCP 事件，或订阅参数不合结构时，订阅不成立，答复说明原因。
+- **状态**：已实现
+- **端到端测试**：`starters/demo/server/e2e_mcp_events_test.go` `TestE2EInboxEventsReachAnOpenSubscription`；不存在的 MCP 事件与不合结构的订阅参数由 `pkg/mcp` 的包内用例覆盖
+
+### REQ-programmatic-access-016
+
+agent 带着上次收到的[事件位置](../../glossary.md)重新订阅时，系统必须按发生的先后补送中断期间的事件；订阅因连接断开而中断与因系统重启而中断，补送相同。
+
+- **验收**：agent 断开订阅，其间发生几个事件，agent 带着断开前最后收到的事件位置重新订阅，依次收到这几个事件，每个一次，断开前已经收到的不再出现；系统停止期间写入的事件，在系统恢复、agent 重新订阅之后同样依次收到；同一个事件两次送出时标识相同。
+- **状态**：已实现
+- **端到端测试**：`starters/demo/server/e2e_mcp_events_test.go` `TestE2EInboxEventsResumeAfterADisconnect`、`TestE2EInboxEventsResumeAfterARestart`
+
+### REQ-programmatic-access-017
+
+agent 给出的事件位置已经过期或无法识别时，系统必须仍然接受订阅，从仍保留的最早一个事件开始送，并告知 agent 可能有遗漏；agent 给出补送的时间下限时，早于它的事件不送。
+
+- **验收**：带着无法识别的事件位置订阅，订阅成立，agent 得到可能有遗漏的标记，随后收到仍保留的事件；同时给出时间下限时，只收到不早于它的事件；带着有效的事件位置、但时间下限使其后的事件没有送出时，agent 同样得到可能有遗漏的标记。
+- **状态**：已实现
+- **端到端测试**：`starters/demo/server/e2e_mcp_events_test.go` `TestE2EInboxEventsResumeAfterADisconnect`（无法识别的事件位置）；时间下限由 `pkg/notification/inbox` 的包内用例覆盖
+
+### REQ-programmatic-access-018
+
+系统必须只让有权读取同一份数据的调用方订阅：订阅时以调用方的凭据执行读取这份数据的接口操作，认证、组织、准入、授权与审计都适用，操作不成功时订阅不成立。数据属于组织时，组织取自这次访问限定的组织，agent 不能另行点名。
+
+- **验收**：以限定在组织 A 的访问订阅属于组织的数据，只收到组织 A 的事件；访问没有限定组织、限定的组织已删除，或用户已经失去组织 A 的成员关系时，订阅不成立，答复的原因是没有权限。
+- **状态**：已实现
+- **端到端测试**：`starters/demo/server/e2e_mcp_events_test.go` `TestE2EInboxEventsNeedAccessToTheInbox`、`TestE2EInboxEventsStayWithTheirRecipient`
+
+### REQ-programmatic-access-019
+
+订阅成立之后，系统必须每 5 分钟核对一次调用方是否仍有权读取这份数据，失去访问时结束订阅，并告知原因是没有权限；核对一时得不到结果时不得结束订阅。打开订阅所用的访问令牌在核对时已经到期或被吊销的，必须正常结束订阅，不得表示为订阅被终止，使 agent 可以换用新的访问令牌重新订阅。
+
+- **验收**：订阅期间用户失去组织的成员关系，订阅在下一次核对时结束，答复的原因是没有权限，此后不再送出事件，重新订阅不成立；核对时读取操作答复服务不可用，订阅继续；打开订阅所用的访问令牌到期之后，订阅在下一次核对时正常结束，没有给出终止的原因，agent 以新的访问令牌带着上次收到的事件位置重新订阅成立；以被吊销的访问令牌重新订阅不成立。
+- **状态**：已实现
+- **端到端测试**：`starters/demo/server/e2e_mcp_events_test.go` `TestE2EInboxEventsNeedAccessToTheInbox`（失去成员关系后重新订阅不成立）；打开的订阅因失去访问而结束由 `pkg/mcp` 的用例经 HTTP 覆盖，访问令牌到期与核对得不到结果由 `pkg/mcp` 的包内用例覆盖
+
+### REQ-programmatic-access-020
+
+系统必须只对使用 2026-07-28 及更晚 MCP 协议的 agent 提供 MCP 事件；对使用更早协议的 agent，不得声明支持 events 扩展。
+
+- **验收**：以 2026-07-28 的协议连接，系统声明支持 events 扩展，列出与订阅都可用；以更早的协议连接，声明里没有 events 扩展，列出与订阅的请求按不认识的方法拒绝。
+- **状态**：已实现
+- **端到端测试**：`starters/demo/server/e2e_mcp_events_test.go` `TestE2EInboxEventsReachAnOpenSubscription`（两种协议下的声明）；更早协议的列出与订阅请求由 `pkg/mcp` 的包内用例覆盖
+
+### REQ-programmatic-access-021
+
+系统停机时必须在排空时限内结束打开的订阅，且不得表示为订阅被终止，使 agent 在系统恢复后可以带着上次的事件位置重新订阅。
+
+- **验收**：订阅打开期间系统开始停机，订阅在排空时限内正常结束，没有给出终止的原因，系统随后退出；系统恢复后，带着上次收到的事件位置重新订阅成立。
+- **状态**：已实现
+- **端到端测试**：`starters/demo/server/e2e_mcp_events_test.go` `TestE2EInboxEventsResumeAfterARestart`
+
+### REQ-programmatic-access-022
+
+系统必须把新到的站内信作为一种 MCP 事件提供：内容是这条站内信的标识、类型、分组、标题、正文、消息携带的参数、链接与写入时间；范围是调用方账户在限定组织里的收件箱，agent 可以只订阅其中一个分组；已过期的站内信不送。
+
+- **验收**：订阅期间为用户写入一条站内信，agent 收到一次，内容与经收件箱列出的同一条相同，只是不含已读时刻；同一组织里别的账户的站内信、同一账户在别的组织里的站内信都不出现；只订阅一个分组时，别的分组的站内信不出现；中断期间已经过期的站内信不补送。
+- **状态**：已实现
+- **端到端测试**：`starters/demo/server/e2e_mcp_events_test.go` `TestE2EInboxEventsReachAnOpenSubscription`、`TestE2EInboxEventsStayWithTheirRecipient`；过期的站内信由 `pkg/notification/inbox` 的包内用例覆盖

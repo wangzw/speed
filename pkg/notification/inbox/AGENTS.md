@@ -18,7 +18,9 @@ A message row is written by the delivery pipeline through `notification.Inbox.Wr
 — the one downstream writer of this module. The HTTP surface reads rows out and
 marks them read; it never writes a message row. The title and body of a row are
 rendered before they arrive: rendering, channel choice and outbound delivery
-belong to the delivery module, and this module neither delivers nor pushes.
+belong to the delivery module. This module holds no client connection: it offers
+new messages as the MCP event `notification.inbox.message_created`, and `pkg/mcp`
+serves the subscriptions.
 
 It is deliberately narrow:
 
@@ -80,21 +82,42 @@ It is deliberately narrow:
   none calls `Write`.
 - **The table name is one constant in three places.** `tableName`, the two
   migration files and the read-back statements all have to agree.
+- **An MCP event is read from the table, never from the bus event.** The source
+  reads rows after a position, so a message written while nobody was subscribed,
+  or while the process was down, is still given. `notification.inbox.created`
+  only says when to read; losing it delays a message and loses none.
+- **The position is `created_at` and `id`, and only rows written at least 2
+  seconds ago are given.** Two replicas can commit out of the order of their
+  write times, and a row that commits behind the position is never read. The
+  delay lets the earlier row commit first. A commit or a clock difference longer
+  than the delay can still lose a row for subscribers; it stays in the inbox.
+- **A position outlives a release.** Clients keep it, so a change of its format
+  still has to read the positions an earlier release gave.
+- **A position later than now is unknown.** It would hide the messages still to
+  come. Reading starts over and the page is truncated.
+- **The time bounds of that read stay plain ranges on `created_at`.** An `OR`
+  across `created_at` and `id` in place of the lower bound makes the index scan
+  the recipient's whole inbox; a test reads the query plan on each engine.
 
 ## Dependencies
 
 The database and the tenant roster are hard requirements — the table lives in the
 delivered database, and the roster is what installs the statement filter. The
-event bus, the logging capability and the HTTP entry point are optional and are
-declared as such: without a bus no created event is published, without logging the
-records reach the process default logger, and without an entry point the routes
-are not mounted. The whole capability is delivered exclusively, so a second
+event bus, the logging capability, the HTTP entry point and the MCP event registry
+are optional and are declared as such: without a bus no created event is published
+and a subscription finds new messages at its heartbeats, without logging the
+records reach the process default logger, without an entry point the routes are not
+mounted, and without a registry no MCP event source is registered. The whole capability is delivered exclusively, so a second
 provider fails the startup.
 
 It imports the authentication interface package for one thing: the package-level
 `authn.FromContext`, which reads the caller's identity off the request context.
 That is a context access, not a construction-time dependency, so the module
 declares no requirement on the authentication capability.
+
+It imports `pkg/mcp/events`, which is the standard library alone, and never
+`pkg/mcp`: the MCP Go SDK would enter the closure of every binary that assembles
+the inbox. A test holds the closure to that.
 
 ## Configuration
 
@@ -137,6 +160,23 @@ committed row. Its payload is the closed set `Created`:
 `{message_id, tenant_id, recipient_user_id, type_key}`. The module name, the
 configuration key, the route paths, the event type name and its payload fields,
 and the problem `type` prefix are all host-visible surfaces.
+
+## The MCP event
+
+`notification.inbox.message_created` is declared as an `events.Type` in
+`Resources` and offered on the MCP server `agent`, like the module's tools. Its
+guard is `notification.inbox.listMessages`: who may list the inbox may subscribe
+to it. The one argument is `group`, with the meaning it has for the guard. The
+payload is the message as the listing shows it, without `read_at`; the event's
+identifier is the message's. A subscription covers the caller's account in the
+tenant its token is bound to. A read message is given like any other, an expired
+one is not. The name, the argument and the payload fields are host-visible
+surfaces: a field may be added, and an incompatible change takes a new event name.
+
+Register a source only in `Init`. Each replica keeps its open subscriptions by
+tenant and recipient and wakes them 2 seconds after a bus event, and again when a
+row a read found too young becomes old enough. The in-process bus does not reach
+other replicas; a subscription there finds the message at its next heartbeat.
 
 ## Running it
 

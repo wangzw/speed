@@ -217,11 +217,7 @@ func rowsOf(t *testing.T, s *inboxStore) map[string]storedRow {
 	return out
 }
 
-// plant writes one row directly, the way another writer or a later build would,
-// so a case can steer expires_at, read_at and created_at. It writes through a
-// raw statement, which the tenant filter leaves alone.
-func plant(t *testing.T, s *inboxStore, tenantID string, r message) {
-	t.Helper()
+func insertPlanted(s *inboxStore, tenantID string, r message) error {
 	if r.Params == "" {
 		r.Params = "null"
 	}
@@ -236,12 +232,19 @@ func plant(t *testing.T, s *inboxStore, tenantID string, r message) {
 	if r.UpdatedAt == 0 {
 		r.UpdatedAt = r.CreatedAt
 	}
-	err := s.handle.Exec(
+	return s.handle.Exec(
 		`INSERT INTO `+tableName+` (tenant_id, id, recipient_user_id, type_key, "group", title, body, params, link, `+
 			`dedupe_key, expires_at, read_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		tenantID, r.ID, r.RecipientUserID, r.TypeKey, r.Group, r.Title, r.Body, r.Params, r.Link,
 		r.DedupeKey, r.ExpiresAt, r.ReadAt, r.CreatedAt, r.UpdatedAt).Error
-	if err != nil {
+}
+
+// plant writes one row directly, the way another writer or a later build would,
+// so a case can steer expires_at, read_at and created_at. It writes through a
+// raw statement, which the tenant filter leaves alone.
+func plant(t *testing.T, s *inboxStore, tenantID string, r message) {
+	t.Helper()
+	if err := insertPlanted(s, tenantID, r); err != nil {
 		t.Fatalf("planting the row %q: %v", r.ID, err)
 	}
 }

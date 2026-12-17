@@ -27,6 +27,10 @@ const (
 	e2eMCPMemberIdentifier = "participant"
 	e2eMCPMemberPassword   = "participant-dev-secret"
 	e2eMCPTenant           = "acme"
+
+	e2eMCPNoticeUser     = "push-notice"
+	e2eMCPNoticeEmail    = "push-notice@example.test"
+	e2eMCPNoticePassword = "push-notice-dev-secret"
 )
 
 const e2eMCPTenantLost = "no-such-organization"
@@ -106,6 +110,41 @@ func withMCPTestAccounts(t *testing.T, body string) string {
 	}
 	body = strings.Replace(body, members,
 		members+"    - tenant: acme\n      account: "+e2eMCPMemberIdentifier+"\n", 1)
+	return body
+}
+
+// withMCPNoticeAccount adds an acme member with a proved email address. The demo
+// notification fixture skips a member with neither a proved phone nor an email,
+// so this is the narrowest account that makes the fixture address a recipient.
+func withMCPNoticeAccount(t *testing.T, body string) string {
+	t.Helper()
+	const memberName = "      display-name: Demo Member\n"
+	if got := strings.Count(body, memberName); got != 1 {
+		t.Fatalf("the e2e template holds %d Demo Member display names, want one", got)
+	}
+	account := memberName +
+		"    - identifier: " + e2eMCPNoticeEmail + "\n" +
+		"      username: " + e2eMCPNoticeUser + "\n" +
+		"      password: " + e2eMCPNoticePassword + "\n" +
+		"      display-name: Demo Push Notice\n"
+	body = strings.Replace(body, memberName, account, 1)
+
+	const members = "  members:\n    - tenant: acme\n      account: member\n"
+	if got := strings.Count(body, members); got != 1 {
+		t.Fatalf("the e2e template holds %d acme member lists, want one", got)
+	}
+	body = strings.Replace(body, members,
+		members+
+			"    - tenant: acme\n      account: "+e2eMCPNoticeEmail+"\n"+
+			"    - tenant: globex\n      account: "+e2eMCPNoticeEmail+"\n", 1)
+
+	const admins = "      admins:\n        - member\n"
+	if got := strings.Count(body, admins); got != 1 {
+		t.Fatalf("the e2e template holds %d acme administrator lists, want one", got)
+	}
+	body = strings.Replace(body, admins,
+		admins+"        - "+e2eMCPNoticeEmail+"\n"+
+			"    - name: globex\n      admins:\n        - operator@demo.test\n", 1)
 	return body
 }
 

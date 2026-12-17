@@ -326,6 +326,16 @@ off, and the end-to-end configuration turns it on beside the server `agent` on
 `/mcp/agent`. Its fragment stays in the merged document when the module stands
 down, as a management surface's does.
 
+The server `agent` also offers the MCP event `notification.inbox.message_created`,
+which `pkg/notification/inbox` declares; the host adds nothing for it. An agent
+subscribes with `events/stream` and receives the caller's new in-app messages in
+the organization its token is bound to. `server/e2e_mcp_events_test.go` drives it
+over plain HTTP, without an MCP client library. Its arrival case waits for a
+window of the notification fixture. The cases that write messages turn the
+fixture off and write rows with past write times into the case's own database, so
+they wait neither for a window nor for the 2 seconds a message has to be old. The
+case on access leaves the fixture on and writes no row.
+
 #### The end-to-end assembly's impersonation fixture
 
 The impersonation journey needs a state a hand walkthrough can only reach by
