@@ -262,6 +262,19 @@ func taskHandler(c *gin.Context) {
 	c.JSON(nethttp.StatusOK, body)
 }
 
+// chainSetup changes what the chain assembly takes beyond the walk-through's
+// fixed modules: further modules, another mcp module, extra mcp configuration,
+// and stand-ins a case holds on to.
+type chainSetup struct {
+	maxResultBytes int64
+	modules        []core.Module
+	mcpModule      *core.Module
+	mcp            map[string]any
+	verifier       authn.Verifier
+	enforcer       *authztest.Enforcer
+	catalog        *authztest.Catalog
+}
+
 // assembly drives the walk-through's assembly: the real http module, the authn
 // gate, tenant resolution with the header extraction, admission, the audit
 // journal on SQLite and the authorization guard.
@@ -269,7 +282,7 @@ func assembly(t *testing.T, use func(t *testing.T, ctx context.Context, reg *cor
 	apiAddress, mcpAddress string, logs *syncBuffer),
 ) {
 	t.Helper()
-	assemblyWithResultCap(t, 0, use)
+	assemblyWithSetup(t, chainSetup{}, use)
 }
 
 // assemblyWithResultCap builds the same assembly with mcp.max-result-bytes set
@@ -279,15 +292,31 @@ func assemblyWithResultCap(t *testing.T, maxResultBytes int64,
 		apiAddress, mcpAddress string, logs *syncBuffer),
 ) {
 	t.Helper()
+	assemblyWithSetup(t, chainSetup{maxResultBytes: maxResultBytes}, use)
+}
+
+func assemblyWithSetup(t *testing.T, setup chainSetup,
+	use func(t *testing.T, ctx context.Context, reg *core.Registry,
+		apiAddress, mcpAddress string, logs *syncBuffer),
+) {
+	t.Helper()
 	gin.SetMode(gin.ReleaseMode)
 
 	dsn := filepath.Join(t.TempDir(), "audit.db")
-	mcpSection := fmt.Sprintf(
-		`{"servers": {"agent": {"endpoint": "mcp", "path": %q}}}`, agentURL)
-	if maxResultBytes > 0 {
-		mcpSection = fmt.Sprintf(
-			`{"max-result-bytes": %d, "servers": {"agent": {"endpoint": "mcp", "path": %q}}}`,
-			maxResultBytes, agentURL)
+	mcpConfig := map[string]any{
+		"servers": map[string]any{
+			"agent": map[string]any{"endpoint": "mcp", "path": agentURL},
+		},
+	}
+	if setup.maxResultBytes > 0 {
+		mcpConfig["max-result-bytes"] = setup.maxResultBytes
+	}
+	for key, value := range setup.mcp {
+		mcpConfig[key] = value
+	}
+	mcpSection, err := json.Marshal(mcpConfig)
+	if err != nil {
+		t.Fatalf("encoding the mcp configuration section: %v", err)
 	}
 	body := fmt.Sprintf(`{
 		"db": {"sqlite": {"dsn": %q}},
@@ -316,16 +345,29 @@ func assemblyWithResultCap(t *testing.T, maxResultBytes int64,
 	database := sqlite.Module()
 	enforcement := guard.Module()
 	commands := mcp.Module()
+	if setup.mcpModule != nil {
+		commands = *setup.mcpModule
+	}
 	testModule := exportedModule()
 
 	logs := &syncBuffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, nil))
-	enforcer := authztest.NewEnforcer()
-	// The read permission is allowed; the write permission is refused, so the
-	// secret operation is denied on both paths.
-	enforcer.Answer(func(q authz.Query) bool { return q.Action == "read" })
-	catalog := authztest.NewCatalog(authz.PermissionTenantProfileRead,
-		authz.PermissionTenantProfileWrite)
+	enforcer := setup.enforcer
+	if enforcer == nil {
+		enforcer = authztest.NewEnforcer()
+		// The read permission is allowed; the write permission is refused, so the
+		// secret operation is denied on both paths.
+		enforcer.Answer(func(q authz.Query) bool { return q.Action == "read" })
+	}
+	catalog := setup.catalog
+	if catalog == nil {
+		catalog = authztest.NewCatalog(authz.PermissionTenantProfileRead,
+			authz.PermissionTenantProfileWrite)
+	}
+	verifier := setup.verifier
+	if verifier == nil {
+		verifier = credentials{}
+	}
 
 	reader := authntest.ConfigReaderAll(t, body, database, journalModule, entry, gateway,
 		resolver, admissionLayer, enforcement, commands)
@@ -344,10 +386,14 @@ func assemblyWithResultCap(t *testing.T, maxResultBytes int64,
 	participants := []string{
 		config.ModuleName, sqlite.ModuleName, journal.ModuleName, speedhttp.ModuleName,
 		gate.ModuleName, resolve.ModuleName, admission.ModuleName, guard.ModuleName,
-		mcp.ModuleName, "test.tasks",
+		commands.Name, "test.tasks",
+	}
+	for _, module := range setup.modules {
+		reg.Register(module)
+		participants = append(participants, module.Name)
 	}
 	participants = append(participants,
-		provide(reg, "stand-in.credentials", (*authn.Verifier)(nil), credentials{}),
+		provide(reg, "stand-in.credentials", (*authn.Verifier)(nil), verifier),
 		provide(reg, "stand-in.roster", (*tenant.Catalog)(nil), rosterStub{}),
 		provide(reg, "stand-in.memberships", (*authn.Memberships)(nil), memberships{}),
 		provide(reg, "stand-in.enforcer", (*authz.Enforcer)(nil), enforcer),
@@ -357,7 +403,7 @@ func assemblyWithResultCap(t *testing.T, maxResultBytes int64,
 	)
 	reg.Supply(reader, config.ModuleName)
 
-	err := reg.Drive(t.Context(), core.Drive{
+	err = reg.Drive(t.Context(), core.Drive{
 		Depth:        core.StageServe,
 		Participants: participants,
 		Action: func(ctx context.Context, reg *core.Registry) error {

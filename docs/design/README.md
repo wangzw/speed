@@ -31,7 +31,7 @@ speed 是一个配置驱动的模块化应用程序框架，以 Go 库的形式�
 | [objectstore](modules/design-objectstore.md) | 对象存储：对象的声明与生命周期、上传窗口与过期清扫，字节经可插拔接口存取；本地目录与 S3（[REF-amazon-s3](../references.md)）各为一个后端 |
 | [feature](modules/design-feature.md) | 特性：模块以资源声明的特性、条件特性在运行期的报告、按启用集算出并只对已认证者发布的特性文档 |
 | [ops](modules/design-ops.md) | 运维模块：探针路由与合并后的 API 规格，读取各模块声明的 OpenAPI（[REF-openapi](../references.md)）片段 |
-| [mcp](modules/design-mcp.md) | MCP 服务器：从导出的 operation 的契约片段生成工具，工具调用在进程内经目标端点的链重放；SSE 成功应答导出的推送工具，其事件经工具调用流上的进度通知送达 |
+| [mcp](modules/design-mcp.md) | MCP 服务器：从导出的 operation 的契约片段生成工具，工具调用在进程内经目标端点的链重放；SSE 成功应答导出的推送工具，其事件经工具调用流上的进度通知送达；模块声明的 MCP 事件经 events 扩展供 agent 订阅 |
 | [web](modules/web/README.md) | 前端：包的分层与判据、契约边界、装配与内容分离、装配入口与对外接口；设计令牌、i18n、组件族、传输运行时、生成的契约接口、路由、会话与各能力 UI 包为其子模块 |
 | [webui](modules/design-webui.md) | 前端产物交付：静态应答、客户端路由回退、缓存口径 |
 | [starters](modules/design-starters.md) | 脚手架 starters/demo：可运行的示范骨架，命令树、部署栈、前端应用与打包约定 |

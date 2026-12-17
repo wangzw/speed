@@ -6,6 +6,7 @@ import (
 	pathpkg "path"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/vislake/speed/pkg/config"
 )
@@ -23,24 +24,30 @@ const (
 	// defaultMaxResultBytes is the cap on one replay's response body when the
 	// configuration does not set one.
 	defaultMaxResultBytes = int64(1 << 20)
-	// defaultMaxEventBytes is the cap on one SSE event in a push tool call when
-	// the configuration does not set one.
+	// defaultMaxEventBytes is the cap on one SSE event of a push tool call and the
+	// payload of one event of a subscription when the configuration does not set
+	// one.
 	defaultMaxEventBytes = int64(1 << 20)
+	// defaultGuardEvery is the interval between guard runs while a subscription
+	// lasts.
+	defaultGuardEvery = 5 * time.Minute
 )
 
 type moduleConfig struct {
 	// MaxResultBytes is the largest response body a replayed tool call accepts.
 	// It is a pointer so an absent key takes the default instead of reading as 0.
 	MaxResultBytes *int64 `config:"max-result-bytes"`
-	// MaxEventBytes is the largest SSE event a push tool call forwards. It is a
-	// pointer so an absent key takes the default instead of reading as 0.
+	// MaxEventBytes is the cap on one SSE event of a push tool call and the
+	// payload of one event of a subscription. It is a pointer so an absent key
+	// takes the default instead of reading as 0.
 	MaxEventBytes *int64 `config:"max-event-bytes"`
 
 	Servers map[string]serverConfig `config:"servers"`
 }
 
-// limits are the two caps one replay observes: the buffered response body and
-// one SSE event of a push tool call.
+// limits are the two caps the module observes: the buffered response body of a
+// replay, and the cap on one SSE event of a push tool call and the payload of
+// one event of a subscription.
 type limits struct {
 	resultBytes int64
 	eventBytes  int64
@@ -60,13 +67,17 @@ type serverConfig struct {
 }
 
 // server is one configured MCP server: its name, the endpoint and path its
-// route is mounted on, the instructions merged for it, and the tools it offers.
+// route is mounted on, the instructions merged for it, the tools and events it
+// offers, and the limits a subscription observes.
 type server struct {
-	name         string
-	endpoint     string
-	path         string
-	instructions string
-	tools        []*tool
+	name          string
+	endpoint      string
+	path          string
+	instructions  string
+	tools         []*tool
+	events        []*eventType // in name order
+	maxEventBytes int64
+	guardEvery    time.Duration // 5 minutes; no configuration sets it, only a test shortens it
 }
 
 // configDefaults is the prototype this module declares. The server set is empty
@@ -86,8 +97,9 @@ func schema() config.Schema {
 			},
 			maxEventBytesItem: {
 				Origins: config.OriginPrimary,
-				Description: "the largest SSE event a push tool call forwards, in bytes; " +
-					"leaving it out takes one mebibyte",
+				Description: "the largest SSE event a push tool call forwards, and the " +
+					"largest payload of one event of a subscription, in bytes; leaving " +
+					"it out takes one mebibyte",
 			},
 			serversItem: {
 				Origins: config.OriginPrimary,
@@ -119,8 +131,8 @@ func (c moduleConfig) resolve() (map[string]*server, limits, error) {
 	if c.MaxEventBytes != nil {
 		if *c.MaxEventBytes <= 0 {
 			return nil, limits{}, fmt.Errorf("%w: %s.%s is %d; it has to be positive, because it "+
-				"bounds one SSE event a push tool call forwards, and leaving the key out takes "+
-				"the default of %d bytes",
+				"bounds one SSE event of a push tool call and the payload of one event of a "+
+				"subscription, and leaving the key out takes the default of %d bytes",
 				ErrInvalidConfig, configPath, maxEventBytesItem, *c.MaxEventBytes,
 				defaultMaxEventBytes)
 		}
@@ -132,6 +144,8 @@ func (c moduleConfig) resolve() (map[string]*server, limits, error) {
 		if err != nil {
 			return nil, limits{}, err
 		}
+		resolved.maxEventBytes = resolvedLimits.eventBytes
+		resolved.guardEvery = defaultGuardEvery
 		servers[name] = resolved
 	}
 	return servers, resolvedLimits, nil

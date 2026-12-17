@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"mime"
 	nethttp "net/http"
 	"strings"
 	"unicode/utf8"
@@ -22,15 +21,6 @@ const pushProtocolVersion = "2026-07-28"
 // sseMetaKey carries the SSE event name and identifier in a progress
 // notification's _meta.
 const sseMetaKey = "io.speed/sse"
-
-// baseMediaType returns the lower-case base type of a media type, so parameters
-// and case do not take part in a comparison.
-func baseMediaType(value string) string {
-	if parsed, _, err := mime.ParseMediaType(value); err == nil {
-		return strings.ToLower(parsed)
-	}
-	return strings.ToLower(strings.TrimSpace(value))
-}
 
 // pushCallRefusal reports why a push tool call may not start, or "" when it
 // may. A token is valid when it is a string or a JSON number.

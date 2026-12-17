@@ -1,11 +1,13 @@
 # pkg/mcp
 
 The MCP module: it mounts a named MCP server on an endpoint at a path and
-answers the MCP protocol over it. It delivers no capability. It registers the
-module named `mcp`.
+answers the MCP protocol over it. It delivers `events.Registry`, exclusively, so
+a requirement on it pulls this module into no command. It registers the module
+named `mcp`.
 
 A host names it in a command; a module imports it only to declare
-`Instructions`. The pure subpackage `pkg/mcp/manifest` builds tool manifests and
+`Instructions`. A module that offers events imports `pkg/mcp/events`, which
+carries no SDK. The pure subpackage `pkg/mcp/manifest` builds tool manifests and
 is shared with offline generation, so the official Go SDK and its dependencies
 enter the closure of a binary that assembles this module or imports
 `pkg/mcp/manifest`.
@@ -17,7 +19,7 @@ Input items under the `mcp` namespace, read from the primary config source only:
 | Item | Meaning | Default |
 |---|---|---|
 | `mcp.max-result-bytes` | the largest replay response body a tool call accepts, in bytes; positive | 1 MiB |
-| `mcp.max-event-bytes` | the largest SSE event a push tool call forwards, in bytes; positive | 1 MiB |
+| `mcp.max-event-bytes` | the largest SSE event a push tool call forwards, and the largest payload of one event of a subscription, in bytes; positive | 1 MiB |
 | `mcp.servers` | the servers, each a name mapped to an entry | empty |
 | `mcp.servers.<name>.endpoint` | the endpoint the server's route is mounted on; required | — |
 | `mcp.servers.<name>.path` | the route path, in the form gin keeps it; required, literal | — |
@@ -155,10 +157,44 @@ after the headers ends the stream silently and yields the empty success
 result. A client cancellation or endpoint drain ends the call without an error
 result.
 
+## Events
+
+A module offers events with an `events.Type` in its `Resources` and a source it
+registers in `Init`; `pkg/mcp/events/AGENTS.md` says how. This module serves them
+through the MCP events extension, pinned in `docs/references.md`
+(`REF-mcp-events`), to clients on protocol 2026-07-28 or later. An older client
+is told of no extension, and its methods are unknown to it.
+
+- **Judged at start-up.** Names, schemas and guards are judged in `Init`, and
+  every declared type must have its source by `Start`. A fault fails with
+  `ErrInvalidEventType`, naming the module and the type. A server name the
+  configuration does not define is logged at info and skipped. A type whose guard
+  is tenant-addressed is withheld where a tenant-addressed tool is.
+- **The guard decides, not this module.** `Type.Guard` is replayed through its
+  endpoint's whole chain with the subscriber's credentials, as a tool call is,
+  once before the subscription opens and every 5 minutes while it lasts. 403, 404
+  and 410 mean no access, 400 and 422 mean invalid arguments, and any other
+  failure but a 401 decides nothing: it refuses an opening and leaves an open
+  subscription alone. A 401 refuses an opening as no access; later it means the
+  stream's credentials have expired or were revoked, and the stream ends with its
+  final result and no `terminated`, so the client comes back with fresh ones.
+- **`events/stream` never reaches the SDK.** The SDK cannot send the extension's
+  notifications. The header, version and metadata checks the SDK makes for other
+  requests are made here for this one; a change to either side needs a look at
+  the other. `events/list` and the extension's declaration go through the SDK.
+- **The client holds the position.** This module stores no event and no
+  subscription. It hands out no position after events it has not yet sent.
+- **Nothing a source or a client does may hold a subscription's other parts.**
+  Source calls and guard runs have a goroutine and a time limit each, every
+  message has a write deadline of its own, and a drain ends a subscription within
+  5 seconds. The listener's `write-timeout` does not cut a subscription.
+- **Logs carry no arguments, cursor, payload or credential.**
+
 ## Sentinels
 
 `ErrInvalidConfig` is `errors.New("mcp: invalid configuration value")`,
 `ErrInvalidInstructions` is `errors.New("mcp: instructions are not usable")`,
+`ErrInvalidEventType` is `errors.New("mcp: an event type is not usable")`,
 `ErrUnsupportedOperation` is `errors.New("mcp: an exported operation cannot be
 a tool")` and `ErrToolConflict` is `errors.New("mcp: two tools on one server
 share a name")`. They are matched with `errors.Is`, and their texts name the
@@ -190,7 +226,9 @@ v1.9.1, required by `pkg/go.mod`. Tool construction and offering filtering
 live in `pkg/mcp/manifest`, which shares that dependency; `deps_test.go`
 checks that `pkg/mcp` and `pkg/mcp/manifest` stay inside the design import
 set and that no module below `pkg/mcp` reaches either package, so the SDK
-stays out of those closures.
+stays out of those closures. `github.com/google/jsonschema-go`, already in the
+SDK's closure, checks the schemas of event types and the arguments of a
+subscription.
 
 ## Running the tests
 

@@ -81,6 +81,7 @@ flowchart TD
 | 一个进程如何对外暴露一组确定的请求路径 | 入口模块按配置的监听、端点与认领前缀组装分派，中间件按阶段与阶段内约束排序 | [http](modules/http/design-http.md) |
 | 横切能力如何取得业务事实而不耦合每个业务模块 | 事件总线按类型订阅，审计经捕获通路把事实写入自有表 | [event](modules/event/design-event.md)、[audit](modules/audit/design-audit.md) |
 | agent 如何以与 HTTP 调用相同的准入调用接口操作 | operation 声明导出为工具，MCP 模块从契约片段生成工具，工具调用经进程内分派在目标端点的整条链上重放 | [mcp](modules/design-mcp.md)、[http](modules/http/design-http.md) |
+| agent 如何在工具调用之外得知新的事件，断线期间的事件如何补上 | 模块声明 MCP 事件并登记能按位置读取的来源，MCP 模块以一个已有读取接口的答复决定能否订阅，再从来源读出事件写在订阅的应答流上 | [mcp](modules/design-mcp.md) |
 
 ### 装配与驱动
 
@@ -140,7 +141,7 @@ graph TD
 
 运维模块 `ops`（[ops](modules/design-ops.md)）是 `pkg` 里的一个实现：它不 `Provides` 任何功能，靠生命周期回调与一份 `speedhttp.Spec` 资源登记为一个模块。它 import `pkg/core` 与 `pkg/http` 的接口包，以及可选的 `pkg/log`、`pkg/db`，方向与其余实现子包一致，不 import 任何更上层的能力目录。
 
-MCP 模块 `mcp`（[mcp](modules/design-mcp.md)）同样是 `pkg` 里的一个实现，不交付功能。它 import `pkg/core`、`pkg/config`、`pkg/http`、`pkg/authn` 根包，可选的 `pkg/log`、`pkg/tenant` 根包与 `pkg/authz` 根包；纯子包 `pkg/mcp/manifest` 只 import `pkg/core`、`pkg/http` 与官方 MCP SDK（[REF-mcp-go-sdk](../references.md)）。它不被任何模块 import，SDK 与它的依赖只进 import 本模块或 `pkg/mcp/manifest` 的包的依赖闭包：宿主、为取得 `Instructions` 类型而 import `pkg/mcp` 的模块，以及离线生成工具清单而 import `pkg/mcp/manifest` 的构建工具。
+MCP 模块 `mcp`（[mcp](modules/design-mcp.md)）同样是 `pkg` 里的一个实现，交付登记 MCP 事件来源的 `events.Registry`。它 import `pkg/core`、`pkg/config`、`pkg/http`、`pkg/authn` 根包，可选的 `pkg/log`、`pkg/tenant` 根包与 `pkg/authz` 根包；接口包 `pkg/mcp/events` 只 import 标准库，提供 MCP 事件的模块 import 它，不 import `pkg/mcp`；纯子包 `pkg/mcp/manifest` 只 import `pkg/core`、`pkg/http` 与官方 MCP SDK（[REF-mcp-go-sdk](../references.md)）。它不被任何模块 import，SDK 与它的依赖只进 import 本模块或 `pkg/mcp/manifest` 的包的依赖闭包：宿主、为取得 `Instructions` 类型而 import `pkg/mcp` 的模块，以及离线生成工具清单而 import `pkg/mcp/manifest` 的构建工具。
 
 图中编码了以下约束。
 
@@ -374,7 +375,7 @@ speed 不引入进程边界。宿主是单一进程，注册表与全部模块�
 
 认证交付身份系统：登录、会话、令牌、多因素、企业 SSO、冒充、账户存储，以及客户端程序经用户批准取得的授权码与工作负载的令牌交换；授权由 [authz](modules/design-authz.md) 承载，接口只有 `Decider` 一处（[ADR-authn-scope](../adr/adr-authn-scope.md)、[ADR-authn-decision-seam](../adr/adr-authn-decision-seam.md)、[ADR-authz-decision-seam](../adr/adr-authz-decision-seam.md)）。归属认证的判据是判定所需的输入：只需要凭据、账户、标识、会话、令牌、因素、IdP 配置与冒充记录这类认证事实的归认证，还需要资源、动作与策略的归授权。判定接口 `Decider` 缺席即全拒：认证自己的管理面与冒充的开始都不在它缺席时放行。网关与 `tenant.admission` 不写 403，认证强度不足答 401，非成员与冒充范围不符答 404，403 出现在认证自己的处理器里与 `authz.guard`（[authn](modules/authn/design-authn.md)、[authn-failure](modules/authn/design-authn-failure.md)、[authz](modules/design-authz.md)）。
 
-**MCP 工具调用不另设判定点**。一次工具调用在进程内重放成一次 HTTP 请求，带着 MCP 请求的凭据，经目标端点的网关、租户解析、准入、限流、审计与授权，与以同一凭据经 HTTP 调用同一操作走同一条链；MCP 模块自己不读权限，从身份只取[限定租户](../glossary.md)，用来填写重放的租户（[mcp](modules/design-mcp.md)、[ADR-mcp-tools-from-operations](../adr/adr-mcp-tools-from-operations.md)、[ADR-authn-bound-tenant](../adr/adr-authn-bound-tenant.md)）。限流按[接入端点](../glossary.md)分开计数，一次工具调用只计一次，记在 MCP 服务器所在端点名下，租户取令牌的限定租户（[ADR-ratelimit-dimension](../adr/adr-ratelimit-dimension.md)）；各端点的额度与窗口可以单设，也可以按租户调（[ADR-ratelimit-endpoint-limits](../adr/adr-ratelimit-endpoint-limits.md)）。
+**MCP 工具调用不另设判定点**。一次工具调用在进程内重放成一次 HTTP 请求，带着 MCP 请求的凭据，经目标端点的网关、租户解析、准入、限流、审计与授权，与以同一凭据经 HTTP 调用同一操作走同一条链；订阅 [MCP 事件](../glossary.md)同样不另设判定点：MCP 模块以订阅者的凭据重放一个已有的读取接口，按它的答复决定能否订阅、已有的订阅能否继续。MCP 模块自己不读权限，从身份取[限定租户](../glossary.md)，用来填写重放的租户（[mcp](modules/design-mcp.md)、[ADR-mcp-tools-from-operations](../adr/adr-mcp-tools-from-operations.md)、[ADR-authn-bound-tenant](../adr/adr-authn-bound-tenant.md)）。限流按[接入端点](../glossary.md)分开计数，一次工具调用只计一次，记在 MCP 服务器所在端点名下，租户取令牌的限定租户（[ADR-ratelimit-dimension](../adr/adr-ratelimit-dimension.md)）；各端点的额度与窗口可以单设，也可以按租户调（[ADR-ratelimit-endpoint-limits](../adr/adr-ratelimit-endpoint-limits.md)）。
 
 **身份由网关盖章**。校验后端只交出判决，不写请求上下文；网关在出口检查全部成立之后才把身份写进上下文，注入口不导出（[ADR-authn-verdict](../adr/adr-authn-verdict.md)）。身份的实际操作者 `Actor()` 是真正动手的账户，冒充时与生效账户 `Account()` 不同；授权的判定取生效账户 `Account()`，冒充期间替谁行事就按谁的权限判，发起者的权限不生效；限流、审计与设置的归责取责任键 `Key()`，即实际操作者（[ADR-authn-identity](../adr/adr-authn-identity.md)）。
 

@@ -7,10 +7,13 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"mime"
 	nethttp "net/http"
 	"runtime/debug"
+	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/vislake/speed/pkg/http"
@@ -29,18 +32,46 @@ func implementationVersion() string {
 	return info.Main.Version
 }
 
+// baseMediaType returns the lower-case base type of a media type, so parameters
+// and case do not take part in a comparison.
+func baseMediaType(value string) string {
+	if parsed, _, err := mime.ParseMediaType(value); err == nil {
+		return strings.ToLower(parsed)
+	}
+	return strings.ToLower(strings.TrimSpace(value))
+}
+
 // mount returns the gin handler for this server's route: a batch body is
-// refused with a problem document, and every other request goes to the SDK. A
-// push tool call is answered with an SSE stream; every other request keeps the
-// JSON answer.
+// refused with a problem document, an event stream request is answered here,
+// and every other request goes to the SDK. A push tool call is answered with an
+// SSE stream; every other request keeps the JSON answer.
 func (s *server) mount() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		body, ok := s.readBody(c)
 		if !ok {
 			return
 		}
-		s.serve(c.Writer, c.Request, s.pushCall(body))
+		message := eventStreamRequest(body)
+		modern := isModern(c.Request, message)
+		if message != nil && message.Method == eventsStreamMethod && message.IsCall() &&
+			modern && len(s.events) > 0 {
+			s.serveEventsStream(c.Writer, c.Request, message)
+			return
+		}
+		s.serve(c.Writer, c.Request, s.pushCall(body), modern)
 	}
+}
+
+func eventStreamRequest(body []byte) *jsonrpc.Request {
+	if len(body) == 0 {
+		return nil
+	}
+	decoded, err := jsonrpc.DecodeMessage(body)
+	if err != nil {
+		return nil
+	}
+	message, _ := decoded.(*jsonrpc.Request)
+	return message
 }
 
 // readBody reads the request body, refuses a batch with a problem document, and
@@ -117,17 +148,28 @@ func firstNonBlank(body []byte) byte {
 
 // serve builds an SDK server for one MCP request and serves it. The answer is a
 // JSON body unless push reports a push tool call, whose answer is an SSE stream
-// carrying the call's progress notifications.
-func (s *server) serve(w nethttp.ResponseWriter, r *nethttp.Request, push bool) {
+// carrying the call's progress notifications. A modern request to a server that
+// offers event types is told of the events extension and can list them.
+func (s *server) serve(w nethttp.ResponseWriter, r *nethttp.Request, push bool, modern bool) {
 	logger := slog.New(debugBelowWarn{log.FromContext(r.Context()).Handler()})
+	capabilities := &mcpsdk.ServerCapabilities{Tools: &mcpsdk.ToolCapabilities{}}
+	offerEvents := modern && len(s.events) > 0
+	if offerEvents {
+		capabilities.AddExtension(eventsExtensionID, map[string]any{})
+	}
 	sdkServer := mcpsdk.NewServer(
 		&mcpsdk.Implementation{Name: s.name, Version: implementationVersion()},
 		&mcpsdk.ServerOptions{
 			Instructions: s.instructions,
-			Capabilities: &mcpsdk.ServerCapabilities{Tools: &mcpsdk.ToolCapabilities{}},
+			Capabilities: capabilities,
 			Logger:       logger,
 		},
 	)
+	if offerEvents {
+		if err := mcpsdk.AddReceivingCustomMethod(sdkServer, eventsListMethod, s.listEvents); err != nil {
+			logger.Error("mcp: registering events/list failed", "error", err)
+		}
+	}
 	for _, t := range s.tools {
 		sdkServer.AddTool(t.def, t.handlerFor(r))
 	}

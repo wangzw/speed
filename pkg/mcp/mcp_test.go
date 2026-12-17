@@ -18,6 +18,7 @@ import (
 	"github.com/vislake/speed/pkg/core"
 	speedhttp "github.com/vislake/speed/pkg/http"
 	speedlog "github.com/vislake/speed/pkg/log"
+	"github.com/vislake/speed/pkg/mcp/events"
 	"github.com/vislake/speed/pkg/tenant"
 )
 
@@ -206,6 +207,25 @@ func TestModuleDeclaresItsNameAndDependencies(t *testing.T) {
 	for typ := range wantOptional {
 		if !seen[typ] {
 			t.Errorf("the module does not list the optional %v", typ)
+		}
+	}
+	wantProvides := map[reflect.Type]bool{
+		reflect.TypeFor[*events.Registry](): true,
+	}
+	seenProvides := map[reflect.Type]bool{}
+	for _, prov := range m.Provides {
+		typ := reflect.TypeOf(prov.Token)
+		seenProvides[typ] = true
+		if !wantProvides[typ] {
+			t.Errorf("the module provides %v, which the design does not list", typ)
+		}
+		if !prov.Exclusive {
+			t.Errorf("the module provides %v without Exclusive, and the capability is exclusive", typ)
+		}
+	}
+	for typ := range wantProvides {
+		if !seenProvides[typ] {
+			t.Errorf("the module does not provide %v", typ)
 		}
 	}
 
@@ -401,6 +421,12 @@ func TestStartWritesTheServerDiagnostics(t *testing.T) {
 				if record["server"] != "agent" || record["endpoint"] != "mcp" ||
 					record["path"] != "/mcp/agent" {
 					t.Errorf("the info line is %v", record)
+				}
+				offered, ok := record["events"].([]any)
+				if !ok {
+					t.Errorf("the info line carries no events list: %v", record)
+				} else if len(offered) != 0 {
+					t.Errorf("the info line lists events %v, want none", offered)
 				}
 			case "mcp: a server is mounted without tools":
 				warn = true

@@ -8,10 +8,13 @@ import (
 )
 
 const (
-	modulePrefix = "github.com/vislake/speed/pkg"
-	mcpPath      = modulePrefix + "/mcp"
-	manifestPath = mcpPath + "/manifest"
-	sdkPath      = "github.com/modelcontextprotocol/go-sdk/mcp"
+	modulePrefix   = "github.com/vislake/speed/pkg"
+	mcpPath        = modulePrefix + "/mcp"
+	eventsPath     = mcpPath + "/events"
+	manifestPath   = mcpPath + "/manifest"
+	sdkPath        = "github.com/modelcontextprotocol/go-sdk/mcp"
+	sdkJSONRPCPath = "github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	jsonschemaPath = "github.com/google/jsonschema-go/jsonschema"
 )
 
 // designDependencies is the import set design-mcp.md "依赖" names: the packages
@@ -24,15 +27,19 @@ var designDependencies = map[string]bool{
 	modulePrefix + "/tenant":       true,
 	modulePrefix + "/authz":        true,
 	modulePrefix + "/log":          true,
+	modulePrefix + "/mcp/events":   true,
 	modulePrefix + "/mcp/manifest": true,
 	sdkPath:                        true,
 }
 
 // designThirdParty is the third-party import set design-mcp.md "依赖" names for
-// pkg/mcp: gin for the handlers, and the official Go SDK.
+// pkg/mcp: gin for the handlers, the official Go SDK and its jsonrpc package,
+// and the JSON Schema library.
 var designThirdParty = map[string]bool{
 	"github.com/gin-gonic/gin": true,
+	jsonschemaPath:             true,
 	sdkPath:                    true,
+	sdkJSONRPCPath:             true,
 }
 
 // manifestDependencies is the direct import set pkg/mcp/manifest is allowed.
@@ -62,7 +69,10 @@ var modulesThatMustNotImportMCP = []string{
 // TestMCPImportsOnlyItsDesignSet pins the direct imports to design-mcp.md "依赖".
 func TestMCPImportsOnlyItsDesignSet(t *testing.T) {
 	checkDesignImports(t, ".", "pkg/mcp", designDependencies, designThirdParty,
-		[]string{modulePrefix + "/core", modulePrefix + "/config", modulePrefix + "/http", manifestPath})
+		[]string{
+			modulePrefix + "/core", modulePrefix + "/config", modulePrefix + "/http",
+			eventsPath, manifestPath,
+		})
 }
 
 // TestManifestImportsOnlyItsDesignSet pins the manifest's direct imports to the

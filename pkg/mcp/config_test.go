@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vislake/speed/pkg/config"
 	jsonformat "github.com/vislake/speed/pkg/config/format/json"
@@ -112,6 +113,51 @@ func TestTheDefaultResultCapIsOneMiB(t *testing.T) {
 	}
 }
 
+// TestServersResolveTheGuardIntervalAndEventCap checks that each resolved server takes five minutes between guard runs and the configured or default event cap.
+func TestServersResolveTheGuardIntervalAndEventCap(t *testing.T) {
+	t.Run("configured cap", func(t *testing.T) {
+		servers, got, err := resolveDocument(t,
+			`{"mcp":{"max-event-bytes":2048,"servers":{"agent":{"endpoint":"mcp",`+
+				`"path":"/mcp/agent"},"worker":{"endpoint":"mcp","path":"/mcp/worker"}}}}`)
+		if err != nil {
+			t.Fatalf("resolve: %v", err)
+		}
+		if got.eventBytes != 2048 {
+			t.Errorf("the event cap is %d, want 2048", got.eventBytes)
+		}
+		if len(servers) != 2 {
+			t.Fatalf("resolve returned %d servers, want 2", len(servers))
+		}
+		for name, server := range servers {
+			if server.maxEventBytes != 2048 {
+				t.Errorf("server %q takes the event cap %d, want 2048",
+					name, server.maxEventBytes)
+			}
+			if server.guardEvery != 5*time.Minute {
+				t.Errorf("server %q runs its guard every %v, want 5m",
+					name, server.guardEvery)
+			}
+		}
+	})
+	t.Run("default cap", func(t *testing.T) {
+		servers, _, err := resolveDocument(t, oneServer("agent", "mcp", "/mcp/agent"))
+		if err != nil {
+			t.Fatalf("resolve: %v", err)
+		}
+		server := servers["agent"]
+		if server == nil {
+			t.Fatal("resolve returned no agent server")
+		}
+		if server.maxEventBytes != 1<<20 {
+			t.Errorf("the server takes the event cap %d, want %d",
+				server.maxEventBytes, 1<<20)
+		}
+		if server.guardEvery != 5*time.Minute {
+			t.Errorf("the server runs its guard every %v, want 5m", server.guardEvery)
+		}
+	})
+}
+
 // TestTheResultCapIsReadFromTheValue checks that the cap is read from max-result-bytes.
 func TestTheResultCapIsReadFromTheValue(t *testing.T) {
 	_, got, err := resolveDocument(t,
@@ -148,7 +194,10 @@ func TestANonPositiveEventCapIsRefused(t *testing.T) {
 			if !errors.Is(err, ErrInvalidConfig) {
 				t.Fatalf("resolve returned %v, want ErrInvalidConfig", err)
 			}
-			for _, want := range []string{"mcp.max-event-bytes", value} {
+			for _, want := range []string{
+				"mcp.max-event-bytes", value,
+				"push tool call", "subscription",
+			} {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("the error does not name %q: %v", want, err)
 				}

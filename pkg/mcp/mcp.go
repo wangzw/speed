@@ -18,6 +18,7 @@ import (
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/log"
+	"github.com/vislake/speed/pkg/mcp/events"
 	"github.com/vislake/speed/pkg/mcp/manifest"
 	"github.com/vislake/speed/pkg/tenant"
 )
@@ -42,6 +43,9 @@ func Module() core.Module {
 			{Token: (*tenant.Catalog)(nil), Optional: true},
 			{Token: (*log.Logger)(nil), Optional: true},
 		},
+		Provides: []core.Provision{
+			{Token: (*events.Registry)(nil), Exclusive: true},
+		},
 		Resources: []any{schema()},
 		Prepare:   prepare,
 		New:       newModule,
@@ -50,11 +54,12 @@ func Module() core.Module {
 	}
 }
 
-// product is this module's state: the configured servers and the logger its
-// diagnostics go to.
+// product is this module's state: the configured servers, the event type
+// declarations and sources, and the logger its diagnostics go to.
 type product struct {
-	servers map[string]*server
-	logger  *slog.Logger
+	servers  map[string]*server
+	logger   *slog.Logger
+	registry eventRegistry
 }
 
 func prepare(_ context.Context, reg *core.Registry) (core.Enablement, error) {
@@ -125,15 +130,27 @@ func initModule(_ context.Context, reg *core.Registry, instance any) error {
 	if err != nil {
 		return fmt.Errorf("mcp: taking up the entry point's router to mount the servers: %w", err)
 	}
-	if _, dispatcherErr := core.Resolve[http.Dispatcher](reg); dispatcherErr != nil {
+	dispatcher, dispatcherErr := core.Resolve[http.Dispatcher](reg)
+	if dispatcherErr != nil {
 		return fmt.Errorf("mcp: taking up the in-process dispatcher tool calls replay "+
 			"through: %w", dispatcherErr)
 	}
 	if buildErr := buildTools(reg, p.servers); buildErr != nil {
 		return buildErr
 	}
+	addresser, err := optionalAddresser(reg)
+	if err != nil {
+		return err
+	}
+	names, err := optionalNameResolver(reg)
+	if err != nil {
+		return err
+	}
 	if instructionErr := collectInstructions(reg, p.servers, p.logger); instructionErr != nil {
 		return instructionErr
+	}
+	if eventErr := p.collectEventTypes(reg, router, dispatcher, addresser, names); eventErr != nil {
+		return eventErr
 	}
 	gate, err := resolveGate(reg)
 	if err != nil {
@@ -180,14 +197,20 @@ func startModule(_ context.Context, reg *core.Registry, instance any) error {
 	if !ok || p == nil {
 		return nil
 	}
+	p.registry.stopRegistration()
 	addresser, reason, err := tenantedTools(reg)
 	if err != nil {
 		return err
 	}
+	if err := matchEventSources(p); err != nil {
+		return err
+	}
+	attachServerEvents(p)
 	offering := manifest.Offering{TenantedReason: reason}
 	if reason == "" && addresser != nil {
 		offering.PathReason = pathReason(addresser)
 	}
+	filterServerEvents(p.servers, p.logger, offering)
 	filterServerTools(p.servers, p.logger, offering)
 	for _, name := range slices.Sorted(maps.Keys(p.servers)) {
 		s := p.servers[name]
@@ -195,9 +218,14 @@ func startModule(_ context.Context, reg *core.Registry, instance any) error {
 		for i, t := range s.tools {
 			names[i] = t.def.Name
 		}
+		eventNames := make([]string, len(s.events))
+		for i, ev := range s.events {
+			eventNames[i] = ev.declared.Name
+		}
 		p.logger.Info("mcp: a server is mounted",
-			"server", name, "endpoint", s.endpoint, "path", s.path, "tools", names)
-		if len(s.tools) == 0 {
+			"server", name, "endpoint", s.endpoint, "path", s.path, "tools", names,
+			"events", eventNames)
+		if len(s.tools) == 0 && len(s.events) == 0 {
 			p.logger.Warn("mcp: a server is mounted without tools", "server", name,
 				"endpoint", s.endpoint, "path", s.path)
 		}

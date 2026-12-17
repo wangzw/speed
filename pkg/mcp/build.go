@@ -59,27 +59,7 @@ func buildTools(reg *core.Registry, servers map[string]*server) error {
 	if err != nil {
 		return err
 	}
-	declared := slices.Sorted(slices.Values(router.Endpoints()))
-	endpointSet := make(map[string]bool, len(declared))
-	for _, endpoint := range declared {
-		endpointSet[endpoint] = true
-	}
-	var specs []core.Resource[speedhttp.Spec]
-	for _, resource := range core.Resources[speedhttp.Spec](reg) {
-		if !enabledDeclarer(reg, resource.Module) {
-			continue
-		}
-		specs = append(specs, resource)
-		endpointSet[resource.Value.Endpoint] = true
-	}
-	var tenantResolving []string
-	if endpointTenancy != nil {
-		for _, endpoint := range slices.Sorted(maps.Keys(endpointSet)) {
-			if endpointTenancy.ResolvesTenant(endpoint) {
-				tenantResolving = append(tenantResolving, endpoint)
-			}
-		}
-	}
+	specs, declared, tenantResolving := enabledSpecsAndEndpoints(reg, router, endpointTenancy)
 	built, err := manifest.Build(specs, manifest.Options{
 		DeclaredEndpoints:        declared,
 		TenantResolvingEndpoints: tenantResolving,
@@ -109,6 +89,33 @@ func buildTools(reg *core.Registry, servers map[string]*server) error {
 		}
 	}
 	return nil
+}
+
+// enabledSpecsAndEndpoints returns the enabled Spec fragments, the declared
+// endpoints, and the endpoints that resolve a tenant.
+func enabledSpecsAndEndpoints(reg *core.Registry, router speedhttp.Router,
+	endpointTenancy tenant.EndpointTenancy,
+) (specs []core.Resource[speedhttp.Spec], declared, tenantResolving []string) {
+	declared = slices.Sorted(slices.Values(router.Endpoints()))
+	endpointSet := make(map[string]bool, len(declared))
+	for _, endpoint := range declared {
+		endpointSet[endpoint] = true
+	}
+	for _, resource := range core.Resources[speedhttp.Spec](reg) {
+		if !enabledDeclarer(reg, resource.Module) {
+			continue
+		}
+		specs = append(specs, resource)
+		endpointSet[resource.Value.Endpoint] = true
+	}
+	if endpointTenancy != nil {
+		for _, endpoint := range slices.Sorted(maps.Keys(endpointSet)) {
+			if endpointTenancy.ResolvesTenant(endpoint) {
+				tenantResolving = append(tenantResolving, endpoint)
+			}
+		}
+	}
+	return specs, declared, tenantResolving
 }
 
 // enabledDeclarer reports whether a module whose resource is read belongs to

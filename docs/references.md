@@ -157,6 +157,7 @@
 | REF-i18next | i18next | JavaScript 的国际化框架，提供翻译、命名空间与复数处理 | <https://www.i18next.com/> | v26 |
 | REF-icu | ICU（International Components for Unicode） | Unicode 联盟维护的国际化库与区域数据，为各 JavaScript 引擎的 `Intl` 提供格式化与显示名称 | <https://icu.unicode.org/> | — |
 | REF-jsdom | jsdom | 以 JavaScript 实现的 DOM 与 HTML 标准，供在 Node.js 中无浏览器运行 | <https://github.com/jsdom/jsdom> | — |
+| REF-jsonschema-go | jsonschema-go | Go 语言的 JSON Schema 库，解析模式并据它校验数据 | <https://github.com/google/jsonschema-go> | v0.4.3 |
 | REF-keycloak | Keycloak | 开源的身份与访问管理服务，支持 OIDC 与 SAML | <https://www.keycloak.org/> | — |
 | REF-kong-gateway | Kong Gateway | 开源的 API 网关，以按阶段运行、带静态优先级的插件处理请求 | <https://github.com/Kong/kong> | — |
 | REF-kubernetes | Kubernetes | 开源的容器编排系统，含 ConfigMap 与 Secret 的配置挂载 | <https://kubernetes.io/> | — |
@@ -168,6 +169,7 @@
 | REF-mise | mise | 开发工具链版本管理与环境加载工具 | <https://mise.jdx.dev/> | — |
 | REF-mui | Material UI | 实现 Material Design 的 React 组件库，含主题与本地化 | <https://mui.com/material-ui/> | v9 |
 | REF-nats | NATS | 开源消息系统，含提供持久流、键值存储与拉取消费的 JetStream | <https://nats.io/> | — |
+| REF-opencode | opencode | 开源的编码 agent，可以作为 MCP 客户端连接服务器 | <https://github.com/anomalyco/opencode> | v2.5.1 |
 | REF-opentelemetry-go | OpenTelemetry-Go | OpenTelemetry 的 Go 语言 API、SDK 与导出器 | <https://github.com/open-telemetry/opentelemetry-go> | v1 |
 | REF-opentelemetry-go-contrib | OpenTelemetry-Go Contrib | OpenTelemetry Go 的第三方库采集集合，含 Gin 中间件 `otelgin` | <https://github.com/open-telemetry/opentelemetry-go-contrib> | — |
 | REF-orval | Orval | 从 OpenAPI 文档生成 TypeScript 客户端与查询钩子的代码生成器 | <https://orval.dev/> | v8 |

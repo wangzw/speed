@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -32,30 +33,20 @@ func Build(specs []core.Resource[speedhttp.Spec], opts Options) ([]Server, error
 	tools := make(map[string][]Tool, len(configured))
 	sources := make(map[string]map[string]string, len(configured))
 
-	declared := slices.Sorted(slices.Values(opts.DeclaredEndpoints))
-	declaredSet := make(map[string]bool, len(declared))
-	for _, endpoint := range declared {
-		declaredSet[endpoint] = true
-	}
-	tenantResolving := make(map[string]bool, len(opts.TenantResolvingEndpoints))
-	for _, endpoint := range opts.TenantResolvingEndpoints {
-		tenantResolving[endpoint] = true
-	}
+	checks := newOperationChecks(opts)
 
 	for _, resource := range specs {
-		operations, components, err := parseFragment(resource.Value.Document)
+		operations, components, err := readFragment(resource)
 		if err != nil {
-			return nil, fmt.Errorf("mcp: reading the fragment of module %q: %w",
-				resource.Module, err)
+			return nil, err
 		}
 		for _, op := range operations {
 			if op.Extension == nil {
 				continue
 			}
-			extension, reason := decodeToolExtension(op.Extension)
-			if reason != "" {
-				return nil, fmt.Errorf("%w: the operation %q of module %q: %s",
-					ErrUnsupportedOperation, op.OperationID, resource.Module, reason)
+			extension, err := operationExtension(op, resource.Module)
+			if err != nil {
+				return nil, err
 			}
 			for _, name := range extension.Servers {
 				if !configured[name] {
@@ -64,27 +55,10 @@ func Build(specs []core.Resource[speedhttp.Spec], opts Options) ([]Server, error
 					}
 					continue
 				}
-				tenanted := resource.Value.Scope == speedhttp.ScopeTenants ||
-					tenantResolving[resource.Value.Endpoint]
-				built, err := buildToolFor(op, resource.Value, resource.Module, components,
-					extension, tenanted)
+				built, err := buildDeclaredTool(op, resource.Value, resource.Module, components,
+					extension, checks)
 				if err != nil {
 					return nil, err
-				}
-				if err := checkToolRegisters(built.Definition); err != nil {
-					return nil, fmt.Errorf("%w: the operation %q of module %q: %w",
-						ErrUnsupportedOperation, op.OperationID, resource.Module, err)
-				}
-				var endpointErr error
-				if opts.CheckEndpoint != nil {
-					endpointErr = opts.CheckEndpoint(resource.Value.Endpoint)
-				} else if !declaredSet[resource.Value.Endpoint] {
-					endpointErr = unknownEndpointError(resource.Value.Endpoint, declared)
-				}
-				if endpointErr != nil {
-					return nil, fmt.Errorf("mcp: the operation %q of module %q declares a tool on "+
-						"the endpoint %q of its Spec: %w", op.OperationID, resource.Module,
-						resource.Value.Endpoint, endpointErr)
 				}
 				if sources[name] == nil {
 					sources[name] = make(map[string]string, len(tools[name])+1)
@@ -106,6 +80,83 @@ func Build(specs []core.Resource[speedhttp.Spec], opts Options) ([]Server, error
 		servers = append(servers, Server{Name: name, Tools: tools[name]})
 	}
 	return servers, nil
+}
+
+type operationChecks struct {
+	declared        []string
+	declaredSet     map[string]bool
+	tenantResolving map[string]bool
+	checkEndpoint   func(string) error
+}
+
+func newOperationChecks(opts Options) *operationChecks {
+	declared := slices.Sorted(slices.Values(opts.DeclaredEndpoints))
+	declaredSet := make(map[string]bool, len(declared))
+	for _, endpoint := range declared {
+		declaredSet[endpoint] = true
+	}
+	tenantResolving := make(map[string]bool, len(opts.TenantResolvingEndpoints))
+	for _, endpoint := range opts.TenantResolvingEndpoints {
+		tenantResolving[endpoint] = true
+	}
+	return &operationChecks{
+		declared:        declared,
+		declaredSet:     declaredSet,
+		tenantResolving: tenantResolving,
+		checkEndpoint:   opts.CheckEndpoint,
+	}
+}
+
+func readFragment(resource core.Resource[speedhttp.Spec]) ([]fragmentOperation,
+	map[string]json.RawMessage, error,
+) {
+	operations, components, err := parseFragment(resource.Value.Document)
+	if err != nil {
+		return nil, nil, fmt.Errorf("mcp: reading the fragment of module %q: %w",
+			resource.Module, err)
+	}
+	return operations, components, nil
+}
+
+func operationExtension(op fragmentOperation, module string) (speedhttp.ToolExtension, error) {
+	if op.Extension == nil {
+		return speedhttp.ToolExtension{}, nil
+	}
+	extension, reason := decodeToolExtension(op.Extension)
+	if reason != "" {
+		return speedhttp.ToolExtension{}, fmt.Errorf("%w: the operation %q of module %q: %s",
+			ErrUnsupportedOperation, op.OperationID, module, reason)
+	}
+	return extension, nil
+}
+
+// buildDeclaredTool builds op into a Tool and runs the checks Build applies to a
+// configured server: SDK registration precedes the endpoint check.
+func buildDeclaredTool(op fragmentOperation, spec speedhttp.Spec, module string,
+	components map[string]json.RawMessage, extension speedhttp.ToolExtension,
+	checks *operationChecks,
+) (Tool, error) {
+	tenanted := spec.Scope == speedhttp.ScopeTenants || checks.tenantResolving[spec.Endpoint]
+	built, err := buildToolFor(op, spec, module, components, extension, tenanted)
+	if err != nil {
+		return Tool{}, err
+	}
+	if err := checkToolRegisters(built.Definition); err != nil {
+		return Tool{}, fmt.Errorf("%w: the operation %q of module %q: %w",
+			ErrUnsupportedOperation, op.OperationID, module, err)
+	}
+	var endpointErr error
+	if checks.checkEndpoint != nil {
+		endpointErr = checks.checkEndpoint(spec.Endpoint)
+	} else if !checks.declaredSet[spec.Endpoint] {
+		endpointErr = unknownEndpointError(spec.Endpoint, checks.declared)
+	}
+	if endpointErr != nil {
+		return Tool{}, fmt.Errorf("mcp: the operation %q of module %q declares a tool on "+
+			"the endpoint %q of its Spec: %w", op.OperationID, module, spec.Endpoint,
+			endpointErr)
+	}
+	return built, nil
 }
 
 // checkToolRegisters registers one built tool on a throwaway SDK server. The

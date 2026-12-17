@@ -1,0 +1,321 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"runtime/debug"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+
+	"github.com/vislake/speed/pkg/mcp/events"
+)
+
+const (
+	eventSourceCallLimit = 30 * time.Second
+	maxEventCursorBytes  = 4096
+)
+
+var (
+	errSourceNotOpen  = errors.New("mcp: the event source is not open")
+	errSourceNoStream = errors.New("mcp: the event source opened no stream")
+	errSourceCursor   = errors.New("mcp: the event source returned an invalid cursor")
+	errSourcePage     = errors.New("mcp: the event source returned an invalid page")
+)
+
+// result is one call's answer or its error.
+type result[T any] struct {
+	value T
+	err   error
+}
+
+// supervise runs call in a goroutine of its own. Its answer is what call returned, or an
+// error once ctx or the limit (0 is none) has ended it; a panic is an error. returned
+// closes when call has returned, which may be later. Guard runs go through it too.
+func supervise[T any](ctx context.Context, limit time.Duration, logger *slog.Logger,
+	call func(context.Context) (T, error),
+) (answer <-chan result[T], returned <-chan struct{}) {
+	callCtx := ctx
+	if logger == nil {
+		logger = slog.Default()
+	}
+	var cancel context.CancelFunc
+	if limit > 0 {
+		callCtx, cancel = context.WithTimeout(ctx, limit)
+	}
+
+	answerCh := make(chan result[T], 1)
+	returnedCh := make(chan struct{})
+	done := make(chan struct{})
+	watcherDone := make(chan struct{})
+	var delivered atomic.Bool
+	deliver := func(r result[T]) {
+		if delivered.CompareAndSwap(false, true) {
+			answerCh <- r
+		}
+	}
+
+	go func() {
+		defer close(watcherDone)
+		select {
+		case <-done:
+			return
+		case <-callCtx.Done():
+		}
+		deliver(result[T]{err: callCtx.Err()})
+	}()
+
+	go func() {
+		var res result[T]
+		finished := false
+		defer func() {
+			if !finished {
+				res = result[T]{err: errors.New("mcp: a supervised call ended its goroutine without returning")}
+			}
+			close(done)
+			deliver(res)
+			if cancel != nil {
+				cancel()
+			}
+			<-watcherDone
+			close(returnedCh)
+		}()
+		func() {
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					logger.Error("mcp: a supervised call panicked",
+						slog.Any("panic", recovered),
+						slog.String("stack", string(debug.Stack())))
+					res = result[T]{err: fmt.Errorf("mcp: a supervised call panicked: %v", recovered)}
+					finished = true
+				}
+			}()
+			if err := callCtx.Err(); err != nil {
+				res.err = err
+				finished = true
+				return
+			}
+			res.value, res.err = call(callCtx)
+			finished = true
+		}()
+	}()
+
+	return answerCh, returnedCh
+}
+
+// sourceCalls makes the calls into one source. The next one starts when idle is closed.
+type sourceCalls struct {
+	source events.Source
+	logger *slog.Logger
+
+	mu        sync.Mutex
+	tail      <-chan struct{} // closes when the latest call has returned
+	stream    events.Stream
+	closeOnce sync.Once
+	closeDone chan struct{}
+}
+
+type sourcePage struct {
+	events.Page
+	changed <-chan struct{} // taken before the page was read
+}
+
+func newSourceCalls(source events.Source, logger *slog.Logger) *sourceCalls {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	idle := make(chan struct{})
+	close(idle)
+	return &sourceCalls{
+		source:    source,
+		logger:    logger,
+		tail:      idle,
+		closeDone: make(chan struct{}),
+	}
+}
+
+func (c *sourceCalls) open(ctx context.Context, caller events.Caller,
+	arguments json.RawMessage,
+) <-chan result[struct{}] {
+	c.mu.Lock()
+	prev := c.tail
+	answer, returned := supervise(ctx, 0, c.logger,
+		func(callCtx context.Context) (struct{}, error) {
+			if err := waitTurn(callCtx, prev); err != nil {
+				return struct{}{}, err
+			}
+			if err := callCtx.Err(); err != nil {
+				return struct{}{}, err
+			}
+			stream, err := c.source.Open(callCtx, caller, arguments)
+			if err != nil {
+				return struct{}{}, err
+			}
+			if err := callCtx.Err(); err != nil {
+				if stream != nil {
+					closeEventStream(stream, c.logger)
+				}
+				return struct{}{}, err
+			}
+			if stream == nil {
+				return struct{}{}, errSourceNoStream
+			}
+			c.mu.Lock()
+			c.stream = stream
+			c.mu.Unlock()
+			return struct{}{}, nil
+		})
+	c.tail = returned
+	c.mu.Unlock()
+	return answer
+}
+
+func (c *sourceCalls) latest(ctx context.Context) <-chan result[string] {
+	c.mu.Lock()
+	prev := c.tail
+	answer, returned := supervise(ctx, eventSourceCallLimit, c.logger,
+		func(callCtx context.Context) (string, error) {
+			if err := waitTurn(callCtx, prev); err != nil {
+				return "", err
+			}
+			if err := callCtx.Err(); err != nil {
+				return "", err
+			}
+			stream := c.opened()
+			if stream == nil {
+				return "", errSourceNotOpen
+			}
+			cursor, err := stream.Latest(callCtx)
+			if err != nil {
+				return "", err
+			}
+			if err := checkEventCursor(cursor); err != nil {
+				return "", err
+			}
+			return cursor, nil
+		})
+	c.tail = returned
+	c.mu.Unlock()
+	return answer
+}
+
+func (c *sourceCalls) read(ctx context.Context, after string,
+	notBefore time.Time,
+) <-chan result[sourcePage] {
+	c.mu.Lock()
+	prev := c.tail
+	answer, returned := supervise(ctx, eventSourceCallLimit, c.logger,
+		func(callCtx context.Context) (sourcePage, error) {
+			if err := waitTurn(callCtx, prev); err != nil {
+				return sourcePage{}, err
+			}
+			if err := callCtx.Err(); err != nil {
+				return sourcePage{}, err
+			}
+			stream := c.opened()
+			if stream == nil {
+				return sourcePage{}, errSourceNotOpen
+			}
+			changed := stream.Changed()
+			page, err := stream.Read(callCtx, after, notBefore)
+			if err != nil {
+				return sourcePage{}, err
+			}
+			if err := checkSourcePage(page, after); err != nil {
+				return sourcePage{}, err
+			}
+			return sourcePage{Page: page, changed: changed}, nil
+		})
+	c.tail = returned
+	c.mu.Unlock()
+	return answer
+}
+
+// idle reports when the running call has returned; a call past its limit still runs.
+func (c *sourceCalls) idle() <-chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.tail
+}
+
+// close waits for the running call, then closes an opened stream.
+func (c *sourceCalls) close() {
+	c.closeOnce.Do(func() {
+		defer close(c.closeDone)
+		<-c.idle()
+		c.mu.Lock()
+		stream := c.stream
+		c.stream = nil
+		c.mu.Unlock()
+		if stream != nil {
+			closeEventStream(stream, c.logger)
+		}
+	})
+	<-c.closeDone
+}
+
+func (c *sourceCalls) opened() events.Stream {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.stream
+}
+
+func waitTurn(ctx context.Context, prev <-chan struct{}) error {
+	select {
+	case <-prev:
+		return nil
+	default:
+	}
+	select {
+	case <-prev:
+		return nil
+	case <-ctx.Done():
+		<-prev // a cancelled call still waits for its predecessor
+		return ctx.Err()
+	}
+}
+
+func closeEventStream(stream events.Stream, logger *slog.Logger) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			logger.Error("mcp: closing an event source panicked",
+				slog.Any("panic", recovered),
+				slog.String("stack", string(debug.Stack())))
+		}
+	}()
+	stream.Close()
+}
+
+func checkEventCursor(cursor string) error {
+	switch {
+	case cursor == "":
+		return fmt.Errorf("%w: it is empty", errSourceCursor)
+	case len(cursor) > maxEventCursorBytes:
+		return fmt.Errorf("%w: it is longer than %d bytes", errSourceCursor, maxEventCursorBytes)
+	case !utf8.ValidString(cursor):
+		return fmt.Errorf("%w: it is not valid UTF-8", errSourceCursor)
+	}
+	return nil
+}
+
+func checkSourcePage(page events.Page, after string) error {
+	if err := checkEventCursor(page.Cursor); err != nil {
+		return err
+	}
+	for _, event := range page.Events {
+		if err := checkEventCursor(event.Cursor); err != nil {
+			return err
+		}
+	}
+	if page.Truncated && len(page.Events) > 0 {
+		return fmt.Errorf("%w: a truncated page carries events", errSourcePage)
+	}
+	if (page.Truncated || page.More) && page.Cursor == after {
+		return fmt.Errorf("%w: it asks to be read again without moving the position", errSourcePage)
+	}
+	return nil
+}

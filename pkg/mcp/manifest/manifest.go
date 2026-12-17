@@ -98,16 +98,21 @@ var (
 	// text/event-stream response that builds a push tool, a query parameter
 	// that is not a scalar or an array of scalars, a parameter named "body" or a
 	// name shared by a path and a query parameter, an operation identifier that
-	// is not a tool name, a tenant-addressed operation that lets the caller name
-	// the tenant, a path item or a $ref the reader does not resolve, a schema
-	// that carries its own $defs or a $ref outside the component schemas, path
-	// parameters that do not match the path template, a schema the SDK refuses
-	// at registration, or a malformed x-speed-mcp extension. The text names the
-	// module, the operation identifier and the fault.
+	// is not a tool name, an operation identifier declared more than once, a
+	// tenant-addressed operation that lets the caller name the tenant, a path
+	// item or a $ref the reader does not resolve, a schema that carries its own
+	// $defs or a $ref outside the component schemas, path parameters that do not
+	// match the path template, a schema the SDK refuses at registration, or a
+	// malformed x-speed-mcp extension. The text names the module, the operation
+	// identifier and the fault.
 	ErrUnsupportedOperation = errors.New("mcp: an exported operation cannot be a tool")
 
 	// ErrToolConflict reports two tools of the same name on one server, whether
 	// from two modules or from one operation exported twice. The text names the
 	// server, the tool and the two declaring modules.
 	ErrToolConflict = errors.New("mcp: two tools on one server share a name")
+
+	// ErrUnknownOperation reports that no operation in the handed fragments has
+	// the identifier BuildOperation was given.
+	ErrUnknownOperation = errors.New("mcp: no operation has this identifier")
 )

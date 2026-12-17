@@ -46,11 +46,13 @@ type Dropped struct {
 }
 
 func Build(specs []core.Resource[speedhttp.Spec], opts Options) ([]Server, error)
+func BuildOperation(specs []core.Resource[speedhttp.Spec], operationID string, opts Options) (Tool, error)
 func FilterForOffering(servers []Server, offering Offering) (kept []Server, dropped []Dropped)
 
 var (
     ErrUnsupportedOperation = errors.New("mcp: an exported operation cannot be a tool")
     ErrToolConflict         = errors.New("mcp: two tools on one server share a name")
+    ErrUnknownOperation     = errors.New("mcp: no operation has this identifier")
 )
 ```
 
@@ -89,6 +91,16 @@ wrapped in the same outer text Build uses for an undeclared endpoint. When
 `Options.CheckEndpoint` is nil, the check is membership in
 `Options.DeclaredEndpoints` and the error wraps `http.ErrUnknownEndpoint`. The
 texts and first-error ordering match the runtime module's `Init`.
+
+## BuildOperation
+
+`BuildOperation` finds one operation by its `operationId`, with or without an
+`x-speed-mcp` extension, and returns the `Tool` `Build` would give for it, after
+the same checks. It serves a caller that replays an operation without offering
+it as a tool: the guard of an MCP event. An identifier no fragment has fails
+with `ErrUnknownOperation`; one that occurs more than once fails with
+`ErrUnsupportedOperation`. `Options.Servers` and `Options.OnUnknownServer` have
+no effect on it.
 
 ## FilterForOffering
 
