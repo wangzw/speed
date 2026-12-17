@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"strings"
 )
 
 type reader struct {
@@ -166,13 +165,17 @@ func primaryValue(tree map[string]any, path string) (any, bool) {
 	if value, present := tree[path]; present {
 		return clonedTree(value), true
 	}
-	head, rest, nested := strings.Cut(path, ".")
-	if !nested {
-		return nil, false
+	for at := 0; at < len(path); at++ {
+		if path[at] != '.' {
+			continue
+		}
+		section, isSection := tree[path[:at]].(map[string]any)
+		if !isSection {
+			continue
+		}
+		if value, found := primaryValue(section, path[at+1:]); found {
+			return value, true
+		}
 	}
-	section, isSection := tree[head].(map[string]any)
-	if !isSection {
-		return nil, false
-	}
-	return primaryValue(section, rest)
+	return nil, false
 }
