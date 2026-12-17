@@ -856,7 +856,11 @@ func TestAFailedStatementIsWrittenWithTheClassesOfItsError(t *testing.T) {
 			fmt.Errorf("%w: %w", gorm.ErrForeignKeyViolated, quotingError{failedValue, "23503"}),
 			"violates foreign key constraint, SQLSTATE 23503",
 		},
-		{"a cancelled context", fmt.Errorf("%s: %w", failedValue, context.Canceled), "context canceled"},
+		{
+			"a cancelled context with a duplicated key",
+			fmt.Errorf("%s: %w: %w", failedValue, context.Canceled, gorm.ErrDuplicatedKey),
+			"duplicated key not allowed, context canceled",
+		},
 		{
 			"an exceeded deadline", fmt.Errorf("%s: %w", failedValue, context.DeadlineExceeded),
 			"context deadline exceeded",
@@ -2021,6 +2025,194 @@ func TestARecordNotFoundStatementChainedWithAnotherClassIsStillAFailedStatement(
 				t.Errorf("the failure is written with the classes %q, want %q", classes, c.classes)
 			}
 		})
+	}
+}
+
+// TestACancelledStatementIsLoggedAsAStatementWithNoError checks that a statement whose only
+// failure class is context.Canceled is written as a statement with no error: a Warn slow
+// statement when slow, an Info statement under LogMode(logger.Info), and nothing otherwise.
+func TestACancelledStatementIsLoggedAsAStatementWithNoError(t *testing.T) {
+	errorsOf := []struct {
+		name string
+		err  func() error
+	}{
+		{"a cancelled context", func() error { return context.Canceled }},
+		{"a cancelled context wrapped with %w", func() error {
+			return fmt.Errorf("reading %s: %w", failedValue, context.Canceled)
+		}},
+	}
+	cases := []struct {
+		name    string
+		level   logger.LogLevel
+		took    time.Duration
+		message string
+		atLevel slog.Level
+	}{
+		{"slow under Warn", logger.Warn, emissionTook, "slow statement", slog.LevelWarn},
+		{"slow under Info", logger.Info, emissionTook, "slow statement", slog.LevelWarn},
+		{"slow under Error", logger.Error, emissionTook, "", slog.LevelInfo},
+		{"fast under Info", logger.Info, briefly, "statement", slog.LevelInfo},
+		{"fast under Warn", logger.Warn, briefly, "", slog.LevelInfo},
+		{"fast under Error", logger.Error, briefly, "", slog.LevelInfo},
+	}
+	for _, e := range errorsOf {
+		for _, c := range cases {
+			t.Run(e.name+"/"+c.name, func(t *testing.T) {
+				rec := &recordingHandler{}
+				directLogger(rec, c.level, emissionThreshold).Trace(t.Context(), began(c.took),
+					rec.statement("SELECT ?", -1), e.err())
+
+				records := rec.written()
+				assertNoneCarries(t, records, failedValue)
+				if c.message == "" {
+					if len(records) != 0 {
+						t.Fatalf("the statement was written as %d records, want none:\n%s", len(records),
+							everythingOf(records))
+					}
+					return
+				}
+				if len(records) != 1 {
+					t.Fatalf("the statement was written as %d records, want one:\n%s", len(records),
+						everythingOf(records))
+				}
+				if records[0].Level != c.atLevel {
+					t.Errorf("the %q record is written at %s, want %s", c.message, records[0].Level, c.atLevel)
+				}
+				attrs := expectRecord(t, records[0], c.message, 0)
+				if classes, carried := textOf(attrs, "classes"); carried {
+					t.Errorf("the %q record carries the classes %q, want none for a cancelled statement",
+						c.message, classes)
+				}
+				if statement, _ := textOf(attrs, "statement"); statement != "SELECT ?" {
+					t.Errorf("the %q record carries the statement %q, want its placeholder text", c.message, statement)
+				}
+				if c.message == "slow statement" {
+					if threshold, _ := durationOf(attrs, "threshold"); threshold != emissionThreshold {
+						t.Errorf("the slow statement carries the threshold %v, want %v", threshold, emissionThreshold)
+					}
+				}
+			})
+		}
+	}
+
+	t.Run("fast under the logger's default level", func(t *testing.T) {
+		rec := &recordingHandler{}
+		statements := newStatementLogger(slog.New(rec))
+		statements.slow = notSlow
+		statements.Trace(t.Context(), began(briefly), rec.statement("SELECT ?", -1), context.Canceled)
+
+		if records := rec.written(); len(records) != 0 {
+			t.Fatalf("the statement was written as %d records, want none:\n%s", len(records),
+				everythingOf(records))
+		}
+	})
+}
+
+// TestACancelledStatementChainedWithAnotherClassIsStillAFailedStatement checks that a cancelled
+// context alone does not hide a failure: a statement whose error chain also carries another class
+// stays an Error statement failed record, naming context canceled with the other classes.
+func TestACancelledStatementChainedWithAnotherClassIsStillAFailedStatement(t *testing.T) {
+	cases := []struct {
+		name    string
+		err     error
+		classes string
+	}{
+		{
+			"a record not found", fmt.Errorf("%w: %w", context.Canceled, gorm.ErrRecordNotFound),
+			"record not found, context canceled",
+		},
+		{
+			"a duplicated key", fmt.Errorf("%w: %w", context.Canceled, gorm.ErrDuplicatedKey),
+			"duplicated key not allowed, context canceled",
+		},
+		{
+			"a foreign key violation", fmt.Errorf("%w: %w", context.Canceled, gorm.ErrForeignKeyViolated),
+			"violates foreign key constraint, context canceled",
+		},
+		{
+			"an exceeded deadline", fmt.Errorf("%w: %w", context.Canceled, context.DeadlineExceeded),
+			"context canceled, context deadline exceeded",
+		},
+		{
+			"a result code", fmt.Errorf("%w: %w", context.Canceled, resultCodeError{failedValue, 2067}),
+			"context canceled, result code 2067",
+		},
+		{
+			"a SQLSTATE", fmt.Errorf("%w: %w", context.Canceled, quotingError{failedValue, "23505"}),
+			"context canceled, SQLSTATE 23505",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rec := &recordingHandler{}
+			directLogger(rec, logger.Warn, emissionThreshold).Trace(t.Context(), began(emissionTook),
+				rec.statement("SELECT ?", -1), c.err)
+
+			records := rec.written()
+			if len(records) != 1 {
+				t.Fatalf("the failure was written as %d records, want one:\n%s", len(records), everythingOf(records))
+			}
+			attrs := expectRecord(t, records[0], "statement failed", 0)
+			if classes, _ := textOf(attrs, "classes"); classes != c.classes {
+				t.Errorf("the failure is written with the classes %q, want %q", classes, c.classes)
+			}
+		})
+	}
+}
+
+// TestAnExceededDeadlineIsStillWrittenAsAFailure checks that a statement whose only failure class
+// is an exceeded deadline stays an Error statement failed record, direct or wrapped with %w.
+func TestAnExceededDeadlineIsStillWrittenAsAFailure(t *testing.T) {
+	errorsOf := []struct {
+		name string
+		err  error
+	}{
+		{"an exceeded deadline", context.DeadlineExceeded},
+		{"an exceeded deadline wrapped with %w", fmt.Errorf("waiting for %s: %w", failedValue, context.DeadlineExceeded)},
+	}
+	for _, e := range errorsOf {
+		t.Run(e.name, func(t *testing.T) {
+			rec := &recordingHandler{}
+			directLogger(rec, logger.Warn, emissionThreshold).Trace(t.Context(), began(briefly),
+				rec.statement("SELECT ?", -1), e.err)
+
+			records := rec.written()
+			assertNoneCarries(t, records, failedValue)
+			if len(records) != 1 {
+				t.Fatalf("the failure was written as %d records, want one:\n%s", len(records), everythingOf(records))
+			}
+			attrs := expectRecord(t, records[0], "statement failed", 0)
+			if classes, _ := textOf(attrs, "classes"); classes != "context deadline exceeded" {
+				t.Errorf("the failure is written with the classes %q, want %q", classes, context.DeadlineExceeded)
+			}
+		})
+	}
+}
+
+// TestACancelledStatementLeavesItsCallerTheError checks that a statement on a cancelled context
+// is written as no record and hands its caller the same context.Canceled a handle without the
+// logger returns.
+func TestACancelledStatementLeavesItsCallerTheError(t *testing.T) {
+	rec := &recordingHandler{}
+	handle := loggingOn(t, rec, notSlow)
+	control := handle.Session(&gorm.Session{Logger: logger.Discard})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	got := handle.WithContext(ctx).Exec("UPDATE logged_entries SET value = value").Error
+	want := control.WithContext(ctx).Exec("UPDATE logged_entries SET value = value").Error
+	if !errors.Is(got, context.Canceled) {
+		t.Fatalf("the statement returned %v, want context.Canceled", got)
+	}
+	if want == nil {
+		t.Fatal("the control statement returned no error, want context.Canceled")
+	}
+	if got.Error() != want.Error() {
+		t.Errorf("the statement returned %q through the logger, want its own error, %q", got, want)
+	}
+	if records := rec.written(); len(records) != 0 {
+		t.Errorf("the cancelled statement was written as %d records, want none:\n%s", len(records),
+			everythingOf(records))
 	}
 }
 
