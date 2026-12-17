@@ -44,11 +44,45 @@ func (a *App) compile(l *loader) (*plan, error) {
 	}
 	p.root = root
 
-	if root.decl.client == nil {
+	if root.decl.client == nil && hasLoadingCommand(root.decl) {
 		root.cmd.PersistentFlags().String(locatorFlag, "", locatorUsage)
 		p.locator = root.cmd.PersistentFlags().Lookup(locatorFlag)
+		p.withholdLocatorFromClientOnlyGroups()
 	}
 	return p, nil
+}
+
+func hasLoadingCommand(decl *Command) bool {
+	if decl.hasDo {
+		return true
+	}
+	for _, child := range decl.children {
+		if hasLoadingCommand(child) {
+			return true
+		}
+	}
+	return false
+}
+
+// withholdLocatorFromClientOnlyGroups shadows the inherited persistent --config
+// on a grouping command whose subtree holds no loading command, so help and
+// completion leave it out and RunE refuses it as an unknown key.
+func (p *plan) withholdLocatorFromClientOnlyGroups() {
+	for _, node := range p.allNodes() {
+		if hasLoadingCommand(node.decl) {
+			continue
+		}
+		path := node.decl.path()
+		node.cmd.Flags().String(locatorFlag, "", "")
+		_ = node.cmd.Flags().MarkHidden(locatorFlag)
+		node.cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+			if cmd.Flags().Changed(locatorFlag) {
+				return fmt.Errorf("%w: %s has no argument --%s. Neither it nor any command under it "+
+					"loads configuration", ErrUnknownKey, path, locatorFlag)
+			}
+			return cmd.Help()
+		}
+	}
 }
 
 func (a *App) assemble(l *loader, p *plan, decl *Command, parent *planNode, mods []core.Module) (*planNode, error) {

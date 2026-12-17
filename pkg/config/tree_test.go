@@ -331,3 +331,281 @@ func TestTheReservedArgumentCarriesItsOwnPlaceholder(t *testing.T) {
 			"of its own", stdout)
 	}
 }
+
+// TestTheConfigArgumentStaysOffATreeOfClientCommands checks that a root and a grouping command with only client commands beneath them neither list the reserved argument nor accept it.
+func TestTheConfigArgumentStaysOffATreeOfClientCommands(t *testing.T) {
+	build := func(t *testing.T, args ...string) (*App, *strings.Builder, *bool) {
+		t.Helper()
+		reg := treeRegistry(t, &treeRun{}, nil)
+		a, stdout, _ := treeApp(reg, args...)
+		ran := new(bool)
+		params := struct{ Project string }{}
+		action := func(context.Context, Invocation) error {
+			*ran = true
+			return nil
+		}
+		a.Root().Sub("direct").Client(ClientSpec{
+			Params: &params,
+			Items:  map[string]Item{"project": {Origins: OriginFlag, FlagName: "project"}},
+		}, action)
+		group := a.Root().Sub("group")
+		group.Sub("nested").Client(ClientSpec{
+			Params: &params,
+			Items:  map[string]Item{"project": {Origins: OriginFlag, FlagName: "project"}},
+		}, action)
+		group.Sub("inner").Sub("leaf").Client(ClientSpec{
+			Params: &params,
+			Items:  map[string]Item{"project": {Origins: OriginFlag, FlagName: "project"}},
+		}, action)
+		return a, stdout, ran
+	}
+
+	for _, c := range []struct {
+		name string
+		args []string
+	}{
+		{"the root help", []string{"--help"}},
+		{"the grouping command help", []string{"group", "--help"}},
+		{"the nested grouping command help", []string{"group", "inner", "--help"}},
+	} {
+		t.Run(c.name+" does not list the argument", func(t *testing.T) {
+			a, stdout, _ := build(t, c.args...)
+			if err := executesWithoutPanicking(t, a); err != nil {
+				t.Fatalf("asking for help returned %v", err)
+			}
+			if help := stdout.String(); strings.Contains(help, "--config") {
+				t.Errorf("the help reads\n%s\nand lists --config, which selects nothing under "+
+					"this command", help)
+			}
+		})
+	}
+
+	for _, c := range []struct {
+		name string
+		args []string
+	}{
+		{"on the root", []string{"--config=x"}},
+		{"on the grouping command", []string{"group", "--config=x"}},
+		{"on the nested grouping command", []string{"group", "inner", "--config=x"}},
+		{"before a client command under the root", []string{"--config=x", "direct"}},
+		{"before a client command under the grouping command", []string{"--config=x", "group", "nested"}},
+		{"before a client command under the nested grouping command", []string{"--config=x", "group", "inner", "leaf"}},
+	} {
+		t.Run(c.name+" is an unknown key", func(t *testing.T) {
+			a, _, ran := build(t, c.args...)
+			err := executesWithoutPanicking(t, a)
+			if !errors.Is(err, ErrUnknownKey) {
+				t.Fatalf("giving --config returned %v (action ran: %v), want ErrUnknownKey",
+					err, *ran)
+			}
+			if *ran {
+				t.Error("the client action ran although the command line carried an argument " +
+					"it does not accept")
+			}
+		})
+	}
+}
+
+// TestTheConfigArgumentStaysOnLoadingCommandsInAMixedTree checks that a root and a loading command keep the reserved argument while a grouping command holding only client commands does not have it.
+func TestTheConfigArgumentStaysOnLoadingCommandsInAMixedTree(t *testing.T) {
+	type mixedTree struct {
+		app        *App
+		stdout     *strings.Builder
+		clientRan  *bool
+		loadingRan *bool
+	}
+	content := map[string]any{"cache": map[string]any{"addr": "from-file:1"}}
+	build := func(t *testing.T, args ...string) *mixedTree {
+		t.Helper()
+		reg := treeRegistry(t, &treeRun{}, content)
+		a, stdout, _ := treeApp(reg, args...)
+		loadingRan := new(bool)
+		serve := a.Root().Sub("serve")
+		serve.Include("cache")
+		serve.Do(core.StagePrepare, func(_ context.Context, reg *core.Registry) error {
+			*loadingRan = true
+			if got := decodeAddr(t, readerFrom(t, reg), "cache"); got != "from-file:1" {
+				t.Errorf("cache.addr reads %q, want the file the argument selected", got)
+			}
+			return nil
+		})
+		clientRan := new(bool)
+		params := struct{ Project string }{}
+		clientAction := func(context.Context, Invocation) error {
+			*clientRan = true
+			return nil
+		}
+		group := a.Root().Sub("group")
+		group.Sub("submit").Client(ClientSpec{
+			Params: &params,
+			Items:  map[string]Item{"project": {Origins: OriginFlag, FlagName: "project"}},
+		}, clientAction)
+		group.Sub("inner").Sub("leaf").Client(ClientSpec{
+			Params: &params,
+			Items:  map[string]Item{"project": {Origins: OriginFlag, FlagName: "project"}},
+		}, clientAction)
+		outer := a.Root().Sub("outer")
+		run := outer.Sub("run")
+		run.Include("cache")
+		run.Do(core.StagePrepare, func(_ context.Context, reg *core.Registry) error {
+			*loadingRan = true
+			if got := decodeAddr(t, readerFrom(t, reg), "cache"); got != "from-file:1" {
+				t.Errorf("cache.addr reads %q, want the file the argument selected", got)
+			}
+			return nil
+		})
+		outer.Sub("inner").Sub("leaf").Client(ClientSpec{
+			Params: &params,
+			Items:  map[string]Item{"project": {Origins: OriginFlag, FlagName: "project"}},
+		}, clientAction)
+		return &mixedTree{app: a, stdout: stdout, clientRan: clientRan, loadingRan: loadingRan}
+	}
+
+	for _, c := range []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{"the root help", []string{"--help"}, true},
+		{"the loading command help", []string{"help", "serve"}, true},
+		{"the grouping command help", []string{"group", "--help"}, false},
+		{"the nested grouping command help in a client-only group", []string{"group", "inner", "--help"}, false},
+		{"the grouping command help above a loading command", []string{"outer", "--help"}, true},
+		{"the nested client-only group help", []string{"outer", "inner", "--help"}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tree := build(t, c.args...)
+			if err := executesWithoutPanicking(t, tree.app); err != nil {
+				t.Fatalf("asking for help returned %v", err)
+			}
+			help := tree.stdout.String()
+			if got := strings.Contains(help, "--config"); got != c.want {
+				t.Errorf("the help lists --config %v, want %v\n%s", got, c.want, help)
+			}
+		})
+	}
+
+	for _, args := range [][]string{
+		{"--config=file:///app.yaml", "serve"},
+		{"serve", "--config=file:///app.yaml"},
+		{"--config=file:///app.yaml", "outer", "run"},
+		{"outer", "run", "--config=file:///app.yaml"},
+	} {
+		t.Run("the loading command reads "+strings.Join(args, " "), func(t *testing.T) {
+			tree := build(t, args...)
+			if err := executesWithoutPanicking(t, tree.app); err != nil {
+				t.Fatalf("the run failed: %v", err)
+			}
+			if !*tree.loadingRan {
+				t.Error("the loading command's action did not run")
+			}
+		})
+	}
+
+	for _, c := range []struct {
+		name string
+		args []string
+	}{
+		{"on the grouping command", []string{"group", "--config=x"}},
+		{"before the grouping command's name", []string{"--config=x", "group"}},
+		{"with a separate value on the grouping command", []string{"group", "--config", "x"}},
+		{"before a client command under the grouping command", []string{"group", "--config=x", "submit"}},
+		{"before a client command with the argument first", []string{"--config=x", "group", "submit"}},
+		{"on the grouping command inside a client-only group", []string{"group", "inner", "--config=x"}},
+		{"before the grouping command inside a client-only group", []string{"--config=x", "group", "inner"}},
+		{"on the client-only group inside a loading group", []string{"outer", "inner", "--config=x"}},
+		{"before the client-only group inside a loading group", []string{"--config=x", "outer", "inner"}},
+	} {
+		t.Run("the grouping command does not accept the argument "+c.name, func(t *testing.T) {
+			tree := build(t, c.args...)
+			err := executesWithoutPanicking(t, tree.app)
+			if !errors.Is(err, ErrUnknownKey) {
+				t.Fatalf("giving --config returned %v (client action ran: %v), want ErrUnknownKey",
+					err, *tree.clientRan)
+			}
+			if *tree.clientRan {
+				t.Error("the client action ran although the grouping command does not take --config")
+			}
+		})
+	}
+
+	t.Run("completion on the grouping command does not offer the argument", func(t *testing.T) {
+		tree := build(t, "__complete", "group", "--")
+		if err := executesWithoutPanicking(t, tree.app); err != nil {
+			t.Fatalf("completion returned %v", err)
+		}
+		offered := completionNames(tree.stdout.String())
+		if !slices.Contains(offered, "--help") {
+			t.Errorf("completion offered %v, want it to offer --help", offered)
+		}
+		if slices.Contains(offered, "--config") {
+			t.Errorf("completion offered %v, want it to leave out --config, which the grouping "+
+				"command rejects", offered)
+		}
+	})
+
+	t.Run("completion on the root offers the argument", func(t *testing.T) {
+		tree := build(t, "__complete", "--")
+		if err := executesWithoutPanicking(t, tree.app); err != nil {
+			t.Fatalf("completion returned %v", err)
+		}
+		offered := completionNames(tree.stdout.String())
+		if !slices.Contains(offered, "--config") {
+			t.Errorf("completion offered %v, want it to offer --config, which the root accepts", offered)
+		}
+	})
+
+	t.Run("completion on the client command offers only its own flags", func(t *testing.T) {
+		tree := build(t, "__complete", "group", "submit", "--")
+		if err := executesWithoutPanicking(t, tree.app); err != nil {
+			t.Fatalf("completion returned %v", err)
+		}
+		offered := completionNames(tree.stdout.String())
+		for _, want := range []string{"--project", "--help"} {
+			if !slices.Contains(offered, want) {
+				t.Errorf("completion offered %v, want it to offer %s", offered, want)
+			}
+		}
+		if slices.Contains(offered, "--config") {
+			t.Errorf("completion offered %v, want it to leave out --config, which the client "+
+				"command rejects", offered)
+		}
+	})
+}
+
+// TestAClientCommandsOwnConfigArgument checks that a client command that declares its own --config keeps it.
+func TestAClientCommandsOwnConfigArgument(t *testing.T) {
+	t.Run("nested", func(t *testing.T) {
+		params := struct{ Config string }{}
+		got := struct{ Config string }{}
+		a, _, _ := treeApp(treeRegistry(t, &treeRun{}, nil), "task", "submit", "--config=own")
+		a.Root().Sub("task").Sub("submit").Client(ClientSpec{
+			Params: &params,
+			Items:  map[string]Item{"config": {Origins: OriginFlag, FlagName: "config"}},
+		}, func(_ context.Context, in Invocation) error { return in.Decode(&got) })
+
+		if err := executesWithoutPanicking(t, a); err != nil {
+			t.Fatalf("the client run failed: %v", err)
+		}
+		if got.Config != "own" {
+			t.Errorf("the client command read config %q, want its own argument's value", got.Config)
+		}
+	})
+
+	t.Run("root", func(t *testing.T) {
+		params := struct{ Config string }{}
+		got := struct{ Config string }{}
+		a, _, _ := treeApp(treeRegistry(t, &treeRun{}, nil), "--config=own")
+		a.Root().Client(ClientSpec{
+			Params: &params,
+			Items:  map[string]Item{"config": {Origins: OriginFlag, FlagName: "config"}},
+		}, func(_ context.Context, in Invocation) error { return in.Decode(&got) })
+
+		if err := executesWithoutPanicking(t, a); err != nil {
+			t.Fatalf("the root client run failed: %v", err)
+		}
+		if got.Config != "own" {
+			t.Errorf("the root client command read config %q, want its own argument's value", got.Config)
+		}
+	})
+}
