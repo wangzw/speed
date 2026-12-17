@@ -31,6 +31,23 @@ select the endpoint that registered it, or the startup fails with
 `ErrUnclaimedRoute`. Two endpoints claiming one prefix on a listener, `/`
 included, fail the startup as `ErrClaimConflict`.
 
+**An HTTP/2 listener's write-byte timeout is its `write-timeout`.** The module
+sets `net/http.HTTP2Config.WriteByteTimeout` to the listener's `write-timeout`:
+with a positive value, a connection on which no byte can be written for that
+long is closed, so a write blocked on a peer that stopped reading returns an
+error, the handler returns and every stream on the connection ends (closing a
+TLS connection sends `close_notify` under a fixed 5 s write deadline, so the
+handler may return up to 5 s after the write-byte timeout); a
+`write-timeout` of 0 leaves the write-byte timeout unset, and a stalled write
+then ends only when the connection is closed elsewhere. `SetWriteDeadline`
+through `net/http.ResponseController` on HTTP/2 sets a stream deadline whose
+expiry queues a reset of that stream; it does not interrupt a write already
+blocked on the socket, and a zero deadline does not clear the write-byte
+timeout. A drain sets no new deadline: a handler blocked in such a write ends
+when the write-byte timeout and its close wait (up to 5 s on TLS) finish before
+`drain-timeout`, or else when the drain cuts the connection and reports
+`ErrDrainTimeout`.
+
 **A module may hand the entry point an in-process request.** `Dispatcher`
 (taken up with `core.Resolve[http.Dispatcher](reg)`) takes the request, the
 context of the request the caller is serving, and the endpoint whose listener
@@ -143,19 +160,22 @@ method. `NewSSEWriter` builds the event writer over an `io.Writer` and an
 `http.Flusher`; `SSEWriter.Send` writes one server-sent event and flushes it,
 and the reply path flushes the status and headers once before the event
 callback runs. `SSEWriter.SetWriteDeadline` sets the response write deadline
-through `net/http.ResponseController`: a past deadline interrupts a blocked
-write or flush so `Send` returns an error, a zero time clears the write
-deadline, including a configured listener write timeout, for the rest of the
-request, and an underlying response writer whose chain has no write deadline
-returns an error matching `net/http.ErrNotSupported`. It may be called from
+through `net/http.ResponseController`: on HTTP/1.1 a past deadline interrupts a
+blocked write or flush so `Send` returns an error, and on HTTP/2 it queues a
+reset of the stream, which interrupts the write unless the socket write is
+already blocked; a zero time clears the response's write deadline, including a
+configured listener write timeout, for the rest of the request, without
+clearing the HTTP/2 write-byte timeout, and an underlying response writer
+whose chain has no write deadline returns an error matching
+`net/http.ErrNotSupported`. It may be called from
 another goroutine while `Send` is blocked in a write or flush; `NewSSEWriter`
 and `SSEReply` keep their signatures. When the underlying response writer
 chain exposes `FlushError() error`, `Send` reports flush errors through
 `net/http.ResponseController`, and otherwise flushes through the supplied
 `http.Flusher`. A handler clears a per-event deadline after `Send` by calling
-`SetWriteDeadline` with the zero time; when a past deadline interrupts a
-stream during drain, the callback returns the error and the connection is
-abandoned, so the deadline needs no clearing. The goroutine watching
+`SetWriteDeadline` with the zero time; when a past deadline ends a stream
+during drain, the callback returns the error and the connection is abandoned,
+so the deadline needs no clearing. The goroutine watching
 `Draining(ctx)` must exit when the callback returns, through a local done
 channel or `ctx.Done()`, and `SetWriteDeadline` must not be called after the
 callback returns, since the response writer is reused afterwards. The data is

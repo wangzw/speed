@@ -236,7 +236,7 @@ func ExportTool(t Tool) OperationOption
 
 **应答是封闭集，动态部分运行期核对。** 状态必须已声明；媒体类型必须与该状态的声明一致（声明 `*/*` 表示由 handler 在该状态内选择）；动态响应头的名字必须已声明；JSON 应答的 body 类型必须等于声明的结构；未声明或类型不符按内部错误答 500，不写出未声明的应答。这类拒绝在构建 handler 时也会对明显无法描述的声明生效：空媒体类型的 body、无结构的 JSON body、204/304 带 body、简单形态的多个 2xx。
 
-**SSE 写出者可以设定写时限。** `NewSSEWriter` 在 `io.Writer` 与 `net/http.Flusher` 之上构造 `SSEWriter`，`Send` 写出一条事件并刷新；`SSEWriter.SetWriteDeadline(deadline time.Time) error` 经 `net/http.ResponseController` 设定底层响应写出者的写时限：过去的时刻打断阻塞中的写或刷新，使 `Send` 返回错误；零值清除写时限，包括监听配置的写时限，该请求余下的写因而不再受配置的写时限约束；底层响应写出者不支持写时限时，该方法返回匹配 `net/http.ErrNotSupported` 的错误。`NewSSEWriter` 与 `SSEReply` 的签名不变。底层响应写出者链路提供 `FlushError() error` 时，`Send` 经 `net/http.ResponseController` 报告刷新错误，否则仍调用 `http.Flusher.Flush`。handler 为单条事件设定时限后，须在 `Send` 返回后调用 `SetWriteDeadline(time.Time{})` 以零值清除该时限；为排空打断而设定的过去时刻使流以 `Send` 的错误结束，入口模块随后放弃连接，该时限不必清除。SSE 回调在另一个协程观察 `Draining(ctx)`，信号关闭时设定过去的时限，从而结束阻塞的 `Send`（[ADR-http-request-response-kinds](../../../adr/adr-http-request-response-kinds.md)）；该协程须在回调返回时退出（经回调结束时关闭的局部通道或 `ctx.Done()`），且回调返回后不得再调用 `SetWriteDeadline`，否则观察协程在回调返回后仍然存留，会与底层响应写出者随后的复用竞争。
+**SSE 写出者可以设定写时限。** `NewSSEWriter` 在 `io.Writer` 与 `net/http.Flusher` 之上构造 `SSEWriter`，`Send` 写出一条事件并刷新；`SSEWriter.SetWriteDeadline(deadline time.Time) error` 经 `net/http.ResponseController` 设定底层响应写出者的写时限：在 HTTP/1.1 上，过去的时刻打断阻塞中的写或刷新，使 `Send` 返回错误；在 HTTP/2 上，过去的时刻只排入该流的重置帧，套接字写已经阻塞时要等连接关闭，`Send` 才返回错误；零值清除写时限，包括监听配置的写时限，该请求余下的写因而不再受配置的写时限约束，但不清除连接级的写字节超时；底层响应写出者不支持写时限时，该方法返回匹配 `net/http.ErrNotSupported` 的错误。`NewSSEWriter` 与 `SSEReply` 的签名不变。底层响应写出者链路提供 `FlushError() error` 时，`Send` 经 `net/http.ResponseController` 报告刷新错误，否则仍调用 `http.Flusher.Flush`。handler 为单条事件设定时限后，须在 `Send` 返回后调用 `SetWriteDeadline(time.Time{})` 以零值清除该时限；为排空打断而设定的过去时刻在 HTTP/1.1 上使流以 `Send` 的错误结束，在 HTTP/2 上套接字写未阻塞时使重置帧发出，套接字写已阻塞时要等连接关闭才使 `Send` 返回错误，入口模块随后放弃连接，该时限不必清除。SSE 回调在另一个协程观察 `Draining(ctx)`，信号关闭时设定过去的时限，从而结束阻塞的 `Send`（[ADR-http-request-response-kinds](../../../adr/adr-http-request-response-kinds.md)，见核心算法与流程中的监听写字节超时）；该协程须在回调返回时退出（经回调结束时关闭的局部通道或 `ctx.Done()`），且回调返回后不得再调用 `SetWriteDeadline`，否则观察协程在回调返回后仍然存留，会与底层响应写出者随后的复用竞争。
 
 **错误应答由公共集加覆盖声明。** 模块把一组 `Response` 作为公共失败集，`Failures(common, specific...)` 按状态合并：operation 同名状态的应答覆盖公共应答，任一侧独有的状态被加入。`Fault` 承载状态、问题类型、标题与详情，handler 可以返回它，也可以 `panic` 它；入口模块只写出该 operation 声明过的状态，未声明的一律 500。恢复层把携带 Problem 的 panic 只在该状态已声明时当作拒绝写出，其余 panic 仍按缺陷处理。`Response` 携带可选的问题类型（`ProblemResponseOf` 声明它）：入口模块在 handler 运行之前以某个状态拒绝请求（请求体绑定失败）时，写出该状态声明的问题类型，一个能力的绑定拒绝与它的 handler 拒绝因而使用同一套问题代码。**错误体结构是一份声明**（`ErrorShape`）：默认是 RFC 9457（[REF-rfc9457](../../../references.md)）问题文档；宿主交付自定义 `ErrorResponder` 时，用同一个结构声明它的错误应答，片段因此描述真正会写出的内容（[ADR-http-failure-responses](../../../adr/adr-http-failure-responses.md)）。
 
@@ -346,7 +346,7 @@ func Draining(ctx context.Context) <-chan struct{}
 
 **排空不取消在途请求的 context**：普通请求要能对着一个完整的系统走完，取消它的 context 会让它中途失败。只看自己 context 的长连接 handler 因而得不到任何通知，一直跑到排空时限把它切断，停机随之报排空超时；这个信号与请求的 context 分开，正是为此。它由端点的服务器放进每个请求的上下文，不经登记接口，也不占链上的位置。**不是派生自请求上下文的 context 取不到它**，返回 `nil`，一个永远不会就绪的通道。
 
-**排空信号只通知，不打断阻塞的写出。** 慢客户端让 `Send` 阻塞时，SSE 回调在另一个协程收到 `Draining(ctx)` 后设定过去的写时限，阻塞的 `Send` 返回错误，回调以该错误结束，排空因而能在排空时限内走完（见外部接口契约中的 SSE 写出者与写时限）。
+**排空信号只通知，不打断阻塞的写出。** 慢客户端让 `Send` 阻塞时，SSE 回调在另一个协程收到 `Draining(ctx)` 后设定过去的写时限：在 HTTP/1.1 上，阻塞的 `Send` 返回错误，回调以该错误结束，排空因而能在排空时限内走完；在 HTTP/2 上，过去的写时限只排入重置帧，套接字写已经阻塞时要等写字节超时关闭连接或排空时限切断连接，`Send` 才返回错误（见外部接口契约中的 SSE 写出者与写时限、核心算法与流程中的监听写字节超时）。
 
 **进程内分派**。一个模块要让进程内构造的请求得到与经套接字到达的请求相同的处理时，经这个功能把它交给一个端点所在的监听；MCP 模块以它重放工具调用（[ADR-mcp-tools-from-operations](../../../adr/adr-mcp-tools-from-operations.md)）。取用写作 `core.Resolve[http.Dispatcher](reg)`：
 
@@ -600,6 +600,10 @@ stateDiagram-v2
 
 **TLS 监听经 ALPN 同时提供 HTTP/2 与 HTTP/1.1**，与标准库自己的 TLS 路径相同。TLS 监听器由本模块自建，是为了让证书在 `Serve` 的同步部分装载、装载失败即启动失败，不为改变协议的选择；客户端只提供 HTTP/1.1 时照常走 HTTP/1.1。
 
+**监听把 `write-timeout` 设为 HTTP/2 的写字节超时（`net/http.HTTP2Config` 的 `WriteByteTimeout`）。** 写字节超时的含义是：数据可供写出之后，连续这么久没有写出任何字节就关闭整条连接，写出字节则重新计时。监听配置的 `write-timeout` 为正数时，本模块把 `WriteByteTimeout` 设为同一个值；配置为 0 时不设这一超时。对端停止读取套接字时，一次写进入套接字后不再有字节写出，在 `write-timeout` 到期时返回错误，连接随之关闭，handler 随后返回；同一连接上的其他流也随连接结束。关闭连接时标准库在 `crypto/tls` 里发出 `close_notify` 并给它固定的 5 秒写时限，对端不读取时 handler 要等满这 5 秒才收到错误，所以阻塞的写在 `write-timeout` 之后至多再过 5 秒返回到 handler。`write-timeout` 为 0 的监听上，这种写没有超时，只在排空时限到期切断连接或对端重新读取时结束。写字节超时是连接级的，handler 以零值清除流上的写时限时它仍在。
+
+**handler 自设的写时限在 HTTP/2 上只排入重置帧。** `net/http.ResponseController.SetWriteDeadline` 在 HTTP/2 上设定的是流的写时限，时限到达时排入一个重置该流的帧（`RST_STREAM`）。套接字写未被阻塞时，重置帧写出，该流结束；写已经阻塞在套接字上时，重置帧排在写不出去的帧后面，写要到连接关闭才返回错误。因此监听器为阻塞的写给出的是写字节超时的上界，不是 handler 自设时限的精确时刻：handler 的时限短于写字节超时时，阻塞的写仍等到写字节超时；长于写字节超时时，连接在写字节超时到达时关闭，不等 handler 的时限。
+
 **绑定之后逐条监听写一条记录，报出实际绑定的地址。** 记录带监听名、套接字实际绑定的地址、配置给出的地址、是否走 TLS，以及挂在该监听上的端点名清单。配置写 0 号端口时端口由操作系统挑选，这条记录是进程之外得知它的唯一途径；它在接受循环起来之前写出，而套接字此时已经绑定，读到它的客户端可以立即连接。
 
 ### 分派 handler
@@ -771,6 +775,8 @@ stateDiagram-v2
 
 **时限从该监听关闭套接字起算**，即排空真正开始的那一刻。它限的是排空这件事本身，本模块关闭其余监听套接字所花的时间不计入其中。
 
+**阻塞在套接字写上的 HTTP/2 请求受写字节超时约束。** 写字节超时取监听配置的 `write-timeout`，从数据可供写出时起算，写出字节时重新计时，排空不改变它。`write-timeout` 为正，且从排空开始起算，`write-timeout` 加上关闭连接时最长的 5 秒早于排空时限时，这类 handler 在排空时限之前返回，排空因而不因它报 `ErrDrainTimeout`；`write-timeout` 为 0，或这两段之和放不进排空时限时，排空到时限由关闭连接切断，handler 的写随之返回，排空仍以 `ErrDrainTimeout` 报出。handler 自设的写时限不改变这个上界（见核心算法与流程中监听写字节超时与 handler 写时限两段）。
+
 ## 错误与失败语义
 
 启动期的失败一律终止启动。本模块为自己判定出的每一类失败提供哨兵错误，调用方以 `errors.Is` 判别，错误文本承载定位所需的信息。**读配置时判出的取值错误同归 `ErrInvalidConfig`，跨条目的引用与冲突各有哨兵。** 取值错误例如未知键、缺地址、保留端名 `*`、读取请求头的时限或排空时限写成 0、认领前缀的写法与同一端点内的前缀列表不合法、一条监听或一个端点都没有声明，宿主的补救动作都是改正或补写配置里的那一项，错误点名出错的条目与键（缺声明时点名缺的是哪一类声明），认领前缀的错误另带完整键路径 `http.endpoints.<端>.prefixes[<i>]` 与原值；跨条目的引用与冲突是端点指向一条未声明的监听（`ErrUnknownListener`）与同一条监听上的认领冲突（`ErrClaimConflict`）。读配置之外的各类失败是：端名未声明、路由落在登记它的端点的认领之外（`ErrUnclaimedRoute`）、gin 拒绝装载（`ErrRouteConflict`）、中间件约束成环、跨阶段约束与阶段顺序相反、`Spec` 的文档结构不合法、监听绑定失败各是一类。**`ErrRouteConflict` 只承载 gin 拒绝装载**：同一个端点上 gin 拒绝的路由冲突，以及一条路由连同该端各层超出 gin 一条链所能容纳的 handler 数（见路由引擎一节）。包裹一律用 `%w`，底层的 `net` 错误链保持完好。
@@ -789,7 +795,8 @@ stateDiagram-v2
 
 - **接受循环异常退出**：记入日志，该端此后不再接受请求，`Accepting` 随之返回 `false`。绑定已在 `Serve` 的同步部分成功，此后的退出不再有终止启动这条路；`Run` 此刻阻塞等待宿主取消，本模块没有唤醒它的途径（[ADR-lifecycle-stages](../../../adr/adr-lifecycle-stages.md)）。本模块不判定这是否构成不健康，那归读取 `Accepting` 的一方。**接受的代价**：进程活着但该端不再接受请求，察觉它要靠有人去读这个状态，而不是靠进程退出。
 - **排空时限到期**：仍在途的请求被切断，失败在 `Stop` 阶段以 `ErrDrainTimeout` 报出。
-- **SSE 写时限到期**：阻塞的 `Send` 因写时限到期返回错误；回调返回该错误时，入口模块按流式应答失败处理，记录错误并放弃连接。`SSEWriter.SetWriteDeadline` 在底层响应写出者不支持写时限时返回匹配 `net/http.ErrNotSupported` 的错误。
+- **HTTP/2 写字节超时到期**：一次写连续一个 `write-timeout` 没有写出任何字节，连接关闭；TLS 上关闭连接时发出的 `close_notify` 对不读取的对端最长等 5 秒，阻塞的写随后返回错误，该连接上的其余流一并结束；`write-timeout` 为 0 的监听没有这一超时。
+- **SSE 写时限到期**：在 HTTP/1.1 上，阻塞的 `Send` 因写时限到期返回错误；在 HTTP/2 上，套接字写未被阻塞时重置该流，套接字写已阻塞时要等连接关闭，`Send` 才返回错误。回调返回该错误时，入口模块按流式应答失败处理，记录错误并放弃连接。`SSEWriter.SetWriteDeadline` 在底层响应写出者不支持写时限时返回匹配 `net/http.ErrNotSupported` 的错误。
 - **进程内分派被拒**：目标监听不处于监听中时 `Dispatch` 返回 `ErrNotAccepting`，端名未声明时返回 `ErrUnknownEndpoint`，两者都不写应答，由调用方决定怎样答它自己的调用者。
 - **错误响应的写出**：响应已经开始流出去时，`Fail` 不写入，只中止其后的 handler，已提交的状态码与响应体不被改写。
 - **各登记层与 handler 的 panic**：兜底层接住它并记一行日志，该请求随后结束，同一进程的其余连接照常服务。响应那一侧分两档：handler 尚未写出任何输出时，经错误响应的接口写出一次 500；头部已经提交之后再 panic 时状态码无法改写，该请求以已提交的形态结束，日志照写。**观测阶段自身的 panic 不由它应答**：那一次越过兜底层抵达 `net/http`，连接被关闭，调用方拿到连接中断。
@@ -851,6 +858,7 @@ gin 的 `*gin.Context` 只在它所属那次请求的处理期间有效：handle
 | 路径作用域与 API 根 | 已实现 | `pkg/http/scope.go` `Scope`、`Scope.Valid`；`pkg/http/surface.go` `Spec.Scope`、`Spec.APIRoot`、`Spec.ResolvePath`；`pkg/http/spec.go` `validateSpecRoot`、`validateDocumentPaths` |
 | operation 声明资源与 OpenAPI 片段生成 | 已实现 | `pkg/http/operation.go` `Operations`、`Operation`、`ProblemDocument`；`pkg/internal/openapigen` `Generate`；`pkg/http/openapigen` `Generate`（给宿主模块的转出口） |
 | 排空信号 | 已实现 | `pkg/http/draining.go` `Draining`、`pkg/http/listener.go` `(*listener).start`、`(*listener).stop` |
+| HTTP/2 写字节超时 | 已实现 | `pkg/http/listener.go` `(*listener).start` |
 | SSE 写时限 | 已实现 | `pkg/http/reply.go` `(*SSEWriter).SetWriteDeadline`、`(*SSEWriter).Send` |
 | 进程内分派 `Dispatcher`、`ErrNotAccepting` 与分派请求的在途计数 | 已实现 | `pkg/http/dispatcher.go` `Dispatcher`、`(*router).Dispatch`，`pkg/http/errors.go` `ErrNotAccepting`，`pkg/http/listener.go` `(*listener).dispatch`、`inFlight`，`pkg/http/module.go` `Module` |
 | 接入记录 `Entry`、`EntryOf`，访问记录里派生请求的接入端点 | 已实现 | `pkg/http/entry.go` `Entry`、`EntryOf`，`pkg/http/dispatch.go` `(*dispatch).handler`，`pkg/http/accesslog.go` `accessLog` |

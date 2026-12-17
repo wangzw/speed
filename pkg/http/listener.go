@@ -94,6 +94,7 @@ func (l *listener) start(s listenerSettings, h nethttp.Handler, logger *slog.Log
 		ReadTimeout:       s.readTimeout,
 		WriteTimeout:      s.writeTimeout,
 		IdleTimeout:       s.idleTimeout,
+		HTTP2:             &nethttp.HTTP2Config{WriteByteTimeout: s.writeTimeout},
 		// Every request context descends from this one, which is how the draining signal
 		// reaches a handler without a layer of its own on the chain.
 		BaseContext: func(net.Listener) context.Context {
