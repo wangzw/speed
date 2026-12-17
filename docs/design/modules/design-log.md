@@ -191,13 +191,13 @@ func Transport(base http.RoundTripper) http.RoundTripper
 | `host` | 请求的目标主机 |
 | `path` | 请求路径，不含 query |
 | `http_status` | 对端有应答时的状态码；无应答时没有这一项 |
-| `outcome` | 2xx 为 `ok`，其余为 `failed` |
+| `outcome` | 2xx 与应答条件请求的 304 为 `ok`，其余为 `failed` |
 | `duration_ms` | 从发出请求到它返回的毫秒数 |
 | `cause` | 无应答时的失败分类 |
 
 **query、请求头与两侧的正文都不进记录。** 授权码、令牌、state、cookie、签名断言与消息正文都经这些位置传输，记录带上一项就会把它送到日志链写往的每一个目的地。`cause` 取 net/http 包在 `*url.Error` 内的错误，不取该包装自身的文本：那层文本引用完整请求 URL，query 在其中。
 
-**2xx 是唯一的成功。** 其余状态一律记 `failed`，重定向在内：本仓库装配的客户端不跟随重定向，3xx 表示请求落在它点名的资源之外，这正是运维要看见的事。
+**2xx 与应答条件请求的 304 是成功。** 请求带着 `If-None-Match` 或 `If-Modified-Since` 时，304 表示它点名的资源没有变，正是调用方要的答复；两个请求头都没带却得到 304，是对端没有守协议，仍记 `failed`。其余状态一律记 `failed`，重定向在内：本仓库装配的客户端不跟随重定向，重定向表示请求落在它点名的资源之外，这正是运维要看见的事。
 
 记录经请求上下文里的 logger 写出（`FromContext`，见[取 logger 的途径](#取-logger-的途径)），上下文没有 logger 时经 `Default()` 写出，因而落在引导链上。
 

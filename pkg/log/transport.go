@@ -39,7 +39,7 @@ func (t loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			"outcome", outcomeFailed,
 			"duration_ms", elapsed,
 			"cause", causeOf(err))
-	case resp.StatusCode < 200 || resp.StatusCode >= 300:
+	case !succeeded(req, resp.StatusCode):
 		logger.Error("log: an outbound HTTP request failed",
 			"method", method,
 			"host", host,
@@ -63,6 +63,14 @@ func (t loggingTransport) CloseIdleConnections() {
 	if c, ok := t.base.(interface{ CloseIdleConnections() }); ok {
 		c.CloseIdleConnections()
 	}
+}
+
+func succeeded(req *http.Request, statusCode int) bool {
+	if statusCode >= 200 && statusCode < 300 {
+		return true
+	}
+	return statusCode == http.StatusNotModified &&
+		(len(req.Header.Values("If-None-Match")) > 0 || len(req.Header.Values("If-Modified-Since")) > 0)
 }
 
 func targetOf(req *http.Request) (method, host, path string) {

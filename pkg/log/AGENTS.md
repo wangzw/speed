@@ -41,10 +41,11 @@ The API is the package's godoc.
 - **Every outbound HTTP request is recorded, and the record carries no query,
   no header and no body.** `Transport` wraps a client's transport and writes
   one record per call: `method`, `host`, `path` (never the query),
-  `http_status` where a response came back, `outcome` (`ok` for a 2xx,
-  `failed` otherwise), `duration_ms`, and, when the call produced no response,
-  the `cause` underneath net/http's `url.Error` — never that wrapper's own
-  text, which quotes the request URL including the query
+  `http_status` where a response came back, `outcome` (`ok` for a 2xx and for
+  a 304 that answers a request carrying `If-None-Match` or
+  `If-Modified-Since`, `failed` otherwise), `duration_ms`, and, when the call
+  produced no response, the `cause` underneath net/http's `url.Error` — never
+  that wrapper's own text, which quotes the request URL including the query
   (`pkg/log/transport.go` `Transport`, `causeOf`). The query is where an
   authorization code, a token and a state travel; a header or a body carries a
   token, a cookie, a signed assertion or a message body. None of them reaches
