@@ -16,6 +16,7 @@ import {
   resetHeading,
   waitOutTheResetSecond,
 } from '../helpers/password-reset'
+import { expectSessionEnded } from '../helpers/session-ended'
 
 const PHONE_NATIONAL = '13800138000'
 const PHONE_E164 = '+8613800138000'
@@ -197,21 +198,7 @@ test('password-reset-sms: a phone-code reset writes a new password and ends the 
       if (other === undefined) {
         throw new Error('the second device has no page')
       }
-      await other
-        .getByTestId('account-entry-trigger')
-        .click()
-      await other
-        .getByRole('menuitem', {
-          name: copy('demo', 'account.sections.profile'),
-          exact: true,
-        })
-        .click()
-      await expect(
-        other.getByRole('heading', {
-          name: copy('authUi', 'sessionEnded.title'),
-          exact: true,
-        }),
-      ).toBeVisible()
+      await expectSessionEnded(other)
     })
 
     await test.step('the new password signs in and the old one is refused', async () => {

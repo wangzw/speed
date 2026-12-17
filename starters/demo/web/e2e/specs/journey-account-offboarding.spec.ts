@@ -24,6 +24,7 @@ import type { E2EServer } from '../fixtures/server'
 import { scaledTimeout } from '../fixtures/time-scale'
 import { copy, copyPattern } from '../helpers/i18n'
 import { chooseSelectOption } from '../helpers/select-option'
+import { expectSessionEnded } from '../helpers/session-ended'
 import { switchToTenant } from '../helpers/switch-tenant'
 import { totpCode } from '../helpers/totp'
 
@@ -159,14 +160,6 @@ async function tabUntilFocused(page: Page, label: string): Promise<void> {
 function emptyState(page: Page): Locator {
   return page.getByRole('heading', {
     name: copy('adminUi', 'accounts.empty.title'),
-    exact: true,
-  })
-}
-
-function sessionEndedHeading(page: Page): Locator {
-  return page.getByRole('heading', {
-    level: 1,
-    name: copy('authUi', 'sessionEnded.title'),
     exact: true,
   })
 }
@@ -467,24 +460,7 @@ test('account-offboarding: an operator disables a member and the member returns 
         throw new Error('the member page was never opened')
       }
       const memberB = memberBPage
-      const ended = sessionEndedHeading(memberB)
-
-      if (!(await ended.isVisible())) {
-        const trigger = memberB
-          .getByTestId('account-entry-trigger')
-        if ((await trigger.count()) > 0) {
-          await trigger.click().catch(() => undefined)
-          await memberB
-            .getByRole('menuitem', {
-              name: copy('demo', 'account.sections.profile'),
-              exact: true,
-            })
-            .click()
-            .catch(() => undefined)
-        }
-      }
-
-      await expect(ended).toBeVisible()
+      await expectSessionEnded(memberB)
       await expect(
         memberB.getByText(copy('authUi', 'sessionEnded.description'), {
           exact: true,

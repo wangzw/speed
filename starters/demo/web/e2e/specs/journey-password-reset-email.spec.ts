@@ -15,6 +15,7 @@ import {
   resetHeading,
   waitOutTheResetSecond,
 } from '../helpers/password-reset'
+import { expectSessionEnded } from '../helpers/session-ended'
 
 const NEW_PASSWORD = 'reset-Password-456'
 
@@ -125,21 +126,7 @@ test('password-reset-email: an addressed code resets the password and ends the o
       if (other === undefined) {
         throw new Error('the second device has no page')
       }
-      await other
-        .getByTestId('account-entry-trigger')
-        .click()
-      await other
-        .getByRole('menuitem', {
-          name: copy('demo', 'account.sections.profile'),
-          exact: true,
-        })
-        .click()
-      await expect(
-        other.getByRole('heading', {
-          name: copy('authUi', 'sessionEnded.title'),
-          exact: true,
-        }),
-      ).toBeVisible()
+      await expectSessionEnded(other)
     })
 
     await test.step('the new password signs in and the old one is refused', async () => {
