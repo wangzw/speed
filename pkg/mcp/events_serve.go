@@ -143,18 +143,16 @@ func (s *server) eventByName(name string) *eventType {
 func writeEventRefusal(w nethttp.ResponseWriter, logger *slog.Logger, refused *refusal,
 	id jsonrpc.ID, cause error,
 ) {
-	refused.write(w, id)
 	if refused.err == nil {
 		logger.Info("mcp: an event subscription is refused", "status", refused.status)
-		return
-	}
-	if refused.err.Code == jsonrpc.CodeInternalError {
+	} else if refused.err.Code == jsonrpc.CodeInternalError {
 		attrs := []any{"code", refused.err.Code}
 		if cause != nil {
 			attrs = append(attrs, "error", cause)
 		}
 		logger.Warn("mcp: an event subscription is refused", attrs...)
-		return
+	} else {
+		logger.Info("mcp: an event subscription is refused", "code", refused.err.Code)
 	}
-	logger.Info("mcp: an event subscription is refused", "code", refused.err.Code)
+	refused.write(w, id)
 }

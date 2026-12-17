@@ -19,7 +19,10 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+
 	"github.com/vislake/speed/pkg/core"
+	"github.com/vislake/speed/pkg/core/coretest"
 	speedhttp "github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/mcp/events"
 	"github.com/vislake/speed/pkg/mcp/manifest"
@@ -804,6 +807,38 @@ func (r *serveTestRecorder) snapshot() (status int, flushed bool, body string) {
 	return r.status, r.flushed, r.body.String()
 }
 
+type serveTestBlockingWriter struct {
+	header      nethttp.Header
+	started     chan struct{}
+	release     chan struct{}
+	writeOnce   sync.Once
+	releaseOnce sync.Once
+}
+
+func newServeTestBlockingWriter() *serveTestBlockingWriter {
+	return &serveTestBlockingWriter{
+		header:  make(nethttp.Header),
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+}
+
+func (w *serveTestBlockingWriter) Header() nethttp.Header { return w.header }
+
+func (w *serveTestBlockingWriter) WriteHeader(int) {}
+
+func (w *serveTestBlockingWriter) Write(p []byte) (int, error) {
+	w.writeOnce.Do(func() { close(w.started) })
+	<-w.release
+	return len(p), nil
+}
+
+func (w *serveTestBlockingWriter) Flush() {}
+
+func (w *serveTestBlockingWriter) letGo() {
+	w.releaseOnce.Do(func() { close(w.release) })
+}
+
 type serveTestDeadlineRecorder struct {
 	mu             sync.Mutex
 	header         nethttp.Header
@@ -1235,6 +1270,119 @@ func TestEventStreamRefusalRecords(t *testing.T) {
 			t.Errorf("Open was called %d times, want none", source.openCount())
 		}
 	})
+}
+
+// TestEventStreamRefusalRecordIsWrittenBeforeTheAnswer checks that the refusal record is in the log while the answer write is blocked.
+func TestEventStreamRefusalRecordIsWrittenBeforeTheAnswer(t *testing.T) {
+	const causeText = "the guard endpoint answered 500"
+	id, err := jsonrpc.MakeID("refusal-1")
+	if err != nil {
+		t.Fatalf("building the refusal id: %v", err)
+	}
+	cases := []struct {
+		name    string
+		refused *refusal
+		cause   error
+		check   func(t *testing.T, record map[string]any)
+	}{
+		{
+			name: "code refusal",
+			refused: &refusal{
+				status: nethttp.StatusOK,
+				err: &jsonrpc.Error{
+					Code:    streamForbiddenCode,
+					Message: "the guard refused",
+				},
+			},
+			check: func(t *testing.T, record map[string]any) {
+				if record["level"] != "INFO" {
+					t.Errorf("the code refusal record is at level %v, want INFO", record["level"])
+				}
+				if code, _ := record["code"].(float64); code != -32024 {
+					t.Errorf("the code refusal record code is %v, want -32024", record["code"])
+				}
+			},
+		},
+		{
+			name: "plain-text refusal",
+			refused: &refusal{
+				status: nethttp.StatusUnsupportedMediaType,
+				text:   "Content-Type must be 'application/json'",
+			},
+			check: func(t *testing.T, record map[string]any) {
+				if record["level"] != "INFO" {
+					t.Errorf("the plain-text refusal record is at level %v, want INFO",
+						record["level"])
+				}
+				if status, _ := record["status"].(float64); status != 415 {
+					t.Errorf("the plain-text refusal record status is %v, want 415",
+						record["status"])
+				}
+			},
+		},
+		{
+			name: "internal error",
+			refused: &refusal{
+				status: nethttp.StatusOK,
+				err: &jsonrpc.Error{
+					Code:    jsonrpc.CodeInternalError,
+					Message: "internal error",
+				},
+			},
+			cause: errors.New(causeText),
+			check: func(t *testing.T, record map[string]any) {
+				if record["level"] != "WARN" {
+					t.Errorf("the internal error record is at level %v, want WARN",
+						record["level"])
+				}
+				if code, _ := record["code"].(float64); code != jsonrpc.CodeInternalError {
+					t.Errorf("the internal error record code is %v, want %d",
+						record["code"], jsonrpc.CodeInternalError)
+				}
+				if text, _ := record["error"].(string); !strings.Contains(text, causeText) {
+					t.Errorf("the internal error record error is %v, want it to carry the cause",
+						record["error"])
+				}
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs syncBuffer
+			logger := slog.New(slog.NewJSONHandler(&logs, nil))
+			w := newServeTestBlockingWriter()
+			defer w.letGo()
+			done := make(chan struct{})
+			go func() {
+				writeEventRefusal(w, logger, tc.refused, id, tc.cause)
+				close(done)
+			}()
+			select {
+			case <-w.started:
+			case <-time.After(coretest.Scale(5 * time.Second)):
+				t.Fatal("the refusal write did not start")
+			}
+			var record map[string]any
+			for _, candidate := range records(t, &logs) {
+				if candidate["msg"] == "mcp: an event subscription is refused" {
+					record = candidate
+					break
+				}
+			}
+			if record == nil {
+				t.Errorf("no refusal record was logged while the answer write is blocked; log:\n%s",
+					logs.String())
+			} else {
+				tc.check(t, record)
+			}
+			w.letGo()
+			select {
+			case <-done:
+			case <-time.After(coretest.Scale(5 * time.Second)):
+				t.Fatal("the refusal write did not finish after release")
+			}
+		})
+	}
 }
 
 // TestEventStreamRefusalIsWrittenBeforeRelease checks through the production
