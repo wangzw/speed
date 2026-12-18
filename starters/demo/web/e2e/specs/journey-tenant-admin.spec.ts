@@ -897,6 +897,9 @@ test.describe('the tenant administrator manages the organization', () => {
         ).toBeVisible()
 
         await chooseInvitationStatus(page, 'invitations.status.accepted')
+        // The section keeps the previous empty state with no table while the
+        // filter request is in flight; wait for the table before reading a status.
+        await expect(invitationsSection(page).getByRole('table')).toBeVisible()
         await expect
           .poll(() => invitationStatus(page, e2eInvitee.identifier))
           .toBe(copy('adminUi', 'invitations.status.accepted'))
