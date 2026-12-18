@@ -16,11 +16,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
 	"github.com/vislake/speed/pkg/db/internal/dbsuite"
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 )
 
 const (
@@ -1121,7 +1121,7 @@ func TestGORMsOwnMessagesGoToTheDetailAttribute(t *testing.T) {
 // arrive at their levels, with the call site outside GORM.
 func TestGORMsOwnMessagesReachTheLoggerFromInsideGORM(t *testing.T) {
 	rec := &recordingHandler{}
-	root, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "messages.db")), &gorm.Config{
+	root, err := gorm.Open(sqlitedialect.Open(filepath.Join(t.TempDir(), "messages.db")), &gorm.Config{
 		DisableAutomaticPing: true,
 		Logger:               directLogger(rec, logger.Info, notSlow),
 	})

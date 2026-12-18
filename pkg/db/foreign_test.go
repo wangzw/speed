@@ -11,17 +11,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 )
 
 func plainSQLite(t *testing.T, path string) *gorm.DB {
 	t.Helper()
-	handle, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: logger.Discard})
+	handle, err := gorm.Open(sqlitedialect.Open(path), &gorm.Config{Logger: logger.Discard})
 	if err != nil {
 		t.Fatalf("opening the SQLite database at %s: %v", path, err)
 	}

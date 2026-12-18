@@ -30,7 +30,7 @@ func TestBeginStatementReadsTheLocatorTheWayTheDriverDocumentsIt(t *testing.T) {
 		{"file:/var/lib/app/app.db?_txlock=deferred", false, "BEGIN DEFERRED"},
 		// The driver reads the first _txlock the query gives.
 		{"/var/lib/app/app.db?_txlock=deferred&_txlock=exclusive", false, "BEGIN DEFERRED"},
-		// The driver drops _txlock beside _time_format; this reading does not.
+		// Modernc honours _txlock beside _time_format, and this reading reads it whichever way.
 		{"/var/lib/app/app.db?_time_format=sqlite&_txlock=deferred", false, "BEGIN DEFERRED"},
 		// A file: URI whose last mode is ro never writes.
 		{"file:/var/lib/app/app.db?mode=ro", false, "BEGIN DEFERRED"},

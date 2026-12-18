@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 
@@ -25,6 +24,7 @@ import (
 	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/db"
 	speedhttp "github.com/vislake/speed/pkg/http"
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 	"github.com/vislake/speed/pkg/log"
 )
 
@@ -259,7 +259,7 @@ var _ db.Database = fakeDatabase{}
 
 func brokenDatabase(t *testing.T) db.Database {
 	t.Helper()
-	handle, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: gormlogger.Discard})
+	handle, err := gorm.Open(sqlitedialect.Open(":memory:"), &gorm.Config{Logger: gormlogger.Discard})
 	if err != nil {
 		t.Fatalf("opening an in-memory handle: %v", err)
 	}

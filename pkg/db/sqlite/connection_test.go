@@ -5,12 +5,12 @@ import (
 	"testing"
 	"time"
 
-	sqlitedriver "github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/db/internal/dbsuite"
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 )
 
 // TestConnectionBoundsTheWaitForTheOneConnectionOfAnInMemoryDatabase runs the engine- neutral case
@@ -29,7 +29,7 @@ func TestConnectionBoundsTheWaitForAConnectionOfAFullPool(t *testing.T) {
 // TestConnectionBoundsTheWaitOnAHandleThisModuleDidNotOpen runs it on a handle a host opened itself
 // with gorm.Open, whose pool it holds to one connection.
 func TestConnectionBoundsTheWaitOnAHandleThisModuleDidNotOpen(t *testing.T) {
-	handle, err := gorm.Open(sqlitedriver.Open(filepath.Join(t.TempDir(), "host.db")),
+	handle, err := gorm.Open(sqlitedialect.Open(filepath.Join(t.TempDir(), "host.db")),
 		&gorm.Config{Logger: logger.Discard})
 	if err != nil {
 		t.Fatalf("opening a handle of the host's own: %v", err)
@@ -46,7 +46,7 @@ func TestConnectionBoundsTheWaitOnAHandleThisModuleDidNotOpen(t *testing.T) {
 // TestConnectionBoundsTheWaitOnAHandleThatPreparesItsStatements runs it on a handle a host opened
 // with PrepareStmt.
 func TestConnectionBoundsTheWaitOnAHandleThatPreparesItsStatements(t *testing.T) {
-	handle, err := gorm.Open(sqlitedriver.Open(filepath.Join(t.TempDir(), "prepared.db")),
+	handle, err := gorm.Open(sqlitedialect.Open(filepath.Join(t.TempDir(), "prepared.db")),
 		&gorm.Config{Logger: logger.Discard, PrepareStmt: true})
 	if err != nil {
 		t.Fatalf("opening a handle of the host's own: %v", err)

@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 
-	sqlitedriver "github.com/glebarez/sqlite"
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 )
 
 // driverName is the database/sql driver every connection this engine opens goes
@@ -19,9 +19,9 @@ func init() { sql.Register(driverName, transactionDriver{Driver: registeredDrive
 // registeredDriver is taken from the binding's own registration, so functions a
 // host registers with the driver package reach these connections too.
 func registeredDriver() driver.Driver {
-	pool, err := sql.Open(sqlitedriver.DriverName, "")
+	pool, err := sql.Open(sqlitedialect.DriverName, "")
 	if err != nil {
-		panic("db: the SQLite driver is not registered under " + sqlitedriver.DriverName + ": " + err.Error())
+		panic("db: the SQLite driver is not registered under " + sqlitedialect.DriverName + ": " + err.Error())
 	}
 	inner := pool.Driver()
 	_ = pool.Close()
@@ -107,16 +107,72 @@ func (c transactionConn) queryOnly() bool {
 	return ok && on != 0
 }
 
+func (c transactionConn) Prepare(query string) (driver.Stmt, error) {
+	stmt, err := c.Conn.Prepare(query)
+	if err != nil {
+		return nil, err
+	}
+	return wrapPreparedStatement(stmt), nil
+}
+
 func (c transactionConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
 	if preparer, ok := c.Conn.(driver.ConnPrepareContext); ok {
-		return preparer.PrepareContext(ctx, query)
+		stmt, err := preparer.PrepareContext(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+		return wrapPreparedStatement(stmt), nil
 	}
 	return c.Prepare(query)
 }
 
-func (c transactionConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
-	return c.execer.ExecContext(ctx, query, args)
+func wrapPreparedStatement(stmt driver.Stmt) driver.Stmt {
+	if withContext, ok := stmt.(statementWithContext); ok {
+		return zeroResultStmt{statementWithContext: withContext}
+	}
+	return stmt
 }
+
+type statementWithContext interface {
+	driver.Stmt
+	driver.StmtExecContext
+	driver.StmtQueryContext
+}
+
+type zeroResultStmt struct{ statementWithContext }
+
+func (s zeroResultStmt) Exec(args []driver.Value) (driver.Result, error) {
+	result, err := s.statementWithContext.Exec(args)
+	return normalizeResult(result, err)
+}
+
+func (s zeroResultStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
+	result, err := s.statementWithContext.ExecContext(ctx, args)
+	return normalizeResult(result, err)
+}
+
+func (c transactionConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	result, err := c.execer.ExecContext(ctx, query, args)
+	return normalizeResult(result, err)
+}
+
+// normalizeResult replaces the nil driver.Result modernc returns when a text
+// executes no statement; database/sql wraps that nil and GORM panics reading
+// RowsAffected.
+func normalizeResult(result driver.Result, err error) (driver.Result, error) {
+	if err != nil || result != nil {
+		return result, err
+	}
+	return zeroResult{}, nil
+}
+
+// zeroResult stands in for the nil result modernc returns for a text that
+// executes no statement. The old driver exposed the connection's current
+// changes() and last_insert_rowid(); a deterministic 0, 0 is accepted instead.
+type zeroResult struct{}
+
+func (zeroResult) LastInsertId() (int64, error) { return 0, nil }
+func (zeroResult) RowsAffected() (int64, error) { return 0, nil }
 
 func (c transactionConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	if queryer, ok := c.Conn.(driver.QueryerContext); ok {

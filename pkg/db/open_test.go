@@ -12,8 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 )
 
 // These cases live in package db because the opener is unexported.
@@ -28,7 +29,7 @@ func sqliteSpec() Spec {
 		ModuleName:          sqliteNamespace,
 		ConfigNamespace:     sqliteNamespace,
 		Dialect:             SQLite,
-		Dialector:           sqlite.Open,
+		Dialector:           sqlitedialect.Open,
 		ConstraintViolation: sqliteViolation,
 	}
 }
@@ -117,7 +118,7 @@ func TestTheLocatorReachesTheDriverTrimmed(t *testing.T) {
 	spec := sqliteSpec()
 	spec.Dialector = func(dsn string) gorm.Dialector {
 		seen = dsn
-		return sqlite.Open(dsn)
+		return sqlitedialect.Open(dsn)
 	}
 	handle, err := openHandle(t.Context(), spec, sqliteSection(" "+path+" "), discardingLogger())
 	if err != nil {

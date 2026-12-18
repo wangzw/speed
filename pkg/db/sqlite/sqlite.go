@@ -6,13 +6,13 @@ package sqlite
 import (
 	"errors"
 
-	gosqlite "github.com/glebarez/go-sqlite"
-	sqlitedriver "github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+	moderncsqlite "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 )
 
 const (
@@ -29,9 +29,9 @@ const (
 // subdirectory a migration set keeps this engine's files in.
 const Dialect = db.SQLite
 
-// Dialector binds the SQLite driver to a connection locator, for pkg/db to open the handle with. A locator that puts its connections in shared-cache mode is refused: awaiting a table lock there is bounded by neither the busy timeout nor a context.
+// Dialector binds the SQLite driver to a connection locator, for pkg/db to open the handle with. A locator that puts its connections in shared-cache mode is refused: awaiting a table lock there is not bounded by the busy timeout, and only a context that never ends (no cancellation and no deadline) leaves it unbounded.
 func Dialector(dsn string) gorm.Dialector {
-	dialector := &sqlitedriver.Dialector{DriverName: driverName, DSN: dsn}
+	dialector := &sqlitedialect.Dialector{DriverName: driverName, DSN: dsn}
 	if sharesCache(dsn) {
 		return refusedDialector{Dialector: dialector}
 	}
@@ -40,12 +40,14 @@ func Dialector(dsn string) gorm.Dialector {
 
 var errSharedCache = errors.New("db: SQLite is not opened in shared-cache mode (a file: locator with " +
 	"cache=shared): the driver waits for a table lock another connection of the cache holds until that " +
-	"connection's transaction ends, and neither the busy timeout nor a context ends that wait. An " +
-	"in-memory database of the process's own is :memory:, which this module holds to one connection; " +
-	"a database several connections share is a file")
+	"connection's transaction ends; the busy timeout does not end that wait, and only the statement's " +
+	"context ending does, so only a context that never ends (no cancellation and no deadline) leaves " +
+	"it unbounded. An in-memory database " +
+	"of the process's own is :memory:, which this module holds to one connection; a database several " +
+	"connections share is a file")
 
 // refusedDialector fails at initialisation, before any connection is made.
-type refusedDialector struct{ *sqlitedriver.Dialector }
+type refusedDialector struct{ *sqlitedialect.Dialector }
 
 func (refusedDialector) Initialize(*gorm.DB) error { return errSharedCache }
 
@@ -59,7 +61,7 @@ func sharesCache(dsn string) bool {
 
 // constraintViolation classifies UNIQUE, PRIMARY KEY and ROWID refusals as a duplicated key and FOREIGN KEY as a foreign key violation; the rowid is classified here because the driver's own GORM translation leaves it out. A foreign key is enforced only where the locator turns it on.
 func constraintViolation(err error) error {
-	var refusal *gosqlite.Error
+	var refusal *moderncsqlite.Error
 	if !errors.As(err, &refusal) {
 		return nil
 	}

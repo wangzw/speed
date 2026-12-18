@@ -5,9 +5,9 @@ import (
 	"errors"
 	"testing"
 
-	sqlitedriver "github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 	"github.com/vislake/speed/pkg/tenant"
 	"github.com/vislake/speed/pkg/tenant/internal/tenantctx"
 )
@@ -30,7 +30,7 @@ func (memo) TableName() string { return "memos" }
 
 func open(t *testing.T) *gorm.DB {
 	t.Helper()
-	handle, err := gorm.Open(sqlitedriver.Open("file:"+t.Name()+"?mode=memory&cache=shared"),
+	handle, err := gorm.Open(sqlitedialect.Open("file:"+t.Name()+"?mode=memory&cache=shared"),
 		&gorm.Config{})
 	if err != nil {
 		t.Fatalf("opening the handle: %v", err)

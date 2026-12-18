@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	sqlitedriver "github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 	"github.com/vislake/speed/pkg/tenant"
 	"github.com/vislake/speed/pkg/tenant/internal/tenantctx"
 )
@@ -771,7 +771,7 @@ func shapeNote(t *testing.T, handle *gorm.DB, s shape, id string) string {
 
 func openShapesOnSQLite(t *testing.T) *gorm.DB {
 	t.Helper()
-	return filteredShapes(t, sqlitedriver.Open("file:"+t.Name()+"?mode=memory&cache=shared"))
+	return filteredShapes(t, sqlitedialect.Open("file:"+t.Name()+"?mode=memory&cache=shared"))
 }
 
 func filteredShapes(t *testing.T, dialector gorm.Dialector) *gorm.DB {

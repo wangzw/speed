@@ -7,18 +7,18 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
 	"github.com/vislake/speed/pkg/db"
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 	"github.com/vislake/speed/pkg/tenant"
 )
 
 // The roster reads and writes its table over a handle the host opened itself
 // with gorm.Open, as over the one the database module delivers.
 func TestTheRosterWorksOverAHandleTheHostOpened(t *testing.T) {
-	handle, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "host.db")),
+	handle, err := gorm.Open(sqlitedialect.Open(filepath.Join(t.TempDir(), "host.db")),
 		&gorm.Config{Logger: logger.Discard})
 	if err != nil {
 		t.Fatalf("opening a handle of the host's own: %v", err)

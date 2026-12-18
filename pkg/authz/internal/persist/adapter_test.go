@@ -11,11 +11,11 @@ import (
 	"time"
 
 	casbinmodel "github.com/casbin/casbin/v3/model"
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
 	"github.com/vislake/speed/pkg/authz"
 	"github.com/vislake/speed/pkg/db"
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 	"github.com/vislake/speed/pkg/tenant"
 	"github.com/vislake/speed/pkg/tenant/catalog"
 )
@@ -59,7 +59,7 @@ func sqliteDialect() dialect {
 		open: func(t *testing.T) *gorm.DB {
 			t.Helper()
 			dsn := fmt.Sprintf("file:%s_%d?mode=memory&cache=shared", t.Name(), sqliteSeq.Add(1))
-			handle, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+			handle, err := gorm.Open(sqlitedialect.Open(dsn), &gorm.Config{})
 			if err != nil {
 				t.Fatalf("opening the SQLite handle: %v", err)
 			}

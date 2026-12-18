@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 )
 
 // TestEveryFailurePathKeepsTheChain is the executable form of the rule every wrap in this module
@@ -156,7 +156,7 @@ func childrenOf(node error) []error {
 
 func driverRefusal(t *testing.T, locator string) error {
 	t.Helper()
-	session, err := gorm.Open(sqlite.Open(locator), &gorm.Config{})
+	session, err := gorm.Open(sqlitedialect.Open(locator), &gorm.Config{})
 	if err != nil {
 		return err
 	}
@@ -175,7 +175,7 @@ func driverRefusal(t *testing.T, locator string) error {
 
 func statementRefusal(t *testing.T, statement string) error {
 	t.Helper()
-	session, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "refusal.db")), &gorm.Config{})
+	session, err := gorm.Open(sqlitedialect.Open(filepath.Join(t.TempDir(), "refusal.db")), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("opening a connection to produce the driver's own error: %v", err)
 	}

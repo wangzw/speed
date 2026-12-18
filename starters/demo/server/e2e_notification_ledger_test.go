@@ -230,7 +230,7 @@ func waitForE2ELedgerRows(t *testing.T, dsn string, after int64) []e2eLedgerRow 
 }
 
 func readE2ELedger(dsn string, after int64) ([]e2eLedgerRow, error) {
-	database, err := sql.Open("sqlite", "file:"+dsn+"?mode=ro")
+	database, err := sql.Open("sqlite", "file:"+dsn+"?mode=ro&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, fmt.Errorf("opening the ledger: %w", err)
 	}

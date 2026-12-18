@@ -153,7 +153,7 @@ func TestBothCreationRefusalsWriteNoRows(t *testing.T) {
 
 func tableRowCounts(t *testing.T, dsn string) map[string]int64 {
 	t.Helper()
-	database, err := sql.Open("sqlite", "file:"+dsn+"?mode=ro")
+	database, err := sql.Open("sqlite", "file:"+dsn+"?mode=ro&_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatalf("opening the assembly's database: %v", err)
 	}

@@ -5,9 +5,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 )
 
 // Fixture is one dialect's test environment.
@@ -42,7 +43,7 @@ func Fixtures(t *testing.T) []Fixture {
 func OpenSQLite(t *testing.T) *gorm.DB {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "migrations.db")
-	handle, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: logger.Discard})
+	handle, err := gorm.Open(sqlitedialect.Open(path), &gorm.Config{Logger: logger.Discard})
 	if err != nil {
 		t.Fatalf("opening the SQLite fixture at %s: %v", path, err)
 	}

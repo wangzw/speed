@@ -4,15 +4,15 @@ import (
 	"errors"
 	"testing"
 
-	gosqlite "github.com/glebarez/go-sqlite"
 	"gorm.io/gorm"
+	moderncsqlite "modernc.org/sqlite"
 
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/db/internal/dbsuite"
 )
 
 func carriesSQLiteError(err error) bool {
-	var refusal *gosqlite.Error
+	var refusal *moderncsqlite.Error
 	return errors.As(err, &refusal)
 }
 

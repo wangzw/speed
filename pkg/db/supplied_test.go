@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -17,6 +16,7 @@ import (
 	filesource "github.com/vislake/speed/pkg/config/source/file"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 )
 
 type hostDatabase struct{ handle *gorm.DB }
@@ -33,7 +33,7 @@ var _ db.Database = (*hostDatabase)(nil)
 
 func plainHandle(t *testing.T, path string) *gorm.DB {
 	t.Helper()
-	handle, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: logger.Discard})
+	handle, err := gorm.Open(sqlitedialect.Open(path), &gorm.Config{Logger: logger.Discard})
 	if err != nil {
 		t.Fatalf("opening the SQLite database at %s: %v", path, err)
 	}

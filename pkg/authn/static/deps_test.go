@@ -9,7 +9,6 @@ import (
 
 var forbiddenDependencies = []string{
 	"gorm.io/driver/",
-	"github.com/glebarez/",
 	"github.com/jackc/",
 	"github.com/mattn/go-sqlite3",
 	"modernc.org/sqlite",

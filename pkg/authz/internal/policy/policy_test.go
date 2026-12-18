@@ -9,11 +9,11 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
 	"github.com/vislake/speed/pkg/authz"
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 )
 
 var sqliteSeq atomic.Int64
@@ -37,7 +37,7 @@ var tableDDL = []string{
 func openHandle(t *testing.T) *gorm.DB {
 	t.Helper()
 	dsn := fmt.Sprintf("file:%s_%d?mode=memory&cache=shared", t.Name(), sqliteSeq.Add(1))
-	handle, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Discard})
+	handle, err := gorm.Open(sqlitedialect.Open(dsn), &gorm.Config{Logger: logger.Discard})
 	if err != nil {
 		t.Fatalf("opening the SQLite handle: %v", err)
 	}

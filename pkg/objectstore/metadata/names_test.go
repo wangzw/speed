@@ -9,11 +9,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	sqlitedriver "github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db/sqlite"
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 	"github.com/vislake/speed/pkg/objectstore"
 )
 
@@ -169,7 +169,7 @@ func TestARowThatPredatesTheNameMigrationReadsAsUnnamed(t *testing.T) {
 		t.Fatalf("reading the first migration: %v", err)
 	}
 	path := filepath.Join(t.TempDir(), "objects.db")
-	handle, err := gorm.Open(sqlitedriver.Open(path), &gorm.Config{})
+	handle, err := gorm.Open(sqlitedialect.Open(path), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("opening the pre-migration database: %v", err)
 	}

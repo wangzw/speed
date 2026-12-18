@@ -159,8 +159,11 @@ func TestSQLiteDoesNotImportThePostgresDriver(t *testing.T) {
 	for _, line := range deps {
 		pkg := strings.TrimSpace(line)
 		switch {
-		case strings.HasPrefix(pkg, "github.com/glebarez/"):
+		case pkg == "modernc.org/sqlite":
 			sawOwnDriver = true
+		case strings.HasPrefix(pkg, "github.com/glebarez/"):
+			t.Errorf("the SQLite implementation depends on %s, the unmaintained driver this "+
+				"subpackage no longer binds", pkg)
 		case strings.Contains(pkg, "postgres"):
 			t.Errorf("the SQLite implementation depends on %s, so a host deploying on SQLite carries "+
 				"the PostgreSQL driver too", pkg)

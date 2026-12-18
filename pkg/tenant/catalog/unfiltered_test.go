@@ -5,10 +5,10 @@ import (
 	"errors"
 	"testing"
 
-	sqlitedriver "github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 	"github.com/vislake/speed/pkg/tenant"
 )
 
@@ -17,7 +17,7 @@ const ordersDDL = "CREATE TABLE orders (tenant_id TEXT NOT NULL, id TEXT NOT NUL
 
 func openUnfiltered(t *testing.T) *gorm.DB {
 	t.Helper()
-	handle, err := gorm.Open(sqlitedriver.Open("file:"+t.Name()+"?mode=memory&cache=shared"),
+	handle, err := gorm.Open(sqlitedialect.Open("file:"+t.Name()+"?mode=memory&cache=shared"),
 		&gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatalf("opening the handle: %v", err)

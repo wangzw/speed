@@ -106,9 +106,10 @@ The API is the package's godoc, the root package's and each subpackage's. Read
   handle already on one connection (a transaction, a pinned session), or on a
   wrapper naming no pool, runs `fn` on itself (`pooledOn`). It reads, sets and
   restores no lock timeout: a statement in `fn`
-  waits for a lock as its engine makes it wait, for the connection's busy
-  timeout on SQLite and until the context, `lock_timeout` or
-  `statement_timeout` ends it on PostgreSQL. A wrapper that reset a timeout
+  waits for a lock as its engine makes it wait: on SQLite for the connection's
+  busy timeout, or until the statement's context ends the wait, and on
+  PostgreSQL until the context, `lock_timeout` or `statement_timeout` ends it.
+  A wrapper that reset a timeout
   before a statement would cost a round trip on every audited row and would
   put a statement ahead of `ROLLBACK TO SAVEPOINT` inside a transaction
   PostgreSQL has aborted.
@@ -123,8 +124,8 @@ The API is the package's godoc, the root package's and each subpackage's. Read
   dropped — on `:memory:`, the database with it — racing the release.
 - **The SQLite subpackage refuses a locator in shared-cache mode**, delivered or
   opened: its `Dialector` fails to initialise (`sharesCache`). The driver waits
-  for a shared-cache table lock through `sqlite3_unlock_notify`, which neither
-  the busy timeout nor a context ends. The locator is read as the driver hands
+  for a shared-cache table lock through `sqlite3_unlock_notify`, which the busy
+  timeout does not end and the statement's context does. The locator is read as the driver hands
   it to SQLite and as SQLite parses it (`readLocator`, `sqliteURI`) — the URI
   ending at a `#`, `%HH` decoded in the name and the parameters, an escaped NUL
   ending the part it is in, an empty parameter name skipped, the last of a
@@ -134,25 +135,35 @@ The API is the package's godoc, the root package's and each subpackage's. Read
   database under a pool. The cases in `scope_test.go` hold both readings to
   what two real connections observe.
 - **A SQLite lock wait lasts the busy timeout on Linux, and the guarantee
-  lives in the dependency pins.** SQLite's busy handler sleeps in
-  `nanosleep(2)`, which a signal ends early, and the Go runtime signals threads
-  with SIGURG to preempt goroutines. `modernc.org/libc` resumes the sleep for
-  the time left after such a signal from v1.75.6 on, and nothing in this module
-  changes the sleep: the version `pkg/go.mod` pins is the whole mechanism, so
-  a downgrade of `modernc.org/libc` or `modernc.org/sqlite` below it brings
-  back a wait that gives up early under load. `sqlite/busywait_linux_test.go`
-  holds the pin by signalling the waiting thread every millisecond and
-  requiring the wait to last the busy timeout. It compiles on Linux only, so it
-  runs on the CI runners and not on a macOS checkout, and
+  lives in the dependency pins.** For a statement whose context can end
+  (`ctx.Done()` is non-nil), the pure-Go driver installs a busy handler that
+  waits with Go timers and ends the wait when the timeout passes or the
+  context is done. A statement without such a context, including `BEGIN` and
+  `COMMIT` as this module sends them, keeps SQLite's default busy callback,
+  which sleeps in `nanosleep(2)`; a signal ends that sleep early, and the Go
+  runtime signals threads with SIGURG to preempt goroutines.
+  `modernc.org/libc` resumes the sleep for the time left after such a signal
+  from v1.75.6 on, and nothing in this module changes the handler: the
+  versions `pkg/go.mod` pins are the whole mechanism, so a downgrade that
+  predates either the Go busy handler or the libc sleep fix brings back a wait
+  that gives up early under load. The in-repo dialect
+  (`pkg/internal/sqlitedialect`) supplies the 5-second busy timeout and
+  `_time_format=sqlite` on a locator that names neither, so every connection
+  defaults to the same lock wait and the sqlite text time format as before.
+  `sqlite/busywait_linux_test.go` holds the pin over a background-context
+  statement by signalling the waiting thread every millisecond and requiring
+  the wait to last the busy timeout. It compiles on Linux only, so it runs on
+  the CI runners and not on a macOS checkout, and
   `tools/check_test_tiers.py` checks that a workflow platform compiles it.
 - **The SQLite subpackage begins every transaction itself**
   (`transactionConn.BeginTx`, `beginStatement`): IMMEDIATE, unless the
   locator's `_txlock` names another mode; DEFERRED for one begun read-only, and
   on a `mode=ro` locator naming no mode. Under SQLite's DEFERRED default a transaction that
   read first is refused the write lock at once under any concurrent writer,
-  and the driver's own begin drops `_txlock` whenever the locator gives
-  `_time_format`. `transactions_test.go` holds the
-  mode to the lock a second connection observes.
+  and the driver's own begin stays DEFERRED unless the locator names a mode
+  and does not fall back to DEFERRED when `query_only` refuses the begin.
+  `transactions_test.go` holds the mode to the lock a second connection
+  observes.
 - **A transaction runs on every locator whose connections cannot write.**
   SQLite begins an IMMEDIATE transaction on a database it opened read-only
   (`mode=ro`, `immutable=1`, a file the process may not write) as a read

@@ -11,11 +11,11 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 )
 
 type pluginRecorder struct {
@@ -227,7 +227,7 @@ func TestOpenedFromAnswersTheDeliveredHandle(t *testing.T) {
 	}); txErr != nil {
 		t.Fatalf("running a transaction on the delivered handle: %v", txErr)
 	}
-	foreign, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "foreign.db")), &gorm.Config{})
+	foreign, err := gorm.Open(sqlitedialect.Open(filepath.Join(t.TempDir(), "foreign.db")), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("opening a handle outside the module: %v", err)
 	}

@@ -9,9 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 )
 
 // TestConnectionRefusesAWaitThatIsNotPositive covers the bound itself: a wait of zero or less would
@@ -46,7 +47,7 @@ func TestConnectionRefusesNoHandle(t *testing.T) {
 // TestConnectionTakesAConnectionOfAHandleThisModuleDidNotOpen covers a handle a host opened itself
 // with gorm.Open: Connection takes its connection from that handle's pool.
 func TestConnectionTakesAConnectionOfAHandleThisModuleDidNotOpen(t *testing.T) {
-	foreign, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "foreign.db")), &gorm.Config{})
+	foreign, err := gorm.Open(sqlitedialect.Open(filepath.Join(t.TempDir(), "foreign.db")), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("opening a handle around this module: %v", err)
 	}
@@ -81,7 +82,7 @@ type opaquePool struct{ *sql.DB }
 // TestConnectionReadsAWrappedPoolOnlyWhenItNamesThePool covers a handle whose ConnPool is a host's
 // wrapper of a pool.
 func TestConnectionReadsAWrappedPoolOnlyWhenItNamesThePool(t *testing.T) {
-	pool, err := sql.Open(sqlite.DriverName, filepath.Join(t.TempDir(), "wrapped.db"))
+	pool, err := sql.Open(sqlitedialect.DriverName, filepath.Join(t.TempDir(), "wrapped.db"))
 	if err != nil {
 		t.Fatalf("opening the pool the wrappers wrap: %v", err)
 	}
@@ -95,7 +96,7 @@ func TestConnectionReadsAWrappedPoolOnlyWhenItNamesThePool(t *testing.T) {
 		{"a wrapper answering neither", opaquePool{pool}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			handle, err := gorm.Open(sqlite.Dialector{Conn: c.conn}, &gorm.Config{Logger: logger.Discard})
+			handle, err := gorm.Open(sqlitedialect.Dialector{Conn: c.conn}, &gorm.Config{Logger: logger.Discard})
 			if err != nil {
 				t.Fatalf("opening a handle on the wrapper: %v", err)
 			}

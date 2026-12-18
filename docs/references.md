@@ -128,8 +128,6 @@
 | REF-gin | Gin | Go 语言的 HTTP Web 框架，提供路由、中间件、请求绑定与渲染 | <https://github.com/gin-gonic/gin> | v1 |
 | REF-gin-contrib-cors | gin-contrib/cors | Gin 的跨源资源共享（CORS）中间件 | <https://github.com/gin-contrib/cors> | v1 |
 | REF-gin-contrib-sessions | gin-contrib/sessions | Gin 的会话中间件，建立在 gorilla/sessions 之上 | <https://github.com/gin-contrib/sessions> | — |
-| REF-glebarez-go-sqlite | glebarez/go-sqlite | 不依赖 cgo 的 SQLite `database/sql` 驱动，建立在 modernc.org/sqlite 之上 | <https://github.com/glebarez/go-sqlite> | v1 |
-| REF-glebarez-sqlite | glebarez/sqlite | 不依赖 cgo 的 GORM SQLite 方言驱动 | <https://github.com/glebarez/sqlite> | v1 |
 | REF-gmsm | tjfoc/gmsm | 国密 SM2、SM3、SM4 算法的 Go 实现 | <https://github.com/tjfoc/gmsm> | — |
 | REF-go-crypt | go-crypt/crypt | Go 语言的多算法口令哈希库，解码、校验与写出多种 crypt 格式 | <https://github.com/go-crypt/crypt> | — |
 | REF-go-github | go-github | GitHub REST API 的 Go 客户端库 | <https://github.com/google/go-github> | — |
@@ -167,6 +165,7 @@
 | REF-micronaut | Micronaut | JVM 上的应用框架，以命名的过滤器阶段排序 HTTP 过滤器 | <https://micronaut.io/> | — |
 | REF-minio-go | MinIO Go Client SDK | 兼容 Amazon S3 的对象存储 Go 客户端，含预签名地址 | <https://github.com/minio/minio-go> | v7 |
 | REF-mise | mise | 开发工具链版本管理与环境加载工具 | <https://mise.jdx.dev/> | — |
+| REF-modernc-sqlite | modernc.org/sqlite | 不依赖 cgo 的 SQLite `database/sql` 驱动 | <https://pkg.go.dev/modernc.org/sqlite> | v1 |
 | REF-mui | Material UI | 实现 Material Design 的 React 组件库，含主题与本地化 | <https://mui.com/material-ui/> | v9 |
 | REF-nats | NATS | 开源消息系统，含提供持久流、键值存储与拉取消费的 JetStream | <https://nats.io/> | — |
 | REF-opencode | opencode | 开源的编码 agent，可以作为 MCP 客户端连接服务器 | <https://github.com/anomalyco/opencode> | v2.5.1 |

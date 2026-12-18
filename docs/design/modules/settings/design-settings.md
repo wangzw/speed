@@ -614,7 +614,7 @@ flowchart TD
 - **不保证租户标识在册。** 写入一个不在名册上的标识不会被拒绝，它留下的行没有租户读它；本模块不认识名册。
 - **不保证写入接口被鉴权。** 访问控制由宿主负责（[ADR-settings-scope](../../../adr/adr-settings-scope.md)）。
 - **不保证写入与调用方的事务同进退。** 写入另取一条连接提交，调用方的事务回滚不撤销它（[ADR-settings-connection](../../../adr/adr-settings-connection.md)）。
-- **不保证连接池被占满、或表被长时间锁住时写入、删除与列举成功。** 五秒内取不到连接即失败，本模块分不出占着连接的是调用方自己的事务还是别的协程（[ADR-settings-connection](../../../adr/adr-settings-connection.md)）。表被锁住时照引擎的设置等锁：SQLite 上每条语句等满连接的忙等时限失败；PostgreSQL 上等到上下文、`lock_timeout` 或 `statement_timeout` 结束它，都没有时一直等到锁放开。
+- **不保证连接池被占满、或表被长时间锁住时写入、删除与列举成功。** 五秒内取不到连接即失败，本模块分不出占着连接的是调用方自己的事务还是别的协程（[ADR-settings-connection](../../../adr/adr-settings-connection.md)）。表被锁住时照引擎的设置等锁：SQLite 上每条语句等到连接的忙等时限或上下文结束才失败；PostgreSQL 上等到上下文、`lock_timeout` 或 `statement_timeout` 结束它，都没有时一直等到锁放开。
 - **不保证敏感项的值不外泄。** 事件载荷与 `Declared` 的列表对敏感项遮蔽值，但值本身以文本存库、出现在 `Entry` 与 `Get` 的返回里；按列表的 `Sensitive` 遮蔽它们、保护库与调用方代码是宿主的责任。
 
 ### 接受的代价

@@ -10,7 +10,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
 	"github.com/vislake/speed/pkg/config"
@@ -18,6 +17,7 @@ import (
 	filesource "github.com/vislake/speed/pkg/config/source/file"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 )
 
 const hostNamespace = "db.testhost"
@@ -27,7 +27,7 @@ func sqliteSpec() db.Spec {
 		ModuleName:          hostNamespace,
 		ConfigNamespace:     hostNamespace,
 		Dialect:             db.SQLite,
-		Dialector:           sqlite.Open,
+		Dialector:           sqlitedialect.Open,
 		ConstraintViolation: func(error) error { return nil },
 	}
 }

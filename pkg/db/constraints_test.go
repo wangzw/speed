@@ -7,16 +7,17 @@ import (
 	"reflect"
 	"testing"
 
-	gosqlite "github.com/glebarez/go-sqlite"
-	"github.com/glebarez/sqlite"
 	pgdriver "gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/schema"
+	moderncsqlite "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
+
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 )
 
 func sqliteViolation(err error) error {
-	var refusal *gosqlite.Error
+	var refusal *moderncsqlite.Error
 	if !errors.As(err, &refusal) {
 		return nil
 	}
@@ -68,7 +69,7 @@ func TestAConstraintRefusalKeepsTheDriversError(t *testing.T) {
 	if errors.Is(err, gorm.ErrForeignKeyViolated) {
 		t.Errorf("a duplicate reports a foreign key violation as well: %v", err)
 	}
-	var driver *gosqlite.Error
+	var driver *moderncsqlite.Error
 	if !errors.As(err, &driver) {
 		t.Fatalf("the refusal no longer carries the driver's error: %#v", err)
 	}
@@ -120,7 +121,7 @@ func TestOnlyTheTwoClassesAreAttached(t *testing.T) {
 // engines' own dialectors.
 func TestTheDialectorKeepsEveryMethodOfTheEngines(t *testing.T) {
 	wrapper := reflect.TypeFor[classifyingDialector]()
-	for _, engine := range []gorm.Dialector{sqlite.Open("engine.db"), pgdriver.Open("host=engine")} {
+	for _, engine := range []gorm.Dialector{sqlitedialect.Open("engine.db"), pgdriver.Open("host=engine")} {
 		typ := reflect.TypeOf(engine)
 		for i := range typ.NumMethod() {
 			name := typ.Method(i).Name

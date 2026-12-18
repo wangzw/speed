@@ -8,13 +8,13 @@ import (
 	"testing"
 	"time"
 
-	sqlitedriver "github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
 	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/internal/dbtest"
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 )
 
 func connectionTimer() time.Duration {
@@ -188,7 +188,7 @@ func TestACallThatMeetsALockWaitsForTheBusyTimeout(t *testing.T) {
 
 // TestTheStoreWorksOverAHandleTheHostOpened checks that the store writes, deletes and lists over a parent-opened handle.
 func TestTheStoreWorksOverAHandleTheHostOpened(t *testing.T) {
-	handle, err := gorm.Open(sqlitedriver.Open(filepath.Join(t.TempDir(), "host.db")),
+	handle, err := gorm.Open(sqlitedialect.Open(filepath.Join(t.TempDir(), "host.db")),
 		&gorm.Config{Logger: logger.Discard})
 	if err != nil {
 		t.Fatalf("opening a handle of the host's own: %v", err)

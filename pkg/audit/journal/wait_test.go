@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	sqlitedriver "github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -22,6 +21,7 @@ import (
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/internal/dbtest"
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 )
 
 const deliveredBusyTimeout = 1500 * time.Millisecond
@@ -554,7 +554,7 @@ func TestAPanicWhileARowIsWrittenHandsTheConnectionBack(t *testing.T) {
 // The journal records over a handle the host opened itself with
 // gorm.Open, as it does over the one the database module delivers.
 func TestTheJournalWorksOverAHandleTheHostOpened(t *testing.T) {
-	handle, err := gorm.Open(sqlitedriver.Open(filepath.Join(t.TempDir(), "host.db")),
+	handle, err := gorm.Open(sqlitedialect.Open(filepath.Join(t.TempDir(), "host.db")),
 		&gorm.Config{Logger: logger.Discard})
 	if err != nil {
 		t.Fatalf("opening a handle of the host's own: %v", err)

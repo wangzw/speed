@@ -145,11 +145,12 @@ The API is the package's godoc, the root package's and `journal`'s.
   writes itself. Nothing a row can see tells a caller's own hold from another
   caller's brief one, which is why the wait is bounded rather than recognised:
   a bound at zero fails such a write whenever anyone else holds the
-  connection, and no bound hangs. The insert's wait for a lock is the engine's
-  — SQLite's busy timeout, which no context ends and which a caller's write
-  transaction on the same file makes the row wait out, PostgreSQL's context,
-  `lock_timeout` or `statement_timeout` — and this module writes no dialect
-  code of its own for it.
+  connection, and no bound hangs. The insert's wait for a lock is the engine's:
+  on SQLite the GORM write's transaction begins `IMMEDIATE` and commits with
+  the background context, so the wait for a caller's write transaction on the
+  same file lasts the busy timeout (the dialect's 5-second default) and does
+  not end with the context; on PostgreSQL it is the context, `lock_timeout` or
+  `statement_timeout`; and this module writes no dialect code of its own for it.
   Telling which table a connection built with `Open` reaches waits for no lock:
   SQLite's main file is read with `PRAGMA database_list`, which takes none, not
   with its table-valued form, which is a query and waits for a shared lock a
