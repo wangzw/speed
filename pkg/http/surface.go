@@ -23,6 +23,23 @@ type Router interface {
 	Endpoints() []string
 }
 
+// ListenerAddresses reports the address each listener actually bound. The Router
+// instance this module builds also implements it; Router does not embed it, so a
+// host that supplies its own Router instance keeps working without implementing
+// it. A caller resolves Router and asserts this optional interface on that value.
+type ListenerAddresses interface {
+	// ListenAddr returns the address the listener named name actually bound. The
+	// value is the string net.Listener.Addr().String reports and the one the
+	// `an HTTP listener is listening` record writes as its address attribute; a
+	// listener configured on port 0 returns the OS-assigned port. An undeclared
+	// listener name returns an error wrapping ErrUnknownListener; a declared
+	// listener that has not bound an address yet returns an error wrapping
+	// ErrNotAccepting. Once bound, the last bound address is returned, including
+	// while draining and after Stop. It is safe to call from any goroutine at any
+	// moment and does not wait for in-flight requests.
+	ListenAddr(name string) (string, error)
+}
+
 // Endpoint is the registration surface of one listening endpoint. Route and Use
 // panic when called outside this module's registration window.
 type Endpoint interface {

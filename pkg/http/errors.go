@@ -8,7 +8,7 @@ import "errors"
 var (
 	// ErrUnknownEndpoint reports a lookup for an endpoint name configuration never declared. The text lists the names that do exist, because that is the fixing action; there is no fallback to a default endpoint.
 	ErrUnknownEndpoint = errors.New("http: endpoint name was never declared")
-	// ErrUnknownListener reports an endpoint that hangs on a listener name the configuration never declared. The text names the endpoint, the listener it named and the listeners that do exist, because picking one of them is the fixing action.
+	// ErrUnknownListener reports an endpoint that hangs on a listener name the configuration never declared, and a ListenAddr lookup of a listener name configuration never declared. The text names the endpoint or the requested name and the listeners that do exist, because picking one of them is the fixing action.
 	ErrUnknownListener = errors.New("http: listener name was never declared")
 	// ErrInvalidConfig reports a value error read out of configuration: an unknown key, a
 	// missing address, the reserved endpoint name, a duration an item refuses, a claim
@@ -44,6 +44,7 @@ var (
 	ErrDrainTimeout = errors.New("http: listener did not drain within its timeout")
 	// ErrNotAccepting reports a dispatch to a listener that is not listening: before it bound
 	// its address, while it drains, after it stops, or once its accept loop has exited on
-	// its own.
+	// its own. It also reports a ListenAddr lookup of a listener that has not bound an
+	// address yet (after Stop, ListenAddr returns the last bound address, unlike Dispatch).
 	ErrNotAccepting = errors.New("http: the listener is not accepting requests")
 )

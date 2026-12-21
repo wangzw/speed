@@ -62,6 +62,20 @@ answer its own request. The module delivers the capability exclusively, from
 the same instance as `Router`, so a host that supplies its own instance for
 this module must implement both.
 
+**A listener's bound address can be read in process through the optional
+`ListenerAddresses` interface.** The `Router` instance this module delivers
+also implements it. Its `ListenAddr(name string) (string, error)` returns the
+address the named listener actually bound: the value of the `address`
+attribute of the `an HTTP listener is listening` record,
+`net.Listener.Addr().String()`, with the OS-assigned port for `:0`. The
+`Router` interface is not extended, so a host-supplied instance keeps working
+without implementing it, and callers assert the optional interface on the
+`Router` value. An undeclared listener name returns an error wrapping
+`ErrUnknownListener`; a declared listener that has not bound an address yet
+returns an error wrapping `ErrNotAccepting`; once bound, the last bound
+address is returned, including after `Stop`. The call is safe from any
+goroutine and does not block on in-flight requests.
+
 **Every request handed to an endpoint carries an entry record.** `EntryOf`
 reads it: `Entry.Endpoint` is the endpoint the request entered through, and
 `Entry.Derived` says another request derived it through `Dispatch`. Selection

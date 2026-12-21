@@ -32,6 +32,9 @@ type listener struct {
 	// listener that never got there return nil: a startup failure rolls back
 	// every constructed instance whatever stage it reached.
 	bound bool
+	// address is what the bound socket reported once, stored under this mutex
+	// so the listening record and ListenAddr agree and the value outlives the socket.
+	address string
 	// accepting is what Accepting reports. It goes false on Stop and on an
 	// accept loop that exited on its own.
 	accepting bool
@@ -105,6 +108,7 @@ func (l *listener) start(s listenerSettings, h nethttp.Handler, logger *slog.Log
 	}
 	// The socket is wrapped so that closing it twice is closing it once.
 	socket = &onceCloser{Listener: socket}
+	address := socket.Addr().String()
 
 	l.mu.Lock()
 	l.settings = s
@@ -114,6 +118,7 @@ func (l *listener) start(s listenerSettings, h nethttp.Handler, logger *slog.Log
 	l.socket = socket
 	l.handler = h
 	l.bound = true
+	l.address = address
 	l.accepting = true
 	l.draining = draining
 	l.drainBegan = make(chan struct{})
@@ -127,7 +132,7 @@ func (l *listener) start(s listenerSettings, h nethttp.Handler, logger *slog.Log
 	// is the one place outside the process that says which.
 	logger.Info(listeningMsg,
 		"listener", s.name,
-		"address", socket.Addr().String(),
+		"address", address,
 		"configured", s.address,
 		"tls", s.tls(),
 		"endpoints", l.endpointNames())
@@ -149,14 +154,16 @@ func (l *listener) accept(server *nethttp.Server, socket net.Listener) {
 	err := server.Serve(socket)
 
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	l.accepting = false
-	if l.stopping || errors.Is(err, nethttp.ErrServerClosed) || errors.Is(err, net.ErrClosed) {
+	anomalous := !l.stopping && !errors.Is(err, nethttp.ErrServerClosed) && !errors.Is(err, net.ErrClosed)
+	name, logger := l.name, l.logger
+	l.mu.Unlock()
+	if !anomalous {
 		return
 	}
-	l.logger.Error("the accept loop of an HTTP listener exited on its own; "+
+	logger.Error("the accept loop of an HTTP listener exited on its own; "+
 		"the listener no longer accepts requests and the process keeps running",
-		"listener", l.name, "error", err)
+		"listener", name, "error", err)
 }
 
 func (l *listener) stop(ctx context.Context) error {
@@ -325,6 +332,18 @@ func (l *listener) isAccepting() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.accepting
+}
+
+// listenAddr returns the address start stored when the socket bound. It reads only the
+// bound flag and that string under the listener mutex, so it never waits on a request.
+func (l *listener) listenAddr(name string) (string, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.bound {
+		return "", fmt.Errorf("%w: listener %q has not bound an address yet. "+
+			"ListenAddr returns its last bound address once Serve binds it", ErrNotAccepting, name)
+	}
+	return l.address, nil
 }
 
 func (l *listener) addr() net.Addr {

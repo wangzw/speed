@@ -39,8 +39,9 @@ type router struct {
 }
 
 var (
-	_ Router     = (*router)(nil)
-	_ Dispatcher = (*router)(nil)
+	_ Router            = (*router)(nil)
+	_ Dispatcher        = (*router)(nil)
+	_ ListenerAddresses = (*router)(nil)
 )
 
 func newRouter(listeners []listenerSettings, endpoints []endpointSettings) *router {
@@ -77,6 +78,18 @@ func (r *router) Endpoint(name string) (Endpoint, error) {
 
 func (r *router) Endpoints() []string {
 	return slices.Sorted(slices.Values(r.names))
+}
+
+// ListenAddr returns the address the listener named name actually bound. It reads the
+// stored string under the listener's own mutex and waits on no in-flight request.
+func (r *router) ListenAddr(name string) (string, error) {
+	l, ok := r.listeners[name]
+	if !ok {
+		return "", fmt.Errorf("%w: %q. The listeners this assembly declares are %s. "+
+			"Either ask for one of them or add %q under %s.%s in the configuration",
+			ErrUnknownListener, name, declaredListeners(r.listenerNames), name, configNamespace, listenersItem)
+	}
+	return l.listenAddr(name)
 }
 
 func (r *router) declaredNames() string {

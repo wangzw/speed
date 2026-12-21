@@ -303,6 +303,80 @@ func TestAcceptLoopAnomalyFlipsAccepting(t *testing.T) {
 	mustContain(t, written, "beyond repair", "what the accept loop came back with")
 }
 
+// blockingErrorHandler holds the first error-level record inside Handle until released, so
+// a test can observe what the rest of the module does while that record is still being
+// written. Other records go straight to the recording handler.
+type blockingErrorHandler struct {
+	inner   *recordingHandler
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (h *blockingErrorHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *blockingErrorHandler) Handle(ctx context.Context, r slog.Record) error {
+	if r.Level >= slog.LevelError {
+		h.once.Do(func() { close(h.entered) })
+		<-h.release
+	}
+	return h.inner.Handle(ctx, r)
+}
+
+func (h *blockingErrorHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *blockingErrorHandler) WithGroup(string) slog.Handler      { return h }
+
+// TestListenAddrDoesNotWaitForTheAcceptExitRecord pins that the abnormal-exit record is
+// written outside the listener mutex: a log handler blocked inside Handle must not keep
+// ListenAddr from returning the bound address.
+func TestListenAddrDoesNotWaitForTheAcceptExitRecord(t *testing.T) {
+	records := &recordingHandler{}
+	handler := &blockingErrorHandler{
+		inner:   records,
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(handler.release) }) }
+	broken := &failingListener{err: errors.New("the socket is beyond repair"), closed: make(chan struct{})}
+	l := &listener{listen: func(string, string) (net.Listener, error) { return broken, nil }}
+	if err := l.start(testListener("public"), nethttp.NotFoundHandler(), slog.New(handler)); err != nil {
+		t.Fatalf("binding the listener: %v", err)
+	}
+	t.Cleanup(func() {
+		unblock()
+		_ = l.close(context.Background())
+	})
+	waitFor(t, handler.entered, "the abnormal-exit record to reach its handler")
+	attrs, found := records.first(listeningMsg)
+	if !found {
+		t.Fatalf("binding the listener wrote no %q record", listeningMsg)
+	}
+
+	type outcome struct {
+		addr string
+		err  error
+	}
+	result := make(chan outcome, 1)
+	go func() {
+		addr, err := l.listenAddr("public")
+		result <- outcome{addr: addr, err: err}
+	}()
+	limit := coretest.Scale(2 * time.Second)
+	select {
+	case got := <-result:
+		if got.err != nil {
+			t.Errorf("ListenAddr while the abnormal-exit record was being written returned %v", got.err)
+		} else if got.addr != attrs["address"] {
+			t.Errorf("ListenAddr while the abnormal-exit record was being written returned %q, want %q",
+				got.addr, attrs["address"])
+		}
+	case <-time.After(limit):
+		t.Fatalf("ListenAddr did not return within %s while the abnormal-exit record's handler was blocked",
+			limit)
+	}
+}
+
 // TestNormalStopIsNotAnAnomalousExit is the other half of the same classification: a shutdown this
 // module caused says nothing.
 func TestNormalStopIsNotAnAnomalousExit(t *testing.T) {

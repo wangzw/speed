@@ -50,7 +50,7 @@ http 是入口[模块](../../../glossary.md)，位于依赖图上层：它不认
 
 ## 外部接口契约
 
-本模块交付登记接口 `Router` 与进程内分派 `Dispatcher`，定义一种资源类型供其他模块声明，另有写出错误响应的入口、排空信号、接入记录，以及 SSE 写出者与写时限供 handler 与各层取用，另有一个供其他模块实现的可选接口 `ErrorResponder`。本模块自己写出的拒绝从它自己声明的消息目录渲染文本，并把 `i18n.Localizer` 与 `i18n.Resolver` 作为可选依赖取用（见错误响应一节）。
+本模块交付登记接口 `Router` 与进程内分派 `Dispatcher`，定义一种资源类型供其他模块声明，另有写出错误响应的入口、排空信号、接入记录，以及 SSE 写出者与写时限供 handler 与各层取用，另有一个供其他模块实现的可选接口 `ErrorResponder`；本模块交付的实例还额外实现可选接口 `ListenerAddresses`，供调用方查询监听实际绑定的地址。本模块自己写出的拒绝从它自己声明的消息目录渲染文本，并把 `i18n.Localizer` 与 `i18n.Resolver` 作为可选依赖取用（见错误响应一节）。
 
 **交付的功能**。功能标识的元素类型必须是接口，取用写作 `core.Resolve[http.Router](reg)`：
 
@@ -100,6 +100,19 @@ type Endpoint interface {
 **登记接口在借用自 `Migrate` 与 `Start` 的阶段窗口内接受写入**，窗口之外的写入一律 panic。窗口以本模块的 `Migrate` 回调为起点、`Start` 回调为终点：阶段逐个推进，全局 `Init` 阶段整体落在这个区间之内，区间两端还各含 `Migrate` 与 `Start` 阶段中本模块之外的回调（见阶段行为一节）。最终 handler 在 `Serve` 阶段组装一次，此后不变（[ADR-http-routing](../../../adr/adr-http-routing.md)）。
 
 读不受这道闸门限制：`Accepting` 报告该端此刻是否仍在接受请求，任何阶段都可以调用，绑定之前与停机之后都返回 `false`。
+
+**监听实际绑定的地址可经可选接口 `ListenerAddresses` 在进程内查询。** 本模块构造的 `Router` 实例额外实现这个接口，`Router` 接口本身不包含它，为本模块预置 `Router` 与 `Dispatcher` 实例的宿主因而不必实现它；调用方在 `Router` 值上做类型断言，断言成立时调用 `ListenAddr(name)`，不成立时视为没有这项能力。`ListenAddr` 返回该监听实际绑定的地址，即套接字绑定后 `net.Listener.Addr().String()` 的结果，也是 `an HTTP listener is listening` 那条记录里 `address` 属性的值；配置写 0 号端口时返回操作系统分配的端口。监听名未声明时返回匹配 `ErrUnknownListener` 的错误；已声明的监听在 `Serve` 绑定之前尚未有地址，此时返回匹配 `ErrNotAccepting` 的错误。绑定之后返回最后一次绑定的地址：排空中、`Stop` 返回之后以及接受循环自行退出之后仍返回该地址，不报错。读取受监听自身的互斥锁保护，任何协程、任何时刻都可调用，不等待在途请求。
+
+```go
+// ListenerAddresses 报告各监听实际绑定的地址。本模块构造的 Router 实例额外实现它，
+// Router 接口不包含这个方法，为 Router 预置实例的宿主无需实现。
+type ListenerAddresses interface {
+    // ListenAddr 返回名为 name 的监听实际绑定的地址。监听名未声明时返回匹配
+    // ErrUnknownListener 的错误；已声明但尚未绑定地址时返回匹配 ErrNotAccepting 的错误；
+    // 绑定之后返回最后一次绑定的地址，排空与停机之后不变。
+    ListenAddr(name string) (string, error)
+}
+```
 
 **中间件**。一层中间件连同它对自身位置的声明。类别由 `Stage` 给出，链按 `Stage` 上声明的顺序由外到内运行各阶段：
 
@@ -604,7 +617,7 @@ stateDiagram-v2
 
 **handler 自设的写时限在 HTTP/2 上只排入重置帧。** `net/http.ResponseController.SetWriteDeadline` 在 HTTP/2 上设定的是流的写时限，时限到达时排入一个重置该流的帧（`RST_STREAM`）。套接字写未被阻塞时，重置帧写出，该流结束；写已经阻塞在套接字上时，重置帧排在写不出去的帧后面，写要到连接关闭才返回错误。因此监听器为阻塞的写给出的是写字节超时的上界，不是 handler 自设时限的精确时刻：handler 的时限短于写字节超时时，阻塞的写仍等到写字节超时；长于写字节超时时，连接在写字节超时到达时关闭，不等 handler 的时限。
 
-**绑定之后逐条监听写一条记录，报出实际绑定的地址。** 记录带监听名、套接字实际绑定的地址、配置给出的地址、是否走 TLS，以及挂在该监听上的端点名清单。配置写 0 号端口时端口由操作系统挑选，这条记录是进程之外得知它的唯一途径；它在接受循环起来之前写出，而套接字此时已经绑定，读到它的客户端可以立即连接。
+**绑定之后逐条监听写一条记录，报出实际绑定的地址。** 记录带监听名、套接字实际绑定的地址、配置给出的地址、是否走 TLS，以及挂在该监听上的端点名清单。它在接受循环起来之前写出，而套接字此时已经绑定，读到它的客户端可以立即连接。配置写 0 号端口时端口由操作系统挑选；进程之外的读者从这条记录得知它，进程内的调用方经 `ListenerAddresses.ListenAddr` 取得同一地址（见外部接口契约）。
 
 ### 分派 handler
 
@@ -798,6 +811,7 @@ stateDiagram-v2
 - **HTTP/2 写字节超时到期**：一次写连续一个 `write-timeout` 没有写出任何字节，连接关闭；TLS 上关闭连接时发出的 `close_notify` 对不读取的对端最长等 5 秒，阻塞的写随后返回错误，该连接上的其余流一并结束；`write-timeout` 为 0 的监听没有这一超时。
 - **SSE 写时限到期**：在 HTTP/1.1 上，阻塞的 `Send` 因写时限到期返回错误；在 HTTP/2 上，套接字写未被阻塞时重置该流，套接字写已阻塞时要等连接关闭，`Send` 才返回错误。回调返回该错误时，入口模块按流式应答失败处理，记录错误并放弃连接。`SSEWriter.SetWriteDeadline` 在底层响应写出者不支持写时限时返回匹配 `net/http.ErrNotSupported` 的错误。
 - **进程内分派被拒**：目标监听不处于监听中时 `Dispatch` 返回 `ErrNotAccepting`，端名未声明时返回 `ErrUnknownEndpoint`，两者都不写应答，由调用方决定怎样答它自己的调用者。
+- **监听地址查询被拒**：`ListenAddr` 对未声明的监听名返回匹配 `ErrUnknownListener` 的错误，对已声明但尚未绑定地址的监听返回匹配 `ErrNotAccepting` 的错误；绑定之后，排空中、`Stop` 返回之后与接受循环自行退出之后仍返回最后一次绑定的地址。
 - **错误响应的写出**：响应已经开始流出去时，`Fail` 不写入，只中止其后的 handler，已提交的状态码与响应体不被改写。
 - **各登记层与 handler 的 panic**：兜底层接住它并记一行日志，该请求随后结束，同一进程的其余连接照常服务。响应那一侧分两档：handler 尚未写出任何输出时，经错误响应的接口写出一次 500；头部已经提交之后再 panic 时状态码无法改写，该请求以已提交的形态结束，日志照写。**观测阶段自身的 panic 不由它应答**：那一次越过兜底层抵达 `net/http`，连接被关闭，调用方拿到连接中断。
 
@@ -819,7 +833,7 @@ stateDiagram-v2
 
 组装好的链此后结构不变，可被多协程并发调用。每个请求的上下文各自派生，链上各层绑定的属性落在派生出的上下文里，不共享。
 
-监听的可变状态是它的绑定与排空：绑定由 `Serve` 写入，关闭由 `Stop` 写入，排空结果由后台协程写入并经一个通道通知等待它的 `Stop`。`Accepting` 读的正是这份状态，但报出的是端点的值：一个端点经它所属的监听读这份状态，因而同一条监听上的各端点报同一个值。调用可能来自任何协程、任何时刻，这份状态与各写入点之间因而要有同步。`Stop` 可能在一条从未监听过的监听上被调用，也可能被重复调用，两者都不产生失败。`Dispatch` 可以在任何协程、任何时刻调用：它读监听状态与计入在途在同一把锁下，与 `Stop` 推进状态互斥。
+监听的可变状态是它的绑定与排空：绑定由 `Serve` 写入，关闭由 `Stop` 写入，排空结果由后台协程写入并经一个通道通知等待它的 `Stop`。`Accepting` 读的正是这份状态，但报出的是端点的值：一个端点经它所属的监听读这份状态，因而同一条监听上的各端点报同一个值。调用可能来自任何协程、任何时刻，这份状态与各写入点之间因而要有同步。`Stop` 可能在一条从未监听过的监听上被调用，也可能被重复调用，两者都不产生失败。`Dispatch` 可以在任何协程、任何时刻调用：它读监听状态与计入在途在同一把锁下，与 `Stop` 推进状态互斥。`ListenAddr` 读的也是这份状态：它在同一把锁下读取绑定之后记下的地址字符串，不经在途计数，因而不等待在途请求；地址绑定之后不再改变。
 
 本模块不为 handler 与中间件的调用加锁，也不保证它们的调用来自单一协程：每个请求各占一个协程，这是 `net/http` 的形态。
 
@@ -861,5 +875,6 @@ gin 的 `*gin.Context` 只在它所属那次请求的处理期间有效：handle
 | HTTP/2 写字节超时 | 已实现 | `pkg/http/listener.go` `(*listener).start` |
 | SSE 写时限 | 已实现 | `pkg/http/reply.go` `(*SSEWriter).SetWriteDeadline`、`(*SSEWriter).Send` |
 | 进程内分派 `Dispatcher`、`ErrNotAccepting` 与分派请求的在途计数 | 已实现 | `pkg/http/dispatcher.go` `Dispatcher`、`(*router).Dispatch`，`pkg/http/errors.go` `ErrNotAccepting`，`pkg/http/listener.go` `(*listener).dispatch`、`inFlight`，`pkg/http/module.go` `Module` |
+| 监听实际绑定地址的可选查询 `ListenerAddresses` | 已实现 | `pkg/http/surface.go` `ListenerAddresses`，`pkg/http/router.go` `(*router).ListenAddr`，`pkg/http/listener.go` `(*listener).start` |
 | 接入记录 `Entry`、`EntryOf`，访问记录里派生请求的接入端点 | 已实现 | `pkg/http/entry.go` `Entry`、`EntryOf`，`pkg/http/dispatch.go` `(*dispatch).handler`，`pkg/http/accesslog.go` `accessLog` |
 | 工具导出的声明选项 `ExportTool` 与片段里的 `x-speed-mcp` | 已实现 | `pkg/http/tool.go` `Tool`、`ExportTool`、`ToolExtensionKey`、`ToolExtension`、`Tool.Extension`，`pkg/http/operation.go` `resolveOptions`；`pkg/internal/openapigen` `applyTools` |
