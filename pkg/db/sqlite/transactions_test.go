@@ -10,6 +10,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	moderncsqlite "modernc.org/sqlite"
 )
 
 // TestBeginStatementReadsTheLocatorTheWayTheDriverDocumentsIt pins the mode a transaction on each
@@ -167,19 +170,56 @@ func TestABeginRefusedTheWriteLockIsReported(t *testing.T) {
 	}
 }
 
+type queryCall struct {
+	query string
+	ctx   context.Context
+}
+
 type stubConn struct {
 	statements []string
+	contexts   []context.Context
+	queries    []queryCall
 	refused    error
+	// onBegin, when set, runs as a successful BEGIN IMMEDIATE finishes: the
+	// BEGIN then reports the context's error with its transaction open, as the
+	// SQLite driver does when the context ends as the statement ends.
+	onBegin func()
+	// onDeferred, when set, does the same for the DEFERRED retry.
+	onDeferred  func()
+	rollbackErr error
+	open        bool
 }
 
 func (*stubConn) Prepare(string) (driver.Stmt, error) { return nil, driver.ErrSkip }
 func (*stubConn) Close() error                        { return nil }
 func (*stubConn) Begin() (driver.Tx, error)           { return nil, driver.ErrSkip }
 
-func (c *stubConn) ExecContext(_ context.Context, statement string, _ []driver.NamedValue) (driver.Result, error) {
+func (c *stubConn) ExecContext(ctx context.Context, statement string, _ []driver.NamedValue) (driver.Result, error) {
 	c.statements = append(c.statements, statement)
-	if statement == "BEGIN IMMEDIATE" {
-		return nil, c.refused
+	c.contexts = append(c.contexts, ctx)
+	switch statement {
+	case "BEGIN IMMEDIATE":
+		if c.onBegin != nil {
+			c.open = true
+			c.onBegin()
+			return nil, ctx.Err()
+		}
+		if c.refused != nil {
+			return nil, c.refused
+		}
+		c.open = true
+	case deferredBegin:
+		if c.onDeferred != nil {
+			c.open = true
+			c.onDeferred()
+			return nil, ctx.Err()
+		}
+		c.open = true
+	case "ROLLBACK":
+		c.open = false
+		if c.rollbackErr != nil {
+			return nil, c.rollbackErr
+		}
 	}
 	return driver.RowsAffected(0), nil
 }
@@ -190,7 +230,8 @@ type answeringConn struct {
 	err    error
 }
 
-func (c answeringConn) QueryContext(context.Context, string, []driver.NamedValue) (driver.Rows, error) {
+func (c answeringConn) QueryContext(ctx context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+	c.queries = append(c.queries, queryCall{query: query, ctx: ctx})
 	if c.err != nil {
 		return nil, c.err
 	}
@@ -285,6 +326,401 @@ func TestARefusedBeginIsRetriedOnlyWhenTheConnectionSaysQueryOnlyIsOn(t *testing
 				t.Errorf("the connection ran %v, want %v", stub.statements, c.wantStatements)
 			}
 		})
+	}
+}
+
+type beginContextKey struct{}
+
+// TestABeginPassesTheCallersContextToItsStatements checks that BeginTx runs
+// both the first BEGIN and its DEFERRED retry under the caller's context, while
+// the query_only probe keeps the background context.
+func TestABeginPassesTheCallersContextToItsStatements(t *testing.T) {
+	refused := errors.New("attempt to write a readonly database (8)")
+	locator, _ := readLocator("")
+	stub := &stubConn{refused: refused}
+	conn := answeringConn{stubConn: stub, values: []driver.Value{int64(1)}}
+	wrapped := transactionConn{Conn: conn, execer: conn, locator: locator}
+	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), beginContextKey{}, "caller"))
+	defer cancel()
+	if _, err := wrapped.BeginTx(ctx, driver.TxOptions{}); err != nil {
+		t.Fatalf("beginning the transaction gave %v, want the DEFERRED retry to run it", err)
+	}
+	wantStatements := []string{"BEGIN IMMEDIATE", "BEGIN DEFERRED"}
+	if !slices.Equal(stub.statements, wantStatements) {
+		t.Fatalf("the connection ran %v, want %v", stub.statements, wantStatements)
+	}
+	for i, got := range stub.contexts {
+		if got != ctx {
+			t.Errorf("statement %q ran under context %v, want the caller's context", stub.statements[i], got)
+		}
+	}
+	if len(stub.queries) != 1 || stub.queries[0].query != "PRAGMA query_only" {
+		t.Fatalf("the connection was asked %v, want one PRAGMA query_only probe", stub.queries)
+	}
+	if got := stub.queries[0].ctx; got != context.Background() {
+		t.Errorf("the query_only probe ran under context %v, want context.Background()", got)
+	}
+}
+
+// endingContext is a context whose Done channel a test closes with a chosen
+// error, so a statement can see the context end as it finishes.
+type endingContext struct {
+	context.Context
+	done chan struct{}
+	err  error
+}
+
+func newEndingContext() *endingContext {
+	return &endingContext{Context: context.Background(), done: make(chan struct{})}
+}
+
+func (c *endingContext) Done() <-chan struct{} { return c.done }
+
+func (c *endingContext) Err() error {
+	select {
+	case <-c.done:
+		return c.err
+	default:
+		return nil
+	}
+}
+
+func (c *endingContext) end(err error) {
+	c.err = err
+	close(c.done)
+}
+
+// TestABeginEndedByTheContextRollsBackTheStatementThatRan checks that a BEGIN
+// that took effect but reports the context's error is rolled back on the
+// background context before BeginTx returns: the caller gets the context's
+// error with no transaction, the connection holds no transaction and the
+// query_only probe does not run.
+func TestABeginEndedByTheContextRollsBackTheStatementThatRan(t *testing.T) {
+	locator, _ := readLocator("")
+	for _, endedWith := range []error{context.Canceled, context.DeadlineExceeded} {
+		t.Run(endedWith.Error(), func(t *testing.T) {
+			ctx := newEndingContext()
+			stub := &stubConn{onBegin: func() { ctx.end(endedWith) }}
+			conn := answeringConn{stubConn: stub, values: []driver.Value{int64(1)}}
+			wrapped := transactionConn{Conn: conn, execer: conn, locator: locator}
+			tx, err := wrapped.BeginTx(ctx, driver.TxOptions{})
+			if !errors.Is(err, endedWith) {
+				t.Fatalf("beginning the transaction gave %v, want %v", err, endedWith)
+			}
+			if tx != nil {
+				t.Errorf("beginning the transaction returned the transaction %T with %v, want none", tx, err)
+			}
+			if want := []string{"BEGIN IMMEDIATE", "ROLLBACK"}; !slices.Equal(stub.statements, want) {
+				t.Errorf("the connection ran %v, want %v", stub.statements, want)
+			}
+			if len(stub.contexts) != 2 || stub.contexts[0] != ctx || stub.contexts[1] != context.Background() {
+				t.Errorf("the statements ran under contexts %v, want the caller's context for BEGIN and context.Background() for ROLLBACK", stub.contexts)
+			}
+			if stub.open {
+				t.Error("the connection still holds a transaction after BeginTx returned the context's error")
+			}
+			if len(stub.queries) != 0 {
+				t.Errorf("the connection was asked %v, want no query_only probe after a context-ended BEGIN", stub.queries)
+			}
+		})
+	}
+}
+
+// TestADeferredRetryEndedByTheContextRollsBackTheStatementThatRan checks that a
+// DEFERRED retry that took effect but reports the context's error is rolled back
+// on the background context, returning the context's error and no transaction.
+func TestADeferredRetryEndedByTheContextRollsBackTheStatementThatRan(t *testing.T) {
+	refused := errors.New("attempt to write a readonly database (8)")
+	locator, _ := readLocator("")
+	for _, endedWith := range []error{context.Canceled, context.DeadlineExceeded} {
+		t.Run(endedWith.Error(), func(t *testing.T) {
+			ctx := newEndingContext()
+			stub := &stubConn{
+				refused:    refused,
+				onDeferred: func() { ctx.end(endedWith) },
+			}
+			conn := answeringConn{stubConn: stub, values: []driver.Value{int64(1)}}
+			wrapped := transactionConn{Conn: conn, execer: conn, locator: locator}
+			if ctx.Err() != nil {
+				t.Fatalf("the caller's context ended before the DEFERRED retry: %v", ctx.Err())
+			}
+			tx, err := wrapped.BeginTx(ctx, driver.TxOptions{})
+			if !errors.Is(err, endedWith) {
+				t.Fatalf("beginning the transaction gave %v, want %v", err, endedWith)
+			}
+			if tx != nil {
+				t.Errorf("beginning the transaction returned the transaction %T with %v, want none", tx, err)
+			}
+			wantStatements := []string{"BEGIN IMMEDIATE", "BEGIN DEFERRED", "ROLLBACK"}
+			if !slices.Equal(stub.statements, wantStatements) {
+				t.Errorf("the connection ran %v, want %v", stub.statements, wantStatements)
+			}
+			wantContexts := []context.Context{ctx, ctx, context.Background()}
+			if len(stub.contexts) != len(wantContexts) {
+				t.Fatalf("the statements ran under %d contexts, want %d", len(stub.contexts), len(wantContexts))
+			}
+			for i, want := range wantContexts {
+				if stub.contexts[i] != want {
+					t.Errorf("%s ran under context %v, want %v", stub.statements[i], stub.contexts[i], want)
+				}
+			}
+			if stub.open {
+				t.Error("the connection still holds a transaction after the DEFERRED retry ended")
+			}
+		})
+	}
+}
+
+func sqliteExecError(t *testing.T, statement string) error {
+	t.Helper()
+	pool, err := sql.Open(driverName, ":memory:")
+	if err != nil {
+		t.Fatalf("opening a SQLite pool: %v", err)
+	}
+	t.Cleanup(func() { _ = pool.Close() })
+	_, err = pool.ExecContext(context.Background(), statement)
+	if err == nil {
+		t.Fatalf("SQLite accepted %q, want it refused", statement)
+	}
+	var refusal *moderncsqlite.Error
+	if !errors.As(err, &refusal) {
+		t.Fatalf("%q failed with %v (%T), want *moderncsqlite.Error", statement, err, err)
+	}
+	return err
+}
+
+// TestABeginEndedByTheContextReportsAFailedCleanupRollback checks that a cleanup
+// ROLLBACK failing with anything but no transaction active combines its failure
+// with the context's error and marks the connection invalid for database/sql.
+func TestABeginEndedByTheContextReportsAFailedCleanupRollback(t *testing.T) {
+	locator, _ := readLocator("")
+	sqliteRefusal := sqliteExecError(t, "INSERT INTO absent_table (id) VALUES (1)")
+	cases := []struct {
+		name        string
+		rollbackErr error
+	}{
+		{"a plain error", errors.New("the rollback failed")},
+		{"a SQLite error other than no transaction", sqliteRefusal},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := newEndingContext()
+			stub := &stubConn{
+				onBegin:     func() { ctx.end(context.DeadlineExceeded) },
+				rollbackErr: c.rollbackErr,
+			}
+			wrapped := &transactionConn{Conn: stub, execer: stub, locator: locator}
+			tx, err := wrapped.BeginTx(ctx, driver.TxOptions{})
+			if tx != nil {
+				t.Errorf("beginning the transaction returned the transaction %T with %v, want none", tx, err)
+			}
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("beginning the transaction gave %v, want context.DeadlineExceeded", err)
+			}
+			if !errors.Is(err, c.rollbackErr) {
+				t.Errorf("beginning the transaction gave %v, want it to carry the cleanup ROLLBACK failure %v", err, c.rollbackErr)
+			}
+			want := []string{"BEGIN IMMEDIATE", "ROLLBACK"}
+			if !slices.Equal(stub.statements, want) {
+				t.Errorf("the connection ran %v, want %v", stub.statements, want)
+			}
+			if len(stub.contexts) != 2 || stub.contexts[0] != ctx || stub.contexts[1] != context.Background() {
+				t.Errorf("the statements ran under contexts %v, want the caller's context for BEGIN and context.Background() for ROLLBACK", stub.contexts)
+			}
+			validator, ok := any(wrapped).(driver.Validator)
+			if !ok {
+				t.Error("the connection does not implement driver.Validator, so database/sql cannot discard it")
+			} else if validator.IsValid() {
+				t.Error("the connection is still valid after its cleanup ROLLBACK failed")
+			}
+		})
+	}
+}
+
+// TestABeginEndedByTheContextIgnoresACleanupRollbackWithNoTransaction checks
+// that a cleanup ROLLBACK refused because no transaction is active is ignored:
+// the context's error is returned alone and the connection stays valid.
+func TestABeginEndedByTheContextIgnoresACleanupRollbackWithNoTransaction(t *testing.T) {
+	locator, _ := readLocator("")
+	noTransaction := sqliteExecError(t, "ROLLBACK")
+	if !strings.Contains(noTransaction.Error(), "no transaction is active") {
+		t.Fatalf("ROLLBACK without a transaction gave %v, want SQLite's no transaction refusal", noTransaction)
+	}
+	ctx := newEndingContext()
+	stub := &stubConn{
+		onBegin:     func() { ctx.end(context.Canceled) },
+		rollbackErr: noTransaction,
+	}
+	wrapped := &transactionConn{Conn: stub, execer: stub, locator: locator}
+	tx, err := wrapped.BeginTx(ctx, driver.TxOptions{})
+	if tx != nil {
+		t.Errorf("beginning the transaction returned the transaction %T with %v, want none", tx, err)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("beginning the transaction gave %v, want context.Canceled", err)
+	}
+	if errors.Is(err, noTransaction) {
+		t.Errorf("beginning the transaction gave %v, want the no-transaction ROLLBACK refusal ignored", err)
+	}
+	want := []string{"BEGIN IMMEDIATE", "ROLLBACK"}
+	if !slices.Equal(stub.statements, want) {
+		t.Errorf("the connection ran %v, want %v", stub.statements, want)
+	}
+	validator, ok := any(wrapped).(driver.Validator)
+	if !ok {
+		t.Fatal("the connection does not implement driver.Validator")
+	}
+	if !validator.IsValid() {
+		t.Error("the connection is invalid after a cleanup ROLLBACK found no transaction to roll back")
+	}
+}
+
+// TestABeginThatSucceededReturnsTheTransactionWithoutRollingItBack checks that
+// a BEGIN that reports no error returns its transaction even after the context
+// ends, without a cleanup ROLLBACK.
+func TestABeginThatSucceededReturnsTheTransactionWithoutRollingItBack(t *testing.T) {
+	locator, _ := readLocator("")
+	ctx, cancel := context.WithCancel(context.Background())
+	stub := &stubConn{}
+	wrapped := transactionConn{Conn: stub, execer: stub, locator: locator}
+	tx, err := wrapped.BeginTx(ctx, driver.TxOptions{})
+	if err != nil {
+		t.Fatalf("beginning the transaction gave %v, want nil", err)
+	}
+	if tx == nil {
+		t.Fatal("beginning the transaction returned no transaction with nil error")
+	}
+	cancel()
+	if want := []string{"BEGIN IMMEDIATE"}; !slices.Equal(stub.statements, want) {
+		t.Errorf("the connection ran %v, want %v", stub.statements, want)
+	}
+	if !stub.open {
+		t.Error("the connection lost the transaction the successful BEGIN began")
+	}
+}
+
+// TestABeginEndedByTheContextReturnsNoTransactionEvenWhenQueryOnlyIsOn checks
+// that a first BEGIN that ends with the context's error is returned as it is,
+// with no transaction, no DEFERRED retry through the query_only fallback and
+// no cleanup ROLLBACK.
+func TestABeginEndedByTheContextReturnsNoTransactionEvenWhenQueryOnlyIsOn(t *testing.T) {
+	locator, _ := readLocator("")
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	defer cancel()
+	expired, stop := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer stop()
+	<-expired.Done()
+	cases := []struct {
+		name string
+		ctx  context.Context
+		want error
+	}{
+		{"canceled", canceled, context.Canceled},
+		{"expired", expired, context.DeadlineExceeded},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			stub := &stubConn{refused: c.ctx.Err()}
+			conn := answeringConn{stubConn: stub, values: []driver.Value{int64(1)}}
+			wrapped := transactionConn{Conn: conn, execer: conn, locator: locator}
+			tx, err := wrapped.BeginTx(c.ctx, driver.TxOptions{})
+			if !errors.Is(err, c.want) {
+				t.Fatalf("beginning the transaction gave %v, want %v", err, c.want)
+			}
+			if tx != nil {
+				t.Errorf("beginning the transaction returned the transaction %T with %v, want none", tx, err)
+			}
+			if want := []string{"BEGIN IMMEDIATE"}; !slices.Equal(stub.statements, want) {
+				t.Errorf("the connection ran %v, want %v", stub.statements, want)
+			}
+		})
+	}
+}
+
+// TestABeginEndedByTheContextLeavesNoTransactionBehind holds the SQLite
+// driver's BEGIN to a lock holder releasing the write lock as the caller's
+// context expires. When the driver reports a BEGIN that took effect as the
+// context's error, the connection must carry no transaction: a raw ROLLBACK is
+// refused and a later BeginTx on the same sole connection succeeds.
+func TestABeginEndedByTheContextLeavesNoTransactionBehind(t *testing.T) {
+	const (
+		iterations       = 40
+		lockRelease      = 7 * time.Millisecond
+		firstContextWait = 8 * time.Millisecond
+		contextWaitStep  = 50 * time.Microsecond
+	)
+	file := filepath.Join(t.TempDir(), "begin-race.db")
+
+	waiter, err := sql.Open(driverName, file+"?_pragma=busy_timeout(2000)")
+	if err != nil {
+		t.Fatalf("opening the waiting pool: %v", err)
+	}
+	t.Cleanup(func() { _ = waiter.Close() })
+	waiter.SetMaxOpenConns(1)
+	waiter.SetMaxIdleConns(1)
+	if _, createErr := waiter.ExecContext(context.Background(), "CREATE TABLE race_rows (id INTEGER PRIMARY KEY, n INTEGER)"); createErr != nil {
+		t.Fatalf("creating the table: %v", createErr)
+	}
+
+	holder, err := sql.Open(driverName, file+"?_pragma=busy_timeout(2000)")
+	if err != nil {
+		t.Fatalf("opening the holder pool: %v", err)
+	}
+	t.Cleanup(func() { _ = holder.Close() })
+	holder.SetMaxOpenConns(1)
+
+	ctx := context.Background()
+	ended := 0
+	for i := 0; i < iterations; i++ {
+		tx, err := holder.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatalf("iteration %d: beginning the holder: %v", i, err)
+		}
+		if _, writeErr := tx.ExecContext(ctx, "INSERT INTO race_rows (id, n) VALUES (1, 0)"); writeErr != nil {
+			_ = tx.Rollback()
+			t.Fatalf("iteration %d: taking the write lock: %v", i, writeErr)
+		}
+
+		waitCtx, cancel := context.WithTimeout(ctx, firstContextWait+time.Duration(i%18)*contextWaitStep)
+		started := time.Now()
+		released := make(chan error, 1)
+		go func() {
+			time.Sleep(time.Until(started.Add(lockRelease)))
+			released <- tx.Rollback()
+		}()
+
+		begun, beginErr := waiter.BeginTx(waitCtx, nil)
+		cancel()
+		if releaseErr := <-released; releaseErr != nil {
+			t.Fatalf("iteration %d: releasing the holder: %v", i, releaseErr)
+		}
+		if beginErr == nil {
+			if rollbackErr := begun.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
+				t.Fatalf("iteration %d: rolling back the begun transaction: %v", i, rollbackErr)
+			}
+			continue
+		}
+		if !errors.Is(beginErr, context.DeadlineExceeded) {
+			t.Fatalf("iteration %d: beginning the transaction gave %v, want context.DeadlineExceeded", i, beginErr)
+		}
+		ended++
+
+		if _, rollbackErr := waiter.ExecContext(ctx, "ROLLBACK"); rollbackErr == nil {
+			t.Fatalf("iteration %d: ROLLBACK after the context-ended BEGIN succeeded, want no transaction to roll back", i)
+		} else if !strings.Contains(rollbackErr.Error(), "no transaction") {
+			t.Errorf("iteration %d: ROLLBACK after the context-ended BEGIN gave %v, want the refusal for no transaction", i, rollbackErr)
+		}
+		later, laterErr := waiter.BeginTx(ctx, nil)
+		if laterErr != nil {
+			t.Fatalf("iteration %d: beginning a transaction after the context-ended BEGIN gave %v, want a clean connection", i, laterErr)
+		}
+		if endErr := later.Rollback(); endErr != nil {
+			t.Fatalf("iteration %d: rolling the later transaction back: %v", i, endErr)
+		}
+	}
+	if ended == 0 {
+		t.Fatalf("no BEGIN ended with context.DeadlineExceeded in %d iterations", iterations)
 	}
 }
 

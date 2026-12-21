@@ -6,6 +6,11 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"strings"
+	"sync/atomic"
+
+	moderncsqlite "modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 )
@@ -45,42 +50,57 @@ func (d transactionDriver) Open(name string) (driver.Conn, error) {
 	if _, err := beginStatement(locator, false); err != nil {
 		return nil, errors.Join(err, conn.Close())
 	}
-	return transactionConn{Conn: conn, execer: execer, locator: locator}, nil
+	return &transactionConn{Conn: conn, execer: execer, locator: locator, invalid: new(atomic.Bool)}, nil
 }
 
 type transactionConn struct {
 	driver.Conn
 	execer  driver.ExecerContext
 	locator sqliteLocator
+	invalid *atomic.Bool
 }
 
 var (
-	_ driver.ConnBeginTx        = transactionConn{}
-	_ driver.ConnPrepareContext = transactionConn{}
-	_ driver.ExecerContext      = transactionConn{}
-	_ driver.QueryerContext     = transactionConn{}
-	_ driver.Pinger             = transactionConn{}
+	_ driver.ConnBeginTx        = (*transactionConn)(nil)
+	_ driver.ConnPrepareContext = (*transactionConn)(nil)
+	_ driver.ExecerContext      = (*transactionConn)(nil)
+	_ driver.QueryerContext     = (*transactionConn)(nil)
+	_ driver.Pinger             = (*transactionConn)(nil)
+	_ driver.Validator          = (*transactionConn)(nil)
 )
 
+// IsValid reports whether the connection can be reused. It is false once a
+// cleanup ROLLBACK failed other than with no transaction active, because a
+// transaction may still be open.
+func (c *transactionConn) IsValid() bool {
+	return c.invalid == nil || !c.invalid.Load()
+}
+
 // Begin is required by driver.Conn; it takes the same path as BeginTx.
-func (c transactionConn) Begin() (driver.Tx, error) {
+func (c *transactionConn) Begin() (driver.Tx, error) {
 	return c.BeginTx(context.Background(), driver.TxOptions{})
 }
 
-// BeginTx begins a transaction with the statement beginStatement gives. A
-// connection whose query_only is on refuses every BEGIN but a deferred one, so
-// that refusal is retried as DEFERRED whatever mode the locator names.
-func (c transactionConn) BeginTx(_ context.Context, opts driver.TxOptions) (driver.Tx, error) {
+// BeginTx begins a transaction with the statement beginStatement gives, under
+// the caller's context: a context that ends during the lock wait ends the wait
+// with the context's error and begins no transaction. A connection whose
+// query_only is on refuses every BEGIN but a deferred one, so that refusal is
+// retried as DEFERRED whatever mode the locator names, unless the context has
+// ended.
+func (c *transactionConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
 	statement, err := beginStatement(c.locator, opts.ReadOnly)
 	if err != nil {
 		return nil, err
 	}
-	tx := transaction{execer: c.execer}
-	if err := tx.run(statement); err != nil {
-		if statement == deferredBegin || !c.queryOnly() {
+	if c.invalid == nil {
+		c.invalid = new(atomic.Bool)
+	}
+	tx := transaction{execer: c.execer, invalid: c.invalid}
+	if err := tx.begin(ctx, statement); err != nil {
+		if statement == deferredBegin || ctx.Err() != nil || !c.queryOnly() {
 			return nil, err
 		}
-		if err := tx.run(deferredBegin); err != nil {
+		if err := tx.begin(ctx, deferredBegin); err != nil {
 			return nil, err
 		}
 	}
@@ -89,7 +109,7 @@ func (c transactionConn) BeginTx(_ context.Context, opts driver.TxOptions) (driv
 
 // queryOnly reports whether the connection's query_only is on. A connection
 // that does not answer is taken for one whose query_only is off.
-func (c transactionConn) queryOnly() bool {
+func (c *transactionConn) queryOnly() bool {
 	queryer, ok := c.Conn.(driver.QueryerContext)
 	if !ok {
 		return false
@@ -107,7 +127,7 @@ func (c transactionConn) queryOnly() bool {
 	return ok && on != 0
 }
 
-func (c transactionConn) Prepare(query string) (driver.Stmt, error) {
+func (c *transactionConn) Prepare(query string) (driver.Stmt, error) {
 	stmt, err := c.Conn.Prepare(query)
 	if err != nil {
 		return nil, err
@@ -115,7 +135,7 @@ func (c transactionConn) Prepare(query string) (driver.Stmt, error) {
 	return wrapPreparedStatement(stmt), nil
 }
 
-func (c transactionConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
+func (c *transactionConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
 	if preparer, ok := c.Conn.(driver.ConnPrepareContext); ok {
 		stmt, err := preparer.PrepareContext(ctx, query)
 		if err != nil {
@@ -151,7 +171,7 @@ func (s zeroResultStmt) ExecContext(ctx context.Context, args []driver.NamedValu
 	return normalizeResult(result, err)
 }
 
-func (c transactionConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+func (c *transactionConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
 	result, err := c.execer.ExecContext(ctx, query, args)
 	return normalizeResult(result, err)
 }
@@ -174,36 +194,67 @@ type zeroResult struct{}
 func (zeroResult) LastInsertId() (int64, error) { return 0, nil }
 func (zeroResult) RowsAffected() (int64, error) { return 0, nil }
 
-func (c transactionConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+func (c *transactionConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	if queryer, ok := c.Conn.(driver.QueryerContext); ok {
 		return queryer.QueryContext(ctx, query, args)
 	}
 	return nil, driver.ErrSkip
 }
 
-func (c transactionConn) Ping(ctx context.Context) error {
+func (c *transactionConn) Ping(ctx context.Context) error {
 	if pinger, ok := c.Conn.(driver.Pinger); ok {
 		return pinger.Ping(ctx)
 	}
 	return nil
 }
 
-type transaction struct{ execer driver.ExecerContext }
+type transaction struct {
+	execer  driver.ExecerContext
+	invalid *atomic.Bool
+}
 
 // Commit rolls the transaction back when the COMMIT is refused, and reports
 // only the refusal: SQLite answers the rollback with "no transaction is active"
 // whenever the refusal had already ended the transaction.
 func (t transaction) Commit() error {
-	err := t.run("COMMIT")
+	err := t.run(context.Background(), "COMMIT")
 	if err != nil {
 		_ = t.Rollback()
 	}
 	return err
 }
 
-func (t transaction) Rollback() error { return t.run("ROLLBACK") }
+func (t transaction) Rollback() error { return t.run(context.Background(), "ROLLBACK") }
 
-func (t transaction) run(statement string) error {
-	_, err := t.execer.ExecContext(context.Background(), statement, nil)
+// begin sends BEGIN under ctx and rolls it back on the background context when
+// the driver reports the context's error, since the statement may have taken
+// effect before the context ended. A ROLLBACK refusing because no transaction is
+// active is ignored; any other failure marks the connection invalid and is
+// returned joined to the context's error. A context already ended ran no
+// statement.
+func (t transaction) begin(ctx context.Context, statement string) error {
+	ended := ctx.Err() != nil
+	err := t.run(ctx, statement)
+	if err != nil && !ended && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+		if rollbackErr := t.run(context.Background(), "ROLLBACK"); rollbackErr != nil && !noTransactionToRollBack(rollbackErr) {
+			t.invalid.Store(true)
+			return errors.Join(err, fmt.Errorf("db: rolling back after a context-ended BEGIN: %w", rollbackErr))
+		}
+	}
+	return err
+}
+
+// noTransactionToRollBack reports whether err is SQLite's refusal to roll back
+// because no transaction is active.
+func noTransactionToRollBack(err error) bool {
+	var refusal *moderncsqlite.Error
+	if !errors.As(err, &refusal) || refusal.Code()&0xff != sqlite3.SQLITE_ERROR {
+		return false
+	}
+	return strings.Contains(refusal.Error(), "no transaction is active")
+}
+
+func (t transaction) run(ctx context.Context, statement string) error {
+	_, err := t.execer.ExecContext(ctx, statement, nil)
 	return err
 }

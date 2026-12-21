@@ -138,10 +138,11 @@ The API is the package's godoc, the root package's and each subpackage's. Read
   lives in the dependency pins.** For a statement whose context can end
   (`ctx.Done()` is non-nil), the pure-Go driver installs a busy handler that
   waits with Go timers and ends the wait when the timeout passes or the
-  context is done. A statement without such a context, including `BEGIN` and
-  `COMMIT` as this module sends them, keeps SQLite's default busy callback,
-  which sleeps in `nanosleep(2)`; a signal ends that sleep early, and the Go
-  runtime signals threads with SIGURG to preempt goroutines.
+  context is done. A statement without such a context, including `COMMIT` and
+  `ROLLBACK` as this module sends them and a `BEGIN` through
+  `driver.Conn.Begin`, keeps SQLite's default busy callback, which sleeps in
+  `nanosleep(2)`; a signal ends that sleep early, and the Go runtime signals
+  threads with SIGURG to preempt goroutines.
   `modernc.org/libc` resumes the sleep for the time left after such a signal
   from v1.75.6 on, and nothing in this module changes the handler: the
   versions `pkg/go.mod` pins are the whole mechanism, so a downgrade that
@@ -158,7 +159,12 @@ The API is the package's godoc, the root package's and each subpackage's. Read
 - **The SQLite subpackage begins every transaction itself**
   (`transactionConn.BeginTx`, `beginStatement`): IMMEDIATE, unless the
   locator's `_txlock` names another mode; DEFERRED for one begun read-only, and
-  on a `mode=ro` locator naming no mode. Under SQLite's DEFERRED default a transaction that
+  on a `mode=ro` locator naming no mode. `BeginTx` sends BEGIN and its
+  DEFERRED retry with the caller's context: one that ends during the lock wait
+  ends the wait with the context's error, no transaction is open, and the
+  connection serves later statements. `Begin` sends the background context,
+  and `Commit` and `Rollback` also use it because `driver.Tx` carries no
+  context. Under SQLite's DEFERRED default a transaction that
   read first is refused the write lock at once under any concurrent writer,
   and the driver's own begin stays DEFERRED unless the locator names a mode
   and does not fall back to DEFERRED when `query_only` refuses the begin.

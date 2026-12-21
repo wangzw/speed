@@ -244,18 +244,23 @@ type lockedRow struct {
 
 func (lockedRow) TableName() string { return "locked_rows" }
 
-// TestATransactionWriteWaitsOutTheBusyTimeoutDespiteTheContext checks that a
-// GORM write, which begins a transaction this module starts IMMEDIATE, waits
-// the busy timeout at BEGIN rather than ending with the caller's shorter
-// context, and fails with SQLite's busy refusal.
-func TestATransactionWriteWaitsOutTheBusyTimeoutDespiteTheContext(t *testing.T) {
+// TestATransactionBeginEndsItsLockWaitWhenTheContextExpires checks that a GORM
+// write's transaction begins under the caller's context: a context that ends
+// while BEGIN waits for another connection's write lock ends the wait with the
+// context's error, opens no transaction and leaves the connection usable, while
+// a begin without an ending context waits out the busy timeout and fails with
+// SQLite's busy refusal.
+func TestATransactionBeginEndsItsLockWaitWhenTheContextExpires(t *testing.T) {
 	const busyTimeoutMS = 2000
 	const contextWait = 500 * time.Millisecond
 	dsn := filepath.Join(t.TempDir(), "transaction-lock.db")
-	capability := deliver(t, fmt.Sprintf("%s?_pragma=busy_timeout(%d)", dsn, busyTimeoutMS))
+	capability := deliver(t, fmt.Sprintf("%s?_pragma=busy_timeout(%d)", dsn, busyTimeoutMS), `"max-open-conns":1`)
 	handle := capability.DB()
 	if err := handle.Exec("CREATE TABLE locked_rows (id INTEGER PRIMARY KEY, n INTEGER)").Error; err != nil {
 		t.Fatalf("creating the locked table: %v", err)
+	}
+	if err := handle.Exec("CREATE TEMP TABLE connection_rows (id INTEGER)").Error; err != nil {
+		t.Fatalf("creating the connection-local table: %v", err)
 	}
 
 	other, err := capability.Open(t.Context(), dsn+"?_pragma=busy_timeout(0)")
@@ -275,18 +280,50 @@ func TestATransactionWriteWaitsOutTheBusyTimeoutDespiteTheContext(t *testing.T) 
 	ctx, cancel := context.WithTimeout(t.Context(), contextWait)
 	defer cancel()
 	err = handle.WithContext(ctx).Create(&lockedRow{ID: 2, N: 2}).Error
-	if err == nil {
-		t.Fatal("the transaction write succeeded while another connection held the write lock")
-	}
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-		t.Fatalf("the transaction write ended with the context's error %v, want SQLite's busy refusal", err)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("the transaction write ended with %v, want context.DeadlineExceeded", err)
 	}
 	var sqliteErr *moderncsqlite.Error
-	if !errors.As(err, &sqliteErr) {
-		t.Fatalf("the transaction write failed with %v (%T), want *sqlite.Error carrying SQLITE_BUSY", err, err)
+	if errors.As(err, &sqliteErr) && sqliteErr.Code()&0xff == sqlite3.SQLITE_BUSY {
+		t.Errorf("the transaction write failed with SQLite's SQLITE_BUSY (%v), want the context's error", err)
 	}
-	if code := sqliteErr.Code(); code&0xff != sqlite3.SQLITE_BUSY {
-		t.Errorf("the transaction write failed with SQLite code %d, want SQLITE_BUSY (%d)",
+	var connectionRows int64
+	if queryErr := handle.Raw("SELECT count(*) FROM connection_rows").Scan(&connectionRows).Error; queryErr != nil {
+		t.Fatalf("the connection-local table did not survive the context-ended begin: %v", queryErr)
+	}
+
+	pool, err := handle.DB()
+	if err != nil {
+		t.Fatalf("reaching the handle's pool: %v", err)
+	}
+	background, err := pool.Begin()
+	if err == nil {
+		_ = background.Rollback()
+		t.Fatal("a transaction began while another connection held the write lock")
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		t.Fatalf("the background begin ended with a context error %v, want SQLite's busy refusal", err)
+	}
+	var busyErr *moderncsqlite.Error
+	if !errors.As(err, &busyErr) {
+		t.Fatalf("the background begin failed with %v (%T), want *sqlite.Error carrying SQLITE_BUSY", err, err)
+	}
+	if code := busyErr.Code(); code&0xff != sqlite3.SQLITE_BUSY {
+		t.Errorf("the background begin failed with SQLite code %d, want SQLITE_BUSY (%d)",
 			code, sqlite3.SQLITE_BUSY)
+	}
+
+	if rollbackErr := holder.Rollback().Error; rollbackErr != nil {
+		t.Fatalf("rolling the write lock holder back: %v", rollbackErr)
+	}
+	if err := handle.Create(&lockedRow{ID: 2, N: 2}).Error; err != nil {
+		t.Fatalf("a statement through the delivered handle after the failed begin: %v", err)
+	}
+	var rows []lockedRow
+	if err := handle.Order("id").Find(&rows).Error; err != nil {
+		t.Fatalf("reading through the delivered handle after the failed begin: %v", err)
+	}
+	if len(rows) != 1 || rows[0].ID != 2 || rows[0].N != 2 {
+		t.Errorf("the delivered handle reads %v after the failed begin, want only row 2 with n=2", rows)
 	}
 }
