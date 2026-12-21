@@ -33,10 +33,14 @@ The API is the package's godoc.
   package defines no logging API of its own.** A call site writes through
   `*slog.Logger` and depends on `log/slog` rather than on this project
   (`pkg/log/log.go`). What is exported here besides that is the capability
-  itself, the schema a host declares its configuration in, and `Transport` —
-  not a wrapper over the standard library's types. `Transport` is not a
-  logging API either: it is the rule for outbound HTTP requests, written once
-  (next bullet).
+  itself, the schema a host declares its configuration in, `Transport`, and
+  the redaction helpers `RedactString` and `LiteralMatcher` — not a wrapper
+  over the standard library's types. `Transport` is not a logging API either:
+  it is the rule for outbound HTTP requests, written once (next bullet).
+  `RedactString` applies the registered value-shape rules to a string outside
+  a record, with no key path for the key-name rules; `LiteralMatcher` builds
+  the literal-secret matcher for `AddPattern`; neither adds a per-call or
+  temporary rule.
 
 - **Every outbound HTTP request is recorded, and the record carries no query,
   no header and no body.** `Transport` wraps a client's transport and writes

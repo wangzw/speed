@@ -90,3 +90,17 @@ func maskValue(rules *ruleSet, value slog.Value) slog.Value {
 	}
 	return value
 }
+
+// RedactString applies the registered value-shape rules to value, replacing each reported span with
+// MaskedText and keeping the text around it. It returns value unchanged when no rule is registered
+// or no valid span is reported; invalid spans (a negative Start, an End past the string, or an empty
+// or reversed span) are ignored, and overlapping or touching spans merge into one MaskedText. Each
+// call reads the process-wide, append-only rule set once, so later registrations apply to later
+// calls; there is no per-call or temporary rule, and key-name rules are not consulted because a
+// string has no key path.
+func RedactString(value string) string {
+	if masked, ok := currentRules().maskString(value); ok {
+		return masked
+	}
+	return value
+}

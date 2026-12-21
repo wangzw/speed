@@ -25,8 +25,8 @@ type Redaction interface {
 	// WithGroup as well as a leaf attribute.
 	AddKeys(keys ...string)
 	// AddPattern registers a value-shape rule under a name.
-	// The matcher runs on every resolved string value and error text of every record, so its cost
-	// lands on the whole process's logging path.
+	// The matcher runs on every resolved string value and error text of every record and on every
+	// RedactString call; its cost lands on the process's logging path and on RedactString callers.
 	AddPattern(name string, match Matcher)
 }
 
