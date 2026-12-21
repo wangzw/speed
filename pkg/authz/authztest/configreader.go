@@ -1,6 +1,7 @@
 package authztest
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -35,7 +36,7 @@ func ConfigReaderAll(t testing.TB, body string, modules ...core.Module) config.R
 	reg.Register(filesource.Module())
 	reg.Register(core.Module{
 		Name:      "host",
-		Resources: []any{config.HostIdentity{Prefix: envPrefix, DefaultLocator: "file://" + locator}},
+		Resources: []any{config.HostIdentity{Prefix: envPrefix, DefaultLocator: (&url.URL{Scheme: "file", Path: locator}).String()}},
 	})
 	for _, module := range modules {
 		reg.Register(module)

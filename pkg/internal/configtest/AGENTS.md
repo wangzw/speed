@@ -48,5 +48,5 @@ go -C pkg vet ./internal/configtest/...
 go -C pkg test ./internal/configtest/...
 ```
 
-The package holds no test of its own; the carrier cases that call `Reader`
-exercise it.
+The package holds a test of its own for temporary paths carrying `#`, `%` or
+`?`; the carrier cases that call `Reader` exercise it over their own sections.

@@ -2,6 +2,7 @@
 package configtest
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -27,7 +28,7 @@ func Reader(t testing.TB, body string, modules ...core.Module) config.Reader {
 	reg.Register(filesource.Module())
 	reg.Register(core.Module{
 		Name:      "host",
-		Resources: []any{config.HostIdentity{Prefix: "SPEEDCONFIGTEST", DefaultLocator: "file://" + locator}},
+		Resources: []any{config.HostIdentity{Prefix: "SPEEDCONFIGTEST", DefaultLocator: (&url.URL{Scheme: "file", Path: locator}).String()}},
 	})
 	for _, module := range modules {
 		reg.Register(module)
