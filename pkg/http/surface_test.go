@@ -141,6 +141,7 @@ var exportedSurface = []string{
 	"func NewOperation",
 	"func NewReplyOperation",
 	"func NewSSEWriter",
+	"func OperationOf",
 	"func ProblemResponse",
 	"func ProblemResponseOf",
 	"func RedirectReply",

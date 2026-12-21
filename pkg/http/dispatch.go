@@ -116,7 +116,7 @@ func (d *dispatch) handler(localizer i18n.Localizer) nethttp.Handler {
 			Title:  refusalTitle(c.Request.Context(), localizer, nethttp.StatusNotFound),
 		})
 	})
-	return engine
+	return withFreshOperationIDSlot(engine)
 }
 
 // owner returns the endpoint whose claimed prefix the path falls under, with that prefix, the longest winning, or nil and "" when no claim covers the path. entries is ordered longest-first, so the first covering prefix is the longest; the fallback is never returned here, and selection falls back to it only when owner finds nothing.

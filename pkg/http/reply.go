@@ -230,6 +230,7 @@ func replyBind[In any](
 	checkReplyResponses(responses)
 	binding := newRequestBinding(input, request)
 	return func(c *gin.Context) {
+		writeOperationID(c.Request.Context(), operationID)
 		c.Set(declaredFailuresContextKey, declaredResponses(responses))
 		in, err := bindInput[In](c, binding)
 		if err != nil {

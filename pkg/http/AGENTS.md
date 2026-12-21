@@ -85,6 +85,28 @@ not overwrite it. There is no exported writer: the record lives only in the
 request context, and no header or other sender-controlled input reaches it. The
 access log line adds the attribute `entry_endpoint` for a derived request only.
 
+**A request routed through a bound operation carries its operation ID.**
+When a request enters an endpoint, its request context receives a writable
+operation ID slot before the layer chain runs; every entering request and every
+request derived by `Dispatch` gets a fresh empty slot and never inherits the
+operation ID of the context it came from. `OperationOf` reads the slot: the
+handler `Operation.Handle` or `ReplyOperation.Handle` returns writes the
+operation's declared ID into it before binding the input, so the ID is present
+when binding refuses the request and the handler body never runs. The handler's
+context argument carries the slot, and every context derived from the request
+context shares it, so a layer outside an inner layer that restores `c.Request`
+to its saved context still sees the ID after `c.Next()`. An empty declared ID
+counts as written; `ok` reports whether the slot was written, not whether the
+ID is non-empty. `ok` is false for a route registered with a plain
+`Endpoint.Route`, an unmatched request, a context not derived from a request
+handled by this module, and any read before the operation handler runs,
+including a layer before `c.Next()` and a wrapper handler that refuses without
+calling it; a panic raised before the operation handler runs does not carry
+the ID. There is no exported writer: the ID lives only in the request context,
+and no header or other sender-controlled input reaches it. A derived request
+reports only the ID of the operation route it is dispatched to: absent on a
+plain `Endpoint.Route`, its own declared ID on an operation route.
+
 **A `Spec` carries the path its fragment is relative to.** `Endpoint` names the
 logical endpoint; `Prefix`, `Version` and `Scope` are bare segments the reader
 joins into the API root (`api` and `v1` compose `/api/v1`; adding `system`

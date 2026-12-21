@@ -391,6 +391,13 @@ func EntryOf(ctx context.Context) (e Entry, ok bool)
 
 **接入记录在选端时写下，经分派继承。** 经套接字到达的请求，监听的分派 handler 把选中的端点记为[接入端点](../../../glossary.md)，`Derived` 为假。`Dispatch` 从 `from` 取接入记录，以同一个端名、`Derived` 为真写进 `r` 的上下文，选端不改写它；`from` 里没有接入记录时，分派方不在处理一个经本模块交来的请求，`r` 按一次新的进入记录，接入端点是选中的端点，`Derived` 为假。记录只在请求上下文里，请求的发送方写不进也改不了它。限流的配额层按接入端点分开计数，接入端点受它守卫的派生请求不再计数（见 [ratelimit](../design-ratelimit.md)）。
 
+```go
+// OperationOf 返回请求匹配到的操作路由声明的操作 ID；请求的操作 handler 尚未写下 ID 时，ok 为假。
+func OperationOf(ctx context.Context) (id string, ok bool)
+```
+
+**操作 ID 在操作路由的 handler 开头写下，先于请求绑定。** 请求进入端点时，端点入口在层链运行之前把该请求专用的可写操作 ID 槽位放进请求上下文；每个进入端点的请求以及 `Dispatch` 派生的每个请求都得到自己的空槽位，不继承来源上下文的操作 ID。`Operation.Handle` 与 `ReplyOperation.Handle` 返回的 handler 在绑定输入之前把声明的操作 ID 写进这个槽位，因而绑定拒绝、handler 体没有运行时它也在；handler 的上下文参数里有它，从请求上下文派生的上下文共享同一个槽位，内层即使在 `c.Next` 返回时恢复 `c.Request` 的上下文，外层仍取得到它。空字符串也算写下，`ok` 只取决于槽位是否已写入。操作 ID 只对经 `Operation.Handle` 与 `ReplyOperation.Handle` 服务的操作路由报告；以下情形 `ok` 都为假：经普通 `Endpoint.Route` 登记的路由、未匹配任何路由的请求、与本模块请求无关的上下文、操作 handler 运行之前的读取（包括观测层调用 `c.Next` 之前，以及在调用操作 handler 前就拒绝请求的包装 handler）；操作 handler 运行之前的 panic 也不带操作 ID。它只在请求上下文里，没有导出的写入者，请求的发送方写不进也改不了它。`Dispatch` 派生的请求只带自己路由到的操作 ID：派生到普通 `Endpoint.Route` 时 `ok` 为假，派生到操作路由时是该路由声明的 ID。
+
 **监听处于监听中时才接受分派。** 绑定之前、排空中与已关闭的监听都以 `ErrNotAccepting` 拒绝，接受循环异常退出、`Accepting` 返回 `false` 之后同样拒绝。判定状态与计入在途是同一步，见排空的界。
 
 ### 对宿主的要求
@@ -877,4 +884,5 @@ gin 的 `*gin.Context` 只在它所属那次请求的处理期间有效：handle
 | 进程内分派 `Dispatcher`、`ErrNotAccepting` 与分派请求的在途计数 | 已实现 | `pkg/http/dispatcher.go` `Dispatcher`、`(*router).Dispatch`，`pkg/http/errors.go` `ErrNotAccepting`，`pkg/http/listener.go` `(*listener).dispatch`、`inFlight`，`pkg/http/module.go` `Module` |
 | 监听实际绑定地址的可选查询 `ListenerAddresses` | 已实现 | `pkg/http/surface.go` `ListenerAddresses`，`pkg/http/router.go` `(*router).ListenAddr`，`pkg/http/listener.go` `(*listener).start` |
 | 接入记录 `Entry`、`EntryOf`，访问记录里派生请求的接入端点 | 已实现 | `pkg/http/entry.go` `Entry`、`EntryOf`，`pkg/http/dispatch.go` `(*dispatch).handler`，`pkg/http/accesslog.go` `accessLog` |
+| 操作标识 `OperationOf` | 已实现 | `pkg/http/operation_context.go` `OperationOf`，`pkg/http/assemble.go` `(*endpoint).base`，`pkg/http/dispatch.go` `(*dispatch).handler`，`pkg/http/operation_bind.go` `bind`，`pkg/http/reply.go` `replyBind` |
 | 工具导出的声明选项 `ExportTool` 与片段里的 `x-speed-mcp` | 已实现 | `pkg/http/tool.go` `Tool`、`ExportTool`、`ToolExtensionKey`、`ToolExtension`、`Tool.Extension`，`pkg/http/operation.go` `resolveOptions`；`pkg/internal/openapigen` `applyTools` |
