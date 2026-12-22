@@ -368,7 +368,7 @@ sms:
 
 **本能力不 import 任何上层功能目录，也不 import `pkg/authn`。** 判据是发送无关用途：本能力位于依赖图的底层之一，与 `pkg/kv`、`pkg/event` 同级，任何要发通知的模块都能单独引入它，不必背上整套认证。方向是调用方（`pkg/authn/sms`）import `pkg/sms`，`pkg/sms` 不 import 它。`sms.admin` 是唯一例外的一层：它 import `pkg/authz`、`pkg/audit`、`pkg/authn`、`pkg/http` 来挂一条受保护的管理面，而它是可撤掉的一个叶子，发送能力本身不因它而背上这些依赖。
 
-**根包与注册表不 import 任何厂商 SDK。** 每个 SDK 落在绑定它的载体叶子包里，只有 import 该子包的宿主的 `go.mod` 才背负它。这一条没有编译期强制（同一 `pkg` 模块内每个客户端都在一份依赖清单里），顶上它的是 `pkg/sms/deps_test.go` 的守卫：根包的传递闭包不含任何厂商 SDK，也不含 `pkg/authn`。注册表只经 `sms.Provider` 接口触达厂商，不 import 任何载体叶子包（否则会经根包闭出环、破掉载体封边）。各 SDK 的版本固定在 `pkg/go.mod`，由该守卫的固定表守住，本文档不重复版本号：阿里云用 `github.com/alibabacloud-go/dysmsapi-20170525/v5`（[REF-alibabacloud-dysmsapi-go](../../references.md)），腾讯云用 `github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/sms`（[REF-tencentcloud-sdk-go](../../references.md)），AWS 用 `github.com/aws/aws-sdk-go-v2/service/pinpointsmsvoicev2`（[REF-aws-sdk-go-v2](../../references.md)），Twilio 用 `github.com/twilio/twilio-go`（[REF-twilio-go](../../references.md)）（[ADR-sms-twilio-sdk](../../adr/adr-sms-twilio-sdk.md)）。
+**根包与注册表不 import 任何厂商 SDK。** 每个 SDK 落在绑定它的载体叶子包里，只有 import 该子包的宿主的 `go.mod` 才背负它。这一条没有编译期强制（同一 `pkg` 模块内每个客户端都在一份依赖清单里），顶上它的是 `pkg/sms/deps_test.go` 的守卫：根包的传递闭包不含任何厂商 SDK，也不含 `pkg/authn`。注册表只经 `sms.Provider` 接口触达厂商，不 import 任何载体叶子包（否则会经根包闭出环、破掉载体封边）。各 SDK 的版本固定在 `pkg/go.mod`，本文档不重复版本号：阿里云用 `github.com/alibabacloud-go/dysmsapi-20170525/v5`（[REF-alibabacloud-dysmsapi-go](../../references.md)），腾讯云用 `github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/sms`（[REF-tencentcloud-sdk-go](../../references.md)），AWS 用 `github.com/aws/aws-sdk-go-v2/service/pinpointsmsvoicev2`（[REF-aws-sdk-go-v2](../../references.md)），Twilio 用 `github.com/twilio/twilio-go`（[REF-twilio-go](../../references.md)）（[ADR-sms-twilio-sdk](../../adr/adr-sms-twilio-sdk.md)）。
 
 **阿里云 SDK 经 `github.com/tjfoc/gmsm`（[REF-gmsm](../../references.md)）拖回未经模块图修剪的 `google.golang.org/genproto`（[REF-genproto](../../references.md)）单体**：那个版本的 `googleapis` 包与拆分后的 `google.golang.org/genproto/googleapis/*` 模块重名，工作区构建因此报歧义导入。`go.work` 用一行 `replace` 把单体固定到拆分之后的版本（[ADR-sms-capability](../../adr/adr-sms-capability.md)）。gmsm 已是最新发布版，而这个固定版本放进任一模块的 `go.mod` 都会被 `tidy` 当作无人引用的依赖删掉，所以它落在工作区层。
 
@@ -696,4 +696,5 @@ type Spec[C any] struct {
 | Twilio 载体 `sms.twilio`（`Sender` + `Provider`） | 已实现 | `pkg/sms/twilio/twilio.go` `sender`、`Send`、`Model`；`pkg/sms/twilio/provider.go` `Offer`、`Approval`、`Retire`；`pkg/sms/twilio/classify.go` `classify`；`pkg/sms/twilio/config.go` `items` |
 | 日志载体 `sms.log`（`Sender` + `Provider`、审核判定表 `sms.log.approvals`） | 已实现 | `pkg/sms/log/log.go` `Module`、`moduleConfig`、`Product`、`Approval`、`Record` |
 | 载体选择 `sms.carrier` 与保底 | 已实现 | `pkg/sms/selection.go` `SelectionSchema`、`ReadSelection`、`CarrierNames`、`OffBySelection`、`OffByMissingTemplates` |
-| 根包依赖守卫与 SDK 封边、固定版本 | 已实现 | `pkg/sms/deps_test.go` |
+| 根包依赖守卫与 SDK 封边 | 已实现 | `pkg/sms/deps_test.go` |
+| 各 SDK 的版本固定 | 已实现 | `pkg/go.mod` |

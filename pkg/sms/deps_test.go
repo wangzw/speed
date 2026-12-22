@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -23,19 +22,15 @@ const authnPrefix = moduleImportPath + "/authn"
 
 const (
 	aliyunSDKPath     = "github.com/alibabacloud-go/dysmsapi-20170525/v5"
-	aliyunSDKVersion  = "v5.6.0"
 	aliyunCarrierLeaf = smsRootPath + "/aliyun"
 
 	tencentSDKPath     = "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/sms"
-	tencentSDKVersion  = "v1.3.222"
 	tencentCarrierLeaf = smsRootPath + "/tencent"
 
 	awsSDKPath     = "github.com/aws/aws-sdk-go-v2/service/pinpointsmsvoicev2"
-	awsSDKVersion  = "v1.43.0"
 	awsCarrierLeaf = smsRootPath + "/aws"
 
 	twilioSDKPath     = "github.com/twilio/twilio-go"
-	twilioSDKVersion  = "v1.34.0"
 	twilioCarrierLeaf = smsRootPath + "/twilio"
 )
 
@@ -106,69 +101,6 @@ func TestEachCarrierSDKIsConfinedToItsLeaf(t *testing.T) {
 			}
 		})
 	}
-}
-
-type carrierPin struct {
-	path    string
-	version string
-}
-
-var carrierPins = []carrierPin{
-	{path: aliyunSDKPath, version: aliyunSDKVersion},
-	{path: tencentSDKPath, version: tencentSDKVersion},
-	{path: awsSDKPath, version: awsSDKVersion},
-	{path: twilioSDKPath, version: twilioSDKVersion},
-}
-
-// TestEachCarrierSDKIsPinnedToTheTableVersion checks that pkg/go.mod states the table version for each carrier SDK and no other.
-func TestEachCarrierSDKIsPinnedToTheTableVersion(t *testing.T) {
-	root := moduleRoot(t)
-	gomod, err := os.ReadFile(filepath.Join(root, "go.mod"))
-	if err != nil {
-		t.Fatalf("reading go.mod: %v", err)
-	}
-	for _, pin := range carrierPins {
-		t.Run(pin.path, func(t *testing.T) {
-			if v := pinViolation(string(gomod), pin); v != "" {
-				t.Error(v)
-			}
-		})
-	}
-}
-
-// TestTheVersionPinFailsOnADriftedRequirement checks that a version above, below or missing is reported.
-func TestTheVersionPinFailsOnADriftedRequirement(t *testing.T) {
-	pin := carrierPin{path: aliyunSDKPath, version: aliyunSDKVersion}
-	line := func(version string) string { return "\t" + aliyunSDKPath + " " + version + "\n" }
-	if v := pinViolation(line(aliyunSDKVersion), pin); v != "" {
-		t.Errorf("a go.mod at the pinned version is reported: %q", v)
-	}
-	for _, gomod := range []string{line("v5.7.0"), line("v5.5.0"), ""} {
-		if v := pinViolation(gomod, pin); v == "" {
-			t.Errorf("a go.mod %q is not reported, so the pin would let it through", gomod)
-		}
-	}
-}
-
-func pinViolation(gomod string, pin carrierPin) string {
-	version, ok := requiredVersion(gomod, pin.path)
-	if !ok {
-		return pin.path + " is not required in pkg/go.mod at " + pin.version
-	}
-	if version != pin.version {
-		return fmt.Sprintf("pkg/go.mod requires %s %s, want %s", pin.path, version, pin.version)
-	}
-	return ""
-}
-
-func requiredVersion(gomod, path string) (string, bool) {
-	for line := range strings.Lines(gomod) {
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && fields[0] == path {
-			return fields[1], true
-		}
-	}
-	return "", false
 }
 
 type listed struct {

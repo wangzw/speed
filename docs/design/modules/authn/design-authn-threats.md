@@ -399,7 +399,7 @@ flowchart LR
 | 链上次序成立：准入层在审计与限流之内、授权之外，网关在租户解析与审计之外；本文的拦截位置图与跨租户访问的对策依赖它 | 该假设与它的装配测试由 [design-authn](design-authn.md#链上次序) 的“链上次序”一节承载，本文不另设测试 |
 | gosaml2：校验后能取得 `types.Response`；响应与断言都未签名时拒绝；NameID 中的 XML 注释不被截断，或被补充校验拒绝 | 签名包装向量与“全未签名”向量的表驱动测试，含注释 NameID 的负向用例 |
 | goxmldsig 没有另外的拒绝 SHA-1 的途径，预扫描足以拦住 SHA-1 | SHA-1 签名向量的负向测试 |
-| go-jose：每把密钥只配一种算法，并在运算时检查，由 authn 自己查令牌头里的算法完成；已解析令牌的 `typ` 头可取 | `alg` 在白名单之外、`typ` 不符、缺 `exp` 的令牌各被拒；依赖测试断言 `pkg/go.mod` 对 go-jose 的版本下限不低于 [design-authn-token](design-authn-token.md) 的依赖写明的版本 |
+| go-jose：每把密钥只配一种算法，并在运算时检查，由 authn 自己查令牌头里的算法完成；已解析令牌的 `typ` 头可取 | `alg` 在白名单之外、`typ` 不符、缺 `exp` 的令牌各被拒 |
 | scs 对库里没有的令牌新建空会话，不沿用客户端给的令牌；存储键的哈希与 authn 自己轮换时算出的一致 | 提交一个预置令牌，断言判为无此会话；断言两处算出的存储键相等 |
 | `CrossOriginProtection` 的旁路模式能覆盖 gin（[REF-gin](../../../references.md)）的路径参数，且只旁路 `B/callback/:provider`，不旁路续接路由 `B/callback/:provider/resume` | `pkg/authn/login` `TestACrossSiteCallbackPostIsAllowed` 断言 ACS 放行而续接路由不放行，`TestACrossSitePostToTheResumeRouteIsRefusedBeforeTheHandler` 断言跨站直投续接路由在处理器之前被拒 |
 | Google 的授权端点接受带 `code_challenge`（S256）的请求 | 用测试客户端对授权端点发带 `code_challenge` 的请求 |
@@ -459,7 +459,7 @@ flowchart LR
 | 判定接口 `Decider` 与管理面的强制审计 | 已实现 | `pkg/authn/decide.go` `Decider`；`pkg/authn/admin/audit.go` `mandatory`、`newActionID`；`pkg/authn/admin/admin.go` |
 | 租户准入层 `tenant.admission` | 已实现 | `pkg/tenant/admission/admission.go` `Module`；`pkg/tenant/admission/decide.go` `decide`；`pkg/tenant/capabilities.go` `Admission` |
 | 放宽方向的设置变更订阅与 `authn.*` 设置写权限的硬要求 | 已实现 | `pkg/authn/account/relax.go`；`pkg/authn/{sms,session,token,static,login,mfa,sso,impersonation}/relax.go`；`pkg/tenant/admission/relax.go`；`pkg/authn/AGENTS.md` |
-| `pkg/go.mod` 对 go-jose 与 goxmldsig 的版本下限 | 已实现 | `pkg/go.mod` 对 `github.com/go-jose/go-jose/v4` 与 `github.com/russellhaering/goxmldsig` 的要求；`pkg/authn/deps_test.go` `goJoseFloor`（v4.1.5）、`goxmldsigFloor`（v1.6.1） |
+| `pkg/go.mod` 对 go-jose 与 goxmldsig 的版本下限 | 已实现 | `pkg/go.mod` 对 `github.com/go-jose/go-jose/v4`（不低于 v4.1.5）与 `github.com/russellhaering/goxmldsig`（不低于 v1.6.1）的要求 |
 | 链上次序的装配测试 | 已实现 | `pkg/tenant/admission/assembly_test.go`；`pkg/tenant/admission/live_test.go` |
 | 匿名注册路由、用户名与邮箱的冲突处置、注册预算与独立的派生容量 | 已实现 | `pkg/authn/login/register.go` `(*routes).register`、`signupSourceAllow`、`signupGlobalAllow`、`failRegister`；`pkg/authn/account/signup.go` `(*product).Register`；`pkg/authn/account/config.go` `password-signup`、`signup-ip-limit`、`signup-global-hourly`、`signup-concurrency`、`signupIPLimitInDomain`、`signupHourlyInDomain`；`pkg/authn/login/config.go` `passwordSignupPath`、`signupIPLimitPath`、`signupGlobalHourlyPath`、`(*reader).passwordSignup`、`signupIPLimit`、`signupGlobalHourly`；`pkg/authn/account/account.go` `newProduct`（`signupGov`） |
 | 注册验证状态的门控与未验证账户的清理 | 已实现 | `pkg/authn/login/start.go` `startAuthenticated`；`pkg/authn/invite/pipeline.go` `gateSignup`；`pkg/authn/admin/pipeline.go` `gateSignup`；`pkg/authn/impersonation/start.go` `checkSignup`；`pkg/authn/account/sweep.go` `sweepUnverified` |

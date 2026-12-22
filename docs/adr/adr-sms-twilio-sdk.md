@@ -40,7 +40,7 @@ Content API 相对较新，它的资源结构（内容类型、语言、变量�
 - **SDK 被包在 `Product` 后面。** 厂商类型只出现在 `Open` 与载体内部，不越过接口；注册表、管理面与调用方只看到 `sms` 包的类型。
 - **关掉 SDK 的默认重试。** 载体强制一次尝试；SDK 若默认重试，必须显式覆盖，否则违反“载体从不重试”。
 - **错误按 HTTP 边界归类。** 429 归 `ErrThrottled`，同步 4xx 归 `ErrRejected`，5xx、超时与网络错误归 `ErrUncertain`；没有已核实的错误码归入 `ErrUnroutable`。
-- **依赖封边不变。** 根包与注册表不 import 该 SDK；`pkg/sms/deps_test.go` 把根包的传递闭包守在不含任何厂商 SDK 的一侧，并在 `pkg/go.mod` 里精确固定版本。
+- **依赖封边不变。** 根包与注册表不 import 该 SDK；`pkg/sms/deps_test.go` 把根包的传递闭包守在不含任何厂商 SDK 的一侧，SDK 版本在 `pkg/go.mod` 里精确固定。
 
 ## 后果
 

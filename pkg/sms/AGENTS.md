@@ -111,10 +111,10 @@ them to its counts.
   by a subpackage. Among this repository's packages the root package imports only
   `pkg/config`, `pkg/core`, `pkg/internal/literal` and `pkg/log` — neither
   `pkg/db` nor any `pkg/authn`. `deps_test.go` holds the root package's non-test
-  dependency face to no vendor SDK and no `pkg/authn`, and pins the carrier SDK
-  versions, so the capability stands alone beside `pkg/kv` and `pkg/event`. The
-  `budget` subpackage is the one that takes `pkg/db`, for the migration set it
-  owns, and `pkg/settings`, for the ceiling it declares.
+  dependency face to no vendor SDK and no `pkg/authn`, so the capability stands
+  alone beside `pkg/kv` and `pkg/event`. The `budget` subpackage is the one that
+  takes `pkg/db`, for the migration set it owns, and `pkg/settings`, for the
+  ceiling it declares.
 - **A carrier registers its secrets before it takes its logger.** `Spec.Secrets`
   returns the credential strings to register as literal redaction matchers, and
   the factory registers them through `pkg/internal/literal` before it hands the

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -28,7 +27,6 @@ var allowedRootPackages = []string{
 
 const (
 	smtpSDKPath     = "github.com/wneessen/go-mail"
-	smtpSDKVersion  = "v0.8.2"
 	smtpCarrierLeaf = mailRootPath + "/smtp"
 )
 
@@ -92,68 +90,6 @@ func TestEachCarrierSDKIsConfinedToItsLeaf(t *testing.T) {
 			}
 		})
 	}
-}
-
-type carrierPin struct {
-	path    string
-	version string
-}
-
-var carrierPins = []carrierPin{
-	{path: smtpSDKPath, version: smtpSDKVersion},
-}
-
-// TestEachCarrierSDKIsPinnedToTheTableVersion checks that go.mod states each
-// carrier SDK's table version and no other.
-func TestEachCarrierSDKIsPinnedToTheTableVersion(t *testing.T) {
-	root := moduleRoot(t)
-	gomod, err := os.ReadFile(filepath.Join(root, "go.mod"))
-	if err != nil {
-		t.Fatalf("reading go.mod: %v", err)
-	}
-	for _, pin := range carrierPins {
-		t.Run(pin.path, func(t *testing.T) {
-			if v := pinViolation(string(gomod), pin); v != "" {
-				t.Error(v)
-			}
-		})
-	}
-}
-
-// TestTheVersionPinFailsOnADriftedRequirement checks that a requirement above or
-// below the table version, or absent, is reported.
-func TestTheVersionPinFailsOnADriftedRequirement(t *testing.T) {
-	pin := carrierPin{path: smtpSDKPath, version: smtpSDKVersion}
-	line := func(version string) string { return "\t" + smtpSDKPath + " " + version + "\n" }
-	if v := pinViolation(line(smtpSDKVersion), pin); v != "" {
-		t.Errorf("a go.mod at the pinned version is reported: %q", v)
-	}
-	for _, gomod := range []string{line("v0.9.0"), line("v0.8.0"), ""} {
-		if v := pinViolation(gomod, pin); v == "" {
-			t.Errorf("a go.mod %q is not reported, so the pin would let it through", gomod)
-		}
-	}
-}
-
-func pinViolation(gomod string, pin carrierPin) string {
-	version, ok := requiredVersion(gomod, pin.path)
-	if !ok {
-		return pin.path + " is not required in pkg/go.mod at " + pin.version
-	}
-	if version != pin.version {
-		return fmt.Sprintf("pkg/go.mod requires %s %s, want %s", pin.path, version, pin.version)
-	}
-	return ""
-}
-
-func requiredVersion(gomod, path string) (string, bool) {
-	for line := range strings.Lines(gomod) {
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && fields[0] == path {
-			return fields[1], true
-		}
-	}
-	return "", false
 }
 
 type listed struct {

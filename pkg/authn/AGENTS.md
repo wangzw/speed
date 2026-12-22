@@ -176,13 +176,15 @@ field comments before writing a backend.
   module and no tenant: it reaches the gateway through the interface alone, so
   that a host's own gateway takes it in and importing its package registers no
   gateway with every binary that imports this one.
-- **`pkg/authn/token` is the one package of this directory that speaks to the
-  JOSE library, and the one that delivers `Tokens`.** Every signing,
-  verification and JWK-publication call reaches the library through
-  `token/jose.go`, so a change of library reaches one file; a `jose` import
-  outside `token` is the shape to reject, and `deps_test.go` holds the single
-  importer. The module registers as a `Verifier` for the `bearer` scheme, so the
-  access tokens it issues are the credentials it checks.
+- **`pkg/authn/token` delivers `Tokens` and holds the token's JOSE bridge.**
+  Its signing, verification and JWK-publication calls reach the library
+  through `token/jose.go`, so a change of library reaches one file for the
+  token module; `workload/issuer.go` is the directory's other non-test
+  importer of the library, decoding the issuer key set and parsing the
+  identity token's header. `deps_test.go` holds both importers and scans
+  non-test files for `UnsafeClaimsWithoutVerification`. The module registers
+  as a `Verifier` for the `bearer` scheme, so the access tokens it issues are
+  the credentials it checks.
 - **The capability interfaces one module delivers have pairwise disjoint method
   names.** A module has one instance and `core.Resolve` asserts it against each
   delivered interface, so two interfaces whose methods share a name with

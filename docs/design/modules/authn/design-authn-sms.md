@@ -157,7 +157,7 @@ type SMSCodes interface {
 | `log.Logger` | 取用，缺席合法 | 脱敏规则登记、日志 | 无日志 |
 | `observability.MeterProvider` | 取用，缺席合法 | 发送结果计数器与预算利用率仪表 | 静默跳过上报 |
 
-厂商适配住在顶层 `pkg/sms` 下（`pkg/sms/aliyun`、`pkg/sms/tencent`），只绑定各自的厂商 SDK，所以 SDK 只进 import 了该叶子包的宿主的依赖闭包（[ADR-authn-packaging](../../../adr/adr-authn-packaging.md)、[ADR-sms-capability](../../../adr/adr-sms-capability.md)）。两家 SDK 的封边与固定版本由 `pkg/sms/deps_test.go` 的守卫守住，版本与阿里云 SDK（[REF-alibabacloud-dysmsapi-go](../../../references.md)）的 genproto（[REF-genproto](../../../references.md)）备注见 [design-sms](../design-sms.md)。本模块只经 `sms.Registry` 与 `sms.Sender` 取用模板与发送方，不 import 任何载体叶子包；台账只经 `budget.Store` 取用，不 import 台账的 SQL 实现。
+厂商适配住在顶层 `pkg/sms` 下（`pkg/sms/aliyun`、`pkg/sms/tencent`、`pkg/sms/aws`、`pkg/sms/twilio`），只绑定各自的厂商 SDK，所以 SDK 只进 import 了该叶子包的宿主的依赖闭包（[ADR-authn-packaging](../../../adr/adr-authn-packaging.md)、[ADR-sms-capability](../../../adr/adr-sms-capability.md)）。各厂商 SDK 的封边由 `pkg/sms/deps_test.go` 的守卫守住，版本固定在 `pkg/go.mod`；版本与阿里云 SDK（[REF-alibabacloud-dysmsapi-go](../../../references.md)）的 genproto（[REF-genproto](../../../references.md)）备注见 [design-sms](../design-sms.md)。本模块只经 `sms.Registry` 与 `sms.Sender` 取用模板与发送方，不 import 任何载体叶子包；台账只经 `budget.Store` 取用，不 import 台账的 SQL 实现。
 
 依赖方向满足架构不变量：
 
@@ -536,7 +536,7 @@ flowchart TD
 
 ### 厂商适配
 
-厂商适配是顶层发送能力的一部分，住在 `pkg/sms` 下（`sms.aliyun`、`sms.tencent`）；其 SDK、请求结构、错误码归类与接入点配置见 [design-sms](../design-sms.md)。本模块只经 `sms.Sender` 取用发送方，不感知厂商。
+厂商适配是顶层发送能力的一部分，住在 `pkg/sms` 下（`sms.aliyun`、`sms.tencent`、`sms.aws`、`sms.twilio`）；其 SDK、请求结构、错误码归类与接入点配置见 [design-sms](../design-sms.md)。本模块只经 `sms.Sender` 取用发送方，不感知厂商。
 
 ### 账户生命周期与清扫
 

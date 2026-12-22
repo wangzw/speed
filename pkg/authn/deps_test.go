@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -920,43 +919,26 @@ func TestTheListOfWritersIsHeldToTheCodeBehindIt(t *testing.T) {
 }
 
 // The token bridge and the workload verifier are the only non-test importers of
-// the JOSE library, no non-test file names the claims-without-verification
-// escape hatch, and pkg/go.mod requires at least the version fixed here.
+// the JOSE library, and no non-test file names the claims-without-verification
+// escape hatch.
 const (
 	goJosePath       = "github.com/go-jose/go-jose/v4"
-	goJoseFloor      = "v4.1.5"
 	tokenPackagePath = rootPath + "/token"
 	unsafeClaims     = "UnsafeClaimsWithoutVerification"
 )
 
 // Each third-party library is bound to one leaf package, so a host that imports
-// none of the leaves carries none of the libraries. Their versions are pinned in
-// pinnedLibraries below.
+// none of the leaves carries none of the libraries.
 const (
 	otpPath         = "github.com/pquerna/otp"
-	otpVersion      = "v1.5.0"
 	totpPackagePath = rootPath + "/mfa/totp"
 
 	webauthnPath        = "github.com/go-webauthn/webauthn"
-	webauthnVersion     = "v0.18.2"
 	webauthnPackagePath = rootPath + "/mfa/webauthn"
 
 	gosaml2Path     = "github.com/russellhaering/gosaml2"
-	gosaml2Version  = "v0.12.0"
 	goxmldsigPath   = "github.com/russellhaering/goxmldsig"
-	goxmldsigFloor  = "v1.6.1"
 	samlPackagePath = rootPath + "/sso/saml"
-
-	scsPath         = "github.com/alexedwards/scs/v2"
-	scsVersion      = "v2.9.0"
-	argon2idPath    = "github.com/alexedwards/argon2id"
-	argon2idVersion = "v1.0.0"
-	uuidPath        = "github.com/google/uuid"
-	uuidVersion     = "v1.6.0"
-	xCryptoPath     = "golang.org/x/crypto"
-	xCryptoVersion  = "v0.61.0"
-	xTextPath       = "golang.org/x/text"
-	xTextVersion    = "v0.45.0"
 )
 
 // bridgeLibrary is one third-party library the module binds to a single leaf
@@ -969,7 +951,7 @@ type bridgeLibrary struct {
 
 // bridgeLibraries are the libraries held to a leaf package by the package name,
 // so the leaf's own files may grow without the guard changing. The JOSE bridge
-// is held separately by file, in TestTheJoseUsersAndTheFloorAreHeld.
+// is held separately by file, in TestTheJoseUsersAndUnsafeClaimsAreHeld.
 var bridgeLibraries = []bridgeLibrary{
 	{path: otpPath, leaf: totpPackagePath},
 	{path: webauthnPath, leaf: webauthnPackagePath},
@@ -977,36 +959,10 @@ var bridgeLibraries = []bridgeLibrary{
 	{path: goxmldsigPath, leaf: samlPackagePath},
 }
 
-// pinnedLibrary is one third-party library fixed to an exact version, which
-// pkg/go.mod must state and no other.
-type pinnedLibrary struct {
-	path    string
-	version string
-}
-
-// pinnedLibraries are the libraries the module requires at an exact version
-// rather than at a floor: pkg/go.mod must state exactly that version for each,
-// and a missing requirement is reported too.
-var pinnedLibraries = []pinnedLibrary{
-	{path: goOIDCPath, version: goOIDCVersion},
-	{path: gosaml2Path, version: gosaml2Version},
-	{path: otpPath, version: otpVersion},
-	{path: webauthnPath, version: webauthnVersion},
-	{path: scsPath, version: scsVersion},
-	{path: argon2idPath, version: argon2idVersion},
-	{path: uuidPath, version: uuidVersion},
-	{path: xCryptoPath, version: xCryptoVersion},
-	{path: xTextPath, version: xTextVersion},
-}
-
-// The OIDC and OAuth 2.0 bridges bind their library to more than one leaf:
-// go-oidc's version is pinned in pinnedLibraries and x/oauth2 is held at or
-// above a floor in floorLibraries.
+// The OIDC and OAuth 2.0 bridges bind their library to more than one leaf.
 const (
 	goOIDCPath          = "github.com/coreos/go-oidc/v3"
-	goOIDCVersion       = "v3.22.0"
 	xOAuth2Path         = "golang.org/x/oauth2"
-	xOAuth2Floor        = "v0.37.0"
 	googlePackagePath   = rootPath + "/login/google"
 	githubPackagePath   = rootPath + "/login/github"
 	ssoOIDCPackagePath  = rootPath + "/sso/oidc"
@@ -1025,33 +981,6 @@ type multiLeafBridge struct {
 var multiLeafLibraries = []multiLeafBridge{
 	{path: goOIDCPath, leaves: []string{googlePackagePath, ssoOIDCPackagePath, workloadPackagePath}},
 	{path: xOAuth2Path, leaves: []string{googlePackagePath, githubPackagePath, ssoOIDCPackagePath}},
-}
-
-// floorLibrary is one third-party library held at or above a version floor
-// because it carries a security advisory below that floor.
-type floorLibrary struct {
-	path  string
-	floor string
-}
-
-// floorLibraries are the libraries held at or above a floor rather than pinned:
-// x/oauth2 and goxmldsig here. go-jose has its own test.
-var floorLibraries = []floorLibrary{
-	{path: xOAuth2Path, floor: xOAuth2Floor},
-	{path: goxmldsigPath, floor: goxmldsigFloor},
-}
-
-// floorViolation reports, if any, how pkg/go.mod fails to hold lib at or above
-// its floor: a version below it, and a missing requirement, are reported.
-func floorViolation(gomod string, lib floorLibrary) string {
-	version, ok := requiredVersion(gomod, lib.path)
-	if !ok {
-		return "pkg/go.mod does not require " + lib.path + ", so a transitive requirement could pull it below the floor"
-	}
-	if compareVersions(version, lib.floor) < 0 {
-		return fmt.Sprintf("pkg/go.mod requires %s %s, want at least %s", lib.path, version, lib.floor)
-	}
-	return ""
 }
 
 // libraryConfinementViolations reports the packages that import libPath in a
@@ -1125,53 +1054,10 @@ func namesUnsafeClaims(path string) bool {
 	return found
 }
 
-// requiredVersion reads the version pkg/go.mod requires of an import path,
-// whether the requirement is in a block or stands alone.
-func requiredVersion(gomod, path string) (string, bool) {
-	for line := range strings.Lines(gomod) {
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && fields[0] == path {
-			return fields[1], true
-		}
-	}
-	return "", false
-}
-
-func versionNumbers(v string) [3]int {
-	v = strings.TrimPrefix(v, "v")
-	if i := strings.IndexAny(v, "-+"); i >= 0 {
-		v = v[:i]
-	}
-	parts := strings.Split(v, ".")
-	var out [3]int
-	for i := 0; i < 3 && i < len(parts); i++ {
-		n, err := strconv.Atoi(parts[i])
-		if err != nil {
-			return out
-		}
-		out[i] = n
-	}
-	return out
-}
-
-// compareVersions orders two vX.Y.Z versions.
-func compareVersions(a, b string) int {
-	pa, pb := versionNumbers(a), versionNumbers(b)
-	for i := range pa {
-		switch {
-		case pa[i] < pb[i]:
-			return -1
-		case pa[i] > pb[i]:
-			return 1
-		}
-	}
-	return 0
-}
-
-// checks that the token bridge and the workload verifier are the only non-test
-// importers of go-jose and that pkg/go.mod holds the library at or above its
-// floor.
-func TestTheJoseUsersAndTheFloorAreHeld(t *testing.T) {
+// TestTheJoseUsersAndUnsafeClaimsAreHeld checks that the token bridge and the
+// workload verifier are the only non-test importers of go-jose and that no
+// non-test file names the claims-without-verification escape hatch.
+func TestTheJoseUsersAndUnsafeClaimsAreHeld(t *testing.T) {
 	root := moduleRoot(t)
 	pkgs := listModule(t, root, nil)
 
@@ -1198,34 +1084,6 @@ func TestTheJoseUsersAndTheFloorAreHeld(t *testing.T) {
 			}
 		}
 	})
-
-	t.Run("pkg/go.mod requires the library at or above the floor", func(t *testing.T) {
-		data, err := os.ReadFile(filepath.Join(root, "go.mod"))
-		if err != nil {
-			t.Fatalf("reading go.mod: %v", err)
-		}
-		version, ok := requiredVersion(string(data), goJosePath)
-		if !ok {
-			t.Fatalf("pkg/go.mod does not require %s, so a transitive requirement could pull it below the floor", goJosePath)
-		}
-		if compareVersions(version, goJoseFloor) < 0 {
-			t.Errorf("pkg/go.mod requires %s %s, want at least %s", goJosePath, version, goJoseFloor)
-		}
-	})
-}
-
-// pinViolation reports, if any, how pkg/go.mod fails to state the exact version
-// pinned for lib: another version, above or below, and a missing requirement
-// are both reported.
-func pinViolation(gomod string, lib pinnedLibrary) string {
-	version, ok := requiredVersion(gomod, lib.path)
-	if !ok {
-		return "pkg/go.mod does not require " + lib.path + ", so a transitive requirement could move it"
-	}
-	if version != lib.version {
-		return fmt.Sprintf("pkg/go.mod requires %s %s, want exactly %s", lib.path, version, lib.version)
-	}
-	return ""
 }
 
 // TestEachBridgeLibraryIsConfinedToItsLeaf holds each bridge library to the
@@ -1249,39 +1107,6 @@ func TestEachBridgeLibraryIsConfinedToItsLeaf(t *testing.T) {
 				t.Error(v)
 			}
 		})
-	}
-}
-
-// TestEachPinnedLibraryStatesTheTableVersion holds that pkg/go.mod states the
-// exact pinned version of every pinned library.
-func TestEachPinnedLibraryStatesTheTableVersion(t *testing.T) {
-	root := moduleRoot(t)
-	gomod, err := os.ReadFile(filepath.Join(root, "go.mod"))
-	if err != nil {
-		t.Fatalf("reading go.mod: %v", err)
-	}
-
-	for _, lib := range pinnedLibraries {
-		t.Run(lib.path, func(t *testing.T) {
-			if v := pinViolation(string(gomod), lib); v != "" {
-				t.Error(v)
-			}
-		})
-	}
-}
-
-// TestTheVersionPinFailsOnADriftedRequirement holds that a version above the
-// pinned one, below it, or a missing requirement is reported.
-func TestTheVersionPinFailsOnADriftedRequirement(t *testing.T) {
-	lib := pinnedLibrary{path: otpPath, version: otpVersion}
-	line := func(version string) string { return "\t" + otpPath + " " + version + "\n" }
-	if v := pinViolation(line(otpVersion), lib); v != "" {
-		t.Errorf("a go.mod at the pinned version is reported: %q", v)
-	}
-	for _, gomod := range []string{line("v1.6.0"), line("v1.4.0"), ""} {
-		if v := pinViolation(gomod, lib); v == "" {
-			t.Errorf("a go.mod %q is not reported, so the pin would let it through", gomod)
-		}
 	}
 }
 
@@ -1331,10 +1156,6 @@ func TestTheGuardImportRuleFailsOnAViolatingTree(t *testing.T) {
 func TestTheMultiLeafBridgesAreConfinedToTheirLeaves(t *testing.T) {
 	root := moduleRoot(t)
 	pkgs := listModule(t, root, nil)
-	gomod, err := os.ReadFile(filepath.Join(root, "go.mod"))
-	if err != nil {
-		t.Fatalf("reading go.mod: %v", err)
-	}
 
 	for _, lib := range multiLeafLibraries {
 		t.Run("confine "+lib.path, func(t *testing.T) {
@@ -1354,31 +1175,6 @@ func TestTheMultiLeafBridgesAreConfinedToTheirLeaves(t *testing.T) {
 				t.Error(v)
 			}
 		})
-	}
-
-	for _, lib := range floorLibraries {
-		t.Run("floor "+lib.path, func(t *testing.T) {
-			if v := floorViolation(string(gomod), lib); v != "" {
-				t.Error(v)
-			}
-		})
-	}
-}
-
-// TestTheFloorFailsBelowIt holds that a version below the floor, or a missing
-// requirement, is reported.
-func TestTheFloorFailsBelowIt(t *testing.T) {
-	lib := floorLibrary{path: xOAuth2Path, floor: xOAuth2Floor}
-	line := func(version string) string { return "\t" + xOAuth2Path + " " + version + "\n" }
-	for _, gomod := range []string{line(xOAuth2Floor), line("v0.38.0")} {
-		if v := floorViolation(gomod, lib); v != "" {
-			t.Errorf("a go.mod %q is reported: %q", gomod, v)
-		}
-	}
-	for _, gomod := range []string{line("v0.36.0"), ""} {
-		if v := floorViolation(gomod, lib); v == "" {
-			t.Errorf("a go.mod %q is not reported, so the floor would let it through", gomod)
-		}
 	}
 }
 

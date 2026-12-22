@@ -155,7 +155,7 @@
 | REF-i18next | i18next | JavaScript 的国际化框架，提供翻译、命名空间与复数处理 | <https://www.i18next.com/> | v26 |
 | REF-icu | ICU（International Components for Unicode） | Unicode 联盟维护的国际化库与区域数据，为各 JavaScript 引擎的 `Intl` 提供格式化与显示名称 | <https://icu.unicode.org/> | — |
 | REF-jsdom | jsdom | 以 JavaScript 实现的 DOM 与 HTML 标准，供在 Node.js 中无浏览器运行 | <https://github.com/jsdom/jsdom> | — |
-| REF-jsonschema-go | jsonschema-go | Go 语言的 JSON Schema 库，解析模式并据它校验数据 | <https://github.com/google/jsonschema-go> | v0.4.3 |
+| REF-jsonschema-go | jsonschema-go | Go 语言的 JSON Schema 库，解析模式并据它校验数据 | <https://github.com/google/jsonschema-go> | v0.4.4 |
 | REF-keycloak | Keycloak | 开源的身份与访问管理服务，支持 OIDC 与 SAML | <https://www.keycloak.org/> | — |
 | REF-kong-gateway | Kong Gateway | 开源的 API 网关，以按阶段运行、带静态优先级的插件处理请求 | <https://github.com/Kong/kong> | — |
 | REF-kubernetes | Kubernetes | 开源的容器编排系统，含 ConfigMap 与 Secret 的配置挂载 | <https://kubernetes.io/> | — |

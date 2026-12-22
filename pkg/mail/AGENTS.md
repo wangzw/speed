@@ -56,9 +56,9 @@ The API is the package's godoc, the root package's and each subpackage's. Read
   Each carrier's subpackage does both: it binds its own carrier library and
   registers the module the factory builds. `deps_test.go` holds the root
   package's closure to configuration, the registry, the logger and the literal
-  redaction rules; it holds each carrier's library to its own leaf package and
-  pins that library to the one version the table states, so what a host compiles
-  by importing this package carries no carrier but the one it deploys on.
+  redaction rules and holds each carrier's library to its own leaf package, so
+  what a host compiles by importing this package carries no carrier but the one
+  it deploys on.
 
 ## Carrier selection and the fallback
 

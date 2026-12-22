@@ -575,7 +575,7 @@ service 种访问令牌的撤销是无操作：该会话行由同一密钥签出
 - `Revoke` 对 service 种访问令牌无操作，对冒充令牌只结束记录；两者都仍答 200。
 - `ClaimsContributor` 返回保留名使签发失败。
 - 服务账户的退避键取出示的 `client_id`，未知客户端与错密钥的应答相同。
-- 依赖测试断言非测试代码里没有 `UnsafeClaimsWithoutVerification`，`pkg/go.mod` 对 `go-jose` 的要求不低于[依赖](#依赖)一节给出的下限。
+- 依赖测试断言非测试代码里没有 `UnsafeClaimsWithoutVerification`。
 
 ## 错误与失败语义
 
@@ -658,7 +658,7 @@ service 种访问令牌的撤销是无操作：该会话行由同一密钥签出
 
 - **`ClaimsContributor`**：宿主或 [authz](../design-authz.md) 实现，在签发时追加声明。追加的名字不得与保留名集合冲突；宿主把角色放进令牌，是在选择“角色在令牌有效期内无法撤销”。
 - **替换令牌模块**：`Tokens` 排他，宿主可以换上交付同一接口、并登记为 `Verifier` 的等价模块；换上的模块声明自己的账户命名空间，由网关核对。
-- **JOSE 桥**：`authn/token` 是唯一使用 JOSE 库的包，且包内只有 `jose.go` 一个文件 import 它；其余文件经这个门面读写令牌（解析与验签、签名、JWK 与 JWKS 的编组），签名与校验路径上不出现库的类型。换用的桥必须强制传算法白名单、要求 `exp`、校验 `iss` 与 `aud`，并让密钥选取只返回带类型的公钥。
+- **JOSE 桥**：`authn/token` 的令牌签名、验签与 JWK 编组经 `jose.go` 使用 JOSE 库，且包内只有 `jose.go` 一个文件 import 它；其余文件经这个门面读写令牌（解析与验签、签名、JWK 与 JWKS 的编组），签名与校验路径上不出现库的类型。`authn/workload` 的 `issuer.go` 是树中另一个 import JOSE 库的非测试文件，用它解码签发方密钥集并解析身份令牌的头部；`pkg/authn/deps_test.go` 的守卫同时守住这两个 import 文件，并检查非测试文件没有使用 `UnsafeClaimsWithoutVerification`。换用的桥必须强制传算法白名单、要求 `exp`、校验 `iss` 与 `aud`，并让密钥选取只返回带类型的公钥。
 - **签名密钥来源**：签名密钥只来自文件，不提供 KMS 或 HSM 的签名扩展点。
 - **grant**：令牌端点受理的 grant 是封闭集，登记点只在 `pkg/authn/` 之下可见，宿主不能加 grant。
 
@@ -679,7 +679,7 @@ service 种访问令牌的撤销是无操作：该会话行由同一密钥签出
 | 服务账户的 `client_credentials` | 已实现 | `pkg/authn/token/client.go`（`clientCredentials`），经 `Passwords.VerifyServiceSecret`、`Sessions.ForCredential`、`Throttle` 的 `ScopeClient` |
 | 刷新令牌表的清扫协程 | 已实现 | `pkg/authn/token/sweep.go`（`startSweep`、`sweepOnce`） |
 | 指标 `authn.token.operations`、事件 `authn.token.reuse-detected`、审计 `authn.token.refresh-reuse` | 已实现 | `pkg/authn/token/product.go`（`takeMeter`）、`pkg/authn/token/issue.go`（`recordOperation`）、`pkg/authn/token/refresh.go`（`revokeFamily` 发 `authn.token.reuse-detected`、写审计 `authn.token.refresh-reuse`） |
-| `pkg/go.mod` 对 `go-jose` 的下限要求与 `UnsafeClaimsWithoutVerification` 的静态检查 | 已实现 | `pkg/go.mod`（对 `github.com/go-jose/go-jose/v4` 的要求）；`pkg/authn/deps_test.go`（`goJoseFloor` 为 v4.1.5，`TestTheJoseUsersAndTheFloorAreHeld`） |
+| `pkg/go.mod` 对 `go-jose` 的下限要求与 `UnsafeClaimsWithoutVerification` 的静态检查 | 已实现 | `pkg/go.mod`（对 `github.com/go-jose/go-jose/v4` 的要求，不低于 v4.1.5）；`pkg/authn/deps_test.go`（`TestTheJoseUsersAndUnsafeClaimsAreHeld`） |
 | grant 登记点 `grant.Registrar` 与 `invalid_target` | 已实现 | `pkg/authn/token/grants.go` `Handle`、`Grants`、`openGrants`、`sealGrants`、`serveRegisteredGrant`、`registeredGrantFailure`；`pkg/authn/token/module.go` `Migrate`、`Start`；`pkg/authn/token/routes.go` `handleToken` |
 | 令牌交换的接入 | 已实现 | `pkg/authn/workload/module.go` `Module`、`(*product).wire`；`pkg/authn/workload/exchange.go` `exchange`、`checkExchangeForm` |
 | 授权码的接入 | 已实现 | `pkg/authn/authorize/module.go` `Module`；`pkg/authn/authorize/grant.go` `(*product).registerCodeGrant`、`(*product).handleCodeGrant` |

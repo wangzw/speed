@@ -195,7 +195,7 @@ type SSOMetadataRefresher interface {
 
 - `pkg/authn/internal/egress`：受限出站客户端，`authn.sso`、协议模块与登录方式叶子包共用。
 - `pkg/authn/internal/clock`：写入数据库与绑定为查询参数的时间的来源，一律 UTC。
-- 第三方库（版本写在 `pkg/go.mod`，由 `pkg/authn/deps_test.go` 的守卫按下面的形式钉住）：`authn.sso.saml` 用 gosaml2 v0.12.0 与 goxmldsig 不低于 v1.6.1；`authn.sso.oidc` 用 go-oidc v3.22.0 与 x/oauth2 不低于 v0.37.0。goxmldsig 与 x/oauth2 是下限（对应签名绕过与畸形输入的历史缺陷，见 [design-authn-threats](design-authn-threats.md)），gosaml2 与 go-oidc 固定到精确版本。go-oidc 与 x/oauth2 另被社交登录方式 import，见“登记单元与名字”。
+- 第三方库（版本写在 `pkg/go.mod`，import 边界由 `pkg/authn/deps_test.go` 的封边守卫守住）：`authn.sso.saml` 用 gosaml2 v0.12.0 与 goxmldsig 不低于 v1.6.1；`authn.sso.oidc` 用 go-oidc v3.22.0 与 x/oauth2 不低于 v0.37.0。goxmldsig 与 x/oauth2 是下限（对应签名绕过与畸形输入的历史缺陷，见 [design-authn-threats](design-authn-threats.md)），gosaml2 与 go-oidc 固定到精确版本。go-oidc 与 x/oauth2 另被社交登录方式 import，见“登记单元与名字”。
 
 依赖方向满足架构不变量：
 
@@ -717,6 +717,6 @@ SSO 不做单点登出：IdP 一侧的登出与停用都不终止 speed 的会�
 | 企业登录方式的启用开关：`authn.sso.saml.enabled`、`authn.sso.oidc.enabled` | 已实现 | `pkg/authn/sso/saml/saml.go` `prepare`；`pkg/authn/sso/saml/config.go` `readEnabled`；`pkg/authn/sso/oidc/oidc.go` `prepare`；`pkg/authn/sso/oidc/config.go` `readEnabled` |
 | `authn.idp.changed` 的发布与缓存失效订阅 | 已实现 | `pkg/authn/sso/providers.go` `publishChange`、`events.go`；`pkg/authn/sso/oidc/subscribe.go` `subscribe`、`onIDPChanged`；`pkg/authn/sso/saml/events.go` `subscribe`、`onIDPChanged`、`spCache.flush` |
 | 指标 `authn.sso.assertions` 与审计动作 `authn.sso.reject` 的写入点 | 已实现 | `pkg/authn/sso/saml/reject.go` `newMeters`、`actionSSOReject`；`pkg/authn/sso/oidc/metrics.go` `assertionsName`；`pkg/authn/sso/oidc/method.go` `reject`、`logRefusal`、`actionReject` |
-| goxmldsig 版本下限与依赖的 `pkg/go.mod` 条目 | 已实现 | `pkg/go.mod`（gosaml2、goxmldsig、go-oidc、x/oauth2）；`pkg/authn/deps_test.go` `goxmldsigFloor`、`pinnedLibraries` |
+| goxmldsig 版本下限与依赖的 `pkg/go.mod` 条目 | 已实现 | `pkg/go.mod`（gosaml2、goxmldsig、go-oidc、x/oauth2）；`pkg/authn/deps_test.go` `TestEachBridgeLibraryIsConfinedToItsLeaf`、`TestTheMultiLeafBridgesAreConfinedToTheirLeaves`（import 封边） |
 | operation 声明与对外契约片段生成：`openapi/sso.json` | 已实现 | `pkg/authn/sso/operations.go`；`pkg/authn/sso/openapi_generated_test.go`；片段 `pkg/authn/sso/openapi/sso.json` |
 | `authn.sso.saml` 的 operation 声明与对外契约片段生成：`openapi/saml.json` | 已实现 | `pkg/authn/sso/saml/operations.go`；`pkg/authn/sso/saml/openapi_generated_test.go`；片段 `pkg/authn/sso/saml/openapi/saml.json` |

@@ -10,8 +10,9 @@ The module `authn.token` delivers the token surface (`authn.Tokens`,
 exclusively) and registers as a credential-verifying backend for the bearer
 scheme (`authn.Verifier`, non-exclusively). It owns the signing and
 verification key set, loaded from the files the configuration names, and the
-refresh-token table; it publishes the public half of its keys as a JWK set. It
-is the one package of the capability that speaks to the JOSE library.
+refresh-token table; it publishes the public half of its keys as a JWK set.
+Its token signing, verification and JWK marshaling go through the JOSE library
+in `jose.go`.
 
 This package holds the module registration, the configuration and settings
 schemas, the key set with its startup validation and the JWK-set publication,
@@ -24,15 +25,16 @@ The API is the package's godoc.
 
 ## Boundaries
 
-- **This package is the one user of the JOSE library in the tree, and
-  `jose.go` is the one file in the package that imports it.** Every signature
-  a token's signing, verification or publication needs of the library is in
-  `jose.go`; the rest of the package reads a token through `signedToken` and
-  builds a key set through `marshalJWKS`, so a change of library reaches one
-  file. `deps_test` in the root package holds both facts, and holds
-  `pkg/go.mod` to a requirement of the library at or above v4.1.5, the
-  version that fixes GHSA-6mp9-8xrw-74r4. `UnsafeClaimsWithoutVerification`
-  never appears in a non-test file.
+- **`jose.go` is the one file in this package that imports the JOSE library,
+  and it holds every signature a token's signing, verification or publication
+  needs of the library.** The rest of the package reads a token through
+  `signedToken` and builds a key set through `marshalJWKS`, so a change of
+  library reaches one file. The workload verifier's `issuer.go` is the other
+  non-test importer of the library in the tree. `deps_test` in the root
+  package holds both importers and scans non-test files for
+  `UnsafeClaimsWithoutVerification`. `pkg/go.mod` requires the library
+  directly at or above v4.1.5, the version that fixes GHSA-6mp9-8xrw-74r4.
+  `UnsafeClaimsWithoutVerification` never appears in a non-test file.
 - **The key set is read from files at startup and never changes.** The
   startup validation is a closed set — the file reads and parses, the key's
   type agrees with its algorithm and the algorithm with

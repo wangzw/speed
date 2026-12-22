@@ -119,7 +119,7 @@ type Receipt struct{ ProviderID string }
 
 **本模块不 import 任何上层功能目录，也不 import `pkg/authn`。** 判据是发送与用途无关：`pkg/mail` 位于依赖图的底层之一，与 `pkg/kv`、`pkg/event`、`pkg/sms` 同级，任何要发通知的模块都能单独引入它（[ADR-mail-capability](../../adr/adr-mail-capability.md)）。
 
-**根包不 import 任何厂商库。** SMTP 库落在绑定它的载体叶子包 `pkg/mail/smtp` 里，只有 import 该子包的宿主的 `go.mod` 才背负它。这一条没有编译期强制（同一 `pkg` 模块内每个客户端都在一份依赖清单里），顶上它的是 `pkg/mail/deps_test.go` 的守卫：根包的传递闭包只含 `pkg/config`、`pkg/core`、`pkg/internal/literal`、`pkg/log`，不含任何厂商库，也不含 `pkg/authn` 或其他功能目录。SMTP 库在 `pkg/go.mod` 里精确固定版本 `v0.8.2`，同样由该守卫守住。
+**根包不 import 任何厂商库。** SMTP 库落在绑定它的载体叶子包 `pkg/mail/smtp` 里，只有 import 该子包的宿主的 `go.mod` 才背负它。这一条没有编译期强制（同一 `pkg` 模块内每个客户端都在一份依赖清单里），顶上它的是 `pkg/mail/deps_test.go` 的守卫：根包的传递闭包只含 `pkg/config`、`pkg/core`、`pkg/internal/literal`、`pkg/log`，不含任何厂商库，也不含 `pkg/authn` 或其他功能目录。SMTP 库在 `pkg/go.mod` 里精确固定版本 `v0.8.2`。
 
 **`pkg/internal/literal` 与 `pkg/internal/dedupe` 是共享单元。** 两个能力的根包工厂都在 `New` 里 import `literal`，替自己的载体登记凭据的字面量脱敏匹配器；两个能力的载体也都持一张 `dedupe.Table`。`pkg/sms` 下的包不能 import `pkg/mail` 的 `internal` 包，所以这两个单元落在 `pkg/internal/` 下（[ADR-shared-backend-unit](../../adr/adr-shared-backend-unit.md)）。它们不登记模块，不交付功能，不参与生命周期。本模块的载体只经工厂取用它们，见“工厂的构造次序”。
 
@@ -299,4 +299,5 @@ SMTP 事务同样不幂等：重复一次会投递并计费第二封，所以适
 | 日志载体 `mail.log` | 已实现 | `pkg/mail/log/log.go` `Module`、`Sender` |
 | 载体选择 `mail.carrier` 与保底 | 已实现 | `pkg/mail/selection.go` `SelectionSchema`、`ReadSelection`、`CarrierNames`、`OffBySelection` |
 | 去重表 | 已实现 | `pkg/internal/dedupe` |
-| 根包依赖守卫与库封边、固定版本 | 已实现 | `pkg/mail/deps_test.go` |
+| 根包依赖守卫与库封边 | 已实现 | `pkg/mail/deps_test.go` |
+| SMTP 库的版本固定 | 已实现 | `pkg/go.mod` |
