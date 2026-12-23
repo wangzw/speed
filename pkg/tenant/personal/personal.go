@@ -17,6 +17,7 @@ import (
 	"github.com/vislake/speed/pkg/authn/provisioning"
 	"github.com/vislake/speed/pkg/authz"
 	authzpolicy "github.com/vislake/speed/pkg/authz/policy"
+	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/feature"
@@ -120,6 +121,7 @@ func Module() core.Module {
 			{Token: (*authz.Catalog)(nil)},
 			{Token: (*audit.Audit)(nil)},
 			{Token: (*log.Logger)(nil), Optional: true},
+			{Token: (*clock.Clock)(nil), Optional: true},
 		},
 		Provides: []core.Provision{
 			{Token: (*authn.AccountLifecycle)(nil)},
@@ -163,6 +165,7 @@ type product struct {
 	accounts          accountReader
 	bus               event.Bus
 	seen              *seenEvents
+	clock             clock.Clock
 }
 
 type accountReader interface {
@@ -214,6 +217,7 @@ func newProduct(reg *core.Registry) (*product, error) {
 		audit:     auditor,
 		logger:    log.Default(),
 		seen:      newSeenEvents(seenEventsCapacity),
+		clock:     clock.Of(reg),
 	}, nil
 }
 

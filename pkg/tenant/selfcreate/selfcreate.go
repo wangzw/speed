@@ -9,10 +9,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"time"
 
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/feature"
@@ -82,6 +82,7 @@ func Module() core.Module {
 			{Token: (*feature.Board)(nil), Optional: true},
 			{Token: (*authn.Gate)(nil), Optional: true},
 			{Token: (*log.Logger)(nil), Optional: true},
+			{Token: (*clock.Clock)(nil), Optional: true},
 		},
 		Resources: []any{
 			configSchema(),
@@ -190,7 +191,7 @@ type product struct {
 	provisioner   tenant.Provisioner
 	audit         audit.Audit
 	logger        *slog.Logger
-	now           func() time.Time
+	clock         clock.Clock
 	newIdentifier func() string
 }
 
@@ -247,7 +248,7 @@ func newProduct(reg *core.Registry) (*product, error) {
 		provisioner:   provisioner,
 		audit:         auditor,
 		logger:        log.Default(),
-		now:           time.Now,
+		clock:         clock.Of(reg),
 		newIdentifier: newIdentifier,
 	}
 	if delivered, found, takeErr := optional[log.Logger](reg, "the logger"); takeErr != nil {

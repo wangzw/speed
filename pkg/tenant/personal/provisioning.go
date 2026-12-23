@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"gorm.io/gorm"
 
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/provisioning"
 	"github.com/vislake/speed/pkg/authz"
+	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/tenant"
 )
 
@@ -40,7 +40,7 @@ func (p *product) ProvisionAccount(ctx context.Context, tx *gorm.DB, facts provi
 	if name == "" {
 		return fmt.Errorf("%w: account %q", ErrUsernameMissing, facts.ID)
 	}
-	now := time.Now().UTC()
+	now := clock.NowUTC(p.clock)
 
 	after, err := p.txRoster.CreateTx(ctx, tx, tenant.Tenant{
 		ID:           personalID,

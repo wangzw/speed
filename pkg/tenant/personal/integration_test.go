@@ -70,6 +70,11 @@ type assembly struct {
 
 func withAssembly(t *testing.T, body func(t *testing.T, a *assembly)) {
 	t.Helper()
+	withAssemblyExtra(t, nil, body)
+}
+
+func withAssemblyExtra(t *testing.T, extra []core.Module, body func(t *testing.T, a *assembly)) {
+	t.Helper()
 	dsn := "file:" + filepath.Join(t.TempDir(), "personal.db")
 	configuration := fmt.Sprintf(`{"db":{"sqlite":{"dsn":%q}}}`, dsn)
 	auditor := &recordingAudit{}
@@ -83,6 +88,7 @@ func withAssembly(t *testing.T, body func(t *testing.T, a *assembly)) {
 		standIn("stand-in.audit", auditor, (*audit.Audit)(nil)),
 		standIn("stand-in.write-guard", personalWriteGuard{}, (*authz.WriteGuard)(nil)),
 	}
+	modules = append(modules, extra...)
 	reader := configtest.Reader(t, configuration, modules...)
 
 	reg := core.New()

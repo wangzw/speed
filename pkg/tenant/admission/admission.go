@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.opentelemetry.io/otel/attribute"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/event"
@@ -67,6 +67,7 @@ func Module() core.Module {
 			{Token: (*tenant.Resolution)(nil)},
 			{Token: (*audit.Audit)(nil), Optional: true},
 			{Token: (*log.Logger)(nil), Optional: true},
+			{Token: (*pkgclock.Clock)(nil), Optional: true},
 		},
 		Provides: []core.Provision{
 			{Token: (*tenant.Admission)(nil), Exclusive: true},
@@ -96,7 +97,7 @@ func Module() core.Module {
 			if err != nil {
 				return nil, err
 			}
-			return newLayer(cfg, memberships), nil
+			return newLayerOnClock(cfg, memberships, pkgclock.Of(reg)), nil
 		},
 
 		Init: func(_ context.Context, reg *core.Registry, instance any) error {
@@ -128,6 +129,7 @@ type layer struct {
 	guarded          map[string]struct{}
 
 	memberships authn.Memberships
+	clock       pkgclock.Clock
 
 	providers authn.SSOProviders
 	decider   authn.Decider
@@ -151,18 +153,24 @@ var (
 )
 
 func newLayer(cfg resolved, memberships authn.Memberships) *layer {
+	return newLayerOnClock(cfg, memberships, pkgclock.Real())
+}
+
+func newLayerOnClock(cfg resolved, memberships authn.Memberships, clk pkgclock.Clock) *layer {
 	guarded := make(map[string]struct{}, len(cfg.endpoints))
 	for _, name := range cfg.endpoints {
 		guarded[name] = struct{}{}
 	}
-	return &layer{
+	l := &layer{
 		endpoints:        cfg.endpoints,
 		ssoExemptTenants: cfg.ssoExemptTenants,
 		guarded:          guarded,
 		memberships:      memberships,
+		clock:            clk,
 		logger:           log.Default(),
-		cache:            newDecisionCache(time.Now),
 	}
+	l.cache = newDecisionCache(l.clock.Now)
+	return l
 }
 
 // AdmissionLayer implements tenant.Admission. It marks the type and does

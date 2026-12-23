@@ -9,6 +9,7 @@ import (
 
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/core"
 	speedhttp "github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/log"
@@ -29,9 +30,10 @@ func TestTheDescriptorIsWhatTheDesignSays(t *testing.T) {
 		{Token: (*tenant.Resolution)(nil)},
 		{Token: (*audit.Audit)(nil), Optional: true},
 		{Token: (*log.Logger)(nil), Optional: true},
+		{Token: (*pkgclock.Clock)(nil), Optional: true},
 	}
 	if !slices.Equal(m.Requires, wantRequires) {
-		t.Fatalf("the module requires %+v, want the memberships and the resolution required and the audit and logging capabilities optional", m.Requires)
+		t.Fatalf("the module requires %+v, want the memberships and the resolution required and the audit, logging and clock capabilities optional", m.Requires)
 	}
 	wantProvides := []core.Provision{
 		{Token: (*tenant.Admission)(nil), Exclusive: true},
