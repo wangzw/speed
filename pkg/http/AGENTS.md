@@ -225,6 +225,14 @@ declaration does not carry, and a body member the declaration does not
 describe is refused rather than dropped. A `Failure` returned by the handler
 names a status the operation must declare; an undeclared one is answered 500.
 `pkg/internal/openapigen` generates the fragment from the same descriptor.
+`RouteOperation(e, s, op, handlers...)` registers the declared route: the
+descriptor's method and `s.ResolvePath` of its path, handed to `e.Route` with
+the handlers, so the route and the generated fragment cannot disagree on
+either. It checks nothing else: whether a declared operation is registered at
+all stays the module's runtime choice, and neither `s.Endpoint` against `e`
+nor the handler against `op` is compared. A nil `e` or `op`, or a descriptor
+with an empty method or path, panics at the call; every other panic is
+`Route`'s.
 
 **Every instant a published fragment carries is a UTC ISO 8601 string ending in
 `Z`.** The contract declares it `type: string, format: date-time`; an absent
