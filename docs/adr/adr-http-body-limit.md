@@ -46,7 +46,7 @@
 1. 请求声明了 `Content-Length` 且其值超过上限时，直接经 `Fail` 写出 413，`Cause` 是一个 `*http.MaxBytesError`，并记一行日志；原因同时写进 `c.Errors`。
 2. 其余请求把 `c.Request.Body` 换成 `MaxBytesReader`，外层再包一层本模块的 `ReadCloser`。它读到 `*http.MaxBytesError` 时把原因写进 `c.Errors` 并记一行日志，每个请求只记一次（`sync.Once`）。这样不依赖 handler 配合：无论谁读、读几次，第一次越过上限的读取都被记下。
 
-`max-body-bytes` 为 0 或负数时不设上限。层落在引擎之内，因而匹配不到路由的请求、方法不允许的请求照样被限界；防护阶段各层的 body 不被它包住，那是它们的契约：它们不读 body。
+`max-body-bytes` 为 0 或负数时不设上限。层落在引擎之内，因而匹配不到路由的请求、方法不允许的请求照样被限界；防护阶段各层的 body 不被它包住，那是它们的契约：它们不读 body。接受压缩请求体的端点上，请求解码紧接本层之后：原始字节先受本层约束，解码后的字节另有上限（[ADR-http-request-decoding](adr-http-request-decoding.md)）。
 
 ## 后果
 
