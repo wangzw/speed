@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/jobs"
@@ -43,7 +44,7 @@ func init() { core.ProcessRegistry.Register(Module()) }
 
 // Module is the descriptor a host registers. It delivers no capability; the
 // queue, the registration face and the tenant roster are required, and the
-// logger is optional.
+// logger and the clock are optional.
 func Module() core.Module {
 	return core.Module{
 		Name: ModuleName,
@@ -52,6 +53,7 @@ func Module() core.Module {
 			{Token: (*jobs.Handlers)(nil)},
 			{Token: (*tenant.Catalog)(nil)},
 			{Token: (*log.Logger)(nil), Optional: true},
+			{Token: (*clock.Clock)(nil), Optional: true},
 		},
 		Resources: []any{schema()},
 
@@ -100,8 +102,7 @@ type scheduler struct {
 	logger    *slog.Logger
 	tick      time.Duration
 	schedules []jobs.Schedule
-
-	now func() time.Time
+	clock     clock.Clock
 
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -152,7 +153,7 @@ func newScheduler(reg *core.Registry) (*scheduler, error) {
 		logger:    log.Default(),
 		tick:      settings.tick,
 		schedules: schedules,
-		now:       time.Now,
+		clock:     clock.Of(reg),
 	}
 	s.takeLogger(reg)
 	return s, nil
@@ -245,13 +246,13 @@ func (s *scheduler) start(ctx context.Context) {
 		// window's start can lie up to one interval before now, beyond the
 		// backscan a later tick reaches.
 		s.tickOnce(ctx, true)
-		ticker := time.NewTicker(s.tick)
+		ticker := s.clock.NewTicker(s.tick)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
+			case <-ticker.C():
 				s.tickOnce(ctx, false)
 			}
 		}
@@ -282,7 +283,7 @@ func (s *scheduler) tickOnce(ctx context.Context, startup bool) {
 		return
 	}
 	tenants = activeTenants(tenants)
-	now := s.now()
+	now := s.clock.Now()
 	for _, sched := range s.schedules {
 		s.enqueueSchedule(ctx, now, tenants, sched, startup)
 	}

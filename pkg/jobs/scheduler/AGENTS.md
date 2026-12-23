@@ -107,6 +107,11 @@ leaves the round unexpanded and is retried on the next tick.
   waits for the goroutine to return. A tick at or below zero starts no ticker at
   all — the periodic declarations then have no effect, and the process reports no
   failure.
+- **The interval and the instant a tick reads come from the module's clock.**
+  `New` takes it from the registry with `clock.Of`, the real clock when no
+  provider is in the registry; a manual clock a host supplies fires the next
+  tick when it is advanced past the interval. When an enqueued job falls due is
+  still `jobs.db`'s decision, on the database's clock.
 
 ## Configuration
 

@@ -85,6 +85,7 @@ jobs:
 | `pkg/jobs` | `Queue`、`Handlers`、`Schedule` 与哨兵；入队经 `Queue.Enqueue`，启动期经 `Handlers.Registered` 校验声明类型 |
 | `pkg/tenant` | 必需：`Catalog.List` 与 `Catalog.Enter` 按名册逐租户展开每条声明 |
 | `pkg/log` | 可选：tick 的入队失败记诊断 |
+| `pkg/clock` | 可选：tick 的间隔与一次 tick 读取的当前时刻按它计，没有提供者时取实时时钟；入队之后作业何时到期由 `jobs.db` 按数据库的时钟判定，不跟随它 |
 
 **本模块只经根包接口入队与校验，不 import `jobs.db` 的实现。** 方向满足架构不变量 9（只按功能取用）与不变量 2（`core` 不解释资源）：取用写在 `Requires` 里，`Queue` 与 `Handlers` 由 `jobs.db` 排他交付，本模块不 import 任何实现子包。`tenant.Catalog` 用于按名册逐租户展开，`jobs.Handlers` 用于 `Start` 校验声明类型。
 
