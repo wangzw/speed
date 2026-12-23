@@ -13,6 +13,18 @@ import (
 // before shutdown begins, and its failure is the failure of the run.
 type Action func(ctx context.Context, reg *core.Registry) error
 
+// Prelude is a host step a server command runs between loading and the drive.
+// It receives Execute's context and the reader the run is about to supply.
+//
+// Returning an error ends the run before the drive with that error, wrapped to
+// name the declaring command; a release returned together with the error is not
+// called. The release returned with a nil error is called once, in reverse
+// order of collection, after Drive returns, whatever the drive's outcome, and
+// also while a panic from a prelude, from Supply or from the drive unwinds; a
+// release that panics does not stop the others, each still called once, and the
+// panic then propagates. A nil release has nothing to release.
+type Prelude func(ctx context.Context, r Reader) (release func(), err error)
+
 // Command is one command of the tree: which modules this level takes in, which
 // commands sit under it, and how far the run drives once it is selected.
 //
@@ -28,6 +40,7 @@ type Command struct {
 	depth        core.Stage
 	action       Action
 	hasDo        bool
+	prelude      Prelude
 	short        string
 	long         string
 	described    bool
@@ -40,7 +53,7 @@ func (c *Command) mustNotBeClient(what string) {
 		return
 	}
 	panic(fmt.Sprintf("config: %s is a client command, and a client command %s. It is a leaf: "+
-		"it takes no subcommands, no modules and no drive depth", c.path(), what))
+		"it takes no subcommands, no modules, no drive depth and no prelude", c.path(), what))
 }
 
 func (c *Command) takesInSomething() bool {
@@ -209,6 +222,23 @@ func (c *Command) Do(depth core.Stage, action Action) {
 	c.hasDo = true
 	c.depth = depth
 	c.action = action
+}
+
+// Before declares the host step this command runs after the primary source is
+// read and before the reader is supplied and the drive starts. A node has at
+// most one prelude and must have a server command under it; a second Before, a
+// nil prelude and Before on a client command panic.
+func (c *Command) Before(p Prelude) {
+	c.mustNotBeClient("has no prelude")
+	if p == nil {
+		panic("config: " + c.path() + " declares Before with a nil prelude. A prelude is a " +
+			"function the run calls between loading and the drive, and nil could never run")
+	}
+	if c.prelude != nil {
+		panic("config: " + c.path() + " declares Before twice. A node has one prelude, which " +
+			"runs before the drive and hands back one release")
+	}
+	c.prelude = p
 }
 
 func (c *Command) path() string {
