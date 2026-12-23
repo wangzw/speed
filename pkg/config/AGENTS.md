@@ -230,6 +230,19 @@ if errors.As(err, &ke) {
 - **`Path` is empty when no input item is named**: a flag no item declares,
   or `--config` on a command with only client commands under it.
 
+## Unknown commands
+
+A word in a command position of a server or grouping command that names no
+command of the tree is `ErrUnknownCommand`, wrapping the command-line
+library's own error, whose text names the command path. The completion
+commands belong to the command-line library and are not classified. So is
+`help <topic>` when the topic names no command, and an unknown word given
+with `--help` or `-h` on a server or grouping command: the library alone
+prints the parent's help and returns nil there, which leaves a host nothing
+to map to a usage error. A client command has no subcommands, and a
+positional argument beyond the ones it declares stays
+`ErrMalformedCommandLine`.
+
 ## Running it
 
 From the repository root, over every module in the workspace:

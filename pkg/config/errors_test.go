@@ -17,6 +17,7 @@ func TestSentinelSetMatchesDesignTable(t *testing.T) {
 		"ErrConfigConflict":       ErrConfigConflict,
 		"ErrInvalidSchema":        ErrInvalidSchema,
 		"ErrMalformedCommandLine": ErrMalformedCommandLine,
+		"ErrUnknownCommand":       ErrUnknownCommand,
 		"ErrUnknownKey":           ErrUnknownKey,
 		"ErrTypeMismatch":         ErrTypeMismatch,
 		"ErrMissingRequired":      ErrMissingRequired,

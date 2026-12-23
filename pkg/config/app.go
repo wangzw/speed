@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -62,8 +64,9 @@ func (a *App) Root() *Command { return a.root }
 // action's error as is.
 //
 // Help, and a command line, primary source or validation failure, end the run
-// before the drive begins and return nil or the error. The lifecycle is driven
-// once, so a tree is run once.
+// before the drive begins and return nil or the error; a help request naming
+// no command of the tree is an ErrUnknownCommand failure, not help. The
+// lifecycle is driven once, so a tree is run once.
 func (a *App) Execute(ctx context.Context) error {
 	if a.executed {
 		panic("config: Execute was called twice on one App. A run has one command line and " +
@@ -104,8 +107,88 @@ func (a *App) Execute(ctx context.Context) error {
 			root.SetArgs(args)
 		}
 	}
+	helpCmd := rejectUnknownHelpTopics(root)
+	var helpErr error
+	interceptUnknownWordWithHelp(p, root, helpCmd, a.stderr, &helpErr)
+	if err := root.ExecuteContext(ctx); err != nil {
+		return err
+	}
+	return helpErr
+}
+
+// rejectUnknownHelpTopics makes the command-line library's help command reject
+// a topic whose words do not name a command path of the tree.
+func rejectUnknownHelpTopics(root *cobra.Command) *cobra.Command {
+	before := slices.Clone(root.Commands())
 	root.InitDefaultHelpCmd()
-	return root.ExecuteContext(ctx)
+	var helpCmd *cobra.Command
+	for _, cmd := range root.Commands() {
+		if cmd.Name() == "help" && !slices.Contains(before, cmd) {
+			helpCmd = cmd
+			break
+		}
+	}
+	if helpCmd == nil {
+		return nil
+	}
+	helpCmd.Args = func(_ *cobra.Command, args []string) error {
+		return unknownHelpTopicError(root, args)
+	}
+	return helpCmd
+}
+
+// unknownHelpTopicError reports words that do not name a command path of the
+// tree as ErrUnknownCommand, and nil for words that do.
+func unknownHelpTopicError(root *cobra.Command, words []string) error {
+	_, rest, err := root.Find(words)
+	if err == nil && len(rest) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: help topic %q names no command of %q",
+		ErrUnknownCommand, strings.Join(words, " "), root.CommandPath())
+}
+
+// interceptUnknownWordWithHelp turns a help request on a server or grouping
+// command, or on the help command itself, that carries an unknown word into
+// the unknown-command failure the same line returns without the help flag,
+// instead of printing help.
+func interceptUnknownWordWithHelp(p *plan, root, helpCmd *cobra.Command, stderr io.Writer, intercepted *error) {
+	if p.root.decl.client != nil {
+		return
+	}
+	help := root.HelpFunc()
+	root.SetHelpFunc(func(cmd *cobra.Command, args []string) {
+		if helpCmd != nil && cmd == helpCmd && helpRequested(cmd) {
+			if words := cmd.Flags().Args(); len(words) > 0 {
+				if err := unknownHelpTopicError(root, words); err != nil {
+					//nolint:errcheck // stderr is where a failure is reported; a failed
+					// write of the report has nowhere left to be reported to, and the
+					// error is returned to the host either way.
+					fmt.Fprintln(stderr, cmd.ErrPrefix(), err.Error())
+					*intercepted = err
+					return
+				}
+			}
+		}
+		node, declared := p.byCommand[cmd]
+		if declared && node.decl.client == nil && len(args) > 0 && helpRequested(cmd) {
+			if words := cmd.Flags().Args(); len(words) > 0 {
+				err := cmd.ValidateArgs(slices.Clone(words))
+				//nolint:errcheck // stderr is where a failure is reported; a failed
+				// write of the report has nowhere left to be reported to, and the
+				// error is returned to the host either way.
+				fmt.Fprintln(stderr, cmd.ErrPrefix(), err.Error())
+				*intercepted = err
+				return
+			}
+		}
+		help(cmd, args)
+	})
+}
+
+func helpRequested(cmd *cobra.Command) bool {
+	requested, err := cmd.Flags().GetBool(helpFlag)
+	return err == nil && requested
 }
 
 func (a *App) reportEarly(err error) error {

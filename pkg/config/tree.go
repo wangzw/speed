@@ -107,7 +107,7 @@ func (a *App) assemble(l *loader, p *plan, decl *Command, parent *planNode, mods
 		Use:          decl.use,
 		Short:        decl.short,
 		Long:         decl.long,
-		Args:         cobra.NoArgs,
+		Args:         noCommandArgs,
 		SilenceUsage: true,
 	}
 	switch {
@@ -134,6 +134,15 @@ func (a *App) assemble(l *loader, p *plan, decl *Command, parent *planNode, mods
 		node.cmd.AddCommand(childNode.cmd)
 	}
 	return node, nil
+}
+
+// noCommandArgs classifies a positional word as ErrUnknownCommand while keeping
+// the command-line library's word and command path in the error text.
+func noCommandArgs(cmd *cobra.Command, args []string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", ErrUnknownCommand, cobra.NoArgs(cmd, args))
 }
 
 // assembleClient builds the leaf of a client command: its own argument set, its

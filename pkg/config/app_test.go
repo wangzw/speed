@@ -472,7 +472,7 @@ func TestUnknownArgumentIsAnUnknownKey(t *testing.T) {
 	}
 }
 
-// TestUnknownSubcommandIsNotAConfigurationFailure checks that unknown subcommand is not a configuration failure.
+// TestUnknownSubcommandIsNotAConfigurationFailure checks that an unknown subcommand is classed as ErrUnknownCommand and not a configuration failure.
 func TestUnknownSubcommandIsNotAConfigurationFailure(t *testing.T) {
 	a, _, _ := treeApp(treeRegistry(t, &treeRun{}, nil), "nonesuch")
 	a.Root().Sub("serve").Do(core.StagePrepare, nil)
@@ -480,6 +480,9 @@ func TestUnknownSubcommandIsNotAConfigurationFailure(t *testing.T) {
 	err := a.Execute(t.Context())
 	if err == nil {
 		t.Fatal("a word that is no command of the tree ran to success")
+	}
+	if !errors.Is(err, ErrUnknownCommand) {
+		t.Fatalf("an unknown command returned %v, want ErrUnknownCommand", err)
 	}
 	for _, sentinel := range []error{ErrUnknownKey, ErrMalformedCommandLine} {
 		if errors.Is(err, sentinel) {
