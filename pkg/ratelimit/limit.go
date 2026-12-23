@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/core"
 	speedhttp "github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/kv"
@@ -29,18 +30,18 @@ type limiter struct {
 	guard            *addressGuard
 	limitsCache      endpointLimitsCache
 
-	now func() time.Time
+	clock clock.Clock
 }
 
-func newLimiter(endpoints, addressEndpoints []string) *limiter {
+func newLimiter(endpoints, addressEndpoints []string, clk clock.Clock) *limiter {
 	return &limiter{
 		endpoints:        append([]string(nil), endpoints...),
 		guarded:          endpointSet(endpoints),
 		addressEndpoints: append([]string(nil), addressEndpoints...),
 		addressGuarded:   endpointSet(addressEndpoints),
-		signal:           newSignal(),
+		signal:           newSignal(clk),
 		guard:            newAddressGuard(),
-		now:              time.Now,
+		clock:            clk,
 	}
 }
 
@@ -242,7 +243,7 @@ func (l *limiter) thresholds(endpoint, tenantID string, d *decision) (time.Durat
 // weighted by the part of this window that has not elapsed; the increment
 // happens before the decision, so a refused request still consumes.
 func (l *limiter) count(ctx context.Context, endpoint, subject, tenantSegment string, window time.Duration, limit int, d *decision) (bool, int) {
-	now := l.now().UnixNano()
+	now := l.clock.Now().UnixNano()
 	width := int64(window)
 	index := now / width
 	elapsed := now % width

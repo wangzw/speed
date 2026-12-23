@@ -73,8 +73,8 @@ func (g *addressGuard) bucket(key string, limits shieldLimits, now time.Time) *r
 		g.evict(now)
 	}
 	if b.rate != limits.rate || b.burst != limits.burst {
-		b.lim.SetLimit(rate.Limit(limits.rate))
-		b.lim.SetBurst(limits.burst)
+		b.lim.SetLimitAt(now, rate.Limit(limits.rate))
+		b.lim.SetBurstAt(now, limits.burst)
 		b.rate = limits.rate
 		b.burst = limits.burst
 	}
@@ -130,7 +130,7 @@ func (l *limiter) shield(c *gin.Context, entry speedhttp.Entry, recorded bool) d
 	// Exempt skips the token only; the penalty below still applies.
 	exempt := recorded && entry.Derived && l.addressExempt(entry.Endpoint)
 
-	now := l.now()
+	now := l.clock.Now()
 	lim := l.guard.bucket(key, limits, now)
 	if !exempt && !lim.AllowN(now, 1) {
 		c.Header("Retry-After", strconv.Itoa(retryAfterFor(lim, now)))
@@ -210,9 +210,9 @@ func spend(lim *rate.Limiter, now time.Time, tokens int) {
 // reads a reservation it cancels, so probing consumes no token.
 func retryAfterFor(lim *rate.Limiter, now time.Time) int {
 	r := lim.ReserveN(now, 1)
-	wait := r.Delay()
+	wait := r.DelayFrom(now)
 	if r.OK() {
-		r.Cancel()
+		r.CancelAt(now)
 	}
 	return retryAfterSeconds(int64(wait))
 }

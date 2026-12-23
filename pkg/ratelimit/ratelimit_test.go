@@ -19,6 +19,8 @@ import (
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/authntest"
+	"github.com/vislake/speed/pkg/clock"
+	"github.com/vislake/speed/pkg/clock/clocktest"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	speedhttp "github.com/vislake/speed/pkg/http"
@@ -35,9 +37,7 @@ var pinnedAt = time.Date(2026, 9, 22, 12, 0, 0, 0, time.UTC)
 const testEndpoint = "public"
 
 func pinned(endpoints ...string) *limiter {
-	l := newLimiter(endpoints, nil)
-	l.now = func() time.Time { return pinnedAt }
-	return l
+	return newLimiter(endpoints, nil, clocktest.New(pinnedAt))
 }
 
 // TestEscapeKeepsTwoDistinctPairsApart checks that a colon in a tenant segment
@@ -127,7 +127,7 @@ func TestRetryAfterRoundsUpAndNeverReachesZero(t *testing.T) {
 // the next with a retry hint.
 func TestCountLetsThroughUpToTheLimit(t *testing.T) {
 	kv := newFakeKV()
-	l := newLimiter(nil, nil)
+	l := newLimiter(nil, nil, clock.Real())
 	l.counters = kv
 
 	for i := 1; i <= 5; i++ {
@@ -241,9 +241,8 @@ func TestCountWeighsThePreviousWindowByWhatHasNotElapsed(t *testing.T) {
 	}
 	for _, c := range cases {
 		kv := newFakeKV()
-		l := pinned()
+		l := newLimiter(nil, nil, clocktest.New(time.Unix(0, start+3*width/4)))
 		l.counters = kv
-		l.now = func() time.Time { return time.Unix(0, start+3*width/4) }
 		kv.seed(countKey(testEndpoint, "acme", accountKey(t), start/width-1), 10)
 
 		var d decision
@@ -264,7 +263,7 @@ func TestCountWeighsThePreviousWindowByWhatHasNotElapsed(t *testing.T) {
 // TestCountStandsAsideWhenTheReadFails checks that a failed read lets the request
 // through and trips the read class.
 func TestCountStandsAsideWhenTheReadFails(t *testing.T) {
-	l := newLimiter(nil, nil)
+	l := newLimiter(nil, nil, clock.Real())
 	l.counters = &fakeKV{readErr: errors.New("backend down")}
 
 	var d decision
@@ -282,7 +281,7 @@ func TestCountStandsAsideWhenTheReadFails(t *testing.T) {
 func TestCountStandsAsideWhenTheIncrementFails(t *testing.T) {
 	kv := newFakeKV()
 	kv.incrementErr = errors.New("backend down")
-	l := newLimiter(nil, nil)
+	l := newLimiter(nil, nil, clock.Real())
 	l.counters = kv
 
 	var d decision
@@ -322,7 +321,7 @@ func TestThresholdsReadsTheWindowAndLimit(t *testing.T) {
 		windowPath: 2 * time.Minute,
 		limitPath:  42,
 	}}
-	l := newLimiter(nil, nil)
+	l := newLimiter(nil, nil, clock.Real())
 	l.store = store
 
 	var d decision
@@ -347,7 +346,7 @@ func TestThresholdsReadsTheDeclaredPathOfEachItem(t *testing.T) {
 	}
 
 	store := &recordingStore{}
-	l := newLimiter(nil, nil)
+	l := newLimiter(nil, nil, clock.Real())
 	l.store = store
 
 	var quota decision
@@ -381,7 +380,7 @@ func TestThresholdsReadsBothEndpointLimitsLayersOnOneSnapshot(t *testing.T) {
 		windowPath: time.Minute,
 		limitPath:  10,
 	}}}
-	l := newLimiter(nil, nil)
+	l := newLimiter(nil, nil, clock.Real())
 	l.store = store
 
 	var d decision
@@ -408,7 +407,7 @@ func TestThresholdsReadsBothEndpointLimitsLayersOnOneSnapshot(t *testing.T) {
 // TestThresholdsStandsAsideWhenTheReadFails checks that a failed threshold read
 // trips its class.
 func TestThresholdsStandsAsideWhenTheReadFails(t *testing.T) {
-	l := newLimiter(nil, nil)
+	l := newLimiter(nil, nil, clock.Real())
 	l.store = &fakeStore{err: settings.ErrUnknownKey}
 
 	var d decision
@@ -428,7 +427,7 @@ func TestThresholdsStandsAsideOutsideTheDomain(t *testing.T) {
 		"negative window": {windowPath: -time.Minute, limitPath: 10},
 	}
 	for name, values := range cases {
-		l := newLimiter(nil, nil)
+		l := newLimiter(nil, nil, clock.Real())
 		l.store = &fakeStore{values: values}
 		var d decision
 		l.thresholds(testEndpoint, "", &d)
@@ -457,7 +456,7 @@ func TestThresholdsMergesEndpointLimitsPerField(t *testing.T) {
 		write(settings.ForTenant("acme"), endpointLimitsPath,
 			`{"mcp": {"limit": 5}, "windowonly": {"window": "10s"}}`)
 
-		l := newLimiter(nil, nil)
+		l := newLimiter(nil, nil, clock.Real())
 		l.store = store
 
 		cases := []struct {
@@ -509,9 +508,9 @@ func TestABadEndpointLimitsTextFailsOpenForItsTenantOnly(t *testing.T) {
 		}
 
 		var out lockedBuffer
-		l := newLimiter(nil, nil)
+		l := newLimiter(nil, nil, clock.Real())
 		l.store = store
-		l.signal = newSignalTo(&out)
+		l.signal = newSignalTo(&out, clock.Real())
 
 		for range 3 {
 			var d decision
@@ -549,7 +548,7 @@ func TestARequestWithoutAnIdentityIsLetThroughAndNotCounted(t *testing.T) {
 	l := pinned("public")
 	l.counters = counters
 	l.store = &fakeStore{values: map[string]any{windowPath: time.Minute, limitPath: 0}}
-	l.signal = newSignalTo(&out)
+	l.signal = newSignalTo(&out, clock.Real())
 	h := startHost(t, hostOptions{limiter: l, viaModule: true})
 	anonymous := map[string]string{anonymousHeader: "1"}
 
@@ -751,7 +750,7 @@ func TestARequestMatchingNoRouteIsCountedAndRefusedLikeAnyOther(t *testing.T) {
 	l := pinned("public")
 	l.counters = counters
 	l.store = &fakeStore{values: map[string]any{windowPath: time.Minute, limitPath: 1}}
-	l.signal = newSignalTo(&out)
+	l.signal = newSignalTo(&out, clock.Real())
 	h := startHost(t, hostOptions{limiter: l})
 
 	requireProblem(t, h.get(t, "/nowhere"), nethttp.StatusNotFound)
@@ -805,7 +804,7 @@ func TestARequestIsLetThroughWhenTheThresholdsAreUnreadable(t *testing.T) {
 	l := pinned("public")
 	l.counters = newFakeKV()
 	l.store = &fakeStore{err: settings.ErrTypeMismatch}
-	l.signal = newSignalTo(&out)
+	l.signal = newSignalTo(&out, clock.Real())
 	h := startHost(t, hostOptions{limiter: l})
 
 	if got := h.get(t, "/things"); got.status != nethttp.StatusNoContent {
@@ -970,7 +969,7 @@ func TestInitWiresOnlyThisModulesOwnProduct(t *testing.T) {
 		wired    bool
 	}{
 		{"an instance of the host's own shape", hostLimiter{}, false},
-		{"this module's own product", newLimiter([]string{"public"}, nil), true},
+		{"this module's own product", newLimiter([]string{"public"}, nil, clock.Real()), true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -996,7 +995,7 @@ func TestInitWiresOnlyThisModulesOwnProduct(t *testing.T) {
 // TestMiddlewareCarriesItsTokenAndItsStage checks the quota layer's token, stage
 // and name.
 func TestMiddlewareCarriesItsTokenAndItsStage(t *testing.T) {
-	mw := newLimiter(nil, nil).middleware(testEndpoint)
+	mw := newLimiter(nil, nil, clock.Real()).middleware(testEndpoint)
 
 	if mw.Handler == nil {
 		t.Fatal("the layer has no handler")
@@ -1052,7 +1051,7 @@ func TestTheLayerSitsInsideIdentityAndOutsideTheJournal(t *testing.T) {
 
 // TestProductDeliversTheLimiter checks that the product implements Limiter.
 func TestProductDeliversTheLimiter(t *testing.T) {
-	var delivered any = newLimiter(nil, nil)
+	var delivered any = newLimiter(nil, nil, clock.Real())
 	if _, ok := delivered.(Limiter); !ok {
 		t.Fatal("the product does not implement Limiter")
 	}
@@ -1073,7 +1072,7 @@ func TestDecideReportsNothingForACancelledContext(t *testing.T) {
 		l := pinned()
 		l.counters = c.counters
 		l.store = &fakeStore{values: map[string]any{windowPath: time.Minute, limitPath: 10}}
-		l.signal = newSignalTo(&out)
+		l.signal = newSignalTo(&out, clock.Real())
 
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
@@ -1092,7 +1091,7 @@ func TestDecideReportsNothingForACancelledContext(t *testing.T) {
 // names the module once.
 func TestDiagnosticsNameTheModuleOnce(t *testing.T) {
 	var out bytes.Buffer
-	newSignalTo(&out).settle(stoppedAt(reasonCounterRead))
+	newSignalTo(&out, clock.Real()).settle(stoppedAt(reasonCounterRead))
 	if got := strings.Count(strings.TrimSpace(out.String()), ModuleName+":"); got != 1 {
 		t.Errorf("the signal line names the module %d times, want 1: %q", got, out.String())
 	}
@@ -1151,7 +1150,7 @@ func TestDecideClearsOnlyTheClassesItEvaluated(t *testing.T) {
 // TestThresholdsStandsAsideOnAWindowTooLongToDouble checks that a window whose
 // double overflows the duration type trips the domain class.
 func TestThresholdsStandsAsideOnAWindowTooLongToDouble(t *testing.T) {
-	l := newLimiter(nil, nil)
+	l := newLimiter(nil, nil, clock.Real())
 	l.store = &fakeStore{values: map[string]any{
 		windowPath: 150 * 365 * 24 * time.Hour,
 		limitPath:  10,

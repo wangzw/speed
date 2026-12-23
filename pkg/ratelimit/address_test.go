@@ -15,6 +15,7 @@ import (
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/authntest"
 	"github.com/vislake/speed/pkg/authn/guard"
+	"github.com/vislake/speed/pkg/clock"
 	speedhttp "github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/settings"
 )
@@ -211,7 +212,7 @@ func TestTheGuardDistinguishesItsAnonymousRefusalFromTheStepUp(t *testing.T) {
 // TestAddressMiddlewareCarriesItsStageAndNoToken checks the shield's stage, zero
 // order, absent constraints and distinct name.
 func TestAddressMiddlewareCarriesItsStageAndNoToken(t *testing.T) {
-	mw := newLimiter(nil, nil).addressMiddleware()
+	mw := newLimiter(nil, nil, clock.Real()).addressMiddleware()
 
 	if mw.Handler == nil {
 		t.Fatal("the shield has no handler")
@@ -341,7 +342,7 @@ func TestTheShieldLetsRequestsThroughWhenItsThresholdsAreUnreadable(t *testing.T
 	shieldGuards(l, guardedEndpoint)
 	l.counters = newFakeKV()
 	l.store = &fakeStore{err: settings.ErrUnknownKey}
-	l.signal = newSignalTo(&out)
+	l.signal = newSignalTo(&out, clock.Real())
 	h := startHost(t, hostOptions{
 		limiter:     l,
 		viaModule:   true,
@@ -371,7 +372,7 @@ func TestTheShieldStandsAsideOnAThresholdOutsideItsDomain(t *testing.T) {
 		"negative penalty": {addressRatePath: 1, addressBurstPath: 10, addressPenaltyPath: -1},
 	}
 	for name, values := range cases {
-		l := newLimiter(nil, nil)
+		l := newLimiter(nil, nil, clock.Real())
 		l.store = &fakeStore{values: values}
 		var d decision
 		l.shieldThresholds(&d)
@@ -438,7 +439,7 @@ func shieldStandsAsideOn(key string, value int) bool {
 		addressPenaltyPath: defaults.AddressPenalty,
 	}
 	values[key] = value
-	l := newLimiter(nil, nil)
+	l := newLimiter(nil, nil, clock.Real())
 	l.store = &fakeStore{values: values}
 	var d decision
 	l.shieldThresholds(&d)
@@ -488,7 +489,7 @@ func tokensOf(t *testing.T, l *limiter, address string) float64 {
 	if !ok {
 		t.Fatalf("no bucket exists for %s", address)
 	}
-	return b.lim.TokensAt(l.now())
+	return b.lim.TokensAt(l.clock.Now())
 }
 
 // TestADerivedRequestWhoseEntryEndpointIsShieldedTakesNoToken checks that a

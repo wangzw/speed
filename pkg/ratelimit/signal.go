@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/vislake/speed/pkg/clock"
 )
 
 type reason string
@@ -46,14 +48,14 @@ type signal struct {
 	written atomic.Int64
 }
 
-func newSignal() *signal {
-	return newSignalTo(os.Stderr)
+func newSignal(clk clock.Clock) *signal {
+	return newSignalTo(os.Stderr, clk)
 }
 
-func newSignalTo(out io.Writer) *signal {
+func newSignalTo(out io.Writer, clk clock.Clock) *signal {
 	return &signal{
 		out:         out,
-		now:         time.Now,
+		now:         clk.Now,
 		failing:     make(map[reason]bool, len(reasons)),
 		lastFailure: make(map[reason]time.Time, len(reasons)),
 		counts:      make(map[reason]int64, len(reasons)),

@@ -136,6 +136,7 @@ type Config struct {
 | 依赖 | 用途 | 取用时机 |
 |---|---|---|
 | `pkg/core` | 注册描述符、交付功能、声明资源 | 编译期 |
+| `pkg/clock` | 可选：窗口位置、地址防护层令牌桶的补充与空闲回收、失败信号的恢复判定按它计，没有提供者时取实时时钟 | `New` 期经注册表取用 |
 | `pkg/config` | 声明并读取本模块的输入项 | 声明在编译期，读取在 `Prepare` |
 | `pkg/http` | 登记中间件、`Stage` 取值；读请求的接入记录 | 登记在 `Init` 期经注册表取用，接入记录在上下文读取 |
 | gin（[REF-gin](../../references.md)） | 层是一个 `gin.HandlerFunc`，读写 `*gin.Context`；已在 `pkg/http` 的依赖闭包里，不为宿主另增依赖 | 编译期 |
@@ -178,9 +179,9 @@ speedhttp.Middleware{
 
 **入口模块的登记接口本身就是一条取用**：本模块在 `Init` 里 `core.Resolve[http.Router](reg)`，按配置里的端名逐个取得登记接口。
 
-**对宿主的要求**：本模块排他交付，宿主必须在命令树上点名它或为它预置实例，依赖闭包不替宿主挑。**本模块描述符里的 `Requires` 为空**：它没有任何构造期依赖，入口模块、设置与键值三项都在 `Init` 期经注册表取用，认证与租户则连取用都不发生（判据与[认证网关](authn/design-authn-gate.md)同一条，见 [ADR-authn-wiring](../../adr/adr-authn-wiring.md)）。宿主要让本模块装得起来，必须让入口模块、设置与键值都在参与集里：在命令树上把它们列进去，或为它们预置实例，没有别的修法；缺任何一项都是启动失败，错误点名缺的那个功能。
+**对宿主的要求**：本模块排他交付，宿主必须在命令树上点名它或为它预置实例，依赖闭包不替宿主挑。**本模块描述符里的 `Requires` 只有对时钟功能的一条可选声明**：它在 `New` 里经 `clock.Of` 取时钟，缺席时取实时时钟；除这一条之外它没有任何构造期依赖，入口模块、设置与键值三项都在 `Init` 期经注册表取用，认证与租户则连取用都不发生（判据与[认证网关](authn/design-authn-gate.md)同一条，见 [ADR-authn-wiring](../../adr/adr-authn-wiring.md)）。宿主要让本模块装得起来，必须让入口模块、设置与键值都在参与集里：在命令树上把它们列进去，或为它们预置实例，没有别的修法；缺任何一项都是启动失败，错误点名缺的那个功能。
 
-方向满足架构不变量：本功能目录位于 `core`、`config`、`http`、`settings` 与 `kv` 之上，不被其中任何一个 import；它 import `authn` 与 `tenant` 只是为了读它们的上下文，而 `authn` 的任何包与 `tenant` 的根包都不 import 它。`tenant` 目录下的准入层 `tenant/admission` 也不例外：它声明授权阶段，落在限流阶段之内，位置由阶段给出，因而不为定序 import 本包（见 [tenant-admission](tenant/design-tenant-admission.md)）。
+方向满足架构不变量：本功能目录位于 `core`、`clock`、`config`、`http`、`settings` 与 `kv` 之上，不被其中任何一个 import；它 import `authn` 与 `tenant` 只是为了读它们的上下文，而 `authn` 的任何包与 `tenant` 的根包都不 import 它。`tenant` 目录下的准入层 `tenant/admission` 也不例外：它声明授权阶段，落在限流阶段之内，位置由阶段给出，因而不为定序 import 本包（见 [tenant-admission](tenant/design-tenant-admission.md)）。
 
 ## UML 图
 
