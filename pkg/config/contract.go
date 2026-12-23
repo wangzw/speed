@@ -37,10 +37,19 @@ type Reader interface {
 	// complete one in the config data, namespace plus mount path. Defaults arrive
 	// through the base layer, and a path never declared leaves target as it is.
 	//
-	// A required item no source gave is ErrMissingRequired when its module is one
-	// this run takes in at run level; the required items of other modules are not
-	// judged. Decode panics, rather than returning an error, when target is not a
-	// pointer, is nil, or is a struct that is cyclic: that is a programming error
-	// at the call site.
+	// Decode checks every leaf before it returns. The failures of all leaves (a
+	// value that does not convert, a required item no source gave, a value that
+	// violates a declared Constraint) come back as one errors.Join of *KeyError
+	// values, in the carrier struct's field order, even when there is only one;
+	// nil when there is none. Callers tell the classes apart with errors.Is and
+	// take a *KeyError with errors.As. A sensitive item's value never appears in
+	// a failure. When Decode returns an error the content of target is
+	// unspecified.
+	//
+	// Required items and Constraints are judged for a module this run takes in at
+	// run level; the items of other modules are decoded without either check.
+	// Decode panics, rather than returning an error, when target is not a pointer,
+	// is nil, or is a struct that is cyclic: that is a programming error at the
+	// call site.
 	Decode(path string, target any) error
 }

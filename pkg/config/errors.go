@@ -54,14 +54,18 @@ var (
 	// ErrMissingRequired reports a required item no source gave a value for.
 	// This package returns it inside a *KeyError.
 	ErrMissingRequired = errors.New("config: required input item has no value")
+	// ErrConstraintViolated reports a leaf value that does not satisfy a value
+	// constraint its input item declares. This package returns it inside a
+	// *KeyError.
+	ErrConstraintViolated = errors.New("config: value does not satisfy a constraint of the input item")
 )
 
 // KeyError reports a failure tied to one key, carrying as fields the facts
-// that locate it. This package returns it outermost on the failure chain, and
-// a chain it builds holds exactly one KeyError; a failure that names no key,
-// such as a parse failure, carries none. Err is the whole error the failure
-// site returns without it, so the error text and the errors.Is and errors.As
-// results are Err's.
+// that locate it. A failure that names no key, such as a parse failure, carries
+// none. Err is the whole error the failure site returns without it, so the
+// error text and the errors.Is results are Err's. Decode returns an errors.Join
+// of one *KeyError per failing leaf in field order; errors.As finds the first
+// one, and a caller that wants every failure walks Unwrap() []error.
 type KeyError struct {
 	// Path is the path of the key: the full path a reader's Decode uses, or
 	// for a client command the leaf path relative to the carrier struct, on
@@ -70,22 +74,26 @@ type KeyError struct {
 	// on a command with only client commands under it.
 	Path string
 	// Layer is the layer that gave the key or the value: LayerPrimary for the
-	// primary source, LayerDefault for the host defaults document,
-	// LayerEnvironment for an environment variable (including a container JSON
-	// variable), and LayerCommandLine for a flag or a client command's
-	// positional. It is 0 for ErrMissingRequired and wherever no layer
-	// applies, such as an undeclared path's leaf.
+	// primary source, LayerDefault for the host defaults document or a
+	// prototype default, LayerEnvironment for an environment variable
+	// (including a container JSON variable), and LayerCommandLine for a flag or
+	// a client command's positional. It is 0 for ErrMissingRequired and
+	// wherever no layer applies, such as an undeclared path's leaf.
 	Layer Layer
 	// Expected is the type name of the target field for ErrTypeMismatch and
-	// ErrMissingRequired, and of the item's type for a flag's refused value. It
-	// is empty for every other failure.
+	// ErrMissingRequired, the type name of the item's type for a flag's refused
+	// value, and the requirement text of the violated constraint for
+	// ErrConstraintViolated. It is empty for every other failure.
 	Expected string
 	// Value is the value the source gave, set only for ErrTypeMismatch on an
-	// item that is not Sensitive: the text an environment variable, a flag or
-	// a positional gave, as given, or a scalar a document gave, formatted with
-	// fmt.Sprint. It is empty for a list, map or struct value a document gave,
-	// for a variable-length positional argument whose conversion fails, for a
-	// Sensitive item, and for every other failure.
+	// item that is not Sensitive, and for ErrConstraintViolated on an item that
+	// is not Sensitive: the converted value for a constraint violation,
+	// formatted the way the help output formats a default; for ErrTypeMismatch
+	// the text an environment variable, a flag or a positional gave, as given,
+	// or a scalar a document gave, formatted with fmt.Sprint. It is empty for a
+	// list, map or struct value a document gave, for a variable-length
+	// positional argument whose conversion fails, for a Sensitive item, and for
+	// every other failure.
 	Value string
 	// Redacted is true when the failure's input item is known and Sensitive,
 	// in which case Value is empty. It is false when no item is known.

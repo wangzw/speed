@@ -189,6 +189,22 @@ func (e *expander) leaf(key string, fv reflect.Value, ft reflect.Type) error {
 			"no way to know what to supply",
 			ErrInvalidSchema, e.module, key)
 	}
+	for _, c := range item.Constraints {
+		if d := constraintDefect(c); d != "" {
+			return fmt.Errorf("%w: module %q gives %q an invalid value constraint %s: %s",
+				ErrInvalidSchema, e.module, key, constraintLabel(c), d)
+		}
+		if !c.fits(stripPointers(ft)) {
+			return fmt.Errorf("%w: module %q gives %q the value constraint %s, which does not "+
+				"apply to %s. Range and Positive apply to numeric leaves, OneOf to string "+
+				"leaves, and NonEmpty to string, string-list and container leaves",
+				ErrInvalidSchema, e.module, key, constraintLabel(c), typeName(ft))
+		}
+		if d := nonIntegralRangeDefect(c, stripPointers(ft)); d != "" {
+			return fmt.Errorf("%w: module %q gives %q the value constraint %s: %s",
+				ErrInvalidSchema, e.module, key, constraintLabel(c), d)
+		}
+	}
 	mi := &manifestItem{
 		module:  e.module,
 		path:    joinPath(e.schema.Namespace, key),

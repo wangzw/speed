@@ -74,6 +74,13 @@ type Item struct {
 	// Sensitive keeps the value out of logs and errors and the default out of
 	// the help output.
 	Sensitive bool
+	// Constraints are checks on this input item's own value, judged in
+	// declaration order after Decode takes the value. A constraint that does
+	// not fit the leaf, a nil entry, a Range with a NaN bound, a lower bound
+	// above its upper bound or a fractional bound on an integer or unsigned
+	// leaf, and a OneOf with no values are ErrInvalidSchema when the manifest
+	// is collected.
+	Constraints []Constraint
 }
 
 // HostIdentity is the resource a host declares to state the two inputs that

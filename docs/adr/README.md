@@ -46,6 +46,7 @@
 | [主配置源唯一，环境变量与命令行作为覆盖层](adr-config-source.md) |
 | [命令行与配置的解析委托给成熟库](adr-config-parsing.md) |
 | [默认值层可以取第二份来源：宿主编译进二进制的文档](adr-config-defaults.md) |
+| [输入项可以声明单值约束，一次解码报出全部失败](adr-config-value-constraints.md) |
 | [关乎某个键的配置错误以结构化字段交出路径、来源层与取值](adr-config-key-error.md) |
 
 ## 日志

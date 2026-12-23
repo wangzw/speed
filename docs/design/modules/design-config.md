@@ -28,6 +28,7 @@
 - **不自行解析命令行、环境变量与配置源。** 解析委托给成熟库；本模块提供的是清单、命令树与读取接口（[ADR-config-parsing](../../adr/adr-config-parsing.md)）。
 - **不定义任何子命令。** 命令树上有哪些命令、每个命令纳入哪些模块，都由宿主写出（[ADR-command-tree](../../adr/adr-command-tree.md)）。
 - **不在 `Execute` 之外预置读取接口。** `Load` 只产出读取接口而不预置它，`Run` 不加载配置；调用方要让驱动里的模块取到读取接口，自己预置它（`Supply`，见 [core](design-core.md)）。
+- **不做跨键与跨模块的取值校验。** 值约束只判一个叶子自己的值（见取值与校验）；几个键之间的关系由模块在 `Prepare` 中自己判定。一次 `Decode` 报出它解的那部分配置的全部失败，模块之间不汇总：模块从 `Prepare` 返回错误，启动按 [core](design-core.md) 的规则终止（[ADR-config-value-constraints](../../adr/adr-config-value-constraints.md)）。
 
 ## 术语表
 
@@ -41,6 +42,7 @@
 | 主配置源 | primary config source | 本模块与配置主题的决策记录 | 配置数据的来源，形如文件或远程配置中心。一次运行中至多一个，也可以没有。 |
 | 宿主默认文档 | host defaults document | 本模块与配置主题的决策记录 | 宿主随二进制编译进来、以 `Defaults` 资源声明的一份配置文档。它只在默认值层给出取值，不构成主配置源；一次运行至多一份，也可以没有。它点名的叶子算作有人给出取值，`Required` 因此可由它满足；写成空值的键不算给出。 |
 | 配置定位符 | config locator | 本模块与配置主题的决策记录 | 指明主配置源的 URI，其 scheme 决定由哪个配置源模块解析。可以不给出，此时没有主配置源。 |
+| 值约束 | value constraint | 本模块与配置主题的决策记录 | 输入项声明里对一个叶子取值的要求，只看这一个叶子自己的值：数值范围、枚举、正数、非空四种，集合封闭。`Decode` 在叶子取到值之后检查它；几个键之间的关系不在其内。 |
 
 ## 外部接口契约
 
@@ -121,8 +123,17 @@ type Item struct {
     Placeholder string   // 帮助输出中的取值占位符
     Description string
     Required    bool     // 主配置源、环境变量、命令行与宿主默认文档都没有给值时，Decode 返回错误；承载结构体的字段取值不算给出
-    Sensitive   bool     // 帮助输出不回显默认值，值转换失败的错误文本不复述该值；必须带 Description
+    Sensitive   bool     // 帮助输出不回显默认值，值转换失败或违反约束时错误文本不复述该值；必须带 Description
+    Constraints []Constraint // 值约束，Decode 在叶子取到值之后按次序检查；不适用于叶子类型的约束即 ErrInvalidSchema
 }
+
+// Constraint 是一条值约束。它只有未导出的方法，只能由下面四个构造函数得到。
+type Constraint interface{ /* 未导出的方法 */ }
+
+func Range(min, max float64) Constraint // 数值落在闭区间 [min, max] 内；界可以取正负无穷
+func OneOf(values ...string) Constraint // 字符串逐字等于其中之一，区分大小写
+func Positive() Constraint              // 数值大于零
+func NonEmpty() Constraint              // 字符串、字符串列表或容器不为空
 ```
 
 主配置源、环境变量与命令行不是各自独立的机制，而是同一批输入项的不同来源。绝大多数输入项取默认来源，因而根本不必出现在 `Items` 里。
@@ -393,7 +404,7 @@ submit.Client(config.ClientSpec{
 
 **声明自身的缺陷在 `Execute` 的静态检查阶段报告，不在 `Client` 的调用点 panic。** `ClientSpec` 的校验要对照完整清单判定环境变量名是否撞车，而清单到 `Execute` 开始时才完整；越出上述规则的 `ClientSpec` 因此与其余 schema 检查在同一阶段失败，归 `ErrInvalidSchema`，环境变量名撞车的归 `ErrConfigConflict`。`Client` 调用点的 panic 只留给用法错误：`Client` 两次，节点已有子命令、纳入、驱动深度或说明，在客户端命令上再加其中任何一样。**根节点也可以是一条客户端命令**：`Client` 不要求节点挂在别的命令之下。
 
-**取值分三层**：命令行与位置参数高于环境变量，环境变量高于 `Params` 的字段取值。环境变量取自 `Execute` 开始时的那一份进程环境快照。`Required` 的项在命令行、位置参数与环境变量都没有给出时，`Decode` 返回 `ErrMissingRequired`；必填的位置参数缺席同样如此。`Invocation.Decode` 的 `target` 非法时 panic，判法与读取接口的 `Decode` 相同。
+**取值分三层**：命令行与位置参数高于环境变量，环境变量高于 `Params` 的字段取值。环境变量取自 `Execute` 开始时的那一份进程环境快照。`Required` 的项在命令行、位置参数与环境变量都没有给出时，`Decode` 返回 `ErrMissingRequired`；必填的位置参数缺席同样如此。`Items` 里声明了 `Constraints` 的项取到值之后按约束检查，违反即 `ErrConstraintViolated`；`Invocation.Decode` 同样检查全部叶子之后才返回，规则与读取接口的 `Decode` 相同（见取值与校验）。位置参数没有约束可以声明：承接它的叶子不在 `Items` 里。`Invocation.Decode` 的 `target` 非法时 panic，判法与读取接口的 `Decode` 相同。
 
 **`InvocationLayer` 回答客户端命令的一个叶子本次的取值来自哪一层**，与服务端命令的 `EffectiveLayer` 同构：命令行参数或位置参数给出的叶子答 `LayerCommandLine`，环境变量给出的答 `LayerEnvironment`，都没有给出的答 `LayerDefault`，即 `Params` 的字段取值；客户端命令没有主配置源，不会答 `LayerPrimary`。给了空值也算给出：`--server=` 答 `LayerCommandLine`，快照里设为空串的环境变量答 `LayerEnvironment`，“给了空值”与“没给”因此对任何类型的字段都分得开。层的判定与 `Decode` 的取值出自同一处逐层询问，不各写一套优先级。它只报层、不回传值，敏感项同样可以问。`path` 与 `Items` 的键、`Arg.Path` 同一基准，相对承载结构体；不是这条命令叶子的路径返回错误，而不是落到默认值层；`in` 必须是 `Execute` 交给动作的那个 `Invocation`，其它实现与 `nil` 都返回错误。查询是函数而不是 `Invocation` 的方法：接口加方法，对它已有的其它实现是破坏性变更。本次选中的命令路径不另报：动作绑在命令节点上，闭包本来就知道。
 
@@ -840,6 +851,16 @@ kv.redis.pool-size   ->   MYAPP_KV__REDIS__POOL_SIZE
 
 未声明 `Prepare` 回调的模块等同于表态 `StateAuto`，它在 `New` 中才首次 `Decode`；缺项在那里是启动失败，只是暴露得晚一步，已构造的实例要随之回滚。要按配置缺席自行关闭的模块必须声明 `Prepare`，`New` 没有返回表态的位置。
 
+**声明了 `Constraints` 的输入项，`Decode` 在它取到值之后按声明次序检查约束**（[ADR-config-value-constraints](../../adr/adr-config-value-constraints.md)）。约束只有四种，由构造函数给出，集合是封闭的：`Range(min, max)` 要求数值落在闭区间内，界可以取正负无穷，只限一侧时另一侧写无穷，NaN 不落在任何区间内；`OneOf(values...)` 要求字符串逐字等于其中之一，区分大小写；`Positive()` 要求数值大于零；`NonEmpty()` 要求字符串、字符串列表或容器不为空，只含空白的字符串不算空。检查的是写进字段之后的值，与它来自哪一层无关，原型给出的默认值同样要满足。**只有两种情形不检查**：没有任何一层给出取值而原型视为未设（空指针），以及缺了必填项，后者报 `ErrMissingRequired`。一个叶子声明了几条约束时，报它第一条不满足的约束；一个叶子至多报一个失败。
+
+**约束与必填同一判定范围。** 读取接口只对这次运行级纳入的模块判约束；参与集之外的模块，取值照常解出而不判约束，理由与必填相同（见上文）。客户端命令的每个叶子都判约束。
+
+**约束适用与否在收集时判定。** `Range` 与 `Positive` 只适用于整数、无符号整数与浮点数叶子，`time.Duration` 在其内，按纳秒比较，要求文本里的界写成时长；`OneOf` 只适用于字符串叶子；`NonEmpty` 只适用于字符串、字符串列表与容器叶子；指针叶子按它指向的类型判定。不适用于叶子类型的约束、`nil` 约束、下界大于上界或界为 NaN 的 `Range`、整数与无符号整数叶子上界不是整数的 `Range`、不带取值的 `OneOf`，都是单个声明自身的缺陷，归 `ErrInvalidSchema`，错误点名模块、输入项与那条约束。数值比较不舍入叶子的值：大于 2^53 的整数与界比较时照样精确；`float32` 叶子按 `float32` 的精度与界比较，界超出 `float32` 的表示范围时按 `float64` 比较。
+
+**`Decode` 检查全部叶子之后才返回。** 一个叶子失败不打断其余叶子的解码：`Decode` 把各叶子的失败（类型不符、缺必填、违反约束）按承载结构体的字段次序用 `errors.Join` 合成一个错误返回，没有失败时返回 `nil`。只有一个失败时同样返回 `errors.Join` 的结果，错误文本与那一个失败相同。调用方用 `errors.Is` 判类别，用 `errors.As` 取出 `*KeyError`，或经 `Unwrap() []error` 逐项遍历。`Decode` 返回错误时 `target` 的内容不作约定，调用方不应使用它。汇总止于一次 `Decode`：同一模块的几次 `Decode` 怎么报由模块自己决定，模块之间不汇总，`core` 在第一个返回错误的模块处终止启动。`target` 非法时的 panic 不在汇总之内，照旧当场发生。**按 `ErrMissingRequired` 表态关闭的模块要单独解那个必填项。** 合成的错误里只要有一项缺必填，`errors.Is` 就成立，同一次 `Decode` 里其余叶子的失败会随之落进“缺席”的分支；只含那一个必填项的结构体解出来的错误才只说缺没缺。
+
+**违反约束的失败是一个 `*KeyError`，`errors.Is` 判为 `ErrConstraintViolated`。** 它带出错叶子的路径、取值所在的层、它没有满足的那条约束的要求文本，以及按帮助输出写默认值的方式写出的取值；`Sensitive` 的输入项不带取值，标为已隐去。
+
 **`target` 非法时 panic，不返回错误**：传入非指针、传入 `nil`，或传入的结构体自身成环，都是调用点的编程错误，与数据无关，首次执行即确定暴露，宿主也无从处理：与取用时传入非法功能标识同一判法（[core](design-core.md)）。这类 panic 发生在阶段回调或动作里时，由驱动接住并照常回滚，驱动返回包裹 `core.ErrCallbackPanicked` 的错误（见 [core](design-core.md)）；它仍是编程错误，修法是改代码而不是处理错误。
 
 **`target` 的默认值经配置数据的基底层传递，`Decode` 不回查 `Mount` 原型。** 收集阶段已把各 `Mount` 中字段的当前取值铺成配置数据的最低一层，宿主默认文档在它之上替换其中它给出的叶子；`Decode` 因而只从配置数据取值，调用方传一个零值结构体即可拿到默认值，示例中的 `var opts options` 正是这样得到 `5 * time.Minute` 的。
@@ -848,7 +869,7 @@ kv.redis.pool-size   ->   MYAPP_KV__REDIS__POOL_SIZE
 
 每个挂载点各 `Decode` 一次是模块的义务：从不 `Decode` 的挂载点，其下的必填项永远不会被校验。
 
-`Sensitive` 的输入项在帮助输出中不回显其默认值。**它的值转换失败时，错误文本不复述那个值**，只点名该输入项与它要的类型：这类错误随启动失败打印到标准错误，同样是诊断，而转换工具自己的错误文本会原样引用它收到的值。经环境变量、主配置源与命令行给出的值一律如此，客户端命令的参数与位置参数也一样。错误所带的 `KeyError` 同样不带那个值：`Redacted` 为真，`Value` 为空。
+`Sensitive` 的输入项在帮助输出中不回显其默认值。**它的值转换失败或违反约束时，错误文本不复述那个值**，只点名该输入项与它要的类型或约束：这类错误随启动失败打印到标准错误，同样是诊断，而转换工具自己的错误文本会原样引用它收到的值。经环境变量、主配置源与命令行给出的值一律如此，客户端命令的参数与位置参数也一样。错误所带的 `KeyError` 同样不带那个值：`Redacted` 为真，`Value` 为空。
 
 **`Sensitive` 的作用范围是封闭的，只含错误文本与 `KeyError` 的取值字段、帮助输出的默认值与“必须带说明”的校验，不及日志。** 本模块不向 [log](design-log.md) 登记任何脱敏规则，一个配置值是否进入日志记录，`Sensitive` 不改变。持有秘密配置值的模块要让值在日志里被遮蔽，自己把值本身登记为日志的值形态规则（`Redaction().AddPattern`），并断言错误路径写出的记录里没有这个值。
 
@@ -869,15 +890,16 @@ kv.redis.pool-size   ->   MYAPP_KV__REDIS__POOL_SIZE
 | `ErrUnknownKey` | 主配置源、宿主默认文档或命令行给出了它不接受的键：清单中没有，或清单中有而未声明这一来源。主配置源与宿主默认文档按完整清单判定，命令行按命令树决定的参与集判定，环境变量层不触发（见取值与校验） |
 | `ErrTypeMismatch` | 来源给出的值无法转换为目标字段的类型 |
 | `ErrMissingRequired` | 标注 `Required` 的输入项在主配置源、环境变量、命令行与宿主默认文档中都没有值；文档写成空值的键不算给出。客户端命令的必填项在命令行、位置参数与环境变量中都没有值 |
+| `ErrConstraintViolated` | 叶子取到的值不满足它声明的值约束：数值不在 `Range` 的区间内或不大于零，字符串不是 `OneOf` 列出的取值，字符串或容器为空。服务端命令只判运行级纳入的模块，客户端命令的叶子一律判定（见取值与校验） |
 
-**关乎某一个键的失败另以 `*KeyError` 交出结构化字段。** 本模块产生的 `ErrUnknownKey`、`ErrTypeMismatch`、`ErrMissingRequired`，以及同一条路径给出两次的 `ErrMalformedConfig`，都以 `*KeyError` 返回，主配置源、宿主默认文档、环境变量、命令行、读取接口的 `Decode` 与客户端命令的 `Invocation.Decode` 一律如此。宿主用 `errors.As` 取出字段，不从错误文本里截取键名（[ADR-config-key-error](../../adr/adr-config-key-error.md)）：
+**关乎某一个键的失败另以 `*KeyError` 交出结构化字段。** 本模块产生的 `ErrUnknownKey`、`ErrTypeMismatch`、`ErrMissingRequired`、`ErrConstraintViolated`，以及同一条路径给出两次的 `ErrMalformedConfig`，都以 `*KeyError` 返回，主配置源、宿主默认文档、环境变量、命令行、读取接口的 `Decode` 与客户端命令的 `Invocation.Decode` 一律如此。宿主用 `errors.As` 取出字段，不从错误文本里截取键名（[ADR-config-key-error](../../adr/adr-config-key-error.md)）：
 
 ```go
 type KeyError struct {
     Path     string     // 出错的路径；失败不指向任何输入项时为空
     Layer    Layer      // 给出这个键或这个值的层；没有哪一层可言时为 0
-    Expected string     // 目标字段的类型名，只在 ErrTypeMismatch 与 ErrMissingRequired 上给出
-    Value    string     // 来源给出的值，只在 ErrTypeMismatch 上给出
+    Expected string     // ErrTypeMismatch 与 ErrMissingRequired 上是目标字段的类型名，ErrConstraintViolated 上是未满足的那条约束的要求文本，其余为空
+    Value    string     // 来源给出的值，只在 ErrTypeMismatch 与 ErrConstraintViolated 上给出
     Redacted bool       // 输入项是 Sensitive；为真时 Value 为空
     Spelled  [][]string // 同一条路径给出两次时的两种写法，每种是一串键，按读到的先后
     Err      error      // 失败本身：以 %w 包着哨兵与底层原因
@@ -889,7 +911,7 @@ func (e *KeyError) Unwrap() error // 即 Err
 
 **字段的取值。** `Path` 是读取接口所用的完整路径，客户端命令的叶子相对承载结构体，与 `Items` 的键、`Arg.Path` 同一基准；命令行上一个没有任何输入项声明的参数，以及下面全是客户端命令的命令收到的 `--config`，都不指向输入项，`Path` 为空，参数的写法只在文本里。`Layer` 取 `Layer` 的枚举值：主配置源是 `LayerPrimary`，宿主默认文档是 `LayerDefault`，环境变量是 `LayerEnvironment`，命令行与客户端命令的位置参数是 `LayerCommandLine`；`Decode` 中转换失败的值取它生效的那一层，与 `EffectiveLayer` 出自同一处逐层询问，客户端命令则出自 `Invocation.Decode` 取值所用的同一处逐来源询问；`ErrMissingRequired` 没有哪一层给出它，为 0。`Value` 是来源给出的原样：环境变量、命令行与位置参数给的文本照录，主配置源与宿主默认文档给的标量写成文本，容器值不录。
 
-**文本与判别都不因它改变。** `Err` 就是本模块不带 `KeyError` 时会返回的那个错误，`Error()` 与 `Unwrap()` 都交给它：错误文本是 `Err` 的文本，`errors.Is` 判别哨兵、`errors.As` 取底层原因，都照常成立。本模块在一条错误链上只放一个 `*KeyError`。不关乎某一个键的失败不带它：配置源或宿主默认文档整份解析不了、命令行的语法错误、`ErrUnknownCommand` 都是。别的模块自己以 `%w` 包着本模块哨兵造出的错误也不带它。
+**文本与判别都不因它改变。** `Err` 就是本模块不带 `KeyError` 时会返回的那个错误，`Error()` 与 `Unwrap()` 都交给它：错误文本是 `Err` 的文本，`errors.Is` 判别哨兵、`errors.As` 取底层原因，都照常成立。本模块在一条错误链上只放一个 `*KeyError`；`Decode` 用 `errors.Join` 合成的结果里，每个成员各是这样一条链。不关乎某一个键的失败不带它：配置源或宿主默认文档整份解析不了、命令行的语法错误、`ErrUnknownCommand` 都是。别的模块自己以 `%w` 包着本模块哨兵造出的错误也不带它。
 
 全部错误都发生在启动期并中止启动流程。客户端命令的动作返回的错误不在此列：`Execute` 原样返回它，不归类。帮助的请求不在此列：它由命令行库处理后正常返回，不经由任何哨兵；点名了不存在的命令的帮助请求不算帮助的请求，归 `ErrUnknownCommand`（见帮助输出）。配置加载不重试：`Fetch` 的重试策略由各 `Source` 实现自行定义，远程配置中心的瞬时不可达属于该实现的职责范围。
 
@@ -927,4 +949,5 @@ func (e *KeyError) Unwrap() error // 即 Err
 | 宿主默认文档 | 已实现 | `pkg/config/defaults.go` `Defaults`、`collectDefaults`、`applyDefaults`；`pkg/config/data.go` `validateDocument`；`pkg/config/decode.go` `(*reader).leaf` |
 | 取值与类型转换 | 已实现 | `pkg/config/hooks.go` `decodeInto`、`decodeIntoStrict`、`durationHook`、`exactNumberHook`、`fitFloat`、`textScalarHook` |
 | 按路径取值 | 已实现 | `pkg/config/decode.go` |
+| 值约束 | 已实现 | `pkg/config/constraint.go`；收集时的适用判定在 `pkg/config/manifest.go` `(*expander).leaf`，取值后的检查在 `pkg/config/decode.go` `(*reader).leaf` 与 `pkg/config/clientcmd.go` `(*clientResolver).leaf` |
 | 哨兵错误与 `KeyError` | 已实现 | `pkg/config/errors.go`；未知命令的归类在 `pkg/config/tree.go` 与 `pkg/config/app.go` |

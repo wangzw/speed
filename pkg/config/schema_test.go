@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 // TestZeroOriginsMeansPrimaryAndEnv checks that zero origins means primary and env.
 func TestZeroOriginsMeansPrimaryAndEnv(t *testing.T) {
@@ -35,5 +38,26 @@ func TestExplicitOriginsReplaceTheDefault(t *testing.T) {
 	}, "MYAPP")
 	if got := byPath["addr"].envName; got != "" {
 		t.Fatalf("an item declaring the command line alone reads %q, want no environment variable", got)
+	}
+}
+
+// TestItemCarriesConstraintsToTheManifest checks that Item.Constraints reaches the expanded item.
+func TestItemCarriesConstraintsToTheManifest(t *testing.T) {
+	type carrier struct {
+		Count int
+	}
+	byPath := expandOne(t, Schema{
+		Mounts: mount(&carrier{}),
+		Items:  map[string]Item{"count": {Constraints: []Constraint{Range(1, 10), Positive()}}},
+	}, "")
+	item := byPath["count"]
+	if item == nil {
+		t.Fatalf("expansion produced paths %v, want count", pathsOf(byPath))
+	}
+	if got := len(item.item.Constraints); got != 2 {
+		t.Fatalf("the expanded item carries %d constraints, want 2", got)
+	}
+	if got, want := item.item.Constraints[0].requirement(reflect.TypeFor[int]()), "between 1 and 10"; got != want {
+		t.Fatalf("the first constraint requires %q, want %q", got, want)
 	}
 }

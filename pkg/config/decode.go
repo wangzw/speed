@@ -27,7 +27,7 @@ func (r *reader) Decode(path string, target any) error {
 			"writes into a struct. Pass the address of the carrier struct declared for this path",
 			target, pathLabel(path), v.Kind()))
 	}
-	return walkStruct(r, v, path, []reflect.Type{v.Type()})
+	return errors.Join(walkStruct(r, v, path, []reflect.Type{v.Type()})...)
 }
 
 // leafResolver supplies the value of one leaf. The walk over a carrier struct is
@@ -37,8 +37,10 @@ type leafResolver interface {
 	leaf(path string, fv reflect.Value) error
 }
 
-// walkStruct walks v field by field and hands each leaf to resolver.
-func walkStruct(resolver leafResolver, v reflect.Value, prefix string, chain []reflect.Type) error {
+// walkStruct walks v field by field and hands each leaf to resolver. Every leaf
+// is visited; the failures come back in field order, one per failing leaf.
+func walkStruct(resolver leafResolver, v reflect.Value, prefix string, chain []reflect.Type) []error {
+	var failures []error
 	t := v.Type()
 	for i := range t.NumField() {
 		f := t.Field(i)
@@ -55,9 +57,7 @@ func walkStruct(resolver leafResolver, v reflect.Value, prefix string, chain []r
 			continue
 		}
 		if inline {
-			if err := descendStruct(resolver, inner, prefix, chain, f); err != nil {
-				return err
-			}
+			failures = append(failures, descendStruct(resolver, inner, prefix, chain, f)...)
 			continue
 		}
 		key := joinPath(prefix, name)
@@ -69,27 +69,23 @@ func walkStruct(resolver leafResolver, v reflect.Value, prefix string, chain []r
 				if fv.IsNil() {
 					continue
 				}
-				if err := descendStruct(resolver, fv.Elem(), key, chain, f); err != nil {
-					return err
-				}
+				failures = append(failures, descendStruct(resolver, fv.Elem(), key, chain, f)...)
 				continue
 			}
 		case reflect.Struct:
 			if !decodesFromText(f.Type) {
-				if err := descendStruct(resolver, fv, key, chain, f); err != nil {
-					return err
-				}
+				failures = append(failures, descendStruct(resolver, fv, key, chain, f)...)
 				continue
 			}
 		}
 		if err := resolver.leaf(key, fv); err != nil {
-			return err
+			failures = append(failures, err)
 		}
 	}
-	return nil
+	return failures
 }
 
-func descendStruct(resolver leafResolver, v reflect.Value, key string, chain []reflect.Type, f reflect.StructField) error {
+func descendStruct(resolver leafResolver, v reflect.Value, key string, chain []reflect.Type, f reflect.StructField) []error {
 	st := v.Type()
 	if slices.Contains(chain, st) {
 		panic(fmt.Sprintf("config: decoding %s reaches %s again through field %s, so walking "+
@@ -122,7 +118,7 @@ func (r *reader) leaf(path string, fv reflect.Value) error {
 			if err := envContainer(item, text, fv); err != nil {
 				return r.leafKeyError(item, declared, path, fv, LayerEnvironment, text, err)
 			}
-			return nil
+			return r.judgeConstraints(item, declared, path, fv)
 		}
 		for _, tree := range [...]map[string]any{r.l.primary, r.l.defaults} {
 			given, found := primaryValue(tree, path)
@@ -135,7 +131,7 @@ func (r *reader) leaf(path string, fv reflect.Value) error {
 			if err := convert(item, path, given, fv); err != nil {
 				return r.leafKeyError(item, declared, path, fv, 0, given, err)
 			}
-			return nil
+			return r.judgeConstraints(item, declared, path, fv)
 		}
 	}
 	raw := r.l.raw(item, path)
@@ -145,7 +141,78 @@ func (r *reader) leaf(path string, fv reflect.Value) error {
 	if err := convert(item, path, raw, fv); err != nil {
 		return r.leafKeyError(item, declared, path, fv, 0, raw, err)
 	}
+	return r.judgeConstraints(item, declared, path, fv)
+}
+
+// judgeConstraints judges the value written into fv against the item's declared
+// constraints, for the modules this run judges at run level.
+func (r *reader) judgeConstraints(item *manifestItem, declared bool, path string, fv reflect.Value) error {
+	if !declared || len(item.item.Constraints) == 0 || !r.judged[item.module] {
+		return nil
+	}
+	prov := r.l.provenanceOf(item)
+	return checkConstraints(item, path, fv, prov.layer, prov.origin)
+}
+
+// checkConstraints checks fv against item's declared constraints in declaration
+// order and reports the first it fails.
+func checkConstraints(item *manifestItem, path string, fv reflect.Value, layer Layer, origin string) error {
+	if len(item.item.Constraints) == 0 {
+		return nil
+	}
+	v, ok := derefValue(fv)
+	if !ok {
+		return nil
+	}
+	t := v.Type()
+	for _, c := range item.item.Constraints {
+		if c.holds(v) {
+			continue
+		}
+		requirement := c.requirement(t)
+		ke := &KeyError{
+			Path:     path,
+			Layer:    layer,
+			Expected: requirement,
+			Redacted: item.item.Sensitive,
+		}
+		if ke.Redacted {
+			ke.Err = fmt.Errorf("%w: %q takes a value from %s, and it must be %s. The value is "+
+				"not repeated here, since the item is sensitive",
+				ErrConstraintViolated, path, origin, requirement)
+			return ke
+		}
+		ke.Value = constraintValueText(item, v)
+		ke.Err = fmt.Errorf("%w: %q is %s (from %s), and it must be %s",
+			ErrConstraintViolated, path, ke.Value, origin, requirement)
+		return ke
+	}
 	return nil
+}
+
+// constraintValueText renders the converted leaf value the way the help output
+// renders a default.
+func constraintValueText(item *manifestItem, v reflect.Value) string {
+	if item.kind == kindStringList {
+		return quoteForCommandLine(formatStringList(v))
+	}
+	return quoteForCommandLine(formatScalarDefault(v))
+}
+
+func layerOrigin(item *manifestItem, layer Layer) string {
+	switch layer {
+	case LayerPrimary:
+		return "the primary config source"
+	case LayerEnvironment:
+		if item.envName != "" {
+			return "the environment variable " + item.envName
+		}
+		return "the environment"
+	case LayerCommandLine:
+		return "the command line"
+	default:
+		return "its declared default"
+	}
 }
 
 // leafKeyError wraps a leaf failure, taking the layer from provenanceOf when

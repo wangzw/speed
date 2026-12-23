@@ -56,10 +56,15 @@ type Invocation interface {
 	// Decode writes the values of this run into target, which is a non-nil
 	// pointer to a struct whose paths are a subset of the command's Params.
 	//
-	// It returns ErrMissingRequired when a required leaf took no value from the
-	// command line, a positional or the environment, and ErrTypeMismatch when a
-	// value does not convert to its field. A target that is not a non-nil
-	// pointer to a struct panics, as Reader.Decode does.
+	// Like Reader.Decode, it checks every leaf and returns one errors.Join of
+	// *KeyError failures in field order, even when there is only one, nil when
+	// there is none: ErrMissingRequired when a required leaf took no value from
+	// the command line, a positional or the environment, ErrTypeMismatch when a
+	// value does not convert to its field, and ErrConstraintViolated when a value
+	// violates the constraint its item declares. A sensitive item's value never
+	// appears in a failure. When Decode returns an error the content of target is
+	// unspecified. A target that is not a non-nil pointer to a struct panics, as
+	// Reader.Decode does.
 	Decode(target any) error
 }
 
@@ -482,7 +487,7 @@ func (in *invocation) Decode(target any) error {
 			"a struct. Pass the address of a carrier struct shaped like the command's Params",
 			target, v.Kind()))
 	}
-	return walkStruct(&clientResolver{in: in}, v, "", []reflect.Type{v.Type()})
+	return errors.Join(walkStruct(&clientResolver{in: in}, v, "", []reflect.Type{v.Type()})...)
 }
 
 type clientResolver struct{ in *invocation }
@@ -520,7 +525,7 @@ func (r *clientResolver) leaf(path string, fv reflect.Value) error {
 			if err := convert(item, path, raw, fv); err != nil {
 				return clientConversionError(item, path, layer, fv.Type(), raw, err)
 			}
-			return nil
+			return checkConstraints(item, path, fv, layer, layerOrigin(item, layer))
 		}
 		text, isText := raw.(string)
 		if !isText {
@@ -531,12 +536,12 @@ func (r *clientResolver) leaf(path string, fv reflect.Value) error {
 		if err := envContainer(item, text, fv); err != nil {
 			return clientConversionError(item, path, layer, fv.Type(), raw, err)
 		}
-		return nil
+		return checkConstraints(item, path, fv, layer, layerOrigin(item, layer))
 	}
 	if err := convert(item, path, raw, fv); err != nil {
 		return clientConversionError(item, path, layer, fv.Type(), raw, err)
 	}
-	return nil
+	return checkConstraints(item, path, fv, layer, layerOrigin(item, layer))
 }
 
 func clientConversionError(item *manifestItem, path string, layer Layer, typ reflect.Type, raw any, err error) error {

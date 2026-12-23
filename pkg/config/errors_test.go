@@ -21,6 +21,7 @@ func TestSentinelSetMatchesDesignTable(t *testing.T) {
 		"ErrUnknownKey":           ErrUnknownKey,
 		"ErrTypeMismatch":         ErrTypeMismatch,
 		"ErrMissingRequired":      ErrMissingRequired,
+		"ErrConstraintViolated":   ErrConstraintViolated,
 	}
 	texts := make(map[string]string, len(sentinels))
 	for name, err := range sentinels {

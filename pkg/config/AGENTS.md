@@ -56,8 +56,13 @@ import _ "github.com/vislake/speed/pkg/config/format/yaml"
   `config.Module()` by hand ahead of `NewApp`, which panics without it.
   Transports and formats register one module each, carrying only
   `Resources`.
-- **No value is interpreted on a module's behalf.** The declaring module
-  gets its own values back and decides what they mean.
+- **No value is interpreted on a module's behalf beyond the constraints it
+  declares.** The declaring module gets its own values back and decides what
+  they mean. The one exception is `Item.Constraints`: a closed set of checks
+  on a single leaf's value (`Range`, `OneOf`, `Positive`, `NonEmpty`) that
+  `Decode` applies after converting the leaf. Rules across keys stay in the
+  module's `Prepare`, and failures are not collected across modules: `core`
+  stops at the first module that fails (ADR-config-value-constraints).
 - **A declared namespace is a section even with no input items under it.** A
   module whose items have all moved to the settings store still owns its
   namespace: a source that writes a key under it is refused by that key's full
@@ -210,17 +215,19 @@ if errors.As(err, &ke) {
 }
 ```
 
-- **Which failures carry one.** `ErrUnknownKey`, `ErrTypeMismatch` and
-  `ErrMissingRequired` as this package produces them, and `ErrMalformedConfig`
-  for a path a document gives twice (`Spelled` holds both spellings), from the
-  primary source, the host defaults document, the environment, the command
-  line, `Reader.Decode` and `Invocation.Decode`. A document that does not
-  parse, a command-line syntax error and `ErrUnknownCommand` carry none, and
-  neither does an error another module builds around one of these sentinels.
+- **Which failures carry one.** `ErrUnknownKey`, `ErrTypeMismatch`,
+  `ErrMissingRequired` and `ErrConstraintViolated` as this package produces
+  them, and `ErrMalformedConfig` for a path a document gives twice (`Spelled`
+  holds both spellings), from the primary source, the host defaults document,
+  the environment, the command line, `Reader.Decode` and `Invocation.Decode`.
+  A document that does not parse, a command-line syntax error and
+  `ErrUnknownCommand` carry none, and neither does an error another module
+  builds around one of these sentinels.
 - **The text does not change.** `Err` is the error this package would report
   without the struct; `Error` and `Unwrap` hand over to it, so the text is
   `Err`'s and `errors.Is` on the sentinel or `errors.As` on an underlying cause
-  work as they do on `Err`. A chain holds one `*KeyError` from this package.
+  work as they do on `Err`. A chain holds one `*KeyError` from this package;
+  each member of the error `Decode` joins is such a chain.
 - **A sensitive item's value stays out.** `Redacted` is true and `Value` is
   empty, the same rule that keeps the value out of the text.
 - **`Layer` is 0 where no layer applies**, as for `ErrMissingRequired`. A
@@ -242,6 +249,47 @@ prints the parent's help and returns nil there, which leaves a host nothing
 to map to a usage error. A client command has no subcommands, and a
 positional argument beyond the ones it declares stays
 `ErrMalformedCommandLine`.
+
+## Value constraints
+
+`Item.Constraints` lists checks on the leaf's own value, applied in order
+after the value is converted (`pkg/config/constraint.go`).
+
+- **The set is closed.** `Constraint` has unexported methods only, so the four
+  constructors are the only way to get one. A rule a constructor cannot state
+  belongs in the module's `Prepare`.
+- **Whether a constraint fits its leaf is judged at collection.** `Range` and
+  `Positive` take integer, unsigned and floating-point leaves, `time.Duration`
+  included and compared in nanoseconds; `OneOf` takes string leaves;
+  `NonEmpty` takes string, string-list and container leaves; a pointer leaf
+  is judged by the type it points to. A constraint that does not fit, a nil
+  constraint, a `Range` whose lower bound exceeds its upper bound or whose
+  bound is NaN, and a `OneOf` with no values are `ErrInvalidSchema`. This
+  covers client command items too, since they are expanded by the same code.
+- **Every value is checked, whichever layer gave it**, the prototype default
+  included. Not checked: a leaf no layer gave whose default means unset (a
+  nil pointer), and a missing required leaf, which reports
+  `ErrMissingRequired`. Comparison never rounds the leaf's value.
+- **Constraints are judged where `Required` is.** The reader judges them for
+  the modules this run includes at run level only; a client command judges
+  every leaf. A positional argument's leaf is not in `Items`, so it has no
+  constraints.
+- **`Decode` checks every leaf before it returns.** The failures of all leaves
+  (type mismatch, missing required, constraint violation) come back as one
+  `errors.Join`, in the carrier struct's field order, even when there is only
+  one; nil when there is none. Each is a `*KeyError`; a violation unwraps to
+  `ErrConstraintViolated`, names the requirement it failed and carries the
+  value in the help output's default form, except for a sensitive item, whose
+  value is left out and marked redacted. The target's content after an error
+  is unspecified. `Invocation.Decode` follows the same rules.
+- **A module that turns itself off on `ErrMissingRequired` decodes that item
+  alone.** `errors.Is` matches the joined error as soon as one member is a
+  missing required item, so the other leaves' failures in the same `Decode`
+  would fall into the "absent" branch with it. The modules in this repository
+  that branch on it decode a struct holding only that item.
+- **Nothing is collected beyond one `Decode`.** Loading still stops at the
+  first unknown key or malformed source, and `core` still stops at the first
+  module whose callback fails.
 
 ## Running it
 
