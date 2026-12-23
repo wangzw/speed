@@ -25,6 +25,13 @@ type statements struct {
 	// appendEntry writes one entry. Arguments: stream, position, kind, key,
 	// tenant, data; the instant is the database's clock.
 	appendEntry string
+	// startLock inserts the stream's counter at 0 when missing or writes its
+	// last value back unchanged, and returns it, taking the row lock an append
+	// takes on PostgreSQL and the write lock on SQLite. Argument: stream.
+	startLock string
+	// startSet sets the stream's counter to a start position. Arguments: after,
+	// stream.
+	startSet string
 	// notify signals listeners on PostgreSQL inside the appending transaction.
 	// Argument: stream. Empty on SQLite, which wakes through the watcher.
 	notify string
@@ -78,6 +85,9 @@ func build(now, lock, notify string) statements {
 			`ON CONFLICT (stream) DO UPDATE SET last = ` + streamsTable + `.last + 1 RETURNING last`,
 		appendEntry: `INSERT INTO ` + entriesTable + ` (stream, pos, kind, entry_key, tenant, data, at_ms) ` +
 			`VALUES (?, ?, ?, ?, ?, ?, ` + now + `)`,
+		startLock: `INSERT INTO ` + streamsTable + ` (stream, last) VALUES (?, 0) ` +
+			`ON CONFLICT (stream) DO UPDATE SET last = ` + streamsTable + `.last RETURNING last`,
+		startSet:      `UPDATE ` + streamsTable + ` SET last = ? WHERE stream = ?`,
 		notify:        notify,
 		latest:        `SELECT last FROM ` + streamsTable + ` WHERE stream = ?`,
 		floor:         `SELECT COALESCE((SELECT MIN(pos) FROM ` + entriesTable + ` WHERE stream = ?), ` + `COALESCE((SELECT last FROM ` + streamsTable + ` WHERE stream = ?), 0) + 1)`,

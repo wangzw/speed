@@ -329,6 +329,7 @@
 |---|
 | [按提交顺序读取的事实追加到与总线并列的变更日志，读者位置随读者的写入提交](adr-changelog-scope.md) |
 | [PostgreSQL 上同一个流的追加持有计数行的锁直到提交，位置的先后即提交的先后](adr-changelog-commit-order.md) |
+| [已有编号的日志迁入变更日志时，流的起点由一个单独交付的功能设在已有编号之后](adr-changelog-stream-start.md) |
 
 ## 审计
 

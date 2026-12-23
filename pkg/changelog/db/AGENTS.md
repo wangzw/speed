@@ -4,7 +4,8 @@ The change log's implementation: it registers `changelog.db`, keeps the streams
 other modules declare in three tables of the delivered database, appends and
 reads entries and reader positions inside the caller's transaction, deletes
 entries past their stream's retention, and wakes readers after a commit. It
-delivers `changelog.Log` and `changelog.Positions`, both exclusively.
+delivers `changelog.Log`, `changelog.Positions` and `changelog.Starter`, all
+exclusively.
 
 The API is the godoc of `pkg/changelog` and of this package. The design is
 `docs/design/modules/changelog/design-changelog-db.md`.
@@ -27,12 +28,22 @@ The API is the godoc of `pkg/changelog` and of this package. The design is
   the entry insert share one savepoint, so a failed append rolls both back even
   when the caller commits after ignoring the error; on PostgreSQL a failed
   statement aborts the transaction, so no savepoint is opened.
+- **A start decides on the counter it locks.** `StartAfter`'s first statement
+  is a write on the counter row (an insert at 0 when it is missing, a write of
+  the same value when it is there) that returns the counter. It takes the row
+  lock an append takes on PostgreSQL and the write lock on SQLite, so it runs
+  after a concurrent append has committed or rolled back and returns the value
+  that append left. The decision reads only that value: a stream with entries
+  has a counter at least as high as its last entry, so no entry is read.
+  Deciding on a counter read before the locking write would miss an append that
+  commits in between.
 - **The sweep deletes only a prefix of a stream.** Deleting by timestamp alone
   leaves holes, because the time is taken at append and the order at commit;
   `Read` relies on contiguity to detect that it fell below the floor between
   its two statements.
-- **`Append`, `Claim` and `Commit` refuse a session outside a transaction, and
-  every method refuses a session on another connection pool.** The pool is
+- **`Append`, `StartAfter`, `Claim` and `Commit` refuse a session outside a
+  transaction, and every method refuses a session on another connection
+  pool.** The pool is
   compared, not the database a connection reaches; the rule is the outbox
   relay's. `Read` and `Latest` accept a session outside a transaction,
   `db.Connection`'s pinned session included.

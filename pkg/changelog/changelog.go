@@ -2,7 +2,7 @@
 // facts to a named stream inside the transaction that makes its write, and
 // other modules read them back by position, in commit order, keeping how far
 // they have read in the same transaction as their own writes. The db
-// subpackage delivers Log and Positions exclusively.
+// subpackage delivers Log, Positions and Starter exclusively.
 package changelog
 
 import (
@@ -57,9 +57,9 @@ type Page struct {
 	// its own appends included.
 	More bool
 	// Floor is the lowest position still kept: Latest+1 once every entry has
-	// been removed, 1 when nothing was ever appended. Kept positions are
-	// contiguous from Floor to Latest. It is set on every answer, including an
-	// ErrBeforeFloor one.
+	// been removed, 1 when nothing was ever appended or started (Starter). Kept
+	// positions are contiguous from Floor to Latest. It is set on every answer,
+	// including an ErrBeforeFloor one.
 	Floor int64
 }
 
@@ -86,8 +86,9 @@ type Log interface {
 	// most limit. limit below 1 is refused with an error wrapping no sentinel
 	// and nothing is read; above 1000 is taken as 1000; after below 0 is taken
 	// as 0. Page.Floor is the lowest position still kept: Latest+1 once every
-	// entry has been removed, 1 when nothing was ever appended; kept positions
-	// are contiguous from Floor to Latest, and Floor is set on every answer
+	// entry has been removed, 1 when nothing was ever appended or started
+	// (Starter); kept positions are contiguous from Floor to Latest, and Floor
+	// is set on every answer
 	// including an ErrBeforeFloor one. When after < Floor-1, an entry after it
 	// was removed: Read returns no entries and an error wrapping ErrBeforeFloor,
 	// with only Floor set on the returned Page (Next and More are zero).
@@ -97,8 +98,8 @@ type Log interface {
 	Read(tx *gorm.DB, stream string, after int64, limit int) (Page, error)
 	// Latest returns the highest position of stream that tx sees, its own
 	// appends included; in a transaction that appended nothing that is the
-	// highest committed position, and it is 0 before the first append.
-	// Retention never lowers it.
+	// highest committed position, and it is 0 before the first append or start
+	// (Starter). Retention never lowers it.
 	Latest(tx *gorm.DB, stream string) (int64, error)
 	// Changed returns a channel closed after a commit that appended to stream;
 	// a hint only: a lost signal delays a reader and loses no entry.
@@ -125,10 +126,36 @@ type Positions interface {
 	Commit(tx *gorm.DB, consumer, stream string, pos int64) error
 }
 
+// Starter is the capability changelog.db delivers, exclusively, for a host
+// that moves a log it already numbers onto a stream and keeps the numbers its
+// readers hold. Its methods are safe for concurrent use from multiple
+// goroutines.
+//
+// StartAfter rejects a nil session and a session not in a transaction with
+// ErrNoTransaction, a session on another connection pool (compared by pool,
+// not by database) with ErrOtherDatabase, and an undeclared stream with
+// ErrUnknownStream.
+type Starter interface {
+	// StartAfter makes after the last position of stream inside tx: once tx
+	// commits, Latest is after, Floor is after+1 and the next Append returns
+	// after+1, the state of a stream whose first after entries were appended
+	// and then all removed by retention, so a Read after a position below
+	// after wraps ErrBeforeFloor. It succeeds on a stream that has never been
+	// appended to or started (Latest is 0), or when Latest equals after, which
+	// changes nothing and returns nil. Every other stream, one whose entries
+	// retention removed included, is refused with an error wrapping ErrStarted
+	// and is left as it was. A negative after, or one equal to math.MaxInt64,
+	// which leaves no position for the next append, is refused with an error
+	// wrapping no sentinel. StartAfter takes the stream's counter as Append
+	// does, so on one stream it and an Append in another transaction run one
+	// after the other, and a rolled-back start leaves the stream as it was.
+	StartAfter(tx *gorm.DB, stream string, after int64) error
+}
+
 var (
-	// ErrNoTransaction is returned by Append, Claim and Commit for a nil
-	// session or one not in a transaction, and by Read and Latest for a nil
-	// session.
+	// ErrNoTransaction is returned by Append, StartAfter, Claim and Commit for
+	// a nil session or one not in a transaction, and by Read and Latest for a
+	// nil session.
 	ErrNoTransaction = errors.New("changelog: the session is not in a transaction")
 	// ErrOtherDatabase is returned for a session on a connection pool other
 	// than the one changelog.db was delivered on. Pools are compared, not the
@@ -141,4 +168,8 @@ var (
 	// entry after it was removed by retention; the returned Page has only Floor
 	// set, which says where the kept entries start.
 	ErrBeforeFloor = errors.New("changelog: the position is before the retained entries")
+	// ErrStarted is returned by StartAfter for a stream whose Latest is not 0,
+	// because it was appended to or started before, when the position asked
+	// for is not its Latest.
+	ErrStarted = errors.New("changelog: the stream was already appended to or started")
 )

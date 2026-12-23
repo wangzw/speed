@@ -130,6 +130,7 @@ func driveAssembly(t *testing.T, spec assemblySpec) error {
 type liveAssembly struct {
 	log       changelog.Log
 	positions changelog.Positions
+	starter   changelog.Starter
 	database  db.Database
 }
 
@@ -152,11 +153,15 @@ func startAssembly(t *testing.T, spec assemblySpec) *liveAssembly {
 				if err != nil {
 					return err
 				}
+				starterCap, err := core.Resolve[changelog.Starter](reg)
+				if err != nil {
+					return err
+				}
 				dbCap, err := core.Resolve[db.Database](reg)
 				if err != nil {
 					return err
 				}
-				delivered <- &liveAssembly{log: logCap, positions: posCap, database: dbCap}
+				delivered <- &liveAssembly{log: logCap, positions: posCap, starter: starterCap, database: dbCap}
 				<-release
 				return nil
 			},
