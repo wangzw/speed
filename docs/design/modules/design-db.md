@@ -299,6 +299,8 @@ func Snapshot(ctx context.Context, dsn, target string) error
 | `statement failed` | Error | `classes`、`elapsed`、`rows`、`statement`、`caller` |
 | `slow statement` | Warn | `threshold`、`elapsed`、`rows`、`statement`、`caller` |
 | `statement` | Info | `elapsed`、`rows`、`statement`、`caller` |
+| `unknown migrations` | Warn | `count`、`migrations`（见迁移的应用） |
+| `unknown migrations check skipped` | Warn | `module`、`error`（见迁移的应用） |
 | `gorm info`、`gorm warning`、`gorm error` | Info、Warn、Error | `detail`、`caller` |
 
 `classes` 是失败语句的错误带着的类别，一个也不带时省略；`threshold` 是慢语句的界；`elapsed` 是语句耗时；`rows` 是语句影响的行数，GORM 没有计数时省略；`statement` 是语句的文本，没有构造出文本时省略；`caller` 是发出语句的调用点，写作 `文件:行号`，取不到时省略；`detail` 是 GORM 自己的消息连同它的格式实参格式化成的文本，去掉末尾的换行。`elapsed` 与 `threshold` 是 slog 的时长：文本目的地写成带单位的形式，如 `146.375µs`、`200ms`，JSON 目的地写成整数纳秒。失败的语句同时慢于界时写成 `statement failed`。错误只是查不到行的语句不写成 `statement failed`，慢于界时写成 `slow statement`。语句的文本与 GORM 自己的消息放在属性里而不放进消息：日志模块的脱敏判属性，不判消息（见 [log](design-log.md)）。
@@ -485,6 +487,10 @@ sequenceDiagram
 **这条保证依赖方言把 DDL 纳入事务**，PostgreSQL 与 SQLite 都如此。不具备这一点的方言，DDL 在事务之外生效而记录随事务回滚，留下一条已施加却没有记录的迁移；下一次启动重做它，重做一条已经生效的建表语句会失败，失败暴露在那一次启动而非施加的当时。方言是否把 DDL 纳入事务，因而是实现子包的准入条件。
 
 它还依赖迁移文件自己不结束这个事务。文件里的 `COMMIT`、`ROLLBACK` 或 `BEGIN` 与本模块开的事务落在同一条连接上：`COMMIT` 把它之前的语句连同事务一起提交，其后的语句不再在事务里，此后一旦失败，已提交的部分留下而记录没有写上，下一次启动重做时在已存在的对象上失败，PostgreSQL 与 SQLite 上都是如此。本模块不解析迁移文件，无从在执行前认出这类语句，这因此是对迁移文件的要求：一个文件是一个事务里的内容，事务的边界由本模块给出。
+
+**库里有记录、而没有任何已登记模块声明的迁移，在施加之前报出**（[ADR-db-migration](../../adr/adr-db-migration.md)）。读出记录表、排定本次的迁移之后，本模块先找出记录表里有而本次声明集里没有的记录；有这样的记录时，再按全部已登记模块对当前方言的声明核对（与 `DeclaredMigrations` 同一个回答），仍没有模块声明的，就是未声明的记录。判据不用本次声明集：不同命令可以收到不同的迁移集，一条命令没有收取的迁移由另一条施加过，是合法的形态。核对时要收集本次声明集之外的模块；其中某个模块的迁移目录读不出或通不过准入时，本模块写一条 `unknown migrations check skipped` 警告点名该模块，跳过它继续核对，这次运行不因核对而失败；记录表里没有本次声明集之外的记录时，不收集它们。
+
+有未声明的记录时，本模块经产物持有的 logger 写一条 `unknown migrations` 警告，随后照常施加：`count` 是未声明记录的条数，`migrations` 列出其中至多 20 条，每条写作 `模块/文件`，次序与 `AppliedMigrations` 相同。本模块不因未声明的记录拒绝施加；要在这种情况下拒绝启动的宿主，自己比较 `AppliedMigrations` 与 `DeclaredMigrations` 的结果。库被更新版本的二进制施加过迁移、又被旧版本打开，是这条警告要提示的情形；宿主删掉一个带表的模块、或给已施加的迁移文件改了名之后，旧记录同样每次都被报出。
 
 **整个应用过程在一次跨进程互斥之下进行**，从建立记录表起，到最后一条迁移施加完毕为止。多副本部署首次启动时，多个进程同时走到这一步：没有互斥，它们各自读记录表都得到“未施加”，随后第二个进程的建表语句因对象已存在而失败，该副本启动不起来。互斥把它们排成队列，后到的进程等前一个做完，此时它读到的记录表已是完整的，无事可做。
 

@@ -213,7 +213,7 @@ func (s Spec) migrate(ctx context.Context, reg *core.Registry, reader config.Rea
 	if err != nil {
 		return err
 	}
-	return applyMigrations(ctx, reg, product.handle, s.Dialect, s.lock(cfg))
+	return applyMigrations(ctx, reg, product.handle, s.Dialect, s.lock(cfg), product.logger)
 }
 
 func (s Spec) lock(cfg lockingConfig) MigrationLock {

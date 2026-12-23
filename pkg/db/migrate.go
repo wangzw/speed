@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"path"
 	"slices"
 	"time"
@@ -82,10 +83,10 @@ func AppliedMigrations(ctx context.Context, handle *gorm.DB) ([]MigrationRecord,
 		records[i].AppliedAt = records[i].AppliedAt.UTC()
 	}
 	slices.SortFunc(records, func(a, b MigrationRecord) int {
-		if order := cmp.Compare(a.Module, b.Module); order != 0 {
-			return order
-		}
-		return cmp.Compare(a.File, b.File)
+		return compareRecordOrder(
+			recordKey{module: a.Module, file: a.File},
+			recordKey{module: b.Module, file: b.File},
+		)
 	})
 	return records, nil
 }
@@ -115,8 +116,15 @@ type recordKey struct {
 	file   string
 }
 
+func compareRecordOrder(a, b recordKey) int {
+	if order := cmp.Compare(a.module, b.module); order != 0 {
+		return order
+	}
+	return cmp.Compare(a.file, b.file)
+}
+
 // applyMigrations applies every declared migration the record table does not list, recording each one. One connection is borrowed and kept for the whole run, so the session-scoped mutex and the statements it orders sit on the same connection and the run occupies one connection rather than two.
-func applyMigrations(ctx context.Context, reg *core.Registry, handle *gorm.DB, dialect Dialect, lock MigrationLock) (err error) {
+func applyMigrations(ctx context.Context, reg *core.Registry, handle *gorm.DB, dialect Dialect, lock MigrationLock, logger *slog.Logger) (err error) {
 	pool, err := handle.DB()
 	if err != nil {
 		return fmt.Errorf("%w: the %s handle has no connection pool to apply migrations on: %w",
@@ -160,7 +168,7 @@ func applyMigrations(ctx context.Context, reg *core.Registry, handle *gorm.DB, d
 			}
 		}()
 	}
-	return applyUnderLock(reg, pinned(ctx, handle, conn), dialect)
+	return applyUnderLock(reg, pinned(ctx, handle, conn), dialect, logger)
 }
 
 // pinned points the session's ConnPool at the borrowed connection, which keeps
@@ -206,20 +214,25 @@ func discard(conn *sql.Conn) error {
 }
 
 // applyUnderLock is the run itself, with the mutex already held. The record table is looked up before it is created: PostgreSQL checks the privilege to create in the schema first, so creating it on every start would demand DDL privilege of a read-only service role.
-func applyUnderLock(reg *core.Registry, session *gorm.DB, dialect Dialect) error {
+func applyUnderLock(reg *core.Registry, session *gorm.DB, dialect Dialect, logger *slog.Logger) error {
 	if !session.Migrator().HasTable(recordTableName) {
 		if err := session.Exec(createRecordTable).Error; err != nil {
 			return fmt.Errorf("%w: creating the migration record table %q failed: %w",
 				ErrMigrationFailed, recordTableName, err)
 		}
 	}
-	applied, err := readRecords(session)
+	records, err := readRecords(session)
 	if err != nil {
 		return err
 	}
 	planned, err := collectMigrations(reg, dialect)
 	if err != nil {
 		return err
+	}
+	reportUnknownRecords(reg, dialect, records, planned, logger)
+	applied := make(map[recordKey]struct{}, len(records))
+	for _, record := range records {
+		applied[record] = struct{}{}
 	}
 	for _, m := range planned {
 		if _, done := applied[recordKey{module: m.Module, file: m.File}]; done {
@@ -232,7 +245,9 @@ func applyUnderLock(reg *core.Registry, session *gorm.DB, dialect Dialect) error
 	return nil
 }
 
-func readRecords(session *gorm.DB) (map[recordKey]struct{}, error) {
+// readRecords returns every recorded migration in the order AppliedMigrations
+// uses.
+func readRecords(session *gorm.DB) ([]recordKey, error) {
 	var rows []struct {
 		Module string
 		File   string
@@ -241,11 +256,77 @@ func readRecords(session *gorm.DB) (map[recordKey]struct{}, error) {
 		return nil, fmt.Errorf("%w: reading the migration record table %q failed: %w",
 			ErrMigrationFailed, recordTableName, err)
 	}
-	applied := make(map[recordKey]struct{}, len(rows))
+	records := make([]recordKey, 0, len(rows))
 	for _, row := range rows {
-		applied[recordKey{module: row.Module, file: row.File}] = struct{}{}
+		records = append(records, recordKey{module: row.Module, file: row.File})
 	}
-	return applied, nil
+	slices.SortFunc(records, compareRecordOrder)
+	return records, nil
+}
+
+// unknownRecordLimit bounds the entries one warning lists; count still reports
+// every unknown record.
+const unknownRecordLimit = 20
+
+// reportUnknownRecords warns about applied records no registered module declares
+// for dialect, and about each module whose declarations could not be read to
+// judge them. A module whose declarations cannot be read is registered and may
+// declare its records, so they are left out of the unknown list. It collects
+// declarations only when the record table holds records this run did not plan,
+// and it never fails the run.
+func reportUnknownRecords(reg *core.Registry, dialect Dialect, records []recordKey,
+	planned []PlannedMigration, logger *slog.Logger,
+) {
+	declared := make(map[recordKey]struct{}, len(planned))
+	plannedModules := make(map[string]struct{}, len(planned))
+	for _, m := range planned {
+		declared[recordKey{module: m.Module, file: m.File}] = struct{}{}
+		plannedModules[m.Module] = struct{}{}
+	}
+	var candidates []recordKey
+	for _, record := range records {
+		if _, ok := declared[record]; !ok {
+			candidates = append(candidates, record)
+		}
+	}
+	if len(candidates) == 0 {
+		return
+	}
+
+	skipped := make(map[string]struct{})
+	for _, group := range migrationsByModule(reg) {
+		if _, covered := plannedModules[group.module]; covered {
+			continue
+		}
+		files, err := filesFor(group.module, group.sets, dialect)
+		if err != nil {
+			logger.Warn("unknown migrations check skipped", "module", group.module, "error", err)
+			skipped[group.module] = struct{}{}
+			continue
+		}
+		for _, file := range files {
+			declared[recordKey{module: file.Module, file: file.File}] = struct{}{}
+		}
+	}
+
+	unknown := make([]string, 0, len(candidates))
+	for _, record := range candidates {
+		if _, ok := declared[record]; ok {
+			continue
+		}
+		if _, ok := skipped[record.module]; ok {
+			continue
+		}
+		unknown = append(unknown, record.module+"/"+record.file)
+	}
+	if len(unknown) == 0 {
+		return
+	}
+	listed := unknown
+	if len(listed) > unknownRecordLimit {
+		listed = listed[:unknownRecordLimit]
+	}
+	logger.Warn("unknown migrations", "count", len(unknown), "migrations", listed)
 }
 
 // applyOne executes a migration and records it in one transaction, so it is neither recorded without running nor run twice. Holding the two together rests on the dialect putting DDL inside a transaction, and the file goes to the driver whole: splitting it here would mean parsing SQL.
@@ -292,30 +373,44 @@ func collectMigrations(reg *core.Registry, dialect Dialect) ([]PlannedMigration,
 // collectPlanned reads the migrations of every registered module that include
 // accepts, or every module when include is nil, in dependency order.
 func collectPlanned(reg *core.Registry, dialect Dialect, include func(string) bool) ([]PlannedMigration, error) {
-	rank := dependencyRank(reg)
-
-	byModule := make(map[string][]Migrations)
-	var modules []string
-	for _, declared := range core.Resources[Migrations](reg) {
-		if include != nil && !include(declared.Module) {
+	planned := make([]PlannedMigration, 0)
+	for _, group := range migrationsByModule(reg) {
+		if include != nil && !include(group.module) {
 			continue
 		}
-		if _, seen := byModule[declared.Module]; !seen {
-			modules = append(modules, declared.Module)
-		}
-		byModule[declared.Module] = append(byModule[declared.Module], declared.Value)
-	}
-	inDependencyOrder(rank, modules)
-
-	planned := make([]PlannedMigration, 0)
-	for _, module := range modules {
-		files, err := filesFor(module, byModule[module], dialect)
+		files, err := filesFor(group.module, group.sets, dialect)
 		if err != nil {
 			return nil, err
 		}
 		planned = append(planned, files...)
 	}
 	return planned, nil
+}
+
+type moduleMigrations struct {
+	module string
+	sets   []Migrations
+}
+
+// migrationsByModule groups each registered module's migration declarations and
+// orders the modules by dependency rank, the order both a run and the
+// unknown-record check read them.
+func migrationsByModule(reg *core.Registry) []moduleMigrations {
+	rank := dependencyRank(reg)
+	byModule := make(map[string][]Migrations)
+	var modules []string
+	for _, declared := range core.Resources[Migrations](reg) {
+		if _, seen := byModule[declared.Module]; !seen {
+			modules = append(modules, declared.Module)
+		}
+		byModule[declared.Module] = append(byModule[declared.Module], declared.Value)
+	}
+	inDependencyOrder(rank, modules)
+	groups := make([]moduleMigrations, 0, len(modules))
+	for _, module := range modules {
+		groups = append(groups, moduleMigrations{module: module, sets: byModule[module]})
+	}
+	return groups
 }
 
 // filesFor reads one module's migrations for the running dialect, in file-name

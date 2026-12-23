@@ -81,7 +81,11 @@ The API is the package's godoc, the root package's and each subpackage's. Read
   was decided. A constraint refusal is a run-time
   error too, and it is classified with GORM's own `gorm.ErrDuplicatedKey` and
   `gorm.ErrForeignKeyViolated`, attached beside the driver's error rather than
-  in its place.
+  in its place. A lock wait the engine gave up on is classified the same way
+  with `ErrBusy`, a run-time class this package defines because GORM has none
+  for it, kept out of the startup table; an engine reports it through the
+  optional `Spec.Busy`, and an error whose context ended carries the context's
+  error, not `ErrBusy`.
 - **`Migrate` accepts only an instance this module's own `New` built.** A host
   may supply an instance for the module, and neither `Prepare` nor `New` then
   runs; the plugins and the encryption serializer are installed in `New`, so a

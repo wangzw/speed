@@ -54,7 +54,7 @@ func TestAppliedMigrationsReturnsEveryRecordOrderedByModuleAndFile(t *testing.T)
 	alpha.Requires = []core.Requirement{{Token: (*probeCapability)(nil)}}
 
 	before := time.Now().UTC()
-	if err := applyMigrations(t.Context(), settledRegistry(t, alpha, zeta), handle, SQLite, nil); err != nil {
+	if err := applyMigrations(t.Context(), settledRegistry(t, alpha, zeta), handle, SQLite, nil, discardingLogger()); err != nil {
 		t.Fatalf("applying the fixture migrations: %v", err)
 	}
 	after := time.Now().UTC()
@@ -93,7 +93,7 @@ func TestAppliedMigrationsConvertsAppliedAtToUTC(t *testing.T) {
 	reg := settledRegistry(t, declaring("catalog", migrationSet(SQLite, map[string]string{
 		"0001_create_widgets.sql": createWidgets,
 	})))
-	if err := applyMigrations(t.Context(), reg, handle, SQLite, nil); err != nil {
+	if err := applyMigrations(t.Context(), reg, handle, SQLite, nil, discardingLogger()); err != nil {
 		t.Fatalf("applying the fixture migration: %v", err)
 	}
 	offset := time.FixedZone("UTC+2", 2*60*60)
@@ -147,7 +147,7 @@ func TestAppliedMigrationsReadsThroughAReadOnlyConnection(t *testing.T) {
 	reg := settledRegistry(t, declaring("catalog", migrationSet(SQLite, map[string]string{
 		"0001_create_widgets.sql": createWidgets,
 	})))
-	if err := applyMigrations(t.Context(), reg, writer, SQLite, nil); err != nil {
+	if err := applyMigrations(t.Context(), reg, writer, SQLite, nil, discardingLogger()); err != nil {
 		t.Fatalf("applying the fixture migration: %v", err)
 	}
 	if err := Close(writer); err != nil {
@@ -171,7 +171,7 @@ func TestAppliedMigrationsWorksOnDeliveredOpenedAndHostBuiltHandles(t *testing.T
 	reg := settledRegistry(t, declaring("catalog", migrationSet(SQLite, map[string]string{
 		"0001_create_widgets.sql": createWidgets,
 	})))
-	if err := applyMigrations(t.Context(), reg, product.DB(), SQLite, nil); err != nil {
+	if err := applyMigrations(t.Context(), reg, product.DB(), SQLite, nil, discardingLogger()); err != nil {
 		t.Fatalf("applying the fixture migration: %v", err)
 	}
 	opened, err := product.Open(t.Context(), path)

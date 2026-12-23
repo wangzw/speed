@@ -112,7 +112,7 @@ func TestMigrationExecutionAndRecordShareOneTransaction(t *testing.T) {
 			"0001_create_widgets.sql": createWidgets,
 		})))
 
-		err := applyMigrations(t.Context(), reg, handle, dialect, nil)
+		err := applyMigrations(t.Context(), reg, handle, dialect, nil, discardingLogger())
 		if !errors.Is(err, ErrMigrationFailed) {
 			t.Fatalf("applying a migration whose record cannot be written reported %v, want %v",
 				err, ErrMigrationFailed)
@@ -135,7 +135,7 @@ func TestSecondRunAppliesNothing(t *testing.T) {
 			"0001_create_widgets.sql": createWidgets,
 		})))
 
-		if err := applyMigrations(t.Context(), reg, handle, dialect, nil); err != nil {
+		if err := applyMigrations(t.Context(), reg, handle, dialect, nil, discardingLogger()); err != nil {
 			t.Fatalf("first run: %v", err)
 		}
 		first := recordedMigrations(t, handle)
@@ -143,7 +143,7 @@ func TestSecondRunAppliesNothing(t *testing.T) {
 			t.Fatalf("the first run recorded %v, want one migration", first)
 		}
 
-		if err := applyMigrations(t.Context(), reg, handle, dialect, nil); err != nil {
+		if err := applyMigrations(t.Context(), reg, handle, dialect, nil, discardingLogger()); err != nil {
 			t.Fatalf("second run: %v, want the already-applied migration to be skipped", err)
 		}
 		if second := recordedMigrations(t, handle); len(second) != len(first) {
@@ -278,7 +278,7 @@ func TestADeclarationLevelModuleKeepsItsPluginOutOfTheRun(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("settling the sets: %v", err)
 		}
-		if err := applyMigrations(t.Context(), reg, handle, dialect, nil); err != nil {
+		if err := applyMigrations(t.Context(), reg, handle, dialect, nil, discardingLogger()); err != nil {
 			t.Fatalf("applying migrations: %v", err)
 		}
 		if !hasTable(t, handle, "outsider_rows") {
@@ -336,7 +336,7 @@ func TestOnlyCurrentDialectSubdirectoryIsRead(t *testing.T) {
 		}
 
 		reg := settledRegistry(t, declaring("catalog", Migrations{FS: tree}))
-		if err := applyMigrations(t.Context(), reg, handle, dialect, nil); err != nil {
+		if err := applyMigrations(t.Context(), reg, handle, dialect, nil, discardingLogger()); err != nil {
 			t.Fatalf("applying the %s files of a multi-dialect declaration: %v", dialect, err)
 		}
 		if !hasTable(t, handle, "widgets") {
@@ -353,7 +353,7 @@ func TestMissingDialectSubdirectoryIsZeroMigrations(t *testing.T) {
 			"0001_create_widgets.sql": createWidgets,
 		})))
 
-		if err := applyMigrations(t.Context(), reg, handle, dialect, nil); err != nil {
+		if err := applyMigrations(t.Context(), reg, handle, dialect, nil, discardingLogger()); err != nil {
 			t.Fatalf("a declaration without a %s subdirectory reported %v, want no error", dialect, err)
 		}
 		if hasTable(t, handle, "widgets") {
@@ -382,7 +382,7 @@ func TestUnrelatedEmbedFSIsNotApplied(t *testing.T) {
 			})),
 		)
 
-		if err := applyMigrations(t.Context(), reg, handle, dialect, nil); err != nil {
+		if err := applyMigrations(t.Context(), reg, handle, dialect, nil, discardingLogger()); err != nil {
 			t.Fatalf("applying migrations alongside unrelated embedded assets: %v", err)
 		}
 		if !hasTable(t, handle, "widgets") {
@@ -413,7 +413,7 @@ func TestMigrationFailureNamesModuleAndFile(t *testing.T) {
 			"0007_broken.sql": broken,
 		})))
 
-		err := applyMigrations(t.Context(), reg, handle, dialect, nil)
+		err := applyMigrations(t.Context(), reg, handle, dialect, nil, discardingLogger())
 		if !errors.Is(err, ErrMigrationFailed) {
 			t.Fatalf("a migration that does not parse reported %v, want %v", err, ErrMigrationFailed)
 		}
@@ -448,7 +448,7 @@ func TestRecordTableFailureIsAlsoErrMigrationFailed(t *testing.T) {
 			"0001_create_widgets.sql": createWidgets,
 		})))
 
-		err := applyMigrations(t.Context(), reg, handle, dialect, nil)
+		err := applyMigrations(t.Context(), reg, handle, dialect, nil, discardingLogger())
 		if !errors.Is(err, ErrMigrationFailed) {
 			t.Fatalf("an unreadable record table reported %v, want %v", err, ErrMigrationFailed)
 		}
@@ -478,7 +478,7 @@ func TestModulesMigrateInDependencyOrder(t *testing.T) {
 		alpha.Requires = []core.Requirement{{Token: (*probeCapability)(nil)}}
 
 		reg := settledRegistry(t, alpha, zeta)
-		if err := applyMigrations(t.Context(), reg, handle, dialect, nil); err != nil {
+		if err := applyMigrations(t.Context(), reg, handle, dialect, nil, discardingLogger()); err != nil {
 			t.Fatalf("applying in dependency order: %v — a dependant's migration ran before the "+
 				"module it depends on", err)
 		}
@@ -502,7 +502,7 @@ func TestFileOrderWithinAModuleIsLexical(t *testing.T) {
 			"0001_create_widgets.sql": createWidgets,
 		})))
 
-		if err := applyMigrations(t.Context(), reg, handle, dialect, nil); err != nil {
+		if err := applyMigrations(t.Context(), reg, handle, dialect, nil, discardingLogger()); err != nil {
 			t.Fatalf("applying a module's files in name order: %v", err)
 		}
 		rows := recordedMigrations(t, handle)
@@ -520,7 +520,7 @@ func TestDuplicateFileNameWithinOneModuleIsRejected(t *testing.T) {
 			migrationSet(dialect, map[string]string{"0001_create.sql": `CREATE TABLE gadgets (id INTEGER)`}),
 		))
 
-		err := applyMigrations(t.Context(), reg, handle, dialect, nil)
+		err := applyMigrations(t.Context(), reg, handle, dialect, nil, discardingLogger())
 		if !errors.Is(err, ErrMigrationFailed) {
 			t.Fatalf("two declarations of the same file name reported %v, want %v", err, ErrMigrationFailed)
 		}
@@ -547,7 +547,7 @@ func TestDirectoryInsideADialectDirectoryIsRejected(t *testing.T) {
 			"archive/0002_create_gadgets.sql": `CREATE TABLE gadgets (id INTEGER)`,
 		})))
 
-		err := applyMigrations(t.Context(), reg, handle, dialect, nil)
+		err := applyMigrations(t.Context(), reg, handle, dialect, nil, discardingLogger())
 		if !errors.Is(err, ErrMigrationFailed) {
 			t.Fatalf("a directory among the migration files reported %v, want %v", err, ErrMigrationFailed)
 		}
@@ -566,7 +566,7 @@ func TestAFileThatIsNotSQLIsRejected(t *testing.T) {
 			"NOTES.txt":               "this directory holds the widget migrations",
 		})))
 
-		err := applyMigrations(t.Context(), reg, handle, dialect, nil)
+		err := applyMigrations(t.Context(), reg, handle, dialect, nil, discardingLogger())
 		if !errors.Is(err, ErrMigrationFailed) {
 			t.Fatalf("an entry that is not a migration reported %v, want %v", err, ErrMigrationFailed)
 		}
@@ -655,7 +655,7 @@ func TestTheMutexSpansTheWholeRun(t *testing.T) {
 			"0002_fill_widgets.sql":   `INSERT INTO widgets (id) VALUES (1)`,
 		})))
 
-		if err := applyMigrations(t.Context(), reg, handle, dialect, lock); err != nil {
+		if err := applyMigrations(t.Context(), reg, handle, dialect, lock, discardingLogger()); err != nil {
 			t.Fatalf("applying under a mutex: %v", err)
 		}
 		if lock.acquires != 1 || lock.releases != 1 {
@@ -681,7 +681,7 @@ func TestTheMutexIsReleasedAfterAFailedMigration(t *testing.T) {
 			"0001_broken.sql": `THIS IS NOT SQL IN ANY DIALECT`,
 		})))
 
-		err := applyMigrations(t.Context(), reg, handle, dialect, lock)
+		err := applyMigrations(t.Context(), reg, handle, dialect, lock, discardingLogger())
 		if !errors.Is(err, ErrMigrationFailed) {
 			t.Fatalf("a failing migration under a mutex reported %v, want %v", err, ErrMigrationFailed)
 		}
@@ -700,7 +700,7 @@ func TestReleaseFailureIsReported(t *testing.T) {
 			"0001_create_widgets.sql": createWidgets,
 		})))
 
-		err := applyMigrations(t.Context(), reg, handle, dialect, lock)
+		err := applyMigrations(t.Context(), reg, handle, dialect, lock, discardingLogger())
 		if !errors.Is(err, ErrMigrationFailed) {
 			t.Fatalf("a mutex that would not be released reported %v, want %v", err, ErrMigrationFailed)
 		}
@@ -721,7 +721,7 @@ func TestLockTimeoutKeepsItsOwnSentinel(t *testing.T) {
 			"0001_create_widgets.sql": createWidgets,
 		})))
 
-		err := applyMigrations(t.Context(), reg, handle, dialect, lock)
+		err := applyMigrations(t.Context(), reg, handle, dialect, lock, discardingLogger())
 		if !errors.Is(err, ErrMigrationLockTimeout) {
 			t.Fatalf("a mutex that timed out reported %v, want %v", err, ErrMigrationLockTimeout)
 		}
@@ -746,7 +746,7 @@ func TestFailingToTakeTheMutexIsErrMigrationFailed(t *testing.T) {
 			"0001_create_widgets.sql": createWidgets,
 		})))
 
-		err := applyMigrations(t.Context(), reg, handle, dialect, lock)
+		err := applyMigrations(t.Context(), reg, handle, dialect, lock, discardingLogger())
 		if !errors.Is(err, ErrMigrationFailed) {
 			t.Fatalf("a mutex that could not be taken reported %v, want %v", err, ErrMigrationFailed)
 		}
@@ -774,7 +774,7 @@ func driveSpec(t *testing.T, handle *gorm.DB, dialect Dialect, included []string
 	reg.Register(core.Module{
 		Name: "db.fixture",
 		Migrate: func(ctx context.Context, reg *core.Registry, _ any) error {
-			return applyMigrations(ctx, reg, handle, dialect, nil)
+			return applyMigrations(ctx, reg, handle, dialect, nil, discardingLogger())
 		},
 	})
 	served := make(chan struct{})
@@ -848,7 +848,7 @@ func TestEveryStatementInAMigrationFileIsExecuted(t *testing.T) {
 			"0001_create_widgets.sql": createWidgetsAndIndex,
 		})))
 
-		if err := applyMigrations(t.Context(), reg, handle, dialect, nil); err != nil {
+		if err := applyMigrations(t.Context(), reg, handle, dialect, nil, discardingLogger()); err != nil {
 			t.Fatalf("applying a migration of two statements: %v", err)
 		}
 		if !hasTable(t, handle, "widgets") {
@@ -890,7 +890,7 @@ func TestReleaseFailureSaysTheMigrationsWereApplied(t *testing.T) {
 			"0001_create_widgets.sql": createWidgets,
 		})))
 
-		err := applyMigrations(t.Context(), reg, handle, dialect, lock)
+		err := applyMigrations(t.Context(), reg, handle, dialect, lock, discardingLogger())
 		if !errors.Is(err, ErrMigrationFailed) {
 			t.Fatalf("a mutex that would not be released reported %v, want %v", err, ErrMigrationFailed)
 		}
@@ -918,7 +918,7 @@ func TestReleaseFailureAfterAFailedRunDoesNotClaimSuccess(t *testing.T) {
 			"0001_broken.sql": `THIS IS NOT SQL IN ANY DIALECT`,
 		})))
 
-		err := applyMigrations(t.Context(), reg, handle, dialect, lock)
+		err := applyMigrations(t.Context(), reg, handle, dialect, lock, discardingLogger())
 		if !errors.Is(err, ErrMigrationFailed) {
 			t.Fatalf("a failed run whose mutex would not be released reported %v, want %v",
 				err, ErrMigrationFailed)
@@ -954,7 +954,7 @@ func TestAPoolOfOneConnectionCarriesTheWholeRun(t *testing.T) {
 			"0002_fill_widgets.sql":   `INSERT INTO widgets (id) VALUES (1)`,
 		})))
 
-		if err := applyMigrations(ctx, reg, handle, dialect, lock); err != nil {
+		if err := applyMigrations(ctx, reg, handle, dialect, lock, discardingLogger()); err != nil {
 			t.Fatalf("a run on a pool of one connection reported %v: the mutex and the migrations have "+
 				"to share the one connection the pool allows", err)
 		}
@@ -999,7 +999,7 @@ func TestTheWholeRunStaysOnOnePhysicalConnection(t *testing.T) {
 			"0001_create_widgets.sql": createWidgets,
 		})))
 
-		if err := applyMigrations(t.Context(), reg, handle, dialect, lock); err != nil {
+		if err := applyMigrations(t.Context(), reg, handle, dialect, lock, discardingLogger()); err != nil {
 			t.Fatalf("applying under the mutex: %v", err)
 		}
 		if lock.schemaAtRelease != pinnedSchema {
