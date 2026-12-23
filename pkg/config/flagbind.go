@@ -97,40 +97,57 @@ func (l *loader) ClassifyParseError(err error, collected []string) error {
 	}
 	var badValue *pflag.InvalidValueError
 	if errors.As(err, &badValue) {
-		if item := l.m.byFlag[badValue.GetFlag().Name]; item != nil && item.item.Sensitive {
-			return fmt.Errorf("%w: the command line gives --%s a value it does not take, for %q. "+
-				"The value is not repeated here, since the item is sensitive",
-				ErrTypeMismatch, item.item.FlagName, item.path)
+		ke := &KeyError{
+			Layer: LayerCommandLine,
+			Value: badValue.GetValue(),
+			Err:   fmt.Errorf("%w: %w", ErrTypeMismatch, err),
 		}
-		return fmt.Errorf("%w: %w", ErrTypeMismatch, err)
+		if item := l.m.byFlag[badValue.GetFlag().Name]; item != nil {
+			ke.Path = item.path
+			ke.Expected = typeName(item.typ)
+			ke.Redacted = item.item.Sensitive
+			if item.item.Sensitive {
+				ke.Value = ""
+				ke.Err = fmt.Errorf("%w: the command line gives --%s a value it does not take, for %q. "+
+					"The value is not repeated here, since the item is sensitive",
+					ErrTypeMismatch, item.item.FlagName, item.path)
+			}
+		}
+		return ke
 	}
 	return err
 }
 
 func (l *loader) unknownFlagError(unknown *pflag.NotExistError, collected []string) error {
 	written, item := l.writtenAs(unknown)
-	if item == nil {
-		return fmt.Errorf("%w: the command line gives %s, which no input item declares. An item "+
+	ke := &KeyError{Layer: LayerCommandLine}
+	if item != nil {
+		ke.Path = item.path
+		ke.Redacted = item.item.Sensitive
+	}
+	switch {
+	case item == nil:
+		ke.Err = fmt.Errorf("%w: the command line gives %s, which no input item declares. An item "+
 			"reaches the command line only by naming itself with FlagName, and a long name is "+
 			"never derived from a path", ErrUnknownKey, written)
-	}
-	if !item.origins.has(OriginFlag) {
-		return fmt.Errorf("%w: the command line gives %s, which module %q declares as the name "+
+	case !item.origins.has(OriginFlag):
+		ke.Err = fmt.Errorf("%w: the command line gives %s, which module %q declares as the name "+
 			"of %q but does not accept from the command line: it reads %s. Add OriginFlag to "+
 			"the item, or drop FlagName",
 			ErrUnknownKey, written, item.module, item.path, originNames(item.origins))
-	}
-	if slices.Contains(collected, item.module) {
-		return fmt.Errorf("%w: the command line gives %s, which module %q declares for %q, and "+
+	case slices.Contains(collected, item.module):
+		ke.Err = fmt.Errorf("%w: the command line gives %s, which module %q declares for %q, and "+
 			"this command takes that module in for its declarations alone, so nothing here "+
 			"reads it. Add WithFlags to that inclusion to accept the argument, or take the "+
 			"module in at run level if this command is meant to run it",
 			ErrUnknownKey, written, item.module, item.path)
+	default:
+		ke.Err = fmt.Errorf("%w: the command line gives %s, which module %q declares for %q, and this "+
+			"command does not take that module in. Give it on a command that includes the module, "+
+			"or add the module to this command's Include",
+			ErrUnknownKey, written, item.module, item.path)
 	}
-	return fmt.Errorf("%w: the command line gives %s, which module %q declares for %q, and this "+
-		"command does not take that module in. Give it on a command that includes the module, "+
-		"or add the module to this command's Include",
-		ErrUnknownKey, written, item.module, item.path)
+	return ke
 }
 
 func (l *loader) writtenAs(unknown *pflag.NotExistError) (string, *manifestItem) {

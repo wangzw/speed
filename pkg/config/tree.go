@@ -78,8 +78,11 @@ func (p *plan) withholdLocatorFromClientOnlyGroups() {
 		_ = node.cmd.Flags().MarkHidden(locatorFlag)
 		node.cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 			if cmd.Flags().Changed(locatorFlag) {
-				return fmt.Errorf("%w: %s has no argument --%s. Neither it nor any command under it "+
-					"loads configuration", ErrUnknownKey, path, locatorFlag)
+				return &KeyError{
+					Layer: LayerCommandLine,
+					Err: fmt.Errorf("%w: %s has no argument --%s. Neither it nor any command under it "+
+						"loads configuration", ErrUnknownKey, path, locatorFlag),
+				}
 			}
 			return cmd.Help()
 		}

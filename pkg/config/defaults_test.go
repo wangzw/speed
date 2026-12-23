@@ -561,4 +561,146 @@ func TestMalformedDefaultsDocumentStopsTheStartup(t *testing.T) {
 	if !strings.Contains(err.Error(), defaultsDocument) {
 		t.Fatalf("the rejection reads %q, which does not name the defaults document", err)
 	}
+	var ke *KeyError
+	if errors.As(err, &ke) {
+		t.Fatalf("an unparsable defaults document carried %+v, want no *KeyError", ke)
+	}
+}
+
+// TestDefaultsDocumentKeyFailuresCarryKeyError checks that each failure the
+// host defaults document validator reports is a *KeyError carrying the path,
+// the default layer and the spellings of a path given twice.
+func TestDefaultsDocumentKeyFailuresCarryKeyError(t *testing.T) {
+	cases := []struct {
+		name     string
+		load     func(*testing.T) (*loader, error)
+		sentinel error
+		wantPath string
+		spelled  [][]string
+		redacted bool
+	}{
+		{
+			name: "a key no module declares",
+			load: func(t *testing.T) (*loader, error) {
+				return loadDefaults(t, yamlParser(map[string]any{
+					"cache": map[string]any{"unknown-setting": "x"},
+				}), nil, withDefaults("yaml", "ignored"))
+			},
+			sentinel: ErrUnknownKey,
+			wantPath: "cache.unknown-setting",
+		},
+		{
+			name: "a key the item does not accept from the primary source",
+			load: func(t *testing.T) (*loader, error) {
+				return loadDefaults(t, yamlParser(map[string]any{
+					"cache": map[string]any{"addr": "defaults:1"},
+				}), map[string]Item{
+					"addr": {Origins: OriginFlag, FlagName: "cache-addr"},
+				}, withDefaults("yaml", "ignored"))
+			},
+			sentinel: ErrUnknownKey,
+			wantPath: "cache.addr",
+		},
+		{
+			name: "a sensitive key the item does not accept from the primary source",
+			load: func(t *testing.T) (*loader, error) {
+				return loadDefaults(t, yamlParser(map[string]any{
+					"cache": map[string]any{"addr": "defaults:1"},
+				}), map[string]Item{
+					"addr": {
+						Origins: OriginFlag, FlagName: "cache-addr",
+						Sensitive: true, Description: "the cache address",
+					},
+				}, withDefaults("yaml", "ignored"))
+			},
+			sentinel: ErrUnknownKey,
+			wantPath: "cache.addr",
+			redacted: true,
+		},
+		{
+			name: "a value where a section of input items belongs",
+			load: func(t *testing.T) (*loader, error) {
+				return loadDefaults(t, yamlParser(map[string]any{
+					"cache": "just a string",
+				}), nil, withDefaults("yaml", "ignored"))
+			},
+			sentinel: ErrUnknownKey,
+			wantPath: "cache",
+		},
+		{
+			name: "a value where a module declares a section",
+			load: func(t *testing.T) (*loader, error) {
+				reg := core.New()
+				reg.Register(identifying("host", HostIdentity{Prefix: "MYAPP"}))
+				reg.Register(providing("format.yaml", yamlParser(map[string]any{
+					"cache": map[string]any{"sub": "just a string"},
+				})))
+				reg.Register(declaring("cache", Schema{Namespace: "cache.sub"}))
+				reg.Register(withDefaults("yaml", "ignored"))
+				return newLoader(reg, io.Discard)
+			},
+			sentinel: ErrUnknownKey,
+			wantPath: "cache.sub",
+		},
+		{
+			name: "a path given twice",
+			load: func(t *testing.T) (*loader, error) {
+				return loadDefaults(t, yamlParser(map[string]any{
+					"cache":      map[string]any{"addr": "nested:1"},
+					"cache.addr": "flat:1",
+				}), nil, withDefaults("yaml", "ignored"))
+			},
+			sentinel: ErrMalformedConfig,
+			wantPath: "cache.addr",
+			spelled:  [][]string{{"cache", "addr"}, {"cache.addr"}},
+		},
+		{
+			name: "a sensitive path given twice",
+			load: func(t *testing.T) (*loader, error) {
+				return loadDefaults(t, yamlParser(map[string]any{
+					"cache":      map[string]any{"addr": "nested:1"},
+					"cache.addr": "flat:1",
+				}), map[string]Item{
+					"addr": {Sensitive: true, Description: "the cache address"},
+				}, withDefaults("yaml", "ignored"))
+			},
+			sentinel: ErrMalformedConfig,
+			wantPath: "cache.addr",
+			spelled:  [][]string{{"cache", "addr"}, {"cache.addr"}},
+			redacted: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := tc.load(t)
+			if !errors.Is(err, tc.sentinel) {
+				t.Fatalf("the failure %v (%T) does not match %v", err, err, tc.sentinel)
+			}
+			var ke *KeyError
+			if !errors.As(err, &ke) {
+				t.Fatalf("the failure %v (%T) is not a *KeyError", err, err)
+			}
+			if ke.Path != tc.wantPath {
+				t.Errorf("KeyError.Path = %q, want %q", ke.Path, tc.wantPath)
+			}
+			if ke.Layer != LayerDefault {
+				t.Errorf("KeyError.Layer = %v, want LayerDefault", ke.Layer)
+			}
+			if ke.Expected != "" {
+				t.Errorf("KeyError.Expected = %q, want empty", ke.Expected)
+			}
+			if ke.Value != "" {
+				t.Errorf("KeyError.Value = %q, want empty", ke.Value)
+			}
+			if ke.Redacted != tc.redacted {
+				t.Errorf("KeyError.Redacted = %v, want %v", ke.Redacted, tc.redacted)
+			}
+			if !reflect.DeepEqual(ke.Spelled, tc.spelled) {
+				t.Errorf("KeyError.Spelled = %v, want %v", ke.Spelled, tc.spelled)
+			}
+			if ke.Err == nil || ke.Error() != ke.Err.Error() {
+				t.Errorf("KeyError text %q is not its Err's", ke.Error())
+			}
+		})
+	}
 }

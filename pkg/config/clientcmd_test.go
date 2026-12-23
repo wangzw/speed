@@ -3,10 +3,14 @@ package config
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/spf13/pflag"
 
 	"github.com/vislake/speed/pkg/core"
 )
@@ -1057,6 +1061,322 @@ func TestAClientCommandReportsAnEnvironmentValueThatDoesNotConvert(t *testing.T)
 	err := executesWithoutPanicking(t, a)
 	if !errors.Is(err, ErrTypeMismatch) {
 		t.Fatalf("an environment value that does not convert returned %v, want ErrTypeMismatch", err)
+	}
+}
+
+func executeClientFailure(t *testing.T, env map[string]string, args []string, nested bool, spec ClientSpec, target any) (bool, error) {
+	t.Helper()
+	reg := treeRegistry(t, &treeRun{}, nil)
+	for name, value := range env {
+		t.Setenv(name, value)
+	}
+	a, _, _ := treeApp(reg, args...)
+	ran := false
+	action := func(_ context.Context, in Invocation) error {
+		ran = true
+		if target == nil {
+			return nil
+		}
+		return in.Decode(target)
+	}
+	if nested {
+		a.Root().Sub("task").Sub("submit").Client(spec, action)
+	} else {
+		a.Root().Client(spec, action)
+	}
+	return ran, executesWithoutPanicking(t, a)
+}
+
+func requireClientKeyError(t *testing.T, err error, want KeyError) *KeyError {
+	t.Helper()
+	var ke *KeyError
+	if !errors.As(err, &ke) {
+		t.Fatalf("the error %v is not a *KeyError", err)
+	}
+	if ke.Path != want.Path || ke.Layer != want.Layer || ke.Expected != want.Expected ||
+		ke.Value != want.Value || ke.Redacted != want.Redacted || ke.Spelled != nil {
+		t.Fatalf("KeyError = %+v, want Path=%q Layer=%d Expected=%q Value=%q Redacted=%v Spelled=nil",
+			*ke, want.Path, want.Layer, want.Expected, want.Value, want.Redacted)
+	}
+	if ke.Error() != err.Error() {
+		t.Fatalf("KeyError.Error() = %q, want the returned text %q", ke.Error(), err.Error())
+	}
+	if ke.Err == nil {
+		t.Fatal("KeyError.Err is nil")
+	}
+	return ke
+}
+
+func boolFlagSpec(params *struct{ Flag bool }, sensitive bool) ClientSpec {
+	item := Item{Origins: OriginFlag, FlagName: "flag"}
+	if sensitive {
+		item.Sensitive = true
+		item.Description = "a secret flag"
+	}
+	return ClientSpec{Params: params, Items: map[string]Item{"flag": item}}
+}
+
+// TestClientCommandSensitiveFlagDoesNotRepeatTheValue checks that a refused value of a sensitive client flag stays out of the error and its KeyError.
+func TestClientCommandSensitiveFlagDoesNotRepeatTheValue(t *testing.T) {
+	const secret = "maybe-secret"
+	for _, c := range []struct {
+		name        string
+		nested      bool
+		args        []string
+		commandPath string
+	}{
+		{name: "nested under a group", nested: true, args: []string{"task", "submit", "--flag=" + secret}, commandPath: "app task submit"},
+		{name: "client command root", args: []string{"--flag=" + secret}, commandPath: "app"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			params := struct{ Flag bool }{}
+			ran, err := executeClientFailure(t, nil, c.args, c.nested, boolFlagSpec(&params, true), nil)
+			if ran {
+				t.Error("the action ran although the flag value was refused")
+			}
+			if err == nil {
+				t.Fatal("Execute returned nil")
+			}
+			if strings.Contains(err.Error(), secret) {
+				t.Fatalf("the error repeats the sensitive value: %v", err)
+			}
+			if !errors.Is(err, ErrTypeMismatch) {
+				t.Fatalf("the error %v is not ErrTypeMismatch", err)
+			}
+			requireClientKeyError(t, err, KeyError{Path: "flag", Layer: LayerCommandLine, Expected: "bool", Redacted: true})
+			for _, want := range []string{c.commandPath, "--flag", `"flag"`, "not repeated here, since the item is sensitive"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("the error %q does not mention %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+// TestClientCommandLineFailuresCarryKeyError checks the structured fields of an unknown flag and a refused flag value on both client parse paths.
+func TestClientCommandLineFailuresCarryKeyError(t *testing.T) {
+	t.Run("unknown flag", func(t *testing.T) {
+		for _, c := range []struct {
+			name        string
+			nested      bool
+			args        []string
+			commandPath string
+		}{
+			{name: "nested under a group", nested: true, args: []string{"task", "submit", "--nosuch"}, commandPath: "app task submit"},
+			{name: "client command root", args: []string{"--nosuch"}, commandPath: "app"},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				params := struct{ Flag bool }{}
+				ran, err := executeClientFailure(t, nil, c.args, c.nested, boolFlagSpec(&params, false), nil)
+				if ran {
+					t.Error("the action ran although the command line carried an undeclared flag")
+				}
+				if !errors.Is(err, ErrUnknownKey) {
+					t.Fatalf("the error %v is not ErrUnknownKey", err)
+				}
+				requireClientKeyError(t, err, KeyError{Layer: LayerCommandLine})
+				want := fmt.Sprintf("config: source gave a key it does not accept: client command %q has no argument --nosuch. "+
+					"It runs no module and loads no configuration, so it accepts only the arguments it declares, and none from a command above it", c.commandPath)
+				if err.Error() != want {
+					t.Fatalf("the error reads %q, want %q", err, want)
+				}
+			})
+		}
+	})
+
+	t.Run("invalid value", func(t *testing.T) {
+		const wantText = `config: value does not convert to the type of the field: invalid argument "maybe" for "--flag" flag: "maybe" is not a boolean: write true or false`
+		for _, c := range []struct {
+			name   string
+			nested bool
+			args   []string
+		}{
+			{name: "nested under a group", nested: true, args: []string{"task", "submit", "--flag=maybe"}},
+			{name: "client command root", args: []string{"--flag=maybe"}},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				params := struct{ Flag bool }{}
+				ran, err := executeClientFailure(t, nil, c.args, c.nested, boolFlagSpec(&params, false), nil)
+				if ran {
+					t.Error("the action ran although the flag value was refused")
+				}
+				if !errors.Is(err, ErrTypeMismatch) {
+					t.Fatalf("the error %v is not ErrTypeMismatch", err)
+				}
+				requireClientKeyError(t, err, KeyError{Path: "flag", Layer: LayerCommandLine, Expected: "bool", Value: "maybe"})
+				if err.Error() != wantText {
+					t.Fatalf("the error reads %q, want %q", err, wantText)
+				}
+				var bad *pflag.InvalidValueError
+				if !errors.As(err, &bad) {
+					t.Errorf("the error %v no longer reaches the pflag value error", err)
+				}
+			})
+		}
+	})
+}
+
+// TestInvocationDecodeFailuresCarryKeyError checks the structured fields of client Decode failures from each source and both parse paths.
+func TestInvocationDecodeFailuresCarryKeyError(t *testing.T) {
+	const missingRequiredText = `config: required input item has no value: %q is required and the command line, the positional arguments and the environment gave it no value. The field value in the carrier struct does not count`
+	const conversionText = `config: value does not convert to the type of the field: "count" takes int, and "many" is not a whole number`
+	check := func(t *testing.T, env map[string]string, args []string, nested bool, spec ClientSpec, target any, class error, want KeyError, wantText string) error {
+		t.Helper()
+		ran, err := executeClientFailure(t, env, args, nested, spec, target)
+		if !ran {
+			t.Fatal("the action did not run, so the failure came before Decode")
+		}
+		if !errors.Is(err, class) {
+			t.Fatalf("Decode returned %v, want %v", err, class)
+		}
+		requireClientKeyError(t, err, want)
+		if err.Error() != wantText {
+			t.Fatalf("Decode returned %q, want %q", err, wantText)
+		}
+		return err
+	}
+
+	t.Run("missing required positional", func(t *testing.T) {
+		textParams := struct{ Text string }{}
+		spec := ClientSpec{Params: &textParams, Args: []Arg{{Path: "text", Name: "TEXT", Required: true}}}
+		for _, c := range []struct {
+			name   string
+			nested bool
+			args   []string
+		}{
+			{name: "nested under a group", nested: true, args: []string{"task", "submit"}},
+			{name: "client command root"},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				check(t, nil, c.args, c.nested, spec, &struct{ Text string }{}, ErrMissingRequired,
+					KeyError{Path: "text", Expected: "string"}, fmt.Sprintf(missingRequiredText, "text"))
+			})
+		}
+	})
+
+	t.Run("missing required flag", func(t *testing.T) {
+		params := struct{ Project string }{}
+		spec := ClientSpec{Params: &params, Items: map[string]Item{"project": {Origins: OriginFlag, FlagName: "project", Required: true}}}
+		check(t, nil, []string{"task", "submit"}, true, spec, &struct{ Project string }{}, ErrMissingRequired,
+			KeyError{Path: "project", Expected: "string"}, fmt.Sprintf(missingRequiredText, "project"))
+	})
+
+	t.Run("sensitive missing required flag", func(t *testing.T) {
+		params := struct{ Token string }{}
+		spec := ClientSpec{Params: &params, Items: map[string]Item{"token": {
+			Origins: OriginFlag, FlagName: "token", Required: true, Sensitive: true, Description: "a secret token",
+		}}}
+		check(t, nil, []string{"task", "submit"}, true, spec, &struct{ Token string }{}, ErrMissingRequired,
+			KeyError{Path: "token", Expected: "string", Redacted: true}, fmt.Sprintf(missingRequiredText, "token"))
+	})
+
+	t.Run("missing required environment", func(t *testing.T) {
+		params := struct{ Server string }{}
+		spec := ClientSpec{Params: &params, Items: map[string]Item{"server": {Origins: OriginEnv, EnvName: "MYAPP_TASK_SERVER", Required: true}}}
+		check(t, nil, []string{"task", "submit"}, true, spec, &struct{ Server string }{}, ErrMissingRequired,
+			KeyError{Path: "server", Expected: "string"}, fmt.Sprintf(missingRequiredText, "server"))
+	})
+
+	t.Run("positional conversion", func(t *testing.T) {
+		params := struct{ Count int }{}
+		spec := ClientSpec{Params: &params, Args: []Arg{{Path: "count", Name: "COUNT"}}}
+		for _, c := range []struct {
+			name   string
+			nested bool
+			args   []string
+		}{
+			{name: "nested under a group", nested: true, args: []string{"task", "submit", "many"}},
+			{name: "client command root", args: []string{"many"}},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				check(t, nil, c.args, c.nested, spec, &struct{ Count int }{}, ErrTypeMismatch,
+					KeyError{Path: "count", Layer: LayerCommandLine, Expected: "int", Value: "many"}, conversionText)
+			})
+		}
+	})
+
+	t.Run("flag conversion", func(t *testing.T) {
+		params := struct{ Count int }{}
+		spec := ClientSpec{Params: &params, Items: map[string]Item{"count": {Origins: OriginFlag, FlagName: "count"}}}
+		for _, c := range []struct {
+			name   string
+			nested bool
+			args   []string
+		}{
+			{name: "nested under a group", nested: true, args: []string{"task", "submit", "--count=many"}},
+			{name: "client command root", args: []string{"--count=many"}},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				check(t, nil, c.args, c.nested, spec, &struct{ Count int }{}, ErrTypeMismatch,
+					KeyError{Path: "count", Layer: LayerCommandLine, Expected: "int", Value: "many"}, conversionText)
+			})
+		}
+	})
+
+	t.Run("environment conversion", func(t *testing.T) {
+		params := struct{ Count int }{}
+		spec := ClientSpec{Params: &params, Items: map[string]Item{"count": {Origins: OriginEnv, EnvName: "MYAPP_TASK_COUNT"}}}
+		check(t, map[string]string{"MYAPP_TASK_COUNT": "many"}, []string{"task", "submit"}, true,
+			spec, &struct{ Count int }{}, ErrTypeMismatch,
+			KeyError{Path: "count", Layer: LayerEnvironment, Expected: "int", Value: "many"}, conversionText)
+	})
+
+	t.Run("sensitive environment conversion", func(t *testing.T) {
+		params := struct{ Count int }{}
+		spec := ClientSpec{Params: &params, Items: map[string]Item{"count": {
+			Origins: OriginEnv, EnvName: "MYAPP_TASK_COUNT", Sensitive: true, Description: "a secret count",
+		}}}
+		err := check(t, map[string]string{"MYAPP_TASK_COUNT": "maybe-secret"}, []string{"task", "submit"}, true,
+			spec, &struct{ Count int }{}, ErrTypeMismatch,
+			KeyError{Path: "count", Layer: LayerEnvironment, Expected: "int", Redacted: true},
+			`config: value does not convert to the type of the field: "count" takes int, and the value given does not convert to it. The value is not repeated here, since the item is sensitive`)
+		if strings.Contains(err.Error(), "maybe-secret") {
+			t.Errorf("the error repeats the sensitive value: %v", err)
+		}
+	})
+
+	t.Run("environment container", func(t *testing.T) {
+		params := struct{ Labels map[string]string }{}
+		spec := ClientSpec{Params: &params, Items: map[string]Item{"labels": {Origins: OriginEnv, EnvName: "MYAPP_TASK_LABELS"}}}
+		check(t, map[string]string{"MYAPP_TASK_LABELS": "{oops"}, []string{"task", "submit"}, true,
+			spec, &struct{ Labels map[string]string }{}, ErrTypeMismatch,
+			KeyError{Path: "labels", Layer: LayerEnvironment, Expected: "map[string]string", Value: "{oops"},
+			`environment variable MYAPP_TASK_LABELS gives the value of "labels": config: value does not convert to the type of the field: the value is not a JSON container: invalid character 'o' looking for beginning of value`)
+	})
+
+	t.Run("sensitive environment container", func(t *testing.T) {
+		params := struct{ Labels map[string]string }{}
+		spec := ClientSpec{Params: &params, Items: map[string]Item{"labels": {
+			Origins: OriginEnv, EnvName: "MYAPP_TASK_LABELS", Sensitive: true, Description: "secret labels",
+		}}}
+		err := check(t, map[string]string{"MYAPP_TASK_LABELS": "{maybe-secret"}, []string{"task", "submit"}, true,
+			spec, &struct{ Labels map[string]string }{}, ErrTypeMismatch,
+			KeyError{Path: "labels", Layer: LayerEnvironment, Expected: "map[string]string", Redacted: true},
+			`config: value does not convert to the type of the field: environment variable MYAPP_TASK_LABELS gives the value of "labels", and it does not decode to map[string]string. The value is not repeated here, since the item is sensitive`)
+		if strings.Contains(err.Error(), "maybe-secret") {
+			t.Errorf("the error repeats the sensitive value: %v", err)
+		}
+	})
+}
+
+// TestClientInvocationDecodeContainerGivenNonTextCarriesKeyError checks the leaf's container-not-text failure.
+func TestClientInvocationDecodeContainerGivenNonTextCarriesKeyError(t *testing.T) {
+	plan := &clientPlan{
+		byPath: map[string]*manifestItem{
+			"labels": {path: "labels", kind: kindContainer, typ: reflect.TypeOf(map[string]string{})},
+		},
+		argAt: map[string]int{"labels": 0},
+		spec:  ClientSpec{Args: []Arg{{Path: "labels", Name: "LABELS", Variadic: true}}},
+	}
+	in := &invocation{plan: plan, args: []string{"a", "b"}}
+	err := in.Decode(&struct{ Labels map[string]string }{})
+	if !errors.Is(err, ErrTypeMismatch) {
+		t.Fatalf("Decode returned %v, want ErrTypeMismatch", err)
+	}
+	requireClientKeyError(t, err, KeyError{Path: "labels", Layer: LayerCommandLine, Expected: "map[string]string"})
+	const want = `config: value does not convert to the type of the field: "labels" takes a container, and only an environment variable can give it a value`
+	if err.Error() != want {
+		t.Fatalf("Decode returned %q, want %q", err, want)
 	}
 }
 

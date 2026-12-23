@@ -401,6 +401,7 @@ func TestTheConfigArgumentStaysOffATreeOfClientCommands(t *testing.T) {
 				t.Fatalf("giving --config returned %v (action ran: %v), want ErrUnknownKey",
 					err, *ran)
 			}
+			requireCommandLineKeyError(t, err, KeyError{Layer: LayerCommandLine})
 			if *ran {
 				t.Error("the client action ran although the command line carried an argument " +
 					"it does not accept")
@@ -526,6 +527,7 @@ func TestTheConfigArgumentStaysOnLoadingCommandsInAMixedTree(t *testing.T) {
 				t.Fatalf("giving --config returned %v (client action ran: %v), want ErrUnknownKey",
 					err, *tree.clientRan)
 			}
+			requireCommandLineKeyError(t, err, KeyError{Layer: LayerCommandLine})
 			if *tree.clientRan {
 				t.Error("the client action ran although the grouping command does not take --config")
 			}

@@ -61,7 +61,7 @@ func (l *loader) applyDefaults(d Defaults, module string) error {
 	if content == nil {
 		content = map[string]any{}
 	}
-	if err := validateDocument(l.m, content, defaultsDocument); err != nil {
+	if err := validateDocument(l.m, content, defaultsDocument, LayerDefault); err != nil {
 		return err
 	}
 	if cloned, ok := clonedTree(content).(map[string]any); ok {
