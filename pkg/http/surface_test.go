@@ -17,6 +17,7 @@ var exportedSurface = []string{
 	"const ModuleName",
 	"const OrderInnermost",
 	"const OrderOutermost",
+	"const PathRemainderExtensionKey",
 	"const ScopeSystem",
 	"const ScopeTenants",
 	"const StageAuthorize",

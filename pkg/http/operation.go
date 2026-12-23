@@ -4,9 +4,13 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
+
+// PathRemainderExtensionKey is the OpenAPI parameter extension that marks a path parameter whose value may contain `/`.
+const PathRemainderExtensionKey = "x-speed-path-remainder"
 
 // Operations is the resource type a module declares its API operations as.
 type Operations []Declared
@@ -55,7 +59,10 @@ type Operation[In, Out any] struct {
 	ID string
 	// Method is the HTTP method the route answers.
 	Method string
-	// Path is the route's path relative to the API root.
+	// Path is the route's path relative to the API root. The last segment may be a
+	// catch-all written *name; the name is non-empty, made of letters, digits and
+	// underscores and not starting with a digit, and it does not repeat a :name
+	// parameter of the path.
 	Path string
 	// Summary is the one-line summary published for the operation.
 	Summary string
@@ -89,13 +96,15 @@ type RequestBody struct {
 }
 
 // NewOperation builds an operation declaration. Its handler is bound later with Handle;
-// the declaration itself is a static resource the generator reads.
+// the declaration itself is a static resource the generator reads. It panics on a
+// malformed catch-all or a catch-all name that repeats a path parameter's name.
 func NewOperation[In, Out any](
 	id, method, path, summary, description string,
 	request *RequestBody,
 	responses []Response,
 	opts ...OperationOption,
 ) Operation[In, Out] {
+	validateOperationPath(id, path)
 	options := resolveOptions(opts)
 	return Operation[In, Out]{
 		ID:          id,
@@ -126,8 +135,10 @@ func resolveOptions(opts []OperationOption) operationOptions {
 	return options
 }
 
-// Descriptor returns the operation's shape for the generator.
+// Descriptor returns the operation's shape for the generator. It panics on a malformed
+// catch-all or a catch-all name that repeats a path parameter's name.
 func (o Operation[In, Out]) Descriptor() OperationDescriptor {
+	validateOperationPath(o.ID, o.Path)
 	status := successStatus(o.Responses)
 	body := bodyType[Out]()
 	if noBodyStatus(status) && body != nil {
@@ -158,9 +169,12 @@ func (o Operation[In, Out]) Descriptor() OperationDescriptor {
 	}
 }
 
-// Handle binds a handler to the declaration and returns the entry point's handler.
+// Handle binds a handler to the declaration and returns the entry point's handler. It
+// panics on a malformed catch-all or a catch-all name that repeats a path parameter's
+// name.
 func (o Operation[In, Out]) Handle(handle func(context.Context, In) (Out, error)) gin.HandlerFunc {
-	return bind(handle, o.ID, inputType[In](), o.Request, o.Responses)
+	validateOperationPath(o.ID, o.Path)
+	return bind(handle, o.ID, inputType[In](), o.Request, o.Responses, catchAllName(o.Path))
 }
 
 // ReplyOperation is one operation whose handler builds its own answer from the reply
@@ -170,7 +184,10 @@ type ReplyOperation[In any] struct {
 	ID string
 	// Method is the HTTP method the route answers.
 	Method string
-	// Path is the route's path relative to the API root.
+	// Path is the route's path relative to the API root. The last segment may be a
+	// catch-all written *name; the name is non-empty, made of letters, digits and
+	// underscores and not starting with a digit, and it does not repeat a :name
+	// parameter of the path.
 	Path string
 	// Summary is the one-line summary published for the operation.
 	Summary string
@@ -188,13 +205,16 @@ type ReplyOperation[In any] struct {
 }
 
 // NewReplyOperation builds a reply operation declaration. Its handler is bound later
-// with Handle; the declaration itself is a static resource the generator reads.
+// with Handle; the declaration itself is a static resource the generator reads. It
+// panics on a malformed catch-all or a catch-all name that repeats a path parameter's
+// name.
 func NewReplyOperation[In any](
 	id, method, path, summary, description string,
 	request *RequestBody,
 	responses []Response,
 	opts ...OperationOption,
 ) ReplyOperation[In] {
+	validateOperationPath(id, path)
 	options := resolveOptions(opts)
 	return ReplyOperation[In]{
 		ID:          id,
@@ -211,8 +231,10 @@ func NewReplyOperation[In any](
 
 // Descriptor returns the operation's shape for the generator. The success body is nil:
 // a reply operation's body is whatever its handler builds, and each response's own
-// Structure describes it.
+// Structure describes it. It panics on a malformed catch-all or a catch-all name that
+// repeats a path parameter's name.
 func (o ReplyOperation[In]) Descriptor() OperationDescriptor {
+	validateOperationPath(o.ID, o.Path)
 	return OperationDescriptor{
 		ID:            o.ID,
 		Method:        o.Method,
@@ -230,9 +252,63 @@ func (o ReplyOperation[In]) Descriptor() OperationDescriptor {
 	}
 }
 
-// Handle binds a handler to the declaration and returns the entry point's handler.
+// Handle binds a handler to the declaration and returns the entry point's handler. It
+// panics on a malformed catch-all or a catch-all name that repeats a path parameter's
+// name.
 func (o ReplyOperation[In]) Handle(handle func(context.Context, In, *Meta) (Reply, error)) gin.HandlerFunc {
-	return replyBind(handle, o.ID, inputType[In](), o.Request, o.Responses)
+	validateOperationPath(o.ID, o.Path)
+	return replyBind(handle, o.ID, inputType[In](), o.Request, o.Responses, catchAllName(o.Path))
+}
+
+func validateOperationPath(id, path string) {
+	segments := strings.Split(path, "/")
+	for i, segment := range segments {
+		if !strings.HasPrefix(segment, "*") {
+			continue
+		}
+		if i != len(segments)-1 || !validCatchAllName(segment[1:]) {
+			panic(fmt.Sprintf(
+				"http: the operation %q declares the path %q; a catch-all segment may appear only as the last segment of the path and must name it with letters, digits or underscores, not starting with a digit",
+				id, path,
+			))
+		}
+		name := segment[1:]
+		for _, other := range segments {
+			if strings.HasPrefix(other, ":") && other[1:] == name {
+				panic(fmt.Sprintf(
+					"http: the operation %q declares the path %q; the catch-all name %q repeats a path parameter of the path",
+					id, path, name,
+				))
+			}
+		}
+	}
+}
+
+func validCatchAllName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		b := name[i]
+		switch {
+		case b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z', b == '_':
+		case i > 0 && b >= '0' && b <= '9':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func catchAllName(path string) string {
+	segment := path
+	if i := strings.LastIndexByte(path, '/'); i >= 0 {
+		segment = path[i+1:]
+	}
+	if len(segment) > 1 && segment[0] == '*' {
+		return segment[1:]
+	}
+	return ""
 }
 
 func inputType[In any]() reflect.Type {

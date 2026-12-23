@@ -15,6 +15,7 @@ type Tool struct {
     Method           string
     Path             string
     PathParams       []string
+    PathRemainder    string
     Query            []string
     Body             bool
     SuccessMediaType string
@@ -77,7 +78,12 @@ server not listed in `Options.Servers` is reported through
 `Endpoint`, `Method`, `Path`, `PathParams`, `Query` and `Body` carry the replay
 facts; `Path` is `Spec.ResolvePath` of the template, `Method` is upper-case,
 `PathParams` follow template order and `Query` follows fragment declaration
-order. `SuccessMediaType` is `application/json` when at least one 2xx response
+order. `PathRemainder` names the path parameter whose value may hold `/`: the
+one the fragment marks `x-speed-path-remainder: true`, which is the template's
+last segment; it is empty when no parameter is marked. A marker on a parameter
+that is not a path parameter or not the template's last segment, a marker value
+other than `true`, more than one marker, or a marker on the `tenant` parameter
+of a tenant-addressed operation makes the operation unsupported. `SuccessMediaType` is `application/json` when at least one 2xx response
 declares a body, and empty when every 2xx response is bodiless. `Tenanted` is
 true for tenants-scope operations and for endpoints in
 `Options.TenantResolvingEndpoints`. An operation that answers

@@ -7,6 +7,8 @@ import (
 	"mime"
 	"slices"
 	"strings"
+
+	speedhttp "github.com/vislake/speed/pkg/http"
 )
 
 // baseMediaType returns the lower-case base type of a media type, so parameters
@@ -93,6 +95,9 @@ func unsupportedReason(op fragmentOperation, components map[string]json.RawMessa
 	}
 
 	if reason := pathParametersReason(op.Parameters, op.Path); reason != "" {
+		return reason
+	}
+	if reason := pathRemainderReason(op); reason != "" {
 		return reason
 	}
 
@@ -291,6 +296,44 @@ func sameNames(names, want []string) bool {
 		}
 	}
 	return true
+}
+
+// pathRemainderReason checks the x-speed-path-remainder marker: at most one
+// parameter carries it, on a path parameter that is the template's last segment
+// and has the JSON value true.
+func pathRemainderReason(op fragmentOperation) string {
+	var marked []fragmentParameter
+	for _, parameter := range op.Parameters {
+		if len(parameter.PathRemainder) > 0 {
+			marked = append(marked, parameter)
+		}
+	}
+	if len(marked) == 0 {
+		return ""
+	}
+	if len(marked) > 1 {
+		names := make([]string, len(marked))
+		for i, parameter := range marked {
+			names[i] = parameter.Name
+		}
+		return fmt.Sprintf("more than one parameter carries the %s extension: %s",
+			speedhttp.PathRemainderExtensionKey, quotedList(names))
+	}
+	parameter := marked[0]
+	if parameter.In != "path" {
+		return fmt.Sprintf("the parameter %q carries the %s extension, and it is not a path "+
+			"parameter", parameter.Name, speedhttp.PathRemainderExtensionKey)
+	}
+	if strings.TrimSpace(string(parameter.PathRemainder)) != "true" {
+		return fmt.Sprintf("the path parameter %q has the %s extension with a value other than "+
+			"true", parameter.Name, speedhttp.PathRemainderExtensionKey)
+	}
+	if !strings.HasSuffix(op.Path, "/{"+parameter.Name+"}") {
+		return fmt.Sprintf("the path parameter %q carries the %s extension, and it is not the "+
+			"last segment of the path %q", parameter.Name,
+			speedhttp.PathRemainderExtensionKey, op.Path)
+	}
+	return ""
 }
 
 // scalarOrScalarArray reports whether schema is a scalar or an array whose

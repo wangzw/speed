@@ -74,6 +74,7 @@ type Tool struct {
     Method           string
     Path             string
     PathParams       []string
+    PathRemainder    string
     Query            []string
     Body             bool
     SuccessMediaType string
@@ -114,7 +115,7 @@ var (
 )
 ```
 
-`Build` 按片段、路径、方法与服务器列出的次序为每个配置的服务器建工具，返回的服务器按名字升序，每个配置的服务器都有一项（没有工具的也有条目），服务器的工具保持运行期的次序。`Options` 的 `DeclaredEndpoints` 与 `TenantResolvingEndpoints` 分别是已声明的端名与解析租户的端名；`Servers` 是配置里的服务器名集合；`CheckEndpoint` 非空时，`Build` 在构造并校验工具之后调用它判断 `Spec` 的端点，返回非空错误时以既有的外层文本包装，为 nil 时按 `DeclaredEndpoints` 判断端点；`OnUnknownServer` 在每个导出 operation 点名未配置的服务器时被调用，本模块据它写出那行 Info，离线生成器可传 nil。`Build` 不按启用集筛选，调用方只传入要取材的 `Spec` 资源。`Tool.SuccessMediaType` 是成功应答的基媒体类型：任一 2xx 应答声明了应答体时为 `application/json`，全部 2xx 应答都无体时为空串；`Tenanted` 表示租户寻址的工具。
+`Build` 按片段、路径、方法与服务器列出的次序为每个配置的服务器建工具，返回的服务器按名字升序，每个配置的服务器都有一项（没有工具的也有条目），服务器的工具保持运行期的次序。`Options` 的 `DeclaredEndpoints` 与 `TenantResolvingEndpoints` 分别是已声明的端名与解析租户的端名；`Servers` 是配置里的服务器名集合；`CheckEndpoint` 非空时，`Build` 在构造并校验工具之后调用它判断 `Spec` 的端点，返回非空错误时以既有的外层文本包装，为 nil 时按 `DeclaredEndpoints` 判断端点；`OnUnknownServer` 在每个导出 operation 点名未配置的服务器时被调用，本模块据它写出那行 Info，离线生成器可传 nil。`Build` 不按启用集筛选，调用方只传入要取材的 `Spec` 资源。`Tool.SuccessMediaType` 是成功应答的基媒体类型：任一 2xx 应答声明了应答体时为 `application/json`，全部 2xx 应答都无体时为空串；`Tenanted` 表示租户寻址的工具；`PathRemainder` 是取值可以含 `/` 的那个路径参数的名字，即片段里带 `x-speed-path-remainder` 扩展、位于路径模板末段的参数，没有时为空串。
 
 `Build` 对不能成为工具的 operation、两个工具同名与端点检查不通过，仍沿用原错误文本：`ErrUnsupportedOperation` 与 `ErrToolConflict` 由本包声明，`pkg/mcp` 以同一错误值转出，`errors.Is` 在两个包上都成立；本模块把 `Router.Endpoint` 交给 `Options.CheckEndpoint`，宿主自备的 `Router` 因而保留自己的接受范围与拒绝文本，内置 `Router` 的端点错误仍包装 `http.ErrUnknownEndpoint`。
 
@@ -314,7 +315,7 @@ MCP 客户端在 `initialize` 的应答里读到服务器的 `instructions`，�
 | 未发出：分派拒绝，或限定租户的换名、名册读取失败 | `isError` 为真，文本是状态为 503 的 RFC 9457（[REF-rfc9457](../../references.md)）问题文档 |
 | 应答体超过 `max-result-bytes`，成功应答与错误应答相同 | `isError` 为真，文本写明超限与上限 |
 
-参数不成立指：缺必填的路径参数，出现输入模式没有声明的参数，路径参数的取值不是标量或不能充当一个路径段（为空、为 `.` 或 `..`、含 `/`），查询参数的取值不是标量或标量的数组。请求体的校验交给 operation 自己：绑定失败的 400 与 422 照常成为错误结果；参数不成立与其余重放前拒绝返回纯文本错误结果，不合成问题文档。参数核对不按输入模式做完整的 JSON Schema 类型校验，标量按 JSON 字面量写入路径或查询，具体类型由 operation 的 HTTP 绑定校验。JSON-RPC 层面的错误，例如消息不合法、工具名不存在，由 SDK 按协议答出。
+参数不成立指：缺必填的路径参数，出现输入模式没有声明的参数，路径参数的取值不是标量或不能充当一个路径段（为空、为 `.` 或 `..`、含 `/`），末段捕获剩余路径的参数的取值不是标量或不能充当一段或几段路径（为空、含空段、含 `.` 或 `..` 段），查询参数的取值不是标量或标量的数组。请求体的校验交给 operation 自己：绑定失败的 400 与 422 照常成为错误结果；参数不成立与其余重放前拒绝返回纯文本错误结果，不合成问题文档。参数核对不按输入模式做完整的 JSON Schema 类型校验，标量按 JSON 字面量写入路径或查询，具体类型由 operation 的 HTTP 绑定校验。JSON-RPC 层面的错误，例如消息不合法、工具名不存在，由 SDK 按协议答出。
 
 本模块自己写出的结果文本是协议层的英文字面量，不是面向用户的产品文案，不随请求语言本地化。
 
@@ -579,6 +580,7 @@ type target struct {
     method     string
     path       string   // 绝对路径模板，取自 Spec.ResolvePath
     pathParams []string // 路径参数名，按模板里的次序
+    remainder  string   // 末段捕获剩余路径的参数名，没有时为空串
     query      []string // 查询参数名
     body       bool     // 取 "body" 属性作 JSON 请求体
 }
@@ -640,6 +642,7 @@ type call struct {
 - 路径项自带 `parameters`，或者一个参数、请求体、应答写成 `$ref`；
 - 模式的 `$ref` 指向 `#/components/schemas/` 之外，或者模式自带 `$defs`；
 - 路径参数与模板里的名字不一致或重名，或者参数的 `in` 不是路径、查询、请求头、cookie；
+- 有参数带 `x-speed-path-remainder` 扩展，而它不是路径参数、不在路径模板的末段或取值不是 `true`，或者不止一个参数带它，或者它是租户寻址的工具的 `tenant` 参数；
 - 租户寻址的工具所对应的 operation 把 `tenant` 声明成非路径参数，调用方仍能点名租户；
 - 导出扩展的形态不对。
 
@@ -659,7 +662,7 @@ type call struct {
 
 1. 按输入模式核对参数，不成立时返回错误结果，不发重放。
 2. 租户名：租户寻址的工具经 `authn.FromContext` 从 MCP 请求的上下文取身份，读 `BoundTenant()`；没有限定租户时返回错误结果，不发重放。限定租户是内部标识，经 `NameOf` 换成租户名，换出空名时返回限定租户不存在的错误结果，不发重放。已删除租户的名字照样换得出，所以名册在场时另经 `Catalog.Get` 读它的行：名册里没有这一行或它已删除，返回同一个错误结果，不发重放，客户端据此重新授权；停用的租户照常重放，由请求侧作答（[ADR-tenant-deletion](../../adr/adr-tenant-deletion.md)）。`NameOf` 或 `Catalog.Get` 返回错误时不发重放，按分派拒绝作答：错误结果的文本是状态为 503 的问题文档，不要求重新授权。目标端点由租户解析层守护时，路径里没有 `{tenant}` 要填，租户名只经 `Addresser` 写进重放。
-3. 路径：把模板里的 `{名}` 换成参数值，逐段转义。字符串原样，数字按 JSON 的字面写法，布尔写 `true` 或 `false`。租户名同样填进 `{tenant}`。
+3. 路径：把模板里的每个 `{名}` 段按段只替换一次，逐段转义，替换进去的取值不再当作模板查找。字符串原样，数字按 JSON 的字面写法，布尔写 `true` 或 `false`。租户名同样填进 `{tenant}`，它只填一段。除末段捕获剩余路径的参数外的路径参数仍只填一段，取值含 `/` 即不成立，工具有没有这个捕获参数都一样；捕获参数按 `/` 分段，各段分别转义后以 `/` 连接，`/` 不编成 `%2F`，重放与经 HTTP 直接发出的同一路径的请求选中同一个端点、同一条路由，取值里的 `/` 留在这个参数里。
 4. 查询：标量写一次；数组按元素各写一次同名参数。
 5. 请求体：operation 声明了请求体时，重放总带 `Content-Type: application/json`；`body` 参数按 JSON 写出为请求体，给出且不为 `null` 时发送请求体字节，没有给出或为 `null` 时不带请求体。
 6. 请求头：复制 MCP 请求的请求头，去掉描述 MCP 消息本身的 `Content-Type`、`Content-Length`、`Content-Encoding`、`Accept`、`Accept-Encoding`、`Last-Event-ID` 与以 `Mcp-` 开头的头，去掉逐跳头 `Connection` 及它点名的头、`Keep-Alive`、`Proxy-Authenticate`、`Proxy-Authorization`、`TE`、`Trailer`、`Transfer-Encoding` 与 `Upgrade`；再设 `Accept: application/json`。`Authorization` 与 `Cookie` 留下，重放以 MCP 请求的同一凭据认证；`Accept-Language` 留下，错误文本的语言与 MCP 请求一致；`Origin` 与来源地址头留下，跨源层与限流看到同一个来源。
@@ -770,6 +773,7 @@ type call struct {
 | `mcp.max-event-bytes` 配置 | 已实现 | `pkg/mcp/config.go` `maxEventBytesItem`、`moduleConfig.resolve` |
 | MCP 事件的声明核对与来源的登记 | 已实现 | `pkg/mcp/events.go` `eventType`；`pkg/mcp/errors.go` `ErrInvalidEventType` |
 | 按标识取一个 operation | 已实现 | `pkg/mcp/manifest/operation.go` `BuildOperation` |
+| 末段捕获剩余路径的参数：建工具时的核对与重放时的分段转义 | 已实现 | `pkg/mcp/manifest/tool.go` `buildToolFor`、`pathRemainderName`、`tenantParameterReason`，`pkg/mcp/manifest/unsupported.go` `unsupportedReason`、`pathRemainderReason`；`pkg/mcp/replay.go` `(*tool).argumentValues`、`pathRemainderValue`、`refuseRemainderPathArgument`、`escapePathRemainder`、`(*tool).replayPath` |
 | `events/list` 与 events 扩展的声明 | 已实现 | `pkg/mcp/events_serve.go`；`pkg/mcp/server.go` `(*server).serve` |
 | `events/stream` 的请求核对 | 已实现 | `pkg/mcp/events_request.go` `checkStreamRequest` |
 | 把关接口的重放与答复换算 | 已实现 | `pkg/mcp/events_guard.go` `(*tool).makeGuard` |

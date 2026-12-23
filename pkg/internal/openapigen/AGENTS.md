@@ -113,6 +113,12 @@ The library's defaults are not the platform's shape, so `Generate` normalises:
   with its hints resolved against its method, from `Tool.Extension`; an
   operation with no export option carries no such key, and every other byte of
   its fragment is unchanged;
+- a path whose last segment is gin's catch-all `*name` is published with that
+  segment as `{name}`, and the `name` path parameter carries
+  `x-speed-path-remainder: true` (`PathRemainderExtensionKey`), the mark that
+  its value may contain `/`; a catch-all without a `path`-tagged input field of
+  its name stops the build. A path without a catch-all is unchanged, so every
+  existing fragment keeps its bytes;
 - components are named by their Go type without the declaring package's prefix.
 
 Changing a normalisation rule changes the contract bytes for every generated

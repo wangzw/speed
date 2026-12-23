@@ -32,6 +32,7 @@ type target struct {
 	method     string
 	path       string
 	pathParams []string
+	remainder  string
 	query      []string
 	body       bool
 }
@@ -53,6 +54,7 @@ func runtimeTool(built manifest.Tool) *tool {
 			method:     built.Method,
 			path:       built.Path,
 			pathParams: built.PathParams,
+			remainder:  built.PathRemainder,
 			query:      built.Query,
 			body:       built.Body,
 		},

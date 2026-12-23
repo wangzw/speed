@@ -118,13 +118,21 @@ fails `Init` with the error `Router.Endpoint` returns, which wraps
 `tools/list` reports the built tools and is the same for every caller. A
 `tools/call` checks the arguments by the declared properties and scalar/path
 rules (undeclared names, missing or non-scalar path arguments, path values that
-cannot fill one segment, and non-scalar or undeclared-array query values), not
+cannot fill one segment, a trailing catch-all value that is empty or has an
+empty, `.` or `..` segment, and non-scalar or undeclared-array query values), not
 by full JSON Schema type validation; `body` validation belongs to the
 operation's HTTP binding. It takes the bound tenant for a tenant-addressed tool,
 builds an HTTP request from the operation's path template, query parameters and
 `body` argument, copies the MCP
 request's headers and connection attributes, and hands it to the target endpoint
-through `http.Dispatcher`. When a roster is assembled, a tenant-addressed call
+through `http.Dispatcher`. The one path parameter a fragment marks
+`x-speed-path-remainder` (an operation path ending in gin's `*name`) may hold
+`/`: its value is split on `/` and each segment escaped on its own, so the
+replay reaches the endpoint and route a direct request with the same path
+reaches. The template is filled one whole `{name}` segment at a time, and a
+value is never searched for further placeholders; every other path argument
+still fills one segment, in a tool with a remainder argument or without. A
+tenant name always fills one segment. When a roster is assembled, a tenant-addressed call
 whose bound tenant it reports as deleted, or whose bound tenant has no row, is
 refused without a replay, and the error result tells the client to authorize
 again and choose a tenant. A roster that cannot be read answers as a refused

@@ -474,3 +474,325 @@ func TestReplayContextFollowsTheMCPRequest(t *testing.T) {
 }
 
 type probeKey struct{}
+
+// remainderFragment exports one operation whose trailing path parameter carries
+// the path-remainder marker, matching a generated fragment.
+const remainderFragment = `{
+  "openapi": "3.1.0",
+  "info": {"title": "files", "version": "1.0.0"},
+  "paths": {
+    "/files/{target}": {
+      "get": {
+        "operationId": "files.read",
+        "summary": "Read a file",
+        "parameters": [
+          {"name": "target", "in": "path", "required": true, "schema": {"type": "string"}, "x-speed-path-remainder": true}
+        ],
+        "responses": {"200": {"description": "The file", "content": {"application/json": {"schema": {"type": "object", "properties": {"target": {"type": "string"}}}}}}},
+        "x-speed-mcp": {"servers": ["agent"], "read_only": true, "destructive": false, "idempotent": true}
+      }
+    }
+  }
+}`
+
+// remainderTool builds the runtime tool of an operation whose trailing path
+// parameter carries the path-remainder marker.
+func remainderTool(t *testing.T) *tool {
+	t.Helper()
+	spec := speedhttp.Spec{
+		Endpoint: "api", Prefix: "api", Version: "v1", Scope: speedhttp.ScopeSystem,
+		Document: []byte(remainderFragment),
+	}
+	tools := buildRuntimeTools(t, []core.Resource[speedhttp.Spec]{
+		{Module: "test.files", Value: spec},
+	}, manifest.Options{DeclaredEndpoints: []string{"api"}, Servers: []string{"agent"}})
+	return runtimeToolNamed(t, tools, "files.read")
+}
+
+// remainderTenantFragment exports one tenant-addressed operation whose trailing
+// path parameter carries the path-remainder marker.
+const remainderTenantFragment = `{
+  "openapi": "3.1.0",
+  "info": {"title": "files", "version": "1.0.0"},
+  "paths": {
+    "/{tenant}/files/{target}": {
+      "get": {
+        "operationId": "files.read",
+        "summary": "Read a file",
+        "parameters": [
+          {"name": "tenant", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "target", "in": "path", "required": true, "schema": {"type": "string"}, "x-speed-path-remainder": true}
+        ],
+        "responses": {"200": {"description": "The file", "content": {"application/json": {"schema": {"type": "object", "properties": {"target": {"type": "string"}}}}}}},
+        "x-speed-mcp": {"servers": ["agent"], "read_only": true, "destructive": false, "idempotent": true}
+      }
+    }
+  }
+}`
+
+// remainderTenantTool builds the runtime tool of a tenant-addressed operation
+// whose trailing path parameter carries the path-remainder marker.
+func remainderTenantTool(t *testing.T) *tool {
+	t.Helper()
+	spec := speedhttp.Spec{
+		Endpoint: "api", Prefix: "api", Version: "v1", Scope: speedhttp.ScopeTenants,
+		Document: []byte(remainderTenantFragment),
+	}
+	tools := buildRuntimeTools(t, []core.Resource[speedhttp.Spec]{
+		{Module: "test.files", Value: spec},
+	}, manifest.Options{DeclaredEndpoints: []string{"api"}, Servers: []string{"agent"}})
+	return runtimeToolNamed(t, tools, "files.read")
+}
+
+// TestATenantNameStillFillsOneSegmentWithATrailingRemainder checks that a
+// tenant-addressed tool's resolved tenant name keeps the one-segment rule while
+// its marked remainder parameter accepts slashes.
+func TestATenantNameStillFillsOneSegmentWithATrailingRemainder(t *testing.T) {
+	built := remainderTenantTool(t)
+	values := map[string]json.RawMessage{"target": json.RawMessage(`"feature/x"`)}
+	replay, cancel, err := built.buildReplay(replayFrom(t, context.Background()), values, "acme")
+	if err != nil {
+		t.Fatalf("building the replay: %v", err)
+	}
+	if want := "/api/v1/tenants/acme/files/feature/x"; replay.URL.Path != want {
+		t.Errorf("the replay path is %q, want %q", replay.URL.Path, want)
+	}
+	cancel()
+	for _, name := range []string{"", "a/b", ".."} {
+		_, _, err := built.buildReplay(replayFrom(t, context.Background()), values, name)
+		if err == nil || !strings.Contains(err.Error(), "tenant name") {
+			t.Errorf("the tenant name %q returned %v, want a refusal naming the tenant", name, err)
+		}
+	}
+}
+
+// remainderMixedFragment exports one operation with an ordinary path parameter
+// before a trailing path parameter that carries the path-remainder marker.
+const remainderMixedFragment = `{
+  "openapi": "3.1.0",
+  "info": {"title": "repos", "version": "1.0.0"},
+  "paths": {
+    "/repos/{repo}/{target}": {
+      "get": {
+        "operationId": "repos.read",
+        "summary": "Read a repository file",
+        "parameters": [
+          {"name": "repo", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "target", "in": "path", "required": true, "schema": {"type": "string"}, "x-speed-path-remainder": true}
+        ],
+        "responses": {"200": {"description": "The file", "content": {"application/json": {"schema": {"type": "object", "properties": {"target": {"type": "string"}}}}}}},
+        "x-speed-mcp": {"servers": ["agent"], "read_only": true, "destructive": false, "idempotent": true}
+      }
+    }
+  }
+}`
+
+// remainderMixedTool builds the runtime tool of an operation with an ordinary
+// path parameter and a trailing path parameter carrying the path-remainder
+// marker.
+func remainderMixedTool(t *testing.T) *tool {
+	t.Helper()
+	spec := speedhttp.Spec{
+		Endpoint: "api",
+		Document: []byte(remainderMixedFragment),
+	}
+	tools := buildRuntimeTools(t, []core.Resource[speedhttp.Spec]{
+		{Module: "test.repos", Value: spec},
+	}, manifest.Options{DeclaredEndpoints: []string{"api"}, Servers: []string{"agent"}})
+	return runtimeToolNamed(t, tools, "repos.read")
+}
+
+// TestReplayFillsTheTemplateOnceWithoutSearchingValues checks that a path
+// argument value carrying a placeholder is written as data: each placeholder in
+// the template is filled once, and the value is never searched for placeholders.
+func TestReplayFillsTheTemplateOnceWithoutSearchingValues(t *testing.T) {
+	built := remainderMixedTool(t)
+	if _, err := built.argumentValues(arguments(t, map[string]any{
+		"repo": "{target}", "target": "x/y",
+	})); err != nil {
+		t.Fatalf("the arguments were refused: %v", err)
+	}
+	values := map[string]json.RawMessage{
+		"repo":   json.RawMessage(`"{target}"`),
+		"target": json.RawMessage(`"x/y"`),
+	}
+	replay, cancel, err := built.buildReplay(replayFrom(t, context.Background()), values, "")
+	if err != nil {
+		t.Fatalf("building the replay: %v", err)
+	}
+	defer cancel()
+	if want := "/repos/{target}/x/y"; replay.URL.Path != want {
+		t.Errorf("the replay path is %q, want %q", replay.URL.Path, want)
+	}
+	if want := "/repos/%7Btarget%7D/x/y"; replay.URL.RawPath != want {
+		t.Errorf("the escaped replay path is %q, want %q", replay.URL.RawPath, want)
+	}
+}
+
+// TestAMixedToolRefusesASlashInAnOrdinaryPathArgument checks that a tool with
+// an ordinary and a remainder path parameter still refuses a slash in the
+// ordinary argument in both the argument check and the replay builder.
+func TestAMixedToolRefusesASlashInAnOrdinaryPathArgument(t *testing.T) {
+	built := remainderMixedTool(t)
+	_, argErr := built.argumentValues(arguments(t, map[string]any{"repo": "a/b", "target": "x/y"}))
+	if argErr == nil || !strings.Contains(argErr.Error(), `"repo"`) ||
+		!strings.Contains(argErr.Error(), "slash") {
+		t.Errorf("argumentValues returned %v for repo a/b, want a refusal naming repo with a slash", argErr)
+	}
+	values := map[string]json.RawMessage{
+		"repo":   json.RawMessage(`"a/b"`),
+		"target": json.RawMessage(`"x/y"`),
+	}
+	_, _, replayErr := built.buildReplay(replayFrom(t, context.Background()), values, "")
+	if replayErr == nil || !strings.Contains(replayErr.Error(), `"repo"`) ||
+		!strings.Contains(replayErr.Error(), "slash") {
+		t.Errorf("buildReplay returned %v for repo a/b, want a refusal naming repo with a slash", replayErr)
+	}
+}
+
+// TestReplayFillsATrailingRemainderSegmentWise checks that the marked trailing
+// path parameter accepts a slash-holding value and escapes each segment on its
+// own without encoding the separating slashes.
+func TestReplayFillsATrailingRemainderSegmentWise(t *testing.T) {
+	built := remainderTool(t)
+	for _, value := range []string{"feature/x", "v1..v2/.x"} {
+		if _, err := built.argumentValues(arguments(t, map[string]any{"target": value})); err != nil {
+			t.Fatalf("a valid trailing argument %q was refused: %v", value, err)
+		}
+	}
+	for _, c := range []struct{ value, path, escaped string }{
+		{"feature/x", "/api/v1/system/files/feature/x", "/api/v1/system/files/feature/x"},
+		{"feature/a b", "/api/v1/system/files/feature/a b", "/api/v1/system/files/feature/a%20b"},
+		{"100%/x", "/api/v1/system/files/100%/x", "/api/v1/system/files/100%25/x"},
+		{"report.txt", "/api/v1/system/files/report.txt", "/api/v1/system/files/report.txt"},
+		{"v1..v2/.x", "/api/v1/system/files/v1..v2/.x", "/api/v1/system/files/v1..v2/.x"},
+	} {
+		raw, err := json.Marshal(c.value)
+		if err != nil {
+			t.Fatalf("encoding the path value: %v", err)
+		}
+		replay, cancel, err := built.buildReplay(replayFrom(t, context.Background()),
+			map[string]json.RawMessage{"target": raw}, "")
+		if err != nil {
+			t.Fatalf("building the replay for %q: %v", c.value, err)
+		}
+		if replay.URL.Path != c.path {
+			t.Errorf("the replay path for %q is %q, want %q", c.value, replay.URL.Path, c.path)
+		}
+		if replay.URL.RawPath != c.escaped {
+			t.Errorf("the escaped replay path for %q is %q, want %q", c.value, replay.URL.RawPath,
+				c.escaped)
+		}
+		if got := replay.URL.EscapedPath(); got != c.escaped {
+			t.Errorf("the replay's EscapedPath for %q is %q, want %q", c.value, got, c.escaped)
+		}
+		cancel()
+	}
+}
+
+// partialSegmentFragment exports one operation whose path parameter sits inside
+// a segment next to a literal suffix, matching a generated fragment.
+const partialSegmentFragment = `{
+  "openapi": "3.1.0",
+  "info": {"title": "files", "version": "1.0.0"},
+  "paths": {
+    "/files/{target}.json": {
+      "get": {
+        "operationId": "files.read_json",
+        "summary": "Read a JSON file",
+        "parameters": [
+          {"name": "target", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {"200": {"description": "The file", "content": {"application/json": {"schema": {"type": "object", "properties": {"target": {"type": "string"}}}}}}},
+        "x-speed-mcp": {"servers": ["agent"], "read_only": true, "destructive": false, "idempotent": true}
+      }
+    }
+  }
+}`
+
+// partialSegmentTool builds the runtime tool of an operation whose path
+// parameter sits inside a segment next to a literal suffix.
+func partialSegmentTool(t *testing.T) *tool {
+	t.Helper()
+	spec := speedhttp.Spec{
+		Endpoint: "api", Prefix: "api", Version: "v1", Scope: speedhttp.ScopeSystem,
+		Document: []byte(partialSegmentFragment),
+	}
+	tools := buildRuntimeTools(t, []core.Resource[speedhttp.Spec]{
+		{Module: "test.files", Value: spec},
+	}, manifest.Options{DeclaredEndpoints: []string{"api"}, Servers: []string{"agent"}})
+	return runtimeToolNamed(t, tools, "files.read_json")
+}
+
+// TestReplayFillsAPlaceholderInsideASegmentOnce checks that a placeholder that
+// is part of a template segment is filled from the template, that its value is
+// escaped, and that a value carrying a placeholder is not expanded.
+func TestReplayFillsAPlaceholderInsideASegmentOnce(t *testing.T) {
+	built := partialSegmentTool(t)
+	for _, c := range []struct{ value, path, escaped string }{
+		{"abc", "/api/v1/system/files/abc.json", "/api/v1/system/files/abc.json"},
+		{"a b", "/api/v1/system/files/a b.json", "/api/v1/system/files/a%20b.json"},
+		{"{x}", "/api/v1/system/files/{x}.json", "/api/v1/system/files/%7Bx%7D.json"},
+		{
+			"{target}", "/api/v1/system/files/{target}.json",
+			"/api/v1/system/files/%7Btarget%7D.json",
+		},
+	} {
+		t.Run(c.value, func(t *testing.T) {
+			if _, err := built.argumentValues(arguments(t, map[string]any{
+				"target": c.value,
+			})); err != nil {
+				t.Fatalf("the path argument %q was refused: %v", c.value, err)
+			}
+			raw, err := json.Marshal(c.value)
+			if err != nil {
+				t.Fatalf("encoding the path value: %v", err)
+			}
+			replay, cancel, err := built.buildReplay(replayFrom(t, context.Background()),
+				map[string]json.RawMessage{"target": raw}, "")
+			if err != nil {
+				t.Fatalf("building the replay for %q: %v", c.value, err)
+			}
+			defer cancel()
+			if replay.URL.Path != c.path {
+				t.Errorf("the replay path for %q is %q, want %q", c.value, replay.URL.Path, c.path)
+			}
+			if replay.URL.RawPath != c.escaped {
+				t.Errorf("the escaped replay path for %q is %q, want %q", c.value,
+					replay.URL.RawPath, c.escaped)
+			}
+			if got := replay.URL.EscapedPath(); got != c.escaped {
+				t.Errorf("the replay's EscapedPath for %q is %q, want %q", c.value, got,
+					c.escaped)
+			}
+		})
+	}
+}
+
+// TestARemainderPathArgumentRefusesEmptyAndDirectorySegments checks that the
+// marked trailing path parameter is refused before any replay when its value is
+// empty or has an empty, "." or ".." segment.
+func TestARemainderPathArgumentRefusesEmptyAndDirectorySegments(t *testing.T) {
+	built := remainderTool(t)
+	for _, value := range []string{"", "a//b", "/a", "a/", "./a", "a/.", "a/..", ".", "..", "a/../b"} {
+		t.Run(fmt.Sprintf("%q", value), func(t *testing.T) {
+			raw, err := json.Marshal(value)
+			if err != nil {
+				t.Fatalf("encoding the path value: %v", err)
+			}
+			_, argErr := built.argumentValues(arguments(t, map[string]any{"target": value}))
+			if argErr == nil || !strings.Contains(argErr.Error(), `"target"`) ||
+				!strings.Contains(argErr.Error(), "empty segment") {
+				t.Errorf("argumentValues on %q returned %v, want a refusal naming target with "+
+					"an empty segment or a directory step", value, argErr)
+			}
+			_, _, replayErr := built.buildReplay(replayFrom(t, context.Background()),
+				map[string]json.RawMessage{"target": raw}, "")
+			if replayErr == nil || !strings.Contains(replayErr.Error(), `"target"`) ||
+				!strings.Contains(replayErr.Error(), "empty segment") {
+				t.Errorf("buildReplay on %q returned %v, want a refusal naming target with "+
+					"an empty segment or a directory step", value, replayErr)
+			}
+		})
+	}
+}

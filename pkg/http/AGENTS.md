@@ -200,6 +200,30 @@ owns and exports both the `x-speed-mcp` key (`ToolExtensionKey`) and the JSON
 shape it carries (`ToolExtension`); `pkg/internal/openapigen` writes the
 extension into the operation's fragment.
 
+**An operation's path may end in a catch-all.** The last segment of
+`Operation.Path` (and a reply operation's) may be gin's `*name`, as in
+`/files/*target`; it takes the rest of the path, slashes included, into that
+one parameter. A segment starting with `*` anywhere else, or a `*name` whose
+name is empty, starts with a digit or holds a character other than a letter,
+digit or underscore, panics in `NewOperation`, `NewReplyOperation`,
+`Descriptor` and `Handle`. A catch-all name also may not repeat any `:name`
+path parameter of the same path, including a tenant-scoped `:tenant`, and
+panics at the same entry points.
+Binding drops the leading `/` gin's value carries; a value is split only on
+`/`, so a backslash or NUL reaches the handler as written and a handler checks
+the value before handing it to an OS path API; an empty value, an empty segment
+or a `.` or `..` segment is a 400, like any other path parameter that fails to
+bind. The generator writes the segment as `{name}` and marks that
+path parameter with the extension `x-speed-path-remainder: true`; `pkg/http`
+exports the key as `PathRemainderExtensionKey`, and `pkg/mcp` reads it. A
+client built from the fragment percent-encodes `/` as `%2F`; routes still match
+the decoded path (no `UseRawPath`), so the decoded slashes land in the
+catch-all, and a request that writes the slashes out reaches the same route.
+Nothing follows the catch-all, so a value cannot reach another route of the
+endpoint; gin refuses a static segment or a parameter at the catch-all's
+position. A path without a trailing slash, such as `/files`, does not match a
+route ending in a catch-all and answers 404.
+
 **A request body is bound by its declared media type.**
 `Operation.Request` (and a reply operation's) is a `*RequestBody`, nil when the
 operation takes no body; its media type selects the reader:

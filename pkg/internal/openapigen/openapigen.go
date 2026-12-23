@@ -103,6 +103,7 @@ func Generate(title, version string, operations speedhttp.Operations) ([]byte, e
 	bodyNames := map[string]string{}
 	access := map[string]speedhttp.Access{}
 	tools := map[string]speedhttp.Tool{}
+	remainders := map[string]string{}
 	seenIDs := make(map[string]bool, len(operations))
 	for index, declared := range operations {
 		operation := declared.Descriptor()
@@ -122,6 +123,15 @@ func Generate(title, version string, operations speedhttp.Operations) ([]byte, e
 		}
 		if operation.Simple && countSuccess(operation.Responses) != 1 {
 			return nil, fmt.Errorf("openapigen: %s: a simple operation must declare exactly one 2xx response", operation.ID)
+		}
+		if remainder := catchAllParameterName(operation.Path); remainder != "" {
+			if !hasPathParameter(operation.Input, remainder) {
+				return nil, fmt.Errorf(
+					"openapigen: %s: the path %q ends in the catch-all %q, which has no path-tagged input field",
+					operation.ID, operation.Path, remainder,
+				)
+			}
+			remainders[operation.ID] = remainder
 		}
 		ctx, err := r.NewOperationContext(operation.Method, ginPathToOpenAPI(operation.Path))
 		if err != nil {
@@ -157,7 +167,7 @@ func Generate(title, version string, operations speedhttp.Operations) ([]byte, e
 	if err != nil {
 		return nil, fmt.Errorf("openapigen: writing the fragment: %w", err)
 	}
-	return normalise(raw, bodyNames, access, tools)
+	return normalise(raw, bodyNames, access, tools, remainders)
 }
 
 func addParameters(ctx openapi.OperationContext, operation speedhttp.OperationDescriptor) error {
@@ -874,14 +884,42 @@ func instance(t reflect.Type) interface{} {
 func ginPathToOpenAPI(path string) string {
 	segments := strings.Split(path, "/")
 	for i, segment := range segments {
-		if strings.HasPrefix(segment, ":") {
+		switch {
+		case strings.HasPrefix(segment, ":"):
 			segments[i] = "{" + strings.TrimPrefix(segment, ":") + "}"
+		case i == len(segments)-1 && strings.HasPrefix(segment, "*"):
+			segments[i] = "{" + strings.TrimPrefix(segment, "*") + "}"
 		}
 	}
 	return strings.Join(segments, "/")
 }
 
-func normalise(raw []byte, bodyNames map[string]string, access map[string]speedhttp.Access, tools map[string]speedhttp.Tool) ([]byte, error) {
+func catchAllParameterName(path string) string {
+	segment := path
+	if i := strings.LastIndexByte(path, '/'); i >= 0 {
+		segment = path[i+1:]
+	}
+	if len(segment) > 1 && segment[0] == '*' {
+		return segment[1:]
+	}
+	return ""
+}
+
+func hasPathParameter(input reflect.Type, name string) bool {
+	for i := 0; input != nil && i < input.NumField(); i++ {
+		field := input.Field(i)
+		if field.PkgPath != "" {
+			continue
+		}
+		source, parameter := parameterOf(field)
+		if source == "path" && parameter == name {
+			return true
+		}
+	}
+	return false
+}
+
+func normalise(raw []byte, bodyNames map[string]string, access map[string]speedhttp.Access, tools map[string]speedhttp.Tool, remainders map[string]string) ([]byte, error) {
 	var doc map[string]interface{}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, fmt.Errorf("openapigen: reading the generated fragment: %w", err)
@@ -889,6 +927,9 @@ func normalise(raw []byte, bodyNames map[string]string, access map[string]speedh
 	walk(doc)
 	normaliseSurfaces(doc)
 	if err := applySecurity(doc, access); err != nil {
+		return nil, err
+	}
+	if err := applyPathRemainders(doc, remainders); err != nil {
 		return nil, err
 	}
 	if err := applyTools(doc, tools); err != nil {
@@ -942,6 +983,49 @@ func applySecurity(doc map[string]interface{}, access map[string]speedhttp.Acces
 				return fmt.Errorf("openapigen: the %s %s operation carries no declared access level", strings.ToUpper(method), path)
 			}
 			operation["security"] = securityFor(level)
+		}
+	}
+	return nil
+}
+
+func applyPathRemainders(doc map[string]interface{}, remainders map[string]string) error {
+	if len(remainders) == 0 {
+		return nil
+	}
+	paths, ok := doc["paths"].(map[string]interface{})
+	if !ok {
+		return nil
+	}
+	for path, rawItem := range paths {
+		item, ok := rawItem.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		for _, method := range methodKeys {
+			operation, ok := item[method].(map[string]interface{})
+			if !ok {
+				continue
+			}
+			id, _ := operation["operationId"].(string)
+			name, declared := remainders[id]
+			if !declared {
+				continue
+			}
+			marked := false
+			parameters, _ := operation["parameters"].([]interface{})
+			for _, rawParameter := range parameters {
+				parameter, ok := rawParameter.(map[string]interface{})
+				if !ok {
+					continue
+				}
+				if parameter["in"] == "path" && parameter["name"] == name {
+					parameter[speedhttp.PathRemainderExtensionKey] = true
+					marked = true
+				}
+			}
+			if !marked {
+				return fmt.Errorf("openapigen: %s: the %s %s operation has no %q path parameter to mark", id, strings.ToUpper(method), path, name)
+			}
 		}
 	}
 	return nil

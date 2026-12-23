@@ -26,6 +26,10 @@ type Tool struct {
 	Path string
 	// PathParams are the path parameter names in template order.
 	PathParams []string
+	// PathRemainder is the name of the path parameter that may contain "/",
+	// which the fragment marks with x-speed-path-remainder, or "" when no
+	// parameter is marked.
+	PathRemainder string
 	// Query are the query parameter names in fragment declaration order.
 	Query []string
 	// Body reports that the operation takes a JSON request body.
@@ -99,9 +103,9 @@ var (
 	// tenant-addressed operation that lets the caller name the tenant, a path
 	// item or a $ref the reader does not resolve, a schema that carries its own
 	// $defs or a $ref outside the component schemas, path parameters that do not
-	// match the path template, a schema the SDK refuses at registration, or a
-	// malformed x-speed-mcp extension. The text names the module, the operation
-	// identifier and the fault.
+	// match the path template, a schema the SDK refuses at registration, a
+	// malformed x-speed-mcp extension or a malformed x-speed-path-remainder
+	// marker. The text names the module, the operation identifier and the fault.
 	ErrUnsupportedOperation = errors.New("mcp: an exported operation cannot be a tool")
 
 	// ErrToolConflict reports two tools of the same name on one server, whether

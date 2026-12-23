@@ -52,6 +52,12 @@ func (t *tool) argumentValues(args json.RawMessage) (map[string]json.RawMessage,
 		if !scalar {
 			return nil, refuse("the path argument %q is not a string, number or boolean", name)
 		}
+		if name == t.target.remainder {
+			if !pathRemainderValue(literal) {
+				return nil, refuseRemainderPathArgument(name)
+			}
+			continue
+		}
 		if !pathSegmentValue(literal) {
 			return nil, refuse("the path argument %q is empty, is a directory step, or "+
 				"contains a slash", name)
@@ -80,6 +86,34 @@ func (t *tool) argumentValues(args json.RawMessage) (map[string]json.RawMessage,
 // changing the route the entry selects.
 func pathSegmentValue(value string) bool {
 	return value != "" && value != "." && value != ".." && !strings.Contains(value, "/")
+}
+
+// pathRemainderValue reports whether value can fill the trailing path parameter
+// whose value may contain slashes: non-empty, with no empty segment and no
+// directory step.
+func pathRemainderValue(value string) bool {
+	if value == "" {
+		return false
+	}
+	for _, segment := range strings.Split(value, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func refuseRemainderPathArgument(name string) error {
+	return refuse("the path argument %q is empty, has an empty segment, or has a directory step",
+		name)
+}
+
+func escapePathRemainder(value string) string {
+	segments := strings.Split(value, "/")
+	for i, segment := range segments {
+		segments[i] = url.PathEscape(segment)
+	}
+	return strings.Join(segments, "/")
 }
 
 // queryTakesArray reports whether the input schema declares the query parameter
@@ -214,11 +248,13 @@ func (t *tool) buildReplay(r *nethttp.Request, values map[string]json.RawMessage
 }
 
 // replayPath fills the tool's path template and returns the decoded path and
-// its segment-wise escaped form. Each value fills one segment.
+// its segment-wise escaped form. Every placeholder in the template is filled
+// once in a single pass, and an argument value is never searched for
+// placeholders.
 func (t *tool) replayPath(values map[string]json.RawMessage, tenantName string,
 ) (string, string, error) {
-	path := t.target.path
-	escaped := t.target.path
+	decodedValues := make(map[string]string, len(t.target.pathParams))
+	escapedValues := make(map[string]string, len(t.target.pathParams))
 	for _, name := range t.target.pathParams {
 		var value string
 		if t.tenanted && name == "tenant" {
@@ -235,6 +271,15 @@ func (t *tool) replayPath(values map[string]json.RawMessage, tenantName string,
 			}
 			value = literal
 		}
+		remainder := name == t.target.remainder && (!t.tenanted || name != "tenant")
+		if remainder {
+			if !pathRemainderValue(value) {
+				return "", "", refuseRemainderPathArgument(name)
+			}
+			decodedValues[name] = value
+			escapedValues[name] = escapePathRemainder(value)
+			continue
+		}
 		if !pathSegmentValue(value) {
 			if t.tenanted && name == "tenant" {
 				return "", "", refuse("the tenant name %q is empty, is a directory step, or "+
@@ -243,10 +288,41 @@ func (t *tool) replayPath(values map[string]json.RawMessage, tenantName string,
 			return "", "", refuse("the path argument %q is empty, is a directory step, or "+
 				"contains a slash", name)
 		}
-		path = strings.ReplaceAll(path, "{"+name+"}", value)
-		escaped = strings.ReplaceAll(escaped, "{"+name+"}", url.PathEscape(value))
+		decodedValues[name] = value
+		escapedValues[name] = url.PathEscape(value)
 	}
-	return path, escaped, nil
+	return fillPathTemplate(t.target.path, decodedValues),
+		fillPathTemplate(t.target.path, escapedValues), nil
+}
+
+// fillPathTemplate replaces each {name} placeholder that names an entry of
+// values once, scanning the template alone so an inserted value is never
+// rescanned.
+func fillPathTemplate(template string, values map[string]string) string {
+	var out strings.Builder
+	rest := template
+	for {
+		open := strings.IndexByte(rest, '{')
+		if open < 0 {
+			out.WriteString(rest)
+			return out.String()
+		}
+		closing := strings.IndexByte(rest[open+1:], '}')
+		if closing < 0 {
+			out.WriteString(rest)
+			return out.String()
+		}
+		end := open + 1 + closing
+		value, ok := values[rest[open+1:end]]
+		if !ok {
+			out.WriteByte('{')
+			rest = rest[open+1:]
+			continue
+		}
+		out.WriteString(rest[:open])
+		out.WriteString(value)
+		rest = rest[end+1:]
+	}
 }
 
 // replayQuery writes each scalar query argument once and each array argument

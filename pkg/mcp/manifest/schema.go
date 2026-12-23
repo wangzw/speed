@@ -29,12 +29,13 @@ type fragmentOperation struct {
 }
 
 type fragmentParameter struct {
-	Ref         string          `json:"$ref"`
-	Name        string          `json:"name"`
-	In          string          `json:"in"`
-	Required    bool            `json:"required"`
-	Description string          `json:"description"`
-	Schema      json.RawMessage `json:"schema"`
+	Ref           string          `json:"$ref"`
+	Name          string          `json:"name"`
+	In            string          `json:"in"`
+	Required      bool            `json:"required"`
+	Description   string          `json:"description"`
+	Schema        json.RawMessage `json:"schema"`
+	PathRemainder json.RawMessage `json:"x-speed-path-remainder"`
 }
 
 type fragmentRequestBody struct {

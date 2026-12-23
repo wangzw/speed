@@ -227,6 +227,7 @@ func buildToolFor(op fragmentOperation, spec speedhttp.Spec, module string,
 		Method:           strings.ToUpper(op.Method),
 		Path:             spec.ResolvePath(op.Path),
 		PathParams:       pathParameterNames(op.Path),
+		PathRemainder:    pathRemainderName(op.Parameters),
 		Query:            queryParameterNames(op.Parameters),
 		Body:             op.RequestBody != nil,
 		SuccessMediaType: successMediaType(op),
@@ -234,14 +235,33 @@ func buildToolFor(op fragmentOperation, spec speedhttp.Spec, module string,
 	}, nil
 }
 
+func pathRemainderName(parameters []fragmentParameter) string {
+	for _, parameter := range parameters {
+		if len(parameter.PathRemainder) > 0 {
+			return parameter.Name
+		}
+	}
+	return ""
+}
+
 // tenantParameterReason reports why a tenant-addressed operation cannot be a
 // tool: a parameter named "tenant" that is not the path parameter would let
-// the caller choose the tenant, and the tenant comes from the bound identity.
+// the caller choose the tenant, and the tenant comes from the bound identity;
+// a tenant path parameter cannot carry the path-remainder marker, because the
+// tenant name fills one segment.
 func tenantParameterReason(op fragmentOperation) string {
 	for _, parameter := range op.Parameters {
-		if parameter.Name == "tenant" && parameter.In != "path" {
+		if parameter.Name != "tenant" {
+			continue
+		}
+		if parameter.In != "path" {
 			return fmt.Sprintf("the operation is tenant-addressed, and its %s parameter %q "+
 				"would let the caller name the tenant", parameter.In, parameter.Name)
+		}
+		if len(parameter.PathRemainder) > 0 {
+			return fmt.Sprintf("the operation is tenant-addressed, and its path parameter %q "+
+				"cannot carry the %s extension: the tenant name fills one path segment",
+				parameter.Name, speedhttp.PathRemainderExtensionKey)
 		}
 	}
 	return ""

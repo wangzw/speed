@@ -225,10 +225,11 @@ func replyBind[In any](
 	input reflect.Type,
 	request *RequestBody,
 	responses []Response,
+	catchAll string,
 ) gin.HandlerFunc {
 	checkResponseBodies(responses)
 	checkReplyResponses(responses)
-	binding := newRequestBinding(input, request)
+	binding := newRequestBinding(input, request, catchAll)
 	return func(c *gin.Context) {
 		writeOperationID(c.Request.Context(), operationID)
 		c.Set(declaredFailuresContextKey, declaredResponses(responses))

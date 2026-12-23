@@ -43,6 +43,7 @@ func bind[In, Out any](
 	input reflect.Type,
 	request *RequestBody,
 	responses []Response,
+	catchAll string,
 ) gin.HandlerFunc {
 	status := successStatus(responses)
 	if status == 0 {
@@ -70,7 +71,7 @@ func bind[In, Out any](
 			))
 		}
 	}
-	binding := newRequestBinding(input, request)
+	binding := newRequestBinding(input, request, catchAll)
 	return func(c *gin.Context) {
 		writeOperationID(c.Request.Context(), operationID)
 		c.Set(declaredFailuresContextKey, declaredResponses(responses))
@@ -104,12 +105,13 @@ type requestBinding struct {
 	form      map[string]int
 	file      map[string]int
 	raw       int
+	catchAll  string
 }
 
 // newRequestBinding reads an operation's request declaration and panics on a
 // declaration no request could ever be bound against. The check is at handler
 // build time because it is a defect in the declaration, not in a request.
-func newRequestBinding(input reflect.Type, request *RequestBody) requestBinding {
+func newRequestBinding(input reflect.Type, request *RequestBody, catchAll string) requestBinding {
 	requestMediaType := ""
 	required := false
 	if request != nil {
@@ -121,6 +123,7 @@ func newRequestBinding(input reflect.Type, request *RequestBody) requestBinding 
 		mediaType: normaliseMediaType(requestMediaType),
 		required:  required,
 		raw:       -1,
+		catchAll:  catchAll,
 	}
 	for i := 0; input != nil && i < input.NumField(); i++ {
 		field := input.Field(i)
@@ -216,7 +219,7 @@ func bindInput[In any](c *gin.Context, binding requestBinding) (In, error) {
 	var in In
 	if binding.input != nil {
 		value := reflect.ValueOf(&in).Elem()
-		if err := bindParameters(c, value, binding.input); err != nil {
+		if err := bindParameters(c, value, binding.input, binding.catchAll); err != nil {
 			return in, err
 		}
 		if binding.mediaType != "" {
@@ -330,7 +333,7 @@ type bindingError struct {
 func (e *bindingError) Error() string   { return e.reason }
 func (e *bindingError) StatusCode() int { return e.status }
 
-func bindParameters(c *gin.Context, value reflect.Value, input reflect.Type) error {
+func bindParameters(c *gin.Context, value reflect.Value, input reflect.Type, catchAll string) error {
 	for i := 0; i < input.NumField(); i++ {
 		field := input.Field(i)
 		if field.PkgPath != "" {
@@ -346,7 +349,19 @@ func bindParameters(c *gin.Context, value reflect.Value, input reflect.Type) err
 		switch source {
 		case "path":
 			raw = c.Param(name)
-			present = raw != ""
+			if name == catchAll {
+				remaining, ok := catchAllParameter(raw)
+				if !ok {
+					return &bindingError{
+						status: http.StatusBadRequest,
+						reason: fmt.Sprintf("http: the path parameter %q cannot be empty or contain an empty, \".\" or \"..\" segment", name),
+					}
+				}
+				raw = remaining
+				present = true
+			} else {
+				present = raw != ""
+			}
 		case "query":
 			values := c.QueryArray(name)
 			if len(values) > 0 {
@@ -395,6 +410,19 @@ func bindParameters(c *gin.Context, value reflect.Value, input reflect.Type) err
 		}
 	}
 	return nil
+}
+
+func catchAllParameter(raw string) (string, bool) {
+	value := strings.TrimPrefix(raw, "/")
+	if value == "" {
+		return "", false
+	}
+	for segment := range strings.SplitSeq(value, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return "", false
+		}
+	}
+	return value, true
 }
 
 func parameterOf(field reflect.StructField) (string, string) {

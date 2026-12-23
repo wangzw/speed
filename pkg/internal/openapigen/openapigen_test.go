@@ -193,6 +193,98 @@ func TestAPathParameterIsRewritten(t *testing.T) {
 	}
 }
 
+type catchAllInput struct {
+	Target string `path:"target" description:"The target path."`
+}
+
+type catchAllTenantInput struct {
+	Tenant string `path:"tenant" description:"The tenant."`
+	Target string `path:"target" description:"The target path."`
+}
+
+type unrelatedPathInput struct {
+	Other string `path:"other"`
+}
+
+// TestATrailingCatchAllIsPublishedWithTheRemainderMarker pins the catch-all spelling: a
+// trailing "*target" is published as "{target}", its path parameter carries the remainder
+// marker, and the rest of the parameter matches the one a ":target" parameter publishes.
+func TestATrailingCatchAllIsPublishedWithTheRemainderMarker(t *testing.T) {
+	catchAll := generate(t, speedhttp.Operations{speedhttp.NewOperation[catchAllInput, struct{}](
+		"the.module.files", http.MethodGet, "/files/*target", "", "", nil,
+		[]speedhttp.Response{{Status: 204, Description: "No content"}},
+	)})
+	paths := catchAll["paths"].(map[string]interface{})
+	if _, ok := paths["/files/{target}"]; !ok {
+		t.Fatalf("the document has no /files/{target} path: %v", paths)
+	}
+	marked := parametersOf(t, operationOf(t, catchAll))
+	if len(marked) != 1 {
+		t.Fatalf("the operation publishes %v, want only the target path parameter", marked)
+	}
+	if marked["target"][speedhttp.PathRemainderExtensionKey] != true {
+		t.Errorf("the target parameter carries %v, want %s true", marked["target"], speedhttp.PathRemainderExtensionKey)
+	}
+	plain := generate(t, speedhttp.Operations{speedhttp.NewOperation[catchAllInput, struct{}](
+		"the.module.files", http.MethodGet, "/files/:target", "", "", nil,
+		[]speedhttp.Response{{Status: 204, Description: "No content"}},
+	)})
+	unmarked := parametersOf(t, operationOf(t, plain))["target"]
+	delete(marked["target"], speedhttp.PathRemainderExtensionKey)
+	if !reflect.DeepEqual(marked["target"], unmarked) {
+		t.Errorf("the catch-all parameter reads %v, want the :target parameter %v in every other field", marked["target"], unmarked)
+	}
+}
+
+// TestATrailingCatchAllUnderATenantPrefixIsPublished checks that only the catch-all
+// parameter of a tenant-prefixed path carries the marker.
+func TestATrailingCatchAllUnderATenantPrefixIsPublished(t *testing.T) {
+	doc := generate(t, speedhttp.Operations{speedhttp.NewOperation[catchAllTenantInput, struct{}](
+		"the.module.files", http.MethodGet, "/:tenant/files/*target", "", "", nil,
+		[]speedhttp.Response{{Status: 204, Description: "No content"}},
+	)})
+	paths := doc["paths"].(map[string]interface{})
+	if _, ok := paths["/{tenant}/files/{target}"]; !ok {
+		t.Fatalf("the document has no /{tenant}/files/{target} path: %v", paths)
+	}
+	parameters := parametersOf(t, operationOf(t, doc))
+	if _, marked := parameters["tenant"][speedhttp.PathRemainderExtensionKey]; marked {
+		t.Errorf("the tenant parameter carries %s: %v", speedhttp.PathRemainderExtensionKey, parameters["tenant"])
+	}
+	if parameters["target"][speedhttp.PathRemainderExtensionKey] != true {
+		t.Errorf("the target parameter carries %v, want %s true", parameters["target"], speedhttp.PathRemainderExtensionKey)
+	}
+}
+
+// TestGenerateRefusesACatchAllWithoutAPathInputField checks that a trailing catch-all
+// with no path-tagged input field of its name stops the build, naming the operation.
+func TestGenerateRefusesACatchAllWithoutAPathInputField(t *testing.T) {
+	cases := []struct {
+		name string
+		op   speedhttp.Operations
+	}{
+		{"missing field", speedhttp.Operations{speedhttp.NewOperation[unrelatedPathInput, struct{}](
+			"the.module.files", http.MethodGet, "/files/*target", "", "", nil,
+			[]speedhttp.Response{{Status: 204, Description: "No content"}},
+		)}},
+		{"no input", speedhttp.Operations{speedhttp.NewOperation[struct{}, struct{}](
+			"the.module.files", http.MethodGet, "/files/*target", "", "", nil,
+			[]speedhttp.Response{{Status: 204, Description: "No content"}},
+		)}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Generate("the.module", "1.0.0", tc.op)
+			if err == nil {
+				t.Fatal("generating accepted a catch-all with no matching path-tagged input field")
+			}
+			if !strings.Contains(err.Error(), "the.module.files") {
+				t.Errorf("the error reads %q, want it to name the operation", err)
+			}
+		})
+	}
+}
+
 // TestParametersComeFromTheInputStruct checks that path and query tags publish their parameters, the
 // path one is required, and the schema omits the description.
 func TestParametersComeFromTheInputStruct(t *testing.T) {
