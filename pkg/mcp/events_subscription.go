@@ -162,7 +162,7 @@ func (r *subscriptionRunner) execute() (*jsonrpc.Error, error) {
 			return r.failOpening(res.err)
 		}
 		if res.value.refusal != nil {
-			return res.value.refusal, nil
+			return r.guardRefusal(res.value), nil
 		}
 	}
 	if err := r.openingInterrupted(); err != nil {
@@ -752,8 +752,17 @@ func (r *subscriptionRunner) handleGuardAnswer(ans result[verdict]) bool {
 	if ans.value.refusal.Code == guardInvalidParamsCode {
 		logReason = "invalid_arguments"
 	}
-	r.finishTerminated(ans.value.refusal, logReason)
+	r.finishTerminated(r.guardRefusal(ans.value), logReason)
 	return true
+}
+
+func (r *subscriptionRunner) guardRefusal(ruling verdict) *jsonrpc.Error {
+	if ruling.refusal == nil {
+		return nil
+	}
+	ruling.refusal.Data = endReasonData(r.s.logger, endReasonFromGuard, ruling.reason,
+		ruling.reasonCause)
+	return ruling.refusal
 }
 
 func (r *subscriptionRunner) applyDueGuard() bool {

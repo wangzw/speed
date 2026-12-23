@@ -917,3 +917,142 @@ func TestChainEventsExpiredTokenEndsTheStreamAlone(t *testing.T) {
 			}
 		})
 }
+
+func chainProblemType(t *testing.T, body string) string {
+	t.Helper()
+	var document map[string]any
+	if err := json.Unmarshal([]byte(body), &document); err != nil {
+		t.Fatalf("the problem answer is not JSON: %v: %s", err, body)
+	}
+	problemType, _ := document["type"].(string)
+	if problemType == "" {
+		t.Fatalf("the problem answer carries no type: %s", body)
+	}
+	return problemType
+}
+
+func chainErrorDataReason(t *testing.T, frame map[string]any) (map[string]any, string) {
+	t.Helper()
+	params, _ := frame["params"].(map[string]any)
+	errorObject, _ := params["error"].(map[string]any)
+	data, ok := errorObject["data"].(map[string]any)
+	if !ok {
+		t.Fatalf("the error carries no data object: %v", frame)
+	}
+	reason, _ := data["reason"].(string)
+	return data, reason
+}
+
+// TestChainEventsGuardRefusalCarriesTheProblemType checks that a guard denied
+// by the enforcer refuses the opening with -32024 and the problem type the
+// guard endpoint wrote as data.reason.
+func TestChainEventsGuardRefusalCarriesTheProblemType(t *testing.T) {
+	store := newChainEventStore()
+	enforcer := authztest.NewEnforcer()
+	enforcer.Answer(func(authz.Query) bool { return false })
+	setup := chainSetup{
+		modules:  []core.Module{chainEventModule(store)},
+		enforcer: enforcer,
+	}
+	assemblyWithSetup(t, setup,
+		func(t *testing.T, _ context.Context, _ *core.Registry, apiAddress, mcpAddress string,
+			_ *syncBuffer,
+		) {
+			directReply := direct(t, apiAddress, "/api/v1/tenants/acme/tasks/42", "alice", "acme")
+			if directReply.status != nethttp.StatusForbidden {
+				t.Fatalf("the direct request answered %d: %s",
+					directReply.status, directReply.body)
+			}
+			problemType := chainProblemType(t, directReply.body)
+
+			status, header, body := chainStreamReply(t, mcpAddress, "alice", "refused-reason-1",
+				chainEventName, chainEventArguments(), nil)
+			if status != nethttp.StatusOK {
+				t.Errorf("the refusal answered %d, want 200: %s", status, body)
+			}
+			if got := header.Get("Content-Type"); got != "application/json" {
+				t.Errorf("the refusal Content-Type is %q, want application/json", got)
+			}
+			var answer map[string]any
+			if err := json.Unmarshal([]byte(body), &answer); err != nil {
+				t.Fatalf("the refusal is not JSON: %v: %s", err, body)
+			}
+			errorObject, _ := answer["error"].(map[string]any)
+			if code, _ := errorObject["code"].(float64); code != -32024 {
+				t.Errorf("the refusal code is %v, want -32024: %s", errorObject["code"], body)
+			}
+			data, _ := errorObject["data"].(map[string]any)
+			if got, _ := data["reason"].(string); got != problemType {
+				t.Errorf("the refusal data.reason is %q, want %q: %s", got, problemType, body)
+			}
+			if len(data) != 1 {
+				t.Errorf("the refusal data is %v, want only reason: %s", data, body)
+			}
+			if strings.Contains(body, `"title"`) || strings.Contains(body, `"detail"`) {
+				t.Errorf("the refusal carries problem document members: %s", body)
+			}
+			if store.openCount() != 0 {
+				t.Errorf("the source was opened %d times after a guard refusal", store.openCount())
+			}
+		})
+}
+
+// TestChainEventsGuardTerminationCarriesTheProblemType checks that a guard
+// that starts refusing during a subscription writes terminated with the
+// problem type the guard endpoint wrote as data.reason.
+func TestChainEventsGuardTerminationCarriesTheProblemType(t *testing.T) {
+	store := newChainEventStore()
+	enforcer := authztest.NewEnforcer()
+	enforcer.Answer(func(q authz.Query) bool { return q.Action == "read" })
+	guardEvery := 100 * time.Millisecond
+	mcpModule := mcp.ModuleWithGuardEvery(guardEvery)
+	setup := chainSetup{
+		modules:   []core.Module{chainEventModule(store)},
+		mcpModule: &mcpModule,
+		enforcer:  enforcer,
+	}
+	assemblyWithSetup(t, setup,
+		func(t *testing.T, _ context.Context, _ *core.Registry, apiAddress, mcpAddress string,
+			_ *syncBuffer,
+		) {
+			stream := openChainSSE(t, mcpAddress, "alice", "guard-reason-1", chainEventName,
+				chainEventArguments(), nil)
+			_ = stream.next(t)
+			chainWaitFor(t, "several guard runs", func() bool {
+				return len(enforcer.Asked()) >= 3
+			})
+			store.add("evt-open", map[string]any{"n": 1})
+			if id, _ := chainEventFrame(t, stream.next(t)); id != "evt-open" {
+				t.Errorf("the event after several guard runs is %s, want evt-open", id)
+			}
+
+			enforcer.Answer(func(authz.Query) bool { return false })
+			directReply := direct(t, apiAddress, "/api/v1/tenants/acme/tasks/42", "alice", "acme")
+			if directReply.status != nethttp.StatusForbidden {
+				t.Fatalf("the direct request answered %d: %s",
+					directReply.status, directReply.body)
+			}
+			problemType := chainProblemType(t, directReply.body)
+
+			terminated := stream.next(t)
+			if code := chainTerminatedCode(t, terminated); code != -32024 {
+				t.Errorf("the termination code is %v, want -32024", code)
+			}
+			data, reason := chainErrorDataReason(t, terminated)
+			if reason != problemType {
+				t.Errorf("the termination data.reason is %q, want %q: %v",
+					reason, problemType, terminated)
+			}
+			if len(data) != 1 {
+				t.Errorf("the termination data is %v, want only reason", data)
+			}
+			finalResult := stream.next(t)
+			chainFinalResult(t, finalResult, "guard-reason-1")
+			if extra := stream.remaining(t); len(extra) != 0 {
+				t.Errorf("the stream carried frames after the final result: %v", extra)
+			}
+			if store.closeCount() != 1 {
+				t.Errorf("the source's Close was called %d times, want 1", store.closeCount())
+			}
+		})
+}

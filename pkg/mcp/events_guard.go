@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	nethttp "net/http"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 
@@ -41,6 +43,8 @@ func GuardCheckOf(ctx context.Context) (event string, ok bool) {
 type verdict struct {
 	refusal         *jsonrpc.Error // nil lets the caller in
 	unauthenticated bool           // the refusal is a 401
+	reason          string         // the qualifying problem document's type
+	reasonCause     string         // "unreadable" when such a document gave none
 }
 
 func (t *tool) makeGuard(eventName string, dispatcher speedhttp.Dispatcher,
@@ -93,7 +97,12 @@ func (t *tool) makeGuard(eventName string, dispatcher speedhttp.Dispatcher,
 		if err := replay.Context().Err(); err != nil {
 			return verdict{}, err
 		}
-		return guardStatusVerdict(recorder.status)
+		ruling, rulingErr := guardStatusVerdict(recorder.status)
+		if rulingErr != nil || ruling.refusal == nil {
+			return ruling, rulingErr
+		}
+		ruling.reason, ruling.reasonCause = recorder.problemReason()
+		return ruling, nil
 	}
 }
 
@@ -161,10 +170,16 @@ func guardStatusVerdict(status int) (verdict, error) {
 	}
 }
 
+const guardProblemBodyLimit = 64 << 10
+
 type guardRecorder struct {
 	header nethttp.Header
 	status int
 	wrote  bool
+
+	problem  bool
+	body     []byte
+	overflow bool
 }
 
 func newGuardRecorder() *guardRecorder {
@@ -179,11 +194,76 @@ func (w *guardRecorder) WriteHeader(status int) {
 	}
 	w.wrote = true
 	w.status = status
+	w.problem = guardProblemAnswer(status, w.header.Get("Content-Type"))
 }
 
 func (w *guardRecorder) Write(p []byte) (int, error) {
 	if !w.wrote {
 		w.WriteHeader(nethttp.StatusOK)
 	}
+	if w.problem && !w.overflow {
+		if len(w.body)+len(p) > guardProblemBodyLimit {
+			w.overflow = true
+			w.body = nil
+		} else {
+			w.body = append(w.body, p...)
+		}
+	}
 	return len(p), nil
+}
+
+func guardProblemAnswer(status int, contentType string) bool {
+	switch status {
+	case nethttp.StatusBadRequest, nethttp.StatusUnauthorized, nethttp.StatusForbidden,
+		nethttp.StatusNotFound, nethttp.StatusGone, nethttp.StatusUnprocessableEntity:
+	default:
+		return false
+	}
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	return err == nil && mediaType == "application/problem+json"
+}
+
+// problemReason returns the recorded document's type and drops the body, or
+// the cause "unreadable" when the document could not be read.
+func (w *guardRecorder) problemReason() (reason, cause string) {
+	if !w.problem {
+		return "", ""
+	}
+	body := w.body
+	overflow := w.overflow
+	w.body = nil
+	if overflow {
+		return "", "unreadable"
+	}
+	return guardProblemType(body)
+}
+
+func guardProblemType(body []byte) (reason, cause string) {
+	if !utf8.Valid(body) {
+		return "", "unreadable"
+	}
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return "", "unreadable"
+	}
+	var document map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &document); err != nil {
+		return "", "unreadable"
+	}
+	raw, present := document["type"]
+	if !present {
+		return "", ""
+	}
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || raw[0] != '"' {
+		return "", "unreadable"
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return "", "unreadable"
+	}
+	if value == "" || value == "about:blank" {
+		return "", ""
+	}
+	return value, ""
 }

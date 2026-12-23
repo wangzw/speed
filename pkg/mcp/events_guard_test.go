@@ -5,11 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	nethttp "net/http"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 
 	"github.com/vislake/speed/pkg/authn/authntest"
 	"github.com/vislake/speed/pkg/core/coretest"
@@ -155,6 +159,199 @@ func TestGuardDiscardsABodyPastTheResultLimit(t *testing.T) {
 	if dispatched != int64(len(body)) {
 		t.Errorf("the recorder accepted %d of %d body bytes", dispatched, len(body))
 	}
+}
+
+// TestGuardRecorderCachesOnlyQualifyingProblemAnswers checks that 2xx answers
+// and answers outside the refusal statuses keep no body even when they are
+// application/problem+json, while a qualifying problem answer is kept.
+func TestGuardRecorderCachesOnlyQualifyingProblemAnswers(t *testing.T) {
+	body := []byte(`{"type":"urn:test:kept"}`)
+	cases := []struct {
+		name        string
+		status      int
+		contentType string
+		wantProblem bool
+	}{
+		{
+			name: "ok", status: nethttp.StatusOK,
+			contentType: "application/problem+json",
+		},
+		{
+			name: "created", status: nethttp.StatusCreated,
+			contentType: "application/problem+json",
+		},
+		{
+			name: "no content", status: nethttp.StatusNoContent,
+			contentType: "application/problem+json",
+		},
+		{
+			name: "conflict", status: nethttp.StatusConflict,
+			contentType: "application/problem+json",
+		},
+		{
+			name: "too many requests", status: nethttp.StatusTooManyRequests,
+			contentType: "application/problem+json",
+		},
+		{
+			name: "service unavailable", status: nethttp.StatusServiceUnavailable,
+			contentType: "application/problem+json",
+		},
+		{
+			name: "forbidden", status: nethttp.StatusForbidden,
+			contentType: "application/problem+json", wantProblem: true,
+		},
+		{
+			name: "forbidden JSON", status: nethttp.StatusForbidden,
+			contentType: "application/json",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := newGuardRecorder()
+			recorder.Header().Set("Content-Type", tc.contentType)
+			recorder.WriteHeader(tc.status)
+			if _, err := recorder.Write(body); err != nil {
+				t.Fatalf("writing the guard body: %v", err)
+			}
+			if recorder.problem != tc.wantProblem {
+				t.Errorf("status %d with Content-Type %q set problem %v, want %v",
+					tc.status, tc.contentType, recorder.problem, tc.wantProblem)
+			}
+			if tc.wantProblem {
+				if !bytes.Equal(recorder.body, body) {
+					t.Errorf("the recorder kept body %q, want %q", recorder.body, body)
+				}
+				return
+			}
+			if len(recorder.body) != 0 || recorder.overflow {
+				t.Errorf("the recorder cached body %q with overflow %v, want neither",
+					recorder.body, recorder.overflow)
+			}
+		})
+	}
+}
+
+// TestGuardRecorderDiscardsTheBodyAfterTheRuling checks that reading the
+// problem type leaves no buffered body behind.
+func TestGuardRecorderDiscardsTheBodyAfterTheRuling(t *testing.T) {
+	recorder := newGuardRecorder()
+	recorder.Header().Set("Content-Type", "application/problem+json")
+	recorder.WriteHeader(nethttp.StatusForbidden)
+	if _, err := recorder.Write([]byte(
+		`{"type":"urn:test:ruled","title":"SECRET-TITLE"}`)); err != nil {
+		t.Fatalf("writing the guard body: %v", err)
+	}
+	reason, cause := recorder.problemReason()
+	if reason != "urn:test:ruled" || cause != "" {
+		t.Fatalf("problemReason returned (%q, %q), want (%q, \"\")",
+			reason, cause, "urn:test:ruled")
+	}
+	if len(recorder.body) != 0 {
+		t.Errorf("the recorder kept the body %q after the ruling", recorder.body)
+	}
+}
+
+// TestGuardRecorderContentTypeAfterWriteHeader checks that the content type
+// recorded with the status decides whether the answer is a problem document.
+func TestGuardRecorderContentTypeAfterWriteHeader(t *testing.T) {
+	recorder := newGuardRecorder()
+	recorder.Header().Set("Content-Type", "application/json")
+	recorder.WriteHeader(nethttp.StatusForbidden)
+	recorder.Header().Set("Content-Type", "application/problem+json")
+	if _, err := recorder.Write([]byte(`{"type":"urn:test:late"}`)); err != nil {
+		t.Fatalf("writing the guard body: %v", err)
+	}
+	if recorder.problem {
+		t.Error("a Content-Type changed after WriteHeader made the answer a problem document")
+	}
+	reason, cause := recorder.problemReason()
+	if reason != "" || cause != "" {
+		t.Errorf("problemReason returned (%q, %q), want empty", reason, cause)
+	}
+	if len(recorder.body) != 0 {
+		t.Errorf("the recorder cached body %q for a non-problem answer", recorder.body)
+	}
+}
+
+// TestGuardContentTypeChangedAfterWriteHeaderGivesNoReason checks through the
+// guard that a Content-Type changed after WriteHeader gives no end reason.
+func TestGuardContentTypeChangedAfterWriteHeaderGivesNoReason(t *testing.T) {
+	guard := fixtureTool(t, "tasks.get")
+	dispatcher := dispatchFunc(func(_ context.Context, _ string,
+		w nethttp.ResponseWriter, _ *nethttp.Request,
+	) error {
+		w.WriteHeader(nethttp.StatusForbidden)
+		w.Header().Set("Content-Type", "application/problem+json")
+		_, err := w.Write([]byte(`{"type":"urn:test:late"}`))
+		return err
+	})
+	ruling, err := guard.makeGuard(guardTestEventName, dispatcher, &stubAddresser{addressable: true},
+		stubNames{name: "acme"})(context.Background(),
+		guardAuthedRequest(t, context.Background()), json.RawMessage(`{"task":"42"}`))
+	if err != nil {
+		t.Fatalf("the guard run returned %v", err)
+	}
+	if ruling.refusal == nil || ruling.refusal.Code != guardForbiddenCode {
+		t.Fatalf("the verdict is %+v, want the Forbidden refusal", ruling)
+	}
+	if ruling.reason != "" || ruling.reasonCause != "" {
+		t.Errorf("the ruling carries reason (%q, %q), want none",
+			ruling.reason, ruling.reasonCause)
+	}
+}
+
+// TestGuardRecorderCountsBodyBytesAcrossWrites checks that the 64 KiB limit
+// counts the bytes of every Write together, not one Write at a time.
+func TestGuardRecorderCountsBodyBytesAcrossWrites(t *testing.T) {
+	const prefix = `{"type":"urn:test:chunked","pad":"`
+	const suffix = `"}`
+	const limit = 64 << 10
+	writeChunks := func(t *testing.T, recorder *guardRecorder, body []byte) {
+		t.Helper()
+		const chunk = 16 << 10
+		for start := 0; start < len(body); start += chunk {
+			end := min(start+chunk, len(body))
+			if _, err := recorder.Write(body[start:end]); err != nil {
+				t.Fatalf("writing chunk at %d: %v", start, err)
+			}
+		}
+	}
+	t.Run("past the limit", func(t *testing.T) {
+		body := []byte(prefix + strings.Repeat("x", limit+1-len(prefix)-len(suffix)) + suffix)
+		recorder := newGuardRecorder()
+		recorder.Header().Set("Content-Type", "application/problem+json")
+		recorder.WriteHeader(nethttp.StatusForbidden)
+		writeChunks(t, recorder, body)
+		if !recorder.overflow {
+			t.Error("a body past the limit written in chunks did not overflow")
+		}
+		if len(recorder.body) != 0 {
+			t.Errorf("the recorder kept %d bytes after overflow, want none", len(recorder.body))
+		}
+		reason, cause := recorder.problemReason()
+		if reason != "" || cause != "unreadable" {
+			t.Errorf("problemReason returned (%q, %q), want (\"\", \"unreadable\")",
+				reason, cause)
+		}
+	})
+	t.Run("at the limit", func(t *testing.T) {
+		body := []byte(prefix + strings.Repeat("y", limit-len(prefix)-len(suffix)) + suffix)
+		if len(body) != limit {
+			t.Fatalf("the body is %d bytes, want %d", len(body), limit)
+		}
+		recorder := newGuardRecorder()
+		recorder.Header().Set("Content-Type", "application/problem+json")
+		recorder.WriteHeader(nethttp.StatusForbidden)
+		writeChunks(t, recorder, body)
+		if recorder.overflow {
+			t.Error("a body of exactly the limit written in chunks overflowed")
+		}
+		reason, cause := recorder.problemReason()
+		if reason != "urn:test:chunked" || cause != "" {
+			t.Errorf("problemReason returned (%q, %q), want (%q, \"\")",
+				reason, cause, "urn:test:chunked")
+		}
+	})
 }
 
 // TestGuardSendsOnlyMatchingArguments checks that path, query and array parameters reach the guard as a tool call sends them, and other arguments do not.
@@ -701,4 +898,644 @@ func TestGuardBlockedRunEndsWithItsContext(t *testing.T) {
 	case <-time.After(coretest.Scale(5 * time.Second)):
 		t.Fatal("the guard run did not end with its context")
 	}
+}
+
+// guardAnswering returns a guard function whose replay answers with status,
+// contentType and body.
+func guardAnswering(t *testing.T, status int, contentType, body string,
+) func(context.Context, *nethttp.Request, json.RawMessage) (verdict, error) {
+	t.Helper()
+	guard := fixtureTool(t, "tasks.get")
+	dispatcher := dispatchFunc(func(_ context.Context, _ string,
+		w nethttp.ResponseWriter, _ *nethttp.Request,
+	) error {
+		if contentType != "" {
+			w.Header().Set("Content-Type", contentType)
+		}
+		w.WriteHeader(status)
+		if body != "" {
+			_, err := w.Write([]byte(body))
+			return err
+		}
+		return nil
+	})
+	return guard.makeGuard(guardTestEventName, dispatcher, &stubAddresser{addressable: true},
+		stubNames{name: "acme"})
+}
+
+// subscriptionGuardAdapting hands the subscription's context to guardFn as a
+// request carrying the test's bound tenant.
+func subscriptionGuardAdapting(t *testing.T,
+	guardFn func(context.Context, *nethttp.Request, json.RawMessage) (verdict, error),
+	arguments json.RawMessage,
+) func(context.Context) (verdict, error) {
+	return func(ctx context.Context) (verdict, error) {
+		return guardFn(ctx, guardAuthedRequest(t, ctx), arguments)
+	}
+}
+
+func errorReasonData(t *testing.T, err *jsonrpc.Error) (map[string]any, bool) {
+	t.Helper()
+	if len(err.Data) == 0 {
+		return nil, false
+	}
+	var data map[string]any
+	if decodeErr := json.Unmarshal(err.Data, &data); decodeErr != nil {
+		t.Fatalf("the error data is not a JSON object: %v: %s", decodeErr, err.Data)
+	}
+	return data, true
+}
+
+func assertNoReasonData(t *testing.T, err *jsonrpc.Error) {
+	t.Helper()
+	if len(err.Data) != 0 {
+		t.Errorf("the error carries data %s, want none", err.Data)
+	}
+	encoded, marshalErr := json.Marshal(err)
+	if marshalErr != nil {
+		t.Fatalf("encoding the error: %v", marshalErr)
+	}
+	if strings.Contains(string(encoded), `"data"`) {
+		t.Errorf("the encoded error carries a data member: %s", encoded)
+	}
+}
+
+func requireEndReasonWarning(t *testing.T, logs *bytes.Buffer, from, cause string) {
+	t.Helper()
+	if got := countSubscriptionLogs(t, logs, "mcp: an end reason was left out", "WARN"); got != 1 {
+		t.Fatalf("the end reason warning was logged %d times, want 1; logs:\n%s", got, logs.String())
+	}
+	warn := findSubscriptionLog(t, logs, "mcp: an end reason was left out", "WARN")
+	if got, _ := warn["from"].(string); got != from {
+		t.Errorf("the end reason warning names from %v, want %q", warn["from"], from)
+	}
+	if got, _ := warn["cause"].(string); got != cause {
+		t.Errorf("the end reason warning names cause %v, want %q", warn["cause"], cause)
+	}
+}
+
+// TestGuardProblemTypeIsTheOpeningRefusalReason checks that every status the
+// guard answer table refuses carries the problem document's type as
+// data.reason, and that nothing else of the document reaches the client or the
+// log.
+func TestGuardProblemTypeIsTheOpeningRefusalReason(t *testing.T) {
+	cases := []struct {
+		name        string
+		status      int
+		contentType string
+		code        int64
+	}{
+		{
+			name: "bad request", status: nethttp.StatusBadRequest,
+			contentType: "application/problem+json", code: guardInvalidParamsCode,
+		},
+		{
+			name: "unauthorized", status: nethttp.StatusUnauthorized,
+			contentType: "application/problem+json", code: guardForbiddenCode,
+		},
+		{
+			name: "forbidden", status: nethttp.StatusForbidden,
+			contentType: "application/problem+json", code: guardForbiddenCode,
+		},
+		{
+			name: "not found", status: nethttp.StatusNotFound,
+			contentType: "application/problem+json", code: guardForbiddenCode,
+		},
+		{
+			name: "gone", status: nethttp.StatusGone,
+			contentType: "application/problem+json", code: guardForbiddenCode,
+		},
+		{
+			name: "unprocessable entity", status: nethttp.StatusUnprocessableEntity,
+			contentType: "application/problem+json", code: guardInvalidParamsCode,
+		},
+		{
+			name: "media type with parameters and mixed case", status: nethttp.StatusForbidden,
+			contentType: "Application/Problem+JSON; charset=utf-8", code: guardForbiddenCode,
+		},
+	}
+	const (
+		problemType  = "urn:test:problem-type"
+		secretTitle  = "SECRET-TITLE"
+		secretDetail = "SECRET-DETAIL"
+		secretExtra  = "SECRET-EXTRA"
+	)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := fmt.Sprintf(`{"type":%q,"title":%q,"status":%d,"detail":%q,"extra":%q}`,
+				problemType, secretTitle, tc.status, secretDetail, secretExtra)
+			guardFn := guardAnswering(t, tc.status, tc.contentType, body)
+			_, _, sub, logs := newSubscriptionFixture(t, nil, subscriptionRequest(t, nil))
+			sub.guard = subscriptionGuardAdapting(t, guardFn, json.RawMessage(`{"task":"42"}`))
+			result := waitSubscription(t, startSubscriptionRun(sub, context.Background()))
+			if result.refused == nil {
+				t.Fatal("the opening returned no refusal")
+			}
+			if result.refused.Code != tc.code {
+				t.Errorf("the refusal code is %d, want %d", result.refused.Code, tc.code)
+			}
+			data, ok := errorReasonData(t, result.refused)
+			if !ok {
+				t.Fatalf("the refusal carries no data: %+v", result.refused)
+			}
+			if got, _ := data["reason"].(string); got != problemType {
+				t.Errorf("the refusal data.reason is %q, want %q", got, problemType)
+			}
+			if len(data) != 1 {
+				t.Errorf("the refusal data is %v, want only reason", data)
+			}
+			if got := countSubscriptionLogs(t, logs, "mcp: an end reason was left out", "WARN"); got != 0 {
+				t.Errorf("the refusal logged %d end reason warnings, want none:\n%s", got, logs.String())
+			}
+			for _, secret := range []string{secretTitle, secretDetail, secretExtra} {
+				if strings.Contains(string(result.refused.Data), secret) ||
+					strings.Contains(result.refused.Message, secret) ||
+					strings.Contains(logs.String(), secret) {
+					t.Errorf("the refusal or its log carries %q", secret)
+				}
+			}
+		})
+	}
+}
+
+// TestGuardProblemTypeIsTheTerminationReason checks that a guard answer that
+// ends an open subscription carries its problem type as data.reason, for both
+// -32024 and -32602.
+func TestGuardProblemTypeIsTheTerminationReason(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		code   int64
+	}{
+		{name: "bad request", status: nethttp.StatusBadRequest, code: guardInvalidParamsCode},
+		{name: "forbidden", status: nethttp.StatusForbidden, code: guardForbiddenCode},
+		{name: "not found", status: nethttp.StatusNotFound, code: guardForbiddenCode},
+		{name: "gone", status: nethttp.StatusGone, code: guardForbiddenCode},
+		{
+			name: "unprocessable entity", status: nethttp.StatusUnprocessableEntity,
+			code: guardInvalidParamsCode,
+		},
+	}
+	const problemType = "urn:test:terminated"
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const guardEvery = 10 * time.Second
+				req := subscriptionRequest(t, nil)
+				req.heartbeat = time.Hour
+				_, rec, sub, logs := newSubscriptionFixture(t, nil, req)
+				sub.guardEvery = guardEvery
+				guard := fixtureTool(t, "tasks.get")
+				calls := 0
+				dispatcher := dispatchFunc(func(_ context.Context, _ string,
+					w nethttp.ResponseWriter, _ *nethttp.Request,
+				) error {
+					calls++
+					if calls == 1 {
+						w.WriteHeader(nethttp.StatusOK)
+						return nil
+					}
+					w.Header().Set("Content-Type", "application/problem+json")
+					w.WriteHeader(tc.status)
+					body := fmt.Sprintf(
+						`{"type":%q,"title":"SECRET-TITLE","detail":"SECRET-DETAIL"}`,
+						problemType)
+					_, err := w.Write([]byte(body))
+					return err
+				})
+				guardFn := guard.makeGuard(guardTestEventName, dispatcher,
+					&stubAddresser{addressable: true}, stubNames{name: "acme"})
+				sub.guard = subscriptionGuardAdapting(t, guardFn, json.RawMessage(`{"task":"42"}`))
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				outcome := startSubscriptionRun(sub, ctx)
+				synctest.Wait()
+				time.Sleep(guardEvery + time.Second)
+				synctest.Wait()
+				result := waitSubscription(t, outcome)
+				if result.refused != nil || result.cause != nil {
+					t.Fatalf("run returned (%v, %v)", result.refused, result.cause)
+				}
+				frames := requireFrames(t, rec, "active", "terminated", "end")
+				terminated := frames[1].reason
+				if terminated == nil {
+					t.Fatal("the terminated notification carries no error")
+				}
+				if terminated.Code != tc.code {
+					t.Errorf("the terminated code is %d, want %d", terminated.Code, tc.code)
+				}
+				data, ok := errorReasonData(t, terminated)
+				if !ok {
+					t.Fatalf("the terminated error carries no data: %+v", terminated)
+				}
+				if got, _ := data["reason"].(string); got != problemType {
+					t.Errorf("the terminated data.reason is %q, want %q", got, problemType)
+				}
+				if len(data) != 1 {
+					t.Errorf("the terminated data is %v, want only reason", data)
+				}
+				if got := countSubscriptionLogs(t, logs, "mcp: an end reason was left out", "WARN"); got != 0 {
+					t.Errorf("the termination logged %d end reason warnings, want none:\n%s",
+						got, logs.String())
+				}
+				if strings.Contains(logs.String(), "SECRET-TITLE") ||
+					strings.Contains(logs.String(), "SECRET-DETAIL") {
+					t.Errorf("the logs carry the problem document:\n%s", logs.String())
+				}
+				ended := findSubscriptionLog(t, logs, "mcp: an event subscription has ended", "INFO")
+				wantEnd := "access_lost"
+				if tc.code == guardInvalidParamsCode {
+					wantEnd = "invalid_arguments"
+				}
+				if ended["reason"] != wantEnd {
+					t.Errorf("the ended reason is %v, want %s", ended["reason"], wantEnd)
+				}
+			})
+		})
+	}
+}
+
+// TestGuardProblemDocumentUsabilityBoundary checks which problem documents
+// give a reason, that unusable ones are left out with one Warn and the
+// matching cause, and that the value never reaches the log.
+func TestGuardProblemDocumentUsabilityBoundary(t *testing.T) {
+	const prefix = `{"type":"`
+	const suffix = `"}`
+	overLimit := prefix + strings.Repeat("a", (64<<10)+1-len(prefix)-len(suffix)) + suffix
+	const atLimitPrefix = `{"type":"urn:test:limit","pad":"`
+	atLimit := atLimitPrefix +
+		strings.Repeat("e", (64<<10)-len(atLimitPrefix)-len(suffix)) + suffix
+	long257 := "urn:" + strings.Repeat("b", 253)
+	long300 := "urn:" + strings.Repeat("c", 296)
+	allowed256 := "urn:" + strings.Repeat("d", 252)
+	controlType := "urn:test:" + string(rune(0x85))
+	statuses := []struct {
+		name   string
+		status int
+		code   int64
+	}{
+		{name: "bad request", status: nethttp.StatusBadRequest, code: guardInvalidParamsCode},
+		{name: "unauthorized", status: nethttp.StatusUnauthorized, code: guardForbiddenCode},
+		{name: "forbidden", status: nethttp.StatusForbidden, code: guardForbiddenCode},
+		{name: "not found", status: nethttp.StatusNotFound, code: guardForbiddenCode},
+		{name: "gone", status: nethttp.StatusGone, code: guardForbiddenCode},
+		{
+			name: "unprocessable entity", status: nethttp.StatusUnprocessableEntity,
+			code: guardInvalidParamsCode,
+		},
+	}
+	cases := []struct {
+		name        string
+		contentType string
+		body        string
+		wantReason  string
+		wantCause   string
+	}{
+		{
+			name: "application json", contentType: "application/json",
+			body: `{"type":"urn:test:json"}`,
+		},
+		{
+			name: "no content type", body: `{"type":"urn:test:none"}`,
+		},
+		{
+			name: "problem without a type", contentType: "application/problem+json",
+			body: `{"title":"SECRET-TITLE"}`,
+		},
+		{
+			name: "problem with about blank", contentType: "application/problem+json",
+			body: `{"type":"about:blank"}`,
+		},
+		{
+			name: "problem with an empty type", contentType: "application/problem+json",
+			body: `{"type":""}`,
+		},
+		{
+			name: "problem past 64 KiB", contentType: "application/problem+json",
+			body: overLimit, wantCause: "unreadable",
+		},
+		{
+			name: "problem of exactly 64 KiB", contentType: "application/problem+json",
+			body: atLimit, wantReason: "urn:test:limit",
+		},
+		{
+			name: "problem that is an array", contentType: "application/problem+json",
+			body: `[]`, wantCause: "unreadable",
+		},
+		{
+			name: "problem whose type is a number", contentType: "application/problem+json",
+			body: `{"type":123}`, wantCause: "unreadable",
+		},
+		{
+			name: "problem whose type is null", contentType: "application/problem+json",
+			body: `{"type":null}`, wantCause: "unreadable",
+		},
+		{
+			name: "problem that is not JSON", contentType: "application/problem+json",
+			body: `{"type":`, wantCause: "unreadable",
+		},
+		{
+			name: "problem with invalid UTF-8 in its type", contentType: "application/problem+json",
+			body: "{\"type\":\"urn:test:\xff\"}", wantCause: "unreadable",
+		},
+		{
+			name:        "problem with invalid UTF-8 beside a valid type",
+			contentType: "application/problem+json",
+			body:        "{\"type\":\"urn:test:SECRET-UTF8-BESIDE\",\"title\":\"\xff\"}",
+			wantCause:   "unreadable",
+		},
+		{
+			name: "reason of 257 bytes", contentType: "application/problem+json",
+			body: fmt.Sprintf(`{"type":%q}`, long257), wantCause: "too_long",
+		},
+		{
+			name: "reason of 300 bytes", contentType: "application/problem+json",
+			body: fmt.Sprintf(`{"type":%q}`, long300), wantCause: "too_long",
+		},
+		{
+			name: "reason with a control character", contentType: "application/problem+json",
+			body: fmt.Sprintf(`{"type":%q}`, controlType), wantCause: "control_character",
+		},
+		{
+			name: "reason of 256 bytes", contentType: "application/problem+json",
+			body: fmt.Sprintf(`{"type":%q}`, allowed256), wantReason: allowed256,
+		},
+	}
+	for _, tc := range cases {
+		for _, st := range statuses {
+			t.Run(tc.name+"/"+st.name, func(t *testing.T) {
+				guardFn := guardAnswering(t, st.status, tc.contentType, tc.body)
+				_, _, sub, logs := newSubscriptionFixture(t, nil, subscriptionRequest(t, nil))
+				sub.guard = subscriptionGuardAdapting(t, guardFn, json.RawMessage(`{"task":"42"}`))
+				result := waitSubscription(t, startSubscriptionRun(sub, context.Background()))
+				if result.refused == nil {
+					t.Fatal("the opening returned no refusal")
+				}
+				if result.refused.Code != st.code {
+					t.Errorf("the refusal code is %d, want %d", result.refused.Code, st.code)
+				}
+				if tc.wantReason == "" {
+					assertNoReasonData(t, result.refused)
+				} else {
+					data, ok := errorReasonData(t, result.refused)
+					if !ok {
+						t.Fatalf("the refusal carries no data: %+v", result.refused)
+					}
+					if got, _ := data["reason"].(string); got != tc.wantReason {
+						t.Errorf("the refusal data.reason is %q, want %q", got, tc.wantReason)
+					}
+					if len(data) != 1 {
+						t.Errorf("the refusal data is %v, want only reason", data)
+					}
+				}
+				if tc.wantCause == "" {
+					if got := countSubscriptionLogs(t, logs, "mcp: an end reason was left out",
+						"WARN"); got != 0 {
+						t.Errorf("the refusal logged %d end reason warnings, want none:\n%s",
+							got, logs.String())
+					}
+				} else {
+					requireEndReasonWarning(t, logs, "guard", tc.wantCause)
+				}
+				for value, name := range map[string]string{
+					long257: "the 257-byte value", long300: "the 300-byte value",
+					allowed256: "the 256-byte value", controlType: "the control-character value",
+					"urn:test:SECRET-UTF8-BESIDE": "the type beside invalid UTF-8",
+				} {
+					if strings.Contains(logs.String(), value) {
+						t.Errorf("the log carries %s", name)
+					}
+				}
+				if strings.Contains(logs.String(), "SECRET-TITLE") {
+					t.Error("the log carries the problem document's title")
+				}
+			})
+		}
+	}
+}
+
+// TestGuardAnswersThatDecideNothingSendNoReason checks that a successful
+// answer and a status outside the answer table neither refuse nor read the
+// problem document.
+func TestGuardAnswersThatDecideNothingSendNoReason(t *testing.T) {
+	const sentinel = "SECRET-PROBLEM-BODY"
+	cases := []struct {
+		name      string
+		status    int
+		wantError bool
+	}{
+		{name: "ok", status: nethttp.StatusOK},
+		{name: "conflict", status: nethttp.StatusConflict, wantError: true},
+		{name: "too many requests", status: nethttp.StatusTooManyRequests, wantError: true},
+		{name: "service unavailable", status: nethttp.StatusServiceUnavailable, wantError: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := fmt.Sprintf(`{"type":"urn:test:%s"}`, sentinel)
+			guard := fixtureTool(t, "tasks.get")
+			dispatcher := dispatchFunc(func(_ context.Context, _ string,
+				w nethttp.ResponseWriter, _ *nethttp.Request,
+			) error {
+				w.Header().Set("Content-Type", "application/problem+json")
+				w.WriteHeader(tc.status)
+				_, err := w.Write([]byte(body))
+				return err
+			})
+			ruling, err := guard.makeGuard(guardTestEventName, dispatcher,
+				&stubAddresser{addressable: true}, stubNames{name: "acme"})(context.Background(),
+				guardAuthedRequest(t, context.Background()), json.RawMessage(`{"task":"42"}`))
+			if tc.wantError {
+				if err == nil {
+					t.Fatalf("status %d returned no error", tc.status)
+				}
+				if ruling.refusal != nil {
+					t.Errorf("status %d returned refusal %+v, want none", tc.status, ruling.refusal)
+				}
+				if strings.Contains(err.Error(), sentinel) {
+					t.Errorf("the error carries the problem body: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("status %d returned %v", tc.status, err)
+			}
+			if ruling.refusal != nil {
+				t.Fatalf("status %d returned refusal %+v, want none", tc.status, ruling.refusal)
+			}
+		})
+	}
+}
+
+// TestGuardRefusalsWithoutAReplayCarryNoReason checks that a refusal made
+// before the guard returns an answer carries no data and logs no end reason
+// warning.
+func TestGuardRefusalsWithoutAReplayCarryNoReason(t *testing.T) {
+	cases := []struct {
+		name      string
+		authed    bool
+		arguments json.RawMessage
+		wantCode  int64
+	}{
+		{
+			name: "no bound tenant", authed: false,
+			arguments: json.RawMessage(`{"task":"42"}`), wantCode: guardForbiddenCode,
+		},
+		{
+			name: "arguments are not a JSON object", authed: true,
+			arguments: json.RawMessage(`[]`), wantCode: guardInvalidParamsCode,
+		},
+		{
+			name: "arguments miss the required path value", authed: true,
+			arguments: json.RawMessage(`{}`), wantCode: guardInvalidParamsCode,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dispatched := 0
+			guard := fixtureTool(t, "tasks.get")
+			dispatcher := dispatchFunc(func(_ context.Context, _ string,
+				w nethttp.ResponseWriter, _ *nethttp.Request,
+			) error {
+				dispatched++
+				w.WriteHeader(nethttp.StatusForbidden)
+				return nil
+			})
+			guardFn := guard.makeGuard(guardTestEventName, dispatcher,
+				&stubAddresser{addressable: true}, stubNames{name: "acme"})
+			_, _, sub, logs := newSubscriptionFixture(t, nil, subscriptionRequest(t, nil))
+			sub.guard = func(ctx context.Context) (verdict, error) {
+				var req *nethttp.Request
+				if tc.authed {
+					req = guardAuthedRequest(t, ctx)
+				} else {
+					req = replayFrom(t, ctx)
+				}
+				return guardFn(ctx, req, tc.arguments)
+			}
+			result := waitSubscription(t, startSubscriptionRun(sub, context.Background()))
+			if result.refused == nil || result.refused.Code != tc.wantCode {
+				t.Fatalf("the refusal is %+v, want code %d", result.refused, tc.wantCode)
+			}
+			assertNoReasonData(t, result.refused)
+			if got := countSubscriptionLogs(t, logs, "mcp: an end reason was left out", "WARN"); got != 0 {
+				t.Errorf("the refusal logged %d end reason warnings, want none:\n%s",
+					got, logs.String())
+			}
+			if dispatched != 0 {
+				t.Errorf("the guard dispatched %d times, want no replay", dispatched)
+			}
+		})
+	}
+}
+
+// TestGuardUnauthorizedDuringSubscriptionDropsTheReason checks that a 401
+// problem document on a later guard run ends the stream with the final result
+// alone, sends no data and logs no end reason warning.
+func TestGuardUnauthorizedDuringSubscriptionDropsTheReason(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const guardEvery = 10 * time.Second
+		req := subscriptionRequest(t, nil)
+		req.heartbeat = time.Hour
+		_, rec, sub, logs := newSubscriptionFixture(t, nil, req)
+		sub.guardEvery = guardEvery
+		guard := fixtureTool(t, "tasks.get")
+		calls := 0
+		dispatcher := dispatchFunc(func(_ context.Context, _ string,
+			w nethttp.ResponseWriter, _ *nethttp.Request,
+		) error {
+			calls++
+			if calls == 1 {
+				w.WriteHeader(nethttp.StatusOK)
+				return nil
+			}
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(nethttp.StatusUnauthorized)
+			_, err := w.Write([]byte(`{"type":"urn:test:expired"}`))
+			return err
+		})
+		guardFn := guard.makeGuard(guardTestEventName, dispatcher,
+			&stubAddresser{addressable: true}, stubNames{name: "acme"})
+		sub.guard = subscriptionGuardAdapting(t, guardFn, json.RawMessage(`{"task":"42"}`))
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		outcome := startSubscriptionRun(sub, ctx)
+		synctest.Wait()
+		time.Sleep(guardEvery + time.Second)
+		synctest.Wait()
+		result := waitSubscription(t, outcome)
+		if result.refused != nil || result.cause != nil {
+			t.Fatalf("run returned (%v, %v)", result.refused, result.cause)
+		}
+		requireFrames(t, rec, "active", "end")
+		if got := countSubscriptionLogs(t, logs, "mcp: an end reason was left out", "WARN"); got != 0 {
+			t.Errorf("the 401 logged %d end reason warnings, want none:\n%s", got, logs.String())
+		}
+		if strings.Contains(logs.String(), "urn:test:expired") {
+			t.Error("the log carries the problem type")
+		}
+		ended := findSubscriptionLog(t, logs, "mcp: an event subscription has ended", "INFO")
+		if ended["reason"] != "unauthenticated" {
+			t.Errorf("the ended reason is %v, want unauthenticated", ended["reason"])
+		}
+	})
+}
+
+// TestRecheckRefusalCarriesTheProblemType checks that a refusal from a recheck
+// run ends the subscription with the problem document's type as data.reason.
+func TestRecheckRefusalCarriesTheProblemType(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		req := subscriptionRequest(t, nil)
+		req.heartbeat = time.Hour
+		fake, rec, sub, logs := newSubscriptionFixture(t, nil, req)
+		stream := newRecheckStream(fake, make(chan struct{}))
+		attachRecheckStream(fake, stream)
+		sub.guardEvery = time.Hour
+		guard := fixtureTool(t, "tasks.get")
+		calls := 0
+		dispatcher := dispatchFunc(func(_ context.Context, _ string,
+			w nethttp.ResponseWriter, _ *nethttp.Request,
+		) error {
+			calls++
+			if calls == 1 {
+				w.WriteHeader(nethttp.StatusOK)
+				return nil
+			}
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(nethttp.StatusForbidden)
+			_, err := w.Write([]byte(`{"type":"urn:test:revoked-recheck"}`))
+			return err
+		})
+		guardFn := guard.makeGuard(guardTestEventName, dispatcher,
+			&stubAddresser{addressable: true}, stubNames{name: "acme"})
+		sub.guard = subscriptionGuardAdapting(t, guardFn, json.RawMessage(`{"task":"42"}`))
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		outcome := startSubscriptionRun(sub, ctx)
+		synctest.Wait()
+		if got := stream.recheckCount(); got != 1 {
+			t.Fatalf("Recheck was called %d times, want 1", got)
+		}
+		close(stream.channel(0))
+		result := waitRecheckOutcome(t, outcome,
+			"the subscription to end after the recheck refusal")
+		if result.refused != nil || result.cause != nil {
+			t.Fatalf("run returned (%v, %v)", result.refused, result.cause)
+		}
+		frames := requireFrames(t, rec, "active", "terminated", "end")
+		terminated := frames[1].reason
+		if terminated == nil || terminated.Code != guardForbiddenCode {
+			t.Fatalf("the terminated error is %+v, want code %d", terminated, guardForbiddenCode)
+		}
+		data, ok := errorReasonData(t, terminated)
+		if !ok {
+			t.Fatalf("the terminated error carries no data: %+v", terminated)
+		}
+		if got, _ := data["reason"].(string); got != "urn:test:revoked-recheck" {
+			t.Errorf("the terminated data.reason is %q, want urn:test:revoked-recheck", got)
+		}
+		if got := countSubscriptionLogs(t, logs, "mcp: an end reason was left out", "WARN"); got != 0 {
+			t.Errorf("the recheck refusal logged %d end reason warnings, want none:\n%s",
+				got, logs.String())
+		}
+	})
 }

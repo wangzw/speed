@@ -1256,6 +1256,66 @@ func TestEventStreamSourceEndReasonIsNotLogged(t *testing.T) {
 	}
 }
 
+// TestEventStreamGuardRefusalReasonIsNotLogged checks through the production
+// handler that a guard refusal's problem type reaches error.data.reason and
+// stays out of the logs.
+func TestEventStreamGuardRefusalReasonIsNotLogged(t *testing.T) {
+	const reason = "SECRET-GUARD-REASON"
+	var logs syncBuffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	source := newFakeSource()
+	guard := func(context.Context, *nethttp.Request, json.RawMessage) (verdict, error) {
+		return verdict{
+			refusal: &jsonrpc.Error{
+				Code:    guardForbiddenCode,
+				Message: "the guard endpoint refused the subscription",
+			},
+			reason: reason,
+		}, nil
+	}
+	kind := serveTestKind(t, serveTestType(serveTestEventName, ""), source, guard)
+	s := serveTestServer(kind)
+	body := serveTestModernBody(t, "guard-reason-1", eventsStreamMethod, map[string]any{
+		"name": serveTestEventName, "arguments": map[string]any{"task": "42"},
+	}, nil)
+	recorder := serveTestPost(t, routeHandlerWithLogger(s, logger), body,
+		serveTestModernHeaders(eventsStreamMethod, serveTestEventName))
+	if recorder.Code != nethttp.StatusOK {
+		t.Fatalf("the refusal answered %d: %s", recorder.Code, recorder.Body.String())
+	}
+	answer := serveTestDecodeObject(t, recorder.Body.Bytes())
+	errorObject, _ := answer["error"].(map[string]any)
+	if code, _ := errorObject["code"].(float64); code != float64(guardForbiddenCode) {
+		t.Errorf("the refusal code is %v, want %d", errorObject["code"], guardForbiddenCode)
+	}
+	data, _ := errorObject["data"].(map[string]any)
+	if got, _ := data["reason"].(string); got != reason {
+		t.Errorf("the refusal data.reason is %q, want %q", got, reason)
+	}
+	if strings.Contains(logs.String(), reason) {
+		t.Errorf("the logs carry the guard refusal reason:\n%s", logs.String())
+	}
+	var found bool
+	for _, record := range records(t, &logs) {
+		if record["msg"] != "mcp: an event subscription is refused" {
+			continue
+		}
+		found = true
+		if _, present := record["reason"]; present {
+			t.Errorf("the refusal record carries a reason member: %v", record)
+		}
+		if _, present := record["data"]; present {
+			t.Errorf("the refusal record carries a data member: %v", record)
+		}
+	}
+	if !found {
+		t.Fatalf("no guard refusal record was logged; logs:\n%s", logs.String())
+	}
+	if source.openCount() != 0 {
+		t.Errorf("Open was called %d times, want none", source.openCount())
+	}
+}
+
 // TestEventStreamRefusalRecordIsWrittenBeforeTheAnswer checks that the refusal record is in the log while the answer write is blocked.
 func TestEventStreamRefusalRecordIsWrittenBeforeTheAnswer(t *testing.T) {
 	const causeText = "the guard endpoint answered 500"
