@@ -62,10 +62,15 @@ func bodyDecode(encodings []string, maxDecodedBodyBytes int64, localizer i18n.Lo
 			return
 		}
 
+		var writer *bodyLimitWriter
+		if limited, ok := c.Writer.(*bodyLimitWriter); ok {
+			writer = limited
+		}
 		c.Request.Body = &decodedBody{
 			ReadCloser: nethttp.MaxBytesReader(c.Writer, decoderBelowReader{ReadCloser: decoder}, maxDecodedBodyBytes),
 			c:          c,
 			limit:      maxDecodedBodyBytes,
+			writer:     writer,
 			decoder:    decoder,
 			original:   original,
 		}
@@ -110,6 +115,7 @@ type decodedBody struct {
 	c        *gin.Context
 	limit    int64
 	once     sync.Once
+	writer   *bodyLimitWriter
 	decoder  io.Closer
 	original io.Closer
 }
@@ -143,6 +149,9 @@ func (b *decodedBody) Read(p []byte) (int, error) {
 				"a decoded request body reached the endpoint's decoded limit while being read",
 				"limit", b.limit,
 			)
+			if b.writer != nil {
+				b.writer.cross(tooLarge)
+			}
 		})
 	}
 	return n, err

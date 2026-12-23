@@ -62,8 +62,10 @@ decoder and loses its `Content-Encoding` and `Content-Length` headers; an
 unlisted or stacked coding is a 415 carrying `Accept-Encoding`; a coding
 header that cannot be read is a 400. The decoded bytes are bounded like the
 second step of the body limit: the first read past the bound records the
-`*net/http.MaxBytesError` in `c.Errors` and logs once, and the handler's
-reading decides the status. ADR-http-request-decoding records the placement.
+`*net/http.MaxBytesError` in `c.Errors` and logs once, and on a request that
+matched a route the body-limit layer answers 413, as it does for a read past
+`max-body-bytes`, whatever the handler does with the failed read.
+ADR-http-request-decoding records the placement.
 
 **An HTTP/2 listener's write-byte timeout is its `write-timeout`.** The module
 sets `net/http.HTTP2Config.WriteByteTimeout` to the listener's `write-timeout`:
@@ -535,6 +537,26 @@ the two tenant management modules apply `TenantAdminRouteGuard` themselves.
   reject. A response that has begun to go out is left as it is: `Fail` and the
   fallback both read gin's writer (`Context.Writer.Written`), and the fallback
   writes its 500 only when nothing has been committed.
+- **The body-limit layer answers an over-limit read itself.** On a request
+  that matched a route, the layer snapshots the response headers before it
+  hands the request on. The first read past the endpoint's `max-body-bytes`,
+  or past `max-decoded-body-bytes` on a decoding endpoint, made before the
+  response is committed turns everything written afterwards through
+  `c.Writer` (status, header changes, body, flushes) into nothing, and the
+  inner chain sees a written 413. Once the chain returns, the layer puts gin's
+  writer back, resets the response headers to its snapshot and answers 413
+  through `Fail` with that read's `*http.MaxBytesError` as `Cause`. The 413
+  carries no header the handler or an inner layer set, whether before or
+  after the crossing or through a `Header()` map kept from earlier; a header
+  an outer layer set before the request reached this layer stays. The
+  crossing read may run on another goroutine, so it only marks the crossing
+  and never touches the headers. No handler recognises the error to get the
+  status right: a `ShouldBindJSON` overrun is a 413, not a 400. A response
+  already committed when the read crossed the limit, or committed past the
+  layer's writer through `Unwrap` or a hijack, is left as it is. A request that
+  matches no route, or whose method the path does not allow, is never answered
+  413 by this layer, not even for a declared `Content-Length` over the limit:
+  its body is still bounded and the answer is the 404 or 405.
 - **A 401 that asks for a step-up is marked, not told apart by its status.**
   `MarkStepUp` and `IsStepUp` carry one boolean on the gin context, and `Fail`
   sets it for every 401 whose type is `TypeStepUp`. Every writer of that answer —
