@@ -417,7 +417,7 @@ func exercisePointerIsolation[T comparable](t *testing.T, first, second T, first
 
 	sequential := make(chan *T, len(queries))
 	engine := gin.New()
-	engine.Handle(nethttp.MethodGet, "/items", singlePointerHandler[T](t, sequential))
+	engine.Handle(nethttp.MethodGet, "/items", singlePointerHandler(t, sequential))
 	for _, query := range queries {
 		request := httptest.NewRequest(nethttp.MethodGet, "/items?"+query, nil)
 		recorder := httptest.NewRecorder()
@@ -443,7 +443,7 @@ func exercisePointerIsolation[T comparable](t *testing.T, first, second T, first
 
 	concurrent := make(chan *T, len(queries))
 	engine = gin.New()
-	engine.Handle(nethttp.MethodGet, "/items", singlePointerHandler[T](t, concurrent))
+	engine.Handle(nethttp.MethodGet, "/items", singlePointerHandler(t, concurrent))
 	statuses := make([]int, len(queries))
 	start := make(chan struct{})
 	var wait sync.WaitGroup

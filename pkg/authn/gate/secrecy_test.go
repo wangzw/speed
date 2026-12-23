@@ -32,7 +32,11 @@ func recordText(r slog.Record) string {
 			}
 			return
 		}
-		b.WriteString(" " + prefix + a.Key + "=" + v.String())
+		b.WriteString(" ")
+		b.WriteString(prefix)
+		b.WriteString(a.Key)
+		b.WriteString("=")
+		b.WriteString(v.String())
 	}
 	r.Attrs(func(a slog.Attr) bool {
 		write("", a)
@@ -63,7 +67,10 @@ func responseText(w *httptest.ResponseRecorder) string {
 	body, _ := io.ReadAll(res.Body)
 	var b strings.Builder
 	for name, values := range res.Header {
-		b.WriteString(name + ": " + strings.Join(values, ", ") + "\n")
+		b.WriteString(name)
+		b.WriteString(": ")
+		b.WriteString(strings.Join(values, ", "))
+		b.WriteString("\n")
 	}
 	b.Write(body)
 	return b.String()
