@@ -143,6 +143,8 @@ graph TD
 
 MCP 模块 `mcp`（[mcp](modules/design-mcp.md)）同样是 `pkg` 里的一个实现，交付登记 MCP 事件来源的 `events.Registry`。它 import `pkg/core`、`pkg/config`、`pkg/http`、`pkg/authn` 根包，可选的 `pkg/log`、`pkg/tenant` 根包与 `pkg/authz` 根包；接口包 `pkg/mcp/events` 只 import 标准库，提供 MCP 事件的模块 import 它，不 import `pkg/mcp`；纯子包 `pkg/mcp/manifest` 只 import `pkg/core`、`pkg/http` 与官方 MCP SDK（[REF-mcp-go-sdk](../references.md)）。它不被任何模块 import，SDK 与它的依赖只进 import 本模块或 `pkg/mcp/manifest` 的包的依赖闭包：宿主、为取得 `Instructions` 类型而 import `pkg/mcp` 的模块，以及离线生成工具清单而 import `pkg/mcp/manifest` 的构建工具。
 
+时间源模块 `clock`（[clock](modules/design-clock.md)）是根包自身即实现的能力目录：它只 import 标准库与 `pkg/core`，交付 `clock.Clock`，依赖方以可选依赖取用，取不到时用真实时钟；测试支持子包 `pkg/clock/clocktest` 只 import 标准库与 `pkg/clock`。静止报告 `pkg/quiesce`（[quiesce](modules/design-quiesce.md)）是只有一个接口的接口包，只 import 标准库，不登记模块；测试支持子包 `pkg/quiesce/quiescetest` 另 import `pkg/core`。两处测试支持子包都只供测试 import，`pkg/core` 不 import 这两个目录（不变量 2）。
+
 图中编码了以下约束。
 
 实现子包 import `pkg/core`（`init` 中注册所需）与自己的接口包，跨功能目录的依赖一律指向对方的接口包，不 import 任何其他功能目录的实现子包。实现所绑定的第三方库因此不进入不 import 它的依赖方的 `go.mod`；宿主的 `go.sum` 与实际下载则会经被 import 包的测试闭包带上同一 module 内兄弟实现所绑的库，只有读整图的操作会看到全部实现所绑的库（[ADR-module-layout](../adr/adr-module-layout.md)）；接口包自己封装的那个库则会传染，取用该功能即承受它（不变量 11）。
@@ -457,6 +459,7 @@ speed 不引入进程边界。宿主是单一进程，注册表与全部模块�
 | [config](modules/design-config.md) | 已实现 |
 | [log](modules/design-log.md) | 已实现 |
 | [clock](modules/design-clock.md) | 已实现 |
+| [quiesce](modules/design-quiesce.md) | 已实现 |
 | [db](modules/design-db.md) | 已实现 |
 | [http](modules/http/design-http.md) | 部分实现 |
 | [authn](modules/authn/design-authn.md) | 部分实现 |

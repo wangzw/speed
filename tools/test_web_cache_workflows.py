@@ -94,7 +94,7 @@ EXPECTED_CI_GATE_COMMANDS = {
         "./authn/internal/... ./authn/invite/... ./authn/invitemail/... "
         "./authn/mount/... ./authn/profile/... ./authn/provisioning/... "
         "./authn/session/... ./authn/sso/... ./authn/static/... ./authn/token/... "
-        "./authn/workload/... ./authz/... ./clock/... ./jobs/... ./observability/...'"
+        "./authn/workload/... ./authz/... ./clock/... ./jobs/... ./observability/... ./quiesce/...'"
     ),
     "go-race-pkg-2": (
         "make test-race MODULES=./pkg PACKAGES="
