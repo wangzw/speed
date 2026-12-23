@@ -285,10 +285,12 @@ module it prints zero issues without loading the packages.
 The PostgreSQL leg of every dialect case carries the `integration` tag and needs
 the repository's compose stack; a default run compiles none of it, and an
 integration run fails without it. The SQLite leg asks for nothing. `helpers_test.go` builds the product by hand over
-a real database handle (`pkg/internal/dbtest`) with a root key configured and
-every collaborator a case drives — the carrier, the bus, the audit sink, the
-settings store, the clock and the metric reader — each a stub whose answers the
-case chooses. `assembly_test.go` drives a real registry through the descriptor
-with stand-in modules for the database and the carrier, which is what holds each
-callback's stage. `dialect_test.go` runs the native SQL and the window counting
-on both engines under a clock that does not read in UTC.
+a raw SQLite handle opened without `pkg/db`'s defaults and a locator naming no
+time zone, so the UTC guards observe the driver's own conversion; its
+`BlindIndex` is a deterministic test digest, and every collaborator a case
+drives — the carrier, the bus, the audit sink, the settings store, the clock and
+the metric reader — is a stub whose answers the case chooses. `assembly_test.go`
+drives a real registry through the descriptor over `pkg/internal/dbtest` with a
+root key and stand-in modules for the database and the carrier, which is what
+holds each callback's stage. `dialect_test.go` runs the native SQL and the
+window counting on both engines under a clock that does not read in UTC.
