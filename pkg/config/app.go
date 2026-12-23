@@ -69,8 +69,7 @@ func (a *App) Root() *Command { return a.root }
 // the run before the drive begins and return nil or the error; a prelude's
 // error names the command that declared it and wraps the prelude's error. A
 // help request naming no command of the tree is an ErrUnknownCommand failure,
-// not help. The
-// lifecycle is driven once, so a tree is run once.
+// not help. The lifecycle is driven once, so a tree is run once.
 func (a *App) Execute(ctx context.Context) error {
 	if a.executed {
 		panic("config: Execute was called twice on one App. A run has one command line and " +
