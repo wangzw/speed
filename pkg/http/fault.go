@@ -103,7 +103,9 @@ func ProblemResponse(status int, description string) Response {
 
 // ProblemResponseOf declares one error answer whose request-binding refusals carry the
 // given problem type: the type is the one the entry point writes when it refuses the
-// request before the handler runs.
+// request before the handler runs, and on a 413 for a body read past its limit. A
+// request refused early because its declared Content-Length is over the limit gets no
+// declared type.
 func ProblemResponseOf(status int, description, problemType string) Response {
 	response := ProblemResponse(status, description)
 	response.ProblemType = problemType
