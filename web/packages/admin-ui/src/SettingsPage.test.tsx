@@ -14,6 +14,7 @@ import {
   hasCoarsePointerTouchTarget,
 } from '@speed/test-utils/emitted-css'
 import { mockMatchMedia } from '@speed/test-utils/matchMedia'
+import { enableThemeExitDuration } from '../test-utils/motion.js'
 import {
   createAdminOperations,
   makeAdminBackend,
@@ -530,6 +531,7 @@ describe('SettingsPage', () => {
           }),
       }),
     )
+    enableThemeExitDuration()
     renderWithProviders(<SettingsPage />, { operations })
     await screen.findByDisplayValue('5')
 
@@ -541,6 +543,7 @@ describe('SettingsPage', () => {
     await user.click(
       within(dialog).getByRole('button', { name: zhCN.common.confirm }),
     )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
     const save = screen.getByRole('button', {
       name: zhCN.settings.saveBar.save,

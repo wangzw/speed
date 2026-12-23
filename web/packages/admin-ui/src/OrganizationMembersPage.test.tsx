@@ -31,6 +31,7 @@ import type {
 } from './organization-operations.js'
 import { TEST_TIME_ZONE } from '@speed/test-utils/render'
 import { renderWithProviders } from '../test-utils/render.js'
+import { enableThemeExitDuration } from '../test-utils/motion.js'
 import {
   createAdminOperations,
   makeAdminBackend,
@@ -3427,6 +3428,7 @@ describe('the invitation issue control write attribution', () => {
           next_cursor: '',
         }),
     })
+    enableThemeExitDuration()
     renderPage(backend)
     await screen.findByText(PENDING_INVITATION.email)
     await user.type(
@@ -3442,6 +3444,7 @@ describe('the invitation issue control write attribution', () => {
     await user.click(
       await screen.findByRole('button', { name: zhCN.common.confirm }),
     )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
     const issue = screen.getByRole('button', {
       name: zhCN.invitations.issue.submit,

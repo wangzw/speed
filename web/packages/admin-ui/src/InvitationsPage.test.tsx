@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { restoreRealTimers } from '@speed/test-utils/timers'
 import { waitForCondition } from '@speed/test-utils/wait'
 import type { FeatureName } from '@speed/api-sdk/features'
-import { act, fireEvent, screen, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { formatInstant } from '@speed/i18n'
 import { InvitationsPage } from './InvitationsPage.js'
@@ -25,6 +25,7 @@ import {
   containerMaxWidthOf,
 } from '../test-utils/container-visibility.js'
 import { renderWithProviders, createAdminUiI18n } from '../test-utils/render.js'
+import { enableThemeExitDuration } from '../test-utils/motion.js'
 import { TEST_TIME_ZONE } from '@speed/test-utils/render'
 import { ADMIN_UI_NAMESPACE } from './resources.js'
 import { chooseAccount } from '../test-utils/account-selector.js'
@@ -4037,6 +4038,7 @@ describe('InvitationsPage write controls stay focusable', () => {
         Promise.resolve([member({ display_name: 'Member One' })]),
       removeMember: () => pending.promise,
     })
+    enableThemeExitDuration()
     renderWithProviders(<InvitationsPage />, { operations })
     await pickTenant(user)
     await screen.findByText('Member One')
@@ -4045,6 +4047,7 @@ describe('InvitationsPage write controls stay focusable', () => {
     await user.click(
       within(dialog).getByRole('button', { name: zhCN.common.confirm }),
     )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
     const remove = screen.getByRole('button', { name: zhCN.members.remove })
     const toggle = screen.getByRole('button', {
@@ -4255,6 +4258,7 @@ describe('InvitationsPage write attribution', () => {
         pending.promise.then(() => issuedInvitationFixture()),
       issueInvitation,
     })
+    enableThemeExitDuration()
     renderWithProviders(<InvitationsPage />, { operations })
     await pickTenant(user)
     await screen.findByText('ada@example.com')
@@ -4271,6 +4275,7 @@ describe('InvitationsPage write attribution', () => {
     await user.click(
       await screen.findByRole('button', { name: zhCN.common.confirm }),
     )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
     const issue = screen.getByRole('button', {
       name: zhCN.invitations.issue.submit,
