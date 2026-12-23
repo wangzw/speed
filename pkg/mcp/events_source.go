@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/mcp/events"
 )
 
@@ -33,9 +34,49 @@ type result[T any] struct {
 	err   error
 }
 
+type clockContextKey struct{}
+
+func withClock(ctx context.Context, c clock.Clock) context.Context {
+	if c == nil {
+		c = clock.Real()
+	}
+	return context.WithValue(ctx, clockContextKey{}, c)
+}
+
+func clockFromContext(ctx context.Context) clock.Clock {
+	if c, ok := ctx.Value(clockContextKey{}).(clock.Clock); ok && c != nil {
+		return c
+	}
+	return clock.Real()
+}
+
+type supervisedDeadlineKey struct{}
+
+// supervisedDeadline is the deadline supervise computed for its call on the
+// call's clock. It travels as a context value so callers that re-apply the
+// deadline elsewhere (the guard's replay) have the instant without reading it
+// from Deadline, which reports only the parent's real deadline.
+type supervisedDeadline struct {
+	clock    clock.Clock
+	deadline time.Time
+}
+
+func withSupervisedDeadline(ctx context.Context, c clock.Clock, deadline time.Time) context.Context {
+	return context.WithValue(ctx, supervisedDeadlineKey{}, supervisedDeadline{clock: c, deadline: deadline})
+}
+
+func supervisedDeadlineFromContext(ctx context.Context) (time.Time, clock.Clock, bool) {
+	d, ok := ctx.Value(supervisedDeadlineKey{}).(supervisedDeadline)
+	if !ok || d.clock == nil {
+		return time.Time{}, nil, false
+	}
+	return d.deadline, d.clock, true
+}
+
 // supervise runs call in a goroutine of its own. Its answer is what call returned, or an
 // error once ctx or the limit (0 is none) has ended it; a panic is an error. returned
 // closes when call has returned, which may be later. Guard runs go through it too.
+// The limit is measured on the clock ctx carries.
 func supervise[T any](ctx context.Context, limit time.Duration, logger *slog.Logger,
 	call func(context.Context) (T, error),
 ) (answer <-chan result[T], returned <-chan struct{}) {
@@ -120,7 +161,10 @@ func superviseAfter[T any](ctx context.Context, prev <-chan struct{}, limit time
 		}
 		callCtx := ctx
 		if limit > 0 {
-			callCtx, cancel = context.WithTimeout(ctx, limit)
+			c := clockFromContext(ctx)
+			deadline := c.Now().Add(limit)
+			callCtx, cancel = clock.WithDeadline(ctx, c, deadline)
+			callCtx = withSupervisedDeadline(callCtx, c, deadline)
 		}
 		func() {
 			defer func() {

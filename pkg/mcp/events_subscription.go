@@ -13,6 +13,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 
+	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/mcp/events"
 	"github.com/vislake/speed/pkg/mcp/eventsclient"
 )
@@ -64,13 +65,15 @@ func (s *subscription) run(ctx context.Context) (refused *jsonrpc.Error, cause e
 		s.logger = slog.Default()
 	}
 	s.trackGuard(nil)
+	c := clockFromContext(ctx)
 	r := &subscriptionRunner{
 		s:          s,
+		clock:      c,
 		ctx:        ctx,
 		retryDelay: readRetryInitialDelay,
 	}
 	r.subCtx, r.cancel = context.WithCancel(ctx)
-	r.openingCtx, r.cancelOpening = context.WithTimeout(ctx, subscriptionOpeningLimit)
+	r.openingCtx, r.cancelOpening = clock.WithTimeout(ctx, c, subscriptionOpeningLimit)
 	defer func() {
 		r.cancel()
 		r.cancelOpening()
@@ -103,7 +106,8 @@ func (s *subscription) trackGuard(returned <-chan struct{}) {
 }
 
 type subscriptionRunner struct {
-	s *subscription
+	s     *subscription
+	clock clock.Clock
 
 	ctx           context.Context
 	subCtx        context.Context
@@ -137,8 +141,22 @@ type subscriptionRunner struct {
 	wantImmediateRead bool
 }
 
+func (r *subscriptionRunner) timeSource() clock.Clock {
+	if r.clock != nil {
+		return r.clock
+	}
+	if r.subCtx != nil {
+		return clockFromContext(r.subCtx)
+	}
+	return clockFromContext(r.ctx)
+}
+
+func (r *subscriptionRunner) now() time.Time {
+	return r.timeSource().Now()
+}
+
 func (r *subscriptionRunner) execute() (*jsonrpc.Error, error) {
-	openingTime := time.Now()
+	openingTime := r.now()
 	if r.s.request.cursor != nil && r.s.request.maxAge != nil {
 		r.notBefore = openingTime.Add(-*r.s.request.maxAge)
 	}
@@ -220,13 +238,13 @@ func (r *subscriptionRunner) execute() (*jsonrpc.Error, error) {
 			r.finishFirstActiveFailure(activeErr)
 			return nil, nil
 		}
-		r.lastMessageAt = time.Now()
+		r.lastMessageAt = r.now()
 		r.finishOpening(false)
 		r.wantImmediateRead = true
 		return r.loop()
 	}
 
-	firstStart := time.Now()
+	firstStart := r.now()
 	firstAnswer := r.s.calls.read(r.subCtx, *r.s.request.cursor, r.notBefore)
 	firstRes, firstErr := awaitOpening(r.ctx, r.openingCtx, r.s.draining, firstAnswer)
 	r.lastReadStart = firstStart
@@ -257,7 +275,7 @@ func (r *subscriptionRunner) execute() (*jsonrpc.Error, error) {
 		r.finishFirstActiveFailure(activeErr)
 		return nil, nil
 	}
-	r.lastMessageAt = time.Now()
+	r.lastMessageAt = r.now()
 	r.finishOpening(page.Truncated)
 	r.position = activeCursor
 	if page.Truncated {
@@ -396,7 +414,7 @@ func (r *subscriptionRunner) finishOpening(truncated bool) {
 	r.cancelOpening()
 	r.s.logger.Info("mcp: an event subscription has opened", "truncated", truncated)
 	if r.guardConfigured() {
-		r.nextGuardAt = time.Now().Add(r.s.guardEvery)
+		r.nextGuardAt = r.now().Add(r.s.guardEvery)
 	}
 }
 
@@ -549,19 +567,19 @@ func (r *subscriptionRunner) writeActive(cursor string, truncated bool) bool {
 	if err := r.s.frames.active(cursor, truncated); err != nil {
 		return r.finishWriteFailure(err)
 	}
-	r.lastMessageAt = time.Now()
+	r.lastMessageAt = r.now()
 	return false
 }
 
 func (r *subscriptionRunner) beatIfDue() bool {
-	now := time.Now()
+	now := r.now()
 	if now.Before(r.lastMessageAt.Add(r.s.request.heartbeat)) {
 		return false
 	}
 	if err := r.s.frames.beat(r.position); err != nil {
 		return r.finishWriteFailure(err)
 	}
-	r.lastMessageAt = time.Now()
+	r.lastMessageAt = now
 	if !r.retryPending {
 		r.wantImmediateRead = true
 	}
@@ -613,7 +631,7 @@ func (r *subscriptionRunner) consumePage(page sourcePage) bool {
 			return r.finishWriteFailure(err)
 		}
 		written = append(written, event)
-		r.lastMessageAt = time.Now()
+		r.lastMessageAt = r.now()
 		r.sent++
 		r.position = event.Cursor
 	}
@@ -702,7 +720,7 @@ func (r *subscriptionRunner) handleReadFailure(err error, recheck <-chan struct{
 			"the event source could not be read")); werr != nil {
 			return r.finishWriteFailure(werr)
 		}
-		r.lastMessageAt = time.Now()
+		r.lastMessageAt = r.now()
 		r.retryPending = true
 		r.wantImmediateRead = false
 		r.retryAt = r.lastMessageAt.Add(r.retryDelay)
@@ -735,13 +753,13 @@ func (r *subscriptionRunner) handleGuardAnswer(ans result[verdict]) bool {
 		r.s.logger.Warn("mcp: the guard could not be checked",
 			"guard", r.s.guardName, "error", ans.err)
 		if r.guardConfigured() {
-			r.nextGuardAt = time.Now().Add(r.s.guardEvery)
+			r.nextGuardAt = r.now().Add(r.s.guardEvery)
 		}
 		return false
 	}
 	if ans.value.refusal == nil {
 		if r.guardConfigured() {
-			r.nextGuardAt = time.Now().Add(r.s.guardEvery)
+			r.nextGuardAt = r.now().Add(r.s.guardEvery)
 		}
 		return false
 	}
@@ -786,7 +804,7 @@ func (r *subscriptionRunner) applyDueGuard() bool {
 			}
 			return false
 		}
-		if !r.launchDueGuard(time.Now()) {
+		if !r.launchDueGuard(r.now()) {
 			return false
 		}
 	}
@@ -840,7 +858,7 @@ func (r *subscriptionRunner) launchRead(now time.Time) {
 }
 
 func (r *subscriptionRunner) loop() (*jsonrpc.Error, error) {
-	timer := time.NewTimer(time.Hour)
+	timer := r.timeSource().NewTimer(time.Hour)
 	defer timer.Stop()
 	for {
 		if r.finishIfEnding() {
@@ -855,14 +873,14 @@ func (r *subscriptionRunner) loop() (*jsonrpc.Error, error) {
 		if r.sourceIdle != nil && channelClosed(r.sourceIdle) {
 			r.sourceIdle = nil
 		}
-		now := time.Now()
+		now := r.now()
 		beatDue := !now.Before(r.lastMessageAt.Add(r.s.request.heartbeat))
 		if beatDue {
 			if err := r.s.frames.beat(r.position); err != nil {
 				r.finishWriteFailure(err)
 				return nil, nil
 			}
-			r.lastMessageAt = time.Now()
+			r.lastMessageAt = r.now()
 			now = r.lastMessageAt
 			if r.finishIfEnding() {
 				return nil, nil
@@ -913,7 +931,7 @@ func (r *subscriptionRunner) loop() (*jsonrpc.Error, error) {
 				consider(deadline)
 			}
 		}
-		wait := time.Until(next)
+		wait := next.Sub(now)
 		if wait < 0 {
 			wait = 0
 		}
@@ -954,7 +972,7 @@ func (r *subscriptionRunner) loop() (*jsonrpc.Error, error) {
 		case <-drainingC:
 			r.finishDrained()
 			return nil, nil
-		case <-timer.C:
+		case <-timer.C():
 		case <-idleC:
 			r.sourceIdle = nil
 		case <-guardReturnedC:

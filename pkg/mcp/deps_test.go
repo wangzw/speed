@@ -30,6 +30,7 @@ var designDependencies = map[string]bool{
 	modulePrefix + "/tenant":           true,
 	modulePrefix + "/authz":            true,
 	modulePrefix + "/log":              true,
+	modulePrefix + "/clock":            true,
 	modulePrefix + "/mcp/events":       true,
 	modulePrefix + "/mcp/eventsclient": true,
 	modulePrefix + "/mcp/manifest":     true,

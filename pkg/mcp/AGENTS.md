@@ -246,7 +246,10 @@ checks that `pkg/mcp` and `pkg/mcp/manifest` stay inside the design import
 set and that no module below `pkg/mcp` reaches either package, so the SDK
 stays out of those closures. `github.com/google/jsonschema-go`, already in the
 SDK's closure, checks the schemas of event types and the arguments of a
-subscription.
+subscription. `pkg/clock` is in the design import set for the optional clock
+the subscription timing follows: the heartbeat, the guard interval, the read
+retry back-off, and the opening and per-call limits. Write deadlines on the
+stream stay on the real clock.
 
 `pkg/mcp/eventsclient` imports the standard library alone, which its own
 `deps_test.go` holds; this module imports it for the wire constants.

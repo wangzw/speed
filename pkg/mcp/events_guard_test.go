@@ -16,6 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 
 	"github.com/vislake/speed/pkg/authn/authntest"
+	"github.com/vislake/speed/pkg/clock/clocktest"
 	"github.com/vislake/speed/pkg/core/coretest"
 	speedhttp "github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/mcp/eventsclient"
@@ -1539,4 +1540,150 @@ func TestRecheckRefusalCarriesTheProblemType(t *testing.T) {
 				got, logs.String())
 		}
 	})
+}
+
+type guardReplayStart struct {
+	deadline time.Time
+	ok       bool
+	err      error
+}
+
+// TestGuardReplayDeadlineFollowsTheClock checks that a guard replay runs until
+// the manual clock reaches the guard's call deadline, then ends with it. The
+// manual clock is tried far in the past and far in the future.
+func TestGuardReplayDeadlineFollowsTheClock(t *testing.T) {
+	starts := []struct {
+		name  string
+		start time.Time
+	}{
+		{name: "manual clock far in the past", start: time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)},
+		{name: "manual clock far in the future", start: time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)},
+	}
+	for _, sc := range starts {
+		t.Run(sc.name, func(t *testing.T) {
+			manual := clocktest.New(sc.start)
+			guard := fixtureTool(t, "tasks.get")
+			entered := make(chan guardReplayStart, 1)
+			var replayEnd error
+			dispatcher := dispatchFunc(func(_ context.Context, _ string, _ nethttp.ResponseWriter,
+				r *nethttp.Request,
+			) error {
+				got, ok := r.Context().Deadline()
+				entered <- guardReplayStart{deadline: got, ok: ok, err: r.Context().Err()}
+				<-r.Context().Done()
+				replayEnd = r.Context().Err()
+				return replayEnd
+			})
+			guardFn := guard.makeGuard(guardTestEventName, dispatcher, &stubAddresser{addressable: true},
+				stubNames{name: "acme"})
+			base := withClock(context.Background(), manual)
+			req := guardAuthedRequest(t, base)
+			logger, _ := sourceCallsTestLogger()
+			answer, returned := supervise(base, eventSourceCallLimit, logger,
+				func(ctx context.Context) (verdict, error) {
+					return guardFn(ctx, req, json.RawMessage(`{"task":"42"}`))
+				})
+			var got guardReplayStart
+			select {
+			case got = <-entered:
+			case <-time.After(coretest.Scale(5 * time.Second)):
+				t.Fatal("the guard replay did not start")
+			}
+			if got.err != nil {
+				t.Fatalf("the replay context ended before the clock reached its deadline: %v", got.err)
+			}
+			if got.ok {
+				t.Fatalf("the replay Deadline() = %v, %v, want none on a manual clock context", got.deadline, got.ok)
+			}
+			select {
+			case out := <-answer:
+				t.Fatalf("the guard run ended before the clock reached its deadline: %+v", out)
+			default:
+			}
+			manual.Advance(eventSourceCallLimit)
+			select {
+			case out := <-answer:
+				if !errors.Is(out.err, context.DeadlineExceeded) {
+					t.Fatalf("the guard run ended with %v, want %v", out.err, context.DeadlineExceeded)
+				}
+				if out.value.refusal != nil || out.value.unauthenticated {
+					t.Errorf("the expired guard run returned verdict %+v, want no decision", out.value)
+				}
+			case <-time.After(coretest.Scale(5 * time.Second)):
+				t.Fatal("the guard run did not end when the clock passed its deadline")
+			}
+			select {
+			case <-returned:
+			case <-time.After(coretest.Scale(5 * time.Second)):
+				t.Fatal("the guard call did not return after the clock passed its deadline")
+			}
+			if !errors.Is(replayEnd, context.DeadlineExceeded) {
+				t.Errorf("the replayed request's context ended with %v, want %v",
+					replayEnd, context.DeadlineExceeded)
+			}
+		})
+	}
+}
+
+// TestGuardReplayKeepsARealRequestDeadline checks that a guard replay with a
+// one-hour real request deadline and a manual clock far in the past or far in
+// the future replays and keeps the request's deadline.
+func TestGuardReplayKeepsARealRequestDeadline(t *testing.T) {
+	starts := []struct {
+		name  string
+		start time.Time
+	}{
+		{name: "manual clock far in the past", start: time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)},
+		{name: "manual clock far in the future", start: time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)},
+	}
+	for _, sc := range starts {
+		t.Run(sc.name, func(t *testing.T) {
+			manual := clocktest.New(sc.start)
+			guard := fixtureTool(t, "tasks.get")
+			var got guardReplayStart
+			dispatcher := dispatchFunc(func(_ context.Context, _ string,
+				w nethttp.ResponseWriter, r *nethttp.Request,
+			) error {
+				deadline, ok := r.Context().Deadline()
+				got = guardReplayStart{deadline: deadline, ok: ok, err: r.Context().Err()}
+				w.WriteHeader(nethttp.StatusOK)
+				return nil
+			})
+			guardFn := guard.makeGuard(guardTestEventName, dispatcher, &stubAddresser{addressable: true},
+				stubNames{name: "acme"})
+			reqCtx, cancelRequest := context.WithTimeout(withClock(context.Background(), manual), time.Hour)
+			defer cancelRequest()
+			wantDeadline, _ := reqCtx.Deadline()
+			req := guardAuthedRequest(t, reqCtx)
+			logger, _ := sourceCallsTestLogger()
+			answer, returned := supervise(reqCtx, eventSourceCallLimit, logger,
+				func(ctx context.Context) (verdict, error) {
+					return guardFn(ctx, req, json.RawMessage(`{"task":"42"}`))
+				})
+			var out result[verdict]
+			select {
+			case out = <-answer:
+			case <-time.After(coretest.Scale(5 * time.Second)):
+				t.Fatal("the guard run with a real request deadline did not answer")
+			}
+			select {
+			case <-returned:
+			case <-time.After(coretest.Scale(5 * time.Second)):
+				t.Fatal("the guard call did not return")
+			}
+			if out.err != nil {
+				t.Fatalf("the guard run returned %v", out.err)
+			}
+			if out.value.refusal != nil || out.value.unauthenticated {
+				t.Fatalf("the guard refused: %+v", out.value)
+			}
+			if got.err != nil {
+				t.Fatalf("the replay context ended before dispatch: %v", got.err)
+			}
+			if !got.ok || !got.deadline.Equal(wantDeadline) {
+				t.Fatalf("the replay Deadline() = %v, %v, want the request's %v, true",
+					got.deadline, got.ok, wantDeadline)
+			}
+		})
+	}
 }

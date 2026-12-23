@@ -25,6 +25,7 @@ import (
 	"github.com/vislake/speed/pkg/authz"
 	"github.com/vislake/speed/pkg/authz/authztest"
 	"github.com/vislake/speed/pkg/authz/guard"
+	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/core/coretest"
@@ -88,7 +89,9 @@ var tasksSpec = speedhttp.Spec{
 	Document: []byte(tasksFragment),
 }
 
-type credentials struct{}
+type credentials struct {
+	clock clock.Clock
+}
 
 func (credentials) Name() string { return "stub" }
 
@@ -96,7 +99,7 @@ func (credentials) Accepts() authn.Accepts {
 	return authn.Accepts{Schemes: []string{"bearer"}}
 }
 
-func (credentials) Verify(_ context.Context, c authn.Credential) authn.Verdict {
+func (v credentials) Verify(_ context.Context, c authn.Credential) authn.Verdict {
 	var bound string
 	switch c.Value {
 	case "alice":
@@ -116,11 +119,15 @@ func (credentials) Verify(_ context.Context, c authn.Credential) authn.Verdict {
 	if c.Value == "bob-globex" {
 		account = "bob"
 	}
+	authTime := time.Now()
+	if v.clock != nil {
+		authTime = v.clock.Now()
+	}
 	return authn.Authenticated(authn.Principal{
 		Account:     account,
 		Methods:     []authn.Method{authn.MethodPassword},
 		Assurance:   authn.AssuranceSingle,
-		AuthTime:    time.Now(),
+		AuthTime:    authTime,
 		BoundTenant: bound,
 	})
 }
@@ -273,6 +280,7 @@ type chainSetup struct {
 	verifier       authn.Verifier
 	enforcer       *authztest.Enforcer
 	catalog        *authztest.Catalog
+	clock          clock.Clock
 }
 
 // assembly drives the walk-through's assembly: the real http module, the authn
@@ -366,7 +374,7 @@ func assemblyWithSetup(t *testing.T, setup chainSetup,
 	}
 	verifier := setup.verifier
 	if verifier == nil {
-		verifier = credentials{}
+		verifier = credentials{clock: setup.clock}
 	}
 
 	reader := authntest.ConfigReaderAll(t, body, database, journalModule, entry, gateway,
@@ -374,6 +382,10 @@ func assemblyWithSetup(t *testing.T, setup chainSetup,
 
 	reg := core.New()
 	reg.Register(config.Module())
+	if setup.clock != nil {
+		reg.Register(clock.Module())
+		reg.Supply(setup.clock, clock.ModuleName)
+	}
 	reg.Register(database)
 	reg.Register(journalModule)
 	reg.Register(entry)

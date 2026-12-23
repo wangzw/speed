@@ -540,6 +540,7 @@ JSON-RPC 错误的 HTTP 状态码：`-32020`、`-32022` 与 `-32602` 为 400，�
 | `pkg/tenant` 根包 | 可选：`Addresser` 写入租户名，`EndpointTenancy` 判断目标端点是否解析租户，`NameResolver` 把限定租户换成名字，`Catalog` 读限定租户的行 |
 | `pkg/authz` 根包 | 可选：`Gate`，登记开放 |
 | `pkg/log` | 可选：SDK 的日志与启动诊断 |
+| `pkg/clock` | 可选：事件订阅的心跳、把关接口重新执行的间隔、读取失败后的重读退避、打开的时限与单次来源及把关调用的时限按它计，没有提供者时取实时时钟；消息写出的写期限由连接按实时计，不跟随它 |
 | 官方 Go SDK（[REF-mcp-go-sdk](../../references.md)） | 协议、可流式 HTTP 传输、工具的登记与分发；events 扩展的声明、`events/list` 的分发与 JSON-RPC 消息的编解码 |
 
 **依赖方向自上而下。** 本模块位于 `pkg/http`、`pkg/authn` 根包、`pkg/tenant` 根包与 `pkg/authz` 根包之上，它们都不 import `pkg/mcp`；`pkg/mcp` 不被任何模块 import。纯子包 `pkg/mcp/manifest` 只 import `pkg/core`、`pkg/http` 与官方 SDK，位于本模块之下；下面的模块同样不得 import 它。SDK 与它的依赖只进 import 本模块或 `pkg/mcp/manifest` 的包的依赖闭包：宿主、为取得 `Instructions` 类型而 import `pkg/mcp` 的模块，以及离线生成工具清单而 import `pkg/mcp/manifest` 的构建工具。`pkg/mcp/deps_test.go` 校验本模块与 `pkg/mcp/manifest` 的直接 import 都在设计的依赖集合内，并校验下面的模块的闭包不含这两者。接口包 `pkg/mcp/events` 只 import 标准库，提供 MCP 事件的模块都可以 import 它，SDK 不会因此进入它们的依赖闭包；`pkg/mcp/events/deps_test.go` 校验它的依赖闭包。导出包 `pkg/mcp/eventsclient` 同样只 import 标准库，本模块 import 它取协议常量，宿主的测试 import 它订阅事件，SDK 不会因此进入它的依赖闭包；`pkg/mcp/eventsclient/deps_test.go` 校验这一点。导出包 `pkg/mcp/eventsgen` 只 import `pkg/internal/openapigen` 与标准库，经它带进生成器的构建期库（[REF-swaggest-openapi-go](../../references.md)），只供生成测试使用；本模块不 import 它，`pkg/mcp/deps_test.go` 点名它，并校验本模块的依赖闭包里没有它。

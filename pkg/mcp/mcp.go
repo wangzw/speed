@@ -13,7 +13,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/gin-gonic/gin"
+
 	"github.com/vislake/speed/pkg/authz"
+	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/http"
@@ -37,6 +40,7 @@ func Module() core.Module {
 		Requires: []core.Requirement{
 			{Token: (*http.Router)(nil)},
 			{Token: (*http.Dispatcher)(nil)},
+			{Token: (*clock.Clock)(nil), Optional: true},
 			{Token: (*tenant.Addresser)(nil), Optional: true},
 			{Token: (*tenant.EndpointTenancy)(nil), Optional: true},
 			{Token: (*tenant.NameResolver)(nil), Optional: true},
@@ -60,6 +64,7 @@ type product struct {
 	servers  map[string]*server
 	logger   *slog.Logger
 	registry eventRegistry
+	clock    clock.Clock
 }
 
 func prepare(_ context.Context, reg *core.Registry) (core.Enablement, error) {
@@ -81,6 +86,7 @@ func prepare(_ context.Context, reg *core.Registry) (core.Enablement, error) {
 }
 
 func newModule(_ context.Context, reg *core.Registry) (any, error) {
+	c := clock.Of(reg)
 	cfg, err := readConfig(reg)
 	if err != nil {
 		return nil, err
@@ -93,7 +99,7 @@ func newModule(_ context.Context, reg *core.Registry) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &product{servers: servers, logger: logger}, nil
+	return &product{servers: servers, logger: logger, clock: c}, nil
 }
 
 func readConfig(reg *core.Registry) (moduleConfig, error) {
@@ -171,13 +177,20 @@ func initModule(_ context.Context, reg *core.Registry, instance any) error {
 				"drop that declaration. Change the server path",
 				ErrInvalidConfig, name, s.endpoint, s.path)
 		}
-		endpoint.Route(nethttp.MethodPost, s.path, s.mount())
+		endpoint.Route(nethttp.MethodPost, s.path, withRequestClock(p.clock, s.mount()))
 		if gate != nil {
 			gate.Open(nethttp.MethodPost, s.path)
 			opened[s.path] = true
 		}
 	}
 	return nil
+}
+
+func withRequestClock(c clock.Clock, next gin.HandlerFunc) gin.HandlerFunc {
+	return func(gc *gin.Context) {
+		gc.Request = gc.Request.WithContext(withClock(gc.Request.Context(), c))
+		next(gc)
+	}
 }
 
 func resolveGate(reg *core.Registry) (authz.Gate, error) {
