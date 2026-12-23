@@ -2,12 +2,16 @@ package db
 
 import (
 	"database/sql"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"github.com/vislake/speed/pkg/core/coretest"
 )
 
 func writtenRow(t *testing.T, product *database) encryptedModel {
@@ -135,7 +139,10 @@ func TestAMapWriteLeavesTheCallersValuesInPlainText(t *testing.T) {
 // handed to many updates at once — a fixed set of redactions applied to whichever rows a request.
 func TestAnUpdateMapSharedBetweenGoroutinesStaysReadOnly(t *testing.T) {
 	const writers, rounds = 16, 4
-	product := assembleEncrypted(t, encryptedDSN(t), encryptedRootKeyItem)
+	// The writers serialize on one file, and the lock contention is incidental to what this case
+	// checks, so its wait is generous on a loaded host rather than the dialect's 5 seconds.
+	locator := fmt.Sprintf("%s?_busy_timeout=%d", encryptedDSN(t), coretest.Scale(30*time.Second).Milliseconds())
+	product := assembleEncrypted(t, locator, encryptedRootKeyItem)
 	createEncryptedTable(t, product)
 	ids := make([]uint, writers)
 	for i := range ids {
