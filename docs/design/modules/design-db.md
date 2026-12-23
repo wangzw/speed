@@ -46,6 +46,8 @@ const (
     SQLite   Dialect = "sqlite"
 )
 
+func (d Dialect) MaxBindVariables() int
+
 type Database interface {
     DB() *gorm.DB
     Dialect() Dialect
@@ -66,7 +68,7 @@ func OpenedFrom(*gorm.DB) (*gorm.DB, bool)
 func Connection(ctx context.Context, handle *gorm.DB, wait time.Duration, fn func(session *gorm.DB) error) error
 ```
 
-本模块的产物经 `DB` 返回的句柄，已装好构造它的那次 `New` 收取的插件：驱动里的 `New` 按启用集收取，宿主在驱动之外对尚未消解的注册表调用的 `New` 收取那个注册表里全部已登记模块的声明（见插件的安装）；宿主预置的实例须是本模块的产物，见本模块自身的阶段行为。`Dialect` 供调用方在原生 SQL 上按方言分支：占位符写法与函数名在方言之间有差异，GORM 的查询构造器屏蔽了这部分，绕过它写的语句没有。方言的取值同时是迁移集中子目录的名字，新增一种方言即在这个集合里增加一个取值。
+本模块的产物经 `DB` 返回的句柄，已装好构造它的那次 `New` 收取的插件：驱动里的 `New` 按启用集收取，宿主在驱动之外对尚未消解的注册表调用的 `New` 收取那个注册表里全部已登记模块的声明（见插件的安装）；宿主预置的实例须是本模块的产物，见本模块自身的阶段行为。`Dialect` 供调用方在原生 SQL 上按方言分支：占位符写法与函数名在方言之间有差异，GORM 的查询构造器屏蔽了这部分，绕过它写的语句没有。`MaxBindVariables` 给出这个引擎一条语句能带的绑定变量的上限：SQLite 是 32766，PostgreSQL 是 65535，不认得的方言是 0。上限是引擎的事实，本模块不在连接上调低它，宿主自己调低了的以宿主的值为准。按上限分块执行 `IN` 查询并合并结果的辅助函数不归本模块：它属于查询构造，排序、分页、去重怎样合并也因调用方而异；批量插入用 GORM 的 `CreateInBatches`。方言的取值同时是迁移集中子目录的名字，新增一种方言即在这个集合里增加一个取值。
 
 实现子包的交付声明写作 `Provides: []core.Provision{{Token: (*Database)(nil), Exclusive: true}}`，排他即由此而来。
 
@@ -584,7 +586,7 @@ sequenceDiagram
 
 **插件建议可被多次 `Initialize`，本模块不校验这一点。** `Open` 自建的连接复用同一批插件实例，而 GORM 的 `Use` 对每个句柄各调一次 `Initialize`：一个把首个 `*gorm.DB` 捕获进闭包的插件，在第二个句柄上表现为安装成功而不生效。这一条是写给声明方的建议，不是要求：插件是外部类型，本模块没有可观察的途径判断一个插件是否可重复初始化。不满足这条建议的插件，失效形态是静默的，判定它是否满足留在声明方那一侧（[ADR-db-plugin-scope](../../adr/adr-db-plugin-scope.md)）。
 
-**方言实现。** 新增一种方言即新增一个实现子包，绑定该方言的驱动，交付 `Database`；接口包在此增加 `Dialect` 的一个取值，并在 `namesColumn` 里给出这个引擎解析标识符的规则，功能接口与资源类型都不变。规则不经 `Spec` 交给本模块：加密列的判断发生在只拿得到语句的回调里，规则写在接口包，由句柄上的引擎标记选出。没有给出规则的引擎取 SQLite 与 PostgreSQL 的规则之并，按其中任一引擎的规则与加密列同名的名字都认作加密列（见字段级加密、[ADR-db-encryption](../../adr/adr-db-encryption.md)）：在那个引擎上，一个其实指向别的列的名字会被封装或拒绝，而明文不会写进加密列。各模块的迁移集增加一个同名子目录即支持该方言，不增加则视为不支持。方言实现要满足这些：把 DDL 纳入事务，否则迁移的执行与记录不再原子；能一次执行含多条语句的迁移文件，而不要求本模块切分 SQL 文本；出现在多副本部署中的，还要提供跨进程互斥。都见迁移的应用一节。它要经 `Spec.ConstraintViolation` 认出唯一约束与外键的拒绝，`NewModule` 拒绝不给出这一项的 `Spec`：少了它，同一种拒绝在这个方言上就认不出来（见外部接口契约的约束拒绝）。等锁放弃经可选的 `Spec.Busy` 认出，不给出时这个方言上的等锁放弃保持驱动错误原样，不带 `ErrBusy`（见外部接口契约的等锁放弃）。方言的定位符里有等锁不受忙等时限约束的形态时，实现子包在自己的 `Dialector` 里拒绝它，不交给本模块打开，SQLite 的共享缓存即是（见配置一节）。
+**方言实现。** 新增一种方言即新增一个实现子包，绑定该方言的驱动，交付 `Database`；接口包在此增加 `Dialect` 的一个取值，在 `namesColumn` 里给出这个引擎解析标识符的规则，在 `MaxBindVariables` 里给出它的绑定变量上限，功能接口与资源类型都不变。规则不经 `Spec` 交给本模块：加密列的判断发生在只拿得到语句的回调里，规则写在接口包，由句柄上的引擎标记选出。没有给出规则的引擎取 SQLite 与 PostgreSQL 的规则之并，按其中任一引擎的规则与加密列同名的名字都认作加密列（见字段级加密、[ADR-db-encryption](../../adr/adr-db-encryption.md)）：在那个引擎上，一个其实指向别的列的名字会被封装或拒绝，而明文不会写进加密列。各模块的迁移集增加一个同名子目录即支持该方言，不增加则视为不支持。方言实现要满足这些：把 DDL 纳入事务，否则迁移的执行与记录不再原子；能一次执行含多条语句的迁移文件，而不要求本模块切分 SQL 文本；出现在多副本部署中的，还要提供跨进程互斥。都见迁移的应用一节。它要经 `Spec.ConstraintViolation` 认出唯一约束与外键的拒绝，`NewModule` 拒绝不给出这一项的 `Spec`：少了它，同一种拒绝在这个方言上就认不出来（见外部接口契约的约束拒绝）。等锁放弃经可选的 `Spec.Busy` 认出，不给出时这个方言上的等锁放弃保持驱动错误原样，不带 `ErrBusy`（见外部接口契约的等锁放弃）。方言的定位符里有等锁不受忙等时限约束的形态时，实现子包在自己的 `Dialector` 里拒绝它，不交给本模块打开，SQLite 的共享缓存即是（见配置一节）。
 
 ## 实现状态
 
@@ -620,4 +622,5 @@ sequenceDiagram
 | SQLite 数据库文件的进程级独占 | 已实现 | `pkg/db/module.go` `Spec.Exclusive`、`pkg/db/handle.go` `newDatabase`、`pkg/db/module.go` `closeInstance`、`pkg/db/sqlite/lock.go` `LockDatabase`、`ErrDatabaseInUse` |
 | 慢语句的界 | 已实现 | `pkg/db/config.go` `SlowStatementThresholdKey`、`pkg/db/logger.go` `statementLogger`、`pkg/db/open.go` `openHandle` |
 | PostgreSQL 实现子包 | 已实现 | `pkg/db/postgres/module.go` `Module` |
+| 引擎的绑定变量上限 | 已实现 | `pkg/db/db.go` `Dialect.MaxBindVariables` |
 | SQLite 实现子包 | 已实现 | `pkg/db/sqlite/sqlite.go` `Module` |
