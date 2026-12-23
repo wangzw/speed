@@ -221,6 +221,32 @@ class TestTheTagsAgreeWithTheLegs(GateCase):
 class TestAPlatformIsNotATierTag(GateCase):
     """A GOOS or GOARCH term is met by the runner's platform, not by -tags."""
 
+    def test_a_unix_file_is_compiled_on_the_linux_runner(self):
+        """Test that a unix file is compiled on the linux runner."""
+        self.tree(
+            **{
+                ".github/workflows/ci.yml": WORKFLOW.replace("ubuntu-latest", "ubuntu-26.04"),
+                "pkg/busywait_test.go": case_file("//go:build unix"),
+            }
+        )
+        code, out, err = self.run_gate()
+        self.assertEqual(0, code, f"stdout={out!r} stderr={err!r}")
+
+    def test_a_not_unix_file_is_compiled_by_no_linux_run(self):
+        """Test that a not unix file is compiled by no linux run."""
+        self.tree(**{"pkg/busywait_test.go": case_file("//go:build !unix")})
+        code, out, _ = self.run_gate()
+        self.assertEqual(1, code)
+        self.assertIn("pkg/busywait_test.go", out)
+        self.assertIn("no platform a workflow runs on satisfies", out)
+        self.assertNotIn("is passed by no leg", out)
+
+    def test_a_unix_file_with_a_tier_tag_is_compiled_by_that_tier_on_the_runner(self):
+        """Test that a unix file with a tier tag is compiled by that tier on the runner."""
+        self.tree(**{"pkg/busywait_test.go": case_file("//go:build unix && integration")})
+        code, out, err = self.run_gate()
+        self.assertEqual(0, code, f"stdout={out!r} stderr={err!r}")
+
     def test_a_linux_file_is_compiled_on_the_runner(self):
         """Test that a linux file is compiled on the runner."""
         self.tree(**{"pkg/busywait_linux_test.go": case_file("//go:build linux")})

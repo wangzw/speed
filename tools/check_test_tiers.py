@@ -26,12 +26,18 @@ CONSTRAINT_PREFIXES = ("//go:build ", "// +build ")
 TAG_RE = re.compile(r"[A-Za-z0-9_]+")
 
 # The operating-system and architecture names go/build treats as platforms
-# (KnownOS/KnownArch), wider than `go tool dist list`: a term from either set is
-# the platform a run executes on, not a tag a leg passes.
+# (KnownOS/KnownArch), wider than `go tool dist list`, plus the unix constraint
+# go/build evaluates from GOOS: a term from these sets is the platform a run
+# executes on, not a tag a leg passes.
 GOOS = frozenset({
     "aix", "android", "darwin", "dragonfly", "freebsd", "hurd", "illumos", "ios",
     "js", "linux", "nacl", "netbsd", "openbsd", "plan9", "solaris", "wasip1",
     "windows", "zos",
+})
+# go/build's unixOS list: the GOOS values the unix build constraint holds for.
+UNIX_GOOS = frozenset({
+    "aix", "android", "darwin", "dragonfly", "freebsd", "hurd", "illumos", "ios",
+    "linux", "netbsd", "openbsd", "solaris",
 })
 GOARCH = frozenset({
     "386", "amd64", "amd64p32", "arm", "armbe", "arm64", "arm64be", "loong64",
@@ -39,7 +45,7 @@ GOARCH = frozenset({
     "ppc64", "ppc64le", "riscv", "riscv64", "s390", "s390x", "sparc", "sparc64",
     "wasm",
 })
-PLATFORM_TERMS = GOOS | GOARCH
+PLATFORM_TERMS = GOOS | GOARCH | {"unix"}
 
 # The GitHub-hosted runner labels this gate knows, by platform. Any other
 # runs-on value is an infrastructure error naming it.
@@ -411,9 +417,10 @@ def compiled_by_some_run(
             continue
         if node is None:
             return True
+        satisfied = {goos, goarch} | ({"unix"} if goos in UNIX_GOOS else set())
         for bits in range(1 << len(free)):
             chosen = {tag for index, tag in enumerate(free) if bits >> index & 1}
-            if holds(node, chosen | {goos, goarch}):
+            if holds(node, chosen | satisfied):
                 return True
     return False
 
@@ -463,8 +470,8 @@ def main(argv: list[str] | None = None) -> int:
     for path in sorted(walk_go_files(root)):
         relative = os.path.relpath(path, root)
         tags = tags_of(path)
-        # The tier tags are the terms a leg opts into with -tags; a GOOS or
-        # GOARCH term is met by the platform the run executes on instead.
+        # The tier tags are the terms a leg opts into with -tags; a platform
+        # term is met by the platform the run executes on instead.
         tier_tags = tags - PLATFORM_TERMS
         name = os.path.basename(path)
         platform_bound = bool(tags & PLATFORM_TERMS) or platform_of_name(name) != (None, None)
