@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/internal/dbtest"
@@ -719,7 +721,7 @@ func splitStatements(sql string) []string {
 
 func openSQLite(t *testing.T) db.Database {
 	t.Helper()
-	database := dbtest.SQLite(t, filepath.Join(t.TempDir(), "sms.db"), dbtest.Items{"encryption-key": rootKey})
+	database := dbtest.SQLite(t, fmt.Sprintf("%s?_busy_timeout=%d", filepath.Join(t.TempDir(), "sms.db"), coretest.Scale(30*time.Second).Milliseconds()), dbtest.Items{"encryption-key": rootKey})
 	handle := database.DB().Session(&gorm.Session{Logger: logger.Discard})
 	applyMigrations(t, handle, sqliteDialect)
 	return database

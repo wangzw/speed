@@ -242,19 +242,31 @@ func TestEnqueueTxJudgesTheTransactionFirst(t *testing.T) {
 		if _, err := q.EnqueueTx(tx, jobs.Task{Type: "no.such.type"}); !errors.Is(err, jobs.ErrNoHandler) {
 			t.Errorf("a type with no handler gave %v, want ErrNoHandler", err)
 		}
+		// The transaction takes SQLite's write lock at BEGIN, so it ends before stop:
+		// a claim loop waiting on that lock would hold stop past its cutoff.
+		if err := tx.Rollback().Error; err != nil {
+			t.Errorf("rolling back the transaction before stopping the queue: %v", err)
+			return errCaseFailed
+		}
 		if err := product(t, reg).stop(t.Context()); err != nil {
 			t.Errorf("stopping the queue: %v", err)
 			return errCaseFailed
 		}
-		if _, err := q.EnqueueTx(tx, jobs.Task{Type: "no.such.type"}); !errors.Is(err, jobs.ErrNotRunning) {
+		stoppedTx := database.DB().WithContext(acme).Begin()
+		if stoppedTx.Error != nil {
+			t.Errorf("beginning the transaction after stopping the queue: %v", stoppedTx.Error)
+			return errCaseFailed
+		}
+		defer func() { _ = stoppedTx.Rollback() }()
+		if _, err := q.EnqueueTx(stoppedTx, jobs.Task{Type: "no.such.type"}); !errors.Is(err, jobs.ErrNotRunning) {
 			t.Errorf("a stopped queue with a type with no handler gave %v, want ErrNotRunning before "+
 				"the task checks", err)
 		}
-		if _, err := q.EnqueueTx(tx, jobs.Task{Type: "   "}); !errors.Is(err, jobs.ErrNotRunning) {
+		if _, err := q.EnqueueTx(stoppedTx, jobs.Task{Type: "   "}); !errors.Is(err, jobs.ErrNotRunning) {
 			t.Errorf("a stopped queue with a blank type gave %v, want ErrNotRunning before the task "+
 				"checks", err)
 		}
-		if _, err := q.EnqueueTx(tx, jobs.Task{Type: jobType}); !errors.Is(err, jobs.ErrNotRunning) {
+		if _, err := q.EnqueueTx(stoppedTx, jobs.Task{Type: jobType}); !errors.Is(err, jobs.ErrNotRunning) {
 			t.Errorf("a stopped queue gave %v, want ErrNotRunning before the tenant and the write", err)
 		}
 		if n := rowCount(t, reg); n != 0 {
@@ -576,7 +588,8 @@ func TestTheModuleDeliversTheThreeCapabilitiesFromOneInstance(t *testing.T) {
 func TestEnqueueTxFailsAtOnceWhileAnotherConnectionHoldsTheWriteLock(t *testing.T) {
 	rec := &recorder{typ: jobType}
 	h := quickHost(engines[0], t, rec)
-	h.dsn += "?_txlock=deferred"
+	// A deliberate lock refusal: keep the short default lock wait rather than the scaled one.
+	h.dsn = sqlitePath(t) + "?_txlock=deferred"
 	h.depth = core.StageInit
 	h.drive(t, func(_ context.Context, reg *core.Registry) error {
 		q := enqueueTxOf(t, reg)

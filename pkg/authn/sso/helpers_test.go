@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"github.com/vislake/speed/pkg/authn/authntest"
 	"github.com/vislake/speed/pkg/authn/internal/mount/mounttest"
 	"github.com/vislake/speed/pkg/config"
+	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/internal/dbtest"
@@ -238,11 +240,17 @@ type dialect struct {
 	open func(t *testing.T) db.Database
 }
 
+func sqliteLocator(path string) string {
+	return fmt.Sprintf("%s?_busy_timeout=%d", path, coretest.Scale(30*time.Second).Milliseconds())
+}
+
+func openSQLiteDialect(t *testing.T) db.Database {
+	return dbtest.SQLite(t, sqliteLocator(filepath.Join(t.TempDir(), "sso.db")), dbtest.Items{"encryption-key": rootKey})
+}
+
 var dialects = []dialect{{
 	name: sqliteDialect,
-	open: func(t *testing.T) db.Database {
-		return dbtest.SQLite(t, filepath.Join(t.TempDir(), "sso.db"), dbtest.Items{"encryption-key": rootKey})
-	},
+	open: openSQLiteDialect,
 }}
 
 func applyMigrations(t *testing.T, h *gorm.DB, dialect string) {

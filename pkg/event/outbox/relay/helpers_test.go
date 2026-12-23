@@ -17,6 +17,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/internal/dbtest"
@@ -28,10 +29,14 @@ type engine struct {
 	open   func(t *testing.T, dsn string) db.Database
 }
 
+func sqliteLocator(t *testing.T) string {
+	return fmt.Sprintf("%s?_busy_timeout=%d", filepath.Join(t.TempDir(), "delivered.db"), coretest.Scale(30*time.Second).Milliseconds())
+}
+
 var engines = []engine{
 	{
 		name:   "sqlite",
-		locate: func(t *testing.T) string { return filepath.Join(t.TempDir(), "delivered.db") },
+		locate: sqliteLocator,
 		open:   func(t *testing.T, dsn string) db.Database { return dbtest.SQLite(t, dsn, nil) },
 	},
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/vislake/speed/pkg/authn/session"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
+	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/internal/dbtest"
@@ -404,7 +405,7 @@ type rig struct {
 // collaborators at their defaults; the caller changes a field and drives the product.
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	dsn := filepath.Join(t.TempDir(), "tokens.db") + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+	dsn := fmt.Sprintf("%s?_busy_timeout=%d&_pragma=journal_mode(WAL)", filepath.Join(t.TempDir(), "tokens.db"), coretest.Scale(30*time.Second).Milliseconds())
 	database := dbtest.SQLite(t, dsn, nil)
 	applyTokenMigration(t, database.DB())
 

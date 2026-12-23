@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -24,6 +25,7 @@ import (
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/authntest"
 	"github.com/vislake/speed/pkg/authn/internal/mount/mounttest"
+	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/internal/dbtest"
 	"github.com/vislake/speed/pkg/settings"
@@ -740,13 +742,19 @@ type dialect struct {
 	open func(t *testing.T) *gorm.DB
 }
 
+func sqliteLocator(path string) string {
+	return fmt.Sprintf("%s?_busy_timeout=%d", path, coretest.Scale(30*time.Second).Milliseconds())
+}
+
+func openSQLite(t *testing.T) *gorm.DB {
+	return dbtest.SQLite(t, sqliteLocator(filepath.Join(t.TempDir(), "impersonation.db")), nil).DB()
+}
+
 // dialects lists only the engines whose fixture needs nothing installed; the
 // integration build appends the ones that reach a server.
 var dialects = []dialect{{
 	name: sqliteDialect,
-	open: func(t *testing.T) *gorm.DB {
-		return dbtest.SQLite(t, filepath.Join(t.TempDir(), "impersonation.db"), nil).DB()
-	},
+	open: openSQLite,
 }}
 
 func openDialect(t *testing.T, dialect string) *gorm.DB {

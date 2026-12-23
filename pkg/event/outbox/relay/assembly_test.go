@@ -4,16 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/vislake/speed/pkg/config"
 	jsonformat "github.com/vislake/speed/pkg/config/format/json"
 	filesource "github.com/vislake/speed/pkg/config/source/file"
 	"github.com/vislake/speed/pkg/core"
+	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/db/sqlite"
 	"github.com/vislake/speed/pkg/event"
@@ -33,7 +36,7 @@ func sqliteStack(t *testing.T) stack {
 		database: sqlite.Module(),
 		bus:      memory.Module(),
 		section: map[string]any{
-			"db": map[string]any{"sqlite": map[string]any{"dsn": filepath.Join(t.TempDir(), "delivered.db")}},
+			"db": map[string]any{"sqlite": map[string]any{"dsn": fmt.Sprintf("%s?_busy_timeout=%d", filepath.Join(t.TempDir(), "delivered.db"), coretest.Scale(30*time.Second).Milliseconds())}},
 		},
 	}
 }

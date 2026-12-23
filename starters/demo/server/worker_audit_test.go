@@ -6,12 +6,14 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/vislake/speed/pkg/audit"
 	auditjournal "github.com/vislake/speed/pkg/audit/journal"
 	"github.com/vislake/speed/pkg/authn/authntest"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
+	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/db/sqlite"
 	eventmemory "github.com/vislake/speed/pkg/event/memory"
@@ -63,7 +65,7 @@ func TestTheWorkerBaselineRecordsTheAuditRow(t *testing.T) {
 	}
 	registry.Register(workerAuditWriterModule())
 
-	dsn := filepath.Join(t.TempDir(), "worker.db")
+	dsn := fmt.Sprintf("%s?_busy_timeout=%d", filepath.Join(t.TempDir(), "worker.db"), coretest.Scale(30*time.Second).Milliseconds())
 	body := fmt.Sprintf(
 		`{"db":{"sqlite":{"dsn":%q}},"log":{"outputs":[{"to":"file","format":"json","path":%q}]}}`,
 		dsn, filepath.Join(t.TempDir(), "worker-log.json"))

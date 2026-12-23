@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/internal/mount/mounttest"
 	"github.com/vislake/speed/pkg/authn/internal/verdict"
+	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/internal/dbtest"
@@ -428,6 +430,14 @@ type dialectCase struct {
 	newDSN func(t *testing.T) string
 }
 
+func sqliteLocator(path string) string {
+	return fmt.Sprintf("%s?_busy_timeout=%d", path, coretest.Scale(30*time.Second).Milliseconds())
+}
+
+func newSQLiteDSN(t *testing.T) string {
+	return sqliteLocator(filepath.Join(t.TempDir(), "sessions.db"))
+}
+
 // dialects lists the engines a case runs over, SQLite first. The integration
 // build appends the engines that reach a server, so an untagged run names no
 // dialect whose opener would fail for want of one.
@@ -436,9 +446,7 @@ var dialects = []dialectCase{
 		name:    "sqlite",
 		dialect: db.SQLite,
 		open:    func(t *testing.T, dsn string) db.Database { return dbtest.SQLite(t, dsn, nil) },
-		newDSN: func(t *testing.T) string {
-			return filepath.Join(t.TempDir(), "sessions.db") + "?_pragma=busy_timeout(5000)"
-		},
+		newDSN:  newSQLiteDSN,
 	},
 }
 

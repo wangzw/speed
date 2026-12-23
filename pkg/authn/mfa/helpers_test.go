@@ -25,6 +25,7 @@ import (
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/internal/mount/mounttest"
+	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/internal/dbtest"
 	"github.com/vislake/speed/pkg/settings"
@@ -694,11 +695,17 @@ type dialect struct {
 	open func(t *testing.T) *gorm.DB
 }
 
+func sqliteLocator(path string) string {
+	return fmt.Sprintf("%s?_busy_timeout=%d", path, coretest.Scale(30*time.Second).Milliseconds())
+}
+
+func openSQLite(t *testing.T) *gorm.DB {
+	return dbtest.SQLite(t, sqliteLocator(filepath.Join(t.TempDir(), "mfa.db")), nil).DB()
+}
+
 var dialects = []dialect{{
 	name: sqliteDialect,
-	open: func(t *testing.T) *gorm.DB {
-		return dbtest.SQLite(t, filepath.Join(t.TempDir(), "mfa.db"), nil).DB()
-	},
+	open: openSQLite,
 }}
 
 func openDialect(t *testing.T, dialect string) *gorm.DB {

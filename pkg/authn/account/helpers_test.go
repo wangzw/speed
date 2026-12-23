@@ -23,6 +23,7 @@ import (
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/internal/password"
+	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/internal/dbtest"
@@ -81,12 +82,18 @@ func applyMigrationFile(t testing.TB, handle *gorm.DB, dialect db.Dialect, name 
 	}
 }
 
+func sqliteLocator(path string) string {
+	return fmt.Sprintf("%s?_busy_timeout=%d", path, coretest.Scale(30*time.Second).Milliseconds())
+}
+
 var dialectsUnderTest = []db.Dialect{db.SQLite}
 
+func openSQLite(t *testing.T) db.Database {
+	return dbtest.SQLite(t, sqliteLocator(filepath.Join(t.TempDir(), "account.db")), nil)
+}
+
 var databaseOpeners = map[db.Dialect]func(*testing.T) db.Database{
-	db.SQLite: func(t *testing.T) db.Database {
-		return dbtest.SQLite(t, filepath.Join(t.TempDir(), "account.db"), nil)
-	},
+	db.SQLite: openSQLite,
 }
 
 func openDatabase(t *testing.T, dialect db.Dialect) *gorm.DB {

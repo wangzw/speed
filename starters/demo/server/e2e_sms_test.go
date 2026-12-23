@@ -43,7 +43,7 @@ func TestE2ESMSDeclaresPerTemplateApprovalAndStartsPending(t *testing.T) {
 // both languages, one language settles alone, and disabling it leaves both review states reported.
 func TestE2ESMSTemplateStartsPendingAndSettlesOneLanguage(t *testing.T) {
 	t.Parallel()
-	dsn := filepath.Join(t.TempDir(), "sms-test.db")
+	dsn := fmt.Sprintf("%s?_busy_timeout=%d", filepath.Join(t.TempDir(), "sms-test.db"), coretest.Scale(30*time.Second).Milliseconds())
 	body := fmt.Sprintf(`{"db":{"sqlite":{"dsn":%q}},"sms":{"log":{"approvals":{`+
 		`"rollout-en-US":{"state":"approved","reason":"pinned"}}},`+
 		`"registry":{"poll-interval":"10ms"}}}`, dsn)

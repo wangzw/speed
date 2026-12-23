@@ -20,6 +20,7 @@ import (
 	authzpolicy "github.com/vislake/speed/pkg/authz/policy"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
+	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/db/sqlite"
 	"github.com/vislake/speed/pkg/i18n"
@@ -193,7 +194,7 @@ func withReleaseAssembly(t *testing.T, releaser *recordingReleaser, body func(t 
 
 func withI18n(t *testing.T, i18nModules []core.Module, defaultLocale string, body func(t *testing.T, a *assembly), extra ...core.Module) {
 	t.Helper()
-	dsn := "file:" + filepath.Join(t.TempDir(), "ownership.db")
+	dsn := fmt.Sprintf("file:%s?_busy_timeout=%d", filepath.Join(t.TempDir(), "ownership.db"), coretest.Scale(30*time.Second).Milliseconds())
 	configuration := fmt.Sprintf(`{"db":{"sqlite":{"dsn":%q}}}`, dsn)
 	if defaultLocale != "" {
 		configuration = fmt.Sprintf(`{"db":{"sqlite":{"dsn":%q}},"i18n":{"default-locale":%q}}`,

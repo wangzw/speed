@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -36,12 +37,20 @@ type engine struct {
 	locate   func(t *testing.T) string
 }
 
+func sqlitePath(t *testing.T) string {
+	return filepath.Join(t.TempDir(), "delivered.db")
+}
+
+func sqliteLocator(t *testing.T) string {
+	return fmt.Sprintf("%s?_busy_timeout=%d", sqlitePath(t), coretest.Scale(30*time.Second).Milliseconds())
+}
+
 var engines = []engine{
 	{
 		name:     "sqlite",
 		database: sqlite.Module(),
 		section:  "sqlite",
-		locate:   func(t *testing.T) string { return filepath.Join(t.TempDir(), "delivered.db") },
+		locate:   sqliteLocator,
 	},
 }
 

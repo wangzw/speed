@@ -3,6 +3,7 @@ package budget
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/internal/dbtest"
 )
@@ -21,12 +23,17 @@ type dialect struct {
 	open func(t *testing.T, items dbtest.Items) db.Database
 }
 
+func sqliteLocator(path string) string {
+	return fmt.Sprintf("%s?_busy_timeout=%d", path, coretest.Scale(30*time.Second).Milliseconds())
+}
+
+func openSQLite(t *testing.T, items dbtest.Items) db.Database {
+	return dbtest.SQLite(t, sqliteLocator(filepath.Join(t.TempDir(), "budget.db")), items)
+}
+
 var dialects = []dialect{{
 	name: "sqlite",
-	open: func(t *testing.T, items dbtest.Items) db.Database {
-		dsn := filepath.Join(t.TempDir(), "budget.db") + "?_pragma=busy_timeout(5000)"
-		return dbtest.SQLite(t, dsn, items)
-	},
+	open: openSQLite,
 }}
 
 func forEachDialect(t *testing.T, run func(t *testing.T, store Store)) {
