@@ -304,6 +304,8 @@ MCP 客户端在 `initialize` 的应答里读到服务器的 `instructions`，�
 
 本模块自己写出的结果文本是协议层的英文字面量，不是面向用户的产品文案，不随请求语言本地化。
 
+**应答体里的时刻原样交出。** 工具结果的文本是应答体原文，其中的时刻与同一个 operation 经 HTTP 交出的相同，是带 `Z` 的 UTC；本模块不按宿主或调用者的时区改写它，也没有输出时区的配置项（[ADR-api-time-format](../../adr/adr-api-time-format.md)）。
+
 ### 事件订阅
 
 服务器按 events 扩展应答 `events/list` 与 `events/stream`，送达方式只有推送。请求的协议版本早于 2026-07-28，或者服务器没有可提供的 MCP 事件时，扩展不声明，这两个方法按未知方法作答；`events/poll`、`events/subscribe` 与 `events/unsubscribe` 始终按未知方法作答。客户端没有声明这个扩展时照常应答，因为规范没有要求客户端声明。

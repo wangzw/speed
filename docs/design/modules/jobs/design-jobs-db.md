@@ -18,7 +18,8 @@
 - **不选主，不持分布式锁。** 多副本的分摊靠有时限的认领，没有任何一个副本是唯一的认领者。
 - **不保证执行顺序。** 认领按优先与到期取，退避与跨租户轮转都会改变次序；需要顺序的使用方在载荷里携带序号。
 - **不拥有事件总线。** `(*event.Bus)(nil)` 是可选依赖；它缺席时终态事件不发，作业照常执行与结清。
-- **不做进程内循环。** 本模块做的事是“认领到期作业并执行”，不是“按间隔跑一段逻辑”；进程内的周期循环归各模块自己的 ticker，见 [design-jobs](design-jobs.md) 的职责。
+- **不做进程内循环。** 本模块做的事是“认领到期作业并执行”，不是“按间隔跑一段逻辑”；进程内的周期循环归各模块自己的 ticker，见 [design-jobs](design-jobs.md) 的职责。持久状态本来就在领域表里、重试由领域行驱动、只跑在单个进程里的工作属于这一类，判据见 [ADR-jobs-scope](../../../adr/adr-jobs-scope.md)，不必为它装配租户与作业表。
+- **没有无租户模式。** 作业行内嵌 `tenant.Model`，认领按租户轮转，执行时按行的租户经 `tenant.Catalog.Enter` 进入；`Enqueue` 在上下文里没有租户时以 `tenant.ErrNoTenantInContext` 拒绝。没有租户模型的使用方要用本模块，就装配名册并固定一个租户，见“没有租户模型的使用方”。
 - **不实现业务补偿。** 失败后延迟重试、到上限进死信是队列的全部重试语义；一次执行留下的副作用由使用方自己补偿。
 - **不挂 HTTP 接口，不声明权限点。** 提交与取消是进程内的接口调用，不经过任何路由。
 
@@ -111,6 +112,16 @@ type Queue interface {
 设置项读取失败或取值越出取值域时取声明默认值并记一行 `Error`，那一轮照常进行。`retry-max` 小于 `retry-base` 不是启动期的跨键不变量：两个值都收下，队列照常运行，退避在使用处以 `retry-max` 为上限（见“退避与死信”）。配置不再承载 `poll-interval`、`claim-batch`、`lease`、`retry-base` 与 `retry-max`：旧配置里仍写着它们的宿主在启动时按未知键失败。
 
 各输入项的用途见“认领的常数与取值”；`jobs.db` 是排他交付 `Queue` 与 `Handlers` 的唯一模块，宿主在命令树上点名它或为它预置实例，依赖闭包不替宿主挑（排他交付的提供者不被依赖闭包自动纳入）。
+
+### 没有租户模型的使用方
+
+本模块没有无租户模式：提交方在租户的上下文里提交，执行方进入作业行的租户，`tenant.Catalog` 是必需依赖。自己没有租户概念的宿主要用它，就固定一个租户，所有作业落在这个租户名下。最小装配与用法如下。
+
+- **装配。** 数据库引擎模块（`db.sqlite` 或 `db.postgres`）、`tenant.catalog` 与 `jobs.db`；`event.Bus`、`settings.Store` 与 `log.Logger` 是可选依赖，不装也不影响作业。名册与队列都是排他交付，宿主在命令树上点名它们，施加迁移的命令还要让它们进入声明集（见 [design-tenant](../tenant/design-tenant.md) 的“对宿主的要求”）。
+- **登记固定租户。** 迁移施加、名册快照装载之后，例如在宿主自己模块的 `Start` 里，调 `tenant.Catalog.Create` 登记它：标识固定，名称满足 `tenant.IsName`，`Status` 写 `tenant.StatusActive`；`Status` 的零值是停用，进入时以 `ErrTenantDisabled` 拒绝。每次启动、每个副本都会走这一步，`errors.Is(err, tenant.ErrTenantExists)` 为真即已登记，跳过；不用 `Put`，它会把一个已被运维停用的租户改回写入时的状态。
+- **提交。** 经 `Catalog.Enter(ctx, id)` 取得固定租户的上下文，以它调用 `Queue.Enqueue`；在事务内提交时，用这个上下文开事务，把事务的会话交给 `txqueue.Queue.EnqueueTx`。
+
+宿主自己的领域表不内嵌 `tenant.Model`，不受名册的租户约束：语句不带租户条件，插入不由插件填列（见 [design-tenant](../tenant/design-tenant.md) 的“受租户约束的模型”）。
 
 ### 对外接口
 

@@ -274,6 +274,19 @@ execution outlasts its claim may be taken over and run a second time.
   table by taking time-limited claims of it.
 - **It mounts no HTTP surface and declares no permission points.** Submitting
   and cancelling are in-process calls to the seams.
+- **It has no tenantless mode.** Every job row belongs to a tenant: `Enqueue`
+  and `EnqueueTx` read it from the context and refuse a context without one,
+  and an executor enters the row's tenant through `tenant.Catalog.Enter`. A host
+  with no tenant model of its own assembles a database dialect module,
+  `tenant.catalog` and `jobs.db`, registers one fixed tenant at startup with
+  `tenant.Catalog.Create` (status `tenant.StatusActive`; an error satisfying
+  `errors.Is(err, tenant.ErrTenantExists)` means it is already there, so skip
+  it), and submits under the context `Catalog.Enter` returns for that tenant.
+  `docs/design/modules/jobs/design-jobs-db.md` gives the assembly.
+- **It does not drive work that needs no cross-replica convergence.** A job
+  whose state already lives in a domain row, whose retry that row drives, and
+  that runs in a single process belongs to the owning module's own ticker, not
+  to this queue (`docs/adr/adr-jobs-scope.md`).
 
 ## Extending it
 
