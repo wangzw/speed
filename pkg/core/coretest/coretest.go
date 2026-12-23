@@ -2,6 +2,7 @@
 package coretest
 
 import (
+	"flag"
 	"fmt"
 	"math"
 	"os"
@@ -25,7 +26,17 @@ func mustReadScale(raw string) float64 {
 }
 
 // Callers compute a bound when the case runs, never in a package-level
-// variable, init or TestMain; tools/check_test_limits.py enforces it.
+// variable, init or TestMain, where the GATE_TIME_SCALE read does not reach
+// the go test cache key.
+func requireTestLogOpen(fn string) {
+	if !flag.Parsed() {
+		panic(fmt.Errorf("coretest: %s called before the test log opened: compute the bound when the case "+
+			"runs, inside the test function or a helper it calls, never in a package-level variable, an "+
+			"init function or TestMain before m.Run; the GATE_TIME_SCALE read there does not reach go "+
+			"test's cache key, so a cached pass can replay under another scale", fn))
+	}
+}
+
 func readScale(raw string) (float64, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -48,14 +59,20 @@ func isDecimal(raw string) bool {
 
 // Scale returns d multiplied by the race factor and by GATE_TIME_SCALE, read on every call.
 // It panics when the variable holds a value readScale refuses.
+// It panics when called before the test log opens, during package-level variable initialisation,
+// in init or in TestMain before m.Run.
 // It is for a bound that waits for an event and returns as soon as it happens.
 func Scale(d time.Duration) time.Duration {
+	requireTestLogOpen("Scale")
 	return time.Duration(float64(d) * float64(raceFactor) * mustReadScale(os.Getenv(envVar)))
 }
 
 // Declared returns d multiplied by GATE_TIME_SCALE alone, with no race factor, read on every call.
 // It panics when the variable holds a value readScale refuses.
+// It panics when called before the test log opens, during package-level variable initialisation,
+// in init or in TestMain before m.Run.
 func Declared(d time.Duration) time.Duration {
+	requireTestLogOpen("Declared")
 	return time.Duration(float64(d) * mustReadScale(os.Getenv(envVar)))
 }
 
@@ -71,8 +88,10 @@ const meetingMargin = 10
 
 // DeclaredAgainst returns fixed + declared*GATE_TIME_SCALE, the upper bound of a behaviour case,
 // and fails the case when that bound reaches nine tenths of wrong, the time a wrong implementation
-// needs.
+// needs. It panics when called before the test log opens, during package-level variable
+// initialisation, in init or in TestMain before m.Run.
 func DeclaredAgainst(t Fataler, fixed, declared, wrong time.Duration) time.Duration {
+	requireTestLogOpen("DeclaredAgainst")
 	t.Helper()
 	if declared <= 0 || wrong <= 0 || fixed < 0 {
 		t.Fatalf("coretest: DeclaredAgainst needs a positive declared bound and wrong time and a non-negative "+

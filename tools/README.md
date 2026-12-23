@@ -156,8 +156,9 @@ scratch module from the copied non-test coretest sources and runs `go test
 ./...` three times, at `GATE_TIME_SCALE` 1, again at 1 as the control, and at
 3. It holds that every bound computed inside a case is rerun when the scale
 changes, because the value a test read is part of the result's cache key,
-while a bound computed in a package-level variable stays cached -- the premise
-`check_test_limits.py` enforces. The scratch module depends on the standard
+while a `GATE_TIME_SCALE` read in a package-level variable stays cached -- the
+premise `check_test_limits.py` enforces. The premise case reads the variable
+with `os.Getenv`, because `coretest` refuses a package-level bound itself. The scratch module depends on the standard
 library only and runs with `GOPROXY=off`, so it resolves nothing from the
 network, and it strips `-count` from `GOFLAGS`, because CI's `-count=1`
 disables the cache and would hide the defect. Each package carries a random
@@ -549,7 +550,15 @@ are not separated, so a same-named function in the neighbouring package is
 treated as reaching `coretest` too). A call inside a case or helper
 function body passes, because the value is read when the case runs. Blind
 spots: a method called at a package-level position and a helper defined in
-another directory.
+another directory. `coretest` backs the rule at run time itself: `Scale`,
+`Declared` and `DeclaredAgainst` panic when called before the test binary has
+parsed its flags, which is every package-level declaration, `init` body and
+`TestMain` before `m.Run`, however the call is reached, so the two blind
+spots above are covered there, and a consumer outside this repository, which
+does not run this gate, still gets the rule. The run-time check has one blind
+spot of its own, a `TestMain` that calls `flag.Parse` before computing a
+bound, and this gate reads that source and fails it. Neither replaces the
+other.
 
 Scope is Go `_test.go` files; any non-test Go file whose import block names
 `"testing"` (the test-support packages: dbsuite, bussuite, cutproxy,

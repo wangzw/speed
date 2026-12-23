@@ -14,7 +14,7 @@
 - **查询**：凡注册表自己持有的东西都可被问到：描述符按名称、实例按功能、资源按类型、启用结果按名称，以及遍历全部已登记模块。具体方法见外部接口契约一节，那里是权威。
 - **生命周期管理**：按固定阶段驱动模块的回调，并在需要顺序的阶段按依赖关系排序；停机时入口先于其余模块停止。
 
-除模块机制外，`core` 还承载被多个模块共用、且不引入第三方依赖的基础类型与工具。零第三方依赖是这部分内容的准入边界。测试共用的时间倍率也在这里：`pkg/core/coretest` 的 `Scale` 按竞态因子与 `GATE_TIME_SCALE` 放大等待类上界，`Declared` 只按 `GATE_TIME_SCALE` 放大检测行为的上界。该夹具只取标准库，非测试代码不得导入，由 `pkg/core/deps_test.go` 的规则守护。
+除模块机制外，`core` 还承载被多个模块共用、且不引入第三方依赖的基础类型与工具。零第三方依赖是这部分内容的准入边界。测试共用的时间倍率也在这里：`pkg/core/coretest` 的 `Scale` 按竞态因子与 `GATE_TIME_SCALE` 放大等待类上界，`Declared` 只按 `GATE_TIME_SCALE` 放大检测行为的上界。上界必须在用例运行时计算：`go` 命令只把测试日志（测试二进制开始跑用例时打开，记录这次运行读过的环境变量和文件）里的环境变量读取记入测试结果的缓存键，包级变量、`init` 与 `TestMain` 里读到的 `GATE_TIME_SCALE` 进不了缓存键，缓存的通过结果会在另一个倍率下原样重放。因此 `Scale`、`Declared` 与 `DeclaredAgainst` 一旦在测试日志打开之前调用，就当场 panic，信息写明规则与原因；判据只用标准库，即 `flag.Parsed()` 为假，也就是 `testing` 还没有在 `m.Run` 里解析命令行。`TestMain` 自己先调用 `flag.Parse` 再计算上界的情形判不出，仓库里由 `tools/check_test_limits.py` 静态补上。该夹具只取标准库，非测试代码不得导入，由 `pkg/core/deps_test.go` 的规则守护。
 
 ### 非职责
 
@@ -786,4 +786,4 @@ flowchart LR
 | 启动诊断 | 已实现 | `pkg/core/diagnostics.go` |
 | 哨兵错误 | 已实现 | `pkg/core/errors.go` |
 | 纳入分级与参与结果查询 | 已实现 | `pkg/core/query.go` `(*Registry).Participating`、`(*Registry).Declaring`、`(*Registry).AllResourcesInForce`，`pkg/core/run.go` `(*Registry).recordDeclarationSets`、`(*Registry).withSupplied` |
-| 测试时间倍率夹具 `coretest` | 已实现 | `pkg/core/coretest/coretest.go` `Scale`、`Declared`；`pkg/core/deps_test.go` `TestNoProductionCodeImportsCoretest` |
+| 测试时间倍率夹具 `coretest`，含测试日志打开之前调用即 panic | 已实现 | `pkg/core/coretest/coretest.go` `Scale`、`Declared`、`DeclaredAgainst`；`pkg/core/deps_test.go` `TestNoProductionCodeImportsCoretest` |

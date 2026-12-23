@@ -38,20 +38,18 @@ func TestTheBoundIsComputedWhenTheCaseRuns(t *testing.T) {{
 PREMISE_PACKAGE = """package premise
 
 import (
+\t"os"
 \t"testing"
-\t"time"
-
-\t"{module}/coretest"
 )
 
 const runTag = "{tag}"
 
-var bound = coretest.Scale(time.Second)
+var bound = os.Getenv("GATE_TIME_SCALE")
 
 func TestThePackageLevelBoundIsNotInTheKey(t *testing.T) {{
 \tt.Log(runTag)
-\tif bound <= 0 {{
-\t\tt.Fatalf("the package-level bound is %v", bound)
+\tif bound == "" {{
+\t\tt.Fatalf("the package-level GATE_TIME_SCALE read is empty")
 \t}}
 }}
 """
