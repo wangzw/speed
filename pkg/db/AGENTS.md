@@ -217,6 +217,20 @@ The API is the package's godoc, the root package's and each subpackage's. Read
   `readonly_test.go` runs a transaction on each read-only shape, and
   `transactions_test.go` holds the fallback to every answer a connection can
   give.
+- **A SQLite statement whose context ends while it runs is interrupted, and a
+  transaction SQLite ended on its own runs nothing more.** The driver calls
+  `sqlite3_interrupt` and the statement fails with the context's error,
+  leaving none of its own changes. SQLite rolls an explicit transaction back
+  by itself when a write inside it is interrupted, and on some other errors;
+  `database/sql` does not know, and its next statement on that `Tx` would run
+  in autocommit. The subpackage notices that SQLite ended the transaction and
+  fails every later statement and the `Commit` of that transaction with an
+  error wrapping the one the ending statement returned, while `Rollback`
+  succeeds. A transaction whose own context ends is rolled back by
+  `database/sql`, and the connection goes back to the pool. The cases in
+  `cancel_test.go` hold each of these under `-race`, together with
+  interruption racing the pool's close, a rollback and the release of a
+  `Connection`.
 - **The GORM logger every handle carries writes through the log module, and
   writes no value a statement binds or reads** (`statementLogger`). It writes
   through the `*slog.Logger` its
