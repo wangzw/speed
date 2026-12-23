@@ -314,6 +314,13 @@
 | [事务发件箱是事件功能目录里的另一项功能，接口包是子包](adr-outbox-packaging.md) |
 | [各副本的中继以有时限的认领分摊一张暂存表，发布在事务之外](adr-outbox-replicas.md) |
 
+## 变更日志
+
+| 记录 |
+|---|
+| [按提交顺序读取的事实追加到与总线并列的变更日志，读者位置随读者的写入提交](adr-changelog-scope.md) |
+| [PostgreSQL 上同一个流的追加持有计数行的锁直到提交，位置的先后即提交的先后](adr-changelog-commit-order.md) |
+
 ## 审计
 
 | 记录 |

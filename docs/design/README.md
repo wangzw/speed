@@ -23,6 +23,7 @@ speed 是一个配置驱动的模块化应用程序框架，以 Go 库的形式�
 | [sms](modules/design-sms.md) | 短信发送与模板：发送接口、模板注册表、运行期管理面与厂商适配 |
 | [mail](modules/design-mail.md) | 邮件发送：发出一条已渲染的邮件、载体接口、SMTP 载体、附件与去重 |
 | [event](modules/event/README.md) | 事件总线：按类型发布与订阅、载荷的结构化读取、投递承诺的下界；事务发件箱为其子模块 |
+| [changelog](modules/changelog/README.md) | 变更日志：在写入方的事务里向具名日志流追加事实，按日志位置与提交顺序读取，读者位置随读者的写入提交，保留期与提交之后的唤醒；数据库实现 `changelog.db` 为其子模块 |
 | [audit](modules/audit/README.md) | 审计：语句、事件、请求与记录接口的捕获通路、审计表、明细的脱敏；检索接口为其子模块 |
 | [settings](modules/settings/README.md) | 设置：模块声明的运行期参数、三级回退、以快照读取、变更事件的发布与订阅；管理面为其子模块 |
 | [ratelimit](modules/design-ratelimit.md) | 限流：按接入端点与租户分开、以责任键计数的请求速率限制、从设置读取额度与窗口并可按端点单设、经键值原语按窗口计数 |

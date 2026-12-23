@@ -1,0 +1,275 @@
+# 变更日志
+
+changelog 是[变更日志](../../../glossary.md)：一个模块在自己的数据库事务里向一个具名的日志流追加事实，其他模块按日志位置、按提交顺序读出它们，并能把读到哪里与自己的写入放在同一个事务里提交。它位于[数据库功能](../design-db.md)之上，与[事件总线](../event/design-event.md)、[事务发件箱](../event/design-event-outbox.md)并列，不经过二者。接口包 `pkg/changelog` 不登记模块；实现子包 `pkg/changelog/db` 登记模块 `changelog.db`，排他交付本功能。它拥有日志流声明的收集与检查、条目的追加与读取、读者位置的认领与提交、按保留期的清理与提交之后的唤醒；它不开事务，不跨流排序，不跨库追加，不解释条目的内容，也不认识租户模块。读职责清单前应持有的一句话心智模型是：每个日志流是一张只追加的表，日志位置的先后就是提交的先后，读者把自己的读者位置当作自己数据的一部分提交。
+
+## 职责
+
+本模块交付**变更日志**：写入方在写入事实的那个事务里追加一条记录，事务提交，条目随之可见；事务回滚，条目随之消失。读者按日志位置读取提交了的条目，读到日志位置 n 之后，不会再出现日志位置不大于 n 的条目（[ADR-changelog-scope](../../../adr/adr-changelog-scope.md)）。
+
+**日志流由写入方以资源声明。** 写入方在描述符的 `Resources` 里声明 `changelog.Stream`，给出流名与保留期；`changelog.db` 在 `New` 里收集声明，声明不成形或流名重复时启动失败（见[日志流的收集与检查](#日志流的收集与检查)）。没有声明的流既不能追加，也不能读取。
+
+**日志位置按提交顺序可见。** PostgreSQL 上，同一个流的追加在调用方的事务里持有该流计数行的锁直到事务结束，追加者因此依次排队；SQLite 只有一个写者（[ADR-changelog-commit-order](../../../adr/adr-changelog-commit-order.md)）。
+
+**读者位置与读者的写入同成同败。** 读者在自己的事务里认领读者位置、读出条目、写下自己的结果、提交新的读者位置；事务提交，结果与位置一起落下，回滚则都不落下。认领锁住那个读者的行，多个副本不会同时处理同一个读者，读者因此按提交顺序、实际上只处理每个条目一次。
+
+**保留期与保留下限。** 对保留期大于零的流，`changelog.db` 定期删除早于保留期的条目，只删流最前面的一段；保留下限是流里仍保留的最低日志位置。读者的位置小于保留下限减一、它要读的条目已被删去时，读取返回 `ErrBeforeFloor` 并给出保留下限，由读者决定如何补齐。
+
+**提交之后的唤醒。** `Changed` 交出一个在某次追加所在的事务提交之后关闭的通道。它只是提示：信号丢失只会推迟读者，不会丢失条目。
+
+### 非职责
+
+- **不跨流排序。** 日志位置只在一个流内比较，两个流的条目之间没有先后。需要一个总的先后的事实放进同一个流。
+- **不跨库追加。** 条目只写在数据库功能交付的那个库里，别的连接池上的会话一律拒绝。
+- **不开事务。** 事务由调用方用 GORM（[REF-gorm](../../../references.md)）的 API 开启，本模块在调用方交来的会话上执行语句。
+- **不解释条目。** `Kind`、`Key` 与 `Data` 的含义是写入方与读者之间的约定，本模块只要求 `Data` 是一个 JSON 对象。
+- **不按租户过滤，不认识租户模块。** `Tenant` 是一列字符串，没有租户模型的写入方留空；按它分流归读者。
+- **不经总线，不发布事件。** 追加不在总线上产生事件；要让总线的订阅方也得知的写入方，另行发布，或经事务发件箱暂存。
+- **不替不用读者位置的读者去重。** 只用 `Read`、自己保存位置的读者，位置与结果不在同一个事务里提交时，重读到的条目由它自己处理。
+
+## 术语表
+
+| 术语 | 英文 | 适用范围 | 定义 |
+|---|---|---|---|
+| 日志流 | stream | changelog | 一个具名的、只追加的条目序列，由写入方以资源 `changelog.Stream` 声明；日志位置、保留期、保留下限与唤醒都按日志流计。 |
+| 日志位置 | position | changelog | 条目在它的日志流里的序号：正整数，在流内严格递增，按提交顺序可见。它与[事件位置](../../../glossary.md)不是一回事：事件位置是提供 MCP 事件的模块给出的字符串。 |
+| 保留下限 | floor | changelog | 一个日志流里仍保留的最低日志位置；条目全被删去时是 `Latest` 加一，从未追加过时是 1。日志位置从它到 `Latest` 的条目都还在。 |
+| 读者位置 | consumer position | changelog | 一个具名读者在一个日志流上已经处理到的日志位置，存在本模块的表里，由读者在自己的事务里认领与提交。 |
+
+## 外部接口契约
+
+### 登记单元与名字
+
+| 登记单元 | 模块名 | 交付 | 构造期依赖 |
+|---|---|---|---|
+| 接口包 `pkg/changelog` | 不登记 | 功能接口、日志流的声明类型、数据类型与哨兵错误 | — |
+| 实现子包 `pkg/changelog/db` | `changelog.db` | 排他地交付 `Log` 与 `Positions`，两者是同一个实例 | `(*db.Database)(nil)`，`(*log.Logger)(nil)` 可选 |
+
+`changelog.db` 的配置命名空间取模块名，有两个输入项：`changelog.db.poll-interval` 是唤醒的轮询间隔，默认 1 秒；`changelog.db.retire-every` 是保留清理的间隔，默认 1 小时。两项都必须为正，否则启动失败并点名该项。
+
+### 交付的功能
+
+```go
+// 功能标识为 (*changelog.Log)(nil)。
+type Log interface {
+    Append(tx *gorm.DB, stream string, r Record) (int64, error)
+    Read(tx *gorm.DB, stream string, after int64, limit int) (Page, error)
+    Latest(tx *gorm.DB, stream string) (int64, error)
+    Changed(stream string) <-chan struct{}
+}
+
+// 功能标识为 (*changelog.Positions)(nil)。
+type Positions interface {
+    Claim(tx *gorm.DB, consumer, stream string) (int64, error)
+    Commit(tx *gorm.DB, consumer, stream string, pos int64) error
+}
+
+var ErrNoTransaction error // 会话为 nil，或要求事务的方法拿到的会话不在事务中
+var ErrOtherDatabase error // 会话不在交付的连接池上
+var ErrUnknownStream error // 日志流不在本次运行收集到的声明里
+var ErrBeforeFloor   error // after 小于保留下限减一，其后有条目已被删去
+```
+
+取用写作 `core.Resolve[changelog.Log](reg)` 与 `core.Resolve[changelog.Positions](reg)`，依赖声明写作 `core.Requirement{Token: (*changelog.Log)(nil)}` 与 `core.Requirement{Token: (*changelog.Positions)(nil)}`。
+
+**会话的判断与事务发件箱相同。** 是否在事务中，按 GORM 自己的判断；是不是交付的库，按会话出自的连接池判断，而不是按它连到哪个库（见 [outbox](../event/design-event-outbox.md) 的交付的功能）。
+
+| 交给的会话 | `Append`、`Claim`、`Commit` | `Read`、`Latest` |
+|---|---|---|
+| 交付句柄上的一个事务，只读的事务也算 | 在这个事务里执行 | 在这个事务里执行 |
+| 交付句柄本身，或由它派生、不在事务中的会话 | `ErrNoTransaction`，什么都不写 | 在这个会话上执行 |
+| `nil` | `ErrNoTransaction` | `ErrNoTransaction` |
+| `Open` 自建的连接、宿主自建的句柄、别的装配的句柄上的会话 | `ErrOtherDatabase`，什么都不写 | `ErrOtherDatabase` |
+
+**`Append` 在 `tx` 所在的事务里向 `stream` 追加 `r`，返回它的日志位置。** 条目在事务提交时对别的会话可见，回滚时消失；回滚的追加占过的日志位置可以由下一次追加取用。`r.Data` 为 nil 时记作空对象 `{}`，不是 JSON 对象时返回错误、什么都不写。条目的 `At` 取数据库的时钟，以 UTC 表示。PostgreSQL 上追加持有该流计数行的锁直到事务结束，同一个流的其他追加者等到这个事务结束才取到下一个日志位置。
+
+**`Read` 返回 `stream` 里日志位置大于 `after` 的条目，从旧到新，至多 `limit` 条。** `limit` 小于 1 时返回错误，大于 1000 时按 1000 取；`after` 小于 0 时按 0 处理，空页的 `Next` 也就是 0。返回的 `Page`：
+
+| 字段 | 含义 |
+|---|---|
+| `Entries` | 读出的条目，按日志位置升序 |
+| `Next` | 下一次读取的 `after`：最后一条的日志位置，没有条目时等于 `after` |
+| `More` | 读取所在的事务看得见 `Next` 之后还有条目，读者应当立即再读，不等 `Changed` |
+| `Floor` | 这个流当前的保留下限，每一次应答都给出，出错的那一种也不例外 |
+
+`after` 小于 `Floor - 1` 时，至少有一个日志位置大于 `after` 的条目已被删去：`Read` 返回包装 `ErrBeforeFloor` 的错误，同时返回只填了 `Floor` 的 `Page`，不返回条目；读者从 `Floor - 1` 起读剩下的部分，或按自己的规矩重建。`after` 等于 `Floor - 1` 时照常读取。`Read` 读到的是 `tx` 看得见的条目：在读者自己的事务里，它也看得见这个事务自己追加的条目。
+
+**`Latest` 返回所在事务看得见的 `stream` 最高日志位置**，本事务追加的条目也算在内，没有追加过的事务里就是提交过的最高日志位置；从未追加过时为 0。保留清理删去条目不让它变小。
+
+**`Changed` 返回一个通道，在某次向 `stream` 追加的事务提交之后关闭。** 读者在 `Read` 之前取它，在 `Read` 与等待之间提交的条目因此不会错过；通道关闭之后再取，得到一个新的通道。PostgreSQL 上追加在事务里经 `pg_notify` 发出通知，提交时送达每一个副本；SQLite 上由本进程在提交之后关闭；每个副本还每隔 `poll-interval` 检查一次各流的 `Latest`，看到变大也关闭。信号丢失只推迟读者，不丢条目；读者也应当不凭信号定期再读。未声明的流得到一个已经关闭的通道，读者随后的 `Read` 得到 `ErrUnknownStream`。
+
+**`Claim` 在 `tx` 里锁住 `consumer` 在 `stream` 上的读者位置并返回它**，第一次认领时建立这一行、返回 0。PostgreSQL 上锁到事务结束，另一个副本对同一个读者的认领等到那时；SQLite 上认领是一次写入，与其他写事务一样排队。等待受调用方的上下文与数据库的锁等待设置约束（[ADR-db-waits](../../../adr/adr-db-waits.md)）。`consumer` 为空时返回错误，约定写作 `<模块名>.<用途>`。
+
+**`Commit` 在 `tx` 里把 `consumer` 在 `stream` 上的读者位置写为 `pos`。** `consumer` 为空或 `pos` 小于 0 时返回错误；它不要求 `pos` 大于原值，也不检查 `pos` 不大于 `Latest`。只有在同一个事务里先 `Claim` 再 `Commit`，处理与读者位置才同成同败，且不被另一个副本同时处理。
+
+`Append`、`Read`、`Latest`、`Claim` 与 `Commit` 对未声明的流一律返回 `ErrUnknownStream`。数据库自己的错误包着返回，错误链完好；PostgreSQL 上这之后事务提交不了，由调用方回滚。
+
+### 日志流的声明
+
+```go
+type Stream struct {
+    Name      string
+    Retention time.Duration // 0 表示条目不被清理
+}
+```
+
+写入方为它写入的每个流在自己的描述符里声明一个 `changelog.Stream`。`Name` 是 1 到 200 字节、不含 NUL 的合法 UTF-8，约定写作 `<模块名>.<用途>`；`Retention` 不能为负。读者不声明它读的流。
+
+### 对宿主的要求
+
+- **命令树上点名 `changelog.db`。** 本功能排他交付，依赖闭包不替宿主挑：运行写入方或读者的每条命令都要把它写进运行级纳入，或为它预置实例。
+- **施加迁移的命令要收到本模块的迁移集**，照 [db](../design-db.md) 的迁移的应用；本模块是带表的模块。
+- **服务角色要有本模块各表的读写权限。**
+
+### 对外接口
+
+- `Log`、`Positions`、`Stream`、`Record`、`Entry`、`Page` 与四个哨兵错误是本模块与其他模块之间的接口，上文的语义同属接口。启动失败时的两个哨兵 `ErrInvalidStream` 与 `ErrDuplicateStream` 由 `pkg/changelog/db` 导出。
+- `*gorm.DB` 出现在接口上，GORM 的不兼容升级直达写入方与读者，与数据库功能相同（[ADR-module-packaging](../../../adr/adr-module-packaging.md)）。
+- 本模块的表属于本模块，宿主不读写它们。
+
+## 依赖
+
+| 依赖 | 用途 |
+|---|---|
+| `pkg/db` | 交付的库（表所在之处）、迁移集资源、方言 |
+| `pkg/log` | 可选依赖。监听连接断开、清理失败写进装配的日志；装配里没有日志功能时，写进日志模块的进程默认记录器 |
+| `pkg/core` | 注册描述符、交付功能、按类型收集 `changelog.Stream` |
+| GORM | 接口上的 `*gorm.DB` |
+
+**接口包只 import 标准库与 GORM**，`pkg/changelog` 的依赖关系检查守着这一条：写入方与读者本来就经数据库功能读写库，驱动属于宿主登记的实现，不经接口包进入它们。本模块不 import 事件、租户与 MCP 的任何包。
+
+方向满足架构不变量：实现子包 import 数据库功能目录的根包与本目录的接口包，不 import 任何别的实现子包；数据库功能在它之前构造、在它之后停止。
+
+## UML 图
+
+一个写入方与一个读者经同一个流交换事实的路径。图看不出的约束：追加与写入方的业务写入在同一个事务里；认领、读取、读者的业务写入与提交读者位置在读者的同一个事务里；唤醒只是提示，读者不等它也定期读。
+
+```mermaid
+sequenceDiagram
+    participant W as 写入方
+    participant L as changelog.db
+    participant D as 交付的库
+    participant R as 读者
+    W->>D: 开启事务，写入业务数据
+    W->>L: Append(tx, 流, 记录)
+    L->>D: 在同一事务里递增计数行，写入条目
+    W->>D: 提交
+    L-->>R: 提交之后关闭 Changed 交出的通道
+    R->>D: 开启事务
+    R->>L: Claim(tx, 读者, 流)
+    L->>D: 锁住读者位置行，读出位置
+    R->>L: Read(tx, 流, 位置, 上限)
+    L->>D: 读出位置之后的条目
+    R->>D: 写入自己的结果
+    R->>L: Commit(tx, 读者, 流, 新位置)
+    L->>D: 写下新位置
+    R->>D: 提交
+```
+
+## 核心数据结构
+
+```go
+type Record struct {
+    Kind   string
+    Key    string
+    Tenant string          // 没有租户模型的写入方留空
+    Data   json.RawMessage // JSON 对象
+}
+
+type Entry struct {
+    Stream   string
+    Position int64
+    Kind     string
+    Key      string
+    Tenant   string
+    Data     json.RawMessage
+    At       time.Time // UTC，追加时取数据库的时钟
+}
+
+type Page struct {
+    Entries []Entry
+    Next    int64
+    More    bool
+    Floor   int64
+}
+```
+
+`Kind` 是条目的种类，`Key` 是条目所关于的对象，二者的取值由写入方定，读者据它们决定如何处理。`Entry` 原样带回追加时的 `Kind`、`Key`、`Tenant` 与 `Data`，`Data` 以写入时的 JSON 文本返回。
+
+每个日志流在库里有一行计数，记着已分配的最高日志位置；条目一行一条，以流名与日志位置为键；读者位置一行对应一个读者与一个流。表与列的布局属于 `changelog.db`，见它的设计。
+
+## 核心算法与流程
+
+### 走查
+
+模块 `orders` 声明日志流 `orders.changes`，保留期 24 小时；模块 `billing` 以读者 `billing.invoicer` 读它。库是 PostgreSQL。
+
+| 步骤 | 调用 | 之后持久的状态 |
+|---|---|---|
+| 初始 | 无 | 计数行：`Latest` 0，保留下限 1；没有条目，没有读者位置 |
+| 1 | `orders` 的事务 A 写订单，`Append` 得到 1，提交 | 计数行 `Latest` 1；条目 1 |
+| 2 | 事务 B 与 C 同时写订单。B 先 `Append`，得到 2，持有计数行的锁；C 的 `Append` 等待。B 提交，C 取到锁，得到 3，提交 | `Latest` 3；条目 1、2、3，日志位置的先后就是提交的先后 |
+| 3 | `billing` 的事务：`Claim` 返回 0 并锁住读者行；`Read(0, 100)` 得到条目 1 到 3，`Next` 3，`More` 为假，`Floor` 1；写三张账单；`Commit(3)`；提交 | 读者位置 3；三张账单 |
+| 3′ | 同上，但写账单失败，事务回滚 | 读者位置仍是 0，没有账单；下一轮重读条目 1 到 3 |
+| 4 | 一天之后的保留清理删去条目 1、2 | 保留下限 3；条目 3 |
+| 5 | 读者位置停在 0 的另一个读者 `Read(0, 100)` | 返回包装 `ErrBeforeFloor` 的错误，`Floor` 3；它从 2 起读，得到条目 3 |
+
+### 按提交顺序可见
+
+PostgreSQL 上，追加在调用方的事务里把该流的计数行加一并取回新值，再写入条目；计数行的行锁持有到事务结束。下一个追加同一个流的事务在计数行上等待，前一个提交或回滚之后才取到日志位置，日志位置较小的条目因此总是先提交。SQLite 只有一个写者，追加按写事务的先后取日志位置（见 [db](../design-db.md) 的并发与事务边界）。取舍见 [ADR-changelog-commit-order](../../../adr/adr-changelog-commit-order.md)。
+
+由此对写入方有两条要求：
+
+- **追加放在事务的末尾。** 计数行的锁从追加起持有到事务结束，追加之后的语句越长，同一个流的其他追加者等得越久。
+- **一个事务向几个流追加时，按流名的字典序追加。** 两个事务以相反的次序锁两个流的计数行会相互等待，PostgreSQL 检测到死锁之后让其中一个失败。
+
+### 日志流的收集与检查
+
+`changelog.db` 在 `New` 里以 `core.Resources[changelog.Stream]` 收集声明。取材域是声明集，参与集里在 `Prepare` 中自行关闭或被消解淘汰的模块，其声明退出，与 [db](../design-db.md) 的迁移集相同（架构不变量 15）：日志流的条目与带表模块的表一样，由这次运行产生或改写。取材域里：
+
+- `Name` 不合上面的写法或 `Retention` 为负：启动失败，错误包装 `ErrInvalidStream`，指出声明它的模块与流名。
+- 同一个流名声明了不止一次，同一个模块里重复也算：启动失败，错误包装 `ErrDuplicateStream`，指出声明它的两个模块。
+
+收集到的流名在本次运行里固定，此后的 `ErrUnknownStream` 以它为准。库里留有本次运行没有声明的流的条目时，它们不被读取，也不被清理。
+
+### 保留清理
+
+每个副本在启动阶段清理一次，此后每隔 `retire-every` 清理一次：对每个保留期大于零的流，按数据库的时钟求出截止时刻，即当前时刻减去保留期，删去这个流最前面的一段条目，也就是日志位置小于第一条 `At` 不早于截止时刻的条目的那些；没有这样的条目时删去全部。只删前缀，保留的条目因此始终连续，保留下限就是仍保留的最低日志位置。`At` 在追加时取，先后却按提交排定，`At` 较早的条目可能排在较晚的后面，它因此比保留期多留一阵。清理不锁计数行，追加不必等它；判断按数据库的时钟，副本自己的时钟快慢不影响删去哪些条目。
+
+### 唤醒
+
+PostgreSQL 上，`Append` 在调用方的事务里经 `pg_notify` 发出带流名的通知，事务提交时送达每一个监听的副本，回滚时不送达；每个副本持有一条监听连接，收到通知即关闭那个流当前交出的通道。SQLite 上，追加所在的事务提交之后，本进程关闭那个流当前交出的通道。两种引擎上，每个副本每隔 `poll-interval` 检查一次各流的 `Latest`，看到变大即关闭通道：监听连接断开或通知丢失时，读者至多迟一个轮询间隔。
+
+## 错误与失败语义
+
+| 情形 | 调用方看到的 |
+|---|---|
+| 会话为 nil，或写入的方法拿到的会话不在事务中 | `ErrNoTransaction`，什么都不写 |
+| 会话不在交付的连接池上 | `ErrOtherDatabase`，什么都不写 |
+| 日志流未声明 | `ErrUnknownStream` |
+| `after` 小于保留下限减一 | 包装 `ErrBeforeFloor` 的错误，`Page.Floor` 给出保留下限 |
+| `Data` 不是 JSON 对象，`limit` 小于 1，`consumer` 为空，`pos` 为负 | 错误，什么都不写；不包装哨兵，属于调用方的缺陷 |
+| 数据库的错误（表不在、权限不够、事务已经失败） | 包着数据库错误的错误；PostgreSQL 上此后事务提交不了，由调用方回滚 |
+| 等计数行或读者行的锁 | 等到锁释放；调用方的上下文结束或数据库的锁等待设置到期时，以相应的错误失败 |
+| 声明不成形、流名重复 | 启动失败，错误包装 `ErrInvalidStream` 或 `ErrDuplicateStream` |
+| `poll-interval` 或 `retire-every` 不为正 | 启动失败，点名该项 |
+| 监听连接断开、保留清理失败 | 写一条警告日志；唤醒退回按 `poll-interval` 的检查，清理在下一轮重试 |
+
+### 非保证
+
+- **流之间没有先后。**
+- **读者位置超过 `Latest` 时不报错。** 库从备份恢复之后，读者位置可能大于流里提交过的最高日志位置；`Read` 返回空页，直到新条目的日志位置越过它，本模块不判定这种情形。
+- **`At` 不是排序的依据。** 它取数据库的时钟，日志位置较大的条目可以带着较早的 `At`。
+
+## 并发与事务边界
+
+- **追加、认领与提交读者位置在调用方的事务里、调用方的连接上进行**，不另取连接。
+- **PostgreSQL 上同一个流的追加者依次排队，同一个读者的认领者依次排队**；不同的流、不同的读者之间互不等待。
+- PostgreSQL 上 `Append` 要求调用方事务为 READ COMMITTED：在 REPEATABLE READ 或 SERIALIZABLE 下，同一流的并发追加以序列化失败报错。
+- **`Log` 与 `Positions` 的方法可被多个协程并发调用**，`Changed` 交出的通道可被多个协程同时等待。
+- **本模块自己发出的写入只有保留清理**，每条删除语句自成一个事务；监听连接不在任何事务里。
+
+## 实现状态
+
+| 能力 | 状态 | 代码 |
+|---|---|---|
+| 功能接口、日志流的声明类型、数据类型与哨兵错误 | 已实现 | `pkg/changelog/changelog.go` `Log`、`Positions`、`Stream`、`Record`、`Entry`、`Page`、`ErrNoTransaction`、`ErrOtherDatabase`、`ErrUnknownStream`、`ErrBeforeFloor` |

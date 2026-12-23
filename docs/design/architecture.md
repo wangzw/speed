@@ -80,6 +80,7 @@ flowchart TD
 | 生命周期如何按固定次序展开并在停机时先排空入口 | 固定阶段集合与驱动深度；入口模块的 `Stop` 等排空结束才返回 | [core](modules/design-core.md)、[http](modules/http/design-http.md) |
 | 一个进程如何对外暴露一组确定的请求路径 | 入口模块按配置的监听、端点与认领前缀组装分派，中间件按阶段与阶段内约束排序 | [http](modules/http/design-http.md) |
 | 横切能力如何取得业务事实而不耦合每个业务模块 | 事件总线按类型订阅，审计经捕获通路把事实写入自有表 | [event](modules/event/design-event.md)、[audit](modules/audit/design-audit.md) |
+| 一个模块如何按提交顺序处理另一个模块的事实，每个只处理一次 | 写入方在写入的事务里向日志流追加，读者在自己的事务里认领读者位置、读取、写下结果并提交新位置 | [changelog](modules/changelog/design-changelog.md) |
 | agent 如何以与 HTTP 调用相同的准入调用接口操作 | operation 声明导出为工具，MCP 模块从契约片段生成工具，工具调用经进程内分派在目标端点的整条链上重放 | [mcp](modules/design-mcp.md)、[http](modules/http/design-http.md) |
 | agent 如何在工具调用之外得知新的事件，断线期间的事件如何补上 | 模块声明 MCP 事件并登记能按位置读取的来源，MCP 模块以一个已有读取接口的答复决定能否订阅，再从来源读出事件写在订阅的应答流上 | [mcp](modules/design-mcp.md) |
 
@@ -469,6 +470,7 @@ speed 不引入进程边界。宿主是单一进程，注册表与全部模块�
 | [sms](modules/design-sms.md) | 已实现 |
 | [mail](modules/design-mail.md) | 已实现 |
 | [event](modules/event/design-event.md) | 已实现 |
+| [changelog](modules/changelog/design-changelog.md) | 部分实现 |
 | [audit](modules/audit/design-audit.md) | 已实现 |
 | [settings](modules/settings/design-settings.md) | 已实现 |
 | [ratelimit](modules/design-ratelimit.md) | 部分实现 |
