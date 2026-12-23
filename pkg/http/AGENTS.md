@@ -258,12 +258,13 @@ the declaration does not carry is a 400. A declaration no request could satisfy
 another media type, a file field that is not `[]byte`, a body tag the declared
 media type does not read (a `form` field under JSON, a `json` field under form,
 multipart or octet-stream), an unsupported media type — panics when the handler
-is built. After binding, an input with a
-`Validate() error` method that refuses its value is answered 422, with the
-validator's text as the problem detail. The `path`, `query`, `header` and
-`cookie` parameter tags are read for every media type. An empty query value
-leaves a non-string parameter unset (`?limit=` is zero, not a parse failure),
-while a string keeps the empty value. `RequestBody.Description` and
+is built. After binding, an input with a `Validate() error` method that refuses
+its value is answered 422, with the validator's text as the problem detail. The
+`path`, `query`, `header` and `cookie` parameter tags are read for every media
+type. An empty query value leaves a non-string parameter unset (`?limit=` is
+zero, not a parse failure), while a string keeps the empty value. A value an
+integer parameter's or form field's type cannot hold, such as `300` for an
+`int8`, is refused like one that does not parse. `RequestBody.Description` and
 `RequestBody.Required` are published by `pkg/internal/openapigen` with the
 request body.
 

@@ -502,7 +502,7 @@ func setScalar(target reflect.Value, raw string) error {
 	case reflect.String:
 		target.SetString(raw)
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		n, err := strconv.ParseInt(raw, 10, 64)
+		n, err := strconv.ParseInt(raw, 10, target.Type().Bits())
 		if err != nil {
 			return err
 		}
