@@ -57,16 +57,19 @@ func NewApp(reg *core.Registry) *App {
 func (a *App) Root() *Command { return a.root }
 
 // Execute runs the tree: it assembles the commands, reads the command line,
-// loads the configuration of the selected server command, supplies the reader
-// to the config module and drives the lifecycle as that command asked. A
-// selected client command instead runs its action against its own parsed
-// arguments, loading no configuration and driving nothing, and returns the
+// loads the configuration of the selected server command, runs the preludes on
+// that command's path from the root down, supplies the reader to the config
+// module and drives the lifecycle as that command asked; after Drive returns it
+// calls the preludes' releases in reverse order. A selected client command
+// instead runs its action against its own parsed arguments, loading no
+// configuration, running no prelude and driving nothing, and returns the
 // action's error as is.
 //
-// Help, and a command line, primary source or validation failure, end the run
-// before the drive begins and return nil or the error; a help request naming
-// no command of the tree is an ErrUnknownCommand failure, not help. The
-// lifecycle is driven once, so a tree is run once.
+// Help, and a command line, primary source, validation or prelude failure, end
+// the run before the drive begins and return nil or the error; a help request
+// naming no command of the tree is an ErrUnknownCommand failure, not help, and
+// a prelude's error names the command that declared it and wraps the prelude's
+// error. The lifecycle is driven once, so a tree is run once.
 func (a *App) Execute(ctx context.Context) error {
 	if a.executed {
 		panic("config: Execute was called twice on one App. A run has one command line and " +
@@ -207,7 +210,23 @@ func (a *App) run(ctx context.Context, l *loader, p *plan, node *planNode) error
 	l.ReportUnclaimed()
 	l.ReportSensitive()
 
-	a.reg.Supply(l.ReaderFor(node.participants), ModuleName)
+	reader := l.ReaderFor(node.participants)
+	for _, at := range node.path() {
+		if at.decl.prelude == nil {
+			continue
+		}
+		release, err := at.decl.prelude(ctx, reader)
+		if err != nil {
+			return fmt.Errorf("config: the prelude of %q refused the run: %w", at.decl.path(), err)
+		}
+		if release != nil {
+			// A deferred call per release keeps a panicking release from
+			// skipping the ones collected before it.
+			defer release()
+		}
+	}
+
+	a.reg.Supply(reader, ModuleName)
 
 	return a.reg.Drive(ctx, core.Drive{
 		Depth:         node.decl.depth,

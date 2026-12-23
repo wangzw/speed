@@ -93,6 +93,11 @@ func (a *App) assemble(l *loader, p *plan, decl *Command, parent *planNode, mods
 	if decl.client != nil {
 		return a.assembleClient(l, p, decl, parent)
 	}
+	if decl.prelude != nil && !hasLoadingCommand(decl) {
+		return nil, fmt.Errorf("config: command %q declares Before, but its subtree holds no server "+
+			"command. A prelude runs before the drive of a server command selected under its "+
+			"node; one with no server command under it could never run", decl.path())
+	}
 	participants, declaringOnly, err := a.setsOf(decl, parent, mods)
 	if err != nil {
 		return nil, err
@@ -320,6 +325,15 @@ func (p *plan) allNodes() []*planNode {
 			}
 		}
 	}
+	return out
+}
+
+func (n *planNode) path() []*planNode {
+	var out []*planNode
+	for at := n; at != nil; at = at.parent {
+		out = append(out, at)
+	}
+	slices.Reverse(out)
 	return out
 }
 
