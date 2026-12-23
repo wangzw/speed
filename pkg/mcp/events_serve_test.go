@@ -1235,18 +1235,18 @@ func TestEventStreamSourceEndReasonIsNotLogged(t *testing.T) {
 	source.openErr = events.Ended("gone")
 	kind := serveTestKind(t, serveTestType(serveTestEventName, ""), source, serveTestAllowGuard)
 	s := serveTestServer(kind)
-	body := serveTestModernBody(t, "ended-1", eventsStreamMethod, map[string]any{
+	body := serveTestModernBody(t, "ended-1", eventsclient.MethodStream, map[string]any{
 		"name": serveTestEventName, "arguments": map[string]any{"task": "42"},
 	}, nil)
 	recorder := serveTestPost(t, routeHandlerWithLogger(s, logger), body,
-		serveTestModernHeaders(eventsStreamMethod, serveTestEventName))
+		serveTestModernHeaders(eventsclient.MethodStream, serveTestEventName))
 	if recorder.Code != nethttp.StatusOK {
 		t.Fatalf("the refusal answered %d: %s", recorder.Code, recorder.Body.String())
 	}
 	answer := serveTestDecodeObject(t, recorder.Body.Bytes())
 	errorObject, _ := answer["error"].(map[string]any)
-	if code, _ := errorObject["code"].(float64); code != streamNotFoundCode {
-		t.Errorf("the refusal code is %v, want %d", errorObject["code"], streamNotFoundCode)
+	if code, _ := errorObject["code"].(float64); code != eventsclient.CodeNotFound {
+		t.Errorf("the refusal code is %v, want %d", errorObject["code"], eventsclient.CodeNotFound)
 	}
 	data, _ := errorObject["data"].(map[string]any)
 	if reason, _ := data["reason"].(string); reason != "gone" {
@@ -1268,7 +1268,7 @@ func TestEventStreamGuardRefusalReasonIsNotLogged(t *testing.T) {
 	guard := func(context.Context, *nethttp.Request, json.RawMessage) (verdict, error) {
 		return verdict{
 			refusal: &jsonrpc.Error{
-				Code:    guardForbiddenCode,
+				Code:    eventsclient.CodeForbidden,
 				Message: "the guard endpoint refused the subscription",
 			},
 			reason: reason,
@@ -1276,18 +1276,18 @@ func TestEventStreamGuardRefusalReasonIsNotLogged(t *testing.T) {
 	}
 	kind := serveTestKind(t, serveTestType(serveTestEventName, ""), source, guard)
 	s := serveTestServer(kind)
-	body := serveTestModernBody(t, "guard-reason-1", eventsStreamMethod, map[string]any{
+	body := serveTestModernBody(t, "guard-reason-1", eventsclient.MethodStream, map[string]any{
 		"name": serveTestEventName, "arguments": map[string]any{"task": "42"},
 	}, nil)
 	recorder := serveTestPost(t, routeHandlerWithLogger(s, logger), body,
-		serveTestModernHeaders(eventsStreamMethod, serveTestEventName))
+		serveTestModernHeaders(eventsclient.MethodStream, serveTestEventName))
 	if recorder.Code != nethttp.StatusOK {
 		t.Fatalf("the refusal answered %d: %s", recorder.Code, recorder.Body.String())
 	}
 	answer := serveTestDecodeObject(t, recorder.Body.Bytes())
 	errorObject, _ := answer["error"].(map[string]any)
-	if code, _ := errorObject["code"].(float64); code != float64(guardForbiddenCode) {
-		t.Errorf("the refusal code is %v, want %d", errorObject["code"], guardForbiddenCode)
+	if code, _ := errorObject["code"].(float64); code != float64(eventsclient.CodeForbidden) {
+		t.Errorf("the refusal code is %v, want %d", errorObject["code"], eventsclient.CodeForbidden)
 	}
 	data, _ := errorObject["data"].(map[string]any)
 	if got, _ := data["reason"].(string); got != reason {
