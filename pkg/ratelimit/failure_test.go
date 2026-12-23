@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	speedclock "github.com/vislake/speed/pkg/clock"
 )
 
 // TestABackendTimeoutIsReportedWhileTheRequestIsLive checks that a backend's own
@@ -33,7 +35,7 @@ func TestABackendTimeoutIsReportedWhileTheRequestIsLive(t *testing.T) {
 			l := pinned("public")
 			l.counters = c.counters()
 			l.store = &fakeStore{values: map[string]any{windowPath: time.Minute, limitPath: 10}}
-			l.signal = newSignalTo(&out)
+			l.signal = newSignalTo(&out, speedclock.Real())
 			h := startHost(t, hostOptions{limiter: l})
 
 			if got := h.get(t, "/things"); got.status != nethttp.StatusNoContent {
@@ -61,7 +63,7 @@ func (c *pinnedClock) advance(by time.Duration) { c.at = c.at.Add(by) }
 
 func signalOnAPinnedClock(out *bytes.Buffer) (*signal, *pinnedClock) {
 	clock := &pinnedClock{at: pinnedAt}
-	s := newSignalTo(out)
+	s := newSignalTo(out, speedclock.Real())
 	s.now = clock.now
 	return s, clock
 }
@@ -172,7 +174,7 @@ func TestAnEmptyEndpointListNamesTheKey(t *testing.T) {
 // carries no identity or tenant.
 func TestACounterFailureLineNamesNoIdentity(t *testing.T) {
 	var out bytes.Buffer
-	s := newSignalTo(&out)
+	s := newSignalTo(&out, speedclock.Real())
 	d := stoppedAt(reasonCounterRead)
 	d.tenant = "acme"
 	s.settle(d)

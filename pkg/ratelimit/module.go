@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 )
@@ -11,10 +12,11 @@ import (
 func init() { core.ProcessRegistry.Register(Module()) }
 
 // Module is the descriptor a host registers; the capability is delivered
-// exclusively, and there are no construction-time dependencies.
+// exclusively, and the clock is its one optional construction-time dependency.
 func Module() core.Module {
 	return core.Module{
 		Name:      ModuleName,
+		Requires:  []core.Requirement{{Token: (*clock.Clock)(nil), Optional: true}},
 		Provides:  []core.Provision{{Token: (*Limiter)(nil), Exclusive: true}},
 		Resources: []any{schema(), settingsSchema()},
 
@@ -45,7 +47,7 @@ func Module() core.Module {
 			if err != nil {
 				return nil, err
 			}
-			l := newLimiter(cfg.Endpoints, cfg.AddressEndpoints)
+			l := newLimiter(cfg.Endpoints, cfg.AddressEndpoints, clock.Of(reg))
 			return l, nil
 		},
 

@@ -175,10 +175,13 @@ The API is the package's godoc.
   module's descriptor with the product supplied, where the real `handle` runs,
   and through the layer registered with the metadata `middleware` declares in
   front of a handler that fixes the identity.
-- **Time is read through `l.now`, never `time.Now` directly.** The weight a
-  decision applies depends on where in the window the request lands, so a test
-  letting the clock run would pass or fail with the time of day. The shield
-  reads it through the same field, for the refill its buckets take.
+- **Time is read through the module's clock, never `time.Now` directly.** `New`
+  takes the clock from the registry with `clock.Of`, the real clock when no
+  provider is in the registry. The weight a decision applies depends on where
+  in the window the request lands, so a test letting the clock run would pass
+  or fail with the time of day; a test supplies a manual clock instead. The
+  shield reads the same clock for the refill its buckets take and for retiring
+  idle buckets, and the failure signal reads it for its recovery quiet period.
 
 ## The address shield
 

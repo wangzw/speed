@@ -14,6 +14,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
@@ -136,7 +137,7 @@ func standsAsideOn(v thresholdValue) bool {
 		return false
 	}
 	values[v.key] = held
-	l := newLimiter(nil, nil)
+	l := newLimiter(nil, nil, clock.Real())
 	l.store = &fakeStore{values: values}
 	var d decision
 	l.thresholds(testEndpoint, "", &d)
