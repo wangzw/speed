@@ -171,6 +171,10 @@ The API is the package's godoc, the root package's and each subpackage's. Read
   before a statement would cost a round trip on every audited row and would
   put a statement ahead of `ROLLBACK TO SAVEPOINT` inside a transaction
   PostgreSQL has aborted.
+- `PoolOf` reports the pool a session's statements run against — the handle's
+  own pool, the pool a transaction was begun on, or the pool `Connection` took
+  its pinned connection from — and `nil` otherwise. A pinned session itself
+  hands GORM no pool, so `DB()` and `Connection` on it fail as before.
 - **What `fn` leaves open on the connection never holds its release up.** The
   session is pinned to a wrapper of the connection (`pinnedConn`) that records
   each transaction begun on it and ties each result set to the call's end:
@@ -180,6 +184,19 @@ The API is the package's godoc, the root package's and each subpackage's. Read
   the connection's close for good, and one it rolls back when a context ends
   is rolled back on a goroutine of its own that asks for the connection to be
   dropped — on `:memory:`, the database with it — racing the release.
+- **`Listen` opens a connection of its own, outside the pool, and only an
+  engine that sets `Spec.Listen` can.** It takes the delivered instance's
+  locator, so no caller holds a second copy of the credentials, and the
+  connection neither counts against `max-open-conns` nor waits for the pool.
+  The PostgreSQL subpackage implements it with the pgx driver it already binds;
+  the root package still imports no driver. SQLite sets no `Spec.Listen`, and an
+  instance this module's `New` did not build has no locator to give, so both
+  answer with an error wrapping `errors.ErrUnsupported`, not a sentinel of this
+  package: the sentinel table stays closed. A connection or `LISTEN` failure
+  wraps `ErrConnectFailed` and never echoes the locator. The caller owns the
+  connection: it closes it, and after `Wait` returns an error other than its
+  context's it opens a new one and assumes the notifications in between are
+  lost.
 - **The SQLite subpackage refuses a locator in shared-cache mode**, delivered or
   opened: its `Dialector` fails to initialise (`sharesCache`). The driver waits
   for a shared-cache table lock through `sqlite3_unlock_notify`, which the busy

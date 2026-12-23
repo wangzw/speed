@@ -37,7 +37,7 @@ func Connection(ctx context.Context, handle *gorm.DB, wait time.Duration, fn fun
 		return fmt.Errorf("db: taking a connection of the pool: %w", err)
 	}
 	released, release := context.WithCancel(context.Background())
-	pinned := &pinnedConn{conn: conn, released: released}
+	pinned := &pinnedConn{conn: conn, pool: pool, released: released}
 	// Deferred, so that it runs on a panic too: nothing fn left open holds the
 	// connection back from the pool, and closing it cannot wait for fn.
 	defer func() {
@@ -47,6 +47,37 @@ func Connection(ctx context.Context, handle *gorm.DB, wait time.Duration, fn fun
 	}()
 	session.Statement.ConnPool = pinned
 	return fn(session)
+}
+
+// PoolOf returns the connection pool a session's statements run against: the handle's own pool,
+// the pool a transaction was begun on, or the pool Connection took its pinned connection from. It
+// returns nil when the session is none of these.
+func PoolOf(session *gorm.DB) *sql.DB {
+	if session == nil {
+		return nil
+	}
+	if pinned, ok := sessionPool(session).(*pinnedConn); ok {
+		if pinned == nil {
+			return nil
+		}
+		return pinned.pool
+	}
+	pool, err := session.DB()
+	if err != nil {
+		return nil
+	}
+	return pool
+}
+
+func sessionPool(session *gorm.DB) gorm.ConnPool {
+	if session == nil {
+		return nil
+	}
+	on := session.ConnPool
+	if session.Statement != nil && session.Statement.ConnPool != nil {
+		on = session.Statement.ConnPool
+	}
+	return on
 }
 
 func pooledOn(handle *gorm.DB) (*sql.DB, bool) {
@@ -67,9 +98,10 @@ func pooledOn(handle *gorm.DB) (*sql.DB, bool) {
 	}
 }
 
-// pinnedConn is the connection Connection took, keeping within reach what fn could leave open on it. It answers GORM's TxBeginner rather than TxCommitter, so a session on it is outside any transaction.
+// pinnedConn is the connection Connection took, keeping within reach what fn could leave open on it. It answers GORM's TxBeginner rather than TxCommitter, so a session on it is outside any transaction, and holds the pool the connection came from for PoolOf without handing that pool to GORM.
 type pinnedConn struct {
 	conn     *sql.Conn
+	pool     *sql.DB
 	released context.Context
 
 	mu    sync.Mutex

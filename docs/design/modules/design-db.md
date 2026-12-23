@@ -13,6 +13,7 @@
 - 答出一个库已施加了哪些迁移、这个二进制声明了哪些迁移，供宿主在装配之外查询；在施加之前报出库里有记录而没有任何已登记模块声明的迁移，并在第一条待施加的迁移之前调用宿主声明的迁移前步骤。
 - 提供自建额外连接的途径，供访问交付的那个库之外的库。
 - 提供在有界等待内取一条连接的途径，供模块在交给它的句柄上发出自己的语句（[ADR-db-waits](../../adr/adr-db-waits.md)）。
+- 在连接池之外为调用方开一条监听连接，接收 PostgreSQL 在事务提交时送出的通知（[ADR-db-listen](../../adr/adr-db-listen.md)）。
 - 关闭连接，释放连接池中的全部连接，并在界内等在用的连接归还。
 - SQLite 实现另提供两项不经装配的文件运维：离线的完整性检查与一致快照。
 
@@ -29,7 +30,7 @@
 - **软删除不记录删除者。** 删除时间本模块自己就能给出，删除者是执行变更的一方的身份，落在判据的另一边；需要它的宿主在自己的插件里补。
 - **不定义事务传播机制。** 事务由调用方用 GORM 自己的 API 开启，本模块不提供跨模块传递事务句柄的通道。
 - **不承载运行期可变的参数。** 判据见 [ADR-config-scope](../../adr/adr-config-scope.md)：数据库可用之前被需要，或塑造启动结构、改变要重启；连接信息在其列，随后可调的参数不在。
-- **额外的连接不进装配。** 经 `Open` 建立的连接不由本模块持有、不施加迁移、不参与依赖定序，也无法被别的模块按功能取用；它是调用方自己的东西（[ADR-db-multiplicity](../../adr/adr-db-multiplicity.md)）。
+- **额外的连接不进装配。** 经 `Open` 建立的连接不由本模块持有、不施加迁移、不参与依赖定序，也无法被别的模块按功能取用；它是调用方自己的东西（[ADR-db-multiplicity](../../adr/adr-db-multiplicity.md)）。`Listen` 开的监听连接同样不由本模块持有，由调用方关闭（[ADR-db-listen](../../adr/adr-db-listen.md)）。
 - **不编写任何迁移。** 表属于声明它们的模块，本模块只应用。
 - **不提供反向迁移。** 迁移只有前进方向。撤销一次已施加的变更，由声明它的模块写一条新的前进迁移完成，本模块不认识“回退到某个版本”这件事。
 - **不安排检查与快照。** 何时检查、何时快照、保留几份、旧快照怎样清理，是宿主的运维策略；SQLite 实现只给出检查与快照这两个动作（见外部接口契约的 SQLite 文件的运维）。
@@ -66,6 +67,10 @@ type ConnectionsHeldError struct {
 func OpenedFrom(*gorm.DB) (*gorm.DB, bool)
 
 func Connection(ctx context.Context, handle *gorm.DB, wait time.Duration, fn func(session *gorm.DB) error) error
+
+func PoolOf(session *gorm.DB) *sql.DB
+
+func Listen(ctx context.Context, database Database, channel string) (Notifications, error)
 ```
 
 本模块的产物经 `DB` 返回的句柄，已装好构造它的那次 `New` 收取的插件：驱动里的 `New` 按启用集收取，宿主在驱动之外对尚未消解的注册表调用的 `New` 收取那个注册表里全部已登记模块的声明（见插件的安装）；宿主预置的实例须是本模块的产物，见本模块自身的阶段行为。`Dialect` 供调用方在原生 SQL 上按方言分支：占位符写法与函数名在方言之间有差异，GORM 的查询构造器屏蔽了这部分，绕过它写的语句没有。`MaxBindVariables` 给出这个引擎一条语句能带的绑定变量的上限：SQLite 是 32766，PostgreSQL 是 65535，不认得的方言是 0。上限是引擎的事实，本模块不在连接上调低它，宿主自己调低了的以宿主的值为准。按上限分块执行 `IN` 查询并合并结果的辅助函数不归本模块：它属于查询构造，排序、分页、去重怎样合并也因调用方而异；批量插入用 GORM 的 `CreateInBatches`。方言的取值同时是迁移集中子目录的名字，新增一种方言即在这个集合里增加一个取值。
@@ -96,6 +101,8 @@ func Connection(ctx context.Context, handle *gorm.DB, wait time.Duration, fn fun
 
 `Connection` 在 `wait` 之内从句柄背后的连接池里取一条连接，在钉住这条连接的会话上、在 `ctx` 下运行 `fn`；由这个会话派生的会话与事务（`WithContext`、`Session`、`Begin`、`Transaction` 与事务里的保存点）都在这条连接上。GORM 在句柄打开时的那个池上建出的东西不在：以 `PrepareStmt` 派生的会话，以及事务的 `DB` 交回的 `*sql.DB`。它们的语句像句柄上的任何语句一样去那个池里取连接，这段等待没有界，只开一条连接的库上等的正是 `fn` 占着的那条连接。取不到连接时返回的错误包着 `context.DeadlineExceeded`，而调用方自己的 `ctx` 还没结束，调用方据此把“界到了”与自己的取消分开。`ctx` 带着更早的期限时，界随它收短。
 
+`PoolOf` 交回一个会话的语句所落的连接池：句柄自己的池，事务开启所在的池，或者 `Connection` 取出那条钉住的连接的池；都不是时交回 `nil`。比较连接池的调用方凭它认出经 `Connection` 交来的会话。钉住的会话本身不向 GORM 交出池，在它上面调 `DB()` 与 `Connection` 照旧失败，由它派生的一切都留在那条连接上。
+
 句柄的 `ConnPool` 是 `*sql.DB`，或经 `gorm.GetDBConnector` 交出一个（GORM 的预编译语句池就是）都从那个池里取，不论是不是本模块打开的，宿主用 `gorm.Open` 自建的句柄、测试替身交出的句柄都算。句柄已经在一条连接上时（一个事务，一个已钉住的会话，`fn` 自己拿到的会话也在其内）`fn` 就在这个句柄上运行，什么也不等。`ConnPool` 包装了连接池、却不经 `GetDBConnector` 交出它时，本模块认不出背后的池，`fn` 同样在这个句柄上运行，它的语句取连接的等待没有界；宿主的包装实现 `GetDBConn`，就在界内。
 
 **界只管取连接。** `fn` 的语句等别的连接占着的锁，照引擎自己的设置等，本模块不读、不设、不放回任何等锁设置（见并发与事务边界）：SQLite 上每一条语句至多等连接的忙等时限，方言默认 5 秒（定位符可改），语句带着会结束的上下文时，上下文结束会以它的错误结束这段等待；PostgreSQL 上等到 `ctx` 结束，或由会话的 `lock_timeout`（一条语句等的每一把锁各计一次）、`statement_timeout`（整条语句）结束，它们都来自定位符或服务端，都不设时一直等到锁放开。一次调用的等锁不合计：`fn` 发几条语句，每条各按引擎自己的规矩等。等锁到时，那条语句以引擎自己的错误失败，SQLite 的 `SQLITE_BUSY`（上下文结束时是上下文的错误），PostgreSQL 的 `lock_not_available` 或语句超时；经 GORM 报回时，前两者带 `ErrBusy`，语句超时与上下文的错误不带（见等锁放弃）。
@@ -103,6 +110,19 @@ func Connection(ctx context.Context, handle *gorm.DB, wait time.Duration, fn fun
 **界是失败而不是答案**（[ADR-db-waits](../../adr/adr-db-waits.md)）。只开一条连接的库上、调用方的事务里，经 `Connection` 的调用等满 `wait` 才失败，这段时间里调用方的事务与那条连接都被占着；一次本可以据表作答的调用，这时得到的是一个既不是答案、也不是拒绝的失败。要它作答，调用方先放开占着的连接：提交事务、关掉结果集。调用方的事务占着的是锁而不是连接时（SQLite 文件库上，不以 `DEFERRED` 开启的事务从开启起就占着写锁，读没读过、写没写过都一样，其余情形见并发与事务边界）经 `Connection` 的语句等的同样是调用方，只是这一段不在界内：SQLite 文件库上，带着会结束上下文的语句等到忙等时限或上下文结束才失败，替调用方写的事务在开启时等这把写锁，等满忙等时限，或在调用方的上下文结束时以它的错误失败（定位符让事务以 `DEFERRED` 开启时，先读后写的那一种当即失败，见并发与事务边界），PostgreSQL 上写调用方写过的那一行，`ctx` 没有期限、会话又没有 `lock_timeout` 与 `statement_timeout` 时永远等下去。
 
 `fn` 返回或 panic 之后，它在这条连接上开着的事务都在这条连接上回滚，没关的结果集都关掉，连接再回到池里；panic 照旧传给调用方。`fn` 要提交的事务得在返回之前提交。`fn` 的会话钉在一个包装了那条连接的连接池上，它的 `Statement.ConnPool` 不是 `*sql.Conn`，事务开启后语句都在那个 `*sql.Tx` 上，保存点与回滚到保存点照 GORM 的写法。`fn` 自己的错误原样返回。`wait` 不为正时拒绝，句柄为 nil 时同样拒绝，`fn` 都不运行。
+
+**监听连接**。PostgreSQL 的通知只送到执行过 `LISTEN` 的会话，接收它要一条长期占着的连接。`Listen` 用交付实例的定位符在连接池之外开这样一条连接，对 `channel` 发出 `LISTEN`，交回 `Notifications`（[ADR-db-listen](../../adr/adr-db-listen.md)）：
+
+```go
+type Notifications interface {
+    Wait(ctx context.Context) (payload string, err error)
+    Close(ctx context.Context) error
+}
+```
+
+`Wait` 等到这个频道上的下一条通知，交回它的内容；`ctx` 结束时以它的错误返回。以别的错误返回时连接已不可用，调用方关闭它、重开一条，并且要假定断开期间的通知已经丢了。`Close` 结束监听并关闭连接，可重入。两个方法不能并发调用，由一个协程持有它。通知在发出它的事务提交时送达，事务回滚则不送。
+
+这条连接不进连接池，不受 `max-open-conns` 等池参数约束，也不由本模块持有，调用方在自己的停止或关闭阶段关闭它。频道名限于小写 ASCII 字母、数字与下划线，以字母或下划线开头，不长于 63 字节，其余一律拒绝。`database` 不是本模块的 `New` 构造的实例，或它的方言不支持通知（SQLite 即是）时，`Listen` 交回包着 `errors.ErrUnsupported` 的错误；开连接或发出 `LISTEN` 失败时交回包着 `ErrConnectFailed` 的错误，同样不回显定位符。`ctx` 只约束开连接与发出 `LISTEN` 这两步。
 
 **软删除**。GORM 自带软删除：模型带 `gorm.DeletedAt` 字段即生效，查询自动排除已删除的行，`Delete` 改为写入删除时间而不是物理删除，`Unscoped()` 绕过这层过滤。本模块封装 GORM，这件事因而随句柄一并交付，模型按 GORM 的约定声明即可；本模块不另造一套标记接口，也不在其上加一层。
 
@@ -259,7 +279,7 @@ func Snapshot(ctx context.Context, dsn, target string) error
 
 **驱动名不导出。** 要一条不经装配、不装插件的 SQLite 连接，写 `gorm.Open(sqlite.Dialector(dsn), …)` 之后取 `DB()`：它与交付的连接走同一个驱动、补同样的缺省设置。驱动注册用的名字是内部细节，不是接口的一部分。
 
-**对外接口**。`Database`、`Migrations`、`Plugin` 与 `Connection` 是本模块与其他模块之间的接口，约束拒绝落在 `gorm.ErrDuplicatedKey` 与 `gorm.ErrForeignKeyViolated` 上、等锁放弃落在 `ErrBusy` 上，这两条同属接口；`BeforeMigrate`、`AppliedMigrations` 与 `DeclaredMigrations` 是本模块与宿主之间的接口。`*gorm.DB` 出现在接口上，GORM 的不兼容升级因此直达依赖方，这是封装型模块接受的代价（[ADR-module-packaging](../../adr/adr-module-packaging.md)）。
+**对外接口**。`Database`、`Migrations`、`Plugin`、`Connection`、`PoolOf` 与 `Listen` 是本模块与其他模块之间的接口，约束拒绝落在 `gorm.ErrDuplicatedKey` 与 `gorm.ErrForeignKeyViolated` 上、等锁放弃落在 `ErrBusy` 上，这两条同属接口；`BeforeMigrate`、`AppliedMigrations` 与 `DeclaredMigrations` 是本模块与宿主之间的接口。`*gorm.DB` 出现在接口上，GORM 的不兼容升级因此直达依赖方，这是封装型模块接受的代价（[ADR-module-packaging](../../adr/adr-module-packaging.md)）。
 
 **配置**。输入项由各实现子包模块声明，**各自挂在自己的命名空间下**：`db.postgres` 与 `db.sqlite`。互斥的实现必须划分各自的输入项路径：清单收集自全部已注册模块，包含本次不会启用的那些，同一路径上的两份声明只要都被 import 就是冲突，且这个冲突在收集阶段检出，早于排他消解（见 [config](design-config.md)）。分开之后，同时 import 多个实现是常态：各个实现各自声明排他，依赖闭包因而不替宿主挑，只取命令树上已经写下的那些。宿主在运行级纳入里点名 `db.postgres` 或 `db.sqlite`，用哪个方言就是哪一个；未点名的实现不进参与集，宿主为它预置了实例的除外（见 [core](design-core.md)）。点名的那个必须配好它的连接信息才能启动，同时点名 `db.postgres` 与 `db.sqlite` 即排他冲突、启动失败；一个都没点名、也没有预置实例，而又有模块依赖数据库功能时，缺提供者、启动失败。
 
@@ -353,7 +373,7 @@ GORM 的终结方法 `DB.Scan` 执行的语句（`db.Raw(…).Scan(&dest)`、`db
 
 SQLite 实现子包绑定纯 Go 的驱动 `modernc.org/sqlite`（[REF-modernc-sqlite](../../references.md)），GORM 方言由仓库自己在 `pkg/internal/sqlitedialect` 维护（取自 `glebarez/sqlite` v1.11.0，MIT）：构建不要求 C 工具链，`CGO_ENABLED=0` 的宿主同样用得了这个方言。
 
-迁移的应用与插件的安装是各实现子包共用的逻辑，位于根包；实现子包自身不写任何阶段回调，它交出的是一份 `Spec`，阶段回调一律由 `NewModule` 写出并对所有实现一致。方言特定的部分是驱动的打开、连接池的设置、约束拒绝的识别、迁移的跨进程互斥、SQLite 数据库文件的进程级锁（经 `Spec.Exclusive` 交出，由 `NewModule` 在 `New` 与 `Close` 里取放），以及 SQLite 事务的开启与被拒提交的回滚。
+迁移的应用与插件的安装是各实现子包共用的逻辑，位于根包；实现子包自身不写任何阶段回调，它交出的是一份 `Spec`，阶段回调一律由 `NewModule` 写出并对所有实现一致。方言特定的部分是驱动的打开、连接池的设置、约束拒绝的识别、迁移的跨进程互斥、SQLite 数据库文件的进程级锁（经 `Spec.Exclusive` 交出，由 `NewModule` 在 `New` 与 `Close` 里取放）、PostgreSQL 通知的监听，以及 SQLite 事务的开启与被拒提交的回滚。
 
 方向满足架构不变量：本功能目录位于 `core`、`config` 与 `log` 之上、全部访问库的模块之下，不 import 任何访问库的模块；`log` 同样不 import 本功能目录。承担插件能力的模块 import 根包，根包不反向 import 它们：它不认识任何一种插件实现的能力。
 
@@ -540,7 +560,7 @@ sequenceDiagram
 
 | 哨兵错误 | 触发条件 |
 |---|---|
-| `ErrConnectFailed` | 驱动打开失败，连通性校验未通过，`Open` 收到空白定位符，或 SQLite 的定位符把连接放进共享缓存模式 |
+| `ErrConnectFailed` | 驱动打开失败，连通性校验未通过，`Open` 收到空白定位符，SQLite 的定位符把连接放进共享缓存模式，或 `Listen` 开监听连接、发出 `LISTEN` 失败 |
 | `ErrPluginFailed` | 一个已声明的插件安装失败，或一条插件声明里没有可安装的东西 |
 | `ErrMigrationFailed` | 一条迁移执行失败，迁移记录表读写失败，迁移目录含非 `.sql` 项，同一模块的声明之间有同名迁移文件，迁移前的步骤返回错误或没有给出 `Run`，或释放互斥失败 |
 | `ErrMigrationLockTimeout` | 超时仍未取得迁移互斥 |
@@ -586,7 +606,7 @@ sequenceDiagram
 
 **插件建议可被多次 `Initialize`，本模块不校验这一点。** `Open` 自建的连接复用同一批插件实例，而 GORM 的 `Use` 对每个句柄各调一次 `Initialize`：一个把首个 `*gorm.DB` 捕获进闭包的插件，在第二个句柄上表现为安装成功而不生效。这一条是写给声明方的建议，不是要求：插件是外部类型，本模块没有可观察的途径判断一个插件是否可重复初始化。不满足这条建议的插件，失效形态是静默的，判定它是否满足留在声明方那一侧（[ADR-db-plugin-scope](../../adr/adr-db-plugin-scope.md)）。
 
-**方言实现。** 新增一种方言即新增一个实现子包，绑定该方言的驱动，交付 `Database`；接口包在此增加 `Dialect` 的一个取值，在 `namesColumn` 里给出这个引擎解析标识符的规则，在 `MaxBindVariables` 里给出它的绑定变量上限，功能接口与资源类型都不变。规则不经 `Spec` 交给本模块：加密列的判断发生在只拿得到语句的回调里，规则写在接口包，由句柄上的引擎标记选出。没有给出规则的引擎取 SQLite 与 PostgreSQL 的规则之并，按其中任一引擎的规则与加密列同名的名字都认作加密列（见字段级加密、[ADR-db-encryption](../../adr/adr-db-encryption.md)）：在那个引擎上，一个其实指向别的列的名字会被封装或拒绝，而明文不会写进加密列。各模块的迁移集增加一个同名子目录即支持该方言，不增加则视为不支持。方言实现要满足这些：把 DDL 纳入事务，否则迁移的执行与记录不再原子；能一次执行含多条语句的迁移文件，而不要求本模块切分 SQL 文本；出现在多副本部署中的，还要提供跨进程互斥。都见迁移的应用一节。它要经 `Spec.ConstraintViolation` 认出唯一约束与外键的拒绝，`NewModule` 拒绝不给出这一项的 `Spec`：少了它，同一种拒绝在这个方言上就认不出来（见外部接口契约的约束拒绝）。等锁放弃经可选的 `Spec.Busy` 认出，不给出时这个方言上的等锁放弃保持驱动错误原样，不带 `ErrBusy`（见外部接口契约的等锁放弃）。方言的定位符里有等锁不受忙等时限约束的形态时，实现子包在自己的 `Dialector` 里拒绝它，不交给本模块打开，SQLite 的共享缓存即是（见配置一节）。
+**方言实现。** 新增一种方言即新增一个实现子包，绑定该方言的驱动，交付 `Database`；接口包在此增加 `Dialect` 的一个取值，在 `namesColumn` 里给出这个引擎解析标识符的规则，在 `MaxBindVariables` 里给出它的绑定变量上限，功能接口与资源类型都不变。规则不经 `Spec` 交给本模块：加密列的判断发生在只拿得到语句的回调里，规则写在接口包，由句柄上的引擎标记选出。没有给出规则的引擎取 SQLite 与 PostgreSQL 的规则之并，按其中任一引擎的规则与加密列同名的名字都认作加密列（见字段级加密、[ADR-db-encryption](../../adr/adr-db-encryption.md)）：在那个引擎上，一个其实指向别的列的名字会被封装或拒绝，而明文不会写进加密列。各模块的迁移集增加一个同名子目录即支持该方言，不增加则视为不支持。方言实现要满足这些：把 DDL 纳入事务，否则迁移的执行与记录不再原子；能一次执行含多条语句的迁移文件，而不要求本模块切分 SQL 文本；出现在多副本部署中的，还要提供跨进程互斥。都见迁移的应用一节。它要经 `Spec.ConstraintViolation` 认出唯一约束与外键的拒绝，`NewModule` 拒绝不给出这一项的 `Spec`：少了它，同一种拒绝在这个方言上就认不出来（见外部接口契约的约束拒绝）。等锁放弃经可选的 `Spec.Busy` 认出，不给出时这个方言上的等锁放弃保持驱动错误原样，不带 `ErrBusy`（见外部接口契约的等锁放弃）。服务端能在连接之间传递通知的方言经 `Spec.Listen` 给出监听的做法，用它自己绑定的驱动开连接；不给出的方言上，`Listen` 交回包着 `errors.ErrUnsupported` 的错误（见外部接口契约的监听连接）。方言的定位符里有等锁不受忙等时限约束的形态时，实现子包在自己的 `Dialector` 里拒绝它，不交给本模块打开，SQLite 的共享缓存即是（见配置一节）。
 
 ## 实现状态
 
@@ -598,7 +618,8 @@ sequenceDiagram
 | SQLite 定位符的缺省与承诺的键 | 已实现 | `pkg/internal/sqlitedialect/sqlite.go` `withDefaults`、`pkg/db/sqlite/sqlite.go` 包文档 |
 | 额外连接的自建 | 已实现 | `pkg/db/handle.go` `(*database).Open` |
 | 额外连接的来历 | 已实现 | `pkg/db/plugins.go` `OpenedFrom`、`markOpened` |
-| 有界的连接 | 已实现 | `pkg/db/connection.go` `Connection`、`pooledOn`、`pinnedConn` |
+| 有界的连接 | 已实现 | `pkg/db/connection.go` `Connection`、`pooledOn`、`pinnedConn`、`PoolOf` |
+| 连接池之外的监听连接 | 已实现 | `pkg/db/listen.go` `Listen`、`pkg/db/postgres/listen.go` `listen` |
 | 软删除 | 已实现 | 由 GORM 提供，随 `pkg/db/handle.go` `(*database).DB` 交付 |
 | 字段级加密与盲索引 | 已实现 | `pkg/db/serializer.go` `installEncryption`、`pkg/db/crypto.go` `deriveSubkey`、`pkg/db/handle.go` `(*database).BlindIndex` |
 | 不经模型字段的读写 | 已实现 | `pkg/db/encryptedwrites.go` `sealUpdate`、`sealCreate`、`refuseUnsealedStruct`、`refuseSpelledInsert`、`insertWrites`、`shadowingField`、`pkg/db/encryptedreads.go` `guardReads`、`guardRowReads`、`refusedRow`、`refuseRenamedRead`、`mentions`、`pkg/db/identifiers.go` `sealedTarget`、`namesColumn` |

@@ -38,6 +38,11 @@ type Spec struct {
 	Busy func(err error) bool
 	// ConnectionScoped reports whether a locator names a database that belongs to the one connection opening it, such as SQLite's in-memory and temporary databases: every handle opened on it is held to a single connection that is never replaced. The locator is the trimmed one the driver receives; an engine with no such locator leaves it nil.
 	ConnectionScoped func(dsn string) bool
+	// Listen opens a connection outside the pool to receive notifications on
+	// channel, with the trimmed locator dsn, for the package-level Listen. An
+	// engine that has no notifications leaves it nil, and Listen then reports
+	// errors.ErrUnsupported.
+	Listen func(ctx context.Context, dsn, channel string) (Notifications, error)
 	// NewMigrationLock builds the cross-process mutex the migration run is held
 	// under, bounded by the configured timeout. Leaving it nil runs without a
 	// mutex and keeps migration-lock-timeout out of the input items.
