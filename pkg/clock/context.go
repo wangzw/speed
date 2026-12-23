@@ -8,8 +8,10 @@ import (
 
 // WithDeadline returns a context that ends when c reaches t, the parent ends,
 // or cancel is called, whichever comes first. Reaching t ends it with
-// context.DeadlineExceeded; a nil c is Real(). Deadline reports t, or the
-// parent's earlier deadline. Call cancel when the operation completes.
+// context.DeadlineExceeded; a nil c is Real(). On Real() the result behaves as
+// context.WithDeadline(ctx, t), Deadline included; on any other clock,
+// Deadline reports only the parent's deadline and the clock deadline takes
+// effect through Done alone. Call cancel when the operation completes.
 func WithDeadline(ctx context.Context, c Clock, t time.Time) (context.Context, context.CancelFunc) {
 	if c == nil {
 		c = Real()
@@ -91,11 +93,11 @@ func withClockDeadline(parent context.Context, c Clock, t time.Time) (context.Co
 	return d, cancel
 }
 
+// Deadline reports only the parent's deadline: code that reads Deadline
+// understands it on the real clock, so a clock deadline is enforced through
+// Done instead.
 func (d *deadlineCtx) Deadline() (time.Time, bool) {
-	if parentDeadline, ok := d.parent.Deadline(); ok && parentDeadline.Before(d.deadline) {
-		return parentDeadline, true
-	}
-	return d.deadline, true
+	return d.parent.Deadline()
 }
 
 func (d *deadlineCtx) Done() <-chan struct{} { return d.done }
