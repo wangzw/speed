@@ -44,7 +44,7 @@ func (p *product) caches() *cacheSet {
 		if cs != nil && cs.ttl == ttl {
 			return cs
 		}
-		fresh := newCacheSet(ttl, p.clock.Now)
+		fresh := newCacheSet(ttl, p.clock.Raw())
 		if p.cacheSlot.CompareAndSwap(cs, fresh) {
 			return fresh
 		}

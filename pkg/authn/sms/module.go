@@ -15,6 +15,7 @@ import (
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/internal/clock"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
@@ -69,6 +70,7 @@ func Module() core.Module {
 			{Token: (*authn.HumanVerifier)(nil)},
 			{Token: (*settings.Store)(nil), Optional: true},
 			{Token: (*log.Logger)(nil), Optional: true},
+			{Token: (*pkgclock.Clock)(nil), Optional: true},
 		},
 		Provides: []core.Provision{
 			{Token: (*authn.SMSCodes)(nil), Exclusive: true},
@@ -168,6 +170,7 @@ type product struct {
 	human    authn.HumanVerifier
 
 	clock clock.Source
+	clk   pkgclock.Clock
 	seen  *seenEvents
 
 	sweeper    *sweeper
@@ -213,6 +216,8 @@ func newProduct(reg *core.Registry) (*product, error) {
 		return nil, fmt.Errorf("%s%s: %w", diagnosticPrefix, ModuleName, err)
 	}
 	p := build(database, registry, sender, ledger, cfg, defaultLocale, templateLocales(declared))
+	p.clk = pkgclock.Of(reg)
+	p.clock = clock.From(p.clk)
 	p.human = human
 	return p, nil
 }
@@ -236,6 +241,7 @@ func build(database db.Database, registry sms.Registry, sender sms.Sender, ledge
 		meters:            &meters{},
 		settings:          newReader(nil, logger),
 		logger:            logger,
+		clk:               pkgclock.Real(),
 		seen:              newSeenEvents(),
 		sweepEvery:        sweepInterval,
 		stopBound:         stopWait,

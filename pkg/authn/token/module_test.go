@@ -17,6 +17,7 @@ import (
 	"github.com/vislake/speed/pkg/authn/internal/grant"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
 	"github.com/vislake/speed/pkg/authn/internal/mount/mounttest"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/internal/dbtest"
@@ -52,6 +53,7 @@ func TestTheModuleDeclaresWhatTheDesignSays(t *testing.T) {
 		(*authn.Throttle)(nil),
 		(*settings.Store)(nil),
 		(*log.Logger)(nil),
+		(*pkgclock.Clock)(nil),
 	}
 	if got := requirementTokens(m.Requires); !reflect.DeepEqual(got, wantRequires) {
 		t.Errorf("Requires is %v, want %v", got, wantRequires)
@@ -66,6 +68,11 @@ func TestTheModuleDeclaresWhatTheDesignSays(t *testing.T) {
 		case core.Token((*log.Logger)(nil)):
 			if !r.Optional {
 				t.Errorf("the logging requirement is not optional; a command that names no logging module has to still start")
+			}
+			continue
+		case core.Token((*pkgclock.Clock)(nil)):
+			if !r.Optional {
+				t.Errorf("the clock requirement is not optional; a command that names no clock module has to still start")
 			}
 			continue
 		}

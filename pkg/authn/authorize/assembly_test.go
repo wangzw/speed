@@ -126,7 +126,7 @@ func TestTheDescriptorNamesWhatItRequires(t *testing.T) {
 			t.Errorf("Requires[%d] = %v, want %v", i, required[i], token)
 		}
 	}
-	if len(m.Requires) != len(wantRequired)+7 {
+	if len(m.Requires) != len(wantRequired)+8 {
 		t.Fatalf("Requires = %+v, want the optional dependencies beside the required ones", m.Requires)
 	}
 	for _, r := range m.Requires[len(wantRequired):] {

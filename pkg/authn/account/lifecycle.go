@@ -11,6 +11,7 @@ import (
 
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/provisioning"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 )
 
 const hookTimeout = 30 * time.Second
@@ -281,7 +282,7 @@ func (p *product) callHooks(ctx context.Context, id authn.AccountID, name *strin
 	if len(p.hooks) == 0 {
 		return nil
 	}
-	hookCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), hookTimeout)
+	hookCtx, cancel := pkgclock.WithTimeout(context.WithoutCancel(ctx), p.clk, hookTimeout)
 	defer cancel()
 	var failures []error
 	for _, h := range p.hooks {
@@ -307,7 +308,7 @@ func (p *product) callMembershipHooks(ctx context.Context, id authn.AccountID, t
 	if len(p.membershipHooks) == 0 {
 		return nil
 	}
-	hookCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), hookTimeout)
+	hookCtx, cancel := pkgclock.WithTimeout(context.WithoutCancel(ctx), p.clk, hookTimeout)
 	defer cancel()
 	var failures []error
 	for _, h := range p.membershipHooks {

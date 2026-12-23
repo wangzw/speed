@@ -354,14 +354,14 @@ func (g *register) probe(ctx context.Context) error {
 	return nil
 }
 
-func (g *register) roundTrip(ctx context.Context) error {
+func (g *register) roundTrip(ctx context.Context, at time.Time) error {
 	tx := g.session(ctx).Begin()
 	if tx.Error != nil {
 		return fmt.Errorf("opening a transaction for the encrypted-column check: %w", tx.Error)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	now := clock.UTC(time.Now())
+	now := clock.UTC(at)
 	secret := probePlaintext
 	probe := idpRow{
 		ID:               "probe:" + event.NewID(),

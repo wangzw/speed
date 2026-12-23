@@ -14,6 +14,7 @@ import (
 	"github.com/vislake/speed/pkg/authn/internal/clock"
 	"github.com/vislake/speed/pkg/authn/internal/egress"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/event"
@@ -64,6 +65,7 @@ func Module() core.Module {
 			{Token: (*authn.Accounts)(nil)},
 			{Token: (*mount.Mounter)(nil)},
 			{Token: (*log.Logger)(nil), Optional: true},
+			{Token: (*pkgclock.Clock)(nil), Optional: true},
 		},
 		Provides: []core.Provision{
 			{Token: (*authn.LoginMethod)(nil)},
@@ -138,6 +140,7 @@ type product struct {
 
 	cache *spCache
 	clock clock.Source
+	clk   pkgclock.Clock
 }
 
 func newProduct(reg *core.Registry) (*product, error) {
@@ -173,6 +176,7 @@ func newProduct(reg *core.Registry) (*product, error) {
 	}
 	client := egress.New(egress.Options{AllowLoopback: allowLoopback})
 	client.Transport = observability.Transport(log.Transport(client.Transport))
+	c := pkgclock.Of(reg)
 	return &product{
 		providers:  providers,
 		accounts:   accounts,
@@ -181,6 +185,8 @@ func newProduct(reg *core.Registry) (*product, error) {
 		sp:         sp,
 		assertions: logs,
 		logger:     log.Default(),
+		clock:      clock.From(c),
+		clk:        c,
 	}, nil
 }
 

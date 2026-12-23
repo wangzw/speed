@@ -9,6 +9,7 @@ import (
 
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/internal/clock"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
@@ -45,6 +46,7 @@ func Module() core.Module {
 			{Token: (*db.Database)(nil)},
 			{Token: (*authn.MFA)(nil)},
 			{Token: (*authn.Accounts)(nil)},
+			{Token: (*pkgclock.Clock)(nil), Optional: true},
 		},
 		Provides: []core.Provision{
 			{Token: (*authn.Factor)(nil)},
@@ -117,7 +119,7 @@ func newFactor(reg *core.Registry) (*factor, error) {
 		register: &register{handle: database.DB()},
 		accounts: accounts,
 		issuer:   cfg.issuer,
-		clock:    clock.Now,
+		clock:    clock.From(pkgclock.Of(reg)),
 	}, nil
 }
 

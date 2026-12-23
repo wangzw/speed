@@ -12,7 +12,7 @@ func (p *product) start(ctx context.Context, reg *core.Registry) error {
 	if err := p.register.probe(ctx); err != nil {
 		return err
 	}
-	if err := p.register.roundTrip(ctx); err != nil {
+	if err := p.register.roundTrip(ctx, p.now()); err != nil {
 		return fmt.Errorf("%w: %s holds the client secret in an encrypted column, and this database "+
 			"has no usable root key: %w", authn.ErrNoEncryptionKey, ModuleName, err)
 	}

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/vislake/speed/pkg/authn"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 )
 
 // the first-factor branch of abandonOwner is the reserved seam for a redirect method, not dead routing.
@@ -34,7 +35,7 @@ func (r *routes) releaseFlow(ctx context.Context, rec record, token string) {
 	if owner == nil {
 		return
 	}
-	cctx, cancel := context.WithTimeout(ctx, r.settings.callBudget())
+	cctx, cancel := pkgclock.WithTimeout(ctx, r.clk, r.settings.callBudget())
 	defer cancel()
 	f := r.flowState(rec, token)
 	defer func() {

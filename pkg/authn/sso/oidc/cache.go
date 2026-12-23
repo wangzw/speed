@@ -8,6 +8,8 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
+
+	pkgclock "github.com/vislake/speed/pkg/clock"
 )
 
 type providerEntry struct {
@@ -30,13 +32,19 @@ func newProviderCache(client *http.Client, settings *reader) *providerCache {
 	return &providerCache{
 		client:   client,
 		settings: settings,
-		now:      time.Now,
 		entries:  map[string]*providerEntry{},
 	}
 }
 
+func (c *providerCache) nowTime() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return pkgclock.Real().Now()
+}
+
 func (c *providerCache) get(ctx context.Context, id string, version int, cfg providerConfig, secret, redirectURL string) (*oidc.Provider, *oauth2.Config, error) {
-	now := c.now()
+	now := c.nowTime()
 	c.mu.Lock()
 	if e, ok := c.entries[id]; ok && e.version == version && now.Before(e.expires) {
 		c.mu.Unlock()
@@ -61,7 +69,7 @@ func (c *providerCache) get(ctx context.Context, id string, version int, cfg pro
 		version:  version,
 		provider: provider,
 		oauth:    oauth,
-		expires:  c.now().Add(c.settings.providerCacheTTL()),
+		expires:  c.nowTime().Add(c.settings.providerCacheTTL()),
 	}
 	c.mu.Unlock()
 	return provider, oauth, nil

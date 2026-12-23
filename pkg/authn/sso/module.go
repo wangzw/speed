@@ -19,6 +19,7 @@ import (
 	"github.com/vislake/speed/pkg/authn/internal/model"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
 	"github.com/vislake/speed/pkg/authn/provisioning"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
@@ -87,6 +88,7 @@ func Module() core.Module {
 			{Token: (*mount.Mounter)(nil)},
 			{Token: (*settings.Store)(nil), Optional: true},
 			{Token: (*log.Logger)(nil), Optional: true},
+			{Token: (*pkgclock.Clock)(nil), Optional: true},
 		},
 		Provides: []core.Provision{
 			{Token: (*authn.SSOProviders)(nil), Exclusive: true},
@@ -179,6 +181,7 @@ type product struct {
 	allowPrivateEgress bool
 
 	clock clock.Source
+	clk   pkgclock.Clock
 
 	sweeper         *sweeper
 	claimsEvery     time.Duration
@@ -203,7 +206,10 @@ func newProduct(reg *core.Registry) (*product, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s%s: taking up the route mounter: %w", diagnosticPrefix, ModuleName, err)
 	}
-	return build(database, mounter, cfg, reader), nil
+	p := build(database, mounter, cfg, reader)
+	p.clk = pkgclock.Of(reg)
+	p.clock = clock.From(p.clk)
+	return p, nil
 }
 
 func build(database db.Database, mounter mount.Mounter, cfg resolved, reader config.Reader) *product {
@@ -220,6 +226,7 @@ func build(database db.Database, mounter mount.Mounter, cfg resolved, reader con
 		reader:             reader,
 		logger:             logger,
 		lookup:             lookup,
+		clk:                pkgclock.Real(),
 		allowPrivateEgress: cfg.AllowPrivateEgress,
 		claimsEvery:        claimsEvery,
 		assertionsEvery:    assertionsEvery,

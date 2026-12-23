@@ -88,13 +88,13 @@ func (p *product) stop(_ context.Context) {
 func (p *product) sweepLoop(ctx context.Context, cancel context.CancelFunc, done chan<- struct{}) {
 	defer close(done)
 	defer cancel()
-	ticker := time.NewTicker(p.sweepEvery.interval)
+	ticker := p.clk.NewTicker(p.sweepEvery.interval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-ticker.C():
 			if _, err := p.sweepOnce(ctx); err != nil && ctx.Err() == nil {
 				p.logger.Warn(diagnosticPrefix+ModuleName+": cleaning up ended sessions failed",
 					slog.Any("error", err))

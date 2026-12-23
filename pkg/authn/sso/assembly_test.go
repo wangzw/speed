@@ -17,6 +17,7 @@ import (
 	"github.com/vislake/speed/pkg/authn/internal/mount"
 	"github.com/vislake/speed/pkg/authn/internal/mount/mounttest"
 	"github.com/vislake/speed/pkg/authn/provisioning"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
@@ -57,6 +58,7 @@ type assembly struct {
 	logging       log.Logger
 	methods       []authn.LoginMethod
 	loginSwitch   authn.LoginMethodSwitch
+	clock         pkgclock.Clock
 }
 
 func (a assembly) drive(t *testing.T, action func(ctx context.Context, reg *core.Registry) error) error {
@@ -105,6 +107,11 @@ func (a assembly) drive(t *testing.T, action func(ctx context.Context, reg *core
 	if a.loginSwitch != nil {
 		reg.Register(standIn("stand-in.switch", a.loginSwitch, false, (*authn.LoginMethodSwitch)(nil)))
 		names = append(names, "stand-in.switch")
+	}
+	if a.clock != nil {
+		reg.Register(pkgclock.Module())
+		reg.Supply(a.clock, pkgclock.ModuleName)
+		names = append(names, pkgclock.ModuleName)
 	}
 
 	return reg.Drive(t.Context(), core.Drive{

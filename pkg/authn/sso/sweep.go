@@ -29,20 +29,20 @@ func (p *product) startSweep(ctx context.Context) {
 	go func() {
 		defer close(sw.done)
 		defer cancel()
-		claims := time.NewTicker(p.claimsEvery)
+		claims := p.clk.NewTicker(p.claimsEvery)
 		defer claims.Stop()
-		assertions := time.NewTicker(p.assertionsEvery)
+		assertions := p.clk.NewTicker(p.assertionsEvery)
 		defer assertions.Stop()
 		for {
 			select {
 			case <-runCtx.Done():
 				return
-			case <-claims.C:
+			case <-claims.C():
 				if err := p.sweepClaims(runCtx); err != nil && runCtx.Err() == nil {
 					p.logger.Warn(diagnosticPrefix+ModuleName+": sweeping the domain claims failed",
 						slog.String("cause", err.Error()))
 				}
-			case <-assertions.C:
+			case <-assertions.C():
 				if err := p.sweepAssertions(runCtx); err != nil && runCtx.Err() == nil {
 					p.logger.Warn(diagnosticPrefix+ModuleName+": sweeping the assertion identifiers failed",
 						slog.String("cause", err.Error()))

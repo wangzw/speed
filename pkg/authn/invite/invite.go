@@ -19,6 +19,7 @@ import (
 	"github.com/vislake/speed/pkg/authn/internal/clock"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
 	"github.com/vislake/speed/pkg/authn/provisioning"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/event"
@@ -93,6 +94,7 @@ func Module() core.Module {
 			{Token: (*authn.TenantDescriptionResolver)(nil)},
 			{Token: (*audit.Audit)(nil)},
 			{Token: (*log.Logger)(nil), Optional: true},
+			{Token: (*pkgclock.Clock)(nil), Optional: true},
 		},
 		Provides: []core.Provision{
 			{Token: (*Invites)(nil), Exclusive: true},
@@ -148,6 +150,7 @@ type product struct {
 	handle *gorm.DB
 	// now is the clock every database time is read from, in UTC.
 	now clock.Source
+	clk pkgclock.Clock
 
 	accounts     authn.Accounts
 	verification authn.SignupVerification
@@ -207,6 +210,7 @@ func newProduct(reg *core.Registry) (*product, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: taking up the audit capability: %w", ModuleName, err)
 	}
+	c := pkgclock.Of(reg)
 	return &product{
 		handle:       database.DB(),
 		accounts:     accounts,
@@ -216,6 +220,8 @@ func newProduct(reg *core.Registry) (*product, error) {
 		mounter:      mounter,
 		audit:        auditor,
 		kv:           counters,
+		now:          clock.From(c),
+		clk:          c,
 		logger:       log.Default(),
 		reported:     make(map[string]string),
 	}, nil

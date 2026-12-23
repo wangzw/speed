@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/vislake/speed/pkg/clock/clocktest"
 )
 
 // TestNowIsInUTCWhateverTheLocalZoneIs holds that Now is in UTC whatever the local zone is.
@@ -78,6 +80,25 @@ func TestASourceReturningTheZeroTimeStaysZero(t *testing.T) {
 	got := Source(func() time.Time { return time.Time{} }).Now()
 	if !got.IsZero() {
 		t.Errorf("got %v, want the zero time", got)
+	}
+}
+
+// TestFromReadsTheClockAndRawKeepsItsReading holds that From follows the
+// supplied clock through Now in UTC and through Raw as the clock read it.
+func TestFromReadsTheClockAndRawKeepsItsReading(t *testing.T) {
+	zone := time.FixedZone("UTC+8", 8*60*60)
+	at := time.Date(2027, 5, 6, 15, 0, 0, 0, zone)
+	manual := clocktest.New(at)
+	s := From(manual)
+
+	if got := s.Now(); got.Location() != time.UTC || !got.Equal(at) {
+		t.Errorf("From(manual).Now() = %v, want %v in UTC", got, at)
+	}
+	if got := s.Raw()(); !got.Equal(at) || got.Location() != zone {
+		t.Errorf("From(manual).Raw() = %v, want the clock's reading in %v", got, zone)
+	}
+	if got := From(nil); got != nil {
+		t.Errorf("From(nil) = %v, want the zero Source", got)
 	}
 }
 

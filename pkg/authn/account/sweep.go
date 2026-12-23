@@ -121,13 +121,13 @@ func (p *product) sweepLoop(ctx context.Context, cancel context.CancelFunc, ever
 		p.report("sweep "+what, "", "")
 	}
 	run()
-	timer := time.NewTimer(every())
+	timer := p.clk.NewTimer(every())
 	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-timer.C:
+		case <-timer.C():
 			run()
 			timer.Reset(every())
 		}

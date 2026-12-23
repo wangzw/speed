@@ -12,6 +12,7 @@ import (
 	"github.com/vislake/speed/pkg/authn/authntest"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
 	"github.com/vislake/speed/pkg/authn/internal/mount/mounttest"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/settings"
@@ -64,8 +65,12 @@ func TestTheDescriptorNamesWhatItRequiresAndDelivers(t *testing.T) {
 			t.Errorf("Required[%d] = %v, want %v", i, required[i], tk)
 		}
 	}
-	if len(m.Requires) != len(wantRequired)+2 || !m.Requires[len(m.Requires)-2].Optional || !m.Requires[len(m.Requires)-1].Optional {
-		t.Errorf("Requires = %+v, want the settings store and the logging capability as the optional dependencies", m.Requires)
+	if len(m.Requires) != len(wantRequired)+3 || !m.Requires[len(m.Requires)-3].Optional ||
+		!m.Requires[len(m.Requires)-2].Optional || !m.Requires[len(m.Requires)-1].Optional {
+		t.Errorf("Requires = %+v, want the settings store, the logging capability and the clock as the optional dependencies", m.Requires)
+	}
+	if last := m.Requires[len(m.Requires)-1]; last.Token != core.Token((*pkgclock.Clock)(nil)) {
+		t.Errorf("the last requirement is %v, want the clock", last.Token)
 	}
 }
 

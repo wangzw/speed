@@ -18,6 +18,7 @@ import (
 	"github.com/vislake/speed/pkg/authn/internal/slug"
 	"github.com/vislake/speed/pkg/authn/login/internal/resolve"
 	"github.com/vislake/speed/pkg/authn/login/internal/selfservice"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/event"
@@ -67,6 +68,7 @@ func Module() core.Module {
 			{Token: (*authn.HumanVerifier)(nil)},
 			{Token: (*settings.Store)(nil), Optional: true},
 			{Token: (*log.Logger)(nil), Optional: true},
+			{Token: (*pkgclock.Clock)(nil), Optional: true},
 		},
 		Provides: []core.Provision{
 			{Token: (*authn.LoginMethodSwitch)(nil), Exclusive: true},
@@ -151,6 +153,7 @@ type product struct {
 	resetCookie    string
 
 	clock clock.Source
+	clk   pkgclock.Clock
 }
 
 func newProduct(reg *core.Registry) (*product, error) {
@@ -158,6 +161,8 @@ func newProduct(reg *core.Registry) (*product, error) {
 		methods: map[string]authn.LoginMethod{},
 		logger:  log.Default(),
 	}
+	p.clk = pkgclock.Of(reg)
+	p.clock = clock.From(p.clk)
 	type step struct {
 		name string
 		take func() error

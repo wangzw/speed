@@ -22,6 +22,7 @@ import (
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/internal/clock"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
@@ -78,6 +79,7 @@ type product struct {
 	mounter  mount.Mounter
 	sm       *scs.SessionManager
 	clock    clock.Source
+	clk      pkgclock.Clock
 	logger   *slog.Logger
 	settings *settingReader
 
@@ -122,6 +124,7 @@ func Module() core.Module {
 			{Token: (*authn.Accounts)(nil)},
 			{Token: (*audit.Audit)(nil), Optional: true},
 			{Token: (*log.Logger)(nil), Optional: true},
+			{Token: (*pkgclock.Clock)(nil), Optional: true},
 		},
 		Provides: []core.Provision{
 			{Token: (*authn.Sessions)(nil), Exclusive: true},
@@ -167,7 +170,10 @@ func Module() core.Module {
 			if err != nil {
 				return nil, err
 			}
-			return newProduct(cookie, database.DB(), accounts, mounter), nil
+			p := newProduct(cookie, database.DB(), accounts, mounter)
+			p.clk = pkgclock.Of(reg)
+			p.clock = clock.From(p.clk)
+			return p, nil
 		},
 
 		Init: func(_ context.Context, reg *core.Registry, instance any) error {
@@ -218,6 +224,7 @@ func newProduct(cookie cookieSpec, handle *gorm.DB, accounts authn.Accounts, mou
 		handle:     handle,
 		accounts:   accounts,
 		mounter:    mounter,
+		clk:        pkgclock.Real(),
 		logger:     log.Default(),
 		seen:       newRecentEvents(recentEventsCapacity),
 		sweepEvery: sweepPace{interval: sweepInterval},
@@ -238,12 +245,15 @@ func newProduct(cookie cookieSpec, handle *gorm.DB, accounts authn.Accounts, mou
 }
 
 func newManager(p *product, cookie cookieSpec) *scs.SessionManager {
-	sm := scs.New()
-	sm.Lifetime = lifetimeUpperBound
-	sm.IdleTimeout = 0
-	sm.HashTokenInStore = true
-	sm.Codec = jsonCodec{}
-	sm.Store = storeAdapter{p: p}
+	// Built directly so the unused default memory store and its cleanup goroutine are not created;
+	// every field the library's New sets that this module uses is set here or below.
+	sm := &scs.SessionManager{
+		Lifetime:         lifetimeUpperBound,
+		IdleTimeout:      0,
+		HashTokenInStore: true,
+		Codec:            jsonCodec{},
+		Store:            storeAdapter{p: p},
+	}
 	// The library writes the session cookie from its own description of it,
 	// which takes every attribute from the cookie cookiename.Cookie builds.
 	c := cookie.cookie("", 0)
@@ -349,7 +359,7 @@ func (p *product) caches() *cacheSet {
 		if cs != nil && cs.ttl == ttl {
 			return cs
 		}
-		fresh := newCacheSet(ttl, p.clock.Now)
+		fresh := newCacheSet(ttl, p.clock.Raw())
 		if p.cacheSlot.CompareAndSwap(cs, fresh) {
 			return fresh
 		}

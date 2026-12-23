@@ -13,6 +13,7 @@ import (
 
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/internal/step"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
 )
@@ -33,13 +34,16 @@ func TestTheDescriptorNamesWhatItDeliversAndRequires(t *testing.T) {
 	}
 
 	wantRequired := []core.Token{(*db.Database)(nil), (*authn.MFA)(nil), (*authn.Accounts)(nil)}
-	if len(m.Requires) != len(wantRequired) {
-		t.Fatalf("Requires = %+v, want %v", m.Requires, wantRequired)
+	if len(m.Requires) != len(wantRequired)+1 {
+		t.Fatalf("Requires = %+v, want %v and the optional clock", m.Requires, wantRequired)
 	}
 	for i, tk := range wantRequired {
 		if m.Requires[i].Token != tk || m.Requires[i].Optional {
 			t.Errorf("Requires[%d] = %+v, want a required %v", i, m.Requires[i], tk)
 		}
+	}
+	if last := m.Requires[len(m.Requires)-1]; last.Token != core.Token((*pkgclock.Clock)(nil)) || !last.Optional {
+		t.Errorf("the last requirement is %+v, want the clock optional", last)
 	}
 }
 

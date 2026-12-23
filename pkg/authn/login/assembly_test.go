@@ -12,6 +12,7 @@ import (
 	"github.com/vislake/speed/pkg/authn/internal/mount"
 	"github.com/vislake/speed/pkg/authn/internal/mount/mounttest"
 	"github.com/vislake/speed/pkg/authn/login"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/kv"
@@ -209,16 +210,16 @@ func TestTheDescriptorRequiresWhatTheEngineNeeds(t *testing.T) {
 		}
 	}
 	for _, tk := range []core.Token{
-		(*settings.Store)(nil), (*log.Logger)(nil),
+		(*settings.Store)(nil), (*log.Logger)(nil), (*pkgclock.Clock)(nil),
 	} {
 		if !optional[tk] {
 			t.Errorf("Requires does not hold %v as optional", tk)
 		}
 	}
-	if len(m.Requires) != len(required)+2 || !m.Requires[len(m.Requires)-2].Optional ||
-		!m.Requires[len(m.Requires)-1].Optional {
-		t.Errorf("Requires = %+v, want the settings store and the logging capability as the optional "+
-			"dependencies", m.Requires)
+	if len(m.Requires) != len(required)+3 || !m.Requires[len(m.Requires)-3].Optional ||
+		!m.Requires[len(m.Requires)-2].Optional || !m.Requires[len(m.Requires)-1].Optional {
+		t.Errorf("Requires = %+v, want the settings store, the logging capability and the clock as the "+
+			"optional dependencies", m.Requires)
 	}
 }
 

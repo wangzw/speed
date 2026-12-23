@@ -10,17 +10,26 @@
 // reason: it is whatever the host machine says.
 //
 // A consumer that needs to be driven by a test takes a [Source] and reads the
-// time through it rather than calling [Now] directly.
+// time through it rather than calling [Now] directly. A module takes the clock
+// from the registry in New with clock.Of, which is the real clock when no
+// provider is in the registry, and builds its Source with [From].
 //
 // A reading from here is a wall-clock instant for storing and for comparing
 // against stored instants: converting to UTC drops the monotonic clock reading
-// that time.Now carries. Logic that measures elapsed time or the end of a
-// lifetime held in memory (a cache entry, a backoff window) takes its readings
-// from time.Now itself, so that a step of the wall clock cannot stretch or
-// shorten it.
+// that the real clock carries. A time that is only compared in memory, such as
+// a cache's lifetime or a back-off window, reads the same clock through
+// [Source.Raw] without the conversion to UTC.
+//
+// The bounds on how long Stop or Close waits, durations measured only for a
+// metric or a log record, outbound call deadlines and the time checks inside
+// third-party libraries stay on the real clock.
 package clock
 
-import "time"
+import (
+	"time"
+
+	pkgclock "github.com/vislake/speed/pkg/clock"
+)
 
 // Now is the current time in UTC.
 func Now() time.Time {
@@ -47,4 +56,21 @@ func (s Source) Now() time.Time {
 		return Now()
 	}
 	return UTC(s())
+}
+
+// Raw returns the source's reading without the conversion to UTC. A nil source
+// reads the system clock.
+func (s Source) Raw() func() time.Time {
+	if s == nil {
+		return time.Now
+	}
+	return (func() time.Time)(s)
+}
+
+// From returns a Source that reads c. A nil c reads the real clock.
+func From(c pkgclock.Clock) Source {
+	if c == nil {
+		return nil
+	}
+	return c.Now
 }

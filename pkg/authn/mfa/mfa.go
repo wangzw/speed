@@ -18,6 +18,7 @@ import (
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/internal/clock"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/event"
@@ -78,6 +79,7 @@ func Module() core.Module {
 			{Token: (*authn.Throttle)(nil)},
 			{Token: (*settings.Store)(nil), Optional: true},
 			{Token: (*log.Logger)(nil), Optional: true},
+			{Token: (*pkgclock.Clock)(nil), Optional: true},
 		},
 		Provides: []core.Provision{
 			{Token: (*authn.MFA)(nil), Exclusive: true},
@@ -148,6 +150,7 @@ type product struct {
 	logger    *slog.Logger
 
 	clock clock.Source
+	clk   pkgclock.Clock
 	seen  *seenEvents
 
 	sweeper    *sweeper
@@ -176,7 +179,10 @@ func newProduct(reg *core.Registry) (*product, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s%s: taking up the failure back-off: %w", diagnosticPrefix, ModuleName, err)
 	}
-	return build(database.DB(), accounts, admin, throttle, mounter), nil
+	p := build(database.DB(), accounts, admin, throttle, mounter)
+	p.clk = pkgclock.Of(reg)
+	p.clock = clock.From(p.clk)
+	return p, nil
 }
 
 func build(handle *gorm.DB, accounts authn.Accounts, admin authn.AccountAdmin, throttle authn.Throttle, mounter mount.Mounter) *product {
@@ -191,6 +197,7 @@ func build(handle *gorm.DB, accounts authn.Accounts, admin authn.AccountAdmin, t
 		meters:     &meters{},
 		settings:   newReader(nil, logger),
 		logger:     logger,
+		clk:        pkgclock.Real(),
 		seen:       newSeenEvents(),
 		sweepEvery: sweepInterval,
 		stopBound:  stopWait,

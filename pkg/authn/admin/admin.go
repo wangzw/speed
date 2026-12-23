@@ -12,7 +12,9 @@ import (
 
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/clock"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/feature"
 	speedhttp "github.com/vislake/speed/pkg/http"
@@ -71,6 +73,7 @@ func Module() core.Module {
 			{Token: (*audit.Audit)(nil)},
 			{Token: (*settings.Store)(nil), Optional: true},
 			{Token: (*log.Logger)(nil), Optional: true},
+			{Token: (*pkgclock.Clock)(nil), Optional: true},
 		},
 		Resources: []any{
 			configSchema(),
@@ -143,6 +146,8 @@ type product struct {
 
 	settings *reader
 	logger   *slog.Logger
+	clock    clock.Source
+	clk      pkgclock.Clock
 
 	ssoGroupEnabled bool
 
@@ -185,6 +190,7 @@ func newProduct(reg *core.Registry) (*product, error) {
 		return nil, err
 	}
 	logger := log.Default()
+	c := pkgclock.Of(reg)
 	return &product{
 		mounter:         mounter,
 		accounts:        accounts,
@@ -194,6 +200,8 @@ func newProduct(reg *core.Registry) (*product, error) {
 		audit:           auditor,
 		logger:          logger,
 		settings:        newReader(nil, logger),
+		clock:           clock.From(c),
+		clk:             c,
 		ssoGroupEnabled: cfg.SSO.Enabled,
 	}, nil
 }
