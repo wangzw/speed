@@ -19,14 +19,33 @@ const (
 	guardInvalidParamsCode int64 = -32602
 )
 
+type guardCheck struct {
+	event string
+}
+
+type guardCheckKey struct{}
+
+// GuardCheckOf reports whether ctx descends from a guard replay's request
+// context, returning the event type's name and true when it does and "", false
+// otherwise. A layer or handler may use it only to leave the run out of its
+// own accounting and metering, never to change the answer.
+func GuardCheckOf(ctx context.Context) (event string, ok bool) {
+	mark, ok := ctx.Value(guardCheckKey{}).(guardCheck)
+	if !ok {
+		return "", false
+	}
+	return mark.event, true
+}
+
 // verdict is the outcome of one guard replay.
 type verdict struct {
 	refusal         *jsonrpc.Error // nil lets the caller in
 	unauthenticated bool           // the refusal is a 401
 }
 
-func (t *tool) makeGuard(dispatcher speedhttp.Dispatcher, addresser tenant.Addresser,
-	names tenant.NameResolver) func(ctx context.Context, r *nethttp.Request,
+func (t *tool) makeGuard(eventName string, dispatcher speedhttp.Dispatcher,
+	addresser tenant.Addresser, names tenant.NameResolver,
+) func(ctx context.Context, r *nethttp.Request,
 	arguments json.RawMessage) (verdict, error) {
 	return func(ctx context.Context, r *nethttp.Request,
 		arguments json.RawMessage,
@@ -59,6 +78,8 @@ func (t *tool) makeGuard(dispatcher speedhttp.Dispatcher, addresser tenant.Addre
 			return verdict{}, err
 		}
 		defer cancel()
+		replay = replay.WithContext(context.WithValue(replay.Context(), guardCheckKey{},
+			guardCheck{event: eventName}))
 		if err := t.addressReplay(addresser, replay, tenantName); err != nil {
 			return verdict{}, err
 		}

@@ -79,7 +79,7 @@ func TestGuardStatusVerdicts(t *testing.T) {
 				_, err := w.Write([]byte(answerBody))
 				return err
 			})
-			guardFn := guard.makeGuard(dispatcher, &stubAddresser{addressable: true},
+			guardFn := guard.makeGuard(guardTestEventName, dispatcher, &stubAddresser{addressable: true},
 				stubNames{name: "acme"})
 			ruling, err := guardFn(context.Background(),
 				guardAuthedRequest(t, context.Background()), json.RawMessage(`{"task":"42"}`))
@@ -143,7 +143,7 @@ func TestGuardDiscardsABodyPastTheResultLimit(t *testing.T) {
 		}
 		return nil
 	})
-	ruling, err := guard.makeGuard(dispatcher, &stubAddresser{addressable: true},
+	ruling, err := guard.makeGuard(guardTestEventName, dispatcher, &stubAddresser{addressable: true},
 		stubNames{name: "acme"})(context.Background(),
 		guardAuthedRequest(t, context.Background()), json.RawMessage(`{"task":"42"}`))
 	if err != nil {
@@ -172,7 +172,7 @@ func TestGuardSendsOnlyMatchingArguments(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			guard := scalarQueryTool(t)
 			dispatcher := &guardReplayDispatcher{}
-			guardFn := guard.makeGuard(dispatcher, &stubAddresser{addressable: true},
+			guardFn := guard.makeGuard(guardTestEventName, dispatcher, &stubAddresser{addressable: true},
 				stubNames{name: "acme"})
 			ruling, err := guardFn(context.Background(),
 				guardAuthedRequest(t, context.Background()), arguments(t, map[string]any{
@@ -222,7 +222,7 @@ func TestGuardTenantComesFromTheToken(t *testing.T) {
 	t.Run("an argument naming a tenant does not choose it", func(t *testing.T) {
 		guard := fixtureTool(t, "tasks.get")
 		dispatcher := &guardReplayDispatcher{}
-		ruling, err := guard.makeGuard(dispatcher, &stubAddresser{addressable: true},
+		ruling, err := guard.makeGuard(guardTestEventName, dispatcher, &stubAddresser{addressable: true},
 			stubNames{name: "acme"})(context.Background(),
 			guardAuthedRequest(t, context.Background()),
 			json.RawMessage(`{"tenant":"other","task":"42"}`))
@@ -247,7 +247,7 @@ func TestGuardTenantComesFromTheToken(t *testing.T) {
 	t.Run("an argument naming a tenant does not replace the bound tenant", func(t *testing.T) {
 		guard := fixtureTool(t, "tasks.get")
 		dispatcher := &guardReplayDispatcher{}
-		ruling, err := guard.makeGuard(dispatcher, &stubAddresser{addressable: true},
+		ruling, err := guard.makeGuard(guardTestEventName, dispatcher, &stubAddresser{addressable: true},
 			stubNames{name: "acme"})(context.Background(),
 			replayFrom(t, context.Background()),
 			json.RawMessage(`{"tenant":"other","task":"42"}`))
@@ -277,7 +277,7 @@ func TestGuardArgumentRefusalIsInvalidParams(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			guard := fixtureTool(t, "tasks.get")
 			dispatcher := &guardReplayDispatcher{}
-			ruling, err := guard.makeGuard(dispatcher, &stubAddresser{addressable: true},
+			ruling, err := guard.makeGuard(guardTestEventName, dispatcher, &stubAddresser{addressable: true},
 				stubNames{name: "acme"})(context.Background(),
 				guardAuthedRequest(t, context.Background()), raw)
 			if err != nil {
@@ -301,7 +301,7 @@ func TestGuardTenantFailuresMakeNoRequest(t *testing.T) {
 	t.Run("no identity", func(t *testing.T) {
 		guard := fixtureTool(t, "tasks.get")
 		dispatcher := &guardReplayDispatcher{}
-		ruling, err := guard.makeGuard(dispatcher, &stubAddresser{addressable: true},
+		ruling, err := guard.makeGuard(guardTestEventName, dispatcher, &stubAddresser{addressable: true},
 			stubNames{name: "acme"})(context.Background(),
 			replayFrom(t, context.Background()), json.RawMessage(`{"task":"42"}`))
 		if err != nil {
@@ -322,7 +322,7 @@ func TestGuardTenantFailuresMakeNoRequest(t *testing.T) {
 	t.Run("no bound tenant", func(t *testing.T) {
 		guard := fixtureTool(t, "tasks.get")
 		dispatcher := &guardReplayDispatcher{}
-		ruling, err := guard.makeGuard(dispatcher, &stubAddresser{addressable: true},
+		ruling, err := guard.makeGuard(guardTestEventName, dispatcher, &stubAddresser{addressable: true},
 			stubNames{name: "acme"})(context.Background(),
 			replayFrom(t, authntest.Context(t, context.Background())),
 			json.RawMessage(`{"task":"42"}`))
@@ -341,7 +341,7 @@ func TestGuardTenantFailuresMakeNoRequest(t *testing.T) {
 	t.Run("unknown tenant name", func(t *testing.T) {
 		guard := fixtureTool(t, "tasks.get")
 		dispatcher := &guardReplayDispatcher{}
-		ruling, err := guard.makeGuard(dispatcher, &stubAddresser{addressable: true},
+		ruling, err := guard.makeGuard(guardTestEventName, dispatcher, &stubAddresser{addressable: true},
 			stubNames{})(context.Background(),
 			guardAuthedRequest(t, context.Background()), json.RawMessage(`{"task":"42"}`))
 		if err != nil {
@@ -362,7 +362,7 @@ func TestGuardTenantFailuresMakeNoRequest(t *testing.T) {
 	t.Run("no name resolver", func(t *testing.T) {
 		guard := fixtureTool(t, "tasks.get")
 		dispatcher := &guardReplayDispatcher{}
-		ruling, err := guard.makeGuard(dispatcher, &stubAddresser{addressable: true},
+		ruling, err := guard.makeGuard(guardTestEventName, dispatcher, &stubAddresser{addressable: true},
 			nil)(context.Background(),
 			guardAuthedRequest(t, context.Background()), json.RawMessage(`{"task":"42"}`))
 		if err != nil {
@@ -381,7 +381,7 @@ func TestGuardTenantFailuresMakeNoRequest(t *testing.T) {
 		guard := fixtureTool(t, "tasks.get")
 		guard.catalog = &stubCatalog{found: false}
 		dispatcher := &guardReplayDispatcher{}
-		ruling, err := guard.makeGuard(dispatcher, &stubAddresser{addressable: true},
+		ruling, err := guard.makeGuard(guardTestEventName, dispatcher, &stubAddresser{addressable: true},
 			stubNames{name: "acme"})(context.Background(),
 			guardAuthedRequest(t, context.Background()), json.RawMessage(`{"task":"42"}`))
 		if err != nil {
@@ -403,7 +403,7 @@ func TestGuardTenantFailuresMakeNoRequest(t *testing.T) {
 			found: true,
 		}
 		dispatcher := &guardReplayDispatcher{}
-		ruling, err := guard.makeGuard(dispatcher, &stubAddresser{addressable: true},
+		ruling, err := guard.makeGuard(guardTestEventName, dispatcher, &stubAddresser{addressable: true},
 			stubNames{name: "acme"})(context.Background(),
 			guardAuthedRequest(t, context.Background()), json.RawMessage(`{"task":"42"}`))
 		if err != nil {
@@ -421,7 +421,7 @@ func TestGuardTenantFailuresMakeNoRequest(t *testing.T) {
 	t.Run("a failing name lookup decides nothing", func(t *testing.T) {
 		guard := fixtureTool(t, "tasks.get")
 		dispatcher := &guardReplayDispatcher{}
-		ruling, err := guard.makeGuard(dispatcher, &stubAddresser{addressable: true},
+		ruling, err := guard.makeGuard(guardTestEventName, dispatcher, &stubAddresser{addressable: true},
 			stubNames{err: errNoName})(context.Background(),
 			guardAuthedRequest(t, context.Background()), json.RawMessage(`{"task":"42"}`))
 		if err == nil {
@@ -439,7 +439,7 @@ func TestGuardTenantFailuresMakeNoRequest(t *testing.T) {
 		guard := fixtureTool(t, "tasks.get")
 		guard.catalog = &stubCatalog{err: errNoName}
 		dispatcher := &guardReplayDispatcher{}
-		ruling, err := guard.makeGuard(dispatcher, &stubAddresser{addressable: true},
+		ruling, err := guard.makeGuard(guardTestEventName, dispatcher, &stubAddresser{addressable: true},
 			stubNames{name: "acme"})(context.Background(),
 			guardAuthedRequest(t, context.Background()), json.RawMessage(`{"task":"42"}`))
 		if err == nil {
@@ -477,7 +477,7 @@ func TestGuardTenantNameWriteFailuresAreErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			guard := fixtureTool(t, "tasks.get")
 			dispatcher := &guardReplayDispatcher{}
-			ruling, err := guard.makeGuard(dispatcher, tc.addresser, tc.names)(
+			ruling, err := guard.makeGuard(guardTestEventName, dispatcher, tc.addresser, tc.names)(
 				context.Background(), guardAuthedRequest(t, context.Background()),
 				json.RawMessage(`{"task":"42"}`))
 			if err == nil {
@@ -501,7 +501,7 @@ func TestGuardRefusedDispatchIsAnError(t *testing.T) {
 	) error {
 		return speedhttp.ErrNotAccepting
 	})
-	ruling, err := guard.makeGuard(dispatcher, &stubAddresser{addressable: true},
+	ruling, err := guard.makeGuard(guardTestEventName, dispatcher, &stubAddresser{addressable: true},
 		stubNames{name: "acme"})(context.Background(),
 		guardAuthedRequest(t, context.Background()), json.RawMessage(`{"task":"42"}`))
 	if err == nil {
@@ -535,7 +535,7 @@ func TestGuardReplayCarriesCredentialsAndDropsMCPHeaders(t *testing.T) {
 	} {
 		req.Header.Set(name, value)
 	}
-	ruling, err := guard.makeGuard(dispatcher, &stubAddresser{addressable: true},
+	ruling, err := guard.makeGuard(guardTestEventName, dispatcher, &stubAddresser{addressable: true},
 		stubNames{name: "acme"})(context.Background(), req, json.RawMessage(`{"task":"42"}`))
 	if err != nil {
 		t.Fatalf("the guard run returned %v", err)
@@ -584,7 +584,7 @@ func TestGuardPanicsBecomeErrors(t *testing.T) {
 				panicFn()
 				return nil
 			})
-			guardFn := guard.makeGuard(dispatcher, &stubAddresser{addressable: true},
+			guardFn := guard.makeGuard(guardTestEventName, dispatcher, &stubAddresser{addressable: true},
 				stubNames{name: "acme"})
 			req := guardAuthedRequest(t, context.Background())
 			logger, logs := sourceCallsTestLogger()
@@ -618,6 +618,46 @@ func TestGuardPanicsBecomeErrors(t *testing.T) {
 	}
 }
 
+const guardTestEventName = "test.events.notice"
+
+// TestGuardCheckOfBackground checks that a context with no guard replay mark reports "", false.
+func TestGuardCheckOfBackground(t *testing.T) {
+	event, ok := GuardCheckOf(context.Background())
+	if event != "" || ok {
+		t.Errorf("GuardCheckOf(context.Background()) is %q, %v, want \"\", false", event, ok)
+	}
+}
+
+// TestGuardReplayMarksItsRequest checks that the guard replay handed to the dispatcher carries the event type's name while the request it came from does not.
+func TestGuardReplayMarksItsRequest(t *testing.T) {
+	guard := fixtureTool(t, "tasks.get")
+	var gotEvent string
+	var gotOK bool
+	dispatcher := dispatchFunc(func(_ context.Context, _ string,
+		w nethttp.ResponseWriter, r *nethttp.Request,
+	) error {
+		gotEvent, gotOK = GuardCheckOf(r.Context())
+		w.WriteHeader(nethttp.StatusOK)
+		return nil
+	})
+	req := guardAuthedRequest(t, context.Background())
+	ruling, err := guard.makeGuard(guardTestEventName, dispatcher, &stubAddresser{addressable: true},
+		stubNames{name: "acme"})(context.Background(), req, json.RawMessage(`{"task":"42"}`))
+	if err != nil {
+		t.Fatalf("the guard run returned %v", err)
+	}
+	if ruling.refusal != nil {
+		t.Fatalf("the guard refused: %+v", ruling.refusal)
+	}
+	if gotEvent != guardTestEventName || !gotOK {
+		t.Errorf("the guard replay recorded %q, %v, want %q, true", gotEvent, gotOK,
+			guardTestEventName)
+	}
+	if event, ok := GuardCheckOf(req.Context()); event != "" || ok {
+		t.Errorf("the original request recorded %q, %v, want \"\", false", event, ok)
+	}
+}
+
 // TestGuardBlockedRunEndsWithItsContext checks that a guard run blocked in the replay returns with its context.
 func TestGuardBlockedRunEndsWithItsContext(t *testing.T) {
 	guard := fixtureTool(t, "tasks.get")
@@ -629,7 +669,7 @@ func TestGuardBlockedRunEndsWithItsContext(t *testing.T) {
 		<-r.Context().Done()
 		return r.Context().Err()
 	})
-	guardFn := guard.makeGuard(dispatcher, &stubAddresser{addressable: true},
+	guardFn := guard.makeGuard(guardTestEventName, dispatcher, &stubAddresser{addressable: true},
 		stubNames{name: "acme"})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

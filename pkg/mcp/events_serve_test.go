@@ -927,7 +927,7 @@ func TestEventStreamDeclaredNonGuardArgumentReachesOpenOnly(t *testing.T) {
 	}
 	guardTool := runtimeTool(built)
 	dispatcher := &guardReplayDispatcher{}
-	check := guardTool.makeGuard(dispatcher, &stubAddresser{addressable: true},
+	check := guardTool.makeGuard(serveTestEventName, dispatcher, &stubAddresser{addressable: true},
 		stubNames{name: "acme"})
 	source := newFakeSource()
 	source.end()

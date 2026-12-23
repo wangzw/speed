@@ -134,7 +134,7 @@ func (p *product) collectEventTypes(reg *core.Registry, router speedhttp.Router,
 			return err
 		}
 		kind.guard.catalog = catalog
-		kind.check = kind.guard.makeGuard(dispatcher, addresser, names)
+		kind.check = kind.guard.makeGuard(kind.declared.Name, dispatcher, addresser, names)
 		entry := &declaredEvent{module: resource.Module, kind: kind}
 		declared = append(declared, entry)
 		byName[name] = entry
