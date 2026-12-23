@@ -156,12 +156,21 @@ is told of no extension, and its methods are unknown to it.
   is tenant-addressed is withheld where a tenant-addressed tool is.
 - **The guard decides, not this module.** `Type.Guard` is replayed through its
   endpoint's whole chain with the subscriber's credentials, as a tool call is,
-  once before the subscription opens and every 5 minutes while it lasts. 403, 404
+  once before the subscription opens, every 5 minutes while it lasts, and at
+  once when a stream that implements `events.Rechecker` closes its recheck
+  channel. A request that arrives while a run is in flight gets one more run
+  after it, and the requests until that run starts share it. 403, 404
   and 410 mean no access, 400 and 422 mean invalid arguments, and any other
   failure but a 401 decides nothing: it refuses an opening and leaves an open
   subscription alone. A 401 refuses an opening as no access; later it means the
   stream's credentials have expired or were revoked, and the stream ends with its
   final result and no `terminated`, so the client comes back with fresh ones.
+- **A guard replay is marked.** In the chain and handler a guard replay passes
+  through, `GuardCheckOf(ctx)` returns the event's name and true; in a tool
+  call's replay and in every other request it returns "" and false. A layer or
+  handler may use it only to leave the run out of its own accounting and
+  metering, never to answer differently: the guard would then no longer judge
+  what a call with the same credentials gets.
 - **`events/stream` never reaches the SDK.** The SDK cannot send the extension's
   notifications. The header, version and metadata checks the SDK makes for other
   requests are made here for this one; a change to either side needs a look at

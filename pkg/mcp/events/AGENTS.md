@@ -54,6 +54,18 @@ without `properties` takes `{}` only.
   parameter for may only narrow what the guard allows, never point at something
   the guard did not judge. A source still limits what it reads to the `Caller`
   it was given, where the events belong to an account or a tenant.
+- **A source's contexts carry the subscription request's values.** `Open`'s ctx
+  descends from the `events/stream` request's context after the chain of the
+  endpoint the MCP server is mounted on: it holds every value that chain and
+  the entry module put there (the identity, the logger, the drain signal, what
+  the host's own middleware stored) and ends when the subscription ends. The
+  ctx of `Latest` and `Read` descends from it, holds the same values and adds a
+  limit of its own; `Written`'s holds the same values too, though the end of the
+  subscription does not cancel it. The values are fixed when the subscription
+  opens and are not refreshed, and what the guard endpoint's chain establishes
+  during a guard replay is not among them. A host without accounts or tenants
+  recognizes the subscriber from them in `Open`, and a source learns that the
+  service drains from `http.Draining` on `Open`'s ctx.
 - **A page with `Truncated` carries no events.** The caller first gives the client
   the page's `Cursor` and then sends events. With events in the page, the client
   would hold a position after events it has not received, and a broken connection
@@ -64,7 +76,14 @@ without `properties` takes `{}` only.
   default, does not catch this.
 - **A change to an exported identifier is breaking**, also for hosts outside this
   repository that implement `Source` and `Stream`. A new method on either
-  interface breaks every implementation.
+  interface breaks every implementation, so a capability added later comes as an
+  optional interface a `Stream` may implement, found by a type assertion:
+  `Rechecker` asks for a guard run at once, `WriteReporter` hears which events
+  of a page were written.
+- **Written is not received.** `Written` reports the events whose message was
+  handed to the connection and flushed. The client may still lose them, and
+  after it subscribes again from an earlier cursor the same event is written and
+  reported once more. Do not build acknowledgement on it.
 
 ## Running the tests
 
