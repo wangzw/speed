@@ -51,7 +51,10 @@ without `properties` takes `{}` only.
   `Stream.Changed`, never as the only copy of the event.
 - **A source reads from storage that outlives the process.** A client comes back
   after a restart with the cursor it had. A cursor that dies with the process
-  loses the events in between.
+  loses the events in between. A module whose events are entries of a change-log
+  stream builds its source with `pkg/changelog/eventsource` instead of writing
+  one; that package lives outside this one because it imports `pkg/changelog`
+  and GORM.
 - **A source does not decide who may subscribe.** `Type.Guard` names an existing
   read operation, and its endpoint's whole chain decides. The protocol side
   refuses with invalid params an argument that `Arguments` does not declare, by

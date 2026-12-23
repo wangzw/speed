@@ -106,6 +106,7 @@
 | [MCP 提供工具与事件，经官方 Go SDK 的可流式 HTTP 传输在无状态模式下服务](adr-mcp-scope.md) |
 | [MCP 工具由导出的 operation 的契约片段生成，工具调用在进程内经目标端点的整条链重放](adr-mcp-tools-from-operations.md) |
 | [经 MCP 的 events 扩展向 agent 送事件，只做推送送达，订阅由现有的读取接口把关](adr-mcp-events.md) |
+| [建在变更日志上的 MCP 事件来源共用一份适配器，放在变更日志之下](adr-changelog-event-source.md) |
 
 ## 特性
 

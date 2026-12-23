@@ -192,6 +192,8 @@ func Ended(reason string) error
 
 `Register` 拒绝空的来源、已经登记过的名字，以及 `Init` 之后的调用。`Guard` 点名[把关接口](../../glossary.md)；`Open` 被调用时，调用方已经通过把关接口，来源不再判断权限。把关接口只收到与它的参数同名的订阅参数，其余参数只能在它准许的范围内缩小事件的范围。`Caller` 说明谁在订阅：请求所代表的账户，与访问令牌的[限定租户](../../glossary.md)；端点的链没有认定的一项为空。事件属于某个账户或租户时，来源只给出属于 `Caller` 的事件。
 
+事件存放在变更日志里的模块不必自己实现来源：[changelog](changelog/design-changelog.md) 的适配器 `pkg/changelog/eventsource` 把日志的一个流做成 `Source`，下列约定由它实现，模块只给出每个订阅看得到哪些条目、条目成为怎样的事件（[ADR-changelog-event-source](../../adr/adr-changelog-event-source.md)）。
+
 每个 `Source` 与它打开的 `Stream` 遵守下列约定：
 
 - [事件位置](../../glossary.md)由来源定义，其他各方不解释它。来源给出的事件位置是合法的 UTF-8，长度在 1 到 4096 字节之间，服务重启之后仍然有效。只把事件留在内存里的来源做不到这一点，不能经这个接口提供事件。
