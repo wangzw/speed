@@ -383,23 +383,25 @@ func bindParameters(c *gin.Context, value reflect.Value, input reflect.Type, cat
 				reason: fmt.Sprintf("http: the field %q names an unsupported parameter source %q", field.Name, source),
 			}
 		}
-		if !present {
-			defaultValue, ok := parameterDefault(field, source)
-			if !ok {
-				continue
-			}
-			raw = defaultValue
-		}
 		// An empty query value means the parameter is absent unless the field holds text:
 		// "?limit=" is how a client leaves an integer or a boolean unset, while "?q=" is a
-		// real empty string. An absent parameter takes the field's default, when one is
-		// declared.
-		if source == "query" && raw == "" && !textual(target.Type()) {
-			defaultValue, ok := parameterDefault(field, source)
-			if !ok {
+		// real empty string. An absent parameter takes the field's default when one is
+		// declared; an absent required parameter is refused.
+		if source == "query" && present && raw == "" && !textual(target.Type()) {
+			present = false
+		}
+		if !present {
+			if defaultValue, ok := parameterDefault(field, source); ok {
+				raw = defaultValue
+			} else {
+				if required, _ := strconv.ParseBool(field.Tag.Get("required")); source != "path" && required {
+					return &bindingError{
+						status: http.StatusBadRequest,
+						reason: fmt.Sprintf("http: the required parameter %q is missing", name),
+					}
+				}
 				continue
 			}
-			raw = defaultValue
 		}
 		if target.Kind() == reflect.Slice && source == "query" {
 			if err := setValues(target, c.QueryArray(name)); err != nil {

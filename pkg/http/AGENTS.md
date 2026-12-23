@@ -307,7 +307,17 @@ its value is answered 422, with the validator's text as the problem detail. The
 type. An empty query value leaves a non-string parameter unset (`?limit=` is
 zero, not a parse failure), while a string keeps the empty value. A value an
 integer parameter's or form field's type cannot hold, such as `300` for an
-`int8`, is refused like one that does not parse. `RequestBody.Description` and
+`int8`, is refused like one that does not parse. A `query`, `header` or
+`cookie` parameter tagged `required:"true"` that the request leaves out is
+refused the same way, a 400 carrying the problem type of the operation's
+declared 400, and the handler does not run. Left out means what it means for
+every parameter: a query parameter that is missing or, for a non-string field,
+empty; a header that is missing or empty; a cookie that is missing. A string
+query field given `?q=` and a string cookie sent empty are present and bind the
+empty string; a non-string cookie sent empty does not parse and is refused the
+same way. A `path` parameter is always present by routing. A tool call that
+omits a required query argument replays without it, so binding refuses it
+there too. `RequestBody.Description` and
 `RequestBody.Required` are published by `pkg/internal/openapigen` with the
 request body.
 
