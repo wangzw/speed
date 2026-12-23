@@ -44,15 +44,27 @@ type Caller struct {
 // events belong to an account or a tenant, it gives only those of the caller.
 type Source interface {
 	// Open starts a subscription. arguments is a JSON object that satisfies
-	// Type.Arguments, {} when the client sent none; ctx ends when the
-	// subscription ends. An error wraps ErrInvalidArguments or ErrEnded where
-	// they apply; any other error is a temporary failure.
+	// Type.Arguments, {} when the client sent none.
+	//
+	// ctx descends from the events/stream request's context after the chain of
+	// the endpoint the MCP server is mounted on, and carries every value that
+	// chain and the entry module put there: the identity, the logger, the drain
+	// signal, and values the host's middleware stored. It ends when the
+	// subscription ends. The values are fixed when Open is called and are not
+	// refreshed; what the guard endpoint's chain sets during a guard replay is
+	// not among them. http.Draining (pkg/http) on ctx gives the drain signal.
+	//
+	// An error wraps ErrInvalidArguments or ErrEnded where they apply; any other
+	// error is a temporary failure.
 	Open(ctx context.Context, caller Caller, arguments json.RawMessage) (Stream, error)
 }
 
 // Stream reads the events of one subscription. Its methods are called from one
-// goroutine at a time. The ctx of a method covers that call alone and may end
-// before the subscription does.
+// goroutine at a time. The ctx of Latest and Read descends from the ctx Open
+// received, carries the same values, and covers that call alone with a limit of
+// its own; it may end before the subscription does. The values are fixed when
+// the subscription opens and are not refreshed: what the guard endpoint's chain
+// sets during a guard replay is not added to them.
 //
 // A cursor is a position in the stream that only the source interprets. One the
 // source gives is valid UTF-8 of 1 to 4096 bytes and stays valid across a
