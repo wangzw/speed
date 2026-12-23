@@ -68,6 +68,8 @@
     "billing.invalid_amount": "Amount {{amount}} is invalid; it must be a positive number.",
     "billing.invoice_not_found": "No invoice was found with id \"{{id}}\".",
     "billing.plan_not_found": "No plan was found for \"{{id}}\".",
+    "http.host_not_allowed": "This address is not among the hosts this site allows. Use the address provided by your administrator.",
+    "http.origin_rejected": "This site does not accept requests from browsers. Use a non-browser client instead.",
     "notes.text_required": "Note text must not be empty.",
     "notification.bad_request": "Some of the information you entered isn't valid. Check it and try again.",
     "notification.message_not_found": "That message does not exist.",

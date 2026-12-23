@@ -68,6 +68,8 @@
     "billing.invalid_amount": "金额 {{amount}} 非法，必须是正数。",
     "billing.invoice_not_found": "未找到 id 为 \"{{id}}\" 的账单。",
     "billing.plan_not_found": "未找到 \"{{id}}\" 对应的套餐。",
+    "http.host_not_allowed": "当前访问的地址不在本站允许的主机清单中，请使用管理员提供的地址访问。",
+    "http.origin_rejected": "本站不接受浏览器发出的请求，请改用非浏览器客户端访问。",
     "notes.text_required": "笔记内容不能为空。",
     "notification.bad_request": "提交的信息有误，请检查后重试。",
     "notification.message_not_found": "该消息不存在。",
