@@ -1,6 +1,7 @@
 package http
 
 import (
+	"encoding/json"
 	"errors"
 	nethttp "net/http"
 	"os"
@@ -44,6 +45,45 @@ func readThrough(t *testing.T, document string, declared config.Schema) (moduleC
 	var got moduleConfig
 	decodeErr := reader.Decode(configPath, &got)
 	return got, decodeErr, nil
+}
+
+type jsonDefaults struct{ data []byte }
+
+func (d jsonDefaults) Format() string { return "json" }
+func (d jsonDefaults) Data() []byte   { return d.data }
+
+func readThroughWithDefaults(t *testing.T, document, defaults string) (moduleConfig, error, error) {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(document), 0o600); err != nil {
+		t.Fatalf("writing the config document: %v", err)
+	}
+
+	reg := core.New()
+	reg.Register(jsonformat.Module())
+	reg.Register(filesource.Module())
+	reg.Register(core.Module{
+		Name:      "host",
+		Resources: []any{config.HostIdentity{Prefix: "HTTPTEST", DefaultLocator: "file:" + path}},
+	})
+	reg.Register(core.Module{Name: "host.defaults", Resources: []any{jsonDefaults{data: []byte(defaults)}}})
+	reg.Register(core.Module{Name: "reader", Resources: []any{schema()}})
+
+	reader, err := config.Load(t.Context(), reg, nil)
+	if err != nil {
+		return moduleConfig{}, nil, err
+	}
+
+	var got moduleConfig
+	decodeErr := reader.Decode(configPath, &got)
+	return got, decodeErr, nil
+}
+
+func withDefaultMembers(c moduleConfig) moduleConfig {
+	c.ListenerDefaults = configDefaults.ListenerDefaults
+	c.EndpointDefaults = configDefaults.EndpointDefaults
+	return c
 }
 
 // TestTheSetsDeclareTheirOrigins pins the origin declaration.
@@ -225,10 +265,10 @@ func TestTheWildcardIsNotAnEndpointName(t *testing.T) {
 
 // TestAnEndpointNamingAnUnknownListenerIsStartupFailure pins the reference check.
 func TestAnEndpointNamingAnUnknownListenerIsStartupFailure(t *testing.T) {
-	_, _, err := moduleConfig{
+	_, _, err := withDefaultMembers(moduleConfig{
 		Listeners: map[string]listenerConfig{"backend": {Address: ":8080"}},
 		Endpoints: map[string]endpointConfig{"public": {Listener: "frontend"}},
-	}.resolve()
+	}).resolve()
 	if !errors.Is(err, ErrUnknownListener) {
 		t.Fatalf("an endpoint on an undeclared listener resolved with %v, want ErrUnknownListener", err)
 	}
@@ -255,11 +295,11 @@ func TestDurationItemRejectsBareNumber(t *testing.T) {
 func TestListenerDefaultsAppliedAfterDecode(t *testing.T) {
 	off := time.Duration(0)
 	explicit := 5 * time.Second
-	cfg := moduleConfig{Listeners: map[string]listenerConfig{
+	cfg := withDefaultMembers(moduleConfig{Listeners: map[string]listenerConfig{
 		"absent":   {Address: ":1"},
 		"switched": {Address: ":2", IdleTimeout: &off},
 		"given":    {Address: ":3", IdleTimeout: &explicit},
-	}}
+	}})
 
 	listeners, _, err := cfg.resolve()
 	if err != nil {
@@ -286,14 +326,14 @@ func TestListenerDefaultsAppliedAfterDecode(t *testing.T) {
 // TestTheSetsResolveInNameOrder pins the order everything downstream inherits: the order listeners
 // are bound and stopped in, the order endpoints are assembled in.
 func TestTheSetsResolveInNameOrder(t *testing.T) {
-	cfg := moduleConfig{
+	cfg := withDefaultMembers(moduleConfig{
 		Listeners: map[string]listenerConfig{
 			"public": {Address: ":1"}, "admin": {Address: ":2"}, "metrics": {Address: ":3"},
 		},
 		Endpoints: map[string]endpointConfig{
 			"public": {Listener: "public"}, "admin": {Listener: "admin"}, "metrics": {Listener: "metrics"},
 		},
-	}
+	})
 	listeners, endpoints, err := cfg.resolve()
 	if err != nil {
 		t.Fatalf("resolving: %v", err)
@@ -316,7 +356,7 @@ func TestTheSetsResolveInNameOrder(t *testing.T) {
 
 // TestMissingAddressIsStartupFailure pins the one item with no default.
 func TestMissingAddressIsStartupFailure(t *testing.T) {
-	cfg := moduleConfig{Listeners: map[string]listenerConfig{"admin": {}}}
+	cfg := withDefaultMembers(moduleConfig{Listeners: map[string]listenerConfig{"admin": {}}})
 	_, _, err := cfg.resolve()
 	if err == nil {
 		t.Fatal("a listener with no address was accepted")
@@ -327,9 +367,9 @@ func TestMissingAddressIsStartupFailure(t *testing.T) {
 
 // TestReadHeaderTimeoutAlwaysSet pins the bound on a server this module builds.
 func TestReadHeaderTimeoutAlwaysSet(t *testing.T) {
-	listeners, _, err := moduleConfig{Listeners: map[string]listenerConfig{
+	listeners, _, err := withDefaultMembers(moduleConfig{Listeners: map[string]listenerConfig{
 		"public": {Address: "127.0.0.1:0"},
-	}}.resolve()
+	}}).resolve()
 	if err != nil {
 		t.Fatalf("resolving: %v", err)
 	}
@@ -348,14 +388,18 @@ func TestReadHeaderTimeoutAlwaysSet(t *testing.T) {
 // TestReadHeaderTimeoutCannotBeSwitchedOff pins one of the two bounds that have no "off" state.
 func TestReadHeaderTimeoutCannotBeSwitchedOff(t *testing.T) {
 	off := time.Duration(0)
-	_, _, err := moduleConfig{Listeners: map[string]listenerConfig{
+	_, _, err := withDefaultMembers(moduleConfig{Listeners: map[string]listenerConfig{
 		"public": {Address: ":8080", ReadHeaderTimeout: &off},
-	}}.resolve()
+	}}).resolve()
 	if err == nil {
 		t.Fatal("read-header-timeout was switched off with 0")
 	}
 	mustContain(t, err.Error(), "read-header-timeout", "the item that cannot be switched off")
 	mustContain(t, err.Error(), "one byte at a time", "why it cannot")
+	mustContain(t, err.Error(), "http.listener-defaults.read-header-timeout",
+		"the default item to take")
+	mustContain(t, err.Error(), defaultReadHeaderTimeout.String(),
+		"the effective value of that default")
 }
 
 // TestDrainTimeoutRefusesExplicitZero pins the second of the two bounds that cannot be switched
@@ -390,9 +434,9 @@ func TestDrainTimeoutRefusesExplicitZero(t *testing.T) {
 // TestDrainTimeoutAbsentTakesTheDefault and its positive-value twin below are what keep the refusal
 // aimed at the explicit 0 alone.
 func TestDrainTimeoutAbsentTakesTheDefault(t *testing.T) {
-	listeners, _, err := moduleConfig{Listeners: map[string]listenerConfig{
+	listeners, _, err := withDefaultMembers(moduleConfig{Listeners: map[string]listenerConfig{
 		"public": {Address: ":8080"},
-	}}.resolve()
+	}}).resolve()
 	if err != nil {
 		t.Fatalf("a listener that gives no drain-timeout was refused: %v", err)
 	}
@@ -405,9 +449,9 @@ func TestDrainTimeoutAbsentTakesTheDefault(t *testing.T) {
 // TestDrainTimeoutAcceptsAPositiveValue checks that a positive drain timeout is accepted.
 func TestDrainTimeoutAcceptsAPositiveValue(t *testing.T) {
 	given := 90 * time.Second
-	listeners, _, err := moduleConfig{Listeners: map[string]listenerConfig{
+	listeners, _, err := withDefaultMembers(moduleConfig{Listeners: map[string]listenerConfig{
 		"public": {Address: ":8080", DrainTimeout: &given},
-	}}.resolve()
+	}}).resolve()
 	if err != nil {
 		t.Fatalf("a positive drain-timeout was refused: %v", err)
 	}
@@ -444,9 +488,9 @@ func TestOtherDurationsStillAcceptExplicitZero(t *testing.T) {
 		t.Run(c.key, func(t *testing.T) {
 			given := listenerConfig{Address: ":8080"}
 			c.give(&given)
-			listeners, _, err := moduleConfig{Listeners: map[string]listenerConfig{
+			listeners, _, err := withDefaultMembers(moduleConfig{Listeners: map[string]listenerConfig{
 				"public": given,
-			}}.resolve()
+			}}).resolve()
 			if err != nil {
 				t.Fatalf("an explicit 0 for %s was refused: %v", c.key, err)
 			}
@@ -458,13 +502,379 @@ func TestOtherDurationsStillAcceptExplicitZero(t *testing.T) {
 	}
 }
 
+// TestTheDefaultItemsDeclareTheirOrigins pins the origin declaration of the two default groups.
+func TestTheDefaultItemsDeclareTheirOrigins(t *testing.T) {
+	for _, item := range []string{
+		"listener-defaults.read-header-timeout",
+		"listener-defaults.read-timeout",
+		"listener-defaults.write-timeout",
+		"listener-defaults.idle-timeout",
+		"listener-defaults.drain-timeout",
+		"endpoint-defaults.max-body-bytes",
+	} {
+		declared, ok := schema().Items[item]
+		if !ok {
+			t.Fatalf("the schema declares no %q item", item)
+		}
+		if want := config.OriginPrimary | config.OriginEnv; declared.Origins != want {
+			t.Errorf("the %s item declares the origins %v, want %v", item, declared.Origins, want)
+		}
+		if declared.Description == "" {
+			t.Errorf("the %s item declares no description", item)
+		}
+	}
+}
+
+// TestOmittedMembersTakeTheDeclaredDefaults pins that without a host default every effective
+// value is the module's constant.
+func TestOmittedMembersTakeTheDeclaredDefaults(t *testing.T) {
+	got, decodeErr, runErr := readThrough(t, `{
+		"http": {
+			"listeners": {"backend": {"address": ":8080"}},
+			"endpoints": {"public": {"listener": "backend"}}
+		}
+	}`, schema())
+	if runErr != nil || decodeErr != nil {
+		t.Fatalf("the section did not decode: %v", errors.Join(runErr, decodeErr))
+	}
+
+	listeners, endpoints, err := got.resolve()
+	if err != nil {
+		t.Fatalf("resolving: %v", err)
+	}
+	if len(listeners) != 1 || len(endpoints) != 1 {
+		t.Fatalf("the document resolves to %d listeners and %d endpoints", len(listeners), len(endpoints))
+	}
+	l := listeners[0]
+	for _, tc := range []struct {
+		key  string
+		got  time.Duration
+		want time.Duration
+	}{
+		{"read-header-timeout", l.readHeaderTimeout, defaultReadHeaderTimeout},
+		{"read-timeout", l.readTimeout, defaultReadTimeout},
+		{"write-timeout", l.writeTimeout, defaultWriteTimeout},
+		{"idle-timeout", l.idleTimeout, defaultIdleTimeout},
+		{"drain-timeout", l.drainTimeout, defaultDrainTimeout},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("an omitted %s resolved to %v, want %v", tc.key, tc.got, tc.want)
+		}
+	}
+	if endpoints[0].maxBodyBytes != defaultMaxBodyBytes {
+		t.Errorf("an omitted max-body-bytes resolved to %d, want %d",
+			endpoints[0].maxBodyBytes, defaultMaxBodyBytes)
+	}
+}
+
+// protoLessReader decodes one JSON document straight into the target without laying this
+// module's prototype, the way a hand-written reader does.
+type protoLessReader struct{ document string }
+
+func (r protoLessReader) Decode(path string, target any) error {
+	if path != configPath {
+		return nil
+	}
+	return json.Unmarshal([]byte(r.document), target)
+}
+
+// TestDefaultsFallBackWithoutAPrototype checks that a reader which does not populate the
+// prototype still resolves omitted members to this module's built-in constants.
+func TestDefaultsFallBackWithoutAPrototype(t *testing.T) {
+	listeners, endpoints, err := readSettings(protoLessReader{document: `{
+		"listeners": {"backend": {"address": ":8080"}},
+		"endpoints": {"public": {"listener": "backend"}}
+	}`})
+	if err != nil {
+		t.Fatalf("resolving a section decoded without the prototype: %v", err)
+	}
+	if len(listeners) != 1 || len(endpoints) != 1 {
+		t.Fatalf("the document resolves to %d listeners and %d endpoints",
+			len(listeners), len(endpoints))
+	}
+	l := listeners[0]
+	for _, check := range []struct {
+		key  string
+		got  time.Duration
+		want time.Duration
+	}{
+		{"read-header-timeout", l.readHeaderTimeout, defaultReadHeaderTimeout},
+		{"read-timeout", l.readTimeout, defaultReadTimeout},
+		{"write-timeout", l.writeTimeout, defaultWriteTimeout},
+		{"idle-timeout", l.idleTimeout, defaultIdleTimeout},
+		{"drain-timeout", l.drainTimeout, defaultDrainTimeout},
+	} {
+		if check.got != check.want {
+			t.Errorf("the omitted %s resolved to %v, want %v",
+				check.key, check.got, check.want)
+		}
+	}
+	if endpoints[0].maxBodyBytes != defaultMaxBodyBytes {
+		t.Errorf("the omitted max-body-bytes resolved to %d, want %d",
+			endpoints[0].maxBodyBytes, defaultMaxBodyBytes)
+	}
+}
+
+// TestListenerMemberDefaultsComeFromTheHostDefaultsDocument pins that a host can set a listener
+// default in its defaults document and the document layers per member.
+func TestListenerMemberDefaultsComeFromTheHostDefaultsDocument(t *testing.T) {
+	got, decodeErr, runErr := readThroughWithDefaults(t, `{
+		"http": {
+			"listeners": {"backend": {"address": ":8080"}}
+		}
+	}`, `{"http":{"listener-defaults":{"write-timeout":"45s","drain-timeout":"90s","read-header-timeout":"3s"}}}`)
+	if runErr != nil || decodeErr != nil {
+		t.Fatalf("the section did not decode: %v", errors.Join(runErr, decodeErr))
+	}
+
+	listeners, _, err := got.resolve()
+	if err != nil {
+		t.Fatalf("resolving: %v", err)
+	}
+	for _, tc := range []struct {
+		key  string
+		got  time.Duration
+		want time.Duration
+	}{
+		{"write-timeout", listeners[0].writeTimeout, 45 * time.Second},
+		{"drain-timeout", listeners[0].drainTimeout, 90 * time.Second},
+		{"read-header-timeout", listeners[0].readHeaderTimeout, 3 * time.Second},
+		{"read-timeout", listeners[0].readTimeout, defaultReadTimeout},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("an omitted %s resolved to %v, want %v", tc.key, tc.got, tc.want)
+		}
+	}
+}
+
+// TestStubReaderPreservesAnExplicitZeroEndpointDefault pins that an explicit 0 from a
+// hand-written reader stays the module default instead of being replaced by the built-in limit.
+func TestStubReaderPreservesAnExplicitZeroEndpointDefault(t *testing.T) {
+	zero := int64(0)
+	cfg := oneEndpoint("public")
+	cfg.EndpointDefaults = endpointDefaults{MaxBodyBytes: &zero}
+	_, endpoints, err := readSettings(&stubReader{cfg: cfg})
+	if err != nil {
+		t.Fatalf("resolving through the stub reader: %v", err)
+	}
+	if endpoints[0].maxBodyBytes != 0 {
+		t.Errorf("an explicit endpoint-defaults.max-body-bytes of 0 resolved to %d, want 0",
+			endpoints[0].maxBodyBytes)
+	}
+}
+
+// TestListenerMemberDefaultsComeFromThePrimarySource pins the same default set in the primary
+// configuration source.
+func TestListenerMemberDefaultsComeFromThePrimarySource(t *testing.T) {
+	got, decodeErr, runErr := readThrough(t, `{
+		"http": {
+			"listener-defaults": {"write-timeout": "25s"},
+			"listeners": {"backend": {"address": ":8080"}}
+		}
+	}`, schema())
+	if runErr != nil || decodeErr != nil {
+		t.Fatalf("the section did not decode: %v", errors.Join(runErr, decodeErr))
+	}
+
+	listeners, _, err := got.resolve()
+	if err != nil {
+		t.Fatalf("resolving: %v", err)
+	}
+	if listeners[0].writeTimeout != 25*time.Second {
+		t.Errorf("an omitted write-timeout resolved to %v, want the primary source's 25s",
+			listeners[0].writeTimeout)
+	}
+}
+
+// TestAnEntryMemberWinsOverTheModuleDefault pins that the entry's own member overrides the
+// default item for listeners and endpoints both.
+func TestAnEntryMemberWinsOverTheModuleDefault(t *testing.T) {
+	got, decodeErr, runErr := readThroughWithDefaults(t, `{
+		"http": {
+			"listeners": {"backend": {"address": ":8080", "write-timeout": "5s"}},
+			"endpoints": {"public": {"listener": "backend", "max-body-bytes": 10}}
+		}
+	}`, `{"http":{
+		"listener-defaults":{"write-timeout":"45s"},
+		"endpoint-defaults":{"max-body-bytes":4096}
+	}}`)
+	if runErr != nil || decodeErr != nil {
+		t.Fatalf("the section did not decode: %v", errors.Join(runErr, decodeErr))
+	}
+
+	listeners, endpoints, err := got.resolve()
+	if err != nil {
+		t.Fatalf("resolving: %v", err)
+	}
+	if listeners[0].writeTimeout != 5*time.Second {
+		t.Errorf("a listener writing write-timeout resolved to %v, want 5s",
+			listeners[0].writeTimeout)
+	}
+	if endpoints[0].maxBodyBytes != 10 {
+		t.Errorf("an endpoint writing max-body-bytes resolved to %d, want 10",
+			endpoints[0].maxBodyBytes)
+	}
+}
+
+// TestDefaultsTakeAnEnvironmentVariable pins that the environment overrides a default item set
+// by a lower layer.
+func TestDefaultsTakeAnEnvironmentVariable(t *testing.T) {
+	t.Setenv("HTTPTEST_HTTP__LISTENER_DEFAULTS__WRITE_TIMEOUT", "17s")
+	t.Setenv("HTTPTEST_HTTP__ENDPOINT_DEFAULTS__MAX_BODY_BYTES", "2048")
+
+	got, decodeErr, runErr := readThroughWithDefaults(t, `{
+		"http": {
+			"listeners": {"backend": {"address": ":8080"}},
+			"endpoints": {"public": {"listener": "backend"}}
+		}
+	}`, `{"http":{
+		"listener-defaults":{"write-timeout":"45s"},
+		"endpoint-defaults":{"max-body-bytes":4096}
+	}}`)
+	if runErr != nil || decodeErr != nil {
+		t.Fatalf("the section did not decode: %v", errors.Join(runErr, decodeErr))
+	}
+
+	listeners, endpoints, err := got.resolve()
+	if err != nil {
+		t.Fatalf("resolving: %v", err)
+	}
+	if listeners[0].writeTimeout != 17*time.Second {
+		t.Errorf("an omitted write-timeout resolved to %v, want the environment's 17s",
+			listeners[0].writeTimeout)
+	}
+	if endpoints[0].maxBodyBytes != 2048 {
+		t.Errorf("an omitted max-body-bytes resolved to %d, want the environment's 2048",
+			endpoints[0].maxBodyBytes)
+	}
+}
+
+// TestEndpointMaxBodyBytesDefaultReachesAnEndpoint pins the endpoint default, including the 0
+// that removes the limit.
+func TestEndpointMaxBodyBytesDefaultReachesAnEndpoint(t *testing.T) {
+	got, decodeErr, runErr := readThroughWithDefaults(t, `{
+		"http": {
+			"listeners": {"backend": {"address": ":8080"}},
+			"endpoints": {"public": {"listener": "backend"}}
+		}
+	}`, `{"http":{"endpoint-defaults":{"max-body-bytes":4096}}}`)
+	if runErr != nil || decodeErr != nil {
+		t.Fatalf("the section did not decode: %v", errors.Join(runErr, decodeErr))
+	}
+	_, endpoints, err := got.resolve()
+	if err != nil {
+		t.Fatalf("resolving: %v", err)
+	}
+	if endpoints[0].maxBodyBytes != 4096 {
+		t.Errorf("an omitted max-body-bytes resolved to %d, want 4096", endpoints[0].maxBodyBytes)
+	}
+
+	got, decodeErr, runErr = readThrough(t, `{
+		"http": {
+			"endpoint-defaults": {"max-body-bytes": 0},
+			"listeners": {"backend": {"address": ":8080"}},
+			"endpoints": {"public": {"listener": "backend"}}
+		}
+	}`, schema())
+	if runErr != nil || decodeErr != nil {
+		t.Fatalf("the section did not decode: %v", errors.Join(runErr, decodeErr))
+	}
+	_, endpoints, err = got.resolve()
+	if err != nil {
+		t.Fatalf("resolving: %v", err)
+	}
+	if endpoints[0].maxBodyBytes != 0 {
+		t.Errorf("an omitted max-body-bytes with a default of 0 resolved to %d, want 0",
+			endpoints[0].maxBodyBytes)
+	}
+}
+
+// TestZeroDefaultDurationsSwitchTheirBoundsOff pins the three durations a default may set to 0.
+func TestZeroDefaultDurationsSwitchTheirBoundsOff(t *testing.T) {
+	got, decodeErr, runErr := readThrough(t, `{
+		"http": {
+			"listener-defaults": {"read-timeout": "0s", "write-timeout": "0s", "idle-timeout": "0s"},
+			"listeners": {"backend": {"address": ":8080"}}
+		}
+	}`, schema())
+	if runErr != nil || decodeErr != nil {
+		t.Fatalf("the section did not decode: %v", errors.Join(runErr, decodeErr))
+	}
+	listeners, _, err := got.resolve()
+	if err != nil {
+		t.Fatalf("resolving: %v", err)
+	}
+	l := listeners[0]
+	if l.readTimeout != 0 || l.writeTimeout != 0 || l.idleTimeout != 0 {
+		t.Errorf("omitted durations resolved to read %v, write %v, idle %v; want all 0",
+			l.readTimeout, l.writeTimeout, l.idleTimeout)
+	}
+	if l.readHeaderTimeout != defaultReadHeaderTimeout || l.drainTimeout != defaultDrainTimeout {
+		t.Errorf("the other durations resolved to header %v, drain %v; want the constants %v and %v",
+			l.readHeaderTimeout, l.drainTimeout, defaultReadHeaderTimeout, defaultDrainTimeout)
+	}
+}
+
+// TestInvalidModuleDefaultsAreRefused pins each refusal of a default item and that the message
+// names the full key and the refused value.
+func TestInvalidModuleDefaultsAreRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		document string
+		key      string
+		value    string
+	}{
+		{"negative read-header-timeout", `{"http":{"listener-defaults":{"read-header-timeout":"-1s"}}}`, "http.listener-defaults.read-header-timeout", "-1s"},
+		{"negative read-timeout", `{"http":{"listener-defaults":{"read-timeout":"-1s"}}}`, "http.listener-defaults.read-timeout", "-1s"},
+		{"negative write-timeout", `{"http":{"listener-defaults":{"write-timeout":"-1s"}}}`, "http.listener-defaults.write-timeout", "-1s"},
+		{"negative idle-timeout", `{"http":{"listener-defaults":{"idle-timeout":"-1s"}}}`, "http.listener-defaults.idle-timeout", "-1s"},
+		{"negative drain-timeout", `{"http":{"listener-defaults":{"drain-timeout":"-1s"}}}`, "http.listener-defaults.drain-timeout", "-1s"},
+		{"negative max-body-bytes", `{"http":{"endpoint-defaults":{"max-body-bytes":-1}}}`, "http.endpoint-defaults.max-body-bytes", "-1"},
+		{"zero read-header-timeout", `{"http":{"listener-defaults":{"read-header-timeout":"0s"}}}`, "http.listener-defaults.read-header-timeout", "0s"},
+		{"zero drain-timeout", `{"http":{"listener-defaults":{"drain-timeout":"0s"}}}`, "http.listener-defaults.drain-timeout", "0s"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, decodeErr, runErr := readThrough(t, tc.document, schema())
+			if runErr != nil || decodeErr != nil {
+				t.Fatalf("the section did not decode: %v", errors.Join(runErr, decodeErr))
+			}
+			_, _, err := got.resolve()
+			if !errors.Is(err, ErrInvalidConfig) {
+				t.Fatalf("resolving an invalid default returned %v, want ErrInvalidConfig", err)
+			}
+			mustContain(t, err.Error(), tc.key, "the full key of the refused default")
+			mustContain(t, err.Error(), tc.value, "the refused value")
+		})
+	}
+}
+
+// TestEntryDrainTimeoutZeroNamesTheDefaultKey pins that the entry-level refusal points at the
+// default item the listener would take and states its effective value.
+func TestEntryDrainTimeoutZeroNamesTheDefaultKey(t *testing.T) {
+	got, decodeErr, runErr := readThroughWithDefaults(t, `{
+		"http": {
+			"listeners": {"backend": {"address": ":8080", "drain-timeout": "0s"}}
+		}
+	}`, `{"http":{"listener-defaults":{"drain-timeout":"45s"}}}`)
+	if runErr != nil || decodeErr != nil {
+		t.Fatalf("the section did not decode: %v", errors.Join(runErr, decodeErr))
+	}
+	_, _, err := got.resolve()
+	if !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("an explicit 0 drain-timeout returned %v, want ErrInvalidConfig", err)
+	}
+	mustContain(t, err.Error(), `"backend"`, "the listener that switched it off")
+	mustContain(t, err.Error(), "http.listener-defaults.drain-timeout", "the default item to take")
+	mustContain(t, err.Error(), "45s", "the effective value of that default")
+}
+
 // TestNegativeDurationIsRejected pins the difference between switching a bound off and mistyping
 // it.
 func TestNegativeDurationIsRejected(t *testing.T) {
 	negative := -time.Second
-	_, _, err := moduleConfig{Listeners: map[string]listenerConfig{
+	_, _, err := withDefaultMembers(moduleConfig{Listeners: map[string]listenerConfig{
 		"public": {Address: ":8080", WriteTimeout: &negative},
-	}}.resolve()
+	}}).resolve()
 	if err == nil {
 		t.Fatal("a negative write-timeout was accepted")
 	}
@@ -478,7 +888,7 @@ func TestHalfConfiguredTLSIsRejected(t *testing.T) {
 		{Address: ":8443", TLSCertFile: "/etc/cert.pem"},
 		{Address: ":8443", TLSKeyFile: "/etc/key.pem"},
 	} {
-		_, _, err := moduleConfig{Listeners: map[string]listenerConfig{"public": given}}.resolve()
+		_, _, err := withDefaultMembers(moduleConfig{Listeners: map[string]listenerConfig{"public": given}}).resolve()
 		if err == nil {
 			t.Fatalf("half a TLS configuration was accepted: %+v", given)
 		}
@@ -488,7 +898,7 @@ func TestHalfConfiguredTLSIsRejected(t *testing.T) {
 
 // TestEmptySetsResolve pins that empty sets resolve cleanly.
 func TestEmptySetsResolve(t *testing.T) {
-	listeners, endpoints, err := moduleConfig{}.resolve()
+	listeners, endpoints, err := withDefaultMembers(moduleConfig{}).resolve()
 	if err != nil {
 		t.Fatalf("an empty configuration failed to resolve: %v", err)
 	}
@@ -502,14 +912,14 @@ func TestEmptySetsResolve(t *testing.T) {
 // the states the surface documents.
 func TestMaxBodyBytesHasThreeStatesAndRefusesANegativeOne(t *testing.T) {
 	zero, given, negative := int64(0), int64(7), int64(-1)
-	cfg := moduleConfig{
+	cfg := withDefaultMembers(moduleConfig{
 		Listeners: map[string]listenerConfig{"backend": {Address: "127.0.0.1:0"}},
 		Endpoints: map[string]endpointConfig{
 			"absent": {Listener: "backend", Prefixes: []string{"/absent"}},
 			"off":    {Listener: "backend", Prefixes: []string{"/off"}, MaxBodyBytes: &zero},
 			"given":  {Listener: "backend", Prefixes: []string{"/given"}, MaxBodyBytes: &given},
 		},
-	}
+	})
 	_, endpoints, err := cfg.resolve()
 	if err != nil {
 		t.Fatalf("resolving the three states: %v", err)
@@ -524,12 +934,12 @@ func TestMaxBodyBytesHasThreeStatesAndRefusesANegativeOne(t *testing.T) {
 		}
 	}
 
-	_, _, err = moduleConfig{
+	_, _, err = withDefaultMembers(moduleConfig{
 		Listeners: map[string]listenerConfig{"backend": {Address: "127.0.0.1:0"}},
 		Endpoints: map[string]endpointConfig{
 			"public": {Listener: "backend", MaxBodyBytes: &negative},
 		},
-	}.resolve()
+	}).resolve()
 	if err == nil {
 		t.Fatal("a negative max-body-bytes was accepted")
 	}
@@ -569,10 +979,10 @@ func TestTrustedProxiesAndRemoteIPHeadersDecodeAndResolve(t *testing.T) {
 // TestNoTrustedProxyIsTheDefault pins the safe default: with neither the module-level nor the
 // endpoint-level items written, no proxy is trusted.
 func TestNoTrustedProxyIsTheDefault(t *testing.T) {
-	_, endpoints, err := moduleConfig{
+	_, endpoints, err := withDefaultMembers(moduleConfig{
 		Listeners: map[string]listenerConfig{"backend": {Address: ":8080"}},
 		Endpoints: map[string]endpointConfig{"public": {Listener: "backend"}},
-	}.resolve()
+	}).resolve()
 	if err != nil {
 		t.Fatalf("resolving: %v", err)
 	}
@@ -585,12 +995,12 @@ func TestNoTrustedProxyIsTheDefault(t *testing.T) {
 // TestAnInvalidTrustedProxyIsStartupFailure pins the check that turns a mistyped network into a
 // message naming the endpoint and the key.
 func TestAnInvalidTrustedProxyIsStartupFailure(t *testing.T) {
-	_, _, err := moduleConfig{
+	_, _, err := withDefaultMembers(moduleConfig{
 		Listeners: map[string]listenerConfig{"backend": {Address: ":8080"}},
 		Endpoints: map[string]endpointConfig{
 			"public": {Listener: "backend", TrustedProxies: []string{"10.0.0.0/8", "not-a-network"}},
 		},
-	}.resolve()
+	}).resolve()
 	if err == nil {
 		t.Fatal("an endpoint naming a value that is not an address or a block was accepted")
 	}
@@ -777,12 +1187,12 @@ func TestAnUnusableClaimPrefixIsAValueError(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _, err := moduleConfig{
+			_, _, err := withDefaultMembers(moduleConfig{
 				Listeners: map[string]listenerConfig{"backend": {Address: ":8080"}},
 				Endpoints: map[string]endpointConfig{
 					"public": {Listener: "backend", Prefixes: tc.prefixes},
 				},
-			}.resolve()
+			}).resolve()
 			if err == nil {
 				t.Fatalf("the claim list %q was accepted", tc.prefixes)
 			}
@@ -800,10 +1210,10 @@ func TestAnUnusableClaimPrefixIsAValueError(t *testing.T) {
 // TestOmittedClaimPrefixesClaimTheRoot pins the default: an endpoint that does not write prefixes
 // claims "/", which makes it its listener's fallback.
 func TestOmittedClaimPrefixesClaimTheRoot(t *testing.T) {
-	_, endpoints, err := moduleConfig{
+	_, endpoints, err := withDefaultMembers(moduleConfig{
 		Listeners: map[string]listenerConfig{"backend": {Address: ":8080"}},
 		Endpoints: map[string]endpointConfig{"public": {Listener: "backend"}},
-	}.resolve()
+	}).resolve()
 	if err != nil {
 		t.Fatalf("resolving an endpoint without prefixes: %v", err)
 	}
@@ -815,13 +1225,13 @@ func TestOmittedClaimPrefixesClaimTheRoot(t *testing.T) {
 // TestRootAndADeeperClaimOnOneEndpointAreLegal pins that "/" may stand beside a non- root claim in
 // one endpoint's list: the endpoint answers the paths no one else claims.
 func TestRootAndADeeperClaimOnOneEndpointAreLegal(t *testing.T) {
-	_, endpoints, err := moduleConfig{
+	_, endpoints, err := withDefaultMembers(moduleConfig{
 		Listeners: map[string]listenerConfig{"backend": {Address: ":8080"}},
 		Endpoints: map[string]endpointConfig{
 			"web":   {Listener: "backend", Prefixes: []string{"/", "/api"}},
 			"admin": {Listener: "backend", Prefixes: []string{"/admin"}},
 		},
-	}.resolve()
+	}).resolve()
 	if err != nil {
 		t.Fatalf("resolving an endpoint claiming \"/\" and \"/api\": %v", err)
 	}
@@ -853,7 +1263,7 @@ func TestTwoEndpointsClaimingOnePrefixIsAClaimConflict(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, _, err := cfg.resolve()
+			_, _, err := withDefaultMembers(cfg).resolve()
 			if !errors.Is(err, ErrClaimConflict) {
 				t.Fatalf("the configuration resolved with %v, want ErrClaimConflict", err)
 			}
@@ -889,7 +1299,7 @@ func TestTheClaimConflictAdviceResolvesTheConflict(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			listeners := map[string]listenerConfig{"backend": {Address: ":8080"}}
-			_, _, err := moduleConfig{Listeners: listeners, Endpoints: tc.endpoints}.resolve()
+			_, _, err := withDefaultMembers(moduleConfig{Listeners: listeners, Endpoints: tc.endpoints}).resolve()
 			if !errors.Is(err, ErrClaimConflict) {
 				t.Fatalf("the configuration resolved with %v, want ErrClaimConflict", err)
 			}
@@ -906,7 +1316,7 @@ func TestTheClaimConflictAdviceResolvesTheConflict(t *testing.T) {
 			rewritten := fixed[endpoint]
 			rewritten.Prefixes = prefixes
 			fixed[endpoint] = rewritten
-			if _, _, err := (moduleConfig{Listeners: listeners, Endpoints: fixed}).resolve(); err != nil {
+			if _, _, err := withDefaultMembers(moduleConfig{Listeners: listeners, Endpoints: fixed}).resolve(); err != nil {
 				t.Fatalf("writing the suggested %s.%s.%s.prefixes: %q still fails to resolve: %v",
 					configNamespace, endpointsItem, endpoint, prefixes, err)
 			}
@@ -932,7 +1342,7 @@ func suggestedClaim(t *testing.T, message string) (string, []string) {
 
 // TestTwoListenersMayClaimTheSamePrefix pins that the conflict check is per listener.
 func TestTwoListenersMayClaimTheSamePrefix(t *testing.T) {
-	_, _, err := moduleConfig{
+	_, _, err := withDefaultMembers(moduleConfig{
 		Listeners: map[string]listenerConfig{
 			"a": {Address: ":8080"},
 			"b": {Address: ":8081"},
@@ -941,7 +1351,7 @@ func TestTwoListenersMayClaimTheSamePrefix(t *testing.T) {
 			"one": {Listener: "a", Prefixes: []string{"/api"}},
 			"two": {Listener: "b", Prefixes: []string{"/api"}},
 		},
-	}.resolve()
+	}).resolve()
 	if err != nil {
 		t.Fatalf("two listeners claiming the same prefix on their own endpoints: %v", err)
 	}

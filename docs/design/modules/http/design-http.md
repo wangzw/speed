@@ -281,7 +281,7 @@ func ExportTool(t Tool) OperationOption
 
 **本模块校验文档的结构，不校验它的内容。** 空的 `Document`、不是 UTF-8、不是合法 JSON、顶层不是 JSON 对象、顶层没有 `openapi` 字段、`Prefix` 不是裸段列表、`Version` 不是单段、`Scope` 非空且不在封闭集内、`tenants` 作用域里的一条 path 不以 `/{tenant}/` 开头、`paths` 里的一条不以 `/` 开头或已经带着 `Prefix`、`Version` 与 `Scope` 拼出的根，各是一类启动失败。作用域那一条挡住的是级别拼错；租户那一条挡住的是租户不在地址里。其余挡住的是相对写法被破坏的格式：根会被拼两次，或拼出来不是一条合法路径。完整的 OpenAPI 语法校验要引入解析库，本模块不引入它；这里挡住的是会让下游的合并在启动之后才崩掉的那一类。
 
-**配置**。本模块以 `config.Schema` 资源声明自己的输入项，分**模块级**、**监听**与**端点**三组。模块级是可信代理网段与来源地址头名两项，与端点集合的其余键一样只从主配置源取值。每条监听各有地址、四项超时、可选的 TLS 证书位置与排空时限，地址写 `host:port`，或写 `fd:<n>` 继承宿主交入的套接字（见下文），`Stop` 以排空时限为界等待该监听上在途请求走完；每个端点各有它挂靠的监听名、它认领的路径前缀、请求体上限，以及可选的同名可信代理网段与来源地址头名。端点的 `listener` 指向一条不存在的监听时启动失败，错误点名该端点、它指的名字与已声明的监听名。监听的集合由配置给出：一条监听都没有声明时本模块无法启动，启动失败，错误点名缺的是监听的声明。纳入本模块即承诺装配它，配好至少一条监听因而不可省，无论由宿主在命令树上点名，还是由不写命令树的调用方走 `Run` 入口。
+**配置**。本模块以 `config.Schema` 资源声明自己的输入项，分**模块级**、**监听**与**端点**三组。模块级是可信代理网段与来源地址头名两项，与端点集合的其余键一样只从主配置源取值；另有监听与端点成员的缺省项两组，见下文“各项的默认值”。每条监听各有地址、四项超时、可选的 TLS 证书位置与排空时限，地址写 `host:port`，或写 `fd:<n>` 继承宿主交入的套接字（见下文），`Stop` 以排空时限为界等待该监听上在途请求走完；每个端点各有它挂靠的监听名、它认领的路径前缀、请求体上限，以及可选的同名可信代理网段与来源地址头名。端点的 `listener` 指向一条不存在的监听时启动失败，错误点名该端点、它指的名字与已声明的监听名。监听的集合由配置给出：一条监听都没有声明时本模块无法启动，启动失败，错误点名缺的是监听的声明。纳入本模块即承诺装配它，配好至少一条监听因而不可省，无论由宿主在命令树上点名，还是由不写命令树的调用方走 `Run` 入口。
 
 **监听地址写 `fd:<n>` 时，该监听继承宿主交入的监听套接字，不自己绑定。** `<n>` 是本进程里一个已经打开的文件描述符的编号，写成不带符号的十进制数；以 `fd:` 开头的地址一律按这种写法解读，不当作主机名加端口。`fd:` 之后为空、带符号、夹着数字以外的字符或超出取值范围，`Prepare` 即以 `ErrInvalidConfig` 失败，错误点名该监听、`address` 键与原值；两条监听写同一个 `fd:<n>` 同样以 `ErrInvalidConfig` 失败，错误点名这两条监听：一条监听一个套接字，继承的也不例外。继承只在 Unix 平台上提供，其余平台上写 `fd:<n>`，`Prepare` 以 `ErrInvalidConfig` 失败，错误点名所在平台。描述符在 `Serve` 阶段取用，这一步代替绑定，本文其余各处说的绑定对继承的监听即指这一步：描述符没有打开、不是套接字、不是 TCP 流式套接字或不处于监听状态时，`Serve` 以 `ErrListen` 失败，错误点名该监听、`fd:<n>` 与底层原因。取用之后它与按地址绑定的监听没有区别：TLS、四项超时、排空时限与排空都照旧，监听记录的 `address` 属性与 `ListenAddr` 报该套接字的本端地址。
 
@@ -317,6 +317,8 @@ http:
 **同一条监听上，一条前缀只归一个端点。** 两个端点认领同一前缀、两个端点都认领 `/`，`Prepare` 即以 `ErrClaimConflict` 失败，错误点名该监听、两个端点与那条前缀。多端点监听上两个端点都省略 `prefixes`，就是两个端点都认领 `/`，错误文本因此写明改法：给除一个之外的每个端点写 `prefixes`。不同端点的前缀可以嵌套，请求期取最长的那条。
 
 **各项的默认值**：读取请求头的时限 10 秒，读取与写出的时限各 30 秒，空闲连接 120 秒，排空时限 30 秒，请求体上限 1 MiB。模块级的可信代理网段与来源地址头名默认为空，即不信任任何代理、不读任何转发头；端点省略同名项时继承这一对取值。请求体上限由请求体上限那一层施加，`0` 表示不设上限。前四个时限与排空时限按监听配置，请求体上限按端点配置，可信代理网段与来源地址头名按模块级配置并由端点覆盖。
+
+**监听与端点省略的成员取模块级的缺省项，缺省项可由宿主改写。** 监听集合与端点集合是整体替换的容器叶子（见 [config](../design-config.md)），写下的条目不与原型逐成员合并；条目省略某个成员时，取值来自六个标量项：`http.listener-defaults` 下的 `read-header-timeout`、`read-timeout`、`write-timeout`、`idle-timeout`、`drain-timeout`，以及 `http.endpoint-defaults.max-body-bytes`。它们是普通的标量输入项，从主配置源与环境变量取值，宿主可以在默认文档里改写（见 [config](../design-config.md) 的宿主默认文档），各层逐项合并；原型里的值就是上一段列出的默认值。条目写了的成员以条目为准。缺省项的取值规则与条目里的同名成员相同：负数拒绝，`read-header-timeout` 与 `drain-timeout` 写 0 拒绝，其余时限写 0 表示关闭该项，`max-body-bytes` 写 0 表示不设上限；违反时 `Prepare` 以 `ErrInvalidConfig` 失败，错误点名完整键路径（如 `http.listener-defaults.drain-timeout`）与原值。请求解码的两项没有缺省项。
 
 **监听条目与端条目里的每个键都要是那一类认得的键，认不出即启动失败。** 监听集合与端点集合各是一个容器叶子；元素的类型用一个 `config:",remain"` 字段收下认不出的键，于是 `config` 的容器解码不会把它们判为未知成员（见 [config](../design-config.md) 的“容器内部的键分两类”），改写由本模块判：一个拼错的排空时限、请求体上限或监听名若不拦，默认值照样生效而配置它的人以为已按所写的生效。本模块因而自己查这些键，错误点名那条监听或那个端点、认不出的键与它可用的全部键。缺地址的监听同理点名该监听与要写的键。
 
@@ -849,7 +851,7 @@ stateDiagram-v2
 
 ## 错误与失败语义
 
-启动期的失败一律终止启动。本模块为自己判定出的每一类失败提供哨兵错误，调用方以 `errors.Is` 判别，错误文本承载定位所需的信息。**读配置时判出的取值错误同归 `ErrInvalidConfig`，跨条目的引用与冲突各有哨兵。** 取值错误例如未知键、缺地址、`fd:<n>` 的写法不合法、两条监听写同一个 `fd:<n>`、在不提供继承的平台上写 `fd:<n>`、保留端名 `*`、读取请求头的时限或排空时限写成 0、认领前缀的写法与同一端点内的前缀列表不合法、一条监听或一个端点都没有声明，宿主的补救动作都是改正或补写配置里的那一项，错误点名出错的条目与键（缺声明时点名缺的是哪一类声明），认领前缀的错误另带完整键路径 `http.endpoints.<端>.prefixes[<i>]` 与原值；跨条目的引用与冲突是端点指向一条未声明的监听（`ErrUnknownListener`）与同一条监听上的认领冲突（`ErrClaimConflict`）。读配置之外的各类失败是：端名未声明、路由落在登记它的端点的认领之外（`ErrUnclaimedRoute`）、gin 拒绝装载（`ErrRouteConflict`）、中间件约束成环、跨阶段约束与阶段顺序相反、`Spec` 的文档结构不合法、监听绑定或取用继承的套接字失败各是一类。**`ErrRouteConflict` 只承载 gin 拒绝装载**：同一个端点上 gin 拒绝的路由冲突，以及一条路由连同该端各层超出 gin 一条链所能容纳的 handler 数（见路由引擎一节）。包裹一律用 `%w`，底层的 `net` 错误链保持完好。
+启动期的失败一律终止启动。本模块为自己判定出的每一类失败提供哨兵错误，调用方以 `errors.Is` 判别，错误文本承载定位所需的信息。**读配置时判出的取值错误同归 `ErrInvalidConfig`，跨条目的引用与冲突各有哨兵。** 取值错误例如未知键、缺地址、`fd:<n>` 的写法不合法、两条监听写同一个 `fd:<n>`、在不提供继承的平台上写 `fd:<n>`、保留端名 `*`、读取请求头的时限或排空时限写成 0（监听条目与缺省项里都算）、请求解码的编码名不认得或重复、列了编码却缺少解码后上限或没列编码却写了它、认领前缀的写法与同一端点内的前缀列表不合法、一条监听或一个端点都没有声明，宿主的补救动作都是改正或补写配置里的那一项，错误点名出错的条目与键（缺声明时点名缺的是哪一类声明），认领前缀的错误另带完整键路径 `http.endpoints.<端>.prefixes[<i>]` 与原值；跨条目的引用与冲突是端点指向一条未声明的监听（`ErrUnknownListener`）与同一条监听上的认领冲突（`ErrClaimConflict`）。读配置之外的各类失败是：端名未声明、路由落在登记它的端点的认领之外（`ErrUnclaimedRoute`）、gin 拒绝装载（`ErrRouteConflict`）、中间件约束成环、跨阶段约束与阶段顺序相反、`Spec` 的文档结构不合法、监听绑定或取用继承的套接字失败各是一类。**`ErrRouteConflict` 只承载 gin 拒绝装载**：同一个端点上 gin 拒绝的路由冲突，以及一条路由连同该端各层超出 gin 一条链所能容纳的 handler 数（见路由引擎一节）。包裹一律用 `%w`，底层的 `net` 错误链保持完好。
 
 哨兵表对本模块自己产生的失败是封闭的：新判定出一类确定失败，要么并入既有哨兵，要么补一条。经由本模块返回的其他失败不在此列：handler 与中间件的失败由它们自己定义，本模块不为它们发明名字。
 
@@ -910,6 +912,7 @@ gin 的 `*gin.Context` 只在它所属那次请求的处理期间有效：handle
 | 登记接口与写入闸门 | 已实现 | `pkg/http/surface.go` `Router`、`Endpoint`、`Middleware`，`pkg/http/router.go` `(*router).open`、`(*router).seal`、`(*router).write`、`(*endpoint).Route`、`(*endpoint).Use` |
 | 端名的列出与保留端名 | 已实现 | `pkg/http/router.go` `(*router).Endpoints`，`pkg/http/config.go` `reservedEndpointName`、`endpointConfig.resolve` |
 | 监听与端点的配置读取、校验与引用检查 | 已实现 | `pkg/http/config.go` `moduleConfig`、`listenerConfig.resolve`、`endpointConfig.resolve`、`declaredListeners`、`checkClaims` |
+| 监听与端点成员的缺省项 `http.listener-defaults`、`http.endpoint-defaults` | 已实现 | `pkg/http/config.go` `moduleConfig`、`configDefaults`、`schema`、`listenerConfig.resolve`、`endpointConfig.resolve` |
 | 入口模块的登记 | 已实现 | `pkg/http/module.go` `ModuleName`、`Module` |
 | gin 引擎的建立与设定 | 已实现 | `pkg/http/assemble.go` `newEngine`、`holdAllow`、`setReleaseMode` |
 | 中间件按阶段排序与链组装 | 已实现 | `pkg/http/order.go` `orderLayers`、`stageConflict`、`unplacedCause`，`pkg/http/assemble.go` `(*endpoint).assemble`、`useLayers`、`splitStages`、`(*endpoint).mount`、`(*endpoint).conflictError`、`reportRemarks`、`remarkCause.level` |
