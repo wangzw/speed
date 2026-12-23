@@ -3915,9 +3915,11 @@ func TestSubscriptionWriteFailureReasonOverARealConnection(t *testing.T) {
 				maxEventBytes: 8 << 20,
 				logger:        logger,
 			}
-			defer sub.release()
+			defer func() {
+				sub.release()
+				close(handlerDone)
+			}()
 			_, _ = sub.run(r.Context())
-			close(handlerDone)
 		}))
 		server.Listener = smallBufferListener{server.Listener}
 		server.Start()
@@ -3970,9 +3972,11 @@ func TestSubscriptionWriteFailureReasonOverARealConnection(t *testing.T) {
 				maxEventBytes: 8 << 20,
 				logger:        logger,
 			}
-			defer sub.release()
+			defer func() {
+				sub.release()
+				close(handlerDone)
+			}()
 			_, _ = sub.run(r.Context())
-			close(handlerDone)
 		}))
 		t.Cleanup(server.Close)
 		req, err := nethttp.NewRequestWithContext(t.Context(), nethttp.MethodPost,
