@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	nethttp "net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -22,7 +23,38 @@ var sentinels = map[string]error{
 	"ErrInvalidSpec":     ErrInvalidSpec,
 	"ErrListen":          ErrListen,
 	"ErrDrainTimeout":    ErrDrainTimeout,
+	"ErrDraining":        ErrDraining,
 	"ErrNotAccepting":    ErrNotAccepting,
+}
+
+// TestErrDrainingIsA503Failure pins the drain cause's answer: status 503, a 503 Problem
+// with empty type, title and detail, and itself as the cause.
+func TestErrDrainingIsA503Failure(t *testing.T) {
+	if got := ErrDraining.Error(); got != "http: the endpoint began to drain" {
+		t.Errorf("ErrDraining.Error() = %q, want %q", got, "http: the endpoint began to drain")
+	}
+	var failure Failure
+	if !errors.As(ErrDraining, &failure) {
+		t.Fatalf("ErrDraining does not implement Failure: %T", ErrDraining)
+	}
+	if got := failure.StatusCode(); got != nethttp.StatusServiceUnavailable {
+		t.Errorf("ErrDraining.StatusCode() = %d, want 503", got)
+	}
+	var carrier interface{ Problem() Problem }
+	if !errors.As(ErrDraining, &carrier) {
+		t.Fatalf("ErrDraining does not carry a Problem: %T", ErrDraining)
+	}
+	problem := carrier.Problem()
+	if problem.Status != nethttp.StatusServiceUnavailable {
+		t.Errorf("ErrDraining's problem has status %d, want 503", problem.Status)
+	}
+	if problem.Type != "" || problem.Title != "" || problem.Detail != "" {
+		t.Errorf("ErrDraining's problem carries type %q, title %q and detail %q, want all empty",
+			problem.Type, problem.Title, problem.Detail)
+	}
+	if !errors.Is(problem.Cause, ErrDraining) {
+		t.Errorf("ErrDraining's problem has cause %v, want ErrDraining", problem.Cause)
+	}
 }
 
 // TestSentinelsAreDistinct checks that no two of them are interchangeable, wrapped or bare, and

@@ -48,6 +48,18 @@ when the write-byte timeout and its close wait (up to 5 s on TLS) finish before
 `drain-timeout`, or else when the drain cuts the connection and reports
 `ErrDrainTimeout`.
 
+**Work that should stop when the drain begins takes a drain context.** A drain
+never cancels a request's own context. `DrainContext(ctx)` returns a context
+derived from ctx that is also cancelled, with `ErrDraining` as its cause, once
+the endpoint serving the request begins to drain; it is cancelled already when
+the drain began before the call, and a ctx that carries no draining signal
+leaves it to ctx and the returned `CancelFunc`. When ctx itself ends, the cause
+is ctx's own, so `context.Cause` tells a drain from a client that went away.
+No goroutine outlives the end of ctx or the `CancelFunc` call, and the caller
+still calls the `CancelFunc`. `ErrDraining` implements `Failure` with status
+503: a handler that returns `context.Cause` of that context, or an error
+wrapping it, is answered 503 when the operation declares 503, and 500 otherwise.
+
 **A module may hand the entry point an in-process request.** `Dispatcher`
 (taken up with `core.Resolve[http.Dispatcher](reg)`) takes the request, the
 context of the request the caller is serving, and the endpoint whose listener

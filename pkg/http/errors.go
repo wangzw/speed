@@ -42,6 +42,11 @@ var (
 	// ErrDrainTimeout reports that a listener's in-flight requests had not finished when
 	// its configured drain timeout expired.
 	ErrDrainTimeout = errors.New("http: listener did not drain within its timeout")
+	// ErrDraining is the reason a context derived by DrainContext is cancelled when the
+	// endpoint serving the request begins to drain. It implements Failure with status 503
+	// and carries a 503 Problem, so a handler returning it, or an error wrapping it, is
+	// answered 503 when the operation declares that status and 500 otherwise.
+	ErrDraining error = drainingError{}
 	// ErrNotAccepting reports a dispatch to a listener that is not listening: before it bound
 	// its address, while it drains, after it stops, or once its accept loop has exited on
 	// its own. It also reports a ListenAddr lookup of a listener that has not bound an

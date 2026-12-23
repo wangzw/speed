@@ -52,7 +52,7 @@ http 是入口[模块](../../../glossary.md)，位于依赖图上层：它不认
 
 ## 外部接口契约
 
-本模块交付登记接口 `Router` 与进程内分派 `Dispatcher`，定义一种资源类型供其他模块声明，另有写出错误响应的入口、排空信号、接入记录，以及 SSE 写出者与写时限供 handler 与各层取用，另有一个供其他模块实现的可选接口 `ErrorResponder`；本模块交付的实例还额外实现可选接口 `ListenerAddresses`，供调用方查询监听实际绑定的地址。本模块自己写出的拒绝从它自己声明的消息目录渲染文本，并把 `i18n.Localizer` 与 `i18n.Resolver` 作为可选依赖取用（见错误响应一节）。
+本模块交付登记接口 `Router` 与进程内分派 `Dispatcher`，定义一种资源类型供其他模块声明，另有写出错误响应的入口、排空信号与随排空取消的派生 context、接入记录与请求结果，以及 SSE 写出者与写时限供 handler 与各层取用，另有一个供其他模块实现的可选接口 `ErrorResponder`；本模块交付的实例还额外实现可选接口 `ListenerAddresses`，供调用方查询监听实际绑定的地址。本模块自己写出的拒绝从它自己声明的消息目录渲染文本，并把 `i18n.Localizer` 与 `i18n.Resolver` 作为可选依赖取用（见错误响应一节）。
 
 **交付的功能**。功能标识的元素类型必须是接口，取用写作 `core.Resolve[http.Router](reg)`：
 
@@ -374,6 +374,18 @@ func Draining(ctx context.Context) <-chan struct{}
 ```
 
 **排空不取消在途请求的 context**：普通请求要能对着一个完整的系统走完，取消它的 context 会让它中途失败。只看自己 context 的长连接 handler 因而得不到任何通知，一直跑到排空时限把它切断，停机随之报排空超时；这个信号与请求的 context 分开，正是为此。它由端点的服务器放进每个请求的上下文，不经登记接口，也不占链上的位置。**不是派生自请求上下文的 context 取不到它**，返回 `nil`，一个永远不会就绪的通道。
+
+**要随排空停下的工作取一个派生 context。** 请求自身的 context 照旧不被排空取消；handler 要让某段工作在排空开始时停下，就从请求的 context 派生一个：
+
+```go
+// DrainContext 返回派生自 ctx 的 context：ctx 所属请求的那个端点开始排空时，它以 ErrDraining 为原因被取消。
+func DrainContext(ctx context.Context) (context.Context, context.CancelFunc)
+
+// ErrDraining 是排空取消派生 context 的原因；它同时实现 Failure，状态码 503。
+var ErrDraining error
+```
+
+派生的 context 随 ctx 结束时，原因是 ctx 自己的原因，`context.Cause` 因而分得开排空与客户端断开。调用时排空已经开始的，返回的 context 已经以 `ErrDraining` 取消；ctx 取不到排空信号时，它只随 ctx 或 `CancelFunc` 结束。ctx 结束或 `CancelFunc` 调用之后不留下任何协程，调用方仍须调用 `CancelFunc`。handler 返回 `context.Cause` 给出的错误或包着它的错误时，按返回的失败处理：operation 声明了 503 就答 503，`Problem` 取 `ErrDraining` 给出的那个，这一行日志记 Debug；没有声明就答 500，并照返回的失败记日志。
 
 **排空信号只通知，不打断阻塞的写出。** 慢客户端让 `Send` 阻塞时，SSE 回调在另一个协程收到 `Draining(ctx)` 后设定过去的写时限：在 HTTP/1.1 上，阻塞的 `Send` 返回错误，回调以该错误结束，排空因而能在排空时限内走完；在 HTTP/2 上，过去的写时限只排入重置帧，套接字写已经阻塞时要等写字节超时关闭连接或排空时限切断连接，`Send` 才返回错误（见外部接口契约中的 SSE 写出者与写时限、核心算法与流程中的监听写字节超时）。
 
@@ -895,7 +907,7 @@ gin 的 `*gin.Context` 只在它所属那次请求的处理期间有效：handle
 | `Spec` 资源、结构校验与查询 | 已实现 | `pkg/http/surface.go` `Spec`、`pkg/http/spec.go` `validateSpecs`、`validateSpec` |
 | 路径作用域与 API 根 | 已实现 | `pkg/http/scope.go` `Scope`、`Scope.Valid`；`pkg/http/surface.go` `Spec.Scope`、`Spec.APIRoot`、`Spec.ResolvePath`；`pkg/http/spec.go` `validateSpecRoot`、`validateDocumentPaths` |
 | operation 声明资源与 OpenAPI 片段生成 | 已实现 | `pkg/http/operation.go` `Operations`、`Operation`、`ProblemDocument`；`pkg/internal/openapigen` `Generate`；`pkg/http/openapigen` `Generate`（给宿主模块的转出口） |
-| 排空信号 | 已实现 | `pkg/http/draining.go` `Draining`、`pkg/http/listener.go` `(*listener).start`、`(*listener).stop` |
+| 排空信号与随排空取消的派生 context | 已实现 | `pkg/http/draining.go` `Draining`、`DrainContext`，`pkg/http/errors.go` `ErrDraining`，`pkg/http/listener.go` `(*listener).start`、`(*listener).stop` |
 | HTTP/2 写字节超时 | 已实现 | `pkg/http/listener.go` `(*listener).start` |
 | SSE 写时限 | 已实现 | `pkg/http/reply.go` `(*SSEWriter).SetWriteDeadline`、`(*SSEWriter).Send` |
 | 进程内分派 `Dispatcher`、`ErrNotAccepting` 与分派请求的在途计数 | 已实现 | `pkg/http/dispatcher.go` `Dispatcher`、`(*router).Dispatch`，`pkg/http/errors.go` `ErrNotAccepting`，`pkg/http/listener.go` `(*listener).dispatch`、`inFlight`，`pkg/http/module.go` `Module` |
