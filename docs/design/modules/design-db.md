@@ -322,7 +322,7 @@ GORM 的终结方法 `DB.Scan` 执行的语句（`db.Raw(…).Scan(&dest)`、`db
 
 **GORM 有几条路径不经任何句柄的 logger 写出**，日志配置的目的地、级别、置空的 `outputs` 与脱敏都管不到它们，也在保证之外：模式解析器报告解析不了的模型与签名不对的钩子，经 GORM 包级的默认 logger，由标准库 `log` 写标准输出，文本写着失败的原因；`DB.Scan` 执行期间 GORM 的记录器顶替句柄，把 Warn、Error 交给 GORM 的默认 logger（它只写 Warn 及以上，Info 在那里被丢弃），期间经句柄的 logger 发出的 Warn 与 Error 因而落到标准输出，本仓库的代码走不到这里，只有宿主自己的回调经语句的 logger 写消息才会；`DryRun` 下的迁移器自己用 `fmt.Println` 打印每一条语句。本模块不替换 GORM 的包级 logger，缘由见 [ADR-db-logging](../../adr/adr-db-logging.md)。
 
-**测试支持**。`pkg/db/sqlite/sqlitetest` 导出 `Open(t testing.TB, modules ...core.Module) db.Database`，是给宿主的测试用的 SQLite 数据库夹具（[ADR-shared-backend-unit](../../adr/adr-shared-backend-unit.md)）：它在 `t.TempDir` 下建一个数据库文件，用真实的配置加载器预置 `db.sqlite` 的定位符，登记 `config`、`db.sqlite` 与给定的模块，让它们作为参与者把装配驱动到 `Migrate` 阶段，因此给定模块声明的迁移已施加、声明的插件已装上；句柄持有到测试清理时才关闭，装配随之停机，连接池关闭。交出的是 `db.sqlite` 自己的 `New` 构造的实例，句柄上有引擎标记、约束分类与字段加密，经 `Migrate` 的来历核对。每次调用是各自独立的装配与数据库文件。夹具不带配置参数：给定的模块声明的输入项有缺省值的照常取缺省，必填而没有值的使这次打开失败。装配到不了 `Migrate`（迁移失败、缺提供者、必填项没有值）时，测试以驱动返回的错误失败。夹具只带进 SQLite 驱动，不 import PostgreSQL 实现子包；PostgreSQL 的对应夹具暂不提供。
+**测试支持**。`pkg/db/sqlite/sqlitetest` 导出 `Open(t testing.TB, modules ...core.Module) db.Database` 与 `OpenWith(t testing.TB, opts Options, modules ...core.Module) db.Database`，是给宿主的测试用的 SQLite 数据库夹具（[ADR-shared-backend-unit](../../adr/adr-shared-backend-unit.md)）：它在 `t.TempDir` 下建一个数据库文件，用真实的配置加载器预置 `db.sqlite` 的定位符，登记 `config`、`db.sqlite` 与给定的模块，缺省时让它们都作为参与者把装配驱动到 `Migrate` 阶段，因此给定模块声明的迁移已施加、声明的插件已装上；句柄持有到测试清理时才关闭，装配随之停机，连接池关闭。交出的是 `db.sqlite` 自己的 `New` 构造的实例，句柄上有引擎标记、约束分类与字段加密，经 `Migrate` 的来历核对。每次调用是各自独立的装配与数据库文件。夹具不收配置项：缺省时，给定的模块声明的输入项有缺省值的照常取缺省，必填而没有值的使这次打开失败；`DeclarationsOnly` 下的不同见本段后文。装配到不了 `Migrate`（迁移失败、缺提供者、必填项没有值）时，测试以驱动返回的错误失败。`Open(t, m...)` 就是 `OpenWith(t, Options{}, m...)`。`Options.Query` 经 `url.Values` 的编码写成夹具那个 `file:` 定位符的查询串，库文件的路径不变；参数按配置一节的读法由驱动与 SQLite 判读，与写在 `dsn` 里的参数无异，`_pragma=foreign_keys(1)` 因而对池里的每条连接生效，引擎拒绝的参数（`cache=shared` 即是）使这次打开失败。`vfs`、`modeof` 与 `mode` 三个参数指名 VFS 或文件、或决定库是不是文件，夹具在装配之前以 panic 拒绝，点名该参数：`mode=memory` 与 `vfs=memdb` 都会让库不落在夹具建的文件上，而且不报错。`Options.DeclarationsOnly` 为真时，参与者只有 `db.sqlite`，给定的模块带 `AllResources` 列进 `DeclaringOnly`（见 [core](design-core.md)）：它们的迁移在声明集内，按依赖序施加，`BeforeMigrate` 步骤照常调用；插件经 `AllResources` 越过启用集这个取材域装上（见插件的安装）；它们的回调一个也不运行，`Requires` 不检查，依赖闭包不展开，它们交付的功能也取不到；读取接口只载入 `db.sqlite` 的输入项，它们的必填项不判。夹具只带进 SQLite 驱动，不 import PostgreSQL 实现子包；PostgreSQL 的对应夹具暂不提供。
 
 ## 依赖
 
@@ -599,7 +599,7 @@ sequenceDiagram
 | 未声明记录的报告 | 已实现 | `pkg/db/migrate.go` `applyMigrations` |
 | 迁移前的步骤 | 已实现 | `pkg/db/resources.go` `BeforeMigrate`、`pkg/db/migrate.go` `applyMigrations` |
 | 迁移的收齐与应用 | 已实现 | `pkg/db/migrate.go` `collectMigrations`、`applyMigrations` |
-| 给宿主测试用的 SQLite 已迁移数据库夹具 | 已实现 | `pkg/db/sqlite/sqlitetest/sqlitetest.go` `Open`；`pkg/db/sqlite/sqlitetest/deps_test.go` |
+| 给宿主测试用的 SQLite 已迁移数据库夹具 | 已实现 | `pkg/db/sqlite/sqlitetest/sqlitetest.go` `Open`、`OpenWith`、`Options`；`pkg/db/sqlite/sqlitetest/deps_test.go` |
 | 迁移的跨进程互斥 | 已实现 | `pkg/db/migrate.go` `MigrationLock`、`pkg/db/postgres/lock.go` `NewMigrationLock` |
 | SQLite 数据库文件的进程级独占 | 已实现 | `pkg/db/module.go` `Spec.Exclusive`、`pkg/db/handle.go` `newDatabase`、`pkg/db/module.go` `closeInstance`、`pkg/db/sqlite/lock.go` `LockDatabase`、`ErrDatabaseInUse` |
 | 慢语句的界 | 已实现 | `pkg/db/config.go` `SlowStatementThresholdKey`、`pkg/db/logger.go` `statementLogger`、`pkg/db/open.go` `openHandle` |

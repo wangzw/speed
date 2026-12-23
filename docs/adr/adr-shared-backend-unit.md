@@ -32,9 +32,15 @@
 
 ### 只把 SQLite 的已迁移数据库夹具导出给宿主，按引擎分子包
 
-在 `pkg/db/sqlite/sqlitetest` 里提供一个入口，把给定的模块驱动到迁移阶段并持有句柄；配置夹具与 `dbtest` 仍留在 `pkg/internal`。
+在 `pkg/db/sqlite/sqlitetest` 里提供两个入口：`Open` 把给定的模块驱动到迁移阶段并持有句柄，`OpenWith` 另收一个 `Options`，可以给夹具的定位符加参数，也可以让给定的模块只交出声明；配置夹具与 `dbtest` 仍留在 `pkg/internal`。
 
 **采纳**，是“夹具留在 `pkg/internal`”这条规则的唯一例外，见决策。
+
+### 只有一个入口，不收任何选项
+
+`Open` 只收给定的模块，把它们都作为参与者驱动到迁移阶段，定位符由夹具写定，宿主的测试只拿到交付的句柄。
+
+**否决**：有两件事宿主的测试在交付的句柄上补不上。一是逐连接的设置：外键约束这类 `PRAGMA` 只对执行它的那条连接生效，连接池之后新开的连接不带它，只有写进定位符，池里的每条连接才都带上。二是只取声明：给定的模块作为参与者，它的 `Requires` 要有提供者，它的回调要跑通，一个依赖很多的模块为了拿到自己的表和插件，测试得把它的整条依赖链都装配进来，而测试要的只是这些表和插件。
 
 ## 决策
 
@@ -48,7 +54,7 @@
 
 **共享单元也承载测试夹具**。各实现子包自己的集成用例要跑在真服务器上，“给每份用例一块隔离的库”这件事因此同样要有唯一的一份：两份副本会各自演进到行为不同的服务器上，而失配的表现是一个用例在两个模块里给出不同答案，与被测代码无关，也最难归因；本仓为此付过一次代价，两处 PostgreSQL 夹具的副本丢掉了另一处已经实装的并发恢复。夹具与客户端构造同为共享单元，落点也一致：封装某个客户端的共享单元，其夹具就是这个单元目录下的一个子包（`pkg/internal/pgpool/pgtest`、`pkg/internal/redis/redistest`）；没有对应封装包的夹具自成单元（`pkg/internal/natstest`）。整个共享单元子树落在 `pkg` 这个 Go module 根目录的 `internal/` 下，而不是各单元自己的 `internal/`：internal 规则只放行 `internal` 父目录子树内的引用方，PostgreSQL 夹具被键值、事件与数据库三个实现子包引用，落在任何一个单元自己的 `internal/` 下，另外两个都取不到；落在 `pkg` 的 `internal/` 下，`pkg` 内的引用方都取得到，`pkg` 之外的包取不到：夹具只被测试使用，不属于任何模块的公开接口，宿主因而取不到它们；唯一的例外是 SQLite 的已迁移数据库夹具，它另有一个导出的包 `pkg/db/sqlite/sqlitetest`（见下）。共享的理由不同：客户端构造是两份代码的逐字重复，夹具是多个模块的测试不可互证。PostgreSQL 夹具（`pkg/internal/pgpool/pgtest`）服务键值、事件与数据库三个实现子包，Redis 夹具（`pkg/internal/redis/redistest`）与 NATS（[REF-nats](../references.md)）夹具（`pkg/internal/natstest`）各服务键值与事件两个；数据库模块自带的 PostgreSQL 夹具并入前者：同一个后端的夹具只该有一份。
 
-**导出给宿主的夹具只有 SQLite 的已迁移数据库，按引擎分子包放在 `pkg/db/sqlite/sqlitetest`。** 每个带数据库的宿主，测试里都要把给定的模块驱动到迁移阶段并持有句柄；自己写这份夹具就得照着 speed 内部的配置结构写字段，结构一改名，宿主的全部数据库测试同时失败，这个缺口只有 speed 能补。入口是 `Open(t testing.TB, modules ...core.Module) db.Database`：它在 `t.TempDir` 下建数据库文件，用真实的配置加载器预置 `db.sqlite` 的定位符，登记 `config`、`db.sqlite` 与给定的模块，把装配驱动到 `StageMigrate`，给定模块声明的迁移与插件照常生效，句柄持有到测试清理时才关闭。配置怎样到达模块由夹具处理，测试不用知道配置结构，夹具因此不带配置参数。它读配置用的是 `pkg/internal/configtest`，宿主看不到这一层。
+**导出给宿主的夹具只有 SQLite 的已迁移数据库，按引擎分子包放在 `pkg/db/sqlite/sqlitetest`。** 每个带数据库的宿主，测试里都要把给定的模块驱动到迁移阶段并持有句柄；自己写这份夹具就得照着 speed 内部的配置结构写字段，结构一改名，宿主的全部数据库测试同时失败，这个缺口只有 speed 能补。入口是 `Open(t testing.TB, modules ...core.Module) db.Database`：它在 `t.TempDir` 下建数据库文件，用真实的配置加载器预置 `db.sqlite` 的定位符，登记 `config`、`db.sqlite` 与给定的模块，把装配驱动到 `StageMigrate`，给定模块声明的迁移与插件照常生效，句柄持有到测试清理时才关闭。配置怎样到达模块由夹具处理，测试不用知道配置结构，夹具因此不收配置项。第二个入口是 `OpenWith(t testing.TB, opts Options, modules ...core.Module) db.Database`，`Open(t, m...)` 就是 `OpenWith(t, Options{}, m...)`。`Options` 只有两个字段，各补一件宿主的测试在交付的句柄上补不上的事。`Query` 是加在夹具自己那个 `file:` 定位符上的参数：库文件的路径仍归夹具，参数照任何定位符那样交给驱动与 SQLite 判读，外键这类逐连接的设置因此对池里的每条连接生效；指名 VFS 或文件的 `vfs`、`modeof` 与决定库是不是文件的 `mode`，夹具在装配之前拒绝，因为 `mode=memory` 与 `vfs=memdb` 都会让库不落在夹具建的文件上，而且不报错。`DeclarationsOnly` 让给定的模块不作参与者，只经 `DeclaringOnly` 带 `AllResources` 纳入：它们的迁移按依赖序施加，插件照常装上，回调一个也不运行，`Requires` 不检查，输入项也不读，测试因而不必为一个依赖很多的模块装配它的整条依赖链。它读配置用的是 `pkg/internal/configtest`，宿主看不到这一层。
 
 它与 `dbtest` 不是同一份东西，也不建立在它之上：`sqlitetest` 不 import `dbtest`，也不 import PostgreSQL 实现子包，宿主的测试闭包只多出 SQLite 驱动，不会同时带进两个驱动。PostgreSQL 的对应夹具暂不提供。配置夹具不导出：宿主要一个真实的 `config.Reader`，用已导出的 `config.Load` 加一个带 `config.HostIdentity` 的宿主模块即可，认证功能目录的 `authntest.ConfigReaderAll` 是同样的写法，这里没有缺口。
 
@@ -65,7 +71,8 @@
 - 连接配置结构体的改动同时影响使用它的键值模块与事件模块，且这条耦合边不受任何机制检查。它是有意保留的（两处配置本就该一致，不一致才是缺陷），但它意味着改一处要记得另一处。
 - 本仓由此出现一个不交付功能的共享单元，“`pkg/` 下每个目录提供一种功能”这句话对它不成立，读架构文档的人会遇到一处例外。
 - 只有一种功能使用某个后端时，抽它净亏：多一个共享单元、多一层间接，换来的只是“将来可能有第二个用它的模块”。本记录不预设将来是否真的出现，也不为尚未出现的后端预先建立这样的单元。
-- `sqlitetest.Open` 是公开接口：签名与行为受兼容性约束，宿主的测试一旦依赖它，改动就是破坏性变更；`dbtest` 与 `configtest` 仍可随内部需要改动。入口只有这一个，不带配置参数，这也是承诺的一部分。
+- `sqlitetest.Open` 是公开接口：签名与行为受兼容性约束，宿主的测试一旦依赖它，改动就是破坏性变更；`dbtest` 与 `configtest` 仍可随内部需要改动。`OpenWith` 与 `Options` 的每个字段同样是公开接口；它们不收 `db.sqlite` 与给定模块的输入项，这也是承诺的一部分。
+- `DeclarationsOnly` 下给定模块的回调一个也不运行：库里有它们的表，句柄上有它们的插件，但它们在 `New`、`Migrate` 这些回调里做的事都没有发生，依赖这些的测试仍用 `Open`，把依赖链装配齐。
 
 ## 失效条件
 
@@ -73,4 +80,4 @@
 
 若键值模块与事件模块对同一后端的连接要求出现实质分歧（例如其中一个需要专用连接池隔离），共享一份连接配置不再成立，该后端要为提出要求的那一个单独构造。
 
-若宿主的测试需要夹具没有的东西，先判断它要的是夹具还是装配：要连接池大小、忙等时限这类配置项的，自己建装配，不向 `Open` 加参数；要 PostgreSQL 已迁移数据库的，在 `pkg/db/postgres` 下另立自己的子包，依赖 `pgtest` 与 compose，不并进 `sqlitetest`。
+若宿主的测试需要夹具没有的东西，先判断它要的是夹具还是装配：要连接池大小这类 `db.sqlite` 的输入项、或要给定模块自己的配置值的，自己建装配，不向 `Options` 加字段；忙等时限、外键这类逐连接的设置写在定位符参数里，经 `Options.Query` 给出；要 PostgreSQL 已迁移数据库的，在 `pkg/db/postgres` 下另立自己的子包，依赖 `pgtest` 与 compose，不并进 `sqlitetest`。
