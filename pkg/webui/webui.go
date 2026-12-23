@@ -1,6 +1,8 @@
 // Package webui serves one built frontend bundle over HTTP. It answers GET and
-// HEAD for the bundle, falls back to index.html for a path naming a client-side
-// route, and answers 404 for a static resource.
+// HEAD for the bundle, answers a path naming a directory holding index.html
+// with that file and redirects its form without the trailing slash to the
+// slashed path, falls back to the root index.html for a path naming a
+// client-side route, and answers 404 for a static resource.
 package webui
 
 import (

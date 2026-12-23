@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	nethttp "net/http"
 	"strings"
 	"testing"
@@ -123,6 +124,63 @@ func TestTheModuleServesTheFrontendOnTheConfiguredEndpoint(t *testing.T) {
 			t.Fatalf("the 405 answered media type %q, want a problem document", ct)
 		}
 	})
+}
+
+// TestTheModuleAnswersADirectoryEntryOverTheRealAssembly checks the directory
+// answer and its 301 through the real assembly.
+func TestTheModuleAnswersADirectoryEntryOverTheRealAssembly(t *testing.T) {
+	h := startHost(t, bundle())
+
+	t.Run("the slashed directory path answers its index.html", func(t *testing.T) {
+		got := h.get(t, "/replay/")
+		if got.status != nethttp.StatusOK {
+			t.Fatalf("GET /replay/ answered %d, want 200", got.status)
+		}
+		if got.body != replayDoc {
+			t.Fatalf("GET /replay/ answered %q, want %q", got.body, replayDoc)
+		}
+		if cc := got.header.Get("Cache-Control"); cc != noCache {
+			t.Fatalf("GET /replay/ carries Cache-Control %q, want %q", cc, noCache)
+		}
+	})
+
+	t.Run("the unslashed directory path is a 301 the client does not follow", func(t *testing.T) {
+		got := h.getWithoutRedirect(t, "/replay")
+		if got.status != nethttp.StatusMovedPermanently {
+			t.Fatalf("GET /replay answered %d, want 301", got.status)
+		}
+		if loc := got.header.Get("Location"); loc != "/replay/" {
+			t.Fatalf("GET /replay carries Location %q, want /replay/", loc)
+		}
+		if cc := got.header.Get("Cache-Control"); cc != noCache {
+			t.Fatalf("GET /replay carries Cache-Control %q, want %q", cc, noCache)
+		}
+	})
+}
+
+func (h *host) getWithoutRedirect(t *testing.T, path string) response {
+	t.Helper()
+	req, err := nethttp.NewRequestWithContext(t.Context(), nethttp.MethodGet, "http://"+h.addr+path, nil)
+	if err != nil {
+		t.Fatalf("building the request: %v", err)
+	}
+	client := &nethttp.Client{
+		Timeout:   waitLimit(),
+		Transport: &nethttp.Transport{DisableKeepAlives: true},
+		CheckRedirect: func(*nethttp.Request, []*nethttp.Request) error {
+			return nethttp.ErrUseLastResponse
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("GET %s: %v", path, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading the response to GET %s: %v", path, err)
+	}
+	return response{status: resp.StatusCode, header: resp.Header, body: string(body)}
 }
 
 // TestAnEmptyBundleIsServedAsAnEmptyEndpoint checks that an empty bundle starts

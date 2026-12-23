@@ -13,9 +13,12 @@ reg.Register(webui.New(fsys))
 
 The module reads paths out of that filesystem and answers them:
 `GET` and `HEAD` requests are answered with the file the path names, together
-with a cache header; a path the bundle does not carry that names a client-side
-route falls back to the entry document `index.html`, and one that names a static
-resource is answered 404. The root package is the whole implementation: it
+with a cache header; a path that names a directory holding `index.html` is
+answered with that file, and the same path without its trailing slash is
+redirected to the slashed form; a path the bundle does not carry that names a
+client-side route falls back to the entry document `index.html` at the bundle
+root, and one that names a static resource is answered 404. The root package is
+the whole implementation: it
 registers the module `webui`, delivers no capability (it is a leaf), and declares
 three configuration items under the `webui` namespace. The root package's godoc
 is the API.
@@ -27,12 +30,22 @@ is the API.
   catch-all route (`/*path`) for each of the two methods, covering the whole
   path space, the root included. Every other method matches no route on that
   endpoint and the entry point's engine answers 405 with an `Allow` header.
+- **Answers a directory with the entry file it holds.** A path that names a
+  directory of the bundle holding `index.html` is answered with that file and
+  `Cache-Control: no-cache`, whichever subtree or prefix the directory sits
+  under. The same path without its trailing slash is answered 301 with a
+  `Location` of the cleaned path plus `/`, query string kept, so a page's
+  relative URLs resolve against the directory. A directory without `index.html`
+  is a path the bundle does not carry and is answered as one; the bundle root
+  keeps answering the entry document.
 - **Falls back to the entry document for a client-side route.** A path the bundle
   does not carry whose final segment has no file extension -- a bare segment like
   `console/tenants` -- and that falls under no resource prefix is answered with
-  `index.html`, so a client-side router's deep link reaches the single page that
-  renders it. The module keys this off the path's shape alone: it parses no route
-  table and does not know which routes the application declares.
+  the bundle root's `index.html`, so a client-side router's deep link reaches the
+  page that renders it. The module keys this off the path's shape alone: it
+  parses no route table and does not know which routes the application declares,
+  so the fallback target is always the root document and never chosen by the
+  longest path prefix.
 - **Refuses a path that names a static resource.** A path the bundle does not
   carry that names a static resource -- a file under the content-addressed
   subtree, a path whose final segment has a file extension like
@@ -145,7 +158,8 @@ error, and `Prepare` refuses it.
   token, a root `CNAME` -- is refused: with no extension in its final segment it is
   shape-identical to a client-side route, so its namespace decides.
 - A key that names a **client-side route** -- no file extension in its final
-  segment and under no resource prefix -- is answered with the entry document
+  segment and under no resource prefix -- is answered with the root entry
+  document `index.html`, even when it lies below a directory that carries its own
   `index.html`. When the bundle carries no entry document either, that is a 404 as
   well.
 - A read of the bundle that fails for a reason other than a plain absence is

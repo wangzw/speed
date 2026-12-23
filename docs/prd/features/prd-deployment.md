@@ -76,6 +76,22 @@
 - **状态**：已实现
 - **端到端测试**：未实现
 
+### REQ-deployment-040
+
+系统必须对指向带 `index.html` 的目录的路径，答以该目录的 `index.html`，而不是根下的入口文档。
+
+- **验收**：产物里的目录 `replay` 带 `index.html` 时，请求 `/replay/` 得到 200，响应正文是 `replay/index.html`，不是根下的入口文档；没有 `index.html` 的目录不在此列，按 REQ-deployment-004 与 REQ-deployment-030 处理。
+- **状态**：已实现
+- **端到端测试**：未实现
+
+### REQ-deployment-041
+
+系统必须把指向前端产物里带 `index.html` 的目录、但不带结尾斜杠的路径重定向到带结尾斜杠的写法。
+
+- **验收**：产物里的目录 `replay` 带 `index.html` 时，请求 `/replay` 得到 301，重定向目标是 `/replay/`，请求里的查询串保留在目标中。
+- **状态**：已实现
+- **端到端测试**：未实现
+
 ### REQ-deployment-005
 
 系统必须在全部模块启动后写出一条就绪记录。

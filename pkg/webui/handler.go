@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	nethttp "net/http"
+	neturl "net/url"
 	pathpkg "path"
 	"strings"
 
@@ -80,10 +81,49 @@ func (h *handler) serveLookup(c *gin.Context, key string) {
 		return
 	}
 	if info.IsDir() {
+		h.serveDirectory(c, key)
+		return
+	}
+	h.serve(c, key, file, info, h.cacheControl(key))
+}
+
+func (h *handler) serveDirectory(c *gin.Context, key string) {
+	name := key + "/" + entryDocument
+	file, err := h.fsys.Open(name)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			h.miss(c, key)
+			return
+		}
+		h.fail(c, name, err)
+		return
+	}
+	defer func() { _ = file.Close() }()
+
+	info, err := file.Stat()
+	if err != nil {
+		h.fail(c, name, err)
+		return
+	}
+	if info.IsDir() {
 		h.miss(c, key)
 		return
 	}
-	h.serve(c, key, file, info)
+	if !strings.HasSuffix(c.Request.URL.EscapedPath(), "/") {
+		h.redirectToDirectory(c, key)
+		return
+	}
+	h.serve(c, name, file, info, noCache)
+}
+
+func (h *handler) redirectToDirectory(c *gin.Context, key string) {
+	location := (&neturl.URL{Path: "/" + key + "/"}).EscapedPath()
+	if query := c.Request.URL.RawQuery; query != "" {
+		location += "?" + query
+	}
+	c.Header("Cache-Control", noCache)
+	c.Header("Location", location)
+	c.Status(nethttp.StatusMovedPermanently)
 }
 
 func (h *handler) miss(c *gin.Context, key string) {
@@ -119,16 +159,16 @@ func (h *handler) serveEntry(c *gin.Context) {
 		h.refuse(c)
 		return
 	}
-	h.serve(c, entryDocument, file, info)
+	h.serve(c, entryDocument, file, info, h.cacheControl(entryDocument))
 }
 
-func (h *handler) serve(c *gin.Context, name string, file fs.File, info fs.FileInfo) {
+func (h *handler) serve(c *gin.Context, name string, file fs.File, info fs.FileInfo, cacheControl string) {
 	content, err := contents(file, info)
 	if err != nil {
 		h.fail(c, name, err)
 		return
 	}
-	c.Header("Cache-Control", h.cacheControl(name))
+	c.Header("Cache-Control", cacheControl)
 	nethttp.ServeContent(c.Writer, c.Request, name, info.ModTime(), content)
 }
 
