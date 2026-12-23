@@ -54,6 +54,11 @@ type TypeSpec struct {
 	// parameter names reach the payload, and the rest are refused. When it is
 	// nil all parameters are visible.
 	RecipientVisibleParams []string
+	// InboxTTL is the lifetime of the type's in-app messages. A positive value
+	// sets an in-app message's expiry to the write instant plus this duration;
+	// zero means they never expire. A negative value, or a positive value below
+	// one millisecond, is refused by ValidateTypeSpec.
+	InboxTTL time.Duration
 }
 
 // ValidateTypeSpec reports why a type declaration is not self-consistent;
@@ -83,6 +88,12 @@ func ValidateTypeSpec(spec TypeSpec) error {
 			return fmt.Errorf("the recipient-visible parameter %q is listed twice", name)
 		}
 		params[name] = struct{}{}
+	}
+	if spec.InboxTTL < 0 {
+		return errors.New("InboxTTL is negative")
+	}
+	if spec.InboxTTL > 0 && spec.InboxTTL < time.Millisecond {
+		return errors.New("InboxTTL is positive but less than one millisecond")
 	}
 	return nil
 }
@@ -155,6 +166,9 @@ type Message struct {
 	Params map[string]any
 	// Link is an optional link the client may open.
 	Link string
+	// ExpiresAt is the instant the message expires; nil means it never expires.
+	// The writer sets it, and it must be later than the write instant.
+	ExpiresAt *time.Time
 	// ReadAt is when the message was first marked read; nil means unread.
 	ReadAt *time.Time
 	// CreatedAt is when the message was written.
@@ -184,7 +198,9 @@ type MessagePage struct {
 type Inbox interface {
 	// Write writes one message for the recipient and is idempotent on the
 	// dedupe key: the same dedupeKey lands one row, and a repeat returns the
-	// existing message without writing or publishing anything.
+	// existing message without writing or publishing anything. An expiry not
+	// later than the write instant is refused before the dedupe key is looked
+	// up.
 	Write(ctx context.Context, recipient string, m Message, dedupeKey string) (Message, error)
 	// List reads one page of the recipient's messages.
 	List(ctx context.Context, recipient string, q ListQuery) (MessagePage, error)

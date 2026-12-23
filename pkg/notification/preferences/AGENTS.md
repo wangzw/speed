@@ -62,6 +62,7 @@ and the declaring module:
 - an empty default channel set;
 - a default channel listed twice;
 - a repeated recipient-visible-parameter whitelist entry;
+- a negative in-app lifetime (`InboxTTL`), or a positive one below one millisecond;
 - two modules claiming one type key — the criterion's set-level rule, applied
   here because this is where the declarations are collected.
 

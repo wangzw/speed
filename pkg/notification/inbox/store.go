@@ -48,6 +48,7 @@ func (r *message) view() notification.Message {
 		Body:      r.Body,
 		Params:    decodeParams(r.Params),
 		Link:      r.Link,
+		ExpiresAt: msTimePtr(r.ExpiresAt),
 		ReadAt:    msTimePtr(r.ReadAt),
 		CreatedAt: msTime(r.CreatedAt),
 	}
@@ -94,7 +95,16 @@ func (s *inboxStore) Write(ctx context.Context, recipient string, m notification
 		return notification.Message{}, fmt.Errorf("%w: the message parameters cannot be encoded: %w",
 			notification.ErrInvalidRequest, err)
 	}
-	now := time.Now().UnixMilli()
+	now := s.now().UnixMilli()
+	var expiresAt *int64
+	if m.ExpiresAt != nil {
+		ms := m.ExpiresAt.UnixMilli()
+		if ms <= now {
+			return notification.Message{}, fmt.Errorf("%w: Write was handed an expiry at %s, which is not later than the write instant",
+				notification.ErrInvalidRequest, m.ExpiresAt.UTC().Format(time.RFC3339Nano))
+		}
+		expiresAt = &ms
+	}
 	row := message{
 		ID:              uuid.NewString(),
 		RecipientUserID: recipient,
@@ -105,6 +115,7 @@ func (s *inboxStore) Write(ctx context.Context, recipient string, m notification
 		Params:          encodedParams,
 		Link:            m.Link,
 		DedupeKey:       dedupeKey,
+		ExpiresAt:       expiresAt,
 		CreatedAt:       now,
 		UpdatedAt:       now,
 	}

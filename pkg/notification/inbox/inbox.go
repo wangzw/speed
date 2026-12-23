@@ -133,6 +133,20 @@ func Module() core.Module {
 			}
 			return s.wire(reg)
 		},
+
+		Start: func(ctx context.Context, _ *core.Registry, instance any) error {
+			if s, ok := productOf(instance); ok {
+				s.startPurge(ctx)
+			}
+			return nil
+		},
+
+		Stop: func(ctx context.Context, _ *core.Registry, instance any) error {
+			if s, ok := productOf(instance); ok {
+				s.stopPurge(ctx)
+			}
+			return nil
+		},
 	}
 }
 
@@ -142,12 +156,17 @@ func productOf(instance any) (*inboxStore, bool) {
 }
 
 type inboxStore struct {
-	handle    *gorm.DB
-	bus       event.Bus
-	logger    *slog.Logger
-	localizer i18n.Localizer
-	endpoints []string
-	roster    tenant.Catalog
+	handle        *gorm.DB
+	bus           event.Bus
+	logger        *slog.Logger
+	localizer     i18n.Localizer
+	endpoints     []string
+	roster        tenant.Catalog
+	purgeAfter    time.Duration
+	purgeInterval time.Duration
+	now           func() time.Time
+	cancelPurge   context.CancelFunc
+	purgeDone     chan struct{}
 }
 
 func readerOf(reg *core.Registry) (config.Reader, error) {
@@ -194,10 +213,13 @@ func newStore(reg *core.Registry) (*inboxStore, error) {
 		return nil, fmt.Errorf("%s: taking up the tenant roster: %w", ModuleName, err)
 	}
 	s := &inboxStore{
-		handle:    database.DB(),
-		logger:    log.Default(),
-		endpoints: cfg.endpoints,
-		roster:    roster,
+		handle:        database.DB(),
+		logger:        log.Default(),
+		endpoints:     cfg.endpoints,
+		roster:        roster,
+		purgeAfter:    cfg.purgeAfter,
+		purgeInterval: cfg.purgeInterval,
+		now:           time.Now,
 	}
 	if delivered, err := core.Resolve[log.Logger](reg); err == nil {
 		s.logger = delivered.Named(ModuleName)

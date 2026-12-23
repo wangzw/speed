@@ -114,6 +114,10 @@ func (p *pipeline) send(ctx context.Context, d notification.Dispatch, spec notif
 
 func (p *pipeline) sendInApp(ctx context.Context, d notification.Dispatch, spec notification.TypeSpec, row sendRow) (sendRow, error) {
 	msg := p.message(ctx, d, spec)
+	if spec.InboxTTL > 0 {
+		expiresAt := time.Now().UTC().Add(spec.InboxTTL)
+		msg.ExpiresAt = &expiresAt
+	}
 	if _, err := p.inbox.Write(ctx, d.Recipient.UserID, msg, row.IdempotencyKey); err != nil {
 		row.Status = statusFailed
 		row.Error = textPtr(err.Error())

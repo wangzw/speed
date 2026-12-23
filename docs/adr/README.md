@@ -418,6 +418,7 @@
 | [实时推送每副本一个 Hub，行先提交、事件后发，Hub 只值延迟](adr-notification-stream.md) |
 | [站内信的时间由客户端按查看者的显示时区渲染](adr-notification-inbox-time-render.md) |
 | [通知偏好路由按端名清单挂载，不挂在入口模块声明的每一个端上](adr-notification-endpoints.md) |
+| [站内信过期之后再过一段宿主配置的宽限期，由收件箱在各副本上清除](adr-notification-inbox-expiry.md) |
 
 ## 对象存储
 

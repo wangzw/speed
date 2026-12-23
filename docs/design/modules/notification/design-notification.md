@@ -86,6 +86,7 @@ type TypeSpec struct {
     DefaultChannels        []Channel // 未经偏好改写时走的渠道
     Unsubscribable         bool      // false 表示不可退订（验证码一类）
     RecipientVisibleParams []string  // 非 nil 时白名单：只有列出的参数进得了载荷
+    InboxTTL               time.Duration // 站内信的寿命；0 即不过期
 }
 
 // RecipientClass 是收件人的种类，取值是封闭集。
@@ -126,6 +127,7 @@ type Message struct {
     Body      string // 已渲染
     Params    map[string]any
     Link      string
+    ExpiresAt *time.Time // 过期时刻；空即不过期
     ReadAt    *time.Time
     CreatedAt time.Time
 }
@@ -133,13 +135,13 @@ type Message struct {
 
 **`Channel` 的字段语义是承诺。** 取值恰是 `in_app`、`email`、`sms`，`KnownChannel` 是这条闭集的判定；业务模块从这条闭集里挑选类型默认渠道与偏好，**不能扩展**它。新增一个渠道是通知模块自己的变更，不是业务模块的扩展点（见“扩展点”）。
 
-**`TypeSpec.Key` 是全局唯一的类型名**，形如 `<模块>.<实体>.<动作>`；命名空间前缀是本能力对消费点的约定，用于诊断与去重，本能力不按前缀做任何判定。`Group` 是给收件箱按组过滤用的自由文本，本能力不解释它的取值。`DefaultChannels` 是未经偏好改写时这条类型走的渠道，元素是 `Channel` 闭集的子集，非空、不重复、每个取值都在闭集内。`Unsubscribable` 为 `false` 表示这条类型不可退订：验证码一类的类型把 `DefaultChannels` 定为它必须走的渠道（验证码走 `sms`），收件人改不了它；为 `true` 时收件人可以关掉某个渠道。`Unsubscribable` 只约束偏好写入：它为 `false` 的类型不落偏好行、写入以 `ErrNotUnsubscribable` 回绝；默认走哪些渠道与它无关，`DefaultChannels` 取 `in_app` 之外的渠道不构成不自洽。`RecipientVisibleParams` 非 `nil` 时是白名单：载荷里只有列出的参数名进得了最终消息，其余被拒（`ErrParamsNotAllowed`）；为 `nil` 表示不设白名单，全部参数可见。
+**`TypeSpec.Key` 是全局唯一的类型名**，形如 `<模块>.<实体>.<动作>`；命名空间前缀是本能力对消费点的约定，用于诊断与去重，本能力不按前缀做任何判定。`Group` 是给收件箱按组过滤用的自由文本，本能力不解释它的取值。`DefaultChannels` 是未经偏好改写时这条类型走的渠道，元素是 `Channel` 闭集的子集，非空、不重复、每个取值都在闭集内。`Unsubscribable` 为 `false` 表示这条类型不可退订：验证码一类的类型把 `DefaultChannels` 定为它必须走的渠道（验证码走 `sms`），收件人改不了它；为 `true` 时收件人可以关掉某个渠道。`Unsubscribable` 只约束偏好写入：它为 `false` 的类型不落偏好行、写入以 `ErrNotUnsubscribable` 回绝；默认走哪些渠道与它无关，`DefaultChannels` 取 `in_app` 之外的渠道不构成不自洽。`RecipientVisibleParams` 非 `nil` 时是白名单：载荷里只有列出的参数名进得了最终消息，其余被拒（`ErrParamsNotAllowed`）；为 `nil` 表示不设白名单，全部参数可见。`InboxTTL` 是这个类型的站内信的寿命：大于 0 时，投递写站内信的过期时刻取写入时刻加这段时长；为 0 时不过期；为负或为正但不足一毫秒是声明不自洽。
 
 **`RecipientClass` 的闭集是 `user` 与 `external`。** `external` 取值留在闭集里以保证闭集稳定，但没有生产者：没有任何一条派发的收件人是 `external`，给 `external` 的派发被拒（见非职责）。`Recipient.Class` 是收件人的种类，`Recipient.UserID` 在 `user` 类下是系统账户标识。
 
 **`Dispatch.Locale` 非空**，是一条 BCP 47（[REF-bcp47](../../../references.md)）标签。它决定渲染用哪种语言，也参与去重键；本能力不校验它是否受支持（受支持集由 i18n 目录派生，只有渲染引擎知道），一个不受支持而格式合法的标签在渲染时回退到默认语言。`Dispatch.OccurrenceID` 是同一逻辑事件的重发标识：同一个逻辑事件重发必须携带同一个值，它在去重键里区分“同一件事的两次投递”与“两件事”。
 
-**`Message` 的 `Title` 与 `Body` 是已渲染的成品文本**，不是模板。`Params` 是这条消息携带的参数原值，供客户端二次使用。`ReadAt` 为空表示未读。
+**`Message` 的 `Title` 与 `Body` 是已渲染的成品文本**，不是模板。`Params` 是这条消息携带的参数原值，供客户端二次使用。`ReadAt` 为空表示未读。`ExpiresAt` 是过期时刻，空即不过期；写入时由写入方给出，必须晚于写入时刻。
 
 **`Preference` 是一条按类型的渠道偏好**：某收件人对某类型选了哪些渠道。它不含收件人字段：收件人由存取它的接口方法给出。
 
@@ -148,7 +150,7 @@ type Message struct {
 | 包 | 模块名 | 职责 | 交付 | 构造期依赖 |
 |---|---|---|---|---|
 | `pkg/notification` | 不登记 | 接口包与公共类型：`Channel`、`TypeSpec`、`Recipient`、`Dispatch`、`Preference`、`Message`、`Inbox`、`Preferences`、`Dispatcher` 与全部哨兵 | — | — |
-| `pkg/notification/inbox` | `notification.inbox` | 站内信收件箱：`in_app_messages` 表、写行、查、未读数、标记已读 | `(*notification.Inbox)(nil)` 排他 | 必需 `(*db.Database)(nil)`、`(*tenant.Catalog)(nil)`；可选 `(*event.Bus)(nil)`、`(*log.Logger)(nil)`、`(*http.Router)(nil)`、`(*i18n.Localizer)(nil)`、`(*events.Registry)(nil)` |
+| `pkg/notification/inbox` | `notification.inbox` | 站内信收件箱：`in_app_messages` 表、写行、查、未读数、标记已读、清除过期行 | `(*notification.Inbox)(nil)` 排他 | 必需 `(*db.Database)(nil)`、`(*tenant.Catalog)(nil)`；可选 `(*event.Bus)(nil)`、`(*log.Logger)(nil)`、`(*http.Router)(nil)`、`(*i18n.Localizer)(nil)`、`(*events.Registry)(nil)` |
 | `pkg/notification/preferences` | `notification.preferences` | 按类型的渠道偏好矩阵 + 类型分类法的消费点 | `(*notification.Preferences)(nil)` 排他 | 必需 `(*db.Database)(nil)`、`(*tenant.Catalog)(nil)`；可选 `(*http.Router)(nil)`、`(*log.Logger)(nil)`、`(*i18n.Localizer)(nil)` |
 | `pkg/notification/delivery` | `notification.delivery` | 出站投递流水线：`Dispatch` 校验、核对目的地归属、计投递预算并入队、消费 `jobs.Handler`、逐渠道发送、去重落账 | `(*notification.Dispatcher)(nil)` 排他 | 必需 `(*jobs.Queue)(nil)`、`(*jobs.Handlers)(nil)`、`(*db.Database)(nil)`、`(*tenant.Catalog)(nil)`、`(*notification.Preferences)(nil)`、`(*notification.Inbox)(nil)`、`(*i18n.Localizer)(nil)`、`(*i18n.Resolver)(nil)`、`(*authn.Accounts)(nil)`、`(*kv.KV)(nil)`、`(*budget.Store)(nil)`；可选 `(*settings.Store)(nil)`、`(*observability.MeterProvider)(nil)`、`(*log.Logger)(nil)`、`(*mail.Sender)(nil)`、`(*sms.Registry)(nil)`、`(*sms.Sender)(nil)` |
 | `pkg/notification/stream` | `notification.stream` | SSE 推送：每副本一个 Hub | 不交付功能接口（挂 `/stream` 路由） | 必需 `(*event.Bus)(nil)`；可选 `(*http.Router)(nil)`、`(*log.Logger)(nil)` |
@@ -182,7 +184,7 @@ type Message struct {
 | preferences | `PUT /preferences/:type_key/:channel` | 无 |
 | stream | `GET /stream`（SSE） | 无 |
 
-`GET /messages` 的过滤参数只有 `group`；分页为 `limit`（缺省 50、上限 200）加 `offset`，参数越界**整页拒绝**、不静默截断；排序 `created_at DESC, id DESC`。`POST /messages/read-all` 的幂等由谓词给出：`WHERE recipient_user_id = ? AND read_at IS NULL`，重复调用匹配 0 行、答 `{read_count: 0}` 且成功；标记已读不以过期与否为条件。`POST /messages/:message_id/read` 命中已读行直接返回 204 且不写库，保留首读时间戳；未知 id、他人、他租户三合一，一律 `ErrMessageNotFound`，不做泄露存在性的区分。`GET /messages/unread-count` 只计未读且未过期的行。`GET /stream` 的语义见“SSE 推送”。
+`GET /messages` 的过滤参数只有 `group`；分页为 `limit`（缺省 50、上限 200）加 `offset`，参数越界**整页拒绝**、不静默截断；排序 `created_at DESC, id DESC`。`POST /messages/read-all` 的幂等由谓词给出：`WHERE recipient_user_id = ? AND read_at IS NULL`，重复调用匹配 0 行、答 `{read_count: 0}` 且成功；标记已读不以过期与否为条件，过期的行在清除之前照样可以标记。`POST /messages/:message_id/read` 命中已读行直接返回 204 且不写库，保留首读时间戳；未知 id、他人、他租户三合一，一律 `ErrMessageNotFound`，不做泄露存在性的区分。`GET /messages/unread-count` 只计未读且未过期的行。`GET /stream` 的语义见“SSE 推送”。
 
 收件人来源随路由而分：inbox 与 stream 的 handler 经认证根包的读取接口（`pkg/authn` `FromContext` 返回的 `Identity` 的账户）取已认定的身份，以其账户标识为收件人；preferences 的 handler 不从身份解析收件人，它的收件人取值来自请求上下文里的一个值，由宿主的身份与授权侧给出（[notification-preferences](design-notification-preferences.md)）。本能力不给路由挂权限闸，因此“这个身份能不能读这个收件人的收件箱”不在本能力的路由上判定。
 
@@ -190,7 +192,7 @@ type Message struct {
 
 - `Channel`、`KnownChannel`、`TypeSpec`、`RecipientClass`、`Recipient`、`Dispatch`、`Preference`、`Message`、`Inbox`、`Preferences`、`Dispatcher` 的方法集与字段名，以及本能力的全部哨兵，是本能力对调用方的接口。加方法、改签名、改字段名对实现了接口的模块与取用它们的调用方都是不兼容变更。
 - `Channel` 的取值集合：`in_app`、`email`、`sms`，`KnownChannel` 的判定接口。增删一个渠道是宿主可见的破坏性变更。
-- `TypeSpec` 的字段语义：`Key` 是全局唯一类型名、`DefaultChannels` 是 `Channel` 子集、`Unsubscribable` 的极性与“不可退订”相反、`RecipientVisibleParams` 非 `nil` 即白名单。改字段名或改极性使既有声明静默改变行为。
+- `TypeSpec` 的字段语义：`Key` 是全局唯一类型名、`DefaultChannels` 是 `Channel` 子集、`Unsubscribable` 的极性与“不可退订”相反、`RecipientVisibleParams` 非 `nil` 即白名单、`InboxTTL` 为 0 即不过期。改字段名或改极性使既有声明静默改变行为。
 - `Dispatch` 的字段语义：`Locale` 非空、`OccurrenceID` 参与去重键。`Message` 的字段语义：`Title` 与 `Body` 是已渲染文本。
 - 路由的路径、每条路由的过滤参数与分页界限、基路径 `/api/v1/notifications`，以及收件箱与偏好的应答结构，是宿主可见的接口；改动它们是宿主可见的破坏性变更。
 - 哨兵 `ErrUnknownType`、`ErrUnknownChannel`、`ErrNotUnsubscribable`、`ErrParamsNotAllowed`、`ErrMessageNotFound`、`ErrInvalidConfig`、`ErrInvalidRequest` 是判别依据，调用方以 `errors.Is` 判别，包裹一律用 `%w`。
@@ -204,7 +206,7 @@ type Message struct {
 | `ErrNotUnsubscribable` | `pkg/notification` | 该类型的 `Unsubscribable` 为 `false`，不可退订 |
 | `ErrParamsNotAllowed` | `pkg/notification` | 载荷带了类型白名单外的参数 |
 | `ErrMessageNotFound` | `pkg/notification` | 收件箱点名了本收件人看不见的消息（未知 id、他人、他租户三合一） |
-| `ErrInvalidConfig` | `pkg/notification` | 一个 `TypeSpec` 声明不自洽（`Key` 为空、`DefaultChannels` 为空、`DefaultChannels` 含未知渠道、`DefaultChannels` 内有重复、`RecipientVisibleParams` 内有重复），或两个模块声明同一个 `Key` |
+| `ErrInvalidConfig` | `pkg/notification` | 一个 `TypeSpec` 声明不自洽（`Key` 为空、`DefaultChannels` 为空、`DefaultChannels` 含未知渠道、`DefaultChannels` 内有重复、`RecipientVisibleParams` 内有重复、`InboxTTL` 为负或为正但不足一毫秒），或两个模块声明同一个 `Key` |
 | `ErrInvalidRequest` | `pkg/notification` | 请求结构不可读：缺必填项、分页越界、正文不可解析、参数的值无法字符串化 |
 
 **渠道不可用不是一条错误。** 一条渠道的接口不在本次装配里，投递时按 `skipped` 处置、不报错，也没有一条哨兵表达它：投递账上的一行 `skipped` 就是这件事的记录。
@@ -372,7 +374,7 @@ sequenceDiagram
 
 | 表 | 归属模块 | 列 | 索引 |
 |---|---|---|---|
-| `in_app_messages` | `notification.inbox` | `id`、`tenant_id`、`recipient_user_id`、`type_key`、`group`、`title`、`body`、`params`、`link`、`dedupe_key`、`expires_at`、`read_at`、`created_at`、`updated_at` | `dedupe_key` 唯一；`(tenant_id, recipient_user_id, created_at)` |
+| `in_app_messages` | `notification.inbox` | `id`、`tenant_id`、`recipient_user_id`、`type_key`、`group`、`title`、`body`、`params`、`link`、`dedupe_key`、`expires_at`、`read_at`、`created_at`、`updated_at` | `dedupe_key` 唯一；`(tenant_id, recipient_user_id, created_at)`；`expires_at`（部分索引，只含非空值） |
 | `notification_preferences` | `notification.preferences` | `id`、`tenant_id`、`recipient_user_id`、`type_key`、`channels`、`created_at`、`updated_at` | `(tenant_id, recipient_user_id, type_key)` 唯一 |
 | `notification_sends` | `notification.delivery` | `id`、`tenant_id`、`type_key`、`channel`、`recipient_class`、`recipient_user_id`、`status`、`duration_ms`、`error`、`provider_receipt_id`、`idempotency_key`、`created_at`、`updated_at` | `(tenant_id, idempotency_key)` 唯一 |
 
@@ -424,7 +426,7 @@ idempotency_key = hex(sha256(canonicalJSON{
 
 ### 站内信的写、读与标记
 
-一次站内信投递就是 `Inbox.Write`：以收件人与 `dedupe_key` 落一行；`dedupe_key` 命中既有行即返回既有消息、不重复写。读取按收件人过滤，命中不了本收件人的行（未知 id、他人、他租户）一律 `ErrMessageNotFound`，不区分。`ReadAll` 的幂等由谓词给出，重复调用匹配 0 行返回 0 且成功；`MarkRead` 命中已读行直接返回、不写库、保留首读时间戳。`UnreadCount` 只计未读且未过期的行，`expires_at` 到期的行不计入未读、其收件箱列表也不返回（分页与过滤的细节见 [notification-inbox](design-notification-inbox.md)）。
+一次站内信投递就是 `Inbox.Write`：以收件人与 `dedupe_key` 落一行；`dedupe_key` 命中既有行即返回既有消息、不重复写。读取按收件人过滤，命中不了本收件人的行（未知 id、他人、他租户）一律 `ErrMessageNotFound`，不区分。`ReadAll` 的幂等由谓词给出，重复调用匹配 0 行返回 0 且成功；`MarkRead` 命中已读行直接返回、不写库、保留首读时间戳。`UnreadCount` 只计未读且未过期的行，`expires_at` 到期的行不计入未读、其收件箱列表也不返回（分页与过滤的细节见 [notification-inbox](design-notification-inbox.md)）。过期满宿主配置的宽限期的行由收件箱清除，清除之后标记它答 `ErrMessageNotFound`（[ADR-notification-inbox-expiry](../../../adr/adr-notification-inbox-expiry.md)）。
 
 ### SSE 推送
 

@@ -3,8 +3,11 @@ package inbox
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
+	"time"
 
+	"github.com/vislake/speed/pkg/authn/authntest"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/notification"
@@ -153,6 +156,202 @@ func TestWriteWithNoTenantLandsNothing(t *testing.T) {
 			}
 			if n := rowCount(t, s); n != 0 {
 				t.Errorf("the table holds %d rows, want none written", n)
+			}
+			return nil
+		})
+	})
+}
+
+// A write with a future expiry stores it in milliseconds, returns it in UTC,
+// and the listing carries it while the message is live.
+func TestWriteStoresFutureExpiryAndReturnsIt(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		e.on(t, host{}).drive(t, func(_ context.Context, reg *core.Registry) error {
+			in := inboxOf(t, reg)
+			s := product(t, reg)
+			ctx := tenantCtx(t, reg, "acme")
+
+			expires := time.Now().Add(time.Hour)
+			m := sample()
+			m.ExpiresAt = &expires
+			written, err := in.Write(ctx, "user-1", m, "key-1")
+			if err != nil {
+				t.Errorf("writing a message with an expiry: %v", err)
+				return errCaseFailed
+			}
+			want := time.UnixMilli(expires.UnixMilli()).UTC()
+			if written.ExpiresAt == nil || !written.ExpiresAt.Equal(want) || written.ExpiresAt.Location() != time.UTC {
+				t.Errorf("the written message carries expiry %v, want %v in UTC", written.ExpiresAt, want)
+			}
+			stored := rowsOf(t, s)[written.ID]
+			if stored.ExpiresAt == nil || *stored.ExpiresAt != expires.UnixMilli() {
+				t.Errorf("the stored expires_at is %v, want %d", stored.ExpiresAt, expires.UnixMilli())
+			}
+			page, err := in.List(ctx, "user-1", notification.ListQuery{})
+			if err != nil {
+				t.Errorf("listing: %v", err)
+				return errCaseFailed
+			}
+			if len(page.Items) != 1 {
+				t.Fatalf("the listing holds %d items, want the written message", len(page.Items))
+			}
+			if got := page.Items[0].ExpiresAt; got == nil || !got.Equal(want) || got.Location() != time.UTC {
+				t.Errorf("the listed message carries expiry %v, want %v in UTC", got, want)
+			}
+			return nil
+		})
+	})
+}
+
+// A write with no expiry stores NULL and returns no expiry.
+func TestWriteStoresNilExpiryAsNull(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		e.on(t, host{}).drive(t, func(_ context.Context, reg *core.Registry) error {
+			in := inboxOf(t, reg)
+			s := product(t, reg)
+			ctx := tenantCtx(t, reg, "acme")
+
+			written := writeOne(t, in, ctx, "user-1", "key-1")
+			if written.ExpiresAt != nil {
+				t.Errorf("the written message carries expiry %v, want nil", written.ExpiresAt)
+			}
+			if stored := rowsOf(t, s)[written.ID]; stored.ExpiresAt != nil {
+				t.Errorf("the stored expires_at is %d, want NULL", *stored.ExpiresAt)
+			}
+			page, err := in.List(ctx, "user-1", notification.ListQuery{})
+			if err != nil {
+				t.Errorf("listing: %v", err)
+				return errCaseFailed
+			}
+			if len(page.Items) != 1 {
+				t.Fatalf("the listing holds %d items, want the written message", len(page.Items))
+			}
+			if page.Items[0].ExpiresAt != nil {
+				t.Errorf("the listed message carries expiry %v, want nil", page.Items[0].ExpiresAt)
+			}
+			return nil
+		})
+	})
+}
+
+// A write whose expiry is not later than the write instant fails with
+// ErrInvalidRequest, leaves no row and publishes no event.
+func TestWriteRefusesExpiryNotAfterWrite(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		sink := &sink{}
+		e.on(t, host{bus: true, extra: []core.Module{sink.module()}}).drive(t, func(_ context.Context, reg *core.Registry) error {
+			in := inboxOf(t, reg)
+			s := product(t, reg)
+			ctx := tenantCtx(t, reg, "acme")
+
+			// Pin the write instant ahead of the current wall clock so an equal
+			// expiry is refused only when Write reads this instance's clock.
+			now := time.Now().Add(time.Hour).UnixMilli()
+			s.now = fixedClock(now)
+			for _, tc := range []struct {
+				key     string
+				expires time.Time
+			}{
+				{"key-equal", time.UnixMilli(now)},
+				{"key-past", time.UnixMilli(now - 1000)},
+			} {
+				m := sample()
+				expires := tc.expires
+				m.ExpiresAt = &expires
+				_, err := in.Write(ctx, "user-1", m, tc.key)
+				if !errors.Is(err, notification.ErrInvalidRequest) {
+					t.Errorf("writing with expiry %v gave %v, want ErrInvalidRequest", expires, err)
+				}
+			}
+			if n := rowCount(t, s); n != 0 {
+				t.Errorf("the table holds %d rows, want none written", n)
+			}
+			if got := len(sink.events()); got != 0 {
+				t.Errorf("the bus carries %d created events, want none", got)
+			}
+			return nil
+		})
+	})
+}
+
+// A repeat on a held dedupe key returns the first row's expiry even when the
+// new call hands a different one.
+func TestRepeatWriteKeepsTheHeldExpiry(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		sink := &sink{}
+		e.on(t, host{bus: true, extra: []core.Module{sink.module()}}).drive(t, func(_ context.Context, reg *core.Registry) error {
+			in := inboxOf(t, reg)
+			s := product(t, reg)
+			ctx := tenantCtx(t, reg, "acme")
+
+			firstExpiry := time.Now().Add(time.Hour)
+			firstMessage := sample()
+			firstMessage.ExpiresAt = &firstExpiry
+			first, err := in.Write(ctx, "user-1", firstMessage, "key-1")
+			if err != nil {
+				t.Errorf("writing the first message: %v", err)
+				return errCaseFailed
+			}
+			secondExpiry := time.Now().Add(2 * time.Hour)
+			secondMessage := sample()
+			secondMessage.ExpiresAt = &secondExpiry
+			second, err := in.Write(ctx, "user-1", secondMessage, "key-1")
+			if err != nil {
+				t.Errorf("repeating the write: %v", err)
+				return errCaseFailed
+			}
+			if second.ID != first.ID {
+				t.Errorf("the repeat returned %s, want the held row %s", second.ID, first.ID)
+			}
+			want := time.UnixMilli(firstExpiry.UnixMilli()).UTC()
+			if second.ExpiresAt == nil || !second.ExpiresAt.Equal(want) {
+				t.Errorf("the repeat returns expiry %v, want the held row's %v", second.ExpiresAt, want)
+			}
+			if stored := rowsOf(t, s)[first.ID]; stored.ExpiresAt == nil || *stored.ExpiresAt != firstExpiry.UnixMilli() {
+				t.Errorf("the stored expires_at is %v, want the held row's %d", stored.ExpiresAt, firstExpiry.UnixMilli())
+			}
+			if n := rowCount(t, s); n != 1 {
+				t.Errorf("the table holds %d rows, want the one message", n)
+			}
+			if got := len(sink.events()); got != 1 {
+				t.Errorf("the bus carries %d created events, want one", got)
+			}
+			return nil
+		})
+	})
+}
+
+// The HTTP listing body carries no expiry field even when the message has one.
+func TestRouteListingBodyCarriesNoExpiry(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		e.on(t, host{}).drive(t, func(_ context.Context, reg *core.Registry) error {
+			in := inboxOf(t, reg)
+			s := product(t, reg)
+			ctx := requestContext(t, tenantCtx(t, reg, "acme"), authntest.WithAccount("user-1"))
+
+			expires := time.Now().Add(time.Hour)
+			m := sample()
+			m.ExpiresAt = &expires
+			if _, err := in.Write(ctx, "user-1", m, "key-1"); err != nil {
+				t.Errorf("writing a message with an expiry: %v", err)
+				return errCaseFailed
+			}
+			w := send(t, engineFor(t, s), http.MethodGet, pathMessages, ctx)
+			if w.Code != http.StatusOK {
+				t.Errorf("GET %s answered %d, want 200", pathMessages, w.Code)
+				return errCaseFailed
+			}
+			var listing struct {
+				Messages []map[string]any `json:"messages"`
+			}
+			decode(t, w, &listing)
+			if len(listing.Messages) != 1 {
+				t.Fatalf("the listing holds %d messages, want one", len(listing.Messages))
+			}
+			for field := range listing.Messages[0] {
+				if field == "expires_at" || field == "expiresAt" {
+					t.Errorf("the listing body carries the expiry field %q: %v", field, listing.Messages[0])
+				}
 			}
 			return nil
 		})

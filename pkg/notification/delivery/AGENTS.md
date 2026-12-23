@@ -273,6 +273,11 @@ already delivered. A string parameter has the two delimiters removed, so a value
 carrying a private-use character cannot be mistaken for a marker. `link` renders
 as ordinary text: it is a URL the client opens, not display text.
 
+An `in_app` message gets an expiry when its type declares a positive
+`InboxTTL`: `ExpiresAt` is the instant the message is written plus the
+lifetime, and a zero lifetime sets none. A retry that meets the row already
+written keeps that row's expiry, because the inbox returns the held row.
+
 `email` renders on the server, in the recipient's language and stored time zone.
 The handler reads the zone once per job through `i18n.Resolver.TimeZoneFor`,
 before anything is rendered. "No zone stored" renders in UTC; a read failure

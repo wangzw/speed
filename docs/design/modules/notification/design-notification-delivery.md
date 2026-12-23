@@ -344,7 +344,7 @@ classDiagram
 
 **逐渠道发送的次序与判据**：
 
-- **`in_app`**：按收件人的语言渲染 `notification.Message`，时间参数写成标记交由客户端解析；经 `Inbox.Write` 写一行，落 `succeeded`。
+- **`in_app`**：按收件人的语言渲染 `notification.Message`，时间参数写成标记交由客户端解析；类型的 `InboxTTL` 大于 0 时，`ExpiresAt` 取这次写入的时刻加 `InboxTTL`，为 0 时不设；经 `Inbox.Write` 写一行，落 `succeeded`。重试命中已写的行时，收件箱返回既有行，行的过期时刻仍是第一次写入时的。
 - **`email`**：`mail.Sender` 缺席即落 `skipped`；在场则取派发参数里的目的地，在渲染之前读取一次收件人的时区。读取失败时该渠道落 `failed`、记一条 Error、返回错误让作业重试，不渲染也不发送；读取成功则渲染主题与正文（纯文本与 HTML），经 `mail.Sender.Send` 发一次，回执即落 `succeeded`（受理，不是送达）、错误即落 `failed`，厂商回执标识落 `provider_receipt_id`。
 - **`sms`**：`sms.Registry` 或 `sms.Sender` 缺席即落 `skipped`，并退还提交接口记下的台账行；在场则取派发参数里的目的地、字符串化参数（见下），经 `sms.Registry.Resolve` 解出模板，再经 `sms.Sender.Send` 发一次，回执即落 `succeeded`（受理，不是送达）、错误即落 `failed`，厂商回执标识落 `provider_receipt_id`。一条确定没有离开进程的短信（接口缺席、本站拒绝（缺目的地、参数为空、模板解不出）、载体限流、拒绝或送不到）退还提交接口记下的那一行，发送窗口不再计它；结果不确定与闭集之外的错误保留，因为消息可能已经发出。
 

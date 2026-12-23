@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/notification"
@@ -47,6 +48,16 @@ func TestOneDeclarationIsRefusedTheSameWayByBothConsumptionPoints(t *testing.T) 
 			DefaultChannels:        []notification.Channel{notification.ChannelInApp},
 			RecipientVisibleParams: []string{"amount", "amount"},
 		}),
+		"negative in-app lifetime": declaredUnder(notification.TypeSpec{
+			Key:             "billing.invoice_paid",
+			DefaultChannels: []notification.Channel{notification.ChannelInApp},
+			InboxTTL:        -time.Second,
+		}),
+		"sub-millisecond in-app lifetime": declaredUnder(notification.TypeSpec{
+			Key:             "billing.invoice_paid",
+			DefaultChannels: []notification.Channel{notification.ChannelInApp},
+			InboxTTL:        500 * time.Microsecond,
+		}),
 		"one key declared twice": {
 			"billing":  legal(),
 			"payments": legal(),
@@ -77,6 +88,18 @@ func TestOneDeclarationIsRefusedTheSameWayByBothConsumptionPoints(t *testing.T) 
 			Key:             "authn.code.sent",
 			DefaultChannels: []notification.Channel{notification.ChannelInApp, notification.ChannelSMS},
 			Unsubscribable:  false,
+		}),
+		"a positive in-app lifetime": declaredUnder(notification.TypeSpec{
+			Key:             "billing.invoice_paid",
+			DefaultChannels: []notification.Channel{notification.ChannelInApp},
+			Unsubscribable:  true,
+			InboxTTL:        time.Hour,
+		}),
+		"a one-millisecond in-app lifetime": declaredUnder(notification.TypeSpec{
+			Key:             "billing.invoice_paid",
+			DefaultChannels: []notification.Channel{notification.ChannelInApp},
+			Unsubscribable:  true,
+			InboxTTL:        time.Millisecond,
 		}),
 		// An empty collection is legal too: the criterion has no rule that a
 		// process must declare a type, and the duplicate rule is about a key

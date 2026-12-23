@@ -10,7 +10,7 @@
 
 新写入的站内信同时是提供给服务器 `agent` 的一种 [MCP 事件](../../../glossary.md)：本模块声明 `notification.inbox.message_created`，并登记读取它的来源。agent 订阅之后收到新消息的内容，连接断开之后从上次的[事件位置](../../../glossary.md)续读（REQ-programmatic-access-016、REQ-programmatic-access-022）。来源直接读 `in_app_messages` 表，总线事件 `notification.inbox.created` 只用来得知该去读表了。协议的应答、权限的核对与心跳归 mcp（[mcp](../design-mcp.md)）。
 
-行是租户作用域的：租户取自上下文，收件人是某个账户。`read_at` 是从空到一个时刻的单向变化，此后不再改写，首读时间戳因而稳定。写入口按去重键幂等，同一个去重键只落一行；标记已读由谓词给出，匹配的是“尚未标记”这个条件，与消息是否过期无关。
+行是租户作用域的：租户取自上下文，收件人是某个账户。`read_at` 是从空到一个时刻的单向变化，此后不再改写，首读时间戳因而稳定。写入口按去重键幂等，同一个去重键只落一行；标记已读由谓词给出，匹配的是“尚未标记”这个条件，与消息是否过期无关。过期的行在宿主配置的宽限期之后由本模块清除（见“清除过期消息”）。
 
 本模块的实现子包 `pkg/notification/inbox` 登记模块 `notification.inbox`，排他交付功能 `notification.Inbox`（功能标识写作 `(*notification.Inbox)(nil)`）。根包 `pkg/notification` 是接口包，声明 `Inbox` 接口、它的输入输出类型与消息视图，不登记模块。
 
@@ -21,7 +21,7 @@
 - **不判定谁能读谁的收件箱。** 本模块不声明权限点，路由不带自有权限闸。谁可以读某个收件人的收件箱由宿主侧的授权决定（[ADR-notification-scope](../../../adr/adr-notification-scope.md)）。
 - **不校验通知类型。** 一个 `type_key` 是不是已声明的类型，由[偏好与分类法](design-notification-preferences.md)这个消费点校验；本模块收下它并原样存下，不对照分类法。
 - **不接收非用户收件人。** 站内信的一行有一个账户收件人；外部联系人的同意台账刻意后置（[ADR-notification-scope](../../../adr/adr-notification-scope.md)），因此没有生产者写到 `external` 类的收件人。
-- **不做已读以外的改写。** HTTP 接口只改 `read_at` 一列；行一旦写入，其余列不再变化。
+- **不做已读以外的改写。** HTTP 接口只改 `read_at` 一列；行一旦写入，其余列不再变化。行只在过期满宽限期之后由本模块的清除删去。
 
 ## 外部接口契约
 
@@ -35,6 +35,8 @@
 配置命名空间取模块名 `notification.inbox`。构造期依赖：必需 `(*db.Database)(nil)`、`(*tenant.Catalog)(nil)`；可选 `(*event.Bus)(nil)`、`(*log.Logger)(nil)`、`(*http.Router)(nil)`、`(*i18n.Localizer)(nil)`、`(*events.Registry)(nil)`。取用写作 `core.Resolve[notification.Inbox](reg)`，依赖声明写作 `core.Requirement{Token: (*notification.Inbox)(nil)}`。
 
 **端名清单 `notification.inbox.endpoints` 在路由能力在场时必填。** `Init` 见到 `(*http.Router)(nil)` 在场而这一项为空即启动失败，以完整路径 `notification.inbox.endpoints` 点名这一项；`(*http.Router)(nil)` 缺席时本模块不挂路由，这一项不被读取，空清单合法。
+
+**清除由两项配置控制。** `notification.inbox.purge-after` 是行过期之后再保留多久才被清除，缺省 0，即不清除；`notification.inbox.purge-interval` 是两轮清除之间的间隔，缺省 1 小时。两项都是时长，取启动时的快照，改动要重启。`purge-after` 为负，或 `purge-interval` 不大于 0 时，`Prepare` 以 `ErrInvalidConfig` 终止启动，以完整路径点名那一项；`purge-interval` 在不清除时同样校验。
 
 **本模块声明静态[特性](../../../glossary.md) `notification.inbox`。** 描述符的 `Resources` 带 `feature.Spec{Name: "notification.inbox"}`；这个特性在场，表示本进程挂出“路由”一节的收件箱路由（[feature](../design-feature.md)）。路由能力在场时端名清单必填，所以模块进入启用集、进程有路由器时这组路由无条件挂出，声明为静态特性符合架构不变量 18（[architecture](../../architecture.md#架构不变量)）。
 
@@ -67,6 +69,7 @@ type Inbox interface {
 - **`MarkRead` 命中已读行时不写库。** 一个能被本收件人看见、已经标记过的 `messageID` 是一次成功的空操作；`read_at` 只从空到一个时刻，首读时间戳不被覆盖。
 - **`MarkRead` 对看不见的 `messageID` 答同一个 `ErrMessageNotFound`。** 未知 id、属于他人、属于他租户一律相同，不区分、不泄露存在性。
 - **`ReadAll` 只匹配尚未标记的行**，返回本次标记的行数；目标态与现状相同不写库，重复调用返回 0 且成功。
+- **`Write` 按 `Message.ExpiresAt` 落下过期时刻。** 为空即不过期。不晚于写入时刻的值（按毫秒比较）是调用方缺陷，`Write` 以 `ErrInvalidRequest` 拒绝，不写任何行。过期时刻的检查先于去重：带着不晚于写入时刻的过期时刻重复写入，同样以 `ErrInvalidRequest` 拒绝；其余情形下，去重键命中既有行时返回既有行的视图，过期时刻也是既有行的。
 
 ### 哨兵错误
 
@@ -109,7 +112,7 @@ type Inbox interface {
 ### 对外接口
 
 - `Inbox` 的方法集，`ListQuery`、`MessagePage` 与根包的 `Message` 视图的字段名，以及哨兵 `ErrMessageNotFound`、`ErrInvalidRequest`，是本模块对调用方的接口。加方法、改签名或改字段名对取用 `Inbox` 的调用方是不兼容变更。
-- **宿主可见的接口**：模块名 `notification.inbox`，配置键 `notification.inbox.endpoints`，路由的路径，事件类型名常量 `EventInboxCreated`（`"notification.inbox.created"`）与它的载荷字段，以及 `Problem.Type` 前缀 `urn:speed:notification:` 及其下的码（`bad-request`、`message-not-found`）。改动它们是宿主可见的破坏性变更。
+- **宿主可见的接口**：模块名 `notification.inbox`，配置键 `notification.inbox.endpoints`、`notification.inbox.purge-after` 与 `notification.inbox.purge-interval`，路由的路径，事件类型名常量 `EventInboxCreated`（`"notification.inbox.created"`）与它的载荷字段，以及 `Problem.Type` 前缀 `urn:speed:notification:` 及其下的码（`bad-request`、`message-not-found`）。改动它们是宿主可见的破坏性变更。
 - 特性名 `notification.inbox`。前端经生成的特性名类型引用它，改名或撤去是宿主可见的破坏性变更。
 - 导出给 MCP 服务器 `agent` 的只读工具声明（`notification.inbox.listMessages`、`notification.inbox.getUnreadCount`，写在片段里的 `x-speed-mcp`）是宿主可见的接口；两个写路由不导出。导出这两个工具要求租户解析选 `header` 或 `subdomain` 取法：收件箱路径不带租户段，`path` 取法下 mcp 在 `Start` 去掉这两个工具并写一行 Warn。
 - MCP 事件 `notification.inbox.message_created` 的名字、订阅参数与内容的字段名是宿主与客户端可见的接口。内容可以增加字段，删去、改名或改类型的变更另起一个事件名。事件位置的写法不对客户端承诺，但客户端会长期保存它：新版本须认得旧版本给出的事件位置。
@@ -121,7 +124,7 @@ type Inbox interface {
 | `pkg/core` | 登记描述符、交付功能 |
 | `pkg/config` | 声明输入项 |
 | `pkg/db` | `in_app_messages` 表与迁移集；交付句柄 |
-| `pkg/tenant` | 租户作用域：模型内嵌 `tenant.Model`，语句过滤由名册模块的插件完成；构造期声明 `(*tenant.Catalog)(nil)`，MCP 事件的每次读取经它的 `Enter` 进入订阅所属的租户 |
+| `pkg/tenant` | 租户作用域：模型内嵌 `tenant.Model`，语句过滤由名册模块的插件完成；构造期声明 `(*tenant.Catalog)(nil)`，MCP 事件的每次读取经它的 `Enter` 进入订阅所属的租户；清除过期消息经 `tenant.CrossTenant` 在调用点标明跨租户 |
 | `pkg/http` | 可选：把自己挂到入口模块的登记接口上 |
 | `pkg/event` | 可选：发布 `notification.inbox.created`；MCP 事件的来源订阅它，得知有新消息 |
 | `pkg/mcp/events` | 声明 MCP 事件；可选：取用 `events.Registry` 登记来源。这个接口包只依赖标准库，MCP 的 Go SDK 不进入本模块的依赖闭包 |
@@ -192,9 +195,9 @@ classDiagram
 | `read_at` | 首读时刻，空即未读 |
 | `created_at`、`updated_at` | 写入与更新时间 |
 
-索引：`dedupe_key` 唯一（去重键已经含租户，因而一个全局唯一索引即可）；`(tenant_id, recipient_user_id, created_at)` 供收件人维度的倒序列出，以及从事件位置之后读取新消息。
+索引：`dedupe_key` 唯一（去重键已经含租户，因而一个全局唯一索引即可）；`(tenant_id, recipient_user_id, created_at)` 供收件人维度的倒序列出，以及从事件位置之后读取新消息；`expires_at` 上只含非空值的部分索引供清除挑出过期满宽限期的行。
 
-**消息视图 `Message`** 是投出去的行，只含调用方需要读的字段，不含 `tenant_id`、`recipient_user_id`、`dedupe_key`、`expires_at`、`updated_at` 这些记账列。
+**消息视图 `Message`** 是投出去的行，只含调用方需要读的字段，不含 `tenant_id`、`recipient_user_id`、`dedupe_key`、`updated_at` 这些记账列。`ExpiresAt` 是写入方给出的过期时刻，`Write` 按它落 `expires_at`，`Write` 与 `List` 返回的视图带上它；路由的响应体与 MCP 事件的内容不含过期时刻。
 
 ## 核心算法与流程
 
@@ -206,7 +209,7 @@ classDiagram
 2. 同一个 `K` 再次调用 `Write`。插入撞上 `dedupe_key` 的唯一索引，`Write` 读回既有行并返回它的视图，不新建行、不发事件。持久状态不变。
 3. `POST /messages/:message_id/read` 命中这一行：`read_at` 从空写成一个时刻，答 204。再发一次：语句匹配 0 行，再取一次本收件人范围内的 id，存在即返回成功、不写库，首读时间戳不变。
 4. `POST /messages/read-all` 只匹配 `read_at IS NULL` 的行；这一次匹配 0 行，答 `{read_count: 0}` 且成功。持久状态不变。
-5. 行的 `expires_at` 到期之后，它不再出现在 `GET /messages` 的列表里、也不再计入未读数，但它的 `read_at` 仍可被标记。
+5. 行的 `expires_at` 到期之后，它不再出现在 `GET /messages` 的列表里、也不再计入未读数，但在清除之前它的 `read_at` 仍可被标记。配置了 `notification.inbox.purge-after` 时，过期满这段宽限期的行由清除删去，此后点名它的标记答 404。
 6. 装配里没有事件总线，或事件发布失败时，那次写入的行照样在表里；推送拿不到提示，收件人回读那一行。
 
 ### 路由的判定顺序
@@ -236,17 +239,27 @@ classDiagram
 
 ### 标记已读的谓词
 
-**`ReadAll` 的幂等由谓词给出。** 它的语句是 `UPDATE in_app_messages SET read_at = <现在> WHERE <本收件人> AND read_at IS NULL`；谓词匹配的是“尚未标记”这个条件。重复调用匹配 0 行、返回 `read_count` 为 0 且成功。标记不以消息是否过期、是否已从列表隐藏为条件：一条已过期的行照旧可被标为已读。
+**`ReadAll` 的幂等由谓词给出。** 它的语句是 `UPDATE in_app_messages SET read_at = <现在> WHERE <本收件人> AND read_at IS NULL`；谓词匹配的是“尚未标记”这个条件。重复调用匹配 0 行、返回 `read_count` 为 0 且成功。标记不以消息是否过期、是否已从列表隐藏为条件：一条已过期的行在清除之前照旧可被标为已读；清除之后行已不在，`MarkRead` 答 `ErrMessageNotFound`，`ReadAll` 也不再计入它。
 
 **`MarkRead` 命中已读行时不写库。** 语句是 `UPDATE ... SET read_at = <现在> WHERE <本收件人> AND id = ? AND read_at IS NULL`。匹配到一行即成功；匹配 0 行时再取一次本收件人范围内的 `id`：存在即命中的是已读行，返回成功而不写库、保留首读时间戳；不存在即 `ErrMessageNotFound`，路由答 404。未命中（未知 id、他人、他租户）在语句层面就被收成一个“看不见”，不作区分。
 
 ### 列出与计数
 
-**`List` 与 `UnreadCount` 排除已过期的行**，与未读计数同一条判据：`expires_at IS NULL OR expires_at > <现在>`。过期的行不再出现在列表里，也不再计入未读数，但它们的 `read_at` 可以被标记（见标记已读的谓词）。`List` 的过滤参数只有 `group` 一个：为空即不按组过滤，非空即只取该组的行；`Offset` 与 `Limit` 铺到 `LIMIT ? OFFSET ?`。
+**`List` 与 `UnreadCount` 排除已过期的行**，与未读计数同一条判据：`expires_at IS NULL OR expires_at > <现在>`。过期的行不再出现在列表里，也不再计入未读数，但在清除之前它们的 `read_at` 可以被标记（见标记已读的谓词）。`List` 的过滤参数只有 `group` 一个：为空即不按组过滤，非空即只取该组的行；`Offset` 与 `Limit` 铺到 `LIMIT ? OFFSET ?`。
+
+### 清除过期消息
+
+**过期满宽限期的行由本模块删除**（[ADR-notification-inbox-expiry](../../../adr/adr-notification-inbox-expiry.md)）。宽限期取配置项 `notification.inbox.purge-after`：为 0 时不清除，过期的行留在表里，只是不再可见；大于 0 时，删去 `expires_at` 不为空且不晚于“现在减去宽限期”的行。没有过期时刻的行永不清除。
+
+**每个副本各自清除。** `notification.inbox.purge-after` 大于 0 时，本模块在 `Start` 里起一个后台循环：立即清除一轮，此后每隔 `notification.inbox.purge-interval` 再清除一轮。一轮由若干条删除语句组成，每条至多删 1000 行、各自提交；一条删不满 1000 行即本轮结束，一轮至多执行 100 条，剩下的行留给下一轮。语句经交付的句柄执行，上下文在调用点以 `tenant.CrossTenant` 标明跨租户，一轮清除覆盖全部租户。`purge-after` 为 0 时不起循环。
+
+**失败留到下一轮。** 一条语句失败时写一条警告日志，本轮到此为止，下一轮再试；清除的失败不影响读写，也不终止进程。`Stop` 取消正在进行的那一轮并等循环退出；等到 `Stop` 的上下文结束仍未退出时写一条警告，不再等待。停止之后才失败的语句只记调试日志。
+
+**清除之后。** 被删的行不再能被标记：`MarkRead` 答 `ErrMessageNotFound`，`ReadAll` 不再计入它。MCP 事件的读取不受影响，见下一节。
 
 ### 从事件位置读取新消息
 
-**[事件位置](../../../glossary.md)由消息的 `created_at` 与 `id` 组成**，消息按这两个值升序排出唯一的先后。它写作 `<created_at 的毫秒数>:<id>`；`id` 可以为空，表示这一毫秒的全部消息之前，`0:` 因此是收件箱的起点。两个值都取自持久保存的列，事件位置在重启之后、在别的副本上都仍然有效。收件箱不清理消息，事件位置因此不会过期。
+**[事件位置](../../../glossary.md)由消息的 `created_at` 与 `id` 组成**，消息按这两个值升序排出唯一的先后。它写作 `<created_at 的毫秒数>:<id>`；`id` 可以为空，表示这一毫秒的全部消息之前，`0:` 因此是收件箱的起点。两个值都取自持久保存的列，事件位置在重启之后、在别的副本上都仍然有效。事件位置是这个先后里的一个点，不指向某一行：清除删去的只是已过期、本就不再送出的行；事件位置停在一条已清除的行上时，读取照常从它之后读起，既不按认不出处理，也不标记有遗漏。事件位置因此不因清除而失效。
 
 **只给出写入满 2 秒的消息。** 几个副本同时写入时，`created_at` 较早的一行可能较晚提交；已经读到较晚的一行之后，较早的那行就排在事件位置之前，再也读不到。等 2 秒使较早的一行先提交。提交耗时或副本之间的时钟差超过 2 秒时仍可能漏送，那条消息在收件箱里照样读得到。
 
@@ -281,6 +294,9 @@ classDiagram
 | 读取 MCP 事件时撞上数据库故障 | 读取返回错误，事件位置不前进，mcp 稍后重试 |
 | 订阅期间限定租户停用或删除 | 读取返回错误，不再给出消息；mcp 在下一次把关时结束订阅 |
 | 客户端给出认不出的事件位置 | 不算错误，按“从事件位置读取新消息”重新读起，并标记有遗漏 |
+| 清除的一条删除语句失败 | 写一条警告日志，本轮到此为止，下一轮再试；读写不受影响 |
+| `notification.inbox.purge-after` 为负，或 `notification.inbox.purge-interval` 不大于 0 | 终止启动，以完整路径点名那一项 |
+| 标记一条已被清除的消息 | 与未知 id 相同：`MarkRead` 答 `ErrMessageNotFound`，路由答 404 |
 
 **本模块不重试、不降级。** 一次写落库即完成，本副本不因事件发不出去而重发；一条读失败即那次请求失败，不由本模块排队补发。
 
@@ -292,6 +308,7 @@ classDiagram
 - **读与计数是只读语句**，不取写锁。SQLite 文件库上它们与持有写锁的事务之间的等待，按 [db](../design-db.md) 的并发与事务边界处置。
 - **MCP 事件的读取不占用长连接，也不跨语句开事务。** 一次读取是几条各自独立的只读语句；总线事件的到达与读取可以同时发生，先取得信号再读取，两者之间写入的消息不会漏掉。
 - **本模块不开跨语句的长事务。** 每个方法是一次语句或一次短事务；没有跨请求保留的连接。
+- **每个副本各自清除，不加协调。** 每条删除语句各自提交，至多删 1000 行；几个副本同时清除时删到的是同一批行，后到的删除匹配 0 行。清除与 `MarkRead` 并发时，先完成的一方决定结果：删除在先，标记匹配 0 行、再取也取不到，答 `ErrMessageNotFound`。
 
 ## 实现状态
 
@@ -307,3 +324,4 @@ classDiagram
 | 静态特性 `notification.inbox` 的 `feature.Spec` 声明 | 已实现 | `pkg/notification/inbox/inbox.go` `Module`；`pkg/notification/inbox/feature_test.go` `TestTheModuleDeclaresTheInboxFeature` |
 | 只读 operation 导出为 MCP 工具（服务器 `agent`） | 已实现 | `pkg/notification/inbox/operations.go` `listMessagesOperation`、`unreadCountOperation`；`pkg/notification/inbox/openapi/inbox.json` |
 | MCP 事件 `notification.inbox.message_created` 的声明、来源、读取与唤醒 | 已实现 | `pkg/notification/inbox/events.go` `messageCreatedType`、`messageSource`；`pkg/notification/inbox/events_read.go` `position`、`newMessages`；`pkg/notification/inbox/events_wake.go` `wakers` |
+| 消息的过期时刻与过期消息的清除 | 已实现 | `pkg/notification/inbox/store.go` `Write`；`pkg/notification/inbox/purge.go`；`pkg/notification/inbox/config.go`；`pkg/notification/inbox/migrations` |

@@ -69,12 +69,34 @@ It is deliberately narrow:
   recipient_user_id = ? AND read_at IS NULL`. A repeat matches nothing and
   returns zero, and an already-read row keeps its first-read timestamp. Whether a
   row is expired is not part of the predicate: an expired row is still marked
-  read.
+  read until the purge deletes it; after that its identifier answers
+  `notification.ErrMessageNotFound` like any unknown one.
 - **`List` and `UnreadCount` hide expired rows.** The judgement is `expires_at
   IS NULL OR expires_at > <now>`: an expired row is not listed and not counted.
   The listing's only filter is `group`; its order is fixed as `created_at DESC,
   id DESC`, so two rows written in one instant keep a stable order across pages;
   and `Total` is the number the filter matches, without the page bound.
+- **`Write` stores the expiry it is handed.** `Message.ExpiresAt` lands in
+  `expires_at` as milliseconds; nil never expires. A value not later than the
+  write instant, compared in milliseconds, is refused with
+  `notification.ErrInvalidRequest` and nothing is written. The expiry check
+  comes before the dedupe lookup, so a repeat carrying such an expiry is refused
+  too; otherwise a repeat on a held dedupe key returns the held row, its expiry
+  included. The `Message` that
+  `Write` and `List` return carries the row's expiry; the route view and the
+  MCP event payload do not.
+- **Expired rows are purged after a grace period, on every replica.** With
+  `purge-after` above zero, `Start` runs a background loop: one pass at once,
+  then one every `purge-interval`. A pass deletes the rows whose `expires_at` is
+  set and not later than now minus `purge-after`, at most 1000 rows per
+  statement, each statement committed on its own, until a statement deletes
+  fewer or 100 statements have run. The statements run under
+  `tenant.CrossTenant`, written at the call site, because one pass covers every
+  tenant. A failed statement logs a `Warn` and ends the pass, and the next pass
+  tries again. Replicas do not coordinate: a repeated delete matches nothing.
+  `Stop` cancels the pass and waits for the loop to return until its context
+  ends, then writes a `Warn` and stops waiting. A row without `expires_at` is
+  never purged.
 - **The group column is a reserved word.** The migration quotes it (`"group"`)
   and the model reaches it through GORM's builder, which quotes it in turn; a
   raw statement naming it has to quote it too.
@@ -91,6 +113,11 @@ It is deliberately narrow:
   write times, and a row that commits behind the position is never read. The
   delay lets the earlier row commit first. A commit or a clock difference longer
   than the delay can still lose a row for subscribers; it stays in the inbox.
+- **A position may name a purged row.** It is a point in the `created_at`,
+  `id` order, not a reference to a row, so a read after a position whose row
+  the purge deleted goes on after it: the position is recognised and the page
+  is not marked truncated. Only expired rows are purged, and those are never
+  given anyway.
 - **A position outlives a release.** Clients keep it, so a change of its format
   still has to read the positions an earlier release gave.
 - **A position later than now is unknown.** It would hide the messages still to
@@ -122,13 +149,20 @@ the inbox. A test holds the closure to that.
 ## Configuration
 
 The module's input items are mounted under its own namespace, `notification.inbox`
-(the module name). It accepts one:
+(the module name). It accepts three:
 
 - **`endpoints`** (a list of strings, primary source): the listening endpoints the
   inbox routes are mounted on, by the entry point's own names. Concrete names
   only — the name that stands for every endpoint is refused, because it would put
   the routes on the public endpoints where no gateway guards them. The list is a
   set: a name written twice is refused, and an empty name is refused.
+- **`purge-after`** (a duration, default `0`): how long a row is kept after it
+  expires before the purge deletes it. Zero turns the purge off and starts no
+  loop; a negative value fails the startup naming the key.
+- **`purge-interval`** (a duration, default `1h`): the time between two purge
+  passes. Zero or a negative value fails the startup naming the key, whether or
+  not the purge is on. Both are read once at startup, so a change needs a
+  restart.
 
 The endpoint list is read only when the HTTP entry point is present, and then it
 is required: a router present with an empty list fails the startup naming the
