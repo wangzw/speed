@@ -70,6 +70,12 @@ without `properties` takes `{}` only.
   the page's `Cursor` and then sends events. With events in the page, the client
   would hold a position after events it has not received, and a broken connection
   would lose them.
+- **An end reason is sent to the subscriber.** `Ended(reason)` wraps `ErrEnded`,
+  so every rule for `ErrEnded` holds for it, and the protocol side writes
+  `reason` as it is into the `-32023`'s `data.reason`. Give a short code from a
+  vocabulary the host documents, never an error text or anything about another
+  account. A reason past 256 bytes, not UTF-8 or holding a control character is
+  left out. An empty reason or `about:blank` sends no `data`.
 - **Keep an event well under 32 KiB.** opencode puts the payload and the user's
   prompt into one text for the model and drops the event when that text exceeds
   32 KiB. It does not ask for the event again. `mcp.max-event-bytes`, 1 MiB by

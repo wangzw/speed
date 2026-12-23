@@ -184,6 +184,9 @@ var (
     ErrEnded            = errors.New("events: the source has ended")
     ErrInvalidArguments = errors.New("events: the subscription's arguments are invalid")
 )
+
+// Ended 返回包装 ErrEnded 的错误，reason 作为结束的原因送给客户端
+func Ended(reason string) error
 ```
 
 `Register` 拒绝空的来源、已经登记过的名字，以及 `Init` 之后的调用。`Guard` 点名[把关接口](../../glossary.md)；`Open` 被调用时，调用方已经通过把关接口，来源不再判断权限。把关接口只收到与它的参数同名的订阅参数，其余参数只能在它准许的范围内缩小事件的范围。`Caller` 说明谁在订阅：请求所代表的账户，与访问令牌的[限定租户](../../glossary.md)；端点的链没有认定的一项为空。事件属于某个账户或租户时，来源只给出属于 `Caller` 的事件。
@@ -200,7 +203,7 @@ var (
 - `Changed` 返回的通道在 `Read` 可能有新内容可给，或来源已经结束时关闭，它只是信号，不带内容。调用方先取通道再读，读与等待之间发生的事件因此不会漏掉；没有信号时调用方也会隔一段时间读一次，丢失一次信号只造成延迟。
 - `Stream` 实现 `Rechecker` 时，调用方在每次 `Read` 之前与 `Changed` 一同取 `Recheck` 的通道。通道关闭表示来源要求立即重新执行一次把关接口，例如它得知订阅者的访问可能已经变了；订阅能否继续仍由把关接口的答复决定。返回 `nil` 表示没有要求。来源关闭一个通道之后，下次给出新的通道；反复给出已经关闭的通道，每次读取之后都会多一次核对。
 - `Open` 收到的订阅参数是符合 `Arguments` 的 JSON 对象，客户端没有给出时是 `{}`。
-- `Open`、`Latest` 与 `Read` 的错误分三类：包装 `ErrInvalidArguments` 的表示模式允许而来源不接受的参数；包装 `ErrEnded` 的表示来源已经结束，也没有事件可读了；其他错误都是暂时的失败，调用方可以在同一个 `Stream` 上再次调用。来源结束时还有事件没有读完的，`Read` 先把它们给完；`Open` 不知道位置，只在来源没有为这次订阅保留任何事件时返回 `ErrEnded`。
+- `Open`、`Latest` 与 `Read` 的错误分三类：包装 `ErrInvalidArguments` 的表示模式允许而来源不接受的参数；包装 `ErrEnded` 的表示来源已经结束，也没有事件可读了；`Ended(reason)` 返回的错误包装 `ErrEnded`，`reason` 作为结束的原因送给客户端（见[事件订阅](#事件订阅)）；其他错误都是暂时的失败，调用方可以在同一个 `Stream` 上再次调用。来源结束时还有事件没有读完的，`Read` 先把它们给完；`Open` 不知道位置，只在来源没有为这次订阅保留任何事件时返回 `ErrEnded`。
 - `Open` 的上下文派生自这次订阅的请求经过 MCP 服务器所在端点的链之后的上下文，带着那条链与入口模块放进去的全部值：身份、logger、排空信号，以及宿主的中间件写下的值。它在订阅结束时取消，来源可以留用。`Latest` 与 `Read` 的上下文派生自它，带同样的值，另有只管这一次调用的期限，可能早于订阅结束。这些值在订阅打开时就已定下，订阅期间不会刷新；把关接口的重放经过的是目标端点的链，那条链认定的事实不在其中。没有账户与租户的宿主据此在 `Open` 里认出订阅者；来源要得知服务开始排空，把 `Open` 的上下文交给 `http.Draining`。同一个 `Stream` 的方法不会并发调用，`Close` 只调用一次。
 - `Stream` 实现 `WriteReporter` 时，一页里有事件写出过，调用方就在这一页的事件写完之后，或者写到一半订阅结束时，以写出的那些事件按写出的次序调用一次 `Written`。写出指这条消息已经交给连接并刷新成功，不表示客户端收到或保存了它；被跳过的事件不在其中，置了 `Truncated` 的一页不引起调用。`Written` 与其他方法一样不会并发调用，排在下一次 `Read` 与 `Close` 之前。它的上下文带 `Open` 的上下文的值，期限与一次 `Read` 相同；订阅结束不取消它，服务排空时它至多再有排空信号之后的 5 秒。它发生 panic 只写日志，订阅不受影响。重新订阅之后同一条事件可能再写出一次，`Written` 也就再报一次。
 
@@ -367,7 +370,7 @@ JSON-RPC 错误的 HTTP 状态码：`-32020`、`-32022` 与 `-32602` 为 400，�
 
 `cursor` 为 `null` 或没有给出时从现有全部事件之后开始；给出时从它之后补送，`maxAgeMs` 是补送的时间下限，换算成 `notBefore`。应答里的事件位置从不为 `null`。心跳间隔缺省 30 秒，客户端的建议值收进 10 到 60 秒，结果写在 `active` 的 `heartbeatMs` 里。
 
-应答与通知的文本只说明哪一项核对没有通过。把关接口的应答体、来源的错误与 panic 只写日志；日志不带订阅参数、事件位置与事件内容。
+应答与通知的文本只说明哪一项核对没有通过。错误另外至多带一项应用给的原因，写在 `data.reason`：把关接口的答复拒绝或终止订阅，并且答复是 `application/problem+json` 时，取问题文档的 `type`；来源返回的错误包装 `ErrEnded`、其中有 `Ended(reason)` 给出的原因时，取这个原因，打开之前的 `-32023` 与订阅期间的 `terminated` 都是如此。问题文档的其他成员不送出，也不保留。原因为空或为 `about:blank` 时不带 `data`；原因超过 256 字节、不是合法的 UTF-8 或含控制字符，或者问题文档超过 64 KiB、不是合法 UTF-8 的 JSON 对象、`type` 不是字符串时，同样不带 `data`，另写一行 Warn。除此之外，把关接口的应答体、来源的错误与 panic 只写日志；日志不带订阅参数、事件位置、事件内容与原因。
 
 ### 对宿主的要求
 
@@ -770,6 +773,7 @@ type call struct {
 | `events/list` 与 events 扩展的声明 | 已实现 | `pkg/mcp/events_serve.go`；`pkg/mcp/server.go` `(*server).serve` |
 | `events/stream` 的请求核对 | 已实现 | `pkg/mcp/events_request.go` `checkStreamRequest` |
 | 把关接口的重放与答复换算 | 已实现 | `pkg/mcp/events_guard.go` `(*tool).makeGuard` |
+| 拒绝与终止带应用给的原因：问题类型与 `events.Ended` | 已实现 | `pkg/mcp/events_guard.go` `(*tool).makeGuard`；`pkg/mcp/events_reason.go`；`pkg/mcp/events` `Ended` |
 | 订阅的运行：起点、补送、心跳、重读、核对与排空 | 已实现 | `pkg/mcp/events_subscription.go` `(*subscription).run`；`pkg/mcp/events_source.go` `sourceCalls`；`pkg/mcp/events_frames.go` `streamFrames` |
 | 来源的上下文带 MCP 服务器所在端点的链写下的值 | 已实现 | `pkg/mcp/events` `Source`、`Stream`；`pkg/mcp/events_subscription.go` `(*subscription).run` |
 | 写出回执 `events.WriteReporter` | 已实现 | `pkg/mcp/events` `WriteReporter`；`pkg/mcp/events_subscription.go`；`pkg/mcp/events_source.go` `sourceCalls` |

@@ -165,6 +165,15 @@ is told of no extension, and its methods are unknown to it.
   subscription alone. A 401 refuses an opening as no access; later it means the
   stream's credentials have expired or were revoked, and the stream ends with its
   final result and no `terminated`, so the client comes back with fresh ones.
+- **Only an application-given reason reaches the client.** When a guard answer
+  refuses or ends a subscription and is `application/problem+json`, the error's
+  `data.reason` is the problem's `type`; when a source ends with an error that
+  wraps `events.Ended(reason)`, the `-32023`, before or after opening, carries
+  that reason. No other member of the problem document and no error text is sent
+  or kept. An empty reason or `about:blank` sends no `data`; a reason past 256
+  bytes, not UTF-8 or holding a control character, and a problem document past
+  64 KiB, one that is not valid UTF-8 or not a JSON object, or whose `type` is
+  not a string, send none either and log a Warn without the value.
 - **A guard replay is marked.** In the chain and handler a guard replay passes
   through, `GuardCheckOf(ctx)` returns the event's name and true; in a tool
   call's replay and in every other request it returns "" and false. A layer or
