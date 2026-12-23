@@ -29,6 +29,7 @@ func Module() core.Module {
 			{Token: (*i18n.Localizer)(nil), Optional: true},
 			{Token: (*i18n.Resolver)(nil), Optional: true},
 			{Token: (*clock.Clock)(nil), Optional: true},
+			{Token: (*FailureGrader)(nil), Optional: true},
 		},
 		Provides: []core.Provision{
 			{Token: (*Router)(nil), Exclusive: true},
@@ -69,7 +70,11 @@ func Module() core.Module {
 			if err != nil {
 				return nil, err
 			}
-			r, err := newModule(reader, injected, responder, localizer, resolver)
+			grader, err := failureGrader(reg)
+			if err != nil {
+				return nil, err
+			}
+			r, err := newModule(reader, injected, responder, localizer, resolver, grader)
 			if err != nil {
 				return nil, err
 			}
@@ -144,7 +149,7 @@ func readSettings(reader config.Reader) ([]listenerSettings, []endpointSettings,
 	return cfg.resolve()
 }
 
-func newModule(reader config.Reader, injected *slog.Logger, responder ErrorResponder, localizer i18n.Localizer, resolver i18n.Resolver) (*router, error) {
+func newModule(reader config.Reader, injected *slog.Logger, responder ErrorResponder, localizer i18n.Localizer, resolver i18n.Resolver, grader FailureGrader) (*router, error) {
 	listeners, endpoints, err := readSettings(reader)
 	if err != nil {
 		return nil, err
@@ -154,6 +159,7 @@ func newModule(reader config.Reader, injected *slog.Logger, responder ErrorRespo
 	r.responder = responder
 	r.localizer = localizer
 	r.resolver = resolver
+	r.grader = grader
 	r.logger = injected
 	if r.logger == nil {
 		// No Logger capability in this assembly, a state reached only by building the registry by hand: importing this package pulls in pkg/log, which registers itself.
@@ -209,10 +215,22 @@ func resolverFor(reg *core.Registry) (i18n.Resolver, error) {
 	return delivered, nil
 }
 
+func failureGrader(reg *core.Registry) (FailureGrader, error) {
+	delivered, err := core.Resolve[FailureGrader](reg)
+	if err != nil {
+		if errors.Is(err, core.ErrMissingProvider) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("http: taking up the grader that decides the record of a "+
+			"returned failure: %w", err)
+	}
+	return delivered, nil
+}
+
 func (r *router) serve() error {
 	for _, name := range r.names {
 		e := r.endpoints[name]
-		handler, err := e.assemble(r.injected, r.logger, r.responder, r.localizer, r.resolver)
+		handler, err := e.assemble(r.injected, r.logger, r.responder, r.localizer, r.resolver, r.grader)
 		if err != nil {
 			return err
 		}
@@ -225,9 +243,9 @@ func (r *router) serve() error {
 			return err
 		}
 		// The dispatch sits outside every endpoint's chain, so a request the dispatch itself
-		// answers — a 404 with no fallback — carries the injected logger, ErrorResponder and
-		// Resolver only if the context is built here.
-		handler := injectContext(dispatch, r.injected, r.responder, r.resolver)
+		// answers — a 404 with no fallback — carries the injected logger, ErrorResponder,
+		// FailureGrader and Resolver only if the context is built here.
+		handler := injectContext(dispatch, r.injected, r.responder, r.resolver, r.grader)
 		l.mu.Lock()
 		l.clock = r.clock
 		l.mu.Unlock()

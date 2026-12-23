@@ -857,7 +857,7 @@ func TestAHandlerReturningTheDrainCauseIsAnsweredByTheOperationDeclaration(t *te
 
 	s := testListener("public")
 	s.drainTimeout = coretest.Scale(2 * time.Second)
-	l, addr := startTestEndpoint(t, s, injectContext(engine, logger, nil, nil), logger)
+	l, addr := startTestEndpoint(t, s, injectContext(engine, logger, nil, nil, nil), logger)
 	t.Cleanup(unblock)
 
 	type answer struct {

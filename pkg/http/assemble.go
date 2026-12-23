@@ -14,7 +14,7 @@ import (
 	"github.com/vislake/speed/pkg/log"
 )
 
-func (e *endpoint) assemble(injected, logger *slog.Logger, responder ErrorResponder, localizer i18n.Localizer, resolver i18n.Resolver) (nethttp.Handler, error) {
+func (e *endpoint) assemble(injected, logger *slog.Logger, responder ErrorResponder, localizer i18n.Localizer, resolver i18n.Resolver, grader FailureGrader) (nethttp.Handler, error) {
 	ordered, remarks, err := orderLayers(e.settings.name, e.layers)
 	if err != nil {
 		return nil, err
@@ -40,7 +40,7 @@ func (e *endpoint) assemble(injected, logger *slog.Logger, responder ErrorRespon
 		"routes", len(e.routes),
 		"prefixes", claimSummary(e.settings.prefixes),
 		"chain", chainDescription(e.settings.name, len(e.settings.requestEncodings) > 0, ordered))
-	return e.base(engine, injected, responder, resolver), nil
+	return e.base(engine, injected, responder, resolver, grader), nil
 }
 
 func claimSummary(prefixes []string) string {
@@ -214,18 +214,18 @@ func (e *endpoint) conflictError(mounted []route, refused route, raised any) err
 		"to another endpoint", ErrRouteConflict, e.settings.name, refused.String(), len(mounted), raised)
 }
 
-func (e *endpoint) base(next nethttp.Handler, injected *slog.Logger, responder ErrorResponder, resolver i18n.Resolver) nethttp.Handler {
-	return withFreshOutcomeSlot(withFreshOperationIDSlot(injectContext(next, injected, responder, resolver)))
+func (e *endpoint) base(next nethttp.Handler, injected *slog.Logger, responder ErrorResponder, resolver i18n.Resolver, grader FailureGrader) nethttp.Handler {
+	return withFreshOutcomeSlot(withFreshOperationIDSlot(injectContext(next, injected, responder, resolver, grader)))
 }
 
-func injectContext(next nethttp.Handler, injected *slog.Logger, responder ErrorResponder, resolver i18n.Resolver) nethttp.Handler {
+func injectContext(next nethttp.Handler, injected *slog.Logger, responder ErrorResponder, resolver i18n.Resolver, grader FailureGrader) nethttp.Handler {
 	return nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
-		if injected != nil || responder != nil || resolver != nil {
+		if injected != nil || responder != nil || resolver != nil || grader != nil {
 			ctx := r.Context()
 			if injected != nil {
 				ctx = log.WithLogger(ctx, injected)
 			}
-			ctx = withResolver(withResponder(ctx, responder), resolver)
+			ctx = withResolver(withResponder(withFailureGrader(ctx, grader), responder), resolver)
 			r = r.WithContext(ctx)
 		}
 		next.ServeHTTP(w, r)

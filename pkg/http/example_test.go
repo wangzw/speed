@@ -365,6 +365,75 @@ func ExampleErrorResponder() {
 	// {"code":404,"message":"Not Found"}
 }
 
+type failureSilencer struct{}
+
+// GradeFailure silences the record of a declared 503 and defers every other returned failure to the default grading.
+func (failureSilencer) GradeFailure(ctx context.Context, f speedhttp.ReturnedFailure) (slog.Level, bool) {
+	if f.Declared && f.Status == http.StatusServiceUnavailable {
+		return 0, false
+	}
+	return speedhttp.DefaultFailureGrade(ctx, f)
+}
+
+// ExampleFailureGrader replaces the grading of an operation handler's returned failure: a declared 503 is silenced, where the default grading records it at Warn, and the rest defer to the default grading.
+func ExampleFailureGrader() {
+	host, err := startExample(func(reg *core.Registry) error {
+		router, err := core.Resolve[speedhttp.Router](reg)
+		if err != nil {
+			return err
+		}
+		endpoint, err := router.Endpoint("public")
+		if err != nil {
+			return err
+		}
+		responses := []speedhttp.Response{
+			{Status: http.StatusNoContent, Description: "No content"},
+			speedhttp.ProblemResponse(http.StatusNotFound, "Not Found"),
+			speedhttp.ProblemResponse(http.StatusServiceUnavailable, "Unavailable"),
+		}
+		missing := speedhttp.NewOperation[struct{}, struct{}]("example.missing", http.MethodGet, "/missing", "", "", nil, responses)
+		endpoint.Route(missing.Method, missing.Path, missing.Handle(func(context.Context, struct{}) (struct{}, error) {
+			return struct{}{}, speedhttp.Fault{Status: http.StatusNotFound, Type: "urn:example:missing"}
+		}))
+		unavailable := speedhttp.NewOperation[struct{}, struct{}]("example.unavailable", http.MethodGet, "/unavailable", "", "", nil, responses)
+		endpoint.Route(unavailable.Method, unavailable.Path, unavailable.Handle(func(context.Context, struct{}) (struct{}, error) {
+			return struct{}{}, speedhttp.Fault{Status: http.StatusServiceUnavailable, Type: "urn:example:unavailable"}
+		}))
+		return nil
+	}, core.Module{
+		Name:     "failuresilencer",
+		Provides: []core.Provision{{Token: (*speedhttp.FailureGrader)(nil)}},
+		New: func(context.Context, *core.Registry) (any, error) {
+			return failureSilencer{}, nil
+		},
+	})
+	if err != nil {
+		fmt.Println("startup failed:", err)
+		return
+	}
+	defer func() { _ = host.stop() }()
+
+	for _, path := range []string{"/missing", "/unavailable"} {
+		response, err := host.get(path)
+		if err != nil {
+			fmt.Println("the request failed:", err)
+			return
+		}
+		fmt.Println(response.status, response.mediaType)
+		fmt.Println(response.body)
+	}
+
+	// Output:
+	// INFO an HTTP endpoint's chain is assembled endpoint=public routes=2 prefixes=[/] chain=http:context -> holdAllow -> http:access-log -> http:recovery -> http:body-limit
+	// INFO an HTTP listener is listening listener=backend address=127.0.0.1:<port> configured=127.0.0.1:0 tls=false endpoints=[public]
+	// INFO an HTTP request was served endpoint=public method=GET route=/missing path=/missing status=404 size=63 operation=example.missing problem_type=urn:example:missing
+	// 404 application/problem+json
+	// {"type":"urn:example:missing","title":"Not Found","status":404}
+	// INFO an HTTP request was served endpoint=public method=GET route=/unavailable path=/unavailable status=503 size=77 operation=example.unavailable problem_type=urn:example:unavailable
+	// 503 application/problem+json
+	// {"type":"urn:example:unavailable","title":"Service Unavailable","status":503}
+}
+
 // ExampleSpec declares an OpenAPI fragment as a resource.
 func ExampleSpec() {
 	reg := core.New()

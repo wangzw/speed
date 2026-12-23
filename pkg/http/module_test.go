@@ -23,7 +23,7 @@ import (
 func testProduct(t *testing.T, cfg moduleConfig) *router {
 	t.Helper()
 	logger, _ := newRecordingLogger()
-	r, err := newModule(&stubReader{cfg: cfg}, nil, nil, nil, nil)
+	r, err := newModule(&stubReader{cfg: cfg}, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("building the product: %v", err)
 	}
@@ -115,7 +115,7 @@ func TestPrepareAndNewReadOneSection(t *testing.T) {
 		t.Fatalf("Prepare: %v", err)
 	}
 	product := &stubReader{cfg: oneEndpoint("public")}
-	if _, err := newModule(product, nil, nil, nil, nil); err != nil {
+	if _, err := newModule(product, nil, nil, nil, nil, nil); err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	if stance.path != configPath || product.path != configPath {
@@ -142,7 +142,7 @@ func TestModuleProvidesRouterAndDispatcherExclusively(t *testing.T) {
 	}
 }
 
-// TestDeclaredDependenciesAreOptional pins all five declared dependencies.
+// TestDeclaredDependenciesAreOptional pins all six declared dependencies.
 func TestDeclaredDependenciesAreOptional(t *testing.T) {
 	requires := Module().Requires
 	want := []reflect.Type{
@@ -151,6 +151,7 @@ func TestDeclaredDependenciesAreOptional(t *testing.T) {
 		reflect.TypeFor[*i18n.Localizer](),
 		reflect.TypeFor[*i18n.Resolver](),
 		reflect.TypeFor[*clock.Clock](),
+		reflect.TypeFor[*FailureGrader](),
 	}
 	if len(requires) != len(want) {
 		t.Fatalf("the module declares %d requirements: %+v", len(requires), requires)
@@ -194,6 +195,14 @@ func TestDeclaredDependenciesAreOptional(t *testing.T) {
 	}
 	if resolver != nil {
 		t.Error("a resolver was produced although no module delivers the capability")
+	}
+
+	grader, err := failureGrader(core.New())
+	if err != nil {
+		t.Fatalf("taking up the failure grader from a registry that has none: %v", err)
+	}
+	if grader != nil {
+		t.Error("a failure grader was produced although no module delivers the capability")
 	}
 }
 

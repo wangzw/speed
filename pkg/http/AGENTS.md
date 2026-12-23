@@ -4,7 +4,8 @@ The HTTP entry point module, a wrapper of gin: the registration surface modules
 bind routes and middleware through, the `Spec` and `Operations` resource types
 they declare their API as, and the error response every layer and handler writes
 through (`Problem`, `ProblemDocument`, `Fail`, the optional
-`ErrorResponder`). A middleware layer
+`ErrorResponder`), and the optional `FailureGrader` that grades the record a
+handler's returned failure leaves. A middleware layer
 declares the stage it belongs to, which is where the chain's cross-category
 order comes from, and the capability tokens it stands for, which is what another
 layer's constraints point at. The root package registers the module, named
@@ -108,9 +109,10 @@ context of the request the caller is serving, and the endpoint whose listener
 should answer it, then runs the request through the same chain a socket
 request takes: the endpoint name only finds the listener, and the path's claim
 selects the endpoint that answers. The request carries the context the socket
-path builds — the injected logger, the `ErrorResponder` and that listener's
-`Draining` signal — and counts as in flight for the drain. An undeclared
-endpoint returns `ErrUnknownEndpoint`; a listener that is not accepting returns
+path builds — the injected logger, the `ErrorResponder`, the `FailureGrader`
+and that listener's `Draining` signal — and counts as in flight for the drain.
+An undeclared endpoint returns `ErrUnknownEndpoint`; a listener that is not
+accepting returns
 `ErrNotAccepting`; neither writes the response, so the caller decides how to
 answer its own request. The module delivers the capability exclusively, from
 the same instance as `Router`, so a host that supplies its own instance for
@@ -387,13 +389,23 @@ status, and answers 500 otherwise. A returned error stays in `Problem.Cause`
 (the adopted problem's own cause when it has one, the returned error
 otherwise, the 500 fallback included) and never in the default body, and it
 leaves one record on the request's logger with `operation`, `status` and
-`error`: Debug when the request context has ended and the error matches
-`context.Canceled` or `context.DeadlineExceeded`, or when the answer is a declared 503 and
-the error matches `ErrDraining` (a planned stop); Error, plus a fixed-type
-entry without the error's text in gin's error list, when the status falls back
-to 500; Warn for a declared 5xx; nothing for a declared 4xx. The record is
-written even when the response had already started, and the undeclared-header
-defect path keeps its own single record. A fault's `Headers` are written only when the
+`error`. `DefaultFailureGrade` grades it: Debug when the request context has
+ended and the error matches `context.Canceled` or `context.DeadlineExceeded`,
+or when the answer is a declared 503 and the error matches `ErrDraining` (a
+planned stop); Error when the status falls back to 500; Warn for a declared
+5xx; nothing for any other declared status. A module delivering the optional
+`FailureGrader` grades it instead: it is handed the request context and a
+`ReturnedFailure` (operation ID, answered status, whether that status is
+declared, the returned error), returns the level and whether to write the
+record, and may defer to `DefaultFailureGrade`; the message and the three
+attributes stay this module's. When the status falls back to 500 and the
+failure is not a cancellation after the request context ended, a fixed-type
+entry without the error's text goes into gin's error list whatever the grade.
+Only a failure an `Operation` or `ReplyOperation` handler returns is graded:
+binding refusals, `Fail`, panics and reply defects keep their own records. The
+record is written even when the response had already started, and the
+undeclared-header defect path keeps its own single record. A fault's `Headers`
+are written only when the
 matched response declares each name; an undeclared one is a 500. A failure's
 problem `Extensions` are written beside the five reserved members. Under the
 default `ProblemDocument` shape, or a shape whose `_` field is tagged
