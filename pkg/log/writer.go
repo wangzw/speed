@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/vislake/speed/pkg/clock"
 )
 
 var destinationWriters = map[string]*writerEntry{}
@@ -159,13 +161,17 @@ func resolvePath(path string) string {
 	return abs
 }
 
-func openWriters(outputs []resolvedOutput) ([]*destWriter, func(), error) {
+// openWritersWithClock opens or takes up each output's process-wide writer
+// using c. A destination already open keeps the clock its first acquirer gave
+// it: later acquirers share that writer and their clock is ignored while the
+// parameters agree. Differing parameters fail with ErrConflictingOutput.
+func openWritersWithClock(outputs []resolvedOutput, c clock.Clock) ([]*destWriter, func(), error) {
 	rootMu.Lock()
 	defer rootMu.Unlock()
 
 	taken := make([]*destWriter, 0, len(outputs))
 	for _, o := range outputs {
-		w, err := acquireWriterLocked(o)
+		w, err := acquireWriterLocked(o, c)
 		if err != nil {
 			for _, done := range taken {
 				releaseWriterLocked(done)
@@ -187,7 +193,7 @@ func openWriters(outputs []resolvedOutput) ([]*destWriter, func(), error) {
 	return taken, release, nil
 }
 
-func acquireWriterLocked(o resolvedOutput) (*destWriter, error) {
+func acquireWriterLocked(o resolvedOutput, c clock.Clock) (*destWriter, error) {
 	id := destinationID(o)
 	params := paramsOf(o)
 
@@ -199,7 +205,7 @@ func acquireWriterLocked(o resolvedOutput) (*destWriter, error) {
 		return entry.w, nil
 	}
 
-	w, err := openWriter(id, o, params)
+	w, err := openWriter(id, o, params, c)
 	if err != nil {
 		return nil, err
 	}
@@ -208,14 +214,14 @@ func acquireWriterLocked(o resolvedOutput) (*destWriter, error) {
 	return w, nil
 }
 
-func openWriter(id string, o resolvedOutput, params fileParams) (*destWriter, error) {
+func openWriter(id string, o resolvedOutput, params fileParams, c clock.Clock) (*destWriter, error) {
 	switch o.to {
 	case destStdout:
 		return &destWriter{id: id, sink: streamSink{os.Stdout}}, nil
 	case destStderr:
 		return &destWriter{id: id, silent: true, sink: streamSink{os.Stderr}}, nil
 	case destFile:
-		f, err := openRotatingFile(o.path, params)
+		f, err := openRotatingFileWithClock(o.path, params, c)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %s: %w", ErrOutputUnavailable, o.path, err)
 		}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 )
@@ -23,6 +24,7 @@ func init() { core.ProcessRegistry.Register(Module()) }
 func Module() core.Module {
 	return core.Module{
 		Name:      ModuleName,
+		Requires:  []core.Requirement{{Token: (*clock.Clock)(nil), Optional: true}},
 		Provides:  []core.Provision{{Token: (*Logger)(nil), Exclusive: true}},
 		Resources: []any{schema()},
 		Prepare: func(_ context.Context, reg *core.Registry) (core.Enablement, error) {
@@ -41,7 +43,7 @@ func Module() core.Module {
 					"log: the handler chain is assembled from configuration, and the reader a host "+
 						"supplies to the registry before assembly is not in it: %w", err)
 			}
-			return newLogger(reader)
+			return newLoggerWithClock(reader, clock.Of(reg))
 		},
 		Close: func(_ context.Context, _ *core.Registry, instance any) error {
 			return closeLogger(instance)
@@ -81,6 +83,10 @@ func (l *logger) Named(name string) *slog.Logger {
 func (l *logger) Redaction() Redaction { return processRedaction }
 
 func newLogger(reader config.Reader) (*logger, error) {
+	return newLoggerWithClock(reader, clock.Real())
+}
+
+func newLoggerWithClock(reader config.Reader, c clock.Clock) (*logger, error) {
 	var cfg Config
 	if err := reader.Decode(configPath, &cfg); err != nil {
 		return nil, err
@@ -89,7 +95,7 @@ func newLogger(reader config.Reader) (*logger, error) {
 	if err != nil {
 		return nil, err
 	}
-	assembled, err := newChain(resolved)
+	assembled, err := newChainWithClock(resolved, c)
 	if err != nil {
 		return nil, err
 	}

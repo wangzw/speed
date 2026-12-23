@@ -5,6 +5,8 @@ import (
 	"io"
 	"log/slog"
 	"math"
+
+	"github.com/vislake/speed/pkg/clock"
 )
 
 const allLevels = slog.Level(math.MinInt)
@@ -16,6 +18,10 @@ type chain struct {
 }
 
 func newChain(cfg resolvedConfig) (*chain, error) {
+	return newChainWithClock(cfg, clock.Real())
+}
+
+func newChainWithClock(cfg resolvedConfig, c clock.Clock) (*chain, error) {
 	encoders := make([]func(io.Writer) slog.Handler, len(cfg.outputs))
 	for i, o := range cfg.outputs {
 		encoder, err := encoderFor(o)
@@ -25,7 +31,7 @@ func newChain(cfg resolvedConfig) (*chain, error) {
 		encoders[i] = encoder
 	}
 
-	writers, release, err := openWriters(cfg.outputs)
+	writers, release, err := openWritersWithClock(cfg.outputs, c)
 	if err != nil {
 		return nil, err
 	}

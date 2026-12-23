@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 )
@@ -146,10 +147,11 @@ func TestDescriptorDeclaresExclusiveLoggerAndSchema(t *testing.T) {
 		t.Error("the Logger capability is not claimed exclusively, so a second provider would " +
 			"be settled by taking one of them rather than by failing the startup")
 	}
-	if len(m.Requires) != 0 {
-		t.Errorf("the descriptor requires %v; the reader is the supplied instance of the config "+
-			"module, which is in the registry before the drive begins, and this module "+
-			"needs nothing else at construction time", m.Requires)
+	if len(m.Requires) != 1 {
+		t.Fatalf("the descriptor requires %v, want exactly the optional clock requirement", m.Requires)
+	}
+	if req := m.Requires[0]; req.Token != (*clock.Clock)(nil) || !req.Optional {
+		t.Errorf("the descriptor requires %+v, want the clock capability declared optional", req)
 	}
 	if len(m.Resources) != 1 {
 		t.Fatalf("the descriptor declares %d resources, want the config schema alone", len(m.Resources))
