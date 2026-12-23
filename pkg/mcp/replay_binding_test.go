@@ -10,6 +10,8 @@ import (
 
 	"github.com/vislake/speed/pkg/core"
 	speedhttp "github.com/vislake/speed/pkg/http"
+	"github.com/vislake/speed/pkg/internal/openapigen"
+	"github.com/vislake/speed/pkg/mcp/manifest"
 )
 
 // requiredBodyFragment exports one operation declaring a required JSON request
@@ -169,5 +171,210 @@ func TestARequiredBodyCallWithoutBodyAnswersItsDeclared400(t *testing.T) {
 		})
 	if err != nil {
 		t.Fatalf("the assembly failed: %v", err)
+	}
+}
+
+type optionalQueryToolInput struct {
+	N    *int64 `query:"n" description:"How many items."`
+	Flag *bool  `query:"flag" description:"Whether to include the flag."`
+}
+
+type optionalQueryToolSeen struct {
+	nPresent    bool
+	n           int64
+	flagPresent bool
+	flag        bool
+}
+
+// TestAToolFromAGeneratedOptionalQueryOperationSchemasAndReplaysItsPointerFields
+// checks the MCP side of a pointer query field: the tool's input schema
+// carries the element type and leaves the argument optional, an absent
+// argument produces no query parameter, and a zero argument replays as the
+// query parameter.
+func TestAToolFromAGeneratedOptionalQueryOperationSchemasAndReplaysItsPointerFields(t *testing.T) {
+	document, err := openapigen.Generate("test.optional", "1.0.0", speedhttp.Operations{
+		speedhttp.NewOperation[optionalQueryToolInput, struct{}](
+			"test.optional.read", nethttp.MethodGet, "/items", "Read items", "", nil,
+			[]speedhttp.Response{{Status: nethttp.StatusNoContent, Description: "No content"}},
+			speedhttp.ExportTool(speedhttp.Tool{Servers: []string{"agent"}}),
+		),
+	})
+	if err != nil {
+		t.Fatalf("generating the fragment: %v", err)
+	}
+	spec := speedhttp.Spec{
+		Endpoint: "api",
+		Prefix:   "api",
+		Version:  "v1",
+		Scope:    speedhttp.ScopeSystem,
+		Document: document,
+	}
+	tools := buildRuntimeTools(t, []core.Resource[speedhttp.Spec]{
+		{Module: "test.optional", Value: spec},
+	}, manifest.Options{DeclaredEndpoints: []string{"api"}, Servers: []string{"agent"}})
+	built := runtimeToolNamed(t, tools, "test.optional.read")
+	schema, ok := built.def.InputSchema.(map[string]any)
+	if !ok {
+		t.Fatalf("the input schema is %T, want an object", built.def.InputSchema)
+	}
+	properties, _ := schema["properties"].(map[string]any)
+	want := map[string]struct{ typ, format string }{
+		"n":    {typ: "integer", format: "int64"},
+		"flag": {typ: "boolean"},
+	}
+	for name, expected := range want {
+		property, ok := properties[name].(map[string]any)
+		if !ok {
+			t.Fatalf("the input schema has no %q property: %v", name, schema)
+		}
+		if types, isArray := property["type"].([]any); isArray {
+			t.Errorf("the %q property schema type is the array %v, want the single type %s",
+				name, types, expected.typ)
+		} else if property["type"] != expected.typ {
+			t.Errorf("the %q property schema type reads %v, want %s", name, property["type"], expected.typ)
+		}
+		format, hasFormat := property["format"]
+		if expected.format == "" {
+			if hasFormat {
+				t.Errorf("the %q property schema carries format %v, want none", name, format)
+			}
+		} else if format != expected.format {
+			t.Errorf("the %q property schema format reads %v, want %s", name, format, expected.format)
+		}
+	}
+	required, _ := schema["required"].([]string)
+	for _, name := range required {
+		if name == "n" || name == "flag" {
+			t.Errorf("the optional query argument %q is in required: %v", name, required)
+		}
+	}
+
+	cases := []struct {
+		name      string
+		args      map[string]any
+		wantQuery string
+	}{
+		{name: "absent", args: map[string]any{}, wantQuery: ""},
+		{name: "zero count", args: map[string]any{"n": 0}, wantQuery: "n=0"},
+		{name: "false flag", args: map[string]any{"flag": false}, wantQuery: "flag=false"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			values, err := built.argumentValues(arguments(t, tc.args))
+			if err != nil {
+				t.Fatalf("checking the arguments %v: %v", tc.args, err)
+			}
+			replay, cancel, err := built.buildReplay(replayFrom(t, context.Background()), values, "")
+			if err != nil {
+				t.Fatalf("building the replay: %v", err)
+			}
+			defer cancel()
+			if got := replay.URL.RawQuery; got != tc.wantQuery {
+				t.Errorf("the replay query is %q, want %q", got, tc.wantQuery)
+			}
+		})
+	}
+}
+
+// TestACallToAGeneratedOptionalQueryToolBindsPointerFieldsAtTheHandler checks end to end that an
+// MCP tool call replays its optional query arguments to the real HTTP binding: absent arguments
+// bind nil, while zero and false bind pointers to those values.
+func TestACallToAGeneratedOptionalQueryToolBindsPointerFieldsAtTheHandler(t *testing.T) {
+	var seen []optionalQueryToolSeen
+	operation := speedhttp.NewOperation[optionalQueryToolInput, struct{}](
+		"test.optional.read", nethttp.MethodGet, "/items", "Read items", "", nil,
+		[]speedhttp.Response{{Status: nethttp.StatusNoContent, Description: "No content"}},
+		speedhttp.ExportTool(speedhttp.Tool{Servers: []string{"agent"}}),
+	)
+	document, generateErr := openapigen.Generate("test.optional", "1.0.0", speedhttp.Operations{operation})
+	if generateErr != nil {
+		t.Fatalf("generating the fragment: %v", generateErr)
+	}
+	spec := speedhttp.Spec{
+		Endpoint: "api", Prefix: "api", Version: "v1", Scope: speedhttp.ScopeSystem,
+		Document: document,
+	}
+	a := newAssembly(t, apiSections())
+	a.reg.Register(core.Module{
+		Name:      "test.optional",
+		Resources: []any{spec},
+		Init: func(_ context.Context, reg *core.Registry, _ any) error {
+			router, resolveErr := core.Resolve[speedhttp.Router](reg)
+			if resolveErr != nil {
+				return resolveErr
+			}
+			endpoint, endpointErr := router.Endpoint("api")
+			if endpointErr != nil {
+				return endpointErr
+			}
+			endpoint.Route(nethttp.MethodGet, spec.ResolvePath("/items"),
+				operation.Handle(func(_ context.Context, in optionalQueryToolInput) (struct{}, error) {
+					observation := optionalQueryToolSeen{}
+					if in.N != nil {
+						observation.nPresent = true
+						observation.n = *in.N
+					}
+					if in.Flag != nil {
+						observation.flagPresent = true
+						observation.flag = *in.Flag
+					}
+					seen = append(seen, observation)
+					return struct{}{}, nil
+				}))
+			return nil
+		},
+	})
+	calls := []struct {
+		name string
+		args map[string]any
+		want optionalQueryToolSeen
+	}{
+		{name: "absent", args: map[string]any{}, want: optionalQueryToolSeen{}},
+		{
+			name: "zero and false",
+			args: map[string]any{"n": 0, "flag": false},
+			want: optionalQueryToolSeen{nPresent: true, n: 0, flagPresent: true, flag: false},
+		},
+		{
+			name: "values",
+			args: map[string]any{"n": 7, "flag": true},
+			want: optionalQueryToolSeen{nPresent: true, n: 7, flagPresent: true, flag: true},
+		},
+	}
+	driveErr := a.drive(t, core.StageServe, withParticipants("test.optional"), nil,
+		func(_ context.Context, _ *core.Registry) error {
+			client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "test", Version: "1"}, nil)
+			session, connectErr := client.Connect(t.Context(), &mcpsdk.StreamableClientTransport{
+				Endpoint:             a.baseURL(t, "backend") + "/mcp/agent",
+				DisableStandaloneSSE: true,
+			}, nil)
+			if connectErr != nil {
+				t.Fatalf("connecting the SDK client: %v", connectErr)
+			}
+			t.Cleanup(func() { _ = session.Close() })
+			for _, call := range calls {
+				result, callErr := session.CallTool(t.Context(), &mcpsdk.CallToolParams{
+					Name:      "test.optional.read",
+					Arguments: call.args,
+				})
+				if callErr != nil {
+					t.Fatalf("calling test.optional.read for %s: %v", call.name, callErr)
+				}
+				if result.IsError {
+					t.Fatalf("the %s call is an error result: %s", call.name, resultMessage(result))
+				}
+			}
+			return nil
+		})
+	if driveErr != nil {
+		t.Fatalf("the assembly failed: %v", driveErr)
+	}
+	if len(seen) != len(calls) {
+		t.Fatalf("the handler ran %d times, want %d: %v", len(seen), len(calls), seen)
+	}
+	for i, call := range calls {
+		if seen[i] != call.want {
+			t.Errorf("the %s call reached the handler with %+v, want %+v", call.name, seen[i], call.want)
+		}
 	}
 }

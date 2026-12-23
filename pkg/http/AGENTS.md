@@ -186,12 +186,14 @@ summary, description and the response set, with `In` the handler's input and
 `Out` its success body. `Operation.Handle` accepts only
 `func(context.Context, In) (Out, error)`, and the returned entry-point handler
 binds `In` from the request's `path`/`query`/`header`/`cookie` tags and its
-`json`-tagged body fields, then writes the declared response. A handler
-therefore cannot read a parameter the declaration does not carry, and a body
-member the declaration does not describe is refused rather than dropped. A
-`Failure` returned by the handler names a status the operation must declare;
-an undeclared one is answered 500. `pkg/internal/openapigen` generates the
-fragment from the same descriptor.
+`json`-tagged body fields, then writes the declared response. A `query` field
+may be a pointer to an integer or a boolean: nil when the parameter is absent
+or empty, the parsed value otherwise, `0` and `false` included, published as
+its element type and optional. A handler therefore cannot read a parameter the
+declaration does not carry, and a body member the declaration does not
+describe is refused rather than dropped. A `Failure` returned by the handler
+names a status the operation must declare; an undeclared one is answered 500.
+`pkg/internal/openapigen` generates the fragment from the same descriptor.
 
 **Every instant a published fragment carries is a UTC ISO 8601 string ending in
 `Z`.** The contract declares it `type: string, format: date-time`; an absent

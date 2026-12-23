@@ -400,6 +400,19 @@ func bindParameters(c *gin.Context, value reflect.Value, input reflect.Type, cat
 			}
 			continue
 		}
+		// This branch must stay after the empty-value skip: an empty query value leaves the
+		// pointer nil rather than reaching setScalar.
+		if source == "query" && target.Kind() == reflect.Pointer && pointerScalar(target.Type().Elem()) {
+			elem := reflect.New(target.Type().Elem())
+			if err := setScalar(elem.Elem(), raw); err != nil {
+				return &bindingError{
+					status: http.StatusBadRequest,
+					reason: fmt.Sprintf("http: the parameter %q is not a valid %s", name, target.Type().Elem()),
+				}
+			}
+			target.Set(elem)
+			continue
+		}
 		// A scalar field holds one value, so a repeated parameter fills it from the first
 		// one; a slice field above reads every value.
 		if err := setScalar(target, raw); err != nil {
@@ -432,6 +445,49 @@ func parameterOf(field reflect.StructField) (string, string) {
 		}
 	}
 	return "", ""
+}
+
+func validateOperationInput(operationID string, input reflect.Type) {
+	if input == nil {
+		return
+	}
+	for i := 0; i < input.NumField(); i++ {
+		field := input.Field(i)
+		if field.PkgPath != "" {
+			continue
+		}
+		name, source := parameterOf(field)
+		if name == "" || field.Type.Kind() != reflect.Pointer {
+			continue
+		}
+		if source != "query" {
+			panic(fmt.Sprintf(
+				"http: the operation %q declares the %s parameter %q as the pointer field %q; a pointer parameter is only supported on query",
+				operationID, source, name, field.Name,
+			))
+		}
+		if required, _ := strconv.ParseBool(field.Tag.Get("required")); required {
+			panic(fmt.Sprintf(
+				"http: the operation %q declares the required parameter %q as the pointer field %q; a pointer parameter is optional",
+				operationID, name, field.Name,
+			))
+		}
+		if !pointerScalar(field.Type.Elem()) {
+			panic(fmt.Sprintf(
+				"http: the operation %q declares the query parameter %q as the pointer field %q of type %s; a pointer parameter must point to a signed integer or a boolean",
+				operationID, name, field.Name, field.Type,
+			))
+		}
+	}
+}
+
+// pointerScalar reports whether t may be the element a query parameter field points to.
+func pointerScalar(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Bool:
+		return true
+	}
+	return false
 }
 
 func textual(t reflect.Type) bool {

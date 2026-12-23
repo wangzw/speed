@@ -163,6 +163,39 @@ type query struct {
 	ID    string `path:"id" description:"The item id."`
 }
 
+type optionalQuery struct {
+	Count   *int64 `query:"count" description:"How many items."`
+	Count32 *int32 `query:"count32" description:"How many items in a 32-bit range."`
+	Flag    *bool  `query:"flag" description:"Whether to include the flag."`
+}
+
+type scalarQuery struct {
+	Count   int64 `query:"count" description:"How many items."`
+	Count32 int32 `query:"count32" description:"How many items in a 32-bit range."`
+	Flag    bool  `query:"flag" description:"Whether to include the flag."`
+}
+
+type singleQueryPointer[T any] struct {
+	Value *T `query:"value" description:"A value."`
+}
+
+type singleQueryScalar[T any] struct {
+	Value T `query:"value" description:"A value."`
+}
+
+type nullableQueryPointer struct {
+	Count *int64 `query:"count" nullable:"true" description:"A value that cannot be null."`
+}
+
+type nullableQueryScalar struct {
+	Count int64 `query:"count" nullable:"true" description:"A value that cannot be null."`
+}
+
+type pointerBodyFields struct {
+	Count *int64 `json:"count,omitempty" description:"How many items."`
+	Flag  *bool  `json:"flag,omitempty" description:"Whether to include the flag."`
+}
+
 func requestBody(mediaType string) *speedhttp.RequestBody {
 	return &speedhttp.RequestBody{MediaType: mediaType}
 }
@@ -365,6 +398,172 @@ func TestEveryParameterSourceIsPublished(t *testing.T) {
 		}
 		if parameter["in"] != source {
 			t.Errorf("the %q parameter reads %v, want in=%s", name, parameter["in"], source)
+		}
+	}
+}
+
+// TestAnOptionalQueryPointerParameterIsPublishedAsItsElementType holds the parameter surface: a
+// query field pointing to an integer or a boolean is optional and publishes its element's single
+// type and format, matching the same non-pointer field.
+func TestAnOptionalQueryPointerParameterIsPublishedAsItsElementType(t *testing.T) {
+	doc := generate(t, speedhttp.Operations{speedhttp.NewOperation[optionalQuery, struct{}](
+		"the.module.read", http.MethodGet, "/items", "", "", nil,
+		[]speedhttp.Response{{Status: http.StatusNoContent, Description: "No content"}},
+	)})
+	plain := generate(t, speedhttp.Operations{speedhttp.NewOperation[scalarQuery, struct{}](
+		"the.module.read", http.MethodGet, "/items", "", "", nil,
+		[]speedhttp.Response{{Status: http.StatusNoContent, Description: "No content"}},
+	)})
+	parameters := parametersOf(t, operationOf(t, doc))
+	plainParameters := parametersOf(t, operationOf(t, plain))
+	want := map[string]struct{ typ, format string }{
+		"count":   {typ: "integer", format: "int64"},
+		"count32": {typ: "integer", format: "int32"},
+		"flag":    {typ: "boolean"},
+	}
+	for name, expected := range want {
+		parameter, ok := parameters[name]
+		if !ok {
+			t.Fatalf("the operation publishes no %q parameter: %v", name, parameters)
+		}
+		if parameter["in"] != "query" {
+			t.Errorf("the %q parameter reads %v, want in=query", name, parameter["in"])
+		}
+		if parameter["required"] == true {
+			t.Errorf("the %q parameter is required: %v", name, parameter)
+		}
+		schema, ok := parameter["schema"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("the %q parameter schema reads %v", name, parameter["schema"])
+		}
+		if types, isArray := schema["type"].([]interface{}); isArray {
+			t.Errorf("the %q parameter schema type is the array %v, want the single type %s",
+				name, types, expected.typ)
+		} else if schema["type"] != expected.typ {
+			t.Errorf("the %q parameter schema type reads %v, want %s", name, schema["type"], expected.typ)
+		}
+		format, hasFormat := schema["format"]
+		if expected.format == "" {
+			if hasFormat {
+				t.Errorf("the %q parameter schema carries format %v, want none", name, format)
+			}
+		} else if format != expected.format {
+			t.Errorf("the %q parameter schema format reads %v, want %s", name, format, expected.format)
+		}
+		if plainSchema := plainParameters[name]["schema"]; !reflect.DeepEqual(schema, plainSchema) {
+			t.Errorf("the %q pointer parameter schema reads %v, want the non-pointer schema %v",
+				name, schema, plainSchema)
+		}
+	}
+}
+
+func pointerQuerySchema[T any](t *testing.T) map[string]interface{} {
+	t.Helper()
+	doc := generate(t, speedhttp.Operations{speedhttp.NewOperation[singleQueryPointer[T], struct{}](
+		"the.module.read", http.MethodGet, "/items", "", "", nil,
+		[]speedhttp.Response{{Status: http.StatusNoContent, Description: "No content"}},
+	)})
+	return queryParameterSchema(t, parametersOf(t, operationOf(t, doc)))
+}
+
+func scalarQuerySchema[T any](t *testing.T) map[string]interface{} {
+	t.Helper()
+	doc := generate(t, speedhttp.Operations{speedhttp.NewOperation[singleQueryScalar[T], struct{}](
+		"the.module.read", http.MethodGet, "/items", "", "", nil,
+		[]speedhttp.Response{{Status: http.StatusNoContent, Description: "No content"}},
+	)})
+	return queryParameterSchema(t, parametersOf(t, operationOf(t, doc)))
+}
+
+func queryParameterSchema(t *testing.T, parameters map[string]map[string]interface{}) map[string]interface{} {
+	t.Helper()
+	parameter, ok := parameters["value"]
+	if !ok {
+		t.Fatalf("the operation publishes no value parameter: %v", parameters)
+	}
+	schema, ok := parameter["schema"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("the value parameter schema reads %v", parameter["schema"])
+	}
+	return schema
+}
+
+func comparePointerQuerySchema[T any](t *testing.T) {
+	t.Helper()
+	pointer := pointerQuerySchema[T](t)
+	scalar := scalarQuerySchema[T](t)
+	if !reflect.DeepEqual(pointer, scalar) {
+		t.Errorf("the pointer schema reads %v, want the non-pointer schema %v", pointer, scalar)
+	}
+}
+
+// TestEveryPointerQueryElementTypeMatchesItsNonPointerSchema holds that each of the six element
+// types pkg/http accepts as a pointer query parameter publishes the same schema as the non-pointer
+// field, pinning openapigen's type list to pkg/http's.
+func TestEveryPointerQueryElementTypeMatchesItsNonPointerSchema(t *testing.T) {
+	t.Run("int", func(t *testing.T) { comparePointerQuerySchema[int](t) })
+	t.Run("int8", func(t *testing.T) { comparePointerQuerySchema[int8](t) })
+	t.Run("int16", func(t *testing.T) { comparePointerQuerySchema[int16](t) })
+	t.Run("int32", func(t *testing.T) { comparePointerQuerySchema[int32](t) })
+	t.Run("int64", func(t *testing.T) { comparePointerQuerySchema[int64](t) })
+	t.Run("bool", func(t *testing.T) { comparePointerQuerySchema[bool](t) })
+}
+
+// TestMarkingAPointerQueryParameterNullableIsRefused holds that nullable:"true" on a pointer query
+// field is refused with the same error as on a non-pointer query field.
+func TestMarkingAPointerQueryParameterNullableIsRefused(t *testing.T) {
+	responses := []speedhttp.Response{{Status: http.StatusNoContent, Description: "No content"}}
+	_, pointerErr := Generate("the.module", "1.0.0", speedhttp.Operations{
+		speedhttp.NewOperation[nullableQueryPointer, struct{}](
+			"the.module.read", http.MethodGet, "/items", "", "", nil, responses,
+		),
+	})
+	if pointerErr == nil {
+		t.Fatal(`generating accepted nullable:"true" on a pointer query field`)
+	}
+	_, scalarErr := Generate("the.module", "1.0.0", speedhttp.Operations{
+		speedhttp.NewOperation[nullableQueryScalar, struct{}](
+			"the.module.read", http.MethodGet, "/items", "", "", nil, responses,
+		),
+	})
+	if scalarErr == nil {
+		t.Fatal(`generating accepted nullable:"true" on a non-pointer query field`)
+	}
+	if pointerErr.Error() != scalarErr.Error() {
+		t.Errorf("the pointer query error reads %q, want the scalar query error %q",
+			pointerErr, scalarErr)
+	}
+	if !strings.Contains(pointerErr.Error(), `the field "count" marks a query parameter nullable`) {
+		t.Errorf("the error reads %q, want it to name the field and that it is a query parameter", pointerErr)
+	}
+}
+
+// TestAPointerInARequestBodyOrResponseKeepsItsSchema holds that pointer fields outside query
+// parameters publish their element's type without a format.
+func TestAPointerInARequestBodyOrResponseKeepsItsSchema(t *testing.T) {
+	doc := generate(t, speedhttp.Operations{speedhttp.NewOperation[pointerBodyFields, pointerBodyFields](
+		"the.module.write", http.MethodPost, "/items", "", "", requestBody("application/json"),
+		[]speedhttp.Response{{Status: http.StatusOK, Description: "The item"}},
+	)})
+	requestProperties := requestContentOf(t, operationOfMethod(t, doc, "post"))["application/json"].(map[string]interface{})["schema"].(map[string]interface{})["properties"].(map[string]interface{})
+	responseProperties := component(t, doc, "pointerBodyFields")["properties"].(map[string]interface{})
+	for name, properties := range map[string]map[string]interface{}{
+		"request":  requestProperties,
+		"response": responseProperties,
+	} {
+		count := properties["count"].(map[string]interface{})
+		if count["type"] != "integer" {
+			t.Errorf("the %s count type = %v, want integer", name, count["type"])
+		}
+		if format, declared := count["format"]; declared {
+			t.Errorf("the %s count carries format %v, want none", name, format)
+		}
+		flag := properties["flag"].(map[string]interface{})
+		if flag["type"] != "boolean" {
+			t.Errorf("the %s flag type = %v, want boolean", name, flag["type"])
+		}
+		if format, declared := flag["format"]; declared {
+			t.Errorf("the %s flag carries format %v, want none", name, format)
 		}
 	}
 }

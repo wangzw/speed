@@ -71,6 +71,9 @@ func (t *tool) argumentValues(args json.RawMessage) (map[string]json.RawMessage,
 		if _, scalar := scalarLiteral(raw); scalar {
 			continue
 		}
+		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			return nil, refuse("the query argument %q is null", name)
+		}
 		if !t.queryTakesArray(name) {
 			return nil, refuse("the query argument %q is declared a scalar and cannot be "+
 				"an array", name)

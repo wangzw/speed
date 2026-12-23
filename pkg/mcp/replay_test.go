@@ -311,6 +311,19 @@ func TestAScalarQueryParameterRefusesAnArray(t *testing.T) {
 	}
 }
 
+// TestAScalarQueryParameterRefusesNull checks that a JSON null in a scalar query argument is
+// refused with a message that names the null value.
+func TestAScalarQueryParameterRefusesNull(t *testing.T) {
+	built := scalarQueryTool(t)
+	_, err := built.argumentValues(arguments(t, map[string]any{"task": "42", "probe": nil}))
+	if err == nil {
+		t.Fatal("a null in the scalar query parameter was accepted")
+	}
+	if !strings.Contains(err.Error(), `"probe"`) || !strings.Contains(err.Error(), "null") {
+		t.Errorf("the null refusal reads %v, want it to name probe and null", err)
+	}
+}
+
 // scalarQueryTool builds tasks.get with an added scalar query parameter.
 func scalarQueryTool(t *testing.T) *tool {
 	t.Helper()

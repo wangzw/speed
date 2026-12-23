@@ -100,7 +100,9 @@ type RequestBody struct {
 
 // NewOperation builds an operation declaration. Its handler is bound later with Handle;
 // the declaration itself is a static resource the generator reads. It panics on a
-// malformed catch-all or a catch-all name that repeats a path parameter's name.
+// malformed catch-all or a catch-all name that repeats a path parameter's name, or on a
+// refused pointer parameter: one on a required, path, header or cookie parameter, or to a
+// type other than a signed integer or a boolean.
 func NewOperation[In, Out any](
 	id, method, path, summary, description string,
 	request *RequestBody,
@@ -108,6 +110,7 @@ func NewOperation[In, Out any](
 	opts ...OperationOption,
 ) Operation[In, Out] {
 	validateOperationPath(id, path)
+	validateOperationInput(id, inputType[In]())
 	options := resolveOptions(opts)
 	return Operation[In, Out]{
 		ID:          id,
@@ -139,9 +142,12 @@ func resolveOptions(opts []OperationOption) operationOptions {
 }
 
 // Descriptor returns the operation's shape for the generator. It panics on a malformed
-// catch-all or a catch-all name that repeats a path parameter's name.
+// catch-all or a catch-all name that repeats a path parameter's name, or on a refused
+// pointer parameter: one on a required, path, header or cookie parameter, or to a type
+// other than a signed integer or a boolean.
 func (o Operation[In, Out]) Descriptor() OperationDescriptor {
 	validateOperationPath(o.ID, o.Path)
+	validateOperationInput(o.ID, inputType[In]())
 	status := successStatus(o.Responses)
 	body := bodyType[Out]()
 	if noBodyStatus(status) && body != nil {
@@ -174,9 +180,11 @@ func (o Operation[In, Out]) Descriptor() OperationDescriptor {
 
 // Handle binds a handler to the declaration and returns the entry point's handler. It
 // panics on a malformed catch-all or a catch-all name that repeats a path parameter's
-// name.
+// name, or on a refused pointer parameter: one on a required, path, header or cookie
+// parameter, or to a type other than a signed integer or a boolean.
 func (o Operation[In, Out]) Handle(handle func(context.Context, In) (Out, error)) gin.HandlerFunc {
 	validateOperationPath(o.ID, o.Path)
+	validateOperationInput(o.ID, inputType[In]())
 	return bind(handle, o.ID, inputType[In](), o.Request, o.Responses, catchAllName(o.Path))
 }
 
@@ -210,7 +218,8 @@ type ReplyOperation[In any] struct {
 // NewReplyOperation builds a reply operation declaration. Its handler is bound later
 // with Handle; the declaration itself is a static resource the generator reads. It
 // panics on a malformed catch-all or a catch-all name that repeats a path parameter's
-// name.
+// name, or on a refused pointer parameter: one on a required, path, header or cookie
+// parameter, or to a type other than a signed integer or a boolean.
 func NewReplyOperation[In any](
 	id, method, path, summary, description string,
 	request *RequestBody,
@@ -218,6 +227,7 @@ func NewReplyOperation[In any](
 	opts ...OperationOption,
 ) ReplyOperation[In] {
 	validateOperationPath(id, path)
+	validateOperationInput(id, inputType[In]())
 	options := resolveOptions(opts)
 	return ReplyOperation[In]{
 		ID:          id,
@@ -235,9 +245,11 @@ func NewReplyOperation[In any](
 // Descriptor returns the operation's shape for the generator. The success body is nil:
 // a reply operation's body is whatever its handler builds, and each response's own
 // Structure describes it. It panics on a malformed catch-all or a catch-all name that
-// repeats a path parameter's name.
+// repeats a path parameter's name, or on a refused pointer parameter: one on a required,
+// path, header or cookie parameter, or to a type other than a signed integer or a boolean.
 func (o ReplyOperation[In]) Descriptor() OperationDescriptor {
 	validateOperationPath(o.ID, o.Path)
+	validateOperationInput(o.ID, inputType[In]())
 	return OperationDescriptor{
 		ID:            o.ID,
 		Method:        o.Method,
@@ -257,9 +269,11 @@ func (o ReplyOperation[In]) Descriptor() OperationDescriptor {
 
 // Handle binds a handler to the declaration and returns the entry point's handler. It
 // panics on a malformed catch-all or a catch-all name that repeats a path parameter's
-// name.
+// name, or on a refused pointer parameter: one on a required, path, header or cookie
+// parameter, or to a type other than a signed integer or a boolean.
 func (o ReplyOperation[In]) Handle(handle func(context.Context, In, *Meta) (Reply, error)) gin.HandlerFunc {
 	validateOperationPath(o.ID, o.Path)
+	validateOperationInput(o.ID, inputType[In]())
 	return replyBind(handle, o.ID, inputType[In](), o.Request, o.Responses, catchAllName(o.Path))
 }
 

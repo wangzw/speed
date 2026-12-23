@@ -77,6 +77,9 @@ func newReflector() *openapi31.Reflector {
 			return nil
 		}
 		if params.Field.Type.Kind() != reflect.Pointer {
+			if params.Field.Tag.Get("query") != "" {
+				return fmt.Errorf("openapigen: the field %q marks a query parameter nullable", params.Name)
+			}
 			return fmt.Errorf("openapigen: the field %q marks a non-pointer type nullable", params.Name)
 		}
 		if omitsEmpty(params.Field) {
@@ -351,9 +354,13 @@ func parameterStructure(input reflect.Type) reflect.Type {
 		if name == "" {
 			continue
 		}
+		typ := field.Type
+		if source == "query" && bindablePointerParameter(typ) {
+			typ = typ.Elem()
+		}
 		fields = append(fields, reflect.StructField{
 			Name:      field.Name,
-			Type:      field.Type,
+			Type:      typ,
 			Tag:       rebuildTag(field.Tag, nonParameterTags, source, name),
 			Anonymous: field.Anonymous,
 		})
@@ -553,6 +560,9 @@ func checkParameterBinding(input reflect.Type) error {
 		if bindableScalar(field.Type) {
 			continue
 		}
+		if source == "query" && bindablePointerParameter(field.Type) {
+			continue
+		}
 		if source == "query" && bindableSlice(field.Type) {
 			continue
 		}
@@ -587,6 +597,17 @@ func bindableScalar(t reflect.Type) bool {
 	case reflect.String,
 		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Bool:
+		return true
+	}
+	return false
+}
+
+func bindablePointerParameter(t reflect.Type) bool {
+	if t.Kind() != reflect.Pointer {
+		return false
+	}
+	switch t.Elem().Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Bool:
 		return true
 	}
 	return false
