@@ -7,9 +7,10 @@
 | 文档 | 内容 |
 |---|---|
 | [changelog](design-changelog.md) | 变更日志：在写入方的事务里向具名日志流追加事实，按日志位置与提交顺序读取，读者位置随读者的写入提交，保留期与提交之后的唤醒 |
+| [changelog.db](design-changelog-db.md) | 变更日志的实现：在交付的库里存放流的计数、条目与读者位置，按保留期清理，提交之后唤醒读者 |
 
 ## 实现状态
 
 | 子模块 | 状态 |
 |---|---|
-| [changelog.db](design-changelog-db.md) | 未实现 |
+| [changelog.db](design-changelog-db.md) | 已实现 |
