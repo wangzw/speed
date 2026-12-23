@@ -98,7 +98,7 @@ EXPECTED_CI_GATE_COMMANDS = {
     ),
     "go-race-pkg-2": (
         "make test-race MODULES=./pkg PACKAGES="
-        "'./authn ./authn/login/... ./authn/mfa/... ./authn/sms/... ./config/... "
+        "'./authn ./authn/login/... ./authn/mfa/... ./authn/sms/... ./changelog/... ./config/... "
         "./core/... ./db/... ./event/... ./feature/... ./http/... ./i18n/... "
         "./internal/... ./kv/... ./log/... ./mail/... ./mcp/... ./notification/... "
         "./objectstore/... ./ops/... ./ratelimit/... ./settings/... ./sms/... "

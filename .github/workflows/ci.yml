@@ -321,7 +321,7 @@ jobs:
 
       - name: Run the pkg race detector (group 2)
         id: test-race
-        run: make test-race MODULES=./pkg PACKAGES='./authn ./authn/login/... ./authn/mfa/... ./authn/sms/... ./config/... ./core/... ./db/... ./event/... ./feature/... ./http/... ./i18n/... ./internal/... ./kv/... ./log/... ./mail/... ./mcp/... ./notification/... ./objectstore/... ./ops/... ./ratelimit/... ./settings/... ./sms/... ./tenant/... ./webui/...'
+        run: make test-race MODULES=./pkg PACKAGES='./authn ./authn/login/... ./authn/mfa/... ./authn/sms/... ./changelog/... ./config/... ./core/... ./db/... ./event/... ./feature/... ./http/... ./i18n/... ./internal/... ./kv/... ./log/... ./mail/... ./mcp/... ./notification/... ./objectstore/... ./ops/... ./ratelimit/... ./settings/... ./sms/... ./tenant/... ./webui/...'
 
       - name: Trim the Go build cache to this run's entries
         if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.build-cache-restore.outcome == 'success'
