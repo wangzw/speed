@@ -41,7 +41,7 @@ func assembleEndpointWithResolver(t *testing.T, s endpointSettings, injected, lo
 	r.open()
 	register(endpointOf(t, r, s.name))
 	r.seal()
-	return r.endpoints[s.name].assemble(injected, logger, responder, localizer, resolver)
+	return r.endpoints[s.name].assemble(injected, logger, responder, localizer, resolver, nil)
 }
 
 func mustAssemble(t *testing.T, s endpointSettings, injected, logger *slog.Logger,

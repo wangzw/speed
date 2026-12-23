@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -892,18 +893,41 @@ func (returnedFailureDefect) Error() string {
 
 func recordReturnedFailure(c *gin.Context, operationID string, status int, declared bool, err error) {
 	ctx := c.Request.Context()
+	ctxErr := ctx.Err()
 	logger := log.FromContext(ctx)
 	attrs := []any{"operation", operationID, "status", status, "error", err}
-	switch {
-	case ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)):
-		logger.Debug("an operation's handler returned after its request context ended", attrs...)
-	case !declared:
-		logger.Error("an operation's handler failed with an error its declaration does not answer, and the entry point answered 500", attrs...)
+	failure := ReturnedFailure{Operation: operationID, Status: status, Declared: declared, Err: err}
+	var level slog.Level
+	var record bool
+	if grader := failureGraderFrom(ctx); grader != nil {
+		level, record = grader.GradeFailure(ctx, failure)
+	} else {
+		level, record = gradeReturnedFailure(ctxErr, failure)
+	}
+	if record {
+		logger.Log(context.Background(), level, returnedFailureMessage(ctxErr, status, declared, err), attrs...)
+	}
+	if !declared && !returnedFailureAfterEnd(ctxErr, err) {
 		_ = c.Error(returnedFailureDefect{})
+	}
+}
+
+func returnedFailureAfterEnd(ctxErr error, err error) bool {
+	return ctxErr != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
+}
+
+func returnedFailureMessage(ctxErr error, status int, declared bool, err error) string {
+	switch {
+	case returnedFailureAfterEnd(ctxErr, err):
+		return "an operation's handler returned after its request context ended"
+	case !declared:
+		return "an operation's handler failed with an error its declaration does not answer, and the entry point answered 500"
 	case status == http.StatusServiceUnavailable && errors.Is(err, ErrDraining):
-		logger.Debug("an operation's handler returned after the endpoint began to drain", attrs...)
+		return "an operation's handler returned after the endpoint began to drain"
 	case status >= http.StatusInternalServerError:
-		logger.Warn("an operation's handler failed with a declared server error", attrs...)
+		return "an operation's handler failed with a declared server error"
+	default:
+		return "an operation's handler failed with a declared status below 500"
 	}
 }
 

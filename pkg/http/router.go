@@ -32,6 +32,7 @@ type router struct {
 
 	injected  *slog.Logger
 	responder ErrorResponder
+	grader    FailureGrader
 	localizer i18n.Localizer
 	resolver  i18n.Resolver
 	// logger is where this module's own diagnostics go. Unlike injected it is never nil: with no Logger capability it is the process default.
