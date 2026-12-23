@@ -11,7 +11,7 @@ http 是入口[模块](../../../glossary.md)，位于依赖图上层：它不认
 - 按各中间件声明的阶段与阶段内约束组装每个端点的链，交给该端的 gin（[REF-gin](../../../references.md)）引擎；监听持有一个分派 handler，按配置认领的前缀把请求交给认领它的端点，选端只由配置决定（[ADR-http-dispatch](../../../adr/adr-http-dispatch.md)）。
 - 把进程内构造的请求交给一个端点所在监听的分派 handler，与经套接字到达的请求走同一条选端与链，并计入该监听的在途请求（[ADR-mcp-tools-from-operations](../../../adr/adr-mcp-tools-from-operations.md)）。
 - 接住各登记层与 handler 抛出的 panic，收口一次响应并记一行日志（[ADR-http-recovery](../../../adr/adr-http-recovery.md)）。
-- 把操作 handler 返回的失败写成响应时，按应答的状态与请求是否已结束分级记一行日志，失败的原因留在 `Problem.Cause` 里，不进默认响应体（[ADR-http-failure-responses](../../../adr/adr-http-failure-responses.md)）。
+- 把操作 handler 返回的失败写成响应时记一行日志，默认按应答的状态与请求是否已结束分级，宿主可交付 `FailureGrader` 自行决定级别与记不记；失败的原因留在 `Problem.Cause` 里，不进默认响应体（[ADR-http-failure-responses](../../../adr/adr-http-failure-responses.md)）。
 - 为每个到达该端的请求写一条访问记录，成功与被拒的都在内（[ADR-http-access-log](../../../adr/adr-http-access-log.md)）。
 - 按该端配置的 `max-body-bytes` 施加请求体上限，超限的请求体被限界并留下记录（[ADR-http-body-limit](../../../adr/adr-http-body-limit.md)）。
 - 端点列出它接受的内容编码时，把编码过的请求体解码后交给 handler，并限制解码后的字节数（[ADR-http-request-decoding](../../../adr/adr-http-request-decoding.md)）。
@@ -53,7 +53,7 @@ http 是入口[模块](../../../glossary.md)，位于依赖图上层：它不认
 
 ## 外部接口契约
 
-本模块交付登记接口 `Router` 与进程内分派 `Dispatcher`，定义一种资源类型供其他模块声明，另有写出错误响应的入口、排空信号与随排空取消的派生 context、接入记录与请求结果，以及 SSE 写出者与写时限供 handler 与各层取用，另有一个供其他模块实现的可选接口 `ErrorResponder`；本模块交付的实例还额外实现可选接口 `ListenerAddresses`，供调用方查询监听实际绑定的地址。本模块自己写出的拒绝从它自己声明的消息目录渲染文本，并把 `i18n.Localizer` 与 `i18n.Resolver` 作为可选依赖取用（见错误响应一节）。
+本模块交付登记接口 `Router` 与进程内分派 `Dispatcher`，定义一种资源类型供其他模块声明，另有写出错误响应的入口、排空信号与随排空取消的派生 context、接入记录与请求结果，以及 SSE 写出者与写时限供 handler 与各层取用，另有两个供其他模块实现的可选接口：决定错误响应结构的 `ErrorResponder`，以及为返回的失败分级记日志的 `FailureGrader`，后者的默认分级以 `DefaultFailureGrade` 导出；本模块交付的实例还额外实现可选接口 `ListenerAddresses`，供调用方查询监听实际绑定的地址。本模块自己写出的拒绝从它自己声明的消息目录渲染文本，并把 `i18n.Localizer` 与 `i18n.Resolver` 作为可选依赖取用（见错误响应一节）。
 
 **交付的功能**。功能标识的元素类型必须是接口，取用写作 `core.Resolve[http.Router](reg)`：
 
@@ -272,7 +272,7 @@ func ExportTool(t Tool) OperationOption
 
 **SSE 写出者可以设定写时限。** `NewSSEWriter` 在 `io.Writer` 与 `net/http.Flusher` 之上构造 `SSEWriter`，`Send` 写出一条事件并刷新；`SSEWriter.SetWriteDeadline(deadline time.Time) error` 经 `net/http.ResponseController` 设定底层响应写出者的写时限：在 HTTP/1.1 上，过去的时刻打断阻塞中的写或刷新，使 `Send` 返回错误；在 HTTP/2 上，过去的时刻只排入该流的重置帧，套接字写已经阻塞时要等连接关闭，`Send` 才返回错误；零值清除写时限，包括监听配置的写时限，该请求余下的写因而不再受配置的写时限约束，但不清除连接级的写字节超时；底层响应写出者不支持写时限时，该方法返回匹配 `net/http.ErrNotSupported` 的错误。`NewSSEWriter` 与 `SSEReply` 的签名不变。底层响应写出者链路提供 `FlushError() error` 时，`Send` 经 `net/http.ResponseController` 报告刷新错误，否则仍调用 `http.Flusher.Flush`。handler 为单条事件设定时限后，须在 `Send` 返回后调用 `SetWriteDeadline(time.Time{})` 以零值清除该时限；为排空打断而设定的过去时刻在 HTTP/1.1 上使流以 `Send` 的错误结束，在 HTTP/2 上套接字写未阻塞时使重置帧发出，套接字写已阻塞时要等连接关闭才使 `Send` 返回错误，入口模块随后放弃连接，该时限不必清除。SSE 回调在另一个协程观察 `Draining(ctx)`，信号关闭时设定过去的时限，从而结束阻塞的 `Send`（[ADR-http-request-response-kinds](../../../adr/adr-http-request-response-kinds.md)，见核心算法与流程中的监听写字节超时）；该协程须在回调返回时退出（经回调结束时关闭的局部通道或 `ctx.Done()`），且回调返回后不得再调用 `SetWriteDeadline`，否则观察协程在回调返回后仍然存留，会与底层响应写出者随后的复用竞争。
 
-**错误应答由公共集加覆盖声明。** 模块把一组 `Response` 作为公共失败集，`Failures(common, specific...)` 按状态合并：operation 同名状态的应答覆盖公共应答，任一侧独有的状态被加入。`Fault` 承载状态、问题类型、标题、详情、响应头与扩展成员（`Extensions`），handler 可以返回它，也可以 `panic` 它；入口模块只写出该 operation 声明过的状态，未声明的一律 500。**handler 返回的失败留在 `Problem.Cause` 里**：采纳的 Problem 自带原因时用它自己的（`Fault` 的原因是它本身），否则用 handler 返回的错误，回退到 500 时也一样；默认结构不把它写进响应体。**返回的失败按状态分级记一行日志**，经请求上下文里的 logger 写出，带 `operation`、`status` 与 `error` 三项：请求的 context 已结束、且错误匹配 `context.Canceled` 或 `context.DeadlineExceeded` 时记 Debug；应答状态是已声明的 503、而 handler 返回的错误匹配 `ErrDraining` 时也记 Debug，这是计划内的停机；状态未声明、回退到 500 时记 Error，并往 gin 上下文的错误列表里记一个固定类型的错误供观测层读取，它不带错误的文本；已声明的 5xx 记 Warn；已声明的 4xx 不记，访问日志里有它。响应已经开始流出去、`Fail` 不再写入时，这一行照记。动态响应头未声明、按缺陷答 500 的那一档只写缺陷的那一行，不重复记录。恢复层把携带 Problem 的 panic 只在该状态已声明时当作拒绝写出，其余 panic 仍按缺陷处理。`Response` 携带可选的问题类型（`ProblemResponseOf` 声明它）：入口模块在 handler 运行之前以某个状态拒绝请求（请求体绑定失败）时，写出该状态声明的问题类型，一个能力的绑定拒绝与它的 handler 拒绝因而使用同一套问题代码。**错误体结构是一份声明**（`ErrorShape`）：默认是 RFC 9457（[REF-rfc9457](../../../references.md)）问题文档 `ProblemDocument`，它对扩展成员开放，片段里的 `Problem` 组件因而带 `additionalProperties: true`；宿主交付自定义 `ErrorResponder` 时，用同一个结构声明它的错误应答，片段因此描述真正会写出的内容（[ADR-http-failure-responses](../../../adr/adr-http-failure-responses.md)）。**失败所带问题的扩展成员按命中应答声明的结构核对**，handler 返回的失败与恢复层接住的已声明 `Fault` panic 一样处理：结构是 `ProblemDocument`，或结构的 `_` 字段标了 `additionalProperties:"true"` 时，成员名不受限制；其余结构只接受它的 JSON 成员名，按 `encoding/json` 的规则取，内嵌结构的成员算在内。成员名不在其中、或成员的值无法编码为 JSON 时，按缺陷答 500，与未声明的动态响应头一样。与五个保留成员同名的扩展成员不算违例，写出时丢弃。`ProblemDocument` 也是解码用的结构：`json.Unmarshal` 把五个保留成员解进各字段，其余顶层成员原样放进 `Extensions`（成员名区分大小写），`json.Marshal` 把它们写回保留成员旁边。它因此实现 `json.Marshaler` 与 `json.Unmarshaler`；宿主声明自己的错误体结构时不内嵌它，用到的保留成员写成自己的字段，否则这两个方法会提升到宿主的结构上，解码时读不到宿主自己的成员。
+**错误应答由公共集加覆盖声明。** 模块把一组 `Response` 作为公共失败集，`Failures(common, specific...)` 按状态合并：operation 同名状态的应答覆盖公共应答，任一侧独有的状态被加入。`Fault` 承载状态、问题类型、标题、详情、响应头与扩展成员（`Extensions`），handler 可以返回它，也可以 `panic` 它；入口模块只写出该 operation 声明过的状态，未声明的一律 500。**handler 返回的失败留在 `Problem.Cause` 里**：采纳的 Problem 自带原因时用它自己的（`Fault` 的原因是它本身），否则用 handler 返回的错误，回退到 500 时也一样；默认结构不把它写进响应体。**返回的失败记一行日志，级别与记不记由分级决定**，经请求上下文里的 logger 写出，带 `operation`、`status` 与 `error` 三项。默认分级（`DefaultFailureGrade`）是：请求的 context 已结束、且错误匹配 `context.Canceled` 或 `context.DeadlineExceeded` 时记 Debug；应答状态是已声明的 503、而 handler 返回的错误匹配 `ErrDraining` 时也记 Debug，这是计划内的停机；状态未声明、回退到 500 时记 Error；已声明的 5xx 记 Warn；已声明的其余状态不记，访问日志里有它。宿主交付 `FailureGrader` 时改由它分级（见错误响应一节）；消息与三项属性仍由本模块按这五种情形给出，依次判定、取第一种成立的，分级只决定级别与记不记。状态未声明、回退到 500，且不是请求的 context 结束后的取消或超时时，本模块往 gin 上下文的错误列表里记一个固定类型的错误供观测层读取，它不带错误的文本，那一行日志记不记都照写。响应已经开始流出去、`Fail` 不再写入时，这一行照记。动态响应头未声明、按缺陷答 500 的那一档只写缺陷的那一行，不经分级，不重复记录。恢复层把携带 Problem 的 panic 只在该状态已声明时当作拒绝写出，其余 panic 仍按缺陷处理。`Response` 携带可选的问题类型（`ProblemResponseOf` 声明它）：入口模块在 handler 运行之前以某个状态拒绝请求（请求体绑定失败）时，写出该状态声明的问题类型，一个能力的绑定拒绝与它的 handler 拒绝因而使用同一套问题代码。**错误体结构是一份声明**（`ErrorShape`）：默认是 RFC 9457（[REF-rfc9457](../../../references.md)）问题文档 `ProblemDocument`，它对扩展成员开放，片段里的 `Problem` 组件因而带 `additionalProperties: true`；宿主交付自定义 `ErrorResponder` 时，用同一个结构声明它的错误应答，片段因此描述真正会写出的内容（[ADR-http-failure-responses](../../../adr/adr-http-failure-responses.md)）。**失败所带问题的扩展成员按命中应答声明的结构核对**，handler 返回的失败与恢复层接住的已声明 `Fault` panic 一样处理：结构是 `ProblemDocument`，或结构的 `_` 字段标了 `additionalProperties:"true"` 时，成员名不受限制；其余结构只接受它的 JSON 成员名，按 `encoding/json` 的规则取，内嵌结构的成员算在内。成员名不在其中、或成员的值无法编码为 JSON 时，按缺陷答 500，与未声明的动态响应头一样。与五个保留成员同名的扩展成员不算违例，写出时丢弃。`ProblemDocument` 也是解码用的结构：`json.Unmarshal` 把五个保留成员解进各字段，其余顶层成员原样放进 `Extensions`（成员名区分大小写），`json.Marshal` 把它们写回保留成员旁边。它因此实现 `json.Marshaler` 与 `json.Unmarshaler`；宿主声明自己的错误体结构时不内嵌它，用到的保留成员写成自己的字段，否则这两个方法会提升到宿主的结构上，解码时读不到宿主自己的成员。
 
 `pkg/internal/openapigen` 从同一份声明生成片段，桥接 `swaggest/openapi-go`（[REF-swaggest-openapi-go](../../../references.md)）做 JSON Schema（[REF-json-schema](../../../references.md)）反射与 OpenAPI 3.1 组装，把 gin 写法的路径改写成 OpenAPI 的路径模板（`:name` 与末段的 `*name` 都写成 `{name}`，后者另带 `x-speed-path-remainder`）；`pkg/http/openapigen` 是它的转出口，给位于 `pkg` 树之外、Go internal 规则够不到的宿主模块（如 `starters/`）使用同一个生成器；片段因此是构建产物，生成结果与提交的片段不一致即生成测试失败；每个声明 API 的模块都从自己的 operation 声明生成片段，没有手写的片段。`Spec` 给片段的文档与 API 根，`Operations` 给文档的内容；两者都在 `Resources` 里静态声明，都不参与路由（[ADR-http-openapi-generation](../../../adr/adr-http-openapi-generation.md)）。**片段的时刻一律是带 `Z` 的 UTC ISO 8601 时间串**，契约声明为 `type: string, format: date-time`；没有值的时刻写 `null`，可空字段由生成器显式标记可空（[ADR-api-time-format](../../../adr/adr-api-time-format.md)）；接口字段一律用下划线命名（[ADR-api-field-naming](../../../adr/adr-api-field-naming.md)）。
 
@@ -388,6 +388,28 @@ func Fail(c *gin.Context, p Problem)
 
 **写出入口取得的 `ErrorResponder` 由请求上下文的建立那一层放进请求上下文**，与 logger 同途，`Fail` 从 `c.Request.Context()` 取它。请求上下文里没有它时（没有经过本模块的链，例如测试里单独构造的上下文）用默认结构。
 
+**返回的失败怎样分级可由宿主决定。** 宿主按自己的错误码与原因给失败分类时，按状态的默认分级与它的规则不合，它只能再记一遍，或者放弃自己的规则。交付分级器 `FailureGrader` 的模块为操作 handler 返回的每一次失败决定那一行日志的级别与记不记（[ADR-http-failure-responses](../../../adr/adr-http-failure-responses.md)）：
+
+```go
+// ReturnedFailure 是操作 handler 返回的一次失败，入口模块正要按它作答。
+type ReturnedFailure struct {
+    Operation string // 操作 ID
+    Status    int    // 作答的状态：operation 声明了失败所带的状态时取它，否则是 500
+    Declared  bool   // 为 false 时作答回退到了 500
+    Err       error  // handler 返回的错误，原样不动
+}
+
+// FailureGrader 为返回的失败决定日志的级别与记不记。
+type FailureGrader interface {
+    GradeFailure(ctx context.Context, f ReturnedFailure) (level slog.Level, record bool)
+}
+
+// DefaultFailureGrade 是没有模块交付 FailureGrader 时的分级。
+func DefaultFailureGrade(ctx context.Context, f ReturnedFailure) (slog.Level, bool)
+```
+
+`ctx` 是这次请求的上下文，`OperationOf` 与链上各层绑进去的值都取得到。`GradeFailure` 在写出响应之前调用，每次返回的失败恰好一次，各请求之间并发。返回的级别可以是 `slog` 的任一级别，低于 logger 所开级别的照常不写出。分级器只决定级别与记不记：消息与 `operation`、`status`、`error` 三项属性仍由本模块给出，要带别的属性的宿主自己记一行，并让分级器返回不记；回退到 500 时记进 gin 错误列表的那个固定类型的错误也不随分级变化。只想改几种情形的分级器把其余的交给 `DefaultFailureGrade`。分级器由请求上下文的建立那一层放进请求上下文，与 `ErrorResponder` 同途；请求上下文里没有它时按默认分级。经分级的只有 `Operation` 与 `ReplyOperation` 的 handler 返回的失败：绑定拒绝、`Fail` 写出的拒绝、兜底层接住的 panic 与应答缺陷各记各的，不经分级器。分级器自己 panic 时，兜底层像接住链上任何一次 panic 一样作答。
+
 **排空信号**。不会自行结束的响应（服务端事件流、长轮询、被接管去跑别的协议的连接）要知道停机已经开始，才能自己收尾：
 
 ```go
@@ -424,7 +446,7 @@ type Dispatcher interface {
 }
 ```
 
-**`endpoint` 只用来找监听，作答的端点仍由选端决定。** 请求进入该监听的分派 handler，按 `r` 的路径与各端点的认领选端、跑选中端点的链，与经套接字到达、路径相同的请求由同一个端点作答；路径落在同一监听上另一个端点的认领之下时，作答的是那个端点。请求上下文按经套接字到达的请求建立：logger 与 `ErrorResponder` 由请求上下文的建立放进去，排空信号取该监听的。来源地址、`Host`、TLS 状态与请求头由调用方写在 `r` 上，链上各层据此判定；套接字一侧的设定不作用于它，即读取请求头的时限、请求头的大小上限与 TLS 握手。`w` 由调用方提供，它不实现 `Flusher` 或 `Hijacker` 时，流式应答与协议升级在这条路径上不可用。
+**`endpoint` 只用来找监听，作答的端点仍由选端决定。** 请求进入该监听的分派 handler，按 `r` 的路径与各端点的认领选端、跑选中端点的链，与经套接字到达、路径相同的请求由同一个端点作答；路径落在同一监听上另一个端点的认领之下时，作答的是那个端点。请求上下文按经套接字到达的请求建立：logger、`ErrorResponder` 与 `FailureGrader` 由请求上下文的建立放进去，排空信号取该监听的。来源地址、`Host`、TLS 状态与请求头由调用方写在 `r` 上，链上各层据此判定；套接字一侧的设定不作用于它，即读取请求头的时限、请求头的大小上限与 TLS 握手。`w` 由调用方提供，它不实现 `Flusher` 或 `Hijacker` 时，流式应答与协议升级在这条路径上不可用。
 
 **接入记录**。每个经本模块交给端点的请求都带一份接入记录，说明它从哪个端点进入本进程：
 
@@ -487,6 +509,8 @@ func OutcomeOf(ctx context.Context) (o Outcome, ok bool)
 **这条代价在真实宿主里会发生。** 根包 import `pkg/log`，而它在包初始化时把自己注册进进程级注册表，于是凡 import 了本模块的宿主都传递地拿到一个**已登记**的日志模块。已登记不等于在场：取用只认已有的实例，一条只运行级纳入本模块与业务模块、没有列举 `log.ModuleName` 也没有预置日志实例的命令里，日志模块不进参与集、不构造，本模块也就真的取不到它。这一支的表现与手工构造注册表时相同：请求路径上的日志进进程根 logger 的目的地，而不是配置的目的地，且不产生失败信号。
 
 本模块另声明对 `ErrorResponder` 功能的可选依赖：有模块交付它时，本模块写出的全部错误响应的结构由它决定；没有时用默认结构。这一项缺席不丢失信息，默认结构带着状态码与标题。多个模块交付它时取用以 `ErrAmbiguousProvider` 失败，启动随之失败。
+
+本模块另声明对 `FailureGrader` 功能的可选依赖：有模块交付它时，操作 handler 返回的失败那一行日志的级别与记不记由它决定；没有时按默认分级。这一项缺席不丢失信息，默认分级照常记下回退到 500 的失败与已声明的 5xx。多个模块交付它时取用以 `ErrAmbiguousProvider` 失败，启动随之失败。
 
 本模块另声明对 `i18n.Localizer` 与 `i18n.Resolver` 功能的可选依赖，并声明自己的消息目录（`i18n.Catalog` 资源）：有模块交付 `Localizer` 时，本模块自己写出的六类拒绝按请求语言渲染文本；有模块交付 `Resolver` 时，默认结构在 `Content-Language` 里写出所用的语言。没有装配引擎时这些拒绝回退到 `net/http` 的标准状态文本、也不写这个头。这些缺席都不丢失信息，拒绝仍带着状态码与标准说明（见错误响应一节）。
 
@@ -777,7 +801,7 @@ stateDiagram-v2
 
 日志模块缺失时不注入，下游的 `log.FromContext` 回退到进程根 logger。
 
-请求上下文里同时放着 `ErrorResponder`，写出错误响应的入口从那里取它（见外部接口契约）。
+请求上下文里同时放着 `ErrorResponder` 与 `FailureGrader`：写出错误响应的入口从那里取前者，为返回的失败记日志时从那里取后者（见外部接口契约）。
 
 ### 访问日志
 
@@ -903,7 +927,7 @@ stateDiagram-v2
 - **请求体解码**：接受编码的端点上，未接受的编码或叠加的多种编码答 415 并带 `Accept-Encoding`，编码头部读不出答 400；解码后越界不由本层答出，原因记进错误列表并写一行日志，状态码由 handler 决定（见请求解码一节）。
 - **监听地址查询被拒**：`ListenAddr` 对未声明的监听名返回匹配 `ErrUnknownListener` 的错误，对已声明但尚未绑定地址的监听返回匹配 `ErrNotAccepting` 的错误；绑定之后，排空中、`Stop` 返回之后与接受循环自行退出之后仍返回最后一次绑定的地址。
 - **错误响应的写出**：响应已经开始流出去时，`Fail` 不写入，只中止其后的 handler，已提交的状态码与响应体不被改写。
-- **操作 handler 返回的失败**：按声明决定状态，未声明的一律 500，原因留在 `Problem.Cause` 里；日志按状态与请求是否已结束分级，见外部接口契约中错误应答由公共集加覆盖声明的那一段。
+- **操作 handler 返回的失败**：按声明决定状态，未声明的一律 500，原因留在 `Problem.Cause` 里；日志默认按状态与请求是否已结束分级，宿主交付 `FailureGrader` 时由它分级，见外部接口契约中错误应答由公共集加覆盖声明的那一段与错误响应一节。
 - **各登记层与 handler 的 panic**：兜底层接住它并记一行日志，该请求随后结束，同一进程的其余连接照常服务。响应那一侧分两档：handler 尚未写出任何输出时，经错误响应的接口写出一次 500；头部已经提交之后再 panic 时状态码无法改写，该请求以已提交的形态结束，日志照写。**观测阶段自身的 panic 不由它应答**：那一次越过兜底层抵达 `net/http`，连接被关闭，调用方拿到连接中断。
 
 ### 非保证
@@ -933,6 +957,8 @@ gin 的 `*gin.Context` 只在它所属那次请求的处理期间有效：handle
 ## 扩展点
 
 **错误响应的结构**经可选接口接入：交付 `ErrorResponder` 的模块整体替换默认结构，不需要修改本模块（[ADR-http-errors](../../../adr/adr-http-errors.md)）。
+
+返回失败的日志分级同样经可选接口接入：交付 `FailureGrader` 的模块决定每次返回失败的记录写不写、写在哪个级别，没有交付时按 `DefaultFailureGrade`。
 
 **中间件**由各模块自己贡献，经登记接口接入。新增一种横切机制不修改本模块：它声明自己属于哪个阶段、在本阶段内相对哪些功能的位置，本模块按声明排序而不认识它做什么。**本模块自带的那些内建层是这条的一个例外**：访问日志、兜底层、请求体上限与请求解码是内建行为，不是登记：它们不加 `Endpoint` 的方法，各占自己那个固定位置，也不出现在任何一层的约束里（[ADR-http-recovery](../../../adr/adr-http-recovery.md)、[ADR-http-access-log](../../../adr/adr-http-access-log.md)、[ADR-http-body-limit](../../../adr/adr-http-body-limit.md)、[ADR-http-request-decoding](../../../adr/adr-http-request-decoding.md)）。
 
@@ -975,7 +1001,7 @@ gin 的 `*gin.Context` 只在它所属那次请求的处理期间有效：handle
 | 接入记录 `Entry`、`EntryOf`，访问记录里派生请求的接入端点 | 已实现 | `pkg/http/entry.go` `Entry`、`EntryOf`，`pkg/http/dispatch.go` `(*dispatch).handler`，`pkg/http/accesslog.go` `accessLog` |
 | 操作标识 `OperationOf` | 已实现 | `pkg/http/operation_context.go` `OperationOf`，`pkg/http/assemble.go` `(*endpoint).base`，`pkg/http/dispatch.go` `(*dispatch).handler`，`pkg/http/operation_bind.go` `bind`，`pkg/http/reply.go` `replyBind` |
 | 请求结果 `OutcomeOf` | 已实现 | `pkg/http/operation_context.go` `Outcome`、`OutcomeOf`，`pkg/http/problem.go` `Fail`，`pkg/http/recovery.go` `recovery`、`answerDefect`，`pkg/http/assemble.go` `(*endpoint).base`，`pkg/http/dispatch.go` `(*dispatch).handler` |
-| 操作 handler 返回的失败：原因与分级日志 | 已实现 | `pkg/http/operation_bind.go` `writeFailure` |
+| 操作 handler 返回的失败：原因、分级日志与宿主交付的分级器 | 已实现 | `pkg/http/operation_bind.go` `writeFailure`，`pkg/http/failure_grade.go` `ReturnedFailure`、`FailureGrader`、`DefaultFailureGrade`，`pkg/http/module.go` `Module` |
 | 工具导出的声明选项 `ExportTool` 与片段里的 `x-speed-mcp` | 已实现 | `pkg/http/tool.go` `Tool`、`ExportTool`、`ToolExtensionKey`、`ToolExtension`、`Tool.Extension`，`pkg/http/operation.go` `resolveOptions`；`pkg/internal/openapigen` `applyTools` |
 | operation 路径末段捕获剩余路径的参数与片段里的 `x-speed-path-remainder` | 已实现 | `pkg/http/operation.go` `PathRemainderExtensionKey`、`NewOperation`、`NewReplyOperation`、`Operation.Descriptor`、`ReplyOperation.Descriptor`、`Operation.Handle`、`ReplyOperation.Handle`、`validateOperationPath`、`validCatchAllName`、`catchAllName`，`pkg/http/operation_bind.go` `bindParameters`、`catchAllParameter`；`pkg/internal/openapigen` `ginPathToOpenAPI`、`catchAllParameterName`、`hasPathParameter`、`applyPathRemainders` |
 | 参数的 `default`：请求没有给出时由绑定施加，兑现不了的声明 panic | 已实现 | `pkg/http/operation_bind.go` `bindParameters`、`validateOperationInput`，`pkg/http/operation.go` `NewOperation`、`NewReplyOperation`、`Operation.Descriptor`、`ReplyOperation.Descriptor`、`Operation.Handle`、`ReplyOperation.Handle` |

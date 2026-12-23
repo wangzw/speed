@@ -309,7 +309,7 @@ func operationDispatchRigFor(t *testing.T, settings endpointSettings, register f
 	r.seal()
 
 	ep := r.endpoints[settings.name]
-	handler, err := ep.assemble(nil, logger, nil, nil, nil)
+	handler, err := ep.assemble(nil, logger, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("assembling endpoint %q: %v", settings.name, err)
 	}
