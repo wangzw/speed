@@ -203,8 +203,7 @@ func TestSnapshotZeroLengthSourceWritesEmptyTarget(t *testing.T) {
 		dir := t.TempDir()
 		sourceDir := filepath.Join(dir, "source")
 		targetDir := filepath.Join(dir, "target")
-		walDir := filepath.Join(dir, "wal")
-		for _, subdir := range []string{sourceDir, targetDir, walDir} {
+		for _, subdir := range []string{sourceDir, targetDir} {
 			if err := os.Mkdir(subdir, 0o755); err != nil {
 				t.Fatalf("creating %s: %v", subdir, err)
 			}
@@ -212,12 +211,6 @@ func TestSnapshotZeroLengthSourceWritesEmptyTarget(t *testing.T) {
 		source := filepath.Join(sourceDir, "empty.db")
 		if err := os.WriteFile(source, nil, 0o600); err != nil {
 			t.Fatalf("writing the zero-length source: %v", err)
-		}
-		walSource := filepath.Join(walDir, "source.db")
-		pool := createWALIntegrityDatabase(t, walSource)
-		copyIntegrityFile(t, walSource+"-wal", source+"-wal")
-		if err := pool.Close(); err != nil {
-			t.Fatalf("closing the WAL fixture: %v", err)
 		}
 		journal := []byte{0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7}
 		if err := os.WriteFile(source+"-journal", journal, 0o600); err != nil {
@@ -228,7 +221,6 @@ func TestSnapshotZeroLengthSourceWritesEmptyTarget(t *testing.T) {
 			t.Fatalf("writing the previous target: %v", err)
 		}
 		beforeSource := snapshotIntegrityDirectory(t, sourceDir)
-		walBefore := readIntegrityFile(t, source+"-wal")
 		if err := Snapshot(t.Context(), source, target); err != nil {
 			t.Fatalf("Snapshot of a zero-length source returned %v", err)
 		}
@@ -243,9 +235,6 @@ func TestSnapshotZeroLengthSourceWritesEmptyTarget(t *testing.T) {
 			t.Errorf("snapshot permission is %o, want 600", info.Mode().Perm())
 		}
 		requireIntegrityDirectoryUnchanged(t, sourceDir, beforeSource, "")
-		if got := readIntegrityFile(t, source+"-wal"); !bytes.Equal(got, walBefore) {
-			t.Error("Snapshot of a zero-length source changed the source -wal")
-		}
 		if got := readIntegrityFile(t, source+"-journal"); !bytes.Equal(got, journal) {
 			t.Error("Snapshot of a zero-length source changed the source -journal")
 		}
@@ -343,6 +332,349 @@ func TestSnapshotZeroLengthSourceWritesEmptyTarget(t *testing.T) {
 		}
 		requireNoSnapshotTemp(t, targetDir, filepath.Base(target))
 	})
+}
+
+func requireSnapshotRefusesShortSource(t *testing.T, want error, data []byte, sideName string, sideData []byte) {
+	t.Helper()
+	root := t.TempDir()
+	sourceDir := filepath.Join(root, "source")
+	targetDir := filepath.Join(root, "target")
+	for _, dir := range []string{sourceDir, targetDir} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatalf("creating %s: %v", dir, err)
+		}
+	}
+	source := filepath.Join(sourceDir, "short.db")
+	if err := os.WriteFile(source, data, 0o600); err != nil {
+		t.Fatalf("writing %s: %v", source, err)
+	}
+	if sideName != "" {
+		if err := os.WriteFile(source+sideName, sideData, 0o600); err != nil {
+			t.Fatalf("writing %s: %v", source+sideName, err)
+		}
+	}
+	target := filepath.Join(targetDir, "snapshot.db")
+	old := []byte("existing target bytes")
+	if err := os.WriteFile(target, old, 0o600); err != nil {
+		t.Fatalf("writing the existing target: %v", err)
+	}
+	before := snapshotIntegrityDirectory(t, sourceDir)
+	err := Snapshot(t.Context(), source, target)
+	requireOnlySentinel(t, err, want)
+	if !strings.Contains(err.Error(), source) {
+		t.Errorf("error %v does not name the database path %s", err, source)
+	}
+	var sqliteErr *moderncsqlite.Error
+	if errors.As(err, &sqliteErr) {
+		t.Errorf("error %v carries a *moderncsqlite.Error; a short file is rejected before SQLite opens it", err)
+	}
+	requireIntegrityDirectoryUnchanged(t, sourceDir, before, "")
+	if after := readIntegrityFile(t, source); !bytes.Equal(after, data) {
+		t.Error("Snapshot changed the bytes of a short source")
+	}
+	if sideName != "" {
+		if after := readIntegrityFile(t, source+sideName); !bytes.Equal(after, sideData) {
+			t.Errorf("Snapshot changed the %s beside a short source", sideName)
+		}
+	}
+	if after := readIntegrityFile(t, target); !bytes.Equal(after, old) {
+		t.Error("Snapshot of a short source changed the existing target")
+	}
+	requireNoSnapshotTemp(t, targetDir, filepath.Base(target))
+}
+
+// TestSnapshotShortFileSource checks that a non-empty source shorter than the SQLite header
+// reports ErrCorrupt before SQLite opens it, that a hot journal beside it reports ErrHotJournal
+// first, leaves side files and the target untouched and creates no temporary file, while 100
+// bytes still reaches SQLite.
+func TestSnapshotShortFileSource(t *testing.T) {
+	full := filepath.Join(t.TempDir(), "full.db")
+	healthyIntegrityDatabase(t, full)
+	realPrefix := readIntegrityFile(t, full)[:50]
+
+	cases := []struct {
+		name string
+		data []byte
+	}{
+		{"1 byte", []byte{0x01}},
+		{"2 bytes", []byte{0x01, 0x02}},
+		{"50 bytes", bytes.Repeat([]byte{0x5a}, 50)},
+		{"99 bytes", bytes.Repeat([]byte{0x5a}, 99)},
+		{"first 50 bytes of a database", realPrefix},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			requireSnapshotRefusesShortSource(t, ErrCorrupt, c.data, "", nil)
+		})
+	}
+
+	t.Run("non-empty -wal", func(t *testing.T) {
+		requireSnapshotRefusesShortSource(t, ErrCorrupt, bytes.Repeat([]byte{0x5a}, 50), "-wal", []byte("non-empty wal bytes"))
+	})
+
+	t.Run("hot -journal", func(t *testing.T) {
+		journal := []byte{0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7}
+		requireSnapshotRefusesShortSource(t, ErrHotJournal, bytes.Repeat([]byte{0x5a}, 50), "-journal", journal)
+	})
+
+	t.Run("100-byte boundary", func(t *testing.T) {
+		dir := t.TempDir()
+		source := filepath.Join(dir, "plain.db")
+		data := bytes.Repeat([]byte("x"), 100)
+		if err := os.WriteFile(source, data, 0o600); err != nil {
+			t.Fatalf("writing %s: %v", source, err)
+		}
+		before := snapshotIntegrityDirectory(t, dir)
+		targetDir, target := snapshotTargetPath(t)
+		old := []byte("existing target bytes")
+		if err := os.WriteFile(target, old, 0o600); err != nil {
+			t.Fatalf("writing the existing target: %v", err)
+		}
+		err := Snapshot(t.Context(), source, target)
+		requireOnlySentinel(t, err, ErrCorrupt)
+		var sqliteErr *moderncsqlite.Error
+		if !errors.As(err, &sqliteErr) {
+			t.Errorf("error %v does not carry a *moderncsqlite.Error; a 100-byte file reaches SQLite", err)
+		} else if sqliteErr.Code() != sqlite3.SQLITE_NOTADB {
+			t.Errorf("SQLite error code is %d, want SQLITE_NOTADB (%d)", sqliteErr.Code(), sqlite3.SQLITE_NOTADB)
+		}
+		requireIntegrityDirectoryUnchanged(t, dir, before, "")
+		if after := readIntegrityFile(t, source); !bytes.Equal(after, data) {
+			t.Error("Snapshot changed the bytes of a 100-byte source")
+		}
+		if after := readIntegrityFile(t, target); !bytes.Equal(after, old) {
+			t.Error("Snapshot of a 100-byte non-SQLite file changed the existing target")
+		}
+		requireNoSnapshotTemp(t, targetDir, filepath.Base(target))
+	})
+
+	t.Run("short source without read permission", func(t *testing.T) {
+		dir := t.TempDir()
+		source := filepath.Join(dir, "short.db")
+		if err := os.WriteFile(source, bytes.Repeat([]byte{0x5a}, 50), 0o600); err != nil {
+			t.Fatalf("writing %s: %v", source, err)
+		}
+		if err := os.Chmod(source, 0o000); err != nil {
+			t.Fatalf("removing read permission from %s: %v", source, err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(source, 0o600) })
+		if file, err := os.Open(source); err == nil {
+			_ = file.Close()
+			t.Skip("this process can read a file without read permission")
+		}
+		targetDir, target := snapshotTargetPath(t)
+		old := []byte("existing target bytes")
+		if err := os.WriteFile(target, old, 0o600); err != nil {
+			t.Fatalf("writing the existing target: %v", err)
+		}
+		err := Snapshot(t.Context(), source, target)
+		requireOnlySentinel(t, err, ErrUnreadable)
+		if !strings.Contains(err.Error(), source) {
+			t.Errorf("error %v does not name the unreadable path %s", err, source)
+		}
+		if after := readIntegrityFile(t, target); !bytes.Equal(after, old) {
+			t.Error("Snapshot of an unreadable short source changed the existing target")
+		}
+		requireNoSnapshotTemp(t, targetDir, filepath.Base(target))
+	})
+}
+
+// TestSnapshotUnsupportedFileFormat checks that a source whose SQLite format is unsupported
+// reports ErrCorrupt with the driver error in the chain, changes no source byte and keeps an
+// existing target.
+func TestSnapshotUnsupportedFileFormat(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "format.db")
+	healthyIntegrityDatabase(t, source)
+	writeSchemaFormat(t, source, 5)
+	before := snapshotIntegrityDirectory(t, dir)
+	dataBefore := readIntegrityFile(t, source)
+	targetDir, target := snapshotTargetPath(t)
+	old := []byte("existing target content")
+	if err := os.WriteFile(target, old, 0o600); err != nil {
+		t.Fatalf("writing the existing target: %v", err)
+	}
+	err := Snapshot(t.Context(), source, target)
+	requireOnlySentinel(t, err, ErrCorrupt)
+	if !strings.Contains(err.Error(), source) {
+		t.Errorf("error %v does not name the database path %s", err, source)
+	}
+	var sqliteErr *moderncsqlite.Error
+	if !errors.As(err, &sqliteErr) {
+		t.Errorf("error %v does not carry a *moderncsqlite.Error", err)
+	} else if sqliteErr.Code()&0xff != sqlite3.SQLITE_ERROR {
+		t.Errorf("SQLite primary error code is %d, want SQLITE_ERROR (%d)", sqliteErr.Code()&0xff, sqlite3.SQLITE_ERROR)
+	}
+	requireIntegrityDirectoryUnchanged(t, dir, before, "")
+	if after := readIntegrityFile(t, source); !bytes.Equal(after, dataBefore) {
+		t.Error("Snapshot changed the bytes of a database with an unsupported format")
+	}
+	if after := readIntegrityFile(t, target); !bytes.Equal(after, old) {
+		t.Error("Snapshot of a database with an unsupported format changed the existing target")
+	}
+	requireNoSnapshotTemp(t, targetDir, filepath.Base(target))
+}
+
+// TestSnapshotZeroLengthSourceWithWAL checks that a zero-length source beside a non-empty -wal,
+// with or without a hot -journal, reports ErrCorrupt, leaves its side files unchanged and writes
+// nothing.
+func TestSnapshotZeroLengthSourceWithWAL(t *testing.T) {
+	for _, withJournal := range []bool{false, true} {
+		name := "non-empty -wal"
+		if withJournal {
+			name = "non-empty -wal and hot -journal"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			sourceDir := filepath.Join(root, "source")
+			targetDir := filepath.Join(root, "target")
+			for _, dir := range []string{sourceDir, targetDir} {
+				if err := os.Mkdir(dir, 0o755); err != nil {
+					t.Fatalf("creating %s: %v", dir, err)
+				}
+			}
+			source := filepath.Join(sourceDir, "empty.db")
+			if err := os.WriteFile(source, nil, 0o600); err != nil {
+				t.Fatalf("writing the zero-length source: %v", err)
+			}
+			wal := []byte("non-empty wal bytes")
+			if err := os.WriteFile(source+"-wal", wal, 0o600); err != nil {
+				t.Fatalf("writing the -wal file: %v", err)
+			}
+			var journal []byte
+			if withJournal {
+				journal = []byte{0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7}
+				if err := os.WriteFile(source+"-journal", journal, 0o600); err != nil {
+					t.Fatalf("writing the hot journal: %v", err)
+				}
+			}
+			target := filepath.Join(targetDir, "snapshot.db")
+			old := []byte("previous snapshot bytes")
+			if err := os.WriteFile(target, old, 0o644); err != nil {
+				t.Fatalf("writing the previous target: %v", err)
+			}
+			beforeSource := snapshotIntegrityDirectory(t, sourceDir)
+			err := Snapshot(t.Context(), source, target)
+			requireOnlySentinel(t, err, ErrCorrupt)
+			if !strings.Contains(err.Error(), source) {
+				t.Errorf("error %v does not name the database path %s", err, source)
+			}
+			requireIntegrityDirectoryUnchanged(t, sourceDir, beforeSource, "")
+			if got := readIntegrityFile(t, source+"-wal"); !bytes.Equal(got, wal) {
+				t.Error("Snapshot changed the -wal beside a zero-length source")
+			}
+			if withJournal {
+				if got := readIntegrityFile(t, source+"-journal"); !bytes.Equal(got, journal) {
+					t.Error("Snapshot changed the -journal beside a zero-length source")
+				}
+			}
+			if got := readIntegrityFile(t, source); len(got) != 0 {
+				t.Errorf("Snapshot gave the zero-length source %d bytes", len(got))
+			}
+			if got := readIntegrityFile(t, target); !bytes.Equal(got, old) {
+				t.Error("Snapshot of a zero-length source beside a -wal changed the existing target")
+			}
+			requireNoSnapshotTemp(t, targetDir, filepath.Base(target))
+			if entries := snapshotIntegrityDirectory(t, targetDir); len(entries) != 1 {
+				t.Errorf("target directory has %d entries after the refusal, want only the target", len(entries))
+			}
+		})
+	}
+}
+
+// TestSnapshotZeroLengthSideFileVariants checks that an empty -wal, a -wal that is a directory, a
+// -wal that is a symbolic link to a non-empty file and a -journal alone leave a zero-length source
+// producing an empty target with its directory unchanged.
+func TestSnapshotZeroLengthSideFileVariants(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, root, source string) func()
+	}{
+		{"zero-length -wal", func(t *testing.T, root, source string) func() {
+			if err := os.WriteFile(source+"-wal", nil, 0o600); err != nil {
+				t.Fatalf("writing the empty -wal: %v", err)
+			}
+			return func() {
+				if got := readIntegrityFile(t, source+"-wal"); len(got) != 0 {
+					t.Errorf("the -wal gained %d bytes", len(got))
+				}
+			}
+		}},
+		{"-wal is a directory", func(t *testing.T, root, source string) func() {
+			if err := os.Mkdir(source+"-wal", 0o755); err != nil {
+				t.Fatalf("creating the -wal directory: %v", err)
+			}
+			return func() {}
+		}},
+		{"-wal is a symbolic link to a non-empty file", func(t *testing.T, root, source string) func() {
+			target := filepath.Join(root, "other-wal")
+			contents := []byte("non-empty wal target bytes")
+			if err := os.WriteFile(target, contents, 0o600); err != nil {
+				t.Fatalf("writing %s: %v", target, err)
+			}
+			if err := os.Symlink(target, source+"-wal"); err != nil {
+				t.Skipf("creating a symbolic link is unsupported: %v", err)
+			}
+			return func() {
+				if got := readIntegrityFile(t, target); !bytes.Equal(got, contents) {
+					t.Error("Snapshot changed the file the -wal links to")
+				}
+			}
+		}},
+		{"-journal alone", func(t *testing.T, root, source string) func() {
+			journal := []byte{0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7}
+			if err := os.WriteFile(source+"-journal", journal, 0o600); err != nil {
+				t.Fatalf("writing the hot journal: %v", err)
+			}
+			return func() {
+				if got := readIntegrityFile(t, source+"-journal"); !bytes.Equal(got, journal) {
+					t.Error("Snapshot changed the -journal")
+				}
+			}
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			sourceDir := filepath.Join(root, "source")
+			if err := os.Mkdir(sourceDir, 0o755); err != nil {
+				t.Fatalf("creating %s: %v", sourceDir, err)
+			}
+			source := filepath.Join(sourceDir, "empty.db")
+			if err := os.WriteFile(source, nil, 0o600); err != nil {
+				t.Fatalf("writing the zero-length source: %v", err)
+			}
+			verify := c.setup(t, root, source)
+			beforeSource := snapshotIntegrityDirectory(t, sourceDir)
+			targetDir, target := snapshotTargetPath(t)
+			old := []byte("previous snapshot bytes")
+			if err := os.WriteFile(target, old, 0o644); err != nil {
+				t.Fatalf("writing the previous target: %v", err)
+			}
+			if err := Snapshot(t.Context(), source, target); err != nil {
+				t.Fatalf("Snapshot of a zero-length source returned %v", err)
+			}
+			info, err := os.Stat(target)
+			if err != nil {
+				t.Fatalf("statting the snapshot: %v", err)
+			}
+			if info.Size() != 0 {
+				t.Errorf("snapshot of a zero-length source has %d bytes, want 0", info.Size())
+			}
+			if info.Mode().Perm() != 0o600 {
+				t.Errorf("snapshot permission is %o, want 600", info.Mode().Perm())
+			}
+			requireIntegrityDirectoryUnchanged(t, sourceDir, beforeSource, "")
+			if got := readIntegrityFile(t, source); len(got) != 0 {
+				t.Errorf("Snapshot gave the zero-length source %d bytes", len(got))
+			}
+			requireNoSnapshotTemp(t, targetDir, filepath.Base(target))
+			if entries := snapshotIntegrityDirectory(t, targetDir); len(entries) != 1 {
+				t.Errorf("target directory has %d entries after snapshot, want only the target", len(entries))
+			}
+			verify()
+		})
+	}
 }
 
 // TestSnapshotIsConsistentUnderWrites checks that a snapshot taken while WAL transactions commit
@@ -1289,7 +1621,7 @@ func TestSnapshotReportsSourceFailures(t *testing.T) {
 
 	t.Run("not a SQLite database", func(t *testing.T) {
 		source := filepath.Join(t.TempDir(), "plain.db")
-		if err := os.WriteFile(source, []byte("this file is not a SQLite database\n"), 0o600); err != nil {
+		if err := os.WriteFile(source, nonSQLiteFileBytes(), 0o600); err != nil {
 			t.Fatalf("writing %s: %v", source, err)
 		}
 		targetDir, target := snapshotTargetPath(t)
