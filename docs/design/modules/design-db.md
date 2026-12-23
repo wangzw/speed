@@ -276,6 +276,8 @@ GORM 的终结方法 `DB.Scan` 执行的语句（`db.Raw(…).Scan(&dest)`、`db
 
 **GORM 有几条路径不经任何句柄的 logger 写出**，日志配置的目的地、级别、置空的 `outputs` 与脱敏都管不到它们，也在保证之外：模式解析器报告解析不了的模型与签名不对的钩子，经 GORM 包级的默认 logger，由标准库 `log` 写标准输出，文本写着失败的原因；`DB.Scan` 执行期间 GORM 的记录器顶替句柄，把 Warn、Error 交给 GORM 的默认 logger（它只写 Warn 及以上，Info 在那里被丢弃），期间经句柄的 logger 发出的 Warn 与 Error 因而落到标准输出，本仓库的代码走不到这里，只有宿主自己的回调经语句的 logger 写消息才会；`DryRun` 下的迁移器自己用 `fmt.Println` 打印每一条语句。本模块不替换 GORM 的包级 logger，缘由见 [ADR-db-logging](../../adr/adr-db-logging.md)。
 
+**测试支持**。`pkg/db/sqlite/sqlitetest` 导出 `Open(t testing.TB, modules ...core.Module) db.Database`，是给宿主的测试用的 SQLite 数据库夹具（[ADR-shared-backend-unit](../../adr/adr-shared-backend-unit.md)）：它在 `t.TempDir` 下建一个数据库文件，用真实的配置加载器预置 `db.sqlite` 的定位符，登记 `config`、`db.sqlite` 与给定的模块，让它们作为参与者把装配驱动到 `Migrate` 阶段，因此给定模块声明的迁移已施加、声明的插件已装上；句柄持有到测试清理时才关闭，装配随之停机，连接池关闭。交出的是 `db.sqlite` 自己的 `New` 构造的实例，句柄上有引擎标记、约束分类与字段加密，经 `Migrate` 的来历核对。每次调用是各自独立的装配与数据库文件。夹具不带配置参数：给定的模块声明的输入项有缺省值的照常取缺省，必填而没有值的使这次打开失败。装配到不了 `Migrate`（迁移失败、缺提供者、必填项没有值）时，测试以驱动返回的错误失败。夹具只带进 SQLite 驱动，不 import PostgreSQL 实现子包；PostgreSQL 的对应夹具暂不提供。
+
 ## 依赖
 
 `pkg/db` 根包 import GORM、`pkg/core`、`pkg/config` 与 `pkg/log`：GORM 出现在接口上，`core` 用于资源与实例查询，`config` 用于声明输入项，`log` 提供可选依赖的功能标识与进程根 logger。
@@ -288,7 +290,7 @@ GORM 的终结方法 `DB.Scan` 执行的语句（`db.Raw(…).Scan(&dest)`、`db
 
 可选依赖在对方在场时照常参与定序。交付 `Logger` 功能、自己又对 `db.Database` 声明依赖的模块（日志的目的地放在数据库里即是）经这条可选的边与本模块成环，装配以 `core.ErrDependencyCycle` 启动失败，错误点名这个环。日志模块自己不依赖任何功能，本仓库里也没有这种形态的模块（见 [core](design-core.md)）。
 
-实现子包 import 根包与自己那个方言的驱动，`pkg/db/postgres` 与 `pkg/db/sqlite` 互不 import。驱动不出现在接口上，换一个实现子包不改变任何依赖方的代码。
+实现子包 import 根包与自己那个方言的驱动，`pkg/db/postgres` 与 `pkg/db/sqlite` 互不 import。驱动不出现在接口上，换一个实现子包不改变任何依赖方的代码。`pkg/db/sqlite/sqlitetest` 是 SQLite 实现子包下的测试夹具子包，import `pkg/db/sqlite`，不 import PostgreSQL 实现子包，`pkg` 内也没有非测试代码 import 它（见外部接口契约的测试支持）。
 
 SQLite 实现子包绑定纯 Go 的驱动 `modernc.org/sqlite`（[REF-modernc-sqlite](../../references.md)），GORM 方言由仓库自己在 `pkg/internal/sqlitedialect` 维护（取自 `glebarez/sqlite` v1.11.0，MIT）：构建不要求 C 工具链，`CGO_ENABLED=0` 的宿主同样用得了这个方言。
 
@@ -535,6 +537,7 @@ sequenceDiagram
 | 插件的安装 | 已实现 | `pkg/db/plugins.go` `collectPlugins`、`installPlugins`、`pkg/db/handle.go` `newDatabase` |
 | 预置实例的拒收与 `ErrForeignInstance` | 已实现 | `pkg/db/module.go` `NewModule`、`Spec.ownProduct`、`closeInstance`、`deliveredHandle`、`pkg/db/errors.go` `ErrForeignInstance` |
 | 迁移的收齐与应用 | 已实现 | `pkg/db/migrate.go` `collectMigrations`、`applyMigrations` |
+| 给宿主测试用的 SQLite 已迁移数据库夹具 | 已实现 | `pkg/db/sqlite/sqlitetest/sqlitetest.go` `Open`；`pkg/db/sqlite/sqlitetest/deps_test.go` |
 | 迁移的跨进程互斥 | 已实现 | `pkg/db/migrate.go` `MigrationLock`、`pkg/db/postgres/lock.go` `NewMigrationLock` |
 | PostgreSQL 实现子包 | 已实现 | `pkg/db/postgres/module.go` `Module` |
 | SQLite 实现子包 | 已实现 | `pkg/db/sqlite/sqlite.go` `Module` |

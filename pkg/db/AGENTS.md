@@ -25,6 +25,12 @@ The API is the package's godoc, the root package's and each subpackage's. Read
   in `deps_test.go` is the gate that stands in for it.
 - **A driver belongs to the subpackage that binds it.** The root package reaches
   an engine only through the `Spec.Dialector` an implementation hands it.
+- **The one test fixture exported to hosts is `sqlite/sqlitetest`.** `Open`
+  drives the SQLite module and the modules it is given to the migration stage in
+  an assembly of its own and holds the handle until the test ends. It takes no
+  configuration. It imports no PostgreSQL package and not `pkg/internal/dbtest`,
+  which imports both drivers, and no non-test code of `pkg` imports it;
+  `sqlitetest/deps_test.go` holds both.
 - **The root package registers no module of its own.** Each engine's subpackage
   does it in its own `init`, so a host that imports an engine has it available
   as soon as a command names it on its tree. The command has to name it: the

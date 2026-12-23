@@ -15,6 +15,10 @@ sources and which host identity a case runs against.
   under `pkg/mail` both call `Reader`; a package under `pkg/sms` cannot import an
   `internal` package of `pkg/mail`, and both directories are under the one `pkg`
   module's `internal/`.
+- **`pkg/db/sqlite/sqlitetest` calls it from non-test code.** It builds the
+  reader for the database fixture it exports to hosts. No reader is exported: a
+  host that wants a real `config.Reader` calls `config.Load` over its own host
+  identity module.
 - **It is the authentication capability's `authntest` reader without the authn
   dependency.** A carrier reads its own sections and must not pull the
   authentication capability into its tests, so this local reader is what keeps

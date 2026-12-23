@@ -38,6 +38,10 @@ of its own is a unit of its own under the `pkg` module's `internal/`.
   placeholder module that declares only the capability instead.
 - **It is reachable only from inside the `pkg` module**, and only from tests:
   nothing but a `_test.go` file imports it.
+- **It is not the fixture a host imports.** `pkg/db/sqlite/sqlitetest` is the one
+  database fixture exported to hosts: it drives the migration stage and imports
+  no PostgreSQL package, and it does not import this package, which imports both
+  drivers. A change here neither reaches it nor needs to follow it.
 - **The PostgreSQL locator comes from `pkg/internal/pgpool/pgtest`.** This unit
   starts no server of its own.
 
