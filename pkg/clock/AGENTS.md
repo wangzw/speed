@@ -9,8 +9,8 @@ than by the machine's. The root package is the capability and its module;
   `WithDeadline`, `WithTimeout`, `Of`, and the module `clock`, which
   delivers `Real()` exclusively.
 - `pkg/clock/clocktest` — `Manual`, a clock that moves only when the test
-  calls `Advance` or `Set`, and reports how many timers wait and when the
-  earliest is due.
+  calls `Advance` or `Set`, and reports how many timers wait and when each
+  is due, earliest first.
 
 The API is the package's godoc; the design is
 `docs/design/modules/design-clock.md`.

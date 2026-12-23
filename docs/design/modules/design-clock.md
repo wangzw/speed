@@ -8,7 +8,7 @@
 - **给依赖方一个取用入口。** `Of(reg)` 返回注册表里交付的时钟，没有提供者时返回真实时钟。
 - **按时钟设 context 期限。** `WithDeadline` 与 `WithTimeout` 返回的 context 在时钟读数到达期限时结束，结束原因是 `context.DeadlineExceeded`。
 - **给出不带单调读数的 UTC 时刻。** `NowUTC` 供写进存储、绑定为查询参数的时刻使用。
-- **提供手动时钟。** 测试支持子包 `pkg/clock/clocktest` 的 `Manual` 只在调用方推进时前进，能报告挂起的定时器个数与最早的到期时刻。
+- **提供手动时钟。** 测试支持子包 `pkg/clock/clocktest` 的 `Manual` 只在调用方推进时前进，能报告挂起的定时器个数、各自的到期时刻与其中最早的那个。
 
 ### 非职责
 
@@ -77,9 +77,10 @@ func (m *Manual) Advance(d time.Duration)
 func (m *Manual) Set(t time.Time)
 func (m *Manual) Waiters() int
 func (m *Manual) NextDeadline() (time.Time, bool)
+func (m *Manual) Deadlines() []time.Time
 ```
 
-`*Manual` 实现 `clock.Clock`。`Waiters` 是已布置且尚未触发、尚未停止的定时器、`AfterFunc` 与周期触发的个数；`NextDeadline` 是它们之中最早的到期时刻，没有时返回 `false`。触发的规则见核心算法与流程。
+`*Manual` 实现 `clock.Clock`。`Waiters` 是已布置且尚未触发、尚未停止的定时器、`AfterFunc` 与周期触发的个数；`NextDeadline` 是它们之中最早的到期时刻，没有时返回 `false`。`Deadlines` 列出它们各自的到期时刻，一个占一项，按触发的先后排列：到期时刻从早到晚，相同的按布置的先后；周期触发列的是它的下一个周期点。它的长度等于 `Waiters()`，不为空时第一项就是 `NextDeadline()`；返回的是副本，调用方改它不影响时钟。触发的规则见核心算法与流程。
 
 本模块处于早期阶段，接口不做稳定性承诺（[ADR-no-stability-promise](../../adr/adr-no-stability-promise.md)）：`Clock`、`Timer`、`Ticker` 是接口，给它们加一个方法会让宿主自己的实现不再满足它们。
 
@@ -95,9 +96,9 @@ func (m *Manual) NextDeadline() (time.Time, bool)
 
 手动时钟从 `T0` 开始，一个模块在 `Start` 里布置了 30 秒的周期触发，测试又用 `WithTimeout(ctx, m, 5*time.Second)` 设了一个期限：
 
-1. 两者布置之后，`Waiters()` 为 2，`NextDeadline()` 为 `T0+5s`。
-2. `Advance(5*time.Second)`：读数变为 `T0+5s`，为期限布置的定时器触发；context 随后在另一个协程里结束，可能晚于 `Advance` 返回，测试因此等 `Done()` 关闭，之后 `Err()` 是 `context.DeadlineExceeded`；`Waiters()` 为 1，`NextDeadline()` 为 `T0+30s`。
-3. `Advance(70*time.Second)`：读数变为 `T0+75s`，周期触发越过了 `T0+30s` 与 `T0+60s` 两个周期点，通道里放入一个值 `T0+60s`；下一个周期点是 `T0+90s`，`NextDeadline()` 为 `T0+90s`。
+1. 两者布置之后，`Waiters()` 为 2，`NextDeadline()` 为 `T0+5s`，`Deadlines()` 为 `[T0+5s, T0+30s]`。
+2. `Advance(5*time.Second)`：读数变为 `T0+5s`，为期限布置的定时器触发；context 随后在另一个协程里结束，可能晚于 `Advance` 返回，测试因此等 `Done()` 关闭，之后 `Err()` 是 `context.DeadlineExceeded`；`Waiters()` 为 1，`NextDeadline()` 为 `T0+30s`，`Deadlines()` 为 `[T0+30s]`。
+3. `Advance(70*time.Second)`：读数变为 `T0+75s`，周期触发越过了 `T0+30s` 与 `T0+60s` 两个周期点，通道里放入一个值 `T0+60s`；下一个周期点是 `T0+90s`，`NextDeadline()` 为 `T0+90s`，`Deadlines()` 为 `[T0+90s]`。
 
 ### 手动时钟的触发
 

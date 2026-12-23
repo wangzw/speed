@@ -124,6 +124,21 @@ func (m *Manual) NextDeadline() (time.Time, bool) {
 	return m.pending[0].deadline, true
 }
 
+// Deadlines returns the deadline of every waiter Waiters counts, in the
+// order they fire: earliest first, waiters due at the same instant in the
+// order they were armed. A running ticker contributes its next period
+// point. The result is a new slice the caller may change; it is empty when
+// nothing is armed.
+func (m *Manual) Deadlines() []time.Time {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	deadlines := make([]time.Time, len(m.pending))
+	for i, w := range m.pending {
+		deadlines[i] = w.deadline
+	}
+	return deadlines
+}
+
 func startCallbacks(callbacks []func()) {
 	for _, f := range callbacks {
 		go f()

@@ -67,6 +67,32 @@ func manualTimerOf(t *testing.T, timer clock.Timer) *manualTimer {
 	return mt
 }
 
+func assertDeadlines(t *testing.T, m *Manual, want []time.Time) {
+	t.Helper()
+	got := m.Deadlines()
+	if len(got) != len(want) {
+		t.Fatalf("Deadlines() = %v (%d), want %v (%d)", got, len(got), want, len(want))
+	}
+	for i := range want {
+		if !got[i].Equal(want[i]) {
+			t.Fatalf("Deadlines()[%d] = %v, want %v (all %v)", i, got[i], want[i], got)
+		}
+	}
+	if waiters := m.Waiters(); len(got) != waiters {
+		t.Fatalf("len(Deadlines()) = %d, Waiters() = %d, want the same", len(got), waiters)
+	}
+	next, ok := m.NextDeadline()
+	if len(got) == 0 {
+		if ok {
+			t.Fatalf("NextDeadline() = (%v, true), want (_, false) with no deadlines", next)
+		}
+		return
+	}
+	if !ok || !next.Equal(got[0]) {
+		t.Fatalf("NextDeadline() = (%v, %v), want (%v, true)", next, ok, got[0])
+	}
+}
+
 // TestNowAdvanceAndSetMoveTheReading checks that New starts at its argument and Advance and Set move the reading.
 func TestNowAdvanceAndSetMoveTheReading(t *testing.T) {
 	start := testStart()
@@ -514,6 +540,146 @@ func TestWaitersAndNextDeadlineTrackArmingFiringAndStopping(t *testing.T) {
 	}
 }
 
+// TestDeadlinesListsPendingWaitersInFiringOrder checks Deadlines on an empty
+// clock and with timers, an AfterFunc, a ticker and a fired waiter.
+func TestDeadlinesListsPendingWaitersInFiringOrder(t *testing.T) {
+	start := testStart()
+	m := New(start)
+	assertDeadlines(t, m, nil)
+
+	m.NewTimer(20 * time.Second)
+	m.NewTicker(15 * time.Second)
+	timer := m.NewTimer(10 * time.Second)
+	after := m.AfterFunc(10*time.Second, func() {})
+	assertDeadlines(t, m, []time.Time{
+		start.Add(10 * time.Second),
+		start.Add(10 * time.Second),
+		start.Add(15 * time.Second),
+		start.Add(20 * time.Second),
+	})
+	m.mu.Lock()
+	first := m.pending[0].timer
+	second := m.pending[1].timer
+	m.mu.Unlock()
+	if first != manualTimerOf(t, timer) || second != manualTimerOf(t, after) {
+		t.Fatal("deadlines at the same instant are not listed in arming order")
+	}
+
+	m.Advance(10 * time.Second)
+	assertDeadlines(t, m, []time.Time{
+		start.Add(15 * time.Second),
+		start.Add(20 * time.Second),
+	})
+}
+
+// TestDeadlinesDropsStoppedWaiters checks that a stopped waiter disappears from Deadlines.
+func TestDeadlinesDropsStoppedWaiters(t *testing.T) {
+	start := testStart()
+	m := New(start)
+	first := m.NewTimer(5 * time.Second)
+	m.NewTimer(10 * time.Second)
+	ticker := m.NewTicker(15 * time.Second)
+	assertDeadlines(t, m, []time.Time{
+		start.Add(5 * time.Second),
+		start.Add(10 * time.Second),
+		start.Add(15 * time.Second),
+	})
+
+	if !first.Stop() {
+		t.Fatal("Stop() on an active timer returned false")
+	}
+	assertDeadlines(t, m, []time.Time{
+		start.Add(10 * time.Second),
+		start.Add(15 * time.Second),
+	})
+	ticker.Stop()
+	assertDeadlines(t, m, []time.Time{start.Add(10 * time.Second)})
+}
+
+// TestDeadlinesReordersOnTimerReset checks Reset to a later and an earlier duration and ties after another waiter.
+func TestDeadlinesReordersOnTimerReset(t *testing.T) {
+	start := testStart()
+	m := New(start)
+	first := m.NewTimer(5 * time.Second)
+	second := m.NewTimer(10 * time.Second)
+	third := m.NewTimer(20 * time.Second)
+	assertDeadlines(t, m, []time.Time{
+		start.Add(5 * time.Second),
+		start.Add(10 * time.Second),
+		start.Add(20 * time.Second),
+	})
+
+	if !first.Reset(15 * time.Second) {
+		t.Fatal("Reset() on an active timer returned false")
+	}
+	assertDeadlines(t, m, []time.Time{
+		start.Add(10 * time.Second),
+		start.Add(15 * time.Second),
+		start.Add(20 * time.Second),
+	})
+	if !third.Reset(3 * time.Second) {
+		t.Fatal("Reset() on an active timer returned false")
+	}
+	assertDeadlines(t, m, []time.Time{
+		start.Add(3 * time.Second),
+		start.Add(10 * time.Second),
+		start.Add(15 * time.Second),
+	})
+
+	if !second.Reset(15 * time.Second) {
+		t.Fatal("Reset() on an active timer returned false")
+	}
+	assertDeadlines(t, m, []time.Time{
+		start.Add(3 * time.Second),
+		start.Add(15 * time.Second),
+		start.Add(15 * time.Second),
+	})
+	m.mu.Lock()
+	tieFirst := m.pending[1].timer
+	tieSecond := m.pending[2].timer
+	m.mu.Unlock()
+	if tieFirst != manualTimerOf(t, first) || tieSecond != manualTimerOf(t, second) {
+		t.Fatal("a reset waiter due at the same instant is not listed after the earlier one")
+	}
+}
+
+// TestDeadlinesTracksTickerNextPeriod checks a ticker across several periods and after Reset.
+func TestDeadlinesTracksTickerNextPeriod(t *testing.T) {
+	start := testStart()
+	m := New(start)
+	ticker := m.NewTicker(10 * time.Second)
+	assertDeadlines(t, m, []time.Time{start.Add(10 * time.Second)})
+
+	m.Advance(35 * time.Second)
+	assertDeadlines(t, m, []time.Time{start.Add(40 * time.Second)})
+	ticker.Reset(7 * time.Second)
+	assertDeadlines(t, m, []time.Time{start.Add(42 * time.Second)})
+}
+
+// TestDeadlinesExcludesImmediateWaitersAndReturnsCopy checks non-positive timers and an independent result slice.
+func TestDeadlinesExcludesImmediateWaitersAndReturnsCopy(t *testing.T) {
+	start := testStart()
+	m := New(start)
+	m.NewTimer(0)
+	m.NewTimer(-time.Second)
+	m.AfterFunc(0, func() {})
+	m.AfterFunc(-time.Second, func() {})
+	assertDeadlines(t, m, nil)
+
+	m.NewTimer(5 * time.Second)
+	m.NewTimer(10 * time.Second)
+	want := []time.Time{
+		start.Add(5 * time.Second),
+		start.Add(10 * time.Second),
+	}
+	assertDeadlines(t, m, want)
+
+	got := m.Deadlines()
+	got[0] = start.Add(time.Hour)
+	_ = append(got, start.Add(2*time.Hour))
+	assertDeadlines(t, m, want)
+}
+
 // TestAfterFuncRunsWithoutBlockingAdvanceAndCanAdvance checks that a blocked AfterFunc never blocks a caller and that Advance works from inside one.
 func TestAfterFuncRunsWithoutBlockingAdvanceAndCanAdvance(t *testing.T) {
 	start := testStart()
@@ -568,6 +734,10 @@ func TestWorkedExampleFollowsTheDesignWalkthrough(t *testing.T) {
 	if deadline, ok := m.NextDeadline(); !ok || !deadline.Equal(start.Add(5*time.Second)) {
 		t.Fatalf("NextDeadline() = (%v, %v), want (%v, true)", deadline, ok, start.Add(5*time.Second))
 	}
+	assertDeadlines(t, m, []time.Time{
+		start.Add(5 * time.Second),
+		start.Add(30 * time.Second),
+	})
 
 	m.Advance(5*time.Second - time.Nanosecond)
 	select {
@@ -584,6 +754,10 @@ func TestWorkedExampleFollowsTheDesignWalkthrough(t *testing.T) {
 	if deadline, ok := m.NextDeadline(); !ok || !deadline.Equal(start.Add(5*time.Second)) {
 		t.Fatalf("NextDeadline() = (%v, %v), want (%v, true)", deadline, ok, start.Add(5*time.Second))
 	}
+	assertDeadlines(t, m, []time.Time{
+		start.Add(5 * time.Second),
+		start.Add(30 * time.Second),
+	})
 
 	m.Advance(time.Nanosecond)
 	waitClosed(t, ctx.Done())
@@ -602,6 +776,7 @@ func TestWorkedExampleFollowsTheDesignWalkthrough(t *testing.T) {
 	if deadline, ok := m.NextDeadline(); !ok || !deadline.Equal(start.Add(30*time.Second)) {
 		t.Fatalf("NextDeadline() = (%v, %v), want (%v, true)", deadline, ok, start.Add(30*time.Second))
 	}
+	assertDeadlines(t, m, []time.Time{start.Add(30 * time.Second)})
 
 	m.Advance(70 * time.Second)
 	if got := waitValue(t, ticker.C()); !got.Equal(start.Add(60 * time.Second)) {
@@ -617,6 +792,7 @@ func TestWorkedExampleFollowsTheDesignWalkthrough(t *testing.T) {
 	if deadline, ok := m.NextDeadline(); !ok || !deadline.Equal(start.Add(90*time.Second)) {
 		t.Fatalf("NextDeadline() = (%v, %v), want (%v, true)", deadline, ok, start.Add(90*time.Second))
 	}
+	assertDeadlines(t, m, []time.Time{start.Add(90 * time.Second)})
 }
 
 // TestManualConcurrentUse arms, stops, resets and advances from several goroutines.
@@ -653,6 +829,7 @@ func TestManualConcurrentUse(t *testing.T) {
 				}
 				_ = m.Waiters()
 				_, _ = m.NextDeadline()
+				_ = m.Deadlines()
 			}
 		}(w)
 	}
