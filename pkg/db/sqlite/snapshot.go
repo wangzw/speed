@@ -27,10 +27,13 @@ import (
 //
 // The source is opened only for the call and is never read immutable. A
 // zero-length source is an empty database: it is not opened, and the snapshot
-// is an empty target. The source database file keeps its content and is never
-// checkpointed; for a WAL-mode source SQLite may create or update the -wal and
-// -shm files beside it. A hot journal is reported as ErrHotJournal and left
-// untouched.
+// is an empty target, unless a non-empty regular -wal file sits beside it,
+// which is ErrCorrupt with nothing written. A non-empty source shorter than
+// the 100-byte SQLite header with no hot journal beside it is ErrCorrupt, is
+// not opened and nothing is written. The source database file keeps its
+// content and is never checkpointed; for a WAL-mode source SQLite may create
+// or update the -wal and -shm files beside it. A hot journal is reported as
+// ErrHotJournal and left untouched.
 //
 // target is a file path whose parent directory must exist; no directory is
 // created. A target that is a directory, the source itself, one of the source's
