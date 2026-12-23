@@ -122,6 +122,7 @@ type subscriptionRunner struct {
 	readInFlight  bool
 	sourceIdle    <-chan struct{}
 	changed       <-chan struct{}
+	recheck       <-chan struct{}
 	lastReadStart time.Time
 
 	position          string
@@ -260,6 +261,7 @@ func (r *subscriptionRunner) execute() (*jsonrpc.Error, error) {
 	r.position = activeCursor
 	if page.Truncated {
 		r.changed = page.changed
+		r.takeRecheck(page.recheck)
 		r.wantImmediateRead = true
 		return r.loop()
 	}
@@ -561,6 +563,7 @@ func (r *subscriptionRunner) consumePage(page sourcePage) bool {
 	r.changed = page.changed
 	var written []events.Event
 	defer func() { r.reportWritten(written) }()
+	r.takeRecheck(page.recheck)
 	if page.Truncated {
 		if r.writeActive(page.Cursor, true) {
 			return true
@@ -604,6 +607,14 @@ func (r *subscriptionRunner) consumePage(page sourcePage) bool {
 		r.wantImmediateRead = true
 	}
 	return false
+}
+
+// takeRecheck keeps a request the previous channel closed with before the read's fresh channel replaces it.
+func (r *subscriptionRunner) takeRecheck(channel <-chan struct{}) {
+	if r.recheck != nil && channelClosed(r.recheck) && r.guardConfigured() {
+		r.pendingGuard = true
+	}
+	r.recheck = channel
 }
 
 func (r *subscriptionRunner) checkEvent(event events.Event) (json.RawMessage, error, bool) {
@@ -650,15 +661,16 @@ func (r *subscriptionRunner) handleReadAnswer(ans result[sourcePage]) bool {
 		return true
 	}
 	if ans.err != nil {
-		return r.handleReadFailure(ans.err)
+		return r.handleReadFailure(ans.err, ans.value.recheck)
 	}
 	return r.consumePage(ans.value)
 }
 
-func (r *subscriptionRunner) handleReadFailure(err error) bool {
+func (r *subscriptionRunner) handleReadFailure(err error, recheck <-chan struct{}) bool {
 	if r.finishIfEnding() {
 		return true
 	}
+	r.takeRecheck(recheck)
 	switch {
 	case errors.Is(err, events.ErrEnded):
 		r.finishTerminated(sourceEndedError(), "source_ended")
@@ -777,6 +789,19 @@ func (r *subscriptionRunner) launchGuard() {
 	r.pendingGuard = false
 }
 
+// guardReturnWait returns the most recent guard run's returned channel to
+// watch, or nil. A pending run watches even a closed channel so the loop
+// re-evaluates at once.
+func (r *subscriptionRunner) guardReturnWait() <-chan struct{} {
+	if r.guardReturned == nil {
+		return nil
+	}
+	if !channelClosed(r.guardReturned) || (r.pendingGuard && !r.guardInFlight) {
+		return r.guardReturned
+	}
+	return nil
+}
+
 func (r *subscriptionRunner) launchRead(now time.Time) {
 	r.changed = nil
 	r.readInFlight = true
@@ -796,6 +821,12 @@ func (r *subscriptionRunner) loop() (*jsonrpc.Error, error) {
 	for {
 		if r.finishIfEnding() {
 			return nil, nil
+		}
+		if r.recheck != nil && channelClosed(r.recheck) {
+			r.recheck = nil
+			if r.guardConfigured() {
+				r.pendingGuard = true
+			}
 		}
 		if r.sourceIdle != nil && channelClosed(r.sourceIdle) {
 			r.sourceIdle = nil
@@ -868,6 +899,7 @@ func (r *subscriptionRunner) loop() (*jsonrpc.Error, error) {
 			idleC          <-chan struct{}
 			guardReturnedC <-chan struct{}
 			changedC       <-chan struct{}
+			recheckC       <-chan struct{}
 			drainingC      <-chan struct{}
 			guardAnswerC   <-chan result[verdict]
 			readAnswerC    <-chan result[sourcePage]
@@ -875,11 +907,12 @@ func (r *subscriptionRunner) loop() (*jsonrpc.Error, error) {
 		if r.sourceIdle != nil {
 			idleC = r.sourceIdle
 		}
-		if r.guardReturned != nil && !channelClosed(r.guardReturned) {
-			guardReturnedC = r.guardReturned
-		}
+		guardReturnedC = r.guardReturnWait()
 		if r.changed != nil && !channelClosed(r.changed) {
 			changedC = r.changed
+		}
+		if r.recheck != nil && !channelClosed(r.recheck) {
+			recheckC = r.recheck
 		}
 		if r.s.draining != nil {
 			drainingC = r.s.draining
@@ -902,6 +935,7 @@ func (r *subscriptionRunner) loop() (*jsonrpc.Error, error) {
 			r.sourceIdle = nil
 		case <-guardReturnedC:
 		case <-changedC:
+		case <-recheckC:
 		case ans := <-guardAnswerC:
 			if r.handleGuardAnswer(ans) {
 				return nil, nil

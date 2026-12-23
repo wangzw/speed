@@ -96,6 +96,17 @@ type Stream interface {
 	Close()
 }
 
+// Rechecker is an optional interface a Stream may implement to ask for a guard
+// run at once. Recheck is called with Changed, before Read; closing the channel
+// it returns asks for a guard run, while nil asks for nothing, and the guard
+// still decides whether the subscription continues. A source hands out a fresh
+// channel after closing one, since an already-closed channel asks for a run
+// after every Read; a closed channel must be handed out once before it is
+// replaced, or the second request is lost.
+type Rechecker interface {
+	Recheck() <-chan struct{}
+}
+
 // Page is one answer of Read.
 type Page struct {
 	Events []Event
