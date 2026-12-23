@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/i18n"
@@ -141,7 +142,7 @@ func TestModuleProvidesRouterAndDispatcherExclusively(t *testing.T) {
 	}
 }
 
-// TestDeclaredDependenciesAreOptional pins all five declared dependencies.
+// TestDeclaredDependenciesAreOptional pins all six declared dependencies.
 func TestDeclaredDependenciesAreOptional(t *testing.T) {
 	requires := Module().Requires
 	want := []reflect.Type{
@@ -150,6 +151,7 @@ func TestDeclaredDependenciesAreOptional(t *testing.T) {
 		reflect.TypeFor[*i18n.Localizer](),
 		reflect.TypeFor[*i18n.Resolver](),
 		reflect.TypeFor[*FailureGrader](),
+		reflect.TypeFor[*clock.Clock](),
 	}
 	if len(requires) != len(want) {
 		t.Fatalf("the module declares %d requirements: %+v", len(requires), requires)

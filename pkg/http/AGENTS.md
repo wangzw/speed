@@ -488,7 +488,10 @@ the two tenant management modules apply `TenantAdminRouteGuard` themselves.
   the closure too. It also imports `pkg/i18n`'s root package — for the optional
   `Localizer` that renders this module's own refusals and the optional `Resolver`
   that names the language those responses are written in — which depends on the
-  standard library only, so that too adds nothing of its own. `deps_test.go`
+  standard library only, so that too adds nothing of its own. It imports
+  `pkg/clock` for the optional clock the drain-timeout is measured on; that
+  package depends on `pkg/core` and the standard library only, so it adds
+  nothing either. `deps_test.go`
   holds the budget — the standard library, this repository's modules, config's
   closure and gin's closure, each read as it stands — and the extra closure a
   subpackage contributes when it bridges a library the root package does not

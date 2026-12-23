@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/i18n"
@@ -28,6 +29,7 @@ func Module() core.Module {
 			{Token: (*i18n.Localizer)(nil), Optional: true},
 			{Token: (*i18n.Resolver)(nil), Optional: true},
 			{Token: (*FailureGrader)(nil), Optional: true},
+			{Token: (*clock.Clock)(nil), Optional: true},
 		},
 		Provides: []core.Provision{
 			{Token: (*Router)(nil), Exclusive: true},
@@ -72,7 +74,12 @@ func Module() core.Module {
 			if err != nil {
 				return nil, err
 			}
-			return newModule(reader, injected, responder, localizer, resolver, grader)
+			r, err := newModule(reader, injected, responder, localizer, resolver, grader)
+			if err != nil {
+				return nil, err
+			}
+			r.clock = clock.Of(reg)
+			return r, nil
 		},
 
 		// The gate is opened in Migrate and sealed in Start.
@@ -239,6 +246,9 @@ func (r *router) serve() error {
 		// answers — a 404 with no fallback — carries the injected logger, ErrorResponder,
 		// FailureGrader and Resolver only if the context is built here.
 		handler := injectContext(dispatch, r.injected, r.responder, r.resolver, r.grader)
+		l.mu.Lock()
+		l.clock = r.clock
+		l.mu.Unlock()
 		if err := l.start(l.settings, handler, r.logger); err != nil {
 			return err
 		}
