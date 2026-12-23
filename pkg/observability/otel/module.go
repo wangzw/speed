@@ -32,9 +32,10 @@ func Module() core.Module {
 			// knowing it.
 			{Token: (*log.Logger)(nil)},
 			// Optional but load-bearing: the edge orders a present provider ahead of
-			// this module's New, where the exporters are collected.
+			// this module's New, where the exporters and readers are collected.
 			{Token: (*observability.SpanExporter)(nil), Optional: true},
 			{Token: (*observability.MetricExporter)(nil), Optional: true},
+			{Token: (*observability.MetricReader)(nil), Optional: true},
 		},
 		Provides: []core.Provision{
 			// Exclusive: two assemblies of this module at once would each hand out

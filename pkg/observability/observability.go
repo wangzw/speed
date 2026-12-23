@@ -26,6 +26,14 @@ type SpanExporter = sdktrace.SpanExporter
 // on the same terms as SpanExporter.
 type MetricExporter = sdkmetric.Exporter
 
+// MetricReader is the capability an export backend delivers, non-exclusively,
+// to have the assembler attach the reader to the meter provider.
+//
+// The meter provider shuts the reader down when the assembly closes; the
+// delivering module does not. With a host-supplied assembler instance the
+// reader is not attached and nobody shuts it down.
+type MetricReader = sdkmetric.Reader
+
 const (
 	// TraceIDKey is the attribute a trace is correlated under in a log record.
 	// The span-producing module binds it; the log module carries the value

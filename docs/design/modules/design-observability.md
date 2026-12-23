@@ -12,6 +12,7 @@
 - **请求路径的采集**：以上游 gin（[REF-gin](../../references.md)）采集库为基座，由它提取父跨度上下文、开始与结束服务端跨度、记请求计量；本模块只补它没有的日志关联字段与端名属性，并在路径的某一段携带凭据时把跨度里 `url.path` 的该段替换为 `[REDACTED]`，在请求带有查询串时把跨度里的 `url.query` 整个替换为 `[REDACTED]`（[ADR-observability-request-layer](../../adr/adr-observability-request-layer.md)、[ADR-observability-instruments](../../adr/adr-observability-instruments.md)）。
 - **出站注入**：把当前跨度上下文按上游的传播格式写进 `net/http` 客户端的出站头部（[ADR-observability-propagation](../../adr/adr-observability-propagation.md)）。
 - **把导出目的地开放为扩展点**：一个导出目的地登记为一个模块，交付一个导出器功能（[ADR-observability-packaging](../../adr/adr-observability-packaging.md)）。
+- **把指标的读数器开放为扩展点，并提供一个 Prometheus 出口**：交付读数器的模块由装配器挂到指标 provider 上，读数器按需收集当前的累计值；`observability.prometheus` 交付一个这样的读数器，并在配置点名的端上挂一条路由，以 Prometheus 文本格式（[REF-prometheus-exposition-format](../../references.md)）答出指标（[ADR-observability-pull](../../adr/adr-observability-pull.md)）。
 
 **与 [architecture](../architecture.md) 的“可观测性”一节的分界。** 那一节讲的是**装配期**的启动诊断：启用消解的结果、未启用模块及其原因，固定写 `os.Stderr`，由 `core` 与 `config` 产出。本模块承载的是**运行期**的信号，也就是[术语表](../../glossary.md)登记的“遥测”。两者没有代码、配置或时序上的交叠。
 
@@ -21,7 +22,7 @@
 - **不接管启动诊断。** 它发生在本模块构造之前，固定写标准错误。
 - **不提供请求路径的 panic 兜底。** 兜底归 [http](http/design-http.md) 内建。本模块的守护层不接住任何 panic：接住它会吞掉 `http.ErrAbortHandler`，而入口模块的兜底层有意放行那个值，见[采集层的跨度](#采集层的跨度)。
 - **不判定健康。** 就绪与否是装配决策，本模块不提供探活路由，也不定义健康的含义。
-- **不提供拉取式指标端点。** 指标只经配置的导出后端推出（[ADR-observability-scope](../../adr/adr-observability-scope.md)）。
+- **不在装配器的产物上交出收集方法，也不自写指标的文本格式。** 拉取式读取只经读数器这一个扩展点：要在进程内读当前值的宿主登记一个交付读数器的模块，要让 Prometheus 抓取的宿主纳入 `observability.prometheus`，文本格式由上游的 Prometheus 导出器给出（[ADR-observability-pull](../../adr/adr-observability-pull.md)）。
 - **不提供性能剖析。**
 - **不提供查询接口、看板与告警。** 本模块只产生信号。
 - **不定义信号的语义本体。** 跨度、属性、仪器、采样器与传播格式由上游库定义，本模块不包装、不另造等价抽象（[ADR-observability-library](../../adr/adr-observability-library.md)）。
@@ -37,8 +38,9 @@
 | 术语 | 英文 | 适用范围 | 定义 |
 |---|---|---|---|
 | 装配器 | assembler | 本模块 | 构造两个 provider、收取导出器、登记采集层的那个模块（`observability.otel`）。 |
-| 导出后端 | export backend | 本模块 | 交付一个导出器的模块，把信号交给一种目的地（`observability.otlp`、`observability.stdout`、`observability.memory`）。 |
+| 导出后端 | export backend | 本模块 | 交付一个导出器或一个读数器的模块，把信号交给一种目的地（`observability.otlp`、`observability.stdout`、`observability.prometheus`、`observability.memory`）。 |
 | 导出器 | exporter | 本模块 | 上游 SDK 的导出接口的一个实现，由导出后端在 `New` 中构造并交出。 |
+| 读数器 | metric reader | 本模块 | 上游 SDK 指标读数器接口的一个实现，挂在指标 provider 上收集累计值。装配器为每个指标导出器构造一个周期读数器；以读数器功能交付的读数器由导出后端在 `New` 中构造并交出，装配器原样挂上。 |
 | 采集层 | instrumentation layer | 本模块 | 装配器登记到端点上的中间件层的合称，由外层与守护层构成：跨度与计量由上游采集库产出，守护层补上它没有的日志关联字段与端名。 |
 | 外层 | outer layer | 本模块 | 采集层中位于外侧的那一层：上游采集库的中间件；在链上代表追踪与指标两个功能。 |
 | 守护层 | guard layer | 本模块 | 采集层中位于外层之内的那一层：把跨度的标识绑进日志上下文，给跨度写端名；不代表任何功能。 |
@@ -55,6 +57,7 @@ type TracerProvider = trace.TracerProvider          // go.opentelemetry.io/otel/
 type MeterProvider  = metric.MeterProvider          // go.opentelemetry.io/otel/metric
 type SpanExporter   = sdktrace.SpanExporter         // go.opentelemetry.io/otel/sdk/trace
 type MetricExporter = sdkmetric.Exporter            // go.opentelemetry.io/otel/sdk/metric
+type MetricReader   = sdkmetric.Reader              // go.opentelemetry.io/otel/sdk/metric
 
 // 绑进日志上下文的关联字段名。
 const TraceIDKey = "trace_id"
@@ -92,8 +95,9 @@ type Exporters struct {
 | `(*observability.MeterProvider)(nil)` | `observability.otel` | 是 |
 | `(*observability.SpanExporter)(nil)` | 各导出后端 | 否 |
 | `(*observability.MetricExporter)(nil)` | 各导出后端 | 否 |
+| `(*observability.MetricReader)(nil)` | 交付读数器的导出后端（`observability.prometheus`） | 否 |
 
-导出器功能的非排他性正是多目的地并存的机制：装配器把它们全部收下，转发包装逐个套上，一个目的地一个处理器。
+导出器功能的非排他性正是多目的地并存的机制：装配器把它们全部收下，转发包装逐个套上，一个目的地一个处理器。读数器功能同样非排他：装配器把收到的每个读数器原样挂到指标 provider 上，不套转发包装。上游的读数器接口带未导出的方法，本模块包装不了它；拉取式的读数器也没有要截断的导出（[ADR-observability-pull](../../adr/adr-observability-pull.md)）。
 
 **链上锚点用本层实际交付的功能标识**：外层的 `Provides` 取 `[]core.Token{(*observability.TracerProvider)(nil), (*observability.MeterProvider)(nil)}`，不另立一个只在这一层出现的标识；守护层的 `Provides` 为空，以 `After` 指向追踪 provider 的功能标识；两者同属观测阶段，这条 `After` 因而是阶段内的约束（[ADR-observability-anchor](../../adr/adr-observability-anchor.md)）。
 
@@ -103,6 +107,7 @@ type Exporters struct {
 const ModuleName = "observability.otel"     // pkg/observability/otel
 const ModuleName = "observability.otlp"     // pkg/observability/otlp
 const ModuleName = "observability.stdout"   // pkg/observability/stdout
+const ModuleName = "observability.prometheus" // pkg/observability/prometheus
 const ModuleName = "observability.memory"   // pkg/observability/memory
 ```
 
@@ -128,11 +133,33 @@ func (e *Exporters) Reset()
 
 **读取的途径是测试预置的那个实例。** 测试以 `reg.Supply(memory.New(), memory.ModuleName)` 预置实例并留着它的指针，驱动结束后从指针读取；它与其它预置的导出后端实例一样由装配器释放（见[导出后端的各阶段](#导出后端的各阶段)）。没有预置时 `New` 构造一个实例，它照常接收信号，但本模块不为它另设一个可查询的功能：功能标识只能指向接口，而读取方法属于具体类型。
 
+**Prometheus 出口 `observability.prometheus` 交付一个读数器，并在配置点名的端上挂一条路由答出指标。** 它和其它导出后端一样登记一个模块，非排他交付 `(*observability.MetricReader)(nil)`，必需依赖入口模块的 `Router`。读数器是上游的 Prometheus 导出器（`go.opentelemetry.io/otel/exporters/prometheus`，[REF-opentelemetry-go](../../references.md)），登记在本模块自己建的一个注册表上，不登记到 Prometheus Go 客户端库（[REF-prometheus-client-golang](../../references.md)）进程级的默认注册表；路由的处理器只从这个注册表收集。它的导出接口与配置：
+
+```go
+// pkg/observability/prometheus
+const ModuleName = "observability.prometheus"
+func Module() core.Module
+var ErrInvalidPath error
+
+type Config struct {
+    Endpoints []string `config:"endpoints"` // 在哪些端挂路由；必填，没有默认值
+    Path      string   `config:"path"`      // 路由的路径；默认 "/metrics"
+}
+```
+
+**`endpoints` 是端名的清单，必须写出，没有默认值。** 缺这一项或写成空清单，`Prepare` 都以包裹 `config.ErrMissingRequired` 的错误失败，错误点名 `observability.prometheus.endpoints`。`Init` 对清单里的每个端名取端，以 `GET` 登记 `path`，重名只登记一次；端名未声明即启动失败，错误包裹 `http.ErrUnknownEndpoint` 并点名 `observability.prometheus.endpoints`。星号在这里不是通配：没有一个端以它为名，写了它按未声明的端名失败。
+
+**`path` 必须以 `/` 起头，且不含 `:`、`*`、`?` 与空白**，否则 `Prepare` 以包裹 `ErrInvalidPath` 的错误失败，错误点名 `observability.prometheus.path`：`:` 与 `*` 在 gin 的路径写法里是参数，`?` 之后是查询串。路径与该端已有的路由冲突，或落在该端认领的路径前缀之外，由 `pkg/http` 在组装时以它自己的哨兵拒绝（见 [http](http/design-http.md)）。
+
+**路由是普通路由，不是操作路由**：它不声明操作 ID，不进合并的 API 规格，它的请求在请求计量里不带 `speed.operation.id`。它经过所在端的全部层，本模块不为它豁免认证，也不加认证：宿主把它挂在不设认证的端上（如探针所在的端），或给抓取方配凭据。每次请求都从读数器即时收集，正文是 Prometheus 文本格式（[REF-prometheus-exposition-format](../../references.md)）；格式的协商、指标名与单位后缀的换算、`target_info` 与作用域标签都取上游的默认，本模块不设选项。
+
+读数器由装配器挂到指标 provider 上，随指标 provider 的关停释放（见[关停时的刷出](#关停时的刷出)），本模块没有 `Close`。宿主为本模块预置的实例不是它的产物时，`Init` 不挂路由。两个输入项与其它命名空间的一样，只接受主配置源与环境变量（见[核心数据结构](#核心数据结构)）。
+
 ## 依赖
 
 根包只 import 上游的追踪 API、指标 API、两个 SDK 导出接口所在的包。它不 import 本仓库的任何模块：类型别名不需要 `core`，两条工具函数不收也不交任何模块产物（功能标识由写 `Provides` 的那一方构造，`(*TracerProvider)(nil)` 指向的就是别名本身）。它同样不 import `pkg/config`（不声明配置）与 `pkg/log`（只给出字段名常量，不取 logger、不写记录）。
 
-各实现子包 import `pkg/core`（`init` 中登记）、`pkg/config`（声明并读取自己的配置）、根包，以及自己所绑的后端。`memory` 不声明配置，不 import `pkg/config`；它用到的上游包是 SDK 自带的 `tracetest` 与 `metricdata`，都在上游 SDK 的 module 之内，不带进新的第三方库。`otlp` 另 import `pkg/log` 与 `pkg/internal/literal`（取 logger 用于明文头部与被忽略的标准变量的告警，并在 `New` 里把 `headers` 的每个值登记为日志的字面量匹配器）。装配器另 import `pkg/log`（取 logger 用于导出失败的日志行）、`pkg/http`（在端点上登记采集层）、gin 与上游采集库（外层与守护层都是 `gin.HandlerFunc`，外层的中间件由上游采集库给出）。gin 已在 `pkg/http` 的依赖闭包里；上游采集库的闭包不在，随装配器进入宿主，它对 OpenTelemetry（[REF-opentelemetry-go](../../references.md)）各模块给出最低版本，宿主的 `go.mod` 按此对齐（[ADR-observability-request-layer](../../adr/adr-observability-request-layer.md)）。
+各实现子包 import `pkg/core`（`init` 中登记）、`pkg/config`（声明并读取自己的配置）、根包，以及自己所绑的后端。`memory` 不声明配置，不 import `pkg/config`；它用到的上游包是 SDK 自带的 `tracetest` 与 `metricdata`，都在上游 SDK 的 module 之内，不带进新的第三方库。`otlp` 另 import `pkg/log` 与 `pkg/internal/literal`（取 logger 用于明文头部与被忽略的标准变量的告警，并在 `New` 里把 `headers` 的每个值登记为日志的字面量匹配器）。`prometheus` 另 import `pkg/http`（取路由登记接口并挂路由）、gin、上游的 Prometheus 导出器与 Prometheus 的 Go 客户端库，后两者只随它进入宿主。装配器另 import `pkg/log`（取 logger 用于导出失败的日志行）、`pkg/http`（在端点上登记采集层，并读请求匹配的操作 ID）、gin 与上游采集库（外层与守护层都是 `gin.HandlerFunc`，外层的中间件由上游采集库给出）。gin 已在 `pkg/http` 的依赖闭包里；上游采集库的闭包不在，随装配器进入宿主，它对 OpenTelemetry（[REF-opentelemetry-go](../../references.md)）各模块给出最低版本，宿主的 `go.mod` 按此对齐（[ADR-observability-request-layer](../../adr/adr-observability-request-layer.md)）。
 
 **装配器对日志功能的依赖是必需的。** 日志模块排他交付它的功能，而排他交付的提供者不被依赖闭包展开，因此运行级纳入装配器的命令都必须在命令树上点名日志模块或为它预置实例，否则启动以缺提供者失败。代价是命令树上多一行；换来的是一次能定位的启动失败，而不是日志静默落到进程根 logger 那条只写标准输出的链上。
 
@@ -147,12 +174,13 @@ pkg/observability            接口包，不登记模块
 pkg/observability/otel       装配器，登记 observability.otel
 pkg/observability/otlp       导出后端，登记 observability.otlp
 pkg/observability/stdout     导出后端，登记 observability.stdout
+pkg/observability/prometheus 导出后端，登记 observability.prometheus
 pkg/observability/memory     导出后端，登记 observability.memory
 ```
 
 实现子包的非测试代码之间互不 import，跨子包的引用一律指向根包；装配器的外部测试可以导入 `otlp`，用真实的导出器验证停机行为；`memory` 的外部测试可以导入装配器，在真实装配下验证读数与关停之后的读取。本模块不设共享单元：抽取判据是两个实现子包共用同一份第三方客户端构造或测试夹具，而各导出后端各绑各的库、装配器独占 provider 的构造，判据不触发。`otlp` 与 `stdout` 唯一共用的东西是产物类型 `Exporters`，它住在接口包：判据同样不触发，因为它既不是第三方客户端也不是夹具，而是一个由该包自己定义的两个接口组合出来的值。`memory` 的产物是它自己的 `*memory.Exporters`：一个对象自己实现两个导出接口，只有一份存储和一次关闭，没有两个导出器要合并，`Exporters` 为之存在的那段合并逻辑在它身上没有第二份。
 
-`observability/otlp` 与 `observability/stdout` 各自绑定自己的传输库（前者含 gRPC 与 protobuf，[REF-grpc](../../references.md)、[REF-protobuf](../../references.md)）；`observability/memory` 不绑定传输库。只 import 接口包或装配器的宿主，其 `go.mod` 不带这些库。
+`observability/otlp` 与 `observability/stdout` 各自绑定自己的传输库（前者含 gRPC 与 protobuf，[REF-grpc](../../references.md)、[REF-protobuf](../../references.md)）；`observability/prometheus` 绑定上游的 Prometheus 导出器与 Prometheus 的 Go 客户端库；`observability/memory` 不绑定传输库。只 import 接口包或装配器的宿主，其 `go.mod` 不带这些库。
 
 方向满足架构不变量：本功能目录位于 `core`、`config`、`log` 之上，不 import 其中任何一个模块的实例。
 
@@ -323,7 +351,7 @@ type Config struct {
 | 阶段 | 行为 |
 |---|---|
 | `Prepare` | 取配置读取接口（取不到即以包裹 `core.ErrMissingProvider` 的错误返回），解码自己的命名空间，校验取值，表态 `StateEnabled` |
-| `New` | 取 logger；经注册表收全部导出器；没有导出后端、采样率为零、设置了不起作用的标准变量时各写一行告警；按[构造次序](#provider-的构造次序)建两个 provider；返回同时实现两个 provider 接口的产物 |
+| `New` | 取 logger；经注册表收全部导出器与读数器；没有导出后端（指标一侧计入读数器）、采样率为零、设置了不起作用的标准变量时各写一行告警；按[构造次序](#provider-的构造次序)建两个 provider；返回同时实现两个 provider 接口的产物 |
 | `Migrate`、`Start`、`Serve`、`Stop` | 无动作 |
 | `Init` | `endpoints` 为星号时取路由登记接口，对它列出的每个端登记采集层，本次运行没有入口模块时什么也不登记；写了具体端名时取路由登记接口并逐名登记，取不到或端名未声明即启动失败；为空时不取。清单里的重名只生效一次，见下 |
 | `Close` | 以 `shutdown-timeout` 为上界依次关停两个 provider，其间的导出在截断点截断，再以自己的上界释放导出器，失败聚合后返回 |
@@ -338,14 +366,14 @@ type Config struct {
 
 这些启动失败都包一层再返回，包装保留原哨兵（`core.ErrMissingProvider`、`http.ErrUnknownEndpoint`、`core.ErrAmbiguousProvider` 仍可用 `errors.Is` 判别），文本点名 `observability.otel.endpoints`，并给出修复动作：清空这份清单，端名未声明时另可在入口模块的配置里声明该端；失败的原因是没有提供者时，另给出在命令树上纳入入口模块这一条。本模块不另造哨兵，包装的文本则是它自己的。
 
-转发的排序：`pkg/log` 的 logger 与导出器都要在装配器之前构造完成。前者的顺序由描述符上的必需依赖给出，后者由标注 `Optional` 的导出器依赖给出：它们在场时照常参与构造定序，缺席时不构成错误。
+转发的排序：`pkg/log` 的 logger、导出器与读数器都要在装配器之前构造完成。前者的顺序由描述符上的必需依赖给出，后两者由标注 `Optional` 的导出器依赖与读数器依赖给出：它们在场时照常参与构造定序，缺席时不构成错误。
 
 ### provider 的构造次序
 
 次序是承重的：
 
-1. 经注册表收全部导出器，逐个套上转发包装。
-2. 以已包装的指标导出器构造指标 provider 的读数器。
+1. 经注册表收全部导出器，逐个套上转发包装；经注册表收全部读数器，原样留用。
+2. 以已包装的指标导出器构造指标 provider 的周期读数器，先挂到指标 provider 上，收到的读数器排在它之后：上游按挂接的次序逐个关停读数器、共用关停的上界，收到的读数器关停得慢，也不会占掉周期读数器末次导出的时间。
 3. 以已包装的追踪导出器构造追踪 provider。
 4. 返回同时实现两个 provider 接口的产物。
 
@@ -461,11 +489,11 @@ type Config struct {
 
 **业务指标不在本模块的目录里。** 每一类信号由产生它的能力自行上报；本模块只提供 meter provider 与请求计量，不持有第二份仪器或属性清单。[design-authn-events](authn/design-authn-events.md) 与 [design-notification-delivery](notification/design-notification-delivery.md) 各自登记它的仪器，`authn.sms.budget.utilization` 是其中两个能力共用的一个：`pkg/authn/sms` 与 `pkg/notification/delivery` 以同一个名字上报，属性 `channel` 取 `authn` 或 `notification`，`purpose` 与 `dimension` 标出是哪一条预算。它的值是已用量与上限之比，所以同一个阈值对每个窗口都成立。
 
-**本模块不提供看板、查询接口或告警规则。** 指标只经配置的导出后端推出，消费端自己决定看哪些点、在哪里画图。一个部署若要为短信预算告警，读 `authn.sms.budget.utilization` 并自建规则；建议的告警线是 `0.8`，即一个窗口用到上限的八成时告警。没有随仓库交付的看板是这条信号的既有形态，不是本模块的缺口：它产生信号，不消费信号。
+**本模块不提供看板、查询接口或告警规则。** 指标经配置的导出后端推出，或由抓取方经 `observability.prometheus` 的路由读取，消费端自己决定看哪些点、在哪里画图。一个部署若要为短信预算告警，读 `authn.sms.budget.utilization` 并自建规则；建议的告警线是 `0.8`，即一个窗口用到上限的八成时告警。没有随仓库交付的看板是这条信号的既有形态，不是本模块的缺口：它产生信号，不消费信号。
 
 ### 关停时的刷出
 
-`Stop` 无动作。`Close` 以 `shutdown-timeout` 为上界依次关停追踪 provider 与指标 provider：关停一个 provider 会先把批处理器与读数器里的在途数据刷出（读数器在关停时做最后一次收集并导出），再释放 provider 自己的资源。两个 provider 都关停之后，`Close` 逐个释放收到的导出器，释放另有自己的上界，见**导出器的释放有自己的上界**一段。追踪 provider 的关停超出上界，则 `Close` 不再等待，剩余记录丢失：`Close` 以超时错误返回，驱动因此以失败结束，宿主看得到这一次停机没有在上界内完成，但丢了哪些记录没有信号。指标 provider 逐个关停它的读数器，各读数器共用刷出的那份上下文。读数器轮到时上下文尚未过期，就在关停里同步做末次导出，等到那次导出返回为止，不因上界到期而返回；导出的成败已被转发包装吸收，它随后返回成功。读数器轮到时上下文已经过期（追踪 provider 或排在前面的读数器用满了上界），它不做末次导出，以超时错误返回，`Close` 随之失败（见**`Close` 开始之后，导出也受 `shutdown-timeout` 约束**一段）。
+`Stop` 无动作。`Close` 以 `shutdown-timeout` 为上界依次关停追踪 provider 与指标 provider：关停一个 provider 会先把批处理器与读数器里的在途数据刷出（读数器在关停时做最后一次收集并导出），再释放 provider 自己的资源。两个 provider 都关停之后，`Close` 逐个释放收到的导出器，释放另有自己的上界，见**导出器的释放有自己的上界**一段。追踪 provider 的关停超出上界，则 `Close` 不再等待，剩余记录丢失：`Close` 以超时错误返回，驱动因此以失败结束，宿主看得到这一次停机没有在上界内完成，但丢了哪些记录没有信号。指标 provider 逐个关停它的读数器，各读数器共用刷出的那份上下文；经读数器功能收到的读数器也由它关停，装配器不另行释放，其中拉取式的读数器关停时没有末次导出，下文所说的末次导出只属于周期读数器。读数器轮到时上下文尚未过期，就在关停里同步做末次导出，等到那次导出返回为止，不因上界到期而返回；导出的成败已被转发包装吸收，它随后返回成功。读数器轮到时上下文已经过期（追踪 provider 或排在前面的读数器用满了上界），它不做末次导出，以超时错误返回，`Close` 随之失败（见**`Close` 开始之后，导出也受 `shutdown-timeout` 约束**一段）。
 
 **刷出排在全部 `Stop` 之后。** 注册表在每个 `Stop` 都返回之后才推进 `Close`，而入口的 `Stop` 要等它放进来的请求排空结束才返回（见 [core](design-core.md) 的入口单独成一个阶段、[http](http/design-http.md) 的排空的界；宿主为入口模块预置的实例不是它的产物时，排空不随之而来，那个实例放进来的请求不在此列）：入口在排空时限之内走完的请求，以及订阅者在事件总线的 `Stop` 里处理条目时产生的跨度与指标，都产生在刷出之前。刷出落在关闭拍而不是停止拍，正是为了接住后一种：排在本模块之后停止的模块在 `Stop` 里还在产生跨度（[ADR-observability-shutdown](../../adr/adr-observability-shutdown.md)）。
 
@@ -560,6 +588,8 @@ type Config struct {
 - **panic 请求的状态码取兜底层应答的状态。** 兜底层在响应尚未写出时以状态码 `500` 应答，上游采集库按写出者的状态记 `500`；响应已经写出时，记的是已提交的状态码，兜底层不改动它。交付了 `ErrorResponder` 的模块须按 `Problem.Status` 写出状态码（见 [http](http/design-http.md) 的错误响应），交付者写出了别的状态码时，计量与跨度里是写出者实际持有的值，与兜底层应答的不一致，且这一档没有察觉途径。
 - **handler 有意放弃的连接不被记成一次缺陷。** handler 用 `net/http` 的 `ErrAbortHandler` 放弃连接时，兜底层认得那个值、原样放行，既不写响应也不记一行（见 [http](http/design-http.md) 的兜底层）；展开越过采集层而不回到上游采集库，跨度以未标记结束、该请求不在任何直方图里，与 handler 调用 `runtime.Goexit` 的那一档相同。客户端主动断开时如此是应当的。
 - **请求计量与服务端跨度的行为是上游采集库的，本模块不修补。** 不加 View，不包装 `c.Writer`，不覆盖跨度名的格式化，因此：没有写出响应体的请求（空 `200`、`204`）在响应体大小直方图里记 `0`，服务端跨度此时不带 `http.response.body.size`；长度未知的请求（`ContentLength` 为 `-1`）不在请求体大小直方图里记点；没有匹配路由的请求，服务端跨度带取值为空串的 `http.route`，计量不带该属性；非标准方法在跨度名里写作 `HTTP`，在 `http.request.method` 属性里写作 `_OTHER`；请求体大小与响应体大小的直方图与请求时长的直方图一并导出；跨度与计量的仪器作用域名是上游采集库的，不是本模块的；处理器只设了 1xx（101 除外）就写出响应体时，计量与跨度记那个 1xx，而调用方收到的是 `200`；服务端跨度的 `server.address` 与 `server.port` 取自调用方可写的 `Host` 头，请求计量不带这两个属性。察觉途径只有读上游采集库的源码与它的发布说明，上游采集库换版可以改变其中任何一项（[ADR-observability-request-layer](../../adr/adr-observability-request-layer.md)）。
+- **拉取的读数。** 纳入 `observability.prometheus` 而没有纳入装配器，或装配器被预置了实例时，读数器不挂在任何 provider 上：路由照常应答，正文不含任何指标；上游导出器在每次抓取时经 OpenTelemetry 的全局错误处理报一次读数器没有挂上，本仓库不设全局错误处理，默认写到标准错误。路由不认证抓取方：挂在不设认证的端上时，能连到该端的任何人都读得到全部指标，包括路由模板与操作 ID。察觉途径是正文里没有任何指标。
+- **经读数器功能交付的周期读数器不在转发包装之下。** 宿主经这个功能交付一个周期读数器时，它的导出失败交给上游的错误处理器，不经转发包装写首次与恢复两行；它的末次导出不受截断点约束；它的导出器由它自己在关停时释放，不在**导出器的释放有自己的上界**一段所说的上界之内。这一档没有察觉途径。装配器被预置了实例时，交付的读数器不挂上，也没有人关停它：周期读数器的协程一直存活，每个周期经上游的错误处理器报一次错。
 - **锚点的一致性。** 链上某一层声称代表的功能，与它所属模块真交付的功能之间没有校验：`pkg/http` 不校验，注册表看的是描述符自己的交付声明。两者不一致时没有任何一层会报。
 
 ## 并发与事务边界
@@ -579,6 +609,8 @@ type Config struct {
 
 **新增一种导出目的地**是新增一个实现子包：它登记一个模块，`Provides` 交出 `(*observability.SpanExporter)(nil)` 与 `(*observability.MetricExporter)(nil)`，在 `New` 中按自己的配置构造导出器（memory 后端例外，见上文对它的说明）。装配器经注册表收全部导出器，不需要认识任何后端。宿主在命令树上点名要哪些后端，或为某个后端预置实例。
 
+**新增一种读取指标的途径**是交付一个读数器：一个模块非排他交付 `(*observability.MetricReader)(nil)`，产物是上游 SDK 的读数器（手动读数器，或内嵌了读数器的类型），装配器把它挂到指标 provider 上。要在进程内即时读当前值的宿主登记这样一个模块，留着它交付的读数器，自己调用 `Collect`；`observability.prometheus` 也是这样一个模块。
+
 ## 实现状态
 
 | 功能 | 状态 | 代码 |
@@ -595,6 +627,8 @@ type Config struct {
 | OTLP 导出后端 | 已实现 | `pkg/observability/otlp/exporters.go` `newExporters`、`warnPlaintextHeaders`、`loopbackHost`、`build`、`clientTLS`、`probe`、`dialAddress` |
 | `otlp` 的 `headers` 脱敏登记 | 已实现 | `pkg/observability/otlp/exporters.go` `registerHeaderSecrets` |
 | 标准输出导出后端 | 已实现 | `pkg/observability/stdout/exporters.go` `newExporters` |
+| 读数器扩展点 | 已实现 | `pkg/observability/observability.go` `MetricReader`；`pkg/observability/otel/providers.go` `newProviders` 收取并挂上读数器 |
+| Prometheus 出口 | 已实现 | `pkg/observability/prometheus` `ModuleName`、`Module`、`Config`、`ErrInvalidPath` |
 | 内存导出后端 | 已实现 | `pkg/observability/memory/memory.go` `ModuleName`、`Module`、`pkg/observability/memory/exporters.go` `New`、`Exporters`、`(*Exporters).Spans`、`(*Exporters).Metrics`、`(*Exporters).Reset` |
 | 哨兵错误 | 已实现 | `pkg/observability/otel/errors.go`、`pkg/observability/otlp/otlp.go` `ErrInvalidEndpoint`、`ErrUnknownProtocol`、`ErrInvalidHeader`、`ErrUnreadableCertificate`、`ErrUnpairedClientCertificate`、`ErrCertificateOverPlaintext`、`ErrExporterUnreachable`、`ErrInvalidDuration` |
 | 依赖预算的判定 | 已实现 | `pkg/observability/deps_test.go` `TestTheInterfacePackageReachesNoBackendLibrary`、`TestTheAssemblerStaysInsideItsDependencyBudget`、`TestTheAssemblerReachesNoBackendTransport` |

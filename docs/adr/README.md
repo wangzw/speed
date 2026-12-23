@@ -368,6 +368,7 @@
 | [遥测模块只装配上游 SDK 的 provider，不定义信号语义](adr-observability-scope.md) |
 | [选库为 OpenTelemetry](adr-observability-library.md) |
 | [根包是接口包且不登记模块，装配器排他、导出后端非排他](adr-observability-packaging.md) |
+| [指标的拉取式读取以读数器扩展点承载，Prometheus 出口是交付读数器的导出后端](adr-observability-pull.md) |
 | [provider 经注册表交付，不装成上游的全局，也不装进程级的错误处理器](adr-observability-provider.md) |
 | [采样、批处理、导出周期、停机上界与采集面清单归配置，输入项不接受命令行来源](adr-observability-config.md) |
 | [请求计量与服务端跨度取上游采集库的完整属性面，本模块补端名并脱敏跨度的路径与查询串；服务端跨度以方法与路由模板定名](adr-observability-instruments.md) |

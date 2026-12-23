@@ -97,6 +97,7 @@ func newProviders(ctx context.Context, reg *core.Registry) (any, error) {
 
 	spanExporters := core.ResolveAll[observability.SpanExporter](reg)
 	metricExporters := core.ResolveAll[observability.MetricExporter](reg)
+	readers := core.ResolveAll[observability.MetricReader](reg)
 	exporters := make([]releasable, 0, len(spanExporters)+len(metricExporters))
 	for _, e := range spanExporters {
 		exporters = append(exporters, e)
@@ -130,16 +131,24 @@ func newProviders(ctx context.Context, reg *core.Registry) (any, error) {
 			sdkmetric.WithTimeout(cfg.Metric.Timeout),
 		)))
 	}
+	// Delivered readers must attach after the periodic readers: the meter
+	// provider shuts its readers down in attachment order under one shared
+	// bound, so a delivered reader that shuts down slowly must not take the
+	// periodic reader's final export.
+	for _, r := range readers {
+		metricOpts = append(metricOpts, sdkmetric.WithReader(r))
+	}
 
 	// The two conditions below do not fail, and that is deliberate: a module
 	// that produces nothing looks from outside exactly like one that is
 	// broken, and a line is the only thing that tells them apart.
+	metricsConfigured := len(metricExporters) > 0 || len(readers) > 0
 	switch {
-	case len(spanExporters) == 0 && len(metricExporters) == 0:
+	case len(spanExporters) == 0 && !metricsConfigured:
 		lg.Warn("no export backend is configured: spans and metrics are produced and dropped")
 	case len(spanExporters) == 0:
 		lg.Warn("no span export backend is configured: spans are produced and dropped")
-	case len(metricExporters) == 0:
+	case !metricsConfigured:
 		lg.Warn("no metric export backend is configured: metrics are produced and dropped")
 	}
 	if cfg.SampleRatio == 0 {

@@ -33,6 +33,7 @@
 | REF-owasp-asvs | OWASP Application Security Verification Standard (ASVS) | OWASP 发布的应用安全验证标准，按章节列出可验证的安全要求 | <https://asvs.owasp.org/> | 5.0 |
 | REF-owasp-password-storage | OWASP Password Storage Cheat Sheet | OWASP 发布的口令存储指南，给出口令哈希算法的选择与最低参数 | <https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html> | — |
 | REF-phc-string-format | PHC string format | Password Hashing Competition 定义的口令哈希字符串编码格式 | <https://github.com/P-H-C/phc-string-format/blob/master/phc-sf-spec.md> | — |
+| REF-prometheus-exposition-format | Prometheus Exposition Formats | Prometheus 项目定义的指标文本格式，即抓取方经 HTTP 读取的正文格式 | <https://prometheus.io/docs/instrumenting/exposition_formats/> | — |
 | REF-public-suffix-list | Public Suffix List | Mozilla 维护的公共后缀列表，列出可供公众注册子域名的域名后缀 | <https://publicsuffix.org/> | — |
 | REF-rfc3056 | RFC 3056: Connection of IPv6 Domains via IPv4 Clouds | IETF 标准，定义 6to4 机制及其在 `2002::/16` 中内嵌 IPv4 地址的方式 | <https://www.rfc-editor.org/info/rfc3056/> | — |
 | REF-rfc3339 | RFC 3339: Date and Time on the Internet: Timestamps | IETF 标准，定义互联网协议中日期与时间戳的文本格式 | <https://www.rfc-editor.org/info/rfc3339/> | — |
@@ -178,6 +179,7 @@
 | REF-pgx | pgx | PostgreSQL 的 Go 驱动与工具集，含底层连接包 `pgconn` | <https://github.com/jackc/pgx> | v5 |
 | REF-powerwechat | PowerWeChat | 微信开放接口的 Go SDK，覆盖公众号、小程序、支付与企业微信 | <https://github.com/ArtisanCloud/PowerWeChat> | — |
 | REF-pquerna-otp | pquerna/otp | Go 语言的 TOTP 与 HOTP 一次性口令库 | <https://github.com/pquerna/otp> | v1 |
+| REF-prometheus-client-golang | Prometheus Go client library | Prometheus 的 Go 客户端库，含指标注册表与抓取处理器 `promhttp` | <https://github.com/prometheus/client_golang> | v1 |
 | REF-qrcode-generator | qrcode-generator | 以 JavaScript 生成 QR 码模块矩阵的库 | <https://github.com/kazuhikoarase/qrcode-generator> | v2 |
 | REF-protobuf | Protocol Buffers | Google 的语言中立结构化数据序列化格式及其编译工具 | <https://protobuf.dev/> | — |
 | REF-react-hook-form | React Hook Form | React 的表单状态与校验库 | <https://react-hook-form.com/> | v7 |

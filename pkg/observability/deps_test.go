@@ -106,6 +106,8 @@ var backendTransports = []string{
 	"google.golang.org/grpc",
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc",
 	"go.opentelemetry.io/otel/exporters/stdout/stdouttrace",
+	"go.opentelemetry.io/otel/exporters/prometheus",
+	"github.com/prometheus/client_golang/prometheus",
 }
 
 // TestTheAssemblerReachesNoBackendTransport holds the split over everything the

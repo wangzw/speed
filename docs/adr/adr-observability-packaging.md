@@ -34,7 +34,7 @@
 
 ## 决策
 
-采纳：`pkg/observability` 是接口包，**不登记任何模块**；`pkg/observability/otel` 登记装配器，**排他**交付追踪与指标的 provider 功能；每个导出后端是一个实现子包，登记一个模块，**非排他**交付导出器功能。
+采纳：`pkg/observability` 是接口包，**不登记任何模块**；`pkg/observability/otel` 登记装配器，**排他**交付追踪与指标的 provider 功能；每个导出后端是一个实现子包，登记一个模块，**非排他**交付导出器功能；拉取式的出口同样是一个导出后端，非排他交付读数器功能（[ADR-observability-pull](adr-observability-pull.md)）。
 
 ## 后果
 

@@ -10,6 +10,13 @@ export backends, each registering one module that delivers both exporter
 capabilities; `memory` keeps what it receives in the process for a test to
 read.
 
+`prometheus` is a backend of another kind: it delivers a metric reader
+(`observability.MetricReader`), which the assembler attaches to the meter
+provider as it is, and mounts `GET` on `observability.prometheus.path`
+(`/metrics` by default) on each endpoint `observability.prometheus.endpoints`
+names (required, with no default), answering the reader's current cumulative
+values in the Prometheus text format.
+
 The API is the package's godoc and each subpackage's. The module's term in the
 project's shared vocabulary is `遥测`, distinct from `可观测性`, which names the
 assembly-time diagnostics architecture.
@@ -357,6 +364,19 @@ assembly-time diagnostics architecture.
   than failing for a missing provider. Without a logger neither line is
   written, never through the process root logger. The assembler requires the
   logger, so wherever exporters are driven it is present.
+- **A metric reader is attached as delivered, with no forwarding wrapper.**
+  The assembler collects every `observability.MetricReader` through the
+  registry, under an optional requirement so that a present one is ordered
+  ahead, and hands each to the meter provider with `sdkmetric.WithReader`. The
+  upstream reader interface has unexported methods, so it cannot be wrapped,
+  and a pull reader has no export to cut. The meter provider's shutdown
+  releases the readers under `shutdown-timeout`; `releaseExporters` does not
+  touch them. A periodic reader a host delivers this way is outside the
+  wrappers: its failures go to the upstream's error handler and its final
+  export is not cut. `prometheus` registers its upstream exporter on a
+  registry of its own, never the client library's process-wide default
+  registerer, so two assemblies in one process, tests included, do not
+  collide.
 - **A new export backend is a subpackage that delivers both exporter
   capabilities, non-exclusively.** The assembler collects exporters through the
   registry and knows no destination, so adding one is adding a module and naming
