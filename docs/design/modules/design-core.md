@@ -87,7 +87,7 @@ func New() *Registry          // 独立实例，其中的模块需手工登记
 func (r *Registry) Register(m Module)
 ```
 
-**驱动开始之后的登记在登记处 panic**，无论出自阶段回调、动作，还是驱动返回之后。描述符与它携带的资源在驱动之前定下，描述符查询与资源查询此后不变这两条承诺都靠这一处守住：放行的话，一个在 `New` 里登记的模块会让同一次运行里前后两次 `Resources` 得出不同的结果，启用结果查询还会把它报成不在这条命令的参与集里。`Supply` 守的是同一条边界：预置实例决定一个模块是否进入参与集，而参与集在驱动开始时就定下，驱动开始之后预置实例同样 panic。需要依赖配置才能决定的东西走运行期交互，见资源查询一节。
+**驱动开始之后的登记在登记处 panic**，无论出自阶段回调、动作，还是驱动返回之后。描述符与它携带的资源在驱动之前定下，描述符查询与资源查询此后不变这两条承诺都靠这一处守住：放行的话，一个在 `New` 里登记的模块会让同一次运行里前后两次 `Resources` 得出不同的结果，启用结果查询还会把它报成不在这条命令的参与集里。`Supply` 守的是同一条边界：预置实例决定一个模块是否进入参与集，而参与集在驱动开始时就定下，驱动开始之后预置实例同样 panic。出自阶段回调或动作的这两种 panic 由驱动接住，按回调 panic 处置：驱动回滚并返回包裹 `ErrCallbackPanicked` 的错误，panic 信息在它的 `Value` 里（见错误与失败语义）。需要依赖配置才能决定的东西走运行期交互，见资源查询一节。
 
 **描述符查询**。描述符在 `Run` 之后不再变化，任何阶段都可用：
 
@@ -296,11 +296,15 @@ func (r *Registry) Run(ctx context.Context) error
 
 **`Run` 下没有命令树的执行，配置读取接口因而不是由它预置的。** 调用方要自己把读取接口 `Supply` 进去（包外测试正是这样做的）。`Run` 把全部已登记模块纳入参与集，已登记的 `config` 模块也在其中，而它没有 `New`：没有预置读取接口时启动终止，错误是 `ErrMissingProvider` 或 `ErrUndeliveredCapability`，先到哪一条取决于次序（见预置实例）。`AllResourcesInForce` 在 `Run` 下对每个名字答假：没有静态级纳入，就没有可覆盖的取材域。
 
-**`Stop` 与 `Close` 不在可选深度之列**，`Stage` 因此只到 `StageServe`。`Stop` 与 `Close` 是关闭的回调，任何一次驱动结束时都要执行，不是可以停在那里的位置：把它们做成可选深度，等于允许一次驱动声明自己不释放资源。
+**`Stop` 与 `Close` 不在可选深度之列**，`Stage` 因此只到 `StageServe`。`Stop` 与 `Close` 是关闭的回调，任何一次驱动结束时都要执行，不是可以停在那里的位置：把它们做成可选深度，等于允许一次驱动声明自己不释放资源。它们也只由驱动调用：宿主绕过驱动自己调用某个模块的 `Stop` 或 `Close`，例如以已过期的期限调用入口模块的 `Stop` 来切断连接，不在契约之内。
 
 `Action` 为空时，`StageServe` 阻塞等待 `ctx` 取消（那是对外提供服务的形态）其余深度到达即进入关闭。`Action` 非空时，它在到达深度之后执行，返回后进入关闭。**取消是正常的停止途径，清理无失败时返回 `nil`**，不返回 `ctx.Err()`：取消由宿主自己发出，把它报成错误会迫使每个宿主去特判一个自己刚刚做出的动作。清理有失败则返回聚合后的清理错误。
 
 **一次驱动是一个不可分割的过程，深度可选不改变这一点**（[ADR-lifecycle-drive](../../adr/adr-lifecycle-drive.md)）：进去就一定会出来，已构造的实例由这次驱动负责释放，无论推进到了哪个阶段，也无论 `Action` 是否失败；预置实例同在其内，驱动对它执行所属模块的回调，回调对它做到哪一步见预置实例。深度因此是一个参数，而不是一组可分别调用的操作：把深度做成可分别调用的操作，会给宿主留下一个可以忘记调用的第二步，忘记的后果是资源不释放。
+
+**回调 panic 时同样进去就出来**（[ADR-lifecycle-panic](../../adr/adr-lifecycle-panic.md)）。驱动对阶段回调、`Stop`、`Close` 与 `Action` 的每一次调用各自接住 panic，转成 `*CallbackPanic` 后按这次调用返回了该错误处置：阶段回调或 `Action` 的 panic 是首个失败，全部已构造的实例照常回滚；`Stop` 或 `Close` 的 panic 并入清理错误，其余模块照常释放。驱动返回错误，不重新抛出；类型与错误约定见错误与失败语义一节。接住的只是驱动所在协程上的 panic，范围见并发与事务边界一节。在回调或 `Action` 里以 `runtime.Goexit` 结束这个协程不受支持，关闭不会执行。
+
+**进程内模拟崩溃不受支持。** 驱动没有第二条出口：不提供跳过 `Stop`、缩短排空或中止关闭的强制停止，取消仍走正常关闭。一次在进程内“崩溃”、却释放了连接池、监听与日志输出的运行并不是崩溃；要测崩溃之后的行为，测试在子进程里运行宿主，再终止那个进程。
 
 **未被推进到的阶段，其回调不执行。** 一个只应执行一次的动作若放在靠后的阶段，浅驱动会跳过它，而这种跳过不报错。
 
@@ -588,7 +592,7 @@ flowchart TD
     Rollback["回滚：已构造的实例与预置实例同样 Stop 与 Close"] --> Failed([返回原始错误，附清理错误])
 ```
 
-图中把每个阶段的失败汇到同一条回滚路径：回滚与正常关闭是同一套先后，对象是**全部已构造**的实例，预置实例自驱动开始即视为已构造，同在其内，与失败发生在哪个阶段无关。深度止于 `Prepare` 时依赖解析不执行，驱动不构造任何实例，没有预置实例时关闭无物可停；`Action` 非空时它在到达深度之后执行，为空时深度为 `StageServe` 才阻塞等待 `ctx`，其余深度直接关闭；`Action` 的失败同样进入关闭，错误文本以 `core: action:` 起头。关闭的先后见入口单独成一个阶段一节。
+图中把每个阶段的失败汇到同一条回滚路径：回滚与正常关闭是同一套先后，对象是**全部已构造**的实例，预置实例自驱动开始即视为已构造，同在其内，与失败发生在哪个阶段无关。深度止于 `Prepare` 时依赖解析不执行，驱动不构造任何实例，没有预置实例时关闭无物可停；`Action` 非空时它在到达深度之后执行，为空时深度为 `StageServe` 才阻塞等待 `ctx`，其余深度直接关闭；`Action` 的失败同样进入关闭，错误文本以 `core: action:` 起头。阶段回调或 `Action` 的 panic 也算失败，经驱动接住之后走同一条回滚路径（见错误与失败语义）。关闭的先后见入口单独成一个阶段一节。
 
 **`Stop` 与 `Close` 收到的 context 去掉取消、保留值。** 正常停止的触发方式就是 `ctx` 被取消，把它原样递下去，任何遵守 context 的排空都会立刻返回，而 `Stop` 的职责恰恰是排空；`Run` 只收一个 `ctx`，加第二个参数被不变量排除，因此由注册表在进入停机时剥掉取消。保留值是为了让追踪、租户一类随 context 传递的东西在停机路径上仍然可用。
 
@@ -743,6 +747,7 @@ flowchart LR
 | `ErrDependencyCycle` | `Requires` 构成的依赖图有环 |
 | `ErrUndeliveredCapability` | 构造完成，但声明的 `Provides` 功能未交付 |
 | `ErrUnknownParticipant` | 参与集、声明集或闭包展开中出现一个未登记的名字 |
+| `ErrCallbackPanicked` | 阶段回调、`Stop`、`Close` 或 `Action` panic，驱动接住后转成 `*CallbackPanic` |
 
 `ErrMissingProvider` 的错误文本要区分成因：没有任何模块交付该功能，修法是 import 一个提供者。文本能给出的是功能接口的类型名与它所在的包，**不是要 import 的那个包**：要 import 的是某个实现子包，而实现子包与接口包一般不同，注册表无从知道存在哪些实现。接口包恰好即实现包的情形有，但那是特例不是通例。其余成因：有模块交付但它排在调用方之后构造，修法是把它声明进 `Requires` 或推迟到 `Init` 再取；提供者被关闭，修法见它被关闭的原因；提供者已登记而本次命令没有纳入它，修法是把它加进需要它的那条命令的纳入；它只被静态级纳入，修法是改为运行级纳入；它声明排他而命令树一个都没有点名，修法见依赖与顺序一节；取用时该功能的提供者都还没有构造（预置实例自 `Supply` 起就存在，不在此列），即驱动尚未开始、正处在 `Prepare`，或这次驱动止于 `Prepare` 而在动作里取用，这时声明 `Requires` 什么也改变不了，文本按所处的时机指出该到哪一步去取；唯一声明它的模块没有 `New`，宿主也没有预置它的实例，文本指出该实例只能由宿主 `Supply`。**这一成因优先于时机、构造次序与纳入**：那个模块在任何时机都不会自己生成实例，把它声明进 `Requires`、推迟到 `New` 或 `Init` 再取都无济于事，纳入它也一样（纳入不给它实例，预置本身就把它并入参与集）文本因此只指向 `Supply`。修法按声明者分别给出：时机、次序与纳入上的修法只给将由 `New` 构造的声明者，没有 `New` 的声明者只给 `Supply`，被关闭的声明者照旧指向它被关闭的原因。判断所需的信息在描述符的交付声明里，注册表现成就有。
 
@@ -754,13 +759,33 @@ flowchart LR
 
 回滚期间的 `Stop` 与 `Close` 失败被聚合并附在原始错误之后，不取代它：终止启动的原因是首个失败，而非清理途中的次生失败。
 
+**回调 panic 以 `*CallbackPanic` 报告**（[ADR-lifecycle-panic](../../adr/adr-lifecycle-panic.md)）：
+
+```go
+var ErrCallbackPanicked = errors.New("core: a lifecycle callback panicked")
+
+type CallbackPanic struct {
+    Module   string // 回调所属模块的名字；Action 的 panic 为空串
+    Callback string // 回调名：Prepare、New、Migrate、Init、Start、Serve、Stop、Close，或 Action
+    Value    any    // recover 取回的值
+    Stack    []byte // panic 时驱动所在协程的堆栈
+}
+
+func (p *CallbackPanic) Error() string
+func (p *CallbackPanic) Unwrap() error // 只给出 ErrCallbackPanicked
+```
+
+`errors.Is(err, ErrCallbackPanicked)` 在 `Drive`、`Run` 与命令树返回的错误上成立，`errors.As` 取得 `*CallbackPanic`。错误文本的第一行沿用回调错误的前缀：模块回调为 `core: module "<模块名>" <回调名>: panicked: <值>`，`Action` 为 `core: action: panicked: <值>`；其后各行是堆栈，宿主只打印错误时也不丢定位信息。`Unwrap` 只给出哨兵，不给出 panic 值：值是一个错误时它不进错误链，`errors.Is(err, context.Canceled)` 这类判别因而不会把一次 panic 认成宿主自己发出的取消；要读值，经 `errors.As` 取 `Value`。判定以这次调用没有正常返回为准，不以 recover 取回的值非空为准：`GODEBUG=panicnil=1` 下的 `panic(nil)` 取回空值，同样报成 `*CallbackPanic`，`Value` 为空。
+
+阶段回调或 `Action` 的 panic 是原始错误；`Stop` 与 `Close` 的 panic 与它们返回的错误一样附在原始错误之后，其余模块的 `Stop` 与 `Close` 照常执行。登记、预置与取用在调用处的 panic 出自回调或 `Action` 时同样被接住，panic 信息在 `Value` 里；驱动自己在调用点的 panic（深度越界、第二次驱动）发生在任何回调之外，照旧 panic。`New` panic 时该模块没有实例，与 `New` 返回错误时一样，它在 panic 之前取得的资源无人释放。
+
 `Migrate` 已经施加的数据变更不在回滚范围内，也无法回滚。该阶段之前失败不会改动库结构，而该阶段内部失败会留下已施加的部分，这是迁移这件事本身的性质，不是驱动能补上的缺口。
 
 `Stop` 阶段的回调失败不中断该阶段：停止通知失败不能挡住随后的 `Close`。`Close` 阶段的失败被聚合后一并返回。
 
 ## 并发与事务边界
 
-注册表的描述符部分在 `Run` 之前写入，此后只读。生命周期驱动本身是单协程的：阶段之间严格有序，同一阶段内按顺序逐个调用回调。
+注册表的描述符部分在 `Run` 之前写入，此后只读。生命周期驱动本身是单协程的：阶段之间严格有序，同一阶段内按顺序逐个调用回调。驱动只在这个协程上接住回调 panic：模块在自己起的协程里 panic，驱动接不住，进程照旧终止。
 
 实例部分在驱动完成后可被多协程并发读取。模块实例自身的并发安全由模块负责。
 
@@ -785,6 +810,7 @@ flowchart LR
 | 依赖解析与顺序 | 已实现 | `pkg/core/depgraph.go` `(*Registry).Closure`、`planConstruction`、`newDependencyGraph`、`missingProviderError`、`fixingActions`、`lackingNewAmong`，`pkg/core/registry.go` `(*Registry).origins` |
 | 生命周期驱动与回滚 | 已实现 | `pkg/core/run.go` `(*Registry).Drive`、`(*Registry).advance`、`(*Registry).withSupplied`、`(*Registry).construct`、`assertDelivered`，`pkg/core/stage.go` `callbackFor`，`pkg/core/rollback.go` `(*Registry).shutdown`、`(*Registry).constructionOrder` |
 | 停机先后：入口先停，`Close` 在全部 `Stop` 之后 | 已实现 | `pkg/core/rollback.go` `(*Registry).shutdown`、`(*Registry).constructionOrder`、`(*Registry).entryPointsFirst`，`pkg/core/depgraph.go` `dependencyOrder` |
+| 回调 panic 转为错误后照常回滚 | 已实现 | `pkg/core/panic.go` `CallbackPanic`，`pkg/core/errors.go` `ErrCallbackPanicked`，`pkg/core/run.go` `(*Registry).Drive`、`(*Registry).advance`、`(*Registry).prepare`、`(*Registry).construct`，`pkg/core/rollback.go` `(*Registry).shutdown` |
 | 启动诊断 | 已实现 | `pkg/core/diagnostics.go` |
 | 哨兵错误 | 已实现 | `pkg/core/errors.go` |
 | 纳入分级与参与结果查询 | 已实现 | `pkg/core/query.go` `(*Registry).Participating`、`(*Registry).Declaring`、`(*Registry).AllResourcesInForce`，`pkg/core/run.go` `(*Registry).recordDeclarationSets`、`(*Registry).withSupplied` |

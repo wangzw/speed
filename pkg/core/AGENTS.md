@@ -28,6 +28,16 @@ adding a callback or a declaration seat.
   strictly ordered and callbacks within a stage run one at a time. How far
   a drive advances is a parameter of that drive; the order of the stages it
   does advance through is not.
+- **A callback panic is a failure of the drive, not a way out of it.** Each
+  call of a stage callback, `Stop`, `Close` and the drive's action recovers
+  its own panic on the driving goroutine and turns it into a
+  `*CallbackPanic` that matches `ErrCallbackPanicked`; from there it takes
+  the path a returned error takes: rollback, aggregation, a returned error,
+  never a re-panic. Keep the recovery per call. A drive-level
+  `defer`/`recover` loses which module and callback panicked, and runs
+  shutdown on `runtime.Goexit`, which the contract leaves unsupported. A
+  panic in a goroutine a module started is out of reach, and a host that
+  calls a module's `Stop` or `Close` itself is outside the contract.
 - **A module decides whether it runs; core decides nothing about why.** A
   module that states `StateDisabled` with a reason is out of the enabled
   set for that run. Core propagates that fact and the reason as given — to

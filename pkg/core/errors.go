@@ -25,4 +25,7 @@ var (
 		"available set is decided by imports, so either the package that registers the " +
 		"module is not imported by the host, or the name is not the one it registers under; " +
 		"the registering package exports that name as a constant")
+	// ErrCallbackPanicked reports a panic recovered from a lifecycle callback or from the drive's
+	// action; the error carrying it is a *CallbackPanic.
+	ErrCallbackPanicked = errors.New("core: a lifecycle callback panicked")
 )

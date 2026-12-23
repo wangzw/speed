@@ -19,7 +19,12 @@ func (r *Registry) shutdown(ctx context.Context, primary error) error {
 		if !ok || m.Stop == nil {
 			continue
 		}
-		if err := m.Stop(ctx, r, r.instanceOf(name)); err != nil {
+		err, panicked := recoverCallback(name, "Stop", func() error {
+			return m.Stop(ctx, r, r.instanceOf(name))
+		})
+		if panicked {
+			failures = append(failures, err)
+		} else if err != nil {
 			failures = append(failures, fmt.Errorf("core: module %q Stop: %w", name, err))
 		}
 	}
@@ -28,7 +33,12 @@ func (r *Registry) shutdown(ctx context.Context, primary error) error {
 		if !ok || m.Close == nil {
 			continue
 		}
-		if err := m.Close(ctx, r, r.instanceOf(name)); err != nil {
+		err, panicked := recoverCallback(name, "Close", func() error {
+			return m.Close(ctx, r, r.instanceOf(name))
+		})
+		if panicked {
+			failures = append(failures, err)
+		} else if err != nil {
 			failures = append(failures, fmt.Errorf("core: module %q Close: %w", name, err))
 		}
 	}

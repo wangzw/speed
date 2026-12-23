@@ -35,6 +35,7 @@
 | [启用分两期，运行期的取舍归模块自己](adr-module-enablement.md) |
 | [注册表有两个驱动入口，`Run` 是 `Drive` 的一种取值](adr-drive-entry.md) |
 | [停机时入口先于其余模块停止](adr-lifecycle-shutdown-order.md) |
+| [阶段回调与动作的 panic 由驱动接住，转为错误后照常回滚](adr-lifecycle-panic.md) |
 
 ## 配置
 

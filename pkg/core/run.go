@@ -32,11 +32,15 @@ type Drive struct {
 	DeclaringOnly []Declaration
 	// Action runs after the drive has reached Depth and before shutdown begins.
 	// Its failure is returned as the primary error, and either way every constructed instance is
-	// rolled back.
+	// rolled back. A panic is recovered and reported as a *CallbackPanic matching
+	// ErrCallbackPanicked, and rollback proceeds as for a returned failure.
 	Action func(ctx context.Context, reg *Registry) error
 }
 
 // Drive advances the lifecycle to d.Depth, runs d.Action, then shuts down and returns.
+// A panic raised by a stage callback, Stop, Close or d.Action is recovered on the driving
+// goroutine and reported as a *CallbackPanic matching ErrCallbackPanicked, followed by the usual
+// shutdown; a panic Drive raises itself before any callback is not recovered.
 func (r *Registry) Drive(ctx context.Context, d Drive) error {
 	if d.Depth > StageServe {
 		panic(fmt.Sprintf("core: Drive asked to advance to stage %d, which is not one of "+
@@ -64,8 +68,13 @@ func (r *Registry) Drive(ctx context.Context, d Drive) error {
 		}
 		return r.shutdown(ctx, nil)
 	}
+	err, panicked := recoverCallback("", "Action", func() error {
+		return d.Action(ctx, r)
+	})
 	var failure error
-	if err := d.Action(ctx, r); err != nil {
+	if panicked {
+		failure = err
+	} else if err != nil {
 		failure = fmt.Errorf("core: action: %w", err)
 	}
 	return r.shutdown(ctx, failure)
@@ -73,7 +82,8 @@ func (r *Registry) Drive(ctx context.Context, d Drive) error {
 
 // Run is one value of Drive: every registered module takes part, the advance goes to StageServe,
 // and there is no action, so it runs until ctx is cancelled and then shuts down in the order Drive
-// states.
+// states. A callback panic is recovered and returned as a *CallbackPanic matching
+// ErrCallbackPanicked after the usual shutdown.
 func (r *Registry) Run(ctx context.Context) error {
 	r.mu.RLock()
 	participants := slices.Clone(r.order)
@@ -141,7 +151,13 @@ func (r *Registry) advance(ctx context.Context, d Drive) error {
 			if callback == nil {
 				continue
 			}
-			if err := callback(ctx, r, r.instanceOf(name)); err != nil {
+			err, panicked := recoverCallback(name, stage.String(), func() error {
+				return callback(ctx, r, r.instanceOf(name))
+			})
+			if panicked {
+				return err
+			}
+			if err != nil {
 				return fmt.Errorf("core: module %q %s: %w", name, stage, err)
 			}
 		}
@@ -242,7 +258,15 @@ func (r *Registry) prepare(ctx context.Context, participants []Module) ([]stance
 		case supplied:
 			state = Enablement{State: StateEnabled}
 		case m.Prepare != nil:
-			stated, err := m.Prepare(ctx, r)
+			var stated Enablement
+			err, panicked := recoverCallback(m.Name, "Prepare", func() error {
+				var callErr error
+				stated, callErr = m.Prepare(ctx, r)
+				return callErr
+			})
+			if panicked {
+				return nil, err
+			}
 			if err != nil {
 				return nil, fmt.Errorf("core: module %q Prepare: %w", m.Name, err)
 			}
@@ -260,7 +284,15 @@ func (r *Registry) construct(ctx context.Context, m Module) error {
 	case supplied:
 		instance = r.instanceOf(m.Name)
 	case m.New != nil:
-		product, err := m.New(ctx, r)
+		var product any
+		err, panicked := recoverCallback(m.Name, "New", func() error {
+			var callErr error
+			product, callErr = m.New(ctx, r)
+			return callErr
+		})
+		if panicked {
+			return err
+		}
 		if err != nil {
 			return fmt.Errorf("core: module %q New: %w", m.Name, err)
 		}

@@ -2,8 +2,8 @@ package core
 
 import "testing"
 
-// TestSentinelSetMatchesDesignTable checks that the seven sentinels are non-nil, have distinct
-// non-empty messages, and are exactly the seven errors this package exports.
+// TestSentinelSetMatchesDesignTable checks that the eight sentinels are non-nil, have distinct
+// non-empty messages, and are exactly the eight errors this package exports.
 func TestSentinelSetMatchesDesignTable(t *testing.T) {
 	sentinels := map[string]error{
 		"ErrMissingProvider":       ErrMissingProvider,
@@ -13,9 +13,10 @@ func TestSentinelSetMatchesDesignTable(t *testing.T) {
 		"ErrDependencyCycle":       ErrDependencyCycle,
 		"ErrUndeliveredCapability": ErrUndeliveredCapability,
 		"ErrUnknownParticipant":    ErrUnknownParticipant,
+		"ErrCallbackPanicked":      ErrCallbackPanicked,
 	}
-	if len(sentinels) != 7 {
-		t.Fatalf("the design table lists 7 sentinels, the test pins %d", len(sentinels))
+	if len(sentinels) != 8 {
+		t.Fatalf("the design table lists 8 sentinels, the test pins %d", len(sentinels))
 	}
 	seen := make(map[string]string, len(sentinels))
 	for name, err := range sentinels {

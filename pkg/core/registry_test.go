@@ -3,6 +3,7 @@ package core_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -104,14 +105,15 @@ func TestRegisterNamesTheRegistrationPackageWhateverFunctionRegisters(t *testing
 	}
 }
 
-// TestRegisterAfterTheDriveStartedPanics pins that the descriptors are fixed before the drive.
-func TestRegisterAfterTheDriveStartedPanics(t *testing.T) {
+// TestRegisterAfterTheDriveStarted pins that the descriptors are fixed before the drive.
+func TestRegisterAfterTheDriveStarted(t *testing.T) {
 	late := core.Module{Name: "late"}
 	core.New().Register(late)
 
 	for _, c := range []struct {
-		name  string
-		drive func(reg *core.Registry) error
+		name   string
+		drive  func(reg *core.Registry) error
+		panics bool
 	}{
 		{"from Prepare", func(reg *core.Registry) error {
 			reg.Register(core.Module{
@@ -122,7 +124,7 @@ func TestRegisterAfterTheDriveStartedPanics(t *testing.T) {
 				},
 			})
 			return reg.Drive(t.Context(), core.Drive{Depth: core.StagePrepare, Participants: []string{"caller"}})
-		}},
+		}, false},
 		{"from New", func(reg *core.Registry) error {
 			reg.Register(core.Module{
 				Name: "caller",
@@ -132,7 +134,7 @@ func TestRegisterAfterTheDriveStartedPanics(t *testing.T) {
 				},
 			})
 			return reg.Drive(t.Context(), core.Drive{Depth: core.StageNew, Participants: []string{"caller"}})
-		}},
+		}, false},
 		{"from the action", func(reg *core.Registry) error {
 			return reg.Drive(t.Context(), core.Drive{
 				Action: func(_ context.Context, r *core.Registry) error {
@@ -140,19 +142,32 @@ func TestRegisterAfterTheDriveStartedPanics(t *testing.T) {
 					return nil
 				},
 			})
-		}},
+		}, false},
 		{"after the drive returned", func(reg *core.Registry) error {
 			if err := reg.Drive(t.Context(), core.Drive{}); err != nil {
 				return err
 			}
 			reg.Register(late)
 			return nil
-		}},
+		}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			reg := core.New()
 
-			msg := recoverMessage(t, func() { _ = c.drive(reg) })
+			var msg string
+			if c.panics {
+				msg = recoverMessage(t, func() { _ = c.drive(reg) })
+			} else {
+				err := callWithoutEscape(t, func() error { return c.drive(reg) })
+				if !errors.Is(err, core.ErrCallbackPanicked) {
+					t.Fatalf("Drive returned %v, want an error matching ErrCallbackPanicked", err)
+				}
+				var cp *core.CallbackPanic
+				if !errors.As(err, &cp) {
+					t.Fatalf("Drive returned %v, want a *CallbackPanic", err)
+				}
+				msg = fmt.Sprint(cp.Value)
+			}
 
 			assertMentions(t, msg, testSite, "late")
 			if !strings.Contains(strings.ToLower(msg), "drive") {

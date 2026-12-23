@@ -45,9 +45,15 @@ type Module struct {
 	Serve func(ctx context.Context, reg *Registry, instance any) error
 	// Stop stops accepting new work; entry points stop first in reverse dependency order, then the rest.
 	// A failure does not abort the stage. It may be called on an instance never initialised or started.
+	// A panic is recovered and reported as a *CallbackPanic matching ErrCallbackPanicked without
+	// aborting the stage. Stop is called only by the drive; a host calling it itself is outside the
+	// contract.
 	Stop func(ctx context.Context, reg *Registry, instance any) error
 	// Close releases resources after every Stop has returned, in reverse dependency order, entry points included.
 	// Failures are aggregated and returned together; it carries the same never-initialised obligation as Stop.
+	// A panic is recovered and reported as a *CallbackPanic matching ErrCallbackPanicked and
+	// aggregated like a failure. Close is called only by the drive; a host calling it itself is
+	// outside the contract.
 	Close func(ctx context.Context, reg *Registry, instance any) error
 }
 

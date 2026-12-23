@@ -717,9 +717,9 @@ func TestSupplyBeforeTheModuleIsRegisteredFollowsTheOrderOfCalls(t *testing.T) {
 	})
 }
 
-// TestSupplyAfterTheDriveStartedPanics pins the boundary the mechanism rests on: the host hands
+// TestSupplyAfterTheDriveStarted pins the boundary the mechanism rests on: the host hands
 // its instances in before the drive.
-func TestSupplyAfterTheDriveStartedPanics(t *testing.T) {
+func TestSupplyAfterTheDriveStarted(t *testing.T) {
 	late := &box{id: "late"}
 	supplyLate := func(r *core.Registry) { r.Supply(late, "target") }
 	newRegistry := func() *core.Registry {
@@ -731,8 +731,9 @@ func TestSupplyAfterTheDriveStartedPanics(t *testing.T) {
 	control.Supply(late, "target")
 
 	for _, c := range []struct {
-		name  string
-		drive func(reg *core.Registry) error
+		name   string
+		drive  func(reg *core.Registry) error
+		panics bool
 	}{
 		{"from Prepare", func(reg *core.Registry) error {
 			register(reg, core.Module{
@@ -743,7 +744,7 @@ func TestSupplyAfterTheDriveStartedPanics(t *testing.T) {
 				},
 			})
 			return reg.Drive(t.Context(), core.Drive{Depth: core.StagePrepare, Participants: []string{"caller"}})
-		}},
+		}, false},
 		{"from New", func(reg *core.Registry) error {
 			register(reg, core.Module{
 				Name: "caller",
@@ -753,7 +754,7 @@ func TestSupplyAfterTheDriveStartedPanics(t *testing.T) {
 				},
 			})
 			return reg.Drive(t.Context(), core.Drive{Depth: core.StageNew, Participants: []string{"caller"}})
-		}},
+		}, false},
 		{"from the action", func(reg *core.Registry) error {
 			return reg.Drive(t.Context(), core.Drive{
 				Action: func(_ context.Context, r *core.Registry) error {
@@ -761,23 +762,39 @@ func TestSupplyAfterTheDriveStartedPanics(t *testing.T) {
 					return nil
 				},
 			})
-		}},
+		}, false},
 		{"after the drive returned", func(reg *core.Registry) error {
 			if err := reg.Drive(t.Context(), core.Drive{}); err != nil {
 				return err
 			}
 			supplyLate(reg)
 			return nil
-		}},
+		}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			reg := newRegistry()
 
-			msg := recoverMessage(t, func() { _ = c.drive(reg) })
+			var msg string
+			if c.panics {
+				msg = recoverMessage(t, func() { _ = c.drive(reg) })
+			} else {
+				err := callWithoutEscape(t, func() error { return c.drive(reg) })
+				if !errors.Is(err, core.ErrCallbackPanicked) {
+					t.Fatalf("Drive returned %v, want an error matching ErrCallbackPanicked", err)
+				}
+				var cp *core.CallbackPanic
+				if !errors.As(err, &cp) {
+					t.Fatalf("Drive returned %v, want a *CallbackPanic", err)
+				}
+				msg = fmt.Sprint(cp.Value)
+			}
 
 			assertMentions(t, msg, testSite)
 			if !strings.Contains(strings.ToLower(msg), "drive") {
 				t.Errorf("panic %q does not say the call came after the drive started", msg)
+			}
+			if got, err := core.Resolve[Cache](reg); err == nil {
+				t.Errorf("a supplied instance was recorded after the drive started: Resolve returned %#v", got)
 			}
 		})
 	}
