@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/i18n"
 )
 
@@ -36,6 +37,7 @@ type router struct {
 	resolver  i18n.Resolver
 	// logger is where this module's own diagnostics go. Unlike injected it is never nil: with no Logger capability it is the process default.
 	logger *slog.Logger
+	clock  clock.Clock
 }
 
 var (

@@ -463,7 +463,7 @@ func OutcomeOf(ctx context.Context) (o Outcome, ok bool)
 
 ## 依赖
 
-`pkg/http` 根包 import `pkg/core`、`pkg/config`、`pkg/log`、`pkg/i18n` 与 gin：`core` 提供功能标识的类型与资源、实例的查询，`config` 用于声明输入项，`log` 提供可选依赖的功能标识与上下文存取，`i18n` 提供 `Localizer`、`Resolver` 功能标识与 `Catalog` 资源类型，gin 提供登记接口的 handler 类型与路由、绑定、渲染。接口上除标准库与本包自己的类型之外，出现 `core` 的功能标识类型与 gin 的 `gin.HandlerFunc`、`*gin.Context`；本模块把它的消息目录作为 `i18n.Catalog` 资源声明在模块的 `Resources` 上，该资源类型不出现在任何导出签名里，因而不在这一接口上。
+`pkg/http` 根包 import `pkg/core`、`pkg/config`、`pkg/log`、`pkg/i18n`、`pkg/clock` 与 gin：`core` 提供功能标识的类型与资源、实例的查询，`config` 用于声明输入项，`log` 提供可选依赖的功能标识与上下文存取，`i18n` 提供 `Localizer`、`Resolver` 功能标识与 `Catalog` 资源类型，`clock` 提供时钟的功能标识与按时钟计的期限，gin 提供登记接口的 handler 类型与路由、绑定、渲染。接口上除标准库与本包自己的类型之外，出现 `core` 的功能标识类型与 gin 的 `gin.HandlerFunc`、`*gin.Context`；本模块把它的消息目录作为 `i18n.Catalog` 资源声明在模块的 `Resources` 上，该资源类型不出现在任何导出签名里，因而不在这一接口上。
 
 **本模块封装 gin，取用本模块的宿主因而承受 gin 的依赖闭包，另承受 `pkg/config` 的解析工具依赖。** 声明输入项与读取配置都经由 `pkg/config`，它解析配置所用的那些库因而落在本模块的传递闭包里，这是 [ADR-config-parsing](../../../adr/adr-config-parsing.md) 记下的代价；gin 与它的传递依赖落在其中，是 [ADR-http-surface](../../../adr/adr-http-surface.md) 记下的代价。守住的那一条是本模块不在其上新增：`pkg/http/deps_test.go` 以“标准库 ∪ 本仓库模块 ∪ `pkg/config` 的当前闭包 ∪ gin 的当前闭包”为预算扫描本模块的全部包，预算之外的一个包即失败，OpenAPI 解析库因而仍然进不来。
 
@@ -474,6 +474,8 @@ func OutcomeOf(ctx context.Context) (o Outcome, ok bool)
 本模块另声明对 `ErrorResponder` 功能的可选依赖：有模块交付它时，本模块写出的全部错误响应的结构由它决定；没有时用默认结构。这一项缺席不丢失信息，默认结构带着状态码与标题。多个模块交付它时取用以 `ErrAmbiguousProvider` 失败，启动随之失败。
 
 本模块另声明对 `i18n.Localizer` 与 `i18n.Resolver` 功能的可选依赖，并声明自己的消息目录（`i18n.Catalog` 资源）：有模块交付 `Localizer` 时，本模块自己写出的四类拒绝按请求语言渲染文本；有模块交付 `Resolver` 时，默认结构在 `Content-Language` 里写出所用的语言。没有装配引擎时这些拒绝回退到 `net/http` 的标准状态文本、也不写这个头。这些缺席都不丢失信息，拒绝仍带着状态码与标准说明（见错误响应一节）。
+
+本模块另声明对时钟功能（`clock.Clock`）的可选依赖，在 `New` 里经 `clock.Of` 取得时钟，排空时限按它计（见排空的界）。没有提供者时取实时时钟，行为与不声明这项依赖时相同。`write-timeout` 一类由 `net/http` 执行的连接时限按实时计，不跟随这个时钟。
 
 方向满足架构不变量：本功能目录位于 `core` 与 `config` 之上、全部登记路由的模块之下，不 import 其中任何一个。它 import `pkg/i18n` 的根包，但那个根包不是登记路由的模块，只依赖标准库，因而不因此引入任何登记方。中间件的相对位置以功能标识声明，标识由声明方给出，本模块因而不 import 任何贡献中间件的模块。
 
@@ -831,7 +833,7 @@ stateDiagram-v2
 
 ### 排空的界
 
-`Stop` 与 `Close` 收到的 context 去掉取消、保留值：正常停止的触发就是宿主取消 `ctx`，原样递下去会让任何遵守 context 的排空立刻返回（见 [core](../design-core.md)）。排空的界因而来自本模块配置的排空时限，不来自 context。
+`Stop` 与 `Close` 收到的 context 去掉取消、保留值：正常停止的触发就是宿主取消 `ctx`，原样递下去会让任何遵守 context 的排空立刻返回（见 [core](../design-core.md)）。排空的界因而来自本模块配置的排空时限，不来自 context。时限按本模块取得的时钟计（见依赖）：宿主预置的手动时钟推进到时限时，排空即按超时处理。
 
 **本模块各条监听排空结束之前，停机不越过本模块的 `Stop`。** 在途请求可以触达进程内任何模块。注册表把入口（声明了 `Serve` 的模块，本模块即是）排在其余模块之前停止（见 [core](../design-core.md) 的入口单独成一个阶段），但它给出的只是先后：本模块的 `Stop` 若在排空途中返回，其余模块随即收到 `Stop`、拒收在途请求的工作，全部 `Stop` 之后的 `Close` 又会释放在途请求正在用的东西。本模块的 `Stop` 因而等排空结束才返回，此前任何模块都收不到 `Close`，不声明 `Serve` 的模块也收不到 `Stop`。形态与理由见 [ADR-http-shutdown](../../../adr/adr-http-shutdown.md)。
 

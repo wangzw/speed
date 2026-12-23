@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/log"
 )
 
@@ -21,6 +22,7 @@ type listener struct {
 	mu           sync.Mutex
 	name         string
 	drainTimeout time.Duration
+	clock        clock.Clock
 
 	server *nethttp.Server
 	socket net.Listener
@@ -185,6 +187,7 @@ func (l *listener) stop(ctx context.Context) error {
 	l.accepting = false
 	name, server, socket := l.name, l.server, l.socket
 	draining, began, drained, timeout := l.draining, l.drainBegan, l.drained, l.drainTimeout
+	clk := l.clock
 	l.mu.Unlock()
 
 	closeErr := socket.Close()
@@ -192,17 +195,17 @@ func (l *listener) stop(ctx context.Context) error {
 	// its response on it cannot be followed by a request the listener still
 	// accepted.
 	close(draining)
-	go l.drain(ctx, server, began, drained, timeout)
+	go l.drain(ctx, clk, server, began, drained, timeout)
 	if closeErr != nil {
 		return fmt.Errorf("http: listener %q could not close its listening socket: %w", name, closeErr)
 	}
 	return nil
 }
 
-func (l *listener) drain(ctx context.Context, server *nethttp.Server, began, drained chan struct{}, timeout time.Duration) {
+func (l *listener) drain(ctx context.Context, clk clock.Clock, server *nethttp.Server, began, drained chan struct{}, timeout time.Duration) {
 	if timeout > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, timeout)
+		ctx, cancel = clock.WithTimeout(ctx, clk, timeout)
 		defer cancel()
 	}
 
