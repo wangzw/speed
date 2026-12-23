@@ -191,6 +191,19 @@ The API is the package's godoc, the root package's and each subpackage's. Read
   and does not fall back to DEFERRED when `query_only` refuses the begin.
   `transactions_test.go` holds the mode to the lock a second connection
   observes.
+- **A transaction begun read-only refuses writes until it ends.** `BeginTx`
+  with `ReadOnly` set turns the connection's `query_only` on after the BEGIN
+  when it was off, and `Commit` and `Rollback` turn it back off, so a data
+  write or schema change inside fails with SQLite's `SQLITE_READONLY` while
+  reads go on; a connection whose `query_only` was already on keeps it on. A
+  connection whose setting could not be restored is reported invalid, so the
+  pool drops it. `query_only` is judged when a statement runs, which is why it
+  is used rather than an authorizer, judged when a statement is compiled: a
+  statement prepared before the transaction would pass an authorizer. The
+  refusal is not classified. `readonly_test.go` holds the refusal, the reads
+  that follow it and the connection's state after the transaction.
+  GORM's nested `Transaction` with `ReadOnly` runs as a savepoint inside the
+  outer transaction and does not make an outer write transaction read-only.
 - **A transaction runs on every locator whose connections cannot write.**
   SQLite begins an IMMEDIATE transaction on a database it opened read-only
   (`mode=ro`, `immutable=1`, a file the process may not write) as a read

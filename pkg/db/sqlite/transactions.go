@@ -58,6 +58,9 @@ type transactionConn struct {
 	execer  driver.ExecerContext
 	locator sqliteLocator
 	invalid *atomic.Bool
+	// restoreQueryOnly records that the open read-only transaction turned
+	// query_only on and must turn it back off when it ends.
+	restoreQueryOnly bool
 }
 
 var (
@@ -86,7 +89,8 @@ func (c *transactionConn) Begin() (driver.Tx, error) {
 // with the context's error and begins no transaction. A connection whose
 // query_only is on refuses every BEGIN but a deferred one, so that refusal is
 // retried as DEFERRED whatever mode the locator names, unless the context has
-// ended.
+// ended. A read-only transaction turns query_only on when the connection's is
+// off and restores it at Commit or Rollback.
 func (c *transactionConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
 	statement, err := beginStatement(c.locator, opts.ReadOnly)
 	if err != nil {
@@ -95,7 +99,7 @@ func (c *transactionConn) BeginTx(ctx context.Context, opts driver.TxOptions) (d
 	if c.invalid == nil {
 		c.invalid = new(atomic.Bool)
 	}
-	tx := transaction{execer: c.execer, invalid: c.invalid}
+	tx := transaction{conn: c}
 	if err := tx.begin(ctx, statement); err != nil {
 		if statement == deferredBegin || ctx.Err() != nil || !c.queryOnly() {
 			return nil, err
@@ -103,6 +107,20 @@ func (c *transactionConn) BeginTx(ctx context.Context, opts driver.TxOptions) (d
 		if err := tx.begin(ctx, deferredBegin); err != nil {
 			return nil, err
 		}
+	}
+	if opts.ReadOnly && !c.queryOnly() {
+		if err := c.setQueryOnly(true); err != nil {
+			refusal := fmt.Errorf("db: turning query_only on for a read-only transaction: %w", err)
+			if rollbackErr := tx.run(context.Background(), "ROLLBACK"); rollbackErr != nil {
+				if c.invalid != nil {
+					c.invalid.Store(true)
+				}
+				return nil, errors.Join(refusal,
+					fmt.Errorf("db: rolling back after query_only could not be turned on: %w", rollbackErr))
+			}
+			return nil, refusal
+		}
+		c.restoreQueryOnly = true
 	}
 	return tx, nil
 }
@@ -125,6 +143,15 @@ func (c *transactionConn) queryOnly() bool {
 	}
 	on, ok := value[0].(int64)
 	return ok && on != 0
+}
+
+func (c *transactionConn) setQueryOnly(on bool) error {
+	statement := "PRAGMA query_only = OFF"
+	if on {
+		statement = "PRAGMA query_only = ON"
+	}
+	_, err := c.execer.ExecContext(context.Background(), statement, nil)
+	return err
 }
 
 func (c *transactionConn) Prepare(query string) (driver.Stmt, error) {
@@ -209,22 +236,52 @@ func (c *transactionConn) Ping(ctx context.Context) error {
 }
 
 type transaction struct {
-	execer  driver.ExecerContext
-	invalid *atomic.Bool
+	conn *transactionConn
 }
 
 // Commit rolls the transaction back when the COMMIT is refused, and reports
 // only the refusal: SQLite answers the rollback with "no transaction is active"
-// whenever the refusal had already ended the transaction.
+// whenever the refusal had already ended the transaction. It restores
+// query_only when the transaction turned it on.
 func (t transaction) Commit() error {
 	err := t.run(context.Background(), "COMMIT")
 	if err != nil {
 		_ = t.Rollback()
+		return err
 	}
-	return err
+	return t.restoreQueryOnly()
 }
 
-func (t transaction) Rollback() error { return t.run(context.Background(), "ROLLBACK") }
+func (t transaction) Rollback() error {
+	err := t.run(context.Background(), "ROLLBACK")
+	if err != nil && !noTransactionToRollBack(err) && t.conn.invalid != nil {
+		t.conn.invalid.Store(true)
+	}
+	restoreErr := t.restoreQueryOnly()
+	switch {
+	case restoreErr == nil:
+		return err
+	case err == nil:
+		return restoreErr
+	default:
+		return errors.Join(err, restoreErr)
+	}
+}
+
+func (t transaction) restoreQueryOnly() error {
+	c := t.conn
+	if !c.restoreQueryOnly {
+		return nil
+	}
+	c.restoreQueryOnly = false
+	if err := c.setQueryOnly(false); err != nil {
+		if c.invalid != nil {
+			c.invalid.Store(true)
+		}
+		return fmt.Errorf("db: turning query_only off after a read-only transaction: %w", err)
+	}
+	return nil
+}
 
 // begin sends BEGIN under ctx and rolls it back on the background context when
 // the driver reports the context's error, since the statement may have taken
@@ -237,7 +294,7 @@ func (t transaction) begin(ctx context.Context, statement string) error {
 	err := t.run(ctx, statement)
 	if err != nil && !ended && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 		if rollbackErr := t.run(context.Background(), "ROLLBACK"); rollbackErr != nil && !noTransactionToRollBack(rollbackErr) {
-			t.invalid.Store(true)
+			t.conn.invalid.Store(true)
 			return errors.Join(err, fmt.Errorf("db: rolling back after a context-ended BEGIN: %w", rollbackErr))
 		}
 	}
@@ -255,6 +312,6 @@ func noTransactionToRollBack(err error) bool {
 }
 
 func (t transaction) run(ctx context.Context, statement string) error {
-	_, err := t.execer.ExecContext(ctx, statement, nil)
+	_, err := t.conn.execer.ExecContext(ctx, statement, nil)
 	return err
 }
