@@ -434,6 +434,12 @@
 | [用顶层 starters/ 提供可运行的示范骨架](adr-starters-skeleton.md) |
 | [每个用户账户在创建它的事务里拥有一个个人租户，个人租户是单人的受保护租户](adr-starters-personal-tenant.md) |
 
+## 时间
+
+| 记录 |
+|---|
+| [时间源是一个可预置的模块，依赖方以可选依赖取用、缺席时用真实时钟](adr-clock-source.md) |
+
 ## 测试
 
 | 记录 |
