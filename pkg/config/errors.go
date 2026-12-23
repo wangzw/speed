@@ -1,6 +1,9 @@
 package config
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 // The sentinel errors configuration loading returns during startup. Callers
 // tell them apart with errors.Is.
@@ -19,7 +22,8 @@ var (
 	// ErrSourceUnavailable reports a Fetch failure.
 	ErrSourceUnavailable = errors.New("config: primary source could not be read")
 	// ErrMalformedConfig reports data the selected format could not parse, and
-	// data that parses but gives one path twice.
+	// data that parses but gives one path twice. The path given twice is
+	// returned inside a *KeyError; a parse failure is not.
 	ErrMalformedConfig = errors.New("config: primary source could not be parsed")
 	// ErrConfigConflict reports a conflict between two declarations, found while
 	// the manifest was collected.
@@ -31,11 +35,69 @@ var (
 	// command does not accept is outside the class.
 	ErrMalformedCommandLine = errors.New("config: command line is malformed")
 	// ErrUnknownKey reports a key the primary source or the command line is not
-	// allowed to give. The environment layer does not raise it.
+	// allowed to give. The environment layer does not raise it. This package
+	// returns it inside a *KeyError.
 	ErrUnknownKey = errors.New("config: source gave a key it does not accept")
 	// ErrTypeMismatch reports a value that cannot be converted to the type of the
-	// target field.
+	// target field. This package returns it inside a *KeyError.
 	ErrTypeMismatch = errors.New("config: value does not convert to the type of the field")
 	// ErrMissingRequired reports a required item no source gave a value for.
+	// This package returns it inside a *KeyError.
 	ErrMissingRequired = errors.New("config: required input item has no value")
 )
+
+// KeyError reports a failure tied to one key, carrying as fields the facts
+// that locate it. This package returns it outermost on the failure chain, and
+// a chain it builds holds exactly one KeyError; a failure that names no key,
+// such as a parse failure, carries none. Err is the whole error the failure
+// site returns without it, so the error text and the errors.Is and errors.As
+// results are Err's.
+type KeyError struct {
+	// Path is the path of the key: the full path a reader's Decode uses, or
+	// for a client command the leaf path relative to the carrier struct, on
+	// the same basis as an Items key or an Arg.Path. It is empty when the
+	// failure names no input item, such as a flag no item declares or --config
+	// on a command with only client commands under it.
+	Path string
+	// Layer is the layer that gave the key or the value: LayerPrimary for the
+	// primary source, LayerDefault for the host defaults document,
+	// LayerEnvironment for an environment variable (including a container JSON
+	// variable), and LayerCommandLine for a flag or a client command's
+	// positional. It is 0 for ErrMissingRequired and wherever no layer
+	// applies, such as an undeclared path's leaf.
+	Layer Layer
+	// Expected is the type name of the target field for ErrTypeMismatch and
+	// ErrMissingRequired, and of the item's type for a flag's refused value. It
+	// is empty for every other failure.
+	Expected string
+	// Value is the value the source gave, set only for ErrTypeMismatch on an
+	// item that is not Sensitive: the text an environment variable, a flag or
+	// a positional gave, as given, or a scalar a document gave, formatted with
+	// fmt.Sprint. It is empty for a list, map or struct value a document gave,
+	// for a variable-length positional argument whose conversion fails, for a
+	// Sensitive item, and for every other failure.
+	Value string
+	// Redacted is true when the failure's input item is known and Sensitive,
+	// in which case Value is empty. It is false when no item is known.
+	Redacted bool
+	// Spelled holds the two spellings of a path a document gives twice, each
+	// as a slice of key segments, the earlier one first. It is nil otherwise.
+	Spelled [][]string
+	// Err is the error the failure site would return without the KeyError. It
+	// carries the text and wraps the sentinel and any underlying cause.
+	Err error
+}
+
+// Error returns Err's text, or a non-empty text naming Path when Err is nil.
+func (e *KeyError) Error() string {
+	if e.Err == nil {
+		return fmt.Sprintf("config: key %q has no underlying error", e.Path)
+	}
+	return e.Err.Error()
+}
+
+// Unwrap returns Err, keeping the sentinel and any underlying cause reachable
+// through the chain. It returns nil when Err is nil.
+func (e *KeyError) Unwrap() error {
+	return e.Err
+}

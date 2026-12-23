@@ -494,12 +494,18 @@ func (r *clientResolver) leaf(path string, fv reflect.Value) error {
 	if !declared {
 		return nil
 	}
-	_, raw, given := r.in.source(item)
+	layer, raw, given := r.in.source(item)
 	if !given {
 		if r.in.required(item) {
-			return fmt.Errorf("%w: %q is required and the command line, the positional arguments "+
+			err := fmt.Errorf("%w: %q is required and the command line, the positional arguments "+
 				"and the environment gave it no value. The field value in the carrier struct does "+
 				"not count", ErrMissingRequired, path)
+			return &KeyError{
+				Path:     path,
+				Expected: typeName(fv.Type()),
+				Redacted: item.item.Sensitive,
+				Err:      err,
+			}
 		}
 		if meansUnset(reflect.ValueOf(item.def)) {
 			return nil
@@ -511,16 +517,43 @@ func (r *clientResolver) leaf(path string, fv reflect.Value) error {
 	}
 	if item.kind == kindContainer {
 		if !given {
-			return convert(item, path, raw, fv)
+			if err := convert(item, path, raw, fv); err != nil {
+				return clientConversionError(item, path, layer, fv.Type(), raw, err)
+			}
+			return nil
 		}
 		text, isText := raw.(string)
 		if !isText {
-			return fmt.Errorf("%w: %q takes a container, and only an environment variable can "+
+			err := fmt.Errorf("%w: %q takes a container, and only an environment variable can "+
 				"give it a value", ErrTypeMismatch, path)
+			return clientConversionError(item, path, layer, fv.Type(), raw, err)
 		}
-		return envContainer(item, text, fv)
+		if err := envContainer(item, text, fv); err != nil {
+			return clientConversionError(item, path, layer, fv.Type(), raw, err)
+		}
+		return nil
 	}
-	return convert(item, path, raw, fv)
+	if err := convert(item, path, raw, fv); err != nil {
+		return clientConversionError(item, path, layer, fv.Type(), raw, err)
+	}
+	return nil
+}
+
+func clientConversionError(item *manifestItem, path string, layer Layer, typ reflect.Type, raw any, err error) error {
+	ke := &KeyError{
+		Path:     path,
+		Layer:    layer,
+		Expected: typeName(typ),
+		Err:      err,
+	}
+	if item.item.Sensitive {
+		ke.Redacted = true
+		return ke
+	}
+	if errors.Is(err, ErrTypeMismatch) {
+		ke.Value = scalarText(raw)
+	}
+	return ke
 }
 
 // source resolves one leaf in priority order: a positional argument, its flag,
@@ -568,9 +601,12 @@ func clientCommandLineError(node *planNode, err error) error {
 		if unknown.GetSpecifiedShortnames() != "" {
 			written = "-" + unknown.GetSpecifiedName()
 		}
-		return fmt.Errorf("%w: client command %q has no argument %s. It runs no module and loads "+
-			"no configuration, so it accepts only the arguments it declares, and none from a "+
-			"command above it", ErrUnknownKey, node.decl.path(), written)
+		return &KeyError{
+			Layer: LayerCommandLine,
+			Err: fmt.Errorf("%w: client command %q has no argument %s. It runs no module and loads "+
+				"no configuration, so it accepts only the arguments it declares, and none from a "+
+				"command above it", ErrUnknownKey, node.decl.path(), written),
+		}
 	}
 	var missing *pflag.ValueRequiredError
 	if errors.As(err, &missing) {
@@ -582,7 +618,40 @@ func clientCommandLineError(node *planNode, err error) error {
 	}
 	var bad *pflag.InvalidValueError
 	if errors.As(err, &bad) {
-		return fmt.Errorf("%w: %w", ErrTypeMismatch, err)
+		item := clientFlagItem(node, bad.GetFlag().Name)
+		if item != nil && item.item.Sensitive {
+			return &KeyError{
+				Path:     item.path,
+				Layer:    LayerCommandLine,
+				Expected: typeName(item.typ),
+				Redacted: true,
+				Err: fmt.Errorf("%w: client command %q gives --%s a value it does not take, for %q. "+
+					"The value is not repeated here, since the item is sensitive",
+					ErrTypeMismatch, node.decl.path(), item.item.FlagName, item.path),
+			}
+		}
+		ke := &KeyError{
+			Layer: LayerCommandLine,
+			Value: bad.GetValue(),
+			Err:   fmt.Errorf("%w: %w", ErrTypeMismatch, err),
+		}
+		if item != nil {
+			ke.Path = item.path
+			ke.Expected = typeName(item.typ)
+		}
+		return ke
 	}
 	return err
+}
+
+func clientFlagItem(node *planNode, name string) *manifestItem {
+	if node.clientPlan == nil || name == "" {
+		return nil
+	}
+	for _, item := range node.clientPlan.byPath {
+		if item.item.FlagName == name {
+			return item
+		}
+	}
+	return nil
 }

@@ -848,9 +848,9 @@ kv.redis.pool-size   ->   MYAPP_KV__REDIS__POOL_SIZE
 
 每个挂载点各 `Decode` 一次是模块的义务：从不 `Decode` 的挂载点，其下的必填项永远不会被校验。
 
-`Sensitive` 的输入项在帮助输出中不回显其默认值。**它的值转换失败时，错误文本不复述那个值**，只点名该输入项与它要的类型：这类错误随启动失败打印到标准错误，同样是诊断，而转换工具自己的错误文本会原样引用它收到的值。经环境变量、主配置源与命令行给出的值一律如此。
+`Sensitive` 的输入项在帮助输出中不回显其默认值。**它的值转换失败时，错误文本不复述那个值**，只点名该输入项与它要的类型：这类错误随启动失败打印到标准错误，同样是诊断，而转换工具自己的错误文本会原样引用它收到的值。经环境变量、主配置源与命令行给出的值一律如此，客户端命令的参数与位置参数也一样。错误所带的 `KeyError` 同样不带那个值：`Redacted` 为真，`Value` 为空。
 
-**`Sensitive` 的作用范围是封闭的，只含错误文本、帮助输出的默认值与“必须带说明”的校验，不及日志。** 本模块不向 [log](design-log.md) 登记任何脱敏规则，一个配置值是否进入日志记录，`Sensitive` 不改变。持有秘密配置值的模块要让值在日志里被遮蔽，自己把值本身登记为日志的值形态规则（`Redaction().AddPattern`），并断言错误路径写出的记录里没有这个值。
+**`Sensitive` 的作用范围是封闭的，只含错误文本与 `KeyError` 的取值字段、帮助输出的默认值与“必须带说明”的校验，不及日志。** 本模块不向 [log](design-log.md) 登记任何脱敏规则，一个配置值是否进入日志记录，`Sensitive` 不改变。持有秘密配置值的模块要让值在日志里被遮蔽，自己把值本身登记为日志的值形态规则（`Redaction().AddPattern`），并断言错误路径写出的记录里没有这个值。
 
 ## 错误与失败语义
 
@@ -868,6 +868,27 @@ kv.redis.pool-size   ->   MYAPP_KV__REDIS__POOL_SIZE
 | `ErrUnknownKey` | 主配置源、宿主默认文档或命令行给出了它不接受的键：清单中没有，或清单中有而未声明这一来源。主配置源与宿主默认文档按完整清单判定，命令行按命令树决定的参与集判定，环境变量层不触发（见取值与校验） |
 | `ErrTypeMismatch` | 来源给出的值无法转换为目标字段的类型 |
 | `ErrMissingRequired` | 标注 `Required` 的输入项在主配置源、环境变量、命令行与宿主默认文档中都没有值；文档写成空值的键不算给出。客户端命令的必填项在命令行、位置参数与环境变量中都没有值 |
+
+**关乎某一个键的失败另以 `*KeyError` 交出结构化字段。** 本模块产生的 `ErrUnknownKey`、`ErrTypeMismatch`、`ErrMissingRequired`，以及同一条路径给出两次的 `ErrMalformedConfig`，都以 `*KeyError` 返回，主配置源、宿主默认文档、环境变量、命令行、读取接口的 `Decode` 与客户端命令的 `Invocation.Decode` 一律如此。宿主用 `errors.As` 取出字段，不从错误文本里截取键名（[ADR-config-key-error](../../adr/adr-config-key-error.md)）：
+
+```go
+type KeyError struct {
+    Path     string     // 出错的路径；失败不指向任何输入项时为空
+    Layer    Layer      // 给出这个键或这个值的层；没有哪一层可言时为 0
+    Expected string     // 目标字段的类型名，只在 ErrTypeMismatch 与 ErrMissingRequired 上给出
+    Value    string     // 来源给出的值，只在 ErrTypeMismatch 上给出
+    Redacted bool       // 输入项是 Sensitive；为真时 Value 为空
+    Spelled  [][]string // 同一条路径给出两次时的两种写法，每种是一串键，按读到的先后
+    Err      error      // 失败本身：以 %w 包着哨兵与底层原因
+}
+
+func (e *KeyError) Error() string // 即 Err 的文本
+func (e *KeyError) Unwrap() error // 即 Err
+```
+
+**字段的取值。** `Path` 是读取接口所用的完整路径，客户端命令的叶子相对承载结构体，与 `Items` 的键、`Arg.Path` 同一基准；命令行上一个没有任何输入项声明的参数，以及下面全是客户端命令的命令收到的 `--config`，都不指向输入项，`Path` 为空，参数的写法只在文本里。`Layer` 取 `Layer` 的枚举值：主配置源是 `LayerPrimary`，宿主默认文档是 `LayerDefault`，环境变量是 `LayerEnvironment`，命令行与客户端命令的位置参数是 `LayerCommandLine`；`Decode` 中转换失败的值取它生效的那一层，与 `EffectiveLayer` 出自同一处逐层询问，客户端命令则出自 `Invocation.Decode` 取值所用的同一处逐来源询问；`ErrMissingRequired` 没有哪一层给出它，为 0。`Value` 是来源给出的原样：环境变量、命令行与位置参数给的文本照录，主配置源与宿主默认文档给的标量写成文本，容器值不录。
+
+**文本与判别都不因它改变。** `Err` 就是本模块不带 `KeyError` 时会返回的那个错误，`Error()` 与 `Unwrap()` 都交给它：错误文本是 `Err` 的文本，`errors.Is` 判别哨兵、`errors.As` 取底层原因，都照常成立。本模块在一条错误链上只放一个 `*KeyError`。不关乎某一个键的失败不带它：配置源或宿主默认文档整份解析不了、命令行的语法错误、`ErrUnknownCommand` 都是。别的模块自己以 `%w` 包着本模块哨兵造出的错误也不带它。
 
 全部错误都发生在启动期并中止启动流程。客户端命令的动作返回的错误不在此列：`Execute` 原样返回它，不归类。帮助的请求与未知的子命令都不在此列：帮助的请求由命令行库处理后正常返回，不经由任何哨兵；未知的子命令由它报告，本模块不为此另立一个。配置加载不重试：`Fetch` 的重试策略由各 `Source` 实现自行定义，远程配置中心的瞬时不可达属于该实现的职责范围。
 
@@ -905,4 +926,4 @@ kv.redis.pool-size   ->   MYAPP_KV__REDIS__POOL_SIZE
 | 宿主默认文档 | 已实现 | `pkg/config/defaults.go` `Defaults`、`collectDefaults`、`applyDefaults`；`pkg/config/data.go` `validateDocument`；`pkg/config/decode.go` `(*reader).leaf` |
 | 取值与类型转换 | 已实现 | `pkg/config/hooks.go` `decodeInto`、`decodeIntoStrict`、`durationHook`、`exactNumberHook`、`fitFloat`、`textScalarHook` |
 | 按路径取值 | 已实现 | `pkg/config/decode.go` |
-| 哨兵错误 | 已实现 | `pkg/config/errors.go` |
+| 哨兵错误与 `KeyError` | 已实现 | `pkg/config/errors.go`；未知命令的归类在 `pkg/config/tree.go` 与 `pkg/config/app.go` |

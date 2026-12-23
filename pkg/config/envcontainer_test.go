@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/go-viper/mapstructure/v2"
 )
 
 type envSeedAccount struct {
@@ -76,10 +78,12 @@ func TestStructListComesFromTheEnvironment(t *testing.T) {
 	})
 
 	t.Run("refuses an unknown member", func(t *testing.T) {
-		t.Setenv("MYAPP_SERVER__SEEDS", `[{"email":"ada@example.com","nickname":"Ada"}]`)
+		const given = `[{"email":"ada@example.com","nickname":"Ada"}]`
+		t.Setenv("MYAPP_SERVER__SEEDS", given)
 		l := envContainerLoader(t, envContainerOptions{}, items)
+		r := l.Reader()
 		var opts envContainerOptions
-		err := l.Reader().Decode("server", &opts)
+		err := r.Decode("server", &opts)
 		if !errors.Is(err, ErrTypeMismatch) {
 			t.Fatalf("an unknown member returned %v, want ErrTypeMismatch", err)
 		}
@@ -87,6 +91,21 @@ func TestStructListComesFromTheEnvironment(t *testing.T) {
 			if !strings.Contains(err.Error(), want) {
 				t.Fatalf("the rejection reads %q, which does not name %q", err, want)
 			}
+		}
+		var ke *KeyError
+		if !errors.As(err, &ke) {
+			t.Fatalf("an unknown member returned %v (%T), want a *KeyError", err, err)
+		}
+		if ke.Path != "server.seeds" || ke.Layer != LayerEnvironment || ke.Expected != "[]config.envSeedAccount" ||
+			ke.Value != given || ke.Redacted || ke.Spelled != nil {
+			t.Fatalf("KeyError = %+v, want path server.seeds, environment layer, expected []config.envSeedAccount, given value and no redaction", ke)
+		}
+		if layer, layerErr := EffectiveLayer(r, "server.seeds"); layerErr != nil || ke.Layer != layer {
+			t.Fatalf("KeyError.Layer = %d, EffectiveLayer = %d (%v), want %d", ke.Layer, layer, layerErr, LayerEnvironment)
+		}
+		var decodeErr *mapstructure.DecodeError
+		if !errors.As(err, &decodeErr) {
+			t.Fatalf("an unknown member returned %v, and errors.As reaches no *mapstructure.DecodeError", err)
 		}
 	})
 
@@ -130,8 +149,9 @@ func TestContainerVariableFailuresNameTheVariableAndItem(t *testing.T) {
 			l := envContainerLoader(t, envContainerOptions{}, map[string]Item{
 				"listen": {Origins: OriginPrimary | OriginEnv},
 			})
+			r := l.Reader()
 			var opts envContainerOptions
-			err := l.Reader().Decode("server", &opts)
+			err := r.Decode("server", &opts)
 			if !errors.Is(err, ErrTypeMismatch) {
 				t.Fatalf("the failure returned %v, want ErrTypeMismatch", err)
 			}
@@ -139,6 +159,17 @@ func TestContainerVariableFailuresNameTheVariableAndItem(t *testing.T) {
 				if !strings.Contains(err.Error(), want) {
 					t.Fatalf("the failure reads %q, which does not name %q", err, want)
 				}
+			}
+			var ke *KeyError
+			if !errors.As(err, &ke) {
+				t.Fatalf("the failure returned %v (%T), want a *KeyError", err, err)
+			}
+			if ke.Path != "server.listen" || ke.Layer != LayerEnvironment || ke.Expected != "[]netip.Addr" ||
+				ke.Value != value || ke.Redacted || ke.Spelled != nil {
+				t.Fatalf("KeyError = %+v, want path server.listen, environment layer, expected []netip.Addr, value %q and no redaction", ke, value)
+			}
+			if layer, layerErr := EffectiveLayer(r, "server.listen"); layerErr != nil || ke.Layer != layer {
+				t.Fatalf("KeyError.Layer = %d, EffectiveLayer = %d (%v), want %d", ke.Layer, layer, layerErr, LayerEnvironment)
 			}
 		})
 	}
@@ -211,6 +242,14 @@ func TestSensitiveContainerFailureDoesNotRepeatTheValue(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "s3cr3t-age") {
 		t.Fatalf("the failure reads %q, and it repeats the sensitive value", err)
+	}
+	var ke *KeyError
+	if !errors.As(err, &ke) {
+		t.Fatalf("the failure returned %v (%T), want a *KeyError", err, err)
+	}
+	if ke.Path != "server.seeds" || ke.Layer != LayerEnvironment || ke.Expected != "[]config.envSeedAccount" ||
+		!ke.Redacted || ke.Value != "" || ke.Spelled != nil {
+		t.Fatalf("KeyError = %+v, want path server.seeds, environment layer, expected []config.envSeedAccount, redacted and empty value", ke)
 	}
 }
 

@@ -464,6 +464,254 @@ func TestContainerKeepsItsKeysWhenThePathIsWrittenFlat(t *testing.T) {
 	}
 }
 
+func checkDecodeTypeMismatchKeyError(t *testing.T, r Reader, err error, path string, wantLayer Layer, wantExpected, wantValue string) {
+	t.Helper()
+	if !errors.Is(err, ErrTypeMismatch) {
+		t.Fatalf("Decode returned %v, want ErrTypeMismatch", err)
+	}
+	var ke *KeyError
+	if !errors.As(err, &ke) {
+		t.Fatalf("Decode returned %v (%T), want a *KeyError", err, err)
+	}
+	if ke.Path != path {
+		t.Fatalf("KeyError.Path = %q, want %q", ke.Path, path)
+	}
+	if ke.Layer != wantLayer {
+		t.Fatalf("KeyError.Layer = %d, want %d", ke.Layer, wantLayer)
+	}
+	layer, layerErr := EffectiveLayer(r, path)
+	if layerErr != nil {
+		t.Fatalf("EffectiveLayer(%q) failed: %v", path, layerErr)
+	}
+	if ke.Layer != layer {
+		t.Fatalf("KeyError.Layer = %d, and EffectiveLayer(%q) reported %d", ke.Layer, path, layer)
+	}
+	if ke.Expected != wantExpected {
+		t.Fatalf("KeyError.Expected = %q, want %q", ke.Expected, wantExpected)
+	}
+	if ke.Value != wantValue {
+		t.Fatalf("KeyError.Value = %q, want %q", ke.Value, wantValue)
+	}
+	if ke.Redacted {
+		t.Fatalf("KeyError.Redacted = true on an item that is not sensitive")
+	}
+	if ke.Spelled != nil {
+		t.Fatalf("KeyError.Spelled = %v, want nil", ke.Spelled)
+	}
+	if ke.Error() != ke.Err.Error() {
+		t.Fatalf("KeyError.Error() = %q, want its Err's text %q", ke.Error(), ke.Err.Error())
+	}
+}
+
+// TestDecodeTypeMismatchFromEveryLayerIsAKeyError checks that a conversion
+// failure in Decode is a KeyError naming the path, the layer EffectiveLayer
+// reports, the target type and the value the source gave.
+func TestDecodeTypeMismatchFromEveryLayerIsAKeyError(t *testing.T) {
+	const durationText = `config: value does not convert to the type of the field: "cache.ttl" takes time.Duration, and "not-a-duration" is not a duration: it is written as in "5m", "1h30m" or "200ms"`
+
+	t.Run("primary source scalar", func(t *testing.T) {
+		var defaults decodeOptions
+		l := loadOver(t,
+			declaring("cache", Schema{Namespace: "cache", Mounts: []Mount{{Value: &defaults}}}),
+			providing("transport",
+				fakeSource{scheme: "test", data: []byte("ignored"), format: "yaml"},
+				fakeFormat{name: "yaml", content: map[string]any{
+					"cache": map[string]any{"ttl": "not-a-duration"},
+				}}))
+		if err := l.ReadPrimary(t.Context(), "test:///anywhere"); err != nil {
+			t.Fatalf("reading the primary source failed: %v", err)
+		}
+		r := l.Reader()
+		var opts decodeOptions
+		err := r.Decode("cache", &opts)
+		checkDecodeTypeMismatchKeyError(t, r, err, "cache.ttl", LayerPrimary, "time.Duration", "not-a-duration")
+		if err.Error() != durationText {
+			t.Fatalf("Decode text = %q, want %q", err.Error(), durationText)
+		}
+	})
+
+	t.Run("primary source number", func(t *testing.T) {
+		var defaults decodeOptions
+		l := loadOver(t,
+			declaring("cache", Schema{Namespace: "cache", Mounts: []Mount{{Value: &defaults}}}),
+			providing("transport",
+				fakeSource{scheme: "test", data: []byte("ignored"), format: "yaml"},
+				fakeFormat{name: "yaml", content: map[string]any{
+					"cache": map[string]any{"ttl": 300},
+				}}))
+		if err := l.ReadPrimary(t.Context(), "test:///anywhere"); err != nil {
+			t.Fatalf("reading the primary source failed: %v", err)
+		}
+		r := l.Reader()
+		var opts decodeOptions
+		err := r.Decode("cache", &opts)
+		checkDecodeTypeMismatchKeyError(t, r, err, "cache.ttl", LayerPrimary, "time.Duration", "300")
+	})
+
+	for name, given := range map[string]any{
+		"a list": []any{"a", "b"},
+		"a map":  map[string]any{"a": "b"},
+	} {
+		t.Run("primary source "+name, func(t *testing.T) {
+			var defaults decodeOptions
+			l := loadOver(t,
+				declaring("cache", Schema{Namespace: "cache", Mounts: []Mount{{Value: &defaults}}}),
+				providing("transport",
+					fakeSource{scheme: "test", data: []byte("ignored"), format: "yaml"},
+					fakeFormat{name: "yaml", content: map[string]any{
+						"cache": map[string]any{"addr": given},
+					}}))
+			if err := l.ReadPrimary(t.Context(), "test:///anywhere"); err != nil {
+				t.Fatalf("reading the primary source failed: %v", err)
+			}
+			r := l.Reader()
+			var opts decodeOptions
+			err := r.Decode("cache", &opts)
+			checkDecodeTypeMismatchKeyError(t, r, err, "cache.addr", LayerPrimary, "string", "")
+		})
+	}
+
+	t.Run("host defaults document", func(t *testing.T) {
+		l, err := loadDefaults(t, yamlParser(map[string]any{
+			"cache": map[string]any{"ttl": "not-a-duration"},
+		}), nil, withDefaults("yaml", "ignored"))
+		if err != nil {
+			t.Fatalf("loading with a defaults document failed: %v", err)
+		}
+		r := l.Reader()
+		var opts cacheOptions
+		decodeErr := r.Decode("cache", &opts)
+		checkDecodeTypeMismatchKeyError(t, r, decodeErr, "cache.ttl", LayerDefault, "time.Duration", "not-a-duration")
+		if decodeErr.Error() != durationText {
+			t.Fatalf("Decode text = %q, want %q", decodeErr.Error(), durationText)
+		}
+	})
+
+	t.Run("environment scalar", func(t *testing.T) {
+		t.Setenv("MYAPP_CACHE__TTL", "not-a-duration")
+		var defaults decodeOptions
+		l := loadOver(t,
+			identifying("host", HostIdentity{Prefix: "MYAPP"}),
+			declaring("cache", Schema{Namespace: "cache", Mounts: []Mount{{Value: &defaults}}}))
+		r := l.Reader()
+		var opts decodeOptions
+		err := r.Decode("cache", &opts)
+		checkDecodeTypeMismatchKeyError(t, r, err, "cache.ttl", LayerEnvironment, "time.Duration", "not-a-duration")
+		if err.Error() != durationText {
+			t.Fatalf("Decode text = %q, want %q", err.Error(), durationText)
+		}
+	})
+
+	t.Run("command line through Load", func(t *testing.T) {
+		reg := core.New()
+		reg.Register(declaring("cache", Schema{
+			Namespace: "cache",
+			Mounts:    []Mount{{Value: &decodeOptions{}}},
+			Items: map[string]Item{
+				"ttl": {Origins: OriginFlag, FlagName: "ttl"},
+			},
+		}))
+		r, err := Load(t.Context(), reg, []string{"--ttl=not-a-duration"})
+		if err != nil {
+			t.Fatalf("loading failed: %v", err)
+		}
+		var opts decodeOptions
+		decodeErr := r.Decode("cache", &opts)
+		checkDecodeTypeMismatchKeyError(t, r, decodeErr, "cache.ttl", LayerCommandLine, "time.Duration", "not-a-duration")
+		if decodeErr.Error() != durationText {
+			t.Fatalf("Decode text = %q, want %q", decodeErr.Error(), durationText)
+		}
+	})
+
+	t.Run("undeclared path", func(t *testing.T) {
+		var defaults decodeOptions
+		l := loadOver(t, declaring("cache", Schema{Namespace: "cache", Mounts: []Mount{{Value: &defaults}}}))
+		l.v.Set("nowhere.port", "not-an-int")
+		var opts struct{ Port int }
+		err := l.Reader().Decode("nowhere", &opts)
+		if !errors.Is(err, ErrTypeMismatch) {
+			t.Fatalf("Decode returned %v, want ErrTypeMismatch", err)
+		}
+		var ke *KeyError
+		if !errors.As(err, &ke) {
+			t.Fatalf("Decode returned %v (%T), want a *KeyError", err, err)
+		}
+		if ke.Path != "nowhere.port" || ke.Layer != 0 || ke.Expected != "int" || ke.Value != "not-an-int" || ke.Redacted {
+			t.Fatalf("KeyError = %+v, want path nowhere.port, layer 0, expected int, value not-an-int, not redacted", ke)
+		}
+	})
+}
+
+// TestDecodeMissingRequiredIsAKeyError checks that a required item nobody gave
+// is a KeyError with no layer and the target field's type.
+func TestDecodeMissingRequiredIsAKeyError(t *testing.T) {
+	t.Run("a plain required item", func(t *testing.T) {
+		r, _ := requiredSetup(t)
+		var opts requiredOptions
+		err := r.Decode("remote", &opts)
+		if !errors.Is(err, ErrMissingRequired) {
+			t.Fatalf("Decode returned %v, want ErrMissingRequired", err)
+		}
+		var ke *KeyError
+		if !errors.As(err, &ke) {
+			t.Fatalf("Decode returned %v (%T), want a *KeyError", err, err)
+		}
+		if ke.Path != "remote.addr" {
+			t.Fatalf("KeyError.Path = %q, want %q", ke.Path, "remote.addr")
+		}
+		if ke.Layer != 0 {
+			t.Fatalf("KeyError.Layer = %d, want 0", ke.Layer)
+		}
+		if ke.Expected != "string" {
+			t.Fatalf("KeyError.Expected = %q, want %q", ke.Expected, "string")
+		}
+		if ke.Value != "" {
+			t.Fatalf("KeyError.Value = %q, want empty", ke.Value)
+		}
+		if ke.Redacted {
+			t.Fatalf("KeyError.Redacted = true on an item that is not sensitive")
+		}
+		if ke.Spelled != nil {
+			t.Fatalf("KeyError.Spelled = %v, want nil", ke.Spelled)
+		}
+		if ke.Error() != ke.Err.Error() {
+			t.Fatalf("KeyError.Error() = %q, want its Err's text %q", ke.Error(), ke.Err.Error())
+		}
+		wantText := `config: required input item has no value: "remote.addr" is required and none of the primary config source, the environment, the command line and the host defaults document gave it a value. The field value in the carrier struct does not count: a value nobody gave and a value that happens to be the zero one would otherwise be the same thing`
+		if err.Error() != wantText {
+			t.Fatalf("Decode text = %q, want %q", err.Error(), wantText)
+		}
+	})
+
+	t.Run("a sensitive required item", func(t *testing.T) {
+		defaults := struct{ Token string }{}
+		r, _ := readerOver(t,
+			identifying("host", HostIdentity{Prefix: "MYAPP"}),
+			declaring("remote", Schema{
+				Namespace: "remote",
+				Mounts:    []Mount{{Value: &defaults}},
+				Items: map[string]Item{
+					"token": {Required: true, Sensitive: true, Description: "the access token"},
+				},
+			}))
+		var opts struct{ Token string }
+		err := r.Decode("remote", &opts)
+		if !errors.Is(err, ErrMissingRequired) {
+			t.Fatalf("Decode returned %v, want ErrMissingRequired", err)
+		}
+		var ke *KeyError
+		if !errors.As(err, &ke) {
+			t.Fatalf("Decode returned %v (%T), want a *KeyError", err, err)
+		}
+		if ke.Path != "remote.token" || ke.Expected != "string" || ke.Layer != 0 || ke.Value != "" {
+			t.Fatalf("KeyError = %+v, want path remote.token, expected string, layer 0 and empty value", ke)
+		}
+		if !ke.Redacted {
+			t.Fatalf("KeyError.Redacted = false on a sensitive item")
+		}
+	})
+}
+
 // TestOneHolderCannotWriteIntoAnother checks that one holder cannot write into another.
 func TestOneHolderCannotWriteIntoAnother(t *testing.T) {
 	type holder struct {

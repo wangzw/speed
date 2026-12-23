@@ -197,6 +197,39 @@ error, and so is a nil `Invocation` or one this package did not hand to the
 action. The query is a function rather than a method because a method added to
 `Invocation` would break every other implementation of the interface.
 
+## Errors
+
+Every failure this package reports is classed by a sentinel in `errors.go`,
+matched with `errors.Is`. A failure tied to one key is also a `*KeyError`,
+read with `errors.As`:
+
+```go
+var ke *config.KeyError
+if errors.As(err, &ke) {
+	log.Printf("%s (layer %d): want %s", ke.Path, ke.Layer, ke.Expected)
+}
+```
+
+- **Which failures carry one.** `ErrUnknownKey`, `ErrTypeMismatch` and
+  `ErrMissingRequired` as this package produces them, and `ErrMalformedConfig`
+  for a path a document gives twice (`Spelled` holds both spellings), from the
+  primary source, the host defaults document, the environment, the command
+  line, `Reader.Decode` and `Invocation.Decode`. A document that does not
+  parse, a command-line syntax error and `ErrUnknownCommand` carry none, and
+  neither does an error another module builds around one of these sentinels.
+- **The text does not change.** `Err` is the error this package would report
+  without the struct; `Error` and `Unwrap` hand over to it, so the text is
+  `Err`'s and `errors.Is` on the sentinel or `errors.As` on an underlying cause
+  work as they do on `Err`. A chain holds one `*KeyError` from this package.
+- **A sensitive item's value stays out.** `Redacted` is true and `Value` is
+  empty, the same rule that keeps the value out of the text.
+- **`Layer` is 0 where no layer applies**, as for `ErrMissingRequired`. A
+  conversion failure in `Reader.Decode` reports the layer the value took effect
+  from, out of the same per-layer reads as `EffectiveLayer`; one in
+  `Invocation.Decode` out of the per-source reads `Decode` itself uses.
+- **`Path` is empty when no input item is named**: a flag no item declares,
+  or `--config` on a command with only client commands under it.
+
 ## Running it
 
 From the repository root, over every module in the workspace:

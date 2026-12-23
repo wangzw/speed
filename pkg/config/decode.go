@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -103,11 +104,11 @@ func (r *reader) leaf(path string, fv reflect.Value) error {
 	item, declared := r.l.m.byPath[path]
 	if declared && item.item.Required && r.judged[item.module] &&
 		!r.l.given(item) && !r.l.documentGiven(item) {
-		return fmt.Errorf("%w: %q is required and none of the primary config source, the "+
-			"environment, the command line and the host defaults document gave it a value. "+
+		return r.leafKeyError(item, declared, path, fv, 0, nil, fmt.Errorf("%w: %q is required and none of the "+
+			"primary config source, the environment, the command line and the host defaults document gave it a value. "+
 			"The field value in the carrier struct does not count: a value nobody gave and "+
 			"a value that happens to be the zero one would otherwise be the same thing",
-			ErrMissingRequired, path)
+			ErrMissingRequired, path))
 	}
 	if declared && !r.l.given(item) && meansUnset(reflect.ValueOf(item.def)) {
 		return nil
@@ -118,7 +119,10 @@ func (r *reader) leaf(path string, fv reflect.Value) error {
 			if !fv.CanSet() {
 				return nil
 			}
-			return envContainer(item, text, fv)
+			if err := envContainer(item, text, fv); err != nil {
+				return r.leafKeyError(item, declared, path, fv, LayerEnvironment, text, err)
+			}
+			return nil
 		}
 		for _, tree := range [...]map[string]any{r.l.primary, r.l.defaults} {
 			given, found := primaryValue(tree, path)
@@ -128,14 +132,60 @@ func (r *reader) leaf(path string, fv reflect.Value) error {
 			if !fv.CanSet() {
 				return nil
 			}
-			return convert(item, path, given, fv)
+			if err := convert(item, path, given, fv); err != nil {
+				return r.leafKeyError(item, declared, path, fv, 0, given, err)
+			}
+			return nil
 		}
 	}
 	raw := r.l.raw(item, path)
 	if raw == nil || !fv.CanSet() {
 		return nil
 	}
-	return convert(item, path, raw, fv)
+	if err := convert(item, path, raw, fv); err != nil {
+		return r.leafKeyError(item, declared, path, fv, 0, raw, err)
+	}
+	return nil
+}
+
+// leafKeyError wraps a leaf failure, taking the layer from provenanceOf when
+// layer is 0 and redacting Value when the declared item is Sensitive.
+func (r *reader) leafKeyError(item *manifestItem, declared bool, path string, fv reflect.Value, layer Layer, raw any, err error) error {
+	ke := &KeyError{Path: path, Err: err}
+	if declared {
+		ke.Redacted = item.item.Sensitive
+		if layer == 0 {
+			layer = r.l.provenanceOf(item).layer
+		}
+	}
+	switch {
+	case errors.Is(err, ErrMissingRequired):
+		ke.Expected = typeName(fv.Type())
+	case errors.Is(err, ErrTypeMismatch):
+		ke.Expected = typeName(fv.Type())
+		ke.Layer = layer
+		if !ke.Redacted {
+			ke.Value = scalarText(raw)
+		}
+	}
+	return ke
+}
+
+// scalarText formats a scalar value as text; container and nil values have no
+// text form.
+func scalarText(raw any) string {
+	if raw == nil {
+		return ""
+	}
+	switch reflect.ValueOf(raw).Kind() {
+	case reflect.String, reflect.Bool,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64:
+		return fmt.Sprint(raw)
+	default:
+		return ""
+	}
 }
 
 func (l *loader) raw(item *manifestItem, path string) any {
