@@ -60,6 +60,15 @@ still calls the `CancelFunc`. `ErrDraining` implements `Failure` with status
 503: a handler that returns `context.Cause` of that context, or an error
 wrapping it, is answered 503 when the operation declares 503, and 500 otherwise.
 
+**A drain that runs out its `drain-timeout` leaves a record.** Besides returning
+an error wrapping `ErrDrainTimeout`, the listener writes one Warn on the
+module's logger, `an HTTP listener's drain timed out and its remaining
+connections were cut`, with `listener`, `drain-timeout` and `setting` (the
+key path `http.listeners.<name>.drain-timeout`), once per listener. Core joins
+the `Stop` failures with `errors.Join`, so `errors.Is(err, ErrDrainTimeout)`
+holds on the error `Run` and `Drive` return; whether a stop that failed only
+that way counts as a clean exit is the host's choice.
+
 **A module may hand the entry point an in-process request.** `Dispatcher`
 (taken up with `core.Resolve[http.Dispatcher](reg)`) takes the request, the
 context of the request the caller is serving, and the endpoint whose listener

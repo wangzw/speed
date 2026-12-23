@@ -856,7 +856,7 @@ stateDiagram-v2
 **运行期的失败由本模块自己定义行为**，启动期不降级这条规则到此为止。
 
 - **接受循环异常退出**：记入日志，该端此后不再接受请求，`Accepting` 随之返回 `false`。绑定已在 `Serve` 的同步部分成功，此后的退出不再有终止启动这条路；`Run` 此刻阻塞等待宿主取消，本模块没有唤醒它的途径（[ADR-lifecycle-stages](../../../adr/adr-lifecycle-stages.md)）。本模块不判定这是否构成不健康，那归读取 `Accepting` 的一方。**接受的代价**：进程活着但该端不再接受请求，察觉它要靠有人去读这个状态，而不是靠进程退出。
-- **排空时限到期**：仍在途的请求被切断，失败在 `Stop` 阶段以 `ErrDrainTimeout` 报出。
+- **排空时限到期**：仍在途的请求被切断，该监听经本模块的 logger 记一行 Warn，带监听名、排空时限与配置键 `http.listeners.<监听>.drain-timeout`，每条监听只记一次；失败在 `Stop` 阶段以 `ErrDrainTimeout` 报出。core 以 `errors.Join` 聚合各模块 `Stop` 的失败，`errors.Is(err, ErrDrainTimeout)` 在 `Run` 与 `Drive` 返回的错误上成立，不必拆错误树。只含排空超时的停止算不算成功退出，由宿主决定。
 - **HTTP/2 写字节超时到期**：一次写连续一个 `write-timeout` 没有写出任何字节，连接关闭；TLS 上关闭连接时发出的 `close_notify` 对不读取的对端最长等 5 秒，阻塞的写随后返回错误，该连接上的其余流一并结束；`write-timeout` 为 0 的监听没有这一超时。
 - **SSE 写时限到期**：在 HTTP/1.1 上，阻塞的 `Send` 因写时限到期返回错误；在 HTTP/2 上，套接字写未被阻塞时重置该流，套接字写已阻塞时要等连接关闭，`Send` 才返回错误。回调返回该错误时，入口模块按流式应答失败处理，记录错误并放弃连接。`SSEWriter.SetWriteDeadline` 在底层响应写出者不支持写时限时返回匹配 `net/http.ErrNotSupported` 的错误。
 - **进程内分派被拒**：目标监听不处于监听中时 `Dispatch` 返回 `ErrNotAccepting`，端名未声明时返回 `ErrUnknownEndpoint`，两者都不写应答，由调用方决定怎样答它自己的调用者。
@@ -910,7 +910,7 @@ gin 的 `*gin.Context` 只在它所属那次请求的处理期间有效：handle
 | 认领前缀的配置与校验 | 已实现 | `pkg/http/config.go` `endpointConfig.Prefixes`、`endpointConfig.claimPrefixes`、`prefixSummary`、`checkClaims`、`endpointSettings.prefixes` |
 | 路由须落在认领之内 | 已实现 | `pkg/http/dispatch.go` `(*dispatch).verifyRoutes`、`literalLeadingPath`、`topLevelSegment` |
 | 读配置时取值错误的哨兵 `ErrInvalidConfig` | 已实现 | `pkg/http/errors.go` `ErrInvalidConfig`，`pkg/http/config.go` `listenerConfig.resolve`、`endpointConfig.resolve`、`claimPrefixes`，`pkg/http/module.go` `prepare` |
-| 监听的绑定与停机排空 | 已实现 | `pkg/http/listener.go` `(*listener).start`、`(*listener).stop`、`(*listener).close`、`(*listener).track`、`(*listener).endpointNames`、`inFlight`、`pkg/http/module.go` `(*router).serve`、`(*router).stop` |
+| 监听的绑定与停机排空 | 已实现 | `pkg/http/listener.go` `(*listener).start`、`(*listener).stop`、`(*listener).close`、`(*listener).drain`、`(*listener).track`、`(*listener).endpointNames`、`inFlight`、`pkg/http/module.go` `(*router).serve`、`(*router).stop` |
 | 请求上下文的建立 | 已实现 | `pkg/http/assemble.go` `(*endpoint).base`，`pkg/http/problem.go` `withResponder` |
 | 请求路径的 panic 兜底 | 已实现 | `pkg/http/recovery.go` `recovery`、`answerDefect`、`panicError`、`handlerDefect`、`discardRepresentationHeaders`、`stackTrace` |
 | 每请求一条访问记录，带操作 ID 与问题类型 | 已实现 | `pkg/http/accesslog.go` `accessLog`、`answeredWith` |

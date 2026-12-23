@@ -10,6 +10,7 @@ import (
 	"net"
 	nethttp "net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -423,6 +424,76 @@ func TestDrainingSSEStreamEndsWhenTheCallbackSetsAPastWriteDeadline(t *testing.T
 		}
 	case <-time.After(waitDeadline()):
 		t.Fatal("the drain of the SSE listener did not end within the test wait")
+	}
+}
+
+// TestADrainTimeoutWritesOneWarningRecord pins the record a drain that runs out of time leaves on
+// the listener's logger, once, with the listener, the configured limit and the key to raise.
+func TestADrainTimeoutWritesOneWarningRecord(t *testing.T) {
+	gate := newGateHandler(t)
+	logger, records := newRecordingLogger()
+	s := testListener("public")
+	s.drainTimeout = 100 * time.Millisecond
+	l, addr := startTestEndpoint(t, s, gate, logger)
+
+	inFlight := make(chan error, 1)
+	go func() { inFlight <- get("http://" + addr + "/") }()
+	waitFor(t, gate.entered, "the request to reach the handler")
+
+	if err := l.stop(context.Background()); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	err := l.close(context.Background())
+	gate.letGo()
+	if !errors.Is(err, ErrDrainTimeout) {
+		t.Fatalf("a drain that ran out of time came back as %v, not ErrDrainTimeout", err)
+	}
+	if err := l.close(context.Background()); err != nil {
+		t.Fatalf("a second Close of the same listener reported %v, want nil", err)
+	}
+	select {
+	case <-inFlight:
+	case <-time.After(waitDeadline()):
+		t.Fatal("the client did not return after the drain cut its connection")
+	}
+
+	warned := records.at(slog.LevelWarn)
+	if len(warned) != 1 {
+		t.Fatalf("a drain that ran out of time wrote %d Warn records, want one: %v", len(warned), warned)
+	}
+	mustContain(t, warned[0], drainTimeoutMsg, "the drain-timeout record's message")
+	attrs, found := records.first(drainTimeoutMsg)
+	if !found {
+		t.Fatalf("no record carried %q; the Warn records were %v", drainTimeoutMsg, warned)
+	}
+	if len(attrs) != 3 {
+		t.Errorf("the drain-timeout record carries attributes %v, want listener, drain-timeout and setting", attrs)
+	}
+	if got := attrs["listener"]; got != "public" {
+		t.Errorf("the record names listener %q, want %q", got, "public")
+	}
+	if got := attrs["drain-timeout"]; got != s.drainTimeout.String() {
+		t.Errorf("the record gives drain-timeout %q, want %q", got, s.drainTimeout.String())
+	}
+	if want := "http.listeners.public.drain-timeout"; attrs["setting"] != want {
+		t.Errorf("the record gives setting %q, want %q", attrs["setting"], want)
+	}
+}
+
+// TestACleanDrainWritesNoTimeoutWarning pins that a drain that finishes inside its limit writes no
+// drain-timeout record.
+func TestACleanDrainWritesNoTimeoutWarning(t *testing.T) {
+	logger, records := newRecordingLogger()
+	l, _ := startTestEndpoint(t, testListener("public"), nethttp.NotFoundHandler(), logger)
+
+	if err := l.stop(context.Background()); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	if err := l.close(context.Background()); err != nil {
+		t.Fatalf("a clean drain reported %v", err)
+	}
+	if warned := records.at(slog.LevelWarn); len(warned) != 0 {
+		t.Fatalf("a clean drain wrote Warn records:\n%s", strings.Join(warned, "\n"))
 	}
 }
 

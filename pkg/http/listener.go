@@ -60,6 +60,8 @@ type listener struct {
 
 const listeningMsg = "an HTTP listener is listening"
 
+const drainTimeoutMsg = "an HTTP listener's drain timed out and its remaining connections were cut"
+
 func (l *listener) start(s listenerSettings, h nethttp.Handler, logger *slog.Logger) error {
 	if logger == nil {
 		logger = log.Default()
@@ -217,13 +219,20 @@ func (l *listener) drain(ctx context.Context, server *nethttp.Server, began, dra
 	case errors.Is(err, context.DeadlineExceeded):
 		// Shutdown gives up waiting but leaves the connections it was waiting for running. server.Close is what actually cuts them, and without it the caller is told the listener was cut while the requests carry on; a hijacked connection is not among them, as it belongs to its handler.
 		cutErr := server.Close()
+		l.mu.Lock()
+		name, logger := l.name, l.logger
+		l.mu.Unlock()
+		logger.Warn(drainTimeoutMsg,
+			"listener", name,
+			"drain-timeout", timeout,
+			"setting", fmt.Sprintf("%s.%s.%s.drain-timeout", configNamespace, listenersItem, name))
 		err = fmt.Errorf("%w: listener %q still had requests in flight when its drain-timeout "+
 			"of %s expired, and the connections still open were cut. Raise %s.%s.%s.drain-timeout "+
 			"if the requests this listener serves legitimately take longer",
-			ErrDrainTimeout, l.name, timeout, configNamespace, listenersItem, l.name)
+			ErrDrainTimeout, name, timeout, configNamespace, listenersItem, name)
 		if cutErr != nil {
 			err = errors.Join(err, fmt.Errorf(
-				"http: listener %q could not cut its remaining connections: %w", l.name, cutErr))
+				"http: listener %q could not cut its remaining connections: %w", name, cutErr))
 		}
 	case err != nil:
 		err = fmt.Errorf("http: listener %q failed to drain: %w", l.name, err)
