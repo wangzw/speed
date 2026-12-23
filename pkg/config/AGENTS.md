@@ -179,6 +179,24 @@ disagree. A path no module declares is an error rather than the default layer.
 The reader must be one this package produced; a `Reader` delivered by another
 provider cannot answer the question.
 
+A client command asks the same question about one run of its own:
+
+```go
+func InvocationLayer(in Invocation, path string) (Layer, error)
+```
+
+It reports `LayerCommandLine` for a leaf a flag or a positional argument gave,
+`LayerEnvironment` for one the environment snapshot gave, and `LayerDefault`,
+the `Params` field value, for one neither gave; a client command has no primary
+source, so it never reports `LayerPrimary`. A value given empty counts as
+given, so the answer tells an empty value from an absent one for a field of
+any type. The answer comes from the same per-source reads `Invocation.Decode`
+uses, and carries no value. `path` is relative to the carrier struct, like an
+`Items` key or an `Arg.Path`; a path that is not a leaf of the command is an
+error, and so is a nil `Invocation` or one this package did not hand to the
+action. The query is a function rather than a method because a method added to
+`Invocation` would break every other implementation of the interface.
+
 ## Running it
 
 From the repository root, over every module in the workspace:
