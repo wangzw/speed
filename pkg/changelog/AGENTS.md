@@ -10,7 +10,8 @@ This package is the interface: `Log` and `Positions`, the `Stream` resource a
 writing module declares, the `Record`, `Entry` and `Page` data types, and the
 four sentinels `ErrNoTransaction`, `ErrOtherDatabase`, `ErrUnknownStream` and
 `ErrBeforeFloor`. It registers no module. The module `changelog.db`, in the
-`db` subpackage, delivers both capabilities exclusively;
+`db` subpackage, delivers both capabilities exclusively; the `eventsource`
+subpackage builds an MCP event source over one stream.
 `docs/design/modules/changelog/design-changelog.md` gives the semantics, and its
 Implementation status section says what exists in this tree.
 

@@ -126,6 +126,44 @@ type Stream struct {
 - `*gorm.DB` 出现在接口上，GORM 的不兼容升级直达写入方与读者，与数据库功能相同（[ADR-module-packaging](../../../adr/adr-module-packaging.md)）。
 - 本模块的表属于本模块，宿主不读写它们。
 
+### 适配器 `pkg/changelog/eventsource`
+
+适配器把日志的一个流做成 [MCP 事件](../../../glossary.md)的来源 `events.Source`（[mcp](../design-mcp.md) 的接口包一节，[ADR-changelog-event-source](../../../adr/adr-changelog-event-source.md)）。它不登记模块，也不交付能力。
+
+```go
+type Options struct {
+    Log      changelog.Log
+    DB       *gorm.DB // 日志所在的数据库
+    Stream   string
+    Open     func(ctx context.Context, caller events.Caller, arguments json.RawMessage) (Match, error)
+    PageSize int // 一次读取向日志要的条目数，零取 100
+}
+
+type Match func(ctx context.Context, e changelog.Entry) (Item, bool, error)
+
+type Item struct {
+    ID      string // 为空时取条目位置的十进制串
+    Payload any
+}
+
+func New(o Options) (events.Source, error)
+```
+
+`New` 拒绝空的 `Log`、`DB`、`Stream` 与 `Open`，以及小于零或大于 1000 的 `PageSize`。来源每打开一次订阅调用一次 `Open`，它的错误原样包装返回，包装 `events.ErrInvalidArguments` 或 `events.ErrEnded` 的仍能认出。`Match` 对一条条目给出它是否属于这次订阅、成为怎样的事件，它是唯一的筛选：适配器自己不按账户或租户筛选，也不拿 `Entry.Tenant` 与订阅者比较，`Tenant` 的写法由写入方决定，来源必须在 `Match` 里自己按租户与接收者筛选。
+
+打开的 `Stream` 遵守接口包的约定，具体是：
+
+- 事件位置是日志位置的十进制串：`0`，或者不以 `0` 开头、在 `int64` 之内的正整数。空流的位置是 `0`。
+- `Latest` 给出 `Log.Latest` 的十进制串。
+- `Read` 从给定位置之后向日志读一页。位置不合上面的写法、日志答复包装 `ErrBeforeFloor`，或者读不到条目而位置大于读取之前取得的 `Log.Latest` 时，这一页置 `Truncated`、不带事件，`Cursor` 是保留下限之前的位置，即 `Page.Floor` 减一。
+- 读出的条目逐条交给 `Match`。不属于这次订阅的条目不给出，只推进 `Cursor`。
+- `notBefore` 非零时，追加时刻早于它的条目不给出。读取越过了属于这次订阅的条目时，这一页置 `Truncated`、不带事件，`Cursor` 是越过的最后一条的位置；一页里先有事件、后遇到这样的条目时，这一页只带它之前的事件，并置 `More`。
+- 事件的 `ID` 取 `Item.ID`，为空时取位置的十进制串；`Cursor` 是位置的十进制串，`Time` 是追加时刻，`Payload` 是 `Item.Payload`。
+- 日志答复还有条目、或者这一页提前停下时置 `More`。读到的条目全被筛掉或越过时，同一次 `Read` 接着向日志读，至多读 10 页。
+- `Changed` 给出 `Log.Changed` 对这个流的通道；`Close` 不释放任何东西。
+- 每一次对日志的调用各在 `DB` 上的一个只读事务里，上下文是这次调用的上下文；调用 `Match` 时这个事务已经结束，`Match` 可以在自己的会话上读模块自己的表，连接池只有一条连接时也不会互等。
+- `Latest` 与 `Read` 的错误都是暂时的失败：日志与 `Match` 的错误都不以包装 `events.ErrEnded` 或 `events.ErrInvalidArguments` 的形式返回。适配器从不报告来源结束，也不按字节控制一页的大小。
+
 ## 依赖
 
 | 依赖 | 用途 |
@@ -134,6 +172,7 @@ type Stream struct {
 | `pkg/log` | 可选依赖。监听连接断开、清理失败写进装配的日志；装配里没有日志功能时，写进日志模块的进程默认记录器 |
 | `pkg/core` | 注册描述符、交付功能、按类型收集 `changelog.Stream` |
 | GORM | 接口上的 `*gorm.DB` |
+| `pkg/mcp/events` | 只有适配器 `pkg/changelog/eventsource` import：把日志的一个流做成 MCP 事件的来源；`pkg/changelog` 本身不 import 它 |
 
 **接口包只 import 标准库与 GORM**，`pkg/changelog` 的依赖关系检查守着这一条：写入方与读者本来就经数据库功能读写库，驱动属于宿主登记的实现，不经接口包进入它们。本模块不 import 事件、租户与 MCP 的任何包。
 
@@ -273,3 +312,4 @@ PostgreSQL 上，`Append` 在调用方的事务里经 `pg_notify` 发出带流�
 | 能力 | 状态 | 代码 |
 |---|---|---|
 | 功能接口、日志流的声明类型、数据类型与哨兵错误 | 已实现 | `pkg/changelog/changelog.go` `Log`、`Positions`、`Stream`、`Record`、`Entry`、`Page`、`ErrNoTransaction`、`ErrOtherDatabase`、`ErrUnknownStream`、`ErrBeforeFloor` |
+| 适配器：把日志的一个流做成 MCP 事件的来源 | 已实现 | `pkg/changelog/eventsource` `New` |
