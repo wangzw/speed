@@ -110,14 +110,27 @@ lg.Redaction().AddKeys("stripe-customer-secret", "webhook-signing-key")
 
 **进程级不等于二进制级。** 规则集装的是本进程里实际执行过的登记。登记由模块在自己的回调里发出，通常在 `New` 里，而一次运行里执行哪些模块的哪些回调，由命令纳入了谁、宿主为谁预置了实例决定：预置了实例的模块在这次驱动里不执行 `New`，它在 `New` 里的登记只在本进程另有一次它的 `New` 执行过时才在规则集里。同一个二进制里，服务命令纳入了审计模块，它登记的那组键名就在规则集里；一个不纳入它的后台任务或命令行工具，同样的键名以明文写出。两条命令之间的这一差别没有任何一层报出：每条命令都照常启动，差别只在目的地上的记录里。宿主要一组在它每条命令里都生效的基线，就在一个每条命令都纳入的模块（通常是宿主自己的模块）的 `New` 里登记它，并逐条命令断言目的地上出现了 `MaskedText`（[ADR-log-redaction](../../adr/adr-log-redaction.md)）。
 
-另导出两个供日志记录之外使用的入口：
+另导出几个供日志记录之外使用的入口：
 
 ```go
 func RedactString(value string) string
+func RedactWith(value string, matchers ...Matcher) string
 func LiteralMatcher(values ...string) Matcher
+func URLUserinfoMatcher() Matcher
+func BearerTokenMatcher() Matcher
+func KeyValueMatcher(keys ...string) Matcher
 ```
 
-`RedactString` 把字符串里命中已登记值形态规则的区间替换为 `MaskedText`，周边文本保留；任意字符串没有键路径，键名规则不作用在它上面，也没有逐调用或临时的规则。`LiteralMatcher` 返回字面量匹配器：为每个给定的字面量秘密收集日志行可能携带的形态，即去掉首尾空白的值、按 URL query 转义的值与按 URL 路径段转义的值；没有一个值可匹配时返回 `nil`。`RedactString` 使用调用那一刻的进程级规则快照，规则仍只可追加，见[脱敏的判定范围](#脱敏的判定范围)。
+`RedactString` 把字符串里命中已登记值形态规则的区间替换为 `MaskedText`，周边文本保留；任意字符串没有键路径，键名规则不作用在它上面。`RedactString` 使用调用那一刻的进程级规则快照，规则仍只可追加，见[脱敏的判定范围](#脱敏的判定范围)。
+
+`RedactWith` 只套用调用方传入的判定函数：`nil` 判定函数跳过，无效区间忽略，重叠与相邻的区间合并成一个 `MaskedText`，与 `RedactString` 用同一段合并与替换的代码；它不读也不改进程级规则集，没有可用的判定函数或没有有效区间时原样返回。它不是日志规则：传给它的判定函数不作用于任何记录，也不作用于此后的 `RedactString` 调用；要遮蔽进入记录的值，仍要经 `AddPattern` 登记。两者都要套用时，调用方依次调用两者。
+
+下列构造函数都只返回判定函数，不登记任何东西，也不读或改规则集；返回的判定函数可供并发调用，经 `AddPattern` 登记后才成为规则，也可以直接交给 `RedactWith`：
+
+- `LiteralMatcher` 返回字面量匹配器：为每个给定的字面量秘密收集日志行可能携带的形态，即去掉首尾空白的值、按 URL query 转义的值与按 URL 路径段转义的值；没有一个值可匹配时返回 `nil`。
+- `URLUserinfoMatcher` 报出带 authority 的 URL 里的 userinfo（[REF-rfc3986](../../references.md)）。`://` 之前须是 scheme：以 ASCII 字母开头，由字母、数字、`+`、`-`、`.` 组成。`://` 前面连着的 scheme 字节从第一个 ASCII 字母起算作 scheme，它前面的数字、`+`、`-`、`.` 不影响判定。authority 从 `://` 之后起，到第一个 `/`、`?`、`#`、空白或控制字符、`"`、`<`、`>`、`` ` `` 或字符串末尾为止；其中有 `@` 时，报出 `://` 之后到最后一个 `@` 之前的那一段，用户名与口令一并遮蔽，这一段为空时不报。
+- `BearerTokenMatcher` 报出 `Bearer` 之后的令牌（[REF-rfc6750](../../references.md)）。`Bearer` 不区分大小写，它前一个字节不是 ASCII 字母或数字，后接一个或多个空格或制表符；令牌是随后由 ASCII 字母、数字、`-`、`.`、`_`、`~`、`+`、`/` 组成的一段，连同紧随其后的 `=`。只报令牌，不含 `Bearer` 与空白；跟在 `Bearer` 后面的普通词同样被遮蔽，这里没有网关那样的放行词表。
+- `KeyValueMatcher` 报出 `键=值` 里键名为给定之一的值。键名去掉首尾空白后只能由 ASCII 字母、数字、`_`、`-` 组成，为空或含其他字节时当场 panic，一个键名也没给时同样 panic，理由同登记不上的规则。文本里的键是紧接在 `=` 之前、由这些字节组成的最长一段，与给定键名按 ASCII 不区分大小写整段比较，`secretary` 不命中 `secret`；值从 `=` 之后起，到第一个 `&`、`;`、`"`、空白或字符串末尾为止，值为空时不报。只报值，不含键与 `=`。查询串不另设构造函数：哪些键承载秘密由调用方给出（[ADR-log-redaction](../../adr/adr-log-redaction.md)）。带引号的值（`key="…"`）与 `key: value` 写法不在覆盖之内。
 
 上下文存取。关联字段由产生它们的模块绑定，本模块只提供承载的途径：
 
@@ -159,7 +172,7 @@ func Default() *slog.Logger
 
 引导链含脱敏层，与正式链同构。`Default()` 贯穿进程的整个生命周期，登记落地之后经它写出的记录照常受规则约束：脱敏层不在链上就享受不到。
 
-规则只经日志功能的产物登记。本模块的产物交出的登记口总是这一份进程级规则集，不论它的 `New` 由谁调用；宿主预置的日志实例不是本模块的产物时，它交出什么由它自己决定，经它登记的规则不一定进入这份规则集。宿主没有在驱动之前自己调用本模块的 `New`、再把产物预置进来时，首次装配里本模块的产物到 `New` 才存在，那时规则集还是空的，这一层因而在**首次**装配的 `Prepare` 期间遮蔽不了任何东西。这一段的日志不受任何遮蔽，调用点自己负责不把凭据写进去。规则集是进程级的，同进程内后续的装配不重复这一窗口：先前登记的规则仍在。
+规则只经日志功能的产物登记，不经装配就取不到登记口；不经装配的调用方要遮蔽自己手里的字符串，用 `RedactWith` 套用自己的判定函数，那不是登记，作用不到记录上。本模块的产物交出的登记口总是这一份进程级规则集，不论它的 `New` 由谁调用；宿主预置的日志实例不是本模块的产物时，它交出什么由它自己决定，经它登记的规则不一定进入这份规则集。宿主没有在驱动之前自己调用本模块的 `New`、再把产物预置进来时，首次装配里本模块的产物到 `New` 才存在，那时规则集还是空的，这一层因而在**首次**装配的 `Prepare` 期间遮蔽不了任何东西。这一段的日志不受任何遮蔽，调用点自己负责不把凭据写进去。规则集是进程级的，同进程内后续的装配不重复这一窗口：先前登记的规则仍在。
 
 它的级别由根包持有的一个 `slog.LevelVar` 承载，默认 `Info`，日志模块在 `Prepare` 依配置设定：引导链在本模块构造之前就在写日志，而本模块要到 `Prepare` 才读到自己那份配置，级别因而必须可变。宿主为日志模块预置了实例时，该模块的 `Prepare` 不执行，不设定这个级别：它保持此前的写者留下的值，进程内没有写者时即默认的 `Info`（[ADR-supplied-instance](../../adr/adr-supplied-instance.md)）。
 
@@ -489,7 +502,7 @@ log:
 
 ### 脱敏的判定范围
 
-**本模块提供判定的机制，不提供任何规则。** 规则集初始为空，全部内容来自 `Redaction` 的登记。
+**本模块提供判定的机制，不提供任何规则。** 规则集初始为空，全部内容来自 `Redaction` 的登记。本模块导出的匹配器构造函数（`LiteralMatcher`、`URLUserinfoMatcher`、`BearerTokenMatcher`、`KeyValueMatcher`）不登记任何东西，构造出的判定函数经登记才成为规则；选用哪一种、承担误伤的是登记方（[ADR-log-redaction](../../adr/adr-log-redaction.md)）。
 
 判定按序进行：
 
@@ -498,7 +511,7 @@ log:
 
 **本模块保证的是“经本模块的处理链写出的记录一定经过脱敏层”，不是“敏感内容一定被遮蔽”**：引导链与正式链都含脱敏层，经过它由处理链的结构保证，与装配无关；遮蔽什么取决于登记了什么，登记方同时承担漏登记与登记过宽的后果。宿主为本模块预置的实例不是本模块的产物时，各模块经它的 `Named` 取得的 logger 不在这条保证之内，它们写出的记录是否经过脱敏层由预置的一方决定（[ADR-supplied-instance](../../adr/adr-supplied-instance.md)）。不内置规则的理由与这一分界的代价，见 [ADR-log-redaction](../../adr/adr-log-redaction.md)。
 
-**记录之外，值形态规则还可经 `RedactString` 作用于任意字符串，键名规则不参与。** `RedactString` 把字符串里命中已登记值形态判定函数的区间替换为 `MaskedText`，周边文本保留；任意字符串没有键路径，键名规则对它不生效。它不接收规则参数，也没有临时规则的途径：每次调用读取那一刻的进程级规则快照，之后登记的规则对后续调用可见，因为规则只追加、登记时整体替换快照。`LiteralMatcher` 按给出的字面量构造判定函数，本身不改动规则集；这样的判定函数经 `AddPattern` 登记后与其他值形态规则一样，作用于记录中的字符串值与错误文本。规则集仍是进程级的，遮蔽范围由这个进程里执行过的登记决定，不因调用来自哪条处理链而不同。
+**记录之外，值形态规则还可经 `RedactString` 作用于任意字符串，键名规则不参与。** `RedactString` 把字符串里命中已登记值形态判定函数的区间替换为 `MaskedText`，周边文本保留；任意字符串没有键路径，键名规则对它不生效。它不接收规则参数：每次调用读取那一刻的进程级规则快照，之后登记的规则对后续调用可见，因为规则只追加、登记时整体替换快照。按调用套用判定函数的是另一个入口 `RedactWith`：它只套用调用方传入的判定函数，不读也不改规则集，不是日志规则，作用不到记录上，判定范围的边界因而不随它扩大。`LiteralMatcher` 与其余构造函数按给出的参数构造判定函数，本身不改动规则集；这样的判定函数经 `AddPattern` 登记后与其他值形态规则一样，作用于记录中的字符串值与错误文本。规则集仍是进程级的，遮蔽范围由这个进程里执行过的登记决定，不因调用来自哪条处理链而不同。
 
 **判定范围的边界由规则的作用对象划定**：键名规则作用于属性的键路径，值形态规则作用于解析后的字符串值、错误文本，以及交给 `RedactString` 的任意字符串。不落在这些对象上的内容，判定范围够不到，登记也补不上：这是判据，落在界外的情形不限于下面列举的这些（[ADR-log-redaction](../../adr/adr-log-redaction.md)）。
 
@@ -678,7 +691,7 @@ log:
 | 级别过滤 | 已实现 | `pkg/log/level.go` `levelHandler`、`newSilentLevelHandler` |
 | 脱敏的键名判定 | 已实现 | `pkg/log/redact.go` `redactHandler` |
 | 脱敏的值形态判定 | 已实现 | `pkg/log/redact.go` `redactHandler`、`pkg/log/rules.go` `pattern` |
-| 记录之外的字符串脱敏与字面量匹配器 | 已实现 | `pkg/log` `RedactString`、`LiteralMatcher` |
+| 记录之外的字符串脱敏、按调用套用的判定函数与匹配器构造函数 | 已实现 | `pkg/log/redact.go` `RedactString`、`RedactWith`；`pkg/log/rules.go` `maskSpans`；`pkg/log/literal.go` `LiteralMatcher`；`pkg/log/shapes.go` `URLUserinfoMatcher`、`BearerTokenMatcher`、`KeyValueMatcher` |
 | 扇出 | 已实现 | `pkg/log/fanout.go` `fanoutHandler` |
 | 写入者去重与引用计数 | 已实现 | `pkg/log/writer.go` `destinationWriters`、`writerEntry`、`destWriter` |
 | 文本格式与 JSON 格式 | 已实现 | `pkg/log/chain.go` `encoderFor` |

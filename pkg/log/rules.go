@@ -54,18 +54,30 @@ func (rs *ruleSet) matchesAny(segments []string) bool {
 }
 
 func (rs *ruleSet) maskString(s string) (string, bool) {
-	if len(rs.patterns) == 0 || s == "" {
+	if s == "" || len(rs.patterns) == 0 {
 		return s, false
 	}
 	var spans []Span
 	for _, p := range rs.patterns {
-		for _, span := range p.match(s) {
-			if span.Start < 0 || span.End > len(s) || span.End <= span.Start {
-				continue
-			}
-			spans = append(spans, span)
-		}
+		spans = appendValidSpans(spans, s, p.match)
 	}
+	return maskSpans(s, spans)
+}
+
+func appendValidSpans(spans []Span, s string, match Matcher) []Span {
+	if match == nil {
+		return spans
+	}
+	for _, span := range match(s) {
+		if span.Start < 0 || span.End > len(s) || span.End <= span.Start {
+			continue
+		}
+		spans = append(spans, span)
+	}
+	return spans
+}
+
+func maskSpans(s string, spans []Span) (string, bool) {
 	if len(spans) == 0 {
 		return s, false
 	}

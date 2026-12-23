@@ -96,10 +96,31 @@ func maskValue(rules *ruleSet, value slog.Value) slog.Value {
 // or no valid span is reported; invalid spans (a negative Start, an End past the string, or an empty
 // or reversed span) are ignored, and overlapping or touching spans merge into one MaskedText. Each
 // call reads the process-wide, append-only rule set once, so later registrations apply to later
-// calls; there is no per-call or temporary rule, and key-name rules are not consulted because a
-// string has no key path.
+// calls. Key-name rules are not consulted because a string has no key path. For matchers supplied
+// by the caller instead of registered ones, use RedactWith.
 func RedactString(value string) string {
 	if masked, ok := currentRules().maskString(value); ok {
+		return masked
+	}
+	return value
+}
+
+// RedactWith applies the caller's matchers to value, replacing each reported span with MaskedText
+// and keeping the text around it. Nil matchers are skipped and matchers run in argument order; a
+// panic inside a matcher propagates to the caller. Invalid spans (a negative Start, an End past the
+// string, or an empty or reversed span) are ignored, and overlapping or touching spans merge into
+// one MaskedText. It returns value unchanged when value is empty, no matcher is given, every
+// matcher is nil, or no valid span is reported. It does not read or modify the process-wide rule
+// set and has no effect on log records or RedactString calls.
+func RedactWith(value string, matchers ...Matcher) string {
+	if value == "" || len(matchers) == 0 {
+		return value
+	}
+	var spans []Span
+	for _, match := range matchers {
+		spans = appendValidSpans(spans, value, match)
+	}
+	if masked, ok := maskSpans(value, spans); ok {
 		return masked
 	}
 	return value

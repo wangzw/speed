@@ -25,22 +25,29 @@ The API is the package's godoc.
 - **The redaction mechanism lives here; no rule does.** The rule set starts
   empty, and a registration through `Redaction` is the only thing that fills
   it (`pkg/log/rules.go` `emptyRuleSet`, `AddKeys`, `AddPattern`). A change
-  that presets a sensitive key name or a value shape is the shape to reject:
-  which names and shapes are sensitive is knowledge this package does not
-  have.
+  that registers a sensitive key name or a value shape on anyone's behalf is
+  the shape to reject: which names and shapes are sensitive in a process is
+  knowledge this package does not have. The matcher constructors
+  (`LiteralMatcher`, `URLUserinfoMatcher`, `BearerTokenMatcher`,
+  `KeyValueMatcher`) build a `Matcher` and register nothing; a shape whose
+  boundary no standard fixes, such as which query keys carry a secret, gets
+  no constructor.
 
 - **The calling surface is the standard library's `*slog.Logger`; this
   package defines no logging API of its own.** A call site writes through
   `*slog.Logger` and depends on `log/slog` rather than on this project
   (`pkg/log/log.go`). What is exported here besides that is the capability
   itself, the schema a host declares its configuration in, `Transport`, and
-  the redaction helpers `RedactString` and `LiteralMatcher` — not a wrapper
-  over the standard library's types. `Transport` is not a logging API either:
-  it is the rule for outbound HTTP requests, written once (next bullet).
-  `RedactString` applies the registered value-shape rules to a string outside
-  a record, with no key path for the key-name rules; `LiteralMatcher` builds
-  the literal-secret matcher for `AddPattern`; neither adds a per-call or
-  temporary rule.
+  the redaction helpers `RedactString`, `RedactWith` and the matcher
+  constructors — not a wrapper over the standard library's types.
+  `Transport` is not a logging API either: it is the rule for outbound HTTP
+  requests, written once (next bullet). `RedactString` applies the registered
+  value-shape rules to a string outside a record, with no key path for the
+  key-name rules. `RedactWith` applies only the matchers its caller passes,
+  through the same span merging and `MaskedText` replacement, and neither
+  reads nor changes the rule set (`pkg/log/redact.go`): it is not a logging
+  rule, no record and no later `RedactString` call sees its matchers, and it
+  does not stand in for `AddPattern`.
 
 - **Every outbound HTTP request is recorded, and the record carries no query,
   no header and no body.** `Transport` wraps a client's transport and writes
