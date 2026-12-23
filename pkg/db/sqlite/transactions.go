@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync/atomic"
 
@@ -50,7 +51,18 @@ func (d transactionDriver) Open(name string) (driver.Conn, error) {
 	if _, err := beginStatement(locator, false); err != nil {
 		return nil, errors.Join(err, conn.Close())
 	}
-	return &transactionConn{Conn: conn, execer: execer, locator: locator, invalid: new(atomic.Bool)}, nil
+	c := &transactionConn{Conn: conn, execer: execer, locator: locator, invalid: new(atomic.Bool)}
+	if hooker, ok := conn.(rollbackHooker); ok {
+		hooker.RegisterRollbackHook(c.sqliteRolledBack)
+	}
+	return c, nil
+}
+
+// rollbackHooker is the SQLite connection's rollback-hook registration,
+// reached by interface assertion because the driver's connection type is
+// unexported.
+type rollbackHooker interface {
+	RegisterRollbackHook(moderncsqlite.RollbackHookFn)
 }
 
 type transactionConn struct {
@@ -61,6 +73,76 @@ type transactionConn struct {
 	// restoreQueryOnly records that the open read-only transaction turned
 	// query_only on and must turn it back off when it ends.
 	restoreQueryOnly bool
+	// txOpen records an explicit transaction this connection returned and has
+	// not yet ended through Commit or Rollback.
+	txOpen bool
+	// txEnded holds the error a call on the transaction fails with once SQLite
+	// ended the open transaction on its own.
+	txEnded error
+	// rollbackHooked records that SQLite's rollback hook fired during the
+	// statement in flight.
+	rollbackHooked bool
+	// ownRollback suppresses the rollback hook while this module sends
+	// ROLLBACK itself.
+	ownRollback bool
+}
+
+var errTransactionEndedBySQLite = errors.New("db: the transaction was ended by SQLite")
+
+// sqliteRolledBack is called by SQLite's rollback hook. A rollback outside an
+// open explicit transaction, and one this module issued itself, are not SQLite
+// ending a transaction on its own.
+func (c *transactionConn) sqliteRolledBack() {
+	if c.ownRollback || !c.txOpen {
+		return
+	}
+	c.rollbackHooked = true
+}
+
+func (c *transactionConn) statementStarted() {
+	c.rollbackHooked = false
+}
+
+// statementEnded records that SQLite ended the open transaction on its own
+// during the statement that just returned err.
+func (c *transactionConn) statementEnded(err error) {
+	if !c.rollbackHooked {
+		return
+	}
+	c.rollbackHooked = false
+	if !c.txOpen || c.txEnded != nil {
+		return
+	}
+	if err == nil {
+		c.txEnded = errTransactionEndedBySQLite
+		return
+	}
+	c.txEnded = fmt.Errorf("db: the transaction was ended by SQLite: %w", err)
+}
+
+// refuseEndedTransaction refuses a call on an explicit transaction once SQLite
+// ended it on its own, before the call reaches SQLite. A rollback hook fired
+// while a result set was being read is settled here, since that statement
+// returned before SQLite ended the transaction.
+func (c *transactionConn) refuseEndedTransaction() error {
+	if c.rollbackHooked {
+		c.statementEnded(nil)
+	}
+	if !c.txOpen || c.txEnded == nil {
+		return nil
+	}
+	return c.txEnded
+}
+
+func (c *transactionConn) clearTransaction() {
+	c.txOpen = false
+	c.txEnded = nil
+	c.rollbackHooked = false
+}
+
+func (c *transactionConn) finishTransaction() error {
+	c.clearTransaction()
+	return c.restoreConnectionQueryOnly()
 }
 
 var (
@@ -108,10 +190,15 @@ func (c *transactionConn) BeginTx(ctx context.Context, opts driver.TxOptions) (d
 			return nil, err
 		}
 	}
+	c.txOpen = true
+	c.txEnded = nil
+	c.rollbackHooked = false
 	if opts.ReadOnly && !c.queryOnly() {
 		if err := c.setQueryOnly(true); err != nil {
 			refusal := fmt.Errorf("db: turning query_only on for a read-only transaction: %w", err)
-			if rollbackErr := tx.run(context.Background(), "ROLLBACK"); rollbackErr != nil {
+			rollbackErr := tx.rollbackStatement()
+			c.clearTransaction()
+			if rollbackErr != nil {
 				if c.invalid != nil {
 					c.invalid.Store(true)
 				}
@@ -155,27 +242,33 @@ func (c *transactionConn) setQueryOnly(on bool) error {
 }
 
 func (c *transactionConn) Prepare(query string) (driver.Stmt, error) {
+	if err := c.refuseEndedTransaction(); err != nil {
+		return nil, err
+	}
 	stmt, err := c.Conn.Prepare(query)
 	if err != nil {
 		return nil, err
 	}
-	return wrapPreparedStatement(stmt), nil
+	return wrapPreparedStatement(stmt, c), nil
 }
 
 func (c *transactionConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
+	if err := c.refuseEndedTransaction(); err != nil {
+		return nil, err
+	}
 	if preparer, ok := c.Conn.(driver.ConnPrepareContext); ok {
 		stmt, err := preparer.PrepareContext(ctx, query)
 		if err != nil {
 			return nil, err
 		}
-		return wrapPreparedStatement(stmt), nil
+		return wrapPreparedStatement(stmt, c), nil
 	}
 	return c.Prepare(query)
 }
 
-func wrapPreparedStatement(stmt driver.Stmt) driver.Stmt {
+func wrapPreparedStatement(stmt driver.Stmt, conn *transactionConn) driver.Stmt {
 	if withContext, ok := stmt.(statementWithContext); ok {
-		return zeroResultStmt{statementWithContext: withContext}
+		return zeroResultStmt{statementWithContext: withContext, conn: conn}
 	}
 	return stmt
 }
@@ -186,20 +279,58 @@ type statementWithContext interface {
 	driver.StmtQueryContext
 }
 
-type zeroResultStmt struct{ statementWithContext }
+type zeroResultStmt struct {
+	statementWithContext
+	conn *transactionConn
+}
 
 func (s zeroResultStmt) Exec(args []driver.Value) (driver.Result, error) {
+	if err := s.conn.refuseEndedTransaction(); err != nil {
+		return nil, err
+	}
+	s.conn.statementStarted()
 	result, err := s.statementWithContext.Exec(args)
+	s.conn.statementEnded(err)
 	return normalizeResult(result, err)
 }
 
 func (s zeroResultStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
+	if err := s.conn.refuseEndedTransaction(); err != nil {
+		return nil, err
+	}
+	s.conn.statementStarted()
 	result, err := s.statementWithContext.ExecContext(ctx, args)
+	s.conn.statementEnded(err)
 	return normalizeResult(result, err)
 }
 
+func (s zeroResultStmt) Query(args []driver.Value) (driver.Rows, error) {
+	if err := s.conn.refuseEndedTransaction(); err != nil {
+		return nil, err
+	}
+	s.conn.statementStarted()
+	rows, err := s.statementWithContext.Query(args)
+	s.conn.statementEnded(err)
+	return s.conn.trackRows(rows, err)
+}
+
+func (s zeroResultStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
+	if err := s.conn.refuseEndedTransaction(); err != nil {
+		return nil, err
+	}
+	s.conn.statementStarted()
+	rows, err := s.statementWithContext.QueryContext(ctx, args)
+	s.conn.statementEnded(err)
+	return s.conn.trackRows(rows, err)
+}
+
 func (c *transactionConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	if err := c.refuseEndedTransaction(); err != nil {
+		return nil, err
+	}
+	c.statementStarted()
 	result, err := c.execer.ExecContext(ctx, query, args)
+	c.statementEnded(err)
 	return normalizeResult(result, err)
 }
 
@@ -222,10 +353,44 @@ func (zeroResult) LastInsertId() (int64, error) { return 0, nil }
 func (zeroResult) RowsAffected() (int64, error) { return 0, nil }
 
 func (c *transactionConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	if err := c.refuseEndedTransaction(); err != nil {
+		return nil, err
+	}
 	if queryer, ok := c.Conn.(driver.QueryerContext); ok {
-		return queryer.QueryContext(ctx, query, args)
+		c.statementStarted()
+		rows, err := queryer.QueryContext(ctx, query, args)
+		c.statementEnded(err)
+		return c.trackRows(rows, err)
 	}
 	return nil, driver.ErrSkip
+}
+
+type trackedRows struct {
+	driver.Rows
+	conn *transactionConn
+}
+
+func (r *trackedRows) Next(dest []driver.Value) error {
+	err := r.Rows.Next(dest)
+	if err != nil && !errors.Is(err, io.EOF) {
+		r.conn.rowsEnded(err)
+	}
+	return err
+}
+
+func (r *trackedRows) Close() error {
+	err := r.Rows.Close()
+	r.conn.rowsEnded(err)
+	return err
+}
+
+// rowsEnded records the error the result set returned after SQLite ended the
+// open transaction while it was being read.
+func (c *transactionConn) rowsEnded(err error) {
+	if !c.rollbackHooked {
+		return
+	}
+	c.statementEnded(err)
 }
 
 func (c *transactionConn) Ping(ctx context.Context) error {
@@ -241,23 +406,39 @@ type transaction struct {
 
 // Commit rolls the transaction back when the COMMIT is refused, and reports
 // only the refusal: SQLite answers the rollback with "no transaction is active"
-// whenever the refusal had already ended the transaction. It restores
-// query_only when the transaction turned it on.
+// whenever the refusal had already ended the transaction. Once SQLite ended
+// the transaction on its own, Commit refuses without reaching SQLite. It
+// restores query_only when the transaction turned it on.
 func (t transaction) Commit() error {
+	c := t.conn
+	if ended := c.refuseEndedTransaction(); ended != nil {
+		restoreErr := c.finishTransaction()
+		if restoreErr == nil {
+			return ended
+		}
+		return errors.Join(ended, restoreErr)
+	}
 	err := t.run(context.Background(), "COMMIT")
 	if err != nil {
 		_ = t.Rollback()
 		return err
 	}
-	return t.restoreQueryOnly()
+	return c.finishTransaction()
 }
 
+// Rollback ends the transaction. Once SQLite ended it on its own, Rollback
+// sends no statement and succeeds, restoring query_only when the transaction
+// turned it on.
 func (t transaction) Rollback() error {
-	err := t.run(context.Background(), "ROLLBACK")
-	if err != nil && !noTransactionToRollBack(err) && t.conn.invalid != nil {
-		t.conn.invalid.Store(true)
+	c := t.conn
+	if c.refuseEndedTransaction() != nil {
+		return c.finishTransaction()
 	}
-	restoreErr := t.restoreQueryOnly()
+	err := t.rollbackStatement()
+	if err != nil && !noTransactionToRollBack(err) && c.invalid != nil {
+		c.invalid.Store(true)
+	}
+	restoreErr := c.finishTransaction()
 	switch {
 	case restoreErr == nil:
 		return err
@@ -268,8 +449,16 @@ func (t transaction) Rollback() error {
 	}
 }
 
-func (t transaction) restoreQueryOnly() error {
+// rollbackStatement sends ROLLBACK on the background context while suppressing
+// the rollback hook, which fires for this module's own rollback too.
+func (t transaction) rollbackStatement() error {
 	c := t.conn
+	c.ownRollback = true
+	defer func() { c.ownRollback = false }()
+	return t.run(context.Background(), "ROLLBACK")
+}
+
+func (c *transactionConn) restoreConnectionQueryOnly() error {
 	if !c.restoreQueryOnly {
 		return nil
 	}
@@ -293,7 +482,7 @@ func (t transaction) begin(ctx context.Context, statement string) error {
 	ended := ctx.Err() != nil
 	err := t.run(ctx, statement)
 	if err != nil && !ended && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
-		if rollbackErr := t.run(context.Background(), "ROLLBACK"); rollbackErr != nil && !noTransactionToRollBack(rollbackErr) {
+		if rollbackErr := t.rollbackStatement(); rollbackErr != nil && !noTransactionToRollBack(rollbackErr) {
 			t.conn.invalid.Store(true)
 			return errors.Join(err, fmt.Errorf("db: rolling back after a context-ended BEGIN: %w", rollbackErr))
 		}
@@ -312,6 +501,9 @@ func noTransactionToRollBack(err error) bool {
 }
 
 func (t transaction) run(ctx context.Context, statement string) error {
-	_, err := t.conn.execer.ExecContext(ctx, statement, nil)
+	c := t.conn
+	c.statementStarted()
+	_, err := c.execer.ExecContext(ctx, statement, nil)
+	c.statementEnded(err)
 	return err
 }
