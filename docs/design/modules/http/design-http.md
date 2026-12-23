@@ -14,6 +14,7 @@ http 是入口[模块](../../../glossary.md)，位于依赖图上层：它不认
 - 把操作 handler 返回的失败写成响应时，按应答的状态与请求是否已结束分级记一行日志，失败的原因留在 `Problem.Cause` 里，不进默认响应体（[ADR-http-failure-responses](../../../adr/adr-http-failure-responses.md)）。
 - 为每个到达该端的请求写一条访问记录，成功与被拒的都在内（[ADR-http-access-log](../../../adr/adr-http-access-log.md)）。
 - 按该端配置的 `max-body-bytes` 施加请求体上限，超限的请求体被限界并留下记录（[ADR-http-body-limit](../../../adr/adr-http-body-limit.md)）。
+- 端点列出它接受的内容编码时，把编码过的请求体解码后交给 handler，并限制解码后的字节数（[ADR-http-request-decoding](../../../adr/adr-http-request-decoding.md)）。
 - 建立请求上下文，把日志模块的 logger 注入其中，供链上各层与 handler 取用。
 - 停机时由 `Stop` 关闭各条监听的套接字，并等在途请求排空结束才返回（[ADR-http-shutdown](../../../adr/adr-http-shutdown.md)）；排空开始时向不会自行结束的响应发出信号。
 - 报告各端点是否仍在接受请求，其状态取自该端点所属的监听。
@@ -87,7 +88,7 @@ type Endpoint interface {
 
 **漏写一个端不会让启动失败。** 模块能把自己声明的端名清单与端的全集互相比对，也能对每个已声明的端登记同一层；比对不是登记接口做的，也不会让缺失自动失败。一个模块只在自己清单点名的端上登记，漏写一个端，那个端上就不会出现它的任何一层，启动期既不失败，也没有一行诊断指向它，除非那个模块自己拿全集比对并报错。这一档与宿主在命令树上漏写一个模块同源，起于装配的决定而不是意外（见 [architecture](../../architecture.md) 的可观测性）。
 
-**察觉漏写靠 `Serve` 组装时逐端写出的链清单。** 每个已声明的端一行，行内按组装后的次序列出该端的各登记层，每一层连同它在 `Provides` 里声明的功能标识；不经登记接口、也没有功能标识的那些内建层（请求上下文、`holdAllow`、访问日志、兜底层与请求体上限）同样列在这一行里，只有名字。功能标识是登记接口能就“这一层代表什么”说出的唯一一件事，也是 `After` 与 `Before` 据以建图的那一样东西；`Middleware.Name` 只用于诊断，不是一个可被比对的标识，因而“某功能在这个端上的链里无人代表”只在这一行里读得出来。
+**察觉漏写靠 `Serve` 组装时逐端写出的链清单。** 每个已声明的端一行，行内按组装后的次序列出该端的各登记层，每一层连同它在 `Provides` 里声明的功能标识；不经登记接口、也没有功能标识的那些内建层（请求上下文、`holdAllow`、访问日志、兜底层、请求体上限，以及接受编码的端点上的请求解码）同样列在这一行里，只有名字。功能标识是登记接口能就“这一层代表什么”说出的唯一一件事，也是 `After` 与 `Before` 据以建图的那一样东西；`Middleware.Name` 只用于诊断，不是一个可被比对的标识，因而“某功能在这个端上的链里无人代表”只在这一行里读得出来。
 
 同一个端上的路由**冲突**不属于这一类：登记只记录声明，两条路由是否冲突要到 `Serve` 组装、挂到该端的引擎上时才谈得上，那时 gin 以 panic 拒绝，本模块捕获它并报成启动失败。
 
@@ -291,7 +292,7 @@ func RouteOperation(e Endpoint, s Spec, op Declared, handlers ...gin.HandlerFunc
 
 **本模块校验文档的结构，不校验它的内容。** 空的 `Document`、不是 UTF-8、不是合法 JSON、顶层不是 JSON 对象、顶层没有 `openapi` 字段、`Prefix` 不是裸段列表、`Version` 不是单段、`Scope` 非空且不在封闭集内、`tenants` 作用域里的一条 path 不以 `/{tenant}/` 开头、`paths` 里的一条不以 `/` 开头或已经带着 `Prefix`、`Version` 与 `Scope` 拼出的根，各是一类启动失败。作用域那一条挡住的是级别拼错；租户那一条挡住的是租户不在地址里。其余挡住的是相对写法被破坏的格式：根会被拼两次，或拼出来不是一条合法路径。完整的 OpenAPI 语法校验要引入解析库，本模块不引入它；这里挡住的是会让下游的合并在启动之后才崩掉的那一类。
 
-**配置**。本模块以 `config.Schema` 资源声明自己的输入项，分**模块级**、**监听**与**端点**三组。模块级是可信代理网段与来源地址头名两项，与端点集合的其余键一样只从主配置源取值；另有监听与端点成员的缺省项两组，见下文“各项的默认值”。每条监听各有地址、四项超时、可选的 TLS 证书位置与排空时限，地址写 `host:port`，或写 `fd:<n>` 继承宿主交入的套接字（见下文），`Stop` 以排空时限为界等待该监听上在途请求走完；每个端点各有它挂靠的监听名、它认领的路径前缀、请求体上限，以及可选的同名可信代理网段与来源地址头名。端点的 `listener` 指向一条不存在的监听时启动失败，错误点名该端点、它指的名字与已声明的监听名。监听的集合由配置给出：一条监听都没有声明时本模块无法启动，启动失败，错误点名缺的是监听的声明。纳入本模块即承诺装配它，配好至少一条监听因而不可省，无论由宿主在命令树上点名，还是由不写命令树的调用方走 `Run` 入口。
+**配置**。本模块以 `config.Schema` 资源声明自己的输入项，分**模块级**、**监听**与**端点**三组。模块级是可信代理网段与来源地址头名两项，与端点集合的其余键一样只从主配置源取值；另有监听与端点成员的缺省项两组，见下文“各项的默认值”。每条监听各有地址、四项超时、可选的 TLS 证书位置与排空时限，地址写 `host:port`，或写 `fd:<n>` 继承宿主交入的套接字（见下文），`Stop` 以排空时限为界等待该监听上在途请求走完；每个端点各有它挂靠的监听名、它认领的路径前缀、请求体上限、可选的请求解码两项（见请求解码一节），以及可选的同名可信代理网段与来源地址头名。端点的 `listener` 指向一条不存在的监听时启动失败，错误点名该端点、它指的名字与已声明的监听名。监听的集合由配置给出：一条监听都没有声明时本模块无法启动，启动失败，错误点名缺的是监听的声明。纳入本模块即承诺装配它，配好至少一条监听因而不可省，无论由宿主在命令树上点名，还是由不写命令树的调用方走 `Run` 入口。
 
 **监听地址写 `fd:<n>` 时，该监听继承宿主交入的监听套接字，不自己绑定。** `<n>` 是本进程里一个已经打开的文件描述符的编号，写成不带符号的十进制数；以 `fd:` 开头的地址一律按这种写法解读，不当作主机名加端口。`fd:` 之后为空、带符号、夹着数字以外的字符或超出取值范围，`Prepare` 即以 `ErrInvalidConfig` 失败，错误点名该监听、`address` 键与原值；两条监听写同一个 `fd:<n>` 同样以 `ErrInvalidConfig` 失败，错误点名这两条监听：一条监听一个套接字，继承的也不例外。继承只在 Unix 平台上提供，其余平台上写 `fd:<n>`，`Prepare` 以 `ErrInvalidConfig` 失败，错误点名所在平台。描述符在 `Serve` 阶段取用，这一步代替绑定，本文其余各处说的绑定对继承的监听即指这一步：描述符没有打开、不是套接字、不是 TCP 流式套接字或不处于监听状态时，`Serve` 以 `ErrListen` 失败，错误点名该监听、`fd:<n>` 与底层原因。取用之后它与按地址绑定的监听没有区别：TLS、四项超时、排空时限与排空都照旧，监听记录的 `address` 属性与 `ListenAddr` 报该套接字的本端地址。
 
@@ -342,9 +343,9 @@ http:
 func BindJSON(c *gin.Context, dst any) bool
 ```
 
-`ShouldBindJSON` 失败时，`*nethttp.MaxBytesError` 归 413、其余归 400；绑定成功而 `dst` 实现 `interface{ Validate() error }` 并报错时归 422。请求体的大小上限由该端配置的 `max-body-bytes` 施加，落在一个内建层上（见请求体上限一节）：对该端的每个 handler 一律生效，无论谁以哪种方式读 body。声明了 `Content-Length` 且超限的请求，在该层就被写出一次 413；长度未知的请求被包住，读到超限时以 `*nethttp.MaxBytesError` 结束，调用方用 `errors.As` 判别。
+`ShouldBindJSON` 失败时，`*nethttp.MaxBytesError` 归 413、其余归 400；绑定成功而 `dst` 实现 `interface{ Validate() error }` 并报错时归 422。请求体的大小上限由该端配置的 `max-body-bytes` 施加，落在一个内建层上（见请求体上限一节）：对该端的每个 handler 一律生效，无论谁以哪种方式读 body。声明了 `Content-Length` 且超限的请求，在该层就被写出一次 413；长度未知的请求被包住，读到超限时以 `*nethttp.MaxBytesError` 结束，调用方用 `errors.As` 判别。请求体经 `http:body-decode` 解码时，`BindJSON` 绑定之后把 body 读到 EOF，解码流的结尾（gzip 的校验和与长度、截断的结尾）因此都经过校验：结尾损坏归 400，原因只记一次；读到 EOF 途中撞到上限仍归 413，同样只记一次。绑定成功后，handler 再读 body 只得到 EOF。
 
-**`BindJSON` 写出的拒绝不带本地化的标题，`Detail` 是底层错误的文本。** 本模块自己写出的四类拒绝（无匹配路由、方法不允许、请求体超限、接住 panic）从本模块的消息目录渲染 `Title`；`BindJSON` 做不到：它是一个包级函数，取不到装配好的本地化器，那是本模块各拒绝点的闭包变量，不在请求上下文里。**同一个状态码因而有两处标题来源**：`Content-Length` 已声明且超限的那条 413 由内建层写出、带本地化标题，经 `BindJSON` 读到超限的那条 413 不带。要让它也本地化，得给它一条到达本地化器的途径（例如把它放进请求上下文），那比一个薄入口的接口要大（[ADR-http-bind-and-error-shape](../../../adr/adr-http-bind-and-error-shape.md)）。
+**`BindJSON` 写出的拒绝不带本地化的标题，`Detail` 是底层错误的文本。** 本模块自己写出的六类拒绝（无匹配路由、方法不允许、请求体超限、接住 panic、请求体解码失败、内容编码不受支持）从本模块的消息目录渲染 `Title`；`BindJSON` 做不到：它是一个包级函数，取不到装配好的本地化器，那是本模块各拒绝点的闭包变量，不在请求上下文里。**同一个状态码因而有两处标题来源**：`Content-Length` 已声明且超限的那条 413 由内建层写出、带本地化标题，经 `BindJSON` 读到超限的那条 413 不带。要让它也本地化，得给它一条到达本地化器的途径（例如把它放进请求上下文），那比一个薄入口的接口要大（[ADR-http-bind-and-error-shape](../../../adr/adr-http-bind-and-error-shape.md)）。
 
 **错误响应**。本模块写出的错误响应有一个默认结构，可由一个可选接口整体替换；供各层与 handler 写出错误响应的入口与它们共用同一处决定结构（[ADR-http-errors](../../../adr/adr-http-errors.md)）：
 
@@ -371,9 +372,9 @@ func Fail(c *gin.Context, p Problem)
 
 没有模块交付 `ErrorResponder` 时用默认结构：以 `Problem.Status` 为状态码，不在 200 至 599 之内时写 500：单独写出的 1xx 是信息性响应，不是最终状态；响应体是 `application/problem+json`，内容为 `Type`、`Title`、`Status`、`Detail` 与 `Instance` 中的非空字段，以及 `Extensions` 的各个成员，扩展成员与这五个成员并列在顶层；与保留成员 `type`、`title`、`status`、`detail`、`instance` 同名的扩展成员不写，值无法编码为 JSON 的成员也不写；`Cause` 不写入。默认结构自己写出响应体，调用方在此之前设过的 `Content-Length` 与 `Content-Encoding` 描述的是另一份响应体，它丢弃这两个头，其余响应头保留。兜底层接住 panic 后写默认结构时，另外丢弃描述 handler 原打算写出的那份内容的头：`Content-Disposition`、`ETag`、`Last-Modified`、`Content-Range`、`Accept-Ranges`、`Cache-Control` 与 `Expires`：一条带着 handler 的 `Cache-Control: public` 的 500 会被缓存当作答案留下。交付者替换的是整个结构：它须按 `Problem.Status` 写出状态码，响应体与媒体类型由它决定，响应头一概不由本模块动。
 
-**文本在到达这处接口之前已经完成。** 一个决定错误响应结构的接口不承载语言：`Problem.Title` 与 `Problem.Detail` 是被写出的成品文本，本模块不读取任何本地化输入。本模块自己写出的四类拒绝（无匹配路由的 404、方法不允许的 405、请求体超限的 413、接住 panic 的 500）由本模块从它自己声明的消息目录渲染文本（见本模块自己写出的拒绝的渲染一节；[ADR-i18n-error-rendering](../../../adr/adr-i18n-error-rendering.md)）。
+**文本在到达这处接口之前已经完成。** 一个决定错误响应结构的接口不承载语言：`Problem.Title` 与 `Problem.Detail` 是被写出的成品文本，本模块不读取任何本地化输入。本模块自己写出的六类拒绝（无匹配路由的 404、方法不允许的 405、请求体超限的 413、接住 panic 的 500、请求体解码失败的 400、内容编码不受支持的 415）由本模块从它自己声明的消息目录渲染文本（见本模块自己写出的拒绝的渲染一节；[ADR-i18n-error-rendering](../../../adr/adr-i18n-error-rendering.md)）。
 
-**本模块自己写出的拒绝的渲染。** 本模块写出的四类拒绝的文本随请求语言变化，一处渲染点就在写它们的地方：本模块按状态码取消息键 `http.<status>`，从它自己声明的消息目录取文案，填进 `Problem.Title`。目录以 `i18n.Catalog` 资源声明，与别的模块的目录一致：一个语言一个 `locales/{tag}.json`，键到消息的 JSON 对象，由本模块的 `embed.FS` 承载；引擎把各模块的目录合并成一个索引，这些文案因而与其余模块的文案一起按请求语言渲染（[ADR-i18n-catalogs](../../../adr/adr-i18n-catalogs.md)）。
+**本模块自己写出的拒绝的渲染。** 本模块写出的六类拒绝的文本随请求语言变化，一处渲染点就在写它们的地方：本模块按状态码取消息键 `http.<status>`，从它自己声明的消息目录取文案，填进 `Problem.Title`。目录以 `i18n.Catalog` 资源声明，与别的模块的目录一致：一个语言一个 `locales/{tag}.json`，键到消息的 JSON 对象，由本模块的 `embed.FS` 承载；引擎把各模块的目录合并成一个索引，这些文案因而与其余模块的文案一起按请求语言渲染（[ADR-i18n-catalogs](../../../adr/adr-i18n-catalogs.md)）。
 
 **本模块取用可选的 `i18n.Localizer`。** 渲染经 `i18n.Localizer` 完成，它是可选依赖：装配里有引擎时，它按请求上下文里的语言取出文案；没有引擎、或某个键没有目录承载时，拒绝回退到 `net/http` 的状态文本，`Title` 永不为空。取用的是本能力目录的根包，它只依赖标准库，因而不使本模块的依赖预算增长（[ADR-i18n-locale-type](../../../adr/adr-i18n-locale-type.md)）。一个只发机器字段（`Type`、`Status`）、不带文本的拒绝不在目录里取文案，按状态码回退到标准文本。
 
@@ -485,7 +486,7 @@ func OutcomeOf(ctx context.Context) (o Outcome, ok bool)
 
 本模块另声明对 `ErrorResponder` 功能的可选依赖：有模块交付它时，本模块写出的全部错误响应的结构由它决定；没有时用默认结构。这一项缺席不丢失信息，默认结构带着状态码与标题。多个模块交付它时取用以 `ErrAmbiguousProvider` 失败，启动随之失败。
 
-本模块另声明对 `i18n.Localizer` 与 `i18n.Resolver` 功能的可选依赖，并声明自己的消息目录（`i18n.Catalog` 资源）：有模块交付 `Localizer` 时，本模块自己写出的四类拒绝按请求语言渲染文本；有模块交付 `Resolver` 时，默认结构在 `Content-Language` 里写出所用的语言。没有装配引擎时这些拒绝回退到 `net/http` 的标准状态文本、也不写这个头。这些缺席都不丢失信息，拒绝仍带着状态码与标准说明（见错误响应一节）。
+本模块另声明对 `i18n.Localizer` 与 `i18n.Resolver` 功能的可选依赖，并声明自己的消息目录（`i18n.Catalog` 资源）：有模块交付 `Localizer` 时，本模块自己写出的六类拒绝按请求语言渲染文本；有模块交付 `Resolver` 时，默认结构在 `Content-Language` 里写出所用的语言。没有装配引擎时这些拒绝回退到 `net/http` 的标准状态文本、也不写这个头。这些缺席都不丢失信息，拒绝仍带着状态码与标准说明（见错误响应一节）。
 
 本模块另声明对时钟功能（`clock.Clock`）的可选依赖，在 `New` 里经 `clock.Of` 取得时钟，排空时限按它计（见排空的界）。没有提供者时取实时时钟，行为与不声明这项依赖时相同。`write-timeout` 一类由 `net/http` 执行的连接时限按实时计，不跟随这个时钟。
 
@@ -753,13 +754,13 @@ stateDiagram-v2
 
 ### 各阶段的契约
 
-每个阶段规定进入它的层可以依赖什么、可以做什么、不可以做什么。**这不是运行时强制的检查，是写进文档的契约**：本模块不认识任何一层做什么，能给的只有阶段边界；判据是那个边界上已经挂上了什么：兜底层落在观测阶段与防护阶段之间，请求体上限落在防护阶段之内。
+每个阶段规定进入它的层可以依赖什么、可以做什么、不可以做什么。**这不是运行时强制的检查，是写进文档的契约**：本模块不认识任何一层做什么，能给的只有阶段边界；判据是那个边界上已经挂上了什么：兜底层落在观测阶段与防护阶段之间，请求体上限与紧随其后的请求解码落在防护阶段之内。
 
 | 阶段 | 进入时可依赖 | 本阶段的层做什么 | 不可做 |
 |---|---|---|---|
 | `StageObserve` | 请求已被访问日志看见；请求上下文里的 logger 已就位 | 计时、开 span、往上下文里绑字段 | 拒绝请求、写出响应；`c.Next` 必须恰好调用一次；按请求是否匹配路由、匹配了哪一条改变应答，`c.FullPath()` 与 `c.Params` 只读来记日志与打点 |
-| `StageGuard` | 请求已被观测；本层（及其内层）的 panic 会被兜底层接住 | 与身份无关的拒绝：CORS（[REF-whatwg-fetch](../../../references.md)）的 403、主机或 `Origin` 不被端点接受时的 403、来源地址的 429；改写请求头与响应头 | 读身份；读请求体：请求体上限在本阶段之内，防护层不能依赖一个有界的 body；按请求是否匹配路由、匹配了哪一条决定拒绝与否或改变应答，`c.FullPath()` 与 `c.Params` 只读来记日志与打点 |
-| `StageIdentify` | 同上；请求体已限界 | 写入身份与租户；拒绝：401、404、503 | 按身份配额 |
+| `StageGuard` | 请求已被观测；本层（及其内层）的 panic 会被兜底层接住 | 与身份无关的拒绝：CORS（[REF-whatwg-fetch](../../../references.md)）的 403、主机或 `Origin` 不被端点接受时的 403、来源地址的 429；改写请求头与响应头 | 读身份；读请求体：请求体上限与请求解码在本阶段之内，防护层不能依赖一个有界、已解码的 body；按请求是否匹配路由、匹配了哪一条决定拒绝与否或改变应答，`c.FullPath()` 与 `c.Params` 只读来记日志与打点 |
+| `StageIdentify` | 同上；请求体已限界，接受编码的端点上已解码 | 写入身份与租户；拒绝：401、404、503 | 按身份配额 |
 | `StageThrottle` | 身份与租户已确定（在场的话）；请求体已限界 | 拒绝：429 | |
 | `StageRecord` | 请求已通过前面的准入控制 | 记录 | 拒绝请求 |
 | `StageAuthorize` | 本阶段的拒绝会被它之外的记录层看到 | 拒绝：403、404 | |
@@ -822,6 +823,23 @@ stateDiagram-v2
 
 **长度未知的那一档，状态码不统一，这是刻意的。** 声明了长度且超限的请求得到确定性的 413，而分块传输（长度未知）的请求由 handler 对那次失败读取的写法决定：走 gin 绑定的给 400，自己判 `ReadAll` 错误的给 413。本层保证的是“读取有界、原因被记录、日志与访问日志看得到”，不是状态码统一。它不在 `Read` 里 panic 打断 handler：那会穿透 handler 自己的 recover，一个会 recover 的网关会把它记成 500。
 
+### 请求解码
+
+**请求解码是引擎上的一个 handler，名字是 `http:body-decode`，紧接请求体上限之后、鉴别阶段之外，只装在接受编码的端点上。** 端点在 `http.endpoints.<端>.request-encodings` 里列出它接受的内容编码（[REF-rfc9110](../../../references.md)），取值只有 `gzip` 与 `deflate`；省略或写 `[]` 即不解码，这一层不装，链清单里也不列，带 `Content-Encoding` 的请求体原样交给 handler。列了编码的端点必须同时写 `max-decoded-body-bytes`，一个正整数，限制解码后的字节数。缺它、写 0 或负数、没有列编码却写了它、编码名不认得或在列表里重复，以及列了编码而该端有效的 `max-body-bytes`（含经 `endpoint-defaults` 取到的值）为 0，`Prepare` 都以 `ErrInvalidConfig` 失败，错误点名完整键路径与原值（[ADR-http-request-decoding](../../../adr/adr-http-request-decoding.md)）。它不在登记接口上，不参与排序，也不出现在任何一层的约束里；装上时它在链清单里紧跟 `http:body-limit`，列作 `http:body-decode`。
+
+**它按请求的 `Content-Encoding` 分四种情形**，编码名不分大小写，`x-gzip` 按 `gzip` 算：
+
+- 没有这个头，或其中只有 `identity`：原样放行。
+- 恰好一种编码且端点列了它：读出编码头部，把 `c.Request.Body` 换成流式解码的 body，删去请求的 `Content-Encoding` 与 `Content-Length` 头，`ContentLength` 置为 -1。此后各层与 handler 读到的是解码后的字节，`Meta` 报出的请求长度是 -1。`deflate` 按 RFC 9110 的定义是 zlib 格式。
+- 编码不在端点的列表里，或叠加了不止一种编码：经 `Fail` 答 415，带 `Accept-Encoding` 头，按配置的次序列出端点接受的编码。
+- 编码头部读不出，请求体为空也算：经 `Fail` 答 400，`Cause` 是解码器的错误，并记进 gin 上下文的错误列表。读头部时触到原始字节上限的，按请求体上限答 413，`Cause` 是那个 `*nethttp.MaxBytesError`。
+
+415 与 400 的标题与本模块自己写出的其余拒绝一样，按 `http.415`、`http.400` 从本模块的消息目录渲染（见错误响应一节）。
+
+**原始字节先受 `max-body-bytes` 约束，解码后的字节再受 `max-decoded-body-bytes` 约束。** 解码层读的是请求体上限换上的 body，原始字节越界的记录照旧由请求体上限那一层写下。解码后越界照搬请求体上限的第二步：解码后的 body 外包一层 `MaxBytesReader`，第一次读到 `*nethttp.MaxBytesError` 时把原因记进错误列表并写一行日志，每个请求只记一次；状态码由 handler 对这次失败读取的写法决定，经 `BindJSON` 读的是 413（见请求体上限一节长度未知的那一档）。解码数据在中途损坏时，读取的错误原样交给 handler，本层不记录。
+
+**落在这个位置的理由与请求体上限相同。** 防护层按契约不读 body，看到的仍是编码过的请求；415 与 400 落在 CORS 之内，浏览器读得到；鉴别阶段向内各层与 handler 读到的都是解码后、有界的 body。解压按需进行，有人读 body 时才发生，解码层自己只读编码头部。
+
 ### 阶段行为
 
 | 阶段 | 行为 |
@@ -882,6 +900,7 @@ stateDiagram-v2
 - **HTTP/2 写字节超时到期**：一次写连续一个 `write-timeout` 没有写出任何字节，连接关闭；TLS 上关闭连接时发出的 `close_notify` 对不读取的对端最长等 5 秒，阻塞的写随后返回错误，该连接上的其余流一并结束；`write-timeout` 为 0 的监听没有这一超时。
 - **SSE 写时限到期**：在 HTTP/1.1 上，阻塞的 `Send` 因写时限到期返回错误；在 HTTP/2 上，套接字写未被阻塞时重置该流，套接字写已阻塞时要等连接关闭，`Send` 才返回错误。回调返回该错误时，入口模块按流式应答失败处理，记录错误并放弃连接。`SSEWriter.SetWriteDeadline` 在底层响应写出者不支持写时限时返回匹配 `net/http.ErrNotSupported` 的错误。
 - **进程内分派被拒**：目标监听不处于监听中时 `Dispatch` 返回 `ErrNotAccepting`，端名未声明时返回 `ErrUnknownEndpoint`，两者都不写应答，由调用方决定怎样答它自己的调用者。
+- **请求体解码**：接受编码的端点上，未接受的编码或叠加的多种编码答 415 并带 `Accept-Encoding`，编码头部读不出答 400；解码后越界不由本层答出，原因记进错误列表并写一行日志，状态码由 handler 决定（见请求解码一节）。
 - **监听地址查询被拒**：`ListenAddr` 对未声明的监听名返回匹配 `ErrUnknownListener` 的错误，对已声明但尚未绑定地址的监听返回匹配 `ErrNotAccepting` 的错误；绑定之后，排空中、`Stop` 返回之后与接受循环自行退出之后仍返回最后一次绑定的地址。
 - **错误响应的写出**：响应已经开始流出去时，`Fail` 不写入，只中止其后的 handler，已提交的状态码与响应体不被改写。
 - **操作 handler 返回的失败**：按声明决定状态，未声明的一律 500，原因留在 `Problem.Cause` 里；日志按状态与请求是否已结束分级，见外部接口契约中错误应答由公共集加覆盖声明的那一段。
@@ -915,7 +934,7 @@ gin 的 `*gin.Context` 只在它所属那次请求的处理期间有效：handle
 
 **错误响应的结构**经可选接口接入：交付 `ErrorResponder` 的模块整体替换默认结构，不需要修改本模块（[ADR-http-errors](../../../adr/adr-http-errors.md)）。
 
-**中间件**由各模块自己贡献，经登记接口接入。新增一种横切机制不修改本模块：它声明自己属于哪个阶段、在本阶段内相对哪些功能的位置，本模块按声明排序而不认识它做什么。**本模块自带的那些内建层是这条的一个例外**：访问日志、兜底层与请求体上限是内建行为，不是登记：它们不加 `Endpoint` 的方法，各占自己那个固定位置，也不出现在任何一层的约束里（[ADR-http-recovery](../../../adr/adr-http-recovery.md)、[ADR-http-access-log](../../../adr/adr-http-access-log.md)、[ADR-http-body-limit](../../../adr/adr-http-body-limit.md)）。
+**中间件**由各模块自己贡献，经登记接口接入。新增一种横切机制不修改本模块：它声明自己属于哪个阶段、在本阶段内相对哪些功能的位置，本模块按声明排序而不认识它做什么。**本模块自带的那些内建层是这条的一个例外**：访问日志、兜底层、请求体上限与请求解码是内建行为，不是登记：它们不加 `Endpoint` 的方法，各占自己那个固定位置，也不出现在任何一层的约束里（[ADR-http-recovery](../../../adr/adr-http-recovery.md)、[ADR-http-access-log](../../../adr/adr-http-access-log.md)、[ADR-http-body-limit](../../../adr/adr-http-body-limit.md)、[ADR-http-request-decoding](../../../adr/adr-http-request-decoding.md)）。
 
 ## 实现状态
 
@@ -938,6 +957,7 @@ gin 的 `*gin.Context` 只在它所属那次请求的处理期间有效：handle
 | 请求路径的 panic 兜底 | 已实现 | `pkg/http/recovery.go` `recovery`、`answerDefect`、`panicError`、`handlerDefect`、`discardRepresentationHeaders`、`stackTrace` |
 | 每请求一条访问记录，带操作 ID 与问题类型 | 已实现 | `pkg/http/accesslog.go` `accessLog`、`answeredWith` |
 | 请求体上限 | 已实现 | `pkg/http/bodylimit.go` `bodyLimit`、`limitedBody` |
+| 请求解码 `http:body-decode` 与它的配置项 | 已实现 | `pkg/http/bodydecode.go`，`pkg/http/config.go` `endpointConfig.resolve`，`pkg/http/assemble.go` `useLayers`、`chainDescription` |
 | 请求体绑定入口 `BindJSON` | 已实现 | `pkg/http/bind.go` `BindJSON` |
 | 拒绝文本的本地化渲染与本模块的消息目录 | 已实现 | `pkg/http/messages.go` `localesFS`、`messageCatalog`、`refusalKey`、`refusalTitle`，`pkg/http/locales/*.json`；`pkg/http/module.go` `localizerFor` |
 | 错误响应的结构与写出入口 | 已实现 | `pkg/http/problem.go` `Problem`、`ErrorResponder`、`Fail`、`respondProblem`，`pkg/http/module.go` `errorResponder` |

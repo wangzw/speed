@@ -51,7 +51,9 @@ default.
 decodes, `gzip` and `deflate` only; omitting it or writing `[]` installs
 nothing, and an encoded body reaches the handler unchanged. An endpoint that
 lists a coding must give `max-decoded-body-bytes`, a positive bound on the
-decoded bytes, and one that lists none must not give it. The built-in layer
+decoded bytes, and one that lists none must not give it; an endpoint that
+lists a coding must also have a non-zero effective `max-body-bytes`, the
+`endpoint-defaults` value included. The built-in layer
 `http:body-decode` then runs right after `http:body-limit` and before every
 identify-stage layer, and the chain line lists it only on such an endpoint. A
 body in a listed coding (`x-gzip` counts as `gzip`) is replaced by a streaming
@@ -448,7 +450,9 @@ the two tenant management modules apply `TenantAdminRouteGuard` themselves.
   `BindJSON` is the one body-binding entry point this module adds: it binds
   through gin's own binder and turns the binder's failures — and a `dst`'s own
   `Validate` — into the entry point's error shape (413, 400 or 422), so the
-  classification is one place rather than one per handler. Beyond it, a helper
+  classification is one place rather than one per handler. On a decoded body it
+  reads to EOF after binding, so a corrupt gzip or deflate ending is a 400 and a
+  bound met while draining a 413, each recorded once. Beyond it, a helper
   that decodes a body, validates one or renders a response is the shape to
   reject, and so is an exported setting that changes how gin binds. The engine is
   internal: a registrant goes through `Endpoint` and never holds it.
@@ -489,8 +493,9 @@ the two tenant management modules apply `TenantAdminRouteGuard` themselves.
   handshake is not charged as a refused credential. The marker says nothing
   about any other status; a layer reading it still decides on the status, and
   only a 401 consults the mark.
-- **This module renders the refusals it produces itself.** The four refusals it
-  writes on its own — the 404, 405, 413 and 500 — carry their title as finished
+- **This module renders the refusals it produces itself.** The six refusals it
+  writes on its own — the 404, 405, 413 and 500, and the decoding layer's 400
+  and 415 — carry their title as finished
   text, rendered here from this module's own catalog under `http.<status>` keys
   through the optional `Localizer`. The text is finished before the `Problem`
   reaches whichever shape writes it, because the module that decides the shape
@@ -553,7 +558,8 @@ The stages, and what each lets the layers inside it rely on:
   bind fields into the context, and everything inside it relies on having been
   reached by every request.
 - `StageGuard` protects without knowing the caller. By the time it runs a panic
-  is already answered and the body is not yet bounded — bounding starts at the
+  is already answered and the body is not yet bounded or decoded — bounding,
+  and decoding on an endpoint that accepts encoded bodies, start at the
   identify stage. It refuses on what it can see without reading the body: an
   address, a header, a CORS preflight.
 - `StageIdentify` settles who the caller is and which tenant the request is for;
