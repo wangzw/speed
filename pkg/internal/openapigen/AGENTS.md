@@ -9,6 +9,7 @@ it never enters a running process.
 
 ```go
 func Generate(title, version string, operations http.Operations) ([]byte, error)
+func EventSchema(v any) (json.RawMessage, error)
 ```
 
 `Generate` reads `pkg/http`'s declaration types — `Operation`, `Body`,
@@ -127,6 +128,24 @@ The library's defaults are not the platform's shape, so `Generate` normalises:
 
 Changing a normalisation rule changes the contract bytes for every generated
 fragment; do it together with the fragments it affects.
+
+## Event schemas
+
+`EventSchema` turns a Go structure into the JSON Schema an `events.Type` carries
+as `Arguments` or `Payload`. It reads the same struct tags, applies the same
+nullability rules and names components the same way as `Generate`, the response
+rules included, because an event payload is what a client receives. The root is
+the structure itself with `type: object`; named nested structures go into
+`$defs` and are referenced as `#/$defs/<Name>`; nothing outside the schema is
+referenced, and no `$schema` or `$id` is written. That is what
+`docs/design/modules/design-mcp.md` requires of an event type's schemas. A value
+that is not a structure or a pointer to one, and two distinct types that would
+share a `$defs` name, fail. The output is two-space indented JSON ending in a
+newline, the same bytes for the same type.
+
+A refactor that shares the reflector set-up between `Generate` and
+`EventSchema` changes no fragment byte: every fragment drift test still passes.
+Hosts outside `pkg` reach `EventSchema` through `pkg/mcp/eventsgen`.
 
 ## Generating and checking
 
