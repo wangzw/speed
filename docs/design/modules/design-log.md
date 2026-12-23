@@ -125,6 +125,7 @@ func RedactString(value string) string
 func RedactWith(value string, matchers ...Matcher) string
 func LiteralMatcher(values ...string) Matcher
 func URLUserinfoMatcher() Matcher
+func AuthSchemeMatcher(schemes ...string) Matcher
 func BearerTokenMatcher() Matcher
 func KeyValueMatcher(keys ...string) Matcher
 ```
@@ -137,8 +138,9 @@ func KeyValueMatcher(keys ...string) Matcher
 
 - `LiteralMatcher` 返回字面量匹配器：为每个给定的字面量秘密收集日志行可能携带的形态，即去掉首尾空白的值、按 URL query 转义的值与按 URL 路径段转义的值；没有一个值可匹配时返回 `nil`。
 - `URLUserinfoMatcher` 报出带 authority 的 URL 里的 userinfo（[REF-rfc3986](../../references.md)）。`://` 之前须是 scheme：以 ASCII 字母开头，由字母、数字、`+`、`-`、`.` 组成。`://` 前面连着的 scheme 字节从第一个 ASCII 字母起算作 scheme，它前面的数字、`+`、`-`、`.` 不影响判定。authority 从 `://` 之后起，到第一个 `/`、`?`、`#`、空白或控制字符、`"`、`<`、`>`、`` ` `` 或字符串末尾为止；其中有 `@` 时，报出 `://` 之后到最后一个 `@` 之前的那一段，用户名与口令一并遮蔽，这一段为空时不报。
-- `BearerTokenMatcher` 报出 `Bearer` 之后的令牌（[REF-rfc6750](../../references.md)）。`Bearer` 不区分大小写，它前一个字节不是 ASCII 字母或数字，后接一个或多个空格或制表符；令牌是随后由 ASCII 字母、数字、`-`、`.`、`_`、`~`、`+`、`/` 组成的一段，连同紧随其后的 `=`。只报令牌，不含 `Bearer` 与空白；跟在 `Bearer` 后面的普通词同样被遮蔽，这里没有网关那样的放行词表。
-- `KeyValueMatcher` 报出 `键=值` 里键名为给定之一的值。键名去掉首尾空白后只能由 ASCII 字母、数字、`_`、`-` 组成，为空或含其他字节时当场 panic，一个键名也没给时同样 panic，理由同登记不上的规则。文本里的键是紧接在 `=` 之前、由这些字节组成的最长一段，与给定键名按 ASCII 不区分大小写整段比较，`secretary` 不命中 `secret`；值从 `=` 之后起，到第一个 `&`、`;`、`"`、空白或字符串末尾为止，值为空时不报。只报值，不含键与 `=`。查询串不另设构造函数：哪些键承载秘密由调用方给出（[ADR-log-redaction](../../adr/adr-log-redaction.md)）。带引号的值（`key="…"`）与 `key: value` 写法不在覆盖之内。
+- `AuthSchemeMatcher` 报出给定认证方案之后的凭据（[REF-rfc9110](../../references.md)）。方案名去掉首尾空白后只能由 HTTP 的 token 字符组成，即 ASCII 字母、数字与 `` !#$%&'*+-.^_`|~ `` 中的字节，为空或含其他字节时当场 panic，一个方案名也没给时同样 panic，理由同登记不上的规则。文本里的方案名不区分 ASCII 大小写，它前一个字节不是 ASCII 字母或数字，后接一个或多个空格或制表符；令牌是随后由 ASCII 字母、数字、`-`、`.`、`_`、`~`、`+`、`/`、`=` 组成的一段。`=` 可以出现在令牌的任意位置，比标准的 token68 宽：后者只许 `=` 出现在末尾，`abc=def` 这样的令牌若按它截断，`=` 之后的部分会以明文写出；只由 `=` 组成的一段不算令牌。只报令牌，不含方案名与空白；方案名后面跟的是普通词时同样遮蔽，这里没有网关那样的放行词表。令牌开头又是一个方案名时，从那里另起一次判定，重复的方案名之后的令牌照样遮蔽。方案名与令牌之间隔着换行的写法不在覆盖之内；凭据写成参数列表的方案（如 `Digest`）只覆盖紧随方案名的那段令牌字节，各参数的值交给 `KeyValueMatcher`。
+- `BearerTokenMatcher` 等同于 `AuthSchemeMatcher("Bearer")`（[REF-rfc6750](../../references.md)），为最常见的方案保留一个不带参数的入口。
+- `KeyValueMatcher` 报出 `键=值` 里键名为给定之一的值。键名去掉首尾空白后只能由 ASCII 字母、数字、`_`、`-` 组成，为空或含其他字节时当场 panic，一个键名也没给时同样 panic，理由同登记不上的规则。文本里的键是紧接在 `=` 之前、由这些字节组成的最长一段，与给定键名按 ASCII 不区分大小写整段比较，`secretary` 不命中 `secret`；值不以 `"` 开头时，从 `=` 之后起，到第一个 `&`、`;`、`"`、空白或字符串末尾为止。值以 `"` 开头时是带引号的值，Go 的 `%q` 与 `slog` 文本格式写出的就是这种：值从这个引号之后起，到下一个未经转义的 `"` 之前为止，反斜杠转义紧随其后的一个字节，`\"` 与 `\\` 因而都留在值里；引号没有闭合时，值一直到字符串末尾。两种值为空时都不报。只报值，不含键、`=` 与引号。查询串不另设构造函数：哪些键承载秘密由调用方给出（[ADR-log-redaction](../../adr/adr-log-redaction.md)）。单引号括起的值、`key: value` 写法与 `=` 两侧带空白的写法不在覆盖之内。外层再次转义过的引号值，例如整段经 `%q` 或 JSON 再引用一次后的 `password=\"…\"`，不在覆盖之内。
 
 上下文存取。关联字段由产生它们的模块绑定，本模块只提供承载的途径：
 
@@ -513,7 +515,7 @@ log:
 
 ### 脱敏的判定范围
 
-**本模块提供判定的机制，不提供任何规则。** 规则集初始为空，全部内容来自 `Redaction` 的登记。本模块导出的匹配器构造函数（`LiteralMatcher`、`URLUserinfoMatcher`、`BearerTokenMatcher`、`KeyValueMatcher`）不登记任何东西，构造出的判定函数经登记才成为规则；选用哪一种、承担误伤的是登记方（[ADR-log-redaction](../../adr/adr-log-redaction.md)）。
+**本模块提供判定的机制，不提供任何规则。** 规则集初始为空，全部内容来自 `Redaction` 的登记。本模块导出的匹配器构造函数（`LiteralMatcher`、`URLUserinfoMatcher`、`AuthSchemeMatcher`、`BearerTokenMatcher`、`KeyValueMatcher`）不登记任何东西，构造出的判定函数经登记才成为规则；选用哪一种、承担误伤的是登记方（[ADR-log-redaction](../../adr/adr-log-redaction.md)）。
 
 判定按序进行：
 
@@ -702,7 +704,7 @@ log:
 | 级别过滤 | 已实现 | `pkg/log/level.go` `levelHandler`、`newSilentLevelHandler` |
 | 脱敏的键名判定 | 已实现 | `pkg/log/redact.go` `redactHandler` |
 | 脱敏的值形态判定 | 已实现 | `pkg/log/redact.go` `redactHandler`、`pkg/log/rules.go` `pattern` |
-| 记录之外的字符串脱敏、按调用套用的判定函数与匹配器构造函数 | 已实现 | `pkg/log/redact.go` `RedactString`、`RedactWith`；`pkg/log/rules.go` `maskSpans`；`pkg/log/literal.go` `LiteralMatcher`；`pkg/log/shapes.go` `URLUserinfoMatcher`、`BearerTokenMatcher`、`KeyValueMatcher` |
+| 记录之外的字符串脱敏、按调用套用的判定函数与匹配器构造函数 | 已实现 | `pkg/log/redact.go` `RedactString`、`RedactWith`；`pkg/log/rules.go` `maskSpans`；`pkg/log/literal.go` `LiteralMatcher`；`pkg/log/shapes.go` `URLUserinfoMatcher`、`AuthSchemeMatcher`、`BearerTokenMatcher`、`KeyValueMatcher` |
 | 扇出 | 已实现 | `pkg/log/fanout.go` `fanoutHandler` |
 | 写入者去重与引用计数 | 已实现 | `pkg/log/writer.go` `destinationWriters`、`writerEntry`、`destWriter` |
 | 文本格式与 JSON 格式 | 已实现 | `pkg/log/chain.go` `encoderFor` |
