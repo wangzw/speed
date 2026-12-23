@@ -95,7 +95,7 @@ graph LR
 
 名册、成员关系、邮箱证明、保留字答案、provisioner、键值存储、设置存储与审计是必需依赖。`authn.UsernameReservation` 由账户模块排他交付：它把内置保留名与部署追加的保留名放在一处，名称因此拒绝与用户名写入相同的名字集。`tenantpersonal.IsPersonalTenantID` 用于计数时排除个人租户，前缀判定对任何账户的个人租户都成立，正是计数要的口径。
 
-`tenant.Provisioner`、`authn.Gate`、`feature.Board`、HTTP 入口点与 logger 中，只有 provisioner 是必需依赖，其余按装配在场与否决定挂载与投递。
+`tenant.Provisioner`、`authn.Gate`、`feature.Board`、HTTP 入口点与 logger 中，只有 provisioner 是必需依赖，其余按装配在场与否决定挂载与投递。时钟功能同样可选：计数窗口与创建锁里写下的时刻按它计，没有提供者时取实时时钟。
 
 ## UML 图
 

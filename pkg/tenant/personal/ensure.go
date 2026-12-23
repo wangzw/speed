@@ -8,13 +8,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authz"
+	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/tenant"
 )
 
@@ -129,7 +129,7 @@ func (p *product) ensure(ctx context.Context, account authn.AccountID) (personal
 			Tenant:         string(personalID),
 			Role:           personalTenantAdminRole,
 			DescriptionKey: personalTenantAdminDescriptionKey,
-			CreatedAt:      time.Now().UTC(),
+			CreatedAt:      clock.NowUTC(p.clock),
 		}); err != nil {
 			return fail(fmt.Errorf("writing the tenant-admin role: %w", err))
 		}
@@ -155,7 +155,7 @@ func (p *product) ensure(ctx context.Context, account authn.AccountID) (personal
 			Tenant:    string(personalID),
 			Account:   account.String(),
 			Role:      personalTenantAdminRole,
-			GrantedAt: time.Now().UTC(),
+			GrantedAt: clock.NowUTC(p.clock),
 		}); err != nil {
 			return fail(fmt.Errorf("binding the account to the tenant-admin role: %w", err))
 		}

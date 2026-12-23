@@ -11,6 +11,7 @@ import (
 
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authz"
+	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/tenant"
 )
 
@@ -24,7 +25,7 @@ func (p *product) RequestTransfer(ctx context.Context, id tenant.ID, target, exp
 	if err := checkAccount(target); err != nil {
 		return tenant.TransferRequest{}, err
 	}
-	now := time.Now().UTC()
+	now := clock.NowUTC(p.clock)
 	release, err := p.lock.Lock(ctx, string(id))
 	if err != nil {
 		return tenant.TransferRequest{}, fmt.Errorf("%s: taking the tenant lock: %w", ModuleName, err)
@@ -115,7 +116,7 @@ func (p *product) CancelTransfer(ctx context.Context, id tenant.ID, requestID, e
 	if err := checkTenant(id); err != nil {
 		return err
 	}
-	now := time.Now().UTC()
+	now := clock.NowUTC(p.clock)
 	if err := p.settleExpiredRequest(ctx, requestID, now); err != nil {
 		return err
 	}
@@ -176,7 +177,7 @@ func (p *product) PendingTransfer(ctx context.Context, id tenant.ID) (tenant.Tra
 	if err := checkTenant(id); err != nil {
 		return tenant.TransferRequest{}, false, err
 	}
-	if err := p.settleExpiredForTenant(ctx, id, time.Now().UTC()); err != nil {
+	if err := p.settleExpiredForTenant(ctx, id, clock.NowUTC(p.clock)); err != nil {
 		return tenant.TransferRequest{}, false, err
 	}
 	row, found, err := p.pendingRowForTenant(ctx, p.database.DB(), id)
@@ -190,7 +191,7 @@ func (p *product) PendingTransfer(ctx context.Context, id tenant.ID) (tenant.Tra
 // owner column from a request. Under the tenant lock it re-checks the request, the target and the
 // requester, then writes the owner, the binding and the confirmed state in one transaction.
 func (p *product) ConfirmTransfer(ctx context.Context, requestID, target string) error {
-	now := time.Now().UTC()
+	now := clock.NowUTC(p.clock)
 	if err := p.settleExpiredRequest(ctx, requestID, now); err != nil {
 		return err
 	}
@@ -253,7 +254,7 @@ func (p *product) ConfirmTransfer(ctx context.Context, requestID, target string)
 // DeclineTransfer implements tenant.OwnershipTarget. Ownership does not change;
 // the requester is told the request ended.
 func (p *product) DeclineTransfer(ctx context.Context, requestID, target string) error {
-	now := time.Now().UTC()
+	now := clock.NowUTC(p.clock)
 	if err := p.settleExpiredRequest(ctx, requestID, now); err != nil {
 		return err
 	}
@@ -297,7 +298,7 @@ func (p *product) PendingTransfersFor(ctx context.Context, target string) ([]ten
 	if err := checkAccount(target); err != nil {
 		return nil, err
 	}
-	if err := p.settleExpiredForTarget(ctx, target, time.Now().UTC()); err != nil {
+	if err := p.settleExpiredForTarget(ctx, target, clock.NowUTC(p.clock)); err != nil {
 		return nil, err
 	}
 	rows, err := p.pendingRowsForTarget(ctx, target)
@@ -316,7 +317,7 @@ func (p *product) TransferFor(ctx context.Context, requestID, target string) (te
 	if err := checkAccount(target); err != nil {
 		return tenant.TransferRequest{}, err
 	}
-	if err := p.settleExpiredRequest(ctx, requestID, time.Now().UTC()); err != nil {
+	if err := p.settleExpiredRequest(ctx, requestID, clock.NowUTC(p.clock)); err != nil {
 		return tenant.TransferRequest{}, err
 	}
 	row, _, err := p.targetRow(ctx, requestID, target)
@@ -389,7 +390,7 @@ func (p *product) confirmOwnerTx(ctx context.Context, tx *gorm.DB, id tenant.ID,
 			Tenant:    string(id),
 			Account:   target,
 			Role:      authz.Role(authz.TenantAdminRole),
-			GrantedAt: time.Now().UTC(),
+			GrantedAt: clock.NowUTC(p.clock),
 		})
 		if writeErr != nil {
 			return nil, fmt.Errorf("granting the tenant-admin role to the new owner: %w", writeErr)

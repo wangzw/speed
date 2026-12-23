@@ -145,6 +145,7 @@ type TenantMFARequirement interface {
 | `settings.Store` | `pkg/settings` | 租户设置与缓存时长 | 可选，取默认值 |
 | `event.Bus` | `pkg/event` | 订阅 `authn.membership.changed` | 可选，缓存只靠 `check-ttl` 过期 |
 | `log.Logger` | `pkg/log` | 启动诊断 | 可选，不写启动诊断 |
+| `clock.Clock` | `pkg/clock` | 缓存时长的计时 | 可选，取实时时钟 |
 | `observability.MeterProvider` | `pkg/observability` | 指标 | 可选，不报指标 |
 
 **方向满足架构不变量。** 准入层 import `pkg/authn` 根包而不 import `pkg/authn` 的任何子包：`pkg/authn/internal/...` 只能被 `pkg/authn/` 之下的包 import，准入层只经根包导出的接口读身份。`pkg/authn` 的子包不 import `pkg/tenant`，账户、登录、令牌的依赖闭包不含租户；准入层不 import `pkg/db`，成员关系的存取经 `Memberships`。`pkg/tenant` 位于 `pkg/authn` 之上，不被其中任何一个 import；授权功能目录位于准入层之上，只 import `pkg/tenant` 根包取锚点（[architecture](../../architecture.md)）。

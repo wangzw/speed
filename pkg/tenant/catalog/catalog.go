@@ -10,6 +10,7 @@ import (
 
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authz"
+	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
@@ -51,6 +52,7 @@ func Module() core.Module {
 		Requires: []core.Requirement{
 			{Token: (*db.Database)(nil)},
 			{Token: (*log.Logger)(nil), Optional: true},
+			{Token: (*clock.Clock)(nil), Optional: true},
 		},
 		Provides: []core.Provision{
 			{Token: (*tenant.Catalog)(nil), Exclusive: true},
@@ -88,7 +90,9 @@ func Module() core.Module {
 			if err != nil {
 				return nil, err
 			}
-			return newRoster(set, database), nil
+			r := newRoster(set, database)
+			r.clock = clock.Of(reg)
+			return r, nil
 		},
 
 		// The table is read here and not in New: migrations are applied in

@@ -525,17 +525,19 @@ func CrossTenant(ctx context.Context) context.Context
 
 本人租户读取子包 import 根包、`pkg/authn` 根包、`pkg/core`、`pkg/config`、`pkg/http`、`pkg/log` 与 `pkg/authz` 根包（只取路由声明接口 `authz.Gate`）。它要求 `authn.Memberships` 与 `tenant.Catalog`，两者都由别的模块排他交付，依赖闭包不替宿主挑；在 `Init` 里取用入口模块的路由功能（缺席即 `tenant.ErrNoRouter`）、可选的声明接口与日志，并在装配交付时经 `pkg/authn` 根包的 `authn.Gate` 把路由登记为可冒充。它只经 `pkg/authn` 根包读身份与成员关系，不 import 认证的任何子包，也不改写身份。方向仍是本功能目录指向认证。
 
-名册子包 import 根包、`pkg/core`、`pkg/config`、`pkg/db` 与 `pkg/log`；最后一个用于启动诊断，以及两个进入方法把标识绑上 logger、或在拒绝时撤下的 `log.WithAttrs` 与 `log.WithoutAttrs`。
+名册子包 import 根包、`pkg/core`、`pkg/config`、`pkg/db`、`pkg/log` 与 `pkg/clock`；最后一个用于启动诊断，以及两个进入方法把标识绑上 logger、或在拒绝时撤下的 `log.WithAttrs` 与 `log.WithoutAttrs`。
 
-所有者转移请求、确认与组织删除子包 import 根包、`pkg/authn` 根包、`pkg/authn/provisioning`、`pkg/authz` 根包、`pkg/authz/policy`、`pkg/core`、`pkg/db`、`pkg/log` 与名册子包。它要求数据库、名册的事务写面、策略的事务写面、成员关系与成员关系的写面，并可选地取用租户锁与日志；方向仍是本功能目录指向认证与授权，没有反向 import。
+所有者转移请求、确认与组织删除子包 import 根包、`pkg/authn` 根包、`pkg/authn/provisioning`、`pkg/authz` 根包、`pkg/authz/policy`、`pkg/core`、`pkg/db`、`pkg/log`、`pkg/clock` 与名册子包。它要求数据库、名册的事务写面、策略的事务写面、成员关系与成员关系的写面，并可选地取用租户锁与日志；方向仍是本功能目录指向认证与授权，没有反向 import。
 
 **名册子包声明对数据库功能的构造期依赖**，它要建立那张表、并在 `Init` 中读它；表由它声明的迁移集建立，而迁移在 `Migrate` 阶段施加，整体早于 `Init`（见 [core](../design-core.md) 的阶段表）。
 
 **解析子包声明对名册功能的构造期依赖**，判据是存在要排的序：名册在 `Init` 中装载快照，解析在 `Init` 中登记中间件并在请求期读那份快照，而 `Init` 按依赖序执行（[ADR-tenant-packaging](../../../adr/adr-tenant-packaging.md)）。这与认证网关把 `Requires` 留空的情形相反，那里的判据正是“不存在要排的序”（[ADR-authn-wiring](../../../adr/adr-authn-wiring.md)）。
 
+**时钟功能是可选依赖。** 名册、准入、所有者转移与组织删除、个人租户与自助创建子包在描述符里对 `clock.Clock` 写 `Optional`，在 `New` 里经 `clock.Of` 取得时钟：名册的周期刷新、各子包写下的时刻、转移请求的到期判定、准入缓存的时长与自助创建的计数窗口都按它计，没有提供者时取实时时钟。根包与 `internal/tenantctx` 不 import `pkg/clock`。
+
 **日志功能不构成依赖。** 租户标识作为关联字段绑上去用的是 `log.WithAttrs`，撤下用的是 `log.WithoutAttrs`，都是包级函数，不经注册表。两个写入者把这两个函数交给内部包 `internal/tenantctx`，由它在写进标识的同时绑上字段，并把撤下的那一个留在上下文里供 `CrossTenant` 调用：根包与内部包因而不 import 日志模块，仍只依赖标准库。
 
-方向满足架构不变量：本功能目录位于 `core`、`config`、`log`、`db`、`http` 与 `authn` 之上，不被其中任何一个 import；`pkg/authn` 的任何子包都不 import `pkg/tenant`。准入层要同时读认证的身份与本功能目录的租户上下文，把它放进认证目录会让两个目录互相依赖，放在本功能目录里方向仍是本功能目录指向认证（[ADR-tenant-admission](../../../adr/adr-tenant-admission.md)）。授权模块与按租户取值的模块位于本模块之上，它们取用标识而本模块不认识它们。
+方向满足架构不变量：本功能目录位于 `core`、`clock`、`config`、`log`、`db`、`http` 与 `authn` 之上，不被其中任何一个 import；`pkg/authn` 的任何子包都不 import `pkg/tenant`。准入层要同时读认证的身份与本功能目录的租户上下文，把它放进认证目录会让两个目录互相依赖，放在本功能目录里方向仍是本功能目录指向认证（[ADR-tenant-admission](../../../adr/adr-tenant-admission.md)）。授权模块与按租户取值的模块位于本模块之上，它们取用标识而本模块不认识它们。
 
 ## UML 图
 

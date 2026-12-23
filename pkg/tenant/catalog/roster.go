@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/log"
@@ -25,6 +26,7 @@ import (
 type roster struct {
 	handle  *gorm.DB
 	refresh time.Duration
+	clock   clock.Clock
 
 	snap atomic.Pointer[snapshot]
 
@@ -42,6 +44,7 @@ func newRoster(set settings, database db.Database) *roster {
 	return &roster{
 		handle:        database.DB(),
 		refresh:       set.refresh,
+		clock:         clock.Real(),
 		reading:       make(chan struct{}, 1),
 		logger:        log.Default(),
 		connectWithin: connectionWait,
@@ -76,13 +79,13 @@ func (r *roster) start() {
 	go func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		ticker := time.NewTicker(r.refresh)
+		ticker := r.clock.NewTicker(r.refresh)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-stop:
 				return
-			case <-ticker.C:
+			case <-ticker.C():
 				r.refreshOnce(ctx)
 			}
 		}
@@ -522,7 +525,7 @@ func (r *roster) Put(ctx context.Context, t tenant.Tenant) error {
 
 			// CreatedAt is recorded in UTC; the update clause leaves an existing
 			// row's time alone.
-			CreatedAt: creationTime(),
+			CreatedAt: r.creationTime(),
 		})
 		if written.Error != nil {
 			return written.Error
@@ -658,7 +661,7 @@ func (r *roster) createIn(_ context.Context, tx *gorm.DB, t tenant.Tenant) (bool
 		ContactEmail: t.Profile.ContactEmail,
 		Website:      t.Profile.Website,
 		// CreatedAt is recorded here in UTC, never taken from the caller.
-		CreatedAt: creationTime(),
+		CreatedAt: r.creationTime(),
 	})
 	if written.Error != nil {
 		return false, written.Error
@@ -669,8 +672,8 @@ func (r *roster) createIn(_ context.Context, tx *gorm.DB, t tenant.Tenant) (bool
 	return true, nil
 }
 
-func creationTime() time.Time {
-	return time.Now().UTC()
+func (r *roster) creationTime() time.Time {
+	return clock.NowUTC(r.clock)
 }
 
 func tenantExists(id tenant.ID) error {
@@ -785,12 +788,12 @@ func (r *roster) deleteIn(_ context.Context, tx *gorm.DB, id tenant.ID) (bool, e
 	return true, tx.Model(&row{}).Where("id = ?", string(id)).
 		Updates(map[string]any{
 			"status":     int(tenant.StatusDeleted),
-			"deleted_at": deletionTime(),
+			"deleted_at": r.deletionTime(),
 		}).Error
 }
 
-func deletionTime() time.Time {
-	return time.Now().UTC()
+func (r *roster) deletionTime() time.Time {
+	return clock.NowUTC(r.clock)
 }
 
 // SetOwner writes the owner column and nothing else, so a transfer cannot undo a

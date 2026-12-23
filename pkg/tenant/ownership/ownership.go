@@ -18,6 +18,7 @@ import (
 	"github.com/vislake/speed/pkg/authn/provisioning"
 	"github.com/vislake/speed/pkg/authz"
 	authzpolicy "github.com/vislake/speed/pkg/authz/policy"
+	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/i18n"
@@ -101,6 +102,7 @@ func Module() core.Module {
 			{Token: (*tenant.Catalog)(nil), Optional: true},
 			{Token: (*i18n.Profile)(nil), Optional: true},
 			{Token: (*i18n.Resolver)(nil), Optional: true},
+			{Token: (*clock.Clock)(nil), Optional: true},
 		},
 		Provides: []core.Provision{
 			{Token: (*tenant.OrganizationWriter)(nil), Exclusive: true},
@@ -140,6 +142,7 @@ type product struct {
 	roster           tenant.Catalog
 	profiles         []i18n.Profile
 	resolver         i18n.Resolver
+	clock            clock.Clock
 }
 
 var (
@@ -189,6 +192,7 @@ func newProduct(reg *core.Registry) (*product, error) {
 		accounts:         accounts,
 		lock:             authz.NewInProcessTenantLock(),
 		logger:           log.Default(),
+		clock:            clock.Of(reg),
 	}, nil
 }
 

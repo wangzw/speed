@@ -112,7 +112,7 @@ func (p *product) handleCreate(ctx context.Context, in createInput) (Organizatio
 	}
 
 	lockKey := lockKeyOf(account)
-	locked, err := p.kv.SetIfAbsent(ctx, lockKey, []byte(p.now().UTC().Format(time.RFC3339Nano)), lockTTL)
+	locked, err := p.kv.SetIfAbsent(ctx, lockKey, []byte(p.clock.Now().UTC().Format(time.RFC3339Nano)), lockTTL)
 	if err != nil {
 		p.logger.Error(ModuleName+": the creation lock could not be taken",
 			"account", account.String(), "cause", err.Error())
@@ -263,7 +263,7 @@ func (p *product) activeBusinessOrganizations(ctx context.Context, account authn
 }
 
 func (p *product) hourlyCount(ctx context.Context, account authn.AccountID) (int, error) {
-	raw, present, err := p.kv.Get(ctx, hourlyKey(account, p.now()))
+	raw, present, err := p.kv.Get(ctx, hourlyKey(account, p.clock.Now()))
 	if err != nil {
 		return 0, err
 	}
@@ -278,14 +278,14 @@ func (p *product) hourlyCount(ctx context.Context, account authn.AccountID) (int
 }
 
 func (p *product) recordAttempt(ctx context.Context, account authn.AccountID) error {
-	now := p.now()
+	now := p.clock.Now()
 	ttl := nextHour(now).Sub(now) + time.Minute
 	_, err := p.kv.IncrByFloatWithTTL(ctx, hourlyKey(account, now), 1, ttl)
 	return err
 }
 
 func (p *product) retryAfter() int {
-	now := p.now()
+	now := p.clock.Now()
 	seconds := int(math.Ceil(nextHour(now).Sub(now).Seconds()))
 	if seconds < 1 {
 		return 1

@@ -70,7 +70,7 @@ type OwnershipTarget interface {
 | `pkg/notification` | 可选的 `Dispatcher`；四种通知类型的声明 |
 | `pkg/tenant` 根包的 `Catalog` | 可选的 `EnterRegistered`，把通知的租户放进派发上下文 |
 | `pkg/i18n` | 文案目录资源；可选的 `Profile`（收件人存下的语言偏好）与 `Resolver`（部署的默认语言） |
-| `pkg/core`、`pkg/log` | 模块描述符、功能取用与可选日志 |
+| `pkg/core`、`pkg/log`、`pkg/clock` | 模块描述符、功能取用、可选日志与可选时钟；转移请求的到期判定与写下的时刻按时钟计 |
 
 数据库、名册的事务写面、策略的事务写面、成员关系的事务写面与账户读取面都是必需依赖，缺席即启动失败。租户锁、通知派发面与名册读取面可选：装配提供一个租户锁时，本模块与策略的绑定删除、成员关系守卫取同一个对象；不提供时它用自己的进程内实现，只串行本模块的写。没有通知派发面时请求与结果照常成立，只记一条 Warn。`i18n.Profile` 与 `i18n.Resolver` 可选：有 Profile 时按其存储的语言偏好渲染通知，没有偏好或没有 Profile 时用 Resolver 给出的部署默认语言；Profile 报告读取失败时，记一条带通知类型与租户、不带收件人标识的 Warn，并继续问其余 Profile，其余来源也没有答案时才用默认语言；两者都取不到语言时通知不派发，只记一条 Warn，这条分支只在宿主自带派发面且未装 i18n 引擎时可达。`authn.InvitationRevoker` 可选：装配提供它时，删除提交之后收回该组织的待接受邀请；不提供时删除照常成立，留下的待接受邀请由接受侧的租户状态拒绝。`provisioning.TenantSSOReleaser` 可选：装配提供它时，删除在同一条事务里释放该组织的 SSO；不提供时装配里没有 SSO 的表，也就没有要释放的东西。
 

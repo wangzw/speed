@@ -16,6 +16,7 @@ import (
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/authntest"
+	"github.com/vislake/speed/pkg/clock/clocktest"
 	speedhttp "github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/kv"
 	"github.com/vislake/speed/pkg/log"
@@ -350,7 +351,7 @@ func newRig() *rig {
 		provisioner:   rig.provisioner,
 		audit:         rig.audit,
 		logger:        log.Default(),
-		now:           func() time.Time { return testNow },
+		clock:         clocktest.New(testNow),
 		newIdentifier: func() string { return "org-" + uuid.NewString() },
 	}
 	return rig
@@ -677,7 +678,7 @@ func TestCreateLimitsTheHourlyCount(t *testing.T) {
 		t.Errorf("the provisioner was asked %d time(s), want three", len(rig.provisioner.recorded()))
 	}
 
-	rig.product.now = func() time.Time { return testNow.Add(time.Hour) }
+	rig.product.clock.(*clocktest.Manual).Set(testNow.Add(time.Hour))
 	if _, err := rig.create(t, rig.ctx(t), "acme-next-hour", "Acme Next Hour"); err != nil {
 		t.Errorf("the next hour's creation failed: %v", err)
 	}

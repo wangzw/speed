@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"gorm.io/gorm"
 
+	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/tenant"
 )
 
@@ -58,7 +58,7 @@ func (p *product) DeleteOrganization(ctx context.Context, id tenant.ID, expected
 		}
 		after = append(after, memberships)
 
-		now := time.Now().UTC()
+		now := clock.NowUTC(p.clock)
 		if writeErr := tx.WithContext(ctx).Model(&transferRow{}).
 			Where("tenant_id = ? AND status = ?", string(id), statusPending).
 			Updates(map[string]any{"status": statusCancelled, "resolved_at": now}).Error; writeErr != nil {
