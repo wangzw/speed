@@ -9,6 +9,8 @@ import (
 	nethttp "net/http"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 )
 
 // replayRefusal is a tool call that stops before any HTTP request is made. Its
@@ -390,19 +392,134 @@ func replayHeaders(from nethttp.Header) nethttp.Header {
 	return header
 }
 
-// replayContext returns a context that follows the MCP request's cancellation
-// and deadline and exposes none of its values.
+// replayContext returns a context that keeps the MCP request's deadline and
+// ends with its error and cause, exposing none of its values.
 func replayContext(parent context.Context) (context.Context, context.CancelFunc) {
+	followed, stop := endWith(context.Background(), parent)
 	var ctx context.Context
 	var cancel context.CancelFunc
 	if deadline, ok := parent.Deadline(); ok {
-		ctx, cancel = context.WithDeadline(context.Background(), deadline)
+		ctx, cancel = context.WithDeadline(followed, deadline)
 	} else {
-		ctx, cancel = context.WithCancel(context.Background())
+		ctx, cancel = context.WithCancel(followed)
 	}
-	stop := context.AfterFunc(parent, cancel)
 	return ctx, func() {
-		stop()
 		cancel()
+		stop()
 	}
 }
+
+// endWith returns a context that carries valuesSource's values and
+// deadlineSource's deadline and ends when deadlineSource or any of others
+// ends, with that context's Err and context.Cause. Calling the returned stop
+// function ends it with context.Canceled and stops the AfterFuncs it
+// registered.
+func endWith(valuesSource, deadlineSource context.Context, others ...context.Context) (context.Context, func()) {
+	inner, innerCancel := context.WithCancelCause(context.WithoutCancel(valuesSource))
+	e := &endedBy{
+		deadlineSource: deadlineSource,
+		inner:          inner,
+		innerCancel:    innerCancel,
+		done:           make(chan struct{}),
+	}
+	sources := append([]context.Context{deadlineSource}, others...)
+	e.mu.Lock()
+	for _, source := range sources {
+		e.stops = append(e.stops, context.AfterFunc(source, func() {
+			e.finish(source.Err(), context.Cause(source))
+		}))
+	}
+	e.mu.Unlock()
+	for _, source := range sources {
+		if err := source.Err(); err != nil {
+			e.finish(err, context.Cause(source))
+			<-e.done
+			break
+		}
+	}
+	return e, func() { e.finish(context.Canceled, context.Canceled) }
+}
+
+// endedBy carries one context's values and another's deadline and ends with
+// the error and cause of the first source to end.
+type endedBy struct {
+	deadlineSource context.Context
+	inner          context.Context
+	innerCancel    context.CancelCauseFunc
+	done           chan struct{}
+
+	mu        sync.Mutex
+	err       error
+	stops     []func() bool
+	callbacks map[*endedByCallback]struct{}
+}
+
+// endedByCallback is one callback registered through endedBy.AfterFunc.
+type endedByCallback struct {
+	f func()
+}
+
+func (e *endedBy) finish(err, cause error) {
+	e.mu.Lock()
+	if e.err != nil {
+		e.mu.Unlock()
+		return
+	}
+	e.err = err
+	stops := e.stops
+	e.stops = nil
+	callbacks := e.callbacks
+	e.callbacks = nil
+	e.mu.Unlock()
+
+	e.innerCancel(cause)
+	close(e.done)
+	for _, stop := range stops {
+		stop()
+	}
+	for callback := range callbacks {
+		callback.f()
+	}
+}
+
+// AfterFunc lets a context derived from e register with e instead of starting
+// a goroutine to wait for e to end.
+func (e *endedBy) AfterFunc(f func()) func() bool {
+	callback := &endedByCallback{f: f}
+	e.mu.Lock()
+	if e.err != nil {
+		e.mu.Unlock()
+		go callback.f()
+		return func() bool { return false }
+	}
+	if e.callbacks == nil {
+		e.callbacks = make(map[*endedByCallback]struct{})
+	}
+	e.callbacks[callback] = struct{}{}
+	e.mu.Unlock()
+	return func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if _, ok := e.callbacks[callback]; !ok {
+			return false
+		}
+		delete(e.callbacks, callback)
+		return true
+	}
+}
+
+func (e *endedBy) Deadline() (time.Time, bool) { return e.deadlineSource.Deadline() }
+
+func (e *endedBy) Done() <-chan struct{} { return e.done }
+
+func (e *endedBy) Err() error {
+	e.mu.Lock()
+	err := e.err
+	e.mu.Unlock()
+	if err != nil {
+		<-e.done
+	}
+	return err
+}
+
+func (e *endedBy) Value(key any) any { return e.inner.Value(key) }

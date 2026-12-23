@@ -4,15 +4,18 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	nethttp "net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/vislake/speed/pkg/core"
+	"github.com/vislake/speed/pkg/core/coretest"
 	speedhttp "github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/mcp/manifest"
 )
@@ -487,6 +490,201 @@ func TestReplayContextFollowsTheMCPRequest(t *testing.T) {
 }
 
 type probeKey struct{}
+
+// noDeadlineContext hides the deadline of the context it wraps.
+type noDeadlineContext struct{ context.Context }
+
+func (noDeadlineContext) Deadline() (time.Time, bool) { return time.Time{}, false }
+
+// TestReplayContextEndsWithTheParentsError checks that a replay context ends
+// with the error and cause of the MCP request that ended it, and exposes none
+// of the request's values.
+func TestReplayContextEndsWithTheParentsError(t *testing.T) {
+	waitDone := func(t *testing.T, ctx context.Context) {
+		t.Helper()
+		select {
+		case <-ctx.Done():
+		case <-time.After(coretest.Scale(5 * time.Second)):
+			t.Fatal("the replay context did not end")
+		}
+	}
+	t.Run("parent ended with deadline exceeded and no reported deadline", func(t *testing.T) {
+		ended, cancelEnded := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancelEnded()
+		if !errors.Is(ended.Err(), context.DeadlineExceeded) {
+			t.Fatalf("the test parent ended with %v, want %v", ended.Err(), context.DeadlineExceeded)
+		}
+		ctx, release := replayContext(noDeadlineContext{ended})
+		defer release()
+		waitDone(t, ctx)
+		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			t.Errorf("the replay context ended with %v, want %v", ctx.Err(), context.DeadlineExceeded)
+		}
+		if !errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
+			t.Errorf("the replay context's cause is %v, want %v", context.Cause(ctx),
+				context.DeadlineExceeded)
+		}
+	})
+	t.Run("parent canceled", func(t *testing.T) {
+		parent, cancelParent := context.WithCancel(context.Background())
+		ctx, release := replayContext(parent)
+		defer release()
+		cancelParent()
+		waitDone(t, ctx)
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			t.Errorf("the replay context ended with %v, want %v", ctx.Err(), context.Canceled)
+		}
+		if !errors.Is(context.Cause(ctx), context.Canceled) {
+			t.Errorf("the replay context's cause is %v, want %v", context.Cause(ctx),
+				context.Canceled)
+		}
+	})
+	t.Run("parent ended with a cause", func(t *testing.T) {
+		cause := errors.New("the request ended")
+		parent, cancelParent := context.WithCancelCause(context.Background())
+		ctx, release := replayContext(parent)
+		defer release()
+		cancelParent(cause)
+		waitDone(t, ctx)
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			t.Errorf("the replay context ended with %v, want %v", ctx.Err(), context.Canceled)
+		}
+		if !errors.Is(context.Cause(ctx), cause) {
+			t.Errorf("the replay context's cause is %v, want %v", context.Cause(ctx), cause)
+		}
+	})
+	t.Run("parent value is not visible", func(t *testing.T) {
+		parent := context.WithValue(context.Background(), probeKey{}, "secret")
+		ctx, release := replayContext(parent)
+		defer release()
+		if got := ctx.Value(probeKey{}); got != nil {
+			t.Errorf("the replay context exposes the parent's value %v", got)
+		}
+	})
+}
+
+// goroutineBaseline returns the goroutine count after a collection and a short
+// pause, which lets background goroutines settle.
+func goroutineBaseline() int {
+	runtime.GC()
+	time.Sleep(20 * time.Millisecond)
+	return runtime.NumGoroutine()
+}
+
+// waitForGoroutinesAtMost waits for the goroutine count to fall to limit or
+// below.
+func waitForGoroutinesAtMost(t *testing.T, limit int) {
+	t.Helper()
+	deadline := time.Now().Add(coretest.Scale(5 * time.Second))
+	for {
+		runtime.GC()
+		if runtime.NumGoroutine() <= limit {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("goroutines %d after release, want at most %d", runtime.NumGoroutine(), limit)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// TestReplayContextEndsBeforeReturnWhenItsParentAlreadyEnded checks that a
+// replay context built on an ended MCP request is already ended when it is
+// returned, with the request's error and cause.
+func TestReplayContextEndsBeforeReturnWhenItsParentAlreadyEnded(t *testing.T) {
+	cause := errors.New("the request ended")
+	cases := []struct {
+		name      string
+		parent    func(t *testing.T) context.Context
+		wantErr   error
+		wantCause error
+	}{
+		{
+			name: "parent canceled",
+			parent: func(*testing.T) context.Context {
+				parent, cancel := context.WithCancel(context.Background())
+				cancel()
+				return parent
+			},
+			wantErr:   context.Canceled,
+			wantCause: context.Canceled,
+		},
+		{
+			name: "parent ended with a cause",
+			parent: func(*testing.T) context.Context {
+				parent, cancel := context.WithCancelCause(context.Background())
+				cancel(cause)
+				return parent
+			},
+			wantErr:   context.Canceled,
+			wantCause: cause,
+		},
+		{
+			name: "parent deadline passed",
+			parent: func(t *testing.T) context.Context {
+				parent, cancel := context.WithDeadline(context.Background(),
+					time.Now().Add(-time.Second))
+				t.Cleanup(cancel)
+				return parent
+			},
+			wantErr:   context.DeadlineExceeded,
+			wantCause: context.DeadlineExceeded,
+		},
+		{
+			name: "parent deadline passed without a reported deadline",
+			parent: func(t *testing.T) context.Context {
+				parent, cancel := context.WithDeadline(context.Background(),
+					time.Now().Add(-time.Second))
+				t.Cleanup(cancel)
+				return noDeadlineContext{parent}
+			},
+			wantErr:   context.DeadlineExceeded,
+			wantCause: context.DeadlineExceeded,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := tc.parent(t)
+			for i := 0; i < 100; i++ {
+				ctx, release := replayContext(parent)
+				err, gotCause := ctx.Err(), context.Cause(ctx)
+				release()
+				if err == nil {
+					t.Fatalf("round %d: replayContext returned a live context over an ended parent", i)
+				}
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("round %d: replay context ended with %v, want %v", i, err, tc.wantErr)
+				}
+				if !errors.Is(gotCause, tc.wantCause) {
+					t.Fatalf("round %d: replay context cause is %v, want %v", i, gotCause,
+						tc.wantCause)
+				}
+			}
+		})
+	}
+}
+
+// TestReplayContextBuildsChildrenWithoutGoroutines checks that building and
+// releasing replay contexts does not add goroutines to follow their parents.
+func TestReplayContextBuildsChildrenWithoutGoroutines(t *testing.T) {
+	parent, cancelParent := context.WithCancel(context.Background())
+	defer cancelParent()
+	base := goroutineBaseline()
+	const builds = 100
+	releases := make([]context.CancelFunc, 0, builds)
+	for i := 0; i < builds; i++ {
+		_, release := replayContext(parent)
+		releases = append(releases, release)
+	}
+	if got := runtime.NumGoroutine(); got > base+10 {
+		t.Errorf("replayContext's %d live contexts added %d goroutines, want none", builds,
+			got-base)
+	}
+	for _, release := range releases {
+		release()
+	}
+	waitForGoroutinesAtMost(t, base+10)
+}
 
 // remainderFragment exports one operation whose trailing path parameter carries
 // the path-remainder marker, matching a generated fragment.

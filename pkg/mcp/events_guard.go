@@ -125,17 +125,17 @@ func guardArgumentObject(t *tool, arguments json.RawMessage) (json.RawMessage, e
 }
 
 func guardReplayContext(parent, ctx context.Context) (context.Context, context.CancelFunc) {
+	followed, stop := endWith(parent, parent, ctx)
 	var combined context.Context
 	var cancel context.CancelFunc
 	if deadline, c, ok := supervisedDeadlineFromContext(ctx); ok {
-		combined, cancel = clock.WithDeadline(parent, c, deadline)
+		combined, cancel = clock.WithDeadline(followed, c, deadline)
 	} else {
-		combined, cancel = context.WithCancel(parent)
+		combined, cancel = context.WithCancel(followed)
 	}
-	stop := context.AfterFunc(ctx, cancel)
 	return combined, func() {
-		stop()
 		cancel()
+		stop()
 	}
 }
 

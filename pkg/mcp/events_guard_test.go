@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	nethttp "net/http"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 
 	"github.com/vislake/speed/pkg/authn/authntest"
+	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/clock/clocktest"
 	"github.com/vislake/speed/pkg/core/coretest"
 	speedhttp "github.com/vislake/speed/pkg/http"
@@ -1621,6 +1624,376 @@ func TestGuardReplayDeadlineFollowsTheClock(t *testing.T) {
 				t.Errorf("the replayed request's context ended with %v, want %v",
 					replayEnd, context.DeadlineExceeded)
 			}
+		})
+	}
+}
+
+// heldAfterFuncClock runs the first AfterFunc armed on it as the manual clock
+// does and holds every later one until release is closed.
+type heldAfterFuncClock struct {
+	*clocktest.Manual
+	release chan struct{}
+	mu      sync.Mutex
+	armed   int
+}
+
+func (c *heldAfterFuncClock) AfterFunc(d time.Duration, f func()) clock.Timer {
+	c.mu.Lock()
+	c.armed++
+	first := c.armed == 1
+	c.mu.Unlock()
+	if first {
+		return c.Manual.AfterFunc(d, f)
+	}
+	return c.Manual.AfterFunc(d, func() {
+		<-c.release
+		f()
+	})
+}
+
+// TestGuardReplayEndsWithTheSupervisedDeadlineBeforeItsOwnTimer checks that the
+// guard replay ends with the supervised deadline when the guard call's timer
+// runs before the replay's own timers for that instant.
+func TestGuardReplayEndsWithTheSupervisedDeadlineBeforeItsOwnTimer(t *testing.T) {
+	held := &heldAfterFuncClock{
+		Manual:  clocktest.New(time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)),
+		release: make(chan struct{}),
+	}
+	t.Cleanup(func() { close(held.release) })
+	guard := fixtureTool(t, "tasks.get")
+	entered := make(chan struct{}, 1)
+	var replayEnd, callEnd error
+	dispatcher := dispatchFunc(func(_ context.Context, _ string, _ nethttp.ResponseWriter,
+		r *nethttp.Request,
+	) error {
+		entered <- struct{}{}
+		<-r.Context().Done()
+		replayEnd = r.Context().Err()
+		return replayEnd
+	})
+	guardFn := guard.makeGuard(guardTestEventName, dispatcher, &stubAddresser{addressable: true},
+		stubNames{name: "acme"})
+	base := withClock(context.Background(), held)
+	req := guardAuthedRequest(t, base)
+	logger, _ := sourceCallsTestLogger()
+	answer, returned := supervise(base, eventSourceCallLimit, logger,
+		func(ctx context.Context) (verdict, error) {
+			v, err := guardFn(ctx, req, json.RawMessage(`{"task":"42"}`))
+			callEnd = err
+			return v, err
+		})
+	select {
+	case <-entered:
+	case <-time.After(coretest.Scale(5 * time.Second)):
+		t.Fatal("the guard replay did not start")
+	}
+	held.Advance(eventSourceCallLimit)
+	select {
+	case <-returned:
+	case <-time.After(coretest.Scale(5 * time.Second)):
+		t.Fatal("the guard call did not return after the clock passed its deadline")
+	}
+	out := <-answer
+	if !errors.Is(replayEnd, context.DeadlineExceeded) {
+		t.Errorf("the replayed request's context ended with %v, want %v", replayEnd,
+			context.DeadlineExceeded)
+	}
+	if !errors.Is(callEnd, context.DeadlineExceeded) {
+		t.Errorf("the guard returned %v, want %v", callEnd, context.DeadlineExceeded)
+	}
+	if !errors.Is(out.err, context.DeadlineExceeded) {
+		t.Errorf("the guard run ended with %v, want %v", out.err, context.DeadlineExceeded)
+	}
+}
+
+// waitGuardReplayEnd waits for a guard replay context to end.
+func waitGuardReplayEnd(t *testing.T, ctx context.Context) {
+	t.Helper()
+	select {
+	case <-ctx.Done():
+	case <-time.After(coretest.Scale(5 * time.Second)):
+		t.Fatal("the guard replay context did not end")
+	}
+}
+
+// TestGuardReplayContextEndsWithTheEndOfItsParentOrCall checks that a guard
+// replay context ends with the error and cause of the parent or supervised call
+// that ended it, and that releasing it ends it canceled and stops its timer.
+func TestGuardReplayContextEndsWithTheEndOfItsParentOrCall(t *testing.T) {
+	start := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+	t.Run("call context canceled before the deadline", func(t *testing.T) {
+		manual := clocktest.New(start)
+		parent := withClock(context.Background(), manual)
+		call, cancelCall := context.WithCancel(withClock(context.Background(), manual))
+		call = withSupervisedDeadline(call, manual, manual.Now().Add(eventSourceCallLimit))
+		ctx, release := guardReplayContext(parent, call)
+		defer release()
+		cancelCall()
+		waitGuardReplayEnd(t, ctx)
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			t.Errorf("the guard replay context ended with %v, want %v", ctx.Err(), context.Canceled)
+		}
+		if !errors.Is(context.Cause(ctx), context.Canceled) {
+			t.Errorf("the guard replay context's cause is %v, want %v", context.Cause(ctx),
+				context.Canceled)
+		}
+	})
+	t.Run("parent canceled before the deadline", func(t *testing.T) {
+		manual := clocktest.New(start)
+		parent, cancelParent := context.WithCancel(withClock(context.Background(), manual))
+		call := withSupervisedDeadline(withClock(context.Background(), manual),
+			manual, manual.Now().Add(eventSourceCallLimit))
+		ctx, release := guardReplayContext(parent, call)
+		defer release()
+		cancelParent()
+		waitGuardReplayEnd(t, ctx)
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			t.Errorf("the guard replay context ended with %v, want %v", ctx.Err(), context.Canceled)
+		}
+		if !errors.Is(context.Cause(ctx), context.Canceled) {
+			t.Errorf("the guard replay context's cause is %v, want %v", context.Cause(ctx),
+				context.Canceled)
+		}
+	})
+	t.Run("call context ends with a cause", func(t *testing.T) {
+		cause := errors.New("the guard call ended")
+		call, cancelCall := context.WithCancelCause(context.Background())
+		ctx, release := guardReplayContext(context.Background(), call)
+		defer release()
+		cancelCall(cause)
+		waitGuardReplayEnd(t, ctx)
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			t.Errorf("the guard replay context ended with %v, want %v", ctx.Err(), context.Canceled)
+		}
+		if !errors.Is(context.Cause(ctx), cause) {
+			t.Errorf("the guard replay context's cause is %v, want %v", context.Cause(ctx), cause)
+		}
+	})
+	t.Run("parent ends with a cause", func(t *testing.T) {
+		cause := errors.New("the parent ended")
+		parent, cancelParent := context.WithCancelCause(context.Background())
+		ctx, release := guardReplayContext(parent, context.Background())
+		defer release()
+		cancelParent(cause)
+		waitGuardReplayEnd(t, ctx)
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			t.Errorf("the guard replay context ended with %v, want %v", ctx.Err(), context.Canceled)
+		}
+		if !errors.Is(context.Cause(ctx), cause) {
+			t.Errorf("the guard replay context's cause is %v, want %v", context.Cause(ctx), cause)
+		}
+	})
+	t.Run("release ends the replay canceled and stops its timer", func(t *testing.T) {
+		manual := clocktest.New(start)
+		parent := withClock(context.Background(), manual)
+		call := withSupervisedDeadline(withClock(context.Background(), manual),
+			manual, manual.Now().Add(eventSourceCallLimit))
+		ctx, release := guardReplayContext(parent, call)
+		if got := manual.Waiters(); got != 1 {
+			t.Fatalf("the manual clock armed %d waiters, want 1", got)
+		}
+		release()
+		waitGuardReplayEnd(t, ctx)
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			t.Errorf("the released guard replay context ended with %v, want %v", ctx.Err(),
+				context.Canceled)
+		}
+		if !errors.Is(context.Cause(ctx), context.Canceled) {
+			t.Errorf("the released guard replay context's cause is %v, want %v", context.Cause(ctx),
+				context.Canceled)
+		}
+		if got := manual.Waiters(); got != 0 {
+			t.Errorf("the released guard replay left %d manual clock waiters, want 0", got)
+		}
+	})
+}
+
+// TestGuardReplayContextEndsBeforeReturnWhenItsSourceAlreadyEnded checks that a
+// guard replay context built on an ended parent or call is already ended when
+// it is returned, with that source's error and cause.
+func TestGuardReplayContextEndsBeforeReturnWhenItsSourceAlreadyEnded(t *testing.T) {
+	cause := errors.New("the source ended")
+	cases := []struct {
+		name      string
+		parent    context.Context
+		call      context.Context
+		wantErr   error
+		wantCause error
+	}{
+		{
+			name: "parent canceled",
+			parent: func() context.Context {
+				parent, cancel := context.WithCancel(context.Background())
+				cancel()
+				return parent
+			}(),
+			call:      context.Background(),
+			wantErr:   context.Canceled,
+			wantCause: context.Canceled,
+		},
+		{
+			name: "parent ended with a cause",
+			parent: func() context.Context {
+				parent, cancel := context.WithCancelCause(context.Background())
+				cancel(cause)
+				return parent
+			}(),
+			call:      context.Background(),
+			wantErr:   context.Canceled,
+			wantCause: cause,
+		},
+		{
+			name: "parent deadline passed",
+			parent: func() context.Context {
+				parent, cancel := context.WithDeadline(context.Background(),
+					time.Now().Add(-time.Second))
+				t.Cleanup(cancel)
+				return parent
+			}(),
+			call:      context.Background(),
+			wantErr:   context.DeadlineExceeded,
+			wantCause: context.DeadlineExceeded,
+		},
+		{
+			name:   "call canceled",
+			parent: context.Background(),
+			call: func() context.Context {
+				call, cancel := context.WithCancel(context.Background())
+				cancel()
+				return call
+			}(),
+			wantErr:   context.Canceled,
+			wantCause: context.Canceled,
+		},
+		{
+			name:   "call ended with a cause",
+			parent: context.Background(),
+			call: func() context.Context {
+				call, cancel := context.WithCancelCause(context.Background())
+				cancel(cause)
+				return call
+			}(),
+			wantErr:   context.Canceled,
+			wantCause: cause,
+		},
+		{
+			name:   "call deadline passed",
+			parent: context.Background(),
+			call: func() context.Context {
+				call, cancel := context.WithDeadline(context.Background(),
+					time.Now().Add(-time.Second))
+				t.Cleanup(cancel)
+				return call
+			}(),
+			wantErr:   context.DeadlineExceeded,
+			wantCause: context.DeadlineExceeded,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for i := 0; i < 100; i++ {
+				ctx, release := guardReplayContext(tc.parent, tc.call)
+				err, gotCause := ctx.Err(), context.Cause(ctx)
+				release()
+				if err == nil {
+					t.Fatalf("round %d: guardReplayContext returned a live context over an ended source",
+						i)
+				}
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("round %d: guard replay context ended with %v, want %v", i, err,
+						tc.wantErr)
+				}
+				if !errors.Is(gotCause, tc.wantCause) {
+					t.Fatalf("round %d: guard replay context cause is %v, want %v", i, gotCause,
+						tc.wantCause)
+				}
+			}
+		})
+	}
+}
+
+// afterFuncerContext is the context interface context.WithCancel and
+// context.WithDeadline use to register a child without a goroutine.
+type afterFuncerContext interface {
+	AfterFunc(func()) func() bool
+}
+
+// TestReplayContextsBuildOnAnAfterFuncContext checks that the context both
+// replay contexts build their child on implements AfterFunc.
+func TestReplayContextsBuildOnAnAfterFuncContext(t *testing.T) {
+	start := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+	manual := clocktest.New(start)
+	parent, cancelParent := context.WithCancel(withClock(context.Background(), manual))
+	defer cancelParent()
+	call := withSupervisedDeadline(withClock(context.Background(), manual),
+		manual, start.Add(eventSourceCallLimit))
+	cases := []struct {
+		name string
+		end  func() (context.Context, func())
+	}{
+		{
+			name: "replayContext",
+			end:  func() (context.Context, func()) { return endWith(context.Background(), parent) },
+		},
+		{
+			name: "guardReplayContext",
+			end:  func() (context.Context, func()) { return endWith(parent, parent, call) },
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			followed, stop := tc.end()
+			defer stop()
+			if _, ok := followed.(afterFuncerContext); !ok {
+				t.Fatalf("%T does not implement AfterFunc", followed)
+			}
+		})
+	}
+}
+
+// TestGuardReplayContextBuildsChildrenWithoutGoroutines checks that building
+// and releasing guard replay contexts does not add goroutines to follow them.
+func TestGuardReplayContextBuildsChildrenWithoutGoroutines(t *testing.T) {
+	start := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name  string
+		build func(parent context.Context) (context.Context, context.CancelFunc)
+	}{
+		{
+			name: "without a supervised deadline",
+			build: func(parent context.Context) (context.Context, context.CancelFunc) {
+				return guardReplayContext(parent, context.Background())
+			},
+		},
+		{
+			name: "with a supervised deadline",
+			build: func(parent context.Context) (context.Context, context.CancelFunc) {
+				manual := clocktest.New(start)
+				call := withSupervisedDeadline(context.Background(), manual,
+					start.Add(eventSourceCallLimit))
+				return guardReplayContext(parent, call)
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			parent, cancelParent := context.WithCancel(context.Background())
+			defer cancelParent()
+			base := goroutineBaseline()
+			const builds = 100
+			releases := make([]context.CancelFunc, 0, builds)
+			for i := 0; i < builds; i++ {
+				_, release := tc.build(parent)
+				releases = append(releases, release)
+			}
+			if got := runtime.NumGoroutine(); got > base+10 {
+				t.Errorf("guardReplayContext's %d live contexts added %d goroutines, want none",
+					builds, got-base)
+			}
+			for _, release := range releases {
+				release()
+			}
+			waitForGoroutinesAtMost(t, base+10)
 		})
 	}
 }
