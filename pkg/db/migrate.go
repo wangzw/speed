@@ -168,7 +168,7 @@ func applyMigrations(ctx context.Context, reg *core.Registry, handle *gorm.DB, d
 			}
 		}()
 	}
-	return applyUnderLock(reg, pinned(ctx, handle, conn), dialect, logger)
+	return applyUnderLock(ctx, reg, pinned(ctx, handle, conn), dialect, logger)
 }
 
 // pinned points the session's ConnPool at the borrowed connection, which keeps
@@ -214,7 +214,7 @@ func discard(conn *sql.Conn) error {
 }
 
 // applyUnderLock is the run itself, with the mutex already held. The record table is looked up before it is created: PostgreSQL checks the privilege to create in the schema first, so creating it on every start would demand DDL privilege of a read-only service role.
-func applyUnderLock(reg *core.Registry, session *gorm.DB, dialect Dialect, logger *slog.Logger) error {
+func applyUnderLock(ctx context.Context, reg *core.Registry, session *gorm.DB, dialect Dialect, logger *slog.Logger) error {
 	if !session.Migrator().HasTable(recordTableName) {
 		if err := session.Exec(createRecordTable).Error; err != nil {
 			return fmt.Errorf("%w: creating the migration record table %q failed: %w",
@@ -234,10 +234,23 @@ func applyUnderLock(reg *core.Registry, session *gorm.DB, dialect Dialect, logge
 	for _, record := range records {
 		applied[record] = struct{}{}
 	}
+	pending := make([]PlannedMigration, 0, len(planned))
 	for _, m := range planned {
 		if _, done := applied[recordKey{module: m.Module, file: m.File}]; done {
 			continue
 		}
+		pending = append(pending, m)
+	}
+	hooks, err := collectBeforeMigrate(reg)
+	if err != nil {
+		return err
+	}
+	if len(pending) > 0 {
+		if err := runBeforeMigrate(ctx, hooks, pending); err != nil {
+			return err
+		}
+	}
+	for _, m := range pending {
 		if err := applyOne(session, m); err != nil {
 			return err
 		}
@@ -348,26 +361,75 @@ func applyOne(session *gorm.DB, m PlannedMigration) error {
 }
 
 // collectMigrations turns the declared resources into the order to apply them.
-// The declaring set forms the list and the participating set only narrows it:
-// collected by participation alone, a command that runs only the engine applies
-// no migration at all and exits successfully. The order comes from
-// dependencyRank, so a set of migrations applies in the same sequence whichever
-// command applies them.
+// The order comes from dependencyRank, so a set of migrations applies in the
+// same sequence whichever command applies them.
 func collectMigrations(reg *core.Registry, dialect Dialect) ([]PlannedMigration, error) {
 	return collectPlanned(reg, dialect, func(module string) bool {
-		// Both questions: a module the command did not take in keeps no
-		// tables, and a participating module that resolution stood down has
-		// its tables withheld.
-		if !reg.Declaring(module) {
+		return migrationDomain(reg, module)
+	})
+}
+
+// migrationDomain reports whether this drive takes in module's migrations and
+// hooks. The declaring set forms the list and the participating set only
+// narrows it; the two must not be collapsed into one. Collected by participation
+// alone, a command that runs only the engine, whose tables belong to modules the
+// closure never reaches, applies no migration at all and exits successfully.
+func migrationDomain(reg *core.Registry, module string) bool {
+	if !reg.Declaring(module) {
+		return false
+	}
+	if reg.Participating(module) {
+		if state, known := reg.Enablement(module); known && state.State == core.StateDisabled {
 			return false
 		}
-		if reg.Participating(module) {
-			if state, known := reg.Enablement(module); known && state.State == core.StateDisabled {
-				return false
-			}
+	}
+	return true
+}
+
+type beforeMigrateHook struct {
+	module string
+	run    func(ctx context.Context, pending []PlannedMigration) error
+}
+
+// collectBeforeMigrate takes the hooks of the modules this drive includes, in
+// dependency order and then declaration order within a module.
+func collectBeforeMigrate(reg *core.Registry) ([]beforeMigrateHook, error) {
+	rank := dependencyRank(reg)
+
+	byModule := make(map[string][]BeforeMigrate)
+	var modules []string
+	for _, declared := range core.Resources[BeforeMigrate](reg) {
+		if !migrationDomain(reg, declared.Module) {
+			continue
 		}
-		return true
-	})
+		if _, seen := byModule[declared.Module]; !seen {
+			modules = append(modules, declared.Module)
+		}
+		byModule[declared.Module] = append(byModule[declared.Module], declared.Value)
+	}
+	inDependencyOrder(rank, modules)
+
+	hooks := make([]beforeMigrateHook, 0)
+	for _, module := range modules {
+		for _, declared := range byModule[module] {
+			if declared.Run == nil {
+				return nil, fmt.Errorf("%w: module %q declares a BeforeMigrate hook whose Run is nil; "+
+					"give the declaration a Run function or remove it", ErrMigrationFailed, module)
+			}
+			hooks = append(hooks, beforeMigrateHook{module: module, run: declared.Run})
+		}
+	}
+	return hooks, nil
+}
+
+func runBeforeMigrate(ctx context.Context, hooks []beforeMigrateHook, pending []PlannedMigration) error {
+	for _, hook := range hooks {
+		if err := hook.run(ctx, slices.Clone(pending)); err != nil {
+			return fmt.Errorf("%w: the BeforeMigrate hook declared by module %q failed, and no migration "+
+				"of this run was applied: %w", ErrMigrationFailed, hook.module, err)
+		}
+	}
+	return nil
 }
 
 // collectPlanned reads the migrations of every registered module that include
