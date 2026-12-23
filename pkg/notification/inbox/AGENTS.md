@@ -15,10 +15,11 @@ the godoc of `notification.Inbox` in the interface package.
 
 ## What it does and does not do
 
-A message row is written through `notification.Inbox.Write`, whose one caller
-within the capability is the delivery pipeline, or through
-`inboxtx.Writer.WriteTx`, which a host calls inside its own transaction. The
-HTTP surface reads rows out and
+A message row is written through `notification.Inbox.Write`. Within the
+capability the delivery pipeline is its one caller; a host with no accounts or
+tenants calls it directly, under the one tenant it registers (the design's
+Dependencies section). A host also writes a row inside its own transaction
+through `inboxtx.Writer.WriteTx`. The HTTP surface reads rows out and
 marks them read; it never writes a message row. The title and body of a row are
 rendered before they arrive: rendering, channel choice and outbound delivery
 belong to the delivery module. This module holds no client connection: it offers
@@ -287,3 +288,11 @@ it, and fails rather than skips when nothing answers there. Each case enters its
 through the roster and acts through the delivered `notification.Inbox`. The route
 cases mount the module's own route set on a real gin engine and drive it with an
 identity in the request context.
+
+One external case (package `inbox_test`) assembles the shape the design gives a
+host with no accounts or tenants: the HTTP entry point, the authentication
+gateway with a host verifier claiming its own `Authorization` scheme, the roster
+with one tenant, header tenant resolution, the in-process bus, the MCP module,
+the change-log module and this one. It drives the routes, a tool call and an MCP
+event subscription over a loopback listener. It imports `pkg/mcp` in its test
+binary alone, which the dependency closure check does not read.

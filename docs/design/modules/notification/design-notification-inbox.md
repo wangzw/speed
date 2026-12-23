@@ -1,10 +1,10 @@
 # notification.inbox
 
-本[模块](../../../glossary.md)是站内信的收件箱存储与读取接口：投递流水线经它写站内信行，宿主也可以在自己的事务里经它写行，HTTP 接口只读行与标记已读。它拥有 `in_app_messages` 表、写行的去重、`notification.inbox.created` 事件与[变更日志](../../../glossary.md)（`pkg/changelog`）里的 `notification.inbox` 流，不拥有消息文本的渲染、渠道选择与实时推送。读职责清单前应持有的一句话心智模型是：收件箱是“收件人看得见什么”的那本账，写入有两个入口：投递流水线调用的 `Write`，与宿主在自己的事务里调用的 `WriteTx`。
+本[模块](../../../glossary.md)是站内信的收件箱存储与读取接口：投递流水线经它写站内信行，宿主也可以在自己的事务里经它写行，HTTP 接口只读行与标记已读。它拥有 `in_app_messages` 表、写行的去重、`notification.inbox.created` 事件与[变更日志](../../../glossary.md)（`pkg/changelog`）里的 `notification.inbox` 流，不拥有消息文本的渲染、渠道选择与实时推送。读职责清单前应持有的一句话心智模型是：收件箱是“收件人看得见什么”的那本账，写入有两个入口：`Write`，本能力之内调用它的只有投递流水线；`WriteTx`，宿主在自己的事务里调用它。
 
 ## 职责
 
-本模块交付**站内信收件箱**：一个账户在应用内的消息行，以及它的列出、未读计数与标记已读。一条站内信由[投递流水线](design-notification-delivery.md)经 `Write` 写进来，或由宿主经 `inboxtx.Writer` 的 `WriteTx` 在宿主自己的事务里写进来（见“写行与去重键”），HTTP 接口把行读出来、把行标为已读，**不新建站内信行**。
+本模块交付**站内信收件箱**：一个账户在应用内的消息行，以及它的列出、未读计数与标记已读。一条站内信由[投递流水线](design-notification-delivery.md)或没有账户与租户的宿主（见“依赖”一节）经 `Write` 写进来，或由宿主经 `inboxtx.Writer` 的 `WriteTx` 在宿主自己的事务里写进来（见“写行与去重键”），HTTP 接口把行读出来、把行标为已读，**不新建站内信行**。
 
 列出消息与未读数两个只读 operation 导出给 MCP 服务器 `agent` 的工具（`http.ExportTool`）：agent 经这两个工具读取消息内容与未读数（[mcp](../design-mcp.md)、REQ-programmatic-access-006）。标记已读与全部标记已读两个写路由不导出。经工具调用时，租户由 mcp 从令牌的限定租户写进重放，调用方不能点名组织（REQ-programmatic-access-011）。
 
@@ -75,7 +75,7 @@ type Writer interface {
 
 - **租户取自上下文，不从入参取。** 收件人由方法参数给出，行的租户列由模型内嵌的 `tenant.Model` 落下、语句的过滤由名册模块的插件完成；上下文无租户时受约束模型的语句拒绝执行。
 - **`Write` 按去重键幂等。** 同一个 `dedupeKey` 只落一行；重复调用返回既有行的视图而**不新建、不发事件**。空 `dedupeKey` 或空 `recipient` 是调用方缺陷，`Write` 以 `ErrInvalidRequest` 拒绝，不写任何行。
-- **`Write` 受租户作用域约束。** 收件人是账户标识，不代表授权；写给别的租户的账户由租户作用域挡下，不落行。
+- **`Write` 受租户作用域约束。** 收件人是账户标识，不代表授权；写给别的租户的账户由租户作用域挡下，不落行。本模块只要求收件人非空，不核对它是不是认证模块登记过的账户：路由与 MCP 事件以请求身份的生效账户作收件人，这个账户也可以是宿主自己的校验后端交出的（见依赖一节没有账户与租户的宿主）。
 - **`MarkRead` 命中已读行时不写库。** 一个能被本收件人看见、已经标记过的 `messageID` 是一次成功的空操作；`read_at` 只从空到一个时刻，首读时间戳不被覆盖。
 - **`MarkRead` 对看不见的 `messageID` 答同一个 `ErrMessageNotFound`。** 未知 id、属于他人、属于他租户一律相同，不区分、不泄露存在性。
 - **`ReadAll` 只匹配尚未标记的行**，返回本次标记的行数；目标态与现状相同不写库，重复调用返回 0 且成功。
@@ -156,7 +156,16 @@ type Writer interface {
 
 **`pkg/authn` 是上下文存取，不是构造期依赖。** 路由读调用方身份经 `pkg/authn` 的包级存取函数（`FromContext`），身份是请求上下文里的一个值、不来自任何模块实例，因此本模块不把它声明为 `core.Requirement`。方向满足架构不变量：本模块 import 认证根包，认证不认识本模块。
 
-**本模块不 import 投递、偏好与推送模块。** 投递流水线是写入口的唯一调用方，它单向依赖本模块交付的 `Inbox`；本模块不认识投递的 `Dispatcher`、偏好或 Hub。
+**本模块不 import 投递、偏好与推送模块。** 本能力之内，投递流水线是写入口的唯一调用方，它单向依赖本模块交付的 `Inbox`；本模块不认识投递的 `Dispatcher`、偏好或 Hub。
+
+**没有账户与租户的宿主照样经名册装配，不改本模块的任何接口。** 名册仍是必需依赖，行不脱离租户（[ADR-tenant-scoping](../../../adr/adr-tenant-scoping.md)）。一个没有账户体系、用自己的键认出调用方的宿主，例如只监听回环地址、按每次启动生成的会话键认出会话的本机服务，按下面的做法使用写入、读取与 MCP 事件：
+
+- 宿主在名册上登记唯一的一个租户，做法见 [tenant](../tenant/design-tenant.md) 的对宿主的要求。
+- 宿主交付一个校验后端（`authn.Verifier`，见 [authn](../authn/design-authn.md)），以自定义的 `Authorization` scheme 认领会话键：客户端发 `Authorization: <scheme> <会话键>`。认证只认 `Authorization` 与 cookie 两种载体，任意自定义请求头读不到。后端在 `Accepts.Accounts` 声明账户前缀，通过时交出的账户是这个前缀加会话的标识，限定租户是那一个租户。账户标识是 1 到 64 字节的 `[A-Za-z0-9._-]`，会写进每一行的 `recipient_user_id` 列、`notification.inbox.created` 的载荷与变更日志里 `notification.inbox` 流的记录，因此取会话的标识，不取会话键本身。
+- 收件人就是这个账户字符串：路由与 MCP 事件按它读，宿主写入时按它点名收件人。
+- 挂收件箱路由的端由解析模块守护，取法选 `header`。MCP 事件的把关接口与导出的两个工具经重放到达这个端，mcp 把限定租户的名字写进重放请求的那个请求头；`path` 取法下 mcp 不提供这种事件，也去掉这两个工具（见 MCP 事件一节与对外接口）。客户端直接调用路由时自己带上这个请求头。
+- 装配了 mcp 的宿主同时装配变更日志模块 `changelog.db`。mcp 交付 MCP 事件登记接口，事件来源建在变更日志的 `notification.inbox` 流上，登记接口在场而变更日志缺席时启动失败（见登记单元与名字），只用导出的工具、不订阅事件的宿主也是如此。写这条消息的事务提交之后，它即可作为 MCP 事件送出（见“从事件位置读取新消息”）。
+- 没有请求的写入，例如宿主后台流程发出的消息，先经名册的 `Enter` 进入那个租户，再在它返回的上下文下调 `Write`。要让消息与宿主自己的写入同成同败时，在这个上下文上开事务，在事务里调 `WriteTx`（规则见交付的功能）。去重键由宿主自己算，要带上租户的标识，因为 `dedupe_key` 的唯一索引不分租户（见核心数据结构）。
 
 ## UML 图
 
@@ -251,7 +260,7 @@ classDiagram
 
 ### 写行与去重键
 
-**写行的入口是投递流水线调用的 `Write` 与宿主在自己的事务里调用的 `WriteTx`**（[ADR-notification-delivery](../../../adr/adr-notification-delivery.md)）。路由不调用 `Write`；HTTP 接口只读行与改 `read_at`。
+**写行的入口是 `Write` 与 `WriteTx`，本能力之内调用 `Write` 的只有投递流水线，`WriteTx` 由宿主在自己的事务里调用**（[ADR-notification-delivery](../../../adr/adr-notification-delivery.md)）；没有账户与租户的宿主直接调用 `Write` 的做法见依赖一节。路由不调用 `Write`；HTTP 接口只读行与改 `read_at`。
 
 `Write` 在交付的库上开一个短事务插入一行，按 `dedupe_key` 幂等：插入命中唯一索引即返回既有行的视图，不新建、不追加日志记录、不发事件。新落一行时，同一个事务在变更日志里追加一条记录，作为事务的最后一条语句（见“从事件位置读取新消息”）；装配里没有变更日志时只有那一次插入。去重键由投递流水线按逐渠道的公式算出（`idempotency_key = hex(sha256(canonicalJSON{tenant, type_key, recipient_class, user_id, channel, locale, occurrence_id, params}))`，站内信渠道的取值固定为 `in_app`），本模块收下这个键，不重算它（[ADR-notification-delivery](../../../adr/adr-notification-delivery.md)）。
 
