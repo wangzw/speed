@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Scratch trees for the tools tests, as real git work trees.
+"""Shared helpers for the tools tests: scratch git trees and gate-command masks.
 
 The gates select their files with `git ls-files`, so a scratch tree is only a
 subject once it is a git work tree. These helpers keep that setup out of the
@@ -12,8 +12,18 @@ git would add. An ignored file and a nested worktree's files are not.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import tempfile
+
+_PACKAGES_LIST = re.compile(r"PACKAGES='[^']*'")
+PACKAGES_PLACEHOLDER = "<packages>"
+
+
+def mask_packages_list(command: str) -> str:
+    """Replace a command's quoted PACKAGES list with a placeholder."""
+    return _PACKAGES_LIST.sub(f"PACKAGES='{PACKAGES_PLACEHOLDER}'", command)
+
 
 # What a scratch repository supplies itself, so neither the caller's
 # environment nor its global configuration decides what a case observes. A

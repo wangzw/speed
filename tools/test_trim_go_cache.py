@@ -18,6 +18,7 @@ import unittest
 from collections.abc import Callable
 from unittest import mock
 
+import tools_test_support as support
 import trim_go_cache
 from trim_go_cache import AGE_MARGIN_SECONDS, MARGIN_SECONDS
 
@@ -848,21 +849,8 @@ BUILD_STEP_ID = {
     "go-race-pkg-2": "test-race",
     "go-race-demo": "test-race",
 }
-RACE_PKG_GROUP_1 = (
-    "./audit/... ./authn/account/... ./authn/admin/... ./authn/authntest/... "
-    "./authn/authorize/... ./authn/emailcode/... ./authn/gate/... "
-    "./authn/guard/... ./authn/humanverify/... ./authn/impersonation/... "
-    "./authn/internal/... ./authn/invite/... ./authn/invitemail/... "
-    "./authn/mount/... ./authn/profile/... ./authn/provisioning/... "
-    "./authn/session/... ./authn/sso/... ./authn/static/... ./authn/token/... "
-    "./authn/workload/... ./authz/... ./clock/... ./jobs/... ./observability/... ./quiesce/..."
-)
-RACE_PKG_GROUP_2 = (
-    "./authn ./authn/login/... ./authn/mfa/... ./authn/sms/... ./changelog/... ./config/... "
-    "./core/... ./db/... ./event/... ./feature/... ./http/... ./i18n/... "
-    "./internal/... ./kv/... ./log/... ./mail/... ./mcp/... "
-    "./notification/... ./objectstore/... ./ops/... ./ratelimit/... "
-    "./settings/... ./sms/... ./tenant/... ./webui/..."
+RACE_PKG_COMMAND = (
+    f"make test-race MODULES=./pkg PACKAGES='{support.PACKAGES_PLACEHOLDER}'"
 )
 INTEGRATION_JOBS = (
     "integration-pkg",
@@ -944,8 +932,8 @@ EXPECTED_CI_JOBS = (
 EXPECTED_GATE_COMMANDS = {
     "static": "make lint tidy-check repo-check tools-test vet-web-bundle vet-integration",
     "go-test": "make build test",
-    "go-race-pkg-1": f"make test-race MODULES=./pkg PACKAGES='{RACE_PKG_GROUP_1}'",
-    "go-race-pkg-2": f"make test-race MODULES=./pkg PACKAGES='{RACE_PKG_GROUP_2}'",
+    "go-race-pkg-1": RACE_PKG_COMMAND,
+    "go-race-pkg-2": RACE_PKG_COMMAND,
     "go-race-demo": "make test-race MODULES=./starters/demo/server",
     "web-static-build": "make web-check-static web-check-build",
     "web-test": "make web-check-test",
@@ -1795,9 +1783,12 @@ def ci_invariant_problems(text: str, label: str = "ci.yml") -> list[str]:
             problems.append(f"{label} {name}: {len(gate_steps)} gate steps, not one")
             continue
         gate = gate_steps[0]
-        if normalized_script(gate) != expected_command:
+        actual_command = normalized_script(gate)
+        if support.mask_packages_list(actual_command) != support.mask_packages_list(
+            expected_command
+        ):
             problems.append(
-                f"{label} {name}: gate command is {normalized_script(gate)!r}, "
+                f"{label} {name}: gate command is {actual_command!r}, "
                 f"not {expected_command!r}"
             )
         if if_value(gate):
@@ -2173,6 +2164,62 @@ class WorkflowGuardTests(unittest.TestCase):
         self.assertTrue(
             BUILD_KEY["go-race-pkg-2"].startswith(LEGACY_RACE_PKG_RESTORE_KEY)
         )
+
+    def test_a_new_package_in_a_race_shard_passes_the_gate_command_check(self) -> None:
+        """Checks each race shard's PACKAGES list may grow without failing the gate command."""
+        ci_text, integration_text, e2e_text = self.workflows()
+        for job in ("go-race-pkg-1", "go-race-pkg-2"):
+            with self.subTest(job):
+                mutated = mutate_job(
+                    ci_text,
+                    job,
+                    lambda block: re.sub(
+                        r"PACKAGES='([^']*)'",
+                        lambda match: f"PACKAGES='{match.group(1)} ./extra/...'",
+                        block,
+                        count=1,
+                    ),
+                )
+                problems = policy_problems(mutated, integration_text, e2e_text)
+                self.assertEqual([], problems, "\n".join(problems))
+
+    def test_changed_race_modules_or_cache_keys_are_still_reported(self) -> None:
+        """Checks changing a race job's MODULES or a build cache key is still reported."""
+        ci_text, integration_text, e2e_text = self.workflows()
+        mutations = {
+            "MODULES": (
+                mutate_job(
+                    ci_text,
+                    "go-race-pkg-1",
+                    lambda block: block.replace(
+                        "MODULES=./pkg PACKAGES=", "MODULES=./pkg/... PACKAGES=", 1
+                    ),
+                ),
+                "gate command is",
+            ),
+            "cache key": (
+                mutate_step_in_job(
+                    ci_text,
+                    "go-race-pkg-1",
+                    lambda block: cache_action(block) == "save",
+                    lambda block: block.replace(
+                        BUILD_KEY["go-race-pkg-1"],
+                        BUILD_KEY["go-race-pkg-1"] + "-changed",
+                        1,
+                    ),
+                ),
+                "build save key",
+            ),
+        }
+        for label, (mutated, fragment) in mutations.items():
+            with self.subTest(label):
+                self.assertNotEqual(ci_text, mutated, f"{label}: the mutation changed nothing")
+                problems = policy_problems(mutated, integration_text, e2e_text)
+                self.assertTrue(
+                    any(fragment in problem for problem in problems),
+                    f"{label}: the guard did not report {fragment!r}:\n"
+                    + "\n".join(problems),
+                )
 
     def test_the_guard_reports_split_job_cache_breaks(self) -> None:
         """Checks removing or corrupting one split job's cache wiring is reported."""

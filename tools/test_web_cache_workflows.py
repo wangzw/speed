@@ -10,6 +10,8 @@ import unittest
 from collections.abc import Callable
 from dataclasses import dataclass
 
+import tools_test_support as support
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CI = ROOT / ".github" / "workflows" / "ci.yml"
 E2E = ROOT / ".github" / "workflows" / "e2e.yml"
@@ -83,27 +85,14 @@ EXPECTED_CI_JOBS = (
     ("web-test", 60),
 )
 EXPECTED_E2E_JOBS = (("e2e", 90),)
+RACE_PKG_COMMAND = (
+    f"make test-race MODULES=./pkg PACKAGES='{support.PACKAGES_PLACEHOLDER}'"
+)
 EXPECTED_CI_GATE_COMMANDS = {
     "static": "make lint tidy-check repo-check tools-test vet-web-bundle vet-integration",
     "go-test": "make build test",
-    "go-race-pkg-1": (
-        "make test-race MODULES=./pkg PACKAGES="
-        "'./audit/... ./authn/account/... ./authn/admin/... ./authn/authntest/... "
-        "./authn/authorize/... ./authn/emailcode/... ./authn/gate/... "
-        "./authn/guard/... ./authn/humanverify/... ./authn/impersonation/... "
-        "./authn/internal/... ./authn/invite/... ./authn/invitemail/... "
-        "./authn/mount/... ./authn/profile/... ./authn/provisioning/... "
-        "./authn/session/... ./authn/sso/... ./authn/static/... ./authn/token/... "
-        "./authn/workload/... ./authz/... ./clock/... ./jobs/... ./observability/... ./quiesce/...'"
-    ),
-    "go-race-pkg-2": (
-        "make test-race MODULES=./pkg PACKAGES="
-        "'./authn ./authn/login/... ./authn/mfa/... ./authn/sms/... ./changelog/... ./config/... "
-        "./core/... ./db/... ./event/... ./feature/... ./http/... ./i18n/... "
-        "./internal/... ./kv/... ./log/... ./mail/... ./mcp/... ./notification/... "
-        "./objectstore/... ./ops/... ./ratelimit/... ./settings/... ./sms/... "
-        "./tenant/... ./webui/...'"
-    ),
+    "go-race-pkg-1": RACE_PKG_COMMAND,
+    "go-race-pkg-2": RACE_PKG_COMMAND,
     "go-race-demo": "make test-race MODULES=./starters/demo/server",
     "web-static-build": "make web-check-static web-check-build",
     "web-test": "make web-check-test",
@@ -640,15 +629,17 @@ def check_workflow_policy(
         job = workflow.jobs.get(name)
         if job is None or name not in expected_commands:
             continue
-        actual = [
+        raw_actual = [
             " ".join(step.run.split())
             for step in job.steps
             if MAKE_COMMAND_RE.search(step.run)
         ]
-        expected = [expected_commands[name]]
+        actual = [support.mask_packages_list(command) for command in raw_actual]
+        expected = [support.mask_packages_list(expected_commands[name])]
         if actual != expected:
             problems.append(
-                f"{label} {name}: make invocations are {actual}, not {expected}"
+                f"{label} {name}: make invocations are {raw_actual}, "
+                f"not {[expected_commands[name]]}"
             )
 
 
@@ -988,6 +979,23 @@ def mutate_step(
     raise AssertionError(f"{job_name} has no step named {step_name!r}")
 
 
+def mutate_job(
+    text: str, job_name: str, mutate: Callable[[str], str]
+) -> str:
+    """Apply mutate to one job's raw section in the workflow text."""
+    lines = text.splitlines()
+    for name, start, end in job_sections(text):
+        if name != job_name:
+            continue
+        block = "\n".join(lines[start:end])
+        mutated = mutate(block)
+        if mutated == block:
+            raise AssertionError(f"mutation changed nothing in job {job_name}")
+        lines[start:end] = mutated.splitlines()
+        return "\n".join(lines) + "\n"
+    raise AssertionError(f"workflow has no job {job_name}")
+
+
 def swap_steps(
     text: str, job_name: str, first_name: str, second_name: str
 ) -> str:
@@ -1060,6 +1068,64 @@ class WebCacheWorkflowTests(unittest.TestCase):
         """Checks the frontend cache steps, keys, paths, guards, permissions and scripts."""
         problems = policy_problems(*self.inputs())
         self.assertEqual([], problems, "\n".join(problems))
+
+    def test_a_new_package_in_a_race_shard_passes_the_gate_command_check(self) -> None:
+        """Checks each race shard's PACKAGES list may grow without failing the policy."""
+        ci_text, e2e_text, makefile_text, package_text = self.inputs()
+        for job in ("go-race-pkg-1", "go-race-pkg-2"):
+            with self.subTest(job):
+                mutated = mutate_job(
+                    ci_text,
+                    job,
+                    lambda block: re.sub(
+                        r"PACKAGES='([^']*)'",
+                        lambda match: f"PACKAGES='{match.group(1)} ./extra/...'",
+                        block,
+                        count=1,
+                    ),
+                )
+                problems = policy_problems(
+                    mutated, e2e_text, makefile_text, package_text
+                )
+                self.assertEqual([], problems, "\n".join(problems))
+
+    def test_changed_race_modules_or_cache_keys_are_still_reported(self) -> None:
+        """Checks changing a race job's MODULES or a cache key is still reported."""
+        ci_text, e2e_text, makefile_text, package_text = self.inputs()
+        mutations = {
+            "MODULES": (
+                mutate_job(
+                    ci_text,
+                    "go-race-pkg-2",
+                    lambda block: block.replace(
+                        "MODULES=./pkg PACKAGES=", "MODULES=./pkg/... PACKAGES=", 1
+                    ),
+                ),
+                "make invocations are",
+            ),
+            "cache key": (
+                mutate_step(
+                    ci_text,
+                    "web-static-build",
+                    ESLINT_SPEC.restore_name,
+                    lambda block: block.replace(
+                        ESLINT_SPEC.key, ESLINT_SPEC.key + "-changed", 1
+                    ),
+                ),
+                "cache key is",
+            ),
+        }
+        for label, (mutated, fragment) in mutations.items():
+            with self.subTest(label):
+                self.assertNotEqual(ci_text, mutated, f"{label}: the mutation changed nothing")
+                problems = policy_problems(
+                    mutated, e2e_text, makefile_text, package_text
+                )
+                self.assertTrue(
+                    any(fragment in problem for problem in problems),
+                    f"{label}: the guard did not report {fragment!r}:\n"
+                    + "\n".join(problems),
+                )
 
     def test_the_guard_reports_changed_keys_and_paths(self) -> None:
         """Checks the guard flags a missing hash input, a wrong pin, github.sha, restore-keys and node_modules."""
