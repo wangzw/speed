@@ -28,6 +28,9 @@ type Config struct {
 
 type lockingConfig struct {
 	Config
+	// CloseWait bounds the wait for connections in use to come back when the
+	// pool closes. Zero closes without waiting.
+	CloseWait time.Duration `config:"close-wait"`
 	// MigrationLockTimeout bounds the wait for the migration mutex; past it the
 	// startup fails with ErrMigrationLockTimeout. It has to be positive.
 	MigrationLockTimeout   time.Duration `config:"migration-lock-timeout"`
@@ -41,17 +44,26 @@ type lockingConfig struct {
 // what the engine supplies.
 type slowStatementConfig struct {
 	Config
+	// CloseWait bounds the wait for connections in use to come back when the
+	// pool closes. Zero closes without waiting.
+	CloseWait              time.Duration `config:"close-wait"`
 	SlowStatementThreshold time.Duration `config:"slow-statement-threshold"`
 }
 
 type exclusiveConfig struct {
 	Config
+	// CloseWait bounds the wait for connections in use to come back when the
+	// pool closes. Zero closes without waiting.
+	CloseWait              time.Duration `config:"close-wait"`
 	SlowStatementThreshold time.Duration `config:"slow-statement-threshold"`
 	Exclusive              bool          `config:"exclusive"`
 }
 
 type migrationLockConfig struct {
 	Config
+	// CloseWait bounds the wait for connections in use to come back when the
+	// pool closes. Zero closes without waiting.
+	CloseWait              time.Duration `config:"close-wait"`
 	MigrationLockTimeout   time.Duration `config:"migration-lock-timeout"`
 	SlowStatementThreshold time.Duration `config:"slow-statement-threshold"`
 }
@@ -64,6 +76,7 @@ const (
 	encryptionKeyKey         = "encryption-key"
 	encryptionRetiredKeysKey = "encryption-retired-keys"
 	exclusiveKey             = "exclusive"
+	closeWaitKey             = "close-wait"
 )
 
 // MigrationLockTimeoutKey names the input item bounding the wait for the migration mutex, relative to an implementation's configuration namespace.
@@ -79,6 +92,7 @@ const (
 	defaultMaxOpenConns    = 25
 	defaultMaxIdleConns    = 5
 	defaultConnMaxLifetime = 30 * time.Minute
+	defaultCloseWait       = 5 * time.Second
 )
 
 // defaults returns the carrier this implementation's items are declared with, filled with the values an absent key takes. The pool parameters must not land on 0: database/sql reads that as no limit.
@@ -89,6 +103,7 @@ func (s Spec) defaults() lockingConfig {
 			MaxIdleConns:    defaultMaxIdleConns,
 			ConnMaxLifetime: defaultConnMaxLifetime,
 		},
+		CloseWait:              defaultCloseWait,
 		MigrationLockTimeout:   s.DefaultMigrationLockTimeout,
 		SlowStatementThreshold: slowStatement,
 	}
@@ -106,18 +121,21 @@ func (s Spec) schema() config.Schema {
 	case s.NewMigrationLock != nil:
 		mount = config.Mount{Value: &migrationLockConfig{
 			Config:                 proto.Config,
+			CloseWait:              proto.CloseWait,
 			MigrationLockTimeout:   proto.MigrationLockTimeout,
 			SlowStatementThreshold: proto.SlowStatementThreshold,
 		}}
 	case s.Exclusive != nil:
 		mount = config.Mount{Value: &exclusiveConfig{
 			Config:                 proto.Config,
+			CloseWait:              proto.CloseWait,
 			SlowStatementThreshold: proto.SlowStatementThreshold,
 			Exclusive:              proto.Exclusive,
 		}}
 	default:
 		mount = config.Mount{Value: &slowStatementConfig{
 			Config:                 proto.Config,
+			CloseWait:              proto.CloseWait,
 			SlowStatementThreshold: proto.SlowStatementThreshold,
 		}}
 	}
@@ -152,6 +170,10 @@ func (s Spec) schema() config.Schema {
 		SlowStatementThresholdKey: {
 			Description: "how long a statement runs before it is written as slow, a non-negative " +
 				"duration written with a unit, such as 200ms; 0s writes no slow-statement record",
+		},
+		closeWaitKey: {
+			Description: "how long Close waits for connections in use to come back before it " +
+				"returns, written with a unit, such as 5s; zero returns without waiting",
 		},
 	}
 	if s.NewMigrationLock != nil {

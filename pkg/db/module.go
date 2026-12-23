@@ -111,7 +111,7 @@ func NewModule(spec Spec) core.Module {
 			return spec.migrate(ctx, reg, reader, product)
 		},
 		Close: func(_ context.Context, _ *core.Registry, instance any) error {
-			return closeInstance(instance)
+			return closeInstance(instance, spec)
 		},
 	}
 }
@@ -202,6 +202,11 @@ func (s Spec) prepare(reader config.Reader) (core.Enablement, error) {
 			"set it to a positive duration, or to 0s to write no slow-statement record",
 			s.ModuleName, s.ConfigNamespace, SlowStatementThresholdKey, cfg.SlowStatementThreshold)
 	}
+	if cfg.CloseWait < 0 {
+		return core.Enablement{}, fmt.Errorf("%s: %s.%s is %s, and a negative wait gives Close no "+
+			"bound to stop at: set it to zero to return without waiting, or to a positive duration",
+			s.ModuleName, s.ConfigNamespace, closeWaitKey, cfg.CloseWait)
+	}
 	return core.Enablement{State: core.StateEnabled}, nil
 }
 
@@ -241,7 +246,7 @@ func (s Spec) lock(cfg lockingConfig) MigrationLock {
 	return s.NewMigrationLock(cfg.MigrationLockTimeout)
 }
 
-func closeInstance(instance any) error {
+func closeInstance(instance any, spec Spec) error {
 	product, isProduct := instance.(*database)
 	if !isProduct || product == nil {
 		handle, ok := deliveredHandle(instance)
@@ -253,7 +258,11 @@ func closeInstance(instance any) error {
 	handle, ok := deliveredHandle(product)
 	var closeErr error
 	if ok {
-		closeErr = Close(handle)
+		if product.spec.ModuleName == spec.ModuleName {
+			closeErr = CloseWithin(handle, product.cfg.CloseWait)
+		} else {
+			closeErr = Close(handle)
+		}
 	}
 	return errors.Join(closeErr, product.releaseExclusive())
 }

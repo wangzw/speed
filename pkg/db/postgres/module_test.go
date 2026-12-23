@@ -29,6 +29,7 @@ var sharedItems = []string{
 	"encryption-key",
 	"encryption-retired-keys",
 	"slow-statement-threshold",
+	"close-wait",
 }
 
 // TestPostgresModuleShape holds the descriptor this subpackage registers to the
