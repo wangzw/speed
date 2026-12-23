@@ -26,8 +26,18 @@ type Config struct {
 	EncryptionRetiredKeys []string `config:"encryption-retired-keys"`
 }
 
+type closeWaitConfig struct {
+	Config
+	// CloseWait bounds the wait for connections in use to come back when the
+	// pool closes. Zero closes without waiting.
+	CloseWait time.Duration `config:"close-wait"`
+}
+
 type lockingConfig struct {
 	Config
+	// CloseWait bounds the wait for connections in use to come back when the
+	// pool closes. Zero closes without waiting.
+	CloseWait time.Duration `config:"close-wait"`
 	// MigrationLockTimeout bounds the wait for the migration mutex; past it the
 	// startup fails with ErrMigrationLockTimeout. It has to be positive.
 	MigrationLockTimeout time.Duration `config:"migration-lock-timeout"`
@@ -40,6 +50,7 @@ const (
 	connMaxLifetimeKey       = "conn-max-lifetime"
 	encryptionKeyKey         = "encryption-key"
 	encryptionRetiredKeysKey = "encryption-retired-keys"
+	closeWaitKey             = "close-wait"
 )
 
 // MigrationLockTimeoutKey names the input item bounding the wait for the migration mutex, relative to an implementation's configuration namespace.
@@ -49,6 +60,7 @@ const (
 	defaultMaxOpenConns    = 25
 	defaultMaxIdleConns    = 5
 	defaultConnMaxLifetime = 30 * time.Minute
+	defaultCloseWait       = 5 * time.Second
 )
 
 // defaults returns the carrier this implementation's items are declared with, filled with the values an absent key takes. The pool parameters must not land on 0: database/sql reads that as no limit.
@@ -59,6 +71,7 @@ func (s Spec) defaults() lockingConfig {
 			MaxIdleConns:    defaultMaxIdleConns,
 			ConnMaxLifetime: defaultConnMaxLifetime,
 		},
+		CloseWait:            defaultCloseWait,
 		MigrationLockTimeout: s.DefaultMigrationLockTimeout,
 	}
 }
@@ -68,7 +81,7 @@ func (s Spec) defaults() lockingConfig {
 // must not appear in a process listing.
 func (s Spec) schema() config.Schema {
 	proto := s.defaults()
-	mount := config.Mount{Value: &proto.Config}
+	mount := config.Mount{Value: &closeWaitConfig{Config: proto.Config, CloseWait: proto.CloseWait}}
 	items := map[string]config.Item{
 		dsnKey: {
 			Sensitive: true,
@@ -96,6 +109,10 @@ func (s Spec) schema() config.Schema {
 			Sensitive: true,
 			Description: "root keys that are no longer written with and still decrypt what they " +
 				"wrote, given as a list",
+		},
+		closeWaitKey: {
+			Description: "how long Close waits for connections in use to come back before it " +
+				"returns, written with a unit, such as 5s; zero returns without waiting",
 		},
 	}
 	if s.NewMigrationLock != nil {

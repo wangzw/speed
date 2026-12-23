@@ -3,7 +3,10 @@ package db
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
+	"time"
 
 	"gorm.io/gorm"
 )
@@ -38,15 +41,90 @@ type Database interface {
 // Close releases a handle's connection pool. It is reentrant: closing an already
 // closed handle, or nil, reports no error.
 func Close(handle *gorm.DB) error {
+	_, err := closePool(handle)
+	return err
+}
+
+// ConnectionsHeldError reports that the wait of CloseWithin passed while
+// connections were still in use.
+type ConnectionsHeldError struct {
+	// Remaining is the number of connections still open when the wait passed.
+	Remaining int
+}
+
+// Error names how many connections were still open when the wait passed and
+// that they were still in use.
+func (e *ConnectionsHeldError) Error() string {
+	if e.Remaining == 1 {
+		return "db: 1 connection was still in use when the close wait passed"
+	}
+	return fmt.Sprintf("db: %d connections were still in use when the close wait passed", e.Remaining)
+}
+
+// Unwrap returns context.DeadlineExceeded.
+func (e *ConnectionsHeldError) Unwrap() error { return context.DeadlineExceeded }
+
+// CloseWithin releases a handle's connection pool and then, when wait is
+// positive, waits until no connection of the pool remains open or wait passes.
+// It returns nil when every connection closed in time, or a
+// *ConnectionsHeldError with the count still open when wait passed; a pool-close
+// error is returned or joined with that error. A nil handle returns nil, wait
+// zero or negative behaves as Close, and it is reentrant.
+func CloseWithin(handle *gorm.DB, wait time.Duration) error {
+	if wait <= 0 {
+		return Close(handle)
+	}
+	pool, closeErr := closePool(handle)
+	if pool == nil {
+		return closeErr
+	}
+	remaining, passed := waitForPoolDrain(pool, wait)
+	if !passed {
+		return closeErr
+	}
+	held := &ConnectionsHeldError{Remaining: remaining}
+	if closeErr != nil {
+		return errors.Join(held, closeErr)
+	}
+	return held
+}
+
+func closePool(handle *gorm.DB) (*sql.DB, error) {
 	if handle == nil {
-		return nil
+		return nil, nil
 	}
 	pool, err := handle.DB()
 	if err != nil {
-		return fmt.Errorf("db: the handle has no connection pool to close: %w", err)
+		return nil, fmt.Errorf("db: the handle has no connection pool to close: %w", err)
 	}
 	if err := pool.Close(); err != nil {
-		return fmt.Errorf("db: closing the connection pool failed: %w", err)
+		return pool, fmt.Errorf("db: closing the connection pool failed: %w", err)
 	}
-	return nil
+	return pool, nil
+}
+
+const closeWaitPollInterval = 10 * time.Millisecond
+
+func waitForPoolDrain(pool *sql.DB, wait time.Duration) (remaining int, passed bool) {
+	if pool.Stats().OpenConnections == 0 {
+		return 0, false
+	}
+	ticker := time.NewTicker(closeWaitPollInterval)
+	defer ticker.Stop()
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			if pool.Stats().OpenConnections == 0 {
+				return 0, false
+			}
+		case <-timer.C:
+			remaining := pool.Stats().OpenConnections
+			if remaining == 0 {
+				return 0, false
+			}
+			return remaining, true
+		}
+	}
 }

@@ -107,6 +107,17 @@ The API is the package's godoc, the root package's and each subpackage's. Read
   stand-in for the capability supplies it to a placeholder module that declares
   only `db.Database`, since a drive that reaches `Migrate` refuses it for an
   engine.
+- **The module's `Close` waits, within `close-wait`, for the connections in
+  use to come back.** `database/sql` closes only idle connections when the
+  pool closes and each busy one when it is returned, so `CloseWithin` closes
+  the pool and then waits for the pool's open-connection count to reach zero,
+  and returns `*ConnectionsHeldError` (its `Unwrap` is
+  `context.DeadlineExceeded`) with the count left when the bound passes. The
+  module's `Close` uses the bound the product's own `New` read, defaulting to
+  5 seconds; an instance this module did not build is closed without
+  waiting, and `Close` itself never waits. `ConnectionsHeldError` is an error
+  type returned at shutdown, not a sentinel, and the sentinel table stays at
+  five entries.
 - **The mark `Open` installs lives in the connection's plugin table, ahead of
   the declared plugins.** It names the delivered handle, and `OpenedFrom` reads
   it. The plugin table is the one piece of a handle every derived session — a

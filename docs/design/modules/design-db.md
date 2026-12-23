@@ -13,7 +13,7 @@
 - 答出一个库已施加了哪些迁移、这个二进制声明了哪些迁移，供宿主在装配之外查询；在施加之前报出库里有记录而没有任何已登记模块声明的迁移，并在第一条待施加的迁移之前调用宿主声明的迁移前步骤。
 - 提供自建额外连接的途径，供访问交付的那个库之外的库。
 - 提供在有界等待内取一条连接的途径，供模块在交给它的句柄上发出自己的语句（[ADR-db-waits](../../adr/adr-db-waits.md)）。
-- 关闭连接，释放连接池中的全部连接。
+- 关闭连接，释放连接池中的全部连接，并在界内等在用的连接归还。
 - SQLite 实现另提供两项不经装配的文件运维：离线的完整性检查与一致快照。
 
 本功能目录由接口包与实现子包组成：`pkg/db` 根包提供功能接口、资源类型与各子包共用的逻辑，自身不注册模块；`pkg/db/postgres` 与 `pkg/db/sqlite` 各注册一个模块，模块名为 `db.postgres` 与 `db.sqlite`，交付同一个功能并各自声明排他。模块名是它在诊断输出与启用结果查询中的身份，与它的配置命名空间同名。下文的“本模块”指其中被启用的那一个。
@@ -55,6 +55,12 @@ type Database interface {
 
 func Close(*gorm.DB) error
 
+func CloseWithin(handle *gorm.DB, wait time.Duration) error
+
+type ConnectionsHeldError struct {
+    Remaining int
+}
+
 func OpenedFrom(*gorm.DB) (*gorm.DB, bool)
 
 func Connection(ctx context.Context, handle *gorm.DB, wait time.Duration, fn func(session *gorm.DB) error) error
@@ -81,6 +87,8 @@ func Connection(ctx context.Context, handle *gorm.DB, wait time.Duration, fn fun
 标记存放在句柄的插件表里。派生出的每个会话都按引用共用这张表，标记因而跟着连接走：调用方的 `WithContext` 换掉上下文、一条新语句换掉设置，都不影响 `OpenedFrom` 的回答（[ADR-db-multiplicity](../../adr/adr-db-multiplicity.md)）。
 
 它也不由本模块持有：自建的连接有自己的连接池，与交付的那个互不相干，调用方在自己的 `Close` 阶段用包级的 `Close` 释放它。`Close` 是包级函数而不是 `Database` 的方法，因为关闭一个句柄用不到本模块的任何状态；它可重入，重复调用不报错，传入 nil 同样返回 nil，`Open` 失败时调用方那条 `defer` 照样会执行。漏关就是连接泄漏，本模块无从代为释放。
+
+`Close` 关掉连接池就返回：空闲的连接当即关闭，在用的连接（开着的事务、没关的结果集、`Connection` 钉住的那条）归还时才关，`Close` 不等它们。要在返回时确知库不再被这个句柄的连接持有，例如释放目录锁、复制库文件之前，用 `CloseWithin`：它同样关掉连接池，再在 `wait` 之内等句柄打开的连接全部关闭。等到了返回 nil；到时仍有连接没有归还，返回 `*ConnectionsHeldError`，`Remaining` 是还开着的连接数，`errors.Is(err, context.DeadlineExceeded)` 成立。`wait` 不为正时它与 `Close` 相同；它同样可重入，传入 nil 返回 nil。本模块的 `Close` 回调对交付的句柄就这样等，界是配置一节的 `close-wait`。
 
 **有界的连接**。模块替调用方在库上发出的语句（插件写自己的行，订阅方在发布方的协程里读表，经交付句柄读表作答的调用）可能在调用方开着的事务里、或在它迭代结果集的循环里被调到。那时调用方占着池里的连接：只开一条连接的库上占着唯一的那条（见配置一节），更大的池在每条连接都被这样占着时处境相同。这样一条语句去池里取连接，等的是调用方，而调用方在等它返回，一直等到语句的 `ctx` 到期，没有时限就永远等下去。这类语句经 `Connection` 取连接（[ADR-db-waits](../../adr/adr-db-waits.md)）。
 
@@ -263,6 +271,7 @@ func Snapshot(ctx context.Context, dsn, target string) error
 | `conn-max-lifetime` | 一条连接的最长寿命 | 30 分钟 |
 | `encryption-key` | 派生加密与盲索引子密钥的当前根密钥，不短于 14 字节，标为敏感 | 无 |
 | `encryption-retired-keys` | 仍用于解密的退役根密钥，标为敏感 | 空 |
+| `close-wait` | `Close` 等在用的连接归还的界，`0` 表示不等，不能为负 | 5 秒 |
 
 需要跨进程互斥的实现另有一项 `migration-lock-timeout`，默认 5 分钟，含义见迁移的应用一节；不需要互斥的实现不声明它。它必须为正：零或负的时限让等待只尝试一次，首次启动时除了拿到互斥的那个副本，其余都立即放弃，`Prepare` 因此拒绝它并点名该键。
 
@@ -428,7 +437,7 @@ sequenceDiagram
 
 `Migrate` 核对实例出自本模块的 `New`，再应用迁移集。
 
-`Close` 关闭连接池。`Stop` 无动作：排空是各模块对自己在途工作的责任，连接在 `Close` 中统一释放。`Close` 可重入：回滚路径会在一个从未走到 `Init` 的实例上调用它。
+`Close` 关闭连接池，再在 `close-wait` 之内等在用的连接归还：[core](design-core.md) 不给停机设时限，`Close` 收到的 `ctx` 也不带取消，界只能由本模块自己给。等到了正常返回；到时仍有连接没有归还，返回 `*ConnectionsHeldError`，写出残留的连接数。`close-wait` 为 0 时不等，为负时 `Prepare` 拒绝并点名该键。本模块只观察连接归还，不替别的模块排空。界取自构造这个实例的那次 `New` 读到的配置；不是本模块的 `New` 构造的实例只关连接池，不等。`Stop` 无动作：排空是各模块对自己在途工作的责任，连接在 `Close` 中统一释放。`Close` 可重入：回滚路径会在一个从未走到 `Init` 的实例上调用它。
 
 宿主为某个实现预置了实例时，本模块的 `Prepare` 与 `New` 都不执行：不查 `dsn`，不建立连接，也不在预置实例的句柄上注册加密序列化器、安装插件或装上 GORM logger（[ADR-supplied-instance](../../adr/adr-supplied-instance.md)）。`Migrate` 与 `Close` 照常执行。本模块的 `New` 在另一个注册表里造出的产物被预置进来时，句柄上装的是造它的那个注册表给它的 logger：它的语句与它的 `Open` 自建的连接的语句经那个 logger 写出，不经预置它的这个注册表里的日志模块。造它的那个注册表的日志模块被释放之后，产物写的记录被日志模块丢弃（见 [log](design-log.md) 的关停期的写入），既到不了那个注册表的目的地，也到不了接收产物的注册表的目的地。
 
@@ -572,7 +581,7 @@ sequenceDiagram
 
 | 能力 | 状态 | 代码 |
 |---|---|---|
-| 连接的建立与关闭 | 已实现 | `pkg/db/open.go` `openHandle`、`pkg/db/db.go` `Close` |
+| 连接的建立与关闭 | 已实现 | `pkg/db/open.go` `openHandle`、`pkg/db/db.go` `Close`、`CloseWithin`、`ConnectionsHeldError`、`pkg/db/module.go` `closeInstance` |
 | 只属于单条连接的库 | 已实现 | `pkg/db/module.go` `Spec.ConnectionScoped`、`pkg/db/sqlite/locator.go` `connectionScoped`、`readLocator`、`sqliteURI` |
 | 共享缓存定位符的拒绝 | 已实现 | `pkg/db/sqlite/sqlite.go` `Dialector`、`sharesCache`、`refusedDialector`、`pkg/db/sqlite/locator.go` `readLocator` |
 | SQLite 定位符的缺省与承诺的键 | 已实现 | `pkg/internal/sqlitedialect/sqlite.go` `withDefaults`、`pkg/db/sqlite/sqlite.go` 包文档 |

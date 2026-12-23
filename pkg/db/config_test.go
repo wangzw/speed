@@ -122,6 +122,7 @@ func TestDurationItemsRejectBareNumber(t *testing.T) {
 	}{
 		{connMaxLifetimeKey, `{"db":{"postgres":{"dsn":"x","conn-max-lifetime":1800}}}`},
 		{MigrationLockTimeoutKey, `{"db":{"postgres":{"dsn":"x","migration-lock-timeout":300}}}`},
+		{closeWaitKey, `{"db":{"postgres":{"dsn":"x","close-wait":5}}}`},
 	} {
 		t.Run(c.item, func(t *testing.T) {
 			spec := specWithMutex()
@@ -298,6 +299,96 @@ func TestANonPositiveMutexTimeoutFailsTheStartup(t *testing.T) {
 	if _, err := spec.prepare(readerFor(t, spec,
 		`{"db":{"postgres":{"dsn":"x","migration-lock-timeout":"1s"}}}`)); err != nil {
 		t.Errorf("Prepare refused a positive %s: %v", MigrationLockTimeoutKey, err)
+	}
+}
+
+// TestCloseWaitDefaultsToFiveSeconds pins the bound every implementation's Close
+// waits when the section configures none.
+func TestCloseWaitDefaultsToFiveSeconds(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		spec Spec
+		body string
+	}{
+		{"with mutex", specWithMutex(), `{"db":{"postgres":{"dsn":"x"}}}`},
+		{"without mutex", specWithoutMutex(), `{"db":{"sqlite":{"dsn":"x"}}}`},
+	} {
+		cfg, err := c.spec.read(readerFor(t, c.spec, c.body))
+		if err != nil {
+			t.Fatalf("%s: reading a section that gives only a locator: %v", c.name, err)
+		}
+		if cfg.CloseWait != 5*time.Second {
+			t.Errorf("%s: close-wait defaults to %v, want 5s", c.name, cfg.CloseWait)
+		}
+	}
+}
+
+// TestCloseWaitReadsTheConfiguredDuration pins that a configured bound reaches the module.
+func TestCloseWaitReadsTheConfiguredDuration(t *testing.T) {
+	spec := specWithoutMutex()
+	cfg, err := spec.read(readerFor(t, spec,
+		`{"db":{"sqlite":{"dsn":"x","close-wait":"250ms"}}}`))
+	if err != nil {
+		t.Fatalf("reading a configured close-wait: %v", err)
+	}
+	if cfg.CloseWait != 250*time.Millisecond {
+		t.Errorf("a configured close-wait read back as %v, want 250ms", cfg.CloseWait)
+	}
+}
+
+// TestCloseWaitAcceptsZeroAndPositiveAndRefusesANegativeValue holds Prepare to
+// the accepted bounds on both implementations.
+func TestCloseWaitAcceptsZeroAndPositiveAndRefusesANegativeValue(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		spec    Spec
+		section string
+	}{
+		{"postgres", specWithMutex(), "postgres"},
+		{"sqlite", specWithoutMutex(), "sqlite"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			for _, wait := range []string{"0s", "1s"} {
+				body := `{"db":{"` + c.section + `":{"dsn":"x","close-wait":"` + wait + `"}}}`
+				if _, err := c.spec.prepare(readerFor(t, c.spec, body)); err != nil {
+					t.Errorf("Prepare refused close-wait %s: %v", wait, err)
+				}
+			}
+			for _, wait := range []string{"-1ns", "-5s"} {
+				body := `{"db":{"` + c.section + `":{"dsn":"x","close-wait":"` + wait + `"}}}`
+				_, err := c.spec.prepare(readerFor(t, c.spec, body))
+				if err == nil {
+					t.Errorf("Prepare accepted close-wait %s, want a refusal naming the key", wait)
+					continue
+				}
+				if want := c.spec.ConfigNamespace + "." + closeWaitKey; !strings.Contains(err.Error(), want) {
+					t.Errorf("the refusal of %s does not name %s: %v", wait, want, err)
+				}
+			}
+		})
+	}
+}
+
+// TestCloseWaitIsDeclaredOnEveryImplementation pins the item's path and
+// metadata on both implementations.
+func TestCloseWaitIsDeclaredOnEveryImplementation(t *testing.T) {
+	for _, spec := range []Spec{specWithMutex(), specWithoutMutex()} {
+		schema := spec.schema()
+		item, declared := schema.Items[closeWaitKey]
+		if !declared {
+			t.Errorf("%s does not declare %s", schema.Namespace, closeWaitKey)
+			continue
+		}
+		if item.Description == "" {
+			t.Errorf("%s.%s is declared without a description", schema.Namespace, closeWaitKey)
+		}
+		if item.Sensitive {
+			t.Errorf("%s.%s is marked sensitive, and the bound is not a secret",
+				schema.Namespace, closeWaitKey)
+		}
+		if path := spec.ConfigNamespace + "." + closeWaitKey; !itemPaths(t, schema)[path] {
+			t.Errorf("%s declares Items key %s without a mounted field for it", schema.Namespace, path)
+		}
 	}
 }
 
