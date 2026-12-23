@@ -231,6 +231,8 @@ func TestAMisspelledKeyInAnEndpointIsAStartupFailure(t *testing.T) {
 		mustContain(t, err.Error(), `"`+key+`"`, "the key that is not one of the endpoint's")
 		mustContain(t, err.Error(), `"public"`, "the endpoint the key was written under")
 		mustContain(t, err.Error(), "max-body-bytes", "the keys an endpoint takes")
+		mustContain(t, err.Error(), "request-encodings", "the decoding keys an endpoint takes")
+		mustContain(t, err.Error(), "max-decoded-body-bytes", "the decoding keys an endpoint takes")
 	}
 }
 
@@ -1375,4 +1377,227 @@ func TestAnExplicitlyEmptyClaimListIsRefusedAfterDecode(t *testing.T) {
 	}
 	mustContain(t, err.Error(), "http.endpoints.public.prefixes", "the key path of the empty list")
 	mustContain(t, err.Error(), "[]", "the value that was refused")
+}
+
+// TestEndpointDecodingKeysResolveThroughConfiguration tests the decoding keys in the three shapes
+// an endpoint can give: codings with their bound, an omitted key, and an explicit empty list.
+func TestEndpointDecodingKeysResolveThroughConfiguration(t *testing.T) {
+	got, decodeErr, runErr := readThrough(t, `{
+		"http": {
+			"listeners": {"backend": {"address": ":8080"}},
+			"endpoints": {
+				"decoding": {
+					"listener": "backend",
+					"prefixes": ["/decoding"],
+					"request-encodings": ["gzip", "deflate"],
+					"max-decoded-body-bytes": 4096
+				},
+				"reversed": {
+					"listener": "backend",
+					"prefixes": ["/reversed"],
+					"request-encodings": ["deflate", "gzip"],
+					"max-decoded-body-bytes": 2048
+				},
+				"omitted": {"listener": "backend", "prefixes": ["/omitted"]},
+				"empty": {
+					"listener": "backend",
+					"prefixes": ["/empty"],
+					"request-encodings": []
+				}
+			}
+		}
+	}`, schema())
+	if runErr != nil || decodeErr != nil {
+		t.Fatalf("the section did not decode: %v", errors.Join(runErr, decodeErr))
+	}
+
+	_, endpoints, err := got.resolve()
+	if err != nil {
+		t.Fatalf("resolving: %v", err)
+	}
+	byName := make(map[string]endpointSettings, len(endpoints))
+	for _, e := range endpoints {
+		byName[e.name] = e
+	}
+	if want := []string{"gzip", "deflate"}; !slices.Equal(byName["decoding"].requestEncodings, want) {
+		t.Errorf("request-encodings resolved to %v, want %v",
+			byName["decoding"].requestEncodings, want)
+	}
+	if bound := byName["decoding"].maxDecodedBodyBytes; bound != 4096 {
+		t.Errorf("max-decoded-body-bytes resolved to %d, want 4096", bound)
+	}
+	if want := []string{"deflate", "gzip"}; !slices.Equal(byName["reversed"].requestEncodings, want) {
+		t.Errorf("request-encodings resolved to %v, want the configuration order %v",
+			byName["reversed"].requestEncodings, want)
+	}
+	for _, name := range []string{"omitted", "empty"} {
+		e := byName[name]
+		if e.requestEncodings != nil {
+			t.Errorf("the %s endpoint resolved its encodings to %v, want nil", name, e.requestEncodings)
+		}
+		if e.maxDecodedBodyBytes != 0 {
+			t.Errorf("the %s endpoint resolved its decoded bound to %d, want 0",
+				name, e.maxDecodedBodyBytes)
+		}
+	}
+}
+
+// TestEndpointDecodingKeysRefusals tests every contradiction between the two decoding keys and
+// each coding the module does not decode, checking that the refusal names the full key path and
+// the refused value.
+func TestEndpointDecodingKeysRefusals(t *testing.T) {
+	cases := []struct {
+		name       string
+		encodings  string
+		bound      string
+		wantKeys   []string
+		wantValues []string
+	}{
+		{
+			name:       "unknown coding",
+			encodings:  `["br"]`,
+			bound:      `1024`,
+			wantKeys:   []string{"http.endpoints.public.request-encodings[0]"},
+			wantValues: []string{`"br"`, `"gzip"`, `"deflate"`},
+		},
+		{
+			name:       "x-gzip is refused in configuration",
+			encodings:  `["x-gzip"]`,
+			bound:      `1024`,
+			wantKeys:   []string{"http.endpoints.public.request-encodings[0]"},
+			wantValues: []string{`"x-gzip"`, `"gzip"`, `"deflate"`},
+		},
+		{
+			name:       "upper case is refused in configuration",
+			encodings:  `["GZIP"]`,
+			bound:      `1024`,
+			wantKeys:   []string{"http.endpoints.public.request-encodings[0]"},
+			wantValues: []string{`"GZIP"`, `"gzip"`, `"deflate"`},
+		},
+		{
+			name:       "duplicate coding",
+			encodings:  `["gzip", "gzip"]`,
+			bound:      `1024`,
+			wantKeys:   []string{"http.endpoints.public.request-encodings[1]"},
+			wantValues: []string{`"gzip"`, "indices 0 and 1"},
+		},
+		{
+			name:       "missing bound",
+			encodings:  `["gzip"]`,
+			wantKeys:   []string{"http.endpoints.public.max-decoded-body-bytes"},
+			wantValues: []string{`"gzip"`},
+		},
+		{
+			name:       "zero bound",
+			encodings:  `["gzip"]`,
+			bound:      `0`,
+			wantKeys:   []string{"http.endpoints.public.max-decoded-body-bytes"},
+			wantValues: []string{"0"},
+		},
+		{
+			name:       "negative bound",
+			encodings:  `["gzip"]`,
+			bound:      `-5`,
+			wantKeys:   []string{"http.endpoints.public.max-decoded-body-bytes"},
+			wantValues: []string{"-5"},
+		},
+		{
+			name:       "bound without encodings",
+			bound:      `1024`,
+			wantKeys:   []string{"http.endpoints.public.max-decoded-body-bytes"},
+			wantValues: []string{"1024", "request-encodings"},
+		},
+		{
+			name:       "bound with an empty encoding list",
+			encodings:  `[]`,
+			bound:      `1024`,
+			wantKeys:   []string{"http.endpoints.public.max-decoded-body-bytes"},
+			wantValues: []string{"1024", "request-encodings"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := `{"listener":"backend","prefixes":["/public"]`
+			if tc.encodings != "" {
+				entry += `,"request-encodings":` + tc.encodings
+			}
+			if tc.bound != "" {
+				entry += `,"max-decoded-body-bytes":` + tc.bound
+			}
+			entry += `}`
+			got, decodeErr, runErr := readThrough(t,
+				`{"http":{"listeners":{"backend":{"address":":8080"}},"endpoints":{"public":`+
+					entry+`}}}`, schema())
+			if decodeErr != nil || runErr != nil {
+				t.Fatalf("the section did not decode: %v", errors.Join(decodeErr, runErr))
+			}
+
+			_, _, err := got.resolve()
+			if err == nil {
+				t.Fatal("the decoding keys resolved, and they cannot both hold")
+			}
+			if !errors.Is(err, ErrInvalidConfig) {
+				t.Fatalf("resolving returned %v, want ErrInvalidConfig", err)
+			}
+			for _, want := range tc.wantKeys {
+				mustContain(t, err.Error(), want, "the full key path of the refused value")
+			}
+			for _, want := range tc.wantValues {
+				mustContain(t, err.Error(), want, "the refused value")
+			}
+		})
+	}
+}
+
+// TestDecodingEndpointRefusesNoRawBodyLimit pins that an endpoint accepting encoded request
+// bodies cannot switch its raw byte limit off.
+func TestDecodingEndpointRefusesNoRawBodyLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		document string
+	}{
+		{
+			name: "an endpoint giving max-body-bytes 0",
+			document: `{
+				"http": {
+					"listeners": {"backend": {"address": ":8080"}},
+					"endpoints": {"public": {
+						"listener": "backend",
+						"max-body-bytes": 0,
+						"request-encodings": ["gzip"],
+						"max-decoded-body-bytes": 1024
+					}}
+				}
+			}`,
+		},
+		{
+			name: "an endpoint default of max-body-bytes 0",
+			document: `{
+				"http": {
+					"endpoint-defaults": {"max-body-bytes": 0},
+					"listeners": {"backend": {"address": ":8080"}},
+					"endpoints": {"public": {
+						"listener": "backend",
+						"request-encodings": ["gzip"],
+						"max-decoded-body-bytes": 1024
+					}}
+				}
+			}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, decodeErr, runErr := readThrough(t, tc.document, schema())
+			if decodeErr != nil || runErr != nil {
+				t.Fatalf("the section did not decode: %v", errors.Join(decodeErr, runErr))
+			}
+			_, _, err := got.resolve()
+			if !errors.Is(err, ErrInvalidConfig) {
+				t.Fatalf("resolving an encoding endpoint without a raw limit returned %v, want ErrInvalidConfig", err)
+			}
+			mustContain(t, err.Error(), "http.endpoints.public.max-body-bytes", "the raw limit key")
+			mustContain(t, err.Error(), "http.endpoints.public.request-encodings", "the encoding key")
+			mustContain(t, err.Error(), "0", "the value of the raw limit")
+			mustContain(t, err.Error(), `"gzip"`, "the coding the endpoint lists")
+		})
+	}
 }

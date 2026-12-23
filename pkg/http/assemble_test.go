@@ -728,6 +728,37 @@ func TestAssembledChainIsListed(t *testing.T) {
 	mustContain(t, written, "routes=1", "the number of routes mounted")
 }
 
+// TestTheChainListsBodyDecodeOnlyWhenEncodingsAreConfigured pins the decoding layer's place in
+// the chain line, after the body limit and before the identify stage, and its absence otherwise.
+func TestTheChainListsBodyDecodeOnlyWhenEncodingsAreConfigured(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		encodings  []string
+		wantDecode bool
+	}{
+		{name: "without encodings", encodings: nil, wantDecode: false},
+		{name: "with an empty encoding list", encodings: []string{}, wantDecode: false},
+		{name: "with an encoding", encodings: []string{"gzip"}, wantDecode: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger, records := newRecordingLogger()
+			mustAssemble(t, decodeSettings(tc.encodings, 1024), nil, logger, func(e Endpoint) {
+				e.Use(Middleware{Name: "guard-layer", Stage: StageGuard, Handler: passThrough})
+				e.Use(Middleware{Name: "identify-layer", Stage: StageIdentify, Handler: passThrough})
+				e.Route(nethttp.MethodGet, "/things", filler)
+			})
+			want := "chain=http:context -> holdAllow -> http:access-log -> http:recovery -> " +
+				"[guard] guard-layer -> http:body-limit"
+			if tc.wantDecode {
+				want += " -> http:body-decode"
+			}
+			want += " -> [identify] identify-layer"
+			mustContain(t, strings.Join(records.at(slog.LevelInfo), "\n"), want,
+				"the chain places the decoding layer only when encodings are configured")
+		})
+	}
+}
+
 // TestAnObserveLayerSeesARecoveredPanicAsANormalReturn names the property the chain's order exists
 // for.
 func TestAnObserveLayerSeesARecoveredPanicAsANormalReturn(t *testing.T) {

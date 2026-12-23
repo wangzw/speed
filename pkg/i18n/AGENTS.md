@@ -176,8 +176,9 @@ message.
   renders an absent zone as UTC.
 - **`pkg/http` imports this package's root only, and the `pkg/authn` root
   package does not import it at all.** `pkg/http` takes the root package up to
-  render the four refusals it writes itself — the no-route 404, the
-  method-not-allowed 405, the body-too-large 413 and the recovered-panic 500 —
+  render the six refusals it writes itself — the no-route 404, the
+  method-not-allowed 405, the body-too-large 413, the recovered-panic 500, the
+  undecodable-body 400 and the unsupported-encoding 415 —
   through an optional `Localizer`, and declares its own catalog for them. The
   root package is standard-library only, so this adds nothing to `pkg/http`'s
   dependency budget and a module that only renders a message carries no
@@ -189,7 +190,7 @@ message.
 - **The module that produces a message renders it.** A problem carries finished
   text in `Title` and `Detail`; the module that raises it renders that text, and
   the entry point's `ErrorResponder` decides the shape alone and carries no
-  language. `pkg/http` renders its own four refusals from its own catalog under
+  language. `pkg/http` renders its own refusals from its own catalog under
   `http.<status>` keys, falling back to `net/http`'s standard text for the
   status when no localizer is assembled or a catalog misses the key; a module
   that raises a problem of its own sets the title it wants. `Type` and `Status`

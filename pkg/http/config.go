@@ -101,6 +101,11 @@ type endpointConfig struct {
 	// for no limit.
 	MaxBodyBytes *int64 `config:"max-body-bytes"`
 
+	// RequestEncodings lists the content codings the request decoding layer accepts; only "gzip" and "deflate" are decoded.
+	RequestEncodings []string `config:"request-encodings"`
+	// MaxDecodedBodyBytes bounds the decoded request body; it is required and positive when RequestEncodings lists a coding, and must be absent otherwise.
+	MaxDecodedBodyBytes *int64 `config:"max-decoded-body-bytes"`
+
 	// TrustedProxies are the networks in front of this endpoint whose forwarded-address headers are believed when the client address is worked out. An omitted key inherits the module-level list; an explicit empty list trusts nobody, the safe default, so a client cannot choose the address Context.ClientIP reports by writing a header.
 	TrustedProxies  []string `config:"trusted-proxies"`
 	RemoteIPHeaders []string `config:"remote-ip-headers"`
@@ -204,6 +209,9 @@ type endpointSettings struct {
 	prefixes []string
 
 	maxBodyBytes int64
+
+	requestEncodings    []string
+	maxDecodedBodyBytes int64
 
 	trustedProxies  []string
 	remoteIPHeaders []string
@@ -435,6 +443,7 @@ func (e endpointConfig) resolve(name string, listeners map[string]struct{}, list
 	moduleTrustedProxies, moduleRemoteIPHeaders []string, defaults endpointDefaults,
 ) (endpointSettings, error) {
 	defaultMax := valueOrDefault(defaults.MaxBodyBytes, defaultMaxBodyBytes)
+	maxBodyBytes := valueOrDefault(e.MaxBodyBytes, defaultMax)
 	if name == reservedEndpointName {
 		return endpointSettings{}, fmt.Errorf(
 			"%w: endpoint %q carries a name this module reserves: a list of endpoint names "+
@@ -469,6 +478,27 @@ func (e endpointConfig) resolve(name string, listeners map[string]struct{}, list
 			"%w: endpoint %q gives max-body-bytes the value %d; 0 removes the limit and a "+
 				"positive number sets it", ErrInvalidConfig, name, *e.MaxBodyBytes)
 	}
+	requestEncodings, maxDecodedBodyBytes, err := e.requestDecoding(name)
+	if err != nil {
+		return endpointSettings{}, err
+	}
+	if len(requestEncodings) > 0 && maxBodyBytes <= 0 {
+		rawKey := fmt.Sprintf("%s.%s.%s.max-body-bytes", configNamespace, endpointsItem, name)
+		encodingsKey := fmt.Sprintf("%s.%s.%s.request-encodings", configNamespace, endpointsItem, name)
+		if e.MaxBodyBytes == nil {
+			return endpointSettings{}, fmt.Errorf(
+				"%w: endpoint %q leaves %s out and %s gives the value 0 while %s lists %s; a "+
+					"request decoding endpoint needs a positive raw byte limit. Give %s a positive "+
+					"number, or drop %s",
+				ErrInvalidConfig, name, rawKey, defaultKeyPath(endpointDefaultsItem, "max-body-bytes"),
+				encodingsKey, quotedList(e.RequestEncodings), rawKey, encodingsKey)
+		}
+		return endpointSettings{}, fmt.Errorf(
+			"%w: endpoint %q gives %s the value 0 while %s lists %s; a request decoding endpoint "+
+				"needs a positive raw byte limit. Give %s a positive number, or drop %s",
+			ErrInvalidConfig, name, rawKey, encodingsKey, quotedList(e.RequestEncodings),
+			rawKey, encodingsKey)
+	}
 	// The trusted proxy networks are validated here rather than only being handed to gin, so a mistyped one names the endpoint and the key it was written under instead of surfacing as gin's parse error from inside the engine.
 	for i, network := range e.TrustedProxies {
 		if validTrustedProxy(network) {
@@ -497,13 +527,65 @@ func (e endpointConfig) resolve(name string, listeners map[string]struct{}, list
 	}
 
 	return endpointSettings{
-		name:            name,
-		listenerName:    e.Listener,
-		prefixes:        prefixes,
-		maxBodyBytes:    valueOrDefault(e.MaxBodyBytes, defaultMax),
-		trustedProxies:  trustedProxies,
-		remoteIPHeaders: remoteIPHeaders,
+		name:                name,
+		listenerName:        e.Listener,
+		prefixes:            prefixes,
+		maxBodyBytes:        maxBodyBytes,
+		requestEncodings:    requestEncodings,
+		maxDecodedBodyBytes: maxDecodedBodyBytes,
+		trustedProxies:      trustedProxies,
+		remoteIPHeaders:     remoteIPHeaders,
 	}, nil
+}
+
+func (e endpointConfig) requestDecoding(name string) ([]string, int64, error) {
+	base := fmt.Sprintf("%s.%s.%s", configNamespace, endpointsItem, name)
+	encodingsKey := base + ".request-encodings"
+	boundKey := base + ".max-decoded-body-bytes"
+
+	if len(e.RequestEncodings) == 0 {
+		if e.MaxDecodedBodyBytes != nil {
+			return nil, 0, fmt.Errorf(
+				"%w: endpoint %q gives %s the value %d while request-encodings names no coding; "+
+					"a decoded-size bound with nothing to decode governs nothing. Drop the key or "+
+					"list the codings under %s",
+				ErrInvalidConfig, name, boundKey, *e.MaxDecodedBodyBytes, encodingsKey)
+		}
+		return nil, 0, nil
+	}
+
+	seen := make(map[string]int, len(e.RequestEncodings))
+	for i, coding := range e.RequestEncodings {
+		if coding != "gzip" && coding != "deflate" {
+			return nil, 0, fmt.Errorf(
+				"%w: endpoint %q gives %s[%d] the value %q, which is not one of the two content "+
+					"codings this module decodes: \"gzip\" and \"deflate\", written exactly in lower "+
+					"case. Write one of those, or drop the key to accept no compressed request body",
+				ErrInvalidConfig, name, encodingsKey, i, coding)
+		}
+		if previous, duplicate := seen[coding]; duplicate {
+			return nil, 0, fmt.Errorf(
+				"%w: endpoint %q gives %s[%d] the value %q, which repeats the coding at index %d: "+
+					"indices %d and %d carry the same coding, and request-encodings lists each "+
+					"coding once",
+				ErrInvalidConfig, name, encodingsKey, i, coding, previous, previous, i)
+		}
+		seen[coding] = i
+	}
+
+	if e.MaxDecodedBodyBytes == nil {
+		return nil, 0, fmt.Errorf(
+			"%w: endpoint %q lists request-encodings %s without giving %s; a listed coding needs "+
+				"a positive bound on the decoded bytes",
+			ErrInvalidConfig, name, quotedList(e.RequestEncodings), boundKey)
+	}
+	if *e.MaxDecodedBodyBytes <= 0 {
+		return nil, 0, fmt.Errorf(
+			"%w: endpoint %q gives %s the value %d; a listed coding needs a positive bound on the "+
+				"decoded bytes",
+			ErrInvalidConfig, name, boundKey, *e.MaxDecodedBodyBytes)
+	}
+	return e.RequestEncodings, *e.MaxDecodedBodyBytes, nil
 }
 
 func validateTrustedProxies(key string, networks []string) error {

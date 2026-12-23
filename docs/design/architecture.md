@@ -237,7 +237,7 @@ graph TD
   http --> iroot
 ```
 
-箭头表示 import。根包只依赖标准库，因而一个只读语言偏好的模块 import 它不拉进任何第三方库；引擎 `pkg/i18n/catalog` 是这一能力目录里唯一用到 `golang.org/x/text`（[REF-golang-x-text](../references.md)）的地方：它用 `language` 在受支持语言集中匹配、用 `feature/plural` 选一条消息的复数类别、用 `message` 与 `number` 按语言格式化数字，`i18n.http` 经 `i18n.Negotiator` 取用协商结果而不自己拉这个库。`i18n.http` 取用 `pkg/http` 的登记接口在每个端挂两层中间件，并以 `(*authn.Gate)(nil)` 作为它内层中间件的 `After` 锚点，因而 import 认证的根包；`i18n.account` 经认证根包的 `Accounts` 读账户属性、并实现根包的 `Provisioner`，因而同样指向它。**认证的根包不 import `pkg/i18n`**，方向是 i18n 指向认证这一侧：需要同时读身份与语言的子包（如 `pkg/authn/login`）import `pkg/i18n`，而认证根包只依赖标准库与自己的内部包这一点不变（[authn](modules/authn/design-authn.md)、不变量 17 的同向精神）。**`pkg/http` import `pkg/i18n` 的根包**：它渲染自己写出的四类拒绝（无匹配路由的 404、方法不允许的 405、请求体超限的 413、接住 panic 的 500），把 `i18n.Localizer` 作为可选依赖取用；取用只到根包，根包只依赖标准库，因而不使入口模块的依赖预算增长（[ADR-i18n-error-rendering](../adr/adr-i18n-error-rendering.md)、[ADR-i18n-locale-type](../adr/adr-i18n-locale-type.md)）。
+箭头表示 import。根包只依赖标准库，因而一个只读语言偏好的模块 import 它不拉进任何第三方库；引擎 `pkg/i18n/catalog` 是这一能力目录里唯一用到 `golang.org/x/text`（[REF-golang-x-text](../references.md)）的地方：它用 `language` 在受支持语言集中匹配、用 `feature/plural` 选一条消息的复数类别、用 `message` 与 `number` 按语言格式化数字，`i18n.http` 经 `i18n.Negotiator` 取用协商结果而不自己拉这个库。`i18n.http` 取用 `pkg/http` 的登记接口在每个端挂两层中间件，并以 `(*authn.Gate)(nil)` 作为它内层中间件的 `After` 锚点，因而 import 认证的根包；`i18n.account` 经认证根包的 `Accounts` 读账户属性、并实现根包的 `Provisioner`，因而同样指向它。**认证的根包不 import `pkg/i18n`**，方向是 i18n 指向认证这一侧：需要同时读身份与语言的子包（如 `pkg/authn/login`）import `pkg/i18n`，而认证根包只依赖标准库与自己的内部包这一点不变（[authn](modules/authn/design-authn.md)、不变量 17 的同向精神）。**`pkg/http` import `pkg/i18n` 的根包**：它渲染自己写出的六类拒绝（无匹配路由的 404、方法不允许的 405、请求体超限的 413、接住 panic 的 500、请求体解码失败的 400、内容编码不受支持的 415），把 `i18n.Localizer` 作为可选依赖取用；取用只到根包，根包只依赖标准库，因而不使入口模块的依赖预算增长（[ADR-i18n-error-rendering](../adr/adr-i18n-error-rendering.md)、[ADR-i18n-locale-type](../adr/adr-i18n-locale-type.md)）。
 
 **特性功能目录的依赖方向**。声明特性的模块分布在多个功能目录里，图中把它们归为一个节点，不逐包罗列。
 
@@ -336,7 +336,7 @@ speed 不引入进程边界。宿主是单一进程，注册表与全部模块�
 
 **每一层为自己产生的启动期错误给出修复动作**。原样外传的失败不在此列：`core` 不加工它，也无从知道它的修法。模块因自行关闭或消解禁用而未进入启用集时，诊断要给出它退出的原因，而非仅报告某个功能没有提供者。
 
-**用户可见的错误文案由产生它的模块渲染**。一条消息由产生它的模块渲染：入口模块 [http](modules/http/design-http.md) 自己写出的四类拒绝（无匹配路由的 404、方法不允许的 405、请求体超限的 413、接住 panic 的 500）从它自己声明的消息目录渲染 `Problem` 的 `Title`；各领域模块在它们有文本要给出时渲染自己的文本，只发机器字段（`Type`、`Status`）的模块不承载文本（[ADR-i18n-rendering-ownership](../adr/adr-i18n-rendering-ownership.md)）。机器码 `Problem.Type` 与状态码 `Problem.Status` 原样保留、不随语言变化；`Problem.Title` 与 `Problem.Detail` 是渲染好的成品文本。决定错误响应结构的接口 `ErrorResponder` 只决定结构、不承载语言（[ADR-i18n-error-rendering](../adr/adr-i18n-error-rendering.md)）。
+**用户可见的错误文案由产生它的模块渲染**。一条消息由产生它的模块渲染：入口模块 [http](modules/http/design-http.md) 自己写出的六类拒绝（无匹配路由的 404、方法不允许的 405、请求体超限的 413、接住 panic 的 500、请求体解码失败的 400、内容编码不受支持的 415）从它自己声明的消息目录渲染 `Problem` 的 `Title`；各领域模块在它们有文本要给出时渲染自己的文本，只发机器字段（`Type`、`Status`）的模块不承载文本（[ADR-i18n-rendering-ownership](../adr/adr-i18n-rendering-ownership.md)）。机器码 `Problem.Type` 与状态码 `Problem.Status` 原样保留、不随语言变化；`Problem.Title` 与 `Problem.Detail` 是渲染好的成品文本。决定错误响应结构的接口 `ErrorResponder` 只决定结构、不承载语言（[ADR-i18n-error-rendering](../adr/adr-i18n-error-rendering.md)）。
 
 ### 并发模型
 
