@@ -1,11 +1,14 @@
 package mount
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/vislake/speed/pkg/authn/internal/mount"
+	"github.com/vislake/speed/pkg/core"
 	speedhttp "github.com/vislake/speed/pkg/http"
 )
 
@@ -106,19 +109,22 @@ func TestTenantScopedGroupsTakeTheSharedGuard(t *testing.T) {
 // TestATenantScopeRegistrationNeedsThePathTenantGuard holds that a
 // tenant-scoped group cannot be mounted on a bare chain.
 func TestATenantScopeRegistrationNeedsThePathTenantGuard(t *testing.T) {
-	text, panicked := panicText(func() {
-		_ = stack{
-			body:   scopedOn(`"default":"account","tenants":"api"`),
-			router: &standInRouter{names: []string{"account", "api"}, ledger: &ledger{}},
-			gate:   standInGate{ledger: &ledger{}}, realGateModule: true,
-			register: func(m mount.Mounter) {
-				m.Guarded("GET", "/members", handler, mount.InScope(speedhttp.ScopeTenants))
-			},
-		}.drive(t, nothing)
-	})
-	if !panicked {
-		t.Fatal("a tenant-scoped route mounted with no path-tenant guard did not panic")
+	err := stack{
+		body:   scopedOn(`"default":"account","tenants":"api"`),
+		router: &standInRouter{names: []string{"account", "api"}, ledger: &ledger{}},
+		gate:   standInGate{ledger: &ledger{}}, realGateModule: true,
+		register: func(m mount.Mounter) {
+			m.Guarded("GET", "/members", handler, mount.InScope(speedhttp.ScopeTenants))
+		},
+	}.drive(t, nothing)
+	if !errors.Is(err, core.ErrCallbackPanicked) {
+		t.Fatalf("a tenant-scoped route mounted with no path-tenant guard returned %v, want an error matching core.ErrCallbackPanicked", err)
 	}
+	var panicked *core.CallbackPanic
+	if !errors.As(err, &panicked) {
+		t.Fatalf("the drive returned %v, want a *core.CallbackPanic", err)
+	}
+	text := fmt.Sprint(panicked.Value)
 	for _, want := range []string{"path-tenant guard", "tenants", "/members"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the panic %q does not name %q", text, want)
@@ -128,20 +134,23 @@ func TestATenantScopeRegistrationNeedsThePathTenantGuard(t *testing.T) {
 
 // TestTheTenantScopesEndpointMustBeNamed holds that the tenant scope has no fallback.
 func TestTheTenantScopesEndpointMustBeNamed(t *testing.T) {
-	text, panicked := panicText(func() {
-		_ = stack{
-			body:   `{}`,
-			router: &standInRouter{names: []string{"main"}, ledger: &ledger{}},
-			gate:   standInGate{ledger: &ledger{}}, realGateModule: true,
-			routeGuard: passthroughGuard{},
-			register: func(m mount.Mounter) {
-				m.Guarded("GET", "/members", handler, mount.InScope(speedhttp.ScopeTenants))
-			},
-		}.drive(t, nothing)
-	})
-	if !panicked {
-		t.Fatal("a tenant-scoped route mounted with no tenant endpoint configured did not panic")
+	err := stack{
+		body:   `{}`,
+		router: &standInRouter{names: []string{"main"}, ledger: &ledger{}},
+		gate:   standInGate{ledger: &ledger{}}, realGateModule: true,
+		routeGuard: passthroughGuard{},
+		register: func(m mount.Mounter) {
+			m.Guarded("GET", "/members", handler, mount.InScope(speedhttp.ScopeTenants))
+		},
+	}.drive(t, nothing)
+	if !errors.Is(err, core.ErrCallbackPanicked) {
+		t.Fatalf("a tenant-scoped route mounted with no tenant endpoint configured returned %v, want an error matching core.ErrCallbackPanicked", err)
 	}
+	var panicked *core.CallbackPanic
+	if !errors.As(err, &panicked) {
+		t.Fatalf("the drive returned %v, want a *core.CallbackPanic", err)
+	}
+	text := fmt.Sprint(panicked.Value)
 	for _, want := range []string{"authn.gate.mount.endpoints.tenants", "tenants", "/members"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the panic %q does not name %q", text, want)
