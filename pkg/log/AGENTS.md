@@ -28,10 +28,10 @@ The API is the package's godoc.
   that registers a sensitive key name or a value shape on anyone's behalf is
   the shape to reject: which names and shapes are sensitive in a process is
   knowledge this package does not have. The matcher constructors
-  (`LiteralMatcher`, `URLUserinfoMatcher`, `BearerTokenMatcher`,
-  `KeyValueMatcher`) build a `Matcher` and register nothing; a shape whose
-  boundary no standard fixes, such as which query keys carry a secret, gets
-  no constructor.
+  (`LiteralMatcher`, `URLUserinfoMatcher`, `AuthSchemeMatcher`,
+  `BearerTokenMatcher`, `KeyValueMatcher`) build a `Matcher` and register
+  nothing; a shape whose boundary no standard fixes, such as which query keys
+  carry a secret, gets no constructor.
 
 - **The calling surface is the standard library's `*slog.Logger`; this
   package defines no logging API of its own.** A call site writes through
