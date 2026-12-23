@@ -29,7 +29,7 @@ const (
 // subdirectory a migration set keeps this engine's files in.
 const Dialect = db.SQLite
 
-// Dialector binds the SQLite driver to a connection locator, for pkg/db to open the handle with. A locator that puts its connections in shared-cache mode is refused: awaiting a table lock there is not bounded by the busy timeout, and only a context that never ends (no cancellation and no deadline) leaves it unbounded.
+// Dialector binds the SQLite driver to a connection locator, for pkg/db to open the handle with. A connection outside the assembly is gorm.Open(Dialector(dsn), …) followed by DB(), carrying the same driver and defaults as the delivered connection; the driver's registered name is not part of the API. A locator that puts its connections in shared-cache mode is refused: awaiting a table lock there is not bounded by the busy timeout, and only a context that never ends (no cancellation and no deadline) leaves it unbounded.
 func Dialector(dsn string) gorm.Dialector {
 	dialector := &sqlitedialect.Dialector{DriverName: driverName, DSN: dsn}
 	if sharesCache(dsn) {

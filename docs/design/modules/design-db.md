@@ -13,6 +13,7 @@
 - 提供自建额外连接的途径，供访问交付的那个库之外的库。
 - 提供在有界等待内取一条连接的途径，供模块在交给它的句柄上发出自己的语句（[ADR-db-waits](../../adr/adr-db-waits.md)）。
 - 关闭连接，释放连接池中的全部连接。
+- SQLite 实现另提供两项不经装配的文件运维：离线的完整性检查与一致快照。
 
 本功能目录由接口包与实现子包组成：`pkg/db` 根包提供功能接口、资源类型与各子包共用的逻辑，自身不注册模块；`pkg/db/postgres` 与 `pkg/db/sqlite` 各注册一个模块，模块名为 `db.postgres` 与 `db.sqlite`，交付同一个功能并各自声明排他。模块名是它在诊断输出与启用结果查询中的身份，与它的配置命名空间同名。下文的“本模块”指其中被启用的那一个。
 
@@ -30,6 +31,7 @@
 - **额外的连接不进装配。** 经 `Open` 建立的连接不由本模块持有、不施加迁移、不参与依赖定序，也无法被别的模块按功能取用；它是调用方自己的东西（[ADR-db-multiplicity](../../adr/adr-db-multiplicity.md)）。
 - **不编写任何迁移。** 表属于声明它们的模块，本模块只应用。
 - **不提供反向迁移。** 迁移只有前进方向。撤销一次已施加的变更，由声明它的模块写一条新的前进迁移完成，本模块不认识“回退到某个版本”这件事。
+- **不安排检查与快照。** 何时检查、何时快照、保留几份、旧快照怎样清理，是宿主的运维策略；SQLite 实现只给出检查与快照这两个动作（见外部接口契约的 SQLite 文件的运维）。
 
 ## 外部接口契约
 
@@ -179,6 +181,34 @@ type Plugin struct {
 同样包一层结构体，理由与 `Migrations` 相同而强度不同：`gorm.Plugin` 要求 `Initialize(*gorm.DB) error`，无关声明不易意外满足它，包装在这里主要是让资源的声明形态一致。
 
 一条声明里没有可安装的东西，即 nil 接口或带类型的 nil 指针（`db.Plugin{Plugin: (*T)(nil)}`，普通 nil 判据挡不住），在收集阶段判 `ErrPluginFailed` 并点名声明它的模块，此时连接都还没开。
+
+**SQLite 文件的运维**。SQLite 实现子包另导出两个函数与四个哨兵，供宿主在装配之前或装配之外检查、快照一个数据库文件：
+
+```go
+var ErrCorrupt, ErrIO, ErrUnreadable, ErrHotJournal error
+
+func CheckIntegrity(ctx context.Context, dsn string) error
+func Snapshot(ctx context.Context, dsn, target string) error
+```
+
+两者都按配置一节的读法读定位符，只取其中的文件名，只接受 SQLite 默认的操作系统 VFS，指定其他 VFS 的定位符直接失败。其余参数（`_pragma`、`_txlock`、`_time_format` 之类）不施加：那些是给交付连接的设置，其中改日志模式的一类会写库，而这两个函数只读源库。宿主因此可以直接传入配置里的 `dsn`。它们各自开一条只读连接，不经本模块的 `New`，不装插件，不写日志，返回之前关掉。只属于单条连接的库（内存库、临时库、私有的 `memdb` 库）与共用的 `memdb` 库没有可供另一条连接读的文件，两者对它们也直接失败。等锁的忙等时限是 5 秒，`ctx` 结束时以它的错误提前结束。
+
+**完整性检查是离线的。** `CheckIntegrity` 跑 SQLite 的 `integrity_check`，库健康时返回 nil。它不改动库文件；库旁边没有 `-wal` 文件时，它一个文件也不新建；有 `-wal` 时，它读其中已提交的内容，不做检查点，只可能新建或更新 SQLite 读 WAL 所需的 `-shm`。它假定检查期间没有别的连接写这个库，有写入时结果没有保证，可能误报损坏。库旁边有热日志（写事务中断留下、下一次以写方式打开时要回滚的回滚日志）时，它不回滚，以 `ErrHotJournal` 失败。长度为零的文件是一个空库，即使旁边有 `-wal` 或热日志也如此：`CheckIntegrity` 不打开它，直接返回 nil，旁边的文件原样不动。
+
+**快照是一致的。** `Snapshot` 在一个读事务里把源库完整复制到 `target`：内容是某一时刻已提交的全部数据，WAL 里尚未检查点的提交在内，未提交的不在内；复制期间的写入不破坏这份一致。源库处于 WAL 模式时，别的连接照常写；处于回滚日志模式时，快照整个复制过程一直持有共享锁，写方的提交要等复制结束，写方按它自己连接的忙等时限等待，等过了，提交以 `SQLITE_BUSY` 失败。快照不对源库做完整性检查：源库已有的损坏会原样带进快照，要确认快照完好，对它另跑 `CheckIntegrity`。它先写 `target` 所在目录里的一个临时文件，同步到盘后原子改名为 `target`，再同步目录；已有的 `target` 文件整个换成新快照。失败时临时文件删掉，`target` 原有的内容不变。`target` 的上级目录须已存在，本函数不建目录；`target` 是一个目录、与源库是同一个文件、是源库的 `-wal`、`-journal` 或 `-shm`，或者它旁边已有 `-wal`、`-journal` 或 `-shm` 文件时，直接失败，什么也不写。快照文件只允许属主读写。长度为零的源库是一个空库：`Snapshot` 不打开它，直接按与其他快照相同的临时文件、同步与改名规则写一个空的目标文件。源库只在调用期间打开，库文件的内容不变，不做检查点；源库处于 WAL 模式时，SQLite 读它所需的 `-wal` 与 `-shm` 可能新建在库旁边。
+
+**失败的分类。** 两者的错误按下表包裹至多一个哨兵，驱动的原始错误留在错误链上，`errors.Is` 与 `errors.As` 都可判。不属于下表的失败不包裹哨兵：等锁超时、`ctx` 结束、被拒的定位符、检查结果行的扫描失败、`target` 一侧的失败都是。错误文本点名库文件的路径，不回显定位符的其余部分。
+
+| 哨兵 | 条件 |
+|---|---|
+| `ErrCorrupt` | 库已损坏（`integrity_check` 报告了问题，或 SQLite 报 `SQLITE_CORRUPT` 或其扩展码），或文件不是 SQLite 库（`SQLITE_NOTADB`） |
+| `ErrIO` | 文件打开后读取时的 IO 错误（`SQLITE_IOERR` 或其扩展码，或读文件的系统调用失败） |
+| `ErrUnreadable` | 库文件不存在、没有读权限、不是普通文件，路径解析失败（`ENOTDIR`、`ENAMETOOLONG`、`ELOOP`），或打开文件、读取文件信息时的其他系统错误（如 `EMFILE`） |
+| `ErrHotJournal` | 库旁边有热日志 |
+
+`integrity_check` 报告问题时，错误文本带上它报出的前几条。这四个哨兵属于 SQLite 实现子包，不进根包的哨兵表：那张表只给启动期的失败分类（见错误与失败语义）。
+
+**驱动名不导出。** 要一条不经装配、不装插件的 SQLite 连接，写 `gorm.Open(sqlite.Dialector(dsn), …)` 之后取 `DB()`：它与交付的连接走同一个驱动、补同样的缺省设置。驱动注册用的名字是内部细节，不是接口的一部分。
 
 **对外接口**。`Database`、`Migrations`、`Plugin` 与 `Connection` 是本模块与其他模块之间的接口，约束拒绝落在 `gorm.ErrDuplicatedKey` 与 `gorm.ErrForeignKeyViolated` 上这一条同属接口。`*gorm.DB` 出现在接口上，GORM 的不兼容升级因此直达依赖方，这是封装型模块接受的代价（[ADR-module-packaging](../../adr/adr-module-packaging.md)）。
 
@@ -449,7 +479,7 @@ sequenceDiagram
 
 取用日志的失败不在上表：缺提供者不是失败，本模块按缺席回退到进程根 logger；缺提供者之外的查找错误（有实例的提供者多于一个的 `core.ErrAmbiguousProvider` 即是）终止启动，错误点名本模块，并以 `%w` 保持查找自己的错误完好；提供者交不出 logger 时也终止启动，错误点名本模块（见日志一节）。
 
-以上都是启动期的失败。加解密在运行期发生：密钥缺失、密文损坏、密钥与密文不匹配，以及字段级加密一节拒绝的那些读写，都在那时暴露，由 GORM 把错误带回调用点；被拒绝的 `Row` 经它交回的那一行报出（见字段级加密一节）。本模块不为它们另立哨兵：启动期的哨兵表供宿主在启动失败时分类，而运行期的错误落在具体那一次查询上，由发出它的代码处理。约束拒绝也是运行期的错误，同样不进这张表：它落在 GORM 已有的 `gorm.ErrDuplicatedKey` 与 `gorm.ErrForeignKeyViolated` 上（见外部接口契约的约束拒绝）。
+以上都是启动期的失败。加解密在运行期发生：密钥缺失、密文损坏、密钥与密文不匹配，以及字段级加密一节拒绝的那些读写，都在那时暴露，由 GORM 把错误带回调用点；被拒绝的 `Row` 经它交回的那一行报出（见字段级加密一节）。本模块不为它们另立哨兵：启动期的哨兵表供宿主在启动失败时分类，而运行期的错误落在具体那一次查询上，由发出它的代码处理。约束拒绝也是运行期的错误，同样不进这张表：它落在 GORM 已有的 `gorm.ErrDuplicatedKey` 与 `gorm.ErrForeignKeyViolated` 上（见外部接口契约的约束拒绝）。SQLite 文件的完整性检查与快照不经装配，它们的失败也不进这张表，落在 SQLite 实现子包自己的四个哨兵上（见外部接口契约的 SQLite 文件的运维）。
 
 `Migrate` 中途失败会留下已施加的部分。该部分不在回滚范围内，也无法回滚：注册表的回滚只驱动 `Stop` 与 `Close`，而数据变更不因此撤销。这是迁移这件事本身的性质。
 
@@ -501,6 +531,7 @@ sequenceDiagram
 | 经日志模块写出的不带值的语句日志 | 已实现 | `pkg/db/logger.go` `statementLogger`、`failureClasses`、`pkg/db/module.go` `Spec.logger`、`pkg/db/handle.go` `database`、`pkg/db/open.go` `openHandle` |
 | 凭据的脱敏登记 | 已实现 | `pkg/db/module.go` `(Spec).logger`；`pkg/db/secrecy_test.go` |
 | SQLite 被拒提交的回滚 | 已实现 | `pkg/db/sqlite/transactions.go` `transaction.Commit` |
+| SQLite 文件的完整性检查与一致快照 | 已实现 | `pkg/db/sqlite/integrity.go` `CheckIntegrity`、`ErrCorrupt`、`ErrIO`、`ErrUnreadable`、`ErrHotJournal`、`pkg/db/sqlite/snapshot.go` `Snapshot` |
 | 插件的安装 | 已实现 | `pkg/db/plugins.go` `collectPlugins`、`installPlugins`、`pkg/db/handle.go` `newDatabase` |
 | 预置实例的拒收与 `ErrForeignInstance` | 已实现 | `pkg/db/module.go` `NewModule`、`Spec.ownProduct`、`closeInstance`、`deliveredHandle`、`pkg/db/errors.go` `ErrForeignInstance` |
 | 迁移的收齐与应用 | 已实现 | `pkg/db/migrate.go` `collectMigrations`、`applyMigrations` |

@@ -356,6 +356,27 @@ The API is the package's godoc, the root package's and each subpackage's. Read
 - **Every wrap uses `%w`.** A `%v` leaves the text all but identical and makes
   the sentinel unreachable, which is the failure the note in `errors.go` exists
   to prevent; the error-chain cases hold each path to it.
+- **The SQLite file operations stand outside the assembly** (`CheckIntegrity`,
+  `Snapshot`). Each reads only the file name out of the locator and accepts
+  only SQLite's default operating-system VFS (a locator naming another VFS is
+  refused), applies none of its other parameters, opens one read-only connection
+  of its own, installs no plugin, logs nothing, and closes the connection before
+  it returns. The integrity check is offline: it never writes the database,
+  creates no file beside a database that has no `-wal`, never rolls a hot
+  journal back (it fails with `ErrHotJournal`), and promises nothing while
+  another connection writes. A zero-length database is healthy and never
+  opened: `CheckIntegrity` returns nil and `Snapshot` writes an empty target
+  atomically. The snapshot runs in one read transaction, so concurrent writers
+  do not break it; it writes a temporary file in the target's directory, syncs
+  it, renames it over the target and syncs the directory, and removes the
+  temporary file on failure. A failure wraps at most one of the subpackage's
+  sentinels `ErrCorrupt`, `ErrIO`, `ErrUnreadable` and `ErrHotJournal`, with the
+  driver's error left in the chain; they are not entries of the root package's
+  sentinel table. The driver's registered name stays unexported: a raw
+  connection is `gorm.Open(sqlite.Dialector(dsn), …)` followed by `DB()`.
+  `Snapshot` refuses a target that is a directory, the source itself, one of the
+  source's `-wal`, `-journal` or `-shm`, or one with such a file beside it,
+  before writing anything.
 
 ## How an engine contributes
 
