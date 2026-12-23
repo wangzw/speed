@@ -9,7 +9,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/vislake/speed/pkg/clock"
 )
+
+func openWriters(outputs []resolvedOutput) ([]*destWriter, func(), error) {
+	return openWritersWithClock(outputs, clock.Real())
+}
 
 type recordingSink struct {
 	err      error

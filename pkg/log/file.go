@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/vislake/speed/pkg/clock"
 )
 
 const fileMode = 0o600
@@ -27,7 +29,7 @@ type rotatingFile struct {
 	f    *os.File
 	size int64
 
-	now                   func() time.Time
+	clock                 clock.Clock
 	pruneInterval         time.Duration
 	lock                  sync.Locker
 	stop                  chan struct{}
@@ -40,12 +42,16 @@ type rotatingFile struct {
 const backgroundPruneInterval = time.Hour
 
 func openRotatingFile(path string, params fileParams) (*rotatingFile, error) {
-	return newRotatingFile(path, int64(params.maxSizeMB)<<20, params.maxFiles, params.maxAgeDays,
-		time.Now, backgroundPruneInterval)
+	return openRotatingFileWithClock(path, params, clock.Real())
 }
 
-func newRotatingFile(path string, maxSize int64, maxFiles, maxAgeDays int,
-	now func() time.Time, pruneInterval time.Duration,
+func openRotatingFileWithClock(path string, params fileParams, c clock.Clock) (*rotatingFile, error) {
+	return newRotatingFileOnClock(path, int64(params.maxSizeMB)<<20, params.maxFiles, params.maxAgeDays,
+		c, backgroundPruneInterval)
+}
+
+func newRotatingFileOnClock(path string, maxSize int64, maxFiles, maxAgeDays int,
+	c clock.Clock, pruneInterval time.Duration,
 ) (*rotatingFile, error) {
 	ext := filepath.Ext(path)
 	rf := &rotatingFile{
@@ -56,7 +62,7 @@ func newRotatingFile(path string, maxSize int64, maxFiles, maxAgeDays int,
 		maxSize:       maxSize,
 		maxFiles:      maxFiles,
 		maxAgeDays:    maxAgeDays,
-		now:           now,
+		clock:         c,
 		pruneInterval: pruneInterval,
 	}
 	//nolint:gosec // G304: the path comes from the host's own log configuration and resolveOutput already refused an empty one, so there is no wider input to narrow.
@@ -126,7 +132,7 @@ func (rf *rotatingFile) rotate() error {
 }
 
 func (rf *rotatingFile) archiveName() string {
-	stamp := rf.now().Format(archiveStamp)
+	stamp := rf.clock.Now().Format(archiveStamp)
 	name := filepath.Join(rf.dir, rf.prefix+"-"+stamp+rf.ext)
 	for seq := 1; seq <= maxArchiveSequence; seq++ {
 		if _, err := os.Lstat(name); err != nil {
@@ -134,7 +140,7 @@ func (rf *rotatingFile) archiveName() string {
 		}
 		name = filepath.Join(rf.dir, rf.prefix+"-"+stamp+"-"+strconv.Itoa(seq)+rf.ext)
 	}
-	return filepath.Join(rf.dir, fmt.Sprintf("%s-%s-%d%s", rf.prefix, stamp, rf.now().Nanosecond(), rf.ext))
+	return filepath.Join(rf.dir, fmt.Sprintf("%s-%s-%d%s", rf.prefix, stamp, rf.clock.Now().Nanosecond(), rf.ext))
 }
 
 const maxArchiveSequence = 1000

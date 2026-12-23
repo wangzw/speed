@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/vislake/speed/pkg/clock"
 )
 
 type archiveFile struct {
@@ -41,7 +43,7 @@ func (rf *rotatingFile) prune() {
 		}
 		return b.seq - a.seq
 	})
-	cutoff := rf.now().AddDate(0, 0, -rf.maxAgeDays)
+	cutoff := rf.clock.Now().AddDate(0, 0, -rf.maxAgeDays)
 	failed := false
 	for i, a := range archives {
 		overCount := rf.maxFiles > 0 && i >= rf.maxFiles
@@ -97,19 +99,17 @@ func (rf *rotatingFile) startBackground(mu sync.Locker) {
 	rf.lock = mu
 	rf.stop = make(chan struct{})
 	rf.done = make(chan struct{})
-	go rf.backgroundPrune()
+	go rf.backgroundPrune(rf.clock.NewTicker(rf.pruneInterval))
 }
 
-func (rf *rotatingFile) backgroundPrune() {
+func (rf *rotatingFile) backgroundPrune(ticker clock.Ticker) {
 	defer close(rf.done)
-
-	ticker := time.NewTicker(rf.pruneInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-rf.stop:
 			return
-		case <-ticker.C:
+		case <-ticker.C():
 			rf.lock.Lock()
 			rf.prune()
 			rf.lock.Unlock()
