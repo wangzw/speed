@@ -40,6 +40,24 @@ describe('ApiError', () => {
     expect(error.attempts).toBe(1)
   })
 
+  it('carries problem extension members, and leaves them undefined without them', () => {
+    const extensions = Object.freeze({ remaining: 3 })
+    const withExtensions = new ApiError({
+      status: 409,
+      code: 'quota.exhausted',
+      extensions,
+      attempts: 1,
+    })
+    expect(withExtensions.extensions).toBe(extensions)
+
+    const withoutExtensions = new ApiError({
+      status: 409,
+      code: 'quota.exhausted',
+      attempts: 1,
+    })
+    expect(withoutExtensions.extensions).toBeUndefined()
+  })
+
   it('carries the Retry-After wait, and leaves it undefined without one', () => {
     const throttled = new ApiError({
       status: 429,

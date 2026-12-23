@@ -54,6 +54,12 @@ export interface ApiErrorInit {
   readonly params?: Readonly<Record<string, unknown>>
   /** Field-level validation failures, when the envelope carried them. */
   readonly details?: readonly FieldError[]
+  /**
+   * Problem extension members: top-level members of an
+   * `application/problem+json` body other than `type`, `title`, `status`,
+   * `detail` and `instance`.
+   */
+  readonly extensions?: Readonly<Record<string, unknown>>
   /** The Retry-After delay a 429/503 response asked for, in milliseconds. */
   readonly retryAfterMs?: number
   /** HTTP attempts made for this request (1 = no retry happened). */
@@ -92,6 +98,13 @@ export class ApiError extends Error {
   readonly traceId: string | undefined
   readonly params: Readonly<Record<string, unknown>> | undefined
   readonly details: readonly FieldError[] | undefined
+  /**
+   * For a non-2xx response whose media type is `application/problem+json`
+   * and whose body is a JSON object: every top-level member other than the
+   * reserved five (`type`, `title`, `status`, `detail`, `instance`), frozen,
+   * `{}` when there are none. `undefined` for every other failure.
+   */
+  readonly extensions: Readonly<Record<string, unknown>> | undefined
   readonly retryAfterMs: number | undefined
   readonly attempts: number
   readonly auth: boolean
@@ -106,6 +119,7 @@ export class ApiError extends Error {
     this.traceId = init.traceId
     this.params = init.params
     this.details = init.details
+    this.extensions = init.extensions
     this.retryAfterMs = init.retryAfterMs
     this.attempts = init.attempts
     this.auth = init.status === 401

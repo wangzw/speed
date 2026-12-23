@@ -201,6 +201,19 @@ interface Envelope {
   details: FieldError[] | undefined
 }
 
+interface ParsedErrorBody {
+  envelope: Envelope | undefined
+  extensions: Readonly<Record<string, unknown>> | undefined
+}
+
+const RESERVED_PROBLEM_MEMBERS = new Set([
+  'type',
+  'title',
+  'status',
+  'detail',
+  'instance',
+])
+
 function envelopeCode(candidate: Record<string, unknown>): string | undefined {
   if (typeof candidate.code === 'string') {
     return candidate.code
@@ -211,20 +224,7 @@ function envelopeCode(candidate: Record<string, unknown>): string | undefined {
   return undefined
 }
 
-function parseEnvelope(text: string | null): Envelope | undefined {
-  if (text === null || text.trim() === '') {
-    return undefined
-  }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(text)
-  } catch {
-    return undefined
-  }
-  if (typeof parsed !== 'object' || parsed === null) {
-    return undefined
-  }
-  const candidate = parsed as Record<string, unknown>
+function parseEnvelope(candidate: Record<string, unknown>): Envelope | undefined {
   const code = envelopeCode(candidate)
   if (code === undefined || code.startsWith('client.')) {
     return undefined
@@ -253,6 +253,49 @@ function parseEnvelope(text: string | null): Envelope | undefined {
     envelope.details = parseFieldErrors(candidate.details)
   }
   return envelope
+}
+
+function isProblemMediaType(contentType: string | null): boolean {
+  const mediaType = (contentType ?? '').split(';', 1)[0]?.trim().toLowerCase()
+  return mediaType === 'application/problem+json'
+}
+
+function problemExtensions(
+  candidate: Record<string, unknown>,
+): Readonly<Record<string, unknown>> {
+  const entries = Object.entries(candidate).filter(
+    ([name]) => !RESERVED_PROBLEM_MEMBERS.has(name),
+  )
+  return Object.freeze(Object.fromEntries(entries))
+}
+
+function parseErrorBody(
+  text: string | null,
+  contentType: string | null,
+): ParsedErrorBody {
+  if (text === null || text.trim() === '') {
+    return { envelope: undefined, extensions: undefined }
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return { envelope: undefined, extensions: undefined }
+  }
+  if (
+    typeof parsed !== 'object' ||
+    parsed === null ||
+    Array.isArray(parsed)
+  ) {
+    return { envelope: undefined, extensions: undefined }
+  }
+  const candidate = parsed as Record<string, unknown>
+  return {
+    envelope: parseEnvelope(candidate),
+    extensions: isProblemMediaType(contentType)
+      ? problemExtensions(candidate)
+      : undefined,
+  }
 }
 
 function parseFieldErrors(entries: unknown[]): FieldError[] {
@@ -373,17 +416,20 @@ function retryDelayFor(
   return retryDelayMs(retryIndex, policy)
 }
 
-async function readEnvelope(
+async function readErrorBody(
   outcome: HttpOutcome,
-): Promise<Envelope | undefined> {
+): Promise<ParsedErrorBody> {
   const read = await outcome.readBody()
   if (read.kind === 'text') {
-    return parseEnvelope(read.text)
+    return parseErrorBody(
+      read.text,
+      outcome.response.headers.get('content-type'),
+    )
   }
   if (read.kind === 'aborted') {
     throw new DOMException('The operation was aborted.', 'AbortError')
   }
-  return undefined
+  return { envelope: undefined, extensions: undefined }
 }
 
 function retryAfterOf(outcome: HttpOutcome): number | undefined {
@@ -397,9 +443,10 @@ function retryAfterOf(outcome: HttpOutcome): number | undefined {
 
 function envelopeError(
   outcome: HttpOutcome,
-  envelope: Envelope | undefined,
+  body: ParsedErrorBody,
   attempts: number,
 ): ApiError {
+  const envelope = body.envelope
   if (envelope !== undefined) {
     return new ApiError({
       status: outcome.status,
@@ -408,6 +455,7 @@ function envelopeError(
       message: envelope.message,
       params: envelope.params,
       details: envelope.details,
+      extensions: body.extensions,
       retryAfterMs: retryAfterOf(outcome),
       attempts,
     })
@@ -415,6 +463,7 @@ function envelopeError(
   return new ApiError({
     status: outcome.status,
     code: httpErrorCode(outcome.status),
+    extensions: body.extensions,
     retryAfterMs: retryAfterOf(outcome),
     attempts,
   })
@@ -942,7 +991,8 @@ export function createClient(options: ClientOptions): SpeedClient {
                 continue
               }
               outcome.resumeTimeout()
-              const envelope = await readEnvelope(outcome)
+              const body = await readErrorBody(outcome)
+              const envelope = body.envelope
               reporter.warn('access token refresh failed', {
                 status: outcome.status,
                 ...(envelope === undefined
@@ -954,9 +1004,9 @@ export function createClient(options: ClientOptions): SpeedClient {
                         trace_id: envelope.traceId,
                       }),
               })
-              throw envelopeError(outcome, envelope, attempts)
+              throw envelopeError(outcome, body, attempts)
             }
-            throw envelopeError(outcome, await readEnvelope(outcome), attempts)
+            throw envelopeError(outcome, await readErrorBody(outcome), attempts)
           }
 
           if (
@@ -972,7 +1022,7 @@ export function createClient(options: ClientOptions): SpeedClient {
             continue
           }
 
-          throw envelopeError(outcome, await readEnvelope(outcome), attempts)
+          throw envelopeError(outcome, await readErrorBody(outcome), attempts)
         } finally {
           outcome.dispose()
         }

@@ -63,7 +63,11 @@ this one may issue HTTP requests itself.
   underscore) -- plus its traceId/params/message/details whenever the
   backend sent them (`parseEnvelope` must never demand `traceId`, which
   no backend sends), and a 429/503 `Retry-After` header lands as
-  `retryAfterMs` on the ApiError; a body with neither a `code` nor a
+  `retryAfterMs` on the ApiError; a non-2xx `application/problem+json` body
+  that is a JSON object also lands every top-level member other than `type`,
+  `title`, `status`, `detail` and `instance` in `extensions` (an empty object
+  when it has none, `undefined` for any other response), whether or not a
+  module code was derived; a body with neither a `code` nor a
   `urn:speed:` `type` synthesizes a reserved `client.*` code (`client.network`,
   `client.timeout`, `client.protocol`, `client.html`,
   `client.http.<status>`). The

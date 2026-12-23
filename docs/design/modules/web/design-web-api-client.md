@@ -12,7 +12,7 @@ api-client 是前端唯一的传输运行时，位于依赖图的底部，向上
 - **静默的 401 单飞刷新。** 配了刷新钩子时，一次**带了凭据**（bearer 令牌，或凭据模式声明了 cookie 时会带的同源 cookie）的 401 触发一次刷新（并发的 401 共享同一次进行中的刷新），随后原请求重试恰一次；凭据为空的 401 不经刷新路径，原样抛出。
 - **仅幂等、仅瞬时的重试。** `GET`／`HEAD`／`OPTIONS` 上的 429（honour `Retry-After`）、502／503／504、网络失败与超时按策略重试，其余一律不重试。
 - **每次交换一条超时，调用方取消原样透传。** `timeoutMs` 界定一次 HTTP 交换（一次发送加其正文读取）；调用方传入的 `AbortSignal` 中止时以原生 `AbortError` 拒绝，不包裹、不重试。
-- **`ApiError` 归一。** 后端以 RFC 9457（[REF-rfc9457](../../../references.md)）问题对象作答（机器可读的类在 `type`，取值 `urn:speed:<模块>:<码>`，正文不带 `code` 成员），本包从 `type` 推得模块码 `<模块>.<码>`（码段里的连字符归一为下划线，`urn:speed:objectstore:not-found` 变为 `objectstore.not_found`），并保留后端给了的 `traceId`／`params`／`message`／`details`；带 `code` 成员的信封以 `code` 为准；两者都没有的应答取本包保留的 `client.*` 码。429 或 503 应答带 `Retry-After`（秒数或 HTTP 日期）时，解析出的等待毫秒数作为 `retryAfterMs` 落在 `ApiError` 上，解析失败或缺头时为 `undefined`。
+- **`ApiError` 归一。** 后端以 RFC 9457（[REF-rfc9457](../../../references.md)）问题对象作答（机器可读的类在 `type`，取值 `urn:speed:<模块>:<码>`，正文不带 `code` 成员），本包从 `type` 推得模块码 `<模块>.<码>`（码段里的连字符归一为下划线，`urn:speed:objectstore:not-found` 变为 `objectstore.not_found`），并保留后端给了的 `traceId`／`params`／`message`／`details`；应答的媒体类型是 `application/problem+json`、正文是 JSON 对象时，五个保留成员（`type`、`title`、`status`、`detail`、`instance`）之外的顶层成员原样放进 `extensions`，不论能否推得模块码；带 `code` 成员的信封以 `code` 为准；两者都没有的应答取本包保留的 `client.*` 码。429 或 503 应答带 `Retry-After`（秒数或 HTTP 日期）时，解析出的等待毫秒数作为 `retryAfterMs` 落在 `ApiError` 上，解析失败或缺头时为 `undefined`。
 - **语言按尝试发送。** 宿主交来一个语言提供者，本包每次尝试读一次，接成 `accept-language`，是传输通道而非响应本地化开关。
 - **做结构化上报。** 本包自身只在刷新失败时经 `Reporter` 报一条警告；终态失败以 `ApiError` 拒绝，由调用方决定是否上报。
 - **交付服务端事件流的开启器。** `createClient` 除请求函数外交出 `openEventStream`：经同一组扩展点（fetch、令牌存储、租户与语言提供者及租户头名、凭据模式、静默刷新）打开一条 `text/event-stream` 长连接，把 SSE 帧解析成事件交给调用方。它与请求函数分开承载，因为它不是一次请求/响应交换：无每次交换的超时、无幂等重试预算，也不重连。
@@ -63,7 +63,7 @@ export interface EventStreamHandle { close(): void }
 
 export function createMemoryAccessTokenStore(): AccessTokenStore
 
-export class ApiError extends Error { /* status, code, traceId, params, details, retryAfterMs, attempts, auth */ }
+export class ApiError extends Error { /* status, code, traceId, params, details, extensions, retryAfterMs, attempts, auth */ }
 export const ERROR_CODE_NETWORK: 'client.network'
 export const ERROR_CODE_TIMEOUT: 'client.timeout'
 export const ERROR_CODE_PROTOCOL: 'client.protocol'
@@ -184,7 +184,7 @@ sequenceDiagram
 | 请求函数 | `RequestFn` | `createClient` 的产物；泛型于解析结果类型 |
 | 客户端选项 | `ClientOptions` | 基地址、fetch、可选的令牌存储、凭据模式、刷新钩子、超时、重试策略、上报端、语言提供者、租户提供者与租户头名 |
 | 单次请求选项 | `RequestOptions` | 方法、头、`omitAccessToken`、查询、正文（JSON 或二进制）、`responseType`、`requireJsonBody`、取消信号 |
-| 归一错误 | `ApiError` | `status`、`code`、`traceId`、`params`、`details`、`retryAfterMs`（429/503 的 `Retry-After` 等待，毫秒）、`attempts`、`auth`（`status === 401`） |
+| 归一错误 | `ApiError` | `status`、`code`、`traceId`、`params`、`details`、`extensions`（问题对象五个保留成员之外的顶层成员）、`retryAfterMs`（429/503 的 `Retry-After` 等待，毫秒）、`attempts`、`auth`（`status === 401`） |
 | 令牌存储 | `AccessTokenStore` | 同步的 `get`/`set`，仅内存；`set(null)` 即登出 |
 | 重试策略 | `RetryPolicy` | `maxAttempts`、`initialDelayMs`、`maxDelayMs` |
 | 上报端 | `Reporter` | `error`/`warn` 通道，固定消息加 snake_case 属性 |
@@ -232,6 +232,7 @@ sequenceDiagram
 |---|---|
 | 非 2xx 且带有效信封（`code` 或 `urn:speed:` 的 `type`） | `ApiError`，码取正文的 `code` 或由 `type` 推得的模块码（有则带 `traceId`/`params`/`message`/`details`） |
 | 非 2xx 且无可解析信封（既无 `code` 也无 `urn:speed:` 的 `type`） | `ApiError`，`client.http.<status>` |
+| 非 2xx、媒体类型是 `application/problem+json` 且正文是 JSON 对象 | 码按上两行取；`extensions` 带五个保留成员之外的全部顶层成员，一个也没有时是空对象。其余情形下 `extensions` 为 `undefined` |
 | 请求未到达可用响应（DNS／拒连／TLS／CORS／读体中途失败，[REF-whatwg-fetch](../../../references.md)） | `ApiError`，`client.network`、`status` 为 0 |
 | 本包的超时触发 | `ApiError`，`client.timeout`、`status` 为 0 |
 | 2xx 的 `content-type` 是 HTML 文档 | `ApiError`，`client.html`，早于任何解析 |
@@ -248,7 +249,7 @@ sequenceDiagram
 
 ### 非保证
 
-- **后端不发送 `traceId` 时，`ApiError` 不带它。** 实际后端写出的是 RFC 9457 问题对象（`{type, title, status, detail}`，机器可读的类在 `type`），它不带 `traceId`；把请求关联到服务端日志的 `traceId` 需要后端各模块的问题写出统一发出它。
+- **后端不发送 `traceId` 时，`ApiError` 不带它。** 实际后端写出的是 RFC 9457 问题对象（`{type, title, status, detail}` 加上问题类型自己定义的扩展成员，机器可读的类在 `type`），它不带 `traceId`；把请求关联到服务端日志的 `traceId` 需要后端各模块的问题写出统一发出它。
 
 ## 并发与事务边界
 
@@ -277,6 +278,7 @@ sequenceDiagram
 | 请求函数与生命周期、令牌与语言与租户按尝试读 | 已实现 | `web/packages/api-client/src/client.ts` `createClient`、`SpeedClient`、`RequestFn`、`RequestOptions`、`ClientOptions`；`web/packages/api-client/src/seams.ts` `applySeamHeaders` |
 | 服务端事件流开启器 | 已实现 | `web/packages/api-client/src/event-stream.ts` `createEventStreamOpener`、`EventStreamOpener`、`EventStreamOptions`、`ServerSentEvent`、`EventStreamHandle` |
 | 归一错误与保留码词表、传输失败判据 | 已实现 | `web/packages/api-client/src/errors.ts` `ApiError`、`ERROR_CODE_NETWORK`、`ERROR_CODE_TIMEOUT`、`ERROR_CODE_PROTOCOL`、`httpErrorCode`、`isApiError`、`isTransportFailure` |
+| 问题对象的扩展成员 `ApiError.extensions` | 已实现 | `web/packages/api-client/src/errors.ts` `ApiError`、`ApiErrorInit`；`web/packages/api-client/src/client.ts` `envelopeError` |
 | 仅内存的访问令牌存储 | 已实现 | `web/packages/api-client/src/access-token.ts` `createMemoryAccessTokenStore`、`AccessTokenStore` |
 | 重试策略与纯退避函数 | 已实现 | `web/packages/api-client/src/retry.ts` `DEFAULT_RETRY_POLICY`、`retryDelayMs`、`retryAfterDelayMs` |
 | 结构化上报端 | 已实现 | `web/packages/api-client/src/reporter.ts` `createConsoleReporter`、`Reporter` |

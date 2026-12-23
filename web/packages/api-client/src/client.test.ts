@@ -2350,3 +2350,253 @@ describe('error normalization', () => {
   })
 })
 
+describe('problem extension members', () => {
+  function problemResponse(
+    status: number,
+    body: unknown,
+    contentType = 'application/problem+json',
+  ): Response {
+    return jsonResponse(status, body, { 'content-type': contentType })
+  }
+
+  it("keeps a problem document's extension members beside the derived module code", async () => {
+    const standin = scriptedStandin(
+      problemResponse(409, {
+        type: 'urn:speed:objectstore:conflict',
+        title: 'Conflict',
+        status: 409,
+        detail: 'The object changed.',
+        instance: '/objects/o-1',
+        currentVersion: 7,
+        conflictingField: 'title',
+      }),
+    )
+    const api = createClient({ baseUrl: BASE_URL, fetch: standin.fetch })
+    const error = await expectApiError(api<{ ok: boolean }>('/objects/o-1'))
+    expect(error.status).toBe(409)
+    expect(error.code).toBe('objectstore.conflict')
+    expect(error.extensions).toEqual({
+      currentVersion: 7,
+      conflictingField: 'title',
+    })
+    expect(Object.isFrozen(error.extensions)).toBe(true)
+  })
+
+  it('keeps extension members when the problem type derives no module code', async () => {
+    const standin = scriptedStandin(
+      problemResponse(409, {
+        type: 'about:blank',
+        title: 'Conflict',
+        status: 409,
+        remaining: 4,
+      }),
+    )
+    const api = createClient({ baseUrl: BASE_URL, fetch: standin.fetch })
+    const error = await expectApiError(api<{ ok: boolean }>('/objects/o-1'))
+    expect(error.code).toBe('client.http.409')
+    expect(error.extensions).toEqual({ remaining: 4 })
+  })
+
+  it('recognizes the problem media type case-insensitively with parameters', async () => {
+    const standin = scriptedStandin(
+      problemResponse(
+        409,
+        { type: 'urn:speed:quota:exhausted', capacity: 10 },
+        'APPLICATION/PROBLEM+JSON; charset=utf-8',
+      ),
+    )
+    const api = createClient({ baseUrl: BASE_URL, fetch: standin.fetch })
+    const error = await expectApiError(api<{ ok: boolean }>('/objects/o-1'))
+    expect(error.code).toBe('quota.exhausted')
+    expect(error.extensions).toEqual({ capacity: 10 })
+  })
+
+  it('reports an empty frozen extensions object for a problem body without extension members', async () => {
+    const standin = scriptedStandin(
+      problemResponse(409, {
+        type: 'urn:speed:objectstore:conflict',
+        title: 'Conflict',
+        status: 409,
+        detail: 'The object changed.',
+        instance: '/objects/o-1',
+      }),
+    )
+    const api = createClient({ baseUrl: BASE_URL, fetch: standin.fetch })
+    const error = await expectApiError(api<{ ok: boolean }>('/objects/o-1'))
+    expect(error.extensions).toEqual({})
+    expect(Object.isFrozen(error.extensions)).toBe(true)
+  })
+
+  it('leaves extensions undefined for an application/json envelope', async () => {
+    const standin = scriptedStandin(
+      jsonResponse(400, {
+        code: 'authn.password_too_short',
+        params: { min_length: 12 },
+        remaining: 4,
+      }),
+    )
+    const api = createClient({ baseUrl: BASE_URL, fetch: standin.fetch })
+    const error = await expectApiError(api<{ ok: boolean }>('/notes'))
+    expect(error.code).toBe('authn.password_too_short')
+    expect(error.params).toEqual({ min_length: 12 })
+    expect(error.extensions).toBeUndefined()
+  })
+
+  it('leaves extensions undefined when a problem body is not a JSON object or does not parse', async () => {
+    for (const response of [
+      problemResponse(409, ['not', 'an', 'object']),
+      problemResponse(409, 'a string'),
+      textResponse(409, 'not json', {
+        'content-type': 'application/problem+json',
+      }),
+    ]) {
+      const standin = scriptedStandin(response)
+      const api = createClient({ baseUrl: BASE_URL, fetch: standin.fetch })
+      const error = await expectApiError(api<{ ok: boolean }>('/objects/o-1'))
+      expect(error.code).toBe('client.http.409')
+      expect(error.extensions).toBeUndefined()
+    }
+  })
+
+  it('leaves extensions undefined for a transport failure', async () => {
+    const standin = scriptedStandin(new TypeError('fetch failed'))
+    const api = createClient({
+      baseUrl: BASE_URL,
+      fetch: standin.fetch,
+      retryPolicy: zeroDelay(1),
+    })
+    const error = await expectApiError(api<{ ok: boolean }>('/notes'))
+    expect(error.code).toBe(ERROR_CODE_NETWORK)
+    expect(error.extensions).toBeUndefined()
+  })
+
+  it('leaves extensions undefined for a timeout', async () => {
+    vi.useFakeTimers()
+    try {
+      const standin = scriptedStandin(hang)
+      const api = createClient({
+        baseUrl: BASE_URL,
+        fetch: standin.fetch,
+        timeoutMs: 50,
+        retryPolicy: zeroDelay(1),
+      })
+      const pending = api<{ ok: boolean }>('/slow')
+      const rejection = expectApiError(pending)
+      await vi.advanceTimersByTimeAsync(50)
+      const error = await rejection
+      expect(error.code).toBe(ERROR_CODE_TIMEOUT)
+      expect(error.extensions).toBeUndefined()
+    } finally {
+      await restoreRealTimers()
+    }
+  })
+
+  it('keeps extension members on the final error after a transient retry', async () => {
+    const problem = {
+      type: 'urn:speed:objectstore:unavailable',
+      status: 503,
+      retryAfterSeconds: 2,
+    }
+    const standin = scriptedStandin(
+      problemResponse(503, problem, 'application/problem+json'),
+      problemResponse(503, problem, 'application/problem+json'),
+    )
+    const api = createClient({
+      baseUrl: BASE_URL,
+      fetch: standin.fetch,
+      retryPolicy: zeroDelay(2),
+    })
+    const error = await expectApiError(api<{ ok: boolean }>('/objects/o-1'))
+    expect(error.status).toBe(503)
+    expect(error.code).toBe('objectstore.unavailable')
+    expect(error.attempts).toBe(2)
+    expect(error.extensions).toEqual({ retryAfterSeconds: 2 })
+  })
+
+  it('keeps extension members on a 401 answered after a failed refresh', async () => {
+    const memory = createMemoryReporter()
+    const store = createMemoryAccessTokenStore()
+    store.set('stale-token')
+    let refreshCalls = 0
+    const standin = scriptedStandin(
+      problemResponse(401, {
+        type: 'urn:speed:authn:session-expired',
+        status: 401,
+        retryAfterSeconds: 30,
+        requiredAction: 'sign_in_again',
+      }),
+    )
+    const api = createClient({
+      baseUrl: BASE_URL,
+      fetch: standin.fetch,
+      accessTokenStore: store,
+      refreshAccessToken: async () => {
+        refreshCalls += 1
+        return false
+      },
+      reporter: memory.reporter,
+    })
+    const error = await expectApiError(api<{ ok: boolean }>('/notes'))
+    expect(refreshCalls).toBe(1)
+    expect(error.auth).toBe(true)
+    expect(error.code).toBe('authn.session_expired')
+    expect(error.extensions).toEqual({
+      retryAfterSeconds: 30,
+      requiredAction: 'sign_in_again',
+    })
+    expect(Object.isFrozen(error.extensions)).toBe(true)
+    expect(memory.warns).toEqual([
+      {
+        message: 'access token refresh failed',
+        attrs: { status: 401, code: 'authn.session_expired' },
+      },
+    ])
+  })
+
+  it('treats reserved problem member names case-sensitively', async () => {
+    const standin = scriptedStandin(
+      problemResponse(409, {
+        type: 'urn:speed:objectstore:conflict',
+        status: 409,
+        Type: 'upper type',
+        TITLE: 'upper title',
+        Status: 418,
+        Detail: 'upper detail',
+        Instance: '/objects/o-2',
+      }),
+    )
+    const api = createClient({ baseUrl: BASE_URL, fetch: standin.fetch })
+    const error = await expectApiError(api<{ ok: boolean }>('/objects/o-1'))
+    expect(error.code).toBe('objectstore.conflict')
+    expect(error.extensions).toEqual({
+      Type: 'upper type',
+      TITLE: 'upper title',
+      Status: 418,
+      Detail: 'upper detail',
+      Instance: '/objects/o-2',
+    })
+  })
+
+  it.each([
+    { name: 'code', value: 'notes.text_required' },
+    { name: 'traceId', value: 'trace-9' },
+    { name: 'params', value: { min_length: 12 } },
+    { name: 'message', value: 'a human message' },
+    { name: 'details', value: [{ field: 'name', code: 'required' }] },
+  ] as const)(
+    'counts the problem document $name member as an extension member',
+    async ({ name, value }) => {
+      const standin = scriptedStandin(
+        problemResponse(400, {
+          type: 'urn:speed:notes:invalid',
+          status: 400,
+          [name]: value,
+        }),
+      )
+      const api = createClient({ baseUrl: BASE_URL, fetch: standin.fetch })
+      const error = await expectApiError(api<{ ok: boolean }>('/notes'))
+      expect(error.extensions).toEqual({ [name]: value })
+    },
+  )
+})
+
