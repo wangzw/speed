@@ -77,8 +77,8 @@ func NewModule[C any](spec Spec[C]) core.Module {
 			if err := spec.registerSecrets(reg, cfg); err != nil {
 				return nil, err
 			}
-			if delivered, err := core.Resolve[log.Logger](reg); err == nil {
-				ctx = log.WithLogger(ctx, delivered.Named(spec.ModuleName))
+			if contextual, err := log.ContextFor(ctx, reg, spec.ModuleName); err == nil {
+				ctx = contextual
 			}
 			return spec.Open(ctx, cfg)
 		},
