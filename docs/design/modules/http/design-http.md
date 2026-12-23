@@ -426,6 +426,20 @@ func OperationOf(ctx context.Context) (id string, ok bool)
 
 **操作 ID 在操作路由的 handler 开头写下，先于请求绑定。** 请求进入端点时，端点入口在层链运行之前把该请求专用的可写操作 ID 槽位放进请求上下文；每个进入端点的请求以及 `Dispatch` 派生的每个请求都得到自己的空槽位，不继承来源上下文的操作 ID。`Operation.Handle` 与 `ReplyOperation.Handle` 返回的 handler 在绑定输入之前把声明的操作 ID 写进这个槽位，因而绑定拒绝、handler 体没有运行时它也在；handler 的上下文参数里有它，从请求上下文派生的上下文共享同一个槽位，内层即使在 `c.Next` 返回时恢复 `c.Request` 的上下文，外层仍取得到它。空字符串也算写下，`ok` 只取决于槽位是否已写入。操作 ID 只对经 `Operation.Handle` 与 `ReplyOperation.Handle` 服务的操作路由报告；以下情形 `ok` 都为假：经普通 `Endpoint.Route` 登记的路由、未匹配任何路由的请求、与本模块请求无关的上下文、操作 handler 运行之前的读取（包括观测层调用 `c.Next` 之前，以及在调用操作 handler 前就拒绝请求的包装 handler）；操作 handler 运行之前的 panic 也不带操作 ID。它只在请求上下文里，没有导出的写入者，请求的发送方写不进也改不了它。`Dispatch` 派生的请求只带自己路由到的操作 ID：派生到普通 `Endpoint.Route` 时 `ok` 为假，派生到操作路由时是该路由声明的 ID。
 
+```go
+// Outcome 是一次请求到读取时为止的结果摘要。
+type Outcome struct {
+    Problem  Problem // Fail 为这次请求写出的 Problem，没有写出时为零值
+    Failed   bool    // Fail 为这次请求写出了错误响应
+    Panicked bool    // 兜底层把这次请求当作缺陷处理
+}
+
+// OutcomeOf 返回 ctx 所属请求的结果摘要。ctx 不是派生自本模块处理的请求时，ok 为假。
+func OutcomeOf(ctx context.Context) (o Outcome, ok bool)
+```
+
+**请求结果由写出入口与兜底层记下，供观测层在 `c.Next` 返回之后读取，不必包装响应写出者。** 结果的槽位与操作 ID 的槽位在同一处放进请求上下文：每个进入端点的请求与 `Dispatch` 派生的每个请求都得到自己的空槽位，不继承来源请求的结果。`Fail` 真正写出错误响应时记下它写出的 `Problem`（连同 `Cause`）并置 `Failed`；响应已经开始流出去、`Fail` 不写入时不记。兜底层把一次请求当作缺陷处理时置 `Panicked`，响应已经开始、没有写出 500 的那一档也置；按已声明的 `Fault` 写出的 panic 是一次拒绝，只置 `Failed`。`ok` 只取决于 ctx 是否派生自本模块处理的请求，成功的请求得到零值的 `Outcome`；在 `c.Next` 之前读取，得到的只是到那时为止的结果。请求是否因取消而结束不在摘要里，读取方看请求 context 的 `Err`。结果只在请求上下文里，没有导出的写入者，可从任何协程读取。
+
 **监听处于监听中时才接受分派。** 绑定之前、排空中与已关闭的监听都以 `ErrNotAccepting` 拒绝，接受循环异常退出、`Accepting` 返回 `false` 之后同样拒绝。判定状态与计入在途是同一步，见排空的界。
 
 ### 对宿主的要求
@@ -629,7 +643,7 @@ stateDiagram-v2
 1. 分派按解码后的路径选端：`/api/v1/auth/me` 落在 `/api` 之下，选中 `api`。没有持久状态改变。
 2. `api` 的引擎匹配到路由，链从外到内运行：`holdAllow` 先摘走 `Allow`，访问日志进入，观测层、兜底层、防护层、请求体上限、鉴别层与授权层依次执行。没有持久状态改变。
 3. 处理器返回。记录阶段的那一层在内层返回之后写出审计行；这是本次请求的持久改动之一。
-4. 链返回访问日志，它写出端名、方法、路由、路径、状态码与响应体大小。日志多一行，同样是请求处理完毕之后的持久改动。
+4. 链返回访问日志，它写出端名、方法、路由、路径、状态码与响应体大小；这条路由是操作路由，记录另带操作 ID。日志多一行，同样是请求处理完毕之后的持久改动。
 5. 请求结束，在途计数减一，回到 0。
 
 一次请求因此不改变任何端点或监听的状态；它的持久痕迹落在审计行与访问日志里，且都在内层处理完毕之后写出。
@@ -744,7 +758,7 @@ stateDiagram-v2
 
 ### 访问日志
 
-**访问日志是引擎上的一个 handler，名字是 `http:access-log`，落在 `holdAllow` 之后、观测阶段之外，每端唯一。** 它在每一个到达该端的请求上写一行记录，被拒的请求与匹配不到路由的请求都在内（[ADR-http-access-log](../../../adr/adr-http-access-log.md)）。记录写到请求上下文里的 logger（`log.FromContext`），即入口模块注入的那一个，因而观测层绑进上下文的 trace 与 span 标识作为那个 logger 的属性一并写出，本层不点名它们。记录带端名、方法、`c.FullPath` 给出的路由、路径、状态码与响应体大小；派生的请求另带接入端点，与经套接字直接到达的请求分得开。它不在登记接口上，不参与排序，也不出现在任何一层的约束里；它在链清单里列作 `http:access-log`。
+**访问日志是引擎上的一个 handler，名字是 `http:access-log`，落在 `holdAllow` 之后、观测阶段之外，每端唯一。** 它在每一个到达该端的请求上写一行记录，被拒的请求与匹配不到路由的请求都在内（[ADR-http-access-log](../../../adr/adr-http-access-log.md)）。记录写到请求上下文里的 logger（`log.FromContext`），即入口模块注入的那一个，因而观测层绑进上下文的 trace 与 span 标识作为那个 logger 的属性一并写出，本层不点名它们。记录带端名、方法、`c.FullPath` 给出的路由、路径、状态码与响应体大小；请求走的是操作路由时另带操作 ID（`operation`，取自 `OperationOf`）；`Fail` 写出的错误响应带问题类型时另带该类型（`problem_type`，取自 `OutcomeOf`，类型为空时不写）；派生的请求另带接入端点，与经套接字直接到达的请求分得开。它不在登记接口上，不参与排序，也不出现在任何一层的约束里；它在链清单里列作 `http:access-log`。
 
 **排在观测阶段之外，是为了让被拒的请求也留下记录。** 排在观测阶段之内时，一个观测层拒掉或中止的请求就看不到这一行；排在这个位置，本层读到的是整条链跑完之后的结果。
 
@@ -899,7 +913,7 @@ gin 的 `*gin.Context` 只在它所属那次请求的处理期间有效：handle
 | 监听的绑定与停机排空 | 已实现 | `pkg/http/listener.go` `(*listener).start`、`(*listener).stop`、`(*listener).close`、`(*listener).track`、`(*listener).endpointNames`、`inFlight`、`pkg/http/module.go` `(*router).serve`、`(*router).stop` |
 | 请求上下文的建立 | 已实现 | `pkg/http/assemble.go` `(*endpoint).base`，`pkg/http/problem.go` `withResponder` |
 | 请求路径的 panic 兜底 | 已实现 | `pkg/http/recovery.go` `recovery`、`answerDefect`、`panicError`、`handlerDefect`、`discardRepresentationHeaders`、`stackTrace` |
-| 每请求一条访问记录 | 已实现 | `pkg/http/accesslog.go` `accessLog`、`answeredWith` |
+| 每请求一条访问记录，带操作 ID 与问题类型 | 已实现 | `pkg/http/accesslog.go` `accessLog`、`answeredWith` |
 | 请求体上限 | 已实现 | `pkg/http/bodylimit.go` `bodyLimit`、`limitedBody` |
 | 请求体绑定入口 `BindJSON` | 已实现 | `pkg/http/bind.go` `BindJSON` |
 | 拒绝文本的本地化渲染与本模块的消息目录 | 已实现 | `pkg/http/messages.go` `localesFS`、`messageCatalog`、`refusalKey`、`refusalTitle`，`pkg/http/locales/*.json`；`pkg/http/module.go` `localizerFor` |
@@ -914,5 +928,6 @@ gin 的 `*gin.Context` 只在它所属那次请求的处理期间有效：handle
 | 监听实际绑定地址的可选查询 `ListenerAddresses` | 已实现 | `pkg/http/surface.go` `ListenerAddresses`，`pkg/http/router.go` `(*router).ListenAddr`，`pkg/http/listener.go` `(*listener).start` |
 | 接入记录 `Entry`、`EntryOf`，访问记录里派生请求的接入端点 | 已实现 | `pkg/http/entry.go` `Entry`、`EntryOf`，`pkg/http/dispatch.go` `(*dispatch).handler`，`pkg/http/accesslog.go` `accessLog` |
 | 操作标识 `OperationOf` | 已实现 | `pkg/http/operation_context.go` `OperationOf`，`pkg/http/assemble.go` `(*endpoint).base`，`pkg/http/dispatch.go` `(*dispatch).handler`，`pkg/http/operation_bind.go` `bind`，`pkg/http/reply.go` `replyBind` |
+| 请求结果 `OutcomeOf` | 已实现 | `pkg/http/operation_context.go` `Outcome`、`OutcomeOf`，`pkg/http/problem.go` `Fail`，`pkg/http/recovery.go` `recovery`、`answerDefect`，`pkg/http/assemble.go` `(*endpoint).base`，`pkg/http/dispatch.go` `(*dispatch).handler` |
 | 操作 handler 返回的失败：原因与分级日志 | 已实现 | `pkg/http/operation_bind.go` `writeFailure` |
 | 工具导出的声明选项 `ExportTool` 与片段里的 `x-speed-mcp` | 已实现 | `pkg/http/tool.go` `Tool`、`ExportTool`、`ToolExtensionKey`、`ToolExtension`、`Tool.Extension`，`pkg/http/operation.go` `resolveOptions`；`pkg/internal/openapigen` `applyTools` |

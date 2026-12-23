@@ -48,6 +48,7 @@ func Fail(c *gin.Context, p Problem) {
 	if p.Status == nethttp.StatusUnauthorized && p.Type == TypeStepUp {
 		MarkStepUp(c)
 	}
+	recordOutcomeFailure(c.Request.Context(), p)
 	respondProblem(c.Writer, c.Request, p, responderFrom(c.Request.Context()))
 }
 

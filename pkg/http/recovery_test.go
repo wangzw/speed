@@ -742,6 +742,151 @@ func TestAWrappedAbortHandlerAbandonsTheConnection(t *testing.T) {
 	}
 }
 
+// TestOutcomeOfAPanicIsPanickedAndFailed checks that the recovery layer records a
+// panic as Panicked and its 500 answer as Failed with that status.
+func TestOutcomeOfAPanicIsPanickedAndFailed(t *testing.T) {
+	var watch outcomeWatch
+	logger, _ := newRecordingLogger()
+	handler := assembleFallback(t, nil, logger, func(e Endpoint) {
+		e.Use(observingOutcome(&watch))
+		e.Route("GET", "/things", panicking("boom"))
+	})
+
+	recorder := serveOnce(handler, nethttp.MethodGet, "/things")
+	if recorder.Code != nethttp.StatusInternalServerError {
+		t.Fatalf("the panicking handler answered %d, want 500", recorder.Code)
+	}
+	requireOutcomeObservationRuns(t, watch, 1)
+	got := watch.after.outcome
+	if !watch.after.ok || !got.Panicked || !got.Failed {
+		t.Errorf("the observer read outcome %+v with ok %t, want Panicked and Failed and ok true",
+			got, watch.after.ok)
+	}
+	if got.Problem.Status != nethttp.StatusInternalServerError {
+		t.Errorf("the outcome's problem status is %d, want 500", got.Problem.Status)
+	}
+}
+
+// TestOutcomeOfAFailThenAPanicMergesFailedAndPanicked checks that a handler that calls Fail
+// and then panics leaves both the recorded failure and Panicked in the outcome.
+func TestOutcomeOfAFailThenAPanicMergesFailedAndPanicked(t *testing.T) {
+	const problemType = "urn:speed:test:prefail"
+	var watch outcomeWatch
+	logger, _ := newRecordingLogger()
+	handler := assembleFallback(t, nil, logger, func(e Endpoint) {
+		e.Use(observingOutcome(&watch))
+		e.Route("GET", "/fail-then-panic", func(c *gin.Context) {
+			Fail(c, Problem{Status: nethttp.StatusServiceUnavailable, Type: problemType})
+			panic("after the failure was written")
+		})
+	})
+
+	recorder := serveOnce(handler, nethttp.MethodGet, "/fail-then-panic")
+	if recorder.Code != nethttp.StatusServiceUnavailable {
+		t.Fatalf("the route answered %d, want 503", recorder.Code)
+	}
+	requireOutcomeObservationRuns(t, watch, 1)
+	if !watch.after.ok {
+		t.Fatalf("OutcomeOf after c.Next reported ok false, want true")
+	}
+	got := watch.after.outcome
+	if !got.Failed || !got.Panicked {
+		t.Errorf("the observer read Failed %t and Panicked %t, want both true", got.Failed, got.Panicked)
+	}
+	if got.Problem.Status != nethttp.StatusServiceUnavailable || got.Problem.Type != problemType {
+		t.Errorf("the outcome's problem is status %d type %q, want 503 and %q",
+			got.Problem.Status, got.Problem.Type, problemType)
+	}
+}
+
+// TestOutcomeOfAPanicAfterTheResponseStartedIsPanickedOnly checks that a defect
+// whose response had already started sets Panicked without recording a failed response.
+func TestOutcomeOfAPanicAfterTheResponseStartedIsPanickedOnly(t *testing.T) {
+	var watch outcomeWatch
+	logger, _ := newRecordingLogger()
+	handler := assembleFallback(t, nil, logger, func(e Endpoint) {
+		e.Use(observingOutcome(&watch))
+		e.Route("GET", "/things", func(c *gin.Context) {
+			c.String(nethttp.StatusTeapot, "partial")
+			panic("after the response began")
+		})
+	})
+
+	recorder := serveOnce(handler, nethttp.MethodGet, "/things")
+	if recorder.Code != nethttp.StatusTeapot {
+		t.Fatalf("the request ended with %d, want 418", recorder.Code)
+	}
+	requireOutcomeObservationRuns(t, watch, 1)
+	got := watch.after.outcome
+	if !watch.after.ok || !got.Panicked || got.Failed {
+		t.Errorf("the observer read outcome %+v with ok %t, want Panicked true, Failed false and ok true",
+			got, watch.after.ok)
+	}
+	if !isZeroProblem(got.Problem) {
+		t.Errorf("the outcome's problem is %+v, want the zero problem because Fail wrote nothing", got.Problem)
+	}
+}
+
+// TestOutcomeOfADeclaredFaultPanicIsFailedOnly checks that a declared fault panic
+// answered through Fail sets Failed without Panicked.
+func TestOutcomeOfADeclaredFaultPanicIsFailedOnly(t *testing.T) {
+	const faultType = "urn:speed:test:conflict"
+	operation := NewOperation[struct{}, struct{}](
+		"the.module.read", nethttp.MethodGet, "/items", "", "", nil,
+		Failures([]Response{{Status: nethttp.StatusNoContent, Description: "No content"}},
+			ProblemResponse(nethttp.StatusConflict, "Conflict")),
+	)
+	handler := operation.Handle(func(context.Context, struct{}) (struct{}, error) {
+		panic(Fault{Status: nethttp.StatusConflict, Type: faultType})
+	})
+	var watch outcomeWatch
+	logger, _ := newRecordingLogger()
+	assembled := assembleFallback(t, nil, logger, func(e Endpoint) {
+		e.Use(observingOutcome(&watch))
+		e.Route(nethttp.MethodGet, "/items", handler)
+	})
+
+	recorder := serveOnce(assembled, nethttp.MethodGet, "/items")
+	if recorder.Code != nethttp.StatusConflict {
+		t.Fatalf("the declared fault panic answered %d, want 409", recorder.Code)
+	}
+	requireOutcomeObservationRuns(t, watch, 1)
+	got := watch.after.outcome
+	if !watch.after.ok || !got.Failed || got.Panicked {
+		t.Errorf("the observer read outcome %+v with ok %t, want Failed true, Panicked false and ok true",
+			got, watch.after.ok)
+	}
+	if got.Problem.Status != nethttp.StatusConflict || got.Problem.Type != faultType {
+		t.Errorf("the outcome's problem is status %d type %q, want 409 and %q",
+			got.Problem.Status, got.Problem.Type, faultType)
+	}
+}
+
+// TestOutcomeOfAGoexitIsPanickedAndFailed checks that a handler that stopped without
+// returning is recorded as a defect.
+func TestOutcomeOfAGoexitIsPanickedAndFailed(t *testing.T) {
+	var requestCtx context.Context
+	logger, _ := newRecordingLogger()
+	handler := assembleFallback(t, nil, logger, func(e Endpoint) {
+		e.Route("GET", "/exit", func(c *gin.Context) {
+			requestCtx = c.Request.Context()
+			runtime.Goexit()
+		})
+	})
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		handler.ServeHTTP(newSpyWriter(), httptest.NewRequest(nethttp.MethodGet, "/exit", nil))
+	}()
+	waitFor(t, done, "the goroutine the handler ended")
+	got, ok := OutcomeOf(requestCtx)
+	if !ok || !got.Panicked || !got.Failed {
+		t.Errorf("the outcome of the handler that called Goexit is %+v with ok %t, want Panicked and Failed and ok true",
+			got, ok)
+	}
+}
+
 // TestABareStatusThenAPanicIsAnswered pins the criterion of "the response has started" at the edge
 // it turns on.
 func TestABareStatusThenAPanicIsAnswered(t *testing.T) {

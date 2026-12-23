@@ -212,7 +212,7 @@ func (e *endpoint) conflictError(mounted []route, refused route, raised any) err
 }
 
 func (e *endpoint) base(next nethttp.Handler, injected *slog.Logger, responder ErrorResponder, resolver i18n.Resolver) nethttp.Handler {
-	return withFreshOperationIDSlot(injectContext(next, injected, responder, resolver))
+	return withFreshOutcomeSlot(withFreshOperationIDSlot(injectContext(next, injected, responder, resolver)))
 }
 
 func injectContext(next nethttp.Handler, injected *slog.Logger, responder ErrorResponder, resolver i18n.Resolver) nethttp.Handler {

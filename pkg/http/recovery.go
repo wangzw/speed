@@ -109,6 +109,7 @@ func (handlerDefect) Error() string { return "the request handler did not return
 
 func answerDefect(c *gin.Context, cause error, localizer i18n.Localizer) {
 	c.Abort()
+	recordOutcomePanic(c.Request.Context())
 	_ = c.Error(handlerDefect{})
 	if c.Writer.Written() {
 		return

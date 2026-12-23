@@ -24,6 +24,12 @@ func accessLog(endpoint string) gin.HandlerFunc {
 			"status", answeredWith(c.Writer.Status()),
 			"size", c.Writer.Size(),
 		}
+		if id, ok := OperationOf(r.Context()); ok {
+			attrs = append(attrs, "operation", id)
+		}
+		if outcome, ok := OutcomeOf(r.Context()); ok && outcome.Failed && outcome.Problem.Type != "" {
+			attrs = append(attrs, "problem_type", outcome.Problem.Type)
+		}
 		if entry, ok := EntryOf(r.Context()); ok && entry.Derived {
 			attrs = append(attrs, "entry_endpoint", entry.Endpoint)
 		}

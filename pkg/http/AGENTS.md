@@ -95,7 +95,9 @@ writes the record of a socket request; a dispatched request inherits the entry
 endpoint of the request it came from, with `Derived` true, and selection does
 not overwrite it. There is no exported writer: the record lives only in the
 request context, and no header or other sender-controlled input reaches it. The
-access log line adds the attribute `entry_endpoint` for a derived request only.
+access log line adds the attribute `entry_endpoint` for a derived request only,
+`operation` when `OperationOf` reports an ID, and `problem_type` when the error
+response written through `Fail` carries a non-empty problem type.
 
 **A request routed through a bound operation carries its operation ID.**
 When a request enters an endpoint, its request context receives a writable
@@ -118,6 +120,20 @@ the ID. There is no exported writer: the ID lives only in the request context,
 and no header or other sender-controlled input reaches it. A derived request
 reports only the ID of the operation route it is dispatched to: absent on a
 plain `Endpoint.Route`, its own declared ID on an operation route.
+
+**A request's outcome can be read after the chain returns.** `OutcomeOf(ctx)`
+returns an `Outcome`: `Problem` is the problem `Fail` wrote for the request,
+`Failed` says `Fail` wrote an error response, and `Panicked` says the recovery
+layer handled the request as a defect, set even when the response had already
+started and no 500 was written; a declared fault panic answered through `Fail`
+sets `Failed` only. A `Fail` that finds the response started records nothing.
+The slot is installed beside the operation ID slot, fresh for every entering
+request and every request derived by `Dispatch`. `ok` is false only for a
+context not derived from a request this module handles; a request that
+succeeded reads a zero `Outcome`, and a read before `c.Next()` sees only what
+happened so far. Cancellation is not part of the outcome: the reader checks
+the request context's `Err`. There is no exported writer, and the slot may be
+read from any goroutine.
 
 **A `Spec` carries the path its fragment is relative to.** `Endpoint` names the
 logical endpoint; `Prefix`, `Version` and `Scope` are bare segments the reader
