@@ -22,11 +22,15 @@ import (
 const (
 	integrityBusyTimeout = 5000
 	maxIntegrityProblems = 10
+	sqliteHeaderSize     = 100
 )
 
 var (
-	// ErrCorrupt reports that the database file is malformed or is not a SQLite
-	// database. CheckIntegrity and Snapshot return errors wrapping it.
+	// ErrCorrupt reports that the database file is malformed, is not a SQLite
+	// database, holds a file format SQLite does not support, is a non-empty file
+	// shorter than the 100-byte SQLite header with no hot journal beside it, or
+	// is a zero-length database beside a non-empty regular -wal file.
+	// CheckIntegrity and Snapshot return errors wrapping it.
 	ErrCorrupt = errors.New("db: SQLite database is corrupt")
 	// ErrIO reports that reading the database file failed with an I/O error.
 	// CheckIntegrity and Snapshot return errors wrapping it.
@@ -41,14 +45,17 @@ var (
 )
 
 // CheckIntegrity checks the SQLite database file named by dsn offline with
-// PRAGMA integrity_check, returning nil for a healthy database including a
-// zero-length file; it assumes no other connection writes the database during
-// the call. It applies only the locator's file name, refuses temporary,
-// in-memory, memdb and non-default-VFS locators, and ctx bounds the call, which
-// waits up to 5 seconds for a lock. A failure wraps at most one of ErrCorrupt,
-// ErrIO, ErrUnreadable and ErrHotJournal with the underlying error in the
-// chain; a refused locator, a busy timeout, an ended context and a scan error
-// wrap none.
+// PRAGMA integrity_check, returning nil for a healthy database; it assumes no
+// other connection writes the database during the call. A zero-length file is
+// a healthy empty database, whatever -journal sits beside it, unless a
+// non-empty regular -wal file sits beside it, which is ErrCorrupt. A non-empty
+// file shorter than the 100-byte SQLite header with no hot journal beside it
+// is ErrCorrupt. Neither is opened. It applies only the locator's file name,
+// refuses temporary, in-memory, memdb and non-default-VFS locators, and ctx
+// bounds the call, which waits up to 5 seconds for a lock. A failure wraps at
+// most one of ErrCorrupt, ErrIO, ErrUnreadable and ErrHotJournal with the
+// underlying error in the chain; a refused locator, a busy timeout, an ended
+// context and a scan error wrap none.
 func CheckIntegrity(ctx context.Context, dsn string) error {
 	conn, path, err := openSource(ctx, dsn, true)
 	if err != nil {
@@ -122,8 +129,8 @@ func integrityCheck(ctx context.Context, path string, conn *sql.DB) error {
 
 // openSource opens one read-only connection through the plain SQLite driver to
 // the database file a locator names and classifies failures. It returns a nil
-// conn for a zero-length file, and when offline reads immutable=1 only when no
-// -wal file exists.
+// conn for a zero-length file without a non-empty regular -wal file, and when
+// offline reads immutable=1 only when no -wal file exists.
 func openSource(ctx context.Context, dsn string, offline bool) (conn *sql.DB, path string, err error) {
 	locator, locErr := sourceLocator(dsn)
 	path = locator.name
@@ -140,24 +147,47 @@ func openSource(ctx context.Context, dsn string, offline bool) (conn *sql.DB, pa
 	if !info.Mode().IsRegular() {
 		return nil, path, fmt.Errorf("%w: %s is not a regular file", ErrUnreadable, path)
 	}
-	if info.Size() == 0 {
+	if info.Size() < sqliteHeaderSize {
 		//nolint:gosec // G304: the path is the database file the host configured for its own check or snapshot.
 		file, openErr := os.Open(path)
 		if openErr != nil {
 			return nil, path, classify(path, openErr)
 		}
 		_ = file.Close()
+	}
+	if info.Size() == 0 {
+		resolvedPath, evalErr := filepath.EvalSymlinks(path)
+		if evalErr != nil {
+			return nil, path, classify(path, evalErr)
+		}
+		walInfo, lstatErr := os.Lstat(resolvedPath + "-wal")
+		switch {
+		case lstatErr == nil:
+			if walInfo.Mode().IsRegular() && walInfo.Size() > 0 {
+				return nil, path, fmt.Errorf("%w: %s is empty but its -wal file holds %d bytes", ErrCorrupt, path, walInfo.Size())
+			}
+		case errors.Is(lstatErr, fs.ErrNotExist):
+		default:
+			return nil, path, classify(path, lstatErr)
+		}
 		return nil, path, nil
 	}
 	resolvedPath, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return nil, path, classify(path, err)
 	}
-	immutable := false
-	if offline {
+	// A hot journal beside a short file is reported before the short-file rule,
+	// because rolling it back can restore a database truncated mid-write.
+	if offline || info.Size() < sqliteHeaderSize {
 		if err = rejectHotJournal(path, resolvedPath); err != nil {
 			return nil, path, err
 		}
+	}
+	if info.Size() < sqliteHeaderSize {
+		return nil, path, fmt.Errorf("%w: %s is shorter than the 100-byte SQLite header (%d bytes)", ErrCorrupt, path, info.Size())
+	}
+	immutable := false
+	if offline {
 		_, err = os.Stat(resolvedPath + "-wal")
 		switch {
 		case err == nil:
@@ -208,8 +238,15 @@ func classify(path string, err error) error {
 		if sentinel := sentinelForCode(sqliteErr.Code()); sentinel != nil {
 			return fmt.Errorf("%w: %s: %w", sentinel, path, err)
 		}
+		if unsupportedFileFormat(sqliteErr) {
+			return fmt.Errorf("%w: %s: %w", ErrCorrupt, path, err)
+		}
 	}
 	return fmt.Errorf("db: SQLite file operation on %s failed: %w", path, err)
+}
+
+func unsupportedFileFormat(err *moderncsqlite.Error) bool {
+	return err.Code()&0xff == sqlite3.SQLITE_ERROR && strings.Contains(err.Error(), "unsupported file format")
 }
 
 func isUnreachablePath(err error) bool {

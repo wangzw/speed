@@ -72,6 +72,7 @@
 | [数据库模块在 `Migrate` 拒收不出自它的 `New` 的预置实例](adr-db-supplied-instance-refusal.md) |
 | [本模块的句柄装上自己的 GORM logger，经日志模块写出，内容里不带语句的值](adr-db-logging.md) |
 | [SQLite 数据库文件的进程级独占由宿主按配置开启，锁取在库文件旁的锁文件上](adr-db-sqlite-exclusive.md) |
+| [SQLite 文件的运维先按库文件的长度与旁边的 `-wal` 判定空库与损坏](adr-db-sqlite-file-shape.md) |
 
 ## 入口
 
