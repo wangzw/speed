@@ -11,6 +11,7 @@ http 是入口[模块](../../../glossary.md)，位于依赖图上层：它不认
 - 按各中间件声明的阶段与阶段内约束组装每个端点的链，交给该端的 gin（[REF-gin](../../../references.md)）引擎；监听持有一个分派 handler，按配置认领的前缀把请求交给认领它的端点，选端只由配置决定（[ADR-http-dispatch](../../../adr/adr-http-dispatch.md)）。
 - 把进程内构造的请求交给一个端点所在监听的分派 handler，与经套接字到达的请求走同一条选端与链，并计入该监听的在途请求（[ADR-mcp-tools-from-operations](../../../adr/adr-mcp-tools-from-operations.md)）。
 - 接住各登记层与 handler 抛出的 panic，收口一次响应并记一行日志（[ADR-http-recovery](../../../adr/adr-http-recovery.md)）。
+- 把操作 handler 返回的失败写成响应时，按应答的状态与请求是否已结束分级记一行日志，失败的原因留在 `Problem.Cause` 里，不进默认响应体（[ADR-http-failure-responses](../../../adr/adr-http-failure-responses.md)）。
 - 为每个到达该端的请求写一条访问记录，成功与被拒的都在内（[ADR-http-access-log](../../../adr/adr-http-access-log.md)）。
 - 按该端配置的 `max-body-bytes` 施加请求体上限，超限的请求体被限界并留下记录（[ADR-http-body-limit](../../../adr/adr-http-body-limit.md)）。
 - 建立请求上下文，把日志模块的 logger 注入其中，供链上各层与 handler 取用。
@@ -266,7 +267,7 @@ func ExportTool(t Tool) OperationOption
 
 **SSE 写出者可以设定写时限。** `NewSSEWriter` 在 `io.Writer` 与 `net/http.Flusher` 之上构造 `SSEWriter`，`Send` 写出一条事件并刷新；`SSEWriter.SetWriteDeadline(deadline time.Time) error` 经 `net/http.ResponseController` 设定底层响应写出者的写时限：在 HTTP/1.1 上，过去的时刻打断阻塞中的写或刷新，使 `Send` 返回错误；在 HTTP/2 上，过去的时刻只排入该流的重置帧，套接字写已经阻塞时要等连接关闭，`Send` 才返回错误；零值清除写时限，包括监听配置的写时限，该请求余下的写因而不再受配置的写时限约束，但不清除连接级的写字节超时；底层响应写出者不支持写时限时，该方法返回匹配 `net/http.ErrNotSupported` 的错误。`NewSSEWriter` 与 `SSEReply` 的签名不变。底层响应写出者链路提供 `FlushError() error` 时，`Send` 经 `net/http.ResponseController` 报告刷新错误，否则仍调用 `http.Flusher.Flush`。handler 为单条事件设定时限后，须在 `Send` 返回后调用 `SetWriteDeadline(time.Time{})` 以零值清除该时限；为排空打断而设定的过去时刻在 HTTP/1.1 上使流以 `Send` 的错误结束，在 HTTP/2 上套接字写未阻塞时使重置帧发出，套接字写已阻塞时要等连接关闭才使 `Send` 返回错误，入口模块随后放弃连接，该时限不必清除。SSE 回调在另一个协程观察 `Draining(ctx)`，信号关闭时设定过去的时限，从而结束阻塞的 `Send`（[ADR-http-request-response-kinds](../../../adr/adr-http-request-response-kinds.md)，见核心算法与流程中的监听写字节超时）；该协程须在回调返回时退出（经回调结束时关闭的局部通道或 `ctx.Done()`），且回调返回后不得再调用 `SetWriteDeadline`，否则观察协程在回调返回后仍然存留，会与底层响应写出者随后的复用竞争。
 
-**错误应答由公共集加覆盖声明。** 模块把一组 `Response` 作为公共失败集，`Failures(common, specific...)` 按状态合并：operation 同名状态的应答覆盖公共应答，任一侧独有的状态被加入。`Fault` 承载状态、问题类型、标题与详情，handler 可以返回它，也可以 `panic` 它；入口模块只写出该 operation 声明过的状态，未声明的一律 500。恢复层把携带 Problem 的 panic 只在该状态已声明时当作拒绝写出，其余 panic 仍按缺陷处理。`Response` 携带可选的问题类型（`ProblemResponseOf` 声明它）：入口模块在 handler 运行之前以某个状态拒绝请求（请求体绑定失败）时，写出该状态声明的问题类型，一个能力的绑定拒绝与它的 handler 拒绝因而使用同一套问题代码。**错误体结构是一份声明**（`ErrorShape`）：默认是 RFC 9457（[REF-rfc9457](../../../references.md)）问题文档；宿主交付自定义 `ErrorResponder` 时，用同一个结构声明它的错误应答，片段因此描述真正会写出的内容（[ADR-http-failure-responses](../../../adr/adr-http-failure-responses.md)）。
+**错误应答由公共集加覆盖声明。** 模块把一组 `Response` 作为公共失败集，`Failures(common, specific...)` 按状态合并：operation 同名状态的应答覆盖公共应答，任一侧独有的状态被加入。`Fault` 承载状态、问题类型、标题与详情，handler 可以返回它，也可以 `panic` 它；入口模块只写出该 operation 声明过的状态，未声明的一律 500。**handler 返回的失败留在 `Problem.Cause` 里**：采纳的 Problem 自带原因时用它自己的（`Fault` 的原因是它本身），否则用 handler 返回的错误，回退到 500 时也一样；默认结构不把它写进响应体。**返回的失败按状态分级记一行日志**，经请求上下文里的 logger 写出，带 `operation`、`status` 与 `error` 三项：请求的 context 已结束、且错误匹配 `context.Canceled` 或 `context.DeadlineExceeded` 时记 Debug；应答状态是已声明的 503、而 handler 返回的错误匹配 `ErrDraining` 时也记 Debug，这是计划内的停机；状态未声明、回退到 500 时记 Error，并往 gin 上下文的错误列表里记一个固定类型的错误供观测层读取，它不带错误的文本；已声明的 5xx 记 Warn；已声明的 4xx 不记，访问日志里有它。响应已经开始流出去、`Fail` 不再写入时，这一行照记。动态响应头未声明、按缺陷答 500 的那一档只写缺陷的那一行，不重复记录。恢复层把携带 Problem 的 panic 只在该状态已声明时当作拒绝写出，其余 panic 仍按缺陷处理。`Response` 携带可选的问题类型（`ProblemResponseOf` 声明它）：入口模块在 handler 运行之前以某个状态拒绝请求（请求体绑定失败）时，写出该状态声明的问题类型，一个能力的绑定拒绝与它的 handler 拒绝因而使用同一套问题代码。**错误体结构是一份声明**（`ErrorShape`）：默认是 RFC 9457（[REF-rfc9457](../../../references.md)）问题文档；宿主交付自定义 `ErrorResponder` 时，用同一个结构声明它的错误应答，片段因此描述真正会写出的内容（[ADR-http-failure-responses](../../../adr/adr-http-failure-responses.md)）。
 
 `pkg/internal/openapigen` 从同一份声明生成片段，桥接 `swaggest/openapi-go`（[REF-swaggest-openapi-go](../../../references.md)）做 JSON Schema（[REF-json-schema](../../../references.md)）反射与 OpenAPI 3.1 组装；`pkg/http/openapigen` 是它的转出口，给位于 `pkg` 树之外、Go internal 规则够不到的宿主模块（如 `starters/`）使用同一个生成器；片段因此是构建产物，生成结果与提交的片段不一致即生成测试失败；每个声明 API 的模块都从自己的 operation 声明生成片段，没有手写的片段。`Spec` 给片段的文档与 API 根，`Operations` 给文档的内容；两者都在 `Resources` 里静态声明，都不参与路由（[ADR-http-openapi-generation](../../../adr/adr-http-openapi-generation.md)）。**片段的时刻一律是带 `Z` 的 UTC ISO 8601 时间串**，契约声明为 `type: string, format: date-time`；没有值的时刻写 `null`，可空字段由生成器显式标记可空（[ADR-api-time-format](../../../adr/adr-api-time-format.md)）；接口字段一律用下划线命名（[ADR-api-field-naming](../../../adr/adr-api-field-naming.md)）。
 
@@ -835,6 +836,7 @@ stateDiagram-v2
 - **进程内分派被拒**：目标监听不处于监听中时 `Dispatch` 返回 `ErrNotAccepting`，端名未声明时返回 `ErrUnknownEndpoint`，两者都不写应答，由调用方决定怎样答它自己的调用者。
 - **监听地址查询被拒**：`ListenAddr` 对未声明的监听名返回匹配 `ErrUnknownListener` 的错误，对已声明但尚未绑定地址的监听返回匹配 `ErrNotAccepting` 的错误；绑定之后，排空中、`Stop` 返回之后与接受循环自行退出之后仍返回最后一次绑定的地址。
 - **错误响应的写出**：响应已经开始流出去时，`Fail` 不写入，只中止其后的 handler，已提交的状态码与响应体不被改写。
+- **操作 handler 返回的失败**：按声明决定状态，未声明的一律 500，原因留在 `Problem.Cause` 里；日志按状态与请求是否已结束分级，见外部接口契约中错误应答由公共集加覆盖声明的那一段。
 - **各登记层与 handler 的 panic**：兜底层接住它并记一行日志，该请求随后结束，同一进程的其余连接照常服务。响应那一侧分两档：handler 尚未写出任何输出时，经错误响应的接口写出一次 500；头部已经提交之后再 panic 时状态码无法改写，该请求以已提交的形态结束，日志照写。**观测阶段自身的 panic 不由它应答**：那一次越过兜底层抵达 `net/http`，连接被关闭，调用方拿到连接中断。
 
 ### 非保证
@@ -900,4 +902,5 @@ gin 的 `*gin.Context` 只在它所属那次请求的处理期间有效：handle
 | 监听实际绑定地址的可选查询 `ListenerAddresses` | 已实现 | `pkg/http/surface.go` `ListenerAddresses`，`pkg/http/router.go` `(*router).ListenAddr`，`pkg/http/listener.go` `(*listener).start` |
 | 接入记录 `Entry`、`EntryOf`，访问记录里派生请求的接入端点 | 已实现 | `pkg/http/entry.go` `Entry`、`EntryOf`，`pkg/http/dispatch.go` `(*dispatch).handler`，`pkg/http/accesslog.go` `accessLog` |
 | 操作标识 `OperationOf` | 已实现 | `pkg/http/operation_context.go` `OperationOf`，`pkg/http/assemble.go` `(*endpoint).base`，`pkg/http/dispatch.go` `(*dispatch).handler`，`pkg/http/operation_bind.go` `bind`，`pkg/http/reply.go` `replyBind` |
+| 操作 handler 返回的失败：原因与分级日志 | 已实现 | `pkg/http/operation_bind.go` `writeFailure` |
 | 工具导出的声明选项 `ExportTool` 与片段里的 `x-speed-mcp` | 已实现 | `pkg/http/tool.go` `Tool`、`ExportTool`、`ToolExtensionKey`、`ToolExtension`、`Tool.Extension`，`pkg/http/operation.go` `resolveOptions`；`pkg/internal/openapigen` `applyTools` |

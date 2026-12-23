@@ -243,7 +243,17 @@ common failure set and merges them into each operation with
 `Failures(common, specific...)`: an operation's response replaces the common one
 of the same status and adds its own. A handler refuses with `Fault`, returned or
 panicked; the entry point writes it only when the operation declared that
-status, and answers 500 otherwise. A fault's `Headers` are written only when the
+status, and answers 500 otherwise. A returned error stays in `Problem.Cause`
+(the adopted problem's own cause when it has one, the returned error
+otherwise, the 500 fallback included) and never in the default body, and it
+leaves one record on the request's logger with `operation`, `status` and
+`error`: Debug when the request context has ended and the error matches
+`context.Canceled` or `context.DeadlineExceeded`, or when the answer is a declared 503 and
+the error matches `ErrDraining` (a planned stop); Error, plus a fixed-type
+entry without the error's text in gin's error list, when the status falls back
+to 500; Warn for a declared 5xx; nothing for a declared 4xx. The record is
+written even when the response had already started, and the undeclared-header
+defect path keeps its own single record. A fault's `Headers` are written only when the
 matched response declares each name; an undeclared one is a 500. The recovery layer honors a fault panic on a
 bound operation the same way; a fault panic on a route without a declaration is
 a defect. The error body's shape is a declaration as well: `ErrorShape` names

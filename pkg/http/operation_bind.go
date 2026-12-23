@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/vislake/speed/pkg/log"
 )
 
 // The media types an operation's request body may declare.
@@ -712,6 +714,9 @@ func writeFailure(c *gin.Context, operationID string, responses []Response, err 
 			problem = named
 		}
 	}
+	if problem.Cause == nil {
+		problem.Cause = err
+	}
 	if fault, ok := faultOf(err); ok && declared {
 		if reason := checkDynamicHeaders(fault.Headers, matched); reason != "" {
 			replyDefect(c, operationID, reason)
@@ -721,7 +726,31 @@ func writeFailure(c *gin.Context, operationID string, responses []Response, err 
 			c.Header(header.Name, header.Value)
 		}
 	}
+	recordReturnedFailure(c, operationID, status, declared, err)
 	Fail(c, problem)
+}
+
+type returnedFailureDefect struct{}
+
+func (returnedFailureDefect) Error() string {
+	return "the operation handler returned an error its declaration does not answer"
+}
+
+func recordReturnedFailure(c *gin.Context, operationID string, status int, declared bool, err error) {
+	ctx := c.Request.Context()
+	logger := log.FromContext(ctx)
+	attrs := []any{"operation", operationID, "status", status, "error", err}
+	switch {
+	case ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)):
+		logger.Debug("an operation's handler returned after its request context ended", attrs...)
+	case !declared:
+		logger.Error("an operation's handler failed with an error its declaration does not answer, and the entry point answered 500", attrs...)
+		_ = c.Error(returnedFailureDefect{})
+	case status == http.StatusServiceUnavailable && errors.Is(err, ErrDraining):
+		logger.Debug("an operation's handler returned after the endpoint began to drain", attrs...)
+	case status >= http.StatusInternalServerError:
+		logger.Warn("an operation's handler failed with a declared server error", attrs...)
+	}
 }
 
 const declaredFailuresContextKey = "speed.http.declared-failures"
