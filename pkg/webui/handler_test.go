@@ -571,6 +571,57 @@ func TestAPathThatIsNotAValidBundlePathIsRefused(t *testing.T) {
 	}
 }
 
+// TestAPathContainingNULIsRefused checks that a request path whose lookup key
+// contains a NUL byte answers 404 with no error recorded, from a directory
+// bundle and from an in-memory one alike.
+func TestAPathContainingNULIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, entryDocument), []byte(entryDoc), 0o600); err != nil {
+		t.Fatalf("writing %s: %v", entryDocument, err)
+	}
+	for name, fsys := range map[string]fs.FS{
+		"a directory bundle":  os.DirFS(dir),
+		"an in-memory bundle": bundle(),
+	} {
+		for _, target := range []string{"/replay%00", "/replay/%00"} {
+			t.Run(name+" "+target, func(t *testing.T) {
+				rec, recorded := askWithErrors(t, fsys, target)
+				if rec.Code != nethttp.StatusNotFound {
+					t.Fatalf("GET %s answered %d, want 404", target, rec.Code)
+				}
+				if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
+					t.Fatalf("GET %s answered media type %q, want a problem document", target, ct)
+				}
+				if body := rec.Body.String(); body == entryDoc {
+					t.Fatalf("GET %s answered the entry document; a NUL path must be refused", target)
+				}
+				if len(recorded) != 0 {
+					t.Fatalf("GET %s recorded errors %v, want none", target, recorded)
+				}
+			})
+		}
+	}
+}
+
+func askWithErrors(t *testing.T, fsys fs.FS, target string) (*httptest.ResponseRecorder, []error) {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	var recorded []error
+	engine.Use(func(c *gin.Context) {
+		c.Next()
+		for _, entry := range c.Errors {
+			recorded = append(recorded, entry.Err)
+		}
+	})
+	h := newHandler(fsys, defaultConfig())
+	engine.Handle(nethttp.MethodGet, wildcardRoute, h.handle)
+	req := httptest.NewRequest(nethttp.MethodGet, target, nil)
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, req)
+	return rec, recorded
+}
+
 // TestAReadFailureOtherThanAbsenceAnswers500 checks that a non-absence read
 // failure answers 500.
 func TestAReadFailureOtherThanAbsenceAnswers500(t *testing.T) {
