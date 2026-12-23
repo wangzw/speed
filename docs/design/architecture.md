@@ -142,7 +142,7 @@ graph TD
 
 运维模块 `ops`（[ops](modules/design-ops.md)）是 `pkg` 里的一个实现：它不 `Provides` 任何功能，靠生命周期回调与一份 `speedhttp.Spec` 资源登记为一个模块。它 import `pkg/core` 与 `pkg/http` 的接口包，以及可选的 `pkg/log`、`pkg/db`，方向与其余实现子包一致，不 import 任何更上层的能力目录。
 
-MCP 模块 `mcp`（[mcp](modules/design-mcp.md)）同样是 `pkg` 里的一个实现，交付登记 MCP 事件来源的 `events.Registry`。它 import `pkg/core`、`pkg/config`、`pkg/http`、`pkg/authn` 根包，可选的 `pkg/log`、`pkg/tenant` 根包与 `pkg/authz` 根包；接口包 `pkg/mcp/events` 只 import 标准库，提供 MCP 事件的模块 import 它，不 import `pkg/mcp`；纯子包 `pkg/mcp/manifest` 只 import `pkg/core`、`pkg/http` 与官方 MCP SDK（[REF-mcp-go-sdk](../references.md)）。它不被任何模块 import，SDK 与它的依赖只进 import 本模块或 `pkg/mcp/manifest` 的包的依赖闭包：宿主、为取得 `Instructions` 类型而 import `pkg/mcp` 的模块，以及离线生成工具清单而 import `pkg/mcp/manifest` 的构建工具。
+MCP 模块 `mcp`（[mcp](modules/design-mcp.md)）同样是 `pkg` 里的一个实现，交付登记 MCP 事件来源的 `events.Registry`。它 import `pkg/core`、`pkg/config`、`pkg/http`、`pkg/authn` 根包，可选的 `pkg/log`、`pkg/clock`、`pkg/tenant` 根包与 `pkg/authz` 根包；接口包 `pkg/mcp/events` 只 import 标准库，提供 MCP 事件的模块 import 它，不 import `pkg/mcp`；纯子包 `pkg/mcp/manifest` 只 import `pkg/core`、`pkg/http` 与官方 MCP SDK（[REF-mcp-go-sdk](../references.md)）。它不被任何模块 import，SDK 与它的依赖只进 import 本模块或 `pkg/mcp/manifest` 的包的依赖闭包：宿主、为取得 `Instructions` 类型而 import `pkg/mcp` 的模块，以及离线生成工具清单而 import `pkg/mcp/manifest` 的构建工具。
 
 时间源模块 `clock`（[clock](modules/design-clock.md)）是根包自身即实现的能力目录：它只 import 标准库与 `pkg/core`，交付 `clock.Clock`，依赖方以可选依赖取用，取不到时用真实时钟；测试支持子包 `pkg/clock/clocktest` 只 import 标准库与 `pkg/clock`。静止报告 `pkg/quiesce`（[quiesce](modules/design-quiesce.md)）是只有一个接口的接口包，只 import 标准库，不登记模块；测试支持子包 `pkg/quiesce/quiescetest` 另 import `pkg/core`。两处测试支持子包都只供测试 import，`pkg/core` 不 import 这两个目录（不变量 2）。
 

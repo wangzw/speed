@@ -225,7 +225,7 @@ func (v *chainVerifier) setDeny(deny bool) {
 }
 
 func chainStreamRequest(t *testing.T, address, token, id, name string,
-	arguments map[string]any, cursor *string,
+	arguments map[string]any, cursor *string, heartbeatMs ...int,
 ) *nethttp.Request {
 	t.Helper()
 	params := map[string]any{
@@ -239,6 +239,9 @@ func chainStreamRequest(t *testing.T, address, token, id, name string,
 	}
 	if cursor != nil {
 		params["cursor"] = *cursor
+	}
+	if len(heartbeatMs) > 0 {
+		params["heartbeatMs"] = heartbeatMs[0]
 	}
 	body, err := json.Marshal(map[string]any{
 		"jsonrpc": "2.0", "id": id, "method": "events/stream", "params": params,
@@ -275,11 +278,11 @@ type chainSSE struct {
 }
 
 func openChainSSE(t *testing.T, address, token, id, name string, arguments map[string]any,
-	cursor *string,
+	cursor *string, heartbeatMs ...int,
 ) *chainSSE {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
-	req := chainStreamRequest(t, address, token, id, name, arguments, cursor)
+	req := chainStreamRequest(t, address, token, id, name, arguments, cursor, heartbeatMs...)
 	req = req.WithContext(ctx)
 	resp, err := nethttp.DefaultClient.Do(req)
 	if err != nil {

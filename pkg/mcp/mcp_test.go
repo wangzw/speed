@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/vislake/speed/pkg/authz"
+	"github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	jsonformat "github.com/vislake/speed/pkg/config/format/json"
 	filesource "github.com/vislake/speed/pkg/config/source/file"
@@ -223,6 +224,7 @@ func TestModuleDeclaresItsNameAndDependencies(t *testing.T) {
 		reflect.TypeFor[*tenant.NameResolver]():    true,
 		reflect.TypeFor[*tenant.Catalog]():         true,
 		reflect.TypeFor[*speedlog.Logger]():        true,
+		reflect.TypeFor[*clock.Clock]():            true,
 	}
 	seen := map[reflect.Type]bool{}
 	for _, req := range m.Requires {

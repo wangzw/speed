@@ -12,6 +12,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 
+	"github.com/vislake/speed/pkg/clock"
 	speedhttp "github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/mcp/eventsclient"
 	"github.com/vislake/speed/pkg/tenant"
@@ -73,12 +74,14 @@ func (t *tool) makeGuard(eventName string, dispatcher speedhttp.Dispatcher,
 			}
 			return verdict{refusal: guardJSONError(eventsclient.CodeForbidden, err.Error())}, nil
 		}
-		replay, cancel, err := t.buildReplay(req, values, tenantName)
+		replay, cancel, err := t.buildReplay(r, values, tenantName)
 		if err != nil {
 			return verdict{}, err
 		}
 		defer cancel()
-		replay = replay.WithContext(context.WithValue(replay.Context(), guardCheckKey{},
+		replayCtx, releaseReplay := guardReplayContext(replay.Context(), ctx)
+		defer releaseReplay()
+		replay = replay.WithContext(context.WithValue(replayCtx, guardCheckKey{},
 			guardCheck{event: eventName}))
 		if err := t.addressReplay(addresser, replay, tenantName); err != nil {
 			return verdict{}, err
@@ -124,8 +127,8 @@ func guardArgumentObject(t *tool, arguments json.RawMessage) (json.RawMessage, e
 func guardReplayContext(parent, ctx context.Context) (context.Context, context.CancelFunc) {
 	var combined context.Context
 	var cancel context.CancelFunc
-	if deadline, ok := ctx.Deadline(); ok {
-		combined, cancel = context.WithDeadline(parent, deadline)
+	if deadline, c, ok := supervisedDeadlineFromContext(ctx); ok {
+		combined, cancel = clock.WithDeadline(parent, c, deadline)
 	} else {
 		combined, cancel = context.WithCancel(parent)
 	}
