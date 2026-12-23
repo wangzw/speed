@@ -60,6 +60,8 @@ func Module() core.Module
 
 **`WithDeadline(ctx, c, t)` 返回的 context 在以下三者中最先发生的那一刻结束**：时钟 `c` 的读数到达 `t`，`Err` 与 `context.Cause` 都是 `context.DeadlineExceeded`；父 context 结束，`Err` 与父 context 的相同；返回的取消函数被调用，`Err` 是 `context.Canceled`。`c` 是 `Real()` 时，`Deadline` 返回 `t` 与父 context 期限中较早的那个；`c` 不是 `Real()` 时，`Deadline` 只报父 context 的期限，时钟上的期限只经 `Done` 生效：读 `Deadline` 的代码（网络拨号、数据库驱动、`context.WithTimeout` 派生的子期限）按真实时间理解它，手动时钟上的时刻交给它们就会被当成真实时刻。调用时 `t` 不晚于 `c.Now()`，返回的 context 已经以 `context.DeadlineExceeded` 结束。取消函数停掉为期限布置的定时器，调用方必须调用它，与 `context.WithDeadline` 相同。`c` 是 `Real()` 时，结果与 `context.WithDeadline(ctx, t)` 的行为一致。`WithTimeout(ctx, c, d)` 等于 `WithDeadline(ctx, c, c.Now().Add(d))`。
 
+**调用期间推进时钟不会让期限推迟。** `c` 不是 `Real()` 时，`WithDeadline` 布置定时器之后再读一次 `c.Now()`，读数已不早于 `t` 就当场以 `context.DeadlineExceeded` 结束，读数变了就按新读数重新布置，直到相邻两次读数相同；重新布置最多 8 次，次数用完后不再重新布置，定时器保留最后一次布置的到期时刻，结束时刻可能比 `t` 晚，晚出的量不超过最后两次读数之间的变化；调用期间读数到达过 `t` 的，返回时 context 已经结束。这一保证要求调用期间读数只往前走，与调用并发地把读数往回调不在保证之内。每读一次都会变的时钟，例如按单调机器时间走却不是 `Real()` 的实现，可能让派生的 context 这样晚结束，但 `WithDeadline` 不会一直重新布置下去。等时钟到达某个绝对时刻 `t`，就等 `WithDeadline(ctx, c, t)` 返回的 context 的 `Done` 关闭，用完调用它的取消函数：`Clock` 只按时长布置定时器，调用方先读 `Now` 再按差值布置，会碰上同样的推迟。
+
 **模块描述符。** 本包在 `init` 中向进程级注册表登记 `Module()`：名字 `ModuleName`，`Provides` 为排他的 `(*clock.Clock)(nil)`，没有配置项，没有 `Requires`，`New` 返回 `Real()`。
 
 测试支持子包 `pkg/clock/clocktest`：

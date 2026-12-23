@@ -11,7 +11,14 @@ import (
 // context.DeadlineExceeded; a nil c is Real(). On Real() the result behaves as
 // context.WithDeadline(ctx, t), Deadline included; on any other clock,
 // Deadline reports only the parent's deadline and the clock deadline takes
-// effect through Done alone. Call cancel when the operation completes.
+// effect through Done alone. The deadline holds against the clock moving while
+// WithDeadline runs as long as the reading only moves forward during the call:
+// if the reading reaches t before WithDeadline returns, the returned context
+// has already ended. A clock whose reading changes on every read may end the
+// context late, by at most the movement between the last two reads, after
+// eight re-arms. To wait until c reaches an absolute instant t, wait on Done
+// of the context WithDeadline(ctx, c, t) returns and call its cancel. Call
+// cancel when the operation completes.
 func WithDeadline(ctx context.Context, c Clock, t time.Time) (context.Context, context.CancelFunc) {
 	if c == nil {
 		c = Real()
@@ -86,12 +93,38 @@ func withClockDeadline(parent context.Context, c Clock, t time.Time) (context.Co
 	if d.err != nil {
 		d.mu.Unlock()
 		timer.Stop()
-	} else {
-		d.timer = timer
+		return d, cancel
+	}
+	d.timer = timer
+	d.mu.Unlock()
+
+	// An Advance between the read and the arming would push the timer past t.
+	last := now
+	for rearms := 0; ; {
+		reading := c.Now()
+		if !t.After(reading) {
+			d.finish(context.DeadlineExceeded, context.DeadlineExceeded)
+			return d, cancel
+		}
+		if reading.Equal(last) || rearms == maxDeadlineRearms {
+			break
+		}
+		d.mu.Lock()
+		ended := d.err != nil
+		if !ended {
+			timer.Reset(t.Sub(reading))
+		}
 		d.mu.Unlock()
+		if ended {
+			break
+		}
+		last = reading
+		rearms++
 	}
 	return d, cancel
 }
+
+const maxDeadlineRearms = 8
 
 // Deadline reports only the parent's deadline: code that reads Deadline
 // understands it on the real clock, so a clock deadline is enforced through

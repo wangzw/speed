@@ -38,6 +38,17 @@ The API is the package's godoc; the design is
   `AfterFunc` function on a goroutine of its own. A change that makes
   advancing wait for a reader or a function is the shape to reject: a test
   that advances from inside such a function would deadlock.
+- **A clock deadline does not slip when the clock moves during the call.**
+  On a clock other than `Real()`, `WithDeadline` reads `Now` again after
+  arming its timer, ends the context at once when the reading has reached
+  the deadline, and re-arms while the reading moved, until two readings
+  agree, at most eight times; after the last re-arm the timer stands, so a
+  clock that reads monotonic machine time other than `Real()` can end a
+  derived context late by at most the movement between the last two reads. A
+  change that arms from a single reading is the shape to reject: an `Advance`
+  between the read and the arming makes the context end late. To wait for an
+  absolute instant, wait on `Done` of the context `WithDeadline(ctx, c, t)`
+  returns; reading `Now` and arming the difference has the same race.
 
 ## Running the checks
 
