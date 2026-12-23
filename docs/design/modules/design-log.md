@@ -68,6 +68,14 @@ type Span struct {
 
 本模块另交付一个取用 logger 的便捷入口 `NamedFor`：它取 `(*Logger)(nil)` 能力的实例，返回以给定名字命名的 logger，等价于对那份实例调用 `Named`。宿主原先把“解析日志能力并以模块名命名”这段写在自己的代码里，`NamedFor` 把它收进本模块，使“模块的 logger 以模块名命名”成为框架层面的一处约定（[ADR-shared-helper-scope](../../adr/adr-shared-helper-scope.md)）。
 
+`ContextFor` 是同一入口的上下文形式，供模块给自己起的后台工作放入带模块名的 logger：
+
+```go
+func ContextFor(ctx context.Context, reg *core.Registry, module string) (context.Context, error)
+```
+
+它等价于 `NamedFor` 后接 `WithLogger`：取到 `Logger` 功能时返回放入了 `Named(module)` 结果的上下文与 `nil`；取不到时原样返回 `ctx`，连同 `core.Resolve` 的错误（如 `core.ErrMissingProvider`），对日志功能声明了 `Optional` 的模块据此不理会错误、继续用原来的上下文。与 `WithLogger` 一样，它替换上下文里原有的 logger，经 `WithAttrs` 绑定的属性随之不再携带。依据同属重复型：邮件与短信载体在 `New` 里各写了一遍这两步，宿主的后台模块也各写一遍（[ADR-shared-helper-scope](../../adr/adr-shared-helper-scope.md)）。
+
 模块名导出为常量：
 
 ```go
@@ -220,6 +228,7 @@ func Transport(base http.RoundTripper) http.RoundTripper
 |---|---|
 | 有请求上下文 | `FromContext(ctx)` |
 | 模块自己写、没有上下文 | 在 `New` 里经 `Logger` 取得并长期持有的 `Named` logger |
+| 模块在生命周期回调里起的后台工作 | 起工作时经 `ContextFor` 放入了 `Named` logger 的上下文，此后 `FromContext(ctx)` |
 | 两者都不适用 | `Default()` |
 
 **把“没有上下文”整档判给 `Default()` 不成立。** `Start`、`Stop`、`Close` 这些阶段回调与构造过程中写出的记录都没有请求上下文，但它们要走配置的目的地，途径是模块在 `New` 里取得并长期持有的 `Named` logger；`Default()` 固定走引导链、写标准输出（见上），这个判法会让它们全部离开配置的目的地。与此一致的有外部接口契约里模块在 `New` 中取得 `Named` 的结果并长期持有、用于没有请求上下文的日志的规定，以及上文要让日志进配置的目的地就声明对 `Logger` 功能的依赖并经 `Named` 取得 logger 的要求。表与它们冲突时以它们为准。
@@ -238,7 +247,9 @@ func Transport(base http.RoundTripper) http.RoundTripper
 
 带上下文的路径要能取到写进配置目的地的 logger，其上游必须有人做过第一次 `WithLogger`，**注入源是经注册表取得的实例的 `Named` 结果**，不是 `Default()`：`Default()` 写标准输出，用它注入等于让整条路径的日志离开配置的目的地。
 
-这件事归产生上下文的一方：HTTP 入口在建立请求上下文时注入，任务执行器在从空上下文起一条任务上下文时注入。它们都声明了对 `Logger` 功能的依赖，取得实例没有额外成本。
+这件事归产生上下文的一方：HTTP 入口在建立请求上下文时注入，任务执行器在从空上下文起一条任务上下文时注入，模块在生命周期回调里起一项后台工作时为这项工作注入。它们都声明了对 `Logger` 功能的依赖，取得实例没有额外成本；后台工作的注入经 `ContextFor` 一步完成。
+
+**生命周期回调收到的上下文不带模块的 logger。** `core` 把宿主交给 `Drive` 的 `ctx` 原样交给 `Prepare` 到 `Serve` 的各个回调，`Stop` 与 `Close` 收到的是它去掉取消、保留值的副本，注册表不往里放任何东西（见 [core](design-core.md)）。`FromContext` 在这些上下文上返回宿主发起驱动之前放入的 logger，宿主没有放入时返回 `Default()`，写标准输出。从这样的上下文派生后台工作而不注入，这项工作的日志就离开了配置的目的地。
 
 此后链路上的各方只做 `WithAttrs` 绑定自己的字段，不再关心 logger 从哪来。**中间件不负责首次注入**：注入是产生上下文那一步的一部分，放到中间件里就意味着同一条路径上可能有多个模块各自认为自己该兜底，而它们注入的 logger 带的模块名各不相同。
 

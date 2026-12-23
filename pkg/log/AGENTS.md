@@ -82,6 +82,17 @@ The API is the package's godoc.
   value ships with a `!` footer or a release-note entry, and neither value is
   spelled a second time inside this module.
 
+- **A module's background work carries the logger the module puts in, not
+  one the lifecycle context brings.** `core` hands the context the host gave
+  `Drive` to `Prepare` through `Serve` unchanged, and a copy without
+  cancellation to `Stop` and `Close`; it puts no logger in. `FromContext` on
+  such a context returns whatever the host put there, usually `Default()`,
+  which writes to standard output. A module that starts background work from
+  it first calls `ContextFor(ctx, reg, module)`, which is `NamedFor`
+  followed by `WithLogger` and, when the logging capability is absent, hands
+  `ctx` back unchanged together with `core.Resolve`'s error
+  (`pkg/log/named.go`).
+
 ## Running it
 
 From the repository root, over every module in the workspace:
