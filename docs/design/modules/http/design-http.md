@@ -260,7 +260,7 @@ func ExportTool(t Tool) OperationOption
 
 本模块只承载这份声明，不解释它：工具的形态、哪些 operation 建不成工具，由读它的 [mcp](../design-mcp.md) 定义。扩展的键 `ToolExtensionKey`（`x-speed-mcp`）与它的 JSON 形状 `ToolExtension`（由 `Tool.Extension` 按方法推定提示后得到）都由本模块导出，读这份契约的 [mcp](../design-mcp.md) 直接导入它们，不再另写一份。扩展随片段合并发布，读规格的人看得到哪些 operation 是工具。
 
-**应答是封闭集，动态部分运行期核对。** 状态必须已声明；媒体类型必须与该状态的声明一致（声明 `*/*` 表示由 handler 在该状态内选择）；动态响应头的名字必须已声明；JSON 应答的 body 类型必须等于声明的结构；未声明或类型不符按内部错误答 500，不写出未声明的应答。这类拒绝在构建 handler 时也会对明显无法描述的声明生效：空媒体类型的 body、无结构的 JSON body、204/304 带 body、简单形态的多个 2xx。
+**应答是封闭集，动态部分运行期核对。** 状态必须已声明；媒体类型必须与该状态的声明一致（声明 `*/*` 表示由 handler 在该状态内选择）；动态响应头的名字必须已声明；失败所带问题的扩展成员名必须落在命中应答声明的错误体结构之内（默认问题文档对扩展成员开放，见下一段）；JSON 应答的 body 类型必须等于声明的结构；未声明或类型不符按内部错误答 500，不写出未声明的应答。这类拒绝在构建 handler 时也会对明显无法描述的声明生效：空媒体类型的 body、无结构的 JSON body、204/304 带 body、简单形态的多个 2xx。
 
 **一个状态只有一种应答结构。** `Responses` 按状态声明，每个状态一项，带一个 `Body`（媒体类型与结构）；`Failures` 合并时同状态的 operation 应答覆盖公共应答，也是一个状态一项。同一方法同一路径只能登记一条路由，重复登记由 gin 拒绝（见路由冲突一段），两条 operation 因而不能共用一个方法与路径来分摊不同的结构。声明里没有表达“同一状态下有几种结构”的字段，生成器也就不会为一个状态生成 `oneOf`，运行期核对同样拿这一项比对 body 类型（理由见 [ADR-http-request-response-kinds](../../../adr/adr-http-request-response-kinds.md) 的“声明仍是封闭集”）。一个接口需要按参数返回不同结构时有两种做法：
 
@@ -269,7 +269,7 @@ func ExportTool(t Tool) OperationOption
 
 **SSE 写出者可以设定写时限。** `NewSSEWriter` 在 `io.Writer` 与 `net/http.Flusher` 之上构造 `SSEWriter`，`Send` 写出一条事件并刷新；`SSEWriter.SetWriteDeadline(deadline time.Time) error` 经 `net/http.ResponseController` 设定底层响应写出者的写时限：在 HTTP/1.1 上，过去的时刻打断阻塞中的写或刷新，使 `Send` 返回错误；在 HTTP/2 上，过去的时刻只排入该流的重置帧，套接字写已经阻塞时要等连接关闭，`Send` 才返回错误；零值清除写时限，包括监听配置的写时限，该请求余下的写因而不再受配置的写时限约束，但不清除连接级的写字节超时；底层响应写出者不支持写时限时，该方法返回匹配 `net/http.ErrNotSupported` 的错误。`NewSSEWriter` 与 `SSEReply` 的签名不变。底层响应写出者链路提供 `FlushError() error` 时，`Send` 经 `net/http.ResponseController` 报告刷新错误，否则仍调用 `http.Flusher.Flush`。handler 为单条事件设定时限后，须在 `Send` 返回后调用 `SetWriteDeadline(time.Time{})` 以零值清除该时限；为排空打断而设定的过去时刻在 HTTP/1.1 上使流以 `Send` 的错误结束，在 HTTP/2 上套接字写未阻塞时使重置帧发出，套接字写已阻塞时要等连接关闭才使 `Send` 返回错误，入口模块随后放弃连接，该时限不必清除。SSE 回调在另一个协程观察 `Draining(ctx)`，信号关闭时设定过去的时限，从而结束阻塞的 `Send`（[ADR-http-request-response-kinds](../../../adr/adr-http-request-response-kinds.md)，见核心算法与流程中的监听写字节超时）；该协程须在回调返回时退出（经回调结束时关闭的局部通道或 `ctx.Done()`），且回调返回后不得再调用 `SetWriteDeadline`，否则观察协程在回调返回后仍然存留，会与底层响应写出者随后的复用竞争。
 
-**错误应答由公共集加覆盖声明。** 模块把一组 `Response` 作为公共失败集，`Failures(common, specific...)` 按状态合并：operation 同名状态的应答覆盖公共应答，任一侧独有的状态被加入。`Fault` 承载状态、问题类型、标题与详情，handler 可以返回它，也可以 `panic` 它；入口模块只写出该 operation 声明过的状态，未声明的一律 500。**handler 返回的失败留在 `Problem.Cause` 里**：采纳的 Problem 自带原因时用它自己的（`Fault` 的原因是它本身），否则用 handler 返回的错误，回退到 500 时也一样；默认结构不把它写进响应体。**返回的失败按状态分级记一行日志**，经请求上下文里的 logger 写出，带 `operation`、`status` 与 `error` 三项：请求的 context 已结束、且错误匹配 `context.Canceled` 或 `context.DeadlineExceeded` 时记 Debug；应答状态是已声明的 503、而 handler 返回的错误匹配 `ErrDraining` 时也记 Debug，这是计划内的停机；状态未声明、回退到 500 时记 Error，并往 gin 上下文的错误列表里记一个固定类型的错误供观测层读取，它不带错误的文本；已声明的 5xx 记 Warn；已声明的 4xx 不记，访问日志里有它。响应已经开始流出去、`Fail` 不再写入时，这一行照记。动态响应头未声明、按缺陷答 500 的那一档只写缺陷的那一行，不重复记录。恢复层把携带 Problem 的 panic 只在该状态已声明时当作拒绝写出，其余 panic 仍按缺陷处理。`Response` 携带可选的问题类型（`ProblemResponseOf` 声明它）：入口模块在 handler 运行之前以某个状态拒绝请求（请求体绑定失败）时，写出该状态声明的问题类型，一个能力的绑定拒绝与它的 handler 拒绝因而使用同一套问题代码。**错误体结构是一份声明**（`ErrorShape`）：默认是 RFC 9457（[REF-rfc9457](../../../references.md)）问题文档；宿主交付自定义 `ErrorResponder` 时，用同一个结构声明它的错误应答，片段因此描述真正会写出的内容（[ADR-http-failure-responses](../../../adr/adr-http-failure-responses.md)）。
+**错误应答由公共集加覆盖声明。** 模块把一组 `Response` 作为公共失败集，`Failures(common, specific...)` 按状态合并：operation 同名状态的应答覆盖公共应答，任一侧独有的状态被加入。`Fault` 承载状态、问题类型、标题、详情、响应头与扩展成员（`Extensions`），handler 可以返回它，也可以 `panic` 它；入口模块只写出该 operation 声明过的状态，未声明的一律 500。**handler 返回的失败留在 `Problem.Cause` 里**：采纳的 Problem 自带原因时用它自己的（`Fault` 的原因是它本身），否则用 handler 返回的错误，回退到 500 时也一样；默认结构不把它写进响应体。**返回的失败按状态分级记一行日志**，经请求上下文里的 logger 写出，带 `operation`、`status` 与 `error` 三项：请求的 context 已结束、且错误匹配 `context.Canceled` 或 `context.DeadlineExceeded` 时记 Debug；应答状态是已声明的 503、而 handler 返回的错误匹配 `ErrDraining` 时也记 Debug，这是计划内的停机；状态未声明、回退到 500 时记 Error，并往 gin 上下文的错误列表里记一个固定类型的错误供观测层读取，它不带错误的文本；已声明的 5xx 记 Warn；已声明的 4xx 不记，访问日志里有它。响应已经开始流出去、`Fail` 不再写入时，这一行照记。动态响应头未声明、按缺陷答 500 的那一档只写缺陷的那一行，不重复记录。恢复层把携带 Problem 的 panic 只在该状态已声明时当作拒绝写出，其余 panic 仍按缺陷处理。`Response` 携带可选的问题类型（`ProblemResponseOf` 声明它）：入口模块在 handler 运行之前以某个状态拒绝请求（请求体绑定失败）时，写出该状态声明的问题类型，一个能力的绑定拒绝与它的 handler 拒绝因而使用同一套问题代码。**错误体结构是一份声明**（`ErrorShape`）：默认是 RFC 9457（[REF-rfc9457](../../../references.md)）问题文档 `ProblemDocument`，它对扩展成员开放，片段里的 `Problem` 组件因而带 `additionalProperties: true`；宿主交付自定义 `ErrorResponder` 时，用同一个结构声明它的错误应答，片段因此描述真正会写出的内容（[ADR-http-failure-responses](../../../adr/adr-http-failure-responses.md)）。**失败所带问题的扩展成员按命中应答声明的结构核对**，handler 返回的失败与恢复层接住的已声明 `Fault` panic 一样处理：结构是 `ProblemDocument`，或结构的 `_` 字段标了 `additionalProperties:"true"` 时，成员名不受限制；其余结构只接受它的 JSON 成员名，按 `encoding/json` 的规则取，内嵌结构的成员算在内。成员名不在其中、或成员的值无法编码为 JSON 时，按缺陷答 500，与未声明的动态响应头一样。与五个保留成员同名的扩展成员不算违例，写出时丢弃。`ProblemDocument` 也是解码用的结构：`json.Unmarshal` 把五个保留成员解进各字段，其余顶层成员原样放进 `Extensions`（成员名区分大小写），`json.Marshal` 把它们写回保留成员旁边。它因此实现 `json.Marshaler` 与 `json.Unmarshaler`；宿主声明自己的错误体结构时不内嵌它，用到的保留成员写成自己的字段，否则这两个方法会提升到宿主的结构上，解码时读不到宿主自己的成员。
 
 `pkg/internal/openapigen` 从同一份声明生成片段，桥接 `swaggest/openapi-go`（[REF-swaggest-openapi-go](../../../references.md)）做 JSON Schema（[REF-json-schema](../../../references.md)）反射与 OpenAPI 3.1 组装，把 gin 写法的路径改写成 OpenAPI 的路径模板（`:name` 与末段的 `*name` 都写成 `{name}`，后者另带 `x-speed-path-remainder`）；`pkg/http/openapigen` 是它的转出口，给位于 `pkg` 树之外、Go internal 规则够不到的宿主模块（如 `starters/`）使用同一个生成器；片段因此是构建产物，生成结果与提交的片段不一致即生成测试失败；每个声明 API 的模块都从自己的 operation 声明生成片段，没有手写的片段。`Spec` 给片段的文档与 API 根，`Operations` 给文档的内容；两者都在 `Resources` 里静态声明，都不参与路由（[ADR-http-openapi-generation](../../../adr/adr-http-openapi-generation.md)）。**片段的时刻一律是带 `Z` 的 UTC ISO 8601 时间串**，契约声明为 `type: string, format: date-time`；没有值的时刻写 `null`，可空字段由生成器显式标记可空（[ADR-api-time-format](../../../adr/adr-api-time-format.md)）；接口字段一律用下划线命名（[ADR-api-field-naming](../../../adr/adr-api-field-naming.md)）。
 
@@ -335,12 +335,13 @@ func BindJSON(c *gin.Context, dst any) bool
 ```go
 // Problem 是一次错误响应的内容，字段取自 RFC 9457。
 type Problem struct {
-    Type     string // 缺省为 "about:blank"
-    Title    string // 缺省为状态码的标准说明，没有标准说明的状态码则省略
-    Status   int
-    Detail   string
-    Instance string
-    Cause    error // 不写入默认响应体，供定制的 ErrorResponder 读取
+    Type       string         // 缺省为 "about:blank"
+    Title      string         // 缺省为状态码的标准说明，没有标准说明的状态码则省略
+    Status     int
+    Detail     string
+    Instance   string
+    Extensions map[string]any // RFC 9457 的扩展成员，写在五个保留成员旁边的顶层
+    Cause      error          // 不写入默认响应体，供定制的 ErrorResponder 读取
 }
 
 // ErrorResponder 决定本模块写出的全部错误响应的结构。
@@ -352,7 +353,7 @@ type ErrorResponder interface {
 func Fail(c *gin.Context, p Problem)
 ```
 
-没有模块交付 `ErrorResponder` 时用默认结构：以 `Problem.Status` 为状态码，不在 200 至 599 之内时写 500：单独写出的 1xx 是信息性响应，不是最终状态；响应体是 `application/problem+json`，内容为 `Type`、`Title`、`Status`、`Detail` 与 `Instance` 中的非空字段，`Cause` 不写入。默认结构自己写出响应体，调用方在此之前设过的 `Content-Length` 与 `Content-Encoding` 描述的是另一份响应体，它丢弃这两个头，其余响应头保留。兜底层接住 panic 后写默认结构时，另外丢弃描述 handler 原打算写出的那份内容的头：`Content-Disposition`、`ETag`、`Last-Modified`、`Content-Range`、`Accept-Ranges`、`Cache-Control` 与 `Expires`：一条带着 handler 的 `Cache-Control: public` 的 500 会被缓存当作答案留下。交付者替换的是整个结构：它须按 `Problem.Status` 写出状态码，响应体与媒体类型由它决定，响应头一概不由本模块动。
+没有模块交付 `ErrorResponder` 时用默认结构：以 `Problem.Status` 为状态码，不在 200 至 599 之内时写 500：单独写出的 1xx 是信息性响应，不是最终状态；响应体是 `application/problem+json`，内容为 `Type`、`Title`、`Status`、`Detail` 与 `Instance` 中的非空字段，以及 `Extensions` 的各个成员，扩展成员与这五个成员并列在顶层；与保留成员 `type`、`title`、`status`、`detail`、`instance` 同名的扩展成员不写，值无法编码为 JSON 的成员也不写；`Cause` 不写入。默认结构自己写出响应体，调用方在此之前设过的 `Content-Length` 与 `Content-Encoding` 描述的是另一份响应体，它丢弃这两个头，其余响应头保留。兜底层接住 panic 后写默认结构时，另外丢弃描述 handler 原打算写出的那份内容的头：`Content-Disposition`、`ETag`、`Last-Modified`、`Content-Range`、`Accept-Ranges`、`Cache-Control` 与 `Expires`：一条带着 handler 的 `Cache-Control: public` 的 500 会被缓存当作答案留下。交付者替换的是整个结构：它须按 `Problem.Status` 写出状态码，响应体与媒体类型由它决定，响应头一概不由本模块动。
 
 **文本在到达这处接口之前已经完成。** 一个决定错误响应结构的接口不承载语言：`Problem.Title` 与 `Problem.Detail` 是被写出的成品文本，本模块不读取任何本地化输入。本模块自己写出的四类拒绝（无匹配路由的 404、方法不允许的 405、请求体超限的 413、接住 panic 的 500）由本模块从它自己声明的消息目录渲染文本（见本模块自己写出的拒绝的渲染一节；[ADR-i18n-error-rendering](../../../adr/adr-i18n-error-rendering.md)）。
 
@@ -540,6 +541,7 @@ classDiagram
         +Status int
         +Detail string
         +Instance string
+        +Extensions map[string]any
         +Cause error
     }
     class GinEngine {
@@ -920,6 +922,7 @@ gin 的 `*gin.Context` 只在它所属那次请求的处理期间有效：handle
 | 请求体绑定入口 `BindJSON` | 已实现 | `pkg/http/bind.go` `BindJSON` |
 | 拒绝文本的本地化渲染与本模块的消息目录 | 已实现 | `pkg/http/messages.go` `localesFS`、`messageCatalog`、`refusalKey`、`refusalTitle`，`pkg/http/locales/*.json`；`pkg/http/module.go` `localizerFor` |
 | 错误响应的结构与写出入口 | 已实现 | `pkg/http/problem.go` `Problem`、`ErrorResponder`、`Fail`、`respondProblem`，`pkg/http/module.go` `errorResponder` |
+| 问题文档的扩展成员：携带、写出、按声明核对与解码 | 已实现 | `pkg/http/problem.go` `Problem.Extensions`、`writeDefaultProblem`，`pkg/http/fault.go` `Fault.Extensions`、`Fault.Problem`，`pkg/http/operation_bind.go` `writeFailure`，`pkg/http/recovery.go` `recovery`，`pkg/http/operation.go` `ProblemDocument` |
 | `Spec` 资源、结构校验与查询 | 已实现 | `pkg/http/surface.go` `Spec`、`pkg/http/spec.go` `validateSpecs`、`validateSpec` |
 | 路径作用域与 API 根 | 已实现 | `pkg/http/scope.go` `Scope`、`Scope.Valid`；`pkg/http/surface.go` `Spec.Scope`、`Spec.APIRoot`、`Spec.ResolvePath`；`pkg/http/spec.go` `validateSpecRoot`、`validateDocumentPaths` |
 | operation 声明资源与 OpenAPI 片段生成 | 已实现 | `pkg/http/operation.go` `Operations`、`Operation`、`ProblemDocument`；`pkg/internal/openapigen` `Generate`；`pkg/http/openapigen` `Generate`（给宿主模块的转出口） |

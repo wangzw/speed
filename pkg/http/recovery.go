@@ -39,22 +39,25 @@ func recovery(endpoint string, localizer i18n.Localizer) gin.HandlerFunc {
 			if err, isErr := thrown.(error); isErr && errors.Is(err, nethttp.ErrAbortHandler) {
 				panic(thrown)
 			}
-			// A handler may refuse by panicking with a fault it declared; that is a deliberate answer, not a defect, so it is written without a stack and only when the operation declared its status. A fault on a route with no declaration, or a status it did not declare, is a defect like any other panic, as is a fault asking for an undeclared header.
+			// A handler may refuse by panicking with a fault it declared; that is a deliberate answer, not a defect, so it is written without a stack and only when the operation declared its status. A fault on a route with no declaration, or a status it did not declare, is a defect like any other panic, as is a fault whose headers or extension members the declared response does not allow.
 			if fault, ok := thrown.(interface{ Problem() Problem }); ok {
 				if declared, ok := c.Get(declaredFailuresContextKey); ok {
 					if responses, ok := declared.(map[int]Response); ok {
-						if response, found := responses[fault.Problem().Status]; found {
+						problem := fault.Problem()
+						if response, found := responses[problem.Status]; found {
 							headers := faultHeadersOf(thrown)
 							if reason := checkDynamicHeaders(headers, response); reason == "" {
-								c.Abort()
-								if responderFrom(c.Request.Context()) == nil {
-									discardRepresentationHeaders(c.Writer.Header())
+								if reason := checkProblemExtensions(problem.Extensions, response); reason == "" {
+									c.Abort()
+									if responderFrom(c.Request.Context()) == nil {
+										discardRepresentationHeaders(c.Writer.Header())
+									}
+									for _, header := range headers {
+										c.Header(header.Name, header.Value)
+									}
+									Fail(c, problem)
+									return
 								}
-								for _, header := range headers {
-									c.Header(header.Name, header.Value)
-								}
-								Fail(c, fault.Problem())
-								return
 							}
 						}
 					}

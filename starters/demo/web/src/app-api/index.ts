@@ -2093,7 +2093,7 @@ export interface OrganizationCreatedReply {
 }
 
 /**
- * An RFC 9457 problem document. This is the entry point's default error shape, which a host-supplied ErrorResponder may replace.
+ * An RFC 9457 problem document. Beside the members listed here it may carry extension members, top-level members whose names and meaning the problem type defines; a client ignores those it does not know. This is the entry point's default error shape, which a host-supplied ErrorResponder may replace.
  */
 export interface Problem {
   /** A longer explanation of this occurrence, present only when the answering module has one to give. It may be a sentence rendered in the request language or a language-neutral token such as "forbidden", so clients must not parse it. */
@@ -2106,7 +2106,8 @@ export interface Problem {
   title?: string;
   /** The machine-readable code identifying the kind of problem. A module that sets none gets the RFC 9457 default about:blank; codes this platform defines are URNs of the form urn:speed:<capability>:<code>. */
   type: string;
-}
+  [key: string]: unknown;
+ }
 
 /**
  * One declared setting item as this management surface shows it, on the selected layer. The declaration fields come from the key table; written, has_row and value come from that layer's rows and from the resolved read. Every value-bearing field is text in the declared type's own form, so a duration reads as "5m0s" rather than as a count of nanoseconds.

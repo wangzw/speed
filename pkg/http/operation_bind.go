@@ -745,13 +745,24 @@ func writeFailure(c *gin.Context, operationID string, responses []Response, err 
 	if problem.Cause == nil {
 		problem.Cause = err
 	}
-	if fault, ok := faultOf(err); ok && declared {
-		if reason := checkDynamicHeaders(fault.Headers, matched); reason != "" {
+	if !declared {
+		problem.Extensions = nil
+	} else {
+		fault, isFault := faultOf(err)
+		if isFault {
+			if reason := checkDynamicHeaders(fault.Headers, matched); reason != "" {
+				replyDefect(c, operationID, reason)
+				return
+			}
+		}
+		if reason := checkProblemExtensions(problem.Extensions, matched); reason != "" {
 			replyDefect(c, operationID, reason)
 			return
 		}
-		for _, header := range fault.Headers {
-			c.Header(header.Name, header.Value)
+		if isFault {
+			for _, header := range fault.Headers {
+				c.Header(header.Name, header.Value)
+			}
 		}
 	}
 	recordReturnedFailure(c, operationID, status, declared, err)

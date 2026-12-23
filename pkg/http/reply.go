@@ -388,6 +388,149 @@ func responseDeclaresHeader(response Response, name string) bool {
 	return false
 }
 
+func checkProblemExtensions(extensions map[string]any, response Response) string {
+	var structure reflect.Type
+	if response.Body != nil {
+		structure = response.Body.Structure
+	}
+	open := isOpenErrorStructure(structure)
+	var declared map[string]struct{}
+	if !open {
+		declared = jsonMemberNames(structure)
+	}
+	for _, name := range writableExtensionNames(extensions) {
+		if !open {
+			if _, ok := declared[name]; !ok {
+				return fmt.Sprintf("the extension member %q is not declared on the response's structure %v", name, structure)
+			}
+		}
+		if reason := checkExtensionEncodable(name, extensions[name]); reason != "" {
+			return reason
+		}
+	}
+	return ""
+}
+
+// The encoding runs under a recover, so a value whose MarshalJSON panics is a defect like one
+// whose encoding returns an error and does not escape the recovery layer that calls this check
+// from its defer.
+func checkExtensionEncodable(name string, value any) (reason string) {
+	panicked := true
+	defer func() {
+		if panicked {
+			reason = fmt.Sprintf("the extension member %q cannot be encoded as JSON: %v", name, recover())
+		}
+	}()
+	_, err := json.Marshal(value)
+	panicked = false
+	if err != nil {
+		return fmt.Sprintf("the extension member %q cannot be encoded as JSON: %v", name, err)
+	}
+	return ""
+}
+
+var problemDocumentType = reflect.TypeOf(ProblemDocument{})
+
+func isOpenErrorStructure(structure reflect.Type) bool {
+	if structure == nil {
+		return false
+	}
+	if structure == problemDocumentType || structure == reflect.PointerTo(problemDocumentType) {
+		return true
+	}
+	if structure.Kind() != reflect.Struct {
+		return false
+	}
+	for i := 0; i < structure.NumField(); i++ {
+		field := structure.Field(i)
+		if field.Name == "_" && field.Tag.Get("additionalProperties") == "true" {
+			return true
+		}
+	}
+	return false
+}
+
+type jsonMemberCandidate struct {
+	depth  int
+	tagged bool
+}
+
+func jsonMemberNames(structure reflect.Type) map[string]struct{} {
+	if structure == nil || structure.Kind() != reflect.Struct {
+		return nil
+	}
+	candidates := map[string][]jsonMemberCandidate{}
+	collectJSONMemberNames(structure, 0, candidates, map[reflect.Type]bool{})
+	names := make(map[string]struct{}, len(candidates))
+	for name, found := range candidates {
+		if dominantJSONMember(found) {
+			names[name] = struct{}{}
+		}
+	}
+	return names
+}
+
+func collectJSONMemberNames(structure reflect.Type, depth int, candidates map[string][]jsonMemberCandidate, path map[reflect.Type]bool) {
+	if path[structure] {
+		return
+	}
+	path[structure] = true
+	defer delete(path, structure)
+	for i := 0; i < structure.NumField(); i++ {
+		field := structure.Field(i)
+		if field.Anonymous {
+			inner := field.Type
+			if inner.Kind() == reflect.Pointer {
+				inner = inner.Elem()
+			}
+			if !field.IsExported() && inner.Kind() != reflect.Struct {
+				continue
+			}
+		} else if !field.IsExported() {
+			continue
+		}
+		tag := field.Tag.Get("json")
+		if tag == "-" {
+			continue
+		}
+		given, _, _ := strings.Cut(tag, ",")
+		name := given
+		if name == "" {
+			if field.Anonymous {
+				inner := field.Type
+				if inner.Kind() == reflect.Pointer {
+					inner = inner.Elem()
+				}
+				if inner.Kind() == reflect.Struct {
+					collectJSONMemberNames(inner, depth+1, candidates, path)
+					continue
+				}
+			}
+			name = field.Name
+		}
+		candidates[name] = append(candidates[name], jsonMemberCandidate{depth: depth, tagged: given != ""})
+	}
+}
+
+func dominantJSONMember(candidates []jsonMemberCandidate) bool {
+	best := candidates[0]
+	count := 1
+	taggedBest := best.tagged
+	for _, candidate := range candidates[1:] {
+		switch {
+		case candidate.depth < best.depth:
+			best, count, taggedBest = candidate, 1, candidate.tagged
+		case candidate.depth == best.depth:
+			if candidate.tagged && !taggedBest {
+				best, count, taggedBest = candidate, 1, true
+			} else if candidate.tagged == taggedBest {
+				count++
+			}
+		}
+	}
+	return count == 1
+}
+
 func replyDefect(c *gin.Context, operationID, reason string) {
 	log.FromContext(c.Request.Context()).Error(
 		"a handler's reply did not match its operation declaration",

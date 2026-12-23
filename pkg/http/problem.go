@@ -1,9 +1,11 @@
 package http
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	nethttp "net/http"
+	"slices"
 
 	"github.com/gin-gonic/gin"
 
@@ -24,6 +26,12 @@ type Problem struct {
 	Detail string
 	// Instance identifies this occurrence of the problem.
 	Instance string
+	// Extensions are RFC 9457 extension members written beside the five reserved
+	// members at the top level of the default response. A member named like a
+	// reserved member (type, title, status, detail or instance) is not written; a
+	// value that cannot be encoded as JSON is left out. An ErrorResponder receives
+	// the map as it is.
+	Extensions map[string]any
 	// Cause is what the problem came from. The default response leaves it
 	// out of the body, so nothing a caller wraps in it reaches a client; an
 	// ErrorResponder that wants it reads it here.
@@ -89,10 +97,51 @@ func writeDefaultProblem(w nethttp.ResponseWriter, r *nethttp.Request, p Problem
 	if body.Title == "" {
 		body.Title = nethttp.StatusText(status)
 	}
-	encoded, _ := json.Marshal(body)
+	encoded := encodeProblemBody(body, p.Extensions)
 	w.Header().Set("Content-Type", problemMediaType)
 	w.WriteHeader(status)
 	_, _ = w.Write(encoded)
+}
+
+func encodeProblemBody(body problemBody, extensions map[string]any) []byte {
+	encoded, _ := json.Marshal(body)
+	names := writableExtensionNames(extensions)
+	if len(names) == 0 {
+		return encoded
+	}
+	out := bytes.NewBuffer(encoded[:len(encoded)-1])
+	for _, name := range names {
+		value, err := json.Marshal(extensions[name])
+		if err != nil {
+			continue
+		}
+		key, _ := json.Marshal(name)
+		out.WriteByte(',')
+		out.Write(key)
+		out.WriteByte(':')
+		out.Write(value)
+	}
+	out.WriteByte('}')
+	return out.Bytes()
+}
+
+func writableExtensionNames(extensions map[string]any) []string {
+	names := make([]string, 0, len(extensions))
+	for name := range extensions {
+		if !isReservedProblemMember(name) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+func isReservedProblemMember(name string) bool {
+	switch name {
+	case "type", "title", "status", "detail", "instance":
+		return true
+	}
+	return false
 }
 
 type responderKey struct{}

@@ -989,8 +989,8 @@ func TestANestedObjectKeepsItsMarkedNullUnion(t *testing.T) {
 	}
 }
 
-// TestTheProblemDocumentIsPublishedAsProblem holds the shared component's name: every problem
-// response references one component called Problem.
+// TestTheProblemDocumentIsPublishedAsProblem holds the shared Problem component: its name and
+// reference, its open schema, its description, and the five reserved properties and required list.
 func TestTheProblemDocumentIsPublishedAsProblem(t *testing.T) {
 	doc := generate(t, speedhttp.Operations{speedhttp.NewOperation[struct{}, struct{}](
 		"the.module.read", http.MethodGet, "/items", "", "", nil,
@@ -1013,6 +1013,32 @@ func TestTheProblemDocumentIsPublishedAsProblem(t *testing.T) {
 	ref := body["schema"].(map[string]interface{})["$ref"]
 	if ref != "#/components/schemas/Problem" {
 		t.Errorf("the problem response references %v, want #/components/schemas/Problem", ref)
+	}
+	schema := schemas["Problem"].(map[string]interface{})
+	const wantDescription = "An RFC 9457 problem document. Beside the members listed here it may carry extension members, top-level members whose names and meaning the problem type defines; a client ignores those it does not know. This is the entry point's default error shape, which a host-supplied ErrorResponder may replace."
+	if schema["description"] != wantDescription {
+		t.Errorf("the Problem description reads %v, want %s", schema["description"], wantDescription)
+	}
+	if open, ok := schema["additionalProperties"].(bool); !ok || !open {
+		t.Errorf("the Problem schema reads %v, want additionalProperties true", schema)
+	}
+	properties := schema["properties"].(map[string]interface{})
+	for _, name := range []string{"type", "title", "status", "detail", "instance"} {
+		if properties[name] == nil {
+			t.Errorf("the Problem schema carries no %q property: %v", name, properties)
+		}
+	}
+	for _, name := range []string{"Extensions", "extensions"} {
+		if properties[name] != nil {
+			t.Errorf("the Problem schema publishes %q as a property: %v", name, properties)
+		}
+	}
+	if len(properties) != 5 {
+		t.Errorf("the Problem schema carries %d properties, want the five reserved ones: %v", len(properties), properties)
+	}
+	required, _ := schema["required"].([]interface{})
+	if len(required) != 2 || required[0] != "type" || required[1] != "status" {
+		t.Errorf("the Problem required list reads %v, want [type status]", schema["required"])
 	}
 }
 

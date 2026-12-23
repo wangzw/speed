@@ -1,9 +1,12 @@
 package http
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -382,9 +385,14 @@ type Header struct {
 }
 
 // ProblemDocument is the shape of the RFC 9457 problem document the entry point writes
-// when a handler fails.
+// when a handler fails, and the reader for decoding one. UnmarshalJSON sets the five
+// reserved fields from the top-level members named type, title, status, detail and
+// instance, compared case-sensitively, and keeps every other top-level member raw in
+// Extensions; MarshalJSON writes the five fields followed by Extensions in ascending
+// key order, skipping reserved names. A host-declared error shape must not embed
+// ProblemDocument: the promoted JSON methods would hide the host's own members.
 type ProblemDocument struct {
-	_ struct{} `description:"An RFC 9457 problem document. This is the entry point's default error shape, which a host-supplied ErrorResponder may replace."`
+	_ struct{} `additionalProperties:"true" description:"An RFC 9457 problem document. Beside the members listed here it may carry extension members, top-level members whose names and meaning the problem type defines; a client ignores those it does not know. This is the entry point's default error shape, which a host-supplied ErrorResponder may replace."`
 
 	// Type is the machine-readable problem code.
 	Type string `json:"type" required:"true" description:"The machine-readable code identifying the kind of problem. A module that sets none gets the RFC 9457 default about:blank; codes this platform defines are URNs of the form urn:speed:<capability>:<code>."`
@@ -396,4 +404,97 @@ type ProblemDocument struct {
 	Detail string `json:"detail" description:"A longer explanation of this occurrence, present only when the answering module has one to give. It may be a sentence rendered in the request language or a language-neutral token such as \"forbidden\", so clients must not parse it."`
 	// Instance identifies this occurrence.
 	Instance string `json:"instance" description:"A URI identifying this occurrence; absent when there is none to give."`
+	// Extensions holds the problem document's top-level members other than the five
+	// reserved ones, raw; nil or empty means none. MarshalJSON writes them beside the
+	// reserved members and skips names that collide with one.
+	Extensions map[string]json.RawMessage `json:"-"`
+}
+
+// MarshalJSON writes the five reserved members and then the extension members in
+// ascending key order. Extension members named like a reserved member are skipped,
+// and an extension value that is not valid JSON returns an error.
+func (p ProblemDocument) MarshalJSON() ([]byte, error) {
+	type reserved struct {
+		Type     string `json:"type"`
+		Title    string `json:"title"`
+		Status   int    `json:"status"`
+		Detail   string `json:"detail"`
+		Instance string `json:"instance"`
+	}
+	encoded, err := json.Marshal(reserved{
+		Type:     p.Type,
+		Title:    p.Title,
+		Status:   p.Status,
+		Detail:   p.Detail,
+		Instance: p.Instance,
+	})
+	if err != nil {
+		return nil, err
+	}
+	encoded = bytes.TrimSuffix(encoded, []byte("}"))
+	names := make([]string, 0, len(p.Extensions))
+	for name := range p.Extensions {
+		if !isReservedProblemMember(name) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		value := p.Extensions[name]
+		if !json.Valid(value) {
+			return nil, fmt.Errorf("http: problem extension member %q is not valid JSON", name)
+		}
+		encodedValue, err := json.Marshal(value)
+		if err != nil {
+			return nil, fmt.Errorf("http: problem extension member %q: %w", name, err)
+		}
+		encodedName, err := json.Marshal(name)
+		if err != nil {
+			return nil, err
+		}
+		encoded = append(encoded, ',')
+		encoded = append(encoded, encodedName...)
+		encoded = append(encoded, ':')
+		encoded = append(encoded, encodedValue...)
+	}
+	encoded = append(encoded, '}')
+	return encoded, nil
+}
+
+// UnmarshalJSON decodes an object's reserved members into the five fields, compared
+// case-sensitively, and keeps every other top-level member raw in Extensions. Null
+// leaves the document unchanged; any other non-object value returns an error.
+func (p *ProblemDocument) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(data, &members); err != nil {
+		return err
+	}
+	var next ProblemDocument
+	for _, member := range []struct {
+		name  string
+		value any
+	}{
+		{name: "type", value: &next.Type},
+		{name: "title", value: &next.Title},
+		{name: "status", value: &next.Status},
+		{name: "detail", value: &next.Detail},
+		{name: "instance", value: &next.Instance},
+	} {
+		raw, present := members[member.name]
+		if !present {
+			continue
+		}
+		if err := json.Unmarshal(raw, member.value); err != nil {
+			return fmt.Errorf("http: decoding problem document member %q: %w", member.name, err)
+		}
+		delete(members, member.name)
+	}
+	if len(members) > 0 {
+		next.Extensions = members
+	}
+	*p = next
+	return nil
 }

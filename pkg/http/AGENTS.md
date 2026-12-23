@@ -315,7 +315,14 @@ entry without the error's text in gin's error list, when the status falls back
 to 500; Warn for a declared 5xx; nothing for a declared 4xx. The record is
 written even when the response had already started, and the undeclared-header
 defect path keeps its own single record. A fault's `Headers` are written only when the
-matched response declares each name; an undeclared one is a 500. The recovery layer honors a fault panic on a
+matched response declares each name; an undeclared one is a 500. A failure's
+problem `Extensions` are written beside the five reserved members. Under the
+default `ProblemDocument` shape, or a shape whose `_` field is tagged
+`additionalProperties:"true"`, any member name goes; under any other declared
+shape each name must be one of the shape's JSON member names, and an
+undeclared name or a value that does not encode as JSON is a 500 too, on a
+returned failure and on a declared fault panic alike. A member named like a
+reserved one is dropped, not refused. The recovery layer honors a fault panic on a
 bound operation the same way; a fault panic on a route without a declaration is
 a defect. The error body's shape is a declaration as well: `ErrorShape` names
 the media type and type the entry point writes, defaulting to the problem
@@ -330,7 +337,14 @@ normalized to underscores) and degrades every other type to
 The declaration types are plain structs, `reflect.Type` values and generic
 handler signatures, so this package still imports only the standard library.
 `ProblemDocument` is the declared JSON shape of the problem response, the
-counterpart of `Problem` (the value a handler fills in).
+counterpart of `Problem` (the value a handler fills in). It is open to
+extension members: `json.Unmarshal` decodes the five reserved members into its
+fields and every other top-level member, raw and with its name compared
+case-sensitively, into `Extensions`; `json.Marshal` writes them back beside the
+reserved ones. Because it implements `json.Marshaler` and `json.Unmarshaler`, a
+host's own error shape does not embed it, since the promoted methods would hide
+the host's own members; the shape declares the reserved members it needs as its
+own fields.
 
 The API is the package's godoc, plus the runnable examples in `example_test.go`.
 Read `Middleware`'s field comments before adding a seat to a layer.

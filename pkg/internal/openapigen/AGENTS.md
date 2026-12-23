@@ -98,7 +98,11 @@ importer outside the `pkg` tree.
 The library's defaults are not the platform's shape, so `Generate` normalises:
 
 - `ProblemDocument` is published under the component name `Problem`, and every
-  `$ref` with it, because the component is shared verbatim by every fragment;
+  `$ref` with it, because the component is shared verbatim by every fragment.
+  It is published open (`additionalProperties: true`, from the tag on the
+  document's `_` field), because a problem document may carry RFC 9457
+  extension members beside its five reserved ones; its `Extensions` field is
+  tagged `json:"-"` and is not a property;
 - `null` is dropped from type unions, except for a pointer field marked
   `nullable:"true"`, which keeps it. A marked pointer to a named structure
   joins the null through an `anyOf` that holds the null type and the `$ref`,

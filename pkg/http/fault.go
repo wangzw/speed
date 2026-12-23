@@ -6,8 +6,12 @@ import (
 	"reflect"
 )
 
-// Fault is an error that carries the problem a handler wants answered: its status and
-// the problem's type, title and detail.
+// Fault is an error that carries the problem a handler wants answered: its status, the
+// problem's type, title and detail, the response headers and the problem's extension
+// members. A typed operation writes a Fault's Headers and Extensions only as the
+// response its status selects allows: an undeclared header or extension member, or an
+// extension member whose value cannot be encoded as JSON, is a handler defect and the
+// answer is a 500.
 type Fault struct {
 	// Status is the HTTP status the problem is answered with.
 	Status int
@@ -21,6 +25,14 @@ type Fault struct {
 	// declared on the response the fault's status selects; an undeclared one is
 	// a handler defect and the answer is a 500.
 	Headers []HeaderValue
+	// Extensions are RFC 9457 extension members written beside the five reserved
+	// members of the problem document. A member named like a reserved member is
+	// dropped rather than refused. A typed operation accepts a name only when the
+	// matched response's shape declares it or is open (ProblemDocument, or a
+	// struct whose blank _ field is tagged additionalProperties:"true"); an
+	// undeclared name or a value that cannot be encoded as JSON is a handler
+	// defect and the answer is a 500.
+	Extensions map[string]any
 }
 
 // Error renders the fault as an error. It never reaches a client: the response body is
@@ -35,9 +47,10 @@ func (f Fault) Error() string {
 // StatusCode is the status the fault is answered with.
 func (f Fault) StatusCode() int { return f.Status }
 
-// Problem is the document the fault asks for.
+// Problem is the document the fault asks for. The returned Problem shares the fault's
+// Extensions map.
 func (f Fault) Problem() Problem {
-	return Problem{Status: f.Status, Type: f.Type, Title: f.Title, Detail: f.Detail, Cause: f}
+	return Problem{Status: f.Status, Type: f.Type, Title: f.Title, Detail: f.Detail, Extensions: f.Extensions, Cause: f}
 }
 
 func faultOf(err error) (Fault, bool) {

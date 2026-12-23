@@ -2,8 +2,10 @@ package http
 
 import (
 	"context"
+	"errors"
 	nethttp "net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -524,11 +526,23 @@ func readOutcome(ctx context.Context) outcomeReading {
 
 func isZeroProblem(p Problem) bool {
 	return p.Type == "" && p.Title == "" && p.Status == 0 &&
-		p.Detail == "" && p.Instance == "" && p.Cause == nil
+		p.Detail == "" && p.Instance == "" && len(p.Extensions) == 0 && p.Cause == nil
 }
 
 func isZeroOutcome(o Outcome) bool {
 	return !o.Failed && !o.Panicked && isZeroProblem(o.Problem)
+}
+
+func sameOutcome(got, want Outcome) bool {
+	return got.Failed == want.Failed && got.Panicked == want.Panicked &&
+		got.Problem.Type == want.Problem.Type &&
+		got.Problem.Title == want.Problem.Title &&
+		got.Problem.Status == want.Problem.Status &&
+		got.Problem.Detail == want.Problem.Detail &&
+		got.Problem.Instance == want.Problem.Instance &&
+		reflect.DeepEqual(got.Problem.Extensions, want.Problem.Extensions) &&
+		errors.Is(got.Problem.Cause, want.Problem.Cause) &&
+		errors.Is(want.Problem.Cause, got.Problem.Cause)
 }
 
 type outcomeWatch struct {
@@ -786,7 +800,7 @@ func TestDispatchToAnEndpointlessPathDoesNotWriteIntoTheSourceOutcome(t *testing
 		t.Fatalf("the source route answered %d, want 503", sourceRecorder.Code)
 	}
 	wantSource := Outcome{Problem: Problem{Status: nethttp.StatusServiceUnavailable, Type: sourceType}, Failed: true}
-	if got, ok := OutcomeOf(sourceCtx); !ok || got != wantSource {
+	if got, ok := OutcomeOf(sourceCtx); !ok || !sameOutcome(got, wantSource) {
 		t.Fatalf("the source context reads outcome %+v with ok %t, want %+v", got, ok, wantSource)
 	}
 
@@ -798,7 +812,7 @@ func TestDispatchToAnEndpointlessPathDoesNotWriteIntoTheSourceOutcome(t *testing
 	if derivedRecorder.Code != nethttp.StatusNotFound {
 		t.Fatalf("the endpointless route answered %d, want 404", derivedRecorder.Code)
 	}
-	if got, ok := OutcomeOf(sourceCtx); !ok || got != wantSource {
+	if got, ok := OutcomeOf(sourceCtx); !ok || !sameOutcome(got, wantSource) {
 		t.Errorf("after dispatching the endpointless 404, the source context reads outcome %+v with ok %t, want %+v",
 			got, ok, wantSource)
 	}
