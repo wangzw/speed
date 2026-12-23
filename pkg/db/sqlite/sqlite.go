@@ -75,6 +75,22 @@ func constraintViolation(err error) error {
 	}
 }
 
+// busy reports whether the driver error is SQLite giving up waiting for a lock:
+// a primary result code of SQLITE_BUSY or SQLITE_LOCKED, every extended code
+// included.
+func busy(err error) bool {
+	var refusal *moderncsqlite.Error
+	if !errors.As(err, &refusal) {
+		return false
+	}
+	switch refusal.Code() & 0xff {
+	case sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED:
+		return true
+	default:
+		return false
+	}
+}
+
 func init() { core.ProcessRegistry.Register(Module()) }
 
 // Module is this module's descriptor, exported for registries that do not
@@ -87,6 +103,7 @@ func Module() core.Module {
 		Dialect:             Dialect,
 		Dialector:           Dialector,
 		ConstraintViolation: constraintViolation,
+		Busy:                busy,
 		ConnectionScoped:    connectionScoped,
 	})
 }

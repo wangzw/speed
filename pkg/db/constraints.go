@@ -1,38 +1,48 @@
 package db
 
 import (
+	"context"
 	"errors"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
-const classifyRowErrorsCallbackName = "db:classify-constraint-violations"
+const classifyRowErrorsCallbackName = "db:classify-row-errors"
 
-type constraintViolation struct {
+type classifiedFailure struct {
 	class error
 	err   error
 }
 
-func (v *constraintViolation) Error() string { return v.err.Error() }
+func (v *classifiedFailure) Error() string { return v.err.Error() }
 
-func (v *constraintViolation) Unwrap() []error { return []error{v.err, v.class} }
+func (v *classifiedFailure) Unwrap() []error { return []error{v.err, v.class} }
 
-// An error already classified is returned as it is, so an error raised again on
-// another session is not wrapped twice.
-func classifyViolation(classify func(error) error, err error) error {
+// classifyFailure attaches at most one class to err: a constraint sentinel the
+// dialect names, or ErrBusy when the dialect's busy predicate matches and the
+// context has not ended. An error already classified is returned as it is, so an
+// error raised again on another session is not wrapped twice.
+func classifyFailure(classify func(error) error, busy func(error) bool, err error) error {
 	if err == nil {
 		return nil
 	}
-	var classified *constraintViolation
+	var classified *classifiedFailure
 	if errors.As(err, &classified) {
 		return err
 	}
 	class := classify(err)
 	if errors.Is(class, gorm.ErrDuplicatedKey) || errors.Is(class, gorm.ErrForeignKeyViolated) {
-		return &constraintViolation{class: class, err: err}
+		return &classifiedFailure{class: class, err: err}
+	}
+	if busy != nil && busy(err) && !contextEnded(err) {
+		return &classifiedFailure{class: ErrBusy, err: err}
 	}
 	return err
+}
+
+func contextEnded(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // Every optional interface GORM looks for on a dialector is forwarded to the
@@ -40,6 +50,7 @@ func classifyViolation(classify func(error) error, err error) error {
 type classifyingDialector struct {
 	gorm.Dialector
 	classify func(error) error
+	busy     func(error) bool
 }
 
 var (
@@ -49,7 +60,7 @@ var (
 )
 
 func (d classifyingDialector) Translate(err error) error {
-	return classifyViolation(d.classify, err)
+	return classifyFailure(d.classify, d.busy, err)
 }
 
 func (d classifyingDialector) Apply(config *gorm.Config) error {
@@ -85,9 +96,9 @@ func (d classifyingDialector) ClauseBuilders() map[string]clause.ClauseBuilder {
 // GORM's row step assigns the error of opening a result set straight to the
 // statement, around Translate; PostgreSQL's driver reports a refused INSERT …
 // RETURNING there, so that path needs its own classification.
-func installRowClassification(session *gorm.DB, classify func(error) error) error {
+func installRowClassification(session *gorm.DB, classify func(error) error, busy func(error) bool) error {
 	return session.Callback().Row().After("gorm:row").
 		Register(classifyRowErrorsCallbackName, func(tx *gorm.DB) {
-			tx.Error = classifyViolation(classify, tx.Error)
+			tx.Error = classifyFailure(classify, busy, tx.Error)
 		})
 }

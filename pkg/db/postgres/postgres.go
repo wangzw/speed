@@ -45,6 +45,8 @@ func Dialector(dsn string) gorm.Dialector { return pgdriver.Open(dsn) }
 const (
 	uniqueViolation     = "23505"
 	foreignKeyViolation = "23503"
+	lockNotAvailable    = "55P03"
+	deadlockDetected    = "40P01"
 )
 
 // constraintViolation classifies 23505 as a duplicated key and 23503 as a foreign
@@ -61,5 +63,20 @@ func constraintViolation(err error) error {
 		return gorm.ErrForeignKeyViolated
 	default:
 		return nil
+	}
+}
+
+// busy reports whether the driver error is PostgreSQL giving up on a lock another
+// session holds: lock_not_available (lock_timeout or NOWAIT) or deadlock_detected.
+func busy(err error) bool {
+	var refusal *pgconn.PgError
+	if !errors.As(err, &refusal) {
+		return false
+	}
+	switch refusal.Code {
+	case lockNotAvailable, deadlockDetected:
+		return true
+	default:
+		return false
 	}
 }

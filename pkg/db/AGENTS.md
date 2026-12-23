@@ -403,6 +403,7 @@ func Module() core.Module {
 		Dialect:             Dialect,             // also the migration subdirectory
 		Dialector:           Dialector,           // the driver, and the only place it appears
 		ConstraintViolation: constraintViolation, // the driver's unique and foreign key refusals
+		Busy:                busy,                // the driver's lock-wait refusals; optional
 		// ConnectionScoped only for an engine with locators private to one
 		// connection; NewMigrationLock and DefaultMigrationLockTimeout only for an engine
 		// that appears in multi-replica deployments.

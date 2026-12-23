@@ -857,6 +857,16 @@ func TestAFailedStatementIsWrittenWithTheClassesOfItsError(t *testing.T) {
 			"violates foreign key constraint, SQLSTATE 23503",
 		},
 		{
+			"a busy failure with a result code",
+			fmt.Errorf("%w: %w", ErrBusy, resultCodeError{failedValue, 261}),
+			"db: the engine gave up waiting for a lock, result code 261",
+		},
+		{
+			"a busy failure with a SQLSTATE",
+			fmt.Errorf("%w: %w", ErrBusy, quotingError{failedValue, "55P03"}),
+			"db: the engine gave up waiting for a lock, SQLSTATE 55P03",
+		},
+		{
 			"a cancelled context with a duplicated key",
 			fmt.Errorf("%s: %w: %w", failedValue, context.Canceled, gorm.ErrDuplicatedKey),
 			"duplicated key not allowed, context canceled",
@@ -1750,11 +1760,12 @@ func TestTheClassesOfAnErrorAreWrittenInAFixedOrder(t *testing.T) {
 		},
 		{
 			"every class an error can carry",
-			fmt.Errorf("%w: %w: %w: %w: %w: %w: %w", resultCodeError{failedValue, 2067}, quotingError{failedValue, "23505"},
-				context.DeadlineExceeded, context.Canceled, gorm.ErrForeignKeyViolated, gorm.ErrDuplicatedKey,
-				gorm.ErrRecordNotFound),
-			"record not found, duplicated key not allowed, violates foreign key constraint, context canceled, " +
-				"context deadline exceeded, SQLSTATE 23505, result code 2067",
+			fmt.Errorf("%w: %w: %w: %w: %w: %w: %w: %w", resultCodeError{failedValue, 2067},
+				quotingError{failedValue, "23505"}, context.DeadlineExceeded, context.Canceled, ErrBusy,
+				gorm.ErrForeignKeyViolated, gorm.ErrDuplicatedKey, gorm.ErrRecordNotFound),
+			"record not found, duplicated key not allowed, violates foreign key constraint, " +
+				"db: the engine gave up waiting for a lock, context canceled, context deadline exceeded, " +
+				"SQLSTATE 23505, result code 2067",
 		},
 	}
 	for _, c := range cases {

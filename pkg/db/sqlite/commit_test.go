@@ -1,6 +1,7 @@
 package sqlite_test
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -74,6 +75,9 @@ func TestACommitRefusedForTheLockLeavesTheConnectionOutsideTheTransaction(t *tes
 		}
 		if refused != nil && !strings.Contains(refused.Error(), "SQLITE_BUSY") {
 			t.Fatalf("the commit was refused for another reason than the reader's lock: %v", refused)
+		}
+		if refused != nil && !errors.Is(refused, db.ErrBusy) {
+			t.Errorf("the commit refused for the lock reported %v, want db.ErrBusy in its chain", refused)
 		}
 		if _, err := reader.ExecContext(t.Context(), "COMMIT"); err != nil {
 			t.Fatalf("ending the reader's transaction: %v", err)

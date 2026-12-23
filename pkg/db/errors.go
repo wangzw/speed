@@ -21,3 +21,9 @@ var (
 	// is taken, so no migration was applied.
 	ErrForeignInstance = errors.New("db: supplied instance was not built by this module's New")
 )
+
+// ErrBusy is the run-time class of a statement the engine refused because it
+// gave up waiting for the lock. On SQLite a SQLITE_LOCKED may be the same
+// connection's own conflict. It is attached beside the driver's error and is
+// not a startup sentinel; an error whose context has ended never carries it.
+var ErrBusy = errors.New("db: the engine gave up waiting for a lock")

@@ -26,6 +26,12 @@ var sentinels = map[string]error{
 	"ErrForeignInstance":      db.ErrForeignInstance,
 }
 
+// runTimeClasses are the exported error classes that are attached to a statement's failure and
+// are not startup sentinels.
+var runTimeClasses = map[string]error{
+	"ErrBusy": db.ErrBusy,
+}
+
 // TestSentinelsAreDistinct checks that the five classes are actually five.
 func TestSentinelsAreDistinct(t *testing.T) {
 	names := slices.Sorted(maps.Keys(sentinels))
@@ -54,9 +60,32 @@ func TestSentinelTableHasNoSixthEntry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the package source: %v", err)
 	}
-	want := slices.Sorted(maps.Keys(sentinels))
+	want := append(slices.Sorted(maps.Keys(sentinels)), slices.Sorted(maps.Keys(runTimeClasses))...)
+	slices.Sort(want)
 	if !slices.Equal(declared, want) {
-		t.Errorf("the package declares sentinels %v, the design's table is %v", declared, want)
+		t.Errorf("the package declares the error classes %v, the design gives the startup table %v and "+
+			"the run-time classes %v", declared, slices.Sorted(maps.Keys(sentinels)),
+			slices.Sorted(maps.Keys(runTimeClasses)))
+	}
+}
+
+// TestRunTimeClassesStayApartFromTheStartupTable checks that each run-time class is distinct from
+// every startup sentinel and reads as a usable diagnostic on its own.
+func TestRunTimeClassesStayApartFromTheStartupTable(t *testing.T) {
+	for name, class := range runTimeClasses {
+		if class == nil || class.Error() == "" {
+			t.Errorf("run-time class %s is nil or has an empty message", name)
+			continue
+		}
+		if msg := class.Error(); !strings.HasPrefix(msg, "db: ") || len(strings.Fields(msg)) < 4 {
+			t.Errorf("%s reads %q, which does not say which module it came from and what failed", name, msg)
+		}
+		for sentinelName, sentinel := range sentinels {
+			if errors.Is(class, sentinel) || errors.Is(sentinel, class) {
+				t.Errorf("run-time class %s matches startup sentinel %s, so a caller cannot tell them apart",
+					name, sentinelName)
+			}
+		}
 	}
 }
 

@@ -63,7 +63,7 @@
 | [数据库模块承担自足的横切能力，需要上层概念的经插件扩展点接入](adr-db-plugin-scope.md) |
 | [模块机制只交付一个库，额外的连接由调用方经接口自建](adr-db-multiplicity.md) |
 | [迁移以资源声明交付，按依赖序统一应用](adr-db-migration.md) |
-| [约束拒绝以 GORM 的两个哨兵错误识别，驱动的原始错误留在错误链上](adr-db-errors.md) |
+| [约束拒绝以 GORM 的两个哨兵错误识别，等锁放弃以本模块的 `ErrBusy` 识别，驱动的原始错误留在错误链上](adr-db-errors.md) |
 | [模块自己发出的语句经本模块在有界的等待内取连接，SQLite 的事务在开启时就等写锁](adr-db-waits.md) |
 | [加密列按语句在所在引擎上实际读写的那一列认定](adr-db-encryption.md) |
 | [数据库模块在 `Migrate` 拒收不出自它的 `New` 的预置实例](adr-db-supplied-instance-refusal.md) |

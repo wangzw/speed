@@ -168,7 +168,7 @@ func onlyContextCanceled(err error) bool {
 func failureClasses(err error) string {
 	var classes []string
 	for _, known := range []error{
-		gorm.ErrRecordNotFound, gorm.ErrDuplicatedKey, gorm.ErrForeignKeyViolated,
+		gorm.ErrRecordNotFound, gorm.ErrDuplicatedKey, gorm.ErrForeignKeyViolated, ErrBusy,
 		context.Canceled, context.DeadlineExceeded,
 	} {
 		if errors.Is(err, known) {

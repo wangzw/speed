@@ -17,7 +17,7 @@ import (
 	"github.com/vislake/speed/pkg/log"
 )
 
-// Spec is what an implementation subpackage hands this package to become a module: its name, engine, configuration namespace, driver binding, constraint-refusal classification, connection-scoped locators, and a cross-process migration mutex when its engine appears in multi-replica deployments.
+// Spec is what an implementation subpackage hands this package to become a module: its name, engine, configuration namespace, driver binding, constraint-refusal and lock-wait classification, connection-scoped locators, and a cross-process migration mutex when its engine appears in multi-replica deployments.
 type Spec struct {
 	// ModuleName is this implementation's name in the registry, its identity in
 	// startup diagnostics and enablement lookups. A product carries the name of
@@ -34,6 +34,8 @@ type Spec struct {
 	Dialector func(dsn string) gorm.Dialector
 	// ConstraintViolation returns gorm.ErrDuplicatedKey when a unique constraint refused the statement, gorm.ErrForeignKeyViolated when a foreign key did, and nil for anything else, looking through wrapping as errors.As does. It is mandatory.
 	ConstraintViolation func(err error) error
+	// Busy reports whether the driver error is the engine giving up waiting for the lock, looking through wrapping as errors.As does; on SQLite a SQLITE_LOCKED may be the same connection's own conflict. Leaving it nil keeps lock-wait refusals as the driver's own error. It is optional.
+	Busy func(err error) bool
 	// ConnectionScoped reports whether a locator names a database that belongs to the one connection opening it, such as SQLite's in-memory and temporary databases: every handle opened on it is held to a single connection that is never replaced. The locator is the trimmed one the driver receives; an engine with no such locator leaves it nil.
 	ConnectionScoped func(dsn string) bool
 	// NewMigrationLock builds the cross-process mutex the migration run is held

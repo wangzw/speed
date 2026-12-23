@@ -18,6 +18,7 @@ func spec() db.Spec {
 		Dialect:                     Dialect,
 		Dialector:                   Dialector,
 		ConstraintViolation:         constraintViolation,
+		Busy:                        busy,
 		NewMigrationLock:            NewMigrationLock,
 		DefaultMigrationLockTimeout: DefaultMigrationLockTimeout,
 	}

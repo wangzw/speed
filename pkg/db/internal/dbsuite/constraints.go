@@ -34,8 +34,8 @@ type constraintChild struct {
 
 func (constraintChild) TableName() string { return "constraint_children" }
 
-// ConstraintRefusals holds a handle to the contract for a constraint refusal: a unique or primary key refusal carries gorm.ErrDuplicatedKey, a foreign key refusal carries gorm.ErrForeignKeyViolated, and neither class appears on any other refusal. carriesDriverError reports whether an error still carries the driver error; the handle must enforce foreign keys.
-func ConstraintRefusals(t *testing.T, handle *gorm.DB, carriesDriverError func(error) bool) {
+// ConstraintRefusals holds a handle to the contract for a constraint refusal: a unique or primary key refusal carries gorm.ErrDuplicatedKey, a foreign key refusal carries gorm.ErrForeignKeyViolated, and no other class appears on any refusal; absent names further classes that must stay off. carriesDriverError reports whether an error still carries the driver error; the handle must enforce foreign keys.
+func ConstraintRefusals(t *testing.T, handle *gorm.DB, carriesDriverError func(error) bool, absent ...error) {
 	t.Helper()
 	for _, statement := range constraintSchema {
 		if err := handle.Exec(statement).Error; err != nil {
@@ -108,7 +108,7 @@ func ConstraintRefusals(t *testing.T, handle *gorm.DB, carriesDriverError func(e
 			if !errors.Is(err, c.want) {
 				t.Fatalf("the refused statement reported %v, want %v in its chain", err, c.want)
 			}
-			for _, other := range []error{gorm.ErrDuplicatedKey, gorm.ErrForeignKeyViolated} {
+			for _, other := range append([]error{gorm.ErrDuplicatedKey, gorm.ErrForeignKeyViolated}, absent...) {
 				if !errors.Is(c.want, other) && errors.Is(err, other) {
 					t.Errorf("the refusal reports %v as well: %v", other, err)
 				}
@@ -159,9 +159,11 @@ func ConstraintRefusals(t *testing.T, handle *gorm.DB, carriesDriverError func(e
 				t.Errorf("%s went through", name)
 				continue
 			}
-			if errors.Is(err, gorm.ErrDuplicatedKey) || errors.Is(err, gorm.ErrForeignKeyViolated) {
-				t.Errorf("%s reported %v, a class the contract keeps for unique and foreign key refusals",
-					name, err)
+			for _, class := range append([]error{gorm.ErrDuplicatedKey, gorm.ErrForeignKeyViolated}, absent...) {
+				if errors.Is(err, class) {
+					t.Errorf("%s reported %v, a class the contract keeps for unique and foreign key refusals",
+						name, err)
+				}
 			}
 		}
 	})

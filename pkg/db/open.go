@@ -11,11 +11,15 @@ import (
 	"gorm.io/gorm"
 )
 
-// openHandle opens one connection with an implementation's driver, sizes its pool from the configuration, and checks that the database answers, with the check bound to ctx; GORM's own contextless check on open is switched off. A failure at any step reports ErrConnectFailed, naming the dialect and the step and never the locator. A connection-scoped locator gets a pool of one connection that is never replaced; every handle classifies constraint refusals, carries the engine marker, logs through statementLogger, and openHandle panics on a nil logger.
+// openHandle opens one connection with an implementation's driver, sizes its pool from the configuration, and checks that the database answers, with the check bound to ctx; GORM's own contextless check on open is switched off. A failure at any step reports ErrConnectFailed, naming the dialect and the step and never the locator. A connection-scoped locator gets a pool of one connection that is never replaced; every handle classifies constraint refusals and lock-wait refusals, carries the engine marker, logs through statementLogger, and openHandle panics on a nil logger.
 func openHandle(ctx context.Context, spec Spec, cfg lockingConfig, logger *slog.Logger) (*gorm.DB, error) {
 	// The stance judged the trimmed locator, so the driver gets the same text.
 	locator := strings.TrimSpace(cfg.DSN)
-	dialector := classifyingDialector{Dialector: spec.Dialector(locator), classify: spec.ConstraintViolation}
+	dialector := classifyingDialector{
+		Dialector: spec.Dialector(locator),
+		classify:  spec.ConstraintViolation,
+		busy:      spec.Busy,
+	}
 	session, err := gorm.Open(dialector, &gorm.Config{
 		DisableAutomaticPing: true, TranslateError: true, Logger: newStatementLogger(logger),
 	})
@@ -50,7 +54,7 @@ func openHandle(ctx context.Context, spec Spec, cfg lockingConfig, logger *slog.
 	if err := installEncryption(session, spec.ConfigNamespace, cfg.Config); err != nil {
 		return nil, errors.Join(err, Close(session))
 	}
-	if err := installRowClassification(session, spec.ConstraintViolation); err != nil {
+	if err := installRowClassification(session, spec.ConstraintViolation, spec.Busy); err != nil {
 		return nil, errors.Join(err, Close(session))
 	}
 	// Before the callers install the declared plugins, so a plugin's

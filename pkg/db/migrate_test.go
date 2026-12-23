@@ -1033,3 +1033,32 @@ func tableExistsIn(t *testing.T, handle *gorm.DB, schema, table string) bool {
 	}
 	return found > 0
 }
+
+// TestABusyLockWaitWhileTakingTheMutexIsAlsoErrMigrationFailed pins that a
+// migration mutex acquired through a driver busy error reports both
+// ErrMigrationFailed and ErrBusy, and does not release a mutex it never took.
+func TestABusyLockWaitWhileTakingTheMutexIsAlsoErrMigrationFailed(t *testing.T) {
+	handle := dbsuite.OpenSQLite(t)
+	lock := &probeLock{handle: handle, acquireErr: fmt.Errorf("the database is locked: %w", ErrBusy)}
+	spec := sqliteSpec()
+	spec.NewMigrationLock = func(time.Duration) MigrationLock { return lock }
+	spec.DefaultMigrationLockTimeout = time.Second
+	product := &database{spec: spec, handle: handle, logger: discardingLogger()}
+	reg := settledRegistry(t, declaring("catalog", migrationSet(SQLite, map[string]string{
+		"0001_create_widgets.sql": createWidgets,
+	})))
+
+	err := spec.migrate(t.Context(), reg, &pathRecordingReader{}, product)
+	if !errors.Is(err, ErrMigrationFailed) {
+		t.Fatalf("a busy mutex acquire reported %v, want ErrMigrationFailed", err)
+	}
+	if !errors.Is(err, ErrBusy) {
+		t.Errorf("the error %v does not carry ErrBusy", err)
+	}
+	if lock.releases != 0 {
+		t.Errorf("the mutex was released %d times although it was never taken", lock.releases)
+	}
+	if hasTable(t, handle, recordTableName) {
+		t.Error("the run touched the database although the mutex was never taken")
+	}
+}
