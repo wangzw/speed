@@ -38,7 +38,13 @@ import _ "github.com/vislake/speed/pkg/config/format/yaml"
 - **The command tree is the host's.** Nothing here names a subcommand, and
   no module contributes one: which commands exist, and which modules each
   one includes, is written in the host's `main`. A node may instead be a
-  client command, a leaf that includes no module (`Command.Client`).
+  client command, a leaf that includes no module (`Command.Client`). The
+  command-line library adds `help` and `completion` to the root, and the
+  hidden completion request command (`__complete`, alias `__completeNoDesc`)
+  on a run that asks for it. `App.WithoutCompletion` keeps `completion` and
+  the request command off the tree: those words are then whatever the root
+  makes of a word it does not declare, an unknown command under a server or
+  grouping root and a positional argument of a client-command root.
 - **The root package registers one module, `config`, and it declares only
   the delivery of the reader** (`pkg/config/module.go`): no callback, so no
   `New` and no `Prepare`, no `Resources` and no `Exclusive` claim. Loading

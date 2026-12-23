@@ -3,9 +3,12 @@ package config
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
 
 	"github.com/vislake/speed/pkg/core"
 )
@@ -817,6 +820,452 @@ func TestWithoutCompletionLeavesOutTheCompletionCommand(t *testing.T) {
 			t.Fatalf("the diagnostics read %q, which do not name the unknown command", stderr)
 		}
 	})
+}
+
+// TestWithoutCompletionLeavesOutTheCompletionRequestCommands checks that WithoutCompletion keeps the hidden completion request commands off the tree and the default still answers them.
+func TestWithoutCompletionLeavesOutTheCompletionRequestCommands(t *testing.T) {
+	const undeclared = "nosuch"
+	serverTree := func(t *testing.T, args ...string) (*App, *strings.Builder, *strings.Builder, *treeRun) {
+		t.Helper()
+		run := &treeRun{}
+		a, stdout, stderr := treeApp(treeRegistry(t, run, nil), args...)
+		serve := a.Root().Sub("serve")
+		serve.Include("logging")
+		serve.Do(core.StagePrepare, nil)
+		return a, stdout, stderr, run
+	}
+	compareWithUndeclared := func(t *testing.T, word string, request, other *App,
+		requestOut, requestErr, otherOut, otherErr *strings.Builder, requestRun, otherRun *treeRun,
+	) {
+		t.Helper()
+		err := executesWithoutPanicking(t, request)
+		if err == nil {
+			t.Fatalf("%s returned nil, want an unknown command error", word)
+		}
+		if !strings.Contains(err.Error(), "unknown command") || !strings.Contains(err.Error(), word) {
+			t.Fatalf("%s returned %v, want an unknown command naming the word", word, err)
+		}
+		if requestOut.Len() != 0 {
+			t.Fatalf("%s wrote %q to stdout, want no completion output", word, requestOut)
+		}
+		if len(requestRun.steps) != 0 {
+			t.Fatalf("%s drove the registry: %v", word, requestRun.steps)
+		}
+		otherErrValue := executesWithoutPanicking(t, other)
+		if otherErrValue == nil {
+			t.Fatal("the undeclared word returned nil, want an unknown command error")
+		}
+		if len(otherRun.steps) != 0 {
+			t.Fatalf("the undeclared word drove the registry: %v", otherRun.steps)
+		}
+		substitute := func(s string) string { return strings.ReplaceAll(s, undeclared, word) }
+		if got, want := err.Error(), substitute(otherErrValue.Error()); got != want {
+			t.Errorf("%s returned error %q, want the undeclared word's error with the word substituted, %q", word, got, want)
+		}
+		if got, want := requestOut.String(), substitute(otherOut.String()); got != want {
+			t.Errorf("%s wrote stdout %q, want %q", word, got, want)
+		}
+		if got, want := requestErr.String(), substitute(otherErr.String()); got != want {
+			t.Errorf("%s wrote stderr %q, want %q", word, got, want)
+		}
+	}
+
+	t.Run("a request word is an unknown command on a server tree", func(t *testing.T) {
+		for _, word := range []string{"__complete", "__completeNoDesc"} {
+			t.Run(word, func(t *testing.T) {
+				request, requestOut, requestErr, requestRun := serverTree(t, word, "")
+				request.WithoutCompletion()
+				other, otherOut, otherErr, otherRun := serverTree(t, undeclared, "")
+				other.WithoutCompletion()
+				compareWithUndeclared(t, word, request, other, requestOut, requestErr, otherOut, otherErr, requestRun, otherRun)
+			})
+		}
+	})
+
+	t.Run("a request word after root flags is an unknown command", func(t *testing.T) {
+		for _, word := range []string{"__complete", "__completeNoDesc"} {
+			t.Run(word, func(t *testing.T) {
+				request, requestOut, requestErr, requestRun := serverTree(t, "--config", "file:///nowhere.yaml", word, "")
+				request.WithoutCompletion()
+				other, otherOut, otherErr, otherRun := serverTree(t, "--config", "file:///nowhere.yaml", undeclared, "")
+				other.WithoutCompletion()
+				compareWithUndeclared(t, word, request, other, requestOut, requestErr, otherOut, otherErr, requestRun, otherRun)
+			})
+		}
+	})
+
+	t.Run("a request word is a positional on a client-command root", func(t *testing.T) {
+		for _, word := range []string{"__complete", "__completeNoDesc"} {
+			t.Run(word, func(t *testing.T) {
+				params := struct{ Project string }{}
+				got := struct{ Project string }{}
+				ran := false
+				a, stdout, _ := treeApp(treeRegistry(t, &treeRun{}, nil), word)
+				a.WithoutCompletion()
+				a.Root().Client(ClientSpec{
+					Params: &params,
+					Args:   []Arg{{Path: "project", Name: "PROJECT"}},
+				}, func(_ context.Context, in Invocation) error {
+					ran = true
+					return in.Decode(&got)
+				})
+				if err := executesWithoutPanicking(t, a); err != nil {
+					t.Fatalf("%s on a client-command root returned %v", word, err)
+				}
+				if !ran {
+					t.Fatalf("%s did not run the client action", word)
+				}
+				if got.Project != word {
+					t.Fatalf("%s reached the positional leaf as %q, want %q", word, got.Project, word)
+				}
+				if stdout.Len() != 0 {
+					t.Errorf("%s wrote %q to stdout, want nothing", word, stdout)
+				}
+			})
+		}
+	})
+
+	t.Run("the default still answers a request word", func(t *testing.T) {
+		a, stdout, _ := treeApp(treeRegistry(t, &treeRun{}, nil), "__completeNoDesc", "")
+		a.Root().Sub("serve").Do(core.StagePrepare, nil)
+		if err := executesWithoutPanicking(t, a); err != nil {
+			t.Fatalf("__completeNoDesc returned %v, want nil", err)
+		}
+		out := stdout.String()
+		lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+		last := lines[len(lines)-1]
+		directive, found := strings.CutPrefix(last, ":")
+		if !found || directive == "" || strings.IndexFunc(directive, func(r rune) bool { return r < '0' || r > '9' }) >= 0 {
+			t.Fatalf("__completeNoDesc wrote\n%s\nwhich does not end with a :<n> directive line", out)
+		}
+	})
+}
+
+type completionProbeOptions struct {
+	Verbose bool
+	Server  string
+}
+
+type completionClientParams struct {
+	Verbose bool
+	Server  string
+	Tags    []string
+}
+
+type completionOutcome struct {
+	err     string
+	stdout  string
+	stderr  string
+	decoded string
+	server  string
+	steps   []string
+}
+
+type completionCapture struct {
+	decoded string
+	server  string
+}
+
+func completionRegistry(t *testing.T, run *treeRun) *core.Registry {
+	t.Helper()
+	reg := treeRegistry(t, run, nil)
+	defaults := completionProbeOptions{Server: "probe-default"}
+	reg.Register(declaring("probe", Schema{
+		Namespace: "probe",
+		Mounts:    []Mount{{Value: &defaults}},
+		Items: map[string]Item{
+			"verbose": {Origins: OriginFlag, FlagName: "verbose", FlagShort: "v"},
+			"server":  {Origins: OriginFlag, FlagName: "server", FlagShort: "s"},
+		},
+	}))
+	return reg
+}
+
+func completionClientSpec() ClientSpec {
+	defaults := completionClientParams{Server: "client-default"}
+	return ClientSpec{
+		Params: &defaults,
+		Items: map[string]Item{
+			"verbose": {Origins: OriginFlag, FlagName: "verbose", FlagShort: "v"},
+			"server":  {Origins: OriginFlag, FlagName: "server", FlagShort: "s"},
+		},
+		Args: []Arg{{Path: "tags", Name: "TAG", Variadic: true}},
+	}
+}
+
+func (c *completionCapture) serverAction(_ context.Context, reg *core.Registry) error {
+	r, err := core.Resolve[Reader](reg)
+	if err != nil {
+		c.decoded = "resolve: " + err.Error()
+		return nil
+	}
+	var got completionProbeOptions
+	if err := r.Decode("probe", &got); err != nil {
+		c.decoded = "decode: " + err.Error()
+		return nil
+	}
+	c.server = got.Server
+	c.decoded = fmt.Sprintf("%#v", got)
+	return nil
+}
+
+func (c *completionCapture) clientAction(_ context.Context, in Invocation) error {
+	var got completionClientParams
+	err := in.Decode(&got)
+	c.server = got.Server
+	c.decoded = fmt.Sprintf("%#v", got)
+	return err
+}
+
+func runCompletionCase(t *testing.T, kind string, args []string) completionOutcome {
+	t.Helper()
+	run := &treeRun{}
+	a, stdout, stderr := treeApp(completionRegistry(t, run), args...)
+	a.WithoutCompletion()
+	capture := &completionCapture{}
+	switch kind {
+	case "server":
+		a.Root().Include("probe", "logging")
+		a.Root().Do(core.StagePrepare, capture.serverAction)
+	case "grouping":
+		a.Root().Include("probe", "logging")
+		a.Root().Sub("serve").Do(core.StagePrepare, nil)
+	case "client":
+		a.Root().Client(completionClientSpec(), capture.clientAction)
+	case "nested client":
+		a.Root().Include("probe", "logging")
+		a.Root().Sub("serve").Do(core.StagePrepare, nil)
+		a.Root().Sub("task").Client(completionClientSpec(), capture.clientAction)
+	default:
+		t.Fatalf("unknown root kind %q", kind)
+	}
+	err := executesWithoutPanicking(t, a)
+	errText := ""
+	if err != nil {
+		errText = err.Error()
+	}
+	return completionOutcome{
+		err:     errText,
+		stdout:  stdout.String(),
+		stderr:  stderr.String(),
+		decoded: capture.decoded,
+		server:  capture.server,
+		steps:   run.steps,
+	}
+}
+
+// TestWithoutCompletionHandlesRequestWordLikeAnUndeclaredWord checks that on each root kind the request word matches the same command line with an undeclared word substituted, no placeholder reaches output or decoded values, and a declared subcommand sharing the request word's name still runs.
+func TestWithoutCompletionHandlesRequestWordLikeAnUndeclaredWord(t *testing.T) {
+	const marker = "REQUESTWORD"
+	kinds := []struct {
+		name   string
+		kind   string
+		prefix []string
+	}{
+		{name: "server root", kind: "server"},
+		{name: "grouping root", kind: "grouping"},
+		{name: "client root", kind: "client"},
+		{name: "nested client root", kind: "nested client"},
+		{name: "nested client under task", kind: "nested client", prefix: []string{"task"}},
+	}
+	lines := []struct {
+		name string
+		args []string
+	}{
+		{name: "first position", args: []string{marker}},
+		{name: "first position with completion argument", args: []string{marker, ""}},
+		{name: "after --config", args: []string{"--config", "file:///nowhere.yaml", marker, ""}},
+		{name: "after bool flag", args: []string{"--verbose", marker}},
+		{name: "after bool short flag", args: []string{"-v", marker}},
+		{name: "after value-taking short flag", args: []string{"-s", "v", marker}},
+		{name: "after value-taking long flag", args: []string{"--server", "v", marker}},
+		{name: "combined short options with the word as the value", args: []string{"-vs", marker}},
+		{name: "combined short options consuming an empty word", args: []string{"-vs", "", marker}},
+		{name: "combined short options consuming a flag-like word", args: []string{"-vs", "--config", "loc", marker}},
+		{name: "combined short options and trailing positional", args: []string{"-vs", marker, "x"}},
+		{name: "after a test short flag cluster and empty positional", args: []string{"-test.v", "", marker}},
+		{name: "after a test short flag cluster and dash positional", args: []string{"-test.v", "-", marker}},
+		{name: "after a test short flag cluster and trailing positional", args: []string{"-test.v", "", marker, "x"}},
+		{name: "after combined short options with an attached value", args: []string{"", "-sx", "", marker}},
+		{name: "after an inline long flag value", args: []string{"", "--server=v", "", marker}},
+		{name: "after an empty positional", args: []string{"", marker, "x"}},
+		{name: "after a dash positional", args: []string{"-", marker, "x"}},
+		{name: "after double dash", args: []string{"--", "x", marker}},
+		{name: "after double dash immediately", args: []string{"--", marker, "x"}},
+		{name: "after double dash and flag-like word", args: []string{"--", "--verbose", marker}},
+		{name: "after double dash and flag-like value", args: []string{"--", "--config", "x", marker, "y"}},
+	}
+	substitute := func(args []string, word string) []string {
+		out := slices.Clone(args)
+		for i, arg := range out {
+			if arg == marker {
+				out[i] = word
+			}
+		}
+		return out
+	}
+	for _, root := range kinds {
+		for _, line := range lines {
+			for _, word := range []string{"__complete", "__completeNoDesc"} {
+				t.Run(root.name+"/"+line.name+"/"+word, func(t *testing.T) {
+					requestArgs := append(slices.Clone(root.prefix), substitute(line.args, word)...)
+					otherArgs := append(slices.Clone(root.prefix), substitute(line.args, "nosuch")...)
+					got := runCompletionCase(t, root.kind, requestArgs)
+					other := runCompletionCase(t, root.kind, otherArgs)
+					replace := func(s string) string { return strings.ReplaceAll(s, "nosuch", word) }
+					if want := replace(other.err); got.err != want {
+						t.Errorf("error %q, want %q", got.err, want)
+					}
+					if want := replace(other.stdout); got.stdout != want {
+						t.Errorf("stdout %q, want %q", got.stdout, want)
+					}
+					if want := replace(other.stderr); got.stderr != want {
+						t.Errorf("stderr %q, want %q", got.stderr, want)
+					}
+					if want := replace(other.decoded); got.decoded != want {
+						t.Errorf("decoded %q, want %q", got.decoded, want)
+					}
+					if wanted := replace(other.server); got.server != wanted {
+						t.Errorf("server value %q, want %q", got.server, wanted)
+					}
+					if !slices.Equal(got.steps, other.steps) {
+						t.Errorf("driver steps %v, want %v", got.steps, other.steps)
+					}
+					for _, text := range []string{got.err, got.stdout, got.stderr, got.decoded, got.server} {
+						if strings.Contains(text, completionRequestPlaceholder) || strings.ContainsRune(text, '\x00') {
+							t.Errorf("placeholder leaked into %q", text)
+						}
+					}
+				})
+			}
+		}
+	}
+	for _, kind := range []string{"server", "grouping", "nested client"} {
+		for _, word := range []string{"__complete", "__completeNoDesc"} {
+			t.Run("declared subcommand/"+kind+"/"+word, func(t *testing.T) {
+				run := &treeRun{}
+				a, stdout, stderr := treeApp(completionRegistry(t, run), word)
+				a.WithoutCompletion()
+				if kind == "grouping" || kind == "nested client" {
+					a.Root().Sub("serve").Do(core.StagePrepare, nil)
+				}
+				if kind == "nested client" {
+					capture := &completionCapture{}
+					a.Root().Sub("task").Client(completionClientSpec(), capture.clientAction)
+				}
+				declared := a.Root().Sub(word)
+				declared.Include("logging")
+				declared.Do(core.StagePrepare, nil)
+				if err := executesWithoutPanicking(t, a); err != nil {
+					t.Fatalf("running the declared %q subcommand returned %v", word, err)
+				}
+				if !slices.Contains(run.steps, "logging:prepare") {
+					t.Errorf("the declared %q subcommand did not drive the registry: steps %v", word, run.steps)
+				}
+				if stdout.Len() != 0 {
+					t.Errorf("running the declared %q subcommand wrote %q to stdout", word, stdout)
+				}
+				if stderr.Len() != 0 {
+					t.Errorf("running the declared %q subcommand wrote %q to stderr", word, stderr)
+				}
+			})
+		}
+	}
+}
+
+// TestWithoutCompletionKeepsTheRequestWordAsAFlagValue checks that when the command line uses the request word as an option value, the value stays that word.
+func TestWithoutCompletionKeepsTheRequestWordAsAFlagValue(t *testing.T) {
+	lines := []struct {
+		name string
+		args []string
+	}{
+		{name: "after combined short options", args: []string{"-vs", "WORD"}},
+		{name: "as a short option value", args: []string{"-s", "WORD"}},
+		{name: "as a long option value", args: []string{"--server", "WORD"}},
+	}
+	cases := []struct {
+		name   string
+		kind   string
+		prefix []string
+	}{
+		{name: "server root", kind: "server"},
+		{name: "client root", kind: "client"},
+		{name: "nested client under task", kind: "nested client", prefix: []string{"task"}},
+	}
+	for _, c := range cases {
+		for _, line := range lines {
+			for _, word := range []string{"__complete", "__completeNoDesc"} {
+				t.Run(c.name+"/"+line.name+"/"+word, func(t *testing.T) {
+					args := slices.Clone(c.prefix)
+					for _, arg := range line.args {
+						if arg == "WORD" {
+							arg = word
+						}
+						args = append(args, arg)
+					}
+					got := runCompletionCase(t, c.kind, args)
+					if got.err != "" {
+						t.Fatalf("run returned %q, want nil", got.err)
+					}
+					if got.server != word {
+						t.Errorf("option value %q, want %q", got.server, word)
+					}
+					if strings.Contains(got.decoded, completionRequestPlaceholder) || strings.ContainsRune(got.decoded, '\x00') {
+						t.Errorf("decoded value %q carries the placeholder", got.decoded)
+					}
+				})
+			}
+		}
+	}
+}
+
+// TestWithoutCompletionRejectsGloballyMatchedRequestWords checks that prefix and case-insensitive command matching do not let a partial or differently cased request word answer completion.
+func TestWithoutCompletionRejectsGloballyMatchedRequestWords(t *testing.T) {
+	cases := []struct {
+		name     string
+		prefix   bool
+		caseFold bool
+		words    []string
+	}{
+		{name: "prefix matching", prefix: true, words: []string{"__compl", "__completeNo"}},
+		{name: "case-insensitive matching", caseFold: true, words: []string{"__COMPLETE", "__completenodesc"}},
+	}
+	for _, root := range []string{"server", "grouping", "client", "nested client"} {
+		for _, c := range cases {
+			for _, word := range c.words {
+				t.Run(root+"/"+c.name+"/"+word, func(t *testing.T) {
+					previousPrefix, previousCase := cobra.EnablePrefixMatching, cobra.EnableCaseInsensitive
+					t.Cleanup(func() {
+						cobra.EnablePrefixMatching = previousPrefix
+						cobra.EnableCaseInsensitive = previousCase
+					})
+					cobra.EnablePrefixMatching = c.prefix
+					cobra.EnableCaseInsensitive = c.caseFold
+
+					got := runCompletionCase(t, root, []string{word})
+					other := runCompletionCase(t, root, []string{"nosuch"})
+					replace := func(s string) string { return strings.ReplaceAll(s, "nosuch", word) }
+					if want := replace(other.err); got.err != want {
+						t.Errorf("error %q, want %q", got.err, want)
+					}
+					if want := replace(other.stdout); got.stdout != want {
+						t.Errorf("stdout %q, want %q", got.stdout, want)
+					}
+					if want := replace(other.stderr); got.stderr != want {
+						t.Errorf("stderr %q, want %q", got.stderr, want)
+					}
+					if want := replace(other.decoded); got.decoded != want {
+						t.Errorf("decoded %q, want %q", got.decoded, want)
+					}
+					for _, text := range []string{got.err, got.stdout, got.stderr, got.decoded} {
+						if strings.Contains(text, completionRequestPlaceholder) || strings.ContainsRune(text, '\x00') {
+							t.Errorf("placeholder leaked into %q", text)
+						}
+					}
+				})
+			}
+		}
+	}
 }
 
 // TestATreeThatUsesNeitherKeepsItsHelp checks that a tree calling neither Describe nor WithoutCompletion renders the default help byte for byte.

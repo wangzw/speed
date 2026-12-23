@@ -100,6 +100,9 @@ func (a *App) Execute(ctx context.Context) error {
 	p.shadowInheritedFlags()
 	if a.withoutCompletion {
 		root.CompletionOptions.DisableDefaultCmd = true
+		if args, replaced := withoutCompletionArgs(root, a.args); replaced {
+			root.SetArgs(args)
+		}
 	}
 	root.InitDefaultHelpCmd()
 	return root.ExecuteContext(ctx)
@@ -154,8 +157,9 @@ func (a *App) WithStreams(stdout, stderr io.Writer) *App {
 	return a
 }
 
-// WithoutCompletion leaves out the completion command the command-line library
-// adds to the tree. That command is there by default. It must be called before
+// WithoutCompletion leaves out the completion command and the hidden completion
+// request commands the command-line library adds to the tree, so those words are
+// handled as any word the root does not declare. It must be called before
 // Execute.
 func (a *App) WithoutCompletion() *App {
 	a.withoutCompletion = true
