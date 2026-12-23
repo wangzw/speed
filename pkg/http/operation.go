@@ -126,7 +126,7 @@ type RequestBody struct {
 // malformed catch-all or a catch-all name that repeats a path parameter's name, on a
 // refused pointer parameter: one on a required, path, header or cookie parameter, or to a
 // type other than a signed integer or a boolean, and on a parameter default that binding
-// cannot honour.
+// cannot honour, and on a request body default that binding cannot honour.
 func NewOperation[In, Out any](
 	id, method, path, summary, description string,
 	request *RequestBody,
@@ -169,7 +169,7 @@ func resolveOptions(opts []OperationOption) operationOptions {
 // catch-all or a catch-all name that repeats a path parameter's name, on a refused
 // pointer parameter: one on a required, path, header or cookie parameter, or to a type
 // other than a signed integer or a boolean, and on a parameter default that binding
-// cannot honour.
+// cannot honour, and on a request body default that binding cannot honour.
 func (o Operation[In, Out]) Descriptor() OperationDescriptor {
 	validateOperationPath(o.ID, o.Path)
 	validateOperationInput(o.ID, inputType[In]())
@@ -207,7 +207,8 @@ func (o Operation[In, Out]) Descriptor() OperationDescriptor {
 // panics on a malformed catch-all or a catch-all name that repeats a path parameter's
 // name, on a refused pointer parameter: one on a required, path, header or cookie
 // parameter, or to a type other than a signed integer or a boolean, and on a parameter
-// default that binding cannot honour.
+// default that binding cannot honour, and on a request body default that binding
+// cannot honour.
 func (o Operation[In, Out]) Handle(handle func(context.Context, In) (Out, error)) gin.HandlerFunc {
 	validateOperationPath(o.ID, o.Path)
 	validateOperationInput(o.ID, inputType[In]())
@@ -246,7 +247,8 @@ type ReplyOperation[In any] struct {
 // panics on a malformed catch-all or a catch-all name that repeats a path parameter's
 // name, on a refused pointer parameter: one on a required, path, header or cookie
 // parameter, or to a type other than a signed integer or a boolean, and on a parameter
-// default that binding cannot honour.
+// default that binding cannot honour, and on a request body default that binding
+// cannot honour.
 func NewReplyOperation[In any](
 	id, method, path, summary, description string,
 	request *RequestBody,
@@ -274,7 +276,8 @@ func NewReplyOperation[In any](
 // Structure describes it. It panics on a malformed catch-all or a catch-all name that
 // repeats a path parameter's name, on a refused pointer parameter: one on a required,
 // path, header or cookie parameter, or to a type other than a signed integer or a
-// boolean, and on a parameter default that binding cannot honour.
+// boolean, and on a parameter default that binding cannot honour, and on a request
+// body default that binding cannot honour.
 func (o ReplyOperation[In]) Descriptor() OperationDescriptor {
 	validateOperationPath(o.ID, o.Path)
 	validateOperationInput(o.ID, inputType[In]())
@@ -299,7 +302,8 @@ func (o ReplyOperation[In]) Descriptor() OperationDescriptor {
 // panics on a malformed catch-all or a catch-all name that repeats a path parameter's
 // name, on a refused pointer parameter: one on a required, path, header or cookie
 // parameter, or to a type other than a signed integer or a boolean, and on a parameter
-// default that binding cannot honour.
+// default that binding cannot honour, and on a request body default that binding
+// cannot honour.
 func (o ReplyOperation[In]) Handle(handle func(context.Context, In, *Meta) (Reply, error)) gin.HandlerFunc {
 	validateOperationPath(o.ID, o.Path)
 	validateOperationInput(o.ID, inputType[In]())
