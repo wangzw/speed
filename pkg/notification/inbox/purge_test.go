@@ -459,45 +459,36 @@ func TestPurgeKeepsEventPositionOnAPurgedRowValid(t *testing.T) {
 		registry := &eventRegistry{}
 		e.on(t, withRegistry(host{}, registry)).drive(t, func(_ context.Context, reg *core.Registry) error {
 			s := product(t, reg)
-			_ = tenantCtx(t, reg, "acme")
-			source := messageSourceOf(t, registry)
+			in := inboxOf(t, reg)
+			acme := tenantCtx(t, reg, "acme")
 			const now = int64(1_700_000_000_000)
-			source.delay = 0
-			source.now = fixedClock(now)
 			s.purgeAfter = time.Hour
+			expiresAt := time.UnixMilli(now - (2 * time.Hour).Milliseconds())
+			purged := writeAt(t, in, s, acme, time.UnixMilli(now-(3*time.Hour).Milliseconds()), "user-1",
+				notification.Message{TypeKey: "t", Group: "g", ExpiresAt: &expiresAt}, "purged-row")
+			later := writeAt(t, in, s, acme, time.UnixMilli(now-1000), "user-1",
+				notification.Message{TypeKey: "t", Group: "g"}, "later-row")
 			s.now = fixedClock(now)
-			purgedID := eventUUID(101)
-			laterID := eventUUID(102)
-			plant(t, s, "acme", message{
-				ID: purgedID, RecipientUserID: "user-1", TypeKey: "t", Group: "g",
-				ExpiresAt: new(now - (2 * time.Hour).Milliseconds()),
-				CreatedAt: now - 5000,
-			})
-			plant(t, s, "acme", message{
-				ID: laterID, RecipientUserID: "user-1", TypeKey: "t", Group: "g",
-				CreatedAt: now - 1000,
-			})
 
 			s.purgePass(t.Context(), s.purgeAfter)
 			rows := rowsOf(t, s)
-			if _, found := rows[purgedID]; found {
+			if _, found := rows[purged.ID]; found {
 				t.Fatal("the expired row was not purged")
 			}
-			if _, found := rows[laterID]; !found {
+			if _, found := rows[later.ID]; !found {
 				t.Fatal("the live row was purged")
 			}
 
-			cursor := (position{at: now - 5000, id: purgedID}).String()
-			stream := mustOpen(t, source, events.Caller{Account: "user-1", Tenant: "acme"}, `{}`)
-			page, err := stream.Read(t.Context(), cursor, time.Time{})
+			stream := mustOpen(t, eventSourceOf(t, registry), events.Caller{Account: "user-1", Tenant: "acme"}, `{}`)
+			page, err := stream.Read(t.Context(), "1", time.Time{})
 			if err != nil {
 				t.Fatalf("Read from the purged row's position: %v", err)
 			}
 			if page.Truncated {
 				t.Errorf("Read from the purged row's position is truncated: %+v", page)
 			}
-			if len(page.Events) != 1 || page.Events[0].ID != laterID {
-				t.Errorf("Read returned %d events, want only the later message %s", len(page.Events), laterID)
+			if len(page.Events) != 1 || page.Events[0].ID != later.ID {
+				t.Errorf("Read returned %d events, want only the later message %s", len(page.Events), later.ID)
 			}
 			return nil
 		})

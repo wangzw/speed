@@ -11,10 +11,13 @@ The capability splits into modules, each with its own table and migrations:
 
 - **`notification.inbox`** keeps the in-app inbox — the `in_app_messages` table
   and the `Write`, `List`, `UnreadCount`, `MarkRead` and `ReadAll` behind the
-  `Inbox` seam. It publishes `notification.inbox.created` after a write, and it
-  is the only publisher of that event: whoever writes the row announces it. It
-  also offers new messages to agents as the MCP event
-  `notification.inbox.message_created`, read from the table.
+  `Inbox` seam, and `WriteTx` behind the `Writer` seam of the
+  `pkg/notification/inboxtx` interface package, which writes a row inside the
+  caller's transaction. It publishes `notification.inbox.created` after a write
+  commits, and it is the only publisher of that event: whoever writes the row
+  announces it. It also offers new messages to agents as the MCP event
+  `notification.inbox.message_created`, read from the change-log stream its
+  writes append, through `pkg/changelog/eventsource`.
 - **`notification.preferences`** keeps the per-type channel matrix — the
   `notification_preferences` table and the `Preferences` seam — and is one of
   the two consumption points of the type taxonomy.
@@ -35,9 +38,10 @@ The seams the root package defines:
   would go out under, and `Set` replaces a recipient's channel set for a type.
 - **`Dispatcher`** is the submission seam a business module calls:
   `Dispatch(ctx, d)` validates a `Dispatch` and enqueues it as one delivery job,
-  returning the job identifier. It only enqueues — it does not render, does not
-  deliver, and writes no ledger. The delivery handler validates and delivers
-  again when it consumes the job.
+  returning the job identifier. Before it enqueues it charges the delivery
+  budgets — the email counter and a row of the shared SMS ledger — but it does
+  not render, does not deliver, and writes no `notification_sends` row. The
+  delivery handler validates and delivers again when it consumes the job.
 
 `Message` is one rendered in-app message; the inbox reads and writes through it.
 `ValidateTypeSpec` is the one criterion a declaration is held to, applied by both
@@ -94,6 +98,15 @@ and `TypeSpec`'s comments before adding a module or a consumer.
   message and sends once; merging several messages of one type into one, and
   capping sends per recipient, are not this capability's. A host that needs a
   per-recipient send cap imposes it through the rate-limit capability.
+- **A dispatch does not join the caller's transaction.** `Dispatch` charges the
+  email budget on a key-value counter that cannot roll back and writes the SMS
+  ledger in a transaction of its own under an advisory lock, so it stays outside
+  the caller's transaction. A host that needs a dispatch to commit or roll back
+  with its own writes enqueues a job of its own through
+  `txqueue.Queue.EnqueueTx` in that transaction and calls `Dispatch` from the
+  job with a stable `OccurrenceID`, so a rerun converges on the dedupe keys. A
+  host that only needs the in-app row to commit with its writes, without
+  rendering or preferences, writes it through `inboxtx.Writer`.
 - **This capability produces no platform-domain row.** Every row belongs to one
   tenant: a recipient is an account, and an account belongs to a tenant.
   Platform-level broadcast and the external-contact consent ledger are the same

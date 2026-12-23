@@ -23,6 +23,7 @@
 - **不重试厂商。** 邮件与短信的载体都不重发；本模块对一次 `ErrUncertain` 不盲目重发（见错误与失败语义）。
 - **不声明权限点。** 提交接口是代码里的调用边界，谁可提交由宿主侧的授权决定（[ADR-notification-scope](../../../adr/adr-notification-scope.md)）。
 - **不管外部联系人的同意台账。** 该台账刻意后置（见 [notification](design-notification.md) 的范围一节）。
+- **派发不加入调用方的事务**（[ADR-notification-delivery](../../../adr/adr-notification-delivery.md)）。要让派发与自己的写入同成同败的宿主，在自己的事务里经 `txqueue.Queue.EnqueueTx` 入队一条自己的作业，在作业里调 `Dispatch`，并带稳定的 `OccurrenceID`，作业重跑造成的重复派发经去重键收敛（[ADR-jobs-transactional-enqueue](../../../adr/adr-jobs-transactional-enqueue.md)）。只要站内信与自己的写入同成同败、不需要渲染与偏好的宿主，经 `inboxtx.Writer` 在自己的事务里直接写行（见 [notification.inbox](design-notification-inbox.md)）。
 
 ## 外部接口契约
 

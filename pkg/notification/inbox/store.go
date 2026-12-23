@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
@@ -11,8 +12,10 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/vislake/speed/pkg/changelog"
 	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/notification"
+	"github.com/vislake/speed/pkg/notification/inboxtx"
 	"github.com/vislake/speed/pkg/tenant"
 )
 
@@ -83,16 +86,16 @@ func decodeParams(encoded string) map[string]any {
 	return params
 }
 
-func (s *inboxStore) Write(ctx context.Context, recipient string, m notification.Message, dedupeKey string) (notification.Message, error) {
+func (s *inboxStore) prepareMessage(recipient string, m notification.Message, dedupeKey string) (message, error) {
 	if strings.TrimSpace(recipient) == "" {
-		return notification.Message{}, fmt.Errorf("%w: Write was handed no recipient", notification.ErrInvalidRequest)
+		return message{}, fmt.Errorf("%w: the write was handed no recipient", notification.ErrInvalidRequest)
 	}
 	if strings.TrimSpace(dedupeKey) == "" {
-		return notification.Message{}, fmt.Errorf("%w: Write was handed no dedupe key", notification.ErrInvalidRequest)
+		return message{}, fmt.Errorf("%w: the write was handed no dedupe key", notification.ErrInvalidRequest)
 	}
 	encodedParams, err := encodeParams(m.Params)
 	if err != nil {
-		return notification.Message{}, fmt.Errorf("%w: the message parameters cannot be encoded: %w",
+		return message{}, fmt.Errorf("%w: the message parameters cannot be encoded: %w",
 			notification.ErrInvalidRequest, err)
 	}
 	now := s.now().UnixMilli()
@@ -100,12 +103,12 @@ func (s *inboxStore) Write(ctx context.Context, recipient string, m notification
 	if m.ExpiresAt != nil {
 		ms := m.ExpiresAt.UnixMilli()
 		if ms <= now {
-			return notification.Message{}, fmt.Errorf("%w: Write was handed an expiry at %s, which is not later than the write instant",
+			return message{}, fmt.Errorf("%w: the write was handed an expiry at %s, which is not later than the write instant",
 				notification.ErrInvalidRequest, m.ExpiresAt.UTC().Format(time.RFC3339Nano))
 		}
 		expiresAt = &ms
 	}
-	row := message{
+	return message{
 		ID:              uuid.NewString(),
 		RecipientUserID: recipient,
 		TypeKey:         m.TypeKey,
@@ -118,27 +121,117 @@ func (s *inboxStore) Write(ctx context.Context, recipient string, m notification
 		ExpiresAt:       expiresAt,
 		CreatedAt:       now,
 		UpdatedAt:       now,
-	}
-	written := s.handle.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
-	if written.Error != nil {
-		return notification.Message{}, fmt.Errorf("%s: writing an in-app message: %w", ModuleName, written.Error)
-	}
-	if written.RowsAffected == 0 {
-		// The dedupe key is already held: this write is a repeat, so no event is
-		// published.
-		held, err := s.byDedupeKey(ctx, dedupeKey)
-		if err != nil {
-			return notification.Message{}, err
-		}
-		return held.view(), nil
-	}
-	s.publishCreated(ctx, &row)
-	return row.view(), nil
+	}, nil
 }
 
-func (s *inboxStore) byDedupeKey(ctx context.Context, dedupeKey string) (*message, error) {
+func (s *inboxStore) Write(ctx context.Context, recipient string, m notification.Message, dedupeKey string) (notification.Message, error) {
+	row, err := s.prepareMessage(recipient, m, dedupeKey)
+	if err != nil {
+		return notification.Message{}, err
+	}
+	var written message
+	var landed bool
+	err = s.handle.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		session := tx.Session(&gorm.Session{NewDB: true, Context: ctx})
+		var writeErr error
+		written, landed, writeErr = s.writeIn(ctx, session, row, dedupeKey, false)
+		return writeErr
+	})
+	if err != nil {
+		return notification.Message{}, err
+	}
+	if landed {
+		s.publishCreated(ctx, &written)
+	}
+	return written.view(), nil
+}
+
+func (s *inboxStore) WriteTx(tx *gorm.DB, recipient string, m notification.Message, dedupeKey string) (notification.Message, error) {
+	if err := s.judgeWriteTx(tx); err != nil {
+		return notification.Message{}, err
+	}
+	row, err := s.prepareMessage(recipient, m, dedupeKey)
+	if err != nil {
+		return notification.Message{}, err
+	}
+	if s.bus != nil && s.outbox == nil {
+		return notification.Message{}, fmt.Errorf("%s: %w", ModuleName, inboxtx.ErrNoOutbox)
+	}
+	session := tx.Session(&gorm.Session{NewDB: true, Context: tx.Statement.Context})
+	written, _, err := s.writeIn(tx.Statement.Context, session, row, dedupeKey, true)
+	if err != nil {
+		return notification.Message{}, err
+	}
+	return written.view(), nil
+}
+
+func (s *inboxStore) judgeWriteTx(tx *gorm.DB) error {
+	if tx == nil || tx.Statement == nil || tx.Statement.Context == nil {
+		return fmt.Errorf("%w: WriteTx was handed no session in a transaction", inboxtx.ErrNoTransaction)
+	}
+	committer, ok := tx.Statement.ConnPool.(gorm.TxCommitter)
+	if !ok || committer == nil || isNilPointer(committer) {
+		return fmt.Errorf("%w: write the message on the session the transaction hands its closure, not on "+
+			"the handle the transaction was opened on", inboxtx.ErrNoTransaction)
+	}
+	pool, err := tx.DB()
+	if err != nil || pool != s.pool {
+		return fmt.Errorf("%w: the inbox writes the messages of the database the database capability "+
+			"delivered, and this transaction was begun on another connection pool", inboxtx.ErrOtherDatabase)
+	}
+	return nil
+}
+
+func isNilPointer(v any) bool {
+	rv := reflect.ValueOf(v)
+	return rv.Kind() == reflect.Pointer && rv.IsNil()
+}
+
+func (s *inboxStore) writeIn(ctx context.Context, session *gorm.DB, row message, dedupeKey string, stage bool) (message, bool, error) {
+	written := session.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
+	if written.Error != nil {
+		return message{}, false, fmt.Errorf("%s: writing an in-app message: %w", ModuleName, written.Error)
+	}
+	if written.RowsAffected == 0 {
+		held, err := byDedupeKey(session, dedupeKey)
+		if err != nil {
+			return message{}, false, err
+		}
+		return *held, false, nil
+	}
+	tenantID, _ := tenant.FromContext(ctx)
+	payload := Created{
+		MessageID:       row.ID,
+		TenantID:        string(tenantID),
+		RecipientUserID: row.RecipientUserID,
+		TypeKey:         row.TypeKey,
+	}
+	if stage && s.outbox != nil {
+		evt := event.Event{Type: EventInboxCreated, TenantID: string(tenantID), Payload: payload}
+		if err := s.outbox.Stage(session, evt); err != nil {
+			return message{}, false, fmt.Errorf("%s: staging the created event: %w", ModuleName, err)
+		}
+	}
+	if s.changes != nil {
+		data, err := json.Marshal(payload)
+		if err != nil {
+			return message{}, false, fmt.Errorf("%s: encoding the change-log record: %w", ModuleName, err)
+		}
+		if _, err := s.changes.Append(session, ChangeStream, changelog.Record{
+			Kind:   EventInboxCreated,
+			Key:    row.ID,
+			Tenant: string(tenantID),
+			Data:   data,
+		}); err != nil {
+			return message{}, false, fmt.Errorf("%s: appending the change-log record: %w", ModuleName, err)
+		}
+	}
+	return row, true, nil
+}
+
+func byDedupeKey(session *gorm.DB, dedupeKey string) (*message, error) {
 	var row message
-	if err := s.handle.WithContext(ctx).Where("dedupe_key = ?", dedupeKey).First(&row).Error; err != nil {
+	if err := session.Where("dedupe_key = ?", dedupeKey).First(&row).Error; err != nil {
 		return nil, fmt.Errorf("%s: reading the message the dedupe key already belongs to: %w", ModuleName, err)
 	}
 	return &row, nil

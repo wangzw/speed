@@ -7,12 +7,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"github.com/vislake/speed/pkg/authn/authntest"
+	"github.com/vislake/speed/pkg/changelog"
+	changelogdb "github.com/vislake/speed/pkg/changelog/db"
 	"github.com/vislake/speed/pkg/config"
 	jsonformat "github.com/vislake/speed/pkg/config/format/json"
 	filesource "github.com/vislake/speed/pkg/config/source/file"
@@ -46,13 +50,15 @@ var engines = []engine{
 }
 
 type host struct {
-	database core.Module
-	section  string
-	dsn      string
-	bus      bool
-	inbox    map[string]any
-	extra    []core.Module
-	depth    core.Stage
+	database         core.Module
+	section          string
+	dsn              string
+	databaseItems    map[string]any
+	bus              bool
+	withoutChangelog bool
+	inbox            map[string]any
+	extra            []core.Module
+	depth            core.Stage
 }
 
 func (e engine) on(t *testing.T, h host) host {
@@ -64,13 +70,24 @@ func (e engine) on(t *testing.T, h host) host {
 
 func (h host) drive(t *testing.T, action func(ctx context.Context, reg *core.Registry) error) {
 	t.Helper()
+	if err := h.driveErr(t, action); err != nil && !errors.Is(err, errCaseFailed) {
+		t.Fatalf("driving the assembly: %v", err)
+	}
+}
+
+func (h host) driveErr(t *testing.T, action func(ctx context.Context, reg *core.Registry) error) error {
+	t.Helper()
 	dir := t.TempDir()
 	inboxSection := h.inbox
 	if inboxSection == nil {
 		inboxSection = map[string]any{}
 	}
+	databaseSection := map[string]any{"dsn": h.dsn}
+	for k, v := range h.databaseItems {
+		databaseSection[k] = v
+	}
 	document := map[string]any{
-		"db": map[string]any{h.section: map[string]any{"dsn": h.dsn}},
+		"db": map[string]any{h.section: databaseSection},
 		"log": map[string]any{"outputs": []any{
 			map[string]any{"to": "file", "format": "json", "path": filepath.Join(dir, "log.json")},
 		}},
@@ -88,6 +105,9 @@ func (h host) drive(t *testing.T, action func(ctx context.Context, reg *core.Reg
 	modules := []core.Module{h.database, log.Module(), catalog.Module(), Module()}
 	if h.bus {
 		modules = append(modules, memory.Module())
+	}
+	if !h.withoutChangelog {
+		modules = append(modules, changelogdb.Module())
 	}
 	modules = append(modules, h.extra...)
 
@@ -119,20 +139,71 @@ func (h host) drive(t *testing.T, action func(ctx context.Context, reg *core.Reg
 		names = append(names, m.Name)
 	}
 	reg.Supply(reader, config.ModuleName)
+	if action == nil {
+		action = func(context.Context, *core.Registry) error { return nil }
+	}
 	depth := h.depth
 	if depth == 0 {
 		depth = core.StageStart
 	}
-	if err := reg.Drive(t.Context(), core.Drive{
+	return reg.Drive(t.Context(), core.Drive{
 		Depth:        depth,
 		Participants: names,
 		Action:       action,
-	}); err != nil && !errors.Is(err, errCaseFailed) {
-		t.Fatalf("driving the assembly: %v", err)
-	}
+	})
 }
 
 var errCaseFailed = errors.New("the case failed")
+
+func changelogEntries(t *testing.T, s *inboxStore) []changelog.Entry {
+	t.Helper()
+	page, err := s.changes.Read(s.handle, ChangeStream, 0, 1000)
+	if err != nil {
+		t.Fatalf("reading the change log: %v", err)
+	}
+	return page.Entries
+}
+
+// isChangelogInsert reports whether a raw statement inserts a change-log entry.
+func isChangelogInsert(tx *gorm.DB) bool {
+	sql := tx.Statement.SQL.String()
+	return strings.Contains(sql, "changelog_entries") && strings.Contains(strings.ToUpper(sql), "INSERT")
+}
+
+func onChangelogInsert(t *testing.T, s *inboxStore, fn func()) {
+	t.Helper()
+	const name = "test:on-changelog-insert"
+	if err := s.handle.Callback().Raw().After("gorm:raw").Register(name, func(tx *gorm.DB) {
+		if isChangelogInsert(tx) {
+			fn()
+		}
+	}); err != nil {
+		t.Fatalf("registering the change-log insert observer: %v", err)
+	}
+	t.Cleanup(func() { _ = s.handle.Callback().Raw().Remove(name) })
+}
+
+func failChangelogInserts(t *testing.T, s *inboxStore, err error) {
+	t.Helper()
+	const name = "test:fail-changelog-inserts"
+	if regErr := s.handle.Callback().Raw().Before("gorm:raw").Register(name, func(tx *gorm.DB) {
+		if isChangelogInsert(tx) {
+			_ = tx.AddError(err)
+		}
+	}); regErr != nil {
+		t.Fatalf("registering the change-log insert failure: %v", regErr)
+	}
+	t.Cleanup(func() { _ = s.handle.Callback().Raw().Remove(name) })
+}
+
+func latestChangePosition(t *testing.T, s *inboxStore) int64 {
+	t.Helper()
+	latest, err := s.changes.Latest(s.handle, ChangeStream)
+	if err != nil {
+		t.Fatalf("reading the change log's latest position: %v", err)
+	}
+	return latest
+}
 
 func forEachEngine(t *testing.T, run func(t *testing.T, e engine)) {
 	t.Helper()

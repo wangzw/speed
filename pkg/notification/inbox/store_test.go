@@ -2,12 +2,14 @@ package inbox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/vislake/speed/pkg/authn/authntest"
+	"github.com/vislake/speed/pkg/changelog"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/notification"
@@ -63,6 +65,104 @@ func TestWriteIsIdempotentOnTheDedupeKey(t *testing.T) {
 			}
 			if got := len(sink.events()); got != 1 {
 				t.Errorf("the bus carries %d created events, want one", got)
+			}
+			if entries := changelogEntries(t, s); len(entries) != 1 {
+				t.Errorf("the change log holds %d records, want one", len(entries))
+			}
+			return nil
+		})
+	})
+}
+
+// TestWriteLandsItsRowAndChangeLogRecordTogether checks that a write lands its
+// row and one change-log record with the ruled fields, and publishes its event
+// after the commit.
+func TestWriteLandsItsRowAndChangeLogRecordTogether(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		sink := &sink{}
+		e.on(t, host{bus: true, extra: []core.Module{sink.module()}}).drive(t, func(_ context.Context, reg *core.Registry) error {
+			s := product(t, reg)
+			ctx := tenantCtx(t, reg, "acme")
+			m := writeOne(t, inboxOf(t, reg), ctx, "user-1", "key-1")
+
+			if n := rowCount(t, s); n != 1 {
+				t.Errorf("the table holds %d rows, want the one message", n)
+			}
+			entries := changelogEntries(t, s)
+			if len(entries) != 1 {
+				t.Errorf("the change log holds %d records, want one", len(entries))
+				return errCaseFailed
+			}
+			entry := entries[0]
+			if entry.Stream != ChangeStream || entry.Kind != EventInboxCreated || entry.Key != m.ID || entry.Tenant != "acme" {
+				t.Errorf("the record is %+v, want stream %q kind %q key %q tenant acme",
+					entry, ChangeStream, EventInboxCreated, m.ID)
+			}
+			var payload Created
+			if err := json.Unmarshal(entry.Data, &payload); err != nil {
+				t.Errorf("decoding the record's data: %v", err)
+				return errCaseFailed
+			}
+			want := Created{MessageID: m.ID, TenantID: "acme", RecipientUserID: "user-1", TypeKey: "billing.invoice_paid"}
+			if payload != want {
+				t.Errorf("the record's data decodes to %+v, want %+v", payload, want)
+			}
+			if got := len(sink.events()); got != 1 {
+				t.Errorf("the bus carries %d created events, want one", got)
+			}
+			return nil
+		})
+	})
+}
+
+// TestWriteWithoutAChangeLogAppendsNothing checks that a write with no change
+// log assembled lands its row, publishes its event and appends nothing.
+func TestWriteWithoutAChangeLogAppendsNothing(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		sink := &sink{}
+		e.on(t, host{withoutChangelog: true, bus: true, extra: []core.Module{sink.module()}}).drive(t, func(_ context.Context, reg *core.Registry) error {
+			s := product(t, reg)
+			if s.changes != nil {
+				t.Errorf("the product resolved a change log with none assembled: %v", s.changes)
+			}
+			m := writeOne(t, inboxOf(t, reg), tenantCtx(t, reg, "acme"), "user-1", "key-1")
+			if m.ID == "" {
+				t.Error("the written message carries no identifier")
+			}
+			if n := rowCount(t, s); n != 1 {
+				t.Errorf("the table holds %d rows, want the one message", n)
+			}
+			if got := len(sink.events()); got != 1 {
+				t.Errorf("the bus carries %d created events, want one", got)
+			}
+			return nil
+		})
+	})
+}
+
+// A write whose append fails leaves no row and publishes no event, and the
+// failure keeps the change log's sentinel reachable through errors.Is.
+func TestWriteRollsBackWhenTheAppendFails(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, e engine) {
+		sink := &sink{}
+		e.on(t, host{bus: true, extra: []core.Module{sink.module()}}).drive(t, func(_ context.Context, reg *core.Registry) error {
+			s := product(t, reg)
+			failChangelogInserts(t, s, changelog.ErrUnknownStream)
+			ctx := tenantCtx(t, reg, "acme")
+			if _, err := inboxOf(t, reg).Write(ctx, "user-1", sample(), "key-1"); !errors.Is(err, changelog.ErrUnknownStream) {
+				t.Errorf("writing with a failing append gave %v, want a wrapped ErrUnknownStream", err)
+			}
+			if n := rowCount(t, s); n != 0 {
+				t.Errorf("the table holds %d rows, want none after the failed append", n)
+			}
+			if entries := changelogEntries(t, s); len(entries) != 0 {
+				t.Errorf("the change log holds %d committed records, want none", len(entries))
+			}
+			if latest := latestChangePosition(t, s); latest != 0 {
+				t.Errorf("the stream's latest position is %d, want 0", latest)
+			}
+			if got := len(sink.events()); got != 0 {
+				t.Errorf("the bus carries %d created events, want none", got)
 			}
 			return nil
 		})

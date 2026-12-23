@@ -150,7 +150,8 @@ type Message struct {
 | 包 | 模块名 | 职责 | 交付 | 构造期依赖 |
 |---|---|---|---|---|
 | `pkg/notification` | 不登记 | 接口包与公共类型：`Channel`、`TypeSpec`、`Recipient`、`Dispatch`、`Preference`、`Message`、`Inbox`、`Preferences`、`Dispatcher` 与全部哨兵 | — | — |
-| `pkg/notification/inbox` | `notification.inbox` | 站内信收件箱：`in_app_messages` 表、写行、查、未读数、标记已读、清除过期行 | `(*notification.Inbox)(nil)` 排他 | 必需 `(*db.Database)(nil)`、`(*tenant.Catalog)(nil)`；可选 `(*event.Bus)(nil)`、`(*log.Logger)(nil)`、`(*http.Router)(nil)`、`(*i18n.Localizer)(nil)`、`(*events.Registry)(nil)` |
+| `pkg/notification/inboxtx` | 不登记 | 接口包：在调用方事务里写站内信行的 `Writer` 与它的哨兵 | — | — |
+| `pkg/notification/inbox` | `notification.inbox` | 站内信收件箱：`in_app_messages` 表、写行（含在调用方事务里写行）、查、未读数、标记已读、清除过期行 | `(*notification.Inbox)(nil)`、`(*inboxtx.Writer)(nil)` 都排他 | 必需 `(*db.Database)(nil)`、`(*tenant.Catalog)(nil)`；可选 `(*event.Bus)(nil)`、`(*log.Logger)(nil)`、`(*http.Router)(nil)`、`(*i18n.Localizer)(nil)`、`(*events.Registry)(nil)`、`(*changelog.Log)(nil)`、`(*outbox.Outbox)(nil)` |
 | `pkg/notification/preferences` | `notification.preferences` | 按类型的渠道偏好矩阵 + 类型分类法的消费点 | `(*notification.Preferences)(nil)` 排他 | 必需 `(*db.Database)(nil)`、`(*tenant.Catalog)(nil)`；可选 `(*http.Router)(nil)`、`(*log.Logger)(nil)`、`(*i18n.Localizer)(nil)` |
 | `pkg/notification/delivery` | `notification.delivery` | 出站投递流水线：`Dispatch` 校验、核对目的地归属、计投递预算并入队、消费 `jobs.Handler`、逐渠道发送、去重落账 | `(*notification.Dispatcher)(nil)` 排他 | 必需 `(*jobs.Queue)(nil)`、`(*jobs.Handlers)(nil)`、`(*db.Database)(nil)`、`(*tenant.Catalog)(nil)`、`(*notification.Preferences)(nil)`、`(*notification.Inbox)(nil)`、`(*i18n.Localizer)(nil)`、`(*i18n.Resolver)(nil)`、`(*authn.Accounts)(nil)`、`(*kv.KV)(nil)`、`(*budget.Store)(nil)`；可选 `(*settings.Store)(nil)`、`(*observability.MeterProvider)(nil)`、`(*log.Logger)(nil)`、`(*mail.Sender)(nil)`、`(*sms.Registry)(nil)`、`(*sms.Sender)(nil)` |
 | `pkg/notification/stream` | `notification.stream` | SSE 推送：每副本一个 Hub | 不交付功能接口（挂 `/stream` 路由） | 必需 `(*event.Bus)(nil)`；可选 `(*http.Router)(nil)`、`(*log.Logger)(nil)` |
@@ -224,13 +225,17 @@ type Message struct {
 | `pkg/sms` | `sms` 渠道的模板注册表 `Registry` 与发送接口 `Sender` |
 | `pkg/kv` | 投递预算的计数器：按窗口原子累加，键的过期时间即桶宽 |
 | `pkg/settings` | 投递预算上限的声明与读取；`settings.Store` 是投递模块的可选依赖，缺席时读声明默认值 |
-| `pkg/event` | 收件箱创建事件 `notification.inbox.created`：收件箱发布，推送与收件箱的 [MCP 事件](../../../glossary.md)来源订阅。可选 |
-| `pkg/mcp/events` | 收件箱声明 MCP 事件 `notification.inbox.message_created` 并登记它的来源；这个接口包只依赖标准库，MCP 的 Go SDK 不进入本能力的依赖闭包 |
+| `pkg/event` | 收件箱创建事件 `notification.inbox.created`：收件箱发布，推送订阅。可选 |
+| `pkg/event/outbox` | 事务发件箱：收件箱的 `WriteTx` 经它把 `notification.inbox.created` 暂存在调用方的事务里，调用方提交之后发布。可选 |
+| `pkg/mcp/events` | 收件箱声明 [MCP 事件](../../../glossary.md) `notification.inbox.message_created` 并登记它的来源；这个接口包只依赖标准库，MCP 的 Go SDK 不进入本能力的依赖闭包 |
+| `pkg/changelog` | [变更日志](../../../glossary.md)：收件箱声明 `notification.inbox` 流，每写一行在写行的事务里追加一条记录，MCP 事件的来源读这个流。可选；装配有 MCP 事件登记接口时必须在场 |
+| `pkg/changelog/eventsource` | 变更日志的适配器：收件箱经它把 `notification.inbox` 流做成 MCP 事件的来源，按租户与收件人筛选由收件箱自己做 |
+| `pkg/notification/inboxtx` | 在调用方事务里写站内信行的接口 `Writer` 与它的哨兵，由收件箱交付 |
 | `pkg/http` | 路由登记接口。可选 |
 | `pkg/authn` | 请求上下文中的已认定身份：handler 经 `authn.FromContext` 取身份，以其账户为收件人；投递模块另用其 `ThrottledError` 与 `ErrUnavailable` 表达可重试的投递预算拒绝，并经 `Accounts` 的 `Identifiers` 与 `Lookup` 核对派发携带的目的地属于收件人 |
 | `pkg/log` | 可选诊断 |
 
-**依赖方向。** 各模块都 import `pkg/core` 与根包；`notification.delivery` import `pkg/jobs`、`pkg/db`、`pkg/tenant` 的根包，`pkg/i18n`、`pkg/mail`、`pkg/sms`、`pkg/kv`、`pkg/settings` 的根包，并经 `pkg/authn` 根包取投递预算拒绝的 `ThrottledError`、`ErrUnavailable` 与目的地归属校验的 `Accounts`；`notification.inbox` import `pkg/db`、`pkg/tenant`、`pkg/event`、`pkg/i18n`、`pkg/authn` 与接口包 `pkg/mcp/events`；`notification.stream` import `pkg/event`、`pkg/tenant`、`pkg/http` 与 `pkg/authn`；`notification.preferences` import `pkg/db`、`pkg/tenant`、`pkg/i18n` 与 `pkg/config`。本能力**不 import 任何上层功能目录**，也不 import 任何业务模块：它位于底层，任何要发消息的模块引入它，不必背上对方。
+**依赖方向。** 各模块都 import `pkg/core` 与根包；`notification.delivery` import `pkg/jobs`、`pkg/db`、`pkg/tenant` 的根包，`pkg/i18n`、`pkg/mail`、`pkg/sms`、`pkg/kv`、`pkg/settings` 的根包，并经 `pkg/authn` 根包取投递预算拒绝的 `ThrottledError`、`ErrUnavailable` 与目的地归属校验的 `Accounts`；`notification.inbox` import `pkg/config`、`pkg/db`、`pkg/tenant`、`pkg/event`、`pkg/i18n`、`pkg/http`、`pkg/log`、`pkg/feature`、`pkg/authn` 与 `pkg/changelog` 的根包，事务发件箱的接口包 `pkg/event/outbox`，变更日志的适配器 `pkg/changelog/eventsource`，以及接口包 `pkg/mcp/events` 与 `pkg/notification/inboxtx`；`notification.stream` import `pkg/event`、`pkg/tenant`、`pkg/http` 与 `pkg/authn`；`notification.preferences` import `pkg/db`、`pkg/tenant`、`pkg/i18n` 与 `pkg/config`。接口包 `pkg/notification/inboxtx` 不登记模块，除标准库外只 import 根包与 GORM（[REF-gorm](../../../references.md)），根包 `pkg/notification` 不 import 它（[ADR-notification-inbox-transactional-write](../../../adr/adr-notification-inbox-transactional-write.md)）。本能力**不 import 任何上层功能目录**，也不 import 任何业务模块：它位于底层，任何要发消息的模块引入它，不必背上对方。
 
 **渲染经由 i18n 引擎，文案目录归声明它的业务模块。** 一条文案的键形如 `<type_key>.<channel>.<part>`，由**声明该类型的业务模块**以 i18n 目录承载，装配期并入引擎；`notification.delivery` 在投递时按收件人语言经 `(*i18n.Localizer)(nil)` 渲染标题、正文与主题；邮件另经 `(*i18n.Resolver)(nil)` 取收件人存下的时区，把时间参数展开成本地时刻，站内信则把时间写成标记交客户端解析，不读时区；引擎回退到默认语言、再回退到键本身，结果永不为空。渲染接口与时区解析接口都是投递模块的构造期必需依赖。文案的归属与 i18n 的“由产生消息的模块渲染”不冲突：目录归声明方，渲染发生在把文本写出的投递流水线（[design-i18n](../design-i18n.md)）。
 
@@ -378,7 +383,7 @@ sequenceDiagram
 | `notification_preferences` | `notification.preferences` | `id`、`tenant_id`、`recipient_user_id`、`type_key`、`channels`、`created_at`、`updated_at` | `(tenant_id, recipient_user_id, type_key)` 唯一 |
 | `notification_sends` | `notification.delivery` | `id`、`tenant_id`、`type_key`、`channel`、`recipient_class`、`recipient_user_id`、`status`、`duration_ms`、`error`、`provider_receipt_id`、`idempotency_key`、`created_at`、`updated_at` | `(tenant_id, idempotency_key)` 唯一 |
 
-这些表都是**租户作用域**，各内嵌租户模型（约定列名 `tenant_id`）；语句过滤由租户名册模块交付的 GORM（[REF-gorm](../../../references.md)）插件完成，上下文无租户时受约束模型的语句拒绝执行，跨租户必须在调用点字面写出。
+这些表都是**租户作用域**，各内嵌租户模型（约定列名 `tenant_id`）；语句过滤由租户名册模块交付的 GORM 插件完成，上下文无租户时受约束模型的语句拒绝执行，跨租户必须在调用点字面写出。
 
 **投递账是租户作用域，不设平台行。** 一次投递的收件人要么是一个账户（`recipient_class = user`），要么是后置的外部联系人（`external`，无生产者）；两种收件人都属于一个租户，因此每一行总有一个租户。平台级广播与平台级黑名单需要一个不属于任何租户的收件人，本能力在设计上排除了它们（见非职责）。
 
@@ -454,7 +459,7 @@ idempotency_key = hex(sha256(canonicalJSON{
 
 ## 并发与事务边界
 
-- **`Inbox.Write` 落行在自己的事务里**，以 `dedupe_key` 唯一索引裁定并发写：两个并发写同一去重键，一个落行、另一个命中唯一冲突即返回既有行，不重复写、不重复发事件。读与标记操作各自一条语句或一个事务，`ReadAll` 的谓词写是单条条件写。
+- **`Inbox.Write` 落行在自己的事务里，`inboxtx.Writer.WriteTx` 落行在调用方的事务里**，都以 `dedupe_key` 唯一索引裁定并发写：两个并发写同一去重键，一个落行、另一个命中唯一冲突即返回既有行，不重复写、不重复发事件。两者都在写行的事务里向变更日志追加记录，PostgreSQL 上收件箱的写入因此串行提交（见 [notification.inbox](design-notification-inbox.md) 的并发与事务边界）。派发不加入调用方的事务（见 [notification.delivery](design-notification-delivery.md) 的非职责）。读与标记操作各自一条语句或一个事务，`ReadAll` 的谓词写是单条条件写。
 - **投递 handler 可被多个作业并发执行。** 同一逻辑事件的两次作业（或一次作业的重跑）在逐渠道上是幂等的：去重键的两次先查后写由唯一索引收口，一次成功、再一次读到 `succeeded` 行而跳过。因此同一渠道不会因为并发而重复发送，代价是两次尝试可能都发出请求、由唯一索引留下一条账。
 - **SSE Hub 的 `Publish` 永不阻塞、永不报错。** 每连接一个深度 64 的缓冲；匹配 `(tenant, recipient)` 在缓冲**之前**做，使整个平台的流量挤不掉某个合法客户端自己的 64 格缓冲。慢消费者丢自己的帧，不拖累其他连接。
 - **SSE 的消息 channel 永不 close。** `Close` 只置一个连接级的 done 并注销该连接；发送侧的“一次与 close 竞争的发送”正是会让并发 hub 触发 panic 的那种竞争，本能力以“channel 从不 close”消除它：注销之后新来的匹配帧无处可发即由发送侧丢弃。

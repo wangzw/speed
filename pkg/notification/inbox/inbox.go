@@ -5,6 +5,7 @@ package inbox
 
 import (
 	"context"
+	"database/sql"
 	"embed"
 	"errors"
 	"fmt"
@@ -14,16 +15,19 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/vislake/speed/pkg/changelog"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/event"
+	"github.com/vislake/speed/pkg/event/outbox"
 	"github.com/vislake/speed/pkg/feature"
 	speedhttp "github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/i18n"
 	"github.com/vislake/speed/pkg/log"
 	"github.com/vislake/speed/pkg/mcp/events"
 	"github.com/vislake/speed/pkg/notification"
+	"github.com/vislake/speed/pkg/notification/inboxtx"
 	"github.com/vislake/speed/pkg/tenant"
 )
 
@@ -42,6 +46,10 @@ const defaultEndpoint = "api"
 // every in-app message row is committed. The push module subscribes to it; it
 // is a host-visible surface and changing it is a breaking one.
 const EventInboxCreated = "notification.inbox.created"
+
+// ChangeStream is the change-log stream every inbox write appends its record
+// to. It is a host-visible surface and has no retention.
+const ChangeStream = "notification.inbox"
 
 // Created is the payload of the created event: the closed set of fields the
 // subscriber reads. The identifier is the one the inbox minted for the row, so
@@ -82,8 +90,11 @@ var migrationsFS = func() fs.FS {
 
 func init() { core.ProcessRegistry.Register(Module()) }
 
-// The product must deliver the seam the descriptor declares.
-var _ notification.Inbox = (*inboxStore)(nil)
+// The product must deliver the seams the descriptor declares.
+var (
+	_ notification.Inbox = (*inboxStore)(nil)
+	_ inboxtx.Writer     = (*inboxStore)(nil)
+)
 
 // Module is the descriptor a host registers.
 func Module() core.Module {
@@ -96,11 +107,17 @@ func Module() core.Module {
 			{Token: (*log.Logger)(nil), Optional: true},
 			{Token: (*speedhttp.Router)(nil), Optional: true},
 			{Token: (*events.Registry)(nil), Optional: true},
+			{Token: (*changelog.Log)(nil), Optional: true},
+			{Token: (*outbox.Outbox)(nil), Optional: true},
 		},
-		Provides: []core.Provision{{Token: (*notification.Inbox)(nil), Exclusive: true}},
+		Provides: []core.Provision{
+			{Token: (*notification.Inbox)(nil), Exclusive: true},
+			{Token: (*inboxtx.Writer)(nil), Exclusive: true},
+		},
 		Resources: []any{
 			schema(),
 			db.Migrations{FS: migrationsFS},
+			changelog.Stream{Name: ChangeStream},
 			messageCatalog,
 			inboxSpec,
 			operations,
@@ -157,6 +174,9 @@ func productOf(instance any) (*inboxStore, bool) {
 
 type inboxStore struct {
 	handle        *gorm.DB
+	pool          *sql.DB
+	changes       changelog.Log
+	outbox        outbox.Outbox
 	bus           event.Bus
 	logger        *slog.Logger
 	localizer     i18n.Localizer
@@ -212,8 +232,14 @@ func newStore(reg *core.Registry) (*inboxStore, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: taking up the tenant roster: %w", ModuleName, err)
 	}
+	handle := database.DB()
+	pool, err := handle.DB()
+	if err != nil {
+		return nil, fmt.Errorf("%s: the delivered handle has no connection pool: %w", ModuleName, err)
+	}
 	s := &inboxStore{
-		handle:        database.DB(),
+		handle:        handle,
+		pool:          pool,
 		logger:        log.Default(),
 		endpoints:     cfg.endpoints,
 		roster:        roster,
@@ -226,6 +252,16 @@ func newStore(reg *core.Registry) (*inboxStore, error) {
 	}
 	if delivered, err := core.Resolve[event.Bus](reg); err == nil {
 		s.bus = delivered
+	}
+	if changes, found, err := optional[changelog.Log](reg, "the change log"); err != nil {
+		return nil, err
+	} else if found {
+		s.changes = changes
+	}
+	if staged, found, err := optional[outbox.Outbox](reg, "the outbox"); err != nil {
+		return nil, err
+	} else if found {
+		s.outbox = staged
 	}
 	return s, nil
 }
@@ -242,12 +278,16 @@ func (s *inboxStore) wire(reg *core.Registry) error {
 		return err
 	}
 	if found {
-		source := &messageSource{store: s, delay: messageEventDelay, now: time.Now}
+		if s.changes == nil {
+			return fmt.Errorf("%s: %w: the MCP event registry is assembled without (*changelog.Log)(nil); "+
+				"the MCP event source reads by change-log position", ModuleName, core.ErrMissingProvider)
+		}
+		source, buildErr := s.messageEventSource()
+		if buildErr != nil {
+			return fmt.Errorf("%s: building the MCP event source: %w", ModuleName, buildErr)
+		}
 		if registerErr := registry.Register(messageCreatedType.Name, source); registerErr != nil {
 			return fmt.Errorf("%s: registering the MCP event source: %w", ModuleName, registerErr)
-		}
-		if s.bus != nil {
-			s.bus.Subscribe(EventInboxCreated, ModuleName, source.created)
 		}
 	}
 	router, found, err := optional[speedhttp.Router](reg, "the HTTP entry point")

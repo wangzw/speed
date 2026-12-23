@@ -2,20 +2,23 @@
 
 The in-app inbox module, registered as `notification.inbox`: it holds one
 account's in-app message rows and their listing, unread count and marking-read,
-and it mounts the inbox routes under `/api/v1/notifications`. It delivers one
-capability, `notification.Inbox`, exclusively.
+and it mounts the inbox routes under `/api/v1/notifications`. It delivers two
+capabilities exclusively: `notification.Inbox`, and `inboxtx.Writer`, which
+writes a row inside the caller's transaction.
 
 The descriptor declares the static feature `notification.inbox`, present whenever
 the module is in force.
 
-The interface package is `pkg/notification`; this package is the implementation
-and registers the module. The API is the package's godoc, and the capability's is
+The interface packages are `pkg/notification` and `pkg/notification/inboxtx`;
+this package is the implementation and registers the module. The API is the package's godoc, and the capability's is
 the godoc of `notification.Inbox` in the interface package.
 
 ## What it does and does not do
 
-A message row is written by the delivery pipeline through `notification.Inbox.Write`
-— the one downstream writer of this module. The HTTP surface reads rows out and
+A message row is written through `notification.Inbox.Write`, whose one caller
+within the capability is the delivery pipeline, or through
+`inboxtx.Writer.WriteTx`, which a host calls inside its own transaction. The
+HTTP surface reads rows out and
 marks them read; it never writes a message row. The title and body of a row are
 rendered before they arrive: rendering, channel choice and outbound delivery
 belong to the delivery module. This module holds no client connection: it offers
@@ -52,12 +55,29 @@ It is deliberately narrow:
   tenant, so one global unique index is enough. An empty recipient or an empty
   dedupe key is refused with `notification.ErrInvalidRequest`, with nothing
   written.
-- **The row commits before the event.** `Write` inserts the row as its own
-  committed statement and publishes `notification.inbox.created` after it,
-  outside any transaction. A publish that fails does not roll the row back and
+- **The row commits before the event.** `Write` inserts the row and appends
+  its change-log record in one short transaction of its own, and publishes
+  `notification.inbox.created` after it commits, outside any transaction. A publish that fails does not roll the row back and
   does not reach the caller; a missing bus publishes nothing and the row still
   lands. The event is an acceleration and never a correctness dependency — a
   consumer that has to be sure reads the row back.
+- **`WriteTx` writes inside the caller's transaction.** It runs the same insert
+  and append on `tx`'s own session under `tx`'s context, opens
+  no transaction and commits nothing, so the row commits or rolls back with the
+  caller's statements. The tenant comes from `tx`'s context. A session not in a
+  transaction is refused with `inboxtx.ErrNoTransaction` and one on another
+  connection pool with `inboxtx.ErrOtherDatabase`, by the criteria
+  `txqueue.Queue.EnqueueTx` uses; an assembly with a bus and no outbox is
+  refused with `inboxtx.ErrNoOutbox`. All three refusals come before any
+  statement. A new row stages its created event through the outbox; a repeat of
+  a dedupe key reads the existing row back in the same transaction, appends
+  nothing and stages nothing. After a statement fails, PostgreSQL has aborted
+  the caller's transaction, and the caller rolls it back.
+- **Appends to the stream serialise the inbox's writes.** On PostgreSQL an
+  append holds the stream's counter row until its transaction ends, so a caller
+  that keeps its transaction open after `WriteTx` holds up every other inbox
+  write, the delivery pipeline's included. Call `WriteTx` last, just before
+  commit.
 - **`MarkRead` writes only an unread row and answers one not-found.** The
   statement is conditional on `read_at IS NULL`, so it never rewrites a
   first-read timestamp. When it matches no row the recipient's own range is read
@@ -104,38 +124,50 @@ It is deliberately narrow:
   none calls `Write`.
 - **The table name is one constant in three places.** `tableName`, the two
   migration files and the read-back statements all have to agree.
-- **An MCP event is read from the table, never from the bus event.** The source
-  reads rows after a position, so a message written while nobody was subscribed,
-  or while the process was down, is still given. `notification.inbox.created`
-  only says when to read; losing it delays a message and loses none.
-- **The position is `created_at` and `id`, and only rows written at least 2
-  seconds ago are given.** Two replicas can commit out of the order of their
-  write times, and a row that commits behind the position is never read. The
-  delay lets the earlier row commit first. A commit or a clock difference longer
-  than the delay can still lose a row for subscribers; it stays in the inbox.
-- **A position may name a purged row.** It is a point in the `created_at`,
-  `id` order, not a reference to a row, so a read after a position whose row
-  the purge deleted goes on after it: the position is recognised and the page
-  is not marked truncated. Only expired rows are purged, and those are never
-  given anyway.
-- **A position outlives a release.** Clients keep it, so a change of its format
-  still has to read the positions an earlier release gave.
-- **A position later than now is unknown.** It would hide the messages still to
-  come. Reading starts over and the page is truncated.
-- **The time bounds of that read stay plain ranges on `created_at`.** An `OR`
-  across `created_at` and `id` in place of the lower bound makes the index scan
-  the recipient's whole inbox; a test reads the query plan on each engine.
+- **An MCP event is read from the change-log stream, never from the bus
+  event.** The source reads records after a position and then reads the row of a
+  matching record, so a message written while nobody was subscribed, or while
+  the process was down, is still given. `notification.inbox.created` does not
+  wake the source; the change log's `Changed` signal does.
+- **The position is the change-log position of the row's record.** Every
+  write appends a record to the `notification.inbox` stream of the change log
+  in the transaction that writes the row, and the source is built on that
+  stream with `pkg/changelog/eventsource`. Positions become visible in commit
+  order, so a row that commits later always lies after a position already
+  read, and a row is given as soon as its transaction commits, with no delay.
+  The cursor, truncation and time-floor rules are the adapter's; this module
+  gives only `Open` and `Match`. A row written while no change log was
+  assembled has no record and is never given; it stays in the inbox.
+- **`Match` filters by tenant and recipient itself.** The adapter filters
+  nothing. `Match` shows a record only when its `Kind` is the created event,
+  its `Tenant` is the subscription's tenant and its `recipient_user_id` is the
+  subscriber's account, and only then reads the row by the record's `Key`
+  under that tenant. A row that is gone, filed under another group or expired
+  is not shown, and the cursor moves past it.
+- **A position in another format is unknown.** A cursor of the earlier
+  `<millis>:<id>` format is not read: reading starts over and the page is
+  truncated. So is a position beyond the stream's latest, as after a restore
+  from a backup.
+- **A read scans the whole stream after the cursor.** Every tenant's inbox
+  writes share the one stream; `Match` drops the records of other tenants and
+  recipients before any row is read, and one read asks the log for at most 10
+  pages.
 
 ## Dependencies
 
 The database and the tenant roster are hard requirements — the table lives in the
 delivered database, and the roster is what installs the statement filter. The
-event bus, the logging capability, the HTTP entry point and the MCP event registry
-are optional and are declared as such: without a bus no created event is published
-and a subscription finds new messages at its heartbeats, without logging the
-records reach the process default logger, without an entry point the routes are not
-mounted, and without a registry no MCP event source is registered. The whole capability is delivered exclusively, so a second
-provider fails the startup.
+event bus, the logging capability, the HTTP entry point, the MCP event registry,
+the change log (`changelog.Log`) and the outbox (`outbox.Outbox`) are optional and
+are declared as such: without a bus no created event is published, without
+logging the records reach the process default logger, without an entry point
+the routes are not mounted, and without a registry no MCP event source is
+registered. Without a change log a write appends nothing and its row is never
+given as an MCP event; an assembly with the MCP event registry and no change
+log fails in `Init`, because the event source reads the change-log stream. Without an outbox, `WriteTx` refuses with
+`inboxtx.ErrNoOutbox` when a bus is assembled and writes without an event when
+none is. Both capabilities are delivered exclusively, so a second provider fails
+the startup.
 
 It imports the authentication interface package for one thing: the package-level
 `authn.FromContext`, which reads the caller's identity off the request context.
@@ -190,10 +222,18 @@ that could not answer is a 503 with no problem type; its cause stays in the log.
 ## The event
 
 `EventInboxCreated` (`notification.inbox.created`) is published after every
-committed row. Its payload is the closed set `Created`:
-`{message_id, tenant_id, recipient_user_id, type_key}`. The module name, the
-configuration key, the route paths, the event type name and its payload fields,
-and the problem `type` prefix are all host-visible surfaces.
+committed row: `Write` publishes it on the bus after its transaction commits,
+and `WriteTx` stages it through the outbox, which publishes it after the caller
+commits. Its payload is the closed set `Created`:
+`{message_id, tenant_id, recipient_user_id, type_key}`.
+
+Every new row also appends one record to the change-log stream `ChangeStream`
+(`notification.inbox`), declared in `Resources` with no retention: `Kind` is
+`notification.inbox.created`, `Key` is the message identifier, `Tenant` is the
+row's tenant, and `Data` is the `Created` payload as a JSON object. The module
+name, the configuration key, the route paths, the event type name and its
+payload fields, the stream name and its record fields, and the problem `type`
+prefix are all host-visible surfaces.
 
 ## The MCP event
 
@@ -207,10 +247,12 @@ tenant its token is bound to. A read message is given like any other, an expired
 one is not. The name, the argument and the payload fields are host-visible
 surfaces: a field may be added, and an incompatible change takes a new event name.
 
-Register a source only in `Init`. Each replica keeps its open subscriptions by
-tenant and recipient and wakes them 2 seconds after a bus event, and again when a
-row a read found too young becomes old enough. The in-process bus does not reach
-other replicas; a subscription there finds the message at its next heartbeat.
+Register a source only in `Init`; it is built with `eventsource.New` over
+`ChangeStream`. A subscription wakes on the change log's `Changed` signal for
+that stream: on PostgreSQL every replica receives it once the writing
+transaction commits, on SQLite the writing process does, and `changelog.db`'s
+poll covers a lost signal. Every inbox write wakes every open subscription on
+the replica, and each reads and filters; the bus event is not used for waking.
 
 ## Running it
 
@@ -237,7 +279,8 @@ Run `golangci-lint` from inside `pkg`: handed an absolute path from outside the
 module it prints zero issues without loading the packages.
 
 The cases drive a real assembly — the database module, the logging module, the
-roster module and this one — over SQLite and over PostgreSQL, the latter on the
+roster module, the change-log module and this one — over SQLite and over
+PostgreSQL, the latter on the
 server the compose stack brings up through `pkg/internal/pgpool/pgtest`. The
 PostgreSQL leg carries the `integration` tag, so a default run compiles none of
 it, and fails rather than skips when nothing answers there. Each case enters its tenant

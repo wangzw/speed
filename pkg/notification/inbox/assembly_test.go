@@ -10,24 +10,29 @@ import (
 	"testing"
 
 	"github.com/vislake/speed/pkg/authn/authntest"
+	"github.com/vislake/speed/pkg/changelog"
+	changelogdb "github.com/vislake/speed/pkg/changelog/db"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/db/sqlite"
 	"github.com/vislake/speed/pkg/event"
+	"github.com/vislake/speed/pkg/event/outbox"
 	speedhttp "github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/i18n"
 	"github.com/vislake/speed/pkg/log"
 	"github.com/vislake/speed/pkg/mcp/events"
 	"github.com/vislake/speed/pkg/notification"
+	"github.com/vislake/speed/pkg/notification/inboxtx"
 	"github.com/vislake/speed/pkg/tenant"
 	"github.com/vislake/speed/pkg/tenant/catalog"
 )
 
 type descRig struct {
-	withDB, withCat bool
-	endpoints       []string
-	router          *stubRouter
+	withDB, withCat  bool
+	withoutChangelog bool
+	endpoints        []string
+	router           *stubRouter
 }
 
 func (r descRig) body(t *testing.T) string {
@@ -58,6 +63,9 @@ func (r descRig) drive(t *testing.T, depth core.Stage, action func(ctx context.C
 	if r.withCat {
 		modules = append(modules, catalog.Module())
 	}
+	if !r.withoutChangelog {
+		modules = append(modules, changelogdb.Module())
+	}
 
 	reg := core.New()
 	reg.Register(config.Module())
@@ -82,20 +90,30 @@ func (r descRig) drive(t *testing.T, depth core.Stage, action func(ctx context.C
 	return reg.Drive(t.Context(), core.Drive{Depth: depth, Participants: names, Action: action})
 }
 
-// This module registers under its name and delivers notification.Inbox, and
-// only that, exclusively.
+// This module registers under its name and delivers notification.Inbox and
+// inboxtx.Writer, both exclusively.
 func TestTheDescriptorNamesAndDelivers(t *testing.T) {
 	m := Module()
 	if m.Name != "notification.inbox" {
 		t.Errorf("the module name is %q, want notification.inbox", m.Name)
 	}
-	if len(m.Provides) != 1 || m.Provides[0].Token != core.Token((*notification.Inbox)(nil)) || !m.Provides[0].Exclusive {
-		t.Errorf("Provides = %+v, want notification.Inbox alone, exclusive", m.Provides)
+	want := map[core.Token]bool{
+		core.Token((*notification.Inbox)(nil)): true,
+		core.Token((*inboxtx.Writer)(nil)):     true,
+	}
+	if len(m.Provides) != len(want) {
+		t.Errorf("Provides = %+v, want notification.Inbox and inboxtx.Writer, both exclusive", m.Provides)
+	}
+	for _, provision := range m.Provides {
+		if _, wanted := want[provision.Token]; !wanted || !provision.Exclusive {
+			t.Errorf("unexpected provision %+v, want notification.Inbox and inboxtx.Writer, both exclusive", provision)
+		}
 	}
 }
 
 // The descriptor declares the database and the roster as hard requirements and
-// the bus, the logger and the entry point as optional ones.
+// the bus, the logger, the entry point, the registry, the change log and the
+// outbox as optional ones.
 func TestTheDescriptorDeclaresItsDependencies(t *testing.T) {
 	want := map[core.Token]bool{
 		core.Token((*db.Database)(nil)):      false,
@@ -104,6 +122,8 @@ func TestTheDescriptorDeclaresItsDependencies(t *testing.T) {
 		core.Token((*log.Logger)(nil)):       true,
 		core.Token((*speedhttp.Router)(nil)): true,
 		core.Token((*events.Registry)(nil)):  true,
+		core.Token((*changelog.Log)(nil)):    true,
+		core.Token((*outbox.Outbox)(nil)):    true,
 	}
 	seen := map[core.Token]bool{}
 	for _, req := range Module().Requires {
@@ -124,16 +144,23 @@ func TestTheDescriptorDeclaresItsDependencies(t *testing.T) {
 	}
 }
 
-// The descriptor hands the database its table's migrations and the engine its
-// message catalog.
+// The descriptor hands the database its table's migrations, the engine its
+// message catalog and the change log a stream with no retention.
 func TestTheDescriptorCarriesItsResources(t *testing.T) {
-	var migrations, catalogued bool
+	if ChangeStream != "notification.inbox" {
+		t.Errorf("ChangeStream = %q, want notification.inbox", ChangeStream)
+	}
+	var migrations, catalogued, streamed bool
 	for _, res := range Module().Resources {
-		switch res.(type) {
+		switch v := res.(type) {
 		case db.Migrations:
 			migrations = true
 		case i18n.Catalog:
 			catalogued = true
+		case changelog.Stream:
+			if v.Name == ChangeStream && v.Retention == 0 {
+				streamed = true
+			}
 		}
 	}
 	if !migrations {
@@ -141,6 +168,47 @@ func TestTheDescriptorCarriesItsResources(t *testing.T) {
 	}
 	if !catalogued {
 		t.Error("the resources carry no i18n.Catalog")
+	}
+	if !streamed {
+		t.Error("the resources carry no changelog.Stream for ChangeStream with no retention")
+	}
+}
+
+// An assembled change log resolves into the product, and without one the
+// optional requirement leaves it nil.
+func TestTheOptionalChangeLogResolvesOnlyWhenAssembled(t *testing.T) {
+	cases := map[string]struct {
+		rig  descRig
+		want bool
+	}{
+		"assembled": {rig: descRig{withDB: true, withCat: true}, want: true},
+		"absent":    {rig: descRig{withDB: true, withCat: true, withoutChangelog: true}, want: false},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			if err := c.rig.drive(t, core.StageStart, func(_ context.Context, reg *core.Registry) error {
+				s := product(t, reg)
+				if c.want {
+					resolved, err := core.Resolve[changelog.Log](reg)
+					if err != nil {
+						t.Fatalf("resolving the change log: %v", err)
+					}
+					if s.changes != resolved {
+						t.Errorf("the product holds %v, want the assembled change log %v", s.changes, resolved)
+					}
+				} else {
+					if s.changes != nil {
+						t.Errorf("the product holds a change log %v with none assembled", s.changes)
+					}
+					if _, err := core.Resolve[changelog.Log](reg); !errors.Is(err, core.ErrMissingProvider) {
+						t.Errorf("resolving the absent change log gave %v, want ErrMissingProvider", err)
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatalf("the drive failed: %v", err)
+			}
+		})
 	}
 }
 

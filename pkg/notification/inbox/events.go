@@ -3,23 +3,25 @@ package inbox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
-	"github.com/vislake/speed/pkg/event"
+	"gorm.io/gorm"
+
+	"github.com/vislake/speed/pkg/changelog"
+	"github.com/vislake/speed/pkg/changelog/eventsource"
 	"github.com/vislake/speed/pkg/mcp/events"
 	"github.com/vislake/speed/pkg/tenant"
 )
-
-const messageEventDelay = 2 * time.Second
 
 var messageCreatedType = events.Type{
 	Name:  "notification.inbox.message_created",
 	Title: "New in-app message",
 	Description: "A new in-app message written to the caller's own inbox in the organization the access token " +
-		"is bound to. A message arrives about 2 seconds after it was written. The optional group argument " +
-		"narrows the subscription to messages filed under that group. A time segment in the title or body " +
-		"is a marker naming a parameter that the client resolves from params.",
+		"is bound to. A message arrives once the transaction that wrote it commits. The optional group " +
+		"argument narrows the subscription to messages filed under that group. A time segment in the title " +
+		"or body is a marker naming a parameter that the client resolves from params.",
 	Servers: []string{"agent"},
 	Arguments: json.RawMessage(`{
 		"type": "object",
@@ -75,23 +77,17 @@ var messageCreatedType = events.Type{
 	Guard: "notification.inbox.listMessages",
 }
 
-type messageSource struct {
-	store  *inboxStore
-	wakers wakers
-	delay  time.Duration
-	now    func() time.Time
+func (s *inboxStore) messageEventSource() (events.Source, error) {
+	return eventsource.New(eventsource.Options{
+		Log:      s.changes,
+		DB:       s.handle,
+		Stream:   ChangeStream,
+		Open:     s.openMessageEvent,
+		PageSize: 100,
+	})
 }
 
-func (s *messageSource) created(_ context.Context, evt event.Event) error {
-	tenantID, tenantOK := event.PayloadString(evt.Payload, "tenant_id")
-	recipient, recipientOK := event.PayloadString(evt.Payload, "recipient_user_id")
-	if tenantOK && recipientOK {
-		s.wakers.wakeAfter(tenantID, recipient, s.delay)
-	}
-	return nil
-}
-
-func (s *messageSource) Open(_ context.Context, caller events.Caller, arguments json.RawMessage) (events.Stream, error) {
+func (s *inboxStore) openMessageEvent(_ context.Context, caller events.Caller, arguments json.RawMessage) (eventsource.Match, error) {
 	group, err := messageEventArgs(arguments)
 	if err != nil {
 		return nil, err
@@ -102,13 +98,49 @@ func (s *messageSource) Open(_ context.Context, caller events.Caller, arguments 
 	if caller.Tenant == "" {
 		return nil, fmt.Errorf("%s: the MCP event subscription has no tenant", ModuleName)
 	}
-	return &messageStream{
-		source:    s,
-		tenantID:  caller.Tenant,
-		recipient: caller.Account,
-		group:     group,
-		waker:     s.wakers.open(caller.Tenant, caller.Account),
+	return func(ctx context.Context, e changelog.Entry) (eventsource.Item, bool, error) {
+		if !matchesMessageRecord(caller, e) {
+			return eventsource.Item{}, false, nil
+		}
+		row, ok, readErr := s.readMessageEventRow(ctx, caller.Tenant, group, e.Key)
+		if readErr != nil || !ok {
+			return eventsource.Item{}, false, readErr
+		}
+		return eventsource.Item{ID: row.ID, Payload: messageEventPayloadOf(row)}, true, nil
 	}, nil
+}
+
+func matchesMessageRecord(caller events.Caller, e changelog.Entry) bool {
+	if e.Kind != EventInboxCreated || e.Tenant != caller.Tenant {
+		return false
+	}
+	var payload Created
+	if err := json.Unmarshal(e.Data, &payload); err != nil {
+		return false
+	}
+	return payload.RecipientUserID == caller.Account
+}
+
+func (s *inboxStore) readMessageEventRow(ctx context.Context, tenantID, group, messageID string) (message, bool, error) {
+	entered, err := s.enter(ctx, tenantID)
+	if err != nil {
+		return message{}, false, err
+	}
+	q := s.handle.WithContext(entered).Model(&message{}).
+		Where("id = ?", messageID).
+		Where("expires_at IS NULL OR expires_at > ?", s.now().UnixMilli())
+	if group != "" {
+		q = q.Where(map[string]any{"group": group})
+	}
+	var row message
+	err = q.First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return message{}, false, nil
+	}
+	if err != nil {
+		return message{}, false, fmt.Errorf("%s: reading the message %s for an event: %w", ModuleName, messageID, err)
+	}
+	return row, true, nil
 }
 
 func messageEventArgs(arguments json.RawMessage) (string, error) {
@@ -132,119 +164,12 @@ func messageEventArgs(arguments json.RawMessage) (string, error) {
 	return *group, nil
 }
 
-type messageStream struct {
-	source    *messageSource
-	tenantID  string
-	recipient string
-	group     string
-	waker     *waker
-}
-
-func (s *messageSource) enter(ctx context.Context, tenantID string) (context.Context, error) {
-	entered, err := s.store.roster.Enter(ctx, tenant.ID(tenantID))
+func (s *inboxStore) enter(ctx context.Context, tenantID string) (context.Context, error) {
+	entered, err := s.roster.Enter(ctx, tenant.ID(tenantID))
 	if err != nil {
 		return nil, fmt.Errorf("%s: entering the subscription's tenant: %w", ModuleName, err)
 	}
 	return entered, nil
-}
-
-func (st *messageStream) Latest(ctx context.Context) (string, error) {
-	entered, err := st.source.enter(ctx, st.tenantID)
-	if err != nil {
-		return "", err
-	}
-	now := st.source.now().UnixMilli()
-	until := now - st.source.delay.Milliseconds()
-	p, err := st.source.store.newestPosition(entered, st.recipient, until)
-	if err != nil {
-		return "", err
-	}
-	return p.String(), nil
-}
-
-func (st *messageStream) Read(ctx context.Context, after string, notBefore time.Time) (events.Page, error) {
-	entered, err := st.source.enter(ctx, st.tenantID)
-	if err != nil {
-		return events.Page{}, err
-	}
-	nowMs := st.source.now().UnixMilli()
-	until := nowMs - st.source.delay.Milliseconds()
-
-	pos, ok := parsePosition(after, nowMs)
-	if !ok {
-		cursor := position{}
-		if !notBefore.IsZero() {
-			cursor = position{at: floorMillis(notBefore)}
-		}
-		return events.Page{Cursor: cursor.String(), Truncated: true}, nil
-	}
-
-	q := newMessagesQuery{
-		recipient: st.recipient,
-		group:     st.group,
-		after:     pos,
-		until:     until,
-		now:       nowMs,
-	}
-	if !notBefore.IsZero() {
-		floor := floorMillis(notBefore)
-		if floor > q.after.at {
-			skipped, checkErr := st.source.store.matchesBefore(entered, q, floor)
-			if checkErr != nil {
-				return events.Page{}, checkErr
-			}
-			if skipped {
-				return events.Page{Cursor: position{at: floor}.String(), Truncated: true}, nil
-			}
-			q.after = position{at: floor}
-		}
-	}
-
-	page, err := st.source.store.newMessages(entered, q)
-	if err != nil {
-		return events.Page{}, err
-	}
-
-	youngAt, hasYoung, err := st.source.store.firstWrittenAfter(entered, st.recipient, until)
-	if err != nil {
-		return events.Page{}, err
-	}
-	if hasYoung {
-		due := time.Duration(youngAt+st.source.delay.Milliseconds()-nowMs) * time.Millisecond
-		st.waker.wakeAfter(due)
-	}
-
-	out := events.Page{
-		Events: make([]events.Event, len(page.rows)),
-		Cursor: page.checked.String(),
-		More:   page.more,
-	}
-	for i := range page.rows {
-		row := page.rows[i]
-		out.Events[i] = events.Event{
-			ID:      row.ID,
-			Cursor:  position{at: row.CreatedAt, id: row.ID}.String(),
-			Time:    msTime(row.CreatedAt),
-			Payload: messageEventPayloadOf(row),
-		}
-	}
-	return out, nil
-}
-
-// floorMillis clamps a time floor at the inbox start, since a cursor carries no negative time.
-func floorMillis(t time.Time) int64 {
-	if ms := t.UnixMilli(); ms > 0 {
-		return ms
-	}
-	return 0
-}
-
-func (st *messageStream) Changed() <-chan struct{} {
-	return st.waker.changed()
-}
-
-func (st *messageStream) Close() {
-	st.waker.close()
 }
 
 type messageEventPayload struct {
@@ -271,8 +196,3 @@ func messageEventPayloadOf(row message) messageEventPayload {
 		CreatedAt: view.CreatedAt,
 	}
 }
-
-var (
-	_ events.Source = (*messageSource)(nil)
-	_ events.Stream = (*messageStream)(nil)
-)
