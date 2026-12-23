@@ -60,6 +60,13 @@ The API is the godoc of `pkg/changelog` and of this package. The design is
 - **Background routines start at the start stage and end at the stop stage**,
   and the listening connection is closed only after they end. Close stops what
   the stop stage never reached.
+- **`Latest` and `StartAfter` need nothing the start stage starts.** The tables
+  come with this module's `db.Migrations`, which the database module applies in
+  its own `Migrate`, before any module that depends on this one runs its
+  `Migrate`, and the declared streams are collected in `New`. A module that
+  depends on this one may therefore call both in its own `Migrate`, for example
+  to start a stream after the numbers of a log it moves there. The case in
+  `migrate_stage_test.go` fails when either waits for `Start`.
 
 ## Running it
 

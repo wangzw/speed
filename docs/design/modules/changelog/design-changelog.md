@@ -110,7 +110,7 @@ var ErrStarted       error // 设起点时流已追加过或设过起点，且 L
 
 **`Commit` 在 `tx` 里把 `consumer` 在 `stream` 上的读者位置写为 `pos`。** `consumer` 为空或 `pos` 小于 0 时返回错误；它不要求 `pos` 大于原值，也不检查 `pos` 不大于 `Latest`。只有在同一个事务里先 `Claim` 再 `Commit`，处理与读者位置才同成同败，且不被另一个副本同时处理。
 
-**`StartAfter` 在 `tx` 里把 `stream` 的起点设为 `after`。** 它只在流从未追加过、也没有设过起点（`Latest` 为 0）时改动：事务提交之后，`Latest` 是 `after`，保留下限是 `after` 加一，下一次 `Append` 得到 `after` 加一，与追加过 `after` 条、随后由保留清理全部删去的流相同；`after` 小于保留下限减一的读取因此得到 `ErrBeforeFloor`。`Latest` 等于 `after` 时它什么都不改，返回 nil，宿主在追加之前重跑同一次迁移不会出错。其余情形，包括流里有条目、已被保留清理清空或已设过起点，且 `after` 不等于 `Latest`，都以包装 `ErrStarted` 的错误拒绝，什么都不改；读者已经读到的位置因此不会因为设起点而遇到 `ErrBeforeFloor`。`after` 为负时返回不包装哨兵的错误。起点在调用方的事务里设定，事务提交时生效，回滚时撤销；它与追加取同一行计数，PostgreSQL 上持有这一行的锁直到事务结束，同一个流上的设起点与追加因此依次排队，与两次追加一样。它不发出唤醒的通知。
+**`StartAfter` 在 `tx` 里把 `stream` 的起点设为 `after`。** 它只在流从未追加过、也没有设过起点（`Latest` 为 0）时改动：事务提交之后，`Latest` 是 `after`，保留下限是 `after` 加一，下一次 `Append` 得到 `after` 加一，与追加过 `after` 条、随后由保留清理全部删去的流相同；`after` 小于保留下限减一的读取因此得到 `ErrBeforeFloor`。`Latest` 等于 `after` 时它什么都不改，返回 nil，宿主在追加之前重跑同一次迁移不会出错。其余情形，包括流里有条目、已被保留清理清空或已设过起点，且 `after` 不等于 `Latest`，都以包装 `ErrStarted` 的错误拒绝，什么都不改；读者已经读到的位置因此不会因为设起点而遇到 `ErrBeforeFloor`。`after` 为负时返回不包装哨兵的错误。起点在调用方的事务里设定，事务提交时生效，回滚时撤销；它与追加取同一行计数，PostgreSQL 上持有这一行的锁直到事务结束，同一个流上的设起点与追加因此依次排队，与两次追加一样。它不发出唤醒的通知。依赖 `changelog.db` 的模块可以在自己的 `Migrate` 里调用 `StartAfter` 与 `Latest`，不必等它启动，见 [changelog.db](design-changelog-db.md) 的交付的功能。
 
 `Append`、`StartAfter`、`Read`、`Latest`、`Claim` 与 `Commit` 对未声明的流一律返回 `ErrUnknownStream`。数据库自己的错误包着返回，错误链完好；PostgreSQL 上这之后事务提交不了，由调用方回滚。
 
