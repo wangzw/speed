@@ -21,6 +21,7 @@ import (
 	"github.com/vislake/speed/pkg/authn/internal/password"
 	"github.com/vislake/speed/pkg/authn/provisioning"
 	"github.com/vislake/speed/pkg/authz"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
@@ -72,6 +73,7 @@ func Module() core.Module {
 			{Token: (*db.Database)(nil)},
 			{Token: (*provisioning.AccountProvisioning)(nil)},
 			{Token: (*log.Logger)(nil), Optional: true},
+			{Token: (*pkgclock.Clock)(nil), Optional: true},
 		},
 		Provides: []core.Provision{
 			{Token: (*authn.Accounts)(nil), Exclusive: true},
@@ -112,7 +114,11 @@ func Module() core.Module {
 			if err != nil {
 				return nil, err
 			}
-			return newProduct(database, cfg), nil
+			c := pkgclock.Of(reg)
+			p := newProduct(database, cfg, c)
+			p.clk = c
+			p.now = clock.From(p.clk)
+			return p, nil
 		},
 
 		Init: func(_ context.Context, reg *core.Registry, instance any) error {
@@ -166,6 +172,7 @@ type product struct {
 	// now must be the source of every time written to the database or bound to a
 	// query, in UTC.
 	now                                    clock.Source
+	clk                                    pkgclock.Clock
 	stopWait                               time.Duration
 	sweepThrottlesEvery, sweepSecretsEvery time.Duration
 
@@ -188,15 +195,22 @@ type product struct {
 	sweepers sweepers
 }
 
-func newProduct(database db.Database, cfg resolved) *product {
+func newProduct(database db.Database, cfg resolved, clocks ...pkgclock.Clock) *product {
+	var c pkgclock.Clock
+	if len(clocks) > 0 && clocks[0] != nil {
+		c = clocks[0]
+	} else {
+		c = pkgclock.Real()
+	}
 	return &product{
 		handle:              database.DB(),
 		dialect:             database.Dialect(),
 		cfg:                 cfg,
-		gov:                 password.NewGovernor(cfg.concurrency, cfg.memoryBudget),
-		signupGov:           password.NewWidthGovernor(cfg.signupConcurrency),
+		gov:                 password.NewGovernor(cfg.concurrency, cfg.memoryBudget, c),
+		signupGov:           password.NewWidthGovernor(cfg.signupConcurrency, c),
 		signupWait:          password.DefaultWait,
 		wait:                password.DefaultWait,
+		clk:                 c,
 		stopWait:            stopWait,
 		sweepThrottlesEvery: throttleSweepEvery,
 		sweepSecretsEvery:   secretSweepEvery,

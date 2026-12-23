@@ -8,6 +8,7 @@ import (
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/kv"
@@ -49,11 +50,14 @@ func TestTheDescriptorNamesWhatItRequiresAndDelivers(t *testing.T) {
 		(*audit.Audit)(nil),
 	}
 	var required []core.Token
-	optionalLogger := false
+	optionalLogger, optionalClock := false, false
 	for _, r := range m.Requires {
 		if r.Optional {
 			if r.Token == (*log.Logger)(nil) {
 				optionalLogger = true
+			}
+			if r.Token == (*pkgclock.Clock)(nil) {
+				optionalClock = true
 			}
 			continue
 		}
@@ -68,7 +72,10 @@ func TestTheDescriptorNamesWhatItRequiresAndDelivers(t *testing.T) {
 		}
 	}
 	if !optionalLogger {
-		t.Error("the logger is not the one optional requirement")
+		t.Error("the logger is not an optional requirement")
+	}
+	if !optionalClock {
+		t.Error("the clock is not an optional requirement")
 	}
 }
 

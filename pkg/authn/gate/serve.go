@@ -14,6 +14,7 @@ import (
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/internal/identity"
 	"github.com/vislake/speed/pkg/authn/internal/verdict"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/core"
 	speedhttp "github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/log"
@@ -521,40 +522,39 @@ func (g *gateway) enter(ctx context.Context) (call, error) {
 	g.inFlight.Add(1)
 	g.callsMu.Unlock()
 
-	// Settle whether the deadline is this module's before WithTimeout folds the
-	// two: it keeps the earlier, so a caller with less time left must not be
-	// blamed on the backend.
-	outer, inherited := ctx.Deadline()
-	callCtx, cancel := context.WithTimeout(ctx, g.settings.budget)
-	ours := true
-	if inner, ok := callCtx.Deadline(); inherited && ok && outer.Equal(inner) {
-		ours = false
+	clk := g.clk
+	if clk == nil {
+		clk = pkgclock.Real()
 	}
+	budgetCtx, cancelBudget := pkgclock.WithTimeout(ctx, clk, g.settings.budget)
 	return call{
-		ctx:     callCtx,
+		ctx:     budgetCtx,
 		request: ctx,
-		ours:    ours,
 		release: func() {
-			cancel()
+			cancelBudget()
 			<-g.slots
 			g.inFlight.Done()
 		},
 	}, nil
 }
 
-// call is one admitted backend call: its context, the request context it came
-// from, whether the deadline is this module's budget, and the slot release.
+// call is one admitted backend call: its context under the budget, the request
+// context it came from, and the slot release.
 type call struct {
 	ctx     context.Context
 	request context.Context
-	ours    bool
 	release func()
 }
 
 // overran reports whether this call ran out this module's own budget; a deadline
-// the request arrived with, or a client that went away, does not count.
+// the request arrived with, or a client that went away, does not count. A
+// context's error is fixed once it ends, and the budget context is derived from
+// the request context: its own deadline ends it with DeadlineExceeded, while a
+// request that ended first carries its own error into both, so the request
+// context's DeadlineExceeded marks a request deadline that came first.
 func (c call) overran() bool {
-	return c.ours && errors.Is(c.ctx.Err(), context.DeadlineExceeded)
+	return errors.Is(c.ctx.Err(), context.DeadlineExceeded) &&
+		!errors.Is(c.request.Err(), context.DeadlineExceeded)
 }
 
 // abandoned reports the request's own context ending inside the backend, rather

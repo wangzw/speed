@@ -21,6 +21,7 @@ import (
 	"github.com/vislake/speed/pkg/authn/internal/clock"
 	"github.com/vislake/speed/pkg/authn/internal/cookiename"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	speedhttp "github.com/vislake/speed/pkg/http"
@@ -56,6 +57,7 @@ type gateway struct {
 	// clock is the time the exit check holds an authentication time against. The
 	// zero value reads the system clock; a test replaces it.
 	clock clock.Source
+	clk   pkgclock.Clock
 
 	// router is taken up in Init and read again in Start, where the
 	// registered endpoint names are checked against it.
@@ -111,8 +113,11 @@ func init() { core.ProcessRegistry.Register(Module()) }
 // quietly losing its registrations.
 func Module() core.Module {
 	return core.Module{
-		Name:      ModuleName,
-		Requires:  []core.Requirement{{Token: (*log.Logger)(nil), Optional: true}},
+		Name: ModuleName,
+		Requires: []core.Requirement{
+			{Token: (*log.Logger)(nil), Optional: true},
+			{Token: (*pkgclock.Clock)(nil), Optional: true},
+		},
 		Provides:  []core.Provision{{Token: (*authn.Gate)(nil), Exclusive: true}},
 		Resources: []any{schema()},
 
@@ -137,6 +142,8 @@ func Module() core.Module {
 			if err != nil {
 				return nil, err
 			}
+			g.clk = pkgclock.Of(reg)
+			g.clock = clock.From(g.clk)
 			if err := registerNewRules(reg); err != nil {
 				return nil, err
 			}

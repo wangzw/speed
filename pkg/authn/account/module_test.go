@@ -7,6 +7,7 @@ import (
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/authntest"
 	"github.com/vislake/speed/pkg/authn/provisioning"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
@@ -19,14 +20,17 @@ func TestTheDescriptorStatesWhatTheDesignStates(t *testing.T) {
 	if m.Name != ModuleName || ModuleName != "authn.account" {
 		t.Errorf("the module is named %q (constant %q), want authn.account", m.Name, ModuleName)
 	}
-	if len(m.Requires) != 3 || m.Requires[0].Token != core.Token((*db.Database)(nil)) || m.Requires[0].Optional {
-		t.Errorf("Requires is %+v, want the database required, the provisioning seam required and the logging capability optional", m.Requires)
+	if len(m.Requires) != 4 || m.Requires[0].Token != core.Token((*db.Database)(nil)) || m.Requires[0].Optional {
+		t.Errorf("Requires is %+v, want the database required, the provisioning seam required, the logging capability optional and the clock optional", m.Requires)
 	}
 	if seam := m.Requires[1]; seam.Token != core.Token((*provisioning.AccountProvisioning)(nil)) || seam.Optional {
 		t.Errorf("Requires[1] is %+v, want the provisioning seam as a required dependency", seam)
 	}
-	if last := m.Requires[len(m.Requires)-1]; last.Token != core.Token((*log.Logger)(nil)) || !last.Optional {
+	if last := m.Requires[2]; last.Token != core.Token((*log.Logger)(nil)) || !last.Optional {
 		t.Errorf("Requires = %+v, want the logging capability as the optional dependency", m.Requires)
+	}
+	if clockReq := m.Requires[3]; clockReq.Token != core.Token((*pkgclock.Clock)(nil)) || !clockReq.Optional {
+		t.Errorf("Requires[3] is %+v, want the clock capability optional", clockReq)
 	}
 	want := []core.Token{
 		core.Token((*authn.Accounts)(nil)),

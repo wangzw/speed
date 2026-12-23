@@ -16,6 +16,7 @@ import (
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/internal/clock"
 	"github.com/vislake/speed/pkg/authn/internal/password"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/event"
@@ -44,6 +45,7 @@ type backend struct {
 	throttle *password.Throttle
 	governor *password.Governor
 	check    func(ctx context.Context, e password.Entry, plaintext string, wait time.Duration) (bool, error)
+	clk      pkgclock.Clock
 
 	store  settings.Store
 	bus    event.Bus
@@ -68,6 +70,7 @@ func Module() core.Module {
 			// Optional because this backend must work without logging; declared so an assembly that took
 			// logging constructs it first, before New registers the subject table.
 			{Token: (*log.Logger)(nil), Optional: true},
+			{Token: (*pkgclock.Clock)(nil), Optional: true},
 		},
 		Provides:  []core.Provision{{Token: (*authn.Verifier)(nil)}},
 		Resources: []any{schema(), settingsSchema()},
@@ -92,7 +95,7 @@ func Module() core.Module {
 			if err := registerSecrets(reg, cfg.secrets); err != nil {
 				return nil, err
 			}
-			return newBackend(cfg), nil
+			return newBackendWithClock(cfg, pkgclock.Of(reg)), nil
 		},
 
 		Init: func(_ context.Context, reg *core.Registry, instance any) error {
@@ -152,11 +155,18 @@ func nobodyToVouchFor() error {
 		"out of the command", authn.ErrInvalidClaim, ModuleName, ConfigNamespace, subjectsItem)
 }
 
-func newBackend(cfg resolved) *backend {
+func newBackend(cfg resolved) *backend { return newBackendWithClock(cfg, nil) }
+
+func newBackendWithClock(cfg resolved, c pkgclock.Clock) *backend {
+	var now func() time.Time
+	if c != nil {
+		now = c.Now
+	}
 	b := &backend{
 		subjects: cfg.subjects,
-		cache:    password.NewCache(cfg.cacheSize, nil),
-		governor: password.NewGovernor(cfg.concurrency, password.DefaultMemoryBudgetKiB),
+		cache:    password.NewCache(cfg.cacheSize, now),
+		governor: password.NewGovernor(cfg.concurrency, password.DefaultMemoryBudgetKiB, c),
+		clk:      c,
 		logger:   log.Default(),
 
 		reported: make(map[string]string),
@@ -166,7 +176,7 @@ func newBackend(cfg resolved) *backend {
 	for subject := range cfg.subjects {
 		fixed = append(fixed, password.Key{Scope: authn.ScopeIdentifier, Key: password.ThrottleKey(subject)})
 	}
-	b.throttle = password.NewThrottle(b.throttleParams, nil, fixed...)
+	b.throttle = password.NewThrottle(b.throttleParams, now, fixed...)
 	b.check = b.governor.Verify
 	return b
 }
@@ -282,7 +292,7 @@ func (b *backend) Verify(ctx context.Context, c authn.Credential) authn.Verdict 
 		}
 		ttl = b.cacheTTL()
 		if b.cache.Hit(ttl, user, entry, plaintext) {
-			return passed(user)
+			return b.passed(user)
 		}
 	}
 
@@ -323,7 +333,7 @@ func (b *backend) Verify(ctx context.Context, c authn.Credential) authn.Verdict 
 	// A password is remembered from the derivation that vouched for it, not extended by later hits.
 	b.cache.Remember(ttl, user, entry, plaintext)
 	attempt.Refund()
-	return passed(user)
+	return b.passed(user)
 }
 
 func endedBeforeChecked(ended error) authn.Verdict {
@@ -331,12 +341,12 @@ func endedBeforeChecked(ended error) authn.Verdict {
 		ModuleName, ended))
 }
 
-func passed(user string) authn.Verdict {
+func (b *backend) passed(user string) authn.Verdict {
 	return authn.Authenticated(authn.Principal{
 		Account:   authn.AccountID(authn.StaticPrefix + user),
 		Methods:   []authn.Method{authn.MethodStatic},
 		Assurance: authn.AssuranceSingle,
-		AuthTime:  clock.Now(),
+		AuthTime:  clock.UTC(pkgclock.NowUTC(b.clk)),
 	})
 }
 

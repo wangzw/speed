@@ -10,7 +10,9 @@ import (
 
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/clock"
 	"github.com/vislake/speed/pkg/authn/internal/egress"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/event"
@@ -43,6 +45,7 @@ func Module() core.Module {
 			{Token: (*authn.Accounts)(nil)},
 			{Token: (*settings.Store)(nil), Optional: true},
 			{Token: (*log.Logger)(nil), Optional: true},
+			{Token: (*pkgclock.Clock)(nil), Optional: true},
 		},
 		Provides:  []core.Provision{{Token: (*authn.LoginMethod)(nil)}},
 		Resources: []any{schema()},
@@ -103,6 +106,8 @@ type product struct {
 	audit  audit.Audit
 	bus    event.Bus
 	logger *slog.Logger
+	clock  clock.Source
+	clk    pkgclock.Clock
 }
 
 func newProduct(reg *core.Registry) (*product, error) {
@@ -128,7 +133,11 @@ func newProduct(reg *core.Registry) (*product, error) {
 	client := egress.New(egress.Options{AllowLoopback: cfg.allowPrivateEgress, RootCAs: cfg.rootCAs})
 	client.Transport = observability.Transport(log.Transport(client.Transport))
 	settings := newReader(store, log.Default())
-	return build(cfg, sso, client, settings), nil
+	p := build(cfg, sso, client, settings)
+	p.clk = pkgclock.Of(reg)
+	p.clock = clock.From(p.clk)
+	p.cache.now = p.clock.Raw()
+	return p, nil
 }
 
 func build(cfg resolved, sso authn.SSOProviders, client *http.Client, settings *reader) *product {

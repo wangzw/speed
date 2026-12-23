@@ -11,6 +11,7 @@ import (
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
 	"github.com/vislake/speed/pkg/authn/internal/mount/mounttest"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/log"
@@ -114,6 +115,7 @@ func TestTheDescriptorRequiresTheCapabilitiesAndDeliversBoth(t *testing.T) {
 		{Token: (*authn.Accounts)(nil)},
 		{Token: (*mount.Mounter)(nil)},
 		{Token: (*log.Logger)(nil), Optional: true},
+		{Token: (*pkgclock.Clock)(nil), Optional: true},
 	}
 	if len(m.Requires) != len(wantReq) {
 		t.Fatalf("Requires = %+v, want the register, account, mounter and logging capabilities", m.Requires)

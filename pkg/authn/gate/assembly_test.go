@@ -15,6 +15,7 @@ import (
 
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/authntest"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	speedhttp "github.com/vislake/speed/pkg/http"
@@ -554,12 +555,18 @@ func TestTheKeyAndShapeRulesAreInPlaceWhenTheNextModuleIsBuilt(t *testing.T) {
 	}
 }
 
-// TestTheGatewayRequiresLoggingAsOptionalAndNothingElse holds the descriptor's
-// one dependency: optional logging.
-func TestTheGatewayRequiresLoggingAsOptionalAndNothingElse(t *testing.T) {
+// TestTheGatewayRequiresLoggingAndTheClockAsOptional holds the descriptor's
+// optional dependencies: logging and the clock.
+func TestTheGatewayRequiresLoggingAndTheClockAsOptional(t *testing.T) {
 	m := Module()
-	if len(m.Requires) != 1 || m.Requires[0].Token != core.Token((*log.Logger)(nil)) || !m.Requires[0].Optional {
-		t.Errorf("the gateway requires %+v, want an optional dependency on logging alone", m.Requires)
+	want := []core.Token{(*log.Logger)(nil), (*pkgclock.Clock)(nil)}
+	if len(m.Requires) != len(want) {
+		t.Fatalf("the gateway requires %+v, want logging and the clock optional", m.Requires)
+	}
+	for i, token := range want {
+		if m.Requires[i].Token != token || !m.Requires[i].Optional {
+			t.Errorf("Requires[%d] = %+v, want %v optional", i, m.Requires[i], token)
+		}
 	}
 	if len(m.Provides) != 1 || !m.Provides[0].Exclusive || m.Provides[0].Token != core.Token((*authn.Gate)(nil)) {
 		t.Errorf("the gateway provides %+v, want authn.Gate exclusively", m.Provides)

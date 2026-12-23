@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
-	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -182,7 +181,7 @@ func (p *product) exchange(ctx context.Context, id string, prov authn.SSOProvide
 	idToken, err := verifier.Verify(oidc.ClientContext(vctx, p.client), rawIDToken)
 	if err != nil {
 		// The library flattens a bad signature, foreign audience, foreign issuer, expiry and key-set failure into one error, so an unreachable key set is refused here too.
-		return p.reject(ctx, id, classifyVerify(rawIDToken, cfg, time.Now()), errRefused)
+		return p.reject(ctx, id, classifyVerify(rawIDToken, cfg, p.clock.Now()), errRefused)
 	}
 	claims := map[string]any{}
 	if err := idToken.Claims(&claims); err != nil {

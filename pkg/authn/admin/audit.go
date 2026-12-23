@@ -42,7 +42,7 @@ const (
 
 func newActionID() string { return uuid.NewString() }
 
-func (m *product) now() time.Time { return time.Now() }
+func (m *product) now() time.Time { return m.clock.Now() }
 
 func mandatory(action, object string, detail map[string]string) audit.Entry {
 	if detail == nil {

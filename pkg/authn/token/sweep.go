@@ -84,13 +84,13 @@ func (p *product) sweepLoop(ctx context.Context, cancel context.CancelFunc, done
 	defer p.sweepRuns.Add(-1)
 	defer close(done)
 	defer cancel()
-	ticker := time.NewTicker(sweepInterval)
+	ticker := p.clk.NewTicker(sweepInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-ticker.C():
 			if _, err := p.sweepOnce(ctx); err != nil && ctx.Err() == nil {
 				p.logger.Warn(diagnosticPrefix+ModuleName+": cleaning up refresh tokens failed",
 					slog.String("cause", err.Error()))

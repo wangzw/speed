@@ -13,12 +13,13 @@ import (
 	"github.com/vislake/speed/pkg/authn/internal/mount"
 	"github.com/vislake/speed/pkg/authn/internal/step"
 	"github.com/vislake/speed/pkg/authn/login/internal/resolve"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 )
 
 var errNoUsableFactor = fmt.Errorf("%w: no usable factor", authn.ErrInvalidCredentials)
 
 func (p *product) invoke(ctx context.Context, method string, call func(ctx context.Context) (authn.Step, error)) (authn.Step, bool) {
-	cctx, cancel := context.WithTimeout(ctx, p.settings.callBudget())
+	cctx, cancel := pkgclock.WithTimeout(ctx, p.clk, p.settings.callBudget())
 	defer cancel()
 
 	var got authn.Step

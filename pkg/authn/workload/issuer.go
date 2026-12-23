@@ -17,6 +17,7 @@ import (
 	jose "github.com/go-jose/go-jose/v4"
 
 	"github.com/vislake/speed/pkg/authn"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 )
 
 const keySetRefetchInterval = time.Minute
@@ -62,7 +63,7 @@ type keySetFailure struct {
 type keySetFailureKey struct{}
 
 func newVerifier(c resolved) *verifier {
-	v := &verifier{client: newClient(c), now: time.Now, issuers: make(map[string]*issuerState, len(c.issuers))}
+	v := &verifier{client: newClient(c), now: pkgclock.Real().Now, issuers: make(map[string]*issuerState, len(c.issuers))}
 	for _, item := range c.issuers {
 		v.issuers[item.Issuer] = &issuerState{
 			config: item,

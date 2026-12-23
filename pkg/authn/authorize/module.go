@@ -13,10 +13,12 @@ import (
 
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/clock"
 	"github.com/vislake/speed/pkg/authn/internal/egress"
 	"github.com/vislake/speed/pkg/authn/internal/grant"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
 	"github.com/vislake/speed/pkg/authn/internal/tokenaddr"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/event"
@@ -59,6 +61,8 @@ type product struct {
 	audit   audit.Audit
 	meters  *meters
 	logger  *slog.Logger
+	clock   clock.Source
+	clk     pkgclock.Clock
 }
 
 // Module is the descriptor a host registers. It delivers no capability: it
@@ -82,6 +86,7 @@ func Module() core.Module {
 			{Token: (*audit.Audit)(nil), Optional: true},
 			{Token: (*observability.MeterProvider)(nil), Optional: true},
 			{Token: (*log.Logger)(nil), Optional: true},
+			{Token: (*pkgclock.Clock)(nil), Optional: true},
 		},
 		Resources: []any{
 			schema(),
@@ -226,11 +231,14 @@ func newProduct(reg *core.Registry) (*product, error) {
 
 	documentsClient := egress.New(egress.Options{AllowLoopback: cfg.allowLoopback, RootCAs: cfg.rootCAs})
 	documentsClient.Transport = observability.Transport(log.Transport(documentsClient.Transport))
+	p.clk = pkgclock.Of(reg)
+	p.clock = clock.From(p.clk)
 	p.documents = newMetadataDocuments(
 		documentsClient,
 		p.setting.clientMetadata,
 		p.logger,
 	)
+	p.documents.now = p.clock.Raw()
 	p.clients = chainedClients{registered: cfg.clients, documents: p.documents}
 
 	if len(cfg.clients) == 0 {

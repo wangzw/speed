@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/vislake/speed/pkg/authn"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 )
 
 const (
@@ -56,6 +57,7 @@ type metadataDocuments struct {
 	logger   *slog.Logger
 	timeout  time.Duration
 	maxBytes int64
+	now      func() time.Time
 
 	mu        sync.Mutex
 	entries   map[string]cachedDocument
@@ -88,6 +90,13 @@ func newMetadataDocuments(client *http.Client, enabled func() bool, logger *slog
 		inflight:  make(map[string]*documentFetch),
 		maxActive: clientDocumentMaxConcurrent,
 	}
+}
+
+func (d *metadataDocuments) nowTime() time.Time {
+	if d.now != nil {
+		return d.now()
+	}
+	return pkgclock.Real().Now()
 }
 
 func eligibleMetadataClientID(raw string) bool {
@@ -126,7 +135,7 @@ func (d *metadataDocuments) cached(id string) (client, bool) {
 	if !ok {
 		return client{}, false
 	}
-	if !time.Now().Before(entry.expires) {
+	if !d.nowTime().Before(entry.expires) {
 		delete(d.entries, id)
 		return client{}, false
 	}
@@ -170,7 +179,7 @@ func (d *metadataDocuments) fetch(ctx context.Context, id string) (client, error
 
 // The caller holds d.mu.
 func (d *metadataDocuments) rememberLocked(id string, got client, ttl time.Duration) {
-	now := time.Now()
+	now := d.nowTime()
 	for key, entry := range d.entries {
 		if !now.Before(entry.expires) {
 			delete(d.entries, key)

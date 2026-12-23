@@ -27,7 +27,7 @@ func (m *product) startSweep(ctx context.Context) {
 	go func() {
 		defer close(sw.done)
 		defer cancel()
-		ticker := time.NewTicker(interval)
+		ticker := m.clk.NewTicker(interval)
 		defer ticker.Stop()
 		for {
 			if _, err := m.Sweep(runCtx); err != nil && runCtx.Err() == nil {
@@ -36,7 +36,7 @@ func (m *product) startSweep(ctx context.Context) {
 			select {
 			case <-runCtx.Done():
 				return
-			case <-ticker.C:
+			case <-ticker.C():
 			}
 		}
 	}()

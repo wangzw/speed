@@ -314,10 +314,18 @@ field comments before writing a backend.
   the bound.
 - **A time written to a database or bound as a query parameter is read through
   `internal/clock`, in UTC.** SQLite compares times as text in the zone they
-  carry. A time that is only compared in memory, such as a cache's lifetime or a
-  back-off window, may come from the process clock. `internal/acctcache` is a way of reading less,
-  never a way of deciding: an entry stops being served when its lifetime ends,
-  and a lifetime of zero turns the cache off.
+  carry. `internal/clock` reads the clock the module took from the registry in
+  `New` with `clock.Of`, the real clock when no provider is in the registry. A
+  time that is only compared in memory, such as a cache's lifetime or a
+  back-off window, and an in-process budget around request work (the gateway's
+  per-call budget, a login method's call budget, an account lifecycle hook's
+  timeout, the password governor's capacity wait) is read from the same clock
+  without the conversion to UTC. The bounds on how long `Stop` or `Close`
+  waits, durations measured only for a metric or a log record, single outbound
+  call and database statement deadlines, and the time checks inside third-party
+  libraries stay on the real clock. `internal/acctcache` is a way of reading
+  less, never a way of deciding: an entry stops being served when its lifetime
+  ends, and a lifetime of zero turns the cache off.
 - **A gateway-produced refusal is charged to the gateway, not to a backend,
   with one exception.** The attribution is in the log and nowhere else, and it
   decides which of two people has something to fix, so it follows which side the
@@ -477,15 +485,16 @@ func (b *backend) Accepts() authn.Accepts {
 ```
 
 A pass carries a `Principal`: the account, the methods the credential was
-verified by, the assurance and the time of the authentication. The gateway holds
-the account to the namespace the backend declared:
+verified by, the assurance and the time of the authentication. The backend
+takes the assembly's clock in `New` with `clock.Of` and stamps `AuthTime` from
+it. The gateway holds the account to the namespace the backend declared:
 
 ```go
 return authn.Authenticated(authn.Principal{
 	Account:   authn.AccountID("corp." + subject),
 	Methods:   []authn.Method{authn.MethodPassword},
 	Assurance: authn.AssuranceSingle,
-	AuthTime:  time.Now(),
+	AuthTime:  b.now(),
 })
 ```
 

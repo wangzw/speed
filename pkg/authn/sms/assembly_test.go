@@ -12,6 +12,7 @@ import (
 
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/authntest"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
@@ -51,6 +52,8 @@ type assembly struct {
 	migrate       bool
 	body          string
 	readerModules []core.Module
+	clock         pkgclock.Clock
+	seed          func(t *testing.T, handle *gorm.DB)
 }
 
 func (a assembly) drive(t *testing.T, action func(ctx context.Context, reg *core.Registry) error) error {
@@ -64,6 +67,9 @@ func (a assembly) drive(t *testing.T, action func(ctx context.Context, reg *core
 	if a.migrate {
 		handle := database.DB().Session(&gorm.Session{Logger: logger.Discard})
 		applyMigrations(t, handle, sqliteDialect)
+	}
+	if a.seed != nil {
+		a.seed(t, database.DB())
 	}
 
 	body := a.body
@@ -106,6 +112,11 @@ func (a assembly) drive(t *testing.T, action func(ctx context.Context, reg *core
 	if !a.omitHuman {
 		reg.Register(standIn(humanModule, &fakeHuman{required: false, provider: "off"}, true, (*authn.HumanVerifier)(nil)))
 		names = append(names, humanModule)
+	}
+	if a.clock != nil {
+		reg.Register(pkgclock.Module())
+		reg.Supply(a.clock, pkgclock.ModuleName)
+		names = append(names, pkgclock.ModuleName)
 	}
 
 	return reg.Drive(t.Context(), core.Drive{
@@ -150,13 +161,16 @@ func TestTheDescriptorNamesWhatItDeliversAndRequires(t *testing.T) {
 		}
 	}
 	optional := m.Requires[len(want):]
-	if len(optional) != 2 {
-		t.Fatalf("Requires = %+v, want the settings store and the logging capability as the optional dependencies", m.Requires)
+	if len(optional) != 3 {
+		t.Fatalf("Requires = %+v, want the settings store, the logging capability and the clock as the optional dependencies", m.Requires)
 	}
 	for _, r := range optional {
 		if !r.Optional {
 			t.Errorf("the requirement %+v is not optional", r)
 		}
+	}
+	if last := optional[len(optional)-1]; last.Token != core.Token((*pkgclock.Clock)(nil)) {
+		t.Errorf("the last optional requirement is %v, want the clock", last.Token)
 	}
 }
 

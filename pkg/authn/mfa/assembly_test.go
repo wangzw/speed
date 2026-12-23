@@ -15,6 +15,7 @@ import (
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
 	"github.com/vislake/speed/pkg/authn/internal/mount/mounttest"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/internal/dbtest"
@@ -62,6 +63,7 @@ type assembly struct {
 	logging log.Logger
 	migrate bool
 	seed    func(t *testing.T, handle *gorm.DB)
+	clock   pkgclock.Clock
 }
 
 func (a assembly) drive(t *testing.T, action func(ctx context.Context, reg *core.Registry) error) error {
@@ -109,6 +111,11 @@ func (a assembly) drive(t *testing.T, action func(ctx context.Context, reg *core
 		reg.Register(m)
 		names = append(names, m.Name)
 	}
+	if a.clock != nil {
+		reg.Register(pkgclock.Module())
+		reg.Supply(a.clock, pkgclock.ModuleName)
+		names = append(names, pkgclock.ModuleName)
+	}
 
 	return reg.Drive(t.Context(), core.Drive{
 		Depth:        core.StageStart,
@@ -154,8 +161,12 @@ func TestTheDescriptorNamesWhatItDeliversAndRequires(t *testing.T) {
 			t.Errorf("Requires[%d] = %v, want %v", i, required[i], tk)
 		}
 	}
-	if len(m.Requires) != len(wantRequired)+2 || !m.Requires[len(m.Requires)-2].Optional || !m.Requires[len(m.Requires)-1].Optional {
-		t.Errorf("Requires = %+v, want the settings store and the logging capability as the optional dependencies", m.Requires)
+	if len(m.Requires) != len(wantRequired)+3 || !m.Requires[len(m.Requires)-3].Optional ||
+		!m.Requires[len(m.Requires)-2].Optional || !m.Requires[len(m.Requires)-1].Optional {
+		t.Errorf("Requires = %+v, want the settings store, the logging capability and the clock as the optional dependencies", m.Requires)
+	}
+	if last := m.Requires[len(m.Requires)-1]; last.Token != core.Token((*pkgclock.Clock)(nil)) {
+		t.Errorf("the last requirement is %v, want the clock", last.Token)
 	}
 }
 

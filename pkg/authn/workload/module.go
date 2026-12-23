@@ -11,6 +11,7 @@ import (
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/internal/grant"
 	"github.com/vislake/speed/pkg/authn/internal/tokenaddr"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/log"
@@ -50,6 +51,7 @@ func Module() core.Module {
 			{Token: (*settings.Store)(nil), Optional: true},
 			{Token: (*audit.Audit)(nil), Optional: true},
 			{Token: (*log.Logger)(nil), Optional: true},
+			{Token: (*pkgclock.Clock)(nil), Optional: true},
 		},
 		Resources: []any{schema()},
 
@@ -121,6 +123,7 @@ type product struct {
 	audit    audit.Audit
 	logger   *slog.Logger
 	now      func() time.Time
+	clk      pkgclock.Clock
 }
 
 func newProduct(reg *core.Registry) (*product, error) {
@@ -162,8 +165,11 @@ func newProduct(reg *core.Registry) (*product, error) {
 		tokens:    tokens,
 		addresses: addresses,
 		logger:    log.Default(),
-		now:       time.Now,
+		now:       pkgclock.Real().Now,
 	}
+	p.clk = pkgclock.Of(reg)
+	p.now = p.clk.Now
+	p.verifier.now = p.clk.Now
 	if delivered, resolveErr := core.Resolve[log.Logger](reg); resolveErr == nil {
 		p.logger = delivered.Named(ModuleName)
 	}

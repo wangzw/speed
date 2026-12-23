@@ -11,8 +11,10 @@ import (
 	"strings"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/clock"
 	"github.com/vislake/speed/pkg/authn/internal/grant"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
@@ -71,6 +73,7 @@ func Module() core.Module {
 			{Token: (*authn.Throttle)(nil)},
 			{Token: (*settings.Store)(nil), Optional: true},
 			{Token: (*log.Logger)(nil), Optional: true},
+			{Token: (*pkgclock.Clock)(nil), Optional: true},
 		},
 		Provides: []core.Provision{
 			{Token: (*authn.Tokens)(nil), Exclusive: true},
@@ -134,6 +137,9 @@ func Module() core.Module {
 				return nil, err
 			}
 			p := newProduct(cfg, keys, database, mounter, accounts, sessions, passwords, throttle)
+			p.clk = pkgclock.Of(reg)
+			p.clock = clock.From(p.clk)
+			p.refresh.now = p.clock
 			p.diagnostics = diags
 			return p, nil
 		},

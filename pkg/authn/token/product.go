@@ -21,6 +21,7 @@ import (
 	"github.com/vislake/speed/pkg/authn/internal/clock"
 	"github.com/vislake/speed/pkg/authn/internal/grant"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/event"
@@ -75,6 +76,7 @@ type product struct {
 	dialect  db.Dialect
 	mounter  mount.Mounter
 	clock    clock.Source
+	clk      pkgclock.Clock
 	logger   *slog.Logger
 	settings *settingReader
 
@@ -131,6 +133,7 @@ func newProduct(cfg resolved, keys *keySet, database db.Database, mounter mount.
 		dialect:   database.Dialect(),
 		mounter:   mounter,
 		clock:     now,
+		clk:       pkgclock.Real(),
 		logger:    log.Default(),
 		accounts:  accounts,
 		sessions:  sessions,

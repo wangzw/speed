@@ -9,6 +9,7 @@ import (
 	"golang.org/x/sync/semaphore"
 
 	"github.com/vislake/speed/pkg/authn"
+	pkgclock "github.com/vislake/speed/pkg/clock"
 )
 
 // DefaultMemoryBudgetKiB is the memory, in KiB, a Governor lets derivations
@@ -42,26 +43,41 @@ type Governor struct {
 	slots       *semaphore.Weighted
 	memory      *semaphore.Weighted
 	memoryTotal int64
+	clock       pkgclock.Clock
+}
+
+func governorClock(clocks []pkgclock.Clock) pkgclock.Clock {
+	if len(clocks) > 0 && clocks[0] != nil {
+		return clocks[0]
+	}
+	return pkgclock.Real()
 }
 
 // NewGovernor makes a Governor that lets concurrency derivations run at once
-// and hold memoryKiB between them. A value below one is raised to one.
-func NewGovernor(concurrency int, memoryKiB int64) *Governor {
+// and hold memoryKiB between them. A value below one is raised to one. The
+// optional clock bounds a capacity wait; without one, or with nil, the wait
+// uses the real clock.
+func NewGovernor(concurrency int, memoryKiB int64, clocks ...pkgclock.Clock) *Governor {
 	concurrency = max(concurrency, 1)
 	memoryKiB = max(memoryKiB, 1)
 	return &Governor{
 		slots:       semaphore.NewWeighted(int64(concurrency)),
 		memory:      semaphore.NewWeighted(memoryKiB),
 		memoryTotal: memoryKiB,
+		clock:       governorClock(clocks),
 	}
 }
 
 // NewWidthGovernor makes a Governor that bounds only how many derivations run
 // at once, with no memory budget: a caller whose capacity is the only bound it
 // states, such as anonymous self-registration, uses this one. A value below one
-// is raised to one.
-func NewWidthGovernor(concurrency int) *Governor {
-	return &Governor{slots: semaphore.NewWeighted(int64(max(concurrency, 1)))}
+// is raised to one. The optional clock bounds a capacity wait; without one, or
+// with nil, the wait uses the real clock.
+func NewWidthGovernor(concurrency int, clocks ...pkgclock.Clock) *Governor {
+	return &Governor{
+		slots: semaphore.NewWeighted(int64(max(concurrency, 1))),
+		clock: governorClock(clocks),
+	}
 }
 
 // acquire takes a slot and, when memoryKiB is positive, a share of the memory
@@ -78,7 +94,7 @@ func (g *Governor) acquire(ctx context.Context, memoryKiB int64, wait time.Durat
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	waitCtx, cancel := context.WithTimeout(ctx, wait)
+	waitCtx, cancel := pkgclock.WithTimeout(ctx, g.clock, wait)
 	defer cancel()
 
 	take := func(s *semaphore.Weighted, n int64) error {

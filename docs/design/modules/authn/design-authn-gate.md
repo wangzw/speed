@@ -257,7 +257,7 @@ var ErrMalformedHash error
 
 网关子包 import 根包、`pkg/core`、`pkg/config`、`pkg/http`、`pkg/log`，以及 `pkg/observability` 的接口包与它封装的指标 API；登记的中间件是 `gin.HandlerFunc`，gin 已在 `pkg/http` 的依赖闭包里；跨源检查用标准库 `net/http.CrossOriginProtection`。网关不 import `pkg/db`、`pkg/kv`、`pkg/event`、`pkg/settings`、`pkg/tenant`，也不 import `authn.static`，口令表后端同样不 import 网关；闭包守护测试按生产代码的闭包断言，网关的外部测试包为了对真实口令表跑集成用例而 import 后端，测试的 import 不是闭包的边。`authn.mount` import 根包、`pkg/core`、`pkg/config`、`pkg/http` 与 `internal/mount`。`authn.static` import 根包、`pkg/core`、`pkg/config`、`internal/password` 与 `pkg/settings`：设置存储的接口与它的实现声明在同一个包里，口令表后端的闭包因此含 `pkg/settings` 及其传递依赖（`pkg/db`、`pkg/event` 与 gorm，[REF-gorm](../../../references.md)），不含数据库驱动、消息与缓存客户端、网关与 `authntest`，闭包守护测试断言的正是这一份接受与不接受。校验后端子包 import 根包，以及它那个凭据来源所需的东西。
 
-**网关的 `Requires` 为空，只对 `log.Logger` 写 `Optional`**（[ADR-authn-wiring](../../../adr/adr-authn-wiring.md)）。路由登记接口、校验后端、`ScopeGuard` 与指标功能都在 `Init` 里取：`New` 里用不到它们，没有要排的构造次序；判据与否决的写法见该记录。取不到路由登记接口是 `ErrNoRouter`，取到零个校验后端是 `ErrNoVerifier`，都是启动失败，不降级为放行。
+**网关的 `Requires` 为空，只对 `log.Logger` 与时钟写 `Optional`**（[ADR-authn-wiring](../../../adr/adr-authn-wiring.md)）。路由登记接口、校验后端、`ScopeGuard` 与指标功能都在 `Init` 里取：`New` 里用不到它们，没有要排的构造次序；判据与否决的写法见该记录。取不到路由登记接口是 `ErrNoRouter`，取到零个校验后端是 `ErrNoVerifier`，都是启动失败，不降级为放行。
 
 **日志功能是 `Optional` 依赖**：声明它使脱敏规则能在 `New` 里先于任何 logger 绑定登记；缺席合法，规则无处登记，脱敏层为空。**指标功能不构成依赖**：缺提供者时计数只留在进程内；取用得到缺提供者以外的错误，或仪表登记失败，都终止启动，把它读成缺席会让计数无声地不报。
 
@@ -499,7 +499,7 @@ sequenceDiagram
 | 放行 | 判决为通过且盖章 | 无 | 无 | `authenticated` |
 
 - **归因的判据是成因出自哪一侧，不是状态码。** 网关停止接受调用、进行中闸门满、请求自己的 `ctx` 先结束，后端一次都没被问到或正在如实报告自己答不了，算到后端头上会把操作者送去查一个正常的凭据来源，所以记在网关名下。
-- **请求自己的 `ctx` 先结束时，改记到网关名下的只有“答不了”这一种回答。** 通过与拒绝是关于这条凭据的回答，零值是后端自己的缺陷，这几种判决照常收口。网关预算与请求 `ctx` 谁先到，决定它是调用方的事还是后端超出预算。
+- **请求自己的 `ctx` 先结束时，改记到网关名下的只有“答不了”这一种回答。** 通过与拒绝是关于这条凭据的回答，零值是后端自己的缺陷，这几种判决照常收口。网关预算与请求 `ctx` 谁先到，决定它是调用方的事还是后端超出预算。请求与预算几乎同时结束时，归给哪一方取决于两个信号谁先被观察到，不作保证。
 - **预算之内交回的拒绝，成因哪怕是一个超时错误值，仍是 401。** 抬成故障的只有一种情形：网关给这次调用的预算已经用完，由网关看自己塞进调用 `ctx` 的 deadline 判定，不看后端在拒绝里放了什么。否则单个后端即可把“口令不对”变成 503。
 - **级别按谁有事要做定**：调用方的事（没有凭据、凭据不成立、跨源检查不过、冒充范围不符、可选路由的匿名放行、调用方自己断开）记 Info；要运维去查的故障记 Warn；缺陷（零值判决、出口检查不符、后端与网关的 panic）记 Error。出口检查不符记在网关名下，级别却与后端缺陷同档：归因说谁作出判定，级别说谁有事要做。级别是日志管线最先施加的过滤，零值判决写成 Info 会在生产配置下整体消失，所以它单独计数、单独记 Error。
 - **500 靠网关自己 `recover` 才归得到它名下。** 不 `recover` 时 panic 落到入口模块的兜底层，那里写出的同样是 500，却不区分崩的是哪一层；后端的同步 panic 在调用点被接住，收口 503 并记在该后端名下。
