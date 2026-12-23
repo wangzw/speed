@@ -20,16 +20,17 @@ const (
 // designDependencies is the import set design-mcp.md "依赖" names: the packages
 // this module may take directly, and the SDK it serves the protocol through.
 var designDependencies = map[string]bool{
-	modulePrefix + "/core":         true,
-	modulePrefix + "/config":       true,
-	modulePrefix + "/http":         true,
-	modulePrefix + "/authn":        true,
-	modulePrefix + "/tenant":       true,
-	modulePrefix + "/authz":        true,
-	modulePrefix + "/log":          true,
-	modulePrefix + "/mcp/events":   true,
-	modulePrefix + "/mcp/manifest": true,
-	sdkPath:                        true,
+	modulePrefix + "/core":             true,
+	modulePrefix + "/config":           true,
+	modulePrefix + "/http":             true,
+	modulePrefix + "/authn":            true,
+	modulePrefix + "/tenant":           true,
+	modulePrefix + "/authz":            true,
+	modulePrefix + "/log":              true,
+	modulePrefix + "/mcp/events":       true,
+	modulePrefix + "/mcp/eventsclient": true,
+	modulePrefix + "/mcp/manifest":     true,
+	sdkPath:                            true,
 }
 
 // designThirdParty is the third-party import set design-mcp.md "依赖" names for

@@ -17,6 +17,7 @@ import (
 
 	"github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/log"
+	"github.com/vislake/speed/pkg/mcp/eventsclient"
 )
 
 // implementationVersion reports the version this module gives the MCP server in
@@ -51,7 +52,7 @@ func (s *server) mount() gin.HandlerFunc {
 		}
 		message := eventStreamRequest(body)
 		modern := isModern(c.Request, message)
-		if message != nil && message.Method == eventsStreamMethod && message.IsCall() &&
+		if message != nil && message.Method == eventsclient.MethodStream && message.IsCall() &&
 			modern && len(s.events) > 0 {
 			s.serveEventsStream(c.Writer, c.Request, message)
 			return
@@ -129,7 +130,7 @@ func (s *server) serve(w nethttp.ResponseWriter, r *nethttp.Request, modern bool
 	capabilities := &mcpsdk.ServerCapabilities{Tools: &mcpsdk.ToolCapabilities{}}
 	offerEvents := modern && len(s.events) > 0
 	if offerEvents {
-		capabilities.AddExtension(eventsExtensionID, map[string]any{})
+		capabilities.AddExtension(eventsclient.ExtensionID, map[string]any{})
 	}
 	sdkServer := mcpsdk.NewServer(
 		&mcpsdk.Implementation{Name: s.name, Version: implementationVersion()},
@@ -140,7 +141,7 @@ func (s *server) serve(w nethttp.ResponseWriter, r *nethttp.Request, modern bool
 		},
 	)
 	if offerEvents {
-		if err := mcpsdk.AddReceivingCustomMethod(sdkServer, eventsListMethod, s.listEvents); err != nil {
+		if err := mcpsdk.AddReceivingCustomMethod(sdkServer, eventsclient.MethodList, s.listEvents); err != nil {
 			logger.Error("mcp: registering events/list failed", "error", err)
 		}
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 
 	"github.com/vislake/speed/pkg/mcp/events"
+	"github.com/vislake/speed/pkg/mcp/eventsclient"
 )
 
 const (
@@ -384,7 +385,7 @@ func sourceEndReason(err error) string {
 
 func (r *subscriptionRunner) sourceEndedError(cause error) *jsonrpc.Error {
 	return &jsonrpc.Error{
-		Code:    streamNotFoundCode,
+		Code:    eventsclient.CodeNotFound,
 		Message: "the event source has ended",
 		Data: endReasonData(r.s.logger, endReasonFromSource,
 			sourceEndReason(cause), ""),
@@ -749,7 +750,7 @@ func (r *subscriptionRunner) handleGuardAnswer(ans result[verdict]) bool {
 		return true
 	}
 	logReason := "access_lost"
-	if ans.value.refusal.Code == guardInvalidParamsCode {
+	if ans.value.refusal.Code == eventsclient.CodeInvalidParams {
 		logReason = "invalid_arguments"
 	}
 	r.finishTerminated(r.guardRefusal(ans.value), logReason)

@@ -22,6 +22,7 @@ import (
 
 	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/mcp/events"
+	"github.com/vislake/speed/pkg/mcp/eventsclient"
 )
 
 const subscriptionTestEventName = "orders.shipped"
@@ -398,8 +399,8 @@ func TestSubscriptionStartAndResume(t *testing.T) {
 			if fmt.Sprint(ids) != "[e2 e3]" || fmt.Sprint(cursors) != "[2 3]" {
 				t.Errorf("the resumed events are ids %v cursors %v, want [e2 e3] [2 3]", ids, cursors)
 			}
-			if calls[3].reason == nil || calls[3].reason.Code != streamNotFoundCode {
-				t.Errorf("the terminated reason is %v, want code %d", calls[3].reason, streamNotFoundCode)
+			if calls[3].reason == nil || calls[3].reason.Code != eventsclient.CodeNotFound {
+				t.Errorf("the terminated reason is %v, want code %d", calls[3].reason, eventsclient.CodeNotFound)
 			}
 			if fake.openCount() != 1 || fake.closeCount() != 1 {
 				t.Errorf("Open was called %d times and Close %d, want 1 and 1",
@@ -591,8 +592,8 @@ func TestSubscriptionPositionsAndPages(t *testing.T) {
 				t.Errorf("the first active is cursor=%q truncated=%v, want 0 false",
 					calls[0].cursor, calls[0].truncated)
 			}
-			if calls[1].reason == nil || calls[1].reason.Code != streamNotFoundCode {
-				t.Errorf("the terminated reason is %v, want code %d", calls[1].reason, streamNotFoundCode)
+			if calls[1].reason == nil || calls[1].reason.Code != eventsclient.CodeNotFound {
+				t.Errorf("the terminated reason is %v, want code %d", calls[1].reason, eventsclient.CodeNotFound)
 			}
 			mu.Lock()
 			afters := append([]string(nil), afterArgs...)
@@ -825,19 +826,19 @@ func TestSubscriptionOpeningGuard(t *testing.T) {
 			name: "forbidden refusal",
 			guard: func(context.Context) (verdict, error) {
 				return verdict{refusal: &jsonrpc.Error{
-					Code: guardForbiddenCode, Message: "denied",
+					Code: eventsclient.CodeForbidden, Message: "denied",
 				}}, nil
 			},
-			wantCode: guardForbiddenCode,
+			wantCode: eventsclient.CodeForbidden,
 		},
 		{
 			name: "invalid arguments refusal",
 			guard: func(context.Context) (verdict, error) {
 				return verdict{refusal: &jsonrpc.Error{
-					Code: guardInvalidParamsCode, Message: "bad arguments",
+					Code: eventsclient.CodeInvalidParams, Message: "bad arguments",
 				}}, nil
 			},
-			wantCode: guardInvalidParamsCode,
+			wantCode: eventsclient.CodeInvalidParams,
 		},
 		{
 			name: "undecided error",
@@ -852,12 +853,12 @@ func TestSubscriptionOpeningGuard(t *testing.T) {
 			guard: func(context.Context) (verdict, error) {
 				return verdict{
 					refusal: &jsonrpc.Error{
-						Code: guardForbiddenCode, Message: "unauthenticated",
+						Code: eventsclient.CodeForbidden, Message: "unauthenticated",
 					},
 					unauthenticated: true,
 				}, nil
 			},
-			wantCode: guardForbiddenCode,
+			wantCode: eventsclient.CodeForbidden,
 		},
 		{
 			name: "panic in guard",
@@ -940,7 +941,7 @@ func TestSubscriptionOpeningSourceFailures(t *testing.T) {
 		{
 			name:      "Open returns ended",
 			prepare:   func(f *fakeSource) { f.openErr = secretErr(events.ErrEnded) },
-			wantCode:  streamNotFoundCode,
+			wantCode:  eventsclient.CodeNotFound,
 			wantOpen:  1,
 			wantClose: 0,
 		},
@@ -969,7 +970,7 @@ func TestSubscriptionOpeningSourceFailures(t *testing.T) {
 		{
 			name:      "Latest returns ended",
 			prepare:   func(f *fakeSource) { f.latestErr = secretErr(events.ErrEnded) },
-			wantCode:  streamNotFoundCode,
+			wantCode:  eventsclient.CodeNotFound,
 			wantOpen:  1,
 			wantClose: 1,
 		},
@@ -993,7 +994,7 @@ func TestSubscriptionOpeningSourceFailures(t *testing.T) {
 			name:      "First Read returns ended",
 			cursor:    pointer("0"),
 			prepare:   func(f *fakeSource) { f.readErr = secretErr(events.ErrEnded) },
-			wantCode:  streamNotFoundCode,
+			wantCode:  eventsclient.CodeNotFound,
 			wantOpen:  1,
 			wantClose: 1,
 		},
@@ -1064,9 +1065,9 @@ func TestSubscriptionLaterReadEndings(t *testing.T) {
 				t.Errorf("the events are %q and %q, want e1 and e2",
 					calls[1].event.ID, calls[2].event.ID)
 			}
-			if calls[3].reason == nil || calls[3].reason.Code != streamNotFoundCode {
+			if calls[3].reason == nil || calls[3].reason.Code != eventsclient.CodeNotFound {
 				t.Errorf("the terminated reason is %v, want code %d",
-					calls[3].reason, streamNotFoundCode)
+					calls[3].reason, eventsclient.CodeNotFound)
 			}
 		})
 	})
@@ -1086,7 +1087,7 @@ func TestSubscriptionLaterReadEndings(t *testing.T) {
 		{
 			name:       "source ended",
 			err:        fmt.Errorf("SECRET ended: %w", events.ErrEnded),
-			wantCode:   streamNotFoundCode,
+			wantCode:   eventsclient.CodeNotFound,
 			wantReason: "source_ended",
 		},
 	} {
@@ -1691,7 +1692,7 @@ func TestSubscriptionFrameWriteFailures(t *testing.T) {
 				}
 				return verdict{
 					refusal: &jsonrpc.Error{
-						Code: guardForbiddenCode, Message: "unauthenticated",
+						Code: eventsclient.CodeForbidden, Message: "unauthenticated",
 					},
 					unauthenticated: true,
 				}, nil
@@ -2298,7 +2299,7 @@ func TestSubscriptionGuardRuns(t *testing.T) {
 				func() (verdict, error) { return verdict{}, nil },
 				func() (verdict, error) {
 					return verdict{refusal: &jsonrpc.Error{
-						Code: guardForbiddenCode, Message: "revoked",
+						Code: eventsclient.CodeForbidden, Message: "revoked",
 					}}, nil
 				},
 			},
@@ -2316,7 +2317,7 @@ func TestSubscriptionGuardRuns(t *testing.T) {
 				func() (verdict, error) {
 					return verdict{
 						refusal: &jsonrpc.Error{
-							Code: guardForbiddenCode, Message: "unauthenticated",
+							Code: eventsclient.CodeForbidden, Message: "unauthenticated",
 						},
 						unauthenticated: true,
 					}, nil
@@ -2336,7 +2337,7 @@ func TestSubscriptionGuardRuns(t *testing.T) {
 				},
 				func() (verdict, error) {
 					return verdict{refusal: &jsonrpc.Error{
-						Code: guardForbiddenCode, Message: "revoked",
+						Code: eventsclient.CodeForbidden, Message: "revoked",
 					}}, nil
 				},
 			},
@@ -2353,7 +2354,7 @@ func TestSubscriptionGuardRuns(t *testing.T) {
 				func() (verdict, error) { return verdict{}, nil },
 				func() (verdict, error) {
 					return verdict{refusal: &jsonrpc.Error{
-						Code: guardInvalidParamsCode, Message: "bad arguments",
+						Code: eventsclient.CodeInvalidParams, Message: "bad arguments",
 					}}, nil
 				},
 			},
@@ -2403,9 +2404,9 @@ func TestSubscriptionGuardRuns(t *testing.T) {
 					}
 				}
 				if tc.wantTerminated {
-					wantCode := int64(guardForbiddenCode)
+					wantCode := int64(eventsclient.CodeForbidden)
 					if tc.wantReason == "invalid_arguments" {
-						wantCode = guardInvalidParamsCode
+						wantCode = eventsclient.CodeInvalidParams
 					}
 					if calls[1].reason == nil || calls[1].reason.Code != wantCode {
 						t.Errorf("the terminated reason is %v, want code %d",
@@ -2932,11 +2933,11 @@ func TestSubscriptionGuardDuringPage(t *testing.T) {
 			name: "refusal terminates before the next event",
 			answer: func() (verdict, error) {
 				return verdict{refusal: &jsonrpc.Error{
-					Code: guardForbiddenCode, Message: "revoked",
+					Code: eventsclient.CodeForbidden, Message: "revoked",
 				}}, nil
 			},
 			wantKinds: []string{"active", "event", "terminated", "end"},
-			wantCode:  guardForbiddenCode,
+			wantCode:  eventsclient.CodeForbidden,
 			reason:    "access_lost",
 		},
 		{
@@ -2944,7 +2945,7 @@ func TestSubscriptionGuardDuringPage(t *testing.T) {
 			answer: func() (verdict, error) {
 				return verdict{
 					refusal: &jsonrpc.Error{
-						Code: guardForbiddenCode, Message: "unauthenticated",
+						Code: eventsclient.CodeForbidden, Message: "unauthenticated",
 					},
 					unauthenticated: true,
 				}, nil

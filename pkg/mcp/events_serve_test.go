@@ -25,6 +25,7 @@ import (
 	"github.com/vislake/speed/pkg/core/coretest"
 	speedhttp "github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/mcp/events"
+	"github.com/vislake/speed/pkg/mcp/eventsclient"
 	"github.com/vislake/speed/pkg/mcp/manifest"
 )
 
@@ -180,9 +181,9 @@ func TestModernDiscoveryDeclaresTheEventsExtensionOnlyWhenOffered(t *testing.T) 
 			t.Fatalf("server/discover answered %d: %s", recorder.Code, recorder.Body.String())
 		}
 		extensions := serveTestExtensions(t, serveTestCapabilities(t, recorder.Body.Bytes()))
-		settings, present := extensions[eventsExtensionID]
+		settings, present := extensions[eventsclient.ExtensionID]
 		if !present {
-			t.Fatalf("the capabilities do not declare %s: %s", eventsExtensionID,
+			t.Fatalf("the capabilities do not declare %s: %s", eventsclient.ExtensionID,
 				recorder.Body.String())
 		}
 		object, ok := settings.(map[string]any)
@@ -208,8 +209,8 @@ func TestModernDiscoveryDeclaresTheEventsExtensionOnlyWhenOffered(t *testing.T) 
 			t.Fatalf("initialize answered %d: %s", recorder.Code, recorder.Body.String())
 		}
 		extensions := serveTestExtensions(t, serveTestCapabilities(t, recorder.Body.Bytes()))
-		if _, present := extensions[eventsExtensionID]; present {
-			t.Errorf("the legacy initialize answer declares %s: %s", eventsExtensionID,
+		if _, present := extensions[eventsclient.ExtensionID]; present {
+			t.Errorf("the legacy initialize answer declares %s: %s", eventsclient.ExtensionID,
 				recorder.Body.String())
 		}
 	})
@@ -223,8 +224,8 @@ func TestModernDiscoveryDeclaresTheEventsExtensionOnlyWhenOffered(t *testing.T) 
 			t.Fatalf("server/discover answered %d: %s", recorder.Code, recorder.Body.String())
 		}
 		extensions := serveTestExtensions(t, serveTestCapabilities(t, recorder.Body.Bytes()))
-		if _, present := extensions[eventsExtensionID]; present {
-			t.Errorf("a server without event types declares %s: %s", eventsExtensionID,
+		if _, present := extensions[eventsclient.ExtensionID]; present {
+			t.Errorf("a server without event types declares %s: %s", eventsclient.ExtensionID,
 				recorder.Body.String())
 		}
 	})
@@ -246,8 +247,8 @@ func TestEventsListReturnsEveryTypeInOnePage(t *testing.T) {
 
 	t.Run("all types in name order", func(t *testing.T) {
 		recorder := serveTestPost(t, routeHandler(s),
-			serveTestModernBody(t, 7, eventsListMethod, nil, nil),
-			serveTestModernHeaders(eventsListMethod, ""))
+			serveTestModernBody(t, 7, eventsclient.MethodList, nil, nil),
+			serveTestModernHeaders(eventsclient.MethodList, ""))
 		if recorder.Code != nethttp.StatusOK {
 			t.Fatalf("events/list answered %d: %s", recorder.Code, recorder.Body.String())
 		}
@@ -329,8 +330,8 @@ func TestEventsListReturnsEveryTypeInOnePage(t *testing.T) {
 					extra["cursor"] = tc.cursor
 				}
 				recorder := serveTestPost(t, routeHandler(s),
-					serveTestModernBody(t, 7, eventsListMethod, extra, nil),
-					serveTestModernHeaders(eventsListMethod, ""))
+					serveTestModernBody(t, 7, eventsclient.MethodList, extra, nil),
+					serveTestModernHeaders(eventsclient.MethodList, ""))
 				if recorder.Code != nethttp.StatusOK {
 					t.Fatalf("events/list with a %s cursor answered %d: %s", tc.name,
 						recorder.Code, recorder.Body.String())
@@ -351,9 +352,9 @@ func TestEventsListReturnsEveryTypeInOnePage(t *testing.T) {
 		for _, cursor := range []any{"page-2", 42} {
 			t.Run(serveTestJSON(t, cursor), func(t *testing.T) {
 				recorder := serveTestPost(t, routeHandler(s),
-					serveTestModernBody(t, "page", eventsListMethod,
+					serveTestModernBody(t, "page", eventsclient.MethodList,
 						map[string]any{"cursor": cursor}, nil),
-					serveTestModernHeaders(eventsListMethod, ""))
+					serveTestModernHeaders(eventsclient.MethodList, ""))
 				if recorder.Code != nethttp.StatusBadRequest {
 					t.Fatalf("events/list with a cursor answered %d: %s", recorder.Code,
 						recorder.Body.String())
@@ -384,12 +385,12 @@ func TestOlderProtocolsAndUnsupportedMethodsStayUnknown(t *testing.T) {
 
 	t.Run("extension methods at 2025-11-25", func(t *testing.T) {
 		for _, method := range []string{
-			eventsListMethod, eventsStreamMethod, "events/poll",
+			eventsclient.MethodList, eventsclient.MethodStream, "events/poll",
 			"events/subscribe", "events/unsubscribe",
 		} {
 			t.Run(method, func(t *testing.T) {
 				params := map[string]any{}
-				if method == eventsStreamMethod {
+				if method == eventsclient.MethodStream {
 					params = map[string]any{
 						"name":      serveTestEventName,
 						"arguments": map[string]any{"task": "42"},
@@ -435,8 +436,8 @@ func TestOlderProtocolsAndUnsupportedMethodsStayUnknown(t *testing.T) {
 	})
 
 	t.Run("events/list on a server without types", func(t *testing.T) {
-		body := serveTestModernBody(t, 5, eventsListMethod, nil, nil)
-		headers := serveTestModernHeaders(eventsListMethod, "")
+		body := serveTestModernBody(t, 5, eventsclient.MethodList, nil, nil)
+		headers := serveTestModernHeaders(eventsclient.MethodList, "")
 		got := serveTestPost(t, routeHandler(plain), body, headers)
 		if got.Code != nethttp.StatusNotFound {
 			t.Errorf("events/list on a server without types answered %d, want 404: %s",
@@ -454,10 +455,10 @@ func TestOlderProtocolsAndUnsupportedMethodsStayUnknown(t *testing.T) {
 	})
 
 	t.Run("events/stream on a server without event types", func(t *testing.T) {
-		body := serveTestModernBody(t, 6, eventsStreamMethod, map[string]any{
+		body := serveTestModernBody(t, 6, eventsclient.MethodStream, map[string]any{
 			"name": serveTestEventName, "arguments": map[string]any{"task": "42"},
 		}, nil)
-		headers := serveTestModernHeaders(eventsStreamMethod, serveTestEventName)
+		headers := serveTestModernHeaders(eventsclient.MethodStream, serveTestEventName)
 		got := serveTestPost(t, routeHandler(plain), body, headers)
 		if got.Code != nethttp.StatusNotFound {
 			t.Errorf("events/stream on a server without types answered %d, want 404: %s",
@@ -487,10 +488,10 @@ func TestEventsStreamWithoutAnIDIsLeftToTheSDK(t *testing.T) {
 	offered := serveTestServer(serveTestKind(t, serveTestType(serveTestEventName, ""),
 		source, serveTestAllowGuard))
 	plain := serveTestServer()
-	body := serveTestModernBody(t, nil, eventsStreamMethod, map[string]any{
+	body := serveTestModernBody(t, nil, eventsclient.MethodStream, map[string]any{
 		"name": serveTestEventName, "arguments": map[string]any{"task": "42"},
 	}, nil)
-	headers := serveTestModernHeaders(eventsStreamMethod, serveTestEventName)
+	headers := serveTestModernHeaders(eventsclient.MethodStream, serveTestEventName)
 	want := serveTestPost(t, routeHandler(plain), body, headers)
 	got := serveTestPost(t, routeHandler(offered), body, headers)
 	if got.Code != want.Code || got.Body.String() != want.Body.String() ||
@@ -532,7 +533,7 @@ func TestOrdinaryAndStreamServeAtTheSameTime(t *testing.T) {
 
 	streamCtx, cancelStream := context.WithTimeout(t.Context(), testWaitLimit())
 	t.Cleanup(cancelStream)
-	streamBody := serveTestModernBody(t, "stream-1", eventsStreamMethod, map[string]any{
+	streamBody := serveTestModernBody(t, "stream-1", eventsclient.MethodStream, map[string]any{
 		"name": serveTestEventName, "arguments": map[string]any{"task": "42"},
 	}, nil)
 	streamReq, err := nethttp.NewRequestWithContext(streamCtx, nethttp.MethodPost,
@@ -542,7 +543,7 @@ func TestOrdinaryAndStreamServeAtTheSameTime(t *testing.T) {
 	}
 	streamReq.Header.Set("Content-Type", "application/json")
 	streamReq.Header.Set("Accept", "application/json, text/event-stream")
-	for name, value := range serveTestModernHeaders(eventsStreamMethod, serveTestEventName) {
+	for name, value := range serveTestModernHeaders(eventsclient.MethodStream, serveTestEventName) {
 		streamReq.Header.Set(name, value)
 	}
 	streamResp, err := server.Client().Do(streamReq)
@@ -887,11 +888,11 @@ func TestEventStreamUndeclaredArgumentsAreRefusedBeforeGuard(t *testing.T) {
 					return verdict{}, nil
 				})
 			s := serveTestServer(kind)
-			body := serveTestModernBody(t, "undeclared-1", eventsStreamMethod, map[string]any{
+			body := serveTestModernBody(t, "undeclared-1", eventsclient.MethodStream, map[string]any{
 				"name": serveTestEventName, "arguments": json.RawMessage(raw),
 			}, nil)
 			recorder := serveTestPost(t, routeHandler(s), body,
-				serveTestModernHeaders(eventsStreamMethod, serveTestEventName))
+				serveTestModernHeaders(eventsclient.MethodStream, serveTestEventName))
 			if recorder.Code != nethttp.StatusBadRequest {
 				t.Fatalf("events/stream answered %d: %s", recorder.Code, recorder.Body.String())
 			}
@@ -939,12 +940,12 @@ func TestEventStreamDeclaredNonGuardArgumentReachesOpenOnly(t *testing.T) {
 			return check(ctx, r, arguments)
 		})
 	s := serveTestServer(kind)
-	body := serveTestModernBody(t, "declared-1", eventsStreamMethod, map[string]any{
+	body := serveTestModernBody(t, "declared-1", eventsclient.MethodStream, map[string]any{
 		"name":      serveTestEventName,
 		"arguments": map[string]any{"task": "42", "group": "north"},
 	}, nil)
 	recorder := serveTestPost(t, routeHandler(s), body,
-		serveTestModernHeaders(eventsStreamMethod, serveTestEventName))
+		serveTestModernHeaders(eventsclient.MethodStream, serveTestEventName))
 	if recorder.Code != nethttp.StatusOK {
 		t.Fatalf("events/stream answered %d: %s", recorder.Code, recorder.Body.String())
 	}
@@ -988,11 +989,11 @@ func TestEventStreamServerMaxEventBytesReachesSubscription(t *testing.T) {
 		t.Fatalf("marshalling the small payload: %v", err)
 	}
 	s.maxEventBytes = int64(len(oneData))
-	body := serveTestModernBody(t, "cap-1", eventsStreamMethod, map[string]any{
+	body := serveTestModernBody(t, "cap-1", eventsclient.MethodStream, map[string]any{
 		"name": serveTestEventName, "arguments": map[string]any{"task": "42"}, "cursor": "0",
 	}, nil)
 	recorder := serveTestPost(t, routeHandler(s), body,
-		serveTestModernHeaders(eventsStreamMethod, serveTestEventName))
+		serveTestModernHeaders(eventsclient.MethodStream, serveTestEventName))
 	if recorder.Code != nethttp.StatusOK {
 		t.Fatalf("events/stream answered %d: %s", recorder.Code, recorder.Body.String())
 	}
@@ -1046,10 +1047,10 @@ func TestEventStreamHeartbeatFromServerReachesSubscription(t *testing.T) {
 				if tc.requested != nil {
 					extra["heartbeatMs"] = tc.requested
 				}
-				body := serveTestModernBody(t, "beat-1", eventsStreamMethod, extra, nil)
+				body := serveTestModernBody(t, "beat-1", eventsclient.MethodStream, extra, nil)
 				ctx, cancel := context.WithCancel(context.Background())
 				req := serveTestRecordingRequest(t, ctx, body,
-					serveTestModernHeaders(eventsStreamMethod, serveTestEventName))
+					serveTestModernHeaders(eventsclient.MethodStream, serveTestEventName))
 				recorder := newServeTestRecorder()
 				done := make(chan struct{})
 				go func() {
@@ -1100,13 +1101,13 @@ func TestEventStreamGuardNameReachesLaterWarning(t *testing.T) {
 		kind := serveTestKind(t, typ, source, guard)
 		s := serveTestServer(kind)
 		s.guardEvery = 10 * time.Second
-		body := serveTestModernBody(t, "guard-1", eventsStreamMethod, map[string]any{
+		body := serveTestModernBody(t, "guard-1", eventsclient.MethodStream, map[string]any{
 			"name": serveTestEventName, "arguments": map[string]any{"task": "42"},
 			"heartbeatMs": 60000,
 		}, nil)
 		ctx, cancel := context.WithCancel(context.Background())
 		req := serveTestRecordingRequest(t, ctx, body,
-			serveTestModernHeaders(eventsStreamMethod, serveTestEventName))
+			serveTestModernHeaders(eventsclient.MethodStream, serveTestEventName))
 		recorder := newServeTestRecorder()
 		done := make(chan struct{})
 		go func() {
@@ -1151,11 +1152,11 @@ func TestEventStreamRefusalRecords(t *testing.T) {
 				return verdict{}, errors.New(causeText)
 			})
 		s := serveTestServer(kind)
-		body := serveTestModernBody(t, "cause-1", eventsStreamMethod, map[string]any{
+		body := serveTestModernBody(t, "cause-1", eventsclient.MethodStream, map[string]any{
 			"name": serveTestEventName, "arguments": map[string]any{"task": "42"},
 		}, nil)
 		recorder := serveTestPost(t, routeHandlerWithLogger(s, logger), body,
-			serveTestModernHeaders(eventsStreamMethod, serveTestEventName))
+			serveTestModernHeaders(eventsclient.MethodStream, serveTestEventName))
 		if recorder.Code != nethttp.StatusOK {
 			t.Fatalf("the refusal answered %d: %s", recorder.Code, recorder.Body.String())
 		}
@@ -1192,10 +1193,10 @@ func TestEventStreamRefusalRecords(t *testing.T) {
 		source := newFakeSource()
 		kind := serveTestKind(t, serveTestType(serveTestEventName, ""), source, serveTestAllowGuard)
 		s := serveTestServer(kind)
-		body := serveTestModernBody(t, "plain-1", eventsStreamMethod, map[string]any{
+		body := serveTestModernBody(t, "plain-1", eventsclient.MethodStream, map[string]any{
 			"name": serveTestEventName, "arguments": map[string]any{"task": "42"},
 		}, nil)
-		headers := serveTestModernHeaders(eventsStreamMethod, serveTestEventName)
+		headers := serveTestModernHeaders(eventsclient.MethodStream, serveTestEventName)
 		headers["Content-Type"] = "text/plain"
 		recorder := serveTestPost(t, routeHandlerWithLogger(s, logger), body, headers)
 		if recorder.Code != nethttp.StatusUnsupportedMediaType {
@@ -1334,7 +1335,7 @@ func TestEventStreamRefusalRecordIsWrittenBeforeTheAnswer(t *testing.T) {
 			refused: &refusal{
 				status: nethttp.StatusOK,
 				err: &jsonrpc.Error{
-					Code:    streamForbiddenCode,
+					Code:    eventsclient.CodeForbidden,
 					Message: "the guard refused",
 				},
 			},
@@ -1445,11 +1446,11 @@ func TestEventStreamRefusalIsWrittenBeforeRelease(t *testing.T) {
 					return verdict{}, nil
 				})
 			s := serveTestServer(kind)
-			body := serveTestModernBody(t, "order-1", eventsStreamMethod, map[string]any{
+			body := serveTestModernBody(t, "order-1", eventsclient.MethodStream, map[string]any{
 				"name": serveTestEventName, "arguments": map[string]any{"task": "42"},
 			}, nil)
 			req := serveTestRecordingRequest(t, context.Background(), body,
-				serveTestModernHeaders(eventsStreamMethod, serveTestEventName))
+				serveTestModernHeaders(eventsclient.MethodStream, serveTestEventName))
 			recorder := newServeTestRecorder()
 			done := make(chan struct{})
 			go func() {
@@ -1498,11 +1499,11 @@ func TestEventStreamRefusalIsWrittenBeforeRelease(t *testing.T) {
 			kind := serveTestKind(t, serveTestType(serveTestEventName, ""), source,
 				serveTestAllowGuard)
 			s := serveTestServer(kind)
-			body := serveTestModernBody(t, "order-2", eventsStreamMethod, map[string]any{
+			body := serveTestModernBody(t, "order-2", eventsclient.MethodStream, map[string]any{
 				"name": serveTestEventName, "arguments": map[string]any{"task": "42"},
 			}, nil)
 			req := serveTestRecordingRequest(t, context.Background(), body,
-				serveTestModernHeaders(eventsStreamMethod, serveTestEventName))
+				serveTestModernHeaders(eventsclient.MethodStream, serveTestEventName))
 			recorder := newServeTestRecorder()
 			done := make(chan struct{})
 			go func() {
@@ -1555,11 +1556,11 @@ func TestEventStreamPanicReleasesStream(t *testing.T) {
 	source := newFakeSource()
 	kind := serveTestKind(t, serveTestType(serveTestEventName, ""), source, serveTestAllowGuard)
 	s := serveTestServer(kind)
-	body := serveTestModernBody(t, "panic-1", eventsStreamMethod, map[string]any{
+	body := serveTestModernBody(t, "panic-1", eventsclient.MethodStream, map[string]any{
 		"name": serveTestEventName, "arguments": map[string]any{"task": "42"},
 	}, nil)
 	req := serveTestRecordingRequest(t, context.Background(), body,
-		serveTestModernHeaders(eventsStreamMethod, serveTestEventName))
+		serveTestModernHeaders(eventsclient.MethodStream, serveTestEventName))
 	func() {
 		defer func() {
 			if recovered := recover(); recovered == nil {
@@ -1586,11 +1587,11 @@ func TestEventStreamRefusalWriteHasADeadline(t *testing.T) {
 		kind := serveTestKind(t, serveTestType(serveTestEventName, ""), source,
 			serveTestAllowGuard)
 		s := serveTestServer(kind)
-		body := serveTestModernBody(t, "deadline-1", eventsStreamMethod, map[string]any{
+		body := serveTestModernBody(t, "deadline-1", eventsclient.MethodStream, map[string]any{
 			"name": serveTestEventName, "arguments": map[string]any{"task": "42"},
 		}, nil)
 		req := serveTestRecordingRequest(t, context.Background(), body,
-			serveTestModernHeaders(eventsStreamMethod, serveTestEventName))
+			serveTestModernHeaders(eventsclient.MethodStream, serveTestEventName))
 		recorder := newServeTestDeadlineRecorder(true)
 		start := time.Now()
 		done := make(chan struct{})

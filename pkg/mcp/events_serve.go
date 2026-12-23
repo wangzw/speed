@@ -17,12 +17,7 @@ import (
 	speedhttp "github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/log"
 	"github.com/vislake/speed/pkg/mcp/events"
-)
-
-const (
-	eventsExtensionID  = "io.modelcontextprotocol/events"
-	eventsListMethod   = "events/list"
-	eventsStreamMethod = "events/stream"
+	"github.com/vislake/speed/pkg/mcp/eventsclient"
 )
 
 type listEventsParams struct {
@@ -70,12 +65,12 @@ func (s *server) listEvents(_ context.Context, _ *mcpsdk.ServerSession,
 			Name:          kind.declared.Name,
 			Title:         kind.declared.Title,
 			Description:   kind.declared.Description,
-			Delivery:      []string{"push"},
+			Delivery:      []string{eventsclient.DeliveryPush},
 			InputSchema:   kind.declared.Arguments,
 			PayloadSchema: kind.declared.Payload,
 		})
 	}
-	return &listEventsResult{Events: descriptions, ResultType: "complete"}, nil
+	return &listEventsResult{Events: descriptions, ResultType: eventsclient.ResultTypeComplete}, nil
 }
 
 func (s *server) serveEventsStream(w nethttp.ResponseWriter, r *nethttp.Request,
