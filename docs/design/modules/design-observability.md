@@ -9,7 +9,7 @@
 `pkg/observability` 承载运行期的遥测：追踪与指标两种信号。产品是上游遥测 SDK 的 provider，加上请求路径的采集与一个出站注入工具。
 
 - **交付上游 SDK 的 provider**，追踪与指标各是一个功能，两者由同一个装配器模块排他交付。
-- **请求路径的采集**：以上游 gin（[REF-gin](../../references.md)）采集库为基座，由它提取父跨度上下文、开始与结束服务端跨度、记请求计量；本模块只补它没有的日志关联字段与端名属性，并在路径的某一段携带凭据时把跨度里 `url.path` 的该段替换为 `[REDACTED]`，在请求带有查询串时把跨度里的 `url.query` 整个替换为 `[REDACTED]`（[ADR-observability-request-layer](../../adr/adr-observability-request-layer.md)、[ADR-observability-instruments](../../adr/adr-observability-instruments.md)）。
+- **请求路径的采集**：以上游 gin（[REF-gin](../../references.md)）采集库为基座，由它提取父跨度上下文、开始与结束服务端跨度、记请求计量；本模块只补它没有的日志关联字段与端名属性，给请求计量补上操作 ID 属性，并在路径的某一段携带凭据时把跨度里 `url.path` 的该段替换为 `[REDACTED]`，在请求带有查询串时把跨度里的 `url.query` 整个替换为 `[REDACTED]`（[ADR-observability-request-layer](../../adr/adr-observability-request-layer.md)、[ADR-observability-instruments](../../adr/adr-observability-instruments.md)）。
 - **出站注入**：把当前跨度上下文按上游的传播格式写进 `net/http` 客户端的出站头部（[ADR-observability-propagation](../../adr/adr-observability-propagation.md)）。
 - **把导出目的地开放为扩展点**：一个导出目的地登记为一个模块，交付一个导出器功能（[ADR-observability-packaging](../../adr/adr-observability-packaging.md)）。
 - **把指标的读数器开放为扩展点，并提供一个 Prometheus 出口**：交付读数器的模块由装配器挂到指标 provider 上，读数器按需收集当前的累计值；`observability.prometheus` 交付一个这样的读数器，并在配置点名的端上挂一条路由，以 Prometheus 文本格式（[REF-prometheus-exposition-format](../../references.md)）答出指标（[ADR-observability-pull](../../adr/adr-observability-pull.md)）。
@@ -26,7 +26,7 @@
 - **不提供性能剖析。**
 - **不提供查询接口、看板与告警。** 本模块只产生信号。
 - **不定义信号的语义本体。** 跨度、属性、仪器、采样器与传播格式由上游库定义，本模块不包装、不另造等价抽象（[ADR-observability-library](../../adr/adr-observability-library.md)）。
-- **不提供指标目录与命名词表。** 业务指标归产生该信号的模块自己上报；请求计量的仪器与属性由上游采集库定义，本模块不持有一份自己的。
+- **不提供指标目录与命名词表。** 业务指标归产生该信号的模块自己上报；请求计量的仪器与属性由上游采集库定义，本模块只经上游采集库的计量属性选项补一个 `speed.operation.id`，不持有自己的仪器或属性表。
 - **不为自己的信号属性登记日志脱敏规则，只改写跨度的 `url.path` 与 `url.query`。** 请求计量与服务端跨度的属性取自上游采集库：服务端跨度含请求的路径、查询串、`Host` 头给出的主机、客户端地址与 `User-Agent`，请求计量含 `url.scheme`、路由模板、协议名与版本，不含路径、查询串、`Host` 头给出的主机、客户端地址与 `User-Agent`；服务端名留空，请求计量也不带 `server.address` 与 `server.port`；请求带有错误时跨度状态描述是错误列表的文本。跨度与指标属性都不经日志的处理链，本来就在脱敏层的判定范围之外；本模块只对跨度的 `url.path` 与 `url.query` 做改写：`url.path` 里以 `spd_` 起头的段是认证能力签发的凭据（刷新令牌、服务密钥、邀请接受令牌），被替换为 `[REDACTED]`，其余段原样保留；请求的查询串非空时，跨度属性 `url.query` 整个改写为 `[REDACTED]`，查询串为空时不带该属性。指标不带路径与查询串属性，因此不需要这些改写。**导出后端持有的凭据不在此列**：`observability.otlp` 的 `headers` 承载导出后端的凭据，由它在自己的 `New` 里登记为日志的字面量匹配器（见[核心数据结构](#核心数据结构)里导出后端的配置）。
 - **不提供数据库语句级跨度。**
 - **不订阅事件总线。** 本模块不把领域事件转成跨度，不取总线的功能；订阅者是否收到并处理了一条事件由[事件模块](event/design-event.md)在分发层记下，不由本模块回答（[ADR-observability-events](../../adr/adr-observability-events.md)、[ADR-event-tracing](../../adr/adr-event-tracing.md)）。
@@ -407,12 +407,12 @@ type Config struct {
 
 采集层在被登记的端点上由外层与守护层构成，外层位于外侧（[ADR-observability-request-layer](../../adr/adr-observability-request-layer.md)）。两者都在观测阶段，观测阶段是链上各阶段中最外的一个，排在其余各阶段之外，采集层因而包在它们之外，位于请求上下文建立那一层之内、由 `http` 内建的兜底层之外；它因此看得到该端每一条请求，也看得到它之内每一层的耗时。外层取 `OrderOutermost`，是观测阶段最外侧的一层；外层在链上代表追踪与指标两个功能，守护层不代表任何功能，以 `After` 指向追踪 provider 的功能标识放在外层之内，不靠与外层相邻：这条约束是阶段内的（[ADR-observability-anchor](../../adr/adr-observability-anchor.md)）。阶段之间的先后由阶段次序给出，阶段内的先后由 `After`、`Before` 与 `Order` 给出：`After` 或 `Before` 指向另一阶段的层时只有与阶段次序一致才成立，不一致由 `pkg/http` 在启动时以 `ErrStageConflict` 拒绝。别的观测层可以落在外层与守护层之间：这样的层在观测阶段之内、位于兜底层之外，它之内抛出的 panic 不被兜底层接住，见[非保证](#非保证)的“位置”一条。
 
-**外层是上游采集库的中间件**，配置的是本模块的 tracer provider、meter provider 与传播器，服务端名留空：服务端跨度由上游从请求的 `Host` 头取 `server.address` 与 `server.port`（scheme 的默认端口不带），请求计量因服务端名为空而不带这两个属性。它在观测阶段内取 `OrderOutermost`，位于该阶段最外侧。它的动作按序如下：
+**外层是上游采集库的中间件**，配置的是本模块的 tracer provider、meter provider、传播器与一个计量属性函数，服务端名留空：服务端跨度由上游从请求的 `Host` 头取 `server.address` 与 `server.port`（scheme 的默认端口不带），请求计量因服务端名为空而不带这两个属性。它在观测阶段内取 `OrderOutermost`，位于该阶段最外侧。它的动作按序如下：
 
 1. **提取**：用本模块的传播器从入站头部取出父跨度上下文。取不到就当作没有父跨度，请求照常处理。
 2. **开始跨度**：以提取结果（或空上下文）为父，开始一个服务端跨度，名称与开始时带上的属性由上游采集库定，见下。采样器只读父跨度上下文与追踪标识，不读名称与属性。
 3. **转交**：把带跨度的上下文放进请求，调用 `c.Next` 交给其后各层；`c.Next` 返回后，上游采集库把请求的上下文换回进入时的那一个。
-4. **记录与结束**：`c.Next` 返回后，上游采集库按写出者持有的状态码与错误列表定跨度状态与属性，记录[请求计量](#请求计量)的各个直方图，随后结束跨度。
+4. **记录与结束**：`c.Next` 返回后，上游采集库按写出者持有的状态码与错误列表定跨度状态与属性，调用本模块的计量属性函数取 `speed.operation.id`，把它与自己的属性一起记进[请求计量](#请求计量)的各个直方图，随后结束跨度。
 
 **守护层**的动作按序如下：
 
@@ -456,7 +456,7 @@ type Config struct {
 
 ### 请求计量
 
-请求计量由上游采集库产出，本模块不增删仪器、不改属性、不装 View（[ADR-observability-request-layer](../../adr/adr-observability-request-layer.md)）。每个请求在下列直方图各记一次，仪器作用域名是上游采集库自己的 `go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin`，不是本模块的名字；服务端跨度的作用域名与它相同。
+请求计量由上游采集库产出，本模块不增删仪器、不装 View，只经上游采集库的计量属性选项补一个属性 `speed.operation.id`（[ADR-observability-request-layer](../../adr/adr-observability-request-layer.md)、[ADR-observability-instruments](../../adr/adr-observability-instruments.md)）。每个请求在下列直方图各记一次，仪器作用域名是上游采集库自己的 `go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin`，不是本模块的名字；服务端跨度的作用域名与它相同。
 
 | 仪器 | 单位 | 记录的值 |
 |---|---|---|
@@ -464,7 +464,7 @@ type Config struct {
 | `http.server.request.body.size` | `By` | 请求的 `ContentLength`；长度未知（`-1`）时不记该请求的样本 |
 | `http.server.response.body.size` | `By` | 写出者的 `Size`，没有写出响应体时记 `0` |
 
-属性集合是上游采集库的，各仪器相同，当前如下表；它是说明而不是对集合的承诺，上游采集库换版可以增删（[ADR-observability-instruments](../../adr/adr-observability-instruments.md)）：
+属性集合各仪器相同，当前如下表。`speed.operation.id` 是本模块补的，是对外的承诺；其余属性是上游采集库的，表里写的是说明而不是对集合的承诺，上游采集库换版可以增删（[ADR-observability-instruments](../../adr/adr-observability-instruments.md)）：
 
 | 属性 | 取值 |
 |---|---|
@@ -474,14 +474,15 @@ type Config struct {
 | `url.scheme` | 请求的 scheme；服务端名留空，计量不带 `server.address` 与 `server.port` |
 | `network.protocol.name`、`network.protocol.version` | 请求的协议名与版本 |
 | `error.type` | 请求带有错误，或请求的原上下文已被取消时 |
+| `speed.operation.id` | 请求匹配的操作路由声明的操作 ID，在 `c.Next` 返回之后由 `http.OperationOf` 读出（见 [http](http/design-http.md)）；它报告没有操作 ID 时不带，即普通路由、没有匹配的路由，以及操作 handler 写下 ID 之前就结束的请求；声明的 ID 为空串时取空串 |
 
-**属性集合不是闭集。** `http.route` 的取值个数以登记的路由数为上界，随宿主登记的路由而变，不随流量增长；宿主改动路由，看板与告警里引用它的地方随之改动。请求计量不带 `server.address` 与 `server.port`；服务端跨度的这两个属性取自请求的 `Host` 头，调用方可写，取值随调用方写下的主机名增长，宿主在反向代理之后固定 `Host` 时才有界。
+**属性集合不是闭集。** `http.route` 的取值个数以登记的路由数为上界，随宿主登记的路由而变，不随流量增长；`speed.operation.id` 的取值个数以宿主声明的操作数为上界，同样不随流量增长；宿主改动路由，看板与告警里引用它的地方随之改动。请求计量不带 `server.address` 与 `server.port`；服务端跨度的这两个属性取自请求的 `Host` 头，调用方可写，取值随调用方写下的主机名增长，宿主在反向代理之后固定 `Host` 时才有界。
 
 **不携带租户。** 租户标识的取值个数与租户数同阶，不进这个最热的信号（[ADR-observability-instruments](../../adr/adr-observability-instruments.md)）。
 
 方法折叠把方法维度限制在标准方法与一个固定值之内；状态码本身就是闭集。除此之外本模块不限制任何属性的基数，业务模块自报的属性也不在它的管辖内。
 
-**桶边界以秒计，由上游采集库为请求时长给出**：`0.005`、`0.01`、`0.025`、`0.05`、`0.075`、`0.1`、`0.25`、`0.5`、`0.75`、`1`、`2.5`、`5`、`7.5`、`10`。上游 SDK 的默认边界是为毫秒准备的，第一个有限桶止于 `5`，以秒记录时五秒以下的请求会全部落进同一个桶；上游采集库显式给出这一组边界。仪器的名称、单位与这一组边界由测试钉住（`pkg/observability/otel/layer_test.go` 的 `TestTheRequestDurationBucketsAreInSeconds`、`TestTheRequestDurationInstrumentKeepsItsNameUnitAndSeconds`），上游采集库换版改动它们时测试失败；`http.server.request.body.size`、`http.server.response.body.size` 与属性集合不在测试钉住之列。
+**桶边界以秒计，由上游采集库为请求时长给出**：`0.005`、`0.01`、`0.025`、`0.05`、`0.075`、`0.1`、`0.25`、`0.5`、`0.75`、`1`、`2.5`、`5`、`7.5`、`10`。上游 SDK 的默认边界是为毫秒准备的，第一个有限桶止于 `5`，以秒记录时五秒以下的请求会全部落进同一个桶；上游采集库显式给出这一组边界。仪器的名称、单位与这一组边界由测试钉住（`pkg/observability/otel/layer_test.go` 的 `TestTheRequestDurationBucketsAreInSeconds`、`TestTheRequestDurationInstrumentKeepsItsNameUnitAndSeconds`），上游采集库换版改动它们时测试失败；`http.server.request.body.size`、`http.server.response.body.size` 与上游给出的属性不在测试钉住之列，`speed.operation.id` 的有无与取值由本模块的测试钉住。
 
 上游采集库在响应体大小、路由属性、方法与作用域名上的行为见[非保证](#非保证)的“请求计量与服务端跨度的行为是上游采集库的，本模块不修补”一条。
 
@@ -622,7 +623,7 @@ type Config struct {
 | 被忽略的标准变量的告警 | 已实现 | `pkg/observability/otel/variables.go` `overriddenVariables`、`ignoredVariables`、`warnIgnoredVariables`、`pkg/observability/otlp/variables.go` `overriddenVariables`、`ignoredVariables`、`warnIgnoredVariables` |
 | 转发包装、导出失败的上报、停机时的截断与关闭的截留 | 已实现 | `pkg/observability/otel/wrapper.go` `spanExporter`、`metricExporter`、`cutoff`、`notifier` |
 | 请求路径的采集层 | 已实现 | `pkg/observability/otel/layer.go` `(*providers).layers`、`attach`、`instrumentation`、`guard`、`attrEndpointName`、`attrURLPath`、`redactPath`、`credentialSegmentPrefix` |
-| 请求计量 | 已实现 | 由上游采集库产出，`pkg/observability/otel/layer.go` `(*providers).instrumentation` 交给它 tracer provider、meter provider 与传播器；名称、单位与桶边界的钉住见 `pkg/observability/otel/layer_test.go` `TestTheRequestDurationBucketsAreInSeconds`、`TestTheRequestDurationInstrumentKeepsItsNameUnitAndSeconds` |
+| 请求计量 | 已实现 | 由上游采集库产出，`pkg/observability/otel/layer.go` `(*providers).instrumentation` 交给它 tracer provider、meter provider、传播器与取 `speed.operation.id` 的计量属性函数；名称、单位与桶边界的钉住见 `pkg/observability/otel/layer_test.go` `TestTheRequestDurationBucketsAreInSeconds`、`TestTheRequestDurationInstrumentKeepsItsNameUnitAndSeconds` |
 | 配置声明与解读 | 已实现 | `pkg/observability/otel/config.go` `Config`、`schema`、`pkg/observability/otlp/otlp.go` `Config`、`read`、`validateEndpoint`、`headerMap`、`loadTLS`、`tlsMaterial`、`pkg/observability/stdout/stdout.go` `Config` |
 | OTLP 导出后端 | 已实现 | `pkg/observability/otlp/exporters.go` `newExporters`、`warnPlaintextHeaders`、`loopbackHost`、`build`、`clientTLS`、`probe`、`dialAddress` |
 | `otlp` 的 `headers` 脱敏登记 | 已实现 | `pkg/observability/otlp/exporters.go` `registerHeaderSecrets` |

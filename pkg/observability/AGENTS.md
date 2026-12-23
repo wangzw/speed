@@ -135,13 +135,21 @@ assembly-time diagnostics architecture.
   send to.
 - **The request instruments and the server span are the upstream gin
   instrumentation's; this module adds the endpoint name and rewrites two span
-  attributes.** The outer layer is `otelgin.Middleware` configured with this
-  module's tracer provider, meter provider and propagator and an empty server
-  name; the one attribute this module adds to the span is `speed.endpoint.name`,
-  written by the guard, and the guard rewrites `url.path` and `url.query` as
-  described below. No OpenTelemetry View, no `c.Writer` wrapper, no
+  attributes, and adds the operation ID to the request metrics.** The outer
+  layer is `otelgin.Middleware` configured with this module's tracer provider,
+  meter provider and propagator, a metric-attribute function and an empty
+  server name; the one attribute this module adds to the span is
+  `speed.endpoint.name`, written by the guard, and the guard rewrites
+  `url.path` and `url.query` as described below. The one attribute it adds to
+  the request metrics is `speed.operation.id`: the function, given through
+  `otelgin.WithGinMetricAttributeFn`, reads `http.OperationOf` after `c.Next`
+  returns and adds the ID when that reports one, a declared empty ID as an
+  empty value; a plain route, no matched route, or a request that ended before
+  its operation handler wrote the ID carries none. The upstream appends it to
+  all three request histograms. No OpenTelemetry View, no `c.Writer` wrapper, no
   `WriteHeaderNow` trick and no span-name formatter override: each would put a
-  copy of the upstream's behaviour here, to be kept in step with it. The
+  copy of the upstream's behaviour here, to be kept in step with it. Apart
+  from `speed.operation.id`, bounded by the operations the host declares, the
   attribute set is the upstream's and is not closed: on the span `http.route`
   takes the templates the host registers and `server.address` and, for a
   non-default port, `server.port` take the `Host` the caller wrote, while the
@@ -149,8 +157,9 @@ assembly-time diagnostics architecture.
   server name is empty. The
   duration histogram's name, unit and bucket boundaries are pinned
   (`TestTheRequestDurationBucketsAreInSeconds`,
-  `TestTheRequestDurationInstrumentKeepsItsNameUnitAndSeconds`); the attribute
-  set and the `http.server.request.body.size` and `http.server.response.body.size`
+  `TestTheRequestDurationInstrumentKeepsItsNameUnitAndSeconds`), and so is the
+  operation attribute; the upstream's attributes and the
+  `http.server.request.body.size` and `http.server.response.body.size`
   instruments are not, so a new version of the upstream
   instrumentation changes what hosts' dashboards read and is read against its
   release notes. The spans and instruments carry the upstream's scope name, not
@@ -174,8 +183,9 @@ assembly-time diagnostics architecture.
   made to agree here.
 - **The request layers are `gin.HandlerFunc`s, and neither wraps `c.Writer`.**
   The outer layer (`instrumentation`) is the upstream middleware alone,
-  configured with this module's tracer provider, meter provider and propagator
-  and an empty server name. The guard (`guard`) stands inside it and does three
+  configured with this module's tracer provider, meter provider and propagator,
+  the metric-attribute function that reads `http.OperationOf`, and an empty
+  server name. The guard (`guard`) stands inside it and does three
   things: it writes `speed.endpoint.name` onto the span, it rewrites the span's
   `url.path` and `url.query`, and it binds the trace and span identifiers into
   the request context for the log module. For `url.path`, every segment that

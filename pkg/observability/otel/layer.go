@@ -19,6 +19,8 @@ import (
 // the only place the span records which endpoint a request arrived on.
 var attrEndpointName = attribute.Key("speed.endpoint.name")
 
+var attrOperationID = attribute.Key("speed.operation.id")
+
 var (
 	attrURLPath  = attribute.Key("url.path")
 	attrURLQuery = attribute.Key("url.query")
@@ -81,6 +83,13 @@ func (p *providers) instrumentation() http.Middleware {
 			otelgin.WithTracerProvider(p.tp),
 			otelgin.WithMeterProvider(p.mp),
 			otelgin.WithPropagators(observability.Propagator()),
+			otelgin.WithGinMetricAttributeFn(func(c *gin.Context) []attribute.KeyValue {
+				id, ok := http.OperationOf(c.Request.Context())
+				if !ok {
+					return nil
+				}
+				return []attribute.KeyValue{attrOperationID.String(id)}
+			}),
 		),
 	}
 }
