@@ -12,6 +12,7 @@ import (
 
 	speedhttp "github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/mcp/events"
+	"github.com/vislake/speed/pkg/mcp/eventsclient"
 )
 
 const (
@@ -130,7 +131,7 @@ func (f *streamFrames) setDeadlineLocked(deadline time.Time) error {
 func (f *streamFrames) active(cursor string, truncated bool) error {
 	body, err := marshalStreamFrame(streamNotification{
 		JSONRPC: "2.0",
-		Method:  "notifications/events/active",
+		Method:  eventsclient.MethodActive,
 		Params: streamActiveParams{
 			Cursor:      cursor,
 			Truncated:   truncated,
@@ -155,7 +156,7 @@ func (f *streamFrames) active(cursor string, truncated bool) error {
 func (f *streamFrames) event(name string, event events.Event, data json.RawMessage) error {
 	body, err := marshalStreamFrame(streamNotification{
 		JSONRPC: "2.0",
-		Method:  "notifications/events/event",
+		Method:  eventsclient.MethodEvent,
 		Params: streamEventParams{
 			EventID:   event.ID,
 			Name:      name,
@@ -174,7 +175,7 @@ func (f *streamFrames) event(name string, event events.Event, data json.RawMessa
 func (f *streamFrames) beat(cursor string) error {
 	body, err := marshalStreamFrame(streamNotification{
 		JSONRPC: "2.0",
-		Method:  "notifications/events/heartbeat",
+		Method:  eventsclient.MethodHeartbeat,
 		Params:  streamHeartbeatParams{Cursor: cursor, Meta: f.meta()},
 	})
 	if err != nil {
@@ -186,7 +187,7 @@ func (f *streamFrames) beat(cursor string) error {
 func (f *streamFrames) failed(reason *jsonrpc.Error) error {
 	body, err := marshalStreamFrame(streamNotification{
 		JSONRPC: "2.0",
-		Method:  "notifications/events/error",
+		Method:  eventsclient.MethodError,
 		Params:  streamErrorParams{Error: reason, Meta: f.meta()},
 	})
 	if err != nil {
@@ -198,7 +199,7 @@ func (f *streamFrames) failed(reason *jsonrpc.Error) error {
 func (f *streamFrames) terminated(reason *jsonrpc.Error) error {
 	body, err := marshalStreamFrame(streamNotification{
 		JSONRPC: "2.0",
-		Method:  "notifications/events/terminated",
+		Method:  eventsclient.MethodTerminated,
 		Params:  streamErrorParams{Error: reason, Meta: f.meta()},
 	})
 	if err != nil {
@@ -212,7 +213,7 @@ func (f *streamFrames) end() error {
 		JSONRPC: "2.0",
 		ID:      f.id.Raw(),
 		Result: streamResultBody{
-			ResultType: "complete",
+			ResultType: eventsclient.ResultTypeComplete,
 			Meta:       f.meta(),
 		},
 	})

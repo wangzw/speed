@@ -18,6 +18,7 @@ import (
 	"github.com/vislake/speed/pkg/authn/authntest"
 	"github.com/vislake/speed/pkg/core/coretest"
 	speedhttp "github.com/vislake/speed/pkg/http"
+	"github.com/vislake/speed/pkg/mcp/eventsclient"
 	"github.com/vislake/speed/pkg/tenant"
 )
 
@@ -59,12 +60,12 @@ func TestGuardStatusVerdicts(t *testing.T) {
 		{name: "ok", status: nethttp.StatusOK},
 		{name: "created", status: nethttp.StatusCreated},
 		{name: "no content", status: nethttp.StatusNoContent},
-		{name: "bad request", status: nethttp.StatusBadRequest, code: guardInvalidParamsCode},
-		{name: "unauthorized", status: nethttp.StatusUnauthorized, code: guardForbiddenCode, unauth: true},
-		{name: "forbidden", status: nethttp.StatusForbidden, code: guardForbiddenCode},
-		{name: "not found", status: nethttp.StatusNotFound, code: guardForbiddenCode},
-		{name: "gone", status: nethttp.StatusGone, code: guardForbiddenCode},
-		{name: "unprocessable", status: nethttp.StatusUnprocessableEntity, code: guardInvalidParamsCode},
+		{name: "bad request", status: nethttp.StatusBadRequest, code: eventsclient.CodeInvalidParams},
+		{name: "unauthorized", status: nethttp.StatusUnauthorized, code: eventsclient.CodeForbidden, unauth: true},
+		{name: "forbidden", status: nethttp.StatusForbidden, code: eventsclient.CodeForbidden},
+		{name: "not found", status: nethttp.StatusNotFound, code: eventsclient.CodeForbidden},
+		{name: "gone", status: nethttp.StatusGone, code: eventsclient.CodeForbidden},
+		{name: "unprocessable", status: nethttp.StatusUnprocessableEntity, code: eventsclient.CodeInvalidParams},
 		{name: "redirect", status: nethttp.StatusFound, wantErr: true},
 		{name: "too many requests", status: nethttp.StatusTooManyRequests, wantErr: true},
 		{name: "server error", status: nethttp.StatusInternalServerError, wantErr: true},
@@ -451,7 +452,7 @@ func TestGuardTenantComesFromTheToken(t *testing.T) {
 		if err != nil {
 			t.Fatalf("the guard run returned %v", err)
 		}
-		if ruling.refusal == nil || ruling.refusal.Code != guardForbiddenCode {
+		if ruling.refusal == nil || ruling.refusal.Code != eventsclient.CodeForbidden {
 			t.Fatalf("the verdict is %+v, want the Forbidden refusal", ruling)
 		}
 		if ruling.unauthenticated {
@@ -480,7 +481,7 @@ func TestGuardArgumentRefusalIsInvalidParams(t *testing.T) {
 			if err != nil {
 				t.Fatalf("the guard run returned %v", err)
 			}
-			if ruling.refusal == nil || ruling.refusal.Code != guardInvalidParamsCode {
+			if ruling.refusal == nil || ruling.refusal.Code != eventsclient.CodeInvalidParams {
 				t.Fatalf("the verdict is %+v, want the invalid-params refusal", ruling)
 			}
 			if ruling.unauthenticated {
@@ -504,7 +505,7 @@ func TestGuardTenantFailuresMakeNoRequest(t *testing.T) {
 		if err != nil {
 			t.Fatalf("the guard run returned %v", err)
 		}
-		if ruling.refusal == nil || ruling.refusal.Code != guardForbiddenCode ||
+		if ruling.refusal == nil || ruling.refusal.Code != eventsclient.CodeForbidden ||
 			ruling.unauthenticated {
 			t.Errorf("the verdict is %+v, want the Forbidden refusal", ruling)
 		}
@@ -526,7 +527,7 @@ func TestGuardTenantFailuresMakeNoRequest(t *testing.T) {
 		if err != nil {
 			t.Fatalf("the guard run returned %v", err)
 		}
-		if ruling.refusal == nil || ruling.refusal.Code != guardForbiddenCode ||
+		if ruling.refusal == nil || ruling.refusal.Code != eventsclient.CodeForbidden ||
 			ruling.unauthenticated {
 			t.Errorf("the verdict is %+v, want the Forbidden refusal", ruling)
 		}
@@ -544,7 +545,7 @@ func TestGuardTenantFailuresMakeNoRequest(t *testing.T) {
 		if err != nil {
 			t.Fatalf("the guard run returned %v", err)
 		}
-		if ruling.refusal == nil || ruling.refusal.Code != guardForbiddenCode ||
+		if ruling.refusal == nil || ruling.refusal.Code != eventsclient.CodeForbidden ||
 			ruling.unauthenticated {
 			t.Errorf("the verdict is %+v, want the Forbidden refusal", ruling)
 		}
@@ -565,7 +566,7 @@ func TestGuardTenantFailuresMakeNoRequest(t *testing.T) {
 		if err != nil {
 			t.Fatalf("the guard run returned %v", err)
 		}
-		if ruling.refusal == nil || ruling.refusal.Code != guardForbiddenCode ||
+		if ruling.refusal == nil || ruling.refusal.Code != eventsclient.CodeForbidden ||
 			ruling.unauthenticated {
 			t.Errorf("the verdict is %+v, want the Forbidden refusal", ruling)
 		}
@@ -584,7 +585,7 @@ func TestGuardTenantFailuresMakeNoRequest(t *testing.T) {
 		if err != nil {
 			t.Fatalf("the guard run returned %v", err)
 		}
-		if ruling.refusal == nil || ruling.refusal.Code != guardForbiddenCode ||
+		if ruling.refusal == nil || ruling.refusal.Code != eventsclient.CodeForbidden ||
 			ruling.unauthenticated {
 			t.Errorf("the verdict is %+v, want the Forbidden refusal", ruling)
 		}
@@ -606,7 +607,7 @@ func TestGuardTenantFailuresMakeNoRequest(t *testing.T) {
 		if err != nil {
 			t.Fatalf("the guard run returned %v", err)
 		}
-		if ruling.refusal == nil || ruling.refusal.Code != guardForbiddenCode ||
+		if ruling.refusal == nil || ruling.refusal.Code != eventsclient.CodeForbidden ||
 			ruling.unauthenticated {
 			t.Errorf("the verdict is %+v, want the Forbidden refusal", ruling)
 		}

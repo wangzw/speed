@@ -13,12 +13,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 
 	speedhttp "github.com/vislake/speed/pkg/http"
+	"github.com/vislake/speed/pkg/mcp/eventsclient"
 	"github.com/vislake/speed/pkg/tenant"
-)
-
-const (
-	guardForbiddenCode     int64 = -32024
-	guardInvalidParamsCode int64 = -32602
 )
 
 type guardCheck struct {
@@ -62,12 +58,12 @@ func (t *tool) makeGuard(eventName string, dispatcher speedhttp.Dispatcher,
 		req := r.WithContext(guardCtx)
 		filtered, err := guardArgumentObject(t, arguments)
 		if err != nil {
-			return verdict{refusal: guardJSONError(guardInvalidParamsCode,
+			return verdict{refusal: guardJSONError(eventsclient.CodeInvalidParams,
 				"the subscription's arguments are not a JSON object")}, nil
 		}
 		values, err := t.argumentValues(filtered)
 		if err != nil {
-			return verdict{refusal: guardJSONError(guardInvalidParamsCode, err.Error())}, nil
+			return verdict{refusal: guardJSONError(eventsclient.CodeInvalidParams, err.Error())}, nil
 		}
 		tenantName, err := t.tenantName(req, names)
 		if err != nil {
@@ -75,7 +71,7 @@ func (t *tool) makeGuard(eventName string, dispatcher speedhttp.Dispatcher,
 			if errors.As(err, &unavailable) {
 				return verdict{}, err
 			}
-			return verdict{refusal: guardJSONError(guardForbiddenCode, err.Error())}, nil
+			return verdict{refusal: guardJSONError(eventsclient.CodeForbidden, err.Error())}, nil
 		}
 		replay, cancel, err := t.buildReplay(req, values, tenantName)
 		if err != nil {
@@ -150,17 +146,17 @@ func guardStatusVerdict(status int) (verdict, error) {
 		return verdict{}, nil
 	case status == nethttp.StatusUnauthorized:
 		return verdict{
-			refusal: guardJSONError(guardForbiddenCode,
+			refusal: guardJSONError(eventsclient.CodeForbidden,
 				"the guard endpoint did not authenticate the caller"),
 			unauthenticated: true,
 		}, nil
 	case status == nethttp.StatusForbidden || status == nethttp.StatusNotFound ||
 		status == nethttp.StatusGone:
-		return verdict{refusal: guardJSONError(guardForbiddenCode,
+		return verdict{refusal: guardJSONError(eventsclient.CodeForbidden,
 			"the guard endpoint refused the subscription")}, nil
 	case status == nethttp.StatusBadRequest ||
 		status == nethttp.StatusUnprocessableEntity:
-		return verdict{refusal: guardJSONError(guardInvalidParamsCode,
+		return verdict{refusal: guardJSONError(eventsclient.CodeInvalidParams,
 			"the guard endpoint rejected the subscription's arguments")}, nil
 	default:
 		if text := nethttp.StatusText(status); text != "" {

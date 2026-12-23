@@ -20,6 +20,7 @@ import (
 
 	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/mcp/events"
+	"github.com/vislake/speed/pkg/mcp/eventsclient"
 )
 
 type streamFrameRecorder struct {
@@ -553,7 +554,7 @@ func TestStreamFramesRefusalWriteUsesTheDrainDeadline(t *testing.T) {
 		if err := frames.beginWrite(); err != nil {
 			t.Fatalf("beginning the refusal write: %v", err)
 		}
-		refusalFor(&jsonrpc.Error{Code: streamNotFoundCode, Message: "ended"}).write(writer, id)
+		refusalFor(&jsonrpc.Error{Code: eventsclient.CodeNotFound, Message: "ended"}).write(writer, id)
 		want := drainAt.Add(streamDrainWriteTimeout)
 		if got := writer.lastWriteDeadline(); !got.Equal(want) {
 			t.Errorf("the refusal was written under deadline %v, want %v", got, want)

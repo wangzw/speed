@@ -16,6 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 
 	"github.com/vislake/speed/pkg/mcp/events"
+	"github.com/vislake/speed/pkg/mcp/eventsclient"
 )
 
 type writtenTestKey struct{}
@@ -594,7 +595,7 @@ func TestSubscriptionWrittenEndedMidPage(t *testing.T) {
 					return verdict{}, nil
 				}
 				return verdict{refusal: &jsonrpc.Error{
-					Code: guardForbiddenCode, Message: "revoked",
+					Code: eventsclient.CodeForbidden, Message: "revoked",
 				}}, nil
 			}
 			rec.onEvent = func(index int, event events.Event) {
@@ -616,8 +617,8 @@ func TestSubscriptionWrittenEndedMidPage(t *testing.T) {
 				t.Errorf("Written received %+v, want only %v", calls[0].events, evs[0])
 			}
 			frames := requireFrames(t, rec, "active", "event", "terminated", "end")
-			if frames[2].reason == nil || frames[2].reason.Code != guardForbiddenCode {
-				t.Errorf("the terminated reason is %v, want code %d", frames[2].reason, guardForbiddenCode)
+			if frames[2].reason == nil || frames[2].reason.Code != eventsclient.CodeForbidden {
+				t.Errorf("the terminated reason is %v, want code %d", frames[2].reason, eventsclient.CodeForbidden)
 			}
 			trace := src.stream.traceSnapshot()
 			written, closeAt := traceIndex(trace, "written"), traceIndex(trace, "close")

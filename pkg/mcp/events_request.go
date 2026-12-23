@@ -14,14 +14,11 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/vislake/speed/pkg/mcp/eventsclient"
 )
 
 const (
-	eventsProtocolVersion = "2026-07-28"
-
-	streamNotFoundCode  = -32023
-	streamForbiddenCode = -32024
-
 	streamHeartbeatDefault = 30 * time.Second
 	streamHeartbeatMin     = 10 * time.Second
 	streamHeartbeatMax     = 60 * time.Second
@@ -49,8 +46,8 @@ type refusal struct {
 
 func isModern(r *nethttp.Request, message *jsonrpc.Request) bool {
 	if r != nil {
-		for _, version := range r.Header.Values("Mcp-Protocol-Version") {
-			if version >= eventsProtocolVersion {
+		for _, version := range r.Header.Values(eventsclient.HeaderProtocolVersion) {
+			if version >= eventsclient.ProtocolVersion {
 				return true
 			}
 		}
@@ -64,7 +61,7 @@ func isModern(r *nethttp.Request, message *jsonrpc.Request) bool {
 		return false
 	}
 	version, ok := streamJSONString(raw)
-	return ok && version >= eventsProtocolVersion
+	return ok && version >= eventsclient.ProtocolVersion
 }
 
 func checkStreamRequest(r *nethttp.Request, message *jsonrpc.Request,
@@ -83,7 +80,7 @@ func checkStreamRequest(r *nethttp.Request, message *jsonrpc.Request,
 			text:   "Accept must contain both 'application/json' and 'text/event-stream'",
 		}
 	}
-	headerVersions := r.Header.Values("Mcp-Protocol-Version")
+	headerVersions := r.Header.Values(eventsclient.HeaderProtocolVersion)
 	switch len(headerVersions) {
 	case 0:
 		return request, streamHeaderMismatch("the Mcp-Protocol-Version header is required")
@@ -115,9 +112,9 @@ func checkStreamRequest(r *nethttp.Request, message *jsonrpc.Request,
 			"the Mcp-Protocol-Version header %q does not match _meta %s %q",
 			headerVersion, mcpsdk.MetaKeyProtocolVersion, metaVersion))
 	}
-	if metaVersion != eventsProtocolVersion {
+	if metaVersion != eventsclient.ProtocolVersion {
 		data, _ := json.Marshal(mcpsdk.UnsupportedProtocolVersionData{
-			Supported: []string{eventsProtocolVersion},
+			Supported: []string{eventsclient.ProtocolVersion},
 			Requested: metaVersion,
 		})
 		return request, refusalFor(&jsonrpc.Error{
@@ -127,7 +124,7 @@ func checkStreamRequest(r *nethttp.Request, message *jsonrpc.Request,
 		})
 	}
 
-	methodHeaders := r.Header.Values("Mcp-Method")
+	methodHeaders := r.Header.Values(eventsclient.HeaderMethod)
 	switch len(methodHeaders) {
 	case 0:
 		return request, streamHeaderMismatch("the Mcp-Method header is required")
@@ -157,7 +154,7 @@ func checkStreamRequest(r *nethttp.Request, message *jsonrpc.Request,
 	}
 	request.name = name
 
-	nameHeaders := r.Header.Values("Mcp-Name")
+	nameHeaders := r.Header.Values(eventsclient.HeaderName)
 	switch len(nameHeaders) {
 	case 0:
 		return request, streamHeaderMismatch("the Mcp-Name header is required")
@@ -202,7 +199,7 @@ func checkStreamRequest(r *nethttp.Request, message *jsonrpc.Request,
 	}
 	if !offered {
 		return request, refusalFor(&jsonrpc.Error{
-			Code:    streamNotFoundCode,
+			Code:    eventsclient.CodeNotFound,
 			Message: fmt.Sprintf("the server does not offer the event type %q", name),
 			Data:    json.RawMessage(`{"kind":"event"}`),
 		})
@@ -247,7 +244,7 @@ func refusalFor(err *jsonrpc.Error) *refusal {
 	case mcpsdk.CodeHeaderMismatch, mcpsdk.CodeUnsupportedProtocolVersion,
 		jsonrpc.CodeInvalidParams:
 		status = nethttp.StatusBadRequest
-	case streamNotFoundCode, streamForbiddenCode, jsonrpc.CodeInternalError:
+	case eventsclient.CodeNotFound, eventsclient.CodeForbidden, jsonrpc.CodeInternalError:
 		status = nethttp.StatusOK
 	}
 	return &refusal{status: status, err: err}

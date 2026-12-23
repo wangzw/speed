@@ -14,6 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 
 	"github.com/vislake/speed/pkg/mcp/events"
+	"github.com/vislake/speed/pkg/mcp/eventsclient"
 )
 
 // recheckStream implements events.Rechecker over a fakeSource and detects a
@@ -349,17 +350,17 @@ func TestRecheckRefusalEndsSubscription(t *testing.T) {
 		{
 			name: "403 terminates with -32024 and the final result",
 			answer: verdict{refusal: &jsonrpc.Error{
-				Code: guardForbiddenCode, Message: "revoked",
+				Code: eventsclient.CodeForbidden, Message: "revoked",
 			}},
 			wantKinds: []string{"active", "terminated", "end"},
-			wantCode:  guardForbiddenCode,
+			wantCode:  eventsclient.CodeForbidden,
 			reason:    "access_lost",
 		},
 		{
 			name: "401 ends with the final result alone",
 			answer: verdict{
 				refusal: &jsonrpc.Error{
-					Code: guardForbiddenCode, Message: "unauthenticated",
+					Code: eventsclient.CodeForbidden, Message: "unauthenticated",
 				},
 				unauthenticated: true,
 			},

@@ -14,6 +14,8 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+
+	"github.com/vislake/speed/pkg/mcp/eventsclient"
 )
 
 const (
@@ -498,7 +500,7 @@ func streamRequestTestTableRefusals() []streamRequestTestRefusalCase {
 				}, nil)
 			},
 			status: nethttp.StatusOK,
-			code:   streamNotFoundCode,
+			code:   eventsclient.CodeNotFound,
 			data:   `{"kind":"event"}`,
 		},
 		{
@@ -788,6 +790,25 @@ func TestStreamRequestNameHeader(t *testing.T) {
 		}
 		if got.name != unicodeName {
 			t.Errorf("the request name is %q, want %q", got.name, unicodeName)
+		}
+	})
+	t.Run("base64 lookalike name", func(t *testing.T) {
+		const lookalike = "=?base64?d29ya2Vycw==?="
+		encoded := "=?base64?" + base64.StdEncoding.EncodeToString([]byte(lookalike)) + "?="
+		req, message := streamRequestTestFixture(t, `"name-lookalike"`, streamRequestTestParams(t,
+			func(params map[string]json.RawMessage) {
+				params["name"] = json.RawMessage(strconv.Quote(lookalike))
+			}, nil))
+		req.Header.Set("Mcp-Name", encoded)
+		lookup := streamRequestTestLookup(t, map[string]string{
+			lookalike: `{"type":"object"}`,
+		})
+		got, refusal := checkStreamRequest(req, message, lookup)
+		if refusal != nil {
+			t.Fatalf("checkStreamRequest refused the Base64 lookalike name: %+v", refusal)
+		}
+		if got.name != lookalike {
+			t.Errorf("the request name is %q, want %q", got.name, lookalike)
 		}
 	})
 	t.Run("wrong base64 name", func(t *testing.T) {
@@ -1138,8 +1159,8 @@ func TestStreamRequestRefusalReturnsNameAndID(t *testing.T) {
 			if refusal == nil || refusal.err == nil {
 				t.Fatal("checkStreamRequest accepted an unknown name")
 			}
-			if refusal.err.Code != streamNotFoundCode {
-				t.Errorf("the refusal code is %d, want %d", refusal.err.Code, streamNotFoundCode)
+			if refusal.err.Code != eventsclient.CodeNotFound {
+				t.Errorf("the refusal code is %d, want %d", refusal.err.Code, eventsclient.CodeNotFound)
 			}
 			if got.name != "missing.event" {
 				t.Errorf("the returned request names %q, want missing.event", got.name)

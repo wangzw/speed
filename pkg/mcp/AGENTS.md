@@ -7,10 +7,11 @@ named `mcp`.
 
 A host names it in a command; a module imports it only to declare
 `Instructions`. A module that offers events imports `pkg/mcp/events`, which
-carries no SDK. The pure subpackage `pkg/mcp/manifest` builds tool manifests and
-is shared with offline generation, so the official Go SDK and its dependencies
-enter the closure of a binary that assembles this module or imports
-`pkg/mcp/manifest`.
+carries no SDK. A host's tests list and subscribe to events through
+`pkg/mcp/eventsclient`, which carries no SDK either. The pure subpackage
+`pkg/mcp/manifest` builds tool manifests and is shared with offline generation,
+so the official Go SDK and its dependencies enter the closure of a binary that
+assembles this module or imports `pkg/mcp/manifest`.
 
 ## Configuration
 
@@ -192,6 +193,12 @@ is told of no extension, and its methods are unknown to it.
   notifications. The header, version and metadata checks the SDK makes for other
   requests are made here for this one; a change to either side needs a look at
   the other. `events/list` and the extension's declaration go through the SDK.
+- **The wire constants are defined once, in `pkg/mcp/eventsclient`.** The
+  protocol version, extension id, method names, header names, `_meta` keys and
+  error codes this module answers with come from there, and a test pins the
+  ones the SDK also defines to the SDK's values. A change to the wire form
+  changes the client in the same commit; the conformance test drives this
+  module's server through the client.
 - **The client holds the position.** This module stores no event and no
   subscription. It hands out no position after events it has not yet sent.
 - **Nothing a source or a client does may hold a subscription's other parts.**
@@ -240,9 +247,12 @@ stays out of those closures. `github.com/google/jsonschema-go`, already in the
 SDK's closure, checks the schemas of event types and the arguments of a
 subscription.
 
+`pkg/mcp/eventsclient` imports the standard library alone, which its own
+`deps_test.go` holds; this module imports it for the wire constants.
+
 ## Running the tests
 
 `go -C pkg test ./mcp/...` from the repository root. The cases build a private
 registry per test, and one that starts a listener binds port 0. The `./mcp/...`
-pattern includes `pkg/mcp/manifest`; `env -C pkg golangci-lint run ./mcp/...`
-lints both.
+pattern includes `pkg/mcp/manifest` and `pkg/mcp/eventsclient`;
+`env -C pkg golangci-lint run ./mcp/...` lints them all.

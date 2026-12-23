@@ -36,7 +36,7 @@ mcp 位于入口模块之上：它在配置点名的端点上挂具名的 MCP（
 
 ## 外部接口契约
 
-本模块交付 `events.Registry`，供模块登记 MCP 事件的来源；它定义一种资源类型 `Instructions`，供模块为服务器声明使用说明，并以接口包 `pkg/mcp/events` 规定模块怎样提供 MCP 事件。它对外承诺的是模块名、配置键、资源类型 `Instructions`、导出包 `pkg/mcp/manifest` 的接口、接口包 `pkg/mcp/events` 的接口、把关核对的标记 `GuardCheckOf`、MCP 端点的协议形态、工具的形态与事件订阅的协议行为。
+本模块交付 `events.Registry`，供模块登记 MCP 事件的来源；它定义一种资源类型 `Instructions`，供模块为服务器声明使用说明，并以接口包 `pkg/mcp/events` 规定模块怎样提供 MCP 事件。它对外承诺的是模块名、配置键、资源类型 `Instructions`、导出包 `pkg/mcp/manifest` 的接口、接口包 `pkg/mcp/events` 的接口、导出包 `pkg/mcp/eventsclient` 的接口、把关核对的标记 `GuardCheckOf`、MCP 端点的协议形态、工具的形态与事件订阅的协议行为。
 
 ### 模块
 
@@ -223,6 +223,128 @@ func Ended(reason string) error
 
 `Servers` 点名的服务器不在配置里时记一行 Info，跳过。没有服务器可用的 MCP 事件不提供，来源仍须登记；它的把关接口所在端点也不必声明，端点核对只针对配置中的服务器会提供的 MCP 事件，如同它只针对配置中的服务器上的工具。把关接口是租户寻址的、而装配写不进租户名时，这种 MCP 事件与租户寻址的工具一样不提供，记一行 Warn。没有配置服务器时本模块关闭，声明不核对。
 
+### 导出包 `pkg/mcp/eventsclient`
+
+events 扩展的客户端是导出包 `pkg/mcp/eventsclient`，供使用 MCP 事件的宿主在测试里列出与订阅 MCP 事件，不必各自手写协议。它只 import 标准库。协议常量只在这里定义一次：本模块应答 `events/list` 与 `events/stream` 时用的协议版本、扩展标识、方法名、请求头名、`_meta` 键与错误码都取自这个包；官方 Go SDK 另有定义的几项，由本模块的测试核对两边的值相同。规范换提交时，客户端与服务端在同一次提交里一起改（[ADR-mcp-events](../../adr/adr-mcp-events.md)）。
+
+```go
+const (
+    ProtocolVersion = "2026-07-28"
+    ExtensionID     = "io.modelcontextprotocol/events"
+
+    MethodList       = "events/list"
+    MethodStream     = "events/stream"
+    MethodActive     = "notifications/events/active"
+    MethodEvent      = "notifications/events/event"
+    MethodHeartbeat  = "notifications/events/heartbeat"
+    MethodError      = "notifications/events/error"
+    MethodTerminated = "notifications/events/terminated"
+
+    HeaderProtocolVersion = "Mcp-Protocol-Version"
+    HeaderMethod          = "Mcp-Method"
+    HeaderName            = "Mcp-Name"
+
+    MetaProtocolVersion    = "io.modelcontextprotocol/protocolVersion"
+    MetaClientInfo         = "io.modelcontextprotocol/clientInfo"
+    MetaClientCapabilities = "io.modelcontextprotocol/clientCapabilities"
+    MetaSubscriptionID     = "io.modelcontextprotocol/subscriptionId"
+
+    ResultTypeComplete = "complete"
+    DeliveryPush       = "push"
+
+    CodeHeaderMismatch     = -32020
+    CodeUnsupportedVersion = -32022
+    CodeNotFound           = -32023
+    CodeForbidden          = -32024
+    CodeInvalidParams      = -32602
+    CodeInternalError      = -32603
+)
+
+type Implementation struct {
+    Name, Version string
+}
+
+type Client struct {
+    URL    string       // MCP 服务器的地址
+    HTTP   *http.Client // 为空时用 http.DefaultClient
+    Info   Implementation
+    Header http.Header // 每个请求都带上，例如 Authorization
+}
+
+func (c *Client) List(ctx context.Context, cursor string) (ListResult, error)
+func (c *Client) Stream(ctx context.Context, req StreamRequest) (*Subscription, error)
+
+type ListResult struct {
+    Events     []EventType
+    NextCursor string
+    ResultType string
+}
+
+type EventType struct {
+    Name, Title, Description   string
+    Delivery                   []string
+    InputSchema, PayloadSchema json.RawMessage
+}
+
+type StreamRequest struct {
+    Name              string
+    Arguments         json.RawMessage // 为空时不发
+    Cursor            *string         // 为 nil 时从现有全部事件之后开始
+    MaxAge, Heartbeat time.Duration   // 为零时不发
+}
+
+func (s *Subscription) Next() (Frame, error)
+func (s *Subscription) Close() error
+
+type Frame interface{ /* 封闭，只有下面六种 */ }
+
+type Active struct {
+    Cursor    string
+    Truncated bool
+    Heartbeat time.Duration
+}
+type Event struct {
+    ID, Name, Cursor string
+    Time             time.Time
+    Data             json.RawMessage
+}
+type Heartbeat struct{ Cursor string }
+type StreamError struct {
+    Code    int
+    Message string
+    Data    json.RawMessage
+}
+type Terminated struct {
+    Code    int
+    Message string
+    Data    json.RawMessage
+}
+type Final struct{ ResultType string }
+
+type RPCError struct {
+    Status, Code int
+    Message      string
+    Data         json.RawMessage
+}
+type HTTPError struct {
+    Status int
+    Header http.Header
+    Body   []byte
+}
+
+var (
+    ErrMalformed = errors.New("eventsclient: the answer does not follow the events extension")
+    ErrClosed    = errors.New("eventsclient: the subscription is closed")
+)
+```
+
+- **请求的形态。** 每个请求是一条 JSON-RPC 消息，`_meta` 写协议版本与客户端能力，`Info.Name` 非空时另写客户端信息；请求头写 `Content-Type: application/json`、同时接受 `application/json` 与 `text/event-stream` 的 `Accept`、协议版本与方法名，`events/stream` 另写 `Mcp-Name`，名字不是可打印的 ASCII 或首尾带空白，或名字本身以 `=?base64?` 开头、以 `?=` 结尾时按 `=?base64?…?=` 写出。`Header` 的各项先写入，上面这几个请求头随后写入，不会被它覆盖。events 扩展允许客户端在能力里声明它，但不要求；本客户端不声明，能力写空对象。客户端不发 `initialize`。
+- **`List`。** `cursor` 为空串时不发。答复是 JSON-RPC 错误时返回 `*RPCError`，带 HTTP 状态码；答复的媒体类型不是 `application/json` 时，例如网关的 401 问题文档、协议层的纯文本 415 与 400，返回 `*HTTPError`，应答体至多保留 64 KiB；JSON 答复不是这次请求的 JSON-RPC 应答时，返回包装 `ErrMalformed` 的错误。
+- **`Stream`。** 收到应答头就返回：`text/event-stream` 的应答得到 `*Subscription`；打开之前的拒绝与 `List` 一样返回 `*RPCError` 或 `*HTTPError`；JSON 答复带的是结果而不是错误时，返回包装 `ErrMalformed` 的错误。`MaxAge` 为负，`Heartbeat` 为负或不足 1 毫秒而不为零时，不发请求，直接返回错误。`ctx` 管整个订阅，它结束时订阅随之结束，`Next` 返回包装 `ctx.Err()` 的错误。
+- **`Next`。** 按应答流的次序每次给出一帧：五种通知各对应一种帧，请求的最终结果是 `Final`。`_meta` 里的订阅标识与请求的 `id` 不同、帧解不开或方法不认识时，返回包装 `ErrMalformed` 的错误。`Final` 之后返回 `io.EOF`；应答流在 `Final` 之前结束时，返回包装 `io.ErrUnexpectedEOF` 的错误。返回过错误之后，再调用仍返回错误。
+- **并发。** 字段在第一次调用之后不再改动时，`Client` 的方法可以并发调用。同一个 `Subscription` 的 `Next` 不能并发调用；`Close` 可以在任何协程里调用，也可以重复调用。订阅尚未结束时调用 `Close`，之后 `Next` 返回包装 `ErrClosed` 的错误；已经给出 `Final` 或终态错误之后，`Close` 不改变 `Next` 的结果。在 `Final` 或终态错误之前停止的调用方须调用 `Close`，或者结束 `ctx`；`Next` 给出 `Final` 或终态错误时已自行释放应答。
+- **不做的事。** 重新连接、按标识去重、保存事件位置、心跳超时的判断与按模式核对订阅参数都不做，归调用方。
+
 ### 配置
 
 ```yaml
@@ -396,6 +518,7 @@ JSON-RPC 错误的 HTTP 状态码：`-32020`、`-32022` 与 `-32602` 为 400，�
 | `pkg/http` | `Router` 挂路由，`Dispatcher` 重放，`Spec` 读片段 |
 | `pkg/mcp/manifest` | 本模块的纯子包：从 `http.Spec` 建工具并按装配筛选；本模块与离线生成器共用 |
 | `pkg/mcp/events` | 接口包：MCP 事件的声明、登记与读取接口 |
+| `pkg/mcp/eventsclient` | 导出包：events 扩展的协议常量，本模块应答时取用，与客户端共用这一组定义 |
 | jsonschema-go（[REF-jsonschema-go](../../references.md)） | 启动时核对 MCP 事件的模式，订阅时按 `Arguments` 校验参数；已在官方 Go SDK 的依赖闭包里 |
 | gin（[REF-gin](../../references.md)） | 路由的 handler 是 `gin.HandlerFunc`；已在 `pkg/http` 的依赖闭包里 |
 | `pkg/authn` 根包 | 从 MCP 请求的上下文取身份，读它的限定租户 |
@@ -404,7 +527,7 @@ JSON-RPC 错误的 HTTP 状态码：`-32020`、`-32022` 与 `-32602` 为 400，�
 | `pkg/log` | 可选：SDK 的日志与启动诊断 |
 | 官方 Go SDK（[REF-mcp-go-sdk](../../references.md)） | 协议、可流式 HTTP 传输、工具的登记与分发；events 扩展的声明、`events/list` 的分发与 JSON-RPC 消息的编解码 |
 
-**依赖方向自上而下。** 本模块位于 `pkg/http`、`pkg/authn` 根包、`pkg/tenant` 根包与 `pkg/authz` 根包之上，它们都不 import `pkg/mcp`；`pkg/mcp` 不被任何模块 import。纯子包 `pkg/mcp/manifest` 只 import `pkg/core`、`pkg/http` 与官方 SDK，位于本模块之下；下面的模块同样不得 import 它。SDK 与它的依赖只进 import 本模块或 `pkg/mcp/manifest` 的包的依赖闭包：宿主、为取得 `Instructions` 类型而 import `pkg/mcp` 的模块，以及离线生成工具清单而 import `pkg/mcp/manifest` 的构建工具。`pkg/mcp/deps_test.go` 校验本模块与 `pkg/mcp/manifest` 的直接 import 都在设计的依赖集合内，并校验下面的模块的闭包不含这两者。接口包 `pkg/mcp/events` 只 import 标准库，提供 MCP 事件的模块都可以 import 它，SDK 不会因此进入它们的依赖闭包；`pkg/mcp/events/deps_test.go` 校验它的依赖闭包。
+**依赖方向自上而下。** 本模块位于 `pkg/http`、`pkg/authn` 根包、`pkg/tenant` 根包与 `pkg/authz` 根包之上，它们都不 import `pkg/mcp`；`pkg/mcp` 不被任何模块 import。纯子包 `pkg/mcp/manifest` 只 import `pkg/core`、`pkg/http` 与官方 SDK，位于本模块之下；下面的模块同样不得 import 它。SDK 与它的依赖只进 import 本模块或 `pkg/mcp/manifest` 的包的依赖闭包：宿主、为取得 `Instructions` 类型而 import `pkg/mcp` 的模块，以及离线生成工具清单而 import `pkg/mcp/manifest` 的构建工具。`pkg/mcp/deps_test.go` 校验本模块与 `pkg/mcp/manifest` 的直接 import 都在设计的依赖集合内，并校验下面的模块的闭包不含这两者。接口包 `pkg/mcp/events` 只 import 标准库，提供 MCP 事件的模块都可以 import 它，SDK 不会因此进入它们的依赖闭包；`pkg/mcp/events/deps_test.go` 校验它的依赖闭包。导出包 `pkg/mcp/eventsclient` 同样只 import 标准库，本模块 import 它取协议常量，宿主的测试 import 它订阅事件，SDK 不会因此进入它的依赖闭包；`pkg/mcp/eventsclient/deps_test.go` 校验这一点。
 
 ## UML 图
 
@@ -783,3 +906,4 @@ type call struct {
 | 写出回执 `events.WriteReporter` | 已实现 | `pkg/mcp/events` `WriteReporter`；`pkg/mcp/events_subscription.go`；`pkg/mcp/events_source.go` `sourceCalls` |
 | 来源要求的立即核对 `events.Rechecker` | 已实现 | `pkg/mcp/events` `Rechecker`；`pkg/mcp/events_subscription.go`；`pkg/mcp/events_source.go` `sourceCalls` |
 | 把关核对的标记 `GuardCheckOf` | 已实现 | `pkg/mcp/events_guard.go` `GuardCheckOf`、`(*tool).makeGuard` |
+| events 扩展的客户端与服务端共用的协议常量 | 已实现 | `pkg/mcp/eventsclient` `Client`、`Subscription`；`pkg/mcp/events_serve.go`、`pkg/mcp/events_request.go`、`pkg/mcp/events_frames.go` 取用它的常量 |
