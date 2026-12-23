@@ -20,10 +20,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vislake/speed/pkg/authn/authntest"
+	changelogdb "github.com/vislake/speed/pkg/changelog/db"
+	"github.com/vislake/speed/pkg/config"
+	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/core/coretest"
+	"github.com/vislake/speed/pkg/db"
+	"github.com/vislake/speed/pkg/db/sqlite"
 	"github.com/vislake/speed/pkg/mcp/eventsclient"
-
-	_ "github.com/vislake/speed/pkg/db/sqlite" // registers the sqlite driver these cases write their rows through
+	"github.com/vislake/speed/pkg/notification"
+	notificationinbox "github.com/vislake/speed/pkg/notification/inbox"
+	"github.com/vislake/speed/pkg/tenant"
+	"github.com/vislake/speed/pkg/tenant/catalog"
 )
 
 const e2eMCPEventName = "notification.inbox.message_created"
@@ -557,9 +565,8 @@ func e2eEventInsertRow(t *testing.T, dbPath string, row e2eEventRow) string {
 	if row.Tenant == "" || row.Recipient == "" {
 		t.Fatal("an inserted inbox row needs a tenant and a recipient")
 	}
-	if row.CreatedAt.IsZero() || row.CreatedAt.After(time.Now().Add(-2*time.Second)) {
-		t.Fatalf("the inserted row's write time %v is not at least 2 seconds in the past",
-			row.CreatedAt)
+	if row.CreatedAt.IsZero() {
+		t.Fatal("an inserted inbox row needs a write time")
 	}
 	id := e2eEventUUID(t)
 	params := "null"
@@ -597,6 +604,91 @@ func e2eEventInsertRow(t *testing.T, dbPath string, row e2eEventRow) string {
 		tenantID, id, accountID, "demo.notice", row.Group, row.Title, row.Body,
 		params, "", "e2e-event:"+id, created, created); err != nil {
 		t.Fatalf("inserting the inbox row: %v", err)
+	}
+	return id
+}
+
+// e2eEventWriteRow writes an inbox message with its change-log record through
+// the inbox, in an assembly of this test process over the case's database.
+func e2eEventWriteRow(t *testing.T, server *e2eEventServer, row e2eEventRow) string {
+	t.Helper()
+	if row.Tenant == "" || row.Recipient == "" {
+		t.Fatal("a written inbox row needs a tenant and a recipient")
+	}
+	body, err := json.Marshal(map[string]any{
+		"db": map[string]any{"sqlite": map[string]any{
+			"dsn":            server.dbPath,
+			"encryption-key": e2eEncryptionKey(t, server.configPath),
+		}},
+	})
+	if err != nil {
+		t.Fatalf("encoding the assembly configuration: %v", err)
+	}
+	modules := []core.Module{sqlite.Module(), catalog.Module(), changelogdb.Module(), notificationinbox.Module()}
+	reader := authntest.ConfigReaderAll(t, string(body), modules...)
+	reg := core.New()
+	reg.Register(config.Module())
+	names := make([]string, 0, len(modules))
+	for _, module := range modules {
+		reg.Register(module)
+		names = append(names, module.Name)
+	}
+	reg.Supply(reader, config.ModuleName)
+
+	var id string
+	err = reg.Drive(t.Context(), core.Drive{
+		Depth:        core.StageInit,
+		Participants: names,
+		Action: func(ctx context.Context, reg *core.Registry) error {
+			database, resolveErr := core.Resolve[db.Database](reg)
+			if resolveErr != nil {
+				return resolveErr
+			}
+			roster, rosterErr := core.Resolve[tenant.Catalog](reg)
+			if rosterErr != nil {
+				return rosterErr
+			}
+			inboxFace, inboxErr := core.Resolve[notification.Inbox](reg)
+			if inboxErr != nil {
+				return inboxErr
+			}
+			foundTenant, found, lookupErr := roster.ByName(ctx, row.Tenant)
+			if lookupErr != nil {
+				return fmt.Errorf("looking up the tenant %q: %w", row.Tenant, lookupErr)
+			}
+			if !found {
+				return fmt.Errorf("no tenant is named %q", row.Tenant)
+			}
+			entered, enterErr := roster.Enter(ctx, foundTenant.ID)
+			if enterErr != nil {
+				return fmt.Errorf("entering the tenant %q: %w", row.Tenant, enterErr)
+			}
+			sqlDB, poolErr := database.DB().DB()
+			if poolErr != nil {
+				return fmt.Errorf("the database handle has no connection pool: %w", poolErr)
+			}
+			var accountID string
+			if queryErr := sqlDB.QueryRowContext(ctx,
+				`SELECT account_id FROM authn_identifiers WHERE kind = ? AND value = ?`,
+				"username", row.Recipient).Scan(&accountID); queryErr != nil {
+				return fmt.Errorf("looking up the account %q: %w", row.Recipient, queryErr)
+			}
+			written, writeErr := inboxFace.Write(entered, accountID, notification.Message{
+				TypeKey: "demo.notice",
+				Group:   row.Group,
+				Title:   row.Title,
+				Body:    row.Body,
+				Params:  row.Params,
+			}, "e2e-event:"+e2eEventUUID(t))
+			if writeErr != nil {
+				return fmt.Errorf("writing the inbox row: %w", writeErr)
+			}
+			id = written.ID
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("writing the inbox row through the inbox: %v", err)
 	}
 	return id
 }
@@ -730,25 +822,20 @@ func TestE2EInboxEventsStayWithTheirRecipient(t *testing.T) {
 	memberAcme := e2eMCPToken(t, server.base, "member", "member-dev-secret", e2eMCPTenant)
 	noticeGlobex := e2eMCPToken(t, server.base, e2eMCPNoticeUser, e2eMCPNoticePassword, "globex")
 
-	baseTime := time.Now().Add(-90 * time.Second)
-	at := func(second int) time.Time {
-		return baseTime.Add(time.Duration(second) * time.Second)
-	}
-	insert := func(tenant, recipient, group, title string, second int) string {
-		return e2eEventInsertRow(t, server.dbPath, e2eEventRow{
+	insert := func(tenant, recipient, group, title string) string {
+		return e2eEventWriteRow(t, server, e2eEventRow{
 			Tenant: tenant, Recipient: recipient, Group: group, Title: title, Body: title,
-			CreatedAt: at(second),
 		})
 	}
-	noticeAlpha1 := insert("acme", e2eMCPNoticeUser, "alpha", "notice acme alpha one", 0)
-	memberAlpha := insert("acme", "member", "alpha", "member acme alpha", 1)
-	globexAlpha := insert("globex", e2eMCPNoticeUser, "alpha", "notice globex alpha", 2)
-	noticeBeta := insert("acme", e2eMCPNoticeUser, "beta", "notice acme beta", 3)
-	memberBeta := insert("acme", "member", "beta", "member acme beta", 4)
-	globexBeta := insert("globex", e2eMCPNoticeUser, "beta", "notice globex beta", 5)
-	noticeAlpha2 := insert("acme", e2eMCPNoticeUser, "alpha", "notice acme alpha two", 6)
+	noticeAlpha1 := insert("acme", e2eMCPNoticeUser, "alpha", "notice acme alpha one")
+	memberAlpha := insert("acme", "member", "alpha", "member acme alpha")
+	globexAlpha := insert("globex", e2eMCPNoticeUser, "alpha", "notice globex alpha")
+	noticeBeta := insert("acme", e2eMCPNoticeUser, "beta", "notice acme beta")
+	memberBeta := insert("acme", "member", "beta", "member acme beta")
+	globexBeta := insert("globex", e2eMCPNoticeUser, "beta", "notice globex beta")
+	noticeAlpha2 := insert("acme", e2eMCPNoticeUser, "alpha", "notice acme alpha two")
 
-	begin := "0:"
+	begin := "0"
 	check := func(label string, token string, group string, lastID string, want []string) {
 		t.Helper()
 		var arguments map[string]any
@@ -759,28 +846,28 @@ func TestE2EInboxEventsStayWithTheirRecipient(t *testing.T) {
 			token: token, arguments: arguments, cursor: &begin,
 		})
 		active := e2eEventActive(t, stream.Next(t, e2eEventWait()))
-		if active.Cursor != "0:" || active.Truncated {
+		if active.Cursor != "0" || active.Truncated {
 			t.Errorf("%s opened with active cursor %q truncated %v, want %q false",
-				label, active.Cursor, active.Truncated, "0:")
+				label, active.Cursor, active.Truncated, "0")
 		}
 		events := e2eEventCollectUntil(t, stream, lastID)
 		e2eEventExpectIDs(t, label, events, want)
 		stream.Close()
 	}
 
-	noticeSentinel := insert("acme", e2eMCPNoticeUser, "alpha", "notice acme sentinel", 10)
+	noticeSentinel := insert("acme", e2eMCPNoticeUser, "alpha", "notice acme sentinel")
 	check("notice in acme", noticeAcme, "", noticeSentinel,
 		[]string{noticeAlpha1, noticeBeta, noticeAlpha2, noticeSentinel})
 
-	memberSentinel := insert("acme", "member", "alpha", "member acme sentinel", 11)
+	memberSentinel := insert("acme", "member", "alpha", "member acme sentinel")
 	check("member in acme", memberAcme, "", memberSentinel,
 		[]string{memberAlpha, memberBeta, memberSentinel})
 
-	globexSentinel := insert("globex", e2eMCPNoticeUser, "alpha", "notice globex sentinel", 12)
+	globexSentinel := insert("globex", e2eMCPNoticeUser, "alpha", "notice globex sentinel")
 	check("notice in globex", noticeGlobex, "", globexSentinel,
 		[]string{globexAlpha, globexBeta, globexSentinel})
 
-	groupSentinel := insert("acme", e2eMCPNoticeUser, "alpha", "notice acme group sentinel", 13)
+	groupSentinel := insert("acme", e2eMCPNoticeUser, "alpha", "notice acme group sentinel")
 	check("notice in acme with group alpha", noticeAcme, "alpha", groupSentinel,
 		[]string{noticeAlpha1, noticeAlpha2, noticeSentinel, groupSentinel})
 }
@@ -795,26 +882,22 @@ func TestE2EInboxEventsResumeAfterADisconnect(t *testing.T) {
 	server := e2eEventStart(t, withMCPNoticeAccountNoFixture)
 	token := e2eMCPToken(t, server.base, e2eMCPNoticeUser, e2eMCPNoticePassword, e2eMCPTenant)
 
-	baseTime := time.Now().Add(-90 * time.Second)
-	at := func(second int) time.Time {
-		return baseTime.Add(time.Duration(second) * time.Second)
-	}
-	insert := func(second int, title string) string {
-		return e2eEventInsertRow(t, server.dbPath, e2eEventRow{
+	insert := func(title string) string {
+		return e2eEventWriteRow(t, server, e2eEventRow{
 			Tenant: "acme", Recipient: e2eMCPNoticeUser, Group: "alpha",
-			Title: title, Body: title, CreatedAt: at(second),
+			Title: title, Body: title,
 		})
 	}
-	a := insert(0, "row a")
-	b := insert(1, "row b")
-	c := insert(2, "row c")
+	a := insert("row a")
+	b := insert("row b")
+	c := insert("row c")
 
-	begin := "0:"
+	begin := "0"
 	first := e2eEventOpen(t, server.base, e2eEventSpec{token: token, cursor: &begin})
 	active := e2eEventActive(t, first.Next(t, e2eEventWait()))
-	if active.Cursor != "0:" || active.Truncated {
+	if active.Cursor != "0" || active.Truncated {
 		t.Errorf("the first subscription opened with active cursor %q truncated %v, want %q false",
-			active.Cursor, active.Truncated, "0:")
+			active.Cursor, active.Truncated, "0")
 	}
 	firstEvents := e2eEventCollectUntil(t, first, c)
 	e2eEventExpectIDs(t, "the first subscription", firstEvents, []string{a, b, c})
@@ -832,8 +915,8 @@ func TestE2EInboxEventsResumeAfterADisconnect(t *testing.T) {
 	}
 	first.Close()
 
-	d := insert(3, "row d")
-	e := insert(4, "row e")
+	d := insert("row d")
+	e := insert("row e")
 
 	second := e2eEventOpen(t, server.base, e2eEventSpec{token: token, cursor: &cursorC})
 	active = e2eEventActive(t, second.Next(t, e2eEventWait()))
@@ -860,9 +943,9 @@ func TestE2EInboxEventsResumeAfterADisconnect(t *testing.T) {
 	unknown := "not-a-cursor"
 	fourth := e2eEventOpen(t, server.base, e2eEventSpec{token: token, cursor: &unknown})
 	active = e2eEventActive(t, fourth.Next(t, e2eEventWait()))
-	if active.Cursor != "0:" || !active.Truncated {
+	if active.Cursor != "0" || !active.Truncated {
 		t.Errorf("an unknown cursor opened with active cursor %q truncated %v, want %q true",
-			active.Cursor, active.Truncated, "0:")
+			active.Cursor, active.Truncated, "0")
 	}
 	fourthEvents := e2eEventCollectUntil(t, fourth, e)
 	e2eEventExpectIDs(t, "the subscription with an unknown cursor", fourthEvents,
@@ -878,7 +961,7 @@ func TestE2EInboxEventsResumeAfterADisconnect(t *testing.T) {
 	}
 	fourth.Close()
 
-	z := insert(5, "row z")
+	z := insert("row z")
 	messages := e2eEventListMessages(t, server.base, token)
 	if _, found := e2eEventInboxMessage(messages, z); !found {
 		t.Fatalf("the inbox listing after the client closed holds no row %q: %v", z, messages)
@@ -906,22 +989,19 @@ func TestE2EInboxEventsResumeAfterARestart(t *testing.T) {
 	server := e2eEventStart(t, withMCPNoticeAccountNoFixture)
 	token := e2eMCPToken(t, server.base, e2eMCPNoticeUser, e2eMCPNoticePassword, e2eMCPTenant)
 
-	baseTime := time.Now().Add(-120 * time.Second)
-	at := func(second int) time.Time {
-		return baseTime.Add(time.Duration(second) * time.Second)
-	}
-	firstID := e2eEventInsertRow(t, server.dbPath, e2eEventRow{
+	firstID := e2eEventWriteRow(t, server, e2eEventRow{
 		Tenant: "acme", Recipient: e2eMCPNoticeUser, Group: "alpha",
-		Title: "row before restart", Body: "row before restart", CreatedAt: at(0),
+		Title: "row before restart", Body: "row before restart",
 	})
 
 	stream := e2eEventOpen(t, server.base, e2eEventSpec{token: token})
 	active := e2eEventActive(t, stream.Next(t, e2eEventWait()))
 	cursor := active.Cursor
-	wantCursor := fmt.Sprintf("%d:%s", baseTime.UnixMilli(), firstID)
-	if cursor != wantCursor {
-		t.Errorf("the opening active cursor is %q, want the position of the existing row %q",
-			cursor, wantCursor)
+	if firstID == "" {
+		t.Fatal("the first written row carries no identifier")
+	}
+	if cursor != "1" {
+		t.Errorf("the opening active cursor is %q, want the position of the existing row 1", cursor)
 	}
 	if active.Truncated {
 		t.Error("the opening active frame is truncated, want false")
@@ -950,13 +1030,13 @@ func TestE2EInboxEventsResumeAfterARestart(t *testing.T) {
 	server.child.stop(t)
 	stream.Close()
 
-	second := e2eEventInsertRow(t, server.dbPath, e2eEventRow{
+	second := e2eEventWriteRow(t, server, e2eEventRow{
 		Tenant: "acme", Recipient: e2eMCPNoticeUser, Group: "alpha",
-		Title: "row after restart one", Body: "row after restart one", CreatedAt: at(10),
+		Title: "row after restart one", Body: "row after restart one",
 	})
-	third := e2eEventInsertRow(t, server.dbPath, e2eEventRow{
+	third := e2eEventWriteRow(t, server, e2eEventRow{
 		Tenant: "acme", Recipient: e2eMCPNoticeUser, Group: "alpha",
-		Title: "row after restart two", Body: "row after restart two", CreatedAt: at(20),
+		Title: "row after restart two", Body: "row after restart two",
 	})
 	server.startAgain(t)
 

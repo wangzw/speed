@@ -50,6 +50,7 @@ import (
 	authzpolicy "github.com/vislake/speed/pkg/authz/policy"
 	authzself "github.com/vislake/speed/pkg/authz/self"
 	authztenantadmin "github.com/vislake/speed/pkg/authz/tenantadmin"
+	changelogdb "github.com/vislake/speed/pkg/changelog/db"
 	"github.com/vislake/speed/pkg/http/cors"
 	i18naccount "github.com/vislake/speed/pkg/i18n/account"
 	i18ncatalog "github.com/vislake/speed/pkg/i18n/catalog"
@@ -219,6 +220,7 @@ var (
 
 		jobsdb.ModuleName,
 		jobsscheduler.ModuleName,
+		changelogdb.ModuleName,
 		notificationinbox.ModuleName,
 		notificationstream.ModuleName,
 		notificationpreferences.ModuleName,
