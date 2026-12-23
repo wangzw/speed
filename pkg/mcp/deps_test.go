@@ -11,10 +11,13 @@ const (
 	modulePrefix   = "github.com/vislake/speed/pkg"
 	mcpPath        = modulePrefix + "/mcp"
 	eventsPath     = mcpPath + "/events"
+	eventsgenPath  = mcpPath + "/eventsgen"
 	manifestPath   = mcpPath + "/manifest"
+	openapigenPath = modulePrefix + "/internal/openapigen"
 	sdkPath        = "github.com/modelcontextprotocol/go-sdk/mcp"
 	sdkJSONRPCPath = "github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	jsonschemaPath = "github.com/google/jsonschema-go/jsonschema"
+	swaggestPrefix = "github.com/swaggest/"
 )
 
 // designDependencies is the import set design-mcp.md "依赖" names: the packages
@@ -81,6 +84,45 @@ func TestMCPImportsOnlyItsDesignSet(t *testing.T) {
 func TestManifestImportsOnlyItsDesignSet(t *testing.T) {
 	checkDesignImports(t, manifestPath, "pkg/mcp/manifest", manifestDependencies,
 		manifestThirdParty, []string{modulePrefix + "/core", modulePrefix + "/http"})
+}
+
+// TestEventsgenImportsOnlyTheGeneratorAndStandardLibrary checks that the
+// eventsgen forwarder takes no direct import beyond pkg/internal/openapigen and
+// the standard library.
+func TestEventsgenImportsOnlyTheGeneratorAndStandardLibrary(t *testing.T) {
+	direct := goList(t, "-f", "{{range .Imports}}{{.}}\n{{end}}", eventsgenPath)
+	if !contains(direct, openapigenPath) {
+		t.Fatalf("eventsgen does not import %s, so this is not its dependency face", openapigenPath)
+	}
+	for _, imp := range direct {
+		if imp == openapigenPath || stdlibImport(imp) {
+			continue
+		}
+		t.Errorf("pkg/mcp/eventsgen imports %s, beyond pkg/internal/openapigen and the standard library", imp)
+	}
+}
+
+// TestMCPClosureHoldsNoEventSchemaGenerator checks that pkg/mcp's non-test
+// closure reaches neither pkg/mcp/eventsgen nor the generator's libraries.
+func TestMCPClosureHoldsNoEventSchemaGenerator(t *testing.T) {
+	closure := goList(t, "-deps", "-f", "{{.ImportPath}}", mcpPath)
+	if !contains(closure, mcpPath) || !contains(closure, sdkPath) {
+		t.Fatalf("the closure listing does not hold pkg/mcp and the SDK, so it is not the " +
+			"dependency face checked below")
+	}
+	for _, pkg := range closure {
+		if pkg == eventsgenPath {
+			t.Errorf("the non-test closure of pkg/mcp holds %s", eventsgenPath)
+		}
+		if strings.HasPrefix(pkg, swaggestPrefix) {
+			t.Errorf("the non-test closure of pkg/mcp holds %s, which reaches the build-time generator", pkg)
+		}
+	}
+}
+
+func stdlibImport(imp string) bool {
+	first, _, _ := strings.Cut(imp, "/")
+	return !strings.Contains(first, ".")
 }
 
 func checkDesignImports(t *testing.T, pkg, label string, allowed map[string]bool,

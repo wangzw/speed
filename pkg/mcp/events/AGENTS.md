@@ -30,6 +30,12 @@ In `Init`, resolve `events.Registry` and register the source under the type's
 name. Where no module delivers the registry, `core.Resolve` returns
 `core.ErrMissingProvider`: skip the registration and carry on.
 
+`Arguments` and `Payload` may be generated from Go types instead of written by
+hand: `pkg/internal/openapigen.EventSchema` inside `pkg`, `pkg/mcp/eventsgen.Schema`
+outside it. A generation test writes each schema to a committed JSON file and
+fails when the file drifts; the module embeds the files with `go:embed`. Nothing
+checks a payload against `Payload` when it is sent.
+
 A client may pass only the arguments the type's `Arguments` declares, in its
 `properties`; any other property is refused before the guard runs, so a schema
 without `properties` takes `{}` only.

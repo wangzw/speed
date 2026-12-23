@@ -8,7 +8,8 @@ named `mcp`.
 A host names it in a command; a module imports it only to declare
 `Instructions`. A module that offers events imports `pkg/mcp/events`, which
 carries no SDK. A host's tests list and subscribe to events through
-`pkg/mcp/eventsclient`, which carries no SDK either. The pure subpackage
+`pkg/mcp/eventsclient`, which carries no SDK either, and a generation test
+builds an event type's schemas through `pkg/mcp/eventsgen`. The pure subpackage
 `pkg/mcp/manifest` builds tool manifests and is shared with offline generation,
 so the official Go SDK and its dependencies enter the closure of a binary that
 assembles this module or imports `pkg/mcp/manifest`.
@@ -249,10 +250,13 @@ subscription.
 
 `pkg/mcp/eventsclient` imports the standard library alone, which its own
 `deps_test.go` holds; this module imports it for the wire constants.
+`pkg/mcp/eventsgen` forwards to `pkg/internal/openapigen` and so reaches the
+generator's build-time libraries. No non-test code imports it: `deps_test.go`
+names it and checks that it stays out of this module's closure.
 
 ## Running the tests
 
 `go -C pkg test ./mcp/...` from the repository root. The cases build a private
 registry per test, and one that starts a listener binds port 0. The `./mcp/...`
-pattern includes `pkg/mcp/manifest` and `pkg/mcp/eventsclient`;
-`env -C pkg golangci-lint run ./mcp/...` lints them all.
+pattern includes `pkg/mcp/manifest`, `pkg/mcp/eventsclient` and
+`pkg/mcp/eventsgen`; `env -C pkg golangci-lint run ./mcp/...` lints them all.

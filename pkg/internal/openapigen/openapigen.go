@@ -61,10 +61,7 @@ func securityFor(access speedhttp.Access) []interface{} {
 	}
 }
 
-// Generate builds the OpenAPI fragment of one module from its declarations.
-// Title and Version become the fragment's info section; the fragment's paths stay relative to the
-// API root, as the platform's fragments are.
-func Generate(title, version string, operations speedhttp.Operations) ([]byte, error) {
+func newReflector() *openapi31.Reflector {
 	r := openapi31.NewReflector()
 	r.DefaultOptions = append(r.DefaultOptions, jsonschema.InterceptDefName(func(t reflect.Type, _ string) string {
 		if isProblemDocument(t) {
@@ -98,6 +95,14 @@ func Generate(title, version string, operations speedhttp.Operations) ([]byte, e
 		params.PropertySchema.WithExtraPropertiesItem(nullableMarker, true)
 		return nil
 	}))
+	return r
+}
+
+// Generate builds the OpenAPI fragment of one module from its declarations.
+// Title and Version become the fragment's info section; the fragment's paths stay relative to the
+// API root, as the platform's fragments are.
+func Generate(title, version string, operations speedhttp.Operations) ([]byte, error) {
+	r := newReflector()
 	r.Spec.Info.WithTitle(title).WithVersion(version)
 
 	bodyNames := map[string]string{}

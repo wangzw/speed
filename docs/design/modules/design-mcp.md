@@ -36,7 +36,7 @@ mcp 位于入口模块之上：它在配置点名的端点上挂具名的 MCP（
 
 ## 外部接口契约
 
-本模块交付 `events.Registry`，供模块登记 MCP 事件的来源；它定义一种资源类型 `Instructions`，供模块为服务器声明使用说明，并以接口包 `pkg/mcp/events` 规定模块怎样提供 MCP 事件。它对外承诺的是模块名、配置键、资源类型 `Instructions`、导出包 `pkg/mcp/manifest` 的接口、接口包 `pkg/mcp/events` 的接口、导出包 `pkg/mcp/eventsclient` 的接口、把关核对的标记 `GuardCheckOf`、MCP 端点的协议形态、工具的形态与事件订阅的协议行为。
+本模块交付 `events.Registry`，供模块登记 MCP 事件的来源；它定义一种资源类型 `Instructions`，供模块为服务器声明使用说明，并以接口包 `pkg/mcp/events` 规定模块怎样提供 MCP 事件。它对外承诺的是模块名、配置键、资源类型 `Instructions`、导出包 `pkg/mcp/manifest` 的接口、接口包 `pkg/mcp/events` 的接口、导出包 `pkg/mcp/eventsclient` 与 `pkg/mcp/eventsgen` 的接口、把关核对的标记 `GuardCheckOf`、MCP 端点的协议形态、工具的形态与事件订阅的协议行为。
 
 ### 模块
 
@@ -345,6 +345,19 @@ var (
 - **并发。** 字段在第一次调用之后不再改动时，`Client` 的方法可以并发调用。同一个 `Subscription` 的 `Next` 不能并发调用；`Close` 可以在任何协程里调用，也可以重复调用。订阅尚未结束时调用 `Close`，之后 `Next` 返回包装 `ErrClosed` 的错误；已经给出 `Final` 或终态错误之后，`Close` 不改变 `Next` 的结果。在 `Final` 或终态错误之前停止的调用方须调用 `Close`，或者结束 `ctx`；`Next` 给出 `Final` 或终态错误时已自行释放应答。
 - **不做的事。** 重新连接、按标识去重、保存事件位置、心跳超时的判断与按模式核对订阅参数都不做，归调用方。
 
+### 导出包 `pkg/mcp/eventsgen`
+
+```go
+func Schema(v any) (json.RawMessage, error)
+```
+
+`Schema` 由 Go 类型生成 `events.Type` 的 `Arguments` 或 `Payload`。实现是 `pkg/internal/openapigen` 的 `EventSchema`，与生成 OpenAPI 片段共用同一套结构体标签、可空规则与组件命名（见 [http](http/design-http.md) 的外部接口契约）；`pkg` 之内的模块直接调用它，`pkg/mcp/eventsgen` 只做转发，给 `pkg` 树之外的宿主使用。
+
+- `v` 是结构体或指向结构体的指针，其余取值返回错误。根就是这个结构体，直接写 `type: object`；具名的嵌套结构体搬进 `$defs`，引用写作 `#/$defs/<类型名>`；自引用的类型以 `"$ref": "#"` 指向根。不引用这份模式之外的模式，不写 `$schema` 与 `$id`，满足上一节对模式的要求。两个不同的类型落到同一个 `$defs` 名字上时返回错误；内联的具名类型（例如字符串枚举等具名标量类型）不参与这项检查。
+- 指针字段按应答结构体的规则处理：没有 `nullable:"true"`、json 标签又不省略它的指针字段使生成失败，因为事件的内容是客户端收到的 JSON。订阅参数的类型同样按这条规则生成。
+- 输出是两个空格缩进、以换行结尾的 JSON，同一类型每次的字节相同。
+- 它是构建期工具，用法与 OpenAPI 片段相同：模块的生成测试把结果写成提交入库的 JSON 文件，与提交的文件不一致即失败，模块经 `go:embed` 把文件读进 `Type.Arguments` 与 `Type.Payload`。非测试代码不 import 它，宿主二进制因此不链接生成器的库。发送事件时不按 `Payload` 核对内容（见[订阅的运行](#订阅的运行)）。
+
 ### 配置
 
 ```yaml
@@ -527,7 +540,7 @@ JSON-RPC 错误的 HTTP 状态码：`-32020`、`-32022` 与 `-32602` 为 400，�
 | `pkg/log` | 可选：SDK 的日志与启动诊断 |
 | 官方 Go SDK（[REF-mcp-go-sdk](../../references.md)） | 协议、可流式 HTTP 传输、工具的登记与分发；events 扩展的声明、`events/list` 的分发与 JSON-RPC 消息的编解码 |
 
-**依赖方向自上而下。** 本模块位于 `pkg/http`、`pkg/authn` 根包、`pkg/tenant` 根包与 `pkg/authz` 根包之上，它们都不 import `pkg/mcp`；`pkg/mcp` 不被任何模块 import。纯子包 `pkg/mcp/manifest` 只 import `pkg/core`、`pkg/http` 与官方 SDK，位于本模块之下；下面的模块同样不得 import 它。SDK 与它的依赖只进 import 本模块或 `pkg/mcp/manifest` 的包的依赖闭包：宿主、为取得 `Instructions` 类型而 import `pkg/mcp` 的模块，以及离线生成工具清单而 import `pkg/mcp/manifest` 的构建工具。`pkg/mcp/deps_test.go` 校验本模块与 `pkg/mcp/manifest` 的直接 import 都在设计的依赖集合内，并校验下面的模块的闭包不含这两者。接口包 `pkg/mcp/events` 只 import 标准库，提供 MCP 事件的模块都可以 import 它，SDK 不会因此进入它们的依赖闭包；`pkg/mcp/events/deps_test.go` 校验它的依赖闭包。导出包 `pkg/mcp/eventsclient` 同样只 import 标准库，本模块 import 它取协议常量，宿主的测试 import 它订阅事件，SDK 不会因此进入它的依赖闭包；`pkg/mcp/eventsclient/deps_test.go` 校验这一点。
+**依赖方向自上而下。** 本模块位于 `pkg/http`、`pkg/authn` 根包、`pkg/tenant` 根包与 `pkg/authz` 根包之上，它们都不 import `pkg/mcp`；`pkg/mcp` 不被任何模块 import。纯子包 `pkg/mcp/manifest` 只 import `pkg/core`、`pkg/http` 与官方 SDK，位于本模块之下；下面的模块同样不得 import 它。SDK 与它的依赖只进 import 本模块或 `pkg/mcp/manifest` 的包的依赖闭包：宿主、为取得 `Instructions` 类型而 import `pkg/mcp` 的模块，以及离线生成工具清单而 import `pkg/mcp/manifest` 的构建工具。`pkg/mcp/deps_test.go` 校验本模块与 `pkg/mcp/manifest` 的直接 import 都在设计的依赖集合内，并校验下面的模块的闭包不含这两者。接口包 `pkg/mcp/events` 只 import 标准库，提供 MCP 事件的模块都可以 import 它，SDK 不会因此进入它们的依赖闭包；`pkg/mcp/events/deps_test.go` 校验它的依赖闭包。导出包 `pkg/mcp/eventsclient` 同样只 import 标准库，本模块 import 它取协议常量，宿主的测试 import 它订阅事件，SDK 不会因此进入它的依赖闭包；`pkg/mcp/eventsclient/deps_test.go` 校验这一点。导出包 `pkg/mcp/eventsgen` 只 import `pkg/internal/openapigen` 与标准库，经它带进生成器的构建期库（[REF-swaggest-openapi-go](../../references.md)），只供生成测试使用；本模块不 import 它，`pkg/mcp/deps_test.go` 点名它，并校验本模块的依赖闭包里没有它。
 
 ## UML 图
 
@@ -877,7 +890,7 @@ type call struct {
 
 **导出新的工具不修改本模块**：声明 operation 的模块给它加 `http.ExportTool` 选项、重新生成片段即可（见 [http](http/design-http.md) 的工具导出）。站内信收件箱的只读操作声明为导出给服务器 `agent` 的工具。为服务器补充使用说明同样只需在模块的 `Resources` 里加一份 `Instructions`。
 
-**提供新的 MCP 事件不修改本模块**：模块在 `Resources` 里加一份 `events.Type`，点名一个已有的读取接口把关，并在 `Init` 登记来源。
+**提供新的 MCP 事件不修改本模块**：模块在 `Resources` 里加一份 `events.Type`，点名一个已有的读取接口把关，并在 `Init` 登记来源。两份模式可以经 `pkg/mcp/eventsgen` 由 Go 类型生成，提交入库后嵌入。
 
 ## 实现状态
 
@@ -907,3 +920,4 @@ type call struct {
 | 来源要求的立即核对 `events.Rechecker` | 已实现 | `pkg/mcp/events` `Rechecker`；`pkg/mcp/events_subscription.go`；`pkg/mcp/events_source.go` `sourceCalls` |
 | 把关核对的标记 `GuardCheckOf` | 已实现 | `pkg/mcp/events_guard.go` `GuardCheckOf`、`(*tool).makeGuard` |
 | events 扩展的客户端与服务端共用的协议常量 | 已实现 | `pkg/mcp/eventsclient` `Client`、`Subscription`；`pkg/mcp/events_serve.go`、`pkg/mcp/events_request.go`、`pkg/mcp/events_frames.go` 取用它的常量 |
+| 由 Go 类型生成 MCP 事件的模式 | 已实现 | `pkg/internal/openapigen` `EventSchema`；`pkg/mcp/eventsgen` `Schema` |
