@@ -903,25 +903,26 @@ func TestTheLayerSeesARequestThatMatchesNoRouteAndOneTheMethodDoesNotAllow(t *te
 	}
 }
 
-// TestTheLayerLeavesTheResponseWriterInPlace pins that the layer does not
-// replace c.Writer.
+// TestTheLayerLeavesTheResponseWriterInPlace pins that the module's request
+// layers do not replace c.Writer: the writer a probe outside them sees is the
+// one a probe in the guard stage, inside both of them, sees.
 func TestTheLayerLeavesTheResponseWriterInPlace(t *testing.T) {
 	p, _, _ := layerUnderTest(t)
 
 	// streamed is what a streaming handler reports once it has flushed, and the
 	// gate keeps its response open until the case has read what was flushed.
 	type streamed struct {
-		writer   gin.ResponseWriter
 		flushErr error
 		gate     chan struct{}
 	}
 	outside := make(chan gin.ResponseWriter, 1)
+	inside := make(chan gin.ResponseWriter, 1)
 	flushed := make(chan streamed, 1)
 	stream := func(flush func(c *gin.Context) error) gin.HandlerFunc {
 		return func(c *gin.Context) {
 			gate := make(chan struct{})
 			_, _ = c.Writer.WriteString("first")
-			flushed <- streamed{writer: c.Writer, flushErr: flush(c), gate: gate}
+			flushed <- streamed{flushErr: flush(c), gate: gate}
 			select {
 			case <-gate:
 			case <-c.Request.Context().Done():
@@ -935,6 +936,14 @@ func TestTheLayerLeavesTheResponseWriterInPlace(t *testing.T) {
 			Before: []core.Token{(*observability.TracerProvider)(nil)},
 			Handler: func(c *gin.Context) {
 				outside <- c.Writer
+				c.Next()
+			},
+		})
+		ep.Use(speedhttp.Middleware{
+			Name:  "test.inside",
+			Stage: speedhttp.StageGuard,
+			Handler: func(c *gin.Context) {
+				inside <- c.Writer
 				c.Next()
 			},
 		})
@@ -977,9 +986,9 @@ func TestTheLayerLeavesTheResponseWriterInPlace(t *testing.T) {
 				t.Errorf("GET %s read %q and %v before the handler finished, want the flushed bytes",
 					path, first, readErr)
 			}
-			if before := <-outside; before != res.writer {
-				t.Errorf("GET %s: the layer outside sees the writer %p and the handler inside it sees %p, "+
-					"want the same writer: this layer replaced it", path, before, res.writer)
+			if before, inner := <-outside, <-inside; before != inner {
+				t.Errorf("GET %s: the probe outside the request layers sees the writer %p and the one inside "+
+					"them sees %p, want the same writer: the request layers replaced it", path, before, inner)
 			}
 		}
 
@@ -996,6 +1005,7 @@ func TestTheLayerLeavesTheResponseWriterInPlace(t *testing.T) {
 				resp.StatusCode)
 		}
 		<-outside
+		<-inside
 	})
 }
 
