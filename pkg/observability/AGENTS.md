@@ -5,8 +5,10 @@ serves. Logs are not here — they are their own module and their own signal.
 
 The root package carries the interface and the two helpers. `otel` registers the
 assembler: it builds the two providers, collects the exporters the registry
-holds, and instruments the request path. `otlp` and `stdout` are export
-backends, each registering one module that delivers both exporter capabilities.
+holds, and instruments the request path. `otlp`, `stdout` and `memory` are
+export backends, each registering one module that delivers both exporter
+capabilities; `memory` keeps what it receives in the process for a test to
+read.
 
 The API is the package's godoc and each subpackage's. The module's term in the
 project's shared vocabulary is `遥测`, distinct from `可观测性`, which names the
@@ -27,7 +29,8 @@ assembly-time diagnostics architecture.
   the upstream gin instrumentation (`otelgin`), which supplies the outer layer's
   middleware; the closures are read from the module graph, never written down. The gates read the
   non-test imports only: the assembler's external tests import `otlp` to hold
-  the stop against a real exporter.
+  the stop against a real exporter, and `memory`'s external tests import the
+  assembler to read signals through a real assembly.
 - **The two provider interfaces cannot be implemented outside the upstream
   library.** Both embed an internal interface whose method is unexported, so a
   product satisfies them only by embedding them as fields. Writing the two
@@ -361,7 +364,24 @@ assembly-time diagnostics architecture.
   holds for a backend, built by its `New` or supplied by the host, is released by
   the assembler: a backend has no `Close` callback of its own, and giving it one
   would shut the same exporter down twice, possibly ahead of the final export.
-- **A backend returns `observability.Exporters` from its `New`.** That type is
+- **`memory` keeps its data past `Shutdown`, and is read through the
+  instance the test supplied.** The assembler releases every exporter when it
+  closes, so a backend that cleared its data there, as the upstream
+  `tracetest.InMemoryExporter` does, would leave a test nothing to read after
+  the final export. After `Shutdown` an export stores nothing and returns an
+  error wrapping `sdkmetric.ErrExporterShutdown`; an export whose context has
+  already ended stores nothing and returns that context's error, so a batch
+  cut at the stop's cutoff is missing here as it is from a real destination.
+  The periodic reader reuses the `ResourceMetrics` it hands to `Export` once
+  the call returns, so each metric export is stored as a deep copy. Reading is
+  through the pointer the test kept from `reg.Supply(memory.New(),
+  memory.ModuleName)`; the module delivers no capability of its own for it,
+  because a capability token must point to an interface.
+- **A backend returns `observability.Exporters` from its `New`, except
+  `memory`.** `memory`'s product is one object that implements both exporter
+  interfaces itself, with one store and one `Shutdown`, so there are no two
+  exporters to join; its `New` returns `*memory.Exporters`, the type a test
+  reads from. For every other backend: that type is
   where the two exporters become one product, and it lives in the interface
   package rather than in each backend because two copies is how the two would
   drift. It is not under `pkg/internal/` because it is not what those units
