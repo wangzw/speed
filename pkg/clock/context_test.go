@@ -145,9 +145,8 @@ func TestWithDeadlineEndsOnlyWhenClockFires(t *testing.T) {
 		t.Fatal("Done() closed before the clock reached the deadline")
 	default:
 	}
-	gotDeadline, ok := ctx.Deadline()
-	if !ok || !gotDeadline.Equal(deadline) {
-		t.Fatalf("Deadline() = %v, %v, want %v, true", gotDeadline, ok, deadline)
+	if gotDeadline, ok := ctx.Deadline(); ok {
+		t.Fatalf("Deadline() = %v, %v, want no deadline on a clock context", gotDeadline, ok)
 	}
 	armed := stub.armedTimers()
 	if len(armed) != 1 {
@@ -332,6 +331,9 @@ func TestWithDeadlineAlreadyElapsed(t *testing.T) {
 			if cause := context.Cause(ctx); !errors.Is(cause, context.DeadlineExceeded) {
 				t.Fatalf("Cause() = %v, want context.DeadlineExceeded", cause)
 			}
+			if got, ok := ctx.Deadline(); ok {
+				t.Fatalf("Deadline() = %v, %v, want no deadline on a clock context", got, ok)
+			}
 			if armed := stub.armedTimers(); len(armed) != 0 {
 				t.Fatalf("armed %d timers for an elapsed deadline, want 0", len(armed))
 			}
@@ -339,12 +341,13 @@ func TestWithDeadlineAlreadyElapsed(t *testing.T) {
 	}
 }
 
-// TestWithDeadlineReportsEarlierParentDeadline checks that Deadline reports the parent's earlier deadline.
-func TestWithDeadlineReportsEarlierParentDeadline(t *testing.T) {
+// TestWithDeadlineReportsOnlyTheParentDeadline checks that on a non-real clock
+// Deadline reports the parent's deadline even when the clock deadline is earlier.
+func TestWithDeadlineReportsOnlyTheParentDeadline(t *testing.T) {
 	parentDeadline := time.Now().Add(time.Hour)
 	parent, cancelParent := context.WithDeadline(context.Background(), parentDeadline)
 	defer cancelParent()
-	stub := &stubClock{now: time.Now().UTC()}
+	stub := &stubClock{now: parentDeadline.Add(-time.Minute)}
 
 	ctx, cancel := WithDeadline(parent, stub, parentDeadline.Add(time.Minute))
 	defer cancel()
@@ -364,9 +367,8 @@ func TestWithTimeoutUsesClockDeadline(t *testing.T) {
 
 	ctx, cancel := WithTimeout(context.Background(), stub, 5*time.Second)
 	defer cancel()
-	got, ok := ctx.Deadline()
-	if !ok || !got.Equal(t0.Add(5*time.Second)) {
-		t.Fatalf("Deadline() = %v, %v, want %v, true", got, ok, t0.Add(5*time.Second))
+	if got, ok := ctx.Deadline(); ok {
+		t.Fatalf("Deadline() = %v, %v, want no deadline on a clock context", got, ok)
 	}
 	armed := stub.armedTimers()
 	if len(armed) != 1 || armed[0].duration != 5*time.Second {

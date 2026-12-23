@@ -58,7 +58,7 @@ func Module() core.Module
 
 **`NowUTC(c)` 是 `c.Now()` 换算到 UTC 的结果，不带单调读数。** 它用于写进存储、与已存储时刻比较的时刻；度量经过的时长、判断内存里一段寿命是否到头，用 `c.Now()` 本身。
 
-**`WithDeadline(ctx, c, t)` 返回的 context 在以下三者中最先发生的那一刻结束**：时钟 `c` 的读数到达 `t`，`Err` 与 `context.Cause` 都是 `context.DeadlineExceeded`；父 context 结束，`Err` 与父 context 的相同；返回的取消函数被调用，`Err` 是 `context.Canceled`。`Deadline` 返回 `t`，父 context 的期限更早时返回父 context 的期限。调用时 `t` 不晚于 `c.Now()`，返回的 context 已经以 `context.DeadlineExceeded` 结束。取消函数停掉为期限布置的定时器，调用方必须调用它，与 `context.WithDeadline` 相同。`c` 是 `Real()` 时，结果与 `context.WithDeadline(ctx, t)` 的行为一致。`WithTimeout(ctx, c, d)` 等于 `WithDeadline(ctx, c, c.Now().Add(d))`。
+**`WithDeadline(ctx, c, t)` 返回的 context 在以下三者中最先发生的那一刻结束**：时钟 `c` 的读数到达 `t`，`Err` 与 `context.Cause` 都是 `context.DeadlineExceeded`；父 context 结束，`Err` 与父 context 的相同；返回的取消函数被调用，`Err` 是 `context.Canceled`。`c` 是 `Real()` 时，`Deadline` 返回 `t` 与父 context 期限中较早的那个；`c` 不是 `Real()` 时，`Deadline` 只报父 context 的期限，时钟上的期限只经 `Done` 生效：读 `Deadline` 的代码（网络拨号、数据库驱动、`context.WithTimeout` 派生的子期限）按真实时间理解它，手动时钟上的时刻交给它们就会被当成真实时刻。调用时 `t` 不晚于 `c.Now()`，返回的 context 已经以 `context.DeadlineExceeded` 结束。取消函数停掉为期限布置的定时器，调用方必须调用它，与 `context.WithDeadline` 相同。`c` 是 `Real()` 时，结果与 `context.WithDeadline(ctx, t)` 的行为一致。`WithTimeout(ctx, c, d)` 等于 `WithDeadline(ctx, c, c.Now().Add(d))`。
 
 **模块描述符。** 本包在 `init` 中向进程级注册表登记 `Module()`：名字 `ModuleName`，`Provides` 为排他的 `(*clock.Clock)(nil)`，没有配置项，没有 `Requires`，`New` 返回 `Real()`。
 
