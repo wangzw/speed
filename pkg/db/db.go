@@ -21,6 +21,21 @@ const (
 	SQLite Dialect = "sqlite"
 )
 
+// MaxBindVariables returns the most values one statement can bind on this
+// engine as its driver and server enforce it: 32766 for SQLite, 65535 for
+// PostgreSQL. Any other value returns 0. This module does not lower the limit
+// on its connections; a host that lowered it uses its own value.
+func (d Dialect) MaxBindVariables() int {
+	switch d {
+	case Postgres:
+		return 65535
+	case SQLite:
+		return 32766
+	default:
+		return 0
+	}
+}
+
 // Database is the capability this directory delivers, the handle coming out of
 // it through DB. Take it up with core.Resolve[db.Database](reg) and declare the
 // dependency as core.Requirement{Token: (*db.Database)(nil)}.

@@ -45,9 +45,13 @@ The API is the package's godoc, the root package's and each subpackage's. Read
   key, because a module taken in at run level has to start. `StateDisabled` is
   not something an implementation states — resolution gives it, and only to a
   provider that stands down over an exclusive claim.
-- **A new engine is a subpackage, a `Dialect` value, and a namespace of its
-  own.** The dialect value is also the name of the subdirectory the engine's
-  migrations are read from, so it has to stay a single path element. The
+- **A new engine is a subpackage, a `Dialect` value, a bind-variable limit,
+  and a namespace of its own.** The dialect value is also the name of the
+  subdirectory the engine's migrations are read from, so it has to stay a
+  single path element. `Dialect.MaxBindVariables` answers the most values one
+  statement can bind on that engine, as its driver and server enforce it, and
+  0 for a value it does not know: a new engine adds its case there, and the
+  engine's subpackage holds the number to what the engine accepts. The
   namespace must be one of its own: the configuration manifest is collected from
   every registered module, so two implementations declaring items on one path
   conflict as soon as a host imports both — a conflict the collection raises on
