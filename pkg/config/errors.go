@@ -31,9 +31,19 @@ var (
 	// ErrInvalidSchema reports a single declaration that is defective in itself.
 	ErrInvalidSchema = errors.New("config: input item declaration is invalid")
 	// ErrMalformedCommandLine reports a syntax error the command-line library
-	// reported while reading an argument. An unknown subcommand or a bare word a
-	// command does not accept is outside the class.
+	// reported while reading an argument, including a client command's surplus
+	// positional. An unknown subcommand is ErrUnknownCommand.
 	ErrMalformedCommandLine = errors.New("config: command line is malformed")
+	// ErrUnknownCommand reports a command word that names no command of the
+	// tree: an unknown subcommand in a command position of a server or grouping
+	// command, whose library error carrying the command path stays in the
+	// chain; a help topic naming no command; or an unknown word given with
+	// --help or -h on a server or grouping command. The completion commands
+	// belong to the command-line library and are not classified. A client
+	// command has no subcommands, so a surplus positional stays
+	// ErrMalformedCommandLine. It carries no KeyError: the command path and the
+	// word are in the text.
+	ErrUnknownCommand = errors.New("config: unknown command")
 	// ErrUnknownKey reports a key the primary source or the command line is not
 	// allowed to give. The environment layer does not raise it. This package
 	// returns it inside a *KeyError.
