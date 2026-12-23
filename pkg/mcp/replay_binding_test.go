@@ -525,3 +525,154 @@ func TestAToolFromAGeneratedOperationWithParameterDefaultsSchemasReplaysAndAppli
 		}
 	}
 }
+
+const badRequiredQueryType = "urn:speed:test:bad-required-query"
+
+type requiredQueryToolInput struct {
+	Layer string `query:"layer" required:"true" description:"The layer to read."`
+	Limit int    `query:"limit" required:"true" description:"How many items to read."`
+}
+
+// TestARequiredQueryCallWithoutArgumentAnswersItsDeclared400 checks end to end
+// that a tool call omitting a required query argument replays without it, so the
+// real HTTP binding refuses the request with the operation's declared 400 problem
+// document and the handler does not run, while a call giving both arguments
+// reaches the handler.
+func TestARequiredQueryCallWithoutArgumentAnswersItsDeclared400(t *testing.T) {
+	operation := speedhttp.NewOperation[requiredQueryToolInput, struct{}](
+		"test.required.read", nethttp.MethodGet, "/items", "Read items", "", nil,
+		[]speedhttp.Response{
+			{Status: nethttp.StatusNoContent, Description: "No content"},
+			{
+				Status: nethttp.StatusBadRequest, Description: "A required query argument is missing",
+				ProblemType: badRequiredQueryType,
+			},
+		},
+		speedhttp.ExportTool(speedhttp.Tool{Servers: []string{"agent"}}),
+	)
+	document, err := openapigen.Generate("test.required", "1.0.0",
+		speedhttp.Operations{operation})
+	if err != nil {
+		t.Fatalf("generating the fragment: %v", err)
+	}
+	spec := speedhttp.Spec{
+		Endpoint: "api", Prefix: "api", Version: "v1", Scope: speedhttp.ScopeSystem,
+		Document: document,
+	}
+	tools := buildRuntimeTools(t, []core.Resource[speedhttp.Spec]{
+		{Module: "test.required", Value: spec},
+	}, manifest.Options{DeclaredEndpoints: []string{"api"}, Servers: []string{"agent"}})
+	built := runtimeToolNamed(t, tools, "test.required.read")
+	schema, ok := built.def.InputSchema.(map[string]any)
+	if !ok {
+		t.Fatalf("the input schema is %T, want an object", built.def.InputSchema)
+	}
+	required, _ := schema["required"].([]string)
+	for _, name := range []string{"layer", "limit"} {
+		found := false
+		for _, listed := range required {
+			if listed == name {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("the input schema's required list %v misses %q", required, name)
+		}
+	}
+
+	var calls []requiredQueryToolInput
+	a := newAssembly(t, apiSections())
+	a.reg.Register(core.Module{
+		Name:      "test.required",
+		Resources: []any{spec},
+		Init: func(_ context.Context, reg *core.Registry, _ any) error {
+			router, resolveErr := core.Resolve[speedhttp.Router](reg)
+			if resolveErr != nil {
+				return resolveErr
+			}
+			endpoint, endpointErr := router.Endpoint("api")
+			if endpointErr != nil {
+				return endpointErr
+			}
+			endpoint.Route(nethttp.MethodGet, spec.ResolvePath("/items"),
+				operation.Handle(func(_ context.Context, in requiredQueryToolInput) (struct{}, error) {
+					calls = append(calls, in)
+					return struct{}{}, nil
+				}))
+			return nil
+		},
+	})
+	err = a.drive(t, core.StageServe, withParticipants("test.required"), nil,
+		func(_ context.Context, _ *core.Registry) error {
+			client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "test", Version: "1"}, nil)
+			session, connectErr := client.Connect(t.Context(), &mcpsdk.StreamableClientTransport{
+				Endpoint:             a.baseURL(t, "backend") + "/mcp/agent",
+				DisableStandaloneSSE: true,
+			}, nil)
+			if connectErr != nil {
+				t.Fatalf("connecting the SDK client: %v", connectErr)
+			}
+			t.Cleanup(func() { _ = session.Close() })
+			for _, args := range []map[string]any{
+				{},
+				{"layer": "global"},
+				{"limit": 3},
+			} {
+				before := len(calls)
+				result, callErr := session.CallTool(t.Context(), &mcpsdk.CallToolParams{
+					Name:      "test.required.read",
+					Arguments: args,
+				})
+				if callErr != nil {
+					t.Fatalf("calling test.required.read with %v: %v", args, callErr)
+				}
+				if !result.IsError {
+					t.Errorf("the call with %v is not an error result: %v", args, result.Content)
+					continue
+				}
+				if len(calls) != before {
+					t.Errorf("the handler ran for the call with %v", args)
+				}
+				var problem struct {
+					Type   string `json:"type"`
+					Status int    `json:"status"`
+				}
+				text := resultMessage(result)
+				if decodeErr := json.Unmarshal([]byte(text), &problem); decodeErr != nil {
+					t.Fatalf("the error result of the call with %v is not a problem document: %q: %v",
+						args, text, decodeErr)
+				}
+				if problem.Status != nethttp.StatusBadRequest {
+					t.Errorf("the refusal status for %v is %d, want %d",
+						args, problem.Status, nethttp.StatusBadRequest)
+				}
+				if problem.Type != badRequiredQueryType {
+					t.Errorf("the refusal problem type for %v is %q, want %q",
+						args, problem.Type, badRequiredQueryType)
+				}
+			}
+			before := len(calls)
+			result, callErr := session.CallTool(t.Context(), &mcpsdk.CallToolParams{
+				Name:      "test.required.read",
+				Arguments: map[string]any{"layer": "", "limit": 3},
+			})
+			if callErr != nil {
+				t.Fatalf("calling test.required.read with both arguments: %v", callErr)
+			}
+			if result.IsError {
+				t.Errorf("the call with both arguments is an error result: %v", result.Content)
+			}
+			if len(calls) != before+1 {
+				t.Fatalf("the handler ran %d times for the call with both arguments, want once",
+					len(calls)-before)
+			}
+			if got := calls[before]; got.Layer != "" || got.Limit != 3 {
+				t.Errorf("the handler saw %+v, want layer %q and limit 3", got, "")
+			}
+			return nil
+		})
+	if err != nil {
+		t.Fatalf("the assembly failed: %v", err)
+	}
+}
