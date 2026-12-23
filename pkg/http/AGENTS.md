@@ -308,6 +308,23 @@ integer parameter's or form field's type cannot hold, such as `300` for an
 `RequestBody.Required` are published by `pkg/internal/openapigen` with the
 request body.
 
+**A parameter's `default` tag is applied when the request leaves the
+parameter out.** A `query`, `header` or `cookie` field may carry
+`default:"…"`; the generator publishes it as the parameter schema's
+`default`, and binding sets the field from it, as if the request had sent
+that value, when the parameter is absent: a query parameter that is missing
+or, for a non-string field, empty; a header that is missing or empty; a
+cookie that is missing. A string query field given `?q=` keeps the empty
+string. A pointer query field points to the default instead of staying nil.
+An MCP tool's input schema carries the default from the fragment, and a call
+that leaves the argument out replays without it, so binding applies the
+default there too. A default binding cannot honour panics in `NewOperation`,
+`NewReplyOperation`, `Descriptor` and `Handle`, naming the operation ID and
+the field: a value that does not parse as the field's type or that the type
+cannot hold (`default:"300"` on an `int8`, `default:""` on an integer), a
+default on a `path` parameter or a `required:"true"` one, and a default on a
+slice field.
+
 **A handler may build its own typed answer.** `ReplyOperation[In]` declares the
 same metadata and response set as `Operation`, and `Handle` takes
 `func(context.Context, In, *Meta) (Reply, error)`. `Meta` is the read-only

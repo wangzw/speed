@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	nethttp "net/http"
+	"sync"
 	"testing"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -375,6 +376,152 @@ func TestACallToAGeneratedOptionalQueryToolBindsPointerFieldsAtTheHandler(t *tes
 	for i, call := range calls {
 		if seen[i] != call.want {
 			t.Errorf("the %s call reached the handler with %+v, want %+v", call.name, seen[i], call.want)
+		}
+	}
+}
+
+type defaultedQueryToolInput struct {
+	Limit int    `query:"limit" description:"How many items." default:"20"`
+	Count *int64 `query:"count" description:"How many to count." default:"7"`
+}
+
+// TestAToolFromAGeneratedOperationWithParameterDefaultsSchemasReplaysAndAppliesThem
+// checks the MCP side of a parameter default: the tool input schema carries the
+// published default and leaves the argument optional, an absent argument replays
+// no query parameter, and the real HTTP binding applies the default end to end
+// while an explicit zero wins.
+func TestAToolFromAGeneratedOperationWithParameterDefaultsSchemasReplaysAndAppliesThem(t *testing.T) {
+	operation := speedhttp.NewOperation[defaultedQueryToolInput, struct{}](
+		"test.defaults.read", nethttp.MethodGet, "/items", "Read items", "", nil,
+		[]speedhttp.Response{{Status: nethttp.StatusNoContent, Description: "No content"}},
+		speedhttp.ExportTool(speedhttp.Tool{Servers: []string{"agent"}}),
+	)
+	document, err := openapigen.Generate("test.defaults", "1.0.0", speedhttp.Operations{operation})
+	if err != nil {
+		t.Fatalf("generating the fragment: %v", err)
+	}
+	spec := speedhttp.Spec{
+		Endpoint: "api",
+		Prefix:   "api",
+		Version:  "v1",
+		Scope:    speedhttp.ScopeSystem,
+		Document: document,
+	}
+	tools := buildRuntimeTools(t, []core.Resource[speedhttp.Spec]{
+		{Module: "test.defaults", Value: spec},
+	}, manifest.Options{DeclaredEndpoints: []string{"api"}, Servers: []string{"agent"}})
+	built := runtimeToolNamed(t, tools, "test.defaults.read")
+	schema, ok := built.def.InputSchema.(map[string]any)
+	if !ok {
+		t.Fatalf("the input schema is %T, want an object", built.def.InputSchema)
+	}
+	properties, _ := schema["properties"].(map[string]any)
+	for name, want := range map[string]float64{"limit": 20, "count": 7} {
+		property, ok := properties[name].(map[string]any)
+		if !ok {
+			t.Fatalf("the input schema has no %q property: %v", name, schema)
+		}
+		got, ok := property["default"].(float64)
+		if !ok || got != want {
+			t.Errorf("the %q property schema reads default %v (%T), want %v",
+				name, property["default"], property["default"], want)
+		}
+	}
+	required, _ := schema["required"].([]string)
+	for _, name := range required {
+		if name == "limit" || name == "count" {
+			t.Errorf("the defaulted argument %q is in required: %v", name, required)
+		}
+	}
+
+	values, err := built.argumentValues(arguments(t, map[string]any{}))
+	if err != nil {
+		t.Fatalf("checking the empty arguments: %v", err)
+	}
+	replay, cancel, err := built.buildReplay(replayFrom(t, context.Background()), values, "")
+	if err != nil {
+		t.Fatalf("building the replay: %v", err)
+	}
+	if got := replay.URL.RawQuery; got != "" {
+		t.Errorf("the replay of {} carries query %q, want an empty query", got)
+	}
+	cancel()
+
+	type call struct {
+		limit        int
+		count        int64
+		countPresent bool
+	}
+	var mu sync.Mutex
+	var calls []call
+	a := newAssembly(t, apiSections())
+	a.reg.Register(core.Module{
+		Name:      "test.defaults",
+		Resources: []any{spec},
+		Init: func(_ context.Context, reg *core.Registry, _ any) error {
+			router, resolveErr := core.Resolve[speedhttp.Router](reg)
+			if resolveErr != nil {
+				return resolveErr
+			}
+			endpoint, endpointErr := router.Endpoint("api")
+			if endpointErr != nil {
+				return endpointErr
+			}
+			endpoint.Route(nethttp.MethodGet, spec.ResolvePath("/items"), operation.Handle(
+				func(_ context.Context, in defaultedQueryToolInput) (struct{}, error) {
+					observed := call{limit: in.Limit}
+					if in.Count != nil {
+						observed.count = *in.Count
+						observed.countPresent = true
+					}
+					mu.Lock()
+					calls = append(calls, observed)
+					mu.Unlock()
+					return struct{}{}, nil
+				}))
+			return nil
+		},
+	})
+	err = a.drive(t, core.StageServe, withParticipants("test.defaults"), nil,
+		func(_ context.Context, _ *core.Registry) error {
+			client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "test", Version: "1"}, nil)
+			session, connectErr := client.Connect(t.Context(), &mcpsdk.StreamableClientTransport{
+				Endpoint:             a.baseURL(t, "backend") + "/mcp/agent",
+				DisableStandaloneSSE: true,
+			}, nil)
+			if connectErr != nil {
+				t.Fatalf("connecting the SDK client: %v", connectErr)
+			}
+			t.Cleanup(func() { _ = session.Close() })
+			for _, callArguments := range []map[string]any{{}, {"limit": 0}} {
+				result, callErr := session.CallTool(t.Context(), &mcpsdk.CallToolParams{
+					Name:      "test.defaults.read",
+					Arguments: callArguments,
+				})
+				if callErr != nil {
+					t.Fatalf("calling test.defaults.read with %v: %v", callArguments, callErr)
+				}
+				if result.IsError {
+					t.Fatalf("the call with %v answered an error result: %v", callArguments, resultMessage(result))
+				}
+			}
+			return nil
+		})
+	if err != nil {
+		t.Fatalf("the assembly failed: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	want := []call{
+		{limit: 20, count: 7, countPresent: true},
+		{limit: 0, count: 7, countPresent: true},
+	}
+	if len(calls) != len(want) {
+		t.Fatalf("the handler ran %d times, want %d: %+v", len(calls), len(want), calls)
+	}
+	for i := range want {
+		if calls[i] != want[i] {
+			t.Errorf("call %d reached the handler with %+v, want %+v", i, calls[i], want[i])
 		}
 	}
 }
