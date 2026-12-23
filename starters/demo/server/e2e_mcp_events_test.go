@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -17,21 +16,17 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/vislake/speed/pkg/core/coretest"
+	"github.com/vislake/speed/pkg/mcp/eventsclient"
 
 	_ "github.com/vislake/speed/pkg/db/sqlite" // registers the sqlite driver these cases write their rows through
 )
 
-const (
-	e2eMCPEventName       = "notification.inbox.message_created"
-	e2eMCPEventsExtension = "io.modelcontextprotocol/events"
-	e2eMCPEventsVersion   = "2026-07-28"
-)
+const e2eMCPEventName = "notification.inbox.message_created"
 
 func e2eEventWait() time.Duration { return coretest.Scale(60 * time.Second) }
 
@@ -119,16 +114,19 @@ func withMCPNoticeAccountNoFixture(t *testing.T, body string) string {
 	return e2eEventWithoutFixture(t, withMCPNoticeAccount(t, body))
 }
 
-func e2eEventModernMessage(t *testing.T, id any, method string, params map[string]any) []byte {
+// e2eEventRawPost sends a request directly for the checks of the wire form the client hides.
+func e2eEventRawPost(t *testing.T, ctx context.Context, base, token, id, method, name string,
+	params map[string]any,
+) (int, http.Header, []byte) {
 	t.Helper()
 	meta := map[string]any{
-		"io.modelcontextprotocol/protocolVersion":    e2eMCPEventsVersion,
-		"io.modelcontextprotocol/clientInfo":         map[string]any{"name": "e2e-events", "version": "1"},
-		"io.modelcontextprotocol/clientCapabilities": map[string]any{},
+		eventsclient.MetaProtocolVersion:    eventsclient.ProtocolVersion,
+		eventsclient.MetaClientInfo:         map[string]any{"name": "e2e-events", "version": "1"},
+		eventsclient.MetaClientCapabilities: map[string]any{},
 	}
 	full := make(map[string]any, len(params)+1)
-	for name, value := range params {
-		full[name] = value
+	for key, value := range params {
+		full[key] = value
 	}
 	full["_meta"] = meta
 	encoded, err := json.Marshal(map[string]any{
@@ -138,32 +136,20 @@ func e2eEventModernMessage(t *testing.T, id any, method string, params map[strin
 		"params":  full,
 	})
 	if err != nil {
-		t.Fatalf("encoding the JSON-RPC request: %v", err)
+		t.Fatalf("encoding the %s request: %v", method, err)
 	}
-	return encoded
-}
-
-func e2eEventModernHeaders(req *http.Request, token, method, name string) {
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Mcp-Protocol-Version", e2eMCPEventsVersion)
-	req.Header.Set("Mcp-Method", method)
-	if name != "" {
-		req.Header.Set("Mcp-Name", name)
-	}
-}
-
-func e2eEventModernPost(t *testing.T, base, token string, id any, method, name string,
-	params map[string]any,
-) (int, []byte) {
-	t.Helper()
-	body := e2eEventModernMessage(t, id, method, params)
-	req, err := http.NewRequest(http.MethodPost, base+e2eMCPPath, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+e2eMCPPath, bytes.NewReader(encoded))
 	if err != nil {
 		t.Fatalf("building the %s request: %v", method, err)
 	}
-	e2eEventModernHeaders(req, token, method, name)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set(eventsclient.HeaderProtocolVersion, eventsclient.ProtocolVersion)
+	req.Header.Set(eventsclient.HeaderMethod, method)
+	if name != "" {
+		req.Header.Set(eventsclient.HeaderName, name)
+	}
 	res, err := (&http.Client{Timeout: probeTimeout()}).Do(req)
 	if err != nil {
 		t.Fatalf("POST the %s request: %v", method, err)
@@ -173,7 +159,15 @@ func e2eEventModernPost(t *testing.T, base, token string, id any, method, name s
 	if err != nil {
 		t.Fatalf("reading the %s answer: %v", method, err)
 	}
-	return res.StatusCode, answer
+	return res.StatusCode, res.Header, answer
+}
+
+func e2eEventClient(base, token string) *eventsclient.Client {
+	return &eventsclient.Client{
+		URL:    base + e2eMCPPath,
+		Header: http.Header{"Authorization": {"Bearer " + token}},
+		Info:   eventsclient.Implementation{Name: "e2e-events", Version: "1"},
+	}
 }
 
 func e2eEventCapabilitiesOf(t *testing.T, result json.RawMessage) map[string]any {
@@ -240,16 +234,109 @@ func e2eEventLegacyInitialize(t *testing.T, base, token string) map[string]any {
 }
 
 type e2eEventSpec struct {
-	id        string
 	token     string
 	arguments map[string]any
 	cursor    *string
 	heartbeat time.Duration
 }
 
-func e2eEventStreamRequest(t *testing.T, base string, spec e2eEventSpec,
-	ctx context.Context,
-) *http.Request {
+type e2eEventFrame struct {
+	frame eventsclient.Frame
+	err   error
+}
+
+type e2eEventStream struct {
+	sub    *eventsclient.Subscription
+	frames chan e2eEventFrame
+}
+
+func e2eEventOpen(t *testing.T, base string, spec e2eEventSpec) *e2eEventStream {
+	t.Helper()
+	var arguments json.RawMessage
+	if spec.arguments != nil {
+		encoded, err := json.Marshal(spec.arguments)
+		if err != nil {
+			t.Fatalf("encoding the subscription arguments: %v", err)
+		}
+		arguments = encoded
+	}
+	sub, err := e2eEventClient(base, spec.token).Stream(t.Context(), eventsclient.StreamRequest{
+		Name:      e2eMCPEventName,
+		Arguments: arguments,
+		Cursor:    spec.cursor,
+		Heartbeat: spec.heartbeat,
+	})
+	if err != nil {
+		t.Fatalf("opening the event stream: %v", err)
+	}
+	stream := &e2eEventStream{
+		sub:    sub,
+		frames: make(chan e2eEventFrame, 64),
+	}
+	go stream.read()
+	t.Cleanup(stream.Close)
+	return stream
+}
+
+func (s *e2eEventStream) read() {
+	defer close(s.frames)
+	for {
+		frame, err := s.sub.Next()
+		if err != nil {
+			s.frames <- e2eEventFrame{err: err}
+			return
+		}
+		s.frames <- e2eEventFrame{frame: frame}
+	}
+}
+
+func (s *e2eEventStream) Close() {
+	_ = s.sub.Close()
+}
+
+func (s *e2eEventStream) Next(t *testing.T, bound time.Duration) eventsclient.Frame {
+	t.Helper()
+	select {
+	case frame, ok := <-s.frames:
+		if !ok {
+			t.Fatal("the event stream ended before a frame arrived")
+		}
+		if frame.err != nil {
+			t.Fatalf("reading the event stream: %v", frame.err)
+		}
+		return frame.frame
+	case <-time.After(bound):
+		t.Fatalf("no SSE frame arrived within %s", bound)
+		return nil
+	}
+}
+
+func (s *e2eEventStream) Remaining(t *testing.T, bound time.Duration) []eventsclient.Frame {
+	t.Helper()
+	var out []eventsclient.Frame
+	timer := time.NewTimer(bound)
+	defer timer.Stop()
+	for {
+		select {
+		case frame, ok := <-s.frames:
+			if !ok {
+				return out
+			}
+			if frame.err != nil {
+				if errors.Is(frame.err, io.EOF) {
+					return out
+				}
+				t.Fatalf("reading the event stream: %v", frame.err)
+			}
+			out = append(out, frame.frame)
+		case <-timer.C:
+			t.Fatalf("the event stream did not end within %s; received %d frames", bound, len(out))
+			return nil
+		}
+	}
+}
+
+func e2eEventReply(t *testing.T, base string, spec e2eEventSpec) (int, http.Header, []byte) {
 	t.Helper()
 	arguments := spec.arguments
 	if arguments == nil {
@@ -265,159 +352,8 @@ func e2eEventStreamRequest(t *testing.T, base string, spec e2eEventSpec,
 	if spec.heartbeat > 0 {
 		params["heartbeatMs"] = spec.heartbeat.Milliseconds()
 	}
-	body := e2eEventModernMessage(t, spec.id, "events/stream", params)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+e2eMCPPath, bytes.NewReader(body))
-	if err != nil {
-		t.Fatalf("building the events/stream request: %v", err)
-	}
-	e2eEventModernHeaders(req, spec.token, "events/stream", e2eMCPEventName)
-	return req
-}
-
-type e2eEventFrame struct {
-	message map[string]any
-	err     error
-}
-
-type e2eEventStream struct {
-	resp      *http.Response
-	cancel    context.CancelFunc
-	frames    chan e2eEventFrame
-	closeOnce sync.Once
-}
-
-func e2eEventOpen(t *testing.T, base string, spec e2eEventSpec) *e2eEventStream {
-	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
-	req := e2eEventStreamRequest(t, base, spec, ctx)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		cancel()
-		t.Fatalf("opening the event stream: %v", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		cancel()
-		t.Fatalf("the event stream answered %d:\n%s", resp.StatusCode, body)
-	}
-	if contentType := resp.Header.Get("Content-Type"); !strings.HasPrefix(contentType, "text/event-stream") {
-		body, _ := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		cancel()
-		t.Fatalf("the event stream answered Content-Type %q:\n%s", contentType, body)
-	}
-	stream := &e2eEventStream{
-		resp:   resp,
-		cancel: cancel,
-		frames: make(chan e2eEventFrame, 64),
-	}
-	go stream.read()
-	t.Cleanup(stream.Close)
-	return stream
-}
-
-func (s *e2eEventStream) read() {
-	defer close(s.frames)
-	reader := bufio.NewReader(s.resp.Body)
-	for {
-		message, err := e2eEventReadMessage(reader)
-		if err != nil {
-			s.frames <- e2eEventFrame{err: err}
-			return
-		}
-		s.frames <- e2eEventFrame{message: message}
-	}
-}
-
-func e2eEventReadMessage(reader *bufio.Reader) (map[string]any, error) {
-	var data []string
-	for {
-		line, err := reader.ReadString('\n')
-		if err != nil {
-			return nil, err
-		}
-		line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
-		if line == "" {
-			if len(data) == 0 {
-				continue
-			}
-			var message map[string]any
-			if err := json.Unmarshal([]byte(strings.Join(data, "\n")), &message); err != nil {
-				return nil, err
-			}
-			return message, nil
-		}
-		if line == "data:" {
-			data = append(data, "")
-		} else if value, ok := strings.CutPrefix(line, "data: "); ok {
-			data = append(data, value)
-		}
-	}
-}
-
-func (s *e2eEventStream) Close() {
-	s.closeOnce.Do(func() {
-		s.cancel()
-		_ = s.resp.Body.Close()
-	})
-}
-
-func (s *e2eEventStream) Next(t *testing.T, bound time.Duration) map[string]any {
-	t.Helper()
-	select {
-	case frame, ok := <-s.frames:
-		if !ok {
-			t.Fatal("the event stream ended before a frame arrived")
-		}
-		if frame.err != nil {
-			t.Fatalf("reading the event stream: %v", frame.err)
-		}
-		return frame.message
-	case <-time.After(bound):
-		t.Fatalf("no SSE frame arrived within %s", bound)
-		return nil
-	}
-}
-
-func (s *e2eEventStream) Remaining(t *testing.T, bound time.Duration) []map[string]any {
-	t.Helper()
-	var out []map[string]any
-	timer := time.NewTimer(bound)
-	defer timer.Stop()
-	for {
-		select {
-		case frame, ok := <-s.frames:
-			if !ok {
-				return out
-			}
-			if frame.err != nil {
-				if errors.Is(frame.err, io.EOF) {
-					return out
-				}
-				t.Fatalf("reading the event stream: %v", frame.err)
-			}
-			out = append(out, frame.message)
-		case <-timer.C:
-			t.Fatalf("the event stream did not end within %s; received %d frames", bound, len(out))
-			return nil
-		}
-	}
-}
-
-func e2eEventReply(t *testing.T, base string, spec e2eEventSpec) (int, http.Header, []byte) {
-	t.Helper()
-	req := e2eEventStreamRequest(t, base, spec, t.Context())
-	res, err := (&http.Client{Timeout: probeTimeout()}).Do(req)
-	if err != nil {
-		t.Fatalf("the events/stream request got no answer: %v", err)
-	}
-	defer func() { _ = res.Body.Close() }()
-	body, err := io.ReadAll(res.Body)
-	if err != nil {
-		t.Fatalf("reading the events/stream answer: %v", err)
-	}
-	return res.StatusCode, res.Header, body
+	return e2eEventRawPost(t, t.Context(), base, spec.token, "refusal",
+		eventsclient.MethodStream, e2eMCPEventName, params)
 }
 
 func e2eEventExpectRefusal(t *testing.T, base string, spec e2eEventSpec, wantCode int) {
@@ -448,29 +384,13 @@ func e2eEventExpectRefusal(t *testing.T, base string, spec e2eEventSpec, wantCod
 	}
 }
 
-func e2eEventFrameMethod(frame map[string]any) string {
-	method, _ := frame["method"].(string)
-	return method
-}
-
-func e2eEventFrameParams(t *testing.T, frame map[string]any) map[string]any {
+func e2eEventActive(t *testing.T, frame eventsclient.Frame) eventsclient.Active {
 	t.Helper()
-	params, ok := frame["params"].(map[string]any)
+	active, ok := frame.(eventsclient.Active)
 	if !ok {
-		t.Fatalf("the SSE frame carries no params object: %v", frame)
+		t.Fatalf("the frame is %v, want %s", frame, eventsclient.MethodActive)
 	}
-	return params
-}
-
-func e2eEventActive(t *testing.T, frame map[string]any) (cursor string, truncated bool) {
-	t.Helper()
-	if method := e2eEventFrameMethod(frame); method != "notifications/events/active" {
-		t.Fatalf("the frame is %v, want notifications/events/active", frame)
-	}
-	params := e2eEventFrameParams(t, frame)
-	cursor, _ = params["cursor"].(string)
-	truncated, _ = params["truncated"].(bool)
-	return cursor, truncated
+	return active
 }
 
 type e2eEventStreamEvent struct {
@@ -479,31 +399,29 @@ type e2eEventStreamEvent struct {
 	Data   map[string]any
 }
 
-func e2eEventOf(t *testing.T, frame map[string]any) e2eEventStreamEvent {
+func e2eEventOf(t *testing.T, frame eventsclient.Frame) e2eEventStreamEvent {
 	t.Helper()
-	if method := e2eEventFrameMethod(frame); method != "notifications/events/event" {
-		t.Fatalf("the frame is %v, want notifications/events/event", frame)
-	}
-	params := e2eEventFrameParams(t, frame)
-	if name, _ := params["name"].(string); name != e2eMCPEventName {
-		t.Errorf("the event notification names %q, want %q", name, e2eMCPEventName)
-	}
-	id, _ := params["eventId"].(string)
-	if id == "" {
-		t.Fatalf("the event notification carries no eventId: %v", params)
-	}
-	cursor, _ := params["cursor"].(string)
-	if cursor == "" {
-		t.Errorf("the event notification for %q carries no cursor: %v", id, params)
-	}
-	data, ok := params["data"].(map[string]any)
+	event, ok := frame.(eventsclient.Event)
 	if !ok {
-		t.Fatalf("the event notification carries data %v, want a JSON object", params["data"])
+		t.Fatalf("the frame is %v, want %s", frame, eventsclient.MethodEvent)
 	}
-	if payloadID, _ := data["id"].(string); payloadID != id {
-		t.Errorf("the event notification's id %q differs from its payload id %q", id, payloadID)
+	if event.Name != e2eMCPEventName {
+		t.Errorf("the event notification names %q, want %q", event.Name, e2eMCPEventName)
 	}
-	return e2eEventStreamEvent{ID: id, Cursor: cursor, Data: data}
+	if event.ID == "" {
+		t.Fatalf("the event notification carries no event id: %+v", event)
+	}
+	if event.Cursor == "" {
+		t.Errorf("the event notification for %q carries no cursor: %+v", event.ID, event)
+	}
+	var data map[string]any
+	if err := json.Unmarshal(event.Data, &data); err != nil || data == nil {
+		t.Fatalf("the event notification carries data %s, want a JSON object: %v", event.Data, err)
+	}
+	if payloadID, _ := data["id"].(string); payloadID != event.ID {
+		t.Errorf("the event notification's id %q differs from its payload id %q", event.ID, payloadID)
+	}
+	return e2eEventStreamEvent{ID: event.ID, Cursor: event.Cursor, Data: data}
 }
 
 func e2eEventNextEvent(t *testing.T, stream *e2eEventStream, bound time.Duration) e2eEventStreamEvent {
@@ -515,10 +433,10 @@ func e2eEventNextEvent(t *testing.T, stream *e2eEventStream, bound time.Duration
 			t.Fatalf("the event stream delivered no event within %s", bound)
 		}
 		frame := stream.Next(t, remaining)
-		switch e2eEventFrameMethod(frame) {
-		case "notifications/events/heartbeat":
+		switch frame.(type) {
+		case eventsclient.Heartbeat:
 			continue
-		case "notifications/events/event":
+		case eventsclient.Event:
 			return e2eEventOf(t, frame)
 		default:
 			t.Fatalf("the stream emitted %v while waiting for an event", frame)
@@ -540,10 +458,10 @@ func e2eEventCollectUntil(t *testing.T, stream *e2eEventStream,
 				len(events), lastID, bound)
 		}
 		frame := stream.Next(t, remaining)
-		switch e2eEventFrameMethod(frame) {
-		case "notifications/events/heartbeat":
+		switch frame.(type) {
+		case eventsclient.Heartbeat:
 			continue
-		case "notifications/events/event":
+		case eventsclient.Event:
 			event := e2eEventOf(t, frame)
 			events = append(events, event)
 			if event.ID == lastID {
@@ -566,36 +484,25 @@ func e2eEventExpectIDs(t *testing.T, label string, events []e2eEventStreamEvent,
 	}
 }
 
-func e2eEventFinalResult(t *testing.T, frame map[string]any, wantID string) {
+func e2eEventFinalResult(t *testing.T, frame eventsclient.Frame) {
 	t.Helper()
-	if method := e2eEventFrameMethod(frame); method != "" {
+	final, ok := frame.(eventsclient.Final)
+	if !ok {
 		t.Fatalf("the frame is %v, want the final result", frame)
 	}
-	if got, _ := frame["id"].(string); got != wantID {
-		t.Errorf("the final result's id is %v, want %q", frame["id"], wantID)
-	}
-	result, ok := frame["result"].(map[string]any)
-	if !ok {
-		t.Fatalf("the final frame carries no result: %v", frame)
-	}
-	if result["resultType"] != "complete" {
-		t.Errorf("the final result's resultType is %v, want complete", result["resultType"])
+	if final.ResultType != eventsclient.ResultTypeComplete {
+		t.Errorf("the final result's resultType is %q, want %q",
+			final.ResultType, eventsclient.ResultTypeComplete)
 	}
 }
 
-type e2eEventToolResult struct {
-	IsError bool
-	Text    string
-}
-
-func e2eEventCallTool(t *testing.T, base, token, name string, arguments map[string]any,
-) e2eEventToolResult {
+func e2eEventListMessages(t *testing.T, base, token string) []map[string]any {
 	t.Helper()
-	if arguments == nil {
-		arguments = map[string]any{}
-	}
-	status, body := e2eEventModernPost(t, base, token, "tool-call", "tools/call", name,
-		map[string]any{"name": name, "arguments": arguments})
+	status, _, body := e2eEventRawPost(t, t.Context(), base, token, "tool-call",
+		"tools/call", e2eMCPListTool, map[string]any{
+			"name":      e2eMCPListTool,
+			"arguments": map[string]any{},
+		})
 	envelope := e2eMCPEnvelopeOf(t, status, body)
 	var result struct {
 		Content []struct {
@@ -605,7 +512,7 @@ func e2eEventCallTool(t *testing.T, base, token, name string, arguments map[stri
 		IsError bool `json:"isError"`
 	}
 	if err := json.Unmarshal(envelope.Result, &result); err != nil {
-		t.Fatalf("the %s result is not JSON: %v\n%s", name, err, envelope.Result)
+		t.Fatalf("the %s result is not JSON: %v\n%s", e2eMCPListTool, err, envelope.Result)
 	}
 	text := ""
 	for _, content := range result.Content {
@@ -614,20 +521,14 @@ func e2eEventCallTool(t *testing.T, base, token, name string, arguments map[stri
 			break
 		}
 	}
-	return e2eEventToolResult{IsError: result.IsError, Text: text}
-}
-
-func e2eEventListMessages(t *testing.T, base, token string) []map[string]any {
-	t.Helper()
-	result := e2eEventCallTool(t, base, token, e2eMCPListTool, nil)
 	if result.IsError {
-		t.Fatalf("the %s tool answered an error result: %s", e2eMCPListTool, result.Text)
+		t.Fatalf("the %s tool answered an error result: %s", e2eMCPListTool, text)
 	}
 	var page struct {
 		Messages []map[string]any `json:"messages"`
 	}
-	if err := json.Unmarshal([]byte(result.Text), &page); err != nil {
-		t.Fatalf("the %s result is not JSON: %v\n%s", e2eMCPListTool, err, result.Text)
+	if err := json.Unmarshal([]byte(text), &page); err != nil {
+		t.Fatalf("the %s result is not JSON: %v\n%s", e2eMCPListTool, err, text)
 	}
 	return page.Messages
 }
@@ -723,38 +624,32 @@ func TestE2EInboxEventsReachAnOpenSubscription(t *testing.T) {
 	server := e2eEventStart(t, withMCPNoticeAccount)
 	token := e2eMCPToken(t, server.base, e2eMCPNoticeUser, e2eMCPNoticePassword, e2eMCPTenant)
 
-	status, body := e2eEventModernPost(t, server.base, token, "discover", "server/discover", "", nil)
+	status, _, body := e2eEventRawPost(t, t.Context(), server.base, token, "discover",
+		"server/discover", "", nil)
 	discover := e2eMCPEnvelopeOf(t, status, body)
 	capabilities := e2eEventCapabilitiesOf(t, discover.Result)
 	extensions := e2eEventExtensionsOf(t, capabilities)
-	settings, declared := extensions[e2eMCPEventsExtension]
+	settings, declared := extensions[eventsclient.ExtensionID]
 	if !declared {
 		t.Errorf("server/discover at %s declares no %s extension:\n%s",
-			e2eMCPEventsVersion, e2eMCPEventsExtension, body)
+			eventsclient.ProtocolVersion, eventsclient.ExtensionID, body)
 	} else if object, ok := settings.(map[string]any); !ok || len(object) != 0 {
 		t.Errorf("the events extension settings are %v, want an empty object", settings)
 	}
 
 	legacy := e2eEventLegacyInitialize(t, server.base, token)
-	if _, present := e2eEventExtensionsOf(t, legacy)[e2eMCPEventsExtension]; present {
+	if _, present := e2eEventExtensionsOf(t, legacy)[eventsclient.ExtensionID]; present {
 		t.Errorf("initialize at 2025-11-25 declares the events extension: %v", legacy)
 	}
 
-	status, body = e2eEventModernPost(t, server.base, token, "events-list", "events/list", "", nil)
-	eventsEnvelope := e2eMCPEnvelopeOf(t, status, body)
-	var listing struct {
-		Events []struct {
-			Name     string   `json:"name"`
-			Title    string   `json:"title"`
-			Delivery []string `json:"delivery"`
-		} `json:"events"`
-		ResultType string `json:"resultType"`
+	client := e2eEventClient(server.base, token)
+	client.HTTP = &http.Client{Timeout: probeTimeout()}
+	listing, err := client.List(t.Context(), "")
+	if err != nil {
+		t.Fatalf("events/list: %v", err)
 	}
-	if err := json.Unmarshal(eventsEnvelope.Result, &listing); err != nil {
-		t.Fatalf("the events/list result is not JSON: %v\n%s", err, eventsEnvelope.Result)
-	}
-	if listing.ResultType != "complete" {
-		t.Errorf("events/list resultType is %q, want complete", listing.ResultType)
+	if listing.ResultType != eventsclient.ResultTypeComplete {
+		t.Errorf("events/list resultType is %q, want %q", listing.ResultType, eventsclient.ResultTypeComplete)
 	}
 	var offered bool
 	for _, event := range listing.Events {
@@ -765,26 +660,26 @@ func TestE2EInboxEventsReachAnOpenSubscription(t *testing.T) {
 		if event.Title != "New in-app message" {
 			t.Errorf("the event title is %q, want %q", event.Title, "New in-app message")
 		}
-		if !slices.Equal(event.Delivery, []string{"push"}) {
-			t.Errorf("the event delivery is %v, want [push]", event.Delivery)
+		if !slices.Equal(event.Delivery, []string{eventsclient.DeliveryPush}) {
+			t.Errorf("the event delivery is %v, want [%s]", event.Delivery, eventsclient.DeliveryPush)
 		}
 	}
 	if !offered {
-		t.Errorf("events/list on agent does not offer %s:\n%s", e2eMCPEventName, body)
+		t.Errorf("events/list on agent does not offer %s: %+v", e2eMCPEventName, listing.Events)
 	}
 
 	stream := e2eEventOpen(t, server.base, e2eEventSpec{
-		id: "reach-1", token: token, heartbeat: 60 * time.Second,
+		token: token, heartbeat: 60 * time.Second,
 	})
-	active := stream.Next(t, e2eEventWait())
-	if got := e2eEventFrameParams(t, active)["heartbeatMs"]; got != float64(60000) {
-		t.Errorf("the opening active frame grants heartbeatMs %v, want 60000", got)
+	active := e2eEventActive(t, stream.Next(t, e2eEventWait()))
+	if active.Heartbeat != 60*time.Second {
+		t.Errorf("the opening active frame grants heartbeat %s, want %s",
+			active.Heartbeat, 60*time.Second)
 	}
-	cursor, truncated := e2eEventActive(t, active)
-	if cursor == "" {
+	if active.Cursor == "" {
 		t.Error("the opening active frame carries no cursor")
 	}
-	if truncated {
+	if active.Truncated {
 		t.Error("the opening active frame is truncated, want false")
 	}
 	arrivalBound := coretest.DeclaredAgainst(t, 0, 30*time.Second, 60*time.Second)
@@ -861,12 +756,12 @@ func TestE2EInboxEventsStayWithTheirRecipient(t *testing.T) {
 			arguments = map[string]any{"group": group}
 		}
 		stream := e2eEventOpen(t, server.base, e2eEventSpec{
-			id: label, token: token, arguments: arguments, cursor: &begin,
+			token: token, arguments: arguments, cursor: &begin,
 		})
-		cursor, truncated := e2eEventActive(t, stream.Next(t, e2eEventWait()))
-		if cursor != "0:" || truncated {
+		active := e2eEventActive(t, stream.Next(t, e2eEventWait()))
+		if active.Cursor != "0:" || active.Truncated {
 			t.Errorf("%s opened with active cursor %q truncated %v, want %q false",
-				label, cursor, truncated, "0:")
+				label, active.Cursor, active.Truncated, "0:")
 		}
 		events := e2eEventCollectUntil(t, stream, lastID)
 		e2eEventExpectIDs(t, label, events, want)
@@ -915,11 +810,11 @@ func TestE2EInboxEventsResumeAfterADisconnect(t *testing.T) {
 	c := insert(2, "row c")
 
 	begin := "0:"
-	first := e2eEventOpen(t, server.base, e2eEventSpec{id: "resume-1", token: token, cursor: &begin})
-	cursor, truncated := e2eEventActive(t, first.Next(t, e2eEventWait()))
-	if cursor != "0:" || truncated {
+	first := e2eEventOpen(t, server.base, e2eEventSpec{token: token, cursor: &begin})
+	active := e2eEventActive(t, first.Next(t, e2eEventWait()))
+	if active.Cursor != "0:" || active.Truncated {
 		t.Errorf("the first subscription opened with active cursor %q truncated %v, want %q false",
-			cursor, truncated, "0:")
+			active.Cursor, active.Truncated, "0:")
 	}
 	firstEvents := e2eEventCollectUntil(t, first, c)
 	e2eEventExpectIDs(t, "the first subscription", firstEvents, []string{a, b, c})
@@ -940,22 +835,22 @@ func TestE2EInboxEventsResumeAfterADisconnect(t *testing.T) {
 	d := insert(3, "row d")
 	e := insert(4, "row e")
 
-	second := e2eEventOpen(t, server.base, e2eEventSpec{id: "resume-2", token: token, cursor: &cursorC})
-	activeCursor, activeTruncated := e2eEventActive(t, second.Next(t, e2eEventWait()))
-	if activeCursor != cursorC || activeTruncated {
+	second := e2eEventOpen(t, server.base, e2eEventSpec{token: token, cursor: &cursorC})
+	active = e2eEventActive(t, second.Next(t, e2eEventWait()))
+	if active.Cursor != cursorC || active.Truncated {
 		t.Errorf("resuming from the last cursor opened with active cursor %q truncated %v, want %q false",
-			activeCursor, activeTruncated, cursorC)
+			active.Cursor, active.Truncated, cursorC)
 	}
 	secondEvents := e2eEventCollectUntil(t, second, e)
 	e2eEventExpectIDs(t, "the subscription resumed from the last cursor", secondEvents,
 		[]string{d, e})
 	second.Close()
 
-	third := e2eEventOpen(t, server.base, e2eEventSpec{id: "resume-3", token: token, cursor: &cursorA})
-	activeCursor, activeTruncated = e2eEventActive(t, third.Next(t, e2eEventWait()))
-	if activeCursor != cursorA || activeTruncated {
+	third := e2eEventOpen(t, server.base, e2eEventSpec{token: token, cursor: &cursorA})
+	active = e2eEventActive(t, third.Next(t, e2eEventWait()))
+	if active.Cursor != cursorA || active.Truncated {
 		t.Errorf("resuming from an earlier cursor opened with active cursor %q truncated %v, want %q false",
-			activeCursor, activeTruncated, cursorA)
+			active.Cursor, active.Truncated, cursorA)
 	}
 	thirdEvents := e2eEventCollectUntil(t, third, e)
 	e2eEventExpectIDs(t, "the subscription resumed from an earlier cursor", thirdEvents,
@@ -963,11 +858,11 @@ func TestE2EInboxEventsResumeAfterADisconnect(t *testing.T) {
 	third.Close()
 
 	unknown := "not-a-cursor"
-	fourth := e2eEventOpen(t, server.base, e2eEventSpec{id: "resume-4", token: token, cursor: &unknown})
-	activeCursor, activeTruncated = e2eEventActive(t, fourth.Next(t, e2eEventWait()))
-	if activeCursor != "0:" || !activeTruncated {
+	fourth := e2eEventOpen(t, server.base, e2eEventSpec{token: token, cursor: &unknown})
+	active = e2eEventActive(t, fourth.Next(t, e2eEventWait()))
+	if active.Cursor != "0:" || !active.Truncated {
 		t.Errorf("an unknown cursor opened with active cursor %q truncated %v, want %q true",
-			activeCursor, activeTruncated, "0:")
+			active.Cursor, active.Truncated, "0:")
 	}
 	fourthEvents := e2eEventCollectUntil(t, fourth, e)
 	e2eEventExpectIDs(t, "the subscription with an unknown cursor", fourthEvents,
@@ -989,11 +884,11 @@ func TestE2EInboxEventsResumeAfterADisconnect(t *testing.T) {
 		t.Fatalf("the inbox listing after the client closed holds no row %q: %v", z, messages)
 	}
 
-	fifth := e2eEventOpen(t, server.base, e2eEventSpec{id: "resume-5", token: token, cursor: &cursorE})
-	activeCursor, activeTruncated = e2eEventActive(t, fifth.Next(t, e2eEventWait()))
-	if activeCursor != cursorE || activeTruncated {
+	fifth := e2eEventOpen(t, server.base, e2eEventSpec{token: token, cursor: &cursorE})
+	active = e2eEventActive(t, fifth.Next(t, e2eEventWait()))
+	if active.Cursor != cursorE || active.Truncated {
 		t.Errorf("resuming after the closed client opened with active cursor %q truncated %v, want %q false",
-			activeCursor, activeTruncated, cursorE)
+			active.Cursor, active.Truncated, cursorE)
 	}
 	fifthEvents := e2eEventCollectUntil(t, fifth, z)
 	e2eEventExpectIDs(t, "the subscription resumed after the client closed", fifthEvents,
@@ -1020,14 +915,15 @@ func TestE2EInboxEventsResumeAfterARestart(t *testing.T) {
 		Title: "row before restart", Body: "row before restart", CreatedAt: at(0),
 	})
 
-	stream := e2eEventOpen(t, server.base, e2eEventSpec{id: "restart-1", token: token})
-	cursor, truncated := e2eEventActive(t, stream.Next(t, e2eEventWait()))
+	stream := e2eEventOpen(t, server.base, e2eEventSpec{token: token})
+	active := e2eEventActive(t, stream.Next(t, e2eEventWait()))
+	cursor := active.Cursor
 	wantCursor := fmt.Sprintf("%d:%s", baseTime.UnixMilli(), firstID)
 	if cursor != wantCursor {
 		t.Errorf("the opening active cursor is %q, want the position of the existing row %q",
 			cursor, wantCursor)
 	}
-	if truncated {
+	if active.Truncated {
 		t.Error("the opening active frame is truncated, want false")
 	}
 
@@ -1036,15 +932,15 @@ func TestE2EInboxEventsResumeAfterARestart(t *testing.T) {
 	}
 	frames := stream.Remaining(t, stopLimit())
 	for _, frame := range frames {
-		switch e2eEventFrameMethod(frame) {
-		case "notifications/events/terminated", "notifications/events/error":
+		switch frame.(type) {
+		case eventsclient.Terminated, eventsclient.StreamError:
 			t.Errorf("the ended stream carried %v, want no terminated or error frame", frame)
 		}
 	}
 	if len(frames) != 1 {
 		t.Errorf("the stream ended with %d frames, want only the final result: %v", len(frames), frames)
 	} else {
-		e2eEventFinalResult(t, frames[0], "restart-1")
+		e2eEventFinalResult(t, frames[0])
 	}
 	select {
 	case <-server.child.done:
@@ -1064,13 +960,11 @@ func TestE2EInboxEventsResumeAfterARestart(t *testing.T) {
 	})
 	server.startAgain(t)
 
-	resumed := e2eEventOpen(t, server.base, e2eEventSpec{
-		id: "restart-2", token: token, cursor: &cursor,
-	})
-	activeCursor, activeTruncated := e2eEventActive(t, resumed.Next(t, e2eEventWait()))
-	if activeCursor != cursor || activeTruncated {
+	resumed := e2eEventOpen(t, server.base, e2eEventSpec{token: token, cursor: &cursor})
+	active = e2eEventActive(t, resumed.Next(t, e2eEventWait()))
+	if active.Cursor != cursor || active.Truncated {
 		t.Errorf("the restarted subscription opened with active cursor %q truncated %v, want %q false",
-			activeCursor, activeTruncated, cursor)
+			active.Cursor, active.Truncated, cursor)
 	}
 	events := e2eEventCollectUntil(t, resumed, third)
 	e2eEventExpectIDs(t, "the restarted subscription", events, []string{second, third})
@@ -1086,12 +980,12 @@ func TestE2EInboxEventsNeedAccessToTheInbox(t *testing.T) {
 	base, _ := e2eMCPRun(t, withMCPTestAccounts, nil)
 
 	noTenant := e2eMCPToken(t, base, "member", "member-dev-secret", "")
-	e2eEventExpectRefusal(t, base, e2eEventSpec{id: "no-tenant", token: noTenant}, -32024)
+	e2eEventExpectRefusal(t, base, e2eEventSpec{token: noTenant}, eventsclient.CodeForbidden)
 
 	token := e2eMCPToken(t, base, e2eMCPMemberIdentifier, e2eMCPMemberPassword, e2eMCPTenant)
-	stream := e2eEventOpen(t, base, e2eEventSpec{id: "before-suspension", token: token})
-	_, truncated := e2eEventActive(t, stream.Next(t, e2eEventWait()))
-	if truncated {
+	stream := e2eEventOpen(t, base, e2eEventSpec{token: token})
+	active := e2eEventActive(t, stream.Next(t, e2eEventWait()))
+	if active.Truncated {
 		t.Error("the member's opening active frame is truncated, want false")
 	}
 
@@ -1108,6 +1002,6 @@ func TestE2EInboxEventsNeedAccessToTheInbox(t *testing.T) {
 		t.Fatalf("suspending the member answered %d:\n%s", suspended.status, suspended.body)
 	}
 	e2eMCPWaitForAdmissionRefusal(t, base, token, e2eMCPTenant)
-	e2eEventExpectRefusal(t, base, e2eEventSpec{id: "after-suspension", token: token}, -32024)
+	e2eEventExpectRefusal(t, base, e2eEventSpec{token: token}, eventsclient.CodeForbidden)
 	stream.Close()
 }
