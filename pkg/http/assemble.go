@@ -39,7 +39,7 @@ func (e *endpoint) assemble(injected, logger *slog.Logger, responder ErrorRespon
 		"endpoint", e.settings.name,
 		"routes", len(e.routes),
 		"prefixes", claimSummary(e.settings.prefixes),
-		"chain", chainDescription(e.settings.name, ordered))
+		"chain", chainDescription(e.settings.name, len(e.settings.requestEncodings) > 0, ordered))
 	return e.base(engine, injected, responder, resolver), nil
 }
 
@@ -59,6 +59,9 @@ func useLayers(engine *gin.Engine, ordered []layer, s endpointSettings, localize
 		engine.Use(l.mw.Handler)
 	}
 	engine.Use(bodyLimit(s.name, s.maxBodyBytes, localizer))
+	if len(s.requestEncodings) > 0 {
+		engine.Use(bodyDecode(s.requestEncodings, s.maxDecodedBodyBytes, localizer))
+	}
 	for _, l := range inner {
 		engine.Use(l.mw.Handler)
 	}
@@ -231,13 +234,16 @@ func injectContext(next nethttp.Handler, injected *slog.Logger, responder ErrorR
 
 const contextName = "http:context"
 
-func chainDescription(endpoint string, ordered []layer) string {
-	parts := make([]string, 0, len(ordered)+6)
+func chainDescription(endpoint string, decodes bool, ordered []layer) string {
+	parts := make([]string, 0, len(ordered)+7)
 	parts = append(parts, contextName, holdAllowName, accessLogName)
 	parts = append(parts, chainStage(endpoint, ordered, StageObserve)...)
 	parts = append(parts, recoveryName)
 	parts = append(parts, chainStage(endpoint, ordered, StageGuard)...)
 	parts = append(parts, bodyLimitName)
+	if decodes {
+		parts = append(parts, bodyDecodeName)
+	}
 	for _, st := range declaredStages {
 		if st == StageObserve || st == StageGuard {
 			continue

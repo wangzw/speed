@@ -98,6 +98,7 @@
 | [入站主机与 Origin 防护是按端点配置的防护阶段子包，拒绝的契约经公共失败集声明](adr-http-hostguard.md) |
 | [中间件的定位由固定的一组阶段给出，阶段内以约束与整数 Order 取舍](adr-http-stages.md) |
 | [请求体上限是入口模块内建的一层，落在防护阶段之内](adr-http-body-limit.md) |
+| [请求体的内容编码由入口模块内建的一层解码，紧接请求体上限](adr-http-request-decoding.md) |
 | [每请求一条访问记录由入口模块内建，位于全部模块层之外](adr-http-access-log.md) |
 | [ops 读取 http.Spec：取可用集、不做减法、冲突即启动失败](adr-ops-spec-reader.md) |
 | [入口模块交付请求体绑定入口，宿主的 handler 错误体统一到它的 RFC 9457 结构](adr-http-bind-and-error-shape.md) |

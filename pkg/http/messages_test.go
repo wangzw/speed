@@ -105,17 +105,27 @@ func titleOf(t *testing.T, body string) string {
 }
 
 type refusalCase struct {
-	name     string
-	status   int
-	method   string
-	path     string
-	maxBody  int64
-	register func(Endpoint)
-	body     func() io.Reader
+	name       string
+	status     int
+	method     string
+	path       string
+	maxBody    int64
+	encodings  []string
+	maxDecoded int64
+	encoding   string
+	register   func(Endpoint)
+	body       func() io.Reader
 }
 
 func refusalCases() []refusalCase {
 	return []refusalCase{
+		{
+			name: "the 400", status: nethttp.StatusBadRequest,
+			encodings: []string{"gzip"}, maxDecoded: 1024, encoding: "gzip",
+			method: nethttp.MethodPost, path: "/things",
+			register: func(e Endpoint) { e.Route("POST", "/things", filler) },
+			body:     func() io.Reader { return strings.NewReader("this is not a gzip stream") },
+		},
 		{
 			name: "the 404", status: nethttp.StatusNotFound,
 			method: nethttp.MethodGet, path: "/nowhere",
@@ -133,6 +143,13 @@ func refusalCases() []refusalCase {
 			body:     func() io.Reader { return strings.NewReader(strings.Repeat("x", 64)) },
 		},
 		{
+			name: "the 415", status: nethttp.StatusUnsupportedMediaType,
+			encodings: []string{"gzip"}, maxDecoded: 1024, encoding: "br",
+			method: nethttp.MethodPost, path: "/things",
+			register: func(e Endpoint) { e.Route("POST", "/things", filler) },
+			body:     func() io.Reader { return strings.NewReader("payload") },
+		},
+		{
 			name: "the 500", status: nethttp.StatusInternalServerError,
 			method: nethttp.MethodGet, path: "/things",
 			register: func(e Endpoint) { e.Route("GET", "/things", panicking("boom")) },
@@ -145,7 +162,22 @@ func settingsFor(c refusalCase) endpointSettings {
 	if c.maxBody > 0 {
 		s.maxBodyBytes = c.maxBody
 	}
+	if len(c.encodings) > 0 {
+		s.requestEncodings = c.encodings
+		s.maxDecodedBodyBytes = c.maxDecoded
+	}
 	return s
+}
+
+func refusalRequest(c refusalCase, body io.Reader, lang string) *nethttp.Request {
+	req := httptest.NewRequest(c.method, c.path, body)
+	if lang != "" {
+		req.Header.Set("Accept-Language", lang)
+	}
+	if c.encoding != "" {
+		req.Header.Set("Content-Encoding", c.encoding)
+	}
+	return req
 }
 
 func refusalCatalog() stubLocalizer {
@@ -153,23 +185,27 @@ func refusalCatalog() stubLocalizer {
 		defaultLocale: localeEN,
 		index: map[i18n.Locale]map[i18n.Key]string{
 			localeEN: {
+				refusalKey(nethttp.StatusBadRequest):            "Bad Request",
 				refusalKey(nethttp.StatusNotFound):              "Not Found",
 				refusalKey(nethttp.StatusMethodNotAllowed):      "Method Not Allowed",
 				refusalKey(nethttp.StatusRequestEntityTooLarge): "Payload Too Large",
+				refusalKey(nethttp.StatusUnsupportedMediaType):  "Unsupported Media Type",
 				refusalKey(nethttp.StatusInternalServerError):   "Internal Server Error",
 			},
 			localeZH: {
+				refusalKey(nethttp.StatusBadRequest):            "请求有误",
 				refusalKey(nethttp.StatusNotFound):              "未找到",
 				refusalKey(nethttp.StatusMethodNotAllowed):      "方法不被允许",
 				refusalKey(nethttp.StatusRequestEntityTooLarge): "请求体过大",
+				refusalKey(nethttp.StatusUnsupportedMediaType):  "不支持的媒体类型",
 				refusalKey(nethttp.StatusInternalServerError):   "服务器内部错误",
 			},
 		},
 	}
 }
 
-// TestARefusalIsRenderedInTheAssembledLocalizersLanguage pins that each of the four refusals this
-// module writes itself carries a title in the request's language.
+// TestARefusalIsRenderedInTheAssembledLocalizersLanguage pins that each refusal this module
+// writes itself carries a title in the request's language.
 func TestARefusalIsRenderedInTheAssembledLocalizersLanguage(t *testing.T) {
 	localizer := refusalCatalog()
 	for _, c := range refusalCases() {
@@ -179,7 +215,8 @@ func TestARefusalIsRenderedInTheAssembledLocalizersLanguage(t *testing.T) {
 			if c.body != nil {
 				body = c.body()
 			}
-			recorder := serveLocalizedOnce(handler, c.method, c.path, "zh-CN", body)
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, refusalRequest(c, body, "zh-CN"))
 
 			if recorder.Code != c.status {
 				t.Fatalf("the refusal was answered %d, want %d", recorder.Code, c.status)
@@ -229,7 +266,8 @@ func TestARefusalFallsBackToTheStandardStatusTextWithoutALocalizer(t *testing.T)
 			if c.body != nil {
 				body = c.body()
 			}
-			recorder := serveLocalizedOnce(handler, c.method, c.path, "zh-CN", body)
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, refusalRequest(c, body, "zh-CN"))
 
 			if recorder.Code != c.status {
 				t.Fatalf("the refusal was answered %d, want %d", recorder.Code, c.status)
@@ -415,9 +453,11 @@ func TestTheDefaultProblemNamesTheResponsesLanguage(t *testing.T) {
 func TestTheEmbeddedCatalogCarriesOneKeySetForEveryLocale(t *testing.T) {
 	want := map[string]bool{}
 	for _, status := range []int{
+		nethttp.StatusBadRequest,
 		nethttp.StatusNotFound,
 		nethttp.StatusMethodNotAllowed,
 		nethttp.StatusRequestEntityTooLarge,
+		nethttp.StatusUnsupportedMediaType,
 		nethttp.StatusInternalServerError,
 	} {
 		want[string(refusalKey(status))] = true
