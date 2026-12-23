@@ -3,7 +3,9 @@ package sso
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -15,15 +17,18 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	moderncsqlite "modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/authntest"
 	"github.com/vislake/speed/pkg/authn/internal/mount/mounttest"
 	"github.com/vislake/speed/pkg/config"
+	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/event"
-	"github.com/vislake/speed/pkg/internal/dbtest"
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 )
 
 var base = time.Date(2026, time.March, 14, 12, 0, 0, 0, time.UTC)
@@ -240,17 +245,14 @@ type dialect struct {
 	open func(t *testing.T) db.Database
 }
 
-func sqliteLocator(path string) string {
-	return fmt.Sprintf("%s?_busy_timeout=%d", path, coretest.Scale(30*time.Second).Milliseconds())
-}
-
-func openSQLiteDialect(t *testing.T) db.Database {
-	return dbtest.SQLite(t, sqliteLocator(filepath.Join(t.TempDir(), "sso.db")), dbtest.Items{"encryption-key": rootKey})
+func openRawSQLiteDialect(t *testing.T) db.Database {
+	t.Helper()
+	return openRawSQLite(t, filepath.Join(t.TempDir(), "sso.db"))
 }
 
 var dialects = []dialect{{
 	name: sqliteDialect,
-	open: openSQLiteDialect,
+	open: openRawSQLiteDialect,
 }}
 
 func applyMigrations(t *testing.T, h *gorm.DB, dialect string) {
@@ -315,9 +317,123 @@ func splitStatements(sql string) []string {
 	return out
 }
 
+type rawSQLiteDialector struct {
+	*sqlitedialect.Dialector
+	path string
+}
+
+// Initialize opens SQLite with the native modernc driver, not pkg/db/sqlite's
+// transaction-driver wrapper: writes in a read-only transaction are not
+// refused, a transaction SQLite ends itself is not settled, and a shared-cache
+// locator is not refused. The locator names _time_format=sqlite and no
+// _timezone, so the driver performs no timezone conversion on stored or bound
+// times. pkg/db still opens the handle, so its serializer, key ring and
+// encrypted-write guard are the ones it installs.
+func (d rawSQLiteDialector) Initialize(handle *gorm.DB) error {
+	pool, err := sql.Open(sqlitedialect.DriverName,
+		fmt.Sprintf("%s?_time_format=sqlite&_pragma=busy_timeout(%d)", d.path, coretest.Scale(30*time.Second).Milliseconds()))
+	if err != nil {
+		return err
+	}
+	if err := (&sqlitedialect.Dialector{Conn: pool}).Initialize(handle); err != nil {
+		_ = pool.Close()
+		return err
+	}
+	return nil
+}
+
+// rawSQLiteConstraintViolation is the classification pkg/db/sqlite's module
+// hands pkg/db, so the fixture keeps the same duplicate-key and foreign-key
+// error translation as the delivered module.
+func rawSQLiteConstraintViolation(err error) error {
+	var refusal *moderncsqlite.Error
+	if !errors.As(err, &refusal) {
+		return nil
+	}
+	switch refusal.Code() {
+	case sqlite3.SQLITE_CONSTRAINT_UNIQUE, sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY, sqlite3.SQLITE_CONSTRAINT_ROWID:
+		return gorm.ErrDuplicatedKey
+	case sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY:
+		return gorm.ErrForeignKeyViolated
+	default:
+		return nil
+	}
+}
+
+// openRawSQLite delivers the SQLite capability through pkg/db's module, with
+// the native modernc driver and none of pkg/db/sqlite's transaction-driver
+// wrapper (no read-only transaction write refusal, no settlement when SQLite
+// ends a transaction itself, no shared-cache refusal). The locator names no
+// time zone, so the driver performs no timezone conversion on stored or bound
+// times. The UTC guards rely on that: a value the module writes or compares
+// outside UTC reaches SQLite with its own offset instead of being folded into
+// a configured zone. The serializer, key ring and encrypted-write guard are
+// pkg/db's own, so client_secret stays encrypted at rest on SQLite.
+func openRawSQLite(t *testing.T, path string) db.Database {
+	t.Helper()
+	module := db.NewModule(db.Spec{
+		ModuleName:      "db.sqlite",
+		ConfigNamespace: "db.sqlite",
+		Dialect:         db.SQLite,
+		Dialector: func(dsn string) gorm.Dialector {
+			return rawSQLiteDialector{Dialector: &sqlitedialect.Dialector{DSN: dsn}, path: dsn}
+		},
+		ConstraintViolation: rawSQLiteConstraintViolation,
+	})
+	body, err := json.Marshal(map[string]any{
+		"db": map[string]any{"sqlite": map[string]any{
+			"dsn":            path,
+			"encryption-key": rootKey,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("encoding the raw SQLite configuration: %v", err)
+	}
+	reader := authntest.ConfigReaderAll(t, string(body), module)
+	reg := core.New()
+	reg.Register(config.Module())
+	reg.Register(module)
+	reg.Supply(reader, config.ModuleName)
+
+	delivered := make(chan db.Database, 1)
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- reg.Drive(context.Background(), core.Drive{
+			Depth:        core.StageNew,
+			Participants: []string{module.Name},
+			Action: func(_ context.Context, reg *core.Registry) error {
+				database, err := core.Resolve[db.Database](reg)
+				if err != nil {
+					return err
+				}
+				delivered <- database
+				<-release
+				return nil
+			},
+		})
+	}()
+	select {
+	case database := <-delivered:
+		t.Cleanup(func() {
+			close(release)
+			if err := <-done; err != nil {
+				t.Errorf("shutting down the raw SQLite fixture: %v", err)
+			}
+		})
+		return database
+	case err := <-done:
+		if err == nil {
+			err = errors.New("the drive ended without delivering the capability")
+		}
+		t.Fatalf("delivering the raw SQLite fixture: %v", err)
+		return nil
+	}
+}
+
 func openSQLite(t *testing.T) db.Database {
 	t.Helper()
-	database := dbtest.SQLite(t, filepath.Join(t.TempDir(), "sso.db"), dbtest.Items{"encryption-key": rootKey})
+	database := openRawSQLite(t, filepath.Join(t.TempDir(), "sso.db"))
 	handle := database.DB().Session(&gorm.Session{Logger: logger.Discard})
 	applyMigrations(t, handle, sqliteDialect)
 	return database

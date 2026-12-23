@@ -62,7 +62,7 @@ func checkSQLiteTimeLayout(t *testing.T, handle *gorm.DB) {
 	if err := handle.Raw("SELECT CAST(at AS TEXT) FROM moments").Scan(&text).Error; err != nil {
 		t.Fatalf("reading the stored time text: %v", err)
 	}
-	const want = "2026-12-18 07:00:00-05:00"
+	const want = "2026-12-18 12:00:00+00:00"
 	if text != want {
 		t.Errorf("the stored time text is %q, want %q", text, want)
 	}
@@ -71,8 +71,8 @@ func checkSQLiteTimeLayout(t *testing.T, handle *gorm.DB) {
 	if err := handle.Raw("SELECT count(*) FROM moments WHERE at > ?", after).Scan(&count).Error; err != nil {
 		t.Fatalf("comparing the stored time: %v", err)
 	}
-	if count != 0 {
-		t.Errorf("the rows after 11:00:00Z count %d, want 0", count)
+	if count != 1 {
+		t.Errorf("the rows after 11:00:00Z count %d, want 1", count)
 	}
 }
 
@@ -138,7 +138,7 @@ func TestTranslateLeavesUnrelatedErrorsUnchanged(t *testing.T) {
 }
 
 // TestDefaultsApplyToAPlainFileAndAFileURI checks that both locator forms open
-// with the 5-second busy timeout and the sqlite time text layout.
+// with the 5-second busy timeout, the sqlite time text layout and UTC times.
 func TestDefaultsApplyToAPlainFileAndAFileURI(t *testing.T) {
 	for name, dsn := range map[string]string{
 		"plain path": func() string { return filepath.Join(t.TempDir(), "plain.db") }(),
@@ -152,8 +152,9 @@ func TestDefaultsApplyToAPlainFileAndAFileURI(t *testing.T) {
 	}
 }
 
-// TestExplicitDSNParametersWin checks that explicit busy-timeout and time-format
-// parameters survive the defaults and that unusual query forms stay openable.
+// TestExplicitDSNParametersWin checks that explicit busy-timeout, time-format
+// and time-zone parameters survive the defaults and that unusual query forms
+// stay openable.
 func TestExplicitDSNParametersWin(t *testing.T) {
 	t.Run("explicit busy timeout", func(t *testing.T) {
 		dsn := filepath.Join(t.TempDir(), "busy.db") + "?_pragma=busy_timeout(7000)"
@@ -166,6 +167,26 @@ func TestExplicitDSNParametersWin(t *testing.T) {
 		handle := openHandle(t, Open(dsn))
 		checkBusyTimeout(t, handle, 5000)
 		checkSQLiteTimeLayout(t, handle)
+	})
+	t.Run("explicit time zone", func(t *testing.T) {
+		dsn := filepath.Join(t.TempDir(), "zone.db") + "?_timezone=America/New_York"
+		handle := openHandle(t, Open(dsn))
+		checkBusyTimeout(t, handle, 5000)
+		if err := handle.Exec("CREATE TABLE moments (at DATETIME)").Error; err != nil {
+			t.Fatalf("creating the table: %v", err)
+		}
+		at := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+		if err := handle.Exec("INSERT INTO moments (at) VALUES (?)", at).Error; err != nil {
+			t.Fatalf("writing the time: %v", err)
+		}
+		var text string
+		if err := handle.Raw("SELECT CAST(at AS TEXT) FROM moments").Scan(&text).Error; err != nil {
+			t.Fatalf("reading the stored time text: %v", err)
+		}
+		const want = "2026-12-18 07:00:00-05:00"
+		if text != want {
+			t.Errorf("the stored time text is %q, want %q in the locator's zone", text, want)
+		}
 	})
 	t.Run("DSN ending in a question mark", func(t *testing.T) {
 		dsn := filepath.Join(t.TempDir(), "trailing.db") + "?"
@@ -200,27 +221,31 @@ func TestExplicitDSNParametersWin(t *testing.T) {
 }
 
 // TestWithDefaultsAddsOnlyMissingParameters pins the exact DSN rewriting rules
-// for the two defaults.
+// for the three defaults.
 func TestWithDefaultsAddsOnlyMissingParameters(t *testing.T) {
 	cases := map[string]string{
 		"":                                "",
 		"?x=1":                            "?x=1",
 		"?":                               "?",
 		"x.db?%zz":                        "x.db?%zz",
-		"x.db":                            "x.db?_time_format=sqlite&_pragma=busy_timeout(5000)",
-		"x.db?":                           "x.db?_time_format=sqlite&_pragma=busy_timeout(5000)",
-		"x.db?mode=ro":                    "x.db?_time_format=sqlite&_pragma=busy_timeout(5000)&mode=ro",
-		"x.db?_pragma=busy_timeout(7000)": "x.db?_time_format=sqlite&_pragma=busy_timeout(7000)",
-		"x.db?_pragma=BUSY_TIMEOUT(7000)": "x.db?_time_format=sqlite&_pragma=BUSY_TIMEOUT(7000)",
-		"x.db?_pragma=foreign_keys(1)&_pragma=busy_timeout(100)": "x.db?_time_format=sqlite&_pragma=foreign_keys(1)&_pragma=busy_timeout(100)",
-		"x.db?_busy_timeout=7000":                                "x.db?_time_format=sqlite&_busy_timeout=7000",
-		"x.db?_timeout=7000":                                     "x.db?_time_format=sqlite&_timeout=7000",
-		"x.db?_busy_timeout=7000&_timeout=":                      "x.db?_time_format=sqlite&_pragma=busy_timeout(5000)&_busy_timeout=7000&_timeout=",
-		"x.db?_timeout=&_busy_timeout=7000":                      "x.db?_time_format=sqlite&_pragma=busy_timeout(5000)&_timeout=&_busy_timeout=7000",
-		"x.db?_time_format=datetime":                             "x.db?_pragma=busy_timeout(5000)&_time_format=datetime",
-		"x.db?_time_format=":                                     "x.db?_time_format=sqlite&_pragma=busy_timeout(5000)&_time_format=",
-		"file:/a/b.db?_pragma=foreign_keys(1)":                   "file:/a/b.db?_time_format=sqlite&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)",
-		"file:/a/b.db?":                                          "file:/a/b.db?_time_format=sqlite&_pragma=busy_timeout(5000)",
+		"x.db":                            "x.db?_time_format=sqlite&_pragma=busy_timeout(5000)&_timezone=UTC",
+		"x.db?":                           "x.db?_time_format=sqlite&_pragma=busy_timeout(5000)&_timezone=UTC",
+		"x.db?mode=ro":                    "x.db?_time_format=sqlite&_pragma=busy_timeout(5000)&_timezone=UTC&mode=ro",
+		"x.db?_pragma=busy_timeout(7000)": "x.db?_time_format=sqlite&_timezone=UTC&_pragma=busy_timeout(7000)",
+		"x.db?_pragma=BUSY_TIMEOUT(7000)": "x.db?_time_format=sqlite&_timezone=UTC&_pragma=BUSY_TIMEOUT(7000)",
+		"x.db?_pragma=foreign_keys(1)&_pragma=busy_timeout(100)": "x.db?_time_format=sqlite&_timezone=UTC&_pragma=foreign_keys(1)&_pragma=busy_timeout(100)",
+		"x.db?_busy_timeout=7000":                                "x.db?_time_format=sqlite&_timezone=UTC&_busy_timeout=7000",
+		"x.db?_timeout=7000":                                     "x.db?_time_format=sqlite&_timezone=UTC&_timeout=7000",
+		"x.db?_busy_timeout=7000&_timeout=":                      "x.db?_time_format=sqlite&_pragma=busy_timeout(5000)&_timezone=UTC&_busy_timeout=7000&_timeout=",
+		"x.db?_timeout=&_busy_timeout=7000":                      "x.db?_time_format=sqlite&_pragma=busy_timeout(5000)&_timezone=UTC&_timeout=&_busy_timeout=7000",
+		"x.db?_time_format=datetime":                             "x.db?_pragma=busy_timeout(5000)&_timezone=UTC&_time_format=datetime",
+		"x.db?_time_format=":                                     "x.db?_time_format=sqlite&_pragma=busy_timeout(5000)&_timezone=UTC&_time_format=",
+		"x.db?_timezone=UTC":                                     "x.db?_time_format=sqlite&_pragma=busy_timeout(5000)&_timezone=UTC",
+		"x.db?_timezone=America/New_York":                        "x.db?_time_format=sqlite&_pragma=busy_timeout(5000)&_timezone=America/New_York",
+		"x.db?_timezone=Local":                                   "x.db?_time_format=sqlite&_pragma=busy_timeout(5000)&_timezone=Local",
+		"x.db?_timezone=":                                        "x.db?_time_format=sqlite&_pragma=busy_timeout(5000)&_timezone=UTC&_timezone=",
+		"file:/a/b.db?_pragma=foreign_keys(1)":                   "file:/a/b.db?_time_format=sqlite&_pragma=busy_timeout(5000)&_timezone=UTC&_pragma=foreign_keys(1)",
+		"file:/a/b.db?":                                          "file:/a/b.db?_time_format=sqlite&_pragma=busy_timeout(5000)&_timezone=UTC",
 	}
 	for dsn, want := range cases {
 		if got := withDefaults(dsn); got != want {

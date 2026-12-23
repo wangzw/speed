@@ -191,9 +191,13 @@ The API is the package's godoc, the root package's and each subpackage's. Read
   versions `pkg/go.mod` pins are the whole mechanism, so a downgrade that
   predates either the Go busy handler or the libc sleep fix brings back a wait
   that gives up early under load. The in-repo dialect
-  (`pkg/internal/sqlitedialect`) supplies the 5-second busy timeout and
-  `_time_format=sqlite` on a locator that names neither, so every connection
-  defaults to the same lock wait and the sqlite text time format as before.
+  (`pkg/internal/sqlitedialect`) supplies the 5-second busy timeout,
+  `_time_format=sqlite` and `_timezone=UTC` on a locator that names none of
+  them, so every connection defaults to the same lock wait, the sqlite text
+  time format and times written and read in UTC. The locator keys this engine
+  commits to keep across a change of driver, with their defaults, are listed
+  in the `sqlite` package's godoc, and `defaults_test.go` holds each one to
+  every connection of a pool whatever order the locator writes them in.
   `sqlite/busywait_linux_test.go` holds the pin over a background-context
   statement by signalling the waiting thread every millisecond and requiring
   the wait to last the busy timeout. It compiles on Linux only, so it runs on

@@ -1,9 +1,61 @@
 package session
 
 import (
+	"context"
+	"database/sql"
+	"errors"
+	"path/filepath"
 	"testing"
 	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"github.com/vislake/speed/pkg/db"
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 )
+
+type rawTimeZoneDatabase struct{ handle *gorm.DB }
+
+func (d rawTimeZoneDatabase) DB() *gorm.DB           { return d.handle }
+func (rawTimeZoneDatabase) Dialect() db.Dialect      { return db.SQLite }
+func (rawTimeZoneDatabase) BlindIndex(string) string { return "" }
+func (rawTimeZoneDatabase) Open(context.Context, string) (*gorm.DB, error) {
+	return nil, errors.New("the raw time-zone fixture opens no further connection")
+}
+
+// openRawTimeZoneDatabase opens SQLite without pkg/db's defaults, with a
+// locator that names only _time_format=sqlite and no _timezone, so the driver
+// performs no timezone conversion on stored or bound times. The UTC guards
+// rely on that: a value the module writes or compares outside UTC reaches
+// SQLite with its own offset instead of being folded into a configured zone.
+func openRawTimeZoneDatabase(t *testing.T, dsn string) db.Database {
+	t.Helper()
+	pool, err := sql.Open(sqlitedialect.DriverName, dsn)
+	if err != nil {
+		t.Fatalf("opening the raw SQLite pool: %v", err)
+	}
+	t.Cleanup(func() {
+		if closeErr := pool.Close(); closeErr != nil {
+			t.Errorf("closing the raw SQLite pool: %v", closeErr)
+		}
+	})
+	handle, err := gorm.Open(&sqlitedialect.Dialector{Conn: pool}, &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatalf("opening the raw SQLite handle: %v", err)
+	}
+	return rawTimeZoneDatabase{handle: handle}
+}
+
+func newTimeZoneFixture(t *testing.T) *fixture {
+	t.Helper()
+	d := dialects[0]
+	d.newDSN = func(t *testing.T) string {
+		return filepath.Join(t.TempDir(), "sessions.db") + "?_time_format=sqlite"
+	}
+	d.open = openRawTimeZoneDatabase
+	return newFixture(t, d)
+}
 
 // SQLite keeps a time as text and compares it as a string, so a reading left
 // in the machine's zone would not compare with one written in UTC.
@@ -16,7 +68,7 @@ func TestTheSessionPeriodsAreJudgedInUTCUnderANonUTCLocalZone(t *testing.T) {
 	time.Local = newYork
 	t.Cleanup(func() { time.Local = saved })
 
-	f := newFixture(t, dialects[0])
+	f := newTimeZoneFixture(t)
 	f.accounts.add(alice, nil)
 	// The clock reads in the local zone, as a wall clock would.
 	start := time.Date(2026, time.October, 11, 8, 0, 0, 0, newYork)
@@ -54,7 +106,7 @@ func TestTheValidAfterComparisonHoldsUnderANonUTCLocalZone(t *testing.T) {
 	time.Local = newYork
 	t.Cleanup(func() { time.Local = saved })
 
-	f := newFixture(t, dialects[0])
+	f := newTimeZoneFixture(t)
 	f.accounts.add(alice, nil)
 	f.clock.mu.Lock()
 	f.clock.t = time.Date(2026, time.October, 11, 8, 0, 0, 0, newYork)

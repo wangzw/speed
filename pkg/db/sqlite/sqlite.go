@@ -1,6 +1,32 @@
 // Package sqlite is the SQLite implementation of the database capability pkg/db
 // declares: it binds the pure-Go driver, names the configuration namespace, and
 // holds a locator that names a per-connection database to a single connection.
+//
+// The locator keys this engine commits to, with their defaults, stay the same
+// across a change of driver:
+//
+//   - _busy_timeout: how long a lock wait lasts, in milliseconds. The dialect
+//     adds _pragma=busy_timeout(5000) when the locator gives no busy timeout;
+//     the driver's _timeout alias and _pragma=busy_timeout(n) both count as
+//     giving one.
+//   - _journal_mode: SQLite's default, the rollback journal; WAL is not the
+//     default. It applies to file databases.
+//   - _foreign_keys: SQLite's default, off.
+//   - _timezone: UTC. A time.Time written is converted to UTC before it is
+//     stored as text in the _time_format, and a time.Time read back is in
+//     time.UTC; a different zone named in the locator is honoured. Text
+//     already stored with another offset is not rewritten and reads back as
+//     the same instant in UTC.
+//   - _txlock: how a transaction begins: IMMEDIATE by default, and DEFERRED
+//     for a read-only transaction and for a mode=ro locator that names no
+//     _txlock.
+//   - _time_format: sqlite.
+//   - _pragma: passed to SQLite as given.
+//
+// Each key applies to every connection of the pool, and to every connection
+// Open builds, whatever order the locator writes them in. Which value takes
+// effect when one setting is given in two spellings at once is outside the
+// commitment.
 package sqlite
 
 import (
