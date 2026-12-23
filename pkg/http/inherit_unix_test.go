@@ -7,12 +7,14 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	nethttp "net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -61,6 +63,26 @@ func openInheritedSocket(t *testing.T) inheritedSocket {
 }
 
 func (s inheritedSocket) address() string { return fmt.Sprintf("fd:%d", s.fd) }
+
+// unixSocketPathInShortDir returns a socket path at most 103 bytes so it fits sun_path (108 on
+// Linux, 104 on macOS), in t.TempDir() when it fits and otherwise in a per-test directory under
+// /tmp.
+func unixSocketPathInShortDir(t *testing.T) string {
+	t.Helper()
+	if path := filepath.Join(t.TempDir(), "inherited.sock"); len(path) <= 103 {
+		return path
+	}
+	dir, err := os.MkdirTemp("/tmp", "speed-sock-")
+	if err != nil {
+		t.Fatalf("creating a short directory for a unix-domain socket: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	path := filepath.Join(dir, "inherited.sock")
+	if len(path) > 103 {
+		t.Fatalf("unix-domain socket path %q is %d bytes, want at most 103 so it fits sun_path", path, len(path))
+	}
+	return path
+}
 
 func inheritedConfig(address string) moduleConfig {
 	return moduleConfig{
@@ -114,7 +136,11 @@ func serveInherited(t *testing.T, cfg moduleConfig, register func(Endpoint)) (*a
 	return a, recvWithin(t, captured, "the delivered ListenerAddresses"), records
 }
 
-func runFailedInheritedStartup(t *testing.T, address, certFile, keyFile string) error {
+// noDescriptorTarget tells runFailedInheritedStartup that the address names a descriptor that was
+// never open, so there is no file whose descriptors could be duplicated.
+const noDescriptorTarget = -1
+
+func runFailedInheritedStartup(t *testing.T, address string, target int, certFile, keyFile string) error {
 	t.Helper()
 	cfg := inheritedConfig(address)
 	if certFile != "" || keyFile != "" {
@@ -123,10 +149,12 @@ func runFailedInheritedStartup(t *testing.T, address, certFile, keyFile string) 
 		cfg.Listeners["public"] = l
 	}
 	captured := make(chan Router, 1)
+	unrelated := openUnrelatedDescriptor(t)
 	probe := &stageProbe{
 		name:     "probe.captures-the-router",
 		requires: requiresRouter(),
 		onInit: func(reg *core.Registry) error {
+			_ = unrelated.Close()
 			delivered, err := core.Resolve[Router](reg)
 			if err != nil {
 				return err
@@ -135,7 +163,10 @@ func runFailedInheritedStartup(t *testing.T, address, certFile, keyFile string) 
 			return nil
 		},
 	}
-	before := openDescriptorCount(t)
+	var before []int
+	if target != noDescriptorTarget {
+		before = descriptorsSharingFile(t, target)
+	}
 	a := startAssembly(t, cfg, Module(), probe.module())
 	runErr := a.stop(t)
 	if runErr == nil {
@@ -151,8 +182,63 @@ func runFailedInheritedStartup(t *testing.T, address, certFile, keyFile string) 
 	} else if !errors.Is(addrErr, ErrNotAccepting) {
 		t.Errorf("after the failed startup ListenAddr(public) returned %v, want ErrNotAccepting", addrErr)
 	}
-	requireNoDescriptorLeak(t, before, "after the failed startup and its rollback")
+	if target != noDescriptorTarget {
+		requireNoDuplicateLeft(t, target, before, "after the failed startup and its rollback")
+	}
 	return runErr
+}
+
+func openUnrelatedDescriptor(t *testing.T) *os.File {
+	t.Helper()
+	f, err := os.Create(filepath.Join(t.TempDir(), "unrelated"))
+	if err != nil {
+		t.Fatalf("opening an unrelated descriptor: %v", err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	return f
+}
+
+type lateClosingConn struct {
+	net.Conn
+	release <-chan struct{}
+}
+
+func (c lateClosingConn) Close() error {
+	<-c.release
+	return c.Conn.Close()
+}
+
+// getStatusClosingLate issues one GET whose client connection is closed only when the test ends,
+// as net/http's read loop may close it after the response has been read.
+func getStatusClosingLate(t *testing.T, addr, path string) (int, error) {
+	t.Helper()
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	var dialer net.Dialer
+	client := &nethttp.Client{
+		Timeout: waitDeadline(),
+		Transport: &nethttp.Transport{
+			DisableKeepAlives: true,
+			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+				conn, err := dialer.DialContext(ctx, network, address)
+				if err != nil {
+					return nil, err
+				}
+				return lateClosingConn{Conn: conn, release: release}, nil
+			},
+		},
+	}
+	req, err := nethttp.NewRequestWithContext(context.Background(), nethttp.MethodGet, "http://"+addr+path, nil)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	return resp.StatusCode, nil
 }
 
 func requireOpenDescriptor(t *testing.T, fd int, when string) {
@@ -175,27 +261,50 @@ func requireListeningDescriptor(t *testing.T, fd int, when string) {
 	}
 }
 
-// openDescriptorCount returns how many descriptors this process has open, read from
-// /proc/self/fd or /dev/fd. Reading the directory opens one descriptor of its own, so two
-// readings compare directly.
-func openDescriptorCount(t *testing.T) int {
+// descriptorsSharingFile returns, in ascending order, the descriptors of this process that refer to
+// the same file as fd, judged by device and inode. When fstat reports inode 0, the identity cannot
+// be told, so the test skips naming the platform.
+func descriptorsSharingFile(t *testing.T, fd int) []int {
 	t.Helper()
+	var target syscall.Stat_t
+	if err := syscall.Fstat(fd, &target); err != nil {
+		t.Fatalf("reading the identity of descriptor %d: %v", fd, err)
+	}
+	if target.Ino == 0 {
+		t.Skipf("descriptor %d reports inode 0 on %s, so the descriptors sharing its file cannot be told apart", fd, runtime.GOOS)
+	}
 	for _, dir := range []string{"/proc/self/fd", "/dev/fd"} {
 		entries, err := os.ReadDir(dir)
-		if err == nil {
-			return len(entries)
+		if err != nil {
+			continue
 		}
+		var sharing []int
+		for _, entry := range entries {
+			n, err := strconv.Atoi(entry.Name())
+			if err != nil {
+				continue
+			}
+			var st syscall.Stat_t
+			if syscall.Fstat(n, &st) != nil {
+				continue
+			}
+			if st.Dev == target.Dev && st.Ino == target.Ino {
+				sharing = append(sharing, n)
+			}
+		}
+		slices.Sort(sharing)
+		return sharing
 	}
-	t.Fatal("cannot count open descriptors: neither /proc/self/fd nor /dev/fd is readable")
-	return 0
+	t.Fatal("cannot list open descriptors: neither /proc/self/fd nor /dev/fd is readable")
+	return nil
 }
 
-func requireNoDescriptorLeak(t *testing.T, before int, when string) {
+func requireNoDuplicateLeft(t *testing.T, fd int, before []int, when string) {
 	t.Helper()
-	after := openDescriptorCount(t)
-	if after != before {
-		t.Fatalf("%s: the process has %d open descriptors, want the %d it had before (%+d)",
-			when, after, before, after-before)
+	after := descriptorsSharingFile(t, fd)
+	if !slices.Equal(after, before) {
+		t.Fatalf("%s: descriptors %v refer to the file of descriptor %d, want the %v that did before",
+			when, after, fd, before)
 	}
 }
 
@@ -558,7 +667,7 @@ func TestInheritedListenerServesTLS(t *testing.T) {
 func TestInheritedListenerKeepsDescriptorAcrossRestart(t *testing.T) {
 	sock := openInheritedSocket(t)
 	cfg := inheritedConfig(sock.address())
-	before := openDescriptorCount(t)
+	before := descriptorsSharingFile(t, sock.fd)
 
 	first, firstAddresses, records := serveInherited(t, cfg, func(e Endpoint) {
 		e.Route(nethttp.MethodGet, "/ping", filler)
@@ -566,7 +675,7 @@ func TestInheritedListenerKeepsDescriptorAcrossRestart(t *testing.T) {
 	if got, err := firstAddresses.ListenAddr("public"); err != nil || got != sock.addr {
 		t.Fatalf("first assembly ListenAddr(public) = (%q, %v), want (%q, nil)", got, err, sock.addr)
 	}
-	if status, err := getStatus(context.Background(), sock.addr, "/ping"); err != nil || status != nethttp.StatusNoContent {
+	if status, err := getStatusClosingLate(t, sock.addr, "/ping"); err != nil || status != nethttp.StatusNoContent {
 		t.Fatalf("request to the first assembly: status %d, error %v", status, err)
 	}
 	product, err := routerFrom(first.reg)
@@ -587,7 +696,7 @@ func TestInheritedListenerKeepsDescriptorAcrossRestart(t *testing.T) {
 	if written := records.at(slog.LevelError); len(written) > 0 {
 		t.Errorf("stopping the inherited listener wrote error records: %s", strings.Join(written, "\n"))
 	}
-	requireNoDescriptorLeak(t, before, "after Stop and Close of the inherited listener")
+	requireNoDuplicateLeft(t, sock.fd, before, "after Stop and Close of the inherited listener")
 	requireListeningDescriptor(t, sock.fd, "after Stop and Close")
 	runtime.GC()
 	runtime.Gosched()
@@ -605,7 +714,7 @@ func TestInheritedListenerKeepsDescriptorAcrossRestart(t *testing.T) {
 	if err := second.stop(t); err != nil {
 		t.Fatalf("stopping the second assembly: %v", err)
 	}
-	requireNoDescriptorLeak(t, before, "after Stop and Close of the second assembly")
+	requireNoDuplicateLeft(t, sock.fd, before, "after Stop and Close of the second assembly")
 	requireListeningDescriptor(t, sock.fd, "after the second Stop and Close")
 }
 
@@ -636,7 +745,7 @@ func TestInheritedListenerRefusesUnusableDescriptors(t *testing.T) {
 			t.Fatalf("soft RLIMIT_NOFILE is %d, which cannot give a never-open descriptor", limit.Cur)
 		}
 		configured := fmt.Sprintf("fd:%d", fd)
-		runErr := runFailedInheritedStartup(t, configured, "", "")
+		runErr := runFailedInheritedStartup(t, configured, noDescriptorTarget, "", "")
 		checkFailure(t, runErr, configured, "descriptor")
 		if !errors.Is(runErr, syscall.EBADF) {
 			t.Errorf("startup with a never-open descriptor returned %v, which does not keep EBADF in its chain", runErr)
@@ -651,7 +760,7 @@ func TestInheritedListenerRefusesUnusableDescriptors(t *testing.T) {
 		t.Cleanup(func() { _ = file.Close() })
 		fd := int(file.Fd())
 		configured := fmt.Sprintf("fd:%d", fd)
-		runErr := runFailedInheritedStartup(t, configured, "", "")
+		runErr := runFailedInheritedStartup(t, configured, fd, "", "")
 		checkFailure(t, runErr, configured, "not a socket")
 		if !errors.Is(runErr, syscall.ENOTSOCK) {
 			t.Errorf("startup with a regular file returned %v, which does not keep ENOTSOCK in its chain", runErr)
@@ -672,13 +781,13 @@ func TestInheritedListenerRefusesUnusableDescriptors(t *testing.T) {
 		t.Cleanup(func() { _ = file.Close() })
 		fd := int(file.Fd())
 		configured := fmt.Sprintf("fd:%d", fd)
-		runErr := runFailedInheritedStartup(t, configured, "", "")
+		runErr := runFailedInheritedStartup(t, configured, fd, "", "")
 		checkFailure(t, runErr, configured, "not a stream socket")
 		requireOpenDescriptor(t, fd, "after the failed startup")
 	})
 
 	t.Run("unix-domain listener", func(t *testing.T) {
-		unixListener, err := net.Listen("unix", filepath.Join(t.TempDir(), "inherited.sock"))
+		unixListener, err := net.Listen("unix", unixSocketPathInShortDir(t))
 		if err != nil {
 			t.Fatalf("binding the unix-domain listener: %v", err)
 		}
@@ -690,7 +799,7 @@ func TestInheritedListenerRefusesUnusableDescriptors(t *testing.T) {
 		t.Cleanup(func() { _ = file.Close() })
 		fd := int(file.Fd())
 		configured := fmt.Sprintf("fd:%d", fd)
-		runErr := runFailedInheritedStartup(t, configured, "", "")
+		runErr := runFailedInheritedStartup(t, configured, fd, "", "")
 		checkFailure(t, runErr, configured, "not a TCP listener")
 		requireOpenDescriptor(t, fd, "after the failed startup")
 	})
@@ -713,7 +822,7 @@ func TestInheritedListenerRefusesUnusableDescriptors(t *testing.T) {
 		t.Cleanup(func() { _ = file.Close() })
 		fd := int(file.Fd())
 		configured := fmt.Sprintf("fd:%d", fd)
-		runErr := runFailedInheritedStartup(t, configured, "", "")
+		runErr := runFailedInheritedStartup(t, configured, fd, "", "")
 		checkFailure(t, runErr, configured, "not listening")
 		requireOpenDescriptor(t, fd, "after the failed startup")
 	})
@@ -723,7 +832,7 @@ func TestInheritedListenerRefusesUnusableDescriptors(t *testing.T) {
 		dir := t.TempDir()
 		certFile := filepath.Join(dir, "absent.pem")
 		keyFile := filepath.Join(dir, "absent-key.pem")
-		runErr := runFailedInheritedStartup(t, sock.address(), certFile, keyFile)
+		runErr := runFailedInheritedStartup(t, sock.address(), sock.fd, certFile, keyFile)
 		if !errors.Is(runErr, ErrListen) {
 			t.Fatalf("startup with an unloadable certificate returned %v, want ErrListen", runErr)
 		}
