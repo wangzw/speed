@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"io"
 	"net/netip"
 	"strings"
 	"testing"
@@ -178,6 +179,119 @@ func TestLoadReportsSensitiveSources(t *testing.T) {
 	if strings.Contains(report, "api") {
 		t.Fatalf("the diagnostics read %q, and they repeat the sensitive value", report)
 	}
+}
+
+type secretFlagOptions struct {
+	Pin int
+}
+
+func sensitiveDefaultsLoader(t *testing.T, content map[string]any) *loader {
+	t.Helper()
+	reg := core.New()
+	reg.Register(identifying("host", HostIdentity{Prefix: "MYAPP"}))
+	reg.Register(providing("format.yaml", yamlParser(content)))
+	reg.Register(declaring("vault", Schema{
+		Namespace: "vault",
+		Mounts:    []Mount{{Value: &secretOptions{}}},
+		Items: map[string]Item{
+			"pin": {Origins: OriginPrimary | OriginEnv, Sensitive: true, Description: "the unlock PIN"},
+		},
+	}))
+	reg.Register(withDefaults("yaml", "ignored"))
+	l, err := newLoader(reg, io.Discard)
+	if err != nil {
+		t.Fatalf("loading with a defaults document failed: %v", err)
+	}
+	return l
+}
+
+func checkSensitiveTypeMismatchKeyError(t *testing.T, r Reader, err error, path string, wantLayer Layer, wantExpected string) {
+	t.Helper()
+	if !errors.Is(err, ErrTypeMismatch) {
+		t.Fatalf("Decode returned %v, want ErrTypeMismatch", err)
+	}
+	var ke *KeyError
+	if !errors.As(err, &ke) {
+		t.Fatalf("Decode returned %v (%T), want a *KeyError", err, err)
+	}
+	if ke.Path != path || ke.Layer != wantLayer || ke.Expected != wantExpected || !ke.Redacted ||
+		ke.Value != "" || ke.Spelled != nil {
+		t.Fatalf("KeyError = %+v, want path %q, layer %d, expected %q, redacted and empty value", ke, path, wantLayer, wantExpected)
+	}
+	if layer, layerErr := EffectiveLayer(r, path); layerErr != nil || ke.Layer != layer {
+		t.Fatalf("KeyError.Layer = %d, EffectiveLayer(%q) = %d (%v)", ke.Layer, path, layer, layerErr)
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Fatalf("the failure reads %q, which repeats the sensitive value", err)
+	}
+	if !strings.Contains(err.Error(), "vault") {
+		t.Fatalf("the failure reads %q, which does not name the item", err)
+	}
+}
+
+// TestSensitiveDecodeFailuresAreRedactedKeyErrors checks that a conversion
+// failure on a Sensitive item from every layer Decode reads is a KeyError with
+// Redacted true, an empty Value and no value in its text.
+func TestSensitiveDecodeFailuresAreRedactedKeyErrors(t *testing.T) {
+	t.Run("primary source scalar", func(t *testing.T) {
+		l := secretLoader(t)
+		givePrimaryWhole(t, l, map[string]any{"vault": map[string]any{"pin": secret}})
+		r := l.Reader()
+		var opts secretOptions
+		err := r.Decode("vault", &opts)
+		checkSensitiveTypeMismatchKeyError(t, r, err, "vault.pin", LayerPrimary, "int")
+		wantText := `config: value does not convert to the type of the field: "vault.pin" takes int, and the value given does not convert to it. The value is not repeated here, since the item is sensitive`
+		if err.Error() != wantText {
+			t.Fatalf("Decode text = %q, want %q", err.Error(), wantText)
+		}
+	})
+
+	t.Run("primary source container", func(t *testing.T) {
+		l := secretLoader(t)
+		givePrimaryWhole(t, l, map[string]any{
+			"vault": map[string]any{"tokens": map[string]any{"api": secret}},
+		})
+		r := l.Reader()
+		var opts secretOptions
+		checkSensitiveTypeMismatchKeyError(t, r, r.Decode("vault", &opts), "vault.tokens", LayerPrimary, "map[string]int")
+	})
+
+	t.Run("host defaults document", func(t *testing.T) {
+		l := sensitiveDefaultsLoader(t, map[string]any{"vault": map[string]any{"pin": secret}})
+		r := l.Reader()
+		var opts secretOptions
+		checkSensitiveTypeMismatchKeyError(t, r, r.Decode("vault", &opts), "vault.pin", LayerDefault, "int")
+	})
+
+	t.Run("environment scalar", func(t *testing.T) {
+		t.Setenv("MYAPP_VAULT__PIN", secret)
+		r := secretLoader(t).Reader()
+		var opts secretOptions
+		checkSensitiveTypeMismatchKeyError(t, r, r.Decode("vault", &opts), "vault.pin", LayerEnvironment, "int")
+	})
+
+	t.Run("environment container", func(t *testing.T) {
+		t.Setenv("MYAPP_VAULT__TOKENS", `{"api":"`+secret+`"}`)
+		r := secretLoader(t).Reader()
+		var opts secretOptions
+		checkSensitiveTypeMismatchKeyError(t, r, r.Decode("vault", &opts), "vault.tokens", LayerEnvironment, "map[string]int")
+	})
+
+	t.Run("command line", func(t *testing.T) {
+		l := loadOver(t, declaring("vault", Schema{
+			Namespace: "vault",
+			Mounts:    []Mount{{Value: &secretFlagOptions{}}},
+			Items: map[string]Item{
+				"pin": {Origins: OriginFlag, FlagName: "pin", Sensitive: true, Description: "the unlock PIN"},
+			},
+		}))
+		if err := giveFlags(t, l, []string{"vault"}, "--pin="+secret); err != nil {
+			t.Fatalf("binding the command line failed: %v", err)
+		}
+		r := l.Reader()
+		var opts secretFlagOptions
+		checkSensitiveTypeMismatchKeyError(t, r, r.Decode("vault", &opts), "vault.pin", LayerCommandLine, "int")
+	})
 }
 
 // TestAnItemThatIsNotSensitiveKeepsItsValueInTheFailure checks that an item that is not sensitive keeps its value in the failure.

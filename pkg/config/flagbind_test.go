@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"errors"
 	"io"
 	"reflect"
@@ -8,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/spf13/pflag"
+
+	"github.com/vislake/speed/pkg/core"
 )
 
 type serverOptions struct {
@@ -401,5 +404,220 @@ func TestListArgumentAccumulatesWithinOneLayer(t *testing.T) {
 				t.Fatalf("%v gave %q, want %q", c.args, got, c.want)
 			}
 		})
+	}
+}
+
+// requireCommandLineKeyError checks that err is a *KeyError carrying the given command-line fields and returns it.
+func requireCommandLineKeyError(t *testing.T, err error, want KeyError) *KeyError {
+	t.Helper()
+	var ke *KeyError
+	if !errors.As(err, &ke) {
+		t.Fatalf("the failure returned %v, want a *KeyError", err)
+	}
+	if ke.Path != want.Path {
+		t.Errorf("KeyError.Path = %q, want %q", ke.Path, want.Path)
+	}
+	if ke.Layer != want.Layer {
+		t.Errorf("KeyError.Layer = %v, want %v", ke.Layer, want.Layer)
+	}
+	if ke.Expected != want.Expected {
+		t.Errorf("KeyError.Expected = %q, want %q", ke.Expected, want.Expected)
+	}
+	if ke.Value != want.Value {
+		t.Errorf("KeyError.Value = %q, want %q", ke.Value, want.Value)
+	}
+	if ke.Redacted != want.Redacted {
+		t.Errorf("KeyError.Redacted = %v, want %v", ke.Redacted, want.Redacted)
+	}
+	if !reflect.DeepEqual(ke.Spelled, want.Spelled) {
+		t.Errorf("KeyError.Spelled = %#v, want %#v", ke.Spelled, want.Spelled)
+	}
+	return ke
+}
+
+// TestUnknownServerFlagFailuresCarryKeyError checks that an undeclared flag and a flag of an item that does not accept the command line are KeyErrors naming the item where one is known.
+func TestUnknownServerFlagFailuresCarryKeyError(t *testing.T) {
+	t.Run("no item declares the flag", func(t *testing.T) {
+		err := parseRejects(t, flagLoader(t), "--nope=1")
+		requireCommandLineKeyError(t, err, KeyError{Layer: LayerCommandLine})
+		if !errors.Is(err, ErrUnknownKey) {
+			t.Errorf("the failure %v does not match ErrUnknownKey", err)
+		}
+	})
+
+	t.Run("the item does not accept the command line", func(t *testing.T) {
+		defaults := serverOptions{}
+		l := loadOver(t, declaring("server", Schema{
+			Namespace: "server",
+			Mounts:    []Mount{{Value: &defaults}},
+			Items:     map[string]Item{"file-only": {Origins: OriginPrimary, FlagName: "file-only"}},
+		}))
+		err := giveFlags(t, l, []string{"server"}, "--file-only=x")
+		requireCommandLineKeyError(t, err, KeyError{Path: "server.file-only", Layer: LayerCommandLine})
+		if !errors.Is(err, ErrUnknownKey) {
+			t.Errorf("the failure %v does not match ErrUnknownKey", err)
+		}
+	})
+
+	t.Run("the item known by its flag name does not accept the command line and is sensitive", func(t *testing.T) {
+		defaults := serverOptions{}
+		l := loadOver(t, declaring("server", Schema{
+			Namespace: "server",
+			Mounts:    []Mount{{Value: &defaults}},
+			Items: map[string]Item{"file-only": {
+				Origins: OriginPrimary, FlagName: "secret-file", Sensitive: true, Description: "a secret file",
+			}},
+		}))
+		err := giveFlags(t, l, []string{"server"}, "--secret-file=maybe-secret")
+		requireCommandLineKeyError(t, err, KeyError{Path: "server.file-only", Layer: LayerCommandLine, Redacted: true})
+		if !errors.Is(err, ErrUnknownKey) {
+			t.Errorf("the failure %v does not match ErrUnknownKey", err)
+		}
+		if strings.Contains(err.Error(), "maybe-secret") {
+			t.Errorf("the failure reads %q, which repeats the sensitive value", err)
+		}
+	})
+}
+
+// TestInvalidServerFlagValuesCarryKeyError checks that a refused flag value reports the item, the expected type and the given value, redacted when the item is sensitive.
+func TestInvalidServerFlagValuesCarryKeyError(t *testing.T) {
+	t.Run("a non-sensitive boolean", func(t *testing.T) {
+		err := parseRejects(t, flagLoader(t), "--verbose=maybe")
+		requireCommandLineKeyError(t, err, KeyError{
+			Path: "server.verbose", Layer: LayerCommandLine, Expected: "bool", Value: "maybe",
+		})
+		if !errors.Is(err, ErrTypeMismatch) {
+			t.Errorf("the failure %v does not match ErrTypeMismatch", err)
+		}
+	})
+
+	t.Run("a sensitive boolean keeps its value out", func(t *testing.T) {
+		type secretCarrier struct{ Unlock bool }
+		l := loadOver(t, declaring("vault", Schema{
+			Namespace: "vault",
+			Mounts:    []Mount{{Value: &secretCarrier{}}},
+			Items: map[string]Item{"unlock": {
+				Origins:     OriginFlag,
+				FlagName:    "unlock-secret",
+				Sensitive:   true,
+				Description: "whether to unlock the vault",
+			}},
+		}))
+		err := giveFlags(t, l, []string{"vault"}, "--unlock-secret=maybe-secret")
+		requireCommandLineKeyError(t, err, KeyError{
+			Path: "vault.unlock", Layer: LayerCommandLine, Expected: "bool", Redacted: true,
+		})
+		if !errors.Is(err, ErrTypeMismatch) {
+			t.Errorf("the failure %v does not match ErrTypeMismatch", err)
+		}
+		if strings.Contains(err.Error(), "maybe-secret") {
+			t.Errorf("the failure reads %q, which repeats the sensitive value", err)
+		}
+	})
+}
+
+// TestServerCommandLineFailuresThroughExecuteCarryKeyError checks that Execute reports each server flag failure as a KeyError naming the item where one is known.
+func TestServerCommandLineFailuresThroughExecuteCarryKeyError(t *testing.T) {
+	action := func(context.Context, *core.Registry) error { return nil }
+
+	t.Run("no item declares the flag", func(t *testing.T) {
+		run := &treeRun{}
+		a, _, _ := treeApp(treeRegistry(t, run, nil), "serve", "--nope=1")
+		serve := a.Root().Sub("serve")
+		serve.Include("cache")
+		serve.Do(core.StagePrepare, action)
+		err := executesWithoutPanicking(t, a)
+		requireCommandLineKeyError(t, err, KeyError{Layer: LayerCommandLine})
+		if !errors.Is(err, ErrUnknownKey) {
+			t.Errorf("the failure %v does not match ErrUnknownKey", err)
+		}
+		if len(run.steps) != 0 {
+			t.Errorf("%v ran although the command line was refused", run.steps)
+		}
+	})
+
+	t.Run("the item does not accept the command line", func(t *testing.T) {
+		run := &treeRun{}
+		reg := treeRegistry(t, run, nil)
+		reg.Register(declaring("settle", Schema{
+			Namespace: "settle",
+			Mounts:    []Mount{{Value: &struct{ FileOnly string }{}}},
+			Items:     map[string]Item{"file-only": {Origins: OriginPrimary, FlagName: "file-only"}},
+		}))
+		a, _, _ := treeApp(reg, "serve", "--file-only=x")
+		serve := a.Root().Sub("serve")
+		serve.Include("settle")
+		serve.Do(core.StagePrepare, action)
+		err := executesWithoutPanicking(t, a)
+		requireCommandLineKeyError(t, err, KeyError{Path: "settle.file-only", Layer: LayerCommandLine})
+		if !errors.Is(err, ErrUnknownKey) {
+			t.Errorf("the failure %v does not match ErrUnknownKey", err)
+		}
+	})
+
+	t.Run("a module collected without WithFlags", func(t *testing.T) {
+		run := &treeRun{}
+		a, _, _ := treeApp(treeRegistry(t, run, nil), "migrate", "--greeter-addr=:1")
+		migrate := a.Root().Sub("migrate")
+		migrate.Include("cache")
+		migrate.IncludeDeclarations("greeter")
+		migrate.Do(core.StageMigrate, action)
+		err := executesWithoutPanicking(t, a)
+		requireCommandLineKeyError(t, err, KeyError{Path: "greeter.addr", Layer: LayerCommandLine})
+		if !errors.Is(err, ErrUnknownKey) {
+			t.Errorf("the failure %v does not match ErrUnknownKey", err)
+		}
+	})
+
+	t.Run("a module the command does not include", func(t *testing.T) {
+		run := &treeRun{}
+		a, _, _ := treeApp(treeRegistry(t, run, nil), "serve", "--greeter-addr=:1")
+		serve := a.Root().Sub("serve")
+		serve.Include("cache")
+		serve.Do(core.StagePrepare, action)
+		err := executesWithoutPanicking(t, a)
+		requireCommandLineKeyError(t, err, KeyError{Path: "greeter.addr", Layer: LayerCommandLine})
+		if !errors.Is(err, ErrUnknownKey) {
+			t.Errorf("the failure %v does not match ErrUnknownKey", err)
+		}
+	})
+
+	t.Run("a refused sensitive boolean value", func(t *testing.T) {
+		run := &treeRun{}
+		reg := treeRegistry(t, run, nil)
+		params := struct{ Unlock bool }{}
+		reg.Register(declaring("vault", Schema{
+			Namespace: "vault",
+			Mounts:    []Mount{{Value: &params}},
+			Items: map[string]Item{"unlock": {
+				Origins:     OriginFlag,
+				FlagName:    "unlock-secret",
+				Sensitive:   true,
+				Description: "whether to unlock the vault",
+			}},
+		}))
+		a, _, _ := treeApp(reg, "serve", "--unlock-secret=maybe-secret")
+		serve := a.Root().Sub("serve")
+		serve.Include("vault")
+		serve.Do(core.StagePrepare, action)
+		err := executesWithoutPanicking(t, a)
+		requireCommandLineKeyError(t, err, KeyError{
+			Path: "vault.unlock", Layer: LayerCommandLine, Expected: "bool", Redacted: true,
+		})
+		if !errors.Is(err, ErrTypeMismatch) {
+			t.Errorf("the failure %v does not match ErrTypeMismatch", err)
+		}
+		if strings.Contains(err.Error(), "maybe-secret") {
+			t.Errorf("the failure reads %q, which repeats the sensitive value", err)
+		}
+	})
+}
+
+// TestLoadUnknownFlagCarriesKeyError checks that Load reports an undeclared flag as a KeyError with no path.
+func TestLoadUnknownFlagCarriesKeyError(t *testing.T) {
+	_, err := Load(t.Context(), treeRegistry(t, &treeRun{}, nil), []string{"--nope=1"})
+	requireCommandLineKeyError(t, err, KeyError{Layer: LayerCommandLine})
+	if !errors.Is(err, ErrUnknownKey) {
+		t.Errorf("the failure %v does not match ErrUnknownKey", err)
 	}
 }

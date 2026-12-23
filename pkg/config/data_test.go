@@ -2,10 +2,13 @@ package config
 
 import (
 	"errors"
+	"io"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/vislake/speed/pkg/core"
 )
 
 type redisOptions struct {
@@ -279,5 +282,156 @@ func TestDefaultsDoNotAliasThePrototype(t *testing.T) {
 	held["tier"] = "changed"
 	if defaults.Labels["tier"] != "hot" {
 		t.Fatal("writing through a decoded value reached the prototype the module declared")
+	}
+}
+
+// TestPrimaryDocumentKeyFailuresCarryKeyError checks that each failure the
+// primary source validator reports is a *KeyError carrying the path, the
+// primary layer and the spellings of a path given twice.
+func TestPrimaryDocumentKeyFailuresCarryKeyError(t *testing.T) {
+	cases := []struct {
+		name     string
+		loader   func(*testing.T) *loader
+		content  map[string]any
+		sentinel error
+		wantPath string
+		spelled  [][]string
+		redacted bool
+	}{
+		{
+			name:     "a key no module declares",
+			loader:   func(t *testing.T) *loader { return cacheLoader(t, nil) },
+			content:  map[string]any{"cache": map[string]any{"unknown-setting": "x"}},
+			sentinel: ErrUnknownKey,
+			wantPath: "cache.unknown-setting",
+		},
+		{
+			name: "a key the item does not accept from the primary source",
+			loader: func(t *testing.T) *loader {
+				return cacheLoader(t, map[string]Item{
+					"addr": {Origins: OriginFlag, FlagName: "cache-addr"},
+				})
+			},
+			content:  map[string]any{"cache": map[string]any{"addr": "redis:6379"}},
+			sentinel: ErrUnknownKey,
+			wantPath: "cache.addr",
+		},
+		{
+			name: "a sensitive key the item does not accept from the primary source",
+			loader: func(t *testing.T) *loader {
+				return cacheLoader(t, map[string]Item{
+					"addr": {
+						Origins: OriginFlag, FlagName: "cache-addr",
+						Sensitive: true, Description: "the cache address",
+					},
+				})
+			},
+			content:  map[string]any{"cache": map[string]any{"addr": "redis:6379"}},
+			sentinel: ErrUnknownKey,
+			wantPath: "cache.addr",
+			redacted: true,
+		},
+		{
+			name:     "a value where a section of input items belongs",
+			loader:   func(t *testing.T) *loader { return cacheLoader(t, nil) },
+			content:  map[string]any{"cache": "just a string"},
+			sentinel: ErrUnknownKey,
+			wantPath: "cache",
+		},
+		{
+			name: "a value where a module declares a section",
+			loader: func(t *testing.T) *loader {
+				return loadOver(t, declaring("cache", Schema{Namespace: "cache.sub"}))
+			},
+			content:  map[string]any{"cache": map[string]any{"sub": "just a string"}},
+			sentinel: ErrUnknownKey,
+			wantPath: "cache.sub",
+		},
+		{
+			name:   "a path given twice",
+			loader: func(t *testing.T) *loader { return cacheLoader(t, nil) },
+			content: map[string]any{
+				"cache":      map[string]any{"addr": "nested:1"},
+				"cache.addr": "flat:1",
+			},
+			sentinel: ErrMalformedConfig,
+			wantPath: "cache.addr",
+			spelled:  [][]string{{"cache", "addr"}, {"cache.addr"}},
+		},
+		{
+			name: "a sensitive path given twice",
+			loader: func(t *testing.T) *loader {
+				return cacheLoader(t, map[string]Item{
+					"addr": {Sensitive: true, Description: "the cache address"},
+				})
+			},
+			content: map[string]any{
+				"cache":      map[string]any{"addr": "nested:1"},
+				"cache.addr": "flat:1",
+			},
+			sentinel: ErrMalformedConfig,
+			wantPath: "cache.addr",
+			spelled:  [][]string{{"cache", "addr"}, {"cache.addr"}},
+			redacted: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := givePrimary(t, tc.loader(t), tc.content)
+			if !errors.Is(err, tc.sentinel) {
+				t.Fatalf("the failure %v (%T) does not match %v", err, err, tc.sentinel)
+			}
+			var ke *KeyError
+			if !errors.As(err, &ke) {
+				t.Fatalf("the failure %v (%T) is not a *KeyError", err, err)
+			}
+			if ke.Path != tc.wantPath {
+				t.Errorf("KeyError.Path = %q, want %q", ke.Path, tc.wantPath)
+			}
+			if ke.Layer != LayerPrimary {
+				t.Errorf("KeyError.Layer = %v, want LayerPrimary", ke.Layer)
+			}
+			if ke.Expected != "" {
+				t.Errorf("KeyError.Expected = %q, want empty", ke.Expected)
+			}
+			if ke.Value != "" {
+				t.Errorf("KeyError.Value = %q, want empty", ke.Value)
+			}
+			if ke.Redacted != tc.redacted {
+				t.Errorf("KeyError.Redacted = %v, want %v", ke.Redacted, tc.redacted)
+			}
+			if !reflect.DeepEqual(ke.Spelled, tc.spelled) {
+				t.Errorf("KeyError.Spelled = %v, want %v", ke.Spelled, tc.spelled)
+			}
+			if ke.Err == nil || ke.Error() != ke.Err.Error() {
+				t.Errorf("KeyError text %q is not its Err's", ke.Error())
+			}
+		})
+	}
+}
+
+// TestUnparsablePrimarySourceCarriesNoKeyError checks that a primary document
+// the parser refuses is ErrMalformedConfig and not a *KeyError.
+func TestUnparsablePrimarySourceCarriesNoKeyError(t *testing.T) {
+	parser := fakeFormat{name: "yaml", err: errors.New("line 1: mapping values are not allowed here")}
+	reg := core.New()
+	reg.Register(identifying("host", HostIdentity{Prefix: "MYAPP"}))
+	reg.Register(providing("source.file", defaultSource()))
+	reg.Register(providing("format.yaml", parser))
+	reg.Register(declaring("cache", Schema{
+		Namespace: "cache",
+		Mounts:    []Mount{{Value: &cacheOptions{}}},
+	}))
+	l, err := newLoader(reg, io.Discard)
+	if err != nil {
+		t.Fatalf("collecting the declarations failed: %v", err)
+	}
+	err = l.ReadPrimary(t.Context(), "file:///app.yaml")
+	if !errors.Is(err, ErrMalformedConfig) {
+		t.Fatalf("an unparsable primary source returned %v, want ErrMalformedConfig", err)
+	}
+	var ke *KeyError
+	if errors.As(err, &ke) {
+		t.Fatalf("an unparsable primary source carried %+v, want no *KeyError", ke)
 	}
 }
