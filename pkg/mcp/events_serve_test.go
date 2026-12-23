@@ -1224,6 +1224,38 @@ func TestEventStreamRefusalRecords(t *testing.T) {
 	})
 }
 
+// TestEventStreamSourceEndReasonIsNotLogged checks through the production
+// handler that an opening Ended reason reaches error.data.reason and stays out
+// of the logs.
+func TestEventStreamSourceEndReasonIsNotLogged(t *testing.T) {
+	var logs syncBuffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	source := newFakeSource()
+	source.openErr = events.Ended("gone")
+	kind := serveTestKind(t, serveTestType(serveTestEventName, ""), source, serveTestAllowGuard)
+	s := serveTestServer(kind)
+	body := serveTestModernBody(t, "ended-1", eventsStreamMethod, map[string]any{
+		"name": serveTestEventName, "arguments": map[string]any{"task": "42"},
+	}, nil)
+	recorder := serveTestPost(t, routeHandlerWithLogger(s, logger), body,
+		serveTestModernHeaders(eventsStreamMethod, serveTestEventName))
+	if recorder.Code != nethttp.StatusOK {
+		t.Fatalf("the refusal answered %d: %s", recorder.Code, recorder.Body.String())
+	}
+	answer := serveTestDecodeObject(t, recorder.Body.Bytes())
+	errorObject, _ := answer["error"].(map[string]any)
+	if code, _ := errorObject["code"].(float64); code != streamNotFoundCode {
+		t.Errorf("the refusal code is %v, want %d", errorObject["code"], streamNotFoundCode)
+	}
+	data, _ := errorObject["data"].(map[string]any)
+	if reason, _ := data["reason"].(string); reason != "gone" {
+		t.Errorf("the refusal data.reason is %v, want gone", data["reason"])
+	}
+	if strings.Contains(logs.String(), "gone") {
+		t.Errorf("the logs carry the end reason:\n%s", logs.String())
+	}
+}
+
 // TestEventStreamRefusalRecordIsWrittenBeforeTheAnswer checks that the refusal record is in the log while the answer write is blocked.
 func TestEventStreamRefusalRecordIsWrittenBeforeTheAnswer(t *testing.T) {
 	const causeText = "the guard endpoint answered 500"

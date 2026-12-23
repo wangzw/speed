@@ -158,8 +158,38 @@ type WriteReporter interface {
 var (
 	// ErrEnded reports that the source has ended and no event is left to read.
 	// Read returns it only when none follows the position, and Open, which gets
-	// no position, only when the source keeps none for the subscription.
+	// no position, only when the source keeps none for the subscription. Ended
+	// returns an error wrapping it with the reason the source ended.
 	ErrEnded = errors.New("events: the source has ended")
 	// ErrInvalidArguments refuses arguments the schema admits but the source does not.
 	ErrInvalidArguments = errors.New("events: the subscription's arguments are invalid")
 )
+
+// Ended returns an error wrapping ErrEnded with the source's reason for ending.
+// The reason is sent to the subscriber as written unless it is empty or
+// "about:blank"; a reason longer than 256 bytes, not valid UTF-8 or holding a
+// control character is left out as well. Give a short code from a vocabulary
+// the host documents, never an error text or another account's data.
+func Ended(reason string) error {
+	return endedError{reason: reason}
+}
+
+type endedError struct {
+	reason string
+}
+
+func (e endedError) Error() string {
+	if e.reason == "" {
+		return ErrEnded.Error()
+	}
+	return ErrEnded.Error() + ": " + e.reason
+}
+
+func (e endedError) Unwrap() error {
+	return ErrEnded
+}
+
+// EndReason returns the reason given to Ended.
+func (e endedError) EndReason() string {
+	return e.reason
+}

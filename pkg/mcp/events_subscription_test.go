@@ -4000,3 +4000,260 @@ func TestSubscriptionWriteFailureReasonOverARealConnection(t *testing.T) {
 		}
 	})
 }
+
+func requireEndReasonData(t *testing.T, err *jsonrpc.Error, want string) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("the error is nil")
+	}
+	if len(err.Data) == 0 {
+		t.Fatalf("the error %v carries no data, want data.reason %q", err, want)
+	}
+	var data map[string]any
+	if merr := json.Unmarshal(err.Data, &data); merr != nil {
+		t.Fatalf("the error data %s is not a JSON object: %v", err.Data, merr)
+	}
+	if len(data) != 1 || data["reason"] != want {
+		t.Errorf("the error data is %v, want only data.reason %q", data, want)
+	}
+	encoded, merr := json.Marshal(err)
+	if merr != nil {
+		t.Fatalf("marshalling the error: %v", merr)
+	}
+	var wire struct {
+		Data map[string]any `json:"data"`
+	}
+	if merr := json.Unmarshal(encoded, &wire); merr != nil {
+		t.Fatalf("decoding the encoded error %s: %v", encoded, merr)
+	}
+	if len(wire.Data) != 1 || wire.Data["reason"] != want {
+		t.Errorf("the encoded error %s carries data %v, want data.reason %q",
+			encoded, wire.Data, want)
+	}
+}
+
+func requireNoErrorData(t *testing.T, err *jsonrpc.Error) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("the error is nil")
+	}
+	if len(err.Data) != 0 {
+		t.Errorf("the error %v carries data %s, want none", err, err.Data)
+	}
+	encoded, merr := json.Marshal(err)
+	if merr != nil {
+		t.Fatalf("marshalling the error: %v", merr)
+	}
+	if strings.Contains(string(encoded), `"data"`) {
+		t.Errorf("the encoded error %s has a data member, want none", encoded)
+	}
+}
+
+// TestSubscriptionSourceEndReason checks that a source's Ended reason reaches
+// the terminated notification after opening and that an unusable or absent
+// reason sends no data.
+func TestSubscriptionSourceEndReason(t *testing.T) {
+	cases := []struct {
+		name       string
+		err        error
+		wantReason string
+		wantCause  string
+	}{
+		{
+			name:       "direct reason",
+			err:        events.Ended("taken-over"),
+			wantReason: "taken-over",
+		},
+		{
+			name:       "wrapped reason",
+			err:        fmt.Errorf("SECRET source error: %w", events.Ended("taken-over")),
+			wantReason: "taken-over",
+		},
+		{
+			name: "empty reason",
+			err:  events.Ended(""),
+		},
+		{
+			name: "plain ErrEnded",
+			err:  fmt.Errorf("SECRET source error: %w", events.ErrEnded),
+		},
+		{
+			name:      "invalid reason",
+			err:       events.Ended("SECRET" + strings.Repeat("a", 251)),
+			wantCause: "too_long",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				now := time.Now()
+				fake, rec, sub, logs := newSubscriptionFixture(t, nil,
+					subscriptionRequest(t, pointer("0")))
+				calls := 0
+				fake.setReadFunc(func(_ context.Context, _ string,
+					_ time.Time,
+				) (events.Page, error) {
+					calls++
+					if calls == 1 {
+						return events.Page{
+							Events: []events.Event{{
+								ID: "e1", Cursor: "1", Time: now,
+								Payload: map[string]any{"n": 1},
+							}},
+							Cursor: "1", More: true,
+						}, nil
+					}
+					return events.Page{}, tc.err
+				})
+				outcome := startSubscriptionRun(sub, context.Background())
+				result := waitSubscription(t, outcome)
+				if result.refused != nil || result.cause != nil {
+					t.Fatalf("run returned (%v, %v)", result.refused, result.cause)
+				}
+				frames := requireFrames(t, rec, "active", "event", "terminated", "end")
+				terminated := frames[2].reason
+				if terminated == nil || terminated.Code != streamNotFoundCode {
+					t.Fatalf("the terminated reason is %v, want code %d",
+						terminated, streamNotFoundCode)
+				}
+				if terminated.Message != "the event source has ended" {
+					t.Errorf("the terminated message is %q, want the unchanged text",
+						terminated.Message)
+				}
+				if tc.wantReason != "" {
+					requireEndReasonData(t, terminated, tc.wantReason)
+				} else {
+					requireNoErrorData(t, terminated)
+				}
+				ended := findSubscriptionLog(t, logs, "mcp: an event subscription has ended", "INFO")
+				if ended["reason"] != "source_ended" {
+					t.Errorf("the ended reason is %v, want source_ended", ended["reason"])
+				}
+				if tc.wantCause != "" {
+					if got := countSubscriptionLogs(t, logs, endReasonWarnMessage, "WARN"); got != 1 {
+						t.Fatalf("the subscription wrote %d warnings, want 1:\n%s",
+							got, logs.String())
+					}
+					warn := findSubscriptionLog(t, logs, endReasonWarnMessage, "WARN")
+					if warn["from"] != "source" || warn["cause"] != tc.wantCause {
+						t.Errorf("the warning is %v, want from source and cause %s",
+							warn, tc.wantCause)
+					}
+				} else if got := countSubscriptionLogs(t, logs, endReasonWarnMessage, "WARN"); got != 0 {
+					t.Errorf("the subscription wrote %d warnings, want 0:\n%s", got, logs.String())
+				}
+				if strings.Contains(logs.String(), "taken-over") ||
+					strings.Contains(logs.String(), "SECRET") {
+					t.Errorf("the logs carry the reason:\n%s", logs.String())
+				}
+				if fake.closeCount() != 1 {
+					t.Errorf("Close was called %d times, want 1", fake.closeCount())
+				}
+			})
+		})
+	}
+}
+
+// TestSubscriptionOpeningSourceEndReason checks that the opening -32023 refusal
+// for Open, Latest and the first Read carries a source's Ended reason, and that
+// an absent, empty or unusable reason sends no data.
+func TestSubscriptionOpeningSourceEndReason(t *testing.T) {
+	endings := []struct {
+		name       string
+		err        error
+		wantReason string
+		wantCause  string
+	}{
+		{
+			name:       "reason",
+			err:        events.Ended("gone"),
+			wantReason: "gone",
+		},
+		{
+			name:       "wrapped reason",
+			err:        fmt.Errorf("SECRET source error: %w", events.Ended("gone")),
+			wantReason: "gone",
+		},
+		{
+			name: "empty reason",
+			err:  events.Ended(""),
+		},
+		{
+			name: "plain ErrEnded",
+			err:  fmt.Errorf("SECRET source error: %w", events.ErrEnded),
+		},
+		{
+			name:      "invalid reason",
+			err:       events.Ended("SECRET" + strings.Repeat("a", 251)),
+			wantCause: "too_long",
+		},
+	}
+	openings := []struct {
+		name    string
+		cursor  *string
+		prepare func(*fakeSource, error)
+	}{
+		{
+			name:    "Open",
+			prepare: func(f *fakeSource, err error) { f.openErr = err },
+		},
+		{
+			name:    "Latest",
+			prepare: func(f *fakeSource, err error) { f.latestErr = err },
+		},
+		{
+			name:    "first Read",
+			cursor:  pointer("0"),
+			prepare: func(f *fakeSource, err error) { f.readErr = err },
+		},
+	}
+	for _, opening := range openings {
+		for _, ending := range endings {
+			t.Run(opening.name+" returning "+ending.name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					fake, rec, sub, logs := newSubscriptionFixture(t, nil,
+						subscriptionRequest(t, opening.cursor))
+					opening.prepare(fake, ending.err)
+					outcome := startSubscriptionRun(sub, context.Background())
+					result := waitSubscription(t, outcome)
+					if result.refused == nil {
+						t.Fatal("run returned no refusal")
+					}
+					if result.refused.Code != streamNotFoundCode {
+						t.Errorf("the refusal code is %d, want %d",
+							result.refused.Code, streamNotFoundCode)
+					}
+					if result.refused.Message != "the event source has ended" {
+						t.Errorf("the refusal message is %q, want the unchanged text",
+							result.refused.Message)
+					}
+					if ending.wantReason != "" {
+						requireEndReasonData(t, result.refused, ending.wantReason)
+					} else {
+						requireNoErrorData(t, result.refused)
+					}
+					if ending.wantCause != "" {
+						if got := countSubscriptionLogs(t, logs, endReasonWarnMessage, "WARN"); got != 1 {
+							t.Fatalf("the opening wrote %d warnings, want 1:\n%s",
+								got, logs.String())
+						}
+						warn := findSubscriptionLog(t, logs, endReasonWarnMessage, "WARN")
+						if warn["from"] != "source" || warn["cause"] != ending.wantCause {
+							t.Errorf("the warning is %v, want from source and cause %s",
+								warn, ending.wantCause)
+						}
+					} else if got := countSubscriptionLogs(t, logs, endReasonWarnMessage, "WARN"); got != 0 {
+						t.Errorf("the opening wrote %d warnings, want 0:\n%s", got, logs.String())
+					}
+					if strings.Contains(logs.String(), "gone") ||
+						strings.Contains(logs.String(), "SECRET") {
+						t.Errorf("the logs carry the reason:\n%s", logs.String())
+					}
+					if len(rec.snapshot()) != 0 {
+						t.Errorf("frames written: %v, want none", rec.kinds())
+					}
+				})
+			})
+		}
+	}
+}

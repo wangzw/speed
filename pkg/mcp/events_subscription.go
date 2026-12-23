@@ -357,7 +357,7 @@ func (r *subscriptionRunner) openingSourceError(cause error, message string) (*j
 	case errors.Is(cause, events.ErrInvalidArguments):
 		return sourceInvalidArgumentsError(), cause
 	case errors.Is(cause, events.ErrEnded):
-		return sourceEndedError(), cause
+		return r.sourceEndedError(cause), cause
 	default:
 		return internalSubscriptionError(message), cause
 	}
@@ -370,10 +370,24 @@ func sourceInvalidArgumentsError() *jsonrpc.Error {
 	}
 }
 
-func sourceEndedError() *jsonrpc.Error {
+type endReasonCarrier interface {
+	EndReason() string
+}
+
+func sourceEndReason(err error) string {
+	var carrier endReasonCarrier
+	if errors.As(err, &carrier) {
+		return carrier.EndReason()
+	}
+	return ""
+}
+
+func (r *subscriptionRunner) sourceEndedError(cause error) *jsonrpc.Error {
 	return &jsonrpc.Error{
 		Code:    streamNotFoundCode,
 		Message: "the event source has ended",
+		Data: endReasonData(r.s.logger, endReasonFromSource,
+			sourceEndReason(cause), ""),
 	}
 }
 
@@ -673,7 +687,7 @@ func (r *subscriptionRunner) handleReadFailure(err error, recheck <-chan struct{
 	r.takeRecheck(recheck)
 	switch {
 	case errors.Is(err, events.ErrEnded):
-		r.finishTerminated(sourceEndedError(), "source_ended")
+		r.finishTerminated(r.sourceEndedError(err), "source_ended")
 		return true
 	case errors.Is(err, events.ErrInvalidArguments):
 		r.finishTerminated(sourceInvalidArgumentsError(), "invalid_arguments")
