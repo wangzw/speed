@@ -6,7 +6,7 @@
 
 - **交付时钟功能。** 模块 `clock` 排他地交付 `(*clock.Clock)(nil)`，产物是真实时钟；宿主经 `Supply(实例, clock.ModuleName)` 预置另一实现替换它（[ADR-clock-source](../../adr/adr-clock-source.md)）。
 - **给依赖方一个取用入口。** `Of(reg)` 返回注册表里交付的时钟，没有提供者时返回真实时钟。
-- **按时钟设 context 期限。** `WithDeadline` 与 `WithTimeout` 返回的 context 在时钟读数到达期限时结束，结束原因是 `context.DeadlineExceeded`。
+- **按时钟设 context 期限。** `WithDeadline` 与 `WithTimeout` 返回的 context 在时钟读数到达期限时结束，`Err` 是 `context.DeadlineExceeded`；`WithDeadlineCause` 与 `WithTimeoutCause` 还让 `context.Cause` 报调用方给的原因。
 - **给出不带单调读数的 UTC 时刻。** `NowUTC` 供写进存储、绑定为查询参数的时刻使用。
 - **提供手动时钟。** 测试支持子包 `pkg/clock/clocktest` 的 `Manual` 只在调用方推进时前进，能报告挂起的定时器个数、各自的到期时刻与其中最早的那个。
 
@@ -47,6 +47,8 @@ func Of(reg *core.Registry) Clock
 func NowUTC(c Clock) time.Time
 func WithDeadline(ctx context.Context, c Clock, t time.Time) (context.Context, context.CancelFunc)
 func WithTimeout(ctx context.Context, c Clock, d time.Duration) (context.Context, context.CancelFunc)
+func WithDeadlineCause(ctx context.Context, c Clock, t time.Time, cause error) (context.Context, context.CancelFunc)
+func WithTimeoutCause(ctx context.Context, c Clock, d time.Duration, cause error) (context.Context, context.CancelFunc)
 func Module() core.Module
 ```
 
@@ -54,13 +56,15 @@ func Module() core.Module
 
 **`Of` 是依赖方取用时钟的唯一入口。** 依赖方在 `Requires` 中以 `Optional` 声明 `(*clock.Clock)(nil)`，在 `New` 或之后的阶段调用 `Of`：提供者在参与集里时，可选依赖把本模块排在依赖方之前构造（见 [core](design-core.md)）。没有提供者（`core.ErrMissingProvider`）时 `Of` 返回 `Real()`；`Prepare` 阶段不调用 `Of`：那时还没有模块构造，注册表里只有宿主预置的实例，得到的时钟取决于装配，预置了时钟时是预置的那一个，否则是真实时钟。`Of` 从不返回 `nil`。
 
-**`NowUTC`、`WithDeadline`、`WithTimeout` 把 `nil` 时钟当作 `Real()`。** 一个持有时钟字段的结构体零值因而按真实时间工作。
+**`NowUTC`、`WithDeadline`、`WithTimeout`、`WithDeadlineCause`、`WithTimeoutCause` 把 `nil` 时钟当作 `Real()`。** 一个持有时钟字段的结构体零值因而按真实时间工作。
 
 **`NowUTC(c)` 是 `c.Now()` 换算到 UTC 的结果，不带单调读数。** 它用于写进存储、与已存储时刻比较的时刻；度量经过的时长、判断内存里一段寿命是否到头，用 `c.Now()` 本身。
 
 **`WithDeadline(ctx, c, t)` 返回的 context 在以下三者中最先发生的那一刻结束**：时钟 `c` 的读数到达 `t`，`Err` 与 `context.Cause` 都是 `context.DeadlineExceeded`；父 context 结束，`Err` 与父 context 的相同；返回的取消函数被调用，`Err` 是 `context.Canceled`。`c` 是 `Real()` 时，`Deadline` 返回 `t` 与父 context 期限中较早的那个；`c` 不是 `Real()` 时，`Deadline` 只报父 context 的期限，时钟上的期限只经 `Done` 生效：读 `Deadline` 的代码（网络拨号、数据库驱动、`context.WithTimeout` 派生的子期限）按真实时间理解它，手动时钟上的时刻交给它们就会被当成真实时刻。调用时 `t` 不晚于 `c.Now()`，返回的 context 已经以 `context.DeadlineExceeded` 结束。取消函数停掉为期限布置的定时器，调用方必须调用它，与 `context.WithDeadline` 相同。`c` 是 `Real()` 时，结果与 `context.WithDeadline(ctx, t)` 的行为一致。`WithTimeout(ctx, c, d)` 等于 `WithDeadline(ctx, c, c.Now().Add(d))`。
 
 **调用期间推进时钟不会让期限推迟。** `c` 不是 `Real()` 时，`WithDeadline` 布置定时器之后再读一次 `c.Now()`，读数已不早于 `t` 就当场以 `context.DeadlineExceeded` 结束，读数变了就按新读数重新布置，直到相邻两次读数相同；重新布置最多 8 次，次数用完后不再重新布置，定时器保留最后一次布置的到期时刻，结束时刻可能比 `t` 晚，晚出的量不超过最后两次读数之间的变化；调用期间读数到达过 `t` 的，返回时 context 已经结束。这一保证要求调用期间读数只往前走，与调用并发地把读数往回调不在保证之内。每读一次都会变的时钟，例如按单调机器时间走却不是 `Real()` 的实现，可能让派生的 context 这样晚结束，但 `WithDeadline` 不会一直重新布置下去。等时钟到达某个绝对时刻 `t`，就等 `WithDeadline(ctx, c, t)` 返回的 context 的 `Done` 关闭，用完调用它的取消函数：`Clock` 只按时长布置定时器，调用方先读 `Now` 再按差值布置，会碰上同样的推迟。
+
+**`WithDeadlineCause` 与 `WithTimeoutCause` 只在原因上与 `WithDeadline`、`WithTimeout` 不同。** 时钟读数到达 `t` 时，包括调用时 `t` 已不晚于 `c.Now()` 与调用期间读数到达 `t` 的情形，`Err` 是 `context.DeadlineExceeded`，`context.Cause` 是调用方给的 `cause`；`cause` 为 `nil` 时原因是 `context.DeadlineExceeded`，`WithDeadline(ctx, c, t)` 因而就是 `WithDeadlineCause(ctx, c, t, nil)`。父 context 先结束或取消函数先调用时，`Err` 与原因都与 `WithDeadline` 的相同。`c` 是 `Real()` 时，结果与 `context.WithDeadlineCause(ctx, t, cause)` 的行为一致。`WithTimeoutCause(ctx, c, d, cause)` 等于 `WithDeadlineCause(ctx, c, c.Now().Add(d), cause)`。
 
 **模块描述符。** 本包在 `init` 中向进程级注册表登记 `Module()`：名字 `ModuleName`，`Provides` 为排他的 `(*clock.Clock)(nil)`，没有配置项，没有 `Requires`，`New` 返回 `Real()`。
 
@@ -125,6 +129,6 @@ func (m *Manual) Deadlines() []time.Time
 |---|---|---|
 | 时钟功能与真实时钟 | 已实现 | `pkg/clock/clock.go` `Clock`、`Timer`、`Ticker`、`Real` |
 | 模块登记与取用入口 | 已实现 | `pkg/clock/module.go` `Module`、`Of` |
-| 按时钟设 context 期限 | 已实现 | `pkg/clock/context.go` `WithDeadline`、`WithTimeout` |
+| 按时钟设 context 期限 | 已实现 | `pkg/clock/context.go` `WithDeadline`、`WithTimeout`、`WithDeadlineCause`、`WithTimeoutCause` |
 | 不带单调读数的 UTC 时刻 | 已实现 | `pkg/clock/clock.go` `NowUTC` |
 | 手动时钟 | 已实现 | `pkg/clock/clocktest/manual.go` `Manual`、`New` |

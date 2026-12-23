@@ -20,21 +20,36 @@ import (
 // of the context WithDeadline(ctx, c, t) returns and call its cancel. Call
 // cancel when the operation completes.
 func WithDeadline(ctx context.Context, c Clock, t time.Time) (context.Context, context.CancelFunc) {
+	return WithDeadlineCause(ctx, c, t, nil)
+}
+
+// WithDeadlineCause behaves like WithDeadline, except that reaching t makes
+// context.Cause report cause; Err is still context.DeadlineExceeded. A nil
+// cause reports context.DeadlineExceeded, so WithDeadline(ctx, c, t) is
+// WithDeadlineCause(ctx, c, t, nil). A nil c is Real(); on Real() the
+// result behaves as context.WithDeadlineCause(ctx, t, cause).
+func WithDeadlineCause(ctx context.Context, c Clock, t time.Time, cause error) (context.Context, context.CancelFunc) {
 	if c == nil {
 		c = Real()
 	}
 	if c == Real() {
-		return context.WithDeadline(ctx, t)
+		return context.WithDeadlineCause(ctx, t, cause)
 	}
-	return withClockDeadline(ctx, c, t)
+	return withClockDeadline(ctx, c, t, cause)
 }
 
 // WithTimeout returns WithDeadline(ctx, c, c.Now().Add(d)). A nil c is Real().
 func WithTimeout(ctx context.Context, c Clock, d time.Duration) (context.Context, context.CancelFunc) {
+	return WithTimeoutCause(ctx, c, d, nil)
+}
+
+// WithTimeoutCause returns WithDeadlineCause(ctx, c, c.Now().Add(d), cause).
+// A nil c is Real().
+func WithTimeoutCause(ctx context.Context, c Clock, d time.Duration, cause error) (context.Context, context.CancelFunc) {
 	if c == nil {
 		c = Real()
 	}
-	return WithDeadline(ctx, c, c.Now().Add(d))
+	return WithDeadlineCause(ctx, c, c.Now().Add(d), cause)
 }
 
 // deadlineCtx cancels by the supplied clock. Its inner cancel context freezes
@@ -53,9 +68,13 @@ type deadlineCtx struct {
 	stopParent func() bool
 }
 
-func withClockDeadline(parent context.Context, c Clock, t time.Time) (context.Context, context.CancelFunc) {
+func withClockDeadline(parent context.Context, c Clock, t time.Time, cause error) (context.Context, context.CancelFunc) {
 	if parent == nil {
 		panic("clock: cannot create a context from a nil parent")
+	}
+	deadlineCause := cause
+	if deadlineCause == nil {
+		deadlineCause = context.DeadlineExceeded
 	}
 	inner, innerCancel := context.WithCancelCause(context.WithoutCancel(parent))
 	d := &deadlineCtx{
@@ -74,7 +93,7 @@ func withClockDeadline(parent context.Context, c Clock, t time.Time) (context.Co
 
 	now := c.Now()
 	if !t.After(now) {
-		d.finish(context.DeadlineExceeded, context.DeadlineExceeded)
+		d.finish(context.DeadlineExceeded, deadlineCause)
 		return d, cancel
 	}
 
@@ -87,7 +106,7 @@ func withClockDeadline(parent context.Context, c Clock, t time.Time) (context.Co
 	}
 
 	timer := c.AfterFunc(t.Sub(now), func() {
-		d.finish(context.DeadlineExceeded, context.DeadlineExceeded)
+		d.finish(context.DeadlineExceeded, deadlineCause)
 	})
 	d.mu.Lock()
 	if d.err != nil {
@@ -103,7 +122,7 @@ func withClockDeadline(parent context.Context, c Clock, t time.Time) (context.Co
 	for rearms := 0; ; {
 		reading := c.Now()
 		if !t.After(reading) {
-			d.finish(context.DeadlineExceeded, context.DeadlineExceeded)
+			d.finish(context.DeadlineExceeded, deadlineCause)
 			return d, cancel
 		}
 		if reading.Equal(last) || rearms == maxDeadlineRearms {

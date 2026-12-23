@@ -6,7 +6,8 @@ than by the machine's. The root package is the capability and its module;
 `clocktest` is the manual clock a test supplies in its place.
 
 - `pkg/clock` — `Clock`, `Timer`, `Ticker`, `Real`, `NowUTC`,
-  `WithDeadline`, `WithTimeout`, `Of`, and the module `clock`, which
+  `WithDeadline`, `WithTimeout`, `WithDeadlineCause`, `WithTimeoutCause`,
+  `Of`, and the module `clock`, which
   delivers `Real()` exclusively.
 - `pkg/clock/clocktest` — `Manual`, a clock that moves only when the test
   calls `Advance` or `Set`, and reports how many timers wait and when each
