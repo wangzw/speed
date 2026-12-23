@@ -154,6 +154,7 @@ var exportedSurface = []string{
 	"func ProblemResponse",
 	"func ProblemResponseOf",
 	"func RedirectReply",
+	"func RouteOperation",
 	"func SSEReply",
 	"func StreamReply",
 	"func WithCookies",
