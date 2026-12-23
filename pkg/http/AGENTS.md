@@ -31,6 +31,37 @@ select the endpoint that registered it, or the startup fails with
 `ErrUnclaimedRoute`. Two endpoints claiming one prefix on a listener, `/`
 included, fail the startup as `ErrClaimConflict`.
 
+**A listener or endpoint entry that leaves a member out takes the
+module-level default.** The listener and endpoint sets are container leaves
+and are replaced whole, so an entry is never merged with the prototype member
+by member; a member the entry omits comes from six scalar items instead:
+`http.listener-defaults.{read-header-timeout,read-timeout,write-timeout,idle-timeout,drain-timeout}`
+and `http.endpoint-defaults.max-body-bytes`. They accept the primary source and
+the environment, a host may rewrite them in its defaults document, and their
+prototype values are this module's own defaults (10 s, 30 s, 30 s, 120 s,
+30 s and 1 MiB). A member the entry writes wins. A default follows the rules
+of the member it stands for: a negative value is refused, `read-header-timeout`
+and `drain-timeout` refuse 0, the other durations read 0 as off and
+`max-body-bytes` reads 0 as no limit; a violation fails `Prepare` with
+`ErrInvalidConfig` naming the full key. The two decoding members below have no
+default.
+
+**An endpoint may accept compressed request bodies.**
+`http.endpoints.<name>.request-encodings` lists the content codings it
+decodes, `gzip` and `deflate` only; omitting it or writing `[]` installs
+nothing, and an encoded body reaches the handler unchanged. An endpoint that
+lists a coding must give `max-decoded-body-bytes`, a positive bound on the
+decoded bytes, and one that lists none must not give it. The built-in layer
+`http:body-decode` then runs right after `http:body-limit` and before every
+identify-stage layer, and the chain line lists it only on such an endpoint. A
+body in a listed coding (`x-gzip` counts as `gzip`) is replaced by a streaming
+decoder and loses its `Content-Encoding` and `Content-Length` headers; an
+unlisted or stacked coding is a 415 carrying `Accept-Encoding`; a coding
+header that cannot be read is a 400. The decoded bytes are bounded like the
+second step of the body limit: the first read past the bound records the
+`*net/http.MaxBytesError` in `c.Errors` and logs once, and the handler's
+reading decides the status. ADR-http-request-decoding records the placement.
+
 **An HTTP/2 listener's write-byte timeout is its `write-timeout`.** The module
 sets `net/http.HTTP2Config.WriteByteTimeout` to the listener's `write-timeout`:
 with a positive value, a connection on which no byte can be written for that

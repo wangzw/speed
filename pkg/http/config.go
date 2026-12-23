@@ -22,6 +22,10 @@ const listenersItem = "listeners"
 
 const endpointsItem = "endpoints"
 
+const listenerDefaultsItem = "listener-defaults"
+
+const endpointDefaultsItem = "endpoint-defaults"
+
 const trustedProxiesItem = "trusted-proxies"
 
 const remoteIPHeadersItem = "remote-ip-headers"
@@ -35,6 +39,9 @@ type moduleConfig struct {
 	Listeners map[string]listenerConfig `config:"listeners"`
 	Endpoints map[string]endpointConfig `config:"endpoints"`
 
+	ListenerDefaults listenerDefaults `config:"listener-defaults"`
+	EndpointDefaults endpointDefaults `config:"endpoint-defaults"`
+
 	// TrustedProxies are the networks in front of this deployment, each an IP
 	// address or a CIDR block; an endpoint that writes none inherits this list,
 	// and an explicit empty list trusts nobody.
@@ -43,6 +50,22 @@ type moduleConfig struct {
 	// address into, in the order they are read; an endpoint that writes none
 	// inherits this list, and an explicit empty list leaves gin's default.
 	RemoteIPHeaders []string `config:"remote-ip-headers"`
+}
+
+// listenerDefaults holds the module-level listener defaults. A nil member means the
+// reader supplied no value for the item, and resolve uses the built-in constant.
+type listenerDefaults struct {
+	ReadHeaderTimeout *time.Duration `config:"read-header-timeout"`
+	ReadTimeout       *time.Duration `config:"read-timeout"`
+	WriteTimeout      *time.Duration `config:"write-timeout"`
+	IdleTimeout       *time.Duration `config:"idle-timeout"`
+	DrainTimeout      *time.Duration `config:"drain-timeout"`
+}
+
+// endpointDefaults holds the module-level endpoint defaults. A nil member means the
+// reader supplied no value for the item, and resolve uses the built-in constant.
+type endpointDefaults struct {
+	MaxBodyBytes *int64 `config:"max-body-bytes"`
 }
 
 type listenerConfig struct {
@@ -86,7 +109,7 @@ type endpointConfig struct {
 	Unknown map[string]any `config:",remain"`
 }
 
-// The defaults of the optional per-listener and per-endpoint items, applied after decoding rather than laid into the prototype: a container leaf is replaced as a whole, so the prototype's values do not survive a host writing the listener or endpoint set.
+// The built-in values of the listener-defaults and endpoint-defaults items: a listener or endpoint entry that leaves a member out takes that item, and an entry that writes the member overrides it.
 const (
 	defaultReadHeaderTimeout = 10 * time.Second
 	defaultReadTimeout       = 30 * time.Second
@@ -97,7 +120,16 @@ const (
 )
 
 // configDefaults is the prototype this module declares. The listener and endpoint sets are empty in it: a default listener would open a port on every host that never asked for one, and the "no listener is configured" startup failure could never be taken.
-var configDefaults = moduleConfig{}
+var configDefaults = moduleConfig{
+	ListenerDefaults: listenerDefaults{
+		ReadHeaderTimeout: pointerTo(defaultReadHeaderTimeout),
+		ReadTimeout:       pointerTo(defaultReadTimeout),
+		WriteTimeout:      pointerTo(defaultWriteTimeout),
+		IdleTimeout:       pointerTo(defaultIdleTimeout),
+		DrainTimeout:      pointerTo(defaultDrainTimeout),
+	},
+	EndpointDefaults: endpointDefaults{MaxBodyBytes: pointerTo(defaultMaxBodyBytes)},
+}
 
 func schema() config.Schema {
 	return config.Schema{
@@ -111,6 +143,30 @@ func schema() config.Schema {
 			endpointsItem: {
 				Origins:     config.OriginPrimary,
 				Description: "the routing endpoints, each hanging on a listener and carrying its chain settings",
+			},
+			listenerDefaultsItem + ".read-header-timeout": {
+				Origins:     config.OriginPrimary | config.OriginEnv,
+				Description: "the read-header timeout a listener takes when its entry leaves read-header-timeout out",
+			},
+			listenerDefaultsItem + ".read-timeout": {
+				Origins:     config.OriginPrimary | config.OriginEnv,
+				Description: "the read timeout a listener takes when its entry leaves read-timeout out",
+			},
+			listenerDefaultsItem + ".write-timeout": {
+				Origins:     config.OriginPrimary | config.OriginEnv,
+				Description: "the write timeout a listener takes when its entry leaves write-timeout out",
+			},
+			listenerDefaultsItem + ".idle-timeout": {
+				Origins:     config.OriginPrimary | config.OriginEnv,
+				Description: "the idle timeout a listener takes when its entry leaves idle-timeout out",
+			},
+			listenerDefaultsItem + ".drain-timeout": {
+				Origins:     config.OriginPrimary | config.OriginEnv,
+				Description: "the drain timeout a listener takes when its entry leaves drain-timeout out",
+			},
+			endpointDefaultsItem + ".max-body-bytes": {
+				Origins:     config.OriginPrimary | config.OriginEnv,
+				Description: "the max-body-bytes limit an endpoint takes when its entry leaves max-body-bytes out",
 			},
 			trustedProxiesItem: {
 				Origins:     config.OriginPrimary,
@@ -155,6 +211,12 @@ type endpointSettings struct {
 
 // resolve validates the configuration and fills in the optional items, returning the listeners and endpoints in name order, fixed so a startup failure, a diagnostic line and the bind order do not depend on map iteration. Every endpoint's listener reference is checked here against the listeners the same configuration declared.
 func (c moduleConfig) resolve() ([]listenerSettings, []endpointSettings, error) {
+	if err := c.ListenerDefaults.validate(); err != nil {
+		return nil, nil, err
+	}
+	if err := c.EndpointDefaults.validate(); err != nil {
+		return nil, nil, err
+	}
 	if err := validateTrustedProxies(configNamespace+"."+trustedProxiesItem, c.TrustedProxies); err != nil {
 		return nil, nil, err
 	}
@@ -162,7 +224,7 @@ func (c moduleConfig) resolve() ([]listenerSettings, []endpointSettings, error) 
 	listeners := make([]listenerSettings, 0, len(c.Listeners))
 	listenerNames := make(map[string]struct{}, len(c.Listeners))
 	for _, name := range slices.Sorted(maps.Keys(c.Listeners)) {
-		resolved, err := c.Listeners[name].resolve(name)
+		resolved, err := c.Listeners[name].resolve(name, c.ListenerDefaults)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -173,7 +235,8 @@ func (c moduleConfig) resolve() ([]listenerSettings, []endpointSettings, error) 
 	endpoints := make([]endpointSettings, 0, len(c.Endpoints))
 	for _, name := range slices.Sorted(maps.Keys(c.Endpoints)) {
 		resolved, err := c.Endpoints[name].resolve(name, listenerNames,
-			slices.Sorted(maps.Keys(c.Listeners)), c.TrustedProxies, c.RemoteIPHeaders)
+			slices.Sorted(maps.Keys(c.Listeners)), c.TrustedProxies, c.RemoteIPHeaders,
+			c.EndpointDefaults)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -222,7 +285,78 @@ func checkClaims(endpoints []endpointSettings) error {
 	return nil
 }
 
-func (l listenerConfig) resolve(name string) (listenerSettings, error) {
+func (d listenerDefaults) validate() error {
+	durations := [...]struct {
+		key   string
+		given *time.Duration
+	}{
+		{"read-header-timeout", d.ReadHeaderTimeout},
+		{"read-timeout", d.ReadTimeout},
+		{"write-timeout", d.WriteTimeout},
+		{"idle-timeout", d.IdleTimeout},
+		{"drain-timeout", d.DrainTimeout},
+	}
+	for _, item := range durations {
+		if item.given == nil {
+			continue
+		}
+		if *item.given < 0 {
+			return fmt.Errorf(
+				"%w: %s gives the value %s; 0 switches the bound off and a positive duration sets it",
+				ErrInvalidConfig, defaultKeyPath(listenerDefaultsItem, item.key), *item.given)
+		}
+	}
+	for _, item := range durations {
+		if item.given == nil || *item.given != 0 {
+			continue
+		}
+		reason := unswitchableBoundReason(item.key)
+		if reason == "" {
+			continue
+		}
+		key := defaultKeyPath(listenerDefaultsItem, item.key)
+		return fmt.Errorf(
+			"%w: %s gives the value %s, and it is one of the two bounds that have to stay on: %s. "+
+				"Give %s a positive duration",
+			ErrInvalidConfig, key, *item.given, reason, key)
+	}
+	return nil
+}
+
+func (d endpointDefaults) validate() error {
+	if d.MaxBodyBytes == nil || *d.MaxBodyBytes >= 0 {
+		return nil
+	}
+	return fmt.Errorf(
+		"%w: %s gives the value %d; 0 removes the limit and a positive number sets it",
+		ErrInvalidConfig, defaultKeyPath(endpointDefaultsItem, "max-body-bytes"), *d.MaxBodyBytes)
+}
+
+func defaultKeyPath(group, member string) string {
+	return configNamespace + "." + group + "." + member
+}
+
+func unswitchableBoundReason(key string) string {
+	switch key {
+	case "read-header-timeout":
+		return "without it a client that sends its headers one byte at a time holds a " +
+			"connection open indefinitely, and the listener goes on reporting that " +
+			"it accepts requests while the connections pile up"
+	case "drain-timeout":
+		return "without it the shutdown waits for ever on an in-flight request that cannot " +
+			"finish: the context Stop and Close receive has its cancellation " +
+			"stripped and the registry imposes no shutdown timeout of its own, so a " +
+			"host blocked in Run is left with nothing to interrupt it with"
+	}
+	return ""
+}
+
+func (l listenerConfig) resolve(name string, defaults listenerDefaults) (listenerSettings, error) {
+	readHeaderDefault := valueOrDefault(defaults.ReadHeaderTimeout, defaultReadHeaderTimeout)
+	readDefault := valueOrDefault(defaults.ReadTimeout, defaultReadTimeout)
+	writeDefault := valueOrDefault(defaults.WriteTimeout, defaultWriteTimeout)
+	idleDefault := valueOrDefault(defaults.IdleTimeout, defaultIdleTimeout)
+	drainDefault := valueOrDefault(defaults.DrainTimeout, defaultDrainTimeout)
 	if len(l.Unknown) > 0 {
 		unknown := slices.Sorted(maps.Keys(l.Unknown))
 		return listenerSettings{}, fmt.Errorf(
@@ -260,33 +394,22 @@ func (l listenerConfig) resolve(name string) (listenerSettings, error) {
 	// Two of the durations refuse an explicit 0 rather than reading it as "switch this
 	// bound off".
 	cannotBeSwitchedOff := [...]struct {
-		key    string
-		given  *time.Duration
-		def    time.Duration
-		reason string
+		key       string
+		given     *time.Duration
+		effective time.Duration
 	}{
-		{
-			"read-header-timeout", l.ReadHeaderTimeout, defaultReadHeaderTimeout,
-			"without it a client that sends its headers one byte at a time holds a " +
-				"connection open indefinitely, and the listener goes on reporting that " +
-				"it accepts requests while the connections pile up",
-		},
-		{
-			"drain-timeout", l.DrainTimeout, defaultDrainTimeout,
-			"without it the shutdown waits for ever on an in-flight request that cannot " +
-				"finish: the context Stop and Close receive has its cancellation " +
-				"stripped and the registry imposes no shutdown timeout of its own, so a " +
-				"host blocked in Run is left with nothing to interrupt it with",
-		},
+		{"read-header-timeout", l.ReadHeaderTimeout, readHeaderDefault},
+		{"drain-timeout", l.DrainTimeout, drainDefault},
 	}
 	for _, d := range cannotBeSwitchedOff {
 		if d.given != nil && *d.given == 0 {
 			return listenerSettings{}, fmt.Errorf(
 				"%w: listener %q switches %s off with 0, and it is one of the two bounds "+
 					"that have to stay on: %s. Give %s.%s.%s.%s a positive duration, or drop "+
-					"the key to take the default of %s",
-				ErrInvalidConfig, name, d.key, d.reason, configNamespace, listenersItem, name,
-				d.key, d.def)
+					"the key to take %s, which is %s",
+				ErrInvalidConfig, name, d.key, unswitchableBoundReason(d.key),
+				configNamespace, listenersItem, name, d.key,
+				defaultKeyPath(listenerDefaultsItem, d.key), d.effective)
 		}
 	}
 	if (l.TLSCertFile == "") != (l.TLSKeyFile == "") {
@@ -298,19 +421,20 @@ func (l listenerConfig) resolve(name string) (listenerSettings, error) {
 	return listenerSettings{
 		name:              name,
 		address:           l.Address,
-		readHeaderTimeout: valueOrDefault(l.ReadHeaderTimeout, defaultReadHeaderTimeout),
-		readTimeout:       valueOrDefault(l.ReadTimeout, defaultReadTimeout),
-		writeTimeout:      valueOrDefault(l.WriteTimeout, defaultWriteTimeout),
-		idleTimeout:       valueOrDefault(l.IdleTimeout, defaultIdleTimeout),
-		drainTimeout:      valueOrDefault(l.DrainTimeout, defaultDrainTimeout),
+		readHeaderTimeout: valueOrDefault(l.ReadHeaderTimeout, readHeaderDefault),
+		readTimeout:       valueOrDefault(l.ReadTimeout, readDefault),
+		writeTimeout:      valueOrDefault(l.WriteTimeout, writeDefault),
+		idleTimeout:       valueOrDefault(l.IdleTimeout, idleDefault),
+		drainTimeout:      valueOrDefault(l.DrainTimeout, drainDefault),
 		tlsCertFile:       l.TLSCertFile,
 		tlsKeyFile:        l.TLSKeyFile,
 	}, nil
 }
 
 func (e endpointConfig) resolve(name string, listeners map[string]struct{}, listenerNames []string,
-	moduleTrustedProxies, moduleRemoteIPHeaders []string,
+	moduleTrustedProxies, moduleRemoteIPHeaders []string, defaults endpointDefaults,
 ) (endpointSettings, error) {
+	defaultMax := valueOrDefault(defaults.MaxBodyBytes, defaultMaxBodyBytes)
 	if name == reservedEndpointName {
 		return endpointSettings{}, fmt.Errorf(
 			"%w: endpoint %q carries a name this module reserves: a list of endpoint names "+
@@ -376,7 +500,7 @@ func (e endpointConfig) resolve(name string, listeners map[string]struct{}, list
 		name:            name,
 		listenerName:    e.Listener,
 		prefixes:        prefixes,
-		maxBodyBytes:    valueOrDefault(e.MaxBodyBytes, defaultMaxBodyBytes),
+		maxBodyBytes:    valueOrDefault(e.MaxBodyBytes, defaultMax),
 		trustedProxies:  trustedProxies,
 		remoteIPHeaders: remoteIPHeaders,
 	}, nil
@@ -541,3 +665,5 @@ func valueOrDefault[T any](given *T, def T) T {
 	}
 	return *given
 }
+
+func pointerTo[T any](value T) *T { return &value }
