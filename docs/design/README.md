@@ -12,6 +12,7 @@ speed 是一个配置驱动的模块化应用程序框架，以 Go 库的形式�
 | [core](modules/design-core.md) | 模块化基础设施：描述符、注册、预置、查询、生命周期驱动 |
 | [config](modules/design-config.md) | 启动期的值的加载：输入项收集、传输与格式扩展点、各来源的覆盖 |
 | [log](modules/design-log.md) | 结构化日志：处理链、内置的格式与目的地、上下文传递、脱敏、文件滚动与清理 |
+| [clock](modules/design-clock.md) | 时间源：当前时刻、定时器与周期触发、按时钟到期的 context 期限，测试用的手动时钟 |
 | [db](modules/design-db.md) | 数据库访问：连接的建立与关闭、迁移的收齐与应用、插件扩展点 |
 | [http](modules/http/README.md) | HTTP 入口：监听与端点、路由与中间件的登记、监听级分派与进程内分派、中间件排序、请求上下文、panic 兜底、停机排空；跨源层为其子模块 |
 | [authn](modules/authn/README.md) | 认证：身份系统的职责边界、模块清单与依赖、身份与判决的结构、状态放置、链上次序；网关、账户、登录、会话、令牌、授权码、工作负载身份、多因素、短信、企业 SSO、冒充、管理面、配置、事件、失败语义、威胁模型为其子模块 |

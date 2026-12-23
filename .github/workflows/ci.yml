@@ -236,7 +236,7 @@ jobs:
 
       - name: Run the pkg race detector (group 1)
         id: test-race
-        run: make test-race MODULES=./pkg PACKAGES='./audit/... ./authn/account/... ./authn/admin/... ./authn/authntest/... ./authn/authorize/... ./authn/emailcode/... ./authn/gate/... ./authn/guard/... ./authn/humanverify/... ./authn/impersonation/... ./authn/internal/... ./authn/invite/... ./authn/invitemail/... ./authn/mount/... ./authn/profile/... ./authn/provisioning/... ./authn/session/... ./authn/sso/... ./authn/static/... ./authn/token/... ./authn/workload/... ./authz/... ./jobs/... ./observability/...'
+        run: make test-race MODULES=./pkg PACKAGES='./audit/... ./authn/account/... ./authn/admin/... ./authn/authntest/... ./authn/authorize/... ./authn/emailcode/... ./authn/gate/... ./authn/guard/... ./authn/humanverify/... ./authn/impersonation/... ./authn/internal/... ./authn/invite/... ./authn/invitemail/... ./authn/mount/... ./authn/profile/... ./authn/provisioning/... ./authn/session/... ./authn/sso/... ./authn/static/... ./authn/token/... ./authn/workload/... ./authz/... ./clock/... ./jobs/... ./observability/...'
 
       - name: Trim the Go build cache to this run's entries
         if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.build-cache-restore.outcome == 'success'

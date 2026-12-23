@@ -855,7 +855,7 @@ RACE_PKG_GROUP_1 = (
     "./authn/internal/... ./authn/invite/... ./authn/invitemail/... "
     "./authn/mount/... ./authn/profile/... ./authn/provisioning/... "
     "./authn/session/... ./authn/sso/... ./authn/static/... ./authn/token/... "
-    "./authn/workload/... ./authz/... ./jobs/... ./observability/..."
+    "./authn/workload/... ./authz/... ./clock/... ./jobs/... ./observability/..."
 )
 RACE_PKG_GROUP_2 = (
     "./authn ./authn/login/... ./authn/mfa/... ./authn/sms/... ./config/... "
