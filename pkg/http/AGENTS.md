@@ -359,6 +359,24 @@ the two tenant management modules apply `TenantAdminRouteGuard` themselves.
   the call, a path that gin would rewrite (`x`, `/a//b`, `/a/../b`), because a
   layer that compares `Context.FullPath` with the registered path — an
   authentication exemption, an audit match — would otherwise never match.
+- **Route matching is gin's, and its rules are pinned by a test, not promised
+  by this module.** At one position a static segment wins over a parameter. A
+  catch-all cannot share a position with either: the registration is refused as
+  `ErrRouteConflict`, so there is no precedence between a parameter and a
+  catch-all. gin's backtracking is incomplete: when the request's value equals
+  a static segment that has parameter children, gin does not fall back to the
+  parameter route at that position. With `GET /trains/:target/status` and
+  `GET /trains/segments/:id/detail` registered, `GET /trains/segments/status`
+  is a 404, and nothing at startup says the first route cannot be reached for
+  the value `segments`. A static segment without such children does fall back:
+  with only `GET /trains/config` beside the parameter route,
+  `GET /trains/config/status` is answered by `/trains/:target/status`. gin
+  keeps one tree per method, so a static segment under another method shadows
+  nothing. This module does not compare routes for shadowing, so keeping the
+  paths of one position apart is the route author's job.
+  `routematch_test.go` pins these facts through `Endpoint` and `Serve`; a gin
+  upgrade that changes one fails it, and the route engine section of
+  `design-http.md` changes with it.
 - **No knowledge of any capability, and no interpretation of a layer.** The
   ordering reads the declared stage and the capability tokens, and nothing else:
   a `switch` on a concrete token, or anything else that reads what a layer

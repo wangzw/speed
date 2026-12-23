@@ -190,6 +190,15 @@ ep.Use(http.Middleware{
 
 **路由冲突在 `Serve` 组装时报成启动失败，并归因到一对路由。** gin 在挂载时以 panic 拒绝冲突：同一位置上的路径参数名不一致、同一方法同一路径重复登记、通配与静态段或参数并存都在其列；静态段与参数并存则被接受，不同方法上的同一路径互不冲突。本模块捕获这个 panic，点名被拒的那一条，以及已挂载的哪一条与它冲突。归因的做法是把已挂载的每一条与被拒的那条两两放到一台独占的引擎上复现，复现出拒绝的那一对即是。**归因不出来时错误要说明这一点，不退化成只点名被拒的那条**：一条只对部分冲突成立的诊断承诺，会在遇到它答不出的那一类时悄悄失效。gin 在挂载时拒绝、而已挂载的路由中没有任何一条能与被拒的那条复现出拒绝的情形（例如一条路由连同该端各层的 handler 总数超出 gin 一条链所能容纳的上限）同样报成路由冲突，错误文本说明归因失败。登记点的试挂在一台没有任何层的引擎上做，看不到这一类。
 
+**同一位置上的匹配优先级是 gin 的，本模块写明它，并用测试守住。** 路由匹配由 gin 提供，本模块不在其上另设一层（见 [ADR-http-surface](../../../adr/adr-http-surface.md)）。下面几条是按本模块当前依赖的 gin 实测出来的行为，`pkg/http/routematch_test.go` 经 `Endpoint` 登记路由、`Serve` 绑定套接字后逐条核对；gin 升级改变其中任何一条，测试就失败，提醒回来改这一段与 `pkg/http/AGENTS.md`：
+
+- 静态段优先于参数。同一位置上既有静态段又有参数时，取值恰为这个静态段的请求走静态段，取其余值的请求走参数。
+- 通配不与静态段或参数共处一个位置。`/files/*rest` 与 `/files/a`、`/files/:name` 无论谁先登记，gin 都拒绝，本模块报成 `ErrRouteConflict`，同一位置上因而没有参数与通配之间的优先级可言。
+- gin 的回溯不完整。请求的取值恰为某个静态段，而这个静态段下面挂着参数子段时，gin 不回到同一位置的参数路由：登记 `GET /trains/:target/status` 与 `GET /trains/segments/:id/detail` 后，`GET /trains/segments/status` 答 404，`/trains/:target/status` 对取值恰为 `segments` 的请求够不着，登记时不报任何错。静态段是叶子时则会回到参数路由：只登记 `GET /trains/config` 时，`GET /trains/config/status` 仍由 `/trains/:target/status` 应答。取值与静态段不同的请求（`seg`、`segmentsX`）照常走参数路由。静态段下面挂着静态子段的情形没有测过，本模块不对它作承诺。
+- gin 按方法分树。另一个方法上的静态段不参与匹配：登记 `POST /trains/submit` 不影响 `GET /trains/submit/status` 走 `/trains/:target/status`。
+
+登记成功因此不保证参数路由对每个取值都够得着。本模块不比对路由之间的遮蔽，也不在登记时报出，与 `Serve` 阶段的组装一节“是否冲突由 gin 判定，本模块不自己比对”同理；这件事由路由的作者与宿主负责，分派 handler 一节关于匿名路由匹配域的说明说的是同一个责任。要让一条参数路由对所有取值都够得着，就让同一位置上不再既有静态段又有参数，例如把 `/trains/segments/:id/detail` 移到 `/segments/:id/detail`，或把按分支的路由放到 `/trains/targets/:target/status`。
+
 **API 声明资源**。模块声明自己那一份 OpenAPI 文档，本模块保存供查询：
 
 ```go
@@ -248,6 +257,11 @@ func ExportTool(t Tool) OperationOption
 本模块只承载这份声明，不解释它：工具的形态、哪些 operation 建不成工具，由读它的 [mcp](../design-mcp.md) 定义。扩展的键 `ToolExtensionKey`（`x-speed-mcp`）与它的 JSON 形状 `ToolExtension`（由 `Tool.Extension` 按方法推定提示后得到）都由本模块导出，读这份契约的 [mcp](../design-mcp.md) 直接导入它们，不再另写一份。扩展随片段合并发布，读规格的人看得到哪些 operation 是工具。
 
 **应答是封闭集，动态部分运行期核对。** 状态必须已声明；媒体类型必须与该状态的声明一致（声明 `*/*` 表示由 handler 在该状态内选择）；动态响应头的名字必须已声明；JSON 应答的 body 类型必须等于声明的结构；未声明或类型不符按内部错误答 500，不写出未声明的应答。这类拒绝在构建 handler 时也会对明显无法描述的声明生效：空媒体类型的 body、无结构的 JSON body、204/304 带 body、简单形态的多个 2xx。
+
+**一个状态只有一种应答结构。** `Responses` 按状态声明，每个状态一项，带一个 `Body`（媒体类型与结构）；`Failures` 合并时同状态的 operation 应答覆盖公共应答，也是一个状态一项。同一方法同一路径只能登记一条路由，重复登记由 gin 拒绝（见路由冲突一段），两条 operation 因而不能共用一个方法与路径来分摊不同的结构。声明里没有表达“同一状态下有几种结构”的字段，生成器也就不会为一个状态生成 `oneOf`，运行期核对同样拿这一项比对 body 类型（理由见 [ADR-http-request-response-kinds](../../../adr/adr-http-request-response-kinds.md) 的“声明仍是封闭集”）。一个接口需要按参数返回不同结构时有两种做法：
+
+- 拆成路径不同的 operation，例如 `/reports`、`/reports/daily`、`/reports/weekly`。各自的 `Out` 与生成的客户端类型都是精确的，推荐这种；
+- 只留一个 operation，`Out` 用带判别成员的包络结构：判别成员（例如 `kind`）标明这次是哪种结构，各结构的内容作可选成员，契约里写明判别成员的每个取值对应哪个成员。
 
 **SSE 写出者可以设定写时限。** `NewSSEWriter` 在 `io.Writer` 与 `net/http.Flusher` 之上构造 `SSEWriter`，`Send` 写出一条事件并刷新；`SSEWriter.SetWriteDeadline(deadline time.Time) error` 经 `net/http.ResponseController` 设定底层响应写出者的写时限：在 HTTP/1.1 上，过去的时刻打断阻塞中的写或刷新，使 `Send` 返回错误；在 HTTP/2 上，过去的时刻只排入该流的重置帧，套接字写已经阻塞时要等连接关闭，`Send` 才返回错误；零值清除写时限，包括监听配置的写时限，该请求余下的写因而不再受配置的写时限约束，但不清除连接级的写字节超时；底层响应写出者不支持写时限时，该方法返回匹配 `net/http.ErrNotSupported` 的错误。`NewSSEWriter` 与 `SSEReply` 的签名不变。底层响应写出者链路提供 `FlushError() error` 时，`Send` 经 `net/http.ResponseController` 报告刷新错误，否则仍调用 `http.Flusher.Flush`。handler 为单条事件设定时限后，须在 `Send` 返回后调用 `SetWriteDeadline(time.Time{})` 以零值清除该时限；为排空打断而设定的过去时刻在 HTTP/1.1 上使流以 `Send` 的错误结束，在 HTTP/2 上套接字写未阻塞时使重置帧发出，套接字写已阻塞时要等连接关闭才使 `Send` 返回错误，入口模块随后放弃连接，该时限不必清除。SSE 回调在另一个协程观察 `Draining(ctx)`，信号关闭时设定过去的时限，从而结束阻塞的 `Send`（[ADR-http-request-response-kinds](../../../adr/adr-http-request-response-kinds.md)，见核心算法与流程中的监听写字节超时）；该协程须在回调返回时退出（经回调结束时关闭的局部通道或 `ctx.Done()`），且回调返回后不得再调用 `SetWriteDeadline`，否则观察协程在回调返回后仍然存留，会与底层响应写出者随后的复用竞争。
 
