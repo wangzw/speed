@@ -56,7 +56,7 @@ func (h *handler) handle(c *gin.Context) {
 	switch {
 	case key == ".":
 		h.serveEntry(c)
-	case !fs.ValidPath(key):
+	case !fs.ValidPath(key) || strings.IndexByte(key, 0) >= 0:
 		h.refuse(c)
 	default:
 		h.serveLookup(c, key)
