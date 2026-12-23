@@ -98,8 +98,8 @@ func openStream(t *testing.T, db *gorm.DB, log changelog.Log, pageSize int, matc
 		DB:       db,
 		Stream:   "changes",
 		PageSize: pageSize,
-		Open: func(context.Context, events.Caller, json.RawMessage) (eventsource.Match, error) {
-			return match, nil
+		Open: func(context.Context, events.Caller, json.RawMessage) (eventsource.Subscription, error) {
+			return eventsource.Subscription{Match: match}, nil
 		},
 	})
 	if err != nil {
@@ -274,8 +274,8 @@ func (f *fakeLog) snapshotReads() (calls int, limits []int, afters []int64) {
 func TestNewRefusesInvalidOptions(t *testing.T) {
 	db := openTestDB(t, 0)
 	log := &fakeLog{}
-	open := func(context.Context, events.Caller, json.RawMessage) (eventsource.Match, error) {
-		return showKey, nil
+	open := func(context.Context, events.Caller, json.RawMessage) (eventsource.Subscription, error) {
+		return eventsource.Subscription{Match: showKey}, nil
 	}
 	base := eventsource.Options{Log: log, DB: db, Stream: "changes", Open: open}
 	cases := []struct {
@@ -1012,17 +1012,17 @@ func TestOpenWrapsErrorsAndRefusesNilMatch(t *testing.T) {
 	ended := fmt.Errorf("ended: %w", events.ErrEnded)
 	cases := []struct {
 		name   string
-		open   func(context.Context, events.Caller, json.RawMessage) (eventsource.Match, error)
+		open   func(context.Context, events.Caller, json.RawMessage) (eventsource.Subscription, error)
 		wantIs error
 	}{
-		{"invalid arguments", func(context.Context, events.Caller, json.RawMessage) (eventsource.Match, error) {
-			return nil, invalid
+		{"invalid arguments", func(context.Context, events.Caller, json.RawMessage) (eventsource.Subscription, error) {
+			return eventsource.Subscription{}, invalid
 		}, events.ErrInvalidArguments},
-		{"ended", func(context.Context, events.Caller, json.RawMessage) (eventsource.Match, error) {
-			return nil, ended
+		{"ended", func(context.Context, events.Caller, json.RawMessage) (eventsource.Subscription, error) {
+			return eventsource.Subscription{}, ended
 		}, events.ErrEnded},
-		{"plain failure", func(context.Context, events.Caller, json.RawMessage) (eventsource.Match, error) {
-			return nil, plain
+		{"plain failure", func(context.Context, events.Caller, json.RawMessage) (eventsource.Subscription, error) {
+			return eventsource.Subscription{}, plain
 		}, plain},
 	}
 	for _, tc := range cases {
@@ -1048,8 +1048,8 @@ func TestOpenWrapsErrorsAndRefusesNilMatch(t *testing.T) {
 	t.Run("nil match with nil error", func(t *testing.T) {
 		source, err := eventsource.New(eventsource.Options{
 			Log: fake, DB: db, Stream: "changes",
-			Open: func(context.Context, events.Caller, json.RawMessage) (eventsource.Match, error) {
-				return nil, nil
+			Open: func(context.Context, events.Caller, json.RawMessage) (eventsource.Subscription, error) {
+				return eventsource.Subscription{}, nil
 			},
 		})
 		if err != nil {
@@ -1070,10 +1070,10 @@ func TestOpenWrapsErrorsAndRefusesNilMatch(t *testing.T) {
 		var gotArguments json.RawMessage
 		source, err := eventsource.New(eventsource.Options{
 			Log: fake, DB: db, Stream: "changes",
-			Open: func(_ context.Context, c events.Caller, a json.RawMessage) (eventsource.Match, error) {
+			Open: func(_ context.Context, c events.Caller, a json.RawMessage) (eventsource.Subscription, error) {
 				gotCaller = c
 				gotArguments = a
-				return showKey, nil
+				return eventsource.Subscription{Match: showKey}, nil
 			},
 		})
 		if err != nil {

@@ -87,18 +87,18 @@ func (s *inboxStore) messageEventSource() (events.Source, error) {
 	})
 }
 
-func (s *inboxStore) openMessageEvent(_ context.Context, caller events.Caller, arguments json.RawMessage) (eventsource.Match, error) {
+func (s *inboxStore) openMessageEvent(_ context.Context, caller events.Caller, arguments json.RawMessage) (eventsource.Subscription, error) {
 	group, err := messageEventArgs(arguments)
 	if err != nil {
-		return nil, err
+		return eventsource.Subscription{}, err
 	}
 	if caller.Account == "" {
-		return nil, fmt.Errorf("%s: the MCP event subscription has no account", ModuleName)
+		return eventsource.Subscription{}, fmt.Errorf("%s: the MCP event subscription has no account", ModuleName)
 	}
 	if caller.Tenant == "" {
-		return nil, fmt.Errorf("%s: the MCP event subscription has no tenant", ModuleName)
+		return eventsource.Subscription{}, fmt.Errorf("%s: the MCP event subscription has no tenant", ModuleName)
 	}
-	return func(ctx context.Context, e changelog.Entry) (eventsource.Item, bool, error) {
+	return eventsource.Subscription{Match: func(ctx context.Context, e changelog.Entry) (eventsource.Item, bool, error) {
 		if !matchesMessageRecord(caller, e) {
 			return eventsource.Item{}, false, nil
 		}
@@ -107,7 +107,7 @@ func (s *inboxStore) openMessageEvent(_ context.Context, caller events.Caller, a
 			return eventsource.Item{}, false, readErr
 		}
 		return eventsource.Item{ID: row.ID, Payload: messageEventPayloadOf(row)}, true, nil
-	}, nil
+	}}, nil
 }
 
 func matchesMessageRecord(caller events.Caller, e changelog.Entry) bool {

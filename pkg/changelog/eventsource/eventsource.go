@@ -37,14 +37,48 @@ type Options struct {
 	// empty Stream.
 	Stream string
 	// Open is called once per subscription opened from the source, with the
-	// caller and arguments of that Open call, and returns the Match that
-	// filters the subscription. Source.Open wraps its error with %w, so
-	// events.ErrInvalidArguments and events.ErrEnded stay recognisable, and
-	// refuses a nil Match with a nil error.
-	Open func(ctx context.Context, caller events.Caller, arguments json.RawMessage) (Match, error)
+	// ctx, caller and arguments of that Source.Open call, and returns the
+	// subscription's Match and the hooks it wants, if any. ctx ends when the
+	// subscription ends (events.Source) and may carry work tied to the
+	// subscription; what Open builds for the subscription is released in the
+	// Subscription's Close. Source.Open wraps Open's error with %w, so
+	// events.ErrInvalidArguments and events.ErrEnded stay recognisable; when
+	// Open returns a nil error and a Subscription whose Match is nil,
+	// Source.Open refuses with a plain error.
+	Open func(ctx context.Context, caller events.Caller, arguments json.RawMessage) (Subscription, error)
 	// PageSize is the number of entries asked of Log.Read per call; 0 means
 	// 100. New refuses a PageSize below 0 or above 1000.
 	PageSize int
+}
+
+// Subscription is what Options.Open returns for one subscription: the Match
+// that filters it and the hooks that subscription alone uses, usually closures
+// over what Open built for it. The stream Source.Open returns implements
+// events.Rechecker only when Recheck is set and events.WriteReporter only when
+// Written is set, so the subscriptions of one source may differ. The hooks of
+// one subscription are called one at a time, as the stream's methods are;
+// those of different subscriptions may run at once.
+type Subscription struct {
+	// Match filters the subscription's entries. Source.Open refuses a nil
+	// Match.
+	Match Match
+	// Recheck, when set, is called by each call of the stream's Recheck, and
+	// its channel is returned as it is, so the channel rules are
+	// events.Rechecker's: it is called before each Read, so a slow Recheck
+	// delays the subscription's next Read.
+	Recheck func() <-chan struct{}
+	// Written, when set, is called by each call of the stream's Written with
+	// the ctx and events that call was given, so the call rules are
+	// events.WriteReporter's: the subscription's next Read and Close wait for
+	// it to return. It may be called after the ctx Open received has ended,
+	// with the events of the page the subscription was writing when it ended.
+	Written func(ctx context.Context, written []events.Event)
+	// Close, when set, is called by the stream's Close, which is called once
+	// (events.Stream) and after every Written call has returned
+	// (events.WriteReporter). It is where what Open built for the subscription
+	// is released. Source.Open returns no stream for a subscription it
+	// refuses, so that subscription's Close is never called.
+	Close func()
 }
 
 // Match decides whether the subscription sees e and what event it becomes. It
@@ -65,11 +99,16 @@ type Item struct {
 //
 // Source.Open calls Options.Open once per subscription, wraps its error with
 // %w, keeping events.ErrInvalidArguments and events.ErrEnded recognisable,
-// and refuses a nil Match returned with a nil error. Every log call runs in a
-// read-only transaction of its own on DB under the call's context, and Match
-// runs only after that transaction has ended. Errors from Log or Match
-// returned by Stream.Read or Stream.Latest are temporary failures: none
-// matches events.ErrEnded or events.ErrInvalidArguments.
+// and refuses a Subscription with a nil Match returned with a nil error. Every
+// log call runs in a read-only transaction of its own on DB under the call's
+// context, and Match runs only after that transaction has ended. Errors from
+// Log or Match returned by Stream.Read or Stream.Latest are temporary
+// failures: none matches events.ErrEnded or events.ErrInvalidArguments.
+//
+// A stream Source.Open returns implements events.Rechecker only when the
+// Subscription Options.Open returned for it has Recheck set, and
+// events.WriteReporter only when it has Written set; with neither, it
+// implements neither.
 func New(o Options) (events.Source, error) {
 	switch {
 	case o.Log == nil:
@@ -99,19 +138,70 @@ var (
 )
 
 func (s *source) Open(ctx context.Context, caller events.Caller, arguments json.RawMessage) (events.Stream, error) {
-	match, err := s.options.Open(ctx, caller, arguments)
+	subscription, err := s.options.Open(ctx, caller, arguments)
 	if err != nil {
 		return nil, fmt.Errorf("eventsource: opening the subscription: %w", err)
 	}
-	if match == nil {
+	if subscription.Match == nil {
 		return nil, errors.New("eventsource: Open returned a nil Match")
 	}
-	return &stream{source: s, match: match}, nil
+	base := &stream{
+		source:  s,
+		match:   subscription.Match,
+		onClose: subscription.Close,
+	}
+	switch {
+	case subscription.Recheck != nil && subscription.Written != nil:
+		return &recheckWrittenStream{
+			stream:  base,
+			recheck: subscription.Recheck,
+			written: subscription.Written,
+		}, nil
+	case subscription.Recheck != nil:
+		return &recheckStream{stream: base, recheck: subscription.Recheck}, nil
+	case subscription.Written != nil:
+		return &writtenStream{stream: base, written: subscription.Written}, nil
+	default:
+		return base, nil
+	}
 }
 
 type stream struct {
-	source *source
-	match  Match
+	source  *source
+	match   Match
+	onClose func()
+}
+
+type recheckStream struct {
+	*stream
+	recheck func() <-chan struct{}
+}
+
+func (st *recheckStream) Recheck() <-chan struct{} {
+	return st.recheck()
+}
+
+type writtenStream struct {
+	*stream
+	written func(context.Context, []events.Event)
+}
+
+func (st *writtenStream) Written(ctx context.Context, written []events.Event) {
+	st.written(ctx, written)
+}
+
+type recheckWrittenStream struct {
+	*stream
+	recheck func() <-chan struct{}
+	written func(context.Context, []events.Event)
+}
+
+func (st *recheckWrittenStream) Recheck() <-chan struct{} {
+	return st.recheck()
+}
+
+func (st *recheckWrittenStream) Written(ctx context.Context, written []events.Event) {
+	st.written(ctx, written)
 }
 
 func (st *stream) Latest(ctx context.Context) (string, error) {
@@ -258,7 +348,11 @@ func (st *stream) Changed() <-chan struct{} {
 	return st.source.options.Log.Changed(st.source.options.Stream)
 }
 
-func (st *stream) Close() {}
+func (st *stream) Close() {
+	if st.onClose != nil {
+		st.onClose()
+	}
+}
 
 func (st *stream) floor(ctx context.Context) (int64, error) {
 	var page changelog.Page

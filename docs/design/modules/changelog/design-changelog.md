@@ -146,8 +146,15 @@ type Options struct {
     Log      changelog.Log
     DB       *gorm.DB // 日志所在的数据库
     Stream   string
-    Open     func(ctx context.Context, caller events.Caller, arguments json.RawMessage) (Match, error)
+    Open     func(ctx context.Context, caller events.Caller, arguments json.RawMessage) (Subscription, error)
     PageSize int // 一次读取向日志要的条目数，零取 100
+}
+
+type Subscription struct {
+    Match   Match // 必需
+    Recheck func() <-chan struct{}
+    Written func(ctx context.Context, written []events.Event)
+    Close   func()
 }
 
 type Match func(ctx context.Context, e changelog.Entry) (Item, bool, error)
@@ -160,7 +167,7 @@ type Item struct {
 func New(o Options) (events.Source, error)
 ```
 
-`New` 拒绝空的 `Log`、`DB`、`Stream` 与 `Open`，以及小于零或大于 1000 的 `PageSize`。来源每打开一次订阅调用一次 `Open`，它的错误原样包装返回，包装 `events.ErrInvalidArguments` 或 `events.ErrEnded` 的仍能认出。`Match` 对一条条目给出它是否属于这次订阅、成为怎样的事件，它是唯一的筛选：适配器自己不按账户或租户筛选，也不拿 `Entry.Tenant` 与订阅者比较，`Tenant` 的写法由写入方决定，来源必须在 `Match` 里自己按租户与接收者筛选。
+`New` 拒绝空的 `Log`、`DB`、`Stream` 与 `Open`，以及小于零或大于 1000 的 `PageSize`。来源每打开一次订阅调用一次 `Open`，它的错误原样包装返回，包装 `events.ErrInvalidArguments` 或 `events.ErrEnded` 的仍能认出；`Open` 没有返回错误而 `Subscription` 的 `Match` 为空时，来源以不包装哨兵的错误拒绝这次订阅。`Open` 收到的上下文就是 `Source.Open` 收到的，在订阅结束时结束（[mcp](../design-mcp.md) 的接口包一节），可以用于随这次订阅进行的工作；`Open` 为这次订阅建立的状态由 `Subscription.Close` 释放。`Match` 对一条条目给出它是否属于这次订阅、成为怎样的事件，它是唯一的筛选：适配器自己不按账户或租户筛选，也不拿 `Entry.Tenant` 与订阅者比较，`Tenant` 的写法由写入方决定，来源必须在 `Match` 里自己按租户与接收者筛选。
 
 打开的 `Stream` 遵守接口包的约定，具体是：
 
@@ -171,9 +178,18 @@ func New(o Options) (events.Source, error)
 - `notBefore` 非零时，追加时刻早于它的条目不给出。读取越过了属于这次订阅的条目时，这一页置 `Truncated`、不带事件，`Cursor` 是越过的最后一条的位置；一页里先有事件、后遇到这样的条目时，这一页只带它之前的事件，并置 `More`。
 - 事件的 `ID` 取 `Item.ID`，为空时取位置的十进制串；`Cursor` 是位置的十进制串，`Time` 是追加时刻，`Payload` 是 `Item.Payload`。
 - 日志答复还有条目、或者这一页提前停下时置 `More`。读到的条目全被筛掉或越过时，同一次 `Read` 接着向日志读，至多读 10 页。
-- `Changed` 给出 `Log.Changed` 对这个流的通道；`Close` 不释放任何东西。
+- `Changed` 给出 `Log.Changed` 对这个流的通道；`Close` 在 `Subscription.Close` 非空时调用它，此外不释放任何东西。
 - 每一次对日志的调用各在 `DB` 上的一个只读事务里，上下文是这次调用的上下文；调用 `Match` 时这个事务已经结束，`Match` 可以在自己的会话上读模块自己的表，连接池只有一条连接时也不会互等。
 - `Latest` 与 `Read` 的错误都是暂时的失败：日志与 `Match` 的错误都不以包装 `events.ErrEnded` 或 `events.ErrInvalidArguments` 的形式返回。适配器从不报告来源结束，也不按字节控制一页的大小。
+
+`Subscription` 的 `Match` 必须给出，`Recheck`、`Written` 与 `Close` 可以为空；`Recheck` 与 `Written` 各对应接口包的一个可选接口（[mcp](../design-mcp.md) 的接口包一节）。这几项只属于这一次订阅，通常是 `Open` 为它建立的状态上的闭包，同一个来源打开的几个订阅因此可以各不相同：
+
+- `Recheck` 非空时，这次订阅的 `Stream` 实现 `events.Rechecker`。它的 `Recheck` 每调用一次，适配器就调用一次 `Subscription.Recheck`，返回的通道原样交出，通道的规矩照 `events.Rechecker`。
+- `Written` 非空时，这次订阅的 `Stream` 实现 `events.WriteReporter`。它的 `Written` 每调用一次，适配器就以收到的上下文与事件调用一次 `Subscription.Written`。订阅结束时正在写出的那一页，它的 `Written` 可能在 `Open` 的上下文结束之后才调用。
+- `Close` 非空时，`Stream` 的 `Close` 调用它。接口包的调用方只调用一次 `Close`，并且等此前的 `Written` 都返回之后才调用，所以 `Open` 为这次订阅建立的状态在这里释放：它运行时，这次订阅不会再有 `Written`。来源拒绝的订阅没有 `Stream`，它的 `Close` 不会调用。`Close` 为空时，`Stream` 的 `Close` 什么都不做。
+- 同一个订阅的这几个函数与这个 `Stream` 的其他方法一样，一次只调用一个；不同订阅的可能同时调用。它们发生的 panic 不由适配器接住，与 `Stream` 自己的方法发生的一样交给调用方。
+- `Recheck` 或 `Written` 为空，`Stream` 就不实现对应的接口，与只给 `Match` 时完全一样；`Close` 给不给都不改变 `Stream` 实现哪些接口。接口包的调用方看接口在不在决定怎样订阅：`Stream` 实现 `WriteReporter`，订阅就多一个协程，下一次 `Read` 也要等 `Written` 返回，所以一个什么都不做的实现并不等于不实现。
+- 宿主要加立即核对或写出回执，就在 `Subscription` 里给出，不包装适配器打开的 `Stream`：包装出来的 `Stream` 只有包装者写的方法，遮住了适配器的 `Stream` 现在或以后实现的全部可选接口。
 
 ## 依赖
 
@@ -309,6 +325,7 @@ PostgreSQL 上，`Append` 在调用方的事务里经 `pg_notify` 发出带流�
 
 - **流之间没有先后。**
 - **读者位置超过 `Latest` 时不报错。** 库从备份恢复之后，读者位置可能大于流里提交过的最高日志位置；`Read` 返回空页，直到新条目的日志位置越过它，本模块不判定这种情形。
+- **恢复之后日志位置会重复使用，经适配器订阅的客户端可能漏掉新条目。** 库从较早的备份恢复或者重建成空库之后，新条目从恢复时的 `Latest` 加一起编号。客户端的事件位置 c 大于恢复时的 `Latest` 时：在新条目的日志位置达到 c 之前读取，适配器读不到条目而 c 大于 `Latest`，这一页置 `Truncated`，客户端从保留下限之前重新读起；新条目达到 c 之后才读取，c 不再大于 `Latest`，适配器从 c 之后照常读，恢复时的 `Latest` 加一到 c 的新条目当作已经读过，不再给出。适配器分不出这两种情形。宿主不能丢这些事件时，在恢复之后让客户端从头或者从某个时刻起重新订阅。
 - **`At` 不是排序的依据。** 它取数据库的时钟，日志位置较大的条目可以带着较早的 `At`。
 
 ## 并发与事务边界
@@ -325,3 +342,4 @@ PostgreSQL 上，`Append` 在调用方的事务里经 `pg_notify` 发出带流�
 |---|---|---|
 | 功能接口、日志流的声明类型、数据类型与哨兵错误 | 已实现 | `pkg/changelog/changelog.go` `Log`、`Positions`、`Starter`、`Stream`、`Record`、`Entry`、`Page`、`ErrNoTransaction`、`ErrOtherDatabase`、`ErrUnknownStream`、`ErrBeforeFloor`、`ErrStarted` |
 | 适配器：把日志的一个流做成 MCP 事件的来源 | 已实现 | `pkg/changelog/eventsource` `New` |
+| 适配器按订阅给出的立即核对、写出回执与释放 | 已实现 | `pkg/changelog/eventsource` `Subscription` |
