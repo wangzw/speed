@@ -446,15 +446,17 @@ the tags from the Makefile's `-tags=` flags and from its `-race` — a leg
 passing the race detector establishes that tag, and a target merely named
 `test-race` does not — and fails a file whose constraint names anything
 else, which is the same finding whichever side the misspelling is on. A
-GOOS or GOARCH term (a name in `KnownOS` or `KnownArch` of go/build's
-`internal/syslist`, in a constraint or as a `_linux`-style file-name suffix;
-the sets are wider than the ports `go tool dist list` prints, and the suite
-holds them to both) is not a tag a leg passes but the
-platform a run executes on: the gate reads the platforms from the
-`runs-on` of every job under `.github/workflows`, maps each runner label
-through its `RUNNER_PLATFORMS` table, and fails a file no such platform
-and no choice of the legs' tags compiles, so a Linux-only test passes and
-a Windows-only one is a finding. The
+GOOS, GOARCH or `unix` term (a name in `KnownOS` or `KnownArch` of
+go/build's `internal/syslist`, or one of the GOOS values go/build sets
+`unix` for, in a constraint or as a `_linux`-style file-name suffix; the
+sets are wider than the ports `go tool dist list` prints, and the suite
+holds them to both) is not a tag a leg passes but the platform a run
+executes on: the gate reads the platforms from the `runs-on` of every job
+under `.github/workflows`, maps each runner label through its
+`RUNNER_PLATFORMS` table, adds the pairs the root `Makefile`'s
+`CROSS_PLATFORMS` variable lists, which the `build` leg vets every module
+for, and fails a file no such platform and no choice of the legs' tags
+compiles, so a Linux-only test passes and a Windows-only one is a finding. The
 second ruling is that a backend which cannot be reached fails a case
 rather than skipping it, and `go test` exits 0 on a binary whose cases
 all skipped: a non-test Go file that imports `testing` and calls a skip
@@ -465,9 +467,10 @@ package clause, which is where Go reads them — a comment quoting one
 below the clause is prose. Exit codes: 0 clean, 1 a finding (each with
 file, line and what it is), 2 infrastructure error (the root is not a
 directory, the Makefile passes no tag, a workflow names a runner label
-whose platform the gate does not know, a constraint does not parse, or a
-check found no subject at all — the integration layer gone, or no library
-to read).
+whose platform the gate does not know, a `CROSS_PLATFORMS` entry is
+malformed or names an unknown GOOS or GOARCH, a constraint does not parse,
+or a check found no subject at all — the integration layer gone, or no
+library to read).
 
 `check_test_limits.py` — holds the test-side half of the load policy: a
 test does not choose its width from the machine, a declared case or wait

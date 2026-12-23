@@ -100,6 +100,10 @@ change spends most of its time on the side that did not move.
   and `make tools-test`. When the change touches a document, render every
   diagram in it.
 
+`make build` also vets every module for each platform in `CROSS_PLATFORMS`
+(default `windows/amd64 darwin/arm64`), so files and tests constrained away
+from the Linux runner are still type-checked.
+
 `GATE_TIME_SCALE` (a Make variable, read from the same-named environment
 variable, default 1) multiplies the frontend suites' wait limits: Vitest's
 test and hook budget, the browser tier's session connect timeout and the

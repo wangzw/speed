@@ -20,6 +20,11 @@ PYTHON ?= python3
 
 GATE_JOBS ?= 4
 
+# The platforms the build leg also vets every module for, as space-separated
+# GOOS/GOARCH pairs, so files constrained away from the Linux runner are
+# type-checked by a gate. check_test_tiers.py reads this list too.
+CROSS_PLATFORMS ?= windows/amd64 darwin/arm64
+
 GATE_TIME_SCALE ?= 1
 export GATE_TIME_SCALE
 
@@ -79,9 +84,12 @@ help: ## List the entry points
 modules: modules-present ## Print the module directories derived from go.work
 	@for m in $(MODULES); do echo $$m; done
 
-build: modules-present ## Build every module, both in the workspace and standalone
+build: modules-present ## Build every module in the workspace and standalone, and vet it for each CROSS_PLATFORMS platform
 	@failed=; $(call each,$(MODULES),build,GOMAXPROCS=$(GATE_JOBS) go -C $$it build -p=$(GATE_JOBS) ./...); \
-	  $(call each,$(MODULES),build standalone,GOWORK=off GOMAXPROCS=$(GATE_JOBS) go -C $$it build -p=$(GATE_JOBS) ./...); $(each-end)
+	  $(call each,$(MODULES),build standalone,GOWORK=off GOMAXPROCS=$(GATE_JOBS) go -C $$it build -p=$(GATE_JOBS) ./...); \
+	  for platform in $(CROSS_PLATFORMS); do \
+	    $(call each,$(MODULES),vet $$platform,GOOS=$${platform%/*} GOARCH=$${platform#*/} GOMAXPROCS=$(GATE_JOBS) go -C $$it vet -p=$(GATE_JOBS) ./...); \
+	  done; $(each-end)
 
 api-docs: modules-present ## Regenerate every OpenAPI fragment and the merged contract
 	@failed=; $(call each,$(FRAGMENT_PACKAGES),fragment,env UPDATE_FRAGMENTS=1 go -C $$it test ./... -run '^TestTheFragmentIsGeneratedFromTheDeclarations$$' -count=1); $(each-end)

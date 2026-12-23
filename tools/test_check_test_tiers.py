@@ -419,6 +419,85 @@ class TestAPlatformIsNotATierTag(GateCase):
         self.assertIn("pkg/busywait_test.go", err)
 
 
+class TestCrossPlatforms(GateCase):
+    """The build leg's CROSS_PLATFORMS pairs count as platforms a run compiles for."""
+
+    def test_a_not_unix_file_is_accepted_when_windows_is_listed(self):
+        """Test that a not unix file is accepted when windows is listed."""
+        self.tree(
+            makefile=MAKEFILE + "CROSS_PLATFORMS ?= windows/amd64\n",
+            **{"pkg/unixlike_test.go": case_file("//go:build !unix")},
+        )
+        code, out, err = self.run_gate()
+        self.assertEqual(0, code, f"stdout={out!r} stderr={err!r}")
+
+    def test_a_not_unix_file_is_refused_when_cross_platforms_is_empty(self):
+        """Test that a not unix file is refused when cross platforms is empty."""
+        self.tree(
+            makefile=MAKEFILE + "CROSS_PLATFORMS ?=\n",
+            **{"pkg/unixlike_test.go": case_file("//go:build !unix")},
+        )
+        code, out, _ = self.run_gate()
+        self.assertEqual(1, code)
+        self.assertIn("pkg/unixlike_test.go", out)
+        self.assertIn("CROSS_PLATFORMS", out)
+
+    def test_a_windows_name_suffix_is_accepted_when_windows_is_listed(self):
+        """Test that a windows name suffix is accepted when windows is listed."""
+        self.tree(
+            makefile=MAKEFILE + "CROSS_PLATFORMS ?= windows/amd64\n",
+            **{"pkg/console_windows_test.go": case_file("")},
+        )
+        code, out, err = self.run_gate()
+        self.assertEqual(0, code, f"stdout={out!r} stderr={err!r}")
+
+    def test_a_windows_name_suffix_is_refused_when_cross_platforms_is_empty(self):
+        """Test that a windows name suffix is refused when cross platforms is empty."""
+        self.tree(
+            makefile=MAKEFILE + "CROSS_PLATFORMS :=\n",
+            **{"pkg/console_windows_test.go": case_file("")},
+        )
+        code, out, _ = self.run_gate()
+        self.assertEqual(1, code)
+        self.assertIn("pkg/console_windows_test.go", out)
+
+    def test_cross_platforms_accepts_several_pairs(self):
+        """Test that cross platforms accepts several pairs."""
+        self.tree(
+            makefile=MAKEFILE + "CROSS_PLATFORMS := windows/amd64 darwin/arm64\n",
+            **{
+                "pkg/console_windows_test.go": case_file(""),
+                "pkg/atomic_darwin_test.go": case_file(""),
+            },
+        )
+        code, out, err = self.run_gate()
+        self.assertEqual(0, code, f"stdout={out!r} stderr={err!r}")
+
+    def test_a_malformed_cross_platform_is_an_infrastructure_error(self):
+        """Test that a malformed cross platform is an infrastructure error."""
+        self.tree(makefile=MAKEFILE + "CROSS_PLATFORMS ?= windows\n")
+        code, _, err = self.run_gate()
+        self.assertEqual(2, code)
+        self.assertIn("CROSS_PLATFORMS", err)
+        self.assertIn("windows", err)
+
+    def test_an_unknown_goos_in_cross_platforms_is_an_infrastructure_error(self):
+        """Test that an unknown GOOS in cross platforms is an infrastructure error."""
+        self.tree(makefile=MAKEFILE + "CROSS_PLATFORMS ?= frobnitz/amd64\n")
+        code, _, err = self.run_gate()
+        self.assertEqual(2, code)
+        self.assertIn("CROSS_PLATFORMS", err)
+        self.assertIn("frobnitz", err)
+
+    def test_an_unknown_goarch_in_cross_platforms_is_an_infrastructure_error(self):
+        """Test that an unknown GOARCH in cross platforms is an infrastructure error."""
+        self.tree(makefile=MAKEFILE + "CROSS_PLATFORMS ?= windows/pdp11\n")
+        code, _, err = self.run_gate()
+        self.assertEqual(2, code)
+        self.assertIn("CROSS_PLATFORMS", err)
+        self.assertIn("pdp11", err)
+
+
 class TestNoLibrarySkipsACase(GateCase):
     def test_a_fixture_that_skips_is_a_finding(self):
         """Test that a fixture that skips is a finding."""
