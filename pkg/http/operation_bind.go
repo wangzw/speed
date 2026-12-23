@@ -383,13 +383,22 @@ func bindParameters(c *gin.Context, value reflect.Value, input reflect.Type, cat
 			}
 		}
 		if !present {
-			continue
+			defaultValue, ok := parameterDefault(field, source)
+			if !ok {
+				continue
+			}
+			raw = defaultValue
 		}
 		// An empty query value means the parameter is absent unless the field holds text:
 		// "?limit=" is how a client leaves an integer or a boolean unset, while "?q=" is a
-		// real empty string.
+		// real empty string. An absent parameter takes the field's default, when one is
+		// declared.
 		if source == "query" && raw == "" && !textual(target.Type()) {
-			continue
+			defaultValue, ok := parameterDefault(field, source)
+			if !ok {
+				continue
+			}
+			raw = defaultValue
 		}
 		if target.Kind() == reflect.Slice && source == "query" {
 			if err := setValues(target, c.QueryArray(name)); err != nil {
@@ -401,7 +410,10 @@ func bindParameters(c *gin.Context, value reflect.Value, input reflect.Type, cat
 			continue
 		}
 		// This branch must stay after the empty-value skip: an empty query value leaves the
-		// pointer nil rather than reaching setScalar.
+		// pointer nil rather than reaching setScalar. A pointer query field points to the
+		// parsed value when the parameter is present, and to the declared default when it is
+		// absent or empty. It is nil only when the parameter is absent or empty and no
+		// default is declared.
 		if source == "query" && target.Kind() == reflect.Pointer && pointerScalar(target.Type().Elem()) {
 			elem := reflect.New(target.Type().Elem())
 			if err := setScalar(elem.Elem(), raw); err != nil {
@@ -447,6 +459,15 @@ func parameterOf(field reflect.StructField) (string, string) {
 	return "", ""
 }
 
+func parameterDefault(field reflect.StructField, source string) (string, bool) {
+	if source != "query" && source != "header" && source != "cookie" {
+		return "", false
+	}
+	return field.Tag.Lookup("default")
+}
+
+// validateOperationInput refuses a pointer parameter or a parameter default the entry point
+// cannot bind.
 func validateOperationInput(operationID string, input reflect.Type) {
 	if input == nil {
 		return
@@ -457,27 +478,65 @@ func validateOperationInput(operationID string, input reflect.Type) {
 			continue
 		}
 		name, source := parameterOf(field)
-		if name == "" || field.Type.Kind() != reflect.Pointer {
+		if name == "" {
 			continue
 		}
-		if source != "query" {
-			panic(fmt.Sprintf(
-				"http: the operation %q declares the %s parameter %q as the pointer field %q; a pointer parameter is only supported on query",
-				operationID, source, name, field.Name,
-			))
+		if field.Type.Kind() == reflect.Pointer {
+			if source != "query" {
+				panic(fmt.Sprintf(
+					"http: the operation %q declares the %s parameter %q as the pointer field %q; a pointer parameter is only supported on query",
+					operationID, source, name, field.Name,
+				))
+			}
+			if required, _ := strconv.ParseBool(field.Tag.Get("required")); required {
+				panic(fmt.Sprintf(
+					"http: the operation %q declares the required parameter %q as the pointer field %q; a pointer parameter is optional",
+					operationID, name, field.Name,
+				))
+			}
+			if !pointerScalar(field.Type.Elem()) {
+				panic(fmt.Sprintf(
+					"http: the operation %q declares the query parameter %q as the pointer field %q of type %s; a pointer parameter must point to a signed integer or a boolean",
+					operationID, name, field.Name, field.Type,
+				))
+			}
 		}
-		if required, _ := strconv.ParseBool(field.Tag.Get("required")); required {
-			panic(fmt.Sprintf(
-				"http: the operation %q declares the required parameter %q as the pointer field %q; a pointer parameter is optional",
-				operationID, name, field.Name,
-			))
+		if defaultValue, ok := field.Tag.Lookup("default"); ok {
+			validateParameterDefault(operationID, field, source, name, defaultValue)
 		}
-		if !pointerScalar(field.Type.Elem()) {
-			panic(fmt.Sprintf(
-				"http: the operation %q declares the query parameter %q as the pointer field %q of type %s; a pointer parameter must point to a signed integer or a boolean",
-				operationID, name, field.Name, field.Type,
-			))
-		}
+	}
+}
+
+func validateParameterDefault(operationID string, field reflect.StructField, source, name, defaultValue string) {
+	if field.Type.Kind() == reflect.Slice {
+		panic(fmt.Sprintf(
+			"http: the operation %q declares the default %q on the %s parameter %q as the field %q, but a slice parameter cannot have a default",
+			operationID, defaultValue, source, name, field.Name,
+		))
+	}
+	if source == "path" {
+		panic(fmt.Sprintf(
+			"http: the operation %q declares the default %q on the path parameter %q as the field %q, but a required parameter cannot have a default",
+			operationID, defaultValue, name, field.Name,
+		))
+	}
+	if required, _ := strconv.ParseBool(field.Tag.Get("required")); required {
+		panic(fmt.Sprintf(
+			"http: the operation %q declares the default %q on the required %s parameter %q as the field %q, but a required parameter cannot have a default",
+			operationID, defaultValue, source, name, field.Name,
+		))
+	}
+	var target reflect.Value
+	if field.Type.Kind() == reflect.Pointer {
+		target = reflect.New(field.Type.Elem()).Elem()
+	} else {
+		target = reflect.New(field.Type).Elem()
+	}
+	if err := setScalar(target, defaultValue); err != nil {
+		panic(fmt.Sprintf(
+			"http: the operation %q declares the default %q on the %s parameter %q as the field %q, but it does not parse as %s",
+			operationID, defaultValue, source, name, field.Name, field.Type,
+		))
 	}
 }
 
