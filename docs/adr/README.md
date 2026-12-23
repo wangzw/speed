@@ -20,7 +20,7 @@
 | [两个实现子包共用一份第三方客户端构造与测试夹具](adr-shared-backend-unit.md) |
 | [一个 Go module 承载全部功能，功能按包划分](adr-module-layout.md) |
 | [预置实例是已登记模块的实例，归属按实例认出或由模块名指定](adr-supplied-instance.md) |
-| [宿主辅助函数只抽第二个宿主真实复用的那一项进 pkg](adr-shared-helper-scope.md) |
+| [宿主辅助函数只有第二个宿主真实复用的才抽进 pkg](adr-shared-helper-scope.md) |
 
 ## 生命周期
 

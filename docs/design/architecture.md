@@ -146,6 +146,8 @@ MCP 模块 `mcp`（[mcp](modules/design-mcp.md)）同样是 `pkg` 里的一个�
 
 时间源模块 `clock`（[clock](modules/design-clock.md)）是根包自身即实现的能力目录：它只 import 标准库与 `pkg/core`，交付 `clock.Clock`，依赖方以可选依赖取用，取不到时用真实时钟；测试支持子包 `pkg/clock/clocktest` 只 import 标准库与 `pkg/clock`。静止报告 `pkg/quiesce`（[quiesce](modules/design-quiesce.md)）是只有一个接口的接口包，只 import 标准库，不登记模块；测试支持子包 `pkg/quiesce/quiescetest` 另 import `pkg/core`。两处测试支持子包都只供测试 import，`pkg/core` 不 import 这两个目录（不变量 2）。
 
+信号运行器 `pkg/hostrun`（[hostrun](modules/design-hostrun.md)）是一个不登记模块的独立包，只 import 标准库，只有宿主的 `main` import 它；`pkg/core` 与所有模块都不 import 它（[ADR-core-scope](../adr/adr-core-scope.md)）。
+
 图中编码了以下约束。
 
 实现子包 import `pkg/core`（`init` 中注册所需）与自己的接口包，跨功能目录的依赖一律指向对方的接口包，不 import 任何其他功能目录的实现子包。实现所绑定的第三方库因此不进入不 import 它的依赖方的 `go.mod`；宿主的 `go.sum` 与实际下载则会经被 import 包的测试闭包带上同一 module 内兄弟实现所绑的库，只有读整图的操作会看到全部实现所绑的库（[ADR-module-layout](../adr/adr-module-layout.md)）；接口包自己封装的那个库则会传染，取用该功能即承受它（不变量 11）。
@@ -484,4 +486,5 @@ speed 不引入进程边界。宿主是单一进程，注册表与全部模块�
 | [mcp](modules/design-mcp.md) | 已实现 |
 | [web](modules/web/design-web.md) | 部分实现 |
 | [webui](modules/design-webui.md) | 已实现 |
+| [hostrun](modules/design-hostrun.md) | 已实现 |
 | [starters](modules/design-starters.md) | 部分实现 |

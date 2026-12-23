@@ -1,4 +1,4 @@
-# 宿主辅助函数只抽第二个宿主真实复用的那一项进 pkg
+# 宿主辅助函数只有第二个宿主真实复用的才抽进 pkg
 
 ## 背景
 
@@ -11,6 +11,12 @@
 ### 抽 `namedLogger` 进 `pkg/log` 作 `NamedFor`
 
 一个宿主的 `namedLogger` 取 `(*log.Logger)(nil)` 能力、以模块名命名。第二个宿主的两个模块各写了一遍同样的 `core.Resolve[log.Logger](reg)` 接 `logger.Named(模块名)`。第二宿主检验通过。
+
+**采纳**，见决策。
+
+### 抽退出信号转成 `ctx` 取消进独立包 `pkg/hostrun`
+
+一个宿主的 `main` 用 `signal.NotifyContext` 把 SIGINT 与 SIGTERM 转成 `ctx` 取消，并在停机后调用 `stop`。使用 speed 的另一个宿主在 `main` 里写了结构相同的一段。第二宿主检验通过，依据属重复型。归宿不是 `pkg/core`（[ADR-core-scope](adr-core-scope.md)）。
 
 **采纳**，见决策。
 
@@ -40,15 +46,16 @@
 
 ## 决策
 
-采纳：**只把 `namedLogger` 抽成 pkg 组件，除它之外的候选不抽**。
+采纳：**只抽通过第二宿主检验的宿主辅助函数：`namedLogger` 与退出信号转成 `ctx` 取消抽成 pkg 组件，除它们之外的候选不抽**。
 
 - 抽出的组件是 `pkg/log.NamedFor`：取 `(*log.Logger)(nil)` 能力，返回以模块名命名的 logger。宿主里的 `namedLogger` 删除，两个宿主都改调它。
+- 抽出的另一个组件是 `pkg/hostrun.SignalContext`：把退出信号转成 `ctx` 取消。示例宿主里自写的那一段删除，改调它。
 - 抽取的判据是**第二宿主检验**：一项声称“被重复”，第一句就问第二个宿主有没有它：把符号在第二个宿主里 grep 一遍，有命中才算被复用，据此才谈抽取。
 - 立一项的依据必须属于**重复型**（第二个宿主真实写了同一件事）、**已声明未实现型**（某处已声明该组件而代码未实现）或**需求点名型**（既无第二使用方、也无已声明的缺口，唯一依据是用户明确要求它）。依据不属于这三类的提案不立项；被否的项以本条记录为准，不当作漏项重提。
 
 ## 后果
 
-宿主侧那一处重复消除：模块的 logger 怎么取、怎么命名，只有一处实现。
+宿主侧的重复消除：模块的 logger 怎么取、怎么命名，只有一处实现；退出信号怎么转成取消、第二次信号怎么处置，同样只有一处实现。
 
 `pkg/log` 的公开接口多一个函数，抽取不新增依赖边：`pkg/log` 已经 import `pkg/core` 并导出 `Module() core.Module`（`pkg/log/module.go`），`NamedFor` 不使这个包的公开接口首次出现 `core` 类型，也不使 `pkg/log` 新依赖 `pkg/core`。
 

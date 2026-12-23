@@ -324,7 +324,7 @@ func (r *Registry) Run(ctx context.Context) error
 
 **字段叫 `DeclaringOnly` 而查询叫 `Declaring`，两者指的不是同一个集合**：字段是差集（仅静态级），查询答的是并集（声明集，参与集与静态级纳入的都算）。命名上把这个差别写进字段名，是因为一个照字段名实现的查询（直接在 `DeclaringOnly` 里找名字）能编译、能跑，而对每一个运行级纳入的模块都答错，按声明集取材的消费点会据此丢掉全部运行级模块的声明。`core` 对这份清单只做两件事：记住它，以及把它与参与集合起来回答 `Declaring`；它不知道声明集会被谁拿去做什么。
 
-宿主的 `main` 因此负责 import 所需模块、声明自己的宿主身份（见 [config](design-config.md)）、发起装配（写出命令树并由它发起驱动，或不写命令树而直接调用 `Run`，见 [ADR-drive-entry](../../adr/adr-drive-entry.md)），以及决定 `ctx` 何时取消。
+宿主的 `main` 因此负责 import 所需模块、声明自己的宿主身份（见 [config](design-config.md)）、发起装配（写出命令树并由它发起驱动，或不写命令树而直接调用 `Run`，见 [ADR-drive-entry](../../adr/adr-drive-entry.md)），以及决定 `ctx` 何时取消；把退出信号转成取消的运行器由独立包 [hostrun](design-hostrun.md) 提供，不在 `core`（[ADR-core-scope](../../adr/adr-core-scope.md)）。
 
 **对外接口**：`Module` 的字段与 `Registry` 的方法集是模块作者与 `core` 之间的接口，其变更会波及每一个模块。字段集限于注册表自身要解释的内容，横切机制经由 `Resources` 扩展，不改变这个接口。
 

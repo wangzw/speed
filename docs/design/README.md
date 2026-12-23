@@ -37,4 +37,5 @@ speed 是一个配置驱动的模块化应用程序框架，以 Go 库的形式�
 | [mcp](modules/design-mcp.md) | MCP 服务器：从导出的 operation 的契约片段生成工具，工具调用在进程内经目标端点的链重放；模块声明的 MCP 事件经 events 扩展供 agent 订阅 |
 | [web](modules/web/README.md) | 前端：包的分层与判据、契约边界、装配与内容分离、装配入口与对外接口；设计令牌、i18n、组件族、传输运行时、生成的契约接口、路由、会话与各能力 UI 包为其子模块 |
 | [webui](modules/design-webui.md) | 前端产物交付：静态应答、客户端路由回退、缓存口径 |
+| [hostrun](modules/design-hostrun.md) | 宿主进程的信号运行器：退出信号转成 `ctx` 取消，第二次信号交还系统默认处理 |
 | [starters](modules/design-starters.md) | 脚手架 starters/demo：可运行的示范骨架，命令树、部署栈、前端应用与打包约定 |

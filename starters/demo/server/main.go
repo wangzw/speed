@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/signal"
 	"reflect"
 	"runtime"
 	"sort"
@@ -20,6 +19,7 @@ import (
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/feature"
 	featureboard "github.com/vislake/speed/pkg/feature/board"
+	"github.com/vislake/speed/pkg/hostrun"
 	speedhttp "github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/log"
 	"github.com/vislake/speed/pkg/ops"
@@ -267,7 +267,7 @@ func main() { os.Exit(run()) }
 // status. It is a function of its own so the deferred stop runs before the
 // process leaves: os.Exit skips deferred calls.
 func run() int {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := hostrun.SignalContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	if err := ensureSigningKey(signingKeyPath); err != nil {

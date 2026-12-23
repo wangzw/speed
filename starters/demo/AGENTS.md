@@ -584,7 +584,9 @@ declarations; `serve` runs the whole lifecycle and accepts traffic. The program
 writes a `ready` record on standard output once every module has started and a
 `stopped` record as it leaves, so a supervisor (or a test) that needs to know the
 process is up waits for the record and not for a listening socket. Stop a run
-with SIGINT or SIGTERM; it drains in-flight requests first.
+with SIGINT or SIGTERM; it drains in-flight requests first. A second signal that
+arrives while it drains ends the process at once, as the operating system's
+default handling does; the host gets this from `pkg/hostrun`.
 
 `seed` writes the initial operators `seed.accounts` names, always registers the
 system tenant, registers the business tenants `seed.tenants` names with their
