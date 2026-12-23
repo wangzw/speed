@@ -88,7 +88,8 @@ this module must implement both.
 also implements it. Its `ListenAddr(name string) (string, error)` returns the
 address the named listener actually bound: the value of the `address`
 attribute of the `an HTTP listener is listening` record,
-`net.Listener.Addr().String()`, with the OS-assigned port for `:0`. The
+`net.Listener.Addr().String()`, with the OS-assigned port for `:0` and the
+inherited socket's local address for `fd:<n>`. The
 `Router` interface is not extended, so a host-supplied instance keeps working
 without implementing it, and callers assert the optional interface on the
 `Router` value. An undeclared listener name returns an error wrapping
@@ -96,6 +97,24 @@ without implementing it, and callers assert the optional interface on the
 returns an error wrapping `ErrNotAccepting`; once bound, the last bound
 address is returned, including after `Stop`. The call is safe from any
 goroutine and does not block on in-flight requests.
+
+**A listener can inherit a listening socket the host opened.** An address
+written `fd:<n>`, with `<n>` an unsigned decimal descriptor number, makes the
+listener take up the already-open descriptor `<n>` at `Serve` in place of
+binding; every address that starts with `fd:` is read this way. The module
+works on its own duplicate and never closes `<n>`, not on `Stop`, not on
+`Close` and not on a startup rollback: `Stop` ends the module's accept loop
+while the socket stays listening until the host closes it, and a later
+assembly in the same process can serve on the same `fd:<n>`. Inheritance is
+offered on Unix only. An `fd:` address on another platform, a malformed one,
+and two listeners naming the same descriptor fail `Prepare` with
+`ErrInvalidConfig`; a descriptor that is not open, not a socket, not a TCP
+stream socket or not listening fails `Serve` with `ErrListen`. TLS, the
+timeouts and the drain work as for a bound listener; the listening record's
+`address` attribute and `ListenAddr` report the socket's local address, and
+`configured` reports `fd:<n>`. The module reads no `LISTEN_FDS`-style
+environment: the host's configuration says which descriptor serves which
+listener (`docs/adr/adr-http-inherited-listener.md`).
 
 **Every request handed to an endpoint carries an entry record.** `EntryOf`
 reads it: `Entry.Endpoint` is the endpoint the request entered through, and

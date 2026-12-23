@@ -78,6 +78,7 @@
 | [路由经登记接口绑定，Spec 只承载元数据](adr-http-routing.md) |
 | [一个入口模块承载多个具名端点](adr-http-endpoints.md) |
 | [把监听与端点拆成两层](adr-http-listener-endpoint-split.md) |
+| [监听可以继承宿主交入的监听套接字](adr-http-inherited-listener.md) |
 | [监听按端点在配置里认领的前缀为请求选端，已登记的路由只用于核对归属](adr-http-dispatch.md) |
 | [全部 HTTP API 路径收进 `/api/v1` 命名空间](adr-http-api-prefix.md) |
 | [OpenAPI 片段以相对路径声明，端点前缀与版本段由 Spec 承载](adr-http-spec-path.md) |

@@ -66,12 +66,17 @@ func (l *listener) start(s listenerSettings, h nethttp.Handler, logger *slog.Log
 	if logger == nil {
 		logger = log.Default()
 	}
-	open := l.listen
-	if open == nil {
-		open = net.Listen
+	var socket net.Listener
+	var err error
+	if s.inherited {
+		socket, err = inheritListeningSocket(s.descriptor)
+	} else {
+		open := l.listen
+		if open == nil {
+			open = net.Listen
+		}
+		socket, err = open("tcp", s.address)
 	}
-
-	socket, err := open("tcp", s.address)
 	if err != nil {
 		return fmt.Errorf("%w: listener %q on %q: %w", ErrListen, s.name, s.address, err)
 	}

@@ -238,3 +238,4 @@
 | REF-ghsa-pcgw-qcv5-h8ch | GHSA-pcgw-qcv5-h8ch | gosaml2 的安全公告：接受未签名的 SAML 登出请求 `LogoutRequest` | <https://github.com/advisories/GHSA-pcgw-qcv5-h8ch> | — |
 | REF-pre-hijacked-accounts | Pre-hijacked accounts: An Empirical Study of Security Failures in User Account Creation on the Web | Sudhodanan 与 Paverd 发表于 USENIX Security 的论文，研究攻击者在受害者创建账户之前预先占用账户的预劫持攻击 | <https://www.usenix.org/conference/usenixsecurity22/presentation/sudhodanan> | 2022 |
 | REF-safari-27-release-notes | Safari 27 Release Notes | Apple 的 Safari 27 发布说明，含对回环主机上 `Secure` cookie 的支持 | <https://developer.apple.com/documentation/safari-release-notes/safari-27-release-notes> | 27 |
+| REF-sd-listen-fds | sd_listen_fds(3) | systemd 的手册页，规定套接字激活交给服务进程的文件描述符从 3 起编号，以及说明其个数与接收进程的 `LISTEN_FDS`、`LISTEN_PID` 环境变量 | <https://www.freedesktop.org/software/systemd/man/latest/sd_listen_fds.html> | — |

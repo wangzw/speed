@@ -11,8 +11,9 @@ var (
 	// ErrUnknownListener reports an endpoint that hangs on a listener name the configuration never declared, and a ListenAddr lookup of a listener name configuration never declared. The text names the endpoint or the requested name and the listeners that do exist, because picking one of them is the fixing action.
 	ErrUnknownListener = errors.New("http: listener name was never declared")
 	// ErrInvalidConfig reports a value error read out of configuration: an unknown key, a
-	// missing address, the reserved endpoint name, a duration an item refuses, a claim
-	// list or one of its prefixes that is not usable.
+	// missing address, a malformed fd:<n> address, two listeners naming the same descriptor,
+	// an fd:<n> address on a platform without inheritance, the reserved endpoint name, a
+	// duration an item refuses, a claim list or one of its prefixes that is not usable.
 	ErrInvalidConfig = errors.New("http: invalid configuration value")
 	// ErrClaimConflict reports two endpoints on one listener claiming the same path
 	// prefix, the root "/" included: the listener selects an endpoint by the longest
@@ -37,7 +38,8 @@ var (
 	// not UTF-8, not JSON, not an object at the top level, or an object without an openapi
 	// field.
 	ErrInvalidSpec = errors.New("http: OpenAPI fragment has an unusable shape")
-	// ErrListen reports that a listener could not bind its address.
+	// ErrListen reports that a listener could not bind its address or take up the listening
+	// socket named by an fd:<n> address.
 	ErrListen = errors.New("http: listener could not bind its address")
 	// ErrDrainTimeout reports that a listener's in-flight requests had not finished when
 	// its configured drain timeout expired.

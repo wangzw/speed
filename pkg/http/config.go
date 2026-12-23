@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,6 +31,8 @@ const remoteIPHeadersItem = "remote-ip-headers"
 // list of endpoint names elsewhere writes it to mean every declared endpoint,
 // and an endpoint of that name would be indistinguishable from the wildcard.
 const reservedEndpointName = "*"
+
+const inheritedAddressPrefix = "fd:"
 
 type moduleConfig struct {
 	Listeners map[string]listenerConfig `config:"listeners"`
@@ -126,8 +129,10 @@ func schema() config.Schema {
 
 // listenerSettings is one listener's configuration, validated and completed: every optional item carries a number, 0 meaning switched off. The header timeout and the drain timeout never arrive as 0: an explicit 0 for either is refused before any of this is built.
 type listenerSettings struct {
-	name    string
-	address string
+	name       string
+	address    string
+	inherited  bool
+	descriptor int
 
 	readHeaderTimeout time.Duration
 	readTimeout       time.Duration
@@ -169,6 +174,9 @@ func (c moduleConfig) resolve() ([]listenerSettings, []endpointSettings, error) 
 		listeners = append(listeners, resolved)
 		listenerNames[name] = struct{}{}
 	}
+	if err := checkInheritedSockets(listeners); err != nil {
+		return nil, nil, err
+	}
 
 	endpoints := make([]endpointSettings, 0, len(c.Endpoints))
 	for _, name := range slices.Sorted(maps.Keys(c.Endpoints)) {
@@ -184,6 +192,46 @@ func (c moduleConfig) resolve() ([]listenerSettings, []endpointSettings, error) 
 		return nil, nil, err
 	}
 	return listeners, endpoints, nil
+}
+
+func checkInheritedSockets(listeners []listenerSettings) error {
+	owners := make(map[int]string, len(listeners))
+	for _, s := range listeners {
+		if !s.inherited {
+			continue
+		}
+		if first, taken := owners[s.descriptor]; taken {
+			return fmt.Errorf(
+				"%w: the listeners %q and %q both name the descriptor %d. One listener carries "+
+					"one socket, so two listeners cannot inherit the same descriptor: write a "+
+					"different %s<n> under %s.%s.<name>.address",
+				ErrInvalidConfig, first, s.name, s.descriptor, inheritedAddressPrefix,
+				configNamespace, listenersItem)
+		}
+		owners[s.descriptor] = s.name
+	}
+	return nil
+}
+
+func parseInheritedAddress(address string) (int, bool, error) {
+	if !strings.HasPrefix(address, inheritedAddressPrefix) {
+		return 0, false, nil
+	}
+	digits := address[len(inheritedAddressPrefix):]
+	if digits == "" {
+		return 0, true, fmt.Errorf("nothing follows %s", inheritedAddressPrefix)
+	}
+	for i := 0; i < len(digits); i++ {
+		if digits[i] < '0' || digits[i] > '9' {
+			return 0, true, fmt.Errorf("%q is not an unsigned decimal number", digits)
+		}
+	}
+	// Parse as a 32-bit C int: a wider value truncates to another descriptor and slips past the duplicate check.
+	fd, err := strconv.ParseInt(digits, 10, 32)
+	if err != nil || fd < 0 {
+		return 0, true, fmt.Errorf("%q is out of range for a descriptor number", digits)
+	}
+	return int(fd), true, nil
 }
 
 func checkClaims(endpoints []endpointSettings) error {
@@ -235,6 +283,22 @@ func (l listenerConfig) resolve(name string) (listenerSettings, error) {
 		return listenerSettings{}, fmt.Errorf(
 			"%w: listener %q gives no address to listen on. Write %s.%s.%s.address, "+
 				"for example \":8080\"", ErrInvalidConfig, name, configNamespace, listenersItem, name)
+	}
+	descriptor, inherited, err := parseInheritedAddress(l.Address)
+	if err != nil {
+		return listenerSettings{}, fmt.Errorf(
+			"%w: listener %q gives %s.%s.%s.address the value %q, which is not a usable "+
+				"inherited-socket address (%v). Write %q followed by a descriptor number, for "+
+				"example %q, or write a host:port address",
+			ErrInvalidConfig, name, configNamespace, listenersItem, name, l.Address, err,
+			inheritedAddressPrefix, inheritedAddressPrefix+"3")
+	}
+	if inherited && !inheritSupported {
+		return listenerSettings{}, fmt.Errorf(
+			"%w: listener %q gives %s.%s.%s.address the value %q, which names an inherited "+
+				"listening socket, and inheriting a listening socket is offered on Unix only; "+
+				"this process runs on %s. Write a host:port address on this platform",
+			ErrInvalidConfig, name, configNamespace, listenersItem, name, l.Address, runtime.GOOS)
 	}
 
 	// A negative duration is not the same mistake as 0: 0 switches the item
@@ -298,6 +362,8 @@ func (l listenerConfig) resolve(name string) (listenerSettings, error) {
 	return listenerSettings{
 		name:              name,
 		address:           l.Address,
+		inherited:         inherited,
+		descriptor:        descriptor,
 		readHeaderTimeout: valueOrDefault(l.ReadHeaderTimeout, defaultReadHeaderTimeout),
 		readTimeout:       valueOrDefault(l.ReadTimeout, defaultReadTimeout),
 		writeTimeout:      valueOrDefault(l.WriteTimeout, defaultWriteTimeout),
