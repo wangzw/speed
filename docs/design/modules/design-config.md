@@ -255,7 +255,7 @@ func (a *App) Root() *Command
 func (a *App) Execute(ctx context.Context) error
 func (a *App) WithArgs(args ...string) *App          // 命令行参数，不含程序名；空表示无参数
 func (a *App) WithStreams(stdout, stderr io.Writer) *App // 帮助、输出与错误使用的标准流；未设置时取进程标准流
-func (a *App) WithoutCompletion() *App               // 不挂命令行库自带的 completion 命令
+func (a *App) WithoutCompletion() *App               // 不挂命令行库自带的 completion 命令与隐藏的补全请求命令
 
 func (c *Command) Sub(use string) *Command          // 添加一条子命令
 func (c *Command) Describe(short, long string)       // 上级命令列表里的一行说明，与本命令帮助的正文
@@ -799,7 +799,7 @@ kv.redis.pool-size   ->   MYAPP_KV__REDIS__POOL_SIZE
 
 **标记按帮助所属的那条命令判定。** 输入项所属的模块由这条命令运行级纳入时带标记；这条命令只为声明而静态级纳入它、经 `WithFlags` 把参数放上命令行时不带：那个模块不构造，不给这个值照样启动得了。同一个输入项在整棵命令树上只有一个取值，各条命令展示的是它的一个侧面：兄弟命令各有各的标记，同一路径上浅层只收集、深层才运行的，深层也有自己的那一面；无论参数写在哪条命令、路径上的哪一层，读到的都是同一个值。
 
-命令行库还自行向命令树挂上 `help` 与 `completion` 两条命令。它们不由宿主写出，也不出自任何模块，是委托解析一并接过来的东西：[ADR-config-parsing](../../adr/adr-config-parsing.md) 在后果里记的“帮助输出、shell 补全、子命令的组织由命令行库提供”正是它们。这与本模块不定义任何子命令并不冲突：那一条说的是本模块与宿主的分工，这一句说的是库的贡献。宿主用 `WithoutCompletion` 可以不挂 `completion`，不调用时照常提供。
+命令行库还自行向命令树挂上 `help` 与 `completion` 两条命令。它们不由宿主写出，也不出自任何模块，是委托解析一并接过来的东西：[ADR-config-parsing](../../adr/adr-config-parsing.md) 在后果里记的“帮助输出、shell 补全、子命令的组织由命令行库提供”正是它们。这与本模块不定义任何子命令并不冲突：那一条说的是本模块与宿主的分工，这一句说的是库的贡献。宿主用 `WithoutCompletion` 可以不挂 `completion`，命令行库为补全脚本应答的隐藏命令 `__complete`（别名 `__completeNoDesc`）也一并不挂：这几个词此后与根命令没有声明的任何词一样处理，根命令是服务端命令或分组命令时由命令行库报告为未知的子命令，根命令是客户端命令时是它的位置参数。不调用时照常提供。
 
 客户端命令的帮助与其余命令一致：自己的帮助输出以 `Long` 为正文，`Long` 为空时用 `Short`；`Short` 出现在上级命令的命令列表里；另有带位置参数占位名的用法行，以及它自己的参数。说明、占位符、默认值、敏感项与必填标记照上面各条，必填标记只看 `Required`，客户端命令没有宿主默认文档这一层。
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -346,6 +347,140 @@ func (n *planNode) declarationsForTheDrive() []core.Declaration {
 		out = append(out, core.Declaration{Name: d.name, AllResources: d.allResources})
 	}
 	return out
+}
+
+// completionRequestPlaceholder stands in for a completion request word while the command-line library selects a command.
+// Its leading NUL keeps it from matching a declared command name, and parsing restores it by value because an OS command line cannot contain NUL.
+const completionRequestPlaceholder = "\x00without-completion"
+
+// withoutCompletionArgs replaces a completion request word in the root's command
+// position with completionRequestPlaceholder and wraps root.Args and the root's
+// flag values to restore the word before validation, so the command-line library
+// adds no request command the run can select and the root handles the word as
+// undeclared.
+func withoutCompletionArgs(root *cobra.Command, args []string) ([]string, bool) {
+	if root.Args == nil {
+		return nil, false
+	}
+	// Merge the root's persistent flags so the scan sees the same flag set cobra's command search does.
+	_ = root.LocalFlags()
+	flags := root.Flags()
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--":
+			return nil, false
+		case strings.HasPrefix(arg, "--") && !strings.Contains(arg, "=") && !flagHasOptionalValue(flags, arg[2:], false):
+			if len(args)-i-1 <= 1 {
+				return nil, false
+			}
+			i++
+		case strings.HasPrefix(arg, "-") && !strings.Contains(arg, "=") && len(arg) == 2 && !flagHasOptionalValue(flags, arg[1:], true):
+			if len(args)-i-1 <= 1 {
+				return nil, false
+			}
+			i++
+		case arg != "" && !strings.HasPrefix(arg, "-"):
+			if !selectsCompletionRequest(root, arg) {
+				return nil, false
+			}
+			word := arg
+			out := slices.Clone(args)
+			out[i] = completionRequestPlaceholder
+			restore := root.Args
+			root.Args = func(cmd *cobra.Command, got []string) error {
+				for at, positional := range got {
+					if positional == completionRequestPlaceholder {
+						got[at] = word
+					}
+				}
+				return restore(cmd, got)
+			}
+			protectFlagValues(root, word)
+			return out, true
+		}
+	}
+	return nil, false
+}
+
+// selectsCompletionRequest reports whether the command-line library would select
+// its hidden completion request command for word under the current matching globals.
+func selectsCompletionRequest(root *cobra.Command, word string) bool {
+	prefixMatches := 0
+	for _, child := range root.Commands() {
+		if commandNameMatches(child.Name(), word) || child.HasAlias(word) {
+			return false
+		}
+		if cobra.EnablePrefixMatching && commandHasNameOrAliasPrefix(child, word) {
+			prefixMatches++
+		}
+	}
+	if commandNameMatches(cobra.ShellCompRequestCmd, word) ||
+		commandNameMatches(cobra.ShellCompNoDescRequestCmd, word) {
+		return true
+	}
+	requestPrefixMatch := false
+	if cobra.EnablePrefixMatching &&
+		(strings.HasPrefix(cobra.ShellCompRequestCmd, word) ||
+			strings.HasPrefix(cobra.ShellCompNoDescRequestCmd, word)) {
+		prefixMatches++
+		requestPrefixMatch = true
+	}
+	return requestPrefixMatch && prefixMatches == 1
+}
+
+func commandNameMatches(name, word string) bool {
+	if cobra.EnableCaseInsensitive {
+		return strings.EqualFold(name, word)
+	}
+	return name == word
+}
+
+func commandHasNameOrAliasPrefix(cmd *cobra.Command, prefix string) bool {
+	if strings.HasPrefix(cmd.Name(), prefix) {
+		return true
+	}
+	for _, alias := range cmd.Aliases {
+		if strings.HasPrefix(alias, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// protectFlagValues translates completionRequestPlaceholder to word for every
+// root flag, because pflag's short-option clusters may consume the substituted
+// token as an option value.
+func protectFlagValues(root *cobra.Command, word string) {
+	root.Flags().VisitAll(func(flag *pflag.Flag) {
+		flag.Value = protectedFlagValue{inner: flag.Value, word: word}
+	})
+}
+
+type protectedFlagValue struct {
+	inner pflag.Value
+	word  string
+}
+
+func (v protectedFlagValue) String() string { return v.inner.String() }
+func (v protectedFlagValue) Type() string   { return v.inner.Type() }
+
+func (v protectedFlagValue) Set(s string) error {
+	if s == completionRequestPlaceholder {
+		s = v.word
+	}
+	return v.inner.Set(s)
+}
+
+func flagHasOptionalValue(flags *pflag.FlagSet, name string, shorthand bool) bool {
+	var flag *pflag.Flag
+	if shorthand {
+		flag = flags.ShorthandLookup(name[:1])
+	} else {
+		flag = flags.Lookup(name)
+	}
+	return flag != nil && flag.NoOptDefVal != ""
 }
 
 func (p *plan) collectedAt(cmd *cobra.Command) []string {
