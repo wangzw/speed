@@ -518,8 +518,8 @@ type zeroResult struct{}
 func (zeroResult) LastInsertId() (int64, error) { return 0, nil }
 func (zeroResult) RowsAffected() (int64, error) { return 0, nil }
 
-// withDefaults adds the SQLite time format and 5-second busy timeout to a DSN
-// that names neither, leaving explicit values alone.
+// withDefaults adds the SQLite time format, 5-second busy timeout and UTC
+// time zone to a DSN that names none of them, leaving explicit values alone.
 func withDefaults(dsn string) string {
 	if dsn == "" || strings.HasPrefix(dsn, "?") {
 		return dsn
@@ -559,6 +559,9 @@ func withDefaults(dsn string) string {
 	}
 	if !hasBusyTimeout {
 		added = append(added, "_pragma=busy_timeout(5000)")
+	}
+	if values.Get("_timezone") == "" {
+		added = append(added, "_timezone=UTC")
 	}
 	if len(added) == 0 {
 		return dsn

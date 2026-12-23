@@ -3,6 +3,9 @@ package sms
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -23,7 +26,7 @@ import (
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/event"
-	"github.com/vislake/speed/pkg/internal/dbtest"
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 	"github.com/vislake/speed/pkg/settings"
 	"github.com/vislake/speed/pkg/sms"
 	"github.com/vislake/speed/pkg/sms/budget"
@@ -548,6 +551,9 @@ func (r *rig) allText() string {
 			sb.WriteByte(' ')
 		}
 	}
+	if err := rows.Err(); err != nil {
+		r.t.Fatalf("reading the challenge rows: %v", err)
+	}
 	return sb.String()
 }
 
@@ -606,7 +612,7 @@ type dialect struct {
 var dialects = []dialect{{
 	name: sqliteDialect,
 	open: func(t *testing.T) db.Database {
-		return dbtest.SQLite(t, filepath.Join(t.TempDir(), "sms.db"), dbtest.Items{"encryption-key": rootKey})
+		return openRawSQLite(t, filepath.Join(t.TempDir(), "sms.db"))
 	},
 }}
 
@@ -717,9 +723,50 @@ func splitStatements(sql string) []string {
 	return out
 }
 
+type rawSQLiteDatabase struct{ handle *gorm.DB }
+
+func (d rawSQLiteDatabase) DB() *gorm.DB      { return d.handle }
+func (rawSQLiteDatabase) Dialect() db.Dialect { return db.SQLite }
+func (rawSQLiteDatabase) BlindIndex(plaintext string) string {
+	sum := sha256.Sum256([]byte(plaintext))
+	return hex.EncodeToString(sum[:])
+}
+
+func (rawSQLiteDatabase) Open(context.Context, string) (*gorm.DB, error) {
+	return nil, errors.New("the raw time-zone fixture opens no further connection")
+}
+
+// openRawSQLite opens SQLite without pkg/db's defaults, with a locator that
+// names no time zone, so the driver performs no timezone conversion on stored
+// or bound times. The UTC guards rely on that: a value the module writes or
+// compares outside UTC reaches SQLite with its own offset instead of being
+// folded into a configured zone. The deterministic digest stands in for the
+// root-key blind index; assembly cases still open through pkg/db and exercise
+// the real one.
+func openRawSQLite(t *testing.T, path string) db.Database {
+	t.Helper()
+	pool, err := sql.Open(sqlitedialect.DriverName,
+		path+"?_time_format=sqlite&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatalf("opening the raw SQLite pool: %v", err)
+	}
+	t.Cleanup(func() {
+		if closeErr := pool.Close(); closeErr != nil {
+			t.Errorf("closing the raw SQLite pool: %v", closeErr)
+		}
+	})
+	handle, err := gorm.Open(&sqlitedialect.Dialector{Conn: pool}, &gorm.Config{
+		Logger: logger.Discard, TranslateError: true,
+	})
+	if err != nil {
+		t.Fatalf("opening the raw SQLite handle: %v", err)
+	}
+	return rawSQLiteDatabase{handle: handle}
+}
+
 func openSQLite(t *testing.T) db.Database {
 	t.Helper()
-	database := dbtest.SQLite(t, filepath.Join(t.TempDir(), "sms.db"), dbtest.Items{"encryption-key": rootKey})
+	database := openRawSQLite(t, filepath.Join(t.TempDir(), "sms.db"))
 	handle := database.DB().Session(&gorm.Session{Logger: logger.Discard})
 	applyMigrations(t, handle, sqliteDialect)
 	return database

@@ -3,6 +3,7 @@ package token
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
@@ -27,6 +29,7 @@ import (
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/internal/dbtest"
+	"github.com/vislake/speed/pkg/internal/sqlitedialect"
 	"github.com/vislake/speed/pkg/settings"
 )
 
@@ -400,12 +403,45 @@ type rig struct {
 	logs      *logBuffer
 }
 
+type rawRefreshDatabase struct{ handle *gorm.DB }
+
+func (d rawRefreshDatabase) DB() *gorm.DB           { return d.handle }
+func (rawRefreshDatabase) Dialect() db.Dialect      { return db.SQLite }
+func (rawRefreshDatabase) BlindIndex(string) string { return "" }
+func (rawRefreshDatabase) Open(context.Context, string) (*gorm.DB, error) {
+	return nil, errors.New("the raw time-zone fixture opens no further connection")
+}
+
+// openRawRefreshDatabase opens SQLite without pkg/db's defaults, with a
+// locator that names no time zone, so the driver performs no timezone
+// conversion on stored or bound times. The UTC guards rely on that: a value
+// the module writes or compares outside UTC reaches SQLite with its own offset
+// instead of being folded into a configured zone.
+func openRawRefreshDatabase(t *testing.T, dsn string) db.Database {
+	t.Helper()
+	pool, err := sql.Open(sqlitedialect.DriverName, dsn)
+	if err != nil {
+		t.Fatalf("opening the raw SQLite pool: %v", err)
+	}
+	t.Cleanup(func() {
+		if closeErr := pool.Close(); closeErr != nil {
+			t.Errorf("closing the raw SQLite pool: %v", closeErr)
+		}
+	})
+	handle, err := gorm.Open(&sqlitedialect.Dialector{Conn: pool}, &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatalf("opening the raw SQLite handle: %v", err)
+	}
+	return rawRefreshDatabase{handle: handle}
+}
+
 // newRig builds the product: one signing key, a real refresh table, and the stand-in
 // collaborators at their defaults; the caller changes a field and drives the product.
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	dsn := filepath.Join(t.TempDir(), "tokens.db") + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
-	database := dbtest.SQLite(t, dsn, nil)
+	dsn := filepath.Join(t.TempDir(), "tokens.db") +
+		"?_time_format=sqlite&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+	database := openRawRefreshDatabase(t, dsn)
 	applyTokenMigration(t, database.DB())
 
 	r := &rig{

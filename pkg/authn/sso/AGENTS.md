@@ -196,11 +196,15 @@ module it prints zero issues without loading the packages.
 
 The PostgreSQL leg of a dialect case carries the `integration` tag and needs the
 repository's compose stack; a default run compiles none of it, and an integration
-run fails without it. The SQLite leg asks for nothing. `helpers_test.go` builds the product by hand over a
-real database handle (`pkg/internal/dbtest`) with a root key configured and every
-collaborator a case drives — the bus, the logger, the clock and a fake DNS
-resolver — each a stub whose answers the case chooses. `assembly_test.go` drives
-a real registry through the descriptor with stand-in modules for the database and
-the mounter, which is what holds each callback's stage and the startup checks.
+run fails without it. The SQLite leg asks for nothing. `helpers_test.go` builds
+the product by hand over a SQLite database delivered through `pkg/db`'s module
+with a dialector whose locator names no time zone, so the UTC guards observe
+the driver's own conversion while `client_secret` stays encrypted under
+`pkg/db`'s serializer and encrypted-write guard; every collaborator a case
+drives — the bus, the logger, the clock and a fake DNS resolver — is a stub
+whose answers the case chooses. `assembly_test.go` drives a real registry
+through the descriptor over `pkg/internal/dbtest` with a root key, with stand-in
+modules for the database and the mounter, which is what holds each callback's
+stage and the startup checks.
 The route cases run on the real `mount.Wrap` through the shared `mounttest`
 stand-in.

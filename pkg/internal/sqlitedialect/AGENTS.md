@@ -33,8 +33,14 @@ SA1019 fallbacks in the connection wrapper) in `sqlite.go`; `govet` (shadow),
 - **The defaults and empty-result wrapper apply to a DSN opened through
   `Initialize`.** A `Dialector` given an existing `Conn` opens no DSN. A raw
   `sql.Open(sqlitedialect.DriverName, dsn)` gets neither the defaults nor the
-  wrapper; call sites add `_pragma=busy_timeout(5000)` where they rely on the
-  wait.
+  wrapper; call sites add `_pragma=busy_timeout(5000)` and `_timezone=UTC`
+  where they rely on the wait and on UTC times.
+- **The defaults are a contract.** `withDefaults` adds `_time_format=sqlite`,
+  `_pragma=busy_timeout(5000)` and `_timezone=UTC`, each only where the
+  locator gives no value of its own (an empty first value counts as none),
+  and leaves an empty locator and one starting with `?` alone. `pkg/db/sqlite`
+  documents them as the engine's commitment, so a change of driver keeps
+  them.
 - **An empty effective busy-timeout alias adds the default.** `_timeout` wins
   over `_busy_timeout` by presence, as modernc's `dsnPick` does, so an empty
   `_timeout` or `_timeout=` beside `_busy_timeout=7000` leaves the default
