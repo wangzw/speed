@@ -10,6 +10,7 @@
 - 承担不需要上层概念的语句级横切能力：软删除与字段级加密（[ADR-db-plugin-scope](../../adr/adr-db-plugin-scope.md)）。
 - 安装各模块声明的 GORM 插件，装完才交付连接。
 - 收齐各模块声明的迁移集，在 `Migrate` 阶段按依赖序应用，并记录已施加的部分使重复启动幂等。
+- 答出一个库已施加了哪些迁移、这个二进制声明了哪些迁移，供宿主在装配之外查询；在施加之前报出库里有记录而没有任何已登记模块声明的迁移，并在第一条待施加的迁移之前调用宿主声明的迁移前步骤。
 - 提供自建额外连接的途径，供访问交付的那个库之外的库。
 - 提供在有界等待内取一条连接的途径，供模块在交给它的句柄上发出自己的语句（[ADR-db-waits](../../adr/adr-db-waits.md)）。
 - 关闭连接，释放连接池中的全部连接。
@@ -171,6 +172,40 @@ type Migrations struct {
 子目录名即方言名。不含当前方言子目录的声明视为该方言下零条迁移，不是错误：一个只支持某一种方言的模块由此表达它不支持另一种。
 
 声明的类型是一个结构体，而不是 `fs.FS` 本身。资源查询按可赋值性匹配：`embed.FS` 满足 `fs.FS`，而国际化资源、模板资源这类声明大多也是 `embed.FS`，以 `fs.FS` 为资源类型会把它们一并收成迁移集。
+
+**迁移的查询**。宿主在装配之外问得到一个库处在什么状态，不必读本模块的记录表，也不必照抄收集规则（[ADR-db-migration](../../adr/adr-db-migration.md)）：
+
+```go
+type MigrationRecord struct {
+    Module    string
+    File      string
+    AppliedAt time.Time
+}
+
+func AppliedMigrations(ctx context.Context, handle *gorm.DB) ([]MigrationRecord, error)
+
+type PlannedMigration struct {
+    Module string
+    File   string
+    Body   string
+}
+
+func DeclaredMigrations(reg *core.Registry, dialect Dialect) ([]PlannedMigration, error)
+```
+
+`AppliedMigrations` 只读：在 `ctx` 下先查记录表在不在，在就读出全部记录，按模块名、再按文件名排序，`AppliedAt` 换成 UTC；表不存在时返回空的结果，不建表，也不发出任何写入。查不出表在不在或读不出记录时返回错误，不当作表不存在，也不带任何启动期哨兵；句柄为 nil 时同样返回错误。句柄可以是交付的、`Open` 自建的，也可以是宿主用 `gorm.Open` 配上实现子包的 `Dialector` 自己打开的，后者让宿主在装配之前就问得到。
+
+`DeclaredMigrations` 不碰数据库，也不需要一次驱动：它只读注册表里的描述符，收取全部已登记模块为 `dialect` 声明的迁移，`Body` 是文件的内容。收集、准入与排序与施加时相同（见迁移的应用），出错也相同；它不看本次命令的纳入。一次运行施加的迁移，是它的结果按本次声明集筛过、再去掉已施加的部分，次序不变。
+
+**迁移前的步骤**。宿主的模块声明这项资源，在施加之前做自己的一步（例如给库做快照），或者拒绝施加：
+
+```go
+type BeforeMigrate struct {
+    Run func(ctx context.Context, pending []PlannedMigration) error
+}
+```
+
+何时调用、交给它什么，见迁移的应用。
 
 **插件资源**。承担语句级横切能力的模块声明它：
 
@@ -543,6 +578,9 @@ sequenceDiagram
 | SQLite 文件的完整性检查与一致快照 | 已实现 | `pkg/db/sqlite/integrity.go` `CheckIntegrity`、`ErrCorrupt`、`ErrIO`、`ErrUnreadable`、`ErrHotJournal`、`pkg/db/sqlite/snapshot.go` `Snapshot` |
 | 插件的安装 | 已实现 | `pkg/db/plugins.go` `collectPlugins`、`installPlugins`、`pkg/db/handle.go` `newDatabase` |
 | 预置实例的拒收与 `ErrForeignInstance` | 已实现 | `pkg/db/module.go` `NewModule`、`Spec.ownProduct`、`closeInstance`、`deliveredHandle`、`pkg/db/errors.go` `ErrForeignInstance` |
+| 迁移的查询 | 已实现 | `pkg/db/migrate.go` `AppliedMigrations`、`DeclaredMigrations`、`MigrationRecord`、`PlannedMigration` |
+| 未声明记录的报告 | 已实现 | `pkg/db/migrate.go` `applyMigrations` |
+| 迁移前的步骤 | 已实现 | `pkg/db/resources.go` `BeforeMigrate`、`pkg/db/migrate.go` `applyMigrations` |
 | 迁移的收齐与应用 | 已实现 | `pkg/db/migrate.go` `collectMigrations`、`applyMigrations` |
 | 给宿主测试用的 SQLite 已迁移数据库夹具 | 已实现 | `pkg/db/sqlite/sqlitetest/sqlitetest.go` `Open`；`pkg/db/sqlite/sqlitetest/deps_test.go` |
 | 迁移的跨进程互斥 | 已实现 | `pkg/db/migrate.go` `MigrationLock`、`pkg/db/postgres/lock.go` `NewMigrationLock` |

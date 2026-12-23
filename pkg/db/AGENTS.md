@@ -63,6 +63,17 @@ The API is the package's godoc, the root package's and each subpackage's. Read
   applies them and writes none of its own: a table belongs to whoever declares
   it, and the record table is the one exception because reading it is how a run
   learns what is already applied.
+- **A host reads the migration state through this package, never through the
+  record table.** `AppliedMigrations` reads `db_migrations` and creates
+  nothing, so it runs on a handle a host opened before assembly;
+  `DeclaredMigrations` reads descriptors only, needs no drive, and answers for
+  every registered module with the run's own collection, admission and order.
+  Unknown-record detection judges by that same every-registered-module answer,
+  never by the drive's declaring set: commands may apply different sets, and a
+  record another command applied is legitimate. `BeforeMigrate` hooks take the
+  migrations' own domain, run under the mutex before the first pending
+  migration and only when one is pending, and sit outside the run's pinned
+  connection.
 - **The sentinel table is closed at five entries and there is no sixth.**
   Encryption and decryption failures are run-time errors that belong to the
   statement that hit them and get no sentinel here; a new class of startup

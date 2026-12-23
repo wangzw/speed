@@ -38,14 +38,76 @@ const (
 	applied_at TIMESTAMP NOT NULL,
 	PRIMARY KEY (module, file)
 )`
-	selectRecords = `SELECT module, file FROM db_migrations`
-	insertRecord  = `INSERT INTO db_migrations (module, file, applied_at) VALUES (?, ?, ?)`
+	selectRecords        = `SELECT module, file FROM db_migrations`
+	selectAppliedRecords = `SELECT module, file, applied_at FROM db_migrations`
+	insertRecord         = `INSERT INTO db_migrations (module, file, applied_at) VALUES (?, ?, ?)`
 )
 
-type migration struct {
-	module string
-	file   string
-	body   string
+// MigrationRecord is one row of the migration record table: a migration the
+// database records as applied.
+type MigrationRecord struct {
+	// Module is the name of the module that declared the migration.
+	Module string
+	// File is the migration file's name within that module's dialect directory.
+	File string
+	// AppliedAt is the time the migration was recorded, in UTC.
+	AppliedAt time.Time
+}
+
+// AppliedMigrations returns the recorded migrations ordered by module and then
+// file name, with each AppliedAt in UTC, and issues no write. An absent record
+// table yields an empty slice and a nil error. A nil handle is refused before
+// any statement; a failed existence check or read returns an error wrapping the
+// driver's error rather than a sentinel.
+func AppliedMigrations(ctx context.Context, handle *gorm.DB) ([]MigrationRecord, error) {
+	if handle == nil {
+		return nil, fmt.Errorf("db: reading the migration record table %q needs a handle", recordTableName)
+	}
+	session := handle.WithContext(ctx)
+	tables, err := session.Migrator().GetTables()
+	if err != nil {
+		return nil, fmt.Errorf("db: checking for the migration record table %q failed: %w", recordTableName, err)
+	}
+	if !slices.Contains(tables, recordTableName) {
+		return []MigrationRecord{}, nil
+	}
+	var records []MigrationRecord
+	if err := session.Raw(selectAppliedRecords).Scan(&records).Error; err != nil {
+		return nil, fmt.Errorf("db: reading the migration record table %q failed: %w", recordTableName, err)
+	}
+	if records == nil {
+		records = []MigrationRecord{}
+	}
+	for i := range records {
+		records[i].AppliedAt = records[i].AppliedAt.UTC()
+	}
+	slices.SortFunc(records, func(a, b MigrationRecord) int {
+		if order := cmp.Compare(a.Module, b.Module); order != 0 {
+			return order
+		}
+		return cmp.Compare(a.File, b.File)
+	})
+	return records, nil
+}
+
+// PlannedMigration is one migration file a registered module declares for a
+// dialect.
+type PlannedMigration struct {
+	// Module is the name of the module that declares the file.
+	Module string
+	// File is the migration file's name within the module's dialect directory.
+	File string
+	// Body is the migration file's content.
+	Body string
+}
+
+// DeclaredMigrations returns every migration the registered modules declare for
+// dialect, ordered by module dependency rank and then by file name, reading
+// descriptors alone. A module without a subdirectory for dialect contributes
+// nothing; collection and admission failures wrap ErrMigrationFailed and name
+// the module and file.
+func DeclaredMigrations(reg *core.Registry, dialect Dialect) ([]PlannedMigration, error) {
+	return collectPlanned(reg, dialect, nil)
 }
 
 type recordKey struct {
@@ -160,7 +222,7 @@ func applyUnderLock(reg *core.Registry, session *gorm.DB, dialect Dialect) error
 		return err
 	}
 	for _, m := range planned {
-		if _, done := applied[recordKey{module: m.module, file: m.file}]; done {
+		if _, done := applied[recordKey{module: m.Module, file: m.File}]; done {
 			continue
 		}
 		if err := applyOne(session, m); err != nil {
@@ -187,40 +249,56 @@ func readRecords(session *gorm.DB) (map[recordKey]struct{}, error) {
 }
 
 // applyOne executes a migration and records it in one transaction, so it is neither recorded without running nor run twice. Holding the two together rests on the dialect putting DDL inside a transaction, and the file goes to the driver whole: splitting it here would mean parsing SQL.
-func applyOne(session *gorm.DB, m migration) error {
+func applyOne(session *gorm.DB, m PlannedMigration) error {
 	err := session.Transaction(func(tx *gorm.DB) error {
-		if execErr := tx.Exec(m.body).Error; execErr != nil {
+		if execErr := tx.Exec(m.Body).Error; execErr != nil {
 			return fmt.Errorf("executing it failed: %w", execErr)
 		}
-		if recordErr := tx.Exec(insertRecord, m.module, m.file, time.Now().UTC()).Error; recordErr != nil {
+		if recordErr := tx.Exec(insertRecord, m.Module, m.File, time.Now().UTC()).Error; recordErr != nil {
 			return fmt.Errorf("recording it in %q failed: %w", recordTableName, recordErr)
 		}
 		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("%w: migration %q declared by module %q: %w",
-			ErrMigrationFailed, m.file, m.module, err)
+			ErrMigrationFailed, m.File, m.Module, err)
 	}
 	return nil
 }
 
-// collectMigrations turns the declared resources into the order to apply them. The declaring set forms the list and the participating set only narrows it: collected by participation alone, a command that runs only the engine applies no migration at all and exits successfully. The order comes from dependencyRank, so a set of migrations applies in the same sequence whichever command applies them.
-func collectMigrations(reg *core.Registry, dialect Dialect) ([]migration, error) {
+// collectMigrations turns the declared resources into the order to apply them.
+// The declaring set forms the list and the participating set only narrows it:
+// collected by participation alone, a command that runs only the engine applies
+// no migration at all and exits successfully. The order comes from
+// dependencyRank, so a set of migrations applies in the same sequence whichever
+// command applies them.
+func collectMigrations(reg *core.Registry, dialect Dialect) ([]PlannedMigration, error) {
+	return collectPlanned(reg, dialect, func(module string) bool {
+		// Both questions: a module the command did not take in keeps no
+		// tables, and a participating module that resolution stood down has
+		// its tables withheld.
+		if !reg.Declaring(module) {
+			return false
+		}
+		if reg.Participating(module) {
+			if state, known := reg.Enablement(module); known && state.State == core.StateDisabled {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// collectPlanned reads the migrations of every registered module that include
+// accepts, or every module when include is nil, in dependency order.
+func collectPlanned(reg *core.Registry, dialect Dialect, include func(string) bool) ([]PlannedMigration, error) {
 	rank := dependencyRank(reg)
 
 	byModule := make(map[string][]Migrations)
 	var modules []string
 	for _, declared := range core.Resources[Migrations](reg) {
-		// Both questions: a module the command did not take in keeps no
-		// tables, and a participating module that resolution stood down has
-		// its tables withheld.
-		if !reg.Declaring(declared.Module) {
+		if include != nil && !include(declared.Module) {
 			continue
-		}
-		if reg.Participating(declared.Module) {
-			if state, known := reg.Enablement(declared.Module); known && state.State == core.StateDisabled {
-				continue
-			}
 		}
 		if _, seen := byModule[declared.Module]; !seen {
 			modules = append(modules, declared.Module)
@@ -229,7 +307,7 @@ func collectMigrations(reg *core.Registry, dialect Dialect) ([]migration, error)
 	}
 	inDependencyOrder(rank, modules)
 
-	var planned []migration
+	planned := make([]PlannedMigration, 0)
 	for _, module := range modules {
 		files, err := filesFor(module, byModule[module], dialect)
 		if err != nil {
@@ -242,8 +320,8 @@ func collectMigrations(reg *core.Registry, dialect Dialect) ([]migration, error)
 
 // filesFor reads one module's migrations for the running dialect, in file-name
 // order, which is the whole of the order within a module.
-func filesFor(module string, sets []Migrations, dialect Dialect) ([]migration, error) {
-	var files []migration
+func filesFor(module string, sets []Migrations, dialect Dialect) ([]PlannedMigration, error) {
+	files := make([]PlannedMigration, 0)
 	seen := make(map[string]struct{})
 	for _, set := range sets {
 		if set.FS == nil {
@@ -282,10 +360,10 @@ func filesFor(module string, sets []Migrations, dialect Dialect) ([]migration, e
 				return nil, fmt.Errorf("%w: reading migration %q declared by module %q failed: %w",
 					ErrMigrationFailed, entry.Name(), module, err)
 			}
-			files = append(files, migration{module: module, file: entry.Name(), body: string(body)})
+			files = append(files, PlannedMigration{Module: module, File: entry.Name(), Body: string(body)})
 		}
 	}
-	slices.SortFunc(files, func(a, b migration) int { return cmp.Compare(a.file, b.file) })
+	slices.SortFunc(files, func(a, b PlannedMigration) int { return cmp.Compare(a.File, b.File) })
 	return files, nil
 }
 
