@@ -470,7 +470,9 @@ func parameterDefault(field reflect.StructField, source string) (string, bool) {
 }
 
 // validateOperationInput refuses a pointer parameter or a parameter default the entry point
-// cannot bind.
+// cannot bind, and a request body default that binding cannot honour. A pointer parameter is
+// only supported on an optional query parameter and only points to a signed integer or a
+// boolean.
 func validateOperationInput(operationID string, input reflect.Type) {
 	if input == nil {
 		return
@@ -508,6 +510,98 @@ func validateOperationInput(operationID string, input reflect.Type) {
 			validateParameterDefault(operationID, field, source, name, defaultValue)
 		}
 	}
+	validateBodyDefaults(operationID, input)
+}
+
+func validateBodyDefaults(operationID string, input reflect.Type) {
+	for i := 0; i < input.NumField(); i++ {
+		field := input.Field(i)
+		if field.PkgPath != "" {
+			continue
+		}
+		if tag, ok := field.Tag.Lookup("json"); ok && tag != "-" {
+			if _, hasDefault := field.Tag.Lookup("default"); hasDefault {
+				panic(fmt.Sprintf(
+					"http: the operation %q declares the JSON body field %q with a default tag; a JSON body default cannot be applied",
+					operationID, field.Name,
+				))
+			}
+			validateJSONDefaults(operationID, field, field.Type, map[reflect.Type]bool{})
+		}
+		if taggedFieldName(field, "form") != "" {
+			if defaultValue, hasDefault := field.Tag.Lookup("default"); hasDefault {
+				if required, _ := strconv.ParseBool(field.Tag.Get("required")); required {
+					panic(fmt.Sprintf(
+						"http: the operation %q declares the required form field %q with a default tag; a required field cannot carry a default",
+						operationID, field.Name,
+					))
+				}
+				if field.Type.Kind() == reflect.Slice {
+					panic(fmt.Sprintf(
+						"http: the operation %q declares the slice form field %q with a default tag; a slice default cannot be applied",
+						operationID, field.Name,
+					))
+				}
+				zero := reflect.New(field.Type).Elem()
+				if err := setScalar(zero, defaultValue); err != nil {
+					panic(fmt.Sprintf(
+						"http: the operation %q declares the form field %q with the default %q, which does not parse as %s",
+						operationID, field.Name, defaultValue, field.Type,
+					))
+				}
+			}
+		}
+		if taggedFieldName(field, "file") != "" {
+			if _, hasDefault := field.Tag.Lookup("default"); hasDefault {
+				panic(fmt.Sprintf(
+					"http: the operation %q declares the file field %q with a default tag; a file default cannot be applied",
+					operationID, field.Name,
+				))
+			}
+		}
+	}
+}
+
+func validateJSONDefaults(operationID string, top reflect.StructField, t reflect.Type, seen map[reflect.Type]bool) {
+	if t == nil || seen[t] {
+		return
+	}
+	seen[t] = true
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
+		validateJSONDefaults(operationID, top, t.Elem(), seen)
+	case reflect.Struct:
+		for i := 0; i < t.NumField(); i++ {
+			field := t.Field(i)
+			if tag, ok := field.Tag.Lookup("json"); ok && tag == "-" {
+				continue
+			}
+			if field.PkgPath != "" {
+				embedded := field.Type
+				if embedded.Kind() == reflect.Pointer {
+					embedded = embedded.Elem()
+				}
+				if !field.Anonymous || embedded.Kind() != reflect.Struct {
+					continue
+				}
+			}
+			if _, hasDefault := field.Tag.Lookup("default"); hasDefault {
+				panic(fmt.Sprintf(
+					"http: the operation %q declares the JSON body field %q whose type %s field %q carries a default tag; a JSON body default cannot be applied",
+					operationID, top.Name, t.String(), field.Name,
+				))
+			}
+			validateJSONDefaults(operationID, top, field.Type, seen)
+		}
+	}
+}
+
+func taggedFieldName(field reflect.StructField, tag string) string {
+	name := strings.Split(field.Tag.Get(tag), ",")[0]
+	if name == "-" {
+		return ""
+	}
+	return name
 }
 
 func validateParameterDefault(operationID string, field reflect.StructField, source, name, defaultValue string) {
@@ -710,7 +804,7 @@ func (b requestBinding) bindForm(c *gin.Context, value reflect.Value) error {
 		if b.required {
 			return requiredBodyError()
 		}
-		return nil
+		return setFormValues(nil, value, b.form)
 	}
 	values, err := url.ParseQuery(string(raw))
 	if err != nil {
@@ -729,7 +823,7 @@ func (b requestBinding) bindMultipart(c *gin.Context, value reflect.Value) error
 		if b.required {
 			return requiredBodyError()
 		}
-		return nil
+		return setFormValues(nil, value, b.form)
 	}
 	if err := setFormValues(url.Values(c.Request.MultipartForm.Value), value, b.form); err != nil {
 		return err
@@ -777,6 +871,22 @@ func setFormValues(values url.Values, value reflect.Value, fields map[string]int
 			}
 		}
 		if err := setValues(field, items); err != nil {
+			return &bindingError{
+				status: http.StatusBadRequest,
+				reason: fmt.Sprintf("http: the form field %q has the wrong shape", name),
+			}
+		}
+	}
+	// A key the body leaves out takes the field's `default`.
+	for name, index := range fields {
+		if _, present := values[name]; present {
+			continue
+		}
+		defaultValue, ok := value.Type().Field(index).Tag.Lookup("default")
+		if !ok {
+			continue
+		}
+		if err := setValues(value.Field(index), []string{defaultValue}); err != nil {
 			return &bindingError{
 				status: http.StatusBadRequest,
 				reason: fmt.Sprintf("http: the form field %q has the wrong shape", name),

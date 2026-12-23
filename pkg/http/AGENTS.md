@@ -301,7 +301,22 @@ the declaration does not carry is a 400. A declaration no request could satisfy
 another media type, a file field that is not `[]byte`, a body tag the declared
 media type does not read (a `form` field under JSON, a `json` field under form,
 multipart or octet-stream), an unsupported media type — panics when the handler
-is built. After binding, an input with a `Validate() error` method that refuses
+is built. A body field's `default:"…"` tag is applied on `form` fields only:
+binding sets a `form` field (urlencoded or multipart) from the tag, as if the
+body had carried that value, when the body does not carry its key, an empty
+body the declaration does not require included, so `Validate` sees the
+default. A key given an empty value is present: a string field keeps `""` and a
+non-string one is still a 400. A JSON body applies no default, since the
+decoder creates nested objects and array elements where binding has no place to
+apply one; refusing keeps the rule open to applying later without breaking a
+declaration. A body default binding cannot honour panics in `NewOperation`,
+`NewReplyOperation`, `Descriptor` and `Handle`, naming the operation ID and the
+field: a `default` on a `json` field or on a field of any struct type a `json`
+field reaches through pointers, slices, arrays, map values or struct fields; a
+`form` default that does not parse as the field's type or that the type cannot
+hold (`default:"300"` on an `int8`, `default:""` on an integer); a default on a
+`required:"true"` or slice `form` field; and a default on a `file` field.
+After binding, an input with a `Validate() error` method that refuses
 its value is answered 422, with the validator's text as the problem detail. The
 `path`, `query`, `header` and `cookie` parameter tags are read for every media
 type. An empty query value leaves a non-string parameter unset (`?limit=` is

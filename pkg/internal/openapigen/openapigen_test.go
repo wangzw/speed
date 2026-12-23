@@ -2,14 +2,18 @@ package openapigen
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gin-gonic/gin"
 
 	speedhttp "github.com/vislake/speed/pkg/http"
 )
@@ -2608,4 +2612,85 @@ func TestGenerateRefusesARepeatedOperationIdentifier(t *testing.T) {
 	if err == nil {
 		t.Fatal("generating accepted two operations sharing one identifier")
 	}
+}
+
+type formDefaultSchemaInput struct {
+	Limit int    `form:"limit" default:"20"`
+	Small int8   `form:"small" default:"-128"`
+	Flag  bool   `form:"flag" default:"t"`
+	Name  string `form:"name" default:"anon"`
+	Note  string `form:"note" default:""`
+}
+
+// TestAFormFieldPublishedDefaultEqualsTheValueBindingApplies checks that every published default
+// of a form body schema is the value the handler observes when the body leaves that key out.
+func TestAFormFieldPublishedDefaultEqualsTheValueBindingApplies(t *testing.T) {
+	operation := speedhttp.NewOperation[formDefaultSchemaInput, struct{}](
+		"the.module.form.defaults", http.MethodPost, "/items", "", "",
+		requestBody("application/x-www-form-urlencoded"),
+		[]speedhttp.Response{{Status: http.StatusNoContent, Description: "No content"}},
+	)
+	doc := generate(t, speedhttp.Operations{operation})
+	media := requestContentOf(t, operationOfMethod(t, doc, "post"))["application/x-www-form-urlencoded"].(map[string]interface{})
+	schema := resolveSchema(t, doc, media["schema"].(map[string]interface{}))
+	properties, ok := schema["properties"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("the form body schema carries no properties: %v", schema)
+	}
+
+	var observed formDefaultSchemaInput
+	handler := operation.Handle(func(_ context.Context, in formDefaultSchemaInput) (struct{}, error) {
+		observed = in
+		return struct{}{}, nil
+	})
+	request := httptest.NewRequest(http.MethodPost, "/items", nil)
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	engine.Handle(http.MethodPost, "/items", handler)
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("the operation answered %d, want 204", recorder.Code)
+	}
+
+	observedByName := map[string]interface{}{}
+	inputType := reflect.TypeOf(formDefaultSchemaInput{})
+	inputValue := reflect.ValueOf(observed)
+	for i := 0; i < inputType.NumField(); i++ {
+		name := strings.Split(inputType.Field(i).Tag.Get("form"), ",")[0]
+		observedByName[name] = inputValue.Field(i).Interface()
+	}
+	for name, rawProperty := range properties {
+		property, ok := rawProperty.(map[string]interface{})
+		if !ok {
+			t.Fatalf("the property %q is not a schema: %v", name, rawProperty)
+		}
+		published, hasDefault := property["default"]
+		if !hasDefault {
+			t.Errorf("the property %q publishes no default", name)
+			continue
+		}
+		seen, ok := observedByName[name]
+		if !ok {
+			t.Errorf("the property %q has no binding field", name)
+			continue
+		}
+		if got, want := jsonValue(t, published), jsonValue(t, seen); !reflect.DeepEqual(got, want) {
+			t.Errorf("the published default of %q is %v, but binding applies %v", name, got, want)
+		}
+	}
+}
+
+func jsonValue(t *testing.T, value interface{}) interface{} {
+	t.Helper()
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatalf("marshalling %v: %v", value, err)
+	}
+	var decoded interface{}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("unmarshalling %s: %v", raw, err)
+	}
+	return decoded
 }
