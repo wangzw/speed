@@ -161,6 +161,9 @@ func (a *App) WithStreams(stdout, stderr io.Writer) *App {
 // request commands the command-line library adds to the tree, so those words are
 // handled as any word the root does not declare. It must be called before
 // Execute.
+// Arguments given through WithArgs must not contain a NUL byte, as an
+// operating system's command line never does; such an argument may reach the
+// command as the completion request word.
 func (a *App) WithoutCompletion() *App {
 	a.withoutCompletion = true
 	return a

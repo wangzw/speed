@@ -63,6 +63,30 @@ type Invocation interface {
 	Decode(target any) error
 }
 
+// InvocationLayer reports which layer gave the client command leaf at path its
+// value: LayerCommandLine for a positional argument or flag, LayerEnvironment
+// for the environment snapshot, and otherwise LayerDefault, the field value in
+// Params. It never reports LayerPrimary. It returns only the layer, so a
+// Sensitive leaf may be asked about, and it is safe for concurrent use during
+// or after the action. path is relative to the carrier struct, like an Items
+// key or an Arg.Path. in must be the Invocation this package handed to the
+// action and path must be a leaf of that command; a nil or foreign in, or any
+// other path, returns layer 0 and an error.
+func InvocationLayer(in Invocation, path string) (Layer, error) {
+	inv, ok := in.(*invocation)
+	if !ok || inv == nil {
+		return 0, fmt.Errorf("config: InvocationLayer was given %T, which this package did not "+
+			"produce. Pass the Invocation the action received", in)
+	}
+	item, declared := inv.plan.byPath[path]
+	if !declared {
+		return 0, fmt.Errorf("config: InvocationLayer was given path %q, which is not a leaf of "+
+			"client command %q, so it has no layer to report", path, inv.plan.flags.Name())
+	}
+	layer, _, _ := inv.source(item)
+	return layer, nil
+}
+
 type clientCommand struct {
 	spec   ClientSpec
 	action ClientAction
@@ -470,7 +494,7 @@ func (r *clientResolver) leaf(path string, fv reflect.Value) error {
 	if !declared {
 		return nil
 	}
-	raw, given := r.in.value(item)
+	_, raw, given := r.in.source(item)
 	if !given {
 		if r.in.required(item) {
 			return fmt.Errorf("%w: %q is required and the command line, the positional arguments "+
@@ -499,30 +523,33 @@ func (r *clientResolver) leaf(path string, fv reflect.Value) error {
 	return convert(item, path, raw, fv)
 }
 
-func (in *invocation) value(item *manifestItem) (any, bool) {
+// source resolves one leaf in priority order: a positional argument, its flag,
+// the environment snapshot, then the Params field value. It returns that layer
+// and the raw value; given is false when the value is the field value in Params.
+func (in *invocation) source(item *manifestItem) (Layer, any, bool) {
 	if at, bound := in.plan.argAt[item.path]; bound {
 		if in.plan.spec.Args[at].Variadic {
 			if len(in.args) > at {
-				return slices.Clone(in.args[at:]), true
+				return LayerCommandLine, slices.Clone(in.args[at:]), true
 			}
-			return nil, false
+			return LayerDefault, nil, false
 		}
 		if at < len(in.args) {
-			return in.args[at], true
+			return LayerCommandLine, in.args[at], true
 		}
-		return nil, false
+		return LayerDefault, nil, false
 	}
 	if item.item.Origins.has(OriginFlag) {
 		if flag := in.plan.flags.Lookup(item.item.FlagName); flag != nil && flag.Changed {
-			return flag.Value.String(), true
+			return LayerCommandLine, flag.Value.String(), true
 		}
 	}
 	if item.item.Origins.has(OriginEnv) && item.envName != "" {
 		if text, set := in.l.env[item.envName]; set {
-			return text, true
+			return LayerEnvironment, text, true
 		}
 	}
-	return nil, false
+	return LayerDefault, nil, false
 }
 
 func (in *invocation) required(item *manifestItem) bool {

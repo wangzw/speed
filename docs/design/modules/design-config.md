@@ -356,6 +356,8 @@ type ClientAction func(ctx context.Context, in Invocation) error
 type Invocation interface {
     Decode(target any) error // 按 Params 的路径把本次的取值解进 target
 }
+
+func InvocationLayer(in Invocation, path string) (Layer, error) // 叶子本次的取值来自哪一层，只报层、不回传值
 ```
 
 一条提交任务的客户端命令：
@@ -392,6 +394,8 @@ submit.Client(config.ClientSpec{
 **声明自身的缺陷在 `Execute` 的静态检查阶段报告，不在 `Client` 的调用点 panic。** `ClientSpec` 的校验要对照完整清单判定环境变量名是否撞车，而清单到 `Execute` 开始时才完整；越出上述规则的 `ClientSpec` 因此与其余 schema 检查在同一阶段失败，归 `ErrInvalidSchema`，环境变量名撞车的归 `ErrConfigConflict`。`Client` 调用点的 panic 只留给用法错误：`Client` 两次，节点已有子命令、纳入、驱动深度或说明，在客户端命令上再加其中任何一样。**根节点也可以是一条客户端命令**：`Client` 不要求节点挂在别的命令之下。
 
 **取值分三层**：命令行与位置参数高于环境变量，环境变量高于 `Params` 的字段取值。环境变量取自 `Execute` 开始时的那一份进程环境快照。`Required` 的项在命令行、位置参数与环境变量都没有给出时，`Decode` 返回 `ErrMissingRequired`；必填的位置参数缺席同样如此。`Invocation.Decode` 的 `target` 非法时 panic，判法与读取接口的 `Decode` 相同。
+
+**`InvocationLayer` 回答客户端命令的一个叶子本次的取值来自哪一层**，与服务端命令的 `EffectiveLayer` 同构：命令行参数或位置参数给出的叶子答 `LayerCommandLine`，环境变量给出的答 `LayerEnvironment`，都没有给出的答 `LayerDefault`，即 `Params` 的字段取值；客户端命令没有主配置源，不会答 `LayerPrimary`。给了空值也算给出：`--server=` 答 `LayerCommandLine`，快照里设为空串的环境变量答 `LayerEnvironment`，“给了空值”与“没给”因此对任何类型的字段都分得开。层的判定与 `Decode` 的取值出自同一处逐层询问，不各写一套优先级。它只报层、不回传值，敏感项同样可以问。`path` 与 `Items` 的键、`Arg.Path` 同一基准，相对承载结构体；不是这条命令叶子的路径返回错误，而不是落到默认值层；`in` 必须是 `Execute` 交给动作的那个 `Invocation`，其它实现与 `nil` 都返回错误。查询是函数而不是 `Invocation` 的方法：接口加方法，对它已有的其它实现是破坏性变更。本次选中的命令路径不另报：动作绑在命令节点上，闭包本来就知道。
 
 **对外接口**：`Source` 与 `Format` 是子包作者与根包之间的接口。新增一种传输或格式不修改根包。`App`、`Command`、`ClientSpec`、`Arg`、`ClientAction`、`Invocation`、`ModuleName` 与 `Module` 是本模块与宿主的接口；`WithArgs` 与 `WithStreams` 是 `App` 上供宿主与包外测试注入命令行参数和标准流的方法；`HostIdentity` 与 `Defaults` 是宿主声明的资源类型，同属这一组。
 

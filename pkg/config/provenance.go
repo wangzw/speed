@@ -27,7 +27,7 @@ type Layer int
 const (
 	// LayerDefault is the default layer: the host defaults document when the
 	// document names the item, otherwise the field value the declaring
-	// module's prototype carries.
+	// module's prototype carries, or a client command's Params field value.
 	LayerDefault Layer = iota + 1
 	// LayerPrimary is the primary config source.
 	LayerPrimary
