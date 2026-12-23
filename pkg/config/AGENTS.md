@@ -71,6 +71,50 @@ import _ "github.com/vislake/speed/pkg/config/format/yaml"
   side and a section on the other; two modules sharing a namespace may, since
   that only divides paths between them.
 
+## Preludes
+
+A server command may run one host step between loading and the drive,
+declared with `Command.Before` (`pkg/config/command.go`). The decision is
+`docs/adr/adr-command-pre-drive-hook.md`.
+
+```go
+type Prelude func(ctx context.Context, r Reader) (release func(), err error)
+
+func (c *Command) Before(p Prelude)
+```
+
+- **When it runs.** For a selected server command, `Execute` reads the
+  primary source and writes the unclaimed-variable and sensitive-source
+  diagnostics, runs the preludes on the command's path from the root down,
+  then supplies the reader and drives. No module has run `Prepare`, `New` or
+  `Migrate` yet. A selected client command, help and completion run none.
+- **What it gets.** `Execute`'s context and the reader the run is about to
+  supply, the same one `EffectiveLayer` answers for.
+- **Failure.** A prelude's error stops the run before the drive: later
+  preludes do not run, the reader is not supplied, the releases of the
+  earlier preludes are called in reverse, and `Execute` returns an error that
+  names the declaring command and wraps the prelude's error with `%w`. This
+  package adds no sentinel for it. A release returned together with an error
+  is not called; the prelude gives back what it took before returning the
+  error.
+- **Release.** Every release a prelude returned is called after `Drive`
+  returns, in reverse order, whatever the drive's outcome, and also while a
+  panic from a prelude, from Supply or from the drive unwinds; a release that
+  panics does not stop the others, each still called once, and the panic then
+  propagates. A nil release means there is
+  nothing to release.
+- **One per node, never on a client command.** A second `Before` on one node,
+  a nil prelude, `Before` on a client command and `Client` on a node that has
+  a prelude panic. A node with a prelude whose subtree holds no server command
+  fails `Execute` while the tree is assembled.
+- **The participating set does not change.** The tree decides which modules
+  run; a module that should sit out says so in its own `Prepare`.
+- **One path.** A host started in process (a test harness calling the host's
+  start function) builds its registry and `App` and calls `Execute` the way
+  `main` does; no other entry skips or reorders a step. A host that computes
+  its primary content itself delivers it as a `Source` resource on the run's
+  registry, selected by the locator's scheme.
+
 ## Client commands
 
 A command-tree node is either a server command or a client command. A server
@@ -79,8 +123,9 @@ client command does none of these. It is a leaf with arguments and positional
 arguments of its own, declared by `Command.Client` (`pkg/config/clientcmd.go`).
 
 - **A client command is declared once, on a node that has nothing under it.**
-  It must have no subcommands, no inclusions, no `Do` and no `Describe` when
-  `Client` is called, and nothing may be added to it afterwards. Violating
+  It must have no subcommands, no inclusions, no `Do`, no `Before` and no
+  `Describe` when `Client` is called, and nothing may be added to it
+  afterwards. Violating
   either side, or calling `Client` twice on one node, panics at the call site:
   these are programming errors, like two subcommands with one name.
 - **`Params` follows a `Mount`.** The carrier struct is read for its field

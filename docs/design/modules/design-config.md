@@ -43,6 +43,7 @@
 | 宿主默认文档 | host defaults document | 本模块与配置主题的决策记录 | 宿主随二进制编译进来、以 `Defaults` 资源声明的一份配置文档。它只在默认值层给出取值，不构成主配置源；一次运行至多一份，也可以没有。它点名的叶子算作有人给出取值，`Required` 因此可由它满足；写成空值的键不算给出。 |
 | 配置定位符 | config locator | 本模块与配置主题的决策记录 | 指明主配置源的 URI，其 scheme 决定由哪个配置源模块解析。可以不给出，此时没有主配置源。 |
 | 值约束 | value constraint | 本模块与配置主题的决策记录 | 输入项声明里对一个叶子取值的要求，只看这一个叶子自己的值：数值范围、枚举、正数、非空四种，集合封闭。`Decode` 在叶子取到值之后检查它；几个键之间的关系不在其内。 |
+| 前置步骤 | prelude | 本模块与配置主题的决策记录 | 宿主用 `Before` 挂在命令树节点上的一步。选中的服务端命令读完主配置源之后、驱动开始之前，命令路径上的前置步骤按祖先在前的次序运行；它可以拒绝这次运行，取得的资源由它交回的释放函数在驱动返回之后释放。 |
 
 ## 外部接口契约
 
@@ -148,7 +149,7 @@ func Module() core.Module   // Provides: (*Reader)(nil)；没有 New，不声明
 
 手工搭建的注册表不继承 `init` 期的登记，须自己 `Register(config.Module())`，且要早于 `NewApp`：`NewApp` 在注册表里找不到该模块时当场 panic，信息写明要先登记 `config.Module()`，不拖到解析命令行之后。其余模块的登记只须早于 `Execute`，输入项清单在 `Execute` 开始时收集。
 
-读取接口不由构造阶段产生：`Execute` 在装配开始之前加载并产出它，随即以 `Supply(读取接口, ModuleName)` 把它指名预置给 `config` 模块。其余模块照常用 `core.Resolve[config.Reader](reg)` 取到它。取用不按 `Requires` 过滤，读取接口自预置起就存在，`Prepare` 与 `New` 中都取得到（[core](design-core.md)），读取接口另有交付者时的情形见下文。宿主不必在命令树上点名这个模块：预置了实例的模块不看命令树是否纳入，一律进入参与集。
+读取接口不由构造阶段产生：`Execute` 在装配开始之前加载并产出它，运行完所选命令的前置步骤（若有）之后，以 `Supply(读取接口, ModuleName)` 把它指名预置给 `config` 模块。其余模块照常用 `core.Resolve[config.Reader](reg)` 取到它。取用不按 `Requires` 过滤，读取接口自预置起就存在，`Prepare` 与 `New` 中都取得到（[core](design-core.md)），读取接口另有交付者时的情形见下文。宿主不必在命令树上点名这个模块：预置了实例的模块不看命令树是否纳入，一律进入参与集。
 
 **`Execute` 指名 `config` 模块，不经按实例认领**（规则见 [core](design-core.md) 的预置实例，取舍见 [ADR-supplied-instance](../../adr/adr-supplied-instance.md)）。指名之后注册表只核对读取接口满足该模块声明的功能，归属不取决于注册表里另外登记了哪些模块。按实例认领在手工搭建的注册表里可能认不出 `config` 模块：那里记下的登记包是调用 `Register` 的包，调用它的代码不在 `pkg/config` 里、又另有功能清单被读取接口满足的模块时，候选不止一个，而读取接口类型所在的 `pkg/config` 不是其中任何一个的登记包。指名的预置不受这一点影响，这样的注册表照常可以经 `Execute` 执行命令树。
 
@@ -271,6 +272,7 @@ func (a *App) WithoutCompletion() *App               // 不挂命令行库自带
 func (c *Command) Sub(use string) *Command          // 添加一条子命令
 func (c *Command) Describe(short, long string)       // 上级命令列表里的一行说明，与本命令帮助的正文
 func (c *Command) Do(depth core.Stage, action Action)
+func (c *Command) Before(prelude Prelude)            // 驱动之前运行的前置步骤，每个节点至多一个
 
 // 运行级纳入
 func (c *Command) Include(names ...string)
@@ -285,6 +287,8 @@ func (i *Inclusion) WithFlags() *Inclusion          // 参数出现在帮助里�
 func (i *Inclusion) AllResources() *Inclusion       // 全部声明生效，覆盖消费点的裁定
 
 type Action func(ctx context.Context, reg *core.Registry) error
+
+type Prelude func(ctx context.Context, r Reader) (release func(), err error)
 ```
 
 一个宿主的命令树：
@@ -335,11 +339,25 @@ err := app.Execute(ctx)
 
 **`Do` 指定驱动深度与到达之后的动作。** `action` 为空表示到达该深度即是这条命令的全部工作。深度取 `core.StageServe` 时驱动阻塞等待 `ctx` 取消（[ADR-lifecycle-drive](../../adr/adr-lifecycle-drive.md)）。已构造的实例由这次驱动负责释放，与深度无关，也与动作是否失败无关；宿主没有需要记得调用的第二步。宿主自己在 `Execute` 之前预置的实例，驱动开始之后同在其内，驱动对它执行所属模块的回调，回调做到哪一步见 [core](design-core.md) 的预置实例；`Execute` 没有发起驱动就返回时，它仍归宿主释放（见下文 `Execute` 一段）。
 
-**`Execute` 是宿主发起加载的入口。** 解析命令行、读取主配置源、确定命令树决定的参与集、校验，都在它内部按命令树逐层完成；随后它以模块名 `ModuleName` 把产出的读取接口指名预置给 `config` 模块（`Supply`，规则见 [core](design-core.md)），再按选中那条命令的深度与动作发起驱动。这一切发生在装配开始之前，因而不属于任何一个生命周期阶段（[ADR-assembly-bootstrap](../../adr/adr-assembly-bootstrap.md)）。
+**`Before` 给服务端命令挂一个前置步骤**（[ADR-command-pre-drive-hook](../../adr/adr-command-pre-drive-hook.md)）。选中一条服务端命令时，`Execute` 读完主配置源、写出未认领变量与敏感项来源的诊断之后，在预置读取接口与发起驱动之前，按从根到选中节点的次序运行这条命令路径上每个节点的前置步骤。前置步骤收到 `Execute` 的 `ctx` 与这次运行将要预置的那个读取接口，可以解出宿主自己声明的输入项、检查运行条件、取得要持有到驱动结束的资源（例如数据目录的互斥锁）；这时还没有任何模块执行过 `Prepare`、`New` 或 `Migrate`。每个节点至多一个前置步骤：同一节点第二次调用 `Before` 与 `Do` 写两次一样 panic，`prelude` 为 nil、在客户端命令上调用 `Before` 同样 panic。
+
+**前置步骤失败即不发起驱动。** 某个前置步骤返回错误时，排在它后面的不再运行，读取接口不预置，驱动不开始；在它之前已经成功的前置步骤交回的释放函数逆序调用。`Execute` 返回的错误点名声明这个前置步骤的命令，并以 `%w` 包住原错误，宿主自己的哨兵与错误类型仍可用 `errors.Is`、`errors.As` 判别；本模块不为它另立哨兵，拒绝的理由属于宿主。返回错误的前置步骤同时交回的释放函数不调用：它在返回错误之前自己放掉已经取得的东西。
+
+**释放函数在驱动返回之后逆序调用，与驱动的结果无关。** 驱动正常结束、动作失败、启动途中失败并回滚，都在注册表做完它的 `Stop` 与 `Close`、`Drive` 返回之后调用，最后运行的前置步骤交回的释放函数最先调用；某个前置步骤、`Supply` 或这次驱动 panic 时，已经交回的释放函数同样在 panic 继续传出之前调用；某个释放函数自己 panic 时，其余释放函数照样各调用一次，panic 随后继续传出。释放函数为 nil 表示没有要释放的东西。宿主因此没有需要记得调用的第二步，这与驱动对已构造实例的释放是同一条性质（[ADR-lifecycle-drive](../../adr/adr-lifecycle-drive.md)）。
+
+**前置步骤不改变参与集。** 这次驱动纳入哪些模块仍由命令树决定（[ADR-command-tree](../../adr/adr-command-tree.md)），前置步骤只能放行或拒绝这次运行；模块要按自己的配置退出，在它的 `Prepare` 里表态（[ADR-module-enablement](../../adr/adr-module-enablement.md)）。
+
+**挂了前置步骤的节点之下至少要有一条服务端命令。** 子树里只有客户端命令时，这个前置步骤永远不会运行，`Execute` 在组装命令树时即失败并点名这个节点，与既没有 `Do` 也没有子命令的叶子同样处置。选中客户端命令时祖先节点的前置步骤不运行，与祖先节点纳入的模块对它不生效同一道理；只由命令行库应答的请求（帮助与补全）也不运行前置步骤。
+
+**`Execute` 是宿主发起加载的入口。** 解析命令行、读取主配置源、确定命令树决定的参与集、校验，都在它内部按命令树逐层完成；随后它按祖先在前的次序运行这条命令路径上的前置步骤，以模块名 `ModuleName` 把产出的读取接口指名预置给 `config` 模块（`Supply`，规则见 [core](design-core.md)），再按选中那条命令的深度与动作发起驱动；驱动返回之后，它逆序调用前置步骤交回的释放函数。这一切发生在装配开始之前，因而不属于任何一个生命周期阶段（[ADR-assembly-bootstrap](../../adr/adr-assembly-bootstrap.md)）。
 
 宿主或包外测试可以在调用 `Execute` 之前用 `WithArgs` 指定不含程序名的命令行参数，用 `WithStreams` 指定帮助、输出与错误使用的标准流；不设置时分别取进程的 `os.Args[1:]`、`os.Stdout` 与 `os.Stderr`。程序名仍取进程的 `os.Args[0]`，环境变量仍取 `Execute` 开始时的那一份进程环境快照，不另开注入入口。
 
-**驱动有没有开始，宿主在 `Execute` 返回之后查参与结果得知。** `Execute` 在发起驱动之前就返回的情形（只由命令行库应答了请求（帮助与补全即是），或命令行解析、主配置源读取、校验失败）与驱动正常结束、驱动途中失败，从返回值上分不开：命令行库应答请求与驱动正常结束都返回 `nil`，发起驱动之前的失败与驱动途中的失败都返回错误。宿主自己在 `Execute` 之前预置了实例时，这决定那个实例归谁释放（见 [core](design-core.md) 的预置实例）。判据是那个实例所属模块的 `Participating`：驱动开始时注册表把预置了实例的模块并入参与集，此后这个查询答真；`Execute` 在发起驱动之前已经校验过命令树上的每个名字，驱动开始之后不会在并入之前失败；驱动没有开始时，这个查询一律为假。
+**进程内启动宿主走的也是 `Execute`。** 测试框架在进程内调用宿主的启动函数时，那个函数照常建注册表、写命令树、用 `WithArgs` 与 `WithStreams` 给出参数与标准流，再调用 `Execute`：前置步骤、读取接口的预置、驱动与释放都在这一次调用里，与命令行上的运行是同一条路径，本模块不另开跳过或改排其中某一步的入口。服务端命令的动作在 `StageServe` 运行，可以经 [http](http/design-http.md) 的 `ListenerAddresses` 把实际地址交给调用方；调用方取消 `ctx` 即开始停机，`Execute` 返回时驱动与释放都已结束。一个 `App` 只执行一次、一个注册表只驱动一次，每次启动用新的注册表与新的 `App`。返回带停止与等待方法的句柄的启动入口不提供：那是把一次驱动拆成可分别调用的几段（[ADR-lifecycle-drive](../../adr/adr-lifecycle-drive.md)）。
+
+**宿主自己算出的主配置源经 `Source` 交付。** 宿主要读入的不是现成的一个文件或远程地址，而是它自己算出来的内容（例如改写过的文件、测试框架在内存里拼出的文档）时，它在调用 `Execute` 之前往这次运行的注册表登记一个只含 `Resources` 的模块，交付一个 `Source`，由定位符的 scheme 选定；定位符照常出自宿主默认值、`<前缀>_CONFIG` 或 `--config`。这个 `Source` 与子包里的传输受同样的规则约束：scheme 与已 import 的传输重复即 `ErrConfigConflict`，`Fetch` 的错误照常归类，读入的数据照常经 `Format` 解析并按完整清单校验。宿主要改写 `file:` 定位符读到的内容时，它自己的 `Source` 声明 `file` 这个 scheme，二进制也就不 import `config/source/file`。本模块不另开绕过定位符、直接交入配置数据或读取接口的入口：那样交入的数据不经主配置源的校验，`EffectiveLayer` 也答不出一个值来自哪一层。
+
+**驱动有没有开始，宿主在 `Execute` 返回之后查参与结果得知。** `Execute` 在发起驱动之前就返回的情形（只由命令行库应答了请求（帮助与补全即是），或命令行解析、主配置源读取、校验失败，或某个前置步骤返回了错误）与驱动正常结束、驱动途中失败，从返回值上分不开：命令行库应答请求与驱动正常结束都返回 `nil`，发起驱动之前的失败与驱动途中的失败都返回错误。宿主自己在 `Execute` 之前预置了实例时，这决定那个实例归谁释放（见 [core](design-core.md) 的预置实例）。判据是那个实例所属模块的 `Participating`：驱动开始时注册表把预置了实例的模块并入参与集，此后这个查询答真；`Execute` 在发起驱动之前已经校验过命令树上的每个名字，驱动开始之后不会在并入之前失败；驱动没有开始时，这个查询一律为假。
 
 **客户端命令是命令树上的另一种叶子**（[ADR-command-tree-client-commands](../../adr/adr-command-tree-client-commands.md)）：
 
@@ -392,7 +410,7 @@ submit.Client(config.ClientSpec{
 })
 ```
 
-**`Client` 把一个节点定为客户端命令，它此后只是叶子。** 对它再调用 `Sub`、任一纳入、`Do` 或 `Describe`，对已有子命令、纳入、驱动深度或说明的节点调用 `Client`，或对同一节点调用两次 `Client`，都 panic：与同级重名同属调用点的编程错误。
+**`Client` 把一个节点定为客户端命令，它此后只是叶子。** 对它再调用 `Sub`、任一纳入、`Do`、`Before` 或 `Describe`，对已有子命令、纳入、驱动深度、前置步骤或说明的节点调用 `Client`，或对同一节点调用两次 `Client`，都 panic：与同级重名同属调用点的编程错误。
 
 **`Execute` 选中客户端命令时不加载配置、不驱动注册表。** 命令树的组装、全部已登记模块的输入项收集与冲突校验照常进行，它们是对这份二进制的静态检查；主配置源不定位、不读取，读取接口不预置，注册表不驱动，任何模块都不构造。命令行解析完毕，`Execute` 以本次的取值调用 `action`，原样返回它的错误。祖先节点纳入的模块对客户端命令不生效：它们的参数不在这条命令上，`--config` 也不在，给出即 `ErrUnknownKey`。根节点同样可以是一条客户端命令，选定它即执行它的动作。
 
@@ -408,7 +426,7 @@ submit.Client(config.ClientSpec{
 
 **`InvocationLayer` 回答客户端命令的一个叶子本次的取值来自哪一层**，与服务端命令的 `EffectiveLayer` 同构：命令行参数或位置参数给出的叶子答 `LayerCommandLine`，环境变量给出的答 `LayerEnvironment`，都没有给出的答 `LayerDefault`，即 `Params` 的字段取值；客户端命令没有主配置源，不会答 `LayerPrimary`。给了空值也算给出：`--server=` 答 `LayerCommandLine`，快照里设为空串的环境变量答 `LayerEnvironment`，“给了空值”与“没给”因此对任何类型的字段都分得开。层的判定与 `Decode` 的取值出自同一处逐层询问，不各写一套优先级。它只报层、不回传值，敏感项同样可以问。`path` 与 `Items` 的键、`Arg.Path` 同一基准，相对承载结构体；不是这条命令叶子的路径返回错误，而不是落到默认值层；`in` 必须是 `Execute` 交给动作的那个 `Invocation`，其它实现与 `nil` 都返回错误。查询是函数而不是 `Invocation` 的方法：接口加方法，对它已有的其它实现是破坏性变更。本次选中的命令路径不另报：动作绑在命令节点上，闭包本来就知道。
 
-**对外接口**：`Source` 与 `Format` 是子包作者与根包之间的接口。新增一种传输或格式不修改根包。`App`、`Command`、`ClientSpec`、`Arg`、`ClientAction`、`Invocation`、`ModuleName` 与 `Module` 是本模块与宿主的接口；`WithArgs` 与 `WithStreams` 是 `App` 上供宿主与包外测试注入命令行参数和标准流的方法；`HostIdentity` 与 `Defaults` 是宿主声明的资源类型，同属这一组。
+**对外接口**：`Source` 与 `Format` 是子包作者与根包之间的接口。新增一种传输或格式不修改根包。`App`、`Command`、`Prelude`、`ClientSpec`、`Arg`、`ClientAction`、`Invocation`、`ModuleName` 与 `Module` 是本模块与宿主的接口；`WithArgs` 与 `WithStreams` 是 `App` 上供宿主与包外测试注入命令行参数和标准流的方法；`HostIdentity` 与 `Defaults` 是宿主声明的资源类型，同属这一组。
 
 ## 依赖
 
@@ -456,6 +474,7 @@ classDiagram
         +IncludeDeclarations(names) Inclusion
         +IncludeAllDeclarations() Inclusion
         +Do(depth, action)
+        +Before(prelude)
         +Client(spec, action)
     }
     class Inclusion {
@@ -510,9 +529,11 @@ flowchart TD
     locator -- 是 --> read["按 scheme 选定 Source、按格式名选定 Format，读入并解析语法。整轮只读一次"]
     locator -- 否 --> unknown
     read --> unknown["校验未知键：主配置源按完整清单，命令行按命令树决定的参与集"]
-    unknown --> supply["预置读取接口：Supply 指名 config 模块"]
+    unknown --> prelude["按祖先在前的次序运行命令路径上的前置步骤；一个失败即逆序释放已取得的资源，不发起驱动"]
+    prelude --> supply["预置读取接口：Supply 指名 config 模块"]
     supply --> drive["驱动装配：注册表并入预置了实例的模块，随后 Prepare 表态、消解启用集、解析依赖、构造"]
     drive --> act["推进到该命令声明的深度，执行它的动作"]
+    act --> release["驱动返回之后，逆序调用前置步骤交回的释放函数"]
 ```
 
 **收集先于一切。** 不先掌握完整的输入项清单，就无法判断某个来源给出的键是未知键还是拼错的键。清单的收集因此一次完成、覆盖全部已注册模块，与命令无关。
@@ -913,7 +934,7 @@ func (e *KeyError) Unwrap() error // 即 Err
 
 **文本与判别都不因它改变。** `Err` 就是本模块不带 `KeyError` 时会返回的那个错误，`Error()` 与 `Unwrap()` 都交给它：错误文本是 `Err` 的文本，`errors.Is` 判别哨兵、`errors.As` 取底层原因，都照常成立。本模块在一条错误链上只放一个 `*KeyError`；`Decode` 用 `errors.Join` 合成的结果里，每个成员各是这样一条链。不关乎某一个键的失败不带它：配置源或宿主默认文档整份解析不了、命令行的语法错误、`ErrUnknownCommand` 都是。别的模块自己以 `%w` 包着本模块哨兵造出的错误也不带它。
 
-全部错误都发生在启动期并中止启动流程。客户端命令的动作返回的错误不在此列：`Execute` 原样返回它，不归类。帮助的请求不在此列：它由命令行库处理后正常返回，不经由任何哨兵；点名了不存在的命令的帮助请求不算帮助的请求，归 `ErrUnknownCommand`（见帮助输出）。配置加载不重试：`Fetch` 的重试策略由各 `Source` 实现自行定义，远程配置中心的瞬时不可达属于该实现的职责范围。
+全部错误都发生在启动期并中止启动流程。客户端命令的动作返回的错误不在此列：`Execute` 原样返回它，不归类。前置步骤返回的错误同样不在此列：`Execute` 点名声明它的命令，以 `%w` 包住它返回，不归类。帮助的请求不在此列：它由命令行库处理后正常返回，不经由任何哨兵；点名了不存在的命令的帮助请求不算帮助的请求，归 `ErrUnknownCommand`（见帮助输出）。配置加载不重试：`Fetch` 的重试策略由各 `Source` 实现自行定义，远程配置中心的瞬时不可达属于该实现的职责范围。
 
 `NewApp` 在注册表里没有 `config` 模块时 panic，不返回错误：缺登记是调用点的编程错误，与数据无关，首次执行即确定暴露，判法与 `target` 非法时的 panic 同一条（见取值与校验）。`Execute` 内的 `Supply` 另在以下情形 panic，规则见 [core](design-core.md)，下列是经 `Execute` 走得到的全部：注册表已经被驱动过，例如此前对它调用过 `Run` 或 `Drive`，或另一个 `App` 已在它上面执行过；`config` 模块已被预置过；读取接口不满足以 `config` 这个名字登记的模块声明的功能：`NewApp` 只按名字查登记，以这个名字登记的若不是 `config.Module()`，就可能如此。以这个名字登记的模块不声明 `Provides` 时，指名的预置照常成功，读取接口却不在任何功能的匹配域里，按功能取用取不到它。这些 panic 都发生在命令行解析与主配置源读取之后、本次 `Execute` 发起驱动之前：满足与否凭读取接口这个实例判定，而它到加载完成才存在；注册表是否已被驱动过也到这一步才查，此前 `Execute` 只读注册表的登记与资源。
 
@@ -933,6 +954,7 @@ func (e *KeyError) Unwrap() error // 即 Err
 | 输入项声明与收集 | 已实现 | `pkg/config/schema.go`、`pkg/config/manifest.go` |
 | 冲突判据 | 已实现 | `pkg/config/conflict.go` |
 | 命令树与参与集 | 已实现 | `pkg/config/app.go`、`pkg/config/command.go`、`pkg/config/tree.go` |
+| 前置步骤 | 已实现 | `pkg/config/command.go` `Prelude`、`Before`，`pkg/config/app.go` `(*App).run`，`pkg/config/tree.go` 对挂了前置步骤而子树里没有服务端命令的节点的检查 |
 | 客户端命令 | 已实现 | `pkg/config/command.go`、`pkg/config/clientcmd.go`、`pkg/config/tree.go`、`pkg/config/app.go` |
 | 纳入分级与两个修饰 | 已实现 | `pkg/config/command.go` `IncludeDeclarations`、`IncludeAllDeclarations`，`pkg/config/tree.go` `setsOf` |
 | 读取接口交付 | 已实现 | `pkg/config/module.go` `ModuleName`、`Module`、`init`，`pkg/config/load.go` `Load`，`pkg/config/app.go` `NewApp`、`(*App).run` |
