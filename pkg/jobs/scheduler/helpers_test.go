@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vislake/speed/pkg/clock/clocktest"
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/core/coretest"
 	"github.com/vislake/speed/pkg/jobs"
@@ -262,7 +263,6 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 }
 
 func newTestScheduler(q jobs.Queue, h jobs.Handlers, c tenant.Catalog, tick time.Duration, now time.Time, schedules ...jobs.Schedule) *scheduler {
-	at := now
 	return &scheduler{
 		queue:     q,
 		handlers:  h,
@@ -270,7 +270,7 @@ func newTestScheduler(q jobs.Queue, h jobs.Handlers, c tenant.Catalog, tick time
 		logger:    discardLogger(),
 		tick:      tick,
 		schedules: schedules,
-		now:       func() time.Time { return at },
+		clock:     clocktest.New(now),
 	}
 }
 
