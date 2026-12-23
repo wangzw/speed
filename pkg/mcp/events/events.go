@@ -124,6 +124,26 @@ type Event struct {
 	Payload any       // marshals to a JSON object matching Type.Payload
 }
 
+// WriteReporter is an optional interface that a Stream may implement to hear
+// which events of a page were written. Written is called once for a page with the
+// events whose notifications/events/event frame was handed to the connection
+// and flushed, in the order written and as Read gave them; events skipped for
+// a missing ID or time, a payload that is not a JSON object or a size above
+// mcp.max-event-bytes are left out. A page with no written event, including a
+// Truncated page, causes no call. When the page stops early, the events written
+// so far are reported once, before Close. Written is not called concurrently
+// with another Stream method; the next Read and Close both wait for it to
+// return. Its context carries the subscription's values, is not cancelled when
+// the subscription ends, and ends at the 30-second call limit and, once the
+// endpoint drains, no later than 5 seconds after the drain signal. A panic in
+// Written is logged and changes nothing else. Written means handed to the
+// connection and flushed, not received: a client may lose the event, and after
+// it subscribes again from an earlier cursor the same event may be written and
+// reported once more.
+type WriteReporter interface {
+	Written(ctx context.Context, written []Event)
+}
+
 var (
 	// ErrEnded reports that the source has ended and no event is left to read.
 	// Read returns it only when none follows the position, and Open, which gets

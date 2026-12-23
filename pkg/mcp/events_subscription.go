@@ -53,6 +53,7 @@ type subscription struct {
 
 	guardMu       sync.Mutex
 	guardReturned <-chan struct{}
+	stopWritten   func()
 }
 
 // run returns why the subscription did not open, with the cause for the log only, or nil
@@ -81,12 +82,16 @@ func (s *subscription) run(ctx context.Context) (refused *jsonrpc.Error, cause e
 func (s *subscription) release() {
 	s.guardMu.Lock()
 	returned := s.guardReturned
+	stopWritten := s.stopWritten
 	s.guardMu.Unlock()
 	if returned != nil {
 		<-returned
 	}
 	if s.calls != nil {
 		s.calls.close()
+	}
+	if stopWritten != nil {
+		stopWritten()
 	}
 }
 
@@ -110,6 +115,8 @@ type subscriptionRunner struct {
 	guardInFlight bool
 	pendingGuard  bool
 	nextGuardAt   time.Time
+
+	writtenCtx context.Context
 
 	readAnswer    <-chan result[sourcePage]
 	readInFlight  bool
@@ -179,6 +186,9 @@ func (r *subscriptionRunner) execute() (*jsonrpc.Error, error) {
 	}
 	if err := r.openingInterrupted(); err != nil {
 		return r.openingStopped(err)
+	}
+	if r.s.calls.reportsWrites() {
+		r.startWrittenReporting()
 	}
 
 	if r.s.request.cursor == nil {
@@ -373,6 +383,53 @@ func (r *subscriptionRunner) finishOpening(truncated bool) {
 	}
 }
 
+func (r *subscriptionRunner) startWrittenReporting() {
+	r.writtenCtx = context.WithoutCancel(r.subCtx)
+	if r.s.draining == nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(r.writtenCtx)
+	r.writtenCtx = ctx
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	var once sync.Once
+	stopFunc := func() {
+		once.Do(func() {
+			close(stop)
+			cancel()
+			<-done
+		})
+	}
+	r.s.guardMu.Lock()
+	r.s.stopWritten = stopFunc
+	r.s.guardMu.Unlock()
+	go func() {
+		defer close(done)
+		select {
+		case <-r.s.draining:
+			timer := time.NewTimer(streamDrainWriteTimeout)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+				cancel()
+			case <-stop:
+			}
+		case <-stop:
+		}
+	}()
+}
+
+func (r *subscriptionRunner) reportWritten(written []events.Event) {
+	if len(written) == 0 {
+		return
+	}
+	ctx := r.writtenCtx
+	if ctx == nil {
+		ctx = context.WithoutCancel(r.subCtx)
+	}
+	r.s.calls.written(ctx, written)
+}
+
 func (r *subscriptionRunner) finishFirstActiveFailure(err error) {
 	r.cancel()
 	r.logEnded(r.writeFailureReason(err))
@@ -502,6 +559,8 @@ func (r *subscriptionRunner) consumePage(page sourcePage) bool {
 	r.retryPending = false
 	r.retryDelay = readRetryInitialDelay
 	r.changed = page.changed
+	var written []events.Event
+	defer func() { r.reportWritten(written) }()
 	if page.Truncated {
 		if r.writeActive(page.Cursor, true) {
 			return true
@@ -535,6 +594,7 @@ func (r *subscriptionRunner) consumePage(page sourcePage) bool {
 		if err := r.s.frames.event(r.s.request.name, event, data); err != nil {
 			return r.finishWriteFailure(err)
 		}
+		written = append(written, event)
 		r.lastMessageAt = time.Now()
 		r.sent++
 		r.position = event.Cursor

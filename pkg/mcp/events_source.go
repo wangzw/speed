@@ -39,20 +39,25 @@ type result[T any] struct {
 func supervise[T any](ctx context.Context, limit time.Duration, logger *slog.Logger,
 	call func(context.Context) (T, error),
 ) (answer <-chan result[T], returned <-chan struct{}) {
-	callCtx := ctx
+	return superviseAfter(ctx, nil, limit, logger, call)
+}
+
+// superviseAfter is supervise for a call queued behind prev. Its limit starts
+// after prev closes, not while it waits for its turn; a call whose ctx ends
+// while it waits still waits for prev before returned closes.
+func superviseAfter[T any](ctx context.Context, prev <-chan struct{}, limit time.Duration,
+	logger *slog.Logger, call func(context.Context) (T, error),
+) (answer <-chan result[T], returned <-chan struct{}) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	var cancel context.CancelFunc
-	if limit > 0 {
-		callCtx, cancel = context.WithTimeout(ctx, limit)
-	}
-
 	answerCh := make(chan result[T], 1)
 	returnedCh := make(chan struct{})
 	done := make(chan struct{})
+	ready := make(chan context.Context, 1)
 	watcherDone := make(chan struct{})
 	var delivered atomic.Bool
+	var cancel context.CancelFunc
 	deliver := func(r result[T]) {
 		if delivered.CompareAndSwap(false, true) {
 			answerCh <- r
@@ -61,6 +66,15 @@ func supervise[T any](ctx context.Context, limit time.Duration, logger *slog.Log
 
 	go func() {
 		defer close(watcherDone)
+		var callCtx context.Context
+		select {
+		case <-done:
+			return
+		case <-ctx.Done():
+			deliver(result[T]{err: ctx.Err()})
+			return
+		case callCtx = <-ready:
+		}
 		select {
 		case <-done:
 			return
@@ -84,6 +98,22 @@ func supervise[T any](ctx context.Context, limit time.Duration, logger *slog.Log
 			<-watcherDone
 			close(returnedCh)
 		}()
+		if prev != nil {
+			select {
+			case <-prev:
+			case <-ctx.Done():
+				<-prev
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			res.err = err
+			finished = true
+			return
+		}
+		callCtx := ctx
+		if limit > 0 {
+			callCtx, cancel = context.WithTimeout(ctx, limit)
+		}
 		func() {
 			defer func() {
 				if recovered := recover(); recovered != nil {
@@ -94,6 +124,7 @@ func supervise[T any](ctx context.Context, limit time.Duration, logger *slog.Log
 					finished = true
 				}
 			}()
+			ready <- callCtx
 			if err := callCtx.Err(); err != nil {
 				res.err = err
 				finished = true
@@ -143,14 +174,8 @@ func (c *sourceCalls) open(ctx context.Context, caller events.Caller,
 ) <-chan result[struct{}] {
 	c.mu.Lock()
 	prev := c.tail
-	answer, returned := supervise(ctx, 0, c.logger,
+	answer, returned := superviseAfter(ctx, prev, 0, c.logger,
 		func(callCtx context.Context) (struct{}, error) {
-			if err := waitTurn(callCtx, prev); err != nil {
-				return struct{}{}, err
-			}
-			if err := callCtx.Err(); err != nil {
-				return struct{}{}, err
-			}
 			stream, err := c.source.Open(callCtx, caller, arguments)
 			if err != nil {
 				return struct{}{}, err
@@ -177,14 +202,8 @@ func (c *sourceCalls) open(ctx context.Context, caller events.Caller,
 func (c *sourceCalls) latest(ctx context.Context) <-chan result[string] {
 	c.mu.Lock()
 	prev := c.tail
-	answer, returned := supervise(ctx, eventSourceCallLimit, c.logger,
+	answer, returned := superviseAfter(ctx, prev, eventSourceCallLimit, c.logger,
 		func(callCtx context.Context) (string, error) {
-			if err := waitTurn(callCtx, prev); err != nil {
-				return "", err
-			}
-			if err := callCtx.Err(); err != nil {
-				return "", err
-			}
 			stream := c.opened()
 			if stream == nil {
 				return "", errSourceNotOpen
@@ -208,14 +227,8 @@ func (c *sourceCalls) read(ctx context.Context, after string,
 ) <-chan result[sourcePage] {
 	c.mu.Lock()
 	prev := c.tail
-	answer, returned := supervise(ctx, eventSourceCallLimit, c.logger,
+	answer, returned := superviseAfter(ctx, prev, eventSourceCallLimit, c.logger,
 		func(callCtx context.Context) (sourcePage, error) {
-			if err := waitTurn(callCtx, prev); err != nil {
-				return sourcePage{}, err
-			}
-			if err := callCtx.Err(); err != nil {
-				return sourcePage{}, err
-			}
 			stream := c.opened()
 			if stream == nil {
 				return sourcePage{}, errSourceNotOpen
@@ -233,6 +246,28 @@ func (c *sourceCalls) read(ctx context.Context, after string,
 	c.tail = returned
 	c.mu.Unlock()
 	return answer
+}
+
+// written queues the report of the events written in one page; the next Read
+// and Close wait for it to return.
+func (c *sourceCalls) written(ctx context.Context, written []events.Event) {
+	if len(written) == 0 {
+		return
+	}
+	c.mu.Lock()
+	reporter, ok := c.stream.(events.WriteReporter)
+	if !ok {
+		c.mu.Unlock()
+		return
+	}
+	prev := c.tail
+	_, returned := superviseAfter(ctx, prev, eventSourceCallLimit, c.logger,
+		func(callCtx context.Context) (struct{}, error) {
+			reporter.Written(callCtx, written)
+			return struct{}{}, nil
+		})
+	c.tail = returned
+	c.mu.Unlock()
 }
 
 // idle reports when the running call has returned; a call past its limit still runs.
@@ -264,19 +299,9 @@ func (c *sourceCalls) opened() events.Stream {
 	return c.stream
 }
 
-func waitTurn(ctx context.Context, prev <-chan struct{}) error {
-	select {
-	case <-prev:
-		return nil
-	default:
-	}
-	select {
-	case <-prev:
-		return nil
-	case <-ctx.Done():
-		<-prev // a cancelled call still waits for its predecessor
-		return ctx.Err()
-	}
+func (c *sourceCalls) reportsWrites() bool {
+	_, ok := c.opened().(events.WriteReporter)
+	return ok
 }
 
 func closeEventStream(stream events.Stream, logger *slog.Logger) {
