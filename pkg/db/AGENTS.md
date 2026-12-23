@@ -59,6 +59,27 @@ The API is the package's godoc, the root package's and each subpackage's. Read
   splitting SQL text, and an engine that appears in multi-replica deployments
   supplies a cross-process mutex. The first two are properties of the driver and
   are observed there; the third is `Spec.NewMigrationLock`.
+- **The process lock on a database file is opt-in and belongs to the product,
+  not to the pool.** An engine whose database is a file a second process could
+  open gives `Spec.Exclusive`; `NewModule` then declares the `exclusive` item
+  (default false, declared by no other engine) and, when it is true, calls the
+  hook in `New` after the configuration and the logger are taken and before the
+  handle is opened. The product keeps the release function it returns: the
+  module's `Close` callback runs it after the pool is closed, and every failed
+  path of `newDatabase` runs it, at most once whichever comes first. The
+  free-standing `Close(handle)` knows no lock and releases none. A hook that
+  returns a nil release has nothing to hold, and `New` goes on. SQLite's hook is
+  `LockDatabase`: a non-blocking advisory lock on `<resolved database
+  file>.lock` (`flock` on Unix, `LockFileEx` on Windows), registered by resolved
+  path in the process so that a second holder in the same process shares the
+  lock instead of failing against it. A locator that names no lockable file
+  (temporary, memory, `memdb`, `mode=ro`, `immutable`, or one the locator reader
+  refuses) takes no lock and is not an error; the open that follows reports a
+  refused locator as it always has. `ErrDatabaseInUse` belongs to the SQLite
+  subpackage and is not an entry of the root package's sentinel table; it wraps
+  `%w`, names the database path and nothing about the holder. The lock file is
+  left in place on release. The lock cases run the cross-process ones by
+  re-executing the test binary, each in its own `t.TempDir()`.
 - **Migrations are declared by the module that owns the tables.** This module
   applies them and writes none of its own: a table belongs to whoever declares
   it, and the record table is the one exception because reading it is how a run
@@ -425,7 +446,8 @@ func Module() core.Module {
 		Busy:                busy,                // the driver's lock-wait refusals; optional
 		// ConnectionScoped only for an engine with locators private to one
 		// connection; NewMigrationLock and DefaultMigrationLockTimeout only for an engine
-		// that appears in multi-replica deployments.
+		// that appears in multi-replica deployments; Exclusive only for an
+		// engine whose database is a file a second process could open.
 	})
 }
 ```

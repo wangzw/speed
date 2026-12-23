@@ -68,6 +68,7 @@
 | [加密列按语句在所在引擎上实际读写的那一列认定](adr-db-encryption.md) |
 | [数据库模块在 `Migrate` 拒收不出自它的 `New` 的预置实例](adr-db-supplied-instance-refusal.md) |
 | [本模块的句柄装上自己的 GORM logger，经日志模块写出，内容里不带语句的值](adr-db-logging.md) |
+| [SQLite 数据库文件的进程级独占由宿主按配置开启，锁取在库文件旁的锁文件上](adr-db-sqlite-exclusive.md) |
 
 ## 入口
 

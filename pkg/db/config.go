@@ -32,13 +32,27 @@ type lockingConfig struct {
 	// startup fails with ErrMigrationLockTimeout. It has to be positive.
 	MigrationLockTimeout   time.Duration `config:"migration-lock-timeout"`
 	SlowStatementThreshold time.Duration `config:"slow-statement-threshold"`
+	Exclusive              bool          `config:"exclusive"`
 }
 
 // slowStatementConfig is the schema prototype for an implementation that supplies
-// no migration mutex: every engine declares the slow-statement threshold, while
-// migration-lock-timeout follows the mutex.
+// neither a migration mutex nor an exclusive hook: every engine declares the
+// slow-statement threshold, while migration-lock-timeout and exclusive follow
+// what the engine supplies.
 type slowStatementConfig struct {
 	Config
+	SlowStatementThreshold time.Duration `config:"slow-statement-threshold"`
+}
+
+type exclusiveConfig struct {
+	Config
+	SlowStatementThreshold time.Duration `config:"slow-statement-threshold"`
+	Exclusive              bool          `config:"exclusive"`
+}
+
+type migrationLockConfig struct {
+	Config
+	MigrationLockTimeout   time.Duration `config:"migration-lock-timeout"`
 	SlowStatementThreshold time.Duration `config:"slow-statement-threshold"`
 }
 
@@ -49,6 +63,7 @@ const (
 	connMaxLifetimeKey       = "conn-max-lifetime"
 	encryptionKeyKey         = "encryption-key"
 	encryptionRetiredKeysKey = "encryption-retired-keys"
+	exclusiveKey             = "exclusive"
 )
 
 // MigrationLockTimeoutKey names the input item bounding the wait for the migration mutex, relative to an implementation's configuration namespace.
@@ -84,10 +99,28 @@ func (s Spec) defaults() lockingConfig {
 // must not appear in a process listing.
 func (s Spec) schema() config.Schema {
 	proto := s.defaults()
-	mount := config.Mount{Value: &slowStatementConfig{
-		Config:                 proto.Config,
-		SlowStatementThreshold: proto.SlowStatementThreshold,
-	}}
+	var mount config.Mount
+	switch {
+	case s.NewMigrationLock != nil && s.Exclusive != nil:
+		mount = config.Mount{Value: &proto}
+	case s.NewMigrationLock != nil:
+		mount = config.Mount{Value: &migrationLockConfig{
+			Config:                 proto.Config,
+			MigrationLockTimeout:   proto.MigrationLockTimeout,
+			SlowStatementThreshold: proto.SlowStatementThreshold,
+		}}
+	case s.Exclusive != nil:
+		mount = config.Mount{Value: &exclusiveConfig{
+			Config:                 proto.Config,
+			SlowStatementThreshold: proto.SlowStatementThreshold,
+			Exclusive:              proto.Exclusive,
+		}}
+	default:
+		mount = config.Mount{Value: &slowStatementConfig{
+			Config:                 proto.Config,
+			SlowStatementThreshold: proto.SlowStatementThreshold,
+		}}
+	}
 	items := map[string]config.Item{
 		dsnKey: {
 			Sensitive: true,
@@ -122,10 +155,16 @@ func (s Spec) schema() config.Schema {
 		},
 	}
 	if s.NewMigrationLock != nil {
-		mount = config.Mount{Value: &proto}
 		items[MigrationLockTimeoutKey] = config.Item{
 			Description: "how long to wait for another replica to finish applying migrations " +
 				"before giving up, a positive duration written with a unit, such as 5m",
+		}
+	}
+	if s.Exclusive != nil {
+		items[exclusiveKey] = config.Item{
+			Description: "whether this implementation holds a process-exclusive lock on its " +
+				"database file for the life of the module, refusing to start while another " +
+				"process holds it",
 		}
 	}
 	return config.Schema{

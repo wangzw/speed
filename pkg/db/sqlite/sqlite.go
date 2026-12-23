@@ -94,8 +94,9 @@ func busy(err error) bool {
 func init() { core.ProcessRegistry.Register(Module()) }
 
 // Module is this module's descriptor, exported for registries that do not
-// inherit the process-level registrations. It supplies no migration mutex: this
-// engine does not appear in multi-replica deployments.
+// inherit the process-level registrations. It supplies no migration mutex and
+// takes the process-exclusive lock on the database file through LockDatabase
+// when the exclusive item is enabled.
 func Module() core.Module {
 	return db.NewModule(db.Spec{
 		ModuleName:          ModuleName,
@@ -105,5 +106,6 @@ func Module() core.Module {
 		ConstraintViolation: constraintViolation,
 		Busy:                busy,
 		ConnectionScoped:    connectionScoped,
+		Exclusive:           LockDatabase,
 	})
 }

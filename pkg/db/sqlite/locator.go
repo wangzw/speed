@@ -39,12 +39,14 @@ type sqliteLocator struct {
 	name                          string
 	vfs                           string
 	sharedCache, memory, readOnly bool
+	immutable                     bool
 	txlock                        string
 }
 
 // readLocator reads a locator the way the driver and SQLite read it, and
-// reports false for one either of them refuses to open. A parameter given more
-// than once takes its last occurrence.
+// reports false for one either of them refuses to open. A repeated SQLite URI
+// parameter takes its last occurrence, except immutable, which SQLite reads
+// first.
 func readLocator(dsn string) (sqliteLocator, bool) {
 	var l sqliteLocator
 	name := dsn
@@ -75,6 +77,7 @@ func readLocator(dsn string) (sqliteLocator, bool) {
 		return l, false
 	}
 	l.name = path
+	immutableSeen := false
 	for _, option := range options {
 		switch name, value := option[0], option[1]; name {
 		case "vfs":
@@ -90,9 +93,33 @@ func readLocator(dsn string) (sqliteLocator, bool) {
 			}
 			l.memory = value == "memory"
 			l.readOnly = value == "ro"
+		case "immutable":
+			if !immutableSeen {
+				l.immutable = sqliteBoolean(value)
+				immutableSeen = true
+			}
 		}
 	}
 	return l, true
+}
+
+// sqliteBoolean reads a URI Boolean parameter: a leading decimal number counts
+// as true when any of its digits is non-zero, and on, yes and true mean true.
+func sqliteBoolean(value string) bool {
+	if value != "" && '0' <= value[0] && value[0] <= '9' {
+		for i := 0; i < len(value) && '0' <= value[i] && value[i] <= '9'; i++ {
+			if value[i] != '0' {
+				return true
+			}
+		}
+		return false
+	}
+	switch strings.ToLower(value) {
+	case "on", "yes", "true":
+		return true
+	default:
+		return false
+	}
 }
 
 // beginStatement is the statement a transaction on a connection to the locator begins with, and an error for a _txlock value the driver does not know. IMMEDIATE is the default so a read-then-write transaction waits for a concurrent writer within the busy timeout instead of being refused at once; the locator's _txlock names another mode, and a read-only locator or transaction begins DEFERRED.

@@ -47,6 +47,12 @@ func specWithoutMutex() Spec {
 	}
 }
 
+func specWithExclusive() Spec {
+	spec := specWithoutMutex()
+	spec.Exclusive = func(string) (func() error, error) { return nil, nil }
+	return spec
+}
+
 func writeConfig(t *testing.T, body string) string {
 	t.Helper()
 	locator := filepath.Join(t.TempDir(), "config.json")
@@ -257,7 +263,7 @@ func TestSensitiveItemsAreMarked(t *testing.T) {
 
 // TestEveryDeclaredItemIsDescribed keeps the help output complete.
 func TestEveryDeclaredItemIsDescribed(t *testing.T) {
-	for _, spec := range []Spec{specWithMutex(), specWithoutMutex()} {
+	for _, spec := range []Spec{specWithMutex(), specWithoutMutex(), specWithExclusive()} {
 		schema := spec.schema()
 		for key, item := range schema.Items {
 			if item.Description == "" {
@@ -348,6 +354,74 @@ func TestOnlyAnImplementationWithAMutexDeclaresTheTimeout(t *testing.T) {
 		t.Fatalf("setting %s on an implementation without a mutex gave %v, want "+
 			"config.ErrUnknownKey", MigrationLockTimeoutKey, err)
 	}
+}
+
+// TestOnlyAnImplementationWithAnExclusiveHookDeclaresIt pins that the exclusive item follows the
+// hook and stays out of every implementation that supplies none.
+func TestOnlyAnImplementationWithAnExclusiveHookDeclaresIt(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		spec Spec
+	}{
+		{"without a mutex or a hook", specWithoutMutex()},
+		{"with a mutex and no hook", specWithMutex()},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			schema := c.spec.schema()
+			if _, declared := schema.Items[exclusiveKey]; declared {
+				t.Errorf("%s declares %s", c.name, exclusiveKey)
+			}
+			if paths := itemPaths(t, schema); paths[schema.Namespace+"."+exclusiveKey] {
+				t.Errorf("%s mounts %s.%s", c.name, schema.Namespace, exclusiveKey)
+			}
+			section := strings.TrimPrefix(schema.Namespace, "db.")
+			body := fmt.Sprintf(`{"db":{%q:{"dsn":"x","exclusive":true}}}`, section)
+			_, err := readerOver(t, body, NewModule(c.spec))
+			if !errors.Is(err, config.ErrUnknownKey) {
+				t.Errorf("setting %s on %s gave %v, want config.ErrUnknownKey", exclusiveKey, c.name, err)
+			}
+		})
+	}
+
+	t.Run("with the hook", func(t *testing.T) {
+		spec := specWithExclusive()
+		if _, declared := spec.schema().Items[exclusiveKey]; !declared {
+			t.Fatalf("an implementation with a hook does not declare %s", exclusiveKey)
+		}
+		cfg, err := spec.read(readerFor(t, spec, `{"db":{"sqlite":{"dsn":"x"}}}`))
+		if err != nil {
+			t.Fatalf("reading a section that configures no exclusive item: %v", err)
+		}
+		if cfg.Exclusive {
+			t.Errorf("%s defaults to true, want false", exclusiveKey)
+		}
+		cfg, err = spec.read(readerFor(t, spec, `{"db":{"sqlite":{"dsn":"x","exclusive":true}}}`))
+		if err != nil {
+			t.Fatalf("reading a configured exclusive item: %v", err)
+		}
+		if !cfg.Exclusive {
+			t.Errorf("a configured %s read back false, want true", exclusiveKey)
+		}
+	})
+
+	t.Run("with the hook and a mutex", func(t *testing.T) {
+		spec := specWithMutex()
+		spec.Exclusive = func(string) (func() error, error) { return nil, nil }
+		schema := spec.schema()
+		for _, key := range []string{MigrationLockTimeoutKey, exclusiveKey} {
+			if _, declared := schema.Items[key]; !declared {
+				t.Errorf("an implementation with both does not declare %s", key)
+			}
+		}
+		body := `{"db":{"postgres":{"dsn":"x","migration-lock-timeout":"5m","exclusive":true}}}`
+		cfg, err := spec.read(readerFor(t, spec, body))
+		if err != nil {
+			t.Fatalf("reading both items: %v", err)
+		}
+		if cfg.MigrationLockTimeout != 5*time.Minute || !cfg.Exclusive {
+			t.Errorf("both items read back as %v/%v, want 5m/true", cfg.MigrationLockTimeout, cfg.Exclusive)
+		}
+	})
 }
 
 // TestTheMutexTimeoutDefaultsToTheImplementationValue pins that the default reaching the mutex is

@@ -17,7 +17,7 @@ import (
 	"github.com/vislake/speed/pkg/log"
 )
 
-// Spec is what an implementation subpackage hands this package to become a module: its name, engine, configuration namespace, driver binding, constraint-refusal and lock-wait classification, connection-scoped locators, and a cross-process migration mutex when its engine appears in multi-replica deployments.
+// Spec is what an implementation subpackage hands this package to become a module: its name, engine, configuration namespace, driver binding, constraint-refusal and lock-wait classification, connection-scoped locators, a process-exclusive lock on its database file when its engine needs one, and a cross-process migration mutex when its engine appears in multi-replica deployments.
 type Spec struct {
 	// ModuleName is this implementation's name in the registry, its identity in
 	// startup diagnostics and enablement lookups. A product carries the name of
@@ -46,6 +46,15 @@ type Spec struct {
 	// configuration gives none. It is mandatory alongside NewMigrationLock and
 	// has to be positive.
 	DefaultMigrationLockTimeout time.Duration
+	// Exclusive takes the process-exclusive lock this engine holds on its
+	// database file for the module's life. New calls it with the trimmed
+	// locator when the exclusive item is true, before opening the connection.
+	// It returns a release function and nil, a nil release and nil when there is
+	// nothing to hold, or an error, and it does not block. The product holds the
+	// release: the module's Close callback calls it after closing the pool, and
+	// a New that fails after the hook succeeded calls it too; it is called at
+	// most once. Leaving this field nil declares no exclusive item.
+	Exclusive func(dsn string) (release func() error, err error)
 }
 
 // NewModule builds an implementation's module descriptor. A defective Spec
@@ -84,7 +93,11 @@ func NewModule(spec Spec) core.Module {
 			if err != nil {
 				return nil, err
 			}
-			return spec.newDatabase(ctx, reader, plugins, logger)
+			product, err := spec.newDatabase(ctx, reader, plugins, logger)
+			if err != nil {
+				return nil, err
+			}
+			return product, nil
 		},
 		Migrate: func(ctx context.Context, reg *core.Registry, instance any) error {
 			product, err := spec.ownProduct(instance)
@@ -229,11 +242,20 @@ func (s Spec) lock(cfg lockingConfig) MigrationLock {
 }
 
 func closeInstance(instance any) error {
-	handle, ok := deliveredHandle(instance)
-	if !ok {
-		return nil
+	product, isProduct := instance.(*database)
+	if !isProduct || product == nil {
+		handle, ok := deliveredHandle(instance)
+		if !ok {
+			return nil
+		}
+		return Close(handle)
 	}
-	return Close(handle)
+	handle, ok := deliveredHandle(product)
+	var closeErr error
+	if ok {
+		closeErr = Close(handle)
+	}
+	return errors.Join(closeErr, product.releaseExclusive())
 }
 
 // deliveredHandle takes the handle out of an instance of the capability, or reports nothing to release. The nil test is by reflection because a typed nil pointer in an interface is not the nil interface. The host's DB may panic, and a panic out of this cleanup would take the rollback's own error with it, so it is guarded here.
