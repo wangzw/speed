@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -18,8 +19,6 @@ import (
 
 	moderncsqlite "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
-
-	"github.com/vislake/speed/pkg/core/coretest"
 )
 
 var integritySentinels = []error{ErrCorrupt, ErrIO, ErrUnreadable, ErrHotJournal}
@@ -1150,42 +1149,86 @@ func createLargeIntegrityDatabase(t *testing.T, path string, rows, bodySize int)
 	)
 }
 
+// processReadBytes returns the bytes this process has read, from rchar in /proc/self/io.
+// The calling test must not call t.Parallel: rchar counts the whole process, and Go runs
+// no other test while a sequential top-level test runs.
+func processReadBytes(t *testing.T) int64 {
+	t.Helper()
+	data, err := os.ReadFile("/proc/self/io")
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			t.Skip("no /proc/self/io on this platform")
+		}
+		t.Fatalf("reading /proc/self/io: %v", err)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		value, ok := strings.CutPrefix(line, "rchar:")
+		if !ok {
+			continue
+		}
+		n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+		if err != nil {
+			t.Fatalf("parsing rchar in /proc/self/io: %v", err)
+		}
+		return n
+	}
+	t.Fatalf("/proc/self/io has no rchar line: %q", data)
+	return 0
+}
+
 // TestCheckIntegrityCanceledDuringCheck checks that canceling the context stops a long
-// integrity_check promptly with the context's error and leaves no descriptor behind.
+// integrity_check before it has done half the work of an uncanceled one, with the context's
+// error and no descriptor left behind.
 func TestCheckIntegrityCanceledDuringCheck(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "large.db")
 	createStart := time.Now()
 	createLargeIntegrityDatabase(t, path, 10000, 8192)
 	t.Logf("created the large database in %v", time.Since(createStart))
 
+	readBefore := processReadBytes(t)
 	fullStart := time.Now()
 	if err := CheckIntegrity(t.Context(), path); err != nil {
 		t.Fatalf("CheckIntegrity on the large database returned %v", err)
 	}
+	fullRead := processReadBytes(t) - readBefore
 	full := time.Since(fullStart)
-	t.Logf("full integrity check took %v", full)
+	t.Logf("full integrity check took %v and read %d bytes", full, fullRead)
 
-	// The full/40 deadline and full/12 bound meet at GATE_TIME_SCALE 12; one ignoring
-	// the context runs full and exceeds the bound.
-	timeout := full / 40
-	ctx, cancel := context.WithTimeout(t.Context(), timeout)
-	defer cancel()
-	started := time.Now()
-	err := CheckIntegrity(ctx, path)
-	took := time.Since(started)
-	t.Logf("integrity check with a %v deadline took %v", timeout, took)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("CheckIntegrity canceled mid-check returned %v, want context.DeadlineExceeded", err)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("statting the large database: %v", err)
 	}
-	requireNoSentinel(t, err)
-	if !strings.Contains(err.Error(), path) {
-		t.Errorf("error %v does not name the database path %s", err, path)
+	if fullRead < info.Size() {
+		t.Fatalf("the uncanceled check read %d bytes, below the database size %d; the byte count does not see SQLite's reads",
+			fullRead, info.Size())
 	}
-	if limit := coretest.DeclaredAgainst(t, 0, full/12, full); took > limit {
-		t.Errorf("CheckIntegrity with a %v deadline took %v, past the bound of %v; an uncanceled check takes %v",
-			timeout, took, limit, full)
+
+	for _, divisor := range []int{40, 8} {
+		t.Run(fmt.Sprintf("deadline full/%d", divisor), func(t *testing.T) {
+			timeout := full / time.Duration(divisor)
+			readBefore := processReadBytes(t)
+			ctx, cancel := context.WithTimeout(t.Context(), timeout)
+			defer cancel()
+			started := time.Now()
+			err := CheckIntegrity(ctx, path)
+			read := processReadBytes(t) - readBefore
+			took := time.Since(started)
+			t.Logf("integrity check with a %v deadline took %v and read %d bytes (%.1f%% of %d)",
+				timeout, took, read, 100*float64(read)/float64(fullRead), fullRead)
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("CheckIntegrity canceled mid-check returned %v, want context.DeadlineExceeded", err)
+			}
+			requireNoSentinel(t, err)
+			if !strings.Contains(err.Error(), path) {
+				t.Errorf("error %v does not name the database path %s", err, path)
+			}
+			if read >= fullRead/2 {
+				t.Errorf("CheckIntegrity with a %v deadline read %d bytes, at least half of the %d bytes an uncanceled check reads; it took %v, and an uncanceled check takes %v",
+					timeout, read, fullRead, took, full)
+			}
+			requireNoDescriptorFor(t, path, path+"-wal", path+"-shm", path+"-journal")
+		})
 	}
-	requireNoDescriptorFor(t, path, path+"-wal", path+"-shm", path+"-journal")
 }
 
 // TestCheckIntegrityClosesFileDescriptors checks that no file descriptor still points at the
