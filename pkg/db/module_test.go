@@ -16,6 +16,7 @@ import (
 	jsonformat "github.com/vislake/speed/pkg/config/format/json"
 	filesource "github.com/vislake/speed/pkg/config/source/file"
 	"github.com/vislake/speed/pkg/core"
+	"github.com/vislake/speed/pkg/core/coretest"
 
 	"github.com/vislake/speed/pkg/db/internal/dbsuite"
 )
@@ -291,6 +292,39 @@ func TestCloseReleasesThePoolBehindAnyInstanceOfTheCapability(t *testing.T) {
 				t.Errorf("the connection pool still answers after Close, so it was never released")
 			}
 		})
+	}
+}
+
+// TestCloseDoesNotWaitForAProductBuiltByAnotherModule checks that a product
+// another module's New built is closed without waiting even when it carries a
+// positive close-wait.
+func TestCloseDoesNotWaitForAProductBuiltByAnotherModule(t *testing.T) {
+	handle := dbsuite.OpenSQLite(t)
+	pool, err := handle.DB()
+	if err != nil {
+		t.Fatalf("taking the connection pool of the fixture: %v", err)
+	}
+	conn, err := pool.Conn(t.Context())
+	if err != nil {
+		t.Fatalf("holding the fixture's connection: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	wait := 2 * time.Second
+	product := &database{
+		spec:   rivalSpec(),
+		cfg:    lockingConfig{CloseWait: wait},
+		handle: handle,
+	}
+	started := time.Now()
+	if err := NewModule(probeSpec()).Close(t.Context(), core.New(), product); err != nil {
+		t.Fatalf("closing another module's product reported %v, want nil", err)
+	}
+	took := time.Since(started)
+	if limit := coretest.DeclaredAgainst(t, 0, 200*time.Millisecond, wait); took > limit {
+		t.Errorf("closing another module's product took %v, past the prompt bound of %v; "+
+			"an implementation that omits the ModuleName check waits its %v close-wait",
+			took, limit, wait)
 	}
 }
 
