@@ -101,10 +101,11 @@ type clientCommand struct {
 // no configuration and drives no lifecycle, with arguments and positional
 // arguments of its own.
 //
-// A node that already has subcommands, includes, a drive depth or a Describe
-// cannot become a client command, and a client command cannot take any of them
-// afterwards. These, and declaring Client twice on one node, panic: they are
-// programming errors at the call site, like a duplicate subcommand name.
+// A node that already has subcommands, includes, a drive depth, a prelude or a
+// Describe cannot become a client command, and a client command cannot take any
+// of them afterwards. These, and declaring Client twice on one node, panic:
+// they are programming errors at the call site, like a duplicate subcommand
+// name.
 func (c *Command) Client(spec ClientSpec, action ClientAction) {
 	switch {
 	case c.client != nil:
@@ -119,6 +120,9 @@ func (c *Command) Client(spec ClientSpec, action ClientAction) {
 	case c.hasDo:
 		panic(fmt.Sprintf("config: %s already declares Do, and a client command drives nothing. "+
 			"Declare the client command on a node without a drive depth", c.path()))
+	case c.prelude != nil:
+		panic(fmt.Sprintf("config: %s already declares Before, and a client command takes no "+
+			"prelude. Declare the client command on a node without a prelude", c.path()))
 	case c.described:
 		panic(fmt.Sprintf("config: %s already declares Describe, and a client command takes its "+
 			"texts from ClientSpec. Declare the client command on a node that has not been "+
