@@ -4113,9 +4113,9 @@ func TestSubscriptionSourceEndReason(t *testing.T) {
 				}
 				frames := requireFrames(t, rec, "active", "event", "terminated", "end")
 				terminated := frames[2].reason
-				if terminated == nil || terminated.Code != streamNotFoundCode {
+				if terminated == nil || terminated.Code != eventsclient.CodeNotFound {
 					t.Fatalf("the terminated reason is %v, want code %d",
-						terminated, streamNotFoundCode)
+						terminated, eventsclient.CodeNotFound)
 				}
 				if terminated.Message != "the event source has ended" {
 					t.Errorf("the terminated message is %q, want the unchanged text",
@@ -4220,9 +4220,9 @@ func TestSubscriptionOpeningSourceEndReason(t *testing.T) {
 					if result.refused == nil {
 						t.Fatal("run returned no refusal")
 					}
-					if result.refused.Code != streamNotFoundCode {
+					if result.refused.Code != eventsclient.CodeNotFound {
 						t.Errorf("the refusal code is %d, want %d",
-							result.refused.Code, streamNotFoundCode)
+							result.refused.Code, eventsclient.CodeNotFound)
 					}
 					if result.refused.Message != "the event source has ended" {
 						t.Errorf("the refusal message is %q, want the unchanged text",

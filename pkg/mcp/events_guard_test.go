@@ -292,7 +292,7 @@ func TestGuardContentTypeChangedAfterWriteHeaderGivesNoReason(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the guard run returned %v", err)
 	}
-	if ruling.refusal == nil || ruling.refusal.Code != guardForbiddenCode {
+	if ruling.refusal == nil || ruling.refusal.Code != eventsclient.CodeForbidden {
 		t.Fatalf("the verdict is %+v, want the Forbidden refusal", ruling)
 	}
 	if ruling.reason != "" || ruling.reasonCause != "" {
@@ -988,31 +988,31 @@ func TestGuardProblemTypeIsTheOpeningRefusalReason(t *testing.T) {
 	}{
 		{
 			name: "bad request", status: nethttp.StatusBadRequest,
-			contentType: "application/problem+json", code: guardInvalidParamsCode,
+			contentType: "application/problem+json", code: eventsclient.CodeInvalidParams,
 		},
 		{
 			name: "unauthorized", status: nethttp.StatusUnauthorized,
-			contentType: "application/problem+json", code: guardForbiddenCode,
+			contentType: "application/problem+json", code: eventsclient.CodeForbidden,
 		},
 		{
 			name: "forbidden", status: nethttp.StatusForbidden,
-			contentType: "application/problem+json", code: guardForbiddenCode,
+			contentType: "application/problem+json", code: eventsclient.CodeForbidden,
 		},
 		{
 			name: "not found", status: nethttp.StatusNotFound,
-			contentType: "application/problem+json", code: guardForbiddenCode,
+			contentType: "application/problem+json", code: eventsclient.CodeForbidden,
 		},
 		{
 			name: "gone", status: nethttp.StatusGone,
-			contentType: "application/problem+json", code: guardForbiddenCode,
+			contentType: "application/problem+json", code: eventsclient.CodeForbidden,
 		},
 		{
 			name: "unprocessable entity", status: nethttp.StatusUnprocessableEntity,
-			contentType: "application/problem+json", code: guardInvalidParamsCode,
+			contentType: "application/problem+json", code: eventsclient.CodeInvalidParams,
 		},
 		{
 			name: "media type with parameters and mixed case", status: nethttp.StatusForbidden,
-			contentType: "Application/Problem+JSON; charset=utf-8", code: guardForbiddenCode,
+			contentType: "Application/Problem+JSON; charset=utf-8", code: eventsclient.CodeForbidden,
 		},
 	}
 	const (
@@ -1068,13 +1068,13 @@ func TestGuardProblemTypeIsTheTerminationReason(t *testing.T) {
 		status int
 		code   int64
 	}{
-		{name: "bad request", status: nethttp.StatusBadRequest, code: guardInvalidParamsCode},
-		{name: "forbidden", status: nethttp.StatusForbidden, code: guardForbiddenCode},
-		{name: "not found", status: nethttp.StatusNotFound, code: guardForbiddenCode},
-		{name: "gone", status: nethttp.StatusGone, code: guardForbiddenCode},
+		{name: "bad request", status: nethttp.StatusBadRequest, code: eventsclient.CodeInvalidParams},
+		{name: "forbidden", status: nethttp.StatusForbidden, code: eventsclient.CodeForbidden},
+		{name: "not found", status: nethttp.StatusNotFound, code: eventsclient.CodeForbidden},
+		{name: "gone", status: nethttp.StatusGone, code: eventsclient.CodeForbidden},
 		{
 			name: "unprocessable entity", status: nethttp.StatusUnprocessableEntity,
-			code: guardInvalidParamsCode,
+			code: eventsclient.CodeInvalidParams,
 		},
 	}
 	const problemType = "urn:test:terminated"
@@ -1145,7 +1145,7 @@ func TestGuardProblemTypeIsTheTerminationReason(t *testing.T) {
 				}
 				ended := findSubscriptionLog(t, logs, "mcp: an event subscription has ended", "INFO")
 				wantEnd := "access_lost"
-				if tc.code == guardInvalidParamsCode {
+				if tc.code == eventsclient.CodeInvalidParams {
 					wantEnd = "invalid_arguments"
 				}
 				if ended["reason"] != wantEnd {
@@ -1175,14 +1175,14 @@ func TestGuardProblemDocumentUsabilityBoundary(t *testing.T) {
 		status int
 		code   int64
 	}{
-		{name: "bad request", status: nethttp.StatusBadRequest, code: guardInvalidParamsCode},
-		{name: "unauthorized", status: nethttp.StatusUnauthorized, code: guardForbiddenCode},
-		{name: "forbidden", status: nethttp.StatusForbidden, code: guardForbiddenCode},
-		{name: "not found", status: nethttp.StatusNotFound, code: guardForbiddenCode},
-		{name: "gone", status: nethttp.StatusGone, code: guardForbiddenCode},
+		{name: "bad request", status: nethttp.StatusBadRequest, code: eventsclient.CodeInvalidParams},
+		{name: "unauthorized", status: nethttp.StatusUnauthorized, code: eventsclient.CodeForbidden},
+		{name: "forbidden", status: nethttp.StatusForbidden, code: eventsclient.CodeForbidden},
+		{name: "not found", status: nethttp.StatusNotFound, code: eventsclient.CodeForbidden},
+		{name: "gone", status: nethttp.StatusGone, code: eventsclient.CodeForbidden},
 		{
 			name: "unprocessable entity", status: nethttp.StatusUnprocessableEntity,
-			code: guardInvalidParamsCode,
+			code: eventsclient.CodeInvalidParams,
 		},
 	}
 	cases := []struct {
@@ -1379,15 +1379,15 @@ func TestGuardRefusalsWithoutAReplayCarryNoReason(t *testing.T) {
 	}{
 		{
 			name: "no bound tenant", authed: false,
-			arguments: json.RawMessage(`{"task":"42"}`), wantCode: guardForbiddenCode,
+			arguments: json.RawMessage(`{"task":"42"}`), wantCode: eventsclient.CodeForbidden,
 		},
 		{
 			name: "arguments are not a JSON object", authed: true,
-			arguments: json.RawMessage(`[]`), wantCode: guardInvalidParamsCode,
+			arguments: json.RawMessage(`[]`), wantCode: eventsclient.CodeInvalidParams,
 		},
 		{
 			name: "arguments miss the required path value", authed: true,
-			arguments: json.RawMessage(`{}`), wantCode: guardInvalidParamsCode,
+			arguments: json.RawMessage(`{}`), wantCode: eventsclient.CodeInvalidParams,
 		},
 	}
 	for _, tc := range cases {
@@ -1524,8 +1524,8 @@ func TestRecheckRefusalCarriesTheProblemType(t *testing.T) {
 		}
 		frames := requireFrames(t, rec, "active", "terminated", "end")
 		terminated := frames[1].reason
-		if terminated == nil || terminated.Code != guardForbiddenCode {
-			t.Fatalf("the terminated error is %+v, want code %d", terminated, guardForbiddenCode)
+		if terminated == nil || terminated.Code != eventsclient.CodeForbidden {
+			t.Fatalf("the terminated error is %+v, want code %d", terminated, eventsclient.CodeForbidden)
 		}
 		data, ok := errorReasonData(t, terminated)
 		if !ok {
