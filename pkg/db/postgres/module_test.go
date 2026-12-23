@@ -28,6 +28,7 @@ var sharedItems = []string{
 	"conn-max-lifetime",
 	"encryption-key",
 	"encryption-retired-keys",
+	"slow-statement-threshold",
 }
 
 // TestPostgresModuleShape holds the descriptor this subpackage registers to the

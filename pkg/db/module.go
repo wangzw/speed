@@ -184,6 +184,11 @@ func (s Spec) prepare(reader config.Reader) (core.Enablement, error) {
 			"but one fails: set it to a positive duration", s.ModuleName, s.ConfigNamespace,
 			MigrationLockTimeoutKey, cfg.MigrationLockTimeout)
 	}
+	if cfg.SlowStatementThreshold < 0 {
+		return core.Enablement{}, fmt.Errorf("%s: %s.%s is %s, and a negative bound has no meaning: "+
+			"set it to a positive duration, or to 0s to write no slow-statement record",
+			s.ModuleName, s.ConfigNamespace, SlowStatementThresholdKey, cfg.SlowStatementThreshold)
+	}
 	return core.Enablement{State: core.StateEnabled}, nil
 }
 

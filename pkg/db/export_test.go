@@ -33,3 +33,14 @@ func SlowAfter(handle *gorm.DB, threshold time.Duration) *gorm.DB {
 	l.slow = threshold
 	return handle.Session(&gorm.Session{Logger: l})
 }
+
+// SlowThreshold is the bound past which handle's statement logger writes a slow statement, for
+// the external test package.
+func SlowThreshold(handle *gorm.DB) time.Duration {
+	l, ok := handle.Logger.(statementLogger)
+	if !ok {
+		panic(fmt.Sprintf("db: the handle carries a %T, and only a handle this package opened carries "+
+			"the statement logger", handle.Logger))
+	}
+	return l.slow
+}

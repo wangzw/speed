@@ -215,7 +215,11 @@ The API is the package's godoc, the root package's and each subpackage's. Read
   no logger answers with a logger derived from the process default one, which
   the log package's public interface cannot tell from an injected logger, and an
   injected logger's `module` is its injector's. The guarantees of no bound or read value, no error
-  text and no `Scan` text are those of a statement's record. GORM's own
+  text and no `Scan` text are those of a statement's record. The one input item
+  of this logger is `slow-statement-threshold` (`SlowStatementThresholdKey`,
+  default 200ms): a statement slower than it is a `slow statement` record, `0s`
+  writes none, a negative value fails `Prepare`, and `Open`'s connections share
+  the product's value; it changes no other record. GORM's own
   messages, `gorm info`, `gorm warning` and `gorm error`, are GORM's text with
   its data formatted in, `detail`: the error text GORM reports and, for a model
   the migrator cannot parse, the model value the caller handed over, with the

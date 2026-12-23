@@ -20,8 +20,10 @@ func openHandle(ctx context.Context, spec Spec, cfg lockingConfig, logger *slog.
 		classify:  spec.ConstraintViolation,
 		busy:      spec.Busy,
 	}
+	statements := newStatementLogger(logger)
+	statements.slow = cfg.SlowStatementThreshold
 	session, err := gorm.Open(dialector, &gorm.Config{
-		DisableAutomaticPing: true, TranslateError: true, Logger: newStatementLogger(logger),
+		DisableAutomaticPing: true, TranslateError: true, Logger: statements,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: opening a %s connection failed: %w",

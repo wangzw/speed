@@ -30,7 +30,16 @@ type lockingConfig struct {
 	Config
 	// MigrationLockTimeout bounds the wait for the migration mutex; past it the
 	// startup fails with ErrMigrationLockTimeout. It has to be positive.
-	MigrationLockTimeout time.Duration `config:"migration-lock-timeout"`
+	MigrationLockTimeout   time.Duration `config:"migration-lock-timeout"`
+	SlowStatementThreshold time.Duration `config:"slow-statement-threshold"`
+}
+
+// slowStatementConfig is the schema prototype for an implementation that supplies
+// no migration mutex: every engine declares the slow-statement threshold, while
+// migration-lock-timeout follows the mutex.
+type slowStatementConfig struct {
+	Config
+	SlowStatementThreshold time.Duration `config:"slow-statement-threshold"`
 }
 
 const (
@@ -44,6 +53,12 @@ const (
 
 // MigrationLockTimeoutKey names the input item bounding the wait for the migration mutex, relative to an implementation's configuration namespace.
 const MigrationLockTimeoutKey = "migration-lock-timeout"
+
+// SlowStatementThresholdKey names the input item bounding how long a statement
+// runs before it is written as slow, relative to an implementation's
+// configuration namespace. Its default is 200ms; a negative value is refused by
+// Prepare, and a value of 0 writes no slow-statement record.
+const SlowStatementThresholdKey = "slow-statement-threshold"
 
 const (
 	defaultMaxOpenConns    = 25
@@ -59,7 +74,8 @@ func (s Spec) defaults() lockingConfig {
 			MaxIdleConns:    defaultMaxIdleConns,
 			ConnMaxLifetime: defaultConnMaxLifetime,
 		},
-		MigrationLockTimeout: s.DefaultMigrationLockTimeout,
+		MigrationLockTimeout:   s.DefaultMigrationLockTimeout,
+		SlowStatementThreshold: slowStatement,
 	}
 }
 
@@ -68,7 +84,10 @@ func (s Spec) defaults() lockingConfig {
 // must not appear in a process listing.
 func (s Spec) schema() config.Schema {
 	proto := s.defaults()
-	mount := config.Mount{Value: &proto.Config}
+	mount := config.Mount{Value: &slowStatementConfig{
+		Config:                 proto.Config,
+		SlowStatementThreshold: proto.SlowStatementThreshold,
+	}}
 	items := map[string]config.Item{
 		dsnKey: {
 			Sensitive: true,
@@ -96,6 +115,10 @@ func (s Spec) schema() config.Schema {
 			Sensitive: true,
 			Description: "root keys that are no longer written with and still decrypt what they " +
 				"wrote, given as a list",
+		},
+		SlowStatementThresholdKey: {
+			Description: "how long a statement runs before it is written as slow, a non-negative " +
+				"duration written with a unit, such as 200ms; 0s writes no slow-statement record",
 		},
 	}
 	if s.NewMigrationLock != nil {

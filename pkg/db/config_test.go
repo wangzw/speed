@@ -2,6 +2,7 @@ package db
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -114,6 +115,99 @@ func TestConfiguredPoolParametersOverrideTheDefaults(t *testing.T) {
 	}
 }
 
+// TestSlowStatementThresholdIsDeclaredForEveryEngine checks that both engines declare the item with a description.
+func TestSlowStatementThresholdIsDeclaredForEveryEngine(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		spec Spec
+	}{
+		{"postgres", specWithMutex()},
+		{"sqlite", specWithoutMutex()},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			item, declared := c.spec.schema().Items[SlowStatementThresholdKey]
+			if !declared {
+				t.Fatalf("%s.%s is not declared", c.spec.ConfigNamespace, SlowStatementThresholdKey)
+			}
+			if item.Description == "" {
+				t.Errorf("%s.%s is declared without a description", c.spec.ConfigNamespace,
+					SlowStatementThresholdKey)
+			}
+		})
+	}
+}
+
+// TestSlowStatementThresholdDefaultsAndReadsConfiguredValues checks the default and that 1s and 0s read back as written for both engines.
+func TestSlowStatementThresholdDefaultsAndReadsConfiguredValues(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		spec    Spec
+		section string
+	}{
+		{"postgres", specWithMutex(), "postgres"},
+		{"sqlite", specWithoutMutex(), "sqlite"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			read := func(value string) lockingConfig {
+				t.Helper()
+				body := fmt.Sprintf(`{"db":{%q:{"dsn":"x"}}}`, c.section)
+				if value != "" {
+					body = fmt.Sprintf(`{"db":{%q:{"dsn":"x",%q:%q}}}`, c.section, SlowStatementThresholdKey, value)
+				}
+				cfg, err := c.spec.read(readerFor(t, c.spec, body))
+				if err != nil {
+					t.Fatalf("reading %s %q: %v", SlowStatementThresholdKey, value, err)
+				}
+				return cfg
+			}
+
+			absent := read("")
+			if absent.SlowStatementThreshold != 200*time.Millisecond {
+				t.Errorf("%s defaults to %v, want 200ms", SlowStatementThresholdKey, absent.SlowStatementThreshold)
+			}
+			if got := read("1s").SlowStatementThreshold; got != time.Second {
+				t.Errorf("%s configured as 1s read back as %v", SlowStatementThresholdKey, got)
+			}
+			zero := read("0s")
+			if zero.SlowStatementThreshold != 0 {
+				t.Errorf("%s configured as 0s read back as %v, want 0", SlowStatementThresholdKey,
+					zero.SlowStatementThreshold)
+			}
+			if zero.SlowStatementThreshold == absent.SlowStatementThreshold {
+				t.Errorf("%s configured as 0s is indistinguishable from an absent key", SlowStatementThresholdKey)
+			}
+		})
+	}
+}
+
+// TestANegativeSlowStatementThresholdFailsTheStartup checks that Prepare rejects a negative threshold naming the item for both engines.
+func TestANegativeSlowStatementThresholdFailsTheStartup(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		spec      Spec
+		section   string
+		namespace string
+	}{
+		{"postgres", specWithMutex(), "postgres", postgresNamespace},
+		{"sqlite", specWithoutMutex(), "sqlite", sqliteNamespace},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			body := fmt.Sprintf(`{"db":{%q:{"dsn":"x",%q:"-1ms"}}}`, c.section, SlowStatementThresholdKey)
+			_, err := c.spec.prepare(readerFor(t, c.spec, body))
+			if err == nil {
+				t.Fatalf("Prepare accepted a negative %s", SlowStatementThresholdKey)
+			}
+			if want := c.namespace + "." + SlowStatementThresholdKey; !strings.Contains(err.Error(), want) {
+				t.Errorf("the refusal does not name %s: %v", want, err)
+			}
+			zero := fmt.Sprintf(`{"db":{%q:{"dsn":"x",%q:"0s"}}}`, c.section, SlowStatementThresholdKey)
+			if _, err := c.spec.prepare(readerFor(t, c.spec, zero)); err != nil {
+				t.Errorf("Prepare refused 0s for %s: %v", SlowStatementThresholdKey, err)
+			}
+		})
+	}
+}
+
 // TestDurationItemsRejectBareNumber pins that a duration is written with a unit.
 func TestDurationItemsRejectBareNumber(t *testing.T) {
 	for _, c := range []struct {
@@ -122,6 +216,7 @@ func TestDurationItemsRejectBareNumber(t *testing.T) {
 	}{
 		{connMaxLifetimeKey, `{"db":{"postgres":{"dsn":"x","conn-max-lifetime":1800}}}`},
 		{MigrationLockTimeoutKey, `{"db":{"postgres":{"dsn":"x","migration-lock-timeout":300}}}`},
+		{SlowStatementThresholdKey, `{"db":{"postgres":{"dsn":"x","slow-statement-threshold":300}}}`},
 	} {
 		t.Run(c.item, func(t *testing.T) {
 			spec := specWithMutex()

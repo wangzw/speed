@@ -261,6 +261,7 @@ func Snapshot(ctx context.Context, dsn, target string) error
 | `max-open-conns` | 连接池的最大连接数 | 25 |
 | `max-idle-conns` | 连接池保留的空闲连接数 | 5 |
 | `conn-max-lifetime` | 一条连接的最长寿命 | 30 分钟 |
+| `slow-statement-threshold` | 慢语句的界：耗时超过它的语句写成 Warn 记录，`0s` 表示不写慢语句记录，不能为负 | 200 毫秒 |
 | `encryption-key` | 派生加密与盲索引子密钥的当前根密钥，不短于 14 字节，标为敏感 | 无 |
 | `encryption-retired-keys` | 仍用于解密的退役根密钥，标为敏感 | 空 |
 
@@ -290,7 +291,7 @@ func Snapshot(ctx context.Context, dsn, target string) error
 
 **凭据的登记。** 本模块在 `New` 里把配置里承载凭据的值登记为日志的字面量匹配器：`dsn`，以及 `encryption-key` 与 `encryption-retired-keys` 的每一项。登记发生在取得日志功能之后、`Named` 之前，照 [log](design-log.md) 的取用顺序（先取日志功能、再登记、最后 `Named`）`Named` 绑定的模块名属性才会被这条规则约束（[ADR-log-secret-redaction](../../adr/adr-log-secret-redaction.md)）。登记落在根包的 `New` 里，两个方言相同。`dsn` 不写入本模块自己写出的记录是一条纪律，登记是另一件事：进程内别处写出的记录里出现的 `dsn` 也被遮蔽。标记 `Sensitive` 不代为登记：`config` 只约束它自己的输出（[config](design-config.md)）；本模块漏登记则这些值在日志里以明文出现而不报错。
 
-**去向与级别。** 记录写到哪里、从哪一级写、什么格式，是这个 logger 的配置；遮蔽什么，取决于各模块向日志模块登记的脱敏规则。本模块不为它们设配置项：装配带着日志模块时，日志配置的 `outputs` 为空表，这些记录不写到任何地方；装配没有日志模块时，记录写进程根 logger 的标准输出，日志配置的 `outputs` 不改变它。GORM 的 Info、Warn、Error 与 slog 的同名级别一一对应：失败的语句是 Error 记录，慢于 200ms 的语句是 Warn 记录，`LogMode(logger.Info)` 派生的会话（`Debug` 即是）里其余的每一条语句是 Info 记录。错误是 GORM 的查不到行（`errors.Is(err, gorm.ErrRecordNotFound)`）或上下文被取消（`errors.Is(err, context.Canceled)`）、不带别的类别的语句不算失败，按没有出错的语句写：慢于 200ms 是 Warn 记录，`Debug` 会话里是 Info 记录，其余不写；期限到了（`context.DeadlineExceeded`）仍是失败；错误原样交给调用方（[ADR-db-logging](../../adr/adr-db-logging.md)）。`Debug` 会话的语句因而在日志配置的默认级别下看得见，级别高于 info 时持有的 logger 不写它们，高于 warn 时慢语句也不写。持有的 logger 判为不写的记录，语句的文本不渲染；`DB.Scan` 除外：它让方言在询问 logger 之前就把语句连同值渲染成文本，不论记录写不写，随后把文本丢掉，值只在这一刻存在于内存里，不写到任何地方。
+**去向与级别。** 记录写到哪里、从哪一级写、什么格式，是这个 logger 的配置；遮蔽什么，取决于各模块向日志模块登记的脱敏规则。本模块不为它们设配置项，慢语句的界除外，那是配置一节的 `slow-statement-threshold`：装配带着日志模块时，日志配置的 `outputs` 为空表，这些记录不写到任何地方；装配没有日志模块时，记录写进程根 logger 的标准输出，日志配置的 `outputs` 不改变它。GORM 的 Info、Warn、Error 与 slog 的同名级别一一对应：失败的语句是 Error 记录，慢于 `slow-statement-threshold`（默认 200ms）的语句是 Warn 记录，`LogMode(logger.Info)` 派生的会话（`Debug` 即是）里其余的每一条语句是 Info 记录。错误是 GORM 的查不到行（`errors.Is(err, gorm.ErrRecordNotFound)`）或上下文被取消（`errors.Is(err, context.Canceled)`）、不带别的类别的语句不算失败，按没有出错的语句写：慢于界是 Warn 记录，`Debug` 会话里是 Info 记录，其余不写；界为 0 时不写慢语句记录，这样的语句与别的语句一样，只在 `Debug` 会话里写成 Info 记录；期限到了（`context.DeadlineExceeded`）仍是失败；错误原样交给调用方（[ADR-db-logging](../../adr/adr-db-logging.md)）。`Debug` 会话的语句因而在日志配置的默认级别下看得见，级别高于 info 时持有的 logger 不写它们，高于 warn 时慢语句也不写。持有的 logger 判为不写的记录，语句的文本不渲染；`DB.Scan` 除外：它让方言在询问 logger 之前就把语句连同值渲染成文本，不论记录写不写，随后把文本丢掉，值只在这一刻存在于内存里，不写到任何地方。
 
 **记录的词汇。** 消息是固定的词，变化的内容都在属性里：
 
@@ -303,7 +304,7 @@ func Snapshot(ctx context.Context, dsn, target string) error
 | `unknown migrations check skipped` | Warn | `module`、`error`（见迁移的应用） |
 | `gorm info`、`gorm warning`、`gorm error` | Info、Warn、Error | `detail`、`caller` |
 
-`classes` 是失败语句的错误带着的类别，一个也不带时省略；`threshold` 是慢语句的界；`elapsed` 是语句耗时；`rows` 是语句影响的行数，GORM 没有计数时省略；`statement` 是语句的文本，没有构造出文本时省略；`caller` 是发出语句的调用点，写作 `文件:行号`，取不到时省略；`detail` 是 GORM 自己的消息连同它的格式实参格式化成的文本，去掉末尾的换行。`elapsed` 与 `threshold` 是 slog 的时长：文本目的地写成带单位的形式，如 `146.375µs`、`200ms`，JSON 目的地写成整数纳秒。失败的语句同时慢于界时写成 `statement failed`。错误只是查不到行的语句不写成 `statement failed`，慢于界时写成 `slow statement`。语句的文本与 GORM 自己的消息放在属性里而不放进消息：日志模块的脱敏判属性，不判消息（见 [log](design-log.md)）。
+`classes` 是失败语句的错误带着的类别，一个也不带时省略；`threshold` 是慢语句的界，取配置里的 `slow-statement-threshold`；`elapsed` 是语句耗时；`rows` 是语句影响的行数，GORM 没有计数时省略；`statement` 是语句的文本，没有构造出文本时省略；`caller` 是发出语句的调用点，写作 `文件:行号`，取不到时省略；`detail` 是 GORM 自己的消息连同它的格式实参格式化成的文本，去掉末尾的换行。`elapsed` 与 `threshold` 是 slog 的时长：文本目的地写成带单位的形式，如 `146.375µs`、`200ms`，JSON 目的地写成整数纳秒。失败的语句同时慢于界时写成 `statement failed`。错误只是查不到行的语句不写成 `statement failed`，慢于界时写成 `slow statement`。语句的文本与 GORM 自己的消息放在属性里而不放进消息：日志模块的脱敏判属性，不判消息（见 [log](design-log.md)）。
 
 每条记录报出发出语句的调用点，与 GORM 的默认 logger 报的相同：记录自带这一帧作为调用位置，开了源码位置输出的 handler 读它；同时写成 `caller` 属性，不依赖处理链是否输出源码位置。
 

@@ -1032,6 +1032,77 @@ func TestASlowStatementCarriesTheThresholdItExceeded(t *testing.T) {
 	})
 }
 
+// TestASlowStatementThresholdOfZeroWritesNoSlowRecord checks that a bound of 0 turns slow-statement
+// records off: no statement is slow, an Info session writes the statement record, and failures,
+// lookups and cancelled statements keep their own records.
+func TestASlowStatementThresholdOfZeroWritesNoSlowRecord(t *testing.T) {
+	const zero = time.Duration(0)
+	t.Run("a statement at Warn writes nothing", func(t *testing.T) {
+		rec := &recordingHandler{}
+		directLogger(rec, logger.Warn, zero).Trace(t.Context(), began(emissionTook), rec.statement("SELECT 1", 1), nil)
+		if records := rec.written(); len(records) != 0 {
+			t.Fatalf("%d records were written with a bound of 0, want none:\n%s", len(records),
+				everythingOf(records))
+		}
+	})
+
+	t.Run("a statement in an Info session writes the statement record", func(t *testing.T) {
+		rec := &recordingHandler{}
+		directLogger(rec, logger.Info, zero).Trace(t.Context(), began(emissionTook), rec.statement("SELECT 1", 1), nil)
+		records := rec.written()
+		if len(records) != 1 {
+			t.Fatalf("%d records were written for a statement with a bound of 0, want one:\n%s", len(records),
+				everythingOf(records))
+		}
+		attrs := expectRecord(t, records[0], "statement", 0)
+		if threshold, carried := attrs["threshold"]; carried {
+			t.Errorf("the statement record carries the threshold %v, and no slow bound is set", threshold)
+		}
+	})
+
+	t.Run("a failed statement past any bound stays a failure", func(t *testing.T) {
+		rec := &recordingHandler{}
+		directLogger(rec, logger.Warn, zero).Trace(t.Context(), began(emissionTook),
+			rec.statement("SELECT failed", 1), errors.New("refused"))
+		records := rec.written()
+		if len(records) != 1 {
+			t.Fatalf("%d records were written for a failed statement, want one:\n%s", len(records),
+				everythingOf(records))
+		}
+		attrs := expectRecord(t, records[0], "statement failed", 0)
+		if threshold, carried := attrs["threshold"]; carried {
+			t.Errorf("the failure carries the threshold %v, and a failure is no slow statement", threshold)
+		}
+	})
+
+	for _, c := range []struct {
+		name string
+		err  error
+	}{
+		{"a lookup that found no row", gorm.ErrRecordNotFound},
+		{"a cancelled statement", context.Canceled},
+	} {
+		t.Run(c.name+" at Warn writes nothing", func(t *testing.T) {
+			rec := &recordingHandler{}
+			directLogger(rec, logger.Warn, zero).Trace(t.Context(), began(emissionTook), rec.statement("SELECT ?", -1), c.err)
+			if records := rec.written(); len(records) != 0 {
+				t.Fatalf("%d records were written with a bound of 0, want none:\n%s", len(records),
+					everythingOf(records))
+			}
+		})
+		t.Run(c.name+" in an Info session writes the statement record", func(t *testing.T) {
+			rec := &recordingHandler{}
+			directLogger(rec, logger.Info, zero).Trace(t.Context(), began(emissionTook), rec.statement("SELECT ?", -1), c.err)
+			records := rec.written()
+			if len(records) != 1 {
+				t.Fatalf("%d records were written with a bound of 0, want one:\n%s", len(records),
+					everythingOf(records))
+			}
+			expectRecord(t, records[0], "statement", 0)
+		})
+	}
+}
+
 // TestRowsAreLeftOutWhenGORMCountedNone checks that rows is the reported count and is absent only
 // when GORM reports -1.
 func TestRowsAreLeftOutWhenGORMCountedNone(t *testing.T) {

@@ -15,8 +15,8 @@ import (
 	"gorm.io/gorm/utils"
 )
 
-// slowStatement is how long a statement runs before it is written as slow: the
-// threshold of GORM's default logger.
+// slowStatement is the default bound past which a statement is written as slow:
+// the threshold of GORM's default logger.
 const slowStatement = 200 * time.Millisecond
 
 // scanFinisher is the run-time name of (*DB).Scan, which hands Trace a statement
@@ -92,7 +92,7 @@ func (l statementLogger) Trace(ctx context.Context, begin time.Time, fc func() (
 	switch {
 	case err != nil && !onlyRecordNotFound(err) && !onlyContextCanceled(err) && l.level >= logger.Error:
 		level, message = slog.LevelError, "statement failed"
-	case elapsed > l.slow && l.level >= logger.Warn:
+	case l.slow > 0 && elapsed > l.slow && l.level >= logger.Warn:
 		level, message = slog.LevelWarn, "slow statement"
 	case l.level == logger.Info:
 		level, message = slog.LevelInfo, "statement"

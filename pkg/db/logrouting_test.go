@@ -634,6 +634,93 @@ func TestTheRecordsOfTheStatementsReachTheConfiguredDestination(t *testing.T) {
 	}
 }
 
+// TestTheConfiguredSlowStatementThresholdReachesBothHandles checks that the configured threshold
+// decides what the delivered handle and a handle from Open write as slow statements.
+func TestTheConfiguredSlowStatementThresholdReachesBothHandles(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		threshold     string
+		slow          bool
+		wantThreshold time.Duration
+	}{
+		{"1ns marks statements slow", "1ns", true, time.Nanosecond},
+		{"0s writes no slow statement", "0s", false, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "log.json")
+			body := fmt.Sprintf(
+				`{"db":{"testhost":{"dsn":%q,"slow-statement-threshold":%q}},`+
+					`"log":{"outputs":[{"to":"file","format":"json","path":%q}]}}`,
+				filepath.Join(dir, "host.db"), c.threshold, path)
+			h, err := startHost(t, sqliteSpec(), body, log.Module())
+			if err != nil {
+				t.Fatalf("starting a host over the log module: %v", err)
+			}
+
+			sources := []struct {
+				name   string
+				handle func(*testing.T, *host) *gorm.DB
+			}{
+				{"the delivered handle", func(_ *testing.T, h *host) *gorm.DB { return h.Instance.DB() }},
+				{"a handle from Open", openedHandle},
+			}
+			callers := make([]string, 0, len(sources))
+			for _, source := range sources {
+				handle := source.handle(t, h)
+				if got := db.SlowThreshold(handle); got != c.wantThreshold {
+					t.Errorf("the statement threshold of %s is %v, want %v", source.name, got, c.wantThreshold)
+				}
+				quiet := handle.Session(&gorm.Session{Logger: logger.Discard})
+				if err := quiet.Exec(createNotes).Error; err != nil {
+					t.Fatalf("creating the table the statement writes to on %s: %v", source.name, err)
+				}
+				callers = append(callers, thisFile+":"+strconv.Itoa(nextCallLine()))
+				if err := handle.WithContext(t.Context()).Exec(insertNote, slowValue).Error; err != nil {
+					t.Fatalf("writing a row on %s: %v", source.name, err)
+				}
+			}
+
+			file := readLog(t, path)
+			own := file.statementRecords()
+			if !c.slow {
+				if len(own) != 0 {
+					t.Fatalf("the log file holds %d records for the statements the case issued with threshold %s, "+
+						"want none:\n%s", len(own), c.threshold, file.raw)
+				}
+				return
+			}
+			if len(own) != len(sources) {
+				t.Fatalf("the log file holds %d records for the statements the case issued, want %d:\n%s",
+					len(own), len(sources), file.raw)
+			}
+			for i, record := range own {
+				if got := str(record, "level"); got != "WARN" {
+					t.Errorf("the statement of %s is written at %s, want WARN", sources[i].name, got)
+				}
+				if got := str(record, "msg"); got != "slow statement" {
+					t.Errorf("the statement of %s is written as %q, want \"slow statement\"", sources[i].name, got)
+				}
+				if got := str(record, "statement"); got != insertNote {
+					t.Errorf("the statement of %s carries %q, want %q", sources[i].name, got, insertNote)
+				}
+				if got := str(record, "caller"); got != callers[i] {
+					t.Errorf("the statement of %s carries caller %q, want %q", sources[i].name, got, callers[i])
+				}
+				if got := record["threshold"]; got != float64(time.Nanosecond) {
+					t.Errorf("the statement of %s carries threshold %v, want %d nanosecond",
+						sources[i].name, got, time.Nanosecond)
+				}
+			}
+			for _, value := range routingValues {
+				if strings.Contains(file.raw, value) {
+					t.Errorf("the log file carries the bound value %q:\n%s", value, file.raw)
+				}
+			}
+		})
+	}
+}
+
 // TestAMessageOfGORMsOwnIsWrittenWithItsDetail holds the other kind of record the logger writes.
 func TestAMessageOfGORMsOwnIsWrittenWithItsDetail(t *testing.T) {
 	h, path := startLogged(t, "")
