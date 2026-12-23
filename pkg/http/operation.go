@@ -55,6 +55,29 @@ type OperationDescriptor struct {
 	Responses []Response
 }
 
+// RouteOperation registers op's declared route on e: the descriptor's method and the
+// path s.ResolvePath gives for its path, with handlers handed to e.Route. It panics
+// when e or op is nil or the descriptor's method or path is empty; every other
+// refusal is Route's own. It compares nothing else: not s.Endpoint with e, not the
+// handlers with op, and it does not require every declared operation to be
+// registered.
+func RouteOperation(e Endpoint, s Spec, op Declared, handlers ...gin.HandlerFunc) {
+	if op == nil {
+		panic("http: RouteOperation was given a nil operation, which has no operation ID")
+	}
+	d := op.Descriptor()
+	if e == nil {
+		panic(fmt.Sprintf("http: RouteOperation was given a nil endpoint to register operation %q on", d.ID))
+	}
+	if d.Method == "" {
+		panic(fmt.Sprintf("http: RouteOperation cannot register operation %q: its descriptor has an empty method", d.ID))
+	}
+	if d.Path == "" {
+		panic(fmt.Sprintf("http: RouteOperation cannot register operation %q: its descriptor has an empty path", d.ID))
+	}
+	e.Route(d.Method, s.ResolvePath(d.Path), handlers...)
+}
+
 // Operation is one operation a module serves, bound to its handler's types: In is
 // the handler's input and Out its success body.
 type Operation[In, Out any] struct {

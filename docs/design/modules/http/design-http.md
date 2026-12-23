@@ -275,6 +275,16 @@ func ExportTool(t Tool) OperationOption
 
 `Spec` 不参与路由。它供文档合并、网关配置与权限清单这些发生在装配之外的用途读取，与实际登记是两份各自维护的事实（[ADR-http-routing](../../../adr/adr-http-routing.md)）。读取方用 `core.Resources[http.Spec](reg)` 取得全部片段，每一份都带着声明它的模块名，合并冲突因而能点到来源。**本模块交付的片段由运行模块 [ops](../design-ops.md) 合并并发布，它取可用集、不做减法**（见 [ops](../design-ops.md) 的取材域与 [ADR-ops-spec-reader](../../../adr/adr-ops-spec-reader.md)）。
 
+**按声明登记路由可以用 `RouteOperation`。** 它从 operation 的描述符取方法，用 `Spec.ResolvePath` 把描述符的相对路径拼成完整路径，再连同给出的 handler 交给 `Endpoint.Route`，模块因而不必手写方法与路径：
+
+```go
+// RouteOperation 在 e 上登记 op 声明的路由：方法取 op.Descriptor().Method，
+// 路径取 s.ResolvePath(op.Descriptor().Path)，handlers 原样交给 e.Route。
+func RouteOperation(e Endpoint, s Spec, op Declared, handlers ...gin.HandlerFunc)
+```
+
+经它登记的路由与生成片段用的是同一份声明，两者在方法与路径上不会走岔。`Spec` 仍不参与路由：挂不挂载由模块在运行期决定，声明了而没有登记的 operation 不让启动失败；`RouteOperation` 也不核对 `s.Endpoint` 是否就是 `e`，不核对最后一个 handler 是否由 `op` 绑定（[ADR-http-routing](../../../adr/adr-http-routing.md)）。`e` 或 `op` 为 nil、描述符的方法或路径为空时当场 panic，其余的 panic 与 `Route` 相同。
+
 **取材域**（架构不变量 15）。本模块自己的结构校验取**可用集**：它只校验声明而不让声明生效，而畸形与否是静态事实，让一条声明因为本次没被纳入而漏检，会使同一个二进制在两条命令下给出不同的启动结论。它跑在 `Prepare` 里，此时启用结果尚未消解出来，只有启用集不可取（声明集与参与集在这之前就已确定，见 [core](../design-core.md)）。**这个消费点不做减法**：结构校验只读声明、不让它生效，一个本次不运行的模块，其 `Spec` 的畸形仍是这个二进制的一份静态事实。**读取方的取材域由读取方自己裁定**：问“这个二进制提供哪些 API”取可用集，问“此刻这个进程在服务哪些 API”取启用集。本模块交出全部片段，不替读取方过滤：那是它对读取方的承诺，不是对取材域的规定。
 
 一个 `Spec` 对应一个端，API 分布在多个端的模块把多个 `Spec` 放进自己的 `Resources`。`Spec.Endpoint` 指向一个未声明的端时本模块不报错：资源是静态声明，本模块只保存并供查询，不解释它描述的内容。
@@ -936,6 +946,7 @@ gin 的 `*gin.Context` 只在它所属那次请求的处理期间有效：handle
 | 路径作用域与 API 根 | 已实现 | `pkg/http/scope.go` `Scope`、`Scope.Valid`；`pkg/http/surface.go` `Spec.Scope`、`Spec.APIRoot`、`Spec.ResolvePath`；`pkg/http/spec.go` `validateSpecRoot`、`validateDocumentPaths` |
 | operation 声明资源与 OpenAPI 片段生成 | 已实现 | `pkg/http/operation.go` `Operations`、`Operation`、`ProblemDocument`；`pkg/internal/openapigen` `Generate`；`pkg/http/openapigen` `Generate`（给宿主模块的转出口） |
 | 排空信号与随排空取消的派生 context | 已实现 | `pkg/http/draining.go` `Draining`、`DrainContext`，`pkg/http/errors.go` `ErrDraining`，`pkg/http/listener.go` `(*listener).start`、`(*listener).stop` |
+| 按声明登记路由 `RouteOperation` | 已实现 | `pkg/http/operation.go` `RouteOperation` |
 | HTTP/2 写字节超时 | 已实现 | `pkg/http/listener.go` `(*listener).start` |
 | SSE 写时限 | 已实现 | `pkg/http/reply.go` `(*SSEWriter).SetWriteDeadline`、`(*SSEWriter).Send` |
 | 进程内分派 `Dispatcher`、`ErrNotAccepting` 与分派请求的在途计数 | 已实现 | `pkg/http/dispatcher.go` `Dispatcher`、`(*router).Dispatch`，`pkg/http/errors.go` `ErrNotAccepting`，`pkg/http/listener.go` `(*listener).dispatch`、`inFlight`，`pkg/http/module.go` `Module` |
