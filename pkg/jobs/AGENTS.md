@@ -60,8 +60,9 @@ import `db`, and `db` does not import `scheduler`.
   platform, not whether it is asynchronous. A loop each replica runs for
   itself — refreshing an in-process snapshot, sweeping expired rows, rotating a
   log file, polling an external state — is **not** this capability's: it belongs
-  to the module that needs it, as that module's own ticker, with that module's
-  own stop mechanism. Shipping such a loop through this capability would make it
+  to the module that needs it, which starts it in its own `Start` and stops it
+  in its own `Stop`, with a ticker or with the shared loop primitive
+  `pkg/loop`. Shipping such a loop through this capability would make it
   pay a database round trip, a job-row write and a claim for a problem it does
   not have. A trigger that must converge — run once at an instant, repeat on an
   interval, run off the request path — is this capability's.

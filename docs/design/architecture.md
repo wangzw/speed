@@ -148,6 +148,8 @@ MCP 模块 `mcp`（[mcp](modules/design-mcp.md)）同样是 `pkg` 里的一个�
 
 信号运行器 `pkg/hostrun`（[hostrun](modules/design-hostrun.md)）是一个不登记模块的独立包，只 import 标准库，只有宿主的 `main` import 它；`pkg/core` 与所有模块都不 import 它（[ADR-core-scope](../adr/adr-core-scope.md)）。
 
+后台循环原语 `pkg/loop`（[loop](modules/design-loop.md)）是不登记模块的库包：它只 import 标准库、`pkg/clock`、`pkg/log` 与 `pkg/quiesce`，由需要每副本后台循环的模块 import；循环由模块自己持有，在模块自己的 `Start` 与 `Stop` 里启停。`pkg/core` 不 import 它（不变量 2）。
+
 图中编码了以下约束。
 
 实现子包 import `pkg/core`（`init` 中注册所需）与自己的接口包，跨功能目录的依赖一律指向对方的接口包，不 import 任何其他功能目录的实现子包。实现所绑定的第三方库因此不进入不 import 它的依赖方的 `go.mod`；宿主的 `go.sum` 与实际下载则会经被 import 包的测试闭包带上同一 module 内兄弟实现所绑的库，只有读整图的操作会看到全部实现所绑的库（[ADR-module-layout](../adr/adr-module-layout.md)）；接口包自己封装的那个库则会传染，取用该功能即承受它（不变量 11）。
@@ -463,6 +465,7 @@ speed 不引入进程边界。宿主是单一进程，注册表与全部模块�
 | [log](modules/design-log.md) | 已实现 |
 | [clock](modules/design-clock.md) | 已实现 |
 | [quiesce](modules/design-quiesce.md) | 已实现 |
+| [loop](modules/design-loop.md) | 已实现 |
 | [db](modules/design-db.md) | 已实现 |
 | [http](modules/http/design-http.md) | 部分实现 |
 | [authn](modules/authn/design-authn.md) | 部分实现 |
