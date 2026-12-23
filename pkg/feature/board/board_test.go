@@ -348,7 +348,7 @@ func TestAPostThatIsNotADeclaredConditionalFailsTheStart(t *testing.T) {
 }
 
 // TestAPostOutsideTheWindowPanics checks that a post before the window opens or
-// after it closes panics.
+// after it closes is recovered from the calling callback as a drive error.
 func TestAPostOutsideTheWindowPanics(t *testing.T) {
 	t.Run("in New", func(t *testing.T) {
 		poster := core.Module{
@@ -363,12 +363,11 @@ func TestAPostOutsideTheWindowPanics(t *testing.T) {
 				return struct{}{}, nil
 			},
 		}
-		requirePanic(t, func() {
-			_ = fixture{
-				modules:      []core.Module{poster},
-				participants: []string{ModuleName, "stand-in.router", "stand-in.gate", "zzz.poster"},
-			}.run(t)
-		})
+		err := fixture{
+			modules:      []core.Module{poster},
+			participants: []string{ModuleName, "stand-in.router", "stand-in.gate", "zzz.poster"},
+		}.run(t)
+		requirePostRefusal(t, err, "zzz.poster", "New")
 	})
 
 	t.Run("in Migrate before the board's own Migrate", func(t *testing.T) {
@@ -384,35 +383,43 @@ func TestAPostOutsideTheWindowPanics(t *testing.T) {
 				return nil
 			},
 		}
-		requirePanic(t, func() {
-			_ = fixture{
-				modules:      []core.Module{poster},
-				participants: []string{ModuleName, "stand-in.router", "stand-in.gate", "aaa.poster"},
-			}.run(t)
-		})
+		err := fixture{
+			modules:      []core.Module{poster},
+			participants: []string{ModuleName, "stand-in.router", "stand-in.gate", "aaa.poster"},
+		}.run(t)
+		requirePostRefusal(t, err, "aaa.poster", "Migrate")
 	})
 
 	t.Run("after Start", func(t *testing.T) {
-		requirePanic(t, func() {
-			f := fixture{
-				action: func(reg *core.Registry) error {
-					boardOf(t, reg).Post("late.poster", "late.one")
-					return nil
-				},
-			}
-			_ = f.run(t)
-		})
+		f := fixture{
+			action: func(reg *core.Registry) error {
+				boardOf(t, reg).Post("late.poster", "late.one")
+				return nil
+			},
+		}
+		requirePostRefusal(t, f.run(t), "", "Action")
 	})
 }
 
-func requirePanic(t *testing.T, fn func()) {
+// requirePostRefusal checks that err is the drive's report of module's callback panicking with the
+// board's posting-window refusal.
+func requirePostRefusal(t *testing.T, err error, module, callback string) {
 	t.Helper()
-	defer func() {
-		if recover() == nil {
-			t.Fatal("the call returned instead of panicking")
-		}
-	}()
-	fn()
+	if !errors.Is(err, core.ErrCallbackPanicked) {
+		t.Fatalf("the drive returned %v, want an error matching core.ErrCallbackPanicked", err)
+	}
+	var panicked *core.CallbackPanic
+	if !errors.As(err, &panicked) {
+		t.Fatalf("the drive returned %v, want a *core.CallbackPanic", err)
+	}
+	if panicked.Module != module || panicked.Callback != callback {
+		t.Errorf("the callback panic names module %q and callback %q, want %q and %q",
+			panicked.Module, panicked.Callback, module, callback)
+	}
+	text := fmt.Sprint(panicked.Value)
+	if !strings.Contains(text, "Post was called outside the window") {
+		t.Errorf("the callback panic value %q does not name the posting window", text)
+	}
 }
 
 // TestTheAnswerCarriesNoStoreAndAnOrderedUniqueSet checks the no-store header,
