@@ -77,6 +77,11 @@ TESTING_IMPORT_RE = re.compile(r'^\s*(?:import\s+)?(?:\w+\s+)?"testing"\s*$', re
 TAGS_FLAG_RE = re.compile(r"-tags=(\S+)")
 RACE_FLAG_RE = re.compile(r"(?:^|\s)-race\b")
 
+# A Makefile assignment to the variable naming the platforms the build leg
+# vets for: `?=` and `:=` are the simple forms, and a trailing comment is not
+# part of the value.
+CROSS_PLATFORMS_RE = re.compile(r"^CROSS_PLATFORMS\s*(::=|:=|\?=|\+=|=)\s*([^#]*)$")
+
 # A target line, and the recipe under it. `:=`, `?=` and `+=` are variable
 # assignments and not targets, so the colon is only a target separator when
 # no assignment operator follows it.
@@ -176,6 +181,46 @@ def legs_in(text: str) -> set[str]:
 def legs_of_makefile(root: str) -> set[str]:
     """Return the build tags the Makefile's legs establish."""
     return legs_in(makefile_text(root))
+
+
+def cross_platforms_in(text: str) -> set[tuple[str, str]]:
+    """Return the platforms the Makefile's CROSS_PLATFORMS lists, as pairs.
+
+    A malformed pair or one naming a GOOS or GOARCH go/build does not know is
+    an infrastructure error naming it, because a typo would silently vet
+    nothing for the platform the entry was meant to cover.
+    """
+    value = None
+    for line in text.replace("\\\n", " ").splitlines():
+        match = CROSS_PLATFORMS_RE.match(line)
+        if match is None:
+            continue
+        operator, rhs = match.group(1), match.group(2).strip()
+        if operator == "?=" and value is not None:
+            continue
+        if operator == "+=":
+            rhs = f"{value or ''} {rhs}".strip()
+        value = rhs
+    pairs: set[tuple[str, str]] = set()
+    for entry in (value or "").split():
+        goos, slash, goarch = entry.partition("/")
+        if not slash or not goos or not goarch or "/" in goarch:
+            _infra(
+                f"error: Makefile: CROSS_PLATFORMS entry {entry!r} is malformed; each "
+                "entry must be a GOOS/GOARCH pair"
+            )
+        if goos not in GOOS:
+            _infra(
+                f"error: Makefile: CROSS_PLATFORMS entry {entry!r} names an unknown GOOS "
+                f"{goos!r}"
+            )
+        if goarch not in GOARCH:
+            _infra(
+                f"error: Makefile: CROSS_PLATFORMS entry {entry!r} names an unknown GOARCH "
+                f"{goarch!r}"
+            )
+        pairs.add((goos, goarch))
+    return pairs
 
 
 def targets_of(text: str) -> dict[str, str]:
@@ -464,7 +509,9 @@ def main(argv: list[str] | None = None) -> int:
             "gate reads the file wrong"
         )
 
-    platforms = platforms_of_workflows(root)
+    runner_platforms = platforms_of_workflows(root)
+    cross_platforms = cross_platforms_in(text)
+    platforms = runner_platforms | cross_platforms
 
     tagged, stranding, skips, libraries = 0, 0, 0, 0
     for path in sorted(walk_go_files(root)):
@@ -488,11 +535,13 @@ def main(argv: list[str] | None = None) -> int:
             name, constraint_tree_of(path, relative), platforms, legs
         ):
             stranding += 1
-            ran_on = ", ".join(f"{goos}/{goarch}" for goos, goarch in sorted(platforms)) or "nothing"
+            ran_on = ", ".join(f"{goos}/{goarch}" for goos, goarch in sorted(runner_platforms)) or "nothing"
+            cross_on = ", ".join(f"{goos}/{goarch}" for goos, goarch in sorted(cross_platforms)) or "nothing"
             print(
                 f"{relative}: no platform a workflow runs on satisfies this file's build "
-                f"constraint and file name, so this file is compiled by no run; the "
-                f"workflows run on {ran_on}"
+                f"constraint and file name, and no platform CROSS_PLATFORMS lists does "
+                f"either, so this file is compiled by no run; the workflows run on {ran_on} "
+                f"and CROSS_PLATFORMS lists {cross_on}"
             )
         if path.endswith("_test.go") or not imports_testing(path):
             continue
