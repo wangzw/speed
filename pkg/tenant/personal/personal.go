@@ -61,6 +61,7 @@ var personalBusinessPermissions = []authz.Permission{}
 var personalExcludedPermissions = []authz.Permission{
 	authz.PermissionMembershipManage,
 	authz.PermissionIDPManage,
+	authz.PermissionTenantClientManage,
 }
 
 func personalTenantAdminPermissions(catalog authz.Catalog) []authz.Permission {

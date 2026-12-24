@@ -195,4 +195,4 @@ seam 的失败一律使账户事务回滚：账户与它拥有的空间要么都
 | 提交后的幂等补完 | 已实现 | `pkg/tenant/personal/ensure.go` `(*product).ensure`、`(*product).usernameOf` |
 | 种类解析 | 已实现 | `pkg/tenant/personal/operations.go` `(*product).KindOf` |
 | 静态特性与装配 | 已实现 | `pkg/tenant/personal/personal.go` `Module` |
-| 允许集的排除项含服务账户管理 `authn.tenant.client.manage` | 未实现 | |
+| 允许集的排除项含服务账户管理 `authn.tenant.client.manage` | 已实现 | `pkg/tenant/personal/personal.go` `personalExcludedPermissions`、`personalAllowlist`；`pkg/tenant/personal/ensure_test.go` |

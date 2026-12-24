@@ -1,12 +1,21 @@
 package tenantadmin
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"testing"
 
+	"github.com/vislake/speed/pkg/authn/authntest"
 	"github.com/vislake/speed/pkg/authz"
+	"github.com/vislake/speed/pkg/authz/internal/translation"
+	"github.com/vislake/speed/pkg/authz/policy"
+	"github.com/vislake/speed/pkg/config"
+	"github.com/vislake/speed/pkg/core"
+	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/i18n"
+	"github.com/vislake/speed/pkg/internal/dbtest"
 )
 
 // TestTheCatalogRouteListsOnlyTheGovernedSet checks that the catalog route lists only the governed set.
@@ -45,6 +54,77 @@ func TestTheCatalogRouteListsOnlyTheGovernedSet(t *testing.T) {
 		if named == string(authz.PermissionAccountRead) {
 			t.Fatalf("the answer carries the ungoverned permission %q", named)
 		}
+	}
+}
+
+func realPolicyCatalog(t *testing.T) authz.Catalog {
+	t.Helper()
+	database := dbtest.SQLite(t, filepath.Join(t.TempDir(), "authz.db"), nil)
+	policyModule := policy.Module()
+	reader := authntest.ConfigReaderAll(t, `{}`, policyModule)
+	reg := core.New()
+	reg.Register(config.Module())
+	reg.Supply(reader, config.ModuleName)
+	reg.Register(policyModule)
+	reg.Register(core.Module{
+		Name:     "stand-in.database",
+		Provides: []core.Provision{{Token: (*db.Database)(nil)}},
+		New:      func(context.Context, *core.Registry) (any, error) { return database, nil },
+	})
+	var catalog authz.Catalog
+	err := reg.Drive(t.Context(), core.Drive{
+		Depth:        core.StageNew,
+		Participants: []string{policy.ModuleName, "stand-in.database"},
+		Action: func(_ context.Context, reg *core.Registry) error {
+			var err error
+			catalog, err = core.Resolve[authz.Catalog](reg)
+			return err
+		},
+	})
+	if err != nil {
+		t.Fatalf("driving the policy module: %v", err)
+	}
+	return catalog
+}
+
+// TestTheCatalogListsAndGrantsServiceAccountManagement checks that the catalog lists and grants service account management.
+func TestTheCatalogListsAndGrantsServiceAccountManagement(t *testing.T) {
+	catalog := realPolicyCatalog(t)
+	perms := catalog.Declared()
+	perm := authz.PermissionTenantClientManage
+	r := newRig(t, perms...)
+	r.p.catalog = catalog
+	r.manager.catalog = catalog
+
+	w := r.serve(readRoute(r.p, permissionListOperation.Handle(r.p.handlePermissionList)), http.MethodGet,
+		"/api/v1/tenants/t1/permissions", params("tenant", "t1"), nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("the catalog route answered %d, want 200", w.Code)
+	}
+	listed := false
+	for _, view := range permissionViews(t, w.Body.String()) {
+		if viewString(t, view, "permission") == string(perm) {
+			listed = true
+		}
+	}
+	if !listed {
+		t.Fatalf("the catalog route did not list %q", perm)
+	}
+
+	w = r.serve(writeRoute(r.p, grantPutOperation.Handle(r.p.handleGrantPut)), http.MethodPut,
+		"/api/v1/tenants/t1/roles/editor/grants/"+string(perm),
+		params("tenant", "t1", "role", "editor", "permission", string(perm)), nil)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("granting %q to a non-builtin role answered %d, want 204; body = %q", perm, w.Code, w.Body.String())
+	}
+	object, action, ok := translation.Lookup(perm)
+	if !ok {
+		t.Fatalf("%q has no translation row", perm)
+	}
+	calls := writes(r.manager.recorded())
+	if len(calls) != 1 || calls[0].op != "PutGrant" || calls[0].grant.Tenant != "t1" ||
+		calls[0].grant.Role != "editor" || calls[0].grant.Resource != object || calls[0].grant.Action != action {
+		t.Fatalf("the manager calls = %+v, want one PutGrant(t1, editor, %q, %q)", calls, object, action)
 	}
 }
 

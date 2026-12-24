@@ -157,10 +157,12 @@ func TestKindOfNamesAPersonalTenantsIdentifier(t *testing.T) {
 // the management actions a single-person space must not have.
 func TestTheAllowlistKeepsOnlyGovernedBusinessPermissions(t *testing.T) {
 	kept := authz.Permission("crm.deal.read")
-	excluded := authz.PermissionMembershipManage
+	excluded := []authz.Permission{authz.PermissionMembershipManage, authz.PermissionTenantClientManage}
 	notGoverned := authz.Permission("crm.deal.delete")
-	catalog := fakeCatalog{governed: []authz.Permission{kept, excluded}}
-	got := personalAllowlist(catalog, []authz.Permission{kept, excluded, notGoverned})
+	business := append([]authz.Permission{kept}, excluded...)
+	business = append(business, notGoverned)
+	catalog := fakeCatalog{governed: business[:len(business)-1]}
+	got := personalAllowlist(catalog, business)
 	if len(got) != 1 || got[0] != kept {
 		t.Errorf("the allowlist is %v, want only %q", got, kept)
 	}

@@ -41,8 +41,9 @@ the host's excluded set; it is not seeded as a builtin and is never converged by
 permission's governance metadata — the group a management surface files it under
 and whether granting it is dangerous — from the declaring module's
 `PermissionSpec.Metadata`; a declared permission the module gave no metadata is
-the zero value, and an undeclared one answers false. The declared list carries
-`authn.tenant.client.manage`, described in both catalog locales under
+the zero value, and an undeclared one answers false. The governed set includes
+`authn.tenant.client.manage`, filed under the membership group and marked
+dangerous, and the permission is described in both catalog locales under
 `authz.permission.authn-tenant-client-manage`.
 
 Resolving the process's permission translation belongs here as much as the

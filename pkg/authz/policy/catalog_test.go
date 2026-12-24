@@ -18,6 +18,7 @@ func TestTheCentralCatalogSplitsTheAdministrationGrantSets(t *testing.T) {
 	want := []authz.Permission{
 		authz.PermissionIDPManage,
 		authz.PermissionMembershipManage,
+		authz.PermissionTenantClientManage,
 		authz.PermissionTenantRoleManage,
 		authz.PermissionTenantRoleRead,
 		authz.PermissionTenantSettingsRead,
@@ -99,6 +100,7 @@ func TestTheGovernedPermissionsCarryTheirGovernanceMetadata(t *testing.T) {
 		authz.PermissionTenantRoleRead:      {Group: "authorization"},
 		authz.PermissionTenantRoleManage:    {Group: "authorization", Dangerous: true},
 		authz.PermissionMembershipManage:    {Group: "membership", Dangerous: true},
+		authz.PermissionTenantClientManage:  {Group: "membership", Dangerous: true},
 		authz.PermissionIDPManage:           {Group: "identity", Dangerous: true},
 		authz.PermissionTenantSettingsRead:  {Group: "settings"},
 		authz.PermissionTenantSettingsWrite: {Group: "settings", Dangerous: true},

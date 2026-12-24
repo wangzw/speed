@@ -19,6 +19,11 @@ The tenant capability's personal-tenant module: it implements
   its transaction has committed.
 - **A service account owns no organization.** Both provisioning methods return
   nil for `kind=service` and write nothing.
+- **The personal `tenant-admin` allowlist excludes management permissions.**
+  `personalAllowlist` keeps only permissions the process governs from the
+  business set and removes `personalExcludedPermissions`: membership management,
+  identity-provider management and service-account management
+  `authn.tenant.client.manage`.
 - **The name is the username.** The personal tenant is addressed by the
   account's username; its identifier remains `personal-<accountID>`. A user
   account always has a username: SSO JIT obtains one through `usernameStrategy`

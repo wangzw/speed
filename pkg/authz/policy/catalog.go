@@ -66,12 +66,14 @@ func declaredPermissions() authz.PermissionSpec {
 		authz.PermissionTenantProfileRead,
 		authz.PermissionTenantProfileWrite,
 		authz.PermissionMembershipManage,
+		authz.PermissionTenantClientManage,
 		authz.PermissionIDPManage,
 	}
 	metadata := map[authz.Permission]authz.PermissionMeta{
 		authz.PermissionTenantRoleRead:      {Group: groupAuthorization},
 		authz.PermissionTenantRoleManage:    {Group: groupAuthorization, Dangerous: true},
 		authz.PermissionMembershipManage:    {Group: groupMembership, Dangerous: true},
+		authz.PermissionTenantClientManage:  {Group: groupMembership, Dangerous: true},
 		authz.PermissionIDPManage:           {Group: groupIdentity, Dangerous: true},
 		authz.PermissionTenantSettingsRead:  {Group: groupSettings},
 		authz.PermissionTenantSettingsWrite: {Group: groupSettings, Dangerous: true},
