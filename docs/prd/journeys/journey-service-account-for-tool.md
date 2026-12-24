@@ -58,4 +58,11 @@
 
 ## 端到端测试
 
-未实现
+`starters/demo/web/e2e/specs/journey-service-account-for-tool.spec.ts`：
+
+- `service-account-for-tool: a tenant administrator issues a service account secret and a tool uses it until revocation`
+- `service-account-for-tool: an issue after the multi-factor window takes the step-up and then succeeds`
+- `service-account-for-tool: issuing under a narrow administrator is refused as a secret escalation until the permission is granted`
+- `service-account-for-tool: disabling a service account refuses its tool and enabling restores the same secret`
+- `service-account-for-tool: deleting the service account stops its secret and removes it from the list`
+- `service-account-for-tool: a platform maximum lifetime refuses an open-ended issue and accepts an expiry within it`

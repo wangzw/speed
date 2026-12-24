@@ -68,7 +68,7 @@
 
 - **验收**：租户管理员在组织 A 填写显示名后提交，服务账户建立成功，状态为启用；不持有服务账户管理权限的成员提交同一请求被拒绝，组织 A 的服务账户不变。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-service-account-for-tool.spec.ts` `service-account-for-tool: a tenant administrator issues a service account secret and a tool uses it until revocation`
 
 ### REQ-service-account-003
 
@@ -84,7 +84,7 @@
 
 - **验收**：在组织 A 建立两个服务账户后，组织 A 的服务账户列表恰列出这两项，各带显示名、状态与建立时间；组织 B 的列表里没有它们。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-service-account-for-tool.spec.ts` `service-account-for-tool: a tenant administrator issues a service account secret and a tool uses it until revocation`
 
 ### REQ-service-account-004
 
@@ -100,7 +100,7 @@
 
 - **验收**：服务账户的详情显示它的标识并可以复制；以这个标识与该服务账户的一把有效密钥换取访问令牌成功。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-service-account-for-tool.spec.ts` `service-account-for-tool: a tenant administrator issues a service account secret and a tool uses it until revocation`
 
 ### REQ-service-account-005
 
@@ -116,7 +116,7 @@
 
 - **验收**：停用一个持有有效密钥的服务账户后，以该密钥换取访问令牌被拒绝，以该密钥直接调用接口被拒绝，停用之前换得的访问令牌调用接口被拒绝；重新启用后，以同一把密钥换取访问令牌与直接调用都成功，停用之前换得的访问令牌仍被拒绝。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-service-account-for-tool.spec.ts` `service-account-for-tool: disabling a service account refuses its tool and enabling restores the same secret`
 
 ### REQ-service-account-007
 
@@ -124,15 +124,15 @@
 
 - **验收**：删除一个持有有效密钥与角色绑定的服务账户后，它不再出现在服务账户列表里；以原密钥换取访问令牌与直接调用都被拒绝，此前换得的访问令牌被拒绝；按原标识读取它、启用它或再次删除它，都得到服务账户不存在的结果。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-service-account-for-tool.spec.ts` `service-account-for-tool: deleting the service account stops its secret and removes it from the list`
 
 ### REQ-service-account-008
 
 组织管理面删除服务账户之前必须要求两次确认，并说明会一并移除它的服务密钥与角色绑定。
 
 - **验收**：删除需两次确认后才生效，确认文案说明会一并移除服务密钥与角色绑定；任一次取消都不发出删除，服务账户保持原状。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-service-account-for-tool.spec.ts` `service-account-for-tool: deleting the service account stops its secret and removes it from the list`
 
 ### REQ-service-account-009
 
@@ -180,7 +180,7 @@
 
 - **验收**：带标签与到期时间签发成功，密钥列表给出这把密钥的标签与到期时间；不给到期时间签发同样成功，这把密钥在列表里显示为永不到期。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-service-account-for-tool.spec.ts` `service-account-for-tool: a tenant administrator issues a service account secret and a tool uses it until revocation`；`service-account-for-tool: a platform maximum lifetime refuses an open-ended issue and accepts an expiry within it`
 
 ### REQ-service-account-014
 
@@ -188,7 +188,7 @@
 
 - **验收**：签发后出现展示密钥值的面板，并提示该值只显示一次；关闭面板后，密钥列表与详情只给出标签、时间与状态，没有密钥值。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-service-account-for-tool.spec.ts` `service-account-for-tool: a tenant administrator issues a service account secret and a tool uses it until revocation`
 
 ### REQ-service-account-015
 
@@ -212,7 +212,7 @@
 
 - **验收**：撤销一把密钥后，它在列表里的状态变为已撤销；以它换取访问令牌被拒绝，以它直接调用接口被拒绝，撤销之前用它换得的访问令牌调用接口被拒绝；同一服务账户的其他密钥不受影响。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-service-account-for-tool.spec.ts` `service-account-for-tool: a tenant administrator issues a service account secret and a tool uses it until revocation`
 
 ### REQ-service-account-018
 
@@ -228,7 +228,7 @@
 
 - **验收**：以正确的账户标识与密钥换取成功，应答里有访问令牌而没有刷新令牌，访问令牌在一小时内到期；以它调用接口，身份是该服务账户；账户标识与密钥不匹配、密钥不存在或账户标识不存在时换取被拒绝，这些情形的应答相同。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-service-account-for-tool.spec.ts` `service-account-for-tool: a tenant administrator issues a service account secret and a tool uses it until revocation`
 
 ### REQ-service-account-020
 
@@ -252,7 +252,7 @@
 
 - **验收**：属于组织 A 的服务账户，以换得的访问令牌与以密钥直接出示，调用组织 A 内的操作都按它的权限判定；以同样两种方式进入组织 B，都得到与组织 B 不存在相同的结果。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-service-account-for-tool.spec.ts` `service-account-for-tool: a tenant administrator issues a service account secret and a tool uses it until revocation`
 
 ### REQ-service-account-023
 
@@ -268,7 +268,7 @@
 
 - **验收**：新建的服务账户调用一项需要权限的操作被拒绝；为它绑定带该权限的角色后，同一调用成功；解绑后再次被拒绝。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-service-account-for-tool.spec.ts` `service-account-for-tool: a tenant administrator issues a service account secret and a tool uses it until revocation`
 
 ### REQ-service-account-024
 
@@ -283,8 +283,8 @@
 组织管理面必须让租户管理员在服务账户的详情里查看它持有的角色，并为它绑定与解绑本组织的角色。
 
 - **验收**：服务账户详情列出它当前持有的角色；在详情里绑定一个角色后，该角色出现在列表里，角色页的使用情况里出现这个服务账户并标明它是服务账户；解绑后两处都不再出现。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-service-account-for-tool.spec.ts` `service-account-for-tool: a tenant administrator issues a service account secret and a tool uses it until revocation`
 
 ### REQ-service-account-026
 
@@ -292,7 +292,7 @@
 
 - **验收**：服务账户持有某项管理员不持有的权限时，该管理员为它签发密钥被拒绝，密钥列表不变；管理员取得该权限后，同一签发成功。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-service-account-for-tool.spec.ts` `service-account-for-tool: issuing under a narrow administrator is refused as a secret escalation until the permission is granted`
 
 ### REQ-service-account-027
 
@@ -300,7 +300,7 @@
 
 - **验收**：没有设置最长有效期时，不带到期时间的签发成功；设置之后，不带到期时间的签发被拒绝，到期时间超过上限的签发被拒绝，到期时间在上限之内的签发成功；设置之前签发的密钥不受影响。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-service-account-for-tool.spec.ts` `service-account-for-tool: a platform maximum lifetime refuses an open-ended issue and accepts an expiry within it`
 
 ### REQ-service-account-028
 

@@ -531,8 +531,7 @@ export const journeys: readonly JourneyEntry[] = [
   },
   {
     journey: 'journey-service-account-for-tool.md',
-    status: 'unimplemented',
-    reason: 'the service account capability is designed but not built, so no page presents it',
+    status: 'covered',
     covers: [
       'REQ-service-account-002',
       'REQ-service-account-006',
