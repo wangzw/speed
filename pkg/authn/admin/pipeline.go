@@ -238,6 +238,8 @@ func (m *product) answer(ctx context.Context, op string, err error) error {
 		return authnFailure(http.StatusConflict, mount.CodeLastLoginMethod)
 	case errors.Is(err, authn.ErrCannotSuspendSelf):
 		return authnFailure(http.StatusConflict, codeCannotSuspendSelf)
+	case errors.Is(err, authn.ErrServiceAccountMembership):
+		return authnFailure(http.StatusConflict, mount.CodeServiceAccountMembership)
 	case errors.Is(err, authn.ErrDomainVerificationFailed):
 		return authnFailure(http.StatusConflict, mount.CodeDomainVerificationFailed)
 	case errors.Is(err, authn.ErrUnsupportedRegion):

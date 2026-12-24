@@ -112,6 +112,14 @@ The API is the package's godoc.
   resuming oneself is no refusal. The last-tenant-administrator guard on removal
   is unchanged and is what keeps a business tenant governable when a removal now
   clears that tenant's bindings.
+- **The member list shows user accounts only and a service account's membership
+  write is refused.** Every membership read of the list carries
+  `MemberQuery.Kind` set to `KindUser`, including the page-ceiling probe and a
+  role-filtered walk, so a service account appears in no page. `PUT`, `DELETE`
+  and `sso-exempt` map the store's `authn.ErrServiceAccountMembership` to
+  `409 urn:speed:authn:service-account-membership`; the handler does not read
+  the account's kind itself, the membership stays unchanged, and the failed
+  audit row follows the mandatory one.
 - **The mandatory audit is written outside any transaction and before the
   action.** A write whose row does not land is answered 503 and the capability
   is not called; a write that fails after it gets a `failed` row linked to the

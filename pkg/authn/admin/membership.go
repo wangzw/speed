@@ -50,6 +50,7 @@ func (m *product) handleMemberList(ctx context.Context, in memberListInput) (Aut
 	query := authn.MemberQuery{
 		Page:  authn.Page{Limit: in.Limit, After: in.After},
 		Query: in.Query,
+		Kind:  authn.KindUser,
 	}
 	if err = m.asks(ctx, authn.Decision{Action: authn.ActionMembershipManage, Actor: id, Tenant: in.Tenant}); err != nil {
 		return AuthnAdminMemberList{}, err

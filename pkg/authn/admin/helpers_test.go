@@ -349,12 +349,14 @@ func (p *fakePasswords) Set(_ context.Context, _ authn.AccountID, _ string, o au
 type fakeMemberships struct {
 	authn.Memberships
 	mu           sync.Mutex
+	accounts     *fakeAccounts
 	member       map[string]authn.Membership
 	puts         []authn.Membership
 	rmd          int
 	listCalls    int
 	lastQuery    authn.MemberQuery
 	queries      []authn.MemberQuery
+	kinds        map[authn.AccountKind]int
 	err          error
 	tenantsErr   error
 	tenantsCalls int
@@ -362,7 +364,20 @@ type fakeMemberships struct {
 }
 
 func newMemberships() *fakeMemberships {
-	return &fakeMemberships{member: map[string]authn.Membership{}}
+	return &fakeMemberships{member: map[string]authn.Membership{}, kinds: map[authn.AccountKind]int{}}
+}
+
+func (f *fakeMemberships) kindOf(id authn.AccountID) authn.AccountKind {
+	if f.accounts == nil {
+		return authn.KindUser
+	}
+	f.accounts.mu.Lock()
+	defer f.accounts.mu.Unlock()
+	account, ok := f.accounts.accounts[id]
+	if !ok || account.Kind == "" {
+		return authn.KindUser
+	}
+	return account.Kind
 }
 
 func memKey(tenant string, id authn.AccountID) string { return tenant + "/" + string(id) }
@@ -413,9 +428,14 @@ func (f *fakeMemberships) Members(_ context.Context, tenant string, query authn.
 	f.listCalls++
 	f.lastQuery = query
 	f.queries = append(f.queries, query)
+	if f.kinds == nil {
+		f.kinds = map[authn.AccountKind]int{}
+	}
+	f.kinds[query.Kind]++
 	var out []authn.Membership
 	for _, m := range f.member {
-		if m.Tenant == tenant && (query.After == "" || m.Account.String() > query.After) {
+		if m.Tenant == tenant && (query.After == "" || m.Account.String() > query.After) &&
+			(query.Kind == "" || f.kindOf(m.Account) == query.Kind) {
 			out = append(out, m)
 		}
 	}
@@ -441,6 +461,9 @@ func (f *fakeMemberships) Put(_ context.Context, m authn.Membership) error {
 	if f.err != nil {
 		return f.err
 	}
+	if f.kindOf(m.Account) == authn.KindService {
+		return authn.ErrServiceAccountMembership
+	}
 	f.member[memKey(m.Tenant, m.Account)] = m
 	f.puts = append(f.puts, m)
 	return nil
@@ -451,6 +474,9 @@ func (f *fakeMemberships) Remove(_ context.Context, id authn.AccountID, tenant s
 	defer f.mu.Unlock()
 	if f.err != nil {
 		return f.err
+	}
+	if f.kindOf(id) == authn.KindService {
+		return authn.ErrServiceAccountMembership
 	}
 	delete(f.member, memKey(tenant, id))
 	f.rmd++
@@ -900,6 +926,7 @@ func newRig(t *testing.T, omit ...leaveOut) *rig {
 		store:        newStore(),
 		logs:         &logBuffer{},
 	}
+	r.members.accounts = r.accounts
 	r.accounts.put(adminID, authn.Account{Kind: authn.KindUser, Status: authn.StatusActive})
 	r.accounts.put(userID, authn.Account{Kind: authn.KindUser, Status: authn.StatusActive})
 	r.members.put(authn.Membership{Account: userID, Tenant: tenantA, Active: true, Source: authn.ReasonAdmin})
