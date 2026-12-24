@@ -389,7 +389,7 @@ var platformSecretRevokeOperation = speedhttp.NewReplyOperation[serviceAccountSe
 
 // Tenant-group operations: the routes under /api/v1/tenants/:tenant.
 
-var tenantAccountListOperation = speedhttp.NewOperation[tenantServiceAccountListInput, AuthnServiceAccountPage](
+var tenantAccountListOperation = speedhttp.NewReplyOperation[tenantServiceAccountListInput](
 	"authn.serviceaccount.tenant.accounts.list",
 	http.MethodGet,
 	tenantPathAccountsFragment,
@@ -401,7 +401,7 @@ var tenantAccountListOperation = speedhttp.NewOperation[tenantServiceAccountList
 	append(readFailures("No such tenant"), jsonResponse(http.StatusOK, "The page of service accounts and the next cursor", accountPageType)),
 )
 
-var tenantAccountCreateOperation = speedhttp.NewOperation[tenantAuthnServiceAccountCreate, AuthnServiceAccount](
+var tenantAccountCreateOperation = speedhttp.NewReplyOperation[tenantAuthnServiceAccountCreate](
 	"authn.serviceaccount.tenant.accounts.create",
 	http.MethodPost,
 	tenantPathAccountsFragment,
