@@ -641,8 +641,8 @@ flowchart TD
 | MCP 的浏览器走查与服务端用例（REQ-programmatic-access-006、007） | 已实现 | `starters/demo/web/e2e/specs/journey-agent-calls-tools.spec.ts`；`starters/demo/server/e2e_mcp_test.go` `TestE2EAToolCallAnswersAndAuditsLikeTheHTTPCall`、`TestE2EToolCallsCountAgainstTheMCPEndpoint` |
 | 服务器 `agent` 提供的 MCP 事件 `notification.inbox.message_created` 与它的服务端用例（REQ-programmatic-access-015 至 022） | 已实现 | `pkg/notification/inbox/events.go` `messageCreatedType`；`starters/demo/server/e2e/config.yaml`（`mcp.servers.agent`）；`starters/demo/server/e2e_mcp_events_test.go` `TestE2EInboxEventsReachAnOpenSubscription`、`TestE2EInboxEventsStayWithTheirRecipient`、`TestE2EInboxEventsResumeAfterADisconnect`、`TestE2EInboxEventsResumeAfterARestart`、`TestE2EInboxEventsNeedAccessToTheInbox` |
 | 通知能力导出给服务器 `agent` 的收件箱读取工具（REQ-programmatic-access-011） | 已实现 | `pkg/notification/inbox/operations.go` `listMessagesOperation`、`unreadCountOperation`；`pkg/notification/inbox/openapi/inbox.json`；`starters/demo/server/e2e_mcp_test.go` `TestE2EInboxToolsReadOnlyTheBoundTenantsInbox` |
-| `baselineServe` 点名 `authn.serviceaccount` | 未实现 | |
-| `demo.workload.bindings` 的项没有租户字段，`account` 取服务账户的账户标识 | 未实现 | |
-| 工作负载的服务端用例经服务账户的管理路由建立承接账户 | 未实现 | |
-| `management.access` 登记服务账户的租户管理路由组，路径租户核对覆盖它 | 未实现 | |
+| `baselineServe` 点名 `authn.serviceaccount` | 已实现 | `starters/demo/server/main.go` `baselineServe`、`authnserviceaccount.ModuleName`；`starters/demo/server/e2e_workload_test.go` `TestE2EWorkloadExchangeTrustsOnlyTheDeclaredIssuer` |
+| `demo.workload.bindings` 的项没有租户字段，`account` 取服务账户的账户标识 | 部分实现 | `starters/demo/server/workload_resolver.go` `demoWorkloadBinding`、`(*demoWorkloadResolver).grant`；`starters/demo/server/workload_resolver_test.go` |
+| 工作负载的服务端用例经服务账户的管理路由建立承接账户 | 已实现 | `starters/demo/server/e2e_workload_test.go` `e2eCreatePlatformServiceAccount`、`e2eCreateTenantServiceAccount`、`TestE2EWorkloadExchangeTrustsOnlyTheDeclaredIssuer`、`TestE2EWorkloadTokenCarriesTheHostsDecision` |
+| `management.access` 登记服务账户的租户管理路由组，路径租户核对覆盖它 | 已实现 | `starters/demo/server/management.go` `tenantManagementRoutes`、`managementModule`；`starters/demo/server/claims_test.go` `TestTheTenantManagementRoutesAreDeclaredOpenForTheAuthorizationGuard` |
 | 示范宿主的 `AccountIdentityReader` 交出账户种类 | 已实现 | `starters/demo/server/tenancy.go` `(*tenancyProduct).Identities` |

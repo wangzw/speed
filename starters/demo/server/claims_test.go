@@ -547,7 +547,8 @@ func TestTheTenantManagementRoutesAreDeclaredOpenForTheAuthorizationGuard(t *tes
 				t.Fatalf("reading %s %s: %v", method, path, err)
 			}
 			if operation.Endpoint != "api" ||
-				(!slices.Contains(operation.Tags, "authn.admin") && !slices.Contains(operation.Tags, "authn.invite")) {
+				(!slices.Contains(operation.Tags, "authn.admin") && !slices.Contains(operation.Tags, "authn.invite") &&
+					!slices.Contains(operation.Tags, "authn.serviceaccount")) {
 				continue
 			}
 			key := strings.ToUpper(method) + " " + tenantParam.ReplaceAllString(path, ":$1")

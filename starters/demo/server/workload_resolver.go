@@ -215,10 +215,10 @@ func (b demoWorkloadBinding) matches(workload authn.Workload) bool {
 func (r *demoWorkloadResolver) grant(ctx context.Context, binding demoWorkloadBinding,
 	workload authn.Workload,
 ) (authn.WorkloadGrant, error) {
-	account, err := r.accounts.Lookup(ctx, authn.IdentifierUsername, binding.Account)
+	account, err := r.accounts.Get(ctx, authn.AccountID(binding.Account))
 	switch {
-	case errors.Is(err, authn.ErrAccountNotFound):
-		return authn.WorkloadGrant{}, fmt.Errorf("%w: no account is named %q", authn.ErrWorkloadRejected,
+	case errors.Is(err, authn.ErrAccountNotFound), errors.Is(err, authn.ErrInvalidAccountID):
+		return authn.WorkloadGrant{}, fmt.Errorf("%w: no account has identifier %q", authn.ErrWorkloadRejected,
 			binding.Account)
 	case err != nil:
 		return authn.WorkloadGrant{}, err
@@ -260,5 +260,5 @@ func (r *demoWorkloadResolver) grant(ctx context.Context, binding demoWorkloadBi
 		boundTenant = id
 	}
 
-	return authn.WorkloadGrant{Account: account, Attributes: attributes, BoundTenant: boundTenant}, nil
+	return authn.WorkloadGrant{Account: account.ID, Attributes: attributes, BoundTenant: boundTenant}, nil
 }

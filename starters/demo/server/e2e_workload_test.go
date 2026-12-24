@@ -22,8 +22,8 @@ const (
 	e2eIssuedAccessTokenType = "urn:ietf:params:oauth:token-type:access_token"
 	e2eWorkloadAudience      = "speed"
 
-	e2eWorkloadServiceUsername = "workload-service"
-	e2eSecondTenant            = "globex"
+	e2eWorkloadServiceDisplayName = "workload-service"
+	e2eSecondTenant               = "globex"
 )
 
 // The template blocks the workload cases replace with their own values.
@@ -51,32 +51,47 @@ func TestE2EWorkloadExchangeTrustsOnlyTheDeclaredIssuer(t *testing.T) {
 	undeclared := newLocalWorkloadIssuer(t)
 
 	binary := e2eBinary(t)
-	var secret string
+	var operatorToken string
 	serve, ports := startServing(t, func(ports []int) *process {
 		root := t.TempDir()
-		body := e2eConfigBody(t, root, fmt.Sprintf("127.0.0.1:%d", ports[backendListener]),
-			filepath.Join(root, "e2e.db"))
-		body = replaceWorkloadBlock(t, body, e2eWorkloadSeamsBlock, workloadSeams(t, declared))
-		body = replaceWorkloadBlock(t, body, e2eWorkloadBindingsBlock, fmt.Sprintf(`  workload:
+		configPath := filepath.Join(root, "e2e.yaml")
+		config := "file://" + configPath
+		base := fmt.Sprintf("http://127.0.0.1:%d", ports[backendListener])
+		writeConfig := func(bindings string) {
+			body := e2eConfigBody(t, root, fmt.Sprintf("127.0.0.1:%d", ports[backendListener]),
+				filepath.Join(root, "e2e.db"))
+			body = replaceWorkloadBlock(t, body, e2eWorkloadSeamsBlock, workloadSeams(t, declared))
+			body = replaceWorkloadBlock(t, body, e2eWorkloadBindingsBlock, bindings)
+			if err := os.WriteFile(configPath, []byte(body), 0o600); err != nil {
+				t.Fatalf("writing the case's configuration: %v", err)
+			}
+		}
+		writeConfig("  workload:\n    bindings: []")
+		seedE2E(t, binary, config)
+		secret := seedE2EOperatorFactors(t, configPath)
+		first := startE2E(t, binary, config)
+		if err := first.waitReadyErr(startLimit()); err != nil {
+			if first.bindFailure() {
+				return first
+			}
+			first.stop(t)
+			t.Fatalf("starting the first process: %v\n%s\n%s", err, first.output(), first.stderr())
+		}
+		operatorToken = signInWithTOTP(t, base, e2eOperatorUsername, e2eOperatorPassword, secret)
+		serviceID := e2eCreatePlatformServiceAccount(t, base,
+			map[string]string{"Authorization": "Bearer " + operatorToken}, e2eWorkloadServiceDisplayName)
+		first.stop(t)
+		writeConfig(fmt.Sprintf(`  workload:
     bindings:
       - issuer: %q
         claims:
           role: worker
-        account: %q`, declared.issuer, e2eWorkloadServiceUsername))
-		configPath := filepath.Join(root, "e2e.yaml")
-		if err := os.WriteFile(configPath, []byte(body), 0o600); err != nil {
-			t.Fatalf("writing the case's configuration: %v", err)
-		}
-		config := "file://" + configPath
-		seedE2E(t, binary, config)
-		secret = seedE2EOperatorFactors(t, configPath)
+        account: %q`, declared.issuer, serviceID))
 		return startE2E(t, binary, config)
 	})
 
 	base := fmt.Sprintf("http://127.0.0.1:%d", ports[backendListener])
-	operator := map[string]string{"Authorization": "Bearer " +
-		signInWithTOTP(t, base, e2eOperatorUsername, e2eOperatorPassword, secret)}
-	e2eCreateServiceAccount(t, base, operator, e2eWorkloadServiceUsername)
+	operator := map[string]string{"Authorization": "Bearer " + operatorToken}
 
 	expiry := time.Now().Add(time.Hour)
 	subject := "repo:example/owner/repo:ref:refs/heads/main"
@@ -184,13 +199,48 @@ func TestE2EWorkloadTokenCarriesTheHostsDecision(t *testing.T) {
 	declared := newLocalWorkloadIssuer(t)
 
 	binary := e2eBinary(t)
-	var secret string
+	var operatorToken, serviceID string
 	_, ports := startServing(t, func(ports []int) *process {
 		root := t.TempDir()
-		body := e2eConfigBody(t, root, fmt.Sprintf("127.0.0.1:%d", ports[backendListener]),
-			filepath.Join(root, "e2e.db"))
-		body = replaceWorkloadBlock(t, body, e2eWorkloadSeamsBlock, workloadSeams(t, declared))
-		body = replaceWorkloadBlock(t, body, e2eWorkloadBindingsBlock, fmt.Sprintf(`  workload:
+		configPath := filepath.Join(root, "e2e.yaml")
+		config := "file://" + configPath
+		base := fmt.Sprintf("http://127.0.0.1:%d", ports[backendListener])
+		writeConfig := func(bindings string) {
+			body := e2eConfigBody(t, root, fmt.Sprintf("127.0.0.1:%d", ports[backendListener]),
+				filepath.Join(root, "e2e.db"))
+			body = replaceWorkloadBlock(t, body, e2eWorkloadSeamsBlock, workloadSeams(t, declared))
+			body = replaceWorkloadBlock(t, body, e2eWorkloadBindingsBlock, bindings)
+			body = replaceWorkloadBlock(t, body, e2eWorkloadAcmeSeedBlock, `    - name: acme
+      admins:
+        - member
+    - name: globex
+      admins:
+        - operator@demo.test
+      settings:
+        - key: "tenant.admission.require-mfa"
+          value: "true"`)
+			if err := os.WriteFile(configPath, []byte(body), 0o600); err != nil {
+				t.Fatalf("writing the case's configuration: %v", err)
+			}
+		}
+		writeConfig("  workload:\n    bindings: []")
+		seedE2E(t, binary, config)
+		secret := seedE2EOperatorFactors(t, configPath)
+		first := startE2E(t, binary, config)
+		if err := first.waitReadyErr(startLimit()); err != nil {
+			if first.bindFailure() {
+				return first
+			}
+			first.stop(t)
+			t.Fatalf("starting the first process: %v\n%s\n%s", err, first.output(), first.stderr())
+		}
+		operatorToken = signInWithTOTP(t, base, e2eOperatorUsername, e2eOperatorPassword, secret)
+		operatorHeaders := map[string]string{"Authorization": "Bearer " + operatorToken}
+		memberID := e2eAccountID(t, base, operatorHeaders, "username", e2eTargetIdentifier)
+		serviceID = e2eCreateTenantServiceAccount(t, base, withTenant(operatorHeaders, e2eSecondTenant),
+			e2eSecondTenant, e2eWorkloadServiceDisplayName)
+		first.stop(t)
+		writeConfig(fmt.Sprintf(`  workload:
     bindings:
       - issuer: %q
         claims:
@@ -202,38 +252,14 @@ func TestE2EWorkloadTokenCarriesTheHostsDecision(t *testing.T) {
       - issuer: %q
         claims:
           role: human
-        account: %s`, declared.issuer, e2eWorkloadServiceUsername, e2eSecondTenant,
-			declared.issuer, e2eTargetIdentifier))
-		body = replaceWorkloadBlock(t, body, e2eWorkloadAcmeSeedBlock, `    - name: acme
-      admins:
-        - member
-    - name: globex
-      admins:
-        - operator@demo.test
-      settings:
-        - key: "tenant.admission.require-mfa"
-          value: "true"`)
-		configPath := filepath.Join(root, "e2e.yaml")
-		if err := os.WriteFile(configPath, []byte(body), 0o600); err != nil {
-			t.Fatalf("writing the case's configuration: %v", err)
-		}
-		config := "file://" + configPath
-		seedE2E(t, binary, config)
-		secret = seedE2EOperatorFactors(t, configPath)
+        account: %q`, declared.issuer, serviceID, e2eSecondTenant,
+			declared.issuer, memberID))
 		return startE2E(t, binary, config)
 	})
 
 	base := fmt.Sprintf("http://127.0.0.1:%d", ports[backendListener])
 	client := &http.Client{Timeout: probeTimeout()}
-	operator := map[string]string{"Authorization": "Bearer " +
-		signInWithTOTP(t, base, e2eOperatorUsername, e2eOperatorPassword, secret)}
-	member := map[string]string{"Authorization": "Bearer " +
-		signIn(t, base, e2eTargetIdentifier, e2eTargetPassword)}
-
-	serviceID := e2eCreateServiceAccount(t, base, operator, e2eWorkloadServiceUsername)
-	e2ePutMembership(t, base, member, e2eTargetTenant, serviceID)
-	e2ePutMembership(t, base, operator, e2eSecondTenant, serviceID)
-	e2eBindTenantAdmin(t, base, operator, e2eTargetTenant, serviceID)
+	operator := map[string]string{"Authorization": "Bearer " + operatorToken}
 	e2eBindTenantAdmin(t, base, operator, e2eSecondTenant, serviceID)
 
 	const repository = "example/owner/repo"
@@ -309,8 +335,7 @@ func TestE2EWorkloadTokenCarriesTheHostsDecision(t *testing.T) {
 		t.Errorf("the workload token was refused the bound tenant's profile with %d:\n%s",
 			profileInTenant.status, profileInTenant.body)
 	}
-	// The account is a member and tenant-admin of the other tenant too, so only
-	// the bound tenant makes the answer a 404.
+	// The account belongs only to the bound tenant, so another tenant is a 404.
 	otherTenant := send(t, client, http.MethodGet, base+"/api/v1/tenants/"+e2eTargetTenant+"/profile",
 		nil, withTenant(auth, e2eTargetTenant))
 	if otherTenant.status != http.StatusNotFound {
@@ -521,37 +546,44 @@ func auditOutcomesReached(rows []e2eWorkloadAuditRow, want map[string]int, total
 	return true
 }
 
-func e2eCreateServiceAccount(t *testing.T, base string, headers map[string]string, username string) string {
+func e2eCreatePlatformServiceAccount(t *testing.T, base string, headers map[string]string, displayName string) string {
 	t.Helper()
 	created := send(t, &http.Client{Timeout: probeTimeout()}, http.MethodPost,
-		base+"/api/v1/system/auth/accounts", map[string]any{
-			"kind": "service", "username": username,
-		}, headers)
+		base+"/api/v1/system/auth/service-accounts", map[string]any{"display_name": displayName}, headers)
 	if created.status != http.StatusCreated {
-		t.Fatalf("creating the service account %q answered %d:\n%s", username, created.status, created.body)
+		t.Fatalf("creating the platform service account %q answered %d:\n%s", displayName, created.status, created.body)
 	}
 	var answer struct {
-		Account struct {
-			ID string `json:"id"`
-		} `json:"account"`
+		ID string `json:"id"`
 	}
 	if err := json.Unmarshal(created.body, &answer); err != nil {
 		t.Fatalf("the create answer is not JSON: %v\n%s", err, created.body)
 	}
-	if answer.Account.ID == "" {
+	if answer.ID == "" {
 		t.Fatalf("the create answer carries no account identifier:\n%s", created.body)
 	}
-	return answer.Account.ID
+	return answer.ID
 }
 
-func e2ePutMembership(t *testing.T, base string, headers map[string]string, tenantName, account string) {
+func e2eCreateTenantServiceAccount(t *testing.T, base string, headers map[string]string, tenantName, displayName string) string {
 	t.Helper()
-	written := send(t, &http.Client{Timeout: probeTimeout()}, http.MethodPut,
-		base+"/api/v1/tenants/"+tenantName+"/members/"+account, map[string]any{"active": true},
+	created := send(t, &http.Client{Timeout: probeTimeout()}, http.MethodPost,
+		base+"/api/v1/tenants/"+tenantName+"/service-accounts", map[string]any{"display_name": displayName},
 		withTenant(headers, tenantName))
-	if written.status != http.StatusNoContent {
-		t.Fatalf("adding %s to tenant %q answered %d:\n%s", account, tenantName, written.status, written.body)
+	if created.status != http.StatusCreated {
+		t.Fatalf("creating the tenant service account %q in %q answered %d:\n%s",
+			displayName, tenantName, created.status, created.body)
 	}
+	var answer struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(created.body, &answer); err != nil {
+		t.Fatalf("the create answer is not JSON: %v\n%s", err, created.body)
+	}
+	if answer.ID == "" {
+		t.Fatalf("the create answer carries no account identifier:\n%s", created.body)
+	}
+	return answer.ID
 }
 
 func e2eBindTenantAdmin(t *testing.T, base string, headers map[string]string, tenantName, account string) {
