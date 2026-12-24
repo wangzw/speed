@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -32,6 +33,7 @@ import (
 	notificationinbox "github.com/vislake/speed/pkg/notification/inbox"
 	"github.com/vislake/speed/pkg/tenant"
 	"github.com/vislake/speed/pkg/tenant/catalog"
+	"github.com/vislake/speed/starters/demo/server/internal/demomigrations"
 )
 
 const e2eMCPEventName = "notification.inbox.message_created"
@@ -100,11 +102,7 @@ func (s *e2eEventServer) startAgain(t *testing.T) *process {
 			t.Fatalf("starting the server again on the same configuration, ports and database: %v\n%s",
 				err, child.output())
 		}
-		delay := time.Until(deadline)
-		if delay > 250*time.Millisecond {
-			delay = 250 * time.Millisecond
-		}
-		time.Sleep(delay)
+		time.Sleep(min(time.Until(deadline), 250*time.Millisecond))
 	}
 }
 
@@ -133,9 +131,7 @@ func e2eEventRawPost(t *testing.T, ctx context.Context, base, token, id, method,
 		eventsclient.MetaClientCapabilities: map[string]any{},
 	}
 	full := make(map[string]any, len(params)+1)
-	for key, value := range params {
-		full[key] = value
-	}
+	maps.Copy(full, params)
 	full["_meta"] = meta
 	encoded, err := json.Marshal(map[string]any{
 		"jsonrpc": "2.0",
@@ -633,6 +629,7 @@ func e2eEventWriteRow(t *testing.T, server *e2eEventServer, row e2eEventRow) str
 		reg.Register(module)
 		names = append(names, module.Name)
 	}
+	demomigrations.Declare(reg)
 	reg.Supply(reader, config.ModuleName)
 
 	var id string

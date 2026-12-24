@@ -30,6 +30,7 @@ import (
 	"github.com/vislake/speed/pkg/tenant/admission"
 	tenantcatalog "github.com/vislake/speed/pkg/tenant/catalog"
 	tenantpersonal "github.com/vislake/speed/pkg/tenant/personal"
+	"github.com/vislake/speed/starters/demo/server/internal/demomigrations"
 )
 
 type roleManager struct {
@@ -384,6 +385,7 @@ func withSeededAccounts(t *testing.T, dsn string,
 	reg.Register(sqlite.Module())
 	reg.Register(authnaccount.Module())
 	reg.Register(provisioningtest.Module())
+	demomigrations.Declare(reg)
 	reg.Supply(reader, config.ModuleName)
 	err := reg.Drive(t.Context(), core.Drive{
 		Depth:        core.StageInit,
@@ -418,6 +420,7 @@ func createTenantInRoster(t *testing.T, dsn, id string) {
 	reg.Register(config.Module())
 	reg.Register(sqlite.Module())
 	reg.Register(tenantcatalog.Module())
+	demomigrations.Declare(reg)
 	reg.Supply(reader, config.ModuleName)
 	err := reg.Drive(t.Context(), core.Drive{
 		Depth:        core.StageInit,
@@ -445,6 +448,7 @@ func deleteTenantInRoster(t *testing.T, dsn, id string) {
 	reg.Register(config.Module())
 	reg.Register(sqlite.Module())
 	reg.Register(tenantcatalog.Module())
+	demomigrations.Declare(reg)
 	reg.Supply(reader, config.ModuleName)
 	err := reg.Drive(t.Context(), core.Drive{
 		Depth:        core.StageInit,
@@ -469,6 +473,7 @@ func withRawHandle(t *testing.T, dsn string, check func(context.Context, *gorm.D
 	reg := core.New()
 	reg.Register(config.Module())
 	reg.Register(sqlite.Module())
+	demomigrations.Declare(reg)
 	reg.Supply(reader, config.ModuleName)
 	err := reg.Drive(t.Context(), core.Drive{
 		Depth:        core.StageInit,
@@ -850,6 +855,7 @@ func withSettings(t *testing.T, dsn string,
 	reg.Register(eventmemory.Module())
 	reg.Register(settings.Module())
 	reg.Register(admission.Module())
+	demomigrations.Declare(reg)
 	reg.Supply(reader, config.ModuleName)
 	err := reg.Drive(t.Context(), core.Drive{
 		Depth:        core.StageInit,
@@ -1453,7 +1459,7 @@ func TestSeedRepairsAnUndeclaredTenantsAdministration(t *testing.T) {
 			t.Errorf("the second run does not report %q:\n%s", want, res.stdout)
 		}
 	}
-	for _, line := range strings.Split(res.stdout, "\n") {
+	for line := range strings.SplitSeq(res.stdout, "\n") {
 		if strings.Contains(line, "member") && strings.Contains(line, "rogue") {
 			t.Errorf("the seed wrote an administrator row for a tenant the configuration does not declare: %s", line)
 		}

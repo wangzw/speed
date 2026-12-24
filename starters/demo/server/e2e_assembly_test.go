@@ -26,6 +26,7 @@ import (
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/db/sqlite"
+	"github.com/vislake/speed/starters/demo/server/internal/demomigrations"
 )
 
 const (
@@ -176,6 +177,7 @@ func withE2EDatabase(t *testing.T, configPath string,
 	reg.Register(sqlite.Module())
 	reg.Register(authnaccount.Module())
 	reg.Register(provisioningtest.Module())
+	demomigrations.Declare(reg)
 	reg.Supply(reader, config.ModuleName)
 	err := reg.Drive(t.Context(), core.Drive{
 		Depth:        core.StageInit,
@@ -211,7 +213,7 @@ func e2eEncryptionKey(t *testing.T, configPath string) string {
 	if err != nil {
 		t.Fatalf("reading the written e2e configuration: %v", err)
 	}
-	for _, line := range strings.Split(string(raw), "\n") {
+	for line := range strings.SplitSeq(string(raw), "\n") {
 		trimmed := strings.TrimSpace(line)
 		value, ok := strings.CutPrefix(trimmed, "encryption-key:")
 		if !ok {
