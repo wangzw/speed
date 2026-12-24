@@ -113,7 +113,8 @@
       "sso": "SSO 提供方",
       "roles": "角色与权限",
       "settings": "安全与访问",
-      "profile": "组织资料"
+      "profile": "组织资料",
+      "serviceAccounts": "服务账户"
     },
     "security": {
       "section": {

@@ -605,6 +605,7 @@ describe('AdminShell', () => {
       ).toEqual([
         adminUiZhCN.dashboard.title,
         adminUiZhCN.accounts.title,
+        adminUiZhCN.serviceAccounts.title,
         adminUiZhCN.sessions.title,
         adminUiZhCN.impersonations.title,
         adminUiZhCN.permissions.title,
@@ -644,6 +645,7 @@ describe('AdminShell', () => {
       ).toEqual([
         adminUiZhCN.dashboard.title,
         adminUiZhCN.accounts.title,
+        adminUiZhCN.serviceAccounts.title,
         adminUiZhCN.sessions.title,
         adminUiZhCN.impersonations.title,
         adminUiZhCN.permissions.title,

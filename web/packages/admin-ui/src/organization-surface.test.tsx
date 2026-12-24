@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import {
@@ -17,10 +17,12 @@ import { organizationAdminRoutes } from './organization-routes.js'
 import {
   OrganizationInvitationsPage,
   OrganizationPermissionsPage,
+  OrganizationServiceAccountsPage,
   OrganizationSettingsPage,
   OrganizationSsoPage,
 } from './organization-pages.js'
 import { organizationAdminOperations } from './organization-operations.js'
+import { ServiceAccountsIcon } from './internal/icons.js'
 import { adminOperations } from './operations.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import { bindAdminRequest } from '../test-utils/request-rig.js'
@@ -78,6 +80,7 @@ describe('organizationAdminRoutes', () => {
       'organization-sso',
       'organization-roles',
       'organization-settings',
+      'organization-service-accounts',
     ])
     expect(organizationAdminRoutes.map((route) => route.path)).toEqual([
       '/profile',
@@ -85,6 +88,7 @@ describe('organizationAdminRoutes', () => {
       '/sso',
       '/roles',
       '/settings',
+      '/service-accounts',
     ])
     expect(organizationAdminRoutes.map((route) => route.permission)).toEqual([
       'tenant.profile.read',
@@ -92,6 +96,7 @@ describe('organizationAdminRoutes', () => {
       'authn.idp.manage',
       'authz.tenant.role.read',
       'settings.tenant.read',
+      'authn.tenant.client.manage',
     ])
     expect(organizationAdminRoutes.map((route) => route.requires)).toEqual([
       ['tenant.profile'],
@@ -99,10 +104,21 @@ describe('organizationAdminRoutes', () => {
       ['authn.admin', 'authn.admin.sso'],
       ['authz.tenantadmin', 'authn.admin'],
       ['settings.tenantadmin'],
+      ['authn.serviceaccount'],
     ])
     for (const route of organizationAdminRoutes) {
       expect(route.requires).not.toContain('tenant.admin')
     }
+    const serviceAccounts = organizationAdminRoutes.find(
+      (route) => route.id === 'organization-service-accounts',
+    )
+    expect(
+      (serviceAccounts?.icon as { readonly type?: unknown } | undefined)?.type,
+    ).toBe(ServiceAccountsIcon)
+    const label = serviceAccounts?.label as
+      | { readonly props?: { readonly labelKey?: string } }
+      | undefined
+    expect(label?.props?.labelKey).toBe('organization.nav.serviceAccounts')
   })
 })
 
@@ -211,6 +227,44 @@ describe('the organization page wrappers', () => {
         name: zhCN.permissions.title,
       }),
     ).toBeNull()
+  })
+
+  it('scopes the service accounts page to the provided tenant without a selector', async () => {
+    const listTenantServiceAccounts = vi.fn(async () => ({
+      entries: [],
+      next_cursor: '',
+    }))
+    const listServiceAccounts = vi.fn(async () => ({
+      entries: [],
+      next_cursor: '',
+    }))
+    const listTenants = vi.fn(async () => [])
+    const backend = makeAdminBackend({
+      listTenantServiceAccounts,
+      listServiceAccounts,
+      listTenants,
+    })
+    renderWithProviders(
+      <OrganizationAdminProvider
+        tenant={TENANT}
+        operations={createAdminOperations(backend)}
+        hasFeature={() => true}
+        routes={organizationAdminRoutes}
+      >
+        <OrganizationServiceAccountsPage />
+      </OrganizationAdminProvider>,
+    )
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: zhCN.serviceAccounts.title,
+      }),
+    ).toBeInTheDocument()
+    expect(listTenantServiceAccounts).toHaveBeenCalledWith('acme', {
+      limit: 100,
+    })
+    expect(listServiceAccounts).not.toHaveBeenCalled()
+    expect(listTenants).not.toHaveBeenCalled()
   })
 
   it('scopes the SSO page to the provided tenant without a selector', async () => {

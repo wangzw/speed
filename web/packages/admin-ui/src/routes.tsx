@@ -12,6 +12,7 @@ import {
   ImpersonationsIcon,
   InvitationsIcon,
   PermissionsIcon,
+  ServiceAccountsIcon,
   SessionsIcon,
   SettingsIcon,
   SmsIcon,
@@ -27,6 +28,7 @@ import { AuditPage } from './AuditPage.js'
 import { AuditDetailPage } from './AuditDetailPage.js'
 import { PermissionsPage } from './PermissionsPage.js'
 import { AccountsPage } from './AccountsPage.js'
+import { ServiceAccountsPage } from './ServiceAccountsPage.js'
 import { SessionsPage } from './SessionsPage.js'
 import { ImpersonationsPage } from './ImpersonationsPage.js'
 import { InvitationsPage } from './InvitationsPage.js'
@@ -106,6 +108,20 @@ export const accountsAdminRoutes: AdminRouteTable = [
     icon: <AccountsIcon />,
     permission: 'authn.account.read',
     requires: ['authn.admin'],
+    group: 'identity',
+  },
+] satisfies readonly AdminRoute[]
+
+/** The service accounts page's declaration, held to authn.account.read. */
+export const serviceAccountsAdminRoutes: AdminRouteTable = [
+  {
+    id: 'service-accounts',
+    path: '/service-accounts',
+    view: () => <ServiceAccountsPage />,
+    label: <AdminNavLabel labelKey="serviceAccounts.title" />,
+    icon: <ServiceAccountsIcon />,
+    permission: 'authn.account.read',
+    requires: ['authn.serviceaccount'],
     group: 'identity',
   },
 ] satisfies readonly AdminRoute[]
@@ -242,6 +258,7 @@ export const adminRoutes: AdminRouteTable = [
   ...dashboardAdminRoutes,
   ...tenantAdminRoutes,
   ...accountsAdminRoutes,
+  ...serviceAccountsAdminRoutes,
   ...sessionsAdminRoutes,
   ...impersonationsAdminRoutes,
   ...permissionsAdminRoutes,

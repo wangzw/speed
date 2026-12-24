@@ -5,9 +5,9 @@ renders two surfaces over one set of page components, one declaration
 shape and one operations seam. The platform surface is the platform-staff
 console; the organization surface is the tenant-scoped half, mounted inside
 the tenant shell. The organization surface ships its context provider, route
-declarations, operations bundle and the invitations/membership, SSO,
-tenant roles/permissions, security and access, and organization profile page
-wrappers.
+declarations, operations bundle and the invitations/membership, SSO, service
+accounts, tenant roles/permissions, security and access, and organization
+profile page wrappers.
 
 User-visible text in this package calls the tenant an organization
 (「组织」 in the Chinese bundle). The tenancy mechanism keeps its own
@@ -20,16 +20,17 @@ The package's pages address three kinds of endpoint, and the kinds are not
 interchangeable:
 
 - **Platform assets** under `/api/v1/system/...`, judged in the platform
-  domain: the tenant roster, accounts, sessions, impersonation records,
-  authorization, settings, SMS templates and the audit query.
+  domain: the tenant roster, accounts, service accounts, sessions,
+  impersonation records, authorization, settings, SMS templates and the audit
+  query.
 - **The platform surface's tenant-addressed pages** (invitations and
   membership, SSO) under `/api/v1/tenants/{tenant}/...`, judged in that
   tenant's domain. Holding `platform-admin` alone does not admit the
   caller: the caller needs a separate binding in that tenant.
 - **The organization surface** under `/api/v1/tenants/{tenant}/...`, judged in
-  the current tenant's domain: invitations and membership, SSO, tenant-layer
-  settings, and tenant roles and permissions, scoped to the tenant the host
-  supplies.
+  the current tenant's domain: invitations and membership, SSO, service
+  accounts, tenant-layer settings, and tenant roles and permissions, scoped to
+  the tenant the host supplies.
 
 The platform surface holds no current tenant. The tenant its
 tenant-addressed pages name is an argument of the request, not a session
@@ -100,7 +101,7 @@ mounted under a host-chosen prefix (`/organization/admin` in the demo)
 inside `@speed/product-shell`. It acts on the current
 tenant the host supplies and addresses every request at
 `/api/v1/tenants/{tenant}/...`: invitations and membership, SSO providers,
-tenant roles and permissions, and security and access. It reads
+service accounts, tenant roles and permissions, and security and access. It reads
 nothing under `/api/v1/system`, holds no tenant selector, and renders no
 `AppShell`; `OrganizationAdminProvider` installs only the organization contexts,
 because the tenant frame already renders the shell.
@@ -111,8 +112,8 @@ its read hook), `organizationAdminRoutes`, `OrganizationAdminOperations` /
 `organizationAdminOperations` with their publishing context
 (`OrganizationAdminOperationsProvider`, `useOrganizationAdminOperations`), and
 the `OrganizationInvitationsPage`, `OrganizationSsoPage`,
-`OrganizationPermissionsPage`, `OrganizationSettingsPage` and
-`OrganizationProfilePage` wrappers. The
+`OrganizationPermissionsPage`, `OrganizationSettingsPage`,
+`OrganizationServiceAccountsPage` and `OrganizationProfilePage` wrappers. The
 invitations wrapper renders the organization-only
 `OrganizationMembersPage` with the current tenant: the members table and
 the invitations table each paginate by cursor, the members section filters
@@ -299,7 +300,7 @@ feature-gated control without importing the host's session package.
 | `route.ts` | `AdminRoute`, `AdminRouteContext`, `AdminRouteParams`, `AdminRouteTable`, `AdminNavGroup` |
 | `nav-groups.tsx` | `adminNavGroups` |
 | `operations.tsx` | `AdminOperations`, `adminOperations`, `AdminOperationsProvider`, `useAdminOperations`, `AdminAuditRecordsOptions`, `settingKeyRest`, the view row types, the write input types, `AdminServiceAccount`, `AdminServiceAccountPage`, `AdminServiceSecret`, `AdminServiceSecretIssued`, `AdminServiceAccountQuery`, `AdminCreateServiceAccountInput`, `AdminPatchServiceAccountInput`, `AdminSetServiceAccountStatusInput`, `AdminServiceAccountRef`, `AdminCreateServiceSecretInput`, `AdminRevokeServiceSecretInput` |
-| `routes.tsx` | `dashboardAdminRoutes`, `tenantAdminRoutes`, `accountsAdminRoutes`, `sessionsAdminRoutes`, `impersonationsAdminRoutes`, `permissionsAdminRoutes`, `invitationsAdminRoutes`, `ssoAdminRoutes`, `settingsAdminRoutes`, `smsAdminRoutes`, `auditAdminRoutes`, `adminRoutes` |
+| `routes.tsx` | `dashboardAdminRoutes`, `tenantAdminRoutes`, `accountsAdminRoutes`, `serviceAccountsAdminRoutes`, `sessionsAdminRoutes`, `impersonationsAdminRoutes`, `permissionsAdminRoutes`, `invitationsAdminRoutes`, `ssoAdminRoutes`, `settingsAdminRoutes`, `smsAdminRoutes`, `auditAdminRoutes`, `adminRoutes` |
 | `DashboardPage.tsx` | `DashboardPage`, `KpiCard`, `KpiRow`, `DashboardPageProps` |
 | `TenantRosterPage.tsx` | `TenantRosterPage`, `TenantRosterPageProps` |
 | `TenantCreatePage.tsx` | `TenantCreatePage`, `TenantCreatePageProps` |
@@ -308,6 +309,7 @@ feature-gated control without importing the host's session package.
 | `TenantProfileForm.tsx` | `TenantProfileForm`, `TenantProfileFormProps` |
 | `TenantProfileFields.tsx` | `TenantProfileFields`, `TenantProfileFieldError`, `TenantProfileFieldErrors`, `TenantProfileWriteBody`, `hasTenantProfileFieldErrors`, `validateTenantProfileFields` |
 | `AccountsPage.tsx` | `AccountsPage`, `AccountsPageProps`, `AccountsPageExtraColumn`, `AccountsPageAttributeField` |
+| `ServiceAccountsPage.tsx` | `ServiceAccountsPage`, `ServiceAccountsPageProps` |
 | `SessionsPage.tsx` | `SessionsPage` |
 | `ImpersonationsPage.tsx` | `ImpersonationsPage`, `ImpersonationsPageProps` |
 | `PermissionsPage.tsx` | `PermissionsPage`, `PermissionsPageProps` |
@@ -323,7 +325,7 @@ feature-gated control without importing the host's session package.
 | `OrganizationAdminBreadcrumb.tsx` | `OrganizationAdminBreadcrumbProvider`, `OrganizationAdminBreadcrumbProviderProps`, `useOrganizationAdminBreadcrumbs` |
 | `organization-operations.tsx` | `OrganizationAdminOperations`, `organizationAdminOperations`, `OrganizationAdminOperationsProvider`, `OrganizationAdminOperationsProviderProps`, `useOrganizationAdminOperations`, `AdminTenantSetting`, `AdminTenantSettings`, `AdminTenantSettingSource`, `AdminTenantRole`, `AdminTenantPermission`, `AdminTenantGrant`, `AdminTenantBinding`, `AdminTenantCreateServiceAccountInput`, `AdminTenantPatchServiceAccountInput`, `AdminTenantSetServiceAccountStatusInput`, `AdminTenantServiceAccountRef`, `AdminTenantCreateServiceSecretInput`, `AdminTenantRevokeServiceSecretInput`, `AdminTenantOwnerTransferInput`, `AdminTenantRef`, `AdminTenantSetSettingInput`, `AdminTenantRemoveSettingInput`, `AdminTenantWriteRoleInput`, `AdminTenantRoleRef`, `AdminTenantGrantRef`, `AdminTenantBindingRef` |
 | `organization-routes.tsx` | `organizationAdminRoutes` |
-| `organization-pages.tsx` | `OrganizationInvitationsPage`, `OrganizationSsoPage`, `OrganizationPermissionsPage`, `OrganizationSettingsPage`, `OrganizationProfilePage` |
+| `organization-pages.tsx` | `OrganizationInvitationsPage`, `OrganizationSsoPage`, `OrganizationServiceAccountsPage`, `OrganizationPermissionsPage`, `OrganizationSettingsPage`, `OrganizationProfilePage` |
 
 The organization surface's wrappers, declarations and tenant-scoped pages
 all ship: the settings wrapper reads and writes the two tenant admission

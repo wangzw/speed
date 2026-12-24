@@ -205,6 +205,7 @@ describe('AdminArea', () => {
     ).toEqual([
       tAdmin('dashboard.title'),
       tAdmin('accounts.title'),
+      tAdmin('serviceAccounts.title'),
       tAdmin('sessions.title'),
       tAdmin('impersonations.title'),
       tAdmin('permissions.title'),

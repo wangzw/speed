@@ -443,6 +443,7 @@ describe('the organization declarations for roles, settings and profile', () => 
       'organization-sso',
       'organization-roles',
       'organization-settings',
+      'organization-service-accounts',
     ])
     expect(organizationAdminRoutes.map((route) => route.path)).toEqual([
       '/profile',
@@ -450,6 +451,7 @@ describe('the organization declarations for roles, settings and profile', () => 
       '/sso',
       '/roles',
       '/settings',
+      '/service-accounts',
     ])
     const roles = organizationAdminRoutes.find(
       (route) => route.id === 'organization-roles',
@@ -466,6 +468,11 @@ describe('the organization declarations for roles, settings and profile', () => 
     )
     expect(profile?.permission).toBe('tenant.profile.read')
     expect(profile?.requires).toEqual(['tenant.profile'])
+    const serviceAccounts = organizationAdminRoutes.find(
+      (route) => route.id === 'organization-service-accounts',
+    )
+    expect(serviceAccounts?.permission).toBe('authn.tenant.client.manage')
+    expect(serviceAccounts?.requires).toEqual(['authn.serviceaccount'])
     for (const route of organizationAdminRoutes) {
       expect(route.requires).not.toContain('tenant.admin')
     }

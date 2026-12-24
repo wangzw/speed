@@ -42,6 +42,7 @@ const ORGANIZATION_FEATURES = readyFeatures(
   'authz.tenantadmin',
   'settings.tenantadmin',
   'tenant.profile',
+  'authn.serviceaccount',
 )
 
 interface TenantRow {
@@ -138,6 +139,9 @@ function scriptReads(options: {
         writable: true,
         read_only_reason: '',
       } as T)
+    }
+    if (path.endsWith('/service-accounts')) {
+      return Promise.resolve({ entries: [], next_cursor: '' } as T)
     }
     if (path.endsWith('/profile')) {
       return Promise.resolve({
@@ -299,6 +303,7 @@ const ORGANIZATION_ENTRY_LABELS = [
   tAdmin('organization.nav.sso'),
   tAdmin('organization.nav.roles'),
   tAdmin('organization.nav.settings'),
+  tAdmin('organization.nav.serviceAccounts'),
 ] as const
 
 const ALL_ORGANIZATION_PERMISSIONS = [
@@ -307,6 +312,7 @@ const ALL_ORGANIZATION_PERMISSIONS = [
   'authz.tenant.role.read',
   'settings.tenant.read',
   'tenant.profile.read',
+  'authn.tenant.client.manage',
 ] as const
 
 beforeEach(() => {
@@ -352,6 +358,51 @@ describe('the organization admin entry', () => {
         within(landmark).queryByText(demoEnUS.nav.organizationAdmin),
       ).toBeNull()
     }
+  })
+
+  it('offers the service accounts page to a caller holding only its tenant permission', async () => {
+    const user = userEvent.setup()
+    mountApp({
+      tenants: [{ id: 'acme', name: 'acme', kind: 'business' }],
+      permissionsFor: () => ({
+        platform: [],
+        tenant: ['authn.tenant.client.manage'],
+      }),
+    })
+    await screen.findByText(demoEnUS.home.heading)
+
+    const entry = await organizationEntry(user, { waitForGroup: true })
+    expect(entry.header.names).toEqual([
+      tAdmin('organization.nav.serviceAccounts'),
+    ])
+    expect(entry.header.firstHref).toBe(
+      '/organization/admin/service-accounts',
+    )
+    expect(entry.sidebar.names).toEqual([
+      tAdmin('organization.nav.serviceAccounts'),
+    ])
+    expect(entry.card).toBeInTheDocument()
+  })
+
+  it('renders the organization service accounts page on its tenant permission alone', async () => {
+    const { requested } = mountApp({
+      path: '/organization/admin/service-accounts',
+      tenants: [{ id: 'acme', name: 'acme', kind: 'business' }],
+      permissionsFor: () => ({
+        platform: [],
+        tenant: ['authn.tenant.client.manage'],
+      }),
+    })
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: tAdmin('serviceAccounts.title'),
+      }),
+    ).toBeInTheDocument()
+    expect(requested).toContain('/api/v1/tenants/acme/service-accounts')
+    expect(requested.some((path) => path.startsWith('/api/v1/system'))).toBe(
+      false,
+    )
   })
 
   it('does not appear for a personal tenant', async () => {
@@ -473,6 +524,7 @@ describe('the organization admin entry', () => {
       [tAdmin('organization.nav.sso'), '/organization/admin/sso'],
       [tAdmin('organization.nav.roles'), '/organization/admin/roles'],
       [tAdmin('organization.nav.settings'), '/organization/admin/settings'],
+      [tAdmin('organization.nav.serviceAccounts'), '/organization/admin/service-accounts'],
     ] as const
     for (const [label, path] of destinations) {
       await user.click(screen.getByTestId('user-menu-trigger'))
@@ -501,6 +553,7 @@ describe('the organization admin entry', () => {
       [tAdmin('organization.nav.sso'), '/organization/admin/sso'],
       [tAdmin('organization.nav.roles'), '/organization/admin/roles'],
       [tAdmin('organization.nav.settings'), '/organization/admin/settings'],
+      [tAdmin('organization.nav.serviceAccounts'), '/organization/admin/service-accounts'],
     ] as const
     await user.click(screen.getByTestId('user-menu-trigger'))
     const menu = await screen.findByRole('menu')

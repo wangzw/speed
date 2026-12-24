@@ -18,6 +18,8 @@ import type {
   AuthnInviteView,
   AuthnMfaFactorList,
   AuthnProfileProfile,
+  AuthnServiceAccount,
+  AuthnServiceAccountPage,
   AuthnSessionList,
   AuthzAdminBindingView,
   AuthzAdminGrantView,
@@ -93,6 +95,20 @@ const ACCOUNT: AuthnAdminAccount = {
   attributes: {},
   identifiers: [],
   created_at: INSTANT,
+}
+
+const SERVICE_ACCOUNT: AuthnServiceAccount = {
+  id: 'service-account-1',
+  tenant: 'system',
+  display_name: 'Build agent',
+  status: 'active',
+  created_at: INSTANT,
+}
+
+const TENANT_SERVICE_ACCOUNT: AuthnServiceAccount = {
+  ...SERVICE_ACCOUNT,
+  id: 'service-account-2',
+  tenant: 'acme',
 }
 
 const MEMBER: AuthnAdminMember = {
@@ -422,6 +438,7 @@ export const EXACT: Readonly<Record<string, RouteAnswer>> = {
         'authz.tenant.role.read',
         'settings.tenant.read',
         'tenant.profile.read',
+        'authn.tenant.client.manage',
       ],
     } satisfies AuthzSelfPermissions200,
     {
@@ -432,6 +449,7 @@ export const EXACT: Readonly<Record<string, RouteAnswer>> = {
         'authz.tenant.role.read',
         'settings.tenant.read',
         'tenant.profile.read',
+        'authn.tenant.client.manage',
       ],
     } satisfies AuthzSelfPermissions200,
   ),
@@ -456,6 +474,14 @@ export const EXACT: Readonly<Record<string, RouteAnswer>> = {
   '/api/v1/system/auth/accounts': answer(
     { accounts: [ACCOUNT], next_cursor: '' } satisfies AuthnAdminAccountList,
     { accounts: [], next_cursor: '' } satisfies AuthnAdminAccountList,
+  ),
+  '/api/v1/system/auth/service-accounts': answer(
+    { entries: [SERVICE_ACCOUNT], next_cursor: '' } satisfies AuthnServiceAccountPage,
+    { entries: [], next_cursor: '' } satisfies AuthnServiceAccountPage,
+  ),
+  '/api/v1/tenants/acme/service-accounts': answer(
+    { entries: [TENANT_SERVICE_ACCOUNT], next_cursor: '' } satisfies AuthnServiceAccountPage,
+    { entries: [], next_cursor: '' } satisfies AuthnServiceAccountPage,
   ),
   '/api/v1/tenants/acme/impersonations': answer(
     { impersonations: [IMPERSONATION_RECORD], next_cursor: '' } satisfies AuthnAdminImpersonationList,

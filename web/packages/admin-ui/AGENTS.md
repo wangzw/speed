@@ -7,8 +7,9 @@ shape and one operations seam. The platform surface is the platform-staff
 console; the organization surface is the tenant-scoped half. The
 organization surface ships its context provider, route declarations,
 operation bundle
-and the invitations/membership, SSO, tenant roles/permissions,
-security and access, and organization profile page wrappers.
+and the invitations/membership, SSO, service accounts, tenant
+roles/permissions, security and access, and organization profile page
+wrappers.
 
 User-visible text in this package calls the tenant an organization
 (「组织」 in the Chinese bundle). The tenancy mechanism keeps its own
@@ -19,16 +20,17 @@ The package's pages address three kinds of endpoint, and the kinds are not
 interchangeable:
 
 - **Platform assets** under `/api/v1/system/...`, judged in the platform
-  domain: the tenant roster, accounts, sessions, impersonation records,
-  authorization, settings, SMS templates and the audit query.
+  domain: the tenant roster, accounts, service accounts, sessions,
+  impersonation records, authorization, settings, SMS templates and the
+  audit query.
 - **The platform surface's tenant-addressed pages** (invitations and
   membership, SSO) under `/api/v1/tenants/{tenant}/...`, judged in that
   tenant's domain. Holding `platform-admin` alone does not admit the
   caller: the caller needs a separate binding in that tenant.
 - **The organization surface** under `/api/v1/tenants/{tenant}/...`, judged in
-  the current tenant's domain: invitations and membership, SSO, tenant-layer
-  settings, tenant roles and permissions, and the organization profile, scoped
-  to the tenant the host supplies.
+  the current tenant's domain: invitations and membership, SSO, service
+  accounts, tenant-layer settings, tenant roles and permissions, and the
+  organization profile, scoped to the tenant the host supplies.
 
 **The platform surface** is the platform-staff admin — the second shell.
 It renders the platform's backend administration surfaces as one admin
@@ -81,8 +83,8 @@ props and the tenant/protected-role hooks), `OrganizationAdminBreadcrumb.tsx`
 (`OrganizationAdminOperations`, `organizationAdminOperations`,
 `OrganizationAdminOperationsProvider`, `useOrganizationAdminOperations`) and
 `organization-pages.tsx` (`OrganizationInvitationsPage`, `OrganizationSsoPage`,
-`OrganizationPermissionsPage`, `OrganizationSettingsPage`,
-`OrganizationProfilePage`) exist in `src/`, and
+`OrganizationServiceAccountsPage`, `OrganizationPermissionsPage`,
+`OrganizationSettingsPage`, `OrganizationProfilePage`) exist in `src/`, and
 `src/index.ts` exports them. The invitations wrapper renders the
 organization-only `OrganizationMembersPage` with the current tenant: the
 page carries the members table and the invitations table, each with
@@ -99,7 +101,21 @@ pre-check before issuing. The inviter identity comes from the invitation
 row's own `invited_by_name` and `invited_by_username`: the cell shows the
 display name and puts "display name (username)" in its hover title, so it
 needs no member or platform account read. Resend calls the invitation's
-own resend route and replaces the token on the same row. The roles wrapper mounts the
+own resend route and replaces the token on the same row. The service-accounts
+wrapper hands the current tenant to the shared `ServiceAccountsPage`; the
+platform declaration mounts the same page in platform mode, with no tenant
+selector and no roster read. The page lists, creates and manages service
+accounts and their secrets: the detail panel carries the copyable
+identifier, owning organization, display-name save, status toggle, roles
+section, secrets section and double-confirmed delete; issuing a secret hands
+out its value once in a page-held pane that stays until its own close control
+is used, and closing the detail panel while the value is shown asks to discard
+it first. The roles section reads through the organization bundle
+in tenant mode and the platform bundle in platform mode, gates binding on the
+module feature and the caller's role permissions, and runs the tenant
+anti-escalation pre-check; the platform binding route has no pre-check. The
+secrets section converts the local expiry through the display time zone and
+replays issue and revoke once after a successful step-up. The roles wrapper mounts the
 organization-only `OrganizationRolesPage`: a role table with each role's
 description, permission count and active-member count, a create form and a
 description editor, the selected role's grants, a read-only usage section
@@ -246,8 +262,8 @@ host has already narrowed the table it passed in.
 
 Each administration capability contributes declarations to the
 declarative registration seam (`dashboardAdminRoutes`,
-`tenantAdminRoutes`, `accountsAdminRoutes`, `sessionsAdminRoutes`,
-`impersonationsAdminRoutes`, `permissionsAdminRoutes`,
+`tenantAdminRoutes`, `accountsAdminRoutes`, `serviceAccountsAdminRoutes`,
+`sessionsAdminRoutes`, `impersonationsAdminRoutes`, `permissionsAdminRoutes`,
 `invitationsAdminRoutes`, `ssoAdminRoutes`, `settingsAdminRoutes`,
 `smsAdminRoutes`, `auditAdminRoutes`, or the whole set as
 `adminRoutes`). A capability may contribute more than one declaration:
@@ -256,14 +272,15 @@ tenant detail, the audit detail) carries neither, so it is reachable from
 a row without appearing in the navigation.
 
 The `organizationAdminRoutes` table declares invitations and membership, SSO
-providers, tenant roles and permissions, security and access, and the
-organization profile.
+providers, tenant roles and permissions, security and access, the
+organization profile, and service accounts.
 Its declarations carry the tenant-domain permission codes
 (`authn.membership.manage`, `authn.idp.manage`,
-`authz.tenant.role.read`, `settings.tenant.read`, `tenant.profile.read`) and
-the tenant-scoped features they need (`authn.admin` + `authn.invitations`,
-`authn.admin` + `authn.admin.sso`, `authz.tenantadmin`,
-`settings.tenantadmin`, `tenant.profile`). They never
+`authz.tenant.role.read`, `settings.tenant.read`, `tenant.profile.read`,
+`authn.tenant.client.manage`) and the tenant-scoped features they need
+(`authn.admin` + `authn.invitations`, `authn.admin` + `authn.admin.sso`,
+`authz.tenantadmin`, `settings.tenantadmin`, `tenant.profile`,
+`authn.serviceaccount`). They never
 name `tenant.admin`: the organization surface reads no roster and holds no
 tenant selector. The write codes (`settings.tenant.write`,
 `authz.tenant.role.manage`, `tenant.profile.write`) are not declaration permissions: a page
@@ -272,7 +289,7 @@ carries an optional stable `id` (the sibling-link address) — this
 package's own declarations all carry one, a host's may omit it — a path
 pattern, a view, an optional navigation label, an optional decorative
 icon, the permission code the page's data is held to (`tenant.read`,
-`authn.account.read`, `authn.session.read`,
+`authn.account.read`, `authn.tenant.client.manage`, `authn.session.read`,
 `authn.impersonation.read`, `authz.role.read`, `authn.membership.manage`,
 `authn.idp.manage`, `settings.read`, `sms.template.read`, `audit.read`)
 and an optional `requires` list of generated `FeatureName`s the page
