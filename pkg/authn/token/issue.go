@@ -144,14 +144,15 @@ func (p *product) issueTTL(requested time.Duration) (time.Duration, error) {
 // an impersonation token or alongside an actor, one carried by a service
 // credential, and one that is not tenant-shaped.
 func checkBoundTenant(in authn.IssueToken) error {
+	service := slices.Contains(in.Methods, authn.MethodClientSecret)
+	if service && in.BoundTenant == "" {
+		return fmt.Errorf("%w: a service credential must be bound to a tenant", authn.ErrInvalidArgument)
+	}
 	if in.BoundTenant == "" {
 		return nil
 	}
 	if in.ImpersonationID != "" || in.Actor != "" {
 		return fmt.Errorf("%w: an impersonation token cannot be bound to a tenant", authn.ErrInvalidArgument)
-	}
-	if slices.Contains(in.Methods, authn.MethodClientSecret) {
-		return fmt.Errorf("%w: a service credential cannot be bound to a tenant", authn.ErrInvalidArgument)
 	}
 	if !model.TenantShaped(in.BoundTenant) {
 		return fmt.Errorf("%w: the bound tenant is not tenant-shaped", authn.ErrInvalidArgument)

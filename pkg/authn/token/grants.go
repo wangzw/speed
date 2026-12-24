@@ -39,8 +39,8 @@ const (
 )
 
 // Handle registers h for grantType. It panics before Migrate opens the window,
-// after Start seals it, on a duplicate, on a built-in grant name and on a name
-// outside the three grant constants.
+// after Start seals it, on a duplicate, on the built-in refresh_token name and
+// on a name outside the three grant constants.
 func (p *product) Handle(grantType string, h grant.Handler) {
 	p.grantsMu.Lock()
 	defer p.grantsMu.Unlock()
@@ -54,7 +54,7 @@ func (p *product) Handle(grantType string, h grant.Handler) {
 			ModuleName, grantType))
 	}
 
-	if grantType == grant.ClientCredentials || grantType == grantRefreshToken {
+	if grantType == grantRefreshToken {
 		panic(fmt.Sprintf("%s: Handle(%q) names a grant the endpoint implements itself", ModuleName, grantType))
 	}
 	switch grantType {
@@ -73,8 +73,8 @@ func (p *product) Handle(grantType string, h grant.Handler) {
 	p.grantsHandlers[grantType] = h
 }
 
-// Grants lists the grants the endpoint accepts, the two built-ins included, in
-// ascending order. It panics before Start seals the table.
+// Grants lists the grants the endpoint accepts, the built-in refresh_token
+// included, in ascending order. It panics before Start seals the table.
 func (p *product) Grants() []string {
 	p.grantsMu.Lock()
 	defer p.grantsMu.Unlock()
@@ -89,6 +89,7 @@ func (p *product) openGrants() {
 	p.grantsMu.Lock()
 	defer p.grantsMu.Unlock()
 	p.grantsPhase = grantsOpen
+	p.clientCredentialsAvailable.Store(false)
 }
 
 // sealGrants freezes the registration table.
@@ -96,12 +97,13 @@ func (p *product) sealGrants() {
 	p.grantsMu.Lock()
 	defer p.grantsMu.Unlock()
 	p.grantsPhase = grantsSealed
-	names := []string{grant.ClientCredentials, grantRefreshToken}
+	names := []string{grantRefreshToken}
 	for grantType := range p.grantsHandlers {
 		names = append(names, grantType)
 	}
 	slices.Sort(names)
 	p.grantsNames = names
+	p.clientCredentialsAvailable.Store(p.grantsHandlers[grant.ClientCredentials] != nil)
 }
 
 // grantHandler returns the handler registered for grantType; nothing dispatches

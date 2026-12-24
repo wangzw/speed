@@ -22,6 +22,7 @@ import (
 
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/authntest"
+	"github.com/vislake/speed/pkg/authn/internal/grant"
 	"github.com/vislake/speed/pkg/authn/internal/verdict"
 )
 
@@ -149,9 +150,15 @@ func newVfyWithSet(t *testing.T, set *keySet) *vfy {
 		accounts:      acct,
 		sessions:      sess,
 		impersonation: imp,
+		grantsHandlers: map[string]grant.Handler{
+			grant.ClientCredentials: func(context.Context, grant.Request) (grant.Response, error) {
+				return grant.Response{}, nil
+			},
+		},
 	}
 	p.settings = newSettingReader(logger)
 	p.settings.store = store
+	p.sealGrants()
 	return &vfy{t: t, p: p, set: set, st: store, clk: clk, acct: acct, sess: sess, imp: imp}
 }
 
@@ -355,9 +362,10 @@ func TestTheTenantClaimMustMatchTheSessionRow(t *testing.T) {
 	}
 }
 
-// TestAnImpersonationOrServiceTokenCarriesNoBoundTenant holds that neither of
-// those kinds takes a bound tenant, neither the row's nor the claim's.
-func TestAnImpersonationOrServiceTokenCarriesNoBoundTenant(t *testing.T) {
+// TestAnImpersonationCarriesNoBoundTenantAndAServiceTokenCarriesItsOwnerTenant
+// holds that an impersonation token carries no bound tenant, while a service
+// token takes the session row's bound tenant.
+func TestAnImpersonationCarriesNoBoundTenantAndAServiceTokenCarriesItsOwnerTenant(t *testing.T) {
 	v := newVfy(t)
 	v.sess.status.BoundTenant = "tenant-row"
 	tok := v.impersonationTokenWithTenant("tenant-row")
@@ -371,8 +379,8 @@ func TestAnImpersonationOrServiceTokenCarriesNoBoundTenant(t *testing.T) {
 	claims["tenant"] = "tenant-row"
 	v.sess.status.Kind = authn.SessionService
 	v.sess.status.BoundTenant = "tenant-row"
-	if got := principalOf(v.verify(v.sign(claims, v.header()))).BoundTenant; got != "" {
-		t.Errorf("a service token carries bound tenant %q, want none", got)
+	if got := principalOf(v.verify(v.sign(claims, v.header()))).BoundTenant; got != "tenant-row" {
+		t.Errorf("a service token carries bound tenant %q, want tenant-row", got)
 	}
 }
 
@@ -592,11 +600,14 @@ func TestAServiceTokenMustNameAServiceSession(t *testing.T) {
 	v := newVfy(t)
 	c := vfyClaims()
 	c["amr"] = []string{string(authn.MethodClientSecret)}
+	c["tenant"] = "tenant-row"
 	v.sess.status.Kind = authn.SessionToken
+	v.sess.status.BoundTenant = "tenant-row"
 	requireDenied(t, v.verify(v.sign(c, v.header())))
 
 	v = newVfy(t)
 	v.sess.status.Kind = authn.SessionService
+	v.sess.status.BoundTenant = "tenant-row"
 	got := principalOf(v.verify(v.sign(c, v.header())))
 	if len(got.Methods) != 1 || got.Methods[0] != authn.MethodClientSecret {
 		t.Errorf("a service token's methods are %v, want [client-secret]", got.Methods)
@@ -1081,8 +1092,10 @@ func TestAServiceTokenCarriesItsIssueInstantAsAuthTime(t *testing.T) {
 	v := newVfy(t)
 	v.sess.status.Kind = authn.SessionService
 	v.sess.status.Account = vfyAlice
+	v.sess.status.BoundTenant = "tenant-row"
 	c := vfyClaims()
 	c["amr"] = []string{string(authn.MethodClientSecret)}
+	c["tenant"] = "tenant-row"
 	tok := v.sign(c, v.header())
 	v.clk.at = vfyNow.Add(time.Minute)
 	got := principalOf(v.verify(tok))

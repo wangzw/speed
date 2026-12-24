@@ -121,7 +121,7 @@ func TestTheAuthorizationServerMetadataNamesEveryEndpoint(t *testing.T) {
 	if len(doc.ResponseTypesSupported) != 1 || doc.ResponseTypesSupported[0] != "code" {
 		t.Errorf("response_types_supported = %v", doc.ResponseTypesSupported)
 	}
-	wantGrants := []string{"authorization_code", "client_credentials", "refresh_token"}
+	wantGrants := []string{"authorization_code", "refresh_token"}
 	if len(doc.GrantTypesSupported) != len(wantGrants) {
 		t.Fatalf("grant_types_supported = %v, want %v", doc.GrantTypesSupported, wantGrants)
 	}
@@ -158,11 +158,11 @@ func TestTheAuthorizationServerMetadataMembersMatchTheDesign(t *testing.T) {
 			"code",
 		},
 		"grant_types_supported": []any{
-			"authorization_code", "client_credentials", "refresh_token",
+			"authorization_code", "refresh_token",
 		},
 		"code_challenge_methods_supported": []any{"S256"},
 		"token_endpoint_auth_methods_supported": []any{
-			"none", "client_secret_basic", "client_secret_post",
+			"none",
 		},
 		"authorization_response_iss_parameter_supported": true,
 		"client_id_metadata_document_supported":          false,
@@ -216,10 +216,33 @@ func TestTheClientSecretAuthMethodsFollowTheClientCredentialsGrant(t *testing.T)
 		t.Run(c.name, func(t *testing.T) {
 			rig := newMetadataRig(t, func(p *product) { p.registrar = fixedRegistrar{grants: c.grants} })
 			doc := decodeDocument[authorizationServerMetadata](t, rig.get(t, wellKnownAuthorizationServer))
+			if !slices.Equal(doc.GrantTypesSupported, c.grants) {
+				t.Errorf("grant_types_supported = %v, want %v", doc.GrantTypesSupported, c.grants)
+			}
 			if !slices.Equal(doc.TokenEndpointAuthMethodsSupported, c.want) {
 				t.Errorf("token_endpoint_auth_methods_supported = %v, want %v", doc.TokenEndpointAuthMethodsSupported, c.want)
 			}
 		})
+	}
+}
+
+// TestMetadataAdvertisesAClientCredentialsGrantRegisteredOnTheRegistrar checks
+// that registering client_credentials, as authn.serviceaccount does, adds both
+// the grant and its client-secret authentication methods to the document.
+func TestMetadataAdvertisesAClientCredentialsGrantRegisteredOnTheRegistrar(t *testing.T) {
+	rig := newMetadataRig(t, func(p *product) {
+		p.registrar.Handle(grant.ClientCredentials, func(context.Context, grant.Request) (grant.Response, error) {
+			return grant.Response{}, nil
+		})
+	})
+	doc := decodeDocument[authorizationServerMetadata](t, rig.get(t, wellKnownAuthorizationServer))
+	wantGrants := []string{"authorization_code", "client_credentials", "refresh_token"}
+	if !slices.Equal(doc.GrantTypesSupported, wantGrants) {
+		t.Errorf("grant_types_supported = %v, want %v", doc.GrantTypesSupported, wantGrants)
+	}
+	wantMethods := []string{"none", "client_secret_basic", "client_secret_post"}
+	if !slices.Equal(doc.TokenEndpointAuthMethodsSupported, wantMethods) {
+		t.Errorf("token_endpoint_auth_methods_supported = %v, want %v", doc.TokenEndpointAuthMethodsSupported, wantMethods)
 	}
 }
 

@@ -274,6 +274,12 @@ func (p *product) authenticate(ctx context.Context, vc verifyClaims, sub authn.A
 	sid := authn.SessionID(vc.Session)
 	service := slices.Contains(vc.Methods, string(authn.MethodClientSecret))
 	workload := slices.Contains(vc.Methods, string(authn.MethodWorkload))
+	if service && vc.Tenant == "" {
+		return p.deny(ctx, slog.LevelInfo, "a service token carries no bound tenant")
+	}
+	if service && !p.serviceTokensAllowed() {
+		return p.deny(ctx, slog.LevelInfo, "service tokens are refused while no client_credentials handler is registered")
+	}
 	impersonation := vc.Imp != ""
 	var actor authn.AccountID
 	if vc.Actor != nil {
@@ -362,6 +368,11 @@ func (p *product) authenticate(ctx context.Context, vc verifyClaims, sub authn.A
 		principal.Methods = []authn.Method{authn.MethodClientSecret}
 		principal.Assurance = authn.AssuranceSingle
 		principal.AuthTime = time.Unix(*vc.IssuedAt, 0)
+		if haveSession {
+			principal.BoundTenant = status.BoundTenant
+		} else {
+			principal.BoundTenant = vc.Tenant
+		}
 		principal.Attributes = principalAttributes(acct.Attributes, nil)
 	case workload:
 		principal.Methods = []authn.Method{authn.MethodWorkload}
@@ -402,6 +413,12 @@ func (p *product) authenticate(ctx context.Context, vc verifyClaims, sub authn.A
 		return p.deny(ctx, slog.LevelError, "the token yields no authentication method")
 	}
 	return authn.Authenticated(principal)
+}
+
+// serviceTokensAllowed reports whether the sealed grant table holds a
+// client_credentials handler.
+func (p *product) serviceTokensAllowed() bool {
+	return p.clientCredentialsAvailable.Load()
 }
 
 // deny writes the cause of a refusal at the level it belongs to and answers

@@ -25,8 +25,8 @@ func New() *Registrar {
 	return &Registrar{handlers: make(map[string]grant.Handler)}
 }
 
-// Handle records h for grantType. It panics on a duplicate, on a built-in grant
-// name and on a name outside the three grant constants.
+// Handle records h for grantType. It panics on a duplicate, on the built-in
+// refresh_token name and on a name outside the three grant constants.
 func (r *Registrar) Handle(grantType string, h grant.Handler) {
 	if isBuiltIn(grantType) {
 		panic("granttest: " + grantType + " is a grant the endpoint implements itself")
@@ -45,11 +45,12 @@ func (r *Registrar) Handle(grantType string, h grant.Handler) {
 	r.handlers[grantType] = h
 }
 
-// Grants returns the two built-in grants plus the registered ones, ascending.
+// Grants returns the built-in refresh_token grant plus the registered ones,
+// ascending.
 func (r *Registrar) Grants() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := []string{grant.ClientCredentials, grantRefreshToken}
+	out := []string{grantRefreshToken}
 	for grantType := range r.handlers {
 		if !slices.Contains(out, grantType) {
 			out = append(out, grantType)
@@ -70,7 +71,7 @@ func (r *Registrar) Handler(grantType string) (grant.Handler, bool) {
 // isBuiltIn reports whether grantType names a grant the token endpoint
 // implements itself.
 func isBuiltIn(grantType string) bool {
-	return grantType == grant.ClientCredentials || grantType == grantRefreshToken
+	return grantType == grantRefreshToken
 }
 
 // registrable reports whether a module may register grantType.

@@ -81,10 +81,8 @@ type product struct {
 	logger   *slog.Logger
 	settings *settingReader
 
-	accounts  authn.Accounts
-	sessions  authn.Sessions
-	passwords authn.Passwords
-	throttle  authn.Throttle
+	accounts authn.Accounts
+	sessions authn.Sessions
 
 	// The optional capabilities, taken up in Init and nil when the assembly has
 	// none of them.
@@ -102,6 +100,8 @@ type product struct {
 	grantsPhase    grantPhase
 	grantsHandlers map[string]grant.Handler
 	grantsNames    []string
+	// clientCredentialsAvailable is published at the seal and read without the lock.
+	clientCredentialsAvailable atomic.Bool
 
 	// prefixesMu guards the bearer prefix registration table and the phase of
 	// the window Migrate opens and Start seals.
@@ -132,24 +132,22 @@ type product struct {
 // the capabilities resolved for it. The optional capabilities are taken up in
 // wire; the clock is the system clock unless a test replaces it.
 func newProduct(cfg resolved, keys *keySet, database db.Database, mounter mount.Mounter,
-	accounts authn.Accounts, sessions authn.Sessions, passwords authn.Passwords, throttle authn.Throttle,
+	accounts authn.Accounts, sessions authn.Sessions,
 ) *product {
 	var now clock.Source
 	p := &product{
-		cfg:       cfg,
-		keys:      keys,
-		handle:    database.DB(),
-		dialect:   database.Dialect(),
-		mounter:   mounter,
-		clock:     now,
-		clk:       pkgclock.Real(),
-		logger:    log.Default(),
-		accounts:  accounts,
-		sessions:  sessions,
-		passwords: passwords,
-		throttle:  throttle,
-		refresh:   &refreshStore{handle: database.DB(), dialect: database.Dialect(), now: now},
-		seen:      newSeenEvents(),
+		cfg:      cfg,
+		keys:     keys,
+		handle:   database.DB(),
+		dialect:  database.Dialect(),
+		mounter:  mounter,
+		clock:    now,
+		clk:      pkgclock.Real(),
+		logger:   log.Default(),
+		accounts: accounts,
+		sessions: sessions,
+		refresh:  &refreshStore{handle: database.DB(), dialect: database.Dialect(), now: now},
+		seen:     newSeenEvents(),
 
 		grantsHandlers: make(map[string]grant.Handler),
 	}

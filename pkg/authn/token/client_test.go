@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/grant"
+	"github.com/vislake/speed/pkg/authn/internal/verdict"
 )
 
 func (r *rig) serviceSession() authn.SessionID {
@@ -16,182 +17,131 @@ func (r *rig) serviceSession() authn.SessionID {
 	return id
 }
 
-// TestClientCredentialsThrottleKeyIsThePresentedClientID checks that client
-// credentials throttle key is the presented client id.
-func TestClientCredentialsThrottleKeyIsThePresentedClientID(t *testing.T) {
+// TestIssueClientSecretRequiresAndCarriesABoundTenant checks the Issue rule for
+// client-secret method sets: a bound tenant is required, a valid one becomes
+// the tenant claim, and a malformed one is refused.
+func TestIssueClientSecretRequiresAndCarriesABoundTenant(t *testing.T) {
 	r := newRig(t)
-	r.throttle.retry = 30 * time.Second
-	const client = "client-xyz"
-
-	_, err := r.p.clientCredentials(context.Background(), client, "spd_cs_whatever")
-	if !errors.Is(err, authn.ErrThrottled) {
-		t.Fatalf("a throttled client credential gave %v, want ErrThrottled", err)
+	in := authn.IssueToken{
+		Account:     account,
+		Session:     authn.SessionID("sess-svc"),
+		Methods:     []authn.Method{authn.MethodClientSecret},
+		Assurance:   authn.AssuranceSingle,
+		AuthTime:    epoch,
+		ClientID:    account.String(),
+		BoundTenant: "",
 	}
-	var throttled *authn.ThrottledError
-	if !errors.As(err, &throttled) || throttled.RetryAfter != 30*time.Second {
-		t.Errorf("the throttle error is %v, want a 30s RetryAfter", err)
+	if _, err := r.p.Issue(context.Background(), in); !errors.Is(err, authn.ErrInvalidArgument) {
+		t.Fatalf("Issue without a bound tenant gave %v, want ErrInvalidArgument", err)
 	}
-	if len(r.throttle.checkKeys) != 1 || r.throttle.checkKeys[0] != client {
-		t.Errorf("the back-off key is %v, want the presented client_id %q", r.throttle.checkKeys, client)
-	}
-	if r.passwords.calls != 0 {
-		t.Error("a throttled request still verified the secret")
-	}
-}
-
-// TestAnUnknownClientAndAWrongSecretAnswerAlike checks that an unknown client
-// and a wrong secret answer alike.
-func TestAnUnknownClientAndAWrongSecretAnswerAlike(t *testing.T) {
-	r := newRig(t)
-	r.passwords.verify = func(string, string) (authn.AccountID, string, time.Time, error) {
-		return "", "", time.Time{}, authn.ErrInvalidCredentials
-	}
-	ctx := context.Background()
-
-	_, unknown := r.p.clientCredentials(ctx, "client-unknown", "spd_cs_whatever")
-	_, wrong := r.p.clientCredentials(ctx, "client-known", "spd_cs_wrong")
-	if !errors.Is(unknown, authn.ErrInvalidCredentials) || !errors.Is(wrong, authn.ErrInvalidCredentials) {
-		t.Fatalf("the answers are %v and %v, want the same invalid-credential error", unknown, wrong)
-	}
-	if unknown.Error() != wrong.Error() {
-		t.Errorf("an unknown client and a wrong secret read differently: %q vs %q", unknown, wrong)
-	}
-	if len(r.throttle.failedKeys) != 2 {
-		t.Errorf("the failed attempts were counted as %v, want two", r.throttle.failedKeys)
-	}
-	for i, want := range []string{"client-unknown", "client-known"} {
-		if r.throttle.failedKeys[i] != want {
-			t.Errorf("failedKeys[%d] = %q, want %q", i, r.throttle.failedKeys[i], want)
-		}
-	}
-}
-
-// TestClientCredentialsIssuesOnlyAnAccessToken checks that client credentials
-// issues only an access token.
-func TestClientCredentialsIssuesOnlyAnAccessToken(t *testing.T) {
-	r := newRig(t)
-	session := r.serviceSession()
-	r.passwords.verify = func(clientID, secret string) (authn.AccountID, string, time.Time, error) {
-		return account, "secret-1", time.Time{}, nil
-	}
-
-	access, err := r.p.clientCredentials(context.Background(), string(account), "spd_cs_whatever")
+	in.BoundTenant = "tenant-a"
+	access, err := r.p.Issue(context.Background(), in)
 	if err != nil {
-		t.Fatalf("clientCredentials: %v", err)
+		t.Fatalf("Issue with a bound tenant: %v", err)
 	}
-	if r.sessions.forCalls != 1 {
-		t.Errorf("ForCredential was called %d times, want once", r.sessions.forCalls)
+	if claims := r.issuedClaims(access.Value); claims["tenant"] != "tenant-a" {
+		t.Errorf("tenant claim = %v, want tenant-a", claims["tenant"])
 	}
-	if got := r.throttle.succeeded; len(got) != 1 || got[0] != string(account) {
-		t.Errorf("the success cleared %v, want the client key", got)
+	in.BoundTenant = "not tenant shaped"
+	if _, err := r.p.Issue(context.Background(), in); !errors.Is(err, authn.ErrInvalidArgument) {
+		t.Errorf("Issue with a malformed tenant gave %v, want ErrInvalidArgument", err)
 	}
-
-	claims := r.issuedClaims(access.Value)
-	if claims["sid"] != string(session) {
-		t.Errorf("sid is %v, want the service session %s", claims["sid"], session)
-	}
-	if amr, ok := claims["amr"].([]any); !ok || len(amr) != 1 || amr[0] != string(authn.MethodClientSecret) {
-		t.Errorf("amr is %v, want [%s]", claims["amr"], authn.MethodClientSecret)
-	}
-	if claims["acr"] != "1" {
-		t.Errorf("acr is %v, want 1", claims["acr"])
-	}
-	if claims["client_id"] != string(account) {
-		t.Errorf("client_id is %v, want the account identifier", claims["client_id"])
-	}
-	if !access.ExpiresAt.Equal(epoch.Add(defaults.AccessTTL)) {
-		t.Errorf("the access token expires at %v, want %v", access.ExpiresAt, epoch.Add(defaults.AccessTTL))
+	in.BoundTenant = "tenant-a"
+	in.Actor = "acct-admin"
+	if _, err := r.p.Issue(context.Background(), in); !errors.Is(err, authn.ErrInvalidArgument) {
+		t.Errorf("Issue with an actor and a bound tenant gave %v, want ErrInvalidArgument", err)
 	}
 }
 
-// TestClientCredentialsOfARevokedSecretIsRefused holds that a revoked secret's
-// session refuses the exchange rather than minting a token.
-func TestClientCredentialsOfARevokedSecretIsRefused(t *testing.T) {
-	r := newRig(t)
-	r.passwords.verify = func(string, string) (authn.AccountID, string, time.Time, error) {
-		return account, "secret-1", time.Time{}, nil
-	}
-	r.sessions.forErr = authn.ErrSessionRevoked
-	if _, err := r.p.clientCredentials(context.Background(), string(account), "spd_cs_whatever"); !errors.Is(err, authn.ErrSessionRevoked) {
-		t.Fatalf("a revoked secret gave %v, want ErrSessionRevoked", err)
+func serviceClaims(tenant string) map[string]any {
+	claims := vfyClaims()
+	claims["amr"] = []string{string(authn.MethodClientSecret)}
+	claims["tenant"] = tenant
+	return claims
+}
+
+func serviceStatus() authn.SessionStatus {
+	return authn.SessionStatus{
+		Active:      true,
+		Account:     vfyAlice,
+		Kind:        authn.SessionService,
+		BoundTenant: "tenant-row",
+		Methods:     []authn.Method{authn.MethodClientSecret},
+		Assurance:   authn.AssuranceSingle,
+		AuthTime:    vfyNow,
 	}
 }
 
-// TestClientCredentialsWithNoSigningKeyIsErrNoSigningKey holds the failure
-// direction: with no signing key the grant cannot issue, and says so.
-func TestClientCredentialsWithNoSigningKeyIsErrNoSigningKey(t *testing.T) {
-	r := newRig(t)
-	r.serviceSession()
-	r.passwords.verify = func(string, string) (authn.AccountID, string, time.Time, error) {
-		return account, "secret-1", time.Time{}, nil
+// TestServiceTokenVerifyTakesBoundTenantFromRowOrClaim checks the service branch
+// of Verify: with the session check on the row supplies the bound tenant, and
+// with the check off the token's own tenant claim does.
+func TestServiceTokenVerifyTakesBoundTenantFromRowOrClaim(t *testing.T) {
+	v := newVfy(t)
+	v.sess.status = serviceStatus()
+	got := principalOf(v.verify(v.sign(serviceClaims("tenant-row"), v.header())))
+	if got.BoundTenant != "tenant-row" {
+		t.Errorf("with the session check on, bound tenant = %q, want the row's tenant-row", got.BoundTenant)
 	}
-	r.p.keys.signing = nil
-	if _, err := r.p.clientCredentials(context.Background(), string(account), "spd_cs_whatever"); !errors.Is(err, authn.ErrNoSigningKey) {
-		t.Fatalf("client credentials with no signing key gave %v, want ErrNoSigningKey", err)
+	if len(got.Methods) != 1 || got.Methods[0] != authn.MethodClientSecret || got.Assurance != authn.AssuranceSingle {
+		t.Errorf("service principal = %+v, want client-secret single", got)
+	}
+
+	v = newVfy(t)
+	v.st.setBool(checkSessionPath, false)
+	v.sess.status.Active = false
+	got = principalOf(v.verify(v.sign(serviceClaims("tenant-claim"), v.header())))
+	if got.BoundTenant != "tenant-claim" {
+		t.Errorf("with the session check off, bound tenant = %q, want the claim's tenant-claim", got.BoundTenant)
 	}
 }
 
-// TestAClientCredentialBackOffThatCannotAnswerIsUnavailable holds that a failed
-// back-off check refuses with ErrUnavailable instead of verifying the secret.
-func TestAClientCredentialBackOffThatCannotAnswerIsUnavailable(t *testing.T) {
-	r := newRig(t)
-	r.throttle.checkErr = errors.New("token test: the back-off store is down")
-	_, err := r.p.clientCredentials(context.Background(), "client-x", "spd_cs_whatever")
-	if !errors.Is(err, authn.ErrUnavailable) {
-		t.Fatalf("a back-off check that failed gave %v, want ErrUnavailable", err)
-	}
-	if r.passwords.calls != 0 {
-		t.Error("a failed back-off check still verified the secret")
-	}
-	if len(r.throttle.failedKeys) != 0 {
-		t.Errorf("a failed back-off check counted failures: %v", r.throttle.failedKeys)
+// TestServiceTokenIsDeniedWithoutAClientCredentialsGrant checks that a service
+// token is refused while the sealed grant table has no client_credentials
+// handler, whether check-session is on or off.
+func TestServiceTokenIsDeniedWithoutAClientCredentialsGrant(t *testing.T) {
+	for _, checkSession := range []bool{true, false} {
+		name := "check-session on"
+		if !checkSession {
+			name = "check-session off"
+		}
+		t.Run(name, func(t *testing.T) {
+			v := newVfy(t)
+			if !checkSession {
+				v.st.setBool(checkSessionPath, false)
+			}
+			v.sess.status = serviceStatus()
+			delete(v.p.grantsHandlers, grant.ClientCredentials)
+			v.p.sealGrants()
+			requireDenied(t, v.verify(v.sign(serviceClaims("tenant-row"), v.header())))
+
+			allowed := newVfy(t)
+			if !checkSession {
+				allowed.st.setBool(checkSessionPath, false)
+			}
+			allowed.sess.status = serviceStatus()
+			if got := outcomeOf(allowed.verify(allowed.sign(serviceClaims("tenant-row"), allowed.header()))); got != verdict.Authenticated {
+				t.Errorf("with the grant registered the service token outcome is %v, want authenticated", got)
+			}
+		})
 	}
 }
 
-// TestASecretStoreOutageIsUnavailableNotAnInvalidCredential holds that a store
-// outage is ErrUnavailable, not a credential failure counted against the client.
-func TestASecretStoreOutageIsUnavailableNotAnInvalidCredential(t *testing.T) {
-	r := newRig(t)
-	r.passwords.verify = func(string, string) (authn.AccountID, string, time.Time, error) {
-		return "", "", time.Time{}, refreshUnavailable("reading a service secret", errors.New("down"))
-	}
-	_, err := r.p.clientCredentials(context.Background(), "client-x", "spd_cs_whatever")
-	if !errors.Is(err, authn.ErrUnavailable) {
-		t.Fatalf("a secret store outage gave %v, want ErrUnavailable", err)
-	}
-	if errors.Is(err, authn.ErrInvalidCredentials) {
-		t.Error("a secret store outage read as an invalid credential")
-	}
-	if len(r.throttle.failedKeys) != 0 {
-		t.Errorf("a store outage was counted against the client: %v", r.throttle.failedKeys)
-	}
-}
-
-// TestTheSecretExpiryIsHandedToTheSessionStore holds that a real expiry is passed as
-// a non-nil pointer and an absent one as nil.
-func TestTheSecretExpiryIsHandedToTheSessionStore(t *testing.T) {
-	r := newRig(t)
-	r.serviceSession()
-	expiry := epoch.Add(48 * time.Hour)
-	r.passwords.verify = func(string, string) (authn.AccountID, string, time.Time, error) {
-		return account, "secret-1", expiry, nil
-	}
-	if _, err := r.p.clientCredentials(context.Background(), string(account), "spd_cs_whatever"); err != nil {
-		t.Fatalf("clientCredentials: %v", err)
-	}
-	if r.sessions.forExpiry == nil || !r.sessions.forExpiry.Equal(expiry) {
-		t.Errorf("ForCredential received expiry %v, want %v", r.sessions.forExpiry, expiry)
-	}
-
-	r = newRig(t)
-	r.serviceSession()
-	r.passwords.verify = func(string, string) (authn.AccountID, string, time.Time, error) {
-		return account, "secret-1", time.Time{}, nil
-	}
-	if _, err := r.p.clientCredentials(context.Background(), string(account), "spd_cs_whatever"); err != nil {
-		t.Fatalf("clientCredentials: %v", err)
-	}
-	if r.sessions.forExpiry != nil {
-		t.Errorf("ForCredential received expiry %v for a secret with none, want nil", r.sessions.forExpiry)
+// TestServiceTokenWithoutABoundTenantIsDenied checks that a service token with
+// no bound tenant is refused with check-session on and off.
+func TestServiceTokenWithoutABoundTenantIsDenied(t *testing.T) {
+	for _, checkSession := range []bool{true, false} {
+		name := "check-session on"
+		if !checkSession {
+			name = "check-session off"
+		}
+		t.Run(name, func(t *testing.T) {
+			v := newVfy(t)
+			if !checkSession {
+				v.st.setBool(checkSessionPath, false)
+			}
+			v.sess.status = serviceStatus()
+			v.sess.status.BoundTenant = ""
+			requireDenied(t, v.verify(v.sign(serviceClaims(""), v.header())))
+		})
 	}
 }

@@ -18,8 +18,6 @@ func TestTheDeclaredOperationsAreTheRoutesTheModuleRegisters(t *testing.T) {
 	stubs = append(stubs, routefixture.Seams(
 		(*authn.Accounts)(nil),
 		(*authn.Sessions)(nil),
-		(*authn.Passwords)(nil),
-		(*authn.Throttle)(nil),
 	)...)
 	routecontract.Check(t, routecontract.Case{
 		Module: Module(),

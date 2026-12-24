@@ -963,7 +963,7 @@ export interface AuthnSsoProvider {
 }
 
 /**
- * The success body of `POST /auth/token`, per RFC 6749 §5.1. A `client_credentials` response carries no `refresh_token`, and `issued_token_type` appears only in a token exchange.
+ * The success body of `POST /auth/token`, per RFC 6749 §5.1. A response that issues only an access token carries no `refresh_token`, and `issued_token_type` appears only in a token exchange.
  */
 export interface AuthnTokenResponse {
   /** The signed access token: a compact JWT, presented as a `Bearer` credential. */
@@ -3094,7 +3094,7 @@ export type AuthnSsoDiscover200 = {
 };
 
 /**
- * The grant to perform: `client_credentials` or `refresh_token`, or one of the registered grants `authorization_code` and `urn:ietf:params:oauth:grant-type:token-exchange`. Required; a registered grant answers `unsupported_grant_type` unless the assembly registers it.
+ * The grant to perform: `refresh_token`, the one built-in grant, or a registered grant: `client_credentials` when `authn.serviceaccount` registers it, `authorization_code` and `urn:ietf:params:oauth:grant-type:token-exchange`. Required; a grant no module registers answers `unsupported_grant_type`.
  */
 export type AuthnTokenIssueBodyGrantType = typeof AuthnTokenIssueBodyGrantType[keyof typeof AuthnTokenIssueBodyGrantType];
 
@@ -3111,15 +3111,15 @@ export type AuthnTokenIssueBody = {
   actor_token?: string;
   /** The audience the exchange asks for; a registered grant answers `invalid_target` when it is not an address within the audience. */
   audience?: string;
-  /** The service account identifier, read together with `client_secret` only when the request has no usable `Authorization: Basic` header; the `authorization_code` grant reads it as the client the code was issued to. */
+  /** The client identifier, read together with `client_secret` only when the request has no usable `Authorization: Basic` header; the `client_credentials` handler uses it as the service account identifier and the `authorization_code` grant reads it as the client the code was issued to. */
   client_id?: string;
-  /** The service account secret, read together with `client_id`. A missing identifier or secret answers `invalid_client`. */
+  /** The client secret, read together with `client_id`; the registration of `client_credentials` reads it as the service account secret. */
   client_secret?: string;
   /** The authorization code to redeem, read only for the `authorization_code` grant. */
   code?: string;
   /** The PKCE code verifier (RFC 7636) whose transform must equal the challenge recorded with the code. */
   code_verifier?: string;
-  /** The grant to perform: `client_credentials` or `refresh_token`, or one of the registered grants `authorization_code` and `urn:ietf:params:oauth:grant-type:token-exchange`. Required; a registered grant answers `unsupported_grant_type` unless the assembly registers it. */
+  /** The grant to perform: `refresh_token`, the one built-in grant, or a registered grant: `client_credentials` when `authn.serviceaccount` registers it, `authorization_code` and `urn:ietf:params:oauth:grant-type:token-exchange`. Required; a grant no module registers answers `unsupported_grant_type`. */
   grant_type?: AuthnTokenIssueBodyGrantType;
   /** The redirect URI of the authorization request, checked against the code record. */
   redirect_uri?: string;
@@ -7169,7 +7169,7 @@ export function useAuthnSsoSamlMetadata<TData = Awaited<ReturnType<typeof authnS
 
 
 /**
- * The RFC 6749 token endpoint. The body is `application/x-www-form-urlencoded` and is capped at 8 KiB; a body that is not a form, is over the limit, or omits `grant_type` answers `invalid_request`, and a `grant_type` outside the closed set `client_credentials`, `refresh_token`, `authorization_code` and `urn:ietf:params:oauth:grant-type:token-exchange` answers `unsupported_grant_type`; a registered grant answers it too unless the assembly registers it. Client authentication is read from `Authorization: Basic` first and from the `client_id` and `client_secret` form fields only when no usable Basic header is present, and the registered grants take none. A success carries `Cache-Control: no-store` and `Pragma: no-cache`; failures carry the RFC 6749 §5.2 body whose only member is `error`, with no `error_description`, and are never problem+json.
+ * The RFC 6749 token endpoint. The body is `application/x-www-form-urlencoded` and is capped at 8 KiB; a body that is not a form, is over the limit, or omits `grant_type` answers `invalid_request`, and a `grant_type` that is neither the built-in `refresh_token` nor a grant a module registered (`client_credentials`, `authorization_code`, `urn:ietf:params:oauth:grant-type:token-exchange`) answers `unsupported_grant_type`. Client authentication is read from `Authorization: Basic` first and from the `client_id` and `client_secret` form fields only when no usable Basic header is present; each registered grant receives it and decides whether to require it. A success carries `Cache-Control: no-store` and `Pragma: no-cache`; failures carry the RFC 6749 §5.2 body whose only member is `error`, with no `error_description`, and are never problem+json.
  * @summary Exchange a client credential, a refresh token, an authorization code or a subject token for an access token
  */
 export const authnTokenIssue = (
