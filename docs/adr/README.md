@@ -198,7 +198,9 @@
 | 记录 |
 |---|
 | [账户模型：全局账户、已验证标识、成员关系表、墓碑删除、无外键、UTC](adr-authn-accounts.md) |
-| [账户停用、删除与密钥撤销的清理：本模块事务加钩子加事件补偿，`valid_after` 兜底](adr-authn-account-lifecycle.md) |
+| [服务账户是可选模块：服务密钥、它的两种用法与管理路由随模块在场，账户种类留在账户存储](adr-authn-service-account-module.md) |
+| [服务账户恰属于一个租户：归属是它唯一的成员关系，建立时写入、不可更改，凭据限定在这个租户](adr-authn-service-account-tenant.md) |
+| [账户停用与删除的清理：本模块事务加钩子加事件补偿，`valid_after` 兜底](adr-authn-account-lifecycle.md) |
 | [账户恢复经 `AccountEnabled` 钩子观察，与停用同一条提交后同步调用](adr-authn-account-restoration.md) |
 | [外部身份绑定、显式关联、首登开户与企业预置账户的规则](adr-authn-external-binding.md) |
 | [账户登记的邮箱与手机恒为联系方式，登录方式与默认联系地址由持有人选择，账户只有一条邮箱时它一经验证即成为登录方式](adr-authn-contact-and-login-ways.md) |
@@ -244,10 +246,11 @@
 | 记录 |
 |---|
 | [登录会话：db 权威存放，scs 只作令牌与 cookie 的桥，cookie 缺省仅主机会话期，跨源由网关检查](adr-authn-session.md) |
-| [令牌：JWT 访问令牌与不透明刷新令牌，签名密钥放文件，服务账户走 client_credentials](adr-authn-token.md) |
+| [令牌：JWT 访问令牌与不透明刷新令牌，签名密钥放文件，别的 grant 与凭据经登记点接入](adr-authn-token.md) |
 | [授权码授权只服务公开客户端，客户端来自部署者登记或自述的元数据文档，令牌的权能等于批准它的用户](adr-authn-authorization-code.md) |
 | [工作负载以外部签发的身份令牌换取访问令牌，签发方由部署者在配置里声明，承接的账户由宿主的挂钩决定](adr-authn-workload-identity.md) |
 | [访问令牌可以在签发时限定到一个租户，经它的请求只能进入这个租户](adr-authn-bound-tenant.md) |
+| [服务密钥有两种用法：到令牌端点换访问令牌，或作为 bearer 凭据直接出示；直接出示由令牌后端按前缀转交](adr-authn-service-secret-presentation.md) |
 | [冒充：有期限的记录、能力取自被冒充者、结构性限制、租户范围的联合执行、审计先于动作](adr-authn-impersonation.md) |
 
 ## 企业 SSO

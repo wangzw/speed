@@ -394,7 +394,7 @@ speed 不引入进程边界。宿主是单一进程，注册表与全部模块�
 
 **冒充与审计绑定在一起**。冒充开始之前先写强制档审计，写不成功冒充不开始；`authn.impersonation` 与 `authn.admin` 把审计功能当必需依赖，装配里没有审计即启动失败。冒充期间的请求级与语句级审计行，`actor` 列取发起冒充的管理员，明细带被冒充者、冒充范围与会话。冒充限定在一个租户内，由下列执行点合起来保证：冒充模块在装配期必需租户准入层交付的 `ScopeGuard`，网关只放冒充身份进准入层所守的端与登记为可冒充的路由，准入层核对冒充身份的范围等于请求的租户。缺任何一个执行点，换一个不带租户解析的端就越过了租户边界（[ADR-authn-impersonation](../adr/adr-authn-impersonation.md)、[authn-impersonation](modules/authn/design-authn-impersonation.md)）。
 
-**成员准入的覆盖面同样是装配的结果，不是认证的承诺**。账户是全局的、可属多个租户，租户仍取自请求侧，不从身份派生；账户是不是租户成员由租户目录里的准入层判定，认证只存成员关系。不装准入层的装配没有任何一层核对成员关系与冒充范围，是开放的越权路径，没有一层会报错（[ADR-tenant-admission](../adr/adr-tenant-admission.md)、[tenant-admission](modules/tenant/design-tenant-admission.md)）。认证网关的覆盖面也是装配与配置的结果：它默认守入口模块声明的全部端，显式收窄的清单之外的端没有认证层，成因与察觉手段见 [authn](modules/authn/design-authn.md) 的非保证。
+**成员准入的覆盖面同样是装配的结果，不是认证的承诺**。账户是全局的，用户账户可属多个租户，[服务账户](../glossary.md)恰属一个租户（[ADR-authn-service-account-tenant](../adr/adr-authn-service-account-tenant.md)），租户仍取自请求侧，不从身份派生；账户是不是租户成员由租户目录里的准入层判定，认证只存成员关系。不装准入层的装配没有任何一层核对成员关系与冒充范围，是开放的越权路径，没有一层会报错（[ADR-tenant-admission](../adr/adr-tenant-admission.md)、[tenant-admission](modules/tenant/design-tenant-admission.md)）。认证网关的覆盖面也是装配与配置的结果：它默认守入口模块声明的全部端，显式收窄的清单之外的端没有认证层，成因与察觉手段见 [authn](modules/authn/design-authn.md) 的非保证。
 
 ### 性能与容量目标
 
@@ -469,8 +469,8 @@ speed 不引入进程边界。宿主是单一进程，注册表与全部模块�
 | [db](modules/design-db.md) | 已实现 |
 | [http](modules/http/design-http.md) | 部分实现 |
 | [authn](modules/authn/design-authn.md) | 部分实现 |
-| [tenant](modules/tenant/design-tenant.md) | 已实现 |
-| [authz](modules/design-authz.md) | 已实现 |
+| [tenant](modules/tenant/design-tenant.md) | 部分实现 |
+| [authz](modules/design-authz.md) | 部分实现 |
 | [kv](modules/design-kv.md) | 已实现 |
 | [sms](modules/design-sms.md) | 已实现 |
 | [mail](modules/design-mail.md) | 已实现 |

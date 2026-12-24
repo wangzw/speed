@@ -161,14 +161,15 @@
 | `authn.account.password` | 账户标识 | `success`、`denied` | 强制（管理员重置口令） |
 | `authn.password.reset` | 账户标识 | `attempted`、`success`、`denied` | 强制（匿名口令重置） |
 | `authn.settings.relaxed` | 设置键名 | `relaxed` | 尽力（只含键名与方向，不含值） |
-| `authn.account.create`、`authn.account.disable`、`authn.account.delete`、`authn.account.update` | 账户标识 | `success`、`denied` | 强制 |
+| `authn.account.create`、`authn.account.disable`、`authn.account.delete`、`authn.account.update` | 账户标识 | `success`、`denied` | 强制，删除用户账户的行除外：`authn.admin` 在删除提交之后尽力写它。服务账户的建立、改名、停用、启用与删除经 `authn.serviceaccount` 的路由时由它写；平台运营者经管理面的账户路由写服务账户时由 `authn.admin` 写，删除服务账户的行同样在动作之前写；其中账户的 `PATCH`、状态与删除路由写的行在明细里带 `tenant`，取该服务账户所属租户的标识（[design-authn-admin](design-authn-admin.md#处理器的判定顺序)） |
 | `authn.membership.set`、`authn.membership.remove` | 账户标识 | `success`、`denied` | 强制 |
 | `authn.invitation.issue` | 邀请标识 | `success`、`failed` | 强制 |
 | `authn.invitation.accept` | 邀请标识 | `success`、`failed` | 强制 |
 | `authn.invitation.resend`、`authn.invitation.revoke` | 邀请标识 | `success`、`failed` | 强制（接受结算的撤销为尽力） |
 | `authn.invitation.deliver` | 邀请标识 | `failed` | 尽力 |
 | `authn.idp.put`、`authn.idp.delete`、`authn.idp.domain` | IdP 标识 | `success`、`denied` | 强制 |
-| `authn.secret.create`、`authn.secret.revoke` | 服务账户标识 | `success` | 强制 |
+| `authn.secret.create`、`authn.secret.revoke` | 服务账户标识 | `success` | 强制；由 `authn.serviceaccount` 写，明细带 `secret_id` |
+| `authn.secret.exchange` | 服务账户标识（客户端标识不对应服务账户时为空） | `success`、`invalid`、`throttled`、`revoked` | 尽力；由 `authn.serviceaccount` 写 |
 | `authn.impersonation.start` | 目标账户标识 | `granted`、`denied`、`failed` | 强制；`Purpose` 是理由 |
 | `authn.impersonation.end`、`authn.impersonation.revoke` | 目标账户标识 | `success` | 尽力；结束总是允许 |
 | `authn.token.refresh-reuse` | 会话标识 | `detected` | 尽力 |
@@ -263,12 +264,13 @@
 | `authn.session.operations` | `{operation}` | `operation`：`created`、`elevated`、`revoked`、`revoked-all`、`purged` |
 | `authn.token.operations` | `{operation}` | `operation`：`issued`、`refreshed`、`revoked`、`client-credentials`、`authorization-code`、`token-exchange`；`outcome`：`ok`、`invalid`、`reuse-detected`、`unavailable` |
 | `authn.throttle.engagements` | `{engagement}` | `scope`：`identifier`、`account`、`factor`、`phone`、`client`、`signup-username` |
+| `authn.serviceaccount.presentations` | `{presentation}` | `outcome`：`ok`、`invalid`、`unavailable`；直接出示的服务密钥的校验结果 |
 | `authn.sms.sends` | `{message}` | `outcome`：`sent`、`uncertain`、`throttled`、`rejected`、`unroutable`（当前部署无法送到这个目的地，确定失败）、`not-sendable`（模板被禁用或审核未过，未发）、`unsupported-region`、`budget-exhausted`、`suppressed`（号码未登记且注册关闭，未发）、`dropped`（队列满） |
 | `authn.sms.budget.utilization`（仪表） | `{ratio}` | `channel`：`authn`；`purpose`：`login`、`mfa`、`enroll`、`reset`、`shared`；`dimension`：`ceiling`、`phone`、`source`、`source-distinct`、`source-attempt`、`global`、`global-attempt`、`account` |
 | `authn.sso.assertions` | `{assertion}` | `protocol`：`saml`、`oidc`；`outcome`：`accepted`、`signature`、`audience`、`time`、`replay`、`in-response-to`、`issuer`、`destination`、`other` |
 | `authn.impersonation.sessions` | `{session}` | `outcome`：`started`、`denied`、`ended` |
 | `authn.audit.write-failures` | `{failure}` | `mandatory`：`true`、`false` |
-| `authn.cleanup.failures` | `{failure}` | `hook`：`session`、`mfa`、`sms`、`secret`、`other`；账户停用、删除与服务密钥撤销之后钩子失败的次数 |
+| `authn.cleanup.failures` | `{failure}` | `hook`：`session`、`mfa`、`sms`、`secret`、`other`；账户停用与删除之后钩子失败的次数 |
 
 `authn.gate.conclusions` 的 `anonymous` 是可选路由上无凭据而放行的结局；`outcome` 各取值之和包含 `anonymous`。`authn.login.completions` 按方式聚合，看不到哪个 IdP 在失败，定位到 IdP 读日志里的 `idp` 字段。**人机验证证明被拒绝的第一步不记这条仪器，也不写登录审计行**：它不是一次“凭据没对”，403 或 400 由证明闸自己的答案承载；一次拒绝因此只在发送侧留下自己的指标（若有），不在登录完成度与审计里出现（[design-authn-login](design-authn-login.md)）。
 
@@ -423,7 +425,7 @@ audit.Entry{
 | 装配里没有 `audit.Audit` | `authn.admin` 与 `authn.impersonation` 启动失败；其余模块不记审计，经 Go 接口的直接调用只写 Warn | 启动失败或 Warn |
 | `MeterProvider` 缺席 | 静默跳过上报 | 无 |
 | 取用 `MeterProvider` 得到缺席以外的错误，或仪器登记失败 | 终止启动 | 启动错误 |
-| 账户停用、删除与服务密钥撤销之后钩子失败 | 同步调用返回错误，订阅补偿重做 | `authn.cleanup.failures` |
+| 账户停用与删除之后钩子失败 | 同步调用返回错误，订阅补偿重做 | `authn.cleanup.failures` |
 
 审计库故障时，冒充与高危管理动作不可用；这是偏向留痕的方向。登录的审计属于尽力档，审计库故障不使登录不可用。
 
@@ -480,6 +482,7 @@ audit.Entry{
 | `reason_class` 的 `issue-failed` | 已实现 | `pkg/authn/events.go` `ReasonIssueFailed`、`ValidReasonClass`、`ValidPayloadReasonClass`；`pkg/authn/events_test.go` |
 | `reason_class` 的 `code-reuse` | 已实现 | `pkg/authn/events.go` `ReasonCodeReuse`、`ValidReasonClass`、`ValidPayloadReasonClass`；`pkg/authn/events_test.go` |
 | 指标的 `authorization-code` 与 `token-exchange` | 已实现 | `pkg/authn/token/grants.go` `grantOperationValues`、`(*product).serveRegisteredGrant` |
+| 服务密钥的审计动作 `authn.secret.create`、`authn.secret.revoke`、`authn.secret.exchange` 与指标 `authn.serviceaccount.presentations` | 未实现 | |
 | 令牌交换的审计动作、明细键 `issuer`、`subject` | 已实现 | `pkg/authn/workload/audit.go` `actionExchange`、`record`；明细键 `issuer`、`subject` 见 `pkg/authn/workload/audit.go` 与 `pkg/authn/summary_test.go` `auditDetailKeys` |
 | 审计动作 `authn.authorize.decide` | 已实现 | `pkg/authn/authorize/consent.go` `actionDecide`、`auditDecision`；`consent_test.go` |
 | 审计动作 `authn.authorize.code-reuse` 与明细键 `client_id` | 已实现 | `pkg/authn/authorize/grant.go` `actionCodeReuse`、`auditCodeReuse`；`pkg/authn/summary_test.go` `auditDetailKeys` |

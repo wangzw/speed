@@ -61,7 +61,7 @@ type Query struct {
     Limit    int       // 页大小；非正取缺省，超过上限取上限
 }
 
-// Row 是审计表上的一行，按列读出：行标识、时间、主体、租户、来源通路、
+// Row 是审计表上的一行，按列读出：行标识、时间、主体、主体种类、租户、来源通路、
 // 动作、对象、结果、用途与明细。
 type Row struct {
     ...
@@ -110,7 +110,7 @@ type Row struct {
 
 ### 视图
 
-**读的应答是 200 加一份视图。** 视图逐字段从读接口的行构造，从不把行原样交给客户端，行日后新增一个字段不会因为它存在就出现在应答里。记录视图的字段：`id`、`tenant`、`occurred_at`、`actor`、`source`、`action`、`object`、`outcome`、`purpose`、`detail`（键值表），时间按带 `Z` 的 UTC ISO 8601 写出（[ADR-api-time-format](../../../adr/adr-api-time-format.md)）。`tenant` 是租户的名称，由宿主的“标识到名称”接口从行上的租户标识解析；接口缺席或解析不到时为空，不回退成标识。`tenant` 为空因此也覆盖“这一行没有租户”：一行平台操作或系统级操作。点名租户的 `object` 与 `detail` 在写入时就用名称，视图不另做替换。**账户对象带 `account:` 前缀**：`object` 写成 `account:<账户标识>` 的行，界面据前缀把标识解析成账户身份；显式的账户键一律解析：`detail.account` 总是账户标识；`on_behalf_of` 与冒充结束、撤销时的 `detail.by` 在后端写的也是账户标识。这三者不靠形式判断，按键名认定。没有前缀的对象按原值渲染，会话、邀请等标识即使形如 UUID 也不会被误认成账户。视图不替写入方补前缀。
+**读的应答是 200 加一份视图。** 视图逐字段从读接口的行构造，从不把行原样交给客户端，行日后新增一个字段不会因为它存在就出现在应答里。记录视图的字段：`id`、`tenant`、`occurred_at`、`actor`、`actor_kind`、`source`、`action`、`object`、`outcome`、`purpose`、`detail`（键值表），时间按带 `Z` 的 UTC ISO 8601 写出（[ADR-api-time-format](../../../adr/adr-api-time-format.md)）。`actor_kind` 是操作者的账户种类，取 `user` 或 `service`，由审计模块在受理时写下（[design-audit](design-audit.md) 的审计行的补全），与读的时候账户还在不在无关；行没有操作者，或写于这一列加上之前，它为空串。`tenant` 是租户的名称，由宿主的“标识到名称”接口从行上的租户标识解析；接口缺席或解析不到时为空，不回退成标识。`tenant` 为空因此也覆盖“这一行没有租户”：一行平台操作或系统级操作。点名租户的 `object` 与 `detail` 在写入时就用名称，视图不另做替换。**账户对象带 `account:` 前缀**：`object` 写成 `account:<账户标识>` 的行，界面据前缀把标识解析成账户身份；显式的账户键一律解析：`detail.account` 总是账户标识；`on_behalf_of` 与冒充结束、撤销时的 `detail.by` 在后端写的也是账户标识。这三者不靠形式判断，按键名认定。没有前缀的对象按原值渲染，会话、邀请等标识即使形如 UUID 也不会被误认成账户。视图不替写入方补前缀。
 
 列表的应答是 200 加一页记录视图与下一页的游标：`entries` 是记录视图的列表，`next` 是下一页游标，末页为空串。取一行的应答是 200 加一份记录视图。
 
@@ -149,7 +149,7 @@ type Row struct {
 ### 对外接口
 
 - 模块名 `audit.admin`、配置键 `audit.admin.endpoints`、管理面路由的路径与它们询问的权限（`audit.read`），以及 `Problem.Type` 前缀 `urn:speed:audit:` 及其下的码（`bad-request`），是本模块对宿主的接口。改动它们是宿主可见的破坏性变更。
-- 记录视图的字段名（`id`、`tenant`、`occurred_at`、`actor`、`source`、`action`、`object`、`outcome`、`purpose`、`detail`）与列表应答的容器结构（`entries`、`next`）是应答结构：宿主与前端据此读应答。
+- 记录视图的字段名（`id`、`tenant`、`occurred_at`、`actor`、`actor_kind`、`source`、`action`、`object`、`outcome`、`purpose`、`detail`）与列表应答的容器结构（`entries`、`next`）是应答结构：宿主与前端据此读应答。
 - 导出路由的媒体类型 `application/x-ndjson`、一行一条记录视图的正文结构、`Content-Disposition` 的文件名与 `Cache-Control: no-store` 是应答结构：一个直接取这个路由的调用方据此读文件。
 - 特性名 `audit.admin`。前端经生成的特性名类型引用它，改名或撤去是宿主可见的破坏性变更。
 - 本模块可替换、可撤掉，不改变调用方或审计模块的代码。
@@ -254,12 +254,12 @@ sequenceDiagram
 
 | 概念 | 结构 | 说明 |
 |---|---|---|
-| 记录视图 | `{id, tenant, occurred_at, actor, source, action, object, outcome, purpose, detail}` | 从读接口的行逐字段构造；`tenant` 为空表示一行没有租户；`detail` 是键值表 |
+| 记录视图 | `{id, tenant, occurred_at, actor, actor_kind, source, action, object, outcome, purpose, detail}` | 从读接口的行逐字段构造；`tenant` 为空表示一行没有租户；`detail` 是键值表 |
 | 页 | `{entries, next}` | `entries` 是记录视图的列表，`next` 是下一页游标，末页为空串 |
 | 导出行 | 记录视图的 JSON 对象，一行一条，行尾换行 | 与记录视图一致；`detail` 是键值表 |
 | 读接口查询 | `journal.Query` | 时间窗、动作集、结果集、操作者集、行标识、游标与页大小（见“外部接口契约”的读接口） |
 
-视图与查询都是本模块自己的类型，不是读接口的 `Row`：`Row` 是审计表上的一行（含行标识、主体、租户、来源通路、动作、对象、结果、用途与明细），而交出去的是它的字段化视图、收进来的是解析过的查询。导出的正文也是记录视图，只是每条一行，没有页容器。
+视图与查询都是本模块自己的类型，不是读接口的 `Row`：`Row` 是审计表上的一行（含行标识、主体、主体种类、租户、来源通路、动作、对象、结果、用途与明细），而交出去的是它的字段化视图、收进来的是解析过的查询。导出的正文也是记录视图，只是每条一行，没有页容器。
 
 ## 核心算法与流程
 
@@ -339,3 +339,4 @@ sequenceDiagram
 | 导出的 operation 声明与片段 | 已实现 | `pkg/audit/admin/operations.go` `RecordExportInput`、`exportOperation`；片段 `pkg/audit/admin/openapi/audit.admin.json` |
 | 静态特性 `audit.admin` 的 `feature.Spec` 声明 | 已实现 | `pkg/audit/admin/admin.go` `Module`；`pkg/audit/admin/feature_test.go` `TestTheModuleDeclaresTheAuditAdminFeature` |
 | 审计实现子包的读接口 `journal.Reader`、`journal.Query`、`journal.Row` | 已实现 | `pkg/audit/journal/read.go` `Reader`、`Query`、`Row`；`pkg/audit/journal/journal.go` `Module` |
+| 读接口的行与记录视图带 `actor_kind` | 未实现 | |

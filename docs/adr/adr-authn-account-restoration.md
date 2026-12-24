@@ -8,7 +8,7 @@
 
 账户事件在提交之后发布：发件箱在场时至少一次、同一 `Event.ID`，缺席时尽力而为；经发件箱投递的事件在任何一种总线上交给订阅方的是中继的上下文，不是发起那次变更的上下文（[design-authn-account](../design/modules/authn/design-authn-account.md)、[design-audit](../design/modules/audit/design-audit.md) 的事件级通路）。
 
-`AccountLifecycle` 是根包的公开接口，实现者在账户模块之外：会话、多因素、短信与授权各自实现，宿主也可以实现。增删方法与改签名是破坏性变更。
+`AccountLifecycle` 是根包的公开接口，实现者在账户模块之外：会话、多因素、短信、授权与服务账户各自实现，宿主也可以实现。增删方法与改签名是破坏性变更。
 
 ## 考虑过的选项
 

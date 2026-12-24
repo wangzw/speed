@@ -40,7 +40,7 @@
 
 - **只有一个写路径改变所有权。** 名册 `owner_account` 的公开写入路径是确认事务。平台与租户两个面的转移入口是 `POST .../owner/requests`，请求侧由 `OrganizationWriter` 承担，确认由 `OwnershipTarget.ConfirmTransfer` 承担。
 - **待处理记录是一张表。** `tenant_owner_transfers` 归 `tenant.ownership`，是该模块唯一持有的表；HTTP 面仍全部留在 `tenant.admin`。状态是闭集：pending、confirmed、declined、cancelled、expired。同一组织同时最多一条 pending，由部分唯一索引仲裁，不做“后来者覆盖”。
-- **确认是唯一写所有者列的事务。** 确认在租户锁内重读请求，校验请求者仍是所有者、目标仍是活跃成员，授予 tenant-admin、写所有者列、把请求标为 confirmed；任一步失败整条回滚。原所有者保留成员关系与全部绑定。
+- **确认是唯一写所有者列的事务。** 确认在租户锁内重读请求，校验请求者仍是所有者、目标仍是活跃成员且是用户账户，授予 tenant-admin、写所有者列、把请求标为 confirmed；任一步失败整条回滚。目标是用户账户这一条在发起时同样核对：服务账户不能成为所有者（[ADR-authn-service-account-tenant](adr-authn-service-account-tenant.md)）。原所有者保留成员关系与全部绑定。
 - **目标是账户级接口。** 目标只需要自己的身份，不要求组织资料读取权限，也不要求当前租户就是该组织。非目标账户与不存在的请求得到相同的不存在结果。
 - **到期是派生的。** 固定窗口过后由读写路径用条件更新结算为 expired，不新增定时任务；到期、拒绝与取消都不改变所有权。组织删除在同一事务里取消待处理请求。
 - **表不内嵌租户模型。** 这张表是组织生命周期的元数据，目标的确认请求没有租户上下文；代之以“存储的每个方法都显式携带租户或目标谓词，不提供无谓词列出全部”的硬约束。

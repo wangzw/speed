@@ -1,6 +1,6 @@
 # authn-account
 
-`authn.account` 是认证[功能目录](../../../glossary.md)的账户存储模块：账户、标识、联系方式预留、外部身份绑定、成员关系、口令凭据与服务密钥都存在它的表里，其他 authn 子包与授权功能目录经它交付的接口读写这些表。它执行账户的创建与状态迁移、标识规范化、口令校验与失败退避；账户创建与删除的事务内调用必需的 `AccountProvisioning` seam，提交之后经 `AccountLifecycle` 与 `MembershipLifecycle` 钩子推动跨模块清理。它不建立会话、不签发令牌、不做授权判定，也不挂路由。职责清单之前的一句话心智模型：本模块是认证目录里账户表的唯一写入方，其余模块要么经接口读这些事实，要么在提交之后清理自己的副本。
+`authn.account` 是认证[功能目录](../../../glossary.md)的账户存储模块：账户、标识、联系方式预留、外部身份绑定、成员关系与口令凭据都存在它的表里，其他 authn 子包与授权功能目录经它交付的接口读写这些表。它执行账户的创建与状态迁移、标识规范化、口令校验与失败退避；账户创建与删除的事务内调用必需的 `AccountProvisioning` seam，提交之后经 `AccountLifecycle` 与 `MembershipLifecycle` 钩子推动跨模块清理。它不建立会话、不签发令牌、不做授权判定，也不挂路由。职责清单之前的一句话心智模型：本模块是认证目录里账户表的唯一写入方，其余模块要么经接口读这些事实，要么在提交之后清理自己的副本。
 
 第一遍的次序是“职责”“术语表”“外部接口契约”“UML 图”“核心数据结构”“核心算法与流程”；“核心算法与流程”从[走查](#走查)开始，一条自助注册与邮箱证明的轨迹说明账户验证状态怎样推进。“错误与失败语义”“并发与事务边界”与“扩展点”属查阅用，改表或处理某个失败方向、竞态时供回查；竞态与边界情形是最后的自检项，与“守住性质的测试”一起核对。“实现状态”供核对上文承诺。
 
@@ -8,15 +8,16 @@
 
 `authn.account` 是 authn 的账户存储模块，包 `pkg/authn/account`，登记名 `authn.account`。
 
-- 声明账户、标识、联系方式预留、外部身份绑定、成员关系、口令凭据、服务密钥与失败退避的表及其迁移集，启动时探测这些表是否存在；读写只经 `pkg/db`，其他 authn 子包经本模块的接口读写，授权功能目录经接口只读，都不直接读写这些表；表结构见[核心数据结构](#核心数据结构)。
+- 声明账户、标识、联系方式预留、外部身份绑定、成员关系、口令凭据与失败退避的表及其迁移集，启动时探测这些表是否存在；读写只经 `pkg/db`，其他 authn 子包经本模块的接口读写，授权功能目录经接口只读，都不直接读写这些表；表结构见[核心数据结构](#核心数据结构)。
 - 排他交付 `Accounts`、`AccountAdmin`、`Signups`、`SignupVerification`、`UsernameReservation`、`Passwords`、`Memberships`、`MembershipCleanup`、`Throttle` 这些根包能力接口，每个接口各自是一个排他功能。
 - 生成账户标识 `AccountID`（库里是 UUIDv7（[REF-rfc9562](../../../references.md)）文本），保证它不可变、不复用。
 - 规范化标识：用户名、邮箱、手机在写入与查询两侧经同一个函数规范化；用户名还过保留字校验，校验只在写入口做。用户名一经写入，在账户存续期内不可删除、不可更换，删除用户名返回 `authn.ErrUsernameImmutable`；账户整体删除不受此限。
 - 维护邮箱与手机的联系方式与登录方式：每条邮箱或手机记录恒为联系方式，另带持有人选择的登录方式标记，短信首登开户写下的手机在建号时即由系统置为登录方式，以及账户在已证明邮箱中的默认联系地址：账户有已证明邮箱时恰有一封，持有人未指定时取最早证明的那一封并可以改选，没有已证明邮箱时没有（REQ-account-061、REQ-account-063、REQ-account-064）。账户只有一条邮箱地址时，它在被证明后由系统选作登录方式，之后持有人可以取消，取消的门槛是账户仍留有别的登录方式（REQ-account-068、REQ-account-069）。社交与企业外部身份是一类独立的登录方式，列在登录方式中，不在联系方式中（REQ-account-067）。
-- 校验口令类凭据：按标识查找并校验出示的口令，PHC（[REF-phc-string-format](../../../references.md)）解码与参数界限在校验内核对，未知标识、停用账户与无口令账户做等成本诱饵派生后统一返回 `ErrInvalidCredentials`，校验成功而库中条目弱于当前设置时就地再哈希；服务密钥按摘要比对。
+- 校验口令类凭据：按标识查找并校验出示的口令，PHC（[REF-phc-string-format](../../../references.md)）解码与参数界限在校验内核对，未知标识、停用账户与无口令账户做等成本诱饵派生后统一返回 `ErrInvalidCredentials`，校验成功而库中条目弱于当前设置时就地再哈希。
 - 执行账户的创建与状态迁移：创建、停用、启用、删除在本模块的事务里写自己的表；创建与删除在同一事务里调用必需的 `AccountProvisioning`，提交之后同步调用全部 `AccountLifecycle`。
 - 执行成员关系的显式删除：删除之前询问全部可选的 `MembershipGuard`，提交之后同步调用全部 `MembershipLifecycle`。
-- 维护失败退避：按 `ThrottleScope` 与键在 `authn_throttles` 里记录失败次数与解锁时刻，前 `throttle-free-attempts` 次失败不退避，之后每多一次失败退避 `min(throttle-max-delay, 2^(n-free) 秒)`，标识级与注册的 `signup-username` 退避经 `RetryAfter` 报告剩余等待，账户级退避静默计数，成功清零；`Start` 起的清扫协程删除 `last_failure_at` 早于 `now - throttle-decay` 且 `locked_until` 为空或已过的退避行，以及 `expires_at` 或 `revoked_at` 早于 `now - secret-retention` 的 `authn_service_secrets` 行。
+- 执行按账户种类成立的约束：[服务账户](../../../glossary.md)（`kind = service`）恰有一条成员关系，由建户事务写下，此后对它的成员关系写入一律拒绝；所属租户删除时，它在租户删除的事务里写成墓碑（REQ-service-account-003、REQ-service-account-009，[ADR-authn-service-account-tenant](../../../adr/adr-authn-service-account-tenant.md)）。
+- 维护失败退避：按 `ThrottleScope` 与键在 `authn_throttles` 里记录失败次数与解锁时刻，前 `throttle-free-attempts` 次失败不退避，之后每多一次失败退避 `min(throttle-max-delay, 2^(n-free) 秒)`，标识级与注册的 `signup-username` 退避经 `RetryAfter` 报告剩余等待，账户级退避静默计数，成功清零；`Start` 起的清扫协程删除 `last_failure_at` 早于 `now - throttle-decay` 且 `locked_until` 为空或已过的退避行。
 - 执行外部身份绑定、首登开户、自助注册开户与账户解析的规则：规则约束的是本模块的数据（绑定、标识、联系方式记录、成员关系）与账户的会话和口令；首登开户的执行者是 `authn.login` 的账户解析步（[design-authn-login](design-authn-login.md)），自助注册开户经本模块的 `Signups.Register`。
 
 选型与取舍见 [ADR-authn-accounts](../../../adr/adr-authn-accounts.md)、[ADR-authn-account-lifecycle](../../../adr/adr-authn-account-lifecycle.md)、[ADR-authn-external-binding](../../../adr/adr-authn-external-binding.md)、[ADR-authn-password-hash](../../../adr/adr-authn-password-hash.md)、[ADR-authn-throttling](../../../adr/adr-authn-throttling.md)、[ADR-authn-signup](../../../adr/adr-authn-signup.md)、[ADR-authn-contact-claim](../../../adr/adr-authn-contact-claim.md)、[ADR-authn-contact-and-login-ways](../../../adr/adr-authn-contact-and-login-ways.md)；模块在 authn 里的位置与依赖图见 [design-authn](design-authn.md)。
@@ -24,6 +25,7 @@
 ### 非职责
 
 - **不建立登录会话，不签发令牌。** 会话归 `authn.session`，令牌归 `authn.token`；本模块只在账户创建与状态迁移之后调用它们实现的 `AccountLifecycle`（[design-authn-session](design-authn-session.md)、[design-authn-token](design-authn-token.md)）。
+- **不持有[服务密钥](../../../glossary.md)。** 服务密钥的表、签发、校验、撤销与清扫，以及服务账户的管理路由，归 `authn.serviceaccount`（[design-authn-serviceaccount](design-authn-serviceaccount.md)）；本模块保留账户种类 `service` 与按种类成立的约束（[ADR-authn-service-account-module](../../../adr/adr-authn-service-account-module.md)）。
 - **不做授权。** 本模块的成员关系只回答“账户是否属于某租户”；角色按（账户，租户）绑定，归 `authz.policy`（[design-authz](../design-authz.md)），它经 `Memberships` 读成员关系，不读 `authn_memberships` 表。
 - **不 import `pkg/tenant`。** 租户标识在本模块里是字符串；成员关系的请求期判定归 `tenant.admission`，它在 tenant 目录里经 `Memberships` 读取（[design-tenant-admission](../tenant/design-tenant-admission.md)）。
 - **不写别的模块的表。** 会话、因素、短信挑战各归 `authn.session`、`authn.mfa`、`authn.sms`；跨模块的清理走 `AccountLifecycle`、`MembershipLifecycle` 与事件。账户固有数据是例外：本模块把同一事务句柄交给 `AccountProvisioning`，由实现方写它自己的表，本模块仍不直接写这些表。
@@ -55,14 +57,14 @@
 | 功能 | 说明 | 主要调用方 |
 |---|---|---|
 | `Accounts` | 只读 | `authz.policy`、宿主、`authn.session`、`authn.token`、`authn.login`、`authn.admin` |
-| `AccountAdmin` | 写 | `authn.login`、`authn.admin`、宿主的命令行 |
+| `AccountAdmin` | 写 | `authn.login`、`authn.admin`、`authn.serviceaccount`、宿主的命令行 |
 | `Signups` | 自助注册开户 | `authn.login` |
 | `SignupVerification` | 只读 | `authn.profile`、`authn.admin`、`authn.impersonation`、`authn.login`、`authn.invite`、`authz.admin`、`settings.admin`、`tenant.admin`、宿主 |
 | `UsernameReservation` | 保留用户名的只读答案 | `tenant.selfcreate` |
-| `Passwords` | 口令与服务密钥的校验与写入 | `authn.login.password`、`authn.token`、`authn.login` |
-| `Memberships` | 成员关系的读写 | `tenant.admission`、`authn.login`、`authn.impersonation`、`authn.admin`、`authn.invite`、`authz.policy` |
+| `Passwords` | 口令的校验与写入 | `authn.login.password`、`authn.login` |
+| `Memberships` | 成员关系的读写 | `tenant.admission`、`authn.login`、`authn.impersonation`、`authn.admin`、`authn.invite`、`authn.serviceaccount`、`authz.policy` |
 | `MembershipCleanup` | 账户删除收尾的成员关系清理 | 宿主 |
-| `Throttle` | 失败退避的存取 | `authn.login`、`authn.login.password`、`authn.mfa`、`authn.token` |
+| `Throttle` | 失败退避的存取 | `authn.login`、`authn.login.password`、`authn.mfa`、`authn.serviceaccount` |
 
 调用方列表是例举，不是封闭集；判据是调用方在 `Requires` 或 `Init` 里取用了对应接口。
 
@@ -79,7 +81,6 @@ type Accounts interface {
 	IdentifiersMany(ctx context.Context, ids []AccountID) (map[AccountID][]Identifier, error)
 	Externals(ctx context.Context, id AccountID) ([]ExternalBinding, error)
 	List(ctx context.Context, q AccountQuery) ([]Account, string, error)
-	ListServiceSecrets(ctx context.Context, id AccountID) ([]ServiceSecretInfo, error)
 }
 ```
 
@@ -90,7 +91,6 @@ type Accounts interface {
 | `ByExternal` | 以（提供方，主体）为键，不以邮箱为键。 |
 | `Identifiers`、`IdentifiersMany` | 单条读按 `created_at`、`id` 排序返回一个账户的标识。批量读一次取回一组账户的标识，只为存活账户给条目，条目内容与单条读对该账户的返回相同：同一排序、同一字段，`Contact`、`SignIn` 与 `DefaultContact` 因此由同一事实派生，`proven` 仍由 `VerifiedVia` 派生。未知账户与墓碑不给条目，也不返回 `ErrAccountNotFound`：一页里有一行被删不使整页失败；调用方把缺席视为“没有标识”。空输入返回空映射，不执行语句。 |
 | `List` | 返回下一页游标，空串表示没有下一页。墓碑默认不返回，要看须显式给 `StatusDeleted`。无标识过滤时 `WHERE id > ? ORDER BY id LIMIT n`，走 `authn_accounts` 主键，次序近似创建次序；有标识过滤时先在 `authn_identifiers` 的 `(kind, value)` 唯一索引上取 `value >= 前缀 AND value < 前缀的上界`（范围比较，PostgreSQL 与 SQLite 通用，不用 `LIKE`），再回表按 `id` 排序分页。标识前缀已规范化、至少 3 个字符，防止全表扫描；有显示名前缀过滤时按 `display_name >= 前缀 AND display_name < 前缀的上界` 的范围比较取（同样不用 `LIKE`），前缀是存储值的字节前缀、大小写敏感、不设最短长度，范围两端按字节比较（PostgreSQL 上比较钉在 `C` 排序规则，不随库的默认排序规则折叠大小写与重音；SQLite 本就按字节比较）；上界是前缀的最后一个字符进一位（最后一个字符是 U+D7FF 时跳过代理码点取 U+E000，使上界仍是紧确的最小合法后继），对任何输入都是合法 UTF-8；前缀的每个字符都是最高码点（如 U+10FFFF）时不存在上界，此时只保留下界比较 `display_name >= 前缀`；前缀不是合法 UTF-8 时上界为空串，范围收空、读取接口不选中任何名字（管理路由以 400 拒绝）。而 `authn_accounts` 上没有覆盖 `display_name` 的索引，这条过滤因此扫全表（见[非保证](#非保证)）；`Limit` 缺省 100、上限 1000。 |
-| `ListServiceSecrets` | 只交回标识、标签、期限与撤销状态，从不含密钥。 |
 
 `Accounts` 没有账户的批量读：按一组账户标识取多个账户要逐个 `Get`。需要一次取多个账户的展示信息（成员页、联系人属主）的调用方自己组织这些读取，本接口不提供 `GetMany` 一类方法。`IdentifiersMany` 取的是标识、不是账户，不改变这一条。
 
@@ -113,8 +113,6 @@ type AccountAdmin interface {
 	LinkExternalForMember(ctx context.Context, id AccountID, tenant string, l ExternalLink) error
 	UnlinkExternal(ctx context.Context, id AccountID, externalID string) error
 	HasLoginWayOtherThanPasskey(ctx context.Context, id AccountID) (bool, error)
-	CreateServiceSecret(ctx context.Context, id AccountID, label string, expires *time.Time) (secretID, secret string, err error)
-	RevokeServiceSecret(ctx context.Context, id AccountID, secretID string) error
 	Touch(ctx context.Context, id AccountID, at time.Time) error
 }
 ```
@@ -123,7 +121,7 @@ type AccountAdmin interface {
 
 | 方法 | 承诺 |
 |---|---|
-| `Create` | 写入启用状态的账户，`signup_state = 0`。邮箱与手机须带一个合法的验证渠道，分别由 `EmailVerifiedVia` 与 `PhoneVerifiedVia` 给出（短信首登开户取 `sms-code`），没有“待验证”的行；渠道是否构成归属证明不影响写入，只决定该标识的 `proven`。新写入的邮箱与手机标识都是联系方式，`contact` 恒为真；`sign_in` 为假，由持有人另经 `SetIdentifierFlags` 选择（REQ-account-061、REQ-account-062、REQ-account-064）；用户名标识恒为登录方式、不作联系方式。例外情形：以 `sms-code` 写下的手机来自短信首登开户，它是那次登录签入所用的方式，建号时 `sign_in` 为真，持有人之后可以取消登录方式（REQ-account-014、REQ-account-064）；建号时账户只有这一条邮箱地址、且它以 `Proves` 为真的渠道写下时，该邮箱建号即 `sign_in` 为真：社交首登开户的 `idp:<提供方标识>` 地址即属这一种（REQ-account-068、REQ-signup-048）；以 `Proves` 为真的渠道（`email-code` 或 `idp:<提供方标识>`）写下的邮箱，在同一事务里成为默认联系地址，未证明的邮箱不能作默认联系地址（REQ-account-063、REQ-account-066）。导入路径写入的账户经 `EmailFlags`、`PhoneFlags` 与 `DefaultContact` 按源记录设置登录方式与默认联系地址：写下的邮箱与手机恒为联系方式，按源记录可登录，不回溯改写源记录之外的事实（REQ-signup-050）；源记录没有点名默认联系地址而写下的邮箱已证明时，该邮箱成为默认联系地址。经 `admin` 或 `import-unverified` 写下的邮箱标识与未证明预留一样视为“有邮箱而未验证”，账户因此受限，直到 `AddIdentifier` 以证明渠道就地提升该行。`Username` 为空只在 `Kind = service` 的服务账户上成立（以服务密钥登录，用户名不作它的登录方式）；`Create` 写入用户账户的每一条路径（管理面预置、初始装配、首登开户与导入）缺用户名拒绝建户（`ErrInvalidIdentifier`）。非空时先经 `NormalizeIdentifier` 规范化并过保留字校验，任一失败拒绝建户（`ErrInvalidIdentifier`、`ErrUsernameReserved`）。用户名标识的验证渠道取 `UsernameVerifiedVia`，零值按 `admin`，该字段供宿主或导入创建账户时标注用户名的来源；社交与短信首登开户、企业即时开通的 `user-confirm` 策略经本方法写入用户名时取 `self`，企业即时开通的 `claim` 策略取 `idp:<提供方标识>`。自助注册不调用 `Create`：`Signups.Register` 在自己的事务里写 `via = self` 的用户名标识与 `signup_state = 1`；自助添加用户名经 `AddIdentifier`（`via = self`）。`Password` 与 `PasswordHash` 二选一，`Password` 经口令策略校验，`PasswordHash` 是 PHC 或遗留格式、供导入用；`ID` 留空则生成，仅导入用，管理面路由不暴露它；`Via` 取 `admin`、`jit`、`signup`、`import`，写进事件载荷。`External` 给出时，紧接账户行在同一事务里写下（提供方，主体）绑定，同一外部身份的并发首登因此由绑定的唯一约束裁决；`Membership` 给出时，经 `MembershipWriter.PutMembershipTx` 在同一事务里为新账户写下这条成员关系。`External` 只随 `Via` 取 `signup` 或 `jit` 给出，`Membership` 只随 `Via` 取 `jit` 且给出 `External` 时给出，否则返回 `ErrInvalidArgument`。标识、登录名或绑定违反唯一约束返回 `ErrAccountExists`；邮箱地址已在 `authn_pending_contacts` 中被别的账户预留或持有返回 `ErrContactTaken`，邮箱标识与已经证明的预留在同一事务里成对写入。`signup_state = 0` 使该账户永不被未验证账户的清理选中。账户行、标识与凭据写入之后、创建事件暂存之前，在同一事务内调用 `AccountProvisioning.ProvisionAccount`，失败回滚整个事务；提交之后调用全部 `AccountLifecycle.AccountCreated`，失败返回 `ErrCleanupIncomplete`。 |
+| `Create` | 写入启用状态的账户，`signup_state = 0`。邮箱与手机须带一个合法的验证渠道，分别由 `EmailVerifiedVia` 与 `PhoneVerifiedVia` 给出（短信首登开户取 `sms-code`），没有“待验证”的行；渠道是否构成归属证明不影响写入，只决定该标识的 `proven`。新写入的邮箱与手机标识都是联系方式，`contact` 恒为真；`sign_in` 为假，由持有人另经 `SetIdentifierFlags` 选择（REQ-account-061、REQ-account-062、REQ-account-064）；用户名标识恒为登录方式、不作联系方式。例外情形：以 `sms-code` 写下的手机来自短信首登开户，它是那次登录签入所用的方式，建号时 `sign_in` 为真，持有人之后可以取消登录方式（REQ-account-014、REQ-account-064）；建号时账户只有这一条邮箱地址、且它以 `Proves` 为真的渠道写下时，该邮箱建号即 `sign_in` 为真：社交首登开户的 `idp:<提供方标识>` 地址即属这一种（REQ-account-068、REQ-signup-048）；以 `Proves` 为真的渠道（`email-code` 或 `idp:<提供方标识>`）写下的邮箱，在同一事务里成为默认联系地址，未证明的邮箱不能作默认联系地址（REQ-account-063、REQ-account-066）。导入路径写入的账户经 `EmailFlags`、`PhoneFlags` 与 `DefaultContact` 按源记录设置登录方式与默认联系地址：写下的邮箱与手机恒为联系方式，按源记录可登录，不回溯改写源记录之外的事实（REQ-signup-050）；源记录没有点名默认联系地址而写下的邮箱已证明时，该邮箱成为默认联系地址。经 `admin` 或 `import-unverified` 写下的邮箱标识与未证明预留一样视为“有邮箱而未验证”，账户因此受限，直到 `AddIdentifier` 以证明渠道就地提升该行。`Username` 为空只在 `Kind = service` 的服务账户上成立（以服务密钥登录，用户名不作它的登录方式）；`Create` 写入用户账户的每一条路径（管理面预置、初始装配、首登开户与导入）缺用户名拒绝建户（`ErrInvalidIdentifier`）。非空时先经 `NormalizeIdentifier` 规范化并过保留字校验，任一失败拒绝建户（`ErrInvalidIdentifier`、`ErrUsernameReserved`）。用户名标识的验证渠道取 `UsernameVerifiedVia`，零值按 `admin`，该字段供宿主或导入创建账户时标注用户名的来源；社交与短信首登开户、企业即时开通的 `user-confirm` 策略经本方法写入用户名时取 `self`，企业即时开通的 `claim` 策略取 `idp:<提供方标识>`。自助注册不调用 `Create`：`Signups.Register` 在自己的事务里写 `via = self` 的用户名标识与 `signup_state = 1`；自助添加用户名经 `AddIdentifier`（`via = self`）。`Password` 与 `PasswordHash` 二选一，`Password` 经口令策略校验，`PasswordHash` 是 PHC 或遗留格式、供导入用；`ID` 留空则生成，仅导入用，管理面路由不暴露它；`Via` 取 `admin`、`jit`、`signup`、`import`，写进事件载荷。`External` 给出时，紧接账户行在同一事务里写下（提供方，主体）绑定，同一外部身份的并发首登因此由绑定的唯一约束裁决；`Membership` 给出时，经 `MembershipWriter.PutMembershipTx` 在同一事务里为新账户写下这条成员关系。`External` 只随 `Via` 取 `signup` 或 `jit` 给出；`Membership` 只在两种情形下给出：`Via` 取 `jit` 且给出 `External`，或 `Kind` 为 `service`；否则返回 `ErrInvalidArgument`。`Kind` 为 `service` 时必须给出 `Membership`，它是所属租户的活跃成员关系，也是该服务账户唯一的成员关系：此后不能新增、暂停、恢复或移除，只随账户删除而消失（见 [Memberships](#memberships)）；此时不得带 `Username`、`Password`、`PasswordHash` 与 `External`，`Via` 取 `admin`，违反返回 `ErrInvalidArgument`（[ADR-authn-service-account-tenant](../../../adr/adr-authn-service-account-tenant.md)）。标识、登录名或绑定违反唯一约束返回 `ErrAccountExists`；邮箱地址已在 `authn_pending_contacts` 中被别的账户预留或持有返回 `ErrContactTaken`，邮箱标识与已经证明的预留在同一事务里成对写入。`signup_state = 0` 使该账户永不被未验证账户的清理选中。账户行、标识与凭据写入之后、创建事件暂存之前，在同一事务内调用 `AccountProvisioning.ProvisionAccount`，失败回滚整个事务；提交之后调用全部 `AccountLifecycle.AccountCreated`，失败返回 `ErrCleanupIncomplete`。 |
 | `SetStatus`、`Delete` | 在本模块事务里写 `status`、`valid_after`、墓碑与暂存的发件箱事件；`Delete` 在 `eraseAccount` 之后、事务返回之前调用 `AccountProvisioning.ProvisionAccountDeletion`，失败回滚墓碑与抹除；`SetStatus` 不调用 provisioning seam。停用与删除在取完 `LockAccountAdministration` 的租户锁之后另问可选的 `TenantOwnerCounter`：账户拥有一个仍在服务的业务租户时以 `ErrAccountOwnsOrganization` 拒绝，删除先问所有者、再问最后管理员；个人租户由宿主的 `WriteGuard` 排除，不阻止账户自身的删除或停用。事务提交之后同步调用全部 `AccountLifecycle`，清理失败返回 `ErrCleanupIncomplete`：状态已生效，重试同一调用幂等地补完清理。迁移表见[账户状态与生命周期](#账户状态与生命周期)。两者的 `reason` 形参取自 [authn-events](design-authn-events.md) 的 `ReasonClass` 闭集；签名是 `string`，没有类型约束，靠调用方与 `ValidReasonClass` 保证，它随 `authn.account.status-changed` 以 `reason_class` 写入载荷。`Sessions.Revoke` 的 `reason` 同此。 |
 | `SetDisplayName` | 至多 100 个字符。 |
 | `SetAttributes` | 受[属性集的限制](#扩展点)约束；经 `Identity.Attribute` 只读到达所有层。 |
@@ -134,8 +132,6 @@ type AccountAdmin interface {
 | `LinkExternal` | 该（提供方，主体）已被别的账户占用返回 `ErrBindingConflict`。 |
 | `LinkExternalForMember` | 企业预置首登的绑定写入。在一个事务里先取该账户行的锁（与 `Put`、`Delete` 同序），再对该账户在 `tenant` 的成员关系行做一次不改值的写（`SET updated_at = updated_at`），再核对它是有效成员，然后写绑定。成员关系行这次写在 PostgreSQL 上锁住该行，在 SQLite 上取得库的写锁。成员关系的暂停与移除都要写这一行，所以并发的暂停或移除要么在核对之前提交，要么等绑定提交之后才生效；账户删除先写账户行，因而绑定写要么在删除之前完成、要么看到墓碑而被拒绝。没有成员关系或成员关系已暂停时返回 `ErrNotProvisioned`，不写绑定；`tenant` 为空返回 `ErrInvalidArgument`；账户不存在或已删除返回 `ErrAccountNotFound`；账户标识不合法返回与 `LinkExternal` 相同的校验错误；其余结果同 `LinkExternal`：该（提供方，主体）已绑定在同一账户上时只更新绑定行里仅作展示的字段并返回 nil，绑定在别的账户上返回 `ErrBindingConflict`。 |
 | `UnlinkExternal` | 解绑之后账户至少还剩一种非因素的登录方式（口令、被选作登录方式的已验证手机号、另一条绑定），否则返回 `ErrLastLoginMethod`。 |
-| `CreateServiceSecret` | 密钥是 256 位随机数，前缀 `spd_cs_`，库里只存 SHA-256；明文只在返回值里出现一次。 |
-| `RevokeServiceSecret` | 写 `revoked_at`；提交之后调 `AccountLifecycle.ServiceSecretRevoked`，失败同样返回 `ErrCleanupIncomplete`。 |
 | `Touch` | 写 `last_login_at`，走原生 SQL，不产生审计行。 |
 
 ### Signups
@@ -184,7 +180,6 @@ type Passwords interface {
 	Set(ctx context.Context, id AccountID, password string, opt SetPasswordOptions) error
 	Clear(ctx context.Context, id AccountID) error
 	ImportHash(ctx context.Context, id AccountID, encoded string, mustChange bool) error
-	VerifyServiceSecret(ctx context.Context, clientID, secret string) (account AccountID, secretID string, expires time.Time, err error)
 }
 
 type VerifyResult struct{ MustChange bool }
@@ -209,7 +204,6 @@ type SetPasswordOptions struct {
 | `Set` | 经口令策略校验，违反返回 `ErrPasswordPolicy`；新口令不得与当前口令相同。`By` 非空时作为 `authn.password.changed` 的 `by`，为空按 `Current` 有无推断；`Channel` 作为同一事件的 `channel`。`RequireActive`、`RequireExisting` 与 `RequireIdentifier` 在写事务内复核账户状态、凭据行与标识行，不满足返回 `ErrAccountUnavailable`；`AdvanceValidAfter` 在同一事务里推进 `valid_after`。`Set` 不撤销任何会话：撤销会话是调用方在 `Set` 成功之后调 `Sessions.RevokeAccount` 的事，改口令的处理器传 `except = 当前会话`，匿名口令重置的处理器不传、撤销该账户全部 browser 与 token 会话。 |
 | `Clear` | 删除该账户的口令凭据，使账户没有口令、须重设。幂等：没有凭据返回 nil。自动并入不再发生，登录引擎不再在登录路径上调用它。 |
 | `ImportHash` | 把 PHC 或遗留条目写成账户的口令凭据；遗留条目无损转成 PHC（盐与密钥的字节相同，只改外壳）。 |
-| `VerifyServiceSecret` | 按 `SHA-256(secret)` 取未撤销、未过期的行；行里的账户标识与出示的 `clientID` 常量时间相等，且账户是启用的 `service`。返回账户标识、密钥标识与到期时刻（零值表示不过期）。 |
 
 ### Memberships
 
@@ -229,10 +223,11 @@ type Memberships interface {
 |---|---|
 | 读法 | 查不到与已暂停都视为非成员（`Active` 的零值是暂停）。口令表主体没有成员关系行，`IsMember` 对它恒为假。 |
 | `Tenants` | 跨租户列出账户的全部成员关系，按租户标识升序；按 `authn_memberships_account` 索引走。 |
-| `Members` | 按租户分页，`Limit` 缺省 100、上限 1000。`MemberQuery.Query` 非空时收窄到账户显示名的字节前缀，或登录标识值在查询串小写后的前缀；两类匹配都不改变按账户标识升序的分页与游标。 |
+| `Members` | 按租户分页，`Limit` 缺省 100、上限 1000。`MemberQuery.Query` 非空时收窄到账户显示名的字节前缀，或登录标识值在查询串小写后的前缀；两类匹配都不改变按账户标识升序的分页与游标。`MemberQuery.Kind`（`AccountKind`）非空时只列该种类的账户，零值（空串）不按种类过滤。 |
 | `Put` | 幂等：新增、暂停、恢复。账户不存在（含墓碑）返回 `ErrAccountNotFound`：表间没有外键，由本方法核对。 |
 | `PutJoining` | 邀请加入的条件写。`wasActive` 是调用方读到的状态；只有账户原本没有成员关系、或其成员关系仍活跃时，才把它写成活跃成员。读到活跃而在写入时已被停用或移除的成员关系不被复活，返回 `joined = false` 且不改行；账户原本没有成员关系而并发的另一条写先插入时同样返回 `false`。账户不存在（含墓碑）返回 `ErrAccountNotFound`。 |
 | `Remove` | 删除一条成员关系。删除之前先取每个可选 `MembershipGuard` 的租户删除锁（多个守卫接同一个 `authz.TenantLock` 对象时只取一次），再问每一个守卫，任何一个拒绝即拒绝：会让租户不再有任何租户管理员绑定时以 `ErrLastTenantAdmin` 拒绝，宿主守卫按它自己的政策拒绝，都不删行；没有行可删时不问，锁仍先取再放。锁取不到以 `ErrUnavailable` 返回，守卫不问、行不删。事务提交之后同步调用全部 `MembershipLifecycle.MembershipRemoved`，失败返回 `ErrCleanupIncomplete`（删除已生效，重试同一调用幂等地补完）。账户删除不走本方法，因而不问守卫，也不调成员关系生命周期钩子（见下）。 |
+| 服务账户 | `Put`、`PutJoining` 与 `Remove` 以 `service` 种账户为对象时返回 `ErrServiceAccountMembership`，不改行：服务账户唯一的成员关系由 `AccountAdmin.Create` 在建户事务里写下，只随账户删除而消失（REQ-service-account-003、[ADR-authn-service-account-tenant](../../../adr/adr-authn-service-account-tenant.md)）。 |
 | 实现 | 每条语句显式写 `tenant_id`；`authn_memberships` 由 `Memberships` 的实现独占，`authz.policy` 与准入层经接口读，不直接读表。 |
 
 ### Throttle
@@ -284,6 +279,8 @@ type AccountProvisioning interface {
 - **只走传入的 tx。** 实现方的每一条读写都在传入的 `*gorm.DB` 上执行；自取连接写下的行会在账户回滚后存活，或让已提交的账户缺少它应有的数据。实现自检依赖的能力由本模块经注册表交付：事务内读写成员关系用 `MembershipWriter`（`MembershipTx` 先取账户行锁再读，写方法同样先取那一行；`PutJoiningTx` 是 `PutJoining` 的事务内形式，邀请接受用它把成员关系的加入与角色绑定放进同一个事务），事务内写租约名册与授权策略分别用 `tenant.catalog` 的 `TxCatalog` 与 `authz.policy` 的 `TxManager`。
 - **提交后的工作。** 事务内写返回的快照重读与事件发布闭包，由实现方经 `provisioning.AfterCommitOf(ctx)` 交给本模块，本模块在事务提交之后运行；事务内不做整表重读，也不发布事件。
 - **失败方向。** 两个方法返回的任一错误使账户事务整体回滚，并作为调用结果返回；本模块不重试，也不吞掉错误。
+- **服务账户的成员关系不经 `MembershipWriter` 写。** `MembershipWriter` 的事务内写（`PutMembershipTx`、`PutJoiningTx`、`RemoveMembershipTx`）以 `service` 种账户为对象时返回 `ErrServiceAccountMembership`，不改行，与 `Memberships` 的写方法相同；唯一的例外是 `AccountAdmin.Create` 在建户事务里为服务账户写下的那一条：`Create` 的这一次写入不过这项按种类的检查，此外没有别的入口。
+- **租户删除连带它的服务账户。** `RemoveTenantMembershipsTx` 在调用方的事务里删除一个租户的全部成员关系，逐行发布 `authn.membership.changed`，不问守卫，也不调用成员关系生命周期钩子。成员关系在这个租户的 `service` 种账户，在同一事务里按 `Delete` 的同一套抹除写成墓碑：`valid_after` 前移，暂存 `authn.account.deleted`，抹除之后调用 `AccountProvisioning.ProvisionAccountDeletion`；它们与租户删除一同提交或回滚。这些账户的 `AccountLifecycle.AccountDeleted` 调用放进本方法交回的提交后闭包，由调用方在事务提交之后运行；钩子失败只记 Warn，由事件补偿，不把已经提交的租户删除报成失败（REQ-service-account-009，[ADR-authn-service-account-tenant](../../../adr/adr-authn-service-account-tenant.md)）。
 
 ### AccountLifecycle（本模块取用的钩子）
 
@@ -293,11 +290,10 @@ type AccountLifecycle interface {
 	AccountDisabled(ctx context.Context, id AccountID) error
 	AccountEnabled(ctx context.Context, id AccountID) error
 	AccountDeleted(ctx context.Context, id AccountID) error
-	ServiceSecretRevoked(ctx context.Context, id AccountID, credentialID string) error
 }
 ```
 
-根包定义，持有以账户为键的数据的模块实现（`authn.session`、`authn.mfa`、`authn.sms`、`authz.policy` 是实现者；判据是持有以账户为键的数据，这份名单是例举而非封闭集）。实现并立、不排他，本模块在 `Init` 里经 `core.ResolveAll` 取用，不写进 `Requires`。每个方法幂等：账户已停用、已启用、已删除、数据已清时返回 nil。调用发生在账户事务提交之后，状态迁移与删除的实现不得读账户行（墓碑之外的内容已抹除）；`AccountCreated` 不受这条约束，它读得到刚提交的账户。
+根包定义，持有以账户为键的数据的模块实现（`authn.session`、`authn.mfa`、`authn.sms`、`authn.serviceaccount`、`authz.policy` 是实现者；判据是持有以账户为键的数据，这份名单是例举而非封闭集）。实现并立、不排他，本模块在 `Init` 里经 `core.ResolveAll` 取用，不写进 `Requires`。每个方法幂等：账户已停用、已启用、已删除、数据已清时返回 nil。调用发生在账户事务提交之后，状态迁移与删除的实现不得读账户行（墓碑之外的内容已抹除）；`AccountCreated` 不受这条约束，它读得到刚提交的账户。
 
 **`AccountCreated` 在账户创建之后调用。** `Create` 与 `Signups.Register` 在事务提交之后同步调用它，失败返回 `ErrCleanupIncomplete`：账户已存在，重试同一次调用幂等地补完。账户固有数据由 `AccountProvisioning` 在账户事务内写入，不再经这个钩子；钩子承担的是提交之后才能完成的建立与收敛，以及重试收尾（[ADR-starters-personal-tenant](../../../adr/adr-starters-personal-tenant.md)）。实现可以读账户行：账户已经提交，读得到。实现要容忍账户已被删除：重试可能晚于一次删除，此时它什么也不做；只持有状态数据的实现（会话、因素、短信挑战、策略）返回 nil。
 
@@ -306,10 +302,9 @@ type AccountLifecycle interface {
 | 方法 | 实现者的义务 |
 |---|---|
 | `AccountCreated` | 补完个人租户及其成员关系、租户管理员角色与绑定中 `AccountProvisioning` 未完成的部分，并收敛这些数据；账户已被删除时什么也不做。 |
-| `AccountDisabled` | 撤销该账户的 browser 与 token 种登录会话并清缓存；service 种会话靠 `valid_after` 与账户状态失效，重新启用后经 `Sessions.ForCredential` 恢复；workload 种会话同样靠 `valid_after` 与账户状态失效，不恢复；因素与短信挑战不动，重新启用后仍属于账户。 |
-| `AccountEnabled` | 恢复与账户同一生命周期持有的东西。会话、因素与短信挑战没有要恢复的（旧会话因 `valid_after` 不回退而不复活，因素与挑战留在原处），这些实现返回 nil。 |
-| `AccountDeleted` | 抹除本模块持有的该账户数据：会话行、因素与其子表数据、短信挑战行。 |
-| `ServiceSecretRevoked` | 撤销该密钥对应的 service 种会话。 |
+| `AccountDisabled` | 撤销该账户的 browser 与 token 种登录会话并清缓存；service 种会话靠 `valid_after` 与账户状态失效，重新启用后经 `Sessions.ForCredential` 恢复；workload 种会话同样靠 `valid_after` 与账户状态失效，不恢复；因素、短信挑战与服务密钥不动，重新启用后仍属于账户。 |
+| `AccountEnabled` | 恢复与账户同一生命周期持有的东西。会话、因素、短信挑战与服务密钥没有要恢复的（旧会话因 `valid_after` 不回退而不复活，因素、挑战与密钥留在原处），这些实现返回 nil。 |
+| `AccountDeleted` | 抹除本模块持有的该账户数据：会话行、因素与其子表数据、短信挑战行、服务密钥行。 |
 
 ### MembershipLifecycle 与 MembershipGuard（本模块取用的钩子）
 
@@ -364,7 +359,7 @@ type MembershipCleanup interface {
 | `pkg/authn/internal/clock` | 内部 | 写入数据库与绑定为查询参数的时间的来源，一律 UTC；时刻读自模块经 `clock.Of` 取得的时钟。 |
 | `github.com/google/uuid`（[REF-google-uuid](../../../references.md)）、`golang.org/x/text/unicode/norm`（[REF-golang-x-text](../../../references.md)）、`github.com/alexedwards/argon2id`（[REF-alexedwards-argon2id](../../../references.md)）、`golang.org/x/crypto/argon2`（[REF-golang-x-crypto](../../../references.md)）、标准库 `crypto/pbkdf2` | 库 | 账户标识生成（`NewV7`）、用户名与口令的 NFKC（[REF-unicode-uax15](../../../references.md)）、Argon2id 的 PHC 编码与派生、PBKDF2（[REF-rfc8018](../../../references.md)）派生。 |
 
-方向满足架构不变量：`authn.account` 只依赖根包、`pkg/db` 与可选的设置、事件、审计，不 import `pkg/tenant`，也不 import `authn.session`、`authn.mfa`、`authn.sms`；这些模块与 `authn.token`、`authn.login`、`authn.impersonation`、`authn.admin` 依赖本模块，反向依赖会成环。`authn.account` 取用 `AccountLifecycle` 经根包接口、取用 `AccountProvisioning` 经 `pkg/authn/provisioning` 叶包接口，都不经具体模块；实现方提供本模块所需的 seam，本模块不 import 它。装配里不纳入 `authn.session`、`authn.mfa`、`authn.sms` 时，对应钩子不存在，本模块照常运行。选择与取舍见 [ADR-authn-packaging](../../../adr/adr-authn-packaging.md)、[ADR-authn-wiring](../../../adr/adr-authn-wiring.md)。
+方向满足架构不变量：`authn.account` 只依赖根包、`pkg/db` 与可选的设置、事件、审计，不 import `pkg/tenant`，也不 import `authn.session`、`authn.mfa`、`authn.sms`；这些模块与 `authn.token`、`authn.login`、`authn.impersonation`、`authn.admin`、`authn.serviceaccount` 依赖本模块，反向依赖会成环。`authn.account` 取用 `AccountLifecycle` 经根包接口、取用 `AccountProvisioning` 经 `pkg/authn/provisioning` 叶包接口，都不经具体模块；实现方提供本模块所需的 seam，本模块不 import 它。装配里不纳入 `authn.session`、`authn.mfa`、`authn.sms` 时，对应钩子不存在，本模块照常运行。选择与取舍见 [ADR-authn-packaging](../../../adr/adr-authn-packaging.md)、[ADR-authn-wiring](../../../adr/adr-authn-wiring.md)。
 
 带表模块的迁移由施加迁移的命令静态级纳入（`IncludeAllDeclarations`）；本模块的 `Start` 探测自己的表是否存在（含 `authn_pending_contacts`），缺失即以 `ErrNotMigrated` 终止启动。`New` 里不读写自己的表（首次启动时表尚未建立）。
 
@@ -419,11 +414,6 @@ classDiagram
         +phc TEXT
         +must_change BOOLEAN
     }
-    class authn_service_secrets {
-        +id TEXT PK
-        +account_id TEXT
-        +secret_hash TEXT
-    }
     class authn_throttles {
         +scope TEXT PK
         +key_hash TEXT PK
@@ -435,7 +425,6 @@ classDiagram
     authn_accounts "1" .. "0..*" authn_external_identities : account_id 无外键
     authn_accounts "1" .. "0..*" authn_memberships : account_id 无外键
     authn_accounts "1" .. "0..1" authn_password_credentials : account_id 无外键
-    authn_accounts "1" .. "0..*" authn_service_secrets : account_id 无外键
 ```
 
 `authn_throttles` 的键是提交内容的摘要，不指向账户行，所以图中没有它的关系线。
@@ -494,7 +483,7 @@ type AccountKind string
 
 const (
 	KindUser    AccountKind = "user"
-	KindService AccountKind = "service" // 非交互的 API 客户端
+	KindService AccountKind = "service" // 服务账户：给程序用的账户，恰属于一个租户
 )
 
 type AccountStatus uint8
@@ -584,10 +573,10 @@ type ExternalBinding struct {
 }
 
 type CreateAccount struct {
-	ID                 AccountID // 仅导入用，留空则生成
+	ID                 AccountID // 导入，或建立服务账户时给出；留空则生成
 	Kind               AccountKind
 	DisplayName        string
-	Username           string       // 用户账户必填；服务账户可空
+	Username           string       // 用户账户必填；服务账户不得给出
 	UsernameVerifiedVia Verification // 零值按 admin；供宿主或导入标注用户名来源，自助注册与自助添加用户名不经 Create；首登开户经 Create 时取 self
 	Email              string       // 须带一个合法的验证渠道；渠道不构成归属证明时账户视为未验证
 	EmailVerifiedVia   Verification
@@ -596,14 +585,14 @@ type CreateAccount struct {
 	EmailFlags         IdentifierFlags // 仅导入读取：按源记录设置邮箱的登录方式；地址恒为联系方式
 	PhoneFlags         IdentifierFlags // 仅导入读取：按源记录设置手机的登录方式；号码恒为联系方式
 	DefaultContact     bool            // 仅导入读取：源记录里该邮箱是默认联系地址；只对已证明邮箱为真
-	Password           string       // 与 PasswordHash 二选一
-	PasswordHash       string       // PHC 或遗留格式；导入用
+	Password           string       // 与 PasswordHash 二选一；服务账户不得给出
+	PasswordHash       string       // PHC 或遗留格式；导入用；服务账户不得给出
 	MustChangePassword bool
 	MFARequired        bool
 	Attributes         map[string]string
-	Via                string       // admin、jit、signup、import；首登开户取 signup（社交、短信）或 jit（企业 JIT），自助注册开户事件也取 signup
-	External           *ExternalLink // 首登开户的外部身份：给出时绑定与账户在同一事务里写下；只随 Via 取 signup 或 jit 给出
-	Membership         *Membership   // 企业即时开通的租户成员关系：在同一事务里写下，Account 留空由 Create 填入；只随 Via 取 jit 且给出 External 时给出
+	Via                string       // admin、jit、signup、import；首登开户取 signup（社交、短信）或 jit（企业 JIT），自助注册开户事件也取 signup；服务账户取 admin
+	External           *ExternalLink // 首登开户的外部身份：给出时绑定与账户在同一事务里写下；只随 Via 取 signup 或 jit 给出；服务账户不得给出
+	Membership         *Membership   // 企业即时开通的租户成员关系，或服务账户所属租户的成员关系：在同一事务里写下，Account 留空由 Create 填入；只在 Via 取 jit 且给出 External，或 Kind 为 service 时给出；Kind 为 service 时必须给出
 }
 
 // RegisterAccount 是匿名自助注册的输入；邮箱先作为未证明预留，不是登录名。
@@ -630,15 +619,6 @@ type AccountQuery struct {
 	Limit             int    // 缺省 100，上限 1000
 }
 
-type ServiceSecretInfo struct {
-	ID         string
-	Label      string
-	CreatedAt  time.Time
-	ExpiresAt  time.Time // 零值表示不过期
-	RevokedAt  time.Time // 零值表示未撤销
-	LastUsedAt time.Time // 零值表示从未
-}
-
 type Membership struct {
 	Account   AccountID
 	Tenant    string // tenant.ID 的字符串形式
@@ -660,7 +640,7 @@ type Page struct {
 
 ### 表
 
-全部在 `authn.account` 的一份迁移集里，`migrations/postgres/` 与 `migrations/sqlite/` 各一份同名文件，序号自 `0001_` 起；自助注册新增 `0002_authn_signup.sql`（账户的注册验证列、联系方式预留表与其索引），联系方式预留的全局唯一与 `verified_at` 列新增 `0003_contact_claim.sql`，联系方式与登录方式的标记、默认联系地址的标记与部分唯一索引新增 `0004_identifier_axes.sql`。`0004` 在同一次回填里给旧行为写下的每条标识置 `sign_in = TRUE`（用户名行本就恒为登录方式），邮箱行另置 `contact = TRUE`；每个已有已证明邮箱的账户把最早证明的那一封（同一时刻按标识 ID 取第一个）置 `default_contact = TRUE`。`0005_registered_address_contact.sql` 把 `0004` 之后仍为假的 `contact` 按登记即联系方式补齐：邮箱与手机标识一律置真。两次回填都只写这些标记列，`verified_at`、`verified_via` 与其余既有事实列保持原值，旧行为写下的邮箱行因此仍按写入时的方式登录、作联系方式并取得默认联系地址，手机行仍按写入时的方式登录并作联系方式（REQ-signup-050、REQ-signin-037）。导入路径按源记录的 `EmailFlags`、`PhoneFlags` 与 `DefaultContact` 写入登录方式与默认联系地址，登记的地址恒为联系方式。`0003` 不做数据迁移：已有行违反新的唯一索引时数据库重建，不对账。下面写 PostgreSQL 的形态；SQLite 的差别只有类型（`TIMESTAMPTZ` 写 `TIMESTAMP`、`BOOLEAN` 写 `INTEGER`）与部分索引的写法，以及 `0003` 以重建表代替删除表约束。
+全部在 `authn.account` 的一份迁移集里，`migrations/postgres/` 与 `migrations/sqlite/` 各一份同名文件，序号自 `0001_` 起；自助注册新增 `0002_authn_signup.sql`（账户的注册验证列、联系方式预留表与其索引），联系方式预留的全局唯一与 `verified_at` 列新增 `0003_contact_claim.sql`，联系方式与登录方式的标记、默认联系地址的标记与部分唯一索引新增 `0004_identifier_axes.sql`。`0004` 在同一次回填里给旧行为写下的每条标识置 `sign_in = TRUE`（用户名行本就恒为登录方式），邮箱行另置 `contact = TRUE`；每个已有已证明邮箱的账户把最早证明的那一封（同一时刻按标识 ID 取第一个）置 `default_contact = TRUE`。`0005_registered_address_contact.sql` 把 `0004` 之后仍为假的 `contact` 按登记即联系方式补齐：邮箱与手机标识一律置真。两次回填都只写这些标记列，`verified_at`、`verified_via` 与其余既有事实列保持原值，旧行为写下的邮箱行因此仍按写入时的方式登录、作联系方式并取得默认联系地址，手机行仍按写入时的方式登录并作联系方式（REQ-signup-050、REQ-signin-037）。导入路径按源记录的 `EmailFlags`、`PhoneFlags` 与 `DefaultContact` 写入登录方式与默认联系地址，登记的地址恒为联系方式。`0003` 不做数据迁移：已有行违反新的唯一索引时数据库重建，不对账。服务密钥表不在这份迁移集里，`0001` 不建它：它属于 `authn.serviceaccount` 的迁移集，服务密钥表移出本模块之前建出的库重建（[design-authn-serviceaccount](design-authn-serviceaccount.md)）。下面写 PostgreSQL 的形态；SQLite 的差别只有类型（`TIMESTAMPTZ` 写 `TIMESTAMP`、`BOOLEAN` 写 `INTEGER`）与部分索引的写法，以及 `0003` 以重建表代替删除表约束。
 
 **所有 authn 表之间、与其他模块的表之间，都不建外键**；各表只留索引。**所有表都不嵌入 `tenant.Model`**，成员关系与 IdP 的租户列由 authn 的代码显式过滤。
 
@@ -745,18 +725,6 @@ CREATE TABLE authn_password_credentials (
     must_change BOOLEAN     NOT NULL DEFAULT FALSE
 );
 
-CREATE TABLE authn_service_secrets (
-    id           TEXT        NOT NULL PRIMARY KEY,
-    account_id   TEXT        NOT NULL,
-    secret_hash  TEXT        NOT NULL UNIQUE,                 -- SHA-256 十六进制；密钥本身是 256 位随机数（前缀 spd_cs_）
-    label        TEXT        NOT NULL DEFAULT '',
-    created_at   TIMESTAMPTZ NOT NULL,
-    expires_at   TIMESTAMPTZ NULL,
-    revoked_at   TIMESTAMPTZ NULL,
-    last_used_at TIMESTAMPTZ NULL
-);
-CREATE INDEX authn_service_secrets_account ON authn_service_secrets (account_id);
-
 CREATE TABLE authn_throttles (
     scope            TEXT        NOT NULL,                    -- identifier、account、factor、phone、client、signup-username
     key_hash         TEXT        NOT NULL,                    -- 键的规范化形式的 SHA-256 十六进制
@@ -777,7 +745,6 @@ CREATE INDEX authn_throttles_decay ON authn_throttles (last_failure_at);   -- �
 - `signup_state` 只有 `0`、`1`、`2` 三个取值，`signup_verified_at` 在任一账户第一次写入 `Proves` 为真的邮箱时赋值；账户状态与它互不影响，会话、身份与访问令牌都不携带它。**验证读不从这两列判定**：`SignupStateOf` 从标识与预留现算，因此管理员预置与导入的账户（`signup_state = 0`）同样读得出未验证。两列保留的理由是清理（只挑 `1`）与首次证明时刻（`Since`）。
 - `UNIQUE (provider, subject)` 使一个外部身份只属于一个账户，并发首登靠它与社交首登所写地址的预留仲裁（A9）。
 - `authn_memberships` 的主键是（租户，账户），次级索引以账户打头，服务按账户跨租户列出；租户列由 `Memberships` 的实现在每条语句里显式带上。
-- `authn_service_secrets.secret_hash` 唯一，按摘要取行。
 
 属性集 `authn_accounts.attributes` 的键与值受[扩展点](#扩展点)里的限制约束；显示名至多 100 个字符，不当作任何判定依据。
 
@@ -923,15 +890,15 @@ flowchart TD
 | 自助注册的创建 | 插入启用的账户（`signup_state = 1`）、`via = self` 的用户名标识、口令凭据与 `email` 未证明预留；预留的插入是地址的唯一仲裁点；账户与标识之后调用 `AccountProvisioning.ProvisionAccount`，失败回滚整个事务 | `authn.account.created` |
 | 启用 → 停用 | `status = 0`；`valid_after` 前移到当前时刻向上取整到下一秒；暂存 `authn.account.status-changed`（发件箱） | 同步调用全部 `AccountLifecycle.AccountDisabled`；失败返回 `ErrCleanupIncomplete`，状态已生效，重试同一调用幂等地补完 |
 | 停用 → 启用 | `status = 1`；`valid_after` 不回退，旧会话不恢复；暂存事件 | 同步调用全部 `AccountLifecycle.AccountEnabled`；失败返回 `ErrCleanupIncomplete`，状态已生效，重试同一调用幂等地补完；发事件 |
-| 任一 → 已删除（终态） | 抹除：`display_name` 清空、`attributes` 置 `{}`；删除标识、联系方式预留、外部绑定、口令凭据、服务密钥、成员关系；保留墓碑行（`id`、`kind`、`status = 2`、`created_at`、`deleted_at`）；`valid_after` 前移；暂存 `authn.account.deleted` 与逐租户的 `authn.membership.changed`（`removed`）（发件箱）；抹除之后调用 `AccountProvisioning.ProvisionAccountDeletion`，失败回滚整个事务 | 同步调用全部 `AccountLifecycle.AccountDeleted`：`authn.session` 撤销并删除会话行，`authn.mfa` 对每个因素调 `Factor.Remove`（TOTP 种子、通行密钥公钥，[REF-rfc6238](../../../references.md)）再删因素行与 `authn_webauthn_users` 的行，`authn.sms` 删挑战行；失败返回 `ErrCleanupIncomplete` |
-| 删除服务密钥 | `authn_service_secrets.revoked_at` | 调 `AccountLifecycle.ServiceSecretRevoked`（`authn.session` 撤销该密钥那一行 service 种会话） |
+| 任一 → 已删除（终态） | 抹除：`display_name` 清空、`attributes` 置 `{}`；删除标识、联系方式预留、外部绑定、口令凭据、成员关系；保留墓碑行（`id`、`kind`、`status = 2`、`created_at`、`deleted_at`）；`valid_after` 前移；暂存 `authn.account.deleted` 与逐租户的 `authn.membership.changed`（`removed`）（发件箱）；抹除之后调用 `AccountProvisioning.ProvisionAccountDeletion`，失败回滚整个事务 | 同步调用全部 `AccountLifecycle.AccountDeleted`：`authn.session` 撤销并删除会话行，`authn.mfa` 对每个因素调 `Factor.Remove`（TOTP 种子、通行密钥公钥，[REF-rfc6238](../../../references.md)）再删因素行与 `authn_webauthn_users` 的行，`authn.sms` 删挑战行，`authn.serviceaccount` 删服务密钥行；失败返回 `ErrCleanupIncomplete` |
+| 服务账户随所属租户删除转为已删除（终态） | 不在账户事务里，在租户删除的事务里：`MembershipWriter.RemoveTenantMembershipsTx` 删除该租户的成员关系，并把成员关系在该租户的 `service` 种账户按 `Delete` 的同一套抹除写成墓碑，`valid_after` 前移，暂存 `authn.account.deleted` | 这些账户的 `AccountLifecycle.AccountDeleted` 放进 `RemoveTenantMembershipsTx` 交回的提交后闭包，由调用方在事务提交之后运行；钩子失败只记 Warn，由事件补偿，已经提交的租户删除不报失败 |
 | 改口令、删因素、解绑 | 无，不是账户的迁移 | 由调用方的处理器在操作成功之后调 `Sessions.RevokeAccount(except = 当前会话)`；`Passwords.Set` 不替它撤销，使 `Passwords` 不依赖会话模块。删因素的处理器是它面向用户的 DELETE 路由，`MFA.Remove` 自己不撤销 |
 
 事件的载荷与是否经发件箱见 [design-authn-events](design-authn-events.md)。“发件箱”在场时事件在写入的同一事务里暂存，至少一次、同一个 `Event.ID`；缺席则提交之后 `Bus.Publish`；发件箱与 `Bus` 都没有则不发，启动诊断写一行 Warn。
 
 **正确性的底线不靠清理做完。** 校验后端每次建立身份时，除了检查登录会话行，还检查账户状态与 `valid_after`（在账户快照缓存内）。`Sessions.Status` 本身把“账户启用、会话 `CreatedAt` 不早于账户 `valid_after`”写进有效性，cookie、访问令牌、刷新令牌各条路径共用同一判据；刷新令牌在轮换时经 `StatusFresh` 读，不走缓存（[design-authn-session](design-authn-session.md)、[design-authn-token](design-authn-token.md)）。所以钩子没做完也不放行：残留的会话行与刷新令牌不能换出一个有效身份，账户之后被重新启用也不会复活它们。
 
-**补偿。** `authn.session`、`authn.mfa`、`authn.sms` 订阅 `authn.account.status-changed` 与 `authn.account.deleted`（发件箱在场时至少一次，按 `Event.ID` 去重），重做各自的清理，处理函数幂等。没有发件箱的装配里，崩溃窗口内的残留行不能用于认证，但抹除不保证，启动诊断写一行 Warn 说明。
+**补偿。** `authn.session`、`authn.mfa`、`authn.sms` 订阅 `authn.account.status-changed` 与 `authn.account.deleted`（发件箱在场时至少一次，按 `Event.ID` 去重），重做各自的清理，处理函数幂等；`authn.serviceaccount` 订阅 `authn.account.deleted`，补删该账户的服务密钥行。没有发件箱的装配里，崩溃窗口内的残留行不能用于认证，但抹除不保证，启动诊断写一行 Warn 说明。
 
 **删除后保留的内容。** 软删除用墓碑行：行内的个人数据被抹除，并记录删除者（[ADR-authn-accounts](../../../adr/adr-authn-accounts.md)）。宿主表里引用账户标识的行不由 authn 清理，宿主订阅 `authn.account.deleted`。同一邮箱此后再注册得到新账户、新标识。用户名的去向取决于 `AccountProvisioning` 的实现：装配 [tenant.personal](../tenant/design-tenant-personal.md) 时，个人租户的墓碑保留名称，同一个用户名此后的开户在账户事务里因名称已被墓碑持有而回滚，以 `ErrAccountExists` 拒绝，与用户名被在用账户持有时同一结果；实现不写个人租户时，用户名随标识行抹除而释放（[ADR-authn-username-permanent](../../../adr/adr-authn-username-permanent.md)）。审计行与 `authz.policy` 的角色绑定里残留的是不指向任何个人数据的旧标识。`authn_impersonations` 的记录按“谁冒充过谁”保留，只含标识与冒充理由，保留期是宿主的合规策略；冒充理由是管理员写的自由文本，可能含个人信息，是已知残留。法规要求连标识都不得留存时，本设计不满足。
 
@@ -979,8 +946,6 @@ flowchart TD
 
 **参数组合的回退与内存预算。** Argon2id 的各项设置各自只能在单项取值域内判，而 OWASP 下限按（m, t, p）的组合判：设置各自合法而组合低于下限时，`Passwords.Set` 与建账户改用默认组合（`m=19456, t=2, p=1`）并记一行 Error，启动诊断也逐项核对当前组合。Argon2id 一次分配 `m` KiB，所以并发信号量（`authn.account.password-concurrency`）之外另有按字节计的内存预算（`authn.account.password-memory-budget-mib`，启动时分配、不可运行期调）。预算归账户后端所有，不是进程里唯一的一份：口令表后端另持自己的一份（缺省 512 MiB，不设键），所以进程里口令派生占用内存的上界是各后端预算之和，容量规划按这个和算（[ADR-authn-password-hash](../../../adr/adr-authn-password-hash.md)）。一份预算的用法是：一次派生先占 `m` KiB 的份额，占不到的最多等 1 秒，仍无则 `ErrBusy`（503，`Retry-After: 1`）；PBKDF2 不占内存份额，只占并发名额。`m` 的取值域与解析上限都有上界，使单次派生只占预算的一小部分；预算相对该上界的下限由启动自检保证，不满足时启动以 `ErrInvalidConfig` 终止。设置被误改或导入条目的 `m` 很大时，每个登录请求吃掉的内存仍有界。**假设：** 默认预算与取值域上限下，并发口令派生的内存峰值落在预算的量级内；该峰值未实测，守住它的测试是在缺省预算与取值域上限下的并发压测。设置键、取值域、默认值与启动校验见 [design-authn-config](design-authn-config.md)。
 
-**服务密钥。** 客户端密钥是 256 位随机数，熵足以使字典猜测不成立，库里只存 SHA-256 摘要，校验不经口令派生，因而没有派生成本与派生拒绝服务；`VerifyServiceSecret` 按摘要取行，再常量时间比对出示的 `clientID` 与行里的账户标识。
-
 ### 失败退避
 
 `Throttle` 的 db 实现，键是提交内容规范化形式的 SHA-256，与账户是否存在无关：未知标识与已知标识走同一条计数路径。判据见 [ADR-authn-throttling](../../../adr/adr-authn-throttling.md)。标识级退避的键由调用方（口令方法）按它自己的规则算出：去首尾空白并折小写，再取 SHA-256；账户的 `NormalizeIdentifier` 由账户包导出，但口令方法不 import `pkg/authn/account`，所以它按自己的规则算键，两者对某些拼写（NFKC、邮箱域名规则）不一致。这种不一致只让标识级计数更分散，不放过攻击者：账户级退避与标识拼写无关，把同一账户的不同拼写合在一起计数。
@@ -996,7 +961,7 @@ flowchart TD
 
 ### 访问路径与时间
 
-**访问路径。** 低频、希望被审计的写（建账户、改状态、删除、绑定与解绑、改成员关系）走模型路径，审计在场时每条写语句留一行语句级审计行，只记表、动作、受影响行数，不记值。高频或带竞争语义的写走原生 SQL，不产生审计行、不被租户插件触及：`Touch`、`last_used_at`、`authn_throttles` 的原子递增、口令哈希的升级重写（`UPDATE … SET phc = ? WHERE account_id = ? AND phc = <旧值>`）。口令与服务密钥的哈希是不加密列，写入走原生 SQL。**假设：** 语句级审计行不带列值；守住它的测试：模型路径的写之后，审计行里不得出现任何秘密字节。
+**访问路径。** 低频、希望被审计的写（建账户、改状态、删除、绑定与解绑、改成员关系）走模型路径，审计在场时每条写语句留一行语句级审计行，只记表、动作、受影响行数，不记值。高频或带竞争语义的写走原生 SQL，不产生审计行、不被租户插件触及：`Touch`、`authn_throttles` 的原子递增、口令哈希的升级重写（`UPDATE … SET phc = ? WHERE account_id = ? AND phc = <旧值>`）。口令的哈希是不加密列，写入走原生 SQL。**假设：** 语句级审计行不带列值；守住它的测试：模型路径的写之后，审计行里不得出现任何秘密字节。
 
 **时间一律 UTC。** 所有写入的时间与作为参数绑定的时间一律经 `pkg/authn/internal/clock` 取、一律 `.UTC()`；只在进程内比较时长、不写库也不绑定的计时（口令校验缓存、失败退避、账户快照缓存）直接用模块时钟的读数、不转 UTC，不受这条约束；模块时钟是模块在 `New` 里经 `clock.Of` 取得的时钟，没有提供者时取实时时钟，实时时钟的读数带单调读数；模型路径的 `CreatedAt`、`UpdatedAt` 显式赋值，不靠 GORM 的 `NowFunc`，它默认取本地时间，`pkg/db` 没有覆盖它。SQLite 驱动把 `time.Time` 按其所在时区存成文本、比较是字符串比较，非 UTC 的值让 `idle_expires_at`、`locked_until`、`valid_after` 一类的比较判错；`pkg/db` 的方言在定位符没写 `_timezone` 时补上 `_timezone=UTC`，驱动先把值换到 UTC 再存，宿主绕过 `pkg/db` 自己打开连接时这一条仍然成立，定位符写了别的时区时也只在该时区的偏移变化时判错，规则因此不放宽；PostgreSQL 的 `TIMESTAMPTZ` 不受影响，同一规则统一适用。**假设：** 上述 SQLite 驱动行为（`modernc.org/sqlite` v1.64.0，方言把默认写入格式设为 `_time_format=sqlite`：写入 `07:00-05:00`，即 12:00Z，之后 `WHERE at > 11:00Z` 命中 0 行，[REF-modernc-sqlite](../../../references.md)）与 `pkg/db` 不覆盖 `NowFunc`，见 [ADR-authn-accounts](../../../adr/adr-authn-accounts.md) 的失效条件。守住它的测试：SQLite 夹具绕过 `pkg/db` 打开连接、定位符不写时区，在 `TZ=America/New_York` 下用非 UTC 的 `time.Time` 写入，断言每个带时间比较的条件（会话有效性、退避锁定、刷新令牌空闲、断言去重清扫、挑战预算统计）结果仍然正确。
 
@@ -1007,7 +972,7 @@ flowchart TD
 | 表 | 持有模块 | 删什么 | 周期 |
 |---|---|---|---|
 | `authn_throttles` | `authn.account` | `last_failure_at < now - throttle-decay` 且（`locked_until` 为空或已过） | 10 分钟 |
-| `authn_service_secrets` | `authn.account` | `expires_at` 或 `revoked_at` 早于 `now - secret-retention` | 1 小时 |
+| `authn_service_secrets` | `authn.serviceaccount` | `expires_at` 或 `revoked_at` 早于 `now - secret-retention` | 1 小时 |
 | `authn_accounts`（未验证的自助注册账户） | `authn.account` | `signup_state = 1`、`signup_verified_at IS NULL`、没有任何 `Proves` 为真的邮箱、`COALESCE(last_login_at, created_at)` 早于 `now - unverified-ttl`；删除自己的事务里重判同一组条件，状态已变则跳过，删除连带清掉标识、凭据与联系方式预留，被删预留的地址释放给其他账户。`signup_state = 0` 与 `2` 的账户不在此列 | `authn.account.unverified-sweep-interval` |
 | `authn_idp_domains`（未验证的声明） | `authn.sso` | `verified_at` 为空且 `created_at` 早于 7 天 | 1 小时 |
 | `authn_saml_assertions` | `authn.sso` | `not_on_or_after < now` | 10 分钟 |
@@ -1039,8 +1004,9 @@ flowchart TD
 | `ErrInvalidArgument` | 写入的值越过调用允许的域：属性集越界（条目数、键值格式、总字节）、显示名过长、`via` 不在接受的形式内、`reason` 不在 `ReasonClass` 闭集、标识不属于该账户或不是可选的种类 | 管理路由 400 `bad-request`；也会在会话载荷的 `idp.*` 越界处出现，那时是写载荷一方的缺陷，503 |
 | `ErrIdentifierRequired` | 账户没有用户名、也没有被选作登录方式的已验证邮箱而要设口令；或带口令凭据的账户删除最后一个被选作登录方式的邮箱 | 409 `login-identifier-required` |
 | `ErrUsernameImmutable` | 删除用户名标识；用户名在账户存续期内不可删除、不可更换 | 409 `username-immutable` |
-| `ErrCleanupIncomplete` | 账户状态、服务密钥状态或成员关系删除已生效，而某个 `AccountLifecycle` 或 `MembershipLifecycle` 钩子失败；重试同一调用幂等地补完 | 503 |
+| `ErrCleanupIncomplete` | 账户状态或成员关系删除已生效，而某个 `AccountLifecycle` 或 `MembershipLifecycle` 钩子失败；重试同一调用幂等地补完 | 503 |
 | `ErrLastTenantAdmin` | 显式删除成员关系会让租户不再有任何 `tenant-admin` 绑定（由 `MembershipGuard` 判出） | 409 `conflict` |
+| `ErrServiceAccountMembership` | 对 `service` 种账户写入、暂停、恢复或移除成员关系（`Memberships` 的写方法与 `MembershipWriter` 的事务内写） | 409 `service-account-membership` |
 | `ErrThrottled`（经 `*ThrottledError` 与 `errors.As` 取 `RetryAfter`） | 标识级退避中；注册的 `signup-username` 退避中 | 429 `throttled`，带 `Retry-After` |
 | `ErrBindingConflict` | 外部身份已被别的账户占用 | 409 |
 | `ErrLastLoginMethod` | 删除标识、取消登录方式或解绑会留下没有口令凭据、被选作登录方式的已验证手机号与外部身份中任何一种的账户 | 409 |
@@ -1067,7 +1033,8 @@ flowchart TD
 |---|---|---|---|
 | db | `Passwords`、`AccountAdmin`、`Signups`、`SignupVerification`、`Memberships`、`Throttle` 的全部方法 | `ErrUnavailable`，503，不校验 | 拒 |
 | db | 失败退避的读写 | 登录路径 503，不校验：退避状态读不到就不能放行校验 | 拒 |
-| 账户生命周期钩子 | 停用、删除、撤销服务密钥之后的清理 | 账户状态已在本模块事务里生效，钩子失败返回 `ErrCleanupIncomplete`（503），重试幂等；发件箱在场时事件补偿；`valid_after` 与账户状态检查兜底 | 拒：状态已生效，清理待补 |
+| 账户生命周期钩子 | 停用、删除之后的清理 | 账户状态已在本模块事务里生效，钩子失败返回 `ErrCleanupIncomplete`（503），重试幂等；发件箱在场时事件补偿；`valid_after` 与账户状态检查兜底 | 拒：状态已生效，清理待补 |
+| 账户生命周期钩子 | 租户删除连带的服务账户删除之后的清理 | 墓碑已随租户删除提交，钩子失败只记 Warn，不把租户删除报成失败；发件箱在场时事件补偿；账户已是墓碑，`valid_after` 与账户状态检查兜底 | 拒：状态已生效，清理待补 |
 | `event.Bus` | 事件发布 | 记 Warn，不令业务操作失败 | 事件是提示 |
 | `outbox.Outbox` | 发件箱事件的暂存 | `Stage` 失败令该动作失败 | 强 |
 | `settings.Store` | 口令策略与退避参数的读取 | 读的是内存快照，不会失败；调参类读不出时取声明的默认值并记 Error；决定写出产物的算法设置读不出或越域时令写失败 | — |
@@ -1082,7 +1049,7 @@ flowchart TD
 
 ### 幂等
 
-- `SetStatus`、`Delete`、`RevokeServiceSecret` 在 `ErrCleanupIncomplete` 之后重试同一调用，幂等地补完清理。
+- `SetStatus`、`Delete` 在 `ErrCleanupIncomplete` 之后重试同一调用，幂等地补完清理。
 - 全部 `AccountLifecycle` 方法幂等；订阅事件的补偿处理函数幂等，按 `Event.ID` 去重。
 - `Memberships.Put` 幂等：新增、暂停、恢复由同一个调用按 `Membership` 的取值表达，重复调用不改变结果。
 - `Signups.Register` 不幂等：重放同一请求由用户名唯一约束拒绝，返回 `ErrAccountExists`。
@@ -1130,6 +1097,10 @@ flowchart TD
 - 企业预置首登核对成员关系时，一个尚未提交的移除或暂停使核对等待它提交；提交之后首登得到 `ErrNotProvisioned`，不留绑定。
 - 未证明的邮箱或手机不能登录，也不能成为默认联系地址；已证明但未被选作登录方式的邮箱不能用于口令登录。
 - 自助注册、短信与社交首登开户、企业即时开通、管理面预置、初始装配与导入各自建出的用户账户都带用户名；任一路径缺用户名时不产生账户；服务账户缺用户名照常建立。
+- `Kind` 为 `service` 的 `Create` 缺 `Membership`，或带用户名、口令、口令哈希、外部绑定时返回 `ErrInvalidArgument`，不产生账户；给出 `Membership` 时账户行与这条成员关系一同提交、一同回滚。
+- 对服务账户的 `Memberships.Put`、`PutJoining`、`Remove` 与 `MembershipWriter` 的事务内写都返回 `ErrServiceAccountMembership`，它在所属租户的成员关系不变。
+- `Members` 的 `MemberQuery.Kind` 取 `KindUser` 时不列出服务账户，零值时用户账户与服务账户都列出。
+- 删除一个有服务账户的租户之后，这些服务账户是墓碑、`valid_after` 已前移，提交之后各调用一次 `AccountDeleted`；钩子失败时租户删除仍然成功。
 - 删除用户名标识被拒，返回 `ErrUsernameImmutable`，标识仍在，账户的其余标识不变。
 - 删除不存在的标识返回 nil，账户不变。
 - 带口令凭据、库中没有用户名的账户（绕过写入接口构造）删除最后一个被选作登录方式的邮箱被拒，返回 `ErrIdentifierRequired`。
@@ -1143,12 +1114,13 @@ flowchart TD
 - **自助注册是一次事务。** `Signups.Register` 在一个事务里写账户、用户名标识、口令凭据、未证明预留与经 `AccountProvisioning` 写入的账户固有数据；不发邮件、不建会话，别的模块的表只经这个 seam 写入。预留的插入是地址的唯一仲裁点，用户名唯一性检查与口令派生的次序、独立派生预算见“自助注册与注册验证状态”。
 - **首登开户各是一次事务。** 短信首登写账户、用户名标识、手机标识、口令凭据与经 `AccountProvisioning` 写入的个人租户；社交首登写账户、用户名标识、口令凭据、个人租户与外部绑定，以及提供方声明为已验证的地址写成的邮箱标识与它的预留；企业即时开通写账户、用户名标识、个人租户、外部绑定与成员关系。每条路径的各行在同一事务里提交或回滚，见“首登开户”。同一（提供方，主体）并发首登的败者在自己的事务回滚之后才回读绑定，回读是事务之外的一次新读（A9）。
 - **钩子在事务之外。** 钩子在账户事务提交之后同步调用，不在事务里；状态迁移与删除的实现不得读账户行，`AccountCreated` 可以读它。
+- **租户删除连带的服务账户墓碑在租户删除的事务里。** `RemoveTenantMembershipsTx` 在调用方交来的事务里删除成员关系、写服务账户的墓碑并暂存 `authn.account.deleted`，这些写与租户删除一同提交或回滚；这些账户的 `AccountDeleted` 钩子在提交之后运行，不在事务里。
 - **审计接口不在账户事务里调用。** 接口级审计写入另占一条连接，在调用方事务里调用它在 SQLite 上会等锁失败；强制档审计由调用方在事务之外、动作之前写。
-- **并发的仲裁靠唯一约束与条件更新。** `UNIQUE (kind, value)`（标识与联系方式预留各一个）、`UNIQUE (provider, subject)`、`secret_hash` 的唯一约束、成员关系的主键、部分唯一索引都是仲裁点；口令哈希的再哈希是对旧哈希的比较并替换。默认联系地址的部分唯一索引是改选、证明首条邮箱与删除默认地址时建立或转移的仲裁点。
+- **并发的仲裁靠唯一约束与条件更新。** `UNIQUE (kind, value)`（标识与联系方式预留各一个）、`UNIQUE (provider, subject)`、成员关系的主键、部分唯一索引都是仲裁点；口令哈希的再哈希是对旧哈希的比较并替换。默认联系地址的部分唯一索引是改选、证明首条邮箱与删除默认地址时建立或转移的仲裁点。
 - **登录方式与默认联系地址的写入是独立的事务。** `SetIdentifierFlags` 与 `SetDefaultContact` 在读到的标识行上原子更新，证明与选择是两次独立的写：证明不改写登录方式的标记，只在账户尚无默认联系地址时建立默认联系地址；选择标记的写入不回退证明。默认联系地址的写入在同一事务里清除同一账户此前的选择，证明首条邮箱时建立默认也在同一事务里完成。
 - **企业预置首登的成员关系核对与绑定写入是一个事务。** `LinkExternalForMember` 在锁住的成员关系行上核对，再写绑定；核对之前已提交的移除或暂停使它不写绑定，核对之后到来的移除或暂停等它提交之后才生效。
-- **高频与带竞争语义的写走原生 SQL。** `authn_throttles` 的递增是单语句原子更新；`Touch` 与 `last_used_at` 不进事务。
-- **清扫协程。** 本模块的 `Start` 起 `authn_throttles` 与 `authn_service_secrets` 的有界清扫协程，每个副本都跑，条件删除互不冲突；`Stop` 里以自带的 5 秒为界等它退出。
+- **高频与带竞争语义的写走原生 SQL。** `authn_throttles` 的递增是单语句原子更新；`Touch` 不进事务。
+- **清扫协程。** 本模块的 `Start` 起 `authn_throttles` 的有界清扫协程，每个副本都跑，条件删除互不冲突；`Stop` 里以自带的 5 秒为界等它退出。
 - **口令派生的资源。** 派生受进程内并发信号量与按字节计的内存预算约束（[口令凭据](#口令凭据phc)）；预算启动时分配，运行期不可调。
 - **启动顺序。** `New` 里不读写自己的表；表存在性探测与清扫协程放 `Start`。
 - **时间。** 期限类的字段以写入副本的时钟记、读取副本比较；撤销不依赖时钟：撤销以账户状态与 `valid_after` 为准，它们的比较发生在同一库的时间戳之间，所以时钟偏差不会让撤销失效，只会让期限类判断偏移。部署要求各副本使用 NTP 或等价的时间同步。
@@ -1181,13 +1153,13 @@ type Provisioner interface {
 
 | 能力 | 状态 | 代码 |
 |---|---|---|
-| 账户、标识、联系方式预留、外部绑定、成员关系、口令凭据、服务密钥、退避的表与迁移集 | 已实现 | `pkg/authn/account/rows.go` `tables`；`pkg/authn/account/migrations/postgres`、`pkg/authn/account/migrations/sqlite` |
+| 账户、标识、联系方式预留、外部绑定、成员关系、口令凭据、退避的表与迁移集 | 已实现 | `pkg/authn/account/rows.go` `tables`；`pkg/authn/account/migrations/postgres`、`pkg/authn/account/migrations/sqlite` |
 | `Accounts`、`AccountAdmin`、`Signups`、`SignupVerification`、`Passwords`、`Memberships`、`MembershipCleanup`、`Throttle` 的根包接口与排他交付 | 已实现 | `pkg/authn/account/account.go` `Module`、`(*product)` 的编译期断言与八个 `Exclusive` 交付；`pkg/authn/account.go` `Accounts`、`AccountAdmin`、`Passwords`；`pkg/authn/signup.go` `Signups`、`SignupVerification`；`pkg/authn/membership.go` `Memberships`、`MembershipCleanup`；`pkg/authn/throttle.go` `Throttle`、`ThrottleScope`、`ErrThrottled`、`ThrottledError` |
 | 值类型 `AccountID`、`Account`、`Identifier`、`External`、`Membership` 与哨兵 | 已实现 | `pkg/authn/internal/model/account.go` `AccountID`、`ParseAccountID`；`pkg/authn/internal/model/directory.go` `Account`、`Membership`、`Verification`、`CreateAccount`、`AccountQuery`、`Page`；`pkg/authn/internal/model/identifier.go` `Identifier`；`pkg/authn/internal/model/login.go` `External`；`pkg/authn/ids.go`；`pkg/authn/errors.go` `ErrAccountNotFound`、`ErrAccountExists`、`ErrContactTaken`、`ErrInvalidArgument` |
 | 标识规范化 `NormalizeIdentifier` | 部分实现 | `pkg/authn/account/normalize.go` `NormalizeIdentifier`、`normalizeUsername`、`normalizePrefix`；`pkg/authn/account/config.go` `settingsSchema`；写入口 `pkg/authn/account/signup.go` `(*product).Register`、`pkg/authn/account/admin.go` `(*product).Create`、`(*product).AddIdentifier` |
 | 账户快照的进程内缓存 `internal/acctcache`：有效期、容量上限、按键与整体清除 | 已实现 | `pkg/authn/internal/acctcache/acctcache.go` `Cache`、`New`、`Invalidate`、`Purge` |
 | 写入数据库与绑定为查询参数的时间取自 `internal/clock` | 已实现 | `pkg/authn/internal/clock/clock.go` `Now`、`UTC`、`Source` |
-| 账户状态迁移、墓碑抹除与 `AccountLifecycle` 钩子调用、事件暂存 | 已实现 | `pkg/authn/account/lifecycle.go` `SetStatus`、`Delete`、`RevokeServiceSecret`；`pkg/authn/account/events.go`；`pkg/authn/account/sweep.go` |
+| 账户状态迁移、墓碑抹除与 `AccountLifecycle` 钩子调用、事件暂存 | 已实现 | `pkg/authn/account/lifecycle.go` `SetStatus`、`Delete`；`pkg/authn/account/events.go`；`pkg/authn/account/sweep.go` |
 | 账户所有者保护：拥有活跃业务组织的账户拒绝删除与停用 | 已实现 | `pkg/authn/account/lifecycle.go` `refuseDeletingTheOwner`、`refuseSuspendingTheOwner`、`refuseAccountOwningAnOrganization`；`pkg/authz/counter.go` `TenantOwnerCounter`；`pkg/authz/policy/counter.go` `(*product).OwnsActiveBusinessTenant`；`pkg/authn/account/account.go` `wire` |
 | 账户创建之后的 `AccountLifecycle.AccountCreated` 调用（`Create` 与 `Signups.Register`） | 已实现 | `pkg/authn/lifecycle.go` `AccountLifecycle.AccountCreated`；`pkg/authn/account/admin.go` `(*product).Create`；`pkg/authn/account/signup.go` `(*product).Register`；`pkg/authn/session/lifecycle.go`、`pkg/authn/mfa/manage.go`、`pkg/authn/sms/lifecycle.go`、`pkg/authz/policy/lifecycle.go` 的 `AccountCreated`；`pkg/authn/account/created_hook_test.go` `TestCreateCallsTheCreatedHook`、`TestRegisterCallsTheCreatedHook`、`TestAFailingCreatedHookLeavesTheAccountAndTheRetryCompletes`、`TestTheCreatedHookToleratesAnAccountDeletedBeforeItRuns` |
 | `AccountEnabled` 钩子与启用之后的恢复调用 | 已实现 | `pkg/authn/lifecycle.go` `AccountLifecycle.AccountEnabled`；`pkg/authn/account/lifecycle.go` `SetStatus`；`pkg/authn/session/lifecycle.go`、`pkg/authn/mfa/manage.go`、`pkg/authn/sms/lifecycle.go`、`pkg/authz/policy/lifecycle.go` 的 `AccountEnabled`；`pkg/authn/account/lifecycle_test.go` `TestEnablingCallsTheEnabledHook`、`TestSetStatusToActiveOnAnActiveAccountRunsTheEnabledHook` |
@@ -1206,8 +1178,7 @@ type Provisioner interface {
 | `SetPasswordOptions` 的 `By`、`Channel`、`RequireActive`、`RequireExisting`、`RequireIdentifier` 与 `AdvanceValidAfter` | 已实现 | `pkg/authn/account.go` `SetPasswordOptions`；`pkg/authn/account/credentials.go` `(*product).Set`、`requireInTx`、`attribution`；`pkg/authn/errors.go` `ErrAccountUnavailable`；`pkg/authn/account/credentials_test.go` |
 | 口令表遗留写法 `pbkdf2-sha256$<迭代>$<盐>$<密钥>` 的解析与比对 | 已实现 | `pkg/authn/internal/password/phc.go` `Parse`；`pkg/authn/static/hash.go` `ParseHash`；`pkg/authn/static/static.go` `wire` |
 | 失败退避的 db 实现与进程内实现 | 已实现 | `pkg/authn/account/throttle.go`；`pkg/authn/internal/password/throttle.go` `Throttle` |
-| `authn_throttles` 与 `authn_service_secrets` 的清扫 | 已实现 | `pkg/authn/account/sweep.go` |
-| 服务密钥的创建、校验与撤销 | 已实现 | `pkg/authn/account/admin.go` `CreateServiceSecret`；`pkg/authn/account/credentials.go` `VerifyServiceSecret`；`pkg/authn/account/lifecycle.go` `RevokeServiceSecret` |
+| `authn_throttles` 的清扫 | 已实现 | `pkg/authn/account/sweep.go` |
 | `Provisioner` 钩子与账户属性集 | 已实现 | `pkg/authn/account/admin.go` `SetAttributes`；`pkg/authn/provision.go` `Provisioner`；`pkg/authn/internal/model/bounds.go` `CheckAccountAttributes`、`AccountAttributesMax` |
 | 账户与口令的配置项、设置声明与启动自检 | 已实现 | `pkg/authn/account/config.go` `schema`、`settingsSchema`；`pkg/authn/account/params.go`；`pkg/authn/account/relax.go` |
 | 自助注册开户、注册验证状态与联系方式预留：`Signups.Register`、`SignupVerification.SignupStateOf`、`SignupVerification.PendingAccountByContact`、`authn_pending_contacts` 预留表与它的全局唯一索引、`signup_state` 与 `signup_verified_at` 列、按用户名的注册退避、未验证账户的清理 | 部分实现 | `pkg/authn/account/signup.go` `(*product).Register`、`(*product).SignupStateOf`、`(*product).PendingAccountByContact`；`pkg/authn/account/admin.go` `(*product).AddIdentifier`、`(*product).RemoveIdentifier`、`writeEmailClaim`；`pkg/authn/account/migrations/postgres/0002_authn_signup.sql`、`0003_contact_claim.sql`、`pkg/authn/account/migrations/sqlite/0002_authn_signup.sql`、`0003_contact_claim.sql`；`pkg/authn/account/sweep.go` `(*product).sweepUnverified`、`(*product).deleteUnverified`、`(*product).unverified`；`pkg/authn/account/config.go` `settingsSchema`（`signup-ip-limit`、`signup-global-hourly`、`unverified-ttl`、`unverified-sweep-interval`）；`pkg/authn/account/relax.go` `relaxing`；`pkg/authn/account/throttle.go` `validScope` |
@@ -1216,3 +1187,8 @@ type Provisioner interface {
 | 用户账户的创建路径（导入除外）要求合法用户名 | 已实现 | `pkg/authn/account/admin.go` `usernameRequired`、`(*product).Create`；`pkg/authn/account/signup.go` `(*product).Register` |
 | 导入写入的用户账户要求合法用户名与保留用户名校验 | 已实现 | `pkg/authn/account/admin.go` `(*product).Create`、`usernameRequired`、`(*product).checkReservedUsername`；`pkg/authn/admin/account.go` `handleAccountCreate` |
 | 用户名不可删除：`RemoveIdentifier` 拒绝 `kind = username`，返回 `ErrUsernameImmutable`，对外答 409 `username-immutable` | 已实现 | `pkg/authn/account/admin.go` `(*product).RemoveIdentifier`；`pkg/authn/errors.go` `ErrUsernameImmutable`；`pkg/authn/admin/pipeline.go` `(*product).answer`；`pkg/authn/login/internal/selfservice/call.go` `(*routes).fail` |
+| 本模块不持有服务密钥：`Accounts`、`AccountAdmin`、`Passwords` 与 `AccountLifecycle` 没有服务密钥的方法，迁移集、账户删除的事务、清扫与设置声明都不含服务密钥 | 未实现 | |
+| `Create` 建 `service` 种账户：要求所属租户的成员关系并在建户事务里写下，拒绝用户名、口令、口令哈希与外部绑定 | 未实现 | |
+| 成员关系对服务账户不可写：`Memberships` 的写方法与 `MembershipWriter` 的事务内写返回 `ErrServiceAccountMembership` | 未实现 | |
+| `MemberQuery.Kind` 按账户种类过滤成员列表 | 未实现 | |
+| 租户删除连带服务账户：`RemoveTenantMembershipsTx` 在同一事务里把该租户的服务账户写成墓碑，提交之后运行它们的 `AccountDeleted` | 未实现 | |

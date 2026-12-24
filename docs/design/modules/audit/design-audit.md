@@ -29,7 +29,7 @@
 
 | 术语 | 英文 | 适用范围 | 定义 |
 |---|---|---|---|
-| 审计行 | entry | 本模块与审计主题的决策记录 | 本模块记录的最小单位：时间、主体、租户、来源通路、动作、对象、结果、用途与明细。 |
+| 审计行 | entry | 本模块与审计主题的决策记录 | 本模块记录的最小单位：时间、主体、主体种类、租户、来源通路、动作、对象、结果、用途与明细。 |
 | 主体 | subject | 本模块与审计主题的决策记录 | 审计行里记的行动者，落在审计表的 `actor` 列：上下文里认证身份的责任键，即实际操作者；冒充时是真正动手的账户，不是被冒充的账户。取法见审计行的补全。 |
 | 捕获通路 | capture path | 本模块与审计主题的决策记录 | 事实进入本模块的一条途径。划分见 [ADR-audit-capture](../../../adr/adr-audit-capture.md)。 |
 | 记录接口 | record seam | 本模块与审计主题的决策记录 | 别的模块主动交出审计行的入口，即 `Audit.Record`。 |
@@ -114,6 +114,7 @@ var ErrNotAccepting = errors.New("audit: the module is not accepting records")
 |---|---|
 | 时间 | 受理时取 |
 | 主体 | 写进审计表的 `actor` 列：上下文里的认证身份的责任键 `Key()`，即实际操作者；上下文里没有身份时为空。身份是冒充身份时，被冒充的账户不在这一列，在明细里（见下） |
+| 主体种类 | 写进审计表的 `actor_kind` 列：上下文里的认证身份的 `ActorKind()`，即实际操作者账户种类的字符串形式（`user` 或 `service`，见 [authn](../authn/design-authn.md) 的身份）；上下文里没有身份时为空。它在受理时写下，读的一方据它分辨用户账户与服务账户，不必读账户，账户删除之后也一样 |
 | 租户 | 上下文里的租户标识，取字符串形式；上下文里没有租户时为空。落在跨租户标记下的语句没有租户，其审计行同样为空，不记成发起它的那个请求的租户（见 [tenant](../tenant/design-tenant.md) 的跨租户）。事件级通路另有一处上文，见事件级捕获 |
 | 来源通路 | 产出这条审计行的通路，取 `Source` 的一个取值 |
 
@@ -223,7 +224,7 @@ var ErrNotAccepting = errors.New("audit: the module is not accepting records")
 | `pkg/event` | 订阅配置点名的类型 | `Init` 取用，不声明 |
 | `pkg/http` | 在受审计端点登记请求级捕获层；层是一个 `gin.HandlerFunc`，读 `c.FullPath()` 与 `c.Writer` | `Init` 取用，不声明 |
 | gin | 层的类型与读取请求的方法；已在 `pkg/http` 的依赖闭包里，不为宿主另增依赖 | 编译期 |
-| `pkg/authn` | 经 `FromContext` 读出身份：主体取责任键 `Key()`，冒充身份另取 `Account()`、`Scope()` 与 `Session()` 写进明细 | 无构造期依赖 |
+| `pkg/authn` | 经 `FromContext` 读出身份：主体取责任键 `Key()`，主体种类取 `ActorKind()`，冒充身份另取 `Account()`、`Scope()` 与 `Session()` 写进明细 | 无构造期依赖 |
 | `pkg/tenant` | 经 `FromContext` 读出租户标识 | 无构造期依赖 |
 
 **这些依赖都在实现子包里，接口包只依赖标准库。** 锚定 `(*Audit)(nil)` 的模块 import 接口包，实现子包绑定的那些库不进宿主的 `go.mod`，宿主的 `go.sum` 与实际下载则会经被引入包的测试闭包带上它们，只有读整图的操作会看到全部实现所绑的库（[ADR-audit-anchor](../../../adr/adr-audit-anchor.md)）。
@@ -332,7 +333,7 @@ sequenceDiagram
 
 **漏掉一个方言的子目录不是错误，而是那个方言下零迁移。** 表现是表不建，此后**每一条被捕获的写语句都失败**，语句级那条通路的失败不静默。这一格写进非保证。
 
-**表的改动以新的迁移文件追加，不改写已有的文件。** 数据库模块按文件名记下已施加的迁移，改写过的文件在已经建过表的库上不会再执行；事件标识那一列即由 `0002_audit_entries_event_id.sql` 加在 `0001_audit_entries.sql` 建出的表上，每个方言各一份。
+**表的改动以新的迁移文件追加，不改写已有的文件。** 数据库模块按文件名记下已施加的迁移，改写过的文件在已经建过表的库上不会再执行；事件标识那一列即由 `0002_audit_entries_event_id.sql` 加在 `0001_audit_entries.sql` 建出的表上，每个方言各一份。主体种类那一列由 `0003_audit_entries_actor_kind.sql` 加上，同样每个方言各一份；在它之前写下的行这一列为空。
 
 ### 语句级捕获
 
@@ -558,6 +559,7 @@ sequenceDiagram
 | 事件级按事件标识去重 | 已实现 | `pkg/audit/journal/event.go` `eventIDOf`；`pkg/audit/journal/entry.go` `insert` |
 | 记录接口 | 已实现 | `pkg/audit/journal/entry.go` `Record` |
 | 主体列取责任键 `Key()`，冒充时是实际操作者 | 已实现 | `pkg/audit/journal/entry.go` `actorOf`；`pkg/authn/internal/identity/identity.go` `Key` |
+| 主体种类列 `actor_kind`：补全时取身份的 `ActorKind()`，迁移 `0003_audit_entries_actor_kind.sql` | 未实现 | |
 | 审计组装在冒充时补入 `on_behalf_of`、`impersonation_scope`、`session`，非冒充行剥掉调用方的同名键 | 已实现 | `pkg/audit/journal/entry.go` `assemble`、`withImpersonation`、`withoutImpersonationKeys` |
 | 明细脱敏 | 已实现 | `pkg/audit/journal/redact.go` `maskedKeySet`、`maskDetail` |
 | 失败信号 | 已实现 | `pkg/audit/journal/signal.go` `signal`、`report` |

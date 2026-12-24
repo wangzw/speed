@@ -12,7 +12,7 @@
 - 就非成员询问判定接口：不带冒充范围的非成员可经 `Decider` 的 `authn.tenant.access` 动作放行，缺省拒绝（[ADR-authn-decision-seam](../../../adr/adr-authn-decision-seam.md)）。
 - 执行租户级的认证强度要求：租户设置 `tenant.admission.require-mfa` 与 `tenant.admission.require-sso`。请求期的准入判定是这类要求对访问的执行点：两项要求都只约束认证时刻不早于起算时刻的会话，更早建立的会话按原强度继续工作，开启策略不使其失效，开启之后的每一次登录都受约束；准入层读取有效值时一并取得起算时刻。登录时认证侧还经本层交付的 `authn.TenantMFARequirement` 读同一份有效值：账户是哪一个租户的成员由账户解析确定，不依赖请求里的范围线索；任一租户要求而账户没有因素时，这次登录只能登记一个因素，登记完成后重证口令并用新因素通过第二因素，登录期间不发放会话。这条登录时判定是“不让下一次登录以低于多因素的强度进来”的前置条件，不替代请求期对既有会话的判定。`tenant.admission.sso-exempt-tenants` 列出的租户不受 SSO 要求约束：该要求问的是“这次会话是不是经本租户自己的身份提供方登录”，而一个没有提供方的租户永远答不出是：平台自己的 `system` 租户就是这种租户，对它执行这条要求会拒绝该租户上的每一个请求，管理后台一并被关掉。成员关系与多因素要求对这些租户照常生效。
 - 执行冒充身份的租户范围：身份携带的 `Scope()` 与请求的租户不符，或请求没有租户上下文时拒绝（[ADR-authn-impersonation](../../../adr/adr-authn-impersonation.md)）。
-- 执行限定租户：身份带的 `BoundTenant()` 与请求的租户不符时拒绝；请求没有租户上下文时不受限定约束（[ADR-authn-bound-tenant](../../../adr/adr-authn-bound-tenant.md)）。
+- 执行限定租户：身份带的 `BoundTenant()` 与请求的租户不符时拒绝；请求没有租户上下文时不受限定约束（[ADR-authn-bound-tenant](../../../adr/adr-authn-bound-tenant.md)）。[服务账户](../../../glossary.md)的身份恒带限定租户，取值是它所属的租户（[ADR-authn-service-account-tenant](../../../adr/adr-authn-service-account-tenant.md)）。
 - 交付 `authn.ScopeGuard`：声明自己守哪些端，使网关与 `authn.impersonation` 不 import `pkg/tenant` 即可得知冒充身份能被放进哪些端。
 - 交付定序锚点 `(*tenant.Admission)(nil)`：授权功能目录（[authz](../design-authz.md)）与宿主自己的层在授权阶段之内用 `After` 指向它，落在准入层之内。
 - 报出每次判定的结果：指标 `tenant.admission.decisions`，以及每次拒绝一行日志。
@@ -263,7 +263,7 @@ sequenceDiagram
 | 限定租户 | `Identity.BoundTenant()` 有值且不等于本租户 | **404**，与解析层的 404 一致，不区分原因 |
 | 成员 | `Memberships.IsMember(Account(), 租户)` 为假 | `Decider` 在场且 `Scope()` 为空：询问 `Decide(Decision{Action: ActionTenantAccess, Actor, Tenant})`，为真则终止判定并放行（计 `admitted-by-policy`），否则 **404**；`Decider` 缺席或身份带冒充范围时直接 **404** |
 | 成员出错 | `IsMember` 或 `Decide` 返回 error | **503**，不放行 |
-| 豁免 | 身份是冒充身份，或 `Methods` 含 `client-secret`（服务账户以服务密钥换得）或 `workload`（服务账户以工作负载的令牌交换换得） | 跳过多因素强度与 SSO 强度的判定 |
+| 豁免 | 身份是冒充身份，或 `Methods` 含 `client-secret`（服务账户以服务密钥换令牌或直接出示）或 `workload`（服务账户以工作负载的令牌交换换得） | 跳过多因素强度与 SSO 强度的判定 |
 | 多因素强度 | `tenant.admission.require-mfa` 的有效值为真（平台层 OR 租户层）、会话的认证时刻不早于起算时刻，且有效保障等级低于多因素（起算时刻见“强度要求的起算时刻”，等级的导出见“有效保障等级”） | **401** `insufficient_user_authentication`，`acr_values="2"` |
 | SSO 强度 | `tenant.admission.require-sso` 的有效值为真（平台层 OR 租户层）、会话的认证时刻不早于起算时刻，且 `Identity.Provider()` 为空或对应提供方不属于本租户（起算时刻见“强度要求的起算时刻”）；成员的 `sso_exempt` 为真时改为只要求多因素 | **401** `sso_required`，`acr_values="sso"`；`sso_exempt` 成员未达多因素时，应答同多因素强度判定 |
 | 通过 | 以上均未命中 | 放行 |

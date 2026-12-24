@@ -153,7 +153,7 @@ type MFA interface {
 | 动作 | 要求 |
 |---|---|
 | 删除因素、解绑与关联外部身份、改口令、添加用户名、把邮箱或手机选作或取消登录方式、设置默认联系地址、删除标识 | 账户有因素：新鲜的本地多因素；无因素：新鲜的第一因素；改口令不绕过多因素；删除因素另有一个单一因素账户的例外，见上表 |
-| 账户删除与停用、创建与撤销服务密钥（管理面） | 新鲜的本地多因素 |
+| 账户删除与停用（管理面），服务密钥的签发与撤销，服务账户的停用、启用与删除（`authn.serviceaccount` 的路由） | 新鲜的本地多因素 |
 | 管理员重置因素、管理员重置口令 | 新鲜的本地多因素，且其强认证的方式集含 `otp` 或 `webauthn`；发起者 `MFA.Seasoned` 为真；发起者不是静态口令表主体、不在冒充中 |
 | 冒充发起 | 新鲜的本地多因素，方式集含 `otp` 或 `webauthn`；`MFA.Seasoned(actor)` 为真；其余限制见 [authn-impersonation](design-authn-impersonation.md) |
 
@@ -683,7 +683,7 @@ CREATE TABLE authn_webauthn_credentials (
 | 准入层的 SSO 加强认证码 `sso_required` | 已实现 | `pkg/tenant/admission/admission.go` `ssoRequired` |
 | 待确认行的清扫协程 | 已实现 | `pkg/authn/mfa/sweep.go` |
 | `Start` 里对 `tenant.admission` 参与性的判定与 `Warn` | 已实现 | `pkg/authn/mfa/mfa.go` `admissionModule` |
-| 账户生命周期钩子与 `authn.account.deleted` 的补偿订阅 | 已实现 | `pkg/authn/mfa/manage.go` `AccountDeleted`、`AccountDisabled`、`AccountEnabled`、`ServiceSecretRevoked`；`pkg/authn/mfa/lifecycle.go`；`pkg/authn/mfa/lifecycle_test.go` |
+| 账户生命周期钩子与 `authn.account.deleted` 的补偿订阅 | 已实现 | `pkg/authn/mfa/manage.go` `AccountDeleted`、`AccountDisabled`、`AccountEnabled`；`pkg/authn/mfa/lifecycle.go`；`pkg/authn/mfa/lifecycle_test.go` |
 | `GET B/factors`、`DELETE B/factors/:id` | 已实现 | `pkg/authn/mfa/routes.go` |
 | TOTP 因素 | 已实现 | `pkg/authn/mfa/totp/factor.go`、`config.go`、`register.go`、`migrations/` |
 | 短信因素 | 已实现 | `pkg/authn/mfa/sms/sms.go` |

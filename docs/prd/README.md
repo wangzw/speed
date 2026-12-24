@@ -1,6 +1,6 @@
 # starters/demo：需求文档
 
-这套文档规定 starters/demo 对使用者的行为义务。demo 是本仓库可运行、可拷走的 SaaS 骨架，把 `pkg/` 的模块装配成一个可部署给终端用户的程序；文档从系统外部描述它必须做到什么，覆盖登录与注册、账户与安全、程序化访问、租户与成员、租户管理、平台运营、通知、界面偏好、部署运维。
+这套文档规定 starters/demo 对使用者的行为义务。demo 是本仓库可运行、可拷走的 SaaS 骨架，把 `pkg/` 的模块装配成一个可部署给终端用户的程序；文档从系统外部描述它必须做到什么，覆盖登录与注册、账户与安全、程序化访问、服务账户、租户与成员、租户管理、平台运营、通知、界面偏好、部署运维。
 
 ## 索引
 
@@ -39,6 +39,7 @@
 | 授权一个命令行工具代表本人访问 | [授权一个命令行工具代表本人访问](journeys/journey-client-program-authorization.md) |
 | 让 agent 经 MCP 调用组织内的操作 | [让 agent 经 MCP 调用组织内的操作](journeys/journey-agent-calls-tools.md) |
 | 让 agent 在收到站内信时继续工作 | [让 agent 在收到站内信时继续工作](journeys/journey-agent-receives-notifications.md) |
+| 为第三方工具开一个服务账户并交付密钥 | [为第三方工具开一个服务账户并交付密钥](journeys/journey-service-account-for-tool.md) |
 
 ### 能力
 
@@ -49,6 +50,7 @@
 | 账户安全 | [账户安全](features/prd-security.md) |
 | 账户自助 | [账户自助](features/prd-account.md) |
 | 程序化访问 | [程序化访问](features/prd-programmatic-access.md) |
+| 服务账户 | [服务账户](features/prd-service-account.md) |
 | 组织与成员 | [组织与成员](features/prd-tenancy.md) |
 | 租户管理 | [租户管理](features/prd-tenant-admin.md) |
 | 平台运营 | [平台运营](features/prd-platform-admin.md) |

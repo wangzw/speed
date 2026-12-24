@@ -79,7 +79,7 @@
 
 **名称创建后不可改。** `Catalog` 不提供改名写，本模块也不提供改名路由；`Put` 的名称必须与既有名称一致。要换一个对外名字，只能新建一个组织并删除旧的。
 
-**所有者转移只有在目标确认后才生效。** 平台面 `POST /api/v1/system/tenants/:tenant/owner/requests` 要求平台域的 `tenant.manage`，由平台员工发起请求；租户面 `POST /api/v1/tenants/:tenant/owner/requests` 不要求任何权限，只要求调用方是该行的所有者。两个面调用同一个 `OrganizationWriter.RequestTransfer` 与同一把租户锁，正文给出目标账户，请求本身不改变所有权。租户面把调用方自己作为预期所有者传入：守卫读到的所有者已因一次更早的确认而改变时，本次请求以 `ErrOwnerChanged` 答 409；平台面不传预期所有者。目标必须是该组织的活跃成员，且目标的账户必须活跃；同一组织已有待处理请求时答 409 `ErrTransferAlreadyPending`；目标就是当前所有者答 400；组织没有所有者（`system`）答 409 `ErrNoOwner`；个人组织答 403 `urn:speed:tenant:protected`。发起后目标在账户级路由确认或拒绝：确认在一条事务里重新校验请求者仍是所有者、目标的账户仍活跃且仍是活跃成员，授予 tenant-admin，写所有者列并把请求标为 confirmed；原所有者保留成员关系与全部绑定。拒绝、取消与到期都不改变所有权；待处理请求可被所有者或平台员工取消，固定窗口到期后由读写路径惰性结算。审计动作：发起 `tenant.owner.transfer.request`、取消 `tenant.owner.transfer.cancel`、确认 `tenant.owner.transfer`、拒绝 `tenant.owner.transfer.decline`，detail 的 `surface` 记下实际经过的面（`platform`、`tenant` 或 `target`）。
+**所有者转移只有在目标确认后才生效。** 平台面 `POST /api/v1/system/tenants/:tenant/owner/requests` 要求平台域的 `tenant.manage`，由平台员工发起请求；租户面 `POST /api/v1/tenants/:tenant/owner/requests` 不要求任何权限，只要求调用方是该行的所有者。两个面调用同一个 `OrganizationWriter.RequestTransfer` 与同一把租户锁，正文给出目标账户，请求本身不改变所有权。租户面把调用方自己作为预期所有者传入：守卫读到的所有者已因一次更早的确认而改变时，本次请求以 `ErrOwnerChanged` 答 409；平台面不传预期所有者。目标必须是该组织的活跃成员，且目标的账户必须是活跃的用户账户，目标是[服务账户](../../../glossary.md)时答 409 `urn:speed:tenant:owner-not-user`（REQ-service-account-031）；同一组织已有待处理请求时答 409 `ErrTransferAlreadyPending`；目标就是当前所有者答 400；组织没有所有者（`system`）答 409 `ErrNoOwner`；个人组织答 403 `urn:speed:tenant:protected`。发起后目标在账户级路由确认或拒绝：确认在一条事务里重新校验请求者仍是所有者、目标的账户是用户账户且仍活跃、目标仍是活跃成员，授予 tenant-admin，写所有者列并把请求标为 confirmed；原所有者保留成员关系与全部绑定。拒绝、取消与到期都不改变所有权；待处理请求可被所有者或平台员工取消，固定窗口到期后由读写路径惰性结算。审计动作：发起 `tenant.owner.transfer.request`、取消 `tenant.owner.transfer.cancel`、确认 `tenant.owner.transfer`、拒绝 `tenant.owner.transfer.decline`，detail 的 `surface` 记下实际经过的面（`platform`、`tenant` 或 `target`）。
 
 **目标面是账户级接口，不是组织管理页。** 目标只需要自己的身份：它不要求 `tenant.profile.read`，也不要求当前租户就是该组织；普通成员通常没有组织资料读权限，把确认按钮放在资料页会让大多数目标够不到。目标面对非目标账户与不存在的请求都答 404，不泄露存在性；确认额外套用注册验证门控，发起者视为 `SignupPending` 时答 403 `contact-required`，拒绝不门控。目标路由挂在 `tenant.admin.self-endpoints` 列出的端上，默认 `["account"]`，这些端不装租户解析与准入层。
 
@@ -125,11 +125,11 @@
 - **配置命名空间与输入项**：`tenant.admin` 下的 `endpoints`（字符串列表，必填，无缺省，只收具体端名、不收 `*`，取主配置源）、`tenant-endpoints`（字符串列表，只收具体端名，缺省 `["api"]`，取主配置源）与 `self-endpoints`（字符串列表，只收具体端名，缺省 `["account"]`，取主配置源）。
 - **管理端点**：`tenant.admin.endpoints` 列出的端承载 `/api/v1/system/tenants/*` 下的平台名册读写路由；`tenant.admin.tenant-endpoints` 列出的端承载 `/api/v1/tenants/{tenant}/*` 下的所有者路由，这些端必须同时装配租户解析与租户管理路由守卫（`speedhttp.TenantAdminRouteGuard`，由 `tenant.resolve` 交付）；`tenant.admin.self-endpoints` 列出的端承载 `/api/v1/auth/me/owner-transfer-requests` 下的目标路由，这些端只装配调用方身份，不装配租户解析与租户管理守卫。
 - **权限**：平台面读路由询 `tenant.read`，写路由询 `tenant.manage`；租户面不问权限，按所有者身份判定；目标面不问权限，按调用方身份判定，确认另要求注册已验证。本模块的权限经 `authz.PermissionSpec` 进入进程目录、经 `authz.TranslationSpec` 进入进程翻译（`tenant.read` 译成 `(tenant, read)`、`tenant.manage` 译成 `(tenant, manage)`）。
-- **问题应答**：`Problem.Type` 前缀 `urn:speed:tenant:`，其下的码 `bad-request`、`conflict`、`protected`。写路由另在发起者为未验证账户时答 403 `contact-required`，这个码不属于该前缀。
+- **问题应答**：`Problem.Type` 前缀 `urn:speed:tenant:`，其下的码 `bad-request`、`conflict`、`owner-not-user`、`protected`。写路由另在发起者为未验证账户时答 403 `contact-required`，这个码不属于该前缀。
 
 ### 对外接口
 
-- 模块名 `tenant.admin`、配置键 `tenant.admin.endpoints`、`tenant.admin.tenant-endpoints` 与 `tenant.admin.self-endpoints`、平台面、租户面与目标面路由的路径与判定（平台读询 `tenant.read`、写询 `tenant.manage`；租户面按所有者身份判定；目标面按调用方身份判定，确认另要求注册已验证），以及权限常量 `tenant.read`、`tenant.manage` 与 `Problem.Type` 前缀 `urn:speed:tenant:` 及其下的码（`bad-request`、`conflict`、`protected`），是本模块对宿主的接口。写路由在发起者为未验证账户时答 403 `contact-required`，同样是接口。改动它们是宿主可见的破坏性变更。
+- 模块名 `tenant.admin`、配置键 `tenant.admin.endpoints`、`tenant.admin.tenant-endpoints` 与 `tenant.admin.self-endpoints`、平台面、租户面与目标面路由的路径与判定（平台读询 `tenant.read`、写询 `tenant.manage`；租户面按所有者身份判定；目标面按调用方身份判定，确认另要求注册已验证），以及权限常量 `tenant.read`、`tenant.manage` 与 `Problem.Type` 前缀 `urn:speed:tenant:` 及其下的码（`bad-request`、`conflict`、`owner-not-user`、`protected`），是本模块对宿主的接口。写路由在发起者为未验证账户时答 403 `contact-required`，同样是接口。改动它们是宿主可见的破坏性变更。
 - 租户视图的字段名（`name`、`display_name`、`description`、`contact_email`、`website`、`owner_account`、`status`、`created_at`、`kind`、`disabled_by`）与容器形态是应答结构：宿主与前端据此读应答。所有者转移请求视图的 `requested_at` 与 `expires_at` 同属应答结构。`status` 的取值集合与 `disabled_by` 的取值集合同样是应答结构。
 - 特性名 `tenant.admin`。前端经生成的特性名类型引用它，改名或撤去是宿主可见的破坏性变更。
 - 本模块可替换、可撤掉，不改变调用方或名册的代码。
@@ -138,7 +138,7 @@
 
 | 依赖 | 用途 |
 |---|---|
-| `pkg/tenant` | `tenant.Catalog`（名册的读写接口）、`tenant.Tenant`、`tenant.ID`、`tenant.IsIdentifier`、`tenant.Status`、写保护 `tenant.WriteGuard`、首任管理员建立 `tenant.Provisioner`、请求者侧 `tenant.OrganizationWriter`、目标侧 `tenant.OwnershipTarget`，以及哨兵 `tenant.ErrTenantExists`、`tenant.ErrNameConflict`、`tenant.ErrInvalidTenant`、`tenant.ErrOwnerNotMember`、`tenant.ErrOwnerInactive`、`tenant.ErrOwnerChanged`、`tenant.ErrNoOwner`、`tenant.ErrTransferAlreadyPending`、`tenant.ErrTransferTargetIsOwner`、`tenant.ErrTransferNotFound`、`tenant.ErrTransferNotTarget`、`tenant.ErrTransferNotPending`、`tenant.ErrTransferExpired` |
+| `pkg/tenant` | `tenant.Catalog`（名册的读写接口）、`tenant.Tenant`、`tenant.ID`、`tenant.IsIdentifier`、`tenant.Status`、写保护 `tenant.WriteGuard`、首任管理员建立 `tenant.Provisioner`、请求者侧 `tenant.OrganizationWriter`、目标侧 `tenant.OwnershipTarget`，以及哨兵 `tenant.ErrTenantExists`、`tenant.ErrNameConflict`、`tenant.ErrInvalidTenant`、`tenant.ErrOwnerNotMember`、`tenant.ErrOwnerInactive`、`tenant.ErrOwnerNotUser`、`tenant.ErrOwnerChanged`、`tenant.ErrNoOwner`、`tenant.ErrTransferAlreadyPending`、`tenant.ErrTransferTargetIsOwner`、`tenant.ErrTransferNotFound`、`tenant.ErrTransferNotTarget`、`tenant.ErrTransferNotPending`、`tenant.ErrTransferExpired` |
 | `pkg/authz`、`pkg/authz/guard` | 权限声明与翻译（`authz.PermissionSpec`、`authz.TranslationSpec`）、handler 内判定（`guard.Guard.RequirePermissionIn`）、平台域 `authz.PlatformDomain`、路由声明接口 `authz.Gate` |
 | `pkg/audit` | 强制档审计 |
 | `pkg/authn` | 读请求上的身份（`authn.FromContext`）与发起者的注册验证状态（`authn.SignupVerification.SignupStateOf`） |
@@ -251,8 +251,8 @@ sequenceDiagram
 3. 路径的名称已由边界层解析（未知名称已答 404）；格式检查：正文的 `account` 是一个账户标识，否则 400。
 4. `Catalog.Get(id)`；名册不持有该标识答 404；墓碑答 409；个人组织答 403 `urn:speed:tenant:protected`。
 5. 落强制档审计（动作 `tenant.owner.transfer.request`，detail 带 `surface: platform` 与目标账户）。
-6. `OrganizationWriter.RequestTransfer(id, account, "")`。它取租户锁，校验目标是活跃账户与活跃成员，组织有所有者，目标不是当前所有者，且没有待处理请求，然后写一条 pending 行；所有权不变。
-7. `ErrOwnerNotMember`、`ErrOwnerInactive`、`ErrTenantDeleted`、`ErrNoOwner`、`ErrTransferAlreadyPending` 答 409；`ErrTransferTargetIsOwner` 答 400；其余答 503。落地答 201 加请求视图。
+6. `OrganizationWriter.RequestTransfer(id, account, "")`。它取租户锁，校验目标是活跃的用户账户与活跃成员，组织有所有者，目标不是当前所有者，且没有待处理请求，然后写一条 pending 行；所有权不变。
+7. `ErrOwnerNotUser` 答 409 `urn:speed:tenant:owner-not-user`；`ErrOwnerNotMember`、`ErrOwnerInactive`、`ErrTenantDeleted`、`ErrNoOwner`、`ErrTransferAlreadyPending` 答 409；`ErrTransferTargetIsOwner` 答 400；其余答 503。落地答 201 加请求视图。
 
 租户面：
 
@@ -271,7 +271,7 @@ sequenceDiagram
 3. `OwnershipTarget.TransferFor(request, 调用方)`；请求不存在或不属于调用方答 404。
 4. 落强制档审计：确认是 `tenant.owner.transfer`，拒绝是 `tenant.owner.transfer.decline`，detail 带 `surface: target`。
 5. 确认调 `OwnershipTarget.ConfirmTransfer`，拒绝调 `OwnershipTarget.DeclineTransfer`。
-6. 请求已结束或到期、请求者已不是所有者、目标已不是活跃成员或已停用、组织已删除答 409；其余答 503。落地答 204。
+6. 请求已结束或到期、请求者已不是所有者、目标已不是活跃成员或已停用、目标是服务账户、组织已删除答 409；其余答 503。落地答 204。
 
 ### 组织删除
 
@@ -324,6 +324,7 @@ sequenceDiagram
 | 资料、转移、删除或改状态点名一个已删除的租户 | 409（`urn:speed:tenant:conflict`），名册报 `tenant.ErrTenantDeleted` |
 | 转移的目标不是活跃成员 | 409（`urn:speed:tenant:conflict`），组织写报 `tenant.ErrOwnerNotMember` |
 | 转移的目标账户不存在、停用或删除 | 409（`urn:speed:tenant:conflict`），组织写报 `tenant.ErrOwnerInactive` |
+| 转移的目标账户是服务账户 | 409（`urn:speed:tenant:owner-not-user`），组织写报 `tenant.ErrOwnerNotUser` |
 | 所有者发起的请求、取消或删除观察到所有者已变 | 409（`urn:speed:tenant:conflict`），组织写报 `tenant.ErrOwnerChanged` |
 | 组织没有可转出的所有者 | 409（`urn:speed:tenant:conflict`），组织写报 `tenant.ErrNoOwner` |
 | 目标就是当前所有者 | 400（`urn:speed:tenant:bad-request`），组织写报 `tenant.ErrTransferTargetIsOwner` |
@@ -362,3 +363,4 @@ sequenceDiagram
 | 登记经 `tenant.Provisioner` 建立租户与它的首任租户管理员 | 已实现 | `pkg/tenant/admin/tenants.go` `handleTenantCreate`；`pkg/tenant/admin/admin.go` `Module`；`pkg/tenant/protection.go` `Provisioner` |
 | 状态与删除路由经 `tenant.WriteGuard` 拒绝受保护租户（`system`、个人租户） | 已实现 | `pkg/tenant/admin/tenants.go` `handleTenantSetStatus`、`handleTenantDelete`；`pkg/tenant/admin/admin.go` `Module`；`pkg/tenant/protection.go` `WriteGuard`、`WriteOp` |
 | 租户视图的 `deleted` 状态、资料字段与 `disabled_by` 字段，以及墓碑上的写拒绝 | 已实现 | `pkg/tenant/admin/views.go` `tenantViewOf`；`pkg/tenant/admin/pipeline.go` `failureOf`；`pkg/tenant/admin/tenants_test.go` `TestTheViewCarriesTheNamedFieldsPerState`、`TestTheFailureMappingIsClosed` |
+| 转移目标是服务账户时答 409 `urn:speed:tenant:owner-not-user` | 未实现 | |

@@ -48,7 +48,7 @@
 - **寻址按名称。** 平台面的 `:tenant` 段只接受名称，端点上的一层中间件按名册把它换成内部标识再交给各模块；内部标识不出现在视图、地址或错误文本里。
 - **登记不覆盖。** `POST /tenants` 写 `Create`，只收名称与资料，内部标识由服务端生成；名称已被持有以 `tenant.ErrNameConflict` 拒绝，答成 409。开一个租户只插入；此后资料、所有者、状态与删除各有自己的写路径。创建者成为组织所有者与首任租户管理员。
 - **名称创建后不可改。** 管理面没有改名路由，`Catalog` 也没有只改名称的写：名称在创建时给定，`Put` 的名称必须与既有名称一致。
-- **所有者转移请求与组织删除由两个面提供，判定分开，写合一。** 平台面 `POST /system/tenants/:tenant/owner/requests` 与 `DELETE /system/tenants/:tenant` 只接受持平台域 `tenant.manage` 的平台员工；租户面 `POST /tenants/:tenant/owner/requests` 与 `DELETE /tenants/:tenant` 只接受该行的当前所有者，不要求平台权限，也不新增 `tenant.delete` 权限码。转移请求只记一条待处理记录，所有权不变；目标经账户级目标面确认时才在一条事务里授予 tenant-admin 并改写名册的所有者列，原所有者保留成员关系与全部绑定（[所有者转移在目标确认后生效](adr-tenant-owner-transfer-confirmation.md)）。删除在一条事务里写墓碑并清除成员关系、绑定、角色与授予。
+- **所有者转移请求与组织删除由两个面提供，判定分开，写合一。** 平台面 `POST /system/tenants/:tenant/owner/requests` 与 `DELETE /system/tenants/:tenant` 只接受持平台域 `tenant.manage` 的平台员工；租户面 `POST /tenants/:tenant/owner/requests` 与 `DELETE /tenants/:tenant` 只接受该行的当前所有者，不要求平台权限，也不新增 `tenant.delete` 权限码。转移请求只记一条待处理记录，所有权不变；目标经账户级目标面确认时才在一条事务里授予 tenant-admin 并改写名册的所有者列，原所有者保留成员关系与全部绑定（[所有者转移在目标确认后生效](adr-tenant-owner-transfer-confirmation.md)）。删除在一条事务里写墓碑并清除成员关系、绑定、角色与授予，属于该组织的服务账户一并写成账户墓碑（[ADR-tenant-deletion](adr-tenant-deletion.md)）。
 - **写留痕在动作之前。** 每次写在调名册或组织写之前落一行强制档审计，写不进即 503 且动作不执行。
 
 ## 后果

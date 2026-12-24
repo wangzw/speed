@@ -1,4 +1,4 @@
-# 令牌：JWT 访问令牌与不透明刷新令牌，签名密钥放文件，服务账户走 client_credentials
+# 令牌：JWT 访问令牌与不透明刷新令牌，签名密钥放文件，别的 grant 与凭据经登记点接入
 
 ## 背景
 
@@ -8,7 +8,7 @@
 - 撤销要与会话的撤销路径一致：会话被撤销、账户被停用、口令被改，已发出的令牌随之失效，不能各设一套撤销机制。
 - 令牌默认不携带角色；角色由授权模块实时查询并自行缓存。
 - 冒充要有对应的令牌形态，而且冒充的结束必须即时生效。
-- 非交互的 API 客户端没有人在场，需要一个不依赖口令与多因素的凭据。
+- 非交互的 API 客户端没有人在场，需要一个不依赖口令与多因素的凭据；这类凭据是可选的能力，不是每个装配都有（[ADR-authn-service-account-module](adr-authn-service-account-module.md)）。
 
 令牌的校验是一个校验后端（[ADR-authn-credential-dispatch](adr-authn-credential-dispatch.md)），在网关的 `recover` 之内运行，输入是未经认证的任意字节。失败的方向由 [ADR-authn-failure](adr-authn-failure.md) 约束：依赖不可用时拒绝，有界放宽逐项列出。
 
@@ -64,7 +64,7 @@
 
 ### 个人访问令牌
 
-**否决**：长寿命、无持有人证明、难以审计与逐个撤销。需要长期凭据的场景用服务账户，它的密钥有账户、有到期时刻、有撤销、有审计。
+**否决**：长寿命、无持有人证明、难以审计与逐个撤销。需要长期凭据的场景用服务账户，它的密钥有账户、有到期时刻、有撤销、有审计（[ADR-authn-service-secret-presentation](adr-authn-service-secret-presentation.md)）。
 
 ### 刷新令牌清扫逐行经 `Sessions` 核对
 
@@ -78,14 +78,14 @@
 
 ## 决策
 
-采纳：访问令牌是短寿命的 JWT，刷新令牌是不透明的随机串，二者以登录会话为撤销粒度；JOSE 的唯一桥是 `go-jose/v4`；签名密钥放配置给出的文件并按人工的分相流程轮换；非交互客户端用服务账户加 `client_credentials`。各项的判据如下；字段、校验的次序、声明取值表、界限数值、启动校验项、轮换步骤、刷新令牌的格式与表结构、撤销的逐类处理与令牌端点的应答结构由 design-authn-token 承载。
+采纳：访问令牌是短寿命的 JWT，刷新令牌是不透明的随机串，二者以登录会话为撤销粒度；JOSE 的唯一桥是 `go-jose/v4`；签名密钥放配置给出的文件并按人工的分相流程轮换；令牌端点自己只实现 `refresh_token`，其余 grant 与带登记前缀的 `bearer` 凭据由各自的模块经 authn 内部的登记点接入。各项的判据如下；字段、校验的次序、声明取值表、界限数值、启动校验项、轮换步骤、刷新令牌的格式与表结构、撤销的逐类处理与令牌端点的应答结构由 design-authn-token 承载。
 
 **载体与撤销路径**
 
 - 访问令牌与刷新令牌的撤销粒度是登录会话（`sid`），撤销与会话落在同一个撤销路径上。令牌侧不设按 `jti` 的清单；账户级 `valid_after` 使该时刻之前签发的令牌一律失效。
 - 令牌的声明集不含授权相关的声明，角色、权限与范围是其中的例子；限定租户的声明 `tenant` 收窄令牌能进入的租户，不授予什么（[ADR-authn-bound-tenant](adr-authn-bound-tenant.md)）。宿主经 `ClaimsContributor` 追加声明时，追加的名字不得与本模块使用的保留名冲突，冲突以 `ErrReservedClaim` 拒绝；把角色放进令牌是宿主的选择，角色在令牌有效期内无法撤销是该选择的后果。
-- authn 不是 OIDC（[REF-openid-connect-core](../references.md)）的 OP：不签发 ID 令牌，不提供 userinfo 端点。令牌端点受理的 grant 是封闭集：`client_credentials`、`refresh_token`、授权码（[ADR-authn-authorization-code](adr-authn-authorization-code.md)）与令牌交换（[ADR-authn-workload-identity](adr-authn-workload-identity.md)）；后两种由各自的模块在场时经 authn 内部的登记点接入，令牌端点自己不实现它们。不提供个人访问令牌。交互式脚本与应用经授权码授权或登录流程的 `delivery=token` 取令牌对。
-- `authn.token` 作为校验后端登记，只认领 `Authorization` 的 `bearer`（[REF-rfc6750](../references.md)）方案；登记的账户命名空间与能力声明见设计文档。
+- authn 不是 OIDC（[REF-openid-connect-core](../references.md)）的 OP：不签发 ID 令牌，不提供 userinfo 端点。令牌端点受理的 grant 是封闭集：`refresh_token`、`client_credentials`（[ADR-authn-service-account-module](adr-authn-service-account-module.md)）、授权码（[ADR-authn-authorization-code](adr-authn-authorization-code.md)）与令牌交换（[ADR-authn-workload-identity](adr-authn-workload-identity.md)）；后三种由各自的模块在场时经 authn 内部的登记点接入，令牌端点自己不实现它们，模块缺席时对应的 grant 答 `unsupported_grant_type`。不提供个人访问令牌。交互式脚本与应用经授权码授权或登录流程的 `delivery=token` 取令牌对。
+- `authn.token` 作为校验后端登记，只认领 `Authorization` 的 `bearer`（[REF-rfc6750](../references.md)）方案；登记的账户命名空间与能力声明见设计文档。带登记前缀的 `bearer` 凭据不是访问令牌：本模块在解析之前按前缀把它交给登记方校验，再按登记方交回的账户与会话走同一套账户快照与会话核对（[ADR-authn-service-secret-presentation](adr-authn-service-secret-presentation.md)）。
 
 **JOSE 桥与使用策略**
 
@@ -96,7 +96,7 @@
 
 **声明的取值**
 
-- `sub` 是生效账户：冒充令牌里是被冒充者。服务账户令牌的 `sub` 是该账户标识而不是 `client_id`，避免客户端自选 `sub` 造成混淆（RFC 9068 §5）。
+- `sub` 是生效账户：冒充令牌里是被冒充者。服务账户令牌的 `sub` 是该账户标识而不是 `client_id`，避免客户端自选 `sub` 造成混淆（RFC 9068 §5）。服务账户令牌必带限定租户的声明 `tenant`，取值是该账户所属的租户（[ADR-authn-service-account-tenant](adr-authn-service-account-tenant.md)）。
 - `amr`、`acr`、`auth_time` 的取值与 [ADR-authn-mfa](adr-authn-mfa.md) 的闭集一致，只为让外部资源服务器不必再查会话。`check-session` 为真时，本进程校验不比较它们，也不因不一致而拒绝：认证后端建立身份时取自会话行。加强认证之前签发、仍在有效期内的令牌因此继续有效，它的 `acr` 偏低是保守的一侧。`check-session` 为假时不读会话行，普通令牌的方式集、等级与认证时刻取自令牌自己的这三个声明，冒充令牌同样取自令牌的 `amr`、`acr` 与 `auth_time`；这几个值由本模块自己签发，但等级随令牌而非会话行，属于该放宽开关的一部分。
 - 冒充令牌带 `act`（RFC 8693 §4.1，[REF-rfc8693](../references.md)）、`imp` 与 `imp_tenant`。冒充令牌的 `amr`、`acr` 与 `auth_time` 取自发起的会话：身份的认证事实取自发起者，与生效账户无关。`imp_tenant` 只供外部校验方读到冒充的范围；本进程校验时范围取自冒充记录，不取这个声明。
 
@@ -126,11 +126,11 @@
 
 **服务账户与令牌端点**
 
-- 服务账户（`kind=service`）由管理面创建，动作是 `authn.client.manage`。密钥只在创建应答里出现一次，库里只存摘要。账户可同时持有多个有效密钥，使客户端无停机切换。账户与密钥的存放见 [ADR-authn-accounts](adr-authn-accounts.md)。
-- `client_credentials` 的客户端标识是账户标识。校验失败的退避键是出示的 `client_id` 字符串，与该账户是否存在无关，应答统一为 `invalid_client`（[ADR-authn-throttling](adr-authn-throttling.md)）。服务账户不经 `Basic` 校验后端。
+- 服务密钥的存放、签发、校验与 `client_credentials` 的处理归服务账户模块（[ADR-authn-service-account-module](adr-authn-service-account-module.md)）；本模块只交付它接入令牌端点与 `bearer` 载体的两个登记点。
+- `client_credentials` 的客户端标识是账户标识。令牌端点把请求里的客户端认证取出交给登记的处理器；校验失败的退避键是出示的 `client_id` 字符串，与该账户是否存在无关，应答统一为 `invalid_client`（[ADR-authn-throttling](adr-authn-throttling.md)）。服务账户不经 `Basic` 校验后端。
 - 成功时取得或创建该密钥对应的 `service` 种会话，会话的有效性随密钥，只经撤销密钥终结（[ADR-authn-account-lifecycle](adr-authn-account-lifecycle.md)）；只签发访问令牌，没有刷新令牌。这类令牌的身份是方式 `client-secret`、单因素。
 - `Tokens.Revoke` 遵循 RFC 7009（[REF-rfc7009](../references.md)），出示的令牌有效、无效或不存在都答 200，使出示者无从探测令牌的状态；依赖答不出来时答 503，不报一个没有发生的撤销。撤销只作用于出示的令牌对应的最小对象：刷新令牌撤其会话；冒充令牌结束它的冒充记录而不撤管理员的会话；`service` 种访问令牌上无操作，因为该行由同一密钥签出的全部令牌共享，按令牌撤销会连带终结其余令牌，要立即失效只能撤销密钥或前移账户的 `valid_after`。
-- 令牌端点为 `client_credentials` 自带客户端认证；授权码与令牌交换不做客户端认证，理由在各自的记录里。失败应答用 RFC 6749 §5.2 的 JSON 结构，不走入口模块 `Fail` 的缺省结构：OAuth 客户端库按 `error` 字段解析，读不懂 `problem+json`（[REF-rfc9457](../references.md)）。这是对“拒绝经 `Fail` 写出”的有意例外。db 不可用答 503 `temporarily_unavailable`，不是 `invalid_grant`，客户端据此保留刷新令牌重试。
+- `client_credentials` 做客户端认证，由它的处理器校验；授权码与令牌交换不做客户端认证，理由在各自的记录里。失败应答用 RFC 6749 §5.2 的 JSON 结构，不走入口模块 `Fail` 的缺省结构：OAuth 客户端库按 `error` 字段解析，读不懂 `problem+json`（[REF-rfc9457](../references.md)）。这是对“拒绝经 `Fail` 写出”的有意例外。db 不可用答 503 `temporarily_unavailable`，不是 `invalid_grant`，客户端据此保留刷新令牌重试。
 
 ## 后果
 
@@ -150,6 +150,7 @@
 - `go-jose` 披露过高危公告，版本要紧跟；下限只靠 `pkg/go.mod` 里的一条要求维持，删去它会使依赖图里 `go-oidc` 的要求把版本带回受影响的 v4.1.4。
 - 依赖图里同时存在 `go-jose` 与 `golang-jwt`（后者经 `go-webauthn` 进入）：`authn/token` 不使用后者，但它仍在图里，其公告同样需要关注。
 - 不提供个人访问令牌：需要长期凭据的人工使用者没有现成的出口，只能经服务账户，或经授权码授权与 `delivery=token` 的登录取得会过期的令牌对。
+- 没有装配服务账户模块的部署不受理 `client_credentials`，令牌交换也因没有可以承接的服务账户而不可用，非交互的客户端没有专属的途径。
 
 ## 失效条件
 

@@ -20,7 +20,7 @@
 - 自动关联设置 `authn.account.auto-link` 不再存在；提供方声明为已验证的地址命中现有账户时，登录不进入该账户，也不另开账户，而报告需先绑定（REQ-signup-049、REQ-signin-017）。唯一例外是管理员预先建号的企业账户：IdP 断言同一邮箱时直接进入该账户，这是预置开户合同而非关联（[ADR-authn-external-binding](adr-authn-external-binding.md)、REQ-signin-021）。
 - 既有数据不做事实迁移：旧行为写下的行按写入时的方式继续工作，以下的规则只作用于新的登录与新的写入；一次性的迁移只填新列以复原旧行为，不改写任何既有事实列（REQ-signup-050、REQ-signin-037）。
 
-账户是全局的，不属于任何一个租户（[ADR-authn-accounts](adr-authn-accounts.md)）；地址占用由联系方式预留的全局唯一约束仲裁（[ADR-authn-contact-claim](adr-authn-contact-claim.md)）。这两条事实限定了联系方式、登录方式与外部身份的处理范围。
+用户账户是全局的，不属于任何一个租户（[ADR-authn-accounts](adr-authn-accounts.md)）；地址占用由联系方式预留的全局唯一约束仲裁（[ADR-authn-contact-claim](adr-authn-contact-claim.md)）。这两条事实限定了联系方式、登录方式与外部身份的处理范围。
 
 ## 考虑过的选项
 

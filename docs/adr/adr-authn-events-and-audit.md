@@ -97,7 +97,7 @@
 
 - 强制档：先写审计，写成功才执行动作，审计写失败（含 `ErrNotAccepting` 与 `ErrWriteFailed`）则动作不执行并应答 503。审计写在动作的事务之外。归属以判据为准；例举，不是封闭集：冒充开始、管理面写操作、因素与口令的管理员重置、账户的创建、停用与删除、IdP 与域的变更。完整的动作表在设计文档。
 - 尽力档：审计写失败只记 Error 日志并计数，不影响业务。归属以判据为准；例举，不是封闭集：登录与登出、自助的账户变更、令牌重用检测、放宽设置的审计 `authn.settings.relaxed`（来源是订阅 `settings.changed`，只含键名与方向，不含值）。
-- 强制档只对 HTTP 管理面与冒充成立：`authn.admin` 与 `authn.impersonation` 把 `audit.Audit` 当必需依赖；经 Go 接口的直接调用不受此限，没有审计的装配里只写 Warn。
+- 强制档只对 HTTP 管理面与冒充成立：`authn.admin`、`authn.serviceaccount` 与 `authn.impersonation` 把 `audit.Audit` 当必需依赖；经 Go 接口的直接调用不受此限，没有审计的装配里只写 Warn。
 - 审计同时记实际操作者与生效账户：`actor` 列恒取实际操作者，冒充的生效账户进明细，不增表列，审计表的结构不变。冒充的明细键（`on_behalf_of`、`impersonation_scope`、`session`）只由审计模块在冒充行上写入，非冒充行上调用方的同名键被剥掉，判据与代价见 [ADR-audit-impersonation](adr-audit-impersonation.md)。明细的键名与各动作的取值见设计文档。
 - 明细的键名取自设计文档登记的封闭集合，值只放标识、枚举、计数与密钥摘要的前缀；秘密、令牌、验证码、断言与 `state` 从不进明细。
 
