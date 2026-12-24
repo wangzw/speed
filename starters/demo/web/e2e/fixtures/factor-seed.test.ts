@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { readSeededFactors } from './factor-seed'
+import { FACTOR_SEED_NAME } from './paths'
 
 const WHAT = 'writing the impersonation operator factors'
 const STDERR = 'factorseed: something went wrong'
@@ -40,5 +41,33 @@ describe('readSeededFactors', () => {
     expect(() => readSeededFactors('no line here\n', STDERR, WHAT)).toThrow(
       'standard output:\nno line here\n\nstandard error:\nfactorseed: something went wrong',
     )
+  })
+
+  it('rejects standard output with a record line before the JSON line', () => {
+    const line = JSON.stringify({ totp: 'totp-factor', sms: 'sms-factor' })
+    const record = 'level=WARN msg="unknown migrations" module=db.sqlite'
+    const stdout = `${record}\n${line}\n`
+    const read = (): unknown => readSeededFactors(stdout, STDERR, WHAT)
+    expect(read).toThrow('wrote 2 non-empty lines instead of one JSON line')
+    expect(read).toThrow(
+      `standard output:\n${stdout}\nstandard error:\n${STDERR}`,
+    )
+  })
+
+  it("writes a successful run's standard error to the run's output", () => {
+    const write = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    try {
+      const line = JSON.stringify({ totp: 'totp-factor', sms: 'sms-factor' })
+      const warning = 'level=WARN msg="unknown migrations" module=db.sqlite\n'
+      expect(readSeededFactors(`${line}\n`, warning, WHAT)).toEqual({
+        totp: 'totp-factor',
+        sms: 'sms-factor',
+      })
+      expect(write).toHaveBeenCalledWith(
+        `${FACTOR_SEED_NAME} (${WHAT}) wrote to standard error:\n${warning}`,
+      )
+    } finally {
+      write.mockRestore()
+    }
   })
 })

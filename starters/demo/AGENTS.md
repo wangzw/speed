@@ -364,6 +364,18 @@ flows, and a baseline binary reads none of it.
   insert. The command is built by the end-to-end global setup into its own run
   directory and is not imported by the program; `seed` writes no factor.
 
+- **The output streams.** `factorseed` writes only its JSON line to standard
+  output; its log records, the platform modules' records included, go through
+  the platform log module to standard error. Its narrow assembly registers only
+  config, the YAML format, the file source, `log`, `db.sqlite`, `authn.account`
+  and `provisioningtest`; it does not read the given configuration's `log`
+  section, and always writes text at info level to standard error. That
+  assembly makes `db.sqlite` report the demo's other migrations as
+  `unknown migrations` on every run; that report is expected and lands on
+  standard error. The harness parses standard output as exactly one JSON line
+  and prints a successful run's standard error into the run's output, prefixed
+  with the command's name and what it was seeding.
+
 - **The proven contacts.** The operator's email and phone are proved through the
   product's own verification flows: the walkthrough reads the codes from the
   `mail.log` and `sms.log` logs and submits them, adding the phone under the

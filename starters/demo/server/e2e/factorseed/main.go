@@ -30,6 +30,7 @@ import (
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/db/sqlite"
+	"github.com/vislake/speed/pkg/log"
 )
 
 func main() { os.Exit(execute(os.Args[1:], os.Stdout, os.Stderr)) }
@@ -58,6 +59,22 @@ type options struct {
 // configScheme is the only locator shape --config accepts; a bare path names no
 // transport and is refused rather than guessed at.
 const configScheme = "file:"
+
+// logConfigNamespace is the platform log module's configuration namespace.
+// factorseed writes its own log section so the platform chain, redaction
+// included, sends every record to standard error.
+const logConfigNamespace = "log"
+
+// stderrLogConfig configures the platform logger to write levels from Info and
+// above through its redaction chain to standard error.
+func stderrLogConfig() map[string]any {
+	return map[string]any{
+		"level": "info",
+		"outputs": []any{
+			map[string]any{"to": "stderr", "format": "text"},
+		},
+	}
+}
 
 // parse reads the command line and holds it to the calling convention: the TOTP
 // flags are a pair, a run that names neither factor is refused, the TOTP seed
@@ -172,6 +189,15 @@ type seededFactors struct {
 	SMS  string `json:"sms,omitempty"`
 }
 
+// driveParticipants lists the modules the command drives.
+func driveParticipants(extra ...string) []string {
+	modules := []string{
+		log.ModuleName, sqlite.ModuleName, authnaccount.ModuleName,
+		provisioningtest.ModuleName,
+	}
+	return append(modules, extra...)
+}
+
 // run reads the configuration, assembles the modules the command needs and
 // writes the requested factors; the output line is written only after the drive
 // has finished.
@@ -205,7 +231,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	var written seededFactors
 	err = reg.Drive(ctx, core.Drive{
 		Depth:        core.StageInit,
-		Participants: []string{sqlite.ModuleName, authnaccount.ModuleName, provisioningtest.ModuleName},
+		Participants: driveParticipants(),
 		Action: func(ctx context.Context, reg *core.Registry) error {
 			return seed(ctx, reg, opts, &written)
 		},
@@ -265,6 +291,7 @@ func assemble(ctx context.Context, path string) (*core.Registry, error) {
 	reg.Register(config.Module())
 	reg.Register(yamlformat.Module())
 	reg.Register(filesource.Module())
+	reg.Register(log.Module())
 	reg.Register(sqlite.Module())
 	reg.Register(authnaccount.Module())
 	reg.Register(provisioningtest.Module())
@@ -277,9 +304,10 @@ func assemble(ctx context.Context, path string) (*core.Registry, error) {
 	return reg, nil
 }
 
-// minimalConfig answers a document holding only the named namespaces. The
-// platform's loader refuses a key no carried module declares. The database
-// section must be nested, with dsn and encryption-key both present.
+// minimalConfig answers a document holding the named namespaces plus the log
+// section that sends the platform logger to standard error. The platform's
+// loader refuses a key no carried module declares. The database section must be
+// nested, with dsn and encryption-key both present.
 func minimalConfig(path string, namespaces []string) ([]byte, error) {
 	//nolint:gosec // G304: the path is the operator's -config, which is the file this command exists to read.
 	raw, err := os.ReadFile(path)
@@ -309,6 +337,7 @@ func minimalConfig(path string, namespaces []string) ([]byte, error) {
 		}
 		set(minimal, segments, value)
 	}
+	set(minimal, strings.Split(logConfigNamespace, "."), stderrLogConfig())
 	if _, found := lookup(minimal, strings.Split(sqlite.ConfigNamespace, ".")); !found {
 		return nil, fmt.Errorf("the configuration %s names no %s section, and the database locator "+
 			"and encryption key come from it; write it nested as %s.dsn and %s.encryption-key",

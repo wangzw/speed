@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,13 +24,80 @@ import (
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/db/sqlite"
+	"github.com/vislake/speed/pkg/log"
 )
 
 const (
 	memberUsername = "member"
 	memberPassword = "member-dev-secret"
 	totpSeed       = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+
+	reexecEnv             = "FACTORSEED_TEST_REEXEC"
+	redactionProbeEnv     = "FACTORSEED_TEST_REDACTION_PROBE"
+	redactionProbeSource  = "FACTORSEED_TEST_REDACTION_SOURCE"
+	redactionProbeWork    = "FACTORSEED_TEST_REDACTION_WORK"
+	redactionProbeKey     = "FACTORSEED_TEST_REDACTION_KEY"
+	credentialProbeModule = "test.credential-probe"
 )
+
+// TestMain serves both child modes: running the command itself and the
+// credential redaction probe.
+func TestMain(m *testing.M) {
+	if os.Getenv(reexecEnv) == "1" {
+		main()
+		return
+	}
+	if os.Getenv(redactionProbeEnv) == "1" {
+		os.Exit(runCredentialRedactionProbe())
+	}
+	os.Exit(m.Run())
+}
+
+// runCredentialRedactionProbe assembles the command's registry with a probe
+// module that makes db.sqlite log a failing statement carrying the configured
+// encryption key and run a statement through a debug session.
+func runCredentialRedactionProbe() int {
+	source := os.Getenv(redactionProbeSource)
+	work := os.Getenv(redactionProbeWork)
+	key := os.Getenv(redactionProbeKey)
+	document, err := minimalConfig(source,
+		[]string{sqlite.ConfigNamespace, authnaccount.ConfigNamespace})
+	if err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "probe: building the assembled configuration: %v\n", err)
+		return 1
+	}
+	path := filepath.Join(work, "factorseed-probe.yaml")
+	if err = os.WriteFile(path, document, 0o600); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "probe: writing the assembled configuration: %v\n", err)
+		return 1
+	}
+	reg, err := assemble(context.Background(), path)
+	if err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "probe: assembling the modules: %v\n", err)
+		return 1
+	}
+	reg.Register(core.Module{
+		Name:     credentialProbeModule,
+		Requires: []core.Requirement{{Token: (*db.Database)(nil)}},
+		New: func(_ context.Context, reg *core.Registry) (any, error) {
+			database, err := core.Resolve[db.Database](reg)
+			if err != nil {
+				return nil, err
+			}
+			_ = database.DB().Exec("SELECT * FROM " + key).Error
+			_ = database.DB().Debug().Exec("SELECT 1").Error
+			return nil, nil
+		},
+	})
+	if err := reg.Drive(context.Background(), core.Drive{
+		Depth:        core.StageInit,
+		Participants: driveParticipants(credentialProbeModule),
+	}); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "probe: driving the assembly: %v\n", err)
+		return 1
+	}
+	return 0
+}
 
 func realConfigPath(t *testing.T) string {
 	t.Helper()
@@ -171,7 +239,7 @@ func seedServiceDatabase(t *testing.T, dsn, key string, migrations []string) aut
 }
 
 func applyMigration(database db.Database, script string) error {
-	for _, statement := range strings.Split(script, ";") {
+	for statement := range strings.SplitSeq(script, ";") {
 		if strings.TrimSpace(statement) == "" {
 			continue
 		}
@@ -571,6 +639,98 @@ func TestTheCommandRefusesAConfigurationWithoutAnEncryptionKey(t *testing.T) {
 	if len(entries) != 0 {
 		t.Errorf("the refused run left %d entries in the working directory, so it reached the database: %v",
 			len(entries), entries)
+	}
+}
+
+// TestTheCommandWritesOnlyItsJSONLineToStandardOutput runs the command as a separate process
+// against a database whose migration table holds a record of a module it does not register, and
+// holds the JSON line to standard output and the warning record to standard error.
+func TestTheCommandWritesOnlyItsJSONLineToStandardOutput(t *testing.T) {
+	source := realConfigPath(t)
+	dsn, key, _ := prepareService(t, source)
+	withDatabase(t, dsn, key, func(ctx context.Context, database db.Database) error {
+		return database.DB().Exec(
+			`INSERT INTO db_migrations (module, file, applied_at) VALUES (?, ?, ?)`,
+			"ghost", "0001_create_ghosts.sql", time.Now().UTC()).Error
+	})
+	work, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("reading the working directory: %v", err)
+	}
+
+	cmd := exec.Command(os.Args[0],
+		"--config", "file:"+source,
+		"--account", memberUsername,
+		"--totp-secret", totpSeed,
+		"--totp-age", "2h",
+		"--sms-age", "1m",
+	)
+	cmd.Dir = work
+	cmd.Env = append(os.Environ(), reexecEnv+"=1")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("factorseed exited with %v\nstandard output:\n%s\nstandard error:\n%s",
+			err, stdout.String(), stderr.String())
+	}
+
+	written := decodeOutputLine(t, stdout.String())
+	if len(written) != 2 {
+		t.Fatalf("the output holds %d keys, want exactly totp and sms: %v", len(written), written)
+	}
+	for _, want := range []string{
+		"level=WARN",
+		`msg="unknown migrations"`,
+		"module=db.sqlite",
+		"ghost/0001_create_ghosts.sql",
+	} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("standard error does not carry %q: %s", want, stderr.String())
+		}
+	}
+}
+
+// TestTheCommandRedactsDatabaseCredentialsOnStandardError runs the command's assembly with a probe
+// module that makes db.sqlite log a failing statement carrying the configured encryption key and
+// run a statement through a debug session, and holds the plaintext key off standard error while
+// the redaction marker appears.
+func TestTheCommandRedactsDatabaseCredentialsOnStandardError(t *testing.T) {
+	source := realConfigPath(t)
+	_, key, _ := prepareService(t, source)
+	work, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("reading the working directory: %v", err)
+	}
+
+	cmd := exec.Command(os.Args[0])
+	cmd.Dir = work
+	cmd.Env = append(os.Environ(),
+		redactionProbeEnv+"=1",
+		redactionProbeSource+"="+source,
+		redactionProbeWork+"="+work,
+		redactionProbeKey+"="+key,
+	)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("the redaction probe exited with %v\nstandard output:\n%s\nstandard error:\n%s",
+			err, stdout.String(), stderr.String())
+	}
+	for _, want := range []string{
+		"level=INFO",
+		"msg=statement",
+		`msg="statement failed"`,
+		"module=db.sqlite",
+		log.MaskedText,
+	} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("standard error does not carry %q: %s", want, stderr.String())
+		}
+	}
+	if strings.Contains(stderr.String(), key) {
+		t.Errorf("standard error carries the database encryption key in the clear: %s", stderr.String())
 	}
 }
 
