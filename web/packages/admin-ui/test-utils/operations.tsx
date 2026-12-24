@@ -63,10 +63,21 @@ import type {
   AdminRoleRef,
   AdminSetSettingInput,
   AdminSetSmsTemplateEnabledInput,
+  AdminSetServiceAccountStatusInput,
   AdminSetTenantProfileInput,
   AdminSetTenantStatusInput,
   AdminSetting,
   AdminSmsTemplatePage,
+  AdminCreateServiceAccountInput,
+  AdminCreateServiceSecretInput,
+  AdminPatchServiceAccountInput,
+  AdminRevokeServiceSecretInput,
+  AdminServiceAccount,
+  AdminServiceAccountPage,
+  AdminServiceAccountQuery,
+  AdminServiceAccountRef,
+  AdminServiceSecret,
+  AdminServiceSecretIssued,
   AdminSsoDomainRef,
   AdminSsoProvider,
   AdminSsoProviderRef,
@@ -78,7 +89,13 @@ import type {
 import type {
   AdminTenantBinding,
   AdminTenantBindingRef,
+  AdminTenantCreateServiceAccountInput,
+  AdminTenantCreateServiceSecretInput,
   AdminTenantGrant,
+  AdminTenantPatchServiceAccountInput,
+  AdminTenantRevokeServiceSecretInput,
+  AdminTenantServiceAccountRef,
+  AdminTenantSetServiceAccountStatusInput,
   AdminTenantGrantRef,
   AdminTenantPermission,
   AdminTenantOwnerRequestInput,
@@ -157,6 +174,57 @@ export interface AdminBackend {
   setMFARequired: (input: AdminSetMFARequiredInput) => Promise<void>
   resetPassword: (input: AdminResetPasswordInput) => Promise<void>
   addIdentifier: (input: AdminAddIdentifierInput) => Promise<void>
+  listServiceAccounts: (
+    query: AdminServiceAccountQuery,
+  ) => Promise<AdminServiceAccountPage>
+  getServiceAccount: (id: string) => Promise<AdminServiceAccount>
+  createServiceAccount: (
+    input: AdminCreateServiceAccountInput,
+  ) => Promise<AdminServiceAccount>
+  patchServiceAccount: (
+    input: AdminPatchServiceAccountInput,
+  ) => Promise<AdminServiceAccount>
+  setServiceAccountStatus: (
+    input: AdminSetServiceAccountStatusInput,
+  ) => Promise<AdminServiceAccount>
+  deleteServiceAccount: (input: AdminServiceAccountRef) => Promise<void>
+  listServiceSecrets: (id: string) => Promise<readonly AdminServiceSecret[]>
+  createServiceSecret: (
+    input: AdminCreateServiceSecretInput,
+  ) => Promise<AdminServiceSecretIssued>
+  revokeServiceSecret: (input: AdminRevokeServiceSecretInput) => Promise<void>
+
+  listTenantServiceAccounts: (
+    tenant: string,
+    query: AdminServiceAccountQuery,
+  ) => Promise<AdminServiceAccountPage>
+  getTenantServiceAccount: (
+    tenant: string,
+    id: string,
+  ) => Promise<AdminServiceAccount>
+  createTenantServiceAccount: (
+    input: AdminTenantCreateServiceAccountInput,
+  ) => Promise<AdminServiceAccount>
+  patchTenantServiceAccount: (
+    input: AdminTenantPatchServiceAccountInput,
+  ) => Promise<AdminServiceAccount>
+  setTenantServiceAccountStatus: (
+    input: AdminTenantSetServiceAccountStatusInput,
+  ) => Promise<AdminServiceAccount>
+  deleteTenantServiceAccount: (
+    input: AdminTenantServiceAccountRef,
+  ) => Promise<void>
+  listTenantServiceSecrets: (
+    tenant: string,
+    id: string,
+  ) => Promise<readonly AdminServiceSecret[]>
+  createTenantServiceSecret: (
+    input: AdminTenantCreateServiceSecretInput,
+  ) => Promise<AdminServiceSecretIssued>
+  revokeTenantServiceSecret: (
+    input: AdminTenantRevokeServiceSecretInput,
+  ) => Promise<void>
+
   listImpersonations: (
     params: Parameters<AdminOperations['useImpersonations']>[0],
   ) => Promise<readonly AdminImpersonation[]>
@@ -255,6 +323,116 @@ export function makeAdminBackend(
     entries: [],
     next: '',
   })
+  const serviceAccountsByScope = new Map<string, AdminServiceAccount[]>()
+  const serviceSecretsById = new Map<string, AdminServiceSecret[]>()
+  let accountSequence = 0
+  let secretSequence = 0
+  const pageOf = (
+    rows: readonly AdminServiceAccount[],
+    query: AdminServiceAccountQuery,
+  ): AdminServiceAccount[] => {
+    let start = 0
+    if (query.after !== undefined && query.after !== '') {
+      const index = rows.findIndex((row) => row.id === query.after)
+      start = index === -1 ? rows.length : index + 1
+    }
+    const limit =
+      query.limit === undefined || query.limit <= 0 ? 100 : query.limit
+    return rows.slice(start, start + limit)
+  }
+  const accountsFor = (scope: string): AdminServiceAccount[] => {
+    const existing = serviceAccountsByScope.get(scope)
+    if (existing !== undefined) {
+      return existing
+    }
+    const created: AdminServiceAccount[] = []
+    serviceAccountsByScope.set(scope, created)
+    return created
+  }
+  const findAccount = (scope: string, id: string): AdminServiceAccount => {
+    const found = accountsFor(scope).find((account) => account.id === id)
+    if (found === undefined) {
+      throw { status: 404, code: 'client.http.404' }
+    }
+    return found
+  }
+  const createAccount = (
+    scope: string,
+    input: AdminCreateServiceAccountInput,
+  ): AdminServiceAccount => {
+    accountSequence += 1
+    const created = serviceAccountFixture({
+      id: `sa-${accountSequence}`,
+      tenant: scope === 'system' ? 'system' : scope,
+      display_name: input.display_name,
+    })
+    accountsFor(scope).push(created)
+    return created
+  }
+  const patchAccount = (
+    scope: string,
+    input: AdminPatchServiceAccountInput,
+  ): AdminServiceAccount => {
+    const account = findAccount(scope, input.id)
+    const updated = { ...account, display_name: input.display_name }
+    const list = accountsFor(scope)
+    list[list.indexOf(account)] = updated
+    return updated
+  }
+  const setAccountStatus = (
+    scope: string,
+    input: AdminSetServiceAccountStatusInput,
+  ): AdminServiceAccount => {
+    const account = findAccount(scope, input.id)
+    const updated = { ...account, status: input.status }
+    const list = accountsFor(scope)
+    list[list.indexOf(account)] = updated
+    return updated
+  }
+  const deleteAccount = (scope: string, input: AdminServiceAccountRef): void => {
+    const account = findAccount(scope, input.id)
+    const list = accountsFor(scope)
+    list.splice(list.indexOf(account), 1)
+    serviceSecretsById.delete(input.id)
+  }
+  const createSecret = (
+    input: AdminCreateServiceSecretInput,
+  ): AdminServiceSecretIssued => {
+    secretSequence += 1
+    const created = serviceSecretFixture({
+      id: `secret-${secretSequence}`,
+      label: input.label ?? '',
+      expires_at: input.expires_at ?? null,
+    })
+    const list = serviceSecretsById.get(input.id) ?? []
+    serviceSecretsById.set(input.id, [
+      ...list,
+      {
+        id: created.id,
+        label: created.label,
+        ...(created.issued_by_name === undefined
+          ? {}
+          : { issued_by_name: created.issued_by_name }),
+        ...(created.issued_by_username === undefined
+          ? {}
+          : { issued_by_username: created.issued_by_username }),
+        created_at: created.created_at,
+        expires_at: created.expires_at,
+        last_used_at: created.last_used_at,
+        status: created.status,
+      },
+    ])
+    return created
+  }
+  const revokeSecret = (input: AdminRevokeServiceSecretInput): void => {
+    const list = serviceSecretsById.get(input.id) ?? []
+    serviceSecretsById.set(
+      input.id,
+      list.map((row) =>
+        row.id === input.secret ? { ...row, status: 'revoked' } : row,
+      ),
+    )
+  }
   return {
     listTenants: () => Promise.resolve([]),
     getTenant: () => Promise.resolve(tenantFixture()),
@@ -309,6 +487,46 @@ export function makeAdminBackend(
     setMFARequired: () => Promise.resolve(),
     resetPassword: () => Promise.resolve(),
     addIdentifier: () => Promise.resolve(),
+    listServiceAccounts: (query) =>
+      Promise.resolve({
+        entries: pageOf(accountsFor('system'), query),
+        next_cursor: '',
+      }),
+    getServiceAccount: async (id) => findAccount('system', id),
+    createServiceAccount: async (input) =>
+      createAccount('system', input),
+    patchServiceAccount: async (input) =>
+      patchAccount('system', input),
+    setServiceAccountStatus: async (input) =>
+      setAccountStatus('system', input),
+    deleteServiceAccount: async (input) => deleteAccount('system', input),
+    listServiceSecrets: (id) =>
+      Promise.resolve([...(serviceSecretsById.get(id) ?? [])]),
+    createServiceSecret: async (input) => createSecret(input),
+    revokeServiceSecret: async (input) => revokeSecret(input),
+
+    listTenantServiceAccounts: (tenant, query) =>
+      Promise.resolve({
+        entries: pageOf(accountsFor(tenant), query),
+        next_cursor: '',
+      }),
+    getTenantServiceAccount: async (tenant, id) =>
+      findAccount(tenant, id),
+    createTenantServiceAccount: async (input) =>
+      createAccount(input.tenant, input),
+    patchTenantServiceAccount: async (input) =>
+      patchAccount(input.tenant, input),
+    setTenantServiceAccountStatus: async (input) =>
+      setAccountStatus(input.tenant, input),
+    deleteTenantServiceAccount: async (input) =>
+      deleteAccount(input.tenant, input),
+    listTenantServiceSecrets: (tenant, id) =>
+      Promise.resolve(
+        tenant === '' ? [] : [...(serviceSecretsById.get(id) ?? [])],
+      ),
+    createTenantServiceSecret: async (input) => createSecret(input),
+    revokeTenantServiceSecret: async (input) => revokeSecret(input),
+
     listImpersonations: () => Promise.resolve([]),
     revokeImpersonation: () => Promise.resolve(),
 
@@ -384,6 +602,38 @@ export function accountFixture(
     password_set: true,
     identifiers: [],
     created_at: '2026-10-15T12:00:00Z',
+    ...overrides,
+  }
+}
+
+/** A minimal service account row. */
+export function serviceAccountFixture(
+  overrides: Partial<AdminServiceAccount> = {},
+): AdminServiceAccount {
+  return {
+    id: 'sa-1',
+    tenant: 'system',
+    display_name: 'Build agent',
+    status: 'active',
+    created_at: '2026-10-15T12:00:00Z',
+    ...overrides,
+  }
+}
+
+/** A minimal service secret row, including the one-time value when issued. */
+export function serviceSecretFixture(
+  overrides: Partial<AdminServiceSecretIssued> = {},
+): AdminServiceSecretIssued {
+  return {
+    id: 'secret-1',
+    label: 'ci',
+    issued_by_name: 'Operator',
+    issued_by_username: 'operator',
+    created_at: '2026-10-15T12:00:00Z',
+    expires_at: null,
+    last_used_at: null,
+    status: 'active',
+    secret: 'one-time-secret-value',
     ...overrides,
   }
 }
@@ -592,6 +842,23 @@ function tenantBindingsKey(tenant: string) {
 }
 function tenantAccountBindingsKey(tenant: string, account: string) {
   return tenantQueryKey(tenant, 'console-test', 'tenant-bindings', account)
+}
+
+const SERVICE_ACCOUNTS_KEY = ['console-test', 'service-accounts'] as const
+function serviceAccountKey(id: string) {
+  return ['console-test', 'service-account', id] as const
+}
+function serviceSecretsKey(id: string) {
+  return ['console-test', 'service-account-secrets', id] as const
+}
+function tenantServiceAccountsKey(tenant: string) {
+  return tenantQueryKey(tenant, 'console-test', 'service-accounts')
+}
+function tenantServiceAccountKey(tenant: string, id: string) {
+  return tenantQueryKey(tenant, 'console-test', 'service-account', id)
+}
+function tenantServiceSecretsKey(tenant: string, id: string) {
+  return tenantQueryKey(tenant, 'console-test', 'service-account-secrets', id)
 }
 
 /** Builds an AdminOperations over the backend; keep the result stable across renders. */
@@ -954,6 +1221,99 @@ export function createAdminOperations(
         },
       })
     },
+    useServiceAccounts: (query: AdminServiceAccountQuery) =>
+      useQuery({
+        queryKey: [...SERVICE_ACCOUNTS_KEY, query],
+        queryFn: () => backend.listServiceAccounts(query),
+      }),
+    useServiceAccount: (id: string | undefined) =>
+      useQuery({
+        queryKey: serviceAccountKey(id ?? ''),
+        queryFn: () => backend.getServiceAccount(id ?? ''),
+        enabled: id !== undefined && id !== '',
+      }),
+    useCreateServiceAccount: () => {
+      const client = useQueryClient()
+      return useMutation({
+        mutationFn: (input: AdminCreateServiceAccountInput) =>
+          backend.createServiceAccount(input),
+        onSuccess: () => {
+          void client.invalidateQueries({ queryKey: SERVICE_ACCOUNTS_KEY })
+        },
+      })
+    },
+    usePatchServiceAccount: () => {
+      const client = useQueryClient()
+      return useMutation({
+        mutationFn: (input: AdminPatchServiceAccountInput) =>
+          backend.patchServiceAccount(input),
+        onSuccess: (answer, input) => {
+          client.setQueryData(serviceAccountKey(input.id), answer)
+          void client.invalidateQueries({ queryKey: SERVICE_ACCOUNTS_KEY })
+          void client.invalidateQueries({
+            queryKey: serviceAccountKey(input.id),
+          })
+        },
+      })
+    },
+    useSetServiceAccountStatus: () => {
+      const client = useQueryClient()
+      return useMutation({
+        mutationFn: (input: AdminSetServiceAccountStatusInput) =>
+          backend.setServiceAccountStatus(input),
+        onSuccess: (answer, input) => {
+          client.setQueryData(serviceAccountKey(input.id), answer)
+          void client.invalidateQueries({ queryKey: SERVICE_ACCOUNTS_KEY })
+          void client.invalidateQueries({
+            queryKey: serviceAccountKey(input.id),
+          })
+        },
+      })
+    },
+    useDeleteServiceAccount: () => {
+      const client = useQueryClient()
+      return useMutation({
+        mutationFn: (input: AdminServiceAccountRef) =>
+          backend.deleteServiceAccount(input),
+        onSuccess: (_answer, input) => {
+          void client.invalidateQueries({ queryKey: SERVICE_ACCOUNTS_KEY })
+          client.removeQueries({ queryKey: serviceAccountKey(input.id) })
+          client.removeQueries({ queryKey: serviceSecretsKey(input.id) })
+        },
+      })
+    },
+    useServiceSecrets: (id: string | undefined) =>
+      useQuery({
+        queryKey: serviceSecretsKey(id ?? ''),
+        queryFn: () => backend.listServiceSecrets(id ?? ''),
+        enabled: id !== undefined && id !== '',
+      }),
+    useCreateServiceSecret: () => {
+      const client = useQueryClient()
+      return useMutation({
+        gcTime: 0,
+        mutationFn: (input: AdminCreateServiceSecretInput) =>
+          backend.createServiceSecret(input),
+        onSuccess: (_answer, input) => {
+          void client.invalidateQueries({
+            queryKey: serviceSecretsKey(input.id),
+          })
+        },
+      })
+    },
+    useRevokeServiceSecret: () => {
+      const client = useQueryClient()
+      return useMutation({
+        mutationFn: (input: AdminRevokeServiceSecretInput) =>
+          backend.revokeServiceSecret(input),
+        onSuccess: (_answer, input) => {
+          void client.invalidateQueries({
+            queryKey: serviceSecretsKey(input.id),
+          })
+        },
+      })
+    },
+
     useImpersonations: (params, options) =>
       useQuery({
         // The generated key factory, because the page drops this entry directly:
@@ -1416,6 +1776,121 @@ export function createAdminOperations(
           })
           void client.invalidateQueries({
             queryKey: tenantAccountBindingsKey(input.tenant, input.account),
+          })
+        },
+      })
+    },
+
+    useTenantServiceAccounts: (
+      tenant: string,
+      query: AdminServiceAccountQuery,
+    ) =>
+      useQuery({
+        queryKey: [...tenantServiceAccountsKey(tenant), query],
+        queryFn: () => backend.listTenantServiceAccounts(tenant, query),
+        enabled: tenant !== '',
+      }),
+    useTenantServiceAccount: (tenant: string, id: string | undefined) =>
+      useQuery({
+        queryKey: tenantServiceAccountKey(tenant, id ?? ''),
+        queryFn: () => backend.getTenantServiceAccount(tenant, id ?? ''),
+        enabled: tenant !== '' && id !== undefined && id !== '',
+      }),
+    useTenantCreateServiceAccount: () => {
+      const client = useQueryClient()
+      return useMutation({
+        mutationFn: (input: AdminTenantCreateServiceAccountInput) =>
+          backend.createTenantServiceAccount(input),
+        onSuccess: (_answer, input) => {
+          void client.invalidateQueries({
+            queryKey: tenantServiceAccountsKey(input.tenant),
+          })
+        },
+      })
+    },
+    useTenantPatchServiceAccount: () => {
+      const client = useQueryClient()
+      return useMutation({
+        mutationFn: (input: AdminTenantPatchServiceAccountInput) =>
+          backend.patchTenantServiceAccount(input),
+        onSuccess: (answer, input) => {
+          client.setQueryData(
+            tenantServiceAccountKey(input.tenant, input.id),
+            answer,
+          )
+          void client.invalidateQueries({
+            queryKey: tenantServiceAccountsKey(input.tenant),
+          })
+          void client.invalidateQueries({
+            queryKey: tenantServiceAccountKey(input.tenant, input.id),
+          })
+        },
+      })
+    },
+    useTenantSetServiceAccountStatus: () => {
+      const client = useQueryClient()
+      return useMutation({
+        mutationFn: (input: AdminTenantSetServiceAccountStatusInput) =>
+          backend.setTenantServiceAccountStatus(input),
+        onSuccess: (answer, input) => {
+          client.setQueryData(
+            tenantServiceAccountKey(input.tenant, input.id),
+            answer,
+          )
+          void client.invalidateQueries({
+            queryKey: tenantServiceAccountsKey(input.tenant),
+          })
+          void client.invalidateQueries({
+            queryKey: tenantServiceAccountKey(input.tenant, input.id),
+          })
+        },
+      })
+    },
+    useTenantDeleteServiceAccount: () => {
+      const client = useQueryClient()
+      return useMutation({
+        mutationFn: (input: AdminTenantServiceAccountRef) =>
+          backend.deleteTenantServiceAccount(input),
+        onSuccess: (_answer, input) => {
+          void client.invalidateQueries({
+            queryKey: tenantServiceAccountsKey(input.tenant),
+          })
+          client.removeQueries({
+            queryKey: tenantServiceAccountKey(input.tenant, input.id),
+          })
+          client.removeQueries({
+            queryKey: tenantServiceSecretsKey(input.tenant, input.id),
+          })
+        },
+      })
+    },
+    useTenantServiceSecrets: (tenant: string, id: string | undefined) =>
+      useQuery({
+        queryKey: tenantServiceSecretsKey(tenant, id ?? ''),
+        queryFn: () => backend.listTenantServiceSecrets(tenant, id ?? ''),
+        enabled: tenant !== '' && id !== undefined && id !== '',
+      }),
+    useTenantCreateServiceSecret: () => {
+      const client = useQueryClient()
+      return useMutation({
+        gcTime: 0,
+        mutationFn: (input: AdminTenantCreateServiceSecretInput) =>
+          backend.createTenantServiceSecret(input),
+        onSuccess: (_answer, input) => {
+          void client.invalidateQueries({
+            queryKey: tenantServiceSecretsKey(input.tenant, input.id),
+          })
+        },
+      })
+    },
+    useTenantRevokeServiceSecret: () => {
+      const client = useQueryClient()
+      return useMutation({
+        mutationFn: (input: AdminTenantRevokeServiceSecretInput) =>
+          backend.revokeTenantServiceSecret(input),
+        onSuccess: (_answer, input) => {
+          void client.invalidateQueries({
+            queryKey: tenantServiceSecretsKey(input.tenant, input.id),
           })
         },
       })

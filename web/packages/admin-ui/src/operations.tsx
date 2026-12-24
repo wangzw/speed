@@ -40,6 +40,12 @@ import {
   authnInviteIssue,
   authnInviteResend,
   authnInviteRevoke,
+  authnServiceaccountAccountsCreate,
+  authnServiceaccountAccountsDelete,
+  authnServiceaccountAccountsPatch,
+  authnServiceaccountAccountsSecretsCreate,
+  authnServiceaccountAccountsSecretsRevoke,
+  authnServiceaccountAccountsStatus,
   authzAdminBindingsDelete,
   authzAdminBindingsPut,
   authzAdminGrantsDelete,
@@ -66,6 +72,12 @@ import {
   getAuthnAdminSsoProvidersListQueryOptions,
   getAuthnInviteListQueryKey,
   getAuthnInviteListQueryOptions,
+  getAuthnServiceaccountAccountsGetQueryKey,
+  getAuthnServiceaccountAccountsGetQueryOptions,
+  getAuthnServiceaccountAccountsListQueryKey,
+  getAuthnServiceaccountAccountsListQueryOptions,
+  getAuthnServiceaccountAccountsSecretsListQueryKey,
+  getAuthnServiceaccountAccountsSecretsListQueryOptions,
   getAuthzAdminBindingsListQueryKey,
   getAuthzAdminBindingsListQueryOptions,
   getAuthzAdminBindingsOfQueryKey,
@@ -133,6 +145,15 @@ import type {
   AuthnInviteIssued,
   AuthnInviteListParams,
   AuthnInvitePage,
+  AuthnServiceAccount,
+  AuthnServiceAccountCreate,
+  AuthnServiceAccountPage,
+  AuthnServiceAccountPatch,
+  AuthnServiceAccountSecret,
+  AuthnServiceAccountSecretCreate,
+  AuthnServiceAccountSecretIssued,
+  AuthnServiceAccountStatus,
+  AuthnServiceaccountAccountsListParams,
   AuthzAdminBindingView,
   AuthzAdminGrantView,
   AuthzAdminPermissionView,
@@ -397,6 +418,56 @@ export type AdminResetPasswordInput = AuthnAdminPasswordReset & {
 /** POST .../accounts/:id/identifiers: the account id beside the identifier to add. */
 export type AdminAddIdentifierInput = AuthnAdminIdentifierWrite & {
   readonly id: string
+}
+
+/** One service account as both the platform and tenant management routes show it. */
+export type AdminServiceAccount = AuthnServiceAccount
+
+/** One page of service accounts: the rows and the next-page cursor. */
+export type AdminServiceAccountPage = AuthnServiceAccountPage
+
+/** One service secret as the listing shows it; never the secret value. */
+export type AdminServiceSecret = AuthnServiceAccountSecret
+
+/** A freshly issued service secret; the value is handed out once. */
+export type AdminServiceSecretIssued = AuthnServiceAccountSecretIssued
+
+/** The service-account list read's cursor parameters. */
+export type AdminServiceAccountQuery = AuthnServiceaccountAccountsListParams
+
+/** A service account's display-name body, shared by the platform create route and the tenant create forms. */
+export interface AdminCreateServiceAccountInput {
+  readonly display_name: string
+}
+
+/** A service-account display-name patch: the id beside the new display name, shared by both route groups. */
+export interface AdminPatchServiceAccountInput {
+  readonly id: string
+  readonly display_name: string
+}
+
+/** A service-account status write: the id beside its new state, shared by both route groups. */
+export interface AdminSetServiceAccountStatusInput {
+  readonly id: string
+  readonly status: AuthnServiceAccountStatus['status']
+}
+
+/** A service-account delete target, shared by both route groups. */
+export interface AdminServiceAccountRef {
+  readonly id: string
+}
+
+/** A service-secret issue body: the account id beside the label and expiry, shared by both route groups. */
+export interface AdminCreateServiceSecretInput {
+  readonly id: string
+  readonly label?: string
+  readonly expires_at?: string
+}
+
+/** A service-secret revoke target: the account id and the secret, shared by both route groups. */
+export interface AdminRevokeServiceSecretInput {
+  readonly id: string
+  readonly secret: string
 }
 
 /** One invitation of a tenant: the generated row with its server-judged state and names. */
@@ -750,6 +821,56 @@ export interface AdminOperations {
     void,
     unknown,
     AdminAddIdentifierInput
+  >
+
+  /** GET /api/v1/system/auth/service-accounts -- one page of the system
+   * tenant's service accounts. */
+  readonly useServiceAccounts: (
+    query: AdminServiceAccountQuery,
+  ) => UseQueryResult<AdminServiceAccountPage, unknown>
+  /** GET .../service-accounts/:id -- one service account (disabled while no id). */
+  readonly useServiceAccount: (
+    id: string | undefined,
+  ) => UseQueryResult<AdminServiceAccount, unknown>
+  /** POST .../service-accounts -- create a service account in the system tenant. */
+  readonly useCreateServiceAccount: () => UseMutationResult<
+    AdminServiceAccount,
+    unknown,
+    AdminCreateServiceAccountInput
+  >
+  /** PATCH .../service-accounts/:id -- change a service account's display name. */
+  readonly usePatchServiceAccount: () => UseMutationResult<
+    AdminServiceAccount,
+    unknown,
+    AdminPatchServiceAccountInput
+  >
+  /** POST .../service-accounts/:id/status -- enable or disable a service account. */
+  readonly useSetServiceAccountStatus: () => UseMutationResult<
+    AdminServiceAccount,
+    unknown,
+    AdminSetServiceAccountStatusInput
+  >
+  /** DELETE .../service-accounts/:id -- delete a service account. */
+  readonly useDeleteServiceAccount: () => UseMutationResult<
+    void,
+    unknown,
+    AdminServiceAccountRef
+  >
+  /** GET .../service-accounts/:id/secrets -- a service account's secrets. */
+  readonly useServiceSecrets: (
+    id: string | undefined,
+  ) => UseQueryResult<readonly AdminServiceSecret[], unknown>
+  /** POST .../service-accounts/:id/secrets -- issue a secret, handed over once. */
+  readonly useCreateServiceSecret: () => UseMutationResult<
+    AdminServiceSecretIssued,
+    unknown,
+    AdminCreateServiceSecretInput
+  >
+  /** DELETE .../service-accounts/:id/secrets/:secret -- revoke a service secret. */
+  readonly useRevokeServiceSecret: () => UseMutationResult<
+    void,
+    unknown,
+    AdminRevokeServiceSecretInput
   >
 
   /**
@@ -1474,6 +1595,139 @@ export const adminOperations: AdminOperations = {
         })
         void queryClient.invalidateQueries({
           queryKey: getAuthnAdminAccountsListQueryKey(),
+        })
+      },
+    })
+  },
+
+  useServiceAccounts: (query) =>
+    useQuery({
+      ...getAuthnServiceaccountAccountsListQueryOptions(query),
+    }),
+
+  useServiceAccount: (id) =>
+    useQuery({
+      ...getAuthnServiceaccountAccountsGetQueryOptions(id ?? ''),
+      enabled: id !== undefined && id !== '',
+    }),
+
+  useCreateServiceAccount: () => {
+    const queryClient = useQueryClient()
+    return useMutation({
+      mutationFn: (input: AdminCreateServiceAccountInput) =>
+        authnServiceaccountAccountsCreate({
+          display_name: input.display_name,
+        } satisfies AuthnServiceAccountCreate),
+      onSuccess: () => {
+        void queryClient.invalidateQueries({
+          queryKey: getAuthnServiceaccountAccountsListQueryKey(),
+        })
+      },
+    })
+  },
+
+  usePatchServiceAccount: () => {
+    const queryClient = useQueryClient()
+    return useMutation({
+      mutationFn: (input: AdminPatchServiceAccountInput) =>
+        authnServiceaccountAccountsPatch(input.id, {
+          display_name: input.display_name,
+        } satisfies AuthnServiceAccountPatch),
+      onSuccess: (answer, input) => {
+        queryClient.setQueryData(
+          getAuthnServiceaccountAccountsGetQueryKey(input.id),
+          answer,
+        )
+        void queryClient.invalidateQueries({
+          queryKey: getAuthnServiceaccountAccountsListQueryKey(),
+        })
+        void queryClient.invalidateQueries({
+          queryKey: getAuthnServiceaccountAccountsGetQueryKey(input.id),
+        })
+      },
+    })
+  },
+
+  useSetServiceAccountStatus: () => {
+    const queryClient = useQueryClient()
+    return useMutation({
+      mutationFn: (input: AdminSetServiceAccountStatusInput) =>
+        authnServiceaccountAccountsStatus(input.id, {
+          status: input.status,
+        } satisfies AuthnServiceAccountStatus),
+      onSuccess: (answer, input) => {
+        queryClient.setQueryData(
+          getAuthnServiceaccountAccountsGetQueryKey(input.id),
+          answer,
+        )
+        void queryClient.invalidateQueries({
+          queryKey: getAuthnServiceaccountAccountsListQueryKey(),
+        })
+        void queryClient.invalidateQueries({
+          queryKey: getAuthnServiceaccountAccountsGetQueryKey(input.id),
+        })
+      },
+    })
+  },
+
+  useDeleteServiceAccount: () => {
+    const queryClient = useQueryClient()
+    return useMutation({
+      mutationFn: (input: AdminServiceAccountRef) =>
+        authnServiceaccountAccountsDelete(input.id).then(() => undefined),
+      onSuccess: (_answer, input) => {
+        void queryClient.invalidateQueries({
+          queryKey: getAuthnServiceaccountAccountsListQueryKey(),
+        })
+        queryClient.removeQueries({
+          queryKey: getAuthnServiceaccountAccountsGetQueryKey(input.id),
+        })
+        queryClient.removeQueries({
+          queryKey: getAuthnServiceaccountAccountsSecretsListQueryKey(input.id),
+        })
+      },
+    })
+  },
+
+  useServiceSecrets: (id) =>
+    useQuery({
+      ...getAuthnServiceaccountAccountsSecretsListQueryOptions(id ?? ''),
+      select: (page) => page.entries,
+      enabled: id !== undefined && id !== '',
+    }),
+
+  useCreateServiceSecret: () => {
+    const queryClient = useQueryClient()
+    return useMutation({
+      gcTime: 0,
+      mutationFn: (input: AdminCreateServiceSecretInput) => {
+        const body: AuthnServiceAccountSecretCreate = {
+          ...(input.label === undefined ? {} : { label: input.label }),
+          ...(input.expires_at === undefined
+            ? {}
+            : { expires_at: input.expires_at }),
+        }
+        return authnServiceaccountAccountsSecretsCreate(input.id, body)
+      },
+      onSuccess: (_answer, input) => {
+        void queryClient.invalidateQueries({
+          queryKey: getAuthnServiceaccountAccountsSecretsListQueryKey(input.id),
+        })
+      },
+    })
+  },
+
+  useRevokeServiceSecret: () => {
+    const queryClient = useQueryClient()
+    return useMutation({
+      mutationFn: (input: AdminRevokeServiceSecretInput) =>
+        authnServiceaccountAccountsSecretsRevoke(
+          input.id,
+          input.secret,
+        ).then(() => undefined),
+      onSuccess: (_answer, input) => {
+        void queryClient.invalidateQueries({
+          queryKey: getAuthnServiceaccountAccountsSecretsListQueryKey(input.id),
         })
       },
     })

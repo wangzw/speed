@@ -18,7 +18,7 @@ import { organizationAdminRoutes } from './organization-routes.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import { bindAdminRequest } from '../test-utils/request-rig.js'
 import type { ObservedCall } from '../test-utils/request-rig.js'
-import { profileFixture } from '../test-utils/operations.js'
+import { profileFixture, serviceSecretFixture } from '../test-utils/operations.js'
 import type {
   AdminInvitation,
   AdminInvitationPage,
@@ -964,5 +964,559 @@ describe('the organization member and invitation reads keep a page within one te
       globexMembers.resolve({ members: [], next_cursor: '' })
       globexInvitations.resolve({ invitations: [], next_cursor: '' })
     })
+  })
+})
+
+describe('the service-account members of the organization operations', () => {
+  const SERVICE_ACCOUNT = {
+    id: 'sa-1',
+    tenant: TENANT,
+    display_name: 'Build agent',
+    status: 'active' as const,
+    created_at: '2026-10-15T12:00:00Z',
+  }
+
+  function freshQueryClient(): QueryClient {
+    return new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+  }
+
+  function clientWrapper(client: QueryClient) {
+    return function Wrapper({ children }: { readonly children: ReactNode }) {
+      return (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      )
+    }
+  }
+
+  it('addresses only tenant service-account routes and reads nothing for an undefined id', async () => {
+    const calls = bindAdminRequest((call) => {
+      if (call.path === `/api/v1/tenants/${TENANT}/service-accounts`) {
+        return { entries: [SERVICE_ACCOUNT], next_cursor: '' }
+      }
+      if (call.path === `/api/v1/tenants/${TENANT}/service-accounts/sa-1`) {
+        return SERVICE_ACCOUNT
+      }
+      if (
+        call.path ===
+        `/api/v1/tenants/${TENANT}/service-accounts/sa-1/secrets`
+      ) {
+        return { entries: [] }
+      }
+      throw new Error(`unexpected request: ${call.method} ${call.path}`)
+    })
+    function Probe() {
+      const accounts = organizationAdminOperations.useTenantServiceAccounts(
+        TENANT,
+        { limit: 100 },
+      )
+      const account =
+        organizationAdminOperations.useTenantServiceAccount(TENANT, 'sa-1')
+      const secrets =
+        organizationAdminOperations.useTenantServiceSecrets(TENANT, 'sa-1')
+      return (
+        <p>
+          {accounts.isSuccess && account.isSuccess && secrets.isSuccess
+            ? 'settled'
+            : 'loading'}
+        </p>
+      )
+    }
+    const { unmount } = renderWithProviders(<Probe />)
+    expect(await screen.findByText('settled')).toBeInTheDocument()
+    expect(calls).toEqual([
+      {
+        method: 'GET',
+        path: `/api/v1/tenants/${TENANT}/service-accounts`,
+        query: { limit: 100 },
+      },
+      {
+        method: 'GET',
+        path: `/api/v1/tenants/${TENANT}/service-accounts/sa-1`,
+      },
+      {
+        method: 'GET',
+        path: `/api/v1/tenants/${TENANT}/service-accounts/sa-1/secrets`,
+      },
+    ])
+    for (const call of calls) {
+      expect(call.path.startsWith('/api/v1/system')).toBe(false)
+    }
+    unmount()
+
+    const idleCalls = bindAdminRequest(() => {
+      throw new Error('no request expected')
+    })
+    function Idle() {
+      organizationAdminOperations.useTenantServiceAccount(TENANT, undefined)
+      organizationAdminOperations.useTenantServiceSecrets(TENANT, undefined)
+      return <p>idle</p>
+    }
+    renderWithProviders(<Idle />)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(idleCalls).toEqual([])
+  })
+
+  it('keys the tenant service-account reads by the tenant as the outermost segment', async () => {
+    bindAdminRequest((call) => {
+      if (call.path.endsWith('/service-accounts')) {
+        return { entries: [SERVICE_ACCOUNT], next_cursor: '' }
+      }
+      if (call.path.endsWith('/service-accounts/sa-1')) {
+        return { ...SERVICE_ACCOUNT, tenant: '' }
+      }
+      if (call.path.endsWith('/service-accounts/sa-1/secrets')) {
+        return { entries: [] }
+      }
+      throw new Error(`unexpected request: ${call.method} ${call.path}`)
+    })
+    function KeyProbe() {
+      const [tenant, setTenant] = useState('acme')
+      const operations = organizationAdminOperations
+      const accounts = operations.useTenantServiceAccounts(tenant, {
+        limit: 100,
+      })
+      const account = operations.useTenantServiceAccount(tenant, 'sa-1')
+      const secrets = operations.useTenantServiceSecrets(tenant, 'sa-1')
+      return (
+        <div>
+          <p>
+            {accounts.isSuccess && account.isSuccess && secrets.isSuccess
+              ? `ready:${tenant}`
+              : `pending:${tenant}`}
+          </p>
+          <button type="button" onClick={() => setTenant('globex')}>
+            switch
+          </button>
+        </div>
+      )
+    }
+    const { queryClient } = renderWithProviders(<KeyProbe />)
+    expect(await screen.findByText('ready:acme')).toBeInTheDocument()
+    const acmeListKey = ['acme', '/api/v1/tenants/acme/service-accounts']
+    expect(
+      queryClient.getQueryData([
+        ...acmeListKey,
+        { limit: 100 },
+      ]),
+    ).toEqual({ entries: [SERVICE_ACCOUNT], next_cursor: '' })
+    expect(
+      queryClient.getQueryData([
+        'acme',
+        '/api/v1/tenants/acme/service-accounts/sa-1',
+      ]),
+    ).toEqual({ ...SERVICE_ACCOUNT, tenant: '' })
+    expect(
+      queryClient.getQueryData([
+        'acme',
+        '/api/v1/tenants/acme/service-accounts/sa-1/secrets',
+      ]),
+    ).toEqual({ entries: [] })
+
+    await userEvent.click(screen.getByRole('button', { name: 'switch' }))
+    expect(await screen.findByText('ready:globex')).toBeInTheDocument()
+    expect(
+      queryClient.getQueryData([
+        'globex',
+        '/api/v1/tenants/globex/service-accounts',
+        { limit: 100 },
+      ]),
+    ).toBeDefined()
+    expect(
+      queryClient.getQueryData([
+        'globex',
+        '/api/v1/tenants/globex/service-accounts/sa-1',
+      ]),
+    ).toBeDefined()
+    expect(
+      queryClient.getQueryData([
+        'globex',
+        '/api/v1/tenants/globex/service-accounts/sa-1/secrets',
+      ]),
+    ).toBeDefined()
+    expect(
+      queryClient.getQueryData([
+        'acme',
+        '/api/v1/tenants/acme/service-accounts/sa-1',
+      ]),
+    ).toBeDefined()
+    expect(
+      queryClient.getQueryData([
+        'globex',
+        '/api/v1/tenants/globex/service-accounts/sa-1',
+      ]),
+    ).toEqual({ ...SERVICE_ACCOUNT, tenant: '' })
+  })
+
+  it('writes each tenant service-account mutation to the tenant route', async () => {
+    const calls = bindAdminRequest(
+      (call) => {
+        if (
+          call.method === 'POST' &&
+          call.path === `/api/v1/tenants/${TENANT}/service-accounts`
+        ) {
+          return SERVICE_ACCOUNT
+        }
+        if (
+          call.method === 'PATCH' &&
+          call.path === `/api/v1/tenants/${TENANT}/service-accounts/sa-1`
+        ) {
+          return SERVICE_ACCOUNT
+        }
+        if (
+          call.method === 'POST' &&
+          call.path === `/api/v1/tenants/${TENANT}/service-accounts/sa-1/status`
+        ) {
+          return SERVICE_ACCOUNT
+        }
+        if (
+          call.method === 'DELETE' &&
+          call.path === `/api/v1/tenants/${TENANT}/service-accounts/sa-1`
+        ) {
+          return undefined
+        }
+        if (
+          call.method === 'POST' &&
+          call.path === `/api/v1/tenants/${TENANT}/service-accounts/sa-1/secrets`
+        ) {
+          return { id: 'secret-1', label: 'ci', secret: 'one-time', created_at: '2026-10-15T12:00:00Z', expires_at: null, last_used_at: null, status: 'active' }
+        }
+        if (
+          call.method === 'DELETE' &&
+          call.path === `/api/v1/tenants/${TENANT}/service-accounts/sa-1/secrets/secret-1`
+        ) {
+          return undefined
+        }
+        throw new Error(`unexpected request: ${call.method} ${call.path}`)
+      },
+      { recordBody: true },
+    )
+    const { result } = renderHook(
+      () => ({
+        create: organizationAdminOperations.useTenantCreateServiceAccount(),
+        patch: organizationAdminOperations.useTenantPatchServiceAccount(),
+        status: organizationAdminOperations.useTenantSetServiceAccountStatus(),
+        remove: organizationAdminOperations.useTenantDeleteServiceAccount(),
+        issue: organizationAdminOperations.useTenantCreateServiceSecret(),
+        revoke: organizationAdminOperations.useTenantRevokeServiceSecret(),
+      }),
+      { wrapper: clientWrapper(freshQueryClient()) },
+    )
+    await act(async () => {
+      await result.current.create.mutateAsync({
+        tenant: TENANT,
+        display_name: 'Build agent',
+      })
+      await result.current.patch.mutateAsync({
+        tenant: TENANT,
+        id: 'sa-1',
+        display_name: 'Renamed',
+      })
+      await result.current.status.mutateAsync({
+        tenant: TENANT,
+        id: 'sa-1',
+        status: 'disabled',
+      })
+      await result.current.remove.mutateAsync({ tenant: TENANT, id: 'sa-1' })
+      await result.current.issue.mutateAsync({
+        tenant: TENANT,
+        id: 'sa-1',
+        label: 'ci',
+        expires_at: '2027-01-01T00:00:00Z',
+      })
+      await result.current.revoke.mutateAsync({
+        tenant: TENANT,
+        id: 'sa-1',
+        secret: 'secret-1',
+      })
+    })
+    expect(calls).toEqual([
+      {
+        method: 'POST',
+        path: `/api/v1/tenants/${TENANT}/service-accounts`,
+        query: undefined,
+        body: { display_name: 'Build agent' },
+      },
+      {
+        method: 'PATCH',
+        path: `/api/v1/tenants/${TENANT}/service-accounts/sa-1`,
+        query: undefined,
+        body: { display_name: 'Renamed' },
+      },
+      {
+        method: 'POST',
+        path: `/api/v1/tenants/${TENANT}/service-accounts/sa-1/status`,
+        query: undefined,
+        body: { status: 'disabled' },
+      },
+      {
+        method: 'DELETE',
+        path: `/api/v1/tenants/${TENANT}/service-accounts/sa-1`,
+        query: undefined,
+        body: undefined,
+      },
+      {
+        method: 'POST',
+        path: `/api/v1/tenants/${TENANT}/service-accounts/sa-1/secrets`,
+        query: undefined,
+        body: { label: 'ci', expires_at: '2027-01-01T00:00:00Z' },
+      },
+      {
+        method: 'DELETE',
+        path: `/api/v1/tenants/${TENANT}/service-accounts/sa-1/secrets/secret-1`,
+        query: undefined,
+        body: undefined,
+      },
+    ])
+    for (const call of calls) {
+      expect(call.path.startsWith('/api/v1/system')).toBe(false)
+    }
+  })
+
+  it('invalidates exactly the tenant reads each write leaves stale', async () => {
+    bindAdminRequest((call) => {
+      if (call.method === 'GET') {
+        throw new Error(`unexpected read: ${call.path}`)
+      }
+      if (call.method === 'POST' && call.path.endsWith('/secrets')) {
+        return { id: 'secret-1', label: 'ci', secret: 'one-time', created_at: '2026-10-15T12:00:00Z', expires_at: null, last_used_at: null, status: 'active' }
+      }
+      if (call.method === 'POST' || call.method === 'PATCH') {
+        return SERVICE_ACCOUNT
+      }
+      return undefined
+    })
+    const client = freshQueryClient()
+    const listKey = [
+      TENANT,
+      `/api/v1/tenants/${TENANT}/service-accounts`,
+    ]
+    const detailKey = [
+      TENANT,
+      `/api/v1/tenants/${TENANT}/service-accounts/sa-1`,
+    ]
+    const otherDetailKey = [
+      TENANT,
+      `/api/v1/tenants/${TENANT}/service-accounts/sa-2`,
+    ]
+    const secretsKey = [
+      TENANT,
+      `/api/v1/tenants/${TENANT}/service-accounts/sa-1/secrets`,
+    ]
+    const otherSecretsKey = [
+      TENANT,
+      `/api/v1/tenants/${TENANT}/service-accounts/sa-2/secrets`,
+    ]
+    const seed = () => {
+      client.setQueryData([...listKey, { limit: 100 }], {
+        entries: [],
+        next_cursor: '',
+      })
+      client.setQueryData(detailKey, SERVICE_ACCOUNT)
+      client.setQueryData(otherDetailKey, { ...SERVICE_ACCOUNT, id: 'sa-2' })
+      client.setQueryData(secretsKey, { entries: [] })
+      client.setQueryData(otherSecretsKey, { entries: [] })
+    }
+    const state = (key: readonly unknown[]) => client.getQueryState(key)
+    const fresh = () => {
+      client.clear()
+      seed()
+    }
+    const hooks = () =>
+      renderHook(
+        () => ({
+          create: organizationAdminOperations.useTenantCreateServiceAccount(),
+          patch: organizationAdminOperations.useTenantPatchServiceAccount(),
+          status: organizationAdminOperations.useTenantSetServiceAccountStatus(),
+          remove: organizationAdminOperations.useTenantDeleteServiceAccount(),
+          issue: organizationAdminOperations.useTenantCreateServiceSecret(),
+          revoke: organizationAdminOperations.useTenantRevokeServiceSecret(),
+        }),
+        { wrapper: clientWrapper(client) },
+      )
+    const listed = [...listKey, { limit: 100 }]
+
+    fresh()
+    let current = hooks()
+    await act(async () => {
+      await current.result.current.create.mutateAsync({
+        tenant: TENANT,
+        display_name: 'New',
+      })
+    })
+    expect(state(listed)?.isInvalidated).toBe(true)
+    expect(state(detailKey)?.isInvalidated).toBe(false)
+    expect(state(secretsKey)?.isInvalidated).toBe(false)
+    current.unmount()
+
+    for (const write of [
+      () =>
+        current.result.current.patch.mutateAsync({
+          tenant: TENANT,
+          id: 'sa-1',
+          display_name: 'Renamed',
+        }),
+      () =>
+        current.result.current.status.mutateAsync({
+          tenant: TENANT,
+          id: 'sa-1',
+          status: 'disabled',
+        }),
+    ]) {
+      fresh()
+      current = hooks()
+      await act(async () => {
+        await write()
+      })
+      expect(state(listed)?.isInvalidated).toBe(true)
+      expect(state(detailKey)?.isInvalidated).toBe(true)
+      expect(state(otherDetailKey)?.isInvalidated).toBe(false)
+      expect(state(secretsKey)?.isInvalidated).toBe(false)
+      current.unmount()
+    }
+
+    fresh()
+    current = hooks()
+    await act(async () => {
+      await current.result.current.remove.mutateAsync({
+        tenant: TENANT,
+        id: 'sa-1',
+      })
+    })
+    expect(state(listed)?.isInvalidated).toBe(true)
+    expect(state(detailKey)).toBeUndefined()
+    expect(state(secretsKey)).toBeUndefined()
+    expect(state(otherDetailKey)?.isInvalidated).toBe(false)
+    expect(state(otherSecretsKey)?.isInvalidated).toBe(false)
+    current.unmount()
+
+    for (const write of [
+      () =>
+        current.result.current.issue.mutateAsync({
+          tenant: TENANT,
+          id: 'sa-1',
+          label: 'ci',
+        }),
+      () =>
+        current.result.current.revoke.mutateAsync({
+          tenant: TENANT,
+          id: 'sa-1',
+          secret: 'secret-1',
+        }),
+    ]) {
+      fresh()
+      current = hooks()
+      await act(async () => {
+        await write()
+      })
+      expect(state(secretsKey)?.isInvalidated).toBe(true)
+      expect(state(otherSecretsKey)?.isInvalidated).toBe(false)
+      expect(state(listed)?.isInvalidated).toBe(false)
+      expect(state(detailKey)?.isInvalidated).toBe(false)
+      current.unmount()
+    }
+  })
+
+  it('writes the patch and status response views into the cached tenant detail before refetching', async () => {
+    const renamed = { ...SERVICE_ACCOUNT, display_name: 'Renamed' }
+    const disabled = { ...SERVICE_ACCOUNT, status: 'disabled' as const }
+    bindAdminRequest((call) => {
+      if (
+        call.method === 'PATCH' &&
+        call.path === `/api/v1/tenants/${TENANT}/service-accounts/sa-1`
+      ) {
+        return renamed
+      }
+      if (
+        call.method === 'POST' &&
+        call.path === `/api/v1/tenants/${TENANT}/service-accounts/sa-1/status`
+      ) {
+        return disabled
+      }
+      throw new Error(`unexpected request: ${call.method} ${call.path}`)
+    })
+    const client = freshQueryClient()
+    const detailKey = [
+      TENANT,
+      `/api/v1/tenants/${TENANT}/service-accounts/sa-1`,
+    ]
+    const hooks = () =>
+      renderHook(
+        () => ({
+          patch: organizationAdminOperations.useTenantPatchServiceAccount(),
+          status:
+            organizationAdminOperations.useTenantSetServiceAccountStatus(),
+        }),
+        { wrapper: clientWrapper(client) },
+      )
+
+    client.setQueryData(detailKey, SERVICE_ACCOUNT)
+    let current = hooks()
+    await act(async () => {
+      await current.result.current.patch.mutateAsync({
+        tenant: TENANT,
+        id: 'sa-1',
+        display_name: 'Renamed',
+      })
+    })
+    expect(client.getQueryData(detailKey)).toEqual(renamed)
+    current.unmount()
+
+    client.clear()
+    client.setQueryData(detailKey, SERVICE_ACCOUNT)
+    current = hooks()
+    await act(async () => {
+      await current.result.current.status.mutateAsync({
+        tenant: TENANT,
+        id: 'sa-1',
+        status: 'disabled',
+      })
+    })
+    expect(client.getQueryData(detailKey)).toEqual(disabled)
+    current.unmount()
+  })
+})
+
+
+describe('tenant service-account issue mutation cache lifetime', () => {
+  it('leaves no issued secret value in the mutation cache after the observer unmounts', async () => {
+    const secret = 'spd_cs_TENANT_PROBE'
+    bindAdminRequest((call) => {
+      if (
+        call.method === 'POST' &&
+        call.path === `/api/v1/tenants/${TENANT}/service-accounts/sa-1/secrets`
+      ) {
+        return serviceSecretFixture({ label: 'ci', secret })
+      }
+      throw new Error(`unexpected request: ${call.method} ${call.path}`)
+    })
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    const { result, unmount } = renderHook(
+      () => organizationAdminOperations.useTenantCreateServiceSecret(),
+      {
+        wrapper: ({ children }: { readonly children: ReactNode }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      },
+    )
+    await act(async () => {
+      await result.current.mutateAsync({
+        tenant: TENANT,
+        id: 'sa-1',
+        label: 'ci',
+      })
+    })
+    unmount()
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+    const states = client
+      .getMutationCache()
+      .getAll()
+      .map((mutation) => JSON.stringify(mutation.state.data ?? null))
+    expect(states.join(' ')).not.toContain(secret)
   })
 })
