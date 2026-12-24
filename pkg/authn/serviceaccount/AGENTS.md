@@ -97,5 +97,5 @@ UPDATE_FRAGMENTS=1 go -C pkg test ./authn/serviceaccount -run TestTheFragmentIsG
 ```
 
 `TestTheDescriptorDeclaresTheModuleSurface` holds the descriptor; `store_test.go`,
-`routes_test.go`, `exchange_test.go` and `present_test.go` hold the store,
-routes, both uses, settings and cleanup.
+`routes_test.go`, `exchange_test.go`, `present_test.go` and `assembly_test.go`
+hold the store, routes, both uses and the real-module assembly.

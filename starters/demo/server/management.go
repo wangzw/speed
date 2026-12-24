@@ -36,6 +36,15 @@ var tenantManagementRoutes = []struct {
 	{http.MethodPost, "/api/v1/tenants/:tenant/sso/providers/:id/domains/:domain/verify"},
 	{http.MethodPost, "/api/v1/tenants/:tenant/sso/providers/:id/metadata/refresh"},
 	{http.MethodPost, "/api/v1/tenants/:tenant/sso/providers/:id/reverify-domains"},
+	{http.MethodGet, "/api/v1/tenants/:tenant/service-accounts"},
+	{http.MethodPost, "/api/v1/tenants/:tenant/service-accounts"},
+	{http.MethodGet, "/api/v1/tenants/:tenant/service-accounts/:id"},
+	{http.MethodPatch, "/api/v1/tenants/:tenant/service-accounts/:id"},
+	{http.MethodDelete, "/api/v1/tenants/:tenant/service-accounts/:id"},
+	{http.MethodPost, "/api/v1/tenants/:tenant/service-accounts/:id/status"},
+	{http.MethodGet, "/api/v1/tenants/:tenant/service-accounts/:id/secrets"},
+	{http.MethodPost, "/api/v1/tenants/:tenant/service-accounts/:id/secrets"},
+	{http.MethodDelete, "/api/v1/tenants/:tenant/service-accounts/:id/secrets/:secret"},
 }
 
 func init() { core.ProcessRegistry.Register(managementModule()) }

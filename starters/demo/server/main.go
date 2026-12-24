@@ -81,10 +81,7 @@ import (
 	// its fragment is part of the platform contract the imports reach.
 	_ "github.com/vislake/speed/pkg/sms/admin"
 
-	// Imported for the merged contract: no baseline Include names
-	// authn.serviceaccount, and its fragments and feature are part of the
-	// platform contract the imports reach.
-	_ "github.com/vislake/speed/pkg/authn/serviceaccount"
+	authnserviceaccount "github.com/vislake/speed/pkg/authn/serviceaccount"
 
 	_ "github.com/vislake/speed/pkg/config/format/json"
 	_ "github.com/vislake/speed/pkg/config/format/yaml"
@@ -184,6 +181,7 @@ var (
 		gate.ModuleName,
 		authnaccount.ModuleName,
 		authnadmin.ModuleName,
+		authnserviceaccount.ModuleName,
 		authorize.ModuleName,
 		session.ModuleName,
 		login.ModuleName,

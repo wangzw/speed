@@ -129,10 +129,12 @@ SAML method is imported through `server/capabilities.go`, and `server/main.go`
 keeps the blank import for `sms.admin` beside a comment saying why; the
 declarations of a module reached either way are collected by the stack node's
 `IncludeAllDeclarations`, and no baseline `Include` names it.
-`authn.serviceaccount` is imported the same way in `server/main.go` for its
-declarations and feature alone: no command names it, so the served feature
-document omits `authn.serviceaccount` while the merged contract and feature
-vocabulary carry its operations and its static feature.
+`authn.serviceaccount` is imported as a named package in `server/main.go` and
+named by `baselineServe`, so every baseline run mounts its platform and tenant
+management routes and reports the static feature `authn.serviceaccount`. The
+tenant group's nine routes are registered as open in `management.access`, so
+the path-tenant check and the authorization guard apply to them like the other
+tenant-management routes.
 
 ### The end-to-end assembly
 
@@ -421,10 +423,14 @@ with `allow-loopback: true`, the written root certificate and one declared
 issuer with its audience, and replaces `demo.workload.bindings` with the
 mapping its token needs. The unmodified template keeps the issuer list and the
 binding list empty, so the exchange stands itself down there; only a case turns
-it on. The case creates the bound service account through the administration
-interface and writes its membership and tenant-administrator binding, so the
-host's decision is read from the running platform. Each case has its own root,
-keys, database and ports; no case shares an issuer with another.
+it on. The first case creates the bound service account through the platform
+group of `authn.serviceaccount`, the second through the tenant group in its
+owning tenant; a binding's `account` names the account identifier, so the case
+starts the process once with empty bindings, creates the account, stops it,
+writes the binding with the returned identifier and starts it again over the
+same database. The second case binds `tenant-admin` in the owning tenant only,
+because a service account has one membership. Each case has its own root, keys,
+database and ports; no case shares an issuer with another.
 
 `server/e2e_workload_test.go` carries the cases: the declared issuer exchanges
 while an undeclared issuer, a disjoint audience, an expired token and a key
