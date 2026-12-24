@@ -12427,7 +12427,7 @@ export function useAuthzAdminBindingsOf<TData = Awaited<ReturnType<typeof authzA
 
 
 /**
- * Removes the account's binding to the role within the tenant. An empty account is refused with a 400 before anything is written. A caller may not remove its own tenant-admin binding: that is refused with a 403 before anything is written, and another tenant administrator removes it. Removing a binding that does not exist succeeds with 204 and changes nothing. Removing a domain's last tenant-admin binding is a 409: another tenant administrator must remain. A write on a tenant the roster holds as deleted is a 409: the tenant's policy data was cleared with its tombstone, and no write path changes it again. A mandatory audit row is written before the action; if it cannot be written the action is not carried out and the answer is 503.
+ * Removes the account's binding to the role within the tenant. An empty account is refused with a 400 before anything is written. A caller may not remove its own tenant-admin binding: that is refused with a 403 before anything is written, and another tenant administrator removes it. Removing a binding that does not exist succeeds with 204 and changes nothing. Removing a domain's last tenant-admin binding held by a user account is a 409: another user-account tenant administrator must remain; a service account's binding does not count. A write on a tenant the roster holds as deleted is a 409: the tenant's policy data was cleared with its tombstone, and no write path changes it again. A mandatory audit row is written before the action; if it cannot be written the action is not carried out and the answer is 503.
  * @summary Remove an account's binding to a role within a tenant
  */
 export const authzAdminBindingsDelete = (
@@ -13793,7 +13793,7 @@ export function useAuthzTenantadminBindingsOf<TData = Awaited<ReturnType<typeof 
 
 
 /**
- * Removes the account's binding to the role within the tenant. An empty account is refused with a 400. platform-admin is reserved and cannot be removed here. A caller may not remove its own tenant-admin binding: that is refused with the protected code, and another tenant administrator removes it. The last tenant administrator of the tenant cannot be removed. A mandatory audit row is written before the action; if it cannot be written the action is not carried out and the answer is 503.
+ * Removes the account's binding to the role within the tenant. An empty account is refused with a 400. platform-admin is reserved and cannot be removed here. A caller may not remove its own tenant-admin binding: that is refused with the protected code, and another tenant administrator removes it. The last tenant-admin binding held by a user account in the tenant cannot be removed; a service account's binding does not count. A mandatory audit row is written before the action; if it cannot be written the action is not carried out and the answer is 503.
  * @summary Remove an account's binding to a role within a tenant
  */
 export const authzTenantadminBindingsDelete = (

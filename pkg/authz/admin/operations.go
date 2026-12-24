@@ -343,7 +343,11 @@ var bindingPutOperation = speedhttp.NewOperation[bindingInput, struct{}](
 			Description: "The role was bound",
 		},
 		speedhttp.ProblemResponse(http.StatusBadRequest,
-			"The tenant or the account is empty, no such role, or the named role belongs to another tenant"),
+			"The tenant or the account is empty, no such role, the named role belongs to another tenant, "+
+				"or a platform-domain binding fails the membership check: the platform administrator role "+
+				"requires the account to be an active member of the system tenant, and any role bound to a "+
+				"service account requires the service account to belong to the system tenant (platform "+
+				"membership required)"),
 		speedhttp.ProblemResponse(http.StatusUnauthorized, "The request carries no identity"),
 		speedhttp.ProblemResponse(http.StatusForbidden,
 			"The caller holds no role.manage in the platform domain, or the caller has not proved an email address (contact-required)"),
@@ -361,7 +365,8 @@ var bindingDeleteOperation = speedhttp.NewOperation[bindingInput, struct{}](
 		"before anything is written. A caller may not remove its own tenant-admin binding: that is refused "+
 		"with a 403 before anything is written, and another tenant administrator removes it. Removing a "+
 		"binding that does not exist succeeds with 204 and changes nothing. Removing a domain's last "+
-		"tenant-admin binding is a 409: another tenant administrator must remain. A write on a tenant the "+
+		"tenant-admin binding held by a user account is a 409: another user-account tenant administrator "+
+		"must remain; a service account's binding does not count. A write on a tenant the "+
 		"roster holds as deleted is a 409: the tenant's policy data was cleared with its tombstone, and no "+
 		"write path changes it again. A mandatory audit row is written before the action; if it cannot be "+
 		"written the action is not carried out and the answer is 503.",
@@ -377,7 +382,7 @@ var bindingDeleteOperation = speedhttp.NewOperation[bindingInput, struct{}](
 			"The caller holds no role.manage in the platform domain, has not proved an email address "+
 				"(contact-required), or is removing its own tenant-admin binding"),
 		speedhttp.ProblemResponse(http.StatusConflict,
-			"The tenant has been deleted, or the binding is the last tenant-admin binding of the tenant"),
+			"The tenant has been deleted, or the binding is the last tenant-admin binding held by a user account in the tenant"),
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
 	},
 )

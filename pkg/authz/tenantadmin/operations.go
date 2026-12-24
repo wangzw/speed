@@ -393,8 +393,9 @@ var bindingDeleteOperation = speedhttp.NewOperation[bindingInput, struct{}](
 	"Removes the account's binding to the role within the tenant. An empty account is refused with a 400. "+
 		"platform-admin is reserved and cannot be removed here. A caller may not remove its own tenant-admin "+
 		"binding: that is refused with the protected code, and another tenant administrator removes it. The "+
-		"last tenant administrator of the tenant cannot be removed. A mandatory audit row is written before "+
-		"the action; if it cannot be written the action is not carried out and the answer is 503.",
+		"last tenant-admin binding held by a user account in the tenant cannot be removed; a service "+
+		"account's binding does not count. A mandatory audit row is written before the action; if it cannot "+
+		"be written the action is not carried out and the answer is 503.",
 	nil,
 	[]speedhttp.Response{
 		{
@@ -406,7 +407,8 @@ var bindingDeleteOperation = speedhttp.NewOperation[bindingInput, struct{}](
 		speedhttp.ProblemResponse(http.StatusUnauthorized, "The request carries no identity"),
 		speedhttp.ProblemResponse(http.StatusForbidden,
 			"The caller holds no authz.tenant.role.manage in the tenant's domain, has not proved an email address (contact-required), is removing its own tenant-admin binding, or named a reserved role (protected)"),
-		speedhttp.ProblemResponse(http.StatusConflict, "The binding is the last tenant administrator of the tenant"),
+		speedhttp.ProblemResponse(http.StatusConflict,
+			"The binding is the last tenant-admin binding held by a user account in the tenant"),
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
 	},
 )

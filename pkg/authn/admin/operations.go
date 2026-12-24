@@ -352,10 +352,10 @@ var accountDeleteOperation = speedhttp.NewReplyOperation[accountIDInput](
 	speedhttp.Failures(commonFailures(),
 		speedhttp.ProblemResponse(http.StatusForbidden, "The caller is impersonating or may not delete the account"),
 		speedhttp.ProblemResponse(http.StatusConflict,
-			"The account cannot be deleted: it is the only tenant administrator of an active business tenant "+
-				"(account-last-tenant-admin; the detail names that tenant), or it owns an active business "+
-				"organization (account-organization-owner; the detail names that organization). The role or "+
-				"the organization has to be handed on first"),
+			"The account cannot be deleted: it is the only tenant administrator held by a user account of an "+
+				"active business tenant (account-last-tenant-admin; the detail names that tenant), or it owns "+
+				"an active business organization (account-organization-owner; the detail names that "+
+				"organization). The role or the organization has to be handed on first"),
 		speedhttp.Response{Status: http.StatusNotFound, Description: "No such account"},
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
 		speedhttp.Response{Status: http.StatusNoContent, Description: "The account was deleted"},
