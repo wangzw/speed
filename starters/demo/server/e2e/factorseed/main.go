@@ -31,6 +31,7 @@ import (
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/db/sqlite"
 	"github.com/vislake/speed/pkg/log"
+	"github.com/vislake/speed/starters/demo/server/internal/demomigrations"
 )
 
 func main() { os.Exit(execute(os.Args[1:], os.Stdout, os.Stderr)) }
@@ -283,9 +284,11 @@ func seed(ctx context.Context, reg *core.Registry, opts options, written *seeded
 	return nil
 }
 
-// assemble registers the modules the command drives and loads the configuration
-// from path. The formats and the source are registered beside the config module
-// because a fresh registry inherits no process-level registrations.
+// assemble registers the modules the command drives, loads the configuration
+// from path, and declares the demo's migrations. The formats and the source are
+// registered beside the config module because a fresh registry inherits no
+// process-level registrations. Declare must come after config.Load, or Load
+// enrols all 25 modules and prints a fourth sensitive-item line.
 func assemble(ctx context.Context, path string) (*core.Registry, error) {
 	reg := core.New()
 	reg.Register(config.Module())
@@ -300,6 +303,7 @@ func assemble(ctx context.Context, path string) (*core.Registry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("loading the configuration: %w", err)
 	}
+	demomigrations.Declare(reg)
 	reg.Supply(reader, config.ModuleName)
 	return reg, nil
 }

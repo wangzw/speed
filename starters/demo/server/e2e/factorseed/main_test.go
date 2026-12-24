@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/vislake/speed/pkg/db"
 	"github.com/vislake/speed/pkg/db/sqlite"
 	"github.com/vislake/speed/pkg/log"
+	"github.com/vislake/speed/starters/demo/server/internal/demotest"
 )
 
 const (
@@ -250,17 +252,50 @@ func applyMigration(database db.Database, script string) error {
 	return nil
 }
 
-func withDatabase(t *testing.T, dsn, key string, check func(context.Context, db.Database) error) {
+type databaseLogRecord struct {
+	Level  string `json:"level"`
+	Msg    string `json:"msg"`
+	Module string `json:"module"`
+}
+
+func readDatabaseLog(t *testing.T, path string) []databaseLogRecord {
 	t.Helper()
-	body := fmt.Sprintf(`{"db":{"sqlite":{"dsn":%q,"encryption-key":%q}}}`, dsn, key)
-	reader := authntest.ConfigReaderAll(t, body, sqlite.Module())
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		t.Fatalf("reading the database log: %v", err)
+	}
+	var records []databaseLogRecord
+	for line := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
+		if line == "" {
+			continue
+		}
+		var record databaseLogRecord
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatalf("decoding the database log line %q: %v", line, err)
+		}
+		records = append(records, record)
+	}
+	return records
+}
+
+func withDatabase(t *testing.T, dsn, key string, check func(context.Context, db.Database) error) []databaseLogRecord {
+	t.Helper()
+	logPath := filepath.Join(t.TempDir(), "database-log.json")
+	body := fmt.Sprintf(
+		`{"db":{"sqlite":{"dsn":%q,"encryption-key":%q}},"log":{"outputs":[{"to":"file","format":"json","path":%q}]}}`,
+		dsn, key, logPath)
+	reader := authntest.ConfigReaderAll(t, body, sqlite.Module(), log.Module())
 	reg := core.New()
 	reg.Register(config.Module())
 	reg.Register(sqlite.Module())
+	reg.Register(log.Module())
 	reg.Supply(reader, config.ModuleName)
 	err := reg.Drive(t.Context(), core.Drive{
 		Depth:        core.StageNew,
-		Participants: []string{sqlite.ModuleName},
+		Participants: []string{sqlite.ModuleName, log.ModuleName},
 		Action: func(ctx context.Context, reg *core.Registry) error {
 			database, err := core.Resolve[db.Database](reg)
 			if err != nil {
@@ -272,6 +307,7 @@ func withDatabase(t *testing.T, dsn, key string, check func(context.Context, db.
 	if err != nil {
 		t.Fatalf("opening the database: %v", err)
 	}
+	return readDatabaseLog(t, logPath)
 }
 
 func decodeOutputLine(t *testing.T, stdout string) map[string]string {
@@ -454,12 +490,17 @@ func TestTheCommandSeedsFactorsFromTheRealConfiguration(t *testing.T) {
 		return nil
 	})
 
-	withDatabase(t, dsn, "another-root-key-0123456789abcdef", func(ctx context.Context, database db.Database) error {
+	records := withDatabase(t, dsn, "another-root-key-0123456789abcdef", func(ctx context.Context, database db.Database) error {
 		if _, _, err := mfatest.TOTPSecret(ctx, database, totpID); err == nil {
 			t.Error("the TOTP seed reads back under a key that is not the configuration's")
 		}
 		return nil
 	})
+	if !slices.ContainsFunc(records, func(record databaseLogRecord) bool {
+		return record.Level == "ERROR" && record.Msg == "statement failed" && record.Module == "db.sqlite"
+	}) {
+		t.Errorf("the wrong-key read logged no db.sqlite statement failure: %+v", records)
+	}
 }
 
 // TestTheCommandLeavesOutTheFactorItDidNotWrite holds that a run writing only a TOTP factor states no
@@ -644,7 +685,8 @@ func TestTheCommandRefusesAConfigurationWithoutAnEncryptionKey(t *testing.T) {
 
 // TestTheCommandWritesOnlyItsJSONLineToStandardOutput runs the command as a separate process
 // against a database whose migration table holds a record of a module it does not register, and
-// holds the JSON line to standard output and the warning record to standard error.
+// holds the JSON line to standard output and the warning record to standard error naming exactly
+// that record.
 func TestTheCommandWritesOnlyItsJSONLineToStandardOutput(t *testing.T) {
 	source := realConfigPath(t)
 	dsn, key, _ := prepareService(t, source)
@@ -679,16 +721,87 @@ func TestTheCommandWritesOnlyItsJSONLineToStandardOutput(t *testing.T) {
 	if len(written) != 2 {
 		t.Fatalf("the output holds %d keys, want exactly totp and sms: %v", len(written), written)
 	}
+	warnings := unknownMigrationLines(stderr.String())
+	if len(warnings) != 1 {
+		t.Fatalf("standard error carries %d \"unknown migrations\" records, want 1: %s",
+			len(warnings), stderr.String())
+	}
 	for _, want := range []string{
 		"level=WARN",
-		`msg="unknown migrations"`,
 		"module=db.sqlite",
-		"ghost/0001_create_ghosts.sql",
+		"count=1 ",
+		"migrations=[ghost/0001_create_ghosts.sql]",
 	} {
-		if !strings.Contains(stderr.String(), want) {
-			t.Errorf("standard error does not carry %q: %s", want, stderr.String())
+		if !strings.Contains(warnings[0], want) {
+			t.Errorf("the \"unknown migrations\" record does not carry %q: %s", want, warnings[0])
 		}
 	}
+}
+
+// TestTheCommandDeclaresTheDemoMigrations runs the command as a separate process against a
+// database the demo program migrated, and holds standard error to no unknown migrations record.
+func TestTheCommandDeclaresTheDemoMigrations(t *testing.T) {
+	source := realConfigPath(t)
+	work := t.TempDir()
+	demo := filepath.Join(work, "demo")
+	if err := demotest.BuildProgram(demo, false); err != nil {
+		t.Fatalf("building the demo program: %v", err)
+	}
+	t.Chdir(work)
+	seed := exec.Command(demo, "--config", "file:"+source, "sqlite", "seed")
+	seed.Dir = work
+	seed.Env = demotest.ChildEnv()
+	if out, err := seed.CombinedOutput(); err != nil {
+		t.Fatalf("the demo program's seed failed: %v\n%s", err, out)
+	}
+
+	cmd := exec.Command(os.Args[0],
+		"--config", "file:"+source,
+		"--account", memberUsername,
+		"--totp-secret", totpSeed,
+		"--totp-age", "2h",
+		"--sms-age", "1m",
+	)
+	cmd.Dir = work
+	cmd.Env = append(os.Environ(), reexecEnv+"=1")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("factorseed exited with %v\nstandard output:\n%s\nstandard error:\n%s",
+			err, stdout.String(), stderr.String())
+	}
+	written := decodeOutputLine(t, stdout.String())
+	if len(written) != 2 {
+		t.Fatalf("the output holds %d keys, want exactly totp and sms: %v", len(written), written)
+	}
+	if warnings := unknownMigrationLines(stderr.String()); len(warnings) != 0 {
+		t.Errorf("standard error reported the demo's migrations as unknown: %v\n%s",
+			warnings, stderr.String())
+	}
+	if warnings := warningLines(stderr.String()); len(warnings) != 0 {
+		t.Errorf("standard error carries warning lines: %v\n%s", warnings, stderr.String())
+	}
+}
+
+func warningLines(stderr string) []string {
+	var lines []string
+	for line := range strings.SplitSeq(stderr, "\n") {
+		if strings.Contains(line, "level=WARN") {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+func unknownMigrationLines(stderr string) []string {
+	var lines []string
+	for line := range strings.SplitSeq(stderr, "\n") {
+		if strings.Contains(line, `msg="unknown migrations"`) {
+			lines = append(lines, line)
+		}
+	}
+	return lines
 }
 
 // TestTheCommandRedactsDatabaseCredentialsOnStandardError runs the command's assembly with a probe
