@@ -47,6 +47,11 @@ The API is the package's godoc and the interface comments in `pkg/authn`.
   owes after the commit — a roster or policy snapshot reread, an event — is
   queued on the `provisioning.AfterCommit` collector the module puts on the
   context, and the module runs it once the transaction has committed.
+- **The member listing narrows by account kind.** `Memberships.Members` reads
+  `MemberQuery.Kind`: the zero value lists every kind, and a non-empty value
+  lists only accounts whose `kind` column holds that kind, without changing the
+  account-identifier order or the cursor. It combines with `Query`; a kind that
+  is not `Valid()` is `authn.ErrInvalidArgument` before any read.
 - **`provisioning.MembershipWriter` is the transaction-aware membership
   surface.** `PutMembershipTx`, `PutJoiningTx` and `RemoveMembershipTx` take
   the caller's `*gorm.DB` and return the publication for after its commit; they

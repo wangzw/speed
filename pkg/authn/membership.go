@@ -14,9 +14,11 @@ type Memberships interface {
 	// Tenants lists every membership of an account across tenants, ordered by
 	// tenant identifier ascending.
 	Tenants(ctx context.Context, id AccountID) ([]Membership, error)
-	// Members lists the memberships of a tenant, one page at a time. A query on
-	// the page narrows the listing to the accounts whose display name or login
-	// identifiers begin with it; an empty query is no filter.
+	// Members lists the memberships of a tenant, one page at a time. Query
+	// narrows the listing to the accounts whose display name or login identifiers
+	// begin with it; an empty query is no filter. Kind narrows the listing to
+	// accounts of that kind; an empty kind lists every kind, and a kind that is
+	// not Valid is ErrInvalidArgument.
 	Members(ctx context.Context, tenant string, query MemberQuery) ([]Membership, error)
 	// Put writes a membership idempotently: adding, suspending and resuming are one
 	// call with the Membership's values. An account that does not exist is

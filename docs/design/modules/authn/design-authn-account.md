@@ -1190,5 +1190,5 @@ type Provisioner interface {
 | 本模块不持有服务密钥：`Accounts`、`AccountAdmin`、`Passwords` 与 `AccountLifecycle` 没有服务密钥的方法，迁移集、账户删除的事务、清扫与设置声明都不含服务密钥 | 未实现 | |
 | `Create` 建 `service` 种账户：要求所属租户的成员关系并在建户事务里写下，拒绝用户名、口令、口令哈希与外部绑定 | 未实现 | |
 | 成员关系对服务账户不可写：`Memberships` 的写方法与 `MembershipWriter` 的事务内写返回 `ErrServiceAccountMembership` | 未实现 | |
-| `MemberQuery.Kind` 按账户种类过滤成员列表 | 未实现 | |
+| `MemberQuery.Kind` 按账户种类过滤成员列表 | 已实现 | `pkg/authn/internal/model/directory.go` `MemberQuery`；`pkg/authn/account/memberships.go` `(*product).Members` |
 | 租户删除连带服务账户：`RemoveTenantMembershipsTx` 在同一事务里把该租户的服务账户写成墓碑，提交之后运行它们的 `AccountDeleted` | 未实现 | |

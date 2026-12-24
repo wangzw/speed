@@ -378,6 +378,7 @@ var exportedSurface = []string{
 	"field LoginSucceeded.SessionID",
 	"field MFAResult.Assurance",
 	"field MFAResult.IDPAssured",
+	"field MemberQuery.Kind",
 	"field MemberQuery.Page",
 	"field MemberQuery.Query",
 	"field Membership.Account",

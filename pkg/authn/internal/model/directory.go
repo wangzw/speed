@@ -286,12 +286,16 @@ type Page struct {
 func (p Page) EffectiveLimit() int { return pageLimit(p.Limit) }
 
 // MemberQuery selects one page of a tenant's members, optionally narrowed to
-// accounts whose display name or login identifiers begin with Query. An empty
-// Query is no filter; the query is lower-cased before matching identifiers.
+// accounts whose display name or login identifiers begin with Query, and to
+// accounts of one Kind. An empty Query is no filter; the query is lower-cased
+// before matching identifiers. An empty Kind lists every account kind; a Kind
+// that is not Valid is ErrInvalidArgument.
 type MemberQuery struct {
 	Page
 	// Query narrows the listing to display names and login identifiers beginning with it.
 	Query string
+	// Kind, when non-empty, narrows the listing to accounts of that kind.
+	Kind AccountKind
 }
 
 // ExternalBinding is one external identity bound to an account, as the account

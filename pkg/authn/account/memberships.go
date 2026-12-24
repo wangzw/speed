@@ -89,12 +89,18 @@ func (p *product) Tenants(ctx context.Context, id authn.AccountID) ([]authn.Memb
 }
 
 func (p *product) Members(ctx context.Context, tenant string, query authn.MemberQuery) ([]authn.Membership, error) {
+	if query.Kind != "" && !query.Kind.Valid() {
+		return nil, invalid("the membership query's account kind is not one the account module knows")
+	}
 	if tenant == "" {
 		return nil, nil
 	}
 	tx := p.conn(ctx).Where("tenant_id = ?", tenant)
 	if query.Query != "" {
 		tx = p.filterMembersByQuery(tx, query.Query)
+	}
+	if query.Kind != "" {
+		tx = tx.Where("account_id IN (SELECT id FROM "+tableAccounts+" WHERE kind = ?)", string(query.Kind))
 	}
 	if query.After != "" {
 		tx = tx.Where("account_id > ?", query.After)

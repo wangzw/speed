@@ -3,6 +3,7 @@ package account
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -167,6 +168,78 @@ func TestMembersFiltersByDisplayNameOrIdentifier(t *testing.T) {
 			if !sameIDs(ids, c.want) {
 				t.Errorf("%s: members = %v, want %v", c.name, ids, c.want)
 			}
+		}
+	})
+}
+
+// Members narrows a page to accounts of one kind, combines with Query and keeps the account order and cursor.
+func TestMembersFiltersByAccountKind(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, h *harness) {
+		ctx := context.Background()
+		userAlpha := h.user("kind-user-alpha", "")
+		serviceAlpha := h.service("kind-service-alpha")
+		userBeta := h.user("kind-user-beta", "")
+		serviceBeta := h.service("kind-service-beta")
+		for id, name := range map[authn.AccountID]string{
+			userAlpha: "Shared Alpha", serviceAlpha: "Shared Alpha",
+			userBeta: "Shared Beta", serviceBeta: "Shared Beta",
+		} {
+			if err := h.p.SetDisplayName(ctx, id, name); err != nil {
+				t.Fatalf("setting the display name of %s: %v", id, err)
+			}
+			if err := h.p.Put(ctx, authn.Membership{Account: id, Tenant: "acme", Active: true, Source: "admin"}); err != nil {
+				t.Fatalf("joining %s: %v", id, err)
+			}
+		}
+		idsOf := func(rows []authn.Membership) []authn.AccountID {
+			ids := make([]authn.AccountID, len(rows))
+			for i, m := range rows {
+				ids[i] = m.Account
+			}
+			return ids
+		}
+		queries := []struct {
+			name  string
+			query authn.MemberQuery
+			want  []authn.AccountID
+		}{
+			{"every kind with no kind filter", authn.MemberQuery{}, []authn.AccountID{userAlpha, serviceAlpha, userBeta, serviceBeta}},
+			{"only user accounts", authn.MemberQuery{Kind: authn.KindUser}, []authn.AccountID{userAlpha, userBeta}},
+			{"only service accounts", authn.MemberQuery{Kind: authn.KindService}, []authn.AccountID{serviceAlpha, serviceBeta}},
+			{"a text query and the user kind", authn.MemberQuery{Query: "Shared Alpha", Kind: authn.KindUser}, []authn.AccountID{userAlpha}},
+			{"a text query and the service kind", authn.MemberQuery{Query: "Shared Beta", Kind: authn.KindService}, []authn.AccountID{serviceBeta}},
+		}
+		for _, c := range queries {
+			got, err := h.p.Members(ctx, "acme", c.query)
+			if err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+			if ids := idsOf(got); !slices.Equal(ids, c.want) {
+				t.Errorf("%s: members = %v, want %v", c.name, ids, c.want)
+			}
+		}
+
+		// The accounts are interleaved by kind, so a limit applied before the
+		// kind filter would return short pages here.
+		first, err := h.p.Members(ctx, "acme", authn.MemberQuery{Page: authn.Page{Limit: 1}, Kind: authn.KindUser})
+		if err != nil || !slices.Equal(idsOf(first), []authn.AccountID{userAlpha}) {
+			t.Fatalf("the first filtered page = %v (%v), want %v", idsOf(first), err, []authn.AccountID{userAlpha})
+		}
+		second, err := h.p.Members(ctx, "acme", authn.MemberQuery{
+			Page: authn.Page{After: first[0].Account.String(), Limit: 1}, Kind: authn.KindUser,
+		})
+		if err != nil || !slices.Equal(idsOf(second), []authn.AccountID{userBeta}) {
+			t.Fatalf("the second filtered page = %v (%v), want %v", idsOf(second), err, []authn.AccountID{userBeta})
+		}
+		third, err := h.p.Members(ctx, "acme", authn.MemberQuery{
+			Page: authn.Page{After: second[0].Account.String(), Limit: 1}, Kind: authn.KindUser,
+		})
+		if err != nil || len(third) != 0 {
+			t.Errorf("the page after the last user account is %d rows (%v), want none", len(third), err)
+		}
+
+		if _, err := h.p.Members(ctx, "acme", authn.MemberQuery{Kind: authn.AccountKind("robot")}); !errors.Is(err, authn.ErrInvalidArgument) {
+			t.Errorf("an unknown account kind gave %v, want ErrInvalidArgument", err)
 		}
 	})
 }
