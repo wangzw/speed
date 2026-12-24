@@ -25,8 +25,9 @@ pending and resolved requests.
   take.
 - **The request changes no ownership.** `RequestTransfer` refuses a target that
   is not an active member (`tenant.ErrOwnerNotMember`), a target whose account is
-  not active (`tenant.ErrOwnerInactive`) after reading it through
-  `authn.Accounts` under the tenant lock, a tenant with no owner
+  a service account (`tenant.ErrOwnerNotUser`, checked before its status) or not
+  active (`tenant.ErrOwnerInactive`) after reading it through `authn.Accounts`
+  under the tenant lock, a tenant with no owner
   (`tenant.ErrNoOwner`), a target that is already the owner
   (`tenant.ErrTransferTargetIsOwner`) and a second pending request
   (`tenant.ErrTransferAlreadyPending`; the partial unique index is the arbiter).

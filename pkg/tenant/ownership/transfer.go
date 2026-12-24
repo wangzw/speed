@@ -408,11 +408,14 @@ func (p *product) confirmOwnerTx(ctx context.Context, tx *gorm.DB, id tenant.ID,
 
 func (p *product) requireActiveAccount(ctx context.Context, target string) error {
 	account, err := p.accounts.Get(ctx, authn.AccountID(target))
-	if errors.Is(err, authn.ErrAccountNotFound) {
+	if errors.Is(err, authn.ErrAccountNotFound) || errors.Is(err, authn.ErrInvalidAccountID) {
 		return fmt.Errorf("%w: account %q", tenant.ErrOwnerInactive, target)
 	}
 	if err != nil {
 		return fmt.Errorf("%s: reading the target's account: %w", ModuleName, err)
+	}
+	if account.Kind != authn.KindUser {
+		return fmt.Errorf("%w: account %q is a service account", tenant.ErrOwnerNotUser, target)
 	}
 	if account.Status != authn.StatusActive {
 		return fmt.Errorf("%w: account %q is %s", tenant.ErrOwnerInactive, target, account.Status)
@@ -423,7 +426,7 @@ func (p *product) requireActiveAccount(ctx context.Context, target string) error
 func isTransferRefusal(err error) bool {
 	for _, sentinel := range []error{
 		tenant.ErrInvalidTenant, tenant.ErrTenantDeleted, tenant.ErrOwnerNotMember,
-		tenant.ErrOwnerInactive, tenant.ErrOwnerChanged, tenant.ErrNoOwner,
+		tenant.ErrOwnerNotUser, tenant.ErrOwnerInactive, tenant.ErrOwnerChanged, tenant.ErrNoOwner,
 		tenant.ErrTransferNotFound, tenant.ErrTransferNotTarget, tenant.ErrTransferNotPending,
 		tenant.ErrTransferExpired, tenant.ErrTransferAlreadyPending, tenant.ErrTransferTargetIsOwner,
 	} {
