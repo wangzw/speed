@@ -32,7 +32,6 @@ const (
 	idpA       = "0190a6f2-3b6c-7c2e-8a4d-5e6f7a8b9c0e"
 	grantA     = "0190a6f2-3b6c-7c2e-8a4d-5e6f7a8b9c0f"
 	secretA    = "secret-1"
-	factorA    = "factor-1"
 	identifier = "identifier-1"
 )
 
