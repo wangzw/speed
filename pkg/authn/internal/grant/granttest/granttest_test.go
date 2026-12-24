@@ -75,12 +75,16 @@ func TestHandlePanicsOnADuplicate(t *testing.T) {
 
 // TestHandlePanicsOnABuiltInName checks that a built-in grant cannot be replaced.
 func TestHandlePanicsOnABuiltInName(t *testing.T) {
-	r := granttest.New()
-	expectPanic(t, func() {
-		r.Handle("client_credentials", func(context.Context, grant.Request) (grant.Response, error) {
-			return grant.Response{}, nil
+	for _, name := range []string{grant.ClientCredentials, "refresh_token"} {
+		t.Run(name, func(t *testing.T) {
+			r := granttest.New()
+			expectPanic(t, func() {
+				r.Handle(name, func(context.Context, grant.Request) (grant.Response, error) {
+					return grant.Response{}, nil
+				})
+			})
 		})
-	})
+	}
 }
 
 // TestHandlePanicsOnANameOutsideTheConstants checks the closed set of grant types.

@@ -16,6 +16,7 @@ import (
 const (
 	AuthorizationCode = "authorization_code"
 	TokenExchange     = "urn:ietf:params:oauth:grant-type:token-exchange" //nolint:gosec // G101: an OAuth grant type URN, not a credential.
+	ClientCredentials = "client_credentials"
 )
 
 // Request is the part of a token endpoint request a handler receives.
@@ -25,6 +26,13 @@ type Request struct {
 	// one still sees its own form's client_id and no client_secret.
 	Form   url.Values
 	Client authn.ClientInfo // the caller's address and user agent
+	// ClientID is the client identifier the endpoint extracted: a usable
+	// Authorization: Basic header wins over the form's client_id, and with
+	// neither it is empty. The endpoint does not check it.
+	ClientID string
+	// ClientSecret is the client secret extracted with ClientID: from the same
+	// usable Basic header, else the form's client_secret, else empty.
+	ClientSecret string
 }
 
 // Response is what a handler hands back for the token module to write.
@@ -40,7 +48,7 @@ type Handler func(ctx context.Context, r Request) (Response, error)
 
 // Registrar is the registration point authn.token delivers exclusively. Handle
 // panics outside the registration window, on a duplicate, on a built-in grant
-// name and on a name outside the two constants; Grants panics before the table
+// name and on a name outside the three constants; Grants panics before the table
 // is sealed.
 type Registrar interface {
 	Handle(grantType string, h Handler)
@@ -50,3 +58,7 @@ type Registrar interface {
 // ErrInvalidRequest reports a request the handler refuses, and maps to
 // invalid_request.
 var ErrInvalidRequest = errors.New("grant: invalid request")
+
+// ErrInvalidClient reports a client authentication the handler refuses, and
+// maps to invalid_client.
+var ErrInvalidClient = errors.New("grant: invalid client")

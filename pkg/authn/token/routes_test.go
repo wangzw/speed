@@ -2,6 +2,7 @@ package token
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -73,7 +74,7 @@ func TestTheTokenEndpointAnswersAClientCredentialWithAnAccessTokenOnly(t *testin
 	session := r.goodServiceSecret()
 
 	rec := form(m, m.BaseIn("")+tokenPath, url.Values{
-		"grant_type":    {grantClientCredentials},
+		"grant_type":    {grant.ClientCredentials},
 		"client_id":     {string(account)},
 		"client_secret": {"spd_cs_whatever"},
 	})
@@ -109,7 +110,7 @@ func TestTheTokenEndpointTakesTheClientCredentialFromTheBasicHeader(t *testing.T
 	r.goodServiceSecret()
 
 	req := httptest.NewRequest(http.MethodPost, m.BaseIn("")+tokenPath,
-		strings.NewReader(url.Values{"grant_type": {grantClientCredentials}}.Encode()))
+		strings.NewReader(url.Values{"grant_type": {grant.ClientCredentials}}.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.SetBasicAuth(string(account), "spd_cs_whatever")
 	rec := m.Do(req)
@@ -118,6 +119,92 @@ func TestTheTokenEndpointTakesTheClientCredentialFromTheBasicHeader(t *testing.T
 	}
 	if decodeToken(t, rec).AccessToken == "" {
 		t.Error("no access token was issued")
+	}
+}
+
+// TestTheBuiltInClientCredentialTakesTheSharedExtraction holds the built-in
+// client_credentials grant to the same header-over-form extraction as a
+// registered grant.
+func TestTheBuiltInClientCredentialTakesTheSharedExtraction(t *testing.T) {
+	basicHeader := func(id, secret string) string {
+		return "Basic " + base64.StdEncoding.EncodeToString([]byte(id+":"+secret))
+	}
+	formCredentials := url.Values{"client_id": {"form-client"}, "client_secret": {"form-secret"}}
+	cases := []struct {
+		name       string
+		header     string
+		form       url.Values
+		wantStatus int
+		wantVerify bool
+		wantID     string
+		wantSecret string
+	}{
+		{
+			name:       "a usable Basic header wins over the form",
+			header:     basicHeader("header-client", "header-secret"),
+			form:       formCredentials,
+			wantStatus: http.StatusOK,
+			wantVerify: true,
+			wantID:     "header-client",
+			wantSecret: "header-secret",
+		},
+		{
+			name:       "the form fields with no header",
+			form:       formCredentials,
+			wantStatus: http.StatusOK,
+			wantVerify: true,
+			wantID:     "form-client",
+			wantSecret: "form-secret",
+		},
+		{
+			name:       "the form fields with an unusable header",
+			header:     basicHeader("", "header-secret"),
+			form:       formCredentials,
+			wantStatus: http.StatusOK,
+			wantVerify: true,
+			wantID:     "form-client",
+			wantSecret: "form-secret",
+		},
+		{
+			name:       "no client authentication",
+			form:       url.Values{},
+			wantStatus: http.StatusUnauthorized,
+			wantVerify: false,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			m := r.mountToken()
+			r.serviceSession()
+			var gotID, gotSecret string
+			verified := false
+			r.passwords.verify = func(id, secret string) (authn.AccountID, string, time.Time, error) {
+				gotID, gotSecret, verified = id, secret, true
+				return account, "secret-1", time.Time{}, nil
+			}
+
+			values := url.Values{"grant_type": {grant.ClientCredentials}}
+			for key, val := range c.form {
+				values[key] = val
+			}
+			req := httptest.NewRequest(http.MethodPost, m.BaseIn("")+tokenPath, strings.NewReader(values.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			if c.header != "" {
+				req.Header.Set("Authorization", c.header)
+			}
+			rec := m.Do(req)
+			if rec.Code != c.wantStatus {
+				t.Fatalf("status = %d, want %d: %s", rec.Code, c.wantStatus, rec.Body.String())
+			}
+			if verified != c.wantVerify {
+				t.Fatalf("the secret verification ran %v, want %v", verified, c.wantVerify)
+			}
+			if gotID != c.wantID || gotSecret != c.wantSecret {
+				t.Errorf("the grant verified client %q secret %q, want %q %q",
+					gotID, gotSecret, c.wantID, c.wantSecret)
+			}
+		})
 	}
 }
 
@@ -231,7 +318,7 @@ func TestTheTokenEndpointFailuresAreTheOAuthShape(t *testing.T) {
 		{
 			name: "a client that presented nothing",
 			build: func(r *rig, m *mounttest.Mounter) *httptest.ResponseRecorder {
-				return form(m, m.BaseIn("")+tokenPath, url.Values{"grant_type": {grantClientCredentials}})
+				return form(m, m.BaseIn("")+tokenPath, url.Values{"grant_type": {grant.ClientCredentials}})
 			},
 			wantStatus: http.StatusUnauthorized, wantError: errInvalidClient,
 		},
@@ -242,7 +329,7 @@ func TestTheTokenEndpointFailuresAreTheOAuthShape(t *testing.T) {
 					return "", "", time.Time{}, authn.ErrInvalidCredentials
 				}
 				return form(m, m.BaseIn("")+tokenPath, url.Values{
-					"grant_type":    {grantClientCredentials},
+					"grant_type":    {grant.ClientCredentials},
 					"client_id":     {string(account)},
 					"client_secret": {badSecret},
 				})
@@ -254,7 +341,7 @@ func TestTheTokenEndpointFailuresAreTheOAuthShape(t *testing.T) {
 			build: func(r *rig, m *mounttest.Mounter) *httptest.ResponseRecorder {
 				r.throttle.retry = 30 * time.Second
 				return form(m, m.BaseIn("")+tokenPath, url.Values{
-					"grant_type":    {grantClientCredentials},
+					"grant_type":    {grant.ClientCredentials},
 					"client_id":     {string(account)},
 					"client_secret": {badSecret},
 				})
@@ -457,7 +544,7 @@ func TestTheEndpointsReadTheFormTheWayTheDesignFixesIt(t *testing.T) {
 		m := r.mountToken()
 		r.goodServiceSecret()
 		rec := form(m, m.BaseIn("")+tokenPath, url.Values{
-			"grant_type":    {grantClientCredentials},
+			"grant_type":    {grant.ClientCredentials},
 			"client_id":     {string(account)},
 			"client_secret": {"spd_cs_whatever"},
 			"scope":         {"tokens.read"},
@@ -472,7 +559,7 @@ func TestTheEndpointsReadTheFormTheWayTheDesignFixesIt(t *testing.T) {
 		m := r.mountToken()
 		r.goodServiceSecret()
 		rec := form(m, m.BaseIn("")+tokenPath, url.Values{
-			"grant_type":    {grantClientCredentials, "password"},
+			"grant_type":    {grant.ClientCredentials, "password"},
 			"client_id":     {string(account)},
 			"client_secret": {"spd_cs_whatever"},
 		})
@@ -577,9 +664,9 @@ func TestAnUnregisteredGrantAnswersUnsupportedGrantType(t *testing.T) {
 	}
 }
 
-// TestARegisteredGrantDoesNotDispatchTheOtherConstant checks that registering one
-// of the two grant constants leaves the other one refused.
-func TestARegisteredGrantDoesNotDispatchTheOtherConstant(t *testing.T) {
+// TestARegisteredGrantDoesNotDispatchAnotherRegistrableGrant checks that
+// registering authorization_code leaves token exchange refused.
+func TestARegisteredGrantDoesNotDispatchAnotherRegistrableGrant(t *testing.T) {
 	r := newRig(t)
 	m := r.mountGrant(grant.AuthorizationCode, noopGrantHandler)
 	rec := form(m, m.BaseIn("")+tokenPath, url.Values{"grant_type": {grant.TokenExchange}})
@@ -621,8 +708,115 @@ func TestARegisteredGrantFormIsTheBodyOnly(t *testing.T) {
 	}
 }
 
-// TestARegisteredGrantGetsTheDeclaredFormAndTheCaller passes the reduced form and
-// the caller to the handler, with no client authentication.
+// TestARegisteredGrantReceivesTheExtractedClientCredential extracts ClientID
+// and ClientSecret once: a usable Basic header wins over the form, an absent or
+// unusable header falls back to the form, neither leaves them empty, and Form
+// always carries the body's own fields alone.
+func TestARegisteredGrantReceivesTheExtractedClientCredential(t *testing.T) {
+	basicHeader := func(id, secret string) string {
+		return "Basic " + base64.StdEncoding.EncodeToString([]byte(id+":"+secret))
+	}
+	formCredentials := url.Values{"client_id": {"form-client"}, "client_secret": {"form-secret"}}
+	cases := []struct {
+		name       string
+		header     string
+		form       url.Values
+		wantID     string
+		wantSecret string
+	}{
+		{
+			name:       "a usable Basic header wins over the form",
+			header:     basicHeader("header-client", "header-secret"),
+			form:       formCredentials,
+			wantID:     "header-client",
+			wantSecret: "header-secret",
+		},
+		{
+			name:       "a usable Basic header with an empty secret wins over the form",
+			header:     basicHeader("header-client", ""),
+			form:       formCredentials,
+			wantID:     "header-client",
+			wantSecret: "",
+		},
+		{
+			name:       "the form fields with no header",
+			form:       formCredentials,
+			wantID:     "form-client",
+			wantSecret: "form-secret",
+		},
+		{
+			name:       "the form fields with another scheme",
+			header:     "Bearer some-token",
+			form:       formCredentials,
+			wantID:     "form-client",
+			wantSecret: "form-secret",
+		},
+		{
+			name:       "the form fields with bad base64",
+			header:     "Basic !!!not-base64!!!",
+			form:       formCredentials,
+			wantID:     "form-client",
+			wantSecret: "form-secret",
+		},
+		{
+			name:       "the form fields with no colon",
+			header:     "Basic " + base64.StdEncoding.EncodeToString([]byte("no-colon")),
+			form:       formCredentials,
+			wantID:     "form-client",
+			wantSecret: "form-secret",
+		},
+		{
+			name:       "the form fields with an empty identifier",
+			header:     basicHeader("", "header-secret"),
+			form:       formCredentials,
+			wantID:     "form-client",
+			wantSecret: "form-secret",
+		},
+		{
+			name:       "empty strings with neither present",
+			form:       url.Values{},
+			wantID:     "",
+			wantSecret: "",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			var got grant.Request
+			m := r.mountGrant(grant.AuthorizationCode, func(_ context.Context, request grant.Request) (grant.Response, error) {
+				got = request
+				return grant.Response{Access: grantAccess()}, nil
+			})
+
+			values := url.Values{"grant_type": {grant.AuthorizationCode}}
+			for key, val := range c.form {
+				values[key] = val
+			}
+			req := httptest.NewRequest(http.MethodPost, m.BaseIn("")+tokenPath, strings.NewReader(values.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			if c.header != "" {
+				req.Header.Set("Authorization", c.header)
+			}
+			rec := m.Do(req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+			}
+			if got.ClientID != c.wantID || got.ClientSecret != c.wantSecret {
+				t.Errorf("the handler received client %q secret %q, want %q %q",
+					got.ClientID, got.ClientSecret, c.wantID, c.wantSecret)
+			}
+			if got.Form.Get("client_id") != c.form.Get("client_id") ||
+				got.Form.Get("client_secret") != c.form.Get("client_secret") {
+				t.Errorf("the handler's Form carries client_id %q and client_secret %q, want the body's %q and %q",
+					got.Form.Get("client_id"), got.Form.Get("client_secret"),
+					c.form.Get("client_id"), c.form.Get("client_secret"))
+			}
+		})
+	}
+}
+
+// TestARegisteredGrantGetsTheDeclaredFormAndTheCaller passes the reduced form,
+// the caller and empty client authentication to the handler.
 func TestARegisteredGrantGetsTheDeclaredFormAndTheCaller(t *testing.T) {
 	r := newRig(t)
 	var got grant.Request
@@ -675,22 +869,31 @@ func TestEveryRegisteredGrantErrorMapsToItsOAuthAnswer(t *testing.T) {
 		err        error
 		wantStatus int
 		wantError  string
+		wantRetry  string
 	}{
-		{"an invalid request", grant.ErrInvalidRequest, http.StatusBadRequest, errInvalidRequest},
-		{"a wrapped invalid request", wrapped(grant.ErrInvalidRequest), http.StatusBadRequest, errInvalidRequest},
-		{"an invalid request that is also an unavailable dependency", fmt.Errorf("%w: %w", grant.ErrInvalidRequest, authn.ErrUnavailable), http.StatusBadRequest, errInvalidRequest},
-		{"a token that did not verify", authn.ErrTokenInvalid, http.StatusBadRequest, errInvalidRequest},
-		{"a wrapped token that did not verify", wrapped(authn.ErrTokenInvalid), http.StatusBadRequest, errInvalidRequest},
-		{"a workload the host rejected", authn.ErrWorkloadRejected, http.StatusBadRequest, errInvalidRequest},
-		{"a wrapped workload the host rejected", wrapped(authn.ErrWorkloadRejected), http.StatusBadRequest, errInvalidRequest},
-		{"an invalid grant", authn.ErrInvalidGrant, http.StatusBadRequest, errInvalidGrant},
-		{"a wrapped invalid grant", wrapped(authn.ErrInvalidGrant), http.StatusBadRequest, errInvalidGrant},
-		{"an invalid target", authn.ErrInvalidTarget, http.StatusBadRequest, errInvalidTarget},
-		{"a wrapped invalid target", wrapped(authn.ErrInvalidTarget), http.StatusBadRequest, errInvalidTarget},
-		{"an unavailable dependency", authn.ErrUnavailable, http.StatusServiceUnavailable, errTemporarilyUnavail},
-		{"a wrapped unavailable dependency", wrapped(authn.ErrUnavailable), http.StatusServiceUnavailable, errTemporarilyUnavail},
-		{"no signing key", authn.ErrNoSigningKey, http.StatusServiceUnavailable, errTemporarilyUnavail},
-		{"a wrapped no signing key", wrapped(authn.ErrNoSigningKey), http.StatusServiceUnavailable, errTemporarilyUnavail},
+		{"an invalid request", grant.ErrInvalidRequest, http.StatusBadRequest, errInvalidRequest, ""},
+		{"a wrapped invalid request", wrapped(grant.ErrInvalidRequest), http.StatusBadRequest, errInvalidRequest, ""},
+		{"an invalid request that is also an unavailable dependency", fmt.Errorf("%w: %w", grant.ErrInvalidRequest, authn.ErrUnavailable), http.StatusBadRequest, errInvalidRequest, ""},
+		{"a token that did not verify", authn.ErrTokenInvalid, http.StatusBadRequest, errInvalidRequest, ""},
+		{"a wrapped token that did not verify", wrapped(authn.ErrTokenInvalid), http.StatusBadRequest, errInvalidRequest, ""},
+		{"a workload the host rejected", authn.ErrWorkloadRejected, http.StatusBadRequest, errInvalidRequest, ""},
+		{"a wrapped workload the host rejected", wrapped(authn.ErrWorkloadRejected), http.StatusBadRequest, errInvalidRequest, ""},
+		{"an invalid client", grant.ErrInvalidClient, http.StatusUnauthorized, errInvalidClient, ""},
+		{"a wrapped invalid client", wrapped(grant.ErrInvalidClient), http.StatusUnauthorized, errInvalidClient, ""},
+		{"an invalid client that is also throttled", fmt.Errorf("%w: %w", grant.ErrInvalidClient, &authn.ThrottledError{RetryAfter: 30 * time.Second}), http.StatusUnauthorized, errInvalidClient, "30"},
+		{"a throttled client", &authn.ThrottledError{RetryAfter: 1500 * time.Millisecond}, http.StatusUnauthorized, errInvalidClient, "2"},
+		{"a wrapped throttled client", wrapped(&authn.ThrottledError{RetryAfter: 30 * time.Second}), http.StatusUnauthorized, errInvalidClient, "30"},
+		{"a bare throttle sentinel", authn.ErrThrottled, http.StatusUnauthorized, errInvalidClient, ""},
+		{"an invalid grant", authn.ErrInvalidGrant, http.StatusBadRequest, errInvalidGrant, ""},
+		{"a wrapped invalid grant", wrapped(authn.ErrInvalidGrant), http.StatusBadRequest, errInvalidGrant, ""},
+		{"a revoked service session", authn.ErrSessionRevoked, http.StatusBadRequest, errInvalidGrant, ""},
+		{"a wrapped revoked service session", wrapped(authn.ErrSessionRevoked), http.StatusBadRequest, errInvalidGrant, ""},
+		{"an invalid target", authn.ErrInvalidTarget, http.StatusBadRequest, errInvalidTarget, ""},
+		{"a wrapped invalid target", wrapped(authn.ErrInvalidTarget), http.StatusBadRequest, errInvalidTarget, ""},
+		{"an unavailable dependency", authn.ErrUnavailable, http.StatusServiceUnavailable, errTemporarilyUnavail, ""},
+		{"a wrapped unavailable dependency", wrapped(authn.ErrUnavailable), http.StatusServiceUnavailable, errTemporarilyUnavail, ""},
+		{"no signing key", authn.ErrNoSigningKey, http.StatusServiceUnavailable, errTemporarilyUnavail, ""},
+		{"a wrapped no signing key", wrapped(authn.ErrNoSigningKey), http.StatusServiceUnavailable, errTemporarilyUnavail, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -709,8 +912,20 @@ func TestEveryRegisteredGrantErrorMapsToItsOAuthAnswer(t *testing.T) {
 			if body["error"] != c.wantError {
 				t.Errorf("error = %v, want %q", body["error"], c.wantError)
 			}
-			if logs := r.logs.String(); strings.Contains(logs, "level=ERROR") {
+			if c.wantError == errInvalidClient {
+				if got := rec.Header().Get("WWW-Authenticate"); got != `Basic realm="authn-token"` {
+					t.Errorf("WWW-Authenticate = %q, want the Basic challenge", got)
+				}
+			}
+			if got := rec.Header().Get("Retry-After"); got != c.wantRetry {
+				t.Errorf("Retry-After = %q, want %q", got, c.wantRetry)
+			}
+			logs := r.logs.String()
+			if strings.Contains(logs, "level=ERROR") {
 				t.Errorf("a sentinel error was logged as a handler defect:\n%s", logs)
+			}
+			if c.wantError == errInvalidClient && !strings.Contains(logs, "level=INFO") {
+				t.Errorf("an invalid client was not logged at Info:\n%s", logs)
 			}
 		})
 	}
@@ -795,7 +1010,7 @@ func TestAClaimsContributorDefectIsLoggedAtError(t *testing.T) {
 	m := r.mountToken()
 	r.goodServiceSecret()
 	rec := form(m, m.BaseIn("")+tokenPath, url.Values{
-		"grant_type":    {grantClientCredentials},
+		"grant_type":    {grant.ClientCredentials},
 		"client_id":     {string(account)},
 		"client_secret": {"spd_cs_whatever"},
 	})

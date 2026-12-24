@@ -175,7 +175,7 @@ func TestNoTokenReachesTheLogsMetricsOrErrors(t *testing.T) {
 	_, refresh := r.issueRefresh()
 
 	rec := form(m, m.BaseIn("")+tokenPath, url.Values{
-		"grant_type":    {grantClientCredentials},
+		"grant_type":    {grant.ClientCredentials},
 		"client_id":     {string(account)},
 		"client_secret": {secret},
 	})
@@ -188,7 +188,7 @@ func TestNoTokenReachesTheLogsMetricsOrErrors(t *testing.T) {
 		return "", "", time.Time{}, authn.ErrInvalidCredentials
 	}
 	bad := form(m, m.BaseIn("")+tokenPath, url.Values{
-		"grant_type":    {grantClientCredentials},
+		"grant_type":    {grant.ClientCredentials},
 		"client_id":     {string(account)},
 		"client_secret": {secret},
 	})

@@ -9,10 +9,7 @@ import (
 	"github.com/vislake/speed/pkg/authn/internal/grant"
 )
 
-const (
-	grantClientCredentials = "client_credentials"
-	grantRefreshToken      = "refresh_token"
-)
+const grantRefreshToken = "refresh_token"
 
 // Registrar records registrations and answers the grant list the token endpoint
 // would. It is safe for concurrent use.
@@ -29,8 +26,11 @@ func New() *Registrar {
 }
 
 // Handle records h for grantType. It panics on a duplicate, on a built-in grant
-// name and on a name outside the two grant constants.
+// name and on a name outside the three grant constants.
 func (r *Registrar) Handle(grantType string, h grant.Handler) {
+	if isBuiltIn(grantType) {
+		panic("granttest: " + grantType + " is a grant the endpoint implements itself")
+	}
 	if !registrable(grantType) {
 		panic("granttest: " + grantType + " is not a grant a module may register")
 	}
@@ -49,7 +49,7 @@ func (r *Registrar) Handle(grantType string, h grant.Handler) {
 func (r *Registrar) Grants() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := []string{grantClientCredentials, grantRefreshToken}
+	out := []string{grant.ClientCredentials, grantRefreshToken}
 	for grantType := range r.handlers {
 		if !slices.Contains(out, grantType) {
 			out = append(out, grantType)
@@ -67,7 +67,15 @@ func (r *Registrar) Handler(grantType string) (grant.Handler, bool) {
 	return h, ok
 }
 
+// isBuiltIn reports whether grantType names a grant the token endpoint
+// implements itself.
+func isBuiltIn(grantType string) bool {
+	return grantType == grant.ClientCredentials || grantType == grantRefreshToken
+}
+
 // registrable reports whether a module may register grantType.
 func registrable(grantType string) bool {
-	return grantType == grant.AuthorizationCode || grantType == grant.TokenExchange
+	return grantType == grant.AuthorizationCode ||
+		grantType == grant.TokenExchange ||
+		grantType == grant.ClientCredentials
 }

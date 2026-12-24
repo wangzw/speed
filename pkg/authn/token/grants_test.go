@@ -3,6 +3,8 @@ package token
 import (
 	"context"
 	"maps"
+	"net/http"
+	"net/url"
 	"slices"
 	"testing"
 
@@ -55,7 +57,7 @@ func TestHandlePanicsOutsideTheWindowOnARefusedNameOrADuplicate(t *testing.T) {
 	})
 
 	t.Run("a built-in name", func(t *testing.T) {
-		for _, name := range []string{grantClientCredentials, grantRefreshToken} {
+		for _, name := range []string{grant.ClientCredentials, grantRefreshToken} {
 			t.Run(name, func(t *testing.T) {
 				r := newRig(t)
 				r.p.openGrants()
@@ -87,7 +89,7 @@ func TestGrantsPanicsBeforeTheSealAndAnswersTheSortedSetAfter(t *testing.T) {
 
 	want := []string{
 		grant.AuthorizationCode,
-		grantClientCredentials,
+		grant.ClientCredentials,
 		grantRefreshToken,
 		grant.TokenExchange,
 	}
@@ -120,13 +122,35 @@ func TestTheModuleOpensTheGrantWindowInMigrateAndSealsItInStart(t *testing.T) {
 	}
 }
 
-// TestTheRegisteredGrantOperationValuesAreClosed pins the two metric values.
+// TestTheRegisteredGrantOperationValuesAreClosed pins the metric values of the
+// three registrable grant names.
 func TestTheRegisteredGrantOperationValuesAreClosed(t *testing.T) {
 	want := map[string]string{
 		grant.AuthorizationCode: "authorization-code",
 		grant.TokenExchange:     "token-exchange",
+		grant.ClientCredentials: "client-credentials",
 	}
 	if !maps.Equal(grantOperationValues, want) {
 		t.Errorf("grantOperationValues = %v, want %v", grantOperationValues, want)
+	}
+}
+
+// TestARegisteredGrantInvalidClientIsRecordedAsInvalid records the refused
+// client of a registered grant under its operation with the invalid outcome.
+func TestARegisteredGrantInvalidClientIsRecordedAsInvalid(t *testing.T) {
+	r := newRig(t)
+	collected := r.tokenMeter()
+	m := r.mountGrant(grant.AuthorizationCode, func(context.Context, grant.Request) (grant.Response, error) {
+		return grant.Response{}, grant.ErrInvalidClient
+	})
+
+	rec := form(m, m.BaseIn("")+tokenPath, url.Values{"grant_type": {grant.AuthorizationCode}})
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401: %s", rec.Code, rec.Body.String())
+	}
+	points := collectedPoints(t, collected)
+	want := [2]string{operationAuthorizationCode, outcomeInvalid}
+	if len(points) != 1 || points[want] != 1 {
+		t.Errorf("the counter reported %v, want %s/%s once", points, want[0], want[1])
 	}
 }

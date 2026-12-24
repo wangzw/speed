@@ -8,7 +8,24 @@ import (
 	"time"
 
 	"github.com/vislake/speed/pkg/authn"
+	speedhttp "github.com/vislake/speed/pkg/http"
 )
+
+// grantClientCredentials serves the client_credentials grant. It reads the
+// client authentication the token endpoint extracted and treats an absent
+// identifier or secret as a client that did not authenticate.
+func (p *product) grantClientCredentials(ctx context.Context) (speedhttp.Reply, error) {
+	credential := clientCredentialFrom(ctx)
+	if credential.id == "" || credential.secret == "" {
+		p.logCause(ctx, "the client presented no identifier or secret", slog.LevelInfo, nil)
+		return p.invalidClient(ctx, 0), nil
+	}
+	access, err := p.clientCredentials(ctx, credential.id, credential.secret)
+	if err != nil {
+		return p.answerGrantError(ctx, err), nil
+	}
+	return tokenSuccess(access, authn.RefreshToken{}, p.clock.Now()), nil
+}
 
 // clientCredentials authenticates a service account from the client identifier
 // and secret it presented and issues its access token. It is the

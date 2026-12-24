@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/grant"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
 	speedhttp "github.com/vislake/speed/pkg/http"
 )
@@ -30,12 +31,7 @@ const (
 	bearerType = "Bearer"
 )
 
-// The grant_type values the token endpoint accepts. The set is closed: authn is
-// not an OIDC provider and offers no others.
-const (
-	grantClientCredentials = "client_credentials"
-	grantRefreshToken      = "refresh_token"
-)
+const grantRefreshToken = "refresh_token"
 
 // The error member of the RFC 6749 §5.2 failure body; the set is closed and the
 // endpoint answers nothing else. The body never carries error_description.
@@ -77,17 +73,25 @@ func (p *product) mountTokenRoutes() {
 		formBody(revokeFormFields, false, revokeOperation.Handle(p.handleRevoke)))
 }
 
-// formBody reduces the body to the declared form fields and folds in a Basic
-// client credential, carrying the body's own fields to a registered grant; it
-// caps the body at formLimit and keeps the answers in the RFC 6749 §5.2 shape,
-// with unknown keys ignored and a repeated key keeping its first.
+// formBody reduces the body to the declared form fields and extracts the
+// client credential once for the token endpoint; it caps the body at formLimit
+// and keeps the answers in the RFC 6749 §5.2 shape, with unknown keys ignored
+// and a repeated key keeping its first. The body carried to a registered grant
+// keeps its own fields and never the Basic header's, while the typed input sees
+// the extracted credential.
 func formBody(fields []string, basicClient bool, next gin.HandlerFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		values := declaredForm(c, fields)
-		ctx := withGrantForm(c.Request.Context(), values)
+		body := declaredForm(c, fields)
+		ctx := withGrantForm(c.Request.Context(), body)
+		values := body
 		if basicClient {
-			values = values.Clone()
-			applyBasicCredential(c.GetHeader("Authorization"), values)
+			credential := extractClientCredential(c.GetHeader("Authorization"), body)
+			ctx = withClientCredential(ctx, credential)
+			values = body.Clone()
+			if credential.id != "" {
+				values.Set("client_id", credential.id)
+				values.Set("client_secret", credential.secret)
+			}
 		}
 		encoded := values.Encode()
 		c.Request.Body = io.NopCloser(strings.NewReader(encoded))
@@ -136,8 +140,8 @@ func mediaTypeOf(raw string) string {
 // are invalid_request; a grant_type outside the set is unsupported_grant_type.
 func (p *product) handleToken(ctx context.Context, in tokenIssueInput, meta *speedhttp.Meta) (speedhttp.Reply, error) {
 	switch in.GrantType {
-	case grantClientCredentials:
-		return p.grantClientCredentials(ctx, in)
+	case grant.ClientCredentials:
+		return p.grantClientCredentials(ctx)
 	case grantRefreshToken:
 		return p.grantRefreshToken(ctx, in)
 	case "":
@@ -148,22 +152,6 @@ func (p *product) handleToken(ctx context.Context, in tokenIssueInput, meta *spe
 		}
 		return oauthReply(http.StatusBadRequest, errUnsupportedGrantType), nil
 	}
-}
-
-// grantClientCredentials serves the client_credentials grant. The client
-// identifier is the account identifier and the secret is in the Basic header or
-// the form; both being absent is a client that did not authenticate.
-func (p *product) grantClientCredentials(ctx context.Context, in tokenIssueInput) (speedhttp.Reply, error) {
-	clientID, secret, ok := clientCredential(in)
-	if !ok {
-		p.logCause(ctx, "the client presented no identifier or secret", slog.LevelInfo, nil)
-		return p.invalidClient(ctx, 0), nil
-	}
-	access, err := p.clientCredentials(ctx, clientID, secret)
-	if err != nil {
-		return p.answerGrantError(ctx, err), nil
-	}
-	return tokenSuccess(access, authn.RefreshToken{}, p.clock.Now()), nil
 }
 
 func (p *product) grantRefreshToken(ctx context.Context, in tokenIssueInput) (speedhttp.Reply, error) {
@@ -177,23 +165,37 @@ func (p *product) grantRefreshToken(ctx context.Context, in tokenIssueInput) (sp
 	return tokenSuccess(access, refresh, p.clock.Now()), nil
 }
 
-func clientCredential(in tokenIssueInput) (string, string, bool) {
-	if in.ClientID == "" || in.ClientSecret == "" {
-		return "", "", false
-	}
-	return in.ClientID, in.ClientSecret, true
+// clientCredential is the client authentication one token endpoint request
+// carries, extracted once for the built-in grant and every registered grant.
+type clientCredential struct {
+	id     string
+	secret string
 }
 
-// applyBasicCredential writes the client credential of an Authorization: Basic
-// header over the form fields, since the endpoint reads the header before the
-// form; a header that does not hold leaves the form fields as sent.
-func applyBasicCredential(header string, values url.Values) {
-	id, secret, ok := basicCredential(header)
-	if !ok || id == "" {
-		return
+// extractClientCredential reads the client credential of a token endpoint
+// request: a usable Authorization: Basic header wins over the form's client_id
+// and client_secret, and with neither the fields are empty. A usable header
+// parses as Basic, decodes, holds a colon and has a non-empty identifier.
+func extractClientCredential(header string, form url.Values) clientCredential {
+	if id, secret, ok := basicCredential(header); ok && id != "" {
+		return clientCredential{id: id, secret: secret}
 	}
-	values.Set("client_id", id)
-	values.Set("client_secret", secret)
+	return clientCredential{id: form.Get("client_id"), secret: form.Get("client_secret")}
+}
+
+type clientCredentialKey struct{}
+
+// withClientCredential carries the extracted client authentication to the
+// handlers of the token endpoint.
+func withClientCredential(ctx context.Context, credential clientCredential) context.Context {
+	return context.WithValue(ctx, clientCredentialKey{}, credential)
+}
+
+// clientCredentialFrom returns the client authentication extracted for the
+// request the context belongs to.
+func clientCredentialFrom(ctx context.Context) clientCredential {
+	credential, _ := ctx.Value(clientCredentialKey{}).(clientCredential)
+	return credential
 }
 
 // basicCredential reads an HTTP Basic Authorization header as

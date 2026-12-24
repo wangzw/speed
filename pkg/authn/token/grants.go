@@ -23,6 +23,7 @@ const (
 var grantOperationValues = map[string]string{
 	grant.AuthorizationCode: operationAuthorizationCode,
 	grant.TokenExchange:     operationTokenExchange,
+	grant.ClientCredentials: operationClientCredentials,
 }
 
 var _ grant.Registrar = (*product)(nil)
@@ -39,7 +40,7 @@ const (
 
 // Handle registers h for grantType. It panics before Migrate opens the window,
 // after Start seals it, on a duplicate, on a built-in grant name and on a name
-// outside the two grant constants.
+// outside the three grant constants.
 func (p *product) Handle(grantType string, h grant.Handler) {
 	p.grantsMu.Lock()
 	defer p.grantsMu.Unlock()
@@ -53,10 +54,11 @@ func (p *product) Handle(grantType string, h grant.Handler) {
 			ModuleName, grantType))
 	}
 
-	switch grantType {
-	case grantClientCredentials, grantRefreshToken:
+	if grantType == grant.ClientCredentials || grantType == grantRefreshToken {
 		panic(fmt.Sprintf("%s: Handle(%q) names a grant the endpoint implements itself", ModuleName, grantType))
-	case grant.AuthorizationCode, grant.TokenExchange:
+	}
+	switch grantType {
+	case grant.AuthorizationCode, grant.TokenExchange, grant.ClientCredentials:
 	default:
 		panic(fmt.Sprintf("%s: Handle(%q) names a grant outside the set a module may register",
 			ModuleName, grantType))
@@ -94,7 +96,7 @@ func (p *product) sealGrants() {
 	p.grantsMu.Lock()
 	defer p.grantsMu.Unlock()
 	p.grantsPhase = grantsSealed
-	names := []string{grantClientCredentials, grantRefreshToken}
+	names := []string{grant.ClientCredentials, grantRefreshToken}
 	for grantType := range p.grantsHandlers {
 		names = append(names, grantType)
 	}
@@ -119,9 +121,12 @@ func (p *product) grantHandler(grantType string) (grant.Handler, bool) {
 func (p *product) serveRegisteredGrant(ctx context.Context, in tokenIssueInput, meta *speedhttp.Meta,
 	h grant.Handler,
 ) speedhttp.Reply {
+	credential := clientCredentialFrom(ctx)
 	response, err := h(ctx, grant.Request{
-		Form:   grantForm(ctx),
-		Client: authn.ClientInfo{IP: clientIP(meta), UserAgent: userAgentFrom(ctx)},
+		Form:         grantForm(ctx),
+		Client:       authn.ClientInfo{IP: clientIP(meta), UserAgent: userAgentFrom(ctx)},
+		ClientID:     credential.id,
+		ClientSecret: credential.secret,
 	})
 	if err != nil {
 		failure, _ := registeredGrantFailure(err)
@@ -175,7 +180,15 @@ func registeredGrantFailure(err error) (grantFailure, bool) {
 	case errors.Is(err, grant.ErrInvalidRequest), errors.Is(err, authn.ErrWorkloadRejected),
 		errors.Is(err, authn.ErrTokenInvalid):
 		return grantFailure{status: http.StatusBadRequest, code: errInvalidRequest}, true
-	case errors.Is(err, authn.ErrInvalidGrant):
+	case errors.Is(err, authn.ErrThrottled):
+		var throttled *authn.ThrottledError
+		if errors.As(err, &throttled) {
+			return grantFailure{status: http.StatusUnauthorized, code: errInvalidClient, retry: throttled.RetryAfter}, true
+		}
+		return grantFailure{status: http.StatusUnauthorized, code: errInvalidClient}, true
+	case errors.Is(err, grant.ErrInvalidClient):
+		return grantFailure{status: http.StatusUnauthorized, code: errInvalidClient}, true
+	case errors.Is(err, authn.ErrInvalidGrant), errors.Is(err, authn.ErrSessionRevoked):
 		return grantFailure{status: http.StatusBadRequest, code: errInvalidGrant}, true
 	case errors.Is(err, authn.ErrInvalidTarget):
 		return grantFailure{status: http.StatusBadRequest, code: errInvalidTarget}, true
@@ -197,6 +210,9 @@ func (p *product) answerRegisteredGrantError(ctx context.Context, err error) spe
 		p.logCause(ctx, "the token endpoint could not serve the request", slog.LevelWarn, err)
 	default:
 		p.logCause(ctx, "the registered grant refused the request", slog.LevelInfo, err)
+	}
+	if failure.code == errInvalidClient {
+		return p.invalidClient(ctx, failure.retry)
 	}
 	return oauthReply(failure.status, failure.code)
 }

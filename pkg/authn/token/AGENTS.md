@@ -89,9 +89,10 @@ The API is the package's godoc.
   route reduces the body to the declared form fields: the body is capped at 8 KiB,
   a body that is not a urlencoded form reads as no form, an extra parameter is
   ignored and a repeated key keeps its first value. A usable
-  `Authorization: Basic` header is folded into `client_id` and `client_secret`
-  first, into the endpoint's own typed input only. The entry point's binding
-  would refuse an unknown key with a problem
+  `Authorization: Basic` header is extracted once together with the form's
+  `client_id` and `client_secret`; the endpoint's typed input sees the
+  extracted credential, while a registered grant's `Form` stays the body's own
+  fields. The entry point's binding would refuse an unknown key with a problem
   document, which an OAuth client sending `token_type_hint` or `scope` could
   not read, and the answer has to stay the RFC 6749 §5.2 body.
 - **A bearer credential with a registered prefix goes to its registrant before
@@ -122,11 +123,22 @@ The API is the package's godoc.
   `Handle` from its own `Init`; `Start` seals the table, and `Grants` then
   answers the two built-ins and the registered names in ascending order.
   `Handle` panics outside that window, on a duplicate, on a built-in name and
-  on a name outside the two grant constants, because the metric's operation
-  values are a closed set. A registered grant takes no client authentication:
-  the endpoint hands it the request body's declared form fields, first value of
-  each and never the Basic header's, and the caller, writes the reply, maps its
-  error by sentinel and records `authorization-code` or `token-exchange`.
+  on a name outside the three grant constants (`authorization_code`,
+  `client_credentials`, the token-exchange URN); `client_credentials` is still a
+  built-in name here, so registering it panics as a built-in until
+  `authn.serviceaccount` removes the built-in in the unit that registers its
+  own. A registered grant receives the request's client authentication in
+  `ClientID` and `ClientSecret`: a usable `Authorization: Basic` header wins
+  over the form's `client_id` and `client_secret`, else the form's, else empty;
+  `Form` stays the body's declared fields only, first value of each and never
+  the Basic header's, and the endpoint does not check the credentials. The
+  built-in `client_credentials` grant reads its credential from the same
+  extraction. A handler's error maps by sentinel: `grant.ErrInvalidClient` and
+  `authn.ErrThrottled` answer 401 `invalid_client` with the Basic challenge,
+  the throttled one adding `Retry-After` in whole seconds rounded up;
+  `ErrSessionRevoked` and `ErrInvalidGrant` answer `invalid_grant`; the caller,
+  writes the reply, maps the remaining errors as the design states, and records
+  `authorization-code`, `token-exchange` or `client-credentials`.
 - **The key set is public; every other response is not.** `GET B/jwks.json`
   is registered through `mount.Public` and writes its own
   `Cache-Control: public, max-age=300` over the mounter's `no-store`, because
