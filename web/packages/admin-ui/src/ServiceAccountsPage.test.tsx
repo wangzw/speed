@@ -667,6 +667,63 @@ describe('ServiceAccountsPage', () => {
     await waitFor(() => expect(close).not.toHaveAttribute('aria-disabled'))
   })
 
+  it('asks to discard an unclosed service secret before closing the detail panel', async () => {
+    const user = userEvent.setup()
+    const { operations } = await seeded()
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    await user.type(
+      within(panel).getByLabelText(zhCN.serviceAccounts.secrets.labelLabel),
+      'ci',
+    )
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.secrets.issue,
+      }),
+    )
+    expect(
+      await within(panel).findByText('one-time-secret-value'),
+    ).toBeInTheDocument()
+    const close = within(panel).getByRole('button', {
+      name: fill(zhCN.serviceAccounts.detail.closeAria, {
+        name: ACCOUNT.display_name,
+      }),
+    })
+    await user.click(close)
+    const discard = await screen.findByRole('dialog', {
+      name: zhCN.serviceAccounts.secrets.discardTitle,
+    })
+    expect(discard).toHaveTextContent(
+      zhCN.serviceAccounts.secrets.discardMessage,
+    )
+    await user.click(
+      within(discard).getByRole('button', { name: zhCN.common.cancel }),
+    )
+    expect(
+      screen.getByRole('dialog', { name: ACCOUNT.display_name }),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByText('one-time-secret-value'),
+    ).toBeInTheDocument()
+
+    await user.click(close)
+    const discardAgain = await screen.findByRole('dialog', {
+      name: zhCN.serviceAccounts.secrets.discardTitle,
+    })
+    await user.click(
+      within(discardAgain).getByRole('button', {
+        name: zhCN.serviceAccounts.secrets.discardConfirm,
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: ACCOUNT.display_name }),
+      ).toBeNull(),
+    )
+    expect(screen.queryByText('one-time-secret-value')).toBeNull()
+  })
+
   it('has no axe violations', async () => {
     const { operations } = await seeded()
     renderWithProviders(<ServiceAccountsPage />, { operations })
@@ -715,6 +772,70 @@ describe('ServiceAccountsPage fix-round blocking cases', () => {
     observer.disconnect()
     expect(getCalls.filter((_, index) => index > 0)).toEqual([])
     expect(titleReads).not.toContain('—')
+  })
+
+  it('stops reading the deleted account secrets during the exit and shows no secrets load error', async () => {
+    enableThemeExitDuration()
+    const user = userEvent.setup()
+    const events: string[] = []
+    let deleted = false
+    const { operations } = await seeded((base) => ({
+      getServiceAccount: (id) => {
+        events.push(`get ${id} deleted=${deleted}`)
+        return deleted
+          ? Promise.reject({ status: 404, code: 'client.http.404' })
+          : base.getServiceAccount(id)
+      },
+      listServiceSecrets: (id) => {
+        events.push(`secrets ${id} deleted=${deleted}`)
+        return deleted
+          ? Promise.reject({ status: 404, code: 'client.http.404' })
+          : base.listServiceSecrets(id)
+      },
+      deleteServiceAccount: (input) => {
+        events.push(`delete ${input.id}`)
+        deleted = true
+        return base.deleteServiceAccount(input)
+      },
+    }))
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    await within(panel).findByText(zhCN.serviceAccounts.secrets.empty.title)
+    const seen = new Set<string>()
+    const observer = new MutationObserver(() => {
+      const text = panel.textContent ?? ''
+      for (const probe of [
+        zhCN.serviceAccounts.secrets.error.title,
+        zhCN.detail.notFound.title,
+        zhCN.serviceAccounts.secrets.loading,
+      ]) {
+        if (text.includes(probe)) {
+          seen.add(probe)
+        }
+      }
+    })
+    observer.observe(panel, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    })
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.delete.button,
+      }),
+    )
+    await confirmTwice(user)
+    await waitFor(
+      () =>
+        expect(
+          screen.queryByRole('dialog', { name: ACCOUNT.display_name }),
+        ).toBeNull(),
+      { timeout: 3000 },
+    )
+    observer.disconnect()
+    expect(events.filter((event) => event.includes('deleted=true'))).toEqual([])
+    expect(seen.has(zhCN.serviceAccounts.secrets.error.title)).toBe(false)
   })
 
   it('updates the panel baseline from the patch response before the refetch settles', async () => {
@@ -824,10 +945,136 @@ describe('ServiceAccountsPage fix-round blocking cases', () => {
     )
   })
 
+  it('renders the secrets section impersonation refusal text for issue and revoke in tenant mode', async () => {
+    const user = userEvent.setup()
+    const tenantAccount = { ...ACCOUNT, tenant: 'acme' }
+    const issueRefusal = vi.fn(() =>
+      Promise.reject({
+        status: 403,
+        code: 'authn.impersonation_restricted',
+        message: 'refused',
+        auth: true,
+      }),
+    )
+    const revokeRefusal = vi.fn(() =>
+      Promise.reject({
+        status: 403,
+        code: 'authn.impersonation_restricted',
+        message: 'refused',
+        auth: true,
+      }),
+    )
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenantServiceAccounts: () =>
+          Promise.resolve({ entries: [tenantAccount], next_cursor: '' }),
+        getTenantServiceAccount: () => Promise.resolve(tenantAccount),
+        listTenantServiceSecrets: () =>
+          Promise.resolve([
+            serviceSecretFixture({ id: 'sec-1', label: 'ci', status: 'active' }),
+          ]),
+        createTenantServiceSecret: issueRefusal,
+        revokeTenantServiceSecret: revokeRefusal,
+      }),
+    )
+    renderWithProviders(
+      <OrganizationAdminProvider
+        tenant="acme"
+        operations={operations}
+        hasFeature={() => true}
+        routes={organizationAdminRoutes}
+      >
+        <ServiceAccountsPage tenant="acme" />
+      </OrganizationAdminProvider>,
+      { operations },
+    )
+    await screen.findByText(tenantAccount.display_name)
+    const panel = await openDetail(user)
+    await user.type(
+      within(panel).getByLabelText(zhCN.serviceAccounts.secrets.labelLabel),
+      'ci',
+    )
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.secrets.issue,
+      }),
+    )
+    expect(
+      await within(panel).findByText(
+        zhCN.serviceAccounts.secrets.impersonationRestrictedIssue,
+      ),
+    ).toBeInTheDocument()
+    await user.click(
+      within(panel).getByRole('button', { name: '撤销密钥 ci' }),
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.serviceAccounts.secrets.revokeTitle,
+    })
+    await user.click(
+      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
+    )
+    expect(
+      await within(panel).findByText(
+        zhCN.serviceAccounts.secrets.impersonationRestrictedRevoke,
+      ),
+    ).toBeInTheDocument()
+  })
 })
 
 
 describe('ServiceAccountsPage fix-round test gaps', () => {
+  it('does not show the old secret value when the same account is reopened after a discard', async () => {
+    const user = userEvent.setup()
+    const { operations } = await seeded()
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    let panel = await openDetail(user)
+    await user.type(
+      within(panel).getByLabelText(zhCN.serviceAccounts.secrets.labelLabel),
+      'ci',
+    )
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.secrets.issue,
+      }),
+    )
+    expect(
+      await within(panel).findByText('one-time-secret-value'),
+    ).toBeInTheDocument()
+    await user.click(
+      within(panel).getByRole('button', {
+        name: fill(zhCN.serviceAccounts.detail.closeAria, {
+          name: ACCOUNT.display_name,
+        }),
+      }),
+    )
+    const discard = await screen.findByRole('dialog', {
+      name: zhCN.serviceAccounts.secrets.discardTitle,
+    })
+    await user.click(
+      within(discard).getByRole('button', {
+        name: zhCN.serviceAccounts.secrets.discardConfirm,
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: ACCOUNT.display_name }),
+      ).toBeNull(),
+    )
+    panel = await openDetail(user)
+    expect(
+      within(panel).queryByText('one-time-secret-value'),
+    ).toBeNull()
+    expect(
+      within(panel).queryByRole('button', {
+        name: fill(zhCN.serviceAccounts.secrets.closeAria, {
+          account: ACCOUNT.display_name,
+          label: 'ci',
+        }),
+      }),
+    ).toBeNull()
+  })
+
   it('renders the not-found placeholder when the detail read answers 404', async () => {
     const user = userEvent.setup()
     const { operations } = await seeded(() => ({
@@ -904,6 +1151,34 @@ describe('ServiceAccountsPage fix-round test gaps', () => {
         screen.queryByRole('dialog', { name: ACCOUNT.display_name }),
       ).toBeNull(),
     )
+  })
+
+  it('keeps the detail panel busy for a secret issue in flight', async () => {
+    const user = userEvent.setup()
+    const pending = deferred<ReturnType<typeof serviceSecretFixture>>()
+    const { operations } = await seeded(() => ({
+      createServiceSecret: () => pending.promise,
+    }))
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.secrets.issue,
+      }),
+    )
+    const close = within(panel).getByRole('button', {
+      name: fill(zhCN.serviceAccounts.detail.closeAria, {
+        name: ACCOUNT.display_name,
+      }),
+    })
+    await waitFor(() => expect(close).toHaveAttribute('aria-disabled', 'true'))
+    await user.click(close)
+    expect(panel).toBeInTheDocument()
+    await act(async () => {
+      pending.resolve(serviceSecretFixture({ secret: 'held' }))
+    })
+    await waitFor(() => expect(close).not.toHaveAttribute('aria-disabled'))
   })
 
   it('closes the detail panel after a delete and hands focus to the next row', async () => {

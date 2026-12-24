@@ -34,6 +34,8 @@ export interface WriteFeedbackRegionProps {
    * missing two-step verification and points at the host's account settings.
    */
   readonly mfaRelogin?: () => void
+  /** Translated texts replacing the global resolver for specific codes. */
+  readonly codeTexts?: Readonly<Record<string, string>>
 }
 
 /** The console's feedback region: one scope's slot rendered with its resolver. */
@@ -42,6 +44,7 @@ export function WriteFeedbackRegion({
   sx,
   ssoRelogin,
   mfaRelogin,
+  codeTexts,
 }: WriteFeedbackRegionProps) {
   const resolve = useAdminUiErrorText()
   const { t } = useAdminUiTranslation()
@@ -65,11 +68,13 @@ export function WriteFeedbackRegion({
           ? t('stepUp.mfaEnrollRequired')
           : resolve(code)
     : resolve
+  const resolveForRegion = (code: string): string =>
+    codeTexts?.[code] ?? shownResolve(code)
   return (
     <>
       <SharedWriteFeedbackRegion
         outcome={outcome}
-        resolve={shownResolve}
+        resolve={resolveForRegion}
         sx={sx}
       />
       {ssoRefused && ssoRelogin !== undefined && (

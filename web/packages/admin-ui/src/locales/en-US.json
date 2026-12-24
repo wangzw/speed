@@ -1159,6 +1159,63 @@
       "message": "Deleting the service account removes its service secrets and role bindings together and cannot be undone.",
       "confirmLabel": "Delete service account",
       "saved": "Service account \"{{name}}\" deleted"
+    },
+    "secrets": {
+      "title": "Service secrets",
+      "loading": "Loading service secrets",
+      "retry": "Retry",
+      "error": {
+        "title": "Service secrets could not be loaded",
+        "description": "This content didn't load. Try again shortly."
+      },
+      "empty": {
+        "title": "No service secrets",
+        "description": "This service account has no service secret."
+      },
+      "column": {
+        "label": "Label",
+        "issuer": "Issuer",
+        "created": "Created",
+        "expires": "Expires",
+        "lastUsed": "Last used",
+        "status": "Status",
+        "actions": "Actions"
+      },
+      "status": {
+        "active": "Active",
+        "expired": "Expired",
+        "revoked": "Revoked",
+        "other": "Unknown"
+      },
+      "neverExpires": "Never expires",
+      "neverUsed": "Never used",
+      "labelLabel": "Label",
+      "expiryLabel": "Expiry (optional)",
+      "expiryHelper": "Enter a local date and time in the display time zone; leave empty for no expiry.",
+      "issue": "Issue secret",
+      "issued": "Service secret \"{{label}}\" issued for service account \"{{account}}\"",
+      "issuedUnnamed": "A service secret was issued for service account \"{{account}}\"",
+      "handedOver": "Service secret \"{{label}}\" (shown once):",
+      "copy": "Copy service secret",
+      "close": "Close",
+      "closeAria": "Close the service secret \"{{label}}\" panel for service account \"{{account}}\"",
+      "discardTitle": "Discard the open service secret",
+      "discardMessage": "Closing the service account details discards this secret that is shown only once.",
+      "discardConfirm": "Discard",
+      "revoke": "Revoke",
+      "revokeAria": "Revoke secret {{label}}",
+      "revokeTitle": "Revoke service secret",
+      "revokeMessage": "Revoke the service secret \"{{label}}\". The secret and the access tokens it exchanged for stop working immediately.",
+      "revoked": "Service secret \"{{label}}\" revoked",
+      "revokeAriaUnnamed": "Revoke the secret created {{created}}",
+      "revokeMessageUnnamed": "Revoke the secret created {{created}}. The secret and the access tokens it exchanged for stop working immediately.",
+      "revokedUnnamed": "The secret created {{created}} was revoked",
+      "handedOverUnnamed": "New service secret (shown once):",
+      "closeAriaUnnamed": "Close the newly issued service secret panel for service account \"{{account}}\", created {{created}}",
+      "expiryOutOfRange": "This time is out of the accepted range. Check the date and time.",
+      "expiryTimeUnavailable": "This time doesn't exist in the current time zone. Choose another time.",
+      "impersonationRestrictedIssue": "A service secret cannot be issued while impersonating another account. End the impersonation, then issue it for this service account again.",
+      "impersonationRestrictedRevoke": "A service secret cannot be revoked while impersonating another account. End the impersonation, then revoke it for this service account again."
     }
   },
   "sessions": {

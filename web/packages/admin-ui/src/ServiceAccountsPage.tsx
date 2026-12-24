@@ -5,6 +5,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import Box from '@mui/material/Box'
 import Skeleton from '@mui/material/Skeleton'
 import TextField from '@mui/material/TextField'
@@ -43,6 +44,8 @@ import { StepUpChallenge } from './internal/step-up-challenge.js'
 import { useAdminUiTranslation } from './internal/translation.js'
 import { WriteFeedbackRegion } from './internal/write-feedback.js'
 import { useServiceAccountOperations } from './internal/service-account-operations.js'
+import { ServiceAccountSecretsSection } from './internal/service-account-secrets.js'
+import type { ServiceAccountSecretNotice } from './internal/service-account-secrets.js'
 import type {
   AdminCreateServiceAccountInput,
   AdminServiceAccount,
@@ -262,6 +265,7 @@ function ServiceAccountDetailWrites({
   onDeleted,
   onDeleteStart,
   onDeleteFailed,
+  children,
 }: {
   readonly tenant?: string
   readonly account: AdminServiceAccount
@@ -270,6 +274,7 @@ function ServiceAccountDetailWrites({
   readonly onDeleted: (name: string) => void
   readonly onDeleteStart: () => void
   readonly onDeleteFailed: () => void
+  readonly children?: ReactNode
 }) {
   const { t } = useAdminUiTranslation()
   const operations = useServiceAccountOperations(tenant)
@@ -410,6 +415,8 @@ function ServiceAccountDetailWrites({
         <WriteFeedbackRegion outcome={feedback.status.outcome} />
       </Box>
 
+      {children}
+
       <Box sx={{ mt: 2 }}>
         <Typography component="h3" variant="subtitle1" sx={{ mb: 1 }}>
           {t('serviceAccounts.delete.title')}
@@ -461,6 +468,8 @@ export function ServiceAccountsPage({
   const [selectedId, setSelectedId] = useState('')
   const [detailOpen, setDetailOpen] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
+  const [oneTimeSecret, setOneTimeSecret] = useState<ServiceAccountSecretNotice | null>(null)
+  const [discardSecretOpen, setDiscardSecretOpen] = useState(false)
   const [accountSnapshot, setAccountSnapshot] = useState<AdminServiceAccount | null>(null)
   const [deleteInFlight, setDeleteInFlight] = useState(false)
   const [deleteLanded, setDeleteLanded] = useState(false)
@@ -477,6 +486,7 @@ export function ServiceAccountsPage({
   const listWrite = useWriteFeedback()
   const nameWrite = useWriteFeedback()
   const statusWrite = useWriteFeedback()
+  const secretsWrite = useWriteFeedback()
   const deleteWrite = useWriteFeedback()
   const detailFeedback: DetailFeedback = {
     name: nameWrite,
@@ -513,7 +523,10 @@ export function ServiceAccountsPage({
   )
 
   const detailBusy =
-    nameWrite.pending || statusWrite.pending || deleteWrite.pending
+    nameWrite.pending ||
+    statusWrite.pending ||
+    secretsWrite.pending ||
+    deleteWrite.pending
 
   useEffect(() => {
     if (pendingDeleteClose && !detailBusy) {
@@ -549,12 +562,14 @@ export function ServiceAccountsPage({
 
   function openDetail(id: string, trigger: HTMLButtonElement): void {
     detailTrigger.current = trigger
+    setOneTimeSecret(null)
     setAccountSnapshot(null)
     setDeleteInFlight(false)
     setDeleteLanded(false)
     setPendingDeleteClose(false)
     nameWrite.reset()
     statusWrite.reset()
+    secretsWrite.reset()
     deleteWrite.reset()
     detailOrder.current = (accounts.data?.entries ?? []).map((row) => row.id)
     setSelectedId(id)
@@ -581,9 +596,18 @@ export function ServiceAccountsPage({
     }
   }
 
+  function requestDetailClose(): void {
+    if (oneTimeSecret !== null) {
+      setDiscardSecretOpen(true)
+      return
+    }
+    setDetailOpen(false)
+  }
+
   function accountDeleted(name: string): void {
     deleteSuccess.current = t('serviceAccounts.delete.saved', { name })
     deletedId.current = selectedId
+    setOneTimeSecret(null)
     setDeleteInFlight(false)
     setDeleteLanded(true)
     setPendingDeleteClose(true)
@@ -593,7 +617,9 @@ export function ServiceAccountsPage({
     setSelectedId('')
     nameWrite.reset()
     statusWrite.reset()
+    secretsWrite.reset()
     deleteWrite.reset()
+    setOneTimeSecret(null)
     setAccountSnapshot(null)
     setDeleteInFlight(false)
     setDeleteLanded(false)
@@ -825,7 +851,7 @@ export function ServiceAccountsPage({
         title={detailName}
         busy={detailBusy}
         closeLabel={t('serviceAccounts.detail.closeAria', { name: detailName })}
-        onClose={() => setDetailOpen(false)}
+        onClose={requestDetailClose}
         onExited={detailExited}
       >
         {selectedId !== '' && (
@@ -924,13 +950,38 @@ export function ServiceAccountsPage({
                   setDeleteInFlight(true)
                 }}
                 onDeleteFailed={() => setDeleteInFlight(false)}
-              />
+              >
+                <ServiceAccountSecretsSection
+                  operations={operations}
+                  accountId={selectedId}
+                  accountName={displayNameOfAccount(displayedAccount, '', t)}
+                  feedback={secretsWrite}
+                  oneTimeSecret={oneTimeSecret}
+                  onIssued={setOneTimeSecret}
+                  onCloseOneTime={() => setOneTimeSecret(null)}
+                  readEnabled={!deleteInFlight && !deleteLanded}
+                />
+              </ServiceAccountDetailWrites>
             )}
           </>
         )}
       </SidePanel>
 
       <PendingConfirmDialog state={confirm} cancelLabel={t('common.cancel')} />
+
+      <ConfirmDialog
+        open={discardSecretOpen}
+        title={t('serviceAccounts.secrets.discardTitle')}
+        message={t('serviceAccounts.secrets.discardMessage')}
+        confirmLabel={t('serviceAccounts.secrets.discardConfirm')}
+        cancelLabel={t('common.cancel')}
+        onConfirm={() => {
+          setDiscardSecretOpen(false)
+          setOneTimeSecret(null)
+          setDetailOpen(false)
+        }}
+        onCancel={() => setDiscardSecretOpen(false)}
+      />
     </Box>
   )
 }
