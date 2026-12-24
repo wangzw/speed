@@ -20,7 +20,6 @@ import {
   FormField,
   FormLayout,
   ListSkeleton,
-  OneTimeValuePanel,
   PRIMARY_COLUMN_MAX_WIDTH,
   RefreshButton,
   SectionCard,
@@ -53,7 +52,6 @@ import {
   PendingConfirmDialog,
   usePendingConfirm,
 } from './internal/confirm.js'
-import type { PendingConfirmState } from './internal/confirm.js'
 import { useAdminHasFeature } from './internal/features.js'
 import { identifierPrefix } from './internal/identifier-prefix.js'
 import { useAdminSession } from './internal/session.js'
@@ -65,8 +63,6 @@ import { ADMIN_UI_NAMESPACE } from './resources.js'
 import { AdminPageHeader } from './internal/page-header.js'
 import type {
   AdminAccount,
-  AdminAccountSecret,
-  AdminAccountSecretCreated,
   AdminAccountSession,
   AdminAccountFactor,
   AdminCreateAccountInput,
@@ -83,20 +79,12 @@ const FILTER_STATUSES = ['active', 'disabled', 'deleted'] as const
 
 const ACCOUNTS_PAGE_SIZE = 100
 
-interface OneTimeSecret {
-  readonly accountId: string
-  readonly accountName: string
-  readonly label: string
-  readonly secret: string
-}
-
 interface AccountDetailFeedback {
   readonly status: WriteFeedback
   readonly mfa: WriteFeedback
   readonly patch: WriteFeedback
   readonly password: WriteFeedback
   readonly addIdentifier: WriteFeedback
-  readonly createSecret: WriteFeedback
 }
 
 /** Focus on the body or a detached node also counts as caused by the removal. */
@@ -151,7 +139,7 @@ export interface AccountsPageProps {
 }
 
 /** AccountsPage lists, creates and edits platform accounts and their
- * factors, secrets and sessions. */
+ * factors and sessions. */
 export function AccountsPage({
   extraColumns,
   attributeFields,
@@ -163,7 +151,6 @@ export function AccountsPage({
   const session = useAdminSession()
   const hasFeature = useAdminHasFeature()
   const factorsPresent = hasFeature('authn.admin.factors')
-  const secretsPresent = hasFeature('authn.admin.secrets')
   const sessionsPresent = hasFeature('authn.admin.sessions')
   const gate = useStepUpGate<() => void>(
     (retry) => retry(),
@@ -189,14 +176,10 @@ export function AccountsPage({
   const [detailOpen, setDetailOpen] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
   const [identifierToRemove, setIdentifierToRemove] = useState('')
-  // The one-time secret is page state, not scope state: a scope reset must
-  // not drop its only copy, and the display outlives the panel content.
-  const [oneTimeSecret, setOneTimeSecret] = useState<OneTimeSecret | null>(null)
   // A discard-confirmed close unmounts the panel's own close control with it,
   // so the page restores focus to the opener once the panel has exited.
   const createTrigger = useRef<HTMLButtonElement | null>(null)
   const detailTrigger = useRef<HTMLButtonElement | null>(null)
-  const [discardSecretOpen, setDiscardSecretOpen] = useState(false)
   // Written after `onExited`: the page behind an open modal is aria-hidden,
   // so a notice written then would never be announced.
   const createSuccess = useRef<string | null>(null)
@@ -223,7 +206,6 @@ export function AccountsPage({
     readonly row: HTMLElement | null
   } | null>(null)
   const sessionsHeading = useRef<HTMLHeadingElement | null>(null)
-  const [revokingSecretId, setRevokingSecretId] = useState<string | null>(null)
 
   const listWrite = useWriteFeedback()
   const detailStatusWrite = useWriteFeedback()
@@ -231,9 +213,7 @@ export function AccountsPage({
   const detailPatchWrite = useWriteFeedback()
   const detailPasswordWrite = useWriteFeedback()
   const detailAddIdentifierWrite = useWriteFeedback()
-  const detailCreateSecretWrite = useWriteFeedback()
   const detailActionWrite = useWriteFeedback()
-  const detailSecretWrite = useWriteFeedback()
   const detailSessionWrite = useWriteFeedback()
   const detailIdentifierRemoveWrite = useWriteFeedback()
 
@@ -302,7 +282,6 @@ export function AccountsPage({
   const deleteAccount = operations.useDeleteAccount()
   const resetMFA = operations.useResetMFA()
   const revokeSessions = operations.useRevokeAccountSessions()
-  const revokeSecret = operations.useRevokeSecret()
   const revokeSession = operations.useRevokeSession()
   const removeIdentifier = operations.useRemoveIdentifier()
 
@@ -320,7 +299,6 @@ export function AccountsPage({
     patch: detailPatchWrite,
     password: detailPasswordWrite,
     addIdentifier: detailAddIdentifierWrite,
-    createSecret: detailCreateSecretWrite,
   }
 
   const detailBusy =
@@ -329,9 +307,7 @@ export function AccountsPage({
     detailPatchWrite.pending ||
     detailPasswordWrite.pending ||
     detailAddIdentifierWrite.pending ||
-    detailCreateSecretWrite.pending ||
     detailActionWrite.pending ||
-    detailSecretWrite.pending ||
     detailSessionWrite.pending ||
     detailIdentifierRemoveWrite.pending
 
@@ -341,10 +317,6 @@ export function AccountsPage({
   }
 
   function requestDetailClose(): void {
-    if (oneTimeSecret !== null) {
-      setDiscardSecretOpen(true)
-      return
-    }
     setDetailOpen(false)
   }
 
@@ -356,14 +328,11 @@ export function AccountsPage({
     detailPatchWrite.reset()
     detailPasswordWrite.reset()
     detailAddIdentifierWrite.reset()
-    detailCreateSecretWrite.reset()
     detailActionWrite.reset()
-    detailSecretWrite.reset()
     detailSessionWrite.reset()
     detailIdentifierRemoveWrite.reset()
     sessionRevokeFocus.current = null
     setRevokingSessionId(null)
-    setRevokingSecretId(null)
     const trigger = detailTrigger.current
     detailTrigger.current = null
     if (trigger !== null && trigger.isConnected) {
@@ -497,29 +466,6 @@ export function AccountsPage({
         },
         selectedIdentity,
         { loginIdentifier: identifier },
-      )
-    })
-  }
-
-  function revokeOneSecret(row: AdminAccountSecret): Promise<void> {
-    setRevokingSecretId(row.id)
-    return detailSecretWrite.run(async () => {
-      try {
-        await revokeSecret.mutateAsync({ id: selectedId, secret: row.id })
-      } catch (error) {
-        if (gate.intercept(error, () => void revokeOneSecret(row))) {
-          return null
-        }
-        throw error
-      }
-      return accountNotice(
-        t,
-        {
-          named: 'accounts.secretRevoked',
-          unnamed: 'accounts.secretRevokedUnnamed',
-        },
-        selectedIdentity,
-        { label: row.label },
       )
     })
   }
@@ -829,11 +775,6 @@ export function AccountsPage({
       setRevokingSessionId(null)
     }
   }, [detailSessionWrite.pending])
-  useEffect(() => {
-    if (!detailSecretWrite.pending) {
-      setRevokingSecretId(null)
-    }
-  }, [detailSecretWrite.pending])
   const pending = accounts.isPending && rows === undefined
   const hasNextPage =
     accounts.data !== undefined && accounts.data.next_cursor !== ''
@@ -1176,23 +1117,10 @@ export function AccountsPage({
                 account={account.data}
                 feedback={detailFeedback}
                 attributeFields={attributeFields}
-                oneTimeSecret={oneTimeSecret}
-                onSecretCreated={setOneTimeSecret}
-                onCloseSecret={() => setOneTimeSecret(null)}
               />
             )}
 
             {factorsPresent && <AccountFactorsSection accountId={selectedId} />}
-
-            {secretsPresent && (
-              <AccountSecretsSection
-                accountId={selectedId}
-                feedback={detailSecretWrite}
-                revokingSecretId={revokingSecretId}
-                confirm={confirm}
-                onRevoke={revokeOneSecret}
-              />
-            )}
 
             {sessionsPresent && (
               <>
@@ -1292,20 +1220,6 @@ export function AccountsPage({
 
       <PendingConfirmDialog state={confirm} cancelLabel={t('common.cancel')} />
 
-      <ConfirmDialog
-        open={discardSecretOpen}
-        title={t('accounts.createSecret.discardTitle')}
-        message={t('accounts.createSecret.discardMessage')}
-        confirmLabel={t('accounts.createSecret.discardConfirm')}
-        cancelLabel={t('common.cancel')}
-        onConfirm={() => {
-          setDiscardSecretOpen(false)
-          setOneTimeSecret(null)
-          setDetailOpen(false)
-        }}
-        onCancel={() => setDiscardSecretOpen(false)}
-      />
-
       {session !== null && (
         <StepUpChallenge
           open={gate.open}
@@ -1397,128 +1311,6 @@ function AccountFactorsSection({ accountId }: { readonly accountId: string }) {
   )
 }
 
-function AccountSecretsSection({
-  accountId,
-  feedback,
-  revokingSecretId,
-  confirm,
-  onRevoke,
-}: {
-  readonly accountId: string
-  readonly feedback: WriteFeedback
-  readonly revokingSecretId: string | null
-  readonly confirm: PendingConfirmState
-  readonly onRevoke: (row: AdminAccountSecret) => Promise<void>
-}) {
-  const { t } = useAdminUiTranslation()
-  const formatTime = useFormatInstant()
-  const operations = useAdminOperations()
-  const secrets = operations.useAccountSecrets({ id: accountId })
-  const columns: DataTableColumn<AdminAccountSecret>[] = [
-    {
-      id: 'label',
-      header: t('accounts.secrets.column.label'),
-      cellWrap: 'nowrap',
-      cell: (row) => (
-        <Typography
-          variant="body2"
-          noWrap
-          sx={primaryColumnMaxWidthSx}
-          title={row.label}
-        >
-          {row.label}
-        </Typography>
-      ),
-    },
-    {
-      id: 'expires',
-      header: t('accounts.secrets.column.expires'),
-      priority: 'low',
-      cellWrap: 'nowrap',
-      cell: (row) =>
-        row.expires_at === null
-          ? t('accounts.secrets.neverExpires')
-          : formatTime(row.expires_at),
-    },
-    {
-      id: 'state',
-      header: t('accounts.secrets.column.state'),
-      priority: 'high',
-      cellWrap: 'nowrap',
-      cell: (row) =>
-        row.revoked ? t('accounts.secrets.revoked') : t('accounts.secrets.active'),
-    },
-    {
-      id: 'actions',
-      align: 'right',
-      header: t('accounts.secrets.column.actions'),
-      cellWrap: 'nowrap',
-      cell: (row) => (
-        <ActionButton
-          type="button"
-          size="small"
-          tone="danger"
-          aria-label={t('accounts.secrets.revokeAria', { label: row.label })}
-          busy={feedback.pending && revokingSecretId === row.id}
-          unavailable={
-            row.revoked ||
-            (feedback.pending && revokingSecretId !== row.id)
-          }
-          unavailableReason={
-            row.revoked ? t('accounts.secrets.revokeUnavailable') : undefined
-          }
-          onClick={() =>
-            confirm.ask({
-              title: t('accounts.secrets.revokeTitle'),
-              message: t('accounts.secrets.revokeMessage', { label: row.label }),
-              confirmLabel: t('common.confirm'),
-              run: () => void onRevoke(row),
-            })
-          }
-        >
-          {t('accounts.secrets.revoke')}
-        </ActionButton>
-      ),
-    },
-  ]
-  return (
-    <>
-      <Typography component="h3" variant="subtitle1" sx={{ mt: 2, mb: 1 }}>
-        {t('accounts.secrets.title')}
-      </Typography>
-      <AdminAsyncSection
-        pending={secrets.isPending && secrets.data === undefined}
-        payload={secrets.data}
-        error={secrets.error}
-        refreshing={secrets.isFetching}
-        empty={secrets.data !== undefined && secrets.data.length === 0}
-        headingLevel="h3"
-        loading={
-          <ListSkeleton
-            label={t('accounts.secrets.loading')}
-            rows={[<Skeleton key="a" variant="text" width="48%" />]}
-          />
-        }
-        errorState={{
-          title: t('accounts.secrets.error.title'),
-          description: t('accounts.secrets.error.description'),
-          retryLabel: t('accounts.secrets.retry'),
-          onRetry: () => void secrets.refetch(),
-        }}
-        emptyState={{
-          title: t('accounts.secrets.empty.title'),
-          description: t('accounts.secrets.empty.description'),
-        }}
-      >
-        {(settled) => (
-          <DataTable rows={settled} columns={columns} rowKey={(row) => row.id} />
-        )}
-      </AdminAsyncSection>
-      <WriteFeedbackRegion outcome={feedback.outcome} sx={{ mb: 2 }} />
-    </>
-  )
-}
-
 function parseStringMap(text: string): Record<string, string> | null {
   try {
     const parsed: unknown = JSON.parse(text)
@@ -1557,7 +1349,6 @@ function withAttributeValue(text: string, key: string, value: string): string {
 type VerifiedVia = '' | 'admin' | 'import-unverified'
 
 type CreateAccountFields = {
-  kind: 'user' | 'service'
   displayName: string
   username: string
   email: string
@@ -1570,7 +1361,6 @@ type CreateAccountFields = {
 }
 
 const CREATE_ACCOUNT_DEFAULTS: CreateAccountFields = {
-  kind: 'user',
   displayName: '',
   username: '',
   email: '',
@@ -1588,13 +1378,7 @@ type CreateAccountMutation = UseMutationResult<
   AdminCreateAccountInput
 >
 
-function createFailureKey(
-  kind: CreateAccountFields['kind'],
-  code: string,
-): string | null {
-  if (kind !== 'user') {
-    return null
-  }
+function createFailureKey(code: string): string | null {
   switch (code) {
     case 'authn.username_taken':
       return 'accounts.create.usernameTaken'
@@ -1622,7 +1406,6 @@ function AccountCreateForm({
 }) {
   const { t } = useAdminUiTranslation()
   const usernameInput = useRef<HTMLInputElement | null>(null)
-  const kindMenu = useInertSelectMenu()
   const emailViaMenu = useInertSelectMenu()
   const phoneViaMenu = useInertSelectMenu()
 
@@ -1643,21 +1426,18 @@ function AccountCreateForm({
   const watched = form.watch()
   const namesAnAccount =
     watched.displayName.trim() !== '' &&
-    (watched.kind === 'service' || watched.username.trim() !== '')
+    watched.username.trim() !== ''
   const submitUnavailableKey =
     watched.displayName.trim() === ''
       ? 'accounts.create.submitUnavailable'
-      : watched.kind !== 'service' && watched.username.trim() === ''
+      : watched.username.trim() === ''
         ? 'accounts.create.usernameUnavailable'
         : undefined
 
   const onSubmit: SubmitHandler<CreateAccountFields> = (values) => {
     const username = values.username.trim()
     const phone = values.phone.trim()
-    if (
-      values.displayName.trim() === '' ||
-      (values.kind !== 'service' && username === '')
-    ) {
+    if (values.displayName.trim() === '' || username === '') {
       feedback.reset()
       form.clearErrors('username')
       return
@@ -1669,7 +1449,7 @@ function AccountCreateForm({
       let created: AdminAccount
       try {
         created = await createAccount.mutateAsync({
-          kind: values.kind,
+          kind: 'user',
           ...(values.displayName === '' ? {} : { display_name: values.displayName }),
           ...(username === '' ? {} : { username }),
           ...(values.email === '' ? {} : { email: values.email }),
@@ -1681,7 +1461,7 @@ function AccountCreateForm({
           ...(values.mfaRequired ? { mfa_required: true } : {}),
         })
       } catch (error) {
-        const key = createFailureKey(values.kind, errorCodeOf(error))
+        const key = createFailureKey(errorCodeOf(error))
         if (key === null) {
           throw error
         }
@@ -1723,22 +1503,6 @@ function AccountCreateForm({
           </ActionButton>
         }
       >
-        <FormField
-          name="kind"
-          render={({ field }) => (
-            <TextField
-              {...field}
-              select
-              slotProps={{ select: kindMenu }}
-              size="small"
-              fullWidth
-              label={t('accounts.create.kindLabel')}
-            >
-              <MenuItem value="user">{t('accounts.create.kind.user')}</MenuItem>
-              <MenuItem value="service">{t('accounts.create.kind.service')}</MenuItem>
-            </TextField>
-          )}
-        />
         <FormField
           name="displayName"
           render={({ field }) => (
@@ -1987,53 +1751,19 @@ function AccountCreatePanel({
   )
 }
 
-function OneTimeSecretNotice({
-  notice,
-  onClose,
-}: {
-  readonly notice: OneTimeSecret
-  readonly onClose: () => void
-}) {
-  const { t } = useAdminUiTranslation()
-  return (
-    <Box sx={{ mt: 1 }}>
-      <OneTimeValuePanel
-        message={t('accounts.createSecret.handedOver', {
-          label: notice.label,
-        })}
-        value={notice.secret}
-        copyLabel={t('accounts.createSecret.copy')}
-        closeLabel={t('accounts.createSecret.close')}
-        closeAriaLabel={t('accounts.createSecret.closeAria', {
-          name: notice.accountName,
-          label: notice.label,
-        })}
-        onClose={onClose}
-      />
-    </Box>
-  )
-}
-
 function AccountDetailWrites({
   account,
   feedback,
   attributeFields,
-  oneTimeSecret,
-  onSecretCreated,
-  onCloseSecret,
 }: {
   readonly account: AdminAccount
   readonly feedback: AccountDetailFeedback
   readonly attributeFields?: readonly AccountsPageAttributeField[]
-  readonly oneTimeSecret: OneTimeSecret | null
-  readonly onSecretCreated: (notice: OneTimeSecret) => void
-  readonly onCloseSecret: () => void
 }) {
   const { t } = useAdminUiTranslation()
   const operations = useAdminOperations()
   const hasFeature = useAdminHasFeature()
   const factorsPresent = hasFeature('authn.admin.factors')
-  const secretsPresent = hasFeature('authn.admin.secrets')
   const session = useAdminSession()
   const gate = useStepUpGate<() => void>(
     (retry) => retry(),
@@ -2048,7 +1778,6 @@ function AccountDetailWrites({
   const setMfaRequired = operations.useSetMFARequired()
   const resetPassword = operations.useResetPassword()
   const addIdentifier = operations.useAddIdentifier()
-  const createSecret = operations.useCreateSecret()
 
   const id = account.id
   const identity = accountIdentityValue(account)
@@ -2070,8 +1799,6 @@ function AccountDetailWrites({
   const [tempPassword, setTempPassword] = useState('')
   const [identifierKind, setIdentifierKind] = useState<'username' | 'email'>('username')
   const [identifierValue, setIdentifierValue] = useState('')
-  const [secretLabel, setSecretLabel] = useState('')
-  const [secretExpires, setSecretExpires] = useState('')
   const attributesFieldId = useId()
   const attributesHelperId = `${attributesFieldId}-helper-text`
 
@@ -2196,41 +1923,6 @@ function AccountDetailWrites({
         },
         identity,
         { loginIdentifier: identifierValue },
-      )
-    })
-  }
-
-  function createOne(): void {
-    void feedback.createSecret.run(async () => {
-      let created: AdminAccountSecretCreated
-      try {
-        created = await createSecret.mutateAsync({
-          id,
-          label: secretLabel,
-          ...(secretExpires === '' ? {} : { expires_at: secretExpires }),
-        })
-      } catch (error) {
-        if (gate.intercept(error, createOne)) {
-          return null
-        }
-        throw error
-      }
-      setSecretLabel('')
-      setSecretExpires('')
-      onSecretCreated({
-        accountId: id,
-        accountName: accountLabel(t, identity),
-        label: created.label,
-        secret: created.secret,
-      })
-      return accountNotice(
-        t,
-        {
-          named: 'accounts.secretCreated',
-          unnamed: 'accounts.secretCreatedUnnamed',
-        },
-        identity,
-        { label: created.label },
       )
     })
   }
@@ -2437,42 +2129,6 @@ function AccountDetailWrites({
         </ActionButton>
       </Box>
       <WriteFeedbackRegion outcome={feedback.addIdentifier.outcome} />
-
-      {secretsPresent && (
-        <>
-          <Box sx={{ ...rowSx, mt: 1 }}>
-            <TextField
-              size="small"
-              value={secretLabel}
-              onChange={(event) => setSecretLabel(event.target.value)}
-              label={t('accounts.createSecret.labelLabel')}
-            />
-            <TextField
-              size="small"
-              value={secretExpires}
-              onChange={(event) => setSecretExpires(event.target.value)}
-              label={t('accounts.createSecret.expiresLabel')}
-              helperText={t('accounts.createSecret.expiresHelper')}
-            />
-            <ActionButton
-              type="button"
-              busy={feedback.createSecret.pending}
-              unavailable={secretLabel === ''}
-              unavailableReason={t('accounts.createSecret.unavailable')}
-              onClick={() => createOne()}
-            >
-              {t('accounts.createSecret.submit')}
-            </ActionButton>
-          </Box>
-          <WriteFeedbackRegion
-            outcome={feedback.createSecret.outcome}
-            sx={{ mb: 2 }}
-          />
-          {oneTimeSecret !== null && oneTimeSecret.accountId === id && (
-            <OneTimeSecretNotice notice={oneTimeSecret} onClose={onCloseSecret} />
-          )}
-        </>
-      )}
 
       {session !== null && (
         <StepUpChallenge

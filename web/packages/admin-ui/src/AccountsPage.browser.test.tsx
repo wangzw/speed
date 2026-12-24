@@ -8,7 +8,6 @@ import { AccountsPage } from './AccountsPage.js'
 import type {
   AdminAccount,
   AdminAccountPage,
-  AdminAccountSecretCreated,
 } from './operations.js'
 import { createStepUpSession } from '../test-utils/session.js'
 import {
@@ -513,76 +512,6 @@ describe('AccountsPage focus traps in Chromium', () => {
     })
   })
 
-  it('keeps focus on the create-secret control while the request is in flight', async () => {
-    const written = deferred<AdminAccountSecretCreated>()
-    const panel = await openDetail({
-      getAccount: () => Promise.resolve(TARGET_ACCOUNT),
-      createSecret: () => written.promise,
-    })
-    await userEvent.type(
-      within(panel).getByLabelText(enUS.accounts.createSecret.labelLabel),
-      'ci',
-    )
-    const submit = within(panel).getByRole('button', {
-      name: enUS.accounts.createSecret.submit,
-    })
-    await userEvent.click(submit)
-    await waitFor(() => {
-      expect(within(submit).getByRole('progressbar')).toBeInTheDocument()
-    })
-    await nextFrame()
-
-    expect(
-      submit,
-      `focus while the write is in flight; document.activeElement is ${describeActiveElement()}`,
-    ).toHaveFocus()
-
-    written.resolve({
-      id: 'secret-9',
-      label: 'ci',
-      secret: 'one-time',
-      expires_at: null,
-    })
-    await waitFor(() => {
-      expect(within(submit).queryByRole('progressbar')).not.toBeInTheDocument()
-    })
-  })
-
-  it('keeps focus on the create-secret control when a landed secret clears its label', async () => {
-    const panel = await openDetail({
-      getAccount: () => Promise.resolve(TARGET_ACCOUNT),
-      createSecret: () =>
-        Promise.resolve({
-          id: 'secret-9',
-          label: 'ci',
-          secret: 'one-time',
-          expires_at: null,
-        }),
-    })
-    const label = within(panel).getByLabelText(
-      enUS.accounts.createSecret.labelLabel,
-    )
-    await userEvent.type(label, 'ci')
-    const submit = within(panel).getByRole('button', {
-      name: enUS.accounts.createSecret.submit,
-    })
-    await userEvent.click(submit)
-
-    await waitFor(() => expect(label).toHaveValue(''))
-    await waitFor(() =>
-      expect(submit).toHaveAttribute('aria-disabled', 'true'),
-    )
-    expect(submit).toHaveAccessibleDescription(
-      enUS.accounts.createSecret.unavailable,
-    )
-    await waitFor(() => {
-      expect(
-        submit,
-        `focus after the write settled; document.activeElement is ${describeActiveElement()}`,
-      ).toHaveFocus()
-    })
-  })
-
   it('returns focus to a detail row control after its confirmation closes while the write runs', async () => {
     const revoked = deferred<void>()
     const panel = await openDetail({
@@ -696,29 +625,5 @@ describe('AccountsPage focus traps in Chromium', () => {
     await expectNoAxeViolations()
   })
 
-  it('keeps the one-time secret focus trap holding over a hidden page', async () => {
-    const panel = await openDetail()
-    await userEvent.type(
-      within(panel).getByLabelText(enUS.accounts.createSecret.labelLabel),
-      'ci',
-    )
-    const submit = within(panel).getByRole('button', {
-      name: enUS.accounts.createSecret.submit,
-    })
-    await userEvent.click(submit)
-    await within(panel).findByText(
-      enUS.accounts.createSecret.handedOver
-        .replace('{{label}}', 'label')
-        .replace('{{secret}}', 'one-time'),
-    )
-    // The reason tooltip is portaled outside the modal's aria-hidden chain;
-    // the helper exempts a tooltip portal with no focusable control.
-    expect(await screen.findByRole('tooltip')).toBeInTheDocument()
-    expect(
-      screen.getByRole('table', { hidden: true }).closest('[inert]'),
-    ).not.toBeNull()
-    await walkFocusTrap(panel, '{Tab}')
-    await walkFocusTrap(panel, '{Shift>}{Tab}{/Shift}')
-    await expectNoAxeViolations()
-  })
+
 })

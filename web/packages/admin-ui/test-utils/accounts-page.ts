@@ -61,10 +61,6 @@ export const DELETE_ACCOUNT_NAME = fill(zhCN.accounts.deleteAria, {
   name: 'Ada Lovelace',
 })
 
-export const REVOKE_SECRET_CI_NAME = fill(zhCN.accounts.secrets.revokeAria, {
-  label: 'ci',
-})
-
 export const REVOKE_SESSION_SESS_1_NAME = fill(zhCN.accounts.sessions.revokeAria, {
   id: 'sess-1',
 })
@@ -73,16 +69,6 @@ export const CREATED_GRACE = fill(zhCN.accounts.created, { account: byName('Grac
 
 export const DELETED_ACC_1 = fill(zhCN.accounts.deleted, {
   account: byName('Ada Lovelace'),
-})
-
-export const SECRET_REVOKED_CI = fill(zhCN.accounts.secretRevoked, {
-  account: byName('Operator'),
-  label: 'ci',
-})
-
-export const SECRET_CREATED_CI = fill(zhCN.accounts.secretCreated, {
-  account: byName('Operator'),
-  label: 'ci',
 })
 
 export const SESSIONS_REVOKED = fill(zhCN.accounts.sessionsRevoked, {
@@ -97,16 +83,9 @@ export const STATUS_SAVED = fill(zhCN.accounts.statusSaved, {
   account: byName('Operator'),
 })
 
-export const HANDED_OVER_CI = fill(zhCN.accounts.createSecret.handedOver, {
-  label: 'ci',
-  secret: 'one-time-value',
-})
-
 export const DISPLAY_NAME_OPERATOR = fill(zhCN.accounts.detail.displayNameLine, {
   value: 'Operator',
 })
-
-export const DISCARD_SECRET_TITLE = zhCN.accounts.createSecret.discardTitle
 
 export const COPY_VALUE_TEMPLATE = (
   uiKitResources['zh-CN'] as unknown as {
@@ -145,10 +124,6 @@ export function sessionFixture(id: string): AdminAccountSession {
 
 export function revokeSessionName(id: string): string {
   return fill(zhCN.accounts.sessions.revokeAria, { id })
-}
-
-export function revokeSecretName(label: string): string {
-  return fill(zhCN.accounts.secrets.revokeAria, { label })
 }
 
 export function sessionsWithoutRevoked(
@@ -395,13 +370,6 @@ export const USERNAME_IMMUTABLE = {
 
 export const USERNAME_IMMUTABLE_TEXT = zhCN.errors.authn.username_immutable
 
-export const SECRET_ROW = {
-  id: 'sec-1',
-  label: 'ci',
-  expires_at: null,
-  revoked: false,
-}
-
 export const SESSION_ROW = {
   id: 'sess-1',
   kind: 'refresh',
@@ -458,21 +426,6 @@ export const DETAIL_WRITES: readonly {
         within(panel).getByRole('button', {
           name: zhCN.accounts.revokeSessions,
         }),
-      )
-      await confirmDialog(user)
-    },
-  },
-  {
-    label: 'revoke one service secret',
-    success: SECRET_REVOKED_CI,
-    operations: (fail) => ({
-      listAccountSecrets: () => Promise.resolve([SECRET_ROW]),
-      revokeSecret: () => (fail ? Promise.reject(FORBIDDEN) : Promise.resolve()),
-    }),
-    drive: async (user, panel) => {
-      await within(panel).findByText('ci')
-      await user.click(
-        within(panel).getByRole('button', { name: REVOKE_SECRET_CI_NAME }),
       )
       await confirmDialog(user)
     },
@@ -624,32 +577,6 @@ export const FIELD_WRITES: readonly {
       await user.click(
         within(panel).getByRole('button', {
           name: zhCN.accounts.addIdentifier.submit,
-        }),
-      )
-    },
-  },
-  {
-    label: 'create a service secret',
-    success: SECRET_CREATED_CI,
-    operations: (fail) => ({
-      createSecret: () =>
-        fail
-          ? Promise.reject(FORBIDDEN)
-          : Promise.resolve({
-              id: 'secret-9',
-              label: 'ci',
-              secret: 'one-time-value',
-              expires_at: null,
-            }),
-    }),
-    drive: async (user, panel) => {
-      await user.type(
-        within(panel).getByLabelText(zhCN.accounts.createSecret.labelLabel),
-        'ci',
-      )
-      await user.click(
-        within(panel).getByRole('button', {
-          name: zhCN.accounts.createSecret.submit,
         }),
       )
     },

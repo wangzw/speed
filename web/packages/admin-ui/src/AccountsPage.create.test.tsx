@@ -12,19 +12,13 @@ import type {
 import { renderWithProviders } from '../test-utils/render.js'
 import { accountFixture } from '../test-utils/operations.js'
 import {
-  fill,
   ACCOUNT_ID,
   DETAIL_PANEL_NAME,
   MANAGE_ACCOUNT_NAME,
   DELETE_ACCOUNT_NAME,
-  REVOKE_SECRET_CI_NAME,
   CREATED_GRACE,
   DELETED_ACC_1,
-  SECRET_REVOKED_CI,
-  SECRET_CREATED_CI,
   SESSIONS_REVOKED,
-  HANDED_OVER_CI,
-  DISCARD_SECRET_TITLE,
   withAccounts,
   search,
   openDetail,
@@ -46,26 +40,20 @@ import {
   USERNAME_INVALID_TEXT,
   BAD_REQUEST,
   BAD_REQUEST_TEXT,
-  SECRET_ROW,
   outsideOf,
 } from '../test-utils/accounts-page.js'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
 
 describe('AccountsPage', () => {
-  it('marks the create panel behind its open kind menu inert', async () => {
+  it('offers no account kind choice on the create form', async () => {
     const user = userEvent.setup()
     renderWithProviders(<AccountsPage />, { operations: withAccounts() })
     await openCreate(user)
     const panel = await screen.findByRole('dialog', {
       name: CREATE_PANEL_NAME,
     })
-    await user.click(
-      within(panel).getByLabelText(zhCN.accounts.create.kindLabel),
-    )
-    await screen.findByRole('option', {
-      name: zhCN.accounts.create.kind.user,
-    })
-    expect(panel.closest('[inert]')).not.toBeNull()
+    expect(within(panel).queryByLabelText('账户类型')).toBeNull()
+    expect(within(panel).queryByRole('option', { name: zhCN.accounts.create.kind.service })).toBeNull()
   })
 
   it('renders a creation failure under the form inside the create panel', async () => {
@@ -160,23 +148,6 @@ describe('AccountsPage', () => {
     expect(within(panel).getByText(USERNAME_INVALID_TEXT)).toBeInTheDocument()
     expect(field).toHaveFocus()
     expect(within(panel).queryByRole('alert')).toBeNull()
-  })
-
-  it('keeps the username copy off a service account creation', async () => {
-    const user = userEvent.setup()
-    const operations = withAccounts({
-      createAccount: () => Promise.reject(USERNAME_TAKEN),
-    })
-    renderWithProviders(<AccountsPage />, { operations })
-    const panel = await openCreate(user)
-    await user.type(within(panel).getByLabelText(zhCN.accounts.create.displayNameLabel), 'Builder')
-    fireEvent.mouseDown(within(panel).getByLabelText(zhCN.accounts.create.kindLabel))
-    await user.click(await screen.findByRole('option', { name: zhCN.accounts.create.kind.service }))
-    await user.click(within(panel).getByRole('button', { name: zhCN.accounts.create.submit }))
-
-    const alert = await within(panel).findByRole('alert')
-    expect(alert).not.toHaveTextContent(USERNAME_TAKEN_TEXT)
-    expect(alert).toHaveTextContent(zhCN.errors.unknown)
   })
 
   it('leaves a password-policy refusal out of the username copy', async () => {
@@ -301,148 +272,6 @@ describe('AccountsPage', () => {
     expect(screen.queryByText(CREATED_GRACE)).toBeNull()
   })
 
-  it('shows a one-time secret under the create-secret group with a named close control', async () => {
-    const user = userEvent.setup()
-    const operations = withAccounts({
-      createSecret: () =>
-        Promise.resolve({
-          id: 'secret-9',
-          label: 'ci',
-          secret: 'one-time-value',
-          expires_at: null,
-        }),
-    })
-    renderWithProviders(<AccountsPage />, { operations })
-    await openDetail(user)
-    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
-    await user.type(within(panel).getByLabelText(zhCN.accounts.createSecret.labelLabel), 'ci')
-    await user.click(within(panel).getByRole('button', { name: zhCN.accounts.createSecret.submit }))
-
-    const display = await within(panel).findByText(
-      HANDED_OVER_CI,
-    )
-    expect(display.closest('[role="status"]')).not.toBeNull()
-    expect(within(panel).getByText('one-time-value')).toBeInTheDocument()
-    expect(
-      within(panel).getByRole('button', {
-        name: zhCN.accounts.createSecret.copy,
-      }),
-    ).toBeInTheDocument()
-    const close = within(panel).getByRole('button', {
-      name: fill(zhCN.accounts.createSecret.closeAria, {
-        name: 'Operator',
-        id: 'acc-1',
-        label: 'ci',
-      }),
-    })
-    expect(close).toBeInTheDocument()
-    expect(
-      within(panel).getByText(SECRET_CREATED_CI),
-    ).toBeInTheDocument()
-    await user.click(close)
-    expect(within(panel).queryByText(HANDED_OVER_CI)).toBeNull()
-    expect(
-      within(panel).getByText(SECRET_CREATED_CI),
-    ).toBeInTheDocument()
-  })
-
-  it('keeps the one-time secret through a reset of the creating scope', async () => {
-    const user = userEvent.setup()
-    let attempts = 0
-    const operations = withAccounts({
-      createSecret: () => {
-        attempts += 1
-        return attempts === 1
-          ? Promise.resolve({
-              id: 'secret-9',
-              label: 'ci',
-              secret: 'one-time-value',
-              expires_at: null,
-            })
-          : Promise.reject(FORBIDDEN)
-      },
-    })
-    renderWithProviders(<AccountsPage />, { operations })
-    await openDetail(user)
-    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
-    await user.type(within(panel).getByLabelText(zhCN.accounts.createSecret.labelLabel), 'ci')
-    await user.click(within(panel).getByRole('button', { name: zhCN.accounts.createSecret.submit }))
-    await within(panel).findByText(
-      HANDED_OVER_CI,
-    )
-
-    await user.type(within(panel).getByLabelText(zhCN.accounts.createSecret.labelLabel), 'ci')
-    await user.click(within(panel).getByRole('button', { name: zhCN.accounts.createSecret.submit }))
-    expect(await within(panel).findByRole('alert')).toHaveTextContent(FORBIDDEN_TEXT)
-    expect(
-      within(panel).getByText(HANDED_OVER_CI),
-    ).toBeInTheDocument()
-    expect(
-      within(panel).queryByText(SECRET_CREATED_CI),
-    ).toBeNull()
-  })
-
-  it('asks before discarding an unclosed secret when the detail panel closes', async () => {
-    const user = userEvent.setup()
-    const operations = withAccounts({
-      createSecret: () =>
-        Promise.resolve({
-          id: 'secret-9',
-          label: 'ci',
-          secret: 'one-time-value',
-          expires_at: null,
-        }),
-    })
-    renderWithProviders(<AccountsPage />, { operations })
-    await openDetail(user)
-    let panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
-    await user.type(within(panel).getByLabelText(zhCN.accounts.createSecret.labelLabel), 'ci')
-    await user.click(within(panel).getByRole('button', { name: zhCN.accounts.createSecret.submit }))
-    await within(panel).findByText(
-      HANDED_OVER_CI,
-    )
-
-    fireEvent.click(
-      within(panel).getByRole('button', { name: PANEL_CLOSE_LABEL }),
-    )
-    let discard = await screen.findByRole('dialog', {
-      name: DISCARD_SECRET_TITLE,
-    })
-    await user.click(within(discard).getByRole('button', { name: zhCN.common.cancel }))
-    await waitFor(() => {
-      expect(
-        screen.queryByRole('dialog', { name: DISCARD_SECRET_TITLE }),
-      ).not.toBeInTheDocument()
-    })
-    panel = screen.getByRole('dialog', { name: DETAIL_PANEL_NAME })
-    expect(
-      within(panel).getByText(HANDED_OVER_CI),
-    ).toBeInTheDocument()
-
-    fireEvent.click(
-      within(panel).getByRole('button', { name: PANEL_CLOSE_LABEL }),
-    )
-    discard = await screen.findByRole('dialog', {
-      name: DISCARD_SECRET_TITLE,
-    })
-    await user.click(
-      within(discard).getByRole('button', {
-        name: zhCN.accounts.createSecret.discardConfirm,
-      }),
-    )
-    await waitFor(() => {
-      expect(
-        screen.queryByRole('dialog', { name: DISCARD_SECRET_TITLE }),
-      ).not.toBeInTheDocument()
-      expect(
-        screen.queryByRole('dialog', { name: DETAIL_PANEL_NAME }),
-      ).not.toBeInTheDocument()
-    })
-    await user.click(screen.getByRole('button', { name: MANAGE_ACCOUNT_NAME }))
-    panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
-    expect(within(panel).queryByText(HANDED_OVER_CI)).toBeNull()
-  })
-
   it('does not warn about a Fragment in the create form\'s select options', async () => {
     const user = userEvent.setup()
     const fragmentWarnings: string[] = []
@@ -493,17 +322,15 @@ describe('AccountsPage', () => {
   it('clears the detail panel feedback when it exits, so reopening starts clean', async () => {
     const user = userEvent.setup()
     const operations = withAccounts({
-      listAccountSecrets: () => Promise.resolve([SECRET_ROW]),
-      revokeSecret: () => Promise.resolve(),
+      revokeAccountSessions: () => Promise.resolve(),
     })
     renderWithProviders(<AccountsPage />, { operations })
     await openDetail(user)
     let panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
-    await within(panel).findByText('ci')
-    await user.click(within(panel).getByRole('button', { name: REVOKE_SECRET_CI_NAME }))
+    await user.click(within(panel).getByRole('button', { name: zhCN.accounts.revokeSessions }))
     await confirmDialog(user)
     expect(
-      await within(panel).findByText(SECRET_REVOKED_CI),
+      await within(panel).findByText(SESSIONS_REVOKED),
     ).toBeInTheDocument()
 
     fireEvent.click(within(panel).getByRole('button', { name: PANEL_CLOSE_LABEL }))
@@ -515,7 +342,7 @@ describe('AccountsPage', () => {
 
     await user.click(screen.getByRole('button', { name: MANAGE_ACCOUNT_NAME }))
     panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
-    expect(within(panel).queryByText(SECRET_REVOKED_CI)).toBeNull()
+    expect(within(panel).queryByText(SESSIONS_REVOKED)).toBeNull()
   })
 
   it('creates an account through the bundle', async () => {
@@ -617,31 +444,6 @@ describe('AccountsPage', () => {
     )
     await user.click(submit)
     await waitForCondition(() => expect(created).toHaveLength(1))
-  })
-
-  it('creates an identifier-less service account from a display name alone', async () => {
-    const user = userEvent.setup()
-    const created: AdminCreateAccountInput[] = []
-    const operations = withAccounts({
-      createAccount: (input) => {
-        created.push(input)
-        return Promise.resolve(accountFixture())
-      },
-    })
-    renderWithProviders(<AccountsPage />, { operations })
-    const panel = await openCreate(user)
-    const submit = within(panel).getByRole('button', { name: zhCN.accounts.create.submit })
-
-    await user.click(within(panel).getByLabelText(zhCN.accounts.create.kindLabel))
-    await user.click(await screen.findByRole('option', { name: zhCN.accounts.create.kind.service }))
-    await user.type(within(panel).getByLabelText(zhCN.accounts.create.displayNameLabel), 'Nightly')
-    await waitForCondition(() =>
-      expect(submit).not.toHaveAttribute('aria-disabled', 'true'),
-    )
-    await user.click(submit)
-    await waitForCondition(() => {
-      expect(created).toEqual([{ kind: 'service', display_name: 'Nightly' }])
-    })
   })
 
   it('edits declared attributes as one text field each on the create form', async () => {

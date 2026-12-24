@@ -95,7 +95,6 @@ func (openGate) Impersonable(string, string, string) {}
 type capabilities struct {
 	sessions    bool
 	factors     bool
-	secrets     bool
 	sso         bool
 	refresher   bool
 	impersonate bool
@@ -148,9 +147,6 @@ func driveWithConfig(t *testing.T, on capabilities, body string) (*mounttest.Mou
 	if on.factors {
 		register(standIn("stand-in.mfa", &fakeMFA{}, (*authn.MFA)(nil)))
 	}
-	if on.secrets {
-		register(standIn("stand-in.tokens", &fakeTokens{}, (*authn.Tokens)(nil)))
-	}
 	if on.sso {
 		register(standIn("stand-in.sso", newProviders(), (*authn.SSOProviders)(nil)))
 	}
@@ -174,10 +170,9 @@ func TestAGroupIsPresentExactlyWhenItIsNamedAndMounted(t *testing.T) {
 		on   capabilities
 	}{
 		{name: "none"},
-		{name: "all", on: capabilities{sessions: true, factors: true, secrets: true, sso: true, refresher: true, impersonate: true}},
+		{name: "all", on: capabilities{sessions: true, factors: true, sso: true, refresher: true, impersonate: true}},
 		{name: "sessions", on: capabilities{sessions: true}},
 		{name: "factors", on: capabilities{factors: true}},
-		{name: "secrets", on: capabilities{secrets: true}},
 		{name: "sso without a refresher", on: capabilities{sso: true}},
 		{name: "sso with a refresher", on: capabilities{sso: true, refresher: true}},
 		{name: "refresher without sso", on: capabilities{refresher: true}},
@@ -197,7 +192,6 @@ func TestAGroupIsPresentExactlyWhenItIsNamedAndMounted(t *testing.T) {
 			}{
 				{featureSessions, tc.on.sessions, http.MethodGet, "/api/v1/system/auth/accounts/:id/sessions"},
 				{featureFactors, tc.on.factors, http.MethodGet, "/api/v1/system/auth/accounts/:id/factors"},
-				{featureServiceKeys, tc.on.secrets, http.MethodGet, "/api/v1/system/auth/accounts/:id/secrets"},
 				{featureSSO, tc.on.sso, http.MethodGet, "/api/v1/tenants/:tenant/sso/providers"},
 				{featureSSOMetadata, tc.on.sso && tc.on.refresher, http.MethodPost, "/api/v1/tenants/:tenant/sso/providers/:id/metadata/refresh"},
 				{featureImpersonations, tc.on.impersonate, http.MethodGet, "/api/v1/system/tenants/:tenant/impersonations"},
@@ -218,6 +212,12 @@ func TestAGroupIsPresentExactlyWhenItIsNamedAndMounted(t *testing.T) {
 				if _, ok := mounter.Registered(r.method, r.path); !ok {
 					t.Errorf("%s %s is not mounted, but the static group is always mounted", r.method, r.path)
 				}
+			}
+			if _, mounted := mounter.Registered(http.MethodGet, "/api/v1/system/auth/accounts/:id/secrets"); mounted {
+				t.Error("the secret route is mounted though the secret group is retired")
+			}
+			if slices.Contains(names, "authn.admin.secrets") {
+				t.Errorf("the retired feature authn.admin.secrets is reported in %v", names)
 			}
 		})
 	}
@@ -272,7 +272,6 @@ func TestEveryDeclaredNameIsSpecified(t *testing.T) {
 		featureAdmin:          false,
 		featureSessions:       true,
 		featureFactors:        true,
-		featureServiceKeys:    true,
 		featureSSO:            true,
 		featureSSOMetadata:    true,
 		featureImpersonations: true,

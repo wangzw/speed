@@ -52,7 +52,6 @@ const (
 	featureAdmin          = "authn.admin"
 	featureSessions       = "authn.admin.sessions"
 	featureFactors        = "authn.admin.factors"
-	featureServiceKeys    = "authn.admin.secrets"
 	featureSSO            = "authn.admin.sso"
 	featureSSOMetadata    = "authn.admin.sso.metadata"
 	featureImpersonations = "authn.admin.impersonations"
@@ -82,7 +81,6 @@ func Module() core.Module {
 			feature.Spec{Name: featureAdmin},
 			feature.Spec{Name: featureSessions, Conditional: true},
 			feature.Spec{Name: featureFactors, Conditional: true},
-			feature.Spec{Name: featureServiceKeys, Conditional: true},
 			feature.Spec{Name: featureSSO, Conditional: true},
 			feature.Spec{Name: featureSSOMetadata, Conditional: true},
 			feature.Spec{Name: featureImpersonations, Conditional: true},
@@ -135,7 +133,6 @@ type product struct {
 	decider       authn.Decider
 	sessions      authn.Sessions
 	mfa           authn.MFA
-	tokens        authn.Tokens
 	ssoProviders  authn.SSOProviders
 	domainClaims  domainClaims
 	refreshers    []authn.SSOMetadataRefresher
@@ -242,9 +239,6 @@ func (m *product) wire(reg *core.Registry) error {
 		return err
 	}
 	if m.mfa, err = optional[authn.MFA](reg, "the multi-factor composition"); err != nil {
-		return err
-	}
-	if m.tokens, err = optional[authn.Tokens](reg, "the token capability"); err != nil {
 		return err
 	}
 	if m.ssoProviders, err = optional[authn.SSOProviders](reg, "the SSO provider register"); err != nil {

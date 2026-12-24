@@ -31,7 +31,6 @@ const (
 	sessionA   = authn.SessionID("0190a6f2-3b6c-7c2e-8a4d-5e6f7a8b9c0d")
 	idpA       = "0190a6f2-3b6c-7c2e-8a4d-5e6f7a8b9c0e"
 	grantA     = "0190a6f2-3b6c-7c2e-8a4d-5e6f7a8b9c0f"
-	secretA    = "secret-1"
 	identifier = "identifier-1"
 )
 
@@ -57,16 +56,22 @@ func (b *logBuffer) String() string {
 }
 
 type recordingAudit struct {
-	mu   sync.Mutex
-	rows []audit.Entry
-	err  error
+	mu       sync.Mutex
+	rows     []audit.Entry
+	err      error
+	onRecord func()
 }
 
 func (a *recordingAudit) Record(_ context.Context, e audit.Entry) error {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.rows = append(a.rows, e)
-	return a.err
+	err := a.err
+	hook := a.onRecord
+	a.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return err
 }
 
 func (a *recordingAudit) entries() []audit.Entry {
@@ -107,13 +112,10 @@ type fakeAccounts struct {
 	mu                sync.Mutex
 	accounts          map[authn.AccountID]authn.Account
 	order             []authn.AccountID
-	secrets           map[authn.AccountID][]authn.ServiceSecretInfo
 	identifiers       map[authn.AccountID][]authn.Identifier
 	listErr           error
-	secretErr         error
 	identifierErr     error
 	listCalls         int
-	secretCalls       int
 	identifierCalls   int
 	identifierBatches int
 	identifierReads   map[authn.AccountID]int
@@ -124,7 +126,6 @@ type fakeAccounts struct {
 func newAccounts() *fakeAccounts {
 	return &fakeAccounts{
 		accounts:        map[authn.AccountID]authn.Account{},
-		secrets:         map[authn.AccountID][]authn.ServiceSecretInfo{},
 		identifiers:     map[authn.AccountID][]authn.Identifier{},
 		identifierReads: map[authn.AccountID]int{},
 		vanished:        map[authn.AccountID]bool{},
@@ -219,7 +220,7 @@ func (a *fakeAccounts) Get(_ context.Context, id authn.AccountID) (authn.Account
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	acct, ok := a.accounts[id]
-	if !ok {
+	if !ok || acct.Status == authn.StatusDeleted {
 		return authn.Account{}, authn.ErrAccountNotFound
 	}
 	return acct, nil
@@ -240,25 +241,14 @@ func (a *fakeAccounts) List(_ context.Context, q authn.AccountQuery) ([]authn.Ac
 	return out, "", nil
 }
 
-func (a *fakeAccounts) ListServiceSecrets(_ context.Context, id authn.AccountID) ([]authn.ServiceSecretInfo, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.secretCalls++
-	if a.secretErr != nil {
-		return nil, a.secretErr
-	}
-	return append([]authn.ServiceSecretInfo(nil), a.secrets[id]...), nil
-}
-
 type fakeAccountAdmin struct {
 	authn.AccountAdmin
 	mu         sync.Mutex
 	calls      map[string]int
 	err        error
+	before     func(op string)
 	created    authn.CreateAccount
 	status     authn.AccountStatus
-	secret     string
-	secretID   string
 	addedKind  authn.IdentifierKind
 	addedValue string
 	addedVia   authn.Verification
@@ -270,6 +260,9 @@ func newAccountAdmin() *fakeAccountAdmin {
 }
 
 func (a *fakeAccountAdmin) note(op string) error {
+	if a.before != nil {
+		a.before(op)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.calls[op]++
@@ -335,17 +328,6 @@ func (a *fakeAccountAdmin) HasLoginWayOtherThanPasskey(_ context.Context, _ auth
 	way := a.loginWay
 	a.mu.Unlock()
 	return way, a.note("has-login-way")
-}
-
-func (a *fakeAccountAdmin) CreateServiceSecret(_ context.Context, _ authn.AccountID, _ string, _ *time.Time) (string, string, error) {
-	if err := a.note("create-secret"); err != nil {
-		return "", "", err
-	}
-	return a.secretID, a.secret, nil
-}
-
-func (a *fakeAccountAdmin) RevokeServiceSecret(_ context.Context, _ authn.AccountID, _ string) error {
-	return a.note("revoke-secret")
 }
 
 type fakePasswords struct {
@@ -597,8 +579,6 @@ func (f *fakeMFA) Seasoned(_ context.Context, _ authn.AccountID) (bool, error) {
 	defer f.mu.Unlock()
 	return f.seasoned, nil
 }
-
-type fakeTokens struct{ authn.Tokens }
 
 type fakeProviders struct {
 	authn.SSOProviders
@@ -886,7 +866,6 @@ type leaveOut string
 const (
 	noSessions        leaveOut = "sessions"
 	noMFA             leaveOut = "mfa"
-	noTokens          leaveOut = "tokens"
 	noProviders       leaveOut = "providers"
 	noProviderDomains leaveOut = "provider-domains"
 	noRefresher       leaveOut = "refresher"
@@ -944,9 +923,6 @@ func newRig(t *testing.T, omit ...leaveOut) *rig {
 	}
 	if !left[noMFA] {
 		p.mfa = r.mfa
-	}
-	if !left[noTokens] {
-		p.tokens = &fakeTokens{}
 	}
 	if !left[noProviders] {
 		p.ssoProviders = r.providers

@@ -915,8 +915,6 @@
     "sessionsRevokedUnnamed": "该账户的会话已全部撤销",
     "identifierRemoved": "账户{{account}}的登录标识「{{loginIdentifier}}」已移除",
     "identifierRemovedUnnamed": "该账户的登录标识「{{loginIdentifier}}」已移除",
-    "secretRevoked": "账户{{account}}的服务密钥「{{label}}」已撤销",
-    "secretRevokedUnnamed": "该账户的服务密钥「{{label}}」已撤销",
     "sessionRevoked": "账户{{account}}的会话「{{session}}」已撤销",
     "sessionRevokedUnnamed": "该账户的会话「{{session}}」已撤销",
     "statusSaved": "账户{{account}}的状态已保存",
@@ -929,8 +927,6 @@
     "passwordResetUnnamed": "该账户的密码已重置",
     "identifierAdded": "账户{{account}}已添加登录标识「{{loginIdentifier}}」",
     "identifierAddedUnnamed": "已为该账户添加登录标识「{{loginIdentifier}}」",
-    "secretCreated": "账户{{account}}已创建服务密钥「{{label}}」",
-    "secretCreatedUnnamed": "已为该账户创建服务密钥「{{label}}」",
     "status": {
       "label": "状态",
       "submit": "保存状态",
@@ -949,7 +945,6 @@
     },
     "create": {
       "title": "新建账户",
-      "kindLabel": "账户类型",
       "kind": {
         "user": "用户",
         "service": "服务"
@@ -1006,20 +1001,6 @@
       "submit": "新增标识",
       "unavailable": "填写要新增的标识。"
     },
-    "createSecret": {
-      "labelLabel": "标签",
-      "expiresLabel": "过期时间",
-      "expiresHelper": "写上日期和时间，并带上时区偏移，例如 2027-01-31T09:00:00+08:00 表示北京时间上午 9 点；以 Z 结尾表示 UTC，例如 2027-01-31T01:00:00Z；留空表示不过期",
-      "submit": "新建密钥",
-      "unavailable": "填写密钥的标签。",
-      "handedOver": "服务密钥「{{label}}」（仅显示这一次）：",
-      "copy": "复制服务密钥",
-      "close": "关闭",
-      "closeAria": "关闭账户{{name}}的服务密钥「{{label}}」显示",
-      "discardTitle": "放弃未关闭的服务密钥",
-      "discardMessage": "关闭账户详情会丢弃这份只显示一次的密钥。",
-      "discardConfirm": "放弃"
-    },
     "detail": {
       "displayNameLine": "显示名：{{value}}",
       "usernameLine": "用户名：{{value}}",
@@ -1066,33 +1047,6 @@
         "active": "已启用",
         "disabled": "已停用"
       }
-    },
-    "secrets": {
-      "title": "服务密钥",
-      "loading": "正在加载服务密钥",
-      "retry": "重试",
-      "error": {
-        "title": "服务密钥加载失败",
-        "description": "内容没有加载出来，请稍后重试。"
-      },
-      "empty": {
-        "title": "暂无服务密钥",
-        "description": "该账户没有服务密钥。"
-      },
-      "column": {
-        "label": "标签",
-        "expires": "过期时间",
-        "state": "状态",
-        "actions": "操作"
-      },
-      "revoked": "已撤销",
-      "active": "有效",
-      "neverExpires": "永不到期",
-      "revoke": "撤销",
-      "revokeUnavailable": "该服务密钥已撤销。",
-      "revokeAria": "撤销密钥 {{label}}",
-      "revokeTitle": "撤销服务密钥",
-      "revokeMessage": "撤销服务密钥「{{label}}」。"
     },
     "sessions": {
       "title": "会话",

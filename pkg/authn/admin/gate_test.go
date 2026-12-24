@@ -72,15 +72,6 @@ func managementRoutes() []gateRoute {
 		{"revoke sessions", true, seed, func(r *rig) *httptest.ResponseRecorder {
 			return r.do(http.MethodPost, "/api/v1/system/auth/accounts/acct-t2/revoke-sessions", nil, fresh()...)
 		}},
-		{"secret list", false, seed, func(r *rig) *httptest.ResponseRecorder {
-			return r.do(http.MethodGet, "/api/v1/system/auth/accounts/acct-t2/secrets", nil, fresh()...)
-		}},
-		{"secret create", true, seed, func(r *rig) *httptest.ResponseRecorder {
-			return r.do(http.MethodPost, "/api/v1/system/auth/accounts/acct-t2/secrets", map[string]any{"label": "ci"}, fresh()...)
-		}},
-		{"secret revoke", true, seed, func(r *rig) *httptest.ResponseRecorder {
-			return r.do(http.MethodDelete, "/api/v1/system/auth/accounts/acct-t2/secrets/"+secretA, nil, fresh()...)
-		}},
 		{"member list", false, seed, func(r *rig) *httptest.ResponseRecorder {
 			return r.do(http.MethodGet, "/api/v1/tenants/"+tenantB+"/members", nil, fresh()...)
 		}},
@@ -164,8 +155,7 @@ func TestAPendingRegistrationCannotWrite(t *testing.T) {
 				if got := r.accountAdm.count("create") + r.accountAdm.count("delete") +
 					r.accountAdm.count("set-display-name") + r.accountAdm.count("set-status") +
 					r.accountAdm.count("add-identifier") + r.accountAdm.count("remove-identifier") +
-					r.accountAdm.count("set-mfa-required") + r.accountAdm.count("create-secret") +
-					r.accountAdm.count("revoke-secret"); got != 0 {
+					r.accountAdm.count("set-mfa-required"); got != 0 {
 					t.Errorf("a refused write called the account writes %d times, want none", got)
 				}
 				if r.passwords.calls != 0 || r.mfa.resets != 0 || len(r.members.puts) != 0 ||

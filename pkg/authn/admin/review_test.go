@@ -201,7 +201,6 @@ func TestARefusalStopsEveryReadRoute(t *testing.T) {
 		{"member list", "/api/v1/tenants/" + tenantA + "/members", func() int { return r.members.listCalls }},
 		{"session list", "/api/v1/system/auth/accounts/acct-t2/sessions", func() int { return r.sessions.listCalls }},
 		{"factor list", "/api/v1/system/auth/accounts/acct-t2/factors", func() int { return r.mfa.factorCalls }},
-		{"secret list", "/api/v1/system/auth/accounts/acct-t2/secrets", func() int { return r.accounts.secretCalls }},
 		{"provider list", "/api/v1/tenants/" + tenantA + "/sso/providers", func() int { return r.providers.listCalls }},
 		{"impersonation list", "/api/v1/system/tenants/" + tenantA + "/impersonations", func() int { return r.records.listCalls }},
 	}
@@ -432,12 +431,6 @@ func TestAccountCreateRefusesAUserAccountWithNoIdentifier(t *testing.T) {
 		map[string]any{"kind": "user", "display_name": "Grace", "username": "grace"}, fresh()...)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("a user account with a username: status = %d, want 201; body %s", rec.Code, rec.Body.String())
-	}
-
-	rec = r.do(http.MethodPost, "/api/v1/system/auth/accounts",
-		map[string]any{"kind": "service", "display_name": "Nightly"}, fresh()...)
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("a service account with no identifier: status = %d, want 201; body %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -1019,26 +1012,6 @@ func TestTheViewsCarryTheFields(t *testing.T) {
 		t.Errorf("the session view is %+v, want the id and impersonation_id", sessions.Sessions)
 	}
 
-	sec := newRig(t)
-	sec.accounts.put(userID, authn.Account{Kind: authn.KindService, Status: authn.StatusActive})
-	sec.accounts.secrets = map[authn.AccountID][]authn.ServiceSecretInfo{
-		userID: {{ID: "sec-1", Label: "ci", RevokedAt: time.Now()}},
-	}
-	rec = sec.do(http.MethodGet, "/api/v1/system/auth/accounts/"+string(userID)+"/secrets", nil, fresh()...)
-	var secrets struct {
-		Secrets []struct {
-			ID      string `json:"id"`
-			Label   string `json:"label"`
-			Revoked bool   `json:"revoked"`
-		} `json:"secrets"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &secrets); err != nil {
-		t.Fatalf("decoding the secrets body: %v", err)
-	}
-	if len(secrets.Secrets) != 1 || secrets.Secrets[0].ID != "sec-1" || secrets.Secrets[0].Label != "ci" || !secrets.Secrets[0].Revoked {
-		t.Errorf("the secret view is %+v, want the id, label and revoked", secrets.Secrets)
-	}
-
 	p := newRig(t)
 	p.providers.put(authn.SSOProvider{ID: idpA, Tenant: tenantA, Protocol: authn.SSOProtocolSAML, Provisioning: authn.ProvisioningJIT, Version: 5})
 	rec = p.do(http.MethodGet, "/api/v1/tenants/"+tenantA+"/sso/providers/"+idpA, nil, fresh()...)
@@ -1271,11 +1244,6 @@ func TestARequiredBodyMustBePresent(t *testing.T) {
 			func(r *rig) int { return len(r.members.puts) },
 		},
 		{
-			"service secret create",
-			http.MethodPost, "/api/v1/system/auth/accounts/" + string(userID) + "/secrets",
-			func(r *rig) int { return r.accountAdm.count("create-secret") },
-		},
-		{
 			"provider update",
 			http.MethodPut, "/api/v1/tenants/" + tenantA + "/sso/providers/" + idpA,
 			func(r *rig) int { return len(r.providers.puts) },
@@ -1344,11 +1312,6 @@ func TestEveryBodyCarryingRouteKeepsTheCapabilityBodyLimit(t *testing.T) {
 			"mfa flag",
 			http.MethodPost, "/api/v1/system/auth/accounts/" + string(userID) + "/mfa-required",
 			`{"required":true}`,
-		},
-		{
-			"service secret create",
-			http.MethodPost, "/api/v1/system/auth/accounts/" + string(userID) + "/secrets",
-			`{"label":"body-limit"}`,
 		},
 		{
 			"membership write",

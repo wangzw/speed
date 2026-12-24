@@ -476,10 +476,9 @@ function AccountReads() {
   const accounts = adminOperations.useAccounts()
   const account = adminOperations.useAccount({ id: 'acc-1' })
   const factors = adminOperations.useAccountFactors({ id: 'acc-1' })
-  const secrets = adminOperations.useAccountSecrets({ id: 'acc-1' })
   const sessions = adminOperations.useAccountSessions({ id: 'acc-1' })
   const impersonations = adminOperations.useImpersonations({ tenant: 'acme' })
-  const settled = [accounts, account, factors, secrets, sessions, impersonations].every(
+  const settled = [accounts, account, factors, sessions, impersonations].every(
     (query) => query.isSuccess,
   )
   return <p>{settled ? 'ready' : 'loading'}</p>
@@ -492,12 +491,10 @@ function AccountWrites() {
   const setMFARequired = adminOperations.useSetMFARequired()
   const resetPassword = adminOperations.useResetPassword()
   const addIdentifier = adminOperations.useAddIdentifier()
-  const createSecret = adminOperations.useCreateSecret()
   const del = adminOperations.useDeleteAccount()
   const removeIdentifier = adminOperations.useRemoveIdentifier()
   const resetMFA = adminOperations.useResetMFA()
   const revokeSessions = adminOperations.useRevokeAccountSessions()
-  const revokeSecret = adminOperations.useRevokeSecret()
   const revokeSession = adminOperations.useRevokeSession()
   const revokeImpersonation = adminOperations.useRevokeImpersonation()
   return (
@@ -508,12 +505,10 @@ function AccountWrites() {
       <button onClick={() => setMFARequired.mutate({ id: 'acc-1', required: true })}>setMFARequired</button>
       <button onClick={() => resetPassword.mutate({ id: 'acc-1', password: 'p' })}>resetPassword</button>
       <button onClick={() => addIdentifier.mutate({ id: 'acc-1', kind: 'username', value: 'x' })}>addIdentifier</button>
-      <button onClick={() => createSecret.mutate({ id: 'acc-1', label: 'l' })}>createSecret</button>
       <button onClick={() => del.mutate({ id: 'acc-1' })}>del</button>
       <button onClick={() => removeIdentifier.mutate({ id: 'acc-1', identifier: 'ada@example.com' })}>removeIdentifier</button>
       <button onClick={() => resetMFA.mutate({ id: 'acc-1' })}>resetMFA</button>
       <button onClick={() => revokeSessions.mutate({ id: 'acc-1' })}>revokeSessions</button>
-      <button onClick={() => revokeSecret.mutate({ id: 'acc-1', secret: 'sec-1' })}>revokeSecret</button>
       <button onClick={() => revokeSession.mutate({ accountId: 'acc-1', sessionId: 'sess-1' })}>revokeSession</button>
       <button onClick={() => revokeImpersonation.mutate({ id: 'imp-1', tenant: 'acme' })}>revokeImpersonation</button>
     </>
@@ -622,7 +617,6 @@ describe('adminOperations administration surfaces', () => {
       '/api/v1/system/auth/accounts',
       '/api/v1/system/auth/accounts/acc-1',
       '/api/v1/system/auth/accounts/acc-1/factors',
-      '/api/v1/system/auth/accounts/acc-1/secrets',
       '/api/v1/system/auth/accounts/acc-1/sessions',
       '/api/v1/system/tenants/acme/impersonations',
     ]) {
@@ -656,7 +650,7 @@ describe('adminOperations administration surfaces', () => {
     const user = userEvent.setup()
     const calls = bindAdminRequest(answer)
     renderWithProviders(<AccountWrites />, { operations: adminOperations })
-    for (const name of ['createAccount', 'patchAccount', 'setStatus', 'setMFARequired', 'resetPassword', 'addIdentifier', 'createSecret', 'del', 'removeIdentifier', 'resetMFA', 'revokeSessions', 'revokeSecret', 'revokeSession', 'revokeImpersonation']) {
+    for (const name of ['createAccount', 'patchAccount', 'setStatus', 'setMFARequired', 'resetPassword', 'addIdentifier', 'del', 'removeIdentifier', 'resetMFA', 'revokeSessions', 'revokeSession', 'revokeImpersonation']) {
       await user.click(screen.getByRole('button', { name }))
     }
     await waitFor(() => {
@@ -666,12 +660,10 @@ describe('adminOperations administration surfaces', () => {
       expect(calls).toContainEqual({ method: 'POST', path: '/api/v1/system/auth/accounts/acc-1/mfa-required' })
       expect(calls).toContainEqual({ method: 'POST', path: '/api/v1/system/auth/accounts/acc-1/password' })
       expect(calls).toContainEqual({ method: 'POST', path: '/api/v1/system/auth/accounts/acc-1/identifiers' })
-      expect(calls).toContainEqual({ method: 'POST', path: '/api/v1/system/auth/accounts/acc-1/secrets' })
       expect(calls).toContainEqual({ method: 'DELETE', path: '/api/v1/system/auth/accounts/acc-1' })
       expect(calls).toContainEqual({ method: 'DELETE', path: '/api/v1/system/auth/accounts/acc-1/identifiers/ada%40example.com' })
       expect(calls).toContainEqual({ method: 'POST', path: '/api/v1/system/auth/accounts/acc-1/mfa-reset' })
       expect(calls).toContainEqual({ method: 'POST', path: '/api/v1/system/auth/accounts/acc-1/revoke-sessions' })
-      expect(calls).toContainEqual({ method: 'DELETE', path: '/api/v1/system/auth/accounts/acc-1/secrets/sec-1' })
       expect(calls).toContainEqual({ method: 'DELETE', path: '/api/v1/system/auth/sessions/sess-1' })
       expect(calls).toContainEqual({ method: 'DELETE', path: '/api/v1/system/tenants/acme/impersonations/imp-1' })
     })

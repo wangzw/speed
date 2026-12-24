@@ -2,10 +2,13 @@ package admin
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/authntest"
 )
 
 const serviceAccountNoLoginProblemType = "urn:speed:authn:service-account-no-login"
@@ -190,6 +193,115 @@ func TestADeciderRefusalOnAServiceAccountIsForbidden(t *testing.T) {
 			}
 			if n := len(r.audit.entries()); n != 0 {
 				t.Errorf("%d audit rows were written, want none", n)
+			}
+		})
+	}
+}
+
+// TestStatusActiveOnAServiceAccountRefusesTheDeciderFirst checks that a
+// refusing Decider sees 403 rather than the active-status refusal on a service
+// account.
+func TestStatusActiveOnAServiceAccountRefusesTheDeciderFirst(t *testing.T) {
+	const svcID = authn.AccountID("acct-service")
+	r := newRig(t)
+	r.accounts.put(svcID, authn.Account{Kind: authn.KindService, Status: authn.StatusDisabled})
+	r.members.put(authn.Membership{Account: svcID, Tenant: tenantA, Active: true, Source: authn.ReasonAdmin})
+	r.decider.allow = false
+	rec := r.do(http.MethodPost, "/api/v1/system/auth/accounts/"+string(svcID)+"/status",
+		map[string]any{"status": "active"}, fresh()...)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403; body %s", rec.Code, rec.Body.String())
+	}
+	if got := problemCode(t, rec.Body.String()); got != "forbidden" {
+		t.Errorf("problem code = %q, want forbidden", got)
+	}
+	if n := r.decider.count(); n != 1 {
+		t.Errorf("the Decider was asked %d times, want once", n)
+	}
+	if n := len(r.audit.entries()); n != 0 {
+		t.Errorf("%d audit row(s) were written, want none", n)
+	}
+	if n := r.accountAdm.count("set-status"); n != 0 {
+		t.Errorf("SetStatus ran %d time(s), want none", n)
+	}
+}
+
+// TestRepeatedDeleteOfAServiceAccountTombstoneAnswers404 checks that a deleted
+// service account is not found at the read and is not deleted again.
+func TestRepeatedDeleteOfAServiceAccountTombstoneAnswers404(t *testing.T) {
+	r := newRig(t)
+	r.accounts.put(serviceAccountID, authn.Account{Kind: authn.KindService, Status: authn.StatusDeleted})
+	rec := r.do(http.MethodDelete, "/api/v1/system/auth/accounts/"+string(serviceAccountID), nil, fresh()...)
+	if rec.Code != http.StatusNotFound || rec.Body.Len() != 0 {
+		t.Fatalf("status = %d body = %q, want empty 404", rec.Code, rec.Body.String())
+	}
+	if n := r.members.tenantsCalls; n != 0 {
+		t.Errorf("Tenants was read %d time(s), want none", n)
+	}
+	if n := r.accountAdm.count("delete"); n != 0 {
+		t.Errorf("Delete ran %d time(s), want none", n)
+	}
+}
+
+// TestStatusActiveOnAServiceAccountChecksStrengthBeforeKindRefusal checks that
+// a stale factor answers step-up before the active-status refusal on a service
+// account.
+func TestStatusActiveOnAServiceAccountChecksStrengthBeforeKindRefusal(t *testing.T) {
+	const svcID = authn.AccountID("acct-service")
+	r := newRig(t)
+	r.accounts.put(svcID, authn.Account{Kind: authn.KindService, Status: authn.StatusDisabled})
+	r.members.put(authn.Membership{Account: svcID, Tenant: tenantA, Active: true, Source: authn.ReasonAdmin})
+	stale := append(fresh(), authntest.WithAuthTime(time.Now().Add(-time.Hour)))
+	rec := r.do(http.MethodPost, "/api/v1/system/auth/accounts/"+string(svcID)+"/status",
+		map[string]any{"status": "active"}, stale...)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401; body %s", rec.Code, rec.Body.String())
+	}
+	if got := problemCode(t, rec.Body.String()); got != "insufficient_user_authentication" {
+		t.Errorf("problem code = %q, want insufficient_user_authentication", got)
+	}
+	if n := len(r.audit.entries()); n != 0 {
+		t.Errorf("%d audit row(s) were written, want none", n)
+	}
+	if n := r.accountAdm.count("set-status"); n != 0 {
+		t.Errorf("SetStatus ran %d time(s), want none", n)
+	}
+}
+
+// TestFailedPatchAndStatusAuditRowsCarryTheirTenant checks that a failed PATCH
+// and status on a service account write both the mandatory row and the failed
+// row with the owning tenant.
+func TestFailedPatchAndStatusAuditRowsCarryTheirTenant(t *testing.T) {
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		body   any
+		action string
+	}{
+		{"patch", http.MethodPatch, "/api/v1/system/auth/accounts/" + string(serviceAccountID), map[string]any{"display_name": "Renamed"}, actionAccountUpdate},
+		{"status", http.MethodPost, "/api/v1/system/auth/accounts/" + string(serviceAccountID) + "/status", map[string]any{"status": "disabled"}, actionAccountDisable},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			seedServiceAccount(r, authn.StatusActive)
+			r.accountAdm.err = errors.New("the write rolled back")
+			rec := r.do(tc.method, tc.path, tc.body, fresh()...)
+			if rec.Code != http.StatusServiceUnavailable {
+				t.Fatalf("status = %d, want 503; body %s", rec.Code, rec.Body.String())
+			}
+			entries := entriesFor(r, tc.action)
+			if len(entries) != 2 {
+				t.Fatalf("the audit rows are %+v, want a mandatory row and a failed row", entries)
+			}
+			if entries[0].Outcome != outcomeSuccess || entries[1].Outcome != outcomeFailed {
+				t.Errorf("outcomes = %s, %s; want success then failed", entries[0].Outcome, entries[1].Outcome)
+			}
+			for i, entry := range entries {
+				if entry.Detail[detailTenant] != tenantA {
+					t.Errorf("row %d tenant detail = %q, want %q", i, entry.Detail[detailTenant], tenantA)
+				}
 			}
 		})
 	}

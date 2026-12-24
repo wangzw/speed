@@ -81,7 +81,7 @@
       },
       "AuthnAdminAccountCreate": {
         "additionalProperties": false,
-        "description": "The account to create: a user account or a service account, with the login identifiers an administrator states.",
+        "description": "The account to create: a user account, with the login identifiers an administrator states.",
         "properties": {
           "attributes": {
             "additionalProperties": {
@@ -108,10 +108,9 @@
             "type": "string"
           },
           "kind": {
-            "description": "user for a human account, service for a non-interactive API client.",
+            "description": "user for a human account. A service account is created through authn.serviceaccount.",
             "enum": [
-              "user",
-              "service"
+              "user"
             ],
             "type": "string"
           },
@@ -137,7 +136,7 @@
             "type": "string"
           },
           "username": {
-            "description": "The login name the account is opened with. Required for a user account; a service account may leave it out because it signs in with a service secret. It is lower-cased before it is stored.",
+            "description": "The login name the account is opened with. Required for a user account. It is lower-cased before it is stored.",
             "type": "string"
           }
         },
@@ -471,102 +470,6 @@
         ],
         "type": "object"
       },
-      "AuthnAdminSecret": {
-        "description": "One service secret as the listing shows it: identifier, label, expiry and revocation state, never the secret value.",
-        "properties": {
-          "expires_at": {
-            "description": "When the secret expires, as an RFC 3339 instant in UTC; null when it never expires.",
-            "format": "date-time",
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "id": {
-            "description": "The secret's identifier, not the secret value.",
-            "type": "string"
-          },
-          "label": {
-            "description": "The label given to the secret when it was created.",
-            "type": "string"
-          },
-          "revoked": {
-            "description": "True when the secret has been revoked.",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "id",
-          "label",
-          "expires_at",
-          "revoked"
-        ],
-        "type": "object"
-      },
-      "AuthnAdminSecretCreate": {
-        "additionalProperties": false,
-        "description": "A service secret to mint: its label and, optionally, its expiry.",
-        "properties": {
-          "expires_at": {
-            "description": "Absent mints a secret with no expiry",
-            "format": "date-time",
-            "type": "string"
-          },
-          "label": {
-            "description": "The label for the administrator's own reference: at most 100 bytes of valid UTF-8 with no control character.",
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "AuthnAdminSecretCreated": {
-        "description": "A freshly minted service secret. The secret value appears in this response only.",
-        "properties": {
-          "expires_at": {
-            "description": "When the secret expires, as an RFC 3339 instant in UTC; null when the request named no expiry.",
-            "format": "date-time",
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "id": {
-            "description": "The new secret's identifier.",
-            "type": "string"
-          },
-          "label": {
-            "description": "The label given in the request.",
-            "type": "string"
-          },
-          "secret": {
-            "description": "The secret itself, handed out once and never again",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "label",
-          "secret",
-          "expires_at"
-        ],
-        "type": "object"
-      },
-      "AuthnAdminSecretList": {
-        "description": "The service secrets of one account, oldest first.",
-        "properties": {
-          "secrets": {
-            "description": "The account's service secrets, oldest first; the empty array when it has none.",
-            "items": {
-              "$ref": "#/components/schemas/AuthnAdminSecret"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "secrets"
-        ],
-        "type": "object"
-      },
       "AuthnAdminSession": {
         "description": "One session of an account, without any credential a caller could use to take it over.",
         "properties": {
@@ -817,7 +720,7 @@
         "summary": "List accounts, one page at a time"
       },
       "post": {
-        "description": "Creates a user or a service account. A user account must name the username it is opened with, because an account is created with a login name; a missing or unusable username is 400. A service account signs in with a service secret and may carry a username; an email address, phone number, password or mfa_required is refused 400 and writes no account, identifier or contact row. An email address or phone number is written with the way the administrator may state (admin or import-unverified), never with a proof of ownership. Creating a service account additionally needs the client.manage action. The mandatory audit row is written before the account row, and a refused creation still leaves that row and a failed audit row.",
+        "description": "Creates a user account. A user account must name the username it is opened with, because an account is created with a login name; a missing or unusable username is 400. kind must be user: a service account is created through authn.serviceaccount, and any other kind is 400. An email address or phone number is written with the way the administrator may state (admin or import-unverified), never with a proof of ownership. The mandatory audit row is written before the account row.",
         "operationId": "authn.admin.accounts.create",
         "requestBody": {
           "content": {
@@ -827,7 +730,7 @@
               }
             }
           },
-          "description": "The account to create. kind is required, and a user account also names the username it is opened with; email and phone are optional and each carries a verification channel in email_verified_via and phone_verified_via.",
+          "description": "The account to create. kind is required and must be user, and a user account names the username it is opened with; email and phone are optional and each carries a verification channel in email_verified_via and phone_verified_via.",
           "required": true
         },
         "responses": {
@@ -933,7 +836,7 @@
     },
     "/auth/accounts/{id}": {
       "delete": {
-        "description": "Deletes the account and erases its personal data, leaving a tombstone that keeps the identifier, kind, status and creation time: identifiers, external bindings, password credential, service secrets and memberships are removed. Requires account.delete and a fresh local multi-factor authentication from the caller.",
+        "description": "Deletes the account and erases its personal data, leaving a tombstone that keeps the identifier, kind, status and creation time: identifiers, external bindings, password credential and memberships are removed. Requires account.delete and a fresh local multi-factor authentication from the caller.",
         "operationId": "authn.admin.accounts.delete",
         "parameters": [
           {
@@ -1915,284 +1818,6 @@
         "summary": "Revoke every session of an account"
       }
     },
-    "/auth/accounts/{id}/secrets": {
-      "get": {
-        "description": "Lists the account's service secrets oldest first, as identifier, label, absolute expiry and revocation state; the secret value itself is never returned. Requires account.read.",
-        "operationId": "authn.admin.accounts.secrets.list",
-        "parameters": [
-          {
-            "description": "The account's identifier: 1 to 64 bytes from [A-Za-z0-9._-], case-sensitive.",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthnAdminSecretList"
-                }
-              }
-            },
-            "description": "The account's service secrets"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "No usable credential",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "The capability's challenge: the Bearer and Cookie schemes, never Basic.",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "The caller is impersonating or may not read the secrets"
-          },
-          "404": {
-            "description": "No such account"
-          },
-          "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "A dependency could not answer"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          },
-          {
-            "sessionCookie": []
-          }
-        ],
-        "summary": "List an account's service secrets"
-      },
-      "post": {
-        "description": "Mints a service secret for a service account; only a service account has them, so any other account is 400. The secret value is returned in this response only and can never be read again. An expiry, when given, must be in the future. Requires client.manage and a fresh local multi-factor authentication.",
-        "operationId": "authn.admin.accounts.secrets.create",
-        "parameters": [
-          {
-            "description": "The account's identifier: 1 to 64 bytes from [A-Za-z0-9._-], case-sensitive.",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AuthnAdminSecretCreate"
-              }
-            }
-          },
-          "description": "The secret to mint. label may be absent or empty, in which case the secret carries an empty label; an absent expires_at mints a secret with no expiry.",
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthnAdminSecretCreated"
-                }
-              }
-            },
-            "description": "The secret's identifier, label, one-time secret and expiry"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "The body could not be read"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "No usable credential",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "The capability's challenge: the Bearer and Cookie schemes, never Basic.",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "The caller is impersonating or may not create the secret"
-          },
-          "404": {
-            "description": "No such account"
-          },
-          "413": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "The request body is over the endpoint's limit"
-          },
-          "415": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "The request body is not application/json"
-          },
-          "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "A dependency could not answer"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          },
-          {
-            "sessionCookie": []
-          }
-        ],
-        "summary": "Create a service secret for an account"
-      }
-    },
-    "/auth/accounts/{id}/secrets/{secret}": {
-      "delete": {
-        "description": "Revokes the service secret named by its identifier, not by the secret value. Requires client.manage and a fresh local multi-factor authentication.",
-        "operationId": "authn.admin.accounts.secrets.revoke",
-        "parameters": [
-          {
-            "description": "The account's identifier: 1 to 64 bytes from [A-Za-z0-9._-], case-sensitive.",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The service secret's identifier, not the secret value.",
-            "in": "path",
-            "name": "secret",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "The secret was revoked"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "No usable credential",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "The capability's challenge: the Bearer and Cookie schemes, never Basic.",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "The caller is impersonating or may not revoke the secret"
-          },
-          "404": {
-            "description": "No such account or secret"
-          },
-          "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "A dependency could not answer"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          },
-          {
-            "sessionCookie": []
-          }
-        ],
-        "summary": "Revoke a service secret"
-      }
-    },
     "/auth/accounts/{id}/sessions": {
       "get": {
         "description": "Lists the account's live browser and token sessions, most recently created first, without any credential or token material. Each row's current is true when it is the caller's own session. Requires session.read.",
@@ -2274,7 +1899,7 @@
     },
     "/auth/accounts/{id}/status": {
       "post": {
-        "description": "Disables or restores an account; status is active or disabled. The deleted state is reached only through the delete route and is refused here. Requires account.disable and a fresh local multi-factor authentication. Sessions of a disabled account are cleaned up synchronously; a cleanup failure answers 503 while the status change stands, and retrying the same request completes the cleanup idempotently.",
+        "description": "Disables an account or restores a user account; status is active or disabled. The deleted state is reached only through the delete route and is refused here, and active on a service account is 400 bad-request because a service account is enabled through authn.serviceaccount. Requires account.disable and a fresh local multi-factor authentication. Sessions of a disabled account are cleaned up synchronously; a cleanup failure answers 503 while the status change stands, and retrying the same request completes the cleanup idempotently.",
         "operationId": "authn.admin.accounts.status",
         "parameters": [
           {
@@ -2317,7 +1942,7 @@
                 }
               }
             },
-            "description": "The body could not be read, or names no known status"
+            "description": "The body could not be read, names no known status, or names active for a service account"
           },
           "401": {
             "content": {

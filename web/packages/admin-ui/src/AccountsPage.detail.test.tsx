@@ -4,7 +4,6 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { chipClasses } from '@mui/material/Chip'
 import { CONFIRM_ARM_LOCKOUT_MS } from '@speed/ui-kit'
-import { formatInstant } from '@speed/i18n'
 import { AccountsPage } from './AccountsPage.js'
 import type { AdminAccount } from './operations.js'
 import { renderWithProviders } from '../test-utils/render.js'
@@ -17,12 +16,10 @@ import {
   fill,
   DETAIL_PANEL_NAME,
   DELETE_ACCOUNT_NAME,
-  REVOKE_SECRET_CI_NAME,
   REVOKE_SESSION_SESS_1_NAME,
   withAccounts,
   sessionFixture,
   revokeSessionName,
-  revokeSecretName,
   sessionsWithoutRevoked,
   search,
   openDetail,
@@ -36,18 +33,13 @@ import {
   ALL_DETAIL_WRITES,
 } from '../test-utils/accounts-page.js'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
-import enUS from './locales/en-US.json' with { type: 'json' }
 
 describe('AccountsPage', () => {
-  it('opens the account detail with its factors, secrets and sessions', async () => {
+  it('opens the account detail with its factors and sessions', async () => {
     const user = userEvent.setup()
     const operations = withAccounts({
       listAccountFactors: () =>
         Promise.resolve([{ kind: 'totp', label: 'Authenticator', status: 'active' }]),
-      listAccountSecrets: () =>
-        Promise.resolve([
-          { id: 'sec-1', label: 'ci', expires_at: null, revoked: false },
-        ]),
       listAccountSessions: () =>
         Promise.resolve([
           {
@@ -66,59 +58,9 @@ describe('AccountsPage', () => {
     renderWithProviders(<AccountsPage />, { operations })
     await openDetail(user)
     expect(await screen.findByText('Authenticator')).toBeInTheDocument()
-    expect(screen.getByText('ci')).toBeInTheDocument()
     expect(screen.getByText('sess-1')).toBeInTheDocument()
-  })
-
-  it('shows a secret that never expires and renders a dated one in UTC', async () => {
-    const user = userEvent.setup()
-    const operations = withAccounts({
-      listAccountSecrets: () =>
-        Promise.resolve([
-          { id: 'sec-1', label: 'ci', expires_at: null, revoked: false },
-          {
-            id: 'sec-2',
-            label: 'deploy',
-            expires_at: '2026-11-20T12:00:00Z',
-            revoked: false,
-          },
-        ]),
-    })
-    renderWithProviders(<AccountsPage />, { operations, timeZone: 'UTC' })
-    await openDetail(user)
-    expect(
-      await screen.findByText(zhCN.accounts.secrets.neverExpires),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText(
-        formatInstant('2026-11-20T12:00:00Z', 'zh-CN', { timeZone: 'UTC' }),
-      ),
-    ).toBeInTheDocument()
-  })
-
-  it('renders the never-expires label in the active language', async () => {
-    const user = userEvent.setup()
-    const operations = withAccounts({
-      listAccountSecrets: () =>
-        Promise.resolve([
-          { id: 'sec-1', label: 'ci', expires_at: null, revoked: false },
-        ]),
-    })
-    renderWithProviders(<AccountsPage />, { operations, language: 'en-US' })
-    await user.type(
-      screen.getByLabelText(enUS.accounts.identifierLabel),
-      'ada',
-    )
-    await user.click(screen.getByRole('button', { name: enUS.accounts.search }))
-    await screen.findByText('Ada Lovelace')
-    await user.click(
-      screen.getByRole('button', {
-        name: fill(enUS.accounts.manageAria, { name: 'Ada Lovelace' }),
-      }),
-    )
-    expect(
-      await screen.findByText(enUS.accounts.secrets.neverExpires),
-    ).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /服务密钥/ })).toBeNull()
+    expect(screen.queryByText(/服务密钥/)).toBeNull()
   })
 
   it('surfaces a detail sub-read failure instead of an empty table', async () => {
@@ -398,15 +340,10 @@ describe('AccountsPage', () => {
     ).toBeInTheDocument()
   })
 
-  it('confirms before revoking a secret and a session', async () => {
+  it('confirms before revoking a session', async () => {
     const user = userEvent.setup()
-    const secret: string[] = []
     const session: string[] = []
     const operations = withAccounts({
-      listAccountSecrets: () =>
-        Promise.resolve([
-          { id: 'sec-1', label: 'ci', expires_at: null, revoked: false },
-        ]),
       listAccountSessions: () =>
         Promise.resolve([
           {
@@ -421,10 +358,6 @@ describe('AccountsPage', () => {
             current: false,
           },
         ]),
-      revokeSecret: (input) => {
-        secret.push(input.secret)
-        return Promise.resolve()
-      },
       revokeSession: (input) => {
         session.push(input.sessionId)
         return Promise.resolve()
@@ -432,12 +365,6 @@ describe('AccountsPage', () => {
     })
     renderWithProviders(<AccountsPage />, { operations })
     await openDetail(user)
-    await screen.findByText('ci')
-    await user.click(screen.getByRole('button', { name: REVOKE_SECRET_CI_NAME }))
-    await confirmDialog(user)
-    await waitForCondition(() => {
-      expect(secret).toEqual(['sec-1'])
-    })
     await user.click(screen.getByRole('button', { name: REVOKE_SESSION_SESS_1_NAME }))
     await confirmDialog(user)
     await waitForCondition(() => {
@@ -484,80 +411,6 @@ describe('AccountsPage', () => {
     await act(async () => {
       finish?.()
     })
-  })
-
-  it('marks only the activated secret busy and holds its siblings without a reason', async () => {
-    const user = userEvent.setup()
-    let finish: (() => void) | undefined
-    const calls: string[] = []
-    const operations = withAccounts({
-      listAccountSecrets: () =>
-        Promise.resolve([
-          { id: 'sec-1', label: 'ci', expires_at: null, revoked: false },
-          { id: 'sec-2', label: 'prod', expires_at: null, revoked: false },
-        ]),
-      revokeSecret: (input) => {
-        calls.push(input.secret)
-        return new Promise<void>((resolve) => {
-          finish = resolve
-        })
-      },
-    })
-    renderWithProviders(<AccountsPage />, { operations })
-    await openDetail(user)
-    const active = await screen.findByRole('button', {
-      name: revokeSecretName('ci'),
-    })
-    const sibling = screen.getByRole('button', {
-      name: revokeSecretName('prod'),
-    })
-
-    await user.click(active)
-    await confirmDialog(user)
-
-    await waitFor(() => expect(active).toHaveAttribute('aria-busy', 'true'))
-    expect(sibling).toHaveAttribute('aria-disabled', 'true')
-    expect(sibling).not.toHaveAttribute('aria-busy')
-    expect(sibling).not.toHaveAccessibleDescription()
-    await user.click(sibling)
-    sibling.focus()
-    await user.keyboard('{Enter}')
-    await user.keyboard(' ')
-    expect(calls).toEqual(['sec-1'])
-
-    await act(async () => {
-      finish?.()
-    })
-  })
-
-  it('holds a revoked secret with its reason and refuses click and keyboard activation', async () => {
-    const user = userEvent.setup()
-    const calls: string[] = []
-    const operations = withAccounts({
-      listAccountSecrets: () =>
-        Promise.resolve([
-          { id: 'sec-1', label: 'ci', expires_at: null, revoked: true },
-        ]),
-      revokeSecret: (input) => {
-        calls.push(input.secret)
-        return Promise.resolve()
-      },
-    })
-    renderWithProviders(<AccountsPage />, { operations })
-    await openDetail(user)
-    const revoke = await screen.findByRole('button', {
-      name: revokeSecretName('ci'),
-    })
-
-    expect(revoke).toHaveAttribute('aria-disabled', 'true')
-    expect(revoke).toHaveAccessibleDescription(
-      zhCN.accounts.secrets.revokeUnavailable,
-    )
-    await user.click(revoke)
-    revoke.focus()
-    await user.keyboard('{Enter}')
-    await user.keyboard(' ')
-    expect(calls).toEqual([])
   })
 
   it('keeps focus on the row delete control while the delete is in flight', async () => {

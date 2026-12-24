@@ -21,8 +21,6 @@ const (
 	actionIDPPut           = "authn.idp.put"
 	actionIDPDelete        = "authn.idp.delete"
 	actionIDPDomain        = "authn.idp.domain"
-	actionServiceKeyCreate = "authn.secret.create"
-	actionServiceKeyRevoke = "authn.secret.revoke"
 )
 
 const (
@@ -36,7 +34,6 @@ const (
 	detailKind     = "kind"
 	detailChange   = "change"
 	detailSource   = "source"
-	detailSecretID = "secret_id"
 	detailProvider = "provider"
 )
 

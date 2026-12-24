@@ -544,10 +544,6 @@ export const PATTERNS: readonly (readonly [RegExp, RouteAnswer])[] = [
     answer({ factors: [] }, { factors: [] }),
   ],
   [
-    /^\/api\/v1\/system\/auth\/accounts\/[^/]+\/secrets$/,
-    answer({ secrets: [] }, { secrets: [] }),
-  ],
-  [
     /^\/api\/v1\/system\/auth\/accounts\/[^/]+\/sessions$/,
     answer({ sessions: [] }, { sessions: [] }),
   ],

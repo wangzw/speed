@@ -154,8 +154,11 @@ func TestTheAccountViewTenantIsEmptyWithoutAResolverOrMembership(t *testing.T) {
 		serviceID := authn.AccountID("acct-gone")
 		r.accounts.put(serviceID, authn.Account{Kind: authn.KindService, Status: authn.StatusDeleted})
 		r.members.put(authn.Membership{Account: serviceID, Tenant: "tenant-acme", Active: true, Source: authn.ReasonAdmin})
-		if got := accountTenantOf(t, accountViewWire(t, r, serviceID)); got != "" {
-			t.Errorf("tenant of a tombstone = %q, want empty", got)
+		got, err := r.p.tenantNameOfAccount(context.Background(), authn.Account{
+			ID: serviceID, Kind: authn.KindService, Status: authn.StatusDeleted,
+		})
+		if err != nil || got != "" {
+			t.Errorf("tenant of a tombstone = %q (%v), want empty", got, err)
 		}
 		if r.members.tenantsCalls != 0 {
 			t.Errorf("a tombstone read memberships %d time(s), want none", r.members.tenantsCalls)

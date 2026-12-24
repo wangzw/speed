@@ -818,7 +818,7 @@ graph TD
 | 页内导航接口（详情链接就地路由） | 已实现 | `web/packages/admin-ui/src/internal/navigation.tsx` `AdminNavigationProvider`、`AdminLink`；`web/packages/admin-ui/src/AdminShell.tsx` `AdminShell` |
 | 详情页的按 id 读 | 已实现 | `web/packages/admin-ui/src/operations.tsx` `useTenant`、`useAuditRecord` |
 | 账户页（按标识前缀、显示名前缀、状态与类型筛选列出，详情、创建与全部写入） | 已实现 | `web/packages/admin-ui/src/AccountsPage.tsx` `AccountsPage`、`AccountCreateForm`、`AccountDetailWrites`；`web/packages/admin-ui/src/routes.tsx` `accountsAdminRoutes`；测试 `AccountsPage.list.test.tsx`、`AccountsPage.browser.test.tsx` |
-| 账户页只建用户账户（创建表单没有账户类型选择）、详情没有服务密钥一节、服务账户行与详情显示所属组织、服务账户详情的状态控件只提供停用 | 未实现 | |
+| 账户页只建用户账户（创建表单没有账户类型选择）、详情没有服务密钥一节、服务账户行与详情显示所属组织、服务账户详情的状态控件只提供停用 | 部分实现 | `web/packages/admin-ui/src/AccountsPage.tsx` `AccountsPage`、`AccountCreateForm`；`web/packages/admin-ui/src/operations.tsx`；`web/packages/admin-ui/src/AccountsPage.create.test.tsx`、`AccountsPage.detail.test.tsx`、`AccountsPage.panels.test.tsx` |
 | 服务账户页 `ServiceAccountsPage`（平台与租户两种模式、列表与新建、详情面板的只读字段、显示名、状态、角色、服务密钥与删除两次确认） | 未实现 | |
 | 服务账户页新签发服务密钥值的展示面板与关闭守卫 | 未实现 | |
 | 服务账户页签发、撤销、停用与删除经加强认证门控重放 | 未实现 | |

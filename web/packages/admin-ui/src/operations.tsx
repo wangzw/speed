@@ -22,8 +22,6 @@ import {
   authnAdminAccountsResetMFA,
   authnAdminAccountsResetPassword,
   authnAdminAccountsRevokeSessions,
-  authnAdminAccountsSecretsCreate,
-  authnAdminAccountsSecretsRevoke,
   authnAdminAccountsSetMFARequired,
   authnAdminAccountsStatus,
   authnAdminImpersonationsRevoke,
@@ -56,8 +54,6 @@ import {
   getAuthnAdminAccountsGetQueryOptions,
   getAuthnAdminAccountsListQueryKey,
   getAuthnAdminAccountsListQueryOptions,
-  getAuthnAdminAccountsSecretsListQueryKey,
-  getAuthnAdminAccountsSecretsListQueryOptions,
   getAuthnAdminAccountsSessionsQueryKey,
   getAuthnAdminAccountsSessionsQueryOptions,
   getAuthnAdminImpersonationsListQueryKey,
@@ -130,9 +126,6 @@ import type {
   AuthnAdminPasswordReset,
   AuthnAdminProvider,
   AuthnAdminProviderWrite,
-  AuthnAdminSecret,
-  AuthnAdminSecretCreate,
-  AuthnAdminSecretCreated,
   AuthnAdminSession,
   AuthnAdminVerifyToken,
   AuthnInviteInvitation,
@@ -341,12 +334,6 @@ export type AdminAccount = AuthnAdminAccount
 /** One registered factor of an account (GET .../accounts/:id/factors). */
 export type AdminAccountFactor = AuthnAdminFactor
 
-/** One service secret of an account (GET .../accounts/:id/secrets). */
-export type AdminAccountSecret = AuthnAdminSecret
-
-/** The one-time handover a secret creation answers with (POST .../secrets). */
-export type AdminAccountSecretCreated = AuthnAdminSecretCreated
-
 /** One session of an account (GET .../accounts/:id/sessions). */
 export type AdminAccountSession = AuthnAdminSession
 
@@ -384,12 +371,6 @@ export interface AdminRemoveIdentifierInput {
   readonly identifier: string
 }
 
-/** DELETE .../accounts/:id/secrets/:secret target. */
-export interface AdminRevokeSecretInput {
-  readonly id: string
-  readonly secret: string
-}
-
 /** POST .../accounts body: the generated create shape itself, with no parallel model. */
 export type AdminCreateAccountInput = AuthnAdminAccountCreate
 
@@ -415,11 +396,6 @@ export type AdminResetPasswordInput = AuthnAdminPasswordReset & {
 
 /** POST .../accounts/:id/identifiers: the account id beside the identifier to add. */
 export type AdminAddIdentifierInput = AuthnAdminIdentifierWrite & {
-  readonly id: string
-}
-
-/** POST .../accounts/:id/secrets: the account id beside the secret's label and expiry. */
-export type AdminCreateSecretInput = AuthnAdminSecretCreate & {
   readonly id: string
 }
 
@@ -713,10 +689,6 @@ export interface AdminOperations {
   readonly useAccountFactors: (
     query: AdminAccountQuery,
   ) => UseQueryResult<readonly AdminAccountFactor[], unknown>
-  /** GET .../accounts/:id/secrets -- an account's service secrets. */
-  readonly useAccountSecrets: (
-    query: AdminAccountQuery,
-  ) => UseQueryResult<readonly AdminAccountSecret[], unknown>
   /** GET .../accounts/:id/sessions -- an account's sessions. */
   readonly useAccountSessions: (
     query: AdminAccountQuery,
@@ -736,12 +708,6 @@ export interface AdminOperations {
     void,
     unknown,
     AdminAccountRef
-  >
-  /** DELETE .../accounts/:id/secrets/:secret -- revoke a service secret. */
-  readonly useRevokeSecret: () => UseMutationResult<
-    void,
-    unknown,
-    AdminRevokeSecretInput
   >
   /** DELETE /api/v1/system/auth/sessions/:id -- revoke one session by id. */
   readonly useRevokeSession: () => UseMutationResult<
@@ -784,12 +750,6 @@ export interface AdminOperations {
     void,
     unknown,
     AdminAddIdentifierInput
-  >
-  /** POST .../accounts/:id/secrets -- mint a service secret, handed over once. */
-  readonly useCreateSecret: () => UseMutationResult<
-    AdminAccountSecretCreated,
-    unknown,
-    AdminCreateSecretInput
   >
 
   /**
@@ -1329,13 +1289,6 @@ export const adminOperations: AdminOperations = {
       enabled: id !== undefined && id !== '',
     }),
 
-  useAccountSecrets: ({ id }) =>
-    useQuery({
-      ...getAuthnAdminAccountsSecretsListQueryOptions(id ?? ''),
-      select: (page) => page.secrets,
-      enabled: id !== undefined && id !== '',
-    }),
-
   useAccountSessions: ({ id }) =>
     useQuery({
       ...getAuthnAdminAccountsSessionsQueryOptions(id ?? ''),
@@ -1402,19 +1355,6 @@ export const adminOperations: AdminOperations = {
       onSuccess: (_answer, input) => {
         void queryClient.invalidateQueries({
           queryKey: getAuthnAdminAccountsSessionsQueryKey(input.id),
-        })
-      },
-    })
-  },
-
-  useRevokeSecret: () => {
-    const queryClient = useQueryClient()
-    return useMutation({
-      mutationFn: (input: AdminRevokeSecretInput) =>
-        authnAdminAccountsSecretsRevoke(input.id, input.secret),
-      onSuccess: (_answer, input) => {
-        void queryClient.invalidateQueries({
-          queryKey: getAuthnAdminAccountsSecretsListQueryKey(input.id),
         })
       },
     })
@@ -1534,21 +1474,6 @@ export const adminOperations: AdminOperations = {
         })
         void queryClient.invalidateQueries({
           queryKey: getAuthnAdminAccountsListQueryKey(),
-        })
-      },
-    })
-  },
-
-  useCreateSecret: () => {
-    const queryClient = useQueryClient()
-    return useMutation({
-      mutationFn: (input: AdminCreateSecretInput) => {
-        const { id, ...body } = input
-        return authnAdminAccountsSecretsCreate(id, body)
-      },
-      onSuccess: (_answer, input) => {
-        void queryClient.invalidateQueries({
-          queryKey: getAuthnAdminAccountsSecretsListQueryKey(input.id),
         })
       },
     })

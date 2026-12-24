@@ -13,7 +13,6 @@ export interface FeatureNameRegistry {
   'authn.admin': true
   'authn.admin.factors': true
   'authn.admin.impersonations': true
-  'authn.admin.secrets': true
   'authn.admin.sessions': true
   'authn.admin.sso': true
   'authn.admin.sso.metadata': true
@@ -48,7 +47,6 @@ export const FEATURE_NAMES: readonly FeatureName[] = [
   'authn.admin',
   'authn.admin.factors',
   'authn.admin.impersonations',
-  'authn.admin.secrets',
   'authn.admin.sessions',
   'authn.admin.sso',
   'authn.admin.sso.metadata',

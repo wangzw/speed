@@ -111,33 +111,6 @@ type AuthnAdminRevoked struct {
 	Revoked int `json:"revoked" required:"true" description:"The number of sessions revoked"`
 }
 
-// AuthnAdminSecret is one service secret as the listing shows it.
-type AuthnAdminSecret struct {
-	_ struct{} `description:"One service secret as the listing shows it: identifier, label, expiry and revocation state, never the secret value."`
-
-	ID        string     `json:"id" required:"true" description:"The secret's identifier, not the secret value."`
-	Label     string     `json:"label" required:"true" description:"The label given to the secret when it was created."`
-	ExpiresAt *time.Time `json:"expires_at" nullable:"true" required:"true" description:"When the secret expires, as an RFC 3339 instant in UTC; null when it never expires."`
-	Revoked   bool       `json:"revoked" required:"true" description:"True when the secret has been revoked."`
-}
-
-// AuthnAdminSecretList is the service secrets of one account.
-type AuthnAdminSecretList struct {
-	_ struct{} `description:"The service secrets of one account, oldest first."`
-
-	Secrets []AuthnAdminSecret `json:"secrets" required:"true" description:"The account's service secrets, oldest first; the empty array when it has none."`
-}
-
-// AuthnAdminSecretCreated is a freshly minted service secret.
-type AuthnAdminSecretCreated struct {
-	_ struct{} `description:"A freshly minted service secret. The secret value appears in this response only."`
-
-	ID        string     `json:"id" required:"true" description:"The new secret's identifier."`
-	Label     string     `json:"label" required:"true" description:"The label given in the request."`
-	Secret    string     `json:"secret" required:"true" description:"The secret itself, handed out once and never again"`
-	ExpiresAt *time.Time `json:"expires_at" nullable:"true" required:"true" description:"When the secret expires, as an RFC 3339 instant in UTC; null when the request named no expiry."`
-}
-
 // AuthnAdminMember is one account's membership in one tenant.
 type AuthnAdminMember struct {
 	_ struct{} `description:"One account's membership in one tenant."`

@@ -26,11 +26,6 @@ func (m *product) mountRoutes() {
 	if m.mfa != nil {
 		m.groups = append(m.groups, "factors")
 	}
-	if m.tokens != nil {
-		m.mountSecretRoutes()
-		m.groups = append(m.groups, "secrets")
-		m.postFeature(featureServiceKeys)
-	}
 	if m.ssoProviders != nil && m.domainClaims != nil && m.ssoGroupEnabled {
 		m.mountSSORoutes()
 		m.groups = append(m.groups, "sso-providers")
@@ -84,14 +79,6 @@ func (m *product) mountSessionRoutes() {
 	g(accountSessionsOperation, mountRel(accountSessionsOperation.Path), accountSessionsOperation.Handle(m.handleAccountSessions))
 	g(revokeSessionsOperation, mountRel(revokeSessionsOperation.Path), revokeSessionsOperation.Handle(m.handleRevokeAccountSessions))
 	g(sessionRevokeOperation, mountRel(sessionRevokeOperation.Path), sessionRevokeOperation.Handle(m.handleSessionRevoke))
-}
-
-func (m *product) mountSecretRoutes() {
-	g := guardedIn(m.mounter, speedhttp.ScopeSystem)
-	g(secretListOperation, mountRel(secretListOperation.Path), secretListOperation.Handle(m.handleSecretList))
-	g(secretCreateOperation, mountRel(secretCreateOperation.Path),
-		mount.GuardBody(nil, secretCreateOperation.Handle(m.handleSecretCreate)))
-	g(secretRevokeOperation, mountRel(secretRevokeOperation.Path), secretRevokeOperation.Handle(m.handleSecretRevoke))
 }
 
 func (m *product) mountMembershipRoutes() {

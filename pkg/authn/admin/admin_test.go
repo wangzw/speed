@@ -12,6 +12,8 @@ import (
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/authntest"
+	"github.com/vislake/speed/pkg/authn/internal/mount"
+	"github.com/vislake/speed/pkg/feature"
 )
 
 type route struct {
@@ -40,9 +42,6 @@ func allRoutes(p *product) []route {
 		{"account sessions", accountSessionsOperation.Handle(p.handleAccountSessions), http.MethodGet, "/admin/accounts/x/sessions", gin.Params{{Key: "id", Value: string(userID)}}, platformDomain},
 		{"revoke sessions", revokeSessionsOperation.Handle(p.handleRevokeAccountSessions), http.MethodPost, "/admin/accounts/x/revoke-sessions", gin.Params{{Key: "id", Value: string(userID)}}, platformDomain},
 		{"session revoke", sessionRevokeOperation.Handle(p.handleSessionRevoke), http.MethodDelete, "/admin/sessions/x", gin.Params{{Key: "id", Value: string(sessionA)}}, platformDomain},
-		{"secret list", secretListOperation.Handle(p.handleSecretList), http.MethodGet, "/admin/accounts/x/secrets", gin.Params{{Key: "id", Value: string(userID)}}, platformDomain},
-		{"secret create", secretCreateOperation.Handle(p.handleSecretCreate), http.MethodPost, "/admin/accounts/x/secrets", gin.Params{{Key: "id", Value: string(userID)}}, platformDomain},
-		{"secret revoke", secretRevokeOperation.Handle(p.handleSecretRevoke), http.MethodDelete, "/admin/accounts/x/secrets/y", gin.Params{{Key: "id", Value: string(userID)}, {Key: "secret", Value: secretA}}, platformDomain},
 		{"member list", memberListOperation.Handle(p.handleMemberList), http.MethodGet, "/admin/tenants/t/members", gin.Params{{Key: "tenant", Value: tenantA}}, tenantDomain},
 		{"member put", memberWriteOperation.Handle(p.handleMemberPut), http.MethodPut, "/admin/tenants/t/members/x", gin.Params{{Key: "tenant", Value: tenantA}, {Key: "account", Value: string(userID)}}, tenantDomain},
 		{"member remove", memberRemoveOperation.Handle(p.handleMemberRemove), http.MethodDelete, "/admin/tenants/t/members/x", gin.Params{{Key: "tenant", Value: tenantA}, {Key: "account", Value: string(userID)}}, tenantDomain},
@@ -97,9 +96,6 @@ func TestDecisionFill(t *testing.T) {
 		{"mfa reset", http.MethodPost, "/api/v1/system/auth/accounts/acct-t2/mfa-reset", nil, authn.ActionMFAReset, "", "acct-t2", "acct-t2"},
 		{"account sessions", http.MethodGet, "/api/v1/system/auth/accounts/acct-t2/sessions", nil, authn.ActionSessionRead, "", "acct-t2", "acct-t2"},
 		{"revoke sessions", http.MethodPost, "/api/v1/system/auth/accounts/acct-t2/revoke-sessions", nil, authn.ActionSessionRevoke, "", "acct-t2", "acct-t2"},
-		{"secret list", http.MethodGet, "/api/v1/system/auth/accounts/acct-t2/secrets", nil, authn.ActionAccountRead, "", "acct-t2", "acct-t2"},
-		{"secret create", http.MethodPost, "/api/v1/system/auth/accounts/acct-t2/secrets", map[string]any{"label": "ci"}, authn.ActionClientManage, "", "acct-t2", "acct-t2"},
-		{"secret revoke", http.MethodDelete, "/api/v1/system/auth/accounts/acct-t2/secrets/" + secretA, nil, authn.ActionClientManage, "", "acct-t2", "acct-t2"},
 		{"member list", http.MethodGet, "/api/v1/tenants/" + tenantB + "/members", nil, authn.ActionMembershipManage, tenantB, "", ""},
 		{
 			"member put", http.MethodPut, "/api/v1/tenants/" + tenantB + "/members/acct-t2",
@@ -143,8 +139,6 @@ func TestDecisionFill(t *testing.T) {
 		"password reset":    {actionAccountAuthReset, "account:acct-t2"},
 		"mfa required":      {actionAccountUpdate, "account:acct-t2"},
 		"mfa reset":         {actionMFAReset, "account:acct-t2"},
-		"secret create":     {actionServiceKeyCreate, "account:acct-t2"},
-		"secret revoke":     {actionServiceKeyRevoke, "account:acct-t2"},
 		"member put":        {actionMembershipSet, "account:acct-t2"},
 		"sso exempt":        {actionMembershipSet, "account:acct-t2"},
 		"member remove":     {actionMembershipRemove, "account:acct-t2"},
@@ -330,7 +324,6 @@ func TestTenantDomainGroupsAreImpersonable(t *testing.T) {
 		{"account list", "/api/v1/system/auth/accounts", false},
 		{"account by id", "/api/v1/system/auth/accounts/:id", false},
 		{"account sessions", "/api/v1/system/auth/accounts/:id/sessions", false},
-		{"account secrets", "/api/v1/system/auth/accounts/:id/secrets", false},
 		{"session revoke", "/api/v1/system/auth/sessions/:id", false},
 		{"impersonation list", "/api/v1/system/tenants/:tenant/impersonations", false},
 		{"impersonation revoke", "/api/v1/system/tenants/:tenant/impersonations/:id", false},
@@ -391,20 +384,6 @@ func TestTheMandatoryAuditLandsBeforeTheWrite(t *testing.T) {
 	}
 	if !compensation {
 		t.Errorf("a failed delete wrote no failed compensation row: %+v", r.audit.entries())
-	}
-}
-
-// TestTheMandatoryAuditLandsBeforeASecretWrite checks that a service-secret write whose mandatory audit fails is 503 and calls no capability.
-func TestTheMandatoryAuditLandsBeforeASecretWrite(t *testing.T) {
-	r := newRig(t)
-	r.audit.fails(audit.ErrWriteFailed)
-	rec := r.do(http.MethodPost, "/api/v1/system/auth/accounts/"+string(userID)+"/secrets",
-		map[string]any{"label": "ci"}, fresh()...)
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Errorf("secret create with a failing audit: status = %d, want 503", rec.Code)
-	}
-	if r.accountAdm.count("create-secret") != 0 {
-		t.Error("CreateServiceSecret was called though the mandatory audit failed")
 	}
 }
 
@@ -493,24 +472,17 @@ func TestARefusalIsForbiddenAndNothingHappens(t *testing.T) {
 	}
 }
 
-// TestACreateNeedsClientManageForAServiceAccount holds that a service account is asked about twice, and a user account once.
-func TestACreateNeedsClientManageForAServiceAccount(t *testing.T) {
+// TestACreateAsksTheDeciderOnce holds that an account create asks the Decider for account.create once.
+func TestACreateAsksTheDeciderOnce(t *testing.T) {
 	r := newRig(t)
 	rec := r.do(http.MethodPost, "/api/v1/system/auth/accounts",
-		map[string]any{"kind": "service", "username": "svc"}, fresh()...)
+		map[string]any{"kind": "user", "username": "alice"}, fresh()...)
 	if rec.Code != http.StatusCreated {
-		t.Fatalf("status = %d, want 201", rec.Code)
+		t.Fatalf("status = %d, want 201; body %s", rec.Code, rec.Body.String())
 	}
 	calls := r.decider.calls
-	if len(calls) != 2 || calls[0].Action != authn.ActionAccountCreate || calls[1].Action != authn.ActionClientManage {
-		t.Errorf("a service-account create asked %+v, want account.create then client.manage", calls)
-	}
-
-	r2 := newRig(t)
-	r2.do(http.MethodPost, "/api/v1/system/auth/accounts",
-		map[string]any{"kind": "user", "username": "alice"}, fresh()...)
-	if n := r2.decider.count(); n != 1 {
-		t.Errorf("a user-account create asked the Decider %d times, want once", n)
+	if len(calls) != 1 || calls[0].Action != authn.ActionAccountCreate {
+		t.Errorf("a user-account create asked %+v, want account.create once", calls)
 	}
 }
 
@@ -569,11 +541,6 @@ func TestRouteGroupsFollowTheirCapabilities(t *testing.T) {
 			present: [][2]string{{http.MethodGet, "/api/v1/system/auth/accounts/:id/sessions"}},
 		},
 		{
-			omit:    noTokens,
-			absent:  [][2]string{{http.MethodGet, "/api/v1/system/auth/accounts/:id/secrets"}},
-			present: [][2]string{{http.MethodGet, "/api/v1/system/auth/accounts/:id/sessions"}},
-		},
-		{
 			omit:    noProviders,
 			absent:  [][2]string{{http.MethodGet, "/api/v1/tenants/:tenant/sso/providers/:id"}, {http.MethodPost, "/api/v1/tenants/:tenant/sso/providers/:id/metadata/refresh"}},
 			present: [][2]string{{http.MethodPost, "/api/v1/system/auth/accounts/:id/revoke-sessions"}},
@@ -613,7 +580,7 @@ func TestRouteGroupsFollowTheirCapabilities(t *testing.T) {
 
 // TestTheAccountAndMembershipGroupsAreAlwaysMounted holds that removing every optional capability leaves the required groups in place.
 func TestTheAccountAndMembershipGroupsAreAlwaysMounted(t *testing.T) {
-	r := newRig(t, noSessions, noMFA, noTokens, noProviders, noRefresher, noRecords)
+	r := newRig(t, noSessions, noMFA, noProviders, noRefresher, noRecords)
 	for _, want := range [][2]string{
 		{http.MethodGet, "/api/v1/system/auth/accounts"},
 		{http.MethodDelete, "/api/v1/system/auth/accounts/:id"},
@@ -682,5 +649,268 @@ func TestAStrengthShortfallIsAStepUp(t *testing.T) {
 	}
 	if r.accountAdm.count("delete") != 0 {
 		t.Error("Delete ran though the actor was not strong enough")
+	}
+}
+
+const serviceAccountID = authn.AccountID("acct-service")
+
+func seedServiceAccount(r *rig, status authn.AccountStatus) {
+	r.accounts.put(serviceAccountID, authn.Account{Kind: authn.KindService, Status: status})
+	r.members.put(authn.Membership{Account: serviceAccountID, Tenant: tenantA, Active: true, Source: authn.ReasonAdmin})
+}
+
+func entriesFor(r *rig, action string) []audit.Entry {
+	var out []audit.Entry
+	for _, entry := range r.audit.entries() {
+		if entry.Action == action {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
+// TestCreateRefusesAServiceAccount checks that the account route creates only user accounts and refuses every other kind before the gate and the Decider.
+func TestCreateRefusesAServiceAccount(t *testing.T) {
+	for _, body := range []map[string]any{
+		{"kind": "service", "username": "svc"},
+		{"kind": "service", "display_name": "Robot"},
+		{"kind": "robot", "username": "svc"},
+	} {
+		r := newRig(t)
+		rec := r.do(http.MethodPost, "/api/v1/system/auth/accounts", body, fresh()...)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%v: status = %d, want 400; body %s", body, rec.Code, rec.Body.String())
+			continue
+		}
+		if got := problemCode(t, rec.Body.String()); got != mount.CodeBadRequest {
+			t.Errorf("%v: problem code = %q, want %q", body, got, mount.CodeBadRequest)
+		}
+		if n := r.accountAdm.count("create"); n != 0 {
+			t.Errorf("%v: Create ran %d time(s)", body, n)
+		}
+		if n := r.decider.count(); n != 0 {
+			t.Errorf("%v: the Decider was asked %d time(s)", body, n)
+		}
+		if n := r.verification.readCount(); n != 0 {
+			t.Errorf("%v: the signup state was read %d time(s)", body, n)
+		}
+		if n := len(r.audit.entries()); n != 0 {
+			t.Errorf("%v: %d audit row(s) were written", body, n)
+		}
+	}
+}
+
+// TestTheSecretGroupIsRetired checks that the secret routes are not mounted and the feature is not declared.
+func TestTheSecretGroupIsRetired(t *testing.T) {
+	r := newRig(t)
+	for _, route := range [][2]string{
+		{http.MethodGet, "/api/v1/system/auth/accounts/:id/secrets"},
+		{http.MethodPost, "/api/v1/system/auth/accounts/:id/secrets"},
+		{http.MethodDelete, "/api/v1/system/auth/accounts/:id/secrets/:secret"},
+	} {
+		if _, ok := r.mounter.Registered(route[0], route[1]); ok {
+			t.Errorf("%s %s is still mounted", route[0], route[1])
+		}
+	}
+	for _, resource := range Module().Resources {
+		if spec, ok := resource.(feature.Spec); ok && spec.Name == "authn.admin.secrets" {
+			t.Error("the feature authn.admin.secrets is still declared")
+		}
+	}
+}
+
+// TestStatusRefusesEnablingAServiceAccount checks that an active status on a service account is 400 before the audit and the write, while disabled still works.
+func TestStatusRefusesEnablingAServiceAccount(t *testing.T) {
+	r := newRig(t)
+	seedServiceAccount(r, authn.StatusDisabled)
+	rec := r.do(http.MethodPost, "/api/v1/system/auth/accounts/"+string(serviceAccountID)+"/status",
+		map[string]any{"status": "active"}, fresh()...)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400; body %s", rec.Code, rec.Body.String())
+	}
+	if got := problemCode(t, rec.Body.String()); got != mount.CodeBadRequest {
+		t.Errorf("problem code = %q, want %q", got, mount.CodeBadRequest)
+	}
+	if n := len(r.audit.entries()); n != 0 {
+		t.Errorf("%d audit row(s) were written, want none", n)
+	}
+	if n := r.accountAdm.count("set-status"); n != 0 {
+		t.Errorf("SetStatus ran %d time(s), want none", n)
+	}
+	if acct, _ := r.accounts.Get(t.Context(), serviceAccountID); acct.Status != authn.StatusDisabled {
+		t.Errorf("the account status = %v, want disabled", acct.Status)
+	}
+
+	disabled := newRig(t)
+	seedServiceAccount(disabled, authn.StatusActive)
+	rec = disabled.do(http.MethodPost, "/api/v1/system/auth/accounts/"+string(serviceAccountID)+"/status",
+		map[string]any{"status": "disabled"}, fresh()...)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("disable: status = %d, want 200; body %s", rec.Code, rec.Body.String())
+	}
+	if n := disabled.accountAdm.count("set-status"); n != 1 {
+		t.Errorf("SetStatus ran %d time(s), want once", n)
+	}
+	if disabled.accountAdm.status != authn.StatusDisabled {
+		t.Errorf("the account was set to %v, want disabled", disabled.accountAdm.status)
+	}
+	entries := entriesFor(disabled, actionAccountDisable)
+	if len(entries) != 1 || entries[0].Detail[detailTenant] != tenantA {
+		t.Errorf("the audit rows are %+v, want one with tenant %s", entries, tenantA)
+	}
+}
+
+// TestDeleteOfAServiceAccountWritesItsAuditFirst checks that the mandatory audit of a service-account deletion lands before Delete, and that its failure leaves the account in place.
+func TestDeleteOfAServiceAccountWritesItsAuditFirst(t *testing.T) {
+	r := newRig(t)
+	seedServiceAccount(r, authn.StatusActive)
+	recorded := false
+	r.audit.onRecord = func() { recorded = true }
+	var order string
+	r.accountAdm.before = func(op string) {
+		if op != "delete" {
+			return
+		}
+		if recorded {
+			order = "audit-before-delete"
+			return
+		}
+		order = "delete-before-audit"
+	}
+	rec := r.do(http.MethodDelete, "/api/v1/system/auth/accounts/"+string(serviceAccountID), nil, fresh()...)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204; body %s", rec.Code, rec.Body.String())
+	}
+	if order != "audit-before-delete" {
+		t.Errorf("order = %q, want the audit row before Delete", order)
+	}
+	entries := entriesFor(r, actionAccountDelete)
+	if len(entries) != 1 || entries[0].Outcome != outcomeSuccess || entries[0].Detail[detailTenant] != tenantA {
+		t.Errorf("the audit rows are %+v, want one success row with tenant %s", entries, tenantA)
+	}
+
+	failing := newRig(t)
+	seedServiceAccount(failing, authn.StatusActive)
+	failing.audit.fails(audit.ErrWriteFailed)
+	rec = failing.do(http.MethodDelete, "/api/v1/system/auth/accounts/"+string(serviceAccountID), nil, fresh()...)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("failing audit: status = %d, want 503; body %s", rec.Code, rec.Body.String())
+	}
+	if n := failing.accountAdm.count("delete"); n != 0 {
+		t.Errorf("Delete ran %d time(s) though the mandatory audit failed", n)
+	}
+	rec = failing.do(http.MethodGet, "/api/v1/system/auth/accounts/"+string(serviceAccountID), nil, fresh()...)
+	if rec.Code != http.StatusOK {
+		t.Errorf("the account is no longer readable: status = %d", rec.Code)
+	}
+}
+
+// TestDeleteOfAServiceAccountFailureAddsAFailedRow checks that a failed Delete leaves the mandatory row and adds a failed one linked by action_id.
+func TestDeleteOfAServiceAccountFailureAddsAFailedRow(t *testing.T) {
+	r := newRig(t)
+	seedServiceAccount(r, authn.StatusActive)
+	r.accountAdm.err = errors.New("the deletion transaction rolled back")
+	rec := r.do(http.MethodDelete, "/api/v1/system/auth/accounts/"+string(serviceAccountID), nil, fresh()...)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503; body %s", rec.Code, rec.Body.String())
+	}
+	entries := entriesFor(r, actionAccountDelete)
+	if len(entries) != 2 {
+		t.Fatalf("the audit rows are %+v, want a success row and a failed row", entries)
+	}
+	if entries[0].Outcome != outcomeSuccess || entries[1].Outcome != outcomeFailed {
+		t.Errorf("outcomes = %s, %s; want success then failed", entries[0].Outcome, entries[1].Outcome)
+	}
+	if entries[0].Detail[detailActionID] == "" || entries[0].Detail[detailActionID] != entries[1].Detail[detailActionID] {
+		t.Errorf("action ids = %q, %q; want one shared identifier",
+			entries[0].Detail[detailActionID], entries[1].Detail[detailActionID])
+	}
+	if entries[0].Detail[detailTenant] != tenantA || entries[1].Detail[detailTenant] != tenantA {
+		t.Errorf("the tenant details are %v and %v, want %s",
+			entries[0].Detail, entries[1].Detail, tenantA)
+	}
+}
+
+// TestServiceAccountAuditRowsCarryTheirTenant checks that PATCH, status and delete on a service account record the owning tenant in the audit detail.
+func TestServiceAccountAuditRowsCarryTheirTenant(t *testing.T) {
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		body   any
+		action string
+		op     string
+	}{
+		{"patch", http.MethodPatch, "/api/v1/system/auth/accounts/" + string(serviceAccountID), map[string]any{"display_name": "Renamed"}, actionAccountUpdate, "set-display-name"},
+		{"status", http.MethodPost, "/api/v1/system/auth/accounts/" + string(serviceAccountID) + "/status", map[string]any{"status": "disabled"}, actionAccountDisable, "set-status"},
+		{"delete", http.MethodDelete, "/api/v1/system/auth/accounts/" + string(serviceAccountID), nil, actionAccountDelete, "delete"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			seedServiceAccount(r, authn.StatusActive)
+			rec := r.do(tc.method, tc.path, tc.body, fresh()...)
+			if rec.Code < 200 || rec.Code >= 300 {
+				t.Fatalf("status = %d, want a success; body %s", rec.Code, rec.Body.String())
+			}
+			if n := r.accountAdm.count(tc.op); n != 1 {
+				t.Errorf("%s ran %d time(s), want once", tc.op, n)
+			}
+			entries := entriesFor(r, tc.action)
+			if len(entries) != 1 {
+				t.Fatalf("the audit rows are %+v, want one", entries)
+			}
+			if got := entries[0].Detail[detailTenant]; got != tenantA {
+				t.Errorf("audit detail %s = %q, want %q", detailTenant, got, tenantA)
+			}
+		})
+	}
+}
+
+// TestServiceAccountWritesRefuseAnUnreadableOrAmbiguousMembership checks that a membership read that fails, yields none or yields several is 503 with no audit row and no write.
+func TestServiceAccountWritesRefuseAnUnreadableOrAmbiguousMembership(t *testing.T) {
+	writes := []struct {
+		name   string
+		method string
+		path   string
+		body   any
+		op     string
+	}{
+		{"patch", http.MethodPatch, "/api/v1/system/auth/accounts/" + string(serviceAccountID), map[string]any{"display_name": "Renamed"}, "set-display-name"},
+		{"status", http.MethodPost, "/api/v1/system/auth/accounts/" + string(serviceAccountID) + "/status", map[string]any{"status": "disabled"}, "set-status"},
+		{"delete", http.MethodDelete, "/api/v1/system/auth/accounts/" + string(serviceAccountID), nil, "delete"},
+	}
+	for _, mode := range []string{"failing", "zero", "ambiguous"} {
+		for _, write := range writes {
+			t.Run(mode+"/"+write.name, func(t *testing.T) {
+				r := newRig(t)
+				if mode == "zero" {
+					r.accounts.put(serviceAccountID, authn.Account{Kind: authn.KindService, Status: authn.StatusActive})
+				} else {
+					seedServiceAccount(r, authn.StatusActive)
+				}
+				switch mode {
+				case "failing":
+					r.members.tenantsErr = errors.New("the membership store is down")
+				case "ambiguous":
+					r.members.put(authn.Membership{
+						Account: serviceAccountID, Tenant: tenantB, Active: true, Source: authn.ReasonAdmin,
+					})
+				}
+				rec := r.do(write.method, write.path, write.body, fresh()...)
+				if rec.Code != http.StatusServiceUnavailable {
+					t.Fatalf("status = %d, want 503; body %s", rec.Code, rec.Body.String())
+				}
+				if got := problemCode(t, rec.Body.String()); got != mount.CodeUnavailable {
+					t.Errorf("problem code = %q, want %q", got, mount.CodeUnavailable)
+				}
+				if n := len(r.audit.entries()); n != 0 {
+					t.Errorf("%d audit row(s) were written, want none", n)
+				}
+				if n := r.accountAdm.count(write.op); n != 0 {
+					t.Errorf("%s ran %d time(s), want none", write.op, n)
+				}
+			})
+		}
 	}
 }

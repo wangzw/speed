@@ -4,13 +4,13 @@ The administration module of the authentication capability. It mounts the
 management routes under the capability's scope bases through `authn.mount`,
 decides every one of them at the `Decider` seam, writes the mandatory audit
 before a write, and calls the capability the route belongs to. The account,
-session, secret and impersonation-record routes are published in the system
+session and impersonation-record routes are published in the system
 scope (`/api/v1/system`); the membership and identity-provider routes are
 published in the tenants scope (`/api/v1/tenants`).
 
 The descriptor declares the static feature `authn.admin` for the account and
 membership groups and one conditional feature per other group
-(`authn.admin.sessions`, `.factors`, `.secrets`, `.sso`, `.sso.metadata`,
+(`authn.admin.sessions`, `.factors`, `.sso`, `.sso.metadata`,
 `.impersonations`). Each conditional name is posted in `Init` in the branch that
 mounts its group. The SSO provider group has one configuration gate beside its
 capability: `authn.admin.sso.enabled` (namespace `authn.admin`, item
@@ -18,7 +18,7 @@ capability: `authn.admin.sso.enabled` (namespace `authn.admin`, item
 
 It delivers no capability of its own. It is taken in only by a command that
 wants the management routes; without it the account, membership, session,
-factor, secret, SSO and impersonation capabilities are still available through
+factor, SSO and impersonation capabilities are still available through
 their Go interfaces, and the host's own commands carry their access control.
 Taken in without the audit capability, the start fails before any instance is
 built.
@@ -33,7 +33,7 @@ The API is the package's godoc.
   reads the object, asks the signup gate, asks the `Decider`, checks the actor's
   strength, writes the mandatory audit and only then calls the capability. A
   read ends after the decision. An impersonating identity is refused on the
-  platform domain (account, session, secret and impersonation-record surfaces)
+  platform domain (account, session and impersonation-record surfaces)
   and admitted on the tenant domain (membership, identity-provider and metadata
   refresh surfaces), where the effective account's permissions decide; both
   checks come before any read, so a deployment with no `Decider` tells a caller
@@ -96,13 +96,13 @@ The API is the package's godoc.
   a membership read, without a resolver, for an unresolved tenant and for a
   service account with zero or several memberships. A failed membership or name
   read is a 503, and the list reads memberships for its service-account rows
-  only. Audit rows written by this module carry the
-  name in `detail.tenant`. The owner still appears on no view an ordinary
-  member can read.
-- **A published instant is a UTC ISO 8601 string ending in `Z`.** A service
-  secret's `expires_at` is `null` when the secret never expires, and an
+  only. Membership and SSO audit rows written by this module carry the name in
+  `detail.tenant`; rows about a service account carry its owning tenant's
+  identifier there. The owner still appears on no view an ordinary member can
+  read.
+- **A published instant is a UTC ISO 8601 string ending in `Z`.** An
   impersonation record's `ended_at` is `null` while the record is in progress;
-  both fields are declared nullable (ADR-api-time-format).
+  the field is declared nullable (ADR-api-time-format).
 - **A member write may not suspend its own caller.** `PUT` with `active` false
   and the path's account the effective caller is a 409
   `cannot-suspend-self` (`urn:speed:authn:cannot-suspend-self`), decided in the
@@ -117,15 +117,18 @@ The API is the package's godoc.
   is not called; a write that fails after it gets a `failed` row linked to the
   permitted one by `action_id`. The impersonation revocation is one exception:
   ending an impersonation is a move in the safe direction and the
-  impersonation module writes its own best-effort row. The account deletion is
-  the other: its row follows the commit, because the tombstone and the erase
+  impersonation module writes its own best-effort row. Deleting a user account
+  is the other: its row follows the commit, because the tombstone and the erase
   are the transaction's product and a row written before it would describe an
   action that may roll back. A failed deletion still gets a `failed`
-  compensation row, and the answer is the refusal it belongs to.
+  compensation row, and the answer is the refusal it belongs to. Deleting a
+  `service` account is not an exception: its mandatory row is written before
+  `Delete`, a failed write is 503 with no deletion and a failed `Delete` adds a
+  `failed` row. The service-account row carries the owning tenant in detail
+  `tenant`.
 - **The groups follow their capabilities.** The account and membership groups
   are always mounted. The session group follows the session store, the factor
-  and password group the multi-factor module, the secret group the token
-  module, the SSO provider group an SSO register that also answers the
+  and password group the multi-factor module, the SSO provider group an SSO register that also answers the
   domain-read extended shape its provider views need *and*
   `authn.admin.sso.enabled`, the metadata refresh group an SSO metadata
   refresher, and the impersonation record group an impersonation capability
@@ -134,6 +137,18 @@ The API is the package's godoc.
   the SSO item off or absent, the provider routes do not exist and neither
   `authn.admin.sso` nor `authn.admin.sso.metadata` is reported, even when the
   register is present.
+- **The account routes only create user accounts and treat a service account
+  as an account it cannot enable.** `POST B/accounts` refuses any `kind` other
+  than `user` with 400 before the signup gate and the `Decider`, and the
+  declaration's `kind` enum is `user` alone; service accounts are created
+  through `authn.serviceaccount`. `POST B/accounts/:id/status` refuses `active`
+  for a service account with 400 before the mandatory audit. `PATCH`, status
+  and delete on a service account read its one membership with
+  `Memberships.Tenants` before the audit row and record its owning tenant in
+  detail `tenant`; a failed read or other than one membership is 503 with no
+  audit row and no action. The secret group, its operations and views, the
+  `authn.admin.secrets` feature and the optional `Tokens` dependency are
+  retired.
 - **The provider views read domain claims through an extended shape.** Every
   provider view (list rows, get, create, update and metadata-refresh answers)
   carries `domains`: each claimed email domain with its `verified` state, an
@@ -154,8 +169,7 @@ The API is the package's godoc.
   target are the record's own, resolved before the `Decider` is asked.
 - **A credential never leaves a request.** An administrator's temporary
   password is read from the body and handed to the password capability; it is
-  never echoed, logged or put into an audit detail. A service secret is in the
-  creation answer once and in no other.
+  never echoed, logged or put into an audit detail.
 - **The action names, detail keys and audit tiers are the capability's closed
   set.** A new management route asks a new `Action` (added to the root package)
   and writes the audit action the capability's table names; the detail keys
@@ -177,15 +191,6 @@ The API is the package's godoc.
   learns nothing about the account's kind and the refusal writes no audit row
   and calls no capability. Reads, including `GET B/accounts/:id` and
   `GET B/accounts/:id/factors`, are unaffected.
-- **Creating a service account refuses an email, phone, password or
-  mfa_required.** `POST B/accounts` with `kind=service` answers 400 `bad-request`
-  for an email address, phone number, password or `mfa_required`, refused
-  through `AccountAdmin.Create` with `authn.ErrInvalidArgument` and writing no
-  account, identifier or contact row; a username is accepted.
-  The admin plane audits a refused creation like any other write: the
-  mandatory audit row is written before the create and a failed row after the
-  refusal. The creation rule and the write refusal above are stated in
-  `docs/design/modules/authn/design-authn-admin.md`.
 - **The settings key read is the multi-factor module's.** This module declares
   no key of its own; it reads `authn.mfa.recent-window` from the global layer,
   with the multi-factor module's failure direction, and a read that cannot be

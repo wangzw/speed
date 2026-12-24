@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -10,6 +11,30 @@ import (
 	"github.com/vislake/speed/pkg/authn"
 	speedhttp "github.com/vislake/speed/pkg/http"
 )
+
+func withTenant(detail map[string]string, tenant string) map[string]string {
+	if tenant != "" {
+		detail[detailTenant] = tenant
+	}
+	return detail
+}
+
+// serviceTenant reports the owning tenant of a service account, and the empty
+// string for a user account.
+func (m *product) serviceTenant(ctx context.Context, account authn.Account) (string, error) {
+	if account.Kind != authn.KindService {
+		return "", nil
+	}
+	memberships, err := m.memberships.Tenants(ctx, account.ID)
+	if err != nil {
+		return "", m.unavailable("reading a service account's tenant", err)
+	}
+	if len(memberships) != 1 {
+		return "", m.unavailable("reading a service account's tenant",
+			fmt.Errorf("account %s has %d memberships, want one", account.ID, len(memberships)))
+	}
+	return memberships[0].Tenant, nil
+}
 
 func accountViewOf(a authn.Account, identifiers []authn.Identifier, tenant string) AuthnAdminAccount {
 	return AuthnAdminAccount{
@@ -197,7 +222,7 @@ func (m *product) handleAccountCreate(ctx context.Context, in accountCreateInput
 		return AuthnAdminAccountEnvelope{}, err
 	}
 	kind := authn.AccountKind(in.Kind)
-	if !kind.Valid() {
+	if kind != authn.KindUser {
 		return AuthnAdminAccountEnvelope{}, m.bad()
 	}
 	emailVia, ok := administratorVia(in.EmailVerifiedVia)
@@ -208,7 +233,7 @@ func (m *product) handleAccountCreate(ctx context.Context, in accountCreateInput
 	if !ok {
 		return AuthnAdminAccountEnvelope{}, m.bad()
 	}
-	if kind == authn.KindUser && strings.TrimSpace(in.Username) == "" {
+	if strings.TrimSpace(in.Username) == "" {
 		return AuthnAdminAccountEnvelope{}, m.bad()
 	}
 	if err = m.gateSignup(ctx, id); err != nil {
@@ -216,11 +241,6 @@ func (m *product) handleAccountCreate(ctx context.Context, in accountCreateInput
 	}
 	if err = m.asks(ctx, authn.Decision{Action: authn.ActionAccountCreate, Actor: id}); err != nil {
 		return AuthnAdminAccountEnvelope{}, err
-	}
-	if kind == authn.KindService {
-		if err = m.asks(ctx, authn.Decision{Action: authn.ActionClientManage, Actor: id}); err != nil {
-			return AuthnAdminAccountEnvelope{}, err
-		}
 	}
 
 	create := authn.CreateAccount{
@@ -262,8 +282,13 @@ func (m *product) handleAccountPatch(ctx context.Context, in accountPatchInput, 
 		return nil, err
 	}
 	accountID := authn.AccountID(in.ID)
-	if _, err = m.accounts.Get(ctx, accountID); err != nil {
+	account, err := m.accounts.Get(ctx, accountID)
+	if err != nil {
 		return m.replyFailure(ctx, "reading an object", err)
+	}
+	tenant, err := m.serviceTenant(ctx, account)
+	if err != nil {
+		return nil, err
 	}
 	if err = m.gateSignup(ctx, id); err != nil {
 		return nil, err
@@ -276,13 +301,13 @@ func (m *product) handleAccountPatch(ctx context.Context, in accountPatchInput, 
 	}
 	actionID := newActionID()
 	if err = m.auditRequired(ctx, mandatory(actionAccountUpdate, audit.AccountObject(string(accountID)),
-		map[string]string{detailActionID: actionID, detailChange: "update"})); err != nil {
+		withTenant(map[string]string{detailActionID: actionID, detailChange: "update"}, tenant))); err != nil {
 		return nil, err
 	}
-	if err = m.applyPatch(ctx, accountID, in, actionID); err != nil {
+	if err = m.applyPatch(ctx, accountID, in, actionID, tenant); err != nil {
 		return m.replyFailure(ctx, "updating an account", err)
 	}
-	account, err := m.accounts.Get(ctx, accountID)
+	account, err = m.accounts.Get(ctx, accountID)
 	if err != nil {
 		return m.replyFailure(ctx, "reading an object", err)
 	}
@@ -293,10 +318,12 @@ func (m *product) handleAccountPatch(ctx context.Context, in accountPatchInput, 
 	return speedhttp.JSONReply(200, AuthnAdminAccountEnvelope{Account: view}), nil
 }
 
-func (m *product) applyPatch(ctx context.Context, id authn.AccountID, in accountPatchInput, actionID string) error {
+func (m *product) applyPatch(ctx context.Context, id authn.AccountID, in accountPatchInput, actionID, tenant string) error {
 	done := func(err error) error {
 		if err != nil {
-			m.auditBestEffort(ctx, failedAudit(actionAccountUpdate, audit.AccountObject(string(id)), actionID))
+			entry := failedAudit(actionAccountUpdate, audit.AccountObject(string(id)), actionID)
+			entry.Detail = withTenant(entry.Detail, tenant)
+			m.auditBestEffort(ctx, entry)
 		}
 		return err
 	}
@@ -349,12 +376,17 @@ func (m *product) handleAccountDelete(ctx context.Context, in accountIDInput, _ 
 	if err != nil {
 		return nil, err
 	}
-	if err := m.admit(id, platformDomain); err != nil {
+	if err = m.admit(id, platformDomain); err != nil {
 		return nil, err
 	}
 	accountID := authn.AccountID(in.ID)
-	if _, err := m.accounts.Get(ctx, accountID); err != nil {
+	account, err := m.accounts.Get(ctx, accountID)
+	if err != nil {
 		return m.replyFailure(ctx, "reading an object", err)
+	}
+	tenant, err := m.serviceTenant(ctx, account)
+	if err != nil {
+		return nil, err
 	}
 	if err := m.gateSignup(ctx, id); err != nil {
 		return nil, err
@@ -368,8 +400,22 @@ func (m *product) handleAccountDelete(ctx context.Context, in accountIDInput, _ 
 	if err := m.require(id, authn.FreshLocalMulti(m.settings.recentWindow())); err != nil {
 		return nil, err
 	}
-	// The audit row follows the commit: a row written first would describe an
-	// action that may roll back.
+	if account.Kind == authn.KindService {
+		actionID := newActionID()
+		if err := m.auditRequired(ctx, mandatory(actionAccountDelete, audit.AccountObject(string(accountID)),
+			withTenant(map[string]string{detailActionID: actionID}, tenant))); err != nil {
+			return nil, err
+		}
+		if err := m.accountAdm.Delete(ctx, accountID, authn.ReasonAdmin); err != nil {
+			entry := failedAudit(actionAccountDelete, audit.AccountObject(string(accountID)), actionID)
+			entry.Detail = withTenant(entry.Detail, tenant)
+			m.auditBestEffort(ctx, entry)
+			return m.replyFailure(ctx, "deleting an account", err)
+		}
+		return speedhttp.EmptyReply(204), nil
+	}
+	// The audit row of a user account follows the commit: a row written first
+	// would describe an action that may roll back.
 	if err := m.accountAdm.Delete(ctx, accountID, authn.ReasonAdmin); err != nil {
 		m.auditBestEffort(ctx, failedAudit(actionAccountDelete, audit.AccountObject(string(accountID)), newActionID()))
 		return m.replyFailure(ctx, "deleting an account", err)
@@ -392,8 +438,13 @@ func (m *product) handleAccountStatus(ctx context.Context, in accountStatusInput
 	if !ok || status == authn.StatusDeleted {
 		return nil, m.bad()
 	}
-	if _, err = m.accounts.Get(ctx, accountID); err != nil {
+	account, err := m.accounts.Get(ctx, accountID)
+	if err != nil {
 		return m.replyFailure(ctx, "reading an object", err)
+	}
+	tenant, err := m.serviceTenant(ctx, account)
+	if err != nil {
+		return nil, err
 	}
 	if err = m.gateSignup(ctx, id); err != nil {
 		return nil, err
@@ -407,16 +458,21 @@ func (m *product) handleAccountStatus(ctx context.Context, in accountStatusInput
 	if err = m.require(id, authn.FreshLocalMulti(m.settings.recentWindow())); err != nil {
 		return nil, err
 	}
+	if account.Kind == authn.KindService && status == authn.StatusActive {
+		return nil, m.bad()
+	}
 	actionID := newActionID()
 	if err = m.auditRequired(ctx, mandatory(actionAccountDisable, audit.AccountObject(string(accountID)),
-		map[string]string{detailActionID: actionID, detailChange: in.Status})); err != nil {
+		withTenant(map[string]string{detailActionID: actionID, detailChange: in.Status}, tenant))); err != nil {
 		return nil, err
 	}
 	if err = m.accountAdm.SetStatus(ctx, accountID, status, authn.ReasonAdmin); err != nil {
-		m.auditBestEffort(ctx, failedAudit(actionAccountDisable, audit.AccountObject(string(accountID)), actionID))
+		entry := failedAudit(actionAccountDisable, audit.AccountObject(string(accountID)), actionID)
+		entry.Detail = withTenant(entry.Detail, tenant)
+		m.auditBestEffort(ctx, entry)
 		return m.replyFailure(ctx, "changing an account's status", err)
 	}
-	account, err := m.accounts.Get(ctx, accountID)
+	account, err = m.accounts.Get(ctx, accountID)
 	if err != nil {
 		return m.replyFailure(ctx, "reading an object", err)
 	}

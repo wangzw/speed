@@ -6,7 +6,6 @@ import { AccountsPage } from './AccountsPage.js'
 import type {
   AdminAccountFactor,
   AdminAddIdentifierInput,
-  AdminCreateSecretInput,
   AdminPatchAccountInput,
   AdminResetPasswordInput,
   AdminSetAccountStatusInput,
@@ -22,13 +21,9 @@ import {
 import {
   fill,
   DETAIL_PANEL_NAME,
-  MANAGE_ACCOUNT_NAME,
   STATUS_SAVED,
-  HANDED_OVER_CI,
   DISPLAY_NAME_OPERATOR,
-  DISCARD_SECRET_TITLE,
   withAccounts,
-  search,
   openDetail,
   PANEL_CLOSE_LABEL,
   CREATE_PANEL_NAME,
@@ -291,32 +286,6 @@ describe('AccountsPage', () => {
     })
   })
 
-  it('creates a service secret and shows the one-time value', async () => {
-    const user = userEvent.setup()
-    const calls: AdminCreateSecretInput[] = []
-    const operations = withAccounts({
-      createSecret: (input) => {
-        calls.push(input)
-        return Promise.resolve({
-          id: 'secret-9',
-          label: input.label ?? '',
-          secret: 'one-time-value',
-          expires_at: null,
-        })
-      },
-    })
-    renderWithProviders(<AccountsPage />, { operations })
-    await openDetail(user)
-    await user.type(await screen.findByLabelText(zhCN.accounts.createSecret.labelLabel), 'ci')
-    await user.click(screen.getByRole('button', { name: zhCN.accounts.createSecret.submit }))
-    await waitForCondition(() => {
-      expect(calls).toEqual([{ id: 'acc-1', label: 'ci' }])
-    })
-    expect(
-      await screen.findByText(HANDED_OVER_CI),
-    ).toBeInTheDocument()
-  })
-
   it('returns focus to the create trigger once a discarded form leaves the panel', async () => {
     const user = userEvent.setup()
     renderWithProviders(<AccountsPage />, { operations: withAccounts() })
@@ -345,57 +314,12 @@ describe('AccountsPage', () => {
     await waitFor(() => expect(trigger).toHaveFocus())
   })
 
-  it('returns focus to the row control once a discarded secret leaves the panel', async () => {
-    const user = userEvent.setup()
-    const operations = withAccounts({
-      createSecret: () =>
-        Promise.resolve({
-          id: 'secret-9',
-          label: 'ci',
-          secret: 'one-time-value',
-          expires_at: null,
-        }),
-    })
-    renderWithProviders(<AccountsPage />, { operations })
-    await search(user)
-    await screen.findByText('Ada Lovelace')
-    const trigger = screen.getByRole('button', { name: MANAGE_ACCOUNT_NAME })
-    await user.click(trigger)
-    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
-    await user.type(within(panel).getByLabelText(zhCN.accounts.createSecret.labelLabel), 'ci')
-    await user.click(within(panel).getByRole('button', { name: zhCN.accounts.createSecret.submit }))
-    await within(panel).findByText(
-      HANDED_OVER_CI,
-    )
-
-    await user.click(
-      within(panel).getByRole('button', { name: PANEL_CLOSE_LABEL }),
-    )
-    const discard = await screen.findByRole('dialog', {
-      name: DISCARD_SECRET_TITLE,
-    })
-    await user.click(
-      within(discard).getByRole('button', {
-        name: zhCN.accounts.createSecret.discardConfirm,
-      }),
-    )
-    await waitFor(() =>
-      expect(
-        screen.queryByRole('dialog', { name: DETAIL_PANEL_NAME }),
-      ).not.toBeInTheDocument(),
-    )
-
-    await waitFor(() => expect(trigger).toHaveFocus())
-  })
-
-  it('mounts no factor, secret or session surface when their features are absent', async () => {
+  it('mounts no factor or session surface when their features are absent', async () => {
     const user = userEvent.setup()
     const listAccountFactors = vi.fn(() => Promise.resolve([]))
-    const listAccountSecrets = vi.fn(() => Promise.resolve([]))
     const listAccountSessions = vi.fn(() => Promise.resolve([]))
     const operations = withAccounts({
       listAccountFactors,
-      listAccountSecrets,
       listAccountSessions,
     })
     renderWithProviders(<AccountsPage />, {
@@ -408,7 +332,6 @@ describe('AccountsPage', () => {
 
     for (const title of [
       zhCN.accounts.factors.title,
-      zhCN.accounts.secrets.title,
       zhCN.accounts.sessions.title,
     ]) {
       expect(within(panel).queryByRole('heading', { name: title })).toBeNull()
@@ -418,12 +341,10 @@ describe('AccountsPage', () => {
       zhCN.accounts.revokeSessions,
       zhCN.accounts.mfa.submit,
       zhCN.accounts.password.submit,
-      zhCN.accounts.createSecret.submit,
     ]) {
       expect(within(panel).queryByRole('button', { name: label })).toBeNull()
     }
     expect(listAccountFactors).not.toHaveBeenCalled()
-    expect(listAccountSecrets).not.toHaveBeenCalled()
     expect(listAccountSessions).not.toHaveBeenCalled()
 
     for (const label of [

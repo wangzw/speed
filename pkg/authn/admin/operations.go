@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
-	"time"
 
 	"github.com/vislake/speed/pkg/authn/internal/mount"
 	speedhttp "github.com/vislake/speed/pkg/http"
@@ -28,8 +27,6 @@ const (
 	pathAccountSessions = pathAccount + "/sessions"
 	pathRevokeSessions  = pathAccount + "/revoke-sessions"
 	pathSession         = "/auth/sessions/:id"
-	pathSecrets         = pathAccount + "/secrets"
-	pathSecret          = pathSecrets + "/:secret"
 	pathImpersonations  = "/tenants/:tenant/impersonations"
 	pathImpersonation   = pathImpersonations + "/:id"
 
@@ -56,10 +53,10 @@ type accountListInput struct {
 }
 
 type accountCreateInput struct {
-	_                struct{}          `description:"The account to create: a user account or a service account, with the login identifiers an administrator states."`
-	Kind             string            `json:"kind" required:"true" enum:"user,service" description:"user for a human account, service for a non-interactive API client."`
+	_                struct{}          `description:"The account to create: a user account, with the login identifiers an administrator states."`
+	Kind             string            `json:"kind" required:"true" enum:"user" description:"user for a human account. A service account is created through authn.serviceaccount."`
 	DisplayName      string            `json:"display_name" description:"The account's display name; absent writes an empty one."`
-	Username         string            `json:"username" description:"The login name the account is opened with. Required for a user account; a service account may leave it out because it signs in with a service secret. It is lower-cased before it is stored."`
+	Username         string            `json:"username" description:"The login name the account is opened with. Required for a user account. It is lower-cased before it is stored."`
 	Email            string            `json:"email" description:"An email address to add, asserted by the administrator. It is trimmed and lower-cased before it is stored, and it needs email_verified_via."`
 	EmailVerifiedVia string            `json:"email_verified_via" enum:",admin,import-unverified" description:"How the administrator states the email was established: admin or import-unverified. It is required whenever email is present. The value records the administrator's assertion, not proof of ownership: an account with no proved email address is gated until the address is proved; empty or absent is refused with 400."`
 	Phone            string            `json:"phone" description:"A phone number to add, in E.164 with a leading plus sign and 7 to 15 digits; it needs phone_verified_via."`
@@ -110,18 +107,6 @@ type mfaFlagInput struct {
 	_        struct{} `description:"Whether one account must register a factor before it can sign in."`
 	ID       string   `path:"id" description:"The account's identifier: 1 to 64 bytes from [A-Za-z0-9._-], case-sensitive."`
 	Required bool     `json:"required" required:"true" description:"True when the account must register a factor before it can sign in."`
-}
-
-type secretCreateInput struct {
-	_         struct{}   `description:"A service secret to mint: its label and, optionally, its expiry."`
-	ID        string     `path:"id" description:"The account's identifier: 1 to 64 bytes from [A-Za-z0-9._-], case-sensitive."`
-	Label     string     `json:"label" description:"The label for the administrator's own reference: at most 100 bytes of valid UTF-8 with no control character."`
-	ExpiresAt *time.Time `json:"expires_at" description:"Absent mints a secret with no expiry"`
-}
-
-type secretRevokeInput struct {
-	ID     string `path:"id" description:"The account's identifier: 1 to 64 bytes from [A-Za-z0-9._-], case-sensitive."`
-	Secret string `path:"secret" description:"The service secret's identifier, not the secret value."`
 }
 
 type memberListInput struct {
@@ -233,8 +218,6 @@ var (
 	removedType          = reflect.TypeOf(AuthnAdminRemoved{})
 	sessionListType      = reflect.TypeOf(AuthnAdminSessionList{})
 	revokedType          = reflect.TypeOf(AuthnAdminRevoked{})
-	secretListType       = reflect.TypeOf(AuthnAdminSecretList{})
-	secretCreatedType    = reflect.TypeOf(AuthnAdminSecretCreated{})
 	providerEnvelopeType = reflect.TypeOf(AuthnAdminProviderEnvelope{})
 	verifyTokenType      = reflect.TypeOf(AuthnAdminVerifyToken{})
 )
@@ -286,15 +269,15 @@ var accountCreateOperation = speedhttp.NewOperation[accountCreateInput, AuthnAdm
 	http.MethodPost,
 	pathAccounts,
 	"Create an account",
-	"Creates a user or a service account. A user account must name the username it is opened with, because an account is created with a login name; a missing or unusable username is 400. A service account signs in with a service secret and may carry a username; an email address, phone number, password or mfa_required is refused 400 and writes no account, identifier or contact row. An email address or phone number is written with the way the administrator may state (admin or import-unverified), never with a proof of ownership. Creating a service account additionally needs the client.manage action. The mandatory audit row is written before the account row, and a refused creation still leaves that row and a failed audit row.",
+	"Creates a user account. A user account must name the username it is opened with, because an account is created with a login name; a missing or unusable username is 400. kind must be user: a service account is created through authn.serviceaccount, and any other kind is 400. An email address or phone number is written with the way the administrator may state (admin or import-unverified), never with a proof of ownership. The mandatory audit row is written before the account row.",
 	&speedhttp.RequestBody{
 		MediaType:   "application/json",
-		Description: "The account to create. kind is required, and a user account also names the username it is opened with; email and phone are optional and each carries a verification channel in email_verified_via and phone_verified_via.",
+		Description: "The account to create. kind is required and must be user, and a user account names the username it is opened with; email and phone are optional and each carries a verification channel in email_verified_via and phone_verified_via.",
 		Required:    true,
 		Name:        "AuthnAdminAccountCreate",
 	},
 	speedhttp.Failures(commonFailures(),
-		problemResponse(http.StatusBadRequest, mount.CodeBadRequest, "The body could not be read, an argument is invalid (including an email address, phone number, password or mfa_required on a service account), or the username cannot be normalized"),
+		problemResponse(http.StatusBadRequest, mount.CodeBadRequest, "The body could not be read, an argument is invalid, or the username cannot be normalized"),
 		problemResponse(http.StatusBadRequest, mount.CodeUsernameReserved, "The username is one the system keeps for itself"),
 		problemResponse(http.StatusBadRequest, mount.CodeUsernameInvalid, "The username does not normalize"),
 		speedhttp.ProblemResponse(http.StatusForbidden, "The caller is impersonating or may not create accounts"),
@@ -347,7 +330,7 @@ var accountDeleteOperation = speedhttp.NewReplyOperation[accountIDInput](
 	http.MethodDelete,
 	pathAccount,
 	"Delete an account",
-	"Deletes the account and erases its personal data, leaving a tombstone that keeps the identifier, kind, status and creation time: identifiers, external bindings, password credential, service secrets and memberships are removed. Requires account.delete and a fresh local multi-factor authentication from the caller.",
+	"Deletes the account and erases its personal data, leaving a tombstone that keeps the identifier, kind, status and creation time: identifiers, external bindings, password credential and memberships are removed. Requires account.delete and a fresh local multi-factor authentication from the caller.",
 	nil,
 	speedhttp.Failures(commonFailures(),
 		speedhttp.ProblemResponse(http.StatusForbidden, "The caller is impersonating or may not delete the account"),
@@ -367,7 +350,7 @@ var accountStatusOperation = speedhttp.NewReplyOperation[accountStatusInput](
 	http.MethodPost,
 	pathStatus,
 	"Change an account's status",
-	"Disables or restores an account; status is active or disabled. The deleted state is reached only through the delete route and is refused here. Requires account.disable and a fresh local multi-factor authentication. Sessions of a disabled account are cleaned up synchronously; a cleanup failure answers 503 while the status change stands, and retrying the same request completes the cleanup idempotently.",
+	"Disables an account or restores a user account; status is active or disabled. The deleted state is reached only through the delete route and is refused here, and active on a service account is 400 bad-request because a service account is enabled through authn.serviceaccount. Requires account.disable and a fresh local multi-factor authentication. Sessions of a disabled account are cleaned up synchronously; a cleanup failure answers 503 while the status change stands, and retrying the same request completes the cleanup idempotently.",
 	&speedhttp.RequestBody{
 		MediaType:   "application/json",
 		Description: "The status to set. Only active and disabled are accepted.",
@@ -375,7 +358,7 @@ var accountStatusOperation = speedhttp.NewReplyOperation[accountStatusInput](
 		Name:        "AuthnAdminAccountStatus",
 	},
 	speedhttp.Failures(commonFailures(),
-		problemResponse(http.StatusBadRequest, mount.CodeBadRequest, "The body could not be read, or names no known status"),
+		problemResponse(http.StatusBadRequest, mount.CodeBadRequest, "The body could not be read, names no known status, or names active for a service account"),
 		speedhttp.ProblemResponse(http.StatusForbidden, "The caller is impersonating or may not change the status"),
 		problemResponse(http.StatusConflict, mount.CodeAccountOrganizationOwner,
 			"The account owns an active business organization and cannot be suspended; the detail names that organization, and it has to be transferred or deleted first"),
@@ -566,58 +549,6 @@ var sessionRevokeOperation = speedhttp.NewReplyOperation[sessionRevokeInput](
 		speedhttp.Response{Status: http.StatusNotFound, Description: "No such session"},
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
 		speedhttp.Response{Status: http.StatusNoContent, Description: "The session was revoked"},
-	),
-)
-
-var secretListOperation = speedhttp.NewReplyOperation[accountIDInput](
-	"authn.admin.accounts.secrets.list",
-	http.MethodGet,
-	pathSecrets,
-	"List an account's service secrets",
-	"Lists the account's service secrets oldest first, as identifier, label, absolute expiry and revocation state; the secret value itself is never returned. Requires account.read.",
-	nil,
-	speedhttp.Failures(commonFailures(),
-		speedhttp.ProblemResponse(http.StatusForbidden, "The caller is impersonating or may not read the secrets"),
-		speedhttp.Response{Status: http.StatusNotFound, Description: "No such account"},
-		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
-		jsonResponse(http.StatusOK, "The account's service secrets", secretListType),
-	),
-)
-
-var secretCreateOperation = speedhttp.NewReplyOperation[secretCreateInput](
-	"authn.admin.accounts.secrets.create",
-	http.MethodPost,
-	pathSecrets,
-	"Create a service secret for an account",
-	"Mints a service secret for a service account; only a service account has them, so any other account is 400. The secret value is returned in this response only and can never be read again. An expiry, when given, must be in the future. Requires client.manage and a fresh local multi-factor authentication.",
-	&speedhttp.RequestBody{
-		MediaType:   "application/json",
-		Description: "The secret to mint. label may be absent or empty, in which case the secret carries an empty label; an absent expires_at mints a secret with no expiry.",
-		Required:    true,
-		Name:        "AuthnAdminSecretCreate",
-	},
-	speedhttp.Failures(commonFailures(),
-		problemResponse(http.StatusBadRequest, mount.CodeBadRequest, "The body could not be read"),
-		speedhttp.ProblemResponse(http.StatusForbidden, "The caller is impersonating or may not create the secret"),
-		problemResponse(http.StatusUnsupportedMediaType, mount.CodeUnsupportedMediaType, "The request body is not application/json"),
-		speedhttp.Response{Status: http.StatusNotFound, Description: "No such account"},
-		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
-		jsonResponse(http.StatusCreated, "The secret's identifier, label, one-time secret and expiry", secretCreatedType),
-	),
-)
-
-var secretRevokeOperation = speedhttp.NewReplyOperation[secretRevokeInput](
-	"authn.admin.accounts.secrets.revoke",
-	http.MethodDelete,
-	pathSecret,
-	"Revoke a service secret",
-	"Revokes the service secret named by its identifier, not by the secret value. Requires client.manage and a fresh local multi-factor authentication.",
-	nil,
-	speedhttp.Failures(commonFailures(),
-		speedhttp.ProblemResponse(http.StatusForbidden, "The caller is impersonating or may not revoke the secret"),
-		speedhttp.Response{Status: http.StatusNotFound, Description: "No such account or secret"},
-		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
-		speedhttp.Response{Status: http.StatusNoContent, Description: "The secret was revoked"},
 	),
 )
 
@@ -916,9 +847,6 @@ var systemOperations = speedhttp.Operations{
 	accountSessionsOperation,
 	revokeSessionsOperation,
 	sessionRevokeOperation,
-	secretListOperation,
-	secretCreateOperation,
-	secretRevokeOperation,
 	impersonationListOperation,
 	impersonationRevokeOperation,
 }

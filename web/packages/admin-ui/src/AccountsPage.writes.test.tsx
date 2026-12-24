@@ -73,9 +73,6 @@ describe('AccountsPage', () => {
       submit(zhCN.accounts.addIdentifier.submit),
     ).toHaveAccessibleDescription(zhCN.accounts.addIdentifier.unavailable)
     expect(
-      submit(zhCN.accounts.createSecret.submit),
-    ).toHaveAccessibleDescription(zhCN.accounts.createSecret.unavailable)
-    expect(
       submit(zhCN.accounts.removeIdentifier.submit),
     ).toHaveAccessibleDescription(zhCN.accounts.removeIdentifier.unavailable)
   })
@@ -242,11 +239,6 @@ describe('AccountsPage', () => {
       notice: zhCN.accounts.sessionsRevoked,
       unnamed: zhCN.accounts.sessionsRevokedUnnamed,
     },
-    'revoke one service secret': {
-      notice: zhCN.accounts.secretRevoked,
-      unnamed: zhCN.accounts.secretRevokedUnnamed,
-      values: { label: 'ci' },
-    },
     'revoke one session': {
       notice: zhCN.accounts.sessionRevoked,
       unnamed: zhCN.accounts.sessionRevokedUnnamed,
@@ -277,11 +269,6 @@ describe('AccountsPage', () => {
       notice: zhCN.accounts.identifierAdded,
       unnamed: zhCN.accounts.identifierAddedUnnamed,
       values: { loginIdentifier: 'ada@example.com' },
-    },
-    'create a service secret': {
-      notice: zhCN.accounts.secretCreated,
-      unnamed: zhCN.accounts.secretCreatedUnnamed,
-      values: { label: 'ci' },
     },
   }
 

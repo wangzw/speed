@@ -915,8 +915,6 @@
     "sessionsRevokedUnnamed": "The account's sessions were revoked",
     "identifierRemoved": "Login identifier \"{{loginIdentifier}}\" removed from account {{account}}",
     "identifierRemovedUnnamed": "Login identifier \"{{loginIdentifier}}\" removed from this account",
-    "secretRevoked": "Service secret \"{{label}}\" revoked for account {{account}}",
-    "secretRevokedUnnamed": "Service secret \"{{label}}\" revoked for this account",
     "sessionRevoked": "Session \"{{session}}\" revoked for account {{account}}",
     "sessionRevokedUnnamed": "Session \"{{session}}\" revoked for this account",
     "statusSaved": "Status of account {{account}} saved",
@@ -929,8 +927,6 @@
     "passwordResetUnnamed": "The account's password was reset",
     "identifierAdded": "Login identifier \"{{loginIdentifier}}\" added to account {{account}}",
     "identifierAddedUnnamed": "Login identifier \"{{loginIdentifier}}\" added to this account",
-    "secretCreated": "Service secret \"{{label}}\" created for account {{account}}",
-    "secretCreatedUnnamed": "Service secret \"{{label}}\" created for this account",
     "status": {
       "label": "Status",
       "submit": "Save status",
@@ -949,7 +945,6 @@
     },
     "create": {
       "title": "Create an account",
-      "kindLabel": "Account kind",
       "kind": {
         "user": "User",
         "service": "Service"
@@ -1006,20 +1001,6 @@
       "submit": "Add identifier",
       "unavailable": "Enter the identifier to add."
     },
-    "createSecret": {
-      "labelLabel": "Label",
-      "expiresLabel": "Expires",
-      "expiresHelper": "Enter a date and time with a time zone offset, for example 2027-01-31T09:00:00+08:00 for 9:00 a.m. Beijing time; a value ending in Z means UTC, for example 2027-01-31T01:00:00Z; leave empty for no expiry",
-      "submit": "Create secret",
-      "unavailable": "Enter a label for the secret.",
-      "handedOver": "Service secret \"{{label}}\" (shown once):",
-      "copy": "Copy service secret",
-      "close": "Close",
-      "closeAria": "Close the service secret \"{{label}}\" display for account {{name}}",
-      "discardTitle": "Discard the unclosed service secret",
-      "discardMessage": "Closing the account detail discards this secret, which is shown only once.",
-      "discardConfirm": "Discard"
-    },
     "detail": {
       "displayNameLine": "Display name: {{value}}",
       "usernameLine": "Username: {{value}}",
@@ -1066,33 +1047,6 @@
         "active": "Active",
         "disabled": "Disabled"
       }
-    },
-    "secrets": {
-      "title": "Service secrets",
-      "loading": "Loading service secrets",
-      "retry": "Retry",
-      "error": {
-        "title": "Service secrets could not be loaded",
-        "description": "This content didn't load. Try again shortly."
-      },
-      "empty": {
-        "title": "No service secrets",
-        "description": "This account has no service secret."
-      },
-      "column": {
-        "label": "Label",
-        "expires": "Expires",
-        "state": "State",
-        "actions": "Actions"
-      },
-      "revoked": "Revoked",
-      "active": "Active",
-      "neverExpires": "Never expires",
-      "revoke": "Revoke",
-      "revokeUnavailable": "This service secret is already revoked.",
-      "revokeAria": "Revoke secret {{label}}",
-      "revokeTitle": "Revoke service secret",
-      "revokeMessage": "Revoke the service secret \"{{label}}\"."
     },
     "sessions": {
       "title": "Sessions",

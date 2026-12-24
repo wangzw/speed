@@ -364,7 +364,7 @@ What the pages reach through the bundle, grouped by surface:
 | `useTenants`, `useTenant`, `useCreateTenant`, `useSetTenantStatus`, `useSetTenantProfile`, `useTransferTenantOwner`, `useDeleteTenant` | `/api/v1/system/tenants[/:id]` (list / get / create), `/api/v1/system/tenants/:id/status`, `/api/v1/system/tenants/:id/profile`, `/api/v1/system/tenants/:id/owner`, `DELETE /api/v1/system/tenants/:id` |
 | `usePermissions`, `useRoles`, `useWriteRole`, `useRemoveRole`, `useGrants`, `useGrantPermission`, `useRevokePermission`, `useBindings`, `useAccountBindings`, `useBindRole`, `useUnbindRole` | `/api/v1/system/permissions`, `/api/v1/system/tenants/:tenant/roles[/:role[/grants[/:permission]]]`, `/api/v1/system/tenants/:tenant/bindings[/:account[/:role]]` |
 | `useTenantRoles` | `/api/v1/tenants/:tenant/roles` (the target tenant's role view, with the server's per-role `can_manage`; the platform invitation page gates its role control on that tenant-domain answer) |
-| `useAccounts`, `useAccount`, `useAccountFactors`, `useAccountSecrets`, `useAccountSessions`, `useCreateAccount`, `usePatchAccount`, `useSetAccountStatus`, `useSetMFARequired`, `useResetPassword`, `useAddIdentifier`, `useCreateSecret`, `useDeleteAccount`, `useRemoveIdentifier`, `useResetMFA`, `useRevokeAccountSessions`, `useRevokeSecret`, `useRevokeSession` | `/api/v1/system/auth/accounts[/:id[/factors|/secrets[/:secret]|/sessions|/identifiers/:identifier|/mfa-reset|/revoke-sessions|/status|/mfa-required|/password|/identifiers]]`, `/api/v1/system/auth/sessions/:id` |
+| `useAccounts`, `useAccount`, `useAccountFactors`, `useAccountSessions`, `useCreateAccount`, `usePatchAccount`, `useSetAccountStatus`, `useSetMFARequired`, `useResetPassword`, `useAddIdentifier`, `useDeleteAccount`, `useRemoveIdentifier`, `useResetMFA`, `useRevokeAccountSessions`, `useRevokeSession` | `/api/v1/system/auth/accounts[/:id[/factors|/sessions|/identifiers/:identifier|/mfa-reset|/revoke-sessions|/status|/mfa-required|/password|/identifiers]]`, `/api/v1/system/auth/sessions/:id` |
 | `useImpersonations`, `useRevokeImpersonation` | `/api/v1/system/tenants/{tenant}/impersonations[/:id]` |
 | `useInvitations`, `useIssueInvitation`, `useRevokeInvitation`, `useResendInvitation`, `useMembers`, `useWriteMember`, `useSetMemberSsoExempt`, `useRemoveMember` | `/api/v1/tenants/:tenant/invitations[/:id[/resend]]`, `/api/v1/tenants/:tenant/members[/:account[/sso-exempt]]` |
 | `useSsoProviders`, `useSsoProvider`, `useCreateSsoProvider`, `useUpdateSsoProvider`, `useClaimSsoDomain`, `useDeleteSsoProvider`, `useRemoveSsoDomain`, `useVerifySsoDomain`, `useRefreshSsoMetadata`, `useReverifySsoDomains` | `/api/v1/tenants/:tenant/sso/providers`, `/api/v1/tenants/{tenant}/sso/providers/:id[/domains[/:domain[/verify]]|/metadata/refresh|/reverify-domains]` |
@@ -421,7 +421,7 @@ is read-only as a whole.
 
 A write's request body comes from the platform OpenAPI fragment's
 `requestBody` for that endpoint. The account surface's create, patch,
-status, MFA-requirement, password-reset, identifier-add and secret-create
+status, MFA-requirement, password-reset and identifier-add
 writes, the SSO provider create/update and domain-claim, and the member
 write and SSO exemption all **declare a `requestBody` in the platform's
 fragment**, so the generated client sends a body for each and the pages

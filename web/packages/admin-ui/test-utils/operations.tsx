@@ -20,8 +20,6 @@ import type {
   AdminAccountQuery,
   AdminAccountRef,
   AdminImpersonationRef,
-  AdminAccountSecret,
-  AdminAccountSecretCreated,
   AdminAccountSession,
   AdminAddIdentifierInput,
   AdminAuditPage,
@@ -31,7 +29,6 @@ import type {
   AdminBindingRef,
   AdminClaimSsoDomainInput,
   AdminCreateAccountInput,
-  AdminCreateSecretInput,
   AdminCreateSsoProviderInput,
   AdminCreateTenantInput,
   AdminDeleteTenantInput,
@@ -61,7 +58,6 @@ import type {
   AdminRegisterSmsTemplateInput,
   AdminRemoveIdentifierInput,
   AdminRemoveSettingInput,
-  AdminRevokeSecretInput,
   AdminRevokeSessionInput,
   AdminRole,
   AdminRoleRef,
@@ -149,13 +145,11 @@ export interface AdminBackend {
   ) => Promise<AdminAccountPage>
   getAccount: (query: AdminAccountQuery) => Promise<AdminAccount>
   listAccountFactors: (query: AdminAccountQuery) => Promise<readonly AdminAccountFactor[]>
-  listAccountSecrets: (query: AdminAccountQuery) => Promise<readonly AdminAccountSecret[]>
   listAccountSessions: (query: AdminAccountQuery) => Promise<readonly AdminAccountSession[]>
   deleteAccount: (input: AdminAccountRef) => Promise<void>
   removeIdentifier: (input: AdminRemoveIdentifierInput) => Promise<void>
   resetMFA: (input: AdminAccountRef) => Promise<void>
   revokeAccountSessions: (input: AdminAccountRef) => Promise<void>
-  revokeSecret: (input: AdminRevokeSecretInput) => Promise<void>
   revokeSession: (input: AdminRevokeSessionInput) => Promise<void>
   createAccount: (input: AdminCreateAccountInput) => Promise<AdminAccount>
   patchAccount: (input: AdminPatchAccountInput) => Promise<AdminAccount>
@@ -163,10 +157,6 @@ export interface AdminBackend {
   setMFARequired: (input: AdminSetMFARequiredInput) => Promise<void>
   resetPassword: (input: AdminResetPasswordInput) => Promise<void>
   addIdentifier: (input: AdminAddIdentifierInput) => Promise<void>
-  createSecret: (
-    input: AdminCreateSecretInput,
-  ) => Promise<AdminAccountSecretCreated>
-
   listImpersonations: (
     params: Parameters<AdminOperations['useImpersonations']>[0],
   ) => Promise<readonly AdminImpersonation[]>
@@ -307,13 +297,11 @@ export function makeAdminBackend(
     listAccounts: () => Promise.resolve({ accounts: [], next_cursor: '' }),
     getAccount: () => Promise.resolve(accountFixture()),
     listAccountFactors: () => Promise.resolve([]),
-    listAccountSecrets: () => Promise.resolve([]),
     listAccountSessions: () => Promise.resolve([]),
     deleteAccount: () => Promise.resolve(),
     removeIdentifier: () => Promise.resolve(),
     resetMFA: () => Promise.resolve(),
     revokeAccountSessions: () => Promise.resolve(),
-    revokeSecret: () => Promise.resolve(),
     revokeSession: () => Promise.resolve(),
     createAccount: () => Promise.resolve(accountFixture()),
     patchAccount: () => Promise.resolve(accountFixture()),
@@ -321,14 +309,6 @@ export function makeAdminBackend(
     setMFARequired: () => Promise.resolve(),
     resetPassword: () => Promise.resolve(),
     addIdentifier: () => Promise.resolve(),
-    createSecret: () =>
-      Promise.resolve({
-        id: 'secret-1',
-        label: 'label',
-        secret: 'one-time',
-        expires_at: null,
-      }),
-
     listImpersonations: () => Promise.resolve([]),
     revokeImpersonation: () => Promise.resolve(),
 
@@ -571,9 +551,6 @@ function accountKey(id: string) {
 }
 function factorsKey(id: string) {
   return ['console-test', 'factors', id] as const
-}
-function secretsKey(id: string) {
-  return ['console-test', 'secrets', id] as const
 }
 function sessionsKey(id: string) {
   return ['console-test', 'sessions', id] as const
@@ -860,12 +837,6 @@ export function createAdminOperations(
         queryFn: () => backend.listAccountFactors(query),
         enabled: query.id !== undefined && query.id !== '',
       }),
-    useAccountSecrets: (query: AdminAccountQuery) =>
-      useQuery({
-        queryKey: secretsKey(query.id ?? ''),
-        queryFn: () => backend.listAccountSecrets(query),
-        enabled: query.id !== undefined && query.id !== '',
-      }),
     useAccountSessions: (query: AdminAccountQuery) =>
       useQuery({
         queryKey: sessionsKey(query.id ?? ''),
@@ -908,16 +879,6 @@ export function createAdminOperations(
           backend.revokeAccountSessions(input),
         onSuccess: (_answer, input) => {
           void client.invalidateQueries({ queryKey: sessionsKey(input.id) })
-        },
-      })
-    },
-    useRevokeSecret: () => {
-      const client = useQueryClient()
-      return useMutation({
-        mutationFn: (input: AdminRevokeSecretInput) =>
-          backend.revokeSecret(input),
-        onSuccess: (_answer, input) => {
-          void client.invalidateQueries({ queryKey: secretsKey(input.id) })
         },
       })
     },
@@ -993,17 +954,6 @@ export function createAdminOperations(
         },
       })
     },
-    useCreateSecret: () => {
-      const client = useQueryClient()
-      return useMutation({
-        mutationFn: (input: AdminCreateSecretInput) =>
-          backend.createSecret(input),
-        onSuccess: (_answer, input) => {
-          void client.invalidateQueries({ queryKey: secretsKey(input.id) })
-        },
-      })
-    },
-
     useImpersonations: (params, options) =>
       useQuery({
         // The generated key factory, because the page drops this entry directly:

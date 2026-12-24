@@ -1291,14 +1291,13 @@ export const AuthnAdminAccountCreateEmailVerifiedVia = {
 } as const;
 
 /**
- * user for a human account, service for a non-interactive API client.
+ * user for a human account. A service account is created through authn.serviceaccount.
  */
 export type AuthnAdminAccountCreateKind = typeof AuthnAdminAccountCreateKind[keyof typeof AuthnAdminAccountCreateKind];
 
 
 export const AuthnAdminAccountCreateKind = {
   user: 'user',
-  service: 'service',
 } as const;
 
 /**
@@ -1314,7 +1313,7 @@ export const AuthnAdminAccountCreatePhoneVerifiedVia = {
 } as const;
 
 /**
- * The account to create: a user account or a service account, with the login identifiers an administrator states.
+ * The account to create: a user account, with the login identifiers an administrator states.
  */
 export interface AuthnAdminAccountCreate {
   /** Absent writes no attribute set */
@@ -1325,7 +1324,7 @@ export interface AuthnAdminAccountCreate {
   email?: string;
   /** How the administrator states the email was established: admin or import-unverified. It is required whenever email is present. The value records the administrator's assertion, not proof of ownership: an account with no proved email address is gated until the address is proved; empty or absent is refused with 400. */
   email_verified_via?: AuthnAdminAccountCreateEmailVerifiedVia;
-  /** user for a human account, service for a non-interactive API client. */
+  /** user for a human account. A service account is created through authn.serviceaccount. */
   kind: AuthnAdminAccountCreateKind;
   /** True when the account must register a factor before it can sign in. */
   mfa_required?: boolean;
@@ -1335,7 +1334,7 @@ export interface AuthnAdminAccountCreate {
   phone?: string;
   /** How the administrator states the phone was established: admin or import-unverified. It is required whenever phone is present. The value records the administrator's assertion, not proof of ownership; empty or absent is refused with 400. */
   phone_verified_via?: AuthnAdminAccountCreatePhoneVerifiedVia;
-  /** The login name the account is opened with. Required for a user account; a service account may leave it out because it signs in with a service secret. It is lower-cased before it is stored. */
+  /** The login name the account is opened with. Required for a user account. It is lower-cased before it is stored. */
   username?: string;
 }
 
@@ -1460,58 +1459,6 @@ export interface AuthnAdminPasswordReset {
 export interface AuthnAdminRevoked {
   /** The number of sessions revoked */
   revoked: number;
-}
-
-/**
- * One service secret as the listing shows it: identifier, label, expiry and revocation state, never the secret value.
- */
-export interface AuthnAdminSecret {
-  /**
-     * When the secret expires, as an RFC 3339 instant in UTC; null when it never expires.
-     * @nullable
-     */
-  expires_at: string | null;
-  /** The secret's identifier, not the secret value. */
-  id: string;
-  /** The label given to the secret when it was created. */
-  label: string;
-  /** True when the secret has been revoked. */
-  revoked: boolean;
-}
-
-/**
- * The service secrets of one account, oldest first.
- */
-export interface AuthnAdminSecretList {
-  /** The account's service secrets, oldest first; the empty array when it has none. */
-  secrets: AuthnAdminSecret[];
-}
-
-/**
- * A service secret to mint: its label and, optionally, its expiry.
- */
-export interface AuthnAdminSecretCreate {
-  /** Absent mints a secret with no expiry */
-  expires_at?: string;
-  /** The label for the administrator's own reference: at most 100 bytes of valid UTF-8 with no control character. */
-  label?: string;
-}
-
-/**
- * A freshly minted service secret. The secret value appears in this response only.
- */
-export interface AuthnAdminSecretCreated {
-  /**
-     * When the secret expires, as an RFC 3339 instant in UTC; null when the request named no expiry.
-     * @nullable
-     */
-  expires_at: string | null;
-  /** The new secret's identifier. */
-  id: string;
-  /** The label given in the request. */
-  label: string;
-  /** The secret itself, handed out once and never again */
-  secret: string;
 }
 
 /**
@@ -8432,7 +8379,7 @@ export function useAuthnAdminAccountsList<TData = Awaited<ReturnType<typeof auth
 
 
 /**
- * Creates a user or a service account. A user account must name the username it is opened with, because an account is created with a login name; a missing or unusable username is 400. A service account signs in with a service secret and may carry a username; an email address, phone number, password or mfa_required is refused 400 and writes no account, identifier or contact row. An email address or phone number is written with the way the administrator may state (admin or import-unverified), never with a proof of ownership. Creating a service account additionally needs the client.manage action. The mandatory audit row is written before the account row, and a refused creation still leaves that row and a failed audit row.
+ * Creates a user account. A user account must name the username it is opened with, because an account is created with a login name; a missing or unusable username is 400. kind must be user: a service account is created through authn.serviceaccount, and any other kind is 400. An email address or phone number is written with the way the administrator may state (admin or import-unverified), never with a proof of ownership. The mandatory audit row is written before the account row.
  * @summary Create an account
  */
 export const authnAdminAccountsCreate = (
@@ -8497,7 +8444,7 @@ export const useAuthnAdminAccountsCreate = <TError = Problem,
     }
 
 /**
- * Deletes the account and erases its personal data, leaving a tombstone that keeps the identifier, kind, status and creation time: identifiers, external bindings, password credential, service secrets and memberships are removed. Requires account.delete and a fresh local multi-factor authentication from the caller.
+ * Deletes the account and erases its personal data, leaving a tombstone that keeps the identifier, kind, status and creation time: identifiers, external bindings, password credential and memberships are removed. Requires account.delete and a fresh local multi-factor authentication from the caller.
  * @summary Delete an account
  */
 export const authnAdminAccountsDelete = (
@@ -9154,206 +9101,6 @@ export const useAuthnAdminAccountsRevokeSessions = <TError = Problem | void,
     }
 
 /**
- * Lists the account's service secrets oldest first, as identifier, label, absolute expiry and revocation state; the secret value itself is never returned. Requires account.read.
- * @summary List an account's service secrets
- */
-export const authnAdminAccountsSecretsList = (
-    id: string,
- signal?: AbortSignal
-) => {
-
-
-      return speedRequest<AuthnAdminSecretList>(
-      {url: `/api/v1/system/auth/accounts/${encodeURIComponent(String(id))}/secrets`, method: 'GET', signal
-    },
-      );
-    }
-
-
-
-
-export const getAuthnAdminAccountsSecretsListQueryKey = (id: string,) => {
-    return [
-    `/api/v1/system/auth/accounts/${id}/secrets`
-    ] as const;
-    }
-
-
-export const getAuthnAdminAccountsSecretsListQueryOptions = <TData = Awaited<ReturnType<typeof authnAdminAccountsSecretsList>>, TError = Problem | void>(id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof authnAdminAccountsSecretsList>>, TError, TData>, }
-) => {
-
-const {query: queryOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getAuthnAdminAccountsSecretsListQueryKey(id);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof authnAdminAccountsSecretsList>>> = ({ signal }) => authnAdminAccountsSecretsList(id, signal);
-
-
-
-
-
-   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof authnAdminAccountsSecretsList>>, TError, TData> & { queryKey: QueryKey }
-}
-
-export type AuthnAdminAccountsSecretsListQueryResult = NonNullable<Awaited<ReturnType<typeof authnAdminAccountsSecretsList>>>
-export type AuthnAdminAccountsSecretsListQueryError = Problem | void
-
-
-/**
- * @summary List an account's service secrets
- */
-
-export function useAuthnAdminAccountsSecretsList<TData = Awaited<ReturnType<typeof authnAdminAccountsSecretsList>>, TError = Problem | void>(
- id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof authnAdminAccountsSecretsList>>, TError, TData>, }
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
-
-  const queryOptions = getAuthnAdminAccountsSecretsListQueryOptions(id,options)
-
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
-
-  return { ...query, queryKey: queryOptions.queryKey };
-}
-
-
-
-
-
-
-
-/**
- * Mints a service secret for a service account; only a service account has them, so any other account is 400. The secret value is returned in this response only and can never be read again. An expiry, when given, must be in the future. Requires client.manage and a fresh local multi-factor authentication.
- * @summary Create a service secret for an account
- */
-export const authnAdminAccountsSecretsCreate = (
-    id: string,
-    authnAdminSecretCreate: AuthnAdminSecretCreate,
- signal?: AbortSignal
-) => {
-
-
-      return speedRequest<AuthnAdminSecretCreated>(
-      {url: `/api/v1/system/auth/accounts/${encodeURIComponent(String(id))}/secrets`, method: 'POST',
-      headers: {'Content-Type': 'application/json', },
-      data: authnAdminSecretCreate, signal
-    },
-      );
-    }
-
-
-
-export const getAuthnAdminAccountsSecretsCreateMutationOptions = <TError = Problem | void,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnAdminAccountsSecretsCreate>>, TError,{id: string;data: AuthnAdminSecretCreate}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof authnAdminAccountsSecretsCreate>>, TError,{id: string;data: AuthnAdminSecretCreate}, TContext> => {
-
-const mutationKey = ['authnAdminAccountsSecretsCreate'];
-const {mutation: mutationOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof authnAdminAccountsSecretsCreate>>, {id: string;data: AuthnAdminSecretCreate}> = (props) => {
-          const {id,data} = props ?? {};
-
-          return  authnAdminAccountsSecretsCreate(id,data,)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type AuthnAdminAccountsSecretsCreateMutationResult = NonNullable<Awaited<ReturnType<typeof authnAdminAccountsSecretsCreate>>>
-    export type AuthnAdminAccountsSecretsCreateMutationBody = AuthnAdminSecretCreate
-    export type AuthnAdminAccountsSecretsCreateMutationError = Problem | void
-
-    /**
- * @summary Create a service secret for an account
- */
-export const useAuthnAdminAccountsSecretsCreate = <TError = Problem | void,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnAdminAccountsSecretsCreate>>, TError,{id: string;data: AuthnAdminSecretCreate}, TContext>, }
- ): UseMutationResult<
-        Awaited<ReturnType<typeof authnAdminAccountsSecretsCreate>>,
-        TError,
-        {id: string;data: AuthnAdminSecretCreate},
-        TContext
-      > => {
-      return useMutation(getAuthnAdminAccountsSecretsCreateMutationOptions(options));
-    }
-
-/**
- * Revokes the service secret named by its identifier, not by the secret value. Requires client.manage and a fresh local multi-factor authentication.
- * @summary Revoke a service secret
- */
-export const authnAdminAccountsSecretsRevoke = (
-    id: string,
-    secret: string,
- signal?: AbortSignal
-) => {
-
-
-      return speedRequest<void>(
-      {url: `/api/v1/system/auth/accounts/${encodeURIComponent(String(id))}/secrets/${encodeURIComponent(String(secret))}`, method: 'DELETE', signal
-    },
-      );
-    }
-
-
-
-export const getAuthnAdminAccountsSecretsRevokeMutationOptions = <TError = Problem | void,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnAdminAccountsSecretsRevoke>>, TError,{id: string;secret: string}, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof authnAdminAccountsSecretsRevoke>>, TError,{id: string;secret: string}, TContext> => {
-
-const mutationKey = ['authnAdminAccountsSecretsRevoke'];
-const {mutation: mutationOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof authnAdminAccountsSecretsRevoke>>, {id: string;secret: string}> = (props) => {
-          const {id,secret} = props ?? {};
-
-          return  authnAdminAccountsSecretsRevoke(id,secret,)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type AuthnAdminAccountsSecretsRevokeMutationResult = NonNullable<Awaited<ReturnType<typeof authnAdminAccountsSecretsRevoke>>>
-
-    export type AuthnAdminAccountsSecretsRevokeMutationError = Problem | void
-
-    /**
- * @summary Revoke a service secret
- */
-export const useAuthnAdminAccountsSecretsRevoke = <TError = Problem | void,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnAdminAccountsSecretsRevoke>>, TError,{id: string;secret: string}, TContext>, }
- ): UseMutationResult<
-        Awaited<ReturnType<typeof authnAdminAccountsSecretsRevoke>>,
-        TError,
-        {id: string;secret: string},
-        TContext
-      > => {
-      return useMutation(getAuthnAdminAccountsSecretsRevokeMutationOptions(options));
-    }
-
-/**
  * Lists the account's live browser and token sessions, most recently created first, without any credential or token material. Each row's current is true when it is the caller's own session. Requires session.read.
  * @summary List an account's sessions
  */
@@ -9424,7 +9171,7 @@ export function useAuthnAdminAccountsSessions<TData = Awaited<ReturnType<typeof 
 
 
 /**
- * Disables or restores an account; status is active or disabled. The deleted state is reached only through the delete route and is refused here. Requires account.disable and a fresh local multi-factor authentication. Sessions of a disabled account are cleaned up synchronously; a cleanup failure answers 503 while the status change stands, and retrying the same request completes the cleanup idempotently.
+ * Disables an account or restores a user account; status is active or disabled. The deleted state is reached only through the delete route and is refused here, and active on a service account is 400 bad-request because a service account is enabled through authn.serviceaccount. Requires account.disable and a fresh local multi-factor authentication. Sessions of a disabled account are cleaned up synchronously; a cleanup failure answers 503 while the status change stands, and retrying the same request completes the cleanup idempotently.
  * @summary Change an account's status
  */
 export const authnAdminAccountsStatus = (
