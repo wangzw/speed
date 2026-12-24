@@ -106,7 +106,8 @@ the manager; a refusal writes no `success` row and reaches no table.
   its refusal to `protected`, and a read that fails to 503.
 - A binding account must be an active member of the tenant (400
   `bad-request`; a checker that cannot answer is 503).
-- The last tenant-administrator binding cannot be removed (409 `conflict`).
+- The last tenant-administrator binding held by a user account cannot be removed
+  (409 `conflict`); a service account's binding does not count toward the floor.
 - A caller cannot remove its own `tenant-admin` binding (403 `protected`).
 - The host's optional `WriteGuard` is asked after the checks; a denial is 403
   `protected` and an unreadable answer is 503. This is the seam a personal

@@ -2,12 +2,14 @@ package policy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authz"
 	"github.com/vislake/speed/pkg/authz/internal/persist"
 	tenancy "github.com/vislake/speed/pkg/tenant"
@@ -489,10 +491,19 @@ func (p *product) DeleteBinding(ctx context.Context, tenant, account string, rol
 	}
 	// The release is idempotent, so the deferred call covers the error paths while the explicit one releases as soon as it can.
 	defer release()
+	var kinds map[string]authn.AccountKind
+	if role == authz.TenantAdminRole {
+		// Read before the write transaction opens: a read inside it through another
+		// module's handle waits on the single connection a connection-scoped database holds.
+		kinds, err = p.tenantAdminKinds(ctx, tenant, account)
+		if err != nil {
+			return err
+		}
+	}
 	rule := []string{account, string(role), tenant}
 	if err := p.write(ctx, func(tx *gorm.DB) error {
 		if role == authz.TenantAdminRole {
-			if err := refuseLastTenantAdmin(ctx, tx, tenant, account); err != nil {
+			if err := refuseLastTenantAdmin(ctx, tx, tenant, account, kinds); err != nil {
 				return err
 			}
 		}
@@ -563,12 +574,72 @@ func (p *product) requirePlatformMember(ctx context.Context, b authz.Binding) er
 	return nil
 }
 
-func refuseLastTenantAdmin(ctx context.Context, tx *gorm.DB, tenant, account string) error {
+func (p *product) accountKindOf(ctx context.Context, account string) (authn.AccountKind, bool, error) {
+	acct, err := p.accounts.Get(ctx, authn.AccountID(account))
+	if errors.Is(err, authn.ErrAccountNotFound) || errors.Is(err, authn.ErrInvalidAccountID) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("authz/policy: reading the account %q: %w", account, err)
+	}
+	return acct.Kind, true, nil
+}
+
+// A missing key in the returned map means the kind was not read; an account the
+// store does not know is stored under the empty kind.
+func (p *product) accountKinds(ctx context.Context, accounts ...string) (map[string]authn.AccountKind, error) {
+	kinds := make(map[string]authn.AccountKind, len(accounts))
+	for _, account := range accounts {
+		if _, read := kinds[account]; read {
+			continue
+		}
+		kind, known, err := p.accountKindOf(ctx, account)
+		if err != nil {
+			return nil, err
+		}
+		if known {
+			kinds[account] = kind
+		} else {
+			kinds[account] = ""
+		}
+	}
+	return kinds, nil
+}
+
+func tenantAdminHolds(rows []bindingRow, account string) bool {
+	for _, row := range rows {
+		if row.AccountID == account {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *product) tenantAdminKinds(ctx context.Context, tenant, account string) (map[string]authn.AccountKind, error) {
+	if p.accounts == nil {
+		return nil, nil
+	}
+	rows, err := tenantAdminRows(ctx, p.handle, tenant, false)
+	if err != nil {
+		return nil, err
+	}
+	if !tenantAdminHolds(rows, account) {
+		return map[string]authn.AccountKind{}, nil
+	}
+	accounts := make([]string, 0, len(rows)+1)
+	accounts = append(accounts, account)
+	for _, row := range rows {
+		accounts = append(accounts, row.AccountID)
+	}
+	return p.accountKinds(ctx, accounts...)
+}
+
+func refuseLastTenantAdmin(ctx context.Context, tx *gorm.DB, tenant, account string, kinds map[string]authn.AccountKind) error {
 	rows, err := tenantAdminRows(ctx, tx, tenant, true)
 	if err != nil {
 		return err
 	}
-	if lastTenantAdminAfterRemoval(rows, account) {
+	if lastTenantAdminAfterRemoval(rows, account, kinds) {
 		return fmt.Errorf("%w: account %q is the last %q of tenant %q", authz.ErrLastTenantAdmin,
 			account, authz.TenantAdminRole, tenant)
 	}
@@ -588,15 +659,30 @@ func tenantAdminRows(ctx context.Context, db *gorm.DB, tenant string, lock bool)
 	return rows, nil
 }
 
-func lastTenantAdminAfterRemoval(rows []bindingRow, account string) bool {
+func countsAsUserAdmin(id, target string, kinds map[string]authn.AccountKind) bool {
+	if kinds == nil {
+		return true
+	}
+	kind, read := kinds[id]
+	if !read {
+		return id == target
+	}
+	return kind == authn.KindUser
+}
+
+func lastTenantAdminAfterRemoval(rows []bindingRow, account string, kinds map[string]authn.AccountKind) bool {
 	target := false
+	users := 0
 	for _, row := range rows {
+		if !countsAsUserAdmin(row.AccountID, account, kinds) {
+			continue
+		}
+		users++
 		if row.AccountID == account {
 			target = true
-			break
 		}
 	}
-	return target && len(rows) == 1
+	return target && users == 1
 }
 
 func (p *product) write(ctx context.Context, fn func(tx *gorm.DB) error) error {

@@ -72,8 +72,9 @@ type MembershipGuard interface {
 	Lock(ctx context.Context, tenant string) (release func(), err error)
 
 	// CheckMembershipRemoval reports ErrLastTenantAdmin when removing the account's
-	// membership would leave the tenant with no tenant-administrator binding, and nil
-	// otherwise. Any other error is the check being unavailable.
+	// membership would leave the tenant with no tenant-administrator binding held
+	// by a user account, and nil otherwise. A service account's binding does not
+	// count. Any other error is the check being unavailable.
 	CheckMembershipRemoval(ctx context.Context, id AccountID, tenant string) error
 }
 

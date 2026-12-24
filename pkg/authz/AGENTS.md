@@ -49,7 +49,11 @@ gets when the host supplies none and serialises one process; a multi-replica
 deployment supplies a database lock, which costs one pooled connection per held
 lock. The lock is not reentrant: the membership-removal cascade and the
 account-deletion cleanup clear bindings through `Manager.ClearAccountBindings`,
-which takes no lock.
+which takes no lock. The floor counts only `tenant-admin` bindings held by user
+accounts, read through the optional `authn.Accounts`: with it absent every
+binding counts, an account the store does not know or whose identifier it
+refuses does not count, and a kind read that fails is returned as the call's
+error.
 
 `TenantOwnerCounter` is the seam the account's deletion and suspension paths
 ask beside the administrator floor: `OwnsActiveBusinessTenant` reads the
@@ -75,12 +79,16 @@ removal that judges one of those tenants' floors. The policy subpackage
 delivers both beside `Manager`; it reads bindings across tenants, asks the
 roster which tenants are in service, and asks the host's `WriteGuard` which
 domains are not business tenants rather than inferring a kind from an
-identifier. The seam is optional where the account module takes it up: an
-assembly without it deletes accounts as before, and one whose counter or lock
-cannot answer refuses the deletion instead of passing it. A host that supplies
-its own counter implements the two methods together; the account module asks
-the one interface, so a counter without the lock is not a valid
-implementation.
+identifier. `SoleTenantAdminTenant` counts only holders whose account kind is
+user, reading kinds through the optional `authn.Accounts` only in tenants where
+the queried account holds `tenant-admin`; with it absent every binding counts
+and a kind read failure is an error. The seam is optional where the account
+module takes it up: an assembly without it deletes accounts without the counter
+or lock checks, and one whose counter or lock cannot answer refuses the deletion
+instead of passing it.
+A host that supplies its own counter implements the two methods together; the
+account module asks the one interface, so a counter without the lock is not a
+valid implementation.
 
 ## Modules and namespaces
 

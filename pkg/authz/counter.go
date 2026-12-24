@@ -2,8 +2,8 @@ package authz
 
 import "context"
 
-// TenantAdminCounter answers whether an account is the only tenant
-// administrator of a business tenant that is still in service.
+// TenantAdminCounter answers whether an account is the only user-account
+// tenant administrator of a business tenant that is still in service.
 //
 // Only a business tenant in service counts: the platform domain, a tenant the
 // roster does not carry or serve, and a tenant the host's WriteGuard refuses as
@@ -11,14 +11,16 @@ import "context"
 // sole".
 type TenantAdminCounter interface {
 	// SoleTenantAdminTenant reports whether account holds the only
-	// tenant-administrator binding of an active business tenant. The first
-	// result names that tenant when the second is true, and is empty otherwise;
-	// when several qualify, it is the first by identifier. An empty account
-	// holds no binding, and the answer is not sole.
+	// tenant-administrator binding held by a user account in an active business
+	// tenant. A service account's binding does not count, and an account the
+	// store does not know or whose identifier it refuses does not count. The
+	// first result names that tenant when the second is true, and is empty
+	// otherwise; when several qualify, it is the first by identifier. An empty
+	// account holds no binding, and the answer is not sole.
 	//
-	// A non-nil error means the policy table, the roster or the host's write
-	// guard could not answer: the caller must treat it as unavailable and never
-	// as permission.
+	// A non-nil error means the policy table, the account store, the roster or
+	// the host's write guard could not answer: the caller must treat it as
+	// unavailable and never as permission.
 	SoleTenantAdminTenant(ctx context.Context, account string) (tenant string, sole bool, err error)
 
 	// LockAccountAdministration takes the tenant lock of every tenant in which

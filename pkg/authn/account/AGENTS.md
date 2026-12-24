@@ -131,8 +131,8 @@ The API is the package's godoc and the interface comments in `pkg/authn`.
 - **Deleting an account asks the optional tenant-administrator counter before
   the tombstone.** `Delete` reads the row first and skips the check for a
   tombstone, so repeating a delete still finishes interrupted cleanup. A live
-  account the counter names as a business tenant's only tenant administrator is
-  refused with `authn.ErrAccountLastTenantAdmin` — a
+  account the counter names as a business tenant's only user-account tenant
+  administrator is refused with `authn.ErrAccountLastTenantAdmin` — a
   `*authn.AccountLastTenantAdminError` whose `Tenant` names the organization —
   and nothing is erased; that sentinel is distinct from the membership
   removal's `ErrLastTenantAdmin`, so a surface can answer the deletion's own

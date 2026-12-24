@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authz"
 	"github.com/vislake/speed/pkg/tenant"
 )
@@ -170,6 +171,35 @@ func TestTheCounterFailsClosedWhenTheGuardCannotAnswer(t *testing.T) {
 	if _, _, err := p.SoleTenantAdminTenant(t.Context(), "acc1"); err == nil {
 		t.Fatal("SoleTenantAdminTenant answered no error although the write guard could not be read")
 	}
+}
+
+// TestANonSoleTenantDoesNotAskTheGuard checks that a non-sole tenant never asks the write guard.
+func TestANonSoleTenantDoesNotAskTheGuard(t *testing.T) {
+	t.Run("without an account store", func(t *testing.T) {
+		p := newProductOver(t)
+		bindTenantAdmin(t, p, "acme", "acc1")
+		bindTenantAdmin(t, p, "acme", "acc2")
+		p.roster = counterRoster{tenants: activeTenants("acme")}
+		p.writeGuard = counterWriteGuard{err: errors.New("the guard is down")}
+
+		id, sole, err := p.SoleTenantAdminTenant(t.Context(), "acc1")
+		if err != nil || sole || id != "" {
+			t.Fatalf("SoleTenantAdminTenant = (%q, %t, %v), want no sole tenant and no error", id, sole, err)
+		}
+	})
+	t.Run("with a second user account", func(t *testing.T) {
+		f := tenantAdminFixture(t, map[string]authn.AccountKind{
+			"user-1": authn.KindUser,
+			"user-2": authn.KindUser,
+		}, "user-1", "user-2")
+		f.roster = counterRoster{tenants: activeTenants("acme")}
+		f.writeGuard = counterWriteGuard{err: errors.New("the guard is down")}
+
+		id, sole, err := f.SoleTenantAdminTenant(t.Context(), "user-1")
+		if err != nil || sole || id != "" {
+			t.Fatalf("SoleTenantAdminTenant = (%q, %t, %v), want no sole tenant and no error", id, sole, err)
+		}
+	})
 }
 
 // TestWithoutAWriteGuardEveryActiveTenantCounts checks that without a write guard every active tenant counts.

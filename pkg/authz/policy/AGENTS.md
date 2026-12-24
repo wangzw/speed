@@ -120,6 +120,13 @@ The API is the package's godoc and `pkg/authz`'s. Read the `Manager` and
   declared in this package rather than in `pkg/authz`, whose closure may hold
   neither gorm nor a subpackage of the directory; it is delivered exclusively
   beside `Manager`, and the two share their checks and refusals.
+- **No account read runs inside a transaction.** No read through the optional
+  `authn.Accounts` runs inside a database transaction this module or its caller
+  holds: a connection-scoped SQLite database holds one connection, and a read
+  through another module's handle inside the transaction waits for that
+  connection forever. `DeleteBinding` reads the kinds it needs after taking the
+  tenant lock and before its write transaction opens; `CheckMembershipRemoval`
+  and `SoleTenantAdminTenant` run outside any transaction.
 - **The store is read and written through the adapter's construction, not per
   call.** The `persist.Adapter` methods carry neither a context nor a tenant, so
   the adapter binds both once in `New`: the context a load runs under, marked
@@ -226,9 +233,16 @@ The API is the package's godoc and `pkg/authz`'s. Read the `Manager` and
   tenant and refuses with `authz.ErrMissingMembershipChecker` when the assembly
   supplied none, so the check fails closed; a checker that answers "not a
   member" refuses with `authz.ErrPlatformMembershipRequired`. `DeleteBinding`
-  refuses removing the last `TenantAdminRole` binding of a domain with
-  `authz.ErrLastTenantAdmin`; it takes the host's `authz.TenantLock` before the
-  count and releases it after the commit, and the membership guard takes the same
+  refuses removing the last `TenantAdminRole` binding held by a user account in
+  a domain with `authz.ErrLastTenantAdmin`: when the account holds a
+  `tenant-admin` binding it reads the target's kind and the kinds of the
+  tenant's current holders through the optional `authn.Accounts` after taking
+  the tenant lock and before the write transaction, a holder whose kind was not
+  read before counts only when it is the binding being deleted, an account the
+  store does not know or whose identifier it refuses does not count, and with
+  `authn.Accounts` absent every binding counts. It takes the host's
+  `authz.TenantLock` before the count and releases it after the commit, and the
+  membership guard takes the same
   object, so a binding delete and a membership removal cannot each see enough
   bindings and together leave the domain with none. `ClearAccountBindings` is the
   host's account-deletion path and the membership-removal cascade beside
@@ -239,6 +253,12 @@ The API is the package's godoc and `pkg/authz`'s. Read the `Manager` and
   `TestPutBindingOfThePlatformAdministratorNeedsAMembershipChecker`,
   `TestPutBindingOfThePlatformAdministratorChecksMembership`,
   `TestDeletingTheLastTenantAdministratorBindingIsRefused`,
+  `TestTheLastTenantAdminCountsOnlyUserAccounts`,
+  `TestADeleteBindingRefusesTheLastUserAdminWhenAServiceHolderIsAddedConcurrently`,
+  `TestADeleteBindingRefusesTheLastUserAdminWhenTheTargetIsBoundAfterTheKindRead`,
+  `TestANonHolderRemovalSkipsKindReads`,
+  `TestAnInvalidIdentifierTenantAdminHolderDoesNotCount`,
+  `TestDeleteBindingReadsAccountKindsOutsideItsTransaction`,
   `TestClearAccountBindingsClearsOneAccountWithinOneTenant`,
   `TestABindingDeleteWaitsForTheMembershipRemovalLock`.
 - **The account lifecycle cleanup is idempotent and crosses tenants.** A
@@ -249,10 +269,13 @@ The API is the package's godoc and `pkg/authz`'s. Read the `Manager` and
   per-tenant teardown has `Manager.ClearAccountBindings` beside this hook; the
   hook clears every tenant, while the manager method names one tenant and one
   account.
-- **The tenant-administrator counter reads across tenants and defers the kind
-  question to the host.** `SoleTenantAdminTenant` counts each tenant's
-  tenant-administrator bindings and names the first active tenant where the
-  account holds the only one. The roster supplies "in service"; the optional
+- **The tenant-administrator counter reads across tenants and counts only user
+  accounts.** `SoleTenantAdminTenant` counts each tenant's tenant-administrator
+  bindings held by user accounts, read through the optional `authn.Accounts`
+  only for tenants where the queried account holds `tenant-admin`, and names the
+  first active tenant where the account holds the only one, deciding sole-ness
+  before asking the host's write guard; with `authn.Accounts` absent every
+  binding counts, and a kind read failure is an error, never "not sole". The roster supplies "in service"; the optional
   `authz.WriteGuard` supplies "business tenant", because a personal tenant is
   the host's policy and this capability does not infer it from an identifier.
   The platform domain, a tenant the roster does not carry or does not serve, and
@@ -261,7 +284,9 @@ The API is the package's godoc and `pkg/authz`'s. Read the `Manager` and
   `TestSoleTenantAdminTenantFindsTheOnlyBusinessAdministrator`,
   `TestASecondTenantAdministratorAllowsTheDeletion`,
   `TestAPersonalTenantIsNotCounted`, `TestADisabledTenantIsNotCounted`,
-  `TestTheCounterFailsClosedWhenTheRosterCannotAnswer`.
+  `TestTheCounterFailsClosedWhenTheRosterCannotAnswer`,
+  `TestANonSoleTenantDoesNotAskTheGuard`,
+  `TestTheLastTenantAdminCountsOnlyUserAccounts`.
 - **The counter also locks the account's tenants, for the deletion's check and
   cleanup.** `LockAccountAdministration` takes the host's `authz.TenantLock` for
   the union of two sets, in identifier order, and answers one idempotent release;
@@ -293,8 +318,10 @@ The API is the package's godoc and `pkg/authz`'s. Read the `Manager` and
   clears nothing, because the membership can be resumed. The guard makes the
   business-tenant cascade safe: `CheckMembershipRemoval` refuses with
   `authn.ErrLastTenantAdmin` when the account is the named tenant's only
-  `TenantAdminRole` binding, so a tenant that stays in service keeps someone who
-  may govern it. `Lock` delegates to the product's `authz.TenantLock`,
+  user-held `TenantAdminRole` binding, so a tenant that stays in service keeps
+  someone who may govern it. It reads kinds through the optional
+  `authn.Accounts` outside any transaction, and a kind read failure is an error.
+  `Lock` delegates to the product's `authz.TenantLock`,
   the same lock `DeleteBinding` takes: the host supplies that object and the
   policy module uses its in-process default when the host supplies none, so the
   guard's lock and the binding delete serialise together. `MembershipLock`
@@ -313,10 +340,12 @@ The API is the package's godoc and `pkg/authz`'s. Read the `Manager` and
   configuration, because the settings key is no longer declared — writing it
   through the settings store is refused, and the module does not read it.
 - **The optional capabilities are taken up in `Init` and their absence is
-  legal.** The roster, the bus and the logger are each optional: a policy module
-  with no roster checks no platform-domain conflict, one with no bus relies on
-  the configured refresh interval, and one with no logger writes through the
-  process default. The database is the one hard dependency; the engine, the
+  legal.** The roster, the bus, the logger and `authn.Accounts` are each
+  optional: a policy module with no roster checks no platform-domain conflict,
+  one with no bus relies on the configured refresh interval, one with no logger
+  writes through the process default, and one with no account store counts every
+  `tenant-admin` binding toward the last-administrator rule and reads no account
+  kind. The database is the one hard dependency; the engine, the
   subject-permission read, the catalog, the manager, the seeder and the
   reconciler are delivered exclusively, so a second provider of any of them
   fails the startup. The seeder and the reconciler are taken up by the host's

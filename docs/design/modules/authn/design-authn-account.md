@@ -226,7 +226,7 @@ type Memberships interface {
 | `Members` | 按租户分页，`Limit` 缺省 100、上限 1000。`MemberQuery.Query` 非空时收窄到账户显示名的字节前缀，或登录标识值在查询串小写后的前缀；两类匹配都不改变按账户标识升序的分页与游标。`MemberQuery.Kind`（`AccountKind`）非空时只列该种类的账户，零值（空串）不按种类过滤。 |
 | `Put` | 幂等：新增、暂停、恢复。账户不存在（含墓碑）返回 `ErrAccountNotFound`：表间没有外键，由本方法核对。 |
 | `PutJoining` | 邀请加入的条件写。`wasActive` 是调用方读到的状态；只有账户原本没有成员关系、或其成员关系仍活跃时，才把它写成活跃成员。读到活跃而在写入时已被停用或移除的成员关系不被复活，返回 `joined = false` 且不改行；账户原本没有成员关系而并发的另一条写先插入时同样返回 `false`。账户不存在（含墓碑）返回 `ErrAccountNotFound`。 |
-| `Remove` | 删除一条成员关系。删除之前先取每个可选 `MembershipGuard` 的租户删除锁（多个守卫接同一个 `authz.TenantLock` 对象时只取一次），再问每一个守卫，任何一个拒绝即拒绝：会让租户不再有任何租户管理员绑定时以 `ErrLastTenantAdmin` 拒绝，宿主守卫按它自己的政策拒绝，都不删行；没有行可删时不问，锁仍先取再放。锁取不到以 `ErrUnavailable` 返回，守卫不问、行不删。事务提交之后同步调用全部 `MembershipLifecycle.MembershipRemoved`，失败返回 `ErrCleanupIncomplete`（删除已生效，重试同一调用幂等地补完）。账户删除不走本方法，因而不问守卫，也不调成员关系生命周期钩子（见下）。 |
+| `Remove` | 删除一条成员关系。删除之前先取每个可选 `MembershipGuard` 的租户删除锁（多个守卫接同一个 `authz.TenantLock` 对象时只取一次），再问每一个守卫，任何一个拒绝即拒绝：会让租户不再有任何由用户账户持有的租户管理员绑定时以 `ErrLastTenantAdmin` 拒绝，宿主守卫按它自己的政策拒绝，都不删行；没有行可删时不问，锁仍先取再放。锁取不到以 `ErrUnavailable` 返回，守卫不问、行不删。事务提交之后同步调用全部 `MembershipLifecycle.MembershipRemoved`，失败返回 `ErrCleanupIncomplete`（删除已生效，重试同一调用幂等地补完）。账户删除不走本方法，因而不问守卫，也不调成员关系生命周期钩子（见下）。 |
 | 服务账户 | `Put`、`PutJoining` 与 `Remove` 以 `service` 种账户为对象时返回 `ErrServiceAccountMembership`，不改行：服务账户唯一的成员关系由 `AccountAdmin.Create` 在建户事务里写下，只随账户删除而消失（REQ-service-account-003、[ADR-authn-service-account-tenant](../../../adr/adr-authn-service-account-tenant.md)）。 |
 | 实现 | 每条语句显式写 `tenant_id`；`authn_memberships` 由 `Memberships` 的实现独占，`authz.policy` 与准入层经接口读，不直接读表。 |
 
@@ -334,7 +334,7 @@ type MembershipCleanup interface {
 - **`MembershipRemoved` 在一次显式的成员关系删除提交之后同步调用。** 删除已生效，实现不得读成员关系行；它幂等，账户在租户里已无数据时返回 nil。钩子失败使本次调用返回 `ErrCleanupIncomplete`，重试同一调用幂等地补完。`authn.membership.changed` 事件仍在，作为提交与钩子之间进程崩掉的补偿。账户删除不调用它：删除由 `AccountDeleted` 与逐租户的成员关系事件处理。
 - **`Lock` 与 `CheckMembershipRemoval` 是显式删除的两段。** 本模块先取每个守卫的租户删除锁（`Lock(ctx, tenant)`），再读成员关系行、问每个守卫的 `CheckMembershipRemoval`，并把这些检查与删除的提交一起放在同一把锁内，提交之后释放；所以同一租户上两次并发删除不会都通过检查后各自提交。锁按租户来自授权功能目录的 `authz.TenantLock`：宿主装配一个对象，`authz.Manager.DeleteBinding` 与每个 `MembershipGuard.Lock` 都取它；没装配时用授权模块的进程内默认实现，单实例即正确。多个守卫接同一个对象时经可选的 `SharedMembershipLock` 报告这个对象，本模块对每个不同对象只取一次：非重入的锁被同一次删除取第二次会等自己直到上下文结束。SQLite 上锁是进程内按租户的互斥量，PostgreSQL 上是数据库级会话锁，不共享数据库的副本之间不保证串行；数据库锁每个持有中的删除多占一条池化连接（见 [authn-admin](design-authn-admin.md) 与 [tenant](../tenant/design-tenant.md) 的非保证）。锁取不到是 503，既不问守卫也不删除，绝不按放行处理。
 - **所有者保护是另一条并存的判据。** 本模块在停用与删除之前可选地取用授权根包的 `TenantOwnerCounter`：账户拥有一个仍在服务的业务租户时以 `ErrAccountOwnsOrganization` 拒绝，错误 detail 点名那个组织的名称，表面据此要求先完成所有权转移或删除组织；名称解析不到时不点名，不回退成内部标识。个人租户由宿主的 `WriteGuard` 排除，因为它是账户固有的一部分，随账户一起结束。删除先问所有者、再问最后管理员：一个所有者通常也是唯一的管理员，先答所有权才能给出正确的下一步。停用与删除都在取完 `LockAccountAdministration` 的租户锁之后才问所有者，并把这些锁持有到事务提交，一次并发确认因而不可能落在检查与提交之间。没有装配这个 seam 时维持既有行为；seam 报错是 503，不按放行处理。
-- **`CheckMembershipRemoval` 在显式删除之前询问。** 删除会让租户不再有任何 `tenant-admin` 绑定时返回 `ErrLastTenantAdmin`，删除不执行；宿主自己的守卫返回它要拒绝的那一类。每个守卫都问一次，任何一个拒绝即拒绝，任何一个读不出即按检查不可用、按拒绝处理，不按放行。账户删除是明示的例外，不问这些守卫，因此一个租户的最后一名租户管理员被删除后可能没有管理员，直到有人写入一条新绑定。删除的收尾经 `RemoveMembershipForDeletion` 删除成员关系行：它不问守卫，也不调用 `MembershipRemoved`，与账户删除本身一样不经过显式删除的两段；这些行仍然发布 `authn.membership.changed`，事件订阅者照常收到。守卫在删除事务之前询问，因此它们的读不与成员关系存储共用事务。
+- **`CheckMembershipRemoval` 在显式删除之前询问。** 删除会让租户不再有任何由用户账户持有的 `tenant-admin` 绑定时返回 `ErrLastTenantAdmin`，删除不执行；宿主自己的守卫返回它要拒绝的那一类。每个守卫都问一次，任何一个拒绝即拒绝，任何一个读不出即按检查不可用、按拒绝处理，不按放行。账户删除是明示的例外，不问这些守卫，因此一个租户的最后一名租户管理员被删除后可能没有管理员，直到有人写入一条新绑定。删除的收尾经 `RemoveMembershipForDeletion` 删除成员关系行：它不问守卫，也不调用 `MembershipRemoved`，与账户删除本身一样不经过显式删除的两段；这些行仍然发布 `authn.membership.changed`，事件订阅者照常收到。守卫在删除事务之前询问，因此它们的读不与成员关系存储共用事务。
 
 ### 对外接口
 
@@ -1005,7 +1005,7 @@ flowchart TD
 | `ErrIdentifierRequired` | 账户没有用户名、也没有被选作登录方式的已验证邮箱而要设口令；或带口令凭据的账户删除最后一个被选作登录方式的邮箱 | 409 `login-identifier-required` |
 | `ErrUsernameImmutable` | 删除用户名标识；用户名在账户存续期内不可删除、不可更换 | 409 `username-immutable` |
 | `ErrCleanupIncomplete` | 账户状态或成员关系删除已生效，而某个 `AccountLifecycle` 或 `MembershipLifecycle` 钩子失败；重试同一调用幂等地补完 | 503 |
-| `ErrLastTenantAdmin` | 显式删除成员关系会让租户不再有任何 `tenant-admin` 绑定（由 `MembershipGuard` 判出） | 409 `conflict` |
+| `ErrLastTenantAdmin` | 显式删除成员关系会让租户不再有任何由用户账户持有的 `tenant-admin` 绑定（由 `MembershipGuard` 判出） | 409 `conflict` |
 | `ErrServiceAccountMembership` | 对 `service` 种账户写入、暂停、恢复或移除成员关系（`Memberships` 的写方法与 `MembershipWriter` 的事务内写） | 409 `service-account-membership` |
 | `ErrThrottled`（经 `*ThrottledError` 与 `errors.As` 取 `RetryAfter`） | 标识级退避中；注册的 `signup-username` 退避中 | 429 `throttled`，带 `Retry-After` |
 | `ErrBindingConflict` | 外部身份已被别的账户占用 | 409 |

@@ -44,8 +44,8 @@ var (
 	ErrReservedRole = errors.New("authz: a role reserved to the platform domain was used in another domain")
 
 	// ErrLastTenantAdmin reports a delete that would leave a domain with no
-	// tenant administrator.
-	ErrLastTenantAdmin = errors.New("authz: the last tenant administrator binding of a domain cannot be removed")
+	// tenant administrator held by a user account.
+	ErrLastTenantAdmin = errors.New("authz: the last tenant administrator binding held by a user account in a domain cannot be removed")
 
 	// ErrMissingMembershipChecker reports a write binding the platform
 	// administrator role while the assembly supplied no MembershipChecker.

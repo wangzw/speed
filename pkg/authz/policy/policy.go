@@ -181,6 +181,7 @@ type product struct {
 	bus             event.Bus
 	roster          tenant.Catalog
 	membership      authz.MembershipChecker
+	accounts        authn.Accounts
 	membershipReads authn.Memberships
 	writeGuard      authz.WriteGuard
 
@@ -216,6 +217,11 @@ func (p *product) wire(reg *core.Registry) error {
 		return err
 	} else if found {
 		p.membership = checker
+	}
+	if accounts, found, err := optional[authn.Accounts](reg, "the account store"); err != nil {
+		return err
+	} else if found {
+		p.accounts = accounts
 	}
 	if memberships, found, err := optional[authn.Memberships](reg, "the membership read surface"); err != nil {
 		return err

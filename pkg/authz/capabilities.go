@@ -124,9 +124,10 @@ type Manager interface {
 	DeleteGrant(ctx context.Context, g GrantRecord) error
 	// PutBinding binds a role that exists in the tenant to a subject.
 	PutBinding(ctx context.Context, b Binding) error
-	// DeleteBinding removes a subject's binding to a role within a tenant. The
-	// last tenant administrator of a domain is not removable. The whole removal
-	// takes the host's TenantLock.
+	// DeleteBinding removes a subject's binding to a role within a tenant.
+	// Removing the last TenantAdminRole binding held by a user account in a
+	// domain is refused with ErrLastTenantAdmin; a service account's binding does
+	// not count toward that floor. The whole removal takes the host's TenantLock.
 	//
 	// The membership-removal cascade and the account-deletion cleanup must not
 	// come through here: they clear bindings with ClearAccountBindings, which

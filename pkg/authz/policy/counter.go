@@ -40,10 +40,17 @@ func (p *product) SoleTenantAdminTenant(ctx context.Context, account string) (st
 
 	for _, id := range ids {
 		tally := rows[id]
-		if tally.total != 1 || !tally.holds || id == string(authz.PlatformDomain) {
+		if !tally.holds || id == string(authz.PlatformDomain) {
 			continue
 		}
 		if !inService[id] {
+			continue
+		}
+		sole, err := p.soleUserTenantAdmin(ctx, account, tally)
+		if err != nil {
+			return "", false, err
+		}
+		if !sole {
 			continue
 		}
 		if p.writeGuard != nil {
@@ -58,6 +65,28 @@ func (p *product) SoleTenantAdminTenant(ctx context.Context, account string) (st
 		return id, true, nil
 	}
 	return "", false, nil
+}
+
+func (p *product) soleUserTenantAdmin(ctx context.Context, account string, tally adminTally) (bool, error) {
+	if p.accounts == nil {
+		return tally.total == 1, nil
+	}
+	kinds, err := p.accountKinds(ctx, tally.accounts...)
+	if err != nil {
+		return false, err
+	}
+	users := 0
+	target := false
+	for _, holder := range tally.accounts {
+		if kinds[holder] != authn.KindUser {
+			continue
+		}
+		users++
+		if holder == account {
+			target = true
+		}
+	}
+	return target && users == 1, nil
 }
 
 func (p *product) OwnsActiveBusinessTenant(ctx context.Context, account string) (string, bool, error) {
@@ -192,8 +221,9 @@ func (p *product) activeMembershipTenants(ctx context.Context, account string) (
 }
 
 type adminTally struct {
-	total int
-	holds bool
+	total    int
+	holds    bool
+	accounts []string
 }
 
 func (p *product) adminBindings(ctx context.Context, account string) (map[string]adminTally, error) {
@@ -212,6 +242,7 @@ func (p *product) adminBindings(ctx context.Context, account string) (map[string
 	for _, row := range rows {
 		entry := tally[row.TenantID]
 		entry.total++
+		entry.accounts = append(entry.accounts, row.AccountID)
 		if row.AccountID == account {
 			entry.holds = true
 		}

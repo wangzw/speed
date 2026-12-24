@@ -40,7 +40,21 @@ func (p *product) CheckMembershipRemoval(ctx context.Context, id authn.AccountID
 	if err != nil {
 		return err
 	}
-	if lastTenantAdminAfterRemoval(rows, id.String()) {
+	if !tenantAdminHolds(rows, id.String()) {
+		return nil
+	}
+	var kinds map[string]authn.AccountKind
+	if p.accounts != nil {
+		accounts := make([]string, 0, len(rows)+1)
+		accounts = append(accounts, id.String())
+		for _, row := range rows {
+			accounts = append(accounts, row.AccountID)
+		}
+		if kinds, err = p.accountKinds(ctx, accounts...); err != nil {
+			return err
+		}
+	}
+	if lastTenantAdminAfterRemoval(rows, id.String(), kinds) {
 		return fmt.Errorf("%w: account %q is the last %q of tenant %q", authn.ErrLastTenantAdmin,
 			id, authz.TenantAdminRole, tenant)
 	}

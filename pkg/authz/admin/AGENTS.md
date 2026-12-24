@@ -199,8 +199,9 @@ write that lands answers 204 and no body.
   that fails is a 503, never a hidden set of controls.
 - **The refusal mapping is closed and fail-closed.** An unknown role, a tenant
   mismatch and a platform membership the checker refuses are 400s; a builtin role,
-  the last tenant administrator of a domain and a write on a deleted tenant are
-  409s; any other failure of the `Manager` or its store, an unreadable write guard,
+  the last user-account tenant administrator of a domain and a write on a
+  deleted tenant are 409s; any other failure of the `Manager` or its store, an
+  unreadable write guard,
   an unreadable roster and a mandatory audit that did not land are 503s. A write
   the host's `WriteGuard` denies is a 403 with the `protected` type, kept apart
   from the enforcement layer's `forbidden` policy denial. A 503 says a dependency

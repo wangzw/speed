@@ -240,18 +240,18 @@ var (
 	ErrLastLoginMethod = errors.New("authn: this is the account's last way to log in")
 
 	// ErrLastTenantAdmin reports a membership removal a MembershipGuard refused
-	// because it would leave the tenant with no tenant-administrator binding.
-	// Outwardly it is a 409.
-	ErrLastTenantAdmin = errors.New("authn: the last tenant administrator binding of a tenant cannot be removed")
+	// because it would leave the tenant with no tenant-administrator binding held
+	// by a user account. Outwardly it is a 409.
+	ErrLastTenantAdmin = errors.New("authn: the last tenant administrator binding held by a user account cannot be removed")
 
 	// ErrAccountLastTenantAdmin reports an account deletion refused because the
-	// account is the only tenant administrator of an active business tenant.
-	// Outwardly it is a 409 account-last-tenant-admin, a code of its own rather
-	// than the generic conflict, so a surface can tell this refusal from the
-	// other 409s and name the tenant the account still governs. It is distinct
-	// from ErrLastTenantAdmin: that one is a membership removal's refusal, this
-	// one is the account deletion's.
-	ErrAccountLastTenantAdmin = errors.New("authn: the account is the last tenant administrator of an organization")
+	// account is the only tenant administrator held by a user account of an active
+	// business tenant. Outwardly it is a 409 account-last-tenant-admin, a code of
+	// its own rather than the generic conflict, so a surface can tell this
+	// refusal from the other 409s and name the tenant the account still governs.
+	// It is distinct from ErrLastTenantAdmin: that one is a membership removal's
+	// refusal, this one is the account deletion's.
+	ErrAccountLastTenantAdmin = errors.New("authn: the account is the last tenant administrator held by a user account in an organization")
 
 	// ErrAccountOwnsOrganization reports an account deletion or suspension
 	// refused because the account owns an active business organization.
