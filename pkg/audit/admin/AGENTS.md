@@ -161,9 +161,10 @@ not choose.
   and `tenant` is the name the optional `tenant.NameResolver` answers for the
   row's internal identifier; an assembly with no resolver names no tenant
   rather than exposing the identifier;
-  `outcome`, `purpose` and `detail`; `actor_kind` is the acting account's kind,
-  `user` or `service`, and is always empty in this module until the journal
-  records the value; the list answer is `entries` and `next`.
+  `outcome`, `purpose` and `detail`; `actor_kind` is the acting account's kind
+  recorded at write time, `user` or `service`, or empty for a row with no actor
+  or written before the column existed; the list answer is `entries` and
+  `next`.
   These names are the module's contract with a host and a front end. An empty
   `tenant` means the row belongs to no tenant — a platform operation or a
   system-level one — and times are written as UTC ISO 8601 instants ending in

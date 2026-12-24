@@ -19,27 +19,37 @@ func TestTheRecordViewNamesTheTenantName(t *testing.T) {
 	}
 }
 
-// TestTheRecordViewCarriesTheActorKind holds the record view's actor_kind field,
-// empty until a later unit fills it, and its presence in the JSON as an empty
-// string rather than an absent key.
+// TestTheRecordViewCarriesTheActorKind checks that the record view copies the
+// row's actor kind and keeps actor_kind present even when empty.
 func TestTheRecordViewCarriesTheActorKind(t *testing.T) {
-	view := recordViewOf(journal.Row{Actor: "alice", Action: "a.update"}, "acme")
-	if view.ActorKind != "" {
-		t.Errorf("ActorKind = %q, want empty", view.ActorKind)
-	}
-	raw, err := json.Marshal(view)
-	if err != nil {
-		t.Fatalf("marshaling the view: %v", err)
-	}
-	var got map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &got); err != nil {
-		t.Fatalf("decoding the view: %v", err)
-	}
-	value, ok := got["actor_kind"]
-	if !ok {
-		t.Fatalf("the record view carries no actor_kind member: %s", raw)
-	}
-	if string(value) != `""` {
-		t.Errorf("actor_kind = %s, want an empty string", value)
+	for _, c := range []struct {
+		name string
+		kind string
+	}{
+		{"service", "service"},
+		{"user", "user"},
+		{"empty", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			view := recordViewOf(journal.Row{Actor: "alice", ActorKind: c.kind, Action: "a.update"}, "acme")
+			if view.ActorKind != c.kind {
+				t.Errorf("ActorKind = %q, want %q", view.ActorKind, c.kind)
+			}
+			raw, err := json.Marshal(view)
+			if err != nil {
+				t.Fatalf("marshaling the view: %v", err)
+			}
+			var got map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &got); err != nil {
+				t.Fatalf("decoding the view: %v", err)
+			}
+			value, ok := got["actor_kind"]
+			if !ok {
+				t.Fatalf("the record view carries no actor_kind member: %s", raw)
+			}
+			if want := `"` + c.kind + `"`; string(value) != want {
+				t.Errorf("actor_kind = %s, want %s", value, want)
+			}
+		})
 	}
 }

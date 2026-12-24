@@ -67,6 +67,7 @@ func recordViewOf(r journal.Row, tenantName string) AuditAdminRecord {
 		Tenant:     tenantName,
 		OccurredAt: r.OccurredAt.UTC(),
 		Actor:      r.Actor,
+		ActorKind:  r.ActorKind,
 		Source:     r.Source,
 		Action:     r.Action,
 		Object:     r.Object,

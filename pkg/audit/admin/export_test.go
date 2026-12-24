@@ -174,6 +174,53 @@ func TestTheExportStreamsEveryPageAsNDJSON(t *testing.T) {
 	}
 }
 
+// TestTheExportCarriesTheRecordedActorKind checks that every exported record
+// view copies the row's recorded actor kind and keeps actor_kind present even
+// when empty.
+func TestTheExportCarriesTheRecordedActorKind(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		kind string
+	}{
+		{"service", "service"},
+		{"user", "user"},
+		{"empty", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			r.reader.rows = []journal.Row{{
+				ID: 1, Actor: "alice", ActorKind: c.kind, Action: "a.update", Outcome: "ok",
+			}}
+			w := r.do(exportRoute)
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
+			}
+			lines := strings.Split(strings.TrimSuffix(w.Body.String(), "\n"), "\n")
+			if len(lines) != 1 {
+				t.Fatalf("the export holds %d line(s), want 1: %q", len(lines), w.Body.String())
+			}
+			var view AuditAdminRecord
+			if err := json.Unmarshal([]byte(lines[0]), &view); err != nil {
+				t.Fatalf("decoding the exported line %q: %v", lines[0], err)
+			}
+			if view.ActorKind != c.kind {
+				t.Errorf("actor_kind = %q, want %q", view.ActorKind, c.kind)
+			}
+			var raw map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(lines[0]), &raw); err != nil {
+				t.Fatalf("decoding the exported line %q: %v", lines[0], err)
+			}
+			value, ok := raw["actor_kind"]
+			if !ok {
+				t.Fatalf("the exported line carries no actor_kind member: %s", lines[0])
+			}
+			if want := `"` + c.kind + `"`; string(value) != want {
+				t.Errorf("actor_kind is %s, want %s", value, want)
+			}
+		})
+	}
+}
+
 type namedTenant struct {
 	id   string
 	name string

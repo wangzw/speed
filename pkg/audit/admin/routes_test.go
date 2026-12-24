@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -186,6 +187,52 @@ func TestTheListAnswersAPageAndPassesTheQueryThrough(t *testing.T) {
 	}
 }
 
+// TestTheListCarriesTheRecordedActorKind checks that the list answer copies
+// each row's recorded actor kind and keeps actor_kind present even when empty.
+func TestTheListCarriesTheRecordedActorKind(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		kind string
+	}{
+		{"service", "service"},
+		{"user", "user"},
+		{"empty", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			r.reader.rows = []journal.Row{{
+				ID: 7, Actor: "alice", ActorKind: c.kind, Action: "a.update", Outcome: "ok",
+			}}
+			w := r.do(listRoute)
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
+			}
+			var page AuditAdminRecordPage
+			decode(t, w, &page)
+			if len(page.Entries) != 1 {
+				t.Fatalf("the page holds %d entries, want 1", len(page.Entries))
+			}
+			if page.Entries[0].ActorKind != c.kind {
+				t.Errorf("actor_kind = %q, want %q", page.Entries[0].ActorKind, c.kind)
+			}
+			var raw struct {
+				Entries []map[string]json.RawMessage `json:"entries"`
+			}
+			decode(t, w, &raw)
+			if len(raw.Entries) != 1 {
+				t.Fatalf("the raw page holds %d entries, want 1", len(raw.Entries))
+			}
+			value, ok := raw.Entries[0]["actor_kind"]
+			if !ok {
+				t.Fatalf("the entry carries no actor_kind member: %s", w.Body.String())
+			}
+			if want := `"` + c.kind + `"`; string(value) != want {
+				t.Errorf("actor_kind is %s, want %s", value, want)
+			}
+		})
+	}
+}
+
 // The list route passes the read surface the request's outcome and actor sets,
 // its time window and its action set.
 func TestTheListPassesOutcomeAndActorThrough(t *testing.T) {
@@ -229,6 +276,44 @@ func TestTheGetRouteAnswersOneRecord(t *testing.T) {
 	called := r.reader.recorded()
 	if len(called) != 1 || called[0].q.ID != 42 || called[0].q.Limit != 1 {
 		t.Fatalf("the read was issued as %+v, want the row 42 read one at a time", called)
+	}
+}
+
+// TestTheGetRouteCarriesTheRecordedActorKind checks that the get answer copies
+// the row's recorded actor kind and keeps actor_kind present even when empty.
+func TestTheGetRouteCarriesTheRecordedActorKind(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		kind string
+	}{
+		{"service", "service"},
+		{"user", "user"},
+		{"empty", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			r.reader.rows = []journal.Row{{
+				ID: 42, Actor: "alice", ActorKind: c.kind, Action: "a.remove", Outcome: "ok",
+			}}
+			w := r.do(getRoute + "42")
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
+			}
+			var view AuditAdminRecord
+			decode(t, w, &view)
+			if view.ActorKind != c.kind {
+				t.Errorf("actor_kind = %q, want %q", view.ActorKind, c.kind)
+			}
+			var raw map[string]json.RawMessage
+			decode(t, w, &raw)
+			value, ok := raw["actor_kind"]
+			if !ok {
+				t.Fatalf("the view carries no actor_kind member: %s", w.Body.String())
+			}
+			if want := `"` + c.kind + `"`; string(value) != want {
+				t.Errorf("actor_kind is %s, want %s", value, want)
+			}
+		})
 	}
 }
 
