@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/provisioning"
 )
 
 func checkTenant(tenant string) error {
@@ -512,18 +513,56 @@ func (p *product) RemoveTenantMembershipsTx(ctx context.Context, tx *gorm.DB, te
 	if len(held) == 0 {
 		return nil, nil
 	}
-	if err := tx.Where("tenant_id = ?", tenant).Delete(&membershipRow{}).Error; err != nil {
-		return nil, failed("removing a tenant's memberships", err)
+	var serviceAccounts []accountRow
+	if err := tx.Where("kind = ? AND id IN (SELECT account_id FROM "+tableMemberships+" WHERE tenant_id = ?)",
+		string(authn.KindService), tenant).Order("id").Find(&serviceAccounts).Error; err != nil {
+		return nil, failed("reading a tenant's service accounts", err)
 	}
+	ctx, afterCommit := provisioning.WithAfterCommit(ctx)
 	b := &batch{}
-	for _, m := range held {
-		if err := p.emit(tx, b, membershipChanged(authn.AccountID(m.AccountID), tenant, changeRemoved, m.Source), true); err != nil {
-			return nil, failed("staging a membership removal", err)
+	tombstoned := make([]authn.AccountID, 0, len(serviceAccounts))
+	for _, candidate := range serviceAccounts {
+		id := authn.AccountID(candidate.ID)
+		row, err := p.lock(tx, id)
+		switch {
+		case errors.Is(err, authn.ErrAccountNotFound), errors.Is(err, authn.ErrInvalidAccountID):
+			continue
+		case err != nil:
+			return nil, failed("locking a service account", err)
+		case row.Status == statusDeleted, row.Kind != string(authn.KindService):
+			continue
+		}
+		if err := p.eraseAndProvisionAccount(ctx, tx, row, b); err != nil {
+			return nil, failed("tombstoning a service account", err)
+		}
+		tombstoned = append(tombstoned, id)
+	}
+	var remaining []membershipRow
+	if err := tx.Where("tenant_id = ?", tenant).Order("account_id").Find(&remaining).Error; err != nil {
+		return nil, failed("reading a tenant's remaining memberships", err)
+	}
+	if len(remaining) > 0 {
+		if err := tx.Where("tenant_id = ?", tenant).Delete(&membershipRow{}).Error; err != nil {
+			return nil, failed("removing a tenant's memberships", err)
+		}
+		for _, m := range remaining {
+			if err := p.emit(tx, b, membershipChanged(authn.AccountID(m.AccountID), tenant, changeRemoved, m.Source), true); err != nil {
+				return nil, failed("staging a membership removal", err)
+			}
 		}
 	}
 	return func(afterCtx context.Context) error {
 		p.publish(afterCtx, b)
-		return nil
+		p.runAfterCommit(afterCtx, afterCommit)
+		var failures []error
+		for _, id := range tombstoned {
+			if err := p.callHooks(afterCtx, id, func(hookCtx context.Context, h authn.AccountLifecycle) error {
+				return h.AccountDeleted(hookCtx, id)
+			}); err != nil {
+				failures = append(failures, err)
+			}
+		}
+		return errors.Join(failures...)
 	}, nil
 }
 

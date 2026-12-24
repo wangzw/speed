@@ -138,14 +138,7 @@ func (p *product) Delete(ctx context.Context, id authn.AccountID, reason string)
 		if row.Status == statusDeleted {
 			return nil
 		}
-		facts, factsErr := deletionFacts(tx, row)
-		if factsErr != nil {
-			return factsErr
-		}
-		if err = p.eraseAccount(tx, row, b); err != nil {
-			return err
-		}
-		return p.provisioning.ProvisionAccountDeletion(ctx, tx, facts)
+		return p.eraseAndProvisionAccount(ctx, tx, row, b)
 	})
 	if err != nil {
 		return failed("deleting an account", err)
@@ -231,6 +224,19 @@ func (p *product) refuseAccountOwningAnOrganization(ctx context.Context, id auth
 		return &authn.AccountOwnsOrganizationError{Tenant: tenantID}
 	}
 	return nil
+}
+
+// eraseAndProvisionAccount runs the tombstone erase and the provisioning seam in
+// the caller's transaction, reading the facts before the erase.
+func (p *product) eraseAndProvisionAccount(ctx context.Context, tx *gorm.DB, row accountRow, b *batch) error {
+	facts, err := deletionFacts(tx, row)
+	if err != nil {
+		return err
+	}
+	if err := p.eraseAccount(tx, row, b); err != nil {
+		return err
+	}
+	return p.provisioning.ProvisionAccountDeletion(ctx, tx, facts)
 }
 
 func (p *product) eraseAccount(tx *gorm.DB, row accountRow, b *batch) error {

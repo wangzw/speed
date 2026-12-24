@@ -250,4 +250,4 @@ sequenceDiagram
 | 组织删除时释放 SSO 的提供方与域声明 | 已实现 | `pkg/tenant/ownership/delete.go` `(*product).DeleteOrganization`；`pkg/tenant/ownership/ownership.go` `Module`、`wire`（可选 `provisioning.TenantSSOReleaser`）；`pkg/authn/sso/release.go` `(*product).ReleaseTenantSSOTx` |
 | 组织删除后收回待接受邀请 | 已实现 | `pkg/tenant/ownership/delete.go` `(*product).DeleteOrganization`；`pkg/authn/invite/lifecycle.go` `(*product).RevokeTenantInvitations` |
 | 转移的目标须是用户账户：请求与确认读账户种类，服务账户以 `ErrOwnerNotUser` 拒绝 | 未实现 | |
-| 组织删除把该组织的服务账户写成墓碑，提交之后运行它们的账户生命周期钩子 | 未实现 | |
+| 组织删除把该组织的服务账户写成墓碑，提交之后运行它们的账户生命周期钩子 | 已实现 | `pkg/authn/account/memberships.go` `(*product).RemoveTenantMembershipsTx`；`pkg/authn/account/lifecycle.go` `(*product).eraseAndProvisionAccount`；`pkg/tenant/ownership/delete.go` `(*product).DeleteOrganization`；`pkg/tenant/ownership/ownership.go` `(*product).runAfter`；`pkg/tenant/ownership/tenant_delete_service_account_test.go` `TestDeleteOrganizationTombstonesTheOrganizationsServiceAccounts`、`TestAFailingServiceAccountDeleteHookLeavesTheOrganizationDeleted`、`TestDeleteOrganizationRollsBackServiceAccountTombstones` |

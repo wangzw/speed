@@ -62,8 +62,12 @@ type MembershipWriter interface {
 	// service account with authn.ErrServiceAccountMembership.
 	RemoveMembershipTx(ctx context.Context, tx *gorm.DB, account authn.AccountID, tenant string) (after func(context.Context) error, err error)
 	// RemoveTenantMembershipsTx deletes every membership of one tenant in the given
-	// transaction, publishing authn.membership.changed for each removed row. No guard
-	// is asked and no lifecycle hook runs; a tenant with no membership returns nil.
+	// transaction, publishing authn.membership.changed for each removed row. The
+	// tenant's service accounts are tombstoned in the same transaction, staging
+	// their account.deleted events and calling their AccountProvisioning deletion;
+	// the returned after closure runs their AccountLifecycle.AccountDeleted hooks
+	// and returns ErrCleanupIncomplete when one fails. No guard is asked; a tenant
+	// with no membership returns nil.
 	RemoveTenantMembershipsTx(ctx context.Context, tx *gorm.DB, tenant string) (after func(context.Context) error, err error)
 }
 

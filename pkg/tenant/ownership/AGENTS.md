@@ -97,7 +97,11 @@ pending and resolved requests.
   `provisioning.TenantSSOReleaser`, it calls `ReleaseTenantSSOTx` once inside the
   same transaction, after the pending requests are cancelled; a failure rolls the
   whole deletion back, and the releaser's after-commit work runs before the
-  invitation revocation. It never writes another module's scoped table; those
+  invitation revocation. In the same transaction the membership writer
+  tombstones the organization's service accounts and stages their
+  `authn.account.deleted` events, and the after-commit runner calls their
+  `AccountLifecycle.AccountDeleted` hooks; a hook failure is a warning and does
+  not fail the committed deletion. It never writes another module's scoped table; those
   modules clean their data under the tombstone. The identifier and the name stay
   on the tombstone and are never reusable. The optional `authn.InvitationRevoker`
   is asked once the deletion has committed to withdraw the tenant's pending
