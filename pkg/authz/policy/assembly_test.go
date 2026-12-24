@@ -146,6 +146,48 @@ func (rosterStub) EnterRegistered(context.Context, tenant.ID) (context.Context, 
 	return nil, nil
 }
 
+type standInServiceSecretPolicy struct{}
+
+func (standInServiceSecretPolicy) Issuable(context.Context, string, authn.AccountID, authn.AccountID) error {
+	return nil
+}
+
+// TestTheRegistryResolvesTheServiceSecretPolicy checks that the registry resolves the service secret policy.
+func TestTheRegistryResolvesTheServiceSecretPolicy(t *testing.T) {
+	reg, _, names := assembly(t, nil)
+	err := reg.Drive(t.Context(), core.Drive{
+		Depth:        core.StageStart,
+		Participants: names,
+		Action: func(ctx context.Context, reg *core.Registry) error {
+			resolved, err := core.Resolve[authn.ServiceSecretPolicy](reg)
+			if err != nil {
+				return err
+			}
+			if err := resolved.Issuable(ctx, "", "", ""); !errors.Is(err, authn.ErrInvalidArgument) {
+				t.Fatalf("the resolved policy's Issuable with empty arguments = %v, want ErrInvalidArgument", err)
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("driving the assembly with the policy module as the service secret policy: %v", err)
+	}
+}
+
+// TestASecondServiceSecretPolicyProviderDoesNotFailStartup checks that a second non-exclusive service secret policy provider does not fail startup.
+func TestASecondServiceSecretPolicyProviderDoesNotFailStartup(t *testing.T) {
+	reg, _, names := assembly(t, nil)
+	reg.Register(core.Module{
+		Name:     "stand-in.service-secret-policy",
+		Provides: []core.Provision{{Token: (*authn.ServiceSecretPolicy)(nil)}},
+		New:      func(context.Context, *core.Registry) (any, error) { return standInServiceSecretPolicy{}, nil },
+	})
+	names = append(names, "stand-in.service-secret-policy")
+	if err := reg.Drive(t.Context(), core.Drive{Depth: core.StageStart, Participants: names}); err != nil {
+		t.Fatalf("startup with a second non-exclusive service secret policy provider failed: %v", err)
+	}
+}
+
 // TestTheRegistryWiresPolicyAndGuard checks that the registry wires policy and guard.
 func TestTheRegistryWiresPolicyAndGuard(t *testing.T) {
 	reg, _, names := assembly(t, nil)

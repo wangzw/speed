@@ -73,6 +73,7 @@ func Module() core.Module {
 			{Token: (*authn.MembershipGuard)(nil)},
 			{Token: (*authn.MemberRoleReader)(nil)},
 			{Token: (*authn.InviteRolePolicy)(nil)},
+			{Token: (*authn.ServiceSecretPolicy)(nil)},
 			{Token: (*provisioning.RoleBinder)(nil)},
 		},
 		Resources: []any{
@@ -165,6 +166,7 @@ var (
 	_ authn.MembershipGuard     = (*product)(nil)
 	_ authn.MemberRoleReader    = (*product)(nil)
 	_ authn.InviteRolePolicy    = (*product)(nil)
+	_ authn.ServiceSecretPolicy = (*product)(nil)
 	_ provisioning.RoleBinder   = (*product)(nil)
 )
 

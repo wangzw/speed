@@ -22,6 +22,12 @@ second also reads the inviter's active membership through the assembled
 invitation is refused at both ends, so an invitation that could never be
 accepted is never written), and
 `provisioning.RoleBinder` writes a binding inside an acceptance's transaction.
+The service-account capability's issuance judgement is delivered the same way:
+`authn.ServiceSecretPolicy` answers whether the issuer holds every permission
+the target holds in the tenant's policy domain, reporting
+`authn.ErrInvalidArgument` for an empty tenant, issuer or target,
+`authn.ErrSecretEscalation` when the target holds one the issuer lacks, and
+`authn.ErrUnavailable` when a held set cannot be read.
 `Manager.RoleSubsetHeld` is the one implementation of the anti-escalation subset
 rule the tenant management surface and the invitation judgement share. `SubjectPermissions.Held` reads the same snapshot a
 decision reads and maps each held (object, action) pair back through the
