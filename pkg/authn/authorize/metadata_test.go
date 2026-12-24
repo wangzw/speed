@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -180,6 +181,45 @@ func TestTheAuthorizationServerMetadataMembersMatchTheDesign(t *testing.T) {
 		if !reflect.DeepEqual(actual, value) {
 			t.Errorf("%s = %#v, want %#v", member, actual, value)
 		}
+	}
+}
+
+// fixedRegistrar answers a fixed grant list for metadata cases.
+type fixedRegistrar struct{ grants []string }
+
+func (r fixedRegistrar) Handle(string, grant.Handler) {
+	panic("authorize test: fixed registrar refuses registration")
+}
+
+func (r fixedRegistrar) Grants() []string { return slices.Clone(r.grants) }
+
+// The client-secret authentication methods are listed only when the registrar
+// holds client_credentials, with none always first.
+func TestTheClientSecretAuthMethodsFollowTheClientCredentialsGrant(t *testing.T) {
+	cases := []struct {
+		name   string
+		grants []string
+		want   []string
+	}{
+		{
+			name:   "without client_credentials",
+			grants: []string{"authorization_code", "refresh_token"},
+			want:   []string{"none"},
+		},
+		{
+			name:   "with client_credentials",
+			grants: []string{"authorization_code", "client_credentials", "refresh_token"},
+			want:   []string{"none", "client_secret_basic", "client_secret_post"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rig := newMetadataRig(t, func(p *product) { p.registrar = fixedRegistrar{grants: c.grants} })
+			doc := decodeDocument[authorizationServerMetadata](t, rig.get(t, wellKnownAuthorizationServer))
+			if !slices.Equal(doc.TokenEndpointAuthMethodsSupported, c.want) {
+				t.Errorf("token_endpoint_auth_methods_supported = %v, want %v", doc.TokenEndpointAuthMethodsSupported, c.want)
+			}
+		})
 	}
 }
 

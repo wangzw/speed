@@ -29,8 +29,10 @@ The API is the package's godoc.
   `/.well-known/oauth-protected-resource` routes on `Mounter.Endpoint()`, and
   exempts each in the same loop. `grant_types_supported` comes from
   `grant.Registrar.Grants()` and the client-metadata switch from the setting,
-  both read per request; the protected-resource document answers only an
-  address within the audience.
+  both read per request; `token_endpoint_auth_methods_supported` is `none`
+  always, followed by `client_secret_basic` and `client_secret_post` only when
+  `Grants()` holds `client_credentials`; the protected-resource document answers
+  only an address within the audience.
 - **The document cache and fetch pool are the instance's.** One URL is fetched
   once at a time and at most eight fetches run at once; a full pool counts as
   not fetchable. A successful document is cached for its `max-age` clamped to

@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/grant"
 	"github.com/vislake/speed/pkg/core"
 	speedhttp "github.com/vislake/speed/pkg/http"
 )
@@ -96,18 +98,21 @@ func authorizationServerMetadataPath(issuer string) string {
 
 func (p *product) handleAuthorizationServerMetadata(c *gin.Context) {
 	base := strings.TrimRight(p.mounter.BaseIn(speedhttp.Scope("")), "/")
+	grants := p.registrar.Grants()
+	authMethods := []string{"none"}
+	if slices.Contains(grants, grant.ClientCredentials) {
+		authMethods = append(authMethods, "client_secret_basic", "client_secret_post")
+	}
 	doc := authorizationServerMetadata{
-		Issuer:                        p.addresses.Issuer,
-		AuthorizationEndpoint:         p.origin + base + authorizePath,
-		TokenEndpoint:                 p.origin + base + "/token",
-		RevocationEndpoint:            p.origin + base + "/token/revoke",
-		JWKSURI:                       p.origin + base + "/jwks.json",
-		ResponseTypesSupported:        []string{responseTypeCode},
-		GrantTypesSupported:           p.registrar.Grants(),
-		CodeChallengeMethodsSupported: []string{pkceMethodS256},
-		TokenEndpointAuthMethodsSupported: []string{
-			"none", "client_secret_basic", "client_secret_post",
-		},
+		Issuer:                            p.addresses.Issuer,
+		AuthorizationEndpoint:             p.origin + base + authorizePath,
+		TokenEndpoint:                     p.origin + base + "/token",
+		RevocationEndpoint:                p.origin + base + "/token/revoke",
+		JWKSURI:                           p.origin + base + "/jwks.json",
+		ResponseTypesSupported:            []string{responseTypeCode},
+		GrantTypesSupported:               grants,
+		CodeChallengeMethodsSupported:     []string{pkceMethodS256},
+		TokenEndpointAuthMethodsSupported: authMethods,
 		AuthorizationResponseISSParameterSupported: true,
 		ClientIDMetadataDocumentSupported:          p.setting.clientMetadata(),
 	}
