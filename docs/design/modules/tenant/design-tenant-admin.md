@@ -75,7 +75,7 @@
 
 **平台面的 `:tenant` 段是名称，不是内部标识。** 这组路由不在租户解析层的守护范围内（它们判定在平台域），由本模块在端点边界上注册的一层中间件把名称换成标识：按名册查名称，停用与墓碑都能命中，未知名称由这一层答 404；换好之后各模块的 handler 仍按标识读写，审计行也仍以标识归因。视图与错误文本只出现名称。内部标识不再作为路径或查询值被解析，旧标识路径按不存在处理。**这一层随 `tenant.admin` 装配**：一条命令略去该模块时，其他平台模块的租户寻址路由没有名称解析面，宿主必须把它们与 `tenant.admin` 一起纳入，这是装配约束而不是可选优化。
 
-**登记走 `Provisioner`，一个租户、它的所有者与首任管理员一起建立。** 开一个租户不是一个孤立的插入：租户的创建者是它的所有者，也是它的第一个租户管理员，租户、所有者的名册列、创建者的成员关系与那条绑定必须一同成立。本模块把这件事交给宿主提供的 `tenant.Provisioner`，它按角色、授予、名册行、内置标记、创建者的成员关系与绑定的次序写：名册行先于管理员行，失败后留下的是 seed 能对账的租户，内置标记先于管理员行，标记失败时留下的是未冻结的角色而不是半份管理关系。标识以 `personal-` 开头的租户例外：宿主把它当作个人域，它的 `tenant-admin` 不置内置，宿主才能撤销允许集之外的授予。名册行之前失败时它清掉自己写过的策略行，路由答 503 且不留租户；名册行之后失败时租户留在册，路由答 503，绝不报成功：`MarkRoleBuiltin` 失败重试一次，仍失败即返回错误，租户在册而角色未冻结，创建者的成员关系与绑定未写（见“并发与事务边界”的已知限制）。`Create` 以 `ErrTenantExists` 拒绝是例外：那表示另一个副本先登记了同一个标识，该域属于先到者；创建者的成员关系与绑定写在名册行之后，后到的这次尚未写这两行，因而只留下先到者的角色、授予与管理行，既不拆它的策略，也不冻结它的角色。一个已被持有的标识由 `Create` 以 `tenant.ErrTenantExists` 拒绝，本模块把它答成 409。这是 `Create` 与 `Put` 的分工：`Put` 改写既有行，`Create` 只插入、什么也不覆盖（[design-tenant](design-tenant.md)）。创建者的账户标识随 `Tenant.OwnerAccount` 传给 provisioner，名册行因而带着所有者。
+**登记走 `Provisioner`，一个租户、它的所有者与首任管理员一起建立。** 开一个租户不是一个孤立的插入：租户的创建者是它的所有者，也是它的第一个租户管理员，租户、所有者的名册列、创建者的成员关系与那条绑定必须一同成立。本模块把这件事交给宿主提供的 `tenant.Provisioner`，它按角色、授予、名册行、内置标记、创建者的成员关系与绑定的次序写：名册行先于管理员行，失败后留下的是 seed 能对账的租户，内置标记先于管理员行，标记失败时留下的是未冻结的角色而不是半份管理关系。标识以 `personal-` 开头的租户例外：宿主把它当作个人域，它的 `tenant-admin` 不置内置，宿主才能撤销允许集之外的授予。名册行之前失败时它清掉自己写过的策略行，路由答 503 且不留租户；名册行之后失败时租户留在册，路由答 503，绝不报成功：`MarkRoleBuiltin` 失败重试一次，仍失败即返回错误，租户在册而角色未冻结，创建者的成员关系与绑定未写（见“并发与事务边界”的已知限制）。`Create` 以 `ErrTenantExists` 拒绝是例外：那表示另一个副本先登记了同一个标识，该域属于先到者；创建者的成员关系与绑定写在名册行之后，后到的这次尚未写这两行，因而只留下先到者的角色、授予与管理行，既不拆它的策略，也不冻结它的角色。一个已被持有的标识由 `Create` 以 `tenant.ErrTenantExists` 拒绝，本模块把它答成 409。这是 `Create` 与 `Put` 的分工：`Put` 改写既有行，`Create` 只插入、什么也不覆盖（[design-tenant](design-tenant.md)）。创建者的账户标识随 `Tenant.OwnerAccount` 传给 provisioner，名册行因而带着所有者。调用方是服务账户（`Methods` 含 `client-secret` 或 `workload`）时，登记在权限判定之后、强制档审计与任何写之前以 409 `owner-not-user`（`tenant.ErrOwnerNotUser`）拒绝，不调用 provisioner：服务账户不得成为组织的所有者（REQ-service-account-031）。
 
 **名称创建后不可改。** `Catalog` 不提供改名写，本模块也不提供改名路由；`Put` 的名称必须与既有名称一致。要换一个对外名字，只能新建一个组织并删除旧的。
 
@@ -95,7 +95,7 @@
 
 **判定由本模块在 handler 内做出，不经请求中间件的声明判定。** 管理面路由在中间件的声明表里全部登记为开放，好让中间件把请求放行到 handler；handler 先读调用方的身份，再经 `authz.guard` 的 handler 内判定 API 就这条路由的权限问一句，不足即回绝。模块不给自己授予任何权限。
 
-**判定顺序固定，写与读在判定之后分支。** handler 先读调用方：请求没有身份是 401，只有状态、没有 `Type`，并带与准入层、授权层一致的 realm 质询，不询问 guard 即返回。写路由随后读发起者的注册验证状态（见下），再向 guard 要本条路由的权限：不足即由 guard 写出它自己的拒绝（拒绝 403、故障 503）并返回。判定之后才分支：写解析正文、跑本条路由的格式检查、落强制档审计、调名册；读调名册并应答。
+**判定顺序固定，写与读在判定之后分支。** handler 先读调用方：请求没有身份是 401，只有状态、没有 `Type`，并带与准入层、授权层一致的 realm 质询，不询问 guard 即返回。写路由随后读发起者的注册验证状态（见下），再向 guard 要本条路由的权限：不足即由 guard 写出它自己的拒绝（拒绝 403、故障 503）并返回。判定之后才分支：写解析正文、跑本条路由的格式检查（登记还在这里拒绝服务账户调用方，见“登记”）、落强制档审计、调名册；读调名册并应答。
 
 **注册验证状态的门控在权限判定之前。** 写路由（登记、发起、取消与确认所有权转移、删除、资料与改状态；目标面的拒绝除外）在读完调用方身份之后，在权限判定、解析正文与落强制档审计之前，读发起者的注册验证状态（`authn.SignupVerification.SignupStateOf`）：发起者视为未验证（`SignupPending`：有邮箱而没有一条已证明的）时答 403 `contact-required`（`authn.ErrContactRequired`），动作不执行；服务账户（`Methods` 含 `client-secret` 或 `workload`，连状态都不读即豁免）与没有任何邮箱的账户（`SignupNone`）豁免，读路由不受这条门控影响。判据与账户怎么创建无关，管理员预置与导入的发起者带着未证明邮箱时同样被拦。读取状态失败答 503，不按放行处理。门控只收紧、不放行：它只多拒绝一类发起者，不改变权限判定本身，也不让任何未通过权限判定的请求通过。门控在服务端执行，不依赖前端的入口隐藏。
 
@@ -154,7 +154,7 @@
 
 ## UML 图
 
-本模块不持状态、不做判定之外的分支，它的结构是一串跨模块的调用。图固定一次平台面写路由的操作序：依次读调用方、读注册验证状态、向 guard 要权限、解析正文与格式检查、落强制档审计、调名册，最后映射拒绝。图上看不出的是这些约束：平台面的判定在**平台域**做出，不是请求解析出的租户；写路由在权限判定之前、审计之前读发起者的注册验证状态，**未验证账户答 403 `contact-required`、读取失败答 503**，动作都不执行，门控只收紧、不放行；审计落在**动作之前、事务之外**，写不进即 503 且动作不执行；guard 的拒绝（403）与故障（503）由 guard 自己写出，本模块不重写；名册的拒绝经本模块的封闭映射变成 400／404／409，其余失败落 503。读路由在“向 guard 要权限”之后直接调名册，不经正文、审计与写路径。租户面的写路由走同一张图，只把“向 guard 要权限”换成“读名册并比对所有者身份”：路径里的租户已由 `TenantAdminRouteGuard` 核对，调用方不是该行所有者即答 403，是所有者则继续解析正文、落审计、调 `OrganizationWriter`。租户面的读待处理路由在所有者判定之后直接调 `OrganizationWriter.PendingTransfer`，不经正文、审计与写路径。目标面读调用方身份后，确认另读注册验证状态，再调 `OwnershipTarget`；拒绝不读注册验证状态。
+本模块不持状态、不做判定之外的分支，它的结构是一串跨模块的调用。图固定一次平台面写路由的操作序：依次读调用方、读注册验证状态、向 guard 要权限、解析正文与格式检查（登记另查调用方是否服务账户）、落强制档审计、调名册，最后映射拒绝。图上看不出的是这些约束：平台面的判定在**平台域**做出，不是请求解析出的租户；写路由在权限判定之前、审计之前读发起者的注册验证状态，**未验证账户答 403 `contact-required`、读取失败答 503**，动作都不执行，门控只收紧、不放行；审计落在**动作之前、事务之外**，写不进即 503 且动作不执行；guard 的拒绝（403）与故障（503）由 guard 自己写出，本模块不重写；名册的拒绝经本模块的封闭映射变成 400／404／409，其余失败落 503。读路由在“向 guard 要权限”之后直接调名册，不经正文、审计与写路径。租户面的写路由走同一张图，只把“向 guard 要权限”换成“读名册并比对所有者身份”：路径里的租户已由 `TenantAdminRouteGuard` 核对，调用方不是该行所有者即答 403，是所有者则继续解析正文、落审计、调 `OrganizationWriter`。租户面的读待处理路由在所有者判定之后直接调 `OrganizationWriter.PendingTransfer`，不经正文、审计与写路径。目标面读调用方身份后，确认另读注册验证状态，再调 `OwnershipTarget`；拒绝不读注册验证状态。
 
 ```mermaid
 sequenceDiagram
@@ -228,7 +228,7 @@ sequenceDiagram
 
 ### 一次管理请求
 
-一次管理请求的操作序固定（细节见“访问控制”）：先读调用方（无身份 401），写路由接着读发起者的注册验证状态（未验证账户即 403 `contact-required`，读取失败即 503），再向 guard 要本条路由的权限（不足由 guard 写出 403／503），随后判定之后写与读分支：写解析正文并做格式检查（格式不符即 400），再落强制档审计（落不进即 503、动作不执行），再调名册，把名册的回绝映射成应答；读直接调名册并应答。
+一次管理请求的操作序固定（细节见“访问控制”）：先读调用方（无身份 401），写路由接着读发起者的注册验证状态（未验证账户即 403 `contact-required`，读取失败即 503），再向 guard 要本条路由的权限（不足由 guard 写出 403／503），随后判定之后写与读分支：写解析正文并做格式检查（格式不符即 400；登记的调用方是服务账户即 409 `owner-not-user`），再落强制档审计（落不进即 503、动作不执行），再调名册，把名册的回绝映射成应答；读直接调名册并应答。
 
 ### 判定在平台域做出
 
@@ -238,9 +238,10 @@ sequenceDiagram
 
 1. 读发起者的注册验证状态：视为未验证（`SignupPending`）时答 403 `contact-required`，读取失败答 503，动作不执行。
 2. 格式检查：`id` 与 `name` 都要落在 `tenant.IsIdentifier` 的取值域内，否则 400。
-3. 落强制档审计（动作 `tenant.create`）。
-4. `Provisioner.Provision(Tenant{ID: id, Name: name, Status: tenant.StatusActive, OwnerAccount: 发起者的账户标识}, 发起者的账户标识)`。
-5. `ErrTenantExists` 答 409；`ErrNameConflict` 答 409；其余答 503。落地答 201 加视图。
+3. 调用方是服务账户（`Methods` 含 `client-secret` 或 `workload`）时答 409 `owner-not-user`（`tenant.ErrOwnerNotUser`），不落审计、不调 provisioner。
+4. 落强制档审计（动作 `tenant.create`）。
+5. `Provisioner.Provision(Tenant{ID: id, Name: name, Status: tenant.StatusActive, OwnerAccount: 发起者的账户标识}, 发起者的账户标识)`。
+6. `ErrTenantExists` 答 409；`ErrNameConflict` 答 409；其余答 503。落地答 201 加视图。
 
 ### 发起所有者转移请求
 
@@ -325,6 +326,7 @@ sequenceDiagram
 | 转移的目标不是活跃成员 | 409（`urn:speed:tenant:conflict`），组织写报 `tenant.ErrOwnerNotMember` |
 | 转移的目标账户不存在、停用或删除 | 409（`urn:speed:tenant:conflict`），组织写报 `tenant.ErrOwnerInactive` |
 | 转移的目标账户是服务账户 | 409（`urn:speed:tenant:owner-not-user`），组织写报 `tenant.ErrOwnerNotUser` |
+| 登记的调用方是服务账户 | 409（`urn:speed:tenant:owner-not-user`），handler 在审计与 provisioner 之前拒绝，报 `tenant.ErrOwnerNotUser` |
 | 所有者发起的请求、取消或删除观察到所有者已变 | 409（`urn:speed:tenant:conflict`），组织写报 `tenant.ErrOwnerChanged` |
 | 组织没有可转出的所有者 | 409（`urn:speed:tenant:conflict`），组织写报 `tenant.ErrNoOwner` |
 | 目标就是当前所有者 | 400（`urn:speed:tenant:bad-request`），组织写报 `tenant.ErrTransferTargetIsOwner` |
@@ -364,3 +366,4 @@ sequenceDiagram
 | 状态与删除路由经 `tenant.WriteGuard` 拒绝受保护租户（`system`、个人租户） | 已实现 | `pkg/tenant/admin/tenants.go` `handleTenantSetStatus`、`handleTenantDelete`；`pkg/tenant/admin/admin.go` `Module`；`pkg/tenant/protection.go` `WriteGuard`、`WriteOp` |
 | 租户视图的 `deleted` 状态、资料字段与 `disabled_by` 字段，以及墓碑上的写拒绝 | 已实现 | `pkg/tenant/admin/views.go` `tenantViewOf`；`pkg/tenant/admin/pipeline.go` `failureOf`；`pkg/tenant/admin/tenants_test.go` `TestTheViewCarriesTheNamedFieldsPerState`、`TestTheFailureMappingIsClosed` |
 | 转移目标是服务账户时答 409 `urn:speed:tenant:owner-not-user` | 已实现 | `pkg/tenant/organization.go` `ErrOwnerNotUser`；`pkg/tenant/ownership/transfer.go` `(*product).requireActiveAccount`、`isTransferRefusal`；`pkg/tenant/admin/pipeline.go` `ownerNotUserCode`、`(*product).failureOf`；`pkg/tenant/admin/owner_transfer_operations.go`；`pkg/tenant/ownership/service_account_transfer_test.go` `TestTransferOwnerRefusesAServiceAccountTarget`、`TestConfirmTransferRefusesAServiceAccountTarget` |
+| 登记的调用方是服务账户时答 409 owner-not-user，不登记 | 已实现 | `pkg/tenant/admin/tenants.go` `handleTenantCreate` |

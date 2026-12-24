@@ -118,11 +118,17 @@ func TestAServiceAccountAndAStaticSubjectAreExempt(t *testing.T) {
 		w := r.do(http.MethodPost, "/api/v1/system/tenants",
 			map[string]any{"name": "acme"},
 			authntest.WithMethods(authn.MethodClientSecret))
-		if w.Code != http.StatusCreated {
-			t.Fatalf("status = %d, want 201: %s", w.Code, w.Body.String())
+		if w.Code != http.StatusConflict {
+			t.Fatalf("status = %d, want 409: %s", w.Code, w.Body.String())
+		}
+		if got := problemOf(t, w).Type; got != typePrefix+ownerNotUserCode {
+			t.Errorf("problem type = %q, want %q", got, typePrefix+ownerNotUserCode)
 		}
 		if reads := r.signup.readCount(); reads != 0 {
 			t.Errorf("a service account's state was read %d time(s), want none", reads)
+		}
+		if calls := r.provisioner.recorded(); len(calls) != 0 {
+			t.Errorf("the provisioner recorded %v, want no call", calls)
 		}
 	})
 
@@ -133,11 +139,17 @@ func TestAServiceAccountAndAStaticSubjectAreExempt(t *testing.T) {
 		w := r.do(http.MethodPost, "/api/v1/system/tenants",
 			map[string]any{"name": "acme"},
 			authntest.WithMethods(authn.MethodWorkload))
-		if w.Code != http.StatusCreated {
-			t.Fatalf("status = %d, want 201: %s", w.Code, w.Body.String())
+		if w.Code != http.StatusConflict {
+			t.Fatalf("status = %d, want 409: %s", w.Code, w.Body.String())
+		}
+		if got := problemOf(t, w).Type; got != typePrefix+ownerNotUserCode {
+			t.Errorf("problem type = %q, want %q", got, typePrefix+ownerNotUserCode)
 		}
 		if reads := r.signup.readCount(); reads != 0 {
 			t.Errorf("a workload identity's state was read %d time(s), want none", reads)
+		}
+		if calls := r.provisioner.recorded(); len(calls) != 0 {
+			t.Errorf("the provisioner recorded %v, want no call", calls)
 		}
 	})
 
@@ -155,6 +167,68 @@ func TestAServiceAccountAndAStaticSubjectAreExempt(t *testing.T) {
 			t.Errorf("a static subject's state was read %d time(s), want none", reads)
 		}
 	})
+}
+
+// TestAServiceAccountRegisteringAnOrganizationIsRefused holds that a service
+// account, by client-secret and by workload, is answered 409 owner-not-user on
+// registration and reaches neither the audit nor the provisioner.
+func TestAServiceAccountRegisteringAnOrganizationIsRefused(t *testing.T) {
+	for name, method := range map[string]authn.Method{
+		"a client-secret service account": authn.MethodClientSecret,
+		"a workload service account":      authn.MethodWorkload,
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+
+			w := r.do(http.MethodPost, pathTenants, createBody{Name: "acme"},
+				authntest.WithMethods(method))
+			if w.Code != http.StatusConflict {
+				t.Fatalf("status = %d, want 409: %s", w.Code, w.Body.String())
+			}
+			if got := problemOf(t, w).Type; got != typePrefix+ownerNotUserCode {
+				t.Errorf("problem type = %q, want %q", got, typePrefix+ownerNotUserCode)
+			}
+			if calls := r.provisioner.recorded(); len(calls) != 0 {
+				t.Errorf("the provisioner recorded %v, want no call", calls)
+			}
+			if rows := r.audit.entries(); len(rows) != 0 {
+				t.Errorf("the audit recorded %d row(s), want none", len(rows))
+			}
+			if calls := r.catalog.recorded(); len(calls) != 0 {
+				t.Errorf("the roster was called %v, want no call", calls)
+			}
+		})
+	}
+}
+
+// TestTheServiceAccountRefusalFollowsThePermissionDecision holds that a service
+// account without tenant.manage gets the guard's 403, or its 503 on an outage,
+// rather than the owner-not-user 409.
+func TestTheServiceAccountRefusalFollowsThePermissionDecision(t *testing.T) {
+	for name, script := range map[string]struct {
+		run  func(*rig)
+		want int
+	}{
+		"no permission": {func(r *rig) { r.guard.allow = false }, http.StatusForbidden},
+		"an outage":     {func(r *rig) { r.guard.err = errors.New("the policy engine is down") }, http.StatusServiceUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			script.run(r)
+
+			w := r.do(http.MethodPost, pathTenants, createBody{Name: "acme"},
+				authntest.WithMethods(authn.MethodClientSecret))
+			if w.Code != script.want {
+				t.Fatalf("status = %d, want %d: %s", w.Code, script.want, w.Body.String())
+			}
+			if rows := r.audit.entries(); len(rows) != 0 {
+				t.Errorf("the audit recorded %d row(s), want none", len(rows))
+			}
+			if calls := r.provisioner.recorded(); len(calls) != 0 {
+				t.Errorf("the provisioner recorded %v, want no call", calls)
+			}
+		})
+	}
 }
 
 // TestAnUnreadableSignupStateIs503 holds that an unreadable state is a 503 and the

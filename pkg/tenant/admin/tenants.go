@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"github.com/vislake/speed/pkg/authn"
 	speedhttp "github.com/vislake/speed/pkg/http"
@@ -63,6 +64,11 @@ func (p *product) handleTenantCreate(ctx context.Context, in createBody) (tenant
 	caller, ok := authn.FromContext(ctx)
 	if !ok {
 		return tenantCreatedBody{}, speedhttp.Fault{Status: http.StatusUnauthorized}
+	}
+	if slices.Contains(caller.Methods(), authn.MethodClientSecret) ||
+		slices.Contains(caller.Methods(), authn.MethodWorkload) {
+		return tenantCreatedBody{}, p.failureOf("registering a tenant",
+			fmt.Errorf("%w: the caller is a service account", tenant.ErrOwnerNotUser))
 	}
 	actionID := newActionID()
 	if err := p.auditRequired(ctx, mandatory(actionTenantCreate, in.Name, map[string]string{

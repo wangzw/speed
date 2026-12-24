@@ -118,7 +118,13 @@ key.
   route. The request body carries no identifier: the server mints one through
   the shared organization-id generator, and a body that carries an `id` is a
   400. A registration starts the tenant `active` and makes the creator its
-  owner and first tenant-admin.
+  owner and first tenant-admin. A caller that is a service account — an identity
+  whose methods contain `client-secret` or `workload` — is answered 409
+  `urn:speed:tenant:owner-not-user` (`tenant.ErrOwnerNotUser`) after the
+  permission decision and before the mandatory audit and the provisioner,
+  writing nothing.
+  `TestAServiceAccountRegisteringAnOrganizationIsRefused`,
+  `TestTheServiceAccountRefusalFollowsThePermissionDecision`.
 - **An owner transfer takes effect only after the target confirms it.** The
   platform and tenant request routes ask `OrganizationWriter.RequestTransfer` and
   change no ownership; the target's account-level confirm route asks
@@ -270,7 +276,8 @@ key.
   `urn:speed:tenant:`. A transfer whose target account is not active is a 409
   (`tenant.ErrOwnerInactive`), and one whose target is a service account is a
   409 `urn:speed:tenant:owner-not-user` (`tenant.ErrOwnerNotUser`) on the
-  platform request, tenant request and target confirm routes. The write guard's
+  registration route and the platform request, tenant request and target
+  confirm routes. The write guard's
   refusal is a fourth code, a 403 `urn:speed:tenant:protected`: the tenant
   exists and the host declares it off-limits to a disable by the operator.
   `tenant.ErrTenantDisabled` and `tenant.ErrNoTenantInContext`
