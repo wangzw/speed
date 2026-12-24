@@ -97,7 +97,7 @@ func TestTheSharedTypesHoldTheirFields(t *testing.T) {
 		{
 			"AccountIdentity",
 			structFields(t, AccountIdentity{}),
-			[]string{"DisplayName string", "Username string", "Active bool"},
+			[]string{"DisplayName string", "Username string", "Active bool", "Kind string"},
 		},
 		{
 			"GrantRecord",

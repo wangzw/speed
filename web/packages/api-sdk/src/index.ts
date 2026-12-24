@@ -1147,6 +1147,8 @@ export interface AuditAdminRecord {
   action: string;
   /** The acting identity's responsibility key, that is the identity that really acted; empty when the row records a system operation. An impersonated account is named in detail.on_behalf_of instead */
   actor: string;
+  /** The acting account's kind: user or service, recorded by the audit module when it accepted the row and independent of whether the account still exists at read time; empty when the row has no actor or was written before the column existed */
+  actor_kind: string;
   /** Empty object when the row carries no detail */
   detail: AuditAdminRecordDetail;
   /** The row identifier, rendered as text */
@@ -1257,6 +1259,8 @@ export interface AuthnAdminAccount {
   protected: boolean;
   /** disabled, active or deleted; deleted is terminal and leaves a tombstone. */
   status: AuthnAdminAccountStatusProperty;
+  /** The name of the tenant that owns a service account, read from its one membership. Empty for a user account, for a deleted (tombstone) service account, for a service account with no or several memberships, and when no tenant name resolver is assembled or names no tenant. The internal tenant identifier never appears. */
+  tenant: string;
 }
 
 /**
@@ -1980,7 +1984,7 @@ export interface AuthzAdminRoleView {
   /** The role's description as a client shows it: the operator's free text for a role this surface created, or a builtin role's description key rendered in the request's language. With no message localizer assembled, a builtin role answers its key itself, the i18n fallback. */
   description: string;
   /**
-     * How many active members hold the role. Null when the assembly delivers no account-identity reader: the count cannot be read, and the binding count is not a stand-in for it.
+     * How many active user accounts hold the role. Null when the assembly delivers no account-identity reader: the count cannot be read, and the binding count is not a stand-in for it.
      * @nullable
      */
   member_count: number | null;
@@ -2284,7 +2288,7 @@ export interface AuthzTenantAdminRoleView {
   /** The role's description in the request's language: a builtin role's key is rendered through the message localizer (falling back to the key), and a role the management face created carries the operator's free text as written. */
   description: string;
   /**
-     * How many active members hold the role within the tenant. Null when the assembly delivers no account identity reader: the count cannot be told apart from an unavailable identity state, so it is not reported as zero.
+     * How many active user accounts hold the role within the tenant. Null when the assembly delivers no account identity reader: the count cannot be told apart from an unavailable identity state, so it is not reported as zero.
      * @nullable
      */
   member_count: number | null;
@@ -2320,6 +2324,11 @@ export interface AuthzTenantAdminRoleBindingView {
   display_name: string;
   /** When the binding was written, as an RFC 3339 instant in UTC. */
   granted_at: string;
+  /**
+     * The holder account's kind: user or service. Null when the assembly delivers no account identity reader or the reader does not know the account. An account the reader knows without a kind reads as user.
+     * @nullable
+     */
+  kind: string | null;
   /** The account's login username, as the host's account identity reader reports it: unique, user-facing, and not an identifier of the account. Empty when the assembly delivers no identity reader or the account has none; it is never a fallback to another login identifier. */
   username: string;
 }
@@ -11048,7 +11057,7 @@ export const useTenantAdminTenantsProfile = <TError = Problem | void,
     }
 
 /**
- * Lists every role stored for the tenant, one view each, ordered by role name ascending. Each view carries the role's description, how many grants it holds, how many active members hold it (null when the assembly delivers no account-identity reader) and whether the caller may manage roles. The tenant is the policy domain the rows belong to and is not looked up in a roster: a tenant with no role yields an empty list. The list is not paginated.
+ * Lists every role stored for the tenant, one view each, ordered by role name ascending. Each view carries the role's description, how many grants it holds, how many active user accounts hold it (null when the assembly delivers no account-identity reader) and whether the caller may manage roles. The tenant is the policy domain the rows belong to and is not looked up in a roster: a tenant with no role yields an empty list. The list is not paginated.
  * @summary List a tenant's roles
  */
 export const authzAdminRolesList = (
@@ -13005,7 +13014,7 @@ export const useAuthzTenantadminRolesPut = <TError = Problem,
     }
 
 /**
- * Lists one page of the accounts the role is bound to within the tenant, ordered by account identifier, each with its display name, whether it is active and when the binding was written. The display name and the activity state come from the host's account identity reader; an assembly that delivers none answers an empty name and an unknown activity state. A role with no binding yields an empty page. The list is paginated by the account cursor: pass the previous next_cursor as after.
+ * Lists one page of the accounts the role is bound to within the tenant, ordered by account identifier, each with its display name, whether it is active, its kind and when the binding was written. The display name, the activity state and the kind come from the host's account identity reader; an assembly that delivers none answers an empty name, an unknown activity state and a null kind, and an account the reader does not know answers the same. A role with no binding yields an empty page. The list is paginated by the account cursor: pass the previous next_cursor as after.
  * @summary List the accounts holding a role
  */
 export const authzTenantadminRolesBindingsList = (

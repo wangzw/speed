@@ -63,8 +63,7 @@ type AuthzTenantAdminRoleView struct {
 	// PermissionCount is how many permission grants the role holds within the tenant.
 	PermissionCount int `json:"permission_count" required:"true" description:"How many permission grants the role holds within the tenant. A role holding none answers zero."`
 
-	// MemberCount is how many active members hold the role, nil when no identity reader is assembled.
-	MemberCount *int `json:"member_count" required:"true" nullable:"true" description:"How many active members hold the role within the tenant. Null when the assembly delivers no account identity reader: the count cannot be told apart from an unavailable identity state, so it is not reported as zero."`
+	MemberCount *int `json:"member_count" required:"true" nullable:"true" description:"How many active user accounts hold the role within the tenant. Null when the assembly delivers no account identity reader: the count cannot be told apart from an unavailable identity state, so it is not reported as zero."`
 
 	// CanManage reports whether the caller holds authz.tenant.role.manage in the tenant.
 	CanManage bool `json:"can_manage" required:"true" description:"True when the caller holds authz.tenant.role.manage in the tenant, which decides whether a client renders the grant and revoke controls."`
@@ -179,6 +178,9 @@ type AuthzTenantAdminRoleBindingView struct {
 	// Active reports whether the account is still active, nil when the state is unknown.
 	Active *bool `json:"active" required:"true" nullable:"true" description:"Whether the account is still active. Null when the assembly delivers no account identity reader or the reader does not know the account: an unavailable identity state is reported as unknown, never as false."`
 
+	// Kind is the holder account's kind, user or service, nil when unknown.
+	Kind *string `json:"kind" required:"true" nullable:"true" description:"The holder account's kind: user or service. Null when the assembly delivers no account identity reader or the reader does not know the account. An account the reader knows without a kind reads as user."`
+
 	// GrantedAt is when the binding was written.
 	GrantedAt time.Time `json:"granted_at" required:"true" description:"When the binding was written, as an RFC 3339 instant in UTC."`
 }
@@ -195,6 +197,11 @@ func roleBindingViewOf(b authz.Binding, identity authz.AccountIdentity, known bo
 	view.Username = identity.Username
 	active := identity.Active
 	view.Active = &active
+	kind := identity.Kind
+	if kind == "" {
+		kind = "user"
+	}
+	view.Kind = &kind
 	return view
 }
 

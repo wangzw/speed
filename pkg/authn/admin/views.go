@@ -12,6 +12,7 @@ type AuthnAdminAccount struct {
 	ID          string                 `json:"id" required:"true" description:"The account's opaque identifier: 1 to 64 bytes from [A-Za-z0-9._-], case-sensitive."`
 	Kind        string                 `json:"kind" required:"true" enum:"user,service" description:"user for a human account, service for a non-interactive API client."`
 	Status      string                 `json:"status" required:"true" enum:"disabled,active,deleted" description:"disabled, active or deleted; deleted is terminal and leaves a tombstone."`
+	Tenant      string                 `json:"tenant" required:"true" description:"The name of the tenant that owns a service account, read from its one membership. Empty for a user account, for a deleted (tombstone) service account, for a service account with no or several memberships, and when no tenant name resolver is assembled or names no tenant. The internal tenant identifier never appears."`
 	DisplayName string                 `json:"display_name" required:"true" description:"The account's display name, at most 100 characters and not used for any decision."`
 	MFARequired bool                   `json:"mfa_required" required:"true" description:"True when the account must register a factor before it can sign in."`
 	Protected   bool                   `json:"protected" required:"true" description:"True when the account may not be impersonated, independent of any Decider."`

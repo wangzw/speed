@@ -89,7 +89,14 @@ The API is the package's godoc.
   `authn.TenantNameResolver` answers it, the roster delivers it, and an
   assembly with none names no tenant rather than exposing the identifier. The
   `account-last-tenant-admin` and `account-organization-owner` 409 details name
-  the name for the same reason. Audit rows written by this module carry the
+  the name for the same reason. The account view's `tenant` follows the same
+  rule: for a non-deleted `service` account with exactly one membership it is
+  the name of that membership's tenant, resolved through the optional
+  `TenantNameResolver`; it is empty for a user account and a tombstone without
+  a membership read, without a resolver, for an unresolved tenant and for a
+  service account with zero or several memberships. A failed membership or name
+  read is a 503, and the list reads memberships for its service-account rows
+  only. Audit rows written by this module carry the
   name in `detail.tenant`. The owner still appears on no view an ordinary
   member can read.
 - **A published instant is a UTC ISO 8601 string ending in `Z`.** A service

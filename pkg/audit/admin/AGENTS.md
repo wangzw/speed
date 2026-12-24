@@ -157,11 +157,13 @@ not choose.
 - **The answer is a view, built field by field.** Every route answers with a view
   assembled from a `journal.Row` and never the row as it stands, so a field added
   to a row later does not reach a client by being there. The record view's fields
-  are `id`, `tenant`, `occurred_at`, `actor`, `source`, `action`, `object`,
+  are `id`, `tenant`, `occurred_at`, `actor`, `actor_kind`, `source`, `action`, `object`,
   and `tenant` is the name the optional `tenant.NameResolver` answers for the
   row's internal identifier; an assembly with no resolver names no tenant
   rather than exposing the identifier;
-  `outcome`, `purpose` and `detail`; the list answer is `entries` and `next`.
+  `outcome`, `purpose` and `detail`; `actor_kind` is the acting account's kind,
+  `user` or `service`, and is always empty in this module until the journal
+  records the value; the list answer is `entries` and `next`.
   These names are the module's contract with a host and a front end. An empty
   `tenant` means the row belongs to no tenant — a platform operation or a
   system-level one — and times are written as UTC ISO 8601 instants ending in

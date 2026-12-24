@@ -162,8 +162,10 @@ type Grant struct {
 }
 
 // AccountIdentity is what a host knows about one account, as the role-usage read
-// needs it: the display name and login username to show, and whether the account
-// is still active. A host that knows no username answers the empty string.
+// needs it: the display name and login username to show, whether the account is
+// still active and its kind. A host that knows no username answers the empty
+// string; a host that knows no kind answers the empty string, which is treated
+// as a user account.
 type AccountIdentity struct {
 	// DisplayName is the account's display name to show.
 	DisplayName string
@@ -171,4 +173,7 @@ type AccountIdentity struct {
 	Username string
 	// Active reports whether the account is still active.
 	Active bool
+	// Kind is the account's kind: user, service, or empty when the reader gave
+	// none, which is treated as a user account.
+	Kind string
 }

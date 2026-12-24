@@ -123,7 +123,7 @@
             "type": "string"
           },
           "member_count": {
-            "description": "How many active members hold the role. Null when the assembly delivers no account-identity reader: the count cannot be read, and the binding count is not a stand-in for it.",
+            "description": "How many active user accounts hold the role. Null when the assembly delivers no account-identity reader: the count cannot be read, and the binding count is not a stand-in for it.",
             "type": [
               "null",
               "integer"
@@ -663,7 +663,7 @@
     },
     "/tenants/{tenant}/roles": {
       "get": {
-        "description": "Lists every role stored for the tenant, one view each, ordered by role name ascending. Each view carries the role's description, how many grants it holds, how many active members hold it (null when the assembly delivers no account-identity reader) and whether the caller may manage roles. The tenant is the policy domain the rows belong to and is not looked up in a roster: a tenant with no role yields an empty list. The list is not paginated.",
+        "description": "Lists every role stored for the tenant, one view each, ordered by role name ascending. Each view carries the role's description, how many grants it holds, how many active user accounts hold it (null when the assembly delivers no account-identity reader) and whether the caller may manage roles. The tenant is the policy domain the rows belong to and is not looked up in a roster: a tenant with no role yields an empty list. The list is not paginated.",
         "operationId": "authz.admin.roles.list",
         "parameters": [
           {

@@ -59,12 +59,17 @@
               "deleted"
             ],
             "type": "string"
+          },
+          "tenant": {
+            "description": "The name of the tenant that owns a service account, read from its one membership. Empty for a user account, for a deleted (tombstone) service account, for a service account with no or several memberships, and when no tenant name resolver is assembled or names no tenant. The internal tenant identifier never appears.",
+            "type": "string"
           }
         },
         "required": [
           "id",
           "kind",
           "status",
+          "tenant",
           "display_name",
           "mfa_required",
           "protected",

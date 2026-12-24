@@ -61,8 +61,11 @@ the owner first so an owner who is also the only administrator gets the
 refusal that names the actual obstacle. `TenantOwnerCounter` is optional where
 the account module takes it up, and an error is unavailable, never permission.
 
-`TenantNameResolver` is the id-to-name seam the management views and audit
-rows take up; the roster implements it. `TenantAdminCounter`
+`AccountIdentityReader` and its row type `AccountIdentity` are the host seam the
+role-usage reads take up. `AccountIdentity.Kind` carries the account's kind:
+`user`, `service`, or empty when the reader gave none, which is treated as a
+user account. `TenantNameResolver` is the id-to-name seam the management views
+and audit rows take up; the roster implements it. `TenantAdminCounter`
 is the root package's other seam over the floor, and the
 one the account-deletion path asks: `SoleTenantAdminTenant` names the active
 business tenant whose only tenant-administrator binding an account holds, and

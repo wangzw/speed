@@ -144,8 +144,8 @@ func TestTheRoleBindingPageReportsIdentityAndCursors(t *testing.T) {
 	active := true
 	inactive := false
 	r.identities.answer(map[string]authz.AccountIdentity{
-		"acct-1": {DisplayName: "Alice", Username: "alice", Active: active},
-		"acct-2": {DisplayName: "Bob", Username: "bob", Active: inactive},
+		"acct-1": {DisplayName: "Alice", Username: "alice", Active: active, Kind: "user"},
+		"acct-2": {DisplayName: "Bob", Username: "bob", Active: inactive, Kind: "service"},
 	})
 	e := r.engine()
 
@@ -182,6 +182,12 @@ func TestTheRoleBindingPageReportsIdentityAndCursors(t *testing.T) {
 	if page.Bindings[1].Active == nil || *page.Bindings[1].Active {
 		t.Errorf("the second row's active = %v, want false", page.Bindings[1].Active)
 	}
+	if page.Bindings[0].Kind == nil || *page.Bindings[0].Kind != "user" {
+		t.Errorf("the first row's kind = %v, want user", page.Bindings[0].Kind)
+	}
+	if page.Bindings[1].Kind == nil || *page.Bindings[1].Kind != "service" {
+		t.Errorf("the second row's kind = %v, want service", page.Bindings[1].Kind)
+	}
 
 	w = r.send(e, http.MethodGet, "/api/v1/tenants/t1/roles/editor/bindings?after=acct-2&limit=2")
 	if w.Code != http.StatusOK {
@@ -198,8 +204,8 @@ func TestTheRoleBindingPageReportsIdentityAndCursors(t *testing.T) {
 	if page.NextCursor != "" {
 		t.Errorf("the last page's next_cursor = %q, want empty", page.NextCursor)
 	}
-	if page.Bindings[0].DisplayName != "" || page.Bindings[0].Username != "" || page.Bindings[0].Active != nil {
-		t.Errorf("an account the reader does not know = %+v, want an empty name, an empty username and a null activity", page.Bindings[0])
+	if page.Bindings[0].DisplayName != "" || page.Bindings[0].Username != "" || page.Bindings[0].Active != nil || page.Bindings[0].Kind != nil {
+		t.Errorf("an account the reader does not know = %+v, want an empty name, an empty username, a null activity and a null kind", page.Bindings[0])
 	}
 	var raw struct {
 		Bindings []map[string]json.RawMessage `json:"bindings"`
@@ -212,11 +218,40 @@ func TestTheRoleBindingPageReportsIdentityAndCursors(t *testing.T) {
 	if !present || string(rawActive) != "null" {
 		t.Errorf("the unknown account's active = %s (present %v), want an explicit null on the wire", rawActive, present)
 	}
+	rawKind, present := raw.Bindings[0]["kind"]
+	if !present || string(rawKind) != "null" {
+		t.Errorf("the unknown account's kind = %s (present %v), want an explicit null on the wire", rawKind, present)
+	}
 
 	calls := r.manager.recorded()
 	last := calls[len(calls)-1]
 	if last.op != "BindingsOfRole" || last.role != authz.Role("editor") || last.after != "acct-2" || last.limit != 3 {
 		t.Errorf("the last manager call = %+v, want BindingsOfRole(editor, after acct-2, limit 3)", last)
+	}
+}
+
+// TestTheRoleBindingRowTreatsAnEmptyKindAsUser checks that a known account whose
+// identity carries no kind answers user.
+func TestTheRoleBindingRowTreatsAnEmptyKindAsUser(t *testing.T) {
+	r := newRig(t)
+	r.withIdentities()
+	r.manager.bindings = []authz.Binding{{Tenant: "t1", Account: "acct-1", Role: "editor"}}
+	r.identities.answer(map[string]authz.AccountIdentity{
+		"acct-1": {DisplayName: "Alice", Active: true},
+	})
+	w := r.send(r.engine(), http.MethodGet, "/api/v1/tenants/t1/roles/editor/bindings")
+	if w.Code != http.StatusOK {
+		t.Fatalf("the role bindings route answered %d, want 200; body = %q", w.Code, w.Body.String())
+	}
+	var page struct {
+		Bindings []AuthzTenantAdminRoleBindingView `json:"bindings"`
+	}
+	decodeInto(t, w.Body.String(), &page)
+	if len(page.Bindings) != 1 {
+		t.Fatalf("the page carries %d rows, want one", len(page.Bindings))
+	}
+	if page.Bindings[0].Kind == nil || *page.Bindings[0].Kind != "user" {
+		t.Errorf("the row's kind = %v, want user for an empty Kind", page.Bindings[0].Kind)
 	}
 }
 
@@ -259,6 +294,9 @@ func TestTheRoleBindingPageWithoutAnIdentityReader(t *testing.T) {
 	}
 	if row.Active != nil {
 		t.Errorf("the row's active = %v, want null with no identity reader", row.Active)
+	}
+	if row.Kind != nil {
+		t.Errorf("the row's kind = %v, want null with no identity reader", row.Kind)
 	}
 	if page.NextCursor != "acct-1" {
 		t.Errorf("the page's next_cursor = %q, want acct-1", page.NextCursor)

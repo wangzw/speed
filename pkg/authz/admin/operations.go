@@ -119,7 +119,7 @@ var roleListOperation = speedhttp.NewOperation[tenantInput, roleListBody](
 	pathRolesFragment,
 	"List a tenant's roles",
 	"Lists every role stored for the tenant, one view each, ordered by role name ascending. Each view carries "+
-		"the role's description, how many grants it holds, how many active members hold it (null when the "+
+		"the role's description, how many grants it holds, how many active user accounts hold it (null when the "+
 		"assembly delivers no account-identity reader) and whether the caller may manage roles. The tenant is "+
 		"the policy domain the rows belong to and is not looked up in a roster: a tenant with no role yields "+
 		"an empty list. The list is not paginated.",

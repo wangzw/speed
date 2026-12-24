@@ -189,7 +189,8 @@ write that lands answers 204 and no body.
   language — the key itself when no localizer is assembled. The key member
   `description_key` was removed from the view, not deprecated or retained.
   `permission_count` is one
-  grouped read of the tenant's grants. `member_count` counts the active accounts
+  grouped read of the tenant's grants. `member_count` is described as the count
+  of active user accounts holding the role and counts the active accounts
   holding the role from one binding read and one batch identity read through the
   optional `authz.AccountIdentityReader`; with no reader the field is null and
   the binding count is not used as a stand-in, and an identity read that fails is

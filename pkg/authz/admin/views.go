@@ -58,9 +58,8 @@ type AuthzAdminRoleView struct {
 	// Description is the role's description as a client shows it.
 	Description string `json:"description" required:"true" description:"The role's description as a client shows it: the operator's free text for a role this surface created, or a builtin role's description key rendered in the request's language. With no message localizer assembled, a builtin role answers its key itself, the i18n fallback."`
 	// PermissionCount is how many permission grants the role holds.
-	PermissionCount int `json:"permission_count" required:"true" description:"How many permission grants the role holds, from one grouped read of the tenant's grants."`
-	// MemberCount is how many active members hold the role, nil when no identity reader is assembled.
-	MemberCount *int `json:"member_count" required:"true" nullable:"true" description:"How many active members hold the role. Null when the assembly delivers no account-identity reader: the count cannot be read, and the binding count is not a stand-in for it."`
+	PermissionCount int  `json:"permission_count" required:"true" description:"How many permission grants the role holds, from one grouped read of the tenant's grants."`
+	MemberCount     *int `json:"member_count" required:"true" nullable:"true" description:"How many active user accounts hold the role. Null when the assembly delivers no account-identity reader: the count cannot be read, and the binding count is not a stand-in for it."`
 	// CanManage reports whether the caller holds authz.role.manage in the platform domain.
 	CanManage bool `json:"can_manage" required:"true" description:"True when the caller holds authz.role.manage in the platform domain, so a client renders the role, grant and binding controls. False hides them; the route guard still refuses a write the caller may not make."`
 	// CreatedAt is when the role was written.

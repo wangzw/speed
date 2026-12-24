@@ -125,6 +125,13 @@
             "format": "date-time",
             "type": "string"
           },
+          "kind": {
+            "description": "The holder account's kind: user or service. Null when the assembly delivers no account identity reader or the reader does not know the account. An account the reader knows without a kind reads as user.",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
           "username": {
             "description": "The account's login username, as the host's account identity reader reports it: unique, user-facing, and not an identifier of the account. Empty when the assembly delivers no identity reader or the account has none; it is never a fallback to another login identifier.",
             "type": "string"
@@ -135,6 +142,7 @@
           "display_name",
           "username",
           "active",
+          "kind",
           "granted_at"
         ],
         "type": "object"
@@ -160,7 +168,7 @@
             "type": "string"
           },
           "member_count": {
-            "description": "How many active members hold the role within the tenant. Null when the assembly delivers no account identity reader: the count cannot be told apart from an unavailable identity state, so it is not reported as zero.",
+            "description": "How many active user accounts hold the role within the tenant. Null when the assembly delivers no account identity reader: the count cannot be told apart from an unavailable identity state, so it is not reported as zero.",
             "type": [
               "null",
               "integer"
@@ -1071,7 +1079,7 @@
     },
     "/{tenant}/roles/{role}/bindings": {
       "get": {
-        "description": "Lists one page of the accounts the role is bound to within the tenant, ordered by account identifier, each with its display name, whether it is active and when the binding was written. The display name and the activity state come from the host's account identity reader; an assembly that delivers none answers an empty name and an unknown activity state. A role with no binding yields an empty page. The list is paginated by the account cursor: pass the previous next_cursor as after.",
+        "description": "Lists one page of the accounts the role is bound to within the tenant, ordered by account identifier, each with its display name, whether it is active, its kind and when the binding was written. The display name, the activity state and the kind come from the host's account identity reader; an assembly that delivers none answers an empty name, an unknown activity state and a null kind, and an account the reader does not know answers the same. A role with no binding yields an empty page. The list is paginated by the account cursor: pass the previous next_cursor as after.",
         "operationId": "authz.tenantadmin.roles.bindings.list",
         "parameters": [
           {

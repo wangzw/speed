@@ -339,4 +339,4 @@ sequenceDiagram
 | 导出的 operation 声明与片段 | 已实现 | `pkg/audit/admin/operations.go` `RecordExportInput`、`exportOperation`；片段 `pkg/audit/admin/openapi/audit.admin.json` |
 | 静态特性 `audit.admin` 的 `feature.Spec` 声明 | 已实现 | `pkg/audit/admin/admin.go` `Module`；`pkg/audit/admin/feature_test.go` `TestTheModuleDeclaresTheAuditAdminFeature` |
 | 审计实现子包的读接口 `journal.Reader`、`journal.Query`、`journal.Row` | 已实现 | `pkg/audit/journal/read.go` `Reader`、`Query`、`Row`；`pkg/audit/journal/journal.go` `Module` |
-| 读接口的行与记录视图带 `actor_kind` | 未实现 | |
+| 读接口的行与记录视图带 `actor_kind` | 部分实现 | `pkg/audit/admin/views.go` `AuditAdminRecord`、`recordViewOf`；`pkg/audit/admin/name_test.go` `TestTheRecordViewCarriesTheActorKind`；`pkg/audit/admin/export_test.go` `TestTheExportStreamsEveryPageAsNDJSON` |

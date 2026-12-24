@@ -10997,7 +10997,7 @@
     },
     "/api/v1/system/tenants/{tenant}/roles": {
       "get": {
-        "description": "Lists every role stored for the tenant, one view each, ordered by role name ascending. Each view carries the role's description, how many grants it holds, how many active members hold it (null when the assembly delivers no account-identity reader) and whether the caller may manage roles. The tenant is the policy domain the rows belong to and is not looked up in a roster: a tenant with no role yields an empty list. The list is not paginated.",
+        "description": "Lists every role stored for the tenant, one view each, ordered by role name ascending. Each view carries the role's description, how many grants it holds, how many active user accounts hold it (null when the assembly delivers no account-identity reader) and whether the caller may manage roles. The tenant is the policy domain the rows belong to and is not looked up in a roster: a tenant with no role yields an empty list. The list is not paginated.",
         "operationId": "authz.admin.roles.list",
         "parameters": [
           {
@@ -14301,7 +14301,7 @@
     },
     "/api/v1/tenants/{tenant}/roles/{role}/bindings": {
       "get": {
-        "description": "Lists one page of the accounts the role is bound to within the tenant, ordered by account identifier, each with its display name, whether it is active and when the binding was written. The display name and the activity state come from the host's account identity reader; an assembly that delivers none answers an empty name and an unknown activity state. A role with no binding yields an empty page. The list is paginated by the account cursor: pass the previous next_cursor as after.",
+        "description": "Lists one page of the accounts the role is bound to within the tenant, ordered by account identifier, each with its display name, whether it is active, its kind and when the binding was written. The display name, the activity state and the kind come from the host's account identity reader; an assembly that delivers none answers an empty name, an unknown activity state and a null kind, and an account the reader does not know answers the same. A role with no binding yields an empty page. The list is paginated by the account cursor: pass the previous next_cursor as after.",
         "operationId": "authz.tenantadmin.roles.bindings.list",
         "parameters": [
           {
@@ -16234,6 +16234,10 @@
             "description": "The acting identity's responsibility key, that is the identity that really acted; empty when the row records a system operation. An impersonated account is named in detail.on_behalf_of instead",
             "type": "string"
           },
+          "actor_kind": {
+            "description": "The acting account's kind: user or service, recorded by the audit module when it accepted the row and independent of whether the account still exists at read time; empty when the row has no actor or was written before the column existed",
+            "type": "string"
+          },
           "detail": {
             "additionalProperties": {
               "type": "string"
@@ -16276,6 +16280,7 @@
           "tenant",
           "occurred_at",
           "actor",
+          "actor_kind",
           "source",
           "action",
           "object",
@@ -16364,12 +16369,17 @@
               "deleted"
             ],
             "type": "string"
+          },
+          "tenant": {
+            "description": "The name of the tenant that owns a service account, read from its one membership. Empty for a user account, for a deleted (tombstone) service account, for a service account with no or several memberships, and when no tenant name resolver is assembled or names no tenant. The internal tenant identifier never appears.",
+            "type": "string"
           }
         },
         "required": [
           "id",
           "kind",
           "status",
+          "tenant",
           "display_name",
           "mfa_required",
           "protected",
@@ -19014,7 +19024,7 @@
             "type": "string"
           },
           "member_count": {
-            "description": "How many active members hold the role. Null when the assembly delivers no account-identity reader: the count cannot be read, and the binding count is not a stand-in for it.",
+            "description": "How many active user accounts hold the role. Null when the assembly delivers no account-identity reader: the count cannot be read, and the binding count is not a stand-in for it.",
             "type": [
               "null",
               "integer"
@@ -19180,6 +19190,13 @@
             "format": "date-time",
             "type": "string"
           },
+          "kind": {
+            "description": "The holder account's kind: user or service. Null when the assembly delivers no account identity reader or the reader does not know the account. An account the reader knows without a kind reads as user.",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
           "username": {
             "description": "The account's login username, as the host's account identity reader reports it: unique, user-facing, and not an identifier of the account. Empty when the assembly delivers no identity reader or the account has none; it is never a fallback to another login identifier.",
             "type": "string"
@@ -19190,6 +19207,7 @@
           "display_name",
           "username",
           "active",
+          "kind",
           "granted_at"
         ],
         "type": "object"
@@ -19215,7 +19233,7 @@
             "type": "string"
           },
           "member_count": {
-            "description": "How many active members hold the role within the tenant. Null when the assembly delivers no account identity reader: the count cannot be told apart from an unavailable identity state, so it is not reported as zero.",
+            "description": "How many active user accounts hold the role within the tenant. Null when the assembly delivers no account identity reader: the count cannot be told apart from an unavailable identity state, so it is not reported as zero.",
             "type": [
               "null",
               "integer"

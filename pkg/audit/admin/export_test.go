@@ -134,6 +134,9 @@ func TestTheExportStreamsEveryPageAsNDJSON(t *testing.T) {
 	if second.ID != "7" || second.Tenant != "" {
 		t.Errorf("the second line is %+v, want the second page's row and an empty tenant", second)
 	}
+	if !strings.Contains(lines[0], `"actor_kind":""`) {
+		t.Errorf("the exported line carries no empty actor_kind: %s", lines[0])
+	}
 
 	called := r.reader.recorded()
 	if len(called) != 2 {

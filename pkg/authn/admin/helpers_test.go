@@ -367,14 +367,17 @@ func (p *fakePasswords) Set(_ context.Context, _ authn.AccountID, _ string, o au
 
 type fakeMemberships struct {
 	authn.Memberships
-	mu        sync.Mutex
-	member    map[string]authn.Membership
-	puts      []authn.Membership
-	rmd       int
-	listCalls int
-	lastQuery authn.MemberQuery
-	queries   []authn.MemberQuery
-	err       error
+	mu           sync.Mutex
+	member       map[string]authn.Membership
+	puts         []authn.Membership
+	rmd          int
+	listCalls    int
+	lastQuery    authn.MemberQuery
+	queries      []authn.MemberQuery
+	err          error
+	tenantsErr   error
+	tenantsCalls int
+	tenantsReads []authn.AccountID
 }
 
 func newMemberships() *fakeMemberships {
@@ -394,6 +397,33 @@ func (f *fakeMemberships) Membership(_ context.Context, tenant string, id authn.
 	defer f.mu.Unlock()
 	m, ok := f.member[memKey(tenant, id)]
 	return m, ok, nil
+}
+
+func (f *fakeMemberships) Tenants(_ context.Context, id authn.AccountID) ([]authn.Membership, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tenantsCalls++
+	f.tenantsReads = append(f.tenantsReads, id)
+	if f.tenantsErr != nil {
+		return nil, f.tenantsErr
+	}
+	out := make([]authn.Membership, 0)
+	for _, m := range f.member {
+		if m.Account == id {
+			out = append(out, m)
+		}
+	}
+	slices.SortFunc(out, func(a, b authn.Membership) int {
+		switch {
+		case a.Tenant < b.Tenant:
+			return -1
+		case a.Tenant > b.Tenant:
+			return 1
+		default:
+			return 0
+		}
+	})
+	return out, nil
 }
 
 func (f *fakeMemberships) Members(_ context.Context, tenant string, query authn.MemberQuery) ([]authn.Membership, error) {

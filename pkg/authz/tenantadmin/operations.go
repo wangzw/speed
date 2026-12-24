@@ -158,9 +158,10 @@ var roleBindingListOperation = speedhttp.NewOperation[roleBindingListInput, role
 	pathRoleBindingsFragment,
 	"List the accounts holding a role",
 	"Lists one page of the accounts the role is bound to within the tenant, ordered by account identifier, "+
-		"each with its display name, whether it is active and when the binding was written. The display name "+
-		"and the activity state come from the host's account identity reader; an assembly that delivers none "+
-		"answers an empty name and an unknown activity state. A role with no binding yields an empty page. "+
+		"each with its display name, whether it is active, its kind and when the binding was written. The display "+
+		"name, the activity state and the kind come from the host's account identity reader; an assembly that "+
+		"delivers none answers an empty name, an unknown activity state and a null kind, and an account the reader "+
+		"does not know answers the same. A role with no binding yields an empty page. "+
 		"The list is paginated by the account cursor: pass the previous next_cursor as after.",
 	nil,
 	[]speedhttp.Response{

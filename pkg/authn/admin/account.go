@@ -11,11 +11,12 @@ import (
 	speedhttp "github.com/vislake/speed/pkg/http"
 )
 
-func accountViewOf(a authn.Account, identifiers []authn.Identifier) AuthnAdminAccount {
+func accountViewOf(a authn.Account, identifiers []authn.Identifier, tenant string) AuthnAdminAccount {
 	return AuthnAdminAccount{
 		ID:          string(a.ID),
 		Kind:        string(a.Kind),
 		Status:      a.Status.String(),
+		Tenant:      tenant,
 		DisplayName: a.DisplayName,
 		MFARequired: a.MFARequired,
 		Protected:   a.Protected,
@@ -24,6 +25,24 @@ func accountViewOf(a authn.Account, identifiers []authn.Identifier) AuthnAdminAc
 		Identifiers: identifiersOf(identifiers),
 		CreatedAt:   a.CreatedAt.UTC(),
 	}
+}
+
+// tenantNameOfAccount answers the name of the tenant owning a service account:
+// empty for a user account and a tombstone, with no membership read, and empty
+// for a service account that does not hold exactly one membership or when no
+// tenant name resolver is assembled.
+func (m *product) tenantNameOfAccount(ctx context.Context, a authn.Account) (string, error) {
+	if a.Kind != authn.KindService || a.Status == authn.StatusDeleted || m.tenantNames == nil {
+		return "", nil
+	}
+	memberships, err := m.memberships.Tenants(ctx, a.ID)
+	if err != nil {
+		return "", err
+	}
+	if len(memberships) != 1 {
+		return "", nil
+	}
+	return m.nameOf(ctx, memberships[0].Tenant)
 }
 
 func identifiersOf(identifiers []authn.Identifier) []AuthnAdminIdentifier {
@@ -62,13 +81,17 @@ func identifierKindRank(k authn.IdentifierKind) int {
 
 func (m *product) viewOf(ctx context.Context, a authn.Account) (AuthnAdminAccount, error) {
 	if a.Status == authn.StatusDeleted {
-		return accountViewOf(a, nil), nil
+		return accountViewOf(a, nil, ""), nil
 	}
 	identifiers, err := m.accounts.Identifiers(ctx, a.ID)
 	if err != nil {
 		return AuthnAdminAccount{}, err
 	}
-	return accountViewOf(a, identifiers), nil
+	tenant, err := m.tenantNameOfAccount(ctx, a)
+	if err != nil {
+		return AuthnAdminAccount{}, err
+	}
+	return accountViewOf(a, identifiers, tenant), nil
 }
 
 var accountListParams = map[string]bool{
@@ -115,7 +138,11 @@ func (m *product) handleAccountList(ctx context.Context, in accountListInput) (A
 	}
 	views := make([]AuthnAdminAccount, len(accounts))
 	for i, a := range accounts {
-		views[i] = accountViewOf(a, byID[a.ID])
+		tenant, err := m.tenantNameOfAccount(ctx, a)
+		if err != nil {
+			return AuthnAdminAccountList{}, m.unavailable("reading the tenant of an account", err)
+		}
+		views[i] = accountViewOf(a, byID[a.ID], tenant)
 	}
 	return AuthnAdminAccountList{Accounts: views, NextCursor: next}, nil
 }
@@ -221,7 +248,7 @@ func (m *product) handleAccountCreate(ctx context.Context, in accountCreateInput
 	}
 	view, err := m.viewOf(ctx, account)
 	if err != nil {
-		return AuthnAdminAccountEnvelope{}, m.unavailable("listing identifiers", err)
+		return AuthnAdminAccountEnvelope{}, m.unavailable("reading the account view", err)
 	}
 	return AuthnAdminAccountEnvelope{Account: view}, nil
 }

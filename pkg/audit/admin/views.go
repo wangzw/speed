@@ -26,6 +26,10 @@ type AuditAdminRecord struct {
 	// Actor is the acting identity's responsibility key, empty for a system
 	// operation; an impersonated account is named in detail.on_behalf_of.
 	Actor string `json:"actor" required:"true" description:"The acting identity's responsibility key, that is the identity that really acted; empty when the row records a system operation. An impersonated account is named in detail.on_behalf_of instead"`
+	// ActorKind is the acting account's kind, user or service, recorded when the
+	// audit module accepted the row and independent of whether the account still
+	// exists at read time; empty when the row has no actor or predates the column.
+	ActorKind string `json:"actor_kind" required:"true" description:"The acting account's kind: user or service, recorded by the audit module when it accepted the row and independent of whether the account still exists at read time; empty when the row has no actor or was written before the column existed"`
 	// Source is the capture path that produced the row.
 	Source string `json:"source" required:"true" description:"The capture path that produced the row"`
 	// Action is what was done, as the emitting call site spells it.

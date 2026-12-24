@@ -1294,4 +1294,4 @@ const (
 | `authz.policy` 实现并交付 `authn.ServiceSecretPolicy` | 未实现 | |
 | 最后租户管理员规则只数用户账户：`Manager.DeleteBinding`、`MembershipGuard.CheckMembershipRemoval` 与 `TenantAdminCounter.SoleTenantAdminTenant` 经可选的 `authn.Accounts` 读账户种类 | 未实现 | |
 | 服务账户在平台域的绑定要求它属于 `system` 租户：`Manager.PutBinding` 经可选的 `authn.Accounts` 读账户种类、经 `MembershipChecker` 核对，不是成员时以 `ErrPlatformMembershipRequired` 拒绝（REQ-service-account-011） | 未实现 | |
-| `AccountIdentity.Kind`、使用情况行的 `kind` 与只计用户账户的 `member_count` | 未实现 | |
+| `AccountIdentity.Kind`、使用情况行的 `kind` 与只计用户账户的 `member_count` | 部分实现 | `pkg/authz/types.go` `AccountIdentity`；`pkg/authz/tenantadmin/views.go` `AuthzTenantAdminRoleBindingView`、`roleBindingViewOf`、`AuthzTenantAdminRoleView`；`pkg/authz/admin/views.go` `AuthzAdminRoleView`；`pkg/authz/tenantadmin/role_bindings_test.go` |

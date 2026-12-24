@@ -27,10 +27,12 @@ and in the anti-escalation rules they apply.
   a permission outside it is not shown and cannot be written through the grant
   routes. It lists the set whole and marks each permission `grantable` from the
   caller's held set; an unreadable held set is a 503.
-- **The role list reports usage**: the grant count, the active member count and
-  whether the caller holds `authz.tenant.role.manage` (`can_manage`). The member
-  count is measured from the host's optional `AccountIdentityReader`; without it
-  the count is null, and a reader that cannot answer fails the list as a 503.
+- **The role list reports usage**: the grant count, the member count and whether
+  the caller holds `authz.tenant.role.manage` (`can_manage`). The member count
+  is described as the count of active user accounts and counts the active
+  accounts holding the role from the host's optional `AccountIdentityReader`;
+  without it the count is null, and a reader that cannot answer fails the list
+  as a 503.
 - **A role's description is free text.** The role view carries `description`: a
   builtin role's key rendered in the request's language through the optional
   localizer (the key itself when none is assembled), and an operator-created
@@ -46,9 +48,10 @@ and in the anti-escalation rules they apply.
   whole; a caller does not see a narrower set, only markers that say which
   entries it may grant.
 - **The role usage read** (`GET /roles/:role/bindings`) pages the role's
-  bindings by account cursor and reports each account's display name and
-  activity from the same optional reader. Without it the name is empty and the
-  activity null, as they are for an account the reader does not know; a reader
+  bindings by account cursor and reports each account's display name, activity
+  and kind from the same optional reader. `kind` is the reader's kind, an empty
+  `Kind` read as user; without a reader the name is empty and the activity and
+  kind are null, as they are for an account the reader does not know. A reader
   that cannot answer is a 503.
 - **The path tenant is reconciled with the resolved tenant by the tenant
   capability**, before any route runs. The resolving module delivers the
