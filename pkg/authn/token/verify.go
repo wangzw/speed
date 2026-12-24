@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/bearer"
 )
 
 // schemeBearer is the one Authorization scheme this backend takes whole; a token
@@ -83,12 +84,18 @@ func (p *product) Challenge(realm string, rejected bool) []string {
 	return []string{value}
 }
 
-// Verify checks one bearer access token, from its length and shape through the
-// local key, signature, standard claims, account, session and impersonation
-// record; a failing step denies, and an unreachable store is never a pass.
+// Verify checks one bearer credential. A credential that starts with a
+// registered prefix goes whole to its registrant and skips JWT parsing; any
+// other credential is checked as an access token from its length and shape
+// through the local key, signature, standard claims, account, session and
+// impersonation record. A failing step denies, and an unreachable store is
+// never a pass.
 func (p *product) Verify(ctx context.Context, c authn.Credential) authn.Verdict {
 	if len(c.Value) > maxTokenLen {
 		return p.deny(ctx, slog.LevelInfo, "the token is longer than the limit")
+	}
+	if h, ok := p.prefixHandler(c.Value); ok {
+		return p.verifyPresented(ctx, c, h)
 	}
 	if strings.Count(c.Value, ".") != 2 {
 		return p.deny(ctx, slog.LevelInfo, "the token is not three segments")
@@ -152,6 +159,77 @@ func (p *product) Verify(ctx context.Context, c authn.Credential) authn.Verdict 
 	}
 
 	return p.authenticate(ctx, vc, sub, acct)
+}
+
+func (p *product) verifyPresented(ctx context.Context, c authn.Credential, h bearer.Handler) authn.Verdict {
+	presented, err := h(ctx, c.Value, authn.ClientInfo{IP: c.Peer})
+	if err != nil {
+		switch {
+		case errors.Is(err, authn.ErrTokenInvalid):
+			return p.deny(ctx, slog.LevelInfo, "the bearer prefix handler refused the credential", slog.Any("error", err))
+		case errors.Is(err, authn.ErrUnavailable):
+			return p.denyUnavailable(ctx, "asking the bearer prefix handler", err)
+		default:
+			p.logger.Log(ctx, slog.LevelError,
+				diagnosticPrefix+ModuleName+": the bearer prefix handler returned an error outside its sentinels",
+				slog.Any("error", err))
+			return authn.Unavailable(fmt.Errorf("%w: the bearer prefix handler failed", authn.ErrUnavailable))
+		}
+	}
+	if presented.Account == "" || presented.Session == "" || presented.BoundTenant == "" {
+		p.logger.Log(ctx, slog.LevelError,
+			diagnosticPrefix+ModuleName+": the bearer prefix handler returned no error and an empty account, session or bound tenant")
+		return authn.Unavailable(fmt.Errorf("%w: the bearer prefix handler returned an incomplete presentation",
+			authn.ErrUnavailable))
+	}
+
+	acct, err := p.accountFor(ctx, presented.Account)
+	switch {
+	case errors.Is(err, authn.ErrAccountNotFound):
+		return p.deny(ctx, slog.LevelInfo, "the account does not exist")
+	case err != nil:
+		return p.denyUnavailable(ctx, "reading the account snapshot", err)
+	}
+	if acct.Status != authn.StatusActive {
+		return p.deny(ctx, slog.LevelInfo, "the account is not enabled")
+	}
+
+	boundTenant := presented.BoundTenant
+	if p.settings.checkSession() {
+		if p.sessions == nil {
+			return p.deny(ctx, slog.LevelError, "the session check is on and no session capability is present")
+		}
+		s, err := p.sessions.Status(ctx, presented.Session)
+		switch {
+		case errors.Is(err, authn.ErrSessionNotFound):
+			return p.deny(ctx, slog.LevelInfo, "the session does not exist")
+		case err != nil:
+			return p.denyUnavailable(ctx, "reading the session", err)
+		}
+		if !s.Active {
+			return p.deny(ctx, slog.LevelInfo, "the session is not valid")
+		}
+		if s.Kind != authn.SessionService {
+			return p.deny(ctx, slog.LevelInfo, "a presented service secret names a session that is not a service session")
+		}
+		if s.Account != presented.Account {
+			return p.deny(ctx, slog.LevelInfo, "the session belongs to another account")
+		}
+		if s.BoundTenant != presented.BoundTenant {
+			return p.deny(ctx, slog.LevelInfo, "the session's bound tenant differs from the presented one")
+		}
+		boundTenant = s.BoundTenant
+	}
+
+	return authn.Authenticated(authn.Principal{
+		Account:     presented.Account,
+		Session:     presented.Session,
+		Methods:     []authn.Method{authn.MethodClientSecret},
+		Assurance:   authn.AssuranceSingle,
+		AuthTime:    p.clock.Now(),
+		BoundTenant: boundTenant,
+		Attributes:  principalAttributes(acct.Attributes, nil),
+	})
 }
 
 // checkRequiredClaims applies the standard-claim rules the library omits: exp, iat,

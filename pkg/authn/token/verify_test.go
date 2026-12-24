@@ -79,9 +79,11 @@ type vfySessions struct {
 	status   authn.SessionStatus
 	notFound bool
 	err      error
+	ids      []authn.SessionID
 }
 
-func (s *vfySessions) Status(_ context.Context, _ authn.SessionID) (authn.SessionStatus, error) {
+func (s *vfySessions) Status(_ context.Context, id authn.SessionID) (authn.SessionStatus, error) {
+	s.ids = append(s.ids, id)
 	switch {
 	case s.err != nil:
 		return authn.SessionStatus{}, s.err

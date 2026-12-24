@@ -7,8 +7,9 @@ stored in `authn_refresh_tokens`. Both are revoked through the login session
 they name, so the token side has no revocation surface of its own.
 
 The module `authn.token` delivers the token surface (`authn.Tokens`,
-exclusively) and registers as a credential-verifying backend for the bearer
-scheme (`authn.Verifier`, non-exclusively). It owns the signing and
+exclusively), the internal registration points `grant.Registrar` and
+`bearer.Registrar` (both exclusively), and registers as a credential-verifying
+backend for the bearer scheme (`authn.Verifier`, non-exclusively). It owns the signing and
 verification key set, loaded from the files the configuration names, and the
 refresh-token table; it publishes the public half of its keys as a JWK set.
 Its token signing, verification and JWK marshaling go through the JOSE library
@@ -93,6 +94,28 @@ The API is the package's godoc.
   would refuse an unknown key with a problem
   document, which an OAuth client sending `token_type_hint` or `scope` could
   not read, and the answer has to stay the RFC 6749 §5.2 body.
+- **A bearer credential with a registered prefix goes to its registrant before
+  any JWT parsing.** The module provides `bearer.Registrar` exclusively from
+  `pkg/authn/internal/bearer`; a module declares it in `Requires` and calls
+  `HandlePrefix` in its `Init`, and `Start` seals the table. `HandlePrefix`
+  panics outside the window `Migrate` opens, on a duplicate, when one prefix is
+  a prefix of another, and on a prefix outside
+  `^[a-z][a-z0-9]*(_[a-z0-9]+)*_$`. `Verify` checks the 8192-byte limit first,
+  then hands a credential with a registered prefix whole and unchanged to its
+  handler, with the peer address as `ClientInfo.IP` and an empty user agent;
+  the credential never enters JWT parsing. The handler's `Presented` skips the
+  JWT steps for the account snapshot (the account must be `Active`) and the
+  session step (with `check-session` on, the row must be active, a `service`
+  row, the presented account's, and carry the presented bound tenant), and
+  builds the `[client-secret]`, single-factor principal with `AuthTime` the
+  request time and the bound tenant from the row (or `Presented.BoundTenant`
+  when `check-session` is off). `authn.ErrTokenInvalid` denies at Info,
+  `authn.ErrUnavailable` is unavailable at Warn, any other error is unavailable
+  at Error; no error with an empty account or session is the same defect. A
+  credential without a registered prefix never reaches a handler, a read
+  before the seal dispatches nothing, and with no registrar a `spd_cs_`
+  credential is an invalid access token. The dispatch records nothing in
+  `authn.token.operations`, and no credential reaches a log line.
 - **The grant registration point takes other modules' grants in a window that
   spans `Init`.** The module provides `grant.Registrar` exclusively from
   `pkg/authn/internal/grant`: a module declares it in `Requires` and calls

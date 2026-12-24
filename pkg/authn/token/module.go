@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/bearer"
 	"github.com/vislake/speed/pkg/authn/internal/clock"
 	"github.com/vislake/speed/pkg/authn/internal/grant"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
@@ -58,9 +59,10 @@ var migrationsFS = func() fs.FS {
 
 func init() { core.ProcessRegistry.Register(Module()) }
 
-// Module is the descriptor a host registers. Tokens and the grant registrar are
-// delivered exclusively and Verifier non-exclusively; the stance is StateEnabled,
-// so a configuration the module cannot run on is an error from Prepare.
+// Module is the descriptor a host registers. Tokens, the grant registrar and
+// the bearer prefix registrar are delivered exclusively and Verifier
+// non-exclusively; the stance is StateEnabled, so a configuration the module
+// cannot run on is an error from Prepare.
 func Module() core.Module {
 	return core.Module{
 		Name: ModuleName,
@@ -79,6 +81,7 @@ func Module() core.Module {
 			{Token: (*authn.Tokens)(nil), Exclusive: true},
 			{Token: (*authn.Verifier)(nil)},
 			{Token: (*grant.Registrar)(nil), Exclusive: true},
+			{Token: (*bearer.Registrar)(nil), Exclusive: true},
 		},
 		Resources: []any{
 			schema(), settingsSchema(),
@@ -144,10 +147,12 @@ func Module() core.Module {
 			return p, nil
 		},
 
-		// Migrate opens the grant registration window, which Start seals.
+		// Migrate opens the grant and bearer prefix registration windows, which
+		// Start seals.
 		Migrate: func(_ context.Context, _ *core.Registry, instance any) error {
 			if p, ok := productOf(instance); ok {
 				p.openGrants()
+				p.openPrefixes()
 			}
 			return nil
 		},
@@ -194,11 +199,13 @@ func readerOf(reg *core.Registry) (config.Reader, error) {
 	return reader, nil
 }
 
-// start seals the grant registration table, probes the module's table and then
-// launches the refresh-token sweep: the probe comes first because New does not
-// touch the table, which a first start only has once the migration has run.
+// start seals the grant and bearer prefix registration tables, probes the
+// module's table and then launches the refresh-token sweep: the probe comes
+// first because New does not touch the table, which a first start only has once
+// the migration has run.
 func (p *product) start(ctx context.Context) error {
 	p.sealGrants()
+	p.sealPrefixes()
 	if err := p.probe(ctx); err != nil {
 		return err
 	}

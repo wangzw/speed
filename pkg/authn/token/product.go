@@ -18,6 +18,7 @@ import (
 
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/bearer"
 	"github.com/vislake/speed/pkg/authn/internal/clock"
 	"github.com/vislake/speed/pkg/authn/internal/grant"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
@@ -101,6 +102,14 @@ type product struct {
 	grantsPhase    grantPhase
 	grantsHandlers map[string]grant.Handler
 	grantsNames    []string
+
+	// prefixesMu guards the bearer prefix registration table and the phase of
+	// the window Migrate opens and Start seals.
+	prefixesMu     sync.Mutex
+	prefixesPhase  prefixPhase
+	prefixHandlers map[string]bearer.Handler
+	// prefixes is the read-only snapshot published at the seal; nil before it.
+	prefixes atomic.Pointer[map[string]bearer.Handler]
 
 	// cacheSlot holds the two read-through caches the verifying backend serves
 	// from, rebuilt when check-ttl changes.
