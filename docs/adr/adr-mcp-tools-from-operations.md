@@ -45,7 +45,7 @@ MCP 工具的列表与参数要来自导出的接口操作；一次工具调用�
 - 重放复制 MCP 请求的请求头，只去掉描述 MCP 消息本身的头与逐跳头；连接属性照搬；上下文只随 MCP 请求取消，不带它的值。
 - 重放继承 MCP 请求的接入端点：分派把它写进重放的上下文，访问记录据此把重放与直接到达的请求分开，限流据此让一次工具调用只计一次，记在 MCP 服务器所在端点名下（[ADR-ratelimit-dimension](adr-ratelimit-dimension.md)）。
 - 应答不是 2xx 时，工具结果标记为错误，文本是应答体。
-- 租户作用域的工具与目标端点由租户解析层解析租户的工具，都从令牌的限定租户取得租户，调用方不能点名租户（[ADR-authn-bound-tenant](adr-authn-bound-tenant.md)、REQ-programmatic-access-011）；把租户名写进重放的请求归租户解析模块：它交付一个写入接口，按选定的取法把名字写到取法读它的位置。
+- 租户作用域的工具与目标端点由租户解析层解析租户的工具，都从身份的限定租户取得租户，调用方不能点名租户（[ADR-authn-bound-tenant](adr-authn-bound-tenant.md)、REQ-programmatic-access-011）；把租户名写进重放的请求归租户解析模块：它交付一个写入接口，按选定的取法把名字写到取法读它的位置。
 - 导出的 operation 的形态不能成为工具时（参数在请求头或 cookie 里、请求体不是 JSON、成功应答既不是 JSON 也不是无体），启动失败；具体判据的穷举清单由 [design-mcp](../design/modules/design-mcp.md) 拥有。
 - 工具清单的构造与按装配的筛选放进纯包 `pkg/mcp/manifest`：`Build` 从 `http.Spec` 片段、已声明的端名与解析租户的端名建出各服务器的工具、成功媒体类型与租户寻址标记，`FilterForOffering` 按装配能提供的租户能力去掉租户寻址的工具。`pkg/mcp` 的 `Init` 与 `Start` 调用它，离线生成工具清单的构建工具也调用它；它不读注册表、不取能力、不碰生命周期、不在 import 时登记模块；`ErrUnsupportedOperation` 与 `ErrToolConflict` 由它声明并构造，`pkg/mcp` 以同一错误值转出，运行期的日志仍由 `pkg/mcp` 写出。工具构造与清单因而只有一份实现。
 

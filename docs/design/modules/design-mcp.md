@@ -512,7 +512,7 @@ JSON-RPC 错误的 HTTP 状态码：`-32020`、`-32022` 与 `-32602` 为 400，�
 
 ### 对宿主的要求
 
-- **命令点名 `mcp` 与入口模块。** 要提供租户寻址的工具（含 `tenants` 作用域与目标端点解析租户的 operation），命令同时纳入租户解析模块与交付 `tenant.NameResolver` 的租户名册，且选定的取法支持写入；解析模块交付 `tenant.EndpointTenancy`，mcp 据它认出目标端点解析租户的操作。内建的 `header`、`subdomain` 与 `path` 都实现写入，但 `path` 只能替换配置的 `path-index` 段。`Start` 对每个租户寻址工具探测选定的 `Addresser`：路径不带租户段、而 `path` 取法会改写非租户段的工具（例如收件箱读取）从服务器去掉并写一行 Warn；部署要提供这些工具须选 `header` 或 `subdomain` 取法。调用这些工具的令牌要带限定租户：授权码由用户在同意页选定，令牌交换由宿主的挂钩给出（见 [authn-authorize](authn/design-authn-authorize.md) 与 [authn-workload](authn/design-authn-workload.md)）。
+- **命令点名 `mcp` 与入口模块。** 要提供租户寻址的工具（含 `tenants` 作用域与目标端点解析租户的 operation），命令同时纳入租户解析模块与交付 `tenant.NameResolver` 的租户名册，且选定的取法支持写入；解析模块交付 `tenant.EndpointTenancy`，mcp 据它认出目标端点解析租户的操作。内建的 `header`、`subdomain` 与 `path` 都实现写入，但 `path` 只能替换配置的 `path-index` 段。`Start` 对每个租户寻址工具探测选定的 `Addresser`：路径不带租户段、而 `path` 取法会改写非租户段的工具（例如收件箱读取）从服务器去掉并写一行 Warn；部署要提供这些工具须选 `header` 或 `subdomain` 取法。调用这些工具的令牌要带限定租户：授权码的限定由用户在同意页选定；令牌交换与[服务密钥](../../glossary.md)得来的访问，限定在承接账户或[服务账户](../../glossary.md)所属的租户（见 [authn-authorize](authn/design-authn-authorize.md)、[authn-workload](authn/design-authn-workload.md) 与 [authn-serviceaccount](authn/design-authn-serviceaccount.md)）。
 - **服务器所在的端点受认证网关守卫。** MCP 客户端靠网关的 401 开始授权（REQ-programmatic-access-007）。本模块不核对这一条：不受守卫的端点上，不带凭据的请求也能列出工具，调用在重放时由目标端点拒绝。
 - **服务器挂在专用的端点上，MCP 才是单独的限流单元。** 服务器与导出的 operation 在同一个端点上时，工具调用与直接调用落进同一份计数（见限流的记账）。
 - **服务器所在的端点受配额层守卫，协议消息才受限。** 不受守卫时，只有重放在目标端点的配额层计数，`initialize`、`tools/list` 与没有走到重放的工具调用都不计数（见限流的记账）。

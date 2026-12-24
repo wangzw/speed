@@ -1,6 +1,6 @@
 # authn
 
-本[功能目录](../../../glossary.md)是身份系统的实现：网关在请求链上认定每个请求的调用方，账户、登录、会话、令牌、授权码、工作负载身份、多因素、企业 SSO、冒充与邀请各自交付一件认证能力。它只回答“调用方是谁”，授权、租户成员资格的请求期判定与响应体结构都由别的模块承担。读职责清单前应持有的一句话心智模型：网关是请求链上唯一盖章的层，其余各子包只把事实交出来。
+本[功能目录](../../../glossary.md)是身份系统的实现：网关在请求链上认定每个请求的调用方，账户、登录、会话、令牌、[服务账户](../../../glossary.md)、授权码、工作负载身份、多因素、企业 SSO、冒充与邀请各自交付一件认证能力。它只回答“调用方是谁”，授权、租户成员资格的请求期判定与响应体结构都由别的模块承担。读职责清单前应持有的一句话心智模型：网关是请求链上唯一盖章的层，其余各子包只把事实交出来。
 
 第一遍按顺序读的节是职责（含设计原则与非职责）、术语表、外部接口契约、依赖、UML 图、核心数据结构、核心算法与流程；其中术语表与依赖的模块清单以查阅为主。错误与失败语义、并发与事务边界是最后自检的节，扩展点与实现状态在主体之后回看。
 
@@ -13,12 +13,12 @@
 - **网关**：在端点的中间件链上认定每个请求的调用方：取出凭据，交给整条认领它的校验后端，把回答收口成放行，或经入口模块的错误响应入口写出的一次拒绝响应；放行时把盖章后的身份与访问级别写进请求上下文，供链上其余各层与 handler 取用。
 - **校验后端的接口与身份的结构**：定义校验后端与网关之间的契约（凭据的结构、判决的结构、后端声明自己认领的载体与可交出的账户命名空间的途径）以及身份的类型化字段；网关据此逐项核对后盖章，链上其余各层据此读取身份。
 - **路由访问级别的登记接口**：受理豁免、可选认证与可冒充的登记，并在请求期按（方法，路径）判定本次请求命中哪一级，把结果交给网关收口。
-- **账户存储**：在自己的事务里读写账户、标识、联系方式预留、外部身份绑定、成员关系、口令凭据、服务密钥与失败退避：注册建号一次写入账户、标识、口令凭据与邮箱未证明预留，预留的插入以 `(kind, value)` 唯一索引仲裁地址占用，口令凭据供登录校验。
+- **账户存储**：在自己的事务里读写账户、标识、联系方式预留、外部身份绑定、成员关系、口令凭据与失败退避：注册建号一次写入账户、标识、口令凭据与邮箱未证明预留，预留的插入以 `(kind, value)` 唯一索引仲裁地址占用，口令凭据供登录校验。
 - **自助注册**：匿名的用户名加口令注册路由一次写入账户、用户名标识、口令凭据与邮箱未证明预留；预留的插入以 `(kind, value)` 唯一索引仲裁地址占用；注册后的登录与邮箱验证时机、未验证账户的能力限制见 REQ-signup-024 与 REQ-signup-025。首登开户与邀请受理同样在建号前取得一个合法用户名，没有合法用户名不建账户；用户名的格式与保留字判据归 [design-authn-account](design-authn-account.md)。未验证的判定对管理员预置与导入写出的账户同样成立，判定与创建路径无关。
 - **登录**：驱动多种登录方式共用的多步流程，终态是签发一份登录会话或一枚令牌。
 - **登录会话、访问令牌与刷新令牌**：签发、校验、轮换与撤销它们，使请求链上的凭据可被认定、可被按账户批量撤销。
 - **多因素、企业 SSO 与短信验证码**：多因素按已证明的因素种类合成保障等级并统一调度第二因素；企业 SSO 完成 SAML 与 OIDC 登录；短信验证码按用途签发、校验并一次性消费。
-- **浏览器之外的调用方取得访问**：客户端程序经用户在浏览器里的批准，取得代表该用户的令牌；工作负载以受信签发方为它签发的身份令牌，换取服务账户的短期令牌（REQ-programmatic-access-001、REQ-programmatic-access-008）。
+- **浏览器之外的调用方取得访问**：客户端程序经用户在浏览器里的批准，取得代表该用户的令牌；工作负载以受信签发方为它签发的身份令牌，换取服务账户的短期令牌（REQ-programmatic-access-001、REQ-programmatic-access-008）；工具以服务账户的[服务密钥](../../../glossary.md)换取访问令牌，或把密钥作为 `bearer` 凭据直接出示（REQ-service-account-019、REQ-service-account-020）。以服务账户取得的访问都限定在它所属的租户（[ADR-authn-service-account-tenant](../../../adr/adr-authn-service-account-tenant.md)）。服务账户与服务密钥由可选的模块 `authn.serviceaccount` 交付，装配里没有它就没有这项能力（[ADR-authn-service-account-module](../../../adr/adr-authn-service-account-module.md)）。
 - **冒充**：受理冒充的发起，写下一条限定租户、有期限的记录，并在装配期与请求期执行结构性限制。
 - **对授权的接口与可选的管理面**：认证与授权之间的接口（判定接口、成员关系的只读接口、账户生命周期钩子与变更事件），authn 在管理面动作与冒充发起处经判定接口取得裁决，判定接口缺席即全拒；成员关系经只读接口供授权判定取用；账户状态变化时经钩子与变更事件让授权同步自己的状态；可选的管理面读写成员关系、因素、会话与冒充记录。
 
@@ -36,7 +36,8 @@
 | [design-authn-sms](design-authn-sms.md) | 短信验证码 |
 | [design-authn-mfa](design-authn-mfa.md) | 因素、多因素编排、保障等级的合成、加强认证、找回 |
 | [design-authn-session](design-authn-session.md) | 登录会话、期限、cookie 与跨源检查、撤销 |
-| [design-authn-token](design-authn-token.md) | 访问令牌、刷新令牌、签名密钥、服务账户、grant 登记点 |
+| [design-authn-token](design-authn-token.md) | 访问令牌、刷新令牌、签名密钥、grant 登记点、`bearer` 凭据的前缀登记点 |
+| [design-authn-serviceaccount](design-authn-serviceaccount.md) | 服务账户的建立与归属、服务密钥的签发与撤销、换令牌与直接出示两种用法、服务账户与密钥的管理路由 |
 | [design-authn-authorize](design-authn-authorize.md) | 授权端点、同意接口、客户端、授权码的兑换、授权服务器与受保护资源的元数据 |
 | [design-authn-workload](design-authn-workload.md) | 工作负载签发方、令牌交换、承接挂钩 |
 | [design-authn-sso](design-authn-sso.md) | 企业 SSO 的提供方、域、SAML（[REF-saml2](../../../references.md)）与企业 OIDC（[REF-openid-connect-core](../../../references.md)） |
@@ -67,10 +68,10 @@
 
 下列各条例举本功能目录不承担的事，归属的判据见上文。
 
-- **不做授权判定；做认定的中间件层，即网关，从不写 403。** 本功能目录回答“调用方是谁”，“这个调用方能不能做这件事”归授权（[authz.guard](../design-authz.md)），它另立，以中间件或 handler 内的判定接入，取用写进上下文的身份。authn 自己的路由处理器作为它自己资源的所有者，只在转述认证之外的策略的拒绝时写 403，集合封闭：`forbidden`（判定接口的拒绝）、`method-disabled`（被全局设置关闭的登录方式）、`account-unavailable`（外部登录路径上账户不可用）、`impersonation-restricted`（冒充发起的限制，以及管理面在冒充身份上的兜底）、`factor-not-seasoned`（冒充发起与管理员重置时，发起者名下没有启用已满规定时长的非短信因素）、`contact-required`（未验证账户的人类写与冒充发起）、`human-verification-required`（部署要求人机验证而发送缺少有效的一次性证明）。其余认证强度不足，即重新认证能解的，都是 401 加强认证挑战（[ADR-authn-scope](../../../adr/adr-authn-scope.md)、[design-authn-failure](design-authn-failure.md)）。
+- **不做授权判定；做认定的中间件层，即网关，从不写 403。** 本功能目录回答“调用方是谁”，“这个调用方能不能做这件事”归授权（[authz.guard](../design-authz.md)），它另立，以中间件或 handler 内的判定接入，取用写进上下文的身份。authn 自己的路由处理器作为它自己资源的所有者，只在转述认证之外的策略的拒绝时写 403，集合封闭：`forbidden`（判定接口的拒绝）、`method-disabled`（被全局设置关闭的登录方式）、`account-unavailable`（外部登录路径上账户不可用）、`impersonation-restricted`（冒充发起的限制，以及管理面在冒充身份上的兜底）、`factor-not-seasoned`（冒充发起与管理员重置时，发起者名下没有启用已满规定时长的非短信因素）、`contact-required`（未验证账户的人类写与冒充发起）、`secret-escalation`（签发服务密钥时签发者的权限不覆盖目标服务账户的权限）、`human-verification-required`（部署要求人机验证而发送缺少有效的一次性证明）。其余认证强度不足，即重新认证能解的，都是 401 加强认证挑战（[ADR-authn-scope](../../../adr/adr-authn-scope.md)、[design-authn-failure](design-authn-failure.md)）。
 - **不判定请求期的租户成员资格。** 成员关系的事实归本功能目录，请求期的判定在 tenant 目录的 `tenant.admission`（[ADR-tenant-admission](../../../adr/adr-tenant-admission.md)）。authn 的任何子包都不 import `pkg/tenant`。
 - **不为身份附加角色、权限与租户。** 身份只回答“谁”；角色按（账户，租户）绑定，归 `authz.policy`（冒充限定的租户范围是唯一例外，它限定的是一次冒充）。
-- **网关不实现、不解释任何凭据。** 口令表、登录会话、访问令牌与服务密钥各是一个校验后端，住在自己的子包里；网关取凭据的原文交给整条认领它的后端，连 `Basic` 也由认领它的后端自己解码；根包不认识其中任何一种。
+- **网关不实现、不解释任何凭据。** 口令表、登录会话与访问令牌各是一个校验后端，住在自己的子包里；直接出示的服务密钥不是独立的校验后端，由认领 `bearer` 的令牌后端按前缀转交给 `authn.serviceaccount` 校验（[ADR-authn-service-secret-presentation](../../../adr/adr-authn-service-secret-presentation.md)）；网关取凭据的原文交给整条认领它的后端，连 `Basic` 也由认领它的后端自己解码；根包不认识其中任何一种。
 - **网关只从 `Authorization` 头与被某个校验后端认领的 cookie 取凭据。** 请求体、查询串与其他请求头不是凭据来源：中间件读一次请求体就把它耗掉了，handler 里的请求体绑定随后读到的是一个已耗尽的请求体，而调用方送出的请求体是完整的。登录与令牌端点的处理器读取自己的请求体，不在这条约束之内。
 - **不定义响应体的结构。** 本功能目录决定拒绝的状态码与必要的响应头，拒绝响应经入口模块的 `Fail` 写出，结构由入口模块的默认结构或交付 `ErrorResponder` 的模块决定（见 [http](../http/design-http.md)）。
 - **不提供配置式的豁免、可选认证与可冒充清单。** 这些登记只来自代码：一条命令行参数不该能改变哪些路径不需要认证、哪些路径可以匿名、哪些路径放行冒充身份（[ADR-authn-exemption](../../../adr/adr-authn-exemption.md)）。
@@ -89,7 +90,7 @@
 
 | 术语 | 英文 | 适用范围 | 定义 |
 |---|---|---|---|
-| 账户 | account | authn 模块的设计文档及引用其事实的 web、starters 设计文档 | 全局的认证主体，由不可变、不复用的账户标识 `AccountID` 指称；可属于多个租户。口令表中的主体取形如 `static.<名>` 的账户标识，没有账户记录，也没有成员关系。 |
+| 账户 | account | authn 模块的设计文档及引用其事实的 web、starters 设计文档 | 全局的认证主体，由不可变、不复用的账户标识 `AccountID` 指称；用户账户可属于多个租户，服务账户恰属于一个租户。口令表中的主体取形如 `static.<名>` 的账户标识，没有账户记录，也没有成员关系。 |
 | 成员关系 | membership | authn 模块的设计文档及引用其事实的 web、starters 设计文档 | 账户与租户之间的一行关系，带状态，状态的零值是暂停。它回答“这个账户是不是这个租户的成员”，不含角色；角色归 `authz.policy`。 |
 | 登录会话 | login session | authn 模块的设计文档及引用其事实的 web、starters 设计文档 | 数据库里的服务端记录，加 cookie 或令牌作载体，是唯一的撤销通道。始终带“登录”二字，与 GORM 的数据库会话分开。 |
 | 访问令牌 | access token | authn 模块的设计文档及引用其事实的 web、starters 设计文档 | 携带身份事实、短期有效的 JWT（[REF-rfc7519](../../../references.md)）。与 `core.Token` 区分：`core.Token` 在本功能目录的文档里一律写作功能标识。 |
@@ -134,6 +135,7 @@ func (Identity) Account() AccountID
 func (Identity) Actor() AccountID
 func (Identity) Impersonating() bool              // Actor() != Account()
 func (Identity) Key() string                      // 责任键，恒等于 string(Actor())
+func (Identity) ActorKind() AccountKind           // 实际操作者的账户种类，由方式集推出
 func (Identity) Session() SessionID
 func (Identity) Methods() []Method                // 副本
 func (Identity) Assurance() Assurance
@@ -156,6 +158,8 @@ func FromContext(ctx context.Context) (Identity, bool) // 无回退
 **`Account()` 与生效主体是同一个值，不设两个字段**：它是授权与审计把这次请求当作“谁的请求”的账户，冒充时就是被冒充者。`Actor()` 是实际操作者，不冒充时与 `Account()` 相同。身份是单一的，没有第二份“被冒充者身份”：下游每一层读哪一个账户由方法名显式给出。
 
 **责任键 `Key()` 的取值恒为 `string(Actor())`，这条定义只写在这里。** 限流按真正动手的人计数，冒充不占用被冒充者的额度，也借不到许多个账户的许多个桶；审计的行动者列记真正动手的人，归责不落到被冒充者头上。下游（`ratelimit`、`audit/journal`、`settings` 的 `actor` 参数）不透明地使用它，不重复这条定义、也不解析它的内部结构：值不含 `/`，零值身份的责任键是空串。`Subject()` 与 `Owner()` 不存在：后端主体空间里的名字不是身份的一部分。
+
+**`ActorKind()` 由方式集推出，不是身份的字段。** 方式集含 `client-secret` 或 `workload` 时它是 `KindService`：这样的方式集只出自服务密钥与工作负载交换，登录对任何来源都拒绝服务账户；其余非零身份是 `KindUser`，口令表主体也在此列；零值身份是空串。冒充身份的方式集取自发起者自己的会话（[design-authn-impersonation](design-authn-impersonation.md)），结果因此是实际操作者的种类。审计在受理时取它，写下实际操作者的种类（[design-audit](../audit/design-audit.md) 的审计行的补全）。
 
 **`FromContext` 无回退，注入口不导出，写入方是一份封闭名单。** 这一对约定与 [log](../design-log.md) 的形态反着来（[ADR-log-context](../../../adr/adr-log-context.md)、[ADR-authn-identity](../../../adr/adr-authn-identity.md)）。
 
@@ -267,13 +271,14 @@ type Requirement struct {
 |---|---|
 | 只有运营口令表与 Basic | `authn.gate`、`authn.static`（不需要 db、kv、settings） |
 | 浏览器应用：口令加 TOTP（[REF-rfc6238](../../../references.md)） | `authn.gate`、`authn.mount`、`authn.account`、`authn.session`、`authn.login`、`authn.login.password`、`authn.mfa`、`authn.mfa.totp`，另加 `tenant.resolve` 与 `tenant.admission` |
-| 加 API 令牌与服务账户 | 再加 `authn.token` |
+| 加 API 令牌 | 再加 `authn.token` |
+| 服务账户 | 在 `authn.token` 之上再加 `authn.serviceaccount`；宿主交付审计的实现，管理路由要 `Decider`，签发密钥要 `ServiceSecretPolicy`（`authz.policy` 交付） |
 | 企业 SSO | 再加 `authn.sso` 与 `authn.sso.oidc` 或 `authn.sso.saml` |
 | 短信登录与短信因素 | 再加 `authn.sms`、`sms.budget`、`sms.aliyun`（或 `sms.tencent`）、`authn.login.sms`、`authn.mfa.sms` |
 | 社交登录、通行密钥 | 再加 `authn.login.google` 等、`authn.mfa.webauthn` |
 | 冒充与管理面 | 再加 `authn.impersonation`、`authn.admin`；宿主交付 `Decider` 与审计的实现；`tenant.admission` 是 `authn.impersonation` 的必需依赖，`authn.mfa` 也必须在场 |
 | 命令行工具与 MCP 客户端代表用户调用 | 在浏览器应用与 `authn.token` 之上再加 `authn.authorize`；配置里登记客户端 |
-| CI 作业等工作负载调用 | 在 `authn.token` 之上再加 `authn.workload`；宿主交付 `WorkloadResolver`，配置里声明签发方 |
+| CI 作业等工作负载调用 | 在 `authn.serviceaccount` 之上再加 `authn.workload`；宿主交付 `WorkloadResolver`，配置里声明签发方 |
 
 ### 对外接口
 
@@ -283,7 +288,7 @@ type Requirement struct {
 - 人机验证证明的哨兵是对外接口：`ErrHumanVerificationRequired` 答 403 `human-verification-required`，`ErrHumanProofTooLong` 答 400 `bad-request`，`ErrUnavailable` 答 503。`ErrHumanVerificationRequired` 与 `ErrHumanProofTooLong` 是一次被拒的证明，`ErrUnavailable` 是提供方或其存储不可用，按故障处理；`ErrInvalidArgument` 不表示证明被拒。
 - 网关层在链上代表的功能标识：中间件的 `Provides` 与描述符里的交付声明同为 `(*Gate)(nil)`，别的模块据它排序，取值与它所属的阶段属于对外接口，改动它是破坏性变更。
 - 判定接口、成员关系的只读接口、账户生命周期钩子与事件名，这些是授权功能目录依赖的接口（[authz.guard](../design-authz.md) 与 `authz.policy`；见 [design-authn-admin](design-authn-admin.md)、[design-authn-events](design-authn-events.md)）。
-- 下列根包接口的方法集属于对外接口，加方法与改签名对取用它们的模块、实现了它们的宿主即是不兼容变更：`Tokens` 与 `ClaimsContributor`（[design-authn-token](design-authn-token.md)）、`SMSCodes`（[design-authn-sms](design-authn-sms.md)）、`SSOProviders`（[design-authn-sso](design-authn-sso.md)）、`LoginMethodSwitch`（[design-authn-login](design-authn-login.md)）、`Impersonation`（[design-authn-impersonation](design-authn-impersonation.md)）、`Decider`（[design-authn-admin](design-authn-admin.md)）、`HumanVerifier`（[design-authn-config](design-authn-config.md)）、`Signups`、`SignupVerification`（[design-authn-account](design-authn-account.md)）、`WorkloadResolver`（[design-authn-workload](design-authn-workload.md)）与 `EmailCodeSender`；各自的字段、取值集合与取用方式由各自的模块文档承载。
+- 下列根包接口的方法集属于对外接口，加方法与改签名对取用它们的模块、实现了它们的宿主即是不兼容变更：`Tokens` 与 `ClaimsContributor`（[design-authn-token](design-authn-token.md)）、`SMSCodes`（[design-authn-sms](design-authn-sms.md)）、`SSOProviders`（[design-authn-sso](design-authn-sso.md)）、`LoginMethodSwitch`（[design-authn-login](design-authn-login.md)）、`Impersonation`（[design-authn-impersonation](design-authn-impersonation.md)）、`Decider`（[design-authn-admin](design-authn-admin.md)）、`HumanVerifier`（[design-authn-config](design-authn-config.md)）、`Signups`、`SignupVerification`（[design-authn-account](design-authn-account.md)）、`WorkloadResolver`（[design-authn-workload](design-authn-workload.md)）、`ServiceAccounts`、`ServiceSecretPolicy`（[design-authn-serviceaccount](design-authn-serviceaccount.md)）与 `EmailCodeSender`；各自的字段、取值集合与取用方式由各自的模块文档承载。
 
 `Gate` 与 `Verifier` 是宿主可以预置自己实现的接口：对它们加方法或改签名，对预置了自己实现的宿主是不兼容变更。`Key()` 的签名不变而取值随责任键的定义而定，编译通过的调用方因此在取值变化时静默得到新值，变化必须带破坏性变更的标注。
 
@@ -298,12 +303,13 @@ type Requirement struct {
 | `authn/gate` | `authn.gate` | `Gate` | 是 | 无；`log.Logger`（○，使脱敏规则在 `New` 里登记） | `http.Router`、全部 `Verifier`、`ScopeGuard` ○、`observability.MeterProvider` ○ | 无 |
 | `authn/mount` | `authn.mount` | 内部 `mount.Mounter` | 是 | `Gate` | `http.Router`；读 `authn.gate` 的路由挂载键 | 无 |
 | `authn/static` | `authn.static` | `Verifier`（认领 `basic`） | 否 | 无 | `settings.Store` ○；失败退避恒在进程内，不取 db 的 `Throttle` | 无 |
-| `authn/account` | `authn.account` | `Accounts`、`AccountAdmin`、`Passwords`、`Memberships`、`Throttle`、`Signups`、`SignupVerification` | 各自是 | `db.Database` | `settings.Store` ○、`event.Bus` ○、`outbox.Outbox` ○、`audit.Audit` ○、全部 `AccountLifecycle` | `authn_accounts`、`authn_identifiers`、`authn_pending_contacts`、`authn_external_identities`、`authn_memberships`、`authn_password_credentials`、`authn_service_secrets`、`authn_throttles` |
+| `authn/account` | `authn.account` | `Accounts`、`AccountAdmin`、`Passwords`、`Memberships`、`Throttle`、`Signups`、`SignupVerification` | 各自是 | `db.Database` | `settings.Store` ○、`event.Bus` ○、`outbox.Outbox` ○、`audit.Audit` ○、全部 `AccountLifecycle` | `authn_accounts`、`authn_identifiers`、`authn_pending_contacts`、`authn_external_identities`、`authn_memberships`、`authn_password_credentials`、`authn_throttles` |
 | `authn/emailcode` | `authn.emailcode` | `EmailCodeSender`、`EmailResetCodeSender` | 是 | `mail.Sender` | `i18n.Localizer` | 无 |
 | `authn/session` | `authn.session` | `Sessions`；`Verifier`（认领会话 cookie）；`AccountLifecycle` | `Sessions` 是 | `db.Database`、`mount.Mounter`、`Accounts` | `Impersonation` ○、`settings.Store` ○、`event.Bus` ○ | `authn_sessions` |
-| `authn/token` | `authn.token` | `Tokens`；`Verifier`（认领 `bearer`）；内部 `grant.Registrar` | `Tokens` 与 `grant.Registrar` 是 | `db.Database`、`mount.Mounter`、`Accounts`、`Sessions`、`Passwords`、`Throttle` | `Impersonation` ○、全部 `ClaimsContributor`、`settings.Store` ○、`event.Bus` ○、`audit.Audit` ○ | `authn_refresh_tokens` |
+| `authn/token` | `authn.token` | `Tokens`；`Verifier`（认领 `bearer`）；内部 `grant.Registrar` 与 `bearer.Registrar` | `Tokens`、`grant.Registrar` 与 `bearer.Registrar` 是 | `db.Database`、`mount.Mounter`、`Accounts`、`Sessions` | `Impersonation` ○、全部 `ClaimsContributor`、`settings.Store` ○、`event.Bus` ○、`audit.Audit` ○ | `authn_refresh_tokens` |
 | `authn/authorize` | `authn.authorize` | 无（挂授权端点、同意接口与两份元数据，向令牌端点登记授权码） | — | `mount.Mounter`、`grant.Registrar`、`kv.KV`、`Sessions`、`Tokens`、`Accounts`、`Memberships` | `http.Router`、`Gate`、`TenantNameResolver` ○、`TenantDirectory` ○、`settings.Store` ○、`audit.Audit` ○、`log.Logger` ○ | 无 |
-| `authn/workload` | `authn.workload` | 无（向令牌端点登记令牌交换） | — | `grant.Registrar`、`WorkloadResolver`、`Accounts`、`Sessions`、`Tokens` | `settings.Store` ○、`audit.Audit` ○ | 无 |
+| `authn/workload` | `authn.workload` | 无（向令牌端点登记令牌交换） | — | `grant.Registrar`、`WorkloadResolver`、`ServiceAccounts`、`Sessions`、`Tokens` | `settings.Store` ○、`audit.Audit` ○ | 无 |
+| `authn/serviceaccount` | `authn.serviceaccount` | `ServiceAccounts`；`AccountLifecycle`；另挂服务账户的管理路由，向令牌端点登记 `client_credentials`，向令牌后端登记密钥前缀 | `ServiceAccounts` 是 | `db.Database`、`mount.Mounter`、`Accounts`、`AccountAdmin`、`Memberships`、`Sessions`、`Tokens`、`grant.Registrar`、`bearer.Registrar`、`Throttle`、`SignupVerification`、`audit.Audit` | `Decider` ○（缺席即全拒）、`ServiceSecretPolicy` ○（缺席即拒绝签发）、`settings.Store` ○、`event.Bus` ○、`TenantNameResolver` ○、`log.Logger` ○ | `authn_service_secrets`、特性 `authn.serviceaccount` |
 | `authn/login` | `authn.login` | `LoginMethodSwitch` | 是 | `mount.Mounter`、`kv.KV`、`Accounts`、`AccountAdmin`、`Passwords`、`Memberships`、`Throttle`、`Sessions`、`MFA`、`HumanVerifier`、`Signups`、`SignupVerification` | 全部 `LoginMethod`、`Tokens` ○、`SMSCodes` ○、`EmailCodeSender` ○、`EmailResetCodeSender` ○、`SSOProviders` ○、`Provisioner` ○、`settings.Store` ○、`audit.Audit` ○、`event.Bus` ○ | 无 |
 | `authn/login/password` | `authn.login.password` | `LoginMethod` | 否 | `Passwords`、`Throttle` | 无 | 无 |
 | `authn/login/sms` | `authn.login.sms` | `LoginMethod` | 否 | `SMSCodes`、`Accounts` | 无 | 无 |
@@ -320,7 +326,7 @@ type Requirement struct {
 | `authn/sso/saml` | `authn.sso.saml` | `LoginMethod`、`SSOMetadataRefresher` | 否 | `SSOProviders`、`mount.Mounter` | `settings.Store` ○、`event.Bus` ○、`audit.Audit` ○ | 无 |
 | `authn/sso/oidc` | `authn.sso.oidc` | `LoginMethod` | 否 | `SSOProviders` | `settings.Store` ○、`event.Bus` ○、`audit.Audit` ○ | 无 |
 | `authn/impersonation` | `authn.impersonation` | `Impersonation` | 是 | `db.Database`、`mount.Mounter`、`Sessions`、`Accounts`、`Memberships`、`MFA`、`audit.Audit`、`ScopeGuard`、`SignupVerification` | `Decider` ○（缺席即全拒）、`Tokens` ○、`settings.Store` ○、`event.Bus` ○ | `authn_impersonations` |
-| `authn/admin` | `authn.admin` | 无（只挂 `/api/v1/system/auth/*`、`/api/v1/system/tenants/*` 下的冒充记录与 `/api/v1/tenants/*` 下的路由） | — | `mount.Mounter`、`Accounts`、`AccountAdmin`、`Memberships`、`SignupVerification`、`audit.Audit` | `Sessions` ○、`MFA` ○、`SSOProviders` ○、全部 `SSOMetadataRefresher`、`Impersonation` ○、`Tokens` ○、`Decider` ○（缺席即全拒）；每组路由随对应能力在场、且该组声明的配置门（如有）打开才挂，SSO 提供方组的配置门是 `authn.admin.sso.enabled`（缺省关闭） | 无 |
+| `authn/admin` | `authn.admin` | 无（只挂 `/api/v1/system/auth/*`、`/api/v1/system/tenants/*` 下的冒充记录与 `/api/v1/tenants/*` 下的路由） | — | `mount.Mounter`、`Accounts`、`AccountAdmin`、`Memberships`、`SignupVerification`、`audit.Audit` | `Sessions` ○、`MFA` ○、`SSOProviders` ○、全部 `SSOMetadataRefresher`、`Impersonation` ○、`TenantNameResolver` ○、`Decider` ○（缺席即全拒）；每组路由随对应能力在场、且该组声明的配置门（如有）打开才挂，SSO 提供方组的配置门是 `authn.admin.sso.enabled`（缺省关闭） | 无 |
 | `authn/profile` | `authn.profile` | 无（只挂 `B/me` 的两条路由） | — | `mount.Mounter`、`Accounts`、`AccountAdmin`、`MFA`、`SignupVerification` | `settings.Store` ○、`audit.Audit` ○ | 无 |
 | `authn/invite` | `authn.invite` | `Invites`、`InvitationRevoker` | 是 | `db.Database`、`mount.Mounter`、`kv.KV`、`Accounts`、`Memberships`、`audit.Audit`、`SignupVerification` | `Decider` ○（缺席即全拒）、`settings.Store` ○、`event.Bus` ○、`InviteNotifier` ○、`TenantNameResolver` ○、`TenantStateResolver` ○、`log.Logger` ○ | `authn_invitations`、特性 `authn.invitations` |
 
@@ -348,7 +354,7 @@ type Requirement struct {
 
 租户准入层不在本表：它是 `pkg/tenant` 下的模块 `tenant.admission`，排他交付定序锚点 `tenant.Admission` 与根包的 `ScopeGuard`，方向是它 import 本功能目录的根包（[design-tenant-admission](../tenant/design-tenant-admission.md)）。登录引擎把两块内容放在 `pkg/authn/login/internal` 下：`resolve` 把 `Proof` 解析成账户（开户、绑定、并入外部身份），`selfservice` 挂账户凭据自助路由；两者不登记模块，只被登录引擎构造与调用（[design-authn-login](design-authn-login.md)）。
 
-**排他与并立。** 排他的是“必须恰有一个”的功能；并立的是可以有零个到多个、由使用方在 `Init` 里 `ResolveAll` 取用的功能。并立功能的集合是封闭的：`Verifier`、`LoginMethod`、`Factor`、`SSOMetadataRefresher`、`AccountLifecycle`、`ClaimsContributor`，各自一个模块，一律不排他、不局部违反；其余功能都排他，包括租户准入层交付的 `ScopeGuard` 与人机验证闸交付的 `HumanVerifier`。判定接口 `Decider`（排他）与首登开户钩子 `Provisioner`（非排他）由宿主或 `authz.guard` 交付，取用方一律以可选取用对待。工作负载的承接挂钩 `WorkloadResolver`（排他）只由宿主交付，`authn.workload` 把它写进 `Requires`。
+**排他与并立。** 排他的是“必须恰有一个”的功能；并立的是可以有零个到多个、由使用方在 `Init` 里 `ResolveAll` 取用的功能。并立功能的集合是封闭的：`Verifier`、`LoginMethod`、`Factor`、`SSOMetadataRefresher`、`AccountLifecycle`、`ClaimsContributor`，各自一个模块，一律不排他、不局部违反；其余功能都排他，包括租户准入层交付的 `ScopeGuard` 与人机验证闸交付的 `HumanVerifier`；例外是一类根包接口：交付方不声明排他，取用方取注册表解析到的那一个，例如首登开户钩子 `Provisioner` 与签发服务密钥的防提权判定 `ServiceSecretPolicy`。判定接口 `Decider`（排他）与 `Provisioner` 由宿主或 `authz.guard` 交付，`ServiceSecretPolicy` 由 `authz.policy` 或宿主交付，取用方一律以可选取用对待。工作负载的承接挂钩 `WorkloadResolver`（排他）只由宿主交付，`authn.workload` 把它写进 `Requires`。
 
 **`Requires` 只写排他功能与 `db.Database`，从不写非排他功能**（[ADR-authn-wiring](../../../adr/adr-authn-wiring.md)）。排他功能不被依赖闭包展开，宿主漏点名即在任何实例构造之前报 `core.ErrMissingProvider`，早于迁移；非排他功能写进 `Requires` 会让闭包替宿主纳入并强制启动它们，命令树上的逐个列举因此失效。取日志、设置、事件、审计的需求写 `Optional: true`：缺席合法，在场时仍参与构造排序，使脱敏规则能在 `New` 里先于任何 logger 绑定登记。网关的 `Requires` 只有 `log.Logger` 与时钟的可选声明；网关不依赖 db，不挂业务路由。
 
@@ -357,7 +363,8 @@ type Requirement struct {
 - `authn.impersonation` 与 `authn.admin` 把 `audit.Audit` 当必需：装配里没有审计即启动失败。强制档审计在动作之前写，写不成功则动作不执行（[design-authn-events](design-authn-events.md)）。
 - `authn.impersonation` 把 `ScopeGuard` 与 `MFA` 当必需：没有租户准入层的装配里冒充无法限定在一个租户内，没有因素编排的装配里没有任何账户满足发起者的强认证要求。
 - `authn.login` 把 `MFA` 当必需：库里有账户已登记因素、装配里却没有 `MFA` 模块，登录会无声跳过第二因素。
-- `authn.workload` 把 `WorkloadResolver` 当必需：没有宿主挂钩的装配无从决定一枚身份令牌由哪个账户承接。配置里没有签发方时它在 `Prepare` 表态关闭，移出启用集，不再要求挂钩。
+- `authn.workload` 把 `WorkloadResolver` 与 `ServiceAccounts` 当必需：没有宿主挂钩的装配无从决定一枚身份令牌由哪个账户承接，没有 `authn.serviceaccount` 的装配答不出承接的账户是不是启用的服务账户、属于哪个租户。配置里没有签发方时它在 `Prepare` 表态关闭，移出启用集，不再要求挂钩与 `ServiceAccounts`。
+- `authn.serviceaccount` 把 `grant.Registrar` 与 `bearer.Registrar` 当必需：服务密钥的两种用法都经令牌模块的登记点，装配里没有 `authn.token` 即启动失败（[ADR-authn-service-account-module](../../../adr/adr-authn-service-account-module.md)）。
 
 `authn.admin` 取用的能力缺席时对应那一组路由不挂，启动诊断写出挂了哪几组：没有 SSO 模块就没有 `sso` 路由。一个永远拒绝的路由只是白增攻击面，所以不做成“缺接口时挂出但全拒”。
 
@@ -366,7 +373,8 @@ type Requirement struct {
 - **根包**只 import 标准库（含 `net/http` 里的 `*http.Cookie`、`http.ResponseWriter`、`*http.Request`，不含 gin）与 `pkg/authn/internal/{model,identity,verdict,step}`；这些内部包同样只依赖标准库，`identity`、`verdict`、`step` 各自 import `model`，彼此不 import。根包被 `tenant/resolve`、`audit/journal`、`ratelimit` 与 `tenant/admission` import，根包新增的任何 import 会进它们的闭包，所以 `pkg/authn/deps_test.go` 守住：根包的非测试 import 只许标准库与上述内部包，并断言这些内部包只依赖标准库。
 - **库类型只出现在叶子包里**：`go-jose`（[REF-go-jose](../../../references.md)）、`go-oidc`（[REF-go-oidc](../../../references.md)）、`x/oauth2`（[REF-golang-x-oauth2](../../../references.md)）、`gosaml2`（[REF-gosaml2](../../../references.md)）、`go-webauthn`（[REF-go-webauthn](../../../references.md)）、`scs`（[REF-scs](../../../references.md)）各落在使用它的叶子子包，只有 import 该子包的宿主才承担这些依赖（[ADR-module-layout](../../../adr/adr-module-layout.md)）。短信厂商 SDK 不在此列：随发送能力住在顶层 `pkg/sms` 的载体叶子包下（[ADR-sms-capability](../../../adr/adr-sms-capability.md)）。
 - **接口包不依赖 `pkg/db`，这是本功能目录的自我约束而不是架构的要求**（架构对跨功能目录依赖的要求是一律指向对方的接口包，见 [architecture](../../architecture.md)，指向 `pkg/db` 的接口包并不违反它）。带表的子包把 `db` 依赖、迁移集与模型留在自己的子包里；其他 authn 子包与授权功能目录只经根包的能力接口读写，拿不到 `*gorm.DB`。
-- **authn 的任何子包都不 import `pkg/tenant`。** 方向是 tenant 指向 authn：`tenant/resolve` 排在网关之后，`tenant/admission` 读身份与租户上下文，`tenant/resolve` 与 `tenant/admission` 都 import 根包，准入层经根包的 `ScopeGuard` 向网关说出它守哪些端；授权功能目录位于本功能目录之上（[authz](../design-authz.md)）：`authz.guard` 交付 `Decider`，`authz.policy` 交付 `AccountLifecycle`，两者都 import 根包；本功能目录不认识它（[ADR-authn-scope](../../../adr/adr-authn-scope.md)）。
+- **authn 的任何子包都不 import `pkg/tenant`。** 方向是 tenant 指向 authn：`tenant/resolve` 排在网关之后，`tenant/admission` 读身份与租户上下文，`tenant/resolve` 与 `tenant/admission` 都 import 根包，准入层经根包的 `ScopeGuard` 向网关说出它守哪些端；授权功能目录位于本功能目录之上（[authz](../design-authz.md)）：`authz.guard` 交付 `Decider`，`authz.policy` 交付 `AccountLifecycle` 与 `ServiceSecretPolicy`，两者都 import 根包；本功能目录不认识它（[ADR-authn-scope](../../../adr/adr-authn-scope.md)）。
+- **`authn.serviceaccount` 与账户存储、会话模块、令牌模块之间的依赖只有一个方向。** `authn.serviceaccount` 取用 `authn.account`、`authn.session` 与 `authn.token` 交付的接口，这些模块都不取用它；取用它的是 `authn.workload`，取的是 `ServiceAccounts`（[ADR-authn-service-account-module](../../../adr/adr-authn-service-account-module.md)）。
 - **网关与别的模块的关系只经链上锚点**：网关交付 `(*authn.Gate)(nil)`，不 import `tenant`、`audit`、`ratelimit` 的任何包（见[链上次序](#链上次序)）。`tenant/admission` 声明授权阶段，该阶段本身就在记录与限流之内，位置由阶段给出；它不为定序 import `pkg/ratelimit` 或 `pkg/audit` 的锚点包。
 - **指标功能不构成依赖，日志功能是 `Optional` 依赖。** 网关在 `Init` 里取 `observability.MeterProvider`，缺席即本次装配没有对应功能，认证行为不变，取用得到缺提供者以外的错误则终止启动；日志功能写 `Optional`：声明它使脱敏规则能在 `New` 里先于任何 logger 绑定登记，缺席合法，规则无处登记（细节见 [design-authn-gate](design-authn-gate.md)）。
 - **时钟功能是 `Optional` 依赖。** 读取当前时刻或运行周期清扫的模块在描述符里对 `clock.Clock` 写 `Optional`，在 `New` 里经 `clock.Of` 取得时钟，交给 `internal/clock`：写入数据库与绑定为查询参数的时刻、进程内缓存的时长与失败退避、周期清扫的间隔，以及请求路径上围绕进程内处理的时限（网关每次调用后端的预算、登录方法的调用预算与放弃回调的预算、账户生命周期钩子的时限、口令派生的容量等待）都按它计，没有提供者时取实时时钟。根包不 import `pkg/clock`。`Stop` 与 `Close` 等待自己的协程或在途调用的上限、只为指标与日志而量的耗时仍按实时计；单次出站调用与单条数据库语句的时限也按实时计（例如邀请通知的投递时限、OIDC 与 SAML 的出站时限、账号事件的发布时限），第三方库内部的时间判定同样按实时计。
@@ -534,6 +542,13 @@ flowchart LR
     token --> grantp
     authorize --> grantp
     workload --> grantp
+    serviceaccount[authn/serviceaccount] --> R
+    serviceaccount --> grantp
+    bearerp[authn/internal/bearer] --> R
+    token --> bearerp
+    serviceaccount --> bearerp
+    serviceaccount --> mount
+    serviceaccount --> db
     authorize --> mount
     authorize --> egress
     authorize --> kv
@@ -583,7 +598,7 @@ flowchart LR
     auditj[pkg/audit/journal] --> R
 ```
 
-除上文只依赖标准库的 `internal/model`、`internal/identity`、`internal/verdict`、`internal/step` 外，`pkg/authn/internal` 下还有下列包，它们与上述内部包合起来是内部包的封闭名册：`internal/password` 放 PHC（[REF-phc-string-format](../../../references.md)）编解码、派生、校验缓存、进程内退避与并发和内存预算，`internal/egress` 放受限的出站 `http.Client`，`internal/mount` 放 `Mounter` 接口、路由登记选项与挂路由模块共用的路由部件（问题码与 `Fail` 一类、请求体解码 `Decode`、每条登记都经过的 `Wrap`、回跳旁路 `AllowCallback`，以及挂载端与可信来源规则 `Endpoint`、`TrustedOrigins`、`CrossOrigin`），`internal/mount/mounttest` 放测试用的 `Mounter`，`internal/acctcache` 放按键有界、带有效期的进程内缓存（值类型是参数，账户快照与口令校验缓存各自取用），`internal/clock` 放写入数据库或绑定为查询参数的时间的来源（一律 UTC），`internal/budgetalias` 放邮箱验证码预算键与重发键的收件箱别名归一（只依赖标准库），`internal/grant` 放令牌端点的 grant 登记点与它的请求、应答类型（依赖根包）；`pkg/internal/literal` 不在此列：它是共享单元，被两个短信载体、四个登录叶子与人机验证模块共用，持有秘密配置值的模块在自己的 `New` 里调用它；只做进程内时长比较的计时（口令校验缓存、失败退避、账户快照缓存、会话与令牌缓存、网关与登录的调用预算、账户生命周期钩子的时限、口令派生的容量等待）也取模块的时钟，不另取单调时钟；只有 `Stop` 与 `Close` 等待自身协程或在途调用的上限，以及只为指标与日志而量的耗时，仍按实时时钟的单调读数计。没有 `internal/configreader`：读取器的构造由 `authntest` 的 `ConfigReader` 承担。内部包名册里的各包都只能被 `pkg/authn` 之下的包 import。
+除上文只依赖标准库的 `internal/model`、`internal/identity`、`internal/verdict`、`internal/step` 外，`pkg/authn/internal` 下还有下列包，它们与上述内部包合起来是内部包的封闭名册：`internal/password` 放 PHC（[REF-phc-string-format](../../../references.md)）编解码、派生、校验缓存、进程内退避与并发和内存预算，`internal/egress` 放受限的出站 `http.Client`，`internal/mount` 放 `Mounter` 接口、路由登记选项与挂路由模块共用的路由部件（问题码与 `Fail` 一类、请求体解码 `Decode`、每条登记都经过的 `Wrap`、回跳旁路 `AllowCallback`，以及挂载端与可信来源规则 `Endpoint`、`TrustedOrigins`、`CrossOrigin`），`internal/mount/mounttest` 放测试用的 `Mounter`，`internal/acctcache` 放按键有界、带有效期的进程内缓存（值类型是参数，账户快照与口令校验缓存各自取用），`internal/clock` 放写入数据库或绑定为查询参数的时间的来源（一律 UTC），`internal/budgetalias` 放邮箱验证码预算键与重发键的收件箱别名归一（只依赖标准库），`internal/grant` 放令牌端点的 grant 登记点与它的请求、应答类型（依赖根包），`internal/bearer` 放 `bearer` 凭据的前缀登记点与登记方交回的结论类型（依赖根包）；`pkg/internal/literal` 不在此列：它是共享单元，被两个短信载体、四个登录叶子与人机验证模块共用，持有秘密配置值的模块在自己的 `New` 里调用它；只做进程内时长比较的计时（口令校验缓存、失败退避、账户快照缓存、会话与令牌缓存、网关与登录的调用预算、账户生命周期钩子的时限、口令派生的容量等待）也取模块的时钟，不另取单调时钟；只有 `Stop` 与 `Close` 等待自身协程或在途调用的上限，以及只为指标与日志而量的耗时，仍按实时时钟的单调读数计。没有 `internal/configreader`：读取器的构造由 `authntest` 的 `ConfigReader` 承担。内部包名册里的各包都只能被 `pkg/authn` 之下的包 import。
 
 ## 核心数据结构
 
@@ -602,7 +617,8 @@ flowchart LR
 | 登录步骤 | `Proof`、`Pass`、`Field` | [design-authn-login](design-authn-login.md) |
 | 因素 | `FactorKind`、`FactorStatus`、`FactorRecord` | [design-authn-mfa](design-authn-mfa.md) |
 | 标识与外部绑定 | `IdentifierKind`、`Identifier`、`External`、`ExternalLink` | [design-authn-account](design-authn-account.md) |
-| 账户与成员关系 | `AccountKind`、`AccountStatus`、`Account`、`CreateAccount`、`Verification`、`AccountQuery`、`ExternalBinding`、`ServiceSecretInfo`、`Membership`、`Page` | [design-authn-account](design-authn-account.md) |
+| 账户与成员关系 | `AccountKind`、`AccountStatus`、`Account`、`CreateAccount`、`Verification`、`AccountQuery`、`ExternalBinding`、`Membership`、`Page` | [design-authn-account](design-authn-account.md) |
+| 服务账户 | `ServiceAccount`、`ServiceAccountQuery`、`ServiceSecretInfo` | [design-authn-serviceaccount](design-authn-serviceaccount.md) |
 
 这些值类型上有两类随类型转出的方法。`Method.Valid` 判一个方式是否在方式闭集之内，网关的出口检查与测试构造口用它。`Principal`、`Proof`、`Pass`、`External` 各有 `Clone`，返回与原值不共享切片、映射与指针的拷贝，持有它们的一方在交出或保存之前用它隔离调用方后续的改动。
 
@@ -640,7 +656,7 @@ type SessionID string // 登录会话的公开标识（UUIDv7 文本），不是
 | 登录流程记录（OAuth 的 `state`、PKCE 校验串、`nonce`；SAML 的请求标识；WebAuthn 仪式数据，[REF-rfc6749](../../../references.md)、[REF-rfc7636](../../../references.md)、[REF-webauthn](../../../references.md)） | kv，有界有效期 | 流程失败，用户重来；方向是拒绝 |
 | 按来源地址的粗粒度洪泛计数（缺省关闭） | kv | 计数归零，放宽；权威退避在 db，所以放宽有界 |
 | 口令校验缓存（仅 `authn.static` 的逐请求 `Basic`）、账户快照缓存、会话校验缓存 | 进程内存 | 丢了只是多算一次或多读一次 |
-| 跨模块的账户清理（账户停用与删除之后的会话、因素、短信挑战） | 钩子同步调用，发件箱事件为补偿，钩子与补偿都幂等 | 清理没做完：残留的行不能用于认证（`valid_after` 与账户状态兜底），抹除要靠重试或事件补偿 |
+| 跨模块的账户清理（账户停用与删除之后的会话、因素、短信挑战、服务密钥） | 钩子同步调用，发件箱事件为补偿，钩子与补偿都幂等 | 清理没做完：残留的行不能用于认证（`valid_after` 与账户状态兜底），抹除要靠重试或事件补偿 |
 
 登录会话的权威存放在 db 而不在 kv：刷新令牌与冒充记录挂在会话上，撤销会话即撤销它们；撤销以会话行的撤销标记为准，不比较时间（[design-authn-session](design-authn-session.md)）。kv 只承载登录流程记录与洪泛计数（[design-authn-login](design-authn-login.md)）。只有口令表的部署（`authn.gate` 加 `authn.static`）不需要 db 与 kv：失败退避与校验缓存都在进程内。
 
@@ -652,7 +668,7 @@ type SessionID string // 登录会话的公开标识（UUIDv7 文本），不是
 
 要求已验证邮箱的能力在请求期按 `SignupVerification.SignupStateOf` 活读账户的注册验证状态，视为未验证（`SignupPending`：持有邮箱而没有一条已证明的）时答 403 `contact-required`。判据与账户怎么创建无关：自助注册、管理员预置、导入、首登开户与企业 SSO 写出的用户账户一视同仁。门控在身份确定之后、授权与强度判定之前执行；它只收紧不放行，因此不构成越权。判定接口缺席时按既有语义先拒绝，门控不改变该结果。读状态失败答 503，不按放行处理；服务账户与视为 `SignupNone`（没有任何邮箱）的账户不受门控约束。状态不进身份、会话与访问令牌，所以每次判定都当场读取。
 
-**平台强制门控的是身份与运营接口，集合封闭，见 REQ-signup-025**。各条的判定、豁免与门控所在模块由承载它的文档给出（[design-authn-admin](design-authn-admin.md)、[design-authn-impersonation](design-authn-impersonation.md)、[design-authn-login](design-authn-login.md)、[design-authn-invite](design-authn-invite.md)，以及[授权](../design-authz.md)、[设置](../settings/design-settings.md)、[租户](../tenant/design-tenant.md)的设计文档）。**业务写接口不在平台门控之内**：`objectstore`、`notification`、`jobs` 一类能力的写是否要求已验证邮箱，由宿主决定，authn 不为它们统一拦截。
+**平台强制门控的是身份与运营接口，集合封闭，见 REQ-signup-025**。各条的判定、豁免与门控所在模块由承载它的文档给出（[design-authn-admin](design-authn-admin.md)、[design-authn-serviceaccount](design-authn-serviceaccount.md)、[design-authn-impersonation](design-authn-impersonation.md)、[design-authn-login](design-authn-login.md)、[design-authn-invite](design-authn-invite.md)，以及[授权](../design-authz.md)、[设置](../settings/design-settings.md)、[租户](../tenant/design-tenant.md)的设计文档）。**业务写接口不在平台门控之内**：`objectstore`、`notification`、`jobs` 一类能力的写是否要求已验证邮箱，由宿主决定，authn 不为它们统一拦截。
 
 ### 链上次序
 
@@ -776,9 +792,11 @@ type Provisioner interface {
 | 判决携带 `Principal` | 已实现 | `pkg/authn/verdict.go` `Authenticated`；`pkg/authn/internal/verdict/verdict.go` `NewAuthenticated`、`PrincipalOf`；`pkg/authn/internal/model/principal.go` `Principal` |
 | 值类型的落点与根包别名：`AccountID`、`SessionID`、`Method`、`Assurance`、`Access`、`Requirement`、`Principal`，以及登录、因素、标识、外部绑定、账户、成员关系、会话、令牌、冒充、短信与 SSO 提供方的值类型 | 已实现 | `pkg/authn/internal/model`；`pkg/authn/ids.go` |
 | 接口的根包声明：`Accounts`、`AccountAdmin`、`Passwords`、`Memberships`、`AccountLifecycle`、`Provisioner`、`EmailCodeSender`、`EmailResetCodeSender`、`Sessions`、`LoginMethod`、`LoginMethodSwitch`、`Factor`、`MFA`、`Decider`、`Impersonation`、`Tokens`、`ClaimsContributor`、`SMSCodes`、`SSOProviders`、`SSOMetadataRefresher`、`HumanVerifier`，`HumanProof` 值类型，事件类型与载荷，哨兵 | 部分实现 | `pkg/authn/account.go`；`pkg/authn/membership.go`；`pkg/authn/lifecycle.go`；`pkg/authn/provision.go`；`pkg/authn/email.go`；`pkg/authn/session.go`；`pkg/authn/login.go`；`pkg/authn/factor.go`；`pkg/authn/decide.go`；`pkg/authn/impersonation.go`；`pkg/authn/token.go`；`pkg/authn/claims.go`；`pkg/authn/sms.go`；`pkg/authn/sso.go`；`pkg/authn/human.go`；`pkg/authn/events.go`；`pkg/authn/errors.go`；`pkg/authn/surface_test.go` `exportedSurface` |
+| 根包的 `ServiceAccounts`、`ServiceSecretPolicy` 与值类型 `ServiceAccount`、`ServiceAccountQuery`；`Accounts`、`AccountAdmin`、`Passwords` 与 `AccountLifecycle` 不带服务密钥的方法 | 未实现 | |
 | 属性集的分项上限与检查，账户与会话载荷里的 `idp.*` 各一份上限，合计低于盖章处的总上限 | 已实现 | `pkg/authn/internal/model/bounds.go` `CheckAccountAttributes`、`CheckIDPAttributes`、`TruncateUTF8`；`pkg/authn/gate/attribute_bounds_test.go` |
 | 路由共用部件：问题码与 `Fail` 一类、`Decode`、`Wrap`、`AllowCallback`，与测试用的 `Mounter` | 已实现 | `pkg/authn/internal/mount/problem.go`；`pkg/authn/internal/mount/decode.go`；`pkg/authn/internal/mount/wrap.go`；`pkg/authn/internal/mount/mounttest/mounttest.go` |
 | 身份的类型化字段与责任键 | 已实现 | `pkg/authn/internal/identity/identity.go` `Identity`、`New`、`Key`、`Satisfies`；`pkg/authn/identity.go` `Identity` |
+| `Identity.ActorKind()`：实际操作者的账户种类，由方式集推出 | 未实现 | |
 | 限定租户：`Principal.BoundTenant`、`Identity.BoundTenant` 与网关的出口检查 | 已实现 | `pkg/authn/internal/model/principal.go` `Principal`；`pkg/authn/internal/identity/identity.go` `BoundTenant`；`pkg/authn/gate/exitcheck.go` `checkPrincipal` |
 | 身份的上下文承载：无回退、注入口不导出 | 已实现 | `pkg/authn/internal/identity/identity.go` `With`、`From`；`pkg/authn/identity.go` `FromContext` |
 | 访问级别 `Access` 的承载与 `AccessFromContext` | 已实现 | `pkg/authn/internal/identity/identity.go` `WithAccess`、`AccessFrom`；`pkg/authn/identity.go` `AccessFromContext`；`pkg/authn/gate/serve.go` `admit` |
@@ -787,11 +805,15 @@ type Provisioner interface {
 | 测试构造口 `authntest` | 已实现 | `pkg/authn/authntest`；`pkg/authn/deps_test.go`；`pkg/authn/gate/exitcheck_parity_test.go` `TestAuthntestAndTheExitCheckAgreeOnEveryShapeAndBound` |
 | 挂路由口 `authn.mount` 与 `mount.Mounter` | 已实现 | `pkg/authn/mount/mount.go` `Module`；`pkg/authn/internal/mount/mount.go` `Mounter`；`pkg/authn/internal/mount/mounttest/mounttest.go` |
 | 账户存储 `authn.account` | 部分实现 | `pkg/authn/account/account.go` `Module` |
+| 账户存储对服务账户的约束：建户时写下唯一的成员关系，此后成员关系不可写，租户删除时连带写成墓碑；不持有服务密钥 | 未实现 | |
 | 登录会话 `authn.session` | 已实现 | `pkg/authn/session/session.go` `Module` |
-| 访问令牌、刷新令牌与服务账户 `authn.token` | 已实现 | `pkg/authn/token/module.go` `Module` |
+| 访问令牌与刷新令牌 `authn.token` | 已实现 | `pkg/authn/token/module.go` `Module` |
+| `authn.token` 的内建 grant 只有 `refresh_token`，客户端认证交给登记的 grant 处理器；`bearer` 凭据的前缀登记点 `bearer.Registrar` 与前缀转交 | 未实现 | |
+| 服务账户 `authn.serviceaccount` | 未实现 | |
 | 授权码 `authn.authorize`：登记客户端、自述客户端、授权端点、同意接口、授权码 grant 与两份元数据 | 已实现 | `pkg/authn/authorize` 的 `Module`、`clients.go`、`cimd.go`、`endpoint.go`、`consent.go`、`grant.go`、`metadata.go` |
 | 客户端元数据文档与授权服务器、受保护资源元数据 | 已实现 | `pkg/authn/authorize/cimd.go`、`metadata.go`、`config.go`（`allow-loopback`、`root-ca-file`） |
 | 工作负载身份 `authn.workload` 与 `WorkloadResolver` | 已实现 | `pkg/authn/workload/module.go` `Module`；`pkg/authn/workload/exchange.go` `exchange`；`pkg/authn/ids.go` `WorkloadResolver` |
+| `authn.workload` 经 `ServiceAccounts` 核对承接的账户，限定租户取它所属的租户 | 未实现 | |
 | 认证方式 `workload` 与会话种类 `workload` | 已实现 | `pkg/authn/internal/model/assurance.go` `MethodWorkload`；`pkg/authn/internal/model/session.go` `SessionWorkload`；`pkg/authn/session/sessions.go` `Create`；`pkg/authn/token/verify.go` `(*product).authenticate` |
 | 登录引擎 `authn.login` 与全部登录方式 | 部分实现 | `pkg/authn/login/login.go` `Module`；`pkg/authn/login/password/password.go`、`pkg/authn/login/sms/sms.go`、`pkg/authn/login/google/google.go`、`pkg/authn/login/github/github.go`、`pkg/authn/login/wechatweb/wechatweb.go`、`pkg/authn/login/wechatmp/wechatmp.go` 各自的 `Module` |
 | 多因素编排 `authn.mfa` 与全部因素 | 部分实现 | `pkg/authn/mfa/mfa.go` `Module`；`pkg/authn/mfa/totp`、`pkg/authn/mfa/sms`、`pkg/authn/mfa/webauthn` |
@@ -800,6 +822,7 @@ type Provisioner interface {
 | 企业 SSO `authn.sso` 与 SAML、企业 OIDC | 已实现 | `pkg/authn/sso/module.go` `Module`；`pkg/authn/sso/saml/saml.go`、`pkg/authn/sso/oidc/oidc.go` 各自的 `Module` |
 | 冒充 `authn.impersonation` | 已实现 | `pkg/authn/impersonation/impersonation.go` `Module` |
 | 判定接口与管理面 `authn.admin` | 已实现 | `pkg/authn/decide.go` `Decider`、`Decision`、`Action`；`pkg/authn/admin/admin.go` `Module` |
+| 动作常量 `ActionTenantClientManage`；`authn.admin` 不挂服务密钥组、不取用 `Tokens` | 未实现 | |
 | 加强认证处理器 `authn/guard` | 已实现 | `pkg/authn/guard/guard.go` `Require` |
 | 租户准入层 `tenant.admission` | 已实现 | `pkg/tenant/admission/admission.go` `Module`；`pkg/tenant/capabilities.go` `Admission` |
 | 链上次序的装配测试 | 已实现 | `pkg/tenant/admission/assembly_test.go`；`pkg/tenant/admission/live_test.go` |

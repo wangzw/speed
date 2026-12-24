@@ -1,14 +1,14 @@
 # tenant.ownership
 
-本[模块](../../../glossary.md)承担组织生命周期里的写动作：所有者转移请求、它的确认、拒绝与取消，以及组织删除。它不挂路由、不持配置；它持且只持一张表 `tenant_owner_transfers`，记录待处理与已结束的转移请求，其余数据属于名册、策略与成员关系。读职责清单前应持有的一句话心智模型是：一次转移只有在目标确认之后才改写名册的所有者列；请求本身、拒绝、取消与到期都不改变所有权。删除提交之后，它还经可选的 `authn.InvitationRevoker` 请邀请模块收回该组织尚能发出的待接受邀请。
+本[模块](../../../glossary.md)承担组织生命周期里的写动作：所有者转移请求、它的确认、拒绝与取消，以及组织删除。它不挂路由、不持配置；它持且只持一张表 `tenant_owner_transfers`，记录待处理与已结束的转移请求，其余数据属于名册、策略与成员关系。读职责清单前应持有的一句话心智模型是：一次转移只有在目标确认之后才改写名册的所有者列；请求本身、拒绝、取消与到期都不改变所有权。删除提交之后，它运行该组织[服务账户](../../../glossary.md)的账户生命周期钩子，并经可选的 `authn.InvitationRevoker` 请邀请模块收回该组织尚能发出的待接受邀请。
 
 ## 职责
 
-- 记录一次所有权转移请求：目标必须是该组织的活跃成员，且目标的账户必须活跃；组织必须有可转出的所有者；同一组织同一时刻最多一条待处理请求。请求只写 `tenant_owner_transfers`，不改写名册、策略或成员关系。
-- 由目标确认一条待处理请求：在一条事务里重新校验请求者仍是所有者、目标的账户仍活跃且仍是活跃成员，授予 tenant-admin，写名册的所有者列并把请求标为 confirmed。原所有者保留其成员关系与全部绑定。
+- 记录一次所有权转移请求：目标必须是该组织的活跃成员，且目标的账户必须是活跃的用户账户（REQ-service-account-031）；组织必须有可转出的所有者；同一组织同一时刻最多一条待处理请求。请求只写 `tenant_owner_transfers`，不改写名册、策略或成员关系。
+- 由目标确认一条待处理请求：在一条事务里重新校验请求者仍是所有者、目标的账户是用户账户且仍活跃、目标仍是活跃成员，授予 tenant-admin，写名册的所有者列并把请求标为 confirmed。原所有者保留其成员关系与全部绑定。
 - 由目标拒绝一条待处理请求，所有权不变；由当前所有者或平台员工取消一条待处理请求，所有权不变。
 - 惰性结算到期请求：每次读取或动作先用条件更新把窗口已过的请求标为 expired，不依赖后台任务。
-- 删除一个组织：写名册的墓碑，并在同一条事务里清除该组织的成员关系、绑定、角色与授予，取消它的待处理请求，停用它的 SSO 提供方并释放它的域声明；标识与名称留在墓碑上，永不复用。提交之后请可选的 `authn.InvitationRevoker` 收回该组织的全部待接受邀请；收回失败只记警告，不把已经落地的删除报成失败。
+- 删除一个组织：写名册的墓碑，并在同一条事务里清除该组织的成员关系、绑定、角色与授予，把属于它的服务账户写成墓碑，取消它的待处理请求，停用它的 SSO 提供方并释放它的域声明；标识与名称留在墓碑上，永不复用。提交之后运行这些服务账户的账户生命周期钩子，并请可选的 `authn.InvitationRevoker` 收回该组织的全部待接受邀请；钩子与收回失败只记警告，不把已经落地的删除报成失败（REQ-service-account-009）。
 - 在请求、确认、拒绝、取消与删除上取同一个按租户的锁，使它们不能交错。
 - 把跨模块事务的成功与失败如实交出：事务中的任一步失败都回滚整条事务；提交之后才运行名册与策略的快照重读。
 - 在请求、确认与拒绝时向相关账户派发站内信，正文按收件人账户存下的语言偏好渲染，不用发起人请求上下文里的语言。读取某个 Profile 的语言偏好失败时记一条 Warn 并继续问其余 Profile，其余 Profile 也没有答案时用部署的默认语言。到期不派发。派发失败只记日志，不改变已落地的事实。
@@ -52,7 +52,7 @@ type OwnershipTarget interface {
 }
 ```
 
-两个接口都只接受取值域内的标识；`RequestTransfer` 还要求目标是一个账户标识。拒绝沿用根包的哨兵：目标不是活跃成员报 `tenant.ErrOwnerNotMember`，目标的账户不是活跃状态报 `tenant.ErrOwnerInactive`，标识没有名册行报 `tenant.ErrInvalidTenant`，墓碑报 `tenant.ErrTenantDeleted`，所有者已变报 `tenant.ErrOwnerChanged`。转移请求另有一组哨兵：请求不存在或不在调用方可见范围报 `tenant.ErrTransferNotFound`，调用方不是目标报 `tenant.ErrTransferNotTarget`，请求已结束报 `tenant.ErrTransferNotPending`，窗口已过报 `tenant.ErrTransferExpired`，已有待处理请求报 `tenant.ErrTransferAlreadyPending`，目标就是当前所有者报 `tenant.ErrTransferTargetIsOwner`，组织没有所有者报 `tenant.ErrNoOwner`。调用方用 `errors.Is` 分辨它们；本模块不把名册、账户或策略的拒绝改写成另一种失败。
+两个接口都只接受取值域内的标识；`RequestTransfer` 还要求目标是一个账户标识。拒绝沿用根包的哨兵：目标不是活跃成员报 `tenant.ErrOwnerNotMember`，目标的账户不是活跃状态报 `tenant.ErrOwnerInactive`，目标的账户是服务账户报 `tenant.ErrOwnerNotUser`，标识没有名册行报 `tenant.ErrInvalidTenant`，墓碑报 `tenant.ErrTenantDeleted`，所有者已变报 `tenant.ErrOwnerChanged`。转移请求另有一组哨兵：请求不存在或不在调用方可见范围报 `tenant.ErrTransferNotFound`，调用方不是目标报 `tenant.ErrTransferNotTarget`，请求已结束报 `tenant.ErrTransferNotPending`，窗口已过报 `tenant.ErrTransferExpired`，已有待处理请求报 `tenant.ErrTransferAlreadyPending`，目标就是当前所有者报 `tenant.ErrTransferTargetIsOwner`，组织没有所有者报 `tenant.ErrNoOwner`。调用方用 `errors.Is` 分辨它们；本模块不把名册、账户或策略的拒绝改写成另一种失败。
 
 ## 依赖
 
@@ -62,7 +62,7 @@ type OwnershipTarget interface {
 | `pkg/tenant` 根包 | 两个接口、`TransferRequest`、`TransferStatus`、`ID` 与哨兵 |
 | `pkg/tenant/catalog` | `TxCatalog` 的 `GetTx`、`SetOwnerTx`、`DeleteTx` |
 | `pkg/authz/policy` | `TxManager` 的 `PutBindingTx`、`DeleteTenantPolicyTx` |
-| `pkg/authn` 根包 | 账户读取接口 `Accounts`（目标的状态） |
+| `pkg/authn` 根包 | 账户读取接口 `Accounts`（目标的状态与种类） |
 | `pkg/authn/provisioning` | `MembershipWriter` 的 `MembershipTx`、`RemoveTenantMembershipsTx` |
 | `pkg/authn` 根包 | 可选的 `InvitationRevoker`：删除提交之后收回该组织的待接受邀请 |
 | `pkg/authn/provisioning` | 可选的 `TenantSSOReleaser`：在删除的事务里停用该组织的 SSO 提供方、释放它的域声明 |
@@ -76,7 +76,7 @@ type OwnershipTarget interface {
 
 ## UML 图
 
-下图固定一次请求与确认的调用序。删除组织取同一把锁，并在同一条事务里依次写墓碑、清策略、清成员关系、取消待处理请求、释放 SSO，并在提交之后请 `InvitationRevoker` 收回该组织的待接受邀请；两条路径的区别在写的内容，不在事务与锁的结构。
+下图固定一次请求与确认的调用序。删除组织取同一把锁，并在同一条事务里依次写墓碑、清策略、清成员关系并把服务账户写成墓碑、取消待处理请求、释放 SSO，并在提交之后运行服务账户的账户生命周期钩子、请 `InvitationRevoker` 收回该组织的待接受邀请；两条路径的区别在写的内容，不在事务与锁的结构。
 
 ```mermaid
 sequenceDiagram
@@ -94,7 +94,9 @@ sequenceDiagram
     O->>A: Get(目标)
     alt 账户不活跃
         O-->>R: ErrOwnerInactive
-    else 账户活跃
+    else 账户是服务账户
+        O-->>R: ErrOwnerNotUser
+    else 活跃的用户账户
         O->>O: 开启事务
         O->>C: GetTx(租户)
         alt 无名册行、墓碑、无所有者或预期所有者不符
@@ -142,7 +144,7 @@ sequenceDiagram
 |---|---|---|
 | 请求 | `tenant_owner_transfers` 行 | `id`、`tenant_id`、`from_account`、`to_account`、`status`、`requested_at`、`expires_at`、`resolved_at` |
 | 请求者 | 请求行的 `from_account` | 请求时名册的所有者，不是点按钮的账户；平台员工只出现在审计操作者上 |
-| 目标 | 请求行的 `to_account` | 必须已有活跃成员关系；未持有 tenant-admin 时在确认时被授予 |
+| 目标 | 请求行的 `to_account` | 必须是用户账户，已有活跃成员关系；未持有 tenant-admin 时在确认时被授予 |
 | 预期所有者 | `RequestTransfer` 与 `CancelTransfer` 的 `expectedOwner` | 平台员工传空；所有者发起的调用带上它观察到的值 |
 | 固定窗口 | 模块常量 `transferRequestTTL` | 请求自写入起 7 天；到期由读写路径惰性结算 |
 | 状态 | 请求行的 `status` | 闭集：pending、confirmed、declined、cancelled、expired；终态无出边 |
@@ -164,11 +166,11 @@ sequenceDiagram
 
 初始状态：名册里 `acme` 在册，所有者是 `alice`；`alice` 是 `acme` 的成员并持有 tenant-admin；`bob` 是 `acme` 的活跃成员但没有绑定。
 
-1. 平台员工调用 `RequestTransfer(ctx, "acme", "bob", "")`，组织所有者调用 `RequestTransfer(ctx, "acme", "bob", "alice")`。本模块取 `acme` 的租户锁；随后经账户读取面读 `bob` 的账户状态。一次停用或删除 `bob` 同样取这把锁（见 [design-authz](../design-authz.md) 的账户管理锁），所以这里读到的状态不会在提交之前改变。账户不存在、停用或删除时报 `ErrOwnerInactive`。写入前先把该组织窗口已过的请求结算为 expired。
+1. 平台员工调用 `RequestTransfer(ctx, "acme", "bob", "")`，组织所有者调用 `RequestTransfer(ctx, "acme", "bob", "alice")`。本模块取 `acme` 的租户锁；随后经账户读取面读 `bob` 的账户状态。一次停用或删除 `bob` 同样取这把锁（见 [design-authz](../design-authz.md) 的账户管理锁），所以这里读到的状态不会在提交之前改变。账户不存在、停用或删除时报 `ErrOwnerInactive`；账户是服务账户时报 `ErrOwnerNotUser`，不写请求行。写入前先把该组织窗口已过的请求结算为 expired。
 2. 账户活跃时开启事务，`GetTx` 先读 `acme`：没有行报 `ErrInvalidTenant`，墓碑报 `ErrTenantDeleted`，`expectedOwner` 非空且与行上所有者不同报 `ErrOwnerChanged`，行上没有所有者报 `ErrNoOwner`，目标就是该所有者报 `ErrTransferTargetIsOwner`，五者都在读成员关系之前。
 3. 事务继续，经 `MembershipTx` 取 `bob` 的账户行锁并读到它的活跃成员关系。成员关系的写路径同样先取那一行，一次并发停用因而不会落在校验与提交之间；不是活跃成员报 `ErrOwnerNotMember`。
 4. 事务写一条 pending 行，`from` 是名册当刻的所有者，`expires_at` 是当刻加固定窗口。部分唯一索引保证同一组织最多一条 pending；并发发起由索引仲裁，冲突报 `ErrTransferAlreadyPending`。提交后向目标派发站内信。
-5. 目标调用 `ConfirmTransfer(ctx, 请求, "bob")`。本模块先按请求标识结算过期行，读请求并校验 `to` 是目标、状态 pending、窗口未过；随后取 `acme` 的租户锁，在锁内重读请求、重读 `bob` 的账户状态。
+5. 目标调用 `ConfirmTransfer(ctx, 请求, "bob")`。本模块先按请求标识结算过期行，读请求并校验 `to` 是目标、状态 pending、窗口未过；随后取 `acme` 的租户锁，在锁内重读请求、重读 `bob` 的账户状态与种类；账户是服务账户时报 `ErrOwnerNotUser`。
 6. 开启事务，`GetTx` 读 `acme`：没有行报 `ErrInvalidTenant`，`held.OwnerAccount != from` 报 `ErrOwnerChanged`；墓碑报 `ErrTenantDeleted`，但删除事务已先取消待处理请求，这一支只在请求与名册不满足事务不变量的防御路径上出现。`MembershipTx` 再校验 `bob` 是活跃成员。随后 `PutBindingTx` 把 tenant-admin 绑给 `bob`，`SetOwnerTx` 把所有者列写成 `bob`，条件更新把请求标为 confirmed；条件更新命中零行说明另一写入者先结算了请求，事务回滚并报 `ErrTransferNotPending`。原所有者的成员关系与绑定不被读写。
 7. 提交。持久状态：`acme` 的所有者是 `bob`；`bob` 持有 tenant-admin；`alice` 仍是 `acme` 的活跃成员，保留她在 `acme` 的全部绑定，tenant-admin 也在其中；`acme` 的名册快照与策略快照在提交后重读；请求行是 confirmed。提交后向 `alice` 派发结果站内信。
 8. 若确认事务的任一步失败，事务回滚：所有者仍是 `alice`，`bob` 没有新绑定，请求保持 pending（到期或取消后结束）。
@@ -192,8 +194,8 @@ sequenceDiagram
 
 1. 调用方取租户锁；事务开始，`GetTx` 读行。
 2. 行不存在报 `ErrInvalidTenant`；行是墓碑报 `ErrTenantDeleted`；`expectedOwner` 非空且与行上所有者不同报 `ErrOwnerChanged`。三种拒绝都在写入之前。
-3. `DeleteTx` 写状态与删除时刻；`DeleteTenantPolicyTx` 删除该租户的授予、绑定与角色；`RemoveTenantMembershipsTx` 删除该租户的全部成员关系；条件更新把该组织的 pending 请求结算为 cancelled；装配交付了 `provisioning.TenantSSOReleaser` 时，`ReleaseTenantSSOTx` 停用该组织的 SSO 提供方、释放它的域声明，行都保留（[design-authn-sso](../authn/design-authn-sso.md)）。
-4. 提交；提交后重读名册与策略的快照。
+3. `DeleteTx` 写状态与删除时刻；`DeleteTenantPolicyTx` 删除该租户的授予、绑定与角色；`RemoveTenantMembershipsTx` 删除该租户的全部成员关系，并在同一事务里把成员关系在该租户的服务账户按账户删除的同一套抹除写成墓碑，它们的 `AccountLifecycle.AccountDeleted` 调用放进这一步交回的提交后闭包（[design-authn-account](../authn/design-authn-account.md)）；条件更新把该组织的 pending 请求结算为 cancelled；装配交付了 `provisioning.TenantSSOReleaser` 时，`ReleaseTenantSSOTx` 停用该组织的 SSO 提供方、释放它的域声明，行都保留（[design-authn-sso](../authn/design-authn-sso.md)）。
+4. 提交；提交后重读名册与策略的快照，并运行第 3 步交回的闭包：每个写成墓碑的服务账户的账户生命周期钩子。钩子失败只记一行 Warn，由 `authn.account.deleted` 事件补偿，不把已经提交的删除报成失败（REQ-service-account-009）。
 5. 装配交付了 `authn.InvitationRevoker` 时，在事务之外请它收回该组织的全部待接受邀请。收回以“状态仍为待接受”为条件，失败只记一行 Warn，不回滚已经提交的删除；接受侧按租户状态拒绝尚未收回的行。
 6. 标识与名称留在墓碑上：`Create` 对同一标识报 `ErrTenantExists`，对同一名称报 `ErrNameConflict`。
 
@@ -203,6 +205,7 @@ sequenceDiagram
 |---|---|
 | 目标不是活跃成员，或不是账户标识 | `ErrOwnerNotMember` |
 | 目标的账户不存在、停用或删除 | `ErrOwnerInactive` |
+| 目标的账户是服务账户 | `ErrOwnerNotUser` |
 | 名册没有该标识 | `ErrInvalidTenant` |
 | 租户是墓碑 | `ErrTenantDeleted` |
 | 所有者发起的写观察到所有者已变 | `ErrOwnerChanged` |
@@ -214,6 +217,7 @@ sequenceDiagram
 | 请求已确认、已拒绝、已取消或已到期 | `ErrTransferNotPending` / `ErrTransferExpired` |
 | 事务中任一步失败 | 整条事务回滚，原样交出该步的错误 |
 | 提交后的快照重读失败 | 写已落地；记 Warn，不改变成功结果 |
+| 删除提交后服务账户的生命周期钩子失败 | 删除已落地；记 Warn，由 `authn.account.deleted` 事件补偿 |
 | 删除提交后收回邀请失败 | 删除已落地；记 Warn，待接受邀请由接受侧按租户状态拒绝 |
 | 通知派发失败或派发面缺席 | 写已落地；记 Warn，不改变结果 |
 | 语言偏好读取失败（仍发送） | 写已落地；记一条 Warn，以默认语言发送，不改变结果 |
@@ -223,7 +227,7 @@ sequenceDiagram
 
 ## 并发与事务边界
 
-- **一条事务。** 请求、确认与删除各自在 `db.Database.DB()` 上开一条事务；每一步都接收同一个 `*gorm.DB`，没有一步另开连接。任一步失败，涉及的各存储一起回退：确认回退名册、策略与请求行，删除回退名册、策略、成员关系、请求行与 SSO 的释放。拒绝与取消是单条条件更新，条件本身是仲裁。收回邀请不在那条事务里：它在删除提交之后进行，以“状态仍为待接受”为条件，幂等，失败不回滚删除。
+- **一条事务。** 请求、确认与删除各自在 `db.Database.DB()` 上开一条事务；每一步都接收同一个 `*gorm.DB`，没有一步另开连接。任一步失败，涉及的各存储一起回退：确认回退名册、策略与请求行，删除回退名册、策略、成员关系、服务账户的墓碑、请求行与 SSO 的释放。拒绝与取消是单条条件更新，条件本身是仲裁。服务账户的生命周期钩子不在那条事务里：它在删除提交之后运行，失败由事件补偿，不回滚删除。收回邀请不在那条事务里：它在删除提交之后进行，以“状态仍为待接受”为条件，幂等，失败不回滚删除。
 - **一把锁。** 请求、确认、拒绝、取消与删除都在事务之前取 `authz.TenantLock` 的租户锁，在事务提交与提交后重读都结束之后释放。装配把策略的绑定删除与成员关系守卫接到同一个锁对象时，这些路径在同一租户上互相排除。
 - **只有一方胜出。** 一次确认与一次所有者发起的删除并发时，锁把两者排成先后：删除先到，确认读到墓碑并被拒；确认先到，删除观察到的所有者已经改变，以 `ErrOwnerChanged` 被拒。一次确认与一次取消并发时，先写入条件更新的一方胜出，另一方读到零行。
 - **到期结算不需要锁。** 条件更新不改所有权，并与确认的条件更新在数据库上串行。
@@ -245,3 +249,5 @@ sequenceDiagram
 | 成员关系的事务内读取与删除 | 已实现 | `pkg/authn/account/memberships.go` `MembershipTx`、`RemoveTenantMembershipsTx` |
 | 组织删除时释放 SSO 的提供方与域声明 | 已实现 | `pkg/tenant/ownership/delete.go` `(*product).DeleteOrganization`；`pkg/tenant/ownership/ownership.go` `Module`、`wire`（可选 `provisioning.TenantSSOReleaser`）；`pkg/authn/sso/release.go` `(*product).ReleaseTenantSSOTx` |
 | 组织删除后收回待接受邀请 | 已实现 | `pkg/tenant/ownership/delete.go` `(*product).DeleteOrganization`；`pkg/authn/invite/lifecycle.go` `(*product).RevokeTenantInvitations` |
+| 转移的目标须是用户账户：请求与确认读账户种类，服务账户以 `ErrOwnerNotUser` 拒绝 | 未实现 | |
+| 组织删除把该组织的服务账户写成墓碑，提交之后运行它们的账户生命周期钩子 | 未实现 | |

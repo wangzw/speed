@@ -84,7 +84,7 @@ authn:
 | `response_types_supported` | `["code"]` |
 | `grant_types_supported` | 令牌端点受理的全部 grant，取自 `grant.Registrar.Grants()` |
 | `code_challenge_methods_supported` | `["S256"]` |
-| `token_endpoint_auth_methods_supported` | `["none", "client_secret_basic", "client_secret_post"]`：前者用于授权码，后两者用于 `client_credentials` |
+| `token_endpoint_auth_methods_supported` | `none` 恒在，用于授权码；`client_secret_basic` 与 `client_secret_post` 只在 `grant.Registrar.Grants()` 含 `client_credentials` 时列出，用于它（[design-authn-serviceaccount](design-authn-serviceaccount.md)） |
 | `authorization_response_iss_parameter_supported` | `true`（RFC 9207，[REF-rfc9207](../../../references.md)） |
 | `client_id_metadata_document_supported` | 设置 `authn.authorize.client-metadata` 的当前值 |
 
@@ -359,4 +359,5 @@ stateDiagram-v2
 | 登记客户端 | 已实现 | `pkg/authn/authorize/clients.go`（`registeredClientsOf`、`lookup`、`redirectMatches`）、`config.go`（`readConfig`） |
 | 客户端元数据文档的取用 | 已实现 | `pkg/authn/authorize/cimd.go`（`chainedClients`、`metadataDocuments`、`clientMetadataDocument.client`、`cacheTTL`）、`config.go`（`settingReader.clientMetadata`） |
 | 授权服务器元数据与受保护资源元数据 | 已实现 | `pkg/authn/authorize/metadata.go`（`mountMetadata`、`registerMetadata`、`authorizationServerMetadataPath`、`handleAuthorizationServerMetadata`、`handleProtectedResourceMetadata`） |
+| `token_endpoint_auth_methods_supported` 随 `client_credentials` 是否登记取值 | 未实现 | |
 | 客户端元数据文档的出站客户端：回环开关与额外信任根 | 已实现 | `pkg/authn/authorize/config.go`（`allow-loopback`、`root-ca-file`、`readConfig` 的 `egress.RootCAsFromFile`）、`module.go`（`egress.New`）、`relax.go`（`diagnose` 的回环 `Warn`） |

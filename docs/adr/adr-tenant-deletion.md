@@ -12,7 +12,7 @@
 
 组织删除之后，数据要保留到物理删除，物理删除归以后的合规处理（REQ-tenancy-064）。合规处理还没有设计，物理删除的时机、范围与留痕都还没有定下。
 
-组织的企业 SSO 提供方可能是一些账户唯一的登录方式。即时开通建出的账户，登录凭据只有（提供方，主体）外部绑定，没有口令、邮箱与手机；账户是全局的，不属于任何组织（[ADR-authn-external-binding](adr-authn-external-binding.md)）。
+组织的企业 SSO 提供方可能是一些账户唯一的登录方式。即时开通建出的账户，登录凭据只有（提供方，主体）外部绑定，没有口令、邮箱与手机；用户账户是全局的，不属于任何组织（[ADR-authn-external-binding](adr-authn-external-binding.md)）。
 
 ## 考虑过的选项
 
@@ -56,7 +56,7 @@
 
 删除组织时一并停用那些只能经该组织提供方登录的账户。
 
-**否决**：speed 没有属于组织的账户，账户是全局的（[ADR-authn-external-binding](adr-authn-external-binding.md)）。
+**否决**：经 SSO 登录的是用户账户，用户账户是全局的，不属于任何组织（[ADR-authn-external-binding](adr-authn-external-binding.md)）；属于组织的只有服务账户，它们随组织删除，见决策。
 
 ### 删除确认里列出将失去全部登录方式的成员
 
@@ -72,7 +72,7 @@
 
 **`Catalog.Delete` 只写状态。** 标识、名称与行本身不动；对已经删除的行重复调用什么也不写；名册上没有这一行，或标识不在取值域内，报 `ErrInvalidTenant`。
 
-**组织删除清核心关系。** `tenant.ownership` 的 `DeleteOrganization` 在同一条事务里写墓碑，并清除该租户的成员关系、绑定、角色与授予；受约束表里的其他数据原样保留（[design-tenant-ownership](../design/modules/tenant/design-tenant-ownership.md)）。删除由组织所有者或平台员工发起，不新增 `tenant.delete` 权限码：所有者用所有权本身，平台员工用平台域的 `tenant.manage`；非所有者的租户管理员不能删除。
+**组织删除清核心关系。** `tenant.ownership` 的 `DeleteOrganization` 在同一条事务里写墓碑，并清除该租户的成员关系、绑定、角色与授予；属于该租户的服务账户在这条事务里写成账户墓碑，它们的账户生命周期钩子在提交之后运行（[ADR-authn-service-account-tenant](adr-authn-service-account-tenant.md)）；受约束表里的其他数据原样保留（[design-tenant-ownership](../design/modules/tenant/design-tenant-ownership.md)）。删除由组织所有者或平台员工发起，不新增 `tenant.delete` 权限码：所有者用所有权本身，平台员工用平台域的 `tenant.manage`；非所有者的租户管理员不能删除。
 
 **终态对每一条写路径成立。** `SetStatus`、`SetStatusByAccount`、`SetOwner`、`SetProfile` 与 `Put` 遇到一个已删除的行一律以 `ErrTenantDeleted` 拒绝，什么也不写；`Create` 对表里已有的标识照旧以 `ErrTenantExists` 拒绝。标识因而在任何一条路径上都拿不到第二次登记，名称随行保留，同样不再可用。
 

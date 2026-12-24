@@ -144,7 +144,7 @@ cookie 的前缀与 `Secure` 由“对外基址是否为回环主机的 http 地
 - **cookie 的写出与清除只有一处。** `Sessions` 的 `SetCookie` 与 `ClearCookie` 是唯一写出点，`authn.login`、`authn.impersonation` 等别的模块以及宿主换上的会话模块都不自己拼。凭据被拒、登出与撤销时清除 cookie；跨源检查不通过时不清除，因为 cookie 本身有效、被拒的是请求的意图，跨站请求不能借一次被拒的 POST 让用户登出。
 - **浏览器可能自己附带的凭据的跨源检查在网关。** 载体是 cookie 或 `Authorization` 头里 `Bearer`（[REF-rfc6750](../references.md)）以外的 scheme、且方法不是 `GET`、`HEAD`、`OPTIONS` 的请求，由网关在调用校验后端之前用标准库 `CrossOriginProtection` 检查，载体判据与否决项见 [ADR-authn-credential-dispatch](adr-authn-credential-dispatch.md)。不通过即 401，由网关自产，不写 403。检查与 `SameSite` 互为兜底，不做令牌式 CSRF；外部方回跳的端点登记为检查的旁路；跨源的单页应用用承载令牌，不用 cookie。可信来源的取值与覆盖的路由由设计文档承载。
 - **校验缓存的有效期是撤销生效的上界。** 会话校验经进程内缓存，缓存有效期是撤销在其他副本上生效的上界，属于有界放宽，由 [ADR-authn-failure](adr-authn-failure.md) 逐项列出；缺省取短值，上限由设置的取值域封顶。读库出错是 `Unavailable`，失败时拒绝，不是放行。缓存的键、次序与读库次数见 design-authn-session。
-- **账户停用、删除与密钥撤销的清理**经账户生命周期钩子与事件补偿完成，会话校验对账户状态与 `valid_after` 的核对是钩子之外的双重校验（[ADR-authn-account-lifecycle](adr-authn-account-lifecycle.md)）。
+- **账户停用与删除的清理**经账户生命周期钩子与事件补偿完成，服务密钥撤销之后的会话清理由撤销它的服务账户模块直接调用 `Sessions.RevokeCredential`；会话校验对账户状态与 `valid_after` 的核对是钩子之外的双重校验（[ADR-authn-account-lifecycle](adr-authn-account-lifecycle.md)）。
 
 ## 后果
 
@@ -177,6 +177,6 @@ cookie 的前缀与 `Secure` 由“对外基址是否为回环主机的 http 地
 - 假设 `scs.Load` 对库里找不到的令牌创建新的空会话而不沿用客户端给的字符串，预置令牌的固定攻击因此不成立。测试提交一个预置令牌，断言会话判为无此会话，随后建立的会话令牌不等于预置令牌。
 - 假设适配器与编码器按设计文档的写法工作而不破坏 scs 的内部假设，含 `SetDeadline` 的用例。测试覆盖创建、读取、转换到已撤销与过期各条路径。
 - 假设忽略 `CommitCtx` 的 `expiry` 之后，绝对期限由 authn 算出的值强制。测试：`Lifetime` 取设置域上界、设置的绝对期限为 12 小时，会话在 12 小时零 1 秒后必须被 `Status` 判为过期；换算出的存储期限小于等于零时不写、按过期处理。去掉忽略 `expiry` 的处理时该测试必败。scs 升级检查加这一条。
-- 假设 `Sessions.ForCredential` 对 `credential_id` 唯一约束的原子取或建在各数据库方言上都成立，以影响行数判胜负，不依赖 `RETURNING`。并发首次调用只建一行；账户停用再启用之后服务客户端换令牌即恢复；已撤销的行返回会话已撤销错误。
+- 假设 `Sessions.ForCredential` 对 `credential_id` 唯一约束的原子取或建在各数据库方言上都成立，以影响行数判胜负，不依赖 `RETURNING`。并发首次调用只建一行；账户停用再启用之后服务客户端换令牌或直接出示即恢复；已撤销的行返回会话已撤销错误。
 - 假设标准库 `CrossOriginProtection` 的旁路模式语法可以覆盖 gin 的路径参数，写法是把 `:provider` 写成 `{provider}`。外部回跳端点的旁路测试守住它。
 - 假设每种会话种类的期限语义各自成立。测试：`token` 会话在空闲期限之后仍能用访问令牌与刷新令牌；`service` 会话在密钥有效期内任意时刻都能换到令牌；`browser` 会话在空闲期限或绝对期限任一到期后被拒。

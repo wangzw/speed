@@ -2,7 +2,7 @@
 
 ## 背景
 
-账户全局，可属多个租户。成员关系的事实与存放归认证模块：一张表，只经 `Memberships` 的实现访问（[ADR-authn-accounts](adr-authn-accounts.md)）。请求期由谁据此判定“这个身份属不属于这个租户”，没有任何模块承担。租户解析层按设计不读身份，认证网关不读租户，一个持合法凭据的调用方因此可以在请求里指名另一个租户，两层都拦不下它（[ADR-tenant-resolution](adr-tenant-resolution.md)）。宿主自写的成员核对层漏写即放行；授权模块按（账户，租户）绑定角色，成员事实是它的输入而不是它的职责，所以没有准入层的装配里，这是一条开放的越权路径。
+账户全局，用户账户可属多个租户，服务账户恰属一个（[ADR-authn-service-account-tenant](adr-authn-service-account-tenant.md)）。成员关系的事实与存放归认证模块：一张表，只经 `Memberships` 的实现访问（[ADR-authn-accounts](adr-authn-accounts.md)）。请求期由谁据此判定“这个身份属不属于这个租户”，没有任何模块承担。租户解析层按设计不读身份，认证网关不读租户，一个持合法凭据的调用方因此可以在请求里指名另一个租户，两层都拦不下它（[ADR-tenant-resolution](adr-tenant-resolution.md)）。宿主自写的成员核对层漏写即放行；授权模块按（账户，租户）绑定角色，成员事实是它的输入而不是它的职责，所以没有准入层的装配里，这是一条开放的越权路径。
 
 下列事实同时成立，准入层的位置要同时满足它们。
 

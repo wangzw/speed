@@ -1,8 +1,8 @@
-# 账户停用、删除与密钥撤销的清理：本模块事务加钩子加事件补偿，`valid_after` 兜底
+# 账户停用与删除的清理：本模块事务加钩子加事件补偿，`valid_after` 兜底
 
 ## 背景
 
-账户停用、账户删除与服务密钥撤销之后，持有该账户数据的其他模块要跟着清理：登录会话行与刷新令牌、多因素的种子与公钥、短信挑战行。这些数据各归声明它的模块，账户存储不持有它们（[ADR-authn-accounts](adr-authn-accounts.md)）。
+账户停用与账户删除之后，持有该账户数据的其他模块要跟着清理：登录会话行与刷新令牌、多因素的种子与公钥、短信挑战行、服务密钥行。这些数据各归声明它的模块，账户存储不持有它们（[ADR-authn-accounts](adr-authn-accounts.md)）。
 
 约束如下：
 
@@ -11,7 +11,7 @@
 - **持有账户相关数据的模块集合不封闭。** 宿主可以纳入别的持有以账户为键的数据的模块，账户模块不能为每一种枚举调用点。
 - **清理在结构上无法原子。** 账户事务提交之后，进程可能在清理之前崩溃，某个模块的清理也可能失败。
 - **停用与删除是安全动作，且不论清理是否做完都必须安全。** 停用之后，该账户的会话与令牌不能再建立身份；删除之后，个人数据与机密（TOTP 种子，[REF-rfc6238](../references.md)、通行密钥公钥）随账户一并移除，不只是不可用（REQ-platform-admin-014）。
-- **服务账户的会话行与登录会话的终结方式不同。** service 种的行每个服务密钥一行，由密钥换取令牌时复用，随密钥终结；`revoked_at` 是终态，已撤销的行不复活（[ADR-authn-session](adr-authn-session.md)）。
+- **服务账户的会话行与登录会话的终结方式不同。** service 种的行每个服务密钥一行，由密钥的换令牌与直接出示复用，随密钥终结；`revoked_at` 是终态，已撤销的行不复活（[ADR-authn-session](adr-authn-session.md)）。
 - **事件发布因装配而异。** 事务发件箱在场时，事件在账户事务里暂存、提交之后由中继至少发布一次，订阅方按 `Event.ID` 去重；发件箱缺席时，事件至多是尽力发布，崩溃会丢。
 
 ## 考虑过的选项
@@ -58,11 +58,11 @@
 
 ## 决策
 
-采纳：账户停用、删除与服务密钥撤销采用本模块事务加同步钩子加事件补偿，正确性的底线由 `valid_after` 与账户状态承担，不靠清理做完。设计文档 `design-authn-account` 承载迁移表与钩子的全部行为，`design-authn-session` 承载会话有效性的判定，本记录只定判据。
+采纳：账户停用与删除采用本模块事务加同步钩子加事件补偿，正确性的底线由 `valid_after` 与账户状态承担，不靠清理做完。设计文档 `design-authn-account` 承载迁移表与钩子的全部行为，`design-authn-session` 承载会话有效性的判定，本记录只定判据。
 
 **账户事务只写账户的表。** 状态、`valid_after`、墓碑与个人数据的抹除、发件箱事件都在 `authn.account` 的事务里完成；账户事务不写会话、因素、短信各表。
 
-**提交之后同步调用钩子。** 根包定义 `AccountLifecycle`（`AccountDisabled`、`AccountEnabled`、`AccountDeleted`、`ServiceSecretRevoked`；恢复方向见 [ADR-authn-account-restoration](adr-authn-account-restoration.md)）。持有以账户为键的数据的模块实现它（当前为 `authn.session`、`authn.mfa`、`authn.sms`、`authz.policy`；判据是持有以账户为键的数据，名单是例举而非封闭集），实现并立、不排他，`authn.account` 经 `ResolveAll` 取用。钩子在账户事务提交之后同步调用；任一钩子失败时，账户的状态已经生效，调用返回 `ErrCleanupIncomplete`，调用方重试同一调用。每个钩子幂等：数据已清、账户已停用、已启用或已删除时返回成功。
+**提交之后同步调用钩子。** 根包定义 `AccountLifecycle`（`AccountDisabled`、`AccountEnabled`、`AccountDeleted`；恢复方向见 [ADR-authn-account-restoration](adr-authn-account-restoration.md)）。持有以账户为键的数据的模块实现它（当前为 `authn.session`、`authn.mfa`、`authn.sms`、`authz.policy`、`authn.serviceaccount`；判据是持有以账户为键的数据，名单是例举而非封闭集），实现并立、不排他，`authn.account` 经 `ResolveAll` 取用。钩子在账户事务提交之后同步调用；任一钩子失败时，账户的状态已经生效，调用返回 `ErrCleanupIncomplete`，调用方重试同一调用。每个钩子幂等：数据已清、账户已停用、已启用或已删除时返回成功。
 
 **事件补偿。** 发件箱在场时，实现钩子的模块另订阅 `authn.account.status-changed` 与 `authn.account.deleted`，重做自己的清理，至少一次、按 `Event.ID` 去重，处理函数幂等。发件箱缺席的装配里，提交与钩子之间的崩溃窗口没有补偿，抹除不保证；残留行不能用于认证，启动诊断以 Warn 说明。
 
@@ -75,9 +75,11 @@
 
 **改口令、删因素、解绑不是账户的迁移。** `Passwords.Set` 不撤销会话；由调用它的处理器在操作成功之后调用 `Sessions.RevokeAccount(except)`，使 `Passwords` 不依赖会话模块。删因素同样由它面向用户的 DELETE 路由在操作成功之后撤销，`MFA.Remove` 自己不撤销、也不对会话作任何承诺。
 
+**服务密钥的撤销也不是账户的迁移。** 持有服务密钥的 `authn.serviceaccount` 在自己的事务里写下撤销，提交之后直接调用 `Sessions.RevokeCredential` 终结该密钥的 service 种会话行，不经 `AccountLifecycle`：它本就取用会话模块，没有要绕开的反向依赖。会话撤销失败时调用返回 `ErrCleanupIncomplete`，重试同一调用补完（[ADR-authn-service-account-module](adr-authn-service-account-module.md)）。
+
 ```mermaid
 flowchart TD
-    A["账户停用 / 删除 / 密钥撤销"] --> B["authn.account 事务：状态、valid_after、墓碑、抹除自有表、暂存事件"]
+    A["账户停用 / 删除"] --> B["authn.account 事务：状态、valid_after、墓碑、抹除自有表、暂存事件"]
     B -->|提交| C["同步调用全部 AccountLifecycle"]
     C -->|全部成功| D["返回成功"]
     C -->|任一失败| E["返回 ErrCleanupIncomplete，调用方重试，钩子幂等"]
@@ -99,7 +101,7 @@ flowchart TD
 - **`ErrCleanupIncomplete` 把重试责任交给调用方。** 状态已生效而调用返回错误，调用方需要区分“状态没变”与“状态已变、清理待补”，管理面按 503 应答、要求重试同一调用。
 - **每次建立身份多一次账户快照检查。** 校验后端与 `Sessions.Status` 对同一判据做双重校验，换来钩子遗漏时的安全；账户快照自身有缓存有效期，滞后上界与会话检查缓存相同。
 - **改口令与解绑的会话撤销靠调用约定。** `Passwords.Set` 不替调用方撤销会话，处理器漏调 `Sessions.RevokeAccount` 时旧会话不会被撤销；这一约束由处理器的测试守住，类型系统不强制。
-- **停用再启用之后，service 客户端要重新换令牌才恢复。** 换令牌之前该账户的 service 行判无效，客户端持有的访问令牌不会自行复活。
+- **停用再启用之后，service 客户端要以密钥重新换令牌或直接出示才恢复。** 在此之前该账户的 service 行判无效，客户端持有的访问令牌不会自行复活。
 
 ## 失效条件
 

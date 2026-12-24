@@ -2,9 +2,9 @@
 
 ## 背景
 
-账户、标识、外部身份绑定、成员关系、口令凭据、服务密钥与失败退避的表由 `authn.account` 一个模块经 `pkg/db` 承载（[ADR-authn-scope](adr-authn-scope.md)、[ADR-authn-packaging](adr-authn-packaging.md)）。这些表的结构要同时满足下列事实。
+账户、标识、外部身份绑定、成员关系、口令凭据与失败退避的表由 `authn.account` 一个模块经 `pkg/db` 承载（[ADR-authn-scope](adr-authn-scope.md)、[ADR-authn-packaging](adr-authn-packaging.md)）；服务密钥的表归可选的 `authn.serviceaccount`（[ADR-authn-service-account-module](adr-authn-service-account-module.md)）。这些表的结构要同时满足下列事实。
 
-**账户与租户的关系。** 一个人可以属于零到多个租户。登录时要跨租户列出账户的成员关系，请求期的成员判定读同一份数据。会话、令牌、审计行、角色绑定与事件都以账户标识指向账户（[ADR-authn-identity](adr-authn-identity.md)）；标识若可变或可复用，这些引用悬空，或者转移到另一个人名下。
+**账户与租户的关系。** 一个人可以属于零到多个租户；服务账户恰属于一个租户（[ADR-authn-service-account-tenant](adr-authn-service-account-tenant.md)）。登录时要跨租户列出账户的成员关系，请求期的成员判定读同一份数据。会话、令牌、审计行、角色绑定与事件都以账户标识指向账户（[ADR-authn-identity](adr-authn-identity.md)）；标识若可变或可复用，这些引用悬空，或者转移到另一个人名下。
 
 **标识的证明。** 邮箱与手机号登记即作为账户的联系方式，是否作登录方式由持有人选择，验证只证明所有权（[ADR-authn-contact-and-login-ways](adr-authn-contact-and-login-ways.md)）；它们不作识别账户或建立外部身份绑定的键，企业预置账户按管理员断言渠道邮箱匹配的情形除外（[ADR-authn-external-binding](adr-authn-external-binding.md)）。邮箱与手机的唯一约束全局生效。库里若允许未经证明的标识行，攻击者可以先用受害者的邮箱建号并占住其唯一值，使受害者无法再用该地址登记或把它选作登录方式。外部提供方对“已验证”的口径不一致：GitHub 的 `/user`（[REF-github-rest-users](../references.md)）返回的邮箱不带验证状态，微信（[REF-wechat-website-login](../references.md)、[REF-wechat-oa-web-auth](../references.md)）没有邮箱，提供方的邮箱会被回收复用。迁移导入的账户来自旧系统，旧系统从未验证过它们的邮箱；管理员代建的账户则是管理员为某个人建的。
 

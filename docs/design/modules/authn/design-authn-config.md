@@ -50,6 +50,7 @@
 | `authn.token` | [design-authn-token](design-authn-token.md) | 配置与设置 |
 | `authn.authorize` | [design-authn-authorize](design-authn-authorize.md) | 配置与设置 |
 | `authn.workload` | [design-authn-workload](design-authn-workload.md) | 配置 |
+| `authn.serviceaccount` | [design-authn-serviceaccount](design-authn-serviceaccount.md) | 配置与设置 |
 | `authn.login` | [design-authn-login](design-authn-login.md) | 设置 |
 | `authn.login.google`、`authn.login.github`、`authn.login.wechat-web`、`authn.login.wechat-mp` | [design-authn-login](design-authn-login.md) | 配置 |
 | `authn.mfa` | [design-authn-mfa](design-authn-mfa.md) | 设置 |
@@ -113,6 +114,7 @@
 | `authn.workload.issuers` | 结构体列表，字段 `issuer`、`audiences`、`algorithms` | 空 | 主 | | 受信的工作负载签发方；为空时 `authn.workload` 自行关闭；字段规则见 [design-authn-workload](design-authn-workload.md) |
 | `authn.workload.allow-loopback` | 布尔 | `false` | 主 | | 仅开发与测试用：取签发方发现文档与 JWKS 的受限出站客户端放开对回环地址的拒绝；不放开明文 http |
 | `authn.workload.root-ca-file` | 字符串，文件路径 | 无 | 主 | | 追加到该出站客户端系统根的 PEM 文件，不替换系统根；启动时须可读且含至少一张证书，空只用系统根 |
+| `authn.serviceaccount.secret-uses` | 字符串列表 | `[exchange, direct]` | 主 | | 部署接受服务密钥的用法；封闭集是 `exchange`（换令牌）与 `direct`（直接出示），空列表表示两种用法都不接受；语义见 [design-authn-serviceaccount](design-authn-serviceaccount.md) |
 
 下表是登录方式与多因素的配置项（封闭集合）。提供方的客户端标识与密钥在声明里标 `Required`，用途是让方法分得出“一个来源都没给”；它们不再是“缺了就一定启动失败”的启动必须项：两项都没有时方法在 `Prepare` 里自行关闭，只给了一项时是半配置，启动失败并点名缺的那项（[design-config](../design-config.md)、[ADR-module-enablement](../../../adr/adr-module-enablement.md)）。
 
@@ -215,7 +217,7 @@
 | `authn.authorize.client-metadata` | 布尔 | `false` | 布尔 | | 改为 `true`，接受自述客户端 |
 | `authn.authorize.consent-path` | 字符串 | `/oauth/consent` | 以 `/` 起头的站内相对路径 | | |
 
-下表是口令表与账户的设置项（封闭集合）。口令表的进程内退避与校验缓存的参数是设置，`settings` 缺席时取缺省值；缓存容量与并发是配置（见上）。
+下表是口令表、账户与服务账户的设置项（封闭集合）。口令表的进程内退避与校验缓存的参数是设置，`settings` 缺席时取缺省值；缓存容量与并发是配置（见上）。
 
 | 键 | 类型 | 缺省 | 取值域 | 租 | 放宽方向 |
 |---|---|---|---|---|---|
@@ -232,7 +234,8 @@
 | `authn.account.throttle-free-attempts` | 整数 | `5` | 1 到 10 | | 增大 |
 | `authn.account.throttle-max-delay` | `time.Duration` | `15m` | 10s 到 24h | | 减小 |
 | `authn.account.throttle-decay` | `time.Duration` | `1h` | 1m 到 24h | | 减小 |
-| `authn.account.secret-retention` | `time.Duration` | `720h` | 1h 到 8760h | | |
+| `authn.serviceaccount.secret-max-ttl` | `time.Duration` | `0` | `0`，或 1h 到 87600h | | 增大，或改为 `0` |
+| `authn.serviceaccount.secret-retention` | `time.Duration` | `720h` | 1h 到 8760h | | |
 | `authn.account.signup` | 字符串 | `closed` | `closed` 或 `open` | | 改为 `open` |
 | `authn.account.password-signup` | 字符串 | `closed` | `closed` 或 `open` | | 改为 `open` |
 | `authn.account.signup-ip-limit` | 整数 | `10` | 0 到 10000，每分钟；0 关闭 | | 改小或改为 0 |
@@ -247,7 +250,7 @@
 
 `cache-ttl` 是绝对期限：自一次真实派生通过起算，命中不续期，0 关闭缓存。`fail-window` 与 `max-backoff` 的取值域各自独立，所以 `max-backoff` 大于 `fail-window` 的组合合法。失败计数在窗口已过、且这些失败赚得的等待也已走完之后才归零，窗口不会在锁定期结束之前把计数清掉；缺省值下两者相等，行为与按窗口归零相同。账户的 `throttle-decay` 与 `throttle-max-delay` 同判（[design-authn-account](design-authn-account.md)）。
 
-Argon2id 的 `memory-kib`、`iterations`、`parallelism` 各自只能在单项取值域内判，而 OWASP 最低组合（[REF-owasp-password-storage](../../../references.md)）按（m, t, p）的组合判：各自合法而组合低于下限时，写入不被拒绝，使用处回退到默认组合并记 `Error`（回退与内存预算的口径见 [design-authn-account](design-authn-account.md)）。`secret-retention` 是服务密钥到期或撤销之后行的保留期。
+Argon2id 的 `memory-kib`、`iterations`、`parallelism` 各自只能在单项取值域内判，而 OWASP 最低组合（[REF-owasp-password-storage](../../../references.md)）按（m, t, p）的组合判：各自合法而组合低于下限时，写入不被拒绝，使用处回退到默认组合并记 `Error`（回退与内存预算的口径见 [design-authn-account](design-authn-account.md)）。
 
 `authn.account.password-algorithm` 在每次写哈希时读取：登记账户与改口令，以及登录成功后的再哈希。它是设置项，但读取没有回退：设置缺席时取声明默认值 `argon2id`；读取失败或取值越出取值域时，哈希写入失败而不是改用另一个算法：登记账户与改口令答不可用，登录后的再哈希跳过、记一行 `Error`，登录本身仍成功。键没有任何声明覆盖（本模块自身 schema 的缺陷）是唯一的例外：按声明默认值 `argon2id` 写出并记一行 `Error`，不令写失败。理由是回退到另一个算法会让宿主以为选定的算法在生效，而实际写下的条目用了别的算法。
 
@@ -553,6 +556,7 @@ flowchart TD
 | `authn.humanverify.mode` 或 `authn.humanverify.phone-mode` 不在 `off`、`pow`、`captcha`、`turnstile` 内；任一面选 `turnstile` 而 `site-key`、`secret-key`、`hostname` 或 `action` 为空，`verify-url` 不是带主机的绝对 https URL，或 `timeout` 不在 1s 到 30s；任一面选 `pow`、`captcha` 或 `turnstile` 而运行没有交付键值存储；任一面选 `pow` 或 `captcha` 而没有路由挂载口 | `ErrInvalidConfig` |
 | 纳入 `authn.login` 而没有任何 `LoginMethod`；纳入 `authn.mfa` 而没有任何 `Factor`，却设了 `global-required` 或库里已有账户登记了某个种类而该种类没有实现 | `ErrNoLoginMethod`、`ErrNoFactor` |
 | `authn.authorize.clients` 的项缺字段、`id` 重复或以 `https://` 起头、某个回跳地址既不是回环回跳地址也不是不带片段的 https 绝对 URL；纳入 `authn.authorize` 时 `authn.token.issuer` 不是 https URL（主机是回环主机时可以是 http）、带查询与片段，或路径带点段、`//`、`:`、`*` 或百分号编码；`authn.workload.issuers` 的项缺 `issuer` 或 `audiences`，`issuer` 不是 https URL、带查询与片段或重复，`algorithms` 含可选集合之外的取值；`authn.authorize.root-ca-file` 或 `authn.workload.root-ca-file` 非空而读不到或不含证书 | `ErrInvalidConfig` |
+| `authn.serviceaccount.secret-uses` 含 `exchange` 与 `direct` 之外的取值 | `ErrInvalidConfig` |
 | 带表模块的迁移已施加（`Start` 里探测自己的表） | `ErrNotMigrated` |
 | `Requires` 里的排他功能齐备（在构造之前） | `core.ErrMissingProvider` |
 
@@ -670,5 +674,6 @@ flowchart TD
 | `authn.login.password-reset`、`authn.login.password-reset-ticket-ttl` 与 `authn.sms.global-hourly-reset`、`authn.sms.global-attempt-hourly-reset` 的设置项与放宽监视 | 已实现 | 声明与读取 `pkg/authn/login/config.go` `passwordResetKey`、`passwordResetTicketTTLKey`、`(*reader).passwordReset`、`(*reader).passwordResetTicketTTL`；`pkg/authn/sms/settings.go` `globalResetKey`、`globalAttemptResetKey`、`(*reader).globalHourly`、`globalAttemptHourly`；放宽方向 `pkg/authn/login/relax.go` `passwordResetPath`、`passwordResetTicketTTLPath`、`pkg/authn/sms/relax.go` `globalResetPath`、`globalAttemptResetPath`；`pkg/authn/login/relax_test.go`、`pkg/authn/sms/settings_test.go` |
 | `authn.login.disabled-methods` 的取值域排除 `password`；空串与 `[]` 在域内；读取侧过滤含 `password` 的原生值 | 已实现 | `pkg/authn/login/config.go` `disabledMethodsTextInDomain`、`withoutPassword`、`parseList`、`(*reader).disabledMethods`；`pkg/authn/login/relax.go` `withoutPasswordMember` |
 | 工作负载的配置项 `authn.workload.issuers`、`authn.workload.allow-loopback`、`authn.workload.root-ca-file` 与启动期自检 | 已实现 | `pkg/authn/workload/config.go` `schema`、`moduleConfig`、`resolveIssuers`、`readConfig`、`newEgressClient`；`pkg/authn/workload/module.go` `prepare` |
+| 服务账户的配置项 `authn.serviceaccount.secret-uses`、设置项 `authn.serviceaccount.secret-max-ttl` 与 `authn.serviceaccount.secret-retention`，以及 `secret-uses` 的启动期自检 | 未实现 | |
 | 授权码的配置项 `authn.authorize.clients` 与设置项 `authn.authorize.consent-path`，以及它们的启动期自检 | 已实现 | `pkg/authn/authorize/config.go` `schema`、`settingsSchema`、`readConfig`、`registeredClientsOf`、`checkIssuer` |
 | `authn.authorize.client-metadata` 的放宽监视、`authn.authorize.allow-loopback` 与 `authn.authorize.root-ca-file` | 已实现 | 声明与读取 `pkg/authn/authorize/config.go` `allowLoopbackItem`、`rootCAFileItem`、`readConfig`、`(*settingReader).clientMetadata`；放宽方向 `pkg/authn/authorize/relax.go` `clientMetadataPath`、`onSettingsChanged`、`diagnose`；`pkg/authn/authorize/relax_test.go`、`config_test.go` |

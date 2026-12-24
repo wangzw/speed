@@ -6,7 +6,7 @@
 
 宿主要交付的认证能力超出对 `Authorization` 头逐请求校验：浏览器用户要登录并持有会话，服务调用方要换取令牌，部分账户要求第二因素，企业租户要接自己的 IdP，运营人员要在受限范围内冒充用户。这些能力共享同一份状态：账户、已验证标识、外部身份绑定、口令凭据、会话、令牌、因素与冒充记录。分散到多个功能目录，意味着同一个账户在几处各有一份存储，停用与删除要在它们之间协调。
 
-账户全局，可属多个租户。“这个账户是不是这个租户的成员”是一条身份层面的事实，需要一张表来承载；请求期据此拒绝非成员，则要同时读身份与租户上下文。`pkg/tenant` 位于 `pkg/authn` 之上，`tenant/resolve` 已经 import `pkg/authn` 根包；authn 的子包反向 import `pkg/tenant` 会使两个目录互相依赖（[ADR-tenant-admission](adr-tenant-admission.md)）。
+账户全局，用户账户可属多个租户，服务账户恰属一个（[ADR-authn-service-account-tenant](adr-authn-service-account-tenant.md)）。“这个账户是不是这个租户的成员”是一条身份层面的事实，需要一张表来承载；请求期据此拒绝非成员，则要同时读身份与租户上下文。`pkg/tenant` 位于 `pkg/authn` 之上，`tenant/resolve` 已经 import `pkg/authn` 根包；authn 的子包反向 import `pkg/tenant` 会使两个目录互相依赖（[ADR-tenant-admission](adr-tenant-admission.md)）。
 
 登录与令牌签发的路由由 authn 自己交付，对外与被保护的业务路由同一个端点、同一条监听、同一个地址。一条监听是一个具名地址，端点是挂在它上面的一条链（[ADR-http-listener-endpoint-split](adr-http-listener-endpoint-split.md)）；登记的层作用于该端点的全部路由，只对一部分路由生效的处理链由路由登记时带上的 handler 承担（[ADR-http-surface](adr-http-surface.md)）。登录路由免于认证而同端点的业务路由受认证，两者的访问级别因此要在同一个端点上逐路由区分。
 

@@ -33,7 +33,7 @@
 - **不记录个人租户，也不自己判定种类。** 个人租户由公共模块 [tenant.personal](design-tenant-personal.md) 写在账户的事务里（[ADR-starters-personal-tenant](../../../adr/adr-starters-personal-tenant.md)），名册不记它。本人租户读取的应答带一个 `kind`，取值是平台定义的闭集 `business` 与 `personal`；这个值由 `tenant.personal` 交付的 `KindResolver` 给出，本模块只传递它，不按标识前缀、名称或权限集自行推导。
 - **不读受租户约束模型的数据。** 本人租户读取读的是成员关系这张全局语义的表与名册快照；受约束模型的语句仍要求上下文里有一个租户。
 - **不承载运行期可变的参数。** 判据见 [ADR-config-scope](../../../adr/adr-config-scope.md)：数据库可用之前被需要，或塑造启动结构、改变要重启；取法与端点清单在其列，租户的增删不在。
-- **不管理租户内的账户、成员关系、角色与组织结构。** 账户全局、可属多个租户，账户与成员关系归认证（成员关系是认证的一张表，准入层只读它，见 [design-authn-account](../authn/design-authn-account.md)），角色归授权；一个租户的存在，与它内部有哪些成员，是两件事（[ADR-tenant-scope](../../../adr/adr-tenant-scope.md)）。
+- **不管理租户内的账户、成员关系、角色与组织结构。** 账户全局，用户账户可属多个租户，[服务账户](../../../glossary.md)恰属一个租户（[ADR-authn-service-account-tenant](../../../adr/adr-authn-service-account-tenant.md)），账户与成员关系归认证（成员关系是认证的一张表，准入层只读它，见 [design-authn-account](../authn/design-authn-account.md)），角色归授权；一个租户的存在，与它内部有哪些成员，是两件事（[ADR-tenant-scope](../../../adr/adr-tenant-scope.md)）。
 - **不做配额、计费与限流。**
 - **不提供配置式的租户清单。** 租户的增删是运行期动作，配置是启动时的快照（[ADR-config-lifecycle](../../../adr/adr-config-lifecycle.md)）。
 - **不认识别的模块的模型。** 一个本该受约束却没有内嵌约定的模型，本模块判不出来，也不提供“哪些模型应当受约束”的清单（[ADR-tenant-isolation](../../../adr/adr-tenant-isolation.md)）。
@@ -510,7 +510,7 @@ func CrossTenant(ctx context.Context) context.Context
 
 ### 对外接口
 
-`Resolution`、`Addresser`、`EndpointTenancy`、`Catalog`、`Extractor`、`Placer`、`Tenant`、`ID`、`IsIdentifier`、`Status`、`DisabledBy`、`Model` 与 `CrossTenant`、`FromContext` 是本模块与其他模块之间的接口。`WriteGuard`、`WriteOp` 与它的两个取值同样属于对外接口：宿主据它决定哪些租户拒绝停用与删除。`Provisioner` 的签名同样属于对外接口：宿主据它把租户与首任管理员一次建立。`OrganizationWriter` 的签名同样属于对外接口：平台管理面与租户面都经它发起或取消所有者转移请求、删除组织，见 [design-tenant-ownership](design-tenant-ownership.md)。`OwnershipTarget` 的签名同样属于对外接口：目标面经它读取、确认或拒绝自己名下的请求。`TransferRequest`、`TransferStatus` 与 `ErrOwnerNotMember`、`ErrOwnerInactive`、`ErrOwnerChanged`、`ErrNoOwner`、`ErrTransferNotFound`、`ErrTransferNotTarget`、`ErrTransferNotPending`、`ErrTransferExpired`、`ErrTransferAlreadyPending`、`ErrTransferTargetIsOwner` 同样在接口上。`Catalog` 里 `Delete`、`SetStatusByAccount`、`SetOwner`、`SetOwnerIfEmpty` 与 `SetProfile` 的加入、`Status` 多出的取值与 `Tenant` 多出的字段同样在接口上。`Status` 与 `DisabledBy` 的字符串形式（`active`、`disabled`、`deleted` 与 `operator`、`account`）是管理面视图的取值来源，同样在接口上。中间件在链上代表的那个功能标识与描述符里的交付标识同为 `(*Resolution)(nil)`，别的模块据它排序，取值属于对外接口，改动它是破坏性变更。约定里那一列的名字 `tenant_id`、它的非空约束与它在主键里的位置同样属于对外接口：迁移文件由声明方写，改名或改键都是一次全库迁移。准入层的定序锚点 `Admission` 与它交付的守卫见 [design-tenant-admission](design-tenant-admission.md) 的对外接口。
+`Resolution`、`Addresser`、`EndpointTenancy`、`Catalog`、`Extractor`、`Placer`、`Tenant`、`ID`、`IsIdentifier`、`Status`、`DisabledBy`、`Model` 与 `CrossTenant`、`FromContext` 是本模块与其他模块之间的接口。`WriteGuard`、`WriteOp` 与它的两个取值同样属于对外接口：宿主据它决定哪些租户拒绝停用与删除。`Provisioner` 的签名同样属于对外接口：宿主据它把租户与首任管理员一次建立。`OrganizationWriter` 的签名同样属于对外接口：平台管理面与租户面都经它发起或取消所有者转移请求、删除组织，见 [design-tenant-ownership](design-tenant-ownership.md)。`OwnershipTarget` 的签名同样属于对外接口：目标面经它读取、确认或拒绝自己名下的请求。`TransferRequest`、`TransferStatus` 与 `ErrOwnerNotMember`、`ErrOwnerInactive`、`ErrOwnerNotUser`、`ErrOwnerChanged`、`ErrNoOwner`、`ErrTransferNotFound`、`ErrTransferNotTarget`、`ErrTransferNotPending`、`ErrTransferExpired`、`ErrTransferAlreadyPending`、`ErrTransferTargetIsOwner` 同样在接口上。`Catalog` 里 `Delete`、`SetStatusByAccount`、`SetOwner`、`SetOwnerIfEmpty` 与 `SetProfile` 的加入、`Status` 多出的取值与 `Tenant` 多出的字段同样在接口上。`Status` 与 `DisabledBy` 的字符串形式（`active`、`disabled`、`deleted` 与 `operator`、`account`）是管理面视图的取值来源，同样在接口上。中间件在链上代表的那个功能标识与描述符里的交付标识同为 `(*Resolution)(nil)`，别的模块据它排序，取值属于对外接口，改动它是破坏性变更。约定里那一列的名字 `tenant_id`、它的非空约束与它在主键里的位置同样属于对外接口：迁移文件由声明方写，改名或改键都是一次全库迁移。准入层的定序锚点 `Admission` 与它交付的守卫见 [design-tenant-admission](design-tenant-admission.md) 的对外接口。
 
 **本人租户读取的路由与应答同样在对外接口上**：路径 `GET /api/v1/auth/me/tenants`、应答成员 `tenants`、每项的 `name` 与 `kind`、`kind` 的闭集取值 `business` 与 `personal`、按名称升序与 `[]` 的空结果写法，以及“要求已认证、不要求权限、登记为可冒充且冒充身份的应答收窄到授予租户”；前端与生成的客户端据这些取值分支。`Kind` 与 `KindResolver` 的签名同样在接口上：`tenant.personal` 据它给出种类，改动它改变每一个承载个人租户的装配。配置键 `tenant.self.endpoints` 与它的必填、只收具体端名同样在接口上，改动它们是宿主可见的破坏性变更。
 
@@ -1037,6 +1037,7 @@ flowchart TD
 | 启动诊断：快照规模、状态分布与受守护的端点 | 已实现 | `pkg/tenant/catalog/roster.go` `load`；`pkg/tenant/resolve/resolve.go` `seal` |
 | 写保护与首任管理员建立的宿主接口（`WriteGuard`、`WriteOp`、`Provisioner`） | 已实现 | `pkg/tenant/protection.go` `WriteGuard`、`WriteOp`、`WriteDisable`、`WriteDelete`、`Provisioner` |
 | 哨兵错误 | 已实现 | `pkg/tenant/errors.go` |
+| 哨兵 `ErrOwnerNotUser` | 未实现 | |
 
 模块内的性质由各自的包守住：隔离插件的分档判定在 `pkg/tenant/catalog/plugin_test.go` 里跑真实的 `*gorm.DB`，
 取法的登记窗口在 `pkg/tenant/resolve/extract_test.go` 里跑真实的登记与关窗，标识的取值域在 `pkg/tenant/catalog/roster_test.go`

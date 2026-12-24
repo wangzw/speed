@@ -62,7 +62,7 @@
 | 对外不区分成因 | 每个对外的 503 应答 | 应答体不携带是哪个依赖不可用；成因只进日志与指标 |
 | 没答与答了拒绝不混 | 网关对校验后端的收口 | 零值判决收口 401、单独计 `unspoken`、记 Error；凭据存在而后端答不了是 503，不是匿名，可选认证的路由上也一样（理由见 [ADR-authn-verdict](../../../adr/adr-authn-verdict.md)） |
 | 补充校验不由库覆盖 | 本功能目录在库的校验之外另加的每一项检查 | 库返回成功而补充校验不通过，结果是失败，并记一条 Error |
-| 403 的位置 | 全部 authn 与准入层的拒绝 | 403 只带 `impersonation-restricted`、`forbidden`、`method-disabled`、`account-unavailable`、`factor-not-seasoned`、`signup-closed`、`contact-required`、`phone-required`、`human-verification-required`、`password-reset-closed`、`password-reset-unavailable` 这些码，且只在 authn 自己的处理器里；`ErrImpersonationRestricted` 与 `ErrImpersonationNeedsSession` 同带 `impersonation-restricted`，`ErrFactorNotSeasoned` 带 `factor-not-seasoned`，`ErrSignupClosed` 在自助注册路由上带 `signup-closed`，`ErrContactRequired` 带 `contact-required`，`ErrPhoneRequired` 带 `phone-required`，`ErrHumanVerificationRequired` 带 `human-verification-required`；网关与 `tenant.admission` 不写 403 |
+| 403 的位置 | 全部 authn 与准入层的拒绝 | 403 只带 `impersonation-restricted`、`forbidden`、`method-disabled`、`account-unavailable`、`factor-not-seasoned`、`signup-closed`、`contact-required`、`phone-required`、`human-verification-required`、`password-reset-closed`、`password-reset-unavailable`、`secret-escalation` 这些码，且只在 authn 自己的处理器里；`ErrImpersonationRestricted` 与 `ErrImpersonationNeedsSession` 同带 `impersonation-restricted`，`ErrFactorNotSeasoned` 带 `factor-not-seasoned`，`ErrSignupClosed` 在自助注册路由上带 `signup-closed`，`ErrContactRequired` 带 `contact-required`，`ErrPhoneRequired` 带 `phone-required`，`ErrHumanVerificationRequired` 带 `human-verification-required`，`ErrSecretEscalation` 在服务密钥的签发路由上带 `secret-escalation`；网关与 `tenant.admission` 不写 403 |
 | 撤销不依赖时钟 | 会话、刷新令牌与访问令牌的撤销 | 撤销以会话行的 `revoked_at` 为准、不比较时间；时钟偏差不会让撤销失效 |
 
 ### 对外的失败应答
@@ -214,7 +214,7 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | `ErrNoVerifier` | `ResolveAll[Verifier]` 为零个 | 把校验后端子包的模块名写进这条命令 |
 | `ErrClaimConflict` | 两个校验后端同名，或认领同一个 scheme、同一个 cookie 名，或两个都不是 `static` 的后端声明的非空账户前缀互为前缀（含相同）；涉及 `static.` 的前缀归 `ErrInvalidClaim` | 点名双方与撞上的那一项 |
 | `ErrInvalidClaim` | 载体认领格式不合法：scheme 不是 RFC 9110（[REF-rfc9110](../../../references.md)） token、cookie 名不合法、一个载体都不认领、名字为空；账户前缀的格式不合法（非空前缀超过 63 字节，或不能作账户标识的前缀）；`Name()` 为 `static` 的后端声明的前缀不是 `static.`，其他后端声明的非空前缀是 `static.` 的前缀或以 `static.` 起头；口令表一个主体都没写、主体名不合法或条目读不了（后者同时包住 `static.ErrMalformedHash`，`errors.Is` 对 `ErrInvalidClaim` 与 `static.ErrMalformedHash` 都成立）。后端是否交付库账户、该不该声明非空前缀网关判不出来，不在此列，见 [design-authn-gate](design-authn-gate.md) | 点名该后端与不合法之处 |
-| `ErrInvalidConfig` | 配置取值跑不起来：`authn.gate.endpoints` 写成空、含空名、重名、`*` 与具体名混用；`tenant.admission.endpoints` 写成空、含空名或含 `*`，或列出 `tenant.resolve.endpoints` 不覆盖的端；`mount.endpoints.default` 或 `.system` 被 `ScopeGuard` 所守，或出现在 `tenant.resolve.endpoints` 里；`mount.endpoints.tenants` 未被 `ScopeGuard` 所守、不在 `tenant.resolve.endpoints` 里，或该清单读不出；`*` 展开后入口模块没有任何端；`call-budget` 或 `in-flight` 非正；`trusted-origins` 的某项不是能规范成浏览器发送形式的来源 `scheme://host[:port]`（带通配、用户信息、空端口、越界端口、非 ASCII 主机、路径、查询或片段）；口令表的 `cache-size` 或 `concurrency` 不在取值域内（取值域见 [design-authn-config](design-authn-config.md)）；令牌的 `issuer` 解析后为空（`issuer` 与 `authn.gate.mount.public-url` 都没给出，此时空的 `audience` 也无从取默认值）、`algorithm` 不是 `ES256` 或 `RS256`（[REF-rfc7518](../../../references.md)）、`client-id` 为空；微信的某个模块缺必填项；`rp-id` 与基址主机无关；`public-url` 或 `bases` 不合法，或需要 `public-url` 的模块遇到它为空；短信 `templates` 缺用途；`sign_requests` 无 SP 密钥；`password-memory-budget-mib` 低于 `m` 取值域上限的两倍 | 点名该项与不合法之处 |
+| `ErrInvalidConfig` | 配置取值跑不起来：`authn.gate.endpoints` 写成空、含空名、重名、`*` 与具体名混用；`tenant.admission.endpoints` 写成空、含空名或含 `*`，或列出 `tenant.resolve.endpoints` 不覆盖的端；`mount.endpoints.default` 或 `.system` 被 `ScopeGuard` 所守，或出现在 `tenant.resolve.endpoints` 里；`mount.endpoints.tenants` 未被 `ScopeGuard` 所守、不在 `tenant.resolve.endpoints` 里，或该清单读不出；`*` 展开后入口模块没有任何端；`call-budget` 或 `in-flight` 非正；`trusted-origins` 的某项不是能规范成浏览器发送形式的来源 `scheme://host[:port]`（带通配、用户信息、空端口、越界端口、非 ASCII 主机、路径、查询或片段）；口令表的 `cache-size` 或 `concurrency` 不在取值域内（取值域见 [design-authn-config](design-authn-config.md)）；令牌的 `issuer` 解析后为空（`issuer` 与 `authn.gate.mount.public-url` 都没给出，此时空的 `audience` 也无从取默认值）、`algorithm` 不是 `ES256` 或 `RS256`（[REF-rfc7518](../../../references.md)）、`client-id` 为空；微信的某个模块缺必填项；`rp-id` 与基址主机无关；`public-url` 或 `bases` 不合法，或需要 `public-url` 的模块遇到它为空；短信 `templates` 缺用途；`sign_requests` 无 SP 密钥；`password-memory-budget-mib` 低于 `m` 取值域上限的两倍；`authn.serviceaccount.secret-uses` 含封闭集之外的取值 | 点名该项与不合法之处 |
 | `ErrUnknownEndpoint` | `authn.gate.endpoints`、`mount.endpoints` 的任一项、`Exempt`、`Optional`、`Impersonable` 登记里的端名在入口模块里不存在 | 点名该端名；出自登记时另点名方法与路径 |
 | `ErrExemptionUnguarded` | `Exempt`、`Optional` 或 `Impersonable` 登记在网关不守的端上 | 把该端写进 `endpoints`，或把登记挪走 |
 | `ErrAccessConflict` | 同一（端，方法，路径）既登记 `Exempt` 又登记 `Optional`，或既登记 `Exempt` 又登记 `Impersonable` | 去掉其中一个 |
@@ -247,8 +247,12 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | `ErrFactorLimit`、`ErrIdentifierRequired` | 某种因素已达 `max-per-kind`；账户没有用户名也没有选作登录方式的已验证邮箱而要设口令，或带口令凭据的账户删除最后一个被选作登录方式的已验证邮箱（`DELETE /auth/identifiers/:id`） | 409 `conflict`、409 `login-identifier-required` |
 | `ErrUsernameImmutable` | 用户名一经写入不可删除、不可更换，删除用户名标识被拒；账户整体删除不受此限（[ADR-authn-username-permanent](../../../adr/adr-authn-username-permanent.md)） | 409 `username-immutable` |
 | `ErrAccountUnavailable`、`ErrMethodDisabled` | 账户不可用：外部登录路径上账户停用，或要求状态、凭据行或标识行的写入发现它不满足；方法被 `disabled-methods` 关掉（口令方式不在可关闭集合内） | 外部登录 403 `account-unavailable`；匿名口令重置 403 `password-reset-unavailable`；403 `method-disabled` |
-| `ErrCleanupIncomplete` | 账户状态或服务密钥状态已生效而某个 `AccountLifecycle` 钩子失败（重试同一调用幂等地补完） | 503 |
-| `ErrSessionRevoked` | `Sessions.ForCredential` 遇到已撤销的 service 会话行 | 拒绝换令牌；令牌端点的 `error` 取值见 [design-authn-token](design-authn-token.md) |
+| `ErrCleanupIncomplete` | 账户状态已生效而某个 `AccountLifecycle` 钩子失败，或服务密钥已撤销而会话撤销失败（重试同一调用幂等地补完） | 503 |
+| `ErrServiceAccountMembership` | 对服务账户写成员关系：`Memberships.Put`、`PutJoining`、`Remove` 与 `MembershipWriter` 的事务内写；建户事务里写下的那一条除外 | 409 `service-account-membership` |
+| `ErrSecretEscalation` | 签发者的权限不覆盖目标服务账户的权限，或防提权判定缺席（[design-authn-serviceaccount](design-authn-serviceaccount.md)） | 403 `secret-escalation` |
+| `ErrSecretNotFound` | 服务账户的管理路由上，路径里的密钥不存在或不属于该服务账户 | 404 |
+| `ErrSecretExpiryRequired`、`ErrSecretExpiryTooLong` | 设置了最长有效期而签发不带到期时刻；到期时刻晚于最长有效期 | 400 `secret-expiry-required`、400 `secret-expiry-too-long` |
+| `ErrSessionRevoked` | `Sessions.ForCredential` 遇到已撤销的 service 会话行 | 拒绝换令牌与直接出示；两种用法各自的对外应答见 [design-authn-serviceaccount](design-authn-serviceaccount.md) |
 | `ErrThrottled`（经 `*ThrottledError` 与 `errors.As` 取 `RetryAfter`） | 退避中；自助注册的按用户名退避（`ThrottleScope` 的 `signup-username`）、来源地址分钟预算或全局小时预算生效 | 429 `throttled`，带 `Retry-After`；令牌端点是 401 `invalid_client` 并带 `Retry-After`；Basic 路径是 `Denied` |
 | `ErrFlowInvalid`、`ErrStepOutOfOrder` | 流程过期、已用、绑定不符、被并发消费；步序不符 | 401 `flow-invalid` |
 | `ErrLinkRequired`、`ErrNotProvisioned`、`ErrDomainMismatch`、`ErrProvisionRefused` | 社交登录或企业即时开通无绑定而提供方声明的地址命中现有账户；企业 SSO 的预置模式匹配不到预置账户，或声明地址的域不属于该提供方所属租户；宿主拒绝开户 | `ErrLinkRequired` 是 401 `link-required`，其余对外一律 401 `login-failed`，成因进日志 |
@@ -305,6 +309,7 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | db | 访问令牌校验（`check-session` 设为假） | 会话不读；账户状态、`valid_after` 与冒充记录的核对照常执行，其读取缓存未命中时 503 | 有界放：`check-session` 的显式放宽 |
 | db | 登录（口令、短信、社交、SSO）、自助注册、注册验证状态读取、匿名口令重置、刷新令牌、撤销、因素校验、管理面、冒充 | 503，不校验也不撤销；重置不写口令 | 拒 |
 | db | `tenant.admission` 的成员检查 | 缓存命中按缓存放行，未命中 503 | 有界放：成员关系的校验缓存 |
+| db | 直接出示的服务密钥的校验 | 503，不校验 | 拒 |
 | db | `authn.static` 的 Basic | 不受影响（配置里的表、进程内退避、进程内缓存） | — |
 | db | 失败退避（`Throttle`），含登录路径与匿名注册的 `signup-username` 范围 | 503，不校验；注册答 `unavailable` 而不是放过 | 拒 |
 | kv | 开始与继续登录流程、WebAuthn 仪式、匿名口令重置的记录与尝试计数 | 503；重置不发送、不校验，记录丢失只使该次重置失败 | 拒 |
@@ -320,7 +325,7 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | outbox | 发件箱路径的 `Stage` | `Stage` 失败令该动作失败 | 拒 |
 | audit | 强制档动作 | 先写审计、写成功才动作；写失败 503，动作不执行 | 拒 |
 | audit | 尽力档动作 | 记 Error 与 `authn.audit.write-failures`，业务继续 | 放：审计缺失，写入非保证 |
-| 账户生命周期钩子 | 停用、删除、撤销服务密钥之后的清理 | 账户状态已在本模块事务里生效；钩子失败返回 `ErrCleanupIncomplete`（503），重试幂等；发件箱在场时事件补偿；`valid_after` 与账户状态检查兜底 | 拒：状态已生效，清理待补 |
+| 账户生命周期钩子 | 停用、删除之后的清理 | 账户状态已在本模块事务里生效；钩子失败返回 `ErrCleanupIncomplete`（503），重试幂等；发件箱在场时事件补偿；`valid_after` 与账户状态检查兜底 | 拒：状态已生效，清理待补 |
 | 短信发送方 | 登录、因素与匿名口令重置的短信 | 异步工作池记 Warn 与指标，用户收不到；`sms.ErrUncertain` 不盲目重发；入队时队列满 503 | 拒：不发 |
 | 邮箱重置的发送 | 匿名口令重置的邮箱渠道 | 有界工作池记 Warn 与指标，用户收不到；应答在入队时已返回 202，用户按重发间隔重试；队列满时在写记录之前 503 | 拒：不发 |
 | IdP（OIDC 发现、JWKS、令牌端点，[REF-openid-connect-discovery](../../../references.md)、[REF-rfc7517](../../../references.md)） | 企业 OIDC 与社交登录 | 该 IdP 的登录 503，流程保留至到期，其他 IdP 不受影响 | 拒 |
@@ -421,6 +426,7 @@ type ThrottledError struct{ RetryAfter time.Duration }
 | 匿名口令重置的问题码 `password-reset-closed`、`password-reset-unavailable` 与运行时映射 | 已实现 | `pkg/authn/internal/mount/problem.go` `CodePasswordResetClosed`、`CodePasswordResetUnavailable`；`pkg/authn/login/reset.go` `(*routes).resetOpen`、`passwordResetStart`、`passwordResetCurrent`、`passwordResetVerify`、`passwordResetComplete`；`pkg/authn/internal/mount/problem_test.go`；`pkg/authn/login/reset_test.go` |
 | 删除用户名标识的 `ErrUsernameImmutable` 与 409 `username-immutable` 映射 | 已实现 | `pkg/authn/errors.go` `ErrUsernameImmutable`；`pkg/authn/internal/mount/problem.go` `CodeUsernameImmutable`、`statusOf`；`pkg/authn/admin/pipeline.go` `(*product).answer`；`pkg/authn/login/internal/selfservice/call.go` `(*routes).fail`；`pkg/authn/account/errors.go` `domainErrors` |
 | `ErrInvalidTarget` 与受众之内的地址核对 | 已实现 | `pkg/authn/errors.go` `ErrInvalidTarget`；`pkg/authn/internal/tokenaddr/tokenaddr.go` `Addresses.Within`；`pkg/authn/errors_test.go`；`pkg/authn/internal/tokenaddr/tokenaddr_test.go` |
+| 服务账户的哨兵 `ErrServiceAccountMembership`、`ErrSecretEscalation`、`ErrSecretExpiryRequired`、`ErrSecretExpiryTooLong` 与问题码 `service-account-membership`、`secret-escalation`、`secret-expiry-required`、`secret-expiry-too-long`，直接出示的校验的方向 | 未实现 | |
 | 工作负载交换的哨兵 `ErrWorkloadRejected` 与 `WorkloadResolver` 的方向 | 已实现 | `pkg/authn/errors.go` `ErrWorkloadRejected`；`pkg/authn/ids.go` `WorkloadResolver`；`pkg/authn/workload/exchange.go` `exchange`；`pkg/authn/token/grants.go` `registeredGrantFailure` |
 | 授权码的哨兵 `ErrClientUnknown`、`ErrRedirectMismatch`、`ErrAuthorizeRequestInvalid`、`ErrBrowserSessionRequired`、`ErrBoundTenantInvalid` 与问题码 `authorize-request-invalid`、`authorize-tenant-invalid`、`browser-session-required` | 已实现 | `pkg/authn/errors.go` `ErrClientUnknown`、`ErrRedirectMismatch`、`ErrAuthorizeRequestInvalid`、`ErrBrowserSessionRequired`、`ErrBoundTenantInvalid`；`pkg/authn/internal/mount/problem.go` `CodeAuthorizeTenantInvalid`、`CodeBrowserSessionRequired`、`CodeAuthorizeRequestInvalid`；`pkg/authn/internal/mount/problem_test.go` |
 | 授权端点的 kv 不可用方向：回跳 `temporarily_unavailable` | 已实现 | `pkg/authn/authorize/endpoint.go` `handleAuthorizeStart` |

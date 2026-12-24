@@ -13,7 +13,7 @@
 本功能目录由接口包与子包组成，判据同时是依赖闭包（[ADR-authz-packaging](../../adr/adr-authz-packaging.md)）：
 
 - **根包 `pkg/authz`** 定义接口、数据类型、权限常量、Casbin 模型文本与哨兵；**自身不登记模块**。根包被每一个使用方 import，把第三方库留在根包里会把它带进每一个使用方的闭包，所以根包只依赖标准库。
-- **`pkg/authz/policy`（模块 `authz.policy`）** 随迁移建出策略表，迁移不种任何策略行；升级数据迁移撤销平台域以外的 `platform-admin` 角色、授予与绑定；策略数据由宿主经 `Manager` 写入。经薄 adapter 把 Casbin 引擎接到 `pkg/db`，由引擎按（主体，域，资源，动作）做出判定，读出一个主体在一个策略域里实际持有的权限，并把各已登记模块声明的权限汇成目录。`Manager` 交出这些行的读写；账户删除后经生命周期钩子与事件清理其绑定行；移除成员关系时清除该账户在离开租户内的全部绑定（暂停不清、恢复保留）；成员关系守卫在移除前拒绝会让某租户失去最后一条 `tenant-admin` 绑定的移除；移除绑定会让某域不再有租户管理员时拒绝，账户删除收尾的 `ClearAccountBindings` 除外；另随生命周期钩子并立交付 `authn.MemberRoleReader`，一次读出某租户每个账户的角色名；并交付 `authn.InviteRolePolicy`（邀请签发与接受时的角色判定）与 `provisioning.RoleBinder`（邀请接受事务内的绑定写）。它另交付 `TenantOwnerCounter`：读名册的所有者列，回答某账户是否拥有一个仍在服务的业务租户，供账户删除与停用判定；以及 `TxManager` 的 `DeleteTenantPolicyTx`，供组织删除在同一条事务里清掉该租户的授予、绑定与角色。它取用 `pkg/db`，因此把库依赖限制在需要策略存储的装配里。
+- **`pkg/authz/policy`（模块 `authz.policy`）** 随迁移建出策略表，迁移不种任何策略行；升级数据迁移撤销平台域以外的 `platform-admin` 角色、授予与绑定；策略数据由宿主经 `Manager` 写入。经薄 adapter 把 Casbin 引擎接到 `pkg/db`，由引擎按（主体，域，资源，动作）做出判定，读出一个主体在一个策略域里实际持有的权限，并把各已登记模块声明的权限汇成目录。`Manager` 交出这些行的读写；账户删除后经生命周期钩子与事件清理其绑定行；移除成员关系时清除该账户在离开租户内的全部绑定（暂停不清、恢复保留）；成员关系守卫在移除前拒绝会让某租户失去最后一条由用户账户持有的 `tenant-admin` 绑定的移除；移除绑定会让某域不再有用户账户持有的租户管理员绑定时拒绝，账户删除收尾的 `ClearAccountBindings` 除外；另随生命周期钩子并立交付 `authn.MemberRoleReader`，一次读出某租户每个账户的角色名；并交付 `authn.InviteRolePolicy`（邀请签发与接受时的角色判定）、`authn.ServiceSecretPolicy`（[服务密钥](../../glossary.md)签发的防提权判定）与 `provisioning.RoleBinder`（邀请接受事务内的绑定写）。它另交付 `TenantOwnerCounter`：读名册的所有者列，回答某账户是否拥有一个仍在服务的业务租户，供账户删除与停用判定；以及 `TxManager` 的 `DeleteTenantPolicyTx`，供组织删除在同一条事务里清掉该租户的授予、绑定与角色。它取用 `pkg/db`，因此把库依赖限制在需要策略存储的装配里。
 - **`pkg/authz/guard`（模块 `authz.guard`）** 交付中间件、路由声明登记接口、handler 内判定 API，并**实现 `authn.Decider`**。中间件与 `Decider` 共用同一份声明表与同一处租户读取，拆成两个模块要为它们另立接口。
 - **`pkg/authz/admin`（模块 `authz.admin`）** 挂 `/api/v1/system/*` 下的平台管理面路由，不交付功能；它取用 `policy` 的 `Manager`，把平台管理面的依赖与业务判定的依赖分开。
 - **`pkg/authz/tenantadmin`（模块 `authz.tenantadmin`）** 挂在 `/api/v1/tenants/{tenant}/*` 下的租户管理面路由，不交付功能；它取用 `policy` 的 `Manager` 与 `Catalog`，把租户域的角色、授权与绑定暴露给该租户的租户管理员，并执行防提权规则。它不取用 `Seeder`，也不取用宿主的 `Reconciler`。
@@ -54,7 +54,7 @@
 | 条件 | requirement | 本文档与授权主题的决策记录 | 一条路由对权限的要求 `Requirement{Method, Path, Permission}`。 |
 | 目录 | catalog | 本文档与授权主题的决策记录 | 已登记模块声明权限清单的并集，与 `authn.Action` 的词表对齐；能力自己携带的权限与模块自有的业务权限都在其中（见[动作到查询的翻译](#动作到查询的翻译)）。 |
 | 权限元数据 | permission metadata | 本文档与授权主题的决策记录 | `PermissionMeta` 的取值：一个权限所属的分组与它是否高危；由声明该权限的模块在 `PermissionSpec.Metadata` 里给出。 |
-| 角色使用情况 | role usage | 本文档与授权主题的决策记录 | 一个角色在当前租户的 active 成员数与持有该角色的成员列表；只读，由 `Manager.GrantCounts`、`Manager.BindingsOfRole` 与可选的 `AccountIdentityReader` 供给。 |
+| 角色使用情况 | role usage | 本文档与授权主题的决策记录 | 一个角色在当前租户的 active 用户账户数与持有该角色的成员列表；只读，由 `Manager.GrantCounts`、`Manager.BindingsOfRole` 与可选的 `AccountIdentityReader` 供给。 |
 | 快照 | snapshot | 本文档与授权主题的决策记录 | 进程内一份不可变的全量策略，请求期只读它，不查库。 |
 | 治理集 | governed set | 本文档与授权主题的决策记录 | 全部治理权限的集合，由 `Catalog.TenantGoverned()` 读出；`tenant-admin` 的授权恰好是它。治理权限的含义见项目术语表。 |
 | 收敛 | reconcile | 本文档与授权主题的决策记录 | 把某个域的 `tenant-admin` 授权集向目标集收敛、并删除调用方列出的废弃项的动作，先补后删；由宿主的 `Reconciler` 排他交付。 |
@@ -66,7 +66,7 @@
 | 登记单元 | 模块名 | 交付 | 排他 |
 |---|---|---|---|
 | `pkg/authz`（根包） | 不登记 | 接口、类型、权限常量、`ModelText`、哨兵 | — |
-| `pkg/authz/policy` | `authz.policy` | 表与迁移、薄 adapter、Casbin 引擎、权限目录、`Manager`、`AccountLifecycle`、`authn.MembershipLifecycle`、`authn.MembershipGuard`、`authn.MemberRoleReader`、`authn.InviteRolePolicy`、`provisioning.RoleBinder` | `Enforcer`、`SubjectPermissions`、`Catalog`、`Manager`、`Seeder`、`Reconciler` 各自是；生命周期钩子、守卫、成员角色读、邀请角色判定与事务内绑定写并立 |
+| `pkg/authz/policy` | `authz.policy` | 表与迁移、薄 adapter、Casbin 引擎、权限目录、`Manager`、`AccountLifecycle`、`authn.MembershipLifecycle`、`authn.MembershipGuard`、`authn.MemberRoleReader`、`authn.InviteRolePolicy`、`authn.ServiceSecretPolicy`、`provisioning.RoleBinder` | `Enforcer`、`SubjectPermissions`、`Catalog`、`Manager`、`Seeder`、`Reconciler` 各自是；生命周期钩子、守卫、成员角色读、邀请角色判定、密钥签发判定与事务内绑定写并立 |
 | `pkg/authz/guard` | `authz.guard` | 中间件、路由声明登记接口、handler 内 API、实现 `authn.Decider` | 是 |
 | `pkg/authz/admin` | `authz.admin` | 平台管理面 HTTP 路由（不交付功能） | — |
 | `pkg/authz/tenantadmin` | `authz.tenantadmin` | 租户域管理面 HTTP 路由（不交付功能） | — |
@@ -239,10 +239,11 @@ type Manager interface {
     ClearAccountBindings(ctx context.Context, tenant, account string) error
 }
 
-// AccountIdentity 是宿主对一个账户知道的两件事：展示用的显示名，以及账户是否
-// 仍处于 active。
+// AccountIdentity 是宿主对一个账户知道的事：展示用的显示名、账户种类，以及账户
+// 是否仍处于 active。
 type AccountIdentity struct {
     DisplayName string
+    Kind        string // 账户种类，取 authn.AccountKind 的字符串值 user 或 service；空串表示交付方没有给出种类，按用户账户对待
     Active      bool
 }
 
@@ -300,6 +301,7 @@ const (
     PermissionSessionRevoke    Permission = "authn.session.revoke"
     PermissionMFAReset         Permission = "authn.mfa.reset"
     PermissionClientManage     Permission = "authn.client.manage"
+    PermissionTenantClientManage Permission = "authn.tenant.client.manage"
     PermissionIDPManage        Permission = "authn.idp.manage"
     PermissionImpersonateStart Permission = "authn.impersonation.start"
     PermissionImpersonationRead Permission = "authn.impersonation.read"
@@ -332,11 +334,11 @@ const (
 )
 ```
 
-**治理集是封闭的。** 一条权限是治理权限，当且仅当它有一个租户域端点、可由租户管理员持有并授予；这与“它在哪里被判定”不是同一件事。治理集是 `authz.tenant.role.read`、`authz.tenant.role.manage`、`settings.tenant.read`、`settings.tenant.write`、`tenant.profile.read`、`tenant.profile.write`、`authn.membership.manage` 与 `authn.idp.manage`。`settings.read`／`settings.write` 与 `authz.role.read`／`authz.role.manage` 是平台侧的码，不因租户侧有同名能力而变成治理权限；`tenant.profile.*` 之外的 `tenant.*` 不因命名归入治理集，`audit.*`、`sms.*`、`authn.account.*`、`authn.session.*`、`authn.mfa.reset`、`authn.client.manage`、`authn.impersonation.*` 与 `authn.tenant.access` 都不是治理权限。`ratelimit.*` 的权限码在本仓库尚未声明；将来声明时也归平台侧，不属于治理集。
+**治理集是封闭的。** 一条权限是治理权限，当且仅当它有一个租户域端点、可由租户管理员持有并授予；这与“它在哪里被判定”不是同一件事。治理集是 `authz.tenant.role.read`、`authz.tenant.role.manage`、`settings.tenant.read`、`settings.tenant.write`、`tenant.profile.read`、`tenant.profile.write`、`authn.membership.manage`、`authn.idp.manage` 与 `authn.tenant.client.manage`（REQ-service-account-033）。`settings.read`／`settings.write` 与 `authz.role.read`／`authz.role.manage` 是平台侧的码，不因租户侧有同名能力而变成治理权限；`tenant.profile.*` 之外的 `tenant.*` 不因命名归入治理集，`audit.*`、`sms.*`、`authn.account.*`、`authn.session.*`、`authn.mfa.reset`、`authn.client.manage`、`authn.impersonation.*` 与 `authn.tenant.access` 都不是治理权限。`ratelimit.*` 的权限码在本仓库尚未声明；将来声明时也归平台侧，不属于治理集。
 
 **模块在自己的 `PermissionSpec` 里标注治理权限；本能力在 `policy` 的集中声明里标注自己携带的码。** 一个模块把一条权限列进 `TenantGoverned` 而没列进 `Permissions`，是启动期 `ErrUnknownPermission`。治理集取全部已登记模块声明清单的并集，与目录的取材域相同；它不是“本进程运行了哪个模块”的函数。
 
-**治理元数据与治理集在同一份声明里。** `PermissionSpec.Metadata` 给每个治理权限一个分组与一个高危标记；`policy` 为治理集的每一项填写：`authz.tenant.role.read` 与 `authz.tenant.role.manage` 归授权，`authn.membership.manage` 归成员，`authn.idp.manage` 归身份，`settings.tenant.read` 与 `settings.tenant.write` 归设置，`tenant.profile.read` 与 `tenant.profile.write` 归资料。标记为高危的是 `authz.tenant.role.manage`、`authn.membership.manage`、`authn.idp.manage` 与 `settings.tenant.write`：授予它们会扩大持有者对其他账户或本租户策略的权力。目录经 `Catalog.Metadata` 交出这两项，管理面据此分组、标出高危并在授予前要求确认。
+**治理元数据与治理集在同一份声明里。** `PermissionSpec.Metadata` 给每个治理权限一个分组与一个高危标记；`policy` 为治理集的每一项填写：`authz.tenant.role.read` 与 `authz.tenant.role.manage` 归授权，`authn.membership.manage` 与 `authn.tenant.client.manage` 归成员，`authn.idp.manage` 归身份，`settings.tenant.read` 与 `settings.tenant.write` 归设置，`tenant.profile.read` 与 `tenant.profile.write` 归资料。标记为高危的是 `authz.tenant.role.manage`、`authn.membership.manage`、`authn.idp.manage`、`authn.tenant.client.manage` 与 `settings.tenant.write`：授予它们会扩大持有者对其他账户或本租户策略的权力。目录经 `Catalog.Metadata` 交出这两项，管理面据此分组、标出高危并在授予前要求确认。
 
 上列常量是本能力自己携带的权限。一个模块若拥有本能力未声明的业务权限，以自己的 `PermissionSpec` 声明这份清单、以自己的 `TranslationSpec` 声明每个权限的（资源，动作）行；两者随该模块的资源登记进注册表，`authz.policy` 把清单并入目录，行则并入 `authz.policy` 与 `authz.guard` 各自的 `Init` 所解析的进程翻译（见[动作到查询的翻译](#动作到查询的翻译)与[扩展点](#扩展点)）。**说明文案由声明权限的那个模块自己承载**：它以一份消息目录（`i18n.Catalog` 资源）给出每个权限的 `DescriptionKeys` 条目连同文本，目录随它的资源声明进 i18n 引擎；管理面读到的因此是一句读得懂的话，而不是一条键。声明权限的模块自带文案是唯一的口径：`authz.policy` 自己声明的权限同样如此。
 
@@ -367,6 +369,7 @@ const (
 | `authn.session.revoke` | `session` | `revoke` |
 | `authn.mfa.reset` | `factor` | `reset` |
 | `authn.client.manage` | `client` | `manage` |
+| `authn.tenant.client.manage` | `tenant_client` | `manage` |
 | `authn.idp.manage` | `idp` | `manage` |
 | `authn.impersonation.start` | `impersonation` | `start` |
 | `authn.impersonation.read` | `impersonation` | `read` |
@@ -417,7 +420,7 @@ const (
 - **想挂管理面的命令点名 `authz.admin` 并配 `authz.admin.endpoints`。** 不点名时没有 `/api/v1/system/*` 下的任何路由；点名而清单为空、为空名或含 `*` 是 `authn.ErrInvalidConfig`。这条命令还要纳入 `authn.account`：写路由经 `authn.SignupVerification` 读发起者的注册验证状态，缺席时依赖解析以缺提供者终止启动。
 - **想挂调用方自身权限读取的命令点名 `authz.self`、配 `authz.self.endpoints`，并把该端纳入网关所守的端。** 不点名时没有 `/api/v1/authz/me/permissions`；点名而清单为空、为空名或含 `*` 是 `authn.ErrInvalidConfig`。端不在网关的准入清单里时路由仍挂出，但没有身份检查之外的准入，任何已认证调用方都能读自己的权限。
 - **想挂租户管理面的命令点名 `authz.tenantadmin`、配 `authz.tenantadmin.endpoints`，并把该端纳入租户解析、准入层与授权守卫。** 不点名时没有 `/api/v1/tenants/{tenant}/*` 下的角色路由；点名而清单为空、为空名或含 `*` 是 `authn.ErrInvalidConfig`。这条命令还要纳入 `authn.account`（`authn.SignupVerification`）、`tenant.catalog`（`tenant.Catalog`）与 `authz.policy`（`Manager`、`Catalog`、`SubjectPermissions`），并在装配里提供 `authz.MembershipChecker`；任一必需依赖缺席都在构造前以缺提供者终止启动。**不要给它 `Seeder` 或 `Reconciler`**：前者会打开 builtin 角色的授权增补路径，后者会打开删除路径，两者都只在宿主的种入步骤里。
-- **在所有 `ScopeTenants` 路由组上挂路径租户核对。** 路径段里的租户必须等于请求解析出的租户，按标识比较，路径段可以写标识或当前名称；路径段解析不到唯一租户，或解析到另一个租户，都以与一条不存在的租户一致的裸 404 作答。这条前置覆盖新模块与复用的成员、邀请与 SSO 路由组，不靠各 handler 自己记得比对。只挂授权守卫而不挂它时，一个在 A 租户获治理权限的调用方可以靠路径写 B 租户。**平台域的拒绝不在这条共同前置里**：`authz.tenantadmin` 与 `settings.tenantadmin` 另以更严的守卫包裹自己的路由，路径或解析出的租户是 `PlatformDomain` 时答同样的裸 404；成员、邀请与 SSO 路由组管理 `system` 租户本身，以平台域寻址是正当的。
+- **在所有 `ScopeTenants` 路由组上挂路径租户核对。** 路径段里的租户必须等于请求解析出的租户，按标识比较，路径段可以写标识或当前名称；路径段解析不到唯一租户，或解析到另一个租户，都以与一条不存在的租户一致的裸 404 作答。这条前置覆盖新模块与复用的成员、邀请、SSO 与服务账户路由组，不靠各 handler 自己记得比对。只挂授权守卫而不挂它时，一个在 A 租户获治理权限的调用方可以靠路径写 B 租户。**平台域的拒绝不在这条共同前置里**：`authz.tenantadmin` 与 `settings.tenantadmin` 另以更严的守卫包裹自己的路由，路径或解析出的租户是 `PlatformDomain` 时答同样的裸 404；服务账户路由组自己对 `system` 租户答 404（[design-authn-serviceaccount](authn/design-authn-serviceaccount.md)）；成员、邀请与 SSO 路由组管理 `system` 租户本身，以平台域寻址是正当的。
 - **个人租户的拒绝由宿主扩展点回答。** 断言 `authz.WriteGuard` 拒绝对个人租户的策略写，并通过独立的 `authz.WriteSettings` 拒绝对个人租户的设置写；`WriteOp` 的封闭三元组不变，设置写不借用 `WriteGrant`。`WriteSettings` 是 `settings.tenantadmin` 的必需依赖，缺席即启动失败；`WriteGuard` 在租户管理面是可选取用，但启用个人租户的装配必须提供它。两个扩展点都只收紧、不放行，读不出答复时调用方按 503 处置。
 
 ### 管理面
@@ -456,13 +459,13 @@ const (
 
 **读的应答是 200 加一份视图，落地写的应答是 204 无正文。** 视图逐字段从根包的值构造，从不把值原样交给客户端，记录日后新增一个字段不会因为它在就等于出现在应答里。各视图的字段：目录是 `permission`、`description`、`group`、`dangerous`、`grantable`；角色是 `tenant`、`role`、`builtin`、`description`、`permission_count`、`member_count`、`can_manage`、`created_at`；授予是 `tenant`、`role`、`permission`、`resource`、`action`、`created_at`；绑定是 `tenant`、`account`、`role`、`granted_at`。时间字段按 UTC 写出。**授予视图的 `permission` 由 `Catalog.PermissionOf` 从（资源，动作）对反查得出**：客户端因此不必自己维护一张翻译表就能命名与编辑一条授予。一对没有任何已声明权限翻译到的旧授权仍出现在视图里，`permission` 为空串，`resource` 与 `action` 保留，供运营者诊断一条本进程已不认识的行。目录视图的 `description` 是服务端按请求语言渲染好的说明：管理面从目录取该权限的 `DescriptionKey`，经可选的 `i18n.Localizer` 在请求的语言里渲染。装配里没有本地化器时它是空串；声明权限的模块没有给出键时它也是空串；键存在但没有任何消息目录承载它时，本地化器按引擎的回退把键本身写回，客户端照收到的文本显示，不自己解析键。目录视图的 `group` 与 `dangerous` 取 `Catalog.Metadata`；没有元数据的权限答空分组与假，客户端把它归入自己的“其它”分组。`grantable` 是调用者在平台域经 `SubjectPermissions.Held` 实际持有的这条权限，读失败是 503，不按“都不可授予”处理。**各视图里的 `tenant` 是名称**：行上存的是内部标识，视图经可选的 `authz.TenantNameResolver` 换成名称；接口缺席或解析不到时为空串，不回退成标识。
 
-**角色的 `description` 在服务端解析，`member_count` 来自可选的身份接口。** 内建角色且存储的描述键非空时，`description` 是经可选 `i18n.Localizer` 按请求语言渲染的文本，没有本地化器时回退到键；管理面创建的角色原样返回自由文本。视图里的 `description_key` 已移除，不是弃用或保留：旧客户端只读 `description`。`permission_count` 来自一次 `Manager.GrantCounts`；`member_count` 是当前租户持有该角色的 active 成员数，来自一次 `Manager.Bindings` 与一次 `AccountIdentityReader.Identities` 批量读；装配里没有身份接口时该字段为 `null`，不拿绑定数冒充，身份读失败是整个角色列表的 503。`can_manage` 报告调用者在平台域是否持有 `authz.role.manage`，决定客户端是否渲染写控件。
+**角色的 `description` 在服务端解析，`member_count` 来自可选的身份接口。** 内建角色且存储的描述键非空时，`description` 是经可选 `i18n.Localizer` 按请求语言渲染的文本，没有本地化器时回退到键；管理面创建的角色原样返回自由文本。视图里的 `description_key` 已移除，不是弃用或保留：旧客户端只读 `description`。`permission_count` 来自一次 `Manager.GrantCounts`；`member_count` 是当前租户持有该角色的 active 用户账户数，来自一次 `Manager.Bindings` 与一次 `AccountIdentityReader.Identities` 批量读；装配里没有身份接口时该字段为 `null`，不拿绑定数冒充，身份读失败是整个角色列表的 503。`can_manage` 报告调用者在平台域是否持有 `authz.role.manage`，决定客户端是否渲染写控件。
 
 **角色写入的正文只有自由文本描述。** 正文只声明 `description`：它缺席时保留已存的文本，显式空串清除它；`description_key` 已从写入正文中移除，不是弃用或保留，客户端仍发送它时到不了 `Manager`，路由的正文预筛会先把它丢掉。超过 `authz.RoleDescriptionMax` 个字符的 `description` 是 400，发生在写守卫、审计与 `Manager` 之前。`builtin` 是宿主的种入步骤经 `Manager.MarkRoleBuiltin` 置上的冻结标记，不是管理面可写的值：正文里带这个成员不会到达 `Manager`，`PutRole` 收到携带该标记的记录也一律拒绝。标记一旦置上就没有清回的通路，这正是它的含义。标记置上之后，管理面与 `Manager` 都不能改该角色的授权；宿主的种入接口 `Seeder.SeedGrants` 只增不删，是唯一的增补入口（[种入接口](#种入接口)）。
 
 **授出的权限先经目录与翻译，再写。** 一条授予落到 `authz_grants` 的是（资源，动作）对，不是权限本身；目录不持有的权限在 `Manager` 被调用之前就是 400。写入的（资源，动作）由与中间件、`Decider` 共用的那份翻译给出（[动作到查询的翻译](#动作到查询的翻译)）。
 
-**回绝映射是封闭的、fail-closed 的。** 400（`Problem.Type` 为 `urn:speed:authz:bad-request`）：请求在格式上不可读（路径参数或正文）、授予一条目录不持有的权限、写里的角色未知（`ErrUnknownRole`）、租户不符（`ErrTenantMismatch`）、绑定里的账户不是平台租户的有效成员（`ErrPlatformMembershipRequired`）、绑定写里的空账户。409（`Problem.Type` 为 `urn:speed:authz:conflict`）：写试图删除或改动内建角色（`ErrBuiltinRole`），删除某域最后一条租户管理员绑定（`ErrLastTenantAdmin`），或写一个已删除的租户。403 分两种 `Problem.Type`：强制层的策略拒绝（一条受守路由需要权限而引擎匹配为假，或一条未声明路由在 `undeclared=closed` 下被拒）是 `urn:speed:authz:forbidden`；`urn:speed:authz:protected` 覆盖调用方删除自己在某域 `tenant-admin` 的绑定与宿主 `WriteGuard` 的答复拒绝：前者说明这条绑定只能由另一位租户管理员删除，后者说明域受保护，两者都不是权限不足。503：`Manager` 或存储的其余失败、读不出的写守卫与身份接口，以及没落地的强制档审计；503 不带 `Problem.Type`，它说的是一个依赖答不了而不是一个许可结论，成因只进日志。
+**回绝映射是封闭的、fail-closed 的。** 400（`Problem.Type` 为 `urn:speed:authz:bad-request`）：请求在格式上不可读（路径参数或正文）、授予一条目录不持有的权限、写里的角色未知（`ErrUnknownRole`）、租户不符（`ErrTenantMismatch`）、绑定里的账户不是平台租户的有效成员（`ErrPlatformMembershipRequired`，平台管理员的绑定与服务账户的任何平台域绑定）、绑定写里的空账户。409（`Problem.Type` 为 `urn:speed:authz:conflict`）：写试图删除或改动内建角色（`ErrBuiltinRole`），删除某域最后一条由用户账户持有的租户管理员绑定（`ErrLastTenantAdmin`），或写一个已删除的租户。403 分两种 `Problem.Type`：强制层的策略拒绝（一条受守路由需要权限而引擎匹配为假，或一条未声明路由在 `undeclared=closed` 下被拒）是 `urn:speed:authz:forbidden`；`urn:speed:authz:protected` 覆盖调用方删除自己在某域 `tenant-admin` 的绑定与宿主 `WriteGuard` 的答复拒绝：前者说明这条绑定只能由另一位租户管理员删除，后者说明域受保护，两者都不是权限不足。503：`Manager` 或存储的其余失败、读不出的写守卫与身份接口，以及没落地的强制档审计；503 不带 `Problem.Type`，它说的是一个依赖答不了而不是一个许可结论，成因只进日志。
 
 **管理面以静态[特性](../../glossary.md) `authz.admin` 声明。** `authz.admin` 描述符的 `Resources` 带 `feature.Spec{Name: "authz.admin"}`；这个特性在场，表示本进程挂出上表的管理面路由（[feature](design-feature.md)）。端清单必填、不接受空清单，没有入口模块即 `ErrNoRouter`，所以模块进入启用集、进程有路由器时这组路由无条件挂出，这个管理面不再随配置或装配变化，声明为静态特性符合架构不变量 18（[architecture](../architecture.md#架构不变量)）。
 
@@ -493,9 +496,9 @@ const (
 
 **目录读只列治理集。** `GET .../permissions` 从 `Catalog.TenantGoverned()` 取权限，逐条经 `DescriptionKey` 取说明键、经 `Metadata` 取分组与高危标记；`grantable` 按调用人经 `SubjectPermissions.Held` 读到的集合给出。应答结构与管理面的目录视图相同。一个不在治理集里的权限不出现在这里，也不能经授予路由写入。
 
-**读的应答是 200 加一份视图，落地写是 204 无正文。** 视图逐字段从根包的值构造，字段与管理面的同名视图相同：目录是 `permission`、`description`、`group`、`dangerous`、`grantable`；角色是 `tenant`、`role`、`builtin`、`description`、`permission_count`、`member_count`、`can_manage`、`created_at`；授予是 `tenant`、`role`、`permission`、`resource`、`action`、`created_at`；绑定是 `tenant`、`account`、`role`、`granted_at`；角色使用情况是 `account`、`display_name`、`active`、`granted_at` 与整页的 `next_cursor`。时间按 UTC 写出。授予的 `permission` 同样由 `Catalog.PermissionOf` 反查，空串表示这一对没有对应的已声明权限；`resource` 与 `action` 留作诊断。租户管理面不提供不透明的行标识，每条路由按自然键寻址。
+**读的应答是 200 加一份视图，落地写是 204 无正文。** 视图逐字段从根包的值构造，字段与管理面的同名视图相同：目录是 `permission`、`description`、`group`、`dangerous`、`grantable`；角色是 `tenant`、`role`、`builtin`、`description`、`permission_count`、`member_count`、`can_manage`、`created_at`；授予是 `tenant`、`role`、`permission`、`resource`、`action`、`created_at`；绑定是 `tenant`、`account`、`role`、`granted_at`；角色使用情况是 `account`、`display_name`、`kind`、`active`、`granted_at` 与整页的 `next_cursor`。时间按 UTC 写出。授予的 `permission` 同样由 `Catalog.PermissionOf` 反查，空串表示这一对没有对应的已声明权限；`resource` 与 `action` 留作诊断。租户管理面不提供不透明的行标识，每条路由按自然键寻址。
 
-**角色列表与使用情况读在租户域内自带计数与身份。** 角色列表的 `permission_count` 来自一次 `Manager.GrantCounts`，`member_count` 来自一次 `Manager.Bindings` 加一次 `AccountIdentityReader.Identities` 批量读，只统计 `active=true` 的账户；`can_manage` 取调用人在该租户经 `SubjectPermissions.Held` 读到的 `authz.tenant.role.manage`，读失败是 503。身份接口在 `Init` 可选取用：缺席时 `member_count` 为 `null`、使用情况行的 `display_name` 为空、`active` 为 `null`；身份接口在场却不认识某个账户时，该行的 `display_name` 为空、`active` 为 `null`，不按停用处理；身份读失败是整个角色列表或使用情况读的 503，不当作空集或停用集。使用情况读按账户游标分页，`limit` 缺省 50、上限 200，返回的游标是这一页最后一名持有人的账户；一个没有绑定的角色是空页而不是错误。它只读，不提供绑定、解绑或按账户查询的控件。
+**角色列表与使用情况读在租户域内自带计数与身份。** 角色列表的 `permission_count` 来自一次 `Manager.GrantCounts`，`member_count` 来自一次 `Manager.Bindings` 加一次 `AccountIdentityReader.Identities` 批量读，只统计 `active=true` 的用户账户；使用情况行的 `kind` 取身份接口给出的账户种类，服务账户的行由它标明（REQ-service-account-025）；`can_manage` 取调用人在该租户经 `SubjectPermissions.Held` 读到的 `authz.tenant.role.manage`，读失败是 503。身份接口在 `Init` 可选取用：缺席时 `member_count` 为 `null`、使用情况行的 `display_name` 为空、`kind` 与 `active` 为 `null`；身份接口在场却不认识某个账户时，该行的 `display_name` 为空、`kind` 与 `active` 为 `null`，不按停用处理；身份读失败是整个角色列表或使用情况读的 503，不当作空集或停用集。使用情况读按账户游标分页，`limit` 缺省 50、上限 200，返回的游标是这一页最后一名持有人的账户；一个没有绑定的角色是空页而不是错误。它只读，不提供绑定、解绑或按账户查询的控件。
 
 #### 访问控制
 
@@ -518,7 +521,7 @@ const (
 | `platform-admin` | 只在平台域 `system` | `Catalog.Declared()` 全量 | 可用 | 不因本角色放行；调用方要在该租户另有绑定 |
 | `tenant-admin`（业务租户） | 业务租户各一份 | `Catalog.TenantGoverned()` 全量；置 `builtin`，经 `Reconciler` 收敛 | 不可用 | 可用 |
 | `tenant-admin`（`system`） | `system` | `Catalog.TenantGoverned()` 全量；置 `builtin`，经 `Reconciler` 收敛 | 不因本角色放行；它的角色与绑定经平台域的管理面读写 | 不可用；`system` 是平台域，租户侧路径答裸 404 |
-| `tenant-admin`（个人租户） | 个人租户一份 | `(personalBusinessPermissions ∩ Catalog.TenantGoverned()) − personalExcludedPermissions`；不置 `builtin`，不经 `Reconciler` 收敛 | 不可用 | 不可用；个人租户不能经租户侧管理，单人空间：策略写由宿主 `WriteGuard` 拒绝，成员、邀请与 SSO 的管理权限被允许集排除，设置写由宿主的 `WriteSettings` 拒绝 |
+| `tenant-admin`（个人租户） | 个人租户一份 | `(personalBusinessPermissions ∩ Catalog.TenantGoverned()) − personalExcludedPermissions`；不置 `builtin`，不经 `Reconciler` 收敛 | 不可用 | 不可用；个人租户不能经租户侧管理，单人空间：策略写由宿主 `WriteGuard` 拒绝，成员、邀请、SSO 与服务账户的管理权限被允许集排除，设置写由宿主的 `WriteSettings` 拒绝 |
 | 普通成员 | 被绑定的租户域 | 无内建；由域内角色绑定给出 | 不可用 | 只到治理集 |
 | 域内自定义角色 | 一个租户域 | 租户侧写入治理集的子集；平台侧可写任何已声明权限 | 平台码不因租户域绑定而生效 | 由其绑定者持有 |
 
@@ -536,7 +539,8 @@ const (
 | 不能授予自己没有的权限 | `PUT grant` 要求权限 ∈ 调用方在该租户域经 `SubjectPermissions.Held` 读到的集合 | 403 `urn:speed:authz:protected` |
 | 不能绑定高于自己的角色 | `PUT binding` 要求该角色的全部授予 ⊆ 调用方持有集合 | 403 `urn:speed:authz:protected` |
 | 只能绑定该租户的有效成员 | `PUT binding` 经 `authz.MembershipChecker` 核对账户 | 400 `urn:speed:authz:bad-request`；检查器读不出是 503 |
-| 不能删最后一个租户管理员 | `Manager.DeleteBinding` 的最后一条规则 | 409 `urn:speed:authz:conflict` |
+| 不能为权限高于自己的服务账户签发密钥 | `authn.ServiceSecretPolicy.Issuable` 要求目标在该租户策略域经 `SubjectPermissions.Held` 读到的集合 ⊆ 签发者的；平台租户时策略域是 `PlatformDomain` | 403 `secret-escalation`，由 `authn.serviceaccount` 的路由写出 |
+| 不能删最后一个由用户账户持有的租户管理员绑定 | `Manager.DeleteBinding` 的最后一条规则，只数用户账户持有的绑定 | 409 `urn:speed:authz:conflict` |
 | 不能删自己的租户管理员绑定 | 绑定删除路由自己检查 | 403 `urn:speed:authz:protected` |
 | 不能写个人租户的策略 | 宿主的 `authz.WriteGuard` 在格式与防提权之后被询问 | 403 `urn:speed:authz:protected`；读不出是 503 |
 | 不能把平台域当归宿 | 路径段须等于解析出的租户名称；路径或解析出的租户是 `PlatformDomain` 时拒绝 | 裸 404 |
@@ -546,9 +550,11 @@ const (
 
 **子集规则只有一处实现。** `Manager.RoleSubsetHeld(ctx, tenant, role, held)` 读该角色的全部授予，按目录把它们映射回权限名，回答每条是否都在 `held` 里；`held` 读不出来是错误，不当作空集。租户管理面的绑定写与邀请的角色判定都经它，前者把自己的拒绝映射成 `protected`，后者把拒绝映射成邀请自己的问题码。邀请模块不 import 授权目录：它经根包声明的 `authn.InviteRolePolicy` 取用签发时的“调用方能否授予该角色”与接受时的“角色是否仍可授”，由本模块实现并交付（[design-authn-invite](authn/design-authn-invite.md)、[ADR-authn-invitation-role](../../adr/adr-authn-invitation-role.md)）。
 
+**服务密钥的签发判定比较两个账户的持有集。** `authz.policy` 实现 `authn.ServiceSecretPolicy`（[design-authn-serviceaccount](authn/design-authn-serviceaccount.md)）：`Issuable(ctx, tenant, issuer, target)` 经 `SubjectPermissions.Held` 读签发者与目标在该租户策略域各自持有的权限，目标的持有集是签发者持有集的子集时返回 nil，否则返回 `authn.ErrSecretEscalation`；`tenant` 是平台租户时策略域是 `PlatformDomain`。`Held` 读不出时返回 `authn.ErrUnavailable`，不当作空集。比较的是目标账户的持有集，不是一个角色的授予（REQ-service-account-026）。
+
 **在业务租户的租户侧绑定 `tenant-admin` 是允许的。** 一个租户管理员可以给另一个账户绑定 `tenant-admin`，使该域保持至少一名管理员；这条写仍受子集规则约束（该域的 `tenant-admin` 持有治理集全集，调用方自己持有治理集时子集成立）、最后一条规则与删除自己的规则约束。**`system` 域的 `tenant-admin` 绑定经平台管理面或宿主种入写入**：租户侧拒绝平台域（路径或解析出的租户是 `PlatformDomain` 时答裸 404），平台管理员在 `authz.admin` 里按平台域的 `authz.role.manage` 绑定它，宿主的 `seed` 把预置平台管理员的 `system` 域绑定在种入步骤里写入。个人租户不在其列：它的策略写由宿主 `WriteGuard` 拒绝，而且它是单成员空间。角色行与授予的写入口则受无条件保护：业务租户与 `system` 域的 `tenant-admin` 授权集只由宿主的收敛能力改写，个人租户的则由宿主经 `Seeder` 与 `Manager` 维护。
 
-**回绝映射是封闭的、fail-closed 的。** 400（`urn:speed:authz:bad-request`）：请求在格式上不可读、写里的角色未知（`ErrUnknownRole`）、租户不符（`ErrTenantMismatch`）、授予一条不在治理集里的权限、绑定里的账户不是该租户的有效成员（`MembershipChecker` 答复假，不是可绑定的目标）。409（`urn:speed:authz:conflict`）：写试图删除或改动内建角色（`ErrBuiltinRole`），或删除某域最后一条 `tenant-admin` 绑定（`ErrLastTenantAdmin`）。403（`urn:speed:authz:protected`）：调用方试图授予自己没有的权限、绑定高于自己的角色、把 `platform-admin` 写进租户域（`ErrReservedRole`）、删除自己的 `tenant-admin` 绑定，以及宿主 `WriteGuard` 的拒绝。404（无 `Problem.Type`）：路径段与解析出的租户名称不是同一个，或目标是平台域。503：`Manager`、存储、审计、`SubjectPermissions`、`MembershipChecker`、`AccountIdentityReader` 的其余失败；503 不带 `Problem.Type`，成因只进日志。强制层的策略拒绝仍是 `urn:speed:authz:forbidden`，由 guard 自己写出。
+**回绝映射是封闭的、fail-closed 的。** 400（`urn:speed:authz:bad-request`）：请求在格式上不可读、写里的角色未知（`ErrUnknownRole`）、租户不符（`ErrTenantMismatch`）、授予一条不在治理集里的权限、绑定里的账户不是该租户的有效成员（`MembershipChecker` 答复假，不是可绑定的目标）。409（`urn:speed:authz:conflict`）：写试图删除或改动内建角色（`ErrBuiltinRole`），或删除某域最后一条由用户账户持有的 `tenant-admin` 绑定（`ErrLastTenantAdmin`）。403（`urn:speed:authz:protected`）：调用方试图授予自己没有的权限、绑定高于自己的角色、把 `platform-admin` 写进租户域（`ErrReservedRole`）、删除自己的 `tenant-admin` 绑定，以及宿主 `WriteGuard` 的拒绝。404（无 `Problem.Type`）：路径段与解析出的租户名称不是同一个，或目标是平台域。503：`Manager`、存储、审计、`SubjectPermissions`、`MembershipChecker`、`AccountIdentityReader` 的其余失败；503 不带 `Problem.Type`，成因只进日志。强制层的策略拒绝仍是 `urn:speed:authz:forbidden`，由 guard 自己写出。
 
 #### 声明与配置
 
@@ -576,9 +582,9 @@ const (
 
 以下是本模块与其他模块和宿主之间的接口，改动它们改变每一个使用方：
 
-- 根包的接口与方法集：`Enforcer`、`SubjectPermissions`、`Catalog`、`Gate`、`Manager`、`Seeder`、`Reconciler`、`WriteGuard`、`WriteSettings`、`WriteOp`、`TenantAdminCounter`、`TenantOwnerCounter`、`AccountIdentityReader`，以及 `Permission`、`Role`、`Domain`、`Query`、`Requirement`、`PermissionSpec`、`PermissionMeta`、`Translation`、`TranslationSpec`、`Binding`、`Grant`、`AccountIdentity` 的字段与取值。`RoleRecord` 的 `Description` 与 `RoleDescriptionMax` 也在接口上：前端据此限制输入长度，超长写入按 400 拒绝。`Catalog` 的方法集含 `TenantGoverned` 与 `Governed`：前者读治理集，后者回答一条已声明权限是否在治理集里；两者与 `Declared` 取同一个目录，平台管理员不按它们收窄，租户管理员的授权按它们构造。`PermissionSpec` 的 `TenantGoverned` 字段是模块声明治理权限的入口，必须是 `Permissions` 的子集；`Metadata` 字段给出治理权限的分组与高危标记。`Manager` 的方法集含 `ClearAccountBindings(ctx, tenant, account)`：它是宿主账户删除收尾的入口，作用于一个域里的一个账户、跳过最后一条租户管理员规则。策略的事务内写面 `TxManager` 含 `DeleteTenantPolicyTx(ctx, tx, tenant)`：组织删除在墓碑的同一事务里清掉该租户的授予、绑定与角色，不受内建标记与最后一条管理员规则约束。`TenantOwnerCounter.OwnsActiveBusinessTenant(ctx, account)` 读名册的所有者列与状态，回答该账户是否拥有一个仍在服务的业务租户；个人租户由宿主的 `WriteGuard` 排除。它与 `TenantAdminCounter` 并存：前者看所有权，后者看绑定数，账户删除与停用先问所有者、再问最后管理员。`Manager` 的方法集也含 `BindingsOfRole` 与 `GrantCounts`：前者按账户游标读一个角色的一页绑定，后者一次分组读给出每个角色的授权数；两者是角色使用情况的读接口，调用方不必取用每个角色的授权或全租户的逐条绑定。`Manager` 的方法集也含 `RoleSubsetHeld`：它是一处实现的防提权子集规则，租户管理面的绑定写与邀请的角色判定共用；两个调用方各自把“不在子集里”映射成自己的拒绝。`Catalog` 的方法集含 `ObjectAction`：宿主按权限名写策略数据时经它取得（资源，动作）对，而不必取用强制点。它回答的是**进程翻译**里的那一行，与目录各取各的声明：`Has` 为真的权限不保证有行（模块可以只声明 `PermissionSpec` 而不写 `TranslationSpec`，那种模块合法，引用该权限的路由在启动期失败），因此调用方必须读第二个返回值。`Catalog` 的方法集也含 `DescriptionKey`：它回答声明该权限的模块给出的说明键，以及该权限是否被声明：声明了却未给键是合法的，此时第二个返回值为真、键为空。目录只交出键、不交出文本：渲染是 i18n 引擎的职责，管理面把本地化器作为可选能力取用。`Catalog.Metadata` 回答一个权限的分组与高危标记：没有给元数据的回答零值与真，没有声明该权限的回答假，管理面把零值归入“其它”分组。`Seeder` 与 `Reconciler` 都跟 `Manager` 分开是接口的一部分：两个管理面模块都只取用 `Manager`，因此拿不到写 builtin 角色授权集的那两条路径：一条只增，一条先补后删（[种入接口](#种入接口)）。
+- 根包的接口与方法集：`Enforcer`、`SubjectPermissions`、`Catalog`、`Gate`、`Manager`、`Seeder`、`Reconciler`、`WriteGuard`、`WriteSettings`、`WriteOp`、`TenantAdminCounter`、`TenantOwnerCounter`、`AccountIdentityReader`，以及 `Permission`、`Role`、`Domain`、`Query`、`Requirement`、`PermissionSpec`、`PermissionMeta`、`Translation`、`TranslationSpec`、`Binding`、`Grant`、`AccountIdentity` 的字段与取值。`RoleRecord` 的 `Description` 与 `RoleDescriptionMax` 也在接口上：前端据此限制输入长度，超长写入按 400 拒绝。`Catalog` 的方法集含 `TenantGoverned` 与 `Governed`：前者读治理集，后者回答一条已声明权限是否在治理集里；两者与 `Declared` 取同一个目录，平台管理员不按它们收窄，租户管理员的授权按它们构造。`PermissionSpec` 的 `TenantGoverned` 字段是模块声明治理权限的入口，必须是 `Permissions` 的子集；`Metadata` 字段给出治理权限的分组与高危标记。`Manager` 的方法集含 `ClearAccountBindings(ctx, tenant, account)`：它是宿主账户删除收尾的入口，作用于一个域里的一个账户、跳过最后一条租户管理员规则。策略的事务内写面 `TxManager` 含 `DeleteTenantPolicyTx(ctx, tx, tenant)`：组织删除在墓碑的同一事务里清掉该租户的授予、绑定与角色，不受内建标记与最后一条管理员规则约束。`TenantOwnerCounter.OwnsActiveBusinessTenant(ctx, account)` 读名册的所有者列与状态，回答该账户是否拥有一个仍在服务的业务租户；个人租户由宿主的 `WriteGuard` 排除。它与 `TenantAdminCounter` 并存：前者看所有权，后者看用户账户持有的 `tenant-admin` 绑定数，账户删除与停用先问所有者、再问最后管理员。`Manager` 的方法集也含 `BindingsOfRole` 与 `GrantCounts`：前者按账户游标读一个角色的一页绑定，后者一次分组读给出每个角色的授权数；两者是角色使用情况的读接口，调用方不必取用每个角色的授权或全租户的逐条绑定。`Manager` 的方法集也含 `RoleSubsetHeld`：它是一处实现的防提权子集规则，租户管理面的绑定写与邀请的角色判定共用；两个调用方各自把“不在子集里”映射成自己的拒绝。`Catalog` 的方法集含 `ObjectAction`：宿主按权限名写策略数据时经它取得（资源，动作）对，而不必取用强制点。它回答的是**进程翻译**里的那一行，与目录各取各的声明：`Has` 为真的权限不保证有行（模块可以只声明 `PermissionSpec` 而不写 `TranslationSpec`，那种模块合法，引用该权限的路由在启动期失败），因此调用方必须读第二个返回值。`Catalog` 的方法集也含 `DescriptionKey`：它回答声明该权限的模块给出的说明键，以及该权限是否被声明：声明了却未给键是合法的，此时第二个返回值为真、键为空。目录只交出键、不交出文本：渲染是 i18n 引擎的职责，管理面把本地化器作为可选能力取用。`Catalog.Metadata` 回答一个权限的分组与高危标记：没有给元数据的回答零值与真，没有声明该权限的回答假，管理面把零值归入“其它”分组。`Seeder` 与 `Reconciler` 都跟 `Manager` 分开是接口的一部分：两个管理面模块都只取用 `Manager`，因此拿不到写 builtin 角色授权集的那两条路径：一条只增，一条先补后删（[种入接口](#种入接口)）。
 - `Catalog.Metadata` 的语义：回答声明模块给一条权限的 `PermissionMeta`，第二个返回值报告该权限是否被声明。没有元数据的已声明权限答零值，调用方把它归入“其它”分组并按不可高危处理；未声明的权限答 `(PermissionMeta{}, false)`。
-- `AccountIdentityReader` 的语义：`Identities(ctx, tenant, accounts)` 一次解析一批账户，返回以调用方传入的账户串为键的映射；宿主不认识的账户缺席。显示名取宿主对外的名称，活动状态取账户当前是否可用。它是可选取用：缺席时角色使用情况仍可读，显示名为空、活动状态为 `null`；宿主不认识的账户同样显示名为空、活动状态为 `null`；读失败是 503，不是空集。
+- `AccountIdentityReader` 的语义：`Identities(ctx, tenant, accounts)` 一次解析一批账户，返回以调用方传入的账户串为键的映射；宿主不认识的账户缺席。显示名取宿主对外的名称，种类取账户的种类，活动状态取账户当前是否可用。它是可选取用：缺席时角色使用情况仍可读，显示名为空、种类与活动状态为 `null`；宿主不认识的账户同样显示名为空、种类与活动状态为 `null`；读失败是 503，不是空集。
 - `Catalog.PermissionOf` 的语义：把一条授予的（资源，动作）对翻回写出它的那条已声明权限；翻译行唯一，所以答案是这一对的函数；没有任何已声明权限翻译到这一对时答 `("", false)`，调用方保留原对用于诊断。管理面与租户管理面的授予视图都经它给出 `permission` 字段。
 - `authn.MemberRoleReader` 的语义：一次读出某租户每个账户的角色名，按账户给出、升序、去重；没有绑定的账户缺席或映射为空切片；空租户是 `ErrInvalidArgument`，不答空映射。它只报角色名、不报授权集，读的是 `Manager.Bindings` 的同一批绑定；`authz.policy` 随生命周期钩子并立交付它，宿主可以另交一个实现。
 - `SubjectPermissions.Held` 的语义：主体绑定角色所持 grant 的（资源，动作）对并集，经目录反向查找映射为权限名，去重并按名升序；没有声明权限翻译到的对略去；没有绑定的主体得到空集。它读判定所用的同一份内存快照，不做 IO；快照未装载或引擎报错是 `ErrPolicyUnavailable`，调用方按 503 处置，与空集区分。
@@ -600,13 +606,13 @@ const (
 
 | 包 | 模块名 | 交付 | 排他 | `Requires` | 在 `Init` 里取用（缺席合法者标 ○） | 表 |
 |---|---|---|---|---|---|---|
-| `authz/policy` | `authz.policy` | `Enforcer`、`SubjectPermissions`、`Catalog`、`Manager`、`Seeder`、`Reconciler`；`authn.AccountLifecycle`、`authn.MembershipLifecycle`、`authn.MembershipGuard`、`authn.MemberRoleReader`、`authn.InviteRolePolicy`、`provisioning.RoleBinder` | `Enforcer`、`SubjectPermissions`、`Catalog`、`Manager`、`Seeder`、`Reconciler` 各自是；生命周期钩子、守卫、成员角色读、邀请角色判定与事务内绑定写并立 | `db.Database` | `tenant.Catalog` ○、`MembershipChecker` ○、`event.Bus` ○、`log.Logger` ○ | `authz_roles`、`authz_grants`、`authz_bindings` |
+| `authz/policy` | `authz.policy` | `Enforcer`、`SubjectPermissions`、`Catalog`、`Manager`、`Seeder`、`Reconciler`；`authn.AccountLifecycle`、`authn.MembershipLifecycle`、`authn.MembershipGuard`、`authn.MemberRoleReader`、`authn.InviteRolePolicy`、`authn.ServiceSecretPolicy`、`provisioning.RoleBinder` | `Enforcer`、`SubjectPermissions`、`Catalog`、`Manager`、`Seeder`、`Reconciler` 各自是；生命周期钩子、守卫、成员角色读、邀请角色判定、密钥签发判定与事务内绑定写并立 | `db.Database` | `tenant.Catalog` ○、`MembershipChecker` ○、`authn.Accounts` ○、`event.Bus` ○、`log.Logger` ○ | `authz_roles`、`authz_grants`、`authz_bindings` |
 | `authz/guard` | `authz.guard` | `Guard`、`Gate`；`authn.Decider` | 各自是 | `Enforcer`、`Catalog` | `SubjectPermissions`、`http.Router`、`tenant` 的上下文读取、`log.Logger` ○、`observability.MeterProvider` ○ | 无 |
 | `authz/admin` | `authz.admin` | 无（只挂 `/api/v1/system/*` 下的路由） | — | `Manager`、`Catalog`、`SubjectPermissions`、`guard.Guard`、`audit.Audit`、`authn.SignupVerification` | `http.Router`、`authz.Gate` ○、`authz.WriteGuard` ○、`tenant.Catalog` ○、`i18n.Localizer` ○、`log.Logger` ○ | 无 |
 | `authz/tenantadmin` | `authz.tenantadmin` | 无（只挂 `/api/v1/tenants/{tenant}/*` 下的路由） | — | `Manager`、`Catalog`、`SubjectPermissions`、`MembershipChecker`、`guard.Guard`、`audit.Audit`、`authn.SignupVerification` | `http.Router`、`authz.Gate` ○、`authz.WriteGuard` ○、`authz.AccountIdentityReader` ○、`i18n.Localizer` ○、`log.Logger` ○ | 无 |
 | `authz/self` | `authz.self` | 无（只挂 `/api/v1/authz/me/permissions`） | — | `SubjectPermissions` | `http.Router`、`authz.Gate` ○、`log.Logger` ○ | 无 |
 
-`authz/guard` 以 `Enforcer` 与 `Catalog` 为必需依赖（各自排他），缺任一个即 `core.ErrMissingProvider`，早于迁移：没有引擎的中间件只能把所有受守路由答成 503，没有目录的路由声明接口核对不了登记的权限。`SubjectPermissions` 可选取用：它在场的装配里用于“目标不持平台权限”这一冒充条件；缺席意味着这个进程没有策略，没有账户持有平台权限，条件自然成立。`Catalog` 是随中间件落地的路由声明接口所读的那一项：decider 不读它，但它与 `Enforcer` 同为必需依赖：一个必需能力没有提供方，无论哪个回调读它，启动都失败。`authn.Decider` 由 `authz.guard` 交付：它是排他功能，取用方（`authn.admin`、`authn.impersonation`、`tenant.admission`）在 `Init` 里以 `Optional` 取用，`authz.guard` 在场即提供了它。`authz.policy` 取 `tenant.Catalog` 只为启动期核对平台域对应的 `system` 租户存在：它是可选取用，没有租户模块的装配里没有名册可核对，这条检查不执行，也不因此启动失败。它另可选取用 `MembershipChecker`：缺席时平台域的 `PlatformAdminRole` 绑定写入以 `ErrMissingMembershipChecker` 拒绝，不按放行处理；装配里没有平台管理员绑定的路径时，缺席不阻碍启动。`authz.admin` 以 `Manager`、`Catalog`、`SubjectPermissions`、`guard.Guard`、`audit.Audit`、`authn.SignupVerification` 为必需依赖，另可选取用 `authz.TenantNameResolver` 把视图里的租户标识换成名称（缺席时为空，不回退标识）：`Manager` 是它的写入接口、`Catalog` 是授予的核对接口、`SubjectPermissions` 是读出调用方在平台域所持权限、给出目录视图 `grantable` 与角色视图 `can_manage` 的读取接口、`guard.Guard` 是它在 handler 内判定所用的 handler 内 API、`audit.Audit` 是强制档审计的落点、`authn.SignupVerification` 是写路由读取发起者注册验证状态的读取接口：审计或注册验证状态任一缺席，都在任何实例构造之前以 `core.ErrMissingProvider` 失败，而不是留到第一次写才发现。入口模块的路由功能 `http.Router` 在 `Init` 里必需，挂管理面路由而没有入口模块是 `ErrNoRouter`；路由声明接口 `authz.Gate`、`i18n.Localizer`、`authz.WriteGuard` 与 `log.Logger` 在 `Init` 里可选取用，没有声明接口的装配里管理面路由不带声明、受守的端把它们按未声明处置，没有本地化器的装配里目录视图的说明是空串，没有写守卫的装配里写路由不经过这一档拒绝；`tenant.Catalog` 同样可选取用，它在场时写路由据以拒绝已删除的租户，缺席的装配没有名册，也就没有已删除的租户。`authz.self` 以 `SubjectPermissions` 为唯一必需依赖；入口模块的路由功能在 `Init` 里必需，挂读取路由而没有入口模块是 `ErrNoRouter`，路由声明接口与日志可选取用。`authz.tenantadmin` 以 `Manager`、`Catalog`、`SubjectPermissions`、`MembershipChecker`、`guard.Guard`、`audit.Audit` 与 `authn.SignupVerification` 为必需依赖：`Manager` 是它的写入接口、`Catalog` 是治理集与授予的核对接口、`SubjectPermissions` 是“不能授予自己没有的权限”的读取接口、`MembershipChecker` 是绑定成员资格的读取接口、`guard.Guard` 是 handler 内判定、`audit.Audit` 是强制档审计的落点、`authn.SignupVerification` 是写路由的注册验证门控：任一缺席都在实例构造之前以 `core.ErrMissingProvider` 失败。它**不取用 `Seeder` 与 `Reconciler`**：这两个能力只在宿主的种入步骤里，管理面拿不到它们。入口模块的路由功能在 `Init` 里必需，挂租户侧路由而没有入口模块是 `ErrNoRouter`；路由声明接口、`WriteGuard`、`AccountIdentityReader`、`i18n.Localizer` 与日志可选取用，缺席时的行为与管理面同口径。`AccountIdentityReader` 缺席时角色列表的 `member_count` 为 `null`、使用情况的显示名为空且活动状态为 `null`；它在场却不认识某个账户时，该行的显示名为空且活动状态为 `null`；它在场而读不出答案是 503，不按空集处理。
+`authz/guard` 以 `Enforcer` 与 `Catalog` 为必需依赖（各自排他），缺任一个即 `core.ErrMissingProvider`，早于迁移：没有引擎的中间件只能把所有受守路由答成 503，没有目录的路由声明接口核对不了登记的权限。`SubjectPermissions` 可选取用：它在场的装配里用于“目标不持平台权限”这一冒充条件；缺席意味着这个进程没有策略，没有账户持有平台权限，条件自然成立。`Catalog` 是随中间件落地的路由声明接口所读的那一项：decider 不读它，但它与 `Enforcer` 同为必需依赖：一个必需能力没有提供方，无论哪个回调读它，启动都失败。`authn.Decider` 由 `authz.guard` 交付：它是排他功能，取用方（`authn.admin`、`authn.impersonation`、`tenant.admission`）在 `Init` 里以 `Optional` 取用，`authz.guard` 在场即提供了它。`authz.policy` 取 `tenant.Catalog` 只为启动期核对平台域对应的 `system` 租户存在：它是可选取用，没有租户模块的装配里没有名册可核对，这条检查不执行，也不因此启动失败。它另可选取用 `MembershipChecker`：缺席时平台域的 `PlatformAdminRole` 绑定写入与服务账户在平台域的任何绑定写入以 `ErrMissingMembershipChecker` 拒绝，不按放行处理；装配里没有这些绑定的路径时，缺席不阻碍启动。它另可选取用 `authn.Accounts`：最后租户管理员规则据它读账户种类，只数用户账户持有的绑定，服务账户的平台域绑定规则据它认出服务账户；缺席时全部 `tenant-admin` 绑定计入，平台域的绑定不按服务账户核对（见[管理员角色](#管理员角色)）。`authz.admin` 以 `Manager`、`Catalog`、`SubjectPermissions`、`guard.Guard`、`audit.Audit`、`authn.SignupVerification` 为必需依赖，另可选取用 `authz.TenantNameResolver` 把视图里的租户标识换成名称（缺席时为空，不回退标识）：`Manager` 是它的写入接口、`Catalog` 是授予的核对接口、`SubjectPermissions` 是读出调用方在平台域所持权限、给出目录视图 `grantable` 与角色视图 `can_manage` 的读取接口、`guard.Guard` 是它在 handler 内判定所用的 handler 内 API、`audit.Audit` 是强制档审计的落点、`authn.SignupVerification` 是写路由读取发起者注册验证状态的读取接口：审计或注册验证状态任一缺席，都在任何实例构造之前以 `core.ErrMissingProvider` 失败，而不是留到第一次写才发现。入口模块的路由功能 `http.Router` 在 `Init` 里必需，挂管理面路由而没有入口模块是 `ErrNoRouter`；路由声明接口 `authz.Gate`、`i18n.Localizer`、`authz.WriteGuard` 与 `log.Logger` 在 `Init` 里可选取用，没有声明接口的装配里管理面路由不带声明、受守的端把它们按未声明处置，没有本地化器的装配里目录视图的说明是空串，没有写守卫的装配里写路由不经过这一档拒绝；`tenant.Catalog` 同样可选取用，它在场时写路由据以拒绝已删除的租户，缺席的装配没有名册，也就没有已删除的租户。`authz.self` 以 `SubjectPermissions` 为唯一必需依赖；入口模块的路由功能在 `Init` 里必需，挂读取路由而没有入口模块是 `ErrNoRouter`，路由声明接口与日志可选取用。`authz.tenantadmin` 以 `Manager`、`Catalog`、`SubjectPermissions`、`MembershipChecker`、`guard.Guard`、`audit.Audit` 与 `authn.SignupVerification` 为必需依赖：`Manager` 是它的写入接口、`Catalog` 是治理集与授予的核对接口、`SubjectPermissions` 是“不能授予自己没有的权限”的读取接口、`MembershipChecker` 是绑定成员资格的读取接口、`guard.Guard` 是 handler 内判定、`audit.Audit` 是强制档审计的落点、`authn.SignupVerification` 是写路由的注册验证门控：任一缺席都在实例构造之前以 `core.ErrMissingProvider` 失败。它**不取用 `Seeder` 与 `Reconciler`**：这两个能力只在宿主的种入步骤里，管理面拿不到它们。入口模块的路由功能在 `Init` 里必需，挂租户侧路由而没有入口模块是 `ErrNoRouter`；路由声明接口、`WriteGuard`、`AccountIdentityReader`、`i18n.Localizer` 与日志可选取用，缺席时的行为与管理面同口径。`AccountIdentityReader` 缺席时角色列表的 `member_count` 为 `null`、使用情况的显示名为空且活动状态为 `null`；它在场却不认识某个账户时，该行的显示名为空且活动状态为 `null`；它在场而读不出答案是 503，不按空集处理。
 
 ### 依赖方向
 
@@ -714,6 +720,7 @@ classDiagram
     }
     class AccountIdentity {
         +DisplayName string
+        +Kind string
         +Active bool
     }
     class AccountIdentityReader {
@@ -1040,7 +1047,11 @@ CREATE INDEX authz_bindings_by_role_account ON authz_bindings (tenant_id, role, 
 
 **平台管理员的绑定要求成员关系。** `Manager.PutBinding` 在平台域写 `PlatformAdminRole` 之前，经宿主提供的 `MembershipChecker` 核对被绑定账户是 `system` 租户的有效成员；检查器缺席时该写入以 `ErrMissingMembershipChecker` 拒绝，检查器答复不是成员时以 `ErrPlatformMembershipRequired` 拒绝，两者都不按放行处理。`MembershipChecker` 是根包的接口，由宿主经 `authz.policy` 的取用装配，实现通常读 `authn.Memberships`：本模块不 import 认证。检查器是宿主的回答：它可以对本部署自己配置的主体答真，静态凭据表（`static.*`）的主体没有成员关系行，而配置主体与写下绑定的正是同一个部署。
 
-**租户管理员至少保留一个。** `Manager.DeleteBinding` 删除 `TenantAdminRole` 的绑定时，若那是该域的最后一条，以 `ErrLastTenantAdmin` 拒绝。`authz.admin` 的绑定删除路由另拒绝调用方删除自己在某域 `TenantAdminRole` 的绑定，以 403 `urn:speed:authz:protected` 作答：一个租户管理员不能取消自己的管理员权限，要离开由另一个管理员移除。
+**服务账户在平台域的绑定要求它属于 `system` 租户**（REQ-service-account-011、[ADR-authn-service-account-tenant](../../adr/adr-authn-service-account-tenant.md)）。`Manager.PutBinding` 在平台域写任何角色的绑定之前，经可选取用的 `authn.Accounts` 读被绑定账户的种类；是 `KindService` 时，经 `MembershipChecker` 核对它是 `system` 租户的有效成员。服务账户恰有一条成员关系，指向它的所属租户，这条核对因此就是核对所属租户是 `system`。检查器答复不是成员时以 `ErrPlatformMembershipRequired` 拒绝，管理面按回绝映射答 400；检查器缺席时以 `ErrMissingMembershipChecker` 拒绝；种类读失败时返回错误，调用方按 503 处置；这些情形都不按放行处理。用户账户的绑定仍只在 `PlatformAdminRole` 上受上一条约束。`authn.Accounts` 缺席时读不出任何账户是服务账户，这条规则不拒绝；挂平台绑定路由的命令必纳入 `authn.account`（见[对宿主的要求](#对宿主的要求)），经管理面写入的绑定因此都过这条核对。测试断言：在平台域把 `platform-admin` 之外的角色绑定给属于业务租户的服务账户，`PutBinding` 返回 `ErrPlatformMembershipRequired`，`PUT /api/v1/system/tenants/:tenant/bindings/:account/:role` 答 400，绑定不写；同一角色绑定给 `system` 租户的服务账户成功；同一角色绑定给不是 `system` 成员的用户账户，绑定照旧成功。
+
+**租户管理员至少保留一个。** `Manager.DeleteBinding` 删除 `TenantAdminRole` 的绑定时，若那是该域最后一条由用户账户持有的绑定，以 `ErrLastTenantAdmin` 拒绝。`authz.admin` 的绑定删除路由另拒绝调用方删除自己在某域 `TenantAdminRole` 的绑定，以 403 `urn:speed:authz:protected` 作答：一个租户管理员不能取消自己的管理员权限，要离开由另一个管理员移除。
+
+**最后租户管理员只数用户账户**（[ADR-authn-service-account-tenant](../../adr/adr-authn-service-account-tenant.md)、REQ-service-account-032）。`Manager.DeleteBinding`、`MembershipGuard.CheckMembershipRemoval` 与 `TenantAdminCounter.SoleTenantAdminTenant` 只把持有者是 `KindUser` 账户的 `tenant-admin` 绑定计入；服务账户持有的绑定不计入，删除它不受这条规则约束。账户种类经 `authz.policy` 可选取用的 `authn.Accounts` 读取：它缺席时全部绑定计入；读失败时这些落点都返回错误，调用方按 503 处置，不按放行。把 `tenant-admin` 绑定给服务账户仍然允许，受[防提权](#防提权)的子集规则约束。
 
 **判底的两条路径共用一把按租户的锁。** 根包定义 `TenantLock`；`Manager.DeleteBinding` 在数租户管理员绑定之前取它，提交之后释放，`authn.MembershipGuard.CheckMembershipRemoval` 所在的成员关系删除路径取的是同一个对象：本模块的守卫 `Lock` 直接委托给这个 `TenantLock`，宿主自己的守卫必须接同一个对象，两个各锁各的等于没锁。装配没有提供它时，本模块用进程内按租户的默认实现（`authz.InProcessTenantLock`）：单实例无需配置即正确。多副本的正确性由宿主改提供数据库级锁承担：PostgreSQL 上是会话级 advisory lock，SQLite 仍是进程内（[ADR-authn-membership-cleanup](../../adr/adr-authn-membership-cleanup.md)）。锁不可重入：账户删除的收尾与成员关系移除的级联走**不取锁的清理路径**：`Manager.ClearAccountBindings`；不得经 `DeleteBinding`，那会重入自己已持有的锁而死锁。成员关系移除的级联因此不受最后一条租户管理员规则约束，那条规则保护的是仍在服务的租户：移除由成员关系守卫在提交之前拒绝，级联发生在已经允许的移除之后。每个持有中的数据库锁占一条池化连接，删除事务再占一条，N 个并发管理员删除因此至少要 2N+1 条连接，不足时取锁等待并以 503 结束；进程内默认不额外占连接。这是装配级的非保证，写在 [tenant](tenant/design-tenant.md) 的串行化一节。
 
@@ -1050,9 +1061,9 @@ CREATE INDEX authz_bindings_by_role_account ON authz_bindings (tenant_id, role, 
 
 **成员角色读是可选扩展点，随生命周期钩子并立交付。** `authn.MemberRoleReader` 由本模块的产品实现，描述符把它与 `AccountLifecycle`、`MembershipLifecycle`、`MembershipGuard` 并列在 `Provides` 里，但不排他：一个宿主可以交付自己的实现，成员列表取注册表解析到的那一个。它一次读出某租户每个账户的角色名，升序、去重，复用 `Manager.Bindings` 的读，所以一页成员只有一次策略读，不是每行一次。空租户以 `ErrInvalidArgument` 拒绝而不是答空映射：一个空映射会被调用方读成“这个租户没有角色”，而实际是这次读没有指名任何租户。角色名是租户自己的角色标识，不是授权；该接口不把授权集交给管理面。
 
-**邀请的角色判定与事务内绑定写同样并立交付。** `authn.InviteRolePolicy` 与 `provisioning.RoleBinder` 由本模块的产品实现，描述符把它们并列在 `Provides` 里而不排他：邀请模块取注册表解析到的那一个，一个持有自己策略的宿主可以交付自己的实现，判定与写入的门槛因此由宿主决定。
+**邀请的角色判定、密钥签发判定与事务内绑定写同样并立交付。** `authn.InviteRolePolicy`、`authn.ServiceSecretPolicy` 与 `provisioning.RoleBinder` 由本模块的产品实现，描述符把它们并列在 `Provides` 里而不排他：邀请模块与 `authn.serviceaccount` 取注册表解析到的那一个，一个持有自己策略的宿主可以交付自己的实现，判定与写入的门槛因此由宿主决定。
 
-**移除成员关系前守住租户的最后一个管理员。** 本模块把 `authn.MembershipGuard.CheckMembershipRemoval` 实现为与 `DeleteBinding` 相同的读法：点名租户的 `tenant-admin` 绑定只有一条且属于被移除的账户时，以 `ErrLastTenantAdmin` 拒绝，成员关系不删。检查只读绑定、不看成员是否暂停：规则要的是域内保留一条管理员绑定。它在成员关系删改事务之前询问，不与成员关系存储共用一个事务；宿主路由把拒绝答成 409 `conflict`。`MembershipGuard.Lock` 取的是上一条的 `TenantLock`，`DeleteBinding` 取的也是它。账户删除不走这条守卫，因此它可以把一个租户的最后一个租户管理员一并带走。
+**移除成员关系前守住租户的最后一个管理员。** 本模块把 `authn.MembershipGuard.CheckMembershipRemoval` 实现为与 `DeleteBinding` 相同的读法：点名租户里由用户账户持有的 `tenant-admin` 绑定只有一条且属于被移除的账户时，以 `ErrLastTenantAdmin` 拒绝，成员关系不删。检查读绑定与账户种类、不看成员是否暂停：规则要的是域内保留一条由用户账户持有的管理员绑定。它在成员关系删改事务之前询问，不与成员关系存储共用一个事务；宿主路由把拒绝答成 409 `conflict`。`MembershipGuard.Lock` 取的是上一条的 `TenantLock`，`DeleteBinding` 取的也是它。账户删除不走这条守卫，因此它可以把一个租户的最后一个租户管理员一并带走。
 
 ```go
 // TenantLock serialises the per-tenant writes that decide the
@@ -1150,9 +1161,9 @@ const (
 | `ErrUnknownPermission` | 启动期 | 一条路由登记引用了目录里没有的权限；一条路由声明了一个进程翻译没有行的权限；一个模块的翻译行与已有的行给出不同的（资源，动作）；一个模块的翻译行是空的（资源，动作）；两个模块把同一对（资源，动作）配给不同的权限；一个模块把一条权限标成治理权限却没有把它列进自己的声明清单 | 登记一个声明过的权限并给它一条翻译行，或改掉冲突的模块行 |
 | `ErrPlatformDomainMissing` | 启动期 | 经 `tenant.Catalog` 核对出名册里没有标识为 `system` 的租户 | 建立该租户，平台域的策略行挂在它上面 |
 | `ErrReservedRole` | 写入期 | `PutRole` 或 `PutBinding` 在平台域以外的域使用 `PlatformAdminRole`；租户管理面的角色或授予写点名 `platform-admin`；`Reconciler` 的目标不是 `TenantAdminRole` 或该角色不是 builtin | 平台管理员只在平台域存在；租户管理员用 `TenantAdminRole`；`tenant-admin` 的授权集只由宿主的收敛接口改写 |
-| `ErrLastTenantAdmin` | 写入期 | 删除某域最后一条 `TenantAdminRole` 绑定 | 先绑定另一个账户为租户管理员 |
-| `ErrMissingMembershipChecker` | 写入期 | 在平台域写 `PlatformAdminRole` 绑定，而装配没有提供 `MembershipChecker` | 提供 `MembershipChecker`；这条检查 fail-closed |
-| `ErrPlatformMembershipRequired` | 写入期 | 在平台域写 `PlatformAdminRole` 绑定，而 `MembershipChecker` 答复该账户不是有效成员 | 先让该账户成为平台租户的成员；检查器答不出来不是这条 |
+| `ErrLastTenantAdmin` | 写入期 | 删除某域最后一条由用户账户持有的 `TenantAdminRole` 绑定 | 先绑定另一个用户账户为租户管理员 |
+| `ErrMissingMembershipChecker` | 写入期 | 在平台域写 `PlatformAdminRole` 绑定或服务账户的任何绑定，而装配没有提供 `MembershipChecker` | 提供 `MembershipChecker`；这条检查 fail-closed |
+| `ErrPlatformMembershipRequired` | 写入期 | 在平台域写 `PlatformAdminRole` 绑定或服务账户的任何绑定，而 `MembershipChecker` 答复该账户不是 `system` 租户的有效成员（服务账户即所属租户不是 `system`） | 用户账户先成为平台租户的成员；业务租户的服务账户不能持有平台域的角色，改由 `system` 租户的服务账户承担；检查器答不出来不是这条 |
 | `ErrUnknownRole` | 写入期 | `PutGrant`、`PutBinding`、`SeedGrants`、`ReconcileGrants` 里的角色在 `authz_roles` 里不存在 | 先建立角色，或改用已存在的角色 |
 | `ErrBuiltinRole` | 写入期 | 试图删除或修改 `builtin=true` 的角色，或经 `Manager` 改其授权；`PutRole` 的记录携带 `builtin` 标记 | 内建角色对两个管理面与 `Manager` 固定；经 `Seeder.SeedGrants` 增补、经 `Reconciler.ReconcileGrants` 收敛。标记由 `Manager.MarkRoleBuiltin` 置位，角色写入不携带它 |
 | `ErrTenantMismatch` | 写入期 | adapter 从 `rule` 取出的租户与调用方给的租户不一致 | 一次写入只作用一个租户；核对调用点的租户 |
@@ -1236,7 +1247,7 @@ const (
 | `Manager` 的策略读写 | 已实现 | `pkg/authz/policy/manager.go` `(*product).Roles` 至 `(*product).ClearAccountBindings`（接口在 `pkg/authz/capabilities.go`） |
 | 宿主写守卫 `WriteGuard` 在管理面写路由上的可选扩展点（格式检查之后、审计与 `Manager` 之前；拒绝 403、读不出 503） | 已实现 | `pkg/authz/capabilities.go` `WriteGuard`、`WriteOp`；`pkg/authz/admin/admin.go` `(*product).wire`；`pkg/authz/admin/pipeline.go` `(*product).requireWriteAllowed`；`pkg/authz/admin/writeguard_test.go` |
 | 种入接口 `Seeder`：幂等、只增、可写 builtin 角色的授权集 | 已实现 | `pkg/authz/policy/manager.go` `(*product).SeedGrants`、`grantsHeld`（接口在 `pkg/authz/capabilities.go`） |
-| `AccountLifecycle` 清理（账户删除、停用与启用钩子） | 已实现 | `pkg/authz/policy/lifecycle.go` `AccountDeleted`、`AccountDisabled`、`AccountEnabled`、`ServiceSecretRevoked`；`pkg/authz/policy/manager_test.go` |
+| `AccountLifecycle` 清理（账户删除、停用与启用钩子） | 已实现 | `pkg/authz/policy/lifecycle.go` `AccountDeleted`、`AccountDisabled`、`AccountEnabled`；`pkg/authz/policy/manager_test.go` |
 | `authz.policy.changed` 事件发布与订阅、`refresh-interval` 周期重载 | 已实现 | `pkg/authz/policy/policy.go` `wire`（订阅）、`publish`、`reload`、`startRefresh` |
 | 配置 `load-timeout` 与 `refresh-interval` 的声明与读取 | 已实现 | `pkg/authz/policy/config.go` |
 | 配置 `endpoints`、`undeclared` 的声明与读取 | 已实现 | `pkg/authz/guard/config.go` `schema`、`resolve`、`readConfig` |
@@ -1279,3 +1290,8 @@ const (
 | 角色使用情况读 `GET /api/v1/tenants/{tenant}/roles/{role}/bindings`：账户游标分页、身份字段、接口缺席时的降级 | 已实现 | `pkg/authz/tenantadmin/binding.go` `handleRoleBindingList`；`pkg/authz/tenantadmin/views.go` `roleBindingViewsOf`、`(*product).accountIdentities`；`pkg/authz/tenantadmin/routes.go` `routes` |
 | 授予视图的 `permission` 由 `Catalog.PermissionOf` 反查，无法映射的历史授予保留资源与动作 | 已实现 | `pkg/authz/tenantadmin/views.go` `(*product).grantViewOf`；`pkg/authz/admin/views.go` `(*product).grantViewOf`；`pkg/authz/policy/catalog.go` `(*catalog).PermissionOf` |
 | `ErrReservedRole` 在租户管理面的映射 | 已实现 | `pkg/authz/tenantadmin/pipeline.go` `(*product).failureOf`；`pkg/authz/tenantadmin/escalation_test.go` `TestARoleTheManagerRefusesIsMapped` |
+| 权限 `authn.tenant.client.manage`：常量 `PermissionTenantClientManage`、翻译行、治理集成员、“成员”分组与高危标记 | 未实现 | |
+| `authz.policy` 实现并交付 `authn.ServiceSecretPolicy` | 未实现 | |
+| 最后租户管理员规则只数用户账户：`Manager.DeleteBinding`、`MembershipGuard.CheckMembershipRemoval` 与 `TenantAdminCounter.SoleTenantAdminTenant` 经可选的 `authn.Accounts` 读账户种类 | 未实现 | |
+| 服务账户在平台域的绑定要求它属于 `system` 租户：`Manager.PutBinding` 经可选的 `authn.Accounts` 读账户种类、经 `MembershipChecker` 核对，不是成员时以 `ErrPlatformMembershipRequired` 拒绝（REQ-service-account-011） | 未实现 | |
+| `AccountIdentity.Kind`、使用情况行的 `kind` 与只计用户账户的 `member_count` | 未实现 | |

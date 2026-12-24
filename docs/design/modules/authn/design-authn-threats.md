@@ -178,6 +178,14 @@
 
 授权码兑换与工作负载交换都挂在令牌端点这条豁免路由上，没有内建的频率限制。按来源地址的限制由宿主的 `ratelimit` 给出（[ratelimit](../design-ratelimit.md) 的地址防护层）；工作负载交换在本模块内只限制每个签发方的密钥集重取，见 [design-authn-workload](design-authn-workload.md)。
 
+#### 服务账户与服务密钥
+
+| 威胁 | 对策 | 落点 | 残余风险 |
+|---|---|---|---|
+| 直接出示的长期凭据泄露 | 密钥带可识别前缀 `spd_cs_`，日志脱敏与密钥扫描据此识别；到期时刻可选，平台可设最长有效期；按把撤销，撤销同时终结该密钥的会话与已签出的访问令牌；记最近使用时刻；访问限定在所属租户（[ADR-authn-service-secret-presentation](../../../adr/adr-authn-service-secret-presentation.md)） | [design-authn-serviceaccount](design-authn-serviceaccount.md) | 没有持有人证明：截获之后，在撤销或到期之前可以重放。**接受** |
+| 以签发密钥提权：为权限高于自己的服务账户签发密钥，借它行使自己没有的权限 | `ServiceSecretPolicy` 的子集判定，目标账户的权限须在签发者的持有集之内，判定缺席即拒绝签发；签发要新鲜的本地多因素；强制档审计；每把密钥记下签发者，密钥列表给出它 | [design-authn-serviceaccount](design-authn-serviceaccount.md)、[design-authz](../design-authz.md) | 判定只在签发时做：一把密钥随它的服务账户此后绑定的角色取得权限，这些权限签发者未必持有；签发者被降权或离开组织之后，密钥在撤销或到期之前照常有效。**接受**：给服务账户绑定角色，就是把角色授予它的每一把有效密钥，管理这个服务账户的管理员在密钥列表里看得到每把有效密钥与它的签发者；把密钥绑在签发者的任期上，成员离开就会中断接入，那正是服务账户要解决的问题 |
+| 带前缀而不存在的密钥逐请求查库；伪造的换令牌请求逐个写审计行 | 请求先过宿主的地址防护层（[ratelimit](../design-ratelimit.md)） | [design-authn-serviceaccount](design-authn-serviceaccount.md) | 本模块不另设退避，直接出示这一步没有客户端标识可计失败；被拒的换取每次写一行尽力档审计，退避中的也写。两者的量都只受地址防护层限制。**接受** |
+
 #### 基础设施与服务端
 
 | 威胁 | 对策 | 落点 | 残余风险 |
@@ -466,5 +474,6 @@ flowchart LR
 | 邮箱验证码的按地址、按账户、按来源与全局预算，收件箱别名归一，以及发送失败时的预算退还 | 已实现 | `pkg/authn/login/internal/selfservice/addidentifier.go` `(*routes).addEmail`、`reserveEmailBudgets`、`refundEmailBudgets`、`refundEmailBudget`、`emailCertifiesNotSent`、`untilNextEmailBucket`、`emailTakenByAnother`；`pkg/authn/internal/budgetalias` `Canonical`；`pkg/authn/emailcode` `(*product).SendCode`、`publishUncertain`、`(*product).CertifiesNotSent`；`pkg/authn/email.go` `ErrEmailUncertain`；`pkg/authn/login/internal/selfservice/settings.go` `(*counts).get`；`pkg/authn/login/config.go` `settingsSchema`、`emailPerAddressHourlyInDomain`、`emailPerAddressDailyInDomain`、`emailPerAccountHourlyInDomain`、`emailPerAccountDailyInDomain`、`emailPerSourceHourlyInDomain`、`emailPerSourceDailyInDomain`、`emailGlobalHourlyInDomain`；`pkg/authn/login/internal/selfservice/emailbudget_test.go`、`emailabuse_test.go`、`settings_test.go`；`pkg/authn/internal/budgetalias/budgetalias_test.go` |
 | 匿名口令重置的资格判定、一致应答、抑制记录、独立绑定与强制审计 | 已实现 | `pkg/authn/login/reset.go` `(*routes).resetEligible`、`resetRecordEligible`、`resetOpen`、`resetChannelReady`、`resetChannelAvailable`、`passwordResetStart`、`passwordResetVerify`、`passwordResetComplete`、`resetCookieName`、`setResetCookie`；`pkg/authn/login/reset_test.go` |
 | 工作负载令牌的对策（签发方信任、身份令牌校验、密钥集限频、承接挂钩） | 已实现 | `pkg/authn/workload/config.go`、`issuer.go`、`exchange.go`、`module.go`；`pkg/authn/internal/egress` `New` |
+| 服务密钥的对策（可识别前缀、最长有效期、按把撤销、签发的防提权判定、记下签发者） | 未实现 | |
 | 授权码与授权端点的对策 | 已实现 | `pkg/authn/authorize` 的 `endpoint.go`、`consent.go`、`clients.go`、`grant.go`；`redirectMatches`、`browserSession`、`bindTenant`、`handleCodeGrant` |
 | 以客户端元数据文档的地址为跳板的出站取用 | 已实现 | `pkg/authn/authorize/cimd.go` `metadataDocuments`、`eligibleMetadataClientID`、`cacheTTL`；`config.go` `allowLoopbackItem`、`rootCAFileItem`；`module.go`（`egress.New`） |

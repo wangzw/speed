@@ -206,7 +206,7 @@ var ErrMalformedHash error
 
 口令表后端的账户命名空间是 `static.`，用户名因此不得以 `static.` 起头。`static.` 前缀属于账户标识命名空间；用户名的保留清单针对系统路径与名字，规则与清单见 [design-authn-account](design-authn-account.md) 的“标识的规范化”。内置清单里的 `static` 恰好覆盖写法相同的名字，两种校验不合并，网关的前缀校验表不变。
 
-账户口令不经 `Basic`：账户口令走登录流程换会话或令牌，非交互客户端用服务账户。宿主要保留“账户口令经 `Basic`”的形态时，自写一个认领 `basic` 的后端，并且不纳入 `authn.static`，因为一个 scheme 只有一个认领者。
+账户口令不经 `Basic`：账户口令走登录流程换会话或令牌，非交互客户端在装配了 `authn.serviceaccount` 的部署里用服务账户。宿主要保留“账户口令经 `Basic`”的形态时，自写一个认领 `basic` 的后端，并且不纳入 `authn.static`，因为一个 scheme 只有一个认领者。
 
 口令表的校验缓存、失败退避与并发上限见核心算法与流程。
 
