@@ -14036,7 +14036,7 @@ export const useAuthnInviteResend = <TError = Problem | void,
     }
 
 /**
- * Lists one tenant's memberships, one page at a time, in ascending account-identifier order, and answers the cursor of the next page. Each member carries the roles the account holds in the tenant and the instant it joined. An optional role parameter narrows the page to the members bound to that role name, matched exactly, and combines with the text query; an unknown role name selects no member rather than failing. The path names the tenant's name: the path-tenant layer resolves it to the internal identifier before the handler runs, and the same identifier is the decision's tenant. Requires membership.manage.
+ * Lists one tenant's user accounts only: a service account never appears in any page, the page-ceiling probe or a role-filtered walk. Lists their memberships one page at a time, in ascending account-identifier order, and answers the cursor of the next page. Each member carries the roles the account holds in the tenant and the instant it joined. An optional role parameter narrows the page to the members bound to that role name, matched exactly, and combines with the text query; an unknown role name selects no member rather than failing. The path names the tenant's name: the path-tenant layer resolves it to the internal identifier before the handler runs, and the same identifier is the decision's tenant. Requires membership.manage.
  * @summary List a tenant's members
  */
 export const authnAdminMembersList = (
@@ -14138,7 +14138,7 @@ export function useAuthnAdminMembersList<TData = Awaited<ReturnType<typeof authn
 
 
 /**
- * Removes the account's membership from the tenant. Requires membership.manage with the path's tenant. The route is idempotent: a membership that is not there is already removed, and the call answers 204.
+ * Removes the account's membership from the tenant. A service-account target is refused 409 service-account-membership by the membership store; the membership stays unchanged, and the failed audit row follows the mandatory one. Requires membership.manage with the path's tenant. The route is idempotent: a membership that is not there is already removed, and the call answers 204.
  * @summary Remove an account's membership from a tenant
  */
 export const authnAdminMembersRemove = (
@@ -14202,7 +14202,7 @@ export const useAuthnAdminMembersRemove = <TError = Problem | void,
     }
 
 /**
- * Writes one account's membership in one tenant: active true adds or resumes it and active false suspends it, and a suspended membership reads as no membership. source records how it came to exist; omitted records it as an administrator's change. The account must exist and not be a tombstone. An administrator cannot suspend their own membership: that is a 409 cannot-suspend-self, while another administrator may suspend them. Requires membership.manage with the path's tenant.
+ * Writes one account's membership in one tenant: active true adds or resumes it and active false suspends it, and a suspended membership reads as no membership. source records how it came to exist; omitted records it as an administrator's change. The account must exist and not be a tombstone. An administrator cannot suspend their own membership: that is a 409 cannot-suspend-self, while another administrator may suspend them. A service-account target is refused 409 service-account-membership by the membership store; the membership stays unchanged, and the failed audit row follows the mandatory one. Requires membership.manage with the path's tenant.
  * @summary Write an account's membership in a tenant
  */
 export const authnAdminMembersPut = (
@@ -14269,7 +14269,7 @@ export const useAuthnAdminMembersPut = <TError = Problem | void,
     }
 
 /**
- * Sets or clears a member's emergency exemption from the tenant's enforced SSO requirement. The membership must already exist: an absent one is 404, and the route changes only the exemption, leaving the rest of the membership as it is. Requires membership.manage.
+ * Sets or clears a member's emergency exemption from the tenant's enforced SSO requirement. The membership must already exist: an absent one is 404, and the route changes only the exemption, leaving the rest of the membership as it is. A service-account target is refused 409 service-account-membership by the membership store; the membership stays unchanged, and the failed audit row follows the mandatory one. Requires membership.manage.
  * @summary Set an account's exemption from a tenant's SSO requirement
  */
 export const authnAdminMembersSsoExempt = (
