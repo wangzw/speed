@@ -39,11 +39,13 @@ import { AdminAsyncSection } from './internal/async-section.js'
 import { PendingConfirmDialog, usePendingConfirm } from './internal/confirm.js'
 import type { PendingConfirmState } from './internal/confirm.js'
 import { AdminPageHeader } from './internal/page-header.js'
+import { useAdminHasFeature } from './internal/features.js'
 import { useAdminSession } from './internal/session.js'
 import { StepUpChallenge } from './internal/step-up-challenge.js'
 import { useAdminUiTranslation } from './internal/translation.js'
 import { WriteFeedbackRegion } from './internal/write-feedback.js'
 import { useServiceAccountOperations } from './internal/service-account-operations.js'
+import { ServiceAccountRolesSection } from './internal/service-account-roles.js'
 import { ServiceAccountSecretsSection } from './internal/service-account-secrets.js'
 import type { ServiceAccountSecretNotice } from './internal/service-account-secrets.js'
 import type {
@@ -462,6 +464,10 @@ export function ServiceAccountsPage({
   const { t } = useAdminUiTranslation()
   const formatTime = useFormatInstant()
   const confirm = usePendingConfirm()
+  const hasFeature = useAdminHasFeature()
+  const rolesPresent = hasFeature(
+    tenant === undefined ? 'authz.admin' : 'authz.tenantadmin',
+  )
   const operations = useServiceAccountOperations(tenant)
   const [cursors, setCursors] = useState<readonly string[]>([''])
   const [page, setPage] = useState(0)
@@ -486,6 +492,7 @@ export function ServiceAccountsPage({
   const listWrite = useWriteFeedback()
   const nameWrite = useWriteFeedback()
   const statusWrite = useWriteFeedback()
+  const rolesWrite = useWriteFeedback()
   const secretsWrite = useWriteFeedback()
   const deleteWrite = useWriteFeedback()
   const detailFeedback: DetailFeedback = {
@@ -525,6 +532,7 @@ export function ServiceAccountsPage({
   const detailBusy =
     nameWrite.pending ||
     statusWrite.pending ||
+    rolesWrite.pending ||
     secretsWrite.pending ||
     deleteWrite.pending
 
@@ -569,6 +577,7 @@ export function ServiceAccountsPage({
     setPendingDeleteClose(false)
     nameWrite.reset()
     statusWrite.reset()
+    rolesWrite.reset()
     secretsWrite.reset()
     deleteWrite.reset()
     detailOrder.current = (accounts.data?.entries ?? []).map((row) => row.id)
@@ -617,6 +626,7 @@ export function ServiceAccountsPage({
     setSelectedId('')
     nameWrite.reset()
     statusWrite.reset()
+    rolesWrite.reset()
     secretsWrite.reset()
     deleteWrite.reset()
     setOneTimeSecret(null)
@@ -951,6 +961,14 @@ export function ServiceAccountsPage({
                 }}
                 onDeleteFailed={() => setDeleteInFlight(false)}
               >
+                {rolesPresent && (
+                  <ServiceAccountRolesSection
+                    tenant={tenant}
+                    accountId={selectedId}
+                    accountName={displayNameOfAccount(displayedAccount, '', t)}
+                    feedback={rolesWrite}
+                  />
+                )}
                 <ServiceAccountSecretsSection
                   operations={operations}
                   accountId={selectedId}

@@ -519,4 +519,126 @@ describe('ServiceAccountsPage focus in Chromium', () => {
     await waitFor(() => expect(revokeDeploy).toHaveFocus())
   })
 
+  it('keeps focus on the bind control through its write and on the unbind control after removal', async () => {
+    await page.viewport(1280, 900)
+    const session: AuthSession = createStepUpSession({
+      ...AUTHENTICATED_SNAPSHOT,
+      permissionSets: {
+        system: ['authz.role.read', 'authz.role.manage'],
+        tenant: null,
+      },
+    })
+    attachSession(session)
+    let bindings: Array<{
+      readonly tenant: string
+      readonly account: string
+      readonly role: string
+      readonly granted_at: string
+    }> = []
+    let resolveBind!: () => void
+    let resolveUnbind!: () => void
+    await openPage(
+      {
+        listRoles: () =>
+          Promise.resolve([
+            {
+              tenant: 'system',
+              role: 'ops',
+              builtin: false,
+              description: '',
+              permission_count: 0,
+              member_count: null,
+              can_manage: true,
+              created_at: '2026-01-01T00:00:00Z',
+            },
+            {
+              tenant: 'system',
+              role: 'admin',
+              builtin: false,
+              description: '',
+              permission_count: 0,
+              member_count: null,
+              can_manage: true,
+              created_at: '2026-01-01T00:00:00Z',
+            },
+          ]),
+        listAccountBindings: () => Promise.resolve([...bindings]),
+        bindRole: (input) =>
+          new Promise<void>((resolve) => {
+            resolveBind = () => {
+              bindings = [
+                ...bindings,
+                {
+                  tenant: input.tenant,
+                  account: input.account,
+                  role: input.role,
+                  granted_at: '2026-10-15T12:00:00Z',
+                },
+              ]
+              resolve()
+            }
+          }),
+        unbindRole: (input) =>
+          new Promise<void>((resolve) => {
+            resolveUnbind = () => {
+              bindings = bindings.filter((row) => row.role !== input.role)
+              resolve()
+            }
+          }),
+      },
+      session,
+    )
+    const panel = await openDetail()
+    const select = await within(panel).findByRole('combobox', {
+      name: zhCN.serviceAccounts.roles.roleLabel,
+    })
+    await userEvent.click(select)
+    await userEvent.click(await screen.findByRole('option', { name: 'ops' }))
+    const bind = within(panel).getByRole('button', {
+      name: zhCN.serviceAccounts.roles.bind,
+    })
+    await userEvent.click(bind)
+    await waitFor(() =>
+      expect(within(bind).getByRole('progressbar')).toBeInTheDocument(),
+    )
+    await waitFor(() => expect(bind).toHaveFocus())
+    resolveBind()
+    await waitFor(() =>
+      expect(within(bind).queryByRole('progressbar')).not.toBeInTheDocument(),
+    )
+    await waitFor(() => expect(bind).toHaveFocus())
+
+    // Bind admin as well, then unbind ops and expect focus on admin's control.
+    await userEvent.click(select)
+    await userEvent.click(await screen.findByRole('option', { name: 'admin' }))
+    await userEvent.click(bind)
+    await waitFor(() => expect(resolveBind).toBeDefined())
+    resolveBind()
+    await waitFor(() =>
+      expect(
+        within(panel).getByRole('button', {
+          name: fill(zhCN.serviceAccounts.roles.unbindAria, { role: 'admin' }),
+        }),
+      ).toBeInTheDocument(),
+    )
+    const unbindOps = within(panel).getByRole('button', {
+      name: fill(zhCN.serviceAccounts.roles.unbindAria, { role: 'ops' }),
+    })
+    const unbindAdmin = within(panel).getByRole('button', {
+      name: fill(zhCN.serviceAccounts.roles.unbindAria, { role: 'admin' }),
+    })
+    await userEvent.click(unbindOps)
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.serviceAccounts.roles.unbindTitle,
+    })
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
+    )
+    await waitFor(() =>
+      expect(within(unbindOps).getByRole('progressbar')).toBeInTheDocument(),
+    )
+    await waitFor(() => expect(unbindOps).toHaveFocus())
+    resolveUnbind()
+    await waitFor(() => expect(unbindAdmin).toHaveFocus())
+  })
 })

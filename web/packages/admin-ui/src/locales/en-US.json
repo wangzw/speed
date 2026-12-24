@@ -1216,6 +1216,35 @@
       "expiryTimeUnavailable": "This time doesn't exist in the current time zone. Choose another time.",
       "impersonationRestrictedIssue": "A service secret cannot be issued while impersonating another account. End the impersonation, then issue it for this service account again.",
       "impersonationRestrictedRevoke": "A service secret cannot be revoked while impersonating another account. End the impersonation, then revoke it for this service account again."
+    },
+    "roles": {
+      "title": "Roles",
+      "loading": "Loading role bindings",
+      "retry": "Retry",
+      "error": {
+        "title": "Role bindings could not be loaded",
+        "description": "This content didn't load. Try again shortly."
+      },
+      "empty": "This service account holds no role yet.",
+      "listError": "The role list could not be loaded, so no role can be chosen right now.",
+      "noRead": "You do not have permission to view role bindings.",
+      "readOnly": "Your role does not allow binding or unbinding roles.",
+      "bindNoRole": "Select a role before binding.",
+      "roleLabel": "Role",
+      "roleNone": "Choose a role",
+      "allRolesBound": "There are no roles to bind.",
+      "bind": "Bind role",
+      "unbind": "Unbind",
+      "unbindAria": "Unbind role {{role}}",
+      "unbindTitle": "Unbind role",
+      "unbindMessage": "After unbinding, the permissions of role \"{{role}}\" stop applying to service account \"{{account}}\" and its live service secrets at once.",
+      "bindSaved": "Role \"{{role}}\" bound to service account \"{{account}}\"",
+      "bindRemoved": "Role \"{{role}}\" unbound from service account \"{{account}}\"",
+      "escalationChecking": "Checking the role's permissions…",
+      "escalationBlocked": "This role contains permissions you cannot grant, so it cannot be bound.",
+      "escalationUnconfirmed": "A grant of this role carries no permission code, so its permissions cannot be confirmed and it cannot be bound.",
+      "escalationFailed": "The role's permissions could not be checked, so it cannot be bound right now.",
+      "escalationRetry": "Retry"
     }
   },
   "sessions": {
