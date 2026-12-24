@@ -415,6 +415,16 @@ default is the `i18n.default-locale` configuration item. How a module delivers a
 seam and how a consumer takes it are stated in the module's own `AGENTS.md`, not
 here.
 
+**`ServiceAccounts` and `ServiceSecretPolicy` are the service-account seams.**
+`ServiceAccounts` is delivered exclusively by `authn.serviceaccount` and carries
+the service account's creation, read and listing with the issue, list and revoke
+of its secrets. `ServiceSecretPolicy` is implemented by the authorization
+capability and taken up optionally; its absence refuses issuance. `SystemTenant`
+is the identifier of the system tenant, declared here because no package of this
+directory imports `pkg/tenant` or `pkg/authz`; a host test holds it equal to
+`authz.PlatformDomain`. The service-account sentinels and the action
+`ActionTenantClientManage` sit beside the others in `errors.go` and `decide.go`.
+
 **`TenantNameResolver` is the id-to-name seam.** A tenant's identifier is
 internal; the name is what every view and audit row answers. The roster
 module implements it beside the tenant capability's `NameResolver`, and the

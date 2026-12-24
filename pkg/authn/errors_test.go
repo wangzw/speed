@@ -61,9 +61,12 @@ var designSentinels = map[string]error{
 	"ErrUnavailable": ErrUnavailable, "ErrBusy": ErrBusy,
 	"ErrRoleUnknown": ErrRoleUnknown, "ErrRoleProtected": ErrRoleProtected,
 	"ErrEmailUncertain": ErrEmailUncertain, "ErrHumanVerificationRequired": ErrHumanVerificationRequired,
-	"ErrHumanProofTooLong": ErrHumanProofTooLong,
-	"ErrInvalidTarget":     ErrInvalidTarget,
-	"ErrWorkloadRejected":  ErrWorkloadRejected,
+	"ErrHumanProofTooLong":        ErrHumanProofTooLong,
+	"ErrInvalidTarget":            ErrInvalidTarget,
+	"ErrWorkloadRejected":         ErrWorkloadRejected,
+	"ErrServiceAccountMembership": ErrServiceAccountMembership, "ErrSecretEscalation": ErrSecretEscalation,
+	"ErrSecretExpiryRequired": ErrSecretExpiryRequired, "ErrSecretExpiryTooLong": ErrSecretExpiryTooLong,
+	"ErrSecretNotFound": ErrSecretNotFound,
 }
 
 func declaredSentinels(t *testing.T) []string {

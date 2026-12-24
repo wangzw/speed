@@ -1290,7 +1290,7 @@ const (
 | 角色使用情况读 `GET /api/v1/tenants/{tenant}/roles/{role}/bindings`：账户游标分页、身份字段、接口缺席时的降级 | 已实现 | `pkg/authz/tenantadmin/binding.go` `handleRoleBindingList`；`pkg/authz/tenantadmin/views.go` `roleBindingViewsOf`、`(*product).accountIdentities`；`pkg/authz/tenantadmin/routes.go` `routes` |
 | 授予视图的 `permission` 由 `Catalog.PermissionOf` 反查，无法映射的历史授予保留资源与动作 | 已实现 | `pkg/authz/tenantadmin/views.go` `(*product).grantViewOf`；`pkg/authz/admin/views.go` `(*product).grantViewOf`；`pkg/authz/policy/catalog.go` `(*catalog).PermissionOf` |
 | `ErrReservedRole` 在租户管理面的映射 | 已实现 | `pkg/authz/tenantadmin/pipeline.go` `(*product).failureOf`；`pkg/authz/tenantadmin/escalation_test.go` `TestARoleTheManagerRefusesIsMapped` |
-| 权限 `authn.tenant.client.manage`：常量 `PermissionTenantClientManage`、翻译行、治理集成员、“成员”分组与高危标记 | 未实现 | |
+| 权限 `authn.tenant.client.manage`：常量 `PermissionTenantClientManage`、翻译行、治理集成员、“成员”分组与高危标记 | 部分实现 | `pkg/authz/permissions.go` `PermissionTenantClientManage`；`pkg/authz/internal/translation/translation.go` `builtin`；`pkg/authz/policy/catalog.go` `permissions`；`pkg/authz/policy/locales/zh-CN.json`、`en-US.json` `authz.permission.authn-tenant-client-manage` |
 | `authz.policy` 实现并交付 `authn.ServiceSecretPolicy` | 未实现 | |
 | 最后租户管理员规则只数用户账户：`Manager.DeleteBinding`、`MembershipGuard.CheckMembershipRemoval` 与 `TenantAdminCounter.SoleTenantAdminTenant` 经可选的 `authn.Accounts` 读账户种类 | 未实现 | |
 | 服务账户在平台域的绑定要求它属于 `system` 租户：`Manager.PutBinding` 经可选的 `authn.Accounts` 读账户种类、经 `MembershipChecker` 核对，不是成员时以 `ErrPlatformMembershipRequired` 拒绝（REQ-service-account-011） | 未实现 | |

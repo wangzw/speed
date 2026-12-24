@@ -16,6 +16,7 @@
   "authz.permission.authn-session-read": "读取他人会话",
   "authz.permission.authn-session-revoke": "撤销他人会话",
   "authz.permission.authn-tenant-access": "进入非成员租户",
+  "authz.permission.authn-tenant-client-manage": "管理本租户的服务账户",
   "authz.permission.authz-role-manage": "管理角色",
   "authz.permission.authz-role-read": "读取角色",
   "authz.permission.authz-tenant-role-manage": "管理本租户的角色、授权与绑定",

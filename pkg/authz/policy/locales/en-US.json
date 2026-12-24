@@ -16,6 +16,7 @@
   "authz.permission.authn-session-read": "Read another account's sessions",
   "authz.permission.authn-session-revoke": "Revoke another account's sessions",
   "authz.permission.authn-tenant-access": "Enter a tenant the caller is not a member of",
+  "authz.permission.authn-tenant-client-manage": "Manage the tenant's service accounts",
   "authz.permission.authz-role-manage": "Manage roles",
   "authz.permission.authz-role-read": "Read roles",
   "authz.permission.authz-tenant-role-manage": "Manage the tenant's roles, grants and bindings",

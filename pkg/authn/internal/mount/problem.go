@@ -27,6 +27,8 @@ const (
 	CodeInvitationExpiryTooLong        = "invitation-expiry-too-long"       // 400
 	CodeInvitationRoleUnknown          = "invitation-role-unknown"          // 400
 	CodeAuthorizeTenantInvalid         = "authorize-tenant-invalid"         // 400
+	CodeSecretExpiryRequired           = "secret-expiry-required"           //nolint:gosec // G101: a problem code, not a credential; 400.
+	CodeSecretExpiryTooLong            = "secret-expiry-too-long"           //nolint:gosec // G101: a problem code, not a credential; 400.
 	CodeLoginFailed                    = "login-failed"                     // 401
 	CodeFlowInvalid                    = "flow-invalid"                     // 401
 	CodeLinkRequired                   = "link-required"                    // 401
@@ -35,6 +37,7 @@ const (
 	CodeAccountUnavailable             = "account-unavailable"              // 403
 	CodeImpersonationRestricted        = "impersonation-restricted"         // 403
 	CodeFactorNotSeasoned              = "factor-not-seasoned"              // 403
+	CodeSecretEscalation               = "secret-escalation"                // 403
 	CodeForbidden                      = "forbidden"                        // 403
 	CodeSignupClosed                   = "signup-closed"                    // 403
 	CodeContactRequired                = "contact-required"                 // 403
@@ -58,6 +61,7 @@ const (
 	CodeUsernameTaken                  = "username-taken"                   // 409
 	CodeEmailTaken                     = "email-taken"                      // 409
 	CodeMembershipInactive             = "membership-inactive"              // 409
+	CodeServiceAccountMembership       = "service-account-membership"       // 409
 	CodeInvitationTerminal             = "invitation-terminal"              // 409
 	CodeInvitationMember               = "invitation-member"                // 409
 	CodeInvitationPending              = "invitation-pending"               // 409
@@ -76,6 +80,8 @@ var statusOf = map[string]int{
 	CodeInvitationExpiryTooLong:        http.StatusBadRequest,
 	CodeInvitationRoleUnknown:          http.StatusBadRequest,
 	CodeAuthorizeTenantInvalid:         http.StatusBadRequest,
+	CodeSecretExpiryRequired:           http.StatusBadRequest,
+	CodeSecretExpiryTooLong:            http.StatusBadRequest,
 	CodeLoginFailed:                    http.StatusUnauthorized,
 	CodeFlowInvalid:                    http.StatusUnauthorized,
 	CodeLinkRequired:                   http.StatusUnauthorized,
@@ -84,6 +90,7 @@ var statusOf = map[string]int{
 	CodeAccountUnavailable:             http.StatusForbidden,
 	CodeImpersonationRestricted:        http.StatusForbidden,
 	CodeFactorNotSeasoned:              http.StatusForbidden,
+	CodeSecretEscalation:               http.StatusForbidden,
 	CodeForbidden:                      http.StatusForbidden,
 	CodeSignupClosed:                   http.StatusForbidden,
 	CodeContactRequired:                http.StatusForbidden,
@@ -107,6 +114,7 @@ var statusOf = map[string]int{
 	CodeUsernameTaken:                  http.StatusConflict,
 	CodeEmailTaken:                     http.StatusConflict,
 	CodeMembershipInactive:             http.StatusConflict,
+	CodeServiceAccountMembership:       http.StatusConflict,
 	CodeInvitationTerminal:             http.StatusConflict,
 	CodeInvitationMember:               http.StatusConflict,
 	CodeInvitationPending:              http.StatusConflict,

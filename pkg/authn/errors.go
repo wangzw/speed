@@ -360,6 +360,32 @@ var (
 	ErrHumanProofTooLong = errors.New("authn: the human-verification proof is too long")
 )
 
+// Failures of service accounts.
+var (
+	// ErrServiceAccountMembership reports a membership write aimed at a service
+	// account, which holds exactly its one immutable membership. Outwardly it is
+	// a 409 service-account-membership.
+	ErrServiceAccountMembership = errors.New("authn: a service account's membership cannot be written")
+
+	// ErrSecretEscalation reports a secret issuance whose target holds a
+	// permission the issuer does not hold, or one with no ServiceSecretPolicy
+	// assembled. Outwardly it is a 403 secret-escalation.
+	ErrSecretEscalation = errors.New("authn: the issuer does not cover the service account's permissions")
+
+	// ErrSecretExpiryRequired reports a secret issuance that named no expiry
+	// while a maximum lifetime is configured. Outwardly it is a 400
+	// secret-expiry-required.
+	ErrSecretExpiryRequired = errors.New("authn: a service secret needs an expiry")
+
+	// ErrSecretExpiryTooLong reports a secret issuance whose expiry lies beyond
+	// the configured maximum lifetime. Outwardly it is a 400 secret-expiry-too-long.
+	ErrSecretExpiryTooLong = errors.New("authn: the service secret's expiry is beyond the maximum lifetime")
+
+	// ErrSecretNotFound reports a service secret that does not exist or does not
+	// belong to the named account. A route answers it with an empty 404.
+	ErrSecretNotFound = errors.New("authn: the service secret was not found")
+)
+
 // Failures of sessions, flows and second factors.
 var (
 	// ErrSessionNotFound reports a session that does not exist, as Sessions.Get

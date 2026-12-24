@@ -25,6 +25,7 @@ const (
 	PermissionSessionRevoke       Permission = "authn.session.revoke"
 	PermissionMFAReset            Permission = "authn.mfa.reset"
 	PermissionClientManage        Permission = "authn.client.manage"
+	PermissionTenantClientManage  Permission = "authn.tenant.client.manage"
 	PermissionIDPManage           Permission = "authn.idp.manage"
 	PermissionImpersonateStart    Permission = "authn.impersonation.start"
 	PermissionImpersonationRead   Permission = "authn.impersonation.read"

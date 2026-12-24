@@ -32,6 +32,12 @@ var ErrInvalidAccountID = model.ErrInvalidAccountID
 // table.
 const StaticPrefix = model.StaticPrefix
 
+// SystemTenant is the identifier of the system tenant, the tenant that carries
+// the platform domain. It is declared here because no package of this directory
+// imports pkg/authz or pkg/tenant; a host test holds it equal to
+// string(authz.PlatformDomain).
+const SystemTenant = "system"
+
 // ParseAccountID checks the format AccountID states and returns the identifier,
 // or ErrInvalidAccountID.
 func ParseAccountID(s string) (AccountID, error) { return model.ParseAccountID(s) }

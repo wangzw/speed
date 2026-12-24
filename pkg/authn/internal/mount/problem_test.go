@@ -65,6 +65,8 @@ var codeTable = []struct {
 	{"invitation-expiry-too-long", 400},
 	{"invitation-role-unknown", 400},
 	{"authorize-tenant-invalid", 400},
+	{"secret-expiry-required", 400},
+	{"secret-expiry-too-long", 400},
 	{"login-failed", 401},
 	{"flow-invalid", 401},
 	{"link-required", 401},
@@ -73,6 +75,7 @@ var codeTable = []struct {
 	{"account-unavailable", 403},
 	{"impersonation-restricted", 403},
 	{"factor-not-seasoned", 403},
+	{"secret-escalation", 403},
 	{"forbidden", 403},
 	{"signup-closed", 403},
 	{"contact-required", 403},
@@ -96,6 +99,7 @@ var codeTable = []struct {
 	{"username-taken", 409},
 	{"email-taken", 409},
 	{"membership-inactive", 409},
+	{"service-account-membership", 409},
 	{"invitation-terminal", 409},
 	{"invitation-member", 409},
 	{"invitation-pending", 409},
@@ -134,15 +138,17 @@ func TestTheProblemCodesAreTheDesignsSetWithTheirStatuses(t *testing.T) {
 	}
 	consts := []string{
 		CodeBadRequest, CodeUsernameReserved, CodeUsernameInvalid, CodeUnsupportedRegion,
-		CodeInvitationTargetInvalid, CodeInvitationExpiryTooLong, CodeInvitationRoleUnknown, CodeAuthorizeTenantInvalid, CodeLoginFailed,
+		CodeInvitationTargetInvalid, CodeInvitationExpiryTooLong, CodeInvitationRoleUnknown, CodeAuthorizeTenantInvalid,
+		CodeSecretExpiryRequired, CodeSecretExpiryTooLong, CodeLoginFailed,
 		CodeFlowInvalid, CodeLinkRequired,
 		CodeInsufficientUserAuthentication, CodeMethodDisabled, CodeAccountUnavailable,
-		CodeImpersonationRestricted, CodeFactorNotSeasoned, CodeForbidden, CodeSignupClosed,
+		CodeImpersonationRestricted, CodeFactorNotSeasoned, CodeSecretEscalation, CodeForbidden, CodeSignupClosed,
 		CodeContactRequired, CodePhoneRequired, CodeBrowserSessionRequired, CodeHumanVerificationRequired, CodePasswordResetClosed,
 		CodePasswordResetUnavailable, CodeInvitationEmailUnproved, CodeInvitationRoleProtected, CodeFactorNotFound, CodeAuthorizeRequestInvalid, CodeConflict,
 		CodeAccountLastTenantAdmin, CodeAccountOrganizationOwner, CodeServiceAccountNoLogin, CodeLoginIdentifierRequired,
 		CodeDomainVerificationFailed,
 		CodeLastLoginMethod, CodeUsernameImmutable, CodeUsernameTaken, CodeEmailTaken, CodeMembershipInactive,
+		CodeServiceAccountMembership,
 		CodeInvitationTerminal, CodeInvitationMember, CodeInvitationPending, CodeInvitationTenantInactive,
 		CodeUnsupportedMediaType, CodeThrottled, CodeUnavailable,
 	}
@@ -156,7 +162,7 @@ func TestTheProblemCodesAreTheDesignsSetWithTheirStatuses(t *testing.T) {
 // TestFailWritesTheCodeAsAProblemWithNoCause holds the shape of a Fail answer
 // and that a header set before it survives.
 func TestFailWritesTheCodeAsAProblemWithNoCause(t *testing.T) {
-	for _, code := range []string{CodeBadRequest, CodeUnsupportedRegion, CodeFactorNotFound, CodeConflict, CodeLoginIdentifierRequired, CodeLastLoginMethod, CodeUsernameTaken, CodeEmailTaken, CodeUnsupportedMediaType} {
+	for _, code := range []string{CodeBadRequest, CodeUnsupportedRegion, CodeSecretExpiryRequired, CodeSecretExpiryTooLong, CodeServiceAccountMembership, CodeFactorNotFound, CodeConflict, CodeLoginIdentifierRequired, CodeLastLoginMethod, CodeUsernameTaken, CodeEmailTaken, CodeUnsupportedMediaType} {
 		t.Run(code, func(t *testing.T) {
 			w := serve(func(c *gin.Context) {
 				c.Header("X-Kept", "yes")
@@ -241,7 +247,7 @@ func TestAWrongCodeIsADefectOfTheHandlerAndPanics(t *testing.T) {
 func TestForbiddenWritesThe403CodesItOwns(t *testing.T) {
 	for _, code := range []string{
 		CodeMethodDisabled, CodeAccountUnavailable, CodeImpersonationRestricted,
-		CodeFactorNotSeasoned, CodeForbidden, CodeSignupClosed, CodeContactRequired,
+		CodeFactorNotSeasoned, CodeSecretEscalation, CodeForbidden, CodeSignupClosed, CodeContactRequired,
 		CodePhoneRequired, CodeHumanVerificationRequired, CodePasswordResetClosed, CodePasswordResetUnavailable,
 		CodeInvitationEmailUnproved,
 	} {

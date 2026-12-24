@@ -25,6 +25,7 @@ var builtin = map[authz.Permission]pair{
 	authz.PermissionSessionRevoke:       {object: "session", action: "revoke"},
 	authz.PermissionMFAReset:            {object: "factor", action: "reset"},
 	authz.PermissionClientManage:        {object: "client", action: "manage"},
+	authz.PermissionTenantClientManage:  {object: "tenant_client", action: "manage"},
 	authz.PermissionIDPManage:           {object: "idp", action: "manage"},
 	authz.PermissionImpersonateStart:    {object: "impersonation", action: "start"},
 	authz.PermissionImpersonationRead:   {object: "impersonation", action: "read"},

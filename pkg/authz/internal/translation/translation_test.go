@@ -63,6 +63,7 @@ func TestTheBuiltinSetIsTheWholeClosedSet(t *testing.T) {
 		authz.PermissionSessionRevoke:       {"session", "revoke"},
 		authz.PermissionMFAReset:            {"factor", "reset"},
 		authz.PermissionClientManage:        {"client", "manage"},
+		authz.PermissionTenantClientManage:  {"tenant_client", "manage"},
 		authz.PermissionIDPManage:           {"idp", "manage"},
 		authz.PermissionImpersonateStart:    {"impersonation", "start"},
 		authz.PermissionImpersonationRead:   {"impersonation", "read"},

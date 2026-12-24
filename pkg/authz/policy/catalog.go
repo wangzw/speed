@@ -34,6 +34,7 @@ func declaredPermissions() authz.PermissionSpec {
 		authz.PermissionSessionRevoke,
 		authz.PermissionMFAReset,
 		authz.PermissionClientManage,
+		authz.PermissionTenantClientManage,
 		authz.PermissionIDPManage,
 		authz.PermissionImpersonateStart,
 		authz.PermissionImpersonationRead,

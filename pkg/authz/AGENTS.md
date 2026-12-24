@@ -256,7 +256,10 @@ implementation.
   route is checked. Resolving is a pure function of the registry and an
   idempotent write, so the two agree by construction; both do it because either
   may be the only one present, and a command that writes policy data without
-  guarding a route takes the policy module and no HTTP entry point. A host reads
+  guarding a route takes the policy module and no HTTP entry point.
+  `authn.tenant.client.manage` is one built-in row, (`tenant_client`, `manage`),
+  whose catalog description is carried under
+  `authz.permission.authn-tenant-client-manage`. A host reads
   the pair for a permission through `authz.Catalog.ObjectAction`. An action no
   resolved row covers is a denial without an error, so that an action the
   authentication side added is refused until a row is added here;

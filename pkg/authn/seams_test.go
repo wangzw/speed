@@ -19,6 +19,17 @@ import (
 // signature here, and TestTheSeamsMatchTheDesign compares it with the interfaces
 // read from this package's source in both directions.
 var seamSignatures = map[string][]string{
+	"ServiceAccounts": {
+		"CreateServiceAccount(ctx context.Context, tenant, displayName string) (ServiceAccount, error)",
+		"ServiceAccount(ctx context.Context, id AccountID) (ServiceAccount, error)",
+		"TenantServiceAccounts(ctx context.Context, tenant string, q ServiceAccountQuery) (list []ServiceAccount, next string, err error)",
+		"CreateServiceSecret(ctx context.Context, id, issuer AccountID, label string, expires *time.Time) (secretID, secret string, err error)",
+		"ListServiceSecrets(ctx context.Context, id AccountID) ([]ServiceSecretInfo, error)",
+		"RevokeServiceSecret(ctx context.Context, id AccountID, secretID string) error",
+	},
+	"ServiceSecretPolicy": {
+		"Issuable(ctx context.Context, tenant string, issuer, target AccountID) error",
+	},
 	"Accounts": {
 		"Get(ctx context.Context, id AccountID) (Account, error)",
 		"Lookup(ctx context.Context, kind IdentifierKind, value string) (AccountID, error)",
@@ -387,12 +398,13 @@ var moduleDeliveries = map[string][]reflect.Type{
 		reflect.TypeFor[Sessions](), reflect.TypeFor[Verifier](), reflect.TypeFor[CookieClearer](),
 		reflect.TypeFor[AccountLifecycle](),
 	},
-	"emailcode": {reflect.TypeFor[EmailCodeSender](), reflect.TypeFor[EmailResetCodeSender]()},
-	"mfa":       {reflect.TypeFor[MFA](), reflect.TypeFor[AccountLifecycle]()},
-	"sms":       {reflect.TypeFor[SMSCodes](), reflect.TypeFor[AccountLifecycle]()},
-	"token":     {reflect.TypeFor[Tokens](), reflect.TypeFor[Verifier](), reflect.TypeFor[Challenger]()},
-	"passkey":   {reflect.TypeFor[Factor](), reflect.TypeFor[LoginMethod]()},
-	"admission": {reflect.TypeFor[ScopeGuard](), reflect.TypeFor[TenantMFARequirement]()},
+	"emailcode":      {reflect.TypeFor[EmailCodeSender](), reflect.TypeFor[EmailResetCodeSender]()},
+	"mfa":            {reflect.TypeFor[MFA](), reflect.TypeFor[AccountLifecycle]()},
+	"sms":            {reflect.TypeFor[SMSCodes](), reflect.TypeFor[AccountLifecycle]()},
+	"token":          {reflect.TypeFor[Tokens](), reflect.TypeFor[Verifier](), reflect.TypeFor[Challenger]()},
+	"passkey":        {reflect.TypeFor[Factor](), reflect.TypeFor[LoginMethod]()},
+	"admission":      {reflect.TypeFor[ScopeGuard](), reflect.TypeFor[TenantMFARequirement]()},
+	"serviceaccount": {reflect.TypeFor[ServiceAccounts](), reflect.TypeFor[AccountLifecycle]()},
 }
 
 // nameClashes reports the method names two of the interfaces share with different

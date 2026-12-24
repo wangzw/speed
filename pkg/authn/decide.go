@@ -18,8 +18,9 @@ const (
 	ActionSessionRead         Action = "authn.session.read"      // reading another account's sessions
 	ActionSessionRevoke       Action = "authn.session.revoke"    // revoking another account's sessions
 	ActionMFAReset            Action = "authn.mfa.reset"
-	ActionClientManage        Action = "authn.client.manage" // creating and revoking a service account's secrets
-	ActionIDPManage           Action = "authn.idp.manage"    // domain claims and metadata refresh included
+	ActionClientManage        Action = "authn.client.manage"        // creating and revoking a service account's secrets
+	ActionTenantClientManage  Action = "authn.tenant.client.manage" // a tenant's service accounts and their secrets
+	ActionIDPManage           Action = "authn.idp.manage"           // domain claims and metadata refresh included
 	ActionImpersonateStart    Action = "authn.impersonation.start"
 	ActionImpersonationRead   Action = "authn.impersonation.read"
 	ActionImpersonationRevoke Action = "authn.impersonation.revoke"

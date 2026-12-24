@@ -519,7 +519,7 @@ flowchart TD
 | 创建服务账户拒绝邮箱、手机号、`mfa_required` 与口令 | 已实现 | `pkg/authn/account/admin.go` `(*product).planCreate`、`(*product).newCredential`；`pkg/authn/admin/account.go` `handleAccountCreate`；`pkg/authn/account/service_account_create_test.go` `TestServiceAccountCreationRefusesUserOnlyFields`、`TestServiceAccountCreationAcceptsAUsername` |
 | 重置因素在目标账户只剩因素一种登录方式时答 409 `conflict` | 已实现 | `pkg/authn/admin/factor.go` `handleMFAReset`；`pkg/authn/account/admin.go` `HasLoginWayOtherThanPasskey`、`loginWayHeld` |
 | 根包的 `Decider`、`Decision`、`Action` 常量 | 已实现 | `pkg/authn/decide.go` `Decider`、`Decision`、`Action` |
-| 动作常量 `ActionTenantClientManage` | 未实现 | |
+| 动作常量 `ActionTenantClientManage` | 已实现 | `pkg/authn/decide.go` `ActionTenantClientManage` |
 | 根包的 `ScopeGuard` | 已实现 | `pkg/authn/scope.go` `ScopeGuard`；`pkg/authn/gate/gate.go` `wire`；`pkg/tenant/admission/admission.go` `(*layer).Covers` |
 | `authn.admin` 模块：注册、必需与可选依赖、缺审计的启动失败、路由组的挂出与启动诊断 | 已实现 | `pkg/authn/admin/admin.go` `Module`、`newProduct`、`product.wire`、`diagnose`；`pkg/authn/admin/routes.go` `mountRoutes` |
 | 路由组与可选依赖里没有服务密钥组与 `Tokens`，不声明也不报告 `authn.admin.secrets` | 未实现 | |

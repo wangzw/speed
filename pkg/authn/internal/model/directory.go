@@ -319,6 +319,9 @@ type ServiceSecretInfo struct {
 	ID string
 	// Label is the human-readable label.
 	Label string
+	// IssuedBy is the account that issued the secret; empty when it was issued
+	// through the Go interface with no issuer.
+	IssuedBy AccountID
 	// CreatedAt is when the secret was created.
 	CreatedAt  time.Time
 	ExpiresAt  time.Time // the zero time: does not expire
