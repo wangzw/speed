@@ -94,7 +94,8 @@ acceptance itself refuses an expired row, so no sweeper is needed.
 - **Accept** requires an authenticated user account. A caller that is not a user
   account is refused with 403 `invitation-target-invalid`: an invitation grants
   a membership to a person, and a service account signs in with a service secret
-  and has no acceptable membership, while a subject with no account row (a
+  and has no acceptable membership (the membership store refuses a service
+  account's membership write as well), while a subject with no account row (a
   static password-table subject) has no account to grant it to. A read of the
   caller's account that fails answers 503 and leaves the invitation pending. It
   finds the row by the token's digest, refuses a
