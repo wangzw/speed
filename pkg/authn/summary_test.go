@@ -34,7 +34,7 @@ var metricInstruments = []string{
 	"authn.token.operations", "authn.throttle.engagements", "authn.sms.sends",
 	"authn.sms.budget.utilization",
 	"authn.sso.assertions", "authn.impersonation.sessions", "authn.audit.write-failures",
-	"authn.cleanup.failures",
+	"authn.cleanup.failures", "authn.serviceaccount.presentations",
 }
 
 var metricAttributeValues = map[string][]string{

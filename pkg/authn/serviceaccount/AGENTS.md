@@ -1,10 +1,9 @@
 # pkg/authn/serviceaccount
 
 The optional service-account module `authn.serviceaccount`: building service
-accounts, issuing, listing and revoking their secrets, serving the
-`client_credentials` exchange, its lifecycle cleanup and sweep, its
-configuration and settings, and mounting the platform and tenant management
-routes.
+accounts, issuing, listing and revoking their secrets, serving the secret's two
+uses (`client_credentials` exchange and direct bearer presentation), and
+mounting the platform and tenant management routes.
 
 ## What it delivers
 
@@ -60,6 +59,14 @@ routes.
   best-effort `authn.secret.exchange` audit rows for accepted exchanges and
   refusal outcomes `success`, `invalid`, `throttled` and `revoked`; refusals
   from an unavailable dependency write none.
+- `present.go` serves the `spd_cs_` prefix handler that `serviceaccount.go`'s
+  `registerHandlers` registers through `bearer.Registrar.HandlePrefix` when
+  `direct` is accepted: it checks shape, reads the active secret row on every
+  request, caches account/session/tenant in a bounded per-replica cache for
+  `authn.session.check-ttl`, and records
+  `authn.serviceaccount.presentations` outcomes `ok`, `invalid` and
+  `unavailable`.
+
 ## Boundaries
 
 - No package of this directory imports `pkg/tenant` or `pkg/authz`. The system
@@ -90,5 +97,5 @@ UPDATE_FRAGMENTS=1 go -C pkg test ./authn/serviceaccount -run TestTheFragmentIsG
 ```
 
 `TestTheDescriptorDeclaresTheModuleSurface` holds the descriptor; `store_test.go`,
-`routes_test.go` and `exchange_test.go` hold the store, routes, exchange,
-settings and cleanup.
+`routes_test.go`, `exchange_test.go` and `present_test.go` hold the store,
+routes, both uses, settings and cleanup.

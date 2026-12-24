@@ -482,7 +482,7 @@ audit.Entry{
 | `reason_class` 的 `issue-failed` | 已实现 | `pkg/authn/events.go` `ReasonIssueFailed`、`ValidReasonClass`、`ValidPayloadReasonClass`；`pkg/authn/events_test.go` |
 | `reason_class` 的 `code-reuse` | 已实现 | `pkg/authn/events.go` `ReasonCodeReuse`、`ValidReasonClass`、`ValidPayloadReasonClass`；`pkg/authn/events_test.go` |
 | 指标的 `authorization-code` 与 `token-exchange` | 已实现 | `pkg/authn/token/grants.go` `grantOperationValues`、`(*product).serveRegisteredGrant` |
-| 服务密钥的审计动作 `authn.secret.create`、`authn.secret.revoke`、`authn.secret.exchange` 与指标 `authn.serviceaccount.presentations` | 未实现 | |
+| 服务密钥的审计动作 `authn.secret.create`、`authn.secret.revoke`、`authn.secret.exchange` 与指标 `authn.serviceaccount.presentations` | 已实现 | `pkg/authn/serviceaccount/routes_secrets.go` `createSecret`、`revokeSecret`；`pkg/authn/serviceaccount/exchange.go` `handleClientCredentials`、`recordExchange`；`pkg/authn/serviceaccount/present.go` `handlePresentedSecret`；`pkg/authn/serviceaccount/serviceaccount.go` `recordPresentation`、`takeMeter`、`recordAuditFailure`；`pkg/authn/serviceaccount/routes_test.go`、`exchange_test.go`、`present_test.go` |
 | 令牌交换的审计动作、明细键 `issuer`、`subject` | 已实现 | `pkg/authn/workload/audit.go` `actionExchange`、`record`；明细键 `issuer`、`subject` 见 `pkg/authn/workload/audit.go` 与 `pkg/authn/summary_test.go` `auditDetailKeys` |
 | 审计动作 `authn.authorize.decide` | 已实现 | `pkg/authn/authorize/consent.go` `actionDecide`、`auditDecision`；`consent_test.go` |
 | 审计动作 `authn.authorize.code-reuse` 与明细键 `client_id` | 已实现 | `pkg/authn/authorize/grant.go` `actionCodeReuse`、`auditCodeReuse`；`pkg/authn/summary_test.go` `auditDetailKeys` |
