@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -203,9 +204,9 @@ func TestARouteShadowedByTheFallbackIsStillAStartupFailure(t *testing.T) {
 // TestAMethodNotAllowedRequestRunsTheOwningEndpointsChain pins that a request whose path an
 // endpoint registered but whose method it does not allow is handed to that endpoint rather than.
 func TestAMethodNotAllowedRequestRunsTheOwningEndpointsChain(t *testing.T) {
-	var guardCalls int32
+	var guardCalls atomic.Int32
 	guard := func(c *gin.Context) {
-		atomic.AddInt32(&guardCalls, 1)
+		guardCalls.Add(1)
 		if c.Request.Method == nethttp.MethodOptions && c.GetHeader("Access-Control-Request-Method") != "" {
 			c.Header("Access-Control-Allow-Origin", "*")
 			c.AbortWithStatus(nethttp.StatusNoContent)
@@ -248,7 +249,7 @@ func TestAMethodNotAllowedRequestRunsTheOwningEndpointsChain(t *testing.T) {
 	if got.status != nethttp.StatusOK || got.body != "api" {
 		t.Errorf("the api route answered %d %q, want 200 %q", got.status, got.body, "api")
 	}
-	if calls := atomic.LoadInt32(&guardCalls); calls != 1 {
+	if calls := guardCalls.Load(); calls != 1 {
 		t.Errorf("the guard ran %d times on the registered route, want 1", calls)
 	}
 
@@ -269,7 +270,7 @@ func TestAMethodNotAllowedRequestRunsTheOwningEndpointsChain(t *testing.T) {
 	if allow := got.header.Get("Access-Control-Allow-Origin"); allow != "*" {
 		t.Errorf("the preflight carries Access-Control-Allow-Origin %q, want %q", allow, "*")
 	}
-	if calls := atomic.LoadInt32(&guardCalls); calls != 2 {
+	if calls := guardCalls.Load(); calls != 2 {
 		t.Errorf("the guard ran %d times after the registered route and the preflight, want 2", calls)
 	}
 
@@ -283,7 +284,7 @@ func TestAMethodNotAllowedRequestRunsTheOwningEndpointsChain(t *testing.T) {
 	if allow := got.header.Get("Allow"); allow != "GET" {
 		t.Errorf("the 405 carries Allow %q, want %q", allow, "GET")
 	}
-	if calls := atomic.LoadInt32(&guardCalls); calls != 3 {
+	if calls := guardCalls.Load(); calls != 3 {
 		t.Errorf("the guard ran %d times after the third request, want 3", calls)
 	}
 }
@@ -402,6 +403,154 @@ func TestAPathNoEndpointOwnsWithNoFallbackIsTheDispatchsOwn404(t *testing.T) {
 	}
 	if saw := got.header.Get("X-Endpoint-Saw"); saw != "" {
 		t.Errorf("the answer carries the endpoint marker %q; the request reached an endpoint's chain, not the dispatch", saw)
+	}
+}
+
+// TestAnEndpointEmpty404ReachesTheClientWithoutADefaultBody pins that an endpoint
+// answering an empty 404 keeps its body empty through the dispatch's NoRoute entry,
+// which otherwise supplies Gin's default 404 text.
+func TestAnEndpointEmpty404ReachesTheClientWithoutADefaultBody(t *testing.T) {
+	serving := make(chan struct{}, 1)
+	probe := &stageProbe{
+		name:     "probe.registers-an-empty-404",
+		requires: requiresRouter(),
+		onInit: inOrder(
+			routeOn("api", nethttp.MethodGet, "/api/v1/empty", func(c *gin.Context) {
+				c.Status(nethttp.StatusNotFound)
+			}),
+		),
+		onServe: func(*core.Registry) error {
+			serving <- struct{}{}
+			return nil
+		},
+	}
+	a := startAssembly(t,
+		claimedConfig(map[string][]string{"api": {"/api"}}),
+		Module(), probe.module())
+	a.waitForOrEnd(t, serving, "the listener to be served")
+	r, err := routerFrom(a.reg)
+	if err != nil {
+		t.Fatalf("taking this module's product out of the registry: %v", err)
+	}
+	addr, err := boundAddr(r, "api")
+	if err != nil {
+		t.Fatalf("finding the address the listener bound: %v", err)
+	}
+
+	got, err := getResponse(context.Background(), addr, "/api/v1/empty")
+	if err != nil {
+		t.Fatalf("the request for the empty 404 failed: %v", err)
+	}
+	if got.status != nethttp.StatusNotFound {
+		t.Errorf("the endpoint's empty refusal answered %d, want %d", got.status, nethttp.StatusNotFound)
+	}
+	if got.body != "" {
+		t.Errorf("the endpoint's empty 404 carries body %q, want empty", got.body)
+	}
+}
+
+// TestAnEndpointBodylessStatusReachesTheClientUnchanged pins that a body-less answer
+// other than 404 keeps its status and empty body through the dispatch's NoRoute entry.
+func TestAnEndpointBodylessStatusReachesTheClientUnchanged(t *testing.T) {
+	serving := make(chan struct{}, 1)
+	probe := &stageProbe{
+		name:     "probe.registers-bodyless-statuses",
+		requires: requiresRouter(),
+		onInit: inOrder(
+			routeOn("api", nethttp.MethodGet, "/api/v1/no-content", func(c *gin.Context) {
+				c.Status(nethttp.StatusNoContent)
+			}),
+			routeOn("api", nethttp.MethodGet, "/api/v1/unauthorized", func(c *gin.Context) {
+				c.Status(nethttp.StatusUnauthorized)
+			}),
+		),
+		onServe: func(*core.Registry) error {
+			serving <- struct{}{}
+			return nil
+		},
+	}
+	a := startAssembly(t,
+		claimedConfig(map[string][]string{"api": {"/api"}}),
+		Module(), probe.module())
+	a.waitForOrEnd(t, serving, "the listener to be served")
+	r, err := routerFrom(a.reg)
+	if err != nil {
+		t.Fatalf("taking this module's product out of the registry: %v", err)
+	}
+	addr, err := boundAddr(r, "api")
+	if err != nil {
+		t.Fatalf("finding the address the listener bound: %v", err)
+	}
+
+	for _, tc := range []struct {
+		path   string
+		status int
+	}{
+		{"/api/v1/no-content", nethttp.StatusNoContent},
+		{"/api/v1/unauthorized", nethttp.StatusUnauthorized},
+	} {
+		got, err := getResponse(context.Background(), addr, tc.path)
+		if err != nil {
+			t.Fatalf("the request for %q failed: %v", tc.path, err)
+		}
+		if got.status != tc.status {
+			t.Errorf("%q answered %d, want %d", tc.path, got.status, tc.status)
+		}
+		if got.body != "" {
+			t.Errorf("%q carries body %q, want empty", tc.path, got.body)
+		}
+	}
+}
+
+// TestAnUnclaimedPathStillGetsTheDispatchsOwnProblem404WithItsBody pins that an
+// unclaimed path under a listener with no fallback keeps the dispatch's own problem
+// 404 and its body.
+func TestAnUnclaimedPathStillGetsTheDispatchsOwnProblem404WithItsBody(t *testing.T) {
+	serving := make(chan struct{}, 1)
+	probe := &stageProbe{
+		name:     "probe.registers-one-claimed-endpoint",
+		requires: requiresRouter(),
+		onInit: inOrder(
+			routeOn("api", nethttp.MethodGet, "/api/v1/things", filler),
+		),
+		onServe: func(*core.Registry) error {
+			serving <- struct{}{}
+			return nil
+		},
+	}
+	a := startAssembly(t,
+		claimedConfig(map[string][]string{"api": {"/api/v1"}}),
+		Module(), probe.module())
+	a.waitForOrEnd(t, serving, "the listener to be served")
+	r, err := routerFrom(a.reg)
+	if err != nil {
+		t.Fatalf("taking this module's product out of the registry: %v", err)
+	}
+	addr, err := boundAddr(r, "api")
+	if err != nil {
+		t.Fatalf("finding the address the listener bound: %v", err)
+	}
+
+	got, err := getResponse(context.Background(), addr, "/nowhere")
+	if err != nil {
+		t.Fatalf("the request for the unclaimed path failed: %v", err)
+	}
+	if got.status != nethttp.StatusNotFound {
+		t.Errorf("an unclaimed path answered %d, want %d", got.status, nethttp.StatusNotFound)
+	}
+	if ct := got.header.Get("Content-Type"); !strings.HasPrefix(ct, "application/problem+json") {
+		t.Errorf("the dispatch's 404 carries Content-Type %q, want application/problem+json", ct)
+	}
+	var body struct {
+		Title  string `json:"title"`
+		Status int    `json:"status"`
+	}
+	if err := json.Unmarshal([]byte(got.body), &body); err != nil {
+		t.Fatalf("the dispatch's 404 body %q is not a problem document: %v", got.body, err)
+	}
+	if body.Status != nethttp.StatusNotFound || body.Title != nethttp.StatusText(nethttp.StatusNotFound) {
+		t.Errorf("the dispatch's 404 body is %+v, want status %d and title %q",
+			body, nethttp.StatusNotFound, nethttp.StatusText(nethttp.StatusNotFound))
 	}
 }
 

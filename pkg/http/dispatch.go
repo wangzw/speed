@@ -109,6 +109,7 @@ func (d *dispatch) handler(localizer i18n.Localizer) nethttp.Handler {
 				r = r.WithContext(withEntry(r.Context(), Entry{Endpoint: e.settings.name}))
 			}
 			e.handler.ServeHTTP(c.Writer, r)
+			c.Writer.WriteHeaderNow()
 			return
 		}
 		Fail(c, Problem{
@@ -160,10 +161,7 @@ func coveringClaim(leadings []string) string {
 	common := pathSegments(leadings[0])
 	for _, leading := range leadings[1:] {
 		other := pathSegments(leading)
-		n := len(common)
-		if len(other) < n {
-			n = len(other)
-		}
+		n := min(len(common), len(other))
 		i := 0
 		for i < n && common[i] == other[i] {
 			i++
@@ -181,10 +179,8 @@ func claimedByOther(prefix string, self *endpoint, endpoints []*endpoint) bool {
 		if other == self {
 			continue
 		}
-		for _, claimed := range other.settings.prefixes {
-			if claimed == prefix {
-				return true
-			}
+		if slices.Contains(other.settings.prefixes, prefix) {
+			return true
 		}
 	}
 	return false
