@@ -68,6 +68,9 @@ type Row struct {
 	OccurredAt time.Time
 	// Actor is the acting identity's key, or empty for a system operation.
 	Actor string
+	// ActorKind is the kind of the acting account: "user" or "service", or
+	// empty for a row with no actor or one written before the column existed.
+	ActorKind string
 	// Tenant is the row's tenant, or empty when the row belongs to no tenant: a
 	// platform operation or a system-level one. The writer never puts an empty
 	// string here, so empty says exactly "no tenant".
@@ -90,6 +93,7 @@ type readModel struct {
 	ID         uint64    `gorm:"column:id;primaryKey"`
 	OccurredAt time.Time `gorm:"column:occurred_at"`
 	Actor      string    `gorm:"column:actor"`
+	ActorKind  string    `gorm:"column:actor_kind"`
 	Source     string    `gorm:"column:source"`
 	Action     string    `gorm:"column:action"`
 	Object     string    `gorm:"column:object"`
@@ -163,6 +167,7 @@ func (j *journal) Query(ctx context.Context, q Query) ([]Row, string, error) {
 			ID:         m.ID,
 			OccurredAt: m.OccurredAt.UTC(),
 			Actor:      m.Actor,
+			ActorKind:  m.ActorKind,
 			Tenant:     tenantID,
 			Source:     m.Source,
 			Action:     m.Action,

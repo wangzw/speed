@@ -559,7 +559,7 @@ sequenceDiagram
 | 事件级按事件标识去重 | 已实现 | `pkg/audit/journal/event.go` `eventIDOf`；`pkg/audit/journal/entry.go` `insert` |
 | 记录接口 | 已实现 | `pkg/audit/journal/entry.go` `Record` |
 | 主体列取责任键 `Key()`，冒充时是实际操作者 | 已实现 | `pkg/audit/journal/entry.go` `actorOf`；`pkg/authn/internal/identity/identity.go` `Key` |
-| 主体种类列 `actor_kind`：补全时取身份的 `ActorKind()`，迁移 `0003_audit_entries_actor_kind.sql` | 未实现 | |
+| 主体种类列 `actor_kind`：补全时取身份的 `ActorKind()`，迁移 `0003_audit_entries_actor_kind.sql` | 已实现 | `pkg/audit/journal/entry.go` `assemble`、`actorKindOf`；`pkg/audit/journal/migrations/postgres/0003_audit_entries_actor_kind.sql`、`pkg/audit/journal/migrations/sqlite/0003_audit_entries_actor_kind.sql` |
 | 审计组装在冒充时补入 `on_behalf_of`、`impersonation_scope`、`session`，非冒充行剥掉调用方的同名键 | 已实现 | `pkg/audit/journal/entry.go` `assemble`、`withImpersonation`、`withoutImpersonationKeys` |
 | 明细脱敏 | 已实现 | `pkg/audit/journal/redact.go` `maskedKeySet`、`maskDetail` |
 | 失败信号 | 已实现 | `pkg/audit/journal/signal.go` `signal`、`report` |

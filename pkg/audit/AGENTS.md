@@ -47,6 +47,11 @@ The API is the package's godoc, the root package's and `journal`'s.
   live, and it would put the self-reference judgement in front of statements
   that carry no target table to judge. That reach is a non-guarantee, not a
   gap to close here.
+- **The actor kind is taken at write time and never re-read.** `assemble`
+  fills `actor_kind` from the identity's `ActorKind()` on every capture path,
+  beside `actor`, and writes an empty kind when the context carries no
+  identity; a row written before `0003` reads empty. No read consults accounts
+  for it.
 - **The impersonation detail keys are the journal's, not the caller's.** Under an
   impersonating identity the journal writes `on_behalf_of`,
   `impersonation_scope` and `session` into the detail from the identity in the

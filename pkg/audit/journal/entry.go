@@ -23,6 +23,7 @@ type row struct {
 	ID         uint64    `gorm:"primaryKey"`
 	OccurredAt time.Time `gorm:"not null;index"`
 	Actor      string    `gorm:"not null"`
+	ActorKind  string    `gorm:"not null"`
 	// TenantID stays nullable and the row embeds no tenant convention: a
 	// cross-tenant or system-level entry has no current tenant, and a filled or
 	// constrained column would make it unwritable.
@@ -83,6 +84,7 @@ func assemble(ctx context.Context, src audit.Source, e audit.Entry, tenantOverri
 	return row{
 		OccurredAt: time.Now().UTC(),
 		Actor:      actorOf(ctx),
+		ActorKind:  actorKindOf(ctx),
 		TenantID:   tenantOf(ctx, tenantOverride),
 		Source:     string(src),
 		Action:     e.Action,
@@ -160,6 +162,14 @@ func actorOf(ctx context.Context) string {
 		return ""
 	}
 	return id.Key()
+}
+
+func actorKindOf(ctx context.Context) string {
+	id, ok := authn.FromContext(ctx)
+	if !ok {
+		return ""
+	}
+	return string(id.ActorKind())
 }
 
 func tenantOf(ctx context.Context, fallback string) *string {

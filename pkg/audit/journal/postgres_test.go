@@ -289,3 +289,14 @@ func TestPostgresTheEventColumnMigrationKeepsAnExistingTable(t *testing.T) {
 	}
 	requireTheUpgradeKeepsTheTable(t, handle, pgDialect)
 }
+
+// The migration adding the actor kind column keeps a table built by the first
+// two migrations: its old row reads an empty kind and a new row carries its
+// own.
+func TestPostgresTheActorKindColumnMigrationKeepsAnExistingTable(t *testing.T) {
+	handle := connectPostgres(t, pgtest.Acquire(t))
+	if err := handle.Exec(createOrders).Error; err != nil {
+		t.Fatalf("creating the orders table: %v", err)
+	}
+	requireTheActorKindUpgrade(t, handle, pgDialect)
+}
