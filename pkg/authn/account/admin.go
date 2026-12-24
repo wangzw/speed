@@ -2,10 +2,6 @@ package account
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -26,14 +22,11 @@ import (
 
 const (
 	displayNameMax = 100
-	labelMax       = 100
 	providerMax    = 128
 	subjectMax     = 512
 	sourceMax      = 128
 	tenantMax      = 255
 )
-
-const secretPrefix = "spd_cs_"
 
 func newID() (string, error) {
 	id, err := uuid.NewV7()
@@ -130,7 +123,7 @@ func (p *product) Create(ctx context.Context, in authn.CreateAccount) (authn.Acc
 			}
 		}
 		if plan.membership != nil {
-			membershipAfter, memErr := p.PutMembershipTx(ctx, tx, *plan.membership)
+			membershipAfter, memErr := p.writeNewAccountMembershipTx(tx, *plan.membership)
 			if memErr != nil {
 				return memErr
 			}
@@ -153,7 +146,7 @@ func (p *product) Create(ctx context.Context, in authn.CreateAccount) (authn.Acc
 	if err != nil {
 		return authn.Account{}, err
 	}
-	if err := p.callHooks(ctx, account.ID, nil, func(hookCtx context.Context, h authn.AccountLifecycle) error {
+	if err := p.callHooks(ctx, account.ID, func(hookCtx context.Context, h authn.AccountLifecycle) error {
 		return h.AccountCreated(hookCtx, account.ID)
 	}); err != nil {
 		return account, err
@@ -203,9 +196,27 @@ func (p *product) planCreate(in authn.CreateAccount) (creation, error) {
 			return plan, err
 		}
 	}
+	service := kind == authn.KindService
+	if service {
+		if via != byAdmin {
+			return plan, invalid("a service account is created by an administrator")
+		}
+		if in.Membership == nil {
+			return plan, invalid("a service account is created with its owning tenant's membership")
+		}
+		if !in.Membership.Active {
+			return plan, invalid("a service account requires an active membership")
+		}
+		if in.Username != "" || in.Email != "" || in.Phone != "" || in.MFARequired ||
+			in.Password != "" || in.PasswordHash != "" || in.External != nil {
+			return plan, invalid("a service account carries no username, email, phone, password, password hash, " +
+				"MFA requirement or external binding")
+		}
+	}
 	if in.Membership != nil {
-		if via != byJit || in.External == nil {
-			return plan, invalid("a membership is written only by a jit account that carries an external identity")
+		if !service && (via != byJit || in.External == nil) {
+			return plan, invalid("a membership is written only by a jit account that carries an external identity " +
+				"or by a service account")
 		}
 		if in.Membership.Account != "" {
 			return plan, invalid("the membership of a new account names no account")
@@ -1017,52 +1028,6 @@ func loginWayHeld(tx *gorm.DB, accountID string) (bool, error) {
 		return false, err
 	}
 	return externals > 0, nil
-}
-
-func (p *product) CreateServiceSecret(ctx context.Context, id authn.AccountID, label string, expires *time.Time) (string, string, error) {
-	if !plain(label, labelMax) {
-		return "", "", invalid("the label of a service secret is text of at most 100 bytes")
-	}
-	now := p.at()
-	var expiry *time.Time
-	if expires != nil {
-		if utc(*expires).IsZero() || !utc(*expires).After(now) {
-			return "", "", invalid("the expiry of a service secret is later than now")
-		}
-		expiry = timePtr(*expires)
-	}
-	secretID, err := newID()
-	if err != nil {
-		return "", "", err
-	}
-	var raw [32]byte
-	if _, err = rand.Read(raw[:]); err != nil {
-		return "", "", fmt.Errorf("%w: drawing a secret: %w", authn.ErrUnavailable, err)
-	}
-	secret := secretPrefix + base64.RawURLEncoding.EncodeToString(raw[:])
-
-	err = p.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		var row accountRow
-		if row, err = p.lock(tx, id); err != nil {
-			return err
-		}
-		if row.Kind != string(authn.KindService) {
-			return invalid("only a service account has service secrets")
-		}
-		return tx.Create(&secretRow{
-			ID: secretID, AccountID: id.String(), SecretHash: secretDigest(secret), Label: label,
-			CreatedAt: now, ExpiresAt: expiry,
-		}).Error
-	})
-	if err != nil {
-		return "", "", failed("creating a service secret", err)
-	}
-	return secretID, secret, nil
-}
-
-func secretDigest(secret string) string {
-	sum := sha256.Sum256([]byte(secret))
-	return hex.EncodeToString(sum[:])
 }
 
 func (p *product) Touch(ctx context.Context, id authn.AccountID, at time.Time) error {

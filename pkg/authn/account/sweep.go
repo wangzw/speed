@@ -17,7 +17,6 @@ import (
 
 const (
 	throttleSweepEvery = 10 * time.Minute
-	secretSweepEvery   = time.Hour
 	stopWait           = 5 * time.Second
 
 	sweepBatch   = 1000
@@ -39,11 +38,9 @@ func (p *product) start(ctx context.Context) error {
 
 	sweepCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	p.sweepers.cancel = cancel
-	p.sweepers.wg.Add(3)
+	p.sweepers.wg.Add(2)
 	go p.sweepLoop(sweepCtx, cancel, func() time.Duration { return p.sweepThrottlesEvery },
 		"throttles", p.sweepThrottles)
-	go p.sweepLoop(sweepCtx, cancel, func() time.Duration { return p.sweepSecretsEvery },
-		"service secrets", p.sweepSecrets)
 	go p.sweepLoop(sweepCtx, cancel, p.unverifiedSweepInterval,
 		"unverified accounts", p.sweepUnverified)
 	return nil
@@ -142,13 +139,6 @@ func (p *product) sweepThrottles(ctx context.Context) (int64, error) {
 		horizon, now, sweepBatch)
 }
 
-func (p *product) sweepSecrets(ctx context.Context) (int64, error) {
-	cutoff := p.now.Now().Add(-p.retention()).Truncate(time.Microsecond)
-	return p.sweep(ctx, "DELETE FROM "+tableServiceKeys+" WHERE id IN (SELECT id FROM "+tableServiceKeys+
-		" WHERE (expires_at IS NOT NULL AND expires_at < ?) OR (revoked_at IS NOT NULL AND revoked_at < ?) LIMIT ?)",
-		cutoff, cutoff, sweepBatch)
-}
-
 // sweepUnverified deletes self-registered accounts that never proved an email
 // address. Each selected account is re-judged under its row lock, so one that
 // proved an address or logged in since is skipped.
@@ -237,7 +227,7 @@ func (p *product) deleteUnverified(ctx context.Context, id authn.AccountID, hori
 	if !deleted {
 		return false, nil
 	}
-	return true, p.callHooks(ctx, id, nil, func(hookCtx context.Context, h authn.AccountLifecycle) error {
+	return true, p.callHooks(ctx, id, func(hookCtx context.Context, h authn.AccountLifecycle) error {
 		return h.AccountDeleted(hookCtx, id)
 	})
 }

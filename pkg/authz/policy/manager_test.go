@@ -475,7 +475,4 @@ func TestLifecycleHooksThatHoldNoPolicyAreNoOps(t *testing.T) {
 	if err := f.AccountDisabled(ctx, authn.AccountID("acc1")); err != nil {
 		t.Errorf("AccountDisabled gave %v, want nil", err)
 	}
-	if err := f.ServiceSecretRevoked(ctx, authn.AccountID("acc1"), "cred1"); err != nil {
-		t.Errorf("ServiceSecretRevoked gave %v, want nil", err)
-	}
 }

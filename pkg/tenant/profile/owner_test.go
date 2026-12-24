@@ -68,10 +68,6 @@ func (*stubAccounts) List(context.Context, authn.AccountQuery) ([]authn.Account,
 	return nil, "", errors.New("tenant.profile: the owner read does not list accounts")
 }
 
-func (*stubAccounts) ListServiceSecrets(context.Context, authn.AccountID) ([]authn.ServiceSecretInfo, error) {
-	return nil, errors.New("tenant.profile: the owner read does not list service secrets")
-}
-
 const (
 	ownerAccountID = "01a1b156-7c2e-7000-9000-00000000abcd"
 	ownerName      = "Alex Morgan"

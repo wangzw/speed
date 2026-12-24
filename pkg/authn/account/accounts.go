@@ -231,29 +231,6 @@ func (p *product) Externals(ctx context.Context, id authn.AccountID) ([]authn.Ex
 	return out, nil
 }
 
-func (p *product) ListServiceSecrets(ctx context.Context, id authn.AccountID) ([]authn.ServiceSecretInfo, error) {
-	conn := p.conn(ctx)
-	if _, err := loadAccount(conn, id); err != nil {
-		return nil, failed("reading an account", err)
-	}
-	var rows []secretRow
-	if err := conn.Where("account_id = ?", id.String()).Order("created_at, id").Find(&rows).Error; err != nil {
-		return nil, failed("listing service secrets", err)
-	}
-	out := make([]authn.ServiceSecretInfo, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, authn.ServiceSecretInfo{
-			ID:         r.ID,
-			Label:      r.Label,
-			CreatedAt:  utc(r.CreatedAt),
-			ExpiresAt:  timeOf(r.ExpiresAt),
-			RevokedAt:  timeOf(r.RevokedAt),
-			LastUsedAt: timeOf(r.LastUsedAt),
-		})
-	}
-	return out, nil
-}
-
 func (p *product) List(ctx context.Context, q authn.AccountQuery) ([]authn.Account, string, error) {
 	limit := q.EffectiveLimit()
 	tx := p.conn(ctx).Model(&accountRow{})

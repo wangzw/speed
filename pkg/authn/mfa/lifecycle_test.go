@@ -92,9 +92,6 @@ func TestADisabledAccountKeepsItsFactors(t *testing.T) {
 		if err := r.p.AccountDisabled(context.Background(), acct); err != nil {
 			t.Errorf("AccountDisabled: %v", err)
 		}
-		if err := r.p.ServiceSecretRevoked(context.Background(), acct, "secret-1"); err != nil {
-			t.Errorf("ServiceSecretRevoked: %v", err)
-		}
 		if s, there := r.status(id); !there || s != authn.FactorActive {
 			t.Error("a disabled account lost or changed a factor, which it needs back when it is enabled")
 		}

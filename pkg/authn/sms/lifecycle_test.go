@@ -11,8 +11,8 @@ import (
 	"github.com/vislake/speed/pkg/settings"
 )
 
-// TestTheHooksForEnabledDisabledAndRevokedSecretsAreNoOps checks that the enabled, disabled and revoked-secret hooks are no-ops.
-func TestTheHooksForEnabledDisabledAndRevokedSecretsAreNoOps(t *testing.T) {
+// TestTheHooksForEnabledAndDisabledAreNoOps checks that the enabled and disabled hooks are no-ops.
+func TestTheHooksForEnabledAndDisabledAreNoOps(t *testing.T) {
 	r := newRigSQLite(t)
 	r.allow()
 	r.insert("row-1", authn.SMSPurposeMFA, r.database.BlindIndex(phone), ptr(string(acct)), false, "mac", 0, 5,
@@ -23,9 +23,6 @@ func TestTheHooksForEnabledDisabledAndRevokedSecretsAreNoOps(t *testing.T) {
 	}
 	if err := r.p.AccountDisabled(context.Background(), acct); err != nil {
 		t.Errorf("AccountDisabled returned %v, want nil", err)
-	}
-	if err := r.p.ServiceSecretRevoked(context.Background(), acct, "secret-1"); err != nil {
-		t.Errorf("ServiceSecretRevoked returned %v, want nil", err)
 	}
 	if got := r.rowCount(); got != 1 {
 		t.Errorf("the table holds %d rows after the two no-op hooks, want 1", got)

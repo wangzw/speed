@@ -76,11 +76,15 @@ type Sessions interface {
 	// refresh token's rotation and the completion of a login flow use it.
 	StatusFresh(ctx context.Context, id SessionID) (SessionStatus, error) // reads the store
 	// ForCredential gets or makes the service session of a secret in one atomic
-	// step against the uniqueness of credentialID. A live row has its expiry
-	// updated to expires, nil meaning the secret does not expire, and is returned
-	// as it is; a row older than the account's valid-after instant is renewed; a
-	// revoked row is ErrSessionRevoked.
-	ForCredential(ctx context.Context, account AccountID, credentialID string, expires *time.Time) (SessionID, error)
+	// step against the uniqueness of credentialID. boundTenant is required and
+	// is written into the session payload; an empty one, or one other than an
+	// existing row's bound tenant, is ErrInvalidArgument. A live row whose
+	// expiry, bound tenant and creation against the account's valid-after
+	// instant already match is only read; otherwise a live row has its expiry
+	// updated to expires, nil meaning the secret does not expire, and a row
+	// older than the account's valid-after instant is renewed. A revoked row is
+	// ErrSessionRevoked.
+	ForCredential(ctx context.Context, account AccountID, credentialID string, expires *time.Time, boundTenant string) (SessionID, error)
 	// RevokeCredential revokes the service session of a secret, idempotently.
 	// reason is read as Revoke reads it.
 	RevokeCredential(ctx context.Context, credentialID, reason string) error

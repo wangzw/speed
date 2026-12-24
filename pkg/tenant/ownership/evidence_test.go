@@ -234,6 +234,7 @@ func TestAnAccountThatOwnsNothingIsUnaffected(t *testing.T) {
 	withAssembly(t, func(t *testing.T, a *assembly) {
 		created, err := a.admin.Create(t.Context(), authn.CreateAccount{
 			Kind: authn.KindService, DisplayName: "robot", Via: authn.ReasonAdmin,
+			Membership: &authn.Membership{Tenant: "elsewhere", Active: true, Source: authn.ReasonAdmin},
 		})
 		if err != nil {
 			t.Fatalf("creating the service account: %v", err)

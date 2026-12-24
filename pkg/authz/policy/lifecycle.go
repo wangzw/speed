@@ -23,8 +23,6 @@ func (p *product) AccountDeleted(ctx context.Context, id authn.AccountID) error 
 	return p.afterWrite(ctx)
 }
 
-func (p *product) ServiceSecretRevoked(context.Context, authn.AccountID, string) error { return nil }
-
 func (p *product) MembershipRemoved(ctx context.Context, id authn.AccountID, tenant string) error {
 	if tenant == "" {
 		return nil

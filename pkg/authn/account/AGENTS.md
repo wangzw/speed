@@ -3,8 +3,8 @@
 The account store of the authentication capability, registered as
 `authn.account`. It owns the tables for the accounts, the identifiers they are
 found by, the contact reservations they own, their external
-identities and tenant memberships, their password credentials, the secrets of
-service accounts, and the failure back-off; it delivers eight capabilities
+identities and tenant memberships, their password credentials and the failure
+back-off; it delivers eight capabilities
 exclusively — `Accounts`, `AccountAdmin`, `Signups`, `SignupVerification`,
 `Passwords`, `Memberships`, `MembershipCleanup` and `Throttle` — and the
 transaction-aware `provisioning.MembershipWriter` beside them, and it creates
@@ -82,14 +82,14 @@ The API is the package's godoc and the interface comments in `pkg/authn`.
   changes it in the constant, in every migration file of both dialects and
   wherever a raw statement writes it.
 - **The hot and competing writes are raw SQL; the rest go through the model
-  path.** `Touch`, the `last_used_at` write, the atomic increment of
-  `authn_throttles` and the rehash's compare-and-swap are raw, so they leave no
-  audit row and no tenant plugin touches them; a password or a service secret is
-  a plaintext column and is written by raw SQL so that its value never enters a
-  statement log. The audited writes — creating, changing status, deleting,
-  binding and unbinding, and the memberships — go through the model path. A
-  secret, a credential or a token never reaches a statement text, a log line, an
-  error or an event; only a PHC entry or a digest is ever stored.
+  path.** `Touch`, the atomic increment of `authn_throttles` and the rehash's
+  compare-and-swap are raw, so they leave no audit row and no tenant plugin
+  touches them; a password credential is written by raw SQL so that its
+  plaintext never enters a statement log. The audited writes — creating,
+  changing status, deleting, binding and unbinding, and the memberships — go
+  through the model path. A password, a credential or a token never reaches a
+  statement text, a log line, an error or an event; only a PHC entry is ever
+  stored.
 - **The module imports neither `pkg/tenant` nor the session, factor or SMS
   modules.** A tenant is a string here; the cross-module cleanup goes the other
   way, through `AccountLifecycle` and `MembershipLifecycle`, which the cleaning
@@ -221,17 +221,16 @@ The API is the package's godoc and the interface comments in `pkg/authn`.
   holds answers `authn.ErrContactTaken`. With `CreateAccount.External` — only
   for `Via` `signup` or `jit` — it writes the (provider, subject) binding right
   after the account row, in the same transaction; with
-  `CreateAccount.Membership` — only for `Via` `jit` and with the binding — it
-  writes the tenant membership through `PutMembershipTx` before the provisioning
-  seam; a field outside those rules is `authn.ErrInvalidArgument` and writes
-  nothing. A service account takes no email address, phone number,
-  `mfa_required`, password or password hash: `planCreate` refuses the first three
-  exactly as `newCredential` refuses a password or password hash, each with
-  `authn.ErrInvalidArgument` and writing no account, identifier or contact row,
-  and the admin route answers 400 `bad-request`; a username is accepted, and a
-  user account keeps all of them. The rule is stated in
-  `docs/design/modules/authn/design-authn-admin.md`. The way a username came
-  about is `UsernameVerifiedVia`, whose zero value is `admin`.
+  `CreateAccount.Membership` — only for `Via` `jit` with the binding or for
+  `Kind` `service` — it writes the tenant membership in the same transaction
+  through the unexported writer before the provisioning seam. A `service`
+  account requires that membership and `Via` `admin`, and refuses a username,
+  email, phone, password, password hash, required-MFA flag and external
+  binding; a field outside those rules is `authn.ErrInvalidArgument` and writes
+  nothing, and the admin route answers 400 `bad-request`. The module holds no
+  service secrets: no account table, migration, sweep, deletion path or setting
+  names them. The way a username came about is `UsernameVerifiedVia`, whose zero
+  value is `admin`.
 - **The verification read is judged from the identifiers, not the column.**
   `SignupStateOf` reports Verified when a user account holds an email identifier
   whose way of verification proves ownership (the earliest `verified_at`, ties

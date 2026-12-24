@@ -20,9 +20,6 @@ func (p *product) AccountDisabled(context.Context, authn.AccountID) error { retu
 // where they were, and an enabled account sends and submits codes again.
 func (p *product) AccountEnabled(context.Context, authn.AccountID) error { return nil }
 
-// ServiceSecretRevoked has nothing to do: a service secret is not a challenge.
-func (p *product) ServiceSecretRevoked(context.Context, authn.AccountID, string) error { return nil }
-
 // AccountDeleted removes the account's mfa and enroll challenges; login challenges carry no account and go with the sweep. It is idempotent.
 func (p *product) AccountDeleted(ctx context.Context, id authn.AccountID) error {
 	if id == "" {

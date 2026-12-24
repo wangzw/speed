@@ -143,7 +143,7 @@ func (p *product) Register(ctx context.Context, in authn.RegisterAccount) (authn
 	if err != nil {
 		return authn.Account{}, err
 	}
-	if err := p.callHooks(ctx, account.ID, nil, func(hookCtx context.Context, h authn.AccountLifecycle) error {
+	if err := p.callHooks(ctx, account.ID, func(hookCtx context.Context, h authn.AccountLifecycle) error {
 		return h.AccountCreated(hookCtx, account.ID)
 	}); err != nil {
 		return account, err

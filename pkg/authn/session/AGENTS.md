@@ -10,8 +10,7 @@ The module is the only place the session cookie is named, written, cleared
 and read. It delivers the session store (`authn.Sessions`, exclusively), a
 credential-verifying backend that recognises the session cookie
 (`authn.Verifier`, non-exclusively) and the hook that cleans up after an
-account is disabled, deleted or has a secret revoked
-(`authn.AccountLifecycle`, non-exclusively). One instance satisfies all
+account is disabled or deleted (`authn.AccountLifecycle`, non-exclusively). One instance satisfies all
 three, and it also implements the optional `authn.CookieClearer` that the
 gateway discovers by a type assertion.
 
@@ -103,13 +102,19 @@ The API is the package's godoc.
   takes no `max-per-account` slot; it ends at its absolute period alone, which
   `Create` holds to an hour, and the sweep deletes it by `expires_at`. Its
   payload carries `authn.workload.*` entries and no `idp.*`.
-- **A bound tenant is a payload fact of a token or workload session, never of
-  a browser session.** It is stored under `bound_tenant`; `Create` refuses with
-  `ErrInvalidArgument` a browser session that names one, and a value that is not
-  tenant-shaped: a service credential is never bound; `Status` and `StatusFresh`
-  fill `SessionStatus.BoundTenant` from it; an inactive status carries it empty; a
-  stored browser row whose payload names one is corrupt and authenticates
-  nobody; the listing and `SessionInfo` do not show it.
+- **A bound tenant is a payload fact of a token, service or workload session,
+  never of a browser session.** It is stored under `bound_tenant`; `Create`
+  refuses with `ErrInvalidArgument` a browser session that names one, and a
+  value that is not tenant-shaped. A service session is created only by
+  `ForCredential`, whose `boundTenant` is required, written into the payload
+  and checked against an existing row: an empty value, or one different from
+  the row's bound tenant, is `ErrInvalidArgument`; a live row already matching
+  the expiry and tenant is only read and writes nothing. `Status` and
+  `StatusFresh` fill `SessionStatus.BoundTenant` from it; an inactive status
+  carries it empty; a stored browser row whose payload names one is corrupt
+  and authenticates nobody; the listing and `SessionInfo` do not show it.
+  Revoking a service secret revokes its session through `RevokeCredential`;
+  the `AccountLifecycle` hooks carry no service-secret method.
 - **An OAuth client is a payload fact of a token session.** It is stored
   under `oauth_client` as an identifier and the name the consent page showed;
   `Create` refuses with `ErrInvalidArgument` a non-zero client on a kind other

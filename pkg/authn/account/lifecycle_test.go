@@ -171,10 +171,6 @@ func TestDeleteScrubsEveryTableAndLeavesOnlyTheTombstone(t *testing.T) {
 		if err := h.p.Put(ctx, authn.Membership{Account: id, Tenant: "acme", Active: true, Source: "admin"}); err != nil {
 			t.Fatalf("joining: %v", err)
 		}
-		service := h.service("robot")
-		if _, _, err := h.p.CreateServiceSecret(ctx, service, "ci", nil); err != nil {
-			t.Fatalf("making a secret: %v", err)
-		}
 		at := h.clock.read()
 		if err := h.p.Delete(ctx, id, authn.ReasonAccountDeleted); err != nil {
 			t.Fatalf("deleting: %v", err)
@@ -195,9 +191,6 @@ func TestDeleteScrubsEveryTableAndLeavesOnlyTheTombstone(t *testing.T) {
 			}
 		}
 
-		if n := h.count(tableServiceKeys, "account_id = ?", service.String()); n != 1 {
-			t.Errorf("the service account's secret is %d rows, want one left alone", n)
-		}
 		if seen := h.hook.seen(); len(seen) != 1 || seen[0] != "deleted:"+id.String() {
 			t.Errorf("the hooks saw %v, want the deleted hook once", seen)
 		}
@@ -341,34 +334,6 @@ func TestABusThatRefusesAnEventDoesNotFailTheWrite(t *testing.T) {
 	})
 }
 
-// Revoking a service secret writes the revocation, calls the revoked hook, and reports an incomplete cleanup.
-func TestRevokingASecretCallsTheHookAndReportsIncompleteCleanup(t *testing.T) {
-	forEachDialect(t, func(t *testing.T, h *harness) {
-		ctx := context.Background()
-		service := h.service("robot")
-		secretID, _, err := h.p.CreateServiceSecret(ctx, service, "ci", nil)
-		if err != nil {
-			t.Fatalf("making a secret: %v", err)
-		}
-		h.hook.fail("revoked:"+service.String()+":"+secretID, errors.New("down"))
-		err = h.p.RevokeServiceSecret(ctx, service, secretID)
-		if !errors.Is(err, authn.ErrCleanupIncomplete) {
-			t.Fatalf("the revocation gave %v, want ErrCleanupIncomplete", err)
-		}
-		var row secretRow
-		if err := h.handle.Where("id = ?", secretID).Take(&row).Error; err != nil {
-			t.Fatalf("reading the secret: %v", err)
-		}
-		if row.RevokedAt == nil {
-			t.Error("the revocation is not in force though the hook failed")
-		}
-		h.hook.fail("revoked:"+service.String()+":"+secretID, nil)
-		if err := h.p.RevokeServiceSecret(ctx, service, secretID); err != nil {
-			t.Fatalf("repeating the revocation: %v", err)
-		}
-	})
-}
-
 func slicesContains(rows []stagedRow, eventType string) bool {
 	for _, row := range rows {
 		if row.Type == eventType {
@@ -381,7 +346,8 @@ func slicesContains(rows []stagedRow, eventType string) bool {
 func (h *harness) service(name string) authn.AccountID {
 	h.t.Helper()
 	created, err := h.p.Create(context.Background(), authn.CreateAccount{
-		Kind: authn.KindService, Username: name, Via: "admin",
+		Kind: authn.KindService, DisplayName: name, Via: "admin",
+		Membership: &authn.Membership{Tenant: "acme", Active: true, Source: "admin"},
 	})
 	if err != nil {
 		h.t.Fatalf("creating the service account: %v", err)

@@ -84,7 +84,7 @@ func TestAFailingCreatedHookLeavesTheAccountAndTheRetryCompletes(t *testing.T) {
 		if _, err := h.p.Get(ctx, id); err != nil {
 			t.Fatalf("the account does not exist though its created hook failed: %v", err)
 		}
-		if err := h.p.callHooks(ctx, id, nil, func(hookCtx context.Context, hk authn.AccountLifecycle) error {
+		if err := h.p.callHooks(ctx, id, func(hookCtx context.Context, hk authn.AccountLifecycle) error {
 			return hk.AccountCreated(hookCtx, id)
 		}); err != nil {
 			t.Fatalf("retrying the created hook: %v", err)

@@ -226,18 +226,6 @@ func TestAccountDeletedDoesNothingWithoutAPersonalTenant(t *testing.T) {
 	}
 }
 
-// Revoking a service secret touches no personal tenant.
-func TestServiceSecretRevokedLeavesThePersonalTenantAlone(t *testing.T) {
-	p, roster, _, _, _ := seededPersonal(t)
-	before := roster.statusCalls
-	if err := p.ServiceSecretRevoked(context.Background(), unitAccount, "secret"); err != nil {
-		t.Fatalf("the revocation hook: %v", err)
-	}
-	if roster.statusCalls != before {
-		t.Errorf("the revocation hook moved the tenant")
-	}
-}
-
 // TestTheProductDeliversTheThreePromisedCapabilities checks the lifecycle,
 // provisioning and kind surfaces against the descriptor's promises.
 func TestTheProductDeliversTheThreePromisedCapabilities(t *testing.T) {

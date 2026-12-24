@@ -137,8 +137,8 @@ func TestTheAccountModuleTakesItsTimeFromTheClock(t *testing.T) {
 			if p == nil {
 				return fmt.Errorf("the delivered instance is not the account product")
 			}
-			if err := waitForAccountClock("the three sweep timers on the manual clock", func() bool {
-				return manual.Waiters() >= 3
+			if err := waitForAccountClock("the two sweep timers on the manual clock", func() bool {
+				return manual.Waiters() >= 2
 			}); err != nil {
 				return err
 			}
@@ -177,7 +177,7 @@ type clockAccountHook struct {
 	errs    chan error
 }
 
-func (h *clockAccountHook) ServiceSecretRevoked(ctx context.Context, _ authn.AccountID, _ string) error {
+func (h *clockAccountHook) AccountDeleted(ctx context.Context, _ authn.AccountID) error {
 	close(h.entered)
 	<-ctx.Done()
 	err := ctx.Err()
@@ -247,9 +247,9 @@ func TestTheAccountHookTimeoutFollowsTheClock(t *testing.T) {
 						entered: accountHook.entered,
 						errs:    accountHook.errs,
 						call: func() error {
-							return p.callHooks(ctx, "acct-1", nil,
+							return p.callHooks(ctx, "acct-1",
 								func(hookCtx context.Context, h authn.AccountLifecycle) error {
-									return h.ServiceSecretRevoked(hookCtx, "acct-1", "secret-1")
+									return h.AccountDeleted(hookCtx, "acct-1")
 								})
 						},
 					},

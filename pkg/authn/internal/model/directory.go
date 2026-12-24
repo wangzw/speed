@@ -175,13 +175,13 @@ type IdentifierFlags struct {
 
 // CreateAccount is what creating an account takes. An email and a phone must
 // already be verified, so each carries the way it was; there is no row awaiting
-// verification. Password and PasswordHash are alternatives. Kind service with an
-// Email, Phone, MFARequired, Password or PasswordHash returns ErrInvalidArgument
-// and writes no account, identifier or contact row.
+// verification. Password and PasswordHash are alternatives. Kind service with a
+// Username, Email, Phone, MFARequired, Password, PasswordHash or External returns
+// ErrInvalidArgument and writes no account, identifier or contact row.
 type CreateAccount struct {
-	ID AccountID // for an import only; empty generates one
-	// Kind is user or service. A service account takes no Email, Phone,
-	// MFARequired, Password or PasswordHash.
+	ID AccountID // a pre-generated id may be passed, which service account creation does; empty generates one
+	// Kind is user or service. A service account takes no Username, Email,
+	// Phone, MFARequired, Password, PasswordHash or External.
 	Kind AccountKind
 	// DisplayName is the display name the account starts with.
 	DisplayName string
@@ -211,9 +211,9 @@ type CreateAccount struct {
 	// Via signup or jit.
 	External *ExternalLink
 	// Membership is the tenant membership an enterprise just-in-time first
-	// login writes. Given, Create writes it in the same transaction with Account
-	// set to the new account. Account must be empty on input. Only with Via jit
-	// and with External.
+	// login or a service account writes. Given, Create writes it in the same
+	// transaction with Account set to the new account. Account must be empty on
+	// input. Only with Via jit and External, or with Kind service.
 	Membership *Membership
 }
 

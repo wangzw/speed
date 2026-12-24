@@ -43,7 +43,6 @@ const (
 	hookSession = "session"
 	hookMFA     = "mfa"
 	hookSMS     = "sms"
-	hookSecret  = "secret"
 	hookOther   = "other"
 )
 
@@ -71,7 +70,7 @@ func newMeters(provider observability.MeterProvider) (meters, error) {
 	}
 	if m.cleanup, err = meter.Int64Counter(cleanupInstrument,
 		metric.WithUnit("{failure}"),
-		metric.WithDescription("Lifecycle hooks that failed after an account or a service secret changed state")); err != nil {
+		metric.WithDescription("Lifecycle hooks that failed after an account changed state")); err != nil {
 		return meters{}, fmt.Errorf("creating the %s counter: %w", cleanupInstrument, err)
 	}
 	if m.engagements, err = meter.Int64Counter(engagementsInstrument,

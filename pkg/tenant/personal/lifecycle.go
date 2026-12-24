@@ -110,12 +110,6 @@ func (p *product) AccountDeleted(ctx context.Context, id authn.AccountID) error 
 	return nil
 }
 
-// ServiceSecretRevoked implements authn.AccountLifecycle. A service account has
-// no personal tenant, so there is nothing to revoke.
-func (p *product) ServiceSecretRevoked(context.Context, authn.AccountID, string) error {
-	return nil
-}
-
 func (p *product) lifecycleTenant(ctx context.Context, id tenant.ID) (tenant.Tenant, bool, error) {
 	if _, err := p.roster.EnterRegistered(ctx, id); err != nil {
 		if errors.Is(err, tenant.ErrInvalidTenant) {

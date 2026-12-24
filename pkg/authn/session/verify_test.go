@@ -122,7 +122,7 @@ func TestAnUnreachableDatabaseIsUnavailableAndNeverDenied(t *testing.T) {
 			"Rotate":  func() error { _, e := f.p.Rotate(context.Background(), cached.ID); return e },
 			"Fresh":   func() error { _, e := f.p.StatusFresh(context.Background(), cached.ID); return e },
 			"Account": func() error { _, e := f.p.RevokeAccount(context.Background(), alice, "", authn.ReasonSelf); return e },
-			"ForCred": func() error { _, e := f.p.ForCredential(context.Background(), alice, "c", nil); return e },
+			"ForCred": func() error { _, e := f.p.ForCredential(context.Background(), alice, "c", nil, "acme"); return e },
 			"Current": func() error { _, _, e := f.p.Current(newRequest("__Host-authn-sid", cached.Token).r); return e },
 		} {
 			if err := call(); !errors.Is(err, authn.ErrUnavailable) {
@@ -619,7 +619,7 @@ func TestTouchLeavesTheSessionKindsThatHaveNoIdlePeriod(t *testing.T) {
 	f.settings.set(touchIntervalPath, 5*time.Second)
 
 	tok := f.create(newToken1(alice))
-	svc, err := f.p.ForCredential(ctx, alice, "cred-touch", nil)
+	svc, err := f.p.ForCredential(ctx, alice, "cred-touch", nil, "acme")
 	noErr(t, err)
 
 	f.clock.Advance(2 * defaults.TouchInterval)

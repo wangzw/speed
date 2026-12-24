@@ -317,7 +317,10 @@ func TestAServiceAccountReachesTheSeamWithoutAUsername(t *testing.T) {
 		seam := provisioningtest.New()
 		h.p.provisioning = seam
 
-		created, err := h.p.Create(t.Context(), authn.CreateAccount{Kind: authn.KindService, Via: "admin"})
+		created, err := h.p.Create(t.Context(), authn.CreateAccount{
+			Kind: authn.KindService, Via: "admin",
+			Membership: &authn.Membership{Tenant: "acme", Active: true, Source: "admin"},
+		})
 		if err != nil {
 			t.Fatalf("creating a service account: %v", err)
 		}

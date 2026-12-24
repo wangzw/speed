@@ -96,7 +96,6 @@ func TestARelaxedSettingIsAWarnAndAnAuditRecord(t *testing.T) {
 		h.logs.buf.Reset()
 		for _, c := range []settings.Change{
 			{Key: minLengthPath, Old: "8", New: "14"},
-			{Key: retentionPath, Old: "12h", New: "1h"},
 		} {
 			if err := h.p.onSettingsChanged(ctx, event.Event{Type: settings.ChangedEventType, Payload: c}); err != nil {
 				t.Fatalf("the handler returned %v", err)

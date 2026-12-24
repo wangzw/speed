@@ -38,7 +38,6 @@ var seamSignatures = map[string][]string{
 		"IdentifiersMany(ctx context.Context, ids []AccountID) (map[AccountID][]Identifier, error)",
 		"Externals(ctx context.Context, id AccountID) ([]ExternalBinding, error)",
 		"List(ctx context.Context, q AccountQuery) ([]Account, string, error)",
-		"ListServiceSecrets(ctx context.Context, id AccountID) ([]ServiceSecretInfo, error)",
 	},
 	"AccountAdmin": {
 		"Create(ctx context.Context, in CreateAccount) (Account, error)",
@@ -56,15 +55,12 @@ var seamSignatures = map[string][]string{
 		"LinkExternalForMember(ctx context.Context, id AccountID, tenant string, l ExternalLink) error",
 		"UnlinkExternal(ctx context.Context, id AccountID, externalID string) error",
 		"HasLoginWayOtherThanPasskey(ctx context.Context, id AccountID) (bool, error)",
-		"CreateServiceSecret(ctx context.Context, id AccountID, label string, expires *time.Time) (secretID, secret string, err error)",
-		"RevokeServiceSecret(ctx context.Context, id AccountID, secretID string) error",
 		"Touch(ctx context.Context, id AccountID, at time.Time) error",
 	},
 	"Passwords": {
 		"Verify(ctx context.Context, identifier, password string) (AccountID, VerifyResult, error)",
 		"Set(ctx context.Context, id AccountID, password string, opt SetPasswordOptions) error",
 		"ImportHash(ctx context.Context, id AccountID, encoded string, mustChange bool) error",
-		"VerifyServiceSecret(ctx context.Context, clientID, secret string) (account AccountID, secretID string, expires time.Time, err error)",
 		"Clear(ctx context.Context, id AccountID) error",
 	},
 	"Signups": {
@@ -118,7 +114,6 @@ var seamSignatures = map[string][]string{
 		"AccountDisabled(ctx context.Context, id AccountID) error",
 		"AccountEnabled(ctx context.Context, id AccountID) error",
 		"AccountDeleted(ctx context.Context, id AccountID) error",
-		"ServiceSecretRevoked(ctx context.Context, id AccountID, credentialID string) error",
 	},
 	"MembershipLifecycle": {
 		"MembershipRemoved(ctx context.Context, id AccountID, tenant string) error",
@@ -167,7 +162,7 @@ var seamSignatures = map[string][]string{
 		"SetImpersonation(ctx context.Context, id SessionID, grantID string) (Issued, error)",
 		"Status(ctx context.Context, id SessionID) (SessionStatus, error)",
 		"StatusFresh(ctx context.Context, id SessionID) (SessionStatus, error)",
-		"ForCredential(ctx context.Context, account AccountID, credentialID string, expires *time.Time) (SessionID, error)",
+		"ForCredential(ctx context.Context, account AccountID, credentialID string, expires *time.Time, boundTenant string) (SessionID, error)",
 		"RevokeCredential(ctx context.Context, credentialID, reason string) error",
 		"SetCookie(w http.ResponseWriter, in Issued)",
 		"ClearCookie(w http.ResponseWriter)",

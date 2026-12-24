@@ -118,31 +118,3 @@ func TestTheThrottleSweepKeepsAKeyWithinItsWindow(t *testing.T) {
 		}
 	})
 }
-
-// A service secret is swept once it expired or was revoked before retention began, and a live one is left alone.
-func TestTheSecretSweepDeletesOldRows(t *testing.T) {
-	forEachDialect(t, func(t *testing.T, h *harness) {
-		ctx := context.Background()
-		service := h.service("robot")
-		revokedID, _, err := h.p.CreateServiceSecret(ctx, service, "revoked", nil)
-		if err != nil {
-			t.Fatalf("making a secret: %v", err)
-		}
-		if err := h.p.RevokeServiceSecret(ctx, service, revokedID); err != nil {
-			t.Fatalf("revoking: %v", err)
-		}
-		if _, _, err := h.p.CreateServiceSecret(ctx, service, "live", nil); err != nil {
-			t.Fatalf("making a live secret: %v", err)
-		}
-		h.clock.advance(defaults.SecretRetention + time.Hour)
-		if _, err := h.p.sweepSecrets(ctx); err != nil {
-			t.Fatalf("sweeping: %v", err)
-		}
-		if n := h.count(tableServiceKeys, "id = ?", revokedID); n != 0 {
-			t.Errorf("the revoked secret is %d rows, want it swept past retention", n)
-		}
-		if n := h.count(tableServiceKeys, ""); n != 1 {
-			t.Errorf("%d service secrets left, want the live one kept", n)
-		}
-	})
-}

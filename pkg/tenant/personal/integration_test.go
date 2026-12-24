@@ -294,7 +294,10 @@ func TestAFailedTombstoneLeavesTheAccountInService(t *testing.T) {
 // A service account owns no personal tenant.
 func TestAServiceAccountOwnsNoPersonalTenant(t *testing.T) {
 	withAssembly(t, func(t *testing.T, a *assembly) {
-		created, err := a.admin.Create(t.Context(), authn.CreateAccount{Kind: authn.KindService, Via: "admin"})
+		created, err := a.admin.Create(t.Context(), authn.CreateAccount{
+			Kind: authn.KindService, Via: "admin",
+			Membership: &authn.Membership{Tenant: "elsewhere", Active: true, Source: "admin"},
+		})
 		if err != nil {
 			t.Fatalf("creating a service account: %v", err)
 		}

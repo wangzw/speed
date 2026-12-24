@@ -191,7 +191,7 @@ func TestTheSettingsAreDeclaredWithADomain(t *testing.T) {
 		algorithmKey, signupKey, passwordSignupKey,
 		signupIPLimitKey, signupHourlyKey, unverifiedTTLKey, unverifiedSweepKey,
 		minLengthKey, argonMemoryKey, argonIterationKey, argonLanesKey, pbkdf2IterKey,
-		freeAttemptsKey, maxDelayKey, decayKey, retentionKey, reservedKey,
+		freeAttemptsKey, maxDelayKey, decayKey, reservedKey,
 	}
 	for _, key := range want {
 		if _, ok := s.Items[key]; !ok {

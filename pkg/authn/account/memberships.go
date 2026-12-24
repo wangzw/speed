@@ -159,6 +159,12 @@ func (p *product) Put(ctx context.Context, m authn.Membership) error {
 }
 
 func (p *product) PutMembershipTx(ctx context.Context, tx *gorm.DB, m authn.Membership) (func(context.Context) error, error) {
+	return p.writeNewAccountMembershipTx(tx, m)
+}
+
+// writeNewAccountMembershipTx writes a new account's membership inside
+// AccountAdmin.Create's transaction.
+func (p *product) writeNewAccountMembershipTx(tx *gorm.DB, m authn.Membership) (func(context.Context) error, error) {
 	status, err := checkMembership(m)
 	if err != nil {
 		return nil, err

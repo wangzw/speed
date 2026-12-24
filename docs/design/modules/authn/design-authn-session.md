@@ -687,7 +687,7 @@ stateDiagram-v2
 
 | 能力 | 状态 | 代码 |
 |---|---|---|
-| `Sessions` 接口（`ForCredential` 的 `boundTenant` 入参除外）与根包值类型（`SessionKind`、`NewSession`、`Issued`、`SessionInfo`、`SessionStatus`、`Elevation`、`ClientInfo`） | 已实现 | `pkg/authn/session.go` `Sessions`；`pkg/authn/internal/model/session.go` `SessionKind`、`NewSession`、`Issued`、`SessionInfo`、`SessionStatus`、`Elevation`、`ClientInfo`；`pkg/authn/internal/model/bounds.go` `CheckIDPAttributes`、`SessionIDPAttributesMax`、`TruncateUTF8` |
+| `Sessions` 接口与根包值类型（`SessionKind`、`NewSession`、`Issued`、`SessionInfo`、`SessionStatus`、`Elevation`、`ClientInfo`） | 已实现 | `pkg/authn/session.go` `Sessions`；`pkg/authn/internal/model/session.go` `SessionKind`、`NewSession`、`Issued`、`SessionInfo`、`SessionStatus`、`Elevation`、`ClientInfo`；`pkg/authn/internal/model/bounds.go` `CheckIDPAttributes`、`SessionIDPAttributesMax`、`TruncateUTF8` |
 | 模块 `authn.session` 的登记与阶段行为（`Prepare`、`New`、`Migrate`、`Init`、`Start`、`Stop`），含 `var _` 编译期断言与 `assembly_test` | 已实现 | `pkg/authn/session/session.go` `Module`、`(*product)` 的编译期断言；`pkg/authn/session/assembly_test.go` |
 | 表 `authn_sessions` 与按方言的迁移集 | 已实现 | `pkg/authn/session/store.go`；`pkg/authn/session/migrations/postgres`、`pkg/authn/session/migrations/sqlite` |
 | scs 的适配：存储适配器、JSON 编码器与适配规则 | 已实现 | `pkg/authn/session/adapter.go` `storeAdapter`；`pkg/authn/session/payload.go` `jsonCodec` |
@@ -704,9 +704,9 @@ stateDiagram-v2
 | 会话的限定租户：`NewSession.BoundTenant`、`SessionStatus.BoundTenant` 与载荷 | 已实现 | `pkg/authn/session/payload.go`（`payload.BoundTenant`）；`pkg/authn/session/sessions.go`（`Create`、`checkNew`）；`pkg/authn/session/status.go`（`entryOf`、`rowPayload`）；`pkg/authn/session/sessions_test.go`、`pkg/authn/session/verify_test.go`、`pkg/authn/session/routes_test.go` |
 | `workload` 种会话必须带限定租户：`Create` 拒绝空的 `BoundTenant` | 未实现 | |
 | `service` 种：`ForCredential` 的取或建、到期时刻与恢复，`RevokeCredential` | 已实现 | `pkg/authn/session/sessions.go` `ForCredential`、`RevokeCredential` |
-| `service` 种的限定租户：`ForCredential` 的 `boundTenant` 入参必填并写进载荷，与行上的不同即拒；行已与入参一致时只读不写 | 未实现 | |
+| `service` 种的限定租户：`ForCredential` 的 `boundTenant` 入参必填并写进载荷，与行上的不同即拒；行已与入参一致时只读不写 | 已实现 | `pkg/authn/session.go` `Sessions.ForCredential`；`pkg/authn/session/sessions.go` `ForCredential`、`sameExpiry`；`pkg/authn/session/sessions_test.go` `TestForCredentialRequiresAndCarriesTheBoundTenant` |
 | `AccountLifecycle` 钩子与事件补偿订阅 | 已实现 | `pkg/authn/session/lifecycle.go` `AccountDisabled`、`AccountEnabled`、`AccountDeleted`；`pkg/authn/session/lifecycle_test.go` |
-| 本模块的 `AccountLifecycle` 实现不含 `ServiceSecretRevoked`，服务密钥撤销之后的会话清理只经 `authn.serviceaccount` 调用的 `RevokeCredential` | 未实现 | |
+| 本模块的 `AccountLifecycle` 实现不含 `ServiceSecretRevoked`，服务密钥撤销之后的会话清理只经 `authn.serviceaccount` 调用的 `RevokeCredential` | 已实现 | `pkg/authn/lifecycle.go` `AccountLifecycle`；`pkg/authn/session/lifecycle.go` `AccountCreated`、`AccountDisabled`、`AccountEnabled`、`AccountDeleted`；`pkg/authn/session/lifecycle_test.go` `TestAccountDeletedRemovesEveryRow` |
 | 自助路由 `B/session`、`B/logout`、`B/sessions` | 已实现 | `pkg/authn/session/routes.go` |
 | 到期行的清扫协程 | 已实现 | `pkg/authn/session/sweep.go` |
 | `authn.session.revoked` 事件的发布与订阅、`authn.impersonation.ended` 的订阅、`authn.session.operations` 指标 | 已实现 | `pkg/authn/session/lifecycle.go`；`pkg/authn/session/status.go` |

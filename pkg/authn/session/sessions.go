@@ -543,12 +543,15 @@ func elevatedData(row sessionRow, e authn.Elevation) (string, error) {
 
 // ForCredential gets or makes the service session of a secret in one atomic
 // step against the uniqueness of the credential identifier.
-func (p *product) ForCredential(ctx context.Context, account authn.AccountID, credentialID string, expires *time.Time) (authn.SessionID, error) {
+func (p *product) ForCredential(ctx context.Context, account authn.AccountID, credentialID string, expires *time.Time, boundTenant string) (authn.SessionID, error) {
 	if err := checkAccount(account); err != nil {
 		return "", err
 	}
 	if credentialID == "" || len(credentialID) > maxGrantIDLen || strings.IndexFunc(credentialID, unicode.IsControl) >= 0 {
 		return "", fmt.Errorf("%w: the credential identifier is not well formed", authn.ErrInvalidArgument)
+	}
+	if boundTenant == "" {
+		return "", fmt.Errorf("%w: the bound tenant of a service session is required", authn.ErrInvalidArgument)
 	}
 	// The account is read from the store, not the cache: a stale snapshot of the
 	// instant after which sessions are void would renew a row that still fails.
@@ -563,39 +566,48 @@ func (p *product) ForCredential(ctx context.Context, account authn.AccountID, cr
 	}
 	for range retryLimit {
 		now := p.now()
-		id := authn.SessionID(event.NewID())
-		pl := payload{
-			SID: string(id), Account: string(account), Kind: string(authn.SessionService),
-			Methods: []authn.Method{authn.MethodClientSecret}, Assurance: authn.AssuranceSingle,
-			AuthTime: now, Expires: exp,
-		}
-		blob, err := encodePayload(pl)
-		if err != nil {
-			return "", fmt.Errorf("%w: the payload cannot be written", authn.ErrInvalidArgument)
-		}
-		created, err := p.insertService(ctx, sessionRow{
-			ID: pl.SID, AccountID: pl.Account, Kind: pl.Kind, CredentialID: textOf(credentialID),
-			Data: string(blob), CreatedAt: now, LastSeenAt: now, ExpiresAt: nullTime(exp),
-		})
-		if err != nil {
-			return "", err
-		}
-		if created {
-			return id, nil
-		}
-
-		row, err := p.byCredential(ctx, credentialID)
-		if errors.Is(err, errNoRow) {
+		row, readErr := p.byCredential(ctx, credentialID)
+		if errors.Is(readErr, errNoRow) {
+			id := authn.SessionID(event.NewID())
+			pl := payload{
+				SID: string(id), Account: string(account), Kind: string(authn.SessionService),
+				Methods: []authn.Method{authn.MethodClientSecret}, Assurance: authn.AssuranceSingle,
+				AuthTime: now, BoundTenant: boundTenant, Expires: exp,
+			}
+			blob, encodeErr := encodePayload(pl)
+			if encodeErr != nil {
+				return "", fmt.Errorf("%w: the payload cannot be written", authn.ErrInvalidArgument)
+			}
+			created, insertErr := p.insertService(ctx, sessionRow{
+				ID: pl.SID, AccountID: pl.Account, Kind: pl.Kind, CredentialID: textOf(credentialID),
+				Data: string(blob), CreatedAt: now, LastSeenAt: now, ExpiresAt: nullTime(exp),
+			})
+			if insertErr != nil {
+				return "", insertErr
+			}
+			if created {
+				return id, nil
+			}
 			continue
 		}
-		if err != nil {
-			return "", err
+		if readErr != nil {
+			return "", readErr
 		}
 		if row.AccountID != string(account) {
 			return "", fmt.Errorf("%w: the credential belongs to another account", authn.ErrInvalidArgument)
 		}
+		held, payloadErr := rowPayload(row)
+		if payloadErr != nil {
+			return "", unavailable("reading the service session", payloadErr)
+		}
+		if held.BoundTenant != boundTenant {
+			return "", fmt.Errorf("%w: the credential is bound to another tenant", authn.ErrInvalidArgument)
+		}
 		if row.RevokedAt.Valid {
 			return "", authn.ErrSessionRevoked
+		}
+		if sameExpiry(row.ExpiresAt, exp) && !row.CreatedAt.Before(acct.ValidAfter) {
+			return authn.SessionID(row.ID), nil
 		}
 		n, err := p.renewService(ctx, row.ID, exp, acct.ValidAfter, now)
 		if err != nil {
@@ -621,6 +633,16 @@ func (p *product) renewService(ctx context.Context, id string, exp, validAfter, 
 		"UPDATE "+tableName+" SET expires_at = ?, created_at = CASE WHEN created_at < ? THEN ? ELSE created_at END "+
 			"WHERE id = ? AND revoked_at IS NULL",
 		optionalTime(exp), clock.UTC(validAfter), clock.UTC(now), id)
+}
+
+func sameExpiry(stored sql.NullTime, exp time.Time) bool {
+	if !stored.Valid {
+		return exp.IsZero()
+	}
+	if exp.IsZero() {
+		return false
+	}
+	return stored.Time.Truncate(time.Microsecond).Equal(exp.Truncate(time.Microsecond))
 }
 
 // RevokeCredential revokes the service session of a secret, idempotently.

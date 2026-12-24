@@ -87,11 +87,11 @@ func (p *product) SetStatus(ctx context.Context, id authn.AccountID, s authn.Acc
 	}
 	p.publish(ctx, b)
 	if s == authn.StatusDisabled {
-		return p.callHooks(ctx, id, nil, func(hookCtx context.Context, h authn.AccountLifecycle) error {
+		return p.callHooks(ctx, id, func(hookCtx context.Context, h authn.AccountLifecycle) error {
 			return h.AccountDisabled(hookCtx, id)
 		})
 	}
-	return p.callHooks(ctx, id, nil, func(hookCtx context.Context, h authn.AccountLifecycle) error {
+	return p.callHooks(ctx, id, func(hookCtx context.Context, h authn.AccountLifecycle) error {
 		return h.AccountEnabled(hookCtx, id)
 	})
 }
@@ -152,7 +152,7 @@ func (p *product) Delete(ctx context.Context, id authn.AccountID, reason string)
 	}
 	p.publish(ctx, b)
 	p.runAfterCommit(ctx, after)
-	return p.callHooks(ctx, id, nil, func(hookCtx context.Context, h authn.AccountLifecycle) error {
+	return p.callHooks(ctx, id, func(hookCtx context.Context, h authn.AccountLifecycle) error {
 		return h.AccountDeleted(hookCtx, id)
 	})
 }
@@ -257,7 +257,7 @@ func (p *product) eraseAccount(tx *gorm.DB, row accountRow, b *batch) error {
 	if err := tx.Model(&accountRow{}).Where("id = ?", id.String()).Updates(erase).Error; err != nil {
 		return err
 	}
-	for _, table := range []any{&identifierRow{}, &pendingContactRow{}, &externalRow{}, &secretRow{}, &membershipRow{}} {
+	for _, table := range []any{&identifierRow{}, &pendingContactRow{}, &externalRow{}, &membershipRow{}} {
 		if err := tx.Where("account_id = ?", id.String()).Delete(table).Error; err != nil {
 			return err
 		}
@@ -276,7 +276,7 @@ func (p *product) eraseAccount(tx *gorm.DB, row accountRow, b *batch) error {
 	return nil
 }
 
-func (p *product) callHooks(ctx context.Context, id authn.AccountID, name *string,
+func (p *product) callHooks(ctx context.Context, id authn.AccountID,
 	call func(context.Context, authn.AccountLifecycle) error,
 ) error {
 	if len(p.hooks) == 0 {
@@ -288,9 +288,6 @@ func (p *product) callHooks(ctx context.Context, id authn.AccountID, name *strin
 	for _, h := range p.hooks {
 		if err := call(hookCtx, h); err != nil {
 			hook := hookName(h)
-			if name != nil {
-				hook = *name
-			}
 			p.meters.cleanupFailed(ctx, hook)
 			p.logger.Warn(ModuleName+": a lifecycle hook failed after the state changed, and repeating the call "+
 				"finishes the cleanup",
@@ -323,32 +320,4 @@ func (p *product) callMembershipHooks(ctx context.Context, id authn.AccountID, t
 		return nil
 	}
 	return fmt.Errorf("%w: %w", authn.ErrCleanupIncomplete, errors.Join(failures...))
-}
-
-func (p *product) RevokeServiceSecret(ctx context.Context, id authn.AccountID, secretID string) error {
-	err := p.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, err := p.lock(tx, id); err != nil {
-			return err
-		}
-		var row secretRow
-		err := tx.Where("id = ? AND account_id = ?", secretID, id.String()).Take(&row).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return fmt.Errorf("%w: the account has no such service secret", authn.ErrAccountNotFound)
-		}
-		if err != nil {
-			return err
-		}
-		if row.RevokedAt != nil {
-			return nil
-		}
-		return tx.Model(&secretRow{}).Where("id = ? AND revoked_at IS NULL", secretID).
-			Updates(map[string]any{"revoked_at": p.at()}).Error
-	})
-	if err != nil {
-		return failed("revoking a service secret", err)
-	}
-	secret := hookSecret
-	return p.callHooks(ctx, id, &secret, func(hookCtx context.Context, h authn.AccountLifecycle) error {
-		return h.ServiceSecretRevoked(hookCtx, id, secretID)
-	})
 }

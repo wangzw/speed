@@ -464,10 +464,6 @@ func (s *stubAccounts) List(context.Context, authn.AccountQuery) ([]authn.Accoun
 	return nil, "", nil
 }
 
-func (s *stubAccounts) ListServiceSecrets(context.Context, authn.AccountID) ([]authn.ServiceSecretInfo, error) {
-	return nil, nil
-}
-
 func standIn(name string, instance any, tokens ...core.Token) core.Module {
 	provides := make([]core.Provision, len(tokens))
 	for i, tk := range tokens {

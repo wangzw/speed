@@ -216,9 +216,6 @@ func (m *product) AccountDisabled(context.Context, authn.AccountID) error { retu
 // AccountEnabled changes nothing: the factors a disable kept stay usable.
 func (m *product) AccountEnabled(context.Context, authn.AccountID) error { return nil }
 
-// ServiceSecretRevoked has nothing to do: a service secret is not a factor.
-func (m *product) ServiceSecretRevoked(context.Context, authn.AccountID, string) error { return nil }
-
 // AccountDeleted removes every factor's kind data and row for the account, returns every failure together, and finishes the work when repeated.
 func (m *product) AccountDeleted(ctx context.Context, id authn.AccountID) error {
 	if id == "" {

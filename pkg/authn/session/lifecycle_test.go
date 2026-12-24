@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -20,7 +19,7 @@ func TestAccountDisabledRevokesTheCookieAndTokenKindsAndLeavesTheServiceOne(t *t
 		ctx := context.Background()
 		browser := f.create(newBrowser(alice))
 		token := f.create(newToken1(alice))
-		secret, err := f.p.ForCredential(ctx, alice, "secret-1", nil)
+		secret, err := f.p.ForCredential(ctx, alice, "secret-1", nil, "acme")
 		noErr(t, err)
 
 		f.clock.Advance(time.Minute)
@@ -72,7 +71,7 @@ func TestAccountDeletedRemovesEveryRow(t *testing.T) {
 		ctx := context.Background()
 		f.create(newBrowser(alice))
 		f.create(newToken1(alice))
-		_, err := f.p.ForCredential(ctx, alice, "secret-1", nil)
+		_, err := f.p.ForCredential(ctx, alice, "secret-1", nil, "acme")
 		noErr(t, err)
 		others := f.create(newBrowser(bob))
 
@@ -86,26 +85,6 @@ func TestAccountDeletedRemovesEveryRow(t *testing.T) {
 	})
 }
 
-// ServiceSecretRevoked revokes the service row of the revoked secret, and
-// ForCredential then refuses it.
-func TestServiceSecretRevokedRevokesTheServiceRow(t *testing.T) {
-	forEachDialect(t, func(t *testing.T, d dialectCase) {
-		f := newFixture(t, d)
-		f.accounts.add(alice, nil)
-		ctx := context.Background()
-		secret, err := f.p.ForCredential(ctx, alice, "secret-1", nil)
-		noErr(t, err)
-
-		noErr(t, f.p.ServiceSecretRevoked(ctx, alice, "secret-1"))
-		if !f.row(secret).RevokedAt.Valid {
-			t.Error("the service row was not revoked")
-		}
-		if _, err := f.p.ForCredential(ctx, alice, "secret-1", nil); !errors.Is(err, authn.ErrSessionRevoked) {
-			t.Errorf("ForCredential = %v, want ErrSessionRevoked", err)
-		}
-	})
-}
-
 // The compensating cleanup runs from the event as well, so a hook that was missed
 // leaves nothing behind once the event arrives.
 func TestTheAccountDeletedEventRemovesTheRowsToo(t *testing.T) {
@@ -113,7 +92,7 @@ func TestTheAccountDeletedEventRemovesTheRowsToo(t *testing.T) {
 		f := newFixture(t, d)
 		f.accounts.add(alice, nil)
 		f.create(newBrowser(alice))
-		_, err := f.p.ForCredential(context.Background(), alice, "secret-1", nil)
+		_, err := f.p.ForCredential(context.Background(), alice, "secret-1", nil, "acme")
 		noErr(t, err)
 
 		f.bus.deliver(event.Event{ID: "del-1", Type: authn.EventAccountDeleted, Payload: authn.AccountDeleted{

@@ -1,6 +1,6 @@
 // Package account stores the accounts of the authentication capability, their
-// identifiers, external identities, tenant memberships, password credentials,
-// service secrets and the failure back-off.
+// identifiers, external identities, tenant memberships, password credentials and
+// the failure back-off.
 package account
 
 import (
@@ -171,10 +171,10 @@ type product struct {
 	wait       time.Duration
 	// now must be the source of every time written to the database or bound to a
 	// query, in UTC.
-	now                                    clock.Source
-	clk                                    pkgclock.Clock
-	stopWait                               time.Duration
-	sweepThrottlesEvery, sweepSecretsEvery time.Duration
+	now                 clock.Source
+	clk                 pkgclock.Clock
+	stopWait            time.Duration
+	sweepThrottlesEvery time.Duration
 
 	store              settings.Store
 	bus                event.Bus
@@ -213,7 +213,6 @@ func newProduct(database db.Database, cfg resolved, clocks ...pkgclock.Clock) *p
 		clk:                 c,
 		stopWait:            stopWait,
 		sweepThrottlesEvery: throttleSweepEvery,
-		sweepSecretsEvery:   secretSweepEvery,
 		logger:              log.Default(),
 		provisioning:        noopProvisioning{},
 		reported:            make(map[string]string),
@@ -284,14 +283,6 @@ func (p *product) conn(ctx context.Context) *gorm.DB { return p.handle.WithConte
 func utc(t time.Time) time.Time { return clock.UTC(t).Truncate(time.Microsecond) }
 
 func (p *product) at() time.Time { return utc(p.now.Now()) }
-
-func timePtr(t time.Time) *time.Time {
-	if t.IsZero() {
-		return nil
-	}
-	u := utc(t)
-	return &u
-}
 
 func timeOf(t *time.Time) time.Time {
 	if t == nil {

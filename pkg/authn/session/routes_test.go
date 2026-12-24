@@ -486,7 +486,7 @@ func TestAServiceSessionCannotBeRevokedByIDThroughTheRoute(t *testing.T) {
 	f := newFixture(t, dialects[0])
 	f.accounts.add(alice, nil)
 	current := f.create(newBrowser(alice))
-	svc, err := f.p.ForCredential(context.Background(), alice, "cred-svc", nil)
+	svc, err := f.p.ForCredential(context.Background(), alice, "cred-svc", nil, "acme")
 	noErr(t, err)
 	f.mounter.As(authntest.WithAccount(alice), authntest.WithSession(current.ID))
 

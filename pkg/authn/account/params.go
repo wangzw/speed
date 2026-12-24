@@ -161,10 +161,6 @@ func (t throttleParams) delay(n int) time.Duration {
 	return min(time.Duration(1<<over)*time.Second, t.maxDelay)
 }
 
-func (p *product) retention() time.Duration {
-	return readSetting(p, retentionPath, retentionInDomain, defaults.SecretRetention)
-}
-
 func asUint32(n, max int) uint32 {
 	if n < 0 {
 		n = 0

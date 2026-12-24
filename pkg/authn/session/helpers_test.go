@@ -154,10 +154,6 @@ func (*fakeAccounts) List(context.Context, authn.AccountQuery) ([]authn.Account,
 	return nil, "", nil
 }
 
-func (*fakeAccounts) ListServiceSecrets(context.Context, authn.AccountID) ([]authn.ServiceSecretInfo, error) {
-	return nil, nil
-}
-
 type fakeSettings struct {
 	mu     sync.Mutex
 	values map[string]any

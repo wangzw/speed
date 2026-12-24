@@ -186,8 +186,8 @@ func TestCreateRefusesWhatItAdmitsNot(t *testing.T) {
 		{"an attribute key in capitals", authn.CreateAccount{Attributes: map[string]string{"Region": "x"}}, authn.ErrInvalidArgument},
 		{"an attribute value of 257 bytes", authn.CreateAccount{Attributes: map[string]string{"k": long[:257]}}, authn.ErrInvalidArgument},
 		{"a password and a hash", authn.CreateAccount{Username: "alice1", Password: "correct horse battery", PasswordHash: "$argon2id$x"}, authn.ErrInvalidArgument},
-		{"a password on a service account", authn.CreateAccount{Kind: authn.KindService, Password: "correct horse battery"}, authn.ErrInvalidArgument},
-		{"a password hash on a service account", authn.CreateAccount{Kind: authn.KindService, PasswordHash: "$argon2id$x"}, authn.ErrInvalidArgument},
+		{"a password on a service account", authn.CreateAccount{Kind: authn.KindService, Via: "admin", Membership: &authn.Membership{Tenant: "acme", Active: true, Source: "admin"}, Password: "correct horse battery"}, authn.ErrInvalidArgument},
+		{"a password hash on a service account", authn.CreateAccount{Kind: authn.KindService, Via: "admin", Membership: &authn.Membership{Tenant: "acme", Active: true, Source: "admin"}, PasswordHash: "$argon2id$x"}, authn.ErrInvalidArgument},
 		{"a just-in-time account naming no username", authn.CreateAccount{Via: "jit"}, authn.ErrInvalidIdentifier},
 		{"a password on an import naming no username", authn.CreateAccount{Phone: "+8613812345678", PhoneVerifiedVia: admin, Password: "correct horse battery", Via: "import"}, authn.ErrInvalidIdentifier},
 		{"a hash on an import naming no username", authn.CreateAccount{PasswordHash: "$argon2id$x", Via: "import"}, authn.ErrInvalidIdentifier},
@@ -341,9 +341,6 @@ func TestReadsReportWhatIsNotThereAsNotFound(t *testing.T) {
 			if _, err := h.p.Externals(ctx, missing); !errors.Is(err, authn.ErrAccountNotFound) {
 				t.Errorf("Externals(%q) = %v, want ErrAccountNotFound", missing, err)
 			}
-			if _, err := h.p.ListServiceSecrets(ctx, missing); !errors.Is(err, authn.ErrAccountNotFound) {
-				t.Errorf("ListServiceSecrets(%q) = %v, want ErrAccountNotFound", missing, err)
-			}
 		}
 		if _, err := h.p.Get(ctx, "bad id"); !errors.Is(err, authn.ErrInvalidAccountID) {
 			t.Errorf("Get of a malformed identifier = %v, want ErrInvalidAccountID", err)
@@ -438,7 +435,10 @@ func TestListFiltersAndLeavesTombstonesOutUnlessAsked(t *testing.T) {
 		active := h.user("lively", "correct horse battery")
 		disabled := h.user("sleepy", "")
 		ended := h.user("ended", "")
-		service, err := h.p.Create(ctx, authn.CreateAccount{Kind: authn.KindService, Username: "svc-one"})
+		service, err := h.p.Create(ctx, authn.CreateAccount{
+			ID: "svc-one-account", Kind: authn.KindService, Via: "admin",
+			Membership: &authn.Membership{Tenant: "acme", Active: true, Source: "admin"},
+		})
 		if err != nil {
 			t.Fatalf("creating the service account: %v", err)
 		}
@@ -1349,7 +1349,6 @@ func TestPlainAdmitsExactlyTheBound(t *testing.T) {
 		what string
 		max  int
 	}{
-		{"a service-secret label", labelMax},
 		{"a provider", providerMax},
 		{"a subject", subjectMax},
 		{"a membership source", sourceMax},

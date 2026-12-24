@@ -2,11 +2,7 @@ package account
 
 import (
 	"context"
-	"crypto/subtle"
-	"errors"
 	"fmt"
-	"strings"
-	"time"
 
 	"gorm.io/gorm"
 
@@ -251,44 +247,4 @@ func (p *product) Clear(ctx context.Context, id authn.AccountID) error {
 		return tx.Exec("DELETE FROM "+tableCredentials+" WHERE account_id = ?", id.String()).Error
 	})
 	return failed("clearing a password", err)
-}
-
-const secretTouchEvery = time.Minute
-
-func (p *product) VerifyServiceSecret(ctx context.Context, clientID, secret string) (authn.AccountID, string, time.Time, error) {
-	refused := func() (authn.AccountID, string, time.Time, error) {
-		return "", "", time.Time{}, fmt.Errorf("%w", authn.ErrInvalidCredentials)
-	}
-	if !strings.HasPrefix(secret, secretPrefix) {
-		return refused()
-	}
-	now := p.at()
-	var rows []struct {
-		ID        string
-		AccountID string
-		ExpiresAt *time.Time
-		Status    int16
-		Kind      string
-	}
-	err := p.conn(ctx).Raw("SELECT s.id AS id, s.account_id AS account_id, s.expires_at AS expires_at, "+
-		"a.status AS status, a.kind AS kind FROM "+tableServiceKeys+" s JOIN "+tableAccounts+" a ON a.id = s.account_id "+
-		"WHERE s.secret_hash = ? AND s.revoked_at IS NULL AND (s.expires_at IS NULL OR s.expires_at > ?)",
-		secretDigest(secret), now).Scan(&rows).Error
-	if err != nil {
-		return "", "", time.Time{}, failed("looking a service secret up", err)
-	}
-	if len(rows) == 0 {
-		return refused()
-	}
-	row := rows[0]
-	if subtle.ConstantTimeCompare([]byte(row.AccountID), []byte(clientID)) != 1 ||
-		row.Status != statusActive || row.Kind != string(authn.KindService) {
-		return refused()
-	}
-	err = p.conn(ctx).Exec("UPDATE "+tableServiceKeys+" SET last_used_at = ? WHERE id = ? AND (last_used_at IS NULL OR last_used_at < ?)",
-		now, row.ID, now.Add(-secretTouchEvery)).Error
-	if err != nil && !errors.Is(err, context.Canceled) {
-		p.logger.Warn(ModuleName+": the time a service secret was last used could not be written", slogCause(err))
-	}
-	return authn.AccountID(row.AccountID), row.ID, timeOf(row.ExpiresAt), nil
 }

@@ -69,11 +69,11 @@ func TestTheSweepDeletesEndedRowsPastRetentionAndNoOthers(t *testing.T) {
 		endedWorkload := f.create(newWorkload(alice))
 		freshWorkload := f.create(newWorkload(alice))
 
-		secret, err := f.p.ForCredential(ctx, alice, "secret-live", nil)
+		secret, err := f.p.ForCredential(ctx, alice, "secret-live", nil, "acme")
 		noErr(t, err)
-		endedSecret, err := f.p.ForCredential(ctx, alice, "secret-ended", nil)
+		endedSecret, err := f.p.ForCredential(ctx, alice, "secret-ended", nil, "acme")
 		noErr(t, err)
-		freshSecret, err := f.p.ForCredential(ctx, alice, "secret-fresh", nil)
+		freshSecret, err := f.p.ForCredential(ctx, alice, "secret-fresh", nil, "acme")
 		noErr(t, err)
 		noErr(t, f.p.RevokeCredential(ctx, "secret-ended", authn.ReasonAdmin))
 		noErr(t, f.p.RevokeCredential(ctx, "secret-fresh", authn.ReasonAdmin))
@@ -151,7 +151,7 @@ func TestTheSweepKeepsWhatIsExactlyAtRetention(t *testing.T) {
 
 	browser := f.create(newBrowser(alice))
 	token := f.create(newToken1(alice))
-	svc, err := f.p.ForCredential(ctx, alice, "cred-boundary", nil)
+	svc, err := f.p.ForCredential(ctx, alice, "cred-boundary", nil, "acme")
 	noErr(t, err)
 	noErr(t, f.p.RevokeCredential(ctx, "cred-boundary", authn.ReasonAdmin))
 	f.exec("UPDATE "+tableName+" SET expires_at = ? WHERE id = ?", cutoff, string(browser.ID))

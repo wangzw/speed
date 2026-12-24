@@ -249,7 +249,7 @@ func TestCreateRequiresAUsernameWhereItOpensAnAccount(t *testing.T) {
 	}
 }
 
-// An import names a username like every other creation, while a service account is exempt.
+// An import names a username like every other creation, while a service account is exempt and refuses one.
 func TestCreateRequiresAUsernameOfAnImportAndExemptsAServiceAccount(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, h *harness) {
 		ctx := context.Background()
@@ -264,18 +264,18 @@ func TestCreateRequiresAUsernameOfAnImportAndExemptsAServiceAccount(t *testing.T
 			t.Errorf("the refused import left %d account row(s)", n)
 		}
 
-		if _, err := h.p.Create(ctx, authn.CreateAccount{Kind: authn.KindService, Via: "admin"}); err != nil {
+		membership := func() *authn.Membership {
+			return &authn.Membership{Tenant: "acme", Active: true, Source: "admin"}
+		}
+		if _, err := h.p.Create(ctx, authn.CreateAccount{
+			Kind: authn.KindService, Via: "admin", Membership: membership(),
+		}); err != nil {
 			t.Fatalf("a service account with no username gave %v, want an account", err)
 		}
 		if _, err := h.p.Create(ctx, authn.CreateAccount{
-			Kind: authn.KindService, Username: "admin", Via: "admin",
-		}); !errors.Is(err, authn.ErrUsernameReserved) {
-			t.Errorf("a service account with a reserved username gave %v, want ErrUsernameReserved", err)
-		}
-		if _, err := h.p.Create(ctx, authn.CreateAccount{
-			Kind: authn.KindService, Username: "no", Via: "admin",
-		}); !errors.Is(err, authn.ErrInvalidIdentifier) {
-			t.Errorf("a service account with a malformed username gave %v, want ErrInvalidIdentifier", err)
+			Kind: authn.KindService, Username: "admin", Via: "admin", Membership: membership(),
+		}); !errors.Is(err, authn.ErrInvalidArgument) {
+			t.Errorf("a service account with a username gave %v, want ErrInvalidArgument", err)
 		}
 	})
 }

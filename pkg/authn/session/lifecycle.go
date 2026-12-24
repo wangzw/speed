@@ -59,13 +59,6 @@ func (p *product) AccountDeleted(ctx context.Context, id authn.AccountID) error 
 	return nil
 }
 
-// ServiceSecretRevoked revokes the service session of the revoked secret. The
-// closed set of reasons has no class for a revoked secret, and an administrator
-// is the one who revokes it.
-func (p *product) ServiceSecretRevoked(ctx context.Context, _ authn.AccountID, credentialID string) error {
-	return p.RevokeCredential(ctx, credentialID, authn.ReasonAdmin)
-}
-
 // publishRevoked publishes the revocation, after the row changed. A failure is a
 // Warn and never fails the revocation: the replicas that are not told still stop
 // serving the session when their cache entry runs out.

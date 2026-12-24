@@ -3,7 +3,6 @@ package account
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"log/slog"
 	"path/filepath"
 	"testing"
@@ -119,20 +118,6 @@ func TestTimeComparisonsHoldWithANonUTCCLock(t *testing.T) {
 		h.clock.advance(3 * time.Second)
 		if wait, err := h.p.Check(ctx, authn.ScopeIdentifier, key); err != nil || wait != 0 {
 			t.Errorf("Check after the lock gave %v and %v, want no wait", wait, err)
-		}
-
-		service := h.service("zoned-robot")
-		expiry := h.clock.read().Add(time.Hour)
-		_, secret, err := h.p.CreateServiceSecret(ctx, service, "ci", &expiry)
-		if err != nil {
-			t.Fatalf("making a secret: %v", err)
-		}
-		if _, _, _, err := h.p.VerifyServiceSecret(ctx, service.String(), secret); err != nil {
-			t.Errorf("a live secret gave %v, want it accepted", err)
-		}
-		h.clock.advance(2 * time.Hour)
-		if _, _, _, err := h.p.VerifyServiceSecret(ctx, service.String(), secret); !errors.Is(err, authn.ErrInvalidCredentials) {
-			t.Errorf("an expired secret gave %v, want ErrInvalidCredentials", err)
 		}
 	})
 }

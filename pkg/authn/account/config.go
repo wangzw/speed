@@ -30,7 +30,6 @@ const (
 	freeAttemptsKey    = "throttle-free-attempts"
 	maxDelayKey        = "throttle-max-delay"
 	decayKey           = "throttle-decay"
-	retentionKey       = "secret-retention"
 	reservedKey        = "reserved-usernames"
 
 	algorithmPath       = ConfigNamespace + "." + algorithmKey
@@ -48,7 +47,6 @@ const (
 	freeAttemptsPath    = ConfigNamespace + "." + freeAttemptsKey
 	maxDelayPath        = ConfigNamespace + "." + maxDelayKey
 	decayPath           = ConfigNamespace + "." + decayKey
-	retentionPath       = ConfigNamespace + "." + retentionKey
 	reservedPath        = ConfigNamespace + "." + reservedKey
 )
 
@@ -68,7 +66,6 @@ const (
 	minThrottleFree, maxThrottleFree              = 1, 10
 	minThrottleDelay, maxThrottleDelay            = 10 * time.Second, 24 * time.Hour
 	minThrottleDecay, maxThrottleDecay            = time.Minute, 24 * time.Hour
-	minRetention, maxRetention                    = time.Hour, 8760 * time.Hour
 
 	signupIPLimitCeil                      = 10000
 	signupHourlyFloor, signupHourlyCeil    = 1, 1000000
@@ -111,7 +108,6 @@ type options struct {
 	ThrottleFreeAttempts     int           `config:"throttle-free-attempts"`
 	ThrottleMaxDelay         time.Duration `config:"throttle-max-delay"`
 	ThrottleDecay            time.Duration `config:"throttle-decay"`
-	SecretRetention          time.Duration `config:"secret-retention"`
 	ReservedUsernames        string        `config:"reserved-usernames"`
 }
 
@@ -131,7 +127,6 @@ var defaults = options{
 	ThrottleFreeAttempts:     5,
 	ThrottleMaxDelay:         15 * time.Minute,
 	ThrottleDecay:            time.Hour,
-	SecretRetention:          720 * time.Hour,
 	ReservedUsernames:        "[]",
 }
 
@@ -172,8 +167,6 @@ func freeAttemptsInDomain(n int) bool { return n >= minThrottleFree && n <= maxT
 func maxDelayInDomain(d time.Duration) bool { return d >= minThrottleDelay && d <= maxThrottleDelay }
 
 func decayInDomain(d time.Duration) bool { return d >= minThrottleDecay && d <= maxThrottleDecay }
-
-func retentionInDomain(d time.Duration) bool { return d >= minRetention && d <= maxRetention }
 
 type resolved struct {
 	concurrency       int
@@ -300,11 +293,6 @@ func settingsSchema() settings.Schema {
 					"failures earned is over, before its count returns to zero",
 				Domain: settings.DomainOf("durations from "+minThrottleDecay.String()+" to "+
 					maxThrottleDecay.String(), decayInDomain),
-			},
-			retentionKey: {
-				Description: "how long the row of a service secret is kept after it expired or was revoked",
-				Domain: settings.DomainOf("durations from "+minRetention.String()+" to "+
-					maxRetention.String(), retentionInDomain),
 			},
 			reservedKey: {
 				Description: "the usernames a deployment additionally keeps for the system, as a JSON " +

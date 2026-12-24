@@ -294,7 +294,7 @@ func TestTheStoreFindsOnlyLiveBrowserRows(t *testing.T) {
 		}
 
 		tokenRow := f.create(newToken1(alice))
-		sid, err := f.p.ForCredential(ctx, alice, "cred-1", nil)
+		sid, err := f.p.ForCredential(ctx, alice, "cred-1", nil, "acme")
 		noErr(t, err)
 		for _, id := range []authn.SessionID{tokenRow.ID, sid} {
 			noErr(t, f.p.handle.Exec("UPDATE "+tableName+" SET token_hash = ? WHERE id = ?", storeKey("planted-"+string(id)), string(id)).Error)

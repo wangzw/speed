@@ -119,10 +119,6 @@ func (h lockObservingHook) AccountDeleted(context.Context, authn.AccountID) erro
 	return nil
 }
 
-func (lockObservingHook) ServiceSecretRevoked(context.Context, authn.AccountID, string) error {
-	return nil
-}
-
 func (h *harness) accountStatus(t *testing.T, id authn.AccountID) int16 {
 	t.Helper()
 	var row accountRow

@@ -325,7 +325,7 @@ func TestAServiceSessionLastsAsLongAsItsSecret(t *testing.T) {
 		start := f.clock.Now()
 		expires := start.Add(90 * 24 * time.Hour)
 
-		id, err := f.p.ForCredential(ctx, alice, "cred-a", &expires)
+		id, err := f.p.ForCredential(ctx, alice, "cred-a", &expires, "acme")
 		noErr(t, err)
 		for _, advance := range []time.Duration{time.Hour, 24 * time.Hour, 60 * 24 * time.Hour} {
 			f.clock.Advance(advance)
@@ -339,7 +339,7 @@ func TestAServiceSessionLastsAsLongAsItsSecret(t *testing.T) {
 		}
 
 		renewed := f.clock.Now().Add(30 * 24 * time.Hour)
-		again, err := f.p.ForCredential(ctx, alice, "cred-a", &renewed)
+		again, err := f.p.ForCredential(ctx, alice, "cred-a", &renewed, "acme")
 		noErr(t, err)
 		if again != id {
 			t.Errorf("ForCredential returned %s for the secret that has %s", again, id)
@@ -348,7 +348,7 @@ func TestAServiceSessionLastsAsLongAsItsSecret(t *testing.T) {
 			t.Error("the session is not renewed to the secret's new expiry")
 		}
 
-		forever, err := f.p.ForCredential(ctx, alice, "cred-b", nil)
+		forever, err := f.p.ForCredential(ctx, alice, "cred-b", nil, "acme")
 		noErr(t, err)
 		if f.row(forever).ExpiresAt.Valid {
 			t.Error("the session of a secret without an expiry has one")
@@ -407,7 +407,7 @@ func TestForCredentialIsOneRowUnderConcurrentFirstCalls(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				ids[i], errs[i] = f.p.ForCredential(context.Background(), alice, "cred-race", nil)
+				ids[i], errs[i] = f.p.ForCredential(context.Background(), alice, "cred-race", nil, "acme")
 			}()
 		}
 		close(start)
@@ -432,13 +432,13 @@ func TestForCredentialRefusesARevokedRowAndDoesNotRevive(t *testing.T) {
 		f := newFixture(t, d)
 		f.accounts.add(alice, nil)
 		ctx := context.Background()
-		id, err := f.p.ForCredential(ctx, alice, "cred-r", nil)
+		id, err := f.p.ForCredential(ctx, alice, "cred-r", nil, "acme")
 		noErr(t, err)
 		noErr(t, f.p.RevokeCredential(ctx, "cred-r", authn.ReasonAdmin))
 		noErr(t, f.p.RevokeCredential(ctx, "cred-r", authn.ReasonAdmin))
 		noErr(t, f.p.RevokeCredential(ctx, "never-made", authn.ReasonAdmin))
 
-		if _, err := f.p.ForCredential(ctx, alice, "cred-r", nil); !errors.Is(err, authn.ErrSessionRevoked) {
+		if _, err := f.p.ForCredential(ctx, alice, "cred-r", nil, "acme"); !errors.Is(err, authn.ErrSessionRevoked) {
 			t.Fatalf("ForCredential on a revoked row = %v, want ErrSessionRevoked", err)
 		}
 		row := f.row(id)
@@ -461,7 +461,7 @@ func TestAServiceClientIsRestoredAfterTheAccountIsDisabledAndEnabled(t *testing.
 		f := newFixture(t, d)
 		f.accounts.add(alice, nil)
 		ctx := context.Background()
-		id, err := f.p.ForCredential(ctx, alice, "cred-d", nil)
+		id, err := f.p.ForCredential(ctx, alice, "cred-d", nil, "acme")
 		noErr(t, err)
 		created := f.row(id).CreatedAt
 
@@ -480,7 +480,7 @@ func TestAServiceClientIsRestoredAfterTheAccountIsDisabledAndEnabled(t *testing.
 			t.Fatal("disabling the account revoked a service session, which only the secret ends")
 		}
 
-		again, err := f.p.ForCredential(ctx, alice, "cred-d", nil)
+		again, err := f.p.ForCredential(ctx, alice, "cred-d", nil, "acme")
 		noErr(t, err)
 		if again != id {
 			t.Errorf("ForCredential returned %s, want the row %s", again, id)
@@ -501,7 +501,7 @@ func TestForCredentialRefusesWhatItCannotAnswerFor(t *testing.T) {
 	f.accounts.add(alice, nil)
 	f.accounts.add(bob, nil)
 	ctx := context.Background()
-	if _, err := f.p.ForCredential(ctx, alice, "cred-x", nil); err != nil {
+	if _, err := f.p.ForCredential(ctx, alice, "cred-x", nil, "acme"); err != nil {
 		t.Fatal(err)
 	}
 	for name, c := range map[string]struct {
@@ -514,14 +514,102 @@ func TestForCredentialRefusesWhatItCannotAnswerFor(t *testing.T) {
 		"a static account":         {"static.root", "cred-y", authn.ErrInvalidArgument},
 		"an account that is gone":  {"acct-gone", "cred-z", authn.ErrAccountNotFound},
 	} {
-		if _, err := f.p.ForCredential(ctx, c.account, c.cred, nil); !errors.Is(err, c.want) {
+		if _, err := f.p.ForCredential(ctx, c.account, c.cred, nil, "acme"); !errors.Is(err, c.want) {
 			t.Errorf("%s: ForCredential = %v, want %v", name, err, c.want)
 		}
 	}
 	f.accounts.failWith(errors.New("account store down"))
-	if _, err := f.p.ForCredential(ctx, alice, "cred-x", nil); !errors.Is(err, authn.ErrUnavailable) {
+	if _, err := f.p.ForCredential(ctx, alice, "cred-x", nil, "acme"); !errors.Is(err, authn.ErrUnavailable) {
 		t.Errorf("ForCredential with the account store down = %v, want ErrUnavailable", err)
 	}
+}
+
+// TestForCredentialRequiresAndCarriesTheBoundTenant checks the bound tenant of a
+// service session: required, stored in the row, checked against an existing row,
+// and read without a write when nothing changes.
+func TestForCredentialRequiresAndCarriesTheBoundTenant(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, d dialectCase) {
+		f := newFixture(t, d)
+		f.accounts.add(alice, nil)
+		ctx := context.Background()
+
+		if _, err := f.p.ForCredential(ctx, alice, "cred-t", nil, ""); !errors.Is(err, authn.ErrInvalidArgument) {
+			t.Fatalf("ForCredential with an empty bound tenant = %v, want ErrInvalidArgument", err)
+		}
+		if n := f.count(alice); n != 0 {
+			t.Fatalf("the refused call left %d row(s), want none", n)
+		}
+
+		id, err := f.p.ForCredential(ctx, alice, "cred-t", nil, "acme")
+		noErr(t, err)
+		if got := f.status(id).BoundTenant; got != "acme" {
+			t.Errorf("the new session's bound tenant = %q, want acme", got)
+		}
+
+		if _, err = f.p.ForCredential(ctx, alice, "cred-t", nil, "beta"); !errors.Is(err, authn.ErrInvalidArgument) {
+			t.Errorf("ForCredential with another bound tenant = %v, want ErrInvalidArgument", err)
+		}
+		if got := f.status(id).BoundTenant; got != "acme" {
+			t.Errorf("the refused call changed the bound tenant to %q", got)
+		}
+
+		f.sql.reset()
+		again, err := f.p.ForCredential(ctx, alice, "cred-t", nil, "acme")
+		noErr(t, err)
+		if again != id {
+			t.Errorf("ForCredential returned %s, want the existing row %s", again, id)
+		}
+		if n := f.sql.count("INSERT"); n != 0 {
+			t.Errorf("an unchanged ForCredential wrote %d INSERT statement(s)", n)
+		}
+		if n := f.sql.count("UPDATE"); n != 0 {
+			t.Errorf("an unchanged ForCredential wrote %d UPDATE statement(s)", n)
+		}
+
+		noErr(t, f.p.RevokeCredential(ctx, "cred-t", authn.ReasonAdmin))
+		if _, err := f.p.ForCredential(ctx, alice, "cred-t", nil, "acme"); !errors.Is(err, authn.ErrSessionRevoked) {
+			t.Errorf("ForCredential on a revoked row = %v, want ErrSessionRevoked", err)
+		}
+	})
+}
+
+// TestForCredentialWithAnExpiryWritesNothingWhenNothingChanges checks that a
+// repeated ForCredential with the same non-nil expiry only reads, and that the
+// expiry compares at microsecond precision.
+func TestForCredentialWithAnExpiryWritesNothingWhenNothingChanges(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, d dialectCase) {
+		f := newFixture(t, d)
+		f.accounts.add(alice, nil)
+		ctx := context.Background()
+		expires := f.clock.Now().Add(time.Hour).Add(500 * time.Nanosecond)
+
+		id, err := f.p.ForCredential(ctx, alice, "cred-exp", &expires, "acme")
+		noErr(t, err)
+
+		f.sql.reset()
+		again, err := f.p.ForCredential(ctx, alice, "cred-exp", &expires, "acme")
+		noErr(t, err)
+		if again != id {
+			t.Errorf("ForCredential returned %s, want the existing row %s", again, id)
+		}
+		if n := f.sql.count("INSERT"); n != 0 {
+			t.Errorf("an unchanged ForCredential wrote %d INSERT statement(s)", n)
+		}
+		if n := f.sql.count("UPDATE"); n != 0 {
+			t.Errorf("an unchanged ForCredential wrote %d UPDATE statement(s)", n)
+		}
+
+		sameMicro := expires.Add(400 * time.Nanosecond)
+		f.sql.reset()
+		again, err = f.p.ForCredential(ctx, alice, "cred-exp", &sameMicro, "acme")
+		noErr(t, err)
+		if again != id {
+			t.Errorf("ForCredential returned %s, want the existing row %s", again, id)
+		}
+		if n := f.sql.count("UPDATE"); n != 0 {
+			t.Errorf("an expiry differing below a microsecond wrote %d UPDATE statement(s)", n)
+		}
+	})
 }
 
 // TestRevokeAccountKeepsTheExceptionAndLeavesServiceSessions checks that
@@ -535,7 +623,7 @@ func TestRevokeAccountKeepsTheExceptionAndLeavesServiceSessions(t *testing.T) {
 		keep := f.create(newBrowser(alice))
 		other := f.create(newBrowser(alice))
 		tok := f.create(newToken1(alice))
-		svc, err := f.p.ForCredential(ctx, alice, "cred-ra", nil)
+		svc, err := f.p.ForCredential(ctx, alice, "cred-ra", nil, "acme")
 		noErr(t, err)
 		bobs := f.create(newBrowser(bob))
 
@@ -596,7 +684,7 @@ func TestRevocableSessionsIsTheSetRevokeAccountEnds(t *testing.T) {
 			f.clock.Now().Add(-time.Second).UTC(), string(expired.ID))
 		alreadyRevoked := f.create(newBrowser(alice))
 		noErr(t, f.p.Revoke(ctx, alreadyRevoked.ID, authn.ReasonSelf))
-		svc, err := f.p.ForCredential(ctx, alice, "cred-ra", nil)
+		svc, err := f.p.ForCredential(ctx, alice, "cred-ra", nil, "acme")
 		noErr(t, err)
 		bobs := f.create(newBrowser(bob))
 
@@ -723,7 +811,7 @@ func TestEvictionRevokesTheLeastRecentlyUsed(t *testing.T) {
 			t.Errorf("payload = %+v", payload)
 		}
 
-		_, err := f.p.ForCredential(ctx, alice, "cred-e", nil)
+		_, err := f.p.ForCredential(ctx, alice, "cred-e", nil, "acme")
 		noErr(t, err)
 		f.create(newToken1(alice))
 		if live, err := f.p.List(ctx, alice); err != nil || len(live) != 2 {
@@ -776,7 +864,7 @@ func TestRotateHasNothingToDoForTheOtherKinds(t *testing.T) {
 	f.accounts.add(alice, nil)
 	ctx := context.Background()
 	tok := f.create(newToken1(alice))
-	svc, err := f.p.ForCredential(ctx, alice, "cred-rot", nil)
+	svc, err := f.p.ForCredential(ctx, alice, "cred-rot", nil, "acme")
 	noErr(t, err)
 	for _, id := range []authn.SessionID{tok.ID, svc} {
 		before := f.row(id)
@@ -855,7 +943,7 @@ func TestElevateOnATokenSessionKeepsNoToken(t *testing.T) {
 	if st := f.status(tok.ID); st.Assurance != authn.AssuranceMulti {
 		t.Errorf("the level after the step-up is %v", st.Assurance)
 	}
-	svc, err := f.p.ForCredential(ctx, alice, "cred-el", nil)
+	svc, err := f.p.ForCredential(ctx, alice, "cred-el", nil, "acme")
 	noErr(t, err)
 	if _, err := f.p.Elevate(ctx, svc, authn.Elevation{
 		Methods: []authn.Method{authn.MethodPassword}, Assurance: authn.AssuranceSingle, AuthTime: epoch,
@@ -924,7 +1012,7 @@ func TestGetAndListSayWhichSessionsAreThere(t *testing.T) {
 		tok := f.create(newToken1(alice))
 		revoked := f.create(newBrowser(alice))
 		noErr(t, f.p.Revoke(ctx, revoked.ID, authn.ReasonSelf))
-		_, err := f.p.ForCredential(ctx, alice, "cred-l", nil)
+		_, err := f.p.ForCredential(ctx, alice, "cred-l", nil, "acme")
 		noErr(t, err)
 		f.create(newBrowser(bob))
 		f.exec("UPDATE "+tableName+" SET expires_at = ? WHERE id = ?", f.clock.Now().Add(-time.Second).UTC(), string(live.ID))

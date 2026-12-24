@@ -805,7 +805,7 @@ type Provisioner interface {
 | 测试构造口 `authntest` | 已实现 | `pkg/authn/authntest`；`pkg/authn/deps_test.go`；`pkg/authn/gate/exitcheck_parity_test.go` `TestAuthntestAndTheExitCheckAgreeOnEveryShapeAndBound` |
 | 挂路由口 `authn.mount` 与 `mount.Mounter` | 已实现 | `pkg/authn/mount/mount.go` `Module`；`pkg/authn/internal/mount/mount.go` `Mounter`；`pkg/authn/internal/mount/mounttest/mounttest.go` |
 | 账户存储 `authn.account` | 部分实现 | `pkg/authn/account/account.go` `Module` |
-| 账户存储对服务账户的约束：建户时写下唯一的成员关系，此后成员关系不可写，租户删除时连带写成墓碑；不持有服务密钥 | 未实现 | |
+| 账户存储对服务账户的约束：建户时写下唯一的成员关系，此后成员关系不可写，租户删除时连带写成墓碑；不持有服务密钥 | 部分实现 | `pkg/authn/account/admin.go` `(*product).Create`、`planCreate`；`pkg/authn/account/memberships.go` `writeNewAccountMembershipTx`；`pkg/authn/account/rows.go` `tables`；`pkg/authn/account/sweep.go`；`pkg/authn/account/config.go` `settingsSchema`；`pkg/authn/account/secrets_test.go` `TestTheAccountSurfaceKeepsNoServiceSecrets`、`TestCreateServiceAccountRefusesWhatItAdmitsNot` |
 | 登录会话 `authn.session` | 已实现 | `pkg/authn/session/session.go` `Module` |
 | 访问令牌与刷新令牌 `authn.token` | 已实现 | `pkg/authn/token/module.go` `Module` |
 | `authn.token` 的内建 grant 只有 `refresh_token`，客户端认证交给登记的 grant 处理器；`bearer` 凭据的前缀登记点 `bearer.Registrar` 与前缀转交 | 部分实现 | `pkg/authn/internal/bearer/bearer.go` `Registrar`；`pkg/authn/token/prefixes.go` `HandlePrefix`、`prefixHandler`；`pkg/authn/token/verify.go` `(*product).Verify`、`verifyPresented` |

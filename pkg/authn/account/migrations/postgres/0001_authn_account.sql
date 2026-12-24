@@ -1,6 +1,6 @@
 -- The account store: accounts, the identifiers they are found by, their
--- external identities, their tenant memberships, their password credentials,
--- the secrets of service accounts and the failure back-off.
+-- external identities, their tenant memberships, their password credentials and
+-- the failure back-off.
 --
 -- No table has a foreign key and none embeds the tenant model. A column that
 -- names an account is only a column, and the writer of a row keeps it whole in
@@ -74,19 +74,6 @@ CREATE TABLE IF NOT EXISTS authn_password_credentials (
     changed_at  TIMESTAMPTZ NOT NULL,
     must_change BOOLEAN     NOT NULL DEFAULT FALSE
 );
-
-CREATE TABLE IF NOT EXISTS authn_service_secrets (
-    id           TEXT        NOT NULL PRIMARY KEY,
-    account_id   TEXT        NOT NULL,
-    secret_hash  TEXT        NOT NULL UNIQUE,
-    label        TEXT        NOT NULL DEFAULT '',
-    created_at   TIMESTAMPTZ NOT NULL,
-    expires_at   TIMESTAMPTZ NULL,
-    revoked_at   TIMESTAMPTZ NULL,
-    last_used_at TIMESTAMPTZ NULL
-);
-
-CREATE INDEX IF NOT EXISTS authn_service_secrets_account ON authn_service_secrets (account_id);
 
 CREATE TABLE IF NOT EXISTS authn_throttles (
     scope            TEXT        NOT NULL,

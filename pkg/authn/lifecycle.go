@@ -39,6 +39,4 @@ type AccountLifecycle interface {
 	// AccountDeleted erases what the module holds for the account: its session
 	// rows, its factors and their subordinate data, its SMS challenge rows.
 	AccountDeleted(ctx context.Context, id AccountID) error
-	// ServiceSecretRevoked revokes the service session of the revoked secret.
-	ServiceSecretRevoked(ctx context.Context, id AccountID, credentialID string) error
 }

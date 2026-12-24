@@ -264,10 +264,6 @@ func (h *recordingHook) AccountDeleted(_ context.Context, id authn.AccountID) er
 	return h.record("deleted:" + id.String())
 }
 
-func (h *recordingHook) ServiceSecretRevoked(_ context.Context, id authn.AccountID, credential string) error {
-	return h.record("revoked:" + id.String() + ":" + credential)
-}
-
 func (h *recordingHook) reset() {
 	h.mu.Lock()
 	defer h.mu.Unlock()

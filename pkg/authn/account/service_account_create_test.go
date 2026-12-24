@@ -39,16 +39,17 @@ func TestServiceAccountCreationRefusesUserOnlyFields(t *testing.T) {
 	}
 }
 
-// TestServiceAccountCreationAcceptsAUsername checks that a service account created with only a
-// username is created with its username identifier row.
-func TestServiceAccountCreationAcceptsAUsername(t *testing.T) {
+// TestServiceAccountCreationWritesNoIdentifier checks that an accepted service account writes its account
+// and membership rows only, with no identifier or contact row.
+func TestServiceAccountCreationWritesNoIdentifier(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, h *harness) {
 		ctx := context.Background()
 		created, err := h.p.Create(ctx, authn.CreateAccount{
-			Kind: authn.KindService, Username: "svc-probe", Via: "admin",
+			Kind: authn.KindService, Via: "admin",
+			Membership: &authn.Membership{Tenant: "acme", Active: true, Source: "admin"},
 		})
 		if err != nil {
-			t.Fatalf("creating a service account with a username: %v", err)
+			t.Fatalf("creating a service account: %v", err)
 		}
 		if created.Kind != authn.KindService {
 			t.Errorf("the created account is %+v, want a service account", created)
@@ -56,19 +57,14 @@ func TestServiceAccountCreationAcceptsAUsername(t *testing.T) {
 		if n := h.count(tableAccounts, ""); n != 1 {
 			t.Errorf("the created account left %d account row(s), want 1", n)
 		}
-		if n := h.count(tableIdentifiers, ""); n != 1 {
-			t.Errorf("the created account left %d identifier row(s), want 1", n)
+		if n := h.count(tableIdentifiers, ""); n != 0 {
+			t.Errorf("the created account left %d identifier row(s), want none", n)
 		}
 		if n := h.count(tablePending, ""); n != 0 {
 			t.Errorf("the created account left %d contact row(s), want none", n)
 		}
-		identifiers, err := h.p.Identifiers(ctx, created.ID)
-		if err != nil {
-			t.Fatalf("listing the identifiers: %v", err)
-		}
-		if len(identifiers) != 1 || identifiers[0].Kind != authn.IdentifierUsername ||
-			identifiers[0].Value != "svc-probe" || !identifiers[0].SignIn {
-			t.Errorf("the identifiers = %+v, want one sign-in username svc-probe", identifiers)
+		if n := h.count(tableMemberships, ""); n != 1 {
+			t.Errorf("the created account left %d membership row(s), want 1", n)
 		}
 	})
 }

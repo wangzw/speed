@@ -15,13 +15,12 @@ const (
 	tableExternals   = "authn_external_identities"
 	tableMemberships = "authn_memberships"
 	tableCredentials = "authn_password_credentials"
-	tableServiceKeys = "authn_service_secrets"
 	tableThrottles   = "authn_throttles"
 )
 
 var tables = []string{
 	tableAccounts, tableIdentifiers, tablePending, tableExternals, tableMemberships,
-	tableCredentials, tableServiceKeys, tableThrottles,
+	tableCredentials, tableThrottles,
 }
 
 type accountRow struct {
@@ -97,19 +96,6 @@ type membershipRow struct {
 }
 
 func (membershipRow) TableName() string { return tableMemberships }
-
-type secretRow struct {
-	ID         string     `gorm:"column:id;primaryKey"`
-	AccountID  string     `gorm:"column:account_id"`
-	SecretHash string     `gorm:"column:secret_hash"`
-	Label      string     `gorm:"column:label"`
-	CreatedAt  time.Time  `gorm:"column:created_at;autoCreateTime:false"`
-	ExpiresAt  *time.Time `gorm:"column:expires_at"`
-	RevokedAt  *time.Time `gorm:"column:revoked_at"`
-	LastUsedAt *time.Time `gorm:"column:last_used_at"`
-}
-
-func (secretRow) TableName() string { return tableServiceKeys }
 
 const (
 	statusDisabled int16 = 0
