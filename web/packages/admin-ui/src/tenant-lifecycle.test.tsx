@@ -1325,3 +1325,111 @@ describe('tenant detail lifecycle', () => {
     ).toHaveFocus()
   })
 })
+
+describe('the platform owner-transfer selector and refusal', () => {
+  const acme = tenantFixture({
+    name: 'acme',
+    display_name: 'Acme',
+    status: 'active',
+  })
+
+  it('offers only user accounts to the platform account path', async () => {
+    const user = userEvent.setup()
+    const calls: Array<{ readonly kind?: string }> = []
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenants: () => Promise.resolve([acme]),
+        listAccounts: (params) => {
+          calls.push(params ?? {})
+          const accounts = [
+            accountFixture({ id: 'acc-user', display_name: 'Bob' }),
+            accountFixture({
+              id: 'acc-service',
+              kind: 'service',
+              display_name: 'Build agent',
+              identifiers: [],
+            }),
+          ]
+          return Promise.resolve({
+            accounts:
+              params?.kind === 'user'
+                ? accounts.filter((entry) => entry.kind === 'user')
+                : accounts,
+            next_cursor: '',
+          })
+        },
+      }),
+    )
+    attachPermissions({ system: ['tenant.manage'] })
+    renderWithProviders(<TenantRosterPage />, { operations })
+    await screen.findByText('Acme')
+
+    await user.click(
+      screen.getByRole('button', {
+        name: text(zhCN.tenantLifecycle.transferAria, { name: 'acme' }),
+      }),
+    )
+    const dialog = await screen.findByRole('dialog')
+    const combobox = within(dialog).getByRole('combobox', {
+      name: zhCN.tenantLifecycle.transfer.accountLabel,
+    })
+    await user.click(combobox)
+    await user.type(combobox, 'B')
+    expect(
+      await screen.findByRole('option', { name: 'Bob' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('option', { name: 'Build agent' }),
+    ).not.toBeInTheDocument()
+    expect(calls.length).toBeGreaterThan(0)
+    for (const params of calls) {
+      expect(params.kind).toBe('user')
+    }
+  })
+
+  it('renders the owner-not-user refusal ahead of the generic 409 text', async () => {
+    const user = userEvent.setup()
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenants: () => Promise.resolve([acme]),
+        listAccounts: () =>
+          Promise.resolve({
+            accounts: [accountFixture({ id: 'acc-9', display_name: 'Bob' })],
+            next_cursor: '',
+          }),
+        requestTenantOwner: () =>
+          Promise.reject({
+            status: 409,
+            code: 'tenant.owner_not_user',
+          }),
+      }),
+    )
+    attachPermissions({ system: ['tenant.manage'] })
+    renderWithProviders(<TenantRosterPage />, { operations })
+    await screen.findByText('Acme')
+
+    await user.click(
+      screen.getByRole('button', {
+        name: text(zhCN.tenantLifecycle.transferAria, { name: 'acme' }),
+      }),
+    )
+    const dialog = await screen.findByRole('dialog')
+    await chooseAccount(
+      user,
+      zhCN.tenantLifecycle.transfer.accountLabel,
+      'Bob',
+      'Bob',
+    )
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: zhCN.tenantLifecycle.transfer.submit,
+      }),
+    )
+    await confirmTwice(user, zhCN.tenantLifecycle.transfer.confirmLabel)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(zhCN.errors.tenant.owner_not_user)
+    expect(alert).not.toHaveTextContent(
+      zhCN.tenantLifecycle.transfer.failedConflict,
+    )
+  })
+})

@@ -192,3 +192,45 @@ describe('admin-ui error text', () => {
     }
   })
 })
+
+describe('service-account refusal texts', () => {
+  const CODES = [
+    'authn.service_account_membership',
+    'authn.secret_escalation',
+    'authn.secret_expiry_required',
+    'authn.secret_expiry_too_long',
+    'authn.service_account_no_login',
+    'tenant.owner_not_user',
+  ] as const
+
+  for (const language of ['zh-CN', 'en-US']) {
+    it(`renders each refusal with its own leaf in ${language}`, () => {
+      const i18n = createAdminUiI18n(language)
+      const { result } = renderHook(() => useAdminUiErrorText(), {
+        wrapper: ({ children }: { readonly children: ReactNode }) =>
+          createElement(I18nextProvider, { i18n }, children),
+      })
+      const bundle = adminUiResources[language] as {
+        errors: {
+          unknown: string
+          authn: Record<string, string>
+          tenant: Record<string, string>
+        }
+      }
+      const texts = CODES.map((code) => {
+        const [module, leaf] = code.split('.') as [
+          'authn' | 'tenant',
+          string,
+        ]
+        const expected = bundle.errors[module][leaf]
+        expect(expected, `${code} in ${language}`).toBeTypeOf('string')
+        const shown = result.current(code)
+        expect(shown, code).toBe(expected)
+        expect(shown, code).not.toBe(bundle.errors.unknown)
+        expect(shown, code).not.toContain(code)
+        return shown
+      })
+      expect(new Set(texts).size).toBe(CODES.length)
+    })
+  }
+})

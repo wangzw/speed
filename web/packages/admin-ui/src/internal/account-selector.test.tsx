@@ -252,3 +252,108 @@ describe('AccountSelector', () => {
     await expectNoAxeViolations()
   })
 })
+
+describe('AccountSelector account-kind filter', () => {
+  it('leaves the account searches unfiltered when no kind is given', async () => {
+    const user = userEvent.setup()
+    const listAccounts = vi.fn(
+      (params?: { readonly kind?: string }) => {
+        void params
+        return Promise.resolve({ accounts: [account()], next_cursor: '' })
+      },
+    )
+    const operations = createAdminOperations(makeAdminBackend({ listAccounts }))
+    renderWithProviders(<Harness onChoose={() => {}} />, { operations })
+    await user.type(screen.getByLabelText(ACCOUNT_LABEL), 'Ada')
+    await waitForCondition(() => expect(listAccounts).toHaveBeenCalled())
+    for (const [params] of listAccounts.mock.calls) {
+      expect(params).not.toHaveProperty('kind')
+    }
+  })
+
+  it('carries the user kind on every read and offers no service account', async () => {
+    const user = userEvent.setup()
+    const userAccount = account({ id: 'acc-user', display_name: 'Ada' })
+    const serviceAccount = account({
+      id: 'acc-service',
+      kind: 'service',
+      display_name: 'Build agent',
+      identifiers: [],
+    })
+    const listAccounts = vi.fn(
+      (params?: { readonly kind?: string }) =>
+        Promise.resolve({
+          accounts:
+            params?.kind === 'user'
+              ? [userAccount]
+              : [userAccount, serviceAccount],
+          next_cursor: '',
+        }),
+    )
+    const operations = createAdminOperations(makeAdminBackend({ listAccounts }))
+    function KindHarness() {
+      const [value, setValue] = useState<AdminAccount | null>(null)
+      return (
+        <AccountSelector
+          label={ACCOUNT_LABEL}
+          value={value}
+          onChange={setValue}
+          accountKind="user"
+        />
+      )
+    }
+    renderWithProviders(<KindHarness />, { operations })
+    await user.type(screen.getByLabelText(ACCOUNT_LABEL), 'Ada')
+    expect(
+      await screen.findByRole('option', { name: 'Ada (ada)' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('option', { name: 'Build agent' }),
+    ).not.toBeInTheDocument()
+    expect(listAccounts).toHaveBeenCalled()
+    for (const [params] of listAccounts.mock.calls) {
+      expect(params?.kind).toBe('user')
+    }
+  })
+})
+
+
+describe('AccountSelector account-kind filter on a phone-shaped search', () => {
+  it('carries the user kind on the phone identifier read as well', async () => {
+    const user = userEvent.setup()
+    const listAccounts = vi.fn(
+      (params?: { readonly kind?: string; readonly identifier_kind?: string }) =>
+        Promise.resolve({
+          accounts:
+            params === undefined
+              ? []
+              : [account({ id: 'acc-user', display_name: 'Ada' })],
+          next_cursor: '',
+        }),
+    )
+    const operations = createAdminOperations(makeAdminBackend({ listAccounts }))
+    function KindHarness() {
+      const [value, setValue] = useState<AdminAccount | null>(null)
+      return (
+        <AccountSelector
+          label={ACCOUNT_LABEL}
+          value={value}
+          onChange={setValue}
+          accountKind="user"
+        />
+      )
+    }
+    renderWithProviders(<KindHarness />, { operations })
+    await user.type(screen.getByLabelText(ACCOUNT_LABEL), '+15550100')
+    await waitForCondition(() =>
+      expect(
+        listAccounts.mock.calls.some(
+          ([params]) => params?.identifier_kind === 'phone',
+        ),
+      ).toBe(true),
+    )
+    for (const [params] of listAccounts.mock.calls) {
+      expect(params?.kind).toBe('user')
+    }
+  })
+})
