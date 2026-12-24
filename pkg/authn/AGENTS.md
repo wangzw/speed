@@ -8,6 +8,7 @@ credential backend, whose subject table comes from configuration,
 access level the gateway applies to each, the modules of the identity system —
 `pkg/authn/account`, `pkg/authn/session`, `pkg/authn/mfa`, `pkg/authn/token`,
 `pkg/authn/workload`, `pkg/authn/sso`, `pkg/authn/impersonation`, `pkg/authn/admin`,
+`pkg/authn/serviceaccount`, the service-account module's surface declarations,
 the login methods
 under `pkg/authn/login` and `pkg/authn/emailcode`, the optional channel that
 renders a self-service email verification code into a `pkg/mail` message —

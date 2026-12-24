@@ -90,7 +90,7 @@ type ServiceAccounts interface {
 
 ### 管理路由
 
-两组路由的处理器相同，差别只在管理哪个租户与询问的动作。平台组不带租户路径段，管理承载平台域的 `system` 租户；租户组管理路径里的租户。下文把一组路由管理的那个租户称作本组的租户。询问 `Decider` 时 `Decision.Tenant` 恒为本组租户的标识，在询问之前确定（[ADR-authn-decision-seam](../../../adr/adr-authn-decision-seam.md)）。`动作` 列是询问 `Decider` 的 `Action`，写常量值去掉 `authn.` 前缀的部分。
+两组路由的处理器相同，差别只在管理哪个租户与询问的动作。平台组不带租户路径段，管理承载平台域的 `system` 租户；租户组管理路径里的租户。`system` 租户的标识取根包常量 `authn.SystemTenant`，宿主用测试核对它与租户模块的系统租户标识相等。下文把一组路由管理的那个租户称作本组的租户。询问 `Decider` 时 `Decision.Tenant` 恒为本组租户的标识，在询问之前确定（[ADR-authn-decision-seam](../../../adr/adr-authn-decision-seam.md)）。`动作` 列是询问 `Decider` 的 `Action`，写常量值去掉 `authn.` 前缀的部分。
 
 | 组 | 方法与路径 | 平台组的动作 | 租户组的动作 | 说明 |
 |---|---|---|---|---|
@@ -388,11 +388,11 @@ CREATE INDEX authn_service_secrets_account ON authn_service_secrets (account_id)
 
 | 能力 | 状态 | 代码 |
 |---|---|---|
-| 模块登记、`ServiceAccounts` 与特性 `authn.serviceaccount` | 未实现 | |
+| 模块登记、`ServiceAccounts` 与特性 `authn.serviceaccount` | 部分实现 | `pkg/authn/serviceaccount/serviceaccount.go` `ModuleName`、`Module`；`pkg/authn/serviceaccount/serviceaccount_test.go` `TestTheDescriptorDeclaresTheSurfaceWithoutProvidingAnything`；`pkg/authn/serviceaccount/openapi_generated_test.go` `TestTheFragmentIsGeneratedFromTheDeclarations`；`pkg/authn/serviceaccount/openapi/serviceaccount.json`、`serviceaccount.tenants.json` |
 | 服务密钥的表、签发、列出、撤销与清扫 | 未实现 | |
 | `client_credentials` 的处理与 `authn.secret.exchange` 审计 | 未实现 | |
 | 直接出示的校验 | 未实现 | |
-| 平台组与租户组的管理路由 | 未实现 | |
+| 平台组与租户组的管理路由 | 部分实现 | `pkg/authn/serviceaccount/operations.go` `platformOperations`、`tenantOperations`；`pkg/authn/serviceaccount/views.go` `AuthnServiceAccount`、`AuthnServiceAccountSecret`、`AuthnServiceAccountSecretIssued`；`pkg/authn/serviceaccount/openapi/serviceaccount.json`、`serviceaccount.tenants.json` |
 | 签发的防提权判定 `ServiceSecretPolicy` | 未实现 | |
 | 配置 `secret-uses` 与设置 `secret-max-ttl`、`secret-retention` | 未实现 | |
 | 账户删除之后的密钥清理 | 未实现 | |
