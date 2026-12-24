@@ -282,6 +282,40 @@ describe('ServiceAccountsPage focus in Chromium', () => {
     })
   })
 
+  it('returns focus to the panel close control after the discard dialog closes', async () => {
+    await page.viewport(1280, 900)
+    await openPage()
+    const panel = await openDetail()
+    await userEvent.type(
+      within(panel).getByLabelText(zhCN.serviceAccounts.secrets.labelLabel),
+      'ci',
+    )
+    await userEvent.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.secrets.issue,
+      }),
+    )
+    await within(panel).findByText('one-time-secret-value')
+    const close = within(panel).getByRole('button', {
+      name: fill(zhCN.serviceAccounts.detail.closeAria, {
+        name: ACCOUNT.display_name,
+      }),
+    })
+    await userEvent.click(close)
+    const discard = await screen.findByRole('dialog', {
+      name: zhCN.serviceAccounts.secrets.discardTitle,
+    })
+    await userEvent.click(
+      within(discard).getByRole('button', { name: zhCN.common.cancel }),
+    )
+    await waitFor(() => {
+      expect(
+        close,
+        `focus after the discard dialog closed; document.activeElement is ${describeActiveElement()}`,
+      ).toHaveFocus()
+    })
+  })
+
   it('keeps focus on the delete button through its write after confirming twice', async () => {
     await page.viewport(1280, 900)
     const written = deferred<void>()
@@ -404,6 +438,85 @@ describe('ServiceAccountsPage focus in Chromium', () => {
       name: zhCN.serviceAccounts.status.submitDisabled,
     })
     await waitFor(() => expect(enable).toHaveFocus())
+  })
+
+  it('keeps focus on the issue control through its write', async () => {
+    await page.viewport(1280, 900)
+    const written = deferred<AdminServiceSecretIssued>()
+    await openPage({
+      createServiceSecret: () => written.promise,
+    })
+    const panel = await openDetail()
+    const issue = within(panel).getByRole('button', {
+      name: zhCN.serviceAccounts.secrets.issue,
+    })
+    await userEvent.click(issue)
+    await waitFor(() =>
+      expect(within(issue).getByRole('progressbar')).toBeInTheDocument(),
+    )
+    await nextFrame()
+    expect(issue).toHaveFocus()
+    written.resolve(
+      serviceSecretFixture({
+        id: 'secret-1',
+        label: 'ci',
+        issued_by_name: undefined,
+        issued_by_username: undefined,
+        secret: 'one-time',
+      }),
+    )
+    await waitFor(() =>
+      expect(within(issue).queryByRole('progressbar')).not.toBeInTheDocument(),
+    )
+    await waitFor(() => expect(issue).toHaveFocus())
+  })
+
+  it('keeps focus on the revoke control while busy and moves it to the next row when revoked', async () => {
+    await page.viewport(1280, 900)
+    let rows: AdminServiceSecret[] = [
+      { ...secretFixture(), id: 'sec-1', label: 'ci', status: 'active' },
+      { ...secretFixture(), id: 'sec-2', label: 'deploy', status: 'active' },
+    ]
+    let resolveRevoke!: () => void
+    await openPage({
+      listServiceSecrets: () => Promise.resolve([...rows]),
+      revokeServiceSecret: () =>
+        new Promise<void>((resolve) => {
+          resolveRevoke = () => {
+            rows = rows.map((row) =>
+              row.id === 'sec-1' ? { ...row, status: 'revoked' } : row,
+            )
+            resolve()
+          }
+        }),
+    })
+    const panel = await openDetail()
+    const revokeCi = await within(panel).findByRole('button', {
+      name: fill(zhCN.serviceAccounts.secrets.revokeAria, { label: 'ci' }),
+    })
+    const revokeDeploy = within(panel).getByRole('button', {
+      name: fill(zhCN.serviceAccounts.secrets.revokeAria, { label: 'deploy' }),
+    })
+    await userEvent.click(revokeCi)
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.serviceAccounts.secrets.revokeTitle,
+    })
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
+    )
+    await waitFor(() =>
+      expect(within(revokeCi).getByRole('progressbar')).toBeInTheDocument(),
+    )
+    await waitFor(() => expect(revokeCi).toHaveFocus())
+    resolveRevoke()
+    await waitFor(() =>
+      expect(
+        within(panel).queryByRole('button', {
+          name: fill(zhCN.serviceAccounts.secrets.revokeAria, { label: 'ci' }),
+        }),
+      ).toBeNull(),
+    )
+    await waitFor(() => expect(revokeDeploy).toHaveFocus())
   })
 
 })
