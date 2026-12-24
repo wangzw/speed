@@ -1,9 +1,10 @@
 # pkg/authn/serviceaccount
 
 The optional service-account module `authn.serviceaccount`: building service
-accounts, issuing, listing and revoking their secrets, its lifecycle cleanup
-and sweep, its configuration and settings, and mounting the platform and tenant
-management routes.
+accounts, issuing, listing and revoking their secrets, serving the
+`client_credentials` exchange, its lifecycle cleanup and sweep, its
+configuration and settings, and mounting the platform and tenant management
+routes.
 
 ## What it delivers
 
@@ -50,6 +51,15 @@ management routes.
   context's tenant. Views are built field by field; the secret view never
   carries a secret value and absent issuer names follow the invitation view's
   rules.
+- `exchange.go` serves `grant.ClientCredentials` when `exchange` is accepted;
+  `serviceaccount.go`'s `registerHandlers` registers it during `Init`. It
+  authenticates against active secret rows in constant time, throttles by
+  presented `client_id` under `ScopeClient`, uses `Sessions.ForCredential` with
+  the owning tenant (re-reading the row to close the revocation race), issues a
+  `[client-secret]` single-factor token bound to that tenant, and writes
+  best-effort `authn.secret.exchange` audit rows for accepted exchanges and
+  refusal outcomes `success`, `invalid`, `throttled` and `revoked`; refusals
+  from an unavailable dependency write none.
 ## Boundaries
 
 - No package of this directory imports `pkg/tenant` or `pkg/authz`. The system
@@ -61,6 +71,9 @@ management routes.
 - The module owns only `authn_service_secrets`; account, membership and session
   rows stay in their own modules. `AccountLifecycle` other than
   `AccountDeleted` returns nil.
+- `authn.token` drops its built-in `client_credentials` grant; this module is
+  its only implementation. The token module accepts a service token only while
+  its sealed grant table holds this handler.
 
 ## Running it
 
@@ -76,5 +89,6 @@ Regenerate both fragments after changing the declarations:
 UPDATE_FRAGMENTS=1 go -C pkg test ./authn/serviceaccount -run TestTheFragmentIsGeneratedFromTheDeclarations
 ```
 
-`TestTheDescriptorDeclaresTheModuleSurface` holds the descriptor; `store_test.go`
-and `routes_test.go` hold the store, routes, settings and cleanup.
+`TestTheDescriptorDeclaresTheModuleSurface` holds the descriptor; `store_test.go`,
+`routes_test.go` and `exchange_test.go` hold the store, routes, exchange,
+settings and cleanup.

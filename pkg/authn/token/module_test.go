@@ -50,8 +50,6 @@ func TestTheModuleDeclaresWhatTheDesignSays(t *testing.T) {
 		(*mount.Mounter)(nil),
 		(*authn.Accounts)(nil),
 		(*authn.Sessions)(nil),
-		(*authn.Passwords)(nil),
-		(*authn.Throttle)(nil),
 		(*settings.Store)(nil),
 		(*log.Logger)(nil),
 		(*pkgclock.Clock)(nil),
@@ -98,7 +96,7 @@ func TestTheModuleDeclaresWhatTheDesignSays(t *testing.T) {
 func TestStartWithoutTheTableIsNotMigrated(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "tokens.db") + "?_pragma=busy_timeout(5000)"
 	database := dbtest.SQLite(t, dsn, nil)
-	p := newProduct(resolved{algorithm: algES256}, loadedSet(t, algES256), database, mounttest.New(t), nil, nil, nil, nil)
+	p := newProduct(resolved{algorithm: algES256}, loadedSet(t, algES256), database, mounttest.New(t), nil, nil)
 
 	err := p.start(t.Context())
 	if !errors.Is(err, authn.ErrNotMigrated) {
@@ -122,7 +120,7 @@ func TestStartWithoutTheTableIsNotMigrated(t *testing.T) {
 func TestStartLaunchesTheSweepAndStopEndsIt(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "tokens.db") + "?_pragma=busy_timeout(5000)"
 	database := dbtest.SQLite(t, dsn, nil)
-	p := newProduct(resolved{algorithm: algES256}, loadedSet(t, algES256), database, mounttest.New(t), nil, nil, nil, nil)
+	p := newProduct(resolved{algorithm: algES256}, loadedSet(t, algES256), database, mounttest.New(t), nil, nil)
 	if err := p.handle.Exec("CREATE TABLE " + tableName + " (id TEXT PRIMARY KEY)").Error; err != nil {
 		t.Fatalf("creating the table: %v", err)
 	}

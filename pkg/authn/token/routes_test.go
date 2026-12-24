@@ -38,15 +38,6 @@ func raw(m *mounttest.Mounter, path, contentType, body string) *httptest.Respons
 	return m.Do(req)
 }
 
-func (r *rig) goodServiceSecret() authn.SessionID {
-	r.t.Helper()
-	session := r.serviceSession()
-	r.passwords.verify = func(string, string) (authn.AccountID, string, time.Time, error) {
-		return account, "secret-1", time.Time{}, nil
-	}
-	return session
-}
-
 func decodeToken(t *testing.T, rec *httptest.ResponseRecorder) AuthnTokenResponse {
 	t.Helper()
 	var body AuthnTokenResponse
@@ -66,12 +57,19 @@ func decodeError(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
 	return body
 }
 
-// TestTheTokenEndpointAnswersAClientCredentialWithAnAccessTokenOnly answers the
-// client_credentials grant with an access token and no refresh token.
-func TestTheTokenEndpointAnswersAClientCredentialWithAnAccessTokenOnly(t *testing.T) {
+// TestTheTokenEndpointAnswersAClientCredentialThroughARegisteredGrant answers a
+// registered client_credentials handler with its access token and no refresh token.
+func TestTheTokenEndpointAnswersAClientCredentialThroughARegisteredGrant(t *testing.T) {
 	r := newRig(t)
-	m := r.mountToken()
-	session := r.goodServiceSecret()
+	session := r.serviceSession()
+	m := r.mountGrant(grant.ClientCredentials, func(ctx context.Context, req grant.Request) (grant.Response, error) {
+		access, err := r.p.signAccess(ctx, authn.IssueToken{
+			Account: account, Session: session,
+			Methods: []authn.Method{authn.MethodClientSecret}, Assurance: authn.AssuranceSingle,
+			AuthTime: epoch, ClientID: account.String(), BoundTenant: "tenant-a",
+		})
+		return grant.Response{Access: access}, err
+	})
 
 	rec := form(m, m.BaseIn("")+tokenPath, url.Values{
 		"grant_type":    {grant.ClientCredentials},
@@ -97,8 +95,9 @@ func TestTheTokenEndpointAnswersAClientCredentialWithAnAccessTokenOnly(t *testin
 	if got := rec.Header().Get("Pragma"); got != "no-cache" {
 		t.Errorf("Pragma = %q, want no-cache", got)
 	}
-	if claims := r.issuedClaims(body.AccessToken); claims["sid"] != string(session) {
-		t.Errorf("the token names session %v, want the service session %s", claims["sid"], session)
+	claims := r.issuedClaims(body.AccessToken)
+	if claims["sid"] != string(session) || claims["tenant"] != "tenant-a" {
+		t.Errorf("the token claims are sid=%v tenant=%v, want %s and tenant-a", claims["sid"], claims["tenant"], session)
 	}
 }
 
@@ -106,8 +105,11 @@ func TestTheTokenEndpointAnswersAClientCredentialWithAnAccessTokenOnly(t *testin
 // client credential from the Basic header as well as from the form fields.
 func TestTheTokenEndpointTakesTheClientCredentialFromTheBasicHeader(t *testing.T) {
 	r := newRig(t)
-	m := r.mountToken()
-	r.goodServiceSecret()
+	var got grant.Request
+	m := r.mountGrant(grant.ClientCredentials, func(_ context.Context, request grant.Request) (grant.Response, error) {
+		got = request
+		return grant.Response{Access: grantAccess()}, nil
+	})
 
 	req := httptest.NewRequest(http.MethodPost, m.BaseIn("")+tokenPath,
 		strings.NewReader(url.Values{"grant_type": {grant.ClientCredentials}}.Encode()))
@@ -120,91 +122,8 @@ func TestTheTokenEndpointTakesTheClientCredentialFromTheBasicHeader(t *testing.T
 	if decodeToken(t, rec).AccessToken == "" {
 		t.Error("no access token was issued")
 	}
-}
-
-// TestTheBuiltInClientCredentialTakesTheSharedExtraction holds the built-in
-// client_credentials grant to the same header-over-form extraction as a
-// registered grant.
-func TestTheBuiltInClientCredentialTakesTheSharedExtraction(t *testing.T) {
-	basicHeader := func(id, secret string) string {
-		return "Basic " + base64.StdEncoding.EncodeToString([]byte(id+":"+secret))
-	}
-	formCredentials := url.Values{"client_id": {"form-client"}, "client_secret": {"form-secret"}}
-	cases := []struct {
-		name       string
-		header     string
-		form       url.Values
-		wantStatus int
-		wantVerify bool
-		wantID     string
-		wantSecret string
-	}{
-		{
-			name:       "a usable Basic header wins over the form",
-			header:     basicHeader("header-client", "header-secret"),
-			form:       formCredentials,
-			wantStatus: http.StatusOK,
-			wantVerify: true,
-			wantID:     "header-client",
-			wantSecret: "header-secret",
-		},
-		{
-			name:       "the form fields with no header",
-			form:       formCredentials,
-			wantStatus: http.StatusOK,
-			wantVerify: true,
-			wantID:     "form-client",
-			wantSecret: "form-secret",
-		},
-		{
-			name:       "the form fields with an unusable header",
-			header:     basicHeader("", "header-secret"),
-			form:       formCredentials,
-			wantStatus: http.StatusOK,
-			wantVerify: true,
-			wantID:     "form-client",
-			wantSecret: "form-secret",
-		},
-		{
-			name:       "no client authentication",
-			form:       url.Values{},
-			wantStatus: http.StatusUnauthorized,
-			wantVerify: false,
-		},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			r := newRig(t)
-			m := r.mountToken()
-			r.serviceSession()
-			var gotID, gotSecret string
-			verified := false
-			r.passwords.verify = func(id, secret string) (authn.AccountID, string, time.Time, error) {
-				gotID, gotSecret, verified = id, secret, true
-				return account, "secret-1", time.Time{}, nil
-			}
-
-			values := url.Values{"grant_type": {grant.ClientCredentials}}
-			for key, val := range c.form {
-				values[key] = val
-			}
-			req := httptest.NewRequest(http.MethodPost, m.BaseIn("")+tokenPath, strings.NewReader(values.Encode()))
-			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-			if c.header != "" {
-				req.Header.Set("Authorization", c.header)
-			}
-			rec := m.Do(req)
-			if rec.Code != c.wantStatus {
-				t.Fatalf("status = %d, want %d: %s", rec.Code, c.wantStatus, rec.Body.String())
-			}
-			if verified != c.wantVerify {
-				t.Fatalf("the secret verification ran %v, want %v", verified, c.wantVerify)
-			}
-			if gotID != c.wantID || gotSecret != c.wantSecret {
-				t.Errorf("the grant verified client %q secret %q, want %q %q",
-					gotID, gotSecret, c.wantID, c.wantSecret)
-			}
-		})
+	if got.ClientID != string(account) || got.ClientSecret != "spd_cs_whatever" {
+		t.Errorf("the handler received client %q secret %q, want the Basic header's", got.ClientID, got.ClientSecret)
 	}
 }
 
@@ -276,8 +195,6 @@ func TestTheTokenEndpointRefusesARefreshFromAnotherClient(t *testing.T) {
 // TestTheTokenEndpointFailuresAreTheOAuthShape answers each failure of the closed
 // set with its status and error alone.
 func TestTheTokenEndpointFailuresAreTheOAuthShape(t *testing.T) {
-	const badSecret = "spd_cs_wrong"
-
 	cases := []struct {
 		name       string
 		path       string
@@ -314,39 +231,6 @@ func TestTheTokenEndpointFailuresAreTheOAuthShape(t *testing.T) {
 				return raw(m, m.BaseIn("")+tokenPath, "application/json", `{"grant_type":"client_credentials"}`)
 			},
 			wantStatus: http.StatusBadRequest, wantError: errInvalidRequest,
-		},
-		{
-			name: "a client that presented nothing",
-			build: func(r *rig, m *mounttest.Mounter) *httptest.ResponseRecorder {
-				return form(m, m.BaseIn("")+tokenPath, url.Values{"grant_type": {grant.ClientCredentials}})
-			},
-			wantStatus: http.StatusUnauthorized, wantError: errInvalidClient,
-		},
-		{
-			name: "a client credential that did not verify",
-			build: func(r *rig, m *mounttest.Mounter) *httptest.ResponseRecorder {
-				r.passwords.verify = func(string, string) (authn.AccountID, string, time.Time, error) {
-					return "", "", time.Time{}, authn.ErrInvalidCredentials
-				}
-				return form(m, m.BaseIn("")+tokenPath, url.Values{
-					"grant_type":    {grant.ClientCredentials},
-					"client_id":     {string(account)},
-					"client_secret": {badSecret},
-				})
-			},
-			wantStatus: http.StatusUnauthorized, wantError: errInvalidClient,
-		},
-		{
-			name: "a client in back-off",
-			build: func(r *rig, m *mounttest.Mounter) *httptest.ResponseRecorder {
-				r.throttle.retry = 30 * time.Second
-				return form(m, m.BaseIn("")+tokenPath, url.Values{
-					"grant_type":    {grant.ClientCredentials},
-					"client_id":     {string(account)},
-					"client_secret": {badSecret},
-				})
-			},
-			wantStatus: http.StatusUnauthorized, wantError: errInvalidClient, wantRetry: "30",
 		},
 		{
 			name: "a refresh token that is not in the store",
@@ -541,8 +425,7 @@ func TestTheTokenEndpointsAreCallbacksWithoutTheCrossOriginCheck(t *testing.T) {
 func TestTheEndpointsReadTheFormTheWayTheDesignFixesIt(t *testing.T) {
 	t.Run("an extra parameter is ignored", func(t *testing.T) {
 		r := newRig(t)
-		m := r.mountToken()
-		r.goodServiceSecret()
+		m := r.mountGrant(grant.ClientCredentials, noopGrantHandler)
 		rec := form(m, m.BaseIn("")+tokenPath, url.Values{
 			"grant_type":    {grant.ClientCredentials},
 			"client_id":     {string(account)},
@@ -556,8 +439,7 @@ func TestTheEndpointsReadTheFormTheWayTheDesignFixesIt(t *testing.T) {
 
 	t.Run("a repeated grant_type keeps its first value", func(t *testing.T) {
 		r := newRig(t)
-		m := r.mountToken()
-		r.goodServiceSecret()
+		m := r.mountGrant(grant.ClientCredentials, noopGrantHandler)
 		rec := form(m, m.BaseIn("")+tokenPath, url.Values{
 			"grant_type":    {grant.ClientCredentials, "password"},
 			"client_id":     {string(account)},
@@ -646,10 +528,10 @@ func (r *rig) mountGrant(grantType string, h grant.Handler) *mounttest.Mounter {
 	return r.mountToken()
 }
 
-// TestAnUnregisteredGrantAnswersUnsupportedGrantType checks that the two
-// contract values are refused until a module registers them.
+// TestAnUnregisteredGrantAnswersUnsupportedGrantType checks that the three
+// registrable grant values are refused until a module registers them.
 func TestAnUnregisteredGrantAnswersUnsupportedGrantType(t *testing.T) {
-	for _, name := range []string{grant.AuthorizationCode, grant.TokenExchange} {
+	for _, name := range []string{grant.ClientCredentials, grant.AuthorizationCode, grant.TokenExchange} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
 			m := r.mountToken()
@@ -1007,8 +889,10 @@ func optionalString(value string) any {
 func TestAClaimsContributorDefectIsLoggedAtError(t *testing.T) {
 	r := newRig(t)
 	r.p.claims = []authn.ClaimsContributor{contributor{claims: map[string]any{"sub": "x"}}}
-	m := r.mountToken()
-	r.goodServiceSecret()
+	m := r.mountGrant(grant.ClientCredentials, func(ctx context.Context, _ grant.Request) (grant.Response, error) {
+		access, err := r.p.signAccess(ctx, normalIssue("sess-1"))
+		return grant.Response{Access: access}, err
+	})
 	rec := form(m, m.BaseIn("")+tokenPath, url.Values{
 		"grant_type":    {grant.ClientCredentials},
 		"client_id":     {string(account)},

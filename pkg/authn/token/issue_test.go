@@ -128,10 +128,11 @@ func TestABoundTenantIsTheTenantClaim(t *testing.T) {
 	}
 }
 
-// TestABoundTenantIsRefusedWithAnImpersonationAnActorAServiceCredentialOrAMalformedValue
-// checks that Issue refuses a bound tenant that accompanies an impersonation, an
-// actor or a client-secret method, and one that is not tenant-shaped.
-func TestABoundTenantIsRefusedWithAnImpersonationAnActorAServiceCredentialOrAMalformedValue(t *testing.T) {
+// TestABoundTenantIsRefusedWithAnImpersonationOrAnActorAndAcceptedForAServiceCredential
+// checks that Issue refuses a bound tenant that accompanies an impersonation or
+// an actor, accepts it on a client-secret method, and refuses one that is not
+// tenant-shaped.
+func TestABoundTenantIsRefusedWithAnImpersonationOrAnActorAndAcceptedForAServiceCredential(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("with an impersonation", func(t *testing.T) {
@@ -157,8 +158,12 @@ func TestABoundTenantIsRefusedWithAnImpersonationAnActorAServiceCredentialOrAMal
 		r := newRig(t)
 		in := normalIssue("sess-1")
 		in.Methods, in.BoundTenant = []authn.Method{authn.MethodClientSecret}, "tenant-a"
-		if _, err := r.p.Issue(ctx, in); !errors.Is(err, authn.ErrInvalidArgument) {
-			t.Fatalf("a bound service credential gave %v, want ErrInvalidArgument", err)
+		access, err := r.p.Issue(ctx, in)
+		if err != nil {
+			t.Fatalf("a bound service credential gave %v, want no error", err)
+		}
+		if got := r.issuedClaims(access.Value)["tenant"]; got != "tenant-a" {
+			t.Errorf("the service token's tenant claim is %v, want tenant-a", got)
 		}
 	})
 
@@ -519,16 +524,14 @@ func TestAKeyRotationRollsOverInTwoPhases(t *testing.T) {
 	}
 }
 
-// The stand-in modules that provide the six capabilities the token module
-// requires, so a case can drive the real registry without bringing in the
-// modules that deliver them.
+// The stand-in modules that provide the required capabilities the token module
+// does not take from the session module, so a case can drive the real registry
+// without bringing in the modules that deliver them.
 const (
-	dbStandIn        = "stand-in.db"
-	mountStandIn     = "stand-in.mount"
-	accountsStandIn  = "stand-in.accounts"
-	sessionsStandIn  = "stand-in.sessions"
-	passwordsStandIn = "stand-in.passwords"
-	throttleStandIn  = "stand-in.throttle"
+	dbStandIn       = "stand-in.db"
+	mountStandIn    = "stand-in.mount"
+	accountsStandIn = "stand-in.accounts"
+	sessionsStandIn = "stand-in.sessions"
 )
 
 func standIn(name string, token core.Token) core.Module {
@@ -551,15 +554,11 @@ func TestTheModuleDeliversTheTokenSurfaceThroughTheRegistry(t *testing.T) {
 	reg.Register(standIn(mountStandIn, (*mount.Mounter)(nil)))
 	reg.Register(standIn(accountsStandIn, (*authn.Accounts)(nil)))
 	reg.Register(standIn(sessionsStandIn, (*authn.Sessions)(nil)))
-	reg.Register(standIn(passwordsStandIn, (*authn.Passwords)(nil)))
-	reg.Register(standIn(throttleStandIn, (*authn.Throttle)(nil)))
 	reg.Register(config.Module())
 	reg.Supply(database, dbStandIn)
 	reg.Supply(mounter, mountStandIn)
 	reg.Supply(&fakeAccounts{}, accountsStandIn)
 	reg.Supply(newFakeSessions(), sessionsStandIn)
-	reg.Supply(newFakePasswords(), passwordsStandIn)
-	reg.Supply(newFakeThrottle(), throttleStandIn)
 	reg.Supply(reader, config.ModuleName)
 
 	var delivered authn.Tokens
@@ -567,7 +566,7 @@ func TestTheModuleDeliversTheTokenSurfaceThroughTheRegistry(t *testing.T) {
 		Depth: core.StageInit,
 		Participants: []string{
 			ModuleName, dbStandIn, mountStandIn, accountsStandIn, sessionsStandIn,
-			passwordsStandIn, throttleStandIn, config.ModuleName,
+			config.ModuleName,
 		},
 		Action: func(_ context.Context, reg *core.Registry) error {
 			var err error

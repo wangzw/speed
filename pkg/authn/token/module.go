@@ -71,8 +71,6 @@ func Module() core.Module {
 			{Token: (*mount.Mounter)(nil)},
 			{Token: (*authn.Accounts)(nil)},
 			{Token: (*authn.Sessions)(nil)},
-			{Token: (*authn.Passwords)(nil)},
-			{Token: (*authn.Throttle)(nil)},
 			{Token: (*settings.Store)(nil), Optional: true},
 			{Token: (*log.Logger)(nil), Optional: true},
 			{Token: (*pkgclock.Clock)(nil), Optional: true},
@@ -131,15 +129,7 @@ func Module() core.Module {
 			if err != nil {
 				return nil, err
 			}
-			passwords, err := core.Resolve[authn.Passwords](reg)
-			if err != nil {
-				return nil, err
-			}
-			throttle, err := core.Resolve[authn.Throttle](reg)
-			if err != nil {
-				return nil, err
-			}
-			p := newProduct(cfg, keys, database, mounter, accounts, sessions, passwords, throttle)
+			p := newProduct(cfg, keys, database, mounter, accounts, sessions)
 			p.clk = pkgclock.Of(reg)
 			p.clock = clock.From(p.clk)
 			p.refresh.now = p.clock

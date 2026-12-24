@@ -165,13 +165,20 @@ func TestTheStartupDiagnosticNamesTheRelaxationSwitch(t *testing.T) {
 func TestNoTokenReachesTheLogsMetricsOrErrors(t *testing.T) {
 	r := newRig(t)
 	collected := r.tokenMeter()
-	m := r.mountToken()
-	r.serviceSession()
-	r.passwords.verify = func(string, string) (authn.AccountID, string, time.Time, error) {
-		return account, "secret-1", time.Time{}, nil
-	}
+	session := r.serviceSession()
 
 	const secret = "spd_cs_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopq"
+	m := r.mountGrant(grant.ClientCredentials, func(ctx context.Context, req grant.Request) (grant.Response, error) {
+		if req.ClientID != string(account) {
+			return grant.Response{}, grant.ErrInvalidClient
+		}
+		access, err := r.p.signAccess(ctx, authn.IssueToken{
+			Account: account, Session: session,
+			Methods: []authn.Method{authn.MethodClientSecret}, Assurance: authn.AssuranceSingle,
+			AuthTime: epoch, ClientID: account.String(), BoundTenant: "tenant-a",
+		})
+		return grant.Response{Access: access}, err
+	})
 	_, refresh := r.issueRefresh()
 
 	rec := form(m, m.BaseIn("")+tokenPath, url.Values{
@@ -184,12 +191,9 @@ func TestNoTokenReachesTheLogsMetricsOrErrors(t *testing.T) {
 	form(m, m.BaseIn("")+tokenPath, url.Values{"grant_type": {grantRefreshToken}, "refresh_token": {refresh.Value}})
 	form(m, m.BaseIn("")+revokePath, url.Values{"token": {refresh.Value}})
 
-	r.passwords.verify = func(string, string) (authn.AccountID, string, time.Time, error) {
-		return "", "", time.Time{}, authn.ErrInvalidCredentials
-	}
 	bad := form(m, m.BaseIn("")+tokenPath, url.Values{
 		"grant_type":    {grant.ClientCredentials},
-		"client_id":     {string(account)},
+		"client_id":     {"bad-client"},
 		"client_secret": {secret},
 	})
 	if bad.Code != 401 {
@@ -296,29 +300,6 @@ func TestTheOperationsCounterRecordsEachRealPath(t *testing.T) {
 				t.Fatalf("Revoke: %v", err)
 			}
 		}, pair(operationRevoked, outcomeOK)},
-		{"an issued client credential", func(t *testing.T, r *rig) {
-			r.serviceSession()
-			r.passwords.verify = func(string, string) (authn.AccountID, string, time.Time, error) {
-				return account, "secret-1", time.Time{}, nil
-			}
-			if _, err := r.p.clientCredentials(context.Background(), string(account), "spd_cs_x"); err != nil {
-				t.Fatalf("clientCredentials: %v", err)
-			}
-		}, pair(operationClientCredentials, outcomeOK)},
-		{"a rejected client credential", func(t *testing.T, r *rig) {
-			r.passwords.verify = func(string, string) (authn.AccountID, string, time.Time, error) {
-				return "", "", time.Time{}, authn.ErrInvalidCredentials
-			}
-			if _, err := r.p.clientCredentials(context.Background(), "client-x", "spd_cs_x"); !errors.Is(err, authn.ErrInvalidCredentials) {
-				t.Fatalf("clientCredentials = %v, want ErrInvalidCredentials", err)
-			}
-		}, pair(operationClientCredentials, outcomeInvalid)},
-		{"a client in back-off", func(t *testing.T, r *rig) {
-			r.throttle.retry = 30 * time.Second
-			if _, err := r.p.clientCredentials(context.Background(), "client-x", "spd_cs_x"); !errors.Is(err, authn.ErrThrottled) {
-				t.Fatalf("clientCredentials = %v, want ErrThrottled", err)
-			}
-		}, pair(operationClientCredentials, outcomeInvalid)},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -369,6 +350,7 @@ func TestTheOperationsCounterRecordsRegisteredGrants(t *testing.T) {
 		want      [2]string
 	}{
 		{"an authorization code succeeds", grant.AuthorizationCode, nil, pair(operationAuthorizationCode, outcomeOK)},
+		{"a client credentials grant succeeds", grant.ClientCredentials, nil, pair(operationClientCredentials, outcomeOK)},
 		{"a token exchange succeeds", grant.TokenExchange, nil, pair(operationTokenExchange, outcomeOK)},
 		{"a refused request", grant.AuthorizationCode, authn.ErrInvalidTarget, pair(operationAuthorizationCode, outcomeInvalid)},
 		{"an unavailable dependency", grant.TokenExchange, authn.ErrUnavailable, pair(operationTokenExchange, outcomeUnavailable)},

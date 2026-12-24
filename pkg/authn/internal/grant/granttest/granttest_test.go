@@ -9,10 +9,10 @@ import (
 	"github.com/vislake/speed/pkg/authn/internal/grant/granttest"
 )
 
-// TestNewAnswersTheBuiltInGrants checks that a fresh Registrar answers the two built-in grants only.
+// TestNewAnswersTheBuiltInGrants checks that a fresh Registrar answers the one built-in grant only.
 func TestNewAnswersTheBuiltInGrants(t *testing.T) {
 	got := granttest.New().Grants()
-	want := []string{"client_credentials", "refresh_token"}
+	want := []string{"refresh_token"}
 	if !slices.Equal(got, want) {
 		t.Errorf("Grants() = %q, want %q", got, want)
 	}
@@ -46,6 +46,9 @@ func TestGrantsAscendWithTheBuiltInsAndTheRegisteredOnes(t *testing.T) {
 	r.Handle(grant.TokenExchange, func(context.Context, grant.Request) (grant.Response, error) {
 		return grant.Response{}, nil
 	})
+	r.Handle(grant.ClientCredentials, func(context.Context, grant.Request) (grant.Response, error) {
+		return grant.Response{}, nil
+	})
 	got := r.Grants()
 	want := []string{
 		"authorization_code",
@@ -75,7 +78,7 @@ func TestHandlePanicsOnADuplicate(t *testing.T) {
 
 // TestHandlePanicsOnABuiltInName checks that a built-in grant cannot be replaced.
 func TestHandlePanicsOnABuiltInName(t *testing.T) {
-	for _, name := range []string{grant.ClientCredentials, "refresh_token"} {
+	for _, name := range []string{"refresh_token"} {
 		t.Run(name, func(t *testing.T) {
 			r := granttest.New()
 			expectPanic(t, func() {

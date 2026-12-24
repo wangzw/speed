@@ -17,7 +17,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/vislake/speed/pkg/authn"
-	"github.com/vislake/speed/pkg/authn/internal/grant"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
 	speedhttp "github.com/vislake/speed/pkg/http"
 )
@@ -135,13 +134,11 @@ func mediaTypeOf(raw string) string {
 	return strings.ToLower(mediaType)
 }
 
-// handleToken serves POST B/token: the two built-in grants and the registered
-// ones. A body that is not a form, one past the limit, and a missing grant_type
+// handleToken serves POST B/token: the built-in refresh_token grant and the
+// registered ones. A body that is not a form, one past the limit, and a missing grant_type
 // are invalid_request; a grant_type outside the set is unsupported_grant_type.
 func (p *product) handleToken(ctx context.Context, in tokenIssueInput, meta *speedhttp.Meta) (speedhttp.Reply, error) {
 	switch in.GrantType {
-	case grant.ClientCredentials:
-		return p.grantClientCredentials(ctx)
 	case grantRefreshToken:
 		return p.grantRefreshToken(ctx, in)
 	case "":
@@ -166,7 +163,7 @@ func (p *product) grantRefreshToken(ctx context.Context, in tokenIssueInput) (sp
 }
 
 // clientCredential is the client authentication one token endpoint request
-// carries, extracted once for the built-in grant and every registered grant.
+// carries, extracted once for the registered grants.
 type clientCredential struct {
 	id     string
 	secret string

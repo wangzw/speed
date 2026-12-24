@@ -294,12 +294,10 @@ func TestTheCheckSessionSwitchIsReadAfterTheSettingsSnapshotLoads(t *testing.T) 
 	// token module's optional requirement on the store, the graph would take
 	// "authn.token" before the snapshot loads.
 	const (
-		providerDB        = "provider.db"
-		providerMount     = "provider.mount"
-		providerAccounts  = "provider.accounts"
-		providerSessions  = "provider.sessions"
-		providerPasswords = "provider.passwords"
-		providerThrottle  = "provider.throttle"
+		providerDB       = "provider.db"
+		providerMount    = "provider.mount"
+		providerAccounts = "provider.accounts"
+		providerSessions = "provider.sessions"
 	)
 	reg := core.New()
 	reg.Register(Module())
@@ -307,8 +305,6 @@ func TestTheCheckSessionSwitchIsReadAfterTheSettingsSnapshotLoads(t *testing.T) 
 	reg.Register(standIn(providerMount, (*mount.Mounter)(nil)))
 	reg.Register(standIn(providerAccounts, (*authn.Accounts)(nil)))
 	reg.Register(standIn(providerSessions, (*authn.Sessions)(nil)))
-	reg.Register(standIn(providerPasswords, (*authn.Passwords)(nil)))
-	reg.Register(standIn(providerThrottle, (*authn.Throttle)(nil)))
 	reg.Register(config.Module())
 	reg.Register(log.Module())
 	reg.Register(settings.Module())
@@ -317,8 +313,6 @@ func TestTheCheckSessionSwitchIsReadAfterTheSettingsSnapshotLoads(t *testing.T) 
 	reg.Supply(mounter, providerMount)
 	reg.Supply(&fakeAccounts{}, providerAccounts)
 	reg.Supply(newFakeSessions(), providerSessions)
-	reg.Supply(newFakePasswords(), providerPasswords)
-	reg.Supply(newFakeThrottle(), providerThrottle)
 	reg.Supply(reader, config.ModuleName)
 	reg.Supply(capturedLogger{logger: logs.logger()}, log.ModuleName)
 
@@ -326,7 +320,7 @@ func TestTheCheckSessionSwitchIsReadAfterTheSettingsSnapshotLoads(t *testing.T) 
 		Depth: core.StageInit,
 		Participants: []string{
 			ModuleName, providerDB, providerMount, providerAccounts, providerSessions,
-			providerPasswords, providerThrottle, config.ModuleName, log.ModuleName,
+			config.ModuleName, log.ModuleName,
 			settings.ModuleName, eventmemory.ModuleName,
 		},
 	})

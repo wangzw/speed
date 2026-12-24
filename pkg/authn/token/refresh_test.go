@@ -137,6 +137,7 @@ type fakeSessions struct {
 	forErr       error
 	forCalls     int
 	forExpiry    *time.Time
+	forBound     string
 }
 
 func newFakeSessions() *fakeSessions {
@@ -191,10 +192,11 @@ func (f *fakeSessions) Revoke(ctx context.Context, id authn.SessionID, reason st
 	return nil
 }
 
-func (f *fakeSessions) ForCredential(_ context.Context, _ authn.AccountID, _ string, expiry *time.Time) (authn.SessionID, error) {
+func (f *fakeSessions) ForCredential(_ context.Context, _ authn.AccountID, _ string, expiry *time.Time, boundTenant string) (authn.SessionID, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.forCalls++
+	f.forBound = boundTenant
 	if expiry != nil {
 		e := *expiry
 		f.forExpiry = &e
@@ -205,62 +207,6 @@ func (f *fakeSessions) ForCredential(_ context.Context, _ authn.AccountID, _ str
 		return "", f.forErr
 	}
 	return f.forResult, nil
-}
-
-type fakePasswords struct {
-	authn.Passwords
-	mu     sync.Mutex
-	verify func(clientID, secret string) (authn.AccountID, string, time.Time, error)
-	calls  int
-}
-
-func newFakePasswords() *fakePasswords { return &fakePasswords{} }
-
-func (f *fakePasswords) VerifyServiceSecret(_ context.Context, clientID, secret string) (authn.AccountID, string, time.Time, error) {
-	f.mu.Lock()
-	f.calls++
-	fn := f.verify
-	f.mu.Unlock()
-	if fn == nil {
-		return "", "", time.Time{}, authn.ErrInvalidCredentials
-	}
-	return fn(clientID, secret)
-}
-
-type fakeThrottle struct {
-	authn.Throttle
-	mu          sync.Mutex
-	retry       time.Duration
-	checkErr    error
-	checkKeys   []string
-	failedKeys  []string
-	succeeded   []string
-	failErr     error
-	succeedErr  error
-	failEngaged bool
-}
-
-func newFakeThrottle() *fakeThrottle { return &fakeThrottle{} }
-
-func (f *fakeThrottle) Check(_ context.Context, _ authn.ThrottleScope, key string) (time.Duration, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.checkKeys = append(f.checkKeys, key)
-	return f.retry, f.checkErr
-}
-
-func (f *fakeThrottle) Fail(_ context.Context, _ authn.ThrottleScope, key string) (bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.failedKeys = append(f.failedKeys, key)
-	return f.failEngaged, f.failErr
-}
-
-func (f *fakeThrottle) Succeed(_ context.Context, _ authn.ThrottleScope, key string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.succeeded = append(f.succeeded, key)
-	return f.succeedErr
 }
 
 type fakeImpersonation struct {
@@ -390,18 +336,16 @@ func (l *logBuffer) String() string {
 }
 
 type rig struct {
-	t         *testing.T
-	p         *product
-	keys      *keySet
-	clock     *fakeClock
-	settings  *fakeSettings
-	sessions  *fakeSessions
-	passwords *fakePasswords
-	throttle  *fakeThrottle
-	imp       *fakeImpersonation
-	bus       *recordingBus
-	audit     *recordingAudit
-	logs      *logBuffer
+	t        *testing.T
+	p        *product
+	keys     *keySet
+	clock    *fakeClock
+	settings *fakeSettings
+	sessions *fakeSessions
+	imp      *fakeImpersonation
+	bus      *recordingBus
+	audit    *recordingAudit
+	logs     *logBuffer
 }
 
 type rawRefreshDatabase struct{ handle *gorm.DB }
@@ -446,17 +390,15 @@ func newRig(t *testing.T) *rig {
 	applyTokenMigration(t, database.DB())
 
 	r := &rig{
-		t:         t,
-		keys:      loadedSet(t, algES256),
-		clock:     &fakeClock{t: epoch},
-		settings:  newFakeSettings(),
-		sessions:  newFakeSessions(),
-		passwords: newFakePasswords(),
-		throttle:  newFakeThrottle(),
-		imp:       newFakeImpersonation(),
-		bus:       newRecordingBus(),
-		audit:     newRecordingAudit(),
-		logs:      &logBuffer{},
+		t:        t,
+		keys:     loadedSet(t, algES256),
+		clock:    &fakeClock{t: epoch},
+		settings: newFakeSettings(),
+		sessions: newFakeSessions(),
+		imp:      newFakeImpersonation(),
+		bus:      newRecordingBus(),
+		audit:    newRecordingAudit(),
+		logs:     &logBuffer{},
 	}
 	cfg := resolved{
 		issuer:    issuer,
@@ -464,7 +406,7 @@ func newRig(t *testing.T) *rig {
 		clientID:  clientIDDefault,
 		algorithm: algES256,
 	}
-	p := newProduct(cfg, r.keys, database, mounttest.New(t), &fakeAccounts{}, r.sessions, r.passwords, r.throttle)
+	p := newProduct(cfg, r.keys, database, mounttest.New(t), &fakeAccounts{}, r.sessions)
 	p.clock = r.clock.Now
 	p.refresh.now = r.clock.Now
 	p.logger = r.logs.logger()
@@ -1097,14 +1039,10 @@ func TestTheBoundTenantSurvivesIssueVerifyAndRefresh(t *testing.T) {
 	reg.Register(standIn(dbStandIn, (*db.Database)(nil)))
 	reg.Register(standIn(mountStandIn, (*mount.Mounter)(nil)))
 	reg.Register(standIn(accountsStandIn, (*authn.Accounts)(nil)))
-	reg.Register(standIn(passwordsStandIn, (*authn.Passwords)(nil)))
-	reg.Register(standIn(throttleStandIn, (*authn.Throttle)(nil)))
 	reg.Register(config.Module())
 	reg.Supply(database, dbStandIn)
 	reg.Supply(mounter, mountStandIn)
 	reg.Supply(accounts, accountsStandIn)
-	reg.Supply(newFakePasswords(), passwordsStandIn)
-	reg.Supply(newFakeThrottle(), throttleStandIn)
 	reg.Supply(reader, config.ModuleName)
 
 	var sessions authn.Sessions
@@ -1113,7 +1051,7 @@ func TestTheBoundTenantSurvivesIssueVerifyAndRefresh(t *testing.T) {
 		Depth: core.StageInit,
 		Participants: []string{
 			ModuleName, session.ModuleName, dbStandIn, mountStandIn, accountsStandIn,
-			passwordsStandIn, throttleStandIn, config.ModuleName,
+			config.ModuleName,
 		},
 		Action: func(_ context.Context, reg *core.Registry) error {
 			var err error
@@ -1187,14 +1125,10 @@ func TestTheOAuthClientSurvivesIssueVerifyAndRefresh(t *testing.T) {
 	reg.Register(standIn(dbStandIn, (*db.Database)(nil)))
 	reg.Register(standIn(mountStandIn, (*mount.Mounter)(nil)))
 	reg.Register(standIn(accountsStandIn, (*authn.Accounts)(nil)))
-	reg.Register(standIn(passwordsStandIn, (*authn.Passwords)(nil)))
-	reg.Register(standIn(throttleStandIn, (*authn.Throttle)(nil)))
 	reg.Register(config.Module())
 	reg.Supply(database, dbStandIn)
 	reg.Supply(mounter, mountStandIn)
 	reg.Supply(accounts, accountsStandIn)
-	reg.Supply(newFakePasswords(), passwordsStandIn)
-	reg.Supply(newFakeThrottle(), throttleStandIn)
 	reg.Supply(reader, config.ModuleName)
 
 	var sessions authn.Sessions
@@ -1203,7 +1137,7 @@ func TestTheOAuthClientSurvivesIssueVerifyAndRefresh(t *testing.T) {
 		Depth: core.StageInit,
 		Participants: []string{
 			ModuleName, session.ModuleName, dbStandIn, mountStandIn, accountsStandIn,
-			passwordsStandIn, throttleStandIn, config.ModuleName,
+			config.ModuleName,
 		},
 		Action: func(_ context.Context, reg *core.Registry) error {
 			var err error

@@ -19,8 +19,8 @@ This package holds the module registration, the configuration and settings
 schemas, the key set with its startup validation and the JWK-set publication,
 the access-token issuing path and the verifying backend, the refresh-token table
 with its migration, rotation, reuse detection and sweep, revocation, the token
-and revocation endpoints, the client_credentials grant, the operations metric,
-and the cache-clearing event subscriptions.
+and revocation endpoints, the grant and bearer-prefix registration points, the
+operations metric, and the cache-clearing event subscriptions.
 
 The API is the package's godoc.
 
@@ -58,13 +58,18 @@ The API is the package's godoc.
   `authn.gate.mount.public-url` and the audience takes the issuer, so an
   assembly that names neither still issues tokens a verifier can compare. An
   audience that resolves empty is `ErrInvalidConfig`.
-- **The token's `amr` selects the row it must name.** A client-secret token's
-  `sid` must name a `service` row, and a workload token's a `workload` row. A
-  workload principal takes the workload method alone, a single factor, the
-  row's exchange time, the account's attributes over the row's
-  `authn.workload.*` entries and the row's bound tenant; with `check-session`
-  off it takes the token's facts and reads the bound tenant from the `tenant`
-  claim. Revoking such a token revokes its own row.
+- **The token's `amr` selects the row it must name, and a service token needs
+  the grant.** A client-secret token's `sid` must name a `service` row, and a
+  workload token's a `workload` row; a service token is denied while the sealed
+  grant table holds no `client_credentials` handler, whatever `check-session`
+  says, and a service token with no bound tenant is denied in both
+  `check-session` modes. Its principal takes the bound tenant from the session
+  row, or from the `tenant` claim when `check-session` is off. A workload principal takes the
+  workload method alone, a single factor, the row's exchange time, the account's
+  attributes over the row's `authn.workload.*` entries and the row's bound
+  tenant; with `check-session` off it takes the token's facts and reads the
+  bound tenant from the `tenant` claim. Revoking such a token revokes its own
+  row.
 - **`check-session` is a setting, declared here and read before the session
   step of every verification.** It defaults to `true`; `false` is the relaxing
   value, so the `settings.changed` subscriber writes a `Warn` and a best-effort
@@ -122,17 +127,16 @@ The API is the package's godoc.
   spans `Init`.** The module provides `grant.Registrar` exclusively from
   `pkg/authn/internal/grant`: a module declares it in `Requires` and calls
   `Handle` from its own `Init`; `Start` seals the table, and `Grants` then
-  answers the two built-ins and the registered names in ascending order.
-  `Handle` panics outside that window, on a duplicate, on a built-in name and
-  on a name outside the three grant constants (`authorization_code`,
-  `client_credentials`, the token-exchange URN); `client_credentials` is a
-  built-in name, so registering it panics as a built-in. A registered grant
-  receives the request's client authentication in `ClientID` and `ClientSecret`:
-  a usable `Authorization: Basic` header wins over the form's `client_id` and
-  `client_secret`, else the form's, else empty; `Form` stays the body's declared
-  fields only, first value of each and never the Basic header's, and the
-  endpoint does not check the credentials. The built-in `client_credentials`
-  grant reads its credential from the same extraction. A handler's error maps
+  answers the built-in `refresh_token` and the registered names in ascending
+  order. `Handle` panics outside that window, on a duplicate, on a built-in name
+  (`refresh_token`) and on a name outside the three grant constants
+  (`authorization_code`, `client_credentials`, the token-exchange URN);
+  `client_credentials` is registrable and has no built-in implementation. A
+  registered grant receives the request's client authentication in `ClientID`
+  and `ClientSecret`: a usable `Authorization: Basic` header wins over the
+  form's `client_id` and `client_secret`, else the form's, else empty; `Form`
+  stays the body's declared fields only, first value of each and never the
+  Basic header's, and the endpoint does not check the credentials. A handler's error maps
   by sentinel: `grant.ErrInvalidClient` and `authn.ErrThrottled` answer 401
   `invalid_client` with the Basic challenge, the throttled one adding
   `Retry-After` in whole seconds rounded up; `ErrSessionRevoked` and
@@ -146,13 +150,14 @@ The API is the package's godoc.
   on.
 - **A bound tenant is written as the `tenant` claim, and only there.** The
   name is reserved, so a `ClaimsContributor` returning it fails the issue.
-  `Issue` refuses with `ErrInvalidArgument` a bound tenant that accompanies an
-  impersonation or a service credential (the methods include `client-secret`)
-  and one that is not tenant-shaped, and a contributor reads the issue's
-  `BoundTenant` off the principal it is handed. With the session step on,
-  verification refuses a token whose `tenant` claim differs from the session
-  row's bound tenant, one side empty included; with the step off, the claim is
-  the identity's bound tenant.
+  `Issue` refuses with `ErrInvalidArgument` a client-secret method set without
+  a bound tenant, a bound tenant that accompanies an impersonation or an
+  actor, and one that is not tenant-shaped; a client-secret method set with a
+  tenant-shaped bound tenant is accepted, and a contributor reads the issue's
+  `BoundTenant` off the principal it is handed. With the session step on, verification refuses a
+  token whose `tenant` claim differs from the session row's bound tenant, one
+  side empty included; with the step off, the claim is the identity's bound
+  tenant.
 - **A refresh request is checked against the client the session was approved
   for.** The `refresh_token` grant passes the form's `client_id` to an internal
   variant of `Refresh`; a session that records a client and a request naming a

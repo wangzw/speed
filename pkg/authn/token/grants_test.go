@@ -57,7 +57,7 @@ func TestHandlePanicsOutsideTheWindowOnARefusedNameOrADuplicate(t *testing.T) {
 	})
 
 	t.Run("a built-in name", func(t *testing.T) {
-		for _, name := range []string{grant.ClientCredentials, grantRefreshToken} {
+		for _, name := range []string{grantRefreshToken} {
 			t.Run(name, func(t *testing.T) {
 				r := newRig(t)
 				r.p.openGrants()
@@ -85,6 +85,7 @@ func TestGrantsPanicsBeforeTheSealAndAnswersTheSortedSetAfter(t *testing.T) {
 	expectPanic(t, func() { r.p.Grants() })
 	r.p.Handle(grant.TokenExchange, noopGrantHandler)
 	r.p.Handle(grant.AuthorizationCode, noopGrantHandler)
+	r.p.Handle(grant.ClientCredentials, noopGrantHandler)
 	r.p.sealGrants()
 
 	want := []string{
@@ -96,6 +97,26 @@ func TestGrantsPanicsBeforeTheSealAndAnswersTheSortedSetAfter(t *testing.T) {
 	got := r.p.Grants()
 	if !slices.Equal(got, want) {
 		t.Errorf("Grants() = %q, want %q", got, want)
+	}
+}
+
+// TestSealedGrantsAdvertiseOnlyBuiltInsAndRegisteredGrants checks that sealing
+// without a registration advertises only refresh_token, and that registration
+// adds its grant to the sealed list.
+func TestSealedGrantsAdvertiseOnlyBuiltInsAndRegisteredGrants(t *testing.T) {
+	r := newRig(t)
+	r.p.openGrants()
+	r.p.sealGrants()
+	if got, want := r.p.Grants(), []string{grantRefreshToken}; !slices.Equal(got, want) {
+		t.Errorf("Grants() with no registration = %q, want %q", got, want)
+	}
+
+	r = newRig(t)
+	r.p.openGrants()
+	r.p.Handle(grant.AuthorizationCode, noopGrantHandler)
+	r.p.sealGrants()
+	if got, want := r.p.Grants(), []string{grant.AuthorizationCode, grantRefreshToken}; !slices.Equal(got, want) {
+		t.Errorf("Grants() with authorization_code = %q, want %q", got, want)
 	}
 }
 

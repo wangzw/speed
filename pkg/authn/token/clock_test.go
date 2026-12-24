@@ -60,16 +60,12 @@ func TestTheTokenModuleTakesItsTimeFromTheClock(t *testing.T) {
 	reg.Register(standIn(mountStandIn, (*mount.Mounter)(nil)))
 	reg.Register(standIn(accountsStandIn, (*authn.Accounts)(nil)))
 	reg.Register(standIn(sessionsStandIn, (*authn.Sessions)(nil)))
-	reg.Register(standIn(passwordsStandIn, (*authn.Passwords)(nil)))
-	reg.Register(standIn(throttleStandIn, (*authn.Throttle)(nil)))
 	reg.Register(config.Module())
 	reg.Register(pkgclock.Module())
 	reg.Supply(database, dbStandIn)
 	reg.Supply(mounter, mountStandIn)
 	reg.Supply(&fakeAccounts{}, accountsStandIn)
 	reg.Supply(sessions, sessionsStandIn)
-	reg.Supply(newFakePasswords(), passwordsStandIn)
-	reg.Supply(newFakeThrottle(), throttleStandIn)
 	reg.Supply(reader, config.ModuleName)
 	reg.Supply(manual, pkgclock.ModuleName)
 
@@ -77,7 +73,7 @@ func TestTheTokenModuleTakesItsTimeFromTheClock(t *testing.T) {
 		Depth: core.StageStart,
 		Participants: []string{
 			ModuleName, dbStandIn, mountStandIn, accountsStandIn, sessionsStandIn,
-			passwordsStandIn, throttleStandIn, config.ModuleName, pkgclock.ModuleName,
+			config.ModuleName, pkgclock.ModuleName,
 		},
 		Action: func(ctx context.Context, reg *core.Registry) error {
 			tokens, err := core.Resolve[authn.Tokens](reg)

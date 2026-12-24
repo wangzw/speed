@@ -8,6 +8,7 @@ import (
 
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/internal/bearer"
+	"github.com/vislake/speed/pkg/authn/internal/grant"
 	"github.com/vislake/speed/pkg/authn/internal/verdict"
 	"github.com/vislake/speed/pkg/core"
 )
@@ -618,4 +619,22 @@ func TestWithCheckSessionOffAPresentedCredentialReadsNoSession(t *testing.T) {
 		return presentedSecret(), nil
 	})
 	requireDenied(t, r.verify(testPrefix+"the-secret"))
+}
+
+// TestDirectOnlyDeploymentAuthenticatesPresentedSecretsAndDeniesServiceJWTs
+// checks that without a client_credentials handler a presented secret still
+// authenticates while an earlier service JWT is denied.
+func TestDirectOnlyDeploymentAuthenticatesPresentedSecretsAndDeniesServiceJWTs(t *testing.T) {
+	r := newPrefixVfy(t)
+	r.serviceSession()
+	delete(r.v.p.grantsHandlers, grant.ClientCredentials)
+	r.v.p.sealGrants()
+	r.register(testPrefix, func(context.Context, string, authn.ClientInfo) (bearer.Presented, error) {
+		return presentedSecret(), nil
+	})
+
+	if got := outcomeOf(r.verify(testPrefix + "the-secret")); got != verdict.Authenticated {
+		t.Fatalf("presented secret outcome = %s, want authenticated", got)
+	}
+	requireDenied(t, r.v.verify(r.v.sign(serviceClaims("tenant-row"), r.v.header())))
 }
