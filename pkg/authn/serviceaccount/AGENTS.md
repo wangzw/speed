@@ -1,41 +1,54 @@
 # pkg/authn/serviceaccount
 
-The service-account module `authn.serviceaccount`. This package currently declares
-the module's surface only: no handler, store, migration, configuration or route
-is present, and the running demo neither serves its routes nor reports its
-feature until the module implementation completes the descriptor.
+The optional service-account module `authn.serviceaccount`: building service
+accounts, issuing, listing and revoking their secrets, its lifecycle cleanup
+and sweep, and its configuration and settings.
 
-## What is declared
+## What it delivers
 
 - `ModuleName = "authn.serviceaccount"`, also the configuration namespace and
-  the static feature name `authn.serviceaccount`.
-- `Module()` returns a descriptor carrying the platform and tenant
-  `speedhttp.Spec` resources, the static feature `feature.Spec` and a `Prepare`
-  that answers `StateEnabled`. It declares no `Requires`, `Provides`,
-  configuration, settings, migrations or other callback; the implementation adds
-  them. The package registers the descriptor on `core.ProcessRegistry` in
-  `init`, as `authn.admin` does, so the merged contract carries its operations
-  and service-account feature once the binary imports it.
-- `operations.go` declares the eighteen management operations of both route
-  groups, with the operation ids `authn.serviceaccount.accounts.*` and
-  `authn.serviceaccount.tenant.accounts.*`. The request bodies and views in
-  `views.go` and `operations.go` are named with the merged component prefix
-  `AuthnServiceAccount`; both groups name the same body components, so their
-  body schemas are identical.
-- The fragments `openapi/serviceaccount.json` and
-  `openapi/serviceaccount.tenants.json` are generated from the declarations.
-
+  the static feature name. `Module()` requires the database, mounter, accounts,
+  account administration, memberships, sessions, tokens, throttle, signup
+  verification, audit, `grant.Registrar` and `bearer.Registrar`, and optionally
+  `settings.Store`, `event.Bus`, `log.Logger` and the clock; it delivers
+  `authn.ServiceAccounts` exclusively and `authn.AccountLifecycle`
+  non-exclusively; it declares the two OpenAPI specs, the static feature, the
+  config and settings schemas and the `authn_service_secrets` migrations.
+- `accounts.go` implements `ServiceAccounts`: `CreateServiceAccount` and the
+  create route share the unexported `createWithID`, which trims the display
+  name and calls `AccountAdmin.Create` with the pre-generated id and the
+  owning tenant's active admin membership in the same transaction;
+  `ServiceAccount` reads one account and its exactly one membership (a missing
+  account, tombstone or non-service account is `ErrAccountNotFound`, a service
+  account without exactly one membership is `ErrUnavailable` and logs an
+  Error); `TenantServiceAccounts` pages by account id using
+  `Memberships.Members` with `KindService`; secrets carry `issued_by`, never
+  plaintext, and `RevokeServiceSecret` revokes the service session after the
+  row commits, returning `ErrCleanupIncomplete` on a failed session revocation
+  and completing on retry.
+- `store.go` mints a secret as `spd_cs_` plus 32 random bytes in unpadded
+  base64url, stores only its SHA-256 hex digest, looks active rows up by digest
+  and touches `last_used_at` at most once a minute per secret with a Warn on
+  failure. `sweep.go` deletes rows past `secret-retention` in batches of at
+  most 1000, revoking each row's service session first and leaving a row whose
+  revocation fails for the next hourly round. `AccountDeleted` and the
+  `authn.account.deleted` subscription delete every secret row of the account
+  idempotently.
+- `config.go` reads `authn.serviceaccount.secret-uses` (primary source only:
+  absent accepts both `exchange` and `direct`, an explicit empty list accepts
+  neither, another value is `ErrInvalidConfig`), and declares the global
+  settings `secret-max-ttl` (0 or 1h to 87600h) and `secret-retention` (1h to
+  8760h). Reading session and MFA settings shares the same defaulting reader.
 ## Boundaries
 
-- The package declares the surface and nothing else. Handlers, route mounting,
-  the `authn_service_secrets` table, migrations, settings and the reported
-  feature belong to the module implementation.
 - No package of this directory imports `pkg/tenant` or `pkg/authz`. The system
   tenant's identifier comes from `authn.SystemTenant`, and a tenant's name is
   resolved through the optional `authn.TenantNameResolver` seam.
-- Views are built field by field; a new stored field does not reach a client by
-  being there. The secret view never carries a secret value, and a secret's
-  plaintext appears only in the issue answer.
+- A secret's plaintext appears only in the `CreateServiceSecret` return value;
+  it never enters the database, audit row, log, metric or list answer.
+- The module owns only `authn_service_secrets`; account, membership and session
+  rows stay in their own modules. `AccountLifecycle` other than
+  `AccountDeleted` returns nil.
 
 ## Running it
 
@@ -51,7 +64,5 @@ Regenerate both fragments after changing the declarations:
 UPDATE_FRAGMENTS=1 go -C pkg test ./authn/serviceaccount -run TestTheFragmentIsGeneratedFromTheDeclarations
 ```
 
-`TestTheFragmentIsGeneratedFromTheDeclarations` holds the committed fragments to
-what the declarations generate; `TestTheDescriptorDeclaresTheSurfaceWithoutProvidingAnything`
-holds the descriptor's name, specs, feature and `Prepare`; and
-`TestTheDeclaredOperationsCarryTheDesignedIDs` holds the operation ids.
+`TestTheDescriptorDeclaresTheModuleSurface` holds the descriptor; `store_test.go`
+holds the store, settings and cleanup.

@@ -388,11 +388,11 @@ CREATE INDEX authn_service_secrets_account ON authn_service_secrets (account_id)
 
 | 能力 | 状态 | 代码 |
 |---|---|---|
-| 模块登记、`ServiceAccounts` 与特性 `authn.serviceaccount` | 部分实现 | `pkg/authn/serviceaccount/serviceaccount.go` `ModuleName`、`Module`；`pkg/authn/serviceaccount/serviceaccount_test.go` `TestTheDescriptorDeclaresTheSurfaceWithoutProvidingAnything`；`pkg/authn/serviceaccount/openapi_generated_test.go` `TestTheFragmentIsGeneratedFromTheDeclarations`；`pkg/authn/serviceaccount/openapi/serviceaccount.json`、`serviceaccount.tenants.json` |
-| 服务密钥的表、签发、列出、撤销与清扫 | 未实现 | |
+| 模块登记、`ServiceAccounts` 与特性 `authn.serviceaccount` | 已实现 | `pkg/authn/serviceaccount/serviceaccount.go` `ModuleName`、`Module`、`Prepare`、`New`、`wire`；`pkg/authn/serviceaccount/accounts.go` `(*product).CreateServiceAccount`、`(*product).ServiceAccount`、`(*product).TenantServiceAccounts`、`(*product).CreateServiceSecret`、`(*product).ListServiceSecrets`、`(*product).RevokeServiceSecret`；`pkg/authn/serviceaccount/serviceaccount_test.go` `TestTheDescriptorDeclaresTheModuleSurface`；`pkg/authn/serviceaccount/openapi_generated_test.go` `TestTheFragmentIsGeneratedFromTheDeclarations`；`pkg/authn/serviceaccount/openapi/serviceaccount.json`、`serviceaccount.tenants.json` |
+| 服务密钥的表、签发、列出、撤销与清扫 | 已实现 | `pkg/authn/serviceaccount/migrations/postgres/0001_authn_service_secrets.sql`、`pkg/authn/serviceaccount/migrations/sqlite/0001_authn_service_secrets.sql`；`pkg/authn/serviceaccount/store.go` `newSecret`、`digestSecret`、`lookupActiveSecret`、`touchLastUsed`；`pkg/authn/serviceaccount/accounts.go` `prepareSecret`、`insertSecret`、`RevokeServiceSecret`；`pkg/authn/serviceaccount/sweep.go` `start`、`sweepSecrets`；`pkg/authn/serviceaccount/store_test.go` |
 | `client_credentials` 的处理与 `authn.secret.exchange` 审计 | 未实现 | |
 | 直接出示的校验 | 未实现 | |
 | 平台组与租户组的管理路由 | 部分实现 | `pkg/authn/serviceaccount/operations.go` `platformOperations`、`tenantOperations`；`pkg/authn/serviceaccount/views.go` `AuthnServiceAccount`、`AuthnServiceAccountSecret`、`AuthnServiceAccountSecretIssued`；`pkg/authn/serviceaccount/openapi/serviceaccount.json`、`serviceaccount.tenants.json` |
 | 签发的防提权判定 `ServiceSecretPolicy` | 未实现 | |
-| 配置 `secret-uses` 与设置 `secret-max-ttl`、`secret-retention` | 未实现 | |
-| 账户删除之后的密钥清理 | 未实现 | |
+| 配置 `secret-uses` 与设置 `secret-max-ttl`、`secret-retention` | 已实现 | `pkg/authn/serviceaccount/config.go` `moduleConfig`、`resolve`、`schema`、`settingsSchema`、`settingReader`；`pkg/authn/serviceaccount/store_test.go` `TestSecretUsesConfiguration`、`TestPrepareRefusesAnInvalidSecretUsesValue`、`TestSettingsSchemaAndDomains` |
+| 账户删除之后的密钥清理 | 已实现 | `pkg/authn/serviceaccount/accounts.go` `AccountDeleted`、`onAccountDeleted`；`pkg/authn/serviceaccount/serviceaccount.go` `wire`；`pkg/authn/serviceaccount/store_test.go` `TestAccountDeletedCleansEverySecretAndEventRetries` |

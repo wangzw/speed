@@ -1,42 +1,110 @@
 package serviceaccount
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/vislake/speed/pkg/audit"
+	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/bearer"
+	"github.com/vislake/speed/pkg/authn/internal/grant"
+	"github.com/vislake/speed/pkg/authn/internal/mount"
+	pkgclock "github.com/vislake/speed/pkg/clock"
+	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
+	"github.com/vislake/speed/pkg/db"
+	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/feature"
 	speedhttp "github.com/vislake/speed/pkg/http"
+	"github.com/vislake/speed/pkg/log"
+	"github.com/vislake/speed/pkg/settings"
 )
 
-// TestTheDescriptorDeclaresTheSurfaceWithoutProvidingAnything checks the
-// descriptor's name, resources, Prepare and lack of provisions.
-func TestTheDescriptorDeclaresTheSurfaceWithoutProvidingAnything(t *testing.T) {
+// TestTheDescriptorDeclaresTheModuleSurface checks the descriptor's name,
+// requirements, provisions, resources and Prepare.
+func TestTheDescriptorDeclaresTheModuleSurface(t *testing.T) {
 	m := Module()
 	if m.Name != "authn.serviceaccount" {
 		t.Errorf("Module().Name = %q, want authn.serviceaccount", m.Name)
 	}
-	if len(m.Requires) != 0 || len(m.Provides) != 0 {
-		t.Errorf("Module() has requirements %v and provisions %v, want neither", m.Requires, m.Provides)
+	wantRequires := map[core.Token]bool{
+		core.Token((*db.Database)(nil)):              false,
+		core.Token((*mount.Mounter)(nil)):            false,
+		core.Token((*authn.Accounts)(nil)):           false,
+		core.Token((*authn.AccountAdmin)(nil)):       false,
+		core.Token((*authn.Memberships)(nil)):        false,
+		core.Token((*authn.Sessions)(nil)):           false,
+		core.Token((*authn.Tokens)(nil)):             false,
+		core.Token((*authn.Throttle)(nil)):           false,
+		core.Token((*authn.SignupVerification)(nil)): false,
+		core.Token((*audit.Audit)(nil)):              false,
+		core.Token((*grant.Registrar)(nil)):          false,
+		core.Token((*bearer.Registrar)(nil)):         false,
+		core.Token((*settings.Store)(nil)):           true,
+		core.Token((*event.Bus)(nil)):                true,
+		core.Token((*log.Logger)(nil)):               true,
+		core.Token((*pkgclock.Clock)(nil)):           true,
 	}
-	if m.New != nil || m.Migrate != nil || m.Init != nil || m.Start != nil || m.Serve != nil || m.Stop != nil || m.Close != nil {
-		t.Error("Module() declares a lifecycle callback beyond Prepare")
+	if len(m.Requires) != len(wantRequires) {
+		t.Errorf("Module() has %d requirements, want %d", len(m.Requires), len(wantRequires))
+	}
+	for _, req := range m.Requires {
+		optional, ok := wantRequires[req.Token]
+		if !ok {
+			t.Errorf("unexpected requirement %v", req.Token)
+			continue
+		}
+		if req.Optional != optional {
+			t.Errorf("requirement %v optional=%v, want %v", req.Token, req.Optional, optional)
+		}
+		delete(wantRequires, req.Token)
+	}
+	if len(wantRequires) != 0 {
+		t.Errorf("missing requirements: %v", wantRequires)
+	}
+	if len(m.Provides) != 2 {
+		t.Fatalf("Module() provides %d capabilities, want ServiceAccounts and AccountLifecycle", len(m.Provides))
+	}
+	for _, p := range m.Provides {
+		switch p.Token {
+		case core.Token((*authn.ServiceAccounts)(nil)):
+			if !p.Exclusive {
+				t.Error("ServiceAccounts is not delivered exclusively")
+			}
+		case core.Token((*authn.AccountLifecycle)(nil)):
+			if p.Exclusive {
+				t.Error("AccountLifecycle is delivered exclusively, want non-exclusive")
+			}
+		default:
+			t.Errorf("unexpected provision %v", p.Token)
+		}
 	}
 	var specs []speedhttp.Spec
 	var features []feature.Spec
+	hasSchema, hasSettings, hasMigrations := false, false, false
 	for _, resource := range m.Resources {
 		switch value := resource.(type) {
 		case speedhttp.Spec:
 			specs = append(specs, value)
 		case feature.Spec:
 			features = append(features, value)
+		case config.Schema:
+			hasSchema = value.Namespace == ModuleName
+		case settings.Schema:
+			hasSettings = value.Namespace == ModuleName
+		case db.Migrations:
+			hasMigrations = value.FS != nil
+		case []byte:
+			t.Errorf("Module() declares unexpected raw []byte resource")
 		default:
 			t.Errorf("Module() declares a resource of unexpected type %T", resource)
 		}
+	}
+	if !hasSchema || !hasSettings || !hasMigrations {
+		t.Errorf("resources schema=%v settings=%v migrations=%v, want all three", hasSchema, hasSettings, hasMigrations)
 	}
 	if len(specs) != 2 {
 		t.Fatalf("Module() declares %d specs, want the platform and tenant specs", len(specs))
@@ -67,12 +135,8 @@ func TestTheDescriptorDeclaresTheSurfaceWithoutProvidingAnything(t *testing.T) {
 	if len(features) != 1 || features[0] != (feature.Spec{Name: "authn.serviceaccount"}) {
 		t.Errorf("Module() declares features %+v, want the one static feature authn.serviceaccount", features)
 	}
-	enablement, err := m.Prepare(context.Background(), core.New())
-	if err != nil {
-		t.Fatalf("Prepare: %v", err)
-	}
-	if enablement.State != core.StateEnabled {
-		t.Errorf("Prepare answered %v, want StateEnabled", enablement.State)
+	if m.New == nil || m.Init == nil || m.Start == nil || m.Stop == nil {
+		t.Error("Module() lacks a lifecycle stage")
 	}
 	if _, found := core.ProcessRegistry.Lookup("authn.serviceaccount"); !found {
 		t.Error("the package did not register authn.serviceaccount in init")
