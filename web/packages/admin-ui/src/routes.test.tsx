@@ -11,6 +11,7 @@ import {
   impersonationsAdminRoutes,
   invitationsAdminRoutes,
   permissionsAdminRoutes,
+  serviceAccountsAdminRoutes,
   sessionsAdminRoutes,
   settingsAdminRoutes,
   smsAdminRoutes,
@@ -18,6 +19,7 @@ import {
   tenantAdminRoutes,
 } from './routes.js'
 import { AdminShell } from './AdminShell.js'
+import { ServiceAccountsIcon } from './internal/icons.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import {
   createAdminOperations,
@@ -32,6 +34,7 @@ const declarations: readonly [string, string, string][] = [
   ['dashboard', dashboardAdminRoutes[0]?.path ?? '', 'tenant.read'],
   ['tenants', tenantAdminRoutes[0]?.path ?? '', 'tenant.read'],
   ['accounts', accountsAdminRoutes[0]?.path ?? '', 'authn.account.read'],
+  ['service-accounts', serviceAccountsAdminRoutes[0]?.path ?? '', 'authn.account.read'],
   ['sessions', sessionsAdminRoutes[0]?.path ?? '', 'authn.session.read'],
   ['impersonations', impersonationsAdminRoutes[0]?.path ?? '', 'authn.impersonation.read'],
   ['permissions', permissionsAdminRoutes[0]?.path ?? '', 'authz.role.read'],
@@ -51,6 +54,26 @@ describe('admin page declarations', () => {
       expect(route?.label).toBeDefined()
     })
   }
+
+  it('declares the service accounts page with its feature, group, label key and icon', () => {
+    const route = serviceAccountsAdminRoutes[0]
+    expect(route?.id).toBe('service-accounts')
+    expect(route?.path).toBe('/service-accounts')
+    expect(route?.permission).toBe('authn.account.read')
+    expect(route?.requires).toEqual(['authn.serviceaccount'])
+    expect(route?.group).toBe('identity')
+    expect((route?.icon as { readonly type?: unknown } | undefined)?.type).toBe(
+      ServiceAccountsIcon,
+    )
+    const label = route?.label as
+      | { readonly props?: { readonly labelKey?: string } }
+      | undefined
+    expect(label?.props?.labelKey).toBe('serviceAccounts.title')
+    const paths = adminRoutes.map((entry) => entry.path)
+    expect(paths.indexOf('/service-accounts')).toBe(
+      paths.indexOf('/accounts') + 1,
+    )
+  })
 
   it('keeps the platform permissions page separate from the organization roles page', () => {
     const platform = permissionsAdminRoutes[0]
@@ -207,7 +230,7 @@ describe('admin page declarations', () => {
     )
     const nav = screen.getByRole('navigation')
     const links = within(nav).getAllByRole('link')
-    expect(links).toHaveLength(11)
+    expect(links).toHaveLength(12)
     for (const link of links) {
       const icon = link.querySelector('svg')
       expect(icon, `no icon in ${link.textContent ?? ''}`).not.toBeNull()
@@ -229,6 +252,7 @@ describe('admin page declarations', () => {
       '/tenants/new',
       '/tenants/:name',
       '/accounts',
+      '/service-accounts',
       '/sessions',
       '/impersonations',
       '/permissions',
@@ -265,6 +289,7 @@ describe('admin page declarations', () => {
       zhCN.dashboard.title,
       zhCN.tenants.title,
       zhCN.accounts.title,
+      zhCN.serviceAccounts.title,
       zhCN.sessions.title,
       zhCN.impersonations.title,
       zhCN.permissions.title,

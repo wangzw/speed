@@ -80,6 +80,7 @@ describe('README quick start', () => {
       adminUiZhCN.dashboard.title,
       adminUiZhCN.tenants.title,
       adminUiZhCN.accounts.title,
+      adminUiZhCN.serviceAccounts.title,
       adminUiZhCN.sessions.title,
       adminUiZhCN.impersonations.title,
       adminUiZhCN.permissions.title,

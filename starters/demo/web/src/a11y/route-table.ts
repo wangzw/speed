@@ -75,6 +75,7 @@ export const EXPECTED_ROUTE_PATHS = [
   '/admin/tenants/new',
   '/admin/tenants/sample',
   '/admin/accounts',
+  '/admin/service-accounts',
   '/admin/sessions',
   '/admin/impersonations',
   '/admin/permissions',
@@ -89,6 +90,7 @@ export const EXPECTED_ROUTE_PATHS = [
   '/organization/admin/roles',
   '/organization/admin/settings',
   '/organization/admin/profile',
+  '/organization/admin/service-accounts',
 ] as const
 
 export const ORGANIZATION_MEMBERS_ROLE_DEEP_LINK =
@@ -119,11 +121,18 @@ export const ERROR_PLACEHOLDER_BY_PATH: Readonly<Record<string, string>> = {
   '/organization/admin/roles': demoEnUS.organization.accessFailed.title,
   '/organization/admin/settings': demoEnUS.organization.accessFailed.title,
   '/organization/admin/profile': demoEnUS.organization.accessFailed.title,
+  '/organization/admin/service-accounts':
+    demoEnUS.organization.accessFailed.title,
 }
 
 export const EXPECTED_HEADING_BY_PATH: Readonly<Record<string, string>> = {
   [CONSENT_PATH]: authEnUS.authorize.requestInvalid.title,
   [CONSENT_SCAN_PATH]: authEnUS.authorize.title,
+  '/admin/service-accounts': (
+    adminUiResources['en-US'] as unknown as {
+      readonly serviceAccounts: { readonly title: string }
+    }
+  ).serviceAccounts.title,
   '/admin/tenants/new': (
     adminUiResources['en-US'] as unknown as {
       readonly tenants: { readonly create: { readonly title: string } }
@@ -164,6 +173,11 @@ export const EXPECTED_HEADING_BY_PATH: Readonly<Record<string, string>> = {
       readonly organization: { readonly nav: { readonly profile: string } }
     }
   ).organization.nav.profile,
+  '/organization/admin/service-accounts': (
+    adminUiResources['en-US'] as unknown as {
+      readonly serviceAccounts: { readonly title: string }
+    }
+  ).serviceAccounts.title,
 }
 
 const SETTLE_TICK_CAP = 50

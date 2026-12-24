@@ -113,7 +113,8 @@
       "sso": "SSO providers",
       "roles": "Roles & permissions",
       "settings": "Security & access",
-      "profile": "Organization profile"
+      "profile": "Organization profile",
+      "serviceAccounts": "Service accounts"
     },
     "security": {
       "section": {

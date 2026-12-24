@@ -102,6 +102,7 @@ export {
   dashboardAdminRoutes,
   tenantAdminRoutes,
   accountsAdminRoutes,
+  serviceAccountsAdminRoutes,
   sessionsAdminRoutes,
   impersonationsAdminRoutes,
   permissionsAdminRoutes,
@@ -179,11 +180,16 @@ export {
 } from './InvitationsPage.js'
 export { SsoPage, type SsoPageProps } from './SsoPage.js'
 export { SmsPage } from './SmsPage.js'
+export {
+  ServiceAccountsPage,
+  type ServiceAccountsPageProps,
+} from './ServiceAccountsPage.js'
 export { organizationAdminRoutes } from './organization-routes.js'
 export {
   OrganizationInvitationsPage,
   OrganizationPermissionsPage,
   OrganizationProfilePage,
+  OrganizationServiceAccountsPage,
   OrganizationSettingsPage,
   OrganizationSsoPage,
 } from './organization-pages.js'

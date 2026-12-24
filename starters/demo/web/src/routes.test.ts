@@ -84,6 +84,7 @@ describe('the route table', () => {
       `${ADMIN_PREFIX}/tenants/new`,
       `${ADMIN_PREFIX}/tenants/:name`,
       `${ADMIN_PREFIX}/accounts`,
+      `${ADMIN_PREFIX}/service-accounts`,
       `${ADMIN_PREFIX}/sessions`,
       `${ADMIN_PREFIX}/impersonations`,
       `${ADMIN_PREFIX}/permissions`,
@@ -179,19 +180,21 @@ describe('the route table', () => {
       `${ORGANIZATION_ADMIN_PREFIX}/sso`,
       `${ORGANIZATION_ADMIN_PREFIX}/roles`,
       `${ORGANIZATION_ADMIN_PREFIX}/settings`,
+      `${ORGANIZATION_ADMIN_PREFIX}/service-accounts`,
     ])
     for (const route of organizationAdminShellRoutes) {
       expect(isAdminPath(route.path)).toBe(false)
     }
   })
 
-  it('keeps the five organization declarations with their tenant-domain codes', () => {
+  it('keeps the six organization declarations with their tenant-domain codes', () => {
     expect(organizationAdminShellRoutes.map((route) => route.id)).toEqual([
       'organization-profile',
       'organization-invitations',
       'organization-sso',
       'organization-roles',
       'organization-settings',
+      'organization-service-accounts',
     ])
     expect(
       organizationAdminShellRoutes.map((route) => route.permission),
@@ -201,6 +204,7 @@ describe('the route table', () => {
       'authn.idp.manage',
       'authz.tenant.role.read',
       'settings.tenant.read',
+      'authn.tenant.client.manage',
     ])
     expect(organizationAdminShellRoutes.map((route) => route.requires)).toEqual([
       ['tenant.profile'],
@@ -208,6 +212,7 @@ describe('the route table', () => {
       ['authn.admin', 'authn.admin.sso'],
       ['authz.tenantadmin', 'authn.admin'],
       ['settings.tenantadmin'],
+      ['authn.serviceaccount'],
     ])
   })
 })

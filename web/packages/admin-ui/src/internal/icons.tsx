@@ -72,6 +72,28 @@ export function AccountsIcon({ size = 24 }: IconProps) {
   )
 }
 
+export function ServiceAccountsIcon({ size = 24 }: IconProps) {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <circle cx="10" cy="8.5" r="3" />
+      <path d="M4.5 19.5c.7-3 3-4.8 5.5-4.8 1 0 1.9.3 2.7.8" />
+      <circle cx="17" cy="17" r="2.3" />
+      <path d="M17 13.4v1.3M17 19.3v1.3M13.4 17h1.3M19.3 17h1.3M14.5 14.5l.9.9M18.6 18.6l.9.9M19.5 14.5l-.9.9M15.4 18.6l-.9.9" />
+    </svg>
+  )
+}
+
 export function SessionsIcon({ size = 24 }: IconProps) {
   return (
     <svg

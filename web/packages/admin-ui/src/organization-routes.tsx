@@ -9,6 +9,7 @@ import {
   InvitationsIcon,
   PermissionsIcon,
   ProfileIcon,
+  ServiceAccountsIcon,
   SettingsIcon,
   SsoIcon,
 } from './internal/icons.js'
@@ -16,6 +17,7 @@ import {
   OrganizationInvitationsPage,
   OrganizationPermissionsPage,
   OrganizationProfilePage,
+  OrganizationServiceAccountsPage,
   OrganizationSettingsPage,
   OrganizationSsoPage,
 } from './organization-pages.js'
@@ -66,5 +68,14 @@ export const organizationAdminRoutes: AdminRouteTable = [
     icon: <SettingsIcon />,
     permission: 'settings.tenant.read',
     requires: ['settings.tenantadmin'],
+  },
+  {
+    id: 'organization-service-accounts',
+    path: '/service-accounts',
+    view: () => <OrganizationServiceAccountsPage />,
+    label: <AdminNavLabel labelKey="organization.nav.serviceAccounts" />,
+    icon: <ServiceAccountsIcon />,
+    permission: 'authn.tenant.client.manage',
+    requires: ['authn.serviceaccount'],
   },
 ] satisfies readonly AdminRoute[]

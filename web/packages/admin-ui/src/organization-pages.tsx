@@ -13,6 +13,7 @@ import {
 import { OrganizationMembersPage } from './OrganizationMembersPage.js'
 import { OrganizationRolesPage } from './OrganizationRolesPage.js'
 import { OrganizationSecurityPage } from './OrganizationSecurityPage.js'
+import { ServiceAccountsPage } from './ServiceAccountsPage.js'
 import { SsoPage } from './SsoPage.js'
 import { TenantProfilePage } from './TenantProfilePage.js'
 
@@ -58,4 +59,10 @@ export function OrganizationPermissionsPage(): ReactElement {
 export function OrganizationSettingsPage(): ReactElement {
   const tenant = useOrganizationAdminTenant()
   return <OrganizationSecurityPage tenant={tenant} />
+}
+
+/** Service accounts, scoped to the host's current tenant. */
+export function OrganizationServiceAccountsPage(): ReactElement {
+  const tenant = useOrganizationAdminTenant()
+  return <ServiceAccountsPage tenant={tenant} />
 }
