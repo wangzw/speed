@@ -213,6 +213,22 @@ does.
   reports the gate as `human` with `required`, `provider` and, for a mechanism
   that needs one, `site_key` and `action`; the off mechanism reads
   `provider: "off"`.
+- **A self-service route refuses a service-account caller before it does
+  anything.** `(*routes).identify` reads the caller's account through
+  `Accounts.Get` after the identity and session checks and answers
+  `403 account-unavailable` when the account's kind is `service`; a read
+  failure goes through the route's existing failure mapping (`401` when not
+  found, `503` when unavailable). Nothing past that point runs: no capability
+  write, audit row, event or session rotation or revocation. Anonymous login,
+  register and reset routes do not use this check. The rule is stated in
+  `docs/design/modules/authn/design-authn-login.md`.
+- **The authenticated flow refuses a service-account caller on the purposes
+  that write its account.** `POST B/flows/authenticated` reads the caller's
+  account through `Accounts.Get` for `purpose=link` and `purpose=enroll` after
+  the session check and answers `403 account-unavailable` when the kind is
+  `service`, before any flow record or write; `purpose=step-up` writes no
+  account fact and is not refused. A read failure goes through the route's
+  existing failure mapping.
 - **Removing a login identifier is refused when it would strand a password
   account.** `DELETE /auth/identifiers/:id` maps the account module's
   `ErrUsernameImmutable` to 409 `username-immutable`: a username is never

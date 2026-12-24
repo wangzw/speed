@@ -219,8 +219,14 @@ The API is the package's godoc and the interface comments in `pkg/authn`.
   `CreateAccount.Membership` — only for `Via` `jit` and with the binding — it
   writes the tenant membership through `PutMembershipTx` before the provisioning
   seam; a field outside those rules is `authn.ErrInvalidArgument` and writes
-  nothing. The way a username came about is
-  `UsernameVerifiedVia`, whose zero value is `admin`.
+  nothing. A service account takes no email address, phone number,
+  `mfa_required`, password or password hash: `planCreate` refuses the first three
+  exactly as `newCredential` refuses a password or password hash, each with
+  `authn.ErrInvalidArgument` and writing no account, identifier or contact row,
+  and the admin route answers 400 `bad-request`; a username is accepted, and a
+  user account keeps all of them. The rule is stated in
+  `docs/design/modules/authn/design-authn-admin.md`. The way a username came
+  about is `UsernameVerifiedVia`, whose zero value is `admin`.
 - **The verification read is judged from the identifiers, not the column.**
   `SignupStateOf` reports Verified when a user account holds an email identifier
   whose way of verification proves ownership (the earliest `verified_at`, ties

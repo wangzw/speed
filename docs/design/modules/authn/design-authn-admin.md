@@ -176,13 +176,13 @@ type ScopeGuard interface {
 
 | 组 | 方法 路径 | 动作 | 额外要求 |
 |---|---|---|---|
-| 账户 | `GET\|POST B/accounts` | `account.read`、`account.create` | 列表键集分页（`Accounts.List`），可按状态、种类、标识前缀、显示名前缀过滤，标识前缀精确到一种标识类型；列表的查询参数是封闭集，出现集合外的参数即 400，已接受的过滤给空值即不过滤（显示名前缀按字节前缀、大小写敏感，不是合法 UTF-8 即 400）；创建只建用户账户，`kind` 给出 `service` 答 400 `bad-request`，服务账户经 `authn.serviceaccount` 的路由建立；创建的账户必须带一个合法用户名；没有用户名的请求在写入之前 400，不留下无法以口令登录的账户；邮箱已被别的账户预留或持有答 409 `email-taken`；强制审计 |
+| 账户 | `GET\|POST B/accounts` | `account.read`、`account.create` | 列表键集分页（`Accounts.List`），可按状态、种类、标识前缀、显示名前缀过滤，标识前缀精确到一种标识类型；列表的查询参数是封闭集，出现集合外的参数即 400，已接受的过滤给空值即不过滤（显示名前缀按字节前缀、大小写敏感，不是合法 UTF-8 即 400）；创建只建用户账户，`kind` 给出 `service` 答 400 `bad-request`，服务账户经 `authn.serviceaccount` 的路由建立；创建的账户必须带一个合法用户名；没有用户名的请求在写入之前 400，不留下无法以口令登录的账户；邮箱已被别的账户预留或持有答 409 `email-taken`；服务账户以服务密钥登录，可带用户名，不带邮箱、手机号、口令与 `mfa_required`，`AccountAdmin.Create` 对种类 `service` 带其中任何一项与带口令相同，同答 `authn.ErrInvalidArgument`，管理路由答 400 `bad-request`，在写入之前拒绝且不写任何账户、标识或联系方式预留行；强制审计 |
 | 账户 | `GET\|PATCH\|DELETE B/accounts/:id` | `account.read`、`account.update`、`account.delete` | `PATCH` 改显示名、属性与 `protected`（`SetDisplayName`、`SetAttributes`、`SetProtected`）；删除要新鲜的本地多因素；删除用户账户时审计在提交之后尽力写，事务失败补一条 `failed` 行；删除 `service` 种账户时与其余写一样在动作之前写强制档审计，写不成答 503，账户不删（REQ-service-account-034）；账户拥有活跃业务组织时删除答 409 `account-organization-owner`；其余写强制审计 |
-| 因素与口令 | `POST B/accounts/:id/password` | `account.update` | 管理员提交临时口令，放在请求体里，从不回显、不进日志与审计，缺省置 `must_change`；不要求账户已有口令，账户没有口令时它就是首个口令；发起者新鲜的本地多因素且 `MFA.Seasoned`；强制审计；成功后撤销该账户的全部会话 |
-| 账户 | `POST B/accounts/:id/identifiers`、`DELETE B/accounts/:id/identifiers/:identifier` | `account.update` | 添加用户名（登录名）与管理员断言的邮箱；邮箱是新的或尚未证明时 `verified_via` 写 `admin`，已有证明的同值行保留原证明；管理员断言的邮箱登记为联系方式，不使它成为登录方式，也不在证明之前作默认联系地址；归属视为未证明直到本人以证明渠道证明，登录方式仍由持有人另选；邮箱已被别的账户预留或持有答 409 `email-taken`；删除用户名答 409 `username-immutable`（`ErrUsernameImmutable`），删除不生效，这条规则先于下一条；删除带口令凭据账户的最后一个被选作登录方式的已验证邮箱答 409 `login-identifier-required`；删除任何标识后账户若不再持有口令凭据、被选作登录方式的已验证手机号与外部身份中的任何一种，答 409 `last-login-method`（`ErrLastLoginMethod`），通行密钥不算，未验证的手机号也不算；强制审计 |
+| 因素与口令 | `POST B/accounts/:id/password` | `account.update` | 管理员提交临时口令，放在请求体里，从不回显、不进日志与审计，缺省置 `must_change`；不要求账户已有口令，账户没有口令时它就是首个口令；发起者新鲜的本地多因素且 `MFA.Seasoned`；目标为服务账户时在强度核验之后、强制审计与写入之前答 409 `service-account-no-login`，不改变任何事实；强制审计；成功后撤销该账户的全部会话 |
+| 账户 | `POST B/accounts/:id/identifiers`、`DELETE B/accounts/:id/identifiers/:identifier` | `account.update` | 添加用户名（登录名）与管理员断言的邮箱；邮箱是新的或尚未证明时 `verified_via` 写 `admin`，已有证明的同值行保留原证明；管理员断言的邮箱登记为联系方式，不使它成为登录方式，也不在证明之前作默认联系地址；归属视为未证明直到本人以证明渠道证明，登录方式仍由持有人另选；邮箱已被别的账户预留或持有答 409 `email-taken`；删除用户名答 409 `username-immutable`（`ErrUsernameImmutable`），删除不生效，这条规则先于下一条；删除带口令凭据账户的最后一个被选作登录方式的已验证邮箱答 409 `login-identifier-required`；删除任何标识后账户若不再持有口令凭据、被选作登录方式的已验证手机号与外部身份中的任何一种，答 409 `last-login-method`（`ErrLastLoginMethod`），通行密钥不算，未验证的手机号也不算；目标为服务账户时在 `Decider` 之后、强制审计与写入之前答 409 `service-account-no-login`，不改变任何事实；强制审计 |
 | 账户 | `POST B/accounts/:id/status` | `account.disable` | 新鲜的本地多因素；强制审计；目标是服务账户而取值为 `active` 时，在强制审计之前答 400 `bad-request`，状态不变，服务账户的启用经 `authn.serviceaccount` 的路由（REQ-service-account-045）；账户拥有活跃业务组织时停用答 409 `account-organization-owner`；停用后同步清理会话（`AccountLifecycle`），清理失败 503，重试幂等 |
 | 会话 | `GET B/accounts/:id/sessions`、`POST B/accounts/:id/revoke-sessions`、`DELETE B/sessions/:id` | `session.read`、`session.revoke` | `GET B/accounts/:id/sessions` 的每一行带 `current` 标记：该行是调用方自己的会话时为真，取自调用方身份的会话标识，其余为假，与自助路由 `GET B/sessions` 的同名标记同义；`DELETE B/sessions/:id` 先 `Sessions.Get` 解析会话所属账户，`Decision.Target` 填会话标识、`TargetAccount` 填账户；强制审计 |
-| 因素与口令 | `GET B/accounts/:id/factors`、`POST B/accounts/:id/mfa-required`、`POST B/accounts/:id/mfa-reset` | `account.read`、`account.update`、`mfa.reset` | 清单只交回种类、标签、状态；重置要新鲜的本地非短信多因素与 `MFA.Seasoned`；重置前核对目标账户持有口令凭据、被选作登录方式的已验证手机号与外部身份中的至少一种（`AccountAdmin.HasLoginWayOtherThanPasskey`），一种都没有（只剩因素，例如只有通行密钥，或只有未被选作登录方式的手机号）答 409 `last-login-method`（`ErrLastLoginMethod`），不调 `MFA.Reset`，补一条 `failed` 审计行；强制审计 |
+| 因素与口令 | `GET B/accounts/:id/factors`、`POST B/accounts/:id/mfa-required`、`POST B/accounts/:id/mfa-reset` | `account.read`、`account.update`、`mfa.reset` | 清单只交回种类、标签、状态；重置要新鲜的本地非短信多因素与 `MFA.Seasoned`；重置前核对目标账户持有口令凭据、被选作登录方式的已验证手机号与外部身份中的至少一种（`AccountAdmin.HasLoginWayOtherThanPasskey`），一种都没有（只剩因素，例如只有通行密钥，或只有未被选作登录方式的手机号）答 409 `last-login-method`（`ErrLastLoginMethod`），不调 `MFA.Reset`，补一条 `failed` 审计行；`mfa-required` 与 `mfa-reset` 的目标为服务账户时在 `Decider`（重置还有强度核验）之后、强制审计与写入之前答 409 `service-account-no-login`，不改变任何事实；清单读不受影响；强制审计 |
 | 成员关系 | `GET Bt/:tenant/members`、`PUT\|DELETE Bt/:tenant/members/:account`、`PUT Bt/:tenant/members/:account/sso-exempt` | `membership.manage` | `Decision.Tenant` 取路径里的租户标识，不是名称，所以 `authn.admin` 不依赖租户名册；强制审计。列表只列用户账户（`MemberQuery.Kind` 取 `KindUser`，REQ-service-account-004），每行带显示名、角色名、加入时刻，应答带下一页游标；`role` 查询把本页收窄到持有该角色名的成员。`PUT`、`DELETE` 与 `sso-exempt` 以服务账户为对象时答 409 `service-account-membership`（`ErrServiceAccountMembership`，REQ-service-account-003），成员关系不变。`PUT` 写 `active=false` 而目标就是调用者自己时答 409 `cannot-suspend-self`（`ErrCannotSuspendSelf`），不写审计、不调成员存储；另一位管理员停用他则不受这条限制。`DELETE` 先取该租户的成员删除锁，再问每个 `MembershipGuard`，把检查与删除的提交一起持在锁里：若会让该租户不再有任何由用户账户持有的租户管理员绑定，答 409 `conflict`（`ErrLastTenantAdmin`，REQ-service-account-032），成员关系不删；锁取不到答 503，删除不执行。移除成员同时清除该账户在本租户的全部角色绑定；停用保留绑定，恢复后角色原样生效 |
 | SSO 提供方 | `GET\|POST Bt/:tenant/sso/providers`、`GET\|PUT\|DELETE Bt/:tenant/sso/providers/:id`、`POST\|DELETE Bt/:tenant/sso/providers/:id/domains[/:domain]`、`POST Bt/:tenant/sso/providers/:id/domains/:domain/verify`、`POST Bt/:tenant/sso/providers/:id/reverify-domains` | `idp.manage` | `Decision.Tenant` 取 `SSOProviders.Tenant(id)`；路径带租户的路由核对路径、请求体与已存记录的租户一致，不一致 400，`PUT` 时租户不可变；加密列从不回显；IdP 发起登录开启时应答带警告；强制审计 |
 | 元数据刷新 | `POST Bt/:tenant/sso/providers/:id/metadata/refresh` | `idp.manage` | `Decision` 的填法同 SSO 提供方组；经 `SSOMetadataRefresher` 按 `Protocol` 分派；强制审计 |
@@ -338,7 +338,9 @@ flowchart TD
     S -- 是 --> R10["409 cannot-suspend-self"]
     S -- 否 --> H{"发起者满足强度要求?"}
     H -- 否 --> R6["401 insufficient_user_authentication"]
-    H -- 是 --> I{"写操作?"}
+    H -- 是 --> T{"这是口令、标识或因素写<br/>且目标是服务账户?"}
+    T -- 是 --> R11["409 service-account-no-login"]
+    T -- 否 --> I{"写操作?"}
     I -- 否 --> J["读取并应答<br/>读不写接口级审计"]
     I -- 是 --> K{"强制审计写入<br/>事务之外、动作之前<br/>撤销冒充记录与用户账户的删除除外"}
     K -- 写失败 --> R7["503 动作不执行"]
@@ -355,6 +357,7 @@ flowchart TD
 - **注册验证状态的门控在身份确定之后、`Decide` 与强度核验之前。** 发起者视为未验证（`SignupPending`：有邮箱而没有一条已证明的）时，管理面人类写答 403 `contact-required`，不询问 `Decider`、不询问强度、不写审计；门控只收紧不放行。读路由、服务账户与没有邮箱的账户不受影响。冒充发起的路由在 `authn.impersonation`，按同一判据拒绝（见“注册验证状态的门控”）。
 - **停用自己的成员关系在 `Decide` 之后、强度核验与强制审计之前拒绝。** 只有 `PUT` 写 `active=false` 且路径上的账户就是生效调用者时成立，答 409 `cannot-suspend-self`，不写审计行、不调 `Memberships`；另一位管理员停用他、或调用者恢复自己都不受这条限制。判定在 handler 里，所以成员存储的 `Put` 仍是普通的幂等写。这条拒绝与“最后一名租户管理员不能移除”一起，使一个仍在服务的租户始终有至少一名能治理它的管理员。
 - **强度核验在 `Decide` 之后、审计之前。** 强度要求按路由表的“额外要求”列，核验失败答 401 加强认证挑战，不写审计，不执行动作。
+- **管理账户写拒绝服务账户在强度核验之后、强制审计与写之前。** `POST B/accounts/:id/password`、`POST B/accounts/:id/identifiers` 与 `DELETE B/accounts/:id/identifiers/:identifier`、`POST B/accounts/:id/mfa-required` 与 `POST B/accounts/:id/mfa-reset` 的目标为服务账户时答 409 `service-account-no-login`，不写审计行、不调能力接口。判定在 `Decide` 与该路由的强度核验之后，被拒的发起者因此学不到账户的种类；读路由不经过这条判定。
 - **强制审计在事务之外、动作之前。** 管理面路由里有两个例外。撤销冒充记录的审计是尽力档，由 `Impersonation.Revoke` 自己写，处理器跳过强制审计与补行（路由表）。用户账户删除的审计跟随提交：墓碑与抹除是那条事务的产物，提交之前写下的行会描述一次可能回滚的动作；处理器在 `Delete` 返回之后尽力写成功行，事务失败时补一条 `failed` 行并照常返回拒绝。删除 `service` 种账户不在此例：处理器解析对象时读出账户种类，在 `Delete` 之前写强制档审计，写不成答 503 且不删除，`Delete` 失败时补 `failed` 行，与其余写相同（REQ-service-account-034）。接口级的审计写入另占一条连接、不加入调用方的事务；在调用方事务开着时调用它，SQLite 上写入在开启处等调用方占着的写锁，调用方的上下文结束会以它的错误结束这段等待，令 `Record` 以 `ErrWriteFailed` 失败，事务不开启；没有会结束的上下文时等待超时后失败；单连接库上等调用方占着的那条连接，等待超时后 `Record` 以 `ErrWriteFailed` 失败。处理器因此不在任何事务里调用 `audit.Record`，事务内只暂存发件箱事件，不调 `Bus.Publish`。
 - **写失败逐对象补一条 `failed` 行。** 审计与动作不在同一事务里，动作失败时审计里留一条已写而未生效的行，随后为每个已写出的对象补一条 `outcome=failed` 的行，用动作标识关联。
 - **读路由不写接口级审计。** 审计动作表是封闭集且不含任何读动作，读由请求级采集记录（[design-authn-events](design-authn-events.md)），所以 `authn.admin` 的读路由只读、不写审计，也不补 `failed` 行。
@@ -415,7 +418,7 @@ flowchart TD
 
 - **网关从不写 403。** 做认定的中间件层只回答“是谁”；凭据缺失、强度不够、冒充身份进了不允许的路由都是 401。
 - **`tenant.admission` 写 404 与 401。** 非成员、租户不存在、已停用、冒充范围不符一律 404，不区分原因；强度不够是 401 加强认证挑战。
-- **authn 的路由处理器可以写 403，位置是封闭集。** 它们是自己资源的所有者，只在转述认证之外的策略的拒绝时写 403：`Decider` 的拒绝（`forbidden`）、被全局设置关闭的登录方式（`method-disabled`）、外部登录路径上的账户不可用（`account-unavailable`）、冒充发起的限制与管理面在冒充身份上的兜底（`impersonation-restricted`）、发起者名下没有启用已满规定时长的非短信因素（`factor-not-seasoned`）、发起者是未验证账户的人类写与冒充发起（`contact-required`）、签发服务密钥时签发者的权限不覆盖目标服务账户的权限（`secret-escalation`，由 `authn.serviceaccount` 写）。本模块的处理器只写其中的 `forbidden`、`impersonation-restricted`、`factor-not-seasoned` 与 `contact-required`。
+- **authn 的路由处理器可以写 403，位置是封闭集。** 它们是自己资源的所有者，只在转述认证之外的策略的拒绝时写 403：`Decider` 的拒绝（`forbidden`）、被全局设置关闭的登录方式（`method-disabled`）、`account-unavailable`（外部登录路径上账户不可用，以及自助路由、认证流程中写入调用者账户的目的与因素写路由上调用者账户为服务账户的拒绝）、冒充发起的限制与管理面在冒充身份上的兜底（`impersonation-restricted`）、发起者名下没有启用已满规定时长的非短信因素（`factor-not-seasoned`）、发起者是未验证账户的人类写与冒充发起（`contact-required`）、签发服务密钥时签发者的权限不覆盖目标服务账户的权限（`secret-escalation`，由 `authn.serviceaccount` 写）。本模块的处理器只写其中的 `forbidden`、`impersonation-restricted`、`factor-not-seasoned` 与 `contact-required`。
 - **其余一切“不够强”是 401。** 加强认证挑战的应答见 [authn-mfa](design-authn-mfa.md)。
 
 判据、被否决的 401 与 404 两种写法及其理由在 [ADR-authn-scope](../../../adr/adr-authn-scope.md)。调用方读到的 403 可能来自 authn 的处理函数，也可能来自链上的授权层（`authz.guard`）或宿主的 handler，仅凭状态码区分不了来源。
@@ -443,6 +446,8 @@ flowchart TD
 | 发起者的强度不足 | 401 `insufficient_user_authentication`（[REF-rfc9470](../../../references.md)）（`ErrStepUpRequired`） | 拒 |
 | 管理员重置因素与重置口令时，发起者名下没有启用已满 `sensitive-min-age` 的非短信因素（`Seasoned` 为假），在强度判定通过之后判定 | 403 `factor-not-seasoned`（`ErrFactorNotSeasoned`） | 拒 |
 | 管理员重置因素时，目标账户没有口令凭据、被选作登录方式的已验证手机号与外部身份中的任何一种（通行密钥不算，未被选作登录方式的手机号也不算） | 409 `last-login-method`（`ErrLastLoginMethod`），不调 `MFA.Reset`，补一条 `failed` 审计行 | 拒 |
+| 创建服务账户时请求带邮箱、手机号、`mfa_required` 或口令 | 400 `bad-request`（`ErrInvalidArgument`），在写入任何账户、标识、联系方式预留或口令之前拒绝 | 拒 |
+| 管理账户写的目标账户是服务账户 | 409 `service-account-no-login`（`mount.CodeServiceAccountNoLogin`），在 `Decider` 与该路由的强度核验之后、强制审计与写入之前判定，不写审计、不调能力接口；`GET B/accounts/:id` 与 `GET B/accounts/:id/factors` 照常应答 | 拒 |
 | 强制档审计写失败（含 `ErrNotAccepting`、`ErrWriteFailed`） | 503（`ErrAuditRequired`），动作不执行 | 拒 |
 | 写失败 | 为每个对象补一条 `failed` 审计行，按能力接口的哨兵映射应答 | 拒 |
 | 写已生效而清理失败（`ErrCleanupIncomplete`） | 503，重试同一请求幂等地补完 | 拒（状态已生效，清理待补） |
@@ -459,7 +464,6 @@ flowchart TD
 - **`Decider` 的拒绝不进网关的收口计数。** 询问发生在处理函数里、请求已过网关，拒绝只进各自的日志与审计。
 - **管理面的路由集随装配变化。** 同一份请求在不同装配里得到 403 或路由引擎的未命中应答。哪些组在本进程挂出，经特性文档对已认证调用者发布（见“管理面模块 `authn.admin`”）。
 - **强制审计与动作不在同一事务里。** 动作失败时审计里有一条已写而未生效的行，随后补 `failed` 行，用动作标识关联。
-- **管理面的标识、口令与因素写不按账户种类拒绝服务账户。** `POST B/accounts/:id/identifiers`、`DELETE B/accounts/:id/identifiers/:identifier`、`POST B/accounts/:id/password`、`POST B/accounts/:id/mfa-required` 与 `POST B/accounts/:id/mfa-reset` 以服务账户为对象时按用户账户的同一套核对执行，服务账户的身份到达自助路由时同样不因种类被拒。登录对任何来源都拒绝服务账户（[design-authn-login](design-authn-login.md)），这样写下的用户名、口令与强制多因素标记不打开登录途径；写给服务账户的邮箱仍预留该地址。
 
 ### 实现所依赖的假设
 
@@ -487,6 +491,9 @@ flowchart TD
 | 缺席不放行 | `Decide` 返回 error 回 503，panic 同样回 503，两种情形下能力接口的写调用计数都为零。 |
 | 账户状态路由不启用服务账户 | 以服务账户为对象的 `POST B/accounts/:id/status` 取值 `active` 回 400 `bad-request`，审计写入计数与账户存储的写调用计数为零，账户仍是停用；取值 `disabled` 照常停用。 |
 | 账户与成员路由对服务账户的处理 | `POST B/accounts` 带 `kind` 为 `service` 回 400，账户存储的写调用计数为零；成员列表不含服务账户；以服务账户为对象的 `PUT`、`DELETE` 与 `sso-exempt` 回 409 `service-account-membership`，成员关系不变；账户视图的 `tenant` 对服务账户是它所属的租户，对用户账户为空。 |
+| 账户写拒绝服务账户 | 表驱动：五条管理账户写路由的目标为服务账户时回 409 `service-account-no-login`，能力接口的写调用计数为零、审计写入计数为零、会话撤销计数为零；同一五条路由以用户账户为目标保持原应答与一次写入；`GET B/accounts/:id` 与 `GET B/accounts/:id/factors` 对服务账户照常成功；`Decider` 拒绝与 403 `factor-not-seasoned`（`Seasoned` 不满足）先于服务账户拒绝；`service-account-no-login` 在 `mount` 的码表里出现。 |
+| 账户写的声明 | `pkg/authn/admin/openapi_test.go` `TestTheAccountWritesDeclareTheServiceAccountRefusal` 断言生成片段中五条管理账户写操作的 409 描述都列出 `service-account-no-login`，任一操作缺席即失败。 |
+| 服务账户创建拒绝邮箱、手机号与 `mfa_required` | 表驱动：`AccountAdmin.Create` 对种类 `service` 带邮箱、手机号、`mfa_required`、口令或口令哈希各答 `authn.ErrInvalidArgument`，不写账户、标识或联系方式预留行；种类 `service` 带用户名照常创建并写出一条用户名标识；用户账户带这些字段照常创建并写出标识、联系方式预留与 `mfa_required`。 |
 
 ## 并发与事务边界
 
@@ -508,6 +515,8 @@ flowchart TD
 |---|---|---|
 | 管理面会话列表的 `current` 标记 | 已实现 | `pkg/authn/admin/session.go` `sessionViewOf`、`handleAccountSessions` |
 | 重置因素与重置口令在 `Seasoned` 不满足时答 403 `factor-not-seasoned` | 已实现 | `pkg/authn/admin/factor.go` `requireAdministrator` |
+| 管理账户写拒绝服务账户 | 已实现 | `pkg/authn/admin/account.go` `handleIdentifierAdd`、`handleIdentifierRemove`；`pkg/authn/admin/factor.go` `handlePasswordReset`、`handleMFARequired`、`handleMFAReset`；`pkg/authn/admin/pipeline.go` `refuseServiceAccount`；`pkg/authn/internal/mount/problem.go` `CodeServiceAccountNoLogin`；`pkg/authn/admin/service_account_writes_test.go` `TestAdminWritesRefuseAServiceAccount`、`TestTheServiceAccountRefusalFollowsTheStrengthCheck` |
+| 创建服务账户拒绝邮箱、手机号、`mfa_required` 与口令 | 已实现 | `pkg/authn/account/admin.go` `(*product).planCreate`、`(*product).newCredential`；`pkg/authn/admin/account.go` `handleAccountCreate`；`pkg/authn/account/service_account_create_test.go` `TestServiceAccountCreationRefusesUserOnlyFields`、`TestServiceAccountCreationAcceptsAUsername` |
 | 重置因素在目标账户只剩因素一种登录方式时答 409 `conflict` | 已实现 | `pkg/authn/admin/factor.go` `handleMFAReset`；`pkg/authn/account/admin.go` `HasLoginWayOtherThanPasskey`、`loginWayHeld` |
 | 根包的 `Decider`、`Decision`、`Action` 常量 | 已实现 | `pkg/authn/decide.go` `Decider`、`Decision`、`Action` |
 | 动作常量 `ActionTenantClientManage` | 未实现 | |
@@ -515,7 +524,7 @@ flowchart TD
 | `authn.admin` 模块：注册、必需与可选依赖、缺审计的启动失败、路由组的挂出与启动诊断 | 已实现 | `pkg/authn/admin/admin.go` `Module`、`newProduct`、`product.wire`、`diagnose`；`pkg/authn/admin/routes.go` `mountRoutes` |
 | 路由组与可选依赖里没有服务密钥组与 `Tokens`，不声明也不报告 `authn.admin.secrets` | 未实现 | |
 | 账户状态路由拒绝启用服务账户 | 未实现 | |
-| 处理器的判定顺序：冒充检查、`Decider` 取用、强度核验、强制审计、失败补行 | 已实现 | `pkg/authn/admin/pipeline.go` `caller`、`admit`、`asks`、`callDecider`、`require`、`auditRequired`、`auditBestEffort`、`answer`、`replyFailure`、`bad` |
+| 处理器的判定顺序：冒充检查、`Decider` 取用、强度核验、服务账户拒绝、强制审计、失败补行 | 已实现 | `pkg/authn/admin/pipeline.go` `caller`、`admit`、`asks`、`callDecider`、`require`、`refuseServiceAccount`、`auditRequired`、`auditBestEffort`、`answer`、`replyFailure`、`bad` |
 | `Decision` 的归属解析 | 已实现 | `pkg/authn/admin/sso.go` `providerFor`（`SSOProviders.Tenant`）；`pkg/authn/admin/membership.go`（路径租户）；`pkg/authn/admin/session.go`（`Sessions.Get` 解析账户）；`pkg/authn/admin/impersonation.go`（记录租户） |
 | 账户组与成员关系组路由 | 已实现 | `pkg/authn/admin/account.go` `handleAccountList`、`handleAccountCreate`、`handleAccountGet`、`handleAccountPatch`、`handleAccountDelete`、`handleAccountStatus`、`handleIdentifierAdd`、`handleIdentifierRemove`；`pkg/authn/admin/membership.go` `handleMemberList`、`handleMemberPut`、`handleMemberRemove`、`handleMemberSSOExempt`；`pkg/authn/admin/routes.go` `mountAccountRoutes`、`mountMembershipRoutes` |
 | 账户组对服务账户的处理：建账户拒绝 `service` 种，账户视图带 `tenant`，删除 `service` 种账户在动作之前写强制档审计；成员关系组对服务账户的处理：列表只列用户账户，以服务账户为对象的写答 409 `service-account-membership`，最后一名租户管理员只数用户账户持有的绑定 | 未实现 | |
@@ -532,5 +541,5 @@ flowchart TD
 | 注册验证状态的门控 | 已实现 | `pkg/authn/admin/pipeline.go` `(*product).gateSignup`；`pkg/authn/admin/account.go`、`factor.go`、`membership.go`、`session.go`、`sso.go`、`impersonation.go` 的各写处理器；`pkg/authn/admin/admin.go` `Module`、`product.verification` |
 | 根包的 import 白名单与网关闭包的禁止表 | 已实现 | `pkg/authn/deps_test.go` `TestTheRootPackageImportsOnlyWhatItMay`、`TestTheRootPackageClosureHoldsNoThirdPartyPackage` |
 | `authn.admin` 子包的 import 方向：不 import `pkg/tenant`、授权功能目录、宿主与别的实现子包 | 已实现 | `pkg/authn/admin` 的 import 清单；`pkg/authn/deps_test.go` `tenantViolations` 规则（本目录每个包都不依赖 `pkg/tenant`） |
-| operation 声明与 OpenAPI（[REF-openapi](../../../references.md)）片段生成 | 已实现 | `pkg/authn/admin/operations.go`；`pkg/authn/admin/openapi_generated_test.go`；片段 `pkg/authn/admin/openapi/admin.json` |
+| operation 声明与 OpenAPI（[REF-openapi](../../../references.md)）片段生成 | 已实现 | `pkg/authn/admin/operations.go`；`pkg/authn/admin/openapi_generated_test.go`；`pkg/authn/admin/openapi_test.go` `TestTheAccountWritesDeclareTheServiceAccountRefusal`；片段 `pkg/authn/admin/openapi/admin.json` |
 | 静态特性 `authn.admin` 与各条件分组特性的声明、在挂载分支里的报告 | 已实现 | `pkg/authn/admin/admin.go` `Module`、`featureAdmin`、`featureSessions`、`featureFactors`、`featureSSO`、`featureSSOMetadata`、`featureImpersonations`、`postFeature`；`pkg/authn/admin/routes.go` `mountRoutes`、`mountAccountRoutes`；`pkg/authn/admin/feature_test.go` `TestAGroupIsPresentExactlyWhenItIsNamedAndMounted`、`TestEveryDeclaredNameIsSpecified` |

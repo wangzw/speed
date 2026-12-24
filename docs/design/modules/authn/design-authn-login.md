@@ -172,12 +172,12 @@ type Proof struct {
 | `GET B/methods` | Open | 列出已纳入且未被 `disabled-methods` 关掉的登录方式描述符；口令方式不因该设置隐藏；并发布注册开关、可用的第二因素种类与按发送面的人机验证门槛 |
 | `POST B/flows` | Open | 开始 `login` 流程，body `{method, delivery, return_to, binding, input, human_proof}`；不读 cookie；流程绑定在此建立；口令方式不因 `disabled-methods` 被拒 |
 | `POST B/register` | Open | 匿名自助注册，body `{username, email, password, display_name?, locale?, time_zone?}`；邮箱必填并作为未证明预留写入，不是登录方式、联系方式或默认联系地址；一次事务建号，不建会话、不发邮件 |
-| `POST B/flows/authenticated` | Required，`Impersonable` | 在已登录的身份上开始 `link`、`step-up` 或 `enroll`（body 同上加 `purpose`）；流程记录绑定生效账户与会话；冒充期间绑定被冒充账户与发起者的会话；`enroll` 是因素登记的唯一入口；起始状态与前置要求见“在已登录身份上开始流程” |
+| `POST B/flows/authenticated` | Required，`Impersonable` | 在已登录的身份上开始 `link`、`step-up` 或 `enroll`（body 同上加 `purpose`）；流程记录绑定生效账户与会话；冒充期间绑定被冒充账户与发起者的会话；`enroll` 是因素登记的唯一入口；`link` 与 `enroll` 写入调用者账户，调用者账户种类为 `service` 时答 403 `account-unavailable`，在写流程记录与任何写入之前判定，`step-up` 不写调用者账户，不受这条拒绝；起始状态与前置要求见“在已登录身份上开始流程” |
 | `POST B/flows/answer` | Open | 答复当前步，body `{seq, step, input, human_proof}`；`step` 取 `answer`、`factor`、`enroll`、`complete`；要求流程绑定。待建号状态下的 `step=answer` 由引擎处理用户名，不交给方法 |
 | `GET B/flows/current`、`DELETE B/flows/current` | Open | 读当前流程状态，供界面刷新后续接；放弃流程，幂等，删除记录前先让为流程保存状态的一方释放它（见“LoginMethod 接口”）；要求绑定 |
 | `GET\|POST B/callback/:provider` | Open | OAuth（[REF-rfc6749](../../../references.md)）与企业 OIDC 的回跳、SAML 的 ACS；`:provider` 对社交类方法是方法名，对企业 SSO 是 IdP 标识；`POST` 登记跨源检查旁路。`GET` 按回跳处理；`POST` 不处理回跳，只答一页把收到的表单原样提交给 `POST B/callback/:provider/resume` 的页面，见“跨站回跳 POST 的转投”；SAML 回跳的体上限见 [authn-sso](design-authn-sso.md) |
 | `POST B/callback/:provider/resume` | Open | 按回跳处理转投页以同源导航提交的表单，含 IdP 发起的 SAML；不在跨源检查的旁路之内 |
-| `PUT B/password`、`POST B/phone`、`POST B/phone/verify`、`POST B/identifiers`、`POST B/identifiers/verify`、`PUT B/identifiers/:id`、`DELETE B/identifiers/:id`、`DELETE B/links/:id` | Required，`Impersonable` | 账户自助：改口令、添加或更换邮箱与手机、添加用户名、设置标识的登录方式与默认联系地址、删标识、解绑外部身份；改口令、添加用户名、选作或取消登录方式、设置默认联系地址、删除标识与解绑外部身份要求新鲜认证并过 CSRF，登记并验证一条邮箱或手机本身不要求新鲜认证、不轮换会话、不结束其他会话，但其证明改变账户据以证明或找回自己的事实时例外：一条将取代默认联系地址或成为唯一邮箱地址的邮箱、一个将取代已启用短信因素发码目标的新手机号，其证明要求新鲜认证；冒充身份与被冒充账户本人相同；`POST B/phone` 与 `POST B/phone/verify` 只在 `SMSCodes` 在场时挂；`POST B/identifiers` 的邮箱分支只在 `EmailCodeSender` 在场时可用；发送验证码的分支（`POST B/phone` 与邮箱分支）先校验人机凭证 |
+| `PUT B/password`、`POST B/phone`、`POST B/phone/verify`、`POST B/identifiers`、`POST B/identifiers/verify`、`PUT B/identifiers/:id`、`DELETE B/identifiers/:id`、`DELETE B/links/:id` | Required，`Impersonable` | 账户自助：改口令、添加或更换邮箱与手机、添加用户名、设置标识的登录方式与默认联系地址、删标识、解绑外部身份；改口令、添加用户名、选作或取消登录方式、设置默认联系地址、删除标识与解绑外部身份要求新鲜认证并过 CSRF，登记并验证一条邮箱或手机本身不要求新鲜认证、不轮换会话、不结束其他会话，但其证明改变账户据以证明或找回自己的事实时例外：一条将取代默认联系地址或成为唯一邮箱地址的邮箱、一个将取代已启用短信因素发码目标的新手机号，其证明要求新鲜认证；冒充身份与被冒充账户本人相同；`POST B/phone` 与 `POST B/phone/verify` 只在 `SMSCodes` 在场时挂；`POST B/identifiers` 的邮箱分支只在 `EmailCodeSender` 在场时可用；发送验证码的分支（`POST B/phone` 与邮箱分支）先校验人机凭证；调用者账户种类为 `service` 时，每条自助路由在任何写入之前答 403 `account-unavailable` |
 | `POST B/password-reset` | Open | 匿名口令重置的第一步：body `{channel, identifier, human_proof?}`；按渠道发送验证码或走抑制路径，合格与不合格目标的应答一致；建立独立的重置绑定 cookie（名字见[流程令牌与绑定](#流程令牌与绑定)），不读登录流程 cookie |
 | `GET\|DELETE B/password-reset/current` | Open | 读当前重置流程或放弃它；要求重置绑定；`GET` 只答状态与期限，不答账户或标识 |
 | `POST B/password-reset/verify` | Open | 提交验证码，body `{code}`；通过则进入已证明状态，错码、过期与抑制路径同答 401 `login-failed` |
@@ -304,7 +304,7 @@ type Proof struct {
 
 401 一律带 `WWW-Authenticate`。挂在本模块路由上的 401 有三种来源。**网关自产的 401**（没有凭据、头不合规、出口检查不符、冒充范围不符，以及网关自己对浏览器会自行附带的凭据做的跨源检查不过）取网关为该端建成的挑战，含口令表后端在场时的 `Basic`。**本模块处理器答的 401**（`login-failed`、`flow-invalid`、`link-required`、`insufficient_user_authentication`）与 **`Mounter` 的 `Wrap` 为挂载路由写的跨源检查 401**，挑战去掉 `Basic`，只用 `Bearer` 与 `Cookie`：同源页面的 `fetch` 收到带 `Basic` 的 401 会让浏览器弹出原生口令框，而这些 401 不是在要求 Basic 凭据（[ADR-authn-credential-dispatch](../../../adr/adr-authn-credential-dispatch.md)）。三种 401 的 realm 都取该端点的端名，与网关写的 realm 同源：处理器与 `Wrap` 经 `mount.Mounter.Endpoint()` 得到端名，再交给路由部件的 401 写出函数（[authn-gate](design-authn-gate.md)）。
 
-登录与注册的自助路由没有 404 问题码：`ErrAccountNotFound` 在自助路由上视为身份已失效，答裸 401（不带问题码）。因素路由的 404 只写 `factor-not-found`，见上表。自助路由不因冒充拒绝：判据只取被冒充账户的权限，处理器不以 `Impersonating()` 写出 `impersonation-restricted`。
+登录与注册的自助路由没有 404 问题码：`ErrAccountNotFound` 在自助路由上视为身份已失效，答裸 401（不带问题码）。因素路由的 404 只写 `factor-not-found`，见上表。自助路由不因冒充拒绝：判据只取被冒充账户的权限，处理器不以 `Impersonating()` 写出 `impersonation-restricted`。自助路由上调用者账户的种类为 `service` 时答 403 `account-unavailable`，在身份与会话检查之后、任何写入之前判定。`POST B/flows/authenticated` 的 `link` 与 `enroll` 目的同样拒绝种类为 `service` 的调用者，答 403 `account-unavailable`，在会话检查之后、写记录与任何写入之前判定；`step-up` 不写调用者账户，不受这条拒绝。
 
 ### 校验顺序与 return_to
 
@@ -620,11 +620,12 @@ cookie 的属性是 `Secure; HttpOnly; Path=/`（http 基址上不带 `Secure`�
 2. 取 `purpose`：`link`、`step-up`、`enroll` 之外一律 `bad-request`。
 3. `purpose=link` 而发起者是未验证账户（`SignupStateOf` 为 `SignupPending`：有邮箱而没有一条已证明的）时，403 `contact-required`，不写记录。没有邮箱的账户视为 `SignupNone`，不受这条门控约束，`step-up` 与 `enroll` 也不受。外部身份绑定是平台强制门控的身份接口，门控由本模块执行。判定读 `SignupVerification.SignupStateOf`，读失败答 503，不按放行处理。
 4. `Sessions.StatusFresh(身份的会话)` 须有效，账户与身份一致。
-5. 按下表确定记录的 `method`、起始状态与起始要求；起始要求不满足，401 `insufficient_user_authentication`。
-6. 写记录：`account` 与 `session` 取身份的账户与会话，`delivery` 取会话的种类（`browser` 种为 `session`，`token` 种为 `token`），`binding` 与 `return_to` 取自请求，`answers` 与 `sends` 从零起。
-7. 按起始状态做第一次调用，按“答复与迁移”处理回答：`first` 以 `Start{Purpose, Account, Fields, SendsLeft}` 调方法的 `Begin`；`enroll` 以 `Fields` 调 `MFA.Enroll`；`second` 不调用，应答 `next.kind = factor`，清单即记录里的 `mfa.offered`。
+5. `purpose` 为 `link` 或 `enroll` 而调用者账户的种类为 `service` 时，403 `account-unavailable`，不写记录；`step-up` 不写调用者账户，不受这条拒绝。判定读 `Accounts.Get`，读失败走本路由既有的失败映射。
+6. 按下表确定记录的 `method`、起始状态与起始要求；起始要求不满足，401 `insufficient_user_authentication`。
+7. 写记录：`account` 与 `session` 取身份的账户与会话，`delivery` 取会话的种类（`browser` 种为 `session`，`token` 种为 `token`），`binding` 与 `return_to` 取自请求，`answers` 与 `sends` 从零起。
+8. 按起始状态做第一次调用，按“答复与迁移”处理回答：`first` 以 `Start{Purpose, Account, Fields, SendsLeft}` 调方法的 `Begin`；`enroll` 以 `Fields` 调 `MFA.Enroll`；`second` 不调用，应答 `next.kind = factor`，清单即记录里的 `mfa.offered`。
 
-`step-up` 从第一因素起始时，发送短信的那一步同样把 `human_proof` 交给 `SMSCodes.Send` 校验；记录在第 6 步已经写下，拒绝的判据与拒绝形式同“开始流程”，留下一条等到期的记录。
+`step-up` 从第一因素起始时，发送短信的那一步同样把 `human_proof` 交给 `SMSCodes.Send` 校验；记录在第 7 步已经写下，拒绝的判据与拒绝形式同“开始流程”，留下一条等到期的记录。
 
 下表是各目的在起始阶段的取值，目的取值是封闭集：
 
@@ -914,7 +915,7 @@ SP 发起的应答只在绑定分支里被接受，那里 `InResponseTo` 与 `Re
 
 ### 账户自助
 
-下列路由在已认证的身份上执行，并登记为可冒充。改口令、添加用户名、选作或取消登录方式、设置默认联系地址、删除标识与解绑外部身份要求新鲜认证并过 CSRF；登记并验证一条邮箱或手机只要求身份与登录会话，本身不要求新鲜认证，也不轮换当前会话或结束其他会话，但其证明改变账户据以证明或找回自己的事实时例外：一条将取代默认联系地址或成为唯一邮箱地址的邮箱、一个将取代已启用短信因素发码目标的新手机号，其证明要求新鲜认证。冒充身份与被冒充账户本人相同，判据只取被冒充账户的权限，认证事实取自发起的会话。新鲜认证的强度取“账户安全类动作的要求”：账户有因素时是新鲜的本地多因素，没有因素时退回新鲜的第一因素（[authn-mfa](design-authn-mfa.md)）。
+下列路由在已认证的身份上执行，并登记为可冒充。改口令、添加用户名、选作或取消登录方式、设置默认联系地址、删除标识与解绑外部身份要求新鲜认证并过 CSRF；登记并验证一条邮箱或手机只要求身份与登录会话，本身不要求新鲜认证，也不轮换当前会话或结束其他会话，但其证明改变账户据以证明或找回自己的事实时例外：一条将取代默认联系地址或成为唯一邮箱地址的邮箱、一个将取代已启用短信因素发码目标的新手机号，其证明要求新鲜认证。冒充身份与被冒充账户本人相同，判据只取被冒充账户的权限，认证事实取自发起的会话。新鲜认证的强度取“账户安全类动作的要求”：账户有因素时是新鲜的本地多因素，没有因素时退回新鲜的第一因素（[authn-mfa](design-authn-mfa.md)）。调用者账户的种类为 `service` 时，每条自助路由在读取身份与会话之后、任何写入之前答 403 `account-unavailable`，不写口令、标识或外部绑定，不轮换或撤销会话，不写审计行，也不发事件。
 
 | 路由 | 行为 |
 |---|---|
@@ -974,6 +975,8 @@ SP 发起的应答只在绑定分支里被接受，那里 `InResponseTo` 与 `Re
 | 设置读取 | 调参类 | 读内存快照；读不出取声明的默认值并记 Error | — |
 | 设置读取 | 保留用户名集合 `authn.account.reserved-usernames` | 读内存快照；读不出或没有声明覆盖时取声明缺省的空追加集合，内置清单照常生效，记一行 Error | — |
 | 设置读取 | `authn.login.disabled-methods` 的原生值含 `password` | 读取侧过滤掉 `password`，口令方式照常可用，记一行 `Error` | 放：口令方式不在可关闭集合内 |
+| 调用者账户的种类为 `service` | 自助路由 | 403 `account-unavailable`，在身份与会话检查之后、任何写入之前判定，不写任何东西 | 拒 |
+| 调用者账户的种类为 `service` | `POST B/flows/authenticated` 的 `link` 与 `enroll` | 403 `account-unavailable`，在会话检查之后、任何写入之前判定，不写流程记录 | 拒 |
 
 ### 引擎处理的哨兵与应答
 
@@ -1050,6 +1053,8 @@ SP 发起的应答只在绑定分支里被接受，那里 `InResponseTo` 与 `Re
 | IdP 发起的回跳读提供方行失败答 503 `unavailable`，行不存在或已停用仍答 `flow-invalid` | 已实现 | `pkg/authn/login/callback.go` `callbackIDPInitiated`；`callback_test.go` `TestCallbackIDPInitiatedReadErrorIsUnavailable`、`TestCallbackIDPInitiatedNotFoundStaysFlowInvalid` |
 | 路由、请求与应答的结构、问题码 | 已实现 | `pkg/authn/login/routes.go`、`pkg/authn/login/respond.go`；`pkg/authn/login/answer.go`；`pkg/authn/internal/mount/problem.go` |
 | 账户凭据自助路由与手机号验证 | 已实现 | `pkg/authn/login/internal/selfservice` `Service`、`Deps`；`pkg/authn/login/routes.go` |
+| 自助路由拒绝种类为 `service` 的调用者 | 已实现 | `pkg/authn/login/internal/selfservice/guard.go` `(*routes).identify`；`pkg/authn/internal/mount/problem.go` `CodeAccountUnavailable`；`pkg/authn/login/internal/selfservice/service_account_test.go` `TestSelfServiceRoutesRefuseAServiceAccount` |
+| 认证流程的 `link` 与 `enroll` 目的拒绝种类为 `service` 的调用者 | 已实现 | `pkg/authn/login/start.go` `(*routes).startAuthenticated`、`(*routes).refuseServiceAccount`；`pkg/authn/login/service_account_flow_test.go` `TestTheAuthenticatedFlowRefusesAServiceAccountForPurposesThatWrite` |
 | 登录标识的自助添加（用户名一次写入、邮箱经验证码证明） | 部分实现 | `pkg/authn/login/internal/selfservice/addidentifier.go` `(routes).addIdentifier`、`(routes).verifyIdentifier`；`pkg/authn/email.go` `EmailCodeSender`；`pkg/authn/login/login.go` `(*product).emailSender` |
 | 标识的登录方式与默认联系地址的自助设置（`PUT B/identifiers/:id`） | 已实现 | `pkg/authn/login/internal/selfservice/identifiers.go`；`pkg/authn/account/admin.go` `AccountAdmin.SetIdentifierFlags`、`AccountAdmin.SetDefaultContact` |
 | 邮箱验证码回路的各层预算、收件箱别名归一、失败退还与地址占用判定 | 已实现 | `pkg/authn/login/internal/selfservice/addidentifier.go` `(*routes).addEmail`、`reserveEmailBudgets`、`refundEmailBudgets`、`refundEmailBudget`、`emailCertifiesNotSent`、`untilNextEmailBucket`、`emailTakenByAnother`；`pkg/authn/internal/budgetalias` `Canonical`；`pkg/authn/emailcode` `(*product).SendCode`、`(*product).CertifiesNotSent`；`pkg/authn/email.go` `ErrEmailUncertain`；`(*routes).verifyIdentifier` 的 `email-taken` 映射；设置项声明于 `pkg/authn/login/config.go`，读取于 `pkg/authn/login/internal/selfservice/settings.go` `(*counts).get`；`pkg/authn/login/internal/selfservice/emailbudget_test.go`、`emailabuse_test.go` |
@@ -1060,7 +1065,7 @@ SP 发起的应答只在绑定分支里被接受，那里 `InResponseTo` 与 `Re
 | Google 方法 `authn.login.google` | 已实现 | `pkg/authn/login/google/google.go` `Module`；`pkg/authn/login/google/method.go` `Begin`、`Answer`、`exchange`；`pkg/authn/login/google/state.go` |
 | GitHub 方法 `authn.login.github` | 已实现 | `pkg/authn/login/github/github.go` `Module`、`Begin`、`Answer`；`pkg/authn/login/github/api.go` `fetchUser`、`fetchPrimaryVerifiedEmail` |
 | 微信方法 `authn.login.wechat-web`、`authn.login.wechat-mp` 与共用客户端 | 已实现 | `pkg/authn/login/wechatweb/wechatweb.go` `Module`、`Begin`、`Answer`；`pkg/authn/login/wechatmp/wechatmp.go` `Module`、`Begin`、`Answer`；`pkg/authn/login/internal/wechat/client.go` `Client`、`Exchange`、`AuthorizeURL`；`pkg/authn/login/internal/wechat/identity.go`、`state.go` |
-| operation 声明与对外契约片段生成：`openapi/login.json` | 已实现 | `pkg/authn/login/operations.go`；`pkg/authn/login/openapi_generated_test.go`；片段 `pkg/authn/login/openapi/login.json` |
+| operation 声明与对外契约片段生成：`openapi/login.json` | 已实现 | `pkg/authn/login/operations.go`；`pkg/authn/login/openapi_generated_test.go`；`pkg/authn/login/openapi_test.go` `TestTheSelfServiceRoutesAndSignedInStartDeclareTheServiceAccountRefusal`；片段 `pkg/authn/login/openapi/login.json` |
 | 条件特性 `authn.phone`、`authn.identifiers.email` 的声明与报告 | 已实现 | `pkg/authn/login/login.go` `Module`、`takeBoard`、`postFeature`；`pkg/authn/login/routes.go` `mountRoutes`；`pkg/authn/login/internal/selfservice/selfservice.go` `FeaturePhone`、`FeatureEmail`、`Mount`；`pkg/authn/login/feature_test.go` `TestThePhoneSurfaceAndItsFeatureShareOneJudgement` |
 | 匿名注册路由 `POST B/register` 与 `signup.password.enabled` 发现接口 | 部分实现 | `pkg/authn/login/register.go` `(*routes).register`、`signupSourceAllow`、`signupGlobalAllow`、`failRegister`；`pkg/authn/login/operations.go` `registerOperation`、`AuthnLoginRegistration`、`AuthnLoginSignupPassword`；`pkg/authn/login/respond.go` `(*routes).methods`、`descriptorView`；`pkg/authn/login/config.go` `passwordSignupPath`、`signupIPLimitPath`、`signupGlobalHourlyPath`、`(*reader).passwordSignup`、`signupIPLimit`、`signupGlobalHourly`；`pkg/authn/login/login.go` `Module`（`authn.Signups`）、`diagnoseSignup` |
 | 未验证账户的 `purpose=link` 门控（`SignupStateOf` 为 `SignupPending` 时 403 `contact-required`，经 `SignupVerification.SignupStateOf` 读取；没有邮箱的 `SignupNone` 不受限） | 已实现 | `pkg/authn/login/start.go` `(*routes).startAuthenticated` |
