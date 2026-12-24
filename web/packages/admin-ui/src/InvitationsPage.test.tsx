@@ -134,6 +134,7 @@ function account(overrides: Partial<AdminAccount> = {}): AdminAccount {
     id: 'acc-2',
     kind: 'user',
     status: 'active',
+    tenant: '',
     display_name: 'Ada',
     mfa_required: false,
     protected: false,

@@ -141,6 +141,7 @@ const HOLDER_ADA = {
   display_name: 'Ada Lovelace',
   username: '',
   active: true,
+  kind: 'user',
   granted_at: '2026-10-15T12:00:00Z',
 }
 const HOLDER_BOB = {
@@ -148,6 +149,7 @@ const HOLDER_BOB = {
   display_name: 'Bob Stone',
   username: '',
   active: false,
+  kind: 'user',
   granted_at: '2026-10-20T08:30:00Z',
 }
 const HOLDER_UNKNOWN = {
@@ -155,6 +157,7 @@ const HOLDER_UNKNOWN = {
   display_name: '',
   username: '',
   active: null,
+  kind: null,
   granted_at: '2026-10-21T09:00:00Z',
 }
 

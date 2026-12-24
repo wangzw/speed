@@ -522,6 +522,7 @@ const PICKER_ACCOUNT = {
   id: 'acc-1',
   kind: 'user',
   status: 'active',
+  tenant: '',
   display_name: 'Target One',
   mfa_required: false,
   protected: false,

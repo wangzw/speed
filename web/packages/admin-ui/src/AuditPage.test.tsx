@@ -31,6 +31,7 @@ const record: AdminAuditRecord = {
   tenant: 'acme',
   occurred_at: '2026-10-15T12:00:00Z',
   actor: 'acc-1',
+  actor_kind: '',
   source: 'console',
   action: 'tenant.create',
   object: 'tenant/acme',

@@ -453,6 +453,7 @@ describe('AuditPage', () => {
       tenant: TENANT,
       occurred_at: '2026-10-15T12:00:00Z',
       actor: UUID,
+      actor_kind: '',
       source: 'console',
       action: 'authn.account.update',
       object: `account:${UUID}`,

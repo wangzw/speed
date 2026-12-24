@@ -423,6 +423,7 @@ describe('the organization pages address only the current tenant', () => {
     id: 'acc-1',
     kind: 'user',
     status: 'active',
+    tenant: '',
     display_name: 'Ada Lovelace',
     mfa_required: false,
     protected: false,
