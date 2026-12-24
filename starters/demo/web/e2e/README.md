@@ -217,6 +217,17 @@ keeps. One project is run on its own with `--project webkit`.
   consumer service without the flow cookie and that the re-post to the resume
   route was same-origin with it.
 
+- **A third-party tool calls a service account's API**
+  (`fixtures/service-tool.ts`). `startServiceTool({ origin, tenant })` is the
+  program a service secret is issued to: it calls a path relative to the
+  origin with a secret or an access token as the bearer credential, and
+  exchanges a service account id and secret at the token endpoint path for an
+  access token with the `client_credentials` grant and Basic client
+  authentication. The resource calls send the tenant in `X-Tenant`; none of
+  the methods parses the secret or the token, and each returns the status and
+  the problem type or token-endpoint error code so a refusal is compared as
+  data.
+
 - **A proxy that can be interrupted stands for a broken connection**
   (`fixtures/interruptible-proxy.ts`). A spec gives one browser context the
   address of the `interruptibleProxy` fixture through
@@ -340,8 +351,11 @@ gates cannot decide for a spec.
 - **The backend is real**: the built e2e binary, a fresh sqlite file, real
   HTTP. Fixtures may assemble the environment (builds, temporary directories,
   random ports, seeding the operator, probes); they may not fake a response.
-  The gate cannot prove a fixture is merely assembling, so this is also a
-  review rule: a fixture that answers a journey's request is a defect.
+  A programmatic actor's responses through its fixture (`mcp-client.ts`,
+  `service-tool.ts`) are that actor's observable result, read by the journey
+  as it reads the page. The gate cannot prove a fixture is merely assembling,
+  so this is also a review rule: a fixture that answers a journey's request
+  is a defect.
 - **Never inject data into the database** to manufacture a precondition. A
   journey whose precondition the UI cannot reach is registered `unreachable`;
   a journey the UI can reach but whose spec is not written is `pending`; a
