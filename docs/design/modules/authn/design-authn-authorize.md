@@ -359,5 +359,5 @@ stateDiagram-v2
 | 登记客户端 | 已实现 | `pkg/authn/authorize/clients.go`（`registeredClientsOf`、`lookup`、`redirectMatches`）、`config.go`（`readConfig`） |
 | 客户端元数据文档的取用 | 已实现 | `pkg/authn/authorize/cimd.go`（`chainedClients`、`metadataDocuments`、`clientMetadataDocument.client`、`cacheTTL`）、`config.go`（`settingReader.clientMetadata`） |
 | 授权服务器元数据与受保护资源元数据 | 已实现 | `pkg/authn/authorize/metadata.go`（`mountMetadata`、`registerMetadata`、`authorizationServerMetadataPath`、`handleAuthorizationServerMetadata`、`handleProtectedResourceMetadata`） |
-| `token_endpoint_auth_methods_supported` 随 `client_credentials` 是否登记取值 | 未实现 | |
+| `token_endpoint_auth_methods_supported` 随 `client_credentials` 是否登记取值 | 已实现 | `pkg/authn/authorize/metadata.go` `handleAuthorizationServerMetadata` |
 | 客户端元数据文档的出站客户端：回环开关与额外信任根 | 已实现 | `pkg/authn/authorize/config.go`（`allow-loopback`、`root-ca-file`、`readConfig` 的 `egress.RootCAsFromFile`）、`module.go`（`egress.New`）、`relax.go`（`diagnose` 的回环 `Warn`） |

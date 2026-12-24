@@ -218,15 +218,15 @@ type Handler func(ctx context.Context, credential string, client authn.ClientInf
 
 // Registrar 由 authn.token 排他交付。
 type Registrar interface {
-	// Handle 登记一个前缀。窗口外、前缀重复、一个前缀是另一个的前缀，
+	// HandlePrefix 登记一个前缀。窗口外、前缀重复、一个前缀是另一个的前缀，
 	// 或前缀不匹配 ^[a-z][a-z0-9]*(_[a-z0-9]+)*_$ 时 panic。
-	Handle(prefix string, h Handler)
+	HandlePrefix(prefix string, h Handler)
 }
 ```
 
-- **登记窗口与 grant 登记点相同**：借用 `Migrate` 到 `Start`，登记方在自己的 `Init` 里调 `Handle`，本模块在 `Start` 冻结登记表。登记方在 `Requires` 里声明 `bearer.Registrar`。
+- **登记窗口与 grant 登记点相同**：借用 `Migrate` 到 `Start`，登记方在自己的 `Init` 里调 `HandlePrefix`，本模块在 `Start` 冻结登记表。登记方在 `Requires` 里声明 `bearer.Registrar`。
 - **前缀**须匹配 `^[a-z][a-z0-9]*(_[a-z0-9]+)*_$`，不得重复，也不得有一个是另一个的前缀，所以一条凭据至多以一个登记前缀起头。登记前缀与访问令牌的起始字节不相混是假设，守住它的测试见 [ADR-authn-service-secret-presentation](../../../adr/adr-authn-service-secret-presentation.md) 的失效条件。
-- **错误映射**：登记方返回 `authn.ErrTokenInvalid` 判 `Denied`，返回 `authn.ErrUnavailable` 判 `Unavailable`；不在其中的错误判 `Unavailable` 并记 Error，按登记方的缺陷处置。`Denied` 的 401 里挑战照常是 `invalid_token`，不区分出示的是访问令牌还是服务密钥。
+- **错误映射**：登记方返回 `authn.ErrTokenInvalid` 判 `Denied`，返回 `authn.ErrUnavailable` 判 `Unavailable`；不在其中的错误判 `Unavailable` 并记 Error，按登记方的缺陷处置。`Denied` 的 401 里挑战照常是 `invalid_token`，不区分出示的是访问令牌还是服务密钥。登记方交回的 `Presented` 的 `Account`、`Session` 与 `BoundTenant` 都须非空；没有错误而其中任一为空时，判 `Unavailable` 并记 Error，按登记方的缺陷处置。
 - 登记方交回 `Presented` 之后，凭据不走 JWT 的各步，直接进入账户快照与会话核对，见[校验次序](#校验次序)。
 
 ### 声明集
@@ -707,7 +707,7 @@ service 种访问令牌的撤销是无操作：该会话行由同一密钥签出
 | 令牌接口与数据类型：`Tokens`、`IssueToken`、`AccessToken`、`RefreshToken`、`ClaimsContributor` 与令牌类哨兵 | 已实现 | `pkg/authn/token.go` `Tokens`；`pkg/authn/claims.go` `ClaimsContributor`；`pkg/authn/internal/model/token.go` `IssueToken`、`AccessToken`、`RefreshToken`；`pkg/authn/errors.go` `ErrNoSigningKey`、`ErrInvalidGrant`、`ErrRefreshReuse`、`ErrTokenInvalid`、`ErrReservedClaim`、`ErrInvalidKey` |
 | 模块 `authn.token` 的登记与交付 | 已实现 | `pkg/authn/token/module.go`、`pkg/authn/token/product.go`；`Tokens` 与 `Verifier` 均已交付，配置与设置 schema、迁移、JWKS 路由与令牌端点都已交付 |
 | `Requires` 按依赖表，不取用 `Passwords` 与 `Throttle` | 未实现 | |
-| 前缀登记点 `bearer.Registrar` 的交付、校验次序里的前缀转交与直接出示的服务密钥的 `Principal` | 未实现 | |
+| 前缀登记点 `bearer.Registrar` 的交付、校验次序里的前缀转交与直接出示的服务密钥的 `Principal` | 已实现 | `pkg/authn/internal/bearer/bearer.go` `Registrar`；`pkg/authn/token/prefixes.go` `HandlePrefix`、`prefixHandler`；`pkg/authn/token/verify.go` `(*product).Verify`、`verifyPresented`；`pkg/authn/token/module.go` `Module` |
 | 访问令牌签发与声明集 | 已实现 | `pkg/authn/token/issue.go`（`Issue`、`recordTTL`、`signAccess`、`contributorClaims`） |
 | 校验后端与校验次序（含冒充令牌与 `check-session`） | 已实现 | `pkg/authn/token/verify.go`（`Name`、`Accepts`、`Verify`、`checkRequiredClaims`、`authenticate`） |
 | `check-session` 放宽开关与启动诊断 | 已实现 | `pkg/authn/token/settings.go`（`settingsSchema`）、`pkg/authn/token/relax.go`、`pkg/authn/token/product.go`（`diagnose`） |
@@ -721,7 +721,7 @@ service 种访问令牌的撤销是无操作：该会话行由同一密钥签出
 | `pkg/go.mod` 对 `go-jose` 的下限要求与 `UnsafeClaimsWithoutVerification` 的静态检查 | 已实现 | `pkg/go.mod`（对 `github.com/go-jose/go-jose/v4` 的要求，不低于 v4.1.5）；`pkg/authn/deps_test.go`（`TestTheJoseUsersAndUnsafeClaimsAreHeld`） |
 | grant 登记点 `grant.Registrar` 与 `invalid_target` | 已实现 | `pkg/authn/token/grants.go` `Handle`、`Grants`、`openGrants`、`sealGrants`、`serveRegisteredGrant`、`registeredGrantFailure`；`pkg/authn/token/module.go` `Migrate`、`Start`；`pkg/authn/token/routes.go` `handleToken` |
 | 令牌端点只内建 `refresh_token`，`client_credentials` 经 grant 登记点接入 | 未实现 | |
-| grant 登记点的客户端认证：`grant.Request` 的 `ClientID` 与 `ClientSecret`，`grant.ErrInvalidClient` 与 `ErrThrottled` 映射成 `invalid_client`，`ErrSessionRevoked` 映射成 `invalid_grant` | 未实现 | |
+| grant 登记点的客户端认证：`grant.Request` 的 `ClientID` 与 `ClientSecret`，`grant.ErrInvalidClient` 与 `ErrThrottled` 映射成 `invalid_client`，`ErrSessionRevoked` 映射成 `invalid_grant` | 已实现 | `pkg/authn/internal/grant/grant.go` `Request`、`ErrInvalidClient`、`ClientCredentials`；`pkg/authn/token/routes.go` `extractClientCredential`；`pkg/authn/token/grants.go` `Handle`、`serveRegisteredGrant`、`registeredGrantFailure`；`pkg/authn/token/client.go` `grantClientCredentials` |
 | 令牌交换的接入 | 已实现 | `pkg/authn/workload/module.go` `Module`、`(*product).wire`；`pkg/authn/workload/exchange.go` `exchange`、`checkExchangeForm` |
 | 授权码的接入 | 已实现 | `pkg/authn/authorize/module.go` `Module`；`pkg/authn/authorize/grant.go` `(*product).registerCodeGrant`、`(*product).handleCodeGrant` |
 | 刷新时核对会话记下的客户端 | 已实现 | `pkg/authn/token/refresh.go`（`refreshWith`、`issuedFromStatus`）、`pkg/authn/token/routes.go`（`grantRefreshToken`）；`pkg/authn/token/refresh_test.go`、`pkg/authn/token/routes_test.go` |

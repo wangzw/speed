@@ -808,7 +808,7 @@ type Provisioner interface {
 | 账户存储对服务账户的约束：建户时写下唯一的成员关系，此后成员关系不可写，租户删除时连带写成墓碑；不持有服务密钥 | 未实现 | |
 | 登录会话 `authn.session` | 已实现 | `pkg/authn/session/session.go` `Module` |
 | 访问令牌与刷新令牌 `authn.token` | 已实现 | `pkg/authn/token/module.go` `Module` |
-| `authn.token` 的内建 grant 只有 `refresh_token`，客户端认证交给登记的 grant 处理器；`bearer` 凭据的前缀登记点 `bearer.Registrar` 与前缀转交 | 未实现 | |
+| `authn.token` 的内建 grant 只有 `refresh_token`，客户端认证交给登记的 grant 处理器；`bearer` 凭据的前缀登记点 `bearer.Registrar` 与前缀转交 | 部分实现 | `pkg/authn/internal/bearer/bearer.go` `Registrar`；`pkg/authn/token/prefixes.go` `HandlePrefix`、`prefixHandler`；`pkg/authn/token/verify.go` `(*product).Verify`、`verifyPresented` |
 | 服务账户 `authn.serviceaccount` | 未实现 | |
 | 授权码 `authn.authorize`：登记客户端、自述客户端、授权端点、同意接口、授权码 grant 与两份元数据 | 已实现 | `pkg/authn/authorize` 的 `Module`、`clients.go`、`cimd.go`、`endpoint.go`、`consent.go`、`grant.go`、`metadata.go` |
 | 客户端元数据文档与授权服务器、受保护资源元数据 | 已实现 | `pkg/authn/authorize/cimd.go`、`metadata.go`、`config.go`（`allow-loopback`、`root-ca-file`） |

@@ -9,11 +9,11 @@ they name, so the token side has no revocation surface of its own.
 The module `authn.token` delivers the token surface (`authn.Tokens`,
 exclusively), the internal registration points `grant.Registrar` and
 `bearer.Registrar` (both exclusively), and registers as a credential-verifying
-backend for the bearer scheme (`authn.Verifier`, non-exclusively). It owns the signing and
-verification key set, loaded from the files the configuration names, and the
-refresh-token table; it publishes the public half of its keys as a JWK set.
-Its token signing, verification and JWK marshaling go through the JOSE library
-in `jose.go`.
+backend for the bearer scheme (`authn.Verifier`, non-exclusively). It owns the
+signing and verification key set, loaded from the files the configuration names,
+and the refresh-token table; it publishes the public half of its keys as a JWK
+set. Its token signing, verification and JWK marshaling go through the JOSE
+library in `jose.go`.
 
 This package holds the module registration, the configuration and settings
 schemas, the key set with its startup validation and the JWK-set publication,
@@ -112,11 +112,12 @@ The API is the package's godoc.
   request time and the bound tenant from the row (or `Presented.BoundTenant`
   when `check-session` is off). `authn.ErrTokenInvalid` denies at Info,
   `authn.ErrUnavailable` is unavailable at Warn, any other error is unavailable
-  at Error; no error with an empty account or session is the same defect. A
-  credential without a registered prefix never reaches a handler, a read
-  before the seal dispatches nothing, and with no registrar a `spd_cs_`
-  credential is an invalid access token. The dispatch records nothing in
-  `authn.token.operations`, and no credential reaches a log line.
+  at Error; a handler that returns no error with an empty account, session or
+  bound tenant is the same defect. A credential without a registered prefix
+  never reaches a handler, a read before the seal dispatches nothing, and with
+  no registrar a `spd_cs_` credential is an invalid access token. The dispatch
+  records nothing in `authn.token.operations`, and no credential reaches a log
+  line.
 - **The grant registration point takes other modules' grants in a window that
   spans `Init`.** The module provides `grant.Registrar` exclusively from
   `pkg/authn/internal/grant`: a module declares it in `Requires` and calls
@@ -124,21 +125,20 @@ The API is the package's godoc.
   answers the two built-ins and the registered names in ascending order.
   `Handle` panics outside that window, on a duplicate, on a built-in name and
   on a name outside the three grant constants (`authorization_code`,
-  `client_credentials`, the token-exchange URN); `client_credentials` is still a
-  built-in name here, so registering it panics as a built-in until
-  `authn.serviceaccount` removes the built-in in the unit that registers its
-  own. A registered grant receives the request's client authentication in
-  `ClientID` and `ClientSecret`: a usable `Authorization: Basic` header wins
-  over the form's `client_id` and `client_secret`, else the form's, else empty;
-  `Form` stays the body's declared fields only, first value of each and never
-  the Basic header's, and the endpoint does not check the credentials. The
-  built-in `client_credentials` grant reads its credential from the same
-  extraction. A handler's error maps by sentinel: `grant.ErrInvalidClient` and
-  `authn.ErrThrottled` answer 401 `invalid_client` with the Basic challenge,
-  the throttled one adding `Retry-After` in whole seconds rounded up;
-  `ErrSessionRevoked` and `ErrInvalidGrant` answer `invalid_grant`; the caller,
-  writes the reply, maps the remaining errors as the design states, and records
-  `authorization-code`, `token-exchange` or `client-credentials`.
+  `client_credentials`, the token-exchange URN); `client_credentials` is a
+  built-in name, so registering it panics as a built-in. A registered grant
+  receives the request's client authentication in `ClientID` and `ClientSecret`:
+  a usable `Authorization: Basic` header wins over the form's `client_id` and
+  `client_secret`, else the form's, else empty; `Form` stays the body's declared
+  fields only, first value of each and never the Basic header's, and the
+  endpoint does not check the credentials. The built-in `client_credentials`
+  grant reads its credential from the same extraction. A handler's error maps
+  by sentinel: `grant.ErrInvalidClient` and `authn.ErrThrottled` answer 401
+  `invalid_client` with the Basic challenge, the throttled one adding
+  `Retry-After` in whole seconds rounded up; `ErrSessionRevoked` and
+  `ErrInvalidGrant` answer `invalid_grant`; the module writes the reply, maps
+  the remaining errors as the design states, and records `authorization-code`,
+  `token-exchange` or `client-credentials`.
 - **The key set is public; every other response is not.** `GET B/jwks.json`
   is registered through `mount.Public` and writes its own
   `Cache-Control: public, max-age=300` over the mounter's `no-store`, because
