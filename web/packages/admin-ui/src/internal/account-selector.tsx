@@ -113,6 +113,8 @@ export interface AccountSelectorProps {
   readonly disabled?: boolean
   /** Whether the combobox fills its container, for a narrow row. */
   readonly fullWidth?: boolean
+  /** When set, every account search carries this kind filter. */
+  readonly accountKind?: AdminAccount['kind']
 }
 
 export function AccountSelector({
@@ -121,6 +123,7 @@ export function AccountSelector({
   onChange,
   disabled = false,
   fullWidth = false,
+  accountKind,
 }: AccountSelectorProps) {
   const { t } = useAdminUiTranslation()
   const [input, setInput] = useState('')
@@ -232,7 +235,13 @@ export function AccountSelector({
           {t('accountSelector.narrow')}
         </Typography>
       )}
-      {query !== '' && <AccountSearch query={query} onState={applySearch} />}
+      {query !== '' && (
+        <AccountSearch
+          query={query}
+          accountKind={accountKind}
+          onState={applySearch}
+        />
+      )}
     </Box>
   )
 }
@@ -243,22 +252,27 @@ export function AccountSelector({
  */
 function AccountSearch({
   query,
+  accountKind,
   onState,
 }: {
   readonly query: string
+  readonly accountKind?: AdminAccount['kind']
   readonly onState: (state: AccountSearchState) => void
 }) {
   const operations = useAdminOperations()
   const identifierReads = identifierReadsFor(query)
+  const kindFilter = accountKind === undefined ? {} : { kind: accountKind }
   const byName = operations.useAccounts({
     limit: SEARCH_LIMIT,
     display_name_prefix: query,
+    ...kindFilter,
   })
   const byUsername = operations.useAccounts(
     {
       limit: SEARCH_LIMIT,
       identifier_prefix: query,
       identifier_kind: 'username',
+      ...kindFilter,
     },
     { enabled: identifierReads.username },
   )
@@ -267,6 +281,7 @@ function AccountSearch({
       limit: SEARCH_LIMIT,
       identifier_prefix: query,
       identifier_kind: 'email',
+      ...kindFilter,
     },
     { enabled: identifierReads.email },
   )
@@ -275,6 +290,7 @@ function AccountSearch({
       limit: SEARCH_LIMIT,
       identifier_prefix: query,
       identifier_kind: 'phone',
+      ...kindFilter,
     },
     { enabled: identifierReads.phone },
   )

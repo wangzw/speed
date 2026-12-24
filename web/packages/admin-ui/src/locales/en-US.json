@@ -40,7 +40,12 @@
       "human_verification_required": "Please confirm you are human, then try again.",
       "sso_required": "This action requires re-authentication through enterprise single sign-on. Sign in again.",
       "insufficient_user_authentication": "This organization requires multi-factor authentication. Sign in again to complete it.",
-      "cannot_suspend_self": "You cannot suspend your own membership. Ask another administrator to do it."
+      "cannot_suspend_self": "You cannot suspend your own membership. Ask another administrator to do it.",
+      "service_account_membership": "A service account's membership cannot be changed. A service account keeps the one membership written when it was created.",
+      "service_account_no_login": "A service account cannot sign in, so it has no login identifiers, password or multi-factor authentication. Manage its service secrets instead.",
+      "secret_escalation": "Issuing a service secret needs permissions that cover the target service account's permissions. Ask an administrator who holds them, or who can adjust the account's roles.",
+      "secret_expiry_required": "This deployment requires an expiry on every service secret. Set an expiry time.",
+      "secret_expiry_too_long": "That expiry is later than the longest lifetime this deployment allows for a service secret."
     },
     "authz": {
       "bad_request": "Something in what you submitted was not valid. Check the form and try again.",
@@ -71,6 +76,7 @@
     "tenant": {
       "bad_request": "Something in what you submitted was not valid. Check the form and try again.",
       "conflict": "That name is already taken by another organization.",
+      "owner_not_user": "An organization cannot be handed to a service account. Choose a user account as the next owner.",
       "protected": "This organization is protected and cannot be deleted or disabled."
     },
     "settings": {

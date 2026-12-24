@@ -77,8 +77,9 @@ function accountOptionLabel(
 }
 
 /**
- * The transfer's failure text: a 404 is a gone organization and a 409 the
- * membership/state refusal; every other answer resolves through the whitelist.
+ * The transfer's failure text: a 404 is a gone organization, a 409 whose code
+ * is `tenant.owner_not_user` resolves through the whitelist, any other 409 is
+ * the membership/state refusal, and the rest resolves through the whitelist.
  */
 function transferFailureText(
   error: unknown,
@@ -89,10 +90,13 @@ function transferFailureText(
   if (status === 404) {
     return t('tenantLifecycle.transfer.failedNotFound')
   }
+  const code = errorCodeOf(error)
   if (status === 409) {
-    return t('tenantLifecycle.transfer.failedConflict')
+    return code === 'tenant.owner_not_user'
+      ? resolve(code)
+      : t('tenantLifecycle.transfer.failedConflict')
   }
-  return resolve(errorCodeOf(error))
+  return resolve(code)
 }
 
 /**
@@ -390,6 +394,7 @@ function TransferOwnerDialog({
                   onChange={setAccount}
                   disabled={pending}
                   fullWidth
+                  accountKind="user"
                 />
                 <Typography
                   component="p"

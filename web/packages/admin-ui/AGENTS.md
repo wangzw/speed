@@ -316,8 +316,9 @@ still judges both writes. The pair also never renders on a personal
 organization (one whose `kind` is `'personal'`) or on a tombstone.
 The transfer dialog chooses its target path the same way: the
 organization's member selector when the tenant permission set holds
-`authn.membership.manage`, the platform account selector otherwise. That
-choice is not a membership check — the endpoint still validates that the
+`authn.membership.manage`, the platform account selector otherwise, which
+offers only user accounts (`accountKind="user"`, REQ-service-account-031).
+That choice is not a membership check — the endpoint still validates that the
 target is an active member and answers 409, which the dialog states
 inline.
 

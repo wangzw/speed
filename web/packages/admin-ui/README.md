@@ -60,8 +60,9 @@ frame, the admin root being a dashboard:
   action. The request
   dialog has two target paths: the organization's member selector when the
   caller's tenant permission set holds `authn.membership.manage`, and the
-  platform account selector otherwise. The endpoint still refuses a target
-  that is not an active member with 409, and the dialog states that
+  platform account selector otherwise, which offers only user accounts
+  (`accountKind="user"`, REQ-service-account-031). The endpoint still refuses
+  a target that is not an active member with 409, and the dialog states that
   refusal inline; the console never filters the membership check out of
   the request. Deletion asks through the two-step danger confirmation,
   whose copy names the impact (the memberships, bindings, roles and grants

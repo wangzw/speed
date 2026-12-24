@@ -40,7 +40,12 @@
       "human_verification_required": "请先完成人机验证，然后重试。",
       "sso_required": "本次操作要求通过企业单点登录重新认证，请重新登录。",
       "insufficient_user_authentication": "本组织要求多因素认证，请重新登录完成验证。",
-      "cannot_suspend_self": "不能停用自己的成员身份。请让另一位管理员操作。"
+      "cannot_suspend_self": "不能停用自己的成员身份。请让另一位管理员操作。",
+      "service_account_membership": "服务账户的成员关系在创建时确定，之后不能修改。",
+      "service_account_no_login": "服务账户不能登录，因此不能设置登录标识、密码或两步验证。请管理它的服务密钥。",
+      "secret_escalation": "签发服务密钥需要你持有的权限覆盖目标服务账户的权限。请联系持有这些权限的管理员，或请其调整该账户的角色。",
+      "secret_expiry_required": "本部署要求每个服务密钥都带到期时间，请填写到期时间。",
+      "secret_expiry_too_long": "到期时间晚于本部署允许的服务密钥最长有效期。"
     },
     "authz": {
       "bad_request": "提交的内容有误，请检查表单后重试。",
@@ -71,6 +76,7 @@
     "tenant": {
       "bad_request": "提交的内容有误，请检查表单后重试。",
       "conflict": "该名称已被其他组织占用。",
+      "owner_not_user": "组织不能转交给服务账户，请选择用户账户作为新所有者。",
       "protected": "这个组织受保护，不能删除或停用。"
     },
     "settings": {
