@@ -61,7 +61,7 @@ restates nothing another file already carries:
 
 ## Workflow Convention
 
-- Merge-group tiers: `make test-integration`, `make web-browser`, `make e2e`, each when the branch's plan requires it. No workflow runs them on a pull request or a merge group.
+- Merge-group tiers: `make test-integration`, `make web-browser`, `make e2e`, each when the branch's plan requires it. No workflow runs them on a pull request or a merge group, and a developer host does not run them.
 
 ## Commands
 
@@ -76,26 +76,29 @@ to the module roster in `go.work`.
 The browser, end-to-end and integration tiers are separate workflows with
 targets of their own.
 
-**Iterate at the smallest useful scope.** `make check` is the commit
-gate and runs the Go and frontend legs both, so using it for a one-sided
-change spends most of its time on the side that did not move.
+**Run only what the change touches.** A developer host runs the targeted
+tests of the touched packages, plus lint, format and the generated-artifact
+checks the change needs. It never runs a whole-side or full-suite target
+(`make check`, `make test`, `make test-race`, `make test-integration`,
+`make web-check` and its phases, `make web-browser`, `make e2e`) and never
+runs `go test` or `vitest` over a whole module. Those run in CI, and the
+merge train's required checks are the whole-side run.
 
-- **Frontend only** (`web/`, `starters/demo/web/`): iterate with the
-  touched package's own `pnpm -C web/packages/<name> test` (or
+- **Frontend only** (`web/`, `starters/demo/web/`): run the touched
+  package's own `pnpm -C web/packages/<name> test` (or
   `pnpm -C web --filter demo-web ...` for the demo host), plus `lint` and
-  `typecheck`; then `make web-check` for the whole frontend, or
-  `make web-check-static` for only its install, lint, typecheck and rule
-  tests (`make web-check-test` and `make web-check-build` are its other two
-  phases). The heavy legs are `make web-browser` when geometry, focus order
-  or focusability is the subject, and `make e2e` when the change is
-  user-visible (copy, layout, assembly, a default).
-- **Backend only** (`pkg/`, `starters/demo/server/`): iterate with
-  `go -C <module> test ./<package>`, then `make build test lint
-  tidy-check repo-check`. The heavy legs are `make test-race` and
-  `make test-integration` when the change reaches a backend
-  `compose.yaml` provides.
-- **Contract change** (API schema, generated client): regenerate and run
-  both sides, per the first item under "Before asking for review" below.
+  `typecheck`. When geometry, focus order or focusability is the subject,
+  run the single browser spec that covers it; when the change is
+  user-visible (copy, layout, assembly, a default), run the single end-to-end
+  spec that covers it.
+- **Backend only** (`pkg/`, `starters/demo/server/`): run
+  `go -C <module> test ./<package>/...` for the touched packages, plus
+  lint and format of those packages. When the change reaches a backend
+  `compose.yaml` provides, run the touched package's `integration`-tagged
+  tests against it.
+- **Contract change** (API schema, generated client): regenerate the
+  artifacts and run the targeted tests of both sides, per the first item
+  under "Before asking for review" below.
 - **Docs, workflows, deployment files, the Makefile**: `make repo-check`
   and `make tools-test`. When the change touches a document, render every
   diagram in it.
@@ -128,7 +131,8 @@ scale, the bound, the wrong implementation's time and the meeting point,
 before the scale reaches that point rather than letting the case pass
 silently.
 
-A change that crosses the boundary is two changes: run each side's gate.
+A change that crosses the boundary is two changes: run each side's targeted
+tests.
 
 **The fold is checked.** `tools/check_fixup_commits.py`, which `make repo-check` and therefore `make check` run, fails while a `fixup!`, `squash!` or `amend!` commit sits between `origin/main` and HEAD. A draft pull request runs no check, so a branch may carry fixups until it is marked ready.
 
@@ -202,17 +206,14 @@ reporter, which adds failure annotations and no test output of its own;
 Vitest appends that reporter itself only when no reporter is configured, so
 the shared preset appends it explicitly.
 
-**Gate stages.** A fix round re-runs only the touched packages' tests and the
-generated-artifact checks below. The whole-side gate — the gate commands the
-change's own bullet above lists, or `make check` when the change crosses the
-boundary — runs once, on the final HEAD: the landable candidate after review
-has approved it, which is the folded head that lands. What a change sends for review carries
-the fix round's targeted tests and generated-artifact checks, not a
-whole-side run. When the whole-side gate is `make check`, `make test-race`
-is already one of its steps; run `make test-race` separately only with the
-backend-only whole-side gate, `make build test lint tidy-check repo-check`.
-The heavy legs run apart from it: `make test-integration`,
-`make web-browser`, `make e2e`.
+**Gate stages.** Every round, a fix round included, re-runs only the touched
+packages' tests and the generated-artifact checks below. What a change sends
+for review carries those targeted runs, not a whole-side run. Once review
+approves a change, the folded head lands through the merge train with no
+local whole-side gate: the train's required checks are the whole-side run,
+and the heavy targets (`make test-integration`, `make web-browser`,
+`make e2e`) run in their own workflows. A developer host runs at most the
+single spec or the package's `integration`-tagged tests a change needs.
 
 **Before asking for review**, also check:
 - A change to an OpenAPI declaration or fragment regenerates all three
