@@ -207,6 +207,12 @@ func (b *recordingBus) of(eventType string) []event.Event {
 	return out
 }
 
+func (b *recordingBus) reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.events = nil
+}
+
 type stagingOutbox struct {
 	fail error
 }
@@ -431,6 +437,20 @@ func (h *harness) user(name, plaintext string) authn.AccountID {
 	}
 	h.hook.reset()
 	return account.ID
+}
+
+func (h *harness) serviceMember(name, tenant string) authn.AccountID {
+	h.t.Helper()
+	created, err := h.p.Create(context.Background(), authn.CreateAccount{
+		Kind: authn.KindService, DisplayName: name, Via: authn.ReasonAdmin,
+		Membership: &authn.Membership{Tenant: tenant, Active: true, Source: authn.ReasonAdmin},
+	})
+	if err != nil {
+		h.t.Fatalf("creating service account %s: %v", name, err)
+	}
+	h.hook.reset()
+	h.bus.reset()
+	return created.ID
 }
 
 func (h *harness) count(table, where string, args ...any) int64 {

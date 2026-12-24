@@ -29,6 +29,7 @@ var domainErrors = []error{
 	authn.ErrLastTenantAdmin,
 	authn.ErrAccountLastTenantAdmin,
 	authn.ErrAccountOwnsOrganization,
+	authn.ErrServiceAccountMembership,
 	authn.ErrAccountUnavailable,
 	authn.ErrNotProvisioned,
 	authn.ErrCleanupIncomplete,

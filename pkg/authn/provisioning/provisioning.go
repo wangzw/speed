@@ -48,15 +48,18 @@ type MembershipWriter interface {
 	// the tenant or does not exist.
 	MembershipTx(ctx context.Context, tx *gorm.DB, tenant string, account authn.AccountID) (authn.Membership, bool, error)
 	// PutMembershipTx writes a membership, and writing the same one again is no
-	// change. It is Put's rules without the transaction Put opens.
+	// change. It is Put's rules without the transaction Put opens, including
+	// authn.ErrServiceAccountMembership for a service account.
 	PutMembershipTx(ctx context.Context, tx *gorm.DB, m authn.Membership) (after func(context.Context) error, err error)
 	// PutJoiningTx writes a joining membership with PutJoining's rules: only an
 	// account with no membership or an active one ends active, and a suspended
-	// one is never resumed. It reports whether the account is active afterwards.
+	// one is never resumed. It reports whether the account is active afterwards,
+	// and refuses a service account with authn.ErrServiceAccountMembership.
 	PutJoiningTx(ctx context.Context, tx *gorm.DB, m authn.Membership, wasActive bool) (joined bool, after func(context.Context) error, err error)
 	// RemoveMembershipTx deletes a membership. One that is not there is already
 	// removed and returns a nil closure. It is RemoveMembershipForDeletion's
-	// rules without the transaction that method opens.
+	// rules without the transaction that method opens, except that it refuses a
+	// service account with authn.ErrServiceAccountMembership.
 	RemoveMembershipTx(ctx context.Context, tx *gorm.DB, account authn.AccountID, tenant string) (after func(context.Context) error, err error)
 	// RemoveTenantMembershipsTx deletes every membership of one tenant in the given
 	// transaction, publishing authn.membership.changed for each removed row. No guard

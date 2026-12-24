@@ -148,6 +148,9 @@ func (p *product) Put(ctx context.Context, m authn.Membership) error {
 	}
 	b := &batch{}
 	err = p.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		if refuseErr := p.refuseServiceAccountMembership(tx, m.Account); refuseErr != nil {
+			return refuseErr
+		}
 		_, inErr := p.putMembershipIn(tx, m, status, b)
 		return inErr
 	})
@@ -159,6 +162,12 @@ func (p *product) Put(ctx context.Context, m authn.Membership) error {
 }
 
 func (p *product) PutMembershipTx(ctx context.Context, tx *gorm.DB, m authn.Membership) (func(context.Context) error, error) {
+	if _, err := checkMembership(m); err != nil {
+		return nil, err
+	}
+	if err := p.refuseServiceAccountMembership(tx, m.Account); err != nil {
+		return nil, err
+	}
 	return p.writeNewAccountMembershipTx(tx, m)
 }
 
@@ -228,7 +237,7 @@ func (p *product) PutJoiningTx(ctx context.Context, tx *gorm.DB, m authn.Members
 }
 
 func (p *product) putJoiningIn(tx *gorm.DB, m authn.Membership, status int16, wasActive bool, b *batch) (bool, error) {
-	if _, err := p.lock(tx, m.Account); err != nil {
+	if err := p.refuseServiceAccountMembership(tx, m.Account); err != nil {
 		return false, err
 	}
 	held, err := p.heldMembership(tx, m)
@@ -334,6 +343,21 @@ func (p *product) putMembershipIn(tx *gorm.DB, m authn.Membership, status int16,
 	return p.writeMembershipIn(tx, m, status, b, held)
 }
 
+func (p *product) refuseServiceAccountMembership(tx *gorm.DB, id authn.AccountID) error {
+	row, err := p.lock(tx, id)
+	if err != nil {
+		return err
+	}
+	return refuseServiceMembership(row)
+}
+
+func refuseServiceMembership(row accountRow) error {
+	if row.Kind == string(authn.KindService) {
+		return fmt.Errorf("%w", authn.ErrServiceAccountMembership)
+	}
+	return nil
+}
+
 func (p *product) writeMembershipIn(tx *gorm.DB, m authn.Membership, status int16, b *batch, held []membershipRow) (bool, error) {
 	now := p.at()
 	if len(held) == 0 {
@@ -400,7 +424,7 @@ func (p *product) Remove(ctx context.Context, id authn.AccountID, tenant string)
 			return err
 		}
 	}
-	if err := p.removeMembership(ctx, id, tenant); err != nil {
+	if err := p.removeMembership(ctx, id, tenant, true); err != nil {
 		return err
 	}
 	release()
@@ -443,13 +467,13 @@ func (p *product) RemoveMembershipForDeletion(ctx context.Context, id authn.Acco
 	if id.IsStatic() || tenant == "" {
 		return nil
 	}
-	return p.removeMembership(ctx, id, tenant)
+	return p.removeMembership(ctx, id, tenant, false)
 }
 
-func (p *product) removeMembership(ctx context.Context, id authn.AccountID, tenant string) error {
+func (p *product) removeMembership(ctx context.Context, id authn.AccountID, tenant string, refuseService bool) error {
 	b := &batch{}
 	err := p.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		_, err := p.removeMembershipIn(ctx, tx, id, tenant, b)
+		_, err := p.removeMembershipIn(ctx, tx, id, tenant, b, refuseService)
 		return err
 	})
 	if err != nil {
@@ -464,7 +488,7 @@ func (p *product) RemoveMembershipTx(ctx context.Context, tx *gorm.DB, id authn.
 		return nil, nil
 	}
 	b := &batch{}
-	removed, err := p.removeMembershipIn(ctx, tx, id, tenant, b)
+	removed, err := p.removeMembershipIn(ctx, tx, id, tenant, b, true)
 	if err != nil {
 		return nil, failed("removing a membership", err)
 	}
@@ -503,7 +527,21 @@ func (p *product) RemoveTenantMembershipsTx(ctx context.Context, tx *gorm.DB, te
 	}, nil
 }
 
-func (p *product) removeMembershipIn(_ context.Context, tx *gorm.DB, id authn.AccountID, tenant string, b *batch) (bool, error) {
+func (p *product) removeMembershipIn(_ context.Context, tx *gorm.DB, id authn.AccountID, tenant string, b *batch, refuseService bool) (bool, error) {
+	if refuseService {
+		row, err := p.lock(tx, id)
+		switch {
+		case errors.Is(err, authn.ErrAccountNotFound), errors.Is(err, authn.ErrInvalidAccountID):
+			// An unknown or invalid account is not a service account; removal
+			// proceeds and an absent row is no change.
+		case err != nil:
+			return false, err
+		default:
+			if err := refuseServiceMembership(row); err != nil {
+				return false, err
+			}
+		}
+	}
 	var held membershipRow
 	err := tx.Where("tenant_id = ? AND account_id = ?", tenant, id.String()).Take(&held).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {

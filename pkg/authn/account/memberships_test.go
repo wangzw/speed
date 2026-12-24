@@ -177,9 +177,9 @@ func TestMembersFiltersByAccountKind(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, h *harness) {
 		ctx := context.Background()
 		userAlpha := h.user("kind-user-alpha", "")
-		serviceAlpha := h.service("kind-service-alpha")
+		serviceAlpha := h.serviceMember("kind-service-alpha", "acme")
 		userBeta := h.user("kind-user-beta", "")
-		serviceBeta := h.service("kind-service-beta")
+		serviceBeta := h.serviceMember("kind-service-beta", "acme")
 		for id, name := range map[authn.AccountID]string{
 			userAlpha: "Shared Alpha", serviceAlpha: "Shared Alpha",
 			userBeta: "Shared Beta", serviceBeta: "Shared Beta",
@@ -187,6 +187,8 @@ func TestMembersFiltersByAccountKind(t *testing.T) {
 			if err := h.p.SetDisplayName(ctx, id, name); err != nil {
 				t.Fatalf("setting the display name of %s: %v", id, err)
 			}
+		}
+		for _, id := range []authn.AccountID{userAlpha, userBeta} {
 			if err := h.p.Put(ctx, authn.Membership{Account: id, Tenant: "acme", Active: true, Source: "admin"}); err != nil {
 				t.Fatalf("joining %s: %v", id, err)
 			}

@@ -342,16 +342,3 @@ func slicesContains(rows []stagedRow, eventType string) bool {
 	}
 	return false
 }
-
-func (h *harness) service(name string) authn.AccountID {
-	h.t.Helper()
-	created, err := h.p.Create(context.Background(), authn.CreateAccount{
-		Kind: authn.KindService, DisplayName: name, Via: "admin",
-		Membership: &authn.Membership{Tenant: "acme", Active: true, Source: "admin"},
-	})
-	if err != nil {
-		h.t.Fatalf("creating the service account: %v", err)
-	}
-	h.hook.reset()
-	return created.ID
-}

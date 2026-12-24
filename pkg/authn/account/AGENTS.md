@@ -52,6 +52,18 @@ The API is the package's godoc and the interface comments in `pkg/authn`.
   lists only accounts whose `kind` column holds that kind, without changing the
   account-identifier order or the cursor. It combines with `Query`; a kind that
   is not `Valid()` is `authn.ErrInvalidArgument` before any read.
+- **A service account's membership is immutable and ends with its tenant.**
+  `Put`, `PutJoining`, `Remove` and the transaction-aware `PutMembershipTx`,
+  `PutJoiningTx` and `RemoveMembershipTx` refuse a `service` account with
+  `authn.ErrServiceAccountMembership` without changing a row. `Create` writes a
+  new account's membership through an unexported writer without that check, and
+  `RemoveMembershipForDeletion` and the account erase are not refused.
+  `RemoveTenantMembershipsTx` deletes a tenant's memberships and, in the same
+  transaction, tombstones the tenant's service accounts with the erase `Delete`
+  uses and calls `AccountProvisioning.ProvisionAccountDeletion` for each; its
+  after closure publishes the events and runs `AccountDeleted` for each
+  tombstoned service account, returning `ErrCleanupIncomplete` when a hook
+  fails.
 - **`provisioning.MembershipWriter` is the transaction-aware membership
   surface.** `PutMembershipTx`, `PutJoiningTx` and `RemoveMembershipTx` take
   the caller's `*gorm.DB` and return the publication for after its commit; they
