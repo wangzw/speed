@@ -161,6 +161,38 @@ describe('AccountsPage horizontal overflow in Chromium', () => {
   }
 })
 
+const LONG_ORG_SERVICE_ACCOUNT = accountFixture({
+  id: 'account-identifier-with-a-long-value-service-0001',
+  kind: 'service',
+  tenant: 'the-western-hemisphere-observatory-and-research-consortium',
+  display_name: 'Build agent for the long organization',
+  identifiers: [],
+})
+
+describe('AccountsPage service-account organization column in Chromium', () => {
+  for (const width of FLOOR_WIDTHS) {
+    it(`keeps the accounts table with a long organization name inside a ${width}px viewport`, async () => {
+      await page.viewport(width, 900)
+      const operations = createAdminOperations(
+        makeAdminBackend({
+          listAccounts: () =>
+            Promise.resolve({
+              accounts: [...ACCOUNTS, LONG_ORG_SERVICE_ACCOUNT],
+              next_cursor: '',
+            }),
+        }),
+      )
+      renderWithProviders(<AccountsPage />, { operations, language: 'en-US' })
+      await screen.findByText('Build agent for the long organization')
+      await document.fonts.ready
+      expect(
+        screen.getByText(LONG_ORG_SERVICE_ACCOUNT.tenant),
+      ).toBeInTheDocument()
+      await expectNoHorizontalOverflow()
+    })
+  }
+})
+
 describe('AccountsPage row actions at 375 in Chromium', () => {
   it('pins the account row actions to the table edge while the main columns scroll', async () => {
     await page.viewport(375, 900)
@@ -475,6 +507,45 @@ describe('AccountsPage focus traps in Chromium', () => {
         `focus after the write settled; document.activeElement is ${describeActiveElement()}`,
       ).toHaveFocus()
     })
+  })
+
+  it('keeps focus on the service account status control after a disable settles', async () => {
+    const written = deferred<AdminAccount>()
+    let current = accountFixture({
+      id: TARGET_ACCOUNT.id,
+      kind: 'service',
+      tenant: 'system',
+      display_name: 'Ada Lovelace',
+      identifiers: [],
+    })
+    const panel = await openDetail({
+      listAccounts: () =>
+        Promise.resolve({ accounts: [current], next_cursor: '' }),
+      getAccount: () => Promise.resolve(current),
+      setAccountStatus: async (input) => {
+        await written.promise
+        current = { ...current, status: input.status }
+        return current
+      },
+    })
+    const disable = await within(panel).findByRole('button', {
+      name: enUS.accounts.status.disableAction,
+    })
+    await userEvent.click(disable)
+    await waitFor(() =>
+      expect(within(disable).getByRole('progressbar')).toBeInTheDocument(),
+    )
+    written.resolve(current)
+    const enable = await within(panel).findByRole('button', {
+      name: enUS.accounts.status.enableAction,
+    })
+    await waitFor(() => {
+      expect(
+        enable,
+        `focus after the service account disable settled; document.activeElement is ${describeActiveElement()}`,
+      ).toHaveFocus()
+    })
+    expect(enable).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('returns focus to the status save button when the step-up challenge is cancelled', async () => {

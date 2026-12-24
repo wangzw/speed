@@ -16,7 +16,7 @@ import {
 import type { DataTableColumn, PageRefresh } from '@speed/ui-kit'
 import { AdminAsyncSection } from './internal/async-section.js'
 import {
-  AccountIdentity,
+  AuditActorIdentity,
   AuditObjectIdentity,
   isAccountObject,
 } from './internal/account-identity.js'
@@ -369,7 +369,12 @@ function DashboardWithAudit({
       priority: AUDIT_RECORD_COLUMN_PRIORITY.actor,
       cellWrap: 'nowrap',
       contentMaxWidth: LONG_TEXT_COLUMN_MAX_WIDTH,
-      cell: (record) => <AccountIdentity account={record.actor} />,
+      cell: (record) => (
+        <AuditActorIdentity
+          account={record.actor}
+          actorKind={record.actor_kind}
+        />
+      ),
     },
     {
       id: 'outcome',

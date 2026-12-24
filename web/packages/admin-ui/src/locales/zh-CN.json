@@ -899,7 +899,8 @@
       "identity": "身份",
       "status": "状态",
       "mfa": "强制 MFA",
-      "actions": "操作"
+      "actions": "操作",
+      "organization": "所属组织"
     },
     "mfaYes": "是",
     "mfaNo": "否",
@@ -941,7 +942,10 @@
       "active": "已启用",
       "disabled": "已停用",
       "deleted": "已删除",
-      "other": "未知"
+      "other": "未知",
+      "disableAction": "停用",
+      "serviceAccountDisabledNote": "服务账户不能在这里重新启用，请在所属组织的服务账户页上启用。",
+      "enableAction": "启用"
     },
     "mfa": {
       "label": "MFA 要求",
@@ -1018,7 +1022,8 @@
       "error": {
         "title": "账户详情加载失败",
         "description": "内容没有加载出来，请稍后重试。"
-      }
+      },
+      "organizationLine": "所属组织：{{value}}"
     },
     "resetMFA": "重置 MFA",
     "resetMFATitle": "重置 MFA",
@@ -1246,7 +1251,8 @@
       "escalationUnconfirmed": "该角色有授权缺少权限码，无法确认其权限，不能绑定。",
       "escalationFailed": "无法核实该角色的权限，暂时不能绑定。",
       "escalationRetry": "重试"
-    }
+    },
+    "marker": "服务账户"
   },
   "sessions": {
     "title": "会话",

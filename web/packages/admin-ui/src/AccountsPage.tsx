@@ -267,6 +267,9 @@ export function AccountsPage({
     id: selectedId === '' ? undefined : selectedId,
   })
   const selectedRow = accounts.data?.accounts.find((row) => row.id === selectedId)
+  const selectedKind = account.data?.kind ?? selectedRow?.kind
+  const userWritesAllowed =
+    selectedKind !== undefined && selectedKind !== 'service'
   const selectedIdentity: AccountIdentityValue =
     account.data !== undefined
       ? accountIdentityValue(account.data)
@@ -531,6 +534,13 @@ export function AccountsPage({
       priority: 'high',
       cellWrap: 'nowrap',
       cell: (row) => statusLabel(row.status, t),
+    },
+    {
+      id: 'organization',
+      header: t('accounts.column.organization'),
+      priority: 'low',
+      cellWrap: 'nowrap',
+      cell: (row) => row.tenant,
     },
     {
       id: 'mfa',
@@ -1052,11 +1062,21 @@ export function AccountsPage({
                       ),
                     })}
                   </Typography>
+                  {settled.kind === 'service' && (
+                    <Typography variant="body2">
+                      {t('accounts.detail.organizationLine', {
+                        value:
+                          settled.tenant === ''
+                            ? t('common.emptyValue')
+                            : settled.tenant,
+                      })}
+                    </Typography>
+                  )}
                 </Box>
               )}
             </AdminAsyncSection>
 
-            {(factorsPresent || sessionsPresent) && (
+            {((factorsPresent && userWritesAllowed) || sessionsPresent) && (
               <>
                 <Box
                   sx={{
@@ -1066,7 +1086,7 @@ export function AccountsPage({
                     rowGap: 1,
                   }}
                 >
-                  {factorsPresent && (
+                  {factorsPresent && userWritesAllowed && (
                     <ActionButton
                       type="button"
                       busy={detailActionWrite.pending}
@@ -1174,46 +1194,55 @@ export function AccountsPage({
               </>
             )}
 
-            <Box
-              sx={{
-                mt: 2,
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'flex-end',
-                columnGap: 2,
-                rowGap: 1,
-              }}
-            >
-              <TextField
-                size="small"
-                value={identifierToRemove}
-                onChange={(event) => setIdentifierToRemove(event.target.value)}
-                label={t('accounts.removeIdentifier.label')}
-              />
-              <ActionButton
-                type="button"
-                tone="danger"
-                busy={detailIdentifierRemoveWrite.pending}
-                unavailable={identifierToRemove.trim() === ''}
-                unavailableReason={t('accounts.removeIdentifier.unavailable')}
-                onClick={() =>
-                  confirm.ask({
-                    title: t('accounts.removeIdentifier.confirmTitle'),
-                    message: t('accounts.removeIdentifier.confirmMessage', {
-                      identifier: identifierToRemove,
-                    }),
-                    confirmLabel: t('common.confirm'),
-                    run: () => void removeOne(identifierToRemove),
-                  })
-                }
-              >
-                {t('accounts.removeIdentifier.submit')}
-              </ActionButton>
-            </Box>
-            <WriteFeedbackRegion
-              outcome={detailIdentifierRemoveWrite.outcome}
-              sx={{ mb: 2 }}
-            />
+            {userWritesAllowed && (
+              <>
+                  <Box
+                    sx={{
+                      mt: 2,
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'flex-end',
+                      columnGap: 2,
+                      rowGap: 1,
+                    }}
+                  >
+                    <TextField
+                      size="small"
+                      value={identifierToRemove}
+                      onChange={(event) =>
+                        setIdentifierToRemove(event.target.value)
+                      }
+                      label={t('accounts.removeIdentifier.label')}
+                    />
+                    <ActionButton
+                      type="button"
+                      tone="danger"
+                      busy={detailIdentifierRemoveWrite.pending}
+                      unavailable={identifierToRemove.trim() === ''}
+                      unavailableReason={t(
+                        'accounts.removeIdentifier.unavailable',
+                      )}
+                      onClick={() =>
+                        confirm.ask({
+                          title: t('accounts.removeIdentifier.confirmTitle'),
+                          message: t(
+                            'accounts.removeIdentifier.confirmMessage',
+                            { identifier: identifierToRemove },
+                          ),
+                          confirmLabel: t('common.confirm'),
+                          run: () => void removeOne(identifierToRemove),
+                        })
+                      }
+                    >
+                      {t('accounts.removeIdentifier.submit')}
+                    </ActionButton>
+                  </Box>
+                  <WriteFeedbackRegion
+                    outcome={detailIdentifierRemoveWrite.outcome}
+                    sx={{ mb: 2 }}
+                  />
+                </>
+              )}
           </>
         )}
       </SidePanel>
@@ -1763,7 +1792,8 @@ function AccountDetailWrites({
   const { t } = useAdminUiTranslation()
   const operations = useAdminOperations()
   const hasFeature = useAdminHasFeature()
-  const factorsPresent = hasFeature('authn.admin.factors')
+  const serviceAccount = account.kind === 'service'
+  const factorsPresent = hasFeature('authn.admin.factors') && !serviceAccount
   const session = useAdminSession()
   const gate = useStepUpGate<() => void>(
     (retry) => retry(),
@@ -1816,12 +1846,12 @@ function AccountDetailWrites({
     protectedUnchanged
 
 
-  function writeStatus(): void {
+  function writeStatus(nextStatus: 'active' | 'disabled'): void {
     void feedback.status.run(async () => {
       try {
-        await setStatus.mutateAsync({ id, status: statusDraft })
+        await setStatus.mutateAsync({ id, status: nextStatus })
       } catch (error) {
-        if (gate.intercept(error, writeStatus)) {
+        if (gate.intercept(error, () => writeStatus(nextStatus))) {
           return null
         }
         throw error
@@ -1943,29 +1973,49 @@ function AccountDetailWrites({
       </Typography>
 
       <Box sx={rowSx}>
-        <TextField
-          select
-          slotProps={{ select: statusMenu }}
-          size="small"
-          value={statusDraft}
-          onChange={(event) =>
-            setStatusDraft(event.target.value as 'active' | 'disabled')
-          }
-          label={t('accounts.status.label')}
-          sx={{ minWidth: 160 }}
-        >
-          <MenuItem value="active">{t('accounts.status.active')}</MenuItem>
-          <MenuItem value="disabled">{t('accounts.status.disabled')}</MenuItem>
-        </TextField>
-        <ActionButton
-          type="button"
-          busy={feedback.status.pending}
-          unavailable={statusUnchanged}
-          unavailableReason={t('accounts.status.unchanged')}
-          onClick={() => writeStatus()}
-        >
-          {t('accounts.status.submit')}
-        </ActionButton>
+        {serviceAccount ? (
+          <ActionButton
+            type="button"
+            busy={feedback.status.pending}
+            unavailable={currentStatus === 'disabled'}
+            unavailableReason={
+              currentStatus === 'disabled'
+                ? t('accounts.status.serviceAccountDisabledNote')
+                : undefined
+            }
+            onClick={() => void writeStatus(currentStatus === 'active' ? 'disabled' : 'active')}
+          >
+            {currentStatus === 'active'
+              ? t('accounts.status.disableAction')
+              : t('accounts.status.enableAction')}
+          </ActionButton>
+        ) : (
+          <>
+            <TextField
+              select
+              slotProps={{ select: statusMenu }}
+              size="small"
+              value={statusDraft}
+              onChange={(event) =>
+                setStatusDraft(event.target.value as 'active' | 'disabled')
+              }
+              label={t('accounts.status.label')}
+              sx={{ minWidth: 160 }}
+            >
+              <MenuItem value="active">{t('accounts.status.active')}</MenuItem>
+              <MenuItem value="disabled">{t('accounts.status.disabled')}</MenuItem>
+            </TextField>
+            <ActionButton
+              type="button"
+              busy={feedback.status.pending}
+              unavailable={statusUnchanged}
+              unavailableReason={t('accounts.status.unchanged')}
+              onClick={() => writeStatus(statusDraft)}
+            >
+              {t('accounts.status.submit')}
+            </ActionButton>
+          </>
+        )}
       </Box>
       <WriteFeedbackRegion outcome={feedback.status.outcome} />
 
@@ -2095,40 +2145,46 @@ function AccountDetailWrites({
         </>
       )}
 
-      <Box sx={{ ...rowSx, mt: 1 }}>
-        <TextField
-          select
-          slotProps={{ select: identifierKindMenu }}
-          size="small"
-          value={identifierKind}
-          onChange={(event) =>
-            setIdentifierKind(event.target.value as 'username' | 'email')
-          }
-          label={t('accounts.addIdentifier.kindLabel')}
-          sx={{ minWidth: 140 }}
-        >
-          <MenuItem value="username">
-            {t('accounts.identifierKind.username')}
-          </MenuItem>
-          <MenuItem value="email">{t('accounts.identifierKind.email')}</MenuItem>
-        </TextField>
-        <TextField
-          size="small"
-          value={identifierValue}
-          onChange={(event) => setIdentifierValue(event.target.value)}
-          label={t('accounts.addIdentifier.valueLabel')}
-        />
-        <ActionButton
-          type="button"
-          busy={feedback.addIdentifier.pending}
-          unavailable={identifierValue === ''}
-          unavailableReason={t('accounts.addIdentifier.unavailable')}
-          onClick={() => addOne()}
-        >
-          {t('accounts.addIdentifier.submit')}
-        </ActionButton>
-      </Box>
-      <WriteFeedbackRegion outcome={feedback.addIdentifier.outcome} />
+      {!serviceAccount && (
+        <>
+          <Box sx={{ ...rowSx, mt: 1 }}>
+            <TextField
+              select
+              slotProps={{ select: identifierKindMenu }}
+              size="small"
+              value={identifierKind}
+              onChange={(event) =>
+                setIdentifierKind(event.target.value as 'username' | 'email')
+              }
+              label={t('accounts.addIdentifier.kindLabel')}
+              sx={{ minWidth: 140 }}
+            >
+              <MenuItem value="username">
+                {t('accounts.identifierKind.username')}
+              </MenuItem>
+              <MenuItem value="email">
+                {t('accounts.identifierKind.email')}
+              </MenuItem>
+            </TextField>
+            <TextField
+              size="small"
+              value={identifierValue}
+              onChange={(event) => setIdentifierValue(event.target.value)}
+              label={t('accounts.addIdentifier.valueLabel')}
+            />
+            <ActionButton
+              type="button"
+              busy={feedback.addIdentifier.pending}
+              unavailable={identifierValue === ''}
+              unavailableReason={t('accounts.addIdentifier.unavailable')}
+              onClick={() => addOne()}
+            >
+              {t('accounts.addIdentifier.submit')}
+            </ActionButton>
+          </Box>
+          <WriteFeedbackRegion outcome={feedback.addIdentifier.outcome} />
+        </>
+      )}
 
       {session !== null && (
         <StepUpChallenge

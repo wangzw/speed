@@ -20,6 +20,7 @@ import type {
   AdminTenantRoleBindingPage,
 } from '../../organization-operations.js'
 import { identityLabel } from '../account-identity.js'
+import { MarkedIdentity } from '../service-account-marker.js'
 import { AdminAsyncSection } from '../async-section.js'
 import { CursorPager } from '../cursor-pager.js'
 import { AdminLink } from '../navigation.js'
@@ -73,9 +74,15 @@ export function RoleUsageSection({
       cellFullValue: (binding) =>
         identityLabel(binding.display_name, binding.username),
       contentMaxWidth: PRIMARY_COLUMN_MAX_WIDTH,
-      cell: (binding) =>
-        identityLabel(binding.display_name, binding.username) ??
-        t('common.accountUnavailable'),
+      cell: (binding) => (
+        <MarkedIdentity
+          content={
+            identityLabel(binding.display_name, binding.username) ??
+            t('common.accountUnavailable')
+          }
+          marked={binding.kind === 'service'}
+        />
+      ),
     },
     {
       id: 'status',

@@ -1974,3 +1974,37 @@ describe('ImpersonationsPage', () => {
     expect(screen.queryByText(zhCN.stepUp.title)).not.toBeInTheDocument()
   })
 })
+
+describe('ImpersonationsPage service-account target marker', () => {
+  it('marks a service account target in the current impersonation panel without a DOM nesting error', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const backend = makeCallerSessionBackend()
+    backend.setGrant({
+      id: 'imp-1',
+      target: 'acc-service',
+      tenant: 'acme',
+      starts_at: '2026-10-15T12:00:00Z',
+      ends_at: '2026-10-15T13:00:00Z',
+    })
+    bindRequestFn(backend.fn)
+    renderWithProviders(<ImpersonationsPage />, {
+      operations: withPage({
+        getAccount: ({ id }) =>
+          Promise.resolve(
+            accountFixture({
+              id: id ?? '',
+              kind: id === 'acc-service' ? 'service' : 'user',
+              tenant: id === 'acc-service' ? 'acme' : '',
+              display_name: id === 'acc-service' ? 'Build agent' : 'Other',
+            }),
+          ),
+      }),
+    })
+    expect(await screen.findByText('Build agent')).toBeInTheDocument()
+    expect(
+      await screen.findByText(zhCN.serviceAccounts.marker),
+    ).toBeInTheDocument()
+    expect(errorSpy).not.toHaveBeenCalled()
+    errorSpy.mockRestore()
+  })
+})

@@ -10,6 +10,7 @@ import { useAdminUiTranslation } from './translation.js'
 import { isNotFound } from './async-section.js'
 import { useAdminHasFeature } from './features.js'
 import { useAdminOperations, type AdminAccount } from '../operations.js'
+import { MarkedIdentity } from './service-account-marker.js'
 
 type AdminTranslate = ReturnType<typeof useAdminUiTranslation>['t']
 
@@ -132,6 +133,7 @@ export function accountNotice(
 export function useAccountIdentity(account: string | undefined): {
   readonly name: string | undefined
   readonly username: string | undefined
+  readonly kind: string | undefined
   readonly refused: boolean
   readonly missing: boolean
   readonly gated: boolean
@@ -147,6 +149,7 @@ export function useAccountIdentity(account: string | undefined): {
   return {
     name: recorded !== undefined && recorded !== '' ? recorded : undefined,
     username: accountUsername(read.data?.identifiers ?? []),
+    kind: read.data?.kind,
     refused: read.isError && !isNotFound(read.error),
     missing: isNotFound(read.error),
     gated,
@@ -184,29 +187,83 @@ export function AccountIdentity({ account }: { readonly account: string }) {
   return <ResolvedAccountIdentity account={account} />
 }
 
-function ResolvedAccountIdentity({ account }: { readonly account: string }) {
+/**
+ * An audit record's actor cell: the service-account marker comes from the
+ * record's own `actor_kind`, so it shows even when the account read fails or
+ * is never issued.
+ */
+export function AuditActorIdentity({
+  account,
+  actorKind,
+}: {
+  readonly account: string
+  readonly actorKind: string
+}) {
+  if (account === '') {
+    return null
+  }
+  if (isStaticPrincipal(account)) {
+    return (
+      <MarkedIdentity content={account} marked={actorKind === 'service'} />
+    )
+  }
+  return (
+    <ResolvedAccountIdentity
+      account={account}
+      markResolvedKind={false}
+      forceMarker={actorKind === 'service'}
+    />
+  )
+}
+
+function ResolvedAccountIdentity({
+  account,
+  markResolvedKind = true,
+  forceMarker = false,
+}: {
+  readonly account: string
+  readonly markResolvedKind?: boolean
+  readonly forceMarker?: boolean
+}) {
   const { t } = useAdminUiTranslation()
-  const { name, username, refused, missing, gated } = useAccountIdentity(account)
+  const { name, username, kind, refused, missing, gated } =
+    useAccountIdentity(account)
+  const marked = forceMarker || (markResolvedKind && kind === 'service')
   const label = identityLabel(name, username)
   if (label !== undefined) {
-    return <>{label}</>
+    return <MarkedIdentity content={label} marked={marked} />
   }
   // The identity lookup is not part of this deployment: the neutral copy
   // stays, annotated as unresolved -- never as deleted, which is a fact only
   // a read could have answered.
   if (gated) {
-    return <NeutralIdentity note={t('common.accountUnresolved')} />
+    return (
+      <MarkedIdentity
+        content={<NeutralIdentity note={t('common.accountUnresolved')} />}
+        marked={marked}
+      />
+    )
   }
   // A 404 is "this identifier names no account (any more)", which is not a
   // permission problem: the answer says deleted or never an account, never
   // that the viewer lacks the account read.
   if (missing) {
-    return <NeutralIdentity note={t('common.accountMissing')} />
+    return (
+      <MarkedIdentity
+        content={<NeutralIdentity note={t('common.accountMissing')} />}
+        marked={marked}
+      />
+    )
   }
   if (refused) {
-    return <NeutralIdentity note={t('common.accountUnresolved')} />
+    return (
+      <MarkedIdentity
+        content={<NeutralIdentity note={t('common.accountUnresolved')} />}
+        marked={marked}
+      />
+    )
   }
-  return <NeutralIdentity />
+  return marked ? <MarkedIdentity content={<NeutralIdentity />} marked /> : <NeutralIdentity />
 }
 
 /**
@@ -298,10 +355,12 @@ export function AuditObjectIdentity({ object }: { readonly object: string }) {
 
 function AuditObjectAccount({ account }: { readonly account: string }) {
   const { t } = useAdminUiTranslation()
-  const { name, username, refused, missing, gated } = useAccountIdentity(account)
+  const { name, username, kind, refused, missing, gated } =
+    useAccountIdentity(account)
+  const marked = kind === 'service'
   const label = identityLabel(name, username)
   if (label !== undefined) {
-    return <>{label}</>
+    return <MarkedIdentity content={label} marked={marked} />
   }
   // The marked object names an account the read answered 404 for: the account
   // was deleted, or the identifier never named one. The marker says it is an
@@ -319,5 +378,5 @@ function AuditObjectAccount({ account }: { readonly account: string }) {
   if (refused) {
     return <NeutralIdentity note={t('common.accountUnresolved')} />
   }
-  return <NeutralIdentity />
+  return marked ? <MarkedIdentity content={<NeutralIdentity />} marked /> : <NeutralIdentity />
 }

@@ -763,3 +763,65 @@ describe('AuditObjectIdentity', () => {
     expect(screen.getByText(UUID)).toBeInTheDocument()
   })
 })
+
+describe('service-account markers on resolved identity cells', () => {
+  it('marks a resolved service account in the permissions binding table', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getAccount: () =>
+          Promise.resolve(account({ id: UUID, kind: 'service', tenant: 'system' })),
+        listBindings: () =>
+          Promise.resolve([
+            {
+              tenant: TENANT,
+              account: UUID,
+              role: 'tenant-reader',
+              granted_at: '2026-10-15T12:00:00Z',
+            },
+          ]),
+      }),
+    )
+    renderWithProviders(<PermissionsPage tenant={TENANT} />, { operations })
+    const identity = await screen.findByText('Ada Lovelace (ada)')
+    const row = identity.closest('tr')
+    expect(row).not.toBeNull()
+    expect(
+      within(row as HTMLElement).getByText(zhCN.serviceAccounts.marker),
+    ).toBeInTheDocument()
+  })
+
+  it('marks resolved service accounts in the impersonation cells', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getAccount: (query) =>
+          Promise.resolve(
+            account({
+              id: query.id ?? UUID,
+              kind: 'service',
+              tenant: 'system',
+              display_name: `Agent ${query.id ?? ''}`,
+            }),
+          ),
+        listImpersonations: () =>
+          Promise.resolve([
+            {
+              id: 'imp-1',
+              actor: 'actor-id-1',
+              target: 'target-id-1',
+              tenant: TENANT,
+              session_id: 'sess-1',
+              started_at: '2026-10-15T12:00:00Z',
+              ends_at: '2099-01-01T00:00:00Z',
+              ended_at: null,
+            },
+          ]),
+      }),
+    )
+    renderWithProviders(<ImpersonationsPage tenant={TENANT} />, { operations })
+    expect(await screen.findByText('Agent actor-id-1 (ada)')).toBeInTheDocument()
+    expect(screen.getByText('Agent target-id-1 (ada)')).toBeInTheDocument()
+    expect(
+      screen.getAllByText(zhCN.serviceAccounts.marker).length,
+    ).toBeGreaterThanOrEqual(2)
+  })
+})
