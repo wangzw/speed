@@ -19,6 +19,12 @@ export const WRITE_FEEDBACK_REGION_EXEMPTIONS = [
       'The status, MFA requirement, profile patch, temporary password, identifier add and secret create rows are six control groups, each with its own scope and its region under its own row.',
   },
   {
+    file: 'packages/admin-ui/src/ServiceAccountsPage.tsx',
+    component: 'ServiceAccountDetailWrites',
+    reason:
+      'The display name, status and delete sections are separate control groups, each with its own scope and its region under its own controls.',
+  },
+  {
     file: 'packages/admin-ui/src/PermissionsPage.tsx',
     component: 'PermissionsPageBody',
     reason:
