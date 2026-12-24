@@ -759,3 +759,367 @@ describe('AccountsPage', () => {
     },
   )
 })
+
+describe('AccountsPage service-account detail', () => {
+  function serviceAccount(
+    overrides: Partial<AdminAccount> = {},
+  ): AdminAccount {
+    return accountFixture({
+      id: 'acc-1',
+      kind: 'service',
+      tenant: 'system',
+      display_name: 'Ada Lovelace',
+      identifiers: [],
+      ...overrides,
+    })
+  }
+
+  function renderService(
+    account: AdminAccount,
+    overrides: Record<string, unknown> = {},
+  ) {
+    const operations = withAccounts({
+      listAccounts: () =>
+        Promise.resolve({ accounts: [account], next_cursor: '' }),
+      getAccount: () => Promise.resolve(account),
+      ...overrides,
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+  }
+
+  it('shows the owning organization and offers only disable for an active service account', async () => {
+    const user = userEvent.setup()
+    const calls: string[] = []
+    const row = serviceAccount()
+    renderService(row, {
+      setAccountStatus: (input: { status: string }) => {
+        calls.push(input.status)
+        return Promise.resolve({ ...row, status: 'disabled' })
+      },
+    })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', {
+      name: 'Ada Lovelace',
+    })
+    expect(
+      await within(panel).findByText(
+        fill(zhCN.accounts.detail.organizationLine, { value: 'system' }),
+      ),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).queryByLabelText(zhCN.accounts.status.label),
+    ).toBeNull()
+    expect(
+      within(panel).queryByRole('button', { name: zhCN.accounts.status.submit }),
+    ).toBeNull()
+    const disable = within(panel).getByRole('button', {
+      name: zhCN.accounts.status.disableAction,
+    })
+    await user.click(disable)
+    await waitForCondition(() => expect(calls).toEqual(['disabled']))
+  })
+
+  it('keeps the status control unavailable with the corrected note for a disabled service account', async () => {
+    const user = userEvent.setup()
+    renderService(serviceAccount({ status: 'disabled' }))
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', {
+      name: 'Ada Lovelace',
+    })
+    const enable = await within(panel).findByRole('button', {
+      name: zhCN.accounts.status.enableAction,
+    })
+    expect(enable).toHaveAttribute('aria-disabled', 'true')
+    expect(enable).toHaveAccessibleDescription(
+      zhCN.accounts.status.serviceAccountDisabledNote,
+    )
+    expect(zhCN.accounts.status.serviceAccountDisabledNote).toContain(
+      '所属组织的服务账户页',
+    )
+    expect(
+      within(panel).queryByLabelText(zhCN.accounts.status.label),
+    ).toBeNull()
+    expect(
+      within(panel).queryByRole('button', { name: zhCN.accounts.status.submit }),
+    ).toBeNull()
+    expect(
+      within(panel).queryByRole('button', {
+        name: zhCN.accounts.status.disableAction,
+      }),
+    ).toBeNull()
+    expect(
+      within(panel).queryByText(zhCN.accounts.status.active),
+    ).toBeNull()
+  })
+
+  it('hides the identifier, password and multi-factor writes for a service account', async () => {
+    const user = userEvent.setup()
+    renderService(serviceAccount())
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', {
+      name: 'Ada Lovelace',
+    })
+    await within(panel).findByText(
+      fill(zhCN.accounts.detail.organizationLine, { value: 'system' }),
+    )
+    expect(
+      within(panel).queryByRole('button', { name: zhCN.accounts.resetMFA }),
+    ).toBeNull()
+    expect(
+      within(panel).queryByLabelText(zhCN.accounts.mfa.label),
+    ).toBeNull()
+    expect(
+      within(panel).queryByLabelText(zhCN.accounts.password.label),
+    ).toBeNull()
+    expect(
+      within(panel).queryByRole('button', {
+        name: zhCN.accounts.addIdentifier.submit,
+      }),
+    ).toBeNull()
+    expect(
+      within(panel).queryByLabelText(zhCN.accounts.removeIdentifier.label),
+    ).toBeNull()
+    // Display name, sessions and delete stay.
+    expect(
+      within(panel).getByLabelText(zhCN.accounts.patch.displayNameLabel),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByRole('heading', {
+        name: zhCN.accounts.sessions.title,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', {
+        name: DELETE_ACCOUNT_NAME,
+        hidden: true,
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps every write and both status options for a user account', async () => {
+    const user = userEvent.setup()
+    const operations = withAccounts({
+      listAccounts: () =>
+        Promise.resolve({
+          accounts: [accountFixture({ display_name: 'Ada Lovelace' })],
+          next_cursor: '',
+        }),
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', {
+      name: DETAIL_PANEL_NAME,
+    })
+    await within(panel).findByText(
+      fill(zhCN.accounts.detail.displayNameLine, { value: 'Operator' }),
+    )
+    expect(
+      within(panel).getByRole('button', { name: zhCN.accounts.resetMFA }),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByLabelText(zhCN.accounts.mfa.label),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByLabelText(zhCN.accounts.password.label),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByRole('button', {
+        name: zhCN.accounts.addIdentifier.submit,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByLabelText(zhCN.accounts.removeIdentifier.label),
+    ).toBeInTheDocument()
+    await user.click(within(panel).getByLabelText(zhCN.accounts.status.label))
+    expect(
+      await screen.findByRole('option', { name: zhCN.accounts.status.active }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('option', { name: zhCN.accounts.status.disabled }),
+    ).toBeInTheDocument()
+  })
+})
+
+describe('AccountsPage fix-round blocking cases', () => {
+  function deferred<T>(): {
+    readonly promise: Promise<T>
+    readonly resolve: (value: T) => void
+  } {
+    let resolve!: (value: T) => void
+    const promise = new Promise<T>((settle) => {
+      resolve = settle
+    })
+    return { promise, resolve }
+  }
+
+  function serviceAccount(
+    overrides: Partial<AdminAccount> = {},
+  ): AdminAccount {
+    return accountFixture({
+      id: 'acc-1',
+      kind: 'service',
+      tenant: 'system',
+      display_name: 'Ada Lovelace',
+      identifiers: [],
+      ...overrides,
+    })
+  }
+
+  it('keeps focus on the service account disable control after the status becomes disabled', async () => {
+    const user = userEvent.setup()
+    let status: 'active' | 'disabled' = 'active'
+    const operations = withAccounts({
+      listAccounts: () =>
+        Promise.resolve({
+          accounts: [serviceAccount({ status: 'active' })],
+          next_cursor: '',
+        }),
+      getAccount: () =>
+        Promise.resolve(serviceAccount({ status })),
+      setAccountStatus: (input) => {
+        status = input.status
+        return Promise.resolve(serviceAccount({ status }))
+      },
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: 'Ada Lovelace' })
+    const disable = await within(panel).findByRole('button', {
+      name: zhCN.accounts.status.disableAction,
+    })
+    await user.click(disable)
+    const after = await within(panel).findByRole('button', {
+      name: zhCN.accounts.status.enableAction,
+    })
+    await waitFor(() => expect(after).toHaveFocus())
+    expect(after).toHaveAttribute('aria-disabled', 'true')
+    expect(after).toHaveAccessibleDescription(
+      zhCN.accounts.status.serviceAccountDisabledNote,
+    )
+    expect(zhCN.accounts.status.serviceAccountDisabledNote).toContain(
+      '所属组织的服务账户页',
+    )
+  })
+
+  it('keeps the reset-MFA and remove-identifier controls for a user row while the detail read is loading', async () => {
+    const user = userEvent.setup()
+    const pending = deferred<AdminAccount>()
+    const operations = withAccounts({
+      listAccounts: () =>
+        Promise.resolve({
+          accounts: [
+            accountFixture({
+              id: 'acc-1',
+              kind: 'user',
+              display_name: 'Ada Lovelace',
+              identifiers: [],
+            }),
+          ],
+          next_cursor: '',
+        }),
+      getAccount: () => pending.promise,
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: 'Ada Lovelace' })
+    expect(
+      within(panel).getByRole('button', { name: zhCN.accounts.resetMFA }),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByLabelText(zhCN.accounts.removeIdentifier.label),
+    ).toBeInTheDocument()
+    pending.resolve(accountFixture({ display_name: 'Ada Lovelace' }))
+  })
+
+  it('keeps the reset-MFA and remove-identifier controls for a user row when the detail read fails', async () => {
+    const user = userEvent.setup()
+    const operations = withAccounts({
+      listAccounts: () =>
+        Promise.resolve({
+          accounts: [
+            accountFixture({
+              id: 'acc-1',
+              kind: 'user',
+              display_name: 'Ada Lovelace',
+              identifiers: [],
+            }),
+          ],
+          next_cursor: '',
+        }),
+      getAccount: () =>
+        Promise.reject({ status: 500, code: 'client.http.500' }),
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: 'Ada Lovelace' })
+    expect(
+      await within(panel).findByText(zhCN.accounts.detail.error.title),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByRole('button', { name: zhCN.accounts.resetMFA }),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByLabelText(zhCN.accounts.removeIdentifier.label),
+    ).toBeInTheDocument()
+  })
+
+  it('hides the reset-MFA and remove-identifier controls for a service row while the detail read is loading', async () => {
+    const user = userEvent.setup()
+    const pending = deferred<AdminAccount>()
+    const operations = withAccounts({
+      listAccounts: () =>
+        Promise.resolve({
+          accounts: [serviceAccount()],
+          next_cursor: '',
+        }),
+      getAccount: () => pending.promise,
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: 'Ada Lovelace' })
+    expect(
+      within(panel).queryByRole('button', { name: zhCN.accounts.resetMFA }),
+    ).toBeNull()
+    expect(
+      within(panel).queryByLabelText(zhCN.accounts.removeIdentifier.label),
+    ).toBeNull()
+    pending.resolve(serviceAccount())
+  })
+
+  it('hides the user-only writes when neither the detail nor the list row gives the kind', async () => {
+    const user = userEvent.setup()
+    const pending = deferred<AdminAccount>()
+    const rowWithoutKind: Record<string, unknown> = {
+      ...accountFixture({
+        id: 'acc-1',
+        display_name: 'Ada Lovelace',
+        identifiers: [],
+      }),
+    }
+    delete rowWithoutKind.kind
+    const operations = withAccounts({
+      listAccounts: () =>
+        Promise.resolve({
+          accounts: [rowWithoutKind as unknown as AdminAccount],
+          next_cursor: '',
+        }),
+      getAccount: () => pending.promise,
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: 'Ada Lovelace' })
+    expect(
+      within(panel).queryByRole('button', { name: zhCN.accounts.resetMFA }),
+    ).toBeNull()
+    expect(
+      within(panel).queryByLabelText(zhCN.accounts.removeIdentifier.label),
+    ).toBeNull()
+    pending.resolve(
+      accountFixture({
+        id: 'acc-1',
+        display_name: 'Ada Lovelace',
+        identifiers: [],
+      }),
+    )
+  })
+})

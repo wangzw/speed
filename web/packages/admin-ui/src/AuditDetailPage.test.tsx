@@ -219,3 +219,60 @@ describe('AuditDetailPage', () => {
     await expectNoAxeViolations()
   })
 })
+
+describe('AuditDetailPage audit actor marker', () => {
+  it('marks by actor_kind regardless of the account read and not for user or empty actor_kind', async () => {
+    const service = createAdminOperations(
+      makeAdminBackend({
+        getRecord: () =>
+          Promise.resolve(
+            recordFixture({
+              actor: 'acc-service',
+              actor_kind: 'service',
+              object: 'tenant/acme',
+            }),
+          ),
+        getAccount: () =>
+          Promise.reject({ status: 404, code: 'client.http.404' }),
+      }),
+    )
+    const first = renderWithProviders(<AuditDetailPage id="rec-1" />, {
+      operations: service,
+    })
+    expect(
+      await screen.findByText(zhCN.serviceAccounts.marker),
+    ).toBeInTheDocument()
+    expect(await screen.findByTitle(zhCN.common.accountMissing)).toBeInTheDocument()
+    first.unmount()
+
+    for (const actorKind of ['user', '']) {
+      const operations = createAdminOperations(
+        makeAdminBackend({
+          getRecord: () =>
+            Promise.resolve(
+              recordFixture({
+                actor: 'acc-service',
+                actor_kind: actorKind,
+                object: 'tenant/acme',
+              }),
+            ),
+          getAccount: () =>
+            Promise.resolve(
+              accountFixture({
+                id: 'acc-service',
+                kind: 'service',
+                tenant: 'system',
+                display_name: 'Build agent',
+              }),
+            ),
+        }),
+      )
+      const rendered = renderWithProviders(<AuditDetailPage id="rec-1" />, {
+        operations,
+      })
+      expect(await screen.findByText('Build agent')).toBeInTheDocument()
+      expect(screen.queryByText(zhCN.serviceAccounts.marker)).toBeNull()
+      rendered.unmount()
+    }
+  })
+})

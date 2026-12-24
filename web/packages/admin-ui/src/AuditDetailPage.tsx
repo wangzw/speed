@@ -10,6 +10,7 @@ import {
 import { AdminAsyncSection } from './internal/async-section.js'
 import {
   AccountIdentity,
+  AuditActorIdentity,
   auditDetailNamesAccount,
   AuditObjectIdentity,
 } from './internal/account-identity.js'
@@ -68,7 +69,10 @@ export function AuditDetailPage({ id, parentHref }: AuditDetailPageProps) {
               settled.actor === '' ? (
                 t('common.emptyValue')
               ) : (
-                <AccountIdentity account={settled.actor} />
+                <AuditActorIdentity
+                  account={settled.actor}
+                  actorKind={settled.actor_kind}
+                />
               )
             }
           />

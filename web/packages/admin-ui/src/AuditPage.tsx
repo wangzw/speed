@@ -19,10 +19,15 @@ import {
 } from '@speed/ui-kit'
 import type { DataTableColumn } from '@speed/ui-kit'
 import { instantToWallClock, wallClockToInstant } from '@speed/i18n'
+import {
+  toWallClock,
+  wallClockProblem as boundProblem,
+} from './internal/datetime.js'
+import type { WallClockProblem as BoundProblem } from './internal/datetime.js'
 import type { WallClock } from '@speed/i18n'
 import { AdminAsyncSection } from './internal/async-section.js'
 import {
-  AccountIdentity,
+  AuditActorIdentity,
   AuditObjectIdentity,
   isAccountObject,
 } from './internal/account-identity.js'
@@ -47,7 +52,6 @@ const EXPORT_NOTE_ID = 'audit-export-note'
 
 const EXPORT_APPLY_FIRST_ID = 'audit-export-apply-first'
 
-type BoundProblem = 'outOfRange' | 'timeUnavailable'
 
 interface FilterDrafts {
   readonly since: string
@@ -70,22 +74,6 @@ function parseSet(text: string): string[] {
     .split(/[\s,]+/)
     .map((part) => part.trim())
     .filter((part) => part !== '')
-}
-
-function toWallClock(local: string): WallClock | undefined {
-  const match =
-    /^(\d{4,})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(local)
-  if (match === null) {
-    return undefined
-  }
-  return {
-    year: Number(match[1]),
-    month: Number(match[2]),
-    day: Number(match[3]),
-    hour: Number(match[4]),
-    minute: Number(match[5]),
-    second: match[6] === undefined ? 0 : Number(match[6]),
-  }
 }
 
 function toInstant(
@@ -130,62 +118,6 @@ function sameReading(left: WallClock, right: WallClock): boolean {
   )
 }
 
-function isRepresentableReading(clock: WallClock): boolean {
-  const second = clock.second ?? 0
-  const fields = [
-    clock.year,
-    clock.month,
-    clock.day,
-    clock.hour,
-    clock.minute,
-    second,
-  ]
-  if (!fields.every((field) => Number.isInteger(field))) {
-    return false
-  }
-  if (
-    clock.year < 1 ||
-    clock.year > 9999 ||
-    clock.month < 1 ||
-    clock.month > 12 ||
-    clock.day < 1 ||
-    clock.day > 31 ||
-    clock.hour < 0 ||
-    clock.hour > 23 ||
-    clock.minute < 0 ||
-    clock.minute > 59 ||
-    second < 0 ||
-    second > 59
-  ) {
-    return false
-  }
-  const date = new Date(0)
-  date.setUTCFullYear(clock.year, clock.month - 1, clock.day)
-  date.setUTCHours(clock.hour, clock.minute, second, 0)
-  return (
-    date.getUTCFullYear() === clock.year &&
-    date.getUTCMonth() === clock.month - 1 &&
-    date.getUTCDate() === clock.day &&
-    date.getUTCHours() === clock.hour &&
-    date.getUTCMinutes() === clock.minute &&
-    date.getUTCSeconds() === second
-  )
-}
-
-function boundProblem(local: string, timeZone: string): BoundProblem | null {
-  if (local === '') {
-    return null
-  }
-  const wallClock = toWallClock(local)
-  if (wallClock === undefined || !isRepresentableReading(wallClock)) {
-    return 'outOfRange'
-  }
-  return wallClockToInstant(wallClock, timeZone, {
-    overlap: 'earlier',
-  }) === null
-    ? 'timeUnavailable'
-    : null
-}
 
 function wallClockDraft(clock: WallClock): string {
   const pad = (value: number, width = 2): string =>
@@ -397,7 +329,12 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
       priority: AUDIT_RECORD_COLUMN_PRIORITY.actor,
       cellWrap: 'nowrap',
       contentMaxWidth: LONG_TEXT_COLUMN_MAX_WIDTH,
-      cell: (record) => <AccountIdentity account={record.actor} />,
+      cell: (record) => (
+        <AuditActorIdentity
+          account={record.actor}
+          actorKind={record.actor_kind}
+        />
+      ),
     },
     {
       id: 'outcome',

@@ -90,8 +90,9 @@ frame, the admin root being a dashboard:
 - the **SMS template surface** over `/api/v1/system/sms`;
 - the **audit query** over `/api/v1/system/audit` -- filtered, cursor-paged, with
   readable actor identities (resolved through the account read, which
-  needs `authn.account.read` beside the page's own `audit.read`), and a
-  row opens that record's detail page.
+  needs `authn.account.read` beside the page's own `audit.read`; an actor
+  whose `actor_kind` is `service` carries the service-account marker without
+  waiting on that read), and a row opens that record's detail page.
 
 The tenant detail and audit detail pages are declared without a navigation
 label -- reachable from a list row, not listed in the navigation.

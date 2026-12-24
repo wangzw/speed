@@ -1721,3 +1721,36 @@ describe('OrganizationRolesPage write attribution', () => {
     )
   })
 })
+
+describe('the role usage section service-account marker', () => {
+  it('marks a holder whose kind is service and not user or null holders', async () => {
+    const user = userEvent.setup()
+    const serviceHolder = {
+      ...HOLDER_ADA,
+      account: 'acc-service',
+      display_name: 'Build agent',
+      kind: 'service',
+    }
+    const { backend } = scripted({
+      listTenantRoleBindings: () =>
+        Promise.resolve({
+          bindings: [HOLDER_ADA, serviceHolder, HOLDER_UNKNOWN],
+          next_cursor: '',
+        }),
+    })
+    renderRolesPage(backend)
+    await selectRole(user, ROLE_AUDITOR.role)
+    const row = (await screen.findByText('Build agent')).closest('tr')
+    expect(row).not.toBeNull()
+    expect(
+      within(row as HTMLElement).getByText(zhCN.serviceAccounts.marker),
+    ).toBeInTheDocument()
+    const userRow = screen.getByText('Ada Lovelace').closest('tr') as HTMLElement
+    expect(
+      within(userRow).queryByText(zhCN.serviceAccounts.marker),
+    ).toBeNull()
+    expect(
+      screen.getAllByText(zhCN.serviceAccounts.marker),
+    ).toHaveLength(1)
+  })
+})

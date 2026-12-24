@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { waitForCondition } from '@speed/test-utils/wait'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -1429,5 +1429,105 @@ describe('AuditPage', () => {
         expect(screen.queryByText(zhCN.audit.error.title)).toBeNull()
       },
     )
+  })
+})
+
+describe('AuditPage audit actor marker', () => {
+  it('marks by actor_kind even when the account read is refused', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listRecords: () =>
+          Promise.resolve(
+            page([
+              {
+                ...record,
+                actor: 'acc-service',
+                actor_kind: 'service',
+                object: 'tenant/acme',
+              },
+            ]),
+          ),
+        getAccount: () =>
+          Promise.reject({ status: 403, code: 'authn.forbidden' }),
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    expect(
+      await screen.findByText(zhCN.serviceAccounts.marker),
+    ).toBeInTheDocument()
+    expect(await screen.findByTitle(zhCN.common.accountUnresolved)).toBeInTheDocument()
+  })
+
+  it('does not mark a user or empty actor_kind even when the account is a service account', async () => {
+    for (const actorKind of ['user', '']) {
+      const operations = createAdminOperations(
+        makeAdminBackend({
+          listRecords: () =>
+            Promise.resolve(
+              page([
+                {
+                  ...record,
+                  actor: 'acc-service',
+                  actor_kind: actorKind,
+                  object: 'tenant/acme',
+                },
+              ]),
+            ),
+          getAccount: () =>
+            Promise.resolve(
+              accountFixture({
+                id: 'acc-service',
+                kind: 'service',
+                tenant: 'system',
+                display_name: 'Build agent',
+              }),
+            ),
+        }),
+      )
+      const rendered = renderWithProviders(<AuditPage />, { operations })
+      expect(await screen.findByText('Build agent')).toBeInTheDocument()
+      expect(screen.queryByText(zhCN.serviceAccounts.marker)).toBeNull()
+      rendered.unmount()
+    }
+  })
+})
+
+
+describe('AuditPage service-account object marker', () => {
+  it('marks a service account object inline and logs no DOM nesting error', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listRecords: () =>
+          Promise.resolve(
+            page([
+              {
+                ...record,
+                actor: 'acc-1',
+                actor_kind: '',
+                object: 'account:acc-service',
+              },
+            ]),
+          ),
+        getAccount: (query) =>
+          Promise.resolve(
+            query.id === 'acc-service'
+              ? accountFixture({
+                  id: 'acc-service',
+                  kind: 'service',
+                  tenant: 'system',
+                  display_name: 'Build agent',
+                })
+              : accountFixture({ id: 'acc-1', display_name: 'Operator' }),
+          ),
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    expect(await screen.findByText('Build agent')).toBeInTheDocument()
+    expect(
+      await screen.findByText(zhCN.serviceAccounts.marker),
+    ).toBeInTheDocument()
+    expect(errorSpy).not.toHaveBeenCalled()
+    errorSpy.mockRestore()
   })
 })

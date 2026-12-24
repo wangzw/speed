@@ -703,3 +703,31 @@ function setDocumentVisibility(state: 'visible' | 'hidden'): void {
     get: () => state,
   })
 }
+
+describe('DashboardPage audit actor marker', () => {
+  it('marks a service actor from actor_kind without the account read succeeding', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenants: () => Promise.resolve(TENANTS),
+        listRecords: () =>
+          Promise.resolve({
+            entries: [
+              recordFixture({
+                id: 'rec-9',
+                actor: 'acc-service',
+                actor_kind: 'service',
+                object: 'tenant/acme',
+              }),
+            ],
+            next: '',
+          }),
+        getAccount: () =>
+          Promise.reject({ status: 403, code: 'authn.forbidden' }),
+      }),
+    )
+    renderDashboard({ operations })
+    expect(
+      await screen.findByText(zhCN.serviceAccounts.marker),
+    ).toBeInTheDocument()
+  })
+})

@@ -845,3 +845,40 @@ describe('AccountsPage', () => {
     )
   })
 })
+
+describe('AccountsPage service-account organization column', () => {
+  it('shows the owning organization for a service account and leaves a user row empty', async () => {
+    const user = userEvent.setup()
+    const operations = withAccounts({
+      listAccounts: () =>
+        Promise.resolve({
+          accounts: [
+            accountFixture({
+              id: 'acc-user',
+              display_name: 'Ada Lovelace',
+              tenant: '',
+            }),
+            accountFixture({
+              id: 'acc-service',
+              kind: 'service',
+              display_name: 'Build agent',
+              tenant: 'system',
+            }),
+          ],
+          next_cursor: '',
+        }),
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await search(user)
+    expect(
+      await screen.findByRole('columnheader', {
+        name: zhCN.accounts.column.organization,
+      }),
+    ).toBeInTheDocument()
+    await screen.findByText('Ada Lovelace')
+    const userRow = screen.getByText('Ada Lovelace').closest('tr') as HTMLElement
+    const serviceRow = screen.getByText('Build agent').closest('tr') as HTMLElement
+    expect(within(userRow).queryByText('system')).toBeNull()
+    expect(within(serviceRow).getByText('system')).toBeInTheDocument()
+  })
+})
