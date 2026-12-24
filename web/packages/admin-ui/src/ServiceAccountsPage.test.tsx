@@ -1181,6 +1181,59 @@ describe('ServiceAccountsPage fix-round test gaps', () => {
     await waitFor(() => expect(close).not.toHaveAttribute('aria-disabled'))
   })
 
+  it('keeps the detail panel busy for a role bind in flight', async () => {
+    const user = userEvent.setup()
+    attachSession(
+      createStepUpSession({
+        ...AUTHENTICATED_SNAPSHOT,
+        permissionSets: { system: ['authz.role.read', 'authz.role.manage'], tenant: null },
+      }),
+    )
+    const pending = deferred<AdminServiceAccount>()
+    const { operations } = await seeded(() => ({
+      listRoles: () =>
+        Promise.resolve([
+          {
+            tenant: 'system',
+            role: 'ops',
+            builtin: false,
+            description: '',
+            permission_count: 0,
+            member_count: null,
+            can_manage: true,
+            created_at: '2026-01-01T00:00:00Z',
+          },
+        ]),
+      listAccountBindings: () => Promise.resolve([]),
+      bindRole: () => pending.promise.then(() => undefined),
+    }))
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    const select = await within(panel).findByRole('combobox', {
+      name: zhCN.serviceAccounts.roles.roleLabel,
+    })
+    await user.click(select)
+    await user.click(await screen.findByRole('option', { name: 'ops' }))
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.roles.bind,
+      }),
+    )
+    const close = within(panel).getByRole('button', {
+      name: fill(zhCN.serviceAccounts.detail.closeAria, {
+        name: ACCOUNT.display_name,
+      }),
+    })
+    await waitFor(() => expect(close).toHaveAttribute('aria-disabled', 'true'))
+    await user.click(close)
+    expect(panel).toBeInTheDocument()
+    await act(async () => {
+      pending.resolve(ACCOUNT)
+    })
+    await waitFor(() => expect(close).not.toHaveAttribute('aria-disabled'))
+  })
+
   it('closes the detail panel after a delete and hands focus to the next row', async () => {
     const user = userEvent.setup()
     let rows = [
@@ -1300,6 +1353,149 @@ describe('ServiceAccountsPage fix-round test gaps', () => {
   })
 })
 
+describe('ServiceAccountsPage roles section feature mount', () => {
+  async function openAccountDetail(
+    user: ReturnType<typeof userEvent.setup>,
+  ): Promise<HTMLElement> {
+    await screen.findByText(ACCOUNT.display_name)
+    return openDetail(user)
+  }
+
+  it('mounts the roles section and reads bindings in platform mode when authz.admin is present', async () => {
+    const user = userEvent.setup()
+    attachSession(
+      createStepUpSession({
+        ...AUTHENTICATED_SNAPSHOT,
+        permissionSets: { system: ['authz.role.read'], tenant: null },
+      }),
+    )
+    const listAccountBindings = vi.fn(() => Promise.resolve([]))
+    const listRoles = vi.fn(() => Promise.resolve([]))
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listServiceAccounts: () =>
+          Promise.resolve({ entries: [ACCOUNT], next_cursor: '' }),
+        getServiceAccount: () => Promise.resolve(ACCOUNT),
+        listAccountBindings,
+        listRoles,
+      }),
+    )
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    const panel = await openAccountDetail(user)
+    expect(
+      await within(panel).findByRole('heading', {
+        name: zhCN.serviceAccounts.roles.title,
+      }),
+    ).toBeInTheDocument()
+    await waitFor(() => expect(listAccountBindings).toHaveBeenCalled())
+  })
+
+  it('omits the roles section and reads no bindings in platform mode when authz.admin is absent', async () => {
+    const user = userEvent.setup()
+    const listAccountBindings = vi.fn(() => Promise.resolve([]))
+    const listRoles = vi.fn(() => Promise.resolve([]))
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listServiceAccounts: () =>
+          Promise.resolve({ entries: [ACCOUNT], next_cursor: '' }),
+        getServiceAccount: () => Promise.resolve(ACCOUNT),
+        listAccountBindings,
+        listRoles,
+      }),
+    )
+    renderWithProviders(<ServiceAccountsPage />, {
+      operations,
+      hasFeature: (name) => name !== 'authz.admin',
+    })
+    const panel = await openAccountDetail(user)
+    expect(
+      within(panel).queryByRole('heading', {
+        name: zhCN.serviceAccounts.roles.title,
+      }),
+    ).toBeNull()
+    expect(listAccountBindings).not.toHaveBeenCalled()
+    expect(listRoles).not.toHaveBeenCalled()
+  })
+
+  it('mounts the roles section and reads bindings in tenant mode when authz.tenantadmin is present', async () => {
+    const user = userEvent.setup()
+    attachSession(
+      createStepUpSession({
+        ...AUTHENTICATED_SNAPSHOT,
+        permissionSets: {
+          system: null,
+          tenant: ['authz.tenant.role.read'],
+        },
+      }),
+    )
+    const tenantAccount = { ...ACCOUNT, tenant: 'acme' }
+    const listTenantAccountBindings = vi.fn(() => Promise.resolve([]))
+    const listTenantRoles = vi.fn(() => Promise.resolve([]))
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenantServiceAccounts: () =>
+          Promise.resolve({ entries: [tenantAccount], next_cursor: '' }),
+        getTenantServiceAccount: () => Promise.resolve(tenantAccount),
+        listTenantAccountBindings,
+        listTenantRoles,
+      }),
+    )
+    renderWithProviders(
+      <OrganizationAdminProvider
+        tenant="acme"
+        operations={operations}
+        hasFeature={() => true}
+        routes={organizationAdminRoutes}
+      >
+        <ServiceAccountsPage tenant="acme" />
+      </OrganizationAdminProvider>,
+      { operations, hasFeature: () => true },
+    )
+    const panel = await openAccountDetail(user)
+    expect(
+      await within(panel).findByRole('heading', {
+        name: zhCN.serviceAccounts.roles.title,
+      }),
+    ).toBeInTheDocument()
+    await waitFor(() => expect(listTenantAccountBindings).toHaveBeenCalled())
+  })
+
+  it('omits the roles section and reads no bindings in tenant mode when authz.tenantadmin is absent', async () => {
+    const user = userEvent.setup()
+    const tenantAccount = { ...ACCOUNT, tenant: 'acme' }
+    const listTenantAccountBindings = vi.fn(() => Promise.resolve([]))
+    const listTenantRoles = vi.fn(() => Promise.resolve([]))
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenantServiceAccounts: () =>
+          Promise.resolve({ entries: [tenantAccount], next_cursor: '' }),
+        getTenantServiceAccount: () => Promise.resolve(tenantAccount),
+        listTenantAccountBindings,
+        listTenantRoles,
+      }),
+    )
+    const hasFeature = (name: string): boolean => name !== 'authz.tenantadmin'
+    renderWithProviders(
+      <OrganizationAdminProvider
+        tenant="acme"
+        operations={operations}
+        hasFeature={hasFeature}
+        routes={organizationAdminRoutes}
+      >
+        <ServiceAccountsPage tenant="acme" />
+      </OrganizationAdminProvider>,
+      { operations, hasFeature },
+    )
+    const panel = await openAccountDetail(user)
+    expect(
+      within(panel).queryByRole('heading', {
+        name: zhCN.serviceAccounts.roles.title,
+      }),
+    ).toBeNull()
+    expect(listTenantAccountBindings).not.toHaveBeenCalled()
+    expect(listTenantRoles).not.toHaveBeenCalled()
+  })
+})
 
 describe('ServiceAccountsPage create focus cycles', () => {
   it('returns focus to the New button after each discarded create panel', async () => {

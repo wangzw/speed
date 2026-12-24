@@ -1216,6 +1216,35 @@
       "expiryTimeUnavailable": "这个时间在当前时区不存在，请换一个时间。",
       "impersonationRestrictedIssue": "不能以冒充身份签发服务密钥。请先结束冒充，再回到该服务账户签发。",
       "impersonationRestrictedRevoke": "不能以冒充身份撤销服务密钥。请先结束冒充，再回到该服务账户撤销。"
+    },
+    "roles": {
+      "title": "角色",
+      "loading": "正在加载角色绑定",
+      "retry": "重试",
+      "error": {
+        "title": "角色绑定加载失败",
+        "description": "内容没有加载出来，请稍后重试。"
+      },
+      "empty": "该服务账户尚未绑定任何角色。",
+      "listError": "角色列表没有加载出来，暂时不能选择角色。",
+      "noRead": "你没有查看角色绑定的权限。",
+      "readOnly": "你的角色不允许绑定或解绑角色。",
+      "bindNoRole": "请先选择一个角色再绑定。",
+      "roleLabel": "角色",
+      "roleNone": "选择角色",
+      "allRolesBound": "没有可绑定的角色",
+      "bind": "绑定角色",
+      "unbind": "解绑",
+      "unbindAria": "解绑角色 {{role}}",
+      "unbindTitle": "解绑角色",
+      "unbindMessage": "解绑后，角色「{{role}}」的权限立即停止作用于服务账户「{{account}}」及其现存的服务密钥。",
+      "bindSaved": "已为服务账户「{{account}}」绑定角色「{{role}}」",
+      "bindRemoved": "已解除服务账户「{{account}}」的角色「{{role}}」",
+      "escalationChecking": "正在检查该角色的权限……",
+      "escalationBlocked": "该角色包含你无权授予的权限，不能绑定。",
+      "escalationUnconfirmed": "该角色有授权缺少权限码，无法确认其权限，不能绑定。",
+      "escalationFailed": "无法核实该角色的权限，暂时不能绑定。",
+      "escalationRetry": "重试"
     }
   },
   "sessions": {
