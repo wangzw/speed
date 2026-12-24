@@ -549,7 +549,6 @@ var exportedSurface = []string{
 	"field Workload.Subject",
 	"field WorkloadGrant.Account",
 	"field WorkloadGrant.Attributes",
-	"field WorkloadGrant.BoundTenant",
 	"func AccessFromContext",
 	"func Authenticated",
 	"func Denied",

@@ -9,9 +9,8 @@ type Workload struct {
 }
 
 // WorkloadGrant is the host's decision about one workload: the account it acts
-// as, the facts bound to the access, and the tenant the access is restricted to.
+// as and the facts bound to the access.
 type WorkloadGrant struct {
-	Account     AccountID
-	Attributes  map[string]string // bound to this access; keys carry no prefix
-	BoundTenant string            // the tenant the access is restricted to; empty means not restricted
+	Account    AccountID
+	Attributes map[string]string // bound to this access; keys carry no prefix
 }

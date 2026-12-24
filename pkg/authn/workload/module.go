@@ -35,17 +35,17 @@ const (
 func init() { core.ProcessRegistry.Register(Module()) }
 
 // Module is the descriptor a host registers. It requires the grant registration
-// point, the host's resolver and the account, session and token stores; it takes
-// the settings store, the audit capability and logging as optional. An empty
-// issuer list stands the module down, so the token endpoint answers
-// unsupported_grant_type for the token exchange in that run.
+// point, the host's resolver, the service account reads and the session and
+// token stores; it takes the settings store, the audit capability and logging as
+// optional. An empty issuer list stands the module down, so the token endpoint
+// answers unsupported_grant_type for the token exchange in that run.
 func Module() core.Module {
 	return core.Module{
 		Name: ModuleName,
 		Requires: []core.Requirement{
 			{Token: (*grant.Registrar)(nil)},
 			{Token: (*authn.WorkloadResolver)(nil)},
-			{Token: (*authn.Accounts)(nil)},
+			{Token: (*authn.ServiceAccounts)(nil)},
 			{Token: (*authn.Sessions)(nil)},
 			{Token: (*authn.Tokens)(nil)},
 			{Token: (*settings.Store)(nil), Optional: true},
@@ -109,15 +109,16 @@ func readerOf(reg *core.Registry) (config.Reader, error) {
 }
 
 // product is the exchange handler and the state it shares between exchanges: the
-// per-issuer verifier, the host's resolver, the three stores, the addresses an
-// exchange may target, and the optional audit and settings capabilities.
+// per-issuer verifier, the host's resolver, the service account reads, the three
+// stores, the addresses an exchange may target, and the optional audit and
+// settings capabilities.
 type product struct {
-	verifier  *verifier
-	resolver  authn.WorkloadResolver
-	accounts  authn.Accounts
-	sessions  authn.Sessions
-	tokens    authn.Tokens
-	addresses tokenaddr.Addresses
+	verifier        *verifier
+	resolver        authn.WorkloadResolver
+	serviceAccounts authn.ServiceAccounts
+	sessions        authn.Sessions
+	tokens          authn.Tokens
+	addresses       tokenaddr.Addresses
 
 	settings settings.Store
 	audit    audit.Audit
@@ -144,9 +145,9 @@ func newProduct(reg *core.Registry) (*product, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s%s: taking up the host's workload resolver: %w", diagnosticPrefix, ModuleName, err)
 	}
-	accounts, err := core.Resolve[authn.Accounts](reg)
+	serviceAccounts, err := core.Resolve[authn.ServiceAccounts](reg)
 	if err != nil {
-		return nil, fmt.Errorf("%s%s: taking up the account reads: %w", diagnosticPrefix, ModuleName, err)
+		return nil, fmt.Errorf("%s%s: taking up the service account reads: %w", diagnosticPrefix, ModuleName, err)
 	}
 	sessions, err := core.Resolve[authn.Sessions](reg)
 	if err != nil {
@@ -158,14 +159,14 @@ func newProduct(reg *core.Registry) (*product, error) {
 	}
 
 	p := &product{
-		verifier:  newVerifier(cfg),
-		resolver:  resolver,
-		accounts:  accounts,
-		sessions:  sessions,
-		tokens:    tokens,
-		addresses: addresses,
-		logger:    log.Default(),
-		now:       pkgclock.Real().Now,
+		verifier:        newVerifier(cfg),
+		resolver:        resolver,
+		serviceAccounts: serviceAccounts,
+		sessions:        sessions,
+		tokens:          tokens,
+		addresses:       addresses,
+		logger:          log.Default(),
+		now:             pkgclock.Real().Now,
 	}
 	p.clk = pkgclock.Of(reg)
 	p.now = p.clk.Now

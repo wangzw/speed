@@ -32,16 +32,35 @@ import (
 )
 
 const (
-	e2eDBStandIn        = "e2e.db"
-	e2eMounterStandIn   = "e2e.mounter"
-	e2eAccountsStandIn  = "e2e.accounts"
-	e2eSessionsStandIn  = "e2e.sessions"
-	e2ePasswordsStandIn = "e2e.passwords"
-	e2eThrottleStandIn  = "e2e.throttle"
-	e2eResolverStandIn  = "e2e.resolver"
+	e2eDBStandIn              = "e2e.db"
+	e2eMounterStandIn         = "e2e.mounter"
+	e2eAccountsStandIn        = "e2e.accounts"
+	e2eServiceAccountsStandIn = "e2e.service-accounts"
+	e2eSessionsStandIn        = "e2e.sessions"
+	e2ePasswordsStandIn       = "e2e.passwords"
+	e2eThrottleStandIn        = "e2e.throttle"
+	e2eResolverStandIn        = "e2e.resolver"
 
 	e2eAccount = authn.AccountID("acct-e2e")
 )
+
+// e2eAccounts serves the token module's account snapshot for the one account
+// an exchange acts as.
+type e2eAccounts struct {
+	authn.Accounts
+}
+
+func (e2eAccounts) Get(_ context.Context, id authn.AccountID) (authn.Account, error) {
+	if id != e2eAccount {
+		return authn.Account{}, authn.ErrAccountNotFound
+	}
+	return authn.Account{
+		ID:         e2eAccount,
+		Kind:       authn.KindService,
+		Status:     authn.StatusActive,
+		Attributes: map[string]string{"tier": "service"},
+	}, nil
+}
 
 type e2ePasswords struct {
 	authn.Passwords
@@ -125,19 +144,18 @@ func driveE2E(t *testing.T, issuers bool, action func(context.Context, *core.Reg
 
 	mounter := mounttest.New(t)
 	sessions := &e2eSessions{}
-	accounts := &fakeAccounts{
-		account: authn.Account{
+	serviceAccounts := &fakeServiceAccounts{services: map[authn.AccountID]authn.ServiceAccount{
+		e2eAccount: {Account: authn.Account{
 			ID:         e2eAccount,
 			Kind:       authn.KindService,
 			Status:     authn.StatusActive,
 			Attributes: map[string]string{"tier": "service"},
-		},
-	}
+		}, Tenant: "tenant-1"},
+	}}
 	resolver := resolverFunc(func(context.Context, authn.Workload) (authn.WorkloadGrant, error) {
 		return authn.WorkloadGrant{
-			Account:     e2eAccount,
-			Attributes:  map[string]string{"job": "42"},
-			BoundTenant: "tenant-1",
+			Account:    e2eAccount,
+			Attributes: map[string]string{"job": "42"},
 		}, nil
 	})
 
@@ -148,6 +166,7 @@ func driveE2E(t *testing.T, issuers bool, action func(context.Context, *core.Reg
 	reg.Register(standInModule(e2eDBStandIn, (*db.Database)(nil)))
 	reg.Register(standInModule(e2eMounterStandIn, (*mount.Mounter)(nil)))
 	reg.Register(standInModule(e2eAccountsStandIn, (*authn.Accounts)(nil)))
+	reg.Register(standInModule(e2eServiceAccountsStandIn, (*authn.ServiceAccounts)(nil)))
 	reg.Register(standInModule(e2eSessionsStandIn, (*authn.Sessions)(nil)))
 	reg.Register(standInModule(e2ePasswordsStandIn, (*authn.Passwords)(nil)))
 	reg.Register(standInModule(e2eThrottleStandIn, (*authn.Throttle)(nil)))
@@ -155,7 +174,8 @@ func driveE2E(t *testing.T, issuers bool, action func(context.Context, *core.Reg
 	reg.Supply(authntest.ConfigReaderAll(t, body, token.Module(), Module(), gate.Module()), config.ModuleName)
 	reg.Supply(database, e2eDBStandIn)
 	reg.Supply(mounter, e2eMounterStandIn)
-	reg.Supply(accounts, e2eAccountsStandIn)
+	reg.Supply(&e2eAccounts{}, e2eAccountsStandIn)
+	reg.Supply(serviceAccounts, e2eServiceAccountsStandIn)
 	reg.Supply(sessions, e2eSessionsStandIn)
 	reg.Supply(&e2ePasswords{}, e2ePasswordsStandIn)
 	reg.Supply(&e2eThrottle{}, e2eThrottleStandIn)
@@ -166,7 +186,7 @@ func driveE2E(t *testing.T, issuers bool, action func(context.Context, *core.Reg
 		Depth: core.StageStart,
 		Participants: []string{
 			token.ModuleName, ModuleName, config.ModuleName,
-			e2eDBStandIn, e2eMounterStandIn, e2eAccountsStandIn, e2eSessionsStandIn,
+			e2eDBStandIn, e2eMounterStandIn, e2eAccountsStandIn, e2eServiceAccountsStandIn, e2eSessionsStandIn,
 			e2ePasswordsStandIn, e2eThrottleStandIn, e2eResolverStandIn,
 		},
 		Action: func(ctx context.Context, reg *core.Registry) error {
@@ -236,7 +256,7 @@ func TestTheIssuedTokenVerifiesThroughTheTokenModule(t *testing.T) {
 			t.Errorf("the identity's methods are %q, want the workload method alone", p.Methods)
 		}
 		if p.BoundTenant != "tenant-1" {
-			t.Errorf("the identity's bound tenant is %q, want the host's", p.BoundTenant)
+			t.Errorf("the identity's bound tenant is %q, want the service account's owning tenant", p.BoundTenant)
 		}
 		if got := p.Attributes[authn.ReservedPrefixWorkload+"job"]; got != "42" {
 			t.Errorf("the identity carries %q=%q, want the session's prefixed attribute",
@@ -249,7 +269,7 @@ func TestTheIssuedTokenVerifiesThroughTheTokenModule(t *testing.T) {
 			t.Fatalf("the exchange created %d sessions, want one", len(a.sessions.created))
 		}
 		if a.sessions.created[0].BoundTenant != "tenant-1" {
-			t.Errorf("the session's bound tenant is %q, want the host's", a.sessions.created[0].BoundTenant)
+			t.Errorf("the session's bound tenant is %q, want the service account's owning tenant", a.sessions.created[0].BoundTenant)
 		}
 		return nil
 	})

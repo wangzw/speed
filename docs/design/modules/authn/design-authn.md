@@ -813,7 +813,7 @@ type Provisioner interface {
 | 授权码 `authn.authorize`：登记客户端、自述客户端、授权端点、同意接口、授权码 grant 与两份元数据 | 已实现 | `pkg/authn/authorize` 的 `Module`、`clients.go`、`cimd.go`、`endpoint.go`、`consent.go`、`grant.go`、`metadata.go` |
 | 客户端元数据文档与授权服务器、受保护资源元数据 | 已实现 | `pkg/authn/authorize/cimd.go`、`metadata.go`、`config.go`（`allow-loopback`、`root-ca-file`） |
 | 工作负载身份 `authn.workload` 与 `WorkloadResolver` | 已实现 | `pkg/authn/workload/module.go` `Module`；`pkg/authn/workload/exchange.go` `exchange`；`pkg/authn/ids.go` `WorkloadResolver` |
-| `authn.workload` 经 `ServiceAccounts` 核对承接的账户，限定租户取它所属的租户 | 未实现 | |
+| `authn.workload` 经 `ServiceAccounts` 核对承接的账户，限定租户取它所属的租户 | 已实现 | `pkg/authn/workload/module.go`（`Module`、`newProduct`）；`pkg/authn/workload/exchange.go`（`exchange`）；`pkg/authn/workload/module_test.go`（`TestTheModuleRequiresServiceAccounts`） |
 | 认证方式 `workload` 与会话种类 `workload` | 已实现 | `pkg/authn/internal/model/assurance.go` `MethodWorkload`；`pkg/authn/internal/model/session.go` `SessionWorkload`；`pkg/authn/session/sessions.go` `Create`；`pkg/authn/token/verify.go` `(*product).authenticate` |
 | 登录引擎 `authn.login` 与全部登录方式 | 部分实现 | `pkg/authn/login/login.go` `Module`；`pkg/authn/login/password/password.go`、`pkg/authn/login/sms/sms.go`、`pkg/authn/login/google/google.go`、`pkg/authn/login/github/github.go`、`pkg/authn/login/wechatweb/wechatweb.go`、`pkg/authn/login/wechatmp/wechatmp.go` 各自的 `Module` |
 | 多因素编排 `authn.mfa` 与全部因素 | 部分实现 | `pkg/authn/mfa/mfa.go` `Module`；`pkg/authn/mfa/totp`、`pkg/authn/mfa/sms`、`pkg/authn/mfa/webauthn` |

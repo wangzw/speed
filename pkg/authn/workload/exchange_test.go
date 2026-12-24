@@ -29,8 +29,11 @@ func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
-func activeServiceAccount(id authn.AccountID) authn.Account {
-	return authn.Account{ID: id, Kind: authn.KindService, Status: authn.StatusActive}
+func serviceAccountWith(id authn.AccountID, status authn.AccountStatus, tenant string) authn.ServiceAccount {
+	return authn.ServiceAccount{
+		Account: authn.Account{ID: id, Kind: authn.KindService, Status: status},
+		Tenant:  tenant,
+	}
 }
 
 type resolverFunc func(context.Context, authn.Workload) (authn.WorkloadGrant, error)
@@ -39,14 +42,21 @@ func (f resolverFunc) Resolve(ctx context.Context, w authn.Workload) (authn.Work
 	return f(ctx, w)
 }
 
-type fakeAccounts struct {
-	authn.Accounts
-	account authn.Account
-	err     error
+type fakeServiceAccounts struct {
+	authn.ServiceAccounts
+	services map[authn.AccountID]authn.ServiceAccount
+	err      error
 }
 
-func (f *fakeAccounts) Get(context.Context, authn.AccountID) (authn.Account, error) {
-	return f.account, f.err
+func (f *fakeServiceAccounts) ServiceAccount(_ context.Context, id authn.AccountID) (authn.ServiceAccount, error) {
+	if f.err != nil {
+		return authn.ServiceAccount{}, f.err
+	}
+	sa, ok := f.services[id]
+	if !ok {
+		return authn.ServiceAccount{}, authn.ErrAccountNotFound
+	}
+	return sa, nil
 }
 
 type fakeSessions struct {
@@ -148,13 +158,13 @@ func (s literalTTLStore) Get(_ settings.Layer, key string, target any) error {
 }
 
 type exchangeFixture struct {
-	p        *product
-	issuer   *localIssuer
-	account  authn.AccountID
-	sessions *fakeSessions
-	tokens   *fakeTokens
-	auditor  *recordingAudit
-	accounts *fakeAccounts
+	p               *product
+	issuer          *localIssuer
+	account         authn.AccountID
+	sessions        *fakeSessions
+	tokens          *fakeTokens
+	auditor         *recordingAudit
+	serviceAccounts *fakeServiceAccounts
 }
 
 func newExchangeFixture(t *testing.T) *exchangeFixture {
@@ -168,24 +178,25 @@ func newExchangeFixture(t *testing.T) *exchangeFixture {
 		sessions: &fakeSessions{issued: authn.Issued{ID: "sess-1", ExpiresAt: testEpoch.Add(accessTTLDefault)}},
 		tokens:   &fakeTokens{access: authn.AccessToken{Value: "access-1", ExpiresAt: testEpoch.Add(accessTTLDefault)}},
 		auditor:  &recordingAudit{},
-		accounts: &fakeAccounts{account: activeServiceAccount(account)},
+		serviceAccounts: &fakeServiceAccounts{services: map[authn.AccountID]authn.ServiceAccount{
+			account: serviceAccountWith(account, authn.StatusActive, "tenant-1"),
+		}},
 	}
 	f.p = &product{
 		verifier: testVerifier(t, d, []string{testAudience}, []string{"RS256"}),
 		resolver: resolverFunc(func(context.Context, authn.Workload) (authn.WorkloadGrant, error) {
 			return authn.WorkloadGrant{
-				Account:     account,
-				Attributes:  map[string]string{"job": "42"},
-				BoundTenant: "tenant-1",
+				Account:    account,
+				Attributes: map[string]string{"job": "42"},
 			}, nil
 		}),
-		accounts:  f.accounts,
-		sessions:  f.sessions,
-		tokens:    f.tokens,
-		addresses: tokenaddr.Addresses{Audience: []string{testAudience, "https://speed.example"}},
-		audit:     f.auditor,
-		logger:    discardLogger(),
-		now:       func() time.Time { return testEpoch },
+		serviceAccounts: f.serviceAccounts,
+		sessions:        f.sessions,
+		tokens:          f.tokens,
+		addresses:       tokenaddr.Addresses{Audience: []string{testAudience, "https://speed.example"}},
+		audit:           f.auditor,
+		logger:          discardLogger(),
+		now:             func() time.Time { return testEpoch },
 	}
 	return f
 }
@@ -241,7 +252,7 @@ func TestASuccessfulExchangeCreatesAWorkloadSessionAndAToken(t *testing.T) {
 		t.Errorf("the session auth time is %v, want the exchange time %v", created.AuthTime, testEpoch)
 	}
 	if created.BoundTenant != "tenant-1" {
-		t.Errorf("the session bound tenant is %q, want the host's", created.BoundTenant)
+		t.Errorf("the session bound tenant is %q, want the service account's owning tenant", created.BoundTenant)
 	}
 	if created.AbsoluteTTL != accessTTLDefault {
 		t.Errorf("the session period is %v, want the access-ttl default %v", created.AbsoluteTTL, accessTTLDefault)
@@ -268,7 +279,7 @@ func TestASuccessfulExchangeCreatesAWorkloadSessionAndAToken(t *testing.T) {
 			issued.Assurance, issued.AuthTime)
 	}
 	if issued.BoundTenant != "tenant-1" {
-		t.Errorf("the token bound tenant is %q, want the host's", issued.BoundTenant)
+		t.Errorf("the token bound tenant is %q, want the service account's owning tenant", issued.BoundTenant)
 	}
 	if issued.ClientID != string(f.account) {
 		t.Errorf("the token client identifier is %q, want the account", issued.ClientID)
@@ -441,23 +452,59 @@ func TestTheResolverDecidesTheExchange(t *testing.T) {
 // the resolver returned, and a dependency failure as its own class.
 func TestTheAccountMustBeAnEnabledServiceAccount(t *testing.T) {
 	cases := []struct {
-		name    string
-		account authn.Account
-		err     error
+		name     string
+		account  authn.AccountID
+		services map[authn.AccountID]authn.ServiceAccount
 	}{
-		{"a user account", authn.Account{ID: "acct-1", Kind: authn.KindUser, Status: authn.StatusActive}, nil},
-		{"a disabled service account", authn.Account{ID: "acct-1", Kind: authn.KindService, Status: authn.StatusDisabled}, nil},
-		{"a deleted service account", authn.Account{ID: "acct-1", Kind: authn.KindService, Status: authn.StatusDeleted}, nil},
-		{"an account that is not there", authn.Account{}, authn.ErrAccountNotFound},
+		{
+			name:    "a user account",
+			account: "acct-user",
+			services: map[authn.AccountID]authn.ServiceAccount{
+				"acct-user": {
+					Account: authn.Account{ID: "acct-user", Kind: authn.KindUser, Status: authn.StatusActive},
+					Tenant:  "tenant-1",
+				},
+			},
+		},
+		{
+			name:    "an account the store does not hold",
+			account: "acct-user",
+			services: map[authn.AccountID]authn.ServiceAccount{
+				"acct-1": serviceAccountWith("acct-1", authn.StatusActive, "tenant-1"),
+			},
+		},
+		{
+			name:    "an account that is not there",
+			account: "acct-missing",
+			services: map[authn.AccountID]authn.ServiceAccount{
+				"acct-1": serviceAccountWith("acct-1", authn.StatusActive, "tenant-1"),
+			},
+		},
+		{
+			name:    "a disabled service account",
+			account: "acct-1",
+			services: map[authn.AccountID]authn.ServiceAccount{
+				"acct-1": serviceAccountWith("acct-1", authn.StatusDisabled, "tenant-1"),
+			},
+		},
+		{
+			name:    "a deleted service account",
+			account: "acct-1",
+			services: map[authn.AccountID]authn.ServiceAccount{
+				"acct-1": serviceAccountWith("acct-1", authn.StatusDeleted, "tenant-1"),
+			},
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			f := newExchangeFixture(t)
-			f.accounts.account = c.account
-			f.accounts.err = c.err
+			f.p.resolver = resolverFunc(func(context.Context, authn.Workload) (authn.WorkloadGrant, error) {
+				return authn.WorkloadGrant{Account: c.account, Attributes: map[string]string{"job": "42"}}, nil
+			})
+			f.serviceAccounts.services = c.services
 			_, err := f.exchange(t)
-			if !errors.Is(err, grant.ErrInvalidRequest) {
-				t.Fatalf("the exchange answered %v, want invalid_request", err)
+			if !errors.Is(err, authn.ErrWorkloadRejected) {
+				t.Fatalf("the exchange answered %v, want ErrWorkloadRejected", err)
 			}
 			rows := f.auditor.rows()
 			if len(rows) != 1 || rows[0].Outcome != outcomeAccount {
@@ -469,9 +516,28 @@ func TestTheAccountMustBeAnEnabledServiceAccount(t *testing.T) {
 		})
 	}
 
+	t.Run("an identifier the format refuses", func(t *testing.T) {
+		f := newExchangeFixture(t)
+		f.p.resolver = resolverFunc(func(context.Context, authn.Workload) (authn.WorkloadGrant, error) {
+			return authn.WorkloadGrant{Account: "static.root", Attributes: map[string]string{"job": "42"}}, nil
+		})
+		f.serviceAccounts.err = authn.ErrInvalidAccountID
+		_, err := f.exchange(t)
+		if !errors.Is(err, authn.ErrWorkloadRejected) {
+			t.Fatalf("the exchange answered %v, want ErrWorkloadRejected", err)
+		}
+		rows := f.auditor.rows()
+		if len(rows) != 1 || rows[0].Outcome != outcomeAccount {
+			t.Fatalf("the audit rows are %v, want one with the account outcome", rows)
+		}
+		if len(f.sessions.created) != 0 || len(f.tokens.issued) != 0 {
+			t.Error("a refused account created a session or a token")
+		}
+	})
+
 	t.Run("an unavailable account store", func(t *testing.T) {
 		f := newExchangeFixture(t)
-		f.accounts.err = fmt.Errorf("%w: the database is gone", authn.ErrUnavailable)
+		f.serviceAccounts.err = fmt.Errorf("%w: the database is gone", authn.ErrUnavailable)
 		_, err := f.exchange(t)
 		if !errors.Is(err, authn.ErrUnavailable) {
 			t.Fatalf("the exchange answered %v, want temporarily_unavailable", err)
@@ -482,10 +548,10 @@ func TestTheAccountMustBeAnEnabledServiceAccount(t *testing.T) {
 	})
 }
 
-// TestAHostGrantTheSessionCannotHoldIsAHandlerDefect checks the two host defects:
-// attributes beyond the bounds and a bound tenant without the shape. Both are
-// plain errors, so the token endpoint answers temporarily_unavailable and logs
-// at Error.
+// TestAHostGrantTheSessionCannotHoldIsAHandlerDefect checks the two host
+// defects: attributes beyond the bounds and an owning tenant without the shape.
+// Both are plain errors, so the token endpoint answers temporarily_unavailable
+// and logs at Error.
 func TestAHostGrantTheSessionCannotHoldIsAHandlerDefect(t *testing.T) {
 	tooMany := make(map[string]string, 9)
 	for i := range 9 {
@@ -493,20 +559,24 @@ func TestAHostGrantTheSessionCannotHoldIsAHandlerDefect(t *testing.T) {
 	}
 	cases := []struct {
 		name  string
-		grant authn.WorkloadGrant
+		setup func(*exchangeFixture)
 	}{
-		{"attributes beyond the bounds", authn.WorkloadGrant{Account: "acct-1", Attributes: tooMany}},
-		{"a bound tenant without the shape", authn.WorkloadGrant{Account: "acct-1", BoundTenant: "tenant one"}},
+		{"attributes beyond the bounds", func(f *exchangeFixture) {
+			f.p.resolver = resolverFunc(func(context.Context, authn.Workload) (authn.WorkloadGrant, error) {
+				return authn.WorkloadGrant{Account: "acct-1", Attributes: tooMany}, nil
+			})
+		}},
+		{"an owning tenant without the shape", func(f *exchangeFixture) {
+			f.serviceAccounts.services["acct-1"] = serviceAccountWith("acct-1", authn.StatusActive, "tenant one")
+		}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			f := newExchangeFixture(t)
-			f.p.resolver = resolverFunc(func(context.Context, authn.Workload) (authn.WorkloadGrant, error) {
-				return c.grant, nil
-			})
+			c.setup(f)
 			_, err := f.exchange(t)
 			if err == nil {
-				t.Fatal("the exchange accepted the host's defective grant")
+				t.Fatal("the exchange accepted the defective grant")
 			}
 			for _, sentinel := range []error{
 				grant.ErrInvalidRequest, authn.ErrInvalidTarget, authn.ErrTokenInvalid,
@@ -691,12 +761,12 @@ func TestAnIssuerIsMatchedVerbatim(t *testing.T) {
 // writes no audit row.
 func TestAnAccountReadFailureOtherThanNotFoundIsUnavailable(t *testing.T) {
 	f := newExchangeFixture(t)
-	f.accounts.err = errors.New("the database is gone")
+	f.serviceAccounts.err = errors.New("the database is gone")
 	_, err := f.exchange(t)
 	if !errors.Is(err, authn.ErrUnavailable) {
 		t.Fatalf("the exchange answered %v, want temporarily_unavailable", err)
 	}
-	if errors.Is(err, grant.ErrInvalidRequest) {
+	if errors.Is(err, authn.ErrWorkloadRejected) || errors.Is(err, grant.ErrInvalidRequest) {
 		t.Errorf("the failure is classified as invalid_request")
 	}
 	if rows := f.auditor.rows(); len(rows) != 0 {

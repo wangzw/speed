@@ -13,10 +13,10 @@ import (
 )
 
 type (
-	clockResolver struct{ authn.WorkloadResolver }
-	clockAccounts struct{ authn.Accounts }
-	clockSessions struct{ authn.Sessions }
-	clockTokens   struct{ authn.Tokens }
+	clockResolver        struct{ authn.WorkloadResolver }
+	clockServiceAccounts struct{ authn.ServiceAccounts }
+	clockSessions        struct{ authn.Sessions }
+	clockTokens          struct{ authn.Tokens }
 )
 
 func registerClockStandIn(reg *core.Registry, name string, token core.Token, instance any) {
@@ -41,7 +41,7 @@ func TestTheWorkloadModuleTakesItsClockFromTheRegistry(t *testing.T) {
 			reg.Register(pkgclock.Module())
 			reg.Supply(manual, pkgclock.ModuleName)
 			registerClockStandIn(reg, "stand-in.resolver", (*authn.WorkloadResolver)(nil), &clockResolver{})
-			registerClockStandIn(reg, "stand-in.accounts", (*authn.Accounts)(nil), &clockAccounts{})
+			registerClockStandIn(reg, "stand-in.service-accounts", (*authn.ServiceAccounts)(nil), &clockServiceAccounts{})
 			registerClockStandIn(reg, "stand-in.sessions", (*authn.Sessions)(nil), &clockSessions{})
 			registerClockStandIn(reg, "stand-in.tokens", (*authn.Tokens)(nil), &clockTokens{})
 			registerClockStandIn(reg, "stand-in.config", (*config.Reader)(nil), assemblyReader(t, enabledBody()))

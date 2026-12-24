@@ -467,7 +467,7 @@ type RefreshToken = model.RefreshToken
 type Workload = model.Workload
 
 // WorkloadGrant is the host's decision about one workload: the account it acts
-// as, the facts bound to the access and the tenant it is restricted to.
+// as and the facts bound to the access.
 type WorkloadGrant = model.WorkloadGrant
 
 // WorkloadResolver is the host's hook that decides which account a workload acts

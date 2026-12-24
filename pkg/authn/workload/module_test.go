@@ -19,12 +19,13 @@ import (
 )
 
 const (
-	registrarStandIn = "stand-in.grant"
-	resolverStandIn  = "stand-in.resolver"
-	accountsStandIn  = "stand-in.accounts"
-	sessionsStandIn  = "stand-in.sessions"
-	tokensStandIn    = "stand-in.tokens"
-	loggerStandIn    = "stand-in.logger"
+	registrarStandIn       = "stand-in.grant"
+	resolverStandIn        = "stand-in.resolver"
+	accountsStandIn        = "stand-in.accounts"
+	serviceAccountsStandIn = "stand-in.service-accounts"
+	sessionsStandIn        = "stand-in.sessions"
+	tokensStandIn          = "stand-in.tokens"
+	loggerStandIn          = "stand-in.logger"
 )
 
 func standInModule(name string, token core.Token) core.Module {
@@ -32,6 +33,8 @@ func standInModule(name string, token core.Token) core.Module {
 }
 
 type fakeLogger struct{ logger *slog.Logger }
+
+type accountsStandInFake struct{ authn.Accounts }
 
 func (l fakeLogger) Named(string) *slog.Logger { return l.logger }
 func (l fakeLogger) Redaction() log.Redaction  { return nil }
@@ -96,13 +99,13 @@ func driveAssembly(t *testing.T, body string, registrar *granttest.Registrar, lo
 	reg.Register(config.Module())
 	reg.Register(Module())
 	reg.Register(standInModule(registrarStandIn, (*grant.Registrar)(nil)))
-	reg.Register(standInModule(accountsStandIn, (*authn.Accounts)(nil)))
+	reg.Register(standInModule(serviceAccountsStandIn, (*authn.ServiceAccounts)(nil)))
 	reg.Register(standInModule(sessionsStandIn, (*authn.Sessions)(nil)))
 	reg.Register(standInModule(tokensStandIn, (*authn.Tokens)(nil)))
-	names := []string{ModuleName, config.ModuleName, registrarStandIn, accountsStandIn, sessionsStandIn, tokensStandIn}
+	names := []string{ModuleName, config.ModuleName, registrarStandIn, serviceAccountsStandIn, sessionsStandIn, tokensStandIn}
 	reg.Supply(assemblyReader(t, body), config.ModuleName)
 	reg.Supply(registrar, registrarStandIn)
-	reg.Supply(&fakeAccounts{}, accountsStandIn)
+	reg.Supply(&fakeServiceAccounts{}, serviceAccountsStandIn)
 	reg.Supply(&fakeSessions{}, sessionsStandIn)
 	reg.Supply(&fakeTokens{}, tokensStandIn)
 	if logger != nil {
@@ -132,7 +135,7 @@ func TestInitRegistersTheTokenExchange(t *testing.T) {
 	reg.Register(Module())
 	reg.Register(standInModule(registrarStandIn, (*grant.Registrar)(nil)))
 	reg.Register(standInModule(resolverStandIn, (*authn.WorkloadResolver)(nil)))
-	reg.Register(standInModule(accountsStandIn, (*authn.Accounts)(nil)))
+	reg.Register(standInModule(serviceAccountsStandIn, (*authn.ServiceAccounts)(nil)))
 	reg.Register(standInModule(sessionsStandIn, (*authn.Sessions)(nil)))
 	reg.Register(standInModule(tokensStandIn, (*authn.Tokens)(nil)))
 	reg.Supply(assemblyReader(t, enabledBody()), config.ModuleName)
@@ -140,7 +143,7 @@ func TestInitRegistersTheTokenExchange(t *testing.T) {
 	reg.Supply(resolverFunc(func(context.Context, authn.Workload) (authn.WorkloadGrant, error) {
 		return authn.WorkloadGrant{}, nil
 	}), resolverStandIn)
-	reg.Supply(&fakeAccounts{}, accountsStandIn)
+	reg.Supply(&fakeServiceAccounts{}, serviceAccountsStandIn)
 	reg.Supply(&fakeSessions{}, sessionsStandIn)
 	reg.Supply(&fakeTokens{}, tokensStandIn)
 
@@ -148,7 +151,7 @@ func TestInitRegistersTheTokenExchange(t *testing.T) {
 		Depth: core.StageInit,
 		Participants: []string{
 			ModuleName, config.ModuleName, registrarStandIn, resolverStandIn,
-			accountsStandIn, sessionsStandIn, tokensStandIn,
+			serviceAccountsStandIn, sessionsStandIn, tokensStandIn,
 		},
 	})
 	if err != nil {
@@ -170,7 +173,7 @@ func TestADisabledModuleRegistersNothing(t *testing.T) {
 	reg.Register(Module())
 	reg.Register(standInModule(registrarStandIn, (*grant.Registrar)(nil)))
 	reg.Register(standInModule(resolverStandIn, (*authn.WorkloadResolver)(nil)))
-	reg.Register(standInModule(accountsStandIn, (*authn.Accounts)(nil)))
+	reg.Register(standInModule(serviceAccountsStandIn, (*authn.ServiceAccounts)(nil)))
 	reg.Register(standInModule(sessionsStandIn, (*authn.Sessions)(nil)))
 	reg.Register(standInModule(tokensStandIn, (*authn.Tokens)(nil)))
 	reg.Supply(assemblyReader(t, body), config.ModuleName)
@@ -178,7 +181,7 @@ func TestADisabledModuleRegistersNothing(t *testing.T) {
 	reg.Supply(resolverFunc(func(context.Context, authn.Workload) (authn.WorkloadGrant, error) {
 		return authn.WorkloadGrant{}, nil
 	}), resolverStandIn)
-	reg.Supply(&fakeAccounts{}, accountsStandIn)
+	reg.Supply(&fakeServiceAccounts{}, serviceAccountsStandIn)
 	reg.Supply(&fakeSessions{}, sessionsStandIn)
 	reg.Supply(&fakeTokens{}, tokensStandIn)
 
@@ -188,7 +191,7 @@ func TestADisabledModuleRegistersNothing(t *testing.T) {
 		Depth: core.StageInit,
 		Participants: []string{
 			ModuleName, config.ModuleName, registrarStandIn, resolverStandIn,
-			accountsStandIn, sessionsStandIn, tokensStandIn,
+			serviceAccountsStandIn, sessionsStandIn, tokensStandIn,
 		},
 		Action: func(_ context.Context, reg *core.Registry) error {
 			verdict, found = reg.Enablement(ModuleName)
@@ -206,33 +209,41 @@ func TestADisabledModuleRegistersNothing(t *testing.T) {
 	}
 }
 
-// TestADisabledModuleNeedsNoResolver checks that an empty issuer list stands the
-// module down without a host resolver in the assembly.
-func TestADisabledModuleNeedsNoResolver(t *testing.T) {
+// TestADisabledModuleNeedsNoResolverOrServiceAccounts checks that an empty
+// issuer list stands the module down without a host resolver or a service
+// account provider in the assembly.
+func TestADisabledModuleNeedsNoResolverOrServiceAccounts(t *testing.T) {
 	registrar := granttest.New()
 	body := `{"authn":{"token":{"issuer":"https://speed.example"},"workload":{}}}`
 	reg := core.New()
 	reg.Register(config.Module())
 	reg.Register(Module())
 	reg.Register(standInModule(registrarStandIn, (*grant.Registrar)(nil)))
-	reg.Register(standInModule(accountsStandIn, (*authn.Accounts)(nil)))
 	reg.Register(standInModule(sessionsStandIn, (*authn.Sessions)(nil)))
 	reg.Register(standInModule(tokensStandIn, (*authn.Tokens)(nil)))
 	reg.Supply(assemblyReader(t, body), config.ModuleName)
 	reg.Supply(registrar, registrarStandIn)
-	reg.Supply(&fakeAccounts{}, accountsStandIn)
 	reg.Supply(&fakeSessions{}, sessionsStandIn)
 	reg.Supply(&fakeTokens{}, tokensStandIn)
 
+	var verdict core.Enablement
+	var found bool
 	err := reg.Drive(t.Context(), core.Drive{
 		Depth: core.StageInit,
 		Participants: []string{
 			ModuleName, config.ModuleName, registrarStandIn,
-			accountsStandIn, sessionsStandIn, tokensStandIn,
+			sessionsStandIn, tokensStandIn,
+		},
+		Action: func(_ context.Context, reg *core.Registry) error {
+			verdict, found = reg.Enablement(ModuleName)
+			return nil
 		},
 	})
 	if err != nil {
-		t.Fatalf("driving a disabled module without a resolver: %v", err)
+		t.Fatalf("driving a disabled module without a resolver or service account provider: %v", err)
+	}
+	if !found || verdict.State != core.StateDisabled {
+		t.Errorf("the module's verdict is %v (found %v), want disabled", verdict, found)
 	}
 	if _, ok := registrar.Handler(grant.TokenExchange); ok {
 		t.Error("a disabled module registered a token-exchange handler")
@@ -246,12 +257,12 @@ func TestTheModuleRequiresTheHostResolver(t *testing.T) {
 	reg.Register(config.Module())
 	reg.Register(Module())
 	reg.Register(standInModule(registrarStandIn, (*grant.Registrar)(nil)))
-	reg.Register(standInModule(accountsStandIn, (*authn.Accounts)(nil)))
+	reg.Register(standInModule(serviceAccountsStandIn, (*authn.ServiceAccounts)(nil)))
 	reg.Register(standInModule(sessionsStandIn, (*authn.Sessions)(nil)))
 	reg.Register(standInModule(tokensStandIn, (*authn.Tokens)(nil)))
 	reg.Supply(assemblyReader(t, enabledBody()), config.ModuleName)
 	reg.Supply(granttest.New(), registrarStandIn)
-	reg.Supply(&fakeAccounts{}, accountsStandIn)
+	reg.Supply(&fakeServiceAccounts{}, serviceAccountsStandIn)
 	reg.Supply(&fakeSessions{}, sessionsStandIn)
 	reg.Supply(&fakeTokens{}, tokensStandIn)
 
@@ -259,11 +270,48 @@ func TestTheModuleRequiresTheHostResolver(t *testing.T) {
 		Depth: core.StageInit,
 		Participants: []string{
 			ModuleName, config.ModuleName, registrarStandIn,
-			accountsStandIn, sessionsStandIn, tokensStandIn,
+			serviceAccountsStandIn, sessionsStandIn, tokensStandIn,
 		},
 	})
 	if !errors.Is(err, core.ErrMissingProvider) {
 		t.Fatalf("driving without a resolver answered %v, want ErrMissingProvider", err)
+	}
+}
+
+// TestTheModuleRequiresServiceAccounts checks that issuers without a service
+// account provider fail the assembly before any instance is constructed.
+func TestTheModuleRequiresServiceAccounts(t *testing.T) {
+	reg := core.New()
+	reg.Register(config.Module())
+	reg.Register(Module())
+	reg.Register(standInModule(registrarStandIn, (*grant.Registrar)(nil)))
+	reg.Register(standInModule(accountsStandIn, (*authn.Accounts)(nil)))
+	reg.Register(standInModule(resolverStandIn, (*authn.WorkloadResolver)(nil)))
+	reg.Register(standInModule(sessionsStandIn, (*authn.Sessions)(nil)))
+	reg.Register(standInModule(tokensStandIn, (*authn.Tokens)(nil)))
+	reg.Supply(assemblyReader(t, enabledBody()), config.ModuleName)
+	reg.Supply(granttest.New(), registrarStandIn)
+	reg.Supply(&accountsStandInFake{}, accountsStandIn)
+	reg.Supply(resolverFunc(func(context.Context, authn.Workload) (authn.WorkloadGrant, error) {
+		return authn.WorkloadGrant{}, nil
+	}), resolverStandIn)
+	reg.Supply(&fakeSessions{}, sessionsStandIn)
+	reg.Supply(&fakeTokens{}, tokensStandIn)
+
+	err := reg.Drive(t.Context(), core.Drive{
+		Depth: core.StageInit,
+		Participants: []string{
+			ModuleName, config.ModuleName, registrarStandIn, accountsStandIn, resolverStandIn,
+			sessionsStandIn, tokensStandIn,
+		},
+	})
+	if !errors.Is(err, core.ErrMissingProvider) {
+		t.Fatalf("driving without a service account provider answered %v, want ErrMissingProvider", err)
+	}
+	if !strings.Contains(err.Error(), "authn.ServiceAccounts") ||
+		!strings.Contains(err.Error(), `required by module "`+ModuleName+`"`) {
+		t.Errorf("the missing provider error %q does not name authn.ServiceAccounts required by %s",
+			err, ModuleName)
 	}
 }
 

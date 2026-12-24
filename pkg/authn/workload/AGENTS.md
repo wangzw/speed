@@ -17,13 +17,17 @@ The API is the package's godoc.
   maps by sentinel: this package returns `grant.ErrInvalidRequest`,
   `authn.ErrTokenInvalid`, `authn.ErrWorkloadRejected`, `authn.ErrInvalidTarget`
   or `authn.ErrUnavailable`, and a plain error means a host defect.
-- **The account is the host's decision.** `WorkloadResolver` is the one seam
-  that says which account a workload acts as and which facts are bound to the
-  access. This module never infers an account from a claim; it only checks that
-  the returned account is an enabled service account. A `WorkloadGrant` whose
-  attributes fall outside `authn.workload.*` or whose `BoundTenant` is not
-  tenant-shaped is the host's defect: a plain error, answered
-  `temporarily_unavailable` and logged at Error, with no audit row.
+- **The account is the host's decision; its tenant is the account's.**
+  `WorkloadResolver` is the one seam that says which account a workload acts as
+  and which facts are bound to the access, and it names no tenant. This module
+  never infers an account from a claim; it reads the account and its owning
+  tenant from `ServiceAccounts`, checks that the account is an enabled service
+  account and binds the session and the access token to that tenant. A
+  `WorkloadGrant` whose attributes fall outside `authn.workload.*`, or a
+  `ServiceAccount` whose `Tenant` is not tenant-shaped, is a defect: a plain
+  error, answered `temporarily_unavailable` and logged at Error, with no audit
+  row. An absent account, an account that is not a service account and a
+  disabled account are `ErrWorkloadRejected` with an `account` audit row.
 - **No refresh token, no stored identity token.** Every exchange makes its own
   `workload` session and an access token; the session and the token take one
   period, read from `authn.token.access-ttl` by path. The identity token may be
@@ -46,5 +50,5 @@ The API is the package's godoc.
 - **Empty means off, missing means fail.** An empty `authn.workload.issuers`
   states `StateDisabled` in `Prepare`, so the grant is never registered and the
   token endpoint answers `unsupported_grant_type`. A non-empty list makes
-  `WorkloadResolver` required, and an assembly without it fails before any
-  instance is constructed.
+  `WorkloadResolver` and `ServiceAccounts` required, and an assembly without
+  either fails before any instance is constructed with `core.ErrMissingProvider`.

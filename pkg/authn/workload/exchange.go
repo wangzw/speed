@@ -56,18 +56,22 @@ func (p *product) exchange(ctx context.Context, r grant.Request) (grant.Response
 		return grant.Response{}, fmt.Errorf("%w: the host's resolver is unavailable: %s", authn.ErrUnavailable, err.Error())
 	}
 
-	account, err := p.accounts.Get(ctx, decision.Account)
+	resolved, err := p.serviceAccounts.ServiceAccount(ctx, decision.Account)
 	switch {
-	case errors.Is(err, authn.ErrAccountNotFound):
+	case errors.Is(err, authn.ErrAccountNotFound), errors.Is(err, authn.ErrInvalidAccountID):
 		p.record(ctx, outcomeAccount, &workload, decision.Account)
 		return grant.Response{}, fmt.Errorf("%w: the account the host returned is not an enabled service account",
-			grant.ErrInvalidRequest)
+			authn.ErrWorkloadRejected)
 	case err != nil:
-		return grant.Response{}, fmt.Errorf("%w: reading the account: %s", authn.ErrUnavailable, err.Error())
-	case account.Kind != authn.KindService || account.Status != authn.StatusActive:
+		return grant.Response{}, fmt.Errorf("%w: reading the service account: %s", authn.ErrUnavailable, err.Error())
+	case resolved.Account.Kind != authn.KindService || resolved.Account.Status != authn.StatusActive:
 		p.record(ctx, outcomeAccount, &workload, decision.Account)
 		return grant.Response{}, fmt.Errorf("%w: the account the host returned is not an enabled service account",
-			grant.ErrInvalidRequest)
+			authn.ErrWorkloadRejected)
+	}
+	if !model.TenantShaped(resolved.Tenant) {
+		return grant.Response{}, fmt.Errorf("%s%s: the service account's owning tenant is not tenant-shaped",
+			diagnosticPrefix, ModuleName)
 	}
 
 	attributes, err := bindAttributes(decision)
@@ -85,7 +89,7 @@ func (p *product) exchange(ctx context.Context, r grant.Request) (grant.Response
 		AuthTime:    now,
 		Attributes:  attributes,
 		Client:      r.Client,
-		BoundTenant: decision.BoundTenant,
+		BoundTenant: resolved.Tenant,
 		AbsoluteTTL: ttl,
 	})
 	if err != nil {
@@ -98,7 +102,7 @@ func (p *product) exchange(ctx context.Context, r grant.Request) (grant.Response
 		Methods:     []authn.Method{authn.MethodWorkload},
 		Assurance:   authn.AssuranceSingle,
 		AuthTime:    now,
-		BoundTenant: decision.BoundTenant,
+		BoundTenant: resolved.Tenant,
 		ClientID:    string(decision.Account),
 		TTL:         ttl,
 	})
@@ -145,10 +149,10 @@ func outcomeOfVerification(err error) string {
 	}
 }
 
-// bindAttributes prefixes the host's attribute keys and holds them, and the
-// bound tenant, to what a workload session carries. A violation is the host's
-// defect: it is a plain error, which the token endpoint answers with
-// temporarily_unavailable and logs at Error.
+// bindAttributes prefixes the host's attribute keys and holds them to what a
+// workload session carries. A violation is the host's defect: it is a plain
+// error, which the token endpoint answers with temporarily_unavailable and logs
+// at Error.
 func bindAttributes(g authn.WorkloadGrant) (map[string]string, error) {
 	attributes := make(map[string]string, len(g.Attributes))
 	for key, value := range g.Attributes {
@@ -157,10 +161,6 @@ func bindAttributes(g authn.WorkloadGrant) (map[string]string, error) {
 	if err := model.CheckWorkloadAttributes(attributes); err != nil {
 		return nil, fmt.Errorf("%s%s: the host returned attributes outside what a workload session holds: %w",
 			diagnosticPrefix, ModuleName, err)
-	}
-	if g.BoundTenant != "" && !model.TenantShaped(g.BoundTenant) {
-		return nil, fmt.Errorf("%s%s: the host returned a bound tenant that is not tenant-shaped",
-			diagnosticPrefix, ModuleName)
 	}
 	return attributes, nil
 }

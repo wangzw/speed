@@ -215,7 +215,7 @@ type issuerState struct {
 | 哨兵 | 出处 | 令牌端点 |
 |---|---|---|
 | `ErrTokenInvalid` | 身份令牌的校验 | `invalid_request` |
-| `ErrWorkloadRejected` | 挂钩拒绝 | `invalid_request` |
+| `ErrWorkloadRejected` | 挂钩拒绝；`ServiceAccounts` 给出的承接账户不存在、不是服务账户或未启用 | `invalid_request` |
 | `ErrInvalidTarget` | `resource` 或 `audience` 的核对 | `invalid_target` |
 | `ErrUnavailable` | 签发方不可达；密钥集取不到且限频期间上一次取失败；挂钩返回其余 error；`ServiceAccounts` 答不出承接账户与它的归属；db 不可用 | `temporarily_unavailable` |
 
@@ -242,6 +242,6 @@ type issuerState struct {
 | 令牌交换 grant 与请求字段的核对 | 已实现 | `pkg/authn/workload/module.go`（`Module`、`(*product).wire`）；`pkg/authn/workload/exchange.go`（`exchange`、`checkExchangeForm`）；`pkg/authn/token/grants.go`（`registeredGrantFailure`） |
 | 签发方配置、发现文档、远程密钥集与未知 `kid` 的限频 | 已实现 | `pkg/authn/workload/config.go`（`schema`、`resolveIssuers`、`readConfig`）；`pkg/authn/workload/issuer.go`（`verifier`、`issuerState`、`keyFetchTransport`、`*issuerState.VerifySignature`） |
 | `WorkloadResolver` 与属性的绑定 | 已实现 | `pkg/authn/workload/exchange.go`（`exchange`、`bindAttributes`）；`pkg/authn/internal/model/bounds.go`（`CheckWorkloadAttributes`）；`pkg/authn/session/sessions.go`（`checkNew`） |
-| 经 `ServiceAccounts` 核对承接的服务账户，会话与令牌的限定租户取它所属的租户；`WorkloadGrant` 没有限定租户字段；声明了签发方而装配里没有 `authn.serviceaccount` 时启动失败 | 未实现 | |
+| 经 `ServiceAccounts` 核对承接的服务账户，会话与令牌的限定租户取它所属的租户；`WorkloadGrant` 没有限定租户字段；声明了签发方而装配里没有 `authn.serviceaccount` 时启动失败 | 已实现 | `pkg/authn/workload/module.go`（`Module`、`newProduct`）；`pkg/authn/workload/exchange.go`（`exchange`、`bindAttributes`）；`pkg/authn/internal/model/workload.go`（`WorkloadGrant`）；`pkg/authn/workload/module_test.go`（`TestTheModuleRequiresServiceAccounts`、`TestADisabledModuleNeedsNoResolverOrServiceAccounts`）；`pkg/authn/workload/exchange_test.go` |
 | `workload` 种会话与方式 `workload` | 已实现 | `pkg/authn/internal/model/session.go`（`SessionWorkload`）；`pkg/authn/internal/model/assurance.go`（`MethodWorkload`）；`pkg/authn/session/sessions.go`（`Create`、`checkNew`、`period`）；`pkg/authn/session/migrations/{postgres,sqlite}/0002_workload_kind.sql` |
 | 发现文档与 JWKS 的出站客户端：回环开关与额外信任根 | 已实现 | `pkg/authn/workload/config.go`（`newEgressClient`、`newClient`）；`pkg/authn/internal/egress` `New` |
