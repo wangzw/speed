@@ -128,6 +128,36 @@ func TestABoundTenantIsTheTenantClaim(t *testing.T) {
 	}
 }
 
+// TestAWorkloadTokenRequiresABoundTenant checks that Issue refuses a workload
+// token without a bound tenant and issues one whose tenant claim is the bound
+// tenant when it names one.
+func TestAWorkloadTokenRequiresABoundTenant(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("without a bound tenant", func(t *testing.T) {
+		r := newRig(t)
+		in := normalIssue("sess-1")
+		in.Methods = []authn.Method{authn.MethodWorkload}
+		if _, err := r.p.Issue(ctx, in); !errors.Is(err, authn.ErrInvalidArgument) {
+			t.Fatalf("a workload token without a bound tenant gave %v, want ErrInvalidArgument", err)
+		}
+	})
+
+	t.Run("with a bound tenant", func(t *testing.T) {
+		r := newRig(t)
+		in := normalIssue("sess-1")
+		in.Methods = []authn.Method{authn.MethodWorkload}
+		in.BoundTenant = "tenant-a"
+		access, err := r.p.Issue(ctx, in)
+		if err != nil {
+			t.Fatalf("Issue: %v", err)
+		}
+		if got := r.issuedClaims(access.Value)["tenant"]; got != "tenant-a" {
+			t.Errorf("the tenant claim is %v, want tenant-a", got)
+		}
+	})
+}
+
 // TestABoundTenantIsRefusedWithAnImpersonationOrAnActorAndAcceptedForAServiceCredential
 // checks that Issue refuses a bound tenant that accompanies an impersonation or
 // an actor, accepts it on a client-secret method, and refuses one that is not

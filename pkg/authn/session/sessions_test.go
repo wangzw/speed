@@ -104,8 +104,13 @@ func TestCreateRefusesWhatASessionIsNotMadeFrom(t *testing.T) {
 		"an OAuth client on a browser session": func(in *authn.NewSession) {
 			in.OAuthClient = authn.OAuthClient{ID: "client-1", Name: "Acme App"}
 		},
+		"a workload session without a bound tenant": func(in *authn.NewSession) {
+			in.Kind, in.Methods = authn.SessionWorkload, []authn.Method{authn.MethodWorkload}
+			in.AbsoluteTTL = time.Hour
+		},
 		"an OAuth client on a workload session": func(in *authn.NewSession) {
 			in.Kind, in.Methods = authn.SessionWorkload, []authn.Method{authn.MethodWorkload}
+			in.BoundTenant = "tenant-a"
 			in.AbsoluteTTL = time.Hour
 			in.OAuthClient = authn.OAuthClient{ID: "client-1", Name: "Acme App"}
 		},
@@ -1466,6 +1471,7 @@ func TestCreateRefusesWhatAWorkloadSessionIsNotMadeFrom(t *testing.T) {
 		"a workload attribute value over the bound": func(in *authn.NewSession) {
 			in.Attributes = map[string]string{"authn.workload.job": strings.Repeat("x", authn.SessionWorkloadValueMax+1)}
 		},
+		"no bound tenant":          func(in *authn.NewSession) { in.BoundTenant = "" },
 		"a malformed bound tenant": func(in *authn.NewSession) { in.BoundTenant = "a b" },
 	}
 	for name, mutate := range bad {

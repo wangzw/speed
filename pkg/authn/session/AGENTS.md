@@ -104,17 +104,18 @@ The API is the package's godoc.
   payload carries `authn.workload.*` entries and no `idp.*`.
 - **A bound tenant is a payload fact of a token, service or workload session,
   never of a browser session.** It is stored under `bound_tenant`; `Create`
-  refuses with `ErrInvalidArgument` a browser session that names one, and a
-  value that is not tenant-shaped. A service session is created only by
-  `ForCredential`, whose `boundTenant` is required, written into the payload
-  and checked against an existing row: an empty value, or one different from
-  the row's bound tenant, is `ErrInvalidArgument`; a live row already matching
-  the expiry and tenant is only read and writes nothing. `Status` and
-  `StatusFresh` fill `SessionStatus.BoundTenant` from it; an inactive status
-  carries it empty; a stored browser row whose payload names one is corrupt
-  and authenticates nobody; the listing and `SessionInfo` do not show it.
-  Revoking a service secret revokes its session through `RevokeCredential`;
-  the `AccountLifecycle` hooks carry no service-secret method.
+  refuses with `ErrInvalidArgument` a browser session that names one, a
+  workload session without one, and a value that is not tenant-shaped. A
+  service session is created only by `ForCredential`, whose `boundTenant` is
+  required, written into the payload and checked against an existing row: an
+  empty value, or one different from the row's bound tenant, is
+  `ErrInvalidArgument`; a live row already matching the expiry and tenant is
+  only read and writes nothing. `Status` and `StatusFresh` fill
+  `SessionStatus.BoundTenant` from it; an inactive status carries it empty; a
+  stored browser row whose payload names one is corrupt and authenticates
+  nobody; the listing and `SessionInfo` do not show it. Revoking a service
+  secret revokes its session through `RevokeCredential`; the
+  `AccountLifecycle` hooks carry no service-secret method.
 - **An OAuth client is a payload fact of a token session.** It is stored
   under `oauth_client` as an identifier and the name the consent page showed;
   `Create` refuses with `ErrInvalidArgument` a non-zero client on a kind other

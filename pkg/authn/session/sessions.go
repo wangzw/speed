@@ -128,9 +128,9 @@ func (p *product) commitBrowser(ctx context.Context, c client, pl payload) (stri
 }
 
 // checkNew refuses what a session is not made from: a kind Create does not make,
-// an account no session may be for, a method set the kind does not carry, level
-// or provider the gateway would refuse at the exit check, and attributes beyond
-// the bounds of its kind.
+// an account no session may be for, a method set the kind does not carry, a
+// workload session without a bound tenant, level or provider the gateway would
+// refuse at the exit check, and attributes beyond the bounds of its kind.
 func checkNew(in authn.NewSession) error {
 	switch in.Kind {
 	case authn.SessionBrowser, authn.SessionToken, authn.SessionWorkload:
@@ -156,6 +156,9 @@ func checkNew(in authn.NewSession) error {
 	}
 	if err := checkProvider(in.Provider); err != nil {
 		return err
+	}
+	if in.Kind == authn.SessionWorkload && in.BoundTenant == "" {
+		return fmt.Errorf("%w: a workload session must be bound to a tenant", authn.ErrInvalidArgument)
 	}
 	if in.BoundTenant != "" {
 		if in.Kind == authn.SessionBrowser {

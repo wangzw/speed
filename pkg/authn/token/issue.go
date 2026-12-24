@@ -140,13 +140,16 @@ func (p *product) issueTTL(requested time.Duration) (time.Duration, error) {
 	return ttl, nil
 }
 
-// checkBoundTenant refuses a bound tenant the token cannot carry: one named by
-// an impersonation token or alongside an actor, one carried by a service
-// credential, and one that is not tenant-shaped.
+// checkBoundTenant holds a token's bound tenant to the rules of its kind: a
+// client-secret or workload method requires one, a non-empty one cannot
+// accompany an impersonation or an actor, and one must be tenant-shaped.
 func checkBoundTenant(in authn.IssueToken) error {
 	service := slices.Contains(in.Methods, authn.MethodClientSecret)
 	if service && in.BoundTenant == "" {
 		return fmt.Errorf("%w: a service credential must be bound to a tenant", authn.ErrInvalidArgument)
+	}
+	if slices.Contains(in.Methods, authn.MethodWorkload) && in.BoundTenant == "" {
+		return fmt.Errorf("%w: a workload token must be bound to a tenant", authn.ErrInvalidArgument)
 	}
 	if in.BoundTenant == "" {
 		return nil

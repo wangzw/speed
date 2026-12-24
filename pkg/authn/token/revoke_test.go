@@ -237,11 +237,13 @@ func TestRevokeOfAWorkloadAccessTokenRevokesItsOwnRow(t *testing.T) {
 	r.sessions.put(workload, authn.SessionStatus{
 		Active: true, Account: account, Kind: authn.SessionWorkload,
 		Methods: []authn.Method{authn.MethodWorkload}, Assurance: authn.AssuranceSingle, AuthTime: epoch,
+		BoundTenant: "tenant-a",
 	})
 	r.sessions.put(other, authn.SessionStatus{Active: true, Account: account, Kind: authn.SessionToken})
 
 	in := normalIssue(workload)
 	in.Methods = []authn.Method{authn.MethodWorkload}
+	in.BoundTenant = "tenant-a"
 	access, err := r.p.Issue(context.Background(), in)
 	if err != nil {
 		t.Fatalf("Issue: %v", err)

@@ -150,14 +150,14 @@ The API is the package's godoc.
   on.
 - **A bound tenant is written as the `tenant` claim, and only there.** The
   name is reserved, so a `ClaimsContributor` returning it fails the issue.
-  `Issue` refuses with `ErrInvalidArgument` a client-secret method set without
-  a bound tenant, a bound tenant that accompanies an impersonation or an
-  actor, and one that is not tenant-shaped; a client-secret method set with a
-  tenant-shaped bound tenant is accepted, and a contributor reads the issue's
-  `BoundTenant` off the principal it is handed. With the session step on, verification refuses a
-  token whose `tenant` claim differs from the session row's bound tenant, one
-  side empty included; with the step off, the claim is the identity's bound
-  tenant.
+  `Issue` refuses with `ErrInvalidArgument` a client-secret or workload method
+  set without a bound tenant, a bound tenant that accompanies an impersonation
+  or an actor, and one that is not tenant-shaped; a client-secret method set
+  with a tenant-shaped bound tenant is accepted, and a contributor reads the
+  issue's `BoundTenant` off the principal it is handed. With the session step
+  on, verification refuses a token whose `tenant` claim differs from the
+  session row's bound tenant, one side empty included; with the step off, the
+  claim is the identity's bound tenant.
 - **A refresh request is checked against the client the session was approved
   for.** The `refresh_token` grant passes the form's `client_id` to an internal
   variant of `Refresh`; a session that records a client and a request naming a
