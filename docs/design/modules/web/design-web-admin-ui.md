@@ -825,7 +825,7 @@ graph TD
 | 平台管理面的服务账户声明 `serviceAccountsAdminRoutes` 与导航项 | 未实现 | |
 | 组织管理面的服务账户声明、包装页 `OrganizationServiceAccountsPage` 与组织操作束的服务账户成员 | 未实现 | |
 | `secret-expiry-required`、`secret-expiry-too-long`、`secret-escalation` 与 `service-account-membership` 的失败文案 | 未实现 | |
-| 角色页使用情况的服务账户标记与成员数只计用户账户 | 未实现 | |
+| 角色页使用情况的服务账户标记与成员数只计用户账户 | 部分实现 | `pkg/authz/admin/role.go` `(*product).roleMemberCounts`；`pkg/authz/tenantadmin/views.go` `(*product).roleMemberCounts`；`pkg/authz/admin/role_counts_test.go`；`pkg/authz/tenantadmin/role_bindings_test.go` |
 | 账户身份单元为服务账户带类型标记，审计记录的操作者按记录视图的 `actor_kind` 带标记 | 未实现 | |
 | 账户详情的侧边面板（反馈随发起处，所选账户存续到 `onExited`） | 已实现 | `web/packages/admin-ui/src/AccountsPage.tsx` `AccountsPage`、`AccountDetailWrites`、`detailExited` |
 | 账户创建的侧边面板（页头打开、未保存守卫、成功文案在 `onExited` 后写入） | 已实现 | `web/packages/admin-ui/src/AccountsPage.tsx` `AccountCreatePanel`、`AccountCreateForm`、`createPanelExited` |

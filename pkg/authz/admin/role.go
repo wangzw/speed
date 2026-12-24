@@ -99,7 +99,8 @@ func (p *product) roleMemberCounts(ctx context.Context, tenant string, roles []a
 	for _, role := range roles {
 		active := 0
 		for _, account := range accountsByRole[role.Role] {
-			if identity, known := identities[account]; known && identity.Active {
+			identity, known := identities[account]
+			if known && identity.Active && (identity.Kind == "" || identity.Kind == string(authn.KindUser)) {
 				active++
 			}
 		}

@@ -30,9 +30,9 @@ and in the anti-escalation rules they apply.
 - **The role list reports usage**: the grant count, the member count and whether
   the caller holds `authz.tenant.role.manage` (`can_manage`). The member count
   is described as the count of active user accounts and counts the active
-  accounts holding the role from the host's optional `AccountIdentityReader`;
-  without it the count is null, and a reader that cannot answer fails the list
-  as a 503.
+  holders whose `AccountIdentity.Kind` is `user` or empty from the host's
+  optional `AccountIdentityReader`; without it the count is null, and a reader
+  that cannot answer fails the list as a 503.
 - **A role's description is free text.** The role view carries `description`: a
   builtin role's key rendered in the request's language through the optional
   localizer (the key itself when none is assembled), and an operator-created

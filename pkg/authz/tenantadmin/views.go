@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authz"
 	"github.com/vislake/speed/pkg/i18n"
 )
@@ -199,7 +200,7 @@ func roleBindingViewOf(b authz.Binding, identity authz.AccountIdentity, known bo
 	view.Active = &active
 	kind := identity.Kind
 	if kind == "" {
-		kind = "user"
+		kind = string(authn.KindUser)
 	}
 	view.Kind = &kind
 	return view
@@ -247,7 +248,8 @@ func (p *product) roleMemberCounts(ctx context.Context, tenant string, roles []a
 	for _, role := range roles {
 		active := 0
 		for _, account := range accountsByRole[role.Role] {
-			if identity, known := identities[account]; known && identity.Active {
+			identity, known := identities[account]
+			if known && identity.Active && (identity.Kind == "" || identity.Kind == string(authn.KindUser)) {
 				active++
 			}
 		}

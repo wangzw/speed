@@ -71,6 +71,40 @@ func TestTheRoleListCountsOnlyActiveMembers(t *testing.T) {
 	}
 }
 
+// TestTheRoleListCountsOnlyActiveUserAccounts checks that the role list counts only active user accounts.
+func TestTheRoleListCountsOnlyActiveUserAccounts(t *testing.T) {
+	r := newRig(t, authz.PermissionTenantRoleRead)
+	r.withIdentities()
+	r.manager.roles = []authz.RoleRecord{
+		{Tenant: "t1", Role: "editor"},
+		{Tenant: "t1", Role: "viewer"},
+	}
+	r.manager.bindings = []authz.Binding{
+		{Tenant: "t1", Account: "acct-user", Role: "editor"},
+		{Tenant: "t1", Account: "acct-service", Role: "editor"},
+		{Tenant: "t1", Account: "acct-disabled", Role: "editor"},
+		{Tenant: "t1", Account: "acct-empty", Role: "viewer"},
+	}
+	r.identities.answer(map[string]authz.AccountIdentity{
+		"acct-user":     {DisplayName: "User", Active: true, Kind: "user"},
+		"acct-service":  {DisplayName: "Service", Active: true, Kind: "service"},
+		"acct-disabled": {DisplayName: "Disabled", Active: false, Kind: "user"},
+		"acct-empty":    {DisplayName: "Empty", Active: true},
+	})
+	w := r.serve(readRoute(r.p, roleListOperation.Handle(r.p.handleRoleList)), http.MethodGet,
+		"/api/v1/tenants/t1/roles", params("tenant", "t1"), nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("listing the roles answered %d, want 200; body = %q", w.Code, w.Body.String())
+	}
+	views := rolesByRole(t, w.Body.String())
+	if got := viewInt(t, views["editor"], "member_count"); got != 1 {
+		t.Errorf("editor's member count = %d, want 1: only the active user account counts", got)
+	}
+	if got := viewInt(t, views["viewer"], "member_count"); got != 1 {
+		t.Errorf("viewer's member count = %d, want 1: an empty kind counts as a user", got)
+	}
+}
+
 // TestTheRoleListMemberCountIsUnknownWithoutAReader checks that the role list member count is unknown without a reader.
 func TestTheRoleListMemberCountIsUnknownWithoutAReader(t *testing.T) {
 	r := newRig(t, authz.PermissionTenantRoleRead)

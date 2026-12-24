@@ -50,6 +50,41 @@ func TestTheRoleListViewCountsActiveMembers(t *testing.T) {
 	}
 }
 
+// TestTheRoleListViewCountsOnlyActiveUserAccounts checks that the role list view counts only active user accounts.
+func TestTheRoleListViewCountsOnlyActiveUserAccounts(t *testing.T) {
+	r := newRig(t)
+	r.manager.roles = []authz.RoleRecord{
+		{Tenant: "t1", Role: "editor"},
+		{Tenant: "t1", Role: "viewer"},
+	}
+	r.manager.bindings = []authz.Binding{
+		{Tenant: "t1", Account: "acct-user", Role: "editor"},
+		{Tenant: "t1", Account: "acct-service", Role: "editor"},
+		{Tenant: "t1", Account: "acct-disabled", Role: "editor"},
+		{Tenant: "t1", Account: "acct-empty", Role: "viewer"},
+	}
+	reader := &stubIdentityReader{}
+	reader.answer(map[string]authz.AccountIdentity{
+		"acct-user":     {DisplayName: "User", Active: true, Kind: "user"},
+		"acct-service":  {DisplayName: "Service", Active: true, Kind: "service"},
+		"acct-disabled": {DisplayName: "Disabled", Active: false, Kind: "user"},
+		"acct-empty":    {DisplayName: "Empty", Active: true},
+	})
+	r.withIdentities(reader)
+
+	views := listRoles(t, r)
+	byRole := make(map[string]map[string]any, len(views))
+	for _, view := range views {
+		byRole[view["role"].(string)] = view
+	}
+	if got := byRole["editor"]["member_count"]; got != float64(1) {
+		t.Errorf("editor member_count = %v, want 1: only the active user account counts", got)
+	}
+	if got := byRole["viewer"]["member_count"]; got != float64(1) {
+		t.Errorf("viewer member_count = %v, want 1: an empty kind counts as a user", got)
+	}
+}
+
 // TestTheMemberCountIsNullWithoutAnIdentityReader checks that the member count is null without an identity reader.
 func TestTheMemberCountIsNullWithoutAnIdentityReader(t *testing.T) {
 	r := newRig(t)

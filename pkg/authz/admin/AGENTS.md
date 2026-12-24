@@ -190,13 +190,14 @@ write that lands answers 204 and no body.
   `description_key` was removed from the view, not deprecated or retained.
   `permission_count` is one
   grouped read of the tenant's grants. `member_count` is described as the count
-  of active user accounts holding the role and counts the active accounts
-  holding the role from one binding read and one batch identity read through the
-  optional `authz.AccountIdentityReader`; with no reader the field is null and
-  the binding count is not used as a stand-in, and an identity read that fails is
-  a 503. `can_manage` reports whether the caller holds `authz.role.manage` in the
-  platform domain, read through the required `authz.SubjectPermissions`; a read
-  that fails is a 503, never a hidden set of controls.
+  of active user accounts holding the role and counts the active holders whose
+  `AccountIdentity.Kind` is `user` or empty from one binding read and one batch
+  identity read through the optional `authz.AccountIdentityReader`; with no
+  reader the field is null and the binding count is not used as a stand-in, and
+  an identity read that fails is a 503. `can_manage` reports whether the caller
+  holds `authz.role.manage` in the platform domain, read through the required
+  `authz.SubjectPermissions`; a read that fails is a 503, never a hidden set of
+  controls.
 - **The refusal mapping is closed and fail-closed.** An unknown role, a tenant
   mismatch, a platform membership the checker refuses and a service account
   bound to a platform-domain role outside the `system` tenant (the policy
