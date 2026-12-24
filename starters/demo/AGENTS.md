@@ -129,6 +129,10 @@ SAML method is imported through `server/capabilities.go`, and `server/main.go`
 keeps the blank import for `sms.admin` beside a comment saying why; the
 declarations of a module reached either way are collected by the stack node's
 `IncludeAllDeclarations`, and no baseline `Include` names it.
+`authn.serviceaccount` is imported the same way in `server/main.go` for its
+declarations and feature alone: no command names it, so the served feature
+document omits `authn.serviceaccount` while the merged contract and feature
+vocabulary carry its operations and its static feature.
 
 ### The end-to-end assembly
 

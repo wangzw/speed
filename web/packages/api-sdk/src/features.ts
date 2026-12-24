@@ -22,6 +22,7 @@ export interface FeatureNameRegistry {
   'authn.invitations': true
   'authn.mfa': true
   'authn.phone': true
+  'authn.serviceaccount': true
   'authz.admin': true
   'authz.tenantadmin': true
   'notification.channel.email': true
@@ -56,6 +57,7 @@ export const FEATURE_NAMES: readonly FeatureName[] = [
   'authn.invitations',
   'authn.mfa',
   'authn.phone',
+  'authn.serviceaccount',
   'authz.admin',
   'authz.tenantadmin',
   'notification.channel.email',

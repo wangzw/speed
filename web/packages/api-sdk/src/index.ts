@@ -1571,6 +1571,178 @@ export interface AuthnAdminAccountStatus {
 }
 
 /**
+ * active or disabled; the account's secrets authenticate by token exchange or direct presentation only while it is active.
+ */
+export type AuthnServiceAccountStatusProperty = typeof AuthnServiceAccountStatusProperty[keyof typeof AuthnServiceAccountStatusProperty];
+
+
+export const AuthnServiceAccountStatusProperty = {
+  active: 'active',
+  disabled: 'disabled',
+} as const;
+
+/**
+ * One service account as the management routes show it.
+ */
+export interface AuthnServiceAccount {
+  /** When the account was created, as an RFC 3339 instant in UTC. */
+  created_at: string;
+  /** The account's display name, at most 100 characters and not used for any decision. */
+  display_name: string;
+  /** The account's opaque identifier: 1 to 64 bytes from [A-Za-z0-9._-], case-sensitive. */
+  id: string;
+  /** active or disabled; the account's secrets authenticate by token exchange or direct presentation only while it is active. */
+  status: AuthnServiceAccountStatusProperty;
+  /** The name of the tenant that owns the account, resolved through the optional tenant name resolver; empty when no resolver is assembled or it names no tenant. The internal tenant identifier never appears. */
+  tenant: string;
+}
+
+/**
+ * One page of service accounts and the cursor of the next page.
+ */
+export interface AuthnServiceAccountPage {
+  /** The service accounts on this page, in ascending account-identifier order. */
+  entries: AuthnServiceAccount[];
+  /** The cursor of the next page, empty on the last page */
+  next_cursor: string;
+}
+
+/**
+ * A service account to create.
+ */
+export interface AuthnServiceAccountCreate {
+  /** The account's display name; at most 100 characters and not used for any decision. */
+  display_name: string;
+}
+
+/**
+ * A change to a service account's display name.
+ */
+export interface AuthnServiceAccountPatch {
+  /** The account's display name; at most 100 characters and not used for any decision. */
+  display_name: string;
+}
+
+/**
+ * The status judged by the server at the current instant: revoked takes precedence over expired, and expired over active.
+ */
+export type AuthnServiceAccountSecretStatus = typeof AuthnServiceAccountSecretStatus[keyof typeof AuthnServiceAccountSecretStatus];
+
+
+export const AuthnServiceAccountSecretStatus = {
+  active: 'active',
+  expired: 'expired',
+  revoked: 'revoked',
+} as const;
+
+/**
+ * One service secret as the listing shows it: identifier, label, issuer, instants, expiry and status, never the secret value.
+ */
+export interface AuthnServiceAccountSecret {
+  /** When the secret was issued, as an RFC 3339 instant in UTC. */
+  created_at: string;
+  /**
+     * When the secret expires, as an RFC 3339 instant in UTC; null when it never expires.
+     * @nullable
+     */
+  expires_at: string | null;
+  /** The secret's identifier, not the secret value. */
+  id: string;
+  /** The display name of the account that issued the secret. Absent when the secret was issued through the Go interface with no issuer, the account no longer exists, or the account read fails. */
+  issued_by_name?: string;
+  /** The username of the account that issued the secret. Absent when the secret was issued through the Go interface with no issuer, the account no longer exists, the account has no username, or the account read fails. */
+  issued_by_username?: string;
+  /** The label given to the secret when it was issued. */
+  label: string;
+  /**
+     * When the secret was last used, as an RFC 3339 instant in UTC; null when it was never used.
+     * @nullable
+     */
+  last_used_at: string | null;
+  /** The status judged by the server at the current instant: revoked takes precedence over expired, and expired over active. */
+  status: AuthnServiceAccountSecretStatus;
+}
+
+/**
+ * The service secrets of one service account.
+ */
+export interface AuthnServiceAccountSecretList {
+  /** The account's service secrets; the empty array when it has none. */
+  entries: AuthnServiceAccountSecret[];
+}
+
+/**
+ * A service secret to issue: its label and, optionally, its expiry.
+ */
+export interface AuthnServiceAccountSecretCreate {
+  /** Absent issues a secret with no expiry; when given it must lie after the current instant and within the configured maximum lifetime. */
+  expires_at?: string;
+  /** The label for the issuer's own reference; at most 100 bytes. */
+  label?: string;
+}
+
+/**
+ * The status judged by the server at the current instant: revoked takes precedence over expired, and expired over active.
+ */
+export type AuthnServiceAccountSecretIssuedStatus = typeof AuthnServiceAccountSecretIssuedStatus[keyof typeof AuthnServiceAccountSecretIssuedStatus];
+
+
+export const AuthnServiceAccountSecretIssuedStatus = {
+  active: 'active',
+  expired: 'expired',
+  revoked: 'revoked',
+} as const;
+
+/**
+ * A freshly issued service secret. The secret value appears in this answer only.
+ */
+export interface AuthnServiceAccountSecretIssued {
+  /** When the secret was issued, as an RFC 3339 instant in UTC. */
+  created_at: string;
+  /**
+     * When the secret expires, as an RFC 3339 instant in UTC; null when it never expires.
+     * @nullable
+     */
+  expires_at: string | null;
+  /** The secret's identifier, not the secret value. */
+  id: string;
+  /** The display name of the account that issued the secret. Absent when the secret was issued through the Go interface with no issuer, the account no longer exists, or the account read fails. */
+  issued_by_name?: string;
+  /** The username of the account that issued the secret. Absent when the secret was issued through the Go interface with no issuer, the account no longer exists, the account has no username, or the account read fails. */
+  issued_by_username?: string;
+  /** The label given to the secret when it was issued. */
+  label: string;
+  /**
+     * When the secret was last used, as an RFC 3339 instant in UTC; null when it was never used.
+     * @nullable
+     */
+  last_used_at: string | null;
+  /** The secret itself, handed out once and never again. */
+  secret: string;
+  /** The status judged by the server at the current instant: revoked takes precedence over expired, and expired over active. */
+  status: AuthnServiceAccountSecretIssuedStatus;
+}
+
+/**
+ * active or disabled; the account's secrets authenticate by token exchange or direct presentation only while it is active.
+ */
+export type AuthnServiceAccountStatusStatus = typeof AuthnServiceAccountStatusStatus[keyof typeof AuthnServiceAccountStatusStatus];
+
+
+export const AuthnServiceAccountStatusStatus = {
+  active: 'active',
+  disabled: 'disabled',
+} as const;
+
+/**
+ * A service account's new status.
+ */
+export interface AuthnServiceAccountStatus {
+  /** active or disabled; the account's secrets authenticate by token exchange or direct presentation only while it is active. */
+  status: AuthnServiceAccountStatusStatus;
+}
+
+/**
  * One permission the catalog declares.
  */
 export interface AuthzAdminPermissionView {
@@ -3186,6 +3358,17 @@ after?: string;
 limit?: number;
 };
 
+export type AuthnServiceaccountAccountsListParams = {
+/**
+ * The next_cursor of the previous page, or empty for the first page. The cursor is the identifier of the last account on that page, and the page is read by it rather than by an offset.
+ */
+after?: string;
+/**
+ * The page size. Absent or 0 takes the default of 100; a value above 1000 is capped at 1000 rather than refused; a negative or non-integer value is 400.
+ */
+limit?: number;
+};
+
 /**
  * The catalog's declared permissions.
  */
@@ -3573,6 +3756,17 @@ export type AuthzTenantadminRolesBindingsList200 = {
 export type AuthzTenantadminGrantsList200 = {
   /** Every grant the role holds, ordered by resource and then action. */
   grants: AuthzTenantAdminGrantView[];
+};
+
+export type AuthnServiceaccountTenantAccountsListParams = {
+/**
+ * The next_cursor of the previous page, or empty for the first page. The cursor is the identifier of the last account on that page, and the page is read by it rather than by an offset.
+ */
+after?: string;
+/**
+ * The page size. Absent or 0 takes the default of 100; a value above 1000 is capped at 1000 rather than refused; a negative or non-integer value is 400.
+ */
+limit?: number;
 };
 
 export type SettingsTenantadminSettingsSetBody = {
@@ -9296,6 +9490,607 @@ export const useAuthnAdminAccountsStatus = <TError = Problem | void,
     }
 
 /**
+ * Lists one page of the system tenant's service accounts in ascending account-identifier order, disabled accounts included and tombstones excluded. The cursor is the account identifier of the last entry on the previous page. Requires account.read in the platform domain.
+ * @summary List the system tenant's service accounts, one page at a time
+ */
+export const authnServiceaccountAccountsList = (
+    params?: AuthnServiceaccountAccountsListParams,
+ signal?: AbortSignal
+) => {
+
+
+      return speedRequest<AuthnServiceAccountPage>(
+      {url: `/api/v1/system/auth/service-accounts`, method: 'GET',
+        params, signal
+    },
+      );
+    }
+
+
+
+
+export const getAuthnServiceaccountAccountsListQueryKey = (params?: AuthnServiceaccountAccountsListParams,) => {
+    return [
+    `/api/v1/system/auth/service-accounts`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getAuthnServiceaccountAccountsListQueryOptions = <TData = Awaited<ReturnType<typeof authnServiceaccountAccountsList>>, TError = Problem>(params?: AuthnServiceaccountAccountsListParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsList>>, TError, TData>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAuthnServiceaccountAccountsListQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof authnServiceaccountAccountsList>>> = ({ signal }) => authnServiceaccountAccountsList(params, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsList>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type AuthnServiceaccountAccountsListQueryResult = NonNullable<Awaited<ReturnType<typeof authnServiceaccountAccountsList>>>
+export type AuthnServiceaccountAccountsListQueryError = Problem
+
+
+/**
+ * @summary List the system tenant's service accounts, one page at a time
+ */
+
+export function useAuthnServiceaccountAccountsList<TData = Awaited<ReturnType<typeof authnServiceaccountAccountsList>>, TError = Problem>(
+ params?: AuthnServiceaccountAccountsListParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsList>>, TError, TData>, }
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getAuthnServiceaccountAccountsListQueryOptions(params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+/**
+ * Creates an enabled service account in the system tenant and writes its membership in the same transaction. The mandatory audit row lands before the account is created. Requires client.manage in the platform domain; a blank display name is 400 bad-request.
+ * @summary Create a service account in the system tenant
+ */
+export const authnServiceaccountAccountsCreate = (
+    authnServiceAccountCreate: AuthnServiceAccountCreate,
+ signal?: AbortSignal
+) => {
+
+
+      return speedRequest<AuthnServiceAccount>(
+      {url: `/api/v1/system/auth/service-accounts`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: authnServiceAccountCreate, signal
+    },
+      );
+    }
+
+
+
+export const getAuthnServiceaccountAccountsCreateMutationOptions = <TError = Problem,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsCreate>>, TError,{data: AuthnServiceAccountCreate}, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsCreate>>, TError,{data: AuthnServiceAccountCreate}, TContext> => {
+
+const mutationKey = ['authnServiceaccountAccountsCreate'];
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof authnServiceaccountAccountsCreate>>, {data: AuthnServiceAccountCreate}> = (props) => {
+          const {data} = props ?? {};
+
+          return  authnServiceaccountAccountsCreate(data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AuthnServiceaccountAccountsCreateMutationResult = NonNullable<Awaited<ReturnType<typeof authnServiceaccountAccountsCreate>>>
+    export type AuthnServiceaccountAccountsCreateMutationBody = AuthnServiceAccountCreate
+    export type AuthnServiceaccountAccountsCreateMutationError = Problem
+
+    /**
+ * @summary Create a service account in the system tenant
+ */
+export const useAuthnServiceaccountAccountsCreate = <TError = Problem,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsCreate>>, TError,{data: AuthnServiceAccountCreate}, TContext>, }
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof authnServiceaccountAccountsCreate>>,
+        TError,
+        {data: AuthnServiceAccountCreate},
+        TContext
+      > => {
+      return useMutation(getAuthnServiceaccountAccountsCreateMutationOptions(options));
+    }
+
+/**
+ * Deletes one service account of the system tenant through the account store. Requires client.manage, a fresh local multi-factor authentication and a mandatory audit row written before the action.
+ * @summary Delete a service account of the system tenant
+ */
+export const authnServiceaccountAccountsDelete = (
+    id: string,
+ signal?: AbortSignal
+) => {
+
+
+      return speedRequest<void>(
+      {url: `/api/v1/system/auth/service-accounts/${encodeURIComponent(String(id))}`, method: 'DELETE', signal
+    },
+      );
+    }
+
+
+
+export const getAuthnServiceaccountAccountsDeleteMutationOptions = <TError = Problem | void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsDelete>>, TError,{id: string}, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsDelete>>, TError,{id: string}, TContext> => {
+
+const mutationKey = ['authnServiceaccountAccountsDelete'];
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof authnServiceaccountAccountsDelete>>, {id: string}> = (props) => {
+          const {id} = props ?? {};
+
+          return  authnServiceaccountAccountsDelete(id,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AuthnServiceaccountAccountsDeleteMutationResult = NonNullable<Awaited<ReturnType<typeof authnServiceaccountAccountsDelete>>>
+
+    export type AuthnServiceaccountAccountsDeleteMutationError = Problem | void
+
+    /**
+ * @summary Delete a service account of the system tenant
+ */
+export const useAuthnServiceaccountAccountsDelete = <TError = Problem | void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsDelete>>, TError,{id: string}, TContext>, }
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof authnServiceaccountAccountsDelete>>,
+        TError,
+        {id: string},
+        TContext
+      > => {
+      return useMutation(getAuthnServiceaccountAccountsDeleteMutationOptions(options));
+    }
+
+/**
+ * Reads one service account of the system tenant by its identifier. An account that does not exist, is deleted, is not a service account or belongs to another tenant is an empty 404. Requires account.read in the platform domain.
+ * @summary Read one of the system tenant's service accounts
+ */
+export const authnServiceaccountAccountsGet = (
+    id: string,
+ signal?: AbortSignal
+) => {
+
+
+      return speedRequest<AuthnServiceAccount>(
+      {url: `/api/v1/system/auth/service-accounts/${encodeURIComponent(String(id))}`, method: 'GET', signal
+    },
+      );
+    }
+
+
+
+
+export const getAuthnServiceaccountAccountsGetQueryKey = (id: string,) => {
+    return [
+    `/api/v1/system/auth/service-accounts/${id}`
+    ] as const;
+    }
+
+
+export const getAuthnServiceaccountAccountsGetQueryOptions = <TData = Awaited<ReturnType<typeof authnServiceaccountAccountsGet>>, TError = Problem | void>(id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsGet>>, TError, TData>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAuthnServiceaccountAccountsGetQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof authnServiceaccountAccountsGet>>> = ({ signal }) => authnServiceaccountAccountsGet(id, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsGet>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type AuthnServiceaccountAccountsGetQueryResult = NonNullable<Awaited<ReturnType<typeof authnServiceaccountAccountsGet>>>
+export type AuthnServiceaccountAccountsGetQueryError = Problem | void
+
+
+/**
+ * @summary Read one of the system tenant's service accounts
+ */
+
+export function useAuthnServiceaccountAccountsGet<TData = Awaited<ReturnType<typeof authnServiceaccountAccountsGet>>, TError = Problem | void>(
+ id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsGet>>, TError, TData>, }
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getAuthnServiceaccountAccountsGetQueryOptions(id,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+/**
+ * Changes only the display name of one service account of the system tenant; a blank display name is 400 bad-request and leaves the stored name unchanged. Requires client.manage in the platform domain; the mandatory audit row lands before the write.
+ * @summary Change a service account's display name
+ */
+export const authnServiceaccountAccountsPatch = (
+    id: string,
+    authnServiceAccountPatch: AuthnServiceAccountPatch,
+ signal?: AbortSignal
+) => {
+
+
+      return speedRequest<AuthnServiceAccount>(
+      {url: `/api/v1/system/auth/service-accounts/${encodeURIComponent(String(id))}`, method: 'PATCH',
+      headers: {'Content-Type': 'application/json', },
+      data: authnServiceAccountPatch, signal
+    },
+      );
+    }
+
+
+
+export const getAuthnServiceaccountAccountsPatchMutationOptions = <TError = Problem | void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsPatch>>, TError,{id: string;data: AuthnServiceAccountPatch}, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsPatch>>, TError,{id: string;data: AuthnServiceAccountPatch}, TContext> => {
+
+const mutationKey = ['authnServiceaccountAccountsPatch'];
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof authnServiceaccountAccountsPatch>>, {id: string;data: AuthnServiceAccountPatch}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  authnServiceaccountAccountsPatch(id,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AuthnServiceaccountAccountsPatchMutationResult = NonNullable<Awaited<ReturnType<typeof authnServiceaccountAccountsPatch>>>
+    export type AuthnServiceaccountAccountsPatchMutationBody = AuthnServiceAccountPatch
+    export type AuthnServiceaccountAccountsPatchMutationError = Problem | void
+
+    /**
+ * @summary Change a service account's display name
+ */
+export const useAuthnServiceaccountAccountsPatch = <TError = Problem | void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsPatch>>, TError,{id: string;data: AuthnServiceAccountPatch}, TContext>, }
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof authnServiceaccountAccountsPatch>>,
+        TError,
+        {id: string;data: AuthnServiceAccountPatch},
+        TContext
+      > => {
+      return useMutation(getAuthnServiceaccountAccountsPatchMutationOptions(options));
+    }
+
+/**
+ * Lists the service secrets of one service account of the system tenant. The secret value itself is never returned; issued_by_name and issued_by_username are absent when the secret has no issuer. Requires account.read in the platform domain.
+ * @summary List a service account's secrets
+ */
+export const authnServiceaccountAccountsSecretsList = (
+    id: string,
+ signal?: AbortSignal
+) => {
+
+
+      return speedRequest<AuthnServiceAccountSecretList>(
+      {url: `/api/v1/system/auth/service-accounts/${encodeURIComponent(String(id))}/secrets`, method: 'GET', signal
+    },
+      );
+    }
+
+
+
+
+export const getAuthnServiceaccountAccountsSecretsListQueryKey = (id: string,) => {
+    return [
+    `/api/v1/system/auth/service-accounts/${id}/secrets`
+    ] as const;
+    }
+
+
+export const getAuthnServiceaccountAccountsSecretsListQueryOptions = <TData = Awaited<ReturnType<typeof authnServiceaccountAccountsSecretsList>>, TError = Problem | void>(id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsSecretsList>>, TError, TData>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAuthnServiceaccountAccountsSecretsListQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof authnServiceaccountAccountsSecretsList>>> = ({ signal }) => authnServiceaccountAccountsSecretsList(id, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsSecretsList>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type AuthnServiceaccountAccountsSecretsListQueryResult = NonNullable<Awaited<ReturnType<typeof authnServiceaccountAccountsSecretsList>>>
+export type AuthnServiceaccountAccountsSecretsListQueryError = Problem | void
+
+
+/**
+ * @summary List a service account's secrets
+ */
+
+export function useAuthnServiceaccountAccountsSecretsList<TData = Awaited<ReturnType<typeof authnServiceaccountAccountsSecretsList>>, TError = Problem | void>(
+ id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsSecretsList>>, TError, TData>, }
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getAuthnServiceaccountAccountsSecretsListQueryOptions(id,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+/**
+ * Issues a service secret for one service account of the system tenant. The plaintext is returned in this answer only. Requires client.manage, a fresh local multi-factor authentication, and that the issuer's permissions cover the target's; a missing policy refuses issuance. The mandatory audit row lands before the secret is issued.
+ * @summary Issue a service secret for a service account
+ */
+export const authnServiceaccountAccountsSecretsCreate = (
+    id: string,
+    authnServiceAccountSecretCreate: AuthnServiceAccountSecretCreate,
+ signal?: AbortSignal
+) => {
+
+
+      return speedRequest<AuthnServiceAccountSecretIssued>(
+      {url: `/api/v1/system/auth/service-accounts/${encodeURIComponent(String(id))}/secrets`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: authnServiceAccountSecretCreate, signal
+    },
+      );
+    }
+
+
+
+export const getAuthnServiceaccountAccountsSecretsCreateMutationOptions = <TError = Problem | void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsSecretsCreate>>, TError,{id: string;data: AuthnServiceAccountSecretCreate}, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsSecretsCreate>>, TError,{id: string;data: AuthnServiceAccountSecretCreate}, TContext> => {
+
+const mutationKey = ['authnServiceaccountAccountsSecretsCreate'];
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof authnServiceaccountAccountsSecretsCreate>>, {id: string;data: AuthnServiceAccountSecretCreate}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  authnServiceaccountAccountsSecretsCreate(id,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AuthnServiceaccountAccountsSecretsCreateMutationResult = NonNullable<Awaited<ReturnType<typeof authnServiceaccountAccountsSecretsCreate>>>
+    export type AuthnServiceaccountAccountsSecretsCreateMutationBody = AuthnServiceAccountSecretCreate
+    export type AuthnServiceaccountAccountsSecretsCreateMutationError = Problem | void
+
+    /**
+ * @summary Issue a service secret for a service account
+ */
+export const useAuthnServiceaccountAccountsSecretsCreate = <TError = Problem | void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsSecretsCreate>>, TError,{id: string;data: AuthnServiceAccountSecretCreate}, TContext>, }
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof authnServiceaccountAccountsSecretsCreate>>,
+        TError,
+        {id: string;data: AuthnServiceAccountSecretCreate},
+        TContext
+      > => {
+      return useMutation(getAuthnServiceaccountAccountsSecretsCreateMutationOptions(options));
+    }
+
+/**
+ * Revokes the service secret named by its identifier, not by the secret value, and revokes the secret's sessions. Requires client.manage, a fresh local multi-factor authentication and a mandatory audit row written before the action.
+ * @summary Revoke a service account's secret
+ */
+export const authnServiceaccountAccountsSecretsRevoke = (
+    id: string,
+    secret: string,
+ signal?: AbortSignal
+) => {
+
+
+      return speedRequest<void>(
+      {url: `/api/v1/system/auth/service-accounts/${encodeURIComponent(String(id))}/secrets/${encodeURIComponent(String(secret))}`, method: 'DELETE', signal
+    },
+      );
+    }
+
+
+
+export const getAuthnServiceaccountAccountsSecretsRevokeMutationOptions = <TError = Problem | void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsSecretsRevoke>>, TError,{id: string;secret: string}, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsSecretsRevoke>>, TError,{id: string;secret: string}, TContext> => {
+
+const mutationKey = ['authnServiceaccountAccountsSecretsRevoke'];
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof authnServiceaccountAccountsSecretsRevoke>>, {id: string;secret: string}> = (props) => {
+          const {id,secret} = props ?? {};
+
+          return  authnServiceaccountAccountsSecretsRevoke(id,secret,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AuthnServiceaccountAccountsSecretsRevokeMutationResult = NonNullable<Awaited<ReturnType<typeof authnServiceaccountAccountsSecretsRevoke>>>
+
+    export type AuthnServiceaccountAccountsSecretsRevokeMutationError = Problem | void
+
+    /**
+ * @summary Revoke a service account's secret
+ */
+export const useAuthnServiceaccountAccountsSecretsRevoke = <TError = Problem | void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsSecretsRevoke>>, TError,{id: string;secret: string}, TContext>, }
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof authnServiceaccountAccountsSecretsRevoke>>,
+        TError,
+        {id: string;secret: string},
+        TContext
+      > => {
+      return useMutation(getAuthnServiceaccountAccountsSecretsRevokeMutationOptions(options));
+    }
+
+/**
+ * Enables or disables one service account of the system tenant; status is active or disabled. Requires client.manage and a fresh local multi-factor authentication; the mandatory audit row lands before the write.
+ * @summary Change a service account's status
+ */
+export const authnServiceaccountAccountsStatus = (
+    id: string,
+    authnServiceAccountStatus: AuthnServiceAccountStatus,
+ signal?: AbortSignal
+) => {
+
+
+      return speedRequest<AuthnServiceAccount>(
+      {url: `/api/v1/system/auth/service-accounts/${encodeURIComponent(String(id))}/status`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: authnServiceAccountStatus, signal
+    },
+      );
+    }
+
+
+
+export const getAuthnServiceaccountAccountsStatusMutationOptions = <TError = Problem | void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsStatus>>, TError,{id: string;data: AuthnServiceAccountStatus}, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsStatus>>, TError,{id: string;data: AuthnServiceAccountStatus}, TContext> => {
+
+const mutationKey = ['authnServiceaccountAccountsStatus'];
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof authnServiceaccountAccountsStatus>>, {id: string;data: AuthnServiceAccountStatus}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  authnServiceaccountAccountsStatus(id,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AuthnServiceaccountAccountsStatusMutationResult = NonNullable<Awaited<ReturnType<typeof authnServiceaccountAccountsStatus>>>
+    export type AuthnServiceaccountAccountsStatusMutationBody = AuthnServiceAccountStatus
+    export type AuthnServiceaccountAccountsStatusMutationError = Problem | void
+
+    /**
+ * @summary Change a service account's status
+ */
+export const useAuthnServiceaccountAccountsStatus = <TError = Problem | void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountAccountsStatus>>, TError,{id: string;data: AuthnServiceAccountStatus}, TContext>, }
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof authnServiceaccountAccountsStatus>>,
+        TError,
+        {id: string;data: AuthnServiceAccountStatus},
+        TContext
+      > => {
+      return useMutation(getAuthnServiceaccountAccountsStatusMutationOptions(options));
+    }
+
+/**
  * Revokes one session by its identifier. The session is read first to learn its account, which fills the decision's target account. Requires session.revoke. Revoking an already revoked session succeeds with the same answer.
  * @summary Revoke one session by its identifier
  */
@@ -13294,6 +14089,625 @@ export const useAuthzTenantadminGrantsPut = <TError = Problem,
         TContext
       > => {
       return useMutation(getAuthzTenantadminGrantsPutMutationOptions(options));
+    }
+
+/**
+ * Lists one page of the path tenant's service accounts in ascending account-identifier order, disabled accounts included and tombstones excluded. A path tenant equal to the system tenant is 404. Requires tenant.client.manage in the path tenant's domain.
+ * @summary List a tenant's service accounts, one page at a time
+ */
+export const authnServiceaccountTenantAccountsList = (
+    tenant: string,
+    params?: AuthnServiceaccountTenantAccountsListParams,
+ signal?: AbortSignal
+) => {
+
+
+      return speedRequest<AuthnServiceAccountPage>(
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/service-accounts`, method: 'GET',
+        params, signal
+    },
+      );
+    }
+
+
+
+
+export const getAuthnServiceaccountTenantAccountsListQueryKey = (tenant: string,
+    params?: AuthnServiceaccountTenantAccountsListParams,) => {
+    return [
+    `/api/v1/tenants/${tenant}/service-accounts`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getAuthnServiceaccountTenantAccountsListQueryOptions = <TData = Awaited<ReturnType<typeof authnServiceaccountTenantAccountsList>>, TError = Problem | void>(tenant: string,
+    params?: AuthnServiceaccountTenantAccountsListParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsList>>, TError, TData>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAuthnServiceaccountTenantAccountsListQueryKey(tenant,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsList>>> = ({ signal }) => authnServiceaccountTenantAccountsList(tenant,params, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: tenant !== null && tenant !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsList>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type AuthnServiceaccountTenantAccountsListQueryResult = NonNullable<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsList>>>
+export type AuthnServiceaccountTenantAccountsListQueryError = Problem | void
+
+
+/**
+ * @summary List a tenant's service accounts, one page at a time
+ */
+
+export function useAuthnServiceaccountTenantAccountsList<TData = Awaited<ReturnType<typeof authnServiceaccountTenantAccountsList>>, TError = Problem | void>(
+ tenant: string,
+    params?: AuthnServiceaccountTenantAccountsListParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsList>>, TError, TData>, }
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getAuthnServiceaccountTenantAccountsListQueryOptions(tenant,params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+/**
+ * Creates an enabled service account in the path tenant and writes its membership in the same transaction. A path tenant equal to the system tenant is 404. The mandatory audit row lands before the account is created. Requires tenant.client.manage in the path tenant's domain; a blank display name is 400 bad-request.
+ * @summary Create a service account in a tenant
+ */
+export const authnServiceaccountTenantAccountsCreate = (
+    tenant: string,
+    authnServiceAccountCreate: AuthnServiceAccountCreate,
+ signal?: AbortSignal
+) => {
+
+
+      return speedRequest<AuthnServiceAccount>(
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/service-accounts`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: authnServiceAccountCreate, signal
+    },
+      );
+    }
+
+
+
+export const getAuthnServiceaccountTenantAccountsCreateMutationOptions = <TError = Problem | void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsCreate>>, TError,{tenant: string;data: AuthnServiceAccountCreate}, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsCreate>>, TError,{tenant: string;data: AuthnServiceAccountCreate}, TContext> => {
+
+const mutationKey = ['authnServiceaccountTenantAccountsCreate'];
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsCreate>>, {tenant: string;data: AuthnServiceAccountCreate}> = (props) => {
+          const {tenant,data} = props ?? {};
+
+          return  authnServiceaccountTenantAccountsCreate(tenant,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AuthnServiceaccountTenantAccountsCreateMutationResult = NonNullable<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsCreate>>>
+    export type AuthnServiceaccountTenantAccountsCreateMutationBody = AuthnServiceAccountCreate
+    export type AuthnServiceaccountTenantAccountsCreateMutationError = Problem | void
+
+    /**
+ * @summary Create a service account in a tenant
+ */
+export const useAuthnServiceaccountTenantAccountsCreate = <TError = Problem | void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsCreate>>, TError,{tenant: string;data: AuthnServiceAccountCreate}, TContext>, }
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof authnServiceaccountTenantAccountsCreate>>,
+        TError,
+        {tenant: string;data: AuthnServiceAccountCreate},
+        TContext
+      > => {
+      return useMutation(getAuthnServiceaccountTenantAccountsCreateMutationOptions(options));
+    }
+
+/**
+ * Deletes one service account of the path tenant through the account store. A path tenant equal to the system tenant is 404. Requires tenant.client.manage, a fresh local multi-factor authentication and a mandatory audit row written before the action.
+ * @summary Delete a service account of a tenant
+ */
+export const authnServiceaccountTenantAccountsDelete = (
+    tenant: string,
+    id: string,
+ signal?: AbortSignal
+) => {
+
+
+      return speedRequest<void>(
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/service-accounts/${encodeURIComponent(String(id))}`, method: 'DELETE', signal
+    },
+      );
+    }
+
+
+
+export const getAuthnServiceaccountTenantAccountsDeleteMutationOptions = <TError = Problem | void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsDelete>>, TError,{tenant: string;id: string}, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsDelete>>, TError,{tenant: string;id: string}, TContext> => {
+
+const mutationKey = ['authnServiceaccountTenantAccountsDelete'];
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsDelete>>, {tenant: string;id: string}> = (props) => {
+          const {tenant,id} = props ?? {};
+
+          return  authnServiceaccountTenantAccountsDelete(tenant,id,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AuthnServiceaccountTenantAccountsDeleteMutationResult = NonNullable<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsDelete>>>
+
+    export type AuthnServiceaccountTenantAccountsDeleteMutationError = Problem | void
+
+    /**
+ * @summary Delete a service account of a tenant
+ */
+export const useAuthnServiceaccountTenantAccountsDelete = <TError = Problem | void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsDelete>>, TError,{tenant: string;id: string}, TContext>, }
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof authnServiceaccountTenantAccountsDelete>>,
+        TError,
+        {tenant: string;id: string},
+        TContext
+      > => {
+      return useMutation(getAuthnServiceaccountTenantAccountsDeleteMutationOptions(options));
+    }
+
+/**
+ * Reads one service account of the path tenant by its identifier. An account that does not exist, is deleted, is not a service account or belongs to another tenant is an empty 404. A path tenant equal to the system tenant is 404. Requires tenant.client.manage in the path tenant's domain.
+ * @summary Read one of a tenant's service accounts
+ */
+export const authnServiceaccountTenantAccountsGet = (
+    tenant: string,
+    id: string,
+ signal?: AbortSignal
+) => {
+
+
+      return speedRequest<AuthnServiceAccount>(
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/service-accounts/${encodeURIComponent(String(id))}`, method: 'GET', signal
+    },
+      );
+    }
+
+
+
+
+export const getAuthnServiceaccountTenantAccountsGetQueryKey = (tenant: string,
+    id: string,) => {
+    return [
+    `/api/v1/tenants/${tenant}/service-accounts/${id}`
+    ] as const;
+    }
+
+
+export const getAuthnServiceaccountTenantAccountsGetQueryOptions = <TData = Awaited<ReturnType<typeof authnServiceaccountTenantAccountsGet>>, TError = Problem | void>(tenant: string,
+    id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsGet>>, TError, TData>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAuthnServiceaccountTenantAccountsGetQueryKey(tenant,id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsGet>>> = ({ signal }) => authnServiceaccountTenantAccountsGet(tenant,id, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: tenant !== null && tenant !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsGet>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type AuthnServiceaccountTenantAccountsGetQueryResult = NonNullable<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsGet>>>
+export type AuthnServiceaccountTenantAccountsGetQueryError = Problem | void
+
+
+/**
+ * @summary Read one of a tenant's service accounts
+ */
+
+export function useAuthnServiceaccountTenantAccountsGet<TData = Awaited<ReturnType<typeof authnServiceaccountTenantAccountsGet>>, TError = Problem | void>(
+ tenant: string,
+    id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsGet>>, TError, TData>, }
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getAuthnServiceaccountTenantAccountsGetQueryOptions(tenant,id,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+/**
+ * Changes only the display name of one service account of the path tenant; a blank display name is 400 bad-request and leaves the stored name unchanged. A path tenant equal to the system tenant is 404. Requires tenant.client.manage in the path tenant's domain; the mandatory audit row lands before the write.
+ * @summary Change a service account's display name in a tenant
+ */
+export const authnServiceaccountTenantAccountsPatch = (
+    tenant: string,
+    id: string,
+    authnServiceAccountPatch: AuthnServiceAccountPatch,
+ signal?: AbortSignal
+) => {
+
+
+      return speedRequest<AuthnServiceAccount>(
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/service-accounts/${encodeURIComponent(String(id))}`, method: 'PATCH',
+      headers: {'Content-Type': 'application/json', },
+      data: authnServiceAccountPatch, signal
+    },
+      );
+    }
+
+
+
+export const getAuthnServiceaccountTenantAccountsPatchMutationOptions = <TError = Problem | void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsPatch>>, TError,{tenant: string;id: string;data: AuthnServiceAccountPatch}, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsPatch>>, TError,{tenant: string;id: string;data: AuthnServiceAccountPatch}, TContext> => {
+
+const mutationKey = ['authnServiceaccountTenantAccountsPatch'];
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsPatch>>, {tenant: string;id: string;data: AuthnServiceAccountPatch}> = (props) => {
+          const {tenant,id,data} = props ?? {};
+
+          return  authnServiceaccountTenantAccountsPatch(tenant,id,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AuthnServiceaccountTenantAccountsPatchMutationResult = NonNullable<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsPatch>>>
+    export type AuthnServiceaccountTenantAccountsPatchMutationBody = AuthnServiceAccountPatch
+    export type AuthnServiceaccountTenantAccountsPatchMutationError = Problem | void
+
+    /**
+ * @summary Change a service account's display name in a tenant
+ */
+export const useAuthnServiceaccountTenantAccountsPatch = <TError = Problem | void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsPatch>>, TError,{tenant: string;id: string;data: AuthnServiceAccountPatch}, TContext>, }
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof authnServiceaccountTenantAccountsPatch>>,
+        TError,
+        {tenant: string;id: string;data: AuthnServiceAccountPatch},
+        TContext
+      > => {
+      return useMutation(getAuthnServiceaccountTenantAccountsPatchMutationOptions(options));
+    }
+
+/**
+ * Lists the service secrets of one service account of the path tenant. The secret value itself is never returned; issued_by_name and issued_by_username are absent when the secret has no issuer. A path tenant equal to the system tenant is 404. Requires tenant.client.manage in the path tenant's domain.
+ * @summary List a service account's secrets in a tenant
+ */
+export const authnServiceaccountTenantAccountsSecretsList = (
+    tenant: string,
+    id: string,
+ signal?: AbortSignal
+) => {
+
+
+      return speedRequest<AuthnServiceAccountSecretList>(
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/service-accounts/${encodeURIComponent(String(id))}/secrets`, method: 'GET', signal
+    },
+      );
+    }
+
+
+
+
+export const getAuthnServiceaccountTenantAccountsSecretsListQueryKey = (tenant: string,
+    id: string,) => {
+    return [
+    `/api/v1/tenants/${tenant}/service-accounts/${id}/secrets`
+    ] as const;
+    }
+
+
+export const getAuthnServiceaccountTenantAccountsSecretsListQueryOptions = <TData = Awaited<ReturnType<typeof authnServiceaccountTenantAccountsSecretsList>>, TError = Problem | void>(tenant: string,
+    id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsSecretsList>>, TError, TData>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAuthnServiceaccountTenantAccountsSecretsListQueryKey(tenant,id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsSecretsList>>> = ({ signal }) => authnServiceaccountTenantAccountsSecretsList(tenant,id, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: tenant !== null && tenant !== undefined && id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsSecretsList>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type AuthnServiceaccountTenantAccountsSecretsListQueryResult = NonNullable<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsSecretsList>>>
+export type AuthnServiceaccountTenantAccountsSecretsListQueryError = Problem | void
+
+
+/**
+ * @summary List a service account's secrets in a tenant
+ */
+
+export function useAuthnServiceaccountTenantAccountsSecretsList<TData = Awaited<ReturnType<typeof authnServiceaccountTenantAccountsSecretsList>>, TError = Problem | void>(
+ tenant: string,
+    id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsSecretsList>>, TError, TData>, }
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getAuthnServiceaccountTenantAccountsSecretsListQueryOptions(tenant,id,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+/**
+ * Issues a service secret for one service account of the path tenant. The plaintext is returned in this answer only. A path tenant equal to the system tenant is 404. Requires tenant.client.manage, a fresh local multi-factor authentication, and that the issuer's permissions cover the target's; a missing policy refuses issuance. The mandatory audit row lands before the secret is issued.
+ * @summary Issue a service secret for a service account in a tenant
+ */
+export const authnServiceaccountTenantAccountsSecretsCreate = (
+    tenant: string,
+    id: string,
+    authnServiceAccountSecretCreate: AuthnServiceAccountSecretCreate,
+ signal?: AbortSignal
+) => {
+
+
+      return speedRequest<AuthnServiceAccountSecretIssued>(
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/service-accounts/${encodeURIComponent(String(id))}/secrets`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: authnServiceAccountSecretCreate, signal
+    },
+      );
+    }
+
+
+
+export const getAuthnServiceaccountTenantAccountsSecretsCreateMutationOptions = <TError = Problem | void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsSecretsCreate>>, TError,{tenant: string;id: string;data: AuthnServiceAccountSecretCreate}, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsSecretsCreate>>, TError,{tenant: string;id: string;data: AuthnServiceAccountSecretCreate}, TContext> => {
+
+const mutationKey = ['authnServiceaccountTenantAccountsSecretsCreate'];
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsSecretsCreate>>, {tenant: string;id: string;data: AuthnServiceAccountSecretCreate}> = (props) => {
+          const {tenant,id,data} = props ?? {};
+
+          return  authnServiceaccountTenantAccountsSecretsCreate(tenant,id,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AuthnServiceaccountTenantAccountsSecretsCreateMutationResult = NonNullable<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsSecretsCreate>>>
+    export type AuthnServiceaccountTenantAccountsSecretsCreateMutationBody = AuthnServiceAccountSecretCreate
+    export type AuthnServiceaccountTenantAccountsSecretsCreateMutationError = Problem | void
+
+    /**
+ * @summary Issue a service secret for a service account in a tenant
+ */
+export const useAuthnServiceaccountTenantAccountsSecretsCreate = <TError = Problem | void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsSecretsCreate>>, TError,{tenant: string;id: string;data: AuthnServiceAccountSecretCreate}, TContext>, }
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof authnServiceaccountTenantAccountsSecretsCreate>>,
+        TError,
+        {tenant: string;id: string;data: AuthnServiceAccountSecretCreate},
+        TContext
+      > => {
+      return useMutation(getAuthnServiceaccountTenantAccountsSecretsCreateMutationOptions(options));
+    }
+
+/**
+ * Revokes the service secret named by its identifier, not by the secret value, and revokes the secret's sessions. A path tenant equal to the system tenant is 404. Requires tenant.client.manage, a fresh local multi-factor authentication and a mandatory audit row written before the action.
+ * @summary Revoke a service account's secret in a tenant
+ */
+export const authnServiceaccountTenantAccountsSecretsRevoke = (
+    tenant: string,
+    id: string,
+    secret: string,
+ signal?: AbortSignal
+) => {
+
+
+      return speedRequest<void>(
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/service-accounts/${encodeURIComponent(String(id))}/secrets/${encodeURIComponent(String(secret))}`, method: 'DELETE', signal
+    },
+      );
+    }
+
+
+
+export const getAuthnServiceaccountTenantAccountsSecretsRevokeMutationOptions = <TError = Problem | void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsSecretsRevoke>>, TError,{tenant: string;id: string;secret: string}, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsSecretsRevoke>>, TError,{tenant: string;id: string;secret: string}, TContext> => {
+
+const mutationKey = ['authnServiceaccountTenantAccountsSecretsRevoke'];
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsSecretsRevoke>>, {tenant: string;id: string;secret: string}> = (props) => {
+          const {tenant,id,secret} = props ?? {};
+
+          return  authnServiceaccountTenantAccountsSecretsRevoke(tenant,id,secret,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AuthnServiceaccountTenantAccountsSecretsRevokeMutationResult = NonNullable<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsSecretsRevoke>>>
+
+    export type AuthnServiceaccountTenantAccountsSecretsRevokeMutationError = Problem | void
+
+    /**
+ * @summary Revoke a service account's secret in a tenant
+ */
+export const useAuthnServiceaccountTenantAccountsSecretsRevoke = <TError = Problem | void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsSecretsRevoke>>, TError,{tenant: string;id: string;secret: string}, TContext>, }
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof authnServiceaccountTenantAccountsSecretsRevoke>>,
+        TError,
+        {tenant: string;id: string;secret: string},
+        TContext
+      > => {
+      return useMutation(getAuthnServiceaccountTenantAccountsSecretsRevokeMutationOptions(options));
+    }
+
+/**
+ * Enables or disables one service account of the path tenant; status is active or disabled. A path tenant equal to the system tenant is 404. Requires tenant.client.manage and a fresh local multi-factor authentication; the mandatory audit row lands before the write.
+ * @summary Change a service account's status in a tenant
+ */
+export const authnServiceaccountTenantAccountsStatus = (
+    tenant: string,
+    id: string,
+    authnServiceAccountStatus: AuthnServiceAccountStatus,
+ signal?: AbortSignal
+) => {
+
+
+      return speedRequest<AuthnServiceAccount>(
+      {url: `/api/v1/tenants/${encodeURIComponent(String(tenant))}/service-accounts/${encodeURIComponent(String(id))}/status`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: authnServiceAccountStatus, signal
+    },
+      );
+    }
+
+
+
+export const getAuthnServiceaccountTenantAccountsStatusMutationOptions = <TError = Problem | void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsStatus>>, TError,{tenant: string;id: string;data: AuthnServiceAccountStatus}, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsStatus>>, TError,{tenant: string;id: string;data: AuthnServiceAccountStatus}, TContext> => {
+
+const mutationKey = ['authnServiceaccountTenantAccountsStatus'];
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsStatus>>, {tenant: string;id: string;data: AuthnServiceAccountStatus}> = (props) => {
+          const {tenant,id,data} = props ?? {};
+
+          return  authnServiceaccountTenantAccountsStatus(tenant,id,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AuthnServiceaccountTenantAccountsStatusMutationResult = NonNullable<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsStatus>>>
+    export type AuthnServiceaccountTenantAccountsStatusMutationBody = AuthnServiceAccountStatus
+    export type AuthnServiceaccountTenantAccountsStatusMutationError = Problem | void
+
+    /**
+ * @summary Change a service account's status in a tenant
+ */
+export const useAuthnServiceaccountTenantAccountsStatus = <TError = Problem | void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authnServiceaccountTenantAccountsStatus>>, TError,{tenant: string;id: string;data: AuthnServiceAccountStatus}, TContext>, }
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof authnServiceaccountTenantAccountsStatus>>,
+        TError,
+        {tenant: string;id: string;data: AuthnServiceAccountStatus},
+        TContext
+      > => {
+      return useMutation(getAuthnServiceaccountTenantAccountsStatusMutationOptions(options));
     }
 
 /**

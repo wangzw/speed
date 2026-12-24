@@ -879,6 +879,16 @@ func TestTheGuardsOfferNoBasicChallenge(t *testing.T) {
 	}
 }
 
+// TestTheSystemTenantMatchesThePlatformDomain holds authn.SystemTenant equal to
+// string(authz.PlatformDomain), the identifier of the system tenant.
+func TestTheSystemTenantMatchesThePlatformDomain(t *testing.T) {
+	t.Parallel()
+	if authn.SystemTenant != string(authz.PlatformDomain) {
+		t.Errorf("authn.SystemTenant = %q and authz.PlatformDomain = %q, want the same identifier",
+			authn.SystemTenant, authz.PlatformDomain)
+	}
+}
+
 // TestGenWritesTheMergedDocument runs gen and reads the document it writes to a file and to standard
 // output.
 func TestGenWritesTheMergedDocument(t *testing.T) {
@@ -1012,7 +1022,7 @@ func TestGenWritesTheMergedDocument(t *testing.T) {
 			}
 		}
 
-		for _, module := range []string{"sms.admin", "authn.sso.saml", "notification.preferences"} {
+		for _, module := range []string{"sms.admin", "authn.sso.saml", "notification.preferences", "authn.serviceaccount"} {
 			if merged[module] == 0 {
 				t.Errorf("the document names no fragment for %s: it declares one, and no command has "+
 					"to name it for the contract to carry it", module)
