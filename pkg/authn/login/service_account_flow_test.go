@@ -58,9 +58,8 @@ func TestTheAuthenticatedFlowRefusesAServiceAccountForPurposesThatWrite(t *testi
 }
 
 // TestTheAuthenticatedFlowMapsAnAccountReadFailureAndStartsNothing checks that a link or enroll
-// start whose caller account read fails answers through routes.fail: 401 login-failed when the
-// account is not found and 503 unavailable when the store is unavailable; the start leaves no flow
-// record, factor, external binding or method call behind.
+// start whose caller account read fails answers 401 login-failed or 503 unavailable and starts
+// nothing.
 func TestTheAuthenticatedFlowMapsAnAccountReadFailureAndStartsNothing(t *testing.T) {
 	purposes := []struct {
 		name string

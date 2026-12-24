@@ -174,11 +174,11 @@ The API is the package's godoc.
   mfa_required.** `POST B/accounts` with `kind=service` answers 400 `bad-request`
   for an email address, phone number, password or `mfa_required`, refused
   through `AccountAdmin.Create` with `authn.ErrInvalidArgument` and writing no
-  account, identifier or contact row; a username is accepted. The admin plane
-  audits a refused creation like any
-  other write: the mandatory audit row is written before the create and a
-  failed row after the refusal. The creation rule and the write refusal above
-  are stated in `docs/design/modules/authn/design-authn-admin.md`.
+  account, identifier or contact row; a username is accepted.
+  The admin plane audits a refused creation like any other write: the
+  mandatory audit row is written before the create and a failed row after the
+  refusal. The creation rule and the write refusal above are stated in
+  `docs/design/modules/authn/design-authn-admin.md`.
 - **The settings key read is the multi-factor module's.** This module declares
   no key of its own; it reads `authn.mfa.recent-window` from the global layer,
   with the multi-factor module's failure direction, and a read that cannot be

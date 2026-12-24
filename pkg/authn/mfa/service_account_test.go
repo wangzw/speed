@@ -97,10 +97,8 @@ func TestFactorWritesRefuseAServiceAccount(t *testing.T) {
 	}
 }
 
-// TestFactorWritesMapAnAccountReadFailureAndChangeNothing checks that PATCH and DELETE on a factor
-// answer the route's existing failure mapping (503 unavailable) when the caller's account cannot be
-// read, whether the account is not found or the store is unavailable, and leave the factor row,
-// sessions and events untouched.
+// TestFactorWritesMapAnAccountReadFailureAndChangeNothing checks that a factor write whose caller
+// account read fails answers 503 unavailable and leaves the factor, sessions and events unchanged.
 func TestFactorWritesMapAnAccountReadFailureAndChangeNothing(t *testing.T) {
 	cases := []struct {
 		name    string
