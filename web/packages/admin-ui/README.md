@@ -68,6 +68,8 @@ frame, the admin root being a dashboard:
   removed, and the identifier and name that can never be reused);
 - the **account surface** over `/api/v1/system/auth/accounts` -- list, detail,
   and the writes whose request body the contract declares;
+- the **service-account surface** over `/api/v1/system/auth/service-accounts` --
+  list, detail, status, delete, and the service secrets;
 - the **session surface** over `/api/v1/system/auth/accounts/:id/sessions` --
   list one account's sessions and revoke one;
 - the **impersonation surface** over `/api/v1/system/tenants/{tenant}/impersonations` -- list
@@ -295,7 +297,7 @@ feature-gated control without importing the host's session package.
 | `internal/session.tsx` | `AdminSessionProvider`, `AdminSessionProviderProps` — the shell mounts it from its `session` prop; a host rendering pages without the shell mounts it itself |
 | `route.ts` | `AdminRoute`, `AdminRouteContext`, `AdminRouteParams`, `AdminRouteTable`, `AdminNavGroup` |
 | `nav-groups.tsx` | `adminNavGroups` |
-| `operations.tsx` | `AdminOperations`, `adminOperations`, `AdminOperationsProvider`, `useAdminOperations`, `AdminAuditRecordsOptions`, `settingKeyRest`, the view row types, the write input types |
+| `operations.tsx` | `AdminOperations`, `adminOperations`, `AdminOperationsProvider`, `useAdminOperations`, `AdminAuditRecordsOptions`, `settingKeyRest`, the view row types, the write input types, `AdminServiceAccount`, `AdminServiceAccountPage`, `AdminServiceSecret`, `AdminServiceSecretIssued`, `AdminServiceAccountQuery`, `AdminCreateServiceAccountInput`, `AdminPatchServiceAccountInput`, `AdminSetServiceAccountStatusInput`, `AdminServiceAccountRef`, `AdminCreateServiceSecretInput`, `AdminRevokeServiceSecretInput` |
 | `routes.tsx` | `dashboardAdminRoutes`, `tenantAdminRoutes`, `accountsAdminRoutes`, `sessionsAdminRoutes`, `impersonationsAdminRoutes`, `permissionsAdminRoutes`, `invitationsAdminRoutes`, `ssoAdminRoutes`, `settingsAdminRoutes`, `smsAdminRoutes`, `auditAdminRoutes`, `adminRoutes` |
 | `DashboardPage.tsx` | `DashboardPage`, `KpiCard`, `KpiRow`, `DashboardPageProps` |
 | `TenantRosterPage.tsx` | `TenantRosterPage`, `TenantRosterPageProps` |
@@ -318,7 +320,7 @@ feature-gated control without importing the host's session package.
 | `resources.ts` | `ADMIN_UI_NAMESPACE`, `adminUiResources` |
 | `OrganizationAdminProvider.tsx` | `OrganizationAdminProvider`, `OrganizationAdminProviderProps`, `OrganizationAdminContextValue`, `useOrganizationAdminContext`, `useOrganizationAdminTenant`, `useOrganizationAdminProtectedRoles`, `useOrganizationAdminOnTenantUpdated`, `useOrganizationAdminOnOrganizationLeft` |
 | `OrganizationAdminBreadcrumb.tsx` | `OrganizationAdminBreadcrumbProvider`, `OrganizationAdminBreadcrumbProviderProps`, `useOrganizationAdminBreadcrumbs` |
-| `organization-operations.tsx` | `OrganizationAdminOperations`, `organizationAdminOperations`, `OrganizationAdminOperationsProvider`, `OrganizationAdminOperationsProviderProps`, `useOrganizationAdminOperations`, `AdminTenantSetting`, `AdminTenantSettings`, `AdminTenantSettingSource`, `AdminTenantRole`, `AdminTenantPermission`, `AdminTenantGrant`, `AdminTenantBinding`, `AdminTenantOwnerTransferInput`, `AdminTenantRef`, `AdminTenantSetSettingInput`, `AdminTenantRemoveSettingInput`, `AdminTenantWriteRoleInput`, `AdminTenantRoleRef`, `AdminTenantGrantRef`, `AdminTenantBindingRef` |
+| `organization-operations.tsx` | `OrganizationAdminOperations`, `organizationAdminOperations`, `OrganizationAdminOperationsProvider`, `OrganizationAdminOperationsProviderProps`, `useOrganizationAdminOperations`, `AdminTenantSetting`, `AdminTenantSettings`, `AdminTenantSettingSource`, `AdminTenantRole`, `AdminTenantPermission`, `AdminTenantGrant`, `AdminTenantBinding`, `AdminTenantCreateServiceAccountInput`, `AdminTenantPatchServiceAccountInput`, `AdminTenantSetServiceAccountStatusInput`, `AdminTenantServiceAccountRef`, `AdminTenantCreateServiceSecretInput`, `AdminTenantRevokeServiceSecretInput`, `AdminTenantOwnerTransferInput`, `AdminTenantRef`, `AdminTenantSetSettingInput`, `AdminTenantRemoveSettingInput`, `AdminTenantWriteRoleInput`, `AdminTenantRoleRef`, `AdminTenantGrantRef`, `AdminTenantBindingRef` |
 | `organization-routes.tsx` | `organizationAdminRoutes` |
 | `organization-pages.tsx` | `OrganizationInvitationsPage`, `OrganizationSsoPage`, `OrganizationPermissionsPage`, `OrganizationSettingsPage`, `OrganizationProfilePage` |
 

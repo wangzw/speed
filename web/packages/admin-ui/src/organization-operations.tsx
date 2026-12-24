@@ -25,6 +25,12 @@ import {
   authnAdminSsoProvidersVerifyDomain,
   authnInviteIssue,
   authnInviteRevoke,
+  authnServiceaccountTenantAccountsCreate,
+  authnServiceaccountTenantAccountsDelete,
+  authnServiceaccountTenantAccountsPatch,
+  authnServiceaccountTenantAccountsSecretsCreate,
+  authnServiceaccountTenantAccountsSecretsRevoke,
+  authnServiceaccountTenantAccountsStatus,
   authzTenantadminBindingsDelete,
   authzTenantadminBindingsPut,
   authzTenantadminGrantsDelete,
@@ -39,6 +45,12 @@ import {
   getAuthnAdminSsoProvidersListQueryOptions,
   getAuthnInviteListQueryKey,
   getAuthnInviteListQueryOptions,
+  getAuthnServiceaccountTenantAccountsGetQueryKey,
+  getAuthnServiceaccountTenantAccountsGetQueryOptions,
+  getAuthnServiceaccountTenantAccountsListQueryKey,
+  getAuthnServiceaccountTenantAccountsListQueryOptions,
+  getAuthnServiceaccountTenantAccountsSecretsListQueryKey,
+  getAuthnServiceaccountTenantAccountsSecretsListQueryOptions,
   getAuthzTenantadminBindingsListQueryKey,
   getAuthzTenantadminBindingsListQueryOptions,
   getAuthzTenantadminBindingsOfQueryKey,
@@ -90,7 +102,18 @@ import type {
   AdminMemberPage,
   AdminMemberRef,
   AdminOperations,
+  AdminCreateServiceAccountInput,
+  AdminCreateServiceSecretInput,
+  AdminPatchServiceAccountInput,
+  AdminRevokeServiceSecretInput,
+  AdminServiceAccount,
+  AdminServiceAccountPage,
+  AdminServiceAccountQuery,
+  AdminServiceAccountRef,
+  AdminServiceSecret,
+  AdminServiceSecretIssued,
   AdminSetMemberSSOExemptInput,
+  AdminSetServiceAccountStatusInput,
   AdminSsoDomainRef,
   AdminSsoProviderRef,
   AdminWriteMemberInput,
@@ -204,6 +227,31 @@ export interface AdminTenantBindingRef {
   readonly account: string
   readonly role: string
 }
+
+/** POST .../tenants/{tenant}/service-accounts body, with its tenant. */
+export type AdminTenantCreateServiceAccountInput =
+  AdminCreateServiceAccountInput & { readonly tenant: string }
+
+/** PATCH .../tenants/{tenant}/service-accounts/{id} target and body. */
+export type AdminTenantPatchServiceAccountInput =
+  AdminPatchServiceAccountInput & { readonly tenant: string }
+
+/** POST .../service-accounts/{id}/status target and body. */
+export type AdminTenantSetServiceAccountStatusInput =
+  AdminSetServiceAccountStatusInput & { readonly tenant: string }
+
+/** DELETE .../tenants/{tenant}/service-accounts/{id} target. */
+export type AdminTenantServiceAccountRef = AdminServiceAccountRef & {
+  readonly tenant: string
+}
+
+/** POST .../service-accounts/{id}/secrets body, with its tenant. */
+export type AdminTenantCreateServiceSecretInput =
+  AdminCreateServiceSecretInput & { readonly tenant: string }
+
+/** DELETE .../service-accounts/{id}/secrets/{secret} target. */
+export type AdminTenantRevokeServiceSecretInput =
+  AdminRevokeServiceSecretInput & { readonly tenant: string }
 
 /**
  * The tenant-scoped operations the organization pages read and write through:
@@ -346,6 +394,58 @@ export interface OrganizationAdminOperations
     void,
     unknown,
     AdminTenantBindingRef
+  >
+
+  /** GET .../tenants/{tenant}/service-accounts -- one page of the tenant's service accounts. */
+  readonly useTenantServiceAccounts: (
+    tenant: string,
+    query: AdminServiceAccountQuery,
+  ) => UseQueryResult<AdminServiceAccountPage, unknown>
+  /** GET .../service-accounts/{id} -- one service account (disabled while no id). */
+  readonly useTenantServiceAccount: (
+    tenant: string,
+    id: string | undefined,
+  ) => UseQueryResult<AdminServiceAccount, unknown>
+  /** POST .../service-accounts -- create a service account in the tenant. */
+  readonly useTenantCreateServiceAccount: () => UseMutationResult<
+    AdminServiceAccount,
+    unknown,
+    AdminTenantCreateServiceAccountInput
+  >
+  /** PATCH .../service-accounts/{id} -- change a service account's display name. */
+  readonly useTenantPatchServiceAccount: () => UseMutationResult<
+    AdminServiceAccount,
+    unknown,
+    AdminTenantPatchServiceAccountInput
+  >
+  /** POST .../service-accounts/{id}/status -- enable or disable a service account. */
+  readonly useTenantSetServiceAccountStatus: () => UseMutationResult<
+    AdminServiceAccount,
+    unknown,
+    AdminTenantSetServiceAccountStatusInput
+  >
+  /** DELETE .../service-accounts/{id} -- delete a service account. */
+  readonly useTenantDeleteServiceAccount: () => UseMutationResult<
+    void,
+    unknown,
+    AdminTenantServiceAccountRef
+  >
+  /** GET .../service-accounts/{id}/secrets -- a service account's secrets. */
+  readonly useTenantServiceSecrets: (
+    tenant: string,
+    id: string | undefined,
+  ) => UseQueryResult<readonly AdminServiceSecret[], unknown>
+  /** POST .../service-accounts/{id}/secrets -- issue a secret, handed over once. */
+  readonly useTenantCreateServiceSecret: () => UseMutationResult<
+    AdminServiceSecretIssued,
+    unknown,
+    AdminTenantCreateServiceSecretInput
+  >
+  /** DELETE .../service-accounts/{id}/secrets/{secret} -- revoke a service secret. */
+  readonly useTenantRevokeServiceSecret: () => UseMutationResult<
+    void,
+    unknown,
+    AdminTenantRevokeServiceSecretInput
   >
 }
 
@@ -923,6 +1023,158 @@ export const organizationAdminOperations: OrganizationAdminOperations = {
       },
     })
   },
+
+  useTenantServiceAccounts: (tenant, query) => {
+    const options = getAuthnServiceaccountTenantAccountsListQueryOptions(
+      tenant,
+      query,
+    )
+    return useQuery({
+      ...options,
+      queryKey: tenantQueryKey(tenant, ...options.queryKey),
+      enabled: tenant !== '',
+    })
+  },
+
+  useTenantServiceAccount: (tenant, id) => {
+    const options = getAuthnServiceaccountTenantAccountsGetQueryOptions(
+      tenant,
+      id ?? '',
+    )
+    return useQuery({
+      ...options,
+      queryKey: tenantQueryKey(tenant, ...options.queryKey),
+      enabled: tenant !== '' && id !== undefined && id !== '',
+    })
+  },
+
+  useTenantCreateServiceAccount: () => {
+    const queryClient = useQueryClient()
+    return useMutation({
+      mutationFn: (input: AdminTenantCreateServiceAccountInput) =>
+        authnServiceaccountTenantAccountsCreate(input.tenant, {
+          display_name: input.display_name,
+        }),
+      onSuccess: (_answer, input) => {
+        invalidateTenantServiceAccountList(queryClient, input.tenant)
+      },
+    })
+  },
+
+  useTenantPatchServiceAccount: () => {
+    const queryClient = useQueryClient()
+    return useMutation({
+      mutationFn: (input: AdminTenantPatchServiceAccountInput) =>
+        authnServiceaccountTenantAccountsPatch(
+          input.tenant,
+          input.id,
+          { display_name: input.display_name },
+        ),
+      onSuccess: (answer, input) => {
+        queryClient.setQueryData(
+          tenantServiceAccountGetKey(input.tenant, input.id),
+          answer,
+        )
+        invalidateTenantServiceAccountList(queryClient, input.tenant)
+        void queryClient.invalidateQueries({
+          queryKey: tenantServiceAccountGetKey(input.tenant, input.id),
+        })
+      },
+    })
+  },
+
+  useTenantSetServiceAccountStatus: () => {
+    const queryClient = useQueryClient()
+    return useMutation({
+      mutationFn: (input: AdminTenantSetServiceAccountStatusInput) =>
+        authnServiceaccountTenantAccountsStatus(input.tenant, input.id, {
+          status: input.status,
+        }),
+      onSuccess: (answer, input) => {
+        queryClient.setQueryData(
+          tenantServiceAccountGetKey(input.tenant, input.id),
+          answer,
+        )
+        invalidateTenantServiceAccountList(queryClient, input.tenant)
+        void queryClient.invalidateQueries({
+          queryKey: tenantServiceAccountGetKey(input.tenant, input.id),
+        })
+      },
+    })
+  },
+
+  useTenantDeleteServiceAccount: () => {
+    const queryClient = useQueryClient()
+    return useMutation({
+      mutationFn: (input: AdminTenantServiceAccountRef) =>
+        authnServiceaccountTenantAccountsDelete(
+          input.tenant,
+          input.id,
+        ).then(() => undefined),
+      onSuccess: (_answer, input) => {
+        invalidateTenantServiceAccountList(queryClient, input.tenant)
+        queryClient.removeQueries({
+          queryKey: tenantServiceAccountGetKey(input.tenant, input.id),
+        })
+        queryClient.removeQueries({
+          queryKey: tenantServiceSecretsKey(input.tenant, input.id),
+        })
+      },
+    })
+  },
+
+  useTenantServiceSecrets: (tenant, id) => {
+    const options = getAuthnServiceaccountTenantAccountsSecretsListQueryOptions(
+      tenant,
+      id ?? '',
+    )
+    return useQuery({
+      ...options,
+      queryKey: tenantQueryKey(tenant, ...options.queryKey),
+      select: (page) => page.entries,
+      enabled: tenant !== '' && id !== undefined && id !== '',
+    })
+  },
+
+  useTenantCreateServiceSecret: () => {
+    const queryClient = useQueryClient()
+    return useMutation({
+      gcTime: 0,
+      mutationFn: (input: AdminTenantCreateServiceSecretInput) =>
+        authnServiceaccountTenantAccountsSecretsCreate(
+          input.tenant,
+          input.id,
+          {
+            ...(input.label === undefined ? {} : { label: input.label }),
+            ...(input.expires_at === undefined
+              ? {}
+              : { expires_at: input.expires_at }),
+          },
+        ),
+      onSuccess: (_answer, input) => {
+        void queryClient.invalidateQueries({
+          queryKey: tenantServiceSecretsKey(input.tenant, input.id),
+        })
+      },
+    })
+  },
+
+  useTenantRevokeServiceSecret: () => {
+    const queryClient = useQueryClient()
+    return useMutation({
+      mutationFn: (input: AdminTenantRevokeServiceSecretInput) =>
+        authnServiceaccountTenantAccountsSecretsRevoke(
+          input.tenant,
+          input.id,
+          input.secret,
+        ).then(() => undefined),
+      onSuccess: (_answer, input) => {
+        void queryClient.invalidateQueries({
+          queryKey: tenantServiceSecretsKey(input.tenant, input.id),
+        })
+      },
+    })
+  },
 }
 
 function invalidateTenantInvitations(
@@ -1075,6 +1327,38 @@ function invalidateTenantAccountBindings(
       typeof query.queryKey[1] === 'string' &&
       query.queryKey[1].startsWith(prefix),
   })
+}
+
+function invalidateTenantServiceAccountList(
+  queryClient: ReturnType<typeof useQueryClient>,
+  tenant: string,
+): void {
+  void queryClient.invalidateQueries({
+    queryKey: tenantQueryKey(
+      tenant,
+      ...getAuthnServiceaccountTenantAccountsListQueryKey(tenant),
+    ),
+  })
+}
+
+function tenantServiceAccountGetKey(
+  tenant: string,
+  id: string,
+): readonly unknown[] {
+  return tenantQueryKey(
+    tenant,
+    ...getAuthnServiceaccountTenantAccountsGetQueryKey(tenant, id),
+  )
+}
+
+function tenantServiceSecretsKey(
+  tenant: string,
+  id: string,
+): readonly unknown[] {
+  return tenantQueryKey(
+    tenant,
+    ...getAuthnServiceaccountTenantAccountsSecretsListQueryKey(tenant, id),
+  )
 }
 
 const OrganizationAdminOperationsContext =

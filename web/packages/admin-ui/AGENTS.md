@@ -365,6 +365,7 @@ What the pages reach through the bundle, grouped by surface:
 | `usePermissions`, `useRoles`, `useWriteRole`, `useRemoveRole`, `useGrants`, `useGrantPermission`, `useRevokePermission`, `useBindings`, `useAccountBindings`, `useBindRole`, `useUnbindRole` | `/api/v1/system/permissions`, `/api/v1/system/tenants/:tenant/roles[/:role[/grants[/:permission]]]`, `/api/v1/system/tenants/:tenant/bindings[/:account[/:role]]` |
 | `useTenantRoles` | `/api/v1/tenants/:tenant/roles` (the target tenant's role view, with the server's per-role `can_manage`; the platform invitation page gates its role control on that tenant-domain answer) |
 | `useAccounts`, `useAccount`, `useAccountFactors`, `useAccountSessions`, `useCreateAccount`, `usePatchAccount`, `useSetAccountStatus`, `useSetMFARequired`, `useResetPassword`, `useAddIdentifier`, `useDeleteAccount`, `useRemoveIdentifier`, `useResetMFA`, `useRevokeAccountSessions`, `useRevokeSession` | `/api/v1/system/auth/accounts[/:id[/factors|/sessions|/identifiers/:identifier|/mfa-reset|/revoke-sessions|/status|/mfa-required|/password|/identifiers]]`, `/api/v1/system/auth/sessions/:id` |
+| `useServiceAccounts`, `useServiceAccount`, `useCreateServiceAccount`, `usePatchServiceAccount`, `useSetServiceAccountStatus`, `useDeleteServiceAccount`, `useServiceSecrets`, `useCreateServiceSecret`, `useRevokeServiceSecret` | `/api/v1/system/auth/service-accounts[/:id[/status|/secrets[/:secret]]]` |
 | `useImpersonations`, `useRevokeImpersonation` | `/api/v1/system/tenants/{tenant}/impersonations[/:id]` |
 | `useInvitations`, `useIssueInvitation`, `useRevokeInvitation`, `useResendInvitation`, `useMembers`, `useWriteMember`, `useSetMemberSsoExempt`, `useRemoveMember` | `/api/v1/tenants/:tenant/invitations[/:id[/resend]]`, `/api/v1/tenants/:tenant/members[/:account[/sso-exempt]]` |
 | `useSsoProviders`, `useSsoProvider`, `useCreateSsoProvider`, `useUpdateSsoProvider`, `useClaimSsoDomain`, `useDeleteSsoProvider`, `useRemoveSsoDomain`, `useVerifySsoDomain`, `useRefreshSsoMetadata`, `useReverifySsoDomains` | `/api/v1/tenants/:tenant/sso/providers`, `/api/v1/tenants/{tenant}/sso/providers/:id[/domains[/:domain[/verify]]|/metadata/refresh|/reverify-domains]` |
@@ -374,7 +375,12 @@ What the pages reach through the bundle, grouped by surface:
 
 The organization surface reads through `OrganizationAdminOperations`:
 `/api/v1/tenants/{tenant}/invitations` and `/members`, the tenant's SSO
-providers, the tenant profile members (`useTenantProfile`,
+providers, the service-account members
+(`useTenantServiceAccounts`, `useTenantServiceAccount`,
+`useTenantCreateServiceAccount`, `useTenantPatchServiceAccount`,
+`useTenantSetServiceAccountStatus`, `useTenantDeleteServiceAccount`,
+`useTenantServiceSecrets`, `useTenantCreateServiceSecret`,
+`useTenantRevokeServiceSecret`), the tenant profile members (`useTenantProfile`,
 `useTenantProfileWrite`), the tenant settings members
 (`useTenantSettingsList`, `useTenantSettingsWrite`,
 `useTenantSettingsRemove`) and the tenant

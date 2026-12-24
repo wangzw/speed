@@ -5,7 +5,12 @@ import { restoreRealTimers } from '@speed/test-utils/timers'
 import { act, render, renderHook, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { getAuthnAdminAccountsSessionsQueryKey } from '@speed/api-sdk'
+import {
+  getAuthnAdminAccountsSessionsQueryKey,
+  getAuthnServiceaccountAccountsGetQueryKey,
+  getAuthnServiceaccountAccountsListQueryKey,
+  getAuthnServiceaccountAccountsSecretsListQueryKey,
+} from '@speed/api-sdk'
 import { switchLanguage } from '@speed/i18n'
 import {
   adminOperations,
@@ -20,7 +25,7 @@ import type {
 } from './operations.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import { bindAdminRequest } from '../test-utils/request-rig.js'
-import { recordFixture } from '../test-utils/operations.js'
+import { recordFixture, serviceSecretFixture } from '../test-utils/operations.js'
 
 describe('useAdminOperations', () => {
   it('falls back to the shipped bundle when no provider is mounted', async () => {
@@ -1164,5 +1169,384 @@ describe('the platform member and invitation reads keep a page within one tenant
       globexMembers.resolve({ members: [], next_cursor: '' })
       globexInvitations.resolve({ invitations: [], next_cursor: '' })
     })
+  })
+})
+
+describe('the service-account members of the platform operations', () => {
+  const SERVICE_ACCOUNT = {
+    id: 'sa-1',
+    tenant: 'system',
+    display_name: 'Build agent',
+    status: 'active' as const,
+    created_at: '2026-10-15T12:00:00Z',
+  }
+
+  function freshQueryClient(): QueryClient {
+    return new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+  }
+
+  function clientWrapper(client: QueryClient) {
+    return function Wrapper({ children }: { readonly children: ReactNode }) {
+      return (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      )
+    }
+  }
+
+  it('addresses only the platform service-account routes and reads nothing for an undefined id', async () => {
+    const calls = bindAdminRequest((call) => {
+      if (call.path === '/api/v1/system/auth/service-accounts') {
+        return { entries: [SERVICE_ACCOUNT], next_cursor: '' }
+      }
+      if (call.path === '/api/v1/system/auth/service-accounts/sa-1') {
+        return SERVICE_ACCOUNT
+      }
+      if (
+        call.path === '/api/v1/system/auth/service-accounts/sa-1/secrets'
+      ) {
+        return { entries: [] }
+      }
+      throw new Error(`unexpected request: ${call.method} ${call.path}`)
+    })
+    function Probe() {
+      const accounts = adminOperations.useServiceAccounts({ limit: 100 })
+      const account = adminOperations.useServiceAccount('sa-1')
+      const secrets = adminOperations.useServiceSecrets('sa-1')
+      return (
+        <p>
+          {accounts.isSuccess && account.isSuccess && secrets.isSuccess
+            ? 'settled'
+            : 'loading'}
+        </p>
+      )
+    }
+    const { unmount } = renderWithProviders(<Probe />, {
+      operations: adminOperations,
+    })
+    expect(await screen.findByText('settled')).toBeInTheDocument()
+    expect(calls).toEqual([
+      {
+        method: 'GET',
+        path: '/api/v1/system/auth/service-accounts',
+        query: { limit: 100 },
+      },
+      { method: 'GET', path: '/api/v1/system/auth/service-accounts/sa-1' },
+      {
+        method: 'GET',
+        path: '/api/v1/system/auth/service-accounts/sa-1/secrets',
+      },
+    ])
+    unmount()
+
+    const idleCalls = bindAdminRequest(() => {
+      throw new Error('no request expected')
+    })
+    function Idle() {
+      adminOperations.useServiceAccount(undefined)
+      adminOperations.useServiceSecrets(undefined)
+      return <p>idle</p>
+    }
+    renderWithProviders(<Idle />, { operations: adminOperations })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(idleCalls).toEqual([])
+  })
+
+  it('writes each service-account mutation to the platform route', async () => {
+    const calls = bindAdminRequest(
+      (call) => {
+        if (call.method === 'POST' && call.path === '/api/v1/system/auth/service-accounts') {
+          return SERVICE_ACCOUNT
+        }
+        if (call.method === 'PATCH' && call.path === '/api/v1/system/auth/service-accounts/sa-1') {
+          return SERVICE_ACCOUNT
+        }
+        if (call.method === 'POST' && call.path === '/api/v1/system/auth/service-accounts/sa-1/status') {
+          return SERVICE_ACCOUNT
+        }
+        if (call.method === 'DELETE' && call.path === '/api/v1/system/auth/service-accounts/sa-1') {
+          return undefined
+        }
+        if (call.method === 'POST' && call.path === '/api/v1/system/auth/service-accounts/sa-1/secrets') {
+          return { ...SERVICE_ACCOUNT, id: 'secret-1', label: 'ci', created_at: '2026-10-15T12:00:00Z', expires_at: null, last_used_at: null, status: 'active', secret: 'one-time' }
+        }
+        if (call.method === 'DELETE' && call.path === '/api/v1/system/auth/service-accounts/sa-1/secrets/secret-1') {
+          return undefined
+        }
+        throw new Error(`unexpected request: ${call.method} ${call.path}`)
+      },
+      { recordBody: true },
+    )
+    const { result } = renderHook(
+      () => ({
+        create: adminOperations.useCreateServiceAccount(),
+        patch: adminOperations.usePatchServiceAccount(),
+        status: adminOperations.useSetServiceAccountStatus(),
+        remove: adminOperations.useDeleteServiceAccount(),
+        issue: adminOperations.useCreateServiceSecret(),
+        revoke: adminOperations.useRevokeServiceSecret(),
+      }),
+      { wrapper: clientWrapper(freshQueryClient()) },
+    )
+    await act(async () => {
+      await result.current.create.mutateAsync({ display_name: 'Build agent' })
+      await result.current.patch.mutateAsync({
+        id: 'sa-1',
+        display_name: 'Renamed',
+      })
+      await result.current.status.mutateAsync({
+        id: 'sa-1',
+        status: 'disabled',
+      })
+      await result.current.remove.mutateAsync({ id: 'sa-1' })
+      await result.current.issue.mutateAsync({
+        id: 'sa-1',
+        label: 'ci',
+        expires_at: '2027-01-01T00:00:00Z',
+      })
+      await result.current.revoke.mutateAsync({ id: 'sa-1', secret: 'secret-1' })
+    })
+    expect(calls).toEqual([
+      {
+        method: 'POST',
+        path: '/api/v1/system/auth/service-accounts',
+        query: undefined,
+        body: { display_name: 'Build agent' },
+      },
+      {
+        method: 'PATCH',
+        path: '/api/v1/system/auth/service-accounts/sa-1',
+        query: undefined,
+        body: { display_name: 'Renamed' },
+      },
+      {
+        method: 'POST',
+        path: '/api/v1/system/auth/service-accounts/sa-1/status',
+        query: undefined,
+        body: { status: 'disabled' },
+      },
+      {
+        method: 'DELETE',
+        path: '/api/v1/system/auth/service-accounts/sa-1',
+        query: undefined,
+        body: undefined,
+      },
+      {
+        method: 'POST',
+        path: '/api/v1/system/auth/service-accounts/sa-1/secrets',
+        query: undefined,
+        body: { label: 'ci', expires_at: '2027-01-01T00:00:00Z' },
+      },
+      {
+        method: 'DELETE',
+        path: '/api/v1/system/auth/service-accounts/sa-1/secrets/secret-1',
+        query: undefined,
+        body: undefined,
+      },
+    ])
+  })
+
+  it('invalidates exactly the reads each service-account write leaves stale', async () => {
+    bindAdminRequest((call) => {
+      if (call.method === 'GET') {
+        throw new Error(`unexpected read: ${call.path}`)
+      }
+      if (call.method === 'POST' && call.path.endsWith('/secrets')) {
+        return { id: 'secret-1', label: 'ci', secret: 'one-time', created_at: '2026-10-15T12:00:00Z', expires_at: null, last_used_at: null, status: 'active' }
+      }
+      if (call.method === 'POST' || call.method === 'PATCH') {
+        return SERVICE_ACCOUNT
+      }
+      return undefined
+    })
+    const client = freshQueryClient()
+    const listKey = getAuthnServiceaccountAccountsListQueryKey({ limit: 100 })
+    const detailKey = getAuthnServiceaccountAccountsGetQueryKey('sa-1')
+    const otherDetailKey = getAuthnServiceaccountAccountsGetQueryKey('sa-2')
+    const secretsKey = getAuthnServiceaccountAccountsSecretsListQueryKey('sa-1')
+    const otherSecretsKey = getAuthnServiceaccountAccountsSecretsListQueryKey('sa-2')
+    const seed = () => {
+      client.setQueryData(listKey, { entries: [], next_cursor: '' })
+      client.setQueryData(detailKey, SERVICE_ACCOUNT)
+      client.setQueryData(otherDetailKey, { ...SERVICE_ACCOUNT, id: 'sa-2' })
+      client.setQueryData(secretsKey, { entries: [] })
+      client.setQueryData(otherSecretsKey, { entries: [] })
+    }
+    const state = (key: readonly unknown[]) => client.getQueryState(key)
+    const fresh = () => {
+      client.clear()
+      seed()
+    }
+    const hooks = () =>
+      renderHook(
+        () => ({
+          create: adminOperations.useCreateServiceAccount(),
+          patch: adminOperations.usePatchServiceAccount(),
+          status: adminOperations.useSetServiceAccountStatus(),
+          remove: adminOperations.useDeleteServiceAccount(),
+          issue: adminOperations.useCreateServiceSecret(),
+          revoke: adminOperations.useRevokeServiceSecret(),
+        }),
+        { wrapper: clientWrapper(client) },
+      )
+
+    fresh()
+    let current = hooks()
+    await act(async () => {
+      await current.result.current.create.mutateAsync({ display_name: 'New' })
+    })
+    expect(state(listKey)?.isInvalidated).toBe(true)
+    expect(state(detailKey)?.isInvalidated).toBe(false)
+    expect(state(secretsKey)?.isInvalidated).toBe(false)
+    current.unmount()
+
+    for (const write of [
+      () =>
+        current.result.current.patch.mutateAsync({
+          id: 'sa-1',
+          display_name: 'Renamed',
+        }),
+      () =>
+        current.result.current.status.mutateAsync({
+          id: 'sa-1',
+          status: 'disabled',
+        }),
+    ]) {
+      fresh()
+      current = hooks()
+      await act(async () => {
+        await write()
+      })
+      expect(state(listKey)?.isInvalidated).toBe(true)
+      expect(state(detailKey)?.isInvalidated).toBe(true)
+      expect(state(otherDetailKey)?.isInvalidated).toBe(false)
+      expect(state(secretsKey)?.isInvalidated).toBe(false)
+      current.unmount()
+    }
+
+    fresh()
+    current = hooks()
+    await act(async () => {
+      await current.result.current.remove.mutateAsync({ id: 'sa-1' })
+    })
+    expect(state(listKey)?.isInvalidated).toBe(true)
+    expect(state(detailKey)).toBeUndefined()
+    expect(state(secretsKey)).toBeUndefined()
+    expect(state(otherDetailKey)?.isInvalidated).toBe(false)
+    expect(state(otherSecretsKey)?.isInvalidated).toBe(false)
+    current.unmount()
+
+    for (const write of [
+      () => current.result.current.issue.mutateAsync({ id: 'sa-1', label: 'ci' }),
+      () =>
+        current.result.current.revoke.mutateAsync({
+          id: 'sa-1',
+          secret: 'secret-1',
+        }),
+    ]) {
+      fresh()
+      current = hooks()
+      await act(async () => {
+        await write()
+      })
+      expect(state(secretsKey)?.isInvalidated).toBe(true)
+      expect(state(otherSecretsKey)?.isInvalidated).toBe(false)
+      expect(state(listKey)?.isInvalidated).toBe(false)
+      expect(state(detailKey)?.isInvalidated).toBe(false)
+      current.unmount()
+    }
+  })
+
+  it('writes the patch and status response views into the cached detail before refetching', async () => {
+    const renamed = { ...SERVICE_ACCOUNT, display_name: 'Renamed' }
+    const disabled = { ...SERVICE_ACCOUNT, status: 'disabled' as const }
+    bindAdminRequest((call) => {
+      if (
+        call.method === 'PATCH' &&
+        call.path === '/api/v1/system/auth/service-accounts/sa-1'
+      ) {
+        return renamed
+      }
+      if (
+        call.method === 'POST' &&
+        call.path === '/api/v1/system/auth/service-accounts/sa-1/status'
+      ) {
+        return disabled
+      }
+      throw new Error(`unexpected request: ${call.method} ${call.path}`)
+    })
+    const client = freshQueryClient()
+    const detailKey = getAuthnServiceaccountAccountsGetQueryKey('sa-1')
+    const hooks = () =>
+      renderHook(
+        () => ({
+          patch: adminOperations.usePatchServiceAccount(),
+          status: adminOperations.useSetServiceAccountStatus(),
+        }),
+        { wrapper: clientWrapper(client) },
+      )
+
+    client.setQueryData(detailKey, SERVICE_ACCOUNT)
+    let current = hooks()
+    await act(async () => {
+      await current.result.current.patch.mutateAsync({
+        id: 'sa-1',
+        display_name: 'Renamed',
+      })
+    })
+    expect(client.getQueryData(detailKey)).toEqual(renamed)
+    current.unmount()
+
+    client.clear()
+    client.setQueryData(detailKey, SERVICE_ACCOUNT)
+    current = hooks()
+    await act(async () => {
+      await current.result.current.status.mutateAsync({
+        id: 'sa-1',
+        status: 'disabled',
+      })
+    })
+    expect(client.getQueryData(detailKey)).toEqual(disabled)
+    current.unmount()
+  })
+})
+
+
+describe('service-account issue mutation cache lifetime', () => {
+  it('leaves no issued secret value in the mutation cache after the observer unmounts', async () => {
+    const secret = 'spd_cs_PROBE_VALUE'
+    bindAdminRequest((call) => {
+      if (
+        call.method === 'POST' &&
+        call.path === '/api/v1/system/auth/service-accounts/sa-1/secrets'
+      ) {
+        return serviceSecretFixture({ label: 'ci', secret })
+      }
+      throw new Error(`unexpected request: ${call.method} ${call.path}`)
+    })
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    const { result, unmount } = renderHook(
+      () => adminOperations.useCreateServiceSecret(),
+      {
+        wrapper: ({ children }: { readonly children: ReactNode }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      },
+    )
+    await act(async () => {
+      await result.current.mutateAsync({ id: 'sa-1', label: 'ci' })
+    })
+    unmount()
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+    const states = client
+      .getMutationCache()
+      .getAll()
+      .map((mutation) => JSON.stringify(mutation.state.data ?? null))
+    expect(states.join(' ')).not.toContain(secret)
   })
 })
