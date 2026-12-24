@@ -68,6 +68,20 @@ func (i Identity) Actor() model.AccountID {
 // Impersonating reports whether Actor differs from Account.
 func (i Identity) Impersonating() bool { return i.Actor() != i.account }
 
+// ActorKind is the account kind of the real actor: KindService when the method
+// set holds client-secret or workload, KindUser for any other non-zero
+// identity, and empty for the zero identity. For an impersonating identity it
+// is the real actor's kind.
+func (i Identity) ActorKind() model.AccountKind {
+	if i.account == "" {
+		return ""
+	}
+	if slices.Contains(i.methods, model.MethodClientSecret) || slices.Contains(i.methods, model.MethodWorkload) {
+		return model.KindService
+	}
+	return model.KindUser
+}
+
 // Key is the accountability key, always string(Actor()), which rate limiting
 // counts by and the audit trail records as the actor; every consumer treats it
 // as an opaque string. An empty key does not mean no identity: From tells that.

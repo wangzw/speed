@@ -66,6 +66,7 @@ field comments before writing a backend.
   cannot make an answer the constructors would not. The readers of an `Identity` are methods
   and each one that returns a slice or a map returns a copy, because an
   identity has no write entry and a caller must not be able to make one.
+  `ActorKind` is derived from the method set and is not a field.
 - **The value types are shapes, never policy.** `internal/model` holds the
   closed sets, the constants, the format checks and the plain records, imports
   only the standard library and no package of this directory, and is imported by

@@ -64,6 +64,65 @@ func TestKeyIsTheActor(t *testing.T) {
 	}
 }
 
+// TestActorKindIsDerivedFromTheMethodSet checks that ActorKind reports the
+// real actor's account kind from the method set alone: service for
+// client-secret or workload, user for every other non-zero identity, and empty
+// for the zero identity.
+func TestActorKindIsDerivedFromTheMethodSet(t *testing.T) {
+	withMethods := func(methods ...model.Method) identity.Identity {
+		p := principal()
+		p.Methods = methods
+		return identity.New(p, "session", "Cookie")
+	}
+	impersonating := func(account model.AccountID, methods ...model.Method) identity.Identity {
+		p := principal()
+		p.Account = account
+		p.Actor = "admin-9"
+		p.Scope = "acme"
+		p.Methods = methods
+		return identity.New(p, "session", "Cookie")
+	}
+	staticPrincipal := func() identity.Identity {
+		p := principal()
+		p.Account = "static.alice"
+		p.Methods = []model.Method{model.MethodStatic}
+		return identity.New(p, "static", "Basic")
+	}
+	idpAsserted := func() identity.Identity {
+		p := principal()
+		p.Methods = []model.Method{model.MethodSAML}
+		p.Assurance = model.AssuranceMulti
+		p.IDPAssured = true
+		return identity.New(p, "session", "Cookie")
+	}
+	for _, c := range []struct {
+		name string
+		id   identity.Identity
+		want model.AccountKind
+	}{
+		{"password alone", withMethods(model.MethodPassword), model.KindUser},
+		{"password with a second factor", withMethods(model.MethodPassword, model.MethodTOTP), model.KindUser},
+		{"an IdP-asserted login", idpAsserted(), model.KindUser},
+		{"a password-table principal", staticPrincipal(), model.KindUser},
+		{"client-secret alone", withMethods(model.MethodClientSecret), model.KindService},
+		{"workload alone", withMethods(model.MethodWorkload), model.KindService},
+		{"client-secret with another method", withMethods(model.MethodClientSecret, model.MethodPassword), model.KindService},
+		{"client-secret after another method", withMethods(model.MethodPassword, model.MethodClientSecret), model.KindService},
+		{"workload with another method", withMethods(model.MethodWorkload, model.MethodTOTP), model.KindService},
+		{"workload after another method", withMethods(model.MethodPassword, model.MethodWorkload), model.KindService},
+		{"client-secret and workload", withMethods(model.MethodClientSecret, model.MethodWorkload), model.KindService},
+		{"an impersonating identity with a user method set", impersonating("customer-1", model.MethodPassword), model.KindUser},
+		{"an impersonating identity with a service method set", impersonating("customer-1", model.MethodClientSecret), model.KindService},
+		{"the zero identity", identity.Identity{}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := c.id.ActorKind(); got != c.want {
+				t.Errorf("ActorKind() = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 // checks that the zero identity's key is empty rather than a slash.
 func TestTheZeroIdentityKeyIsEmptyNotASlash(t *testing.T) {
 	if got := (identity.Identity{}).Key(); got != "" {

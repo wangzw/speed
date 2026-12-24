@@ -22,6 +22,7 @@ import (
 //
 //	Account() AccountID               the account the request is taken to be from
 //	Actor() AccountID                 the account whose hands are on the request
+//	ActorKind() AccountKind           the real actor's account kind, derived from Methods()
 //	Impersonating() bool              Actor() != Account()
 //	Key() string                      the accountability key, always string(Actor())
 //	Session() SessionID

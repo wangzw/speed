@@ -639,6 +639,7 @@ var exportedSurface = []string{
 	"method HumanVerifier.Verify",
 	"method Identity.Account",
 	"method Identity.Actor",
+	"method Identity.ActorKind",
 	"method Identity.Assurance",
 	"method Identity.AssuranceFromIDP",
 	"method Identity.Attribute",
