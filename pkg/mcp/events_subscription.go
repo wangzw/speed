@@ -908,6 +908,11 @@ func (r *subscriptionRunner) loop() (*jsonrpc.Error, error) {
 		if r.guardConfigured() && !r.guardInFlight {
 			r.launchDueGuard(now)
 		}
+
+		// The switch, the spacing branch and the binding must share this
+		// snapshot: a channel closed between two separate evaluations is
+		// served by none.
+		changedClosed := r.changed != nil && channelClosed(r.changed)
 		if !r.readInFlight && r.sourceIdle == nil {
 			switch {
 			case r.retryPending:
@@ -920,7 +925,7 @@ func (r *subscriptionRunner) loop() (*jsonrpc.Error, error) {
 				r.launchRead(now)
 			case beatDue:
 				r.launchRead(now)
-			case r.changed != nil && channelClosed(r.changed) &&
+			case changedClosed &&
 				!now.Before(r.lastReadStart.Add(changedReadMinSpacing)):
 				r.launchRead(now)
 			}
@@ -939,7 +944,7 @@ func (r *subscriptionRunner) loop() (*jsonrpc.Error, error) {
 			r.nextGuardAt.After(now) {
 			consider(r.nextGuardAt)
 		}
-		if r.changed != nil && channelClosed(r.changed) && !r.retryPending &&
+		if changedClosed && !r.retryPending &&
 			!r.readInFlight && r.sourceIdle == nil && !r.wantImmediateRead {
 			deadline := r.lastReadStart.Add(changedReadMinSpacing)
 			if deadline.After(now) {
@@ -948,10 +953,7 @@ func (r *subscriptionRunner) loop() (*jsonrpc.Error, error) {
 		}
 		if !armed || !armedFor.Equal(next) {
 			reading := r.now()
-			wait := next.Sub(reading)
-			if wait < 0 {
-				wait = 0
-			}
+			wait := max(next.Sub(reading), 0)
 			if timer == nil {
 				timer = r.timeSource().NewTimer(wait)
 			} else {
@@ -993,10 +995,10 @@ func (r *subscriptionRunner) loop() (*jsonrpc.Error, error) {
 			idleC = r.sourceIdle
 		}
 		guardReturnedC = r.guardReturnWait()
-		if r.changed != nil && !channelClosed(r.changed) {
+		if r.changed != nil && !changedClosed {
 			changedC = r.changed
 		}
-		if r.recheck != nil && !channelClosed(r.recheck) {
+		if r.recheck != nil {
 			recheckC = r.recheck
 		}
 		if r.s.draining != nil {
