@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -26,13 +25,12 @@ var workloadAttributeKey = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
 // demoWorkloadBinding is one rule that maps a verified identity token to a
 // service account: the issuer it is trusted for, the claims a token must carry,
-// the account it acts as, the tenant the access is restricted to and the claims
-// bound to the access as attributes.
+// the service account it names and the claims bound to the access as
+// attributes.
 type demoWorkloadBinding struct {
 	Issuer     string            `config:"issuer"`
 	Claims     map[string]string `config:"claims"`
 	Account    string            `config:"account"`
-	Tenant     string            `config:"tenant"`
 	Attributes map[string]string `config:"attributes"`
 }
 
@@ -59,10 +57,6 @@ func init() { core.ProcessRegistry.Register(demoWorkloadModule()) }
 func demoWorkloadModule() core.Module {
 	return core.Module{
 		Name: demoWorkloadModuleName,
-		Requires: []core.Requirement{
-			{Token: (*authn.Accounts)(nil)},
-			{Token: (*authn.TenantDirectory)(nil)},
-		},
 		Provides: []core.Provision{
 			{Token: (*authn.WorkloadResolver)(nil), Exclusive: true},
 		},
@@ -132,6 +126,10 @@ func checkDemoWorkloadBindings(bindings []demoWorkloadBinding) error {
 		case binding.Account == "":
 			return fmt.Errorf("%s: %s.account is empty", demoWorkloadModuleName, path)
 		}
+		if _, err := authn.ParseAccountID(binding.Account); err != nil {
+			return fmt.Errorf("%s: %s.account is not shaped as an account identifier",
+				demoWorkloadModuleName, path)
+		}
 		if len(binding.Attributes) > authn.SessionWorkloadAttributesMax {
 			return fmt.Errorf("%s: %s.attributes names %d entries, more than the %d a workload session holds",
 				demoWorkloadModuleName, path, len(binding.Attributes), authn.SessionWorkloadAttributesMax)
@@ -152,22 +150,12 @@ func checkDemoWorkloadBindings(bindings []demoWorkloadBinding) error {
 }
 
 type demoWorkloadResolver struct {
-	accounts authn.Accounts
-	tenants  authn.TenantDirectory
 	bindings []demoWorkloadBinding
 }
 
 var _ authn.WorkloadResolver = (*demoWorkloadResolver)(nil)
 
 func newDemoWorkloadResolver(reg *core.Registry) (*demoWorkloadResolver, error) {
-	accounts, err := core.Resolve[authn.Accounts](reg)
-	if err != nil {
-		return nil, fmt.Errorf("%s: taking up the account read surface: %w", demoWorkloadModuleName, err)
-	}
-	tenants, err := core.Resolve[authn.TenantDirectory](reg)
-	if err != nil {
-		return nil, fmt.Errorf("%s: taking up the tenant directory: %w", demoWorkloadModuleName, err)
-	}
 	reader, err := core.Resolve[config.Reader](reg)
 	if err != nil {
 		return nil, fmt.Errorf("%s: reading the bindings from configuration: %w", demoWorkloadModuleName, err)
@@ -176,20 +164,19 @@ func newDemoWorkloadResolver(reg *core.Registry) (*demoWorkloadResolver, error) 
 	if err != nil {
 		return nil, err
 	}
-	return &demoWorkloadResolver{accounts: accounts, tenants: tenants, bindings: cfg.Bindings}, nil
+	return &demoWorkloadResolver{bindings: cfg.Bindings}, nil
 }
 
-// Resolve takes the first binding the workload's issuer and claims match. A
-// binding that matches is the host's decision, so every refusal of it is
-// authn.ErrWorkloadRejected; a failed lookup that is not a not-found answer is
-// returned as it is, and the token endpoint treats it as the dependency being
-// unavailable.
-func (r *demoWorkloadResolver) Resolve(ctx context.Context, workload authn.Workload) (authn.WorkloadGrant, error) {
+// Resolve returns the grant for the first binding the workload's issuer and
+// claims match: the service account identifier the binding names and the bound
+// attributes, with no tenant. authn.workload checks the account and its owning
+// tenant.
+func (r *demoWorkloadResolver) Resolve(_ context.Context, workload authn.Workload) (authn.WorkloadGrant, error) {
 	for _, binding := range r.bindings {
 		if !binding.matches(workload) {
 			continue
 		}
-		return r.grant(ctx, binding, workload)
+		return binding.grant(workload)
 	}
 	return authn.WorkloadGrant{}, fmt.Errorf("%w: no binding matches the identity token",
 		authn.ErrWorkloadRejected)
@@ -212,20 +199,9 @@ func (b demoWorkloadBinding) matches(workload authn.Workload) bool {
 	return true
 }
 
-func (r *demoWorkloadResolver) grant(ctx context.Context, binding demoWorkloadBinding,
-	workload authn.Workload,
-) (authn.WorkloadGrant, error) {
-	account, err := r.accounts.Get(ctx, authn.AccountID(binding.Account))
-	switch {
-	case errors.Is(err, authn.ErrAccountNotFound), errors.Is(err, authn.ErrInvalidAccountID):
-		return authn.WorkloadGrant{}, fmt.Errorf("%w: no account has identifier %q", authn.ErrWorkloadRejected,
-			binding.Account)
-	case err != nil:
-		return authn.WorkloadGrant{}, err
-	}
-
-	attributes := make(map[string]string, len(binding.Attributes))
-	for key, claimName := range binding.Attributes {
+func (b demoWorkloadBinding) grant(workload authn.Workload) (authn.WorkloadGrant, error) {
+	attributes := make(map[string]string, len(b.Attributes))
+	for key, claimName := range b.Attributes {
 		raw, ok := workload.Claims[claimName]
 		if !ok {
 			return authn.WorkloadGrant{}, fmt.Errorf("%w: the identity token carries no %q claim the binding "+
@@ -247,18 +223,5 @@ func (r *demoWorkloadResolver) grant(ctx context.Context, binding demoWorkloadBi
 		attributes[key] = value
 	}
 
-	boundTenant := ""
-	if binding.Tenant != "" {
-		id, found, err := r.tenants.TenantIDOf(ctx, binding.Tenant)
-		switch {
-		case err != nil:
-			return authn.WorkloadGrant{}, err
-		case !found:
-			return authn.WorkloadGrant{}, fmt.Errorf("%w: no tenant is named %q", authn.ErrWorkloadRejected,
-				binding.Tenant)
-		}
-		boundTenant = id
-	}
-
-	return authn.WorkloadGrant{Account: account.ID, Attributes: attributes, BoundTenant: boundTenant}, nil
+	return authn.WorkloadGrant{Account: authn.AccountID(b.Account), Attributes: attributes}, nil
 }

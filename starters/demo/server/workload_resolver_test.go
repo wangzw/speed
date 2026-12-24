@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -9,74 +8,41 @@ import (
 
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/authntest"
+	"github.com/vislake/speed/pkg/config"
+	"github.com/vislake/speed/pkg/core"
 )
-
-type fakeWorkloadAccounts struct {
-	authn.Accounts
-	ids   map[string]authn.AccountID
-	calls []string
-	err   error
-}
-
-func (f *fakeWorkloadAccounts) Get(_ context.Context, id authn.AccountID) (authn.Account, error) {
-	f.calls = append(f.calls, string(id))
-	if f.err != nil {
-		return authn.Account{}, f.err
-	}
-	if _, err := authn.ParseAccountID(string(id)); err != nil {
-		return authn.Account{}, err
-	}
-	accountID, ok := f.ids[string(id)]
-	if !ok {
-		return authn.Account{}, authn.ErrAccountNotFound
-	}
-	return authn.Account{ID: accountID, Kind: authn.KindService, Status: authn.StatusActive}, nil
-}
-
-type fakeTenantDirectory struct {
-	authn.TenantDirectory
-	ids   map[string]string
-	calls []string
-	err   error
-}
-
-func (f *fakeTenantDirectory) TenantIDOf(_ context.Context, name string) (string, bool, error) {
-	f.calls = append(f.calls, name)
-	if f.err != nil {
-		return "", false, f.err
-	}
-	id, ok := f.ids[name]
-	return id, ok, nil
-}
 
 func demoWorkloadWorkload(issuer string, claims map[string]any) authn.Workload {
 	return authn.Workload{Issuer: issuer, Subject: "repo:owner/repo", Claims: claims}
 }
 
 // TestWorkloadResolverTakesTheFirstMatchingBinding checks that the first binding whose issuer and
-// claims match answers.
+// claims match answers its account identifier and bound facts.
 func TestWorkloadResolverTakesTheFirstMatchingBinding(t *testing.T) {
 	t.Parallel()
-	accounts := &fakeWorkloadAccounts{ids: map[string]authn.AccountID{"acct-first": "acct-first", "acct-second": "acct-second"}}
-	tenants := &fakeTenantDirectory{ids: map[string]string{}}
 	resolver := &demoWorkloadResolver{
-		accounts: accounts,
-		tenants:  tenants,
 		bindings: []demoWorkloadBinding{
-			{Issuer: "https://issuer.test", Claims: map[string]string{"role": "worker"}, Account: "acct-first"},
-			{Issuer: "https://issuer.test", Claims: map[string]string{"role": "worker"}, Account: "acct-second"},
+			{
+				Issuer: "https://issuer.test", Claims: map[string]string{"role": "worker"},
+				Account: "acct-first", Attributes: map[string]string{"repository": "repository"},
+			},
+			{
+				Issuer: "https://issuer.test", Claims: map[string]string{"role": "worker"},
+				Account: "acct-second",
+			},
 		},
 	}
 
-	grant, err := resolver.Resolve(t.Context(), demoWorkloadWorkload("https://issuer.test", map[string]any{"role": "worker"}))
+	grant, err := resolver.Resolve(t.Context(), demoWorkloadWorkload("https://issuer.test",
+		map[string]any{"role": "worker", "repository": "example/owner/repo"}))
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
 	if grant.Account != "acct-first" {
 		t.Errorf("Resolve answered account %q, want the first binding's %q", grant.Account, "acct-first")
 	}
-	if len(accounts.calls) != 1 || accounts.calls[0] != "acct-first" {
-		t.Errorf("Resolve looked accounts up as %v, want one identifier lookup of the first binding", accounts.calls)
+	if got := grant.Attributes["repository"]; got != "example/owner/repo" {
+		t.Errorf("the bound repository is %q, want the first binding's fact", got)
 	}
 }
 
@@ -96,10 +62,7 @@ func TestWorkloadResolverDoesNotMatchAClaimThatIsAbsentUnequalOrNotAString(t *te
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			accounts := &fakeWorkloadAccounts{ids: map[string]authn.AccountID{"acct-service": "acct-service"}}
 			resolver := &demoWorkloadResolver{
-				accounts: accounts,
-				tenants:  &fakeTenantDirectory{ids: map[string]string{}},
 				bindings: []demoWorkloadBinding{
 					{Issuer: "https://issuer.test", Claims: c.binding, Account: "acct-service"},
 				},
@@ -107,9 +70,6 @@ func TestWorkloadResolverDoesNotMatchAClaimThatIsAbsentUnequalOrNotAString(t *te
 			_, err := resolver.Resolve(t.Context(), demoWorkloadWorkload("https://issuer.test", c.claims))
 			if !errors.Is(err, authn.ErrWorkloadRejected) {
 				t.Fatalf("Resolve answered %v, want ErrWorkloadRejected", err)
-			}
-			if len(accounts.calls) != 0 {
-				t.Errorf("Resolve looked an account up for a token the binding does not match: %v", accounts.calls)
 			}
 		})
 	}
@@ -128,10 +88,7 @@ func TestWorkloadResolverRejectsATokenFromAnotherIssuer(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			accounts := &fakeWorkloadAccounts{ids: map[string]authn.AccountID{"acct-service": "acct-service"}}
 			resolver := &demoWorkloadResolver{
-				accounts: accounts,
-				tenants:  &fakeTenantDirectory{ids: map[string]string{}},
 				bindings: []demoWorkloadBinding{
 					{Issuer: "https://issuer.test", Claims: map[string]string{"role": "worker"}, Account: "acct-service"},
 				},
@@ -140,27 +97,19 @@ func TestWorkloadResolverRejectsATokenFromAnotherIssuer(t *testing.T) {
 			if !errors.Is(err, authn.ErrWorkloadRejected) {
 				t.Fatalf("Resolve answered %v, want ErrWorkloadRejected", err)
 			}
-			if len(accounts.calls) != 0 {
-				t.Errorf("Resolve looked an account up for a token from another issuer: %v", accounts.calls)
-			}
 		})
 	}
 }
 
-// TestWorkloadResolverAnswersTheBoundFacts checks that a matching binding answers its account,
-// tenant and attribute facts.
+// TestWorkloadResolverAnswersTheBoundFacts checks that a matching binding answers its account
+// identifier and attribute facts, bare and unprefixed.
 func TestWorkloadResolverAnswersTheBoundFacts(t *testing.T) {
 	t.Parallel()
-	accounts := &fakeWorkloadAccounts{ids: map[string]authn.AccountID{"acct-service": "acct-service"}}
-	tenants := &fakeTenantDirectory{ids: map[string]string{"acme": "tenant-acme"}}
 	resolver := &demoWorkloadResolver{
-		accounts: accounts,
-		tenants:  tenants,
 		bindings: []demoWorkloadBinding{{
 			Issuer:     "https://issuer.test",
 			Claims:     map[string]string{"role": "worker"},
 			Account:    "acct-service",
-			Tenant:     "acme",
 			Attributes: map[string]string{"repository": "repository", "ref": "ref"},
 		}},
 	}
@@ -176,10 +125,6 @@ func TestWorkloadResolverAnswersTheBoundFacts(t *testing.T) {
 	if grant.Account != "acct-service" {
 		t.Errorf("the grant names account %q, want %q", grant.Account, "acct-service")
 	}
-	if grant.BoundTenant != "tenant-acme" {
-		t.Errorf("the grant is bound to tenant %q, want the directory's identifier %q",
-			grant.BoundTenant, "tenant-acme")
-	}
 	want := map[string]string{"repository": "example/owner/repo", "ref": "refs/heads/main"}
 	for key, value := range want {
 		if grant.Attributes[key] != value {
@@ -191,24 +136,30 @@ func TestWorkloadResolverAnswersTheBoundFacts(t *testing.T) {
 	}
 }
 
-// TestWorkloadResolverLeavesTheBoundTenantEmptyWithoutOne checks that a binding with no tenant
-// binds no tenant.
-func TestWorkloadResolverLeavesTheBoundTenantEmptyWithoutOne(t *testing.T) {
+// TestWorkloadResolverNeedsNeitherAccountsNorTenantDirectory checks that the resolver module
+// requires neither capability and builds from configuration alone.
+func TestWorkloadResolverNeedsNeitherAccountsNorTenantDirectory(t *testing.T) {
 	t.Parallel()
-	resolver := &demoWorkloadResolver{
-		accounts: &fakeWorkloadAccounts{ids: map[string]authn.AccountID{"acct-service": "acct-service"}},
-		tenants:  &fakeTenantDirectory{ids: map[string]string{"acme": "tenant-acme"}},
-		bindings: []demoWorkloadBinding{
-			{Issuer: "https://issuer.test", Claims: map[string]string{"role": "worker"}, Account: "acct-service"},
-		},
+	module := demoWorkloadModule()
+	if len(module.Requires) != 0 {
+		t.Fatalf("demo.workload requires %v, want none", module.Requires)
+	}
+	body := `{"demo":{"workload":{"bindings":[{"issuer":"https://issuer.test",` +
+		`"claims":{"role":"worker"},"account":"acct-service"}]}}}`
+	reg := core.New()
+	reg.Register(config.Module())
+	reg.Supply(authntest.ConfigReaderAll(t, body, module), config.ModuleName)
+	resolver, err := newDemoWorkloadResolver(reg)
+	if err != nil {
+		t.Fatalf("building the resolver: %v", err)
 	}
 	grant, err := resolver.Resolve(t.Context(), demoWorkloadWorkload("https://issuer.test",
 		map[string]any{"role": "worker"}))
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
-	if grant.BoundTenant != "" {
-		t.Errorf("a binding with no tenant bound the grant to %q, want no tenant", grant.BoundTenant)
+	if grant.Account != "acct-service" {
+		t.Errorf("Resolve answered account %q, want acct-service", grant.Account)
 	}
 }
 
@@ -221,44 +172,10 @@ func TestWorkloadResolverRejectsWhatTheHostCannotBind(t *testing.T) {
 		name     string
 		bindings []demoWorkloadBinding
 		claims   map[string]any
-		accounts *fakeWorkloadAccounts
-		tenants  *fakeTenantDirectory
 	}{
 		{
-			name:     "an empty binding list",
-			accounts: &fakeWorkloadAccounts{ids: map[string]authn.AccountID{}},
-			tenants:  &fakeTenantDirectory{ids: map[string]string{}},
-			claims:   map[string]any{"role": "worker"},
-		},
-		{
-			name: "an unknown account identifier",
-			bindings: []demoWorkloadBinding{
-				{Issuer: "https://issuer.test", Claims: map[string]string{"role": "worker"}, Account: "missing"},
-			},
-			accounts: &fakeWorkloadAccounts{ids: map[string]authn.AccountID{}},
-			tenants:  &fakeTenantDirectory{ids: map[string]string{}},
-			claims:   map[string]any{"role": "worker"},
-		},
-		{
-			name: "a malformed account identifier",
-			bindings: []demoWorkloadBinding{
-				{Issuer: "https://issuer.test", Claims: map[string]string{"role": "worker"}, Account: "not an account"},
-			},
-			accounts: &fakeWorkloadAccounts{ids: map[string]authn.AccountID{}},
-			tenants:  &fakeTenantDirectory{ids: map[string]string{}},
-			claims:   map[string]any{"role": "worker"},
-		},
-		{
-			name: "an unknown tenant name",
-			bindings: []demoWorkloadBinding{
-				{
-					Issuer: "https://issuer.test", Claims: map[string]string{"role": "worker"}, Account: "acct-service",
-					Tenant: "nowhere",
-				},
-			},
-			accounts: &fakeWorkloadAccounts{ids: map[string]authn.AccountID{"acct-service": "acct-service"}},
-			tenants:  &fakeTenantDirectory{ids: map[string]string{}},
-			claims:   map[string]any{"role": "worker"},
+			name:   "an empty binding list",
+			claims: map[string]any{"role": "worker"},
 		},
 		{
 			name: "a named attribute claim that is absent",
@@ -268,9 +185,7 @@ func TestWorkloadResolverRejectsWhatTheHostCannotBind(t *testing.T) {
 					Attributes: map[string]string{"repository": "repository"},
 				},
 			},
-			accounts: &fakeWorkloadAccounts{ids: map[string]authn.AccountID{"acct-service": "acct-service"}},
-			tenants:  &fakeTenantDirectory{ids: map[string]string{}},
-			claims:   map[string]any{"role": "worker"},
+			claims: map[string]any{"role": "worker"},
 		},
 		{
 			name: "a named attribute claim that is not a string",
@@ -280,9 +195,7 @@ func TestWorkloadResolverRejectsWhatTheHostCannotBind(t *testing.T) {
 					Attributes: map[string]string{"repository": "repository"},
 				},
 			},
-			accounts: &fakeWorkloadAccounts{ids: map[string]authn.AccountID{"acct-service": "acct-service"}},
-			tenants:  &fakeTenantDirectory{ids: map[string]string{}},
-			claims:   map[string]any{"role": "worker", "repository": 7},
+			claims: map[string]any{"role": "worker", "repository": 7},
 		},
 		{
 			name: "an attribute value over the bound",
@@ -292,9 +205,7 @@ func TestWorkloadResolverRejectsWhatTheHostCannotBind(t *testing.T) {
 					Attributes: map[string]string{"repository": "repository"},
 				},
 			},
-			accounts: &fakeWorkloadAccounts{ids: map[string]authn.AccountID{"acct-service": "acct-service"}},
-			tenants:  &fakeTenantDirectory{ids: map[string]string{}},
-			claims:   map[string]any{"role": "worker", "repository": longValue},
+			claims: map[string]any{"role": "worker", "repository": longValue},
 		},
 		{
 			name: "an attribute value with a control character",
@@ -304,9 +215,7 @@ func TestWorkloadResolverRejectsWhatTheHostCannotBind(t *testing.T) {
 					Attributes: map[string]string{"repository": "repository"},
 				},
 			},
-			accounts: &fakeWorkloadAccounts{ids: map[string]authn.AccountID{"acct-service": "acct-service"}},
-			tenants:  &fakeTenantDirectory{ids: map[string]string{}},
-			claims:   map[string]any{"role": "worker", "repository": "a\x01b"},
+			claims: map[string]any{"role": "worker", "repository": "a\x01b"},
 		},
 		{
 			name: "an attribute value that is not UTF-8",
@@ -316,67 +225,18 @@ func TestWorkloadResolverRejectsWhatTheHostCannotBind(t *testing.T) {
 					Attributes: map[string]string{"repository": "repository"},
 				},
 			},
-			accounts: &fakeWorkloadAccounts{ids: map[string]authn.AccountID{"acct-service": "acct-service"}},
-			tenants:  &fakeTenantDirectory{ids: map[string]string{}},
-			claims:   map[string]any{"role": "worker", "repository": "a\xffb"},
+			claims: map[string]any{"role": "worker", "repository": "a\xffb"},
 		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			resolver := &demoWorkloadResolver{accounts: c.accounts, tenants: c.tenants, bindings: c.bindings}
+			resolver := &demoWorkloadResolver{bindings: c.bindings}
 			if _, err := resolver.Resolve(t.Context(),
 				demoWorkloadWorkload("https://issuer.test", c.claims)); !errors.Is(err, authn.ErrWorkloadRejected) {
 				t.Fatalf("Resolve answered %v, want ErrWorkloadRejected", err)
 			}
 		})
-	}
-}
-
-// TestWorkloadResolverReturnsALookupFailureAsItIs checks that a failed account lookup comes back
-// unchanged, not as a rejection.
-func TestWorkloadResolverReturnsALookupFailureAsItIs(t *testing.T) {
-	t.Parallel()
-	down := errors.New("the account store is down")
-	resolver := &demoWorkloadResolver{
-		accounts: &fakeWorkloadAccounts{err: down},
-		tenants:  &fakeTenantDirectory{ids: map[string]string{}},
-		bindings: []demoWorkloadBinding{
-			{Issuer: "https://issuer.test", Claims: map[string]string{"role": "worker"}, Account: "acct-service"},
-		},
-	}
-	_, err := resolver.Resolve(t.Context(), demoWorkloadWorkload("https://issuer.test",
-		map[string]any{"role": "worker"}))
-	if !errors.Is(err, down) {
-		t.Fatalf("Resolve answered %v, want the lookup's own failure", err)
-	}
-	if errors.Is(err, authn.ErrWorkloadRejected) {
-		t.Error("a failed lookup was reported as the host rejecting the workload")
-	}
-}
-
-// TestWorkloadResolverReturnsATenantLookupFailureAsItIs checks that a failed tenant lookup comes
-// back unchanged, not as a rejection.
-func TestWorkloadResolverReturnsATenantLookupFailureAsItIs(t *testing.T) {
-	t.Parallel()
-	down := errors.New("the roster is down")
-	resolver := &demoWorkloadResolver{
-		accounts: &fakeWorkloadAccounts{ids: map[string]authn.AccountID{"acct-service": "acct-service"}},
-		tenants:  &fakeTenantDirectory{err: down},
-		bindings: []demoWorkloadBinding{
-			{
-				Issuer: "https://issuer.test", Claims: map[string]string{"role": "worker"}, Account: "acct-service",
-				Tenant: "acme",
-			},
-		},
-	}
-	_, err := resolver.Resolve(t.Context(), demoWorkloadWorkload("https://issuer.test",
-		map[string]any{"role": "worker"}))
-	if !errors.Is(err, down) {
-		t.Fatalf("Resolve answered %v, want the roster's own failure", err)
-	}
-	if errors.Is(err, authn.ErrWorkloadRejected) {
-		t.Error("a failed tenant lookup was reported as the host rejecting the workload")
 	}
 }
 
@@ -396,18 +256,18 @@ func TestWorkloadResolverRefusesBindingsItsPreparationCannotRunOn(t *testing.T) 
 	}{
 		{
 			name: "a missing issuer",
-			body: `{"demo":{"workload":{"bindings":[{"claims":{"role":"worker"},"account":"service"}]}}}`,
+			body: `{"demo":{"workload":{"bindings":[{"claims":{"role":"worker"},"account":"acct-service"}]}}}`,
 			want: "demo.workload.bindings[0].issuer",
 		},
 		{
 			name: "empty claims",
-			body: `{"demo":{"workload":{"bindings":[{"issuer":"https://issuer.test","account":"service"}]}}}`,
+			body: `{"demo":{"workload":{"bindings":[{"issuer":"https://issuer.test","account":"acct-service"}]}}}`,
 			want: "demo.workload.bindings[0].claims",
 		},
 		{
 			name: "claims naming only registered claims",
 			body: `{"demo":{"workload":{"bindings":[{"issuer":"https://issuer.test",` +
-				`"claims":{"iss":"https://issuer.test","aud":"speed"},"account":"service"}]}}}`,
+				`"claims":{"iss":"https://issuer.test","aud":"speed"},"account":"acct-service"}]}}}`,
 			want: "demo.workload.bindings[0].claims",
 		},
 		{
@@ -416,15 +276,27 @@ func TestWorkloadResolverRefusesBindingsItsPreparationCannotRunOn(t *testing.T) 
 			want: "demo.workload.bindings[0].account",
 		},
 		{
+			name: "an account not shaped as an account identifier",
+			body: `{"demo":{"workload":{"bindings":[{"issuer":"https://issuer.test",` +
+				`"claims":{"role":"worker"},"account":"not an account id"}]}}}`,
+			want: "demo.workload.bindings[0].account",
+		},
+		{
+			name: "a tenant field the binding does not declare",
+			body: `{"demo":{"workload":{"bindings":[{"issuer":"https://issuer.test",` +
+				`"claims":{"role":"worker"},"account":"acct-service","tenant":"acme"}]}}}`,
+			want: "tenant",
+		},
+		{
 			name: "an attribute key off the pattern",
 			body: `{"demo":{"workload":{"bindings":[{"issuer":"https://issuer.test","claims":{"role":"worker"},` +
-				`"account":"service","attributes":{"Bad":"claim"}}]}}}`,
+				`"account":"acct-service","attributes":{"Bad":"claim"}}]}}}`,
 			want: "demo.workload.bindings[0].attributes[Bad]",
 		},
 		{
 			name: "an attribute key over the bound once prefixed",
 			body: fmt.Sprintf(`{"demo":{"workload":{"bindings":[{"issuer":"https://issuer.test",`+
-				`"claims":{"role":"worker"},"account":"service","attributes":{%q:"claim"}}]}}}`,
+				`"claims":{"role":"worker"},"account":"acct-service","attributes":{%q:"claim"}}]}}}`,
 				tooLong),
 			want: "demo.workload.bindings[0].attributes",
 		},
@@ -436,7 +308,7 @@ func TestWorkloadResolverRefusesBindingsItsPreparationCannotRunOn(t *testing.T) 
 					entries = append(entries, fmt.Sprintf("%q:%q", key, tooMany[key]))
 				}
 				return fmt.Sprintf(`{"demo":{"workload":{"bindings":[{"issuer":"https://issuer.test",`+
-					`"claims":{"role":"worker"},"account":"service","attributes":{%s}}]}}}`,
+					`"claims":{"role":"worker"},"account":"acct-service","attributes":{%s}}]}}}`,
 					strings.Join(entries, ","))
 			}(),
 			want: "demo.workload.bindings[0].attributes",

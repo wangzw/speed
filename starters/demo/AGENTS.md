@@ -428,9 +428,13 @@ group of `authn.serviceaccount`, the second through the tenant group in its
 owning tenant; a binding's `account` names the account identifier, so the case
 starts the process once with empty bindings, creates the account, stops it,
 writes the binding with the returned identifier and starts it again over the
-same database. The second case binds `tenant-admin` in the owning tenant only,
-because a service account has one membership. Each case has its own root, keys,
-database and ports; no case shares an issuer with another.
+same database. The binding has no tenant field: it names the account only, and
+`authn.workload` checks that the account is an enabled service account and
+takes its owning tenant. The resolver module requires neither `Accounts` nor
+`TenantDirectory`, and a binding's `account` is checked at startup to be shaped
+as an account identifier. The second case binds `tenant-admin` in the owning
+tenant only, because a service account has one membership. Each case has its
+own root, keys, database and ports; no case shares an issuer with another.
 
 `server/e2e_workload_test.go` carries the cases: the declared issuer exchanges
 while an undeclared issuer, a disjoint audience, an expired token and a key

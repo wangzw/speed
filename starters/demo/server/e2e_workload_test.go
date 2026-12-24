@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -246,13 +247,12 @@ func TestE2EWorkloadTokenCarriesTheHostsDecision(t *testing.T) {
         claims:
           role: worker
         account: %q
-        tenant: %s
         attributes:
           repository: repository
       - issuer: %q
         claims:
           role: human
-        account: %q`, declared.issuer, serviceID, e2eSecondTenant,
+        account: %q`, declared.issuer, serviceID,
 			declared.issuer, memberID))
 		return startE2E(t, binary, config)
 	})
@@ -287,6 +287,10 @@ func TestE2EWorkloadTokenCarriesTheHostsDecision(t *testing.T) {
 	}
 	if _, present := reply["refresh_token"]; present {
 		t.Errorf("the exchange issued a refresh token, which a workload access must not carry: %s", answer.body)
+	}
+	if got := accessTokenTenant(t, access); got != e2eSecondTenant {
+		t.Errorf("the access token's tenant claim is %q, want the service account's owning tenant %q",
+			got, e2eSecondTenant)
 	}
 
 	auth := map[string]string{"Authorization": "Bearer " + access}
@@ -335,11 +339,11 @@ func TestE2EWorkloadTokenCarriesTheHostsDecision(t *testing.T) {
 		t.Errorf("the workload token was refused the bound tenant's profile with %d:\n%s",
 			profileInTenant.status, profileInTenant.body)
 	}
-	// The account belongs only to the bound tenant, so another tenant is a 404.
+	// The account belongs only to its owning tenant, so another tenant is a 404.
 	otherTenant := send(t, client, http.MethodGet, base+"/api/v1/tenants/"+e2eTargetTenant+"/profile",
 		nil, withTenant(auth, e2eTargetTenant))
 	if otherTenant.status != http.StatusNotFound {
-		t.Errorf("the workload token entered the other tenant with %d, want the bound mismatch's 404:\n%s",
+		t.Errorf("the workload token entered the other tenant with %d, want a 404:\n%s",
 			otherTenant.status, otherTenant.body)
 	}
 
@@ -419,6 +423,25 @@ func e2eWorkloadExchange(t *testing.T, base, identityToken string) response {
 		t.Fatalf("reading the token endpoint's answer: %v", err)
 	}
 	return response{status: res.StatusCode, body: body}
+}
+
+func accessTokenTenant(t *testing.T, token string) string {
+	t.Helper()
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		t.Fatalf("the access token has %d parts, want 3", len(parts))
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatalf("decoding the access token's payload: %v", err)
+	}
+	var claims struct {
+		Tenant string `json:"tenant"`
+	}
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		t.Fatalf("reading the access token's claims: %v", err)
+	}
+	return claims.Tenant
 }
 
 func decodeWorkloadReply(t *testing.T, body []byte) map[string]any {
