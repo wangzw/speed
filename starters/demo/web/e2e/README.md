@@ -228,6 +228,12 @@ keeps. One project is run on its own with `--project webkit`.
   the problem type or token-endpoint error code so a refusal is compared as
   data.
 
+- **The service account escalation case seeds a member authenticator factor**
+  (`test.use({ seedMemberTOTP: true })`). Only that case opts its server in;
+  factorseed writes an authenticator-app factor activated two hours before the
+  run for the default `acme` member. Every other spec leaves the option off
+  and its server unchanged.
+
 - **A proxy that can be interrupted stands for a broken connection**
   (`fixtures/interruptible-proxy.ts`). A spec gives one browser context the
   address of the `interruptibleProxy` fixture through
@@ -367,9 +373,12 @@ gates cannot decide for a spec.
   account or membership that journey signs in as. That is assembly, not a
   manufactured product state: the seed is the product's documented
   provisioning path, it runs before the server starts, and it writes what an
-  operator's own provisioning would write. It is not a substitute for the
-  journey -- every state a spec asserts has to be reached from that starting
-  point through the rendered product, and no fixture may answer a request.
+  operator's own provisioning would write. `factorseed` writing a factor is
+  setup beside the binary's `seed`: the seed writes accounts and memberships,
+  and factorseed writes a factor row an enrollment cannot backdate. It is not
+  a substitute for the journey -- every state a spec asserts has to be
+  reached from that starting point through the rendered product, and no
+  fixture may answer a request.
 - **Never assert only on an API response.** An assertion lands on what the
   product renders. A review rule: the gates can see that a spec has a test,
   not what its assertion reads. The one exception is a registered fixture-type

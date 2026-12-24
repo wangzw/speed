@@ -43,3 +43,32 @@ export function totpCode(
     ((part(0) & 0x7f) << 24) | (part(1) << 16) | (part(2) << 8) | part(3)
   return String(binary % 10 ** digits).padStart(digits, '0')
 }
+
+/** Tracks the last thirty-second step whose TOTP code one case presented. */
+export interface TotpWindowTracker {
+  lastCodeStep: number
+}
+
+/** Creates a per-case tracker so two codes are never presented in one window. */
+export function newTotpWindowTracker(): TotpWindowTracker {
+  return { lastCodeStep: -1 }
+}
+
+/** Returns a TOTP code for the next window the tracker has not used. */
+export async function nextTotpCode(
+  tracker: TotpWindowTracker,
+  secret: string,
+): Promise<string> {
+  const stepMs = 30_000
+  let step = Math.floor(Date.now() / stepMs)
+  if (step <= tracker.lastCodeStep) {
+    const resumeAt = (tracker.lastCodeStep + 1) * stepMs + 500
+    const wait = resumeAt - Date.now()
+    if (wait > 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, wait))
+    }
+    step = Math.floor(Date.now() / stepMs)
+  }
+  tracker.lastCodeStep = step
+  return totpCode(secret, new Date(step * stepMs))
+}

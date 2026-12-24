@@ -47,6 +47,7 @@ export const test = base.extend<{
   demo: DemoTarget
   seedMember: boolean
   seedImpersonation: boolean
+  seedMemberTOTP: boolean
   seedInvitee: boolean
   invitationMail: boolean
   seedSocialAccount: boolean
@@ -71,6 +72,7 @@ export const test = base.extend<{
 }>({
   seedMember: [false, { option: true }],
   seedImpersonation: [false, { option: true }],
+  seedMemberTOTP: [false, { option: true }],
   seedInvitee: [false, { option: true }],
   invitationMail: [true, { option: true }],
   seedSocialAccount: [false, { option: true }],
@@ -95,6 +97,7 @@ export const test = base.extend<{
     {
       seedMember,
       seedImpersonation,
+      seedMemberTOTP,
       seedInvitee,
       invitationMail,
       seedSocialAccount,
@@ -122,6 +125,7 @@ export const test = base.extend<{
     const server = await startE2EServer({
       seedMember,
       seedImpersonation,
+      seedMemberTOTP,
       seedInvitee,
       invitationMail,
       seedSocialAccount,

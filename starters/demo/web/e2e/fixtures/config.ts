@@ -141,6 +141,12 @@ export const e2eImpersonationFactors = {
   smsAge: '0s',
 } as const
 
+export const e2eMemberFactors = {
+  account: 'member',
+  totpSeed: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP',
+  totpAge: '2h',
+} as const
+
 // tenant.admission is the only tenant-facing namespace; every other declared namespace is platform-level.
 export const e2eTenantPolicies = {
   namespace: 'tenant.admission',

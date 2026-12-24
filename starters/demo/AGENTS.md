@@ -361,8 +361,11 @@ flows, and a baseline binary reads none of it.
   `created_at` — two hours in the past, far enough past
   `authn.mfa.sensitive-min-age` (one hour here) that the impersonation gate reads
   the factor as seasoned; everything else about the rows is the register's own
-  insert. The command is built by the end-to-end global setup into its own run
-  directory and is not imported by the program; `seed` writes no factor.
+  insert. The end-to-end harness also runs `factorseed` for the default `acme`
+  member when a spec opts in with `seedMemberTOTP`, writing an aged TOTP factor
+  for the service-account escalation path. The command is built by the
+  end-to-end global setup into its own run directory and is not imported by the
+  program; `seed` writes no factor.
 
 - **The output streams.** `factorseed` writes only its JSON line to standard
   output; its log records, the platform modules' records included, go through
@@ -1412,7 +1415,9 @@ copy cannot demonstrate a started impersonation on the day it is seeded, and a
 step-up does not shorten that wait. The end-to-end assembly is the one
 exception: `server/e2e/factorseed` writes the operator's TOTP factor and
 backdates it past the minimum, so the journey is walkable from a fresh
-end-to-end database (see "The end-to-end assembly's impersonation fixture").
+end-to-end database; when a spec opts in with `seedMemberTOTP`, it also writes
+the `acme` member's TOTP factor (see "The end-to-end assembly's impersonation
+fixture").
 
 ## The stacks
 

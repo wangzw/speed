@@ -9,6 +9,7 @@ import { totpCode } from '../helpers/totp'
 import {
   e2eImpersonationFactors,
   e2eInvitee,
+  e2eMemberFactors,
   e2eTenantAdmin,
   writeServerConfig,
   type ServerConfig,
@@ -18,7 +19,7 @@ import {
   type ClientMetadataDocument,
 } from './client-metadata-document'
 import { startDNSStub, type DNSStub } from './dns-stub'
-import { readSeededFactors } from './factor-seed'
+import { readSeededFactors, readSeededTOTP } from './factor-seed'
 import {
   enterpriseIdentityProviderRecordName,
   startEnterpriseIdentityProvider,
@@ -414,6 +415,29 @@ export interface TenantSettingWriteAnswer {
   readonly problemType: string
 }
 
+export interface TenantServiceAccountApiInput {
+  readonly tenant: string
+  readonly identifier: string
+  readonly password: string
+  readonly totpSecret?: string
+}
+
+export interface TenantServiceAccountReadInput
+  extends TenantServiceAccountApiInput {
+  readonly id: string
+}
+
+export interface TenantServiceAccountCreateInput
+  extends TenantServiceAccountApiInput {
+  readonly displayName: string
+}
+
+export interface TenantServiceAccountAnswer {
+  readonly status: number
+  readonly problemType: string
+  readonly bodyEmpty: boolean
+}
+
 export interface SettingsItem {
   readonly key: string
   readonly namespace: string
@@ -537,6 +561,12 @@ export interface E2EServer {
   writeTenantSetting(
     input: TenantSettingWriteInput,
   ): Promise<TenantSettingWriteAnswer>
+  readTenantServiceAccount(
+    input: TenantServiceAccountReadInput,
+  ): Promise<TenantServiceAccountAnswer>
+  createTenantServiceAccount(
+    input: TenantServiceAccountCreateInput,
+  ): Promise<TenantServiceAccountAnswer>
   readPlatformSettings(input: SettingsAccount): Promise<SettingsReadAnswer>
   probeTenantSettings(
     input: TenantSettingsProbeInput,
@@ -549,6 +579,7 @@ export async function startE2EServer(
   options: {
     readonly seedMember?: boolean
     readonly seedImpersonation?: boolean
+    readonly seedMemberTOTP?: boolean
     readonly seedInvitee?: boolean
     readonly invitationMail?: boolean
     readonly seedSocialAccount?: boolean
@@ -718,6 +749,25 @@ export async function startE2EServer(
       // A zero exit without both identifiers is a half-seeded operator, not a success.
       readSeededFactors(seeded.stdout, seeded.stderr, what)
     }
+    if (options.seedMemberTOTP === true) {
+      const what = 'writing the acme member TOTP factor'
+      const seeded = await runCommand(
+        manifest.factorSeed,
+        [
+          '--config',
+          `file:${seedConfig.path}`,
+          '--account',
+          e2eMemberFactors.account,
+          '--totp-secret',
+          e2eMemberFactors.totpSeed,
+          '--totp-age',
+          e2eMemberFactors.totpAge,
+        ],
+        dir,
+        what,
+      )
+      readSeededTOTP(seeded.stdout, seeded.stderr, what)
+    }
 
     let config: ServerConfig | undefined
     let attempt = 0
@@ -879,6 +929,62 @@ export async function startE2EServer(
       },
       countOutboundRecords(options) {
         return countOutboundRecords(log, options)
+      },
+      async readTenantServiceAccount(
+        input: TenantServiceAccountReadInput,
+      ): Promise<TenantServiceAccountAnswer> {
+        const token = await signInThroughApi(
+          serverConfig.origin,
+          input.identifier,
+          input.password,
+          input.totpSecret,
+        )
+        const answer = await callApi(
+          `${serverConfig.origin}/api/v1/tenants/${encodeURIComponent(input.tenant)}` +
+            `/service-accounts/${encodeURIComponent(input.id)}`,
+          {
+            method: 'GET',
+            headers: {
+              Accept: 'application/json',
+              Authorization: `Bearer ${token}`,
+              'X-Tenant': input.tenant,
+            },
+          },
+        )
+        return {
+          status: answer.status,
+          problemType:
+            answer.status >= 400 ? problemTypeOf(answer.body) : '',
+          bodyEmpty: answer.body === '',
+        }
+      },
+      async createTenantServiceAccount(
+        input: TenantServiceAccountCreateInput,
+      ): Promise<TenantServiceAccountAnswer> {
+        const token = await signInThroughApi(
+          serverConfig.origin,
+          input.identifier,
+          input.password,
+          input.totpSecret,
+        )
+        const answer = await callApi(
+          `${serverConfig.origin}/api/v1/tenants/${encodeURIComponent(input.tenant)}/service-accounts`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+              'X-Tenant': input.tenant,
+            },
+            body: JSON.stringify({ display_name: input.displayName }),
+          },
+        )
+        return {
+          status: answer.status,
+          problemType:
+            answer.status >= 400 ? problemTypeOf(answer.body) : '',
+          bodyEmpty: answer.body === '',
+        }
       },
       async writeTenantSetting(
         input: TenantSettingWriteInput,
