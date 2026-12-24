@@ -286,7 +286,7 @@ var accountCreateOperation = speedhttp.NewOperation[accountCreateInput, AuthnAdm
 	http.MethodPost,
 	pathAccounts,
 	"Create an account",
-	"Creates a user or a service account. A user account must name the username it is opened with, because an account is created with a login name; a missing or unusable username is 400. A service account signs in with a service secret, so it is not held to that rule. An email address or phone number is written with the way the administrator may state (admin or import-unverified), never with a proof of ownership. Creating a service account additionally needs the client.manage action. The mandatory audit row is written before the account row.",
+	"Creates a user or a service account. A user account must name the username it is opened with, because an account is created with a login name; a missing or unusable username is 400. A service account signs in with a service secret and may carry a username; an email address, phone number, password or mfa_required is refused 400 and writes no account, identifier or contact row. An email address or phone number is written with the way the administrator may state (admin or import-unverified), never with a proof of ownership. Creating a service account additionally needs the client.manage action. The mandatory audit row is written before the account row, and a refused creation still leaves that row and a failed audit row.",
 	&speedhttp.RequestBody{
 		MediaType:   "application/json",
 		Description: "The account to create. kind is required, and a user account also names the username it is opened with; email and phone are optional and each carries a verification channel in email_verified_via and phone_verified_via.",
@@ -294,7 +294,7 @@ var accountCreateOperation = speedhttp.NewOperation[accountCreateInput, AuthnAdm
 		Name:        "AuthnAdminAccountCreate",
 	},
 	speedhttp.Failures(commonFailures(),
-		problemResponse(http.StatusBadRequest, mount.CodeBadRequest, "The body could not be read, an argument is invalid, or the username cannot be normalized"),
+		problemResponse(http.StatusBadRequest, mount.CodeBadRequest, "The body could not be read, an argument is invalid (including an email address, phone number, password or mfa_required on a service account), or the username cannot be normalized"),
 		problemResponse(http.StatusBadRequest, mount.CodeUsernameReserved, "The username is one the system keeps for itself"),
 		problemResponse(http.StatusBadRequest, mount.CodeUsernameInvalid, "The username does not normalize"),
 		speedhttp.ProblemResponse(http.StatusForbidden, "The caller is impersonating or may not create accounts"),
@@ -391,7 +391,7 @@ var identifierAddOperation = speedhttp.NewReplyOperation[identifierAddInput](
 	http.MethodPost,
 	pathIdentities,
 	"Add an identifier to an account",
-	"Adds a login name (username) or an email address to the account. The identifier is recorded as administrator-asserted (verified_via admin), which is not evidence of ownership, so it does not by itself justify automatic linking or merging. An identifier the account already holds keeps a proof it already has, so a proved address is not lowered to an assertion. A phone number is refused here: it is added or changed only through an SMS code. Requires account.update.",
+	"Adds a login name (username) or an email address to the account. The identifier is recorded as administrator-asserted (verified_via admin), which is not evidence of ownership, so it does not by itself justify automatic linking or merging. An identifier the account already holds keeps a proof it already has, so a proved address is not lowered to an assertion. A phone number is refused here: it is added or changed only through an SMS code. A service account holds no login, so a service account target is refused 409 service-account-no-login before the audit and the write, and changes nothing. Requires account.update.",
 	&speedhttp.RequestBody{
 		MediaType:   "application/json",
 		Description: "The identifier to add. kind is username or email and value is its text; the value is normalized before it is stored, so a username is lower-cased and an email address is trimmed and lower-cased.",
@@ -404,7 +404,11 @@ var identifierAddOperation = speedhttp.NewReplyOperation[identifierAddInput](
 		speedhttp.ProblemResponse(http.StatusForbidden, "The caller is impersonating or may not add the identifier"),
 		problemResponse(http.StatusUnsupportedMediaType, mount.CodeUnsupportedMediaType, "The request body is not application/json"),
 		speedhttp.Response{Status: http.StatusNotFound, Description: "No such account"},
-		speedhttp.ProblemResponse(http.StatusConflict, "The identifier is bound elsewhere (conflict), or the email address is reserved by another account (email-taken)"),
+		speedhttp.ProblemResponse(http.StatusConflict,
+			"The identifier is bound elsewhere (conflict), the email address is reserved by another "+
+				"account (email-taken), or the target is a service account, which holds no login "+
+				"(service-account-no-login); the service-account refusal comes before the audit and the "+
+				"write and changes nothing"),
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
 		speedhttp.Response{Status: http.StatusNoContent, Description: "The identifier was added"},
 	),
@@ -415,15 +419,18 @@ var identifierRemoveOperation = speedhttp.NewReplyOperation[identifierRemoveInpu
 	http.MethodDelete,
 	pathIdentity,
 	"Remove an identifier from an account",
-	"Removes the identifier named by its own identifier (the identifier row's id, not its value) from the account. Removing an identifier the account does not hold succeeds without changing anything. A username cannot be removed: that removal is a 409 username-immutable and changes nothing, and this refusal comes before the others. An account that holds no username cannot lose its last chosen email address: that removal is a 409 login-identifier-required and changes nothing. A removal that would leave the account with no usable way to sign in beside a passkey is a 409 last-login-method and changes nothing. Requires account.update.",
+	"Removes the identifier named by its own identifier (the identifier row's id, not its value) from the account. Removing an identifier the account does not hold succeeds without changing anything. A service account target is refused 409 service-account-no-login before the audit and the write, and changes nothing. A username cannot be removed: that removal is a 409 username-immutable and changes nothing; it is answered before the login-identifier-required and last-login-method refusals. An account that holds no username cannot lose its last chosen email address: that removal is a 409 login-identifier-required and changes nothing. A removal that would leave the account with no usable way to sign in beside a passkey is a 409 last-login-method and changes nothing. Requires account.update.",
 	nil,
 	speedhttp.Failures(commonFailures(),
 		speedhttp.ProblemResponse(http.StatusForbidden, "The caller is impersonating or may not remove the identifier"),
 		speedhttp.Response{Status: http.StatusNotFound, Description: "No such account; an identifier the account does not hold is already unbound and answers 204"},
-		problemResponse(http.StatusConflict, mount.CodeUsernameImmutable,
-			"A username stays with its account for the account's whole life and cannot be removed"),
-		problemResponse(http.StatusConflict, mount.CodeLastLoginMethod,
-			"The removal would leave an account without a username with no login name (login-identifier-required), or leave the account with no way to sign in other than a passkey (last-login-method)"),
+		speedhttp.ProblemResponse(http.StatusConflict,
+			"The target is a service account, which holds no login (service-account-no-login), a username "+
+				"stays with its account for the account's whole life and cannot be removed (username-immutable), "+
+				"or the removal would leave an account without a username with no login name "+
+				"(login-identifier-required), or leave the account with no way to sign in other than a passkey "+
+				"(last-login-method); the service-account refusal comes before the audit and the write and "+
+				"changes nothing"),
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
 		speedhttp.Response{Status: http.StatusNoContent, Description: "The identifier was removed"},
 	),
@@ -434,7 +441,7 @@ var passwordResetOperation = speedhttp.NewReplyOperation[passwordResetInput](
 	http.MethodPost,
 	pathPassword,
 	"Reset an account's password",
-	"Sets a temporary password that the account must change at its next sign-in, then revokes every session of the account. The revocation runs after the password write, so its failure is logged and does not undo the reset. The password is never echoed, logged or audited. An account with no username or email address has nothing to log in with, so setting a password is a 409 login-identifier-required. Requires account.update, a fresh local non-SMS multi-factor authentication and a seasoned factor of the caller's own; a caller without one gets 403 factor-not-seasoned.",
+	"Sets a temporary password that the account must change at its next sign-in, then revokes every session of the account. The revocation runs after the password write, so its failure is logged and does not undo the reset. The password is never echoed, logged or audited. An account with no username or email address has nothing to log in with, so setting a password is a 409 login-identifier-required. A service account holds no login, so a service account target is refused 409 service-account-no-login before the audit and the write, and changes nothing. Requires account.update, a fresh local non-SMS multi-factor authentication and a seasoned factor of the caller's own; a caller without one gets 403 factor-not-seasoned.",
 	&speedhttp.RequestBody{
 		MediaType:   "application/json",
 		Description: "The temporary password. It is written with must_change set, so the account must choose a new one at its next sign-in.",
@@ -447,8 +454,10 @@ var passwordResetOperation = speedhttp.NewReplyOperation[passwordResetInput](
 		speedhttp.ProblemResponse(http.StatusForbidden, "The caller is impersonating, may not reset the password, or has no seasoned non-SMS factor (factor-not-seasoned)"),
 		problemResponse(http.StatusUnsupportedMediaType, mount.CodeUnsupportedMediaType, "The request body is not application/json"),
 		speedhttp.Response{Status: http.StatusNotFound, Description: "No such account"},
-		problemResponse(http.StatusConflict, mount.CodeLoginIdentifierRequired,
-			"The account has no username or email address to log in with"),
+		speedhttp.ProblemResponse(http.StatusConflict,
+			"The account has no username or email address to log in with (login-identifier-required), or "+
+				"the target is a service account, which holds no login (service-account-no-login); the "+
+				"service-account refusal comes before the audit and the write and changes nothing"),
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
 		speedhttp.Response{Status: http.StatusNoContent, Description: "The password was set"},
 	),
@@ -474,7 +483,7 @@ var mfaFlagOperation = speedhttp.NewReplyOperation[mfaFlagInput](
 	http.MethodPost,
 	pathMFAFlag,
 	"Set whether an account must register a factor",
-	"Sets the account-level flag that requires the account to register a factor. Requires account.update.",
+	"Sets the account-level flag that requires the account to register a factor. A service account target is refused 409 service-account-no-login before the audit and the write, and changes nothing. Requires account.update.",
 	&speedhttp.RequestBody{
 		MediaType:   "application/json",
 		Description: "The flag to write; an absent required writes false.",
@@ -486,6 +495,9 @@ var mfaFlagOperation = speedhttp.NewReplyOperation[mfaFlagInput](
 		speedhttp.ProblemResponse(http.StatusForbidden, "The caller is impersonating or may not change the flag"),
 		problemResponse(http.StatusUnsupportedMediaType, mount.CodeUnsupportedMediaType, "The request body is not application/json"),
 		speedhttp.Response{Status: http.StatusNotFound, Description: "No such account"},
+		problemResponse(http.StatusConflict, mount.CodeServiceAccountNoLogin,
+			"The target is a service account, which holds no login (service-account-no-login); "+
+				"the refusal comes before the audit and the write and changes nothing"),
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
 		speedhttp.Response{Status: http.StatusNoContent, Description: "The flag was written"},
 	),
@@ -496,13 +508,17 @@ var mfaResetOperation = speedhttp.NewReplyOperation[accountIDInput](
 	http.MethodPost,
 	pathMFAReset,
 	"Remove an account's registered factors",
-	"Disables every factor registered on the account, sets the account's mfa_required flag so it must register a factor again, revokes every session of the account, and answers how many factors were removed. Requires mfa.reset, a fresh local non-SMS multi-factor authentication and a seasoned non-SMS factor of the caller's own; a caller without one gets 403 factor-not-seasoned. An account whose only way to log in is a factor is refused 409 last-login-method, because resetting it would leave the account with no way in; it must first be given a password, a phone number whose ownership was proved, or an external identity. A phone number an administrator stated does not count.",
+	"Disables every factor registered on the account, sets the account's mfa_required flag so it must register a factor again, revokes every session of the account, and answers how many factors were removed. Requires mfa.reset, a fresh local non-SMS multi-factor authentication and a seasoned non-SMS factor of the caller's own; a caller without one gets 403 factor-not-seasoned. A service account target is refused 409 service-account-no-login before the audit and the write, and changes nothing. An account whose only way to log in is a factor is refused 409 last-login-method, because resetting it would leave the account with no way in; it must first be given a password, a phone number whose ownership was proved, or an external identity. A phone number an administrator stated does not count.",
 	nil,
 	speedhttp.Failures(commonFailures(),
 		unauthorized("No usable credential, or a step-up is required"),
 		speedhttp.ProblemResponse(http.StatusForbidden, "The caller is impersonating, may not reset the factors, or has no seasoned non-SMS factor (factor-not-seasoned)"),
 		speedhttp.Response{Status: http.StatusNotFound, Description: "No such account"},
-		speedhttp.ProblemResponse(http.StatusConflict, "The account has no way to log in other than a factor, so resetting would lock it out (last-login-method)"),
+		speedhttp.ProblemResponse(http.StatusConflict,
+			"The account has no way to log in other than a factor, so resetting would lock it out "+
+				"(last-login-method), or the target is a service account, which holds no login "+
+				"(service-account-no-login); the service-account refusal comes before the audit and the "+
+				"write and changes nothing"),
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
 		jsonResponse(http.StatusOK, "The number of factors removed", removedType),
 	),

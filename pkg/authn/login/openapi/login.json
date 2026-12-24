@@ -1247,7 +1247,7 @@
     },
     "/auth/flows/authenticated": {
       "post": {
-        "description": "Starts a `link`, `step-up` or `enroll` flow on the identity the gateway authenticated and advances it to its first step. The flow is bound to the effective account and the caller's session: an impersonating identity starts it for the impersonated account and proves its own factors. A link and an enrollment require the fresh authentication the effective account's factors call for — a fresh local multi-factor when the account holds an active factor, a fresh first factor otherwise — and answer 401 insufficient_user_authentication with `WWW-Authenticate` when it does not hold. A step-up whose account holds at least one factor usable for this session starts at the second factor and answers the offered factors without calling the method. An account whose factors were all activated at or after the session authenticated starts at a first factor the body names, or at its password when the body names none or names one this deployment does not take in, and offers those factors as the second step; naming a password the account cannot prove is a 400 bad-request, and an account with no first factor to prove again is refused with 401 insufficient_user_authentication. An account with no factor starts at the first factor the body names. The delivery mode is not read from the body: it follows the kind of the request's session.",
+        "description": "Starts a `link`, `step-up` or `enroll` flow on the identity the gateway authenticated and advances it to its first step. The flow is bound to the effective account and the caller's session: an impersonating identity starts it for the impersonated account and proves its own factors. A link and an enrollment require the fresh authentication the effective account's factors call for — a fresh local multi-factor when the account holds an active factor, a fresh first factor otherwise — and answer 401 insufficient_user_authentication with `WWW-Authenticate` when it does not hold. A step-up whose account holds at least one factor usable for this session starts at the second factor and answers the offered factors without calling the method. An account whose factors were all activated at or after the session authenticated starts at a first factor the body names, or at its password when the body names none or names one this deployment does not take in, and offers those factors as the second step; naming a password the account cannot prove is a 400 bad-request, and an account with no first factor to prove again is refused with 401 insufficient_user_authentication. An account with no factor starts at the first factor the body names. The delivery mode is not read from the body: it follows the kind of the request's session. A service account caller is refused 403 account-unavailable for `link` and `enroll` before anything is written.",
         "operationId": "authn.login.startAuthenticated",
         "requestBody": {
           "content": {
@@ -1342,7 +1342,7 @@
                 }
               }
             },
-            "description": "The method or the account is unavailable, or a `purpose=link` flow is refused because the caller has an email address that is not proved (contact-required), or an SMS `purpose=enroll` flow is refused because the account has no proved phone (phone-required), or a human-verification proof is missing or invalid (human-verification-required)"
+            "description": "The method or the account is unavailable: a service account cannot link or enroll (account-unavailable), or a `purpose=link` flow is refused because the caller has an email address that is not proved (contact-required), or an SMS `purpose=enroll` flow is refused because the account has no proved phone (phone-required), or a human-verification proof is missing or invalid (human-verification-required)"
           },
           "409": {
             "content": {
@@ -1627,7 +1627,7 @@
                 }
               }
             },
-            "description": "A human-verification proof is missing or invalid (human-verification-required)"
+            "description": "A human-verification proof is missing or invalid (human-verification-required), or the caller's account is a service account and cannot use this route (account-unavailable)"
           },
           "409": {
             "content": {
@@ -1764,6 +1764,16 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The caller's account is a service account and cannot use this route (account-unavailable)"
+          },
           "409": {
             "content": {
               "application/problem+json": {
@@ -1836,7 +1846,7 @@
     },
     "/auth/identifiers/{id}": {
       "delete": {
-        "description": "Removes one login identifier the caller's account holds. The identifier must be the caller's own: one that does not exist and one that belongs to another account are answered identically as a 400 bad-request, so the route discloses nothing about what another account holds. The call requires the fresh authentication every change of what proves the account asks for. A username cannot be removed: that removal is a 409 username-immutable and changes nothing, and this refusal comes before the others. An account that holds no username cannot lose its last chosen email address: that removal is a 409 login-identifier-required and changes nothing. Removing a phone number is always allowed; a removal that would leave the account with no password, no proved phone number and no external identity is a 409 last-login-method and changes nothing. Unlike the routes that add a way in, this one does not revoke the caller's other sessions, and it publishes no event of its own: `authn.identifier.changed` is published by the account module on the removal.",
+        "description": "Removes one login identifier the caller's account holds. The identifier must be the caller's own: one that does not exist and one that belongs to another account are answered identically as a 400 bad-request, so the route discloses nothing about what another account holds. The call requires the fresh authentication every change of what proves the account asks for. A username cannot be removed: that removal is a 409 username-immutable and changes nothing; it is answered before the login-identifier-required and last-login-method refusals. An account that holds no username cannot lose its last chosen email address: that removal is a 409 login-identifier-required and changes nothing. Removing a phone number is always allowed; a removal that would leave the account with no password, no proved phone number and no external identity is a 409 last-login-method and changes nothing. Unlike the routes that add a way in, this one does not revoke the caller's other sessions, and it publishes no event of its own: `authn.identifier.changed` is published by the account module on the removal.",
         "operationId": "authn.login.removeIdentifier",
         "parameters": [
           {
@@ -1880,6 +1890,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The caller's account is a service account and cannot use this route (account-unavailable)"
           },
           "409": {
             "content": {
@@ -2003,6 +2023,16 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The caller's account is a service account and cannot use this route (account-unavailable)"
+          },
           "409": {
             "content": {
               "application/problem+json": {
@@ -2119,6 +2149,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The caller's account is a service account and cannot use this route (account-unavailable)"
           },
           "409": {
             "content": {
@@ -2258,6 +2298,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The caller's account is a service account and cannot use this route (account-unavailable)"
           },
           "409": {
             "content": {
@@ -2826,7 +2876,7 @@
                 }
               }
             },
-            "description": "A human-verification proof is missing or invalid (human-verification-required)"
+            "description": "A human-verification proof is missing or invalid (human-verification-required), or the caller's account is a service account and cannot use this route (account-unavailable)"
           },
           "413": {
             "content": {
@@ -2945,6 +2995,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The caller's account is a service account and cannot use this route (account-unavailable)"
           },
           "409": {
             "content": {

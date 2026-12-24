@@ -46,6 +46,7 @@
     "authn.phone_required": "请先添加并验证手机号，再启用短信两步验证。",
     "authn.refresh_token_invalid": "会话无法续期，请重新登录。",
     "authn.refresh_token_reused": "检测到凭证被重复使用，出于安全考虑已结束该会话，请重新登录。",
+    "authn.service_account_no_login": "服务账户不能登录，没有可管理的密码、登录标识或两步验证。请改选用户账户。",
     "authn.session_not_found": "会话不存在。",
     "authn.session_revoked": "该会话已被下线，请重新登录。",
     "authn.signup_closed": "本站未开放注册，请联系管理员获取账户。",

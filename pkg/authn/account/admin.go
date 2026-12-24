@@ -180,6 +180,16 @@ func (p *product) planCreate(in authn.CreateAccount) (creation, error) {
 	if !kind.Valid() {
 		return plan, invalid("the kind of account is not user or service")
 	}
+	if kind == authn.KindService {
+		switch {
+		case in.Email != "":
+			return plan, invalid("only a user account has an email address")
+		case in.Phone != "":
+			return plan, invalid("only a user account has a phone number")
+		case in.MFARequired:
+			return plan, invalid("only a user account requires multi-factor authentication")
+		}
+	}
 	via, err := eventVia(in.Via)
 	if err != nil {
 		return plan, err

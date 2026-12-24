@@ -148,6 +148,11 @@ func (r *routes) startAuthenticated(ctx context.Context, in startAuthenticatedIn
 		c.unauthorized(mount.CodeFlowInvalid)
 		return c.result()
 	}
+	if in.Purpose == authn.PurposeLink || in.Purpose == authn.PurposeEnroll {
+		if !r.refuseServiceAccount(c, id) {
+			return c.result()
+		}
+	}
 	requireMulti, ok := r.startRequirement(c, id, in.Purpose)
 	if !ok {
 		return c.result()
@@ -363,6 +368,19 @@ func (r *routes) accountHasPassword(ctx context.Context, account authn.AccountID
 		return false, fmt.Errorf("%w: %w", authn.ErrUnavailable, err)
 	}
 	return acct.Kind == authn.KindUser && acct.Status == authn.StatusActive && acct.PasswordSet, nil
+}
+
+func (r *routes) refuseServiceAccount(c *call, id authn.Identity) bool {
+	account, err := r.accounts.Get(c.ctx, id.Account())
+	if err != nil {
+		r.fail(c, err)
+		return false
+	}
+	if account.Kind == authn.KindService {
+		c.forbidden(mount.CodeAccountUnavailable)
+		return false
+	}
+	return true
 }
 
 func (r *routes) startRequirement(c *call, id authn.Identity, purpose string) (requireMulti, ok bool) {

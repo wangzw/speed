@@ -19,7 +19,7 @@ func TestRemovingAnIdentifierRemovesTheCallersOwn(t *testing.T) {
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("DELETE /identifiers/ident-2 = %d %s, want 204", w.Code, w.Body)
 	}
-	want := []string{"mfa.Factors acct-1", "accounts.Identifiers acct-1", "admin.RemoveIdentifier acct-1 ident-2"}
+	want := []string{"accounts.Get acct-1", "mfa.Factors acct-1", "accounts.Identifiers acct-1", "admin.RemoveIdentifier acct-1 ident-2"}
 	if got := h.log.all(); !slices.Equal(got, want) {
 		t.Fatalf("calls = %v, want %v", got, want)
 	}
@@ -87,7 +87,7 @@ func TestUnlinkingRotatesRevokesTheOthersAndPublishes(t *testing.T) {
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("DELETE /links/link-1 = %d %s, want 204", w.Code, w.Body)
 	}
-	want := []string{"mfa.Factors acct-1", "accounts.Externals acct-1", "admin.UnlinkExternal acct-1 link-1", "sessions.Rotate sess-1", "sessions.RevokeAccount self", "sessions.SetCookie"}
+	want := []string{"accounts.Get acct-1", "mfa.Factors acct-1", "accounts.Externals acct-1", "admin.UnlinkExternal acct-1 link-1", "sessions.Rotate sess-1", "sessions.RevokeAccount self", "sessions.SetCookie"}
 	if got := h.log.all(); !slices.Equal(got, want) {
 		t.Fatalf("calls = %v, want %v", got, want)
 	}

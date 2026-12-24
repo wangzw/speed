@@ -481,10 +481,10 @@ var (
 			"the account has no proved phone (phone-required), or a human-verification proof is missing "+
 			"or invalid (human-verification-required)")
 	signedInForbiddenAnswer = speedhttp.ProblemResponse(http.StatusForbidden,
-		"The method or the account is unavailable, or a `purpose=link` flow is refused because the "+
-			"caller has an email address that is not proved (contact-required), or an SMS `purpose=enroll` "+
-			"flow is refused because the account has no proved phone (phone-required), or a "+
-			"human-verification proof is missing or invalid (human-verification-required)")
+		"The method or the account is unavailable: a service account cannot link or enroll (account-unavailable), "+
+			"or a `purpose=link` flow is refused because the caller has an email address that is not proved "+
+			"(contact-required), or an SMS `purpose=enroll` flow is refused because the account has no proved "+
+			"phone (phone-required), or a human-verification proof is missing or invalid (human-verification-required)")
 	conflictAnswer = speedhttp.ProblemResponse(http.StatusConflict,
 		"The request conflicts with the account's state")
 	mediaTypeAnswer = capabilityProblem(http.StatusUnsupportedMediaType, mount.CodeUnsupportedMediaType,
@@ -610,7 +610,8 @@ var startAuthenticatedOperation = speedhttp.NewReplyOperation[startAuthenticated
 		"password the account cannot prove is a 400 bad-request, and an account with no first factor to prove "+
 		"again is refused with 401 insufficient_user_authentication. An account with no factor starts at the "+
 		"first factor the body names. The delivery mode is not read from the body: it follows the kind of the "+
-		"request's session.",
+		"request's session. A service account caller is refused 403 account-unavailable for `link` and `enroll` "+
+		"before anything is written.",
 	&speedhttp.RequestBody{
 		MediaType:   "application/json",
 		Description: "The request to start a link, step-up or enrollment flow: the purpose, the method and fields where the purpose takes them, how the flow token is carried, and the return target. The body must be `application/json`, is limited to 64 KiB, and refuses unknown members.",

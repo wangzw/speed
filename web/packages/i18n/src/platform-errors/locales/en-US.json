@@ -46,6 +46,7 @@
     "authn.phone_required": "Verify a phone number before adding an SMS second step.",
     "authn.refresh_token_invalid": "The session could not be renewed. Sign in again.",
     "authn.refresh_token_reused": "This session was ended for your security because its credential was used twice. Sign in again.",
+    "authn.service_account_no_login": "A service account cannot sign in, so it has no password, login identifiers or two-step verification to manage. Choose a user account instead.",
     "authn.session_not_found": "No such session.",
     "authn.session_revoked": "This session was signed out. Sign in again.",
     "authn.signup_closed": "Registration is closed on this site. Ask an administrator for an account.",

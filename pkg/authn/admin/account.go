@@ -416,7 +416,8 @@ func (m *product) handleIdentifierAdd(ctx context.Context, in identifierAddInput
 	if in.VerifiedVia != "" && in.VerifiedVia != authn.VerifiedViaAdmin {
 		return nil, m.bad()
 	}
-	if _, err = m.accounts.Get(ctx, accountID); err != nil {
+	account, err := m.accounts.Get(ctx, accountID)
+	if err != nil {
 		return m.replyFailure(ctx, "reading an object", err)
 	}
 	if err = m.gateSignup(ctx, id); err != nil {
@@ -426,6 +427,9 @@ func (m *product) handleIdentifierAdd(ctx context.Context, in identifierAddInput
 		Action: authn.ActionAccountUpdate, Actor: id,
 		Target: string(accountID), TargetAccount: string(accountID),
 	}); err != nil {
+		return nil, err
+	}
+	if err = refuseServiceAccount(account); err != nil {
 		return nil, err
 	}
 	actionID := newActionID()
@@ -446,28 +450,32 @@ func (m *product) handleIdentifierRemove(ctx context.Context, in identifierRemov
 	if err != nil {
 		return nil, err
 	}
-	if err := m.admit(id, platformDomain); err != nil {
+	if err = m.admit(id, platformDomain); err != nil {
 		return nil, err
 	}
 	accountID := authn.AccountID(in.ID)
-	if _, err := m.accounts.Get(ctx, accountID); err != nil {
+	account, err := m.accounts.Get(ctx, accountID)
+	if err != nil {
 		return m.replyFailure(ctx, "reading an object", err)
 	}
-	if err := m.gateSignup(ctx, id); err != nil {
+	if err = m.gateSignup(ctx, id); err != nil {
 		return nil, err
 	}
-	if err := m.asks(ctx, authn.Decision{
+	if err = m.asks(ctx, authn.Decision{
 		Action: authn.ActionAccountUpdate, Actor: id,
 		Target: string(accountID), TargetAccount: string(accountID),
 	}); err != nil {
 		return nil, err
 	}
+	if err = refuseServiceAccount(account); err != nil {
+		return nil, err
+	}
 	actionID := newActionID()
-	if err := m.auditRequired(ctx, mandatory(actionAccountUpdate, audit.AccountObject(string(accountID)),
+	if err = m.auditRequired(ctx, mandatory(actionAccountUpdate, audit.AccountObject(string(accountID)),
 		map[string]string{detailActionID: actionID, detailChange: "identifier-remove"})); err != nil {
 		return nil, err
 	}
-	if err := m.accountAdm.RemoveIdentifier(ctx, accountID, in.Identifier); err != nil {
+	if err = m.accountAdm.RemoveIdentifier(ctx, accountID, in.Identifier); err != nil {
 		m.auditBestEffort(ctx, failedAudit(actionAccountUpdate, audit.AccountObject(string(accountID)), actionID))
 		return m.replyFailure(ctx, "removing an identifier", err)
 	}

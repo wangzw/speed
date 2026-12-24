@@ -32,7 +32,7 @@ func TestAPasswordChangeSetsThenRotatesThenRevokesTheOthers(t *testing.T) {
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("PUT /password = %d %s, want 204", w.Code, w.Body)
 	}
-	want := []string{"mfa.Factors", "passwords.Set", "sessions.Rotate", "sessions.RevokeAccount", "sessions.SetCookie"}
+	want := []string{"accounts.Get", "mfa.Factors", "passwords.Set", "sessions.Rotate", "sessions.RevokeAccount", "sessions.SetCookie"}
 	if got := h.log.names(); !slices.Equal(got, want) {
 		t.Fatalf("calls = %v, want %v", got, want)
 	}
@@ -122,7 +122,7 @@ func TestAFailedPasswordWriteRevokesNothing(t *testing.T) {
 			if got := w.Header().Get("Retry-After"); got != c.retry {
 				t.Errorf("Retry-After = %q, want %q", got, c.retry)
 			}
-			want := []string{"mfa.Factors", "passwords.Set"}
+			want := []string{"accounts.Get", "mfa.Factors", "passwords.Set"}
 			if got := h.log.names(); !slices.Equal(got, want) {
 				t.Errorf("calls = %v, want %v: a failed write is followed by no session call", got, want)
 			}

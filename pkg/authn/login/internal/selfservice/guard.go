@@ -8,6 +8,7 @@ import (
 
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/mount"
 	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/log"
 )
@@ -132,6 +133,15 @@ func (r *routes) identify(c *call) (authn.Identity, bool) {
 	}
 	if id.Session() == "" {
 		c.unauthorized("")
+		return authn.Identity{}, false
+	}
+	account, err := r.deps.Accounts.Get(c.ctx, id.Account())
+	if err != nil {
+		r.fail(c, err)
+		return authn.Identity{}, false
+	}
+	if account.Kind == authn.KindService {
+		c.forbidden(mount.CodeAccountUnavailable)
 		return authn.Identity{}, false
 	}
 	return id, true

@@ -91,6 +91,9 @@ func (m *product) deleteFactor(ctx context.Context, in removeFactorInput, _ *spe
 	if !ok {
 		return nil, m.unauthorized()
 	}
+	if err := m.refuseServiceAccount(ctx, id); err != nil {
+		return nil, err
+	}
 	requirement := authn.FreshLocalMulti(m.settings.recentWindow())
 	if !id.Satisfies(requirement, m.clock.Now()) {
 		// The last factor cannot gate its own deletion: the reader may have lost it.
@@ -170,6 +173,9 @@ func (m *product) updateFactor(ctx context.Context, in updateFactorInput) (Authn
 	if !ok {
 		return AuthnMfaFactor{}, m.unauthorized()
 	}
+	if err := m.refuseServiceAccount(ctx, id); err != nil {
+		return AuthnMfaFactor{}, err
+	}
 	if in.ID == "" || len(in.ID) > maxFactorIDLen {
 		return AuthnMfaFactor{}, authnFailure(http.StatusBadRequest, mount.CodeBadRequest)
 	}
@@ -188,6 +194,17 @@ func (m *product) updateFactor(ctx context.Context, in updateFactorInput) (Authn
 		return AuthnMfaFactor{}, authnFailure(http.StatusNotFound, mount.CodeFactorNotFound)
 	}
 	return viewOf(rec), nil
+}
+
+func (m *product) refuseServiceAccount(ctx context.Context, id authn.Identity) error {
+	account, err := m.accounts.Get(ctx, id.Account())
+	if err != nil {
+		return m.answerError(id.Account(), err)
+	}
+	if account.Kind == authn.KindService {
+		return authnFailure(http.StatusForbidden, mount.CodeAccountUnavailable)
+	}
+	return nil
 }
 
 func (m *product) unauthorized() error {

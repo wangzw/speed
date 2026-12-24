@@ -133,7 +133,13 @@ func busyFailure(description string) speedhttp.Response {
 
 func humanRefused() speedhttp.Response {
 	return speedhttp.ProblemResponse(http.StatusForbidden,
-		"A human-verification proof is missing or invalid (human-verification-required)")
+		"A human-verification proof is missing or invalid (human-verification-required), "+
+			"or the caller's account is a service account and cannot use this route (account-unavailable)")
+}
+
+func accountUnavailable() speedhttp.Response {
+	return speedhttp.ProblemResponse(http.StatusForbidden,
+		"The caller's account is a service account and cannot use this route (account-unavailable)")
 }
 
 func mediaType() speedhttp.Response {
@@ -184,6 +190,7 @@ var passwordOperation = speedhttp.NewReplyOperation[changePasswordInput](
 		badRequest("The new password is outside the policy"),
 		bodyOverLimit,
 		unauthorized("No usable credential, or the current password did not hold"),
+		accountUnavailable(),
 		speedhttp.ProblemResponse(http.StatusConflict, "The request conflicts with the account's state"),
 		mediaType(),
 		tooMany(),
@@ -248,6 +255,7 @@ var verifyPhoneOperation = speedhttp.NewReplyOperation[verifyPhoneInput](
 		badRequest("The body could not be read, or the code is empty or longer than 32 bytes"),
 		bodyOverLimit,
 		unauthorized("No usable credential"),
+		accountUnavailable(),
 		speedhttp.ProblemResponse(http.StatusConflict, "The number belongs to another account"),
 		mediaType(),
 		tooMany(),
@@ -284,6 +292,7 @@ var updateIdentifierOperation = speedhttp.NewReplyOperation[updateIdentifierInpu
 		badRequest("The body could not be read, the identifier is not the caller's own, or the change is outside what the axes allow"),
 		bodyOverLimit,
 		unauthorized("No usable credential, or the freshness a change of what proves the account asks for"),
+		accountUnavailable(),
 		speedhttp.ProblemResponseOf(http.StatusConflict,
 			"The change would leave a password account with no login name (login-identifier-required), or leave the account with no way to sign in at all (last-login-method)", typePrefix+mount.CodeLoginIdentifierRequired),
 		mediaType(),
@@ -301,7 +310,8 @@ var removeIdentifierOperation = speedhttp.NewReplyOperation[identifierPathInput]
 		"that does not exist and one that belongs to another account are answered identically as a 400 "+
 		"bad-request, so the route discloses nothing about what another account holds. The call requires the "+
 		"fresh authentication every change of what proves the account asks for. A username cannot be removed: "+
-		"that removal is a 409 username-immutable and changes nothing, and this refusal comes before the others. "+
+		"that removal is a 409 username-immutable and changes nothing; it is answered before the "+
+		"login-identifier-required and last-login-method refusals. "+
 		"An account that holds no username cannot lose its last chosen email address: that removal is a 409 "+
 		"login-identifier-required and changes nothing. Removing a phone number is always allowed; a removal that "+
 		"would leave the account with no password, no proved phone number and no external identity is a 409 "+
@@ -313,6 +323,7 @@ var removeIdentifierOperation = speedhttp.NewReplyOperation[identifierPathInput]
 		{Status: http.StatusNoContent, Description: "The identifier was removed"},
 		speedhttp.ProblemResponse(http.StatusBadRequest, "The identifier cannot be removed"),
 		unauthorized("No usable credential"),
+		accountUnavailable(),
 		speedhttp.ProblemResponseOf(http.StatusConflict,
 			"A username stays with its account for the account's whole life and cannot be removed", typePrefix+mount.CodeUsernameImmutable),
 		speedhttp.ProblemResponseOf(http.StatusConflict,
@@ -386,6 +397,7 @@ var verifyIdentifierOperation = speedhttp.NewReplyOperation[verifyIdentifierInpu
 		badRequest("The body could not be read, or the code is empty or longer than 32 bytes"),
 		bodyOverLimit,
 		unauthorized("No usable credential, or no pending verification for this session"),
+		accountUnavailable(),
 		speedhttp.ProblemResponse(http.StatusConflict, "The address belongs to another account"),
 		mediaType(),
 		tooMany(),
@@ -412,6 +424,7 @@ var unlinkOperation = speedhttp.NewReplyOperation[linkPathInput](
 		{Status: http.StatusNoContent, Description: "The external identity was unbound"},
 		speedhttp.ProblemResponse(http.StatusBadRequest, "The binding cannot be removed"),
 		unauthorized("No usable credential"),
+		accountUnavailable(),
 		speedhttp.ProblemResponse(http.StatusConflict, "The binding is the account's last way in (last-login-method)"),
 		tooMany(),
 		unavailable("A dependency could not answer"),

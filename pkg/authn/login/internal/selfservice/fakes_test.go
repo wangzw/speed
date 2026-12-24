@@ -68,6 +68,7 @@ type fakeAccounts struct {
 	identifiers []authn.Identifier
 	externals   []authn.ExternalBinding
 	err         error
+	getErr      error
 
 	lookup    map[string]authn.AccountID
 	lookupErr error
@@ -76,6 +77,9 @@ type fakeAccounts struct {
 
 func (f *fakeAccounts) Get(_ context.Context, id authn.AccountID) (authn.Account, error) {
 	f.log.add("accounts.Get %s", id)
+	if f.getErr != nil {
+		return authn.Account{}, f.getErr
+	}
 	return f.account, f.err
 }
 

@@ -41,7 +41,7 @@ func TestChangingOnlyTheContactNeedsNoFreshAuthentication(t *testing.T) {
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("PUT /identifiers/ident-unproved = %d %s, want 204", w.Code, w.Body)
 	}
-	want := []string{"accounts.Identifiers acct-1", "admin.SetIdentifierFlags acct-1 ident-unproved"}
+	want := []string{"accounts.Get acct-1", "accounts.Identifiers acct-1", "admin.SetIdentifierFlags acct-1 ident-unproved"}
 	if got := h.log.all(); !slices.Equal(got, want) {
 		t.Fatalf("calls = %v, want %v", got, want)
 	}
@@ -65,7 +65,7 @@ func TestChoosingAnIdentifierAsASignInWayRotatesTheSession(t *testing.T) {
 		t.Fatalf("PUT /identifiers/ident-proved = %d %s, want 204", w.Code, w.Body)
 	}
 	want := []string{
-		"mfa.Factors acct-1", "accounts.Identifiers acct-1", "admin.SetIdentifierFlags acct-1 ident-proved",
+		"accounts.Get acct-1", "mfa.Factors acct-1", "accounts.Identifiers acct-1", "admin.SetIdentifierFlags acct-1 ident-proved",
 		"sessions.Rotate sess-1", "sessions.RevokeAccount self", "sessions.SetCookie",
 	}
 	if got := h.log.all(); !slices.Equal(got, want) {
@@ -117,7 +117,7 @@ func TestChoosingTheDefaultContactDoesNotRotateTheSession(t *testing.T) {
 		t.Fatalf("PUT /identifiers/ident-proved-two = %d %s, want 204", w.Code, w.Body)
 	}
 	want := []string{
-		"mfa.Factors acct-1", "accounts.Identifiers acct-1", "admin.SetDefaultContact acct-1 ident-proved-two",
+		"accounts.Get acct-1", "mfa.Factors acct-1", "accounts.Identifiers acct-1", "admin.SetDefaultContact acct-1 ident-proved-two",
 	}
 	if got := h.log.all(); !slices.Equal(got, want) {
 		t.Fatalf("calls = %v, want %v", got, want)

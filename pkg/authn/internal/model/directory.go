@@ -175,30 +175,33 @@ type IdentifierFlags struct {
 
 // CreateAccount is what creating an account takes. An email and a phone must
 // already be verified, so each carries the way it was; there is no row awaiting
-// verification. Password and PasswordHash are alternatives.
+// verification. Password and PasswordHash are alternatives. Kind service with an
+// Email, Phone, MFARequired, Password or PasswordHash returns ErrInvalidArgument
+// and writes no account, identifier or contact row.
 type CreateAccount struct {
 	ID AccountID // for an import only; empty generates one
-	// Kind is user or service.
+	// Kind is user or service. A service account takes no Email, Phone,
+	// MFARequired, Password or PasswordHash.
 	Kind AccountKind
 	// DisplayName is the display name the account starts with.
 	DisplayName string
 	// Username is the login name.
 	Username            string
 	UsernameVerifiedVia Verification // the way the username came about; the zero value is admin
-	Email               string       // must have been verified
+	Email               string       // must have been verified; a user account only
 	// EmailVerifiedVia is how the email address was proved.
 	EmailVerifiedVia Verification
-	Phone            string // must have been verified
+	Phone            string // must have been verified; a user account only
 	// PhoneVerifiedVia is how the phone number was proved.
 	PhoneVerifiedVia Verification
 	EmailFlags       IdentifierFlags // an import only: the source record's sign-in axis of Email; the address is a contact regardless
 	PhoneFlags       IdentifierFlags // an import only: the source record's sign-in axis of Phone; the number is a contact regardless
 	DefaultContact   bool            // an import only: the source record names Email its default contact; true only for a proved email
-	Password         string          // an alternative to PasswordHash
-	PasswordHash     string          // PHC or legacy form, for an import
+	Password         string          // an alternative to PasswordHash; a user account only
+	PasswordHash     string          // PHC or legacy form, for an import; a user account only
 	// MustChangePassword marks a credential that must be changed at first use.
 	MustChangePassword bool
-	// MFARequired asks the account to register a factor.
+	// MFARequired asks the account to register a factor; a user account only.
 	MFARequired bool
 	// Attributes is the initial host-writable attribute set.
 	Attributes map[string]string

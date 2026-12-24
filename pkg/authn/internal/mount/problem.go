@@ -50,6 +50,7 @@ const (
 	CodeConflict                       = "conflict"                         // 409
 	CodeAccountLastTenantAdmin         = "account-last-tenant-admin"        // 409
 	CodeAccountOrganizationOwner       = "account-organization-owner"       // 409
+	CodeServiceAccountNoLogin          = "service-account-no-login"         // 409
 	CodeLoginIdentifierRequired        = "login-identifier-required"        // 409
 	CodeDomainVerificationFailed       = "domain-verification-failed"       // 409
 	CodeLastLoginMethod                = "last-login-method"                // 409
@@ -98,6 +99,7 @@ var statusOf = map[string]int{
 	CodeConflict:                       http.StatusConflict,
 	CodeAccountLastTenantAdmin:         http.StatusConflict,
 	CodeAccountOrganizationOwner:       http.StatusConflict,
+	CodeServiceAccountNoLogin:          http.StatusConflict,
 	CodeLoginIdentifierRequired:        http.StatusConflict,
 	CodeDomainVerificationFailed:       http.StatusConflict,
 	CodeLastLoginMethod:                http.StatusConflict,

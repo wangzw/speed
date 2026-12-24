@@ -60,28 +60,32 @@ func (m *product) handleMFARequired(ctx context.Context, in mfaFlagInput, _ *spe
 	if err != nil {
 		return nil, err
 	}
-	if err := m.admit(id, platformDomain); err != nil {
+	if err = m.admit(id, platformDomain); err != nil {
 		return nil, err
 	}
 	accountID := authn.AccountID(in.ID)
-	if _, err := m.accounts.Get(ctx, accountID); err != nil {
+	account, err := m.accounts.Get(ctx, accountID)
+	if err != nil {
 		return m.replyFailure(ctx, "reading an object", err)
 	}
-	if err := m.gateSignup(ctx, id); err != nil {
+	if err = m.gateSignup(ctx, id); err != nil {
 		return nil, err
 	}
-	if err := m.asks(ctx, authn.Decision{
+	if err = m.asks(ctx, authn.Decision{
 		Action: authn.ActionAccountUpdate, Actor: id,
 		Target: string(accountID), TargetAccount: string(accountID),
 	}); err != nil {
 		return nil, err
 	}
+	if err = refuseServiceAccount(account); err != nil {
+		return nil, err
+	}
 	actionID := newActionID()
-	if err := m.auditRequired(ctx, mandatory(actionAccountUpdate, audit.AccountObject(string(accountID)),
+	if err = m.auditRequired(ctx, mandatory(actionAccountUpdate, audit.AccountObject(string(accountID)),
 		map[string]string{detailActionID: actionID, detailChange: "mfa-required"})); err != nil {
 		return nil, err
 	}
-	if err := m.accountAdm.SetMFARequired(ctx, accountID, in.Required); err != nil {
+	if err = m.accountAdm.SetMFARequired(ctx, accountID, in.Required); err != nil {
 		m.auditBestEffort(ctx, failedAudit(actionAccountUpdate, audit.AccountObject(string(accountID)), actionID))
 		return m.replyFailure(ctx, "changing the required flag", err)
 	}
@@ -97,7 +101,8 @@ func (m *product) handleMFAReset(ctx context.Context, in accountIDInput, _ *spee
 		return nil, err
 	}
 	accountID := authn.AccountID(in.ID)
-	if _, err = m.accounts.Get(ctx, accountID); err != nil {
+	account, err := m.accounts.Get(ctx, accountID)
+	if err != nil {
 		return m.replyFailure(ctx, "reading an object", err)
 	}
 	if err = m.gateSignup(ctx, id); err != nil {
@@ -110,6 +115,9 @@ func (m *product) handleMFAReset(ctx context.Context, in accountIDInput, _ *spee
 		return nil, err
 	}
 	if err = m.requireAdministrator(ctx, id); err != nil {
+		return nil, err
+	}
+	if err = refuseServiceAccount(account); err != nil {
 		return nil, err
 	}
 	actionID := newActionID()
@@ -146,7 +154,8 @@ func (m *product) handlePasswordReset(ctx context.Context, in passwordResetInput
 	if in.Password == "" {
 		return nil, m.bad()
 	}
-	if _, err = m.accounts.Get(ctx, accountID); err != nil {
+	account, err := m.accounts.Get(ctx, accountID)
+	if err != nil {
 		return m.replyFailure(ctx, "reading an object", err)
 	}
 	if err = m.gateSignup(ctx, id); err != nil {
@@ -159,6 +168,9 @@ func (m *product) handlePasswordReset(ctx context.Context, in passwordResetInput
 		return nil, err
 	}
 	if err = m.requireAdministrator(ctx, id); err != nil {
+		return nil, err
+	}
+	if err = refuseServiceAccount(account); err != nil {
 		return nil, err
 	}
 	actionID := newActionID()

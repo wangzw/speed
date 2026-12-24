@@ -2,6 +2,7 @@ package admin
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -10,6 +11,45 @@ import (
 	"github.com/vislake/speed/pkg/authn/internal/routefixture"
 	"github.com/vislake/speed/pkg/internal/routecontract"
 )
+
+// TestTheAccountWritesDeclareTheServiceAccountRefusal holds that the five admin account writes
+// declare the 409 service-account-no-login they answer.
+func TestTheAccountWritesDeclareTheServiceAccountRefusal(t *testing.T) {
+	var doc struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Description string `json:"description"`
+			} `json:"responses"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal(adminFragment, &doc); err != nil {
+		t.Fatalf("the fragment is not JSON: %v", err)
+	}
+	for _, c := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/auth/accounts/{id}/identifiers"},
+		{http.MethodDelete, "/auth/accounts/{id}/identifiers/{identifier}"},
+		{http.MethodPost, "/auth/accounts/{id}/password"},
+		{http.MethodPost, "/auth/accounts/{id}/mfa-required"},
+		{http.MethodPost, "/auth/accounts/{id}/mfa-reset"},
+	} {
+		op, ok := doc.Paths[c.path][strings.ToLower(c.method)]
+		if !ok {
+			t.Errorf("the fragment declares no %s %s", c.method, c.path)
+			continue
+		}
+		conflict, ok := op.Responses["409"]
+		if !ok {
+			t.Errorf("%s %s declares no 409", c.method, c.path)
+			continue
+		}
+		if !strings.Contains(conflict.Description, "service-account-no-login") {
+			t.Errorf("the 409 of %s %s reads %q, want it to name service-account-no-login", c.method, c.path, conflict.Description)
+		}
+	}
+}
 
 // TestTheResetsDeclareTheUnseasonedRefusal holds the fragment's 403 of the two reset operations.
 func TestTheResetsDeclareTheUnseasonedRefusal(t *testing.T) {

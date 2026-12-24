@@ -15,7 +15,7 @@ import (
 
 const idpProvider = "0198f0aa-0000-7000-8000-000000000001"
 
-var factorsOnly = []string{"mfa.Factors"}
+var factorsOnly = []string{"accounts.Get", "mfa.Factors"}
 
 type freshnessCase struct {
 	name     string

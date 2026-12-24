@@ -358,7 +358,7 @@ func TestACompletedVerificationBindsTheNumber(t *testing.T) {
 		t.Fatalf("POST /phone/verify = %d %s, want 204", w.Code, w.Body)
 	}
 	want := []string{
-		"kv.Get", "throttle.Check",
+		"accounts.Get", "kv.Get", "throttle.Check",
 		"accounts.Identifiers", "mfa.Factors",
 		"sms.Verify", "throttle.Succeed",
 		"admin.AddIdentifier", "kv.Delete",
@@ -460,7 +460,7 @@ func TestVerifyWithoutAMatchingRecordIsFlowInvalid(t *testing.T) {
 			if w.Code != http.StatusUnauthorized || problemType(t, w) != "flow-invalid" {
 				t.Fatalf("answer = %d %s, want 401 flow-invalid", w.Code, w.Body)
 			}
-			want := []string{"kv.Get"}
+			want := []string{"accounts.Get", "kv.Get"}
 			if got := h.log.names(); !slices.Equal(got, want) {
 				t.Errorf("calls = %v, want %v", got, want)
 			}

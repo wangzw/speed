@@ -47,11 +47,15 @@ type Accounts interface {
 // Decider first. A call made through this interface asks nobody: the host's
 // command is responsible for its own access control.
 type AccountAdmin interface {
-	// Create writes an enabled account. An email and a phone must already be
-	// verified, and the way each was comes in EmailVerifiedVia and
-	// PhoneVerifiedVia; there is no row awaiting verification. An email address
-	// also writes its contact reservation, verified now, in the same
-	// transaction. Password and PasswordHash are alternatives, the first checked
+	// Create writes an enabled account. Kind is user or service; a service
+	// account may carry a username, while with an email address, phone number,
+	// MFARequired, password or password hash it is ErrInvalidArgument, and no
+	// account, identifier or contact row is written. An email and a phone must
+	// already be verified, and
+	// the way each was comes in EmailVerifiedVia and PhoneVerifiedVia; there is
+	// no row awaiting verification. An email address also writes its contact
+	// reservation, verified now, in the same transaction. Password and
+	// PasswordHash are alternatives, the first checked
 	// against the password policy and the second a PHC or legacy hash for an
 	// import. An empty ID generates one; a given one is for an import. An
 	// identifier, a login name or a binding that breaks a uniqueness constraint

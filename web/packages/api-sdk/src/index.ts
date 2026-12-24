@@ -4045,7 +4045,7 @@ export function useAuthnMfaFactors<TData = Awaited<ReturnType<typeof authnMfaFac
 
 
 /**
- * Removes one factor of the caller's account: whatever the factor's kind keeps for it is removed, then its register row. After an active factor has been removed, the account's other sessions are ended first and the session that made the request is then rotated: the 204 carries that session's new cookie, and the token the request was made with no longer authenticates. A pending or disabled factor ends no session and rotates none, and a session store that fails after the factor is gone is reported as an outage. The call requires a fresh multi-factor authentication verified locally, so one merely declared by an identity provider does not satisfy it; the requirement is the effective account's and the proof is the caller's own, so an impersonating identity removes the impersonated account's factor. A factor that is not the caller's answers the same as one already gone, so the route never answers 404 and repeating a removal is idempotent: it finishes any session revocation and rotation an earlier attempt could not. When the account has mfa_required set, its last active factor cannot be removed.
+ * Removes one factor of the caller's account: whatever the factor's kind keeps for it is removed, then its register row. After an active factor has been removed, the account's other sessions are ended first and the session that made the request is then rotated: the 204 carries that session's new cookie, and the token the request was made with no longer authenticates. A pending or disabled factor ends no session and rotates none, and a session store that fails after the factor is gone is reported as an outage. The call requires a fresh multi-factor authentication verified locally, so one merely declared by an identity provider does not satisfy it; the requirement is the effective account's and the proof is the caller's own, so an impersonating identity removes the impersonated account's factor. A service account caller is refused 403 account-unavailable before anything is written. A factor that is not the caller's answers the same as one already gone, so the route never answers 404 and repeating a removal is idempotent: it finishes any session revocation and rotation an earlier attempt could not. When the account has mfa_required set, its last active factor cannot be removed.
  * @summary Remove one of the caller's own factors
  */
 export const authnMfaRemoveFactor = (
@@ -4108,7 +4108,7 @@ export const useAuthnMfaRemoveFactor = <TError = Problem,
     }
 
 /**
- * Writes the display label of one factor of the caller's account and answers the updated row, as `GET /auth/factors` shows it. The label is metadata, so the call asks for no freshness beyond the login session itself, and an impersonating identity renames the impersonated account's factor. The value is trimmed of surrounding whitespace and must be at most 64 characters with no control character; an empty value clears the name, and the module generates none. A factor that is not the caller's answers 404 with the problem type urn:speed:authn:factor-not-found, the same as one that is not there, so another account's identifier says nothing about whether it exists.
+ * Writes the display label of one factor of the caller's account and answers the updated row, as `GET /auth/factors` shows it. The label is metadata, so the call asks for no freshness beyond the login session itself, and an impersonating identity renames the impersonated account's factor. A service account caller is refused 403 account-unavailable before anything is written. The value is trimmed of surrounding whitespace and must be at most 64 characters with no control character; an empty value clears the name, and the module generates none. A factor that is not the caller's answers 404 with the problem type urn:speed:authn:factor-not-found, the same as one that is not there, so another account's identifier says nothing about whether it exists.
  * @summary Rename one of the caller's own factors
  */
 export const authnMfaUpdateFactor = (
@@ -4304,7 +4304,7 @@ export const useAuthnLoginAnswer = <TError = Problem,
     }
 
 /**
- * Starts a `link`, `step-up` or `enroll` flow on the identity the gateway authenticated and advances it to its first step. The flow is bound to the effective account and the caller's session: an impersonating identity starts it for the impersonated account and proves its own factors. A link and an enrollment require the fresh authentication the effective account's factors call for — a fresh local multi-factor when the account holds an active factor, a fresh first factor otherwise — and answer 401 insufficient_user_authentication with `WWW-Authenticate` when it does not hold. A step-up whose account holds at least one factor usable for this session starts at the second factor and answers the offered factors without calling the method. An account whose factors were all activated at or after the session authenticated starts at a first factor the body names, or at its password when the body names none or names one this deployment does not take in, and offers those factors as the second step; naming a password the account cannot prove is a 400 bad-request, and an account with no first factor to prove again is refused with 401 insufficient_user_authentication. An account with no factor starts at the first factor the body names. The delivery mode is not read from the body: it follows the kind of the request's session.
+ * Starts a `link`, `step-up` or `enroll` flow on the identity the gateway authenticated and advances it to its first step. The flow is bound to the effective account and the caller's session: an impersonating identity starts it for the impersonated account and proves its own factors. A link and an enrollment require the fresh authentication the effective account's factors call for — a fresh local multi-factor when the account holds an active factor, a fresh first factor otherwise — and answer 401 insufficient_user_authentication with `WWW-Authenticate` when it does not hold. A step-up whose account holds at least one factor usable for this session starts at the second factor and answers the offered factors without calling the method. An account whose factors were all activated at or after the session authenticated starts at a first factor the body names, or at its password when the body names none or names one this deployment does not take in, and offers those factors as the second step; naming a password the account cannot prove is a 400 bad-request, and an account with no first factor to prove again is refused with 401 insufficient_user_authentication. An account with no factor starts at the first factor the body names. The delivery mode is not read from the body: it follows the kind of the request's session. A service account caller is refused 403 account-unavailable for `link` and `enroll` before anything is written.
  * @summary Start a flow on the identity already signed in
  */
 export const authnLoginStartAuthenticated = (
@@ -4760,7 +4760,7 @@ export const useAuthnLoginVerifyIdentifier = <TError = Problem,
     }
 
 /**
- * Removes one login identifier the caller's account holds. The identifier must be the caller's own: one that does not exist and one that belongs to another account are answered identically as a 400 bad-request, so the route discloses nothing about what another account holds. The call requires the fresh authentication every change of what proves the account asks for. A username cannot be removed: that removal is a 409 username-immutable and changes nothing, and this refusal comes before the others. An account that holds no username cannot lose its last chosen email address: that removal is a 409 login-identifier-required and changes nothing. Removing a phone number is always allowed; a removal that would leave the account with no password, no proved phone number and no external identity is a 409 last-login-method and changes nothing. Unlike the routes that add a way in, this one does not revoke the caller's other sessions, and it publishes no event of its own: `authn.identifier.changed` is published by the account module on the removal.
+ * Removes one login identifier the caller's account holds. The identifier must be the caller's own: one that does not exist and one that belongs to another account are answered identically as a 400 bad-request, so the route discloses nothing about what another account holds. The call requires the fresh authentication every change of what proves the account asks for. A username cannot be removed: that removal is a 409 username-immutable and changes nothing; it is answered before the login-identifier-required and last-login-method refusals. An account that holds no username cannot lose its last chosen email address: that removal is a 409 login-identifier-required and changes nothing. Removing a phone number is always allowed; a removal that would leave the account with no password, no proved phone number and no external identity is a 409 last-login-method and changes nothing. Unlike the routes that add a way in, this one does not revoke the caller's other sessions, and it publishes no event of its own: `authn.identifier.changed` is published by the account module on the removal.
  * @summary Remove one of the caller's own identifiers
  */
 export const authnLoginRemoveIdentifier = (
@@ -8229,7 +8229,7 @@ export function useAuthnAdminAccountsList<TData = Awaited<ReturnType<typeof auth
 
 
 /**
- * Creates a user or a service account. A user account must name the username it is opened with, because an account is created with a login name; a missing or unusable username is 400. A service account signs in with a service secret, so it is not held to that rule. An email address or phone number is written with the way the administrator may state (admin or import-unverified), never with a proof of ownership. Creating a service account additionally needs the client.manage action. The mandatory audit row is written before the account row.
+ * Creates a user or a service account. A user account must name the username it is opened with, because an account is created with a login name; a missing or unusable username is 400. A service account signs in with a service secret and may carry a username; an email address, phone number, password or mfa_required is refused 400 and writes no account, identifier or contact row. An email address or phone number is written with the way the administrator may state (admin or import-unverified), never with a proof of ownership. Creating a service account additionally needs the client.manage action. The mandatory audit row is written before the account row, and a refused creation still leaves that row and a failed audit row.
  * @summary Create an account
  */
 export const authnAdminAccountsCreate = (
@@ -8563,7 +8563,7 @@ export function useAuthnAdminAccountsFactors<TData = Awaited<ReturnType<typeof a
 
 
 /**
- * Adds a login name (username) or an email address to the account. The identifier is recorded as administrator-asserted (verified_via admin), which is not evidence of ownership, so it does not by itself justify automatic linking or merging. An identifier the account already holds keeps a proof it already has, so a proved address is not lowered to an assertion. A phone number is refused here: it is added or changed only through an SMS code. Requires account.update.
+ * Adds a login name (username) or an email address to the account. The identifier is recorded as administrator-asserted (verified_via admin), which is not evidence of ownership, so it does not by itself justify automatic linking or merging. An identifier the account already holds keeps a proof it already has, so a proved address is not lowered to an assertion. A phone number is refused here: it is added or changed only through an SMS code. A service account holds no login, so a service account target is refused 409 service-account-no-login before the audit and the write, and changes nothing. Requires account.update.
  * @summary Add an identifier to an account
  */
 export const authnAdminAccountsAddIdentifier = (
@@ -8629,7 +8629,7 @@ export const useAuthnAdminAccountsAddIdentifier = <TError = Problem | void,
     }
 
 /**
- * Removes the identifier named by its own identifier (the identifier row's id, not its value) from the account. Removing an identifier the account does not hold succeeds without changing anything. A username cannot be removed: that removal is a 409 username-immutable and changes nothing, and this refusal comes before the others. An account that holds no username cannot lose its last chosen email address: that removal is a 409 login-identifier-required and changes nothing. A removal that would leave the account with no usable way to sign in beside a passkey is a 409 last-login-method and changes nothing. Requires account.update.
+ * Removes the identifier named by its own identifier (the identifier row's id, not its value) from the account. Removing an identifier the account does not hold succeeds without changing anything. A service account target is refused 409 service-account-no-login before the audit and the write, and changes nothing. A username cannot be removed: that removal is a 409 username-immutable and changes nothing; it is answered before the login-identifier-required and last-login-method refusals. An account that holds no username cannot lose its last chosen email address: that removal is a 409 login-identifier-required and changes nothing. A removal that would leave the account with no usable way to sign in beside a passkey is a 409 last-login-method and changes nothing. Requires account.update.
  * @summary Remove an identifier from an account
  */
 export const authnAdminAccountsRemoveIdentifier = (
@@ -8693,7 +8693,7 @@ export const useAuthnAdminAccountsRemoveIdentifier = <TError = Problem | void,
     }
 
 /**
- * Sets the account-level flag that requires the account to register a factor. Requires account.update.
+ * Sets the account-level flag that requires the account to register a factor. A service account target is refused 409 service-account-no-login before the audit and the write, and changes nothing. Requires account.update.
  * @summary Set whether an account must register a factor
  */
 export const authnAdminAccountsSetMFARequired = (
@@ -8759,7 +8759,7 @@ export const useAuthnAdminAccountsSetMFARequired = <TError = Problem | void,
     }
 
 /**
- * Disables every factor registered on the account, sets the account's mfa_required flag so it must register a factor again, revokes every session of the account, and answers how many factors were removed. Requires mfa.reset, a fresh local non-SMS multi-factor authentication and a seasoned non-SMS factor of the caller's own; a caller without one gets 403 factor-not-seasoned. An account whose only way to log in is a factor is refused 409 last-login-method, because resetting it would leave the account with no way in; it must first be given a password, a phone number whose ownership was proved, or an external identity. A phone number an administrator stated does not count.
+ * Disables every factor registered on the account, sets the account's mfa_required flag so it must register a factor again, revokes every session of the account, and answers how many factors were removed. Requires mfa.reset, a fresh local non-SMS multi-factor authentication and a seasoned non-SMS factor of the caller's own; a caller without one gets 403 factor-not-seasoned. A service account target is refused 409 service-account-no-login before the audit and the write, and changes nothing. An account whose only way to log in is a factor is refused 409 last-login-method, because resetting it would leave the account with no way in; it must first be given a password, a phone number whose ownership was proved, or an external identity. A phone number an administrator stated does not count.
  * @summary Remove an account's registered factors
  */
 export const authnAdminAccountsResetMFA = (
@@ -8822,7 +8822,7 @@ export const useAuthnAdminAccountsResetMFA = <TError = Problem | void,
     }
 
 /**
- * Sets a temporary password that the account must change at its next sign-in, then revokes every session of the account. The revocation runs after the password write, so its failure is logged and does not undo the reset. The password is never echoed, logged or audited. An account with no username or email address has nothing to log in with, so setting a password is a 409 login-identifier-required. Requires account.update, a fresh local non-SMS multi-factor authentication and a seasoned factor of the caller's own; a caller without one gets 403 factor-not-seasoned.
+ * Sets a temporary password that the account must change at its next sign-in, then revokes every session of the account. The revocation runs after the password write, so its failure is logged and does not undo the reset. The password is never echoed, logged or audited. An account with no username or email address has nothing to log in with, so setting a password is a 409 login-identifier-required. A service account holds no login, so a service account target is refused 409 service-account-no-login before the audit and the write, and changes nothing. Requires account.update, a fresh local non-SMS multi-factor authentication and a seasoned factor of the caller's own; a caller without one gets 403 factor-not-seasoned.
  * @summary Reset an account's password
  */
 export const authnAdminAccountsResetPassword = (

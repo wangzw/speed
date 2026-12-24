@@ -290,9 +290,13 @@ type fakeAccounts struct {
 	ident     map[authn.AccountID][]authn.Identifier
 	lookup    map[string]authn.AccountID
 	lookupErr map[string]error
+	getErr    error
 }
 
 func (a *fakeAccounts) Get(_ context.Context, id authn.AccountID) (authn.Account, error) {
+	if a.getErr != nil {
+		return authn.Account{}, a.getErr
+	}
 	if acct, ok := a.byID[id]; ok {
 		return acct, nil
 	}
@@ -673,6 +677,9 @@ func (r *rig) watchRequestContext(c *gin.Context) {
 func (r *rig) loginAsAuthenticated(account authn.AccountID, session authn.SessionID) {
 	r.t.Helper()
 	now := time.Now()
+	if _, present := r.accounts.byID[account]; !present {
+		r.accounts.byID[account] = authn.Account{ID: account, Kind: authn.KindUser, Status: authn.StatusActive}
+	}
 	r.m.As(
 		authntest.WithAccount(account),
 		authntest.WithSession(session),

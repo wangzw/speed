@@ -26,6 +26,14 @@ func authnFailure(status int, code string) error {
 	return speedhttp.Fault{Status: status, Type: typePrefix + code}
 }
 
+// Run this after the Decider and strength checks so a refused caller learns nothing of the account's kind.
+func refuseServiceAccount(account authn.Account) error {
+	if account.Kind == authn.KindService {
+		return authnFailure(http.StatusConflict, mount.CodeServiceAccountNoLogin)
+	}
+	return nil
+}
+
 func (m *product) caller(ctx context.Context) (authn.Identity, error) {
 	id, ok := authn.FromContext(ctx)
 	if !ok {
