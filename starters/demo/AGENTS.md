@@ -366,15 +366,17 @@ flows, and a baseline binary reads none of it.
 
 - **The output streams.** `factorseed` writes only its JSON line to standard
   output; its log records, the platform modules' records included, go through
-  the platform log module to standard error. Its narrow assembly registers only
+  the platform log module to standard error. Its narrow assembly registers
   config, the YAML format, the file source, `log`, `db.sqlite`, `authn.account`
-  and `provisioningtest`; it does not read the given configuration's `log`
-  section, and always writes text at info level to standard error. That
-  assembly makes `db.sqlite` report the demo's other migrations as
-  `unknown migrations` on every run; that report is expected and lands on
-  standard error. The harness parses standard output as exactly one JSON line
-  and prints a successful run's standard error into the run's output, prefixed
-  with the command's name and what it was seeding.
+  and `provisioningtest`, and before driving registers every module of the
+  demo's assembly that declares migrations, as a registration only; it does not
+  read the given configuration's `log` section, and always writes text at info
+  level to standard error. The command declares the demo's migrations, so
+  `db.sqlite` reports a migration as `unknown migrations` only when the demo
+  does not declare it, and that report lands on standard error. The harness
+  parses standard output as exactly one JSON line and prints a successful run's
+  standard error into the run's output, prefixed with the command's name and
+  what it was seeding.
 
 - **The proven contacts.** The operator's email and phone are proved through the
   product's own verification flows: the walkthrough reads the codes from the
@@ -561,6 +563,7 @@ value they were written with:
 | `server/modules/` | The slot for this product's business modules |
 | `server/treecheck/` | The checks that read files outside the module root: the committed contract artifacts, the frontend's prefix manifest, the deployment template and the entrypoint. The root Makefile's unit test legs always run this package; `make -C starters/demo test` caches it; the main package stays cacheable |
 | `server/internal/demotest/` | What the main package's cases and `treecheck` share: the child-process environment, the prefix ownership table, and building the demo program |
+| `server/internal/demomigrations/` | What the narrow assemblies register to declare the demo's migrations: `Declare` registers every module of the demo's assembly that declares migrations, as a registration only |
 | `server/testdata/` | One override document per deployment stack: the deltas from `server/defaults.go` |
 | `server/dist/` | The frontend build output, embedded by the Go program |
 | `server/dist-e2e/` | The end-to-end tier's own bundle, produced by `web/e2e/global-setup.ts` and embedded only by an e2e-tagged build |
@@ -1540,8 +1543,12 @@ Under every stack:
   `server/capabilities.go` is the compile-time ceiling named by `serve`. A
   module dropped from the ceiling is a capability no run can carry; a module
   added is one every build compiles in, which starts wherever its configuration
-  lets it. Shared topology goes in `server/defaults.go`, a deployment value in
-  `server/testdata/`.
+  lets it. Adding a platform module that declares migrations to `server/main.go`
+  or `server/capabilities.go` also adds its import to
+  `server/internal/demomigrations`, because the narrow assemblies register the
+  demo's migration declarations from the process registry; the package's
+  equal-to-the-demo test fails until it does. Shared topology goes in
+  `server/defaults.go`, a deployment value in `server/testdata/`.
 - **A new endpoint, guard or backend on an endpoint**: the endpoint is a
   constant in `server/host.go` and an entry under `http.endpoints` in the
   configuration; which modules guard it is the `Include` list of the command in
