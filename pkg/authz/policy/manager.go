@@ -425,7 +425,7 @@ func grantsHeld(ctx context.Context, tx *gorm.DB, tenant string, role authz.Role
 }
 
 func (p *product) PutBinding(ctx context.Context, b authz.Binding) error {
-	if err := p.checkBinding(ctx, b); err != nil {
+	if err := p.checkBinding(ctx, b, true); err != nil {
 		return err
 	}
 	changed := false
@@ -443,7 +443,7 @@ func (p *product) PutBinding(ctx context.Context, b authz.Binding) error {
 	return p.afterWrite(ctx)
 }
 
-func (p *product) checkBinding(ctx context.Context, b authz.Binding) error {
+func (p *product) checkBinding(ctx context.Context, b authz.Binding, checkAccountKind bool) error {
 	if err := requireTenant(b.Tenant); err != nil {
 		return err
 	}
@@ -454,7 +454,7 @@ func (p *product) checkBinding(ctx context.Context, b authz.Binding) error {
 	if err := refuseReservedRole(b.Tenant, b.Role); err != nil {
 		return err
 	}
-	return p.requirePlatformMember(ctx, b)
+	return p.requirePlatformMember(ctx, b, checkAccountKind)
 }
 
 func putBindingIn(ctx context.Context, tx *gorm.DB, b authz.Binding) (bool, error) {
@@ -555,21 +555,38 @@ func refuseReservedRole(tenant string, role authz.Role) error {
 		authz.ErrReservedRole, role, authz.PlatformDomain, tenant)
 }
 
-func (p *product) requirePlatformMember(ctx context.Context, b authz.Binding) error {
-	if b.Role != authz.PlatformAdminRole || b.Tenant != string(authz.PlatformDomain) {
+func (p *product) requirePlatformMember(ctx context.Context, b authz.Binding, checkAccountKind bool) error {
+	if b.Tenant != string(authz.PlatformDomain) {
 		return nil
 	}
+	if b.Role == authz.PlatformAdminRole {
+		return p.requireMembership(ctx, b.Tenant, b.Role, b.Account)
+	}
+	if !checkAccountKind || p.accounts == nil {
+		return nil
+	}
+	kind, known, err := p.accountKindOf(ctx, b.Account)
+	if err != nil {
+		return err
+	}
+	if !known || kind != authn.KindService {
+		return nil
+	}
+	return p.requireMembership(ctx, b.Tenant, b.Role, b.Account)
+}
+
+func (p *product) requireMembership(ctx context.Context, tenant string, role authz.Role, account string) error {
 	if p.membership == nil {
 		return fmt.Errorf("%w: the binding of tenant %q names the role %q",
-			authz.ErrMissingMembershipChecker, b.Tenant, b.Role)
+			authz.ErrMissingMembershipChecker, tenant, role)
 	}
-	member, err := p.membership.IsMember(ctx, b.Tenant, b.Account)
+	member, err := p.membership.IsMember(ctx, tenant, account)
 	if err != nil {
-		return fmt.Errorf("authz/policy: checking whether the account is a member of tenant %q: %w", b.Tenant, err)
+		return fmt.Errorf("authz/policy: checking whether the account is a member of tenant %q: %w", tenant, err)
 	}
 	if !member {
 		return fmt.Errorf("%w: the account is not an active member of tenant %q, so the role %q "+
-			"cannot be bound there", authz.ErrPlatformMembershipRequired, b.Tenant, b.Role)
+			"cannot be bound there", authz.ErrPlatformMembershipRequired, tenant, role)
 	}
 	return nil
 }

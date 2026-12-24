@@ -92,7 +92,7 @@ func (p *product) SeedGrantsTx(ctx context.Context, tx *gorm.DB, tenant string, 
 }
 
 func (p *product) PutBindingTx(ctx context.Context, tx *gorm.DB, b authz.Binding) (func(context.Context) error, error) {
-	if err := p.checkBinding(ctx, b); err != nil {
+	if err := p.checkBinding(ctx, b, false); err != nil {
 		return nil, err
 	}
 	changed, err := putBindingIn(ctx, crossingTx(ctx, tx), b)

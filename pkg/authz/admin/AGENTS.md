@@ -198,7 +198,9 @@ write that lands answers 204 and no body.
   platform domain, read through the required `authz.SubjectPermissions`; a read
   that fails is a 503, never a hidden set of controls.
 - **The refusal mapping is closed and fail-closed.** An unknown role, a tenant
-  mismatch and a platform membership the checker refuses are 400s; a builtin role,
+  mismatch, a platform membership the checker refuses and a service account
+  bound to a platform-domain role outside the `system` tenant (the policy
+  manager's `ErrPlatformMembershipRequired`) are 400s; a builtin role,
   the last user-account tenant administrator of a domain and a write on a
   deleted tenant are 409s; any other failure of the `Manager` or its store, an
   unreadable write guard,

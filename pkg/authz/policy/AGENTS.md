@@ -119,14 +119,19 @@ The API is the package's godoc and `pkg/authz`'s. Read the `Manager` and
   the event would announce a change that may still roll back. The capability is
   declared in this package rather than in `pkg/authz`, whose closure may hold
   neither gorm nor a subpackage of the directory; it is delivered exclusively
-  beside `Manager`, and the two share their checks and refusals.
+  beside `Manager`, and the two share their checks and refusals except that
+  `PutBindingTx` skips the service-account kind check of a platform-domain
+  binding because it runs inside the caller's transaction.
 - **No account read runs inside a transaction.** No read through the optional
   `authn.Accounts` runs inside a database transaction this module or its caller
   holds: a connection-scoped SQLite database holds one connection, and a read
   through another module's handle inside the transaction waits for that
   connection forever. `DeleteBinding` reads the kinds it needs after taking the
   tenant lock and before its write transaction opens; `CheckMembershipRemoval`
-  and `SoleTenantAdminTenant` run outside any transaction.
+  and `SoleTenantAdminTenant` run outside any transaction. `PutBindingTx` runs
+  inside its caller's transaction and skips the service-account
+  platform-binding kind check; its callers bind only user accounts or members of
+  the tenant being written.
 - **The store is read and written through the adapter's construction, not per
   call.** The `persist.Adapter` methods carry neither a context nor a tenant, so
   the adapter binds both once in `New`: the context a load runs under, marked
@@ -232,7 +237,14 @@ The API is the package's godoc and `pkg/authz`'s. Read the `Manager` and
   asks the optional `authz.MembershipChecker` about the account in the platform
   tenant and refuses with `authz.ErrMissingMembershipChecker` when the assembly
   supplied none, so the check fails closed; a checker that answers "not a
-  member" refuses with `authz.ErrPlatformMembershipRequired`. `DeleteBinding`
+  member" refuses with `authz.ErrPlatformMembershipRequired`. A binding in the
+  platform domain of any other role asks the optional `authn.Accounts` for the
+  account's kind: a `KindService` account must be an active member of the
+  platform tenant through the same checker, refusing with
+  `authz.ErrMissingMembershipChecker` or `authz.ErrPlatformMembershipRequired`;
+  a user account and an account the store does not know or whose identifier it
+  refuses pass the check, and with `authn.Accounts` absent the rule does not
+  refuse. `DeleteBinding`
   refuses removing the last `TenantAdminRole` binding held by a user account in
   a domain with `authz.ErrLastTenantAdmin`: when the account holds a
   `tenant-admin` binding it reads the target's kind and the kinds of the
@@ -252,6 +264,8 @@ The API is the package's godoc and `pkg/authz`'s. Read the `Manager` and
   `TestPutRoleRefusesThePlatformAdministratorRoleOutsideThePlatformDomain`,
   `TestPutBindingOfThePlatformAdministratorNeedsAMembershipChecker`,
   `TestPutBindingOfThePlatformAdministratorChecksMembership`,
+  `TestPlatformDomainBindingOfAServiceAccountRequiresTheSystemTenant`,
+  `TestPutBindingTxSkipsTheServiceAccountKindCheck`,
   `TestDeletingTheLastTenantAdministratorBindingIsRefused`,
   `TestTheLastTenantAdminCountsOnlyUserAccounts`,
   `TestADeleteBindingRefusesTheLastUserAdminWhenAServiceHolderIsAddedConcurrently`,
@@ -345,7 +359,8 @@ The API is the package's godoc and `pkg/authz`'s. Read the `Manager` and
   one with no bus relies on the configured refresh interval, one with no logger
   writes through the process default, and one with no account store counts every
   `tenant-admin` binding toward the last-administrator rule and reads no account
-  kind. The database is the one hard dependency; the engine, the
+  kind, so no platform-domain binding is refused by account kind. The database
+  is the one hard dependency; the engine, the
   subject-permission read, the catalog, the manager, the seeder and the
   reconciler are delivered exclusively, so a second provider of any of them
   fails the startup. The seeder and the reconciler are taken up by the host's

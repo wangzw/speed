@@ -47,13 +47,15 @@ var (
 	// tenant administrator held by a user account.
 	ErrLastTenantAdmin = errors.New("authz: the last tenant administrator binding held by a user account in a domain cannot be removed")
 
-	// ErrMissingMembershipChecker reports a write binding the platform
-	// administrator role while the assembly supplied no MembershipChecker.
-	ErrMissingMembershipChecker = errors.New("authz: no membership checker is assembled to bind the platform administrator role")
+	// ErrMissingMembershipChecker reports a platform-domain binding that needs
+	// a MembershipChecker while the assembly supplied none: the platform
+	// administrator role for any account, or any role for a service account.
+	ErrMissingMembershipChecker = errors.New("authz: no membership checker is assembled to verify a platform-domain binding")
 
-	// ErrPlatformMembershipRequired reports that the account a platform
-	// administrator binding names is not an active member of the platform
-	// tenant.
+	// ErrPlatformMembershipRequired reports a platform-domain binding naming an
+	// account that is not an active member of the platform tenant: a platform
+	// administrator binding for any account, or any role bound to a service
+	// account.
 	ErrPlatformMembershipRequired = errors.New("authz: the account is not an active member of the platform tenant")
 
 	// ErrPolicyUnavailable reports that the policy snapshot, its store or the
