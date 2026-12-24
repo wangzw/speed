@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -76,6 +77,49 @@ func TestTheOwnerTransferRequestRefusalIsAConflict(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A transfer whose target is a service account is a 409 with the owner-not-user
+// type on the platform and tenant request routes.
+func TestTheOwnerTransferRequestRefusesAServiceAccount(t *testing.T) {
+	t.Run("platform request", func(t *testing.T) {
+		r := newRig(t)
+		r.catalog.held = tenant.Tenant{ID: "t_acme", Name: "acme", Status: tenant.StatusActive}
+		r.catalog.found = true
+		r.organization.fail(fmt.Errorf("requesting the transfer: %w", tenant.ErrOwnerNotUser))
+
+		w := r.do(http.MethodPost, pathTenants+"/t_acme/owner/requests", map[string]any{"account": "acc-2"})
+		if w.Code != http.StatusConflict {
+			t.Fatalf("status = %d, want 409 (body %s)", w.Code, w.Body.String())
+		}
+		if got := problemOf(t, w); got.Type != typePrefix+ownerNotUserCode {
+			t.Errorf("problem type = %q, want %q", got.Type, typePrefix+ownerNotUserCode)
+		}
+		rows := r.audit.entries()
+		if len(rows) != 2 || rows[0].Outcome != outcomeSuccess || rows[1].Outcome != outcomeFailed {
+			t.Errorf("audit rows = %+v, want a success row and a linked failed row", rows)
+		}
+	})
+
+	t.Run("tenant request", func(t *testing.T) {
+		r := newRig(t)
+		r.guard.allow = false
+		r.catalog.held = tenant.Tenant{
+			ID: "t_acme", Name: "acme", Status: tenant.StatusActive,
+			OwnerAccount: authntest.DefaultAccount.String(),
+		}
+		r.catalog.found = true
+		r.organization.fail(fmt.Errorf("requesting the transfer: %w", tenant.ErrOwnerNotUser))
+
+		w := r.doInTenant(http.MethodPost, tenantPath(pathOwnerRequests, "t_acme"), "t_acme",
+			map[string]any{"account": "acc-2"})
+		if w.Code != http.StatusConflict {
+			t.Fatalf("status = %d, want 409 (body %s)", w.Code, w.Body.String())
+		}
+		if got := problemOf(t, w); got.Type != typePrefix+ownerNotUserCode {
+			t.Errorf("problem type = %q, want %q", got.Type, typePrefix+ownerNotUserCode)
+		}
+	})
 }
 
 // A request naming the current owner is a 400: the request would change

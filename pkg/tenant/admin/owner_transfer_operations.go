@@ -107,7 +107,8 @@ var requestTransferOperation = speedhttp.NewReplyOperation[requestTransferInput]
 			Description: "No tenant carries the name",
 		},
 		speedhttp.ProblemResponse(http.StatusConflict,
-			"The target is not an active member, the target's account is not active, the tenant is a tombstone, "+
+			"The target is not an active member, the target's account is not active, the target is a service "+
+				"account (urn:speed:tenant:owner-not-user), the tenant is a tombstone, "+
 				"the organization has no owner, or a request is already pending"),
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
 	},
@@ -198,7 +199,8 @@ var tenantRequestTransferOperation = speedhttp.NewReplyOperation[ownerRequestTra
 			Description: "No tenant carries the name, or the path tenant is not the tenant the request resolved to or is the platform domain",
 		},
 		speedhttp.ProblemResponse(http.StatusConflict,
-			"The target is not an active member, the target's account is not active, the tenant is a tombstone, "+
+			"The target is not an active member, the target's account is not active, the target is a service "+
+				"account (urn:speed:tenant:owner-not-user), the tenant is a tombstone, "+
 				"the organization has no owner, a request is already pending, or the caller stopped owning the organization"),
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
 	},
@@ -325,7 +327,8 @@ var myTransferConfirmOperation = speedhttp.NewReplyOperation[myTransferInput](
 		},
 		speedhttp.ProblemResponse(http.StatusConflict,
 			"The request is no longer pending or has expired, the requester no longer owns the organization, "+
-				"the organization was deleted, or the caller is no longer an active member"),
+				"the organization was deleted, the caller is no longer an active member, or the target is a "+
+				"service account (urn:speed:tenant:owner-not-user)"),
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
 	},
 )

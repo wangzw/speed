@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -131,6 +132,29 @@ func TestConfirmIsRegistrationGatedAndDeclineIsNot(t *testing.T) {
 			t.Fatalf("the target surface was called %+v, want one decline", calls)
 		}
 	})
+}
+
+// A confirmation whose target account is a service account is a 409 with the
+// owner-not-user type.
+func TestATargetConfirmationOfAServiceAccountIsRefused(t *testing.T) {
+	r := newRig(t)
+	r.catalog.held = tenant.Tenant{ID: "t_acme", Name: "acme", Status: tenant.StatusActive}
+	r.catalog.found = true
+	r.target.answer(requestForTarget(), true, nil, nil)
+	r.target.failAction(fmt.Errorf("confirming the transfer: %w", tenant.ErrOwnerNotUser))
+
+	path := pathMyConfirm[:len(pathMyConfirm)-len(":request/confirm")] + requestForTarget().ID + "/confirm"
+	w := r.do(http.MethodPost, path, nil)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409 (body %s)", w.Code, w.Body.String())
+	}
+	if got := problemOf(t, w); got.Type != typePrefix+ownerNotUserCode {
+		t.Errorf("problem type = %q, want %q", got.Type, typePrefix+ownerNotUserCode)
+	}
+	rows := r.audit.entries()
+	if len(rows) != 2 || rows[0].Outcome != outcomeSuccess || rows[1].Outcome != outcomeFailed {
+		t.Errorf("audit rows = %+v, want a success row and a linked failed row", rows)
+	}
 }
 
 // A confirmation the target surface refuses is a 409 with the capability's

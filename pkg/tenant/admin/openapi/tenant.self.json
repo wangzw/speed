@@ -263,7 +263,7 @@
                 }
               }
             },
-            "description": "The request is no longer pending or has expired, the requester no longer owns the organization, the organization was deleted, or the caller is no longer an active member"
+            "description": "The request is no longer pending or has expired, the requester no longer owns the organization, the organization was deleted, the caller is no longer an active member, or the target is a service account (urn:speed:tenant:owner-not-user)"
           },
           "503": {
             "content": {

@@ -268,9 +268,12 @@ key.
   they say something is not there or a dependency could not answer and not which
   refusal it was — while a 409 carries the capability's type prefix
   `urn:speed:tenant:`. A transfer whose target account is not active is a 409
-  (`tenant.ErrOwnerInactive`). The write guard's refusal is the capability's third code,
-  a 403 `urn:speed:tenant:protected`: the tenant exists and the host declares it
-  off-limits to a disable by the operator. `tenant.ErrTenantDisabled` and `tenant.ErrNoTenantInContext`
+  (`tenant.ErrOwnerInactive`), and one whose target is a service account is a
+  409 `urn:speed:tenant:owner-not-user` (`tenant.ErrOwnerNotUser`) on the
+  platform request, tenant request and target confirm routes. The write guard's
+  refusal is a fourth code, a 403 `urn:speed:tenant:protected`: the tenant
+  exists and the host declares it off-limits to a disable by the operator.
+  `tenant.ErrTenantDisabled` and `tenant.ErrNoTenantInContext`
   are not mapped: they are the resolution and scoping paths' sentinels, and no
   roster write reached from a management route answers them, so one that arrives
   here falls to the same 503 an unknown failure gets.

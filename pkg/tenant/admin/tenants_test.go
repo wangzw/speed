@@ -402,6 +402,20 @@ func TestTheFailureMappingIsClosed(t *testing.T) {
 		}
 	})
 
+	t.Run("transfer request", func(t *testing.T) {
+		r := newRig(t)
+		r.catalog.held = tenant.Tenant{ID: "t_acme", Name: "acme", Status: tenant.StatusActive}
+		r.catalog.found = true
+		r.organization.fail(errors.New("boom"))
+		w := r.do(http.MethodPost, pathTenants+"/t_acme/owner/requests", map[string]any{"account": "acc-2"})
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status = %d, want 503 (body %s)", w.Code, w.Body.String())
+		}
+		if !strings.Contains(r.logs.String(), "boom") {
+			t.Error("the cause of the 503 did not reach the log")
+		}
+	})
+
 	t.Run("list", func(t *testing.T) {
 		r := newRig(t)
 		r.catalog.fail(errors.New("store down"))

@@ -186,6 +186,11 @@ before writing a scoped model.
   or holding a value a later build does not know, has to read as not served. A
   change that puts the zero on the serving side inverts the direction a value
   nobody chose falls, and `scope_test.go` fails when it does.
+- **`ErrOwnerNotUser` reports an owner-transfer target that is not a user
+  account.** It sits beside the other owner-transfer sentinels in
+  `organization.go`; an organization cannot be transferred to a service
+  account, and `tenant.admin` maps the sentinel to 409
+  `urn:speed:tenant:owner-not-user`.
 - **`WriteGuard` and `Provisioner` are host seams, not capabilities.** The root
   package names them so a host can supply one per process and the management
   surface can require it; no module of this directory delivers either, and the

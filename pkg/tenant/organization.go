@@ -14,6 +14,10 @@ var ErrOwnerNotMember = errors.New("tenant: the new owner is not an active membe
 // an active account.
 var ErrOwnerInactive = errors.New("tenant: the new owner's account is not active")
 
+// ErrOwnerNotUser reports a transfer whose target is not a user account: a
+// service account cannot own an organization.
+var ErrOwnerNotUser = errors.New("tenant: the new owner is not a user account")
+
 // ErrOwnerChanged reports an organization write begun by an owner that no
 // longer owned the organization when the write reached its transaction.
 var ErrOwnerChanged = errors.New("tenant: the caller is no longer the owner of the organization")

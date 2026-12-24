@@ -656,7 +656,7 @@
                 }
               }
             },
-            "description": "The target is not an active member, the target's account is not active, the tenant is a tombstone, the organization has no owner, or a request is already pending"
+            "description": "The target is not an active member, the target's account is not active, the target is a service account (urn:speed:tenant:owner-not-user), the tenant is a tombstone, the organization has no owner, or a request is already pending"
           },
           "413": {
             "content": {

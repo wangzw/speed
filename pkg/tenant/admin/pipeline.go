@@ -23,10 +23,11 @@ import (
 )
 
 const (
-	typePrefix     = "urn:speed:tenant:"
-	badRequestCode = "bad-request"
-	conflictCode   = "conflict"
-	protectedCode  = "protected"
+	typePrefix       = "urn:speed:tenant:"
+	badRequestCode   = "bad-request"
+	conflictCode     = "conflict"
+	ownerNotUserCode = "owner-not-user"
+	protectedCode    = "protected"
 )
 
 func realmOf(c *gin.Context) string {
@@ -229,6 +230,8 @@ func (p *product) failureOf(op string, err error) error {
 		errors.Is(err, tenant.ErrNoOwner), errors.Is(err, tenant.ErrTransferAlreadyPending),
 		errors.Is(err, tenant.ErrTransferNotPending), errors.Is(err, tenant.ErrTransferExpired):
 		return speedhttp.Fault{Status: http.StatusConflict, Type: typePrefix + conflictCode}
+	case errors.Is(err, tenant.ErrOwnerNotUser):
+		return speedhttp.Fault{Status: http.StatusConflict, Type: typePrefix + ownerNotUserCode}
 	case errors.Is(err, tenant.ErrTransferTargetIsOwner):
 		return speedhttp.Fault{Status: http.StatusBadRequest, Type: typePrefix + badRequestCode}
 	case errors.Is(err, tenant.ErrInvalidTenant), errors.Is(err, tenant.ErrTransferNotFound),

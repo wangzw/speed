@@ -1037,7 +1037,7 @@ flowchart TD
 | 启动诊断：快照规模、状态分布与受守护的端点 | 已实现 | `pkg/tenant/catalog/roster.go` `load`；`pkg/tenant/resolve/resolve.go` `seal` |
 | 写保护与首任管理员建立的宿主接口（`WriteGuard`、`WriteOp`、`Provisioner`） | 已实现 | `pkg/tenant/protection.go` `WriteGuard`、`WriteOp`、`WriteDisable`、`WriteDelete`、`Provisioner` |
 | 哨兵错误 | 已实现 | `pkg/tenant/errors.go` |
-| 哨兵 `ErrOwnerNotUser` | 未实现 | |
+| 哨兵 `ErrOwnerNotUser` | 已实现 | `pkg/tenant/organization.go` `ErrOwnerNotUser` |
 
 模块内的性质由各自的包守住：隔离插件的分档判定在 `pkg/tenant/catalog/plugin_test.go` 里跑真实的 `*gorm.DB`，
 取法的登记窗口在 `pkg/tenant/resolve/extract_test.go` 里跑真实的登记与关窗，标识的取值域在 `pkg/tenant/catalog/roster_test.go`
