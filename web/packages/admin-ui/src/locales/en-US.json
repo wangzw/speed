@@ -1089,6 +1089,78 @@
       "confirmMessage": "Remove the login identifier \"{{identifier}}\" from this account. A username cannot be removed."
     }
   },
+  "serviceAccounts": {
+    "title": "Service accounts",
+    "listRegion": "Service accounts list",
+    "loading": "Loading service accounts",
+    "empty": {
+      "title": "No service accounts",
+      "description": "This organization has no service accounts yet."
+    },
+    "error": {
+      "title": "Service accounts could not be loaded",
+      "description": "This content didn't load. Try again shortly."
+    },
+    "retry": "Retry",
+    "createButton": "New",
+    "column": {
+      "displayName": "Display name",
+      "status": "Status",
+      "createdAt": "Created",
+      "actions": "Actions"
+    },
+    "manage": "Manage",
+    "manageAria": "Manage service account {{name}}",
+    "status": {
+      "active": "Active",
+      "disabled": "Disabled",
+      "other": "Unknown",
+      "title": "Status",
+      "submitActive": "Disable",
+      "submitDisabled": "Enable",
+      "disabledSaved": "Service account \"{{name}}\" disabled",
+      "enabledSaved": "Service account \"{{name}}\" enabled"
+    },
+    "create": {
+      "title": "New service account",
+      "displayNameLabel": "Display name",
+      "submit": "Create",
+      "submitUnavailable": "Enter a display name.",
+      "discardTitle": "Discard unsaved changes",
+      "discardMessage": "Closing the panel discards what you entered.",
+      "discardConfirm": "Discard",
+      "created": "Service account \"{{name}}\" created"
+    },
+    "detail": {
+      "identifierLabel": "Identifier",
+      "copyIdentifier": "Copy identifier",
+      "organizationLabel": "Owning organization",
+      "createdAtLabel": "Created",
+      "loading": "Loading service account details",
+      "retry": "Retry",
+      "error": {
+        "title": "Service account details could not be loaded",
+        "description": "This content didn't load. Try again shortly."
+      },
+      "closeAria": "Close the details panel for \"{{name}}\"",
+      "line": "{{label}}: {{value}}"
+    },
+    "name": {
+      "title": "Display name",
+      "label": "Display name",
+      "submit": "Save display name",
+      "unavailable": "The display name is empty or unchanged.",
+      "saved": "Display name saved for service account \"{{name}}\""
+    },
+    "delete": {
+      "title": "Delete service account",
+      "button": "Delete",
+      "confirmTitle": "Delete service account \"{{name}}\"?",
+      "message": "Deleting the service account removes its service secrets and role bindings together and cannot be undone.",
+      "confirmLabel": "Delete service account",
+      "saved": "Service account \"{{name}}\" deleted"
+    }
+  },
   "sessions": {
     "title": "Sessions",
     "section": {

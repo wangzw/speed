@@ -1,0 +1,1070 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { waitForCondition } from '@speed/test-utils/wait'
+import { act, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { CONFIRM_ARM_LOCKOUT_MS } from '@speed/ui-kit'
+import { attachSession } from '@speed/auth-core'
+import { ServiceAccountsPage } from './ServiceAccountsPage.js'
+import type {
+  AdminServiceAccount,
+  AdminSetServiceAccountStatusInput,
+  AdminPatchServiceAccountInput,
+} from './operations.js'
+import type { AdminBackend } from '../test-utils/operations.js'
+import {
+  createAdminOperations,
+  makeAdminBackend,
+  serviceAccountFixture,
+  serviceSecretFixture,
+} from '../test-utils/operations.js'
+import { renderWithProviders } from '../test-utils/render.js'
+import { OrganizationAdminProvider } from './OrganizationAdminProvider.js'
+import { organizationAdminRoutes } from './organization-routes.js'
+import {
+  AUTHENTICATED_SNAPSHOT,
+  createStepUpSession,
+} from '../test-utils/session.js'
+import { expectNoAxeViolations } from '../test-utils/axe.js'
+import { enableThemeExitDuration } from '../test-utils/motion.js'
+import {
+  CONFIRM_AGAIN_LABEL,
+  NEXT_PAGE_LABEL,
+  PANEL_CLOSE_LABEL,
+  UNKNOWN_TOTAL_LABEL,
+  fill,
+  stepUpRefusal,
+} from '../test-utils/accounts-page.js'
+import zhCN from './locales/zh-CN.json' with { type: 'json' }
+
+const ACCOUNT = serviceAccountFixture({
+  id: 'sa-1',
+  tenant: 'system',
+  display_name: 'Build agent',
+})
+
+function deferred<T>(): {
+  readonly promise: Promise<T>
+  readonly resolve: (value: T) => void
+  readonly reject: (reason: unknown) => void
+} {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((settle, fail) => {
+    resolve = settle
+    reject = fail
+  })
+  return { promise, resolve, reject }
+}
+
+interface Seeded {
+  readonly operations: ReturnType<typeof createAdminOperations>
+  readonly base: AdminBackend
+}
+
+async function seeded(
+  overrides: (base: AdminBackend) => Partial<AdminBackend> = () => ({}),
+  tenant?: string,
+): Promise<Seeded> {
+  const base = makeAdminBackend()
+  if (tenant === undefined) {
+    await base.createServiceAccount({ display_name: ACCOUNT.display_name })
+  } else {
+    await base.createTenantServiceAccount({
+      tenant,
+      display_name: ACCOUNT.display_name,
+    })
+  }
+  const backend = makeAdminBackend({ ...base, ...overrides(base) })
+  return { operations: createAdminOperations(backend), base }
+}
+
+async function openDetail(
+  user: ReturnType<typeof userEvent.setup>,
+  name = ACCOUNT.display_name,
+): Promise<HTMLElement> {
+  await user.click(
+    screen.getByRole('button', {
+      name: fill(zhCN.serviceAccounts.manageAria, { name }),
+    }),
+  )
+  return screen.findByRole('dialog', { name })
+}
+
+async function confirmTwice(
+  user: ReturnType<typeof userEvent.setup>,
+): Promise<void> {
+  const dialog = await screen.findByRole('dialog', {
+    name: fill(zhCN.serviceAccounts.delete.confirmTitle, {
+      name: ACCOUNT.display_name,
+    }),
+  })
+  await user.click(
+    within(dialog).getByRole('button', {
+      name: zhCN.serviceAccounts.delete.confirmLabel,
+    }),
+  )
+  await act(async () => {
+    await new Promise((resolve) =>
+      setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
+    )
+  })
+  await user.click(
+    within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
+  )
+}
+
+afterEach(() => {
+  attachSession(createStepUpSession(AUTHENTICATED_SNAPSHOT))
+})
+
+function watchSuccessDuringPanel(successText: string, panelName: string) {
+  let appeared = false
+  const check = () => {
+    const panel = screen.queryByRole('dialog', {
+      name: panelName,
+      hidden: true,
+    })
+    if (panel !== null && screen.queryByText(successText) !== null) {
+      appeared = true
+    }
+  }
+  const observer = new MutationObserver(check)
+  observer.observe(document.body, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+  })
+  check()
+  return { stop: () => observer.disconnect(), appeared: () => appeared }
+}
+
+describe('ServiceAccountsPage', () => {
+  it('platform mode renders no tenant selector and issues no roster or tenant read', async () => {
+    const listTenants = vi.fn(() => Promise.resolve([]))
+    const listServiceAccounts = vi.fn(() =>
+      Promise.resolve({ entries: [ACCOUNT], next_cursor: '' }),
+    )
+    const listTenantServiceAccounts = vi.fn(() =>
+      Promise.resolve({ entries: [], next_cursor: '' }),
+    )
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenants,
+        listServiceAccounts,
+        listTenantServiceAccounts,
+      }),
+    )
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    expect(await screen.findByText(ACCOUNT.display_name)).toBeInTheDocument()
+    expect(screen.queryByRole('combobox')).toBeNull()
+    expect(
+      screen.getByRole('button', { name: zhCN.common.refresh }),
+    ).toBeInTheDocument()
+    expect(listServiceAccounts).toHaveBeenCalled()
+    expect(listTenants).not.toHaveBeenCalled()
+    expect(listTenantServiceAccounts).not.toHaveBeenCalled()
+  })
+
+  it('tenant mode issues no platform read and renders no refresh action', async () => {
+    const listServiceAccounts = vi.fn(() =>
+      Promise.resolve({ entries: [], next_cursor: '' }),
+    )
+    const listTenantServiceAccounts = vi.fn(
+      (tenant: string) => {
+        void tenant
+        return Promise.resolve({
+          entries: [{ ...ACCOUNT, tenant: 'acme' }],
+          next_cursor: '',
+        })
+      },
+    )
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listServiceAccounts,
+        listTenantServiceAccounts,
+      }),
+    )
+    renderWithProviders(
+      <OrganizationAdminProvider
+        tenant="acme"
+        operations={operations}
+        hasFeature={() => true}
+        routes={organizationAdminRoutes}
+      >
+        <ServiceAccountsPage tenant="acme" />
+      </OrganizationAdminProvider>,
+      { operations },
+    )
+    expect(await screen.findByText(ACCOUNT.display_name)).toBeInTheDocument()
+    expect(screen.queryByRole('combobox')).toBeNull()
+    expect(
+      screen.queryByRole('button', { name: zhCN.common.refresh }),
+    ).toBeNull()
+    expect(listTenantServiceAccounts).toHaveBeenCalledWith('acme', {
+      limit: 100,
+    })
+    expect(listServiceAccounts).not.toHaveBeenCalled()
+  })
+
+  it('pages the list with TablePager and no total count', async () => {
+    const user = userEvent.setup()
+    const listServiceAccounts = vi.fn(
+      (query?: { readonly after?: string }) =>
+        Promise.resolve(
+          query?.after === undefined
+            ? {
+                entries: [serviceAccountFixture({ id: 'sa-1', display_name: 'Ada' })],
+                next_cursor: 'sa-1',
+              }
+            : {
+                entries: [
+                  serviceAccountFixture({ id: 'sa-2', display_name: 'Grace' }),
+                ],
+                next_cursor: '',
+              },
+        ),
+    )
+    const operations = createAdminOperations(
+      makeAdminBackend({ listServiceAccounts }),
+    )
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    expect(await screen.findByText('Ada')).toBeInTheDocument()
+    expect(
+      screen.getByText(fill(UNKNOWN_TOTAL_LABEL, { from: '1', to: '100' })),
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: NEXT_PAGE_LABEL }))
+    expect(await screen.findByText('Grace')).toBeInTheDocument()
+    expect(listServiceAccounts).toHaveBeenLastCalledWith({
+      limit: 100,
+      after: 'sa-1',
+    })
+  })
+
+  it('creates an account from a display name only and announces it under the list after exit', async () => {
+    enableThemeExitDuration()
+    const user = userEvent.setup()
+    const createdInputs: unknown[] = []
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listServiceAccounts: () =>
+          Promise.resolve({ entries: [], next_cursor: '' }),
+        createServiceAccount: async (input) => {
+          createdInputs.push(input)
+          return serviceAccountFixture({
+            id: 'sa-9',
+            display_name: input.display_name,
+          })
+        },
+      }),
+    )
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    expect(
+      await screen.findByText(zhCN.serviceAccounts.empty.title),
+    ).toBeInTheDocument()
+    await user.click(
+      screen.getByRole('button', { name: zhCN.serviceAccounts.createButton }),
+    )
+    const panel = await screen.findByRole('dialog', {
+      name: zhCN.serviceAccounts.create.title,
+    })
+    const submit = within(panel).getByRole('button', {
+      name: zhCN.serviceAccounts.create.submit,
+    })
+    expect(submit).toHaveAttribute('aria-disabled', 'true')
+    expect(submit).toHaveAccessibleDescription(
+      zhCN.serviceAccounts.create.submitUnavailable,
+    )
+    await user.click(submit)
+    await user.click(submit)
+    expect(createdInputs).toEqual([])
+
+    const field = within(panel).getByLabelText(
+      zhCN.serviceAccounts.create.displayNameLabel,
+    )
+    await user.type(field, '   ')
+    expect(submit).toHaveAttribute('aria-disabled', 'true')
+    await user.clear(field)
+    await user.type(field, 'Build agent')
+    expect(submit).not.toHaveAttribute('aria-disabled', 'true')
+    const success = fill(zhCN.serviceAccounts.create.created, {
+      name: 'Build agent',
+    })
+    const watcher = watchSuccessDuringPanel(
+      success,
+      zhCN.serviceAccounts.create.title,
+    )
+    await user.click(submit)
+    expect(
+      screen.getByRole('dialog', { name: zhCN.serviceAccounts.create.title }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(success)).toBeNull()
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', {
+          name: zhCN.serviceAccounts.create.title,
+        }),
+      ).toBeNull(),
+    )
+    watcher.stop()
+    expect(watcher.appeared()).toBe(false)
+    expect(createdInputs).toEqual([{ display_name: 'Build agent' }])
+    expect(await screen.findByText(success)).toBeInTheDocument()
+  })
+
+  it('guards the create panel against unsaved changes', async () => {
+    const user = userEvent.setup()
+    const createServiceAccount = vi.fn(() =>
+      Promise.resolve(serviceAccountFixture()),
+    )
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listServiceAccounts: () =>
+          Promise.resolve({ entries: [], next_cursor: '' }),
+        createServiceAccount,
+      }),
+    )
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(zhCN.serviceAccounts.empty.title)
+    await user.click(
+      screen.getByRole('button', { name: zhCN.serviceAccounts.createButton }),
+    )
+    let panel = await screen.findByRole('dialog', {
+      name: zhCN.serviceAccounts.create.title,
+    })
+    await user.type(
+      within(panel).getByLabelText(zhCN.serviceAccounts.create.displayNameLabel),
+      'Draft',
+    )
+    await user.click(
+      within(panel).getByRole('button', { name: PANEL_CLOSE_LABEL }),
+    )
+    const discard = await screen.findByRole('dialog', {
+      name: zhCN.serviceAccounts.create.discardTitle,
+    })
+    await user.click(
+      within(discard).getByRole('button', { name: zhCN.common.cancel }),
+    )
+    expect(panel).toBeInTheDocument()
+    expect(
+      within(panel).getByLabelText(zhCN.serviceAccounts.create.displayNameLabel),
+    ).toHaveValue('Draft')
+    await user.click(
+      within(panel).getByRole('button', { name: PANEL_CLOSE_LABEL }),
+    )
+    const discardAgain = await screen.findByRole('dialog', {
+      name: zhCN.serviceAccounts.create.discardTitle,
+    })
+    await user.click(
+      within(discardAgain).getByRole('button', {
+        name: zhCN.serviceAccounts.create.discardConfirm,
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', {
+          name: zhCN.serviceAccounts.create.title,
+        }),
+      ).toBeNull(),
+    )
+    expect(createServiceAccount).not.toHaveBeenCalled()
+
+    await user.click(
+      screen.getByRole('button', { name: zhCN.serviceAccounts.createButton }),
+    )
+    panel = await screen.findByRole('dialog', {
+      name: zhCN.serviceAccounts.create.title,
+    })
+    expect(
+      within(panel).getByLabelText(zhCN.serviceAccounts.create.displayNameLabel),
+    ).toHaveValue('')
+  })
+
+  it('shows the display name title, the copyable identifier and the owning organization', async () => {
+    const user = userEvent.setup()
+    const { operations } = await seeded()
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    expect(within(panel).getByRole('heading', { level: 2 })).toHaveTextContent(
+      ACCOUNT.display_name,
+    )
+    expect(within(panel).getAllByText('sa-1')).toHaveLength(1)
+    expect(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.detail.copyIdentifier,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByText(
+        fill(zhCN.serviceAccounts.detail.line, {
+          label: zhCN.serviceAccounts.detail.organizationLabel,
+          value: 'system',
+        }),
+      ),
+    ).toBeInTheDocument()
+    expect(within(panel).queryByText('sa-2')).toBeNull()
+  })
+
+  it('shows the current organization in tenant mode', async () => {
+    const user = userEvent.setup()
+    const { operations } = await seeded(() => ({}), 'acme')
+    renderWithProviders(
+      <OrganizationAdminProvider
+        tenant="acme"
+        operations={operations}
+        hasFeature={() => true}
+        routes={organizationAdminRoutes}
+      >
+        <ServiceAccountsPage tenant="acme" />
+      </OrganizationAdminProvider>,
+      { operations },
+    )
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    expect(
+      within(panel).getByText(
+        fill(zhCN.serviceAccounts.detail.line, {
+          label: zhCN.serviceAccounts.detail.organizationLabel,
+          value: 'acme',
+        }),
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('saves a changed display name only', async () => {
+    const user = userEvent.setup()
+    const patches: AdminPatchServiceAccountInput[] = []
+    const { operations } = await seeded((base) => ({
+      patchServiceAccount: (input) => {
+        patches.push(input)
+        return base.patchServiceAccount(input)
+      },
+    }))
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    const save = within(panel).getByRole('button', {
+      name: zhCN.serviceAccounts.name.submit,
+    })
+    expect(save).toHaveAttribute('aria-disabled', 'true')
+    expect(save).toHaveAccessibleDescription(
+      zhCN.serviceAccounts.name.unavailable,
+    )
+    const field = within(panel).getByLabelText(zhCN.serviceAccounts.name.label)
+    await user.clear(field)
+    await user.type(field, '   ')
+    expect(save).toHaveAttribute('aria-disabled', 'true')
+    await user.clear(field)
+    await user.type(field, 'Renamed agent')
+    expect(save).not.toHaveAttribute('aria-disabled', 'true')
+    await user.click(save)
+
+    await waitForCondition(() => {
+      expect(patches).toEqual([{ id: 'sa-1', display_name: 'Renamed agent' }])
+    })
+    expect(
+      await screen.findByText(
+        fill(zhCN.serviceAccounts.name.saved, { name: 'Renamed agent' }),
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('toggles the status and replays it once after a successful step-up', async () => {
+    const user = userEvent.setup()
+    const session = createStepUpSession()
+    const startFlow = vi.spyOn(session, 'startAuthenticatedFlow')
+    const calls: AdminSetServiceAccountStatusInput[] = []
+    let attempts = 0
+    const { operations } = await seeded((base) => ({
+      setServiceAccountStatus: (input) => {
+        calls.push(input)
+        attempts += 1
+        return attempts === 1
+          ? Promise.reject(stepUpRefusal())
+          : base.setServiceAccountStatus(input)
+      },
+    }))
+    renderWithProviders(<ServiceAccountsPage />, {
+      operations,
+      session,
+    })
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.status.submitActive,
+      }),
+    )
+    await waitForCondition(() => expect(calls).toHaveLength(2))
+    expect(calls).toEqual([
+      { id: 'sa-1', status: 'disabled' },
+      { id: 'sa-1', status: 'disabled' },
+    ])
+    expect(startFlow).toHaveBeenCalled()
+    expect(
+      await screen.findByRole('button', {
+        name: zhCN.serviceAccounts.status.submitDisabled,
+      }),
+    ).toBeInTheDocument()
+    expect(calls).toHaveLength(2)
+  })
+
+  it('does not replay a status write after the step-up dialog is cancelled', async () => {
+    const user = userEvent.setup()
+    const session = createStepUpSession()
+    const calls: AdminSetServiceAccountStatusInput[] = []
+    const { operations } = await seeded(() => ({
+      setServiceAccountStatus: (input) => {
+        calls.push(input)
+        return Promise.reject({
+          status: 401,
+          code: 'authn.sso_required',
+          message: 'sso',
+          auth: true,
+        })
+      },
+    }))
+    renderWithProviders(<ServiceAccountsPage />, {
+      operations,
+      session,
+    })
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.status.submitActive,
+      }),
+    )
+    expect(await screen.findByText(zhCN.stepUp.ssoRequired)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: zhCN.common.cancel }))
+    await waitFor(() =>
+      expect(screen.queryByText(zhCN.stepUp.ssoRequired)).toBeNull(),
+    )
+    expect(calls).toHaveLength(1)
+  })
+
+  it('deletes after a double confirmation and lands the success under the list after exit', async () => {
+    enableThemeExitDuration()
+    const user = userEvent.setup()
+    const calls: unknown[] = []
+    const { operations } = await seeded((base) => ({
+      deleteServiceAccount: (input) => {
+        calls.push(input)
+        return base.deleteServiceAccount(input)
+      },
+    }))
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.delete.button,
+      }),
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: fill(zhCN.serviceAccounts.delete.confirmTitle, {
+        name: ACCOUNT.display_name,
+      }),
+    })
+    expect(dialog).toHaveTextContent(zhCN.serviceAccounts.delete.message)
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: zhCN.serviceAccounts.delete.confirmLabel,
+      }),
+    )
+    expect(calls).toEqual([])
+    await act(async () => {
+      await new Promise((resolve) =>
+        setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
+      )
+    })
+    const success = fill(zhCN.serviceAccounts.delete.saved, {
+      name: ACCOUNT.display_name,
+    })
+    const watcher = watchSuccessDuringPanel(success, ACCOUNT.display_name)
+    await user.click(
+      within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
+    )
+    await waitForCondition(() => expect(calls).toEqual([{ id: 'sa-1' }]))
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: ACCOUNT.display_name }),
+      ).toBeNull(),
+    )
+    watcher.stop()
+    expect(watcher.appeared()).toBe(false)
+    expect(await screen.findByText(success)).toBeInTheDocument()
+  })
+
+  it('replays a step-up-refused delete once and closes the panel on success', async () => {
+    const user = userEvent.setup()
+    const session = createStepUpSession()
+    const startFlow = vi.spyOn(session, 'startAuthenticatedFlow')
+    const calls: unknown[] = []
+    let attempts = 0
+    const { operations } = await seeded((base) => ({
+      deleteServiceAccount: (input) => {
+        calls.push(input)
+        attempts += 1
+        return attempts === 1
+          ? Promise.reject(stepUpRefusal())
+          : base.deleteServiceAccount(input)
+      },
+    }))
+    renderWithProviders(<ServiceAccountsPage />, {
+      operations,
+      session,
+    })
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.delete.button,
+      }),
+    )
+    await confirmTwice(user)
+    await waitForCondition(() => expect(calls).toHaveLength(2))
+    expect(calls).toEqual([{ id: 'sa-1' }, { id: 'sa-1' }])
+    expect(startFlow).toHaveBeenCalled()
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: ACCOUNT.display_name }),
+      ).toBeNull(),
+    )
+  })
+
+  it('keeps the detail panel busy while any of its writes is in flight', async () => {
+    const user = userEvent.setup()
+    const pending = deferred<AdminServiceAccount>()
+    const { operations } = await seeded((base) => ({
+      patchServiceAccount: async (input) => {
+        await pending.promise
+        return base.patchServiceAccount(input)
+      },
+    }))
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    const field = within(panel).getByLabelText(zhCN.serviceAccounts.name.label)
+    await user.clear(field)
+    await user.type(field, 'Renamed')
+    await user.click(
+      within(panel).getByRole('button', { name: zhCN.serviceAccounts.name.submit }),
+    )
+    const close = within(panel).getByRole('button', {
+      name: fill(zhCN.serviceAccounts.detail.closeAria, {
+        name: ACCOUNT.display_name,
+      }),
+    })
+    await waitFor(() => expect(close).toHaveAttribute('aria-disabled', 'true'))
+    await user.click(close)
+    expect(panel).toBeInTheDocument()
+
+    await act(async () => {
+      pending.resolve(serviceAccountFixture({ display_name: 'Renamed' }))
+    })
+    await waitFor(() => expect(close).not.toHaveAttribute('aria-disabled'))
+  })
+
+  it('has no axe violations', async () => {
+    const { operations } = await seeded()
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    await expectNoAxeViolations()
+  })
+})
+
+describe('ServiceAccountsPage fix-round blocking cases', () => {
+  it('does not refetch the deleted account during the exit and keeps the panel title', async () => {
+    const user = userEvent.setup()
+    const getCalls: string[] = []
+    let deleted = false
+    const { operations } = await seeded((base) => ({
+      getServiceAccount: (id) => {
+        getCalls.push(id)
+        return deleted
+          ? Promise.reject({ status: 404, code: 'client.http.404' })
+          : base.getServiceAccount(id)
+      },
+      deleteServiceAccount: (input) => {
+        deleted = true
+        return base.deleteServiceAccount(input)
+      },
+    }))
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    const titleReads: string[] = []
+    const observer = new MutationObserver(() => {
+      titleReads.push(panel.querySelector('h2')?.textContent ?? '')
+    })
+    observer.observe(panel, { subtree: true, childList: true, characterData: true })
+
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.delete.button,
+      }),
+    )
+    await confirmTwice(user)
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: ACCOUNT.display_name }),
+      ).toBeNull(),
+    )
+    observer.disconnect()
+    expect(getCalls.filter((_, index) => index > 0)).toEqual([])
+    expect(titleReads).not.toContain('—')
+  })
+
+  it('updates the panel baseline from the patch response before the refetch settles', async () => {
+    const user = userEvent.setup()
+    const held = deferred<AdminServiceAccount>()
+    let reads = 0
+    const { operations } = await seeded((base) => ({
+      getServiceAccount: (id) => {
+        reads += 1
+        return reads === 1 ? base.getServiceAccount(id) : held.promise
+      },
+    }))
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    const field = within(panel).getByLabelText(zhCN.serviceAccounts.name.label)
+    await user.clear(field)
+    await user.type(field, 'Renamed')
+    const save = within(panel).getByRole('button', {
+      name: zhCN.serviceAccounts.name.submit,
+    })
+    await user.click(save)
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          fill(zhCN.serviceAccounts.name.saved, { name: 'Renamed' }),
+        ),
+      ).toBeInTheDocument(),
+    )
+    expect(save).toHaveAttribute('aria-disabled', 'true')
+    expect(reads).toBeGreaterThanOrEqual(2)
+    held.resolve({ ...ACCOUNT, display_name: 'Renamed' })
+  })
+
+  it('flips the status toggle from the status response before the refetch settles', async () => {
+    const user = userEvent.setup()
+    const held = deferred<AdminServiceAccount>()
+    let reads = 0
+    const { operations } = await seeded((base) => ({
+      getServiceAccount: (id) => {
+        reads += 1
+        return reads === 1 ? base.getServiceAccount(id) : held.promise
+      },
+    }))
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.status.submitActive,
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          fill(zhCN.serviceAccounts.status.disabledSaved, {
+            name: ACCOUNT.display_name,
+          }),
+        ),
+      ).toBeInTheDocument(),
+    )
+    expect(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.status.submitDisabled,
+      }),
+    ).toBeInTheDocument()
+    held.resolve({ ...ACCOUNT, status: 'disabled' })
+  })
+
+  it('does not close the panel for a landed delete while another write is still pending', async () => {
+    const user = userEvent.setup()
+    const statusWrite = deferred<AdminServiceAccount>()
+    const { operations } = await seeded((base) => ({
+      setServiceAccountStatus: () => statusWrite.promise,
+      deleteServiceAccount: (input) => base.deleteServiceAccount(input),
+    }))
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.status.submitActive,
+      }),
+    )
+    expect(
+      await within(panel).findByRole('progressbar'),
+    ).toBeInTheDocument()
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.delete.button,
+      }),
+    )
+    await confirmTwice(user)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+    expect(
+      screen.getByRole('dialog', { name: ACCOUNT.display_name }),
+    ).toBeInTheDocument()
+    await act(async () => {
+      statusWrite.resolve({ ...ACCOUNT, status: 'disabled' })
+    })
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: ACCOUNT.display_name }),
+      ).toBeNull(),
+    )
+  })
+
+})
+
+
+describe('ServiceAccountsPage fix-round test gaps', () => {
+  it('renders the not-found placeholder when the detail read answers 404', async () => {
+    const user = userEvent.setup()
+    const { operations } = await seeded(() => ({
+      getServiceAccount: () =>
+        Promise.reject({ status: 404, code: 'client.http.404' }),
+    }))
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    expect(
+      await within(panel).findByText(zhCN.detail.notFound.title),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByText(zhCN.detail.notFound.description),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps the detail panel busy for a status write in flight', async () => {
+    const user = userEvent.setup()
+    const pending = deferred<AdminServiceAccount>()
+    const { operations } = await seeded(() => ({
+      setServiceAccountStatus: () => pending.promise,
+    }))
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.status.submitActive,
+      }),
+    )
+    const close = within(panel).getByRole('button', {
+      name: fill(zhCN.serviceAccounts.detail.closeAria, {
+        name: ACCOUNT.display_name,
+      }),
+    })
+    await waitFor(() => expect(close).toHaveAttribute('aria-disabled', 'true'))
+    await user.click(close)
+    expect(panel).toBeInTheDocument()
+    await act(async () => {
+      pending.resolve({ ...ACCOUNT, status: 'disabled' })
+    })
+    await waitFor(() => expect(close).not.toHaveAttribute('aria-disabled'))
+  })
+
+  it('keeps the detail panel busy for a confirmed delete in flight', async () => {
+    const user = userEvent.setup()
+    const pending = deferred<void>()
+    const { operations } = await seeded(() => ({
+      deleteServiceAccount: () => pending.promise,
+    }))
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    const close = within(panel).getByRole('button', {
+      name: fill(zhCN.serviceAccounts.detail.closeAria, {
+        name: ACCOUNT.display_name,
+      }),
+    })
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.delete.button,
+      }),
+    )
+    await confirmTwice(user)
+    await waitFor(() => expect(close).toHaveAttribute('aria-disabled', 'true'))
+    await user.click(close)
+    expect(panel).toBeInTheDocument()
+    await act(async () => {
+      pending.resolve()
+    })
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: ACCOUNT.display_name }),
+      ).toBeNull(),
+    )
+  })
+
+  it('closes the detail panel after a delete and hands focus to the next row', async () => {
+    const user = userEvent.setup()
+    let rows = [
+      serviceAccountFixture({ id: 'sa-1', display_name: 'First agent' }),
+      serviceAccountFixture({ id: 'sa-2', display_name: 'Second agent' }),
+    ]
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listServiceAccounts: () =>
+          Promise.resolve({ entries: [...rows], next_cursor: '' }),
+        getServiceAccount: (id) =>
+          Promise.resolve(rows.find((row) => row.id === id) as AdminServiceAccount),
+        deleteServiceAccount: (input) => {
+          rows = rows.filter((row) => row.id !== input.id)
+          return Promise.resolve()
+        },
+      }),
+    )
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText('First agent')
+    await user.click(
+      screen.getByRole('button', {
+        name: fill(zhCN.serviceAccounts.manageAria, { name: 'First agent' }),
+      }),
+    )
+    const panel = await screen.findByRole('dialog', { name: 'First agent' })
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.delete.button,
+      }),
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: fill(zhCN.serviceAccounts.delete.confirmTitle, {
+        name: 'First agent',
+      }),
+    })
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: zhCN.serviceAccounts.delete.confirmLabel,
+      }),
+    )
+    await act(async () => {
+      await new Promise((resolve) =>
+        setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
+      )
+    })
+    await user.click(
+      within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
+    )
+    const next = await screen.findByRole('button', {
+      name: fill(zhCN.serviceAccounts.manageAria, { name: 'Second agent' }),
+    })
+    await waitFor(() => expect(next).toHaveFocus())
+  })
+
+  it('does not replay a delete after the step-up dialog is cancelled', async () => {
+    const user = userEvent.setup()
+    const session = createStepUpSession()
+    const calls: unknown[] = []
+    const { operations } = await seeded(() => ({
+      deleteServiceAccount: (input) => {
+        calls.push(input)
+        return Promise.reject({
+          status: 401,
+          code: 'authn.sso_required',
+          message: 'sso',
+          auth: true,
+        })
+      },
+    }))
+    renderWithProviders(<ServiceAccountsPage />, { operations, session })
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.delete.button,
+      }),
+    )
+    await confirmTwice(user)
+    expect(await screen.findByText(zhCN.stepUp.ssoRequired)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: zhCN.common.cancel }))
+    await waitFor(() =>
+      expect(screen.queryByText(zhCN.stepUp.ssoRequired)).toBeNull(),
+    )
+    expect(calls).toHaveLength(1)
+    expect(
+      screen.getByRole('dialog', { name: ACCOUNT.display_name }),
+    ).toBeInTheDocument()
+  })
+
+  it('has no axe violations with the create panel open', async () => {
+    const { operations } = await seeded()
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    const user = userEvent.setup()
+    await user.click(
+      screen.getByRole('button', { name: zhCN.serviceAccounts.createButton }),
+    )
+    await screen.findByRole('dialog', {
+      name: zhCN.serviceAccounts.create.title,
+    })
+    await expectNoAxeViolations()
+  })
+
+  it('has no axe violations with the detail panel open', async () => {
+    const user = userEvent.setup()
+    const { operations } = await seeded()
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    await openDetail(user)
+    expect(
+      await screen.findByRole('heading', {
+        name: zhCN.serviceAccounts.secrets.title,
+      }),
+    ).toBeInTheDocument()
+    await expectNoAxeViolations()
+  })
+})
+
+
+describe('ServiceAccountsPage create focus cycles', () => {
+  it('returns focus to the New button after each discarded create panel', async () => {
+    const user = userEvent.setup()
+    const { operations } = await seeded()
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    const create = screen.getByRole('button', {
+      name: zhCN.serviceAccounts.createButton,
+    })
+    for (let cycle = 0; cycle < 2; cycle += 1) {
+      await user.click(create)
+      const panel = await screen.findByRole('dialog', {
+        name: zhCN.serviceAccounts.create.title,
+      })
+      await user.type(
+        within(panel).getByLabelText(
+          zhCN.serviceAccounts.create.displayNameLabel,
+        ),
+        'Draft',
+      )
+      await user.click(
+        within(panel).getByRole('button', { name: PANEL_CLOSE_LABEL }),
+      )
+      const discard = await screen.findByRole('dialog', {
+        name: zhCN.serviceAccounts.create.discardTitle,
+      })
+      await user.click(
+        within(discard).getByRole('button', {
+          name: zhCN.serviceAccounts.create.discardConfirm,
+        }),
+      )
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('dialog', {
+            name: zhCN.serviceAccounts.create.title,
+          }),
+        ).toBeNull(),
+      )
+      await waitFor(() => expect(create).toHaveFocus())
+    }
+  })
+})
