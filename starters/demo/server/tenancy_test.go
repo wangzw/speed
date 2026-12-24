@@ -135,7 +135,7 @@ func TestTheIdentityReaderResolvesDisplayNamesAndActivity(t *testing.T) {
 	ctx := context.Background()
 	memberships := newFakeMemberships()
 	for account, active := range map[authn.AccountID]bool{
-		"acct-1": true, "acct-2": true, "acct-3": true, "acct-4": false,
+		"acct-1": true, "acct-2": true, "acct-3": true, "acct-4": false, "acct-5": true,
 	} {
 		if err := memberships.Put(ctx, authn.Membership{
 			Account: account, Tenant: "acme", Active: active, Source: "admin",
@@ -144,9 +144,10 @@ func TestTheIdentityReaderResolvesDisplayNamesAndActivity(t *testing.T) {
 		}
 	}
 	accounts := newFakeAccounts()
-	accounts.byID["acct-1"] = authn.Account{ID: "acct-1", Status: authn.StatusActive, DisplayName: "Alice"}
-	accounts.byID["acct-2"] = authn.Account{ID: "acct-2", Status: authn.StatusDisabled, DisplayName: "Bob"}
-	accounts.byID["acct-4"] = authn.Account{ID: "acct-4", Status: authn.StatusActive, DisplayName: "Carol"}
+	accounts.byID["acct-1"] = authn.Account{ID: "acct-1", Kind: authn.KindUser, Status: authn.StatusActive, DisplayName: "Alice"}
+	accounts.byID["acct-2"] = authn.Account{ID: "acct-2", Kind: authn.KindUser, Status: authn.StatusDisabled, DisplayName: "Bob"}
+	accounts.byID["acct-4"] = authn.Account{ID: "acct-4", Kind: authn.KindUser, Status: authn.StatusActive, DisplayName: "Carol"}
+	accounts.byID["acct-5"] = authn.Account{ID: "acct-5", Kind: authn.KindService, Status: authn.StatusActive, DisplayName: "Robot"}
 	accounts.identifiers["acct-1"] = []authn.Identifier{
 		{Kind: authn.IdentifierEmail, Value: "alice@example.com"},
 		{Kind: authn.IdentifierUsername, Value: "alice"},
@@ -161,16 +162,17 @@ func TestTheIdentityReaderResolvesDisplayNamesAndActivity(t *testing.T) {
 	product.accounts = accounts
 
 	got, err := product.Identities(ctx, "acme", []string{
-		"acct-1", "acct-2", "acct-3", "acct-4", "static.operator", "not an account id",
+		"acct-1", "acct-2", "acct-3", "acct-4", "acct-5", "static.operator", "not an account id",
 	})
 	if err != nil {
 		t.Fatalf("Identities: %v", err)
 	}
 	want := map[string]authz.AccountIdentity{
-		"acct-1":          {DisplayName: "Alice", Username: "alice", Active: true},
-		"acct-2":          {DisplayName: "Bob", Active: false},
-		"acct-4":          {DisplayName: "Carol", Username: "carol", Active: false},
-		"static.operator": {Active: true},
+		"acct-1":          {DisplayName: "Alice", Username: "alice", Active: true, Kind: "user"},
+		"acct-2":          {DisplayName: "Bob", Active: false, Kind: "user"},
+		"acct-4":          {DisplayName: "Carol", Username: "carol", Active: false, Kind: "user"},
+		"acct-5":          {DisplayName: "Robot", Active: true, Kind: "service"},
+		"static.operator": {Active: true, Kind: "user"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("Identities resolved %v, want %v", got, want)

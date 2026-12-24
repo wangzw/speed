@@ -645,4 +645,4 @@ flowchart TD
 | `demo.workload.bindings` 的项没有租户字段，`account` 取服务账户的账户标识 | 未实现 | |
 | 工作负载的服务端用例经服务账户的管理路由建立承接账户 | 未实现 | |
 | `management.access` 登记服务账户的租户管理路由组，路径租户核对覆盖它 | 未实现 | |
-| 示范宿主的 `AccountIdentityReader` 交出账户种类 | 未实现 | |
+| 示范宿主的 `AccountIdentityReader` 交出账户种类 | 已实现 | `starters/demo/server/tenancy.go` `(*tenancyProduct).Identities` |

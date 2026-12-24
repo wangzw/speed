@@ -158,7 +158,7 @@ func (p *tenancyProduct) Identities(ctx context.Context, tenantID string,
 			continue
 		}
 		if id.IsStatic() {
-			identities[account] = authz.AccountIdentity{Active: true}
+			identities[account] = authz.AccountIdentity{Active: true, Kind: string(authn.KindUser)}
 			continue
 		}
 		names = append(names, account)
@@ -191,6 +191,7 @@ func (p *tenancyProduct) Identities(ctx context.Context, tenantID string,
 			DisplayName: held.DisplayName,
 			Username:    usernameOf(identifiers[id]),
 			Active:      found && membership.Active && held.Status == authn.StatusActive,
+			Kind:        string(held.Kind),
 		}
 	}
 	return identities, nil
