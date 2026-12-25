@@ -298,7 +298,7 @@ func Snapshot(ctx context.Context, dsn, target string) error
 
 需要跨进程互斥的实现另有一项 `migration-lock-timeout`，默认 5 分钟，含义见迁移的应用一节；不需要互斥的实现不声明它。它必须为正：零或负的时限让等待只尝试一次，首次启动时除了拿到互斥的那个副本，其余都立即放弃，`Prepare` 因此拒绝它并点名该键。
 
-`slow-statement-threshold` 每个命名空间都声明，负值同样让 `Prepare` 拒绝并点名该键。它只决定哪些语句写成 `slow statement` 记录（见日志一节），`Open` 自建的连接沿用产物的值。
+`slow-statement-threshold` 每个命名空间都声明，负值同样让 `Prepare` 拒绝并点名该键。它只决定哪些语句写成 `slow statement` 记录（见日志一节），`Open` 自建的连接沿用产物的值。界按配置的值与实际耗时比较，不随构建方式换算：带竞态检测（`-race`）构建的二进制里，SQLite 的语句可能慢一个数量级以上，这样构建的装配在所在环境的配置里调高这一项，取多少由宿主定。
 
 把数据库文件留给一个进程的实现另有一项 `exclusive`，布尔值，默认 `false`：只有交出 `Spec.Exclusive` 的实现才声明它，目前是 SQLite；PostgreSQL 没有这一项，写在它的命名空间下会当作未声明的键拒绝。含义见迁移的应用一节末尾。
 

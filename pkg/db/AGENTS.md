@@ -304,7 +304,11 @@ The API is the package's godoc, the root package's and each subpackage's. Read
   of this logger is `slow-statement-threshold` (`SlowStatementThresholdKey`,
   default 200ms): a statement slower than it is a `slow statement` record, `0s`
   writes none, a negative value fails `Prepare`, and `Open`'s connections share
-  the product's value; it changes no other record. GORM's own
+  the product's value; it changes no other record. The threshold is compared
+  with elapsed time as configured and is never scaled by build mode: in a binary
+  built with `-race`, SQLite statements can run an order of magnitude slower or
+  more, and an assembly built that way raises the item in that environment's
+  configuration, at a value of the host's choosing. GORM's own
   messages, `gorm info`, `gorm warning` and `gorm error`, are GORM's text with
   its data formatted in, `detail`: the error text GORM reports and, for a model
   the migrator cannot parse, the model value the caller handed over, with the
