@@ -14,12 +14,12 @@
 - **把导出目的地开放为扩展点**：一个导出目的地登记为一个模块，交付一个导出器功能（[ADR-observability-packaging](../../adr/adr-observability-packaging.md)）。
 - **把指标的读数器开放为扩展点，并提供一个 Prometheus 出口**：交付读数器的模块由装配器挂到指标 provider 上，读数器按需收集当前的累计值；`observability.prometheus` 交付一个这样的读数器，并在配置点名的端上挂一条路由，以 Prometheus 文本格式（[REF-prometheus-exposition-format](../../references.md)）答出指标（[ADR-observability-pull](../../adr/adr-observability-pull.md)）。
 
-**与 [architecture](../architecture.md) 的“可观测性”一节的分界。** 那一节讲的是**装配期**的启动诊断：启用消解的结果、未启用模块及其原因，固定写 `os.Stderr`，由 `core` 与 `config` 产出。本模块承载的是**运行期**的信号，也就是[术语表](../../glossary.md)登记的“遥测”。两者没有代码、配置或时序上的交叠。
+**与 [architecture](../architecture.md) 的“可观测性”一节的分界。** 那一节讲的是**装配期**的启动诊断：启用消解的结果、未启用模块及其原因，写标准错误流，由 `core` 与 `config` 产出。本模块承载的是**运行期**的信号，也就是[术语表](../../glossary.md)登记的“遥测”。两者没有代码、配置或时序上的交叠。
 
 ### 非职责
 
 - **不提供日志这一种信号。** 结构化日志归 [log](design-log.md)。本模块只往日志上下文里绑关联字段，并为自己的失败与配置上的隐患写日志行；不定义日志字段的语义，不拥有日志的装配。
-- **不接管启动诊断。** 它发生在本模块构造之前，固定写标准错误。
+- **不接管启动诊断。** 它发生在本模块构造之前，写标准错误流。
 - **不提供请求路径的 panic 兜底。** 兜底归 [http](http/design-http.md) 内建。本模块的守护层不接住任何 panic：接住它会吞掉 `http.ErrAbortHandler`，而入口模块的兜底层有意放行那个值，见[采集层的跨度](#采集层的跨度)。
 - **不判定健康。** 就绪与否是装配决策，本模块不提供探活路由，也不定义健康的含义。
 - **不在装配器的产物上交出收集方法，也不自写指标的文本格式。** 拉取式读取只经读数器这一个扩展点：要在进程内读当前值的宿主登记一个交付读数器的模块，要让 Prometheus 抓取的宿主纳入 `observability.prometheus`，文本格式由上游的 Prometheus 导出器给出（[ADR-observability-pull](../../adr/adr-observability-pull.md)）。

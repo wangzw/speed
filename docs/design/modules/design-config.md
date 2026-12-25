@@ -246,17 +246,24 @@ const (
 )
 ```
 
-它只读、只报层、不回传值：答案是层枚举本身，值不进入返回值，敏感项因此同样可以问，操作者知道一项凭据来自哪一层而不让它进入应答。层的判定与 `Decode` 的取值顺序同源（命令行高于环境变量、环境变量高于主配置源、主配置源高于默认值层），两处出自同一处逐层询问，不各写一套优先级。没有任何模块声明的路径返回错误，而不是落到默认值层。`r` 是 `Load` 返回或 `Execute` 预置的读取接口；其它交付者提供的 `Reader` 无法回答这个问题。
+它只读、只报层、不回传值：答案是层枚举本身，值不进入返回值，敏感项因此同样可以问，操作者知道一项凭据来自哪一层而不让它进入应答。层的判定与 `Decode` 的取值顺序同源（命令行高于环境变量、环境变量高于主配置源、主配置源高于默认值层），两处出自同一处逐层询问，不各写一套优先级。没有任何模块声明的路径返回错误，而不是落到默认值层。`r` 是 `Load`、`LoadWith` 返回或 `Execute` 预置的读取接口；其它交付者提供的 `Reader` 无法回答这个问题。
 
 不组装命令树也可以发起加载：
 
 ```go
 func Load(ctx context.Context, reg *core.Registry, args []string) (Reader, error)
+func LoadWith(ctx context.Context, reg *core.Registry, args []string, opts LoadOptions) (Reader, error)
+
+type LoadOptions struct {
+    Stderr io.Writer // 接收这趟加载写出的诊断；nil 即 os.Stderr
+}
 ```
 
 它把全部已注册模块作为参与集，按一份扁平的参数集走完同一趟加载，产出同一个读取接口；`Execute` 内部走的就是这一步。用途是取到 `Reader` 而不必驱动一次生命周期，例如某个模块的包外测试。**环境一律取进程自身，且只取一次**：加载开始时取下一份进程环境，选定主配置源的 `<前缀>_CONFIG`、各输入项的取值、必填项算不算给出、前缀下未被认领的变量，都出自这同一份快照，不由调用方另行传入。另开一个入口只能让其中一部分改道，一次运行的主配置源与取值会出自两份不同的环境，而正常路径上看不出来；快照之后再改动进程环境，也到不了本次运行已加载的配置：配置是启动时的快照（[ADR-config-lifecycle](../../adr/adr-config-lifecycle.md)），一个在运行期再次 `Decode` 的模块看到的仍是进程启动时的那一份。调用方要改动某个变量，就在加载之前把它写进进程环境（测试里是 `t.Setenv`）。
 
 `Load` 产出读取接口而不预置它：调用方要让驱动里的模块取到它，自己 `Supply`，手工搭建的注册表还须先登记 `config.Module()`（[core](design-core.md)）。不给模块名时按实例认领：进程级注册表里 `config` 模块由 `pkg/config` 在 `init` 中登记，与读取接口的类型同包，认得出；手工搭建的注册表里可能认不出而 panic，情形见上文 `Execute` 指名一段，写上 `config.ModuleName` 即可。
+
+**`LoadWith` 让调用方指定这趟加载的诊断写到哪里。** 它与 `Load` 是同一趟加载，产出同样的读取接口，区别只在诊断的去向：前缀之下未被认领的环境变量的诊断（见取值与校验）与每个 `Sensitive` 项的来源行（见容器项的环境来源）都写到 `opts.Stderr`，不写 `os.Stderr`；`Stderr` 为 nil 时取 `os.Stderr`，`Load` 即以零值 `LoadOptions` 调用 `LoadWith`。这些诊断照常写出，来源行照常不回显值，本模块不提供略去其中某种诊断的选项。经 `Execute` 加载时，这些诊断写到 `WithStreams` 指定的标准错误流。
 
 宿主在 `main` 中用命令树组装这次运行。命令树是本模块面向宿主的接口，模块看不到它：
 
@@ -426,7 +433,7 @@ submit.Client(config.ClientSpec{
 
 **`InvocationLayer` 回答客户端命令的一个叶子本次的取值来自哪一层**，与服务端命令的 `EffectiveLayer` 同构：命令行参数或位置参数给出的叶子答 `LayerCommandLine`，环境变量给出的答 `LayerEnvironment`，都没有给出的答 `LayerDefault`，即 `Params` 的字段取值；客户端命令没有主配置源，不会答 `LayerPrimary`。给了空值也算给出：`--server=` 答 `LayerCommandLine`，快照里设为空串的环境变量答 `LayerEnvironment`，“给了空值”与“没给”因此对任何类型的字段都分得开。层的判定与 `Decode` 的取值出自同一处逐层询问，不各写一套优先级。它只报层、不回传值，敏感项同样可以问。`path` 与 `Items` 的键、`Arg.Path` 同一基准，相对承载结构体；不是这条命令叶子的路径返回错误，而不是落到默认值层；`in` 必须是 `Execute` 交给动作的那个 `Invocation`，其它实现与 `nil` 都返回错误。查询是函数而不是 `Invocation` 的方法：接口加方法，对它已有的其它实现是破坏性变更。本次选中的命令路径不另报：动作绑在命令节点上，闭包本来就知道。
 
-**对外接口**：`Source` 与 `Format` 是子包作者与根包之间的接口。新增一种传输或格式不修改根包。`App`、`Command`、`Prelude`、`ClientSpec`、`Arg`、`ClientAction`、`Invocation`、`ModuleName` 与 `Module` 是本模块与宿主的接口；`WithArgs` 与 `WithStreams` 是 `App` 上供宿主与包外测试注入命令行参数和标准流的方法；`HostIdentity` 与 `Defaults` 是宿主声明的资源类型，同属这一组。
+**对外接口**：`Source` 与 `Format` 是子包作者与根包之间的接口。新增一种传输或格式不修改根包。`App`、`Command`、`Prelude`、`ClientSpec`、`Arg`、`ClientAction`、`Invocation`、`ModuleName` 与 `Module` 是本模块与宿主的接口；`WithArgs` 与 `WithStreams` 是 `App` 上供宿主与包外测试注入命令行参数和标准流的方法；`Load` 与 `LoadWith` 是不组装命令树取得读取接口的入口，`LoadOptions` 指定 `LoadWith` 的诊断写到哪里；`HostIdentity` 与 `Defaults` 是宿主声明的资源类型，同属这一组。
 
 ## 依赖
 
@@ -957,7 +964,7 @@ func (e *KeyError) Unwrap() error // 即 Err
 | 前置步骤 | 已实现 | `pkg/config/command.go` `Prelude`、`Before`，`pkg/config/app.go` `(*App).run`，`pkg/config/tree.go` 对挂了前置步骤而子树里没有服务端命令的节点的检查 |
 | 客户端命令 | 已实现 | `pkg/config/command.go`、`pkg/config/clientcmd.go`、`pkg/config/tree.go`、`pkg/config/app.go` |
 | 纳入分级与两个修饰 | 已实现 | `pkg/config/command.go` `IncludeDeclarations`、`IncludeAllDeclarations`，`pkg/config/tree.go` `setsOf` |
-| 读取接口交付 | 已实现 | `pkg/config/module.go` `ModuleName`、`Module`、`init`，`pkg/config/load.go` `Load`，`pkg/config/app.go` `NewApp`、`(*App).run` |
+| 读取接口交付 | 已实现 | `pkg/config/module.go` `ModuleName`、`Module`、`init`，`pkg/config/load.go` `Load`、`LoadWith`、`LoadOptions`，`pkg/config/app.go` `NewApp`、`(*App).run` |
 | 配置定位符 | 已实现 | `pkg/config/locator.go` |
 | 命令行与命令树 | 已实现 | `pkg/config/flagbind.go`、`pkg/config/flagvalue.go`、`pkg/config/tree.go` |
 | 环境变量层 | 已实现 | `pkg/config/envbind.go`、`pkg/config/envcontainer.go` |

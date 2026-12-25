@@ -588,7 +588,7 @@ log:
 
 ### 启动诊断与日志的分界
 
-启动诊断是 `core` 与 `config` 在启用消解与配置加载期间写出的信息。`core` 写的部分与经 `config.Load` 加载时写的部分固定写 `os.Stderr`，宿主无法重定向；经 `App` 启动时，`config` 写的部分写到 `WithStreams` 指定的标准错误流，未指定时也是 `os.Stderr`。它发生在本模块构造之前，本模块不接管它，也无从接管。
+启动诊断是 `core` 与 `config` 在启用消解与配置加载期间写出的信息。`core` 写的部分固定写 `os.Stderr`，宿主无法重定向；`config` 写的部分写到调用方指定的标准错误流：经 `App` 启动时是 `WithStreams` 指定的那一个，经 `config.LoadWith` 加载时是 `LoadOptions.Stderr`，未指定时与经 `config.Load` 加载时都是 `os.Stderr`。它发生在本模块构造之前，本模块不接管它，也无从接管。
 
 分工是确定的：哪些模块未启用、为什么未启用，由启动诊断负责；进程开始运行之后的一切由日志负责。宿主要把启动诊断接进自己的日志，途径是注册表的启用结果查询，见 [core](design-core.md)。
 

@@ -212,7 +212,7 @@ func EffectiveLayer(r Reader, path string) (Layer, error)
 ```
 
 It reports the layer a declared input item takes its effective value from,
-for the reader `Load` returns or `Execute` supplies:
+for the reader `Load` or `LoadWith` returns or `Execute` supplies:
 
 | Constant | Layer |
 |---|---|
