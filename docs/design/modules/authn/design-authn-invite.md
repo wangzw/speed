@@ -14,7 +14,7 @@
 - **重发在同一条邀请上换令牌。** 重发按邀请标识作用，条件写要求该行状态仍为待接受、未过期且未被后来的邀请接替；命中时只改写 `token_digest`、`last_sent_at`、`send_count + 1` 与 `updated_at`，邀请标识、租户、地址与到期时间都不变，旧令牌随即失效。已接受、已过期与已撤销的行不能重发，答 409 `invitation-terminal`。重发与签发共用发送预算、通知与令牌交出规则；重发不重新检查成员关系、服务账户与系统租户，一条已成立的邀请仍可按原样再送（[ADR-authn-invitation-resend](../../../adr/adr-authn-invitation-resend.md)）。
 - **成员退出时撤销他的待接受邀请。** 本模块订阅 `authn.membership.changed`：成员被停用或移除时，把这个账户的邮箱在该租户下的待接受邀请置为已撤销，并写 `revoked_at`。邀请行仍是权威，事件只是提示，撤销以“状态仍为待接受且未过期”为条件。
 - **组织删除时收回该租户的全部待接受邀请。** 本模块排他交付根包的 `authn.InvitationRevoker`；租户归属模块在删除提交之后调用它，把该租户状态仍为待接受且未过期的邀请置为已撤销。调用是尽力而为的，失败只留警告；接受本身还会因租户不再服务而拒绝。
-- **接受按租户状态决定拒绝方向。** 接受读取可选的 `authn.TenantStateResolver`：租户在服务时照常兑现，已停用时答 409 `invitation-tenant-inactive` 且邀请保持待接受（重新启用后同一令牌可再兑现），已删除时撤销该行并答 404。没有解析器的装配没有租户状态可判，接受照常进行。
+- **接受按租户状态决定拒绝方向。** 接受读取可选的 `authn.TenantStateResolver`：租户在服务时照常兑现，已停用时答 409 `invitation-tenant-inactive` 且邀请保持待接受（重新启用后同一令牌可再兑现），已删除时撤销该行并答 404。没有解析器的装配没有租户状态可判，接受照常进行。公开读取与资格读取在令牌命中后读同一个解析器：组织已删除时报 `tenant_deleted`，已停用时把待接受与已接受改报 `tenant_disabled`，持链接的人打开时就知道组织不可用，不必先去证明邮箱。
 - **以模块 `authn.invite` 排他交付接口 `Invites` 与 `authn.InvitationRevoker`。** 邀请的签发、列表、撤销与接受都由本模块经 `Invites` 作答，别的模块取用邀请能力没有第二条入口；接口与数据类型随它同处本子包（[design-authn](design-authn.md)）。组织删除时的收回经 `InvitationRevoker` 交付。
 
 ### 非职责
@@ -224,6 +224,8 @@ type InvitationRevoker interface {
 
 **终态分开说明。** 已过期与已撤销的令牌只返回 `state`，不返回地址、租户与有效期；已接受的令牌返回组织名称与显示名，不返回地址与邀请人。
 
+**组织状态在读取时说明。** 有 `authn.TenantStateResolver` 时，两条读取在令牌命中后读组织状态，按次序判定：组织已删除（含解析器回答闭集之外的值）时，不论邀请的存储状态，报 `tenant_deleted`，只返回 `state`；组织已停用时，待接受与已接受的邀请改报 `tenant_disabled`，公开读取只带组织名称与显示名，不带邀请人、地址、期限与角色，已过期与已撤销保持原状态；组织在服务时状态不变。读取不写库：删除组织时的收回与兑现路由仍是撤销的唯一途径。读组织状态失败答 503。装配没有解析器时不读组织状态，状态集是原来的四个。
+
 **eligibility 必须登录。** 是否已证明受邀地址是一个关于账户的问题，另开 `GET B/invitations/:token/eligibility`，登记为 `Guarded`。它只对已登录的当前账户回答邀请状态与 `email_proved`，不返回完整地址、邀请人与组织，并和公开读取一样按令牌摘要与客户端地址计入探测预算。没有可用凭据的请求在处理器之前得到 401（[ADR-authn-invitation](../../../adr/adr-authn-invitation.md)）。
 
 ### 登记单元与名字
@@ -266,7 +268,7 @@ type InvitationRevoker interface {
 | account 侧 | `GET B/invitations/:token/eligibility` | `Guarded` | 已登录的调用者 + 令牌；只回答当前账户 |
 | account 侧 | `POST B/invitations/:token` | `Optional` | 已登录的调用者 + 被邀请地址的已证明邮箱 + 令牌 |
 
-`B` 是普通路由的基路径，`Bt` 是 `tenants` 作用域的基路径（`authn.gate.mount.bases`，见 [authn-gate](design-authn-gate.md)）。接受的读取路由对仍可兑现的令牌返回邀请摘要，摘要带组织名称与显示名、邀请人显示名、打码地址、到期时间与角色（有则）；已过期与已撤销的令牌只返回 `state`，不返回地址、租户名与有效期：链接不再授予任何东西时，摘要里的字段也一并消失；已接受的令牌返回组织名称与显示名，供已是成员的会话进入组织，不返回地址与邀请人。资格读取只返回 `state` 与 `email_proved`。兑现路由在核对令牌之前先读租户状态，停用与删除的拒绝方向见上一节。
+`B` 是普通路由的基路径，`Bt` 是 `tenants` 作用域的基路径（`authn.gate.mount.bases`，见 [authn-gate](design-authn-gate.md)）。接受的读取路由对仍可兑现的令牌返回邀请摘要，摘要带组织名称与显示名、邀请人显示名、打码地址、到期时间与角色（有则）；已过期与已撤销的令牌只返回 `state`，不返回地址、租户名与有效期：链接不再授予任何东西时，摘要里的字段也一并消失；组织停用的令牌报 `tenant_disabled` 并只返回组织名称与显示名，组织已删除的令牌报 `tenant_deleted` 并只返回 `state`（见“组织状态在读取时说明”）；已接受的令牌返回组织名称与显示名，供已是成员的会话进入组织，不返回地址与邀请人。资格读取只返回 `state` 与 `email_proved`。兑现路由在核对令牌之前先读租户状态，停用与删除的拒绝方向见上一节。
 
 基路径 `B` 由 [authn-gate](design-authn-gate.md) 声明。管理面路由按路径里的租户标识寻址，不按名称表，所以本模块不依赖租户名册；接受路由按令牌寻址，路径里不出现租户。`POST B/invitations/:token` 读调用者的身份与其邮箱标识，不读正文里的用户名、显示名或口令；没有身份答 401，调用者不是用户账户答 403 `invitation-target-invalid`，没有证明被邀请地址答 403 `invitation-email-unproved`。请求声明长度为零时不绑定正文并按错误请求拒绝；`{}` 是一段正文，照常接受。
 
@@ -316,7 +318,7 @@ type InvitationRevoker interface {
 ### 对外接口
 
 - `Invites` 的方法集，`Invitation`、`InvitationStatus`、`Issued`、`Accepted`、`IssueInvite`、`AcceptInvite` 的字段与方法集，`InviteNotifier`、`InviteNotice`、`InviteDelivery` 与三个结果取值，根包的 `InviteRolePolicy` 与两个角色哨兵，以及本模块的全部哨兵，属于对外接口。
-- 路由路径与每条管理面路由询问的动作属于对外接口；`InvitationStatus` 的存量列、`status` 查询的四个取值、“已过期由时钟或接替推出、不落列”、签发与重发应答的 `email_delivery` 取值、“投递成功时应答不带令牌”、公开读取按状态返回的字段（待接受的组织名称与显示名、邀请人显示名、打码地址、到期时间与角色（有则），已接受的组织名称与显示名，已过期与已撤销只返回 `state`）、资格读取的 `state` 与 `email_proved`、管理视图的 `state` 与 `invited_by_name`／`invited_by_username`、列表的四组排序与携带分组的游标、管理面的问题码 `invitation-terminal`、`invitation-member`、`invitation-pending`、`invitation-role-unknown` 与 `invitation-role-protected`，接受面的 `invitation-target-invalid`（签发面答 400、接受面答 403）与 `invitation-tenant-inactive`，以及视图里“不带角色时 `role` 键不出现”的规则，同属接口。
+- 路由路径与每条管理面路由询问的动作属于对外接口；`InvitationStatus` 的存量列、`status` 查询的四个取值、“已过期由时钟或接替推出、不落列”、签发与重发应答的 `email_delivery` 取值、“投递成功时应答不带令牌”、公开读取按状态返回的字段（待接受的组织名称与显示名、邀请人显示名、打码地址、到期时间与角色（有则），已接受与组织停用的组织名称与显示名，已过期、已撤销与组织已删除只返回 `state`）、两条读取的 `state` 取值集（`pending`、`expired`、`accepted`、`revoked`、`tenant_disabled`、`tenant_deleted`）、资格读取的 `state` 与 `email_proved`、管理视图的 `state` 与 `invited_by_name`／`invited_by_username`、列表的四组排序与携带分组的游标、管理面的问题码 `invitation-terminal`、`invitation-member`、`invitation-pending`、`invitation-role-unknown` 与 `invitation-role-protected`，接受面的 `invitation-target-invalid`（签发面答 400、接受面答 403）与 `invitation-tenant-inactive`，以及视图里“不带角色时 `role` 键不出现”的规则，同属接口。
 - 成员行的 `Source = invite`、令牌前缀 `spd_inv_`、设置键 `authn.invite.ttl` 与特性名 `authn.invitations` 是宿主可见的接口的一部分，改名即破坏性变更；前端经生成的特性名类型引用特性名，撤去它或改变它所指的接口同样是破坏性变更。配置不再承载 `authn.invite.ttl`：旧配置里仍写着它的宿主在启动时按未知键失败。
 
 ### 哨兵错误
@@ -484,7 +486,7 @@ classDiagram
 | 接受结果 | `Accepted` | 写下的成员关系与绑定到该账户的角色；不带角色时角色为空串 |
 | 通知输入 | `InviteNotice` | 租户、邀请人显示名、规范化地址、令牌、期限与请求语言；唯一携带令牌的通知值 |
 | 投递结果 | `InviteDelivery` | `not_configured`（零值）／`sent`／`failed`；只描述通知，不描述邀请；`sent` 时应答不带令牌 |
-| 打码地址视图 | `AuthnInviteLink` | 公开读取的摘要：组织名称与显示名、邀请人显示名、打码地址、到期时间与角色（有则，缺时键不出现）；已接受时只带组织名称与显示名 |
+| 打码地址视图 | `AuthnInviteLink` | 公开读取的摘要：组织名称与显示名、邀请人显示名、打码地址、到期时间与角色（有则，缺时键不出现）；已接受时只带组织名称与显示名；组织停用时同样只带组织名称与显示名 |
 | 资格读取视图 | `AuthnInviteEligibility` | 邀请状态与当前账户是否已证明受邀地址 |
 | 签发入参 | `IssueInvite` | 租户、地址、可选期限、可选角色 |
 | 接受入参 | `AcceptInvite` | 令牌；用户名、显示名与口令被忽略，保留只为旧客户端可发送 |
@@ -645,9 +647,11 @@ CREATE UNIQUE INDEX authn_invitations_one_pending ON authn_invitations (tenant_i
 | 读取邀请人账户失败 | 503，邀请保持待接受 |
 | 接受带角色而装配没有角色判定或绑定写能力 | 503，邀请保持待接受 |
 | 接受写成员关系或绑定失败 | 事务整体回滚，邀请保持待接受，成员关系与绑定都不写，返回失败 |
-| 读取租户状态失败 | 503，不按可接受处理 |
+| 读取租户状态失败（接受或两条读取） | 503，不按可接受处理 |
 | 接受读取命中已过期或已撤销的令牌 | 200，只带 `state` |
 | 接受读取命中已接受的令牌 | 200，带组织名称与显示名，不带地址与邀请人 |
+| 读取命中的令牌所属组织已删除 | 200，`state` 为 `tenant_deleted`，只带 `state`；不撤销该行 |
+| 读取命中待接受或已接受的令牌，所属组织已停用 | 200，`state` 为 `tenant_disabled`，公开读取只带组织名称与显示名；邀请保持原存储状态 |
 | 资格读取没有可用凭据 | 401，处理器之前由网关拒绝 |
 | 资格读取命中任何状态的令牌 | 200，只带 `state` 与 `email_proved` |
 | 组织删除后的收回失败 | 删除成功；记一行警告，接受侧仍按租户状态拒绝 |
@@ -694,7 +698,7 @@ CREATE UNIQUE INDEX authn_invitations_one_pending ON authn_invitations (tenant_i
 - **假设租户状态接口如实报告在服务、停用与删除。** 测试断言停用的租户答 409 且行保持待接受、重新启用后同一令牌可接受；已删除的租户答 404 且行被撤销；组织删除的收回只动该租户状态为待接受的行。
 - **假设重发的条件写与终态判定之间没有可复用的窗口。** 测试对终态重发断言 409 且令牌摘要、发送次数、最近发送时间不变；对待接受重发断言邀请标识与行数不变、到期时间不变、发送次数加一，旧令牌读取 404，新令牌读取为待接受。
 - **假设打码对所有地址给出同一形态。** 测试断言本地部分首字符加 `***@域名`，本地部分为空时读作 `***@域名`，缺域名读作空串。
-- **假设资格读取与公开读取共用同一份令牌状态判定。** 测试断言两者对同一令牌给出同一 `state`，资格读取不返回地址，未登录得到 401，且它计入与公开读取相同的探测预算。
+- **假设资格读取与公开读取共用同一份令牌状态判定。** 测试断言两者对同一令牌给出同一 `state`（组织停用与已删除时同样如此），资格读取不返回地址，未登录得到 401，且它计入与公开读取相同的探测预算。
 
 ## 并发与事务边界
 
@@ -731,6 +735,7 @@ CREATE UNIQUE INDEX authn_invitations_one_pending ON authn_invitations (tenant_i
 | 撤销终态与 `revoked_at` | 已实现 | `pkg/authn/invite/query.go` `(*product).Revoke`；`pkg/authn/invite/accept.go` `(*product).revokePending`；`pkg/authn/invite/lifecycle.go` `(*product).onMembershipChanged`、`(*product).RevokeTenantInvitations` |
 | 管理面路由（判定顺序、强制审计、回绝映射） | 已实现 | `pkg/authn/invite/routes.go` `mountRoutes`；`pkg/authn/invite/admin.go` `handleIssue`、`handleList`、`handleRevoke`、`handleResend`；`pkg/authn/invite/pipeline.go` `admit`、`asks`、`callDecider`、`auditRequired`、`auditBestEffort`、`answer`、`acceptAnswerReply`；`pkg/authn/internal/mount/problem.go` `CodeInvitationTerminal`、`CodeInvitationMember`、`CodeInvitationPending`、`CodeInvitationTargetInvalid`、`CodeInvitationExpiryTooLong`、`CodeInvitationRoleUnknown`、`CodeInvitationRoleProtected`、`CodeInvitationTenantInactive` |
 | 公开读取与须登录的资格读取 | 已实现 | `pkg/authn/invite/routes.go` `mountRoutes`；`pkg/authn/invite/accept_http.go` `(*product).handleAcceptView`、`(*product).viewToken`；`pkg/authn/invite/eligibility_http.go` `(*product).handleEligibility`；`pkg/authn/invite/operations.go` `acceptViewOperation`、`eligibilityOperation`、`AuthnInviteView`、`AuthnInviteLink`、`AuthnInviteEligibility` |
+| 两条读取按组织状态报 `tenant_disabled` 与 `tenant_deleted` | 已实现 | `pkg/authn/invite/accept_http.go` `(*product).handleAcceptView`；`pkg/authn/invite/eligibility_http.go` `(*product).handleEligibility`；`pkg/authn/invite/views.go`；`pkg/authn/invite/operations.go` `AuthnInviteView`、`AuthnInviteEligibility` |
 | 打码地址与按状态返回字段 | 已实现 | `pkg/authn/invite/views.go` `maskedEmail`、`pendingLinkOf`、`acceptedLinkOf`、`readState`、`invitationViewOf` |
 | 受邀地址已证明的判定与来源为 `invite` 的成员行 | 已实现 | `pkg/authn/invite/accept.go` `(*product).Accept`、`(*product).requireProvenInvitedEmail`、`(*product).provesInvitedEmail`、`acceptedMembership`；`pkg/authn/invite/token.go` `SourceInvite`；`pkg/authn/account/memberships.go` `(*product).PutJoiningTx` |
 | 验证渠道 `invite` 保留在封闭集但不证明归属 | 已实现 | `pkg/authn/internal/model/directory.go` `VerifiedViaInvite`、`Verification.Valid`、`Verification.Proves` |

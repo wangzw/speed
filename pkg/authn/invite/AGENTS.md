@@ -197,7 +197,11 @@ handler refuses one without an identity, because the token alone grants a
 membership no more. The eligibility read is registered guarded: it answers, for
 the signed-in caller alone, the invitation's state and whether that account has
 proved the invited address, so a client can show the proof step on arrival; it
-carries no address and charges the same probe budget as the public read.
+carries no address and charges the same probe budget as the public read. Both
+reads consult the organization's state after the token matches: a disabled
+organization answers `tenant_disabled` (with the organization's name and
+display name on the public read), a deleted one `tenant_deleted` (the state
+alone), and an assembly with no resolver reads no organization state.
 
 | Face | Method and path | Registration | Authorization |
 |---|---|---|---|

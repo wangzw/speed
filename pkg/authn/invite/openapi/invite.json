@@ -46,12 +46,14 @@
             "type": "boolean"
           },
           "state": {
-            "description": "The state the read judges, the same judgement the public read makes.",
+            "description": "The state the read judges, the same judgement the public read makes: pending, expired, accepted, revoked, tenant_disabled or tenant_deleted. tenant_disabled means the organization is disabled and tenant_deleted means it has been deleted.",
             "enum": [
               "pending",
               "expired",
               "accepted",
-              "revoked"
+              "revoked",
+              "tenant_disabled",
+              "tenant_deleted"
             ],
             "type": "string"
           }
@@ -63,7 +65,7 @@
         "type": "object"
       },
       "AuthnInviteLink": {
-        "description": "What an invitation link shows the person holding it: the organization, the inviter's display name, the masked invited address and the deadline, limited to the state the link is in.",
+        "description": "What an invitation link shows the person holding it: the organization, the inviter's display name, the masked invited address and the deadline, limited to the state the link is in. A disabled organization's link carries only the organization's name and display name.",
         "properties": {
           "email": {
             "description": "The invited address masked on the server, for example a***@demo.test, so the recipient recognizes it without the link disclosing the whole address. Present only for a pending invitation.",
@@ -83,7 +85,7 @@
             "type": "string"
           },
           "tenant": {
-            "description": "The tenant's name, present for a pending and an accepted invitation: the client shows it when the organization carries no display name, and an accepted link uses it to address the organization the caller now belongs to.",
+            "description": "The tenant's name, present for a pending and an accepted invitation and for an invitation whose organization is disabled: the client shows it when the organization carries no display name, and an accepted link uses it to address the organization the caller now belongs to.",
             "type": "string"
           },
           "tenant_display_name": {
@@ -101,15 +103,17 @@
         "properties": {
           "invitation": {
             "$ref": "#/components/schemas/AuthnInviteLink",
-            "description": "The link's summary, present for a pending invitation and for an accepted one, absent for an expired or a revoked invitation."
+            "description": "The link's summary, present for a pending invitation, for an accepted one and for one whose organization is disabled, absent for an expired or a revoked invitation and for one whose organization is deleted."
           },
           "state": {
-            "description": "The state the read judges. Pending carries the organization's name and display name, the inviter, the masked address and the deadline; accepted carries the organization's name and display name; expired and revoked answer the state alone.",
+            "description": "The state the read judges: pending, expired, accepted, revoked, tenant_disabled or tenant_deleted. Pending carries the organization's name and display name, the inviter, the masked address and the deadline; accepted carries the organization's name and display name; tenant_disabled means the organization is disabled and carries only the organization's name and display name; tenant_deleted means the organization has been deleted and answers the state alone; expired and revoked answer the state alone.",
             "enum": [
               "pending",
               "expired",
               "accepted",
-              "revoked"
+              "revoked",
+              "tenant_disabled",
+              "tenant_deleted"
             ],
             "type": "string"
           }

@@ -9,11 +9,37 @@ import (
 )
 
 const (
-	viewStatePending  = "pending"
-	viewStateExpired  = "expired"
-	viewStateAccepted = "accepted"
-	viewStateRevoked  = "revoked"
+	viewStatePending        = "pending"
+	viewStateExpired        = "expired"
+	viewStateAccepted       = "accepted"
+	viewStateRevoked        = "revoked"
+	viewStateTenantDisabled = "tenant_disabled"
+	viewStateTenantDeleted  = "tenant_deleted"
 )
+
+// organizationStateOf rewrites a link's state by the state of the organization
+// it belongs to. A deleted organization wins over every stored state; a
+// disabled one rewrites pending and accepted only.
+func (p *product) organizationStateOf(ctx context.Context, tenant, state string) (string, error) {
+	if p.tenantState == nil {
+		return state, nil
+	}
+	orgState, err := p.tenantState.TenantStateOf(ctx, tenant)
+	if err != nil {
+		return "", failed("reading the tenant's state", err)
+	}
+	switch orgState {
+	case authn.TenantServing:
+		return state, nil
+	case authn.TenantDisabled:
+		if state == viewStatePending || state == viewStateAccepted {
+			return viewStateTenantDisabled, nil
+		}
+		return state, nil
+	default:
+		return viewStateTenantDeleted, nil
+	}
+}
 
 func invitationState(status InvitationStatus, expiresAt time.Time, superseded bool, now time.Time) string {
 	switch status {
@@ -107,7 +133,7 @@ func pendingLinkOf(inv Invitation, description authn.TenantDescription, inviter 
 	}
 }
 
-func acceptedLinkOf(description authn.TenantDescription) AuthnInviteLink {
+func organizationLinkOf(description authn.TenantDescription) AuthnInviteLink {
 	return AuthnInviteLink{
 		Tenant:            description.Name,
 		TenantDisplayName: description.DisplayName,

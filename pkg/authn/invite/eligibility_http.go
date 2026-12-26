@@ -19,6 +19,10 @@ func (p *product) handleEligibility(ctx context.Context, in eligibilityInput, me
 	if err != nil {
 		return p.acceptAnswerReply("reading an invitation", err)
 	}
+	state, err = p.organizationStateOf(ctx, inv.Tenant, state)
+	if err != nil {
+		return p.acceptAnswerReply("reading the tenant's state", err)
+	}
 	proved, err := p.provesInvitedEmail(ctx, caller.Account(), inv.Email)
 	if err != nil {
 		return p.acceptAnswerReply("reading the account's identifiers", err)

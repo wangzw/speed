@@ -774,7 +774,7 @@ export interface AuthnInviteAccept {
 }
 
 /**
- * The state the read judges, the same judgement the public read makes.
+ * The state the read judges, the same judgement the public read makes: pending, expired, accepted, revoked, tenant_disabled or tenant_deleted. tenant_disabled means the organization is disabled and tenant_deleted means it has been deleted.
  */
 export type AuthnInviteEligibilityState = typeof AuthnInviteEligibilityState[keyof typeof AuthnInviteEligibilityState];
 
@@ -784,6 +784,8 @@ export const AuthnInviteEligibilityState = {
   expired: 'expired',
   accepted: 'accepted',
   revoked: 'revoked',
+  tenant_disabled: 'tenant_disabled',
+  tenant_deleted: 'tenant_deleted',
 } as const;
 
 /**
@@ -792,7 +794,7 @@ export const AuthnInviteEligibilityState = {
 export interface AuthnInviteEligibility {
   /** Whether the signed-in account holds the invited address as a proven email identifier, the condition acceptance requires. False for an account that holds the address only through an unproved channel or through an invitation. */
   email_proved: boolean;
-  /** The state the read judges, the same judgement the public read makes. */
+  /** The state the read judges, the same judgement the public read makes: pending, expired, accepted, revoked, tenant_disabled or tenant_deleted. tenant_disabled means the organization is disabled and tenant_deleted means it has been deleted. */
   state: AuthnInviteEligibilityState;
 }
 
@@ -888,7 +890,7 @@ export interface AuthnInviteIssued {
 }
 
 /**
- * What an invitation link shows the person holding it: the organization, the inviter's display name, the masked invited address and the deadline, limited to the state the link is in.
+ * What an invitation link shows the person holding it: the organization, the inviter's display name, the masked invited address and the deadline, limited to the state the link is in. A disabled organization's link carries only the organization's name and display name.
  */
 export interface AuthnInviteLink {
   /** The invited address masked on the server, for example a***@demo.test, so the recipient recognizes it without the link disclosing the whole address. Present only for a pending invitation. */
@@ -899,7 +901,7 @@ export interface AuthnInviteLink {
   invited_by_name?: string;
   /** The role the invitation grants beside the membership, present only for a pending invitation that carries one. Absent when the invitation grants no role, never null. */
   role?: string;
-  /** The tenant's name, present for a pending and an accepted invitation: the client shows it when the organization carries no display name, and an accepted link uses it to address the organization the caller now belongs to. */
+  /** The tenant's name, present for a pending and an accepted invitation and for an invitation whose organization is disabled: the client shows it when the organization carries no display name, and an accepted link uses it to address the organization the caller now belongs to. */
   tenant?: string;
   /** The organization's display name, the free text its administrators chose; empty when the roster carries none, in which case the client falls back to tenant. */
   tenant_display_name: string;
@@ -916,7 +918,7 @@ export interface AuthnInvitePage {
 }
 
 /**
- * The state the read judges. Pending carries the organization's name and display name, the inviter, the masked address and the deadline; accepted carries the organization's name and display name; expired and revoked answer the state alone.
+ * The state the read judges: pending, expired, accepted, revoked, tenant_disabled or tenant_deleted. Pending carries the organization's name and display name, the inviter, the masked address and the deadline; accepted carries the organization's name and display name; tenant_disabled means the organization is disabled and carries only the organization's name and display name; tenant_deleted means the organization has been deleted and answers the state alone; expired and revoked answer the state alone.
  */
 export type AuthnInviteViewState = typeof AuthnInviteViewState[keyof typeof AuthnInviteViewState];
 
@@ -926,15 +928,17 @@ export const AuthnInviteViewState = {
   expired: 'expired',
   accepted: 'accepted',
   revoked: 'revoked',
+  tenant_disabled: 'tenant_disabled',
+  tenant_deleted: 'tenant_deleted',
 } as const;
 
 /**
  * The answer of the acceptance read: the invitation's state, and the link's summary for the states that may show one.
  */
 export interface AuthnInviteView {
-  /** The link's summary, present for a pending invitation and for an accepted one, absent for an expired or a revoked invitation. */
+  /** The link's summary, present for a pending invitation, for an accepted one and for one whose organization is disabled, absent for an expired or a revoked invitation and for one whose organization is deleted. */
   invitation?: AuthnInviteLink;
-  /** The state the read judges. Pending carries the organization's name and display name, the inviter, the masked address and the deadline; accepted carries the organization's name and display name; expired and revoked answer the state alone. */
+  /** The state the read judges: pending, expired, accepted, revoked, tenant_disabled or tenant_deleted. Pending carries the organization's name and display name, the inviter, the masked address and the deadline; accepted carries the organization's name and display name; tenant_disabled means the organization is disabled and carries only the organization's name and display name; tenant_deleted means the organization has been deleted and answers the state alone; expired and revoked answer the state alone. */
   state: AuthnInviteViewState;
 }
 

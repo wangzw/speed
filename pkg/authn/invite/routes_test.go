@@ -49,6 +49,37 @@ func (h *harness) rowCount() int64 {
 	return n
 }
 
+func (h *harness) publicRead(token string) (string, map[string]any, string) {
+	h.t.Helper()
+	w := h.request(http.MethodGet, "/api/v1/auth/invitations/"+token, nil)
+	if w.Code != http.StatusOK {
+		h.t.Fatalf("view status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	var body struct {
+		State      string         `json:"state"`
+		Invitation map[string]any `json:"invitation"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		h.t.Fatalf("the body %q is not JSON: %v", w.Body.String(), err)
+	}
+	return body.State, body.Invitation, w.Body.String()
+}
+
+func (h *harness) eligibilityReadState(token string) string {
+	h.t.Helper()
+	w := h.request(http.MethodGet, eligibilityPathPrefix+token+"/eligibility", nil)
+	if w.Code != http.StatusOK {
+		h.t.Fatalf("eligibility status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	var body struct {
+		State string `json:"state"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		h.t.Fatalf("the eligibility body %q is not JSON: %v", w.Body.String(), err)
+	}
+	return body.State
+}
+
 // TestTheAcceptanceRoutesKeepTheirDeclaredAccessLevels checks that the acceptance read is Public, the write Optional and the eligibility read Guarded.
 func TestTheAcceptanceRoutesKeepTheirDeclaredAccessLevels(t *testing.T) {
 	h := newHarness(t)
@@ -784,6 +815,256 @@ func TestManagementRoutesAdmitAnImpersonatingIdentity(t *testing.T) {
 	if !dec.Actor.Impersonating() || dec.Actor.Account() != "acct-target" || dec.Actor.Actor() != adminID {
 		t.Errorf("Decision.Actor = account %q actor %q impersonating %t; want the impersonated target decided through the operator",
 			dec.Actor.Account(), dec.Actor.Actor(), dec.Actor.Impersonating())
+	}
+}
+
+// TestThePublicReadReportsADisabledOrganization checks that a pending invitation into a disabled tenant reads tenant_disabled with only the organization's names and returns to pending once the tenant is enabled again.
+func TestThePublicReadReportsADisabledOrganization(t *testing.T) {
+	h := newHarness(t)
+	h.tenantDescs.byID["tenant-a"] = authn.TenantDescription{Name: "acme", DisplayName: "Acme Org"}
+	h.accounts.named(adminID, "Demo Operator")
+	h.tenantStates.states["tenant-a"] = authn.TenantDisabled
+	issued := h.issueRole("tenant-a", "alice@example.com", "editor")
+	h.mounter.AsAnonymous()
+
+	state, link, _ := h.publicRead(issued.Token)
+	if state != viewStateTenantDisabled {
+		t.Fatalf("state = %q, want tenant_disabled", state)
+	}
+	if len(link) != 2 {
+		t.Errorf("a disabled-tenant link carries %d field(s), want only tenant and tenant_display_name: %v", len(link), link)
+	}
+	if got, _ := link["tenant"].(string); got != "acme" {
+		t.Errorf("tenant = %q, want acme", got)
+	}
+	if got, _ := link["tenant_display_name"].(string); got != "Acme Org" {
+		t.Errorf("tenant_display_name = %q, want Acme Org", got)
+	}
+	for _, absent := range []string{"email", "invited_by_name", "expires_at", "role", "invited_by"} {
+		if _, ok := link[absent]; ok {
+			t.Errorf("a disabled-tenant link carries %q", absent)
+		}
+	}
+
+	h.acceptAsHTTP("acct-alice", "alice@example.com")
+	if got := h.eligibilityReadState(issued.Token); got != viewStateTenantDisabled {
+		t.Errorf("eligibility state = %q, want tenant_disabled", got)
+	}
+	if got := h.row(issued.Invitation.ID).Status; got != statusPending {
+		t.Errorf("status = %d, want the row still pending", got)
+	}
+
+	h.tenantStates.states["tenant-a"] = authn.TenantServing
+	state, link, _ = h.publicRead(issued.Token)
+	if state != viewStatePending || link == nil {
+		t.Fatalf("after re-enabling: state = %q, link = %v, want pending with its summary", state, link)
+	}
+}
+
+// TestAPendingInvitationInADeletedTenantReadsTenantDeleted checks that a pending invitation whose tenant is gone reads tenant_deleted without a summary and is not revoked by the read.
+func TestAPendingInvitationInADeletedTenantReadsTenantDeleted(t *testing.T) {
+	h := newHarness(t)
+	issued := h.issue("tenant-a", "alice@example.com")
+	h.tenantStates.states["tenant-a"] = authn.TenantDeleted
+	h.mounter.AsAnonymous()
+
+	state, link, raw := h.publicRead(issued.Token)
+	if state != viewStateTenantDeleted {
+		t.Fatalf("state = %q, want tenant_deleted", state)
+	}
+	if link != nil {
+		t.Errorf("a deleted-tenant link carries a summary: %s", raw)
+	}
+	if strings.Contains(raw, `"invitation"`) {
+		t.Errorf("a deleted-tenant answer contains invitation: %s", raw)
+	}
+
+	h.acceptAsHTTP("acct-alice", "alice@example.com")
+	if got := h.eligibilityReadState(issued.Token); got != viewStateTenantDeleted {
+		t.Errorf("eligibility state = %q, want tenant_deleted", got)
+	}
+	if got := h.row(issued.Invitation.ID).Status; got != statusPending {
+		t.Errorf("status = %d, want the read to leave the row pending", got)
+	}
+}
+
+// TestARevokedInvitationInADeletedTenantReadsTenantDeleted checks that a revoked invitation whose tenant is gone reads tenant_deleted, not revoked.
+func TestARevokedInvitationInADeletedTenantReadsTenantDeleted(t *testing.T) {
+	h := newHarness(t)
+	issued := h.issue("tenant-a", "alice@example.com")
+	h.asAdmin()
+	if w := h.request(http.MethodDelete, pathAdmin+"/"+issued.Invitation.ID, nil); w.Code != http.StatusNoContent {
+		t.Fatalf("revoking answered %d, want 204: %s", w.Code, w.Body.String())
+	}
+	h.tenantStates.states["tenant-a"] = authn.TenantDeleted
+	h.mounter.AsAnonymous()
+
+	state, link, _ := h.publicRead(issued.Token)
+	if state != viewStateTenantDeleted {
+		t.Fatalf("state = %q, want tenant_deleted", state)
+	}
+	if link != nil {
+		t.Error("a deleted-tenant link carries a summary")
+	}
+	h.acceptAsHTTP("acct-alice", "alice@example.com")
+	if got := h.eligibilityReadState(issued.Token); got != viewStateTenantDeleted {
+		t.Errorf("eligibility state = %q, want tenant_deleted", got)
+	}
+}
+
+// TestADisabledOrganizationRewritesOnlyPendingAndAccepted checks that an expired or revoked invitation into a disabled tenant keeps its own state while an accepted one reads tenant_disabled.
+func TestADisabledOrganizationRewritesOnlyPendingAndAccepted(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		setup     func(*harness, Issued)
+		wantState string
+		wantLink  bool
+	}{
+		{
+			name: "accepted",
+			setup: func(h *harness, issued Issued) {
+				h.acceptAsHTTP("acct-alice", "alice@example.com")
+				if w := h.request(http.MethodPost, "/api/v1/auth/invitations/"+issued.Token, map[string]string{}); w.Code != http.StatusCreated {
+					h.t.Fatalf("accepting answered %d, want 201: %s", w.Code, w.Body.String())
+				}
+			},
+			wantState: viewStateTenantDisabled,
+			wantLink:  true,
+		},
+		{
+			name: "expired",
+			setup: func(h *harness, _ Issued) {
+				h.clock.advance(DefaultTTL + time.Hour)
+			},
+			wantState: viewStateExpired,
+		},
+		{
+			name: "revoked",
+			setup: func(h *harness, issued Issued) {
+				h.asAdmin()
+				if w := h.request(http.MethodDelete, pathAdmin+"/"+issued.Invitation.ID, nil); w.Code != http.StatusNoContent {
+					h.t.Fatalf("revoking answered %d, want 204: %s", w.Code, w.Body.String())
+				}
+			},
+			wantState: viewStateRevoked,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.tenantDescs.byID["tenant-a"] = authn.TenantDescription{Name: "acme", DisplayName: "Acme Org"}
+			issued := h.issue("tenant-a", "alice@example.com")
+			tc.setup(h, issued)
+			h.tenantStates.states["tenant-a"] = authn.TenantDisabled
+
+			state, link, _ := h.publicRead(issued.Token)
+			if state != tc.wantState {
+				t.Errorf("state = %q, want %q", state, tc.wantState)
+			}
+			if (link != nil) != tc.wantLink {
+				t.Errorf("link = %v, want present: %t", link, tc.wantLink)
+			}
+			if tc.wantLink {
+				if len(link) != 2 {
+					t.Errorf("a disabled-tenant link carries %d field(s), want only tenant and tenant_display_name: %v", len(link), link)
+				}
+				if got, _ := link["tenant_display_name"].(string); got != "Acme Org" {
+					t.Errorf("tenant_display_name = %q, want Acme Org", got)
+				}
+			}
+			h.acceptAsHTTP("acct-alice", "alice@example.com")
+			if got := h.eligibilityReadState(issued.Token); got != tc.wantState {
+				t.Errorf("eligibility state = %q, want %q", got, tc.wantState)
+			}
+		})
+	}
+}
+
+// TestAFailingTenantStateReadAnswers503OnBothReads checks that a tenant state read failure answers 503 on the public and eligibility reads.
+func TestAFailingTenantStateReadAnswers503OnBothReads(t *testing.T) {
+	h := newHarness(t)
+	issued := h.issue("tenant-a", "alice@example.com")
+	h.tenantStates.err = errors.New("the tenant state store is down")
+	h.mounter.AsAnonymous()
+
+	w := h.request(http.MethodGet, "/api/v1/auth/invitations/"+issued.Token, nil)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("view status = %d, want 503: %s", w.Code, w.Body.String())
+	}
+	if got := problemTypeOf(t, w); got != typePrefix+"unavailable" {
+		t.Errorf("view problem type = %q, want %s", got, typePrefix+"unavailable")
+	}
+
+	h.acceptAsHTTP("acct-alice", "alice@example.com")
+	w = h.request(http.MethodGet, eligibilityPathPrefix+issued.Token+"/eligibility", nil)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("eligibility status = %d, want 503: %s", w.Code, w.Body.String())
+	}
+	if got := problemTypeOf(t, w); got != typePrefix+"unavailable" {
+		t.Errorf("eligibility problem type = %q, want %s", got, typePrefix+"unavailable")
+	}
+}
+
+// TestWithoutATenantStateResolverTheReadStateIsUnchanged checks that an assembly with no resolver reports the stored state alone.
+func TestWithoutATenantStateResolverTheReadStateIsUnchanged(t *testing.T) {
+	h := newHarness(t)
+	issued := h.issue("tenant-a", "alice@example.com")
+	h.p.tenantState = nil
+	h.tenantStates.states["tenant-a"] = authn.TenantDisabled
+
+	state, link, _ := h.publicRead(issued.Token)
+	if state != viewStatePending || link == nil {
+		t.Fatalf("state = %q, link = %v, want pending with its summary", state, link)
+	}
+	h.acceptAsHTTP("acct-alice", "alice@example.com")
+	if got := h.eligibilityReadState(issued.Token); got != viewStatePending {
+		t.Errorf("eligibility state = %q, want pending", got)
+	}
+}
+
+// TestBothReadsAgreeOnEveryStateIncludingOrganizationStates checks that the public and eligibility reads give one state for each invitation and organization state.
+func TestBothReadsAgreeOnEveryStateIncludingOrganizationStates(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		storage   string
+		org       authn.TenantState
+		wantState string
+	}{
+		{"pending serving", viewStatePending, authn.TenantServing, viewStatePending},
+		{"pending disabled", viewStatePending, authn.TenantDisabled, viewStateTenantDisabled},
+		{"pending deleted", viewStatePending, authn.TenantDeleted, viewStateTenantDeleted},
+		{"accepted disabled", viewStateAccepted, authn.TenantDisabled, viewStateTenantDisabled},
+		{"accepted deleted", viewStateAccepted, authn.TenantDeleted, viewStateTenantDeleted},
+		{"expired disabled", viewStateExpired, authn.TenantDisabled, viewStateExpired},
+		{"expired deleted", viewStateExpired, authn.TenantDeleted, viewStateTenantDeleted},
+		{"revoked disabled", viewStateRevoked, authn.TenantDisabled, viewStateRevoked},
+		{"revoked deleted", viewStateRevoked, authn.TenantDeleted, viewStateTenantDeleted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			issued := h.issue("tenant-a", "alice@example.com")
+			switch tc.storage {
+			case viewStateAccepted:
+				h.acceptAsHTTP("acct-alice", "alice@example.com")
+				if w := h.request(http.MethodPost, "/api/v1/auth/invitations/"+issued.Token, map[string]string{}); w.Code != http.StatusCreated {
+					h.t.Fatalf("accepting answered %d, want 201: %s", w.Code, w.Body.String())
+				}
+			case viewStateExpired:
+				h.clock.advance(DefaultTTL + time.Hour)
+			case viewStateRevoked:
+				h.asAdmin()
+				if w := h.request(http.MethodDelete, pathAdmin+"/"+issued.Invitation.ID, nil); w.Code != http.StatusNoContent {
+					h.t.Fatalf("revoking answered %d, want 204: %s", w.Code, w.Body.String())
+				}
+			}
+			h.tenantStates.states["tenant-a"] = tc.org
+			h.acceptAsHTTP("acct-alice", "alice@example.com")
+
+			public, _, _ := h.publicRead(issued.Token)
+			eligibility := h.eligibilityReadState(issued.Token)
+			if public != tc.wantState || eligibility != tc.wantState {
+				t.Errorf("public = %q, eligibility = %q, want both %q", public, eligibility, tc.wantState)
+			}
+		})
 	}
 }
 

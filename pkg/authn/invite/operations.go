@@ -61,9 +61,9 @@ type AuthnInviteIssued struct {
 // organization, the inviter's display name, the masked invited address and the
 // deadline. It never carries the full address, the issuer's identifier or the token.
 type AuthnInviteLink struct {
-	_ struct{} `description:"What an invitation link shows the person holding it: the organization, the inviter's display name, the masked invited address and the deadline, limited to the state the link is in."`
+	_ struct{} `description:"What an invitation link shows the person holding it: the organization, the inviter's display name, the masked invited address and the deadline, limited to the state the link is in. A disabled organization's link carries only the organization's name and display name."`
 
-	Tenant            string     `json:"tenant,omitempty" description:"The tenant's name, present for a pending and an accepted invitation: the client shows it when the organization carries no display name, and an accepted link uses it to address the organization the caller now belongs to."`
+	Tenant            string     `json:"tenant,omitempty" description:"The tenant's name, present for a pending and an accepted invitation and for an invitation whose organization is disabled: the client shows it when the organization carries no display name, and an accepted link uses it to address the organization the caller now belongs to."`
 	TenantDisplayName string     `json:"tenant_display_name" required:"true" description:"The organization's display name, the free text its administrators chose; empty when the roster carries none, in which case the client falls back to tenant."`
 	InvitedByName     string     `json:"invited_by_name,omitempty" description:"The display name of the account that issued the invitation, present only for a pending invitation that an account issued. It is never the issuer's account identifier."`
 	Email             string     `json:"email,omitempty" description:"The invited address masked on the server, for example a***@demo.test, so the recipient recognizes it without the link disclosing the whole address. Present only for a pending invitation."`
@@ -72,13 +72,14 @@ type AuthnInviteLink struct {
 }
 
 // AuthnInviteView is the answer of the acceptance read. A redeemable invitation
-// carries its link; an accepted one carries the organization it granted; one
-// that is expired or revoked carries the state alone.
+// carries its link; an accepted one or one whose organization is disabled
+// carries the organization's names; one that is expired, revoked or whose
+// organization is deleted carries the state alone.
 type AuthnInviteView struct {
 	_ struct{} `description:"The answer of the acceptance read: the invitation's state, and the link's summary for the states that may show one."`
 
-	State      string           `json:"state" required:"true" enum:"pending,expired,accepted,revoked" description:"The state the read judges. Pending carries the organization's name and display name, the inviter, the masked address and the deadline; accepted carries the organization's name and display name; expired and revoked answer the state alone."`
-	Invitation *AuthnInviteLink `json:"invitation,omitempty" description:"The link's summary, present for a pending invitation and for an accepted one, absent for an expired or a revoked invitation."`
+	State      string           `json:"state" required:"true" enum:"pending,expired,accepted,revoked,tenant_disabled,tenant_deleted" description:"The state the read judges: pending, expired, accepted, revoked, tenant_disabled or tenant_deleted. Pending carries the organization's name and display name, the inviter, the masked address and the deadline; accepted carries the organization's name and display name; tenant_disabled means the organization is disabled and carries only the organization's name and display name; tenant_deleted means the organization has been deleted and answers the state alone; expired and revoked answer the state alone."`
+	Invitation *AuthnInviteLink `json:"invitation,omitempty" description:"The link's summary, present for a pending invitation, for an accepted one and for one whose organization is disabled, absent for an expired or a revoked invitation and for one whose organization is deleted."`
 }
 
 // AuthnInviteEligibility is the answer of the eligibility read: the invitation's
@@ -87,7 +88,7 @@ type AuthnInviteView struct {
 type AuthnInviteEligibility struct {
 	_ struct{} `description:"The answer of the eligibility read: the invitation's state and whether the signed-in account has proved the invited address."`
 
-	State       string `json:"state" required:"true" enum:"pending,expired,accepted,revoked" description:"The state the read judges, the same judgement the public read makes."`
+	State       string `json:"state" required:"true" enum:"pending,expired,accepted,revoked,tenant_disabled,tenant_deleted" description:"The state the read judges, the same judgement the public read makes: pending, expired, accepted, revoked, tenant_disabled or tenant_deleted. tenant_disabled means the organization is disabled and tenant_deleted means it has been deleted."`
 	EmailProved bool   `json:"email_proved" required:"true" description:"Whether the signed-in account holds the invited address as a proven email identifier, the condition acceptance requires. False for an account that holds the address only through an unproved channel or through an invitation."`
 }
 

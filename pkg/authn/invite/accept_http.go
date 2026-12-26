@@ -15,6 +15,10 @@ func (p *product) handleAcceptView(ctx context.Context, in acceptViewInput, meta
 	if err != nil {
 		return p.acceptAnswerReply("reading an invitation", err)
 	}
+	state, err = p.organizationStateOf(ctx, inv.Tenant, state)
+	if err != nil {
+		return p.acceptAnswerReply("reading the tenant's state", err)
+	}
 	switch state {
 	case viewStatePending:
 		description, descErr := p.descriptionOf(ctx, inv.Tenant)
@@ -27,12 +31,12 @@ func (p *product) handleAcceptView(ctx context.Context, in acceptViewInput, meta
 		}
 		link := pendingLinkOf(inv, description, inviter)
 		return speedhttp.JSONReply(http.StatusOK, AuthnInviteView{State: state, Invitation: &link}), nil
-	case viewStateAccepted:
+	case viewStateAccepted, viewStateTenantDisabled:
 		description, descErr := p.descriptionOf(ctx, inv.Tenant)
 		if descErr != nil {
 			return p.acceptAnswerReply("reading the tenant's description", descErr)
 		}
-		link := acceptedLinkOf(description)
+		link := organizationLinkOf(description)
 		return speedhttp.JSONReply(http.StatusOK, AuthnInviteView{State: state, Invitation: &link}), nil
 	}
 	return speedhttp.JSONReply(http.StatusOK, AuthnInviteView{State: state}), nil
