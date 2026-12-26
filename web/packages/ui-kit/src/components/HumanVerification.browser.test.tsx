@@ -5,6 +5,11 @@ import { useTheme } from '@mui/material/styles'
 import { page, userEvent as browserUserEvent } from 'vitest/browser'
 import { themePresets } from '@speed/theme-presets'
 import { renderWithProviders } from '../../test-utils/render.js'
+import {
+  contrastRatio,
+  opaqueColor,
+  sampleColors,
+} from '../../test-utils/color.js'
 import zhCN from '../locales/zh-CN.json' with { type: 'json' }
 import {
   HumanVerification,
@@ -140,59 +145,9 @@ describe('HumanVerification slider in Chromium', () => {
   })
 })
 
-type Rgb = readonly [number, number, number]
-
-function parseRgb(value: string): Rgb {
-  const match = /rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/.exec(value)
-  if (match === null) {
-    throw new Error(`unexpected computed colour: ${value}`)
-  }
-  return [Number(match[1]), Number(match[2]), Number(match[3])]
-}
-
-function linear(channel: number): number {
-  const value = channel / 255
-  return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
-}
-
-function contrastRatio(first: Rgb, second: Rgb): number {
-  const luminance = (colour: Rgb): number =>
-    0.2126 * linear(colour[0]) +
-    0.7152 * linear(colour[1]) +
-    0.0722 * linear(colour[2])
-  const a = luminance(first)
-  const b = luminance(second)
-  const [lighter, darker] = a >= b ? [a, b] : [b, a]
-  return (lighter + 0.05) / (darker + 0.05)
-}
-
-async function trackColor(range: HTMLElement): Promise<Rgb> {
-  const base64 = await page.screenshot({ element: range, save: false })
-  const image = new Image()
-  image.src = base64.startsWith('data:')
-    ? base64
-    : `data:image/png;base64,${base64}`
-  await image.decode()
-  const canvas = document.createElement('canvas')
-  canvas.width = image.naturalWidth
-  canvas.height = image.naturalHeight
-  const context = canvas.getContext('2d')
-  if (context === null) {
-    throw new Error('the browser exposed no 2D canvas context')
-  }
-  context.drawImage(image, 0, 0)
-  const pixel = context.getImageData(
-    Math.floor(canvas.width * 0.9),
-    Math.floor(canvas.height / 2),
-    1,
-    1,
-  ).data
-  const [red, green, blue] = pixel
-  if (red === undefined || green === undefined || blue === undefined) {
-    throw new Error('the sampled pixel carries no colour channels')
-  }
-  return [red, green, blue]
-}
+/** A PNG of one element, for `sampleColors`. */
+const screenshot = (element: HTMLElement): Promise<string> =>
+  page.screenshot({ element, save: false })
 
 function PrimaryProbe() {
   const theme = useTheme()
@@ -234,10 +189,19 @@ describe('HumanVerification slider accent in Chromium', () => {
         await waitFor(() => expect(range.max).toBe('272'))
 
         const primary = screen.getByTestId('primary-probe')
-        const accent = parseRgb(getComputedStyle(range).accentColor)
-        expect(accent).toEqual(parseRgb(getComputedStyle(primary).color))
+        const accent = opaqueColor(getComputedStyle(range).accentColor)
+        expect(accent).toEqual(opaqueColor(getComputedStyle(primary).color))
 
-        const track = await trackColor(range)
+        // The filled track, near the right end of the range.
+        const box = range.getBoundingClientRect()
+        const [track] = await sampleColors(
+          range,
+          [[box.width * 0.9, box.height / 2]],
+          screenshot,
+        )
+        if (track === undefined) {
+          throw new Error('the screenshot yielded no sample')
+        }
         expect(contrastRatio(accent, track)).toBeGreaterThanOrEqual(
           MINIMUM_ACCENT_CONTRAST,
         )

@@ -100,7 +100,7 @@ export function AppThemeProvider(props: AppThemeProviderProps): JSX.Element
 | `FormField` | `name`、`control`、`rules`、`defaultValue`、`required`、`render` | 经 `render` 暴露的绑定字段状态 |
 | `FormLayout` | `form`、子节点、`onSubmit`、动作行、间距、宽度、`columns` | `onSubmit`（经 RHF 校验后，[REF-react-hook-form](../../../references.md)） |
 | `PhoneNumberField` | `country`、`nationalNumber`、国家/电话两个标签、帮助文本、`disabled`、`readOnly`（写入进行中使用：两部分都可聚焦、值不可改）、`showValidationError`、自动填充标记、`preferredCountries`（置顶列出的国家码，按给定次序；缺省即原次序） | `onCountryChange`、`onNationalNumberChange`；帮助文本**平铺在整行之下**（国家/地区选择器与号码字段之下），不挂在号码字段的 helper 上；逐国家的校验错误仍出现在号码字段下方并替换帮助文本；两者都以 `aria-describedby` 关联到号码输入 |
-| `DataTable` | `rows`、`columns`、`rowKey`、`loading`、`sort`、`filter`（可选 `label`／`placeholder`）、选择、分页（`DataTablePagination`：方向键在边界、`unavailable`、`reading` 下保持可聚焦）、空态文案、`rowVerticalAlign`（整行纵向对齐，缺省 MUI 的居中）、`pinLastColumn`（可选：钉住最后一列，仅在表格实际溢出容器时生效）、`ariaLabel`／`ariaLabelledBy`（替换命名空间默认的可及名） | `onSortChange`、`filter.onValueChange`、`onSelectionChange`、分页回调 |
+| `DataTable` | `rows`、`columns`、`rowKey`、`loading`、`sort`、`filter`（可选 `label`／`placeholder`）、选择、分页（`DataTablePagination`：方向键在边界、`unavailable`、`reading` 下保持可聚焦）、空态文案、`rowVerticalAlign`（整行纵向对齐，缺省 MUI 的居中）、`pinLastColumn`（可选：钉住最后一列，仅在表格实际溢出容器时生效）、`currentRowKey`（可选：页面此刻在别处展示其详情的那一行）、`ariaLabel`／`ariaLabelledBy`（替换命名空间默认的可及名） | `onSortChange`、`filter.onValueChange`、`onSelectionChange`、分页回调 |
 | `TablePager` | `DataTablePagination` 的全部字段（`page`、`rowsPerPage`、`count`、`rowsPerPageOptions`、`unavailable`、`reading`）加 `hasNext`（`count` 为 -1 时是否有下一页，缺省为真）与 `rowsOnPage`（`count` 为 -1 时本页实有的行数，缺席时不写范围） | `onPageChange`、`onRowsPerPageChange` |
 | `FileUploader` | `rows`、选取/取消/重试/移除回调、`multiple`、`accept`、`allowDrop`、`disabled`、标签 | `onSelectFiles`、`onCancel`、`onRetry`、`onRemove` |
 | `InlineError` | `code`、`resolve`（第二个入参是等待秒数）、`retryAfterSeconds`（拒绝声明的等待，整秒；可及句按它固定）、`liveRetryAfterSeconds`（宿主倒数时的剩余整秒；可见句随它变化，到零只去掉数字）、`detail`（渲染在同一横幅内的补充内容） | — |
@@ -408,7 +408,7 @@ provider 把活动 MUI 语言保存在状态里，初始取实例当前语言，
 
 ### 表格的受控与列优先级
 
-`DataTable` 的 `rows` 契约是“宿主此刻想显示的行的集合”：组件从不重排或重切，因为隐式二次排序会打乱宿主刚取到的服务端分页，切片会藏起分页标签仍在计数的行。排序与过滤因此只是状态回显加回调。选择经 `onSelectionChange` 开启，表头复选框只切换当前渲染的行。进行中的加载只在 `rows` 为空时显示一行状态，从不中途清空内容。
+`DataTable` 的 `rows` 契约是“宿主此刻想显示的行的集合”：组件从不重排或重切，因为隐式二次排序会打乱宿主刚取到的服务端分页，切片会藏起分页标签仍在计数的行。排序与过滤因此只是状态回显加回调。选择经 `onSelectionChange` 开启，表头复选框只切换当前渲染的行。`currentRowKey` 标出页面此刻在表格之外展示其详情的那一行：该行取主题的选中底色并带 `aria-current="true"`，指针悬停时与钉住的最后一列上这层底色都保留；它与复选框选择互不相干，不传时表格逐字节不变。进行中的加载只在 `rows` 为空时显示一行状态，从不中途清空内容。
 
 **页脚由 `TablePager` 渲染。** 表格给了 `pagination` 时，页脚是 MUI `TablePagination` 的外壳，含行数下拉、已显示范围的文字以及两个方向键。已知总数时范围写本页首末两行的序号与总数；`count` 为 -1 时写本页首行的序号到本页实有的末行序号，末行序号是 `page × rowsPerPage + rowsOnPage`，最后一页（`hasNext` 为假）也一样，不按页容量推算；本页没有行或没有给出 `rowsOnPage` 时不写范围。经 `DataTable` 接入时，`DataTable` 以本次渲染的行数填 `rowsOnPage`；把页脚放在表格之外的宿主自己给出它，读未落定时不给。方向键换成本包的按钮，文案取 ui-kit 命名空间，可及名取主题语言包。方向键从不原生禁用，始终在 Tab 序列中；不可用与在途都带 `aria-disabled="true"`，激活经 `useActivationGuard` 被吞掉，不可用时 `onPageChange` 不被调用。状态按下列规则判定。`unavailable` 为真（作用域有写入在途）时两个方向都不可用，行数下拉同时原生禁用，因为它是选择形的上下文控件。`reading` 为真时，若激活来自本页脚且被激活方向移往的页仍是当前 `page`，该方向标忙（`aria-busy` 与 `aria-disabled`），另一方向不可用；读由别处发起（筛选、刷新动作）时两个方向都不可用。两者都为假时，第 0 页的“上一页”不可用，“下一页”在已知总数且 `page >= ceil(count / rowsPerPage) - 1` 时不可用，`count` 为 -1 时由 `hasNext` 为假判定。后台重读（标签页重新可见、失效重取）同样置 `reading`，按别处发起的读处理，两个方向在它进行中不可用。页脚只记住一次移动的读：移动不发起读（客户端切片、缓存页）时 `reading` 不置真，记录随即清空，之后的刷新读因此按别处发起处理。记录不区分作用域：调用方在筛选或租户变化时把页码打回第 0 页的，以该作用域为 key 渲染页脚，使变化后的读按别处发起处理。经 `DataTable` 接入时，`DataTable` 以自带筛选的值与排序为 key 渲染页脚：筛选或排序一变只重挂载页脚，焦点所在的输入框与表头不受影响，变化后的读按别处发起处理。行数变化不在 key 里，页脚自己在 `rowsPerPage` 变化时清空记录。表格以外的控件改变作用域时，宿主仍以该作用域为 key 渲染整个表格，因为页脚在表格内部，宿主够不到。宿主对筛选去抖时，按键之后、去抖触发之前若又点了方向键，残留的记录仍会套用到新作用域的读上，这个窗口是已知限制。
 
@@ -603,6 +603,7 @@ admin-ui 已改用本包的 `RefreshButton` 与 `usePageRefresh`，不再保留 
 | 数据表的整行纵向对齐 `rowVerticalAlign`（顶对齐时复制控件贴住内容顶部） | 已实现 | `web/packages/ui-kit/src/components/DataTable.tsx` 的 `DataTableProps.rowVerticalAlign` |
 | 数据表按列的折行策略 | 已实现 | `web/packages/ui-kit/src/components/DataTable.tsx` `columnCellWrapSx` |
 | 数据表的行操作列钉住 `pinLastColumn` | 已实现 | `web/packages/ui-kit/src/components/DataTable.tsx` `DataTableProps.pinLastColumn`、`pinnedColumnSx` |
+| 数据表的当前行 `currentRowKey`（整行选中底色、`aria-current`，悬停与钉住列保留底色） | 已实现 | `web/packages/ui-kit/src/components/DataTable.tsx` `DataTableProps.currentRowKey` |
 | 表格翻页方向键可聚焦（`TablePager`，`DataTablePagination.unavailable`／`reading`） | 已实现 | `web/packages/ui-kit/src/components/TablePager.tsx` `TablePager`、`TablePagerProps`；`web/packages/ui-kit/src/components/DataTable.tsx` `DataTable`、`DataTablePagination` |
 | 文件上传队列 | 已实现 | `web/packages/ui-kit/src/components/FileUploader.tsx` `FileUploader`、`FileUploaderRow` |
 | 跨表面状态原语 | 已实现 | `web/packages/ui-kit/src/components/InlineError.tsx` `InlineError`、`errorCodeOf`；`web/packages/ui-kit/src/components/InlineSuccess.tsx` `InlineSuccess`；`web/packages/ui-kit/src/components/ListSkeleton.tsx` `ListSkeleton`；`web/packages/ui-kit/src/components/AsyncSection.tsx` `AsyncSection`；`web/packages/ui-kit/src/visually-hidden.ts` `visuallyHiddenSx`；`web/packages/ui-kit/src/touch-target.ts` `touchTargetSx` |

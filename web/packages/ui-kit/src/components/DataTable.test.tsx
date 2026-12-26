@@ -1434,6 +1434,70 @@ describe('DataTable', () => {
     })
   })
 
+  describe('current row (opt-in)', () => {
+    const rowOf = (utils: ReturnType<typeof renderTable>, name: string) =>
+      utils.getByText(name).closest('tr') as HTMLElement
+
+    it('marks only the row whose key matches currentRowKey', () => {
+      const utils = renderTable({ currentRowKey: 2 })
+      expect(rowOf(utils, 'Grace')).toHaveAttribute('aria-current', 'true')
+      expect(rowOf(utils, 'Ada')).not.toHaveAttribute('aria-current')
+      expect(rowOf(utils, 'Katherine')).not.toHaveAttribute('aria-current')
+      expect(
+        utils.container.querySelectorAll('[aria-current]'),
+      ).toHaveLength(1)
+    })
+
+    it('compares against the rowKey results, not the row index', () => {
+      const utils = renderTable({
+        rowKey: (row) => `m${row.id}`,
+        currentRowKey: 'm3',
+      })
+      expect(rowOf(utils, 'Katherine')).toHaveAttribute('aria-current', 'true')
+      expect(
+        utils.container.querySelectorAll('[aria-current]'),
+      ).toHaveLength(1)
+    })
+
+    it('marks no row when the prop is omitted or names no rendered row', () => {
+      const omitted = renderTable()
+      expect(
+        omitted.container.querySelectorAll('[aria-current]'),
+      ).toHaveLength(0)
+      omitted.unmount()
+
+      const absent = renderTable({ currentRowKey: 99 })
+      expect(
+        absent.container.querySelectorAll('[aria-current]'),
+      ).toHaveLength(0)
+    })
+
+    it('leaves checkbox selection and the current row independent', () => {
+      const onSelectionChange = vi.fn()
+      const utils = renderTable({
+        currentRowKey: 1,
+        selectedRowKeys: [3],
+        onSelectionChange,
+      })
+      const checkboxOf = (name: string) =>
+        within(rowOf(utils, name)).getByRole('checkbox')
+
+      expect(rowOf(utils, 'Ada')).toHaveAttribute('aria-current', 'true')
+      expect(checkboxOf('Ada')).not.toBeChecked()
+      expect(rowOf(utils, 'Katherine')).not.toHaveAttribute('aria-current')
+      expect(checkboxOf('Katherine')).toBeChecked()
+
+      fireEvent.click(checkboxOf('Grace'))
+      expect(onSelectionChange).toHaveBeenLastCalledWith([3, 2])
+      expect(rowOf(utils, 'Grace')).not.toHaveAttribute('aria-current')
+    })
+
+    it('passes axe with a current row marked', async () => {
+      renderTable({ currentRowKey: 2 }, { heading: 'Members' })
+      await expectNoAxeViolations()
+    })
+  })
+
   describe('column priority (container-triggered reflow)', () => {
     it('renders a column with no priority with no visibility override -- unaffected by the feature', () => {
       const utils = renderTable()

@@ -1096,6 +1096,13 @@ audible. The table's accessible name is the namespace default; pass
 the id of the page's own heading (an id reference replaces the inline
 name). Extra props: `rowKey?`, `size?` ('small' | 'medium'), `sx?`.
 
+`currentRowKey` marks the row whose details the page shows elsewhere (a
+role whose grants are listed below the table). That row takes the theme's
+selected background and carries `aria-current="true"`; the highlight stays
+distinguishable under the pointer and on a pinned last column. It is
+independent of checkbox selection, and leaving it out renders exactly as
+before.
+
 **Horizontal-scroll container is a stated, tested contract, not an
 accident of implementation**: the table always renders inside MUI's
 `TableContainer`, whose default styling gives the wrapper

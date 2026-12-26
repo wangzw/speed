@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { page } from 'vitest/browser'
+import Box from '@mui/material/Box'
 import { tableContainerClasses } from '@mui/material/TableContainer'
 import {
   DataTable,
@@ -12,6 +13,8 @@ import {
 import type { DataTableColumn } from './DataTable.js'
 import { ActionButton } from './ActionRow.js'
 import { renderWithProviders } from '../../test-utils/render.js'
+import { parseRgba, sampleColors } from '../../test-utils/color.js'
+import type { Rgb } from '../../test-utils/color.js'
 import { uiKitResources } from '../resources.js'
 
 interface Row {
@@ -123,14 +126,6 @@ describe('DataTable content caps in Chromium', () => {
 })
 
 const PIN_TOLERANCE = 0.5
-
-function alphaOf(color: string): number {
-  const rgba = /^rgba?\(([^)]+)\)$/.exec(color)
-  const body = rgba?.[1]
-  if (body === undefined) return 1
-  const parts = body.split(',').map((part) => Number.parseFloat(part))
-  return parts[3] ?? 1
-}
 
 describe('DataTable row-actions pinning in Chromium', () => {
   interface PinRow {
@@ -261,7 +256,7 @@ describe('DataTable row-actions pinning in Chromium', () => {
 
     for (const cell of [pinnedHeader, pinnedBody]) {
       const computed = getComputedStyle(cell)
-      expect(alphaOf(computed.backgroundColor)).toBe(1)
+      expect(parseRgba(computed.backgroundColor).alpha).toBe(1)
       expect(computed.backgroundImage).toContain('0.4')
     }
   })
@@ -391,8 +386,182 @@ describe('DataTable row-actions pinning in Chromium', () => {
     expect(hovered.backgroundImage).toContain(
       getComputedStyle(row as HTMLElement).backgroundColor,
     )
-    expect(alphaOf(hovered.backgroundColor)).toBe(1)
+    expect(parseRgba(hovered.backgroundColor).alpha).toBe(1)
   })
+})
+
+/** A PNG of one element, for `sampleColors`. */
+const screenshot = (element: HTMLElement): Promise<string> =>
+  page.screenshot({ element, save: false })
+
+function expectSameColor(actual: Rgb, expected: Rgb): void {
+  for (const [index, channel] of actual.entries()) {
+    expect(Math.abs(channel - (expected[index] ?? -1))).toBeLessThanOrEqual(1)
+  }
+}
+
+describe('DataTable current row in Chromium', () => {
+  interface CurrentRow {
+    readonly key: string
+    readonly name: string
+  }
+
+  const CURRENT_ROWS: readonly CurrentRow[] = [
+    { key: 'ada', name: 'Ada' },
+    { key: 'grace', name: 'Grace' },
+    { key: 'katherine', name: 'Katherine' },
+  ]
+
+  const CURRENT_COLUMNS: readonly DataTableColumn<CurrentRow>[] = [
+    { id: 'name', header: 'Name', cellWrap: 'nowrap', cell: (row) => row.name },
+    {
+      id: 'note',
+      header: 'Note',
+      cellWrap: 'nowrap',
+      cell: () => LONG_TEXT,
+    },
+    {
+      id: 'actions',
+      header: 'Actions',
+      cellWrap: 'nowrap',
+      cell: (row) => <button type="button">{`Open ${row.name}`}</button>,
+    },
+  ]
+
+  const rowOf = (name: string): HTMLElement =>
+    screen.getByText(name).closest('tr') as HTMLElement
+
+  // The pointer stays where the previous case left it, possibly over a body row.
+  const restPointerOnHeader = (): Promise<void> =>
+    page.getByText('Name').hover()
+
+  for (const mode of ['light', 'dark'] as const) {
+    it(`fills the current row with a background its neighbours lack in ${mode} mode`, async () => {
+      await page.viewport(1280, 900)
+      renderWithProviders(
+        <DataTable
+          rows={CURRENT_ROWS}
+          columns={CURRENT_COLUMNS}
+          rowKey={(row) => row.key}
+          currentRowKey="grace"
+        />,
+        { language: 'en-US', defaultMode: mode },
+      )
+
+      await screen.findByText('Grace')
+      await restPointerOnHeader()
+      const current = getComputedStyle(rowOf('Grace')).backgroundColor
+      expect(parseRgba(current).alpha).toBeGreaterThan(0)
+      expect(current).not.toBe(getComputedStyle(rowOf('Ada')).backgroundColor)
+      expect(current).not.toBe(
+        getComputedStyle(rowOf('Katherine')).backgroundColor,
+      )
+    })
+
+    it(`keeps the current row distinct from an ordinary row under the pointer in ${mode} mode`, async () => {
+      await page.viewport(1280, 900)
+      renderWithProviders(
+        <DataTable
+          rows={CURRENT_ROWS}
+          columns={CURRENT_COLUMNS}
+          rowKey={(row) => row.key}
+          currentRowKey="grace"
+        />,
+        { language: 'en-US', defaultMode: mode },
+      )
+
+      await screen.findByText('Grace')
+      await restPointerOnHeader()
+      expect(
+        window.matchMedia('(hover: hover) and (pointer: fine)').matches,
+      ).toBe(true)
+
+      const resting = getComputedStyle(rowOf('Ada')).backgroundColor
+      await page.getByText('Ada').hover()
+      await waitFor(() => {
+        expect(getComputedStyle(rowOf('Ada')).backgroundColor).not.toBe(
+          resting,
+        )
+      })
+      const ordinaryHovered = getComputedStyle(rowOf('Ada')).backgroundColor
+
+      const currentResting = getComputedStyle(rowOf('Grace')).backgroundColor
+      await page.getByText('Grace').hover()
+      await waitFor(() => {
+        expect(getComputedStyle(rowOf('Grace')).backgroundColor).not.toBe(
+          currentResting,
+        )
+      })
+      const currentHovered = getComputedStyle(rowOf('Grace')).backgroundColor
+      expect(currentHovered).not.toBe(ordinaryHovered)
+      expect(getComputedStyle(rowOf('Ada')).backgroundColor).toBe(resting)
+    })
+
+    it(`carries the current row's background into the pinned last cell in ${mode} mode`, async () => {
+      await page.viewport(1280, 900)
+      renderWithProviders(
+        <Box sx={{ width: 280, bgcolor: 'background.paper' }}>
+          <DataTable
+            rows={CURRENT_ROWS}
+            columns={CURRENT_COLUMNS}
+            rowKey={(row) => row.key}
+            currentRowKey="grace"
+            pinLastColumn
+          />
+        </Box>,
+        { language: 'en-US', defaultMode: mode },
+      )
+
+      const open = await screen.findByRole('button', { name: 'Open Grace' })
+      await waitFor(() => {
+        expect(open.getBoundingClientRect().width).toBeGreaterThan(0)
+      })
+      await document.fonts.ready
+      await restPointerOnHeader()
+
+      const container = open.closest<HTMLElement>(
+        `.${tableContainerClasses.root}`,
+      )
+      if (container === null) {
+        throw new Error('the table rendered no scroll container')
+      }
+      expect(container.scrollWidth).toBeGreaterThan(container.clientWidth)
+
+      const cellsOf = (name: string): HTMLElement[] =>
+        Array.from(rowOf(name).querySelectorAll<HTMLElement>('td'))
+      const currentCells = cellsOf('Grace')
+      const ordinaryCells = cellsOf('Ada')
+      const currentPinned = currentCells[currentCells.length - 1] as HTMLElement
+      const ordinaryPinned = ordinaryCells[
+        ordinaryCells.length - 1
+      ] as HTMLElement
+      await waitFor(() => {
+        expect(getComputedStyle(currentPinned).position).toBe('sticky')
+      })
+
+      // Points in the cells' top padding, clear of text and of the pinned rule.
+      const box = container.getBoundingClientRect()
+      const pointIn = (cell: HTMLElement, fromRight: boolean) => {
+        const rect = cell.getBoundingClientRect()
+        const x = fromRight ? rect.right - box.left - 8 : rect.left - box.left + 8
+        return [x, rect.top - box.top + 4] as const
+      }
+      const [first, pinned, ordinary] = await sampleColors(
+        container,
+        [
+          pointIn(currentCells[0] as HTMLElement, false),
+          pointIn(currentPinned, true),
+          pointIn(ordinaryPinned, true),
+        ],
+        screenshot,
+      )
+      if (first === undefined || pinned === undefined || ordinary === undefined) {
+        throw new Error('the screenshot yielded fewer samples than requested')
+      }
+      expectSameColor(pinned, first)
+      expect(pinned).not.toEqual(ordinary)
+    })
+  }
 })
 
 describe('DataTable pager focus in Chromium', () => {

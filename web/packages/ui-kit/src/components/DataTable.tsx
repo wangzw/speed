@@ -176,6 +176,12 @@ export interface DataTableProps<T> {
   readonly selectedRowKeys?: readonly (string | number)[]
   /** Presence of this callback turns row selection on. */
   readonly onSelectionChange?: (keys: readonly (string | number)[]) => void
+  /**
+   * The `rowKey` result of the row whose details the page shows elsewhere:
+   * that row takes the theme's selected background and `aria-current="true"`.
+   * Independent of checkbox selection.
+   */
+  readonly currentRowKey?: string | number
   /** Renders the table footer through `TablePager` with these controlled values. */
   readonly pagination?: DataTablePagination
   /** The table's accessible name; ignored when `ariaLabelledBy` is given. */
@@ -306,11 +312,14 @@ function cappedCellTextSx(
 /**
  * A pinned cell sticks to the scroll container's right edge and stays
  * opaque, compositing the surface fill over an opaque paper base. On a
- * fine pointer it repeats the row's hover layer above that composite.
+ * fine pointer it repeats the row's hover layer above that composite; on
+ * the current row it repeats MUI's selected `TableRow` fill and, under any
+ * pointer as MUI does, its hovered shade.
  */
 function pinnedColumnSx(
   pinned: boolean,
   header: boolean,
+  current = false,
 ): SxProps<Theme> | undefined {
   if (!pinned) return undefined
   // Repeated as a gradient layer so it can composite over the opaque base.
@@ -318,27 +327,43 @@ function pinnedColumnSx(
     const fill = theme.surface.container.fill
     return `linear-gradient(${fill}, ${fill})`
   }
+  const selectedLayers = (theme: Theme, hovered: boolean): string => {
+    const { selectedOpacity, hoverOpacity } = theme.palette.action
+    const fill = theme.alpha(
+      theme.palette.primary.main,
+      hovered ? `${selectedOpacity} + ${hoverOpacity}` : selectedOpacity,
+    )
+    return `linear-gradient(${fill}, ${fill}), ${surfaceLayer(theme)}`
+  }
   return {
     position: 'sticky',
     right: 0,
     zIndex: header ? 3 : 1,
     // The opaque base hides what scrolls under; the surface fill alone could be translucent.
     backgroundColor: (theme) => theme.palette.background.paper,
-    backgroundImage: surfaceLayer,
+    backgroundImage: current
+      ? (theme) => selectedLayers(theme, false)
+      : surfaceLayer,
     boxShadow: (theme) => `inset 1px 0 0 ${theme.palette.divider}`,
     ...(header
       ? {}
-      : {
-          [POINTER_FINE_HOVER_QUERY]: {
-            // The row's own highlight sits behind this cell's opaque base, so repeat it.
+      : current
+        ? {
             'tr:hover &': {
-              backgroundImage: (theme) => {
-                const hover = theme.palette.action.hover
-                return `linear-gradient(${hover}, ${hover}), ${surfaceLayer(theme)}`
+              backgroundImage: (theme) => selectedLayers(theme, true),
+            },
+          }
+        : {
+            [POINTER_FINE_HOVER_QUERY]: {
+              // The row's own highlight sits behind this cell's opaque base, so repeat it.
+              'tr:hover &': {
+                backgroundImage: (theme) => {
+                  const hover = theme.palette.action.hover
+                  return `linear-gradient(${hover}, ${hover}), ${surfaceLayer(theme)}`
+                },
               },
             },
-          },
-        }),
+          }),
   }
 }
 
@@ -354,6 +379,7 @@ export function DataTable<T>({
   filter,
   selectedRowKeys,
   onSelectionChange,
+  currentRowKey,
   pagination,
   emptyTitle,
   emptyDescription,
@@ -610,9 +636,13 @@ export function DataTable<T>({
             )}
             {rows.map((row, index) => {
               const key = keyOf(row, index)
+              const current = currentRowKey !== undefined && key === currentRowKey
               return (
                 <TableRow
                   key={key}
+                  // MUI's selected state supplies the theme's fill and its hovered shade.
+                  selected={current}
+                  aria-current={current ? 'true' : undefined}
                   // Hover only on a fine pointer; `vertical-align` on the row covers every cell.
                   sx={{
                     ...(rowVerticalAlign === 'top'
@@ -651,7 +681,11 @@ export function DataTable<T>({
                           width: column.width,
                           ...columnVisibilitySx(column.priority),
                           ...columnCellWrapSx(column.cellWrap),
-                          ...pinnedColumnSx(isPinnedColumn(column), false),
+                          ...pinnedColumnSx(
+                            isPinnedColumn(column),
+                            false,
+                            current,
+                          ),
                         }}
                       >
                         {alignCellContent(column, fullValue === undefined ? (
