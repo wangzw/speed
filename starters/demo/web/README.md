@@ -367,12 +367,15 @@ existing bindings with no add area, and the binding-callback route is mounted
 beside the page for a product that configures a provider.
 
 The shell chrome carries the tenant switcher (over the caller tenant list from
-the `tenant.self` read) and an avatar account menu (notifications, transfer
-requests, the organization admin entries, the way into the other area and sign
-out; the four account panes appear there only in the admin area, since the
-tenant area lists them in the sidebar's Account group), all from
+the `tenant.self` read) and an avatar account menu (in the tenant area, only
+identity, ending impersonation and sign out; in the admin area, the
+notification centre, transfer requests, the four account panes, the way back to
+the app and sign out), all from
 `src/chrome.tsx`; AppShell places them in the top bar or, in
 the `sidebar` form, in the drawer paper's top and bottom rows. The tenant
+area's sidebar lists the home entry, notifications (with an unread count badge),
+transfer requests, an Account group holding the four account panes, the
+organization admin group and the admin entry. The tenant
 switcher does not appear in the admin frame (the admin resolves no tenant).
 
 Neither the interface language nor the color mode has a header control: both are

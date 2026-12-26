@@ -8,7 +8,6 @@ import type { RequestOptions, RequestFn } from '@speed/api-client'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
 import { attachSession } from '@speed/auth-core'
 import { AUTH_UI_NAMESPACE, authUiResources } from '@speed/auth-ui'
-import type { AppShellNavItem } from '@speed/layout-kit'
 import {
   createQueryClient,
   createSpeedI18n,
@@ -20,6 +19,7 @@ import { themePresets } from '@speed/theme-presets'
 import { createAppTheme } from '@speed/ui-kit'
 import { AppServicesProvider } from './app-services.js'
 import { AccountEntry } from './chrome.js'
+import type { AccountMenuDestination } from './chrome.js'
 import { DEMO_NAMESPACE, demoResources } from './resources.js'
 import { createHarnessClient, renderDemoApp } from './test-utils/render.js'
 import {
@@ -416,22 +416,12 @@ describe('the account menu across theme presets', () => {
           }
         }
 
-        const dividers = within(paper).getAllByRole('separator')
-        if (dividers.length !== 1) {
+        const dividers = within(paper).queryAllByRole('separator')
+        if (dividers.length !== 0) {
           issues.push(
-            `${label}: expected 1 menu divider, found ${dividers.length}`,
+            `${label}: expected 0 menu dividers, found ${dividers.length}`,
           )
         }
-        dividers.forEach((divider, index) => {
-          checkDivider(
-            issues,
-            divider,
-            `${label}: menu divider ${index + 1}`,
-            dividerColor,
-            pageFill,
-            minimumContrast,
-          )
-        })
 
         if (paperStyle.borderTopStyle !== 'solid') {
           issues.push(
@@ -511,7 +501,7 @@ function activeGrant() {
 describe('the impersonation end item across theme presets', () => {
   for (const preset of themePresets) {
     for (const mode of COLOR_MODES) {
-      it(`aligns its label with the messages item under ${preset.id} / ${mode}`, async () => {
+      it(`aligns its label with the sign-out item and keeps one divider under ${preset.id} / ${mode}`, async () => {
         await page.viewport(1280, 900)
         const label = `${preset.id} / ${mode}`
         const grant = activeGrant()
@@ -554,22 +544,38 @@ describe('the impersonation end item across theme presets', () => {
         const endItem = within(menu).getByRole('menuitem', {
           name: tAuth('impersonation.end'),
         })
-        const messages = within(menu).getByRole('menuitem', {
-          name: tDemo('userMenu.messages'),
+        const signOut = within(menu).getByRole('menuitem', {
+          name: tDemo('userMenu.signOut'),
         })
+        expectDividers(menu, 1)
         const endLeft = menuItemLabelLeft(endItem)
-        const messagesLeft = menuItemLabelLeft(messages)
-        if (endLeft === undefined || messagesLeft === undefined) {
-          throw new Error(`${label}: missing the end or messages label`)
+        const signOutLeft = menuItemLabelLeft(signOut)
+        if (endLeft === undefined || signOutLeft === undefined) {
+          throw new Error(`${label}: missing the end or sign-out label`)
         }
         expect(
-          Math.abs(endLeft - messagesLeft),
-          `${label}: end label left ${px(endLeft)}px, messages item label left ${px(messagesLeft)}px`,
+          Math.abs(endLeft - signOutLeft),
+          `${label}: end label left ${px(endLeft)}px, sign-out item label left ${px(signOutLeft)}px`,
         ).toBeLessThanOrEqual(TOLERANCE)
       })
     }
   }
 })
+
+function expectDividers(menu: HTMLElement, count: number): HTMLElement[] {
+  const dividers = Array.from(menu.children).filter(
+    (child): child is HTMLElement =>
+      child.tagName === 'HR' || child.getAttribute('role') === 'separator',
+  )
+  expect(dividers).toHaveLength(count)
+  expect(menu.firstElementChild?.tagName).not.toBe('HR')
+  expect(menu.lastElementChild?.tagName).not.toBe('HR')
+  dividers.forEach((divider) => {
+    expect(divider.previousElementSibling?.tagName).not.toBe('HR')
+    expect(divider.nextElementSibling?.tagName).not.toBe('HR')
+  })
+  return dividers
+}
 
 describe("the account trigger's Label in Name", () => {
   it('keeps the visible initials and name inside its accessible name', async () => {
@@ -591,12 +597,11 @@ describe("the account trigger's Label in Name", () => {
   })
 })
 
-const ORGANIZATION_ITEM: AppShellNavItem = {
-  id: '/organization/admin/invitations',
-  label: 'Invitations',
-}
-
-function renderAccountEntry(accountSections: boolean): void {
+function renderAccountEntry(options: {
+  readonly accountSections?: boolean
+  readonly showMessages?: boolean
+  readonly destination?: AccountMenuDestination
+} = {}): void {
   const i18n = textI18n
   const queryClient = createQueryClient()
   const session = createTestSession(authenticatedSnapshot())
@@ -620,8 +625,9 @@ function renderAccountEntry(accountSections: boolean): void {
       <AppServicesProvider services={services}>
         <RouteProvider table={[]} fallback={() => null}>
           <AccountEntry
-            organizationItems={[ORGANIZATION_ITEM]}
-            accountSections={accountSections}
+            accountSections={options.accountSections}
+            showMessages={options.showMessages}
+            destination={options.destination}
           />
         </RouteProvider>
       </AppServicesProvider>
@@ -630,10 +636,22 @@ function renderAccountEntry(accountSections: boolean): void {
 }
 
 describe('the account menu section rhythm', () => {
-  it.each([
-    ['with the account pages, as in the admin area', true, 3],
-    ['without the account pages, as in the tenant area', false, 2],
-  ] as const)('spaces every divider, including the one before sign-out, %s', async (_form, accountSections, dividerCount) => {
+  it('leaves the tenant menu with sign-out only and no divider', async () => {
+    await page.viewport(1280, 900)
+    renderAccountEntry({ accountSections: false, showMessages: false })
+
+    const trigger = await screen.findByTestId('account-entry-trigger')
+    const menu = await openSettledAccountMenu(trigger)
+
+    expectDividers(menu, 0)
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent),
+    ).toEqual([tDemo('userMenu.signOut')])
+  })
+
+  it('spaces every divider in the admin form with all four sections present', async () => {
     await page.viewport(1280, 900)
     const preset =
       themePresets.find((candidate) => candidate.id === 'default') ??
@@ -645,15 +663,18 @@ describe('the account menu section rhythm', () => {
     const rhythm = Number.parseFloat(theme.spacing(1))
     expect(rhythm).toBeGreaterThan(0)
 
-    renderAccountEntry(accountSections)
+    renderAccountEntry({
+      destination: {
+        id: 'back-to-app',
+        label: tDemo('admin.backToApp'),
+        target: '/',
+      },
+    })
 
     const trigger = await screen.findByTestId('account-entry-trigger')
     const menu = await openSettledAccountMenu(trigger)
 
-    const dividers = Array.from(menu.children).filter(
-      (child): child is HTMLElement => child.tagName === 'HR',
-    )
-    expect(dividers).toHaveLength(dividerCount)
+    const dividers = expectDividers(menu, 3)
     dividers.forEach((divider, index) => {
       const style = getComputedStyle(divider)
       expect(style.marginTop, `divider ${index + 1} margin-top`).toBe(
@@ -664,24 +685,23 @@ describe('the account menu section rhythm', () => {
       )
     })
 
-    const group = menu.querySelector('[role="group"]')
     const lastDivider = dividers[dividers.length - 1]
-    if (!(group instanceof HTMLElement) || lastDivider === undefined) {
-      throw new Error('the menu has no organization group or last divider')
+    if (lastDivider === undefined) {
+      throw new Error('the menu has no last divider')
     }
-    const signOut = within(menu).getAllByRole('menuitem').at(-1)
-    if (signOut === undefined) {
-      throw new Error('the menu has no sign-out item')
-    }
+    const beforeLast = lastDivider.previousElementSibling as HTMLElement
+    const signOut = lastDivider.nextElementSibling as HTMLElement
+    expect(beforeLast.getAttribute('role')).toBe('menuitem')
+    expect(signOut.textContent).toBe(tDemo('userMenu.signOut'))
 
     const dividerRect = lastDivider.getBoundingClientRect()
-    const groupToDivider =
-      dividerRect.top - group.getBoundingClientRect().bottom
+    const destinationToDivider =
+      dividerRect.top - beforeLast.getBoundingClientRect().bottom
     const dividerToSignOut =
       signOut.getBoundingClientRect().top - dividerRect.bottom
     expect(
-      Math.abs(groupToDivider - rhythm),
-      `organization group to last divider gap: expected ${rhythm}px, measured ${px(groupToDivider)}px`,
+      Math.abs(destinationToDivider - rhythm),
+      `destination to last divider gap: expected ${rhythm}px, measured ${px(destinationToDivider)}px`,
     ).toBeLessThanOrEqual(TOLERANCE)
     expect(
       Math.abs(dividerToSignOut - rhythm),

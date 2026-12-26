@@ -26,11 +26,16 @@ describe('the account entry in the header', () => {
     await user.click(trigger)
     expect(
       screen.getAllByRole('menuitem').map((item) => item.textContent),
-    ).toEqual([
-      demoEnUS.userMenu.messages,
-      demoEnUS.userMenu.transferRequests,
-      demoEnUS.userMenu.signOut,
-    ])
+    ).toEqual([demoEnUS.userMenu.signOut])
+    expect(screen.queryAllByRole('separator')).toHaveLength(0)
+    expect(
+      screen.queryByRole('menuitem', { name: demoEnUS.userMenu.messages }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('menuitem', {
+        name: demoEnUS.userMenu.transferRequests,
+      }),
+    ).not.toBeInTheDocument()
     await user.keyboard('{Escape}')
     await waitFor(() =>
       expect(screen.queryByRole('menu')).not.toBeInTheDocument(),

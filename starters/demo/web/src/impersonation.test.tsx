@@ -58,6 +58,10 @@ const textI18n = createSpeedI18n({
 const tAuth = textI18n.getFixedT('en-US', AUTH_UI_NAMESPACE)
 const tAdmin = textI18n.getFixedT('en-US', ADMIN_UI_NAMESPACE)
 const tLayout = textI18n.getFixedT('en-US', LAYOUT_KIT_NAMESPACE)
+const tNotification = textI18n.getFixedT(
+  'en-US',
+  NOTIFICATION_UI_NAMESPACE,
+)
 
 function announcementRegion(): HTMLElement {
   const regions = screen
@@ -638,7 +642,22 @@ describe('the impersonation shell', () => {
 
     const menu = await openAccountMenu(user)
     expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent),
+    ).toEqual([tAuth('impersonation.end'), demoEnUS.userMenu.signOut])
+    expect(
       within(menu).queryByRole('menuitem', { name: demoEnUS.nav.admin }),
+    ).toBeNull()
+    await closeAccountMenu(user)
+    const nav = await screen.findByRole('navigation', {
+      name: tLayout('appShell.navLabel'),
+    })
+    expect(
+      within(nav).queryByRole('link', { name: demoEnUS.nav.admin }),
+    ).toBeNull()
+    expect(
+      within(nav).queryByRole('button', { name: /^Manage / }),
     ).toBeNull()
   })
 
@@ -654,9 +673,11 @@ describe('the impersonation shell', () => {
     renderDemoApp({ session })
     expect(await screen.findByRole('region', { name: tAuth('impersonation.regionLabel') })).toBeInTheDocument()
 
-    await user.click(screen.getByTestId('account-entry-trigger'))
+    const nav = await screen.findByRole('navigation', {
+      name: tLayout('appShell.navLabel'),
+    })
     await user.click(
-      screen.getByRole('menuitem', { name: demoEnUS.userMenu.messages }),
+      within(nav).getByRole('link', { name: tNotification('inbox.title') }),
     )
 
     await waitFor(() => expect(window.location.pathname).toBe('/notifications'))
@@ -1544,11 +1565,12 @@ describe('the impersonation shell', () => {
     renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
     await waitFor(() => expect(backend.selfReads()).toBeGreaterThan(0))
 
-    await user.click(await screen.findByTestId('account-entry-trigger'))
     await user.click(
-      await screen.findByRole('menuitem', {
-        name: demoEnUS.userMenu.messages,
-      }),
+      within(
+        await screen.findByRole('navigation', {
+          name: tLayout('appShell.navLabel'),
+        }),
+      ).getByRole('link', { name: tNotification('inbox.title') }),
     )
 
     await waitFor(() => expect(window.location.pathname).toBe('/notifications'))
@@ -1738,11 +1760,12 @@ describe('the impersonation shell', () => {
       expect(restores).toBe(1)
       const statusReads = backend.statusReads()
 
-      await user.click(await screen.findByTestId('account-entry-trigger'))
       await user.click(
-        await screen.findByRole('menuitem', {
-          name: demoEnUS.userMenu.messages,
-        }),
+        within(
+          await screen.findByRole('navigation', {
+            name: tLayout('appShell.navLabel'),
+          }),
+        ).getByRole('link', { name: tNotification('inbox.title') }),
       )
       await waitFor(() =>
         expect(window.location.pathname).toBe('/notifications'),
@@ -1925,9 +1948,11 @@ describe('the impersonation shell', () => {
     )
 
     expect(attached).toEqual([null, null, null, ['tenant.read']])
-    const settledMenu = await openAccountMenu(user)
+    const nav = await screen.findByRole('navigation', {
+      name: tLayout('appShell.navLabel'),
+    })
     expect(
-      within(settledMenu).getByRole('menuitem', { name: demoEnUS.nav.admin }),
+      await within(nav).findByRole('link', { name: demoEnUS.nav.admin }),
     ).toBeInTheDocument()
   })
 
@@ -2667,9 +2692,11 @@ describe('the admin under an impersonation', () => {
     )
     await waitFor(() => expect(banner()).toBeNull())
 
-    const menu = await openAccountMenu(user)
+    const nav = await screen.findByRole('navigation', {
+      name: tLayout('appShell.navLabel'),
+    })
     await user.click(
-      within(menu).getByRole('menuitem', { name: demoEnUS.nav.admin }),
+      await within(nav).findByRole('link', { name: demoEnUS.nav.admin }),
     )
     expect(
       await screen.findByRole('navigation', {

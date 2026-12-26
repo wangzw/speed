@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react'
+import { Fragment, type ReactElement, type ReactNode } from 'react'
 import Box from '@mui/material/Box'
 import CardActionArea from '@mui/material/CardActionArea'
 import Typography from '@mui/material/Typography'
@@ -109,13 +109,71 @@ function AdminStartCard(): ReactElement | null {
   return <StartCardView card={{ key: 'admin', path: target }} />
 }
 
+const PAGE_LIST_SLOT = '\uE000pages\uE001'
+const PAGE_LABEL_SLOT_PREFIX = '\uE000page:'
+const PAGE_LABEL_SLOT_SUFFIX = '\uE001'
+
+function OrganizationAdminPageList({
+  pages,
+  language,
+}: {
+  readonly pages: readonly ReactNode[]
+  readonly language: string
+}): ReactElement {
+  const { t } = useTranslation(DEMO_NAMESPACE)
+  const placeholders = pages.map(
+    (_, index) => `${PAGE_LABEL_SLOT_PREFIX}${index}${PAGE_LABEL_SLOT_SUFFIX}`,
+  )
+  const pageByPlaceholder = new Map(
+    placeholders.map((placeholder, index) => [placeholder, pages[index]]),
+  )
+  const parts = new Intl.ListFormat(language, {
+    style: 'long',
+    type: 'conjunction',
+  }).formatToParts(placeholders)
+  const sentence = t('home.cards.organizationAdmin.description', {
+    pages: PAGE_LIST_SLOT,
+  })
+  const [before, after = ''] = sentence.split(PAGE_LIST_SLOT)
+  return (
+    <>
+      {before}
+      {parts.map((part, index) => (
+        <Fragment key={`${part.type}-${index}`}>
+          {part.type === 'element'
+            ? pageByPlaceholder.get(part.value)
+            : part.value}
+        </Fragment>
+      ))}
+      {after}
+    </>
+  )
+}
+
 function OrganizationAdminStartCard(): ReactElement | null {
+  const { t, i18n } = useTranslation(DEMO_NAMESPACE)
   const admission = useOrganizationAdminAdmission()
-  if (admission.status !== 'allowed' && admission.status !== 'refused') {
+  if (admission.status === 'refused') {
+    return (
+      <StartCardView
+        card={{ key: 'organizationAdmin', path: admission.target }}
+        description={t(`organization.refused.${admission.reason}.description`)}
+      />
+    )
+  }
+  if (admission.status !== 'allowed') {
     return null
   }
   return (
-    <StartCardView card={{ key: 'organizationAdmin', path: admission.target }} />
+    <StartCardView
+      card={{ key: 'organizationAdmin', path: admission.target }}
+      description={
+        <OrganizationAdminPageList
+          pages={admission.children.map((item) => item.label)}
+          language={i18n.language}
+        />
+      }
+    />
   )
 }
 
@@ -138,11 +196,13 @@ function CreateOrganizationStartCard(): ReactElement | null {
 
 function StartCardView({
   card,
+  description,
 }: {
   readonly card: {
     readonly key: StartCard['key']
     readonly path: string
   }
+  readonly description?: ReactNode
 }): ReactElement {
   const { t } = useTranslation(DEMO_NAMESPACE)
   const link = useRouteLinkProps(card.path)
@@ -167,7 +227,7 @@ function StartCardView({
         {t(`home.cards.${card.key}.title`)}
       </Typography>
       <Typography variant="body2" color="text.secondary">
-        {t(`home.cards.${card.key}.description`)}
+        {description ?? t(`home.cards.${card.key}.description`)}
       </Typography>
     </CardActionArea>
   )

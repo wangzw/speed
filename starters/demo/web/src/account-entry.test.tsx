@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { attachSession } from '@speed/auth-core'
 import { layoutKitResources } from '@speed/layout-kit'
 import type { AppShellNavItem } from '@speed/layout-kit'
+import { notificationUiResources } from '@speed/notification-ui'
 import {
   createQueryClient,
   createSpeedI18n,
@@ -29,6 +30,10 @@ const layoutEn = layoutKitResources['en-US'] as {
   }
 }
 
+const notificationEn = notificationUiResources['en-US'] as {
+  readonly inbox: { readonly title: string }
+}
+
 const ORGANIZATION_ITEMS: readonly AppShellNavItem[] = [
   { id: '/organization/admin/invitations', label: 'Invitations' },
 ]
@@ -37,6 +42,8 @@ function renderAccountEntry(options: {
   readonly accountSections?: boolean
   readonly closeDrawer?: () => void
   readonly organizationItems?: readonly AppShellNavItem[]
+  readonly showMessages?: boolean
+  readonly notifications?: boolean
 }) {
   const i18n = createSpeedI18n({
     supportedLanguages: ['zh-CN', 'en-US'],
@@ -62,6 +69,8 @@ function renderAccountEntry(options: {
             closeDrawer={options.closeDrawer}
             accountSections={options.accountSections}
             organizationItems={options.organizationItems}
+            showMessages={options.showMessages}
+            notifications={options.notifications}
           />
         </RouteProvider>
       </AppServicesProvider>
@@ -69,11 +78,7 @@ function renderAccountEntry(options: {
   )
 }
 
-const menuLabels = [
-  demoEnUS.userMenu.messages,
-  demoEnUS.userMenu.transferRequests,
-  demoEnUS.userMenu.signOut,
-]
+const menuLabels = [demoEnUS.userMenu.signOut]
 
 const sectionLabels = [
   demoEnUS.account.sections.profile,
@@ -123,7 +128,7 @@ describe('the account entry in the navigation column', () => {
     expect(iconBox).toHaveStyle({ width: '36px' })
   })
 
-  it('opens the unconditional menu entries, each with a glyph, upward', async () => {
+  it('opens the tenant menu with sign out only, each with a glyph, upward', async () => {
     const user = userEvent.setup()
     renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
     const trigger = await screen.findByTestId('account-entry-trigger')
@@ -144,11 +149,18 @@ describe('the account entry in the navigation column', () => {
     }
     const menu = screen.getByRole('menu')
     // The organizations are switched at the top of the sidebar, so they are no section of this menu.
-    expect(menuSections(menu)).toEqual([
-      [demoEnUS.userMenu.messages, demoEnUS.userMenu.transferRequests],
-      [demoEnUS.userMenu.signOut],
-    ])
-    expect(within(menu).getAllByRole('separator')).toHaveLength(1)
+    expect(menuSections(menu)).toEqual([[demoEnUS.userMenu.signOut]])
+    expect(within(menu).queryAllByRole('separator')).toHaveLength(0)
+    expect(
+      within(menu).queryByRole('menuitem', {
+        name: demoEnUS.userMenu.messages,
+      }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(menu).queryByRole('menuitem', {
+        name: demoEnUS.userMenu.transferRequests,
+      }),
+    ).not.toBeInTheDocument()
     expect(
       within(menu).queryByRole('group', {
         name: demoEnUS.userMenu.organizations,
@@ -177,11 +189,16 @@ describe('the account entry in the navigation column', () => {
     await user.click(await screen.findByTestId('account-entry-trigger'))
 
     expect(
-      screen.getByRole('menuitem', { name: demoZhCN.userMenu.messages }),
-    ).toBeInTheDocument()
-    expect(
       screen.getByRole('menuitem', { name: demoZhCN.userMenu.signOut }),
     ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('menuitem', { name: demoZhCN.userMenu.messages }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('menuitem', {
+        name: demoZhCN.userMenu.transferRequests,
+      }),
+    ).not.toBeInTheDocument()
     expect(demoZhCN.userMenu.messages).not.toBe(
       demoZhCN.home.cards.notifications.title,
     )
@@ -198,15 +215,15 @@ describe('the account entry in the navigation column', () => {
     expect(
       screen.getAllByRole('menuitem').map((item) => item.textContent),
     ).toEqual([
-      menuLabels[0],
-      menuLabels[1],
+      demoEnUS.userMenu.messages,
+      demoEnUS.userMenu.transferRequests,
       ...sectionLabels,
       demoEnUS.userMenu.signOut,
     ])
     expect(screen.getAllByRole('separator')).toHaveLength(2)
   })
 
-  it('keeps the navigation column to the home entry and the account group', async () => {
+  it('keeps the navigation column to home, notifications, transfer requests and the account group', async () => {
     renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
 
     const nav = screen.getByRole('navigation', {
@@ -214,7 +231,12 @@ describe('the account entry in the navigation column', () => {
     })
     expect(
       within(nav).getAllByRole('link').map((link) => link.textContent),
-    ).toEqual([demoEnUS.nav.home, ...sectionLabels])
+    ).toEqual([
+      demoEnUS.nav.home,
+      notificationEn.inbox.title,
+      demoEnUS.nav.transferRequests,
+      ...sectionLabels,
+    ])
     expect(
       within(nav).getByRole('button', { name: demoEnUS.nav.accountGroup }),
     ).toBeInTheDocument()
