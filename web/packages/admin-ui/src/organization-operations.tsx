@@ -536,6 +536,8 @@ export const organizationAdminOperations: OrganizationAdminOperations = {
         authnAdminMembersRemove(input.tenant, input.account),
       onSuccess: (_answer, input) => {
         invalidateTenantMembers(queryClient, input.tenant)
+        // Removal clears the account's bindings in the tenant.
+        invalidateTenantMemberRoleReads(queryClient, input.tenant)
       },
     })
   },
@@ -549,6 +551,9 @@ export const organizationAdminOperations: OrganizationAdminOperations = {
       },
       onSuccess: (_answer, input) => {
         invalidateTenantMembers(queryClient, input.tenant)
+        // Every write sets the membership's active state, an absent field
+        // meaning false, and the role counts and holder rows reflect it.
+        invalidateTenantMemberRoleReads(queryClient, input.tenant)
       },
     })
   },
@@ -931,17 +936,7 @@ export const organizationAdminOperations: OrganizationAdminOperations = {
             ),
           ),
         })
-        // The role's holder list is meaningless after removal; the bare path is
-        // the prefix of every page of that read (the cursor is the key's tail).
-        void queryClient.invalidateQueries({
-          queryKey: tenantQueryKey(
-            input.tenant,
-            getAuthzTenantadminRolesBindingsListQueryKey(
-              input.tenant,
-              input.role,
-            )[0],
-          ),
-        })
+        invalidateTenantRoleHolders(queryClient, input.tenant, input.role)
         invalidateTenantAccountBindings(queryClient, input.tenant)
       },
     })
@@ -966,6 +961,8 @@ export const organizationAdminOperations: OrganizationAdminOperations = {
             ),
           ),
         })
+        // The role list carries each role's permission count.
+        invalidateTenantRoles(queryClient, input.tenant)
       },
     })
   },
@@ -989,6 +986,8 @@ export const organizationAdminOperations: OrganizationAdminOperations = {
             ),
           ),
         })
+        // The role list carries each role's permission count.
+        invalidateTenantRoles(queryClient, input.tenant)
       },
     })
   },
@@ -1003,6 +1002,7 @@ export const organizationAdminOperations: OrganizationAdminOperations = {
         // The member read carries each account's role names, so a binding change
         // leaves the rows stale even though the membership did not change.
         invalidateTenantMembers(queryClient, input.tenant)
+        invalidateTenantRoleBindingReads(queryClient, input.tenant, input.role)
       },
     })
   },
@@ -1020,6 +1020,7 @@ export const organizationAdminOperations: OrganizationAdminOperations = {
         invalidateTenantBindings(queryClient, input.tenant, input.account)
         // The role column derives from these bindings; refresh it with them.
         invalidateTenantMembers(queryClient, input.tenant)
+        invalidateTenantRoleBindingReads(queryClient, input.tenant, input.role)
       },
     })
   },
@@ -1099,6 +1100,8 @@ export const organizationAdminOperations: OrganizationAdminOperations = {
         void queryClient.invalidateQueries({
           queryKey: tenantServiceAccountGetKey(input.tenant, input.id),
         })
+        // Holder rows carry the account's active state.
+        invalidateEveryTenantRoleHolders(queryClient, input.tenant)
       },
     })
   },
@@ -1119,6 +1122,8 @@ export const organizationAdminOperations: OrganizationAdminOperations = {
         queryClient.removeQueries({
           queryKey: tenantServiceSecretsKey(input.tenant, input.id),
         })
+        // Deletion clears the account's bindings.
+        invalidateEveryTenantRoleHolders(queryClient, input.tenant)
       },
     })
   },
@@ -1293,6 +1298,61 @@ function invalidateTenantRoles(
       ...getAuthzTenantadminRolesListQueryKey(tenant),
     ),
   })
+}
+
+/** Invalidates every page of a role's holder read, matched by path. */
+function invalidateTenantRoleHolders(
+  queryClient: ReturnType<typeof useQueryClient>,
+  tenant: string,
+  role: string,
+): void {
+  // The bare path is the prefix of every page of that read (the cursor is the
+  // key's tail).
+  void queryClient.invalidateQueries({
+    queryKey: tenantQueryKey(
+      tenant,
+      getAuthzTenantadminRolesBindingsListQueryKey(tenant, role)[0],
+    ),
+  })
+}
+
+/** Invalidates every page of every role's holder read under a tenant, matched by path. */
+function invalidateEveryTenantRoleHolders(
+  queryClient: ReturnType<typeof useQueryClient>,
+  tenant: string,
+): void {
+  const prefix = `${getAuthzTenantadminRolesListQueryKey(tenant)[0]}/`
+  const suffix = getAuthzTenantadminRolesBindingsListQueryKey(
+    tenant,
+    '',
+  )[0].slice(prefix.length)
+  void queryClient.invalidateQueries({
+    predicate: (query) =>
+      query.queryKey[0] === tenant &&
+      typeof query.queryKey[1] === 'string' &&
+      query.queryKey[1].startsWith(prefix) &&
+      query.queryKey[1].endsWith(suffix),
+  })
+}
+
+/** Invalidates the role reads a binding change leaves stale. */
+function invalidateTenantRoleBindingReads(
+  queryClient: ReturnType<typeof useQueryClient>,
+  tenant: string,
+  role: string,
+): void {
+  // The role list carries each role's member count.
+  invalidateTenantRoles(queryClient, tenant)
+  invalidateTenantRoleHolders(queryClient, tenant, role)
+}
+
+/** Invalidates the role list and every role's holder read, which a membership change leaves stale. */
+function invalidateTenantMemberRoleReads(
+  queryClient: ReturnType<typeof useQueryClient>,
+  tenant: string,
+): void {
+  invalidateTenantRoles(queryClient, tenant)
+  invalidateEveryTenantRoleHolders(queryClient, tenant)
 }
 
 /** Invalidates both binding readers a write leaves stale. */

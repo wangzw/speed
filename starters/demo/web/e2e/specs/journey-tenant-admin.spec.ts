@@ -1102,6 +1102,7 @@ test.describe('the tenant administrator manages the organization', () => {
             exact: true,
           }),
         ).toBeVisible()
+        await expect(cell(roleRow, permissionsColumn)).toHaveText('1')
         const revoke = grantRow.getByRole('button', {
           name: copy('adminUi', 'permissions.grants.revokeAria', {
             permission: PERMISSION,
@@ -1122,6 +1123,7 @@ test.describe('the tenant administrator manages the organization', () => {
         await expect(
           grants.getByRole('table').getByText(PERMISSION, { exact: true }),
         ).toHaveCount(0)
+        await expect(cell(roleRow, permissionsColumn)).toHaveText('0')
 
         await builtin
           .getByRole('button', {

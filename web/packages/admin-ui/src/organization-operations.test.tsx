@@ -1,10 +1,16 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import { describe, expect, it } from 'vitest'
-import { act, renderHook, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  act,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { evictTenantQueries } from '@speed/auth-core'
+import { attachSession, evictTenantQueries } from '@speed/auth-core'
 import { OrganizationAdminProvider } from './OrganizationAdminProvider.js'
 import {
   OrganizationPermissionsPage,
@@ -16,6 +22,12 @@ import {
 } from './organization-operations.js'
 import { organizationAdminRoutes } from './organization-routes.js'
 import { renderWithProviders } from '../test-utils/render.js'
+import {
+  ANONYMOUS_SNAPSHOT,
+  AUTHENTICATED_SNAPSHOT,
+  createStepUpSession,
+} from '../test-utils/session.js'
+import zhCN from './locales/zh-CN.json' with { type: 'json' }
 import { bindAdminRequest } from '../test-utils/request-rig.js'
 import type { ObservedCall } from '../test-utils/request-rig.js'
 import { profileFixture, serviceSecretFixture } from '../test-utils/operations.js'
@@ -1526,4 +1538,331 @@ describe('tenant service-account issue mutation cache lifetime', () => {
       .map((mutation) => JSON.stringify(mutation.state.data ?? null))
     expect(states.join(' ')).not.toContain(secret)
   })
+})
+
+describe('the role writes refresh the reads that carry role counts', () => {
+  const ROLE = 'support'
+  const OTHER_ROLE = 'billing'
+  const ROLES_PATH = `/api/v1/tenants/${TENANT}/roles`
+
+  afterEach(() => {
+    attachSession(createStepUpSession(ANONYMOUS_SNAPSHOT))
+  })
+
+  function freshQueryClient(): QueryClient {
+    return new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+  }
+
+  function clientWrapper(client: QueryClient) {
+    return function Wrapper({ children }: { readonly children: ReactNode }) {
+      return (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      )
+    }
+  }
+
+  it('updates the permission count in the role table after a grant and a revoke without remounting', async () => {
+    attachSession(
+      createStepUpSession({
+        ...AUTHENTICATED_SNAPSHOT,
+        permissionSets: {
+          tenant: ['authz.tenant.role.read', 'authz.tenant.role.manage'],
+          system: null,
+        },
+      }),
+    )
+    const permission = 'authz.tenant.role.read'
+    const granted: string[] = []
+    bindAdminRequest((call) => {
+      if (call.path === ROLES_PATH) {
+        return {
+          roles: [
+            {
+              tenant: TENANT,
+              role: ROLE,
+              builtin: false,
+              can_manage: true,
+              description: '',
+              member_count: 0,
+              permission_count: granted.length,
+              created_at: '2026-01-01T00:00:00Z',
+            },
+          ],
+        }
+      }
+      if (call.path === `${ROLES_PATH}/${ROLE}/grants` && call.method === 'GET') {
+        return {
+          grants: granted.map((code) => ({
+            tenant: TENANT,
+            role: ROLE,
+            permission: code,
+            resource: 'tenant_role',
+            action: 'read',
+            created_at: '2026-01-01T00:00:00Z',
+          })),
+        }
+      }
+      if (call.path === `/api/v1/tenants/${TENANT}/permissions`) {
+        return {
+          permissions: [
+            {
+              permission,
+              description: 'Read roles',
+              group: 'authorization',
+              dangerous: false,
+              grantable: true,
+            },
+          ],
+        }
+      }
+      if (call.path === `${ROLES_PATH}/${ROLE}/bindings`) {
+        return { bindings: [], next_cursor: '' }
+      }
+      if (call.path === `/api/v1/tenants/${TENANT}/bindings`) {
+        return { bindings: [] }
+      }
+      if (call.method === 'PUT') {
+        granted.push(permission)
+        return undefined
+      }
+      if (call.method === 'DELETE') {
+        granted.splice(0, granted.length)
+        return undefined
+      }
+      throw new Error(`unexpected request: ${call.method} ${call.path}`)
+    })
+    const user = userEvent.setup()
+    renderWithProviders(
+      <OrganizationAdminProvider
+        tenant={TENANT}
+        operations={organizationAdminOperations}
+        hasFeature={() => true}
+        routes={organizationAdminRoutes}
+        protectedRoles={['tenant-admin']}
+      >
+        <OrganizationPermissionsPage />
+      </OrganizationAdminProvider>,
+    )
+    const permissionCount = () => {
+      const table = screen.getAllByRole('table')[0] as HTMLElement
+      const row = within(table).getByText(ROLE).closest('tr') as HTMLElement
+      const headers = within(table)
+        .getAllByRole('columnheader')
+        .map((header) => header.textContent)
+      const column = headers.indexOf(zhCN.permissions.roles.column.permissions)
+      return within(row).getAllByRole('cell')[column]?.textContent
+    }
+
+    await screen.findByText(ROLE)
+    expect(permissionCount()).toBe('0')
+    await user.click(
+      screen.getByRole('button', {
+        name: zhCN.permissions.roles.actionsAria.replace('{{role}}', ROLE),
+      }),
+    )
+    await user.click(
+      await screen.findByRole('menuitem', {
+        name: zhCN.permissions.roles.manageGrants,
+      }),
+    )
+    await user.click(
+      await screen.findByRole('combobox', {
+        name: zhCN.permissions.grants.permissionLabel,
+      }),
+    )
+    await user.click(await screen.findByRole('option', { name: /Read roles/ }))
+    await user.click(
+      screen.getByRole('button', { name: zhCN.permissions.grants.add }),
+    )
+    await waitFor(() => expect(permissionCount()).toBe('1'))
+
+    await user.click(
+      await screen.findByRole('button', {
+        name: zhCN.permissions.grants.revokeAria.replace(
+          '{{permission}}',
+          permission,
+        ),
+      }),
+    )
+    await waitFor(() => expect(permissionCount()).toBe('0'))
+  })
+
+  const rolesKey = [TENANT, ROLES_PATH]
+  const grantsKey = (role: string) => [TENANT, `${ROLES_PATH}/${role}/grants`]
+  const holdersKey = (role: string, page: unknown) => [
+    TENANT,
+    `${ROLES_PATH}/${role}/bindings`,
+    page,
+  ]
+  const membersKey = [TENANT, `/api/v1/tenants/${TENANT}/members`, null]
+  const firstPage = { limit: 50 }
+  const secondPage = { limit: 50, after: 'acc-9' }
+  const grantRef = {
+    tenant: TENANT,
+    role: ROLE,
+    permission: 'authz.tenant.role.read',
+  }
+  const bindingRef = { tenant: TENANT, account: 'acc-1', role: ROLE }
+  const memberRef = { tenant: TENANT, account: 'acc-1' }
+  const serviceAccountRef = { tenant: TENANT, id: 'sa-1' }
+
+  function useRoleCountWrites() {
+    return {
+      grant: organizationAdminOperations.useTenantGrantPermission(),
+      revoke: organizationAdminOperations.useTenantRevokePermission(),
+      bind: organizationAdminOperations.useTenantBindRole(),
+      unbind: organizationAdminOperations.useTenantUnbindRole(),
+      removeMember: organizationAdminOperations.useRemoveMember(),
+      writeMember: organizationAdminOperations.useWriteMember(),
+      setServiceAccountStatus:
+        organizationAdminOperations.useTenantSetServiceAccountStatus(),
+      deleteServiceAccount:
+        organizationAdminOperations.useTenantDeleteServiceAccount(),
+    }
+  }
+
+  type RoleCountWrite = {
+    readonly label: string
+    readonly write: (
+      writes: ReturnType<typeof useRoleCountWrites>,
+    ) => Promise<unknown>
+  }
+
+  async function staleAfter(write: RoleCountWrite['write']) {
+    bindAdminRequest((call) => {
+      if (call.method === 'GET') {
+        throw new Error(`unexpected read: ${call.path}`)
+      }
+      if (call.path.endsWith('/status')) {
+        return {
+          id: serviceAccountRef.id,
+          tenant: TENANT,
+          display_name: 'Build agent',
+          status: 'disabled',
+          created_at: '2026-10-15T12:00:00Z',
+        }
+      }
+      return undefined
+    })
+    const client = freshQueryClient()
+    client.setQueryData(rolesKey, { roles: [] })
+    client.setQueryData(grantsKey(ROLE), { grants: [] })
+    client.setQueryData(grantsKey(OTHER_ROLE), { grants: [] })
+    client.setQueryData(holdersKey(ROLE, firstPage), { bindings: [] })
+    client.setQueryData(holdersKey(ROLE, secondPage), { bindings: [] })
+    client.setQueryData(holdersKey(OTHER_ROLE, firstPage), { bindings: [] })
+    client.setQueryData(membersKey, { members: [], next_cursor: '' })
+    const current = renderHook(() => useRoleCountWrites(), {
+      wrapper: clientWrapper(client),
+    })
+    await act(async () => {
+      await write(current.result.current)
+    })
+    current.unmount()
+    return (key: readonly unknown[]) =>
+      client.getQueryState(key)?.isInvalidated
+  }
+
+  it.each<RoleCountWrite>([
+    { label: 'a grant', write: (writes) => writes.grant.mutateAsync(grantRef) },
+    {
+      label: 'a revoke',
+      write: (writes) => writes.revoke.mutateAsync(grantRef),
+    },
+  ])(
+    'invalidates the role list and only the written role grants after $label',
+    async ({ write }) => {
+      const stale = await staleAfter(write)
+      expect(stale(rolesKey)).toBe(true)
+      expect(stale(grantsKey(ROLE))).toBe(true)
+      expect(stale(grantsKey(OTHER_ROLE))).toBe(false)
+      expect(stale(holdersKey(ROLE, firstPage))).toBe(false)
+      expect(stale(holdersKey(ROLE, secondPage))).toBe(false)
+      expect(stale(holdersKey(OTHER_ROLE, firstPage))).toBe(false)
+      expect(stale(membersKey)).toBe(false)
+    },
+  )
+
+  it.each<RoleCountWrite>([
+    { label: 'a bind', write: (writes) => writes.bind.mutateAsync(bindingRef) },
+    {
+      label: 'an unbind',
+      write: (writes) => writes.unbind.mutateAsync(bindingRef),
+    },
+  ])(
+    'invalidates the role list, the member read and every page of the bound role holders after $label',
+    async ({ write }) => {
+      const stale = await staleAfter(write)
+      expect(stale(rolesKey)).toBe(true)
+      expect(stale(holdersKey(ROLE, firstPage))).toBe(true)
+      expect(stale(holdersKey(ROLE, secondPage))).toBe(true)
+      expect(stale(membersKey)).toBe(true)
+      expect(stale(holdersKey(OTHER_ROLE, firstPage))).toBe(false)
+      expect(stale(grantsKey(ROLE))).toBe(false)
+    },
+  )
+
+  it.each<RoleCountWrite>([
+    {
+      label: 'a member removal',
+      write: (writes) => writes.removeMember.mutateAsync(memberRef),
+    },
+    {
+      label: 'a member resumption',
+      write: (writes) =>
+        writes.writeMember.mutateAsync({ ...memberRef, active: true }),
+    },
+    {
+      label: 'a member suspension',
+      write: (writes) =>
+        writes.writeMember.mutateAsync({ ...memberRef, active: false }),
+    },
+    // The server stores an absent active as false, so this write suspends too.
+    {
+      label: 'a member write without active',
+      write: (writes) => writes.writeMember.mutateAsync(memberRef),
+    },
+  ])(
+    'invalidates the role list and every role holder read but no grant read after $label',
+    async ({ write }) => {
+      const stale = await staleAfter(write)
+      expect(stale(rolesKey)).toBe(true)
+      expect(stale(holdersKey(ROLE, firstPage))).toBe(true)
+      expect(stale(holdersKey(ROLE, secondPage))).toBe(true)
+      expect(stale(holdersKey(OTHER_ROLE, firstPage))).toBe(true)
+      expect(stale(membersKey)).toBe(true)
+      expect(stale(grantsKey(ROLE))).toBe(false)
+      expect(stale(grantsKey(OTHER_ROLE))).toBe(false)
+    },
+  )
+
+  it.each<RoleCountWrite>([
+    {
+      label: 'a service-account status change',
+      write: (writes) =>
+        writes.setServiceAccountStatus.mutateAsync({
+          ...serviceAccountRef,
+          status: 'disabled',
+        }),
+    },
+    {
+      label: 'a service-account deletion',
+      write: (writes) =>
+        writes.deleteServiceAccount.mutateAsync(serviceAccountRef),
+    },
+  ])(
+    'invalidates every role holder read but not the role list or a grant read after $label',
+    async ({ write }) => {
+      const stale = await staleAfter(write)
+      expect(stale(holdersKey(ROLE, firstPage))).toBe(true)
+      expect(stale(holdersKey(ROLE, secondPage))).toBe(true)
+      expect(stale(holdersKey(OTHER_ROLE, firstPage))).toBe(true)
+      // The role list's member count counts only user accounts.
+      expect(stale(rolesKey)).toBe(false)
+      expect(stale(grantsKey(ROLE))).toBe(false)
+      expect(stale(grantsKey(OTHER_ROLE))).toBe(false)
+    },
+  )
 })

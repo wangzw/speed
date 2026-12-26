@@ -834,6 +834,9 @@ function tenantPermissionsKey(tenant: string) {
 function tenantGrantsKey(tenant: string, role: string) {
   return tenantQueryKey(tenant, 'console-test', 'tenant-grants', role)
 }
+function tenantEveryRoleBindingsKey(tenant: string) {
+  return tenantQueryKey(tenant, 'console-test', 'tenant-role-bindings')
+}
 function tenantRoleBindingsKey(tenant: string, role: string) {
   return tenantQueryKey(tenant, 'console-test', 'tenant-role-bindings', role)
 }
@@ -1412,6 +1415,12 @@ export function createAdminOperations(
         mutationFn: (input: AdminMemberRef) => backend.removeMember(input),
         onSuccess: (_answer, input) => {
           void client.invalidateQueries({ queryKey: membersKey(input.tenant) })
+          void client.invalidateQueries({
+            queryKey: tenantRolesKey(input.tenant),
+          })
+          void client.invalidateQueries({
+            queryKey: tenantEveryRoleBindingsKey(input.tenant),
+          })
         },
       })
     },
@@ -1421,6 +1430,12 @@ export function createAdminOperations(
         mutationFn: (input: AdminWriteMemberInput) => backend.writeMember(input),
         onSuccess: (_answer, input) => {
           void client.invalidateQueries({ queryKey: membersKey(input.tenant) })
+          void client.invalidateQueries({
+            queryKey: tenantRolesKey(input.tenant),
+          })
+          void client.invalidateQueries({
+            queryKey: tenantEveryRoleBindingsKey(input.tenant),
+          })
         },
       })
     },
@@ -1735,6 +1750,9 @@ export function createAdminOperations(
           void client.invalidateQueries({
             queryKey: tenantGrantsKey(input.tenant, input.role),
           })
+          void client.invalidateQueries({
+            queryKey: tenantRolesKey(input.tenant),
+          })
         },
       })
     },
@@ -1746,6 +1764,9 @@ export function createAdminOperations(
         onSuccess: (_answer, input) => {
           void client.invalidateQueries({
             queryKey: tenantGrantsKey(input.tenant, input.role),
+          })
+          void client.invalidateQueries({
+            queryKey: tenantRolesKey(input.tenant),
           })
         },
       })
@@ -1762,6 +1783,15 @@ export function createAdminOperations(
           void client.invalidateQueries({
             queryKey: tenantAccountBindingsKey(input.tenant, input.account),
           })
+          void client.invalidateQueries({
+            queryKey: membersKey(input.tenant),
+          })
+          void client.invalidateQueries({
+            queryKey: tenantRolesKey(input.tenant),
+          })
+          void client.invalidateQueries({
+            queryKey: tenantRoleBindingsKey(input.tenant, input.role),
+          })
         },
       })
     },
@@ -1776,6 +1806,15 @@ export function createAdminOperations(
           })
           void client.invalidateQueries({
             queryKey: tenantAccountBindingsKey(input.tenant, input.account),
+          })
+          void client.invalidateQueries({
+            queryKey: membersKey(input.tenant),
+          })
+          void client.invalidateQueries({
+            queryKey: tenantRolesKey(input.tenant),
+          })
+          void client.invalidateQueries({
+            queryKey: tenantRoleBindingsKey(input.tenant, input.role),
           })
         },
       })
@@ -1843,6 +1882,9 @@ export function createAdminOperations(
           void client.invalidateQueries({
             queryKey: tenantServiceAccountKey(input.tenant, input.id),
           })
+          void client.invalidateQueries({
+            queryKey: tenantEveryRoleBindingsKey(input.tenant),
+          })
         },
       })
     },
@@ -1860,6 +1902,9 @@ export function createAdminOperations(
           })
           client.removeQueries({
             queryKey: tenantServiceSecretsKey(input.tenant, input.id),
+          })
+          void client.invalidateQueries({
+            queryKey: tenantEveryRoleBindingsKey(input.tenant),
           })
         },
       })
