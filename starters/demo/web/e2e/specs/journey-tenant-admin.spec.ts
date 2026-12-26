@@ -3479,7 +3479,7 @@ test.describe('the organization profile page belongs to its owner', () => {
 
       expect(new URL(page.url()).pathname).toBe(organizationPath('/profile'))
 
-      await confirmOwnerTransfer(invitee, OWNED_NAME)
+      await confirmOwnerTransfer(invitee, OWNED_DISPLAY_NAME)
 
       await openOrganizationPage(page, 'invitations')
       await openOrganizationPage(page, 'profile')
@@ -3633,7 +3633,7 @@ test.describe('the organization profile page belongs to its owner', () => {
       )
 
       expect(new URL(other.url()).pathname).toBe(organizationPath('/profile'))
-      await confirmOwnerTransfer(invitee, OWNED_NAME)
+      await confirmOwnerTransfer(invitee, OWNED_DISPLAY_NAME)
 
       await expect(dialog).toBeVisible()
       await expect(again).toBeEnabled()
