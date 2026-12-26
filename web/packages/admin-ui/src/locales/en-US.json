@@ -1540,8 +1540,7 @@
       "roleBlocked": "This role contains permissions you cannot grant, so it cannot be attached.",
       "roleUnconfirmed": "A grant of this role carries no permission code, so its permissions cannot be confirmed and the role cannot be attached.",
       "roleFailed": "The role's permissions could not be checked, so it cannot be attached right now.",
-      "roleRetry": "Retry",
-      "rolesError": "This organization's roles could not be loaded."
+      "roleRetry": "Retry"
     },
     "loading": "Loading invitations",
     "empty": {
@@ -1658,8 +1657,6 @@
       "username": "Username",
       "roles": "Roles",
       "status": "Status",
-      "active": "Active",
-      "ssoExempt": "SSO exempt",
       "source": "Source",
       "joinedAt": "Joined",
       "actions": "Actions"
@@ -1673,6 +1670,15 @@
     },
     "manage": "Manage",
     "manageAria": "Manage member \"{{name}}\"",
+    "add": {
+      "title": "Add a member directly",
+      "accountLabel": "Account",
+      "accountRequired": "Choose an account first.",
+      "submit": "Add member",
+      "ssoExemptLabel": "Exempt from the single sign-on requirement",
+      "saved": "{{account}} added as a member",
+      "savedUnnamed": "A member was added"
+    },
     "panel": {
       "close": "Close",
       "closeAria": "Close the management panel for \"{{name}}\"",
@@ -1724,22 +1730,8 @@
       "invite": "Invitation",
       "jit": "Created on first sign-in ({{provider}})"
     },
-    "activeYes": "Yes",
-    "activeNo": "No",
-    "ssoExemptYes": "Yes",
-    "ssoExemptNo": "No",
     "ssoExemptSet": "Exempt from SSO",
     "ssoExemptClear": "Clear SSO exemption",
-    "write": {
-      "accountLabel": "Account",
-      "accountRequired": "Choose an account first.",
-      "sourceLabel": "Source",
-      "activeLabel": "Active",
-      "ssoExemptLabel": "SSO exempt",
-      "submit": "Save membership",
-      "saved": "Membership of account {{account}} saved",
-      "savedUnnamed": "Membership of the account saved"
-    },
     "suspendTitle": "Suspend member",
     "suspendMessage": "Suspending \"{{name}}\" stops this member from accessing the organization for now. Role bindings are kept and the member can be resumed at any time.",
     "suspendMessageUnnamed": "Suspending this member stops it from accessing the organization for now. Role bindings are kept and the member can be resumed at any time.",
@@ -1754,8 +1746,6 @@
     "remove": "Remove",
     "removeTitle": "Remove member",
     "removeMessage": "Remove the member \"{{name}}\" from this organization and clear every role binding it holds here. This cannot be undone; use Suspend instead if you only need to pause access.",
-    "removeMessageWithIdentifier": "Remove the member \"{{name}}\" ({{identifier}}) from this organization and clear every role binding it holds here. This cannot be undone; use Suspend instead if you only need to pause access.",
-    "removeMessageByIdentifier": "Remove the member \"{{identifier}}\" from this organization and clear every role binding it holds here. This cannot be undone; use Suspend instead if you only need to pause access.",
     "removeMessageUnnamed": "Remove this member from this organization and clear every role binding it holds here. This cannot be undone; use Suspend instead if you only need to pause access.",
     "removeSelfNote": "If this is the organization's last administrator, the server will refuse.",
     "lastAdminConflict": "The organization must keep at least one administrator.",

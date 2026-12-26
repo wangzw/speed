@@ -1540,8 +1540,7 @@
       "roleBlocked": "该角色包含你无权授予的权限，不能随邀请授予。",
       "roleUnconfirmed": "该角色有授权缺少权限码，无法确认其权限，不能随邀请授予。",
       "roleFailed": "无法核实该角色的权限，暂时不能随邀请授予。",
-      "roleRetry": "重试",
-      "rolesError": "无法读取本组织的角色。"
+      "roleRetry": "重试"
     },
     "loading": "正在加载邀请",
     "empty": {
@@ -1658,8 +1657,6 @@
       "username": "用户名",
       "roles": "角色",
       "status": "状态",
-      "active": "在册",
-      "ssoExempt": "SSO 豁免",
       "source": "来源",
       "joinedAt": "加入时间",
       "actions": "操作"
@@ -1673,6 +1670,15 @@
     },
     "manage": "管理",
     "manageAria": "管理成员「{{name}}」",
+    "add": {
+      "title": "直接添加成员",
+      "accountLabel": "账户",
+      "accountRequired": "请先选择一个账户。",
+      "submit": "添加成员",
+      "ssoExemptLabel": "免于企业单点登录要求",
+      "saved": "已把{{account}}添加为成员",
+      "savedUnnamed": "已添加一名成员"
+    },
     "panel": {
       "close": "关闭",
       "closeAria": "关闭「{{name}}」的管理面板",
@@ -1724,22 +1730,8 @@
       "invite": "邀请",
       "jit": "首次登录时开通（{{provider}}）"
     },
-    "activeYes": "是",
-    "activeNo": "否",
-    "ssoExemptYes": "是",
-    "ssoExemptNo": "否",
     "ssoExemptSet": "豁免 SSO",
     "ssoExemptClear": "取消 SSO 豁免",
-    "write": {
-      "accountLabel": "账户",
-      "accountRequired": "请先选择一个账户。",
-      "sourceLabel": "来源",
-      "activeLabel": "在册",
-      "ssoExemptLabel": "SSO 豁免",
-      "submit": "保存成员关系",
-      "saved": "账户{{account}}的成员关系已保存",
-      "savedUnnamed": "该账户的成员关系已保存"
-    },
     "suspendTitle": "停用成员",
     "suspendMessage": "停用「{{name}}」后，该成员将暂时无法访问本组织；角色绑定会保留，可随时恢复。",
     "suspendMessageUnnamed": "停用该成员后，该成员将暂时无法访问本组织；角色绑定会保留，可随时恢复。",
@@ -1754,8 +1746,6 @@
     "remove": "移除",
     "removeTitle": "移除成员",
     "removeMessage": "从该组织移除成员「{{name}}」，并清除其在本组织的全部角色绑定。此操作不可撤销；如需暂停访问，请改用停用。",
-    "removeMessageWithIdentifier": "从该组织移除成员「{{name}}」（{{identifier}}），并清除其在本组织的全部角色绑定。此操作不可撤销；如需暂停访问，请改用停用。",
-    "removeMessageByIdentifier": "从该组织移除成员「{{identifier}}」，并清除其在本组织的全部角色绑定。此操作不可撤销；如需暂停访问，请改用停用。",
     "removeMessageUnnamed": "从该组织移除该成员，并清除其在本组织的全部角色绑定。此操作不可撤销；如需暂停访问，请改用停用。",
     "removeSelfNote": "若这是本组织最后一名管理员，服务端会拒绝。",
     "lastAdminConflict": "本组织至少保留一名管理员。",
