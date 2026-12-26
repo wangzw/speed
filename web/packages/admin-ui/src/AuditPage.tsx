@@ -1,40 +1,37 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import Box from '@mui/material/Box'
-import Button from '@mui/material/Button'
 import Skeleton from '@mui/material/Skeleton'
 import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
 import {
   ActionButton,
+  ActionRow,
   DataTable,
   FormField,
   ListSkeleton,
-  LONG_TEXT_COLUMN_MAX_WIDTH,
-  PRIMARY_COLUMN_MAX_WIDTH,
   SectionCard,
+  TablePager,
   errorCodeOf,
   useFormatInstant,
   useResolvedTimeZone,
 } from '@speed/ui-kit'
-import type { DataTableColumn } from '@speed/ui-kit'
 import { instantToWallClock, wallClockToInstant } from '@speed/i18n'
 import {
+  inclusiveUntil,
   toWallClock,
   wallClockProblem as boundProblem,
 } from './internal/datetime.js'
 import type { WallClockProblem as BoundProblem } from './internal/datetime.js'
 import type { WallClock } from '@speed/i18n'
 import { AdminAsyncSection } from './internal/async-section.js'
+import { auditRecordColumns } from './internal/audit-record-columns.js'
 import {
-  AuditActorIdentity,
-  AuditObjectIdentity,
-  isAccountObject,
-} from './internal/account-identity.js'
-import { AUDIT_RECORD_COLUMN_PRIORITY } from './internal/audit-record-columns.js'
-import { exportFileName, saveBlob } from './internal/export-file.js'
+  countExportedRecords,
+  exportFileName,
+  saveBlob,
+} from './internal/export-file.js'
 import { InlineError } from './internal/inline-error.js'
-import { AdminLink } from './internal/navigation.js'
 import { RefreshButton } from '@speed/ui-kit'
 import { RefreshStatus } from './internal/refresh-status.js'
 import { useAdminUiTranslation } from './internal/translation.js'
@@ -43,7 +40,6 @@ import {
   usePageRefresh,
 } from '@speed/ui-kit'
 import { useAdminOperations } from './operations.js'
-import type { AdminAuditRecord } from './operations.js'
 import { AdminPageHeader } from './internal/page-header.js'
 
 const DEFAULT_LIMIT = 25
@@ -52,6 +48,14 @@ const EXPORT_NOTE_ID = 'audit-export-note'
 
 const EXPORT_APPLY_FIRST_ID = 'audit-export-apply-first'
 
+const EXPORT_NOTHING_ID = 'audit-export-nothing'
+
+const FILTER_FIELD_MIN_WIDTH = '14rem'
+
+interface ExportResult {
+  readonly fileName: string
+  readonly count: number
+}
 
 interface FilterDrafts {
   readonly since: string
@@ -67,6 +71,68 @@ const EMPTY_FILTER_DRAFTS: FilterDrafts = {
   action: '',
   outcome: '',
   actor: '',
+}
+
+const ADDRESS_KEYS = [
+  'since',
+  'until',
+  'action',
+  'outcome',
+  'actor',
+  'cursor',
+] as const
+
+interface AddressState {
+  readonly since: string | undefined
+  readonly until: string | undefined
+  readonly action: string
+  readonly outcome: string
+  readonly actor: string
+  readonly cursors: readonly string[]
+}
+
+function parseAddressInstant(value: string | null): string | undefined {
+  if (value === null || value === '') {
+    return undefined
+  }
+  const time = Date.parse(value)
+  return Number.isNaN(time) ? undefined : new Date(time).toISOString()
+}
+
+function readAddress(search: string): AddressState {
+  const query = new URLSearchParams(search)
+  return {
+    since: parseAddressInstant(query.get('since')),
+    until: parseAddressInstant(query.get('until')),
+    action: query.get('action') ?? '',
+    outcome: query.get('outcome') ?? '',
+    actor: query.get('actor') ?? '',
+    cursors: query.getAll('cursor').filter((cursor) => cursor !== ''),
+  }
+}
+
+/** The query string for `state`, keeping every parameter of `base` the page does not own. */
+function buildSearch(base: string, state: AddressState): string {
+  const query = new URLSearchParams(base)
+  for (const key of ADDRESS_KEYS) {
+    query.delete(key)
+  }
+  if (state.since !== undefined) {
+    query.set('since', state.since)
+  }
+  if (state.until !== undefined) {
+    query.set('until', state.until)
+  }
+  for (const key of ['action', 'outcome', 'actor'] as const) {
+    if (state[key] !== '') {
+      query.set(key, state[key])
+    }
+  }
+  for (const cursor of state.cursors) {
+    query.append('cursor', cursor)
+  }
+  const text = query.toString()
+  return text === '' ? '' : `?${text}`
 }
 
 function parseSet(text: string): string[] {
@@ -127,6 +193,14 @@ function wallClockDraft(clock: WallClock): string {
   return second === 0 ? base : `${base}:${pad(second)}`
 }
 
+function instantDraft(instant: string | undefined, timeZone: string): string {
+  if (instant === undefined) {
+    return ''
+  }
+  const clock = instantToWallClock(instant, timeZone)
+  return clock === null ? '' : wallClockDraft(clock)
+}
+
 function draftMatchesInstant(
   local: string,
   instant: string | undefined,
@@ -155,25 +229,39 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
   const formatTime = useFormatInstant()
   const displayTimeZone = useResolvedTimeZone()
 
+  const [initial] = useState(() => readAddress(window.location.search))
   const [sinceInstant, setSinceInstant] = useState<string | undefined>(
-    undefined,
+    initial.since,
   )
   const [untilInstant, setUntilInstant] = useState<string | undefined>(
-    undefined,
+    initial.until,
   )
-  const [action, setAction] = useState('')
-  const [outcome, setOutcome] = useState('')
-  const [actor, setActor] = useState('')
-  const form = useForm<FilterDrafts>({ defaultValues: EMPTY_FILTER_DRAFTS })
+  const [action, setAction] = useState(initial.action)
+  const [outcome, setOutcome] = useState(initial.outcome)
+  const [actor, setActor] = useState(initial.actor)
+  const form = useForm<FilterDrafts>({
+    defaultValues: {
+      since: instantDraft(initial.since, displayTimeZone),
+      until: instantDraft(initial.until, displayTimeZone),
+      action: initial.action,
+      outcome: initial.outcome,
+      actor: initial.actor,
+    },
+  })
   const drafts = form.watch()
   const sinceInput = useRef<HTMLInputElement>(null)
   const untilInput = useRef<HTMLInputElement>(null)
-  const [cursors, setCursors] = useState<readonly string[]>([''])
-  const [page, setPage] = useState(0)
+  const filterGroup = useRef<HTMLDivElement>(null)
+  const [cursors, setCursors] = useState<readonly string[]>(() => [
+    '',
+    ...initial.cursors,
+  ])
+  const [page, setPage] = useState(initial.cursors.length)
   // The ref guards a second activation in the same tick, before the re-render
   // that loads the control.
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState<string | null>(null)
+  const [exportResult, setExportResult] = useState<ExportResult | null>(null)
   const exportInFlight = useRef(false)
 
   const appliedActions = useMemo(() => parseSet(action), [action])
@@ -236,17 +324,21 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
     }
   }, [displayTimeZone, sinceInstant, untilInstant, form])
 
+  // An until whose following minute no Date represents excludes nothing, so
+  // the read and the export carry no until for it.
+  const readUntil =
+    untilInstant === undefined ? undefined : inclusiveUntil(untilInstant)
   const appliedFilters = useMemo(
     () => ({
       ...(sinceInstant === undefined ? {} : { since: sinceInstant }),
-      ...(untilInstant === undefined ? {} : { until: untilInstant }),
+      ...(readUntil === undefined ? {} : { until: readUntil }),
       ...(appliedActions.length === 0 ? {} : { action: appliedActions }),
       ...(appliedOutcomes.length === 0 ? {} : { outcome: appliedOutcomes }),
       ...(appliedActors.length === 0 ? {} : { actor: appliedActors }),
     }),
     [
       sinceInstant,
-      untilInstant,
+      readUntil,
       appliedActions,
       appliedOutcomes,
       appliedActors,
@@ -261,6 +353,27 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
     }),
     [appliedFilters, cursor],
   )
+
+  const addressState: AddressState = {
+    since: sinceInstant,
+    until: untilInstant,
+    action,
+    outcome,
+    actor,
+    cursors: cursors.slice(1, page + 1),
+  }
+  const addressSearch = buildSearch(window.location.search, addressState)
+  useEffect(() => {
+    if (addressSearch === window.location.search) {
+      return
+    }
+    const { pathname, hash } = window.location
+    window.history.replaceState(
+      window.history.state,
+      '',
+      `${pathname}${addressSearch}${hash}`,
+    )
+  }, [addressSearch])
 
   const records = operations.useAuditRecords(params)
   const pageData = records.data
@@ -282,72 +395,59 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
     })
   }, [pageData, page, cursors.length])
 
-  const columns: DataTableColumn<AdminAuditRecord>[] = [
-    {
-      id: 'time',
-      header: t('audit.column.time'),
-      cellWrap: 'nowrap',
-      cell: (record) => formatTime(record.occurred_at) || null,
+  const columns = auditRecordColumns({
+    headers: {
+      time: t('audit.column.time'),
+      action: t('audit.column.action'),
+      actor: t('audit.column.actor'),
+      outcome: t('audit.column.outcome'),
     },
-    {
-      id: 'action',
-      header: t('audit.column.action'),
-      cellWrap: 'nowrap',
-      cellFullValue: (record) => record.action,
-      contentMaxWidth: PRIMARY_COLUMN_MAX_WIDTH,
-      cell: (record) => (
-        <Typography variant="body2" noWrap>
-          {basePath === undefined ? (
-            record.action
-          ) : (
-            <AdminLink href={`${basePath}/${encodeURIComponent(record.id)}`}>
-              {record.action}
-            </AdminLink>
-          )}
-        </Typography>
-      ),
-    },
-    {
-      id: 'object',
-      header: t('audit.column.object'),
-      priority: AUDIT_RECORD_COLUMN_PRIORITY.object,
-      cellWrap: 'nowrap',
-      cellFullValue: (record) =>
-        record.object === '' || isAccountObject(record.object)
-          ? undefined
-          : record.object,
-      contentMaxWidth: LONG_TEXT_COLUMN_MAX_WIDTH,
-      cell: (record) => (
-        <Typography variant="body2" noWrap>
-          <AuditObjectIdentity object={record.object} />
-        </Typography>
-      ),
-    },
-    {
-      id: 'actor',
-      header: t('audit.column.actor'),
-      priority: AUDIT_RECORD_COLUMN_PRIORITY.actor,
-      cellWrap: 'nowrap',
-      contentMaxWidth: LONG_TEXT_COLUMN_MAX_WIDTH,
-      cell: (record) => (
-        <AuditActorIdentity
-          account={record.actor}
-          actorKind={record.actor_kind}
-        />
-      ),
-    },
-    {
-      id: 'outcome',
-      header: t('audit.column.outcome'),
-      priority: AUDIT_RECORD_COLUMN_PRIORITY.outcome,
-      cellWrap: 'nowrap',
-      cell: (record) => record.outcome,
-    },
-  ]
+    formatTime: (occurredAt) => formatTime(occurredAt),
+    detailHref:
+      basePath === undefined
+        ? undefined
+        : (record) =>
+            `${basePath}/${encodeURIComponent(record.id)}${addressSearch}`,
+  })
 
   const rows = pageData?.entries
   const hasNextPage = pageData?.next !== undefined && pageData.next !== ''
   const pending = records.isPending && pageData === undefined
+  const hasAppliedFilters =
+    sinceInstant !== undefined ||
+    untilInstant !== undefined ||
+    appliedActions.length > 0 ||
+    appliedOutcomes.length > 0 ||
+    appliedActors.length > 0
+  const settledEmpty =
+    !records.isError && rows !== undefined && rows.length === 0 && page === 0
+  const timeWindow =
+    sinceInstant !== undefined && untilInstant !== undefined
+      ? t('audit.timeWindow.range', {
+          since: formatTime(sinceInstant, { style: 'medium' }),
+          until: formatTime(untilInstant, { style: 'medium' }),
+        })
+      : sinceInstant !== undefined
+        ? t('audit.timeWindow.from', {
+            since: formatTime(sinceInstant, { style: 'medium' }),
+          })
+        : untilInstant !== undefined
+          ? t('audit.timeWindow.until', {
+              until: formatTime(untilInstant, { style: 'medium' }),
+            })
+          : null
+  const exportUnavailable = draftsDirty || settledEmpty
+
+  const changePage = (nextPage: number) => {
+    if (nextPage > page) {
+      setCursors((previous) => {
+        const grown = [...previous]
+        grown[page + 1] = pageData?.next ?? ''
+        return grown
+      })
+    }
+    setPage(Math.max(0, nextPage))
+  }
 
   const setBoundProblem = (
     name: 'since' | 'until',
@@ -385,6 +485,7 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
     const sinceProblem = boundProblem(values.since, displayTimeZone)
     const untilProblem = boundProblem(values.until, displayTimeZone)
     setExportError(null)
+    setExportResult(null)
     setBoundProblem('since', sinceProblem)
     setBoundProblem('until', untilProblem)
     if (sinceProblem !== null || untilProblem !== null) {
@@ -416,8 +517,16 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
     setOutcome('')
     setActor('')
     setExportError(null)
+    setExportResult(null)
     setCursors([''])
     setPage(0)
+  }
+
+  // Clear filters unmounts with the filtered empty state, so focus moves to
+  // the filter field group before the reset commits.
+  const clearFilters = () => {
+    filterGroup.current?.focus()
+    resetFilters()
   }
 
   const startExport = async () => {
@@ -426,6 +535,7 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
       return
     }
     setExportError(null)
+    setExportResult(null)
     // The control's unavailable state reflects the last render only: a draft
     // edited just before the click still reaches this handler, so this guard
     // is not redundant.
@@ -437,7 +547,10 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
     const startedAt = new Date()
     try {
       const blob = await exportRecords(appliedFilters)
-      saveBlob(blob, exportFileName(startedAt))
+      const fileName = exportFileName(startedAt)
+      const count = await countExportedRecords(blob.stream())
+      saveBlob(blob, fileName)
+      setExportResult({ fileName, count })
     } catch (error) {
       setExportError(errorCodeOf(error))
     } finally {
@@ -470,168 +583,197 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
         sx={{ mb: 2 }}
       />
 
-      <SectionCard sx={{ mb: 3 }}>
+      <SectionCard sx={{ mb: 2 }}>
+        <Box
+          ref={filterGroup}
+          role="group"
+          aria-label={t('audit.filters.label')}
+          tabIndex={-1}
+          sx={{
+            display: 'grid',
+            gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${FILTER_FIELD_MIN_WIDTH}), 1fr))`,
+            columnGap: 2,
+            rowGap: 2,
+            alignItems: 'start',
+          }}
+        >
+          <FormField
+            name="since"
+            control={form.control}
+            render={({ field, invalid, errorMessage }) => (
+              <TextField
+                {...field}
+                inputRef={sinceInput}
+                size="small"
+                type="datetime-local"
+                onChange={(event) => {
+                  field.onChange(event)
+                  form.clearErrors('since')
+                }}
+                label={t('audit.filters.since')}
+                error={invalid}
+                helperText={errorMessage === null ? undefined : t(errorMessage)}
+                slotProps={{ inputLabel: { shrink: true } }}
+              />
+            )}
+          />
+          <FormField
+            name="until"
+            control={form.control}
+            render={({ field, invalid, errorMessage }) => (
+              <TextField
+                {...field}
+                inputRef={untilInput}
+                size="small"
+                type="datetime-local"
+                onChange={(event) => {
+                  field.onChange(event)
+                  form.clearErrors('until')
+                }}
+                label={t('audit.filters.until')}
+                error={invalid}
+                helperText={errorMessage === null ? undefined : t(errorMessage)}
+                slotProps={{ inputLabel: { shrink: true } }}
+              />
+            )}
+          />
+          <FormField
+            name="action"
+            control={form.control}
+            render={({ field }) => (
+              <TextField
+                {...field}
+                size="small"
+                label={t('audit.filters.action')}
+                placeholder={t('audit.filters.valuePlaceholder')}
+              />
+            )}
+          />
+          <FormField
+            name="outcome"
+            control={form.control}
+            render={({ field }) => (
+              <TextField
+                {...field}
+                size="small"
+                label={t('audit.filters.outcome')}
+                placeholder={t('audit.filters.valuePlaceholder')}
+              />
+            )}
+          />
+          <FormField
+            name="actor"
+            control={form.control}
+            render={({ field }) => (
+              <TextField
+                {...field}
+                size="small"
+                label={t('audit.filters.actor')}
+                placeholder={t('audit.filters.valuePlaceholder')}
+              />
+            )}
+          />
+        </Box>
         <Box
           sx={{
+            mt: 2,
             display: 'flex',
             flexWrap: 'wrap',
-            alignItems: 'flex-end',
+            alignItems: 'center',
             columnGap: 2,
             rowGap: 1,
           }}
         >
+          {timeWindow === null ? null : (
+            <Typography variant="body2" color="text.secondary">
+              {timeWindow}
+            </Typography>
+          )}
+          <ActionRow sx={{ flexGrow: 1 }}>
+            <ActionButton type="button" onClick={resetFilters}>
+              {t('audit.filters.reset')}
+            </ActionButton>
+            <ActionButton type="button" emphasis="primary" onClick={applyFilters}>
+              {t('audit.filters.apply')}
+            </ActionButton>
+          </ActionRow>
+        </Box>
+      </SectionCard>
+
+      {operations.exportAuditRecords === undefined ? null : (
+        <Box
+          sx={{
+            mb: 1,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'flex-end',
+            rowGap: 0.5,
+          }}
+        >
           <Box
-            role="group"
-            aria-label={t('audit.filters.label')}
             sx={{
               display: 'flex',
               flexWrap: 'wrap',
-              alignItems: 'flex-end',
+              justifyContent: 'flex-end',
+              alignItems: 'center',
               columnGap: 2,
-              rowGap: 1,
-              flexGrow: 1,
+              rowGap: 0.5,
             }}
           >
-            <FormField
-              name="since"
-              control={form.control}
-              render={({ field, invalid, errorMessage }) => (
-                <TextField
-                  {...field}
-                  inputRef={sinceInput}
-                  size="small"
-                  type="datetime-local"
-                  onChange={(event) => {
-                    field.onChange(event)
-                    form.clearErrors('since')
-                  }}
-                  label={t('audit.filters.since')}
-                  error={invalid}
-                  helperText={errorMessage === null ? undefined : t(errorMessage)}
-                  slotProps={{ inputLabel: { shrink: true } }}
-                />
-              )}
-            />
-            <FormField
-              name="until"
-              control={form.control}
-              render={({ field, invalid, errorMessage }) => (
-                <TextField
-                  {...field}
-                  inputRef={untilInput}
-                  size="small"
-                  type="datetime-local"
-                  onChange={(event) => {
-                    field.onChange(event)
-                    form.clearErrors('until')
-                  }}
-                  label={t('audit.filters.until')}
-                  error={invalid}
-                  helperText={
-                    errorMessage === null ? undefined : t(errorMessage)
-                  }
-                  slotProps={{ inputLabel: { shrink: true } }}
-                />
-              )}
-            />
-            <FormField
-              name="action"
-              control={form.control}
-              render={({ field }) => (
-                <TextField
-                  {...field}
-                  size="small"
-                  onChange={(event) => {
-                    field.onChange(event)
-                  }}
-                  label={t('audit.filters.action')}
-                  placeholder={t('audit.filters.valuePlaceholder')}
-                />
-              )}
-            />
-            <FormField
-              name="outcome"
-              control={form.control}
-              render={({ field }) => (
-                <TextField
-                  {...field}
-                  size="small"
-                  onChange={(event) => {
-                    field.onChange(event)
-                  }}
-                  label={t('audit.filters.outcome')}
-                  placeholder={t('audit.filters.valuePlaceholder')}
-                />
-              )}
-            />
-            <FormField
-              name="actor"
-              control={form.control}
-              render={({ field }) => (
-                <TextField
-                  {...field}
-                  size="small"
-                  onChange={(event) => {
-                    field.onChange(event)
-                  }}
-                  label={t('audit.filters.actor')}
-                  placeholder={t('audit.filters.valuePlaceholder')}
-                />
-              )}
-            />
-            <Button type="button" variant="contained" onClick={applyFilters}>
-              {t('audit.filters.apply')}
-            </Button>
-            <Button type="button" variant="outlined" onClick={resetFilters}>
-              {t('audit.filters.reset')}
-            </Button>
-          </Box>
-          {operations.exportAuditRecords === undefined ? null : (
-            <Box
-              sx={{
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'flex-start',
-                rowGap: 0.5,
+            <Typography
+              id={EXPORT_NOTE_ID}
+              variant="caption"
+              color="text.secondary"
+            >
+              {t('audit.export.note')}
+            </Typography>
+            <ActionButton
+              type="button"
+              busy={exporting}
+              unavailable={exportUnavailable}
+              unavailableDescribedBy={
+                draftsDirty ? EXPORT_APPLY_FIRST_ID : EXPORT_NOTHING_ID
+              }
+              aria-describedby={EXPORT_NOTE_ID}
+              onClick={() => {
+                void startExport()
               }}
             >
-              <ActionButton
-                type="button"
-                busy={exporting}
-                unavailable={draftsDirty}
-                unavailableDescribedBy={EXPORT_APPLY_FIRST_ID}
-                aria-describedby={EXPORT_NOTE_ID}
-                onClick={() => {
-                  void startExport()
-                }}
-              >
-                {t('audit.export.label')}
-              </ActionButton>
-              <Typography
-                id={EXPORT_NOTE_ID}
-                variant="caption"
-                color="text.secondary"
-              >
-                {t('audit.export.note')}
-              </Typography>
-              {draftsDirty ? (
-                <Typography
-                  id={EXPORT_APPLY_FIRST_ID}
-                  variant="caption"
-                  color="text.secondary"
-                >
-                  {t('audit.export.applyFirst')}
-                </Typography>
-              ) : null}
-            </Box>
-          )}
-        </Box>
-        {exportError === null ? null : (
-          <Box sx={{ mt: 2 }}>
-            <InlineError code={exportError} />
+              {t('audit.export.label')}
+            </ActionButton>
           </Box>
-        )}
-      </SectionCard>
+          {draftsDirty ? (
+            <Typography
+              id={EXPORT_APPLY_FIRST_ID}
+              variant="caption"
+              color="text.secondary"
+            >
+              {t('audit.export.applyFirst')}
+            </Typography>
+          ) : settledEmpty ? (
+            <Typography
+              id={EXPORT_NOTHING_ID}
+              variant="caption"
+              color="text.secondary"
+            >
+              {t('audit.export.nothing')}
+            </Typography>
+          ) : null}
+          <Typography
+            role="status"
+            variant="caption"
+            color="text.secondary"
+          >
+            {exportResult === null
+              ? null
+              : t('audit.export.result', {
+                  count: exportResult.count,
+                  fileName: exportResult.fileName,
+                })}
+          </Typography>
+          {exportError === null ? null : <InlineError code={exportError} />}
+        </Box>
+      )}
 
       <SectionCard flushContent>
         <AdminAsyncSection
@@ -639,7 +781,7 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
           payload={rows}
           error={records.error}
           refreshing={records.isFetching}
-          empty={rows !== undefined && rows.length === 0}
+          empty={false}
           headingLevel="h2"
           loading={
             <ListSkeleton
@@ -656,53 +798,51 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
             retryLabel: t('audit.retry'),
             onRetry: () => void records.refetch(),
           }}
-          emptyState={{
-            title: t('audit.empty.title'),
-            description: t('audit.empty.description'),
-          }}
         >
           {(settled) => (
             <DataTable
+              rowVerticalAlign="top"
               rows={settled}
               columns={columns}
               rowKey={(record) => record.id}
+              emptyHeadingLevel="h2"
+              emptyTitle={
+                hasAppliedFilters
+                  ? t('audit.emptyFiltered.title')
+                  : t('audit.empty.title')
+              }
+              emptyDescription={
+                hasAppliedFilters
+                  ? t('audit.emptyFiltered.description')
+                  : t('audit.empty.description')
+              }
+              emptyAction={
+                hasAppliedFilters ? (
+                  <ActionButton type="button" onClick={clearFilters}>
+                    {t('audit.emptyFiltered.clear')}
+                  </ActionButton>
+                ) : undefined
+              }
             />
           )}
         </AdminAsyncSection>
       </SectionCard>
 
-      <Box
-        sx={{
-          mt: 2,
-          display: 'flex',
-          alignItems: 'center',
-          columnGap: 2,
-        }}
-      >
-        <ActionButton
-          type="button"
-          size="small"
-          unavailable={page === 0}
-          onClick={() => setPage((current) => Math.max(0, current - 1))}
-        >
-          {t('audit.prevPage')}
-        </ActionButton>
-        <ActionButton
-          type="button"
-          size="small"
-          unavailable={!hasNextPage}
-          onClick={() => {
-            setCursors((previous) => {
-              const grown = [...previous]
-              grown[page + 1] = pageData?.next ?? ''
-              return grown
-            })
-            setPage((current) => current + 1)
-          }}
-        >
-          {t('audit.nextPage')}
-        </ActionButton>
-      </Box>
+      {settledEmpty ? null : (
+        <Box sx={{ mt: 2 }}>
+          <TablePager
+            key={JSON.stringify(appliedFilters)}
+            count={-1}
+            page={page}
+            rowsPerPage={DEFAULT_LIMIT}
+            rowsPerPageOptions={[DEFAULT_LIMIT]}
+            onPageChange={changePage}
+            onRowsPerPageChange={() => undefined}
+            hasNext={hasNextPage}
+            reading={records.isFetching}
+          />
+        </Box>
+      )}
     </Box>
   )
 }

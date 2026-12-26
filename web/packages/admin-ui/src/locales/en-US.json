@@ -353,7 +353,6 @@
       "column": {
         "time": "Time",
         "action": "Action",
-        "object": "Object",
         "actor": "Actor",
         "outcome": "Outcome"
       }
@@ -643,8 +642,18 @@
     "title": "Audit records",
     "loading": "Loading audit records",
     "empty": {
-      "title": "No audit records",
-      "description": "No record matches the query."
+      "title": "No audit records yet",
+      "description": "Sign-ins, settings writes and other actions are recorded here as they happen."
+    },
+    "emptyFiltered": {
+      "title": "No records match the filters",
+      "description": "Widen the time range or change the filters, or clear them to see every record.",
+      "clear": "Clear filters"
+    },
+    "timeWindow": {
+      "range": "Time range: {{since}} to {{until}}, including that last minute",
+      "from": "Time range: from {{since}}",
+      "until": "Time range: up to and including {{until}}"
     },
     "error": {
       "title": "Audit records could not be loaded",
@@ -654,13 +663,15 @@
     "export": {
       "label": "Export",
       "note": "The export includes every record matching the applied filters, not just the current page.",
-      "applyFirst": "The filters have unapplied changes. Apply them before exporting."
+      "applyFirst": "The filters have unapplied changes. Apply them before exporting.",
+      "nothing": "There are no records to export.",
+      "result_one": "Exported {{count}} record to {{fileName}}",
+      "result_other": "Exported {{count}} records to {{fileName}}"
     },
     "column": {
       "time": "Time",
       "actor": "Actor",
       "action": "Action",
-      "object": "Object",
       "outcome": "Outcome"
     },
     "filters": {
@@ -675,9 +686,7 @@
       "timeOutOfRange": "This time is out of the accepted range. Check the date and time.",
       "apply": "Apply",
       "reset": "Reset"
-    },
-    "prevPage": "Previous",
-    "nextPage": "Next"
+    }
   },
   "accountSelector": {
     "hint": "Type a display name or login identifier to search accounts",

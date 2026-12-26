@@ -12,7 +12,7 @@ import {
   openAccountMenu,
   switchOrganization,
 } from '../helpers/account-menu'
-import { copy } from '../helpers/i18n'
+import { copy, paginationLabel } from '../helpers/i18n'
 import { expectNoAccountIds } from '../helpers/organization-admin'
 
 // The settings and audit tables render their low-priority columns only at desktop widths; keep the viewport wide enough for the columns this spec reads.
@@ -155,14 +155,14 @@ function applyButton(page: Page): Locator {
 
 function nextPageButton(page: Page): Locator {
   return page.getByRole('button', {
-    name: copy('adminUi', 'audit.nextPage'),
+    name: paginationLabel('next'),
     exact: true,
   })
 }
 
 function previousPageButton(page: Page): Locator {
   return page.getByRole('button', {
-    name: copy('adminUi', 'audit.prevPage'),
+    name: paginationLabel('previous'),
     exact: true,
   })
 }
@@ -250,7 +250,8 @@ async function rowRecordId(row: Locator): Promise<string> {
   if (href === null || href === '') {
     throw new Error('an audit row detail link carries no href')
   }
-  return decodeURIComponent(href.slice(href.lastIndexOf('/') + 1))
+  const { pathname } = new URL(href, 'http://detail.invalid')
+  return decodeURIComponent(pathname.slice(pathname.lastIndexOf('/') + 1))
 }
 
 interface RawActors {
@@ -327,11 +328,14 @@ async function collectListedRecords(
           exact: true,
         }),
       ).toBeVisible()
+      // The narrow-container copy of a failure tag stays in the DOM, hidden, at this width; count only what the operator sees.
       const failed = await row
         .getByText(FAILED, { exact: true })
+        .filter({ visible: true })
         .count()
       const success = await row
         .getByText(SUCCESS, { exact: true })
+        .filter({ visible: true })
         .count()
       expect(failed + success).toBe(1)
 
@@ -394,7 +398,10 @@ async function collectListedRecords(
   return listed
 }
 
-async function readExportedRecords(page: Page): Promise<readonly ExportedRecord[]> {
+async function readExportedRecords(
+  page: Page,
+  listedCount: number,
+): Promise<readonly ExportedRecord[]> {
   const clickedAt = new Date()
   const [download] = await Promise.all([
     page.waitForEvent('download'),
@@ -433,6 +440,16 @@ async function readExportedRecords(page: Page): Promise<readonly ExportedRecord[
     namedInstant,
     `the export file name ${JSON.stringify(name)} is later than the download that carried it`,
   ).toBeLessThanOrEqual(settledAt.getTime() + EXPORT_NAME_TOLERANCE_MS)
+
+  await expect(
+    page.getByRole('status').filter({
+      hasText: copy(
+        'adminUi',
+        listedCount === 1 ? 'audit.export.result_one' : 'audit.export.result_other',
+        { count: listedCount, fileName: name },
+      ),
+    }),
+  ).toBeVisible()
 
   const filePath = await download.path()
   const body = await readFile(filePath, 'utf8')
@@ -742,7 +759,7 @@ test('audit-export: the file carries the whole filtered set, and a narrowed filt
     await expect(
       page.getByRole('heading', {
         level: 2,
-        name: copy('adminUi', 'audit.empty.title'),
+        name: copy('adminUi', 'audit.emptyFiltered.title'),
         exact: true,
       }),
     ).toBeVisible()
@@ -760,7 +777,7 @@ test('audit-export: the file carries the whole filtered set, and a narrowed filt
 
   await test.step('step 4: the list stays on a page that is not the first and the export is taken from there', async () => {
     await expect(previousPageButton(page)).toBeEnabled()
-    firstExport = await readExportedRecords(page)
+    firstExport = await readExportedRecords(page, firstListed.length)
   })
 
   await test.step('step 5: the file is the whole filtered set, the refused write included', async () => {
@@ -799,7 +816,8 @@ test('audit-export: the file carries the whole filtered set, and a narrowed filt
     if (cutoff === undefined) {
       throw new Error('the minute boundary between the save phases was never captured')
     }
-    const narrowedUntil = minuteValue(cutoff)
+    // The end time includes the minute it names, so the last minute of the first phase is the one before the cutoff.
+    const narrowedUntil = minuteValue(new Date(cutoff.getTime() - MINUTE_MS))
     await untilFilter(page).fill(narrowedUntil)
     await applyButton(page).click()
 
@@ -809,7 +827,7 @@ test('audit-export: the file carries the whole filtered set, and a narrowed filt
     expect(secondListed.filter((record) => record.outcome === FAILED)).toHaveLength(0)
     await expect(nextPageButton(page)).toBeDisabled()
 
-    const secondExport = await readExportedRecords(page)
+    const secondExport = await readExportedRecords(page, secondListed.length)
     expect(secondExport.length).toBe(secondListed.length)
     expect(sortedIds(secondExport)).toEqual(sortedIds(secondListed))
 

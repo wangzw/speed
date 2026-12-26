@@ -149,11 +149,8 @@ describe('DashboardPage', () => {
     renderDashboard({ operations })
     await screen.findByText('tenant.read')
     expect(
-      columnVisibility(screen.getByRole('columnheader', { name: zhCN.dashboard.recent.column.object })),
-    ).toEqual({ hiddenAt: 0, visibleFrom: 1200 })
-    expect(
-      columnVisibility(screen.getByText('acme').closest('td')!),
-    ).toEqual({ hiddenAt: 0, visibleFrom: 1200 })
+      screen.queryByRole('columnheader', { name: zhCN.auditDetail.field.object }),
+    ).toBeNull()
     expect(
       columnVisibility(screen.getByRole('columnheader', { name: zhCN.dashboard.recent.column.actor })),
     ).toEqual({ hiddenAt: 0, visibleFrom: 900 })
@@ -166,9 +163,31 @@ describe('DashboardPage', () => {
     expect(
       columnVisibility(screen.getByRole('columnheader', { name: zhCN.dashboard.recent.column.action })),
     ).toBeNull()
+    const actionCell = screen.getByText('tenant.read').closest('td')!
+    expect(screen.getByText('acme').closest('td')).toBe(actionCell)
   })
 
-  it('caps the recent-activity action at the primary cap and the object and actor flat', async () => {
+  it('renders the recent-activity outcome as a status tag', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listRecords: () =>
+          Promise.resolve({
+            entries: [recordFixture({ id: 'rec-9', outcome: 'denied' })],
+            next: '',
+          }),
+      }),
+    )
+    renderDashboard({ operations })
+    const tags = (await screen.findAllByText('denied')).map((node) =>
+      node.closest('.MuiChip-root'),
+    )
+    expect(tags.length).toBeGreaterThan(0)
+    for (const tag of tags) {
+      expect(tag?.className).toContain('MuiChip-colorError')
+    }
+  })
+
+  it('caps the recent-activity action line at the primary cap, with the object wrapping below it', async () => {
     const action = 'pkg.objectstore.metadata.create'
     const object = '/api/v1/objects/a-very-long-registered-route'
     const operations = createAdminOperations(
@@ -183,21 +202,16 @@ describe('DashboardPage', () => {
     renderDashboard({ operations })
     await screen.findByText(action)
 
-    const actionCell = screen.getByText(action).closest('td')
-    expect(actionCell).toHaveAttribute('title', action)
-    expect(containerMaxWidthOf(actionCell!.firstElementChild!)).toEqual(
+    const actionLine = screen.getByText(action)
+    expect(actionLine.closest('td')).not.toHaveAttribute('title')
+    expect(actionLine).toHaveAttribute('title', action)
+    expect(containerMaxWidthOf(actionLine.parentElement!)).toEqual(
       new Map([
         [0, 160],
         [900, 200],
       ]),
     )
-
-    const objectCell = screen.getByText(object).closest('td')
-    expect(objectCell).toHaveAttribute('title', object)
-    expect(objectCell!.firstElementChild).toHaveStyle({ maxWidth: '160px' })
-    expect(
-      containerMaxWidthOf(objectCell!.firstElementChild!),
-    ).toEqual(new Map())
+    expect(containerMaxWidthOf(screen.getByText(object))).toEqual(new Map())
 
     const actorText = await screen.findByText('Operator')
     const actorCell = actorText.closest('td')

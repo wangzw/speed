@@ -148,3 +148,18 @@ export function copyPattern(
     .join('')
   return new RegExp(`^${source}$`)
 }
+
+export type PaginationDirection = 'next' | 'previous'
+
+// The en-US names are the defaults of @mui/material's TablePagination (defaultGetAriaLabel); the enUS locale pack defines no override. The zh-CN names are the pack's own.
+const PAGINATION_LABELS: Record<CopyLocale, Record<PaginationDirection, string>> = {
+  'en-US': { next: 'Go to next page', previous: 'Go to previous page' },
+  'zh-CN': { next: '下一页', previous: '上一页' },
+}
+
+export function paginationLabel(
+  direction: PaginationDirection,
+  locale: CopyLocale = 'en-US',
+): string {
+  return PAGINATION_LABELS[locale][direction]
+}

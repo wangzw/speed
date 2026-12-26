@@ -33,7 +33,7 @@ const DASHBOARD = (
         readonly deleted: string
       }
       readonly recent: {
-        readonly column: { readonly object: string; readonly outcome: string }
+        readonly column: { readonly outcome: string }
       }
     }
   }
@@ -119,7 +119,7 @@ describe('DashboardPage overview at 768px in Chromium', () => {
       </AdminFeatureProvider>,
       { operations, language: 'en-US' },
     )
-    await screen.findByText('denied')
+    await screen.findAllByText('denied')
     await screen.findByText(DASHBOARD.kpi.tenants)
   }
 
@@ -158,21 +158,34 @@ describe('DashboardPage overview at 768px in Chromium', () => {
     }
   })
 
-  it('keeps the recent activity outcome column and drops the object column', async () => {
+  it('keeps the recent activity outcome column and the object line under the action', async () => {
     await renderOverview()
 
     const outcomeHeader = screen.getByText(DASHBOARD.recent.column.outcome)
-    const objectHeader = screen.getByText(DASHBOARD.recent.column.object)
 
     expect(outcomeHeader).toBeVisible()
     expect(
       getComputedStyle(outcomeHeader.closest('th') as HTMLElement).display,
     ).toBe('table-cell')
-    expect(objectHeader).not.toBeVisible()
     expect(
-      getComputedStyle(objectHeader.closest('th') as HTMLElement).display,
-    ).toBe('none')
+      screen.queryByRole('columnheader', { name: /object/i }),
+    ).toBeNull()
 
-    expect(screen.getByText('denied')).toBeVisible()
+    const object = screen.getByText(RECORDS[0]!.object)
+    expect(object).toBeVisible()
+    expect(
+      screen
+        .getByText(RECORDS[0]!.action)
+        .closest('td')
+        ?.contains(object),
+    ).toBe(true)
+
+    const visibleTags = screen
+      .getAllByText('denied')
+      .filter((node) => node.checkVisibility())
+    expect(visibleTags).toHaveLength(1)
+    expect(visibleTags[0]!.closest('td')).not.toBe(
+      screen.getByText('tenant.membership.remove').closest('td'),
+    )
   })
 })

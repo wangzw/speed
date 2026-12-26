@@ -90,3 +90,20 @@ export function wallClockProblem(
     ? 'timeUnavailable'
     : null
 }
+
+const MINUTE_MS = 60_000
+
+/**
+ * The exclusive read boundary that includes the minute `instant` falls in: the
+ * start of the following minute, as ISO 8601. Returns undefined when `instant`
+ * does not parse or the following minute lies past the last instant a `Date`
+ * represents.
+ */
+export function inclusiveUntil(instant: string): string | undefined {
+  const time = Date.parse(instant)
+  if (Number.isNaN(time)) {
+    return undefined
+  }
+  const next = new Date(Math.floor(time / MINUTE_MS) * MINUTE_MS + MINUTE_MS)
+  return Number.isNaN(next.getTime()) ? undefined : next.toISOString()
+}

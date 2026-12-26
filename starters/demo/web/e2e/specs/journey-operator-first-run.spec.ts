@@ -632,5 +632,19 @@ test('operator-first-run: the operator proves the email and lands the first sett
         exact: true,
       }),
     ).toBeVisible()
+
+    await expect(
+      page.getByLabel(copy('adminUi', 'audit.filters.action'), { exact: true }),
+    ).toHaveValue('settings.set')
+    await expect(
+      page.getByLabel(copy('adminUi', 'audit.filters.outcome'), { exact: true }),
+    ).toHaveValue(outcome)
+    await expect(table.locator('tbody tr')).toHaveCount(1)
+    await expect(writeLink).toBeVisible()
+    await expect(page).toHaveURL(
+      (url) =>
+        url.searchParams.get('action') === 'settings.set' &&
+        url.searchParams.get('outcome') === outcome,
+    )
   })
 })

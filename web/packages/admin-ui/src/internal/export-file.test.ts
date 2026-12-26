@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { restoreRealTimers } from '@speed/test-utils/timers'
-import { exportFileName, saveBlob } from './export-file.js'
+import { countExportedRecords, exportFileName, saveBlob } from './export-file.js'
 import { captureDownloads } from '../../test-utils/download.js'
 
 describe('exportFileName', () => {
@@ -20,6 +20,48 @@ describe('exportFileName', () => {
     expect(exportFileName(new Date('2026-03-01T01:30:00+02:00'))).toBe(
       'audit-records-20260228T233000Z.ndjson',
     )
+  })
+})
+
+function streamOf(...chunks: readonly string[]): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder()
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk))
+      }
+      controller.close()
+    },
+  })
+}
+
+describe('countExportedRecords', () => {
+  it('counts one record per non-empty line', async () => {
+    expect(await countExportedRecords(streamOf('{"id":"1"}\n{"id":"2"}\n'))).toBe(2)
+  })
+
+  it('ignores the trailing newline, blank lines and whitespace-only lines', async () => {
+    expect(
+      await countExportedRecords(streamOf('{"id":"1"}\n\n   \n{"id":"2"}\n\n')),
+    ).toBe(2)
+  })
+
+  it('counts a final record that has no trailing newline and tolerates CRLF', async () => {
+    expect(await countExportedRecords(streamOf('{"id":"1"}\r\n{"id":"2"}'))).toBe(2)
+  })
+
+  it('counts nothing in an empty export', async () => {
+    expect(await countExportedRecords(streamOf())).toBe(0)
+    expect(await countExportedRecords(streamOf(''))).toBe(0)
+    expect(await countExportedRecords(streamOf('\n'))).toBe(0)
+  })
+
+  it('scans lines whose content and newline fall in two chunks', async () => {
+    expect(
+      await countExportedRecords(
+        streamOf('{"id":"1"}\r', '\n{"id":"2', '"}\n  ', '  \n{"id":"3"}'),
+      ),
+    ).toBe(3)
   })
 })
 

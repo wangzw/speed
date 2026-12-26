@@ -35,3 +35,44 @@ export function saveBlob(blob: Blob, fileName: string): void {
     revoke(url)
   }, 0)
 }
+
+const NEWLINE = 0x0a
+
+/** Whether the byte is ASCII whitespace: space, tab, line feed, vertical tab, form feed or carriage return. */
+function isBlankByte(byte: number): boolean {
+  return byte === 0x20 || (byte >= 0x09 && byte <= 0x0d)
+}
+
+/**
+ * The number of records in NDJSON export content: its lines holding anything
+ * but ASCII whitespace. The content is scanned chunk by chunk, so a line may
+ * span chunks and the export is never held in memory as one string.
+ */
+export async function countExportedRecords(
+  content: ReadableStream<Uint8Array>,
+): Promise<number> {
+  const reader = content.getReader()
+  let count = 0
+  let lineHasContent = false
+  try {
+    let chunk = await reader.read()
+    while (!chunk.done) {
+      const bytes = chunk.value
+      for (let index = 0; index < bytes.length; index += 1) {
+        const byte = bytes[index]!
+        if (byte === NEWLINE) {
+          if (lineHasContent) {
+            count += 1
+          }
+          lineHasContent = false
+        } else if (!isBlankByte(byte)) {
+          lineHasContent = true
+        }
+      }
+      chunk = await reader.read()
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  return lineHasContent ? count + 1 : count
+}

@@ -7,6 +7,7 @@ import {
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { page } from 'vitest/browser'
+import { enUS as muiEnUS } from '@mui/material/locale'
 import { AuditPage } from './AuditPage.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import {
@@ -20,13 +21,18 @@ import { adminUiResources } from './resources.js'
 import type { AdminAuditRecord } from './operations.js'
 import enUS from './locales/en-US.json' with { type: 'json' }
 
+const PAGER = muiEnUS.components?.MuiTablePagination?.defaultProps
+// MUI's en-US localization sets no label of its own, so the stock English one applies.
+const PREVIOUS_PAGE_LABEL =
+  PAGER?.getItemAriaLabel?.('previous') ?? 'Go to previous page'
+const NEXT_PAGE_LABEL = PAGER?.getItemAriaLabel?.('next') ?? 'Go to next page'
+
 const FLOOR_WIDTHS = [600, 900, 1200] as const
 
 const AUDIT = (
   adminUiResources['en-US'] as unknown as {
     readonly audit: {
       readonly column: {
-        readonly object: string
         readonly actor: string
         readonly outcome: string
       }
@@ -67,20 +73,44 @@ describe('AuditPage horizontal overflow in Chromium', () => {
   }
 })
 
-describe('AuditPage column priorities in Chromium', () => {
-  it('sheds the object column and keeps the actor and the outcome at 1184px', async () => {
-    await page.viewport(1184, 900)
-    const operations = createAdminOperations(
-      makeAdminBackend({
-        listRecords: () =>
-          Promise.resolve({ entries: [...RECORDS], next: '' }),
-        getAccount: () =>
-          Promise.resolve(accountFixture({ display_name: 'Ada Lovelace' })),
-      }),
-    )
-    renderWithProviders(<AuditPage />, { operations, language: 'en-US' })
+async function renderAuditAt(width: number) {
+  await page.viewport(width, 900)
+  const operations = createAdminOperations(
+    makeAdminBackend({
+      listRecords: () =>
+        Promise.resolve({ entries: [...RECORDS], next: '' }),
+      getAccount: () =>
+        Promise.resolve(accountFixture({ display_name: 'Ada Lovelace' })),
+    }),
+  )
+  renderWithProviders(<AuditPage />, { operations, language: 'en-US' })
+  await screen.findAllByText('Ada Lovelace')
+}
 
-    await screen.findAllByText('Ada Lovelace')
+function failedTagIn(actionText: string): HTMLElement | null {
+  const cell = screen.getByText(actionText).closest('td') as HTMLElement
+  return within(cell).queryByText('denied')
+}
+
+describe('AuditPage column priorities in Chromium', () => {
+  for (const width of [1184, 390] as const) {
+    it(`keeps the object line under the action visible at ${width}px`, async () => {
+      await renderAuditAt(width)
+
+      const object = screen.getByText(RECORDS[0]!.object)
+      expect(object).toBeVisible()
+      const actionCell = screen
+        .getByText('authn.account.identity.add')
+        .closest('td') as HTMLElement
+      expect(actionCell.contains(object)).toBe(true)
+      expect(
+        screen.queryByRole('columnheader', { name: /object/i }),
+      ).toBeNull()
+    })
+  }
+
+  it('keeps the actor and the outcome columns at 1184px and writes no repeated tag in the action cell', async () => {
+    await renderAuditAt(1184)
 
     const table = document.querySelector('.MuiTableContainer-root')
     expect(table).not.toBeNull()
@@ -90,22 +120,77 @@ describe('AuditPage column priorities in Chromium', () => {
 
     const outcomeHeader = screen.getByText(AUDIT.column.outcome)
     const actorHeader = screen.getByText(AUDIT.column.actor)
-    const objectHeader = screen.getByText(AUDIT.column.object)
-
     expect(outcomeHeader).toBeVisible()
-    expect(getComputedStyle(outcomeHeader.closest('th') as HTMLElement).display).toBe(
-      'table-cell',
-    )
     expect(actorHeader).toBeVisible()
-    expect(getComputedStyle(actorHeader.closest('th') as HTMLElement).display).toBe(
-      'table-cell',
-    )
-    expect(objectHeader).not.toBeVisible()
-    expect(getComputedStyle(objectHeader.closest('th') as HTMLElement).display).toBe(
-      'none',
-    )
 
-    expect(screen.getByText('denied')).toBeVisible()
+    const repeated = failedTagIn('tenant.membership.remove')
+    expect(repeated).not.toBeNull()
+    expect(repeated!.checkVisibility()).toBe(false)
+    const visibleTags = screen
+      .getAllByText('denied')
+      .filter((node) => node.checkVisibility())
+    expect(visibleTags).toHaveLength(1)
+    expect(visibleTags[0]!.closest('td')).not.toBe(
+      repeated!.closest('td'),
+    )
+  })
+
+  it('writes the failed outcome tag into the action cell when the container is narrower than 600px', async () => {
+    await renderAuditAt(390)
+
+    const outcomeHeader = screen.getByText(AUDIT.column.outcome)
+    expect(outcomeHeader).not.toBeVisible()
+    const repeated = failedTagIn('tenant.membership.remove')
+    expect(repeated).not.toBeNull()
+    expect(repeated).toBeVisible()
+    const okCell = screen
+      .getByText('authn.account.identity.add')
+      .closest('td') as HTMLElement
+    expect(within(okCell).queryByText('allowed')).toBeNull()
+    await expectNoHorizontalOverflow()
+  })
+})
+
+describe('AuditPage filter bar layout in Chromium', () => {
+  it('lays the five fields out in a grid and keeps reset and apply together at the right at 1512px', async () => {
+    await renderAuditAt(1512)
+    const fields = [
+      enUS.audit.filters.since,
+      enUS.audit.filters.until,
+      enUS.audit.filters.action,
+      enUS.audit.filters.outcome,
+      enUS.audit.filters.actor,
+    ].map((label) => screen.getByLabelText(label).getBoundingClientRect())
+    const tops = new Set(fields.map((rect) => Math.round(rect.top)))
+    expect(tops.size).toBeLessThan(fields.length)
+    const apply = screen
+      .getByRole('button', { name: enUS.audit.filters.apply })
+      .getBoundingClientRect()
+    const reset = screen
+      .getByRole('button', { name: enUS.audit.filters.reset })
+      .getBoundingClientRect()
+    expect(reset.right).toBeLessThanOrEqual(apply.left)
+    expect(reset.top).toBe(apply.top)
+    const group = screen
+      .getByRole('group', { name: enUS.audit.filters.label })
+      .getBoundingClientRect()
+    expect(group.right - apply.right).toBeLessThan(32)
+    await expectNoHorizontalOverflow()
+  })
+
+  it('collapses the filter bar to one column at 390px without widening the page', async () => {
+    await renderAuditAt(390)
+    const lefts = [
+      enUS.audit.filters.since,
+      enUS.audit.filters.until,
+      enUS.audit.filters.action,
+      enUS.audit.filters.outcome,
+      enUS.audit.filters.actor,
+    ].map((label) =>
+      Math.round(screen.getByLabelText(label).getBoundingClientRect().left),
+    )
+    expect(new Set(lefts).size).toBe(1)
+    await expectNoHorizontalOverflow()
   })
 })
 
@@ -146,10 +231,12 @@ describe('AuditPage focus in Chromium', () => {
     await nextFrame()
     expect(control).toHaveFocus()
 
-    resolveExport(new Blob([]))
+    resolveExport(new Blob(['{"id":"1"}\n{"id":"2"}\n']))
     await waitFor(() => {
       expect(control).not.toHaveAttribute('aria-busy')
     })
+    expect(control).toHaveFocus()
+    expect(await screen.findByText(/^Exported 2 records to /)).toBeVisible()
     expect(control).toHaveFocus()
   })
 
@@ -192,6 +279,43 @@ describe('AuditPage focus in Chromium', () => {
     expect(control).toHaveFocus()
   })
 
+  it('moves focus to the filter field group when Clear filters unmounts with the empty state', async () => {
+    await page.viewport(1200, 900)
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listRecords: (params) =>
+          Promise.resolve(
+            params?.outcome === undefined
+              ? { entries: [...RECORDS], next: '' }
+              : { entries: [], next: '' },
+          ),
+        getAccount: () =>
+          Promise.resolve(accountFixture({ display_name: 'Ada Lovelace' })),
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations, language: 'en-US' })
+    await screen.findAllByText('Ada Lovelace')
+
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText(enUS.audit.filters.outcome), 'failed')
+    await user.click(
+      screen.getByRole('button', { name: enUS.audit.filters.apply }),
+    )
+    const clear = await screen.findByRole('button', {
+      name: enUS.audit.emptyFiltered.clear,
+    })
+    clear.focus()
+    expect(clear).toHaveFocus()
+
+    await user.keyboard('{Enter}')
+    await screen.findAllByText('Ada Lovelace')
+    await nextFrame()
+    expect(clear).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(
+      screen.getByRole('group', { name: enUS.audit.filters.label }),
+    )
+  })
+
   it('keeps the previous control reachable on the first page and focus on the next control at the last', async () => {
     await page.viewport(1200, 900)
     const operations = createAdminOperations(
@@ -210,10 +334,10 @@ describe('AuditPage focus in Chromium', () => {
     await screen.findAllByText('Ada Lovelace')
 
     const prev = screen.getByRole('button', {
-      name: enUS.audit.prevPage,
+      name: PREVIOUS_PAGE_LABEL,
     })
     const next = screen.getByRole('button', {
-      name: enUS.audit.nextPage,
+      name: NEXT_PAGE_LABEL,
     })
     expect(prev).toHaveAttribute('aria-disabled', 'true')
     expect(prev).not.toHaveAttribute('aria-describedby')

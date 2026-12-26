@@ -8,19 +8,12 @@ import Typography from '@mui/material/Typography'
 import {
   DataTable,
   ListSkeleton,
-  LONG_TEXT_COLUMN_MAX_WIDTH,
-  PRIMARY_COLUMN_MAX_WIDTH,
   SectionCard,
   useFormatInstant,
 } from '@speed/ui-kit'
-import type { DataTableColumn, PageRefresh } from '@speed/ui-kit'
+import type { PageRefresh } from '@speed/ui-kit'
 import { AdminAsyncSection } from './internal/async-section.js'
-import {
-  AuditActorIdentity,
-  AuditObjectIdentity,
-  isAccountObject,
-} from './internal/account-identity.js'
-import { AUDIT_RECORD_COLUMN_PRIORITY } from './internal/audit-record-columns.js'
+import { auditRecordColumns } from './internal/audit-record-columns.js'
 import { RefreshButton } from '@speed/ui-kit'
 import { RefreshStatus } from './internal/refresh-status.js'
 import { useAdminUiTranslation } from './internal/translation.js'
@@ -29,9 +22,8 @@ import {
   usePageRefresh,
 } from '@speed/ui-kit'
 import { useAdminHasFeature } from './internal/features.js'
-import { AdminLink } from './internal/navigation.js'
 import { useAdminOperations } from './operations.js'
-import type { AdminAuditRecord, AdminTenant } from './operations.js'
+import type { AdminTenant } from './operations.js'
 import { AdminPageHeader } from './internal/page-header.js'
 
 const RECENT_LIMIT = 5
@@ -320,70 +312,19 @@ function DashboardWithAudit({
 
   const auditDetailBase = joinRootHref(rootHref, AUDIT_SEGMENT)
 
-  const recentColumns: DataTableColumn<AdminAuditRecord>[] = [
-    {
-      id: 'time',
-      header: t('dashboard.recent.column.time'),
-      cellWrap: 'nowrap',
-      cell: (record) => formatTime(record.occurred_at),
+  const recentColumns = auditRecordColumns({
+    headers: {
+      time: t('dashboard.recent.column.time'),
+      action: t('dashboard.recent.column.action'),
+      actor: t('dashboard.recent.column.actor'),
+      outcome: t('dashboard.recent.column.outcome'),
     },
-    {
-      id: 'action',
-      header: t('dashboard.recent.column.action'),
-      cellWrap: 'nowrap',
-      cellFullValue: (record) => record.action,
-      contentMaxWidth: PRIMARY_COLUMN_MAX_WIDTH,
-      cell: (record) => (
-        <Typography variant="body2" noWrap>
-          {auditDetailBase === undefined ? (
-            record.action
-          ) : (
-            <AdminLink
-              href={`${auditDetailBase}/${encodeURIComponent(record.id)}`}
-            >
-              {record.action}
-            </AdminLink>
-          )}
-        </Typography>
-      ),
-    },
-    {
-      id: 'object',
-      header: t('dashboard.recent.column.object'),
-      priority: AUDIT_RECORD_COLUMN_PRIORITY.object,
-      cellWrap: 'nowrap',
-      cellFullValue: (record) =>
-        record.object === '' || isAccountObject(record.object)
-          ? undefined
-          : record.object,
-      contentMaxWidth: LONG_TEXT_COLUMN_MAX_WIDTH,
-      cell: (record) => (
-        <Typography variant="body2" noWrap>
-          <AuditObjectIdentity object={record.object} />
-        </Typography>
-      ),
-    },
-    {
-      id: 'actor',
-      header: t('dashboard.recent.column.actor'),
-      priority: AUDIT_RECORD_COLUMN_PRIORITY.actor,
-      cellWrap: 'nowrap',
-      contentMaxWidth: LONG_TEXT_COLUMN_MAX_WIDTH,
-      cell: (record) => (
-        <AuditActorIdentity
-          account={record.actor}
-          actorKind={record.actor_kind}
-        />
-      ),
-    },
-    {
-      id: 'outcome',
-      header: t('dashboard.recent.column.outcome'),
-      priority: AUDIT_RECORD_COLUMN_PRIORITY.outcome,
-      cellWrap: 'nowrap',
-      cell: (record) => record.outcome,
-    },
-  ]
+    formatTime: (occurredAt) => formatTime(occurredAt),
+    detailHref:
+      auditDetailBase === undefined
+        ? undefined
+        : (record) => `${auditDetailBase}/${encodeURIComponent(record.id)}`,
+  })
 
   const recordsRows = records.data?.entries
   const recordsPending = records.isPending && recordsRows === undefined
@@ -488,6 +429,7 @@ function DashboardWithAudit({
         >
           {(settled) => (
             <DataTable
+              rowVerticalAlign="top"
               rows={settled}
               columns={recentColumns}
               rowKey={(record) => record.id}

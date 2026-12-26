@@ -471,7 +471,7 @@ test('operator-configuration: a switch is closed and reopened, and the audit tra
       await expect(
         page.getByRole('heading', {
           level: 2,
-          name: copy('adminUi', 'audit.empty.title'),
+          name: copy('adminUi', 'audit.emptyFiltered.title'),
           exact: true,
         }),
       ).toBeVisible()

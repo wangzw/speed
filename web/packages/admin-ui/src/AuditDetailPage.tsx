@@ -18,6 +18,7 @@ import {
   auditDetailNamesAccount,
   AuditObjectIdentity,
 } from './internal/account-identity.js'
+import { AuditOutcome } from './internal/audit-outcome.js'
 import { AdminLink } from './internal/navigation.js'
 import { DefinitionRow, DetailLayout } from './internal/layout.js'
 import { RefreshButton } from '@speed/ui-kit'
@@ -97,11 +98,14 @@ export function AuditDetailPage({ id, parentHref }: AuditDetailPageProps) {
     (status !== null && NOT_FOUND_STATUSES.includes(status))
   const shownRecord = withdrawn ? undefined : rows
 
+  const listHref =
+    parentHref === undefined ? undefined : `${parentHref}${window.location.search}`
+
   const crumbs = [
     { label: t('shell.title') },
-    ...(parentHref === undefined
+    ...(listHref === undefined
       ? [{ label: t('audit.title') }]
-      : [{ label: t('audit.title'), href: parentHref }]),
+      : [{ label: t('audit.title'), href: listHref }]),
     { label: t('auditDetail.crumb', { id }) },
   ]
 
@@ -161,8 +165,8 @@ export function AuditDetailPage({ id, parentHref }: AuditDetailPageProps) {
   }
 
   const backLink =
-    parentHref === undefined ? undefined : (
-      <AdminLink href={parentHref}>{t('auditDetail.back')}</AdminLink>
+    listHref === undefined ? undefined : (
+      <AdminLink href={listHref}>{t('auditDetail.back')}</AdminLink>
     )
 
   const side = (settled: AdminAuditRecord | undefined) => {
@@ -189,7 +193,7 @@ export function AuditDetailPage({ id, parentHref }: AuditDetailPageProps) {
             <DefinitionRow
               stacked
               label={t('auditDetail.field.outcome')}
-              value={shown(settled.outcome)}
+              value={<AuditOutcome value={settled.outcome} />}
             />
             <DefinitionRow
               stacked

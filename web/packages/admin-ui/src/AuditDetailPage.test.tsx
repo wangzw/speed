@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AuditDetailPage } from './AuditDetailPage.js'
@@ -14,6 +14,42 @@ import { expectNoAxeViolations } from '../test-utils/axe.js'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
 
 describe('AuditDetailPage', () => {
+  beforeEach(() => {
+    window.history.replaceState(null, '', '/')
+  })
+
+  it('renders the outcome as a tag that marks a failure with an icon', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getRecord: () => Promise.resolve(recordFixture({ outcome: 'failed' })),
+      }),
+    )
+    renderWithProviders(<AuditDetailPage id="rec-1" />, { operations })
+    const label = await screen.findByText('failed')
+    const chip = label.closest('.MuiChip-root')
+    expect(chip).not.toBeNull()
+    expect(chip!.querySelector('svg')).not.toBeNull()
+  })
+
+  it('appends its own query string to the back link and the breadcrumb link', async () => {
+    window.history.replaceState(null, '', '/admin/audit/rec-1?outcome=failed&cursor=c1')
+    const operations = createAdminOperations(makeAdminBackend())
+    renderWithProviders(
+      <AuditDetailPage id="rec-1" parentHref="/admin/audit" />,
+      { operations },
+    )
+    await screen.findByRole('heading', { level: 1, name: zhCN.auditDetail.title })
+    const expected = '/admin/audit?outcome=failed&cursor=c1'
+    expect(
+      screen.getByRole('link', { name: zhCN.auditDetail.back }),
+    ).toHaveAttribute('href', expected)
+    expect(
+      within(screen.getByRole('navigation')).getByRole('link', {
+        name: zhCN.audit.title,
+      }),
+    ).toHaveAttribute('href', expected)
+  })
+
   it('renders the record fields read by id', async () => {
     const getRecord = vi.fn(() =>
       Promise.resolve(

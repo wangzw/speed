@@ -5,6 +5,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { AuditAdminRecordsExportParams } from '@speed/api-sdk'
 import { DisplayTimeZoneProvider } from '@speed/ui-kit'
+import { formatInstant } from '@speed/i18n'
 import { AuditPage } from './AuditPage.js'
 import type { AdminAuditRecord } from './operations.js'
 import { formatInstant } from '@speed/i18n'
@@ -22,8 +23,18 @@ import {
   makeAdminBackend,
 } from '../test-utils/operations.js'
 import { expectNoAxeViolations } from '../test-utils/axe.js'
+import {
+  NEXT_PAGE_LABEL,
+  PREVIOUS_PAGE_LABEL,
+  UNKNOWN_TOTAL_LABEL,
+  fill,
+} from '../test-utils/accounts-page.js'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
 import enUS from './locales/en-US.json' with { type: 'json' }
+
+beforeEach(() => {
+  window.history.replaceState(null, '', '/')
+})
 
 const COPY = zhCN.common as { readonly updatedAt: string; readonly refreshed: string; readonly refresh: string }
 
@@ -77,8 +88,8 @@ describe('AuditPage', () => {
     renderWithProviders(<AuditPage />, { operations })
     const gated = [
       await screen.findByRole('button', { name: COPY.refresh }),
-      screen.getByRole('button', { name: zhCN.audit.prevPage }),
-      screen.getByRole('button', { name: zhCN.audit.nextPage }),
+      screen.getByRole('button', { name: PREVIOUS_PAGE_LABEL }),
+      screen.getByRole('button', { name: NEXT_PAGE_LABEL }),
     ]
     for (const control of gated) {
       expect(hasCoarsePointerTouchTarget(control)).toBe(true)
@@ -112,10 +123,12 @@ describe('AuditPage', () => {
       zhCN.audit.column.action,
       zhCN.audit.column.outcome,
       zhCN.audit.column.actor,
-      zhCN.audit.column.object,
     ]) {
       expect(screen.getByRole('columnheader', { name })).toBeInTheDocument()
     }
+    expect(
+      screen.queryByRole('columnheader', { name: zhCN.auditDetail.field.object }),
+    ).toBeNull()
   })
 
   it('keeps the outcome visible in a laptop-wide container alongside the actor', async () => {
@@ -124,14 +137,6 @@ describe('AuditPage', () => {
     )
     renderWithProviders(<AuditPage />, { operations })
     await screen.findByText('tenant.create')
-    expect(
-      columnVisibility(
-        screen.getByRole('columnheader', { name: zhCN.audit.column.object }),
-      ),
-    ).toEqual({ hiddenAt: 0, visibleFrom: 1200 })
-    expect(
-      columnVisibility(screen.getByText('tenant/acme').closest('td')!),
-    ).toEqual({ hiddenAt: 0, visibleFrom: 1200 })
     expect(
       columnVisibility(
         screen.getByRole('columnheader', { name: zhCN.audit.column.actor }),
@@ -157,7 +162,80 @@ describe('AuditPage', () => {
     ).toBeNull()
   })
 
-  it('caps the action column with the primary cap and the object and actor flat', async () => {
+  it('writes the object on the second line of the action cell, never in a cell of its own', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({ listRecords: () => Promise.resolve(page([record])) }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    await screen.findByText('tenant.create')
+    const actionCell = screen.getByText('tenant.create').closest('td')
+    expect(screen.getByText('tenant/acme').closest('td')).toBe(actionCell)
+    expect(
+      screen.queryByRole('columnheader', { name: zhCN.auditDetail.field.object }),
+    ).toBeNull()
+    expect(columnVisibility(actionCell!)).toBeNull()
+  })
+
+  it('renders no object line when the record has no object', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listRecords: () =>
+          Promise.resolve(page([{ ...record, object: '' }])),
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    await screen.findByText('tenant.create')
+    const actionCell = screen.getByText('tenant.create').closest('td')!
+    expect(actionCell.textContent).toBe('tenant.create')
+  })
+
+  it('copies the recorded action, not the object, from the action cell', async () => {
+    const user = userEvent.setup()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+    const operations = createAdminOperations(
+      makeAdminBackend({ listRecords: () => Promise.resolve(page([record])) }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    await screen.findByText('tenant.create')
+    await user.click(screen.getByRole('button', { name: '复制 tenant.create' }))
+    expect(writeText).toHaveBeenCalledWith('tenant.create')
+    expect(writeText).not.toHaveBeenCalledWith('tenant/acme')
+  })
+
+  it('renders the outcome as a status tag, and a failed record repeats its tag in the action cell for narrow containers', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listRecords: () =>
+          Promise.resolve(
+            page([
+              record,
+              { ...record, id: '43', action: 'tenant.delete', outcome: 'failed' },
+            ]),
+          ),
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    await screen.findByText('tenant.create')
+    const okTag = screen.getByText('ok').closest('.MuiChip-root')
+    expect(okTag?.className).toContain('MuiChip-colorSuccess')
+    const failedTags = screen
+      .getAllByText('failed')
+      .map((node) => node.closest('.MuiChip-root'))
+    expect(failedTags).toHaveLength(2)
+    for (const tag of failedTags) {
+      expect(tag?.className).toContain('MuiChip-colorError')
+    }
+    const failedActionCell = screen.getByText('tenant.delete').closest('td')!
+    expect(within(failedActionCell).getByText('failed')).toBeInTheDocument()
+    const okActionCell = screen.getByText('tenant.create').closest('td')!
+    expect(within(okActionCell).queryByText('ok')).toBeNull()
+  })
+
+  it('caps the action line and its copy control together with the primary cap, titles it, and lets the object and actor wrap or cap flat', async () => {
     const action = 'pkg.objectstore.metadata.create'
     const object = '/api/v1/objects/a-very-long-registered-route'
     const operations = createAdminOperations(
@@ -173,18 +251,15 @@ describe('AuditPage', () => {
       [0, 160],
       [900, 200],
     ])
-    const actionCell = screen.getByText(action).closest('td')
-    expect(actionCell).toHaveAttribute('title', action)
-    expect(containerMaxWidthOf(actionCell!.firstElementChild!)).toEqual(
-      primaryCap,
-    )
+    const actionLine = screen.getByText(action)
+    const actionCell = actionLine.closest('td')
+    expect(actionCell).not.toHaveAttribute('title')
+    expect(actionLine).toHaveAttribute('title', action)
+    expect(containerMaxWidthOf(actionLine.parentElement!)).toEqual(primaryCap)
 
-    const objectCell = screen.getByText(object).closest('td')
-    expect(objectCell).toHaveAttribute('title', object)
-    expect(objectCell!.firstElementChild).toHaveStyle({ maxWidth: '160px' })
-    expect(
-      containerMaxWidthOf(objectCell!.firstElementChild!),
-    ).toEqual(new Map())
+    const objectLine = screen.getByText(object)
+    expect(containerMaxWidthOf(objectLine)).toEqual(new Map())
+    expect(objectLine).not.toHaveStyle({ maxWidth: '160px' })
 
     const actorText = await screen.findByText('Operator')
     const actorCell = actorText.closest('td')
@@ -255,7 +330,7 @@ describe('AuditPage', () => {
     await user.click(screen.getByRole('button', { name: zhCN.audit.filters.apply }))
     await waitForCondition(() => {
       expect(seen.since).toBe('2026-10-15T00:30:00.000Z')
-      expect(seen.until).toBe('2026-10-15T01:00:00.000Z')
+      expect(seen.until).toBe('2026-10-15T01:01:00.000Z')
     })
   })
 
@@ -436,7 +511,7 @@ describe('AuditPage', () => {
       screen.getByRole('button', { name: zhCN.audit.filters.apply }),
     )
     await waitForCondition(() => {
-      expect(seen.until).toBe('2026-11-01T06:30:00.000Z')
+      expect(seen.until).toBe('2026-11-01T06:31:00.000Z')
     })
   })
 
@@ -521,7 +596,7 @@ describe('AuditPage', () => {
     fireEvent.change(until, { target: { value: '2026-11-01T05:30' } })
     await user.click(apply)
     await waitForCondition(() => {
-      expect(seen.at(-1)?.until).toBe('2026-11-01T05:30:00.000Z')
+      expect(seen.at(-1)?.until).toBe('2026-11-01T05:31:00.000Z')
     })
 
     await user.click(
@@ -543,16 +618,16 @@ describe('AuditPage', () => {
     await user.click(screen.getByRole('button', { name: COPY.refresh }))
     await waitForCondition(() => {
       expect(seen.length).toBeGreaterThan(requestsBefore)
-      expect(seen.at(-1)?.until).toBe('2026-11-01T05:30:00.000Z')
+      expect(seen.at(-1)?.until).toBe('2026-11-01T05:31:00.000Z')
     })
     expect(
       seen
         .slice(requestsBefore)
-        .filter((params) => params.until === '2026-11-01T06:30:00.000Z'),
+        .filter((params) => params.until === '2026-11-01T06:31:00.000Z'),
     ).toHaveLength(0)
     await user.click(control)
     await waitForCondition(() => expect(exports).toHaveLength(1))
-    expect(exports[0]?.until).toBe('2026-11-01T05:30:00.000Z')
+    expect(exports[0]?.until).toBe('2026-11-01T05:31:00.000Z')
   })
 
   it('regenerates the applied time drafts when the display zone changes', async () => {
@@ -782,10 +857,10 @@ describe('AuditPage', () => {
     )
     renderWithProviders(<AuditPage />, { operations })
     await screen.findByText('tenant.create')
-    await user.click(screen.getByRole('button', { name: zhCN.audit.nextPage }))
+    await user.click(screen.getByRole('button', { name: NEXT_PAGE_LABEL }))
     expect(await screen.findByText('tenant.disable')).toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: zhCN.audit.prevPage }),
+      screen.getByRole('button', { name: PREVIOUS_PAGE_LABEL }),
     ).not.toHaveAttribute('aria-disabled', 'true')
   })
 
@@ -802,7 +877,7 @@ describe('AuditPage', () => {
     )
     renderWithProviders(<AuditPage />, { operations })
     await screen.findByText('tenant.create')
-    const prev = screen.getByRole('button', { name: zhCN.audit.prevPage })
+    const prev = screen.getByRole('button', { name: PREVIOUS_PAGE_LABEL })
     expect(prev).toHaveAttribute('aria-disabled', 'true')
     expect(prev).not.toHaveAttribute('aria-describedby')
     prev.focus()
@@ -811,7 +886,7 @@ describe('AuditPage', () => {
     const requestsBefore = requests.length
     await user.keyboard('{Enter}')
     await user.keyboard(' ')
-    expect(fireEvent.click(prev)).toBe(false)
+    fireEvent.click(prev)
     await waitFor(() => expect(requests.length).toBe(requestsBefore))
     expect(prev).toHaveFocus()
   })
@@ -830,7 +905,7 @@ describe('AuditPage', () => {
     )
     renderWithProviders(<AuditPage />, { operations })
     await screen.findByText('tenant.create')
-    const next = screen.getByRole('button', { name: zhCN.audit.nextPage })
+    const next = screen.getByRole('button', { name: NEXT_PAGE_LABEL })
     expect(next).not.toHaveAttribute('aria-disabled', 'true')
 
     await user.click(next)
@@ -1001,8 +1076,12 @@ describe('AuditPage', () => {
       capture.restore()
     })
 
-    it('renders the export control in the filter toolbar, outside the filter group', async () => {
-      const operations = createAdminOperations(makeAdminBackend())
+    it('renders the export control above the table as a secondary action, outside the filter bar', async () => {
+      const operations = createAdminOperations(
+        makeAdminBackend({
+          listRecords: () => Promise.resolve(page([record])),
+        }),
+      )
       renderWithProviders(<AuditPage />, { operations })
       const control = await screen.findByRole('button', {
         name: zhCN.audit.export.label,
@@ -1010,8 +1089,13 @@ describe('AuditPage', () => {
       const filters = screen.getByRole('group', {
         name: zhCN.audit.filters.label,
       })
-      expect(filters).not.toContainElement(control)
-      expect(filters.parentElement).toContainElement(control)
+      expect(filters.parentElement).not.toContainElement(control)
+      const table = await screen.findByRole('table')
+      expect(
+        control.compareDocumentPosition(table) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy()
+      expect(control.closest('[data-action-row]')).toBeNull()
     })
 
     it('states the export scope beside the control, whether or not an export is running', async () => {
@@ -1529,5 +1613,709 @@ describe('AuditPage service-account object marker', () => {
     ).toBeInTheDocument()
     expect(errorSpy).not.toHaveBeenCalled()
     errorSpy.mockRestore()
+  })
+})
+
+describe('AuditPage address', () => {
+  it('writes the applied filters into the address and clears them on reset', async () => {
+    const user = userEvent.setup()
+    const operations = createAdminOperations(
+      makeAdminBackend({ listRecords: () => Promise.resolve(page([record])) }),
+    )
+    renderWithProviders(<AuditPage />, { operations, timeZone: 'Asia/Tokyo' })
+    await screen.findByText('tenant.create')
+    fireEvent.change(screen.getByLabelText(zhCN.audit.filters.since), {
+      target: { value: '2026-10-15T09:30' },
+    })
+    fireEvent.change(screen.getByLabelText(zhCN.audit.filters.until), {
+      target: { value: '2026-10-15T10:00' },
+    })
+    fireEvent.change(screen.getByLabelText(zhCN.audit.filters.action), {
+      target: { value: 'tenant.create settings.set' },
+    })
+    fireEvent.change(screen.getByLabelText(zhCN.audit.filters.outcome), {
+      target: { value: 'failed' },
+    })
+    fireEvent.change(screen.getByLabelText(zhCN.audit.filters.actor), {
+      target: { value: 'acc-1' },
+    })
+    await user.click(screen.getByRole('button', { name: zhCN.audit.filters.apply }))
+    await waitForCondition(() => {
+      const query = new URLSearchParams(window.location.search)
+      expect(query.get('since')).toBe('2026-10-15T00:30:00.000Z')
+      expect(query.get('until')).toBe('2026-10-15T01:00:00.000Z')
+      expect(query.get('action')).toBe('tenant.create settings.set')
+      expect(query.get('outcome')).toBe('failed')
+      expect(query.get('actor')).toBe('acc-1')
+      expect(query.has('cursor')).toBe(false)
+    })
+
+    await user.click(screen.getByRole('button', { name: zhCN.audit.filters.reset }))
+    await waitForCondition(() => {
+      expect(window.location.search).toBe('')
+    })
+  })
+
+  it('keeps the other query parameters and the hash when it writes the address', async () => {
+    const user = userEvent.setup()
+    window.history.replaceState(null, '', '/admin/audit?tab=x#top')
+    const operations = createAdminOperations(
+      makeAdminBackend({ listRecords: () => Promise.resolve(page([record])) }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    await screen.findByText('tenant.create')
+    fireEvent.change(screen.getByLabelText(zhCN.audit.filters.outcome), {
+      target: { value: 'failed' },
+    })
+    await user.click(screen.getByRole('button', { name: zhCN.audit.filters.apply }))
+    await waitForCondition(() => {
+      expect(window.location.pathname).toBe('/admin/audit')
+      expect(window.location.hash).toBe('#top')
+      const query = new URLSearchParams(window.location.search)
+      expect(query.get('tab')).toBe('x')
+      expect(query.get('outcome')).toBe('failed')
+    })
+  })
+
+  it('writes one cursor per page and drops them when the filters change', async () => {
+    const user = userEvent.setup()
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listRecords: (params) =>
+          Promise.resolve(
+            params?.cursor === 'c1'
+              ? page([{ ...record, id: '43', action: 'tenant.disable' }], 'c2')
+              : page([record], 'c1'),
+          ),
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    await screen.findByText('tenant.create')
+    await user.click(screen.getByRole('button', { name: NEXT_PAGE_LABEL }))
+    await screen.findByText('tenant.disable')
+    await waitForCondition(() => {
+      expect(new URLSearchParams(window.location.search).getAll('cursor')).toEqual(['c1'])
+    })
+    await user.click(screen.getByRole('button', { name: NEXT_PAGE_LABEL }))
+    await waitForCondition(() => {
+      expect(new URLSearchParams(window.location.search).getAll('cursor')).toEqual(['c1', 'c2'])
+    })
+    await user.click(screen.getByRole('button', { name: PREVIOUS_PAGE_LABEL }))
+    await waitForCondition(() => {
+      expect(new URLSearchParams(window.location.search).getAll('cursor')).toEqual(['c1'])
+    })
+    await user.click(screen.getByRole('button', { name: zhCN.audit.filters.reset }))
+    await waitForCondition(() => {
+      expect(window.location.search).toBe('')
+    })
+  })
+
+  it('restores the filters, the page and the inputs from the address on mount', async () => {
+    window.history.replaceState(
+      null,
+      '',
+      '/admin/audit?since=2026-10-15T00:30:00.000Z&until=2026-10-15T01:00:00.000Z&action=tenant.create&outcome=failed&actor=acc-1&cursor=c1',
+    )
+    const seen: Array<Record<string, unknown>> = []
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listRecords: (params) => {
+          seen.push({ ...params })
+          return Promise.resolve(page([record]))
+        },
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations, timeZone: 'Asia/Tokyo' })
+    await screen.findByText('tenant.create')
+    expect(screen.getByLabelText(zhCN.audit.filters.since)).toHaveValue('2026-10-15T09:30')
+    expect(screen.getByLabelText(zhCN.audit.filters.until)).toHaveValue('2026-10-15T10:00')
+    expect(screen.getByLabelText(zhCN.audit.filters.action)).toHaveValue('tenant.create')
+    expect(screen.getByLabelText(zhCN.audit.filters.outcome)).toHaveValue('failed')
+    expect(screen.getByLabelText(zhCN.audit.filters.actor)).toHaveValue('acc-1')
+    expect(seen[0]).toMatchObject({
+      since: '2026-10-15T00:30:00.000Z',
+      until: '2026-10-15T01:01:00.000Z',
+      action: ['tenant.create'],
+      outcome: ['failed'],
+      actor: ['acc-1'],
+      cursor: 'c1',
+    })
+    expect(
+      screen.getByRole('button', { name: PREVIOUS_PAGE_LABEL }),
+    ).not.toHaveAttribute('aria-disabled', 'true')
+    expect(
+      screen.getByRole('button', { name: zhCN.audit.export.label }),
+    ).not.toHaveAttribute('aria-disabled', 'true')
+  })
+
+  it('ignores a time in the address it cannot read', async () => {
+    window.history.replaceState(null, '', '/?since=yesterday&until=&outcome=failed')
+    const seen: Array<Record<string, unknown>> = []
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listRecords: (params) => {
+          seen.push({ ...params })
+          return Promise.resolve(page([record]))
+        },
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    await screen.findByText('tenant.create')
+    expect(screen.getByLabelText(zhCN.audit.filters.since)).toHaveValue('')
+    expect(seen[0]).not.toHaveProperty('since')
+    expect(seen[0]).not.toHaveProperty('until')
+    expect(seen[0]).toMatchObject({ outcome: ['failed'] })
+    await waitForCondition(() => {
+      expect(new URLSearchParams(window.location.search).has('since')).toBe(false)
+    })
+  })
+
+  it('mounts with the last representable until in the address and sends no until', async () => {
+    window.history.replaceState(
+      null,
+      '',
+      `/?${new URLSearchParams({ until: '+275760-09-13T00:00:00Z' }).toString()}`,
+    )
+    const seen: Array<Record<string, unknown>> = []
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listRecords: (params) => {
+          seen.push({ ...params })
+          return Promise.resolve(page([record]))
+        },
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    expect(await screen.findByText('tenant.create')).toBeInTheDocument()
+    expect(seen.length).toBeGreaterThan(0)
+    for (const params of seen) {
+      expect(params).not.toHaveProperty('until')
+    }
+  })
+
+  it('treats the last representable until in the address as an applied filter on an empty first page', async () => {
+    window.history.replaceState(
+      null,
+      '',
+      `/?${new URLSearchParams({ until: '+275760-09-13T00:00:00Z' }).toString()}`,
+    )
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listRecords: () => Promise.resolve(page([])),
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    expect(
+      await screen.findByText(zhCN.audit.emptyFiltered.title),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: zhCN.audit.emptyFiltered.clear }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(zhCN.audit.empty.title)).toBeNull()
+  })
+
+  it('hands replaceState the history state it found', async () => {
+    const user = userEvent.setup()
+    window.history.replaceState({ idx: 3 }, '', '/')
+    const spy = vi.spyOn(window.history, 'replaceState')
+    const operations = createAdminOperations(
+      makeAdminBackend({ listRecords: () => Promise.resolve(page([record])) }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    await screen.findByText('tenant.create')
+    fireEvent.change(screen.getByLabelText(zhCN.audit.filters.outcome), {
+      target: { value: 'failed' },
+    })
+    await user.click(screen.getByRole('button', { name: zhCN.audit.filters.apply }))
+    await waitForCondition(() => {
+      expect(window.location.search).toContain('outcome=failed')
+    })
+    expect(spy.mock.calls.length).toBeGreaterThan(0)
+    for (const call of spy.mock.calls) {
+      expect(call[0]).toEqual({ idx: 3 })
+    }
+    expect(window.history.state).toEqual({ idx: 3 })
+    spy.mockRestore()
+  })
+
+  it('adds no history entry when it writes the address', async () => {
+    const user = userEvent.setup()
+    const before = window.history.length
+    const operations = createAdminOperations(
+      makeAdminBackend({ listRecords: () => Promise.resolve(page([record])) }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    await screen.findByText('tenant.create')
+    fireEvent.change(screen.getByLabelText(zhCN.audit.filters.outcome), {
+      target: { value: 'failed' },
+    })
+    await user.click(screen.getByRole('button', { name: zhCN.audit.filters.apply }))
+    await waitForCondition(() => {
+      expect(window.location.search).toContain('outcome=failed')
+    })
+    expect(window.history.length).toBe(before)
+  })
+
+  it('carries the applied query string on each row link', async () => {
+    const user = userEvent.setup()
+    const operations = createAdminOperations(
+      makeAdminBackend({ listRecords: () => Promise.resolve(page([record])) }),
+    )
+    renderWithProviders(<AuditPage basePath="/admin/audit" />, { operations })
+    const link = await screen.findByRole('link', { name: 'tenant.create' })
+    expect(link).toHaveAttribute('href', '/admin/audit/42')
+    fireEvent.change(screen.getByLabelText(zhCN.audit.filters.outcome), {
+      target: { value: 'failed' },
+    })
+    await user.click(screen.getByRole('button', { name: zhCN.audit.filters.apply }))
+    await waitForCondition(() => {
+      expect(
+        screen.getByRole('link', { name: 'tenant.create' }),
+      ).toHaveAttribute('href', '/admin/audit/42?outcome=failed')
+    })
+  })
+
+  it('sends and exports an until one minute after the minute that was filled in', async () => {
+    const user = userEvent.setup()
+    const exports: AuditAdminRecordsExportParams[] = []
+    const seen: Array<string | undefined> = []
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listRecords: (params) => {
+          seen.push(params?.until)
+          return Promise.resolve(page([record]))
+        },
+        exportRecords: (params) => {
+          exports.push(params ?? {})
+          return Promise.resolve(new Blob([]))
+        },
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations, timeZone: 'UTC' })
+    await screen.findByText('tenant.create')
+    fireEvent.change(screen.getByLabelText(zhCN.audit.filters.until), {
+      target: { value: '2026-10-15T11:59' },
+    })
+    await user.click(screen.getByRole('button', { name: zhCN.audit.filters.apply }))
+    await waitForCondition(() => {
+      expect(seen.at(-1)).toBe('2026-10-15T12:00:00.000Z')
+    })
+    expect(screen.getByLabelText(zhCN.audit.filters.until)).toHaveValue('2026-10-15T11:59')
+    await user.click(screen.getByRole('button', { name: zhCN.audit.export.label }))
+    await waitForCondition(() => expect(exports).toHaveLength(1))
+    expect(exports[0]?.until).toBe('2026-10-15T12:00:00.000Z')
+  })
+})
+
+describe('AuditPage filter bar, pager, empty states and export feedback', () => {
+  let capture: ReturnType<typeof captureDownloads>
+
+  beforeEach(() => {
+    capture = captureDownloads()
+  })
+
+  afterEach(() => {
+    capture.restore()
+  })
+
+  it('puts reset and apply in one action group after the five fields, apply last', async () => {
+    const operations = createAdminOperations(makeAdminBackend())
+    renderWithProviders(<AuditPage />, { operations })
+    const reset = await screen.findByRole('button', {
+      name: zhCN.audit.filters.reset,
+    })
+    const apply = screen.getByRole('button', { name: zhCN.audit.filters.apply })
+    const group = reset.closest('[data-action-row]')
+    expect(group).not.toBeNull()
+    expect(group).toContainElement(apply)
+    expect(Array.from(group!.querySelectorAll('button'))).toEqual([reset, apply])
+    const fields = screen.getByRole('group', { name: zhCN.audit.filters.label })
+    expect(fields).not.toContainElement(reset)
+    expect(
+      fields.compareDocumentPosition(group!) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  it('says there are no records yet when nothing is filtered, with no clear action and no pager', async () => {
+    const operations = createAdminOperations(makeAdminBackend())
+    renderWithProviders(<AuditPage />, { operations })
+    expect(await screen.findByText('还没有审计记录')).toBeInTheDocument()
+    expect(
+      screen.getByText('登录、设置写入等动作发生后会记在这里。'),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '清除筛选' })).toBeNull()
+    expect(screen.queryByRole('button', { name: NEXT_PAGE_LABEL })).toBeNull()
+    expect(
+      screen.queryByRole('button', { name: PREVIOUS_PAGE_LABEL }),
+    ).toBeNull()
+  })
+
+  it('says no record matches when filtered, offers Clear filters and renders no pager', async () => {
+    const user = userEvent.setup()
+    const requests: Array<readonly string[] | undefined> = []
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listRecords: (params) => {
+          requests.push(params?.outcome)
+          return Promise.resolve(
+            params?.outcome === undefined ? page([record]) : page([]),
+          )
+        },
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    await screen.findByText('tenant.create')
+    await user.type(screen.getByLabelText(zhCN.audit.filters.outcome), 'failed')
+    await user.click(screen.getByRole('button', { name: zhCN.audit.filters.apply }))
+
+    expect(await screen.findByText('没有符合筛选条件的记录')).toBeInTheDocument()
+    expect(
+      screen.getByText('放宽时间范围或修改筛选条件，或者清除筛选查看全部记录。'),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: NEXT_PAGE_LABEL })).toBeNull()
+    expect(screen.queryByText('还没有审计记录')).toBeNull()
+    expect(screen.getByRole('button', { name: '清除筛选' })).toBeInTheDocument()
+    expect(screen.getByText('没有可导出的记录。')).toBeInTheDocument()
+    await expectNoAxeViolations()
+
+    await user.click(screen.getByRole('button', { name: '清除筛选' }))
+    expect(await screen.findByText('tenant.create')).toBeInTheDocument()
+    expect(requests.at(-1)).toBeUndefined()
+    expect(screen.getByLabelText(zhCN.audit.filters.outcome)).toHaveValue('')
+    expect(window.location.search).toBe('')
+  })
+
+  it('writes the English empty states and the clear action', async () => {
+    const user = userEvent.setup()
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listRecords: () => Promise.resolve(page([])),
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations, language: 'en-US' })
+    expect(await screen.findByText('No audit records yet')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'Sign-ins, settings writes and other actions are recorded here as they happen.',
+      ),
+    ).toBeInTheDocument()
+    await user.type(screen.getByLabelText(enUS.audit.filters.actor), 'acc-1')
+    await user.click(screen.getByRole('button', { name: enUS.audit.filters.apply }))
+    expect(
+      await screen.findByText('No records match the filters'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'Widen the time range or change the filters, or clear them to see every record.',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Clear filters' }),
+    ).toBeInTheDocument()
+  })
+
+  it('makes the export unavailable on an empty first page and always shows why', async () => {
+    const operations = createAdminOperations(makeAdminBackend())
+    renderWithProviders(<AuditPage />, { operations })
+    const control = await screen.findByRole('button', {
+      name: zhCN.audit.export.label,
+    })
+    await screen.findByText('还没有审计记录')
+    expect(control).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByText('没有可导出的记录。')).toBeInTheDocument()
+    expect(control).toHaveAccessibleDescription(
+      `${zhCN.audit.export.note} 没有可导出的记录。`,
+    )
+    control.focus()
+    expect(control).toHaveFocus()
+  })
+
+  it('says the same in English', async () => {
+    const operations = createAdminOperations(makeAdminBackend())
+    renderWithProviders(<AuditPage />, { operations, language: 'en-US' })
+    await screen.findByText('No audit records yet')
+    expect(screen.getByText('There are no records to export.')).toBeInTheDocument()
+  })
+
+  it('does not treat a pending or failed read as empty for the export', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listRecords: () => Promise.reject({ status: 503, code: 'client.http.503' }),
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    await screen.findByText(zhCN.audit.error.title)
+    expect(screen.queryByText('没有可导出的记录。')).toBeNull()
+    expect(
+      screen.getByRole('button', { name: zhCN.audit.export.label }),
+    ).not.toHaveAttribute('aria-disabled', 'true')
+  })
+
+  it('writes the file name and the record count beside the export control, and clears it on the next apply', async () => {
+    const user = userEvent.setup()
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listRecords: () => Promise.resolve(page([record])),
+        exportRecords: () =>
+          Promise.resolve(new Blob(['{"id":"1"}\n\n{"id":"2"}\n{"id":"3"}\n'])),
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    await screen.findByText('tenant.create')
+    await user.click(screen.getByRole('button', { name: zhCN.audit.export.label }))
+    await waitForCondition(() => expect(capture.downloads()).toHaveLength(1))
+    const fileName = capture.downloads()[0]!.fileName
+    const result = await screen.findByText(
+      `已导出3条记录，文件名 ${fileName}`,
+    )
+    expect(result.closest('[role="status"]')).not.toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: zhCN.audit.filters.apply }))
+    await waitForCondition(() => {
+      expect(screen.queryByText(/已导出/)).toBeNull()
+    })
+  })
+
+  it('has no axe violations after an export, with the result, the time range and a failed record on screen', async () => {
+    const user = userEvent.setup()
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listRecords: () =>
+          Promise.resolve(
+            page([record, { ...record, id: '43', outcome: 'failed' }]),
+          ),
+        exportRecords: () =>
+          Promise.resolve(new Blob(['{"id":"42"}\n{"id":"43"}\n'])),
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations, timeZone: 'UTC' })
+    await screen.findAllByText('tenant.create')
+    fireEvent.change(screen.getByLabelText(zhCN.audit.filters.since), {
+      target: { value: '2026-10-15T09:30' },
+    })
+    await user.click(screen.getByRole('button', { name: zhCN.audit.filters.apply }))
+    expect(await screen.findByText(/^时间范围：/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: zhCN.audit.export.label }))
+    await waitForCondition(() => expect(capture.downloads()).toHaveLength(1))
+    expect(
+      await screen.findByText(
+        `已导出2条记录，文件名 ${capture.downloads()[0]!.fileName}`,
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getAllByText('failed').length).toBeGreaterThan(0)
+    await expectNoAxeViolations()
+  })
+
+  it('counts the export from the blob stream without reading the whole file as text', async () => {
+    const user = userEvent.setup()
+    const blob = new Blob(['{"id":"1"}\n{"id":"2"}\n'])
+    blob.text = () => Promise.reject(new Error('the export is read as text'))
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listRecords: () => Promise.resolve(page([record])),
+        exportRecords: () => Promise.resolve(blob),
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    await screen.findByText('tenant.create')
+    await user.click(screen.getByRole('button', { name: zhCN.audit.export.label }))
+    await waitForCondition(() => expect(capture.downloads()).toHaveLength(1))
+    expect(
+      await screen.findByText(
+        `已导出2条记录，文件名 ${capture.downloads()[0]!.fileName}`,
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('clears the export result on reset and on the next export attempt', async () => {
+    const user = userEvent.setup()
+    let call = 0
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listRecords: () => Promise.resolve(page([record])),
+        exportRecords: () => {
+          call += 1
+          return call <= 2
+            ? Promise.resolve(new Blob(['{"id":"1"}\n']))
+            : Promise.reject({ status: 503, code: 'client.http.503' })
+        },
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    await screen.findByText('tenant.create')
+    const control = screen.getByRole('button', { name: zhCN.audit.export.label })
+    await user.click(control)
+    expect(await screen.findByText(/已导出1条记录/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: zhCN.audit.filters.reset }))
+    await waitForCondition(() => {
+      expect(screen.queryByText(/已导出/)).toBeNull()
+    })
+
+    await user.click(control)
+    expect(await screen.findByText(/已导出1条记录/)).toBeInTheDocument()
+    await user.click(control)
+    await waitForCondition(() => {
+      expect(screen.queryByText(/已导出/)).toBeNull()
+    })
+  })
+
+  it('writes the English export result in the singular and the plural', async () => {
+    const user = userEvent.setup()
+    let content = '{"id":"1"}\n'
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listRecords: () => Promise.resolve(page([record])),
+        exportRecords: () => Promise.resolve(new Blob([content])),
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations, language: 'en-US' })
+    await screen.findByText('tenant.create')
+    const control = screen.getByRole('button', { name: enUS.audit.export.label })
+    await user.click(control)
+    await waitForCondition(() => expect(capture.downloads()).toHaveLength(1))
+    expect(
+      await screen.findByText(
+        `Exported 1 record to ${capture.downloads()[0]!.fileName}`,
+      ),
+    ).toBeInTheDocument()
+
+    content = '{"id":"1"}\n{"id":"2"}\n'
+    await user.click(control)
+    await waitForCondition(() => expect(capture.downloads()).toHaveLength(2))
+    expect(
+      await screen.findByText(
+        `Exported 2 records to ${capture.downloads()[1]!.fileName}`,
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('writes the applied time range in the interface language under the filter bar', async () => {
+    const user = userEvent.setup()
+    const operations = createAdminOperations(
+      makeAdminBackend({ listRecords: () => Promise.resolve(page([record])) }),
+    )
+    renderWithProviders(<AuditPage />, { operations, timeZone: 'UTC' })
+    await screen.findByText('tenant.create')
+    expect(screen.queryByText(/时间范围/)).toBeNull()
+
+    const since = '2026-10-15T09:30:00.000Z'
+    const until = '2026-10-15T11:44:00.000Z'
+    const shown = (instant: string) =>
+      formatInstant(instant, 'zh-CN', { timeZone: 'UTC', style: 'medium' })
+
+    fireEvent.change(screen.getByLabelText(zhCN.audit.filters.since), {
+      target: { value: '2026-10-15T09:30' },
+    })
+    await user.click(screen.getByRole('button', { name: zhCN.audit.filters.apply }))
+    expect(
+      await screen.findByText(`时间范围：从${shown(since)}起`),
+    ).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText(zhCN.audit.filters.until), {
+      target: { value: '2026-10-15T11:44' },
+    })
+    await user.click(screen.getByRole('button', { name: zhCN.audit.filters.apply }))
+    expect(
+      await screen.findByText(
+        `时间范围：从${shown(since)}到${shown(until)}（含最后这一分钟）`,
+      ),
+    ).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText(zhCN.audit.filters.since), {
+      target: { value: '' },
+    })
+    await user.click(screen.getByRole('button', { name: zhCN.audit.filters.apply }))
+    expect(
+      await screen.findByText(`时间范围：到${shown(until)}为止（含这一分钟）`),
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: zhCN.audit.filters.reset }))
+    await waitForCondition(() => {
+      expect(screen.queryByText(/时间范围/)).toBeNull()
+    })
+  })
+
+  it('writes the English time range wording', async () => {
+    const user = userEvent.setup()
+    const operations = createAdminOperations(
+      makeAdminBackend({ listRecords: () => Promise.resolve(page([record])) }),
+    )
+    renderWithProviders(<AuditPage />, {
+      operations,
+      timeZone: 'UTC',
+      language: 'en-US',
+    })
+    await screen.findByText('tenant.create')
+    const shown = (instant: string) =>
+      formatInstant(instant, 'en-US', { timeZone: 'UTC', style: 'medium' })
+    fireEvent.change(screen.getByLabelText(enUS.audit.filters.until), {
+      target: { value: '2026-10-15T11:44' },
+    })
+    await user.click(screen.getByRole('button', { name: enUS.audit.filters.apply }))
+    expect(
+      await screen.findByText(
+        `Time range: up to and including ${shown('2026-10-15T11:44:00.000Z')}`,
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('footers the list with the shared pager writing the page range without a total', async () => {
+    const user = userEvent.setup()
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listRecords: (params) =>
+          Promise.resolve(
+            params?.cursor === 'c1'
+              ? page([{ ...record, id: '43', action: 'tenant.disable' }])
+              : page([record], 'c1'),
+          ),
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    await screen.findByText('tenant.create')
+    expect(
+      screen.getByText(fill(UNKNOWN_TOTAL_LABEL, { from: '1', to: '25' })),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: NEXT_PAGE_LABEL }))
+    expect(await screen.findByText('tenant.disable')).toBeInTheDocument()
+    expect(
+      screen.getByText(fill(UNKNOWN_TOTAL_LABEL, { from: '26', to: '50' })),
+    ).toBeInTheDocument()
+  })
+
+  it('marks the activated direction busy and the other unavailable while a page read is in flight', async () => {
+    const user = userEvent.setup()
+    let release!: () => void
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listRecords: (params) =>
+          params?.cursor === 'c1'
+            ? new Promise((resolve) => {
+                release = () =>
+                  resolve(
+                    page([{ ...record, id: '43', action: 'tenant.disable' }]),
+                  )
+              })
+            : Promise.resolve(page([record], 'c1')),
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    await screen.findByText('tenant.create')
+    const next = screen.getByRole('button', { name: NEXT_PAGE_LABEL })
+    const previous = screen.getByRole('button', { name: PREVIOUS_PAGE_LABEL })
+    await user.click(next)
+    await waitForCondition(() => {
+      expect(next).toHaveAttribute('aria-busy', 'true')
+    })
+    expect(previous).toHaveAttribute('aria-disabled', 'true')
+    expect(next).toHaveFocus()
+    await act(async () => {
+      release()
+    })
+    expect(await screen.findByText('tenant.disable')).toBeInTheDocument()
+    expect(previous).not.toHaveAttribute('aria-disabled', 'true')
   })
 })
