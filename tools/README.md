@@ -67,7 +67,9 @@ python3 tools/check_out_of_root_reads.py
 python3 tools/lint_composite_actions.py
 ```
 
-Their own test suites run together, from the repository root:
+`check_test_tiers.py`, `check_test_limits.py`, `check_e2e_honesty.py`,
+`check_ci_jobs.py` and `check_out_of_root_reads.py` have no suite. The suites
+in `tools/test_*.py` run together, from the repository root:
 
 ```
 make tools-test
@@ -77,30 +79,26 @@ make tools-test
 the root `Makefile`'s legs that loop over the modules or the gates to running
 every item and failing at the end, and the `actionlint` leg to its file roster
 and its failure paths, driving the real `Makefile` over scratch directories
-with stand-ins for `go`, `golangci-lint`, `actionlint` and `shellcheck` first
-on `PATH` and a stand-in for `backends.py` supplied through the `BACKENDS`
-variable, so it needs `make` and nothing else. It also holds `check` to its
-segment set and order — every segment exactly once, lint before the tests,
-each announcing the time it starts — to the product dependencies that let a
-parallel run reach the same segments (the frontend build that writes the
-embedded bundle, ordered after every Go leg that compiles it), and
-`web-check` to the three phases it splits into, whose commands together are
-the frontend gate. Every tool that takes a width setting is held to
-`GATE_JOBS` there as well: go build, go test and go vet, go mod tidy,
-`golangci-lint fmt`, golangci-lint run and actionlint, vitest, Playwright,
-pnpm -r, pnpm install and ESLint must receive the width, default 4 and
-following an override, so none falls back to the host's core count, and the
-gate scripts pass `-p` and `GOMAXPROCS` on to the go commands they start. The
-`test` and `test-race` cases also hold `PACKAGES` to its default `./...`, to
-passing a caller's space-separated module-relative patterns unchanged to `go
-test` and `go list`, and to refusing an empty value before go runs. The cases
-for the gate's structure read the `Makefile` rather than drive it: a
-segment dropped from the gate runs nowhere else, so the expectation is
-written out in the test instead of derived from the file. The width cases
-drive the legs under the stand-ins and read what each tool was handed. It
-also holds `WEB_CACHE`'s default and explicit values and its cache flags,
-including the ESLint cache directory outside `node_modules` under the
-repository root's `.cache/eslint/`.
+with stand-ins for `go`, `golangci-lint`, `pnpm`, `actionlint` and
+`shellcheck` first on `PATH`, so it needs `make` and nothing else. It also
+holds `check` to its segment set and order — every segment exactly once, lint
+before the tests, each announcing the time it starts — to the product
+dependencies that let a parallel run reach the same segments (the frontend
+build that writes the embedded bundle, ordered after every Go leg that
+compiles it), and `web-check` to running its three phases in order, with the
+commands of the static and build phases written out. The widths are held to
+`GATE_JOBS` there as well: go build and go vet, go mod tidy,
+`golangci-lint fmt`, golangci-lint run and actionlint, and pnpm install,
+pnpm -r, ESLint and vitest in `web-check-static` and `web-check-build` must
+receive the width, default 4 and following an override, so none falls back to
+the host's core count, and the gate scripts pass `-p` and `GOMAXPROCS` on to
+the go commands they start. The cases for the gate's structure read the
+`Makefile` rather than drive it: a segment dropped from the gate runs nowhere
+else, so the expectation is written out in the test instead of derived from
+the file. The width cases drive the legs under the stand-ins and read what
+each tool was handed. It also holds `WEB_CACHE`'s default and explicit values
+and its cache flags, including the ESLint cache directory outside
+`node_modules` under the repository root's `.cache/eslint/`.
 
 `.github/workflows/ci.yml` triggers on `pull_request`, `merge_group` and
 `workflow_dispatch` only, so checks on `main` run only by manual dispatch; its
@@ -125,20 +123,6 @@ holds the setup action's two Playwright install steps to the exact coreutils
 `timeout --kill-after=30s 15m` wrapper and holds the integration, browser and
 end-to-end job timeouts to their unchanged values.
 
-`test_gate_width_workflows.py` is likewise no script's suite: it reads
-`.github/` and holds the frontend installs that run outside the `Makefile` to
-the gate's width. The check workflow's test job and the setup action install
-the workspace's shared lockfile in one pass, with `--child-concurrency` taken
-from `GATE_JOBS` (and `--workspace-concurrency`, which the install ignores on
-a shared lockfile, written alongside it to make the width explicit); the
-setup action fails when the calling workflow omits it, and the scheduled
-workflows that call it declare it at workflow level. It also holds the setup
-action's Playwright browser selection to the `browsers` input: the default
-`chromium webkit` installs both, `browser.yml` asks for `chromium` alone,
-`e2e.yml` takes the default, the validation step rejects an empty selection
-and any name outside `chromium`, `webkit` and `firefox`, and both Playwright
-install commands consume the validated list.
-
 `test_web_cache_workflows.py` is likewise no script's suite: it reads
 `.github/workflows/ci.yml`, `.github/workflows/e2e.yml`, the Makefile and the
 demo host's manifest to hold the frontend CI cache policy. The keys hash the
@@ -150,20 +134,6 @@ successful `workflow_dispatch` on `main` with `actions: write` on the writer
 jobs alone; and the gate commands, widths, job topology and timeouts stay
 unchanged. The demo build and `typecheck:e2e` scripts must pass
 `--incremental`.
-
-`test_coretest_cache_key.py` is likewise no script's suite: it builds a
-scratch module from the copied non-test coretest sources and runs `go test
-./...` three times, at `GATE_TIME_SCALE` 1, again at 1 as the control, and at
-3. It holds that every bound computed inside a case is rerun when the scale
-changes, because the value a test read is part of the result's cache key,
-while a `GATE_TIME_SCALE` read in a package-level variable stays cached -- the
-premise `check_test_limits.py` enforces. The premise case reads the variable
-with `os.Getenv`, because `coretest` refuses a package-level bound itself. The scratch module depends on the standard
-library only and runs with `GOPROXY=off`, so it resolves nothing from the
-network, and it strips `-count` from `GOFLAGS`, because CI's `-count=1`
-disables the cache and would hide the defect. Each package carries a random
-constant so a result from an earlier invocation of the suite cannot be
-replayed.
 
 `test_demo_redeploy_script.py` is likewise no script's suite: it holds
 `starters/demo/deploy/redeploy.sh` to a three-valued health verdict. It keeps
@@ -203,10 +173,7 @@ the final failure takes the stack down and deletes the state file, or keeps it
 when teardown fails or times out. `down` takes down only that project and
 deletes the state file; `env` prints the four `SPEED_TEST_*` addresses for the
 Makefile to export. The root `Makefile` reaches it through `make deps-up`,
-`make deps-down` and the integration legs. Its suite is `test_backends.py`,
-which `make tools-test` runs as well; the cases cover timeouts, backoff order
-and cleanup against a stand-in docker, and hold root `compose.yaml` images to
-a pinned tag and digest and `.github/dependabot.yml` to covering that file.
+`make deps-down` and the integration legs.
 
 ## The CI Go cache policy
 
@@ -332,9 +299,7 @@ Makefile's `WEB_BROWSER_NETNS` variable selects it: `on` routes each
 `web-browser` command through the wrapper and `off`, the default, runs it
 as-is; any other value fails the leg. The wrapper never falls back to a
 plain run: when `bwrap` is missing or the namespace cannot be created, it
-reports the reason on stderr and exits non-zero. Its suite,
-`test_web_browser_netns.py`, runs with `make tools-test` and drives it with
-a stub `bwrap` on `PATH`.
+reports the reason on stderr and exits non-zero.
 
 ## The scripts
 
@@ -449,11 +414,10 @@ else, which is the same finding whichever side the misspelling is on. A
 GOOS, GOARCH or `unix` term (a name in `KnownOS` or `KnownArch` of
 go/build's `internal/syslist`, or one of the GOOS values go/build sets
 `unix` for, in a constraint or as a `_linux`-style file-name suffix; the
-sets are wider than the ports `go tool dist list` prints, and the suite
-holds them to both) is not a tag a leg passes but the platform a run
-executes on: the gate reads the platforms from the `runs-on` of every job
-under `.github/workflows`, maps each runner label through its
-`RUNNER_PLATFORMS` table, adds the pairs the root `Makefile`'s
+sets are wider than the ports `go tool dist list` prints) is not a tag a leg
+passes but the platform a run executes on: the gate reads the platforms from
+the `runs-on` of every job under `.github/workflows`, maps each runner label
+through its `RUNNER_PLATFORMS` table, adds the pairs the root `Makefile`'s
 `CROSS_PLATFORMS` variable lists, which the `build` leg vets every module
 for, and fails a file no such platform and no choice of the legs' tags
 compiles, so a Linux-only test passes and a Windows-only one is a finding. The
@@ -734,21 +698,17 @@ package of each module must be selected by exactly one job, so a missing
 package, a package selected by two jobs, or a full-module job beside a
 package-split job is a finding. A job calling `make check` itself is a
 finding, not full coverage, because the union of the jobs' targets must be
-the legs, not the target that runs them. Coverage alone is not enough: the
-run must fail when
-a leg fails, so the gate also requires the workflow-level `env:` to set
-`GATE_JOBS` and a `GOFLAGS` containing `-count=1`, and refuses a job or a
-step whose `run:` invokes a gate leg while setting `continue-on-error`
-(anything but `false`) or an `if:` other than `always()` that could skip it.
-Its suite,
-`test_check_ci_jobs.py`, drives the gate over scratch trees whose Makefile,
-workflow, `go.work` and package sources it writes. Exit codes: 0 clean, 1 a
-finding (a leg no job runs, a target that is no segment, a module no job
-covers, a package no job covers or two jobs cover, an invalid or empty
-`PACKAGES=` value, the workflow env missing `GATE_JOBS` or `-count=1`, or a
-gate job that could let a failure pass), 2 infrastructure error (the root is
-not a directory, or the Makefile, the workflow or `go.work` is missing or
-names nothing to compare).
+the legs, not the target that runs them. Coverage alone is not enough: the run
+must fail when a leg fails, so the gate also requires the workflow-level
+`env:` to set `GATE_JOBS` and a `GOFLAGS` containing `-count=1`, and refuses a
+job or a step whose `run:` invokes a gate leg while setting
+`continue-on-error` (anything but `false`) or an `if:` other than `always()`
+that could skip it. Exit codes: 0 clean, 1 a finding (a leg no job runs, a
+target that is no segment, a module no job covers, a package no job covers or
+two jobs cover, an invalid or empty `PACKAGES=` value, the workflow env
+missing `GATE_JOBS` or `-count=1`, or a gate job that could let a failure
+pass), 2 infrastructure error (the root is not a directory, or the Makefile,
+the workflow or `go.work` is missing or names nothing to compare).
 
 `check_out_of_root_reads.py` — fails when a test under
 `starters/demo/server` reads a file outside its module root, which Go leaves

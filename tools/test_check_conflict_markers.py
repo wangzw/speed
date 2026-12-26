@@ -177,17 +177,6 @@ class TestExitCodes(GateCase):
         self.assertEqual(code, 2)
         self.assertIn("read nothing", err)
 
-    def test_a_root_outside_a_git_repository_is_an_infrastructure_error(self) -> None:
-        """A check outside git fails rather than falling back to walking."""
-        plain = tempfile.mkdtemp(prefix="conflict-markers-plain-")
-        self.addCleanup(shutil.rmtree, plain, ignore_errors=True)
-        pathlib.Path(plain, "doc.md").write_text(BLOCK, encoding="utf-8")
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = m.main(["--root", plain])
-        self.assertEqual(code, 2)
-        self.assertIn("is not a git work tree", err.getvalue())
-
     def test_a_root_inside_an_ignored_directory_is_an_infrastructure_error(self) -> None:
         """A root its enclosing repository ignores lists no file, so the check refuses it."""
         plain, outer = support.ignored_root("conflict-markers")

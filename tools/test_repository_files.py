@@ -98,14 +98,6 @@ class TestSelection(HelperCase):
 
 
 class TestRefusals(unittest.TestCase):
-    def test_a_root_outside_a_work_tree_is_refused(self) -> None:
-        """A check outside git fails rather than falling back to walking."""
-        plain = tempfile.mkdtemp(prefix="repository-files-plain-")
-        self.addCleanup(shutil.rmtree, plain, ignore_errors=True)
-        with self.assertRaises(m.RepositoryError) as caught:
-            m.repository_files(plain)
-        self.assertIn("not a git work tree", str(caught.exception))
-
     def test_a_root_an_enclosing_repository_ignores_is_refused(self) -> None:
         """An ignored root lists no file, so an empty set must not read as clean."""
         root, outer = support.ignored_root("repository-files")

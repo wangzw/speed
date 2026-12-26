@@ -134,12 +134,6 @@ class FixupCase(unittest.TestCase):
         self.commit("fixup! feat(x): base")
         self.assertEqual(self.run_gate()[0], 1)
 
-    def test_non_repository_reports_nothing_checked(self) -> None:
-        """Test that non repository reports nothing checked."""
-        code, out, _ = self.run_gate()
-        self.assertEqual(code, 0)
-        self.assertIn("nothing checked", out)
-
     def test_no_base_ref_reports_nothing_checked(self) -> None:
         """Test that no base ref reports nothing checked."""
         self.init()

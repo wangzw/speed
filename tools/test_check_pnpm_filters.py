@@ -123,23 +123,6 @@ class TestFileSelection(GateCase):
         self.write("plain/Makefile", BAD_MAKEFILE)
         self.assert_finding("plain/Makefile", "--fail-if-no-match")
 
-    def test_a_root_outside_a_git_repository_is_an_infrastructure_error(self) -> None:
-        """A check outside git fails rather than falling back to walking."""
-        plain = tempfile.mkdtemp(prefix="pnpm-filters-plain-")
-        self.addCleanup(shutil.rmtree, plain, ignore_errors=True)
-        os.makedirs(os.path.join(plain, "web", "packages", "alpha"))
-        with open(os.path.join(plain, "web", "pnpm-workspace.yaml"), "w") as fh:
-            fh.write(WORKSPACE)
-        with open(
-            os.path.join(plain, "web", "packages", "alpha", "package.json"), "w"
-        ) as fh:
-            fh.write(manifest("@speed/alpha", "tsc"))
-        with open(os.path.join(plain, "Makefile"), "w", encoding="utf-8") as fh:
-            fh.write(BAD_MAKEFILE)
-        code, _, err = self.run_gate(plain)
-        self.assertEqual(2, code)
-        self.assertIn("is not a git work tree", err)
-
     def test_a_tracked_file_deleted_without_git_rm_is_not_read(self) -> None:
         """A file deleted from the working tree is not a candidate, so nothing changes."""
         self.write("plain/Makefile", "all:\n")

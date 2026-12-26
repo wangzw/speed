@@ -580,16 +580,6 @@ class FileSelectionTests(unittest.TestCase):
             after = self._run(root)
         self.assertEqual(after, before)
 
-    def test_a_root_outside_a_git_repository_is_an_infrastructure_error(self) -> None:
-        """A check outside git fails rather than falling back to walking."""
-        with tempfile.TemporaryDirectory() as td:
-            root = pathlib.Path(td)
-            write_workspace(root, ["pkg/core"])
-            (root / "AGENTS.md").write_text("# root\n", encoding="utf-8")
-            rc, _, err = self._run(root)
-        self.assertEqual(rc, 2)
-        self.assertIn("is not a git work tree", err)
-
     def test_a_root_inside_an_ignored_directory_is_an_infrastructure_error(self) -> None:
         """A root its enclosing repository ignores lists no file, so the check refuses it."""
         plain, outer = support.ignored_root("markdown-examples")

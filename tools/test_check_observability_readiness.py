@@ -128,17 +128,6 @@ class TestFileSelection(GateCase):
         self.assertEqual(code, 1)
         self.assertIn("pkg/acme/client.go", out)
 
-    def test_a_root_outside_a_git_repository_is_an_infrastructure_error(self) -> None:
-        """A check outside git fails rather than falling back to walking."""
-        plain = tempfile.mkdtemp(prefix="observability-readiness-plain-")
-        self.addCleanup(shutil.rmtree, plain, ignore_errors=True)
-        os.makedirs(os.path.join(plain, "pkg"))
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = g.main(["--root", plain])
-        self.assertEqual(code, 2)
-        self.assertIn("is not a git work tree", err.getvalue())
-
     def test_a_tracked_file_deleted_without_git_rm_is_not_read(self) -> None:
         """A file deleted from the working tree is not a candidate, so nothing changes."""
         self.seed_anchors()

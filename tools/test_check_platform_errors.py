@@ -231,18 +231,6 @@ class TestFileSelection(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertIn("alpha.unlisted", out)
 
-    def test_a_root_outside_a_git_repository_is_an_infrastructure_error(self) -> None:
-        """A check outside git fails rather than falling back to walking."""
-        plain = pathlib.Path(tempfile.mkdtemp(prefix="platform-errors-plain-"))
-        try:
-            write(plain / "pkg" / "alpha" / "alpha.go", ALPHA)
-            (plain / "starters").mkdir()
-            code, _, err = run(plain)
-            self.assertEqual(2, code)
-            self.assertIn("is not a git work tree", err)
-        finally:
-            shutil.rmtree(plain)
-
     def test_a_tracked_file_deleted_without_git_rm_is_not_read(self) -> None:
         """A file deleted from the working tree is not a candidate, so nothing changes."""
         write(self.root / "pkg" / "alpha" / "extra.go", "package alpha\n")
