@@ -3,6 +3,7 @@ import type { ReactElement } from 'react'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { checkboxClasses } from '@mui/material/Checkbox'
+import { switchLanguage } from '@speed/i18n'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
 import {
   jsonResponse,
@@ -23,6 +24,8 @@ interface TypeRow {
   readonly key: string
   readonly unsubscribable: boolean
   readonly group?: string
+  readonly title?: string
+  readonly groupTitle?: string
   channels: string[]
 }
 
@@ -36,6 +39,8 @@ function preferencesResponder(types: TypeRow[]): RealResponder {
           default_channels: type.channels,
           unsubscribable: type.unsubscribable,
           recipient_visible_params: [],
+          title: type.title ?? '',
+          group_title: type.groupTitle ?? '',
         })),
       })
     }
@@ -119,17 +124,19 @@ function deferredResponse(): {
 function channelCheckbox(
   typeKey: string,
   channel: 'in_app' | 'email' | 'sms',
+  label: string = typeKey,
 ): HTMLElement {
   return within(rowFor(typeKey)).getByRole('checkbox', {
     name: zhCN.preferences.channelToggleAria
-      .replace('{{type}}', typeKey)
+      .replace('{{type}}', label)
       .replace('{{channel}}', zhCN.preferences.channel[channel]),
   })
 }
 
 function rowFor(typeKey: string): HTMLElement {
-  const cell = screen.getByText(typeKey)
-  const row = cell.closest('tr')
+  const row = document.querySelector<HTMLElement>(
+    `tr[data-type-key="${typeKey}"]`,
+  )
   if (row === null) {
     throw new Error(`no row for ${typeKey}`)
   }
@@ -185,33 +192,35 @@ describe('NotificationPreferences', () => {
   it('confirms a landed toggle with the type, channel and new state', async () => {
     mount(
       [
-        { key: 'demo.thing.happened', unsubscribable: true, channels: ['in_app'] },
+        {
+          key: 'demo.thing.happened',
+          unsubscribable: true,
+          group: 'demo',
+          title: '组织动态',
+          channels: ['in_app'],
+        },
       ],
       ['email'],
     )
-    await screen.findByText('demo.thing.happened')
+    await screen.findByText('组织动态')
 
-    await userEvent.click(channelCheckbox('demo.thing.happened', 'email'))
+    await userEvent.click(
+      channelCheckbox('demo.thing.happened', 'email', '组织动态'),
+    )
     expect(
-      await screen.findByText(
-        zhCN.preferences.saved
-          .replace('{{type}}', 'demo.thing.happened')
-          .replace('{{channel}}', zhCN.preferences.channel.email)
-          .replace('{{state}}', zhCN.preferences.state.enabled),
-      ),
+      await screen.findByText('“组织动态”的邮件通知已开启。'),
     ).toBeInTheDocument()
     await waitFor(() =>
-      expect(channelCheckbox('demo.thing.happened', 'email')).toBeChecked(),
+      expect(
+        channelCheckbox('demo.thing.happened', 'email', '组织动态'),
+      ).toBeChecked(),
     )
 
-    await userEvent.click(channelCheckbox('demo.thing.happened', 'email'))
+    await userEvent.click(
+      channelCheckbox('demo.thing.happened', 'email', '组织动态'),
+    )
     expect(
-      await screen.findByText(
-        zhCN.preferences.saved
-          .replace('{{type}}', 'demo.thing.happened')
-          .replace('{{channel}}', zhCN.preferences.channel.email)
-          .replace('{{state}}', zhCN.preferences.state.disabled),
-      ),
+      await screen.findByText('“组织动态”的邮件通知已关闭。'),
     ).toBeInTheDocument()
   })
 
@@ -379,42 +388,268 @@ describe('NotificationPreferences', () => {
     ])
   })
 
-  it('renders the type key by default and a host label when given one', async () => {
-    mount([
-      { key: 'demo.thing.happened', unsubscribable: true, channels: ['in_app'] },
-    ])
-    expect(await screen.findByText('demo.thing.happened')).toBeInTheDocument()
-    expect(
-      within(rowFor('demo.thing.happened')).getByRole('checkbox', {
-        name: zhCN.preferences.channelToggleAria
-          .replace('{{type}}', 'demo.thing.happened')
-          .replace('{{channel}}', zhCN.preferences.channel.in_app),
-      }),
-    ).toBeInTheDocument()
-  })
-
   it('labels a type through typeLabel and names the cell with it', async () => {
+    const seen: unknown[] = []
     const rig = makeRealClientRigWithoutSession(
       preferencesResponder([
-        { key: 'demo.thing.happened', unsubscribable: true, channels: ['in_app'] },
+        {
+          key: 'demo.thing.happened',
+          unsubscribable: true,
+          group: 'demo',
+          title: '组织动态',
+          groupTitle: '演示',
+          channels: ['in_app'],
+        },
       ]),
     )
     rig.store.set('access-1')
     renderWithProviders(
       <NotificationPreferences
-        typeLabel={({ key, group }) => `${group}:${key}`}
+        typeLabel={(type) => {
+          seen.push(type)
+          return `${type.group}:${type.key}`
+        }}
       />,
     )
     const label = 'demo:demo.thing.happened'
     expect(await screen.findByText(label)).toBeInTheDocument()
     expect(screen.queryByText('demo.thing.happened')).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(seen).toContainEqual({
+        key: 'demo.thing.happened',
+        group: 'demo',
+        title: '组织动态',
+        groupTitle: '演示',
+      }),
+    )
     expect(
-      within(rowFor(label)).getByRole('checkbox', {
+      within(rowFor('demo.thing.happened')).getByRole('checkbox', {
         name: zhCN.preferences.channelToggleAria
           .replace('{{type}}', label)
           .replace('{{channel}}', zhCN.preferences.channel.in_app),
       }),
     ).toBeInTheDocument()
+  })
+
+  it('labels a row with the taxonomy title and names its cells with it', async () => {
+    mount([
+      {
+        key: 'demo.notice',
+        unsubscribable: true,
+        group: 'demo',
+        title: '组织动态',
+        groupTitle: '演示',
+        channels: ['in_app'],
+      },
+    ])
+    expect(await screen.findByText('组织动态')).toBeInTheDocument()
+    expect(screen.queryByText('demo.notice')).not.toBeInTheDocument()
+    expect(rowFor('demo.notice')).toHaveAttribute('data-type-key', 'demo.notice')
+    expect(channelCheckbox('demo.notice', 'in_app', '组织动态')).toBeInTheDocument()
+  })
+
+  it('falls back to the type key when the taxonomy title is empty', async () => {
+    mount([
+      {
+        key: 'demo.notice',
+        unsubscribable: true,
+        group: 'demo',
+        title: '',
+        channels: ['in_app'],
+      },
+    ])
+    expect(await screen.findByText('demo.notice')).toBeInTheDocument()
+    expect(channelCheckbox('demo.notice', 'in_app')).toBeInTheDocument()
+  })
+
+  it('falls back to the type key when the taxonomy read fails', async () => {
+    const rig = makeRealClientRigWithoutSession((call) => {
+      if (call.path === TYPES_PATH && call.method === 'GET') {
+        return jsonResponse(503, {})
+      }
+      if (call.path === PREFERENCES_PATH && call.method === 'GET') {
+        return jsonResponse(200, {
+          preferences: [
+            {
+              type_key: 'demo.notice',
+              group: 'demo',
+              channels: ['in_app'],
+              explicit: true,
+            },
+          ],
+        })
+      }
+      return jsonResponse(404, { code: 'notification.bad_request' })
+    })
+    rig.store.set('access-1')
+    renderWithProviders(<NotificationPreferences />)
+    expect(await screen.findByText('demo.notice')).toBeInTheDocument()
+    expect(channelCheckbox('demo.notice', 'in_app')).toBeInTheDocument()
+  })
+
+  it('re-reads the taxonomy in the new language when the interface language changes', async () => {
+    let typesReads = 0
+    const rig = makeRealClientRigWithoutSession((call) => {
+      if (call.path === TYPES_PATH && call.method === 'GET') {
+        typesReads += 1
+        return jsonResponse(200, {
+          types: [
+            {
+              key: 'demo.notice',
+              group: 'demo',
+              default_channels: ['in_app'],
+              unsubscribable: true,
+              recipient_visible_params: [],
+              title: typesReads === 1 ? '组织动态' : 'Organization activity',
+              group_title: typesReads === 1 ? '演示' : 'Demo',
+            },
+          ],
+        })
+      }
+      if (call.path === PREFERENCES_PATH && call.method === 'GET') {
+        return jsonResponse(200, {
+          preferences: [
+            {
+              type_key: 'demo.notice',
+              group: 'demo',
+              channels: ['in_app'],
+              explicit: true,
+            },
+          ],
+        })
+      }
+      return jsonResponse(404, { code: 'notification.bad_request' })
+    })
+    rig.store.set('access-1')
+    const { i18n } = renderWithProviders(<NotificationPreferences />)
+    expect(await screen.findByText('组织动态')).toBeInTheDocument()
+
+    await switchLanguage(i18n, 'en-US')
+
+    expect(await screen.findByText('Organization activity')).toBeInTheDocument()
+    expect(typesReads).toBeGreaterThanOrEqual(2)
+  })
+
+  it('names the type and channel when a preference write is refused', async () => {
+    const serverChannels = ['in_app']
+    const types: TypeRow[] = [
+      {
+        key: 'demo.notice',
+        unsubscribable: true,
+        group: 'demo',
+        title: '组织动态',
+        groupTitle: '演示',
+        channels: [...serverChannels],
+      },
+    ]
+    let rejected = false
+    let preferenceReads = 0
+    const rig = makeRealClientRigWithoutSession((call) => {
+      if (call.path === TYPES_PATH && call.method === 'GET') {
+        return jsonResponse(200, {
+          types: types.map((type) => ({
+            key: type.key,
+            group: type.group ?? 'demo',
+            default_channels: type.channels,
+            unsubscribable: type.unsubscribable,
+            recipient_visible_params: [],
+            title: type.title ?? '',
+            group_title: type.groupTitle ?? '',
+          })),
+        })
+      }
+      if (call.path === PREFERENCES_PATH && call.method === 'GET') {
+        preferenceReads += 1
+        const channels = rejected ? ['in_app', 'sms'] : serverChannels
+        return jsonResponse(200, {
+          preferences: [
+            {
+              type_key: 'demo.notice',
+              group: 'demo',
+              channels,
+              explicit: true,
+            },
+          ],
+        })
+      }
+      if (call.method === 'PUT') {
+        rejected = true
+        return jsonResponse(400, { code: 'notification.bad_request' })
+      }
+      return jsonResponse(404, { code: 'notification.bad_request' })
+    })
+    rig.store.set('access-1')
+    renderWithProviders(
+      withPresence(['email', 'sms'], <NotificationPreferences />),
+    )
+    await screen.findByText('组织动态')
+    const email = channelCheckbox('demo.notice', 'email', '组织动态')
+    const sms = channelCheckbox('demo.notice', 'sms', '组织动态')
+    expect(email).not.toBeChecked()
+    expect(sms).not.toBeChecked()
+    const readsBefore = preferenceReads
+
+    await userEvent.click(email)
+
+    const failed = zhCN.preferences.failed
+      .replace('{{type}}', '组织动态')
+      .replace('{{channel}}', zhCN.preferences.channel.email)
+      .replace('{{reason}}', zhCN.errors.notification.bad_request)
+    expect(await screen.findByText(failed)).toBeInTheDocument()
+    expect(channelCheckbox('demo.notice', 'email', '组织动态')).not.toBeChecked()
+    await waitFor(() => expect(preferenceReads).toBeGreaterThan(readsBefore))
+    await waitFor(() =>
+      expect(channelCheckbox('demo.notice', 'sms', '组织动态')).toBeChecked(),
+    )
+    expect(channelCheckbox('demo.notice', 'email', '组织动态')).not.toBeChecked()
+  })
+
+  it('shows only the failure text when a preference write is refused by a session error', async () => {
+    const rig = makeRealClientRigWithoutSession((call) => {
+      if (call.path === TYPES_PATH && call.method === 'GET') {
+        return jsonResponse(200, {
+          types: [
+            {
+              key: 'demo.notice',
+              group: 'demo',
+              default_channels: ['in_app'],
+              unsubscribable: true,
+              recipient_visible_params: [],
+              title: '组织动态',
+              group_title: '演示',
+            },
+          ],
+        })
+      }
+      if (call.path === PREFERENCES_PATH && call.method === 'GET') {
+        return jsonResponse(200, {
+          preferences: [
+            {
+              type_key: 'demo.notice',
+              group: 'demo',
+              channels: ['in_app'],
+              explicit: true,
+            },
+          ],
+        })
+      }
+      if (call.method === 'PUT') {
+        return jsonResponse(401, { code: 'authn.session_revoked' })
+      }
+      return jsonResponse(404, { code: 'notification.bad_request' })
+    })
+    rig.store.set('access-1')
+    renderWithProviders(
+      withPresence(['email'], <NotificationPreferences />),
+    )
+    await screen.findByText('组织动态')
+
+    await userEvent.click(channelCheckbox('demo.notice', 'email', '组织动态'))
+
+    expect(
+      await screen.findByText(zhCN.errors.authn.session_revoked),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/没有更改/)).not.toBeInTheDocument()
   })
 
   it('renders rows grouped only when groupLabel is supplied', async () => {
@@ -646,6 +881,7 @@ describe('NotificationPreferences', () => {
     expect(message).toBeInTheDocument()
     const alert = message.closest('[role="alert"]')
     expect(alert).not.toBeNull()
+    expect(alert?.textContent).toBe(zhCN.errors.tenantUnavailable)
     expect(
       screen.getByRole('table').compareDocumentPosition(alert as Element) &
         Node.DOCUMENT_POSITION_FOLLOWING,

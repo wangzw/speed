@@ -114,13 +114,17 @@ the in-app column only.
   a heading at the caller's level.
 - **`NotificationPreferences`** reads the per-type preference matrix
   (`GET /notifications/preferences`) and the type taxonomy
-  (`GET /notifications/types`, for the per-type unsubscribable flag), and
+  (`GET /notifications/types`, for the per-type unsubscribable flag and the
+  readable type and group names), and
   PUTs one channel's target state (`PUT
   /notifications/preferences/:type_key/:channel`). The in-app column is
   always present; the optional `email` and `sms` columns come from the
-  presence provider, in the closed vocabulary's order. `typeLabel`
-  relabels a type and `groupLabel` groups the rows (grouping renders only
-  when the label is given).
+  presence provider, in the closed vocabulary's order. Each row is labelled
+  with the type's readable title from the taxonomy, falling back to the
+  type key when the taxonomy has none; `typeLabel` relabels a type (it
+  receives the key, the group, the title and the group title) and
+  `groupLabel` groups the rows (grouping renders only when the label is
+  given).
 - **`NotificationCenter`** is the default page: the inbox with the
   preference matrix beneath it when the presence provider says the
   feature is served. Optional `inbox` and `preferences` props pass through

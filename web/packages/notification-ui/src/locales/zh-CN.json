@@ -70,7 +70,8 @@
     },
     "unsubscribableNote": "必要通知，无法退订",
     "channelToggleAria": "{{type}}：{{channel}}",
-    "saved": "「{{type}}」的{{channel}}通知已{{state}}。",
+    "saved": "“{{type}}”的{{channel}}通知已{{state}}。",
+    "failed": "“{{type}}”的{{channel}}通知没有更改：{{reason}}",
     "state": {
       "enabled": "开启",
       "disabled": "关闭"
