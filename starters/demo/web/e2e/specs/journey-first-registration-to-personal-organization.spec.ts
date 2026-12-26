@@ -109,6 +109,9 @@ test('first-registration: a new visitor reaches a personal organization, and occ
       )
     }
     await expect(
+      registrationField(page, 'register.usernameLabel'),
+    ).toBeFocused()
+    await expect(
       page.getByRole('heading', {
         level: 1,
         name: copy('demo', 'signIn.registerHeading'),

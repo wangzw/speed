@@ -109,8 +109,6 @@ export function PasswordRegisterForm({
   // it would swallow the submission that set it; this flag starts inside the
   // handler and spans the opening and the auto-login.
   const [attempting, setAttempting] = useState(false)
-  // MUI's TextField ref points at the wrapper, not the input, so RHF's
-  // setFocus would target the wrong node.
   const usernameInput = useRef<HTMLInputElement>(null)
   const emailInput = useRef<HTMLInputElement>(null)
   // Once the account is open, a password-flow failure is an auto-login

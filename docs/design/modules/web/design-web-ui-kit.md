@@ -398,7 +398,7 @@ provider 把活动 MUI 语言保存在状态里，初始取实例当前语言，
 
 ### 表单的校验错误文本
 
-`FormField` 把 react-hook-form 的 `Controller` 折成一段状态：`render` 收到绑定字段与解析后的错误文本。`required` 是便捷开关，注入 `form.required` 规则（除非 `rules` 已带一条）并把自身带进渲染状态供宿主打星号。错误消息的解析规则只有一条：**是 `ui-kit` 命名空间的键则渲染其当前语言译文，否则原样渲染**：本包只拥有一个命名空间，只在该命名空间里解析键，从不猜另一个命名空间的码。`REQUIRED_ERROR_KEY` 是给自建规则的宿主用的导出键。
+`FormField` 把 react-hook-form 的 `Controller` 折成一段状态：`render` 收到绑定字段与解析后的错误文本。`required` 是便捷开关，注入 `form.required` 规则（除非 `rules` 已带一条）并把自身带进渲染状态供宿主打星号。绑定字段的 `ref` 落在宿主控件里第一个可聚焦的元素上：宿主把 `{...field}` 展开到以包裹层为根的控件（MUI `TextField`）时，引用在聚焦时解析到其中的输入框，多行时是文本域，下拉时是组合框。提交时校验未过，react-hook-form 把焦点交给第一个出错的字段，焦点因此落在它的输入上，`setFocus` 同理。错误消息的解析规则只有一条：**是 `ui-kit` 命名空间的键则渲染其当前语言译文，否则原样渲染**：本包只拥有一个命名空间，只在该命名空间里解析键，从不猜另一个命名空间的码。`REQUIRED_ERROR_KEY` 是给自建规则的宿主用的导出键。
 
 ### 表格的受控与列优先级
 
@@ -584,6 +584,7 @@ admin-ui 已改用本包的 `RefreshButton` 与 `usePageRefresh`，不再保留 
 | 单条播报区域 `AnnouncementRegion`（status 与 alert 两种角色，挂载为空、下一帧之后写入、卸载取消） | 已实现 | `web/packages/ui-kit/src/components/AnnouncementRegion.tsx` `AnnouncementRegion`、`AnnouncementRegionProps` |
 | `AsyncSection` 的 `staleState` | 已实现 | `web/packages/ui-kit/src/components/AsyncSection.tsx` `AsyncSection`、`AsyncSectionStaleState` |
 | 表单家族与校验错误契约 | 已实现 | `web/packages/ui-kit/src/components/FormField.tsx` `FormField`、`REQUIRED_ERROR_KEY`；`web/packages/ui-kit/src/components/FormLayout.tsx` `FormLayout`；`web/packages/ui-kit/src/internal/validation-error.ts` `resolveValidationError` |
+| 提交校验未过时焦点落到第一个出错字段的输入（`FormField` 的 `ref` 解析到宿主控件里第一个可聚焦的元素） | 已实现 | `web/packages/ui-kit/src/components/FormField.tsx` `FormField` |
 | 表单校验的 zod 解析桥 | 已实现 | `web/packages/ui-kit/src/zod-form-resolver.ts` `zodFormResolver`、`INVALID_ERROR_KEY` |
 | `PhoneNumberField` 与电话号码辅助函数 | 已实现 | `web/packages/ui-kit/src/components/PhoneNumberField.tsx` `PhoneNumberField`；`web/packages/ui-kit/src/phone-number.ts` `toE164`、`validatePhoneNumber`、`defaultPhoneCountry` |
 | 邮箱地址规则辅助函数（服务端规则的客户端表述） | 已实现 | `web/packages/ui-kit/src/email-address.ts` `parseEmailAddress`、`EMAIL_ADDRESS_MAX_BYTES` |

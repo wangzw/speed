@@ -1,12 +1,13 @@
 
-import { createRef } from 'react'
+import { createRef, useState } from 'react'
 import type { Ref } from 'react'
-import { act } from '@testing-library/react'
+import { act, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { textFieldClasses } from '@mui/material/TextField'
+import MenuItem from '@mui/material/MenuItem'
+import TextField, { textFieldClasses } from '@mui/material/TextField'
 import type { SxProps, Theme } from '@mui/material/styles'
 import { useForm } from 'react-hook-form'
-import type { RegisterOptions, SubmitHandler } from 'react-hook-form'
+import type { RegisterOptions, SubmitHandler, UseFormReturn } from 'react-hook-form'
 import { describe, expect, it, vi } from 'vitest'
 import { switchLanguage } from '@speed/i18n'
 import zhCN from '../locales/zh-CN.json' with { type: 'json' }
@@ -15,6 +16,7 @@ import { renderWithProviders } from '../../test-utils/render.js'
 import { TextFieldSlot } from '../../test-utils/text-field-slot.js'
 import { FormField } from './FormField.js'
 import type { FormFieldRenderState } from './FormField.js'
+import { FormLayout } from './FormLayout.js'
 
 interface FormValues {
   name: string
@@ -220,5 +222,233 @@ describe('FormField', () => {
         <FormField name="name" render={(state) => <TextFieldSlot state={state} label="Name" />} />,
       ),
     ).toThrow(/no control available/i)
+  })
+
+  describe('focus', () => {
+    interface FocusValues {
+      first: string
+      second: string
+    }
+
+    let formApi: UseFormReturn<FocusValues> | undefined
+
+    function LayoutForm({
+      defaults = { first: '', second: '' },
+    }: {
+      readonly defaults?: FocusValues
+    }) {
+      const form = useForm<FocusValues>({ defaultValues: defaults })
+      formApi = form
+      return (
+        <FormLayout
+          form={form}
+          onSubmit={() => undefined}
+          actions={<button type="submit">Submit</button>}
+        >
+          <FormField<FocusValues, 'first'>
+            name="first"
+            required
+            render={(state) => <TextFieldSlot state={state} label="First" />}
+          />
+          <FormField<FocusValues, 'second'>
+            name="second"
+            required
+            render={(state) => <TextFieldSlot state={state} label="Second" />}
+          />
+        </FormLayout>
+      )
+    }
+
+    it('focuses the first invalid input when a FormLayout submit fails validation', async () => {
+      const utils = renderWithProviders(<LayoutForm />)
+      const user = userEvent.setup()
+      await user.click(utils.getByRole('button', { name: 'Submit' }))
+      expect(utils.getByLabelText('First')).toHaveFocus()
+    })
+
+    it('focuses the second input when only the second is invalid and Enter submits', async () => {
+      const utils = renderWithProviders(
+        <LayoutForm defaults={{ first: 'Ada', second: '' }} />,
+      )
+      const user = userEvent.setup()
+      await user.click(utils.getByLabelText('First'))
+      await user.keyboard('{Enter}')
+      expect(utils.getByLabelText('Second')).toHaveFocus()
+    })
+
+    it('focuses the first invalid input when the host calls handleSubmit itself', async () => {
+      function SelfSubmit() {
+        const { control, handleSubmit } = useForm<FocusValues>({
+          defaultValues: { first: '', second: '' },
+        })
+        return (
+          <form noValidate onSubmit={handleSubmit(() => undefined)}>
+            <FormField<FocusValues, 'first'>
+              name="first"
+              control={control}
+              required
+              render={(state) => <TextFieldSlot state={state} label="First" />}
+            />
+            <FormField<FocusValues, 'second'>
+              name="second"
+              control={control}
+              required
+              render={(state) => <TextFieldSlot state={state} label="Second" />}
+            />
+            <button type="submit">Submit</button>
+          </form>
+        )
+      }
+      const utils = renderWithProviders(<SelfSubmit />)
+      const user = userEvent.setup()
+      await user.click(utils.getByRole('button', { name: 'Submit' }))
+      expect(utils.getByLabelText('First')).toHaveFocus()
+    })
+
+    it('focuses the input of the named field through setFocus', async () => {
+      const utils = renderWithProviders(<LayoutForm />)
+      act(() => {
+        formApi?.setFocus('second')
+      })
+      await waitFor(() => expect(utils.getByLabelText('Second')).toHaveFocus())
+    })
+
+    it('focuses the visible textarea of a multiline field', async () => {
+      function Multiline() {
+        const form = useForm<FocusValues>({ defaultValues: { first: '', second: '' } })
+        return (
+          <FormLayout
+            form={form}
+            onSubmit={() => undefined}
+            actions={<button type="submit">Submit</button>}
+          >
+            <FormField<FocusValues, 'first'>
+              name="first"
+              required
+              render={({ field }) => <TextField {...field} label="First" multiline minRows={2} />}
+            />
+          </FormLayout>
+        )
+      }
+      const utils = renderWithProviders(<Multiline />)
+      const user = userEvent.setup()
+      await user.click(utils.getByRole('button', { name: 'Submit' }))
+      const area = utils.getByLabelText('First')
+      expect(area.tagName).toBe('TEXTAREA')
+      expect(area).toHaveFocus()
+    })
+
+    it('focuses the combobox of a select field', async () => {
+      function Select() {
+        const form = useForm<FocusValues>({ defaultValues: { first: '', second: '' } })
+        return (
+          <FormLayout
+            form={form}
+            onSubmit={() => undefined}
+            actions={<button type="submit">Submit</button>}
+          >
+            <FormField<FocusValues, 'first'>
+              name="first"
+              required
+              render={({ field }) => (
+                <TextField {...field} label="First" select>
+                  <MenuItem value="a">A</MenuItem>
+                </TextField>
+              )}
+            />
+          </FormLayout>
+        )
+      }
+      const utils = renderWithProviders(<Select />)
+      const user = userEvent.setup()
+      await user.click(utils.getByRole('button', { name: 'Submit' }))
+      expect(utils.getByRole('combobox', { name: 'First' })).toHaveFocus()
+    })
+
+    it('focuses the ref element itself when it holds nothing focusable', async () => {
+      function Bare() {
+        const form = useForm<FocusValues>({ defaultValues: { first: '', second: '' } })
+        return (
+          <FormLayout
+            form={form}
+            onSubmit={() => undefined}
+            actions={<button type="submit">Submit</button>}
+          >
+            <FormField<FocusValues, 'first'>
+              name="first"
+              required
+              render={({ field }) => (
+                <div ref={field.ref} tabIndex={-1} data-testid="bare">
+                  nothing to focus inside
+                </div>
+              )}
+            />
+          </FormLayout>
+        )
+      }
+      const utils = renderWithProviders(<Bare />)
+      const user = userEvent.setup()
+      await user.click(utils.getByRole('button', { name: 'Submit' }))
+      expect(utils.getByTestId('bare')).toHaveFocus()
+    })
+
+    it('focuses the textarea that replaced the input after multiline was switched on', async () => {
+      function Switching() {
+        const [multiline, setMultiline] = useState(false)
+        const form = useForm<FocusValues>({ defaultValues: { first: '', second: '' } })
+        return (
+          <FormLayout
+            form={form}
+            onSubmit={() => undefined}
+            actions={<button type="submit">Submit</button>}
+          >
+            <button type="button" onClick={() => setMultiline(true)}>
+              Multiline
+            </button>
+            <FormField<FocusValues, 'first'>
+              name="first"
+              required
+              render={({ field }) => (
+                <TextField {...field} label="First" multiline={multiline} />
+              )}
+            />
+          </FormLayout>
+        )
+      }
+      const utils = renderWithProviders(<Switching />)
+      const user = userEvent.setup()
+      expect(utils.getByLabelText('First').tagName).toBe('INPUT')
+      await user.click(utils.getByRole('button', { name: 'Multiline' }))
+      await user.click(utils.getByRole('button', { name: 'Submit' }))
+      const area = utils.getByLabelText('First')
+      expect(area.tagName).toBe('TEXTAREA')
+      expect(area).toHaveFocus()
+    })
+
+    it('still focuses the input when the host attaches field.ref to inputRef', async () => {
+      function InputRefForm() {
+        const form = useForm<FocusValues>({ defaultValues: { first: '', second: '' } })
+        return (
+          <FormLayout
+            form={form}
+            onSubmit={() => undefined}
+            actions={<button type="submit">Submit</button>}
+          >
+            <FormField<FocusValues, 'first'>
+              name="first"
+              required
+              render={({ field }) => {
+                const { ref, ...rest } = field
+                return <TextField {...rest} inputRef={ref} label="First" />
+              }}
+            />
+          </FormLayout>
+        )
+      }
+      const utils = renderWithProviders(<InputRefForm />)
+      const user = userEvent.setup()
+      await user.click(utils.getByRole('button', { name: 'Submit' }))
+      expect(utils.getByLabelText('First')).toHaveFocus()
+    })
   })
 })

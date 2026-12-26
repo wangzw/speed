@@ -907,6 +907,11 @@ anything else -- already-localized host text, a host-specific code --
 renders verbatim. ui-kit resolves keys in its own namespace only and
 never guesses another namespace's codes. `REQUIRED_ERROR_KEY` exports
 the built-in key for hosts that build rules of their own.
+The bound field's `ref` resolves to the first focusable element
+inside whatever element it is attached to, and to the element itself
+when it holds none. So spreading `{...field}` onto a control whose
+root is a wrapper (MUI `TextField`) still lets react-hook-form focus
+the input on a failed submit and through `setFocus`.
 
 MUI's own controls already render label + helper text with the aria
 wiring, so the family deliberately ships no second label/error

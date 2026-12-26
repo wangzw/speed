@@ -78,8 +78,6 @@ export function PasswordSignInForm({
   // False once a parked step replaces these fields: its refusals have no
   // password field to attach to and render through the banner instead.
   const credentialsMounted = useRef(true)
-  // MUI's TextField forwards a ref to its form-control wrapper, not the
-  // input, so RHF's setFocus would target the wrong node.
   const passwordInput = useRef<HTMLInputElement>(null)
 
   const driver = useFlowDriver(session, {

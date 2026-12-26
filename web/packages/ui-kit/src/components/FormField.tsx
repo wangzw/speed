@@ -3,7 +3,7 @@
  * error text, rendered entirely by the host's `render` control.
  */
 
-import { forwardRef, useMemo } from 'react'
+import { forwardRef, useCallback, useMemo } from 'react'
 import type { ReactElement, Ref } from 'react'
 import Box from '@mui/material/Box'
 import { Controller, useFormContext } from 'react-hook-form'
@@ -13,11 +13,13 @@ import type {
   FieldPath,
   FieldPathValue,
   FieldValues,
+  RefCallBack,
   RegisterOptions,
 } from 'react-hook-form'
 import { UI_KIT_NAMESPACE } from '../resources.js'
 import { useUiKitTranslation } from '../internal/translation.js'
 import type { RootStyleProps } from '../internal/root-style-props.js'
+import { resolveFocusTarget } from '../internal/focus-target.js'
 import { resolveValidationError } from '../internal/validation-error.js'
 
 /** The message key the `required` convenience switch injects. */
@@ -66,6 +68,72 @@ export interface FormFieldProps<
   readonly render: (
     state: FormFieldRenderState<TFieldValues, TName>,
   ) => ReactElement
+}
+
+type TextControl = HTMLInputElement | HTMLTextAreaElement
+type ValidatableControl = TextControl | HTMLSelectElement
+
+function isTextControl(element: HTMLElement | null): element is TextControl {
+  return element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement
+}
+
+function isValidatable(element: HTMLElement | null): element is ValidatableControl {
+  return isTextControl(element) || element instanceof HTMLSelectElement
+}
+
+/**
+ * Wraps the Controller's ref so react-hook-form focuses the control's input:
+ * the host's own `inputRef` wiring passes a focusable element through
+ * unchanged, while a wrapper root (a MUI `TextField`) is given a handle that
+ * looks up its first focusable descendant when it is used.
+ */
+function useFocusResolvingRef(fieldRef: RefCallBack): RefCallBack {
+  return useCallback(
+    (instance: unknown) => {
+      if (!(instance instanceof HTMLElement) || resolveFocusTarget(instance) === instance) {
+        fieldRef(instance)
+        return
+      }
+      const target = () => resolveFocusTarget(instance) ?? instance
+      fieldRef({
+        focus: () => target().focus(),
+        select: () => {
+          const element = target()
+          if (isTextControl(element)) {
+            element.select()
+          }
+        },
+        setCustomValidity: (message: string) => {
+          const element = target()
+          if (isValidatable(element)) {
+            element.setCustomValidity(message)
+          }
+        },
+        reportValidity: () => {
+          const element = target()
+          return isValidatable(element) ? element.reportValidity() : true
+        },
+      })
+    },
+    [fieldRef],
+  )
+}
+
+type BoundFieldProps<
+  TFieldValues extends FieldValues,
+  TName extends FieldPath<TFieldValues>,
+> = {
+  readonly field: ControllerRenderProps<TFieldValues, TName>
+  readonly state: Omit<FormFieldRenderState<TFieldValues, TName>, 'field'>
+  readonly render: FormFieldProps<TFieldValues, TName>['render']
+}
+
+function BoundField<
+  TFieldValues extends FieldValues,
+  TName extends FieldPath<TFieldValues>,
+>({ field, state, render }: BoundFieldProps<TFieldValues, TName>): ReactElement {
+  const ref = useFocusResolvingRef(field.ref)
+  return render({ ...state, field: { ...field, ref } })
 }
 
 /**
@@ -118,14 +186,19 @@ function FormFieldInner<
       defaultValue={defaultValue}
       render={({ field, fieldState }) => {
         const message = fieldState.error?.message ?? null
-        const controlNode = render({
-          field,
-          invalid: fieldState.invalid,
-          isTouched: fieldState.isTouched,
-          required,
-          errorMessage: message,
-          errorText: resolveValidationError(message, { exists, t }),
-        })
+        const controlNode = (
+          <BoundField<TFieldValues, TName>
+            field={field}
+            render={render}
+            state={{
+              invalid: fieldState.invalid,
+              isTouched: fieldState.isTouched,
+              required,
+              errorMessage: message,
+              errorText: resolveValidationError(message, { exists, t }),
+            }}
+          />
+        )
         if (!needsRoot) {
           return controlNode
         }
