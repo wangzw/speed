@@ -198,6 +198,7 @@
     "accountUnresolved": "身份无法显示（需要查看账户的权限）",
     "accountMissing": "非账户或已删除",
     "accountUnavailable": "账户不可用",
+    "accountResolving": "正在读取账户",
     "accountReference": {
       "name": "「{{name}}」",
       "identifier": "「{{identifier}}」",

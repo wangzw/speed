@@ -198,6 +198,7 @@
     "accountUnresolved": "Identity unavailable (requires permission to view accounts)",
     "accountMissing": "Not an account or deleted",
     "accountUnavailable": "Account unavailable",
+    "accountResolving": "Loading account",
     "accountReference": {
       "name": "\"{{name}}\"",
       "identifier": "\"{{identifier}}\"",

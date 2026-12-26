@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { FeatureName } from '@speed/api-sdk/features'
-import { screen } from '@testing-library/react'
-import { AccountIdentity, AuditActorIdentity } from './account-identity.js'
+import { screen, waitFor } from '@testing-library/react'
+import {
+  AccountIdentity,
+  AuditActorIdentity,
+  AuditObjectIdentity,
+} from './account-identity.js'
 import { renderWithProviders } from '../../test-utils/render.js'
 import {
   accountFixture,
@@ -13,6 +17,20 @@ import zhCN from '../locales/zh-CN.json' with { type: 'json' }
 const ACCOUNT = 'acc-9'
 const MISSING_TITLE = zhCN.common.accountMissing
 const UNRESOLVED_TITLE = zhCN.common.accountUnresolved
+const UNAVAILABLE = zhCN.common.accountUnavailable
+const RESOLVING = zhCN.common.accountResolving
+
+function pendingRead() {
+  let settle: (account: ReturnType<typeof accountFixture>) => void = () => undefined
+  let refuse: (reason: unknown) => void = () => undefined
+  const promise = new Promise<ReturnType<typeof accountFixture>>(
+    (resolve, reject) => {
+      settle = resolve
+      refuse = reject
+    },
+  )
+  return { promise, settle, refuse }
+}
 
 describe('AccountIdentity', () => {
   it('shows the resolved display name when the account read answers', async () => {
@@ -219,5 +237,79 @@ describe('AuditActorIdentity', () => {
       ).toBeNull()
       rendered.unmount()
     }
+  })
+})
+
+describe('an account identity whose read is still in flight', () => {
+  it('shows a placeholder, never the unavailable copy, then the name', async () => {
+    const read = pendingRead()
+    const operations = createAdminOperations(
+      makeAdminBackend({ getAccount: () => read.promise }),
+    )
+    const { container } = renderWithProviders(
+      <AccountIdentity account={ACCOUNT} />,
+      { operations },
+    )
+    expect(await screen.findByText(RESOLVING)).toBeInTheDocument()
+    expect(container.querySelector('.MuiSkeleton-root')).not.toBeNull()
+    expect(screen.queryByText(UNAVAILABLE)).toBeNull()
+
+    read.settle(accountFixture({ id: ACCOUNT, display_name: 'Ada' }))
+    expect(await screen.findByText(/Ada/)).toBeInTheDocument()
+    expect(screen.queryByText(RESOLVING)).toBeNull()
+  })
+
+  it('replaces the placeholder with the unavailable copy once the read is refused', async () => {
+    const read = pendingRead()
+    const operations = createAdminOperations(
+      makeAdminBackend({ getAccount: () => read.promise }),
+    )
+    renderWithProviders(<AccountIdentity account={ACCOUNT} />, { operations })
+    expect(await screen.findByText(RESOLVING)).toBeInTheDocument()
+
+    read.refuse({ status: 403, code: 'authn.forbidden' })
+    expect(await screen.findByTitle(UNRESOLVED_TITLE)).toBeInTheDocument()
+    expect(screen.queryByText(RESOLVING)).toBeNull()
+  })
+
+  it('shows the same placeholder for an audit object that names an account', async () => {
+    const read = pendingRead()
+    const operations = createAdminOperations(
+      makeAdminBackend({ getAccount: () => read.promise }),
+    )
+    renderWithProviders(<AuditObjectIdentity object={`account:${ACCOUNT}`} />, {
+      operations,
+    })
+    expect(await screen.findByText(RESOLVING)).toBeInTheDocument()
+    expect(screen.queryByText(UNAVAILABLE)).toBeNull()
+
+    read.settle(accountFixture({ id: ACCOUNT, display_name: 'Ada' }))
+    expect(await screen.findByText(/Ada/)).toBeInTheDocument()
+  })
+
+  it('keeps the service-account marker of an audit actor while the read is in flight', async () => {
+    const read = pendingRead()
+    const operations = createAdminOperations(
+      makeAdminBackend({ getAccount: () => read.promise }),
+    )
+    renderWithProviders(
+      <AuditActorIdentity account={ACCOUNT} actorKind="service" />,
+      { operations },
+    )
+    expect(await screen.findByText(RESOLVING)).toBeInTheDocument()
+    expect(screen.getByText(zhCN.serviceAccounts.marker)).toBeInTheDocument()
+    expect(screen.queryByText(UNAVAILABLE)).toBeNull()
+  })
+
+  it('shows no placeholder when no read is issued', async () => {
+    const operations = createAdminOperations(makeAdminBackend())
+    renderWithProviders(<AccountIdentity account={ACCOUNT} />, {
+      operations,
+      hasFeature: (name) => name !== 'authn.admin',
+    })
+    await waitFor(() => {
+      expect(screen.getByTitle(UNRESOLVED_TITLE)).toBeInTheDocument()
+    })
+    expect(screen.queryByText(RESOLVING)).toBeNull()
   })
 })

@@ -4,7 +4,8 @@
  */
 
 import Box from '@mui/material/Box'
-import { visuallyHiddenSx } from '@speed/ui-kit'
+import Skeleton from '@mui/material/Skeleton'
+import { LONG_TEXT_COLUMN_MAX_WIDTH, visuallyHiddenSx } from '@speed/ui-kit'
 import { useAdminUiTranslation } from './translation.js'
 import { isNotFound } from './async-section.js'
 import { useAdminHasFeature } from './features.js'
@@ -126,8 +127,9 @@ export function accountNotice(
 
 /**
  * The account read's outcome for one identifier: `name`, `username`, `refused`
- * (a failure other than 404), `missing` (404), and `gated` (the authn.admin
- * feature is absent, so no read was issued). An absent identifier issues no read.
+ * (a failure other than 404), `missing` (404), `resolving` (a read is in flight
+ * and has no data yet), and `gated` (the authn.admin feature is absent, so no
+ * read was issued). An absent identifier issues no read.
  */
 export function useAccountIdentity(account: string | undefined): {
   readonly name: string | undefined
@@ -135,6 +137,7 @@ export function useAccountIdentity(account: string | undefined): {
   readonly kind: string | undefined
   readonly refused: boolean
   readonly missing: boolean
+  readonly resolving: boolean
   readonly gated: boolean
 } {
   const hasFeature = useAdminHasFeature()
@@ -151,6 +154,7 @@ export function useAccountIdentity(account: string | undefined): {
     kind: read.data?.kind,
     refused: read.isError && !isNotFound(read.error),
     missing: isNotFound(read.error),
+    resolving: read.isLoading,
     gated,
   }
 }
@@ -225,7 +229,7 @@ function ResolvedAccountIdentity({
   readonly forceMarker?: boolean
 }) {
   const { t } = useAdminUiTranslation()
-  const { name, username, kind, refused, missing, gated } =
+  const { name, username, kind, refused, missing, resolving, gated } =
     useAccountIdentity(account)
   const marked = forceMarker || (markResolvedKind && kind === 'service')
   const label = identityLabel(name, username)
@@ -262,7 +266,30 @@ function ResolvedAccountIdentity({
       />
     )
   }
+  if (resolving) {
+    return <MarkedIdentity content={<ResolvingIdentity />} marked={marked} />
+  }
   return marked ? <MarkedIdentity content={<NeutralIdentity />} marked /> : <NeutralIdentity />
+}
+
+function ResolvingIdentity() {
+  const { t } = useAdminUiTranslation()
+  return (
+    <>
+      <Skeleton
+        component="span"
+        variant="text"
+        sx={{
+          display: 'inline-block',
+          width: '20ch',
+          maxWidth: LONG_TEXT_COLUMN_MAX_WIDTH,
+        }}
+      />
+      <Box component="span" sx={visuallyHiddenSx}>
+        {t('common.accountResolving')}
+      </Box>
+    </>
+  )
 }
 
 /**
@@ -350,7 +377,7 @@ export function AuditObjectIdentity({ object }: { readonly object: string }) {
 
 function AuditObjectAccount({ account }: { readonly account: string }) {
   const { t } = useAdminUiTranslation()
-  const { name, username, kind, refused, missing, gated } =
+  const { name, username, kind, refused, missing, resolving, gated } =
     useAccountIdentity(account)
   const marked = kind === 'service'
   const label = identityLabel(name, username)
@@ -372,6 +399,9 @@ function AuditObjectAccount({ account }: { readonly account: string }) {
   // the neutral copy and never the recorded identifier.
   if (refused) {
     return <NeutralIdentity note={t('common.accountUnresolved')} />
+  }
+  if (resolving) {
+    return <MarkedIdentity content={<ResolvingIdentity />} marked={marked} />
   }
   return marked ? <MarkedIdentity content={<NeutralIdentity />} marked /> : <NeutralIdentity />
 }
