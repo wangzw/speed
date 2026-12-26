@@ -4,7 +4,7 @@
  * owns the `otpauth://` parse and both actions.
  */
 
-import { useId, useState } from 'react'
+import { Fragment, useId, useState } from 'react'
 import type { ReactNode } from 'react'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
@@ -57,6 +57,8 @@ export type TotpEnrollmentPanelProps = {
   readonly code: string
   /** Reports every change of the code field. */
   readonly onCodeChange: (code: string) => void
+  /** The code field's error description, already translated by the caller. */
+  readonly codeError?: string
   /** True while an answer is in flight; the code field is read-only. */
   readonly busy?: boolean
   /** A secondary control rendered ahead of the primary action in the panel's action row. */
@@ -83,6 +85,7 @@ export function TotpEnrollmentPanel({
   codeLabel,
   code,
   onCodeChange,
+  codeError,
   busy = false,
   secondaryAction,
   primaryAction,
@@ -90,6 +93,10 @@ export function TotpEnrollmentPanel({
   const [manualOpen, setManualOpen] = useState(false)
   const manualId = useId()
   const codeId = useId()
+  const hasCodeError = codeError !== undefined && codeError !== ''
+  const secretGroups = (secret?.display ?? secret?.value ?? '')
+    .split(/\s+/)
+    .filter((group) => group !== '')
 
   return (
     <Box sx={{ mt: 2 }}>
@@ -146,11 +153,17 @@ export function TotpEnrollmentPanel({
                   component="code"
                   sx={{
                     fontFamily: (theme) => theme.typography.fontFamilyMono,
-                    wordBreak: 'break-all',
                     userSelect: 'all',
                   }}
                 >
-                  {secret.display ?? secret.value}
+                  {secretGroups.map((group, index) => (
+                    <Fragment key={`${index}-${group}`}>
+                      {index === 0 ? null : ' '}
+                      <Box component="span" sx={{ whiteSpace: 'nowrap' }}>
+                        {group}
+                      </Box>
+                    </Fragment>
+                  ))}
                 </Typography>
                 <CopyButton
                   value={secret.value}
@@ -209,6 +222,8 @@ export function TotpEnrollmentPanel({
           id={codeId}
           value={code}
           onChange={(event) => onCodeChange(event.target.value)}
+          error={hasCodeError}
+          helperText={hasCodeError ? codeError : undefined}
           slotProps={{
             htmlInput: {
               // Read-only, not disabled: a disabled field would stop holding focus.

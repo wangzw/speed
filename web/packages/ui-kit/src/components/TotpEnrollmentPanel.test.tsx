@@ -68,6 +68,12 @@ function Harness({
   )
 }
 
+function secretCode(): HTMLElement {
+  const code = document.querySelector('code')
+  expect(code).not.toBeNull()
+  return code as HTMLElement
+}
+
 function stubClipboard() {
   const writeText = vi.fn().mockResolvedValue(undefined)
   Object.defineProperty(navigator, 'clipboard', {
@@ -102,7 +108,8 @@ describe('TotpEnrollmentPanel', () => {
     await user.click(toggle)
 
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByText(SECRET_DISPLAY)).toBeTruthy()
+    expect(secretCode()).toHaveTextContent(SECRET_DISPLAY)
+    expect(secretCode()).toBeVisible()
     expect(screen.getByText(SECRET_LABEL)).toBeTruthy()
     for (const parameter of PARAMETERS) {
       expect(screen.getByText(parameter.label)).toBeTruthy()
@@ -140,8 +147,9 @@ describe('TotpEnrollmentPanel', () => {
     renderWithProviders(<Harness />)
 
     await user.click(screen.getByRole('button', { name: TOGGLE_LABEL }))
-    const secret = screen.getByText(SECRET_DISPLAY)
+    const secret = secretCode()
     expect(secret.tagName.toLowerCase()).toBe('code')
+    expect(secret).toHaveTextContent(SECRET_DISPLAY)
 
     await user.click(screen.getByRole('button', { name: COPY_LABEL }))
 
@@ -167,6 +175,23 @@ describe('TotpEnrollmentPanel', () => {
     const input = screen.getByLabelText(CODE_LABEL)
     await user.type(input, '1234567')
     expect(input).toHaveValue('123456')
+  })
+
+  it('marks the code field invalid and describes it with the code error', () => {
+    const codeError = 'The code is incorrect or has expired.'
+    renderWithProviders(<Harness codeError={codeError} />)
+
+    const input = screen.getByLabelText(CODE_LABEL)
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(input).toHaveAccessibleDescription(codeError)
+  })
+
+  it('leaves the code field valid without a code error', () => {
+    renderWithProviders(<Harness />)
+
+    const input = screen.getByLabelText(CODE_LABEL)
+    expect(input).not.toHaveAttribute('aria-invalid', 'true')
+    expect(input).not.toHaveAttribute('aria-describedby')
   })
 
   it('locks the code field read-only while busy', () => {

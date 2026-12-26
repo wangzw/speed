@@ -1633,10 +1633,15 @@ manual-entry disclosure with `manualToggleLabel`, `secretLabel` and a
 `CopyButton` named by `copyLabel` / `copiedLabel` / `copyVisibleLabel`.
 `parameters` is the labelled list the caller wants beside the secret
 (algorithm, digit count and period in the account surface's own
-wording). The code field is controlled by `code` / `onCodeChange`, asks
+wording). The secret is laid out as the whitespace-separated groups of
+`display` (falling back to `value`), each group kept on one line with
+wrapping allowed only between groups; copying always hands over `value`
+verbatim. The code field is controlled by `code` / `onCodeChange`, asks
 for a numeric one-time code and holds six characters; `busy` makes it
-read-only, so it stays focusable. `secondaryAction` and `primaryAction`
-are the caller's controls --
+read-only, so it stays focusable, and `codeError` marks the field invalid
+and renders the caller's translated error as its description below the
+field (the caller clears it when the code changes). `secondaryAction`
+and `primaryAction` are the caller's controls --
 the panel renders the secondary first and the primary last, pushed to
 the far right when both are present. Omit `secret` and `parameters` and
 the panel keeps the code field and actions without a manual block; omit

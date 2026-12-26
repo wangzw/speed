@@ -410,7 +410,9 @@ describe('FlowStep TOTP enrolment', () => {
     await user.click(toggle)
 
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByText(OTPAUTH_SECRET_GROUPED)).toBeTruthy()
+    const secretCode = document.querySelector('code')
+    expect(secretCode).not.toBeNull()
+    expect(secretCode).toHaveTextContent(OTPAUTH_SECRET_GROUPED)
     expect(screen.queryByText(/otpauth:\/\//)).toBeNull()
     expect(screen.getByText(zhCN.stepUp.totpAlgorithm)).toBeTruthy()
     expect(screen.getByText('SHA1')).toBeTruthy()
