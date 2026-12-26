@@ -483,6 +483,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "client_ip": {
+            "description": "The source address recorded when the session was created, the same as client_ip on the caller's own session list: empty when the session carries none; for display only.",
+            "type": "string"
+          },
           "created_at": {
             "description": "When the session was created, as an RFC 3339 instant in UTC.",
             "format": "date-time",
@@ -517,11 +521,17 @@
           "revoked": {
             "description": "True when the session has been revoked.",
             "type": "boolean"
+          },
+          "user_agent": {
+            "description": "The user agent recorded when the session was created, the same as user_agent on the caller's own session list: empty when the session carries none; for display only.",
+            "type": "string"
           }
         },
         "required": [
           "id",
           "kind",
+          "client_ip",
+          "user_agent",
           "assurance",
           "auth_time",
           "created_at",

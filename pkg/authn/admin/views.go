@@ -87,6 +87,8 @@ type AuthnAdminSession struct {
 
 	ID              string    `json:"id" required:"true" description:"The session's opaque identifier."`
 	Kind            string    `json:"kind" required:"true" description:"The session kind: browser for a cookie session, token for an access and refresh token pair."`
+	ClientIP        string    `json:"client_ip" required:"true" description:"The source address recorded when the session was created, the same as client_ip on the caller's own session list: empty when the session carries none; for display only."`
+	UserAgent       string    `json:"user_agent" required:"true" description:"The user agent recorded when the session was created, the same as user_agent on the caller's own session list: empty when the session carries none; for display only."`
 	Assurance       uint8     `json:"assurance" required:"true" description:"0 none, 1 single factor, 2 multi-factor"`
 	AuthTime        time.Time `json:"auth_time" required:"true" description:"When the session last authenticated, as an RFC 3339 instant in UTC."`
 	ImpersonationID string    `json:"impersonation_id,omitempty" description:"Absent unless the session carries an impersonation"`

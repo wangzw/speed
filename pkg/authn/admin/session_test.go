@@ -119,3 +119,103 @@ func TestTheSessionListDeclaresTheCurrentFlag(t *testing.T) {
 		t.Errorf("AuthnAdminSession declares current as %+v, want a boolean", prop)
 	}
 }
+
+// TestTheSessionListCarriesTheClientTheSessionWasOpenedFrom checks that the management view
+// publishes the address and user agent recorded when the session was created.
+func TestTheSessionListCarriesTheClientTheSessionWasOpenedFrom(t *testing.T) {
+	const (
+		clientIP  = "203.0.113.7"
+		userAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+	)
+	rowsByID := func(t *testing.T, body []byte) map[string]map[string]any {
+		t.Helper()
+		var page struct {
+			Sessions []map[string]any `json:"sessions"`
+		}
+		if err := json.Unmarshal(body, &page); err != nil {
+			t.Fatalf("decoding the session list: %v", err)
+		}
+		out := make(map[string]map[string]any, len(page.Sessions))
+		for _, row := range page.Sessions {
+			id, _ := row["id"].(string)
+			out[id] = row
+		}
+		return out
+	}
+
+	t.Run("a session opened from a browser", func(t *testing.T) {
+		r := newRig(t)
+		r.sessions.put(authn.SessionInfo{
+			ID: sessionOther, Account: userID, Kind: authn.SessionBrowser,
+			Client: authn.ClientInfo{IP: clientIP, UserAgent: userAgent},
+		})
+		rec := r.do(http.MethodGet, "/api/v1/system/auth/accounts/"+string(userID)+"/sessions", nil,
+			fresh(authntest.WithSession(sessionOwn))...)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("listing the account's sessions answered %d: %s", rec.Code, rec.Body.String())
+		}
+		row, ok := rowsByID(t, rec.Body.Bytes())[string(sessionOther)]
+		if !ok {
+			t.Fatalf("the listing holds no row for %q: %s", sessionOther, rec.Body.String())
+		}
+		if got := row["client_ip"]; got != clientIP {
+			t.Errorf("the row's client_ip = %v, want %q", got, clientIP)
+		}
+		if got := row["user_agent"]; got != userAgent {
+			t.Errorf("the row's user_agent = %v, want %q", got, userAgent)
+		}
+	})
+
+	t.Run("a session with no recorded client", func(t *testing.T) {
+		r := newRig(t)
+		r.sessions.put(authn.SessionInfo{ID: sessionOther, Account: userID, Kind: authn.SessionBrowser})
+		rec := r.do(http.MethodGet, "/api/v1/system/auth/accounts/"+string(userID)+"/sessions", nil,
+			fresh(authntest.WithSession(sessionOwn))...)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("listing the account's sessions answered %d: %s", rec.Code, rec.Body.String())
+		}
+		row, ok := rowsByID(t, rec.Body.Bytes())[string(sessionOther)]
+		if !ok {
+			t.Fatalf("the listing holds no row for %q: %s", sessionOther, rec.Body.String())
+		}
+		for _, name := range []string{"client_ip", "user_agent"} {
+			value, present := row[name]
+			if !present {
+				t.Errorf("the row carries no %s member", name)
+			} else if value != "" {
+				t.Errorf("the row's %s = %v, want the empty string", name, value)
+			}
+		}
+	})
+}
+
+// TestTheSessionListDeclaresTheClientFields checks that the declared operation carries the
+// client's address and user agent as required strings.
+func TestTheSessionListDeclaresTheClientFields(t *testing.T) {
+	var doc struct {
+		Components struct {
+			Schemas map[string]struct {
+				Required   []string `json:"required"`
+				Properties map[string]struct {
+					Type any `json:"type"`
+				} `json:"properties"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(adminFragment, &doc); err != nil {
+		t.Fatalf("the fragment is not JSON: %v", err)
+	}
+	schema := doc.Components.Schemas["AuthnAdminSession"]
+	required := make(map[string]bool, len(schema.Required))
+	for _, name := range schema.Required {
+		required[name] = true
+	}
+	for _, name := range []string{"client_ip", "user_agent"} {
+		if !required[name] {
+			t.Errorf("AuthnAdminSession does not declare %s as a required field", name)
+		}
+		if prop, ok := schema.Properties[name]; !ok || prop.Type != "string" {
+			t.Errorf("AuthnAdminSession declares %s as %+v, want a string", name, prop)
+		}
+	}
+}
