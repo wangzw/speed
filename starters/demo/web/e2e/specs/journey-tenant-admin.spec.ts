@@ -2635,6 +2635,17 @@ test.describe('a policy the platform does not hold', () => {
     const { page, server, accounts } = demo
     const mfaTitle = copy('adminUi', 'organization.security.mfa.title')
     const ssoTitle = copy('adminUi', 'organization.security.sso.title')
+    const mfaEffect = copy('adminUi', 'organization.security.effect.nextSignIn')
+    const mfaEnabledResult = copy(
+      'adminUi',
+      'organization.security.result.enabled',
+      { title: mfaTitle, effect: mfaEffect },
+    )
+    const mfaDisabledResult = copy(
+      'adminUi',
+      'organization.security.result.disabled',
+      { title: mfaTitle, effect: mfaEffect },
+    )
     const mfaSwitch = (): Locator =>
       page.getByRole('switch', {
         name: copy('adminUi', 'organization.security.switchAria', {
@@ -2666,10 +2677,11 @@ test.describe('a policy the platform does not hold', () => {
       await mfaSwitch().click()
       await expect(mfaSwitch()).toBeChecked()
       await expect(
-        page.getByText(copy('adminUi', 'organization.security.saved'), {
-          exact: true,
-        }),
+        page.getByText(mfaEnabledResult, { exact: true }),
       ).toBeVisible()
+      await expect(
+        page.getByText(copy('adminUi', 'organization.security.mfa.noOwnFactor')),
+      ).toHaveCount(0)
       await expect(mfaSwitch()).toBeEnabled()
       await expect(
         page.getByText(copy('adminUi', 'organization.security.status.enabled'), {
@@ -2720,9 +2732,7 @@ test.describe('a policy the platform does not hold', () => {
       await expect(mfaSwitch()).not.toBeChecked()
       await expect(mfaSwitch()).toBeEnabled()
       await expect(
-        page.getByText(copy('adminUi', 'organization.security.saved'), {
-          exact: true,
-        }),
+        page.getByText(mfaDisabledResult, { exact: true }),
       ).toBeVisible()
       await expect(
         page.getByText(copy('adminUi', 'organization.security.status.disabled'), {

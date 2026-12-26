@@ -432,6 +432,7 @@ function AppFrame({
             onNavigate={navigate}
             breadcrumbs={breadcrumbs}
             invitationLink={invitationPath}
+            accountHref={ACCOUNT_SECTION_PATHS.security}
             protectedRoles={organizationAdminProtectedRoles}
             onTenantUpdated={loadSelfTenants}
             onOrganizationLeft={async (message) => {

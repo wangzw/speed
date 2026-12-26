@@ -2022,6 +2022,41 @@ describe('the organization admin path', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/'))
     expect(getCurrentTenant()).toBe('globex')
   })
+
+  it('hands the account security page to the organization surface', async () => {
+    window.history.replaceState({}, '', '/organization/admin/settings')
+    const base = createBackend('data')
+    bindRequestFn(<T,>(path: string, options?: RequestOptions): Promise<T> => {
+      if (path === '/api/v1/auth/factors') {
+        return Promise.resolve({ factors: [] } as T)
+      }
+      if (
+        path === '/api/v1/auth/me/tenants' ||
+        path === '/api/v1/authz/me/permissions' ||
+        path === '/api/v1/tenants/acme/settings' ||
+        path === '/api/v1/tenants/acme/sso/providers'
+      ) {
+        return base<T>(path, options)
+      }
+      return Promise.reject(new Error(`unexpected request: ${path}`))
+    })
+    const session = createTestSession(authenticatedSnapshot())
+    renderDemoApp({
+      session,
+      wrap: (app) => (
+        <PlatformPermissions session={session}>{app}</PlatformPermissions>
+      ),
+    })
+
+    expect(
+      await screen.findByText(tAdmin('organization.security.mfa.noOwnFactor')),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', {
+        name: tAdmin('organization.security.mfa.addFactor'),
+      }),
+    ).toHaveAttribute('href', ACCOUNT_SECTION_PATHS.security)
+  })
 })
 
 describe('a staff viewer whose platform permission is not the dashboard code', () => {
