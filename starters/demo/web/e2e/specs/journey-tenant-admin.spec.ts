@@ -2824,7 +2824,7 @@ async function confirmOwnerTransfer(
     })
     .click()
 
-  const detail = page.getByRole('region', {
+  const detail = page.getByRole('group', {
     name: organizationName,
     exact: true,
   })

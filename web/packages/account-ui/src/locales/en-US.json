@@ -58,12 +58,10 @@
     "emptyTitle": "No pending requests",
     "empty": "You have no pending ownership transfer requests.",
     "pendingTitle": "Waiting for your confirmation",
-    "pendingDescription": "Confirming makes you the organization's owner; until then its current owner keeps it.",
     "requestedAt": "Requested: {{requested}}",
     "expiresAt": "Expires: {{expires}}",
     "open": "Review request",
     "openOrganization": "Open organization",
-    "back": "Back to transfer requests",
     "status": "Status",
     "statusValues": {
       "pending": "Pending",
@@ -72,7 +70,13 @@
       "cancelled": "Cancelled",
       "expired": "Expired"
     },
-    "detailDescription": "Ownership changes only when you confirm. The previous owner stays an active member and keeps every role and binding they held.",
+    "detailState": {
+      "pending": "If you confirm, you become this organization's owner; the current owner stays a member and keeps every role and binding. Until you confirm, ownership does not change.",
+      "confirmed": "The previous owner stays a member of this organization and keeps every role and binding.",
+      "declined": "Ownership has not changed; the current owner keeps the organization.",
+      "cancelled": "The owner cancelled this request; ownership has not changed.",
+      "expired": "This request has expired; ownership has not changed."
+    },
     "confirm": "Confirm and become owner",
     "decline": "Decline",
     "cancel": "Cancel",
@@ -82,7 +86,6 @@
     "declineTitle": "Decline the request from {{tenant}}?",
     "declineMessage": "Ownership of {{tenant}} stays with its current owner.",
     "declined": "You declined the ownership transfer request.",
-    "terminal": "This request is no longer pending.",
     "error": {
       "title": "The transfer request could not be loaded",
       "description": "This content didn't load. Try again shortly.",

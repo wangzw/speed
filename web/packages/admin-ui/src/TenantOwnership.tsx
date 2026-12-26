@@ -113,7 +113,7 @@ export function TenantOwnership({
   const cancel = operations.useTenantOwnerCancel()
   const remove = operations.useTenantOwnerDelete()
   const feedback = useWriteFeedback()
-  const pendingDescriptionId = useId()
+  const pendingTitleId = useId()
   const [transferOpen, setTransferOpen] = useState(false)
   const [cancelOpen, setCancelOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -327,8 +327,10 @@ export function TenantOwnership({
           unavailable={
             pending !== null || (feedback.pending && !request.isPending)
           }
-          unavailableDescribedBy={
-            pending !== null ? pendingDescriptionId : undefined
+          unavailableReason={
+            pending !== null
+              ? t('tenantProfile.ownership.transfer.pendingReason')
+              : undefined
           }
           onClick={openTransfer}
         >
@@ -346,28 +348,37 @@ export function TenantOwnership({
       </Box>
       {pending !== null ? (
         <Box
-          component="section"
-          aria-label={t('tenantProfile.ownership.pending.title')}
+          role="group"
+          aria-labelledby={pendingTitleId}
           sx={{
             mt: 2,
-            p: 2,
-            border: 1,
-            borderColor: 'divider',
-            borderRadius: 1,
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'flex-end',
+            columnGap: 2,
+            rowGap: 1,
           }}
         >
-          <Typography variant="subtitle1" component="h3">
-            {t('tenantProfile.ownership.pending.title')}
-          </Typography>
-          <Typography
-            id={pendingDescriptionId}
-            variant="body2"
-            color="text.secondary"
-            sx={{ mt: 0.5 }}
+          <Box
+            sx={{
+              flex: '1 1 20rem',
+              minWidth: 0,
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'baseline',
+              columnGap: 3,
+              rowGap: 0.5,
+            }}
           >
-            {t('tenantProfile.ownership.pending.description')}
-          </Typography>
-          <Box sx={{ display: 'flex', flexWrap: 'wrap', columnGap: 3, rowGap: 0.5, mt: 1 }}>
+            <Typography
+              id={pendingTitleId}
+              variant="body2"
+              component="span"
+              sx={{ fontWeight: 600 }}
+            >
+              {t('tenantProfile.ownership.pending.title')}
+            </Typography>
             <Typography variant="body2">
               {t('tenantProfile.ownership.pending.target', {
                 target: pendingTarget,
@@ -387,7 +398,6 @@ export function TenantOwnership({
           <ActionButton
             type="button"
             size="small"
-            sx={{ mt: 1.5 }}
             busy={cancel.isPending}
             unavailable={feedback.pending && !cancel.isPending}
             onClick={() => {

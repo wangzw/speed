@@ -495,11 +495,11 @@
         "noMatches": "没有已启用的成员匹配这次搜索。",
         "confirmLabel": "发送请求",
         "targetRequired": "请先选择新的所有者。",
-        "requested": "已向 {{account}} 发送转移请求。对方确认后所有权才会改变。"
+        "pendingReason": "已有一条待确认的转移请求，取消它之后才能发起新的请求。",
+        "requested": "已向{{account}}发送转移请求。"
       },
       "pending": {
         "title": "待确认的转移请求",
-        "description": "目标成员确认后所有权才会改变。在此之前你仍是所有者。",
         "target": "目标成员：{{target}}",
         "requested": "请求时间：{{requested}}",
         "expires": "到期时间：{{expires}}",

@@ -616,6 +616,22 @@ describe('TenantProfilePage owner row', () => {
 })
 
 describe('TenantProfilePage ownership', () => {
+  // Copy that must not appear in the card, and the clause the card
+  // description carries exactly once.
+  const RETIRED_PENDING_DESCRIPTION =
+    '目标成员确认后所有权才会改变。在此之前你仍是所有者。'
+  const OWNERSHIP_WAITS_FOR_CONFIRMATION = '所有权才会改变'
+
+  function occurrences(text: string, phrase: string): number {
+    return text.split(phrase).length - 1
+  }
+
+  function ownershipCard(): HTMLElement {
+    return screen.getByRole('region', {
+      name: zhCN.tenantProfile.ownership.title,
+    })
+  }
+
   const PENDING = {
     id: 'transfer-1',
     target_display_name: 'Bob Stone',
@@ -624,6 +640,66 @@ describe('TenantProfilePage ownership', () => {
     expires_at: '2026-10-27T08:30:00Z',
     status: 'pending' as const,
   }
+
+  it('shows the pending request as one line of the ownership card', async () => {
+    attachAccount(OWNER)
+    renderPage({
+      profile: ownerProfile(),
+      backend: {
+        getPendingOrganizationOwner: () => Promise.resolve(PENDING),
+      },
+    })
+    await ready()
+
+    const card = ownershipCard()
+    const line = await within(card).findByRole('group', {
+      name: zhCN.tenantProfile.ownership.pending.title,
+    })
+    expect(line.tagName).not.toBe('SECTION')
+    expect(
+      screen.queryByRole('region', {
+        name: zhCN.tenantProfile.ownership.pending.title,
+      }),
+    ).toBeNull()
+    expect(
+      within(line).getByText(
+        zhCN.tenantProfile.ownership.pending.target.replace(
+          '{{target}}',
+          'Bob Stone (bob)',
+        ),
+      ),
+    ).toBeInTheDocument()
+    expect(
+      within(line).getByText(
+        zhCN.tenantProfile.ownership.pending.requested.replace(
+          '{{requested}}',
+          formatInstant(PENDING.requested_at, 'zh-CN', {
+            timeZone: TEST_TIME_ZONE,
+          }),
+        ),
+      ),
+    ).toBeInTheDocument()
+    expect(
+      within(line).getByText(
+        zhCN.tenantProfile.ownership.pending.expires.replace(
+          '{{expires}}',
+          formatInstant(PENDING.expires_at, 'zh-CN', {
+            timeZone: TEST_TIME_ZONE,
+          }),
+        ),
+      ),
+    ).toBeInTheDocument()
+    expect(
+      within(line).getByRole('button', {
+        name: zhCN.tenantProfile.ownership.pending.cancel,
+      }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(RETIRED_PENDING_DESCRIPTION)).toBeNull()
+    expect(
+      occurrences(card.textContent ?? '', OWNERSHIP_WAITS_FOR_CONFIRMATION),
+    ).toBe(1)
+    await expectNoAxeViolations()
+  })
 
   it('keeps the transfer control focusable and explains the pending request', async () => {
     const user = userEvent.setup()
@@ -642,7 +718,7 @@ describe('TenantProfilePage ownership', () => {
     expect(transfer).toHaveAttribute('aria-disabled', 'true')
     expect(transfer).not.toHaveAttribute('disabled')
     expect(transfer).toHaveAccessibleDescription(
-      zhCN.tenantProfile.ownership.pending.description,
+      zhCN.tenantProfile.ownership.transfer.pendingReason,
     )
 
     transfer.focus()
@@ -810,17 +886,18 @@ describe('TenantProfilePage ownership', () => {
         ),
       ),
     ).toBeInTheDocument()
+    expect(screen.getByText('已向Bob Stone (bob)发送转移请求。')).toBeInTheDocument()
     expect(onOrganizationLeft).not.toHaveBeenCalled()
     expect(removeMember).not.toHaveBeenCalled()
     expect(unbindTenantRole).not.toHaveBeenCalled()
     expect(
       screen.getByText(`${OWNER_DISPLAY_NAME} (${OWNER_USERNAME})`),
     ).toBeInTheDocument()
+    const line = await screen.findByRole('group', {
+      name: zhCN.tenantProfile.ownership.pending.title,
+    })
     expect(
-      screen.getByText(zhCN.tenantProfile.ownership.pending.title),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText(
+      within(line).getByText(
         zhCN.tenantProfile.ownership.pending.target.replace(
           '{{target}}',
           'Bob Stone (bob)',
@@ -828,7 +905,7 @@ describe('TenantProfilePage ownership', () => {
       ),
     ).toBeInTheDocument()
     expect(
-      screen.getByText(
+      within(line).getByText(
         zhCN.tenantProfile.ownership.pending.expires.replace(
           '{{expires}}',
           formatInstant(PENDING.expires_at, 'zh-CN', { timeZone: TEST_TIME_ZONE }),
@@ -845,6 +922,9 @@ describe('TenantProfilePage ownership', () => {
         name: zhCN.tenantProfile.ownership.delete.button,
       }),
     ).not.toHaveAttribute('aria-disabled', 'true')
+    expect(
+      occurrences(ownershipCard().textContent ?? '', OWNERSHIP_WAITS_FOR_CONFIRMATION),
+    ).toBe(1)
   })
 
   it('lets the owner cancel the pending request and keeps the ownership unchanged', async () => {
@@ -866,7 +946,9 @@ describe('TenantProfilePage ownership', () => {
     await ready()
 
     expect(
-      await screen.findByText(zhCN.tenantProfile.ownership.pending.title),
+      await screen.findByRole('group', {
+        name: zhCN.tenantProfile.ownership.pending.title,
+      }),
     ).toBeInTheDocument()
     await user.click(
       screen.getByRole('button', {
@@ -897,7 +979,9 @@ describe('TenantProfilePage ownership', () => {
     ).toBeInTheDocument()
     await waitFor(() =>
       expect(
-        screen.queryByText(zhCN.tenantProfile.ownership.pending.title),
+        screen.queryByRole('group', {
+          name: zhCN.tenantProfile.ownership.pending.title,
+        }),
       ).toBeNull(),
     )
     expect(
@@ -961,7 +1045,9 @@ describe('TenantProfilePage ownership', () => {
     })
     await waitFor(() =>
       expect(
-        screen.queryByText(zhCN.tenantProfile.ownership.pending.title),
+        screen.queryByRole('group', {
+          name: zhCN.tenantProfile.ownership.pending.title,
+        }),
       ).toBeNull(),
     )
     expect(transfer).toHaveFocus()

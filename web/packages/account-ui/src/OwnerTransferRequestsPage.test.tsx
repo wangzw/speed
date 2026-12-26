@@ -31,6 +31,27 @@ const CONFIRM_AGAIN_LABEL = (
   }
 ).confirmDialog.confirmAgainLabel
 
+const BREADCRUMB_NAV_LABEL = (
+  uiKitResources['zh-CN'] as unknown as {
+    readonly pageHeader: { readonly breadcrumbNav: string }
+  }
+).pageHeader.breadcrumbNav
+
+// Copy that must not appear: a second explanation in the list card, a back
+// button in the detail card and a terminal sentence beside the decision.
+const RETIRED_PENDING_DESCRIPTION =
+  '确认后你会成为组织所有者；在此之前，组织仍由当前所有者持有。'
+const RETIRED_BACK = '返回转移请求列表'
+const RETIRED_TERMINAL = '这条请求已不在待确认状态。'
+
+const STATES = [
+  'pending',
+  'confirmed',
+  'declined',
+  'cancelled',
+  'expired',
+] as const
+
 function requestFixture(
   overrides: Record<string, unknown> = {},
 ): Record<string, unknown> {
@@ -122,6 +143,263 @@ describe('OwnerTransferRequestsPage', () => {
     await expectNoAxeViolations()
   })
 
+  it('lays the pending requests out as rows of one card', async () => {
+    mountPage((call) => {
+      if (call.path === PROFILE_PATH) {
+        return jsonResponse(200, { time_zone: '' })
+      }
+      if (call.path === LIST_PATH) {
+        return jsonResponse(200, {
+          requests: [
+            requestFixture(),
+            requestFixture({ id: 'transfer-2', tenant: 'beta-co' }),
+          ],
+        })
+      }
+      return jsonResponse(404, null)
+    })
+
+    const region = await screen.findByRole('region', {
+      name: zhCN.transferRequests.pendingTitle,
+    })
+    await within(region).findByText('beta-co')
+    expect(region).toHaveClass('MuiCard-root')
+    expect(region.querySelectorAll('.MuiCard-root')).toHaveLength(0)
+
+    const rows = within(region).getAllByRole('listitem')
+    expect(rows).toHaveLength(2)
+    expect(within(region).getAllByRole('separator')).toHaveLength(1)
+    expect(within(rows[0]!).queryByRole('separator')).toBeNull()
+    expect(within(rows[1]!).getByRole('separator')).toBeInTheDocument()
+
+    expect(
+      within(region)
+        .getAllByRole('heading', { level: 3 })
+        .map((heading) => heading.textContent),
+    ).toEqual(['acme-inc', 'beta-co'])
+    expect(
+      within(rows[0]!).getByRole('link', { name: zhCN.transferRequests.open }),
+    ).toHaveAttribute('href', '/transfer-requests/transfer-1')
+    expect(
+      within(rows[1]!).getByRole('link', { name: zhCN.transferRequests.open }),
+    ).toHaveAttribute('href', '/transfer-requests/transfer-2')
+    await expectNoAxeViolations()
+  })
+
+  it('explains the list once, in the page subtitle', async () => {
+    mountPage((call) => {
+      if (call.path === PROFILE_PATH) {
+        return jsonResponse(200, { time_zone: '' })
+      }
+      if (call.path === LIST_PATH) {
+        return jsonResponse(200, { requests: [requestFixture()] })
+      }
+      return jsonResponse(404, null)
+    })
+
+    await screen.findByText('acme-inc')
+    expect(
+      screen.getAllByText(zhCN.transferRequests.description),
+    ).toHaveLength(1)
+    expect(screen.queryByText(RETIRED_PENDING_DESCRIPTION)).toBeNull()
+  })
+
+  it('renders the empty list inside the card', async () => {
+    mountPage((call) => {
+      if (call.path === PROFILE_PATH) {
+        return jsonResponse(200, { time_zone: '' })
+      }
+      if (call.path === LIST_PATH) {
+        return jsonResponse(200, { requests: [] })
+      }
+      return jsonResponse(404, null)
+    })
+
+    const region = await screen.findByRole('region', {
+      name: zhCN.transferRequests.pendingTitle,
+    })
+    expect(
+      await within(region).findByRole('heading', {
+        level: 3,
+        name: zhCN.transferRequests.emptyTitle,
+      }),
+    ).toBeInTheDocument()
+    expect(within(region).queryByRole('listitem')).toBeNull()
+    await expectNoAxeViolations()
+  })
+
+  it('renders a failed list read inside the card', async () => {
+    mountPage((call) => {
+      if (call.path === PROFILE_PATH) {
+        return jsonResponse(200, { time_zone: '' })
+      }
+      if (call.path === LIST_PATH) {
+        return errorResponse(500, 'internal')
+      }
+      return jsonResponse(404, null)
+    })
+
+    const region = await screen.findByRole('region', {
+      name: zhCN.transferRequests.pendingTitle,
+    })
+    expect(
+      await within(region).findByRole('heading', {
+        level: 3,
+        name: zhCN.transferRequests.error.title,
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('titles the detail with the organization under a breadcrumb back to the list', async () => {
+    mountPage(
+      (call) => {
+        if (call.path === PROFILE_PATH) {
+          return jsonResponse(200, { time_zone: '' })
+        }
+        if (call.path === DETAIL_PATH) {
+          return jsonResponse(200, { request: requestFixture() })
+        }
+        return jsonResponse(404, null)
+      },
+      <OwnerTransferRequestsPage
+        request="transfer-1"
+        listHref="/transfer-requests"
+      />,
+    )
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'acme-inc' }),
+    ).toBeInTheDocument()
+    const nav = screen.getByRole('navigation', { name: BREADCRUMB_NAV_LABEL })
+    expect(
+      within(nav).getByRole('link', { name: zhCN.transferRequests.title }),
+    ).toHaveAttribute('href', '/transfer-requests')
+    expect(within(nav).getByText('acme-inc')).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
+    expect(within(nav).queryByRole('link', { name: 'acme-inc' })).toBeNull()
+    expect(screen.queryByText(RETIRED_BACK)).toBeNull()
+    expect(screen.queryByText(zhCN.transferRequests.description)).toBeNull()
+    await expectNoAxeViolations()
+  })
+
+  it.each(STATES)(
+    'says what the %s state means under the status',
+    async (status) => {
+      mountPage(
+        (call) => {
+          if (call.path === PROFILE_PATH) {
+            return jsonResponse(200, { time_zone: '' })
+          }
+          if (call.path === DETAIL_PATH) {
+            return jsonResponse(200, { request: requestFixture({ status }) })
+          }
+          return jsonResponse(404, null)
+        },
+        <OwnerTransferRequestsPage request="transfer-1" />,
+      )
+
+      const group = await screen.findByRole('group', { name: 'acme-inc' })
+      expect(
+        within(group).getByText(zhCN.transferRequests.detailState[status]),
+      ).toBeInTheDocument()
+      for (const other of STATES) {
+        if (other !== status) {
+          expect(
+            screen.queryByText(zhCN.transferRequests.detailState[other]),
+          ).toBeNull()
+        }
+      }
+      expect(screen.queryByText(RETIRED_TERMINAL)).toBeNull()
+    },
+  )
+
+  it('renders no state sentence for a status it does not know', async () => {
+    mountPage(
+      (call) => {
+        if (call.path === PROFILE_PATH) {
+          return jsonResponse(200, { time_zone: '' })
+        }
+        if (call.path === DETAIL_PATH) {
+          return jsonResponse(200, {
+            request: requestFixture({ status: 'archived' }),
+          })
+        }
+        return jsonResponse(404, null)
+      },
+      <OwnerTransferRequestsPage request="transfer-1" />,
+    )
+
+    await screen.findByRole('group', { name: 'acme-inc' })
+    for (const status of STATES) {
+      expect(
+        screen.queryByText(zhCN.transferRequests.detailState[status]),
+      ).toBeNull()
+    }
+  })
+
+  it('puts the pending decisions in one action row with the confirmation last', async () => {
+    mountPage(
+      (call) => {
+        if (call.path === PROFILE_PATH) {
+          return jsonResponse(200, { time_zone: '' })
+        }
+        if (call.path === DETAIL_PATH) {
+          return jsonResponse(200, { request: requestFixture() })
+        }
+        return jsonResponse(404, null)
+      },
+      <OwnerTransferRequestsPage request="transfer-1" />,
+    )
+
+    const group = await screen.findByRole('group', { name: 'acme-inc' })
+    const decline = within(group).getByRole('button', {
+      name: zhCN.transferRequests.decline,
+    })
+    const confirm = within(group).getByRole('button', {
+      name: zhCN.transferRequests.confirm,
+    })
+    const row = decline.closest('[data-action-row]')
+    expect(row).not.toBeNull()
+    expect(row).toContainElement(confirm)
+    expect(
+      decline.compareDocumentPosition(confirm) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  it('offers opening a confirmed organization from an action row', async () => {
+    const opened: string[] = []
+    mountPage(
+      (call) => {
+        if (call.path === PROFILE_PATH) {
+          return jsonResponse(200, { time_zone: '' })
+        }
+        if (call.path === DETAIL_PATH) {
+          return jsonResponse(200, {
+            request: requestFixture({ status: 'confirmed' }),
+          })
+        }
+        return jsonResponse(404, null)
+      },
+      <OwnerTransferRequestsPage
+        request="transfer-1"
+        onOpenOrganization={(tenant) => {
+          opened.push(tenant)
+        }}
+      />,
+    )
+
+    const group = await screen.findByRole('group', { name: 'acme-inc' })
+    const open = within(group).getByRole('button', {
+      name: zhCN.transferRequests.openOrganization,
+    })
+    expect(open.closest('[data-action-row]')).not.toBeNull()
+    await userEvent.setup().click(open)
+    expect(opened).toEqual(['acme-inc'])
+  })
+
   it('confirms a pending request and re-reads the list, the detail and the profile', async () => {
     const user = userEvent.setup()
     let status = 'pending'
@@ -167,7 +445,9 @@ describe('OwnerTransferRequestsPage', () => {
       ),
     ).toBeInTheDocument()
     await waitFor(() =>
-      expect(screen.getByText(zhCN.transferRequests.terminal)).toBeInTheDocument(),
+      expect(
+        screen.getByText(zhCN.transferRequests.detailState.confirmed),
+      ).toBeInTheDocument(),
     )
     expect(screen.getByText(zhCN.transferRequests.statusValues.confirmed)).toBeInTheDocument()
     for (const path of paths(rig.calls)) {
@@ -198,6 +478,10 @@ describe('OwnerTransferRequestsPage', () => {
     )
 
     await screen.findByRole('heading', { name: 'acme-inc' })
+    const group = screen.getByRole('group', { name: 'acme-inc' })
+    expect(
+      within(group).getByText(zhCN.transferRequests.detailState.pending),
+    ).toBeInTheDocument()
     await user.click(
       screen.getByRole('button', { name: zhCN.transferRequests.decline }),
     )
@@ -224,6 +508,13 @@ describe('OwnerTransferRequestsPage', () => {
     await waitFor(() =>
       expect(screen.getByText(zhCN.transferRequests.statusValues.declined)).toBeInTheDocument(),
     )
+    expect(
+      within(group).getByText(zhCN.transferRequests.detailState.declined),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(zhCN.transferRequests.detailState.pending),
+    ).toBeNull()
+    expect(screen.queryByText(RETIRED_TERMINAL)).toBeNull()
   })
 
   it('re-reads the detail after a conflict and names the expiry', async () => {
@@ -316,7 +607,7 @@ describe('OwnerTransferRequestsPage', () => {
     expect(declineButton).toHaveFocus()
 
     held.resolve(new Response(null, { status: 204 }))
-    await screen.findByText(zhCN.transferRequests.terminal)
+    await screen.findByText(zhCN.transferRequests.detailState.confirmed)
 
     await waitFor(() => {
       expect(
@@ -388,7 +679,7 @@ describe('OwnerTransferRequestsPage', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
 
     held.resolve(new Response(null, { status: 204 }))
-    await screen.findByText(zhCN.transferRequests.terminal)
+    await screen.findByText(zhCN.transferRequests.detailState.declined)
     await waitFor(() => {
       expect(
         screen.getByRole('group', { name: 'acme-inc' }),
@@ -430,13 +721,13 @@ describe('OwnerTransferRequestsPage', () => {
     await confirmTwice(user, zhCN.transferRequests.confirm)
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
-    const back = screen.getByRole('link', {
-      name: zhCN.transferRequests.back,
-    })
+    const back = within(
+      screen.getByRole('navigation', { name: BREADCRUMB_NAV_LABEL }),
+    ).getByRole('link', { name: zhCN.transferRequests.title })
     back.focus()
 
     held.resolve(new Response(null, { status: 204 }))
-    await screen.findByText(zhCN.transferRequests.terminal)
+    await screen.findByText(zhCN.transferRequests.detailState.confirmed)
 
     expect(back, describeActive()).toHaveFocus()
     expect(screen.getByRole('group', { name: 'acme-inc' })).not.toHaveFocus()
@@ -507,7 +798,7 @@ describe('OwnerTransferRequestsPage', () => {
         jsonResponse(200, { request: requestFixture({ status: 'confirmed' }) }),
       )
     })
-    await screen.findByText(zhCN.transferRequests.terminal)
+    await screen.findByText(zhCN.transferRequests.detailState.confirmed)
   })
 
   it('does not land focus from a decision that settled without removing the request', async () => {
@@ -544,7 +835,7 @@ describe('OwnerTransferRequestsPage', () => {
     await act(async () => {
       await queryClient.invalidateQueries()
     })
-    await screen.findByText(zhCN.transferRequests.terminal)
+    await screen.findByText(zhCN.transferRequests.detailState.expired)
 
     expect(
       screen.getByRole('group', { name: 'acme-inc' }),

@@ -262,6 +262,70 @@ describe('TenantProfilePage ownership controls in Chromium', () => {
   }
 })
 
+describe('TenantProfilePage pending transfer line in Chromium', () => {
+  const PENDING: AdminTenantTransfer = {
+    id: 'transfer-1',
+    target_display_name: 'Bob Stone',
+    target_username: 'bob',
+    requested_at: '2026-10-20T08:30:00Z',
+    expires_at: '2026-10-27T08:30:00Z',
+    status: 'pending',
+  }
+
+  for (const width of [390, 1512]) {
+    it(`draws the pending request as a borderless line on the controls' edge at ${width}px`, async () => {
+      await page.viewport(width, VIEWPORT_HEIGHT)
+      renderPage({
+        owner: true,
+        backend: {
+          getPendingOrganizationOwner: () => Promise.resolve(PENDING),
+        },
+      })
+      await ready()
+
+      const label = await screen.findByText(
+        enUS.tenantProfile.ownership.pending.title,
+      )
+      const line = label.parentElement!.closest<HTMLElement>(
+        '[role="group"], section',
+      )!
+      const style = getComputedStyle(line)
+      for (const borderWidth of [
+        style.borderTopWidth,
+        style.borderRightWidth,
+        style.borderBottomWidth,
+        style.borderLeftWidth,
+      ]) {
+        expect(borderWidth, 'the pending line draws a border').toBe('0px')
+      }
+      const transfer = screen.getByRole('button', {
+        name: enUS.tenantProfile.ownership.transfer.button,
+      })
+      const controlsLeft = transfer.getBoundingClientRect().left
+      expect(
+        Math.abs(line.getBoundingClientRect().left - controlsLeft),
+        'the pending line starts off the controls\' left edge',
+      ).toBeLessThanOrEqual(0.5)
+      expect(
+        Math.abs(label.getBoundingClientRect().left - controlsLeft),
+        'the pending line\'s label starts off the controls\' left edge',
+      ).toBeLessThanOrEqual(0.5)
+      expect(line).toHaveAttribute('role', 'group')
+      expect(line).toHaveAccessibleName(
+        enUS.tenantProfile.ownership.pending.title,
+      )
+      expect(
+        within(line).getByRole('button', {
+          name: enUS.tenantProfile.ownership.pending.cancel,
+        }),
+      ).toBeInTheDocument()
+      expectInsideBox(
+        screen.getByRole('region', { name: enUS.tenantProfile.ownership.title }),
+      )
+    })
+  }
+})
+
 describe('TenantProfilePage ownership focus in Chromium', () => {
   it('lands focus on the ownership heading when a cancelled request withdraws its panel', async () => {
     await page.viewport(1200, VIEWPORT_HEIGHT)
@@ -302,7 +366,9 @@ describe('TenantProfilePage ownership focus in Chromium', () => {
 
     await waitFor(() =>
       expect(
-        screen.queryByText(enUS.tenantProfile.ownership.pending.title),
+        screen.queryByRole('group', {
+          name: enUS.tenantProfile.ownership.pending.title,
+        }),
       ).toBeNull(),
     )
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())

@@ -495,11 +495,11 @@
         "noMatches": "No active member matches this search.",
         "confirmLabel": "Send request",
         "targetRequired": "Choose the new owner first.",
-        "requested": "A transfer request was sent to {{account}}. Ownership changes when they confirm."
+        "pendingReason": "A transfer request is already pending; cancel it to make a new one.",
+        "requested": "A transfer request was sent to {{account}}."
       },
       "pending": {
         "title": "Pending transfer request",
-        "description": "Ownership changes only after the member confirms. You remain the owner until then.",
         "target": "Target: {{target}}",
         "requested": "Requested: {{requested}}",
         "expires": "Expires: {{expires}}",

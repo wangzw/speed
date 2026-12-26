@@ -695,9 +695,10 @@ plain member, who usually cannot read the organization's profile, can
 still open the page and decide.
 
 `request` selects the detail view; absent or empty renders the list. The
-host supplies the detail address (`requestHref`), the way back
-(`listHref`) and, optionally, what "open the organization" means
-(`onOpenOrganization`). Confirming is the only action that changes
+host supplies the detail address (`requestHref`), the list address
+(`listHref`), which the detail view's breadcrumb links back to, and,
+optionally, what "open the organization" means (`onOpenOrganization`).
+Confirming is the only action that changes
 ownership, so it takes the danger double confirmation; declining is
 harmless and takes the single-step one. A conflict re-reads the request so
 the page can name expiry or a finished request.

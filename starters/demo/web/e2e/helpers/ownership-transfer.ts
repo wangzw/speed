@@ -70,7 +70,7 @@ export async function requestOwnerTransfer(
     ),
   ).toBeVisible()
   await expect(
-    ownershipSection(page).getByRole('region', {
+    ownershipSection(page).getByRole('group', {
       name: copy('adminUi', 'tenantProfile.ownership.pending.title'),
       exact: true,
     }),

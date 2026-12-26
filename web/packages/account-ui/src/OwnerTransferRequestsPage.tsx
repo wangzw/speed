@@ -8,8 +8,8 @@ import type { ReactElement } from 'react'
 import { formatInstant } from '@speed/i18n'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
-import Card from '@mui/material/Card'
 import Chip from '@mui/material/Chip'
+import Divider from '@mui/material/Divider'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
 import { useQueryClient } from '@tanstack/react-query'
@@ -27,6 +27,7 @@ import type { MyTransferView } from '@speed/api-sdk'
 import { tenantQueryKey } from '@speed/auth-core'
 import {
   ActionButton,
+  ActionRow,
   ConfirmDialog,
   errorCodeOf,
   httpStatusOf,
@@ -52,7 +53,7 @@ export interface OwnerTransferRequestsPageProps {
   readonly requestHref?: (id: string) => string
   /** The host's action for a row the list cannot link itself. */
   readonly onOpenRequest?: (id: string) => void
-  /** The address of the list, for the detail view's way back. */
+  /** The address of the list; the detail view's breadcrumb links back to it. */
   readonly listHref?: string
   /** The host's action to open an organization the caller now owns. */
   readonly onOpenOrganization?: (tenant: string) => void | Promise<unknown>
@@ -82,6 +83,31 @@ function statusLabel(
     default:
       return status
   }
+}
+
+function stateDescription(
+  t: ReturnType<typeof useAccountUiTranslation>['t'],
+  status: MyTransferView['status'],
+): string | undefined {
+  switch (status) {
+    case 'pending':
+      return t('transferRequests.detailState.pending')
+    case 'confirmed':
+      return t('transferRequests.detailState.confirmed')
+    case 'declined':
+      return t('transferRequests.detailState.declined')
+    case 'cancelled':
+      return t('transferRequests.detailState.cancelled')
+    case 'expired':
+      return t('transferRequests.detailState.expired')
+    default:
+      return undefined
+  }
+}
+
+/** The name every place that names the request's organization shows. */
+function organizationName(request: MyTransferView): string {
+  return request.tenant
 }
 
 function displayInstant(
@@ -121,57 +147,81 @@ export function OwnerTransferRequestsPage({
     : list.isPending && list.data === undefined
   const error = showDetail ? detailOptions.error : list.error
   const refetch = showDetail ? detailOptions.refetch : list.refetch
+  const settledRequest = showDetail ? detailOptions.data?.request : undefined
+  const listTitle = t('transferRequests.title')
+  const breadcrumbs =
+    showDetail && listHref !== undefined
+      ? [
+          { label: listTitle, href: listHref },
+          ...(settledRequest !== undefined
+            ? [{ label: organizationName(settledRequest) }]
+            : []),
+        ]
+      : undefined
+
+  const section = (headingLevel: 'h2' | 'h3') => (
+    <AccountAsyncSection
+      pending={pending}
+      payload={payload}
+      empty={!showDetail && (list.data?.requests?.length ?? 0) === 0}
+      loading={
+        <Typography variant="body2" role="status">
+          {t('transferRequests.loading')}
+        </Typography>
+      }
+      errorState={{
+        title: t('transferRequests.error.title'),
+        description: t('transferRequests.error.description'),
+        retryLabel: t('transferRequests.retry'),
+        onRetry: () => {
+          void refetch()
+        },
+      }}
+      emptyState={{
+        title: t('transferRequests.emptyTitle'),
+        description: t('transferRequests.empty'),
+      }}
+      headingLevel={headingLevel}
+      error={error}
+      refreshing={
+        (showDetail ? detailOptions.isFetching : list.isFetching) &&
+        payload !== undefined
+      }
+    >
+      {() =>
+        showDetail ? (
+          <RequestDetail
+            request={settledRequest}
+            onOpenOrganization={onOpenOrganization}
+          />
+        ) : (
+          <RequestList
+            requests={list.data?.requests ?? []}
+            requestHref={requestHref}
+            onOpenRequest={onOpenRequest}
+          />
+        )
+      }
+    </AccountAsyncSection>
+  )
 
   return (
     <PageLayout
-      title={t('transferRequests.title')}
-      description={t('transferRequests.description')}
+      title={
+        settledRequest !== undefined
+          ? organizationName(settledRequest)
+          : listTitle
+      }
+      description={showDetail ? undefined : t('transferRequests.description')}
+      breadcrumbs={breadcrumbs}
     >
-      <AccountAsyncSection
-        pending={pending}
-        payload={payload}
-        empty={
-          !showDetail && (list.data?.requests?.length ?? 0) === 0
-        }
-        loading={
-          <Typography variant="body2" role="status">
-            {t('transferRequests.loading')}
-          </Typography>
-        }
-        errorState={{
-          title: t('transferRequests.error.title'),
-          description: t('transferRequests.error.description'),
-          retryLabel: t('transferRequests.retry'),
-          onRetry: () => {
-            void refetch()
-          },
-        }}
-        emptyState={{
-          title: t('transferRequests.emptyTitle'),
-          description: t('transferRequests.empty'),
-        }}
-        error={error}
-        refreshing={
-          (showDetail ? detailOptions.isFetching : list.isFetching) &&
-          payload !== undefined
-        }
-      >
-        {() =>
-          showDetail ? (
-            <RequestDetail
-              request={detailOptions.data?.request}
-              listHref={listHref}
-              onOpenOrganization={onOpenOrganization}
-            />
-          ) : (
-            <RequestList
-              requests={list.data?.requests ?? []}
-              requestHref={requestHref}
-              onOpenRequest={onOpenRequest}
-            />
-          )
-        }
-      </AccountAsyncSection>
+      {showDetail ? (
+        <SectionCard>{section('h2')}</SectionCard>
+      ) : (
+        <SectionCard title={t('transferRequests.pendingTitle')}>
+          {section('h3')}
+        </SectionCard>
+      )}
     </PageLayout>
   )
 }
@@ -214,74 +264,59 @@ function RequestList({
   const { t, i18n } = useAccountUiTranslation()
   const timeZone = useAccountTimeZone()
   return (
-    <SectionCard
-      title={t('transferRequests.pendingTitle')}
-      description={t('transferRequests.pendingDescription')}
-    >
-      <Stack component="ul" spacing={1.5} sx={{ listStyle: 'none', m: 0, p: 0 }}>
-        {requests.map((request) => {
-          const href = requestHref?.(request.id)
-          return (
-            <Card
-              component="li"
-              variant="outlined"
-              key={request.id}
-              sx={{ p: 2 }}
+    <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0 }}>
+      {requests.map((request, index) => {
+        const href = requestHref?.(request.id)
+        return (
+          <Box component="li" key={request.id}>
+            {index > 0 ? <Divider sx={{ my: 2 }} /> : null}
+            <Box
+              sx={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'flex-end',
+                columnGap: 2,
+                rowGap: 1,
+              }}
             >
-              <Box
-                sx={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  alignItems: 'flex-start',
-                  columnGap: 2,
-                  rowGap: 1,
-                }}
-              >
-                <Box sx={{ flex: '1 1 20rem', minWidth: 0 }}>
-                  <Typography variant="subtitle1" component="h2">
-                    {request.tenant}
-                  </Typography>
-                  <RequestFacts
-                    request={request}
-                    language={i18n.language}
-                    timeZone={timeZone}
-                  />
-                </Box>
-                {href !== undefined ? (
-                  <Button
-                    component="a"
-                    href={href}
-                    size="small"
-                    variant="outlined"
-                  >
-                    {t('transferRequests.open')}
-                  </Button>
-                ) : onOpenRequest !== undefined ? (
-                  <Button
-                    type="button"
-                    size="small"
-                    variant="outlined"
-                    onClick={() => onOpenRequest(request.id)}
-                  >
-                    {t('transferRequests.open')}
-                  </Button>
-                ) : null}
+              <Box sx={{ flex: '1 1 20rem', minWidth: 0 }}>
+                <Typography variant="subtitle1" component="h3">
+                  {organizationName(request)}
+                </Typography>
+                <RequestFacts
+                  request={request}
+                  language={i18n.language}
+                  timeZone={timeZone}
+                />
               </Box>
-            </Card>
-          )
-        })}
-      </Stack>
-    </SectionCard>
+              {href !== undefined ? (
+                <Button component="a" href={href} size="small" variant="text">
+                  {t('transferRequests.open')}
+                </Button>
+              ) : onOpenRequest !== undefined ? (
+                <Button
+                  type="button"
+                  size="small"
+                  variant="text"
+                  onClick={() => onOpenRequest(request.id)}
+                >
+                  {t('transferRequests.open')}
+                </Button>
+              ) : null}
+            </Box>
+          </Box>
+        )
+      })}
+    </Box>
   )
 }
 
 function RequestDetail({
   request,
-  listHref,
   onOpenOrganization,
 }: {
   readonly request: MyTransferView | undefined
-  readonly listHref?: string
   readonly onOpenOrganization?: (tenant: string) => void | Promise<unknown>
 }): ReactElement | null {
   const { t, i18n } = useAccountUiTranslation()
@@ -332,6 +367,9 @@ function RequestDetail({
   if (request === undefined) {
     return null
   }
+
+  const name = organizationName(request)
+  const description = stateDescription(t, request.status)
 
   const resolve = (code: string): string => {
     switch (code) {
@@ -404,7 +442,7 @@ function RequestDetail({
           throw await requestFailure(error)
         }
         await invalidate(request.tenant)
-        return t('transferRequests.confirmed', { tenant: request.tenant })
+        return t('transferRequests.confirmed', { tenant: name })
       })
       .finally(() => setPendingAction(null))
   }
@@ -420,7 +458,7 @@ function RequestDetail({
           throw await requestFailure(error)
         }
         await invalidate(request.tenant)
-        return t('transferRequests.declined', { tenant: request.tenant })
+        return t('transferRequests.declined', { tenant: name })
       })
       .finally(() => setPendingAction(null))
   }
@@ -430,22 +468,14 @@ function RequestDetail({
   const declining = pendingAction === 'decline'
 
   return (
-    <SectionCard
-      title={request.tenant}
-      description={t('transferRequests.detailDescription')}
-    >
+    <>
       <Box
         // Focusable by script without joining the Tab order.
         ref={cardRegion}
         role="group"
-        aria-label={request.tenant}
+        aria-label={name}
         tabIndex={-1}
       >
-        {listHref !== undefined ? (
-          <Button component="a" href={listHref} size="small" sx={{ mb: 2 }}>
-            {t('transferRequests.back')}
-          </Button>
-        ) : null}
         <Stack spacing={1}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
             <Typography variant="body2">
@@ -459,11 +489,24 @@ function RequestDetail({
             timeZone={timeZone}
           />
         </Stack>
+        {description !== undefined ? (
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
+            {description}
+          </Typography>
+        ) : null}
         {pending ? (
-          <Box
-            ref={actionGroup}
-            sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, mt: 2 }}
-          >
+          <ActionRow ref={actionGroup} sx={{ mt: 2 }}>
+            <ActionButton
+              type="button"
+              busy={declining}
+              unavailable={confirming}
+              onClick={() => {
+                feedback.reset()
+                setDeclineOpen(true)
+              }}
+            >
+              {t('transferRequests.decline')}
+            </ActionButton>
             <ActionButton
               type="button"
               emphasis="primary"
@@ -476,38 +519,21 @@ function RequestDetail({
             >
               {t('transferRequests.confirm')}
             </ActionButton>
+          </ActionRow>
+        ) : request.status === 'confirmed' &&
+          onOpenOrganization !== undefined ? (
+          <ActionRow sx={{ mt: 2 }}>
             <ActionButton
               type="button"
-              busy={declining}
-              unavailable={confirming}
+              emphasis="primary"
               onClick={() => {
-                feedback.reset()
-                setDeclineOpen(true)
+                void onOpenOrganization(request.tenant)
               }}
             >
-              {t('transferRequests.decline')}
+              {t('transferRequests.openOrganization')}
             </ActionButton>
-          </Box>
-        ) : (
-          <>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
-              {t('transferRequests.terminal')}
-            </Typography>
-            {request.status === 'confirmed' &&
-            onOpenOrganization !== undefined ? (
-              <Button
-                type="button"
-                variant="outlined"
-                sx={{ mt: 1.5 }}
-                onClick={() => {
-                  void onOpenOrganization(request.tenant)
-                }}
-              >
-                {t('transferRequests.openOrganization')}
-              </Button>
-            ) : null}
-          </>
-        )}
+          </ActionRow>
+        ) : null}
         <SharedWriteFeedbackRegion
           outcome={feedback.outcome}
           resolve={(code) =>
@@ -523,9 +549,9 @@ function RequestDetail({
         open={confirmOpen}
         variant="danger"
         doubleConfirm
-        title={t('transferRequests.confirmTitle', { tenant: request.tenant })}
+        title={t('transferRequests.confirmTitle', { tenant: name })}
         message={t('transferRequests.confirmMessage', {
-          tenant: request.tenant,
+          tenant: name,
         })}
         confirmLabel={t('transferRequests.confirm')}
         cancelLabel={t('transferRequests.cancel')}
@@ -538,9 +564,9 @@ function RequestDetail({
       />
       <ConfirmDialog
         open={declineOpen}
-        title={t('transferRequests.declineTitle', { tenant: request.tenant })}
+        title={t('transferRequests.declineTitle', { tenant: name })}
         message={t('transferRequests.declineMessage', {
-          tenant: request.tenant,
+          tenant: name,
         })}
         confirmLabel={t('transferRequests.decline')}
         cancelLabel={t('transferRequests.cancel')}
@@ -551,7 +577,7 @@ function RequestDetail({
           runDecline()
         }}
       />
-    </SectionCard>
+    </>
   )
 }
 
