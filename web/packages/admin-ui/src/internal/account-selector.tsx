@@ -117,6 +117,8 @@ export interface AccountSelectorProps {
   readonly accountKind?: AdminAccount['kind']
   /** When set, every account search carries this status filter. */
   readonly accountStatus?: 'active' | 'disabled'
+  /** Whether the picker is read-only while a write is in flight. */
+  readonly readOnly?: boolean
 }
 
 export function AccountSelector({
@@ -127,6 +129,7 @@ export function AccountSelector({
   fullWidth = false,
   accountKind,
   accountStatus,
+  readOnly = false,
 }: AccountSelectorProps) {
   const { t } = useAdminUiTranslation()
   const [input, setInput] = useState('')
@@ -177,6 +180,7 @@ export function AccountSelector({
       <Autocomplete<AdminAccount>
         size="small"
         value={value}
+        readOnly={readOnly}
         disabled={disabled}
         onChange={(_event, next) => onChange(next)}
         inputValue={input}
@@ -206,6 +210,7 @@ export function AccountSelector({
               ...params.slotProps,
               input: {
                 ...params.slotProps.input,
+                readOnly,
                 endAdornment: (
                   <>
                     {searching ? (

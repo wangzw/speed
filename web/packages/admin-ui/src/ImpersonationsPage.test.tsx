@@ -25,39 +25,27 @@ import {
   tenantFixture,
   type AdminBackend,
 } from '../test-utils/operations.js'
+import {
+  START_ACCOUNTS,
+  START_REASON,
+  TENANT,
+  byIdentifier,
+  byName,
+  byNameAndIdentifier,
+  chooseStartTtl,
+  fill,
+  fillStartReason,
+  idleCallerSession,
+  pickStartAccount,
+  pickTenant,
+  settleIdentity,
+} from '../test-utils/impersonations-page.js'
 import { expectNoAxeViolations } from '../test-utils/axe.js'
 import { createStepUpSession } from '../test-utils/session.js'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
 import enUS from './locales/en-US.json' with { type: 'json' }
 
-const TENANT = tenantFixture({ name: 'acme', display_name: 'Acme', status: 'active' })
-
 const END_REASON_LABELS = { revoked: 'end-reason-revoked' } as const
-
-function fill(
-  template: string,
-  values: Readonly<Record<string, string>>,
-): string {
-  return Object.entries(values).reduce(
-    (text, [name, value]) => text.replace(`{{${name}}}`, value),
-    template,
-  )
-}
-
-function byName(name: string): string {
-  return fill(zhCN.common.accountReference.name, { name })
-}
-
-function byIdentifier(identifier: string): string {
-  return fill(zhCN.common.accountReference.identifier, { identifier })
-}
-
-function byNameAndIdentifier(name: string, identifier: string): string {
-  return fill(zhCN.common.accountReference.nameWithIdentifier, {
-    name,
-    identifier,
-  })
-}
 
 function targetLine(name: string): string {
   return `${zhCN.impersonations.current.target}${name}`
@@ -120,17 +108,6 @@ function makeCallerSessionBackend() {
   }
 }
 
-const idleCallerSession: RequestFn = <T,>(
-  _path: string,
-  options?: RequestOptions,
-) => {
-  const method = options?.method ?? 'GET'
-  if (_path === '/api/v1/auth/impersonation' && method === 'GET') {
-    return Promise.reject({ status: 404, code: 'client.http.404' })
-  }
-  return Promise.resolve(undefined as T)
-}
-
 function record(overrides: Partial<AdminImpersonation> = {}): AdminImpersonation {
   return {
     id: 'imp-1',
@@ -143,11 +120,6 @@ function record(overrides: Partial<AdminImpersonation> = {}): AdminImpersonation
     ended_at: null,
     ...overrides,
   }
-}
-
-async function pickTenant(user: ReturnType<typeof userEvent.setup>): Promise<void> {
-  await user.click(screen.getByLabelText(zhCN.common.tenant))
-  await user.click(await screen.findByRole('option', { name: 'Acme' }))
 }
 
 function deferred<T>() {
@@ -179,46 +151,6 @@ const ACCOUNT_NAMES: Record<string, string> = {
   'acc-1': 'Target One',
   'acc-7': 'Target Seven',
   'acc-9': 'Target Nine',
-}
-
-const START_ACCOUNTS: readonly AdminAccount[] = [
-  accountFixture({
-    id: 'acc-1',
-    display_name: 'Target One',
-    identifiers: [
-      { kind: 'username', value: 'target-one', proven: false, sign_in: true, contact: false, default_contact: false },
-    ],
-  }),
-  accountFixture({
-    id: 'acc-9',
-    display_name: 'Target Nine',
-    identifiers: [
-      { kind: 'username', value: 'target-nine', proven: false, sign_in: true, contact: false, default_contact: false },
-    ],
-  }),
-]
-
-async function pickStartAccount(
-  user: ReturnType<typeof userEvent.setup>,
-  id: string,
-): Promise<void> {
-  const account = START_ACCOUNTS.find((row) => row.id === id)
-  if (account === undefined) {
-    throw new Error(`no start account ${id}`)
-  }
-  const label = screen.getByRole('combobox', {
-    name: zhCN.impersonations.start.accountLabel,
-  })
-  await user.click(label)
-  await user.type(label, account.display_name)
-  await user.click(
-    await screen.findByRole('option', {
-      name: `${account.display_name} (${
-        account.identifiers.find((identifier) => identifier.kind === 'username')
-          ?.value ?? ''
-      })`,
-    }),
-  )
 }
 
 function withPage(
@@ -710,18 +642,6 @@ describe('ImpersonationsPage', () => {
       )
   }
 
-  async function settleIdentity(
-    getAccount: ReturnType<typeof vi.fn>,
-    account: string,
-  ): Promise<void> {
-    await waitForCondition(() =>
-      expect(getAccount).toHaveBeenCalledWith({ id: account }),
-    )
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0))
-    })
-  }
-
   async function driveStartedNotice(
     user: ReturnType<typeof userEvent.setup>,
     displayName: string,
@@ -738,6 +658,7 @@ describe('ImpersonationsPage', () => {
     await pickTenant(user)
     await pickStartAccount(user, 'acc-1')
     await settleIdentity(getAccount, 'acc-1')
+    await fillStartReason(user)
     await user.click(
       screen.getByRole('button', { name: zhCN.impersonations.start.submit }),
     )
@@ -1230,11 +1151,8 @@ describe('ImpersonationsPage', () => {
     await screen.findByText(zhCN.impersonations.current.none)
     await pickTenant(user)
     await pickStartAccount(user, 'acc-9')
-    await user.type(screen.getByLabelText(zhCN.impersonations.start.reasonLabel), 'investigate ticket')
-    await user.type(
-      screen.getByLabelText(zhCN.impersonations.start.ttlLabel),
-      '3600',
-    )
+    await fillStartReason(user)
+    await chooseStartTtl(user, 'm30')
     await user.click(screen.getByRole('button', { name: zhCN.impersonations.start.submit }))
 
     await waitForCondition(() => {
@@ -1242,8 +1160,8 @@ describe('ImpersonationsPage', () => {
         {
           account: 'acc-9',
           tenant: 'acme',
-          reason: 'investigate ticket',
-          ttl_seconds: 3600,
+          reason: START_REASON,
+          ttl_seconds: 1800,
         },
       ])
     })
@@ -1253,7 +1171,7 @@ describe('ImpersonationsPage', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('sends the selected tenant and omits the other optional fields when they are blank', async () => {
+  it('requires a reason and sends no request when it is blank', async () => {
     const backend = makeCallerSessionBackend()
     bindRequestFn(backend.fn)
     const user = userEvent.setup()
@@ -1264,9 +1182,13 @@ describe('ImpersonationsPage', () => {
     await pickStartAccount(user, 'acc-9')
     await user.click(screen.getByRole('button', { name: zhCN.impersonations.start.submit }))
 
-    await waitForCondition(() => {
-      expect(backend.started).toEqual([{ account: 'acc-9', tenant: 'acme' }])
+    expect(
+      await screen.findByText(zhCN.impersonations.start.reasonRequired),
+    ).toBeInTheDocument()
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
     })
+    expect(backend.started).toEqual([])
   })
 
   it('reports a settled start to the host without waiting for it', async () => {
@@ -1284,6 +1206,7 @@ describe('ImpersonationsPage', () => {
     await screen.findByText(zhCN.impersonations.current.none)
     await pickTenant(user)
     await pickStartAccount(user, 'acc-1')
+    await fillStartReason(user)
     await user.click(screen.getByRole('button', { name: zhCN.impersonations.start.submit }))
 
     await waitForCondition(() => expect(onChange).toHaveBeenCalledWith('started'))
@@ -1308,6 +1231,7 @@ describe('ImpersonationsPage', () => {
     await screen.findByText(zhCN.impersonations.current.none)
     await pickTenant(user)
     await pickStartAccount(user, 'acc-1')
+    await fillStartReason(user)
     await user.click(screen.getByRole('button', { name: zhCN.impersonations.start.submit }))
 
     await waitForCondition(() => expect(onChange).toHaveBeenCalledWith('started'))
@@ -1454,6 +1378,7 @@ describe('ImpersonationsPage', () => {
         )
       })
       await pickStartAccount(user, 'acc-9')
+      await fillStartReason(user)
       await user.click(
         screen.getByRole('button', { name: zhCN.impersonations.start.submit }),
       )
@@ -1591,6 +1516,7 @@ describe('ImpersonationsPage', () => {
     await screen.findByText(zhCN.impersonations.current.none)
     await pickTenant(user)
     await pickStartAccount(user, 'acc-9')
+    await fillStartReason(user)
     await user.click(screen.getByRole('button', { name: zhCN.impersonations.start.submit }))
     await waitForCondition(() =>
       expect(listImpersonations.mock.calls.length).toBeGreaterThan(1),
@@ -1659,6 +1585,7 @@ describe('ImpersonationsPage', () => {
     await screen.findByText(zhCN.impersonations.current.none)
     await pickTenant(user)
     await pickStartAccount(user, 'acc-9')
+    await fillStartReason(user)
     await user.click(screen.getByRole('button', { name: zhCN.impersonations.start.submit }))
 
     expect(
@@ -1666,7 +1593,11 @@ describe('ImpersonationsPage', () => {
     ).toBeInTheDocument()
     await waitForCondition(() => expect(posts).toHaveLength(2))
     expect(posts[1]).toEqual(posts[0])
-    expect(posts[0]).toEqual({ account: 'acc-9', tenant: 'acme' })
+    expect(posts[0]).toEqual({
+      account: 'acc-9',
+      tenant: 'acme',
+      reason: START_REASON,
+    })
   })
 
 
@@ -1701,6 +1632,7 @@ describe('ImpersonationsPage', () => {
     await screen.findByText(zhCN.impersonations.current.none)
     await pickTenant(user)
     await pickStartAccount(user, 'acc-1')
+    await fillStartReason(user)
     await user.click(screen.getByRole('button', { name: zhCN.impersonations.start.submit }))
 
     await waitForCondition(() => expect(starting).toHaveBeenCalledTimes(1))
@@ -1752,6 +1684,7 @@ describe('ImpersonationsPage', () => {
     await screen.findByText(zhCN.impersonations.current.none)
     await pickTenant(user)
     await pickStartAccount(user, 'acc-9')
+    await fillStartReason(user)
     await user.click(screen.getByRole('button', { name: zhCN.impersonations.start.submit }))
 
     expect(await screen.findByText(zhCN.errors.authn.forbidden)).toBeInTheDocument()
@@ -1817,6 +1750,7 @@ describe('ImpersonationsPage', () => {
     await screen.findByText(zhCN.impersonations.current.none)
     await pickTenant(user)
     await pickStartAccount(user, 'acc-9')
+    await fillStartReason(user)
     await user.click(screen.getByRole('button', { name: zhCN.impersonations.start.submit }))
 
     await waitForCondition(() => expect(starting).toHaveBeenCalledTimes(2))
@@ -1827,7 +1761,7 @@ describe('ImpersonationsPage', () => {
 
   describe('while the status read is re-read after settling as not impersonating', () => {
     const REASON = 'investigate ticket 4711'
-    const TTL = '900'
+    const TTL_OPTION = 'm15' as const
 
     afterEach(() => {
       onlineManager.setOnline(true)
@@ -1908,10 +1842,7 @@ describe('ImpersonationsPage', () => {
         screen.getByLabelText(zhCN.impersonations.start.reasonLabel),
         REASON,
       )
-      await user.type(
-        screen.getByLabelText(zhCN.impersonations.start.ttlLabel),
-        TTL,
-      )
+      await chooseStartTtl(user, TTL_OPTION)
       await flush()
       for (const settle of counts.rereads.splice(0)) {
         settle()
@@ -1930,8 +1861,11 @@ describe('ImpersonationsPage', () => {
         screen.getByLabelText(zhCN.impersonations.start.reasonLabel),
       ).toHaveValue(REASON)
       expect(
-        screen.getByLabelText(zhCN.impersonations.start.ttlLabel),
-      ).toHaveValue(TTL)
+        screen.getByRole('combobox', {
+          name: zhCN.impersonations.start.ttlLabel,
+          hidden: true,
+        }),
+      ).toHaveTextContent(zhCN.impersonations.start.ttlOption[TTL_OPTION])
     }
 
     async function flush(): Promise<void> {
@@ -2109,6 +2043,7 @@ describe('ImpersonationsPage', () => {
     await screen.findByText(zhCN.impersonations.current.none)
     await pickTenant(user)
     await pickStartAccount(user, 'acc-9')
+    await fillStartReason(user)
     await user.click(screen.getByRole('button', { name: zhCN.impersonations.start.submit }))
 
     const alert = await screen.findByRole('alert')
@@ -2150,6 +2085,7 @@ describe('ImpersonationsPage', () => {
     await user.click(
       await screen.findByRole('option', { name: 'Target Nine (target-nine)' }),
     )
+    await user.type(screen.getByLabelText('Reason'), 'investigate ticket')
     await user.click(screen.getByRole('button', { name: 'Start impersonation' }))
 
     const alert = await screen.findByRole('alert')
@@ -2281,6 +2217,7 @@ describe('ImpersonationsPage', () => {
       expect(await screen.findByText('Staff One')).toBeInTheDocument()
 
       await pickStartAccount(user, 'acc-9')
+      await fillStartReason(user)
       await user.click(screen.getByRole('button', { name: zhCN.impersonations.start.submit }))
       expect(await screen.findByText(RECORDS_UNAVAILABLE)).toBeInTheDocument()
 
@@ -2342,6 +2279,7 @@ describe('ImpersonationsPage', () => {
     await screen.findByText(zhCN.impersonations.current.none)
     await pickTenant(user)
     await pickStartAccount(user, 'acc-9')
+    await fillStartReason(user)
     await user.click(screen.getByRole('button', { name: zhCN.impersonations.start.submit }))
 
     expect(
