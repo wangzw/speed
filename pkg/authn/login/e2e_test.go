@@ -10,12 +10,17 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/pquerna/otp"
+	pquernaotp "github.com/pquerna/otp/totp"
 
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/account"
@@ -24,9 +29,12 @@ import (
 	"github.com/vislake/speed/pkg/authn/login"
 	"github.com/vislake/speed/pkg/authn/login/password"
 	"github.com/vislake/speed/pkg/authn/mfa"
+	"github.com/vislake/speed/pkg/authn/mfa/totp"
 	"github.com/vislake/speed/pkg/authn/mount"
 	"github.com/vislake/speed/pkg/authn/provisioning/provisioningtest"
 	"github.com/vislake/speed/pkg/authn/session"
+	pkgclock "github.com/vislake/speed/pkg/clock"
+	"github.com/vislake/speed/pkg/clock/clocktest"
 	"github.com/vislake/speed/pkg/config"
 	jsonformat "github.com/vislake/speed/pkg/config/format/json"
 	filesource "github.com/vislake/speed/pkg/config/source/file"
@@ -435,6 +443,208 @@ func TestPasswordLoginTwoStepsDeliversASessionCookie(t *testing.T) {
 		})
 		if after.status != http.StatusUnauthorized {
 			t.Errorf("GET /api/v1/auth/session with the revoked cookie answered %d, want 401: %s", after.status, after.body)
+		}
+	})
+}
+
+func manualClockModule(c pkgclock.Clock) core.Module {
+	return core.Module{
+		Name:     "test.clock",
+		Provides: []core.Provision{{Token: (*pkgclock.Clock)(nil)}},
+		New:      func(context.Context, *core.Registry) (any, error) { return c, nil },
+	}
+}
+
+func totpCodeAt(t *testing.T, secret string, at time.Time) string {
+	t.Helper()
+	code, err := pquernaotp.GenerateCodeCustom(secret, at.UTC(), pquernaotp.ValidateOpts{
+		Period: 30, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1,
+	})
+	if err != nil {
+		t.Fatalf("generating a TOTP code: %v", err)
+	}
+	return code
+}
+
+func totpSecretOf(t *testing.T, uri string) string {
+	t.Helper()
+	parsed, err := url.Parse(uri)
+	if err != nil {
+		t.Fatalf("parsing the enrollment URI %q: %v", uri, err)
+	}
+	secret := parsed.Query().Get("secret")
+	if secret == "" {
+		t.Fatalf("the enrollment URI carries no secret: %q", uri)
+	}
+	return secret
+}
+
+// TestAStepUpOverTheOnlyFactorUsedThisSessionReprovesThePasswordWithRealMFA holds that a session logged in with the password and the account's only TOTP factor, once past the recent window, completes a step-up by proving the password and that factor again, ending multi-factor at the completion time.
+func TestAStepUpOverTheOnlyFactorUsedThisSessionReprovesThePasswordWithRealMFA(t *testing.T) {
+	manual := clocktest.New(time.Date(2026, time.March, 14, 12, 0, 0, 0, time.UTC))
+	sections := map[string]any{
+		"db": map[string]any{"sqlite": map[string]any{
+			"dsn":            filepath.Join(t.TempDir(), "authn.db"),
+			"encryption-key": "login-e2e-tests-root-key-0123456789",
+		}},
+	}
+	assembleWithSections(t, []core.Module{manualClockModule(manual), totp.Module()}, sections, func(h *harness) {
+		h.createAccount("alice", "alice-password")
+		if done := h.loginFlow("alice", "alice-password"); done.status != http.StatusOK {
+			t.Fatalf("the first login answered %d: %s", done.status, done.body)
+		}
+
+		enrollStart := h.post("/api/v1/auth/flows/authenticated", map[string]any{
+			"purpose": "enroll", "input": map[string]string{"kind": "totp"},
+		})
+		if enrollStart.status != http.StatusOK {
+			t.Fatalf("starting the TOTP enrollment answered %d: %s", enrollStart.status, enrollStart.body)
+		}
+		enrollBody := enrollStart.json(t)
+		options, ok := enrollBody["next"].(map[string]any)["options"].(map[string]any)
+		if !ok {
+			t.Fatalf("the enrollment start carries no options: %s", enrollStart.body)
+		}
+		uri, _ := options["otpauth_uri"].(string)
+		secret := totpSecretOf(t, uri)
+		enrolled := h.post("/api/v1/auth/flows/answer", map[string]any{
+			"seq": enrollBody["seq"], "step": "enroll",
+			"input": map[string]string{"kind": "totp", "code": totpCodeAt(t, secret, manual.Now())},
+		})
+		if enrolled.status != http.StatusOK {
+			t.Fatalf("confirming the TOTP enrollment answered %d: %s", enrolled.status, enrolled.body)
+		}
+		doneEnroll := h.post("/api/v1/auth/flows/answer", map[string]any{
+			"seq": enrolled.json(t)["seq"], "step": "complete",
+		})
+		if doneEnroll.status != http.StatusOK {
+			t.Fatalf("completing the TOTP enrollment answered %d: %s", doneEnroll.status, doneEnroll.body)
+		}
+		if out := h.post("/api/v1/auth/logout", nil); out.status != http.StatusNoContent && out.status != http.StatusOK {
+			t.Fatalf("logging out answered %d: %s", out.status, out.body)
+		}
+
+		// Advance one TOTP step so the login code cannot be replayed from the enrollment window.
+		manual.Advance(30 * time.Second)
+		loginStart := h.post("/api/v1/auth/flows", map[string]any{
+			"method": "password",
+			"input":  map[string]string{"identifier": "alice", "password": "alice-password"},
+		})
+		if loginStart.status != http.StatusOK {
+			t.Fatalf("starting the login answered %d: %s", loginStart.status, loginStart.body)
+		}
+		loginBody := loginStart.json(t)
+		next, ok := loginBody["next"].(map[string]any)
+		if !ok || next["kind"] != "factor" {
+			t.Fatalf("the login offered next %v, want the TOTP factor", loginBody["next"])
+		}
+		loginFactors, _ := next["factors"].([]any)
+		if len(loginFactors) != 1 {
+			t.Fatalf("the login offered factors %v, want the account's TOTP factor", next["factors"])
+		}
+		loginFactorID, _ := loginFactors[0].(map[string]any)["id"].(string)
+		if loginFactorID == "" {
+			t.Fatalf("the login's offered factor carries no id: %v", loginFactors[0])
+		}
+		challenge := h.post("/api/v1/auth/flows/answer", map[string]any{
+			"seq": loginBody["seq"], "step": "factor", "input": map[string]string{"factor": loginFactorID},
+		})
+		if challenge.status != http.StatusOK {
+			t.Fatalf("challenging the TOTP factor answered %d: %s", challenge.status, challenge.body)
+		}
+		passed := h.post("/api/v1/auth/flows/answer", map[string]any{
+			"seq": challenge.json(t)["seq"], "step": "factor",
+			"input": map[string]string{"factor": loginFactorID, "code": totpCodeAt(t, secret, manual.Now())},
+		})
+		if passed.status != http.StatusOK {
+			t.Fatalf("passing the TOTP factor answered %d: %s", passed.status, passed.body)
+		}
+		loggedIn := h.post("/api/v1/auth/flows/answer", map[string]any{
+			"seq": passed.json(t)["seq"], "step": "complete",
+		})
+		if loggedIn.status != http.StatusOK {
+			t.Fatalf("completing the login answered %d: %s", loggedIn.status, loggedIn.body)
+		}
+
+		manual.Advance(11 * time.Minute)
+		start := h.post("/api/v1/auth/flows/authenticated", map[string]any{"purpose": "step-up"})
+		if start.status != http.StatusOK {
+			t.Fatalf("the step-up with only the session's factor answered %d, want 200: %s", start.status, start.body)
+		}
+		startBody := start.json(t)
+		if startBody["state"] != "first" {
+			t.Fatalf("the step-up state is %v, want first: the password is proved again", startBody["state"])
+		}
+		if kind := startBody["next"].(map[string]any)["kind"]; kind != "challenge" {
+			t.Fatalf("the step-up start answered next kind %v, want challenge", kind)
+		}
+		answered := h.post("/api/v1/auth/flows/answer", map[string]any{
+			"seq": startBody["seq"], "step": "answer",
+			"input": map[string]string{"identifier": "alice", "password": "alice-password"},
+		})
+		if answered.status != http.StatusOK {
+			t.Fatalf("answering the password answered %d: %s", answered.status, answered.body)
+		}
+		answeredBody := answered.json(t)
+		if answeredBody["state"] != "second" {
+			t.Fatalf("the step-up state after the password is %v, want second", answeredBody["state"])
+		}
+		next, ok = answeredBody["next"].(map[string]any)
+		if !ok || next["kind"] != "factor" {
+			t.Fatalf("the password answer offered next %v, want the factor", answeredBody["next"])
+		}
+		factors, _ := next["factors"].([]any)
+		if len(factors) != 1 {
+			t.Fatalf("the offered factors are %v, want the account's TOTP factor", next["factors"])
+		}
+		factorID, _ := factors[0].(map[string]any)["id"].(string)
+		if factorID == "" {
+			t.Fatalf("the offered factor carries no id: %v", factors[0])
+		}
+		stepUpChallenge := h.post("/api/v1/auth/flows/answer", map[string]any{
+			"seq": answeredBody["seq"], "step": "factor", "input": map[string]string{"factor": factorID},
+		})
+		if stepUpChallenge.status != http.StatusOK {
+			t.Fatalf("challenging the step-up factor answered %d: %s", stepUpChallenge.status, stepUpChallenge.body)
+		}
+		stepUpPassed := h.post("/api/v1/auth/flows/answer", map[string]any{
+			"seq": stepUpChallenge.json(t)["seq"], "step": "factor",
+			"input": map[string]string{"factor": factorID, "code": totpCodeAt(t, secret, manual.Now())},
+		})
+		if stepUpPassed.status != http.StatusOK {
+			t.Fatalf("passing the step-up factor answered %d: %s", stepUpPassed.status, stepUpPassed.body)
+		}
+		done := h.post("/api/v1/auth/flows/answer", map[string]any{
+			"seq": stepUpPassed.json(t)["seq"], "step": "complete",
+		})
+		if done.status != http.StatusOK {
+			t.Fatalf("completing the step-up answered %d: %s", done.status, done.body)
+		}
+
+		var status struct {
+			Authenticated bool       `json:"authenticated"`
+			Methods       []string   `json:"methods"`
+			Assurance     string     `json:"assurance"`
+			AuthTime      *time.Time `json:"auth_time"`
+		}
+		got := h.get("/api/v1/auth/session")
+		if got.status != http.StatusOK {
+			t.Fatalf("reading the session status answered %d: %s", got.status, got.body)
+		}
+		if err := json.Unmarshal([]byte(got.body), &status); err != nil {
+			t.Fatalf("decoding the session status %q: %v", got.body, err)
+		}
+		if !status.Authenticated {
+			t.Fatalf("the session status says not authenticated: %s", got.body)
+		}
+		if status.Assurance != "multi" {
+			t.Errorf("the session assurance is %q, want multi", status.Assurance)
+		}
+		if !slices.Contains(status.Methods, "pwd") || !slices.Contains(status.Methods, "otp") {
+			t.Errorf("the session methods are %v, want the password and the authenticator", status.Methods)
+		}
+		if status.AuthTime == nil || !status.AuthTime.Equal(manual.Now()) {
+			t.Errorf("the session auth_time is %v, want the completion time %v", status.AuthTime, manual.Now())
 		}
 	})
 }

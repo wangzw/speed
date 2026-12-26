@@ -233,6 +233,87 @@ func TestANoFactorStepUpThroughARedirectMethodLandsOnTheReturnTarget(t *testing.
 	}
 }
 
+func completeRedirectStepUp(t *testing.T, sessionProvider string, answer authn.Step) (*rig, int, string) {
+	t.Helper()
+	m := &redirectMethod{}
+	m.answer = func(authn.FlowState, authn.StepInput) (authn.Step, error) { return answer, nil }
+	r := newRigMethod(t, m)
+	r.loginAsAuthenticated("acct1", "sid")
+	r.allowWithPassword("acct1")
+	r.sessions.status.Provider = sessionProvider
+	r.mfa.assure = func(first authn.Proof, second *authn.Pass) authn.MFAResult {
+		if first.IDPAsserted {
+			return authn.MFAResult{Assurance: authn.AssuranceMulti, IDPAssured: true}
+		}
+		return authn.MFAResult{Assurance: authn.AssuranceSingle}
+	}
+
+	start := r.send(http.MethodPost, "/api/v1/auth/flows/authenticated",
+		`{"purpose":"step-up","method":"password","return_to":"/account/security"}`)
+	if start.Code != http.StatusOK {
+		t.Fatalf("POST flows/authenticated answered %d: %s", start.Code, start.Body.String())
+	}
+	cookie := flowCookie(t, start)
+	cb := r.send(http.MethodGet, "/api/v1/auth/callback/password", "", "Cookie", cookie)
+	if cb.Code != http.StatusSeeOther {
+		t.Fatalf("the step-up callback answered %d, want 303: %s", cb.Code, cb.Body.String())
+	}
+	current := r.send(http.MethodGet, "/api/v1/auth/flows/current", "", "Cookie", cookie)
+	if current.Code != http.StatusOK {
+		t.Fatalf("GET flows/current after the callback answered %d: %s", current.Code, current.Body.String())
+	}
+	seq := int(decode(t, current.Body.String())["seq"].(float64))
+	done := r.send(http.MethodPost, "/api/v1/auth/flows/answer",
+		`{"seq":`+itoa(seq)+`,"step":"complete"}`, "Cookie", cookie)
+	return r, done.Code, done.Body.String()
+}
+
+// TestANoFactorStepUpThroughARedirectMethodKeepsTheSessionsAssurance holds that a no-factor step-up through a redirect method keeps the session's assurance rather than taking the IdP declaration from the flow's proof.
+func TestANoFactorStepUpThroughARedirectMethodKeepsTheSessionsAssurance(t *testing.T) {
+	answer := authn.StepProven(authn.Proof{
+		Account:     "acct1",
+		Methods:     []authn.Method{authn.MethodPassword},
+		IDPAsserted: true,
+		Provider:    "corp",
+	})
+	r, code, body := completeRedirectStepUp(t, "corp", answer)
+	if code != http.StatusOK {
+		t.Fatalf("the step-up completion answered %d: %s", code, body)
+	}
+	if len(r.sessions.elevated) != 1 {
+		t.Fatalf("the step-up elevated %d sessions, want one", len(r.sessions.elevated))
+	}
+	if got := r.sessions.elevated[0].Assurance; got != authn.AssuranceSingle {
+		t.Errorf("the elevation is %v, want single-factor: the redirect proof's IdP declaration is not this session's", got)
+	}
+	if r.sessions.elevated[0].IDPAssured {
+		t.Error("the elevation carries IDPAssured, want it false")
+	}
+}
+
+// TestANoFactorStepUpThroughARedirectMethodCompletesWithoutASessionProvider holds that a session with no provider still completes a no-factor step-up through a redirect method whose proof carries an IdP declaration.
+func TestANoFactorStepUpThroughARedirectMethodCompletesWithoutASessionProvider(t *testing.T) {
+	answer := authn.StepProven(authn.Proof{
+		Account:     "acct1",
+		Methods:     []authn.Method{authn.MethodPassword},
+		IDPAsserted: true,
+		Provider:    "corp",
+	})
+	r, code, body := completeRedirectStepUp(t, "", answer)
+	if code != http.StatusOK {
+		t.Fatalf("the step-up completion of a session without a provider answered %d: %s", code, body)
+	}
+	if len(r.sessions.elevated) != 1 {
+		t.Fatalf("the step-up elevated %d sessions, want one", len(r.sessions.elevated))
+	}
+	if got := r.sessions.elevated[0].Assurance; got != authn.AssuranceSingle {
+		t.Errorf("the elevation is %v, want single-factor", got)
+	}
+	if r.sessions.elevated[0].IDPAssured {
+		t.Error("the elevation carries IDPAssured, want it false")
+	}
+}
+
 // TestACallbackWithNoReturnToLandsOnTheDefault holds that a flow with no return_to lands on the configured default-return-to.
 func TestACallbackWithNoReturnToLandsOnTheDefault(t *testing.T) {
 	m := &redirectMethod{}

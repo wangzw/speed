@@ -218,15 +218,23 @@ type fakeMFA struct {
 	enrollIDs       []authn.Identity
 	enrollFound     []bool
 	required        []requireCall
+	requiredProofs  []authn.Proof
+	assuredFirst    []authn.Proof
+	assuredSecond   []*authn.Pass
 	kinds           []authn.FactorKind
 	challenges      int
 	challengeStates []authn.FlowState
 	require         func() (authn.MFAOutcome, []authn.FactorRecord, error)
+	requireFirst    func(first authn.Proof) (authn.MFAOutcome, []authn.FactorRecord, error)
 	assure          func(first authn.Proof, second *authn.Pass) authn.MFAResult
 }
 
 func (m *fakeMFA) Require(_ context.Context, proof, requirement authn.AccountID, first authn.Proof) (authn.MFAOutcome, []authn.FactorRecord, error) {
 	m.required = append(m.required, requireCall{proof, requirement})
+	m.requiredProofs = append(m.requiredProofs, first)
+	if m.requireFirst != nil {
+		return m.requireFirst(first)
+	}
 	if m.require != nil {
 		return m.require()
 	}
@@ -242,6 +250,8 @@ func (m *fakeMFA) Factors(context.Context, authn.AccountID) ([]authn.FactorRecor
 }
 
 func (m *fakeMFA) Assurance(first authn.Proof, second *authn.Pass) authn.MFAResult {
+	m.assuredFirst = append(m.assuredFirst, first)
+	m.assuredSecond = append(m.assuredSecond, second)
 	if m.assure != nil {
 		return m.assure(first, second)
 	}
@@ -425,6 +435,9 @@ func (s *fakeSessions) StatusFresh(context.Context, authn.SessionID) (authn.Sess
 }
 
 func (s *fakeSessions) Elevate(_ context.Context, id authn.SessionID, e authn.Elevation) (authn.Issued, error) {
+	if e.IDPAssured && (e.Assurance != authn.AssuranceMulti || s.status.Provider == "") {
+		return authn.Issued{}, fmt.Errorf("%w: an IdP's multi-factor declaration needs the multi-factor level and a provider", authn.ErrInvalidArgument)
+	}
 	s.elevated = append(s.elevated, e)
 	s.elevatedFor = append(s.elevatedFor, id)
 	return authn.Issued{ID: id, Token: "tok-2", ExpiresAt: time.Now().Add(time.Hour)}, nil

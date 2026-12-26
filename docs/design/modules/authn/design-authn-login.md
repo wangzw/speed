@@ -637,6 +637,7 @@ cookie 的属性是 `Secure; HttpOnly; Path=/`（http 基址上不带 `Secure`�
 | `step-up`，账户没有因素 | `method` 已装配但与会话建立时的第一因素通道不符 | — | 拒绝，400 `bad-request` | 无附加要求 |
 | `step-up`，账户的因素都在本次会话认证后启用 | 带 `method` 且部署收下它 | 请求的 `method` | `first` | 无附加要求 |
 | `step-up`，账户的因素都在本次会话认证后启用 | 不带 `method`，或带的 `method` 部署没有收下；账户有口令 | `password` | `first` | 无附加要求 |
+| `step-up`，账户的因素都已用于本次会话的认证 | 不读 `method`；账户有口令且部署收下 `password` | `password` | `first` | 无附加要求 |
 | `step-up`，账户的因素都在本次会话认证后启用 | 不带 `method`，或带的 `method` 部署没有收下；账户没有口令 | — | 拒绝，401 `insufficient_user_authentication` | 无附加要求 |
 | `step-up`，请求显式命名 `password` 而账户没有口令可再证明 | `method` 为 `password` | — | 拒绝，400 `bad-request` | 无附加要求 |
 | `enroll` | `input.kind`；可选 `input.label` | 空；因素种类交给 `MFA.Enroll` | `enroll` | 账户安全类动作的要求 |
@@ -645,7 +646,7 @@ cookie 的属性是 `Secure; HttpOnly; Path=/`（http 基址上不带 `Secure`�
 
 **账户没有因素时的第一因素通道。** 这种 `step-up` 只重新证明会话建立时使用的第一因素通道（REQ-security-016）：口令会话只接受 `password`，短信会话只接受 `sms`，社交或企业登录建立的会话只接受重定向方式。请求命名的方法已装配但与会话的通道不符时，引擎在写记录与调用方法之前答 400 `bad-request`；命名的方法未装配时同答此码。
 
-`step-up` 的可用清单这样产生：引擎以会话的方式集构造只含 `Methods` 的 `Proof`，调 `MFA.Require(证明账户, 生效账户, Proof)` 取认证方式与会话方式不相交的启用因素，再按启用时刻分成两类（`FactorRecord.ActivatedAt`）：启用时刻早于会话 `AuthTime` 的因素可直接加强会话；启用时刻不早于它的因素是本次会话期间登记的因素，只有在账户再次证明一个第一因素之后才可加强会话。证明账户是发起者自己的账户，未代为操作时就是生效账户；结局按生效账户取定，清单取证明账户的因素。`Require` 的结局不是 `MFAFactor` 即生效账户没有因素，起始状态取 `first`；结局是 `MFAFactor` 且其中存在早于会话认证时刻的因素，起始状态取 `second`，清单是这类因素；结局是 `MFAFactor`、证明账户只有本次会话期间登记的因素时，请求带了部署收下的 `method`（显式命名 `password` 而账户没有口令可再证明时除外）的起始状态取 `first`、记录的 `method` 为该名，该第一因素证明后这些因素作为第二因素提供；请求没带 `method`、或带的是部署没有收下的名字时，账户有口令则起始状态取 `first`、记录的 `method` 为 `password`，没有口令则 401 `insufficient_user_authentication`，不写记录。清单为空在只有一种因素种类的装配里是常态：会话在登录时已答过该种类，没有不相交的因素可提供，所以这样的装配取到满足要求的 200 靠登录时完成第二因素，加强认证的入口留给种类多于一种的装配。
+`step-up` 的可用清单这样产生：引擎以会话的方式集构造只含 `Methods` 的 `Proof`，调 `MFA.Require(证明账户, 生效账户, Proof)` 取认证方式与会话方式不相交的启用因素，再按启用时刻分成两类（`FactorRecord.ActivatedAt`）：启用时刻早于会话 `AuthTime` 的因素可直接加强会话；启用时刻不早于它的因素是本次会话期间登记的因素，只有在账户再次证明一个第一因素之后才可加强会话。证明账户是发起者自己的账户，未代为操作时就是生效账户；结局按生效账户取定，清单取证明账户的因素。`Require` 的结局不是 `MFAFactor` 即生效账户没有因素，起始状态取 `first`；结局是 `MFAFactor` 且其中存在早于会话认证时刻的因素，起始状态取 `second`，清单是这类因素；结局是 `MFAFactor`、证明账户只有本次会话期间登记的因素时，请求带了部署收下的 `method`（显式命名 `password` 而账户没有口令可再证明时除外）的起始状态取 `first`、记录的 `method` 为该名，该第一因素证明后这些因素作为第二因素提供；请求没带 `method`、或带的是部署没有收下的名字时，账户有口令则起始状态取 `first`、记录的 `method` 为 `password`，没有口令则 401 `insufficient_user_authentication`，不写记录。不相交的清单为空在只有一种因素种类的装配里是常态：会话在登录时已答过该种类。这时账户有口令、部署收下 `password` 的，起始状态取 `first`、记录的 `method` 为 `password`，引擎以只含口令方式的 `Proof` 再调一次 `MFA.Require` 取候选，口令证明后这些因素作为第二因素提供，请求带的 `method` 不读；两步都通过，会话得到与一次完整登录相同的新鲜多因素。`exclude_factor` 去掉候选后为空时，按下文“删除因素时的排除”处理。账户没有口令、部署没有口令方法，或再调一次仍没有候选（账户的因素种类部署都不收）时，401 `insufficient_user_authentication`，不写记录，客户端给出重新登录的出口（REQ-security-017）。
 
 **删除因素时的排除。** `step-up` 的 `input.exclude_factor` 命名一个因素，引擎把它从可用清单里去掉：其它判据不变，值不是本账户的因素时等于不过滤。去掉后清单为空、证明账户有口令时，起始状态取 `first`、记录的 `method` 为 `password`，口令证明后流程直接 `ready`：这是删除最后一个可用因素的通道，那个因素可能正是丢失的那一个；账户没有口令则仍 401 `insufficient_user_authentication`。该键只过滤可用清单，不改变要求本身，也不让任何一次证明多出别的效力。
 
@@ -763,7 +764,7 @@ SAML 的 SP 发起登录里，IdP 页面把断言以跨站 POST 送到 ACS `POST
 |---|---|
 | `login` | 以 `MFA.Assurance` 合成强度；记录的 `mfa.enrolled` 非空且 `mfa.enroll_multi` 为假（账户级或全局级策略要求登记而账户没有因素的登录）时本次会话仍记单因素；`mfa.enroll_multi` 为真的登记在重证口令并再次以新因素通过第二因素之后才完成，会话记多因素；`Sessions.Create` 建会话，`delivery=session` 时 `Kind` 为 `browser`、cookie 经 `Sessions.SetCookie` 写出，`delivery=token` 时 `Kind` 为 `token`、不写 cookie，并对该会话调 `Tokens.Issue` 与 `Tokens.NewRefresh`；账户 `Touch`；写 `authn.login` 审计（尽力）；发 `authn.login.succeeded`；请求带着可解析的旧会话 cookie（`Sessions.Current`）时经 `Sessions.Revoke` 撤销旧会话 |
 | `link` | 复核；`AccountAdmin.LinkExternal`，外部身份已被别的账户占用则 409 `conflict`，不并入；这是账户侧显式绑定提供方的唯一路径，账户取记录的 `account`，不按提供方声明的地址选择账户（REQ-signin-017）；`Sessions.RevokeAccount(except = 发起会话)`；发 `authn.binding.changed`；不建新会话 |
-| `step-up` | 复核；`Sessions.Elevate` 更新等级、认证时刻与方式集并轮换令牌，不建新会话；cookie 会话写新 cookie，令牌会话在应答里带新访问令牌。`Elevation` 的方式集、等级与 `IDPAssured` 取 `MFA.Assurance`（以会话方式集构成的 `Proof` 与通过的 `Pass`）的结果 |
+| `step-up` | 复核；`Sessions.Elevate` 更新等级、认证时刻与方式集并轮换令牌，不建新会话；cookie 会话写新 cookie，令牌会话在应答里带新访问令牌。`Elevation` 的方式集、等级与 `IDPAssured` 取 `MFA.Assurance` 的结果：第一因素只有账户的因素都已用于本次会话认证、流程先证口令再证该因素的就地再证路径取这条流程证明过的第一因素（记录的 `proof`），其余情形（起步即 `second`，以及没有因素、因素都在本次会话期间登记等从第一因素起步的路径）取会话方式集构成的 `Proof`，第二因素取通过的 `Pass`。否则一次“口令加会话已用过的那个因素”的加强认证会以相交的两组方式合成单因素，经重定向方法再证的会话也会带上它原本没有的 `IDPAssured` |
 | `enroll` | 复核；`Sessions.RevokeAccount(except = 发起会话)`；不改会话等级 |
 
 `login` 建会话时 `NewSession` 的取值：`Account` 是解析出的账户；`Methods` 是 `Proof.Methods` 加第二因素 `Pass.Methods`；`Assurance` 与 `IDPAssured` 取 `MFA.Assurance` 的结果（登记完成后直接结束的登录为单因素、`IDPAssured` 为假；租户要求引起的登记在重证口令并以新因素通过第二因素之后，以第二因素结论合成多因素）；`AuthTime` 是完成时刻；`Provider` 取 `Proof.Provider`，`Attributes` 取 `Proof.External.Attributes`；`Client` 取请求的 `ClientInfo`。令牌的 `IssueToken` 由同一份取值与 `Issued.ID` 构成。

@@ -217,7 +217,7 @@ func (r *routes) startAuthenticated(ctx context.Context, in startAuthenticatedIn
 	case authn.PurposeEnroll:
 		rec.State = stateEnroll
 	case authn.PurposeStepUp:
-		start, method, stepUpOffered, insufficient, serr := r.stepUpStart(c.ctx, status, id.Account(), in.Method, in.Input["exclude_factor"])
+		start, method, stepUpOffered, insufficient, inPlace, serr := r.stepUpStart(c.ctx, status, id.Account(), in.Method, in.Input["exclude_factor"])
 		if serr != nil {
 			r.fail(c, serr)
 			return c.result()
@@ -230,6 +230,7 @@ func (r *routes) startAuthenticated(ctx context.Context, in startAuthenticatedIn
 		rec.Method = method
 		rec.MFA.Required = start == stateSecond
 		rec.MFA.Offered = stepUpOffered
+		rec.InPlaceReprove = inPlace
 		offered = stepUpOffered
 	}
 
@@ -256,11 +257,11 @@ func (r *routes) startAuthenticated(ctx context.Context, in startAuthenticatedIn
 	return c.result()
 }
 
-func (r *routes) stepUpStart(ctx context.Context, status authn.SessionStatus, requirement authn.AccountID, requested, excluded string) (start, method string, offered []factorView, insufficient bool, err error) {
+func (r *routes) stepUpStart(ctx context.Context, status authn.SessionStatus, requirement authn.AccountID, requested, excluded string) (start, method string, offered []factorView, insufficient, inPlace bool, err error) {
 	firstProof := authn.Proof{Methods: status.Methods}
 	outcome, factors, err := r.mfa.Require(ctx, status.Account, requirement, firstProof)
 	if err != nil {
-		return "", "", nil, false, err
+		return "", "", nil, false, false, err
 	}
 	if outcome == authn.MFAFactor {
 		candidates := factors
@@ -279,54 +280,81 @@ func (r *routes) stepUpStart(ctx context.Context, status authn.SessionStatus, re
 			}
 		}
 		if len(usable) > 0 {
-			return stateSecond, "", factorViews(usable), false, nil
+			return stateSecond, "", factorViews(usable), false, false, nil
 		}
 		if len(factors) == 0 {
-			return "", "", nil, true, nil
+			hasPassword, perr := r.accountHasPassword(ctx, status.Account)
+			if perr != nil {
+				return "", "", nil, false, false, perr
+			}
+			if !hasPassword {
+				return "", "", nil, true, false, nil
+			}
+			if _, ok := r.method(methodPassword); !ok {
+				return "", "", nil, true, false, nil
+			}
+			passwordProof := authn.Proof{Methods: []authn.Method{authn.MethodPassword}}
+			outcome, factors, err = r.mfa.Require(ctx, status.Account, requirement, passwordProof)
+			if err != nil {
+				return "", "", nil, false, false, err
+			}
+			if outcome != authn.MFAFactor || len(factors) == 0 {
+				return "", "", nil, true, false, nil
+			}
+			offered := factors
+			if excluded != "" {
+				offered = make([]authn.FactorRecord, 0, len(factors))
+				for _, f := range factors {
+					if f.ID != excluded {
+						offered = append(offered, f)
+					}
+				}
+			}
+			return stateFirst, methodPassword, factorViews(offered), false, true, nil
 		}
 		if len(candidates) == 0 {
 			hasPassword, perr := r.accountHasPassword(ctx, status.Account)
 			if perr != nil {
-				return "", "", nil, false, perr
+				return "", "", nil, false, false, perr
 			}
 			if !hasPassword {
-				return "", "", nil, true, nil
+				return "", "", nil, true, false, nil
 			}
 			if _, ok := r.method(methodPassword); !ok {
-				return "", "", nil, true, nil
+				return "", "", nil, true, false, nil
 			}
-			return stateFirst, methodPassword, nil, false, nil
+			return stateFirst, methodPassword, nil, false, false, nil
 		}
 		if requested != "" {
 			if _, ok := r.method(requested); ok {
 				if cerr := r.checkStartMethod(ctx, status.Account, requested); cerr != nil {
-					return "", "", nil, false, cerr
+					return "", "", nil, false, false, cerr
 				}
-				return stateFirst, requested, factorViews(candidates), false, nil
+				return stateFirst, requested, factorViews(candidates), false, false, nil
 			}
 		}
 		hasPassword, perr := r.accountHasPassword(ctx, status.Account)
 		if perr != nil {
-			return "", "", nil, false, perr
+			return "", "", nil, false, false, perr
 		}
 		if !hasPassword {
-			return "", "", nil, true, nil
+			return "", "", nil, true, false, nil
 		}
 		if _, ok := r.method(methodPassword); !ok {
-			return "", "", nil, true, nil
+			return "", "", nil, true, false, nil
 		}
-		return stateFirst, methodPassword, factorViews(candidates), false, nil
+		return stateFirst, methodPassword, factorViews(candidates), false, false, nil
 	}
 	if _, ok := r.method(requested); !ok {
-		return "", "", nil, false, fmt.Errorf("%w: the step-up names a method not taken in", authn.ErrInvalidArgument)
+		return "", "", nil, false, false, fmt.Errorf("%w: the step-up names a method not taken in", authn.ErrInvalidArgument)
 	}
 	if !r.stepUpChannel(status, requested) {
-		return "", "", nil, false, fmt.Errorf("%w: the step-up names a method the session was not established with", authn.ErrInvalidArgument)
+		return "", "", nil, false, false, fmt.Errorf("%w: the step-up names a method the session was not established with", authn.ErrInvalidArgument)
 	}
 	if cerr := r.checkStartMethod(ctx, status.Account, requested); cerr != nil {
-		return "", "", nil, false, cerr
+		return "", "", nil, false, false, cerr
 	}
-	return stateFirst, requested, nil, false, nil
+	return stateFirst, requested, nil, false, false, nil
 }
 
 func (r *routes) stepUpChannel(status authn.SessionStatus, name string) bool {

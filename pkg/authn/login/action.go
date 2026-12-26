@@ -240,6 +240,9 @@ func (r *routes) completeStepUp(c *call, rec record) {
 		return
 	}
 	first := authn.Proof{Methods: status.Methods}
+	if rec.InPlaceReprove && rec.Proof != nil {
+		first = *rec.Proof
+	}
 	second := rec.MFA.Passed.toPass()
 	result := r.mfa.Assurance(first, second)
 	methods := unionMethods(status.Methods, first.Methods, passMethods(second))

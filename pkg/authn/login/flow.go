@@ -64,10 +64,11 @@ type record struct {
 	MethodStep  string           `json:"method_step,omitempty"`
 	MethodState []byte           `json:"method_state,omitempty"`
 	// Merged is read only to refuse a record left by the retired automatic merge; this build never writes it true.
-	Merged   bool   `json:"merged,omitempty"`
-	Delivery string `json:"delivery,omitempty"`
-	ReturnTo string `json:"return_to,omitempty"`
-	Session  string `json:"session,omitempty"`
+	Merged         bool   `json:"merged,omitempty"`
+	Delivery       string `json:"delivery,omitempty"`
+	ReturnTo       string `json:"return_to,omitempty"`
+	Session        string `json:"session,omitempty"`
+	InPlaceReprove bool   `json:"in_place_reprove,omitempty"`
 	// RequireMulti is fixed at start so a registration's own factor does not raise the bar its own completion clears.
 	RequireMulti  bool      `json:"require_multi,omitempty"`
 	Answers       int       `json:"answers"`

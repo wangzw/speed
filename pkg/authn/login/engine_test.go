@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -721,6 +722,238 @@ func TestAStepUpWithNoFactorStartsTheSessionChannel(t *testing.T) {
 	}
 	if password.calls != 0 {
 		t.Errorf("the password method began %d times, want none", password.calls)
+	}
+}
+
+// TestAStepUpWithEveryFactorUsedThisSessionReprovesThePassword holds that when every factor was already used by this session, the step-up starts at the password and offers that factor as the second step, and that the assurance is composed from the password just proved.
+func TestAStepUpWithEveryFactorUsedThisSessionReprovesThePassword(t *testing.T) {
+	m := &fakeMethod{name: "password"}
+	m.begin = func(authn.Start) (authn.Step, error) {
+		return authn.StepPrompt("password", nil, authn.Field{Name: "password", Kind: authn.FieldPassword, Required: true}), nil
+	}
+	m.ans = func(authn.FlowState, authn.StepInput) (authn.Step, error) {
+		return authn.StepProven(authn.Proof{Account: "acct1", Methods: []authn.Method{authn.MethodPassword}}), nil
+	}
+	sms := &fakeMethod{name: "sms"}
+	r := newRigMethods(t, m, sms)
+	r.loginAsAuthenticated("acct1", "sid")
+	r.allowWithPassword("acct1")
+	r.sessions.status.Methods = []authn.Method{authn.MethodPassword, authn.MethodTOTP}
+	r.mfa.requireFirst = func(first authn.Proof) (authn.MFAOutcome, []authn.FactorRecord, error) {
+		if slices.Contains(first.Methods, authn.MethodTOTP) {
+			return authn.MFAFactor, nil, nil
+		}
+		return authn.MFAFactor, []authn.FactorRecord{{
+			ID: "f1", Kind: authn.FactorTOTP, Status: authn.FactorActive,
+		}}, nil
+	}
+	r.mfa.assure = func(first authn.Proof, second *authn.Pass) authn.MFAResult {
+		if second == nil {
+			return authn.MFAResult{Assurance: authn.AssuranceSingle}
+		}
+		for _, fm := range first.Methods {
+			if slices.Contains(second.Methods, fm) {
+				return authn.MFAResult{Assurance: authn.AssuranceSingle}
+			}
+		}
+		return authn.MFAResult{Assurance: authn.AssuranceMulti}
+	}
+
+	start := r.send(http.MethodPost, "/api/v1/auth/flows/authenticated", `{"purpose":"step-up","method":"sms"}`)
+	if start.Code != http.StatusOK {
+		t.Fatalf("a step-up whose factors were all used this session answered %d, want 200: %s", start.Code, start.Body.String())
+	}
+	body := decode(t, start.Body.String())
+	if body["state"] != "first" {
+		t.Fatalf("the step-up state is %v, want first: the password is proved again", body["state"])
+	}
+	if k := body["next"].(map[string]any)["kind"]; k != "challenge" {
+		t.Fatalf("the start answered next kind %v, want the password challenge", k)
+	}
+	if sms.calls != 0 {
+		t.Errorf("the sms method began %d times, want none: the in-place reproof starts at the password", sms.calls)
+	}
+	if len(r.mfa.requiredProofs) != 2 {
+		t.Fatalf("MFA.Require ran %d times, want two: the session's methods and the password alone", len(r.mfa.requiredProofs))
+	}
+	if !slices.Equal(r.mfa.requiredProofs[1].Methods, []authn.Method{authn.MethodPassword}) {
+		t.Errorf("the second MFA.Require was given %v, want only the password", r.mfa.requiredProofs[1].Methods)
+	}
+	cookie := flowCookie(t, start)
+	seq := int(body["seq"].(float64))
+
+	answered := r.send(http.MethodPost, "/api/v1/auth/flows/answer",
+		`{"seq":`+itoa(seq)+`,"step":"answer","input":{"password":"secret"}}`, "Cookie", cookie)
+	if answered.Code != http.StatusOK {
+		t.Fatalf("the password answer answered %d: %s", answered.Code, answered.Body.String())
+	}
+	answeredBody := decode(t, answered.Body.String())
+	if answeredBody["state"] != "second" {
+		t.Fatalf("the flow state after the password is %v, want second: the factor is offered", answeredBody["state"])
+	}
+	next := answeredBody["next"].(map[string]any)
+	if k := next["kind"]; k != "factor" {
+		t.Fatalf("the password answer offered next kind %v, want factor", k)
+	}
+	factors := next["factors"].([]any)
+	if len(factors) != 1 || factors[0].(map[string]any)["id"] != "f1" {
+		t.Fatalf("the offered factors are %v, want f1", factors)
+	}
+	seq = int(answeredBody["seq"].(float64))
+
+	challenge := r.send(http.MethodPost, "/api/v1/auth/flows/answer",
+		`{"seq":`+itoa(seq)+`,"step":"factor","input":{"factor":"f1"}}`, "Cookie", cookie)
+	if challenge.Code != http.StatusOK {
+		t.Fatalf("the factor challenge answered %d: %s", challenge.Code, challenge.Body.String())
+	}
+	seq = int(decode(t, challenge.Body.String())["seq"].(float64))
+	passed := r.send(http.MethodPost, "/api/v1/auth/flows/answer",
+		`{"seq":`+itoa(seq)+`,"step":"factor","input":{"factor":"f1","code":"123456"}}`, "Cookie", cookie)
+	if passed.Code != http.StatusOK {
+		t.Fatalf("the factor pass answered %d: %s", passed.Code, passed.Body.String())
+	}
+	seq = int(decode(t, passed.Body.String())["seq"].(float64))
+	done := r.send(http.MethodPost, "/api/v1/auth/flows/answer",
+		`{"seq":`+itoa(seq)+`,"step":"complete"}`, "Cookie", cookie)
+	if done.Code != http.StatusOK {
+		t.Fatalf("the step-up completion answered %d: %s", done.Code, done.Body.String())
+	}
+	if len(r.sessions.elevated) != 1 {
+		t.Fatalf("the step-up elevated %d sessions, want one", len(r.sessions.elevated))
+	}
+	if r.sessions.elevated[0].Assurance != authn.AssuranceMulti {
+		t.Errorf("the elevation is %v, want multi-factor", r.sessions.elevated[0].Assurance)
+	}
+	if len(r.mfa.assuredFirst) == 0 {
+		t.Fatal("MFA.Assurance ran no time")
+	}
+	if got := r.mfa.assuredFirst[len(r.mfa.assuredFirst)-1].Methods; !slices.Equal(got, []authn.Method{authn.MethodPassword}) {
+		t.Errorf("MFA.Assurance was given the first factor %v, want only the password this flow proved", got)
+	}
+}
+
+// TestAStepUpWithEveryFactorUsedThisSessionWithoutAPasswordIsRefused holds that an account with no password still has no door when its only factor was used by this session.
+func TestAStepUpWithEveryFactorUsedThisSessionWithoutAPasswordIsRefused(t *testing.T) {
+	m := &fakeMethod{name: "password"}
+	r := newRig(t, m)
+	r.loginAsAuthenticated("acct1", "sid")
+	r.allow("acct1")
+	r.sessions.status.Methods = []authn.Method{authn.MethodPassword, authn.MethodTOTP}
+	r.mfa.requireFirst = func(first authn.Proof) (authn.MFAOutcome, []authn.FactorRecord, error) {
+		if slices.Contains(first.Methods, authn.MethodTOTP) {
+			return authn.MFAFactor, nil, nil
+		}
+		return authn.MFAFactor, []authn.FactorRecord{{
+			ID: "f1", Kind: authn.FactorTOTP, Status: authn.FactorActive,
+		}}, nil
+	}
+
+	start := r.send(http.MethodPost, "/api/v1/auth/flows/authenticated", `{"purpose":"step-up"}`)
+	if start.Code != http.StatusUnauthorized {
+		t.Fatalf("a step-up with every factor used and no password answered %d, want 401: %s", start.Code, start.Body.String())
+	}
+	if challenge := start.Header().Get("WWW-Authenticate"); !strings.Contains(challenge, `insufficient_user_authentication`) {
+		t.Errorf("the challenge %q does not name insufficient_user_authentication", challenge)
+	}
+	if len(r.mfa.requiredProofs) != 1 {
+		t.Errorf("MFA.Require ran %d times, want one: no password can be reproved", len(r.mfa.requiredProofs))
+	}
+}
+
+// TestAStepUpWithEveryFactorUsedThisSessionWithoutThePasswordMethodIsRefused holds that a deployment without the password method has no door when every factor was used by this session.
+func TestAStepUpWithEveryFactorUsedThisSessionWithoutThePasswordMethodIsRefused(t *testing.T) {
+	m := &fakeMethod{name: "email-link"}
+	r := newRig(t, m)
+	r.loginAsAuthenticated("acct1", "sid")
+	r.allowWithPassword("acct1")
+	r.sessions.status.Methods = []authn.Method{authn.MethodPassword, authn.MethodTOTP}
+	r.mfa.requireFirst = func(first authn.Proof) (authn.MFAOutcome, []authn.FactorRecord, error) {
+		if slices.Contains(first.Methods, authn.MethodTOTP) {
+			return authn.MFAFactor, nil, nil
+		}
+		return authn.MFAFactor, []authn.FactorRecord{{
+			ID: "f1", Kind: authn.FactorTOTP, Status: authn.FactorActive,
+		}}, nil
+	}
+
+	start := r.send(http.MethodPost, "/api/v1/auth/flows/authenticated", `{"purpose":"step-up"}`)
+	if start.Code != http.StatusUnauthorized {
+		t.Fatalf("a step-up with every factor used and no password method answered %d, want 401: %s", start.Code, start.Body.String())
+	}
+	if challenge := start.Header().Get("WWW-Authenticate"); !strings.Contains(challenge, `insufficient_user_authentication`) {
+		t.Errorf("the challenge %q does not name insufficient_user_authentication", challenge)
+	}
+	if len(r.mfa.requiredProofs) != 1 {
+		t.Errorf("MFA.Require ran %d times, want one: the deployment takes no password", len(r.mfa.requiredProofs))
+	}
+}
+
+// TestAStepUpWithEveryFactorUsedThisSessionAndTheOnlyFactorExcludedCompletesOnThePassword holds that excluding the one factor already used leaves the password as the only proof and completes the flow on it.
+func TestAStepUpWithEveryFactorUsedThisSessionAndTheOnlyFactorExcludedCompletesOnThePassword(t *testing.T) {
+	m := &fakeMethod{name: "password"}
+	m.begin = func(authn.Start) (authn.Step, error) {
+		return authn.StepPrompt("password", nil, authn.Field{Name: "password", Kind: authn.FieldPassword, Required: true}), nil
+	}
+	m.ans = func(authn.FlowState, authn.StepInput) (authn.Step, error) {
+		return authn.StepProven(authn.Proof{Account: "acct1", Methods: []authn.Method{authn.MethodPassword}}), nil
+	}
+	r := newRig(t, m)
+	r.loginAsAuthenticated("acct1", "sid")
+	r.allowWithPassword("acct1")
+	r.sessions.status.Methods = []authn.Method{authn.MethodPassword, authn.MethodTOTP}
+	r.mfa.requireFirst = func(first authn.Proof) (authn.MFAOutcome, []authn.FactorRecord, error) {
+		if slices.Contains(first.Methods, authn.MethodTOTP) {
+			return authn.MFAFactor, nil, nil
+		}
+		return authn.MFAFactor, []authn.FactorRecord{{
+			ID: "f1", Kind: authn.FactorTOTP, Status: authn.FactorActive,
+		}}, nil
+	}
+	r.mfa.assurance = authn.MFAResult{Assurance: authn.AssuranceSingle}
+
+	start := r.send(http.MethodPost, "/api/v1/auth/flows/authenticated",
+		`{"purpose":"step-up","input":{"exclude_factor":"f1"}}`)
+	if start.Code != http.StatusOK {
+		t.Fatalf("a step-up excluding the only factor used answered %d, want 200: %s", start.Code, start.Body.String())
+	}
+	body := decode(t, start.Body.String())
+	if body["state"] != "first" {
+		t.Fatalf("the step-up state is %v, want first: the password is proved again", body["state"])
+	}
+	if k := body["next"].(map[string]any)["kind"]; k != "challenge" {
+		t.Fatalf("the start answered next kind %v, want the password challenge", k)
+	}
+	cookie := flowCookie(t, start)
+	seq := int(body["seq"].(float64))
+
+	answered := r.send(http.MethodPost, "/api/v1/auth/flows/answer",
+		`{"seq":`+itoa(seq)+`,"step":"answer","input":{"password":"secret"}}`, "Cookie", cookie)
+	if answered.Code != http.StatusOK {
+		t.Fatalf("the password answer answered %d: %s", answered.Code, answered.Body.String())
+	}
+	answeredBody := decode(t, answered.Body.String())
+	if answeredBody["state"] != "ready" {
+		t.Fatalf("the flow state after the password is %v, want ready: no factor is left to offer", answeredBody["state"])
+	}
+	done := r.send(http.MethodPost, "/api/v1/auth/flows/answer",
+		`{"seq":`+itoa(int(answeredBody["seq"].(float64)))+`,"step":"complete"}`, "Cookie", cookie)
+	if done.Code != http.StatusOK {
+		t.Fatalf("the step-up completion answered %d: %s", done.Code, done.Body.String())
+	}
+	if len(r.sessions.elevated) != 1 {
+		t.Fatalf("the step-up elevated %d sessions, want one", len(r.sessions.elevated))
+	}
+	if len(r.mfa.assuredFirst) == 0 {
+		t.Fatal("MFA.Assurance ran no time")
+	}
+	if got := r.mfa.assuredFirst[len(r.mfa.assuredFirst)-1].Methods; !slices.Equal(got, []authn.Method{authn.MethodPassword}) {
+		t.Errorf("MFA.Assurance was given the first factor %v, want only the password this flow proved", got)
+	}
+	if got := r.mfa.assuredSecond[len(r.mfa.assuredSecond)-1]; got != nil {
+		t.Errorf("MFA.Assurance was given the second factor %v, want none", got)
+	}
+	if got := r.sessions.elevated[0].Assurance; got != authn.AssuranceSingle {
+		t.Errorf("the elevation is %v, want single-factor", got)
 	}
 }
 
