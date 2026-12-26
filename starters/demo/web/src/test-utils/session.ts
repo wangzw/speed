@@ -31,14 +31,17 @@ export const ANONYMOUS_SNAPSHOT: AuthSnapshot = {
 }
 
 export function authenticatedSnapshot(options: {
+  readonly accountId?: string
   readonly tenant?: readonly string[] | null
   readonly system?: readonly string[] | null
   readonly features?: FeatureState
+  readonly locale?: string
+  readonly impersonating?: boolean
 } = {}): AuthSnapshot {
   return {
     state: 'authenticated',
     principal: {
-      account_id: 'account-1',
+      account_id: options.accountId ?? 'account-1',
       kind: '',
       display_name: 'Test User',
       mfa_required: false,
@@ -46,13 +49,13 @@ export function authenticatedSnapshot(options: {
       created_at: null,
       attributes: {},
       color_mode: '',
-      locale: 'en-US',
+      locale: options.locale ?? '',
       time_zone: 'UTC',
       identifiers: [],
       links: [],
       verification: { state: 'none', email: '', since: null },
     },
-    impersonating: false,
+    impersonating: options.impersonating ?? false,
     permissionSets: {
       tenant: options.tenant ?? null,
       system: options.system ?? null,

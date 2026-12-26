@@ -15,7 +15,7 @@ export interface RegisterResult {
 }
 
 export interface Accounts {
-  openSignIn(): Promise<void>
+  openSignIn(path?: string): Promise<void>
   openRegistration(): Promise<void>
   register(account: PasswordAccount): Promise<RegisterResult>
   fillRegistration(account: PasswordAccount): Promise<void>
@@ -28,6 +28,7 @@ export interface Accounts {
   signIn(input: {
     readonly identifier: string
     readonly password: string
+    readonly path?: string
   }): Promise<void>
   answerSignupUsername(username: string): Promise<void>
   answerPhoneSignup(input: {
@@ -65,8 +66,8 @@ export function createAccounts({
   readonly page: Page
   readonly server: E2EServer
 }): Accounts {
-  const openSignIn = async (): Promise<void> => {
-    await page.goto(`${server.url}/`)
+  const openSignIn = async (path = '/'): Promise<void> => {
+    await page.goto(`${server.url}${path}`)
     await page
       .getByRole('heading', {
         name: copy('demo', 'signIn.heading'),
@@ -170,8 +171,9 @@ export function createAccounts({
   const signIn = async (input: {
     readonly identifier: string
     readonly password: string
+    readonly path?: string
   }): Promise<void> => {
-    await openSignIn()
+    await openSignIn(input.path)
     // The channel's tab shares its name with the password field, so address the inputs as textboxes.
     const identifier = page.getByRole('textbox', {
       name: copy('authUi', 'passwordSignIn.identifierLabel'),

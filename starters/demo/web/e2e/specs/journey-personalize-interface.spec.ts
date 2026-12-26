@@ -1,6 +1,6 @@
 // @journey journey-personalize-interface.md
-// @covers REQ-account-003, REQ-account-033, REQ-presentation-003, REQ-presentation-004, REQ-presentation-007, REQ-presentation-008, REQ-presentation-009, REQ-presentation-010, REQ-presentation-030, REQ-security-022
-import type { Locator, Page } from '@playwright/test'
+// @covers REQ-account-003, REQ-account-033, REQ-presentation-003, REQ-presentation-004, REQ-presentation-007, REQ-presentation-008, REQ-presentation-009, REQ-presentation-010, REQ-presentation-030, REQ-presentation-044, REQ-security-022
+import type { BrowserContext, Locator, Page } from '@playwright/test'
 
 import { e2eMember, smsRolloutOperator } from '../fixtures/config'
 import { expect, test } from '../fixtures/demo'
@@ -15,6 +15,7 @@ import {
   openAccountSection,
   selectAccountSection,
 } from '../helpers/account-sections'
+import { createAccounts } from '../helpers/accounts'
 import { copy, type CopyLocale } from '../helpers/i18n'
 import {
   chooseComboboxOption,
@@ -126,6 +127,27 @@ async function languageOptionLabel(
   if (label === '') {
     throw new Error(`the language option ${tag} rendered no label`)
   }
+  return label
+}
+
+async function chooseLanguage(page: Page): Promise<string> {
+  await chooseSelectOption(
+    languageSelect(page, 'en-US'),
+    page.locator(`[role="option"][data-value="${CHOSEN_LOCALE}"]`),
+    null,
+  )
+  const label = await languageOptionLabel(page, CHOSEN_LOCALE, CHOSEN_LOCALE)
+  await expect(
+    preferencesSection(page, CHOSEN_LOCALE).getByText(
+      copy(
+        'accountUi',
+        'preferences.language.saved',
+        { value: label },
+        CHOSEN_LOCALE,
+      ),
+      { exact: true },
+    ),
+  ).toBeVisible()
   return label
 }
 
@@ -269,11 +291,7 @@ test('personalize-interface: the chosen language and time zone take effect and s
   })
 
   await test.step('step 2: choosing a language saves it and switches the interface at once', async () => {
-    await chooseSelectOption(
-      languageSelect(page, 'en-US'),
-      page.locator('[role="option"][data-value="zh-CN"]'),
-      null,
-    )
+    chosenLanguageLabel = await chooseLanguage(page)
 
     await expect(
       page.getByRole('heading', {
@@ -281,24 +299,6 @@ test('personalize-interface: the chosen language and time zone take effect and s
         name: copy('demo', 'account.sections.preferences', {}, CHOSEN_LOCALE),
         exact: true,
       }),
-    ).toBeVisible()
-
-    chosenLanguageLabel = await languageOptionLabel(
-      page,
-      CHOSEN_LOCALE,
-      CHOSEN_LOCALE,
-    )
-    const section = preferencesSection(page, CHOSEN_LOCALE)
-    await expect(
-      section.getByText(
-        copy(
-          'accountUi',
-          'preferences.language.saved',
-          { value: chosenLanguageLabel },
-          CHOSEN_LOCALE,
-        ),
-        { exact: true },
-      ),
     ).toBeVisible()
 
     await expect(
@@ -660,4 +660,97 @@ test('personalize-interface: the chosen time zone drives times on every surface'
         `instant in ${CHOSEN_ZONE}`,
     ).toBe(true)
   })
+})
+
+function homeHeading(page: Page, locale: CopyLocale): Locator {
+  return page.getByRole('heading', {
+    level: 1,
+    name: copy('demo', 'home.heading', {}, locale),
+    exact: true,
+  })
+}
+
+test('personalize-interface: another device shows the account language after sign-in and its own after sign-out', async ({
+  demo,
+  browser,
+}) => {
+  const { page, server, accounts } = demo
+
+  let deviceBContext: BrowserContext | undefined
+  try {
+    await test.step('step 1: the member saves a language on the first device', async () => {
+      await accounts.signIn({
+        identifier: e2eMember.username,
+        password: e2eMember.password,
+      })
+      await expect(homeHeading(page, 'en-US')).toBeVisible()
+      await openAccountSection(page, 'preferences')
+      await expandAccountRows(page)
+      await chooseLanguage(page)
+    })
+
+    deviceBContext = await browser.newContext({
+      locale: 'en-US',
+      timezoneId: 'UTC',
+      viewport: page.viewportSize(),
+    })
+    const deviceBPage = await deviceBContext.newPage()
+    const deviceB = createAccounts({ page: deviceBPage, server })
+
+    await test.step('step 2: a second device with an English browser shows the account language after sign-in', async () => {
+      await deviceB.signIn({
+        identifier: e2eMember.username,
+        password: e2eMember.password,
+      })
+      await expect(homeHeading(deviceBPage, CHOSEN_LOCALE)).toBeVisible()
+    })
+
+    await test.step('step 3: a reload on the second device keeps the account language', async () => {
+      await deviceBPage.reload()
+      await expect(homeHeading(deviceBPage, CHOSEN_LOCALE)).toBeVisible()
+    })
+
+    await test.step('step 4: signing out of the second device shows the session-ended page in the device language', async () => {
+      await (await openAccountMenu(deviceBPage))
+        .getByRole('menuitem', {
+          name: copy('demo', 'userMenu.signOut', {}, CHOSEN_LOCALE),
+          exact: true,
+        })
+        .click()
+      await expect(
+        deviceBPage.getByRole('heading', {
+          level: 1,
+          name: copy('authUi', 'sessionEnded.title'),
+          exact: true,
+        }),
+      ).toBeVisible()
+    })
+
+    await test.step('step 5: a reload on the second device shows the sign-in page in the device language', async () => {
+      await deviceBPage.reload()
+      await expect(
+        deviceBPage.getByRole('heading', {
+          name: copy('demo', 'signIn.heading'),
+          exact: true,
+        }),
+      ).toBeVisible()
+    })
+
+    await test.step('step 6: an address that names English keeps the interface in English after sign-in', async () => {
+      await deviceB.signIn({
+        identifier: e2eMember.username,
+        password: e2eMember.password,
+        path: '/?lang=en-US',
+      })
+      await expect(homeHeading(deviceBPage, 'en-US')).toBeVisible()
+      await expect(
+        (await openAccountMenu(deviceBPage)).getByRole('menuitem', {
+          name: copy('demo', 'userMenu.signOut'),
+          exact: true,
+        }),
+      ).toBeVisible()
+    })
+  } finally {
+    await deviceBContext?.close().catch(() => undefined)
+  }
 })

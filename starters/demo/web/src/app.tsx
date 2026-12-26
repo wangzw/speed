@@ -67,6 +67,7 @@ import {
   useAuthnProfileGet,
 } from './app-api/index.js'
 import { useAppServices } from './app-services.js'
+import { ProfileLanguageSync } from './profile-language.js'
 import {
   AppBrand,
   getCurrentTenant,
@@ -202,6 +203,7 @@ export function DemoApp({
   const displayTimeZone = storedTimeZone === '' ? undefined : storedTimeZone
   return (
     <DisplayTimeZoneProvider timeZone={displayTimeZone}>
+      <ProfileLanguageSync />
       <WriteFeedbackPageProvider>
         <RouteProvider
           table={routes}

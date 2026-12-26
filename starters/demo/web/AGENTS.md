@@ -235,8 +235,14 @@ program beside this directory embeds with `go:embed` and serves through
   `DisplayTimeZoneProvider` at the root of `DemoApp` passes the account's
   stored `time_zone` to every page, so the admin frame and the tenant frame
   share one clock; before the profile read lands, or when it fails, the
-  browser zone applies. The phone write is
-  deliberately left out: its two routes are
+  browser zone applies.
+  A `ProfileLanguageSync` at the root of `DemoApp` applies the account's stored
+  `locale` after sign-in when neither the `lang` address parameter nor the
+  device's `speed.locale` slot names a supported language, through the
+  non-persisting `switchLanguage(i18n, locale, null)`, so the account's language
+  never lands on the device; when the session ends it switches back to the
+  language it replaced if the device still has no choice, and it applies nothing
+  while impersonating. The phone write is deliberately left out: its two routes are
   registered only when the deployment delivers an SMS code provider, which this
   skeleton's baseline does not (the SMS family needs a carrier's credentials, so
   a product adds it), and a section whose submit would answer 404 is a write the

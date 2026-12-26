@@ -44,6 +44,8 @@ flowchart TD
 
 **清空账户语言**。 把语言选回“未选择”并保存成功后，只清除账户上的语言偏好；界面语言与这台设备上的人工选择都不改变，界面仍以这台设备当前的语言呈现。
 
+**换一台设备登录**。 参与者保存语言之后，在另一台没有语言选择、浏览器语言与所选语言不同的设备上登录。登录后界面以账户保存的语言呈现，刷新后仍是；地址带着另一种语言的语言参数时，以地址的语言为准。参与者在这台设备上退出登录后，会话结束页回到这台设备的浏览器语言，刷新后的登录页也是，账户的语言没有记到这台设备上。
+
 **平台运营者的审计页**。 管理后台只对持有平台域权限的运营者开放，终端用户无法进入，因此这条路径以运营者身份执行。运营者证明账户邮箱，把账户时区保存为与浏览器时区不同的值，再进入当前平台组织的管理后台审计页；审计记录中的本次登录时间按保存的时区显示。
 
 ## 覆盖的需求
@@ -63,7 +65,8 @@ flowchart TD
 - `REQ-presentation-009`
 - `REQ-presentation-010`
 - `REQ-presentation-030`
+- `REQ-presentation-044`
 
 ## 端到端测试
 
-`starters/demo/web/e2e/specs/journey-personalize-interface.spec.ts` `personalize-interface: the chosen language and time zone take effect and survive a reload`；`personalize-interface: the chosen time zone drives times on every surface` 覆盖备选路径中运营者审计页的时间显示。
+`starters/demo/web/e2e/specs/journey-personalize-interface.spec.ts` `personalize-interface: the chosen language and time zone take effect and survive a reload`；`personalize-interface: the chosen time zone drives times on every surface` 覆盖备选路径中运营者审计页的时间显示；`personalize-interface: another device shows the account language after sign-in and its own after sign-out` 覆盖备选路径中的换一台设备登录。

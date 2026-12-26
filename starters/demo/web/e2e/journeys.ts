@@ -418,6 +418,7 @@ export const journeys: readonly JourneyEntry[] = [
       'REQ-presentation-009',
       'REQ-presentation-010',
       'REQ-presentation-030',
+      'REQ-presentation-044',
       'REQ-security-022',
     ],
   },
