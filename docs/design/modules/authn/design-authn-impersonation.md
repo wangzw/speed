@@ -467,7 +467,7 @@ WHERE id = ? AND ended_at IS NULL
 
 ### 代为操作期间的请求
 
-**代为操作本身不缩小被代为操作账户的能力。** 账户自助接口上，代为操作身份与被代为操作的账户本人等价：判据只取该账户的权限，读写落在同一组路由上。
+**代为操作本身不缩小被代为操作的账户的能力，证明账户的凭据除外。** 账户自助接口上，代为操作身份读到的与被代为操作的账户本人相同，资料、偏好、通知与会话的写也相同：判据只取被代为操作的账户的权限，读写落在同一组路由上。凭据写入不同：登记因素与关联外部身份的起始证明核验的是发起者自己的因素，代为操作身份若能写凭据，发起者就能给目标添上自己持有的验证器、邮箱或外部身份，代为操作结束之后凭它们以目标的身份登录，代为操作的期限约束不到这之后的登录（[ADR-authn-impersonation](../../../adr/adr-authn-impersonation.md)）。这些写列在下表。
 
 **仍被拒绝的操作**，下表是封闭集合，按操作列出，路由的权威集合在各自的文档：
 
@@ -476,12 +476,13 @@ WHERE id = ? AND ended_at IS NULL
 | 再次开始代为操作 | `POST B/impersonation` | 代为操作是平台能力，不属于任何目标账户。 |
 | 平台域管理面，含服务账户与代为操作记录接口 | 判定域为平台域的管理路由，即 `B/*` 下的那些 | 不属于目标账户的能力：目标不持平台域权限（REQ-platform-admin-108）。处理器另以 `Impersonating()` 自检，作为授权层之外的兜底。 |
 | 服务密钥的签发与撤销 | `POST Bt/:tenant/service-accounts/:id/secrets`、`DELETE Bt/:tenant/service-accounts/:id/secrets/:secret` | 签出的密钥在代为操作结束之后仍然有效，代为操作的期限约束不到它。处理器以 `Impersonating()` 自检，答 403 `impersonation-restricted`（REQ-service-account-030，[design-authn-serviceaccount](design-authn-serviceaccount.md)）。 |
+| 账户凭据的写入：改口令，添加、验证、改动与删除登录标识（含邮箱与手机号），解绑外部身份，开始 `enroll` 与 `link` 流程，删除与改名因素 | `PUT B/password`、`POST B/phone`、`POST B/phone/verify`、`POST B/identifiers`、`POST B/identifiers/verify`、`PUT B/identifiers/:id`、`DELETE B/identifiers/:id`、`DELETE B/links/:id`、`POST B/flows/authenticated`（用途 `enroll` 与 `link`）、`DELETE B/factors/:id`、`PATCH B/factors/:id` | 这些写决定谁能以这个账户登录。路由仍登记为 `Impersonable`，让请求到达处理器：不登记时网关答 401，客户端会把它当成会话结束。处理器以 `Impersonating()` 自检，在新鲜度检查与任何写入之前答 403 `impersonation-restricted`，不写审计行（[design-authn-login](design-authn-login.md)、[design-authn-mfa](design-authn-mfa.md)）。 |
 
-**代为操作期间允许的 authn 路由**（封闭集合，登记为 `Impersonable`）：`DELETE B/impersonation`、`GET B/impersonation`、`POST B/logout`、`GET B/session`、`GET B/me`、`PATCH B/me`、`PUT B/password`、`POST B/phone`、`POST B/phone/verify`、`POST B/identifiers`、`POST B/identifiers/verify`、`DELETE B/identifiers/:id`、`DELETE B/links/:id`、`POST B/flows/authenticated`（用途 `enroll`、`step-up` 与关联外部身份）、`GET B/factors`、`DELETE B/factors/:id`、`PATCH B/factors/:id`、`GET B/sessions`、`DELETE B/sessions`、`DELETE B/sessions/:id`，以及判定域为该租户的管理路由（`Bt/:tenant/*` 下的成员、邀请、SSO 提供方与服务账户；[design-authn-admin](design-authn-admin.md)、[design-authn-serviceaccount](design-authn-serviceaccount.md)、[design-authz](../design-authz.md)）：目标是租户管理员时，它在该租户的管理权限按同一判据生效。`DELETE B/impersonation` 与 `GET B/impersonation` 由本模块登记；其余路由由各自的模块经 `mount.Impersonable()` 登记，访问级别以各自的路由表为准。
+**代为操作期间允许的 authn 路由**（封闭集合，登记为 `Impersonable`）：`DELETE B/impersonation`、`GET B/impersonation`、`POST B/logout`、`GET B/session`、`GET B/me`、`PATCH B/me`、`PUT B/password`、`POST B/phone`、`POST B/phone/verify`、`POST B/identifiers`、`POST B/identifiers/verify`、`PUT B/identifiers/:id`、`DELETE B/identifiers/:id`、`DELETE B/links/:id`、`POST B/flows/authenticated`（用途 `enroll`、`step-up` 与关联外部身份）、`GET B/factors`、`DELETE B/factors/:id`、`PATCH B/factors/:id`、`GET B/sessions`、`DELETE B/sessions`、`DELETE B/sessions/:id`，以及判定域为该租户的管理路由（`Bt/:tenant/*` 下的成员、邀请、SSO 提供方与服务账户；[design-authn-admin](design-authn-admin.md)、[design-authn-serviceaccount](design-authn-serviceaccount.md)、[design-authz](../design-authz.md)）：目标是租户管理员时，它在该租户的管理权限按同一判据生效。`DELETE B/impersonation` 与 `GET B/impersonation` 由本模块登记；其余路由由各自的模块经 `mount.Impersonable()` 登记，访问级别以各自的路由表为准。其中凭据写入的那些路由登记在这里，只为让代为操作身份的请求到达处理器、得到 403 而不是网关的 401，处理器仍拒绝它们，见上表。
 
 - `POST B/logout` 登出的是发起者自己的会话，代为操作随之结束：会话撤销使绑定的会话失效，`Active` 为假。
-- `GET B/sessions` 与 `DELETE B/sessions`、`DELETE B/sessions/:id` 读写的都是被代为操作账户的会话，不含发起者自己的会话；`DELETE B/sessions` 的“除当前会话外”因此不排除发起者那一条，它在被代为操作账户的会话集合之外。
-- `POST B/flows/authenticated` 的三个用途都在发起者的会话上进行，需要证明现有因素的那几步核验发起者的因素，刷新的是发起者会话的认证时刻与保障等级；流程记录的生效账户仍是被代为操作的账户，`enroll` 与 `link` 的终态动作落在它上面。被代为操作的账户名下登记了因素时，要求的是新鲜的本地多因素，满足它的是发起者自己的多因素（[design-authn-login](design-authn-login.md) 的“在已登录身份上开始流程”）。
+- `GET B/sessions` 与 `DELETE B/sessions`、`DELETE B/sessions/:id` 读写的都是被代为操作的账户的会话，不含发起者自己的会话；`DELETE B/sessions` 的“除当前会话外”因此不排除发起者那一条，它在被代为操作的账户的会话集合之外。
+- `POST B/flows/authenticated` 在代为操作期间只受理 `step-up`：`enroll` 与 `link` 是凭据写入，起步即答 403 `impersonation-restricted`，不写流程记录。`step-up` 在发起者的会话上进行，需要证明现有因素的那几步核验发起者的因素，刷新的是发起者会话的认证时刻与保障等级；被代为操作的账户名下登记了因素时，要求的是新鲜的本地多因素，满足它的是发起者自己的多因素（[design-authn-login](design-authn-login.md) 的“在已登录身份上开始流程”）。
 
 authn 之外的模块与宿主经 `Gate.Impersonable` 登记的路由不在这个集合里，由登记方各自的文档承载。例：`feature.board` 把特性文档的读取接口 `GET /api/v1/features` 登记为 `Impersonable`，代为操作期间前端照常读到特性文档；特性文档与调用者身份无关，代为操作开始或结束都不改变它（[feature](../design-feature.md)）。
 
@@ -576,7 +577,7 @@ flowchart TD
 |---|---|---|
 | 代为操作身份越过租户范围：访问不带租户解析的端，或带着 cookie 与令牌去别处 | 网关对代为操作身份只放进准入层所守的端与 `Impersonable` 路由；`ScopeGuard` 必需依赖；准入层对无租户上下文与范围不符答 404；代为操作令牌带 `imp_tenant`（“租户范围的执行”） | 见“本模块不作的保证”：租户解析豁免的路由、外部资源服务器不读 `imp_tenant`；接受 |
 | 只知道口令的人抢先登记因素，换取代为操作 | 发起者须有本地验证过的新鲜多因素、方式含 `otp` 或 `webauthn`，且 `MFA.Seasoned` 为真（“结构性限制”） | 没有登记因素的真管理员要等因素启用满一段时间，或由管理员重置；接受 |
-| 代为操作变成长寿命凭据或借以接管目标账户 | 代为操作令牌不可刷新、不可嵌套、不可代服务账户操作；期限有硬上限；目标不持平台域权限；每个动作的审计记为发起者并带目标账户（“代为操作期间的请求”“留痕”） | 期限之内可以改目标账户的凭据并接管其账户，只能靠审计事后发现 |
+| 代为操作变成长寿命凭据或借以接管目标账户 | 代为操作令牌不可刷新、不可嵌套、不可代服务账户操作；期限有硬上限；目标不持平台域权限；代为操作期间凭据写入一律答 403 `impersonation-restricted`；每个动作的审计记为发起者并带目标账户（“代为操作期间的请求”“留痕”） | 期限之内仍可改目标账户的资料与偏好、撤销其会话，只能靠审计事后发现 |
 | 一次没有记录的代为操作 | `audit.Audit` 必需依赖；强制档审计写成功才开始（“开始的顺序”） | 审计库不可用时代为操作开不了；补偿行的写法见“开始失败的处置” |
 | 借被代为操作账户的额度或会话清单作恶 | 限流与日志按 `Key()` 即发起者计；该身份不占会话额度，被代为操作账户的会话清单也不含它 | 无 |
 | 宿主的判定过宽 | 结构性限制是不依赖 `Decider` 的底线，`Decider` 只能收紧 | “谁有权代谁操作”仍取决于 `Decider` 的实现 |
@@ -634,7 +635,8 @@ flowchart TD
 | operation 声明与 OpenAPI（[REF-openapi](../../../references.md)）片段生成 | 已实现 | `pkg/authn/impersonation/operations.go`；`pkg/authn/impersonation/openapi_generated_test.go`；片段 `pkg/authn/impersonation/openapi/impersonation.json` |
 | 静态特性 `authn.impersonation` 的声明 | 已实现 | `pkg/authn/impersonation/impersonation.go` `Module`；`pkg/authn/impersonation/feature_test.go` `TestTheModuleDeclaresTheImpersonationFeature` |
 | 发起者的注册验证状态门控 | 已实现 | `pkg/authn/impersonation/start.go` `(*product).Start`、`checkActor`、`checkSignup`、`quietRefusal`；`pkg/authn/impersonation/impersonation.go` `Module`、`product.verification` |
-| 代为操作身份在账户自助接口上与被代为操作的账户等价：处理器与网关不因该身份拒绝，认证事实取自发起者 | 已实现 | `pkg/authn/profile/write.go` `guardPatch`、`handlePatchMe`；`pkg/authn/profile/routes.go` `mountRoutes`；`pkg/authn/login/internal/selfservice/guard.go` `(*routes).authorize`；`pkg/authn/login/internal/selfservice/selfservice.go` `(*Service).Mount`；`pkg/authn/login/routes.go` `identityPrecheck`、`mountRoutes`；`pkg/authn/login/start.go` `startAuthenticated`；`pkg/authn/login/action.go` `review`；`pkg/authn/login/engine.go` `flowAccount`、`resolveAndDecide`；`pkg/authn/mfa/policy.go` `(*product).Require`；`pkg/authn/mfa/routes.go` `mountRoutes`、`deleteFactor`；`pkg/authn/session/routes.go` `mountRoutes`、`ownSessionCaller`；`pkg/authn/session/verify.go` `impersonate`；`pkg/authn/token/verify.go` `authenticate`；`pkg/authn/token/issue.go` `assuranceText` |
+| 代为操作身份在资料、偏好、通知与会话接口上与被代为操作的账户等价，加强认证核验发起者的因素，认证事实取自发起者 | 已实现 | `pkg/authn/profile/write.go` `guardPatch`、`handlePatchMe`；`pkg/authn/profile/routes.go` `mountRoutes`；`pkg/authn/login/routes.go` `identityPrecheck`、`mountRoutes`；`pkg/authn/login/start.go` `startAuthenticated`；`pkg/authn/login/action.go` `review`；`pkg/authn/login/engine.go` `flowAccount`、`resolveAndDecide`；`pkg/authn/mfa/policy.go` `(*product).Require`；`pkg/authn/mfa/routes.go` `mountRoutes`；`pkg/authn/session/routes.go` `mountRoutes`、`ownSessionCaller`；`pkg/authn/session/verify.go` `impersonate`；`pkg/authn/token/verify.go` `authenticate`；`pkg/authn/token/issue.go` `assuranceText` |
+| 代为操作期间凭据写入答 403 `impersonation-restricted`：自助的口令、标识、手机号与解绑，`enroll` 与 `link` 的起步，因素的删除与改名 | 已实现 | `pkg/authn/login/internal/selfservice/guard.go` `(*routes).identify`；`pkg/authn/login/start.go` `startAuthenticated`；`pkg/authn/mfa/routes.go` `deleteFactor`、`updateFactor`；`pkg/authn/login/internal/selfservice/impersonation_test.go`、`pkg/authn/login/impersonation_test.go`、`pkg/authn/mfa/routes_test.go` |
 | 审计取值词汇的声明（开始、结束、撤销三个动作与结果 `granted` 带中英标题；放宽行由 `authn.account` 声明） | 已实现 | `pkg/authn/impersonation/signal.go` `vocabulary`；`pkg/authn/impersonation/messages.go`；`pkg/authn/impersonation/vocabulary_test.go` |
 
 网关的范围规则、准入层的范围核对、会话与令牌载体的校验各自的实现状态由 [design-authn-gate](design-authn-gate.md)、[design-tenant-admission](../tenant/design-tenant-admission.md)、[design-authn-session](design-authn-session.md)、[design-authn-token](design-authn-token.md) 承载。
