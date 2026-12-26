@@ -62,7 +62,7 @@ export interface AppShellNavGroup {
   readonly id: string
   /** The group's visible heading; host content, already translated. */
   readonly label: ReactNode
-  /** Optional leading icon; in the collapsed rail it replaces the heading text. */
+  /** Optional icon, drawn only in the collapsed rail, where it replaces the clipped heading. */
   readonly icon?: ReactNode
   /** The entries inside the group, in order. */
   readonly items: readonly AppShellNavItem[]
@@ -166,7 +166,26 @@ const railTextSx = {
   textOverflow: 'ellipsis',
 } as const
 
+/** The group heading's disclosure arrow size, one step below the item arrow. */
+const GROUP_CHEVRON_SIZE = 20
+
 const railIconSx = { minWidth: 0, mr: 0, justifyContent: 'center' } as const
+
+/**
+ * A rail group's rules are the borders of its own list item, so the list holds
+ * only list items. Spacing on both sides of each rule keeps it on the drawer
+ * surface, clear of a neighbouring row's selected or hover fill.
+ */
+function railGroupSx(ruleAbove: boolean, ruleBelow: boolean) {
+  return {
+    display: 'block',
+    borderStyle: 'solid',
+    borderWidth: 0,
+    borderColor: 'divider',
+    ...(ruleAbove ? { borderTopWidth: 'thin', mt: 0.5, pt: 0.5 } : {}),
+    ...(ruleBelow ? { borderBottomWidth: 'thin', mb: 0.5, pb: 0.5 } : {}),
+  } as const
+}
 
 function RailTooltip({
   enabled,
@@ -205,7 +224,15 @@ function renderNavSlot(
   return typeof slot === 'function' ? slot(state) : slot
 }
 
-function DisclosureChevron({ expanded }: { readonly expanded: boolean }) {
+function DisclosureChevron({
+  expanded,
+  size,
+  color,
+}: {
+  readonly expanded: boolean
+  readonly size?: number
+  readonly color?: string
+}) {
   return (
     <Box
       component="span"
@@ -213,11 +240,12 @@ function DisclosureChevron({ expanded }: { readonly expanded: boolean }) {
         display: 'flex',
         alignItems: 'center',
         flexShrink: 0,
+        color,
         transform: expanded ? 'rotate(180deg)' : 'none',
         transition: 'transform 150ms',
       }}
     >
-      <ExpandMoreIcon />
+      <ExpandMoreIcon size={size} />
     </Box>
   )
 }
@@ -226,17 +254,21 @@ function NavItemRow({
   item,
   onNavigate,
   indented = false,
+  inGroup = false,
   narrow = false,
 }: {
   readonly item: AppShellNavItem
   readonly onNavigate?: () => void
   readonly indented?: boolean
+  readonly inGroup?: boolean
   readonly narrow?: boolean
 }) {
   // Called unconditionally (hook order): only the parent branch uses them.
   const contentId = useId()
   const [expanded, setExpanded] = useState(true)
-  const indentSx = indented && !narrow ? { pl: 4 } : undefined
+  const indentLevel = (indented ? 1 : 0) + (inGroup ? 1 : 0)
+  const indentSx =
+    indentLevel > 0 && !narrow ? { pl: 2 + 2 * indentLevel } : undefined
   const hasIcon = item.icon !== undefined
   const contentSx = narrow
     ? hasIcon
@@ -285,6 +317,7 @@ function NavItemRow({
                 item={child}
                 onNavigate={onNavigate}
                 indented
+                inGroup={inGroup}
                 narrow={narrow}
               />
             ))}
@@ -339,16 +372,29 @@ function NavGroupItem({
   group,
   onNavigate,
   narrow = false,
+  railRuleAbove = false,
+  railRuleBelow = false,
 }: {
   readonly group: AppShellNavGroup
   readonly onNavigate?: () => void
   readonly narrow?: boolean
+  readonly railRuleAbove?: boolean
+  readonly railRuleBelow?: boolean
 }) {
   const contentId = useId()
+  const headingId = useId()
   const [expanded, setExpanded] = useState(!(group.defaultCollapsed ?? false))
   const hasIcon = group.icon !== undefined
+  const railIcon = narrow && hasIcon
   return (
-    <ListItem disablePadding sx={{ display: 'block' }}>
+    <ListItem
+      disablePadding
+      sx={
+        narrow
+          ? railGroupSx(railRuleAbove, railRuleBelow)
+          : { display: 'block', my: 1, '&:first-of-type': { mt: 0 } }
+      }
+    >
       <RailTooltip enabled={narrow} label={group.label}>
         <ListItemButton
           aria-expanded={expanded}
@@ -359,32 +405,44 @@ function NavGroupItem({
           // In the rail a group heading with an icon becomes an icon row; without one it keeps the clipped text.
           sx={narrow ? (hasIcon ? railIconItemSx : railTextItemSx) : undefined}
         >
-          {group.icon !== undefined && (
-            <ListItemIcon sx={narrow && hasIcon ? railIconSx : undefined}>
+          {railIcon && (
+            <ListItemIcon sx={[railIconSx, { color: 'text.secondary' }]}>
               {group.icon}
             </ListItemIcon>
           )}
           <ListItemText
             primary={group.label}
-            sx={narrow && hasIcon ? visuallyHiddenSx : undefined}
+            sx={railIcon ? visuallyHiddenSx : undefined}
             slotProps={{
               primary: {
-                variant: 'subtitle2',
+                id: headingId,
+                component: 'span',
+                variant: 'body2',
                 color: 'text.secondary',
-                ...(narrow && !hasIcon ? { sx: railTextSx } : {}),
+                sx: {
+                  fontWeight: 'fontWeightMedium',
+                  ...(narrow && !hasIcon ? railTextSx : {}),
+                },
               },
             }}
           />
-          {!narrow && <DisclosureChevron expanded={expanded} />}
+          {!narrow && (
+            <DisclosureChevron
+              expanded={expanded}
+              size={GROUP_CHEVRON_SIZE}
+              color="text.secondary"
+            />
+          )}
         </ListItemButton>
       </RailTooltip>
       <Box id={contentId} hidden={!expanded}>
-        <List disablePadding>
+        <List disablePadding aria-labelledby={headingId}>
           {group.items.map((item) => (
             <NavItemRow
               key={item.id}
               item={item}
               onNavigate={onNavigate}
+              inGroup
               narrow={narrow}
             />
           ))}
@@ -407,23 +465,30 @@ function NavList({
 }) {
   return (
     <List sx={flushTop ? { pt: 0 } : undefined}>
-      {entries.map((entry) =>
-        isNavGroup(entry) ? (
+      {entries.map((entry, index) => {
+        if (!isNavGroup(entry)) {
+          return (
+            <NavItemRow
+              key={entry.id}
+              item={entry}
+              onNavigate={onNavigate}
+              narrow={narrow}
+            />
+          )
+        }
+        const previous = entries[index - 1]
+        // One rule between a group and each neighbour: a following group draws none above, and the list's ends draw none.
+        return (
           <NavGroupItem
             key={entry.id}
             group={entry}
             onNavigate={onNavigate}
             narrow={narrow}
+            railRuleAbove={previous !== undefined && !isNavGroup(previous)}
+            railRuleBelow={index < entries.length - 1}
           />
-        ) : (
-          <NavItemRow
-            key={entry.id}
-            item={entry}
-            onNavigate={onNavigate}
-            narrow={narrow}
-          />
-        ),
-      )}
+        )
+      })}
     </List>
   )
 }

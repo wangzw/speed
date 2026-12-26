@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { act, screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { appBarClasses } from '@mui/material/AppBar'
@@ -1870,6 +1870,51 @@ describe('AppShell', () => {
       expect(getByRole('link', { name: 'Roles' })).toHaveAttribute('href', '/roles')
     })
 
+    it('renders no heading element in the navigation landmark', () => {
+      mockMatchMedia(true)
+      const { getByRole, queryAllByRole } = renderWithProviders(
+        <AppShell navItems={GROUPED}>content</AppShell>,
+      )
+      const nav = getByRole('navigation')
+      expect(within(nav).queryAllByRole('heading')).toHaveLength(0)
+      expect(queryAllByRole('heading', { hidden: true })).toHaveLength(0)
+    })
+
+    it('names a group list after its heading', () => {
+      mockMatchMedia(true)
+      const { getByRole } = renderWithProviders(
+        <AppShell navItems={GROUPED}>content</AppShell>,
+      )
+      const list = getByRole('list', { name: 'Administration' })
+      expect(within(list).getByRole('link', { name: 'Users' })).toBeInTheDocument()
+      expect(within(list).getByRole('link', { name: 'Roles' })).toBeInTheDocument()
+    })
+
+    it('draws a group icon only in the collapsed rail', () => {
+      mockMatchMedia(true)
+      const iconGroup: readonly AppShellNavEntry[] = [
+        {
+          id: 'iconic',
+          label: 'Iconic',
+          icon: <span data-testid="icon-iconic">I</span>,
+          items: [{ id: 'one', label: 'One', href: '/one' }],
+        },
+      ]
+      const expanded = renderWithProviders(
+        <AppShell navItems={iconGroup}>content</AppShell>,
+      )
+      expect(expanded.queryByTestId('icon-iconic')).not.toBeInTheDocument()
+      expanded.unmount()
+      const rail = renderWithProviders(
+        <ControlledCollapseHost
+          navItems={iconGroup}
+          initialCollapsed
+          onCollapseChange={() => undefined}
+        />,
+      )
+      expect(rail.getByTestId('icon-iconic')).toBeInTheDocument()
+    })
+
     it('collapses and expands a group: aria-expanded flips and its entries leave the accessibility tree', async () => {
       mockMatchMedia(true)
       const user = userEvent.setup()
@@ -1949,6 +1994,37 @@ describe('AppShell', () => {
       expect(groups).not.toHaveAttribute('aria-current')
     })
 
+    it('indents the children of a parent inside a group further than the parent', () => {
+      mockMatchMedia(true)
+      const { getByRole } = renderWithProviders(
+        <AppShell
+          navItems={[
+            {
+              id: 'section',
+              label: 'Section',
+              items: [
+                {
+                  id: 'identity',
+                  label: 'Identity',
+                  children: [
+                    { id: 'accounts', label: 'Accounts', href: '/accounts' },
+                  ],
+                },
+              ],
+            },
+          ]}
+        >
+          content
+        </AppShell>,
+      )
+      const paddingLeftOf = (element: HTMLElement): number =>
+        Number.parseFloat(getComputedStyle(element).paddingLeft)
+      const parent = paddingLeftOf(getByRole('button', { name: 'Identity' }))
+      const child = paddingLeftOf(getByRole('link', { name: 'Accounts' }))
+      expect(parent).toBeGreaterThan(0)
+      expect(child).toBeGreaterThan(parent)
+    })
+
     it('collapses a parent with children, hiding the nested entries', async () => {
       mockMatchMedia(true)
       const user = userEvent.setup()
@@ -2004,6 +2080,20 @@ describe('AppShell', () => {
               ],
             },
           ]}
+        >
+          <h1>Main content</h1>
+        </AppShell>,
+      )
+      await expectNoAxeViolations()
+    })
+
+    it('has no axe violations on the grouped collapsed rail', async () => {
+      mockMatchMedia(true)
+      renderWithProviders(
+        <AppShell
+          navItems={GROUPED}
+          sidebarCollapsed
+          onSidebarCollapsedChange={() => undefined}
         >
           <h1>Main content</h1>
         </AppShell>,

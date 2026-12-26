@@ -108,9 +108,16 @@ different hosts use different routers.
 An entry is either a plain `AppShellNavItem` or a titled, collapsible
 `AppShellNavGroup`. A group's heading is itself the disclosure control
 (`aria-expanded`), open by default unless `defaultCollapsed` is set, and
-its `items` sit beneath it. A group may carry an optional `icon`; in the
-collapsed rail it replaces the clipped heading, exactly as an item's icon
-replaces its label. A plain item may carry `children`, which
+its `items` sit beneath it. The heading is secondary-coloured text one size
+below the items, not a heading element, and it draws no icon in the
+expanded sidebar or the temporary drawer. The items are indented one level
+under it, the group is set apart from its neighbours by vertical spacing,
+and its list takes the heading as its accessible name. A group may carry an
+optional `icon`, drawn only in the collapsed rail, where it replaces the
+clipped heading in the secondary colour, exactly as an item's icon replaces
+its label; there a rule separates the group from each neighbouring entry,
+one rule between two adjacent groups and none at either end of the list,
+and its items are not indented. A plain item may carry `children`, which
 turns it into an expandable parent whose child entries render indented,
 each a real link or button; a parent with children is a disclosure, not a
 navigation row (its own `href` / `onClick` / `selected` are not

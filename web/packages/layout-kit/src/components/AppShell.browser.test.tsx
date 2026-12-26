@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import { describe, expect, it } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import { page, userEvent } from 'vitest/browser'
 import Button from '@mui/material/Button'
 import IconButton from '@mui/material/IconButton'
@@ -9,7 +9,7 @@ import { drawerClasses } from '@mui/material/Drawer'
 import { toolbarClasses } from '@mui/material/Toolbar'
 import { SidePanel } from '@speed/ui-kit'
 import { AppShell } from './AppShell.js'
-import type { AppShellNavItem } from './AppShell.js'
+import type { AppShellNavEntry, AppShellNavItem } from './AppShell.js'
 import { expectNoAxeViolations } from '../../test-utils/axe.js'
 import { renderWithProviders } from '../../test-utils/render.js'
 import type { LayoutKitRenderOptions } from '../../test-utils/render.js'
@@ -1115,5 +1115,162 @@ describe('the drawer footer sticks to the bottom', () => {
     await user.click(screen.getByRole('button', { name: OPEN_NAV }))
     await waitFor(() => expect(screen.getByTestId('nav-footer')).toBeInTheDocument())
     expect(footerGap()).toBeLessThanOrEqual(1)
+  })
+})
+
+const GROUPED_NAV: readonly AppShellNavEntry[] = [
+  { id: 'home', label: 'Home', href: '/home' },
+  {
+    id: 'admin',
+    label: 'Administration',
+    icon: <span>A</span>,
+    items: [
+      { id: 'users', label: 'Users', href: '/users' },
+      { id: 'roles', label: 'Roles', href: '/roles' },
+    ],
+  },
+  { id: 'settings', label: 'Settings', href: '/settings' },
+]
+
+const ADJACENT_GROUPS_NAV: readonly AppShellNavEntry[] = [
+  {
+    id: 'overview',
+    label: 'Overview',
+    icon: <span>O</span>,
+    items: [{ id: 'home', label: 'Home', href: '/home', selected: true }],
+  },
+  {
+    id: 'admin',
+    label: 'Administration',
+    icon: <span>A</span>,
+    items: [
+      { id: 'users', label: 'Users', href: '/users' },
+      { id: 'roles', label: 'Roles', href: '/roles' },
+    ],
+  },
+]
+
+/** One theme spacing unit in px under the default theme. */
+const SPACING_UNIT_PX = 8
+
+/** The least clear space, in px, between a rail rule and the fill of a row beside it. */
+const RULE_CLEARANCE_PX = 2
+
+function groupedShell(
+  options: {
+    readonly collapsed?: boolean
+    readonly navItems?: readonly AppShellNavEntry[]
+  } = {},
+) {
+  return (
+    <AppShell
+      shellLayout="sidebar"
+      navItems={options.navItems ?? GROUPED_NAV}
+      {...(options.collapsed === true
+        ? { sidebarCollapsed: true, onSidebarCollapsedChange: () => undefined }
+        : {})}
+    >
+      <h1>content</h1>
+    </AppShell>
+  )
+}
+
+function expectGroupLayout(): void {
+  const headingLeft = screen.getByText('Administration').getBoundingClientRect().left
+  for (const name of ['Users', 'Roles']) {
+    const entryLeft = screen.getByText(name).getBoundingClientRect().left
+    expect(entryLeft - headingLeft).toBeGreaterThanOrEqual(SPACING_UNIT_PX)
+  }
+  const aboveHeading =
+    screen.getByRole('button', { name: 'Administration' }).getBoundingClientRect().top -
+    (screen.getByRole('link', { name: 'Home' }).getBoundingClientRect().bottom)
+  const betweenEntries =
+    (screen.getByRole('link', { name: 'Roles' }).getBoundingClientRect().top) -
+    (screen.getByRole('link', { name: 'Users' }).getBoundingClientRect().bottom)
+  expect(aboveHeading).toBeGreaterThan(betweenEntries)
+  const belowGroup =
+    screen.getByRole('link', { name: 'Settings' }).getBoundingClientRect().top -
+    screen.getByRole('link', { name: 'Roles' }).getBoundingClientRect().bottom
+  expect(belowGroup).toBeGreaterThan(betweenEntries)
+}
+
+/** The y-coordinate of every horizontal rule a top-level row of the navigation list draws. */
+function navRules(nav: HTMLElement): number[] {
+  const list = nav.querySelector<HTMLElement>(':scope > ul')
+  if (list === null) {
+    throw new Error('AppShell: the nav landmark holds no list')
+  }
+  const rules: number[] = []
+  for (const row of list.children) {
+    const style = getComputedStyle(row)
+    const rect = row.getBoundingClientRect()
+    if (Number.parseFloat(style.borderTopWidth) > 0) {
+      rules.push(rect.top)
+    }
+    if (Number.parseFloat(style.borderBottomWidth) > 0) {
+      rules.push(rect.bottom)
+    }
+  }
+  return rules
+}
+
+function expectRuleBetween(rule: number | undefined, above: DOMRect, below: DOMRect): void {
+  expect(rule).toBeDefined()
+  expect((rule ?? 0) - above.bottom).toBeGreaterThanOrEqual(RULE_CLEARANCE_PX)
+  expect(below.top - (rule ?? 0)).toBeGreaterThanOrEqual(RULE_CLEARANCE_PX)
+}
+
+describe('AppShell navigation groups in Chromium', () => {
+  it('indents the entries of a group under its heading and sets the group apart in the permanent drawer', async () => {
+    await page.viewport(1280, VIEWPORT_HEIGHT)
+    renderShell(groupedShell())
+    await waitFor(() => expect(screen.getByText('Administration')).toBeInTheDocument())
+    expectGroupLayout()
+  })
+
+  it('indents the entries of a group under its heading and sets the group apart in the temporary drawer at 390px', async () => {
+    await page.viewport(390, VIEWPORT_HEIGHT)
+    const user = userEvent.setup()
+    renderShell(groupedShell())
+    await user.click(screen.getByRole('button', { name: OPEN_NAV }))
+    await waitFor(() => expect(screen.getByText('Administration')).toBeInTheDocument())
+    expectGroupLayout()
+  })
+
+  it('sets the group apart with a rule on each side in the collapsed rail without horizontal overflow or indentation', async () => {
+    await page.viewport(1280, VIEWPORT_HEIGHT)
+    renderShell(groupedShell({ collapsed: true }))
+    const nav = screen.getByRole('navigation', { name: NAV_LABEL })
+    await waitFor(() =>
+      expect(within(nav).getByRole('button', { name: 'Administration' })).toBeInTheDocument(),
+    )
+    const rectOf = (role: 'button' | 'link', name: string): DOMRect =>
+      within(nav).getByRole(role, { name }).getBoundingClientRect()
+    const rules = navRules(nav)
+    expect(rules).toHaveLength(2)
+    expectRuleBetween(rules[0], rectOf('link', 'Home'), rectOf('button', 'Administration'))
+    expectRuleBetween(rules[1], rectOf('link', 'Roles'), rectOf('link', 'Settings'))
+    const usersTextLeft = within(nav).getByText('Users').getBoundingClientRect().left
+    const homeTextLeft = within(nav).getByText('Home').getBoundingClientRect().left
+    expect(Math.abs(usersTextLeft - homeTextLeft)).toBeLessThan(0.5)
+    const paper = document.querySelector<HTMLElement>(`.${drawerClasses.paper}`)
+    expect(paper).not.toBeNull()
+    expect(paper?.scrollWidth).toBeLessThanOrEqual(paper?.clientWidth ?? 0)
+  })
+
+  it('draws a single rule between two adjacent groups in the collapsed rail and none at either end of the list', async () => {
+    await page.viewport(1280, VIEWPORT_HEIGHT)
+    renderShell(groupedShell({ collapsed: true, navItems: ADJACENT_GROUPS_NAV }))
+    const nav = screen.getByRole('navigation', { name: NAV_LABEL })
+    await waitFor(() =>
+      expect(within(nav).getByRole('button', { name: 'Administration' })).toBeInTheDocument(),
+    )
+    const rules = navRules(nav)
+    expect(rules).toHaveLength(1)
+    expectRuleBetween(
+      rules[0],
+      within(nav).getByRole('link', { name: 'Home' }).getBoundingClientRect(),
+      within(nav).getByRole('button', { name: 'Administration' }).getBoundingClientRect(),
+    )
   })
 })
