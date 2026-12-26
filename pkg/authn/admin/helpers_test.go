@@ -112,6 +112,7 @@ type fakeAccounts struct {
 	mu                sync.Mutex
 	accounts          map[authn.AccountID]authn.Account
 	order             []authn.AccountID
+	members           map[string]map[authn.AccountID]bool
 	identifiers       map[authn.AccountID][]authn.Identifier
 	listErr           error
 	identifierErr     error
@@ -127,10 +128,20 @@ type fakeAccounts struct {
 func newAccounts() *fakeAccounts {
 	return &fakeAccounts{
 		accounts:        map[authn.AccountID]authn.Account{},
+		members:         map[string]map[authn.AccountID]bool{},
 		identifiers:     map[authn.AccountID][]authn.Identifier{},
 		identifierReads: map[authn.AccountID]int{},
 		vanished:        map[authn.AccountID]bool{},
 	}
+}
+
+func (a *fakeAccounts) addMember(tenant string, id authn.AccountID) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.members[tenant] == nil {
+		a.members[tenant] = map[authn.AccountID]bool{}
+	}
+	a.members[tenant][id] = true
 }
 
 func (a *fakeAccounts) putIdentifiers(id authn.AccountID, identifiers ...authn.Identifier) {
@@ -238,6 +249,9 @@ func (a *fakeAccounts) List(_ context.Context, q authn.AccountQuery) ([]authn.Ac
 	}
 	out := make([]authn.Account, 0, len(a.order))
 	for _, id := range a.order {
+		if q.MemberOf != "" && !a.members[q.MemberOf][id] {
+			continue
+		}
 		out = append(out, a.accounts[id])
 	}
 	return out, "", nil
@@ -889,6 +903,7 @@ type rig struct {
 	records      *fakeRecords
 	audit        *recordingAudit
 	decider      *fakeDecider
+	directory    *fakeDirectory
 	store        *fakeStore
 	logs         *logBuffer
 }
@@ -929,6 +944,7 @@ func newRig(t *testing.T, omit ...leaveOut) *rig {
 		records:      newRecords(),
 		audit:        &recordingAudit{},
 		decider:      &fakeDecider{allow: true},
+		directory:    newDirectory(),
 		store:        newStore(),
 		logs:         &logBuffer{},
 	}
@@ -947,6 +963,7 @@ func newRig(t *testing.T, omit ...leaveOut) *rig {
 		memberships:     r.members,
 		audit:           r.audit,
 		tenantNames:     identityNames{},
+		tenantDirectory: r.directory,
 		logger:          logger,
 		settings:        newReader(r.store, logger),
 		ssoGroupEnabled: true,
@@ -1070,4 +1087,44 @@ type identityNames struct{}
 
 func (identityNames) TenantNameOf(_ context.Context, id string) (string, error) {
 	return id, nil
+}
+
+type fakeDirectory struct {
+	mu    sync.Mutex
+	ids   map[string]string
+	err   error
+	calls int
+}
+
+func newDirectory() *fakeDirectory {
+	return &fakeDirectory{ids: map[string]string{}}
+}
+
+func (d *fakeDirectory) put(name, id string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.ids[name] = id
+}
+
+func (d *fakeDirectory) fail(err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.err = err
+}
+
+func (d *fakeDirectory) count() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.calls
+}
+
+func (d *fakeDirectory) TenantIDOf(_ context.Context, name string) (string, bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.calls++
+	if d.err != nil {
+		return "", false, d.err
+	}
+	id, ok := d.ids[name]
+	return id, ok, nil
 }

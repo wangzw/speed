@@ -214,6 +214,7 @@ var exportedSurface = []string{
 	"field AccountQuery.IdentifierPrefix",
 	"field AccountQuery.Kind",
 	"field AccountQuery.Limit",
+	"field AccountQuery.MemberOf",
 	"field AccountQuery.Status",
 	"field AccountStatusChanged.AccountID",
 	"field AccountStatusChanged.From",

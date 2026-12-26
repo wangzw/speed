@@ -132,16 +132,17 @@ type product struct {
 	verification authn.SignupVerification
 	audit        audit.Audit
 
-	decider       authn.Decider
-	sessions      authn.Sessions
-	mfa           authn.MFA
-	ssoProviders  authn.SSOProviders
-	domainClaims  domainClaims
-	refreshers    []authn.SSOMetadataRefresher
-	impersonation authn.Impersonation
-	roleReader    authn.MemberRoleReader
-	records       records
-	tenantNames   authn.TenantNameResolver
+	decider         authn.Decider
+	sessions        authn.Sessions
+	mfa             authn.MFA
+	ssoProviders    authn.SSOProviders
+	domainClaims    domainClaims
+	refreshers      []authn.SSOMetadataRefresher
+	impersonation   authn.Impersonation
+	roleReader      authn.MemberRoleReader
+	records         records
+	tenantNames     authn.TenantNameResolver
+	tenantDirectory authn.TenantDirectory
 
 	settings *reader
 	logger   *slog.Logger
@@ -229,6 +230,9 @@ func (m *product) wire(reg *core.Registry) error {
 	m.settings = newReader(store, m.logger)
 
 	if m.tenantNames, err = optional[authn.TenantNameResolver](reg, "the tenant name resolver"); err != nil {
+		return err
+	}
+	if m.tenantDirectory, err = optional[authn.TenantDirectory](reg, "the tenant directory"); err != nil {
 		return err
 	}
 	if m.decider, err = optional[authn.Decider](reg, "the decision seam"); err != nil {

@@ -270,6 +270,10 @@ func (p *product) List(ctx context.Context, q authn.AccountQuery) ([]authn.Accou
 			tx = tx.Where(p.displayNameLowerRange(), q.DisplayNamePrefix)
 		}
 	}
+	if q.MemberOf != "" {
+		tx = tx.Where("id IN (SELECT account_id FROM "+tableMemberships+" WHERE tenant_id = ? AND status = ?)",
+			q.MemberOf, membershipActive)
+	}
 	if q.After != "" {
 		tx = tx.Where("id > ?", q.After)
 	}

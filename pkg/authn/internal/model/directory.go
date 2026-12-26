@@ -239,6 +239,7 @@ type AccountQuery struct {
 	IdentifierKind    IdentifierKind // given with IdentifierPrefix, filters by an identifier prefix
 	IdentifierPrefix  string         // normalized, at least 3 characters
 	DisplayNamePrefix string         // the beginning of the display name, as written, not normalized
+	MemberOf          string         // tenant internal identifier: only active members of that tenant; empty means no filter
 	After             string         // the next cursor of the previous page
 	Limit             int            // see Page.EffectiveLimit
 }

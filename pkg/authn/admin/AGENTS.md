@@ -59,7 +59,11 @@ The API is the package's godoc.
   the list route does not accept is a 400, answered before the read, so a
   misspelled filter is reported rather than swallowed by a read that ignores it;
   an accepted filter given empty is no filter. The display-name prefix is a byte
-  prefix of the stored name and is case-sensitive.
+  prefix of the stored name and is case-sensitive. `member_of` names an
+  organization: after the `account.read` decision it is resolved through the
+  optional `authn.TenantDirectory`, and the page holds only that organization's
+  active members. A name no organization carries is an empty 200 page, a
+  malformed name is a 400, and an assembly without a directory answers 503.
 - **A tenant-addressed route is not automatically a tenant-domain one.** The
   membership and SSO provider routes carry the tenant as their first segment
   and are decided in that tenant's own policy domain; the impersonation-record

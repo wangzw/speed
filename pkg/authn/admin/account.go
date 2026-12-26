@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/model"
 	speedhttp "github.com/vislake/speed/pkg/http"
 )
 
@@ -146,6 +148,20 @@ func (m *product) handleAccountList(ctx context.Context, in accountListInput) (A
 	if err = m.asks(ctx, authn.Decision{Action: authn.ActionAccountRead, Actor: id}); err != nil {
 		return AuthnAdminAccountList{}, err
 	}
+	if in.MemberOf != "" {
+		if m.tenantDirectory == nil {
+			return AuthnAdminAccountList{}, m.unavailable("resolving the member filter",
+				errors.New("no tenant directory is assembled"))
+		}
+		tenantID, found, resolveErr := m.tenantDirectory.TenantIDOf(ctx, in.MemberOf)
+		if resolveErr != nil {
+			return AuthnAdminAccountList{}, m.unavailable("resolving the member filter", resolveErr)
+		}
+		if !found {
+			return AuthnAdminAccountList{Accounts: []AuthnAdminAccount{}}, nil
+		}
+		q.MemberOf = tenantID
+	}
 	accounts, next, err := m.accounts.List(ctx, q)
 	if err != nil {
 		return AuthnAdminAccountList{}, m.answer(ctx, "listing accounts", err)
@@ -206,6 +222,9 @@ func (m *product) accountQuery(in accountListInput) (authn.AccountQuery, error) 
 			return authn.AccountQuery{}, m.bad()
 		}
 		q.DisplayNamePrefix = p
+	}
+	if in.MemberOf != "" && !model.TenantShaped(in.MemberOf) {
+		return authn.AccountQuery{}, m.bad()
 	}
 	q.After = in.After
 	if in.Limit < 0 {

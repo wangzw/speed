@@ -502,6 +502,96 @@ func TestListFiltersAndLeavesTombstonesOutUnlessAsked(t *testing.T) {
 	})
 }
 
+// List by member filters to the active members of one tenant and combines with the other filters.
+func TestListByMemberOfFiltersToActiveMembers(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, h *harness) {
+		ctx := context.Background()
+		create := func(username, display string) authn.AccountID {
+			t.Helper()
+			account, err := h.p.Create(ctx, authn.CreateAccount{
+				Username: username, DisplayName: display, Via: authn.ReasonAdmin,
+			})
+			if err != nil {
+				t.Fatalf("creating %s: %v", username, err)
+			}
+			h.hook.reset()
+			return account.ID
+		}
+		member := create("member-a", "Alice Member")
+		suspended := create("suspended-a", "Alice Suspended")
+		other := create("other-a", "Alice Other")
+		for _, m := range []authn.Membership{
+			{Account: member, Tenant: "tenant-acme", Active: true, Source: authn.ReasonAdmin},
+			{Account: suspended, Tenant: "tenant-acme", Active: false, Source: authn.ReasonAdmin},
+			{Account: other, Tenant: "tenant-other", Active: true, Source: authn.ReasonAdmin},
+		} {
+			if err := h.p.Put(ctx, m); err != nil {
+				t.Fatalf("putting a membership: %v", err)
+			}
+		}
+
+		ids := func(q authn.AccountQuery) []string {
+			t.Helper()
+			page, _, err := h.p.List(ctx, q)
+			if err != nil {
+				t.Fatalf("listing %+v: %v", q, err)
+			}
+			out := make([]string, 0, len(page))
+			for _, a := range page {
+				out = append(out, a.ID.String())
+			}
+			slices.Sort(out)
+			return out
+		}
+		if got, want := ids(authn.AccountQuery{MemberOf: "tenant-acme"}), []string{member.String()}; !slices.Equal(got, want) {
+			t.Errorf("listing acme's members gave %v, want %v: the suspended and other-tenant accounts are not members", got, want)
+		}
+		if got, want := ids(authn.AccountQuery{MemberOf: "tenant-acme", Kind: authn.KindUser}), []string{member.String()}; !slices.Equal(got, want) {
+			t.Errorf("listing acme's user members gave %v, want %v", got, want)
+		}
+		if got := ids(authn.AccountQuery{MemberOf: "tenant-acme", Kind: authn.KindService}); len(got) != 0 {
+			t.Errorf("listing acme's service members gave %v, want none", got)
+		}
+		if got, want := ids(authn.AccountQuery{MemberOf: "tenant-acme", DisplayNamePrefix: "Alice"}), []string{member.String()}; !slices.Equal(got, want) {
+			t.Errorf("listing acme's members with a matching display name prefix gave %v, want %v", got, want)
+		}
+		if got := ids(authn.AccountQuery{MemberOf: "tenant-acme", DisplayNamePrefix: "Zed"}); len(got) != 0 {
+			t.Errorf("listing acme's members with a non-matching display name prefix gave %v, want none", got)
+		}
+
+		second := create("member-b", "Bob")
+		third := create("member-c", "Carol")
+		for _, id := range []authn.AccountID{second, third} {
+			if err := h.p.Put(ctx, authn.Membership{Account: id, Tenant: "tenant-acme", Active: true, Source: authn.ReasonAdmin}); err != nil {
+				t.Fatalf("putting a membership: %v", err)
+			}
+		}
+		var walked []string
+		cursor := ""
+		for pages := 0; ; pages++ {
+			if pages > 5 {
+				t.Fatal("the cursor never ended")
+			}
+			page, next, err := h.p.List(ctx, authn.AccountQuery{MemberOf: "tenant-acme", After: cursor, Limit: 1})
+			if err != nil {
+				t.Fatalf("paging acme's members: %v", err)
+			}
+			for _, a := range page {
+				walked = append(walked, a.ID.String())
+			}
+			if next == "" {
+				break
+			}
+			cursor = next
+		}
+		want := []string{member.String(), second.String(), third.String()}
+		slices.Sort(want)
+		if !slices.Equal(walked, want) {
+			t.Errorf("paging one at a time gave %v, want %v: each member once", walked, want)
+		}
+	})
+}
+
 // An identifier-prefix listing reads a range rather than matching a pattern.
 func TestListByIdentifierPrefixReadsARangeAndMatchesNoPattern(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, h *harness) {

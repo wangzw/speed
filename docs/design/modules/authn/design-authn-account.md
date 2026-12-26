@@ -615,6 +615,7 @@ type AccountQuery struct {
 	IdentifierKind    IdentifierKind // 与 IdentifierPrefix 同时给出时按标识前缀过滤
 	IdentifierPrefix  string
 	DisplayNamePrefix string // 显示名的字节前缀，按存储值原样比对，不规范化
+	MemberOf          string // 租户内部标识：只列该租户的有效成员；空表示不过滤
 	After             string // 上一页返回的 next
 	Limit             int    // 缺省 100，上限 1000
 }
