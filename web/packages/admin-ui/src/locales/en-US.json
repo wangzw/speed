@@ -330,12 +330,8 @@
     },
     "enable": "Enable",
     "disable": "Disable",
-    "enableAria": "Enable organization {{name}}",
-    "disableAria": "Disable organization {{name}}",
     "registered": "Organization \"{{name}}\" registered",
-    "renamed": "Name of organization \"{{name}}\" updated",
-    "enabledToast": "Organization \"{{name}}\" enabled",
-    "disabledToast": "Organization \"{{name}}\" disabled"
+    "renamed": "Name of organization \"{{name}}\" updated"
   },
   "forbidden": {
     "title": "Not permitted",
@@ -449,14 +445,9 @@
       "deletedAt": "Deleted at"
     },
     "actions": {
-      "title": "Actions",
       "renameLabel": "New name",
       "renameSubmit": "Rename",
-      "enable": "Enable",
-      "disable": "Disable",
-      "renamed": "Name of organization \"{{name}}\" updated",
-      "enabled": "Organization \"{{name}}\" enabled",
-      "disabled": "Organization \"{{name}}\" disabled"
+      "renamed": "Name of organization \"{{name}}\" updated"
     },
     "related": {
       "title": "Related pages",

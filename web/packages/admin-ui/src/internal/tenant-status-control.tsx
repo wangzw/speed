@@ -13,6 +13,21 @@ import { isPersonalTenant } from './tenant-lifecycle.js'
 import { useAdminOperations } from '../operations.js'
 import type { AdminTenant } from '../operations.js'
 
+/** The kind label an organization shows: platform, personal or business. */
+export function tenantKindLabel(
+  tenant: Pick<AdminTenant, 'system' | 'kind'>,
+  t: (key: string) => string,
+): string {
+  if (tenant.system) {
+    return t('common.tenantKind.platform')
+  }
+  return t(
+    tenant.kind === 'personal'
+      ? 'common.tenantKind.personal'
+      : 'common.tenantKind.business',
+  )
+}
+
 export interface TenantStatusControlProps {
   /** The organization whose state the switch changes. */
   readonly tenant: AdminTenant

@@ -58,16 +58,24 @@ export interface DefinitionRowProps {
   readonly value: ReactNode
   /** Puts the value under its label at every width, for a narrow column. */
   readonly stacked?: boolean
+  /** How the label and the value align across the row; defaults to the flex default. */
+  readonly alignItems?: 'center'
 }
 
 /** One label/value row of a detail page's definition list. */
-export function DefinitionRow({ label, value, stacked = false }: DefinitionRowProps) {
+export function DefinitionRow({
+  label,
+  value,
+  stacked = false,
+  alignItems,
+}: DefinitionRowProps) {
   return (
     <Box
       sx={{
         display: 'flex',
         columnGap: 2,
         rowGap: 0.5,
+        alignItems,
         ...(stacked ? { flexDirection: 'column' } : { flexWrap: 'wrap' }),
         paddingY: 1,
         borderBottom: 1,
