@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
+import { formatInstant } from '@speed/i18n'
+import { TEST_TIME_ZONE } from '@speed/test-utils/render'
 import { waitForCondition } from '@speed/test-utils/wait'
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -30,13 +32,34 @@ const COPY_VALUE = (
   }
 ).dataTable.copyValue
 
+const CHROME_LINUX_UA =
+  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+
+function renderedTime(instant: string): string {
+  return formatInstant(instant, 'zh-CN', { timeZone: TEST_TIME_ZONE })
+}
+
+function detailLine(address: string, time: string): string {
+  return zhCN.sessions.rowDetail
+    .replace('{{address}}', address)
+    .replace('{{time}}', time)
+}
+
+function activityLine(time: string): string {
+  return zhCN.sessions.rowActivity.replace('{{time}}', time)
+}
+
+function deviceCellOf(id: string): HTMLElement {
+  const row = screen.getByText(id).closest('tr') as HTMLElement
+  return within(row).getAllByRole('cell')[0] as HTMLElement
+}
+
 function session(overrides: Partial<AdminAccountSession> = {}): AdminAccountSession {
   return {
     id: 'sess-1',
     kind: 'refresh',
     client_ip: '203.0.113.7',
-    user_agent:
-      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    user_agent: CHROME_LINUX_UA,
     assurance: 2,
     auth_time: '2026-10-15T12:00:00Z',
     created_at: '2026-10-15T12:00:00Z',
@@ -428,6 +451,199 @@ describe('SessionsPage', () => {
     expect(screen.getByText(zhCN.sessions.assurance.multi)).toBeInTheDocument()
   })
 
+  it('summarises the user agent into the device column with address and last activity below it', async () => {
+    const user = userEvent.setup()
+    const operations = withSessions({
+      listAccountSessions: () =>
+        Promise.resolve([
+          session({
+            id: 'sess-chrome',
+            client_ip: '203.0.113.7',
+            user_agent: CHROME_LINUX_UA,
+          }),
+        ]),
+    })
+    renderWithProviders(<SessionsPage />, { operations })
+    await loadAccount(user)
+    await screen.findByText('sess-chr')
+
+    expect(
+      screen.getByRole('columnheader', { name: '设备' }),
+    ).toBeInTheDocument()
+    const device = screen.getByText('Chrome · Linux')
+    expect(device).toHaveAttribute('title', 'Chrome · Linux')
+    const detail = detailLine(
+      '203.0.113.7',
+      renderedTime('2026-10-15T12:30:00Z'),
+    )
+    expect(within(deviceCellOf('sess-chr')).getByText(detail)).toHaveClass(
+      'MuiTypography-caption',
+    )
+    expect(screen.queryByText(CHROME_LINUX_UA)).toBeNull()
+    expect(document.body).not.toHaveTextContent('Mozilla/5.0')
+  })
+
+  it('writes the device detail line from the address and last activity, omitting either missing part', async () => {
+    const user = userEvent.setup()
+    const activity = renderedTime('2026-10-15T12:30:00Z')
+    const operations = withSessions({
+      listAccountSessions: () =>
+        Promise.resolve([
+          session({
+            id: 'd-both-1',
+            client_ip: '203.0.113.7',
+            last_seen_at: '2026-10-15T12:30:00Z',
+          }),
+          session({
+            id: 'd-addr-2',
+            client_ip: '198.51.100.4',
+            last_seen_at: '',
+          }),
+          session({
+            id: 'd-act-3',
+            client_ip: '',
+            last_seen_at: '2026-10-15T12:30:00Z',
+          }),
+          session({ id: 'd-none-4', client_ip: '', last_seen_at: '' }),
+        ]),
+    })
+    renderWithProviders(<SessionsPage />, { operations })
+    await loadAccount(user)
+    await screen.findByText('d-both-1')
+
+    expect(
+      within(deviceCellOf('d-both-1')).getByText(
+        detailLine('203.0.113.7', activity),
+      ),
+    ).toBeInTheDocument()
+
+    const addressed = deviceCellOf('d-addr-2').querySelector(
+      '.MuiTypography-caption',
+    )
+    expect(addressed).toHaveTextContent('198.51.100.4')
+    expect(addressed).not.toHaveTextContent('最近活动')
+
+    expect(
+      within(deviceCellOf('d-act-3')).getByText(activityLine(activity)),
+    ).toBeInTheDocument()
+
+    expect(
+      deviceCellOf('d-none-4').querySelector('.MuiTypography-caption'),
+    ).toBeNull()
+    expect(screen.queryByText('最近活动')).toBeNull()
+  })
+
+  it('writes the unknown device when the user agent is missing or unrecognised', async () => {
+    const user = userEvent.setup()
+    const activity = renderedTime('2026-10-15T12:30:00Z')
+    const operations = withSessions({
+      listAccountSessions: () =>
+        Promise.resolve([
+          session({
+            id: 'sess-empty',
+            user_agent: '',
+            client_ip: '203.0.113.7',
+            last_seen_at: '2026-10-15T12:30:00Z',
+          }),
+          session({
+            id: 'sess-odd',
+            user_agent: 'raw-unknown-agent',
+            client_ip: '',
+            last_seen_at: '',
+          }),
+        ]),
+    })
+    renderWithProviders(<SessionsPage />, { operations })
+    await loadAccount(user)
+    await screen.findByText('sess-emp')
+
+    const emptyDevice = deviceCellOf('sess-emp')
+    const oddDevice = deviceCellOf('sess-odd')
+    expect(emptyDevice).toHaveTextContent('未知设备')
+    expect(oddDevice).toHaveTextContent('未知设备')
+    expect(
+      within(emptyDevice).getByText(
+        detailLine('203.0.113.7', activity),
+      ),
+    ).toBeInTheDocument()
+    expect(oddDevice.querySelector('.MuiTypography-caption')).toBeNull()
+    expect(screen.queryByText('raw-unknown-agent')).toBeNull()
+  })
+
+  it('puts the current-session chip in the device column, not the created column', async () => {
+    const user = userEvent.setup()
+    const operations = withSessions({
+      listAccountSessions: () =>
+        Promise.resolve([
+          session({ id: 'sess-current', current: true }),
+          session({ id: 'sess-other', current: false }),
+        ]),
+    })
+    renderWithProviders(<SessionsPage />, { operations })
+    await loadAccount(user)
+    await screen.findByText('sess-cur')
+
+    const headers = screen
+      .getAllByRole('columnheader')
+      .map((cell) => cell.textContent)
+    const deviceIndex = headers.indexOf('设备')
+    const createdIndex = headers.indexOf(zhCN.sessions.column.created)
+    expect(deviceIndex).toBe(0)
+    expect(createdIndex).toBeGreaterThan(deviceIndex)
+
+    const currentRow = screen
+      .getByText('sess-cur')
+      .closest('tr') as HTMLElement
+    const currentCells = within(currentRow).getAllByRole('cell')
+    expect(
+      within(currentCells[deviceIndex] as HTMLElement).getByText(
+        zhCN.sessions.current,
+      ),
+    ).toBeInTheDocument()
+    expect(
+      within(currentCells[createdIndex] as HTMLElement).queryByText(
+        zhCN.sessions.current,
+      ),
+    ).toBeNull()
+
+    const otherRow = screen
+      .getByText('sess-oth')
+      .closest('tr') as HTMLElement
+    expect(within(otherRow).queryByText(zhCN.sessions.current)).toBeNull()
+  })
+
+  it('names session kinds and verification strength in product wording', async () => {
+    const user = userEvent.setup()
+    const operations = withSessions({
+      listAccountSessions: () =>
+        Promise.resolve([
+          session({ id: 'kind-browser', kind: 'browser', assurance: 2 }),
+          session({ id: 'kind-token', kind: 'token', assurance: 1 }),
+          session({ id: 'kind-other', kind: 'workload', assurance: 0 }),
+          session({ id: 'kind-unknown', kind: 'service', assurance: 3 }),
+        ]),
+    })
+    renderWithProviders(<SessionsPage />, { operations })
+    await loadAccount(user)
+    await screen.findByText('kind-bro')
+
+    expect(
+      screen.getByRole('columnheader', { name: '验证强度' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: '类型' })).toBeInTheDocument()
+    expect(screen.getByText('浏览器')).toBeInTheDocument()
+    expect(screen.getByText('令牌')).toBeInTheDocument()
+    expect(screen.getAllByText('其他')).toHaveLength(2)
+    expect(screen.getByText('两步验证')).toBeInTheDocument()
+    expect(screen.getByText('未经两步验证')).toBeInTheDocument()
+    expect(screen.getAllByText('未声明')).toHaveLength(2)
+    expect(document.body).not.toHaveTextContent('多因子')
+    expect(document.body).not.toHaveTextContent('单因子')
+    expect(document.body).not.toHaveTextContent('保证级别')
+    expect(screen.queryByText('browser')).toBeNull()
+    expect(screen.queryByText('token')).toBeNull()
+  })
+
   it('raises its compact actions to the 44px floor under a coarse pointer', async () => {
     const user = userEvent.setup()
     const operations = withSessions({
@@ -714,6 +930,7 @@ describe('SessionsPage', () => {
 
     const header = (label: string): Element =>
       screen.getByRole('columnheader', { name: label })
+    expect(columnVisibility(header('设备'))).toBeNull()
     expect(columnVisibility(header(zhCN.sessions.column.id))).toEqual({
       hiddenAt: 0,
       visibleFrom: 1152,
@@ -726,10 +943,9 @@ describe('SessionsPage', () => {
       hiddenAt: 0,
       visibleFrom: 900,
     })
-    expect(columnVisibility(header(zhCN.sessions.column.created))).toBeNull()
-    expect(columnVisibility(header(zhCN.sessions.column.lastSeen))).toEqual({
+    expect(columnVisibility(header(zhCN.sessions.column.created))).toEqual({
       hiddenAt: 0,
-      visibleFrom: 1152,
+      visibleFrom: 600,
     })
     expect(columnVisibility(header(zhCN.sessions.column.expires))).toEqual({
       hiddenAt: 0,
@@ -741,50 +957,62 @@ describe('SessionsPage', () => {
     })
     expect(columnVisibility(header(zhCN.sessions.column.actions))).toBeNull()
 
-    const prefix = screen.getByText(id.slice(0, 8))
-    const idCell = prefix.closest('td')
-    expect(idCell).not.toBeNull()
-    expect(within(idCell as HTMLElement).queryByText(id)).toBeNull()
-    expect(idCell).toHaveAttribute('title', id)
-    expect(
-      within(idCell as HTMLElement).getByRole('button', {
-        name: COPY_VALUE.replace('{{value}}', id),
-      }),
-    ).toBeInTheDocument()
-
     const headerLabels = screen
       .getAllByRole('columnheader')
       .map((cell) => cell.textContent)
+    expect(
+      screen.queryByRole('columnheader', {
+        name: zhCN.sessions.column.lastSeen,
+      }),
+    ).toBeNull()
+    expect(headerLabels).toEqual([
+      '设备',
+      zhCN.sessions.column.id,
+      zhCN.sessions.column.kind,
+      zhCN.sessions.column.assurance,
+      zhCN.sessions.column.created,
+      zhCN.sessions.column.expires,
+      zhCN.sessions.column.state,
+      zhCN.sessions.column.actions,
+    ])
+
+    const row = screen.getByText(id.slice(0, 8)).closest('tr') as HTMLElement
+    const rowCells = within(row).getAllByRole('cell')
+    const deviceCell = rowCells[0] as HTMLElement
+    const idCell = rowCells[1] as HTMLElement
     const createdIndex = headerLabels.indexOf(zhCN.sessions.column.created)
-    expect(createdIndex).toBeGreaterThanOrEqual(0)
-    const row = screen.getByText(id.slice(0, 8)).closest('tr')
-    expect(row).not.toBeNull()
-    const createdCell = within(row as HTMLElement).getAllByRole('cell')[
-      createdIndex
-    ]
-    expect(createdCell).toBeDefined()
+    const createdCell = rowCells[createdIndex] as HTMLElement
 
     expect(
-      within(createdCell as HTMLElement).getByText(zhCN.sessions.current),
+      within(deviceCell).getByText(zhCN.sessions.current),
     ).toBeInTheDocument()
     expect(
-      within(idCell as HTMLElement).queryByText(zhCN.sessions.current),
+      within(createdCell).queryByText(zhCN.sessions.current),
     ).toBeNull()
+    expect(within(idCell).queryByText(zhCN.sessions.current)).toBeNull()
 
-    const createdText = createdCell?.querySelector('p')
-    expect(createdText).not.toBeNull()
-    expect(containerMaxWidthOf(createdText as Element)).toEqual(
+    const deviceText = within(deviceCell).getByText('Chrome · Linux')
+    expect(deviceText).toHaveAttribute('title', 'Chrome · Linux')
+    const deviceWrapper = deviceCell.firstElementChild
+    expect(deviceWrapper).not.toBeNull()
+    expect(containerMaxWidthOf(deviceWrapper as Element)).toEqual(
       new Map([
         [0, 160],
         [900, 200],
       ]),
     )
 
-    const rowCells = within(row as HTMLElement).getAllByRole('cell')
-    for (const label of [
-      zhCN.sessions.column.lastSeen,
-      zhCN.sessions.column.expires,
-    ]) {
+    const prefix = screen.getByText(id.slice(0, 8))
+    expect(prefix.closest('td')).toBe(idCell)
+    expect(within(idCell).queryByText(id)).toBeNull()
+    expect(idCell).toHaveAttribute('title', id)
+    expect(
+      within(idCell).getByRole('button', {
+        name: COPY_VALUE.replace('{{value}}', id),
+      }),
+    ).toBeInTheDocument()
+
+    for (const label of [zhCN.sessions.column.expires]) {
       const index = headerLabels.indexOf(label)
       expect(index).toBeGreaterThanOrEqual(0)
       expect(header(label)).toHaveStyle({ whiteSpace: 'nowrap' })

@@ -27,13 +27,15 @@ const ACCOUNT = accountFixture({
   display_name: 'Ada',
 })
 
+const SAMSUNG_CHROMEOS_UA =
+  'Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 SamsungBrowser/25.0'
+
 const SESSIONS: readonly AdminAccountSession[] = [
   {
     id: 'session-identifier-with-a-long-value-0001',
-    kind: 'workload',
-    client_ip: '203.0.113.7',
-    user_agent:
-      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    kind: 'browser',
+    client_ip: '2001:0db8:85a3:0000:0000:8a2e:0370:7334',
+    user_agent: SAMSUNG_CHROMEOS_UA,
     assurance: 1,
     auth_time: '2026-09-28T16:38:00Z',
     created_at: '2026-09-28T16:38:00Z',
@@ -44,7 +46,7 @@ const SESSIONS: readonly AdminAccountSession[] = [
   },
   {
     id: 'session-identifier-with-a-long-value-0002',
-    kind: 'workload',
+    kind: 'token',
     client_ip: '203.0.113.7',
     user_agent:
       'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
@@ -191,7 +193,7 @@ describe('SessionsPage horizontal overflow in Chromium', () => {
 })
 
 describe('SessionsPage columns at laptop width in Chromium', () => {
-  it('shows every column the requirements name at the laptop container widths', async () => {
+  it('shows the eight designed columns at 1184px and 1152px laptop containers', async () => {
     await page.viewport(1512, 982)
 
     const operations = createAdminOperations(
@@ -205,17 +207,69 @@ describe('SessionsPage columns at laptop width in Chromium', () => {
 
     const user = userEvent.setup()
     await chooseAccount(user, enUS.sessions.accountLabel, 'Ada', 'Ada')
+    await screen.findByRole('columnheader', {
+      name: enUS.sessions.column.device,
+    })
+
+    const columns = [
+      enUS.sessions.column.device,
+      enUS.sessions.column.id,
+      enUS.sessions.column.kind,
+      enUS.sessions.column.assurance,
+      enUS.sessions.column.created,
+      enUS.sessions.column.expires,
+      enUS.sessions.column.state,
+      enUS.sessions.column.actions,
+    ]
+    const headers = Array.from(
+      document.querySelectorAll('.MuiTableContainer-root thead th'),
+    ).map((cell) => cell.textContent)
+    expect(headers).toEqual(columns)
 
     await expectColumnsVisibleAtContainerWidths({
-      widths: [1161, 1182],
-      columns: [
-        enUS.sessions.column.kind,
-        enUS.sessions.column.assurance,
-        enUS.sessions.column.created,
-        enUS.sessions.column.lastSeen,
-        enUS.sessions.column.expires,
-        enUS.sessions.column.state,
-      ],
+      widths: [1184, 1152],
+      columns,
     })
+  })
+})
+
+describe('SessionsPage current-session chip at phone width in Chromium', () => {
+  it('keeps the current-session chip inside the device cell and truncates the device name', async () => {
+    await page.viewport(390, 844)
+
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listAccounts: () =>
+          Promise.resolve({ accounts: [ACCOUNT], next_cursor: '' }),
+        listAccountSessions: () =>
+          Promise.resolve([
+            {
+              ...sessionRow('sess-phone'),
+              client_ip: '2001:db8::1',
+              user_agent: SAMSUNG_CHROMEOS_UA,
+              current: true,
+            },
+          ]),
+      }),
+    )
+    renderWithProviders(<SessionsPage />, { operations, language: 'en-US' })
+
+    const user = userEvent.setup()
+    await chooseAccount(user, enUS.sessions.accountLabel, 'Ada', 'Ada')
+    await screen.findByText('sess-pho')
+
+    const deviceName = screen.getByTitle('Samsung Internet · ChromeOS')
+    const chip = screen
+      .getByText(enUS.sessions.current)
+      .closest('.MuiChip-root') as HTMLElement
+    const deviceCell = chip.closest('td') as HTMLElement
+    expect(deviceCell).not.toBeNull()
+
+    const cellRect = deviceCell.getBoundingClientRect()
+    const chipRect = chip.getBoundingClientRect()
+    expect(chipRect.width).toBeGreaterThan(0)
+    expect(chipRect.right).toBeLessThanOrEqual(cellRect.right + 1)
+    expect(chipRect.left).toBeGreaterThanOrEqual(cellRect.left - 1)
+    expect(deviceName.scrollWidth).toBeGreaterThan(deviceName.clientWidth)
   })
 })

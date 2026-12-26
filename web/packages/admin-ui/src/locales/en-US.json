@@ -1352,20 +1352,29 @@
     },
     "retry": "Retry",
     "column": {
+      "device": "Device",
       "id": "Identifier",
       "kind": "Kind",
-      "assurance": "Assurance",
+      "assurance": "Verification strength",
       "created": "Created",
       "lastSeen": "Last seen",
       "expires": "Expires",
       "state": "State",
       "actions": "Actions"
     },
-    "assurance": {
-      "none": "None",
-      "single": "Single factor",
-      "multi": "Multi-factor"
+    "deviceUnknown": "Unknown device",
+    "kind": {
+      "browser": "Browser",
+      "token": "Token",
+      "other": "Other"
     },
+    "assurance": {
+      "none": "Not stated",
+      "single": "Not two-step verified",
+      "multi": "Two-step verified"
+    },
+    "rowDetail": "{{address}} · Last active {{time}}",
+    "rowActivity": "Last active {{time}}",
     "revoked": "Revoked",
     "active": "Active",
     "revoke": "Revoke",

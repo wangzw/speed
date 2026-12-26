@@ -1352,20 +1352,29 @@
     },
     "retry": "重试",
     "column": {
+      "device": "设备",
       "id": "标识",
       "kind": "类型",
-      "assurance": "保证级别",
+      "assurance": "验证强度",
       "created": "创建时间",
       "lastSeen": "最近活动",
       "expires": "过期时间",
       "state": "状态",
       "actions": "操作"
     },
-    "assurance": {
-      "none": "无",
-      "single": "单因子",
-      "multi": "多因子"
+    "deviceUnknown": "未知设备",
+    "kind": {
+      "browser": "浏览器",
+      "token": "令牌",
+      "other": "其他"
     },
+    "assurance": {
+      "none": "未声明",
+      "single": "未经两步验证",
+      "multi": "两步验证"
+    },
+    "rowDetail": "{{address}} · 最近活动 {{time}}",
+    "rowActivity": "最近活动 {{time}}",
     "revoked": "已撤销",
     "active": "有效",
     "revoke": "撤销",
