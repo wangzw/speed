@@ -82,18 +82,22 @@ this one may issue HTTP requests itself.
   server-answered errors.
 - **Refresh is once per request, single-flight -- and credentialed-only.**
   The hook fires only for a refused request that itself presented a
-  credential: a bearer token from the store, or -- when
-  `ClientOptions.credentials` declares a cookie mode
-  (`'same-origin'`/`'include'`) -- the ambient cookie of a request not
-  declared `omitAccessToken`. A 401 on a credential-less request means
-  the endpoint demands authentication that the hook cannot provide, so it
-  surfaces untouched (never retried, no false `refresh failed`
-  warning) -- which is what keeps a session's own refresh/restore request
-  from re-entering the refresh path and awaiting itself. A 401 with a
-  configured hook triggers one refresh shared by concurrent 401s, then
-  one retry of the original request (any method), outside the
-  transient-retry budget. Hook failure reports `access token refresh
-  failed` and rejects the original 401 as an auth `ApiError`.
+  credential and whose 401 names no module code. A credential is a
+  bearer token from the store, or -- when `ClientOptions.credentials`
+  declares a cookie mode (`'same-origin'`/`'include'`) -- the ambient
+  cookie of a request not declared `omitAccessToken`. A 401 that names a
+  module code is the server's verdict on that request: it surfaces as is
+  (no hook call, no resend, no warning), since refreshing cannot change
+  it and a resend would make the server count one wrong answer twice. A
+  401 on a credential-less request means the endpoint demands
+  authentication that the hook cannot provide, so it surfaces untouched
+  (never retried, no false `refresh failed` warning) -- which is what
+  keeps a session's own refresh/restore request from re-entering the
+  refresh path and awaiting itself. A 401 that fires the hook triggers
+  one refresh shared by concurrent 401s, then one retry of the original
+  request (any method), outside the transient-retry budget. Hook failure
+  reports `access token refresh failed` and rejects the original 401 as
+  an auth `ApiError`.
 - **A refresh hook is called with the round-scoped request function,
   and requests issued through it are the round's own.** Their 401
   surfaces to the hook instead of joining or starting the shared round
@@ -140,10 +144,10 @@ this one may issue HTTP requests itself.
   those seams, and do not fold streaming back into the request function:
   a stream has no per-exchange timeout and no idempotent retry budget.
   The opener applies the seams per connection, forwards the client's
-  `credentials` mode on its `GET`, refreshes and retries once
-  on a bearer `401`, parses the `text/event-stream` framing, and -- by
-  contract -- neither times out nor reconnects; reconnecting is the
-  caller's policy.
+  `credentials` mode on its `GET`, refreshes and retries once on a
+  bearer `401` that names no module code, parses the
+  `text/event-stream` framing, and -- by contract -- neither times out
+  nor reconnects; reconnecting is the caller's policy.
 - **The package is React-free.** It has one entry, imports no react,
   declares no react peer and adds no subpath. Feature and configuration
   reads belong to the module that owns them, consumed through the

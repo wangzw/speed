@@ -16,6 +16,7 @@ import {
   errorResponse,
   jsonResponse,
   makeRealClientRig,
+  unauthorizedResponse,
   type RealCall,
   type RealResponder,
 } from '../test-utils/real-client.js'
@@ -956,7 +957,7 @@ describe('PhoneSection', () => {
   })
 
   it('renders a refused verification beneath the code controls', async () => {
-    captureRefreshWarning({ expected: true })
+    captureRefreshWarning()
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'POST' && call.path === PHONE_PATH) {
         return jsonResponse(200, { expires_in: 300, resend_after: 60 })
@@ -966,7 +967,7 @@ describe('PhoneSection', () => {
       }
       throw new Error(`unexpected ${call.method} ${call.path}`)
     }
-    mount(respond)
+    const { rig } = mount(respond)
     const user = userEvent.setup()
 
     await user.type(
@@ -989,10 +990,14 @@ describe('PhoneSection', () => {
     expect(
       screen.queryByText(zhCN.phone.added.replace('{{phone}}', US_E164)),
     ).toBeNull()
+    expect(
+      rig.calls.filter((call) => call.path === VERIFY_PATH),
+    ).toHaveLength(1)
+    expect(rig.refreshCalls()).toBe(0)
   })
 
   it('renders a step-up refusal of the send as an ordinary failure, with no dialog', async () => {
-    captureRefreshWarning({ expected: true })
+    captureRefreshWarning()
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'POST' && call.path === PHONE_PATH) {
         return errorResponse(401, 'authn.insufficient_user_authentication')
@@ -1016,6 +1021,7 @@ describe('PhoneSection', () => {
     expect(
       rig.calls.filter((call) => call.path === PHONE_PATH),
     ).toHaveLength(1)
+    expect(rig.refreshCalls()).toBe(0)
   })
 
   it('arms the step-up dialog on a refused verify and replays the same code', async () => {
@@ -1179,12 +1185,12 @@ describe('PhoneSection', () => {
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === SESSION_PATH) {
         return refused
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(200, AUTHENTICATED_SESSION)
       }
       if (call.method === 'GET' && call.path === PROFILE_PATH) {
         return refused
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(200, profileBody())
       }
       if (call.method === 'GET' && call.path === FEATURES_PATH) {

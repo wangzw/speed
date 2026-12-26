@@ -47,6 +47,7 @@ import {
   openFlow,
   principal,
   tokenResponse,
+  unauthorizedResponse,
 } from '../test-utils/real-client.js'
 import type { RealResponder } from '../test-utils/real-client.js'
 import type { AuthSession } from '@speed/auth-core'
@@ -364,10 +365,10 @@ describe('bootstrapSpeedApp', () => {
       }
       if (call.method === 'GET' && call.path === '/api/v1/auth/me') {
         profileReads += 1
-        return errorResponse(401, 'authn.session_expired', 'trace-me')
+        return unauthorizedResponse({ read: 'me' })
       }
       if (call.method === 'GET' && call.path === '/notes') {
-        return errorResponse(401, 'authn.session_expired', 'trace-notes')
+        return unauthorizedResponse({ read: 'notes' })
       }
       return respond(call)
     }
@@ -409,8 +410,10 @@ describe('bootstrapSpeedApp', () => {
     expect(isApiError(caught)).toBe(true)
     if (isApiError(caught)) {
       expect(caught.auth).toBe(true)
-      expect(caught.code).toBe('authn.session_expired')
-      expect(caught.traceId).toBe('trace-notes')
+      expect(caught.code).toBe('client.http.401')
+      expect(caught.extensions).toEqual(
+        expect.objectContaining({ read: 'notes' }),
+      )
     }
     expect(sessionReads).toBe(2)
     expect(profileReads).toBe(1)
@@ -732,10 +735,10 @@ describe('bootstrapSpeedApp', () => {
         )
       }
       if (call.method === 'GET' && call.path === '/api/v1/auth/me') {
-        return errorResponse(401, 'authn.session_expired', 'trace-me')
+        return unauthorizedResponse({ read: 'me' })
       }
       if (call.method === 'GET' && call.path === '/notes') {
-        return errorResponse(401, 'authn.session_expired', 'trace-notes')
+        return unauthorizedResponse({ read: 'notes' })
       }
       return respond(call)
     }

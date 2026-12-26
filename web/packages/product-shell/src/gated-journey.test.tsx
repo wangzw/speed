@@ -39,6 +39,7 @@ import {
   methodList,
   openFlow,
   principal,
+  unauthorizedResponse,
 } from '../test-utils/real-client.js'
 import { ProductShell } from './components/ProductShell.js'
 
@@ -450,7 +451,7 @@ describe('host-side gating composition', () => {
         if (key === PROFILE) {
           profileCalls += 1
           return profileCalls === 2
-            ? errorResponse(401, 'authn.session_revoked')
+            ? unauthorizedResponse()
             : jsonResponse(200, principal())
         }
         if (key === TOKEN) {
@@ -486,10 +487,7 @@ describe('host-side gating composition', () => {
       await waitFor(() =>
         expect(warn).toHaveBeenCalledWith(
           'access token refresh failed',
-          expect.objectContaining({
-            status: 401,
-            code: 'authn.session_revoked',
-          }),
+          { status: 401 },
         ),
       )
 

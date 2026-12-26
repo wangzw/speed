@@ -46,9 +46,10 @@ export async function loadNotes(): Promise<Note[]> {
     // The fetch credential mode. A cookie-delivered session (the
     // platform default) relies on 'same-origin', which sends the
     // server's session cookie with every same-origin request and makes
-    // a refused credentialed request eligible for the refresh hook
-    // below. Without an accessTokenStore no Authorization header is
-    // ever sent -- the cookie is the credential.
+    // a credentialed request refused with a 401 that names no module
+    // code eligible for the refresh hook below. Without an
+    // accessTokenStore no Authorization header is ever sent -- the
+    // cookie is the credential.
     credentials: 'same-origin',
     // Optional bearer store, for a host that authenticates with a
     // token instead: it starts empty (auth fills it in memory, never in
@@ -61,13 +62,14 @@ export async function loadNotes(): Promise<Note[]> {
     // retries once, a dead one ends the session); a token session wires
     // it to session.refresh. It fires for a refused request that
     // presented a credential -- a bearer token, or, with a cookie
-    // credential mode, the ambient cookie. The hook is called with the
-    // round-scoped request function: reads the round itself performs
-    // go through it, so a refusal among them surfaces to the hook
-    // instead of joining the round that is awaiting it (a
-    // restore-shaped hook reads GET /api/v1/auth/session and then
-    // GET /api/v1/auth/me). With no session at all the 401 rejects an ApiError
-    // with auth: true and hosts route it to sign-in.
+    // credential mode, the ambient cookie -- and whose 401 names no
+    // module code. The hook is called with the round-scoped request
+    // function: reads the round itself performs go through it, so a
+    // refusal among them surfaces to the hook instead of joining the
+    // round that is awaiting it (a restore-shaped hook reads GET
+    // /api/v1/auth/session and then GET /api/v1/auth/me). With no
+    // session at all the 401 rejects an ApiError with auth: true and
+    // hosts route it to sign-in.
     refreshAccessToken: async () => false,
     // Abort requests slower than 10s. Transient retries follow
     // DEFAULT_RETRY_POLICY: idempotent methods only (GET/HEAD/OPTIONS),
@@ -148,33 +150,38 @@ export async function loadNotes(): Promise<Note[]> {
   `ClientOptions.tenantHeader` -- read per attempt from
   `ClientOptions.tenantProvider`; see "Tenant announcement" below.
 - **Silent 401 refresh, once per request -- credentialed-only.** When a
-  request that *presented a credential* answers 401 and a
-  `refreshAccessToken` hook is configured, the client runs one refresh
-  -- concurrent 401s share a single in-flight refresh promise, so a
-  burst of expired-session requests triggers exactly one refresh --
-  and retries the original request exactly once, any method, outside
-  the transient-retry budget. A credential is a bearer token from the
-  store, or -- when `credentials` declares a cookie mode
+  request that *presented a credential* answers a 401 that names no
+  module code and a `refreshAccessToken` hook is configured, the client
+  runs one refresh -- concurrent 401s share a single in-flight refresh
+  promise, so a burst of expired-session requests triggers exactly one
+  refresh -- and retries the original request exactly once, any method,
+  outside the transient-retry budget. A credential is a bearer token
+  from the store, or -- when `credentials` declares a cookie mode
   (`'same-origin'`/`'include'`) -- the ambient cookie of a request not
-  declared `omitAccessToken`. Refresh failure rejects the original 401
-  as an auth `ApiError` and reports `access token refresh failed`
-  through the reporter. A 401 on a credential-less request means the
-  endpoint demands authentication, which the hook cannot provide, so
-  it surfaces untouched -- and that rule is load-bearing for the
-  session wiring: a session's own refresh/restore request travels
-  credential-less by declaration (`omitAccessToken`, set on the
-  generated refresh operation by `@speed/api-sdk`), so a refused
-  credential surfaces instead of re-entering the refresh path and
-  awaiting itself -- and the store is never cleared to make it so, so
-  concurrent requests keep presenting the token they hold throughout.
-  A cookie session's credential is the host's business in the same way:
-  @speed/auth-core holds nothing (the browser has the cookie) and wires
-  the hook to `(issue) => session.restore(issue)`, so a 401 re-reads the
-  session; this package only defines the seam. The refresh
-  round is a separate exchange: `timeoutMs` bounds each HTTP exchange,
-  never the time spent in the refresh hook, so a refresh that outlives
-  the timeout cannot degrade the refused 401's own envelope (its code
-  and trace id) into a synthetic `client.http.401`.
+  declared `omitAccessToken`. A 401 that names a module code
+  (`authn.login_failed`, `authn.flow_invalid`, `authn.link_required`,
+  `authn.insufficient_user_authentication`) is the server's verdict on
+  that request: it surfaces as is, with no hook call, no resend and no
+  warning, because refreshing cannot change it and a resend would make
+  the server count one wrong answer twice. Refresh failure rejects the
+  original 401 as an auth `ApiError` and reports `access token refresh
+  failed` (attribute `status` only) through the reporter. A 401 on a
+  credential-less request means the endpoint demands authentication,
+  which the hook cannot provide, so it surfaces untouched -- and that
+  rule is load-bearing for the session wiring: a session's own
+  refresh/restore request travels credential-less by declaration
+  (`omitAccessToken`, set on the generated refresh operation by
+  `@speed/api-sdk`), so a refused credential surfaces instead of
+  re-entering the refresh path and awaiting itself -- and the store is
+  never cleared to make it so, so concurrent requests keep presenting
+  the token they hold throughout. A cookie session's credential is the
+  host's business in the same way: @speed/auth-core holds nothing (the
+  browser has the cookie) and wires the hook to
+  `(issue) => session.restore(issue)`, so a 401 that names no module
+  code re-reads the session; this package only defines the seam. The
+  refresh round is a separate exchange: the refused 401's body is read
+  within that exchange's `timeoutMs` before the round starts, so the
+  time spent in the refresh hook is never counted against it.
   **The hook receives the round-scoped request function.** A request
   issued through it belongs to the round, so a 401 among them surfaces
   to the hook instead of joining (or starting) the shared round -- the
@@ -195,11 +202,10 @@ export async function loadNotes(): Promise<Note[]> {
   refresh round performs no transient retry and never consumes one
   (the "retry ... outside the transient-retry budget" wording in the
   refresh bullet above is literal). A response being discarded for a
-  retry -- a retryable status, or a refused 401 whose refresh
-  succeeded -- has its body cancelled first, so the connection is
-  released instead of staying held by an unread response until
-  garbage collection. Caller cancellation is never retried and never
-  wrapped: aborting your `signal` rejects the raw `AbortError`, so
+  retry -- a retryable status -- has its body cancelled first, so the
+  connection is released instead of staying held by an unread response
+  until garbage collection. Caller cancellation is never retried and
+  never wrapped: aborting your `signal` rejects the raw `AbortError`, so
   query layers (TanStack Query) keep standard cancellation semantics.
   Cancellation and the timeout cover the whole attempt, the response
   body included: the per-attempt timer keeps running and your signal
@@ -276,11 +282,11 @@ export async function loadNotes(): Promise<Note[]> {
 injected fetch, the memory token store, the tenant and language
 providers, the single-flight refresh). It opens one `GET`, applies the
 seam headers plus `accept: text/event-stream`, refreshes and retries once
-on a bearer `401` (as the request loop does), then reads the
-`text/event-stream` framing into `ServerSentEvent`s and calls `onEvent`
-per frame. Non-2xx answers, transport failures and protocol violations
-surface an `ApiError` through `onError`; the caller's own `close()` or an
-aborted `signal` fires nothing.
+on a bearer `401` that names no module code (as the request loop does),
+then reads the `text/event-stream` framing into `ServerSentEvent`s and
+calls `onEvent` per frame. Non-2xx answers, transport failures and
+protocol violations surface an `ApiError` through `onError`; the
+caller's own `close()` or an aborted `signal` fires nothing.
 
 The stream's `GET` carries the client's own `credentials` mode (so a
 cookie-delivered session travels on the stream exactly as it does on

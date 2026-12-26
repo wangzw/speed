@@ -174,7 +174,7 @@ describe('openEventStream', () => {
     let refreshCalled = 0
     const standin = createStandinFetch(
       sequence(
-        jsonResponse(401, { code: 'authn.token.expired' }),
+        jsonResponse(401, { type: 'about:blank', status: 401 }),
         sseResponse(['event: message\ndata: {"message_id":"m1"}\n\n']),
       ),
     )
@@ -199,6 +199,50 @@ describe('openEventStream', () => {
     expect(standin.calls).toHaveLength(2)
     expect(standin.calls[1]!.headers.get('authorization')).toBe('Bearer fresh')
     expect(events).toEqual([{ event: 'message', data: '{"message_id":"m1"}' }])
+  })
+
+  it('passes a coded bearer 401 through onError without calling the refresh hook', async () => {
+    const tokenStore = createMemoryAccessTokenStore()
+    tokenStore.set('tok-1')
+    let refreshCalled = 0
+    const standin = createStandinFetch(
+      sequence(
+        jsonResponse(401, {
+          type: 'urn:speed:authn:insufficient_user_authentication',
+          status: 401,
+        }),
+      ),
+    )
+    const api = createClient({
+      baseUrl: BASE_URL,
+      fetch: standin.fetch,
+      accessTokenStore: tokenStore,
+      refreshAccessToken: async () => {
+        refreshCalled += 1
+        return true
+      },
+    })
+    let error: unknown
+    let closed = 0
+    api.openEventStream('/api/v1/notifications/stream', {
+      onEvent: () => undefined,
+      onError: (e) => {
+        error = e
+      },
+      onClose: () => {
+        closed += 1
+      },
+    })
+    await tick()
+    await tick()
+    await tick()
+    expect(refreshCalled).toBe(0)
+    expect(standin.calls).toHaveLength(1)
+    expect(closed).toBe(1)
+    expect(error).toMatchObject({
+      status: 401,
+      code: 'authn.insufficient_user_authentication',
+    })
   })
 
   it('reports a non-2xx answer through onError with the envelope code', async () => {

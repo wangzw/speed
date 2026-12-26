@@ -10,6 +10,7 @@ import {
   errorResponse,
   jsonResponse,
   makeRealClientRig,
+  unauthorizedResponse,
   type RealCall,
   type RealResponder,
 } from '../test-utils/real-client.js'
@@ -1392,17 +1393,17 @@ describe('SocialBindingsSection', () => {
   })
 
   it('holds the session through the credential rotation an unlink performs', async () => {
-    const warn = captureRefreshWarning()
+    const warn = captureRefreshWarning({ expected: true })
     let rotated = false
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === SESSION_PATH) {
         return rotated
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(200, AUTHENTICATED_SESSION)
       }
       if (call.method === 'GET' && call.path === PROFILE_PATH) {
         return rotated
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(
               200,
               profile([
@@ -1472,12 +1473,12 @@ describe('SocialBindingsSection', () => {
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === SESSION_PATH) {
         return gone
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(200, AUTHENTICATED_SESSION)
       }
       if (call.method === 'GET' && call.path === PROFILE_PATH) {
         return gone
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(
               200,
               profile([

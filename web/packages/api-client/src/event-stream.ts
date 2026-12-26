@@ -192,6 +192,8 @@ export function createEventStreamOpener(
       callerSignal.addEventListener('abort', onCallerAbort, { once: true })
     }
 
+    const callerAborted = (): boolean => callerSignal?.aborted === true
+
     const detach = (): void => {
       callerSignal?.removeEventListener('abort', onCallerAbort)
     }
@@ -258,6 +260,14 @@ export function createEventStreamOpener(
             return
           }
           if (response.status === 401 && attachedToken && !retriedAfterRefresh && refresh !== undefined) {
+            const refused = await responseError(response)
+            if (cancelled || callerAborted()) {
+              return
+            }
+            if (refused.code !== httpErrorCode(401)) {
+              settle(refused)
+              return
+            }
             retriedAfterRefresh = true
             let refreshed = false
             try {
@@ -265,15 +275,13 @@ export function createEventStreamOpener(
             } catch {
               refreshed = false
             }
-            if (cancelled || callerSignal?.aborted === true) {
-              void response.body?.cancel().catch(() => undefined)
+            if (cancelled || callerAborted()) {
               return
             }
             if (refreshed) {
-              void response.body?.cancel().catch(() => undefined)
               continue
             }
-            settle(await responseError(response))
+            settle(refused)
             return
           }
           if (response.status < 200 || response.status > 299) {

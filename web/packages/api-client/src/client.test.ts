@@ -160,8 +160,17 @@ async function waitForReadStart(body: {
 }
 
 const SESSION_EXPIRED = {
-  code: 'authn.session_expired',
-  traceId: 'trace-1',
+  type: 'about:blank',
+  title: 'Unauthorized',
+  status: 401,
+}
+
+function sessionExpired(extension: Record<string, unknown> = {}): Response {
+  return jsonResponse(
+    401,
+    { ...SESSION_EXPIRED, ...extension },
+    { 'content-type': 'application/problem+json' },
+  )
 }
 
 describe('construction validation', () => {
@@ -762,17 +771,16 @@ describe('successful responses', () => {
 })
 
 describe('401 and the refresh hook', () => {
-  it('surfaces an envelope 401 as an auth ApiError when no hook is set', async () => {
+  it('surfaces a code-less 401 as an auth ApiError when no hook is set', async () => {
     const standin = scriptedStandin(
-      jsonResponse(401, { ...SESSION_EXPIRED }),
+      sessionExpired(),
       jsonResponse(200, { ok: true }),
     )
     const api = createClient({ baseUrl: BASE_URL, fetch: standin.fetch })
     const error = await expectApiError(api<{ ok: boolean }>('/notes'))
     expect(error.status).toBe(401)
     expect(error.auth).toBe(true)
-    expect(error.code).toBe('authn.session_expired')
-    expect(error.traceId).toBe('trace-1')
+    expect(error.code).toBe('client.http.401')
     expect(error.attempts).toBe(1)
     expect(standin.calls).toHaveLength(1)
   })
@@ -780,7 +788,7 @@ describe('401 and the refresh hook', () => {
   it('engages the hook for a cookie-credentialed 401 with no bearer token', async () => {
     let hookCalls = 0
     const standin = scriptedStandin(
-      jsonResponse(401, { ...SESSION_EXPIRED }),
+      sessionExpired(),
       jsonResponse(200, { ok: true }),
     )
     const api = createClient({
@@ -801,7 +809,7 @@ describe('401 and the refresh hook', () => {
 
   it('does not engage the hook for a cookie-credentialed request declared omitAccessToken', async () => {
     let hookCalls = 0
-    const standin = scriptedStandin(jsonResponse(401, { ...SESSION_EXPIRED }))
+    const standin = scriptedStandin(sessionExpired())
     const api = createClient({
       baseUrl: BASE_URL,
       fetch: standin.fetch,
@@ -821,7 +829,7 @@ describe('401 and the refresh hook', () => {
 
   it('leaves the hook bearer-only without a cookie credential mode', async () => {
     let hookCalls = 0
-    const standin = scriptedStandin(jsonResponse(401, { ...SESSION_EXPIRED }))
+    const standin = scriptedStandin(sessionExpired())
     const api = createClient({
       baseUrl: BASE_URL,
       fetch: standin.fetch,
@@ -834,6 +842,73 @@ describe('401 and the refresh hook', () => {
     expect(error.status).toBe(401)
     expect(hookCalls).toBe(0)
     expect(standin.calls).toHaveLength(1)
+  })
+
+  it('passes a coded 401 through without calling the hook or resending, for a signed-in cookie session', async () => {
+    let hookCalls = 0
+    const memory = createMemoryReporter()
+    const standin = scriptedStandin(
+      jsonResponse(
+        401,
+        { type: 'urn:speed:authn:login-failed', status: 401 },
+        { 'content-type': 'application/problem+json' },
+      ),
+      jsonResponse(200, { ok: true }),
+    )
+    const api = createClient({
+      baseUrl: BASE_URL,
+      fetch: standin.fetch,
+      credentials: 'same-origin',
+      refreshAccessToken: async () => {
+        hookCalls += 1
+        return true
+      },
+      reporter: memory.reporter,
+    })
+    const outcome = await api<{ ok: boolean }>(
+      '/api/v1/auth/identifiers/verify',
+      { method: 'POST', body: { code: '000000' } },
+    ).then(
+      () => 'resolved' as const,
+      (caught: unknown) => caught,
+    )
+    expect(hookCalls).toBe(0)
+    expect(standin.calls).toHaveLength(1)
+    expect(memory.warns).toHaveLength(0)
+    expect(outcome).not.toBe('resolved')
+    expect(isApiError(outcome)).toBe(true)
+    expect((outcome as ApiError).code).toBe('authn.login_failed')
+  })
+
+  it('does not call the hook or report a failed refresh for a coded 401 when the session is gone', async () => {
+    let hookCalls = 0
+    const memory = createMemoryReporter()
+    const standin = scriptedStandin(
+      jsonResponse(
+        401,
+        { type: 'urn:speed:authn:login-failed', status: 401 },
+        { 'content-type': 'application/problem+json' },
+      ),
+    )
+    const api = createClient({
+      baseUrl: BASE_URL,
+      fetch: standin.fetch,
+      credentials: 'same-origin',
+      refreshAccessToken: async () => {
+        hookCalls += 1
+        return false
+      },
+      reporter: memory.reporter,
+    })
+    const error = await expectApiError(
+      api<{ ok: boolean }>('/api/v1/auth/flows/answer', {
+        method: 'POST',
+        body: { answer: 'wrong' },
+      }),
+    )
+    expect(error.code).toBe('authn.login_failed')
+    expect(hookCalls).toBe(0)
+    expect(memory.warns).toHaveLength(0)
   })
 
   it('passes the credentials mode through to fetch, and omits it when unset', async () => {
@@ -861,7 +936,7 @@ describe('401 and the refresh hook', () => {
     let refreshCalls = 0
     const memory = createMemoryReporter()
     const standin = scriptedStandin(
-      jsonResponse(401, { ...SESSION_EXPIRED }),
+      sessionExpired(),
       jsonResponse(200, { ok: true }),
     )
     const api = createClient({
@@ -892,7 +967,7 @@ describe('401 and the refresh hook', () => {
     store.set('stale-token')
     let refreshCalls = 0
     const standin = scriptedStandin(
-      jsonResponse(401, { ...SESSION_EXPIRED }),
+      sessionExpired(),
       jsonResponse(201, { id: 'n-1' }),
     )
     const api = createClient({
@@ -918,8 +993,8 @@ describe('401 and the refresh hook', () => {
     const store = createMemoryAccessTokenStore()
     store.set('stale-token')
     const standin = scriptedStandin(
-      jsonResponse(401, { ...SESSION_EXPIRED }),
-      jsonResponse(401, { ...SESSION_EXPIRED, traceId: 'trace-2' }),
+      sessionExpired(),
+      sessionExpired({ round: 'trace-2' }),
     )
     const api = createClient({
       baseUrl: BASE_URL,
@@ -933,16 +1008,16 @@ describe('401 and the refresh hook', () => {
     const error = await expectApiError(api<{ ok: boolean }>('/notes'))
     expect(error.auth).toBe(true)
     expect(error.attempts).toBe(2)
-    expect(error.traceId).toBe('trace-2')
+    expect(error.extensions).toEqual({ round: 'trace-2' })
     expect(refreshCalls).toBe(1)
     expect(standin.calls).toHaveLength(2)
   })
 
-  it('surfaces the 401 and reports the refresh failure with the envelope attrs', async () => {
+  it('surfaces an about:blank 401 and reports the refresh failure with its status only', async () => {
     const memory = createMemoryReporter()
     const store = createMemoryAccessTokenStore()
     store.set('stale-token')
-    const standin = scriptedStandin(jsonResponse(401, { ...SESSION_EXPIRED }))
+    const standin = scriptedStandin(sessionExpired())
     const api = createClient({
       baseUrl: BASE_URL,
       fetch: standin.fetch,
@@ -952,23 +1027,18 @@ describe('401 and the refresh hook', () => {
     })
     const error = await expectApiError(api<{ ok: boolean }>('/notes'))
     expect(error.auth).toBe(true)
-    expect(error.code).toBe('authn.session_expired')
-    expect(error.traceId).toBe('trace-1')
+    expect(error.code).toBe('client.http.401')
     expect(error.attempts).toBe(1)
     expect(standin.calls).toHaveLength(1)
     expect(memory.warns).toEqual([
       {
         message: 'access token refresh failed',
-        attrs: {
-          status: 401,
-          code: 'authn.session_expired',
-          trace_id: 'trace-1',
-        },
+        attrs: { status: 401 },
       },
     ])
   })
 
-  it('reports a bare-401 refresh failure without envelope attrs', async () => {
+  it('reports the status only when the refresh after a non-problem 401 body fails', async () => {
     const memory = createMemoryReporter()
     const store = createMemoryAccessTokenStore()
     store.set('stale-token')
@@ -989,37 +1059,91 @@ describe('401 and the refresh hook', () => {
     ])
   })
 
-  it('reports a traceId-less refresh-failure envelope with its real code', async () => {
+  it('passes a code-member envelope 401 through without refreshing', async () => {
     const memory = createMemoryReporter()
+    let refreshCalls = 0
     const store = createMemoryAccessTokenStore()
-    store.set('stale-token')
+    store.set('token')
     const standin = scriptedStandin(
-      jsonResponse(401, { code: 'authn.session_expired' }),
+      jsonResponse(401, { code: 'authn.login_failed' }),
+      jsonResponse(200, { ok: true }),
     )
     const api = createClient({
       baseUrl: BASE_URL,
       fetch: standin.fetch,
       accessTokenStore: store,
-      refreshAccessToken: async () => false,
+      refreshAccessToken: async () => {
+        refreshCalls += 1
+        return true
+      },
       reporter: memory.reporter,
     })
     const error = await expectApiError(api<{ ok: boolean }>('/notes'))
-    expect(error.auth).toBe(true)
-    expect(error.code).toBe('authn.session_expired')
-    expect(error.traceId).toBeUndefined()
-    expect(memory.warns).toEqual([
-      {
-        message: 'access token refresh failed',
-        attrs: { status: 401, code: 'authn.session_expired' },
+    expect(error.code).toBe('authn.login_failed')
+    expect(refreshCalls).toBe(0)
+    expect(standin.calls).toHaveLength(1)
+    expect(memory.warns).toHaveLength(0)
+  })
+
+  it('passes a coded 401 through without refreshing when a bearer token is attached', async () => {
+    const memory = createMemoryReporter()
+    let refreshCalls = 0
+    const store = createMemoryAccessTokenStore()
+    store.set('token')
+    const standin = scriptedStandin(
+      jsonResponse(
+        401,
+        { type: 'urn:speed:authn:flow-invalid', status: 401 },
+        { 'content-type': 'application/problem+json' },
+      ),
+      jsonResponse(200, { ok: true }),
+    )
+    const api = createClient({
+      baseUrl: BASE_URL,
+      fetch: standin.fetch,
+      accessTokenStore: store,
+      refreshAccessToken: async () => {
+        refreshCalls += 1
+        return true
       },
-    ])
+      reporter: memory.reporter,
+    })
+    const error = await expectApiError(api<{ ok: boolean }>('/notes'))
+    expect(error.code).toBe('authn.flow_invalid')
+    expect(refreshCalls).toBe(0)
+    expect(standin.calls).toHaveLength(1)
+    expect(memory.warns).toHaveLength(0)
+  })
+
+  it.each([
+    ['an about:blank problem object', () => sessionExpired()],
+    ['an empty body', () => jsonResponse(401)],
+    [
+      'a non-JSON body',
+      () => new Response('Unauthorized', { status: 401 }),
+    ],
+  ])('still refreshes and resends once for %s', async (_name, refused) => {
+    let refreshCalls = 0
+    const standin = scriptedStandin(refused(), jsonResponse(200, { ok: true }))
+    const api = createClient({
+      baseUrl: BASE_URL,
+      fetch: standin.fetch,
+      credentials: 'same-origin',
+      refreshAccessToken: async () => {
+        refreshCalls += 1
+        return true
+      },
+    })
+    await expect(api<{ ok: boolean }>('/notes')).resolves.toEqual({ ok: true })
+    expect(refreshCalls).toBe(1)
+    expect(standin.calls).toHaveLength(2)
   })
 
   it('treats a throwing refresh hook as a failed refresh', async () => {
     const memory = createMemoryReporter()
     const store = createMemoryAccessTokenStore()
     store.set('stale-token')
-    const standin = scriptedStandin(jsonResponse(401, { ...SESSION_EXPIRED }))
+    const standin = scriptedStandin(sessionExpired())
     const api = createClient({
       baseUrl: BASE_URL,
       fetch: standin.fetch,
@@ -1038,7 +1162,7 @@ describe('401 and the refresh hook', () => {
   it('leaves a credential-less 401 untouched: refresh cannot supply missing authentication', async () => {
     const memory = createMemoryReporter()
     let refreshCalls = 0
-    const standin = scriptedStandin(jsonResponse(401, { ...SESSION_EXPIRED }))
+    const standin = scriptedStandin(sessionExpired())
     const api = createClient({
       baseUrl: BASE_URL,
       fetch: standin.fetch,
@@ -1051,7 +1175,7 @@ describe('401 and the refresh hook', () => {
     })
     const error = await expectApiError(api<{ ok: boolean }>('/notes'))
     expect(error.auth).toBe(true)
-    expect(error.code).toBe('authn.session_expired')
+    expect(error.code).toBe('client.http.401')
     expect(error.attempts).toBe(1)
     expect(refreshCalls).toBe(0)
     expect(memory.warns).toHaveLength(0)
@@ -1065,8 +1189,8 @@ describe('401 and the refresh hook', () => {
     store.set('stale-token')
     let refreshCalls = 0
     const standin = scriptedStandin(
-      jsonResponse(401, { ...SESSION_EXPIRED }),
-      jsonResponse(401, { ...SESSION_EXPIRED, traceId: 'trace-2' }),
+      sessionExpired(),
+      sessionExpired({ round: 'trace-2' }),
     )
     const api: RequestFn = createClient({
       baseUrl: BASE_URL,
@@ -1089,18 +1213,14 @@ describe('401 and the refresh hook', () => {
     })
     const error = await expectApiError(api<{ ok: boolean }>('/notes'))
     expect(error.auth).toBe(true)
-    expect(error.code).toBe('authn.session_expired')
+    expect(error.code).toBe('client.http.401')
+    expect(error.extensions).toEqual({})
     expect(memory.warns).toEqual([
       {
         message: 'access token refresh failed',
-        attrs: {
-          status: 401,
-          code: 'authn.session_expired',
-          trace_id: 'trace-1',
-        },
+        attrs: { status: 401 },
       },
     ])
-    expect(error.traceId).toBe('trace-1')
     expect(refreshCalls).toBe(1)
     expect(standin.calls).toHaveLength(2)
     expect(recorded(standin, 1).headers.get('authorization')).toBeNull()
@@ -1113,8 +1233,8 @@ describe('401 and the refresh hook', () => {
     let refreshCalls = 0
     const memory = createMemoryReporter()
     const standin = scriptedStandin(
-      jsonResponse(401, { ...SESSION_EXPIRED }),
-      jsonResponse(401, { ...SESSION_EXPIRED, traceId: 'trace-refresh' }),
+      sessionExpired(),
+      sessionExpired({ round: 'trace-refresh' }),
     )
     const api: RequestFn = createClient({
       baseUrl: BASE_URL,
@@ -1147,19 +1267,15 @@ describe('401 and the refresh hook', () => {
     expect(isApiError(caught)).toBe(true)
     if (isApiError(caught)) {
       expect(caught.auth).toBe(true)
-      expect(caught.code).toBe('authn.session_expired')
-      expect(caught.traceId).toBe('trace-1')
+      expect(caught.code).toBe('client.http.401')
+      expect(caught.extensions).toEqual({})
     }
     expect(refreshCalls).toBe(1)
     expect(standin.calls).toHaveLength(2)
     expect(memory.warns).toEqual([
       {
         message: 'access token refresh failed',
-        attrs: {
-          status: 401,
-          code: 'authn.session_expired',
-          trace_id: 'trace-1',
-        },
+        attrs: { status: 401 },
       },
     ])
     await observed
@@ -1167,9 +1283,9 @@ describe('401 and the refresh hook', () => {
 
   it('ends a restore-shaped recovery hook within a bounded time when its profile read is refused', async () => {
     const standin = scriptedStandin(
-      jsonResponse(401, { ...SESSION_EXPIRED }),
+      sessionExpired(),
       jsonResponse(200, { authenticated: true }),
-      jsonResponse(401, { ...SESSION_EXPIRED, traceId: 'trace-me' }),
+      sessionExpired({ round: 'trace-me' }),
     )
     const memory = createMemoryReporter()
     let roundSettled = false
@@ -1214,7 +1330,7 @@ describe('401 and the refresh hook', () => {
     expect(roundOutcome).toBe(false)
     const error = await refused
     expect(error.auth).toBe(true)
-    expect(error.code).toBe('authn.session_expired')
+    expect(error.code).toBe('client.http.401')
     expect(standin.calls).toHaveLength(3)
     expect(recorded(standin, 1).url).toBe(`${BASE_URL}/api/v1/auth/session`)
     expect(recorded(standin, 2).url).toBe(`${BASE_URL}/api/v1/auth/me`)
@@ -1224,7 +1340,7 @@ describe('401 and the refresh hook', () => {
     const store = createMemoryAccessTokenStore()
     store.set('stale-token')
     let refreshCalls = 0
-    const standin = scriptedStandin(jsonResponse(401, { ...SESSION_EXPIRED }))
+    const standin = scriptedStandin(sessionExpired())
     const api = createClient({
       baseUrl: BASE_URL,
       fetch: standin.fetch,
@@ -1254,8 +1370,8 @@ describe('401 and the refresh hook', () => {
     store.set('stale-token')
     let refreshCalls = 0
     const standin = scriptedStandin(
-      jsonResponse(401, { ...SESSION_EXPIRED }),
-      jsonResponse(401, { ...SESSION_EXPIRED, traceId: 'trace-2' }),
+      sessionExpired(),
+      sessionExpired({ round: 'trace-2' }),
       jsonResponse(200, { notes: ['one'] }),
       jsonResponse(200, { notes: ['two'] }),
     )
@@ -1290,7 +1406,7 @@ describe('401 and the refresh hook', () => {
     store.set('stale-token')
     let refreshCalls = 0
     const standin = scriptedStandin(
-      jsonResponse(401, { ...SESSION_EXPIRED }),
+      sessionExpired(),
       textResponse(503, 'Service Unavailable'),
       jsonResponse(200, { ok: true }),
     )
@@ -1310,29 +1426,32 @@ describe('401 and the refresh hook', () => {
     expect(standin.calls).toHaveLength(3)
   })
 
-  it('releases the refused 401 body when the refresh succeeds and the request retries', async () => {
+  it('reads the refused 401 body before the refresh, which then succeeds and the request retries once', async () => {
     const store = createMemoryAccessTokenStore()
     store.set('stale-token')
     const body = gatedBody()
+    body.release(JSON.stringify(SESSION_EXPIRED))
     const standin = scriptedStandin(
       new Response(body.stream, { status: 401 }),
       jsonResponse(200, { ok: true }),
     )
+    let readStartedAtRefresh = false
     const api = createClient({
       baseUrl: BASE_URL,
       fetch: standin.fetch,
       accessTokenStore: store,
       refreshAccessToken: async () => {
+        readStartedAtRefresh = body.stream.locked
         store.set('fresh-token')
         return true
       },
     })
     await expect(api<{ ok: boolean }>('/notes')).resolves.toEqual({ ok: true })
+    expect(readStartedAtRefresh).toBe(true)
     expect(standin.calls).toHaveLength(2)
-    expect(body.cancelled).toBe(true)
   })
 
-  it('keeps the real 401 envelope when a failed refresh outlives timeoutMs', async () => {
+  it('keeps the 401 problem extension members when a failed refresh outlives timeoutMs', async () => {
     vi.useFakeTimers()
     try {
       const memory = createMemoryReporter()
@@ -1343,7 +1462,7 @@ describe('401 and the refresh hook', () => {
       const refreshGate = new Promise<boolean>((resolve) => {
         releaseRefresh = resolve
       })
-      const standin = scriptedStandin(jsonResponse(401, { ...SESSION_EXPIRED }))
+      const standin = scriptedStandin(sessionExpired({ round: 'first' }))
       const api = createClient({
         baseUrl: BASE_URL,
         fetch: standin.fetch,
@@ -1364,18 +1483,14 @@ describe('401 and the refresh hook', () => {
       releaseRefresh(false)
       const error = await expectApiError(pending)
       expect(error.auth).toBe(true)
-      expect(error.code).toBe('authn.session_expired')
-      expect(error.traceId).toBe('trace-1')
+      expect(error.code).toBe('client.http.401')
+      expect(error.extensions).toEqual({ round: 'first' })
       expect(error.attempts).toBe(1)
       expect(standin.calls).toHaveLength(1)
       expect(memory.warns).toEqual([
         {
           message: 'access token refresh failed',
-          attrs: {
-            status: 401,
-            code: 'authn.session_expired',
-            trace_id: 'trace-1',
-          },
+          attrs: { status: 401 },
         },
       ])
     } finally {
@@ -1383,7 +1498,7 @@ describe('401 and the refresh hook', () => {
     }
   })
 
-  it('keeps the attempt timeout live for a stalled 401 body after a failed refresh', async () => {
+  it('bounds a stalled 401 body by timeoutMs before the refresh, which then fails', async () => {
     vi.useFakeTimers()
     try {
       const memory = createMemoryReporter()
@@ -1410,16 +1525,15 @@ describe('401 and the refresh hook', () => {
         reporter: memory.reporter,
       })
       const pending = api<{ ok: boolean }>('/notes')
-      const settlement = settlementOf(pending)
+      const rejection = expectApiError(pending)
+      await waitForReadStart(body)
+      expect(refreshCalls).toBe(0)
+      await vi.advanceTimersByTimeAsync(50)
       for (let i = 0; i < 32 && refreshCalls === 0; i += 1) {
         await Promise.resolve()
       }
       expect(refreshCalls).toBe(1)
       releaseRefresh(false)
-      await waitForReadStart(body)
-      const rejection = expectApiError(pending)
-      await vi.advanceTimersByTimeAsync(50)
-      await expectSettledNow(() => settlement.settled)
       const error = await rejection
       expect(error.auth).toBe(true)
       expect(error.code).toBe('client.http.401')
@@ -1812,7 +1926,7 @@ describe('caller cancellation', () => {
       releaseRefresh = () => resolve(true)
     })
     const standin = scriptedStandin(
-      jsonResponse(401, { ...SESSION_EXPIRED }),
+      sessionExpired(),
       jsonResponse(200, { ok: true }),
     )
     const api = createClient({
@@ -1842,7 +1956,7 @@ describe('caller cancellation', () => {
     const store = createMemoryAccessTokenStore()
     store.set('stale-token')
     let refreshCalls = 0
-    const standin = scriptedStandin(jsonResponse(401, { ...SESSION_EXPIRED }))
+    const standin = scriptedStandin(sessionExpired())
     const api = createClient({
       baseUrl: BASE_URL,
       fetch: standin.fetch,
@@ -1883,8 +1997,8 @@ describe('caller cancellation', () => {
     store.set('stale-token')
     let refreshCalls = 0
     const standin = scriptedStandin(
-      jsonResponse(401, { ...SESSION_EXPIRED }),
-      jsonResponse(401, { ...SESSION_EXPIRED, traceId: 'trace-2' }),
+      sessionExpired(),
+      sessionExpired({ round: 'trace-2' }),
     )
     const api = createClient({
       baseUrl: BASE_URL,
@@ -1954,8 +2068,8 @@ describe('caller cancellation', () => {
       releaseRefresh = resolve
     })
     const standin = scriptedStandin(
-      jsonResponse(401, { ...SESSION_EXPIRED }),
-      jsonResponse(401, { ...SESSION_EXPIRED, traceId: 'trace-2' }),
+      sessionExpired(),
+      sessionExpired({ round: 'trace-2' }),
       jsonResponse(200, { notes: ['two'] }),
     )
     const api = createClient({
@@ -2540,7 +2654,7 @@ describe('problem extension members', () => {
     let refreshCalls = 0
     const standin = scriptedStandin(
       problemResponse(401, {
-        type: 'urn:speed:authn:session-expired',
+        type: 'about:blank',
         status: 401,
         retryAfterSeconds: 30,
         requiredAction: 'sign_in_again',
@@ -2559,7 +2673,7 @@ describe('problem extension members', () => {
     const error = await expectApiError(api<{ ok: boolean }>('/notes'))
     expect(refreshCalls).toBe(1)
     expect(error.auth).toBe(true)
-    expect(error.code).toBe('authn.session_expired')
+    expect(error.code).toBe('client.http.401')
     expect(error.extensions).toEqual({
       retryAfterSeconds: 30,
       requiredAction: 'sign_in_again',
@@ -2568,7 +2682,7 @@ describe('problem extension members', () => {
     expect(memory.warns).toEqual([
       {
         message: 'access token refresh failed',
-        attrs: { status: 401, code: 'authn.session_expired' },
+        attrs: { status: 401 },
       },
     ])
   })

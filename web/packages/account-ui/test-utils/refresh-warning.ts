@@ -9,9 +9,17 @@ import { waitForCondition } from '@speed/test-utils/wait'
 const REFRESH_WARNING = 'access token refresh failed'
 
 export interface RefreshWarningOptions {
+  /**
+   * Whether the refresh-failure warning must appear (`true`) or must not
+   * (`false`, the default) by the time the test finishes.
+   */
   readonly expected?: boolean
 }
 
+/**
+ * Captures `console.warn`, swallowing the refresh-failure warning, and fails
+ * the test at its end when the warning's presence differs from `expected`.
+ */
 export function captureRefreshWarning(
   options: RefreshWarningOptions = {},
 ): MockInstance {
@@ -25,8 +33,14 @@ export function captureRefreshWarning(
   onTestFinished(() => {
     warn.mockRestore()
   })
-  if (options.expected === true) {
-  // The diagnostic can land a tick after the body, so wait for it.
+  const refreshWarnings = (): readonly unknown[][] =>
+    warn.mock.calls.filter((call) => call[0] === REFRESH_WARNING)
+  if (options.expected !== true) {
+    onTestFinished(() => {
+      expect(refreshWarnings()).toEqual([])
+    })
+  } else {
+    // The diagnostic can land a tick after the body, so wait for it.
     onTestFinished(async () => {
       await waitForCondition(() =>
         expect(warn).toHaveBeenCalledWith(

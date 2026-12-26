@@ -18,6 +18,7 @@ export {
   errorResponse,
   jsonResponse,
   signInWithPassword,
+  unauthorizedResponse,
 } from '@speed/test-utils/real-client'
 
 export interface RealCall {
@@ -26,6 +27,13 @@ export interface RealCall {
   readonly query: string
   readonly authorization: string | null
   readonly body: unknown
+}
+
+/** The session reads a silent restore issues, in order. */
+export function sessionReads(calls: readonly RealCall[]): readonly RealCall[] {
+  return calls.filter(
+    (call) => call.method === 'GET' && call.path === '/api/v1/auth/session',
+  )
 }
 
 export type RealResponder = (
@@ -71,13 +79,22 @@ function withDefaultMethods(respond: RealResponder): RealResponder {
   }
 }
 
-/** The runtime seam is last-bind-wins, so each call binds anew. */
+/**
+ * The runtime seam is last-bind-wins, so each call binds anew. `refreshCalls`
+ * counts the calls of `session.refresh`, the client's refresh hook.
+ */
 export function makeRealClientRig(respond: RealResponder) {
   const { session, store, calls } = makeRig(
     withDefaultMethods(respond),
     projectCall,
   )
-  return { session, store, calls }
+  const refresh = session.refresh.bind(session)
+  let refreshes = 0
+  session.refresh = () => {
+    refreshes += 1
+    return refresh()
+  }
+  return { session, store, calls, refreshCalls: () => refreshes }
 }
 
 export function makeRealClientRigWithoutSession(respond: RealResponder) {

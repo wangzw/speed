@@ -16,6 +16,8 @@ import {
   errorResponse,
   jsonResponse,
   makeRealClientRig,
+  sessionReads,
+  unauthorizedResponse,
   type RealCall,
   type RealResponder,
 } from '../test-utils/real-client.js'
@@ -1313,7 +1315,7 @@ describe('IdentifiersSection', () => {
   })
 
   it('gates a step_up_required removal behind the dialog and re-runs it once', async () => {
-    const warn = captureRefreshWarning()
+    captureRefreshWarning()
     let elevated = false
     let removed = false
     const respond: RealResponder = (call: RealCall) => {
@@ -1402,15 +1404,7 @@ describe('IdentifiersSection', () => {
           call.method === 'DELETE' && call.path === '/api/v1/auth/identifiers/id-email',
       ),
     ).toHaveLength(2)
-    expect(warn).toHaveBeenCalledWith(
-      'access token refresh failed',
-      expect.objectContaining({
-        status: 401,
-        code: 'authn.insufficient_user_authentication',
-        trace_id: 'trace-1',
-      }),
-    )
-    expect(warn).toHaveBeenCalledTimes(1)
+    expect(rig.refreshCalls()).toBe(0)
   })
 
   it('renders the empty state for an account with no identifiers', async () => {
@@ -2022,7 +2016,7 @@ describe('IdentifiersSection', () => {
   })
 
   it('renders a step-up refusal of an email add as an ordinary failure, with no dialog', async () => {
-    captureRefreshWarning({ expected: true })
+    captureRefreshWarning()
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === PROFILE_PATH) {
         return jsonResponse(200, profileBody({ identifiers: [] }))
@@ -2056,10 +2050,11 @@ describe('IdentifiersSection', () => {
         (call) => call.method === 'POST' && call.path === '/api/v1/auth/identifiers',
       ),
     ).toHaveLength(1)
+    expect(rig.refreshCalls()).toBe(0)
   })
 
   it('re-proves an SMS first factor past the window and re-runs the username add', async () => {
-    captureRefreshWarning({ expected: true })
+    captureRefreshWarning()
     let elevated = false
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === PROFILE_PATH) {
@@ -2325,17 +2320,17 @@ describe('IdentifiersSection', () => {
   })
 
   it('holds the session through the credential rotation a username add performs', async () => {
-    const warn = captureRefreshWarning()
+    const warn = captureRefreshWarning({ expected: true })
     let rotated = false
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === SESSION_PATH) {
         return rotated
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(200, AUTHENTICATED_SESSION)
       }
       if (call.method === 'GET' && call.path === PROFILE_PATH) {
         return rotated
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(200, profileBody({ identifiers: [] }))
       }
       if (call.method === 'GET' && call.path === FEATURES_PATH) {
@@ -2449,6 +2444,79 @@ describe('IdentifiersSection', () => {
     expect(rig.endedEdges()).toBe(0)
   })
 
+  it('sends a wrong verification code once and keeps the session when the server answers a coded 401', async () => {
+    const warn = captureRefreshWarning()
+    const respond: RealResponder = (call: RealCall) => {
+      if (call.method === 'GET' && call.path === SESSION_PATH) {
+        return jsonResponse(200, AUTHENTICATED_SESSION)
+      }
+      if (call.method === 'GET' && call.path === PROFILE_PATH) {
+        return jsonResponse(200, profileBody({ identifiers: [] }))
+      }
+      if (call.method === 'GET' && call.path === FEATURES_PATH) {
+        return jsonResponse(200, EMPTY_FEATURES)
+      }
+      if (call.method === 'POST' && call.path === '/api/v1/auth/identifiers') {
+        return jsonResponse(200, {
+          state: 'pending',
+          expires_in: 600,
+          resend_after: 60,
+        })
+      }
+      if (
+        call.method === 'POST' &&
+        call.path === '/api/v1/auth/identifiers/verify'
+      ) {
+        return new Response(
+          JSON.stringify({ type: 'urn:speed:authn:login-failed', status: 401 }),
+          {
+            status: 401,
+            headers: { 'content-type': 'application/problem+json' },
+          },
+        )
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    }
+    const rig = await makeRotationRig(respond)
+    renderWithProviders(<IdentifiersSection session={rig.session} />)
+    const user = userEvent.setup()
+
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.identifiers.add.open }),
+    )
+    await user.type(
+      screen.getByLabelText(zhCN.identifiers.add.value.labelEmail),
+      'ada@x.test',
+    )
+    await user.click(
+      screen.getByRole('button', { name: zhCN.identifiers.add.submitEmail }),
+    )
+    await user.type(
+      await screen.findByLabelText(zhCN.identifiers.add.code.label),
+      '000000',
+    )
+    const sessionReadsBefore = sessionReads(rig.calls).length
+    await user.click(
+      within(verificationForm()).getByRole('button', {
+        name: zhCN.identifiers.add.verify,
+      }),
+    )
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      zhCN.errors.authn.login_failed,
+    )
+    expect(
+      rig.calls.filter(
+        (call) =>
+          call.method === 'POST' &&
+          call.path === '/api/v1/auth/identifiers/verify',
+      ),
+    ).toHaveLength(1)
+    expect(sessionReads(rig.calls)).toHaveLength(sessionReadsBefore)
+    expect(warn).not.toHaveBeenCalled()
+    expect(rig.session.getSnapshot().state).toBe('authenticated')
+  })
+
   it('proves a row address without opening an identity-transition window', async () => {
     let proven = false
     const respond: RealResponder = (call: RealCall) => {
@@ -2532,12 +2600,12 @@ describe('IdentifiersSection', () => {
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === SESSION_PATH) {
         return gone
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(200, AUTHENTICATED_SESSION)
       }
       if (call.method === 'GET' && call.path === PROFILE_PATH) {
         return gone
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(200, profileBody({ identifiers: [] }))
       }
       if (call.method === 'GET' && call.path === FEATURES_PATH) {

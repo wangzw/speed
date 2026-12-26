@@ -186,12 +186,13 @@ executed by the package suite (`src/usage-example.test.tsx`) over a real
 `@speed/api-client`: its fetch stand-in answers with genuine `Response`
 objects, and the journey drives a password sign-in (a login flow started
 and taken to its ready step's result, the store then holding the issued
-access token), a protected request refused with `authn.token_expired` that
-the client silently refreshes, and a later refusal that converges the
-snapshot to anonymous -- the gate's anonymous snapshot at the app view is
-the session-ended screen. Signing in again returns to the form, and a
-`switchLanguage` leg re-renders the same surface in the other supported
-language. The documented usage cannot drift from the API.
+access token), a protected request the gateway refuses with a 401 that
+names no module code, which the client silently refreshes, and a later
+refusal that converges the snapshot to anonymous -- the gate's anonymous
+snapshot at the app view is the session-ended screen. Signing in again
+returns to the form, and a `switchLanguage` leg re-renders the same
+surface in the other supported language. The documented usage cannot
+drift from the API.
 
 ## How a sign-in is driven
 

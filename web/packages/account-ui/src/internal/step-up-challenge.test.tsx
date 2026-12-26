@@ -746,7 +746,7 @@ describe('StepUpChallenge', () => {
   })
 
   it('falls back to the confirmation button when the automatic answer is refused', async () => {
-    const warn = captureRefreshWarning()
+    captureRefreshWarning()
     let completeAnswers = 0
     const { rig, onSuccess } = mount(
       makeReadyAfterFirstFactorResponder({
@@ -793,14 +793,7 @@ describe('StepUpChallenge', () => {
       { seq: 2, step: 'complete' },
       { seq: 2, step: 'complete' },
     ])
-    expect(warn).toHaveBeenCalledWith(
-      'access token refresh failed',
-      expect.objectContaining({
-        status: 401,
-        code: 'authn.login_failed',
-        trace_id: 'trace-1',
-      }),
-    )
+    expect(rig.refreshCalls()).toBe(0)
   })
 
   it('answers the ready step once per sequence across re-renders', async () => {
@@ -943,7 +936,7 @@ describe('StepUpChallenge', () => {
   })
 
   it('renders a refused answer as code text and stays retryable', async () => {
-    const warn = captureRefreshWarning()
+    captureRefreshWarning()
     const { rig, onSuccess } = mount(
       makeStepUpResponder({
         codeAnswer: () => errorResponse(401, 'authn.login_failed'),
@@ -964,15 +957,7 @@ describe('StepUpChallenge', () => {
     expect(onSuccess).not.toHaveBeenCalled()
     expect(screen.getByLabelText(zhCN.flowStep.codeLabel)).toBeTruthy()
     expect(rig.calls.length).toBeGreaterThan(0)
-    expect(warn).toHaveBeenCalledWith(
-      'access token refresh failed',
-      expect.objectContaining({
-        status: 401,
-        code: 'authn.login_failed',
-        trace_id: 'trace-1',
-      }),
-    )
-    expect(warn).toHaveBeenCalledTimes(1)
+    expect(rig.refreshCalls()).toBe(0)
   })
 
   it('holds the submit for the wait a throttled answer stated', async () => {
@@ -1049,7 +1034,7 @@ describe('StepUpChallenge', () => {
   })
 
   it('offers a restart when the answer finds its flow gone', async () => {
-    captureRefreshWarning({ expected: true })
+    captureRefreshWarning()
     const { rig } = mount(
       makeStepUpResponder({
         codeAnswer: () => errorResponse(401, 'authn.flow_invalid'),
@@ -1068,6 +1053,8 @@ describe('StepUpChallenge', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(zhCN.errors.authn.flow_invalid)
     expect(screen.queryByLabelText(zhCN.flowStep.codeLabel)).toBeNull()
+
+    expect(rig.refreshCalls()).toBe(0)
 
     const starts = () =>
       rig.calls.filter((call) => call.path === FLOW_START).length

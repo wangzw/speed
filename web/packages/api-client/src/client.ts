@@ -114,7 +114,8 @@ export interface ClientOptions {
   /**
    * Silent-401-refresh hook: true means a fresh token was stored and the request
    * may retry once; concurrent 401s share one refresh, and the argument is the
-   * round-scoped request function.
+   * round-scoped request function. Called only for a credentialed 401 whose body
+   * names no module code.
    */
   refreshAccessToken?: (issue: RequestFn) => Promise<boolean>
   /**
@@ -125,7 +126,8 @@ export interface ClientOptions {
   /**
    * The fetch `credentials` mode, passed straight to fetch; absent, the browser
    * default (`same-origin`) applies. `'same-origin'` or `'include'` marks the
-   * client cookie-credentialed, making a cookie 401 eligible for the refresh hook.
+   * client cookie-credentialed, making a cookie 401 without a module code
+   * eligible for the refresh hook.
    */
   credentials?: RequestCredentials
   /** Transient-retry budget and timing; defaults to DEFAULT_RETRY_POLICY. */
@@ -167,8 +169,6 @@ interface HttpOutcome {
   readBody(): Promise<BodyReadResult>
   readBlob(): Promise<BlobReadResult>
   cancelBody(): Promise<void>
-  pauseTimeout(): void
-  resumeTimeout(): void
   dispose(): void
 }
 
@@ -618,8 +618,6 @@ export function createClient(options: ClientOptions): SpeedClient {
     let timedOut = false
     let disposed = false
     let timer: ReturnType<typeof setTimeout> | undefined
-    let timeoutDeadline = 0
-    let pausedRemaining: number | undefined
     let notifyAborted: (() => void) | undefined
     // Settles when this attempt is aborted while its body is still being read.
     const abortTrigger = new Promise<void>((resolve) => {
@@ -631,31 +629,10 @@ export function createClient(options: ClientOptions): SpeedClient {
       notifyAborted?.()
     }
     const armTimeout = (delay: number): void => {
-      timeoutDeadline = Date.now() + delay
       timer = setTimeout(fireTimeout, delay)
     }
     if (timeoutMs !== undefined) {
       armTimeout(timeoutMs)
-    }
-    const pauseTimeout = (): void => {
-      if (timer === undefined) {
-        return
-      }
-      clearTimeout(timer)
-      timer = undefined
-      pausedRemaining = Math.max(0, timeoutDeadline - Date.now())
-    }
-    const resumeTimeout = (): void => {
-      if (pausedRemaining === undefined) {
-        return
-      }
-      const delay = pausedRemaining
-      pausedRemaining = undefined
-      if (delay <= 0) {
-        fireTimeout()
-        return
-      }
-      armTimeout(delay)
     }
     const forwardAbort = (): void => {
       controller.abort()
@@ -769,8 +746,6 @@ export function createClient(options: ClientOptions): SpeedClient {
           return result
         },
         cancelBody: () => cancelBody(response),
-        pauseTimeout,
-        resumeTimeout,
         dispose,
       }
       return outcome
@@ -975,38 +950,27 @@ export function createClient(options: ClientOptions): SpeedClient {
             const presentedCredential =
               outcome.attachedToken ||
               (cookieCredentialed && requestOptions.omitAccessToken !== true)
+            const body = await readErrorBody(outcome)
             if (
               !refreshed &&
               refreshOnce !== undefined &&
               presentedCredential &&
               !bornInsideRefresh &&
-              !roundOwned
+              !roundOwned &&
+              body.envelope === undefined
             ) {
               refreshed = true
-              outcome.pauseTimeout()
+              outcome.dispose()
               const refreshedOk = await raceWithAbort(refreshOnce(), signal)
               throwIfAborted(signal)
               if (refreshedOk) {
-                await outcome.cancelBody()
                 continue
               }
-              outcome.resumeTimeout()
-              const body = await readErrorBody(outcome)
-              const envelope = body.envelope
               reporter.warn('access token refresh failed', {
                 status: outcome.status,
-                ...(envelope === undefined
-                  ? {}
-                  : envelope.traceId === undefined
-                    ? { code: envelope.code }
-                    : {
-                        code: envelope.code,
-                        trace_id: envelope.traceId,
-                      }),
               })
-              throw envelopeError(outcome, body, attempts)
             }
-            throw envelopeError(outcome, await readErrorBody(outcome), attempts)
+            throw envelopeError(outcome, body, attempts)
           }
 
           if (

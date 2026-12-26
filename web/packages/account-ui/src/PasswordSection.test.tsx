@@ -12,6 +12,8 @@ import {
   errorResponse,
   jsonResponse,
   makeRealClientRig,
+  sessionReads,
+  unauthorizedResponse,
   type RealCall,
   type RealResponder,
 } from '../test-utils/real-client.js'
@@ -470,7 +472,7 @@ describe('PasswordSection', () => {
   })
 
   it('names a wrong current password in the section\'s own words, on the current-password field', async () => {
-    const warn = captureRefreshWarning()
+    captureRefreshWarning()
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === PROFILE_PATH) {
         return jsonResponse(200, profileBody({ password_set: true }))
@@ -480,7 +482,7 @@ describe('PasswordSection', () => {
       }
       throw new Error(`unexpected ${call.method} ${call.path}`)
     }
-    mount(respond)
+    const { rig } = mount(respond)
     const user = userEvent.setup()
 
     const current = await screen.findByLabelText(zhCN.password.current.label)
@@ -501,15 +503,10 @@ describe('PasswordSection', () => {
     expect(enUS.password.currentRejected).not.toMatch(/verification code/i)
     expect(enUS.password.currentRejected).not.toMatch(/is incorrect/i)
     expect(enUS.password.currentRejected).toMatch(/wait/i)
-    expect(warn).toHaveBeenCalledWith(
-      'access token refresh failed',
-      expect.objectContaining({
-        status: 401,
-        code: 'authn.login_failed',
-        trace_id: 'trace-1',
-      }),
-    )
-    expect(warn).toHaveBeenCalledTimes(1)
+    expect(
+      rig.calls.filter((call) => call.method === 'PUT'),
+    ).toHaveLength(1)
+    expect(rig.refreshCalls()).toBe(0)
 
     await user.type(current, 'x')
     expect(current).not.toHaveAttribute('aria-invalid', 'true')
@@ -680,7 +677,7 @@ describe('PasswordSection', () => {
   })
 
   it('gates a step_up_required change behind the dialog and re-runs it once', async () => {
-    const warn = captureRefreshWarning()
+    captureRefreshWarning()
     let elevated = false
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === PROFILE_PATH) {
@@ -748,15 +745,7 @@ describe('PasswordSection', () => {
       current_password: 'old-pass',
       new_password: 'new-pass',
     })
-    expect(warn).toHaveBeenCalledWith(
-      'access token refresh failed',
-      expect.objectContaining({
-        status: 401,
-        code: 'authn.insufficient_user_authentication',
-        trace_id: 'trace-1',
-      }),
-    )
-    expect(warn).toHaveBeenCalledTimes(1)
+    expect(rig.refreshCalls()).toBe(0)
   })
 
   it('says the password was not changed when the step-up dialog is cancelled', async () => {
@@ -901,17 +890,17 @@ describe('PasswordSection', () => {
   })
 
   it('holds the session through the credential rotation a password change performs', async () => {
-    const warn = captureRefreshWarning()
+    const warn = captureRefreshWarning({ expected: true })
     let rotated = false
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === SESSION_PATH) {
         return rotated
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(200, AUTHENTICATED_SESSION)
       }
       if (call.method === 'GET' && call.path === PROFILE_PATH) {
         return rotated
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(200, profileBody({ password_set: true }))
       }
       if (call.method === 'GET' && call.path === FEATURES_PATH) {
@@ -946,17 +935,17 @@ describe('PasswordSection', () => {
   })
 
   it('releases the window a refused password change opened', async () => {
-    captureRefreshWarning({ expected: true })
+    const warn = captureRefreshWarning({ expected: true })
     let refused = false
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === SESSION_PATH) {
         return refused
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(200, AUTHENTICATED_SESSION)
       }
       if (call.method === 'GET' && call.path === PROFILE_PATH) {
         return refused
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(200, profileBody({ password_set: true }))
       }
       if (call.method === 'GET' && call.path === FEATURES_PATH) {
@@ -982,6 +971,14 @@ describe('PasswordSection', () => {
 
     await screen.findByText(zhCN.password.currentRejected)
     expect(rig.transitionBegins()).toBe(1)
+    const put = rig.calls.findIndex((call) => call.method === 'PUT')
+    expect(rig.calls.filter((call) => call.method === 'PUT')).toHaveLength(1)
+    expect(sessionReads(rig.calls.slice(put + 1))).toHaveLength(0)
+    expect(rig.session.getSnapshot().state).toBe('authenticated')
+    expect(warn).not.toHaveBeenCalledWith(
+      'access token refresh failed',
+      expect.anything(),
+    )
 
     await rig.session.restore()
     expect(rig.session.getSnapshot().state).toBe('anonymous')

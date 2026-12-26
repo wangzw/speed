@@ -293,7 +293,7 @@ describe('BindingCallbackHandler', () => {
       }
       throw new Error(`unexpected ${call.method} ${call.path}`)
     }
-    const warn = captureRefreshWarning()
+    captureRefreshWarning()
     const rig = makeRealClientRig(respond)
     rig.store.set('access-1')
     const onDismiss = vi.fn()
@@ -318,7 +318,7 @@ describe('BindingCallbackHandler', () => {
     expect(
       rig.calls.filter((call) => call.path === FLOW_CURRENT),
     ).toHaveLength(1)
-    expect(warn).toHaveBeenCalledTimes(1)
+    expect(rig.refreshCalls()).toBe(0)
   })
 
   it('renders the terminal notice when the complete exchange is refused as flow-invalid', async () => {
@@ -335,7 +335,7 @@ describe('BindingCallbackHandler', () => {
       }
       throw new Error(`unexpected ${call.method} ${call.path}`)
     }
-    const warn = captureRefreshWarning()
+    captureRefreshWarning()
     const rig = makeRealClientRig(respond)
     rig.store.set('access-1')
     const onDismiss = vi.fn()
@@ -357,7 +357,10 @@ describe('BindingCallbackHandler', () => {
         }),
       )
     expect(onDismiss).toHaveBeenCalledTimes(1)
-    expect(warn).toHaveBeenCalledTimes(1)
+    expect(
+      rig.calls.filter((call) => call.path === FLOW_ANSWER),
+    ).toHaveLength(1)
+    expect(rig.refreshCalls()).toBe(0)
   })
 
   it('keeps the retry when the complete exchange is refused for another reason', async () => {
@@ -500,7 +503,7 @@ describe('BindingCallbackHandler', () => {
         }
         throw new Error(`unexpected ${call.method} ${call.path}`)
       }
-      const warn = captureRefreshWarning()
+      captureRefreshWarning()
       const rig = makeRealClientRig(respond)
       rig.store.set('access-1')
       renderWithProviders(
@@ -512,15 +515,7 @@ describe('BindingCallbackHandler', () => {
 
       expect(await screen.findByText('No such page')).toBeInTheDocument()
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-      expect(warn).toHaveBeenCalledWith(
-        'access token refresh failed',
-        expect.objectContaining({
-          status: 401,
-          code: 'authn.flow_invalid',
-          trace_id: 'trace-1',
-        }),
-      )
-      expect(warn).toHaveBeenCalledTimes(1)
+      expect(rig.refreshCalls()).toBe(0)
     })
 
     it('keeps the failure banner when a redirect method exists', async () => {
@@ -533,7 +528,7 @@ describe('BindingCallbackHandler', () => {
         }
         throw new Error(`unexpected ${call.method} ${call.path}`)
       }
-      const warn = captureRefreshWarning()
+      captureRefreshWarning()
       const rig = makeRealClientRig(respond)
       rig.store.set('access-1')
       renderWithProviders(
@@ -545,15 +540,7 @@ describe('BindingCallbackHandler', () => {
 
       expect(await screen.findByRole('alert')).toBeInTheDocument()
       expect(screen.queryByText('No such page')).not.toBeInTheDocument()
-      expect(warn).toHaveBeenCalledWith(
-        'access token refresh failed',
-        expect.objectContaining({
-          status: 401,
-          code: 'authn.flow_invalid',
-          trace_id: 'trace-1',
-        }),
-      )
-      expect(warn).toHaveBeenCalledTimes(1)
+      expect(rig.refreshCalls()).toBe(0)
     })
 
     it('keeps the failure banner when the discovery read fails', async () => {
@@ -566,7 +553,7 @@ describe('BindingCallbackHandler', () => {
         }
         throw new Error(`unexpected ${call.method} ${call.path}`)
       }
-      const warn = captureRefreshWarning()
+      captureRefreshWarning()
       const rig = makeRealClientRig(respond)
       rig.store.set('access-1')
       renderWithProviders(
@@ -578,15 +565,7 @@ describe('BindingCallbackHandler', () => {
 
       expect(await screen.findByRole('alert')).toBeInTheDocument()
       expect(screen.queryByText('No such page')).not.toBeInTheDocument()
-      expect(warn).toHaveBeenCalledWith(
-        'access token refresh failed',
-        expect.objectContaining({
-          status: 401,
-          code: 'authn.flow_invalid',
-          trace_id: 'trace-1',
-        }),
-      )
-      expect(warn).toHaveBeenCalledTimes(1)
+      expect(rig.refreshCalls()).toBe(0)
     })
 
     it('reads no discovery document without an absent slot', async () => {
@@ -596,7 +575,7 @@ describe('BindingCallbackHandler', () => {
         }
         throw new Error(`unexpected ${call.method} ${call.path}`)
       }
-      const warn = captureRefreshWarning()
+      captureRefreshWarning()
       const rig = makeRealClientRig(respond)
       rig.store.set('access-1')
       renderWithProviders(<BindingCallbackHandler session={rig.session} />)
@@ -605,15 +584,7 @@ describe('BindingCallbackHandler', () => {
       expect(
         rig.calls.some((call) => call.path === METHODS_PATH),
       ).toBe(false)
-      expect(warn).toHaveBeenCalledWith(
-        'access token refresh failed',
-        expect.objectContaining({
-          status: 401,
-          code: 'authn.flow_invalid',
-          trace_id: 'trace-1',
-        }),
-      )
-      expect(warn).toHaveBeenCalledTimes(1)
+      expect(rig.refreshCalls()).toBe(0)
     })
   })
 })

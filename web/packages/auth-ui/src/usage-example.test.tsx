@@ -21,6 +21,7 @@ import {
   errorResponse,
   jsonResponse,
   makeRealClientRig,
+  unauthorizedResponse,
 } from '../test-utils/real-client.js'
 import {
   authenticatedCompletion,
@@ -113,10 +114,10 @@ describe('the README quick start, exercised over a real api-client', () => {
         case ME:
           meAttempts += 1
           if (meAttempts === 2) {
-            return errorResponse(401, 'authn.token_expired')
+            return unauthorizedResponse()
           }
           if (meAttempts === 4) {
-            return errorResponse(401, 'authn.session_revoked')
+            return unauthorizedResponse()
           }
           return jsonResponse(200, principal())
       }
@@ -182,7 +183,7 @@ describe('the README quick start, exercised over a real api-client', () => {
     expect(tokenCalls).toHaveLength(2)
     expect(warn).toHaveBeenCalledWith(
       'access token refresh failed',
-      expect.objectContaining({ status: 401, code: 'authn.session_revoked' }),
+      { status: 401 },
     )
 
     expect(rig.calls.map((call) => `${call.method} ${call.path}`)).toEqual([

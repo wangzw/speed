@@ -2425,10 +2425,7 @@ describe('with the real api-client', () => {
       if (url.pathname === '/api/v1/auth/me') {
         meAttempts += 1
         if (meAttempts === 2) {
-          return jsonResponse(401, {
-            code: 'authn.session_expired',
-            params: {},
-          })
+          return unauthorizedResponse()
         }
         return jsonResponse(200, principal())
       }
@@ -2476,10 +2473,7 @@ describe('with the real api-client', () => {
       if (url.pathname === '/api/v1/auth/session') {
         sessionReads += 1
         if (phase === 'rotating') {
-          return jsonResponse(401, {
-            code: 'authn.session_expired',
-            params: {},
-          })
+          return unauthorizedResponse()
         }
         return jsonResponse(
           200,
@@ -2491,10 +2485,7 @@ describe('with the real api-client', () => {
       }
       if (url.pathname === '/api/v1/auth/me') {
         if (phase === 'rotating') {
-          return jsonResponse(401, {
-            code: 'authn.session_expired',
-            params: {},
-          })
+          return unauthorizedResponse()
         }
         return jsonResponse(
           200,
@@ -2549,4 +2540,14 @@ function jsonResponse(status: number, body: unknown): Response {
     status,
     headers: { 'content-type': 'application/json' },
   })
+}
+
+function unauthorizedResponse(): Response {
+  return new Response(
+    JSON.stringify({ type: 'about:blank', title: 'Unauthorized', status: 401 }),
+    {
+      status: 401,
+      headers: { 'content-type': 'application/problem+json' },
+    },
+  )
 }

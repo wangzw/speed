@@ -87,6 +87,28 @@ export function errorResponse(
   return jsonResponse(status, { code, traceId, message: code })
 }
 
+/**
+ * The gateway's answer to a request that carried no valid session or token: a
+ * bare 401 problem object with no module code. `extension` adds problem
+ * members so a test can tell which answer surfaced.
+ */
+export function unauthorizedResponse(
+  extension: Readonly<Record<string, unknown>> = {},
+): Response {
+  return new Response(
+    JSON.stringify({
+      type: 'about:blank',
+      title: 'Unauthorized',
+      status: 401,
+      ...extension,
+    }),
+    {
+      status: 401,
+      headers: { 'content-type': 'application/problem+json' },
+    },
+  )
+}
+
 export async function signInWithPassword(rig: {
   readonly session: AuthSession
 }): Promise<void> {

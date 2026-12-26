@@ -97,7 +97,8 @@ const session = createAuthSession()
 bindRequestFn(
   createClient({
     baseUrl: window.location.origin,
-    credentials: 'same-origin', // send the session cookie; make a 401 run restore()
+    // Send the session cookie; a 401 that names no module code runs restore().
+    credentials: 'same-origin',
     refreshAccessToken: (issue) => session.restore(issue),
   }),
 )
@@ -281,12 +282,14 @@ ends an impersonation issues that write itself and re-reads the session
 once it settles -- covering the cookie rotation a start performs with
 `beginIdentityTransition()` (see "Identity transitions"). The snapshot
 carries no initiator identity: during an impersonation the principal is
-the impersonated account. It is also the
-client's silent leg
-for a refused request -- wire it as `refreshAccessToken` alongside
+the impersonated account. It is also the client's silent leg for a
+refused request -- wire it as `refreshAccessToken` alongside
 `credentials`, forwarding the round-scoped request function the hook is
-handed, and a 401 re-reads the session (a still-valid cookie keeps the
-request and it retries once; a dead one ends the local session):
+handed, and a 401 that names no module code re-reads the session (a
+still-valid cookie keeps the request and it retries once; a dead one
+ends the local session). A 401 that names one is the server's verdict
+on the request and surfaces without a restore; `@speed/api-client`
+states the admission rule:
 
 ```ts
 const session = createAuthSession()

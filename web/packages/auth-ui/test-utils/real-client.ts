@@ -12,6 +12,7 @@ import type { ObservedRequest } from '@speed/test-utils/real-client'
 export {
   errorResponse,
   jsonResponse,
+  unauthorizedResponse,
 } from '@speed/test-utils/real-client'
 
 /** A request as the fetch stand-in observed it. */

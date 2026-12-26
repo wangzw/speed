@@ -13,6 +13,7 @@ import {
   errorResponse,
   jsonResponse,
   makeRealClientRig,
+  unauthorizedResponse,
   type RealCall,
   type RealResponder,
 } from '../test-utils/real-client.js'
@@ -647,17 +648,17 @@ describe('MfaSection', () => {
   })
 
   it('holds the session through the credential rotation an active factor removal performs', async () => {
-    const warn = captureRefreshWarning()
+    const warn = captureRefreshWarning({ expected: true })
     let removed = false
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === SESSION_PATH) {
         return removed
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(200, AUTHENTICATED_SESSION)
       }
       if (call.method === 'GET' && call.path === PROFILE_PATH) {
         return removed
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(200, profileBody())
       }
       if (call.method === 'GET' && call.path === FEATURES_PATH) {
@@ -668,7 +669,7 @@ describe('MfaSection', () => {
       }
       if (call.method === 'GET' && call.path === FACTORS_PATH) {
         return removed
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(200, { factors: [passkey({ status: 'active' })] })
       }
       if (
@@ -712,12 +713,12 @@ describe('MfaSection', () => {
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === SESSION_PATH) {
         return removed
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(200, AUTHENTICATED_SESSION)
       }
       if (call.method === 'GET' && call.path === PROFILE_PATH) {
         return removed
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(200, profileBody())
       }
       if (call.method === 'GET' && call.path === FEATURES_PATH) {
@@ -728,7 +729,7 @@ describe('MfaSection', () => {
       }
       if (call.method === 'GET' && call.path === FACTORS_PATH) {
         return removed
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(200, { factors: [passkey({ status: 'disabled' })] })
       }
       if (
@@ -764,7 +765,7 @@ describe('MfaSection', () => {
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === SESSION_PATH) {
         return gone
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(200, AUTHENTICATED_SESSION)
       }
       if (call.method === 'GET' && call.path === PROFILE_PATH) {
@@ -836,7 +837,7 @@ describe('MfaSection', () => {
   })
 
   it('gates a step_up_required removal behind the dialog and re-runs it once', async () => {
-    const warn = captureRefreshWarning()
+    captureRefreshWarning()
     let elevated = false
     let removed = false
     const respond: RealResponder = (call: RealCall) => {
@@ -922,31 +923,23 @@ describe('MfaSection', () => {
           call.method === 'DELETE' && call.path === '/api/v1/auth/factors/factor-1',
       ),
     ).toHaveLength(2)
-    expect(warn).toHaveBeenCalledWith(
-      'access token refresh failed',
-      expect.objectContaining({
-        status: 401,
-        code: 'authn.insufficient_user_authentication',
-        trace_id: 'trace-1',
-      }),
-    )
-    expect(warn).toHaveBeenCalledTimes(1)
+    expect(rig.refreshCalls()).toBe(0)
   })
 
   it('opens a fresh window for the removal a won step-up re-runs', async () => {
-    const warn = captureRefreshWarning()
+    const warn = captureRefreshWarning({ expected: true })
     let elevated = false
     let rotated = false
     let signedOut = false
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === SESSION_PATH) {
         return signedOut
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(200, AUTHENTICATED_SESSION)
       }
       if (call.method === 'GET' && call.path === PROFILE_PATH) {
         return signedOut
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(200, profileBody())
       }
       if (call.method === 'GET' && call.path === FEATURES_PATH) {
@@ -957,7 +950,7 @@ describe('MfaSection', () => {
       }
       if (call.method === 'GET' && call.path === FACTORS_PATH) {
         return rotated
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(200, { factors: [passkey({ status: 'active' })] })
       }
       if (
@@ -1669,7 +1662,7 @@ describe('MfaSection', () => {
   })
 
   it('stays quiet about the single-factor consequence when another method remains', async () => {
-    captureRefreshWarning({ expected: true })
+    captureRefreshWarning()
     let elevated = false
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === METHODS_PATH) {
@@ -1751,10 +1744,11 @@ describe('MfaSection', () => {
         zhCN.mfa.removed.replace('{{factor}}', 'My authenticator'),
       ),
     ).toBeTruthy()
+    expect(rig.refreshCalls()).toBe(0)
   })
 
   it('walks the password channel when the removed factor is the last one', async () => {
-    captureRefreshWarning({ expected: true })
+    captureRefreshWarning()
     let elevated = false
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === METHODS_PATH) {
@@ -1831,6 +1825,7 @@ describe('MfaSection', () => {
           call.method === 'DELETE' && call.path === '/api/v1/auth/factors/factor-1',
       ),
     ).toHaveLength(2)
+    expect(rig.refreshCalls()).toBe(0)
   })
 
   it('clears the previous result when a new attempt starts', async () => {
@@ -3783,7 +3778,7 @@ describe('MfaSection', () => {
   })
 
   it('lands focus on its row’s remove action when a cancelled step-up drops focus to the body', async () => {
-    captureRefreshWarning({ expected: true })
+    captureRefreshWarning()
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === METHODS_PATH) {
         return jsonResponse(200, methodsDoc(['totp']))
@@ -3811,7 +3806,7 @@ describe('MfaSection', () => {
       }
       throw new Error(`unexpected ${call.method} ${call.path}`)
     }
-    mount(respond)
+    const { rig } = mount(respond)
     const user = userEvent.setup()
 
     await waitFor(() => expect(factorRow('Laptop key')).toBeTruthy())
@@ -3839,6 +3834,7 @@ describe('MfaSection', () => {
       name: zhCN.mfa.remove,
     })
     await waitFor(() => expect(remove).toHaveFocus())
+    expect(rig.refreshCalls()).toBe(0)
   })
 
   it('lands focus on the groups container when a removal empties a section with no enrollable method', async () => {

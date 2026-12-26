@@ -13,6 +13,7 @@ import {
   errorResponse,
   jsonResponse,
   makeRealClientRig,
+  unauthorizedResponse,
   type RealCall,
   type RealResponder,
 } from '../test-utils/real-client.js'
@@ -417,7 +418,7 @@ describe('ContactVerificationSection', () => {
   })
 
   it('keeps the sent notice when the verify scope fails', async () => {
-    captureRefreshWarning({ expected: true })
+    captureRefreshWarning()
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === PROFILE_PATH) {
         return jsonResponse(200, profileVerification('pending', 'ada@x.test'))
@@ -434,7 +435,7 @@ describe('ContactVerificationSection', () => {
       }
       throw new Error(`unexpected ${call.method} ${call.path}`)
     }
-    mount(respond)
+    const { rig } = mount(respond)
     const user = userEvent.setup()
 
     await user.click(
@@ -454,6 +455,10 @@ describe('ContactVerificationSection', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(zhCN.verification.codeInvalid)
     expect(screen.getByText(sentText)).toBeTruthy()
+    expect(
+      rig.calls.filter((call) => call.path === VERIFY_PATH),
+    ).toHaveLength(1)
+    expect(rig.refreshCalls()).toBe(0)
   })
 
   it('holds one result slot for the send and verify writes', async () => {
@@ -539,7 +544,7 @@ describe('ContactVerificationSection', () => {
   })
 
   it('drops the code step’s result when the target address changes', async () => {
-    captureRefreshWarning({ expected: true })
+    captureRefreshWarning()
     let target = 'ada@x.test'
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === PROFILE_PATH) {
@@ -559,7 +564,7 @@ describe('ContactVerificationSection', () => {
       }
       throw new Error(`unexpected ${call.method} ${call.path}`)
     }
-    mount(respond)
+    const { rig } = mount(respond)
     const user = userEvent.setup()
 
     await user.click(
@@ -582,6 +587,10 @@ describe('ContactVerificationSection', () => {
     expect(
       await screen.findByText(zhCN.verification.codeInvalid),
     ).toBeTruthy()
+    expect(
+      rig.calls.filter((call) => call.path === VERIFY_PATH),
+    ).toHaveLength(1)
+    expect(rig.refreshCalls()).toBe(0)
 
     await user.click(
       screen.getByRole('button', { name: zhCN.verification.change }),
@@ -795,7 +804,7 @@ describe('ContactVerificationSection', () => {
   })
 
   it('states the automatic step-up refusal instead of opening the dialog, then retries the send on the visitor click', async () => {
-    captureRefreshWarning({ expected: true })
+    captureRefreshWarning()
     let attempts = 0
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === PROFILE_PATH) {
@@ -840,10 +849,11 @@ describe('ContactVerificationSection', () => {
         (call) => call.method === 'POST' && call.path === ADD_PATH,
       ),
     ).toHaveLength(2)
+    expect(rig.refreshCalls()).toBe(0)
   })
 
   it('clears the automatic step-up explanation when a verification starts', async () => {
-    captureRefreshWarning({ expected: true })
+    captureRefreshWarning()
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === PROFILE_PATH) {
         return jsonResponse(200, profileVerification('pending', 'ada@x.test'))
@@ -856,7 +866,7 @@ describe('ContactVerificationSection', () => {
       }
       throw new Error(`unexpected ${call.method} ${call.path}`)
     }
-    mount(respond, { autoSend: true })
+    const { rig } = mount(respond, { autoSend: true })
     const user = userEvent.setup()
 
     expect(
@@ -875,6 +885,10 @@ describe('ContactVerificationSection', () => {
       await screen.findByText(zhCN.verification.codeInvalid),
     ).toBeTruthy()
     expect(screen.queryByText(zhCN.verification.autoStepUp)).toBeNull()
+    expect(
+      rig.calls.filter((call) => call.path === VERIFY_PATH),
+    ).toHaveLength(1)
+    expect(rig.refreshCalls()).toBe(0)
   })
 
   it('changes the pending target by sending a code to the new address', async () => {
@@ -1046,7 +1060,7 @@ describe('ContactVerificationSection', () => {
   })
 
   it('renders a wrong code as the unified invalid-code text and clears the field', async () => {
-    captureRefreshWarning({ expected: true })
+    captureRefreshWarning()
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === PROFILE_PATH) {
         return jsonResponse(200, profileVerification('pending', 'ada@x.test'))
@@ -1056,7 +1070,7 @@ describe('ContactVerificationSection', () => {
       }
       throw new Error(`unexpected ${call.method} ${call.path}`)
     }
-    mount(respond)
+    const { rig } = mount(respond)
     const user = userEvent.setup()
 
     const code = await screen.findByLabelText(zhCN.verification.codeLabel)
@@ -1067,6 +1081,10 @@ describe('ContactVerificationSection', () => {
 
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(zhCN.verification.codeInvalid)
+    expect(
+      rig.calls.filter((call) => call.path === VERIFY_PATH),
+    ).toHaveLength(1)
+    expect(rig.refreshCalls()).toBe(0)
     expect(code).toHaveValue('')
     expect(code).toHaveAttribute('aria-invalid', 'true')
     expect(
@@ -1159,7 +1177,7 @@ describe('ContactVerificationSection', () => {
   })
 
   it('renders a step-up refusal of the send as an ordinary failure, with no dialog', async () => {
-    captureRefreshWarning({ expected: true })
+    captureRefreshWarning()
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === PROFILE_PATH) {
         return jsonResponse(200, profileVerification('pending', 'ada@x.test'))
@@ -1186,6 +1204,7 @@ describe('ContactVerificationSection', () => {
         (call) => call.method === 'POST' && call.path === ADD_PATH,
       ),
     ).toHaveLength(1)
+    expect(rig.refreshCalls()).toBe(0)
   })
 
   it('arms the step-up dialog on a refused verify and replays the same code', async () => {
@@ -1326,12 +1345,12 @@ describe('ContactVerificationSection', () => {
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === SESSION_PATH) {
         return refused
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(200, AUTHENTICATED_SESSION)
       }
       if (call.method === 'GET' && call.path === PROFILE_PATH) {
         return refused
-          ? errorResponse(401, 'authn.login-failed')
+          ? unauthorizedResponse()
           : jsonResponse(200, profileVerification('pending', 'ada@x.test'))
       }
       if (call.method === 'GET' && call.path === FEATURES_PATH) {
