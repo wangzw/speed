@@ -69,6 +69,7 @@ func Module() core.Module {
 			{Token: (*settings.Store)(nil), Optional: true},
 			{Token: (*log.Logger)(nil), Optional: true},
 			{Token: (*pkgclock.Clock)(nil), Optional: true},
+			{Token: (*authn.TenantDescriptionResolver)(nil), Optional: true},
 		},
 		Provides: []core.Provision{
 			{Token: (*authn.LoginMethodSwitch)(nil), Exclusive: true},
@@ -135,6 +136,7 @@ type product struct {
 	sso           authn.SSOProviders
 	provisioner   authn.Provisioner
 	tenantMFA     authn.TenantMFARequirement
+	tenantDescs   authn.TenantDescriptionResolver
 	store         settings.Store
 	audit         audit.Audit
 	bus           event.Bus
@@ -222,6 +224,9 @@ func (p *product) wire(reg *core.Registry) error {
 		return err
 	}
 	if p.tenantMFA, err = optional[authn.TenantMFARequirement](reg, "the tenant multi-factor requirement"); err != nil {
+		return err
+	}
+	if p.tenantDescs, err = optional[authn.TenantDescriptionResolver](reg, "the tenant description resolver"); err != nil {
 		return err
 	}
 	if p.audit, err = optional[audit.Audit](reg, "the audit capability"); err != nil {

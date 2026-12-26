@@ -430,23 +430,50 @@ func (r *routes) decidePolicy(ctx context.Context, rec *record, proof authn.Proo
 		rec.MFA.Offered = factorViews(offered)
 	case authn.MFAEnroll:
 		rec.State = stateEnroll
-		multi, terr := r.tenantRequiresMFA(ctx, authn.AccountID(rec.Account))
+		tenants, terr := r.tenantsRequiringMFA(ctx, authn.AccountID(rec.Account))
 		if terr != nil {
 			return fmt.Errorf("%w: %w", authn.ErrUnavailable, terr)
 		}
-		rec.MFA.EnrollMulti = multi
+		rec.MFA.EnrollMulti = len(tenants) > 0
+		rec.MFA.EnrollOrganizations = r.enrollOrganizations(ctx, tenants)
 	default:
 		return fmt.Errorf("%w: the policy gave an outcome outside its set", authn.ErrUnavailable)
 	}
 	return nil
 }
 
-// tenantRequiresMFA reports whether a tenant the account is an active member of requires multi-factor authentication; a failed read is an error, never "no requirement".
-func (r *routes) tenantRequiresMFA(ctx context.Context, account authn.AccountID) (bool, error) {
+// tenantsRequiringMFA lists the tenants whose multi-factor requirement is in
+// force for the account; a failed read is an error, never "no requirement".
+func (r *routes) tenantsRequiringMFA(ctx context.Context, account authn.AccountID) ([]string, error) {
 	if r.tenantMFA == nil {
-		return false, nil
+		return nil, nil
 	}
-	return r.tenantMFA.RequiresMFA(ctx, account)
+	return r.tenantMFA.TenantsRequiringMFA(ctx, account)
+}
+
+// enrollOrganizations names the tenants whose requirement caused the
+// enrollment. The system tenant and a tenant whose description cannot be read
+// are left out; a failed description read is logged and never fails the login,
+// because naming the organization only explains a requirement the policy has
+// already decided.
+func (r *routes) enrollOrganizations(ctx context.Context, tenants []string) []organizationView {
+	if r.tenantDescs == nil || len(tenants) == 0 {
+		return nil
+	}
+	out := make([]organizationView, 0, len(tenants))
+	for _, id := range tenants {
+		desc, err := r.tenantDescs.TenantDescriptionOf(ctx, id)
+		if err != nil {
+			r.logger.Warn(ModuleName+": reading a tenant description for the enrollment step failed, so the tenant is not named",
+				slog.String("tenant", id), slog.String("cause", err.Error()))
+			continue
+		}
+		if desc.System || desc.Name == "" {
+			continue
+		}
+		out = append(out, organizationView{Name: desc.Name, DisplayName: desc.DisplayName})
+	}
+	return out
 }
 
 func factorViews(records []authn.FactorRecord) []factorView {

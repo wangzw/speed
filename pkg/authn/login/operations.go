@@ -321,6 +321,7 @@ type (
 	stepView             = AuthnLoginStep
 	fieldView            = AuthnLoginField
 	factorView           = AuthnLoginFactor
+	organizationView     = AuthnLoginOrganization
 	sessionReply         = AuthnLoginSession
 	sessionView          = AuthnLoginSessionView
 	tokenReply           = AuthnLoginToken

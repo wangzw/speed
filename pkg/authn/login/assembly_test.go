@@ -210,16 +210,17 @@ func TestTheDescriptorRequiresWhatTheEngineNeeds(t *testing.T) {
 		}
 	}
 	for _, tk := range []core.Token{
-		(*settings.Store)(nil), (*log.Logger)(nil), (*pkgclock.Clock)(nil),
+		(*settings.Store)(nil), (*log.Logger)(nil), (*pkgclock.Clock)(nil), (*authn.TenantDescriptionResolver)(nil),
 	} {
 		if !optional[tk] {
 			t.Errorf("Requires does not hold %v as optional", tk)
 		}
 	}
-	if len(m.Requires) != len(required)+3 || !m.Requires[len(m.Requires)-3].Optional ||
-		!m.Requires[len(m.Requires)-2].Optional || !m.Requires[len(m.Requires)-1].Optional {
-		t.Errorf("Requires = %+v, want the settings store, the logging capability and the clock as the "+
-			"optional dependencies", m.Requires)
+	if len(m.Requires) != len(required)+4 || !m.Requires[len(m.Requires)-4].Optional ||
+		!m.Requires[len(m.Requires)-3].Optional || !m.Requires[len(m.Requires)-2].Optional ||
+		!m.Requires[len(m.Requires)-1].Optional {
+		t.Errorf("Requires = %+v, want the settings store, the logging capability, the clock and the tenant "+
+			"description resolver as the optional dependencies", m.Requires)
 	}
 }
 

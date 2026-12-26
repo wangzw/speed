@@ -4,24 +4,41 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/vislake/speed/pkg/authn"
 )
 
 type tenantSeam struct {
-	required bool
-	tenants  []string
-	err      error
+	tenants []string
+	err     error
 }
 
 func (s tenantSeam) RequiresMFA(context.Context, authn.AccountID) (bool, error) {
-	return s.required, s.err
+	if s.err != nil {
+		return false, s.err
+	}
+	return len(s.tenants) > 0, nil
 }
 
 func (s tenantSeam) TenantsRequiringMFA(context.Context, authn.AccountID) ([]string, error) {
 	return s.tenants, s.err
+}
+
+type tenantDescriptions struct {
+	descs map[string]authn.TenantDescription
+	errs  map[string]error
+}
+
+func (d tenantDescriptions) TenantDescriptionOf(_ context.Context, id string) (authn.TenantDescription, error) {
+	if err := d.errs[id]; err != nil {
+		return authn.TenantDescription{}, err
+	}
+	return d.descs[id], nil
 }
 
 func tenantEnrollmentRig(t *testing.T) *rig {
@@ -107,7 +124,7 @@ func nextKindOf(t *testing.T, reply map[string]any) string {
 // TestATenantRequirementMakesTheLoginRegisterAndThenProveBothFactors holds that such a login registers, re-proves the password, then records a multi-factor session.
 func TestATenantRequirementMakesTheLoginRegisterAndThenProveBothFactors(t *testing.T) {
 	r := tenantEnrollmentRig(t)
-	r.p.tenantMFA = tenantSeam{required: true}
+	r.p.tenantMFA = tenantSeam{tenants: []string{"t-acme"}}
 	var second *authn.Pass
 	r.mfa.assure = func(_ authn.Proof, s *authn.Pass) authn.MFAResult {
 		second = s
@@ -184,7 +201,7 @@ func TestATenantRequirementMakesTheLoginRegisterAndThenProveBothFactors(t *testi
 // TestAnEnrollmentWithoutATenantRequirementCompletesSingle holds that without a tenant requirement the login completes as a single factor once the registration lands.
 func TestAnEnrollmentWithoutATenantRequirementCompletesSingle(t *testing.T) {
 	r := tenantEnrollmentRig(t)
-	r.p.tenantMFA = tenantSeam{required: false}
+	r.p.tenantMFA = tenantSeam{}
 	var second *authn.Pass
 	r.mfa.assure = func(_ authn.Proof, s *authn.Pass) authn.MFAResult {
 		second = s
@@ -234,10 +251,126 @@ func TestATenantRequirementThatCannotBeReadRefusesTheLogin(t *testing.T) {
 	}
 }
 
+// answerToEnrollment answers the first factor and returns the reply that stops at
+// the enrollment step.
+func answerToEnrollment(t *testing.T, r *rig) (string, map[string]any) {
+	t.Helper()
+	start := r.send(http.MethodPost, "/api/v1/auth/flows", `{"method":"password"}`)
+	if start.Code != http.StatusOK {
+		t.Fatalf("the start answered %d: %s", start.Code, start.Body.String())
+	}
+	cookie := flowCookie(t, start)
+	rec := answerStep(t, r, cookie, seqOf(t, decode(t, start.Body.String())), "answer", `{}`)
+	if got := stateOf(t, rec); got != stateEnroll {
+		t.Fatalf("the first factor left the flow at %q, want enroll", got)
+	}
+	return cookie, rec
+}
+
+func nextStep(t *testing.T, reply map[string]any) map[string]any {
+	t.Helper()
+	next, ok := reply["next"].(map[string]any)
+	if !ok {
+		t.Fatalf("the reply carries no next step: %v", reply)
+	}
+	return next
+}
+
+// TestAnEnrollmentNamesTheOrganizationsWhoseRequirementCalledIt holds that the
+// enrollment step names an organization by its display name.
+func TestAnEnrollmentNamesTheOrganizationsWhoseRequirementCalledIt(t *testing.T) {
+	r := tenantEnrollmentRig(t)
+	r.p.tenantMFA = tenantSeam{tenants: []string{"t-acme"}}
+	r.p.tenantDescs = tenantDescriptions{descs: map[string]authn.TenantDescription{
+		"t-acme": {Name: "acme", DisplayName: "艾克米"},
+	}}
+
+	_, rec := answerToEnrollment(t, r)
+	got := nextStep(t, rec)["organizations"]
+	want := []any{map[string]any{"name": "acme", "display_name": "艾克米"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("next.organizations = %#v, want %#v", got, want)
+	}
+}
+
+// TestAnEnrollmentNamesEveryOrganizationUnderThePlatformFloorButNotTheSystemTenant
+// holds that every active tenant is named under the platform floor, without the
+// system tenant, and that a tenant with no display name carries only its name.
+func TestAnEnrollmentNamesEveryOrganizationUnderThePlatformFloorButNotTheSystemTenant(t *testing.T) {
+	r := tenantEnrollmentRig(t)
+	r.p.tenantMFA = tenantSeam{tenants: []string{"t-acme", "t-system", "t-globex"}}
+	r.p.tenantDescs = tenantDescriptions{descs: map[string]authn.TenantDescription{
+		"t-acme":   {Name: "acme", DisplayName: "艾克米"},
+		"t-system": {Name: "system", DisplayName: "平台", System: true},
+		"t-globex": {Name: "globex"},
+	}}
+
+	_, rec := answerToEnrollment(t, r)
+	got := nextStep(t, rec)["organizations"]
+	want := []any{
+		map[string]any{"name": "acme", "display_name": "艾克米"},
+		map[string]any{"name": "globex"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("next.organizations = %#v, want %#v", got, want)
+	}
+}
+
+// TestAnEnrollmentWithoutATenantDescriptionResolverNamesNoOrganization holds
+// that the login still stops at enrollment when the description seam is absent.
+func TestAnEnrollmentWithoutATenantDescriptionResolverNamesNoOrganization(t *testing.T) {
+	r := tenantEnrollmentRig(t)
+	r.p.tenantMFA = tenantSeam{tenants: []string{"t-acme"}}
+
+	_, rec := answerToEnrollment(t, r)
+	if got, present := nextStep(t, rec)["organizations"]; present {
+		t.Errorf("next.organizations = %#v, want the member omitted when no description resolver is assembled", got)
+	}
+}
+
+// TestAnEnrollmentSkipsATenantWhoseDescriptionCannotBeRead holds that one
+// unreadable description leaves that tenant out, logs a Warn and still stops at
+// enrollment.
+func TestAnEnrollmentSkipsATenantWhoseDescriptionCannotBeRead(t *testing.T) {
+	r := tenantEnrollmentRig(t)
+	var logs strings.Builder
+	r.p.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	r.p.tenantMFA = tenantSeam{tenants: []string{"t-bad", "t-acme"}}
+	r.p.tenantDescs = tenantDescriptions{
+		descs: map[string]authn.TenantDescription{
+			"t-acme": {Name: "acme", DisplayName: "艾克米"},
+		},
+		errs: map[string]error{"t-bad": errors.New("roster unavailable")},
+	}
+
+	_, rec := answerToEnrollment(t, r)
+	got := nextStep(t, rec)["organizations"]
+	want := []any{map[string]any{"name": "acme", "display_name": "艾克米"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("next.organizations = %#v, want %#v", got, want)
+	}
+	if !strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), "t-bad") {
+		t.Errorf("the description read failure logged %q, want a Warn naming the tenant", logs.String())
+	}
+}
+
+// TestAnEnrollmentNotCausedByATenantNamesNoOrganization holds that an
+// account-level or deployment-level enrollment carries no organizations.
+func TestAnEnrollmentNotCausedByATenantNamesNoOrganization(t *testing.T) {
+	r := tenantEnrollmentRig(t)
+	r.p.tenantMFA = tenantSeam{}
+	r.p.tenantDescs = tenantDescriptions{}
+
+	_, rec := answerToEnrollment(t, r)
+	if got, present := nextStep(t, rec)["organizations"]; present {
+		t.Errorf("next.organizations = %#v, want the member omitted when no tenant requires multi-factor", got)
+	}
+}
+
 // TestTheReprovedPasswordMustProveTheSameAccount holds that a proof of another account at reprove is refused, so no factor is enabled for an unproved account.
 func TestTheReprovedPasswordMustProveTheSameAccount(t *testing.T) {
 	r := tenantEnrollmentRig(t)
-	r.p.tenantMFA = tenantSeam{required: true}
+	r.p.tenantMFA = tenantSeam{tenants: []string{"t-acme"}}
 	r.allow("acct2")
 	answers := 0
 	r.p.methods["password"].(*fakeMethod).ans = func(authn.FlowState, authn.StepInput) (authn.Step, error) {

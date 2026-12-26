@@ -82,13 +82,14 @@ type record struct {
 }
 
 type mfaState struct {
-	Required     bool         `json:"required,omitempty"`
-	Offered      []factorView `json:"offered,omitempty"`
-	ChallengeRef string       `json:"challenge_ref,omitempty"`
-	Attempts     int          `json:"attempts,omitempty"`
-	Passed       *passState   `json:"passed,omitempty"`
-	Enrolled     string       `json:"enrolled,omitempty"`
-	EnrollMulti  bool         `json:"enroll_multi,omitempty"`
+	Required            bool               `json:"required,omitempty"`
+	Offered             []factorView       `json:"offered,omitempty"`
+	ChallengeRef        string             `json:"challenge_ref,omitempty"`
+	Attempts            int                `json:"attempts,omitempty"`
+	Passed              *passState         `json:"passed,omitempty"`
+	Enrolled            string             `json:"enrolled,omitempty"`
+	EnrollMulti         bool               `json:"enroll_multi,omitempty"`
+	EnrollOrganizations []organizationView `json:"enroll_organizations,omitempty"`
 }
 
 type passState struct {
