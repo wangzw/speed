@@ -2415,8 +2415,16 @@ test.describe('an impersonated session hides the organization', () => {
         })
         .click()
       await expect(impersonationBanner(page)).toHaveCount(0)
+      await expect
+        .poll(() => new URL(page.url()).pathname)
+        .toBe('/admin/impersonations')
       await expect(
-        page.getByText(copy('authUi', 'impersonation.ended'), { exact: true }),
+        page.getByText(
+          copy('authUi', 'impersonation.endedNotice.ended', {
+            subject: `${e2eTenantAdmin.displayName} (${e2eTenantAdmin.username})`,
+          }),
+          { exact: true },
+        ),
       ).toBeVisible()
     })
   })

@@ -1,8 +1,8 @@
 // @journey journey-impersonation-for-support.md
-// @covers REQ-platform-admin-001, REQ-platform-admin-003, REQ-platform-admin-021, REQ-platform-admin-022, REQ-platform-admin-023, REQ-platform-admin-024, REQ-platform-admin-027, REQ-platform-admin-029, REQ-platform-admin-078, REQ-platform-admin-081, REQ-platform-admin-082, REQ-platform-admin-084, REQ-platform-admin-109, REQ-platform-admin-110, REQ-security-014, REQ-security-015, REQ-security-047, REQ-tenancy-024, REQ-tenancy-038
+// @covers REQ-platform-admin-001, REQ-platform-admin-003, REQ-platform-admin-021, REQ-platform-admin-022, REQ-platform-admin-023, REQ-platform-admin-024, REQ-platform-admin-027, REQ-platform-admin-029, REQ-platform-admin-078, REQ-platform-admin-081, REQ-platform-admin-082, REQ-platform-admin-084, REQ-platform-admin-109, REQ-platform-admin-110, REQ-platform-admin-125, REQ-security-014, REQ-security-015, REQ-security-047, REQ-tenancy-024, REQ-tenancy-038
 import type { Locator, Page, Request } from '@playwright/test'
 
-import { e2eImpersonationFactors, platformOrganization } from '../fixtures/config'
+import { e2eImpersonationFactors } from '../fixtures/config'
 import { expect, test } from '../fixtures/demo'
 import { waitForVerificationCode } from '../fixtures/log'
 import type { E2EServer } from '../fixtures/server'
@@ -14,11 +14,8 @@ import {
 import {
   adminEntry,
   closeAccountMenu,
-  closeOrganizationMenu,
   currentOrganization,
   openAccountMenu,
-  openOrganizationMenu,
-  organizationRow,
   organizationTrigger,
 } from '../helpers/account-menu'
 import { autocompleteRoot } from '../helpers/autocomplete'
@@ -39,8 +36,6 @@ const OPERATOR = {
 const TARGET = { displayName: 'Demo Member', username: 'member' } as const
 
 const TENANT = 'acme'
-
-const OPERATOR_TENANT = platformOrganization.displayName
 
 const OPERATOR_PHONE = '+8613900139000'
 
@@ -91,6 +86,27 @@ function banner(page: Page): Locator {
     name: copy('authUi', 'impersonation.regionLabel'),
     exact: true,
   })
+}
+
+function remainingTextPattern(): RegExp {
+  const one = copyPattern('authUi', 'impersonation.remaining_one', {
+    count: '1',
+  })
+  const other = copyPattern('authUi', 'impersonation.remaining_other', {
+    count: '\\d+',
+  })
+  const under = copyPattern('authUi', 'impersonation.remainingUnderMinute', {})
+  return new RegExp([one.source, other.source, under.source].join('|'), 'u')
+}
+
+async function expectRemainingTime(notice: Locator): Promise<void> {
+  const time = notice.locator('time')
+  await expect(time).toBeVisible()
+  await expect(time).toHaveText(remainingTextPattern())
+  await expect(time).toHaveAttribute(
+    'title',
+    copyPattern('authUi', 'impersonation.expiresAt', { expiresAt: '.+' }),
+  )
 }
 
 function preferencesMatrix(page: Page): Locator {
@@ -660,13 +676,7 @@ test('impersonation-for-support: the operator acts as a member and the record an
     await expect(notice).toContainText(
       copy('authUi', 'impersonation.managementUnavailable'),
     )
-    await expect(
-      notice.getByText(
-        copyPattern('authUi', 'impersonation.expiresAt', {
-          expiresAt: '.+',
-        }),
-      ),
-    ).toBeVisible()
+    await expectRemainingTime(notice)
     await expect(
       notice.getByRole('button', {
         name: copy('authUi', 'impersonation.end'),
@@ -694,6 +704,43 @@ test('impersonation-for-support: the operator acts as a member and the record an
     await expect(currentOrganization(page)).toHaveAccessibleName(TENANT)
     await expect(organizationTrigger(page)).toHaveCount(0)
     await expect(adminCard(page)).toHaveCount(0)
+
+    const collapse = notice.getByRole('button', {
+      name: copy('authUi', 'impersonation.collapse'),
+      exact: true,
+    })
+    await expect(collapse).toHaveAttribute('aria-expanded', 'true')
+    await collapse.click()
+
+    await expect(notice).toBeVisible()
+    await expect(notice).toContainText(
+      copy('authUi', 'impersonation.actingAsShort', {
+        subject: targetLabel(),
+      }),
+    )
+    await expectRemainingTime(notice)
+    await expect(
+      notice.getByRole('button', {
+        name: copy('authUi', 'impersonation.end'),
+        exact: true,
+      }),
+    ).toBeVisible()
+    await expect(notice).not.toContainText(
+      copy('authUi', 'impersonation.tenant', { tenant: TENANT }),
+    )
+    await expect(page.getByRole('button', { name: /\bhide\b/iu })).toHaveCount(0)
+
+    const indicator = page.getByRole('button', {
+      name: copy('authUi', 'impersonation.impersonating'),
+      exact: true,
+    })
+    await expect(indicator).toHaveAttribute('aria-expanded', 'false')
+    await indicator.click()
+    await expect(indicator).toHaveAttribute('aria-expanded', 'true')
+    await expect(indicator).toBeFocused()
+    await expect(notice).toContainText(
+      copy('authUi', 'impersonation.tenant', { tenant: TENANT }),
+    )
 
     await page.goto(
       new URL('/admin/impersonations?tenant=acme', page.url()).toString(),
@@ -800,12 +847,31 @@ test('impersonation-for-support: the operator acts as a member and the record an
       .click()
 
     await expect(banner(page)).toHaveCount(0)
+    await expect.poll(() => new URL(page.url()).pathname).toBe(
+      '/admin/impersonations',
+    )
+    expect(new URL(page.url()).searchParams.get('tenant')).toBe(TENANT)
+
+    const endedNotice = page.getByRole('note')
     await expect(
-      page.getByText(copy('authUi', 'impersonation.ended'), { exact: true }),
+      endedNotice.getByText(
+        copy('authUi', 'impersonation.endedNotice.ended', {
+          subject: targetLabel(),
+        }),
+        { exact: true },
+      ),
     ).toBeVisible()
+    await endedNotice
+      .getByRole('button', {
+        name: copy('authUi', 'impersonation.endedNotice.dismiss'),
+        exact: true,
+      })
+      .click()
+    await expect(endedNotice).toHaveCount(0)
 
     await expect(
-      page.getByText(copy('authUi', 'impersonation.impersonating'), {
+      page.getByRole('button', {
+        name: copy('authUi', 'impersonation.impersonating'),
         exact: true,
       }),
     ).toHaveCount(0)
@@ -813,23 +879,6 @@ test('impersonation-for-support: the operator acts as a member and the record an
       page.getByTestId('account-entry-trigger'),
       OPERATOR.displayName,
     )
-    await openAccountMenu(page)
-    await expect(adminEntry(page)).toBeVisible()
-    await closeAccountMenu(page)
-    const trigger = organizationTrigger(page)
-    await expect(trigger).toBeVisible()
-    await expect(trigger).toHaveAccessibleName(OPERATOR_TENANT)
-    await openOrganizationMenu(page)
-    await expect(
-      organizationRow(
-        page,
-        copy('demo', 'organization.personalMarked', {
-          name: OPERATOR.displayName,
-        }),
-      ),
-    ).toBeVisible()
-    await closeOrganizationMenu(page)
-
     await expect(
       page.getByRole('heading', {
         name: copy('authUi', 'sessionEnded.title'),
@@ -839,26 +888,12 @@ test('impersonation-for-support: the operator acts as a member and the record an
   })
 
   await test.step('step 7: the impersonation record and the audit trail carry the start and the end', async () => {
-    await openAccountMenu(page)
-    await adminEntry(page).click()
-    await expect(adminNav(page)).toBeVisible()
-    await adminNav(page)
-      .getByRole('link', {
-        name: copy('adminUi', 'impersonations.title'),
-        exact: true,
-      })
-      .click()
-
+    await expect(tenantSelector(page)).toHaveText(TENANT)
     await expect(
       page.getByText(copy('adminUi', 'impersonations.current.none'), {
         exact: true,
       }),
     ).toBeVisible()
-
-    await chooseSelectOption(
-      tenantSelector(page),
-      page.getByRole('option', { name: TENANT, exact: true }),
-    )
 
     const table = page.getByRole('table')
     const rows = table.locator('tbody tr')
