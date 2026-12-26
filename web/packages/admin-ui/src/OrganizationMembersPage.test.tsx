@@ -7,7 +7,6 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { attachSession } from '@speed/auth-core'
 import { formatInstant } from '@speed/i18n'
-import { uiKitResources } from '@speed/ui-kit'
 import { OrganizationAdminProvider } from './OrganizationAdminProvider.js'
 import { organizationAdminOperations } from './organization-operations.js'
 import { organizationAdminRoutes } from './organization-routes.js'
@@ -44,6 +43,16 @@ import {
 } from '../test-utils/session.js'
 import { expectNoAxeViolations } from '../test-utils/axe.js'
 import { cellOf } from '../test-utils/table.js'
+import {
+  confirmMemberRemoval,
+  manageAriaOf,
+  manageButtonOf,
+  memberIdentityLabel,
+  openMemberPanel,
+  panelNameOf,
+  removeMemberThroughPanel,
+  uiKitZh,
+} from '../test-utils/member-panel.js'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
 
 function fill(
@@ -253,13 +262,6 @@ const FULL_TENANT_PERMISSIONS = [
   'authz.tenant.role.read',
   'authz.tenant.role.manage',
 ]
-
-const uiKitZh = uiKitResources['zh-CN'] as unknown as {
-  readonly confirmDialog: {
-    readonly title: string
-    readonly acknowledgeRequired: string
-  }
-}
 
 function attachTenantPermissions(
   tenant: readonly string[] | null,
@@ -495,29 +497,6 @@ function statusChipOf(row: HTMLElement, label: string): HTMLElement {
   return chip
 }
 
-function composedName(member: AdminMember): string {
-  return member.username === ''
-    ? member.display_name
-    : `${member.display_name} (${member.username})`
-}
-
-function panelName(member: AdminMember): string {
-  if (member.display_name !== '') {
-    return member.display_name
-  }
-  return member.username === ''
-    ? zhCN.common.accountUnavailable
-    : member.username
-}
-
-function manageAria(member: AdminMember): string {
-  return zhCN.members.manageAria.replace('{{name}}', composedName(member))
-}
-
-function manageButton(member: AdminMember): HTMLElement {
-  return screen.getByRole('button', { name: manageAria(member) })
-}
-
 async function chooseInvitationAction(
   user: ReturnType<typeof userEvent.setup>,
   email: string,
@@ -541,26 +520,15 @@ async function openPanel(
   member: AdminMember,
 ): Promise<HTMLElement> {
   await screen.findAllByText(member.display_name)
-  await user.click(manageButton(member))
-  return screen.getByRole('dialog', { name: panelName(member) })
+  return openMemberPanel(user, member)
 }
 
 async function removeThroughPanel(
   user: ReturnType<typeof userEvent.setup>,
   member: AdminMember,
 ): Promise<void> {
-  const panel = await openPanel(user, member)
-  await user.click(
-    within(panel).getByRole('button', { name: zhCN.members.remove }),
-  )
-  await user.click(
-    await screen.findByRole('checkbox', {
-      name: zhCN.common.acknowledgeIrreversible,
-    }),
-  )
-  await user.click(
-    screen.getByRole('button', { name: zhCN.members.removeConfirm }),
-  )
+  await screen.findAllByText(member.display_name)
+  await removeMemberThroughPanel(user, member)
 }
 
 beforeEach(() => {
@@ -897,7 +865,7 @@ describe('the member search and paging', () => {
 
     await waitFor(() =>
       expect(
-        screen.queryByRole('dialog', { name: panelName(ADA) }),
+        screen.queryByRole('dialog', { name: panelNameOf(ADA) }),
       ).toBeNull(),
     )
   })
@@ -1185,20 +1153,10 @@ describe('the role filter', () => {
     ).toBeGreaterThan(0)
 
     const panel = await openPanel(user, BOB)
-    await user.click(
-      within(panel).getByRole('button', { name: zhCN.members.remove }),
-    )
-    await user.click(
-      await screen.findByRole('checkbox', {
-        name: zhCN.common.acknowledgeIrreversible,
-      }),
-    )
-    await user.click(
-      screen.getByRole('button', { name: zhCN.members.removeConfirm }),
-    )
+    await confirmMemberRemoval(user, panel)
     const removedMessage = zhCN.members.removed.replace(
       '{{account}}',
-      composedName(BOB),
+      memberIdentityLabel(BOB.display_name, BOB.username),
     )
     expect(
       await screen.findByText(removedMessage),
@@ -1570,13 +1528,13 @@ describe('the member management panel', () => {
       within(activePanel).getByRole('button', {
         name: zhCN.members.panel.closeAria.replace(
           '{{name}}',
-          composedName(ADA),
+          memberIdentityLabel(ADA.display_name, ADA.username),
         ),
       }),
     )
     await waitFor(() =>
       expect(
-        screen.queryByRole('dialog', { name: panelName(ADA) }),
+        screen.queryByRole('dialog', { name: panelNameOf(ADA) }),
       ).toBeNull(),
     )
 
@@ -1710,7 +1668,10 @@ describe('the member management panel', () => {
     )
     expect(
       await screen.findByText(
-        zhCN.members.removed.replace('{{account}}', composedName(BOB)),
+        zhCN.members.removed.replace(
+          '{{account}}',
+          memberIdentityLabel(BOB.display_name, BOB.username),
+        ),
       ),
     ).toBeInTheDocument()
   })
@@ -1722,17 +1683,7 @@ describe('the member management panel', () => {
     })
     renderPage(backend)
     const panel = await openPanel(user, BOB)
-    await user.click(
-      within(panel).getByRole('button', { name: zhCN.members.remove }),
-    )
-    await user.click(
-      await screen.findByRole('checkbox', {
-        name: zhCN.common.acknowledgeIrreversible,
-      }),
-    )
-    await user.click(
-      screen.getByRole('button', { name: zhCN.members.removeConfirm }),
-    )
+    await confirmMemberRemoval(user, panel)
     expect(
       await within(panel).findByText(zhCN.members.lastAdminConflict),
     ).toBeInTheDocument()
@@ -1833,10 +1784,10 @@ describe('the member management panel', () => {
 
     await waitFor(() =>
       expect(
-        screen.queryByRole('button', { name: manageAria(BOB) }),
+        screen.queryByRole('button', { name: manageAriaOf(BOB) }),
       ).toBeNull(),
     )
-    expect(manageButton(CAROL)).toHaveFocus()
+    expect(manageButtonOf(CAROL)).toHaveFocus()
   })
 
   it('moves focus to the previous row when the panel removes the last member', async () => {
@@ -1854,10 +1805,10 @@ describe('the member management panel', () => {
 
     await waitFor(() =>
       expect(
-        screen.queryByRole('button', { name: manageAria(BOB) }),
+        screen.queryByRole('button', { name: manageAriaOf(BOB) }),
       ).toBeNull(),
     )
-    expect(manageButton(ADA)).toHaveFocus()
+    expect(manageButtonOf(ADA)).toHaveFocus()
   })
 
   it('moves focus to the member list container when the removed row was the only one', async () => {
@@ -1875,13 +1826,75 @@ describe('the member management panel', () => {
 
     await waitFor(() =>
       expect(
-        screen.queryByRole('button', { name: manageAria(BOB) }),
+        screen.queryByRole('button', { name: manageAriaOf(BOB) }),
       ).toBeNull(),
     )
     expect(document.activeElement).not.toBe(document.body)
     expect(
       screen.getByRole('group', { name: zhCN.members.title }),
     ).toHaveFocus()
+  })
+
+  it('keeps focus the user already moved when a removal panel closes', async () => {
+    const user = userEvent.setup()
+    const pending = deferred<void>()
+    const matchMedia = window.matchMedia
+    enableThemeExitDuration()
+    try {
+      let members: AdminMember[] = [ADA, BOB, CAROL]
+      const { backend } = scripted({
+        listMembers: () => Promise.resolve({ members, next_cursor: '' }),
+        removeMember: (input) => {
+          members = members.filter((row) => row.account !== input.account)
+          return pending.promise
+        },
+      })
+      renderPage(backend)
+      const panel = await openPanel(user, BOB)
+      await confirmMemberRemoval(user, panel)
+      await act(async () => {
+        pending.resolve()
+        await pending.promise
+      })
+      const search = screen.getByLabelText(zhCN.members.search.label)
+      search.focus()
+      expect(search).toHaveFocus()
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(search).toHaveFocus()
+    } finally {
+      window.matchMedia = matchMedia
+    }
+  })
+
+  it('finds the next row by account when the list shifts while the removed row remains listed', async () => {
+    const user = userEvent.setup()
+    const newMember: AdminMember = {
+      ...ADA,
+      account: 'acc-new',
+      display_name: 'Grace Hopper',
+      username: 'grace',
+    }
+    const matchMedia = window.matchMedia
+    enableThemeExitDuration()
+    try {
+      let members: AdminMember[] = [ADA, BOB, CAROL]
+      const { backend } = scripted({
+        listMembers: () => Promise.resolve({ members, next_cursor: '' }),
+        removeMember: () => {
+          members = [newMember, ADA, BOB, CAROL]
+          return Promise.resolve()
+        },
+      })
+      renderPage(backend)
+      await removeThroughPanel(user, BOB)
+      await screen.findByText(newMember.display_name)
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(manageButtonOf(CAROL)).toHaveFocus()
+    } finally {
+      window.matchMedia = matchMedia
+    }
   })
 
   it('marks only the bind control busy and the other panel controls unavailable', async () => {
@@ -2013,17 +2026,7 @@ describe('the member management panel', () => {
     renderPage(backend)
     const panel = await openPanel(user, CAROL)
 
-    await user.click(
-      within(panel).getByRole('button', { name: zhCN.members.remove }),
-    )
-    await user.click(
-      await screen.findByRole('checkbox', {
-        name: zhCN.common.acknowledgeIrreversible,
-      }),
-    )
-    await user.click(
-      screen.getByRole('button', { name: zhCN.members.removeConfirm }),
-    )
+    await confirmMemberRemoval(user, panel)
 
     const remove = within(panel).getByRole('button', {
       name: zhCN.members.remove,
@@ -2063,6 +2066,11 @@ describe('the role permission tiers', () => {
 
     expect(
       within(panel).getByText(zhCN.members.panel.rolesNoRead),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByRole('heading', {
+        name: zhCN.members.panel.rolesLabel,
+      }),
     ).toBeInTheDocument()
     expect(
       within(panel).queryByRole('combobox', {

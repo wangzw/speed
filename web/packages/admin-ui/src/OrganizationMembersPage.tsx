@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Box from '@mui/material/Box'
 import Chip from '@mui/material/Chip'
 import Typography from '@mui/material/Typography'
-import { usePermission } from '@speed/auth-core'
+import { useAuthState, usePermission } from '@speed/auth-core'
 import {
   ConfirmDialog,
   CopyButton,
@@ -23,6 +23,7 @@ import type {
   DataTableColumn,
 } from '@speed/ui-kit'
 import { AdminPageHeader } from './internal/page-header.js'
+import { useOrganizationAdminProtectedRoles } from './OrganizationAdminProvider.js'
 import { InvitationsIcon } from './internal/icons.js'
 import { PendingConfirmDialog, usePendingConfirm } from './internal/confirm.js'
 import { INVITATION_IDENTITY_MAX_WIDTH } from './internal/invitation-columns.js'
@@ -120,8 +121,11 @@ export function OrganizationMembersPage({
   const invitationLink = useAdminInvitationLink()
   const resolveErrorText = useAdminUiErrorText()
   const session = useAdminSession()
+  const auth = useAuthState()
   const canReadRoles = usePermission('tenant', 'authz.tenant.role.read')
-  const canManageMembers = usePermission('tenant', 'authn.membership.manage')
+  const protectedRoles = useOrganizationAdminProtectedRoles()
+  const callerPermissions =
+    auth.state === 'authenticated' ? auth.permissionSets.tenant : null
   // The MFA refusal cannot be cleared locally: ending the session returns the
   // host's session gate to its sign-in surface.
   const relogin = useCallback(() => {
@@ -646,11 +650,15 @@ export function OrganizationMembersPage({
     operations,
     tenant,
     capabilities: {
-      canManageMembers,
+      // The route requires authn.membership.manage, so the page offers the
+      // membership writes without checking the permission set again.
+      canManageMembers: true,
       roleTier: roleTierOf(canReadRoles, canManageRoles),
       escalationPreCheck: true,
       canSetSsoExempt: false,
     },
+    protectedRoles,
+    callerPermissions,
     showSourceColumn: true,
   }
 

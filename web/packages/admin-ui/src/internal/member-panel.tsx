@@ -1,6 +1,7 @@
 /**
- * The member management panel: summary, bindings and membership writes; the role
- * group degrades by permission and a bind is blocked on any out-of-set grant.
+ * The member management panel: summary, bindings, membership writes and the
+ * optional SSO exemption write. The role tier comes from the page's data
+ * source; the escalation pre-check runs only when the capability asks for it.
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -11,7 +12,7 @@ import MenuItem from '@mui/material/MenuItem'
 import Skeleton from '@mui/material/Skeleton'
 import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
-import { useAuthState, usePermission } from '@speed/auth-core'
+import { useAuthState } from '@speed/auth-core'
 import {
   ActionButton,
   ListSkeleton,
@@ -23,11 +24,10 @@ import {
 import type { ActionButtonUnavailableExplanation } from '@speed/ui-kit'
 import type { AdminMember } from '../operations.js'
 import type { AdminTenantBinding } from '../organization-operations.js'
-import { useOrganizationAdminOperations } from '../organization-operations.js'
-import { useOrganizationAdminProtectedRoles } from '../OrganizationAdminProvider.js'
-import { identityLabel } from './account-identity.js'
+import { accountNotice, identityLabel } from './account-identity.js'
 import { AdminAsyncSection } from './async-section.js'
 import { PendingConfirmDialog, usePendingConfirm } from './confirm.js'
+import type { MemberInvitationSource } from './member-section.js'
 import { AdminLink } from './navigation.js'
 import { adminRouteById, useAdminRouteTable } from './route-table.js'
 import { useAdminUiTranslation } from './translation.js'
@@ -37,13 +37,11 @@ import {
   WriteFeedbackRegion,
 } from './write-feedback.js'
 import { useAdminUiErrorText } from './error-text.js'
-import { useRoleEscalationCheck } from './role-escalation.js'
+import { roleEscalationFlags } from './role-escalation.js'
 import {
   focusAfterRowRemoval,
   useRowRemovalFocus,
 } from './focus-after-removal.js'
-
-type RoleTier = 'none' | 'read' | 'manage'
 
 const ROLES_ROUTE_ID = 'organization-roles'
 
@@ -63,12 +61,14 @@ type FailedWrite =
   | { readonly kind: 'suspend' }
   | { readonly kind: 'resume' }
   | { readonly kind: 'remove' }
+  | { readonly kind: 'ssoExempt' }
 
+/** The props of the shared member management panel. */
 export interface MemberPanelProps {
   /** Whether the panel is shown; the page owns the state. */
   readonly open: boolean
-  /** The current tenant every read and write names. */
-  readonly tenant: string
+  /** The page-supplied data source: operations, tenant and capabilities. */
+  readonly source: MemberInvitationSource
   /** The member whose summary, bindings and writes the panel shows. */
   readonly member: AdminMember
   /** Reports every close request; the page flips `open`. */
@@ -79,55 +79,59 @@ export interface MemberPanelProps {
   readonly onRemoved: (message: string) => void
 }
 
-function roleTierOf(
-  canRead: boolean,
-  canManage: boolean,
-): RoleTier {
-  if (!canRead) {
-    return 'none'
-  }
-  return canManage ? 'manage' : 'read'
-}
-
+/**
+ * The member management panel: summary, role bindings, membership writes and
+ * the optional SSO exemption write, rendered from the page's data source.
+ */
 export function MemberPanel({
   open,
-  tenant,
+  source,
   member,
   onClose,
   onExited,
   onRemoved,
 }: MemberPanelProps) {
   const { t } = useAdminUiTranslation()
-  const operations = useOrganizationAdminOperations()
+  const { tenant, operations, capabilities } = source
   const formatTime = useFormatInstant()
   const auth = useAuthState()
-  const canReadRoles = usePermission('tenant', 'authz.tenant.role.read')
   const selfAccount = auth.principal?.account_id
   const isSelf = selfAccount === member.account
   // The host names the role a caller may not take away from itself; the panel
   // disables it before the request instead of offering a write bound to fail.
-  const protectedRoles = useOrganizationAdminProtectedRoles()
+  const protectedRoles = source.protectedRoles ?? []
   const routes = useAdminRouteTable()
   const rolesRoute = adminRouteById(routes, ROLES_ROUTE_ID)
   const roleMenu = useInertSelectMenu()
 
   const [selectedRole, setSelectedRole] = useState('')
+  const tier = capabilities.roleTier
+  const grantsEnabled = capabilities.escalationPreCheck && tier === 'manage'
+  const roleSelected = selectedRole !== ''
+  const grants = operations.useTenantGrants(
+    grantsEnabled ? tenant : '',
+    grantsEnabled && roleSelected ? selectedRole : undefined,
+  )
+  const callerPermissions = useMemo(
+    () => new Set(source.callerPermissions ?? []),
+    [source.callerPermissions],
+  )
   const {
-    canManageRoles,
-    roleSelected,
-    grants,
     grantsPending,
     grantsFailed,
     grantPermissionUnconfirmed,
     escalationBlocked,
-  } = useRoleEscalationCheck(tenant, selectedRole)
-  const tier = roleTierOf(canReadRoles, canManageRoles)
+  } = roleEscalationFlags(
+    grantsEnabled && roleSelected,
+    grants,
+    callerPermissions,
+  )
   const bindings = operations.useTenantAccountBindings(
-    canReadRoles ? tenant : '',
-    member.account,
+    tenant,
+    tier === 'none' ? undefined : member.account,
   )
   // The role list exists only where the role control does.
-  const roles = operations.useTenantRoles(canManageRoles ? tenant : '')
+  const roles = operations.useTenantRoles(tier === 'manage' ? tenant : '')
   // A held role is not offered again; the exclusion reads only a settled
   // bindings answer.
   const boundRoles = useMemo(
@@ -221,6 +225,7 @@ export function MemberPanel({
   const unbindRole = operations.useTenantUnbindRole()
   const writeMember = operations.useWriteMember()
   const removeMember = operations.useRemoveMember()
+  const setMemberSsoExempt = operations.useSetMemberSsoExempt()
 
   const displayName =
     member.display_name === '' ? undefined : member.display_name
@@ -255,6 +260,7 @@ export function MemberPanel({
   const suspendFailure = failed?.kind === 'suspend' ? failureText : null
   const resumeFailure = failed?.kind === 'resume' ? failureText : null
   const removeFailure = failed?.kind === 'remove' ? failureText : null
+  const ssoExemptFailure = failed?.kind === 'ssoExempt' ? failureText : null
   const removeConflict =
     failed?.kind === 'remove' &&
     feedback.outcome !== null &&
@@ -410,6 +416,43 @@ export function MemberPanel({
           .finally(() => setPendingWrite(null))
       },
     })
+  }
+
+  const toggleSsoExempt = () => {
+    const exempt = !member.sso_exempt
+    const identity = {
+      name: displayName,
+      username: member.username === '' ? undefined : member.username,
+    }
+    startWrite(null)
+    setPendingWrite({ kind: 'ssoExempt' })
+    void feedback
+      .run(async () => {
+        try {
+          await setMemberSsoExempt.mutateAsync({
+            tenant,
+            account: member.account,
+            sso_exempt: exempt,
+          })
+          return accountNotice(
+            t,
+            exempt
+              ? {
+                  named: 'members.ssoExemptSaved',
+                  unnamed: 'members.ssoExemptSavedUnnamed',
+                }
+              : {
+                  named: 'members.ssoExemptCleared',
+                  unnamed: 'members.ssoExemptClearedUnnamed',
+                },
+            identity,
+          )
+        } catch (error) {
+          startWrite({ kind: 'ssoExempt' })
+          throw error
+        }
+      })
+      .finally(() => setPendingWrite(null))
   }
 
   const bindingRows = (rows: readonly AdminTenantBinding[]) =>
@@ -747,87 +790,147 @@ export function MemberPanel({
         </>
       )}
 
-      <Typography component="h3" variant="subtitle1" sx={{ mt: 3, mb: 1 }}>
-        {t('members.panel.membership')}
-      </Typography>
-      <Box
-        sx={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          columnGap: 1,
-          rowGap: 1,
-        }}
-      >
-        <ActionButton
-          type="button"
-          aria-invalid={failed?.kind === 'suspend' || failed?.kind === 'resume'}
-          aria-describedby={
-            failed?.kind === 'suspend' || failed?.kind === 'resume'
-              ? 'member-status-error'
-              : undefined
-          }
-          busy={pendingWrite?.kind === (member.active ? 'suspend' : 'resume')}
-          unavailable={
-            (isSelf && member.active) ||
-            (pendingWrite !== null &&
-              pendingWrite.kind !== (member.active ? 'suspend' : 'resume'))
-          }
-          unavailableDescribedBy={
-            isSelf && member.active ? SELF_NOTE_ID : undefined
-          }
-          onClick={() => requestActive(!member.active)}
-        >
-          {member.active
-            ? t('members.panel.suspend')
-            : t('members.panel.resume')}
-        </ActionButton>
-        <ActionButton
-          type="button"
-          tone="danger"
-          aria-invalid={failed?.kind === 'remove'}
-          aria-describedby={
-            failed?.kind === 'remove' ? 'member-remove-error' : undefined
-          }
-          busy={pendingWrite?.kind === 'remove'}
-          unavailable={
-            isSelf || (pendingWrite !== null && pendingWrite.kind !== 'remove')
-          }
-          unavailableDescribedBy={isSelf ? SELF_NOTE_ID : undefined}
-          onClick={requestRemove}
-        >
-          {t('members.remove')}
-        </ActionButton>
-      </Box>
-      {isSelf && (
-        <Typography
-          id={SELF_NOTE_ID}
-          variant="body2"
-          color="text.secondary"
-          sx={{ mt: 1 }}
-        >
-          {t('members.panel.cannotSuspendSelf')}
-        </Typography>
+      {capabilities.canManageMembers && (
+        <>
+          <Typography component="h3" variant="subtitle1" sx={{ mt: 3, mb: 1 }}>
+            {t('members.panel.membership')}
+          </Typography>
+          <Box
+            sx={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              columnGap: 1,
+              rowGap: 1,
+            }}
+          >
+            <ActionButton
+              type="button"
+              aria-invalid={
+                failed?.kind === 'suspend' || failed?.kind === 'resume'
+              }
+              aria-describedby={
+                failed?.kind === 'suspend' || failed?.kind === 'resume'
+                  ? 'member-status-error'
+                  : undefined
+              }
+              busy={
+                pendingWrite?.kind === (member.active ? 'suspend' : 'resume')
+              }
+              unavailable={
+                (isSelf && member.active) ||
+                (pendingWrite !== null &&
+                  pendingWrite.kind !== (member.active ? 'suspend' : 'resume'))
+              }
+              unavailableDescribedBy={
+                isSelf && member.active ? SELF_NOTE_ID : undefined
+              }
+              onClick={() => requestActive(!member.active)}
+            >
+              {member.active
+                ? t('members.panel.suspend')
+                : t('members.panel.resume')}
+            </ActionButton>
+            <ActionButton
+              type="button"
+              tone="danger"
+              aria-invalid={failed?.kind === 'remove'}
+              aria-describedby={
+                failed?.kind === 'remove' ? 'member-remove-error' : undefined
+              }
+              busy={pendingWrite?.kind === 'remove'}
+              unavailable={
+                isSelf ||
+                (pendingWrite !== null && pendingWrite.kind !== 'remove')
+              }
+              unavailableDescribedBy={isSelf ? SELF_NOTE_ID : undefined}
+              onClick={requestRemove}
+            >
+              {t('members.remove')}
+            </ActionButton>
+          </Box>
+          {isSelf && (
+            <Typography
+              id={SELF_NOTE_ID}
+              variant="body2"
+              color="text.secondary"
+              sx={{ mt: 1 }}
+            >
+              {t('members.panel.cannotSuspendSelf')}
+            </Typography>
+          )}
+          {(suspendFailure !== null || resumeFailure !== null) && (
+            <Typography
+              id="member-status-error"
+              variant="caption"
+              color="error"
+              sx={{ display: 'block', mt: 0.5 }}
+            >
+              {suspendFailure ?? resumeFailure}
+            </Typography>
+          )}
+          {removeFailure !== null && (
+            <Typography
+              id="member-remove-error"
+              variant="caption"
+              color="error"
+              sx={{ display: 'block', mt: 0.5 }}
+            >
+              {removeFailure}
+            </Typography>
+          )}
+        </>
       )}
-      {(suspendFailure !== null || resumeFailure !== null) && (
-        <Typography
-          id="member-status-error"
-          variant="caption"
-          color="error"
-          sx={{ display: 'block', mt: 0.5 }}
-        >
-          {suspendFailure ?? resumeFailure}
-        </Typography>
-      )}
-      {removeFailure !== null && (
-        <Typography
-          id="member-remove-error"
-          variant="caption"
-          color="error"
-          sx={{ display: 'block', mt: 0.5 }}
-        >
-          {removeFailure}
-        </Typography>
+
+      {capabilities.canSetSsoExempt && (
+        <>
+          <Typography component="h3" variant="subtitle1" sx={{ mt: 3, mb: 1 }}>
+            {t('members.panel.ssoExempt')}
+          </Typography>
+          <Box
+            sx={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              columnGap: 2,
+              rowGap: 1,
+            }}
+          >
+            <Typography variant="body2">
+              {member.sso_exempt
+                ? t('members.panel.ssoExemptOn')
+                : t('members.panel.ssoExemptOff')}
+            </Typography>
+            <ActionButton
+              type="button"
+              aria-invalid={failed?.kind === 'ssoExempt'}
+              aria-describedby={
+                failed?.kind === 'ssoExempt'
+                  ? 'member-sso-exempt-error'
+                  : undefined
+              }
+              busy={pendingWrite?.kind === 'ssoExempt'}
+              unavailable={
+                pendingWrite !== null && pendingWrite.kind !== 'ssoExempt'
+              }
+              onClick={toggleSsoExempt}
+            >
+              {member.sso_exempt
+                ? t('members.ssoExemptClear')
+                : t('members.ssoExemptSet')}
+            </ActionButton>
+          </Box>
+          {ssoExemptFailure !== null && (
+            <Typography
+              id="member-sso-exempt-error"
+              variant="caption"
+              color="error"
+              sx={{ display: 'block', mt: 0.5 }}
+            >
+              {ssoExemptFailure}
+            </Typography>
+          )}
+        </>
       )}
 
       <Box ref={regionRef} sx={{ mt: 2 }}>

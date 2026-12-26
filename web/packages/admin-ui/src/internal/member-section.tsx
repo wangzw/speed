@@ -712,7 +712,7 @@ export function MemberSection({
       {livePanelMember !== null && (
         <MemberPanel
           open={panelOpen}
-          tenant={tenant}
+          source={source}
           member={livePanelMember}
           onClose={requestPanelClose}
           onExited={panelExited}

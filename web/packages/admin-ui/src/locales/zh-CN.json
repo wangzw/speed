@@ -1685,7 +1685,10 @@
       "escalationRetry": "重试",
       "cannotSuspendSelf": "不能停用或移除自己的成员关系。请让另一位管理员操作。",
       "suspend": "停用",
-      "resume": "恢复"
+      "resume": "恢复",
+      "ssoExempt": "企业单点登录",
+      "ssoExemptOn": "已免于要求",
+      "ssoExemptOff": "须经企业单点登录"
     },
     "source": {
       "admin": "管理员添加",

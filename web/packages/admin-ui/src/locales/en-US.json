@@ -1685,7 +1685,10 @@
       "escalationRetry": "Retry",
       "cannotSuspendSelf": "You cannot suspend or remove your own membership. Ask another administrator to do it.",
       "suspend": "Suspend",
-      "resume": "Resume"
+      "resume": "Resume",
+      "ssoExempt": "Single sign-on",
+      "ssoExemptOn": "Exempt",
+      "ssoExemptOff": "Required"
     },
     "source": {
       "admin": "Added by an administrator",

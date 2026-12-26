@@ -8,7 +8,7 @@ import { useAuthState, usePermission } from '@speed/auth-core'
 import { useOrganizationAdminOperations } from '../organization-operations.js'
 
 /** What the two role-assigning surfaces need to gate their write. */
-export interface RoleEscalationCheck {
+export interface RoleEscalationCheck extends RoleEscalationFlags {
   /** Whether the caller holds the tenant role-management permission. */
   readonly canManageRoles: boolean
   /** Whether a role is selected at all. */
@@ -17,6 +17,20 @@ export interface RoleEscalationCheck {
   readonly grants: ReturnType<
     ReturnType<typeof useOrganizationAdminOperations>['useTenantGrants']
   >
+}
+
+/** The grants read shape the escalation flags read. */
+export interface RoleGrantsRead {
+  /** Whether the grants read is in flight. */
+  readonly isPending: boolean
+  /** Whether the grants read failed. */
+  readonly isError: boolean
+  /** The grants the read returned, when settled. */
+  readonly data?: readonly { readonly permission: string }[]
+}
+
+/** The four grant-check flags for one active, selected role. */
+export interface RoleEscalationFlags {
   /** The grants read is in flight. */
   readonly grantsPending: boolean
   /** The grants read failed; the surface offers a retry. */
@@ -27,10 +41,42 @@ export interface RoleEscalationCheck {
   readonly escalationBlocked: boolean
 }
 
-  /**
-   * The escalation pre-check for `selectedRole` in `tenant`; the grants read
-   * stays disabled while the caller cannot manage roles or no role is selected.
-   */
+/**
+ * The escalation pre-check flags for a role selected in the current session.
+ * When `active` is false, all four flags are false: the grants read stays off.
+ * A grant without a permission code cannot be confirmed, and any grant outside
+ * the caller's set blocks the bind.
+ */
+export function roleEscalationFlags(
+  active: boolean,
+  grants: RoleGrantsRead,
+  callerPermissions: ReadonlySet<string>,
+): RoleEscalationFlags {
+  // `isPending` alone is the loading signal: an errored query also has
+  // `data === undefined`, so testing the data would keep the surface checking.
+  const grantsPending = active && grants.isPending
+  const grantsFailed = active && !grantsPending && grants.isError
+  const checked = active && !grantsPending && !grantsFailed
+  const grantPermissionUnconfirmed =
+    checked && (grants.data ?? []).some((grant) => grant.permission === '')
+  const escalationBlocked =
+    checked &&
+    (grants.data ?? []).some(
+      (grant) =>
+        grant.permission === '' || !callerPermissions.has(grant.permission),
+    )
+  return {
+    grantsPending,
+    grantsFailed,
+    grantPermissionUnconfirmed,
+    escalationBlocked,
+  }
+}
+
+/**
+ * The escalation pre-check for `selectedRole` in `tenant`; the grants read
+ * stays disabled while the caller cannot manage roles or no role is selected.
+ */
 export function useRoleEscalationCheck(
   tenant: string,
   selectedRole: string,
@@ -51,33 +97,15 @@ export function useRoleEscalationCheck(
     canManageRoles ? tenant : '',
     canManageRoles && roleSelected ? selectedRole : undefined,
   )
-  // `isPending` alone is the loading signal: an errored query also has
-  // `data === undefined`, so testing the data would keep the surface checking.
-  const grantsPending = canManageRoles && roleSelected && grants.isPending
-  const grantsFailed =
-    canManageRoles && roleSelected && !grantsPending && grants.isError
-  const grantPermissionUnconfirmed =
-    canManageRoles &&
-    roleSelected &&
-    !grantsPending &&
-    !grantsFailed &&
-    (grants.data ?? []).some((grant) => grant.permission === '')
-  const escalationBlocked =
-    canManageRoles &&
-    roleSelected &&
-    !grantsPending &&
-    !grantsFailed &&
-    (grants.data ?? []).some(
-      (grant) =>
-        grant.permission === '' || !callerPermissions.has(grant.permission),
-    )
+  const flags = roleEscalationFlags(
+    canManageRoles && roleSelected,
+    grants,
+    callerPermissions,
+  )
   return {
     canManageRoles,
     roleSelected,
     grants,
-    grantsPending,
-    grantsFailed,
-    grantPermissionUnconfirmed,
-    escalationBlocked,
+    ...flags,
   }
 }
