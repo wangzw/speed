@@ -783,13 +783,23 @@ export function AccountsPage({
     })
   }
 
-  function removeOne(identifier: string): Promise<void> {
-    setRemovingIdentifier(identifier)
+  function removeOne(
+    identifierId: string,
+    identifierValue: string,
+  ): Promise<void> {
+    setRemovingIdentifier(identifierId)
     return detailIdentifierRemoveWrite.run(async () => {
       try {
-        await removeIdentifier.mutateAsync({ id: selectedId, identifier })
+        await removeIdentifier.mutateAsync({
+          id: selectedId,
+          identifier: identifierId,
+        })
       } catch (error) {
-        if (gate.intercept(error, () => void removeOne(identifier))) {
+        if (
+          gate.intercept(error, () =>
+            void removeOne(identifierId, identifierValue),
+          )
+        ) {
           return null
         }
         throw error
@@ -801,7 +811,7 @@ export function AccountsPage({
           unnamed: 'accounts.identifierRemovedUnnamed',
         },
         selectedIdentity,
-        { loginIdentifier: identifier },
+        { loginIdentifier: identifierValue },
       )
     })
   }
@@ -1426,7 +1436,9 @@ export function AccountsPage({
               attributeFields={attributeFields}
               onStatusWritten={rememberStatusRow}
               onResetMFA={() => void resetAllFactors()}
-              onRemoveIdentifier={(identifier) => void removeOne(identifier)}
+              onRemoveIdentifier={(identifierId, identifierValue) =>
+                void removeOne(identifierId, identifierValue)
+              }
               removingIdentifier={removingIdentifier}
             />
 
@@ -2113,7 +2125,10 @@ function AccountDetailWrites({
   readonly attributeFields?: readonly AccountsPageAttributeField[]
   readonly onStatusWritten: (written: AdminAccount) => void
   readonly onResetMFA: () => void
-  readonly onRemoveIdentifier: (identifier: string) => void
+  readonly onRemoveIdentifier: (
+    identifierId: string,
+    identifierValue: string,
+  ) => void
   readonly removingIdentifier: string | null
 }) {
   const { t, i18n } = useAdminUiTranslation()
@@ -2263,19 +2278,21 @@ function AccountDetailWrites({
   }, [identifiers])
 
   function requestIdentifierRemove(
-    identifier: string,
+    identifier: AdminAccount['identifiers'][number],
     button: HTMLElement | null,
   ): void {
     identifierRemoveFocus.current = {
-      value: identifier,
+      value: identifier.value,
       order: identifiers.map((item) => item.value),
       row: button?.closest('li') ?? null,
     }
     confirm.ask({
       title: t('accounts.removeIdentifier.confirmTitle'),
-      message: t('accounts.removeIdentifier.confirmMessage', { identifier }),
+      message: t('accounts.removeIdentifier.confirmMessage', {
+        identifier: identifier.value,
+      }),
       confirmLabel: t('accounts.removeIdentifier.confirmLabel'),
-      run: () => onRemoveIdentifier(identifier),
+      run: () => onRemoveIdentifier(identifier.id, identifier.value),
     })
   }
 
@@ -2772,15 +2789,15 @@ function AccountDetailWrites({
                           })}
                           busy={
                             feedback.removeIdentifier.pending &&
-                            removingIdentifier === identifier.value
+                            removingIdentifier === identifier.id
                           }
                           unavailable={
                             feedback.removeIdentifier.pending &&
-                            removingIdentifier !== identifier.value
+                            removingIdentifier !== identifier.id
                           }
                           onClick={(event) =>
                             requestIdentifierRemove(
-                              identifier.value,
+                              identifier,
                               event.currentTarget,
                             )
                           }
