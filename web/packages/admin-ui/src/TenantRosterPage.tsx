@@ -1,39 +1,44 @@
 /**
- * TenantRosterPage lists the platform roster and enables or disables a
- * tenant. A deleted tenant is a tombstone and carries no write control; the
- * tenant name is the row's identity, never an internal identifier.
+ * TenantRosterPage lists the platform roster, enables or disables a tenant and
+ * opens each row's lifecycle menu. Write results land in one page-level region;
+ * a tombstone row is subdued and carries no write control; the tenant name is
+ * the row's identity, never an internal identifier.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Box from '@mui/material/Box'
+import Button from '@mui/material/Button'
+import Chip from '@mui/material/Chip'
 import Skeleton from '@mui/material/Skeleton'
-import Switch from '@mui/material/Switch'
 import Typography from '@mui/material/Typography'
+import { isPlainPrimaryClick } from '@speed/layout-kit'
 import {
   DataTable,
   ListSkeleton,
   PRIMARY_COLUMN_MAX_WIDTH,
+  RefreshButton,
   SectionCard,
+  pageRefreshRead,
   primaryColumnMaxWidthSx,
-  useActivationGuard,
+  touchTargetSx,
+  useFormatInstant,
+  usePageRefresh,
   useWriteFeedback,
 } from '@speed/ui-kit'
 import type { DataTableColumn } from '@speed/ui-kit'
 import { AdminAsyncSection } from './internal/async-section.js'
+import { identityLabel } from './internal/account-identity.js'
 import { useAdminUiErrorText } from './internal/error-text.js'
-import { AdminLink } from './internal/navigation.js'
-import { RefreshButton } from '@speed/ui-kit'
+import { FailureMarkIcon } from './internal/icons.js'
+import { AdminLink, useAdminNavigate } from './internal/navigation.js'
+import { StatusTag } from './internal/status-tag.js'
+import { TenantLifecycleMenu } from './internal/tenant-lifecycle.js'
+import { TenantStatusControl } from './internal/tenant-status-control.js'
 import { useAdminUiTranslation } from './internal/translation.js'
 import {
-  pageRefreshRead,
-  usePageRefresh,
-} from '@speed/ui-kit'
-import {
-  failureTextOf,
   useFailureScroll,
   WriteFeedbackRegion,
 } from './internal/write-feedback.js'
-import { TenantLifecycleActions } from './internal/tenant-lifecycle.js'
 import { removedControlHeldFocus } from './internal/section-heading-focus.js'
 import { useAdminOperations } from './operations.js'
 import type { AdminTenant } from './operations.js'
@@ -41,6 +46,12 @@ import { AdminPageHeader } from './internal/page-header.js'
 import { displayNameOf } from './TenantProfileFields.js'
 
 const KNOWN_STATUSES = new Set<string>(['active', 'disabled', 'deleted'])
+
+const PAGE_FEEDBACK_ID = 'tenants-write-feedback'
+
+const LIFECYCLE_FAILURE_CODE = 'tenantLifecycle.failure'
+
+const TOUCH_TARGET_MIN_PX = touchTargetSx['@media (pointer: coarse)'].minHeight
 
 function statusLabel(
   status: string,
@@ -60,106 +71,17 @@ function disabledByLabel(
     : t('tenants.disabledBy.operator')
 }
 
-// The toggle saves on change and stays focusable while its write is in flight:
-// a natively disabled control would drop the focus the activation gave it.
-function TenantRowActions({
-  tenant,
-  refreshGeneration,
-  onWritePendingChange,
-}: {
-  readonly tenant: AdminTenant
-  /** The page's refresh counter; a change resets this row's scope. */
-  readonly refreshGeneration: number
-  readonly onWritePendingChange: (name: string, pending: boolean) => void
-}) {
-  const { t } = useAdminUiTranslation()
-  const operations = useAdminOperations()
-  const setStatus = operations.useSetTenantStatus()
-  const feedback = useWriteFeedback()
-  const regionRef = useFailureScroll(feedback.outcome)
-  const [failed, setFailed] = useState(false)
-  const resolveErrorText = useAdminUiErrorText()
-  const failureText = failureTextOf(feedback.outcome, resolveErrorText)
-  const statusErrorId = `tenant-status-error-${encodeURIComponent(tenant.name)}`
-
-  const generationRef = useRef(refreshGeneration)
-  useEffect(() => {
-    if (generationRef.current === refreshGeneration) {
-      return
-    }
-    generationRef.current = refreshGeneration
-    feedback.reset()
-    setFailed(false)
-  }, [refreshGeneration, feedback.reset])
-
-  useEffect(() => {
-    onWritePendingChange(tenant.name, feedback.pending)
-    return () => onWritePendingChange(tenant.name, false)
-  }, [feedback.pending, onWritePendingChange, tenant.name])
-
-  const disabled = tenant.status === 'disabled'
-
-  const toggleStatus = useActivationGuard(
-    () => {
-      setFailed(false)
-      void feedback.run(async () => {
-        try {
-          await setStatus.mutateAsync({
-            name: tenant.name,
-            status: disabled ? 'active' : 'disabled',
-          })
-          return t(
-            disabled ? 'tenants.enabledToast' : 'tenants.disabledToast',
-            { name: tenant.name },
-          )
-        } catch (error) {
-          setFailed(true)
-          throw error
-        }
-      })
-    },
-    { busy: feedback.pending },
-  )
-
-  return (
-    <Box
-      sx={{
-        display: 'flex',
-        flexWrap: 'wrap',
-        alignItems: 'flex-start',
-        columnGap: 2,
-        rowGap: 1,
-      }}
-    >
-      <Switch
-        checked={!disabled}
-        slotProps={{
-          input: {
-            'aria-label': disabled
-              ? t('tenants.enableAria', { name: tenant.name })
-              : t('tenants.disableAria', { name: tenant.name }),
-            'aria-invalid': failed,
-            'aria-describedby': failed ? statusErrorId : undefined,
-            'aria-busy': feedback.pending ? 'true' : undefined,
-            'aria-disabled': feedback.pending ? 'true' : undefined,
-          },
-        }}
-        onChange={toggleStatus}
-      />
-      {failed && failureText !== null && (
-        <Typography
-          id={statusErrorId}
-          variant="caption"
-          color="error"
-          sx={{ flexBasis: '100%' }}
-        >
-          {failureText}
-        </Typography>
-      )}
-      <Box ref={regionRef} sx={{ flexBasis: '100%' }}>
-        <WriteFeedbackRegion outcome={feedback.outcome} />
-      </Box>
-    </Box>
+function kindLabel(
+  tenant: AdminTenant,
+  t: (key: string) => string,
+): string {
+  if (tenant.system) {
+    return t('common.tenantKind.platform')
+  }
+  return t(
+    tenant.kind === 'personal'
+      ? 'common.tenantKind.personal'
+      : 'common.tenantKind.business',
   )
 }
 
@@ -179,7 +101,8 @@ export interface TenantRosterPageProps {
 }
 
 /**
- * TenantRosterPage lists the platform roster and enables or disables a tenant.
+ * TenantRosterPage lists the platform roster, enables or disables a tenant and
+ * opens each row's lifecycle menu.
  */
 export function TenantRosterPage({
   basePath,
@@ -187,7 +110,12 @@ export function TenantRosterPage({
 }: TenantRosterPageProps) {
   const { t } = useAdminUiTranslation()
   const operations = useAdminOperations()
+  const formatTime = useFormatInstant()
+  const navigate = useAdminNavigate()
+  const resolveErrorText = useAdminUiErrorText()
   const tenants = operations.useTenants()
+  const rows = tenants.data
+
   const [pendingRowWrites, setPendingRowWrites] = useState<ReadonlySet<string>>(
     () => new Set<string>(),
   )
@@ -209,32 +137,105 @@ export function TenantRosterPage({
     [],
   )
 
-  const lifecycleFeedback = useWriteFeedback()
+  const [pendingTransfers, setPendingTransfers] = useState<ReadonlySet<string>>(
+    () => new Set<string>(),
+  )
+  const reportPendingTransfer = useCallback(
+    (name: string, pending: boolean) => {
+      setPendingTransfers((current) => {
+        if (current.has(name) === pending) {
+          return current
+        }
+        const next = new Set(current)
+        if (pending) {
+          next.add(name)
+        } else {
+          next.delete(name)
+        }
+        return next
+      })
+    },
+    [],
+  )
+
+  const feedback = useWriteFeedback()
+  const feedbackSucceed = feedback.succeed
+  const feedbackFail = feedback.fail
+  const feedbackReset = feedback.reset
+  const [statusFailedRow, setStatusFailedRow] = useState<string | null>(null)
+  const [lifecycleFailedRow, setLifecycleFailedRow] = useState<string | null>(
+    null,
+  )
+  const [lifecycleFailure, setLifecycleFailure] = useState<string | null>(
+    null,
+  )
+  const regionRef = useFailureScroll(feedback.outcome)
+
+  const clearRowMarks = useCallback(() => {
+    setStatusFailedRow(null)
+    setLifecycleFailedRow(null)
+    setLifecycleFailure(null)
+  }, [])
+  const handleWriteStart = useCallback(() => {
+    feedbackReset()
+    clearRowMarks()
+  }, [feedbackReset, clearRowMarks])
+  const handleSuccess = useCallback(
+    (message: string) => {
+      clearRowMarks()
+      feedbackSucceed(message)
+    },
+    [clearRowMarks, feedbackSucceed],
+  )
+  const handleStatusFailure = useCallback(
+    (name: string, error: unknown) => {
+      setStatusFailedRow(name)
+      setLifecycleFailedRow(null)
+      setLifecycleFailure(null)
+      feedbackFail(error)
+    },
+    [feedbackFail],
+  )
+  const handleLifecycleFailure = useCallback(
+    (name: string, message: string) => {
+      setLifecycleFailedRow(name)
+      setStatusFailedRow(null)
+      setLifecycleFailure(message)
+      feedbackFail({ code: LIFECYCLE_FAILURE_CODE })
+    },
+    [feedbackFail],
+  )
+
   const rosterListRef = useRef<HTMLDivElement | null>(null)
   const deletionFocus = useRef<{
     readonly name: string
     readonly index: number
   } | null>(null)
-  const recordDeletion = useCallback((name: string) => {
-    const list = rosterListRef.current
-    if (list === null) {
-      return
-    }
-    const controls = Array.from(
-      list.querySelectorAll<HTMLElement>('[data-tenant-delete]'),
-    )
-    const index = controls.findIndex(
-      (control) => control.dataset.tenantDelete === name,
-    )
-    if (index >= 0) {
-      deletionFocus.current = { name, index }
-    }
-  }, [])
+  const recordDeletion = useCallback(
+    (name: string) => {
+      const list = rosterListRef.current
+      if (list === null) {
+        return
+      }
+      const label = t('tenants.actionsAria', { name })
+      const triggers = Array.from(
+        list.querySelectorAll<HTMLElement>('button[aria-haspopup="menu"]'),
+      )
+      const index = triggers.findIndex(
+        (trigger) => trigger.getAttribute('aria-label') === label,
+      )
+      if (index >= 0) {
+        deletionFocus.current = { name, index }
+      }
+    },
+    [t],
+  )
   const [refreshGeneration, setRefreshGeneration] = useState(0)
   const pageRefresh = usePageRefresh(
     [pageRefreshRead('tenants', tenants)],
     () => {
-      lifecycleFeedback.reset()
+      feedbackReset()
+      clearRowMarks()
       setRefreshGeneration((generation) => generation + 1)
     },
   )
@@ -250,10 +251,19 @@ export function TenantRosterPage({
       contentMaxWidth: PRIMARY_COLUMN_MAX_WIDTH,
       cell: (tenant) => {
         const name = displayNameOf(tenant.display_name, tenant.name)
+        const deleted = tenant.status === 'deleted'
         return basePath === undefined ? (
-          <Typography variant="body2">{name}</Typography>
+          <Typography
+            variant="body2"
+            sx={deleted ? { color: 'text.secondary' } : undefined}
+          >
+            {name}
+          </Typography>
         ) : (
-          <AdminLink href={`${basePath}/${encodeURIComponent(tenant.name)}`}>
+          <AdminLink
+            href={`${basePath}/${encodeURIComponent(tenant.name)}`}
+            sx={deleted ? { color: 'text.secondary' } : undefined}
+          >
             {name}
           </AdminLink>
         )
@@ -262,12 +272,17 @@ export function TenantRosterPage({
     {
       id: 'name',
       header: t('tenants.column.name'),
+      priority: 'medium',
       cellWrap: 'nowrap',
       cell: (tenant) => (
         <Typography
           variant="body2"
           noWrap
-          sx={{ ...primaryColumnMaxWidthSx, fontWeight: 500 }}
+          sx={{
+            ...primaryColumnMaxWidthSx,
+            fontWeight: 500,
+            ...(tenant.status === 'deleted' ? { color: 'text.secondary' } : {}),
+          }}
           title={tenant.name}
         >
           {tenant.name}
@@ -275,54 +290,187 @@ export function TenantRosterPage({
       ),
     },
     {
-      id: 'status',
-      header: t('tenants.column.status'),
+      id: 'kind',
+      header: t('tenants.column.kind'),
       priority: 'medium',
       cellWrap: 'nowrap',
       cell: (tenant) => (
-        <Box>
-          <Typography variant="body2" color="text.secondary">
-            {statusLabel(tenant.status, t)}
-          </Typography>
-          {tenant.status === 'disabled' && (
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              sx={{ display: 'block' }}
-            >
-              {disabledByLabel(tenant.disabled_by, t)}
-            </Typography>
-          )}
-        </Box>
+        <Typography
+          variant="body2"
+          sx={
+            tenant.status === 'deleted'
+              ? { color: 'text.secondary' }
+              : undefined
+          }
+        >
+          {kindLabel(tenant, t)}
+        </Typography>
       ),
     },
-    ...(extraColumns ?? []),
+    {
+      id: 'owner',
+      header: t('tenants.column.owner'),
+      priority: 'medium',
+      cellWrap: 'nowrap',
+      cell: (tenant) => {
+        const owner =
+          identityLabel(tenant.owner_display_name, tenant.owner_username) ??
+          t('common.emptyValue')
+        return (
+          <Typography
+            variant="body2"
+            noWrap
+            sx={
+              tenant.status === 'deleted'
+                ? { color: 'text.secondary' }
+                : undefined
+            }
+            title={owner}
+          >
+            {owner}
+          </Typography>
+        )
+      },
+    },
+    {
+      id: 'status',
+      header: t('tenants.column.status'),
+      cell: (tenant) => {
+        const deleted = tenant.status === 'deleted'
+        const failed = statusFailedRow === tenant.name
+        const pendingTransfer = pendingTransfers.has(tenant.name)
+        const deletedAt =
+          deleted &&
+          tenant.deleted_at !== undefined &&
+          tenant.deleted_at !== ''
+            ? t('tenants.deletedAt', {
+                time: formatTime(tenant.deleted_at),
+              })
+            : undefined
+        const pendingTag = (
+          <Chip
+            size="small"
+            variant="outlined"
+            color="info"
+            label={t('tenants.pendingTransfer')}
+          />
+        )
+        return (
+          <Box
+            sx={[
+              touchTargetSx,
+              {
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'center',
+                minHeight: TOUCH_TARGET_MIN_PX,
+              },
+            ]}
+          >
+            {deleted ? (
+              <StatusTag
+                label={statusLabel(tenant.status, t)}
+                tone="error"
+                icon={<FailureMarkIcon size={14} />}
+                note={deletedAt}
+              />
+            ) : (
+              <Box
+                sx={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  columnGap: 1,
+                  rowGap: 0.5,
+                }}
+              >
+                <Typography variant="body2" color="text.secondary">
+                  {statusLabel(tenant.status, t)}
+                </Typography>
+                <TenantStatusControl
+                  tenant={tenant}
+                  onSuccess={handleSuccess}
+                  onFailure={(error) =>
+                    handleStatusFailure(tenant.name, error)
+                  }
+                  onWriteStart={handleWriteStart}
+                  failureId={PAGE_FEEDBACK_ID}
+                  refreshGeneration={refreshGeneration}
+                  onWritePendingChange={reportRowWritePending}
+                  invalid={failed}
+                />
+                {pendingTransfer &&
+                  (basePath === undefined ? (
+                    pendingTag
+                  ) : (
+                    <AdminLink
+                      href={`${basePath}/${encodeURIComponent(tenant.name)}`}
+                      sx={{ textDecoration: 'none' }}
+                    >
+                      {pendingTag}
+                    </AdminLink>
+                  ))}
+              </Box>
+            )}
+            {tenant.status === 'disabled' && (
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                sx={{ display: 'block' }}
+              >
+                {disabledByLabel(tenant.disabled_by, t)}
+              </Typography>
+            )}
+            {failed && (
+              <Typography
+                variant="caption"
+                color="error"
+                sx={{ display: 'block' }}
+              >
+                {t('tenants.status.rowFailed')}
+              </Typography>
+            )}
+          </Box>
+        )
+      },
+    },
+    ...(extraColumns ?? []).map((column) => ({
+      ...column,
+      cell: (tenant: AdminTenant, index: number) =>
+        tenant.status === 'deleted' ? (
+          <Box sx={{ color: 'text.secondary' }}>
+            {column.cell(tenant, index)}
+          </Box>
+        ) : (
+          column.cell(tenant, index)
+        ),
+    })),
     {
       id: 'actions',
       align: 'right',
       header: t('tenants.column.actions'),
-      // A tombstone cannot change state, so the row's write scope is not mounted.
-      cell: (tenant) =>
-        tenant.status === 'deleted' ? null : (
-          <Box sx={{ display: 'flex', flexDirection: 'column', rowGap: 1 }}>
-            <TenantRowActions
-              tenant={tenant}
-              refreshGeneration={refreshGeneration}
-              onWritePendingChange={reportRowWritePending}
-            />
-            <TenantLifecycleActions
-              tenant={tenant}
-              onSuccess={lifecycleFeedback.succeed}
-              onDeleted={recordDeletion}
-            />
-          </Box>
-        ),
+      cell: (tenant) => {
+        const failed = lifecycleFailedRow === tenant.name
+        return (
+          <TenantLifecycleMenu
+            tenant={tenant}
+            invalid={failed}
+            describedBy={failed ? PAGE_FEEDBACK_ID : undefined}
+            onSuccess={handleSuccess}
+            onFailure={(message) =>
+              handleLifecycleFailure(tenant.name, message)
+            }
+            onWriteStart={handleWriteStart}
+            onDeleted={recordDeletion}
+            onPendingChange={reportPendingTransfer}
+          />
+        )
+      },
     },
   ]
 
-  const rows = tenants.data
-  // A landed deletion removes the delete control that started the write: the
-  // next row's control takes focus, else the previous row's, else the list.
+  // A landed deletion removes the row's menu trigger that started the write:
+  // the next row's trigger takes focus, else the previous row's, else the list.
   useEffect(() => {
     const removed = deletionFocus.current
     if (removed === null) {
@@ -340,25 +488,45 @@ export function TenantRosterPage({
     if (list === null) {
       return
     }
-    const controls = Array.from(
-      list.querySelectorAll<HTMLElement>('[data-tenant-delete]'),
+    const triggers = Array.from(
+      list.querySelectorAll<HTMLElement>('button[aria-haspopup="menu"]'),
     )
-    if (controls.some((control) => control.dataset.tenantDelete === removed.name)) {
+    const removedLabel = t('tenants.actionsAria', { name: removed.name })
+    if (
+      triggers.some(
+        (trigger) => trigger.getAttribute('aria-label') === removedLabel,
+      )
+    ) {
       return
     }
     deletionFocus.current = null
     if (!removedControlHeldFocus()) {
       return
     }
-    const target = controls[removed.index] ?? controls[removed.index - 1]
+    const target = triggers[removed.index] ?? triggers[removed.index - 1]
     if (target !== undefined) {
       target.focus()
       return
     }
     list.focus()
-  }, [rows, tenants.error])
+  }, [rows, tenants.error, t])
   // isPending covers the first fetch and one parked offline; both keep loading.
   const pending = tenants.isPending && rows === undefined
+
+  const outcome = feedback.outcome
+  let codeTexts: Readonly<Record<string, string>> | undefined
+  if (outcome?.kind === 'failure') {
+    if (outcome.code === LIFECYCLE_FAILURE_CODE && lifecycleFailure !== null) {
+      codeTexts = { [LIFECYCLE_FAILURE_CODE]: lifecycleFailure }
+    } else if (statusFailedRow !== null) {
+      codeTexts = {
+        [outcome.code]: t('tenants.status.failed', {
+          name: statusFailedRow,
+          reason: resolveErrorText(outcome.code, outcome.retryAfterSeconds),
+        }),
+      }
+    }
+  }
 
   return (
     <Box>
@@ -379,9 +547,25 @@ export function TenantRosterPage({
             }}
           >
             {basePath === undefined ? null : (
-              <AdminLink href={`${basePath}/new`}>
+              <Button
+                component="a"
+                href={`${basePath}/new`}
+                variant="contained"
+                size="small"
+                onClick={
+                  navigate === undefined
+                    ? undefined
+                    : (event) => {
+                        if (!isPlainPrimaryClick(event)) {
+                          return
+                        }
+                        event.preventDefault()
+                        navigate(`${basePath}/new`)
+                      }
+                }
+              >
                 {t('tenants.register')}
-              </AdminLink>
+              </Button>
             )}
             <RefreshButton
               busy={pageRefresh.busy}
@@ -394,8 +578,9 @@ export function TenantRosterPage({
         sx={{ mb: 2 }}
       />
 
-      {/* A delete removes the row, so the lifecycle result cannot live in it. */}
-      <WriteFeedbackRegion outcome={lifecycleFeedback.outcome} />
+      <Box id={PAGE_FEEDBACK_ID} ref={regionRef}>
+        <WriteFeedbackRegion outcome={outcome} codeTexts={codeTexts} />
+      </Box>
 
       <SectionCard flushContent>
         <Box

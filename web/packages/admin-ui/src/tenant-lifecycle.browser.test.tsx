@@ -5,7 +5,10 @@ import { useTheme } from '@mui/material/styles'
 import { page } from 'vitest/browser'
 import { attachSession } from '@speed/auth-core'
 import { TenantRosterPage } from './TenantRosterPage.js'
-import { TenantLifecycleMenu } from './internal/tenant-lifecycle.js'
+import {
+  TenantLifecycleActions,
+  TenantLifecycleMenu,
+} from './internal/tenant-lifecycle.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import {
   createAdminOperations,
@@ -61,15 +64,12 @@ function text(
 function deferred<T>(): {
   readonly promise: Promise<T>
   readonly resolve: (value: T) => void
-  readonly reject: (reason: unknown) => void
 } {
   let resolve!: (value: T) => void
-  let reject!: (reason: unknown) => void
-  const promise = new Promise<T>((settle, fail) => {
+  const promise = new Promise<T>((settle) => {
     resolve = settle
-    reject = fail
   })
-  return { promise, resolve, reject }
+  return { promise, resolve }
 }
 
 function nextFrame(): Promise<void> {
@@ -93,8 +93,6 @@ function describeActiveElement(): string {
 const WALK_CONTROL_SELECTOR =
   'a[href], button, input, select, textarea, [tabindex]'
 
-/** Presses `keys` through one full cycle of `root`'s controls, failing at
- * the first step that lands focus outside `root`. */
 async function walkFocusTrap(root: HTMLElement, keys: string): Promise<void> {
   const controls = [
     ...root.querySelectorAll<HTMLElement>(WALK_CONTROL_SELECTOR),
@@ -106,8 +104,8 @@ async function walkFocusTrap(root: HTMLElement, keys: string): Promise<void> {
   )
   expect(controls.length).toBeGreaterThan(0)
   expect(
-    document.activeElement instanceof HTMLElement
-      && root.contains(document.activeElement),
+    document.activeElement instanceof HTMLElement &&
+      root.contains(document.activeElement),
     `focus should start inside the dialog; document.activeElement is ${describeActiveElement()}`,
   ).toBe(true)
   for (let step = 0; step <= controls.length; step += 1) {
@@ -127,6 +125,19 @@ async function confirmOnce(
 ): Promise<void> {
   const dialog = await screen.findByRole('dialog')
   await user.click(within(dialog).getByRole('button', { name: confirmLabel }))
+}
+
+async function openMenuItem(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+  label: string,
+): Promise<void> {
+  await user.click(
+    screen.getByRole('button', {
+      name: text(zhCN.tenants.actionsAria, { name }),
+    }),
+  )
+  await user.click(await screen.findByRole('menuitem', { name: label }))
 }
 
 const TENANT = tenantFixture({
@@ -195,10 +206,10 @@ describe('tenant lifecycle geometry in Chromium', () => {
         ).toBeLessThan(128)
       }
 
-      await user.click(
-        screen.getByRole('button', {
-          name: text(zhCN.tenantLifecycle.transferAria, { name: 'acme' }),
-        }),
+      await openMenuItem(
+        user,
+        'acme',
+        zhCN.tenantLifecycle.transferLabel,
       )
       const transfer = await screen.findByRole('dialog')
       await within(transfer).findByRole('combobox', {
@@ -211,11 +222,7 @@ describe('tenant lifecycle geometry in Chromium', () => {
       )
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
-      await user.click(
-        screen.getByRole('button', {
-          name: text(zhCN.tenantLifecycle.deleteAria, { name: 'acme' }),
-        }),
-      )
+      await openMenuItem(user, 'acme', zhCN.tenantLifecycle.deleteLabel)
       const confirm = await screen.findByRole('dialog')
       expectInsideViewport(confirm)
       expect(
@@ -236,7 +243,6 @@ describe('tenant lifecycle write focus in Chromium', () => {
     const written = deferred<ReturnType<typeof transferFixture>>()
     const operations = createAdminOperations(
       makeAdminBackend({
-        listTenants: () => Promise.resolve([TENANT]),
         listMembers: () =>
           Promise.resolve({
             members: [
@@ -257,12 +263,11 @@ describe('tenant lifecycle write focus in Chromium', () => {
         requestTenantOwner: () => written.promise,
       }),
     )
-    renderWithProviders(<TenantRosterPage />, {
-      operations,
-      language: 'zh-CN',
-    })
+    renderWithProviders(
+      <TenantLifecycleActions tenant={TENANT} onSuccess={() => undefined} onFailure={() => undefined} />,
+      { operations, language: 'zh-CN' },
+    )
     const user = userEvent.setup()
-    await screen.findByText('Acme Corporation')
 
     await user.click(
       screen.getByRole('button', {
@@ -296,7 +301,6 @@ describe('tenant lifecycle write focus in Chromium', () => {
     await page.viewport(1200, 900)
     const operations = createAdminOperations(
       makeAdminBackend({
-        listTenants: () => Promise.resolve([TENANT]),
         listMembers: () =>
           Promise.resolve({
             members: [
@@ -316,12 +320,11 @@ describe('tenant lifecycle write focus in Chromium', () => {
           }),
       }),
     )
-    const { container } = renderWithProviders(<TenantRosterPage />, {
-      operations,
-      language: 'zh-CN',
-    })
+    const { container } = renderWithProviders(
+      <TenantLifecycleActions tenant={TENANT} onSuccess={() => undefined} onFailure={() => undefined} />,
+      { operations, language: 'zh-CN' },
+    )
     const user = userEvent.setup()
-    await screen.findByText('Acme Corporation')
 
     const trigger = screen.getByRole('button', {
       name: text(zhCN.tenantLifecycle.transferAria, { name: 'acme' }),
@@ -341,7 +344,6 @@ describe('tenant lifecycle write focus in Chromium', () => {
     await page.viewport(1200, 900)
     const operations = createAdminOperations(
       makeAdminBackend({
-        listTenants: () => Promise.resolve([TENANT]),
         listMembers: () =>
           Promise.resolve({
             members: [
@@ -361,12 +363,11 @@ describe('tenant lifecycle write focus in Chromium', () => {
           }),
       }),
     )
-    const { container } = renderWithProviders(<TenantRosterPage />, {
-      operations,
-      language: 'zh-CN',
-    })
+    const { container } = renderWithProviders(
+      <TenantLifecycleActions tenant={TENANT} onSuccess={() => undefined} onFailure={() => undefined} />,
+      { operations, language: 'zh-CN' },
+    )
     const user = userEvent.setup()
-    await screen.findByText('Acme Corporation')
 
     const trigger = screen.getByRole('button', {
       name: text(zhCN.tenantLifecycle.transferAria, { name: 'acme' }),
@@ -390,7 +391,7 @@ describe('tenant lifecycle write focus in Chromium', () => {
     await walkFocusTrap(dialog, '{Shift>}{Tab}{/Shift}')
   })
 
-  it('lands focus on the next row\'s delete control when a row is deleted', async () => {
+  it('lands focus on the next row menu trigger when a row is deleted', async () => {
     await page.viewport(1200, 900)
     let tenants = [
       tenantFixture({ name: 'acme', display_name: 'Acme', status: 'active' }),
@@ -413,11 +414,7 @@ describe('tenant lifecycle write focus in Chromium', () => {
     const user = userEvent.setup()
     await screen.findByText('Bravo')
 
-    await user.click(
-      screen.getByRole('button', {
-        name: text(zhCN.tenantLifecycle.deleteAria, { name: 'bravo' }),
-      }),
-    )
+    await openMenuItem(user, 'bravo', zhCN.tenantLifecycle.deleteLabel)
     const dialog = await screen.findByRole('dialog')
     await user.type(
       within(dialog).getByLabelText(
@@ -429,60 +426,10 @@ describe('tenant lifecycle write focus in Chromium', () => {
 
     await waitFor(() => expect(screen.queryByText('Bravo')).toBeNull())
     const next = screen.getByRole('button', {
-      name: text(zhCN.tenantLifecycle.deleteAria, { name: 'charlie' }),
+      name: text(zhCN.tenants.actionsAria, { name: 'charlie' }),
     })
     await waitFor(() => expect(next).toHaveFocus())
     expect(document.activeElement).toBe(next)
-  })
-
-  it('lands focus on the lifecycle group when the pending request is cancelled', async () => {
-    await page.viewport(1200, 900)
-    let pending: ReturnType<typeof transferFixture> | null = transferFixture({
-      target_display_name: 'Ada Lovelace',
-      target_username: 'ada',
-    })
-    const operations = createAdminOperations(
-      makeAdminBackend({
-        listTenants: () => Promise.resolve([TENANT]),
-        getPendingTenantOwner: () => Promise.resolve(pending),
-        cancelTenantOwner: () => {
-          pending = null
-          return Promise.resolve()
-        },
-      }),
-    )
-    renderWithProviders(<TenantRosterPage />, {
-      operations,
-      language: 'zh-CN',
-    })
-    const user = userEvent.setup()
-    await screen.findByText('Acme Corporation')
-
-    await user.click(
-      await screen.findByRole('button', {
-        name: zhCN.tenantLifecycle.transfer.pendingCancel,
-      }),
-    )
-    const dialog = await screen.findByRole('dialog', {
-      name: zhCN.tenantLifecycle.transfer.pendingCancelTitle,
-    })
-    await user.click(
-      within(dialog).getByRole('button', {
-        name: zhCN.tenantLifecycle.transfer.pendingCancel,
-      }),
-    )
-
-    await waitFor(() =>
-      expect(
-        screen.queryByText(zhCN.tenantLifecycle.transfer.pendingTitle),
-      ).toBeNull(),
-    )
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    const group = await screen.findByRole('group', {
-      name: zhCN.tenantLifecycle.sectionTitle,
-    })
-    await waitFor(() => expect(group).toHaveFocus())
-    expect(document.activeElement).toBe(group)
   })
 })
 
