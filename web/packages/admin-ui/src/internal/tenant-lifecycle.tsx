@@ -23,13 +23,14 @@ import {
   httpStatusOf,
   useFormatInstant,
   useInertBackground,
+  visuallyHiddenSx,
 } from '@speed/ui-kit'
 import { AccountSelector } from './account-selector.js'
 import { DeleteOrganizationDialog } from './delete-organization-dialog.js'
 import { useAdminUiErrorText } from './error-text.js'
 import { accountUsername, identityLabel } from './account-identity.js'
+import { RowActionMenu } from './row-action-menu.js'
 import { useAdminUiTranslation } from './translation.js'
-import { WriteFeedbackRegion } from './write-feedback.js'
 import { removedControlHeldFocus } from './section-heading-focus.js'
 import { useAdminOperations } from '../operations.js'
 import { displayNameOf } from '../TenantProfileFields.js'
@@ -259,18 +260,15 @@ function TenantMemberSelector({
   )
 }
 
-type LifecycleOutcome =
-  | { readonly kind: 'success'; readonly message: string }
-  | { readonly kind: 'failure'; readonly message: string }
-
 export interface TenantLifecycleActionsProps {
   /** The organization the actions address. */
   readonly tenant: AdminTenant
-  /**
-   * Reports a landed write's confirmation to the page; omitted, the component
-   * renders its own.
-   */
-  readonly onSuccess?: (message: string) => void
+  /** Reports a landed write's named confirmation to the page. */
+  readonly onSuccess: (message: string) => void
+  /** Reports a refused write's named failure sentence to the page. */
+  readonly onFailure: (message: string) => void
+  /** Reports that a write is starting, so the page can clear its previous result. */
+  readonly onWriteStart?: (name: string) => void
   /**
    * Reports a landed deletion to the host, which owns the focus landing since
    * the deletion withdraws this control group.
@@ -431,12 +429,15 @@ function TransferOwnerDialog({
 }
 
 /**
- * The lifecycle control group: the two entries and their dialogs, each with its
- * own result area; the entries render only for a `tenant.manage` caller.
+ * The lifecycle control group: the two entries and their dialogs; the entries
+ * render only for a `tenant.manage` caller, and their results are reported to
+ * the page.
  */
 export function TenantLifecycleActions({
   tenant,
   onSuccess,
+  onFailure,
+  onWriteStart,
   onDeleted,
 }: TenantLifecycleActionsProps) {
   const { t } = useAdminUiTranslation()
@@ -450,7 +451,6 @@ export function TenantLifecycleActions({
   const [transferOpen, setTransferOpen] = useState(false)
   const [cancelOpen, setCancelOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
-  const [outcome, setOutcome] = useState<LifecycleOutcome | null>(null)
   const pendingTitleId = useId()
   // The group's container: the landing target when a cancelled request takes
   // its panel -- and the cancel control inside it -- out of the document.
@@ -468,10 +468,6 @@ export function TenantLifecycleActions({
     canManage && !deleted && !personal && !system,
   )
   const pending = pendingRead.data ?? null
-  // A result describes one organization; a different tenant drops it.
-  useEffect(() => {
-    setOutcome(null)
-  }, [tenant.name])
 
   // A settled cancel withdraws the pending panel and its cancel control; focus
   // lands on the group container that stays, unless the reader moved elsewhere.
@@ -492,35 +488,26 @@ export function TenantLifecycleActions({
     return null
   }
 
-  const settleSuccess = (message: string) => {
-    if (onSuccess === undefined) {
-      setOutcome({ kind: 'success', message })
-    } else {
-      onSuccess(message)
-    }
-  }
+  const resolveFailure = (reason: string): string =>
+    t('tenantLifecycle.failedNamed', { name: tenant.name, reason })
 
   const requestDelete = () => {
-    setOutcome(null)
     setDeleteOpen(true)
   }
 
   const runDelete = () => {
-    setOutcome(null)
+    onWriteStart?.(tenant.name)
     void (async () => {
       try {
         await remove.mutateAsync({ name: tenant.name })
         onDeleted?.(tenant.name)
-        settleSuccess(
+        onSuccess(
           t('tenantLifecycle.deleteConfirm.success', {
             name: tenant.name,
           }),
         )
       } catch (error) {
-        setOutcome({
-          kind: 'failure',
-          message: deleteFailureText(error, t, resolveError),
-        })
+        onFailure(resolveFailure(deleteFailureText(error, t, resolveError)))
       }
     })()
   }
@@ -529,25 +516,17 @@ export function TenantLifecycleActions({
     if (pending === null) {
       return
     }
-    setOutcome(null)
+    onWriteStart?.(tenant.name)
     void (async () => {
       try {
         await cancel.mutateAsync({ name: tenant.name, request: pending.id })
         cancelLanded.current = true
-        settleSuccess(t('tenantLifecycle.transfer.pendingCancelled'))
+        onSuccess(t('tenantLifecycle.transfer.pendingCancelled'))
       } catch (error) {
-        setOutcome({
-          kind: 'failure',
-          message: transferFailureText(error, t, resolveError),
-        })
+        onFailure(resolveFailure(transferFailureText(error, t, resolveError)))
       }
     })()
   }
-
-  const success =
-    outcome?.kind === 'success'
-      ? { kind: 'success' as const, message: outcome.message }
-      : null
 
   const pendingTarget =
     pending === null
@@ -580,7 +559,6 @@ export function TenantLifecycleActions({
             pending !== null ? pendingTitleId : undefined
           }
           onClick={() => {
-            setOutcome(null)
             setTransferOpen(true)
           }}
         >
@@ -591,7 +569,6 @@ export function TenantLifecycleActions({
           size="small"
           tone="danger"
           aria-label={t('tenantLifecycle.deleteAria', { name: tenant.name })}
-          data-tenant-delete={tenant.name}
           busy={remove.isPending}
           unavailable={cancel.isPending}
           onClick={requestDelete}
@@ -637,7 +614,6 @@ export function TenantLifecycleActions({
             busy={cancel.isPending}
             unavailable={remove.isPending}
             onClick={() => {
-              setOutcome(null)
               setCancelOpen(true)
             }}
           >
@@ -646,15 +622,6 @@ export function TenantLifecycleActions({
         </Box>
       ) : null}
 
-      {/* The component's own result area, used only when the page did not
-          take the success over; a refusal always stands here. */}
-      {onSuccess === undefined && <WriteFeedbackRegion outcome={success} />}
-      {outcome?.kind === 'failure' && (
-        <Alert severity="error" sx={{ mt: 1 }}>
-          {outcome.message}
-        </Alert>
-      )}
-
       <TransferOwnerDialog
         open={transferOpen}
         tenant={tenant}
@@ -662,7 +629,7 @@ export function TenantLifecycleActions({
         onClose={() => setTransferOpen(false)}
         onTransferred={(message) => {
           setTransferOpen(false)
-          settleSuccess(message)
+          onSuccess(message)
         }}
       />
       <ConfirmDialog
@@ -691,5 +658,155 @@ export function TenantLifecycleActions({
         />
       )}
     </Box>
+  )
+}
+
+export interface TenantLifecycleMenuProps {
+  /** The organization the menu's actions address. */
+  readonly tenant: AdminTenant
+  /** Reports a landed write's named confirmation to the page. */
+  readonly onSuccess: (message: string) => void
+  /** Reports a refused write's named failure sentence to the page. */
+  readonly onFailure: (message: string) => void
+  /** Reports that a write is starting, so the page can clear its previous result. */
+  readonly onWriteStart?: (name: string) => void
+  /** Reports a landed deletion to the host, which lands focus on a surviving control. */
+  readonly onDeleted?: (name: string) => void
+  /** Reports whether this organization has a pending transfer request. */
+  readonly onPendingChange?: (name: string, pending: boolean) => void
+  /** Marks the trigger when one of its actions was refused. */
+  readonly invalid?: boolean
+  /** The id of the failure text that describes the refused action. */
+  readonly describedBy?: string
+}
+
+/**
+ * The roster row's lifecycle entry: one actions menu with the transfer and
+ * delete entries; the pending request stays on the detail page.
+ */
+export function TenantLifecycleMenu({
+  tenant,
+  onSuccess,
+  onFailure,
+  onWriteStart,
+  onDeleted,
+  onPendingChange,
+  invalid = false,
+  describedBy,
+}: TenantLifecycleMenuProps) {
+  const { t } = useAdminUiTranslation()
+  const operations = useAdminOperations()
+  const canManage = usePermission('system', TENANT_MANAGE)
+  const canReadMembers = usePermission('tenant', MEMBERSHIP_MANAGE)
+  const remove = operations.useDeleteTenant()
+  const resolveError = useAdminUiErrorText()
+  const [transferOpen, setTransferOpen] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const pendingReasonId = useId()
+  const reportPending = useRef(onPendingChange)
+  useEffect(() => {
+    reportPending.current = onPendingChange
+  })
+
+  const deleted = tenant.status === 'deleted'
+  const personal = isPersonalTenant(tenant.kind)
+  const system = tenant.system
+  const organizationName = displayNameOf(tenant.display_name, tenant.name)
+  const pendingRead = operations.usePendingTenantOwner(
+    tenant.name,
+    canManage && !deleted && !personal && !system,
+  )
+  const pending = pendingRead.data ?? null
+  useEffect(() => {
+    reportPending.current?.(tenant.name, pending !== null)
+  }, [tenant.name, pending])
+  useEffect(
+    () => () => {
+      reportPending.current?.(tenant.name, false)
+    },
+    [tenant.name],
+  )
+
+  if (!canManage || deleted || personal || system) {
+    return null
+  }
+
+  const resolveFailure = (reason: string): string =>
+    t('tenantLifecycle.failedNamed', { name: tenant.name, reason })
+
+  const runDelete = () => {
+    onWriteStart?.(tenant.name)
+    void (async () => {
+      try {
+        await remove.mutateAsync({ name: tenant.name })
+        onDeleted?.(tenant.name)
+        onSuccess(
+          t('tenantLifecycle.deleteConfirm.success', {
+            name: tenant.name,
+          }),
+        )
+      } catch (error) {
+        onFailure(resolveFailure(deleteFailureText(error, t, resolveError)))
+      }
+    })()
+  }
+
+  const describedIds = [
+    describedBy,
+    pending !== null ? pendingReasonId : undefined,
+  ]
+    .filter((id): id is string => id !== undefined && id !== '')
+    .join(' ')
+
+  return (
+    <>
+      {pending !== null && (
+        <Box component="span" id={pendingReasonId} sx={visuallyHiddenSx}>
+          {t('tenantLifecycle.transfer.pendingTitle')}
+        </Box>
+      )}
+      <RowActionMenu
+        label={t('tenants.actionsAria', { name: tenant.name })}
+        invalid={invalid}
+        describedBy={describedIds === '' ? undefined : describedIds}
+        disabled={remove.isPending}
+        actions={[
+          {
+            key: 'transfer',
+            label: t('tenantLifecycle.transferLabel'),
+            disabled: pending !== null,
+            onSelect: () => setTransferOpen(true),
+          },
+          {
+            key: 'delete',
+            label: t('tenantLifecycle.deleteLabel'),
+            tone: 'danger',
+            onSelect: () => setDeleteOpen(true),
+          },
+        ]}
+      />
+      <TransferOwnerDialog
+        open={transferOpen}
+        tenant={tenant}
+        canReadMembers={canReadMembers}
+        onClose={() => setTransferOpen(false)}
+        onTransferred={(message) => {
+          setTransferOpen(false)
+          onSuccess(message)
+        }}
+      />
+      {deleteOpen && (
+        <DeleteTenantDialog
+          name={tenant.name}
+          organizationName={organizationName}
+          busy={remove.isPending}
+          onCancel={() => setDeleteOpen(false)}
+          onConfirm={() => {
+            setDeleteOpen(false)
+            runDelete()
+          }}
+        />
+      )}
+    </>
   )
 }

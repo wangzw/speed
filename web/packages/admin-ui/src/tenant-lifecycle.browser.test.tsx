@@ -5,6 +5,7 @@ import { useTheme } from '@mui/material/styles'
 import { page } from 'vitest/browser'
 import { attachSession } from '@speed/auth-core'
 import { TenantRosterPage } from './TenantRosterPage.js'
+import { TenantLifecycleMenu } from './internal/tenant-lifecycle.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import {
   createAdminOperations,
@@ -29,6 +30,21 @@ function ThemeProbe() {
       data-testid="theme-probe"
       data-mode={theme.palette.mode}
       style={{ backgroundColor: theme.palette.background.default }}
+    />
+  )
+}
+
+function ErrorProbe() {
+  const theme = useTheme()
+  return (
+    <div
+      data-testid="error-probe"
+      style={{
+        color:
+          theme.palette.mode === 'dark'
+            ? theme.palette.error.dark
+            : theme.palette.error.main,
+      }}
     />
   )
 }
@@ -467,6 +483,44 @@ describe('tenant lifecycle write focus in Chromium', () => {
     })
     await waitFor(() => expect(group).toHaveFocus())
     expect(document.activeElement).toBe(group)
+  })
+})
+
+describe('tenant lifecycle menu danger tone in Chromium', () => {
+  it('attaches the danger tone to the delete entry', async () => {
+    await page.viewport(1200, 900)
+    const operations = createAdminOperations(
+      makeAdminBackend({ listTenants: () => Promise.resolve([TENANT]) }),
+    )
+    renderWithProviders(
+      <>
+        <ErrorProbe />
+        <TenantLifecycleMenu tenant={TENANT} onSuccess={() => undefined} onFailure={() => undefined} />
+      </>,
+      { operations, language: 'zh-CN' },
+    )
+    const user = userEvent.setup()
+    const trigger = screen.getByRole('button', {
+      name: text(zhCN.tenants.actionsAria, { name: 'acme' }),
+    })
+    trigger.focus()
+    await user.keyboard('{Enter}')
+    const transfer = await screen.findByRole('menuitem', {
+      name: zhCN.tenantLifecycle.transferLabel,
+    })
+    const remove = screen.getByRole('menuitem', {
+      name: zhCN.tenantLifecycle.deleteLabel,
+    })
+    expect(transfer.querySelector('svg')).toBeNull()
+    expect(getComputedStyle(remove).color).toBe(
+      getComputedStyle(transfer).color,
+    )
+    const icon = remove.querySelector('svg')
+    expect(icon).not.toBeNull()
+    const probe = screen.getByTestId('error-probe')
+    expect(getComputedStyle(icon as SVGElement).color).toBe(
+      getComputedStyle(probe).color,
+    )
   })
 })
 
