@@ -132,6 +132,7 @@ import { OAuthConsentPage } from './pages/oauth-consent-page.js'
 import { SignedOutNotFoundPage } from './pages/signed-out-not-found-page.js'
 import { SignInView } from './pages/sign-in-view.js'
 import { SessionEndedView } from './session-ended-view.js'
+import { useNavigationSessionCheck } from './navigation-session-check.js'
 import { useClearSignedOutOnSignIn } from './signed-out-mark.js'
 import {
   forgetDeviceSession,
@@ -264,6 +265,7 @@ function AppFrame({
 }): ReactElement {
   const { path: pathname } = useLocationPath()
   const match = useMatch()
+  useNavigationSessionCheck()
   const organizationAdmission = useOrganizationAdminAdmission()
   const navigate = useNavigate()
   const notice = useAppNotice()
