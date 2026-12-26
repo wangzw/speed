@@ -80,6 +80,7 @@ function renderPage({
   listSsoProviders,
   session,
   language = 'zh-CN',
+  hasFeature,
 }: {
   readonly settings?: AdminTenantSettings
   readonly listTenantSettings?: (
@@ -92,6 +93,7 @@ function renderPage({
   readonly listSsoProviders?: () => Promise<readonly AdminSsoProvider[]>
   readonly session?: ReturnType<typeof createStepUpSession>
   readonly language?: string
+  readonly hasFeature?: (feature: string) => boolean
 } = {}) {
   const operations = createAdminOperations(
     makeAdminBackend({
@@ -108,7 +110,11 @@ function renderPage({
     <OrganizationAdminOperationsProvider operations={operations}>
       <OrganizationSecurityPage tenant={TENANT} />
     </OrganizationAdminOperationsProvider>,
-    { language, ...(session === undefined ? {} : { session }) },
+    {
+      language,
+      ...(session === undefined ? {} : { session }),
+      ...(hasFeature === undefined ? {} : { hasFeature }),
+    },
   )
 }
 
@@ -484,6 +490,21 @@ describe('OrganizationSecurityPage', () => {
     })
     await waitFor(() => expect(mfaSwitch).not.toHaveAttribute('aria-busy'))
     expect(document.activeElement).toBe(mfaSwitch)
+  })
+
+  it('does not read the SSO providers while the SSO feature is absent', async () => {
+    const listSsoProviders = vi.fn(() => Promise.resolve([]))
+    renderPage({
+      hasFeature: (feature) => feature !== 'authn.admin.sso',
+      listSsoProviders,
+    })
+
+    await screen.findByRole('heading', { level: 3, name: MFA.title })
+    expect(screen.getAllByRole('switch')).toHaveLength(1)
+    expect(
+      screen.queryByRole('heading', { level: 3, name: SSO.title }),
+    ).toBeNull()
+    expect(listSsoProviders).not.toHaveBeenCalled()
   })
 
   it('blocks enabling require-sso until an enabled provider exists', async () => {

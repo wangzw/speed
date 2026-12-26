@@ -370,6 +370,7 @@ export function OrganizationProfilePage(): ReactElement
 | SSO 页的元数据刷新控件 | `authn.admin.sso.metadata` | 不渲染 |
 | 平台管理面的邀请与成员页成员表的 SSO 豁免列与切换控件 | `authn.admin.sso` | 不渲染 |
 | 平台管理面的邀请与成员页成员写入表单的 SSO 豁免复选框 | `authn.admin.sso` | 不渲染，写入请求不带 `sso_exempt` |
+| 组织管理面安全与访问页的“要求企业单点登录”策略与它的提供方检查 | `authn.admin.sso` | 不渲染，不发 SSO 提供方读 |
 
 口令重置随因素组门控：它的路由挂在因素组的挂载分支之内（[authn-admin](../authn/design-authn-admin.md)）。组织管理面的邀请人身份不在上表：邀请行自带 `invited_by_name` 与 `invited_by_username`，页面直接渲染。成员管理区的绑定账户身份也不在上表：成员读逐行携带 `display_name`，页面据它解析；只有该读无法解析的账户显示中性的“账户不可用”并标注身份未解析，不渲染账户标识。角色页的使用情况行也不在上表：显示名、用户名与活动状态由服务端身份接口给出。成员表的姓名列取记录的 `display_name`，第二列不解析：它直接显示成员记录里的用户名。组织管理面的成员与邀请页不渲染 SSO 豁免列、切换控件或复选框，因此不受 `authn.admin.sso` 门控。服务账户页整页由路由声明的 `requires` 门控；页内另受特性门控的只有角色一节，见上表。
 

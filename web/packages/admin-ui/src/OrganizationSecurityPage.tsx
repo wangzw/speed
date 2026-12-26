@@ -303,6 +303,43 @@ function SettingSwitchRow({
   )
 }
 
+type SsoRequiredRowProps = Omit<
+  SettingSwitchRowProps,
+  'blocked' | 'blockedReason'
+> & { readonly tenant: string }
+
+function SsoRequiredRow({ tenant, ...row }: SsoRequiredRowProps) {
+  const { t } = useAdminUiTranslation()
+  const operations = useOrganizationAdminOperations()
+  // Requiring SSO with no enabled provider locks every member out, so the switch
+  // stays off until a provider is known. A policy already on is never blocked,
+  // and a pending or failed provider read counts as not ready.
+  const ssoProviders = operations.useSsoProviders(tenant)
+  const providerState: 'pending' | 'ready' | 'none' | 'unknown' =
+    ssoProviders.isPending
+      ? 'pending'
+      : !ssoProviders.isSuccess
+        ? 'unknown'
+        : (ssoProviders.data ?? []).some((provider) => provider.enabled)
+          ? 'ready'
+          : 'none'
+  const blocked = !row.checked && providerState !== 'ready'
+  const blockedReason = !blocked
+    ? undefined
+    : providerState === 'none'
+      ? t('organization.security.sso.noProvider')
+      : providerState === 'unknown'
+        ? t('organization.security.sso.providersUnreadable')
+        : t('organization.security.sso.providersPending')
+  return (
+    <SettingSwitchRow
+      {...row}
+      blocked={blocked}
+      blockedReason={blockedReason}
+    />
+  )
+}
+
 /**
  * OrganizationSecurityPage renders the tenant's admission policies as switches
  * in one section, each saving on its own. A platform-held policy and a
@@ -323,20 +360,8 @@ export function OrganizationSecurityPage({
   const relogin = useCallback(() => {
     void session?.logout().catch(() => undefined)
   }, [session])
-  // Requiring SSO with no enabled provider locks every member out, so the switch
-  // stays off until a provider is known. A policy already on is never blocked,
-  // and a pending or failed provider read counts as not ready.
   const hasFeature = useAdminHasFeature()
   const ssoServed = hasFeature('authn.admin.sso')
-  const ssoProviders = operations.useSsoProviders(tenant)
-  const ssoProviderState: 'pending' | 'ready' | 'none' | 'unknown' =
-    ssoProviders.isPending
-      ? 'pending'
-      : !ssoProviders.isSuccess
-        ? 'unknown'
-        : (ssoProviders.data ?? []).some((provider) => provider.enabled)
-          ? 'ready'
-          : 'none'
 
   const [optimistic, setOptimistic] = useState<Record<string, boolean>>({})
   // A single key is not enough: switches save independently and can overlap, so
@@ -581,33 +606,22 @@ export function OrganizationSecurityPage({
                   const readOnly =
                     !settled.writable ||
                     setting.tenant_access !== 'read-write'
-                  const ssoBlocked =
-                    setting.key.endsWith('.require-sso') &&
-                    !checked &&
-                    ssoProviderState !== 'ready'
-                  const ssoBlockedReason =
-                    !ssoBlocked
-                      ? undefined
-                      : ssoProviderState === 'none'
-                        ? t('organization.security.sso.noProvider')
-                        : ssoProviderState === 'unknown'
-                          ? t(
-                              'organization.security.sso.providersUnreadable',
-                            )
-                          : t('organization.security.sso.providersPending')
+                  const row = {
+                    setting,
+                    checked,
+                    saving: savingKeys.has(setting.key),
+                    readOnly,
+                    feedback: feedback[setting.key] ?? null,
+                    onToggle: (next: boolean) => toggle(setting, next),
+                  }
                 return (
                   <Box key={setting.key}>
                     {index > 0 && <Divider />}
-                    <SettingSwitchRow
-                      setting={setting}
-                      checked={checked}
-                      saving={savingKeys.has(setting.key)}
-                      readOnly={readOnly}
-                      feedback={feedback[setting.key] ?? null}
-                      blocked={ssoBlocked}
-                      blockedReason={ssoBlockedReason}
-                      onToggle={(next) => toggle(setting, next)}
-                    />
+                    {setting.key.endsWith('.require-sso') ? (
+                      <SsoRequiredRow tenant={tenant} {...row} />
+                    ) : (
+                      <SettingSwitchRow {...row} />
+                    )}
                   </Box>
                 )
               })}
