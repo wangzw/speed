@@ -41,7 +41,14 @@ describe('PageHeader', () => {
       <PageHeader title="Members" actions={<button type="button">Invite</button>} />,
     )
     const actionsButton = getByRole('button', { name: 'Invite' })
-    const row = actionsButton.closest('div')?.parentElement
+    const actionRow = actionsButton.closest<HTMLElement>('[data-action-row]')
+    expect(actionRow).not.toBeNull()
+    expect(actionRow).toHaveStyle({
+      flexShrink: '1',
+      minWidth: '0px',
+      maxWidth: '100%',
+    })
+    const row = actionRow!.parentElement
     expect(row).not.toBeNull()
     expect(row).toHaveStyle({ flexWrap: 'wrap' })
   })

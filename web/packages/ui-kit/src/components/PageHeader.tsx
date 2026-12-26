@@ -103,7 +103,11 @@ export function PageHeader({ title, description, actions, breadcrumbs, sx }: Pag
           )}
         </Box>
         {actions !== undefined && (
-          <ActionRow sx={{ flexShrink: 0 }}>{actions}</ActionRow>
+          <ActionRow
+            sx={{ flexShrink: 1, minWidth: 0, maxWidth: '100%' }}
+          >
+            {actions}
+          </ActionRow>
         )}
       </Box>
     </Box>

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   fireEvent,
   screen,
@@ -10,6 +10,7 @@ import { page } from 'vitest/browser'
 import { enUS as muiEnUS } from '@mui/material/locale'
 import type { AuditAdminVocabulary } from '@speed/api-sdk'
 import { AuditPage } from './AuditPage.js'
+import { AdminShell } from './AdminShell.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import {
   accountFixture,
@@ -43,6 +44,14 @@ const AUDIT = (
   }
 ).audit
 
+// Fixed settle instant: in Pacific/Chatham it renders as Oct 28, 2026,
+// 12:45:00 PM GMT+13:45. The GMT+13:45 label is nine characters, the maximum
+// length en-US short-offset zone names reach, and the day and hour both have
+// two digits. Pinning the instant keeps the refresh status at a stable width
+// whichever day the case runs.
+const FIXED_UPDATE_TIME = new Date('2026-10-27T23:00:00Z').getTime()
+const FIXED_REFRESH_STATUS = 'Updated Oct 28, 2026, 12:45:00 PM GMT+13:45'
+
 const RECORDS: readonly AdminAuditRecord[] = [
   recordFixture({
     id: 'record-identifier-with-a-long-value-0001',
@@ -74,6 +83,53 @@ describe('AuditPage horizontal overflow in Chromium', () => {
       await expectNoHorizontalOverflow()
     })
   }
+
+  it('keeps the refresh status and button inside a 390px console shell', async () => {
+    await page.viewport(390, 844)
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listRecords: () =>
+          Promise.resolve({ entries: [...RECORDS], next: '' }),
+        getAccount: () =>
+          Promise.resolve(accountFixture({ display_name: 'Ada Lovelace' })),
+      }),
+    )
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(FIXED_UPDATE_TIME)
+    try {
+      renderWithProviders(
+        <AdminShell
+          routes={[
+            {
+              path: '/admin/audit',
+              view: () => <AuditPage />,
+              label: enUS.audit.title,
+            },
+          ]}
+          hasFeature={() => true}
+        >
+          <AuditPage />
+        </AdminShell>,
+        { operations, language: 'en-US', timeZone: 'Pacific/Chatham' },
+      )
+
+      await screen.findAllByText('Ada Lovelace')
+      expect(await screen.findByText(FIXED_REFRESH_STATUS)).toBeVisible()
+      const refresh = screen.getByRole('button', {
+        name: enUS.common.refresh,
+      })
+      expect(refresh).toBeVisible()
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
+        document.documentElement.clientWidth,
+      )
+      const actionRow = refresh.closest<HTMLElement>('[data-action-row]')
+      expect(actionRow).not.toBeNull()
+      expect(actionRow!.getBoundingClientRect().right).toBeLessThanOrEqual(
+        document.documentElement.clientWidth,
+      )
+    } finally {
+      clock.mockRestore()
+    }
+  })
 })
 
 async function renderAuditAt(
