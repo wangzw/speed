@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react'
 import Box from '@mui/material/Box'
 import Chip from '@mui/material/Chip'
 import Skeleton from '@mui/material/Skeleton'
+import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
 import {
   FORM_MAX_WIDTH,
@@ -18,7 +19,7 @@ import {
   visuallyHiddenSx,
 } from '@speed/ui-kit'
 import { AdminAsyncSection } from './internal/async-section.js'
-import { ProfileIcon, SettingsIcon } from './internal/icons.js'
+import { EditProfileIcon, ProfileIcon } from './internal/icons.js'
 import { AdminPageHeader } from './internal/page-header.js'
 import { useAdminUiTranslation } from './internal/translation.js'
 import {
@@ -64,6 +65,9 @@ function ownerLabelOf(
   const displayName = ownerDisplayName.trim()
   const username = ownerUsername.trim()
   if (displayName !== '' && username !== '') {
+    if (displayName === username) {
+      return username
+    }
     return `${displayName} (${username})`
   }
   if (username !== '') {
@@ -228,12 +232,11 @@ export function TenantProfilePage({
         {(settledProfile) => {
           const deleted = settledProfile.status === 'deleted'
           return (
-            <>
+            <Stack spacing={3}>
               <SectionCard
                 title={t('tenantProfile.identity.title')}
                 icon={<ProfileIcon size={24} />}
                 description={t('tenantProfile.identity.description')}
-                sx={{ mb: 3 }}
               >
                 <Box
                   component="dl"
@@ -299,14 +302,11 @@ export function TenantProfilePage({
                     value={formatTime(settledProfile.created_at)}
                   />
                 </Box>
-                <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
-                  {t('tenantProfile.identity.nameHint')}
-                </Typography>
               </SectionCard>
 
               <SectionCard
                 title={t('tenantProfile.form.title')}
-                icon={<SettingsIcon size={24} />}
+                icon={<EditProfileIcon size={24} />}
                 description={t('tenantProfile.form.description')}
               >
                 {deleted ? (
@@ -366,7 +366,7 @@ export function TenantProfilePage({
                 onTenantUpdated={onTenantUpdated}
                 onOrganizationLeft={onOrganizationLeft}
               />
-            </>
+            </Stack>
           )
         }}
       </AdminAsyncSection>

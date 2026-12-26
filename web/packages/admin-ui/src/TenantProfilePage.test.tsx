@@ -1,10 +1,11 @@
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { attachSession } from '@speed/auth-core'
 import { formatInstant } from '@speed/i18n'
 import { uiKitResources } from '@speed/ui-kit'
 import { TenantProfilePage } from './TenantProfilePage.js'
+import { organizationAdminRoutes } from './organization-routes.js'
 import {
   OrganizationAdminOperationsProvider,
   type AdminTenantProfile,
@@ -180,11 +181,43 @@ describe('TenantProfilePage', () => {
       screen.queryByLabelText(zhCN.tenantProfile.field.name),
     ).toBeNull()
     expect(
-      screen.getByText(zhCN.tenantProfile.identity.nameHint),
+      screen.getByText(zhCN.tenantProfile.identity.description),
     ).toBeInTheDocument()
+    expect(screen.queryAllByText(zhCN.tenantProfile.identity.description)).toHaveLength(1)
     expect(
       screen.getByLabelText(zhCN.tenantProfile.field.displayName),
     ).toHaveValue('Acme Incorporated')
+  })
+
+  it('gives each card its own icon, none borrowed from the organization navigation', async () => {
+    attachAccount(OWNER)
+    renderPage({ profile: ownerProfile() })
+    await ready()
+
+    const cardIcons = [
+      zhCN.tenantProfile.identity.title,
+      zhCN.tenantProfile.form.title,
+      zhCN.tenantProfile.ownership.title,
+    ].map((name) => {
+      const icon = screen
+        .getByRole('region', { name })
+        .querySelector('svg')
+      expect(icon, `the ${name} card has no icon`).not.toBeNull()
+      return icon!.outerHTML
+    })
+    expect(new Set(cardIcons).size).toBe(cardIcons.length)
+
+    const navIcons = organizationAdminRoutes.map((route) => {
+      const { container, unmount } = render(<>{route.icon}</>)
+      const markup = container.innerHTML
+      unmount()
+      return markup
+    })
+    const [identityIcon, ...ownIcons] = cardIcons
+    expect(navIcons).toContain(identityIcon)
+    for (const icon of ownIcons) {
+      expect(navIcons).not.toContain(icon)
+    }
   })
 
   it('falls back to the name when the profile names no display name', async () => {
@@ -505,6 +538,32 @@ describe('TenantProfilePage owner row', () => {
     expect(
       within(ownerRow(second.container)).getByText('Alex Kim (alex-two)'),
     ).toBeInTheDocument()
+  })
+
+  it('writes the owner once when the display name and the username are the same', async () => {
+    const { container } = renderPage({
+      profile: profileFixture({
+        owner_account: UNSHOWN_OWNER,
+        owner_display_name: 'g2visitor',
+        owner_username: ' g2visitor ',
+      }),
+    })
+    await ready()
+
+    expect(ownerRow(container).querySelector('dd')?.textContent).toBe('g2visitor')
+  })
+
+  it('keeps both spellings when the display name and the username differ in case', async () => {
+    const { container } = renderPage({
+      profile: profileFixture({
+        owner_account: UNSHOWN_OWNER,
+        owner_display_name: 'Alex',
+        owner_username: 'alex',
+      }),
+    })
+    await ready()
+
+    expect(ownerRow(container).querySelector('dd')?.textContent).toBe('Alex (alex)')
   })
 
   it('shows only the display name when the owner has no username', async () => {

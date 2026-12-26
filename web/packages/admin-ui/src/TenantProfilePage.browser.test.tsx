@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import Box from '@mui/material/Box'
 import { useTheme } from '@mui/material/styles'
 import { page } from 'vitest/browser'
 import { attachSession } from '@speed/auth-core'
@@ -75,6 +76,7 @@ function renderPage({
   renderWithProviders(
     <>
       <ModeProbe />
+      <SpacingProbe />
       <OrganizationAdminOperationsProvider operations={operations}>
         <TenantProfilePage tenant={TENANT} />
       </OrganizationAdminOperationsProvider>
@@ -83,13 +85,23 @@ function renderPage({
   )
 }
 
+function SpacingProbe() {
+  const theme = useTheme()
+  return (
+    <Box
+      data-testid="spacing-probe"
+      sx={{ height: theme.spacing(3), position: 'absolute', visibility: 'hidden' }}
+    />
+  )
+}
+
 function ModeProbe() {
   const theme = useTheme()
   return (
-    <div
+    <Box
       data-testid="mode-probe"
       data-mode={theme.palette.mode}
-      style={{ backgroundColor: theme.palette.background.default }}
+      sx={{ backgroundColor: theme.palette.background.default }}
     />
   )
 }
@@ -148,6 +160,31 @@ describe('TenantProfilePage touch targets in Chromium', () => {
     expect(box.width).toBeGreaterThan(0)
     expect(box.height).toBeGreaterThan(0)
   })
+})
+
+describe('TenantProfilePage card spacing in Chromium', () => {
+  for (const width of [390, 1512]) {
+    it(`separates the three cards by the theme spacing at ${width}px`, async () => {
+      await page.viewport(width, VIEWPORT_HEIGHT)
+      renderPage({ owner: true })
+      await ready()
+      const cards = [
+        enUS.tenantProfile.identity.title,
+        enUS.tenantProfile.form.title,
+        enUS.tenantProfile.ownership.title,
+      ].map((name) => screen.getByRole('region', { name }))
+      const step = parseFloat(
+        getComputedStyle(screen.getByTestId('spacing-probe')).height,
+      )
+      expect(step).toBeGreaterThan(0)
+      for (let i = 0; i < cards.length - 1; i += 1) {
+        const gap =
+          cards[i + 1]!.getBoundingClientRect().top -
+          cards[i]!.getBoundingClientRect().bottom
+        expect(Math.abs(gap - step)).toBeLessThanOrEqual(0.5)
+      }
+    })
+  }
 })
 
 describe('TenantProfilePage themes in Chromium', () => {

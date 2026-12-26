@@ -21,7 +21,7 @@ import {
   WriteFeedbackRegion,
 } from '@speed/ui-kit'
 import { identityLabel } from './internal/account-identity.js'
-import { PermissionsIcon } from './internal/icons.js'
+import { OwnershipIcon } from './internal/icons.js'
 import { useSectionHeadingFocus, removedControlHeldFocus } from './internal/section-heading-focus.js'
 import { useAdminUiTranslation } from './internal/translation.js'
 import { useOrganizationAdminOperations } from './organization-operations.js'
@@ -205,9 +205,8 @@ export function TenantOwnership({
       <SectionCard
         ref={ownershipFocus.sectionRef}
         title={t('tenantProfile.ownership.title')}
-        icon={<PermissionsIcon size={24} />}
+        icon={<OwnershipIcon size={24} />}
         description={t('tenantProfile.ownership.description')}
-        sx={{ mb: 3 }}
       >
         {feedbackRegion}
       </SectionCard>
@@ -310,9 +309,8 @@ export function TenantOwnership({
     <SectionCard
       ref={ownershipFocus.sectionRef}
       title={t('tenantProfile.ownership.title')}
-      icon={<PermissionsIcon size={24} />}
+      icon={<OwnershipIcon size={24} />}
       description={t('tenantProfile.ownership.description')}
-      sx={{ mb: 3 }}
     >
       <Box
         sx={{

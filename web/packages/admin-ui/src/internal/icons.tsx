@@ -279,3 +279,44 @@ export function ProfileIcon({ size = 24 }: IconProps) {
     </svg>
   )
 }
+
+export function EditProfileIcon({ size = 24 }: IconProps) {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M12.5 4.5H7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-4.5" />
+      <path d="M8.5 9h3M8.5 13h2" />
+      <path d="M18.2 3.8l2 2-6.2 6.2-2.8.8.8-2.8z" />
+    </svg>
+  )
+}
+
+export function OwnershipIcon({ size = 24 }: IconProps) {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <circle cx="8" cy="15" r="3.5" />
+      <path d="M10.5 12.5L19 4M16 7l2.5 2.5M13.5 9.5L15.5 11.5" />
+    </svg>
+  )
+}
