@@ -1256,7 +1256,7 @@
       "issue": "Issue secret",
       "issued": "Service secret \"{{label}}\" issued for service account \"{{account}}\"",
       "issuedUnnamed": "A service secret was issued for service account \"{{account}}\"",
-      "handedOver": "Service secret \"{{label}}\" (shown once):",
+      "handedOver": "Service secret \"{{label}}\":",
       "copy": "Copy service secret",
       "close": "Close",
       "closeAria": "Close the service secret \"{{label}}\" panel for service account \"{{account}}\"",
@@ -1271,7 +1271,7 @@
       "revokeAriaUnnamed": "Revoke the secret created {{created}}",
       "revokeMessageUnnamed": "Revoke the secret created {{created}}. The secret and the access tokens it exchanged for stop working immediately.",
       "revokedUnnamed": "The secret created {{created}} was revoked",
-      "handedOverUnnamed": "New service secret (shown once):",
+      "handedOverUnnamed": "New service secret:",
       "closeAriaUnnamed": "Close the newly issued service secret panel for service account \"{{account}}\", created {{created}}",
       "expiryOutOfRange": "This time is out of the accepted range. Check the date and time.",
       "expiryTimeUnavailable": "This time doesn't exist in the current time zone. Choose another time.",
@@ -1434,7 +1434,11 @@
     "section": {
       "title": "Invitations"
     },
+    "records": {
+      "title": "Sent invitations"
+    },
     "issue": {
+      "title": "Send an invitation",
       "emailLabel": "Email address",
       "emailRequired": "Enter the email address to invite.",
       "quickLabel": "Valid for",
@@ -1453,8 +1457,8 @@
     },
     "loading": "Loading invitations",
     "empty": {
-      "title": "No invitations",
-      "description": "This organization has no invitation yet.",
+      "title": "No invitations sent yet",
+      "description": "Enter an email address above to send the first one.",
       "filteredTitle": "No invitations match this filter",
       "filteredDescription": "No invitation matches the \"{{status}}\" filter."
     },
@@ -1506,6 +1510,8 @@
     "resent": "Invitation to \"{{email}}\" resent",
     "copyLink": "Copy link",
     "issued": {
+      "title": "This acceptance link is shown only once",
+      "titleToken": "This acceptance token is shown only once",
       "confirm": "Invitation sent to \"{{email}}\"",
       "link": "Hand this acceptance link to {{email}}:",
       "token": "Hand this acceptance token to {{email}} (the application using this platform builds the link):",
@@ -1579,7 +1585,6 @@
     "manage": "Manage",
     "manageAria": "Manage member \"{{name}}\"",
     "panel": {
-      "title": "Manage member",
       "close": "Close",
       "closeAria": "Close the management panel for \"{{name}}\"",
       "summary": "Member summary",
@@ -1601,7 +1606,8 @@
       "bindNoRole": "Select a role before binding.",
       "roleLabel": "Role",
       "roleNone": "Choose a role",
-      "allRolesBound": "There are no roles to bind.",
+      "allRolesBound": "This member already holds every role in this organization.",
+      "rolesPageLink": "Open Roles and permissions",
       "bind": "Bind role",
       "unbind": "Unbind",
       "unbindTitle": "Unbind role",

@@ -149,7 +149,8 @@ function backend(
     listInvitations: () =>
       Promise.resolve({ invitations: [...invitations], next_cursor: '' }),
     listTenantRoles: () => Promise.resolve([SUPPORT_ROLE]),
-    listTenantAccountBindings: () => Promise.resolve([ADA_BINDING]),
+    listTenantAccountBindings: (_tenant, account) =>
+      Promise.resolve(account === ADA.account ? [ADA_BINDING] : []),
   })
 }
 
@@ -569,6 +570,36 @@ describe('OrganizationMembersPage over-long cell values in Chromium', () => {
     ).toBeLessThanOrEqual(SM_FLOOR - TIER_HEADROOM)
   })
 
+  it('fits the member table inside the 900px tier floor with full identity values and the longest jit source', async () => {
+    await page.viewport(1200, 900)
+    const member: AdminMember = {
+      ...LONG_MEMBER,
+      source: 'jit:acme-identity-provider',
+    }
+    renderPage({}, undefined, backend([member], []))
+
+    await screen.findAllByText(LONG_DISPLAY_NAME)
+    await expectNoHorizontalOverflow()
+
+    const members = tableFor(enUS.members.column.displayName)
+    expect(
+      requiredWidthAtFloor(members.containment, members.container, 900),
+      'the member row with a full identity and a jit source leaves less than the tier headroom inside the 900px floor',
+    ).toBeLessThanOrEqual(900 - TIER_HEADROOM)
+  })
+
+  it('shows the source column at the 1512x982 viewport', async () => {
+    await page.viewport(1512, 982)
+    renderPage()
+    await waitForMemberName(ADA.display_name)
+
+    const members = tableFor(enUS.members.column.displayName)
+    expect(
+      headerDisplay(members.container, enUS.members.column.source),
+    ).toBe('table-cell')
+    expectHeaderOnScreen(members.container, enUS.members.column.source)
+  })
+
   it('keeps the invitation table inside the 600px tier floor when the copy-link action is present', async () => {
     await page.viewport(600, 900)
     const invitation: AdminInvitation = {
@@ -604,6 +635,209 @@ describe('OrganizationMembersPage over-long cell values in Chromium', () => {
       ),
       'the copy-link row leaves less than the tier headroom inside the 600px floor',
     ).toBeLessThanOrEqual(SM_FLOOR - TIER_HEADROOM)
+  })
+})
+
+describe('OrganizationMembersPage clear controls in Chromium', () => {
+  const TOLERANCE = 0.5
+
+  function expectSameBox(
+    element: Element,
+    before: DOMRect,
+    label: string,
+  ): void {
+    const now = element.getBoundingClientRect()
+    expect(
+      Math.abs(now.left - before.left),
+      `${label} moved sideways`,
+    ).toBeLessThanOrEqual(TOLERANCE)
+    expect(
+      Math.abs(now.width - before.width),
+      `${label} changed width`,
+    ).toBeLessThanOrEqual(TOLERANCE)
+  }
+
+  it('keeps the toolbar in place when the search clear control appears and disappears', async () => {
+    await page.viewport(1512, 982)
+    renderPage()
+    await waitForMemberName(ADA.display_name)
+    const user = userEvent.setup()
+    const search = screen.getByRole('textbox', {
+      name: enUS.members.search.label,
+    })
+    const searchField = search.closest<HTMLElement>('.MuiFormControl-root')
+    const select = screen.getByRole('combobox', {
+      name: enUS.members.filter.roleLabel,
+    })
+    const selectField = select.closest<HTMLElement>('.MuiFormControl-root')
+    if (searchField === null || selectField === null) {
+      throw new Error('a member toolbar field has no form control')
+    }
+    const searchBefore = searchField.getBoundingClientRect()
+    const selectBefore = selectField.getBoundingClientRect()
+
+    await user.type(search, 'zzq')
+    const clear = screen.getByRole('button', {
+      name: enUS.members.search.clear,
+    })
+    const fieldRect = searchField.getBoundingClientRect()
+    const clearRect = clear.getBoundingClientRect()
+    expect(clearRect.left).toBeGreaterThanOrEqual(fieldRect.left)
+    expect(clearRect.right).toBeLessThanOrEqual(fieldRect.right + 1)
+    expectSameBox(searchField, searchBefore, 'the search field')
+    expectSameBox(selectField, selectBefore, 'the role filter')
+
+    await user.click(clear)
+    await waitFor(() => expect(search).toHaveFocus())
+    expect(search).toHaveValue('')
+    expect(
+      screen.queryByRole('button', { name: enUS.members.search.clear }),
+    ).toBeNull()
+    expectSameBox(searchField, searchBefore, 'the search field')
+    expectSameBox(selectField, selectBefore, 'the role filter')
+  })
+
+  it('keeps the role filter in place, shows Any role while unselected, and clears inside it', async () => {
+    await page.viewport(1512, 982)
+    renderPage()
+    await waitForMemberName(ADA.display_name)
+    const user = userEvent.setup()
+    const search = screen.getByRole('textbox', {
+      name: enUS.members.search.label,
+    })
+    const searchField = search.closest<HTMLElement>('.MuiFormControl-root')
+    const select = screen.getByRole('combobox', {
+      name: enUS.members.filter.roleLabel,
+    })
+    const selectField = select.closest<HTMLElement>('.MuiFormControl-root')
+    if (searchField === null || selectField === null) {
+      throw new Error('a member toolbar field has no form control')
+    }
+    expect(select).toHaveTextContent(enUS.members.filter.anyRole)
+    const searchBefore = searchField.getBoundingClientRect()
+    const selectBefore = selectField.getBoundingClientRect()
+
+    await user.click(select)
+    await user.click(
+      await screen.findByRole('option', { name: SUPPORT_ROLE.role }),
+    )
+    const clear = await screen.findByRole('button', {
+      name: enUS.members.filter.clear,
+    })
+    const fieldRect = selectField.getBoundingClientRect()
+    const clearRect = clear.getBoundingClientRect()
+    expect(clearRect.left).toBeGreaterThanOrEqual(fieldRect.left)
+    expect(clearRect.right).toBeLessThanOrEqual(fieldRect.right + 1)
+    const icon = selectField.querySelector<HTMLElement>('.MuiSelect-icon')
+    if (icon === null) {
+      throw new Error('the role filter has no select caret')
+    }
+    const iconRect = icon.getBoundingClientRect()
+    expect(
+      clearRect.left < iconRect.right &&
+        clearRect.right > iconRect.left &&
+        clearRect.top < iconRect.bottom &&
+        clearRect.bottom > iconRect.top,
+      'the role filter clear control overlaps the select caret',
+    ).toBe(false)
+    expectSameBox(searchField, searchBefore, 'the search field')
+    expectSameBox(selectField, selectBefore, 'the role filter')
+
+    await user.click(clear)
+    await waitFor(() => expect(select).toHaveFocus())
+    expect(select).toHaveTextContent(enUS.members.filter.anyRole)
+    expect(
+      screen.queryByRole('button', { name: enUS.members.filter.clear }),
+    ).toBeNull()
+    expectSameBox(searchField, searchBefore, 'the search field')
+    expectSameBox(selectField, selectBefore, 'the role filter')
+  })
+})
+
+describe('OrganizationMembersPage issue form alignment in Chromium', () => {
+  it('keeps the email field bottom aligned with the other issue controls while the address error shows', async () => {
+    await page.viewport(1200, 900)
+    const scripted = makeAdminBackend({
+      listMembers: () =>
+        Promise.resolve({ members: [...MEMBERS], next_cursor: '' }),
+      listInvitations: () =>
+        Promise.resolve({ invitations: [...INVITATIONS], next_cursor: '' }),
+      listTenantRoles: () => Promise.resolve([SUPPORT_ROLE]),
+      listTenantAccountBindings: (_tenant, account) =>
+        Promise.resolve(account === ADA.account ? [ADA_BINDING] : []),
+      issueInvitation: () =>
+        Promise.reject({ status: 409, code: 'authn.invitation_pending' }),
+    })
+    renderPage({}, undefined, scripted)
+    await waitForMemberName(ADA.display_name)
+
+    const user = userEvent.setup()
+    await user.type(
+      screen.getByRole('textbox', {
+        name: enUS.invitations.issue.emailLabel,
+      }),
+      'someone@example.com',
+    )
+    await user.click(
+      screen.getByRole('button', { name: enUS.invitations.issue.submit }),
+    )
+    await screen.findByText(enUS.errors.authn.invitation_pending)
+
+    const emailInput = screen.getByRole('textbox', {
+      name: enUS.invitations.issue.emailLabel,
+    })
+    const expiry = screen.getByRole('combobox', {
+      name: enUS.invitations.issue.quickLabel,
+    })
+    const emailControl = emailInput.closest<HTMLElement>(
+      '.MuiOutlinedInput-root',
+    )
+    const expiryControl = expiry.closest<HTMLElement>(
+      '.MuiOutlinedInput-root',
+    )
+    if (emailControl === null || expiryControl === null) {
+      throw new Error('an issue form field has no outlined input')
+    }
+    expect(emailInput).toHaveAttribute('aria-invalid', 'true')
+    expect(
+      Math.abs(
+        emailControl.getBoundingClientRect().bottom -
+          expiryControl.getBoundingClientRect().bottom,
+      ),
+      'the email field bottom is not aligned with the expiry select bottom',
+    ).toBeLessThanOrEqual(0.5)
+  })
+})
+
+describe('OrganizationMembersPage invitation subsections in Chromium', () => {
+  it('aligns both subsection headings with the card content edge', async () => {
+    await page.viewport(1512, 982)
+    renderPage()
+    await waitForMemberName(ADA.display_name)
+
+    const card = screen
+      .getByRole('heading', { level: 2, name: enUS.invitations.section.title })
+      .closest('section')
+    if (card === null) {
+      throw new Error('the invitation card has no section element')
+    }
+    const content = card.lastElementChild
+    if (!(content instanceof HTMLElement)) {
+      throw new Error('the invitation card has no content container')
+    }
+    const contentLeft =
+      content.getBoundingClientRect().left +
+      Number.parseFloat(getComputedStyle(content).paddingLeft)
+    for (const title of [
+      enUS.invitations.issue.title,
+      enUS.invitations.records.title,
+    ]) {
+      const heading = screen.getByRole('heading', { level: 3, name: title })
+      expect(
+        Math.abs(heading.getBoundingClientRect().left - contentLeft),
+        `the "${title}" heading is not aligned with the card content edge`,
+      ).toBeLessThanOrEqual(0.5)
+    }
   })
 })
 
@@ -880,7 +1114,7 @@ describe('OrganizationMembersPage management panel width in Chromium', () => {
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: manageName(ADA) }))
     const panel = await screen.findByRole('dialog', {
-      name: enUS.members.panel.title,
+      name: ADA.display_name,
     })
     await waitFor(() =>
       expect(panel.getBoundingClientRect().width).toBeGreaterThan(0),
@@ -900,7 +1134,7 @@ describe('OrganizationMembersPage management panel width in Chromium', () => {
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: manageName(ADA) }))
     const panel = await screen.findByRole('dialog', {
-      name: enUS.members.panel.title,
+      name: ADA.display_name,
     })
     await waitFor(() =>
       expect(panel.getBoundingClientRect().width).toBeGreaterThan(0),
@@ -969,8 +1203,21 @@ describe('OrganizationMembersPage touch targets in Chromium', () => {
     await screen.findByText(INVITATION_ADA.email)
 
     const user = userEvent.setup()
+    await user.click(
+      screen.getByRole('combobox', { name: enUS.members.filter.roleLabel }),
+    )
+    await user.click(
+      await screen.findByRole('option', { name: SUPPORT_ROLE.role }),
+    )
+    const roleClear = await screen.findByRole('button', {
+      name: enUS.members.filter.clear,
+    })
+    await user.type(
+      screen.getByRole('textbox', { name: enUS.members.search.label }),
+      'zzq',
+    )
     await user.click(screen.getByRole('button', { name: manageName(ADA) }))
-    await screen.findByRole('dialog', { name: enUS.members.panel.title })
+    await screen.findByRole('dialog', { name: ADA.display_name })
 
     const controls = Array.from(
       document.querySelectorAll<HTMLElement>(
@@ -985,6 +1232,7 @@ describe('OrganizationMembersPage touch targets in Chromium', () => {
       )
     })
     expect(controls.length).toBeGreaterThan(5)
+    expect(controls).toContain(roleClear)
     expect(
       controls.filter((control) =>
         control.matches(`.${selectClasses.select}`),
@@ -1053,7 +1301,7 @@ describe('OrganizationMembersPage write focus in Chromium', () => {
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: manageName(ADA) }))
     const panel = await screen.findByRole('dialog', {
-      name: enUS.members.panel.title,
+      name: ADA.display_name,
     })
     const select = within(panel).getByRole('combobox', {
       name: enUS.members.panel.roleLabel,
@@ -1089,6 +1337,71 @@ describe('OrganizationMembersPage write focus in Chromium', () => {
     )
   })
 
+  it('moves focus to the role bindings heading when a bind leaves every role bound', async () => {
+    await page.viewport(1200, 900)
+    let bindings: AdminTenantBinding[] = [ADA_BINDING]
+    const scripted = makeAdminBackend({
+      listMembers: () =>
+        Promise.resolve({ members: [ADA], next_cursor: '' }),
+      listInvitations: () =>
+        Promise.resolve({ invitations: [], next_cursor: '' }),
+      listTenantRoles: () =>
+        Promise.resolve([SUPPORT_ROLE, AUDITOR_ROLE]),
+      listTenantAccountBindings: () => Promise.resolve([...bindings]),
+      bindTenantRole: (input) => {
+        bindings = [...bindings, { ...ADA_BINDING, role: input.role }]
+        return Promise.resolve()
+      },
+    })
+    renderPage({}, undefined, scripted)
+    await waitForMemberName(ADA.display_name)
+
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: manageName(ADA) }))
+    const panel = await screen.findByRole('dialog', {
+      name: ADA.display_name,
+    })
+    const select = within(panel).getByRole('combobox', {
+      name: enUS.members.panel.roleLabel,
+    })
+    await waitFor(() => expect(select).toBeEnabled())
+    await user.click(select)
+    await user.click(
+      await screen.findByRole('option', { name: AUDITOR_ROLE.role }),
+    )
+    const bind = within(panel).getByRole('button', {
+      name: enUS.members.panel.bind,
+    })
+    await waitFor(() =>
+      expect(
+        within(panel).queryByText(enUS.members.panel.escalationChecking),
+      ).toBeNull(),
+    )
+    await user.click(bind)
+
+    await waitFor(() =>
+      expect(
+        within(panel).queryByRole('button', {
+          name: enUS.members.panel.bind,
+        }),
+      ).toBeNull(),
+    )
+    expect(
+      within(panel).getByText(enUS.members.panel.allRolesBound),
+    ).toBeVisible()
+    const heading = within(panel).getByRole('heading', {
+      level: 3,
+      name: enUS.members.panel.rolesLabel,
+    })
+    await waitFor(() =>
+      expect(
+        heading,
+        `focus after the bind; document.activeElement is ${describeActiveElement()}`,
+      ).toHaveFocus(),
+    )
+    expect(panel).toContainElement(document.activeElement as HTMLElement)
+  })
+
   it('keeps an unavailable bind control focusable and points it at the reason', async () => {
     await page.viewport(1200, 900)
     renderPage({}, undefined, backend([ADA, BOB]))
@@ -1097,7 +1410,7 @@ describe('OrganizationMembersPage write focus in Chromium', () => {
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: manageName(BOB) }))
     const panel = await screen.findByRole('dialog', {
-      name: enUS.members.panel.title,
+      name: BOB.display_name,
     })
     const bind = within(panel).getByRole('button', {
       name: enUS.members.panel.bind,
@@ -1134,7 +1447,7 @@ describe('OrganizationMembersPage write focus in Chromium', () => {
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: manageName(ADA) }))
     const panel = await screen.findByRole('dialog', {
-      name: enUS.members.panel.title,
+      name: ADA.display_name,
     })
     const unbinds = within(panel).getAllByRole('button', {
       name: enUS.members.panel.unbind,
@@ -1188,7 +1501,7 @@ describe('OrganizationMembersPage write focus in Chromium', () => {
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: manageName(ADA) }))
     const panel = await screen.findByRole('dialog', {
-      name: enUS.members.panel.title,
+      name: ADA.display_name,
     })
     const unbinds = within(panel).getAllByRole('button', {
       name: enUS.members.panel.unbind,
