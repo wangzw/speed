@@ -145,7 +145,7 @@ idempotency_key = hex(sha256(canonicalJSON{
 
 文本的渲染按渠道分开。三个渠道都按**收件人的语言**（`Dispatch.Locale`）与**类型的声明**（`TypeSpec` 的键与 `RecipientVisibleParams`）取目录条目，渲染经 i18n 引擎（`i18n.Localizer`），目录键按通知命名空间与类型键拼出；`RecipientVisibleParams` 白名单之外的参数进不了渲染上下文，也进不了载荷（[ADR-notification-delivery](../../../adr/adr-notification-delivery.md)）。渲染是纯读取，不触达厂商。
 
-- **`in_app` 的时间由客户端渲染。** 标题与正文在服务端只按收件人的语言渲染，`{{name, time, layout}}` 不展开成时刻，而写成标记：私用区字符 U+E000、`time:`、参数名、U+E001。标记只带参数名，不带时刻、布局或时区；客户端用消息的 `params` 与查看者当前的显示时区解析它，因此改显示时区或语言后，同一条旧消息重新渲染即变（[ADR-notification-inbox-time-render](../../../adr/adr-notification-inbox-time-render.md)）。本模块渲染时把字符串参数里的两个私用区字符去掉，免得不含花括号的标记与普通文本互相冒充；`link` 按普通文本渲染，它是客户端要打开的地址，不是展示文本。
+- **`in_app` 的时间由客户端渲染。** 标题与正文在服务端只按收件人的语言渲染，`{{name, time, layout}}` 不展开成时刻，而写成标记：私用区字符 U+E000、`time:`、参数名、U+E001。标记只带参数名，不带时刻、布局或时区；客户端用消息的 `params` 与查看者当前的显示时区解析它，因此改显示时区或语言后，同一条旧消息重新渲染即变（[ADR-notification-inbox-time-render](../../../adr/adr-notification-inbox-time-render.md)）。本模块渲染时把字符串参数里的两个私用区字符去掉，免得不含花括号的标记与普通文本互相混淆；`link` 按普通文本渲染，它是客户端要打开的地址，不是展示文本。
 - **`email` 的时间在服务端定格。** 邮件是投递时定稿的产物，收件人无法重渲染，主题与正文按**收件人的时区**展开：消费作业时经 `i18n.Resolver.TimeZoneFor` 读一次收件人存下的时区，账户未存时区时按 UTC 渲染，布局自带偏移。读取出错与“未设置”是两回事：未设置按 UTC 渲染；出错不渲染任何文本，该渠道落 `failed`、记一条 Error（带类型键与原因，不带收件人），由作业重试，不按错误时区定格。
 - **`sms` 不渲染时间。** 短信只按语言解析出模板名，参数经字符串化走线路（见“短信参数的字符串化”）；模板参数里的时间按 UTC 秒级写出，不做本地化。
 

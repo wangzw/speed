@@ -41,7 +41,7 @@ export function createAuthSession(store?: AccessTokenStore): AuthSession
 export interface AuthSnapshot {
   state: 'anonymous' | 'authenticated'
   principal: AuthnPrincipal | null
-  impersonating: boolean                                        // 当前会话挂着一条有效冒充；匿名时恒为 false
+  impersonating: boolean                                        // 当前会话挂着一条有效的代为操作；匿名时恒为 false
   permissionSets: AuthPermissionSets
   features: FeatureState
   signInAgain?: { readonly loginName?: string }                 // 只在重新登录出口的登出提交的匿名快照上出现；loginName 是刚离开的账户的用户名，代为操作期间缺省
@@ -84,7 +84,7 @@ export interface AuthSession {
 
 - **流程操作接生成的接口；只有完成开启会话时改会话。** `startFlow`、`startAuthenticatedFlow`、`answerFlow`、`readFlow`、`abandonFlow` 把 `authn.login` 的流程操作转发给视图，交回该步的 `AuthnFlowState`。只有 `answerFlow` 落定一次完成时才改会话：一次 `purpose: 'login'` 的完成（`state: 'authenticated'`）建会话、转已认证；一次 `step-up` 的完成（`state: 'authenticated'`，服务端已轮换 cookie；令牌会话为 `state: 'elevated'`）更新凭据、主体不变；`purpose: 'link'` 与 `enroll` 的完成（`state: 'linked'`、`state: 'enrolled'`）不改登录态。`startFlow` 一律以 `delivery: 'session'` 开始（cookie 会话），故它从不产生令牌完成；令牌路径的登录流程由宿主以生成的 `authnLoginStart({ delivery: 'token' })` 自行开始，再把答复交给 `answerFlow`。`startAuthenticatedFlow` 的交付方式留给调用方（账户界面不设，服务端取其缺省，即 cookie 会话），`useStepUp` 不设交付方式，故它开的也是 cookie 流程。一次 `answerFlow` 以 2xx 完成了登录而随后的 `GET /api/v1/auth/me` 失败时，会话已经提交（cookie 已下发、服务端流程已终态）：该失败按读取失败浮出，可经 `restore()` 重试，不把这次登录报成失败，也不保留已完成的流程让调用方重发。
 - **`restore()` 从 cookie 重建会话。** 它读 `GET /api/v1/auth/session`：cookie 仍指向一个会话时，读 `GET /api/v1/auth/me` 取主体、转已认证并 resolve `true`，主体与 `impersonating` 一起提交，`impersonating` 取自 `GET /api/v1/auth/session` 应答的同名字段，缺省为 `false`。从匿名状态开始的恢复同时并行读 `GET /api/v1/features`，已认证状态下的恢复只读主体、保留特性态（见“特性态”）；无人登录（含读被 401 拒）时清本地并 resolve `false`；传输或服务端失败重抛原始 `ApiError`、本地快照不动。页面加载时调用一次即保持登录，同时也是 `@speed/api-client` 在带凭据的请求被不带模块码的 401 拒绝时跑的那条静默路径；带模块码的 401 是对那次请求的判定，不经这条路径（[api-client](design-web-api-client.md) 的“401 与静默刷新”）。**身份过渡窗口打开期间发出的恢复（无论应答何时落定），以及发出之后窗口才打开的那次恢复，无人登录的应答被丢弃**：resolve `false`、快照不动（见下一条）。它接受可选的 `issue`（`@speed/api-client` 交给刷新钩子的轮作用域请求函数）：两次读都经它发出，故其中任一次被拒即浮出给钩子，而不会加入正在 await 该调用的刷新轮；缺省时走生成的绑定请求函数。令牌会话不经它重建：该会话没有会话 cookie，`restore()` 只会读到无人登录；令牌会话的静默路径是 `refresh()`，要跨重载保持登录的宿主自行重建它。
-- **`beginIdentityTransition()` 覆盖凭据被替换的那段短窗口。** 唯一会用到它的写入是开始冒充：服务端轮换会话 cookie，而会话本身继续。窗口内已发出的读带的是被换下的旧 cookie，可被 401 拒；传输层的静默路径随即用旧 cookie 跑 `restore()`，读到“无人登录”：会话并未结束，本地快照却改为匿名，宿主看到一次假的登出。宿主在发出该写入之前调用 `beginIdentityTransition()`，在新身份落定之后（写入未落地时则立即）调用其返回的释放。窗口打开期间发出、或发出之后窗口才打开的恢复（无论应答何时落定）的无人登录应答被丢弃：`restore()` resolve `false`、快照不动，被拒的请求保留自己的 401；放行之后的下一次读落定真实状态：窗口内真的过期的会话也由那次读落定，不由带旧凭据的读落定。已认证的应答从不会被丢弃，故宿主在新凭据下的重读可在窗口内照常提交。释放按次幂等、窗口按次数计数：重叠的窗口要等每个释放都调用过才合上。**该守卫与身份无关，本包仍不知晓冒充的开始与结束**；它也不是世代守卫：轮换不是新会话，`restore()` 依旧不抬升世代。
+- **`beginIdentityTransition()` 覆盖凭据被替换的那段短窗口。** 唯一会用到它的写入是开始代为操作：服务端轮换会话 cookie，而会话本身继续。窗口内已发出的读带的是被换下的旧 cookie，可被 401 拒；传输层的静默路径随即用旧 cookie 跑 `restore()`，读到“无人登录”：会话并未结束，本地快照却改为匿名，宿主看到一次假的登出。宿主在发出该写入之前调用 `beginIdentityTransition()`，在新身份落定之后（写入未落地时则立即）调用其返回的释放。窗口打开期间发出、或发出之后窗口才打开的恢复（无论应答何时落定）的无人登录应答被丢弃：`restore()` resolve `false`、快照不动，被拒的请求保留自己的 401；放行之后的下一次读落定真实状态：窗口内真的过期的会话也由那次读落定，不由带旧凭据的读落定。已认证的应答从不会被丢弃，故宿主在新凭据下的重读可在窗口内照常提交。释放按次幂等、窗口按次数计数：重叠的窗口要等每个释放都调用过才合上。**该守卫与身份无关，本包仍不知晓代为操作的开始与结束**；它也不是世代守卫：轮换不是新会话，`restore()` 依旧不抬升世代。
 - **`refresh()` 用被持有的刷新令牌换新令牌对（令牌会话）。** 走 `POST /api/v1/auth/token` 的 `grant_type = refresh_token`，凭据为空（[api-client](design-web-api-client.md) 的凭据为空一档，即 `speedRequestCredentialless`）；其令牌的落地与世代守卫见“单飞刷新”与“世代守卫”。cookie 会话不持刷新令牌，`refresh()` 不发请求即 resolve `false`；其静默路径是 `restore()`。
 - **`listMethods` 读部署在场的登录方式发现文档。** 它转发 `GET /api/v1/auth/methods` 并解析成方法描述符文档（每个方法自报渲染类别、线协议、品牌标签、首步字段、是否可开户与绑定提供方，连同注册开关 `signup.enabled` 与 `signup.password.enabled`、部署级因素种类，以及匿名口令重置能力 `password_reset.enabled` 与可用渠道 `password_reset.methods`），随部署的 `authn.login.disabled-methods` 设置、`authn.login.password-reset` 开关与在场模块而变，前端不写死。口令方式不受 `authn.login.disabled-methods` 影响：该设置不接受 `password`，库里的原生值含它时读侧过滤掉它，口令方式照常可用；装配是否包含口令模块仍归宿主。使用方视图用它渲染渠道与“忘记口令”入口（[ADR-web-auth-channel-discovery](../../../adr/adr-web-auth-channel-discovery.md)、[ADR-authn-login-method-discovery](../../../adr/adr-authn-login-method-discovery.md)）。
 - **`register` 建号，不开启会话。** 它转发匿名注册操作 `POST /api/v1/auth/register`，请求体要求用户名、邮箱与口令，另可带显示名、语言与时区；交回 `AuthnLoginRegistration`（`state: 'registered'`、账户标识与未证明预留 `{state: 'pending', email}`）。快照、权限表与特性态都不变：注册不是登录，会话仍由随后的 `startFlow`／`answerFlow` 建立。自动登录被拒时账户已经建成，调用方退回登录表单。
@@ -151,9 +151,9 @@ export function isOperationSuperseded(value: unknown): value is OperationSuperse
 
 **特性文档有解析守卫。** `parseFeatureDocument` 校验应答是对象、`features` 是字符串数组；任一项不过，特性态以 `code: client.protocol` 的错误进入 `failed`。应答里有前端不认识的名字时照收，不报错。
 
-**冒充开始或结束都不重取。** 特性文档与调用者身份无关；冒充期间整页刷新时，从匿名状态开始的恢复照常读到它。
+**开始或结束代为操作都不重取。** 特性文档与调用者身份无关；代为操作期间整页刷新时，从匿名状态开始的恢复照常读到它。
 
-**冒充开始与结束改变的是主体与 `impersonating`，auth-core 自己并不知道这两个事件**（决策见 [ADR-web-impersonation-shell](../../../adr/adr-web-impersonation-shell.md)）。冒充期间 `GET /api/v1/auth/me` 读的是被冒充账户，快照的 `principal` 因此是被冒充者；快照不携带发起者的标识，看着屏幕的就是发起者。开始或结束冒充的写入由宿主绑定的操作发出，宿主在它落定后调用 `restore()` 重读，快照随之改变。`restore()` 所读的 `GET /api/v1/auth/session` 与 `GET /api/v1/auth/me` 都登记为可冒充，冒充期间照常可读。**开始冒充会轮换会话 cookie**，这是 `beginIdentityTransition()` 存在的理由（见“外部接口契约”的“会话”）：宿主在发出该写入之前打开窗口、在新身份落定后释放。窗口覆盖的只是凭据替换：本包仍只知道凭据在被换，不知道换的是冒充；结束冒充不轮换令牌，宿主不为它打开窗口。
+**开始或结束代为操作改变的是主体与 `impersonating`，auth-core 自己并不知道这两个事件**（决策见 [ADR-web-impersonation-shell](../../../adr/adr-web-impersonation-shell.md)）。代为操作期间 `GET /api/v1/auth/me` 读的是被代为操作的账户，快照的 `principal` 因此是被代为操作的账户；快照不携带发起者的标识，看着屏幕的就是发起者。开始或结束代为操作写入由宿主绑定的操作发出，宿主在它落定后调用 `restore()` 重读，快照随之改变。`restore()` 所读的 `GET /api/v1/auth/session` 与 `GET /api/v1/auth/me` 都登记为可代为操作，代为操作期间照常可读。**开始代为操作会轮换会话 cookie**，这是 `beginIdentityTransition()` 存在的理由（见“外部接口契约”的“会话”）：宿主在发出该写入之前打开窗口、在新身份落定后释放。窗口覆盖的只是凭据替换：本包仍只知道凭据在被换，不知道换的是代为操作；结束代为操作不轮换令牌，宿主不为它打开窗口。
 
 ### hook
 

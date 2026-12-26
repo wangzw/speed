@@ -166,7 +166,7 @@ MCP 模块 `mcp`（[mcp](modules/design-mcp.md)）同样是 `pkg` 里的一个�
 graph TD
   subgraph authn["pkg/authn"]
     aroot["根包<br/>接口与数据类型"]
-    aleaf["子包<br/>网关、账户、会话、令牌、登录、多因素、<br/>短信、企业 SSO、冒充、管理面"]
+    aleaf["子包<br/>网关、账户、会话、令牌、登录、多因素、<br/>短信、企业 SSO、代为操作、管理面"]
   end
   subgraph tenant["pkg/tenant"]
     troot["根包<br/>租户标识与上下文"]
@@ -265,7 +265,7 @@ graph TD
   fboard --> authzroot
 ```
 
-箭头表示 import。**根包只依赖标准库**，声明特性的模块 import 它不带进任何第三方库，认证的子包 import 它也不违反不变量 17。`feature.board` 取用 `pkg/http` 的登记接口挂出特性文档的路由，经认证根包的 `Gate` 把该路由登记为可冒充，经授权根包的 `Gate` 把它登记为开放，方向是它指向这些包；`pkg/http`、认证根包与授权根包都不 import `pkg/feature`，`core` 也不 import 它（不变量 2）。`feature.board` 不被任何模块 import，声明模块只经注册表取用它交付的 `feature.Board`（[feature](modules/design-feature.md)）。
+箭头表示 import。**根包只依赖标准库**，声明特性的模块 import 它不带进任何第三方库，认证的子包 import 它也不违反不变量 17。`feature.board` 取用 `pkg/http` 的登记接口挂出特性文档的路由，经认证根包的 `Gate` 把该路由登记为可代为操作，经授权根包的 `Gate` 把它登记为开放，方向是它指向这些包；`pkg/http`、认证根包与授权根包都不 import `pkg/feature`，`core` 也不 import 它（不变量 2）。`feature.board` 不被任何模块 import，声明模块只经注册表取用它交付的 `feature.Board`（[feature](modules/design-feature.md)）。
 
 ## 逻辑部署架构
 
@@ -380,21 +380,21 @@ speed 不引入进程边界。宿主是单一进程，注册表与全部模块�
 
 ### 认证与授权边界
 
-认证交付身份系统：登录、会话、令牌、多因素、企业 SSO、冒充、账户存储，以及客户端程序经用户批准取得的授权码与工作负载的令牌交换；授权由 [authz](modules/design-authz.md) 承载，接口只有 `Decider` 一处（[ADR-authn-scope](../adr/adr-authn-scope.md)、[ADR-authn-decision-seam](../adr/adr-authn-decision-seam.md)、[ADR-authz-decision-seam](../adr/adr-authz-decision-seam.md)）。归属认证的判据是判定所需的输入：只需要凭据、账户、标识、会话、令牌、因素、IdP 配置与冒充记录这类认证事实的归认证，还需要资源、动作与策略的归授权。判定接口 `Decider` 缺席即全拒：认证自己的管理面与冒充的开始都不在它缺席时放行。网关与 `tenant.admission` 不写 403，认证强度不足答 401，非成员与冒充范围不符答 404，403 出现在认证自己的处理器里与 `authz.guard`（[authn](modules/authn/design-authn.md)、[authn-failure](modules/authn/design-authn-failure.md)、[authz](modules/design-authz.md)）。
+认证交付身份系统：登录、会话、令牌、多因素、企业 SSO、代为操作、账户存储，以及客户端程序经用户批准取得的授权码与工作负载的令牌交换；授权由 [authz](modules/design-authz.md) 承载，接口只有 `Decider` 一处（[ADR-authn-scope](../adr/adr-authn-scope.md)、[ADR-authn-decision-seam](../adr/adr-authn-decision-seam.md)、[ADR-authz-decision-seam](../adr/adr-authz-decision-seam.md)）。归属认证的判据是判定所需的输入：只需要凭据、账户、标识、会话、令牌、因素、IdP 配置与代为操作记录这类认证事实的归认证，还需要资源、动作与策略的归授权。判定接口 `Decider` 缺席即全拒：认证自己的管理面与代为操作的开始都不在它缺席时放行。网关与 `tenant.admission` 不写 403，认证强度不足答 401，非成员与代为操作范围不符答 404，403 出现在认证自己的处理器里与 `authz.guard`（[authn](modules/authn/design-authn.md)、[authn-failure](modules/authn/design-authn-failure.md)、[authz](modules/design-authz.md)）。
 
 **MCP 工具调用不另设判定点**。一次工具调用在进程内重放成一次 HTTP 请求，带着 MCP 请求的凭据，经目标端点的网关、租户解析、准入、限流、审计与授权，与以同一凭据经 HTTP 调用同一操作走同一条链；订阅 [MCP 事件](../glossary.md)同样不另设判定点：MCP 模块以订阅者的凭据重放一个已有的读取接口，按它的答复决定能否订阅、已有的订阅能否继续。MCP 模块自己不读权限，从身份取[限定租户](../glossary.md)，用来填写重放的租户（[mcp](modules/design-mcp.md)、[ADR-mcp-tools-from-operations](../adr/adr-mcp-tools-from-operations.md)、[ADR-authn-bound-tenant](../adr/adr-authn-bound-tenant.md)）。限流按[接入端点](../glossary.md)分开计数，一次工具调用只计一次，记在 MCP 服务器所在端点名下，租户取令牌的限定租户（[ADR-ratelimit-dimension](../adr/adr-ratelimit-dimension.md)）；各端点的额度与窗口可以单设，也可以按租户调（[ADR-ratelimit-endpoint-limits](../adr/adr-ratelimit-endpoint-limits.md)）。
 
-**身份由网关盖章**。校验后端只交出判决，不写请求上下文；网关在出口检查全部成立之后才把身份写进上下文，注入口不导出（[ADR-authn-verdict](../adr/adr-authn-verdict.md)）。身份的实际操作者 `Actor()` 是真正动手的账户，冒充时与生效账户 `Account()` 不同；授权的判定取生效账户 `Account()`，冒充期间替谁行事就按谁的权限判，发起者的权限不生效；限流、审计与设置的归责取责任键 `Key()`，即实际操作者（[ADR-authn-identity](../adr/adr-authn-identity.md)）。
+**身份由网关盖章**。校验后端只交出判决，不写请求上下文；网关在出口检查全部成立之后才把身份写进上下文，注入口不导出（[ADR-authn-verdict](../adr/adr-authn-verdict.md)）。身份的实际操作者 `Actor()` 是真正动手的账户，代为操作时与生效账户 `Account()` 不同；授权的判定取生效账户 `Account()`，代为操作期间替谁行事就按谁的权限判，发起者的权限不生效；限流、审计与设置的归责取责任键 `Key()`，即实际操作者（[ADR-authn-identity](../adr/adr-authn-identity.md)）。
 
-**会话与令牌的撤销入口只有登录会话**。登录会话权威存放在 db，撤销以会话行的撤销标记为准；刷新令牌与冒充记录挂在会话上，撤销会话即撤销它们；访问令牌不另设撤销清单，校验时核对它所属的会话与账户的 `valid_after`。账户停用与删除经认证模块自己的事务、`AccountLifecycle` 钩子与事件补偿清理，清理没做完时，`valid_after` 与账户状态兜底，残留的行不能用于认证（[ADR-authn-session](../adr/adr-authn-session.md)、[ADR-authn-account-lifecycle](../adr/adr-authn-account-lifecycle.md)）。撤销在各副本上的生效有上界，上界取自校验缓存的有效期，属于下文有界放宽的一部分。
+**会话与令牌的撤销入口只有登录会话**。登录会话权威存放在 db，撤销以会话行的撤销标记为准；刷新令牌与代为操作记录挂在会话上，撤销会话即撤销它们；访问令牌不另设撤销清单，校验时核对它所属的会话与账户的 `valid_after`。账户停用与删除经认证模块自己的事务、`AccountLifecycle` 钩子与事件补偿清理，清理没做完时，`valid_after` 与账户状态兜底，残留的行不能用于认证（[ADR-authn-session](../adr/adr-authn-session.md)、[ADR-authn-account-lifecycle](../adr/adr-authn-account-lifecycle.md)）。撤销在各副本上的生效有上界，上界取自校验缓存的有效期，属于下文有界放宽的一部分。
 
 **认证在依赖不可用时拒绝，放宽只有一个有界的封闭集**。db、kv、签名密钥、短信发送方、IdP 与工作负载签发方不可用时，对应路径答 503，不答 200，也不答 401。放宽限于校验缓存的有效期、`check-session` 的显式放宽、设置变更的传播延迟与 IdP 元数据的证书陈旧窗口，各自带设置与上界，清单与取值见 [authn-failure](modules/authn/design-authn-failure.md)（[ADR-authn-failure](../adr/adr-authn-failure.md)）。放宽开关是设置项，缺省取严的一端。经 `settings.admin` 管理面写全局层时，写入由平台域判定并留强制档审计；设置被改到放宽的方向时，认证不阻止，另写警告并经审计接口记一条 `authn.settings.relaxed`，记录只含键名与方向（[authn-config](modules/authn/design-authn-config.md)、[ADR-authn-settings-and-secrets](../adr/adr-authn-settings-and-secrets.md)）。
 
 **秘密只以封闭的几种形态存放**。认证自己持有的机密只以哈希、数据库加密列与文件这几种形态存放，这是封闭集：口令、令牌、授权码、验证码与服务密钥存哈希，因素种子与 IdP 客户端密钥存加密列，JWT（[REF-rfc7519](../references.md)）签名私钥与 SAML（[REF-saml2](../references.md)）私钥存文件。提供方发给宿主的客户端密钥与厂商密钥存在配置的敏感项里；配齐时它们是启动必须项，未配置时对应能力自行关闭。秘密不进命令行、不进设置，也不进日志、事件、审计与指标；配置的 `Sensitive` 不向日志登记脱敏，持有秘密配置值的模块各自把该值登记为日志的字面量匹配器。签名私钥不放 db，使 db 根密钥这个单点不连带令牌的签名（[authn-config](modules/authn/design-authn-config.md)）。
 
-**冒充与审计绑定在一起**。冒充开始之前先写强制档审计，写不成功冒充不开始；`authn.impersonation` 与 `authn.admin` 把审计功能当必需依赖，装配里没有审计即启动失败。冒充期间的请求级与语句级审计行，`actor` 列取发起冒充的管理员，明细带被冒充者、冒充范围与会话。冒充限定在一个租户内，由下列执行点合起来保证：冒充模块在装配期必需租户准入层交付的 `ScopeGuard`，网关只放冒充身份进准入层所守的端与登记为可冒充的路由，准入层核对冒充身份的范围等于请求的租户。缺任何一个执行点，换一个不带租户解析的端就越过了租户边界（[ADR-authn-impersonation](../adr/adr-authn-impersonation.md)、[authn-impersonation](modules/authn/design-authn-impersonation.md)）。
+**代为操作与审计绑定在一起**。开始代为操作之前先写强制档审计，写不成功代为操作不开始；`authn.impersonation` 与 `authn.admin` 把审计功能当必需依赖，装配里没有审计即启动失败。代为操作期间的请求级与语句级审计行，`actor` 列取开始代为操作的管理员，明细带被代为操作的账户、代为操作范围与会话。代为操作限定在一个租户内，由下列执行点合起来保证：代为操作模块在装配期必需租户准入层交付的 `ScopeGuard`，网关只放代为操作身份进准入层所守的端与登记为可代为操作的路由，准入层核对代为操作身份的范围等于请求的租户。缺任何一个执行点，换一个不带租户解析的端就越过了租户边界（[ADR-authn-impersonation](../adr/adr-authn-impersonation.md)、[authn-impersonation](modules/authn/design-authn-impersonation.md)）。
 
-**成员准入的覆盖面同样是装配的结果，不是认证的承诺**。账户是全局的，用户账户可属多个租户，[服务账户](../glossary.md)恰属一个租户（[ADR-authn-service-account-tenant](../adr/adr-authn-service-account-tenant.md)），租户仍取自请求侧，不从身份派生；账户是不是租户成员由租户目录里的准入层判定，认证只存成员关系。不装准入层的装配没有任何一层核对成员关系与冒充范围，是开放的越权路径，没有一层会报错（[ADR-tenant-admission](../adr/adr-tenant-admission.md)、[tenant-admission](modules/tenant/design-tenant-admission.md)）。认证网关的覆盖面也是装配与配置的结果：它默认守入口模块声明的全部端，显式收窄的清单之外的端没有认证层，成因与察觉手段见 [authn](modules/authn/design-authn.md) 的非保证。
+**成员准入的覆盖面同样是装配的结果，不是认证的承诺**。账户是全局的，用户账户可属多个租户，[服务账户](../glossary.md)恰属一个租户（[ADR-authn-service-account-tenant](../adr/adr-authn-service-account-tenant.md)），租户仍取自请求侧，不从身份派生；账户是不是租户成员由租户目录里的准入层判定，认证只存成员关系。不装准入层的装配没有任何一层核对成员关系与代为操作范围，是开放的越权路径，没有一层会报错（[ADR-tenant-admission](../adr/adr-tenant-admission.md)、[tenant-admission](modules/tenant/design-tenant-admission.md)）。认证网关的覆盖面也是装配与配置的结果：它默认守入口模块声明的全部端，显式收窄的清单之外的端没有认证层，成因与察觉手段见 [authn](modules/authn/design-authn.md) 的非保证。
 
 ### 性能与容量目标
 

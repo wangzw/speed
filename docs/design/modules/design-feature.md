@@ -10,7 +10,7 @@
 
 - **根包 `pkg/feature` 定义声明接口**：模块用资源 `Spec` 声明自己服务的特性，用功能 `Board` 贴出本进程里成立的条件特性；根包按名字规则校验声明，以哨兵错误判出失败。根包的非测试代码只 import 标准库，声明特性的模块 import 它不带进任何第三方库。
 - **模块 `feature.board`（包 `pkg/feature/board`）发布特性文档**：在 `Prepare` 校验可用集里的全部声明，在 `Migrate` 打开贴出窗口，在 `Init` 挂出 `GET /api/v1/features` 并向认证网关登记，在 `Start` 封板、算出本进程的特性集并冻结应答字节，请求期答出冻结的字节。
-- **冻结进程级特性文档**：取值由本进程的装配决定，在 `Start` 冻结，与调用者身份无关，冒充开始或结束都不改变它（[ADR-feature-document](../../adr/adr-feature-document.md)）。
+- **冻结进程级特性文档**：取值由本进程的装配决定，在 `Start` 冻结，与调用者身份无关，开始或结束代为操作都不改变它（[ADR-feature-document](../../adr/adr-feature-document.md)）。
 
 ### 特性文档承载的事实
 
@@ -130,7 +130,7 @@ core.Module{
 **路由。** 本模块在 `feature.board.endpoint` 点名的端上挂 `GET /api/v1/features`，并在 `Init` 登记：
 
 - `authn.Gate` 必须取得到，取不到时 `Init` 返回包装了 `feature.ErrNoGate` 的错误，进程不启动；
-- 以 `Impersonable(endpoint, GET, "/api/v1/features")` 登记该路由，冒充身份照常读到特性文档；
+- 以 `Impersonable(endpoint, GET, "/api/v1/features")` 登记该路由，代为操作身份照常读到特性文档；
 - 取得到 `authz.Gate` 时以 `Open(GET, "/api/v1/features")` 登记该路由为开放。`Open` 按（方法，路径）登记、不带端名：所在端不受授权守卫时这条登记不改变任何判定，所在端受授权守卫、`authz.guard.undeclared` 为 `closed` 时这条登记使该路由不会得到 403。
 
 **应答。** 已认证的请求得到 `200 application/json`，带 `Cache-Control: no-store`：
@@ -169,7 +169,7 @@ core.Module{
 | `pkg/config` | `feature.board` | 声明并读取 `feature.board.endpoint` |
 | `pkg/http` | `feature.board` | `Router`、`Endpoint`、`Spec`；挂路由、声明片段 |
 | gin（[REF-gin](../../references.md)） | `feature.board` | 路由的 handler 是 `gin.HandlerFunc`；已在 `pkg/http` 的依赖闭包里 |
-| `pkg/authn` 根包 | `feature.board` | `Gate`：登记可冒充；`ErrExemptionUnguarded` 由网关报出 |
+| `pkg/authn` 根包 | `feature.board` | `Gate`：登记可代为操作；`ErrExemptionUnguarded` 由网关报出 |
 | `pkg/authz` 根包 | `feature.board` | 可选：`Gate`，登记开放 |
 | `pkg/log` | `feature.board` | 可选：`Start` 的集合摘要 |
 
@@ -251,7 +251,7 @@ sequenceDiagram
     C->>W: GET /api/v1/features
     alt 匿名
         W-->>C: 401
-    else 已认证，含冒充身份
+    else 已认证，含代为操作身份
         W->>B: 放行
         B-->>C: 200，no-store，冻结的字节
     end
@@ -289,7 +289,7 @@ sequenceDiagram
 
 ### 走查
 
-以 `notification.delivery` 声明的条件特性 `notification.channel.email` 为例。`Prepare` 从可用集收齐全部 `Spec`，校验名字格式、首段与唯一性，任一失败即启动失败；通过时注册表里没有因此新增状态。`Migrate` 打开贴出窗口，窗口状态从关闭变为开放。`Init` 中，`notification.delivery` 在决定邮件渠道是否成立的同一处判定里调用 `Post("notification.delivery", "notification.channel.email")`，贴出记录记下这一对；渠道不成立时它不贴出，记录里没有这一项。`Start` 封板，窗口状态变为封板，先核对每条贴出都对应贴出者声明的条件特性，再按 `inForce` 算出特性集：声明模块在启用集里且这一对已贴出，名字计入；同一份集合里的静态特性只按声明模块是否在启用集判定。名字升序去重后序列化成应答字节，此后的请求期只写出这份字节，冒充开始或结束都不改变它。
+以 `notification.delivery` 声明的条件特性 `notification.channel.email` 为例。`Prepare` 从可用集收齐全部 `Spec`，校验名字格式、首段与唯一性，任一失败即启动失败；通过时注册表里没有因此新增状态。`Migrate` 打开贴出窗口，窗口状态从关闭变为开放。`Init` 中，`notification.delivery` 在决定邮件渠道是否成立的同一处判定里调用 `Post("notification.delivery", "notification.channel.email")`，贴出记录记下这一对；渠道不成立时它不贴出，记录里没有这一项。`Start` 封板，窗口状态变为封板，先核对每条贴出都对应贴出者声明的条件特性，再按 `inForce` 算出特性集：声明模块在启用集里且这一对已贴出，名字计入；同一份集合里的静态特性只按声明模块是否在启用集判定。名字升序去重后序列化成应答字节，此后的请求期只写出这份字节，开始或结束代为操作都不改变它。
 
 ### 声明校验
 
@@ -333,7 +333,7 @@ sequenceDiagram
 
 ### 请求
 
-网关先判身份：匿名请求得到 401；已认证的请求与冒充身份放行到本模块。本模块的 handler 写出头与冻结的字节，请求期没有失败路径，不读注册表、不读配置、不访问任何后端。
+网关先判身份：匿名请求得到 401；已认证的请求与代为操作身份放行到本模块。本模块的 handler 写出头与冻结的字节，请求期没有失败路径，不读注册表、不读配置、不访问任何后端。
 
 ## 错误与失败语义
 
@@ -350,7 +350,7 @@ sequenceDiagram
 | 所在监听不把 `/api/v1/features` 交给点名的端 | 入口模块的 `Serve` | `speedhttp.ErrUnclaimedRoute`，启动失败 |
 | 窗口之外调用 `Post` | 调用当场 | panic |
 | 匿名请求 | 请求期 | 网关的 401 |
-| 已认证请求，含冒充身份 | 请求期 | 200 与冻结的字节 |
+| 已认证请求，含代为操作身份 | 请求期 | 200 与冻结的字节 |
 
 **本模块不降级、不重试。** 装配上的缺陷在启动期判出；封板之后应答是预计算的字节，请求期不产生本模块自己的失败。
 
@@ -395,7 +395,7 @@ authn 的登录前事实不按租户取值：登录不认识租户（[authn-logi
 | 名字规则与可用集上的声明校验 | 已实现 | `pkg/feature/feature.go` `ValidName`；`pkg/feature/board/board.go` `validate` |
 | 贴出窗口与封板 | 已实现 | `pkg/feature/board/board.go` `board.Post`、`board.open`、`board.seal` |
 | 按启用集与 `AllResources` 覆盖算出特性集 | 已实现 | `pkg/feature/board/board.go` `board.collect` |
-| `GET /api/v1/features`：网关可冒充登记、授权开放登记、`no-store` 应答 | 已实现 | `pkg/feature/board/board.go` `board.wire`；`pkg/feature/board/handler.go` `board.serve` |
+| `GET /api/v1/features`：网关可代为操作登记、授权开放登记、`no-store` 应答 | 已实现 | `pkg/feature/board/board.go` `board.wire`；`pkg/feature/board/handler.go` `board.serve` |
 | operation 声明与片段生成 | 已实现 | `pkg/feature/board/operations.go` `operations`、`FeatureBoardDocument`；`pkg/feature/board/openapi_generated_test.go` |
 | `Start` 的集合摘要日志 | 已实现 | `pkg/feature/board/board.go` `board.seal`；`pkg/feature/board/handler.go` `digestOf` |
 | `/api/v1/features` 落在点名的端的认领之内的启动期核对 | 已实现 | `pkg/http/dispatch.go` `buildDispatch`、`(*dispatch).verifyRoutes` |

@@ -223,7 +223,7 @@ graph TD
 
 **断开之后重新连上时也回读一次**（REQ-notifications-058）。断开期间写入的消息不会再有提示，所以连接断开、一次尝试失败或页面隐藏之后，下一次连上时失效同样两处键，与收到一帧时走同一个函数：正在显示的查询立即重读，其余的标为陈旧，徽标与列表因此一同更新。失败的尝试不引起读取；挂载时发出的那次尝试直接连上时也不引起，界面挂载时已经读过。连上由开启器的 `onOpen` 得知，它只在应答为 2xx 时调用（[api-client](design-web-api-client.md)）。租户或生效身份改变时旧订阅先关闭，关闭之后的回调一律不起作用，因此不会为旧的租户或身份回读。
 
-订阅按（租户，收件人）登记，收件人是身份的生效账户，冒充期间是被冒充账户（[notification-stream](../notification/design-notification-stream.md)）。因此订阅不只随租户变化重开：开始或结束冒充之后，宿主以身份变更代数重建 `NotificationStreamProvider`，订阅按新的生效账户重新连接（[design-starters](../design-starters.md) 的“冒充期间的壳”）。
+订阅按（租户，收件人）登记，收件人是身份的生效账户，代为操作期间是被代为操作的账户（[notification-stream](../notification/design-notification-stream.md)）。因此订阅不只随租户变化重开：开始或结束代为操作之后，宿主以身份变更代数重建 `NotificationStreamProvider`，订阅按新的生效账户重新连接（[design-starters](../design-starters.md) 的“代为操作期间的壳”）。
 
 连接结束或失败各上报一次，provider 以封顶的指数退避重开（基 1s，封顶 30s）。连上本身不复位退避，收到一帧或标签页由隐藏变为可见才复位。页面隐藏时关闭连接、可见时立即重开：后台标签页不需要一条长连接，返回的访客也不必等退避走完。撤销时关闭连接并移除可见性监听。
 

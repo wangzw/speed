@@ -30,7 +30,7 @@
 | 术语 | 英文 | 适用范围 | 定义 |
 |---|---|---|---|
 | 审计行 | entry | 本模块与审计主题的决策记录 | 本模块记录的最小单位：时间、主体、主体种类、租户、来源通路、动作、对象、结果、用途与明细。 |
-| 主体 | subject | 本模块与审计主题的决策记录 | 审计行里记的行动者，落在审计表的 `actor` 列：上下文里认证身份的责任键，即实际操作者；冒充时是真正动手的账户，不是被冒充的账户。取法见审计行的补全。 |
+| 主体 | subject | 本模块与审计主题的决策记录 | 审计行里记的行动者，落在审计表的 `actor` 列：上下文里认证身份的责任键，即实际操作者；代为操作时是真正动手的账户，不是被代为操作的账户。取法见审计行的补全。 |
 | 捕获通路 | capture path | 本模块与审计主题的决策记录 | 事实进入本模块的一条途径。划分见 [ADR-audit-capture](../../../adr/adr-audit-capture.md)。 |
 | 记录接口 | record seam | 本模块与审计主题的决策记录 | 别的模块主动交出审计行的入口，即 `Audit.Record`。 |
 | 来源通路 | source | 本模块与审计主题的决策记录 | 一条审计行由哪条捕获通路产生。 |
@@ -151,24 +151,24 @@ const (
 | 字段 | 来源 |
 |---|---|
 | 时间 | 受理时取 |
-| 主体 | 写进审计表的 `actor` 列：上下文里的认证身份的责任键 `Key()`，即实际操作者；上下文里没有身份时为空。身份是冒充身份时，被冒充的账户不在这一列，在明细里（见下） |
+| 主体 | 写进审计表的 `actor` 列：上下文里的认证身份的责任键 `Key()`，即实际操作者；上下文里没有身份时为空。身份是代为操作身份时，被代为操作的账户不在这一列，在明细里（见下） |
 | 主体种类 | 写进审计表的 `actor_kind` 列：上下文里的认证身份的 `ActorKind()`，即实际操作者账户种类的字符串形式（`user` 或 `service`，见 [authn](../authn/design-authn.md) 的身份）；上下文里没有身份时为空。它在受理时写下，读的一方据它分辨用户账户与服务账户，不必读账户，账户删除之后也一样 |
 | 租户 | 上下文里的租户标识，取字符串形式；上下文里没有租户时为空。落在跨租户标记下的语句没有租户，其审计行同样为空，不记成发起它的那个请求的租户（见 [tenant](../tenant/design-tenant.md) 的跨租户）。事件级通路另有一处上文，见事件级捕获 |
 | 来源通路 | 产出这条审计行的通路，取 `Source` 的一个取值 |
 
 **主体与租户都取字符串，不引用交付它们的模块的类型。** 判据与事件总线相同：让一个模块的标识类型进入接口，接口所在的包就要 import 定义它的那个包。代价不是一份第三方依赖，而是本模块的接口对认证与租户的具体功能接口的依赖（见 [event](../event/design-event.md)）。读取它们因此发生在实现子包里。主体那一列的字符串是认证模块定义的责任键，本模块不重复这条定义，也不解析它的内部结构（见 [authn](../authn/design-authn.md) 的身份）。
 
-**`on_behalf_of`、`impersonation_scope` 与 `session` 只由本模块在冒充行上写入。** 上下文里的身份是冒充身份（身份的 `Impersonating()` 为真）时，补全步骤往明细写入这些键，覆盖调用方放在同名下的值；其余的行，包括上下文里没有身份的行，调用方放进明细的同名键一律剥掉，调用方交来的映射不被改动。判据与代价见 [ADR-audit-impersonation](../../../adr/adr-audit-impersonation.md)。键名与取值如下，这一组是封闭集：
+**`on_behalf_of`、`impersonation_scope` 与 `session` 只由本模块在代为操作行上写入。** 上下文里的身份是代为操作身份（身份的 `Impersonating()` 为真）时，补全步骤往明细写入这些键，覆盖调用方放在同名下的值；其余的行，包括上下文里没有身份的行，调用方放进明细的同名键一律剥掉，调用方交来的映射不被改动。判据与代价见 [ADR-audit-impersonation](../../../adr/adr-audit-impersonation.md)。键名与取值如下，这一组是封闭集：
 
 | 键 | 取值 |
 |---|---|
-| `on_behalf_of` | 身份的 `Account()`，即被冒充的账户 |
-| `impersonation_scope` | 身份的 `Scope()` 给出的租户，即冒充限定的那个租户 |
+| `on_behalf_of` | 身份的 `Account()`，即被代为操作的账户 |
+| `impersonation_scope` | 身份的 `Scope()` 给出的租户，即代为操作限定的那个租户 |
 | `session` | 身份的 `Session()` |
 
-冒充身份经网关的出口检查保证带会话与冒充范围（见 [authn](../authn/design-authn.md) 的身份），所以冒充行上 `on_behalf_of`、`impersonation_scope` 与 `session` 都在。身份没有会话时不写 `session`，并删除调用方放在这个名下的值，行不带身份没有的会话；这是本模块对一个没有经过出口检查的身份的防御，不是网关盖出的身份会走到的分支。
+代为操作身份经网关的出口检查保证带会话与代为操作范围（见 [authn](../authn/design-authn.md) 的身份），所以代为操作行上 `on_behalf_of`、`impersonation_scope` 与 `session` 都在。身份没有会话时不写 `session`，并删除调用方放在这个名下的值，行不带身份没有的会话；这是本模块对一个没有经过出口检查的身份的防御，不是网关盖出的身份会走到的分支。
 
-主体列在这时仍是实际操作者：审计行回答“谁动的手”，“替谁”由明细回答。这些键由本模块从上下文里的身份写入，不分来源通路，凡是补全那一刻上下文里带着冒充身份的行都带它们；各通路补全时手上的上下文不同，事件级通路里订阅回调收到的上下文不带发布方的上下文时，那条通路的行不带这些键（见非保证）。审计表的结构不变：表上没有按被冒充者索引的列，按被冒充者聚合要读明细（见非保证）。
+主体列在这时仍是实际操作者：审计行回答“谁动的手”，“替谁”由明细回答。这些键由本模块从上下文里的身份写入，不分来源通路，凡是补全那一刻上下文里带着代为操作身份的行都带它们；各通路补全时手上的上下文不同，事件级通路里订阅回调收到的上下文不带发布方的上下文时，那条通路的行不带这些键（见非保证）。审计表的结构不变：表上没有按被代为操作的账户索引的列，按被代为操作的账户聚合要读明细（见非保证）。
 
 **一条审计行不因为主体或租户为空而被拒绝。** 系统级操作、豁免路由与没有凭据的可选认证路由上没有主体或租户，而它们同样是要留痕的那一类。登录发生在没有身份的豁免路由上，请求级通路为它写不出主体，由认证经接口级自己记（见 [authn-events](../authn/design-authn-events.md) 的审计）。
 
@@ -270,7 +270,7 @@ const (
 | `pkg/event` | 订阅配置点名的类型 | `Init` 取用，不声明 |
 | `pkg/http` | 在受审计端点登记请求级捕获层；层是一个 `gin.HandlerFunc`，读 `c.FullPath()` 与 `c.Writer` | `Init` 取用，不声明 |
 | gin | 层的类型与读取请求的方法；已在 `pkg/http` 的依赖闭包里，不为宿主另增依赖 | 编译期 |
-| `pkg/authn` | 经 `FromContext` 读出身份：主体取责任键 `Key()`，主体种类取 `ActorKind()`，冒充身份另取 `Account()`、`Scope()` 与 `Session()` 写进明细 | 无构造期依赖 |
+| `pkg/authn` | 经 `FromContext` 读出身份：主体取责任键 `Key()`，主体种类取 `ActorKind()`，代为操作身份另取 `Account()`、`Scope()` 与 `Session()` 写进明细 | 无构造期依赖 |
 | `pkg/tenant` | 经 `FromContext` 读出租户标识 | 无构造期依赖 |
 
 **这些依赖都在实现子包里，接口包只依赖标准库。** 锚定 `(*Audit)(nil)` 的模块 import 接口包，实现子包绑定的那些库不进宿主的 `go.mod`，宿主的 `go.sum` 与实际下载则会经被引入包的测试闭包带上它们，只有读整图的操作会看到全部实现所绑的库（[ADR-audit-anchor](../../../adr/adr-audit-anchor.md)）。
@@ -320,7 +320,7 @@ sequenceDiagram
     H-->>M: 处理完毕，带着结果
     Note over M: 只记配置点名的<br/>端名与请求项
     M->>J: Record
-    J-->>J: 补全时间、主体、租户；冒充时补入明细键
+    J-->>J: 补全时间、主体、租户；代为操作时补入明细键
     J-->>J: 遮蔽明细中的敏感键名
     J->>J: 写审计表
     M-->>C: 返回
@@ -462,7 +462,7 @@ sequenceDiagram
 
 **记录接口沿用调用方上下文的取消。** 要这一行的是调用方，它放弃了自己的操作，`Record` 就返回写入失败，由它决定怎么处置；这与请求级、事件级不同，它们没有可以告知的调用方。
 
-**记录接口写出的行不属于调用方的事务。** 它另占一条连接，提交与回滚各自独立：调用方的事务随后回滚，这一行仍在。要以“没有这一行就不执行动作”为条件的调用方，因此在动作的事务之外、动作之前调用 `Record`，返回错误即不执行；动作随后失败时，它自己再记一条失败的行，用动作标识与先写的一行对应。认证的管理面与冒充即这样做（见 [authn-events](../authn/design-authn-events.md) 的强制档的写入顺序）。在动作的事务里调用它，单写者引擎与只开一条连接的库上写不成功，见写入的等待。
+**记录接口写出的行不属于调用方的事务。** 它另占一条连接，提交与回滚各自独立：调用方的事务随后回滚，这一行仍在。要以“没有这一行就不执行动作”为条件的调用方，因此在动作的事务之外、动作之前调用 `Record`，返回错误即不执行；动作随后失败时，它自己再记一条失败的行，用动作标识与先写的一行对应。认证的管理面与代为操作即这样做（见 [authn-events](../authn/design-authn-events.md) 的强制档的写入顺序）。在动作的事务里调用它，单写者引擎与只开一条连接的库上写不成功，见写入的等待。
 
 ### 写入的等待
 
@@ -551,9 +551,9 @@ sequenceDiagram
 - **没有匹配路由的请求不留请求级审计行。** 层只对已匹配的路由比对请求项，探测不存在的路径留不下痕。
 - **漏写的端点不报错。** `endpoints` 里没写的端点上没有任何请求级捕获，启动期不失败，也不产生诊断；察觉它靠入口模块组装时逐端的链清单里没有代表审计功能的那一层（见 [http](../http/design-http.md)）。反过来不成立：`requests` 为空时本层照样登记，链清单里有它而它一个请求也不记，这一档要看 `capture in force` 那一行里的请求项条数。
 - **被认证层、租户解析层或限流层拒绝的请求不留请求级审计行。** 本层排在鉴别与限流两个阶段之后，未通过这两级准入的请求到不了这里；认证与租户的拒绝在各自模块写的日志里（见 [authn](../authn/design-authn.md) 与 [tenant](../tenant/design-tenant.md)），限流的拒绝在限流模块写的日志里。排在本层之内的授权阶段给出的拒绝照常记下。
-- **事件级的行只带订阅回调收到的上下文里的身份。** 订阅回调收到的上下文不带发布方的上下文时，该上下文没有身份：这条通路的行主体为空，明细里没有 `on_behalf_of`、`impersonation_scope`、`session`，冒充期间经事件发布的变更因此在审计行上看不出是谁在冒充谁。传输型总线用自己的上下文调用订阅方（见 [event](../event/design-event.md)），经发件箱中继发布的事件在任何一种总线上交给订阅方的都是中继的上下文，不是发布方的（见 [outbox](../event/design-event-outbox.md) 的发布的承诺）；只有不经发件箱、在进程内总线上直接发布的事件，订阅方收到发布方的上下文，行才带这些键。载荷自带操作者的事件（设置变更的 `Actor` 字段即是）不受影响，操作者取自载荷。
-- **非冒充行上调用方的同名明细键被静默剥掉。** 记录接口的明细或事件载荷的字段叫 `on_behalf_of`、`impersonation_scope` 或 `session` 时，值不进表，调用方与发布方都得不到错误或日志；要记会话标识的调用方改用别的键名（认证模块自己用 `sid`）。
-- **冒充明细只在明细里，不在列上。** `on_behalf_of`、`impersonation_scope` 与 `session` 存在明细的序列化文本里，审计表没有按被冒充者索引的列；“某账户名下被冒充操作过的全部动作”要扫明细。冒充的开始与结束另有认证模块自己的记录，可按目标账户查询（见 [authn-impersonation](../authn/design-authn-impersonation.md) 的表 authn_impersonations）。
+- **事件级的行只带订阅回调收到的上下文里的身份。** 订阅回调收到的上下文不带发布方的上下文时，该上下文没有身份：这条通路的行主体为空，明细里没有 `on_behalf_of`、`impersonation_scope`、`session`，代为操作期间经事件发布的变更因此在审计行上看不出是谁在代谁操作。传输型总线用自己的上下文调用订阅方（见 [event](../event/design-event.md)），经发件箱中继发布的事件在任何一种总线上交给订阅方的都是中继的上下文，不是发布方的（见 [outbox](../event/design-event-outbox.md) 的发布的承诺）；只有不经发件箱、在进程内总线上直接发布的事件，订阅方收到发布方的上下文，行才带这些键。载荷自带操作者的事件（设置变更的 `Actor` 字段即是）不受影响，操作者取自载荷。
+- **非代为操作行上调用方的同名明细键被静默剥掉。** 记录接口的明细或事件载荷的字段叫 `on_behalf_of`、`impersonation_scope` 或 `session` 时，值不进表，调用方与发布方都得不到错误或日志；要记会话标识的调用方改用别的键名（认证模块自己用 `sid`）。
+- **代为操作明细只在明细里，不在列上。** `on_behalf_of`、`impersonation_scope` 与 `session` 存在明细的序列化文本里，审计表没有按被代为操作的账户索引的列；“某账户名下被代为操作过的全部动作”要扫明细。代为操作的开始与结束另有认证模块自己的记录，可按目标账户查询（见 [authn-impersonation](../authn/design-authn-impersonation.md) 的表 authn_impersonations）。
 - **请求路径原样进明细。** 路径里的标识与个人数据（写进路径的邮箱即是）不经遮蔽落库：遮蔽只比对明细的键名，不看值。
 - **通用捕获路径不带对象类型。** 宿主开启 `audit.journal.events` 或 `audit.journal.requests` 时，事件载荷与请求路径原样落进 `object` 与 `detail`，可能带入账户标识而不带 `account:` 前缀；界面按显式键与前缀解析，其余原值渲染，因此这类行可能显示原始标识。演示装配两项都为空，这条路径不可达；开启它的宿主接受这一结果。
 - **不调用记录接口的跨租户操作不留痕。** 用途与操作一起由调用点交给记录接口；没有调用点就没有痕，本模块无从知道哪个调用点该调用。
@@ -604,9 +604,9 @@ sequenceDiagram
 | 事件级捕获 | 已实现 | `pkg/audit/journal/event.go` `subscribe`、`handlerFor` |
 | 事件级按事件标识去重 | 已实现 | `pkg/audit/journal/event.go` `eventIDOf`；`pkg/audit/journal/entry.go` `insert` |
 | 记录接口 | 已实现 | `pkg/audit/journal/entry.go` `Record` |
-| 主体列取责任键 `Key()`，冒充时是实际操作者 | 已实现 | `pkg/audit/journal/entry.go` `actorOf`；`pkg/authn/internal/identity/identity.go` `Key` |
+| 主体列取责任键 `Key()`，代为操作时是实际操作者 | 已实现 | `pkg/audit/journal/entry.go` `actorOf`；`pkg/authn/internal/identity/identity.go` `Key` |
 | 主体种类列 `actor_kind`：补全时取身份的 `ActorKind()`，迁移 `0003_audit_entries_actor_kind.sql` | 已实现 | `pkg/audit/journal/entry.go` `assemble`、`actorKindOf`；`pkg/audit/journal/migrations/postgres/0003_audit_entries_actor_kind.sql`、`pkg/audit/journal/migrations/sqlite/0003_audit_entries_actor_kind.sql` |
-| 审计组装在冒充时补入 `on_behalf_of`、`impersonation_scope`、`session`，非冒充行剥掉调用方的同名键 | 已实现 | `pkg/audit/journal/entry.go` `assemble`、`withImpersonation`、`withoutImpersonationKeys` |
+| 审计组装在代为操作时补入 `on_behalf_of`、`impersonation_scope`、`session`，非代为操作行剥掉调用方的同名键 | 已实现 | `pkg/audit/journal/entry.go` `assemble`、`withImpersonation`、`withoutImpersonationKeys` |
 | 明细脱敏 | 已实现 | `pkg/audit/journal/redact.go` `maskedKeySet`、`maskDetail` |
 | 失败信号 | 已实现 | `pkg/audit/journal/signal.go` `signal`、`report` |
 | 配置 | 已实现 | `pkg/audit/journal/config.go` `schema`、`readSettings` |

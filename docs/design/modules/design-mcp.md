@@ -392,7 +392,7 @@ mcp:
 - 服务器信息的名字是服务器名，版本是宿主二进制的 main 模块版本，取 `runtime/debug.ReadBuildInfo` 的 `Main.Version`；没有版本信息的构建与取不到构建信息的构建都报 `(devel)`。应答 `initialize` 时带上该服务器的使用说明，没有说明时不带。服务器声明工具能力；请求的协议版本是 2026-07-28 或更晚、服务器又提供至少一种 MCP 事件时，另声明扩展 `io.modelcontextprotocol/events`。两者都不声明列表变更通知。
 - `tools/list` 答服务器的全部工具，不随调用方变化：列表描述接口，调用是否获准在重放时判定。
 - SDK 的本机保护关闭（[ADR-mcp-scope](../../adr/adr-mcp-scope.md)）；跨源请求由所在端点的跨源层处理。
-- 路由不登记豁免与可选认证，受所在端点的认证网关守卫；也不登记可冒充，网关拒绝冒充身份的 MCP 请求（见 [authn-gate](authn/design-authn-gate.md)）。
+- 路由不登记豁免与可选认证，受所在端点的认证网关守卫；也不登记可代为操作，网关拒绝代为操作身份的 MCP 请求（见 [authn-gate](authn/design-authn-gate.md)）。
 
 ### 使用说明
 
