@@ -29,6 +29,7 @@ const accountEnUS = accountUiResources['en-US'] as {
   }
   readonly password: { readonly current: { readonly label: string } }
   readonly identifiers: {
+    readonly addEmail: { readonly open: string }
     readonly add: {
       readonly value: { readonly labelEmail: string }
     }
@@ -171,8 +172,8 @@ describe('account form action rows in Chromium', () => {
       name: demoEnUS.account.rows.label.email,
     })
     await user.click(
-      within(emailBlock).getByRole('button', {
-        name: demoEnUS.account.action.add,
+      await within(emailBlock).findByRole('button', {
+        name: accountEnUS.identifiers.addEmail.open,
       }),
     )
     await screen.findByLabelText(accountEnUS.identifiers.add.value.labelEmail)

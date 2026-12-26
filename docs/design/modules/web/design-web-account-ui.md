@@ -66,7 +66,7 @@ interface IdentifiersSectionProps {
   readonly humanGate?: AuthnHumanGate // 已读到的发现文档的人机门槛；缺省由本节读方法文档
   readonly returnPath?: string // 宿主当前路径，随加强认证流程作 return_to；缺省用部署的默认回跳目标
   readonly axis?: 'both' | 'signIn' | 'contact' // 本节管理哪条轴：both 缺省；signIn 去掉联系方式控件与列表；contact 去掉登录方式开关与列表
-  readonly showAddButton?: boolean // 本节是否渲染自己的添加入口；false 时把入口留给宿主，经 openAddSignal 打开
+  readonly showAddButton?: boolean // 本节是否渲染自己的添加入口；false 时把入口留给宿主，经 openAddSignal 打开；contact 轴没有邮箱可列时，本节自己的入口落在空态里
   readonly openAddSignal?: number // 宿主递增以打开添加界面；首次之后的每次变化打开；与本节自带的添加入口走同一条开启路径，开启时关闭行内验证并清空节内共享结果，因此一节同时至多一条码流程
 }
 
@@ -231,6 +231,8 @@ sequenceDiagram
 ### 表格与行级动作
 
 账户页的列表按内容分两种表法。会话列表是列表行，不是表格：`SessionsSection` 用 `<ul>`/`<li>` 一条会话一个条目，条目两行：第一行是设备名（粗体）与“当前会话”胶囊，第二行是弱化小字“地址 · 最近活动 时间”（`sessions.rowDetail`，地址或时间缺失时省略对应片段，只有时间时用 `sessions.rowActivity`）；授权码换来的会话（条目带 `client`）以客户端名字代替设备名作第一行（客户端没有名字时第一行仍用设备名），第二行的时间改用批准时间（`created_at`，`sessions.clientRowDetail` 与 `sessions.clientRowActivity`），地址仍按有无保留，撤销控件的可及名与撤销成功的文案则沿用本行的名字；行尾是非当前会话的退出图标按钮，当前会话那一行不渲染该按钮。没有列头，也不保留任何列宽与对齐规则。联系方式是短值列表：标识节的联系方式表（`contact` 轴）、合并视图的联系方式组与宿主账户页手机块的手机表都把每条地址或号码列成短值行，不带表头；首列是地址或号码，中间列只放归属 chip（合并视图的邮箱行另在行下放“默认联系”单选），行级动作放在行尾。行尾只有一项可用动作时，该动作渲染为一个直接的小号按钮；有多项可用动作时，它们作为一个 `ActionRow size="small"` 同组渲染。行级动作没有触发菜单。邮箱行的可用动作是验证、设为默认联系与移除：验证只在该行是未证明的邮箱、部署有邮件通道且账户不处于待验证时出现；设为默认联系只在该行是已证明的邮箱、且该行尚未是默认联系时出现：当前默认项上不渲染该按钮，原因由行上的默认联系标记说明；被“最后登录名”规则豁免的行不渲染移除按钮。合并视图的联系方式行把默认联系保留为行下的单选，行尾只放验证与移除，两项的出现规则与表格一致。手机行的动作是移除。两张联系方式表的地址列取同一宽度，chip 列与动作列因此对齐。
+
+**联系方式表没有邮箱时显示空态。** `contact` 轴读到的档案里没有任何邮箱、账户也不处于待验证时，联系方式表的位置换成一段左对齐的空态：第一句说还没有添加邮箱，第二句说没有邮箱的后果（收不到邮件通知，忘记密码也无法通过邮件找回）。本节渲染自己的添加入口时（`showAddButton` 为真），入口“添加邮箱”是这段空态唯一的动作，列表之下不再重复；它与列表之下的入口走同一条开启路径：添加表单展开时空态随列表一起让位，取消后回到空态，焦点回到入口。部署不提供邮箱添加（`emailAvailable` 为假）时空态只有两句说明。`verification.state` 为 `pending` 时不渲染这段空态：账户已有待验证的地址，由验证节呈现。宿主把入口交给本节时，自己不在区块标题旁另给添加按钮，同一张卡片只有一个添加入口。
 
 行尾的移除按钮用危险色，点击后经 `ConfirmDialog` 的危险变体确认。会话行的撤销不在行尾的动作组里：撤销自己的会话直接生效，撤销其余会话经一次确认。行尾按钮沿用各界面已有的措辞：验证取 `identifiers.verify`、设为默认联系取 `identifiers.axes.defaultContact`、移除取 `identifiers.remove`，宿主的手机行沿用账户页自己的删除文案。
 
@@ -449,6 +451,7 @@ sequenceDiagram
 | `authn.username_immutable` 的失败文案 | 已实现 | `web/packages/account-ui/src/internal/error-text.ts` `ERROR_TEXT_CODES`；`web/packages/account-ui/src/locales/en-US.json`、`zh-CN.json` `errors.authn.username_immutable` |
 | 标识添加界面的邮箱本地校验、提交去空白值与字段级 400 | 已实现 | `web/packages/account-ui/src/IdentifiersSection.tsx` `IdentifiersSection`；`web/packages/ui-kit/src/email-address.ts` `parseEmailAddress`；`web/packages/account-ui/src/locales/en-US.json`、`zh-CN.json` `identifiers.add.invalidEmail` |
 | 取消添加清空失败横幅、字段错误、成功提示与已发码状态 | 已实现 | `web/packages/account-ui/src/IdentifiersSection.tsx` `IdentifiersSection`（`closeAdd`） |
+| `contact` 轴没有邮箱时的空态与空态里的添加入口 | 已实现 | `web/packages/account-ui/src/IdentifiersSection.tsx` `IdentifiersSection`；`web/packages/account-ui/src/locales/en-US.json`、`zh-CN.json` `identifiers.emailEmpty.title`、`identifiers.emailEmpty.description`、`identifiers.addEmail.open` |
 | 验证节的首次挂载自动发码 `autoSend`（自动 401 不弹对话框） | 已实现 | `web/packages/account-ui/src/ContactVerificationSection.tsx` `ContactVerificationSection`、`ContactVerificationSectionProps`；`web/packages/account-ui/src/locales/en-US.json`、`zh-CN.json` `verification.autoStepUp` |
 | 落地即展开更换表单的挂载不自动发码，关闭表单后也不补发 | 已实现 | `web/packages/account-ui/src/ContactVerificationSection.tsx` `ContactVerificationSection`（`autoSendSuppressed`） |
 | `pending` 时标识节的添加界面不提供邮箱一项 | 已实现 | `web/packages/account-ui/src/IdentifiersSection.tsx` `IdentifiersSection` |

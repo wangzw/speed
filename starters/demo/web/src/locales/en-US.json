@@ -128,7 +128,7 @@
       "identifiers": "Which usernames, email addresses and phone numbers can sign in."
     },
     "blockDescriptions": {
-      "identity": "Your login name, display name and contact details.",
+      "identity": "Your username and display name.",
       "devices": "The devices signed in to your account.",
       "appearance": "How the theme, language and time zone display.",
       "email": "Which addresses receive notices and password resets.",

@@ -601,6 +601,7 @@ export function IdentifiersSection({
   const defaultButtons = useRef(new Map<string, HTMLButtonElement>())
   const verifyButtons = useRef(new Map<string, HTMLButtonElement>())
   const addEntry = useRef<HTMLButtonElement | null>(null)
+  const cancelRestoresEntry = useRef(false)
   const addKindMenu = useInertSelectMenu()
   const addRegion = useRef<HTMLDivElement | null>(null)
 
@@ -781,6 +782,13 @@ export function IdentifiersSection({
     : (addKinds[0] ?? 'username')
   const addFaceReplacesList =
     axis === 'contact' && addOpen && addKinds.length > 0
+  const emailEmpty =
+    axis === 'contact' &&
+    rows !== undefined &&
+    !rows.some((row) => (row.kind ?? '') === 'email') &&
+    !verificationPending
+  const emptyStateAction =
+    emailEmpty && showAddButton && addKinds.includes('email')
   const showHeader = pending || (rows !== undefined && rows.length > 0)
 
   function visibleIds(all: readonly AuthnProfileIdentifier[]): string[] {
@@ -926,6 +934,16 @@ export function IdentifiersSection({
     }
     addRegion.current?.focus()
   }, [addOpen, addReadSettled])
+
+  useLayoutEffect(() => {
+    if (addOpen || !cancelRestoresEntry.current) {
+      return
+    }
+    cancelRestoresEntry.current = false
+    if (focusFellWith(null)) {
+      addEntry.current?.focus()
+    }
+  }, [addOpen])
 
   useLayoutEffect(() => {
     if (!addOpen) {
@@ -2090,7 +2108,7 @@ export function IdentifiersSection({
         <AccountAsyncSection
         pending={pending}
         payload={rows}
-        empty={rows !== undefined && rows.length === 0}
+        empty={rows !== undefined && rows.length === 0 && !emailEmpty}
         error={error}
         refreshing={isFetching}
         loading={<IdentifierListSkeleton label={t('identifiers.loading')} />}
@@ -2107,7 +2125,28 @@ export function IdentifiersSection({
       >
         {(settledRows) => (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            {axis === 'contact' ? (
+            {emailEmpty ? (
+              <Box>
+                <Typography variant="body1">
+                  {t('identifiers.emailEmpty.title')}
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  {t('identifiers.emailEmpty.description')}
+                </Typography>
+                {emptyStateAction ? (
+                  <ActionButton
+                    ref={addEntry}
+                    emphasis="primary"
+                    size="small"
+                    unavailable={scopeBlocked}
+                    onClick={openAdd}
+                    sx={{ mt: 1.5 }}
+                  >
+                    {t('identifiers.addEmail.open')}
+                  </ActionButton>
+                ) : null}
+              </Box>
+            ) : axis === 'contact' ? (
               <>
               <Table
                 size="small"
@@ -2308,7 +2347,7 @@ export function IdentifiersSection({
         aria-label={t('identifiers.title')}
         sx={{ mt: 2 }}
       >
-        {axis === 'signIn' || addKinds.length === 0 ? null : !addOpen ? (
+        {axis === 'signIn' || addKinds.length === 0 ? null : !addOpen ? emptyStateAction ? null : (
           showAddButton ? (
           <ActionButton
             ref={addEntry}
@@ -2401,7 +2440,10 @@ export function IdentifiersSection({
                     <ActionButton
                       type="button"
                       unavailable={scopeBlocked}
-                      onClick={closeAdd}
+                      onClick={() => {
+                        cancelRestoresEntry.current = emptyStateAction
+                        closeAdd()
+                      }}
                     >
                       {t('identifiers.add.cancel')}
                     </ActionButton>

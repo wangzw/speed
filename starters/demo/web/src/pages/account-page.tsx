@@ -18,7 +18,6 @@ import Table from '@mui/material/Table'
 import TableBody from '@mui/material/TableBody'
 import TableCell from '@mui/material/TableCell'
 import TableRow from '@mui/material/TableRow'
-import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
 import {
   ACCOUNT_UI_NAMESPACE,
@@ -550,6 +549,11 @@ export function AccountSettingsPage({
   const usernames = identifiers.filter(
     (identifier) => identifier.kind === 'username',
   )
+  const profileRead = profile.data !== undefined
+  const emailPending = profile.data?.verification?.state === 'pending'
+  const emailListed = identifiers.some(
+    (identifier) => identifier.kind === 'email',
+  )
   const snapshot = useAuthState()
   const displayName =
     snapshot.state === 'authenticated'
@@ -637,22 +641,40 @@ export function AccountSettingsPage({
                   description={t('account.blockDescriptions.identity')}
                 >
                 <Stack spacing={2}>
-                    <AccountItem title={t('account.rows.label.username')}>
-                      <TextField
-                        size="small"
-                        value={
-                          usernames.length === 0
-                            ? ''
-                            : usernames
+                    <Box component="dl" sx={{ m: 0 }}>
+                      <Typography
+                        component="dt"
+                        variant="body1"
+                        sx={{ fontWeight: 600 }}
+                      >
+                        {t('account.rows.label.username')}
+                      </Typography>
+                      <Box component="dd" sx={{ m: 0, mt: 0.5, minWidth: 0 }}>
+                        {usernames.length === 0 ? (
+                          <Typography variant="body1" color="text.secondary">
+                            {t('account.rows.value.notSet')}
+                          </Typography>
+                        ) : (
+                          <>
+                            <Typography
+                              variant="body1"
+                              sx={{ wordBreak: 'break-all' }}
+                            >
+                              {usernames
                                 .map((identifier) => identifier.value)
-                                .join(separator)
-                        }
-                        placeholder={t('account.rows.value.notSet')}
-                        slotProps={{ input: { readOnly: true } }}
-                        sx={{ maxWidth: FORM_MAX_WIDTH }}
-                        fullWidth
-                      />
-                    </AccountItem>
+                                .join(separator)}
+                            </Typography>
+                            <Typography
+                              variant="body2"
+                              color="text.secondary"
+                              sx={{ mt: 0.5 }}
+                            >
+                              {tAccount('identifiers.usernamePermanent')}
+                            </Typography>
+                          </>
+                        )}
+                      </Box>
+                    </Box>
                     <AccountItem title={t('account.rows.label.displayName')}>
                       <Box sx={{ maxWidth: FORM_MAX_WIDTH }}>
                         <ProfileSection
@@ -670,8 +692,10 @@ export function AccountSettingsPage({
                   icon={<MailIcon />}
                   description={t('account.blockDescriptions.email')}
                   action={
+                    profileRead &&
                     emailIdentifierServed &&
-                    profile.data?.verification?.state !== 'pending' ? (
+                    !emailPending &&
+                    emailListed ? (
                       <Button
                         variant="outlined"
                         size="small"
@@ -688,7 +712,7 @@ export function AccountSettingsPage({
                       emailAvailable={emailIdentifierServed}
                       offerUsername={false}
                       axis="contact"
-                      showAddButton={false}
+                      showAddButton={profileRead && !emailPending && !emailListed}
                       openAddSignal={addEmailSignal}
                       returnPath={pathname}
                     />

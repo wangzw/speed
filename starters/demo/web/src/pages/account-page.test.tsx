@@ -93,6 +93,7 @@ const accountEnUS = accountUiResources['en-US'] as {
   readonly identifiers: {
     readonly verified: string
     readonly unverified: string
+    readonly usernamePermanent: string
     readonly groups: { readonly signIn: string }
     readonly kind: {
       readonly username: string
@@ -100,6 +101,8 @@ const accountEnUS = accountUiResources['en-US'] as {
       readonly phone: string
     }
     readonly add: { readonly open: string }
+    readonly addEmail: { readonly open: string }
+    readonly emailEmpty: { readonly title: string }
     readonly axes: {
       readonly signIn: string
       readonly defaultContact: string
@@ -114,6 +117,7 @@ const accountEnUS = accountUiResources['en-US'] as {
     readonly code: { readonly label: string }
   }
 }
+const accountUsernamePermanent = accountEnUS.identifiers.usernamePermanent
 const bindingEnUS = accountEnUS.bindingCallback
 const CANCEL_LABEL = (
   uiKitResources['en-US'] as {
@@ -619,6 +623,88 @@ describe('AccountSettingsPage profile pane', () => {
     expect(screen.queryByTestId('account-identity-summary')).toBeNull()
   })
 
+  async function findUsernameTerm(identity: HTMLElement): Promise<HTMLElement> {
+    return waitFor(() => {
+      const term = within(identity)
+        .queryAllByRole('term')
+        .find(
+          (candidate) =>
+            candidate.textContent === demoEnUS.account.rows.label.username,
+        )
+      expect(term).toBeDefined()
+      return term as HTMLElement
+    })
+  }
+
+  function usernameBackend(usernames: readonly string[]): RequestFn {
+    const base = createBackend('data')
+    return (async <T,>(
+      path: string,
+      requestOptions?: RequestOptions,
+    ): Promise<T> => {
+      const body = await base(path, requestOptions)
+      if (
+        path === '/api/v1/auth/me' &&
+        (requestOptions?.method ?? 'GET') === 'GET'
+      ) {
+        return {
+          ...(body as Record<string, unknown>),
+          identifiers: usernames.map((value, index) => ({
+            id: `username-${index}`,
+            kind: 'username',
+            value,
+            proven: true,
+            contact: false,
+            default_contact: false,
+            sign_in: true,
+            verified_at: null,
+            verified_via: '',
+          })),
+        } as T
+      }
+      return body as T
+    }) as RequestFn
+  }
+
+  it('presents the username as read-only text with its permanence note', async () => {
+    renderAccount('?section=profile', {
+      backend: usernameBackend(['test-user']),
+    })
+
+    const identity = await screen.findByRole('region', {
+      name: demoEnUS.account.blocks.identity,
+    })
+    const term = await findUsernameTerm(identity)
+    const definition = term.nextElementSibling
+    expect(definition).not.toBeNull()
+    expect(definition?.tagName).toBe('DD')
+    expect(definition).toHaveTextContent('test-user')
+    expect(definition).toHaveTextContent(
+      accountUsernamePermanent,
+    )
+    expect(
+      within(identity).queryByRole('textbox', { name: /test-user|not set/i }),
+    ).toBeNull()
+    expect(within(identity).queryByDisplayValue('test-user')).toBeNull()
+  })
+
+  it('shows the not-set value without a note when the account has no username', async () => {
+    renderAccount('?section=profile')
+
+    const identity = await screen.findByRole('region', {
+      name: demoEnUS.account.blocks.identity,
+    })
+    const term = await findUsernameTerm(identity)
+    const definition = term.nextElementSibling
+    expect(definition).toHaveTextContent(demoEnUS.account.rows.value.notSet)
+    expect(definition).not.toHaveTextContent(accountUsernamePermanent)
+    expect(
+      within(identity).queryByRole('textbox', {
+        name: demoEnUS.account.rows.value.notSet,
+      }),
+    ).toBeNull()
+  })
+
   it('lists the four profile facts in order, with no save button', async () => {
     renderAccount('?section=profile', { features: ['authn.phone'] })
 
@@ -791,18 +877,139 @@ describe('AccountSettingsPage block consistency', () => {
     ).toBeNull()
   })
 
+  function verificationTarget(email: string): string {
+    return (accountEnUS.verification.target ?? '').replace('{{email}}', email)
+  }
+
   it('keeps the email add action out while the account is still pending proof', async () => {
     renderAccount('?section=profile', {
       features: ['authn.identifiers.email'],
     })
-    await screen.findByRole('region', {
+    const block = await screen.findByRole('region', {
       name: demoEnUS.account.rows.label.email,
     })
-    await waitFor(() =>
-      expect(
-        screen.queryByRole('button', { name: demoEnUS.account.action.add }),
-      ).toBeNull(),
-    )
+    expect(
+      await within(block).findByText(verificationTarget('user@example.com')),
+    ).toBeInTheDocument()
+    expect(
+      within(block).queryByRole('button', {
+        name: demoEnUS.account.action.add,
+      }),
+    ).toBeNull()
+    expect(
+      within(block).queryByRole('button', {
+        name: accountEnUS.identifiers.addEmail.open,
+      }),
+    ).toBeNull()
+    expect(
+      within(block).queryByText(accountEnUS.identifiers.emailEmpty.title),
+    ).toBeNull()
+  })
+
+  it('shows neither add entry nor the empty state for a username-only account pending proof', async () => {
+    renderAccount('?section=profile', {
+      features: ['authn.identifiers.email'],
+      backend: patchedBackend({
+        identifiers: [
+          {
+            id: 'id-username',
+            kind: 'username',
+            value: 'someone',
+            proven: true,
+            contact: false,
+            default_contact: false,
+            sign_in: true,
+            verified_at: null,
+            verified_via: '',
+          },
+        ],
+        verification: {
+          state: 'pending',
+          email: 'pending@example.com',
+          since: null,
+        },
+      }),
+    })
+    const block = await screen.findByRole('region', {
+      name: demoEnUS.account.rows.label.email,
+    })
+    expect(
+      await within(block).findByText(verificationTarget('pending@example.com')),
+    ).toBeInTheDocument()
+    expect(
+      within(block).queryByText(accountEnUS.identifiers.emailEmpty.title),
+    ).toBeNull()
+    expect(
+      within(block).queryByRole('button', {
+        name: accountEnUS.identifiers.addEmail.open,
+      }),
+    ).toBeNull()
+    expect(
+      within(block).queryByRole('button', {
+        name: demoEnUS.account.action.add,
+      }),
+    ).toBeNull()
+  })
+
+  it('moves the email add entry into the empty state when no email is listed', async () => {
+    renderAccount('?section=profile', {
+      features: ['authn.identifiers.email'],
+      backend: patchedBackend({
+        identifiers: [],
+        verification: { state: 'none', email: '', since: null },
+      }),
+    })
+    const block = await screen.findByRole('region', {
+      name: demoEnUS.account.rows.label.email,
+    })
+    const entry = await within(block).findByRole('button', {
+      name: accountEnUS.identifiers.addEmail.open,
+    })
+    expect(
+      within(block).getByText(accountEnUS.identifiers.emailEmpty.title),
+    ).toBeInTheDocument()
+    expect(
+      within(block).queryByRole('button', {
+        name: demoEnUS.account.action.add,
+      }),
+    ).toBeNull()
+    expect(
+      within(block).getAllByRole('button', {
+        name: accountEnUS.identifiers.addEmail.open,
+      }),
+    ).toEqual([entry])
+  })
+
+  it('keeps the title-row add button and no empty state when an email is listed', async () => {
+    renderAccount('?section=profile', {
+      features: ['authn.identifiers.email'],
+      backend: patchedBackend({
+        identifiers: [
+          {
+            ...PHONE_IDENTIFIER,
+            id: 'id-email',
+            kind: 'email',
+            value: 'someone@example.com',
+          },
+        ],
+        verification: { state: 'none', email: '', since: null },
+      }),
+    })
+    const block = await screen.findByRole('region', {
+      name: demoEnUS.account.rows.label.email,
+    })
+    await within(block).findByText('someone@example.com')
+    expect(
+      within(block).getByRole('button', { name: demoEnUS.account.action.add }),
+    ).toBeInTheDocument()
+    expect(
+      within(block).queryByText(accountEnUS.identifiers.emailEmpty.title),
+    ).toBeNull()
+    expect(
+      within(block).queryByRole('button', {
+        name: accountEnUS.identifiers.addEmail.open,
+      }),
+    ).toBeNull()
   })
 
   it('removes the phone through the row\'s direct delete button and its confirm', async () => {
@@ -1137,8 +1344,11 @@ describe('AccountSettingsPage block consistency', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(remove).toHaveFocus()
 
-    const elsewhere = screen.getByRole('button', {
-      name: demoEnUS.account.action.add,
+    const emailBlock = screen.getByRole('region', {
+      name: demoEnUS.account.rows.label.email,
+    })
+    const elsewhere = await within(emailBlock).findByRole('button', {
+      name: accountEnUS.identifiers.addEmail.open,
     })
     elsewhere.focus()
     expect(elsewhere).toHaveFocus()

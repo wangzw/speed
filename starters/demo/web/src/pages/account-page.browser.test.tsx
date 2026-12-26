@@ -195,7 +195,7 @@ describe('account page frame width in Chromium', () => {
   }
 })
 
-it('gives the identity row fields the contact form field width', async () => {
+it('gives the display name field the contact form field width and shows the username as text', async () => {
   await page.viewport(1280, 900)
   bindRequestFn(createBackend('data'))
   window.history.replaceState({}, '', ACCOUNT_SECTION_PATHS.profile)
@@ -207,25 +207,23 @@ it('gives the identity row fields the contact form field width', async () => {
     ),
   })
 
-  const username = await screen.findByPlaceholderText(
-    demoEnUS.account.rows.value.notSet,
-  )
   const displayName = await screen.findByLabelText(
     accountEnUS.profile.displayName.label,
   )
   const code = await screen.findByLabelText(accountEnUS.verification.codeLabel)
 
   const formWidth = outlinedFieldWidth(code)
-  const usernameWidth = outlinedFieldWidth(username)
   const displayNameWidth = outlinedFieldWidth(displayName)
-  expect(
-    Math.abs(usernameWidth - formWidth),
-    `username field ${usernameWidth}px, form field ${formWidth}px`,
-  ).toBeLessThanOrEqual(0.5)
   expect(
     Math.abs(displayNameWidth - formWidth),
     `display name field ${displayNameWidth}px, form field ${formWidth}px`,
   ).toBeLessThanOrEqual(0.5)
+
+  const username = await screen.findByText(
+    demoEnUS.account.rows.label.username,
+  )
+  expect(username.tagName).toBe('DT')
+  expect(username.nextElementSibling?.querySelector('input')).toBeNull()
 })
 
 function profileWith(displayName: string) {

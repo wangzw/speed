@@ -260,7 +260,9 @@ in.") instead of naming it as a sign-in way, so the sentence and the enable
 action agree. The `axis` prop narrows an
 occurrence to one grouping ('signIn' or 'contact') so a host can split the two
 across two panes, and `showAddButton`/`openAddSignal` let the host own the add
-entry. An email or phone row carries a two-value
+entry. When the `contact` axis has no email to list and no verification is
+pending, it renders an empty state instead, and the section's own add entry
+(`showAddButton`) sits inside that empty state. An email or phone row carries a two-value
 ownership chip read off `proven`: true shows Verified, false shows Not
 verified. The chip answers only whether ownership has
 been proved, so `verified_via` does not change the answer -- an address an

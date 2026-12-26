@@ -82,6 +82,14 @@ function identifiersSection(page: Page): Locator {
   return section(page, copy('demo', 'account.rows.label.loginWays'))
 }
 
+function identityBlock(page: Page): Locator {
+  return section(page, copy('demo', 'account.blocks.identity'))
+}
+
+function emailCard(page: Page): Locator {
+  return section(page, copy('demo', 'account.rows.label.email'))
+}
+
 function phoneCard(page: Page): Locator {
   return section(page, copy('demo', 'account.rows.label.phone'))
 }
@@ -135,6 +143,34 @@ async function expectBothWaysToSignIn(
 ): Promise<void> {
   await openAccountSection(page, 'profile')
   await expandAccountRows(page)
+
+  const identity = identityBlock(page)
+  await expect(
+    identity.getByRole('term').filter({
+      hasText: copy('demo', 'account.rows.label.username'),
+    }),
+  ).toBeVisible()
+  await expect(identity.getByRole('definition')).toContainText(username)
+
+  const email = emailCard(page)
+  await expect(
+    email.getByText(copy('accountUi', 'identifiers.emailEmpty.title'), {
+      exact: true,
+    }),
+  ).toBeVisible()
+  await expect(
+    email.getByRole('button', {
+      name: copy('accountUi', 'identifiers.addEmail.open'),
+      exact: true,
+    }),
+  ).toBeVisible()
+  await expect(
+    email.getByRole('button', {
+      name: copy('demo', 'account.action.add'),
+      exact: true,
+    }),
+  ).toHaveCount(0)
+
   const phone = phoneCard(page)
   await expect(phone.getByText(PHONE_E164, { exact: true })).toBeVisible()
   await expect(

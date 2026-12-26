@@ -424,6 +424,10 @@ session, and `SessionsSection`, which drives no flow, takes only its optional
    own level), so heading order never skips a level; this depends on the
    caller supplying `headingLevel` correctly, since `EmptyState` itself
    defaults to `h6` (see `@speed/ui-kit`'s own `EmptyState` doc comment).
+   The one exception is `IdentifiersSection`'s `contact` axis without an
+   email: its empty state is two lines of body text with an optional
+   entry, not a heading element, and the section header still follows the
+   row count.
    The bindings add area reports authorization URLs upward through
    `onAuthorizeUrl`; `BindingCallbackHandler` fires `onBound` after a
    `link` completion and never claims a login happened. The current

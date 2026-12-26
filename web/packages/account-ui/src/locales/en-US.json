@@ -547,7 +547,12 @@
       "loginAs": "Sign in with the {{kind}} {{value}}."
     },
     "addEmail": {
-      "title": "Add an email address"
+      "title": "Add an email address",
+      "open": "Add email address"
+    },
+    "emailEmpty": {
+      "title": "No email address yet",
+      "description": "Without one, you won't receive email notices or be able to reset a forgotten password by email."
     }
   }
 }

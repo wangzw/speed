@@ -547,7 +547,12 @@
       "loginAs": "使用{{kind}} {{value}} 登录。"
     },
     "addEmail": {
-      "title": "添加邮箱"
+      "title": "添加邮箱",
+      "open": "添加邮箱"
+    },
+    "emailEmpty": {
+      "title": "还没有添加邮箱",
+      "description": "没有邮箱时收不到邮件通知，忘记密码也无法通过邮件找回。"
     }
   }
 }

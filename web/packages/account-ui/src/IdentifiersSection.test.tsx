@@ -5838,5 +5838,172 @@ describe('IdentifiersSection', () => {
       expect(elsewhere).toHaveFocus()
     })
   })
+
+  describe('contact axis without an email', () => {
+    function mountContact(
+      body: Record<string, unknown>,
+      props: { showAddButton?: boolean; openAddSignal?: number } = {},
+    ) {
+      const respond: RealResponder = (call: RealCall) => {
+        if (call.method === 'GET' && call.path === PROFILE_PATH) {
+          return jsonResponse(200, body)
+        }
+        throw new Error(`unexpected ${call.method} ${call.path}`)
+      }
+      const rig = makeRealClientRig(respond)
+      rig.store.set('access-1')
+      return renderWithProviders(
+        <IdentifiersSection session={rig.session} axis="contact" {...props} />,
+      )
+    }
+
+    const usernameOnly = profileBody({
+      identifiers: [
+        identifier({ id: 'id-user', kind: 'username', value: 'ada' }),
+      ],
+    })
+
+    it('renders the empty state with the add action for a username-only profile', async () => {
+      mountContact(usernameOnly)
+      const user = userEvent.setup()
+
+      expect(
+        await screen.findByText(zhCN.identifiers.emailEmpty.title),
+      ).toBeTruthy()
+      expect(
+        screen.getByText(zhCN.identifiers.emailEmpty.description),
+      ).toBeTruthy()
+      expect(screen.queryByText(zhCN.identifiers.empty.title)).toBeNull()
+      const adds = screen.getAllByRole('button', {
+        name: zhCN.identifiers.addEmail.open,
+      })
+      expect(adds).toHaveLength(1)
+      expect(
+        screen.queryByRole('button', { name: zhCN.identifiers.add.open }),
+      ).toBeNull()
+
+      await user.click(adds[0] as HTMLElement)
+      const field = await screen.findByLabelText(
+        zhCN.identifiers.add.value.labelEmail,
+      )
+      await waitFor(() => expect(field).toHaveFocus())
+      expect(screen.queryByText(zhCN.identifiers.emailEmpty.title)).toBeNull()
+
+      await user.click(
+        screen.getByRole('button', { name: zhCN.identifiers.add.cancel }),
+      )
+      expect(
+        await screen.findByText(zhCN.identifiers.emailEmpty.title),
+      ).toBeTruthy()
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: zhCN.identifiers.addEmail.open }),
+        ).toHaveFocus(),
+      )
+    })
+
+    it('uses the same empty state when the profile lists no identifier at all', async () => {
+      mountContact(profileBody({ identifiers: [] }))
+
+      expect(
+        await screen.findByText(zhCN.identifiers.emailEmpty.title),
+      ).toBeTruthy()
+      expect(screen.queryByText(zhCN.identifiers.empty.title)).toBeNull()
+    })
+
+    it('leaves the empty state with the two sentences only when the host owns the entry', async () => {
+      mountContact(usernameOnly, { showAddButton: false })
+
+      expect(
+        await screen.findByText(zhCN.identifiers.emailEmpty.description),
+      ).toBeTruthy()
+      expect(screen.queryByRole('button')).toBeNull()
+    })
+
+    it('opens the add form on the host signal while the empty state carries the entry, and cancel returns focus to it', async () => {
+      let bump: () => void = () => {}
+      function Host(): ReactElement {
+        const [signal, setSignal] = useState(0)
+        bump = () => setSignal((n) => n + 1)
+        return (
+          <IdentifiersSection
+            session={rig.session}
+            axis="contact"
+            showAddButton
+            openAddSignal={signal}
+          />
+        )
+      }
+      const rig = makeRealClientRig((call: RealCall) => {
+        if (call.method === 'GET' && call.path === PROFILE_PATH) {
+          return jsonResponse(200, usernameOnly)
+        }
+        throw new Error(`unexpected ${call.method} ${call.path}`)
+      })
+      rig.store.set('access-1')
+      renderWithProviders(<Host />)
+      const user = userEvent.setup()
+
+      await screen.findByRole('button', {
+        name: zhCN.identifiers.addEmail.open,
+      })
+      act(() => bump())
+
+      const field = await screen.findByLabelText(
+        zhCN.identifiers.add.value.labelEmail,
+      )
+      await waitFor(() => expect(field).toHaveFocus())
+      expect(screen.queryByText(zhCN.identifiers.emailEmpty.title)).toBeNull()
+
+      await user.click(
+        screen.getByRole('button', { name: zhCN.identifiers.add.cancel }),
+      )
+      expect(
+        await screen.findByText(zhCN.identifiers.emailEmpty.title),
+      ).toBeTruthy()
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: zhCN.identifiers.addEmail.open }),
+        ).toHaveFocus(),
+      )
+    })
+
+    it('renders no empty state while a verification is pending', async () => {
+      mountContact(
+        profileBody({
+          identifiers: [
+            identifier({ id: 'id-user', kind: 'username', value: 'ada' }),
+          ],
+          verification: { state: 'pending', email: 'ada@x.test', since: null },
+        }),
+      )
+
+      expect(await screen.findByRole('table')).toBeTruthy()
+      expect(
+        screen.queryByText(zhCN.identifiers.emailEmpty.title),
+      ).toBeNull()
+      expect(
+        screen.queryByText(zhCN.identifiers.emailEmpty.description),
+      ).toBeNull()
+    })
+
+    it('renders no empty state when the profile lists an email', async () => {
+      mountContact(
+        profileBody({
+          identifiers: [
+            identifier({ id: 'id-email', kind: 'email', value: 'ada@x.test' }),
+          ],
+        }),
+      )
+
+      expect(await screen.findByText('ada@x.test')).toBeTruthy()
+      expect(
+        screen.queryByText(zhCN.identifiers.emailEmpty.title),
+      ).toBeNull()
+      expect(
+        screen.getByRole('button', { name: zhCN.identifiers.add.open }),
+      ).toBeTruthy()
+    })
+  })
 })
 

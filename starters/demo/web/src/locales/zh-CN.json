@@ -116,7 +116,7 @@
     },
     "blocks": {
       "contacts": "联系方式",
-      "identity": "账号信息",
+      "identity": "账户信息",
       "appearance": "外观与语言",
       "devices": "登录设备"
     },
@@ -128,7 +128,7 @@
       "identifiers": "哪些用户名、邮箱和手机号可以用于登录。"
     },
     "blockDescriptions": {
-      "identity": "你的登录名、显示名与联系方式。",
+      "identity": "你的用户名与显示名。",
       "devices": "当前登录着你账户的设备。",
       "appearance": "主题、语言与时区的显示偏好。",
       "email": "哪些邮箱能接收通知、找回密码。",

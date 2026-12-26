@@ -705,7 +705,7 @@ describe('IdentifiersSection write focus in Chromium', () => {
     )
 
     await userEvent.click(
-      await screen.findByRole('button', { name: zhCN.identifiers.add.open }),
+      await screen.findByRole('button', { name: zhCN.identifiers.addEmail.open }),
     )
     await userEvent.type(
       screen.getByLabelText(zhCN.identifiers.add.value.labelEmail),
