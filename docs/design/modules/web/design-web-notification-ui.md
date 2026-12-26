@@ -251,11 +251,15 @@ graph TD
 
 标题与正文里的时间不是服务端定格的时刻，而是标记：U+E000、`time:`、参数名、U+E001。本包用 `internal/message-text` 的 `resolveMessageText` 按消息的 `params` 与同一个 `useFormatInstant` 入口替换每个标记，因此查看者改显示时区或语言后，已收到的旧消息重新渲染即变；服务端不按收件人时区为站内信定格时间（[ADR-notification-inbox-time-render](../../../adr/adr-notification-inbox-time-render.md)）。参数缺失、`null`、布尔、对象、数组与空串替换成空串；字符串无法解析时原样显示；任何情况都不把标记字符留在页面上。行标题、正文与“标记为已读”的可及名都走同一解析；`renderDetail` 仍收到原始消息，宿主若自行渲染标题或正文，需调用本包自包根导出的 `resolveMessageText` 走同一解析。
 
+### 收件箱一行的版式
+
+一行分两列：文字列放标题与读写标记、正文、时间与宿主的详情，占剩余宽度，正文与标题可在任意位置断行，不越过文字列；操作列定宽，放未读行的“标记为已读”，已读行同样留出这一列的宽度，标记为已读之后正文不重排。容器窄到放不下两列时，操作挪到文字之下并靠右。
+
 ### 写入的反馈
 
 收件箱与偏好矩阵各是一个反馈作用域，按 [ui-kit](design-web-ui-kit.md) 的“写入的反馈”组织（[ADR-web-write-feedback](../../../adr/adr-web-write-feedback.md)）。
 
-- **收件箱的标记已读与全部标记已读共用一个槽，作用域内的写入控件互锁。** 任一写入进行中，发起这次写入的控件标忙，作用域内其余写入控件（全部标记已读、各行的标记已读、可激活消息的标题与翻页）呈不可用，都保持可聚焦（见 ui-kit“写入的反馈”），与偏好矩阵一致；作用域内的尝试因此不重叠，一次全部已读的失败不会被并发的标记已读的成功替换。标记一条已读也落成功文案，不只靠行上的已读标记翻转。单行标记成功后该行的标记已读随行转为已读而卸载，焦点在同一提交内交给下一未读行的同一控件，没有则上一行，再没有则列表容器；仅当卸载使焦点落到页面主体时才移交，操作者已把焦点移开则保持不动。
+- **收件箱的标记已读与全部标记已读共用一个槽，作用域内的写入控件互锁。** 任一写入进行中，发起这次写入的控件标忙，作用域内其余写入控件（全部标记已读、各行的标记已读、可激活消息的标题与翻页）呈不可用，都保持可聚焦（见 ui-kit“写入的反馈”），与偏好矩阵一致；作用域内的尝试因此不重叠，一次全部已读的失败不会被并发的标记已读的成功替换。标记一条已读也落成功文案，不只靠行上的已读标记翻转。单行标记成功后该行的标记已读随行转为已读而卸载，焦点在同一提交内交给下一未读行的同一控件，没有则上一行，再没有则列表容器；仅当卸载使焦点落到页面主体时才移交，操作者已把焦点移开则保持不动。这个槽的反馈区在列表卡内容的最前面，紧贴页头（嵌入形态为卡头）的“全部标记为已读”之下，读取中、失败与空态的占位都在它之下；单行标记的结果落在同一处。
 - **偏好矩阵的写入落成功文案，点明类型与渠道；失败渲染一条横幅，同样先点明没有改成的类型与渠道，再接该失败码的文本，紧贴矩阵。** 准入层拒绝与会话类错误只渲染该失败码的文本。写入进行中，发起写入的单元标忙，其余单元呈不可用（都保持可聚焦）；失败之后偏好读失效一次，失败的单元显示服务端应答，单元的 `aria-label` 给出它的类型与渠道。
 - **读的刷新失败保留旧数据并标明。** 收件箱列表与偏好矩阵在已有数据时刷新失败（标记已读或写偏好之后的失效重读、标签页重新可见的重读、实时连接重新连上后的重读）都保持旧内容，其上渲染陈旧提示与重试；勾选态因此是最近一次成功读到的服务端应答。类型分类法的刷新失败不标明：分类法只作提示，不因写入而失效，缓存值仍然正确。
 - **未读铃铛没有失败态，这是有意的。** 未读数读失败时铃铛保持最后一次读到的值（从未读到过则为零），不渲染错误与重试，也不显示实时连接的状态；未读数的读失败不在任何界面上可见，收件箱列表与偏好矩阵的读失败各在自己的界面上渲染占位。
@@ -299,12 +303,13 @@ graph TD
 | 收件箱界面与标记已读 | 已实现 | `web/packages/notification-ui/src/NotificationInbox.tsx` `NotificationInbox` |
 | 偏好矩阵的读写 | 已实现 | `web/packages/notification-ui/src/NotificationPreferences.tsx` `NotificationPreferences` |
 | 偏好矩阵以分类法的可读名为类型标签，为空时回落到类型键 | 已实现 | `web/packages/notification-ui/src/NotificationPreferences.tsx` `NotificationPreferences`、`NotificationPreferencesProps` |
+| 收件箱一行的两列版式与定宽操作列 | 已实现 | `web/packages/notification-ui/src/NotificationInbox.tsx` `NotificationRow` |
 | 通知界面的组合 | 已实现 | `web/packages/notification-ui/src/NotificationCenter.tsx` `NotificationCenter` |
 | 实时订阅 provider | 已实现 | `web/packages/notification-ui/src/NotificationStream.tsx` `NotificationStreamProvider` |
 | 声明式路由入口 | 已实现 | `web/packages/notification-ui/src/routes.tsx` `notificationRoutes` |
 | 租户作用域读写与失效 | 已实现 | `web/packages/notification-ui/src/internal/queries.ts` `useNotificationMessages`、`useNotificationUnreadCount`、`useNotificationPreferences`、`useMarkNotificationRead`、`useMarkAllNotificationsRead`、`useSetNotificationPreference` |
 | 文案命名空间与双语资源 | 已实现 | `web/packages/notification-ui/src/resources.ts` `NOTIFICATION_UI_NAMESPACE`、`notificationUiResources` |
-| 收件箱与偏好矩阵的反馈作用域与成功确认 | 部分实现 | `web/packages/notification-ui/src/NotificationInbox.tsx` `useWriteFeedback`、`WriteFeedbackRegion`、`markOneRead`；`web/packages/notification-ui/src/NotificationPreferences.tsx` `useWriteFeedback`、`WriteFeedbackRegion` |
+| 收件箱与偏好矩阵的反馈作用域与成功确认，收件箱反馈区在卡顶，矩阵的失败点明类型与渠道 | 部分实现 | `web/packages/notification-ui/src/NotificationInbox.tsx` `useWriteFeedback`、`WriteFeedbackRegion`、`markOneRead`；`web/packages/notification-ui/src/NotificationPreferences.tsx` `useWriteFeedback`、`WriteFeedbackRegion` |
 | 收件箱列表与偏好矩阵读的陈旧提示 | 已实现 | `web/packages/notification-ui/src/internal/tenant-section.tsx` `TenantAsyncSection`；`web/packages/notification-ui/src/NotificationInbox.tsx`、`web/packages/notification-ui/src/NotificationPreferences.tsx` |
 | 特性在场 provider `NotificationPresenceProvider` | 已实现 | `web/packages/notification-ui/src/NotificationPresence.tsx` `NotificationPresenceProvider` |
 | 偏好矩阵的渠道列取 `in_app` 与特性在场的可选渠道 | 已实现 | `web/packages/notification-ui/src/NotificationPreferences.tsx` `columns` |

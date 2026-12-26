@@ -202,7 +202,37 @@ describe('NotificationInbox', () => {
       }),
     )
     await waitFor(() => expect(notice).toHaveTextContent('Build finished'))
+    const list = screen.getByRole('list', { name: zhCN.inbox.title })
+    expect(
+      notice.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
   })
+
+  it.each(['page', 'embedded'] as const)(
+    'places the feedback region and list results before the message list (%s)',
+    async (variant) => {
+      mount(
+        [{ id: 'm1', title: 'Build finished', body: '', read: false }],
+        <NotificationInbox variant={variant} />,
+      )
+      await screen.findByText('Build finished')
+      const list = screen.getByRole('list', { name: zhCN.inbox.title })
+      const status = screen.getByRole('status')
+      expect(
+        status.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy()
+
+      await userEvent.click(
+        screen.getByRole('button', { name: zhCN.inbox.markAllRead }),
+      )
+      const done = await screen.findByText(
+        zhCN.inbox.markAllReadDone.replace('{{n}}', '1'),
+      )
+      expect(
+        done.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy()
+    },
+  )
 
   it('keeps one write result: a landed action replaces a standing failure', async () => {
     const rows: Row[] = [

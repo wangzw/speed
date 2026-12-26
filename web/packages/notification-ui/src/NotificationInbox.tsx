@@ -266,6 +266,13 @@ export function NotificationInbox({
 
   const surfaceContent = (
     <>
+      <WriteFeedbackRegion
+        outcome={feedback.outcome}
+        resolve={resolveError}
+        sx={
+          feedback.outcome === null ? undefined : { mt: 0, mb: 1 }
+        }
+      />
       <TenantAsyncSection<NotificationInboxPage>
         pending={pending}
         payload={pending ? undefined : page}
@@ -300,7 +307,7 @@ export function NotificationInbox({
             ref={listContainer}
             tabIndex={-1}
             aria-label={t('inbox.title')}
-            sx={{ p: 0 }}
+            sx={{ p: 0, containerType: 'inline-size' }}
           >
             {settled.messages.map((message) => {
               const rowWrite =
@@ -363,8 +370,6 @@ export function NotificationInbox({
           </ActionButton>
         </Box>
       )}
-
-      <WriteFeedbackRegion outcome={feedback.outcome} resolve={resolveError} />
     </>
   )
 
@@ -382,6 +387,8 @@ export function NotificationInbox({
     </PageLayout>
   )
 }
+
+const ACTION_COLUMN_WIDTH_UNITS = 18
 
 function NotificationRow({
   message,
@@ -419,28 +426,23 @@ function NotificationRow({
     <ListItem
       divider
       alignItems="flex-start"
-      sx={{ px: 0 }}
-      secondaryAction={
-        unread ? (
-          <ActionButton
-            ref={markReadRef}
-            type="button"
-            size="small"
-            busy={markReadBusy}
-            unavailable={markReadUnavailable}
-            aria-label={t('inbox.markReadAria', { title })}
-            onClick={onMarkRead}
-          >
-            {t('inbox.markRead')}
-          </ActionButton>
-        ) : undefined
-      }
+      sx={(theme) => ({
+        px: 0,
+        display: 'grid',
+        gridTemplateColumns: {
+          '@': 'minmax(0, 1fr)',
+          '@sm': `minmax(0, 1fr) minmax(${theme.spacing(ACTION_COLUMN_WIDTH_UNITS)}, max-content)`,
+        },
+        alignItems: { '@': 'stretch', '@sm': 'flex-start' },
+        columnGap: 2,
+        rowGap: { '@': unread ? 2 : 0, '@sm': 0 },
+      })}
     >
       <Box
+        data-notification-row-text=""
         sx={{
           display: 'flex',
           flexDirection: 'column',
-          width: '100%',
           minWidth: 0,
         }}
       >
@@ -451,14 +453,18 @@ function NotificationRow({
                 display: 'flex',
                 alignItems: 'center',
                 gap: 1,
-                pr: unread ? 12 : 0,
+                minWidth: 0,
               }}
             >
               {onOpen === undefined ? (
                 <Typography
                   component="span"
                   variant="subtitle1"
-                  sx={{ fontWeight: unread ? 600 : 400 }}
+                  sx={{
+                    fontWeight: unread ? 600 : 400,
+                    minWidth: 0,
+                    overflowWrap: 'anywhere',
+                  }}
                 >
                   {title}
                 </Typography>
@@ -473,6 +479,7 @@ function NotificationRow({
                     textAlign: 'start',
                     borderRadius: 1,
                     p: 0,
+                    minWidth: 0,
                     '&[aria-disabled="true"]': {
                       cursor: 'default',
                       '&:hover': { backgroundColor: 'transparent' },
@@ -482,7 +489,10 @@ function NotificationRow({
                   <Typography
                     component="span"
                     variant="subtitle1"
-                    sx={{ fontWeight: unread ? 600 : 400 }}
+                    sx={{
+                      fontWeight: unread ? 600 : 400,
+                      overflowWrap: 'anywhere',
+                    }}
                   >
                     {title}
                   </Typography>
@@ -502,7 +512,7 @@ function NotificationRow({
                   component="span"
                   variant="body2"
                   color="text.secondary"
-                  sx={{ display: 'block' }}
+                  sx={{ display: 'block', overflowWrap: 'anywhere' }}
                 >
                   {body}
                 </Typography>
@@ -520,6 +530,30 @@ function NotificationRow({
         />
         {renderDetail !== undefined && (
           <Box sx={{ mt: 1 }}>{renderDetail(message)}</Box>
+        )}
+      </Box>
+      <Box
+        data-notification-row-action=""
+        sx={{
+          display: 'flex',
+          justifyContent: 'flex-end',
+          alignItems: 'flex-start',
+          minWidth: 0,
+        }}
+      >
+        {unread && (
+          <ActionButton
+            ref={markReadRef}
+            type="button"
+            size="small"
+            busy={markReadBusy}
+            unavailable={markReadUnavailable}
+            aria-label={t('inbox.markReadAria', { title })}
+            onClick={onMarkRead}
+            sx={{ whiteSpace: 'nowrap' }}
+          >
+            {t('inbox.markRead')}
+          </ActionButton>
         )}
       </Box>
     </ListItem>

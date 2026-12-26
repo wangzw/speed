@@ -4,20 +4,28 @@ import type { ReactElement, ReactNode } from 'react'
 import { TenantProvider } from '@speed/auth-core'
 import { I18nextProvider, registerNamespace } from '@speed/i18n'
 import type { I18nInstance } from '@speed/i18n'
+import type { ThemePreset } from '@speed/theme-presets'
 import { AppThemeProvider, UI_KIT_NAMESPACE, uiKitResources } from '@speed/ui-kit'
 import {
   createTestI18n,
   createTestQueryClient,
   TestTimeZoneProvider,
 } from '@speed/test-utils/render'
-import type { RenderWithProvidersOptions } from '@speed/test-utils/render'
+import type { RenderWithProvidersOptions as BaseOptions } from '@speed/test-utils/render'
 import type { RenderWithProvidersResult as BaseResult } from '@speed/test-utils/render'
 import {
   NOTIFICATION_UI_NAMESPACE,
   notificationUiResources,
 } from '../src/resources.js'
 
-export type { RenderWithProvidersOptions }
+export interface RenderWithProvidersOptions extends BaseOptions {
+  /** The preset shelf the theme provider may switch between. */
+  readonly presets?: readonly ThemePreset[]
+  /** The preset id the provider starts at. */
+  readonly defaultPreset?: string
+  /** The theme's starting color mode; omitted, the provider's light default. */
+  readonly defaultMode?: 'light' | 'dark' | 'system'
+}
 
 export interface RenderWithProvidersResult extends BaseResult {
   readonly queryClient: QueryClient
@@ -40,7 +48,14 @@ export function renderWithProviders(
   ui: ReactElement,
   options: RenderWithProvidersOptions = {},
 ): RenderWithProvidersResult {
-  const { language = 'zh-CN', i18n, timeZone } = options
+  const {
+    language = 'zh-CN',
+    i18n,
+    timeZone,
+    presets,
+    defaultPreset,
+    defaultMode,
+  } = options
   const instance = i18n ?? createNotificationUiI18n(language)
   const queryClient = createTestQueryClient()
 
@@ -48,7 +63,12 @@ export function renderWithProviders(
     return (
       <TestTimeZoneProvider timeZone={timeZone}>
         <I18nextProvider i18n={instance}>
-          <AppThemeProvider i18n={instance}>
+          <AppThemeProvider
+            i18n={instance}
+            presets={presets}
+            defaultPreset={defaultPreset}
+            defaultMode={defaultMode}
+          >
             <QueryClientProvider client={queryClient}>
               <TenantProvider tenantId={TEST_TENANT_ID}>
                 <h1>App</h1>

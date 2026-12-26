@@ -39,6 +39,7 @@
     "@emotion/styled": "^11.14.1",
     "@mui/material": "^9.6.0",
     "@speed/test-utils": "workspace:*",
+    "@speed/theme-presets": "workspace:*",
     "@tanstack/react-query": "^5.108.8",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
