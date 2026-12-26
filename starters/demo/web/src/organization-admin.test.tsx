@@ -1205,30 +1205,24 @@ describe('the organization admin route admission', () => {
     ).toBeInTheDocument()
     expect(await screen.findByText('tenant-admin')).toBeInTheDocument()
 
-    expect(
+    const user = userEvent.setup()
+    await user.click(
       screen.getByRole('button', {
-        name: tAdmin('permissions.roles.viewGrantsAria', {
-          role: 'tenant-admin',
-        }),
+        name: tAdmin('permissions.roles.actionsAria', { role: 'tenant-admin' }),
       }),
-    ).toBeEnabled()
+    )
+    const lockedMenu = await screen.findByRole('menu')
     expect(
-      screen.queryByRole('button', {
-        name: tAdmin('permissions.roles.manageGrantsAria', {
-          role: 'tenant-admin',
-        }),
-      }),
-    ).toBeNull()
-    expect(
-      screen.queryByRole('button', {
-        name: tAdmin('permissions.roles.removeAria', { role: 'tenant-admin' }),
-      }),
-    ).toBeNull()
+      within(lockedMenu)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent),
+    ).toEqual([tAdmin('permissions.roles.viewGrants')])
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
     expect(
       screen.getByText(tAdmin('permissions.roles.protectedReadOnly')),
     ).toBeInTheDocument()
 
-    const user = userEvent.setup()
     const editorActions = screen.getByRole('button', {
       name: tAdmin('permissions.roles.actionsAria', { role: 'editor' }),
     })

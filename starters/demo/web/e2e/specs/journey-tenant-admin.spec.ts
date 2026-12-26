@@ -1097,12 +1097,19 @@ test.describe('the tenant administrator manages the organization', () => {
 
         await builtin
           .getByRole('button', {
-            name: copy('adminUi', 'permissions.roles.viewGrantsAria', {
+            name: copy('adminUi', 'permissions.roles.actionsAria', {
               role: 'tenant-admin',
             }),
             exact: true,
           })
           .click()
+        await page
+          .getByRole('menuitem', {
+            name: copy('adminUi', 'permissions.roles.viewGrants'),
+            exact: true,
+          })
+          .click()
+        await expect(builtin).toHaveAttribute('aria-current', 'true')
         const usage = usageSection(page)
         await expect(
           usage.getByText(
