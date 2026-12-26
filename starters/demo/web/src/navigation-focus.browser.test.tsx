@@ -5,6 +5,7 @@ import { page, userEvent as browserUserEvent } from 'vitest/browser'
 import { accountUiResources } from '@speed/account-ui'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
 import { layoutKitResources } from '@speed/layout-kit'
+import { notificationUiResources } from '@speed/notification-ui'
 import { createBackend } from './a11y/backends.js'
 import demoEnUS from './locales/en-US.json' with { type: 'json' }
 import { ACCOUNT_SECTION_PATHS } from './paths.js'
@@ -23,6 +24,10 @@ const accountEnUS = accountUiResources['en-US'] as {
   readonly identifiers: {
     readonly add: { readonly value: { readonly labelEmail: string } }
   }
+}
+
+const notificationEnUS = notificationUiResources['en-US'] as {
+  readonly inbox: { readonly title: string }
 }
 
 beforeEach(() => {
@@ -53,6 +58,55 @@ describe('focus after a page change in the demo host', () => {
     })
     expect(getComputedStyle(heading).outlineStyle).toBe('none')
     expect(container).not.toHaveAttribute('inert')
+  })
+
+  it('lands on the account page heading when a link of the sidebar account group navigates', async () => {
+    await page.viewport(1280, 900)
+    renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
+    const user = userEvent.setup()
+
+    await user.click(
+      await screen.findByRole('link', {
+        name: demoEnUS.account.sections.profile,
+      }),
+    )
+
+    const heading = await screen.findByRole('heading', {
+      level: 1,
+      name: demoEnUS.account.sections.profile,
+    })
+    await waitFor(() => {
+      expect(document.activeElement).toBe(heading)
+    })
+  })
+
+  it('lands on the notifications heading when a tenant account-menu entry navigates', async () => {
+    await page.viewport(1280, 900)
+    const { container } = renderDemoApp({
+      session: createTestSession(authenticatedSnapshot()),
+    })
+    const user = userEvent.setup()
+
+    const trigger = await screen.findByTestId('account-entry-trigger')
+    trigger.focus()
+    await user.keyboard('{Enter}')
+
+    await waitFor(() => expect(container).toHaveAttribute('inert'))
+
+    const entry = await screen.findByRole('menuitem', {
+      name: demoEnUS.userMenu.messages,
+    })
+    entry.focus()
+    await user.keyboard('{Enter}')
+
+    const heading = await screen.findByRole('heading', {
+      level: 1,
+      name: notificationEnUS.inbox.title,
+    })
+    await waitFor(() => {
+      expect(document.activeElement).toBe(heading)
+    })
+    await waitFor(() => expect(container).not.toHaveAttribute('inert'))
   })
 
   it('lands on the home heading when the session flips to authenticated', async () => {
@@ -140,5 +194,33 @@ describe('focus after a page change in the demo host', () => {
         name: demoEnUS.verificationBanner.add,
       }),
     ).toBeNull()
+  })
+
+  it('lands on the account page heading and closes the drawer when an account group link is chosen there', async () => {
+    await page.viewport(375, 800)
+    renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
+    const user = userEvent.setup()
+
+    await user.click(
+      await screen.findByRole('button', { name: layoutEnUS.appShell.openNav }),
+    )
+    await user.click(
+      await screen.findByRole('link', {
+        name: demoEnUS.account.sections.sessions,
+      }),
+    )
+
+    const heading = await screen.findByRole('heading', {
+      level: 1,
+      name: demoEnUS.account.sections.sessions,
+    })
+    await waitFor(() => {
+      expect(document.activeElement).toBe(heading)
+    })
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: layoutEnUS.appShell.openNav }),
+      ).toHaveAttribute('aria-expanded', 'false'),
+    )
   })
 })

@@ -29,6 +29,7 @@ import { renderDemoApp } from './test-utils/render.js'
 import { createBackend } from './a11y/backends.js'
 import { hasCoarsePointerTouchTarget } from './test-utils/emitted-css.js'
 import { mockMatchMedia } from './test-utils/matchMedia.js'
+import { ACCOUNT_SECTION_PATHS } from './paths.js'
 import {
   ACCOUNT_CALLBACK_PATH,
   AUTH_CALLBACK_PATH,
@@ -1035,6 +1036,116 @@ describe('the tenant navigation', () => {
 
     expect(appPreventedDefault).toBe(false)
     expect(window.location.pathname).toBe('/')
+  })
+})
+
+describe('the tenant account navigation group', () => {
+  const SECTION_LABELS = [
+    demoEnUS.account.sections.profile,
+    demoEnUS.account.sections.security,
+    demoEnUS.account.sections.sessions,
+    demoEnUS.userMenu.preferences,
+  ] as const
+
+  it('lists the home link and an account group holding the four account links in order', async () => {
+    renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
+    const nav = await screen.findByRole('navigation', {
+      name: tLayout('appShell.navLabel'),
+    })
+
+    expect(
+      within(nav).getByRole('link', { name: demoEnUS.nav.home }),
+    ).toBeInTheDocument()
+    expect(
+      within(nav).getByRole('button', { name: demoEnUS.nav.accountGroup }),
+    ).toBeInTheDocument()
+    const links = within(nav).getAllByRole('link')
+    expect(links.map((link) => link.textContent)).toEqual([
+      demoEnUS.nav.home,
+      ...SECTION_LABELS,
+    ])
+    expect(within(nav).queryByRole('link', { name: demoEnUS.nav.account })).toBeNull()
+  })
+
+  it('marks only the open account page as the current page', async () => {
+    window.history.replaceState({}, '', '/account/security')
+    renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
+    const nav = await screen.findByRole('navigation', {
+      name: tLayout('appShell.navLabel'),
+    })
+
+    const current = await within(nav).findByRole('link', {
+      name: demoEnUS.account.sections.security,
+    })
+    expect(current).toHaveAttribute('aria-current', 'page')
+    for (const label of [
+      demoEnUS.account.sections.profile,
+      demoEnUS.account.sections.sessions,
+      demoEnUS.userMenu.preferences,
+    ]) {
+      expect(
+        within(nav).getByRole('link', { name: label }),
+        label,
+      ).not.toHaveAttribute('aria-current')
+    }
+  })
+
+  it.each([
+    ['the header avatar menu', 'user-menu-trigger'],
+    ['the sidebar account row menu', 'account-entry-trigger'],
+  ] as const)('keeps the four account pages out of %s', async (_name, trigger) => {
+    const user = userEvent.setup()
+    renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
+    await user.click(await screen.findByTestId(trigger))
+    const menu = await screen.findByRole('menu')
+
+    expect(
+      within(menu).getByRole('menuitem', { name: demoEnUS.userMenu.signOut }),
+    ).toBeInTheDocument()
+    for (const label of SECTION_LABELS) {
+      expect(
+        within(menu).queryByRole('menuitem', { name: label }),
+        label,
+      ).toBeNull()
+    }
+  })
+
+  it('keeps the four account pages in the admin area account menu', async () => {
+    window.history.replaceState({}, '', '/admin/tenants')
+    const user = userEvent.setup()
+    renderDemoApp({
+      session: createTestSession(authenticatedSnapshot({ system: ['tenant.read'] })),
+    })
+    await user.click(await screen.findByTestId('account-entry-trigger'))
+    const menu = await screen.findByRole('menu')
+
+    for (const label of SECTION_LABELS) {
+      expect(
+        within(menu).getByRole('menuitem', { name: label }),
+        label,
+      ).toBeInTheDocument()
+    }
+  })
+
+  it.each([
+    ['profile', demoEnUS.account.sections.profile],
+    ['security', demoEnUS.account.sections.security],
+    ['sessions', demoEnUS.account.sections.sessions],
+    ['preferences', demoEnUS.userMenu.preferences],
+  ] as const)('opens the %s page from the admin area account menu', async (section, label) => {
+    window.history.replaceState({}, '', '/admin/tenants')
+    const user = userEvent.setup()
+    renderDemoApp({
+      session: createTestSession(authenticatedSnapshot({ system: ['tenant.read'] })),
+    })
+    await user.click(await screen.findByTestId('account-entry-trigger'))
+    const menu = await screen.findByRole('menu')
+
+    await user.click(within(menu).getByRole('menuitem', { name: label }))
+
+    await waitFor(() =>
+      expect(window.location.pathname).toBe(ACCOUNT_SECTION_PATHS[section]),
+    )
   })
 })
 

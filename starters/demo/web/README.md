@@ -367,8 +367,11 @@ existing bindings with no add area, and the binding-callback route is mounted
 beside the page for a product that configures a provider.
 
 The shell chrome carries the tenant switcher (over the caller tenant list from
-the `tenant.self` read) and an avatar account menu (profile / account settings /
-sign out), all from `src/chrome.tsx`; AppShell places them in the top bar or, in
+the `tenant.self` read) and an avatar account menu (notifications, transfer
+requests, the organization admin entries, the way into the other area and sign
+out; the four account panes appear there only in the admin area, since the
+tenant area lists them in the sidebar's Account group), all from
+`src/chrome.tsx`; AppShell places them in the top bar or, in
 the `sidebar` form, in the drawer paper's top and bottom rows. The tenant
 switcher does not appear in the admin frame (the admin resolves no tenant).
 

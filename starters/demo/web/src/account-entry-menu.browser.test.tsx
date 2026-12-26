@@ -406,9 +406,9 @@ describe('the account menu across theme presets', () => {
         }
 
         const dividers = within(paper).getAllByRole('separator')
-        if (dividers.length !== 3) {
+        if (dividers.length !== 2) {
           issues.push(
-            `${label}: expected 3 menu dividers, found ${dividers.length}`,
+            `${label}: expected 2 menu dividers, found ${dividers.length}`,
           )
         }
         dividers.forEach((divider, index) => {
@@ -498,7 +498,7 @@ const ORGANIZATION_ITEM: AppShellNavItem = {
   label: 'Invitations',
 }
 
-function renderAccountEntry(): void {
+function renderAccountEntry(accountSections: boolean): void {
   const i18n = createSpeedI18n({
     supportedLanguages: ['zh-CN', 'en-US'],
     defaultLanguage: 'en-US',
@@ -528,7 +528,10 @@ function renderAccountEntry(): void {
     >
       <AppServicesProvider services={services}>
         <RouteProvider table={[]} fallback={() => null}>
-          <AccountEntry organizationItems={[ORGANIZATION_ITEM]} />
+          <AccountEntry
+            organizationItems={[ORGANIZATION_ITEM]}
+            accountSections={accountSections}
+          />
         </RouteProvider>
       </AppServicesProvider>
     </SpeedAppProviders>,
@@ -536,7 +539,10 @@ function renderAccountEntry(): void {
 }
 
 describe('the account menu section rhythm', () => {
-  it('spaces every divider, including the one before sign-out', async () => {
+  it.each([
+    ['with the account pages, as in the admin area', true, 3],
+    ['without the account pages, as in the tenant area', false, 2],
+  ] as const)('spaces every divider, including the one before sign-out, %s', async (_form, accountSections, dividerCount) => {
     await page.viewport(1280, 900)
     const preset =
       themePresets.find((candidate) => candidate.id === 'default') ??
@@ -548,7 +554,7 @@ describe('the account menu section rhythm', () => {
     const rhythm = Number.parseFloat(theme.spacing(1))
     expect(rhythm).toBeGreaterThan(0)
 
-    renderAccountEntry()
+    renderAccountEntry(accountSections)
 
     const trigger = await screen.findByTestId('account-entry-trigger')
     await userEvent.setup().click(trigger)
@@ -567,7 +573,7 @@ describe('the account menu section rhythm', () => {
     const dividers = Array.from(menu.children).filter(
       (child): child is HTMLElement => child.tagName === 'HR',
     )
-    expect(dividers).toHaveLength(3)
+    expect(dividers).toHaveLength(dividerCount)
     dividers.forEach((divider, index) => {
       const style = getComputedStyle(divider)
       expect(style.marginTop, `divider ${index + 1} margin-top`).toBe(

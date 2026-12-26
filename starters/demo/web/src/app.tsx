@@ -24,6 +24,7 @@ import { ImpersonationNoticeProvider } from '@speed/auth-ui'
 import { useTranslation } from '@speed/i18n'
 import { RouteGuard } from '@speed/layout-kit'
 import type {
+  AppShellNavEntry,
   AppShellNavItem,
   AppShellShellLayout,
   RouteGuardStatus,
@@ -125,6 +126,8 @@ import { OAuthConsentPage } from './pages/oauth-consent-page.js'
 import { SignInView } from './pages/sign-in-view.js'
 import {
   ACCOUNT_PATH,
+  ACCOUNT_SECTION_PATHS,
+  ACCOUNT_SECTIONS,
   invitationPath,
   isOrganizationAdminPath,
   ORGANIZATIONS_NEW_PATH,
@@ -705,22 +708,42 @@ function TenantFrame({
           icon: <AdminNavIcon size={24} />,
         }
 
-  const navItems: readonly AppShellNavItem[] = items
-    .filter((item) => !isAdminPath(item.id))
-    .filter((item) => !isOrganizationAdminPath(item.id))
-    .filter(
-      (item) => item.id !== NOTIFICATIONS_PATH && item.id !== ACCOUNT_PATH,
+  const accountSectionPaths: ReadonlySet<string> = new Set(
+    Object.values(ACCOUNT_SECTION_PATHS),
+  )
+  const toShellItem = (item: (typeof items)[number]): AppShellNavItem => ({
+    id: item.id,
+    label: item.label,
+    icon: navIconFor(item.id),
+    href: item.href,
+    selected: item.selected,
+    onClick: item.onClick,
+  })
+  const accountGroupItems = ACCOUNT_SECTIONS.flatMap((section) => {
+    const item = items.find(
+      (candidate) => candidate.id === ACCOUNT_SECTION_PATHS[section],
     )
-    .map(
-      (item): AppShellNavItem => ({
-        id: item.id,
-        label: item.label,
-        icon: navIconFor(item.id),
-        href: item.href,
-        selected: item.selected,
-        onClick: item.onClick,
-      }),
-    )
+    return item === undefined ? [] : [toShellItem(item)]
+  })
+  const navItems: readonly AppShellNavEntry[] = [
+    ...items
+      .filter((item) => !isAdminPath(item.id))
+      .filter((item) => !isOrganizationAdminPath(item.id))
+      .filter(
+        (item) => item.id !== NOTIFICATIONS_PATH && item.id !== ACCOUNT_PATH,
+      )
+      .filter((item) => !accountSectionPaths.has(item.id))
+      .map(toShellItem),
+    ...(accountGroupItems.length === 0
+      ? []
+      : [
+          {
+            id: 'account',
+            label: t('nav.accountGroup'),
+            items: accountGroupItems,
+          },
+        ]),
+  ]
 
   return (
     <TenantProvider tenantId={tenantName}>
@@ -766,6 +789,7 @@ function TenantFrame({
                 organizations={organizations}
                 destination={adminDestination}
                 notifications={inboxServed}
+                accountSections={false}
               />
             )
           }
@@ -783,6 +807,7 @@ function TenantFrame({
                         organizations={organizations}
                         destination={adminDestination}
                         notifications={inboxServed}
+                        accountSections={false}
                       />
                     ) : null}
                   </>

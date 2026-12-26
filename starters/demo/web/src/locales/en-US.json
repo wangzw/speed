@@ -7,6 +7,7 @@
   },
   "nav": {
     "account": "Account settings",
+    "accountGroup": "Account",
     "home": "Home",
     "admin": "Admin",
     "organizationAdmin": "Organization admin"

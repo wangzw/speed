@@ -29,10 +29,6 @@ describe('the account entry in the header', () => {
     ).toEqual([
       demoEnUS.userMenu.messages,
       demoEnUS.userMenu.transferRequests,
-      demoEnUS.account.sections.profile,
-      demoEnUS.account.sections.security,
-      demoEnUS.account.sections.sessions,
-      demoEnUS.userMenu.preferences,
       demoEnUS.userMenu.signOut,
     ])
     await user.keyboard('{Escape}')

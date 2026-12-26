@@ -7,7 +7,15 @@ import type { RouteDeclaration, RouteTable } from '@speed/route-kit'
 import { adminShellRoutes } from './admin-routes.js'
 import { organizationAdminShellRoutes } from './organization-admin.js'
 import { DemoNavLabel } from './nav-label.js'
-import { AccountNavIcon, HomeNavIcon, NotificationsNavIcon } from './nav-icons.js'
+import {
+  AccountNavIcon,
+  HomeNavIcon,
+  NotificationsNavIcon,
+  PreferencesNavIcon,
+  ProfileNavIcon,
+  SecurityNavIcon,
+  SessionsNavIcon,
+} from './nav-icons.js'
 import {
   AccountBindingCallbackPage,
   AccountSettingsPage,
@@ -91,18 +99,26 @@ export const businessRoutes: readonly HostRouteDeclaration[] = [
   {
     path: ACCOUNT_SECTION_PATHS.profile,
     view: () => <AccountSettingsPage section="profile" />,
+    label: <DemoNavLabel labelKey="account.sections.profile" />,
+    icon: <ProfileNavIcon />,
   },
   {
     path: ACCOUNT_SECTION_PATHS.security,
     view: () => <AccountSettingsPage section="security" />,
+    label: <DemoNavLabel labelKey="account.sections.security" />,
+    icon: <SecurityNavIcon />,
   },
   {
     path: ACCOUNT_SECTION_PATHS.sessions,
     view: () => <AccountSettingsPage section="sessions" />,
+    label: <DemoNavLabel labelKey="account.sections.sessions" />,
+    icon: <SessionsNavIcon />,
   },
   {
     path: ACCOUNT_SECTION_PATHS.preferences,
     view: () => <AccountSettingsPage section="preferences" />,
+    label: <DemoNavLabel labelKey="userMenu.preferences" />,
+    icon: <PreferencesNavIcon />,
   },
   {
     path: ORGANIZATIONS_NEW_PATH,

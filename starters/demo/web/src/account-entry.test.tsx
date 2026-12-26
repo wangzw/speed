@@ -34,6 +34,7 @@ const ORGANIZATION_ITEMS: readonly AppShellNavItem[] = [
 ]
 
 function renderAccountEntry(options: {
+  readonly accountSections?: boolean
   readonly closeDrawer?: () => void
   readonly organizationItems?: readonly AppShellNavItem[]
 }) {
@@ -59,6 +60,7 @@ function renderAccountEntry(options: {
         <RouteProvider table={[]} fallback={() => null}>
           <AccountEntry
             closeDrawer={options.closeDrawer}
+            accountSections={options.accountSections}
             organizationItems={options.organizationItems}
           />
         </RouteProvider>
@@ -70,11 +72,14 @@ function renderAccountEntry(options: {
 const menuLabels = [
   demoEnUS.userMenu.messages,
   demoEnUS.userMenu.transferRequests,
+  demoEnUS.userMenu.signOut,
+]
+
+const sectionLabels = [
   demoEnUS.account.sections.profile,
   demoEnUS.account.sections.security,
   demoEnUS.account.sections.sessions,
   demoEnUS.userMenu.preferences,
-  demoEnUS.userMenu.signOut,
 ]
 
 describe('the account entry in the navigation column', () => {
@@ -120,7 +125,7 @@ describe('the account entry in the navigation column', () => {
       expect(getComputedStyle(item).paddingLeft).toBe('6px')
       expect(item.querySelector('svg')).toHaveAttribute('width', '24')
     }
-    expect(screen.getAllByRole('separator')).toHaveLength(3)
+    expect(screen.getAllByRole('separator')).toHaveLength(2)
 
     const paper = screen.getByRole('menu').parentElement as HTMLElement
     expect(paper).toHaveStyle({ minWidth: '240px', marginLeft: '9px' })
@@ -147,7 +152,7 @@ describe('the account entry in the navigation column', () => {
       screen.getByRole('menuitem', { name: demoZhCN.userMenu.messages }),
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('menuitem', { name: demoZhCN.userMenu.preferences }),
+      screen.getByRole('menuitem', { name: demoZhCN.userMenu.signOut }),
     ).toBeInTheDocument()
     expect(demoZhCN.userMenu.messages).not.toBe(
       demoZhCN.home.cards.notifications.title,
@@ -157,7 +162,23 @@ describe('the account entry in the navigation column', () => {
     )
   })
 
-  it('keeps the navigation column to the home entry alone', async () => {
+  it('opens the admin form of the menu with the four account pages', async () => {
+    const user = userEvent.setup()
+    renderAccountEntry({ accountSections: true })
+    await user.click(await screen.findByTestId('account-entry-trigger'))
+
+    expect(
+      screen.getAllByRole('menuitem').map((item) => item.textContent),
+    ).toEqual([
+      menuLabels[0],
+      menuLabels[1],
+      ...sectionLabels,
+      demoEnUS.userMenu.signOut,
+    ])
+    expect(screen.getAllByRole('separator')).toHaveLength(2)
+  })
+
+  it('keeps the navigation column to the home entry and the account group', async () => {
     renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
 
     const nav = screen.getByRole('navigation', {
@@ -165,7 +186,10 @@ describe('the account entry in the navigation column', () => {
     })
     expect(
       within(nav).getAllByRole('link').map((link) => link.textContent),
-    ).toEqual([demoEnUS.nav.home])
+    ).toEqual([demoEnUS.nav.home, ...sectionLabels])
+    expect(
+      within(nav).getByRole('button', { name: demoEnUS.nav.accountGroup }),
+    ).toBeInTheDocument()
     expect(
       within(nav).queryByRole('link', { name: demoEnUS.nav.account }),
     ).not.toBeInTheDocument()

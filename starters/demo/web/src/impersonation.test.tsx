@@ -2373,9 +2373,8 @@ describe('the impersonation shell', () => {
     )
     expect(banner()).toBeNull()
 
-    await user.click(screen.getByTestId('account-entry-trigger'))
     await user.click(
-      screen.getByRole('menuitem', {
+      screen.getByRole('link', {
         name: demoEnUS.account.sections.profile,
       }),
     )

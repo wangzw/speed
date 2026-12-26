@@ -31,10 +31,9 @@ import {
   UserMenu,
   useTenantSelection,
 } from './chrome.js'
-import type { DemoTenant } from './chrome.js'
+import type { AccountMenuDestination, DemoTenant } from './chrome.js'
 import demoEnUS from './locales/en-US.json' with { type: 'json' }
 import {
-  ACCOUNT_SECTION_PATHS,
   NOTIFICATIONS_PATH,
   TRANSFER_REQUESTS_PATH,
 } from './paths.js'
@@ -413,11 +412,14 @@ vi.mock('./account-entry.js', () => ({
 const ACCOUNT_MENU_LABELS = [
   demoEnUS.userMenu.messages,
   demoEnUS.userMenu.transferRequests,
+  demoEnUS.userMenu.signOut,
+] as const
+
+const ACCOUNT_SECTION_LABELS = [
   demoEnUS.account.sections.profile,
   demoEnUS.account.sections.security,
   demoEnUS.account.sections.sessions,
   demoEnUS.userMenu.preferences,
-  demoEnUS.userMenu.signOut,
 ] as const
 
 const ACCOUNT_MENU_DESTINATIONS = [
@@ -425,22 +427,6 @@ const ACCOUNT_MENU_DESTINATIONS = [
   {
     label: demoEnUS.userMenu.transferRequests,
     path: TRANSFER_REQUESTS_PATH,
-  },
-  {
-    label: demoEnUS.account.sections.profile,
-    path: ACCOUNT_SECTION_PATHS.profile,
-  },
-  {
-    label: demoEnUS.account.sections.security,
-    path: ACCOUNT_SECTION_PATHS.security,
-  },
-  {
-    label: demoEnUS.account.sections.sessions,
-    path: ACCOUNT_SECTION_PATHS.sessions,
-  },
-  {
-    label: demoEnUS.userMenu.preferences,
-    path: ACCOUNT_SECTION_PATHS.preferences,
   },
 ] as const
 
@@ -534,9 +520,15 @@ describe('the account menus', () => {
 function UserMenuHarness({
   closeDrawer,
   target,
+  accountSections,
+  organizationGroup = true,
+  destination,
 }: {
   readonly closeDrawer?: () => void
   readonly target: string
+  readonly accountSections?: boolean
+  readonly organizationGroup?: boolean
+  readonly destination?: AccountMenuDestination
 }): ReactElement {
   const link = useRouteLinkProps(target)
   const items: readonly AppShellNavItem[] = [
@@ -547,12 +539,22 @@ function UserMenuHarness({
       onClick: link.onClick,
     },
   ]
-  return <UserMenu closeDrawer={closeDrawer} organizationItems={items} />
+  return (
+    <UserMenu
+      closeDrawer={closeDrawer}
+      organizationItems={organizationGroup ? items : undefined}
+      destination={destination}
+      accountSections={accountSections}
+    />
+  )
 }
 
 function renderUserMenu(options: {
   readonly closeDrawer?: () => void
   readonly target: string
+  readonly accountSections?: boolean
+  readonly organizationGroup?: boolean
+  readonly destination?: AccountMenuDestination
 }) {
   const i18n = createSpeedI18n({
     supportedLanguages: ['zh-CN', 'en-US'],
@@ -577,11 +579,108 @@ function renderUserMenu(options: {
           <UserMenuHarness
             closeDrawer={options.closeDrawer}
             target={options.target}
+            accountSections={options.accountSections}
+            organizationGroup={options.organizationGroup}
+            destination={options.destination}
           />
         </RouteProvider>
       </AppServicesProvider>
     </SpeedAppProviders>,
   )
+}
+
+describe('the account pages in the account menu', () => {
+  it('lists the four account pages by default, as the admin area does', async () => {
+    window.history.replaceState({}, '', '/')
+    const user = userEvent.setup()
+    renderUserMenu({ target: '/organization/admin/invitations' })
+
+    await user.click(screen.getByTestId('user-menu-trigger'))
+    const menu = await screen.findByRole('menu')
+
+    for (const label of ACCOUNT_SECTION_LABELS) {
+      expect(
+        within(menu).getByRole('menuitem', { name: label }),
+        label,
+      ).toBeInTheDocument()
+    }
+    expectSeparatorsBetweenSections(menu, 3)
+  })
+
+  it('lists none of them when the account pages live in the sidebar, with a separator between each pair of sections only', async () => {
+    window.history.replaceState({}, '', '/')
+    const user = userEvent.setup()
+    renderUserMenu({
+      target: '/organization/admin/invitations',
+      accountSections: false,
+    })
+
+    await user.click(screen.getByTestId('user-menu-trigger'))
+    const menu = await screen.findByRole('menu')
+
+    for (const label of ACCOUNT_SECTION_LABELS) {
+      expect(
+        within(menu).queryByRole('menuitem', { name: label }),
+        label,
+      ).toBeNull()
+    }
+    expectSeparatorsBetweenSections(menu, 2)
+  })
+
+  it('keeps one separator between each pair of sections when a destination follows the notifications with no organization group', async () => {
+    window.history.replaceState({}, '', '/')
+    const user = userEvent.setup()
+    renderUserMenu({
+      target: '/organization/admin/invitations',
+      accountSections: false,
+      organizationGroup: false,
+      destination: { id: 'admin', label: demoEnUS.nav.admin, target: '/admin' },
+    })
+
+    await user.click(screen.getByTestId('user-menu-trigger'))
+    const menu = await screen.findByRole('menu')
+
+    expect(
+      within(menu).getByRole('menuitem', { name: demoEnUS.nav.admin }),
+    ).toBeInTheDocument()
+    expectSeparatorsBetweenSections(menu, 2)
+  })
+
+  it('separates the account pages, the back-to-app destination and sign-out in the admin form', async () => {
+    window.history.replaceState({}, '', '/')
+    const user = userEvent.setup()
+    renderUserMenu({
+      target: '/organization/admin/invitations',
+      organizationGroup: false,
+      destination: {
+        id: 'back-to-app',
+        label: demoEnUS.admin.backToApp,
+        target: '/',
+      },
+    })
+
+    await user.click(screen.getByTestId('user-menu-trigger'))
+    const menu = await screen.findByRole('menu')
+
+    expect(
+      within(menu).getByRole('menuitem', { name: demoEnUS.admin.backToApp }),
+    ).toBeInTheDocument()
+    expectSeparatorsBetweenSections(menu, 3)
+  })
+})
+
+function expectSeparatorsBetweenSections(
+  menu: HTMLElement,
+  count: number,
+): void {
+  const separators = within(menu).getAllByRole('separator')
+  expect(separators).toHaveLength(count)
+  for (const separator of separators) {
+    expect(separator.previousElementSibling).not.toBeNull()
+    expect(separator.nextElementSibling).not.toBeNull()
+    expect(separators).not.toContain(separator.previousElementSibling)
+    expect(separators).not.toContain(separator.nextElementSibling)
+  }
 }
 
 describe('the header account menu in the temporary drawer', () => {

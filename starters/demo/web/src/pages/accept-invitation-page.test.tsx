@@ -572,9 +572,8 @@ describe('the invitation landing', () => {
       screen.queryByText(JOINED),
     ).not.toBeInTheDocument()
 
-    await user.click(screen.getByTestId('account-entry-trigger'))
     await user.click(
-      screen.getByRole('menuitem', {
+      screen.getByRole('link', {
         name: demoEnUS.account.sections.profile,
       }),
     )

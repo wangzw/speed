@@ -227,8 +227,7 @@ async function chooseAccountSection(
   user: ReturnType<typeof userEvent.setup>,
   name: string,
 ): Promise<void> {
-  await user.click(await screen.findByTestId('account-entry-trigger'))
-  await user.click(await screen.findByRole('menuitem', { name }))
+  await user.click(await screen.findByRole('link', { name }))
 }
 
 interface RenderAccountOptions {

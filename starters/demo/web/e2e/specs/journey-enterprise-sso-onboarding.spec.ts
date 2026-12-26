@@ -387,13 +387,7 @@ test('enterprise-sso-onboarding: an operator connects an OIDC provider and an em
     const userMenu = page.getByTestId('account-entry-trigger')
     await expectAccountMenuName(userMenu, EMPLOYEE_DISPLAY_NAME)
 
-    await userMenu.click()
-    await page
-      .getByRole('menuitem', {
-        name: copy('demo', 'account.sections.profile'),
-        exact: true,
-      })
-      .click()
+    await selectAccountSection(page, 'profile')
     await expect(
       page.getByRole('heading', {
         level: 1,
@@ -581,13 +575,7 @@ test('enterprise-sso-onboarding: a just-in-time provider asks for a username bef
       enterpriseIdentityProviderUser.name,
     )
 
-    await userMenu.click()
-    await page
-      .getByRole('menuitem', {
-        name: copy('demo', 'account.sections.profile'),
-        exact: true,
-      })
-      .click()
+    await selectAccountSection(page, 'profile')
     await expect(
       page.getByRole('heading', {
         level: 1,

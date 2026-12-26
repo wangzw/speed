@@ -337,6 +337,7 @@ export function UserMenu({
   organizations,
   destination,
   notifications = false,
+  accountSections = true,
 }: {
   readonly narrow?: boolean
   readonly closeDrawer?: () => void
@@ -344,6 +345,7 @@ export function UserMenu({
   readonly organizations?: AccountMenuOrganizations
   readonly destination?: AccountMenuDestination
   readonly notifications?: boolean
+  readonly accountSections?: boolean
 } = {}): ReactElement {
   const { session } = useAppServices()
   const navigate = useNavigate()
@@ -447,6 +449,7 @@ export function UserMenu({
           }
           destination={destination}
           unread={unread}
+          accountSections={accountSections}
         />
       </Menu>
     </Box>
@@ -593,6 +596,7 @@ function AccountMenuItems({
   organizations,
   destination,
   unread,
+  accountSections = true,
 }: {
   readonly onNavigate: (path: string) => void
   readonly onSignOut: () => void
@@ -603,8 +607,17 @@ function AccountMenuItems({
   readonly organizations?: AccountMenuOrganizations
   readonly destination?: AccountMenuDestination
   readonly unread?: NotificationUnread
+  readonly accountSections?: boolean
 }): ReactElement {
   const { t } = useTranslation(DEMO_NAMESPACE)
+  const organizationGroup =
+    organizationItems !== undefined && organizationItems.length > 0
+      ? organizationItems
+      : undefined
+  const dividerBeforeDestination =
+    accountSections || organizationGroup !== undefined
+  const dividerBeforeSignOut =
+    dividerBeforeDestination || destination !== undefined
   const notificationsShown =
     unread !== undefined && unread.badgeText !== null
   return (
@@ -672,23 +685,25 @@ function AccountMenuItems({
         </Box>
       </MenuItem>
       <Divider sx={{ my: 1 }} />
-      {ACCOUNT_MENU_PANES.map(({ section, key, icon }) => (
-        <MenuItem
-          key={section}
-          onClick={() => onNavigate(ACCOUNT_SECTION_PATHS[section])}
-          sx={itemSx}
-        >
-          <Box component="span" sx={accountMenuItemIconSx}>
-            {icon}
-          </Box>
-          {t(key)}
-        </MenuItem>
-      ))}
-      {organizationItems !== undefined && organizationItems.length > 0 ? (
+      {accountSections
+        ? ACCOUNT_MENU_PANES.map(({ section, key, icon }) => (
+            <MenuItem
+              key={section}
+              onClick={() => onNavigate(ACCOUNT_SECTION_PATHS[section])}
+              sx={itemSx}
+            >
+              <Box component="span" sx={accountMenuItemIconSx}>
+                {icon}
+              </Box>
+              {t(key)}
+            </MenuItem>
+          ))
+        : null}
+      {organizationGroup !== undefined ? (
         <>
-          <Divider sx={{ my: 1 }} />
+          {accountSections ? <Divider sx={{ my: 1 }} /> : null}
           <Box role="group" aria-label={t('nav.organizationAdmin')}>
-            {organizationItems.map((item) => (
+            {organizationGroup.map((item) => (
               <MenuItem
                 key={item.id}
                 component="a"
@@ -712,7 +727,7 @@ function AccountMenuItems({
       ) : null}
       {destination === undefined ? null : (
         <>
-          <Divider sx={{ my: 1 }} />
+          {dividerBeforeDestination ? <Divider sx={{ my: 1 }} /> : null}
           <AccountMenuDestinationItem
             destination={destination}
             onDismiss={onDismiss}
@@ -720,7 +735,7 @@ function AccountMenuItems({
           />
         </>
       )}
-      <Divider sx={{ my: 1 }} />
+      {dividerBeforeSignOut ? <Divider sx={{ my: 1 }} /> : null}
       <MenuItem onClick={onSignOut} sx={itemSx}>
         <Box component="span" sx={accountMenuItemIconSx}>
           <SignOutIcon />
@@ -925,6 +940,7 @@ export function AccountEntry({
   organizations,
   destination,
   notifications = false,
+  accountSections = true,
 }: {
   readonly narrow?: boolean
   readonly closeDrawer?: () => void
@@ -932,6 +948,7 @@ export function AccountEntry({
   readonly organizations?: AccountMenuOrganizations
   readonly destination?: AccountMenuDestination
   readonly notifications?: boolean
+  readonly accountSections?: boolean
 }): ReactElement {
   const { session } = useAppServices()
   const navigate = useNavigate()
@@ -1097,6 +1114,7 @@ export function AccountEntry({
           }
           destination={destination}
           unread={unread}
+          accountSections={accountSections}
         />
       </Menu>
     </Box>

@@ -25,8 +25,22 @@ export async function expectSessionEnded(page: Page): Promise<void> {
     if (await ended.isVisible()) {
       return
     }
+    const profileLink = page
+      .getByRole('complementary', {
+        name: copy('layoutKit', 'appShell.sidebarRegionLabel'),
+        exact: true,
+      })
+      .getByRole('link', {
+        name: copy('demo', 'account.sections.profile'),
+        exact: true,
+      })
     const trigger = page.getByTestId('account-entry-trigger')
-    if ((await trigger.count()) > 0) {
+    if ((await profileLink.count()) > 0) {
+      await profileLink
+        .first()
+        .click({ timeout: scaledTimeout(1_000) })
+        .catch(() => undefined)
+    } else if ((await trigger.count()) > 0) {
       await trigger.click({ timeout: scaledTimeout(1_000) }).catch(() => undefined)
       await page
         .getByRole('menuitem', {

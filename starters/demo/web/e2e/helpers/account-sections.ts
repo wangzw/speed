@@ -27,7 +27,7 @@ function paneHeading(
   })
 }
 
-// The preferences item reuses userMenu.preferences, which can differ from the pane heading.
+// The preferences label reuses userMenu.preferences, which can differ from the pane heading.
 const ACCOUNT_SECTION_MENU_KEYS: Readonly<Record<AccountSection, string>> = {
   profile: 'account.sections.profile',
   security: 'account.sections.security',
@@ -35,6 +35,10 @@ const ACCOUNT_SECTION_MENU_KEYS: Readonly<Record<AccountSection, string>> = {
   preferences: 'userMenu.preferences',
 }
 
+/**
+ * Opens an account pane: from the sidebar's account group in the tenant area, and from the
+ * account menu under `/admin`, where the menu lists the four panes.
+ */
 export async function selectAccountSection(
   page: Page,
   section: AccountSection,
@@ -44,13 +48,20 @@ export async function selectAccountSection(
     name: copy('layoutKit', 'appShell.sidebarRegionLabel', {}, locale),
     exact: true,
   })
-  await column.getByTestId('account-entry-trigger').click()
-  await page
-    .getByRole('menuitem', {
-      name: copy('demo', ACCOUNT_SECTION_MENU_KEYS[section], {}, locale),
-      exact: true,
-    })
-    .click()
+  const label = copy('demo', ACCOUNT_SECTION_MENU_KEYS[section], {}, locale)
+  if (new URL(page.url()).pathname.startsWith('/admin')) {
+    await column.getByTestId('account-entry-trigger').click()
+    await page.getByRole('menuitem', { name: label, exact: true }).click()
+  } else {
+    const link = column
+      .getByRole('navigation', {
+        name: copy('layoutKit', 'appShell.navLabel', {}, locale),
+        exact: true,
+      })
+      .getByRole('link', { name: label, exact: true })
+    await link.click()
+    await expect(link).toHaveAttribute('aria-current', 'page')
+  }
   await expect(paneHeading(page, section, locale)).toBeVisible()
 }
 

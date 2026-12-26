@@ -7,6 +7,7 @@
   },
   "nav": {
     "account": "账户设置",
+    "accountGroup": "账户",
     "home": "首页",
     "admin": "管理后台",
     "organizationAdmin": "组织管理"

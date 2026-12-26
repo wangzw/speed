@@ -36,7 +36,7 @@ import {
 import { organizationAdminShellRoutes } from './organization-admin.js'
 
 describe('the route table', () => {
-  it('names the business slot, the account page and the notification center, all labelled but for the completion points beside the unlabelled callback', () => {
+  it('names the business slot, the account page and the notification center, all labelled but for the completion points beside the unlabelled callback, the four account pages included', () => {
     expect(businessRoutes.map((route) => route.path)).toEqual([
       '/',
       ACCOUNT_PATH,
@@ -59,7 +59,8 @@ describe('the route table', () => {
     expect(labelled.has(ACCOUNT_PATH)).toBe(true)
     expect(labelled.has(NOTIFICATIONS_PATH)).toBe(true)
     for (const pane of Object.values(ACCOUNT_SECTION_PATHS)) {
-      expect(labelled.has(pane), pane).toBe(false)
+      expect(labelled.has(pane), pane).toBe(true)
+      expect(navIconFor(pane), pane).toBeDefined()
     }
     expect(labelled.has(ACCOUNT_CALLBACK_PATH)).toBe(false)
     expect(labelled.has(TRANSFER_REQUESTS_PATH)).toBe(false)
