@@ -67,12 +67,37 @@ interface QueryView<T> {
   readonly refetch: () => unknown
 }
 
-interface EscalationView {
-  readonly grants: { readonly refetch: () => unknown }
-  readonly grantsPending: boolean
-  readonly grantsFailed: boolean
+interface GrantPermissionRow {
+  readonly permission: string
+}
+
+interface CatalogPermissionRow {
+  readonly permission: string
+  readonly description: string
+  readonly dangerous: boolean
+}
+
+interface BindingReadsView {
+  readonly grants: QueryView<readonly GrantPermissionRow[]>
+  readonly catalog: QueryView<readonly CatalogPermissionRow[]>
   readonly grantPermissionUnconfirmed: boolean
   readonly escalationBlocked: boolean
+}
+
+const DISABLED_QUERY = {
+  isPending: false,
+  isFetching: false,
+  isError: false,
+  error: null,
+  data: undefined,
+  refetch: () => undefined,
+}
+
+const DISABLED_BINDING_READS: BindingReadsView = {
+  grants: DISABLED_QUERY,
+  catalog: DISABLED_QUERY,
+  grantPermissionUnconfirmed: false,
+  escalationBlocked: false,
 }
 
 type PendingRoleWrite =
@@ -90,7 +115,7 @@ function RolesContent({
   onSelectRole,
   bindAction,
   unbindAction,
-  escalation,
+  reads,
   rolesRouteId,
 }: {
   readonly accountName: string
@@ -102,7 +127,7 @@ function RolesContent({
   readonly onSelectRole: (role: string) => void
   readonly bindAction: (role: string) => Promise<string>
   readonly unbindAction: (role: string) => Promise<string>
-  readonly escalation: EscalationView | null
+  readonly reads: BindingReadsView
   readonly rolesRouteId: string
 }) {
   const { t } = useAdminUiTranslation()
@@ -161,11 +186,10 @@ function RolesContent({
     )
   }, [bindings.data, bindings.error, unbindFocus.takeHeldFocus])
 
-  function bind(): void {
-    if (selectedRole === '' || pending !== null) {
+  function performBind(role: string): void {
+    if (pending !== null) {
       return
     }
-    const role = selectedRole
     setPending({ kind: 'bind' })
     void feedback
       .run(async () => {
@@ -174,6 +198,46 @@ function RolesContent({
         return message
       })
       .finally(() => setPending(null))
+  }
+
+  function requestBind(): void {
+    if (selectedRole === '' || pending !== null) {
+      return
+    }
+    const role = selectedRole
+    const grantRows = reads.grants.data
+    const catalogRows = reads.catalog.data
+    if (grantRows === undefined || catalogRows === undefined) {
+      return
+    }
+    const granted = new Set(grantRows.map((grant) => grant.permission))
+    const dangerous = catalogRows.filter(
+      (entry) => entry.dangerous && granted.has(entry.permission),
+    )
+    if (dangerous.length === 0) {
+      performBind(role)
+      return
+    }
+    const permissions = dangerous
+      .map((entry) =>
+        entry.description === ''
+          ? entry.permission
+          : t('serviceAccounts.roles.dangerous.item', {
+              label: entry.description,
+              permission: entry.permission,
+            }),
+      )
+      .join(t('serviceAccounts.roles.dangerous.separator'))
+    confirm.ask({
+      title: t('serviceAccounts.roles.dangerous.title', { role }),
+      message: t('serviceAccounts.roles.dangerous.message', {
+        account: accountName,
+        permissions,
+      }),
+      confirmLabel: t('serviceAccounts.roles.dangerous.confirmLabel'),
+      variant: 'default',
+      run: () => performBind(role),
+    })
   }
 
   function unbind(role: string): void {
@@ -204,21 +268,44 @@ function RolesContent({
         role,
         account: accountName,
       }),
-      confirmLabel: t('common.confirm'),
+      confirmLabel: t('serviceAccounts.roles.unbindConfirm'),
       run: () => unbind(role),
     })
+  }
+
+  const grants = reads.grants
+  const catalog = reads.catalog
+  const selectedForReads = selectedRole !== ''
+  const grantsPending = selectedForReads && grants.isPending
+  const grantsFailed = selectedForReads && !grants.isPending && grants.isError
+  const catalogPending = selectedForReads && catalog.isPending
+  const catalogFailed = selectedForReads && !catalog.isPending && catalog.isError
+  const readsPending = grantsPending || catalogPending
+  const readsFailed = grantsFailed || catalogFailed
+  const grantPermissionUnconfirmed =
+    !readsPending && !readsFailed && reads.grantPermissionUnconfirmed
+  const escalationBlocked =
+    !readsPending && !readsFailed && reads.escalationBlocked
+
+  const retryBindingReads = (): void => {
+    if (grantsFailed) {
+      void grants.refetch()
+    }
+    if (catalogFailed) {
+      void catalog.refetch()
+    }
   }
 
   const bindExplanation =
     selectedRole === ''
       ? { unavailableReason: t('serviceAccounts.roles.bindNoRole') }
-      : escalation?.grantsPending
-        ? { unavailableDescribedBy: checkingId }
-        : escalation?.grantsFailed
-          ? { unavailableDescribedBy: failedId }
-          : escalation?.grantPermissionUnconfirmed
+      : readsFailed
+        ? { unavailableDescribedBy: failedId }
+        : readsPending
+          ? { unavailableDescribedBy: checkingId }
+          : grantPermissionUnconfirmed
             ? { unavailableDescribedBy: unconfirmedId }
-            : escalation?.escalationBlocked
+            : escalationBlocked
               ? { unavailableDescribedBy: blockedId }
               : undefined
 
@@ -428,7 +515,7 @@ function RolesContent({
                     (pending !== null && pending.kind !== 'bind')
                   }
                   {...(bindExplanation ?? {})}
-                  onClick={bind}
+                  onClick={requestBind}
                 >
                   {t('serviceAccounts.roles.bind')}
                 </ActionButton>
@@ -460,7 +547,7 @@ function RolesContent({
                   {t('serviceAccounts.roles.allRolesBound')}
                 </Typography>
               )}
-              {escalation?.grantsPending && (
+              {readsPending && (
                 <Typography
                   id={checkingId}
                   variant="body2"
@@ -470,7 +557,7 @@ function RolesContent({
                   {t('serviceAccounts.roles.escalationChecking')}
                 </Typography>
               )}
-              {escalation?.grantsFailed && (
+              {readsFailed && (
                 <Box sx={{ mt: 1 }}>
                   <Typography id={failedId} variant="body2" color="error">
                     {t('serviceAccounts.roles.escalationFailed')}
@@ -479,13 +566,13 @@ function RolesContent({
                     type="button"
                     size="small"
                     variant="outlined"
-                    onClick={() => void escalation.grants.refetch()}
+                    onClick={retryBindingReads}
                   >
                     {t('serviceAccounts.roles.escalationRetry')}
                   </Button>
                 </Box>
               )}
-              {escalation?.grantPermissionUnconfirmed ? (
+              {grantPermissionUnconfirmed ? (
                 <Typography
                   id={unconfirmedId}
                   variant="body2"
@@ -495,7 +582,7 @@ function RolesContent({
                   {t('serviceAccounts.roles.escalationUnconfirmed')}
                 </Typography>
               ) : (
-                escalation?.escalationBlocked && (
+                escalationBlocked && (
                   <Typography
                     id={blockedId}
                     variant="body2"
@@ -541,6 +628,9 @@ function TenantServiceAccountRoles({
   const bindRole = operations.useTenantBindRole()
   const unbindRole = operations.useTenantUnbindRole()
   const check = useRoleEscalationCheck(tenant, selectedRole)
+  const catalog = operations.useTenantPermissions(
+    tier === 'manage' && selectedRole !== '' ? tenant : '',
+  )
 
   return (
     <RolesContent
@@ -565,16 +655,28 @@ function TenantServiceAccountRoles({
           role,
         })
       }}
-      escalation={{
+      reads={{
         grants: check.grants,
-        grantsPending: check.grantsPending,
-        grantsFailed: check.grantsFailed,
+        catalog,
         grantPermissionUnconfirmed: check.grantPermissionUnconfirmed,
         escalationBlocked: check.escalationBlocked,
       }}
       rolesRouteId="organization-roles"
     />
   )
+}
+
+interface PlatformRolesContentProps {
+  readonly accountName: string
+  readonly feedback: WriteFeedback
+  readonly tier: RoleTier
+  readonly bindings: QueryView<readonly BindingRow[]>
+  readonly roles: QueryView<readonly RoleRow[]>
+  readonly selectedRole: string
+  readonly onSelectRole: (role: string) => void
+  readonly bindAction: (role: string) => Promise<string>
+  readonly unbindAction: (role: string) => Promise<string>
+  readonly rolesRouteId: string
 }
 
 function PlatformServiceAccountRoles({
@@ -599,40 +701,63 @@ function PlatformServiceAccountRoles({
   const roles = operations.useRoles(canManage ? 'system' : '')
   const bindRole = operations.useBindRole()
   const unbindRole = operations.useUnbindRole()
+  const props: PlatformRolesContentProps = {
+    accountName,
+    feedback,
+    tier,
+    bindings,
+    roles,
+    selectedRole,
+    onSelectRole: setSelectedRole,
+    bindAction: async (role) => {
+      await bindRole.mutateAsync({
+        tenant: 'system',
+        account: accountId,
+        role,
+      })
+      return t('serviceAccounts.roles.bindSaved', {
+        account: accountName,
+        role,
+      })
+    },
+    unbindAction: async (role) => {
+      await unbindRole.mutateAsync({
+        tenant: 'system',
+        account: accountId,
+        role,
+      })
+      return t('serviceAccounts.roles.bindRemoved', {
+        account: accountName,
+        role,
+      })
+    },
+    rolesRouteId: 'permissions',
+  }
 
+  if (tier !== 'manage') {
+    return <RolesContent {...props} reads={DISABLED_BINDING_READS} />
+  }
+  return <PlatformServiceAccountRolesReads {...props} />
+}
+
+function PlatformServiceAccountRolesReads(
+  props: PlatformRolesContentProps,
+) {
+  const operations = useAdminOperations()
+  const catalog = operations.usePermissions()
+  const grants = operations.useGrants(
+    'system',
+    props.selectedRole !== '' ? props.selectedRole : undefined,
+  )
   return (
     <RolesContent
-      accountName={accountName}
-      feedback={feedback}
-      tier={tier}
-      bindings={bindings}
-      roles={roles}
-      selectedRole={selectedRole}
-      onSelectRole={setSelectedRole}
-      bindAction={async (role) => {
-        await bindRole.mutateAsync({
-          tenant: 'system',
-          account: accountId,
-          role,
-        })
-        return t('serviceAccounts.roles.bindSaved', {
-          account: accountName,
-          role,
-        })
+      {...props}
+      reads={{
+        grants,
+        catalog,
+        grantPermissionUnconfirmed: false,
+        escalationBlocked: false,
       }}
-      unbindAction={async (role) => {
-        await unbindRole.mutateAsync({
-          tenant: 'system',
-          account: accountId,
-          role,
-        })
-        return t('serviceAccounts.roles.bindRemoved', {
-          account: accountName,
-          role,
-        })
-      }}
-      escalation={null}
-      rolesRouteId="permissions"
     />
   )
 }

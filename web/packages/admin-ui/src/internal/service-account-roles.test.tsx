@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { waitForCondition } from '@speed/test-utils/wait'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { buttonClasses } from '@mui/material/Button'
 import { attachSession } from '@speed/auth-core'
 import { useWriteFeedback } from '@speed/ui-kit'
 import { ServiceAccountRolesSection } from './service-account-roles.js'
@@ -24,7 +25,12 @@ import type {
   AdminTenantGrant,
   AdminTenantRole,
 } from '../organization-operations.js'
-import type { AdminBinding, AdminRole } from '../operations.js'
+import type {
+  AdminBinding,
+  AdminGrant,
+  AdminPermission,
+  AdminRole,
+} from '../operations.js'
 import zhCN from '../locales/zh-CN.json' with { type: 'json' }
 import enUS from '../locales/en-US.json' with { type: 'json' }
 
@@ -102,6 +108,31 @@ function platformBinding(role: string): AdminBinding {
     account: ACCOUNT_ID,
     role,
     granted_at: '2026-10-15T12:00:00Z',
+  }
+}
+
+function permission(
+  code: string,
+  description = '',
+  dangerous = false,
+): AdminPermission {
+  return {
+    permission: code,
+    description,
+    dangerous,
+    grantable: true,
+    group: '',
+  }
+}
+
+function platformGrant(permissionCode: string): AdminGrant {
+  return {
+    tenant: 'system',
+    role: 'ops',
+    permission: permissionCode,
+    resource: 'resource',
+    action: 'action',
+    created_at: '2026-01-01T00:00:00Z',
   }
 }
 
@@ -251,32 +282,49 @@ describe('ServiceAccountRolesSection permission tiers', () => {
     ).toBeInTheDocument()
   })
 
-  it('platform mode checks the platform permissions and asks for no grants', async () => {
+  it('platform mode reads the catalog only when the role tier is manage', async () => {
     attachPermissions({ system: [] })
     const listAccountBindings = vi.fn(() => Promise.resolve([]))
     const listGrants = vi.fn(() => Promise.resolve([]))
+    const listPermissions = vi.fn(() => Promise.resolve([]))
     const listTenantGrants = vi.fn(() => Promise.resolve([]))
     const first = renderPlatform({
       listAccountBindings,
       listGrants,
+      listPermissions,
       listTenantGrants,
     })
     expect(
       screen.getByText(zhCN.serviceAccounts.roles.noRead),
     ).toBeInTheDocument()
     expect(listAccountBindings).not.toHaveBeenCalled()
+    expect(listPermissions).not.toHaveBeenCalled()
     first.unmount()
 
     attachPermissions({ system: ['authz.role.read'] })
     const second = renderPlatform({
       listAccountBindings: () => Promise.resolve([platformBinding('ops')]),
       listRoles: vi.fn(() => Promise.resolve([])),
+      listPermissions,
     })
     expect(await screen.findAllByText('ops')).not.toHaveLength(0)
     expect(
       screen.getAllByText(zhCN.serviceAccounts.roles.readOnly),
     ).not.toHaveLength(0)
+    expect(listPermissions).not.toHaveBeenCalled()
     second.unmount()
+
+    attachPermissions({ system: ['authz.role.manage'] })
+    const third = renderPlatform({
+      listAccountBindings: () => Promise.resolve([platformBinding('ops')]),
+      listRoles: vi.fn(() => Promise.resolve([])),
+      listPermissions,
+    })
+    expect(
+      screen.getByText(zhCN.serviceAccounts.roles.noRead),
+    ).toBeInTheDocument()
+    expect(listPermissions).not.toHaveBeenCalled()
+    third.unmount()
 
     attachPermissions({
       system: ['authz.role.read', 'authz.role.manage'],
@@ -285,6 +333,7 @@ describe('ServiceAccountRolesSection permission tiers', () => {
       listAccountBindings: () => Promise.resolve([platformBinding('ops')]),
       listRoles: () => Promise.resolve([platformRole('admin')]),
       listGrants,
+      listPermissions,
       listTenantGrants,
     })
     await waitFor(() =>
@@ -294,6 +343,7 @@ describe('ServiceAccountRolesSection permission tiers', () => {
         }),
       ).not.toHaveLength(0),
     )
+    expect(listPermissions).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -493,12 +543,13 @@ describe('ServiceAccountRolesSection binding controls', () => {
     ).toBeInTheDocument()
   })
 
-  it('platform mode binds without a grants read', async () => {
+  it('reads platform grants after selecting a role and binds a harmless role directly', async () => {
     attachPermissions({
       system: ['authz.role.read', 'authz.role.manage'],
     })
     const user = userEvent.setup()
     const listGrants = vi.fn(() => Promise.resolve([]))
+    const listPermissions = vi.fn(() => Promise.resolve([]))
     const listTenantGrants = vi.fn(() => Promise.resolve([]))
     const bindRole = vi.fn(() => Promise.resolve())
     renderPlatform({
@@ -506,7 +557,58 @@ describe('ServiceAccountRolesSection binding controls', () => {
       listAccountBindings: () => Promise.resolve([]),
       bindRole,
       listGrants,
+      listPermissions,
       listTenantGrants,
+    })
+    const select = await screen.findByRole('combobox', {
+      name: zhCN.serviceAccounts.roles.roleLabel,
+    })
+    await user.click(select)
+    await user.click(await screen.findByRole('option', { name: /^ops\b/ }))
+    await waitFor(() =>
+      expect(listGrants).toHaveBeenCalledWith('system', 'ops'),
+    )
+    const bind = screen.getByRole('button', {
+      name: zhCN.serviceAccounts.roles.bind,
+    })
+    await waitFor(() =>
+      expect(bind).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    await user.click(bind)
+    await waitForCondition(() => {
+      expect(bindRole).toHaveBeenCalledWith({
+        tenant: 'system',
+        account: ACCOUNT_ID,
+        role: 'ops',
+      })
+    })
+    expect(listPermissions).toHaveBeenCalled()
+    expect(listTenantGrants).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(
+      await screen.findByText(
+        fill(zhCN.serviceAccounts.roles.bindSaved, {
+          account: ACCOUNT_NAME,
+          role: 'ops',
+        }),
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('confirms binding a role whose grants include a dangerous permission in platform mode', async () => {
+    attachPermissions({
+      system: ['authz.role.read', 'authz.role.manage'],
+    })
+    const user = userEvent.setup()
+    const bindRole = vi.fn(() => Promise.resolve())
+    renderPlatform({
+      listRoles: () => Promise.resolve([platformRole('ops')]),
+      listAccountBindings: () => Promise.resolve([]),
+      listGrants: () =>
+        Promise.resolve([platformGrant('authz.role.manage')]),
+      listPermissions: () =>
+        Promise.resolve([permission('authz.role.manage', 'Manage roles', true)]),
+      bindRole,
     })
     const select = await screen.findByRole('combobox', {
       name: zhCN.serviceAccounts.roles.roleLabel,
@@ -516,25 +618,48 @@ describe('ServiceAccountRolesSection binding controls', () => {
     const bind = screen.getByRole('button', {
       name: zhCN.serviceAccounts.roles.bind,
     })
-    expect(bind).not.toHaveAttribute('aria-disabled', 'true')
+    await waitFor(() =>
+      expect(bind).not.toHaveAttribute('aria-disabled', 'true'),
+    )
     await user.click(bind)
-    await waitForCondition(() => {
-      expect(bindRole).toHaveBeenCalledWith({
-        tenant: 'system',
-        account: ACCOUNT_ID,
-        role: 'ops',
-      })
+    const dialog = await screen.findByRole('dialog', {
+      name: fill(zhCN.serviceAccounts.roles.dangerous.title, { role: 'ops' }),
     })
-    expect(listGrants).not.toHaveBeenCalled()
-    expect(listTenantGrants).not.toHaveBeenCalled()
-    expect(
-      await screen.findByText(
-        fill(zhCN.serviceAccounts.roles.bindSaved, {
-          account: ACCOUNT_NAME,
-          role: 'ops',
+    expect(dialog).toHaveTextContent(
+      fill(zhCN.serviceAccounts.roles.dangerous.message, {
+        account: ACCOUNT_NAME,
+        permissions: fill(zhCN.serviceAccounts.roles.dangerous.item, {
+          label: 'Manage roles',
+          permission: 'authz.role.manage',
         }),
-      ),
-    ).toBeInTheDocument()
+      }),
+    )
+    const confirm = within(dialog).getByRole('button', {
+      name: zhCN.serviceAccounts.roles.dangerous.confirmLabel,
+    })
+    expect(confirm).toHaveClass(buttonClasses.colorPrimary)
+    expect(confirm).not.toHaveClass(buttonClasses.colorError)
+    await user.click(
+      within(dialog).getByRole('button', { name: zhCN.common.cancel }),
+    )
+    expect(bindRole).not.toHaveBeenCalled()
+    await user.click(bind)
+    const again = await screen.findByRole('dialog', {
+      name: fill(zhCN.serviceAccounts.roles.dangerous.title, { role: 'ops' }),
+    })
+    await user.click(
+      within(again).getByRole('button', {
+        name: zhCN.serviceAccounts.roles.dangerous.confirmLabel,
+      }),
+    )
+    await waitForCondition(() => {
+      expect(bindRole).toHaveBeenCalledTimes(1)
+    })
+    expect(bindRole).toHaveBeenCalledWith({
+      tenant: 'system',
+      account: ACCOUNT_ID,
+      role: 'ops',
+    })
   })
 
   it('renders a platform bind refusal through the error whitelist', async () => {
@@ -564,6 +689,253 @@ describe('ServiceAccountRolesSection binding controls', () => {
       await screen.findByText(zhCN.errors.authz.bad_request),
     ).toBeInTheDocument()
     expect(screen.queryByText(zhCN.errors.unknown)).toBeNull()
+  })
+
+  it('confirms binding a role whose tenant grants include a dangerous permission', async () => {
+    attachPermissions({
+      tenant: [
+        'authz.tenant.role.read',
+        'authz.tenant.role.manage',
+        'settings.tenant.read',
+      ],
+    })
+    const user = userEvent.setup()
+    const bindTenantRole = vi.fn(() => Promise.resolve())
+    renderTenant({
+      listTenantRoles: () => Promise.resolve([tenantRole('ops')]),
+      listTenantAccountBindings: () => Promise.resolve([]),
+      listTenantGrants: () =>
+        Promise.resolve([
+          tenantGrant('authz.tenant.role.manage'),
+          tenantGrant('settings.tenant.read'),
+        ]),
+      listTenantPermissions: () =>
+        Promise.resolve([
+          permission('settings.tenant.read', 'Read settings', false),
+          permission('authz.tenant.role.manage', 'Manage roles', true),
+        ]),
+      bindTenantRole,
+    })
+    const select = await screen.findByRole('combobox', {
+      name: zhCN.serviceAccounts.roles.roleLabel,
+    })
+    await user.click(select)
+    await user.click(await screen.findByRole('option', { name: /^ops\b/ }))
+    const bind = screen.getByRole('button', {
+      name: zhCN.serviceAccounts.roles.bind,
+    })
+    await waitFor(() =>
+      expect(bind).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    await user.click(bind)
+    const dialog = await screen.findByRole('dialog', {
+      name: fill(zhCN.serviceAccounts.roles.dangerous.title, { role: 'ops' }),
+    })
+    expect(dialog).toHaveTextContent(
+      fill(zhCN.serviceAccounts.roles.dangerous.message, {
+        account: ACCOUNT_NAME,
+        permissions: fill(zhCN.serviceAccounts.roles.dangerous.item, {
+          label: 'Manage roles',
+          permission: 'authz.tenant.role.manage',
+        }),
+      }),
+    )
+    const confirm = within(dialog).getByRole('button', {
+      name: zhCN.serviceAccounts.roles.dangerous.confirmLabel,
+    })
+    expect(confirm).toHaveClass(buttonClasses.colorPrimary)
+    expect(confirm).not.toHaveClass(buttonClasses.colorError)
+    await user.click(
+      within(dialog).getByRole('button', { name: zhCN.common.cancel }),
+    )
+    expect(bindTenantRole).not.toHaveBeenCalled()
+    expect(select).toHaveTextContent('ops')
+    await user.click(bind)
+    const again = await screen.findByRole('dialog', {
+      name: fill(zhCN.serviceAccounts.roles.dangerous.title, { role: 'ops' }),
+    })
+    await user.click(
+      within(again).getByRole('button', {
+        name: zhCN.serviceAccounts.roles.dangerous.confirmLabel,
+      }),
+    )
+    await waitForCondition(() => {
+      expect(bindTenantRole).toHaveBeenCalledTimes(1)
+    })
+    expect(bindTenantRole).toHaveBeenCalledWith({
+      tenant: TENANT,
+      account: ACCOUNT_ID,
+      role: 'ops',
+    })
+  })
+
+  it('binds directly when no granted permission is dangerous, even for a role named tenant-admin', async () => {
+    attachPermissions({
+      tenant: [
+        'authz.tenant.role.read',
+        'authz.tenant.role.manage',
+        'settings.tenant.read',
+      ],
+    })
+    const user = userEvent.setup()
+    const bindTenantRole = vi.fn(() => Promise.resolve())
+    renderTenant({
+      listTenantRoles: () => Promise.resolve([tenantRole('tenant-admin')]),
+      listTenantAccountBindings: () => Promise.resolve([]),
+      listTenantGrants: () =>
+        Promise.resolve([tenantGrant('settings.tenant.read')]),
+      listTenantPermissions: () =>
+        Promise.resolve([
+          permission('authz.tenant.role.manage', 'Manage roles', true),
+        ]),
+      bindTenantRole,
+    })
+    const select = await screen.findByRole('combobox', {
+      name: zhCN.serviceAccounts.roles.roleLabel,
+    })
+    await user.click(select)
+    await user.click(await screen.findByRole('option', { name: /^tenant-admin\b/ }))
+    const bind = screen.getByRole('button', {
+      name: zhCN.serviceAccounts.roles.bind,
+    })
+    await waitFor(() =>
+      expect(bind).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    await user.click(bind)
+    await waitForCondition(() => {
+      expect(bindTenantRole).toHaveBeenCalledTimes(1)
+    })
+    expect(
+      screen.queryByRole('dialog', {
+        name: fill(zhCN.serviceAccounts.roles.dangerous.title, {
+          role: 'tenant-admin',
+        }),
+      }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('writes only the permission code when the dangerous catalog entry has no readable name', async () => {
+    attachPermissions({
+      tenant: ['authz.tenant.role.read', 'authz.tenant.role.manage'],
+    })
+    const user = userEvent.setup()
+    renderTenant({
+      listTenantRoles: () => Promise.resolve([tenantRole('ops')]),
+      listTenantAccountBindings: () => Promise.resolve([]),
+      listTenantGrants: () =>
+        Promise.resolve([tenantGrant('authz.tenant.role.manage')]),
+      listTenantPermissions: () =>
+        Promise.resolve([
+          permission('authz.tenant.role.manage', '', true),
+        ]),
+    })
+    const select = await screen.findByRole('combobox', {
+      name: zhCN.serviceAccounts.roles.roleLabel,
+    })
+    await user.click(select)
+    await user.click(await screen.findByRole('option', { name: /^ops\b/ }))
+    const bind = screen.getByRole('button', {
+      name: zhCN.serviceAccounts.roles.bind,
+    })
+    await waitFor(() =>
+      expect(bind).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    await user.click(bind)
+    const dialog = await screen.findByRole('dialog', {
+      name: fill(zhCN.serviceAccounts.roles.dangerous.title, { role: 'ops' }),
+    })
+    expect(dialog).toHaveTextContent(
+      fill(zhCN.serviceAccounts.roles.dangerous.message, {
+        account: ACCOUNT_NAME,
+        permissions: 'authz.tenant.role.manage',
+      }),
+    )
+  })
+
+  it('keeps the bind unavailable while the catalog reads or fails and retries only the failed catalog read', async () => {
+    attachPermissions({
+      tenant: [
+        'authz.tenant.role.read',
+        'authz.tenant.role.manage',
+        'settings.tenant.read',
+      ],
+    })
+    const user = userEvent.setup()
+    let resolveCatalog!: (rows: readonly AdminPermission[]) => void
+    const catalog = new Promise<readonly AdminPermission[]>((resolve) => {
+      resolveCatalog = resolve
+    })
+    const first = renderTenant({
+      listTenantRoles: () => Promise.resolve([tenantRole('ops')]),
+      listTenantAccountBindings: () => Promise.resolve([]),
+      listTenantGrants: () =>
+        Promise.resolve([tenantGrant('settings.tenant.read')]),
+      listTenantPermissions: () => catalog,
+    })
+    const select = await screen.findByRole('combobox', {
+      name: zhCN.serviceAccounts.roles.roleLabel,
+    })
+    await user.click(select)
+    await user.click(await screen.findByRole('option', { name: /^ops\b/ }))
+    expect(
+      await screen.findByText(zhCN.serviceAccounts.roles.escalationChecking),
+    ).toBeInTheDocument()
+    const bind = screen.getByRole('button', {
+      name: zhCN.serviceAccounts.roles.bind,
+    })
+    expect(bind).toHaveAttribute('aria-disabled', 'true')
+    expect(bind).toHaveAccessibleDescription(
+      zhCN.serviceAccounts.roles.escalationChecking,
+    )
+    await act(async () => {
+      resolveCatalog([])
+    })
+    await waitFor(() =>
+      expect(bind).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    first.unmount()
+
+    let attempts = 0
+    const listTenantPermissions = vi.fn(() => {
+      attempts += 1
+      return attempts === 1
+        ? Promise.reject({ status: 503, code: 'client.http.503' })
+        : Promise.resolve([])
+    })
+    const listTenantGrants = vi.fn(() =>
+      Promise.resolve([tenantGrant('settings.tenant.read')]),
+    )
+    renderTenant({
+      listTenantRoles: () => Promise.resolve([tenantRole('ops')]),
+      listTenantAccountBindings: () => Promise.resolve([]),
+      listTenantGrants,
+      listTenantPermissions,
+    })
+    const secondSelect = await screen.findByRole('combobox', {
+      name: zhCN.serviceAccounts.roles.roleLabel,
+    })
+    await user.click(secondSelect)
+    await user.click(await screen.findByRole('option', { name: /^ops\b/ }))
+    expect(
+      await screen.findByText(zhCN.serviceAccounts.roles.escalationFailed),
+    ).toBeInTheDocument()
+    const failedBind = screen.getByRole('button', {
+      name: zhCN.serviceAccounts.roles.bind,
+    })
+    expect(failedBind).toHaveAttribute('aria-disabled', 'true')
+    expect(failedBind).toHaveAccessibleDescription(
+      zhCN.serviceAccounts.roles.escalationFailed,
+    )
+    await user.click(
+      screen.getByRole('button', {
+        name: zhCN.serviceAccounts.roles.escalationRetry,
+      }),
+    )
+    await waitFor(() => expect(listTenantPermissions).toHaveBeenCalledTimes(2))
+    await waitFor(() =>
+      expect(failedBind).not.toHaveAttribute('aria-disabled', 'true'),
+    )
+    expect(listTenantGrants).toHaveBeenCalledTimes(1)
   })
 
   it('asks once before unbinding and names the role and account', async () => {
@@ -607,9 +979,12 @@ describe('ServiceAccountRolesSection binding controls', () => {
     const again = await screen.findByRole('dialog', {
       name: zhCN.serviceAccounts.roles.unbindTitle,
     })
-    await user.click(
-      within(again).getByRole('button', { name: zhCN.common.confirm }),
-    )
+    const confirm = within(again).getByRole('button', {
+      name: zhCN.serviceAccounts.roles.unbindConfirm,
+    })
+    expect(confirm).toHaveClass(buttonClasses.colorError)
+    expect(confirm).not.toHaveClass(buttonClasses.colorPrimary)
+    await user.click(confirm)
     await waitForCondition(() => {
       expect(unbindTenantRole).toHaveBeenCalledWith({
         tenant: TENANT,
@@ -894,7 +1269,9 @@ describe('ServiceAccountRolesSection write-entry focus', () => {
       name: zhCN.serviceAccounts.roles.unbindTitle,
     })
     await user.click(
-      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
+      within(dialog).getByRole('button', {
+        name: zhCN.serviceAccounts.roles.unbindConfirm,
+      }),
     )
     await waitFor(() => expect(unbindAdmin).toHaveFocus())
   })

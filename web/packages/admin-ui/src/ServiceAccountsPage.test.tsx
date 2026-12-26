@@ -693,9 +693,17 @@ describe('ServiceAccountsPage', () => {
     const discard = await screen.findByRole('dialog', {
       name: zhCN.serviceAccounts.create.discardTitle,
     })
-    await user.click(
-      within(discard).getByRole('button', { name: zhCN.common.cancel }),
-    )
+    const keepEditing = within(discard).getByRole('button', {
+      name: zhCN.serviceAccounts.create.discardCancel,
+    })
+    const discardButton = within(discard).getByRole('button', {
+      name: zhCN.serviceAccounts.create.discardConfirm,
+    })
+    expect(discardButton).toHaveClass(buttonClasses.colorError)
+    expect(discardButton).not.toHaveClass(buttonClasses.colorPrimary)
+    expect(keepEditing).not.toHaveClass(buttonClasses.colorError)
+    await waitFor(() => expect(keepEditing).toHaveFocus())
+    await user.click(keepEditing)
     expect(panel).toBeInTheDocument()
     expect(
       within(panel).getByLabelText(zhCN.serviceAccounts.create.displayNameLabel),
@@ -1094,6 +1102,11 @@ describe('ServiceAccountsPage', () => {
       within(panel).getByText(zhCN.serviceAccounts.status.disableNote),
     ).toBeInTheDocument()
     await user.click(disable)
+    await user.click(
+      await screen.findByRole('button', {
+        name: zhCN.serviceAccounts.status.disableConfirm.confirmLabel,
+      }),
+    )
     await waitForCondition(() => expect(calls).toHaveLength(2))
     expect(calls).toEqual([
       { id: 'sa-1', status: 'disabled' },
@@ -1138,12 +1151,120 @@ describe('ServiceAccountsPage', () => {
         name: zhCN.serviceAccounts.status.submitActive,
       }),
     )
+    await user.click(
+      await screen.findByRole('button', {
+        name: zhCN.serviceAccounts.status.disableConfirm.confirmLabel,
+      }),
+    )
     expect(await screen.findByText(zhCN.stepUp.ssoRequired)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: zhCN.common.cancel }))
     await waitFor(() =>
       expect(screen.queryByText(zhCN.stepUp.ssoRequired)).toBeNull(),
     )
     expect(calls).toHaveLength(1)
+  })
+
+  it('confirms disabling a service account once and names the consequence', async () => {
+    const user = userEvent.setup()
+    const calls: AdminSetServiceAccountStatusInput[] = []
+    const { operations } = await seeded((base) => ({
+      setServiceAccountStatus: (input) => {
+        calls.push(input)
+        return base.setServiceAccountStatus(input)
+      },
+    }))
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.status.submitActive,
+      }),
+    )
+    const title = fill(zhCN.serviceAccounts.status.disableConfirm.title, {
+      name: ACCOUNT.display_name,
+    })
+    const dialog = await screen.findByRole('dialog', { name: title })
+    expect(
+      within(dialog).getByText(
+        zhCN.serviceAccounts.status.disableConfirm.message,
+      ),
+    ).toBeInTheDocument()
+    expect(zhCN.serviceAccounts.status.disableConfirm.message).toContain(
+      '立即失去访问',
+    )
+    const confirm = within(dialog).getByRole('button', {
+      name: zhCN.serviceAccounts.status.disableConfirm.confirmLabel,
+    })
+    expect(confirm).toHaveClass(buttonClasses.colorError)
+    expect(confirm).not.toHaveClass(buttonClasses.colorPrimary)
+    await user.click(
+      within(dialog).getByRole('button', { name: zhCN.common.cancel }),
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: title })).not.toBeInTheDocument(),
+    )
+    expect(calls).toEqual([])
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.status.submitActive,
+      }),
+    )
+    const again = await screen.findByRole('dialog', { name: title })
+    await user.click(
+      within(again).getByRole('button', {
+        name: zhCN.serviceAccounts.status.disableConfirm.confirmLabel,
+      }),
+    )
+    await waitForCondition(() => {
+      expect(calls).toEqual([{ id: 'sa-1', status: 'disabled' }])
+    })
+  })
+
+  it('enables a service account without a confirmation', async () => {
+    const user = userEvent.setup()
+    const calls: AdminSetServiceAccountStatusInput[] = []
+    const { operations } = await seeded((base) => ({
+      listServiceAccounts: async (query) => {
+        const answer = await base.listServiceAccounts(query)
+        return {
+          ...answer,
+          entries: answer.entries.map((entry) => ({
+            ...entry,
+            status: 'disabled',
+          })),
+        }
+      },
+      getServiceAccount: async (id) => ({
+        ...(await base.getServiceAccount(id)),
+        status: 'disabled',
+      }),
+      setServiceAccountStatus: (input) => {
+        calls.push(input)
+        return base.setServiceAccountStatus(input)
+      },
+    }))
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    expect(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.status.submitDisabled,
+      }),
+    ).toBeInTheDocument()
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.status.submitDisabled,
+      }),
+    )
+    await waitForCondition(() => {
+      expect(calls).toEqual([{ id: 'sa-1', status: 'active' }])
+    })
+    expect(
+      screen.queryByRole('button', {
+        name: zhCN.serviceAccounts.status.disableConfirm.confirmLabel,
+      }),
+    ).not.toBeInTheDocument()
   })
 
   it('deletes after ticking the acknowledgement and lands the success above the list after exit', async () => {
@@ -1302,9 +1423,16 @@ describe('ServiceAccountsPage', () => {
     expect(discard).toHaveTextContent(
       zhCN.serviceAccounts.secrets.discardMessage,
     )
-    await user.click(
-      within(discard).getByRole('button', { name: zhCN.common.cancel }),
-    )
+    const keepViewing = within(discard).getByRole('button', {
+      name: zhCN.serviceAccounts.secrets.discardCancel,
+    })
+    const discardButton = within(discard).getByRole('button', {
+      name: zhCN.serviceAccounts.secrets.discardConfirm,
+    })
+    expect(discardButton).toHaveClass(buttonClasses.colorPrimary)
+    expect(discardButton).not.toHaveClass(buttonClasses.colorError)
+    await waitFor(() => expect(keepViewing).toHaveFocus())
+    await user.click(keepViewing)
     expect(
       screen.getByRole('dialog', { name: ACCOUNT.display_name }),
     ).toBeInTheDocument()
@@ -1361,7 +1489,9 @@ describe('ServiceAccountsPage', () => {
       zhCN.serviceAccounts.secrets.discardMessage,
     )
     await user.click(
-      within(discard).getByRole('button', { name: zhCN.common.cancel }),
+      within(discard).getByRole('button', {
+        name: zhCN.serviceAccounts.secrets.discardCancel,
+      }),
     )
     expect(
       screen.getByRole('dialog', { name: ACCOUNT.display_name }),
@@ -1550,6 +1680,11 @@ describe('ServiceAccountsPage fix-round blocking cases', () => {
         name: zhCN.serviceAccounts.status.submitActive,
       }),
     )
+    await user.click(
+      await screen.findByRole('button', {
+        name: zhCN.serviceAccounts.status.disableConfirm.confirmLabel,
+      }),
+    )
     await waitFor(() =>
       expect(
         screen.getByText(
@@ -1580,6 +1715,11 @@ describe('ServiceAccountsPage fix-round blocking cases', () => {
     await user.click(
       within(panel).getByRole('button', {
         name: zhCN.serviceAccounts.status.submitActive,
+      }),
+    )
+    await user.click(
+      await screen.findByRole('button', {
+        name: zhCN.serviceAccounts.status.disableConfirm.confirmLabel,
       }),
     )
     expect(
@@ -1673,7 +1813,9 @@ describe('ServiceAccountsPage fix-round blocking cases', () => {
       name: zhCN.serviceAccounts.secrets.revokeTitle,
     })
     await user.click(
-      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
+      within(dialog).getByRole('button', {
+        name: zhCN.serviceAccounts.secrets.revokeConfirm,
+      }),
     )
     expect(
       await within(panel).findByText(
@@ -1766,6 +1908,11 @@ describe('ServiceAccountsPage fix-round test gaps', () => {
     await user.click(
       within(panel).getByRole('button', {
         name: zhCN.serviceAccounts.status.submitActive,
+      }),
+    )
+    await user.click(
+      await screen.findByRole('button', {
+        name: zhCN.serviceAccounts.status.disableConfirm.confirmLabel,
       }),
     )
     const close = within(panel).getByRole('button', {

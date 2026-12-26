@@ -252,10 +252,11 @@ function ServiceAccountCreatePanel({
       </SidePanel>
       <ConfirmDialog
         open={discardOpen}
+        variant="danger"
         title={t('serviceAccounts.create.discardTitle')}
         message={t('serviceAccounts.create.discardMessage')}
         confirmLabel={t('serviceAccounts.create.discardConfirm')}
-        cancelLabel={t('common.cancel')}
+        cancelLabel={t('serviceAccounts.create.discardCancel')}
         onConfirm={() => {
           setDiscardOpen(false)
           onClose()
@@ -340,6 +341,22 @@ function ServiceAccountDetailWrites({
           : 'serviceAccounts.status.enabledSaved',
         { name: accountName },
       )
+    })
+  }
+
+  function requestStatus(next: ServiceAccountStatusValue): void {
+    if (next === 'active') {
+      void writeStatus(next)
+      return
+    }
+    confirm.ask({
+      title: t('serviceAccounts.status.disableConfirm.title', {
+        name: accountName,
+      }),
+      message: t('serviceAccounts.status.disableConfirm.message'),
+      confirmLabel: t('serviceAccounts.status.disableConfirm.confirmLabel'),
+      variant: 'danger',
+      run: () => void writeStatus('disabled'),
     })
   }
 
@@ -439,7 +456,7 @@ function ServiceAccountDetailWrites({
             type="button"
             tone={nextStatus === 'disabled' ? 'danger' : 'default'}
             busy={feedback.status.pending}
-            onClick={() => void writeStatus(nextStatus)}
+            onClick={() => requestStatus(nextStatus)}
           >
             {statusSubmitLabel}
           </ActionButton>
@@ -1175,10 +1192,11 @@ function ServiceAccountsPageContent({
 
       <ConfirmDialog
         open={discardSecretSource !== null}
+        initialFocus="cancel"
         title={t('serviceAccounts.secrets.discardTitle')}
         message={t('serviceAccounts.secrets.discardMessage')}
         confirmLabel={t('serviceAccounts.secrets.discardConfirm')}
-        cancelLabel={t('common.cancel')}
+        cancelLabel={t('serviceAccounts.secrets.discardCancel')}
         onConfirm={() => {
           const fromDetail = discardSecretSource === 'detail'
           setDiscardSecretSource(null)

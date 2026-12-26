@@ -438,7 +438,7 @@ export function ServiceAccountSecretsSection({
               confirm.ask({
                 title: t('serviceAccounts.secrets.revokeTitle'),
                 message: revokeMessage,
-                confirmLabel: t('common.confirm'),
+                confirmLabel: t('serviceAccounts.secrets.revokeConfirm'),
                 run: () => void revokeOne(row),
               })
             }

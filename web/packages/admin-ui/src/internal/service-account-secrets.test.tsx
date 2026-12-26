@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { waitForCondition } from '@speed/test-utils/wait'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { buttonClasses } from '@mui/material/Button'
 import { useWriteFeedback } from '@speed/ui-kit'
 import { formatInstant } from '@speed/i18n'
 import { ServiceAccountSecretsSection } from './service-account-secrets.js'
@@ -396,9 +397,12 @@ describe('ServiceAccountSecretsSection', () => {
       fill(zhCN.serviceAccounts.secrets.revokeMessage, { label: 'ci' }),
     )
     expect(revokes).toEqual([])
-    await user.click(
-      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
-    )
+    const confirm = within(dialog).getByRole('button', {
+      name: zhCN.serviceAccounts.secrets.revokeConfirm,
+    })
+    expect(confirm).toHaveClass(buttonClasses.colorError)
+    expect(confirm).not.toHaveClass(buttonClasses.colorPrimary)
+    await user.click(confirm)
     await waitForCondition(() => expect(revokes).toHaveLength(2))
     expect(revokes).toEqual([
       { id: ACCOUNT_ID, secret: 'sec-1' },
@@ -521,7 +525,7 @@ describe('ServiceAccountSecretsSection', () => {
       name: zhCN.serviceAccounts.secrets.revokeTitle,
     })
     await user.click(
-      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
+      within(dialog).getByRole('button', { name: zhCN.serviceAccounts.secrets.revokeConfirm }),
     )
     expect(await screen.findByText(zhCN.stepUp.ssoRequired)).toBeInTheDocument()
     await user.click(
@@ -645,7 +649,7 @@ describe('ServiceAccountSecretsSection fix-round blocking cases', () => {
       name: zhCN.serviceAccounts.secrets.revokeTitle,
     })
     await user.click(
-      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
+      within(dialog).getByRole('button', { name: zhCN.serviceAccounts.secrets.revokeConfirm }),
     )
     await waitFor(() =>
       expect(within(revokeCi).getByRole('progressbar')).toBeInTheDocument(),
@@ -743,7 +747,7 @@ describe('ServiceAccountSecretsSection fix-round blocking cases', () => {
       }),
     )
     await user.click(
-      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
+      within(dialog).getByRole('button', { name: zhCN.serviceAccounts.secrets.revokeConfirm }),
     )
     expect(
       await screen.findByText(
@@ -877,7 +881,9 @@ describe('ServiceAccountSecretsSection fix-round blocking cases', () => {
       name: zhCN.serviceAccounts.secrets.revokeTitle,
     })
     await user.click(
-      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
+      within(dialog).getByRole('button', {
+        name: zhCN.serviceAccounts.secrets.revokeConfirm,
+      }),
     )
     const result = await screen.findByText(
       fill(zhCN.serviceAccounts.secrets.revoked, { label: 'ci' }),

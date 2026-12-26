@@ -200,6 +200,11 @@ describe('ServiceAccountsPage focus in Chromium', () => {
       name: zhCN.serviceAccounts.status.submitActive,
     })
     await userEvent.click(toggle)
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: zhCN.serviceAccounts.status.disableConfirm.confirmLabel,
+      }),
+    )
     await waitFor(() =>
       expect(within(toggle).getByRole('progressbar')).toBeInTheDocument(),
     )
@@ -263,6 +268,11 @@ describe('ServiceAccountsPage focus in Chromium', () => {
       name: zhCN.serviceAccounts.status.submitActive,
     })
     await userEvent.click(toggle)
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: zhCN.serviceAccounts.status.disableConfirm.confirmLabel,
+      }),
+    )
     await waitFor(() =>
       expect(within(toggle).getByRole('progressbar')).toBeInTheDocument(),
     )
@@ -308,7 +318,9 @@ describe('ServiceAccountsPage focus in Chromium', () => {
       name: zhCN.serviceAccounts.secrets.discardTitle,
     })
     await userEvent.click(
-      within(discard).getByRole('button', { name: zhCN.common.cancel }),
+      within(discard).getByRole('button', {
+        name: zhCN.serviceAccounts.secrets.discardCancel,
+      }),
     )
     await waitFor(() => {
       expect(
@@ -470,6 +482,11 @@ describe('ServiceAccountsPage focus in Chromium', () => {
       name: zhCN.serviceAccounts.status.submitActive,
     })
     await userEvent.click(toggle)
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: zhCN.serviceAccounts.status.disableConfirm.confirmLabel,
+      }),
+    )
     await waitFor(() =>
       expect(within(toggle).getByRole('progressbar')).toBeInTheDocument(),
     )
@@ -542,7 +559,9 @@ describe('ServiceAccountsPage focus in Chromium', () => {
       name: zhCN.serviceAccounts.secrets.revokeTitle,
     })
     await userEvent.click(
-      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
+      within(dialog).getByRole('button', {
+        name: zhCN.serviceAccounts.secrets.revokeConfirm,
+      }),
     )
     await waitFor(() =>
       expect(within(revokeCi).getByRole('progressbar')).toBeInTheDocument(),
@@ -672,7 +691,9 @@ describe('ServiceAccountsPage focus in Chromium', () => {
       name: zhCN.serviceAccounts.roles.unbindTitle,
     })
     await userEvent.click(
-      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
+      within(dialog).getByRole('button', {
+        name: zhCN.serviceAccounts.roles.unbindConfirm,
+      }),
     )
     await waitFor(() =>
       expect(within(unbindOps).getByRole('progressbar')).toBeInTheDocument(),
