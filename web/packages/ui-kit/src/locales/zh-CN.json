@@ -72,9 +72,11 @@
   },
   "copyButton": {
     "copyLabel": "复制 {{value}}",
-    "copiedLabel": "已复制 {{value}}"
+    "copiedLabel": "已复制 {{value}}",
+    "copied": "已复制"
   },
   "oneTimeValuePanel": {
+    "title": "只显示这一次，关闭后无法再次查看",
     "copied": "已复制"
   },
   "dataTable": {

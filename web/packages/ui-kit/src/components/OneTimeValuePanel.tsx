@@ -24,6 +24,12 @@ export interface OneTimeValuePanelDetail {
 }
 
 export interface OneTimeValuePanelProps extends RootStyleProps {
+  /**
+   * The panel's first line, set in bold above `message`. Rendered only while
+   * the panel holds a value or details to copy; absent, the ui-kit
+   * `oneTimeValuePanel.title` string is used.
+   */
+  readonly title?: ReactNode
   /** The line describing what was handed out and to whom. */
   readonly message: ReactNode
   /** The one-time value itself; omitted when there is nothing to copy. */
@@ -42,6 +48,7 @@ export interface OneTimeValuePanelProps extends RootStyleProps {
 
 function OneTimeValuePanelInner(
   {
+    title,
     message,
     value,
     copyLabel,
@@ -55,6 +62,8 @@ function OneTimeValuePanelInner(
   ref: Ref<HTMLDivElement>,
 ) {
   const { t } = useUiKitTranslation()
+  const handedOut =
+    value !== undefined || (details !== undefined && details.length > 0)
   return (
     <Box
       ref={ref}
@@ -75,6 +84,19 @@ function OneTimeValuePanelInner(
       )}
     >
       <Box sx={{ flex: 1 }}>
+        {handedOut ? (
+          <Typography
+            variant="subtitle2"
+            component="p"
+            color="text.primary"
+            sx={(theme) => ({
+              mb: 0.5,
+              fontWeight: theme.typography.h6.fontWeight,
+            })}
+          >
+            {title ?? t('oneTimeValuePanel.title')}
+          </Typography>
+        ) : null}
         <Typography variant="body2">{message}</Typography>
         {value !== undefined ? (
           <Box

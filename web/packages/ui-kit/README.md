@@ -1591,7 +1591,10 @@ package's existing translation, and the ui-kit namespace's
 `CopyButton` writes `value` to the clipboard and announces the copy
 through a polite live region. Without `visibleLabel` it is the icon-sized
 control the DataTable renders beside a `cellFullValue`; with it, a small
-outlined text button. `label` names the control and `copiedLabel` is the
+outlined text button. After a successful copy the
+icon control shows a check and the text button reads `copyButton.copied`
+("Copied") for two seconds, at an unchanged width, before returning to its
+label. `label` names the control and `copiedLabel` is the
 announcement (both default to the `copyButton.*` strings); `pinned`
 refuses to shrink inside a `contentMaxWidth`-capped cell. An insecure
 context without `navigator.clipboard`, or a refused write, leaves the
@@ -1599,14 +1602,17 @@ control silent rather than failing the surface.
 
 `OneTimeValuePanel` is the presentation of a value handed out once -- an
 invitation's acceptance link, a token. The caller owns the value and its
-lifetime; the panel holds no state and takes `message`, `value`,
+lifetime; the panel holds no state and takes `title`, `message`, `value`,
 `copyLabel`, `details`, `closeLabel`, `closeAriaLabel` and `onClose`. It
 is one polite live region (`role="status"`), renders the value in the
 theme's monospace stack (`theme.typography.fontFamilyMono`), breaks
 unbroken values anywhere, and announces its own copy. `details` carries
 further labelled values the same hand-off needs -- a DNS record's name
 and the value to publish, say -- each with its own label, monospace value
-and copy control named by that detail's `copyLabel`.
+and copy control named by that detail's `copyLabel`. `title` sets the
+panel's bold first line above `message`; it is rendered only while the
+panel holds a value or details to copy, and defaults to the
+`oneTimeValuePanel.title` string ("Shown only once ...").
 
 ### TotpQrCode and TotpEnrollmentPanel (authenticator enrolment)
 
