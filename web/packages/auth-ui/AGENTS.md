@@ -81,7 +81,11 @@ account-resolution outcome where the deployment enables that.
   and the WebAuthn seam, and names the copy that drifts. It also requires
   every copy to import the TOTP panel from `@speed/ui-kit` and the parser
   from `@speed/auth-core/otpauth`, and scans the package tree so neither
-  is reimplemented locally. All three label a factor or
+  is reimplemented locally. The sign-in card's step frame
+  (`src/internal/sign-in-step-frame.tsx`) belongs to auth-ui alone: it adds
+  a heading, a sentence and the step's exits around the shared renderer
+  without changing that renderer's step kinds, answer properties or render
+  primitives, so the other two copies need no matching change. All three label a factor or
   enroll kind the same way: a known kind renders its translated name, an
   unknown one renders the server's own kind value (the deployment's
   vocabulary, never a generic "other" label), and a factor option's
@@ -195,12 +199,12 @@ account-resolution outcome where the deployment enables that.
   the namespace's parameterized `errors.client.http` leaf, carrying the
   status in the text, and every other code outside the whitelist renders
   `errors.unknown`, so the bundle can never show a raw key. The passkey
-  channel is the one exception: the server answers every refused
-  assertion with the uniform `authn.login_failed`, whose sentence names
-  credentials that channel never asked for, so the channel words that one
-  code itself as `signInFlow.passkeyRefused`; every other code still goes
-  through the whitelist. This is a channel-authored string, not a new
-  error code.
+  channel is the one exception: the server answers every refused passkey
+  entry or assertion with the uniform `authn.login_failed`, whose sentence
+  names credentials that channel never asked for, so the channel words
+  that one code itself as `signInFlow.passkeyRefused`; a later step's
+  field keeps its own refusal, and every other code still goes through the
+  whitelist. This is a channel-authored string, not a new error code.
 
 ## Rules that are load-bearing here
 

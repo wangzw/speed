@@ -207,7 +207,28 @@ rendered by the shared step renderer (`src/internal/flow-step.tsx`): a
 `challenge` step renders one input per field the server asks for, a
 `factor` step renders one button per offered second factor, an `enroll`
 step one button per registerable kind, and a `webauthn` step renders
-whichever factor its options name. TOTP's `otpauth_uri` is parsed by
+whichever factor its options name. The sign-in card wraps each step with a
+step frame (`src/internal/sign-in-step-frame.tsx`) that gives it a level-two
+heading and a sentence above the content -- "set up two-step verification"
+for the enrollment choice, one titled step for each enrollment, a
+confirmation line and "confirm your password" for the re-proof step, and
+"two-step verification" for the factor choice and code steps. Where the step
+itself asked for a value and the server refused it (the re-proof password,
+an enrollment or second-factor code), the sentence lands on that field with
+`aria-invalid` and `aria-describedby`, takes focus, and clears when the value
+changes; other failures stay in the banner. A sole offered factor is chosen
+for the viewer once per step and leads straight to its code field or
+ceremony without an option list or the "choose a method" sentence; if that
+automatic answer is refused or its held proof is cancelled, the step falls
+back to a one-item factor list with the cancel action so the viewer can
+answer it again. A list with more than one factor offers "Use another
+method" beside the code or ceremony step to return to the list and answer
+the same step number with the other factor; choosing the factor already in
+progress returns to its code field or ceremony without another request.
+After a flow that went through the re-proof step the lost-method hint is
+omitted. While an answer is in flight, cancel sign-in stays focusable but
+refuses activation, so the answer can still settle. A passkey assertion
+shows the passkey prompt on its first step too, with no heading there. TOTP's `otpauth_uri` is parsed by
 `@speed/auth-core/otpauth` and rendered through ui-kit's
 `TotpEnrollmentPanel` as a scannable QR symbol with a manual-entry
 disclosure for the base32 secret and its parameters, beside a six-digit
@@ -241,7 +262,11 @@ winner's session through its own auth-core hooks.
 A step the server answers `authn.flow_invalid` (the flow expired, was
 consumed by a concurrent submit, or is bound to another browser) cannot be
 answered any more: the form returns to its channel's first step to start a
-fresh flow, with the code's text in the banner.
+fresh flow. When the refusal answers a parked step, the banner explains that
+the sign-in expired rather than naming the code: the password channel keeps its identifier
+and password filled in and asks the viewer to select "Sign in" to continue;
+the other channels ask the viewer to start again. A start or read-back
+refusal keeps the code's own text.
 
 ## SignInScreen
 
@@ -302,6 +327,20 @@ id and `aria-controls` naming its own panel, and the mounted channel
 renders as the `role="tabpanel"` with that id and the tab as its
 `aria-labelledby` -- only the active panel exists in the DOM, since
 switching unmounts the previous form.
+
+Past its first step, a channel's flow takes over the surface: the screen
+renders only that channel, without the tab strip or `tabpanel`, the other
+channel classes (redirect, enterprise, passkey), the register / sign-in
+switch and its headings, or the host's `initialError`; the host's `slots`
+still render. A channel reports "my flow is in progress" through a package-
+internal React context, not through an exported prop, so a channel form
+mounted on its own renders its steps unchanged. Every parked step offers a
+secondary "Cancel sign-in" control beside its submit action (on its own row
+when the step has none); it calls `session.abandonFlow`, drops the parked
+step and returns to that channel's first step -- the password channel keeps
+its identifier and clears its password, the SMS channel returns to its phone
+step. A failed abandon request still returns to the first step, because the
+server's record expires.
 
 The surface is assembleable without changing its defaults:
 

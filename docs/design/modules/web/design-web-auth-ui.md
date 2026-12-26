@@ -416,10 +416,14 @@ sequenceDiagram
 
 1. 表单校验本地字段，调 `session.startFlow` 起一条对应方法的登录流程。
 2. 按应答的 `next.kind` 分派：`challenge` 渲染要提交的字段、`redirect` 把地址交给宿主、`factor` 渲染第二因素清单、`enroll` 渲染登记种类、`webauthn` 渲染通行密钥仪式、`complete` 以 `step: 'complete'` 取走结果。
-3. 每一步的答复经 `session.answerFlow` 发出（本包不直接触网）；流程落定后分成两支：完成触发一次回调；被拒按错误码渲染一条 `role="alert"` 横幅，状态原地不变，可重试。
+3. 每一步的答复经 `session.answerFlow` 发出（本包不直接触网）；流程落定后分成两支：完成触发一次回调；被拒时状态原地不变，可重试。这一步自己问过的值被拒（再证口令一步的口令，登记与第二因素的验证码，服务端都答 `authn.login_failed`）落在该字段上（`aria-invalid`、`aria-describedby`，焦点移到该字段），文案只点名这一步问过的东西；其余失败按错误码渲染一条 `role="alert"` 横幅。
 4. 切换渠道时旧表单一并卸载，它的半填状态与整次失败的横幅随之消失，渠道的错误不跨渠道泄漏。
 
-**第二因素清单回答“用哪种方式证明”，不回答“是哪一把”。** 清单项以种类名为主体：某一品类只出现一项时只显示该品类名（`signInFlow.factorKind.*`），登记时写下的名称不参与；某一品类出现多项时才用名称区分，写成“种类 · 名称”（种类在前），没有名称的条目从第二条起以“种类（2）”这类序号收尾，使同一清单里不出现两个同名按钮。选项文字即按钮的可及名，二者同一口径。账户页的因素行回答“是哪一把”，名称在那里显示（[account-ui](design-web-account-ui.md)）。**丢失这些方式时只指向运营者。** 清单下方有一句弱化的说明（`signInFlow.lostFactorHint`）：丢失了这些验证方式请联系管理员重置两步验证。系统不提供自助恢复，说明不承诺其它入口、不放“点击这里找回”之类的链接；没有任何可选因素的异常步骤不显示这句，因为那不是丢失方式、而是另一种故障。账户页只剩一种已启用方式时的“再添加一种”建议与这句不重复。
+**第二因素清单回答“用哪种方式证明”，不回答“是哪一把”。** 清单项以种类名为主体：某一品类只出现一项时只显示该品类名（`signInFlow.factorKind.*`），登记时写下的名称不参与；某一品类出现多项时才用名称区分，写成“种类 · 名称”（种类在前），没有名称的条目从第二条起以“种类（2）”这类序号收尾，使同一清单里不出现两个同名按钮。选项文字即按钮的可及名，二者同一口径。清单只有一项时屏幕替访问者选中它，直接进入该因素的输码或仪式，答复与手动选择相同，标题下不显示“选择一种方式完成登录”；自动答复被拒或扣住的答复被取消后，回落到只含这一项的因素清单（与多因素同一清单，带“取消登录”），点该项重新答复。清单多于一项时，输码或仪式一步旁有“换一种方式”，回到清单，以当前步号改答另一个因素，服务端在同一个 `second` 状态里换挑战；点当前正在进行的因素只回到它的输码或仪式，不再发一次答复。账户页的因素行回答“是哪一把”，名称在那里显示（[account-ui](design-web-account-ui.md)）。**丢失这些方式时只指向运营者。** 清单下方有一句弱化的说明（`signInFlow.lostFactorHint`）：丢失了这些验证方式请联系管理员重置两步验证。系统不提供自助恢复，说明不承诺其它入口、不放“点击这里找回”之类的链接；没有任何可选因素的异常步骤不显示这句，因为那不是丢失方式、而是另一种故障；本次流程刚登记过因素（经过了 `reprove`）时也不显示，刚登记的人不会是丢了它。账户页只剩一种已启用方式时的“再添加一种”建议与这句不重复。
+
+**流程过了首步，屏幕只留这一条流程。** 渠道的流程停在 `state` 不是 `first` 的步骤上（第二因素、登记因素、再证口令、开户）时，屏幕只渲染这个渠道：标签页条、其他类别（重定向、企业、通行密钥）、注册与登录的切换入口和宿主带来的初始错误都不渲染，宿主的 `slots` 照常。另起一条流程会让服务端写下新的流程 cookie，停着的这条从此答不上，所以卡上不留能另起流程的入口。每一步都有“取消登录”：它经 `session.abandonFlow` 放弃这条流程，回到该渠道的首步，口令框清空、标识保留；放弃请求失败时同样回到首步，服务端的记录到期作废。答复在途时“取消登录”标为不可用并由激活守卫拒绝，不作废在途答复；取消后重新开始时，新的 `startFlow` 先等未落定的放弃请求结束，免得旧放弃清掉新流程的 cookie。渠道经包内的范围把“流程已过首步”报给屏幕，不经导出组件的属性；单独挂载的渠道表单没有屏幕可报，照常渲染自己的步骤。登记的仪式与再证口令没有“返回”：服务端不接受在一次登记中途换种类。
+
+**流程中途的每一步说清自己。** 步骤的二级标题与一句说明在步骤内容之上；宿主卡片的标题与版式不随步骤变（归“认证卡片”）。登记选择以“设置两步验证”为题，说明这次登录要先添加一种验证方式，每个种类附一句用途；验证器应用的登记以“添加验证器应用”为题，提交键是“添加验证器”；通行密钥的登记以“登记通行密钥”为题，提交键同名。`reprove` 一步先确认刚添加的方式（“验证器应用已添加。”，经先挂空区域、再填文本的 `role="status"` 通知），以“确认密码”为题，请访问者为确认是本人再输入一次密码；口令渠道把首步填的标识预填为只读，提交键是“确认密码”。第二因素的选择与输码都以“两步验证”为题，输码一步按种类说明验证码从哪里来，提交键是“验证并登录”。口令渠道在流程中途各步的标题下显示首步填的标识。其余 `challenge` 步的提交键仍是“继续”。
 
 首登的开户一步是这条管线的又一个 `challenge` 步。流程解析出这次登录会新开账户时，服务端在下一步索取开户所需的内容；答复经 `session.answerFlow` 发出，内容合法才建账户并落到完成。这一步复用登录页的版式：宿主把它渲染在与登录页同一张卡片里，品牌与页面标题同登录页一致，步骤本身只提供卡片内部的内容。**社交首登的这一步是一块完整的开户界面，自身没有标题**：卡片标题已经说明这是登录，再加一个步骤标题是同一件事说两遍。**叙述区只有居中两句**：第一句点名这次登录用的是谁的账号，取“通过 {{provider}} 用户 {{name}} 登录”，14px 次要色，其中名字那一截取主色、字重 600：`next.provided_method` 是发起这次登录的方法名，标签按登录页同一套方法词表解析、词表外原样显示方法名，`next.provided_display_name` 是提供方给出的账号名；第二句说还差什么，取“设置用户名和密码。”，16px 主色。两句之后一条分隔线，把叙述区与表单区分开。
 
@@ -470,7 +474,7 @@ sequenceDiagram
 
 通行密钥入口是一个按钮（名字取自描述符的 `label`），点击以方法名起一条流程；流程的首步是 `webauthn` 仪式步，由步进渲染器渲染：`@speed/auth-core/webauthn` 把该步的请求选项解码后驱动 `navigator.credentials.get`，再把返回的凭据按后端解的 JSON 结构序列化成答复键 `credential`。同一步若是 TOTP 登记（选项带 `otpauth_uri`），`@speed/auth-core/otpauth` 解析该 URI，ui-kit 的 `TotpEnrollmentPanel` 把它渲染成可扫描的二维码、可展开的 base32 密钥（带复制控件与算法、位数、周期）以及 `code` 字段，URI 本身不作文本展示。答复后流程推进到完成。本包只渲染仪式步与等待、取消界面，凭据驱动的逻辑在 auth-core 的子路径里；本包不 import 同层的 account-ui，同层之间不互 import。
 
-**断言仪式步到达即开始，登记步仍需点击；仪式期间是显式的等待态，带取消。** 通行密钥入口本身已经是一次点击，所以断言仪式步一到就自动开始仪式、界面直接进入等待态，不再多要一次“继续”；登记仪式（选项带 `user`）仍由一次点击开始，因为创建仪式在部分浏览器要求用户激活。到达按步号与挑战共同辨认：服务端在下一步重发同一挑战时仪式重新开始，普通重渲染不重开。页面没有可用认证器时仪式会一直挂着，禁用的按钮不是可读的信号，所以等待态用一条 `role="status"` 的等待通知（`signInFlow.passkeyWaiting`）加一个取消按钮（`signInFlow.passkeyCancel`），不把禁用按钮留作唯一信号。取消是一个立即的状态转换：显示取消文案（`signInFlow.passkeyCancelled`）并给出重试，不等仪式落定；它只尽力经 `AbortController` 让浏览器放弃仪式，晚到的凭据按尝试序号丢弃。取消之后、仪式以不受支持或失败告终之后，以及答复被服务端拒绝之后，按钮的文字都是 `signInFlow.passkeyRetry`，点击对同一仪式步重跑一次。仪式失败按 auth-core 给出的原因各有自己的文案：不受支持、取消、设备已登记（`signInFlow.passkeyUnsupported`、`signInFlow.passkeyCancelled`、`signInFlow.passkeyAlreadyRegistered`）各有专句，其余失败按仪式类型取 `signInFlow.passkeyFailedRegister` 或 `signInFlow.passkeyFailedSignIn`，渲染为 `role="alert"` 横幅，不经错误码白名单。还有一类：服务端拒绝通行密钥答复（`authn.login_failed`）时，本渠道不用该码的一般文本（口令表单用 `passwordSignIn.loginFailed`），改用渠道自拟的 `signInFlow.passkeyRefused`；它不是仪式失败，是渠道自拟的服务端拒绝文案，同样不经错误码白名单。
+**断言仪式步到达即开始，登记步仍需点击；仪式期间是显式的等待态，带取消。** 通行密钥入口本身已经是一次点击，所以断言仪式步一到就自动开始仪式、界面直接进入等待态，不再多要一次“继续”；登记仪式（选项带 `user`）仍由一次点击开始，因为创建仪式在部分浏览器要求用户激活。到达按步号与挑战共同辨认：服务端在下一步重发同一挑战时仪式重新开始，普通重渲染不重开。页面没有可用认证器时仪式会一直挂着，禁用的按钮不是可读的信号，所以等待态用一条 `role="status"` 的等待通知（`signInFlow.passkeyWaiting`）加一个取消按钮（`signInFlow.passkeyCancel`），不把禁用按钮留作唯一信号。取消是一个立即的状态转换：显示取消文案（`signInFlow.passkeyCancelled`）并给出重试，不等仪式落定；它只尽力经 `AbortController` 让浏览器放弃仪式，晚到的凭据按尝试序号丢弃。取消之后、仪式以不受支持或失败告终之后，以及答复被服务端拒绝之后，按钮的文字都是 `signInFlow.passkeyRetry`，点击对同一仪式步重跑一次。仪式失败按 auth-core 给出的原因各有自己的文案：不受支持、取消、设备已登记（`signInFlow.passkeyUnsupported`、`signInFlow.passkeyCancelled`、`signInFlow.passkeyAlreadyRegistered`）各有专句，其余失败按仪式类型取 `signInFlow.passkeyFailedRegister` 或 `signInFlow.passkeyFailedSignIn`，渲染为 `role="alert"` 横幅，不经错误码白名单。通行密钥的断言步不论在首步还是第二因素都显示 `signInFlow.passkeyPrompt`，首步没有“两步验证”标题。还有一类：服务端拒绝通行密钥入口或断言答复（`authn.login_failed`）时，本渠道不用该码的一般文本（口令表单用 `passwordSignIn.loginFailed`），改用渠道自拟的 `signInFlow.passkeyRefused`；第二因素输码、登记或再证等其他步骤的同一码按字段拒绝处理，不写渠道横幅。它不是仪式失败，是渠道自拟的服务端拒绝文案，同样不经错误码白名单。
 
 **仪式驱动的归属由 [ADR-web-auth-seams](../../../adr/adr-web-auth-seams.md) 裁定为 `@speed/auth-core` 的 `./webauthn` 子路径**：本包渲染仪式步与等待、取消界面，凭据驱动的那段逻辑在 auth-core 的子路径里（`runWebauthn`、`webauthnStepOf`、`WebauthnError`）；本包也不 import 同层的 account-ui，同层之间不互 import。
 
@@ -516,7 +520,7 @@ sequenceDiagram
 
 ## 错误与失败语义
 
-**失败按一个错误码白名单处理。** 每条服务端与传输失败解析成一个错误码，渲染该码在当前语言下的文本；通行密钥渠道有两类自有文本不经白名单：仪式的失败（不受支持、取消、已登记、失败，其中通用句按登记或登录区分）取自本包 bundle 的键，服务端拒绝通行密钥答复（`authn.login_failed`）时该渠道自拟 `signInFlow.passkeyRefused` 取代该码的一般文本。除 `client.http.<status>` 一类之外，其余码仍走白名单，白名单之外的码一律渲染 `errors.unknown`，故目录里永不出现裸键。键的构造与回退由 `@speed/i18n` 的共享解析器承担：本包把白名单与 `client.http.<status>` 这一类的参数化叶子（`errors.client.http`，状态随文本带出）交给它，不手工拼键。口令渠道的口令不符按渠道取文本：`authn.login_failed` 在口令表单上渲染 `passwordSignIn.loginFailed`，落在口令字段上而不是整次尝试横幅（见下表）。
+**失败按一个错误码白名单处理。** 每条服务端与传输失败解析成一个错误码，渲染该码在当前语言下的文本；通行密钥渠道有两类自有文本不经白名单：仪式的失败（不受支持、取消、已登记、失败，其中通用句按登记或登录区分）取自本包 bundle 的键，服务端拒绝通行密钥入口或断言答复（`authn.login_failed`）时该渠道自拟 `signInFlow.passkeyRefused` 取代该码的一般文本，第二因素输码、登记或再证等步骤的同一码仍落在字段上。除 `client.http.<status>` 一类之外，其余码仍走白名单，白名单之外的码一律渲染 `errors.unknown`，故目录里永不出现裸键。键的构造与回退由 `@speed/i18n` 的共享解析器承担：本包把白名单与 `client.http.<status>` 这一类的参数化叶子（`errors.client.http`，状态随文本带出）交给它，不手工拼键。口令渠道的口令不符按渠道取文本：`authn.login_failed` 在口令表单上渲染 `passwordSignIn.loginFailed`，落在口令字段上而不是整次尝试横幅（见下表）。
 
 | 情形 | 表现 |
 |---|---|
@@ -534,7 +538,7 @@ sequenceDiagram
 | 注册成功而自动口令登录被拒 | 切回登录表单并以 `defaultUsername` 预填用户名，说明账户已创建；不重发注册请求 |
 | 注册成功 | 先挂空、再填文本的 `role="status"` 播报“账户已创建”，随后进入自动登录 |
 | 口令渠道的口令不符（`authn.login_failed`） | 文本取 `passwordSignIn.loginFailed`，不提验证码，也不说明是不存在还是不符；作为口令字段的说明渲染，字段 `aria-invalid` 且 `aria-describedby` 指向该文本，焦点移到口令字段；不渲染整次尝试横幅。后续步骤（如第二因素）被拒时仍按上一行渲染 |
-| 流程已失（`flow-invalid`：过期、被并发消费、绑定不符）于渠道表单 | 一条横幅渲染该码文本，视图退回渠道第一步重新开始 |
+| 流程已失（`flow-invalid`：过期、被并发消费、绑定不符）于渠道表单 | 视图退回渠道第一步。答复停着的步骤时被拒的，横幅按最常见的成因写两步之间隔得太久、这次登录已过期，不写时长（流程的有效期是部署的设置，前端读不到）：口令渠道保留首步填的标识与口令，横幅请访问者点“登录”继续，其他渠道请访问者重新开始。起手与读回流程时的失效渲染该码的通用文本 |
 | 一次发送缺少、无效、过期或已用的人机证明（403 `human-verification-required`） | 一条 `role="alert"` 横幅渲染 `authn.human_verification_required` 的文案；控件取得新证明后发送可重试 |
 | 短信码步骤的验证码已用 | 用过的码渲染 `smsSignIn.codeUsed`，清空字段，对同一码的再提交在本地被拒 |
 | 社交开始被拒（方法关闭、账户不可用） | 一条横幅渲染应答的错误码文本 |
@@ -568,7 +572,7 @@ sequenceDiagram
 | 一步答复被拒后，下一次答复成功而流程停在新步骤 | 旧的失败横幅被清掉，不留在新步骤旁 |
 | 通行密钥仪式失败与服务端失败横幅先后出现 | 互斥：出现一条时清掉另一条 |
 | 通行密钥仪式不受支持、被取消、设备已登记或失败 | 一条 `role="alert"` 横幅渲染本包 bundle 里对应情形的文本，不经错误码白名单；通用失败句按登记或登录区分 |
-| 通行密钥答复被服务端拒绝（`authn.login_failed`） | 该渠道自己的文案 `signInFlow.passkeyRefused`，不经错误码白名单；与仪式失败横幅互斥，二者只留一条 |
+| 通行密钥入口或断言答复被服务端拒绝（`authn.login_failed`） | 该渠道自己的文案 `signInFlow.passkeyRefused`，不经错误码白名单；与仪式失败横幅互斥，二者只留一条；其它步骤的同一码落在该步字段上 |
 | 社交回跳路由上第二因素等步骤的答复被拒，流程仍停在该步 | 失败横幅渲染在仍停着的步骤旁，状态原地不变，可重试 |
 | 社交回跳路由上答复被 `authn.flow_invalid` 拒绝 | 终态说明与“重新登录”动作，与读不到流程时相同 |
 | 社交回跳路由上就绪流程的 `complete` 答复被拒，且拒绝不是 `authn.flow_invalid` | 失败横幅加重试按钮，重试重读一次流程 |
@@ -591,6 +595,7 @@ sequenceDiagram
 | 分渠道表单（专属与通用描述符） | 已实现 | `web/packages/auth-ui/src/PasswordSignInForm.tsx`；`web/packages/auth-ui/src/SMSSignInForm.tsx`；`web/packages/auth-ui/src/internal/sign-in-methods.tsx` |
 | 企业入口与通行密钥入口 | 已实现 | `web/packages/auth-ui/src/internal/sign-in-methods.tsx` |
 | 步进渲染器（含第二因素清单、通行密钥仪式与 TOTP 登记） | 已实现 | `web/packages/auth-ui/src/internal/flow-step.tsx`；`web/packages/auth-ui/src/internal/use-flow-driver.ts`；`web/packages/auth-ui/src/internal/flow.ts` |
+| 流程过了首步只留这一条流程、取消登录、各步的标题与说明、单一因素直接输码与换一种方式、步骤内的拒绝落在字段上、答复停着的步骤时流程过期的说明 | 已实现 | `web/packages/auth-ui/src/SignInScreen.tsx` `SignInScreen`；`web/packages/auth-ui/src/internal/sign-in-flow-scope.tsx` `SignInFlowScopeContext`、`useChannelInFlow`；`web/packages/auth-ui/src/internal/sign-in-step-frame.tsx` `SignInStepFrame`；`web/packages/auth-ui/src/internal/flow-step.tsx`；`web/packages/auth-ui/src/internal/use-flow-driver.ts` |
 | 社交区与回调 | 已实现 | `web/packages/auth-ui/src/SocialSignInSection.tsx`；`web/packages/auth-ui/src/SocialCallbackHandler.tsx` |
 | `link-required` 的落点：掩码地址与“先用自己的登录方式登录再绑定”的文案 | 已实现 | `web/packages/auth-ui/src/SignInScreen.tsx` `SignInScreen`（`initialError`、`initialErrorEmail`）；`web/packages/auth-ui/src/locales/en-US.json`、`zh-CN.json` `errors.authn.link_required`、`social.linkRequiredEmail` |
 | 会话组件 | 已实现 | `web/packages/auth-ui/src/SignOutButton.tsx`；`web/packages/auth-ui/src/SignOutMenuItem.tsx`；`web/packages/auth-ui/src/SessionEndedScreen.tsx` |
