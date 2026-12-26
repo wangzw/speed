@@ -37,10 +37,11 @@ func (p *alternatingQuiescer) Quiescent() bool {
 }
 
 type switchableQuiescer struct {
-	quiescent atomic.Bool
-	calls     atomic.Int64
-	once      sync.Once
-	firstCall chan struct{}
+	quiescent        atomic.Bool
+	busyAnswers      atomic.Int64
+	quiescentAnswers atomic.Int64
+	once             sync.Once
+	firstCall        chan struct{}
 }
 
 func newSwitchableQuiescer() *switchableQuiescer {
@@ -48,9 +49,15 @@ func newSwitchableQuiescer() *switchableQuiescer {
 }
 
 func (p *switchableQuiescer) Quiescent() bool {
-	p.calls.Add(1)
+	// Read before releasing the switch, so the first answer is always busy.
+	q := p.quiescent.Load()
 	p.once.Do(func() { close(p.firstCall) })
-	return p.quiescent.Load()
+	if q {
+		p.quiescentAnswers.Add(1)
+	} else {
+		p.busyAnswers.Add(1)
+	}
+	return q
 }
 
 type panickingQuiescer struct{}
@@ -129,7 +136,8 @@ func TestSettleReturnsNilWhenAllProvidersAreQuiescent(t *testing.T) {
 	}
 }
 
-// TestSettleWaitsUntilAProviderBecomesQuiescent checks that Settle returns nil only after the switch.
+// TestSettleWaitsUntilAProviderBecomesQuiescent checks that Settle returns nil only after a
+// provider that starts busy reports quiescent in two consecutive rounds.
 func TestSettleWaitsUntilAProviderBecomesQuiescent(t *testing.T) {
 	reg := core.New()
 	p := newSwitchableQuiescer()
@@ -175,8 +183,12 @@ func TestSettleWaitsUntilAProviderBecomesQuiescent(t *testing.T) {
 		t.Errorf("events happened in order %v, want %v: Settle returned before the switch was recorded",
 			gotOrder, want)
 	}
-	if got := p.calls.Load(); got < 3 {
-		t.Errorf("Quiescent was asked %d times, want at least 3: one busy round and two quiescent rounds", got)
+	if got := p.busyAnswers.Load(); got < 1 {
+		t.Errorf("Quiescent answered busy %d times, want at least 1: the first ask precedes the switch", got)
+	}
+	if got := p.quiescentAnswers.Load(); got != 2 {
+		t.Errorf("Quiescent answered quiescent %d times, want 2: Settle returns after two consecutive quiescent rounds",
+			got)
 	}
 }
 
