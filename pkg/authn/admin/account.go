@@ -77,6 +77,7 @@ func identifiersOf(identifiers []authn.Identifier) []AuthnAdminIdentifier {
 	out := make([]AuthnAdminIdentifier, 0, len(identifiers))
 	for _, i := range identifiers {
 		out = append(out, AuthnAdminIdentifier{
+			ID:             i.ID,
 			Kind:           string(i.Kind),
 			Value:          i.Value,
 			Proven:         authn.Verification{Via: i.VerifiedVia}.Proves(),

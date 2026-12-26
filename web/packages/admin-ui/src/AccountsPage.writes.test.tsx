@@ -287,7 +287,7 @@ describe('AccountsPage', () => {
   }
 
   const NOTICE_IDENTIFIERS: AdminAccount['identifiers'] = [
-    { kind: 'username', value: 'ada', proven: false, sign_in: true, contact: false, default_contact: false },
+    { id: 'id-ada', kind: 'username', value: 'ada', proven: false, sign_in: true, contact: false, default_contact: false },
   ]
 
   function identityLabelOf(

@@ -424,8 +424,8 @@ describe('AccountsPage', () => {
               accountFixture({
                 display_name: 'Ada Lovelace',
                 identifiers: [
-                  { kind: 'username', value: 'ada', proven: false, sign_in: true, contact: false, default_contact: false },
-                  { kind: 'email', value: 'ada@example.com', proven: false, sign_in: false, contact: false, default_contact: false },
+                  { id: 'id-ada', kind: 'username', value: 'ada', proven: false, sign_in: true, contact: false, default_contact: false },
+                  { id: 'id-email', kind: 'email', value: 'ada@example.com', proven: false, sign_in: false, contact: false, default_contact: false },
                 ],
               }),
             ],
@@ -460,7 +460,7 @@ describe('AccountsPage', () => {
               accountFixture({
                 display_name: 'Ada Lovelace',
                 identifiers: [
-                  { kind: 'email', value: 'ada@example.com', proven: false, sign_in: false, contact: false, default_contact: false },
+                  { id: 'id-email', kind: 'email', value: 'ada@example.com', proven: false, sign_in: false, contact: false, default_contact: false },
                 ],
               }),
             ],
@@ -494,7 +494,7 @@ describe('AccountsPage', () => {
               accountFixture({
                 display_name: '',
                 identifiers: [
-                  { kind: 'email', value: 'ada@example.com', proven: false, sign_in: false, contact: false, default_contact: false },
+                  { id: 'id-email', kind: 'email', value: 'ada@example.com', proven: false, sign_in: false, contact: false, default_contact: false },
                 ],
               }),
             ],

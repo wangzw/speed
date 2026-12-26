@@ -316,6 +316,7 @@ describe('AuditDetailPage title', () => {
               display_name: 'Ada Lovelace',
               identifiers: [
                 {
+                  id: 'id-ada',
                   kind: 'username',
                   value: 'ada',
                   proven: false,

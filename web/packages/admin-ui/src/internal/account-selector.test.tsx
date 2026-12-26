@@ -26,7 +26,7 @@ function account(overrides: Partial<AdminAccount> = {}): AdminAccount {
     protected: false,
     password_set: true,
     identifiers: [
-      { kind: 'username', value: 'ada', proven: false, sign_in: true, contact: false, default_contact: false },
+      { id: 'id-ada', kind: 'username', value: 'ada', proven: false, sign_in: true, contact: false, default_contact: false },
     ],
     created_at: '2026-10-15T12:00:00Z',
     ...overrides,

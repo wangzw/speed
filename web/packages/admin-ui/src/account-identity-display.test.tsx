@@ -31,6 +31,7 @@ const UUID = '019a2d4f-1c3e-7b52-9f00-6d7a1b2c3d4e'
 
 function usernameIdentifier(value: string): AdminAccount['identifiers'][number] {
   return {
+    id: `id-${value}`,
     kind: 'username',
     value,
     proven: false,
@@ -42,6 +43,7 @@ function usernameIdentifier(value: string): AdminAccount['identifiers'][number] 
 
 function emailIdentifier(value: string): AdminAccount['identifiers'][number] {
   return {
+    id: `id-${value}`,
     kind: 'email',
     value,
     proven: false,

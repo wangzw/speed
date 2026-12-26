@@ -214,7 +214,7 @@ function withAuthz(
               id: 'acc-2',
               display_name: 'Ada',
               identifiers: [
-                { kind: 'username', value: 'ada', proven: false, sign_in: true, contact: false, default_contact: false },
+                { id: 'id-ada', kind: 'username', value: 'ada', proven: false, sign_in: true, contact: false, default_contact: false },
               ],
             }),
           ],
@@ -1880,7 +1880,7 @@ describe('PermissionsPage', () => {
   })
 
   const NOTICE_IDENTIFIERS: AdminAccount['identifiers'] = [
-    { kind: 'username', value: 'ada', proven: false, sign_in: true, contact: false, default_contact: false },
+    { id: 'id-ada', kind: 'username', value: 'ada', proven: false, sign_in: true, contact: false, default_contact: false },
   ]
 
   async function driveBindingNotice(
@@ -2810,6 +2810,7 @@ describe('PermissionsPage unload focus', () => {
                 display_name: 'Ada',
                 identifiers: [
                   {
+                    id: 'id-ada',
                     kind: 'username',
                     value: 'ada',
                     proven: false,

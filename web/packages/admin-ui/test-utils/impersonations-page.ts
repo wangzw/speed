@@ -32,6 +32,7 @@ export const START_ACCOUNTS: AdminAccount[] = [
     display_name: 'Target One',
     identifiers: [
       {
+        id: 'id-target-one',
         kind: 'username',
         value: 'target-one',
         proven: false,
@@ -46,6 +47,7 @@ export const START_ACCOUNTS: AdminAccount[] = [
     display_name: 'Target Nine',
     identifiers: [
       {
+        id: 'id-target-nine',
         kind: 'username',
         value: 'target-nine',
         proven: false,

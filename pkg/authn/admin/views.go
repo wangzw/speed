@@ -25,8 +25,9 @@ type AuthnAdminAccount struct {
 // AuthnAdminIdentifier is one login identifier of an account as the management
 // routes show it.
 type AuthnAdminIdentifier struct {
-	_ struct{} `description:"One login identifier bound to an account: its kind, its normalized value and whether its ownership was proved. It carries no identifier of its own, no verification instant and no named way of verification."`
+	_ struct{} `description:"One login identifier bound to an account: its own identifier, its kind, its normalized value and whether its ownership was proved. It carries no verification instant and no named way of verification."`
 
+	ID             string `json:"id" required:"true" description:"The identifier's own identifier, as the profile surface reports it; not the identifier's value."`
 	Kind           string `json:"kind" required:"true" enum:"username,email,phone" description:"The identifier kind: username, email or phone."`
 	Value          string `json:"value" required:"true" description:"The identifier's value in the normalized form the account module stores: a username lower-cased, an email address trimmed and lower-cased, a phone number in E.164 with a leading plus sign and 7 to 15 digits."`
 	Proven         bool   `json:"proven" required:"true" description:"True only when the identifier's ownership was proved: sms-code, email-code or idp:<provider>. False for invite, admin, import-unverified and self, which only record a fact an invitation's link was delivered and presented, an administrator, an import or the account's own holder asserted, and are never grounds for automatic linking or an enterprise merge."`

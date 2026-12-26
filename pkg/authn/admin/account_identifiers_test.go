@@ -12,6 +12,7 @@ import (
 )
 
 type wireIdentifier struct {
+	ID             string `json:"id"`
 	Kind           string `json:"kind"`
 	Value          string `json:"value"`
 	Proven         bool   `json:"proven"`
@@ -96,14 +97,14 @@ func TestBothAccountReadsCarryTheLoginIdentifiers(t *testing.T) {
 	r := newRig(t)
 	r.accounts.putIdentifiers(userID,
 		authn.Identifier{
-			Kind: authn.IdentifierEmail, Value: "alice@example.com", VerifiedVia: authn.VerifiedViaEmailCode,
+			ID: "id-email", Kind: authn.IdentifierEmail, Value: "alice@example.com", VerifiedVia: authn.VerifiedViaEmailCode,
 			SignIn: true, Contact: true, DefaultContact: true,
 		},
-		authn.Identifier{Kind: authn.IdentifierUsername, Value: "alice", VerifiedVia: authn.VerifiedViaAdmin, SignIn: true},
+		authn.Identifier{ID: "id-username", Kind: authn.IdentifierUsername, Value: "alice", VerifiedVia: authn.VerifiedViaAdmin, SignIn: true},
 	)
 	want := []wireIdentifier{
-		{Kind: "username", Value: "alice", Proven: false, SignIn: true},
-		{Kind: "email", Value: "alice@example.com", Proven: true, SignIn: true, Contact: true, DefaultContact: true},
+		{ID: "id-username", Kind: "username", Value: "alice", Proven: false, SignIn: true},
+		{ID: "id-email", Kind: "email", Value: "alice@example.com", Proven: true, SignIn: true, Contact: true, DefaultContact: true},
 	}
 	for _, read := range bothReads {
 		t.Run(read.name, func(t *testing.T) {
@@ -115,8 +116,33 @@ func TestBothAccountReadsCarryTheLoginIdentifiers(t *testing.T) {
 	}
 }
 
-// TestTheIdentifierViewCarriesOnlyTheSixFields checks that the identifier view publishes only its six declared fields.
-func TestTheIdentifierViewCarriesOnlyTheSixFields(t *testing.T) {
+// TestBothAccountReadsCarryTheIdentifierRowID checks that the single and list reads both publish each identifier's own row id, distinct from its value.
+func TestBothAccountReadsCarryTheIdentifierRowID(t *testing.T) {
+	r := newRig(t)
+	r.accounts.putIdentifiers(userID,
+		authn.Identifier{ID: "id-email-1", Kind: authn.IdentifierEmail, Value: "alice@example.com", VerifiedVia: authn.VerifiedViaEmailCode},
+	)
+	for _, read := range bothReads {
+		t.Run(read.name, func(t *testing.T) {
+			got := decodeIdentifiers(t, identifiersField(t, read.view(t, r, userID)))
+			if len(got) != 1 {
+				t.Fatalf("the view carries %d identifiers, want 1", len(got))
+			}
+			if got[0].ID == "" {
+				t.Fatalf("identifier id is empty, want the stored row id %q", "id-email-1")
+			}
+			if got[0].ID == got[0].Value {
+				t.Errorf("identifier id = %q, want the row id distinct from the value", got[0].ID)
+			}
+			if got[0].ID != "id-email-1" {
+				t.Errorf("identifier id = %q, want %q", got[0].ID, "id-email-1")
+			}
+		})
+	}
+}
+
+// TestTheIdentifierViewCarriesOnlyTheSevenFields checks that the identifier view publishes only its seven declared fields.
+func TestTheIdentifierViewCarriesOnlyTheSevenFields(t *testing.T) {
 	r := newRig(t)
 	r.accounts.putIdentifiers(userID,
 		authn.Identifier{ID: "id-1", Kind: authn.IdentifierEmail, Value: "alice@example.com", VerifiedVia: authn.VerifiedViaEmailCode},
@@ -133,16 +159,16 @@ func TestTheIdentifierViewCarriesOnlyTheSixFields(t *testing.T) {
 		got = append(got, k)
 	}
 	want := map[string]bool{
-		"kind": true, "value": true, "proven": true,
+		"id": true, "kind": true, "value": true, "proven": true,
 		"sign_in": true, "contact": true, "default_contact": true,
 	}
 	for _, k := range got {
 		if !want[k] {
-			t.Errorf("the identifier view carries %q, which is not one of its six fields", k)
+			t.Errorf("the identifier view carries %q, which is not one of its seven fields", k)
 		}
 	}
 	if len(got) != len(want) {
-		t.Errorf("the identifier view carries %v, want the six fields kind, value, proven, sign_in, contact and default_contact", got)
+		t.Errorf("the identifier view carries %v, want the seven fields id, kind, value, proven, sign_in, contact and default_contact", got)
 	}
 }
 
@@ -163,18 +189,18 @@ func TestAnAccountWithNoIdentifiersAnswersAnEmptyArray(t *testing.T) {
 func TestTheAccountViewOrdersIdentifiersByKindThenValue(t *testing.T) {
 	r := newRig(t)
 	r.accounts.putIdentifiers(userID,
-		authn.Identifier{Kind: authn.IdentifierPhone, Value: "+15550000001", VerifiedVia: authn.VerifiedViaSMSCode},
-		authn.Identifier{Kind: authn.IdentifierEmail, Value: "b@example.com", VerifiedVia: authn.VerifiedViaAdmin},
-		authn.Identifier{Kind: authn.IdentifierUsername, Value: "zeta", VerifiedVia: authn.VerifiedViaAdmin},
-		authn.Identifier{Kind: authn.IdentifierEmail, Value: "a@example.com", VerifiedVia: authn.VerifiedViaAdmin},
-		authn.Identifier{Kind: authn.IdentifierUsername, Value: "alpha", VerifiedVia: authn.VerifiedViaAdmin},
+		authn.Identifier{ID: "id-phone", Kind: authn.IdentifierPhone, Value: "+15550000001", VerifiedVia: authn.VerifiedViaSMSCode},
+		authn.Identifier{ID: "id-email-b", Kind: authn.IdentifierEmail, Value: "b@example.com", VerifiedVia: authn.VerifiedViaAdmin},
+		authn.Identifier{ID: "id-username-zeta", Kind: authn.IdentifierUsername, Value: "zeta", VerifiedVia: authn.VerifiedViaAdmin},
+		authn.Identifier{ID: "id-email-a", Kind: authn.IdentifierEmail, Value: "a@example.com", VerifiedVia: authn.VerifiedViaAdmin},
+		authn.Identifier{ID: "id-username-alpha", Kind: authn.IdentifierUsername, Value: "alpha", VerifiedVia: authn.VerifiedViaAdmin},
 	)
 	want := []wireIdentifier{
-		{Kind: "username", Value: "alpha"},
-		{Kind: "username", Value: "zeta"},
-		{Kind: "email", Value: "a@example.com"},
-		{Kind: "email", Value: "b@example.com"},
-		{Kind: "phone", Value: "+15550000001", Proven: true},
+		{ID: "id-username-alpha", Kind: "username", Value: "alpha"},
+		{ID: "id-username-zeta", Kind: "username", Value: "zeta"},
+		{ID: "id-email-a", Kind: "email", Value: "a@example.com"},
+		{ID: "id-email-b", Kind: "email", Value: "b@example.com"},
+		{ID: "id-phone", Kind: "phone", Value: "+15550000001", Proven: true},
 	}
 	for _, read := range bothReads {
 		t.Run(read.name, func(t *testing.T) {
@@ -190,19 +216,19 @@ func TestTheAccountViewOrdersIdentifiersByKindThenValue(t *testing.T) {
 func TestAnIdentifierIsProvenOnlyWhenItsWayProvesOwnership(t *testing.T) {
 	r := newRig(t)
 	r.accounts.putIdentifiers(userID,
-		authn.Identifier{Kind: authn.IdentifierEmail, Value: "proved@example.com", VerifiedVia: authn.VerifiedViaEmailCode},
-		authn.Identifier{Kind: authn.IdentifierUsername, Value: "asserted", VerifiedVia: authn.VerifiedViaAdmin},
-		authn.Identifier{Kind: authn.IdentifierEmail, Value: "invited@example.com", VerifiedVia: authn.VerifiedViaInvite},
-		authn.Identifier{Kind: authn.IdentifierEmail, Value: "self@example.com", VerifiedVia: authn.VerifiedViaSelf},
-		authn.Identifier{Kind: authn.IdentifierPhone, Value: "+15550000002", VerifiedVia: authn.VerifiedViaSMSCode},
+		authn.Identifier{ID: "id-proved", Kind: authn.IdentifierEmail, Value: "proved@example.com", VerifiedVia: authn.VerifiedViaEmailCode},
+		authn.Identifier{ID: "id-asserted", Kind: authn.IdentifierUsername, Value: "asserted", VerifiedVia: authn.VerifiedViaAdmin},
+		authn.Identifier{ID: "id-invited", Kind: authn.IdentifierEmail, Value: "invited@example.com", VerifiedVia: authn.VerifiedViaInvite},
+		authn.Identifier{ID: "id-self", Kind: authn.IdentifierEmail, Value: "self@example.com", VerifiedVia: authn.VerifiedViaSelf},
+		authn.Identifier{ID: "id-phone", Kind: authn.IdentifierPhone, Value: "+15550000002", VerifiedVia: authn.VerifiedViaSMSCode},
 	)
 	got := decodeIdentifiers(t, identifiersField(t, singleAccountView(t, r, userID)))
 	want := []wireIdentifier{
-		{Kind: "username", Value: "asserted", Proven: false},
-		{Kind: "email", Value: "invited@example.com", Proven: false},
-		{Kind: "email", Value: "proved@example.com", Proven: true},
-		{Kind: "email", Value: "self@example.com", Proven: false},
-		{Kind: "phone", Value: "+15550000002", Proven: true},
+		{ID: "id-asserted", Kind: "username", Value: "asserted", Proven: false},
+		{ID: "id-invited", Kind: "email", Value: "invited@example.com", Proven: false},
+		{ID: "id-proved", Kind: "email", Value: "proved@example.com", Proven: true},
+		{ID: "id-self", Kind: "email", Value: "self@example.com", Proven: false},
+		{ID: "id-phone", Kind: "phone", Value: "+15550000002", Proven: true},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("identifiers = %+v, want %+v", got, want)
@@ -246,13 +272,13 @@ func TestEveryListedAccountCarriesTheIdentifiersOfItsSingleRead(t *testing.T) {
 	other := authn.AccountID("acct-other")
 	r.accounts.put(other, authn.Account{Kind: authn.KindUser, Status: authn.StatusActive})
 	r.accounts.putIdentifiers(userID,
-		authn.Identifier{Kind: authn.IdentifierPhone, Value: "+15550000001", VerifiedVia: authn.VerifiedViaSMSCode},
-		authn.Identifier{Kind: authn.IdentifierEmail, Value: "user@example.com", VerifiedVia: authn.VerifiedViaEmailCode},
-		authn.Identifier{Kind: authn.IdentifierUsername, Value: "user", VerifiedVia: authn.VerifiedViaAdmin},
+		authn.Identifier{ID: "id-user-phone", Kind: authn.IdentifierPhone, Value: "+15550000001", VerifiedVia: authn.VerifiedViaSMSCode},
+		authn.Identifier{ID: "id-user-email", Kind: authn.IdentifierEmail, Value: "user@example.com", VerifiedVia: authn.VerifiedViaEmailCode},
+		authn.Identifier{ID: "id-user-name", Kind: authn.IdentifierUsername, Value: "user", VerifiedVia: authn.VerifiedViaAdmin},
 	)
 	r.accounts.putIdentifiers(adminID,
-		authn.Identifier{Kind: authn.IdentifierUsername, Value: "admin", VerifiedVia: authn.VerifiedViaAdmin},
-		authn.Identifier{Kind: authn.IdentifierEmail, Value: "admin@example.com", VerifiedVia: authn.VerifiedViaImportUnverified},
+		authn.Identifier{ID: "id-admin-name", Kind: authn.IdentifierUsername, Value: "admin", VerifiedVia: authn.VerifiedViaAdmin},
+		authn.Identifier{ID: "id-admin-email", Kind: authn.IdentifierEmail, Value: "admin@example.com", VerifiedVia: authn.VerifiedViaImportUnverified},
 	)
 	for _, id := range []authn.AccountID{adminID, userID, other} {
 		single := decodeIdentifiers(t, identifiersField(t, singleAccountView(t, r, id)))

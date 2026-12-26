@@ -81,6 +81,7 @@ function memberAccount(overrides: Partial<AdminAccount> = {}): AdminAccount {
   return accountFixture({
     identifiers: [
       {
+        id: 'id-ada',
         kind: 'username',
         value: 'ada',
         proven: false,

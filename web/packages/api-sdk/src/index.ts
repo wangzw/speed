@@ -1282,13 +1282,15 @@ export const AuthnAdminIdentifierKind = {
 } as const;
 
 /**
- * One login identifier bound to an account: its kind, its normalized value and whether its ownership was proved. It carries no identifier of its own, no verification instant and no named way of verification.
+ * One login identifier bound to an account: its own identifier, its kind, its normalized value and whether its ownership was proved. It carries no verification instant and no named way of verification.
  */
 export interface AuthnAdminIdentifier {
   /** True when the identifier is a contact of the account. A username never is; an email or phone is one the account selected, and an email written under the old behaviour is one. */
   contact: boolean;
   /** True for the proved email address notifications to the account go to; at most one identifier of an account carries it. */
   default_contact: boolean;
+  /** The identifier's own identifier, as the profile surface reports it; not the identifier's value. */
+  id: string;
   /** The identifier kind: username, email or phone. */
   kind: AuthnAdminIdentifierKind;
   /** True only when the identifier's ownership was proved: sms-code, email-code or idp:<provider>. False for invite, admin, import-unverified and self, which only record a fact an invitation's link was delivered and presented, an administrator, an import or the account's own holder asserted, and are never grounds for automatic linking or an enterprise merge. */

@@ -18463,7 +18463,7 @@
         "type": "object"
       },
       "AuthnAdminIdentifier": {
-        "description": "One login identifier bound to an account: its kind, its normalized value and whether its ownership was proved. It carries no identifier of its own, no verification instant and no named way of verification.",
+        "description": "One login identifier bound to an account: its own identifier, its kind, its normalized value and whether its ownership was proved. It carries no verification instant and no named way of verification.",
         "properties": {
           "contact": {
             "description": "True when the identifier is a contact of the account. A username never is; an email or phone is one the account selected, and an email written under the old behaviour is one.",
@@ -18472,6 +18472,10 @@
           "default_contact": {
             "description": "True for the proved email address notifications to the account go to; at most one identifier of an account carries it.",
             "type": "boolean"
+          },
+          "id": {
+            "description": "The identifier's own identifier, as the profile surface reports it; not the identifier's value.",
+            "type": "string"
           },
           "kind": {
             "description": "The identifier kind: username, email or phone.",
@@ -18496,6 +18500,7 @@
           }
         },
         "required": [
+          "id",
           "kind",
           "value",
           "proven",

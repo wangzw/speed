@@ -571,6 +571,7 @@ const PICKER_ACCOUNT = {
   attributes: {},
   identifiers: [
     {
+      id: 'id-target-one',
       kind: 'username',
       value: 'target-one',
       proven: false,
