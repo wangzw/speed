@@ -1038,12 +1038,6 @@ test.describe('the tenant administrator manages the organization', () => {
             exact: true,
           })
           .click()
-        const armAgain = dangerousDialog.getByRole('button', {
-          name: copy('uiKit', 'confirmDialog.confirmAgainLabel'),
-          exact: true,
-        })
-        await expect(armAgain).toBeEnabled()
-        await armAgain.click()
         await expect(
           page.getByText(
             copy('adminUi', 'permissions.grants.granted', {
@@ -1364,7 +1358,7 @@ test.describe('the tenant administrator manages the organization', () => {
         await closeMemberPanel(page)
       })
 
-      await test.step('step 14: removing the member clears them from the list after the double confirmation', async () => {
+      await test.step('step 14: removing the member clears them from the list after the acknowledgement', async () => {
         const panel = await openMemberPanel(page, e2eInvitee.displayName)
         await panel
           .getByRole('button', {
@@ -1387,17 +1381,17 @@ test.describe('the tenant administrator manages the organization', () => {
         ).toBeVisible()
 
         await dialog
+          .getByRole('checkbox', {
+            name: copy('adminUi', 'common.acknowledgeIrreversible'),
+            exact: true,
+          })
+          .check()
+        await dialog
           .getByRole('button', {
-            name: copy('adminUi', 'common.confirm'),
+            name: copy('adminUi', 'members.removeConfirm'),
             exact: true,
           })
           .click()
-        const again = dialog.getByRole('button', {
-          name: copy('uiKit', 'confirmDialog.confirmAgainLabel'),
-          exact: true,
-        })
-        await expect(again).toBeEnabled()
-        await again.click()
 
         await expect(panel).toHaveCount(0)
         await expect(
@@ -2719,16 +2713,10 @@ test.describe('a policy the platform does not hold', () => {
 
       await dialog
         .getByRole('button', {
-          name: copy('adminUi', 'common.confirm'),
+          name: copy('adminUi', 'organization.security.confirm.confirmLabel'),
           exact: true,
         })
         .click()
-      const again = dialog.getByRole('button', {
-        name: copy('uiKit', 'confirmDialog.confirmAgainLabel'),
-        exact: true,
-      })
-      await expect(again).toBeEnabled()
-      await again.click()
       await expect(dialog).toHaveCount(0)
 
       await expect(mfaSwitch()).not.toBeChecked()
@@ -2860,12 +2848,6 @@ async function confirmOwnerTransfer(
       exact: true,
     })
     .click()
-  const again = confirm.getByRole('button', {
-    name: copy('uiKit', 'confirmDialog.confirmAgainLabel'),
-    exact: true,
-  })
-  await expect(again).toBeEnabled()
-  await again.click()
 
   await expect(
     page.getByText(
@@ -3592,7 +3574,7 @@ test.describe('the organization profile page belongs to its owner', () => {
       await openOrganizationPage(page, 'profile')
       await deleteOrganizationButton(page).click()
       const dialog = page.getByRole('dialog', {
-        name: copy('adminUi', 'tenantProfile.ownership.delete.title', {
+        name: copy('adminUi', 'organizationDelete.title', {
           name: OWNED_DISPLAY_NAME,
         }),
         exact: true,
@@ -3600,21 +3582,10 @@ test.describe('the organization profile page belongs to its owner', () => {
       await expect(dialog).toBeVisible()
       await dialog
         .getByLabel(
-          copy('adminUi', 'tenantProfile.ownership.delete.nameLabel'),
+          copy('adminUi', 'organizationDelete.nameLabel'),
           { exact: true },
         )
         .fill(OWNED_NAME)
-      await dialog
-        .getByRole('button', {
-          name: copy('adminUi', 'tenantProfile.ownership.delete.confirmLabel'),
-          exact: true,
-        })
-        .click()
-      const again = dialog.getByRole('button', {
-        name: copy('uiKit', 'confirmDialog.confirmAgainLabel'),
-        exact: true,
-      })
-      await expect(again).toBeEnabled()
 
       otherContext = await browser.newContext({
         locale: 'en-US',
@@ -3640,8 +3611,12 @@ test.describe('the organization profile page belongs to its owner', () => {
       await confirmOwnerTransfer(invitee, OWNED_DISPLAY_NAME)
 
       await expect(dialog).toBeVisible()
-      await expect(again).toBeEnabled()
-      await again.click()
+      const confirm = dialog.getByRole('button', {
+        name: copy('adminUi', 'organizationDelete.confirmLabel'),
+        exact: true,
+      })
+      await expect(confirm).toBeEnabled()
+      await confirm.click()
       await expect(
         ownershipSection(page).getByText(
           copy('adminUi', 'tenantProfile.ownership.error.forbidden'),
@@ -3676,18 +3651,18 @@ test.describe('the organization profile page belongs to its owner', () => {
     await deleteOrganizationButton(page).click()
 
     const dialog = page.getByRole('dialog', {
-      name: copy('adminUi', 'tenantProfile.ownership.delete.title', {
+      name: copy('adminUi', 'organizationDelete.title', {
         name: OWNED_DISPLAY_NAME,
       }),
       exact: true,
     })
     await expect(dialog).toBeVisible()
     const nameField = dialog.getByLabel(
-      copy('adminUi', 'tenantProfile.ownership.delete.nameLabel'),
+      copy('adminUi', 'organizationDelete.nameLabel'),
       { exact: true },
     )
     const confirm = dialog.getByRole('button', {
-      name: copy('adminUi', 'tenantProfile.ownership.delete.confirmLabel'),
+      name: copy('adminUi', 'organizationDelete.confirmLabel'),
       exact: true,
     })
     await expect(confirm).toBeDisabled()
@@ -3696,12 +3671,6 @@ test.describe('the organization profile page belongs to its owner', () => {
     await nameField.fill(OWNED_NAME)
     await expect(confirm).toBeEnabled()
     await confirm.click()
-    const again = dialog.getByRole('button', {
-      name: copy('uiKit', 'confirmDialog.confirmAgainLabel'),
-      exact: true,
-    })
-    await expect(again).toBeEnabled()
-    await again.click()
 
     await expect(homeHeading(page)).toBeVisible()
     expect(new URL(page.url()).pathname).toBe('/')
@@ -3855,12 +3824,6 @@ test.describe('the organization profile page belongs to its owner', () => {
           exact: true,
         })
         .click()
-      const again = dialog.getByRole('button', {
-        name: copy('uiKit', 'confirmDialog.confirmAgainLabel'),
-        exact: true,
-      })
-      await expect(again).toBeEnabled()
-      await again.click()
       await expect(
         ownershipSection(page).getByText(
           copy('adminUi', 'tenantProfile.ownership.error.conflict'),
@@ -3948,7 +3911,7 @@ test.describe('the organization profile page belongs to its owner', () => {
         })
         .click()
       const platformDelete = operator.getByRole('dialog', {
-        name: copy('adminUi', 'tenantLifecycle.deleteConfirm.title', {
+        name: copy('adminUi', 'organizationDelete.title', {
           name: OWNED_DISPLAY_NAME,
         }),
         exact: true,
@@ -3956,22 +3919,16 @@ test.describe('the organization profile page belongs to its owner', () => {
       await expect(platformDelete).toBeVisible()
       await platformDelete
         .getByLabel(
-          copy('adminUi', 'tenantLifecycle.deleteConfirm.nameLabel'),
+          copy('adminUi', 'organizationDelete.nameLabel'),
           { exact: true },
         )
         .fill(organizationName)
       await platformDelete
         .getByRole('button', {
-          name: copy('adminUi', 'tenantLifecycle.deleteConfirm.confirmLabel'),
+          name: copy('adminUi', 'organizationDelete.confirmLabel'),
           exact: true,
         })
         .click()
-      const platformAgain = platformDelete.getByRole('button', {
-        name: copy('uiKit', 'confirmDialog.confirmAgainLabel'),
-        exact: true,
-      })
-      await expect(platformAgain).toBeEnabled()
-      await platformAgain.click()
       await expect(
         operator.getByText(
           copy('adminUi', 'tenantLifecycle.deleteConfirm.success', {
@@ -3983,7 +3940,7 @@ test.describe('the organization profile page belongs to its owner', () => {
 
       await deleteOrganizationButton(page).click()
       const dialog = page.getByRole('dialog', {
-        name: copy('adminUi', 'tenantProfile.ownership.delete.title', {
+        name: copy('adminUi', 'organizationDelete.title', {
           name: OWNED_DISPLAY_NAME,
         }),
         exact: true,
@@ -3991,22 +3948,16 @@ test.describe('the organization profile page belongs to its owner', () => {
       await expect(dialog).toBeVisible()
       await dialog
         .getByLabel(
-          copy('adminUi', 'tenantProfile.ownership.delete.nameLabel'),
+          copy('adminUi', 'organizationDelete.nameLabel'),
           { exact: true },
         )
         .fill(OWNED_NAME)
       await dialog
         .getByRole('button', {
-          name: copy('adminUi', 'tenantProfile.ownership.delete.confirmLabel'),
+          name: copy('adminUi', 'organizationDelete.confirmLabel'),
           exact: true,
         })
         .click()
-      const again = dialog.getByRole('button', {
-        name: copy('uiKit', 'confirmDialog.confirmAgainLabel'),
-        exact: true,
-      })
-      await expect(again).toBeEnabled()
-      await again.click()
       await expect(
         ownershipSection(page).getByText(
           copy('adminUi', 'tenantProfile.ownership.error.notFound'),

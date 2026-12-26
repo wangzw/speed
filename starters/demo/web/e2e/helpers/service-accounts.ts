@@ -580,17 +580,17 @@ export async function deleteServiceAccount(
   const dialog = deleteServiceAccountDialog(page, displayName)
   await expect(dialog).toBeVisible()
   await dialog
+    .getByRole('checkbox', {
+      name: copy('adminUi', 'common.acknowledgeIrreversible'),
+      exact: true,
+    })
+    .check()
+  await dialog
     .getByRole('button', {
       name: copy('adminUi', 'serviceAccounts.delete.confirmLabel'),
       exact: true,
     })
     .click()
-  const again = dialog.getByRole('button', {
-    name: copy('uiKit', 'confirmDialog.confirmAgainLabel'),
-    exact: true,
-  })
-  await expect(again).toBeEnabled()
-  await again.click()
   await expect(
     page.getByText(
       copy('adminUi', 'serviceAccounts.delete.saved', { name: displayName }),
@@ -840,12 +840,6 @@ async function grantPermissionsOnOpenGrants(
           exact: true,
         })
         .click()
-      const again = dangerous.getByRole('button', {
-        name: copy('uiKit', 'confirmDialog.confirmAgainLabel'),
-        exact: true,
-      })
-      await expect(again).toBeEnabled()
-      await again.click()
       await expect(dangerous).toHaveCount(0)
     }
     await expect(granted).toBeVisible()
