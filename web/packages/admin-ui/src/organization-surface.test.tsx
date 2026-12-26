@@ -11,6 +11,7 @@ import {
   useOrganizationAdminProtectedRoles,
   useOrganizationAdminTenant,
 } from './OrganizationAdminProvider.js'
+import { useAdminAccountHref } from './internal/account-href.js'
 import { useAdminHasFeature } from './internal/features.js'
 import { useAdminRouteTable } from './internal/route-table.js'
 import { organizationAdminRoutes } from './organization-routes.js'
@@ -376,6 +377,40 @@ describe('OrganizationAdminProvider', () => {
     )
     expect(container.querySelector('main')).toBeNull()
     expect(container.querySelector('nav')).toBeNull()
+  })
+
+  it("publishes the host's account settings destination, or none when it is absent", () => {
+    const { backend } = recordingBackend()
+    function Probe() {
+      const accountHref = useAdminAccountHref()
+      return (
+        <span data-testid="account-href">{accountHref ?? 'none'}</span>
+      )
+    }
+    const { unmount } = renderWithProviders(
+      <OrganizationAdminProvider
+        tenant={TENANT}
+        operations={createAdminOperations(backend)}
+        hasFeature={noFeatures}
+        accountHref="/account/security"
+      >
+        <Probe />
+      </OrganizationAdminProvider>,
+    )
+    expect(screen.getByTestId('account-href')).toHaveTextContent(
+      '/account/security',
+    )
+    unmount()
+    renderWithProviders(
+      <OrganizationAdminProvider
+        tenant={TENANT}
+        operations={createAdminOperations(backend)}
+        hasFeature={noFeatures}
+      >
+        <Probe />
+      </OrganizationAdminProvider>,
+    )
+    expect(screen.getByTestId('account-href')).toHaveTextContent('none')
   })
 
   it('throws outside the provider rather than issuing a request with no tenant', () => {

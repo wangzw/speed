@@ -492,6 +492,7 @@ import {
   session={session}
   onNavigate={navigate}
   invitationLink={(token) => `/invitations/${token}`}
+  accountHref="/account/security"
 >
   <RouteView />
 </OrganizationAdminProvider>
@@ -501,7 +502,11 @@ The contract: `tenant` is required; the provider never derives or
 switches the current tenant. The organization surface reads nothing under
 `/api/v1/system` and holds no tenant selector. `invitationLink` is the
 same acceptance-link builder the platform shell takes; absent, the
-invitation page shows the bare token. `protectedRoles` names the roles
+invitation page shows the bare token. `accountHref` is the same
+account-settings destination the platform shell takes: the security page's
+note for a caller without an active second factor, the step-up dialog and
+the write failure region link to it, and render text only when it is
+absent. `protectedRoles` names the roles
 the host seeded into the tenant that the roles page renders read-only
 beside the server's builtin ones; absent, no role is treated as
 protected. The provider publishes the operations bundle through
