@@ -3,5 +3,7 @@
   "demo.notice.in_app.body": "There is new activity in your organization.",
   "demo.notice.email.subject": "New organization notice",
   "demo.notice.email.body_text": "There is new activity in your organization.",
-  "demo.notice.sms.template": "demo-notice"
+  "demo.notice.sms.template": "demo-notice",
+  "demo.notice.title": "Organization activity",
+  "demo.notification.group.demo": "Demo"
 }

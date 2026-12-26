@@ -47,7 +47,7 @@ func TestTheAssembledAuditVocabularyIsNamedAndTranslated(t *testing.T) {
 
 	messages := map[string]map[string]bool{}
 	for _, locale := range auditVocabularyLocales {
-		messages[locale] = auditCatalogKeys(t, locale)
+		messages[locale] = catalogKeys(t, locale)
 	}
 
 	for _, v := range vocabularies {
@@ -89,9 +89,8 @@ func checkAuditTitleKey(t *testing.T, messages map[string]map[string]bool, modul
 	}
 }
 
-// auditCatalogKeys reads the keys of every declared catalog for one locale. A title key may live in
-// another module's catalog than the declaring one when several modules write the same action.
-func auditCatalogKeys(t *testing.T, locale string) map[string]bool {
+// catalogKeys reads the keys of every declared catalog for one locale.
+func catalogKeys(t *testing.T, locale string) map[string]bool {
 	t.Helper()
 	keys := map[string]bool{}
 	for _, catalog := range core.Resources[i18n.Catalog](core.ProcessRegistry) {

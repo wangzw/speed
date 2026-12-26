@@ -72,8 +72,10 @@ var demoNotificationCatalog = i18n.Catalog{
 }
 
 var demoNotificationType = notification.TypeSpec{
-	Key:   demoNotificationTypeKey,
-	Group: demoNotificationGroup,
+	Key:           demoNotificationTypeKey,
+	Group:         demoNotificationGroup,
+	TitleKey:      "demo.notice.title",
+	GroupTitleKey: "demo.notification.group.demo",
 	DefaultChannels: []notification.Channel{
 		notification.ChannelInApp,
 		notification.ChannelEmail,
