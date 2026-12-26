@@ -107,9 +107,8 @@ session, and `SessionsSection`, which drives no flow, takes only its optional
   from the `account-ui` namespace (`ACCOUNT_UI_NAMESPACE`, one
   `zh-CN.json` and one `en-US.json` under `src/locales/`, identical leaf
   keys per language), registered by the host exactly once through
-  `@speed/i18n` alongside the `ui-kit` namespace — the confirm-again
-  label of the armed danger dialog and the `EmptyState` texts are
-  ui-kit-namespace keys.
+  `@speed/i18n` alongside the `ui-kit` namespace — the `EmptyState` and
+  `ConfirmDialog` texts are ui-kit-namespace keys.
 - **Registration verification is a read state plus the identifier writes.**
   `ContactVerificationSection` reads `verification` off the same profile
   query the other surfaces read: `none` renders nothing, `verified` renders

@@ -574,8 +574,6 @@ function RequestDetail({
 
       <ConfirmDialog
         open={confirmOpen}
-        variant="danger"
-        doubleConfirm
         title={t('transferRequests.confirmTitle', { tenant: name })}
         message={t('transferRequests.confirmMessage', {
           tenant: name,
