@@ -1297,7 +1297,7 @@ describe('SessionsSection', () => {
     ).toBe(bulk)
   })
 
-  it('revokes the other sessions behind the double confirm and shows the count', async () => {
+  it('revokes the other sessions behind a single confirmation and shows the count', async () => {
     let revoked = false
     const respond: RealResponder = (call: RealCall) => {
       if (call.path === PROFILE_PATH) {

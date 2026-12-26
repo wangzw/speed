@@ -517,9 +517,9 @@ session's creation -- instead of the last activity (the address stays when
 present), and the row-end control and its success message name the client.
 The "sign out other devices" bulk
 action (`DELETE /api/v1/auth/sessions`) revokes every other session at once and
-sits behind the ui-kit danger confirm -- a single confirming click, not
-the heavier two-step arm, because the action is recoverable (a signed-out
-device signs in again); its answer's revoked count is surfaced in a
+sits behind the ui-kit danger confirm -- a single confirming click
+without an acknowledgement checkbox, because the action is recoverable (a
+signed-out device signs in again); its answer's revoked count is surfaced in a
 success notice. Every successful revoke invalidates the
 list query, so the rows converge on the server's answer.
 
@@ -698,10 +698,11 @@ still open the page and decide.
 host supplies the detail address (`requestHref`), the list address
 (`listHref`), which the detail view's breadcrumb links back to, and,
 optionally, what "open the organization" means (`onOpenOrganization`).
-Confirming is the only action that changes
-ownership, so it takes the danger double confirmation; declining is
-harmless and takes the single-step one. A conflict re-reads the request so
-the page can name expiry or a finished request.
+Confirming and declining each take one
+confirmation in the default tone: confirming makes the caller the owner
+and a tenant administrator without taking anyone's permissions away,
+while declining leaves ownership unchanged. A conflict re-reads the
+request so the page can name expiry or a finished request.
 
 ```tsx
 interface OwnerTransferRequestsPageProps {

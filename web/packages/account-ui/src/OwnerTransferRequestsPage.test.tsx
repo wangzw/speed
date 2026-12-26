@@ -6,7 +6,8 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactElement } from 'react'
 import { describe, expect, it } from 'vitest'
-import { CONFIRM_ARM_LOCKOUT_MS, uiKitResources } from '@speed/ui-kit'
+import { buttonClasses } from '@mui/material/Button'
+import { uiKitResources } from '@speed/ui-kit'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
 import {
   errorResponse,
@@ -24,12 +25,6 @@ const DETAIL_PATH = `${LIST_PATH}/transfer-1`
 const CONFIRM_PATH = `${DETAIL_PATH}/confirm`
 const DECLINE_PATH = `${DETAIL_PATH}/decline`
 const PROFILE_PATH = '/api/v1/auth/me'
-
-const CONFIRM_AGAIN_LABEL = (
-  uiKitResources['zh-CN'] as unknown as {
-    readonly confirmDialog: { readonly confirmAgainLabel: string }
-  }
-).confirmDialog.confirmAgainLabel
 
 const BREADCRUMB_NAV_LABEL = (
   uiKitResources['zh-CN'] as unknown as {
@@ -82,20 +77,12 @@ function mountPage(respond: RealResponder, ui?: ReactElement) {
   return { rig, ...rendered }
 }
 
-async function confirmTwice(
+async function confirmOnce(
   user: ReturnType<typeof userEvent.setup>,
   confirmLabel: string,
 ): Promise<void> {
   const dialog = await screen.findByRole('dialog')
   await user.click(within(dialog).getByRole('button', { name: confirmLabel }))
-  await act(async () => {
-    await new Promise((resolve) =>
-      setTimeout(resolve, CONFIRM_ARM_LOCKOUT_MS + 300),
-    )
-  })
-  await user.click(
-    within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
-  )
 }
 
 function paths(calls: readonly RealCall[]): readonly string[] {
@@ -435,7 +422,13 @@ describe('OwnerTransferRequestsPage', () => {
     await user.click(
       screen.getByRole('button', { name: zhCN.transferRequests.confirm }),
     )
-    await confirmTwice(user, zhCN.transferRequests.confirm)
+    const dialog = await screen.findByRole('dialog')
+    const confirm = within(dialog).getByRole('button', {
+      name: zhCN.transferRequests.confirm,
+    })
+    expect(confirm).toHaveClass(buttonClasses.colorPrimary)
+    expect(confirm).not.toHaveClass(buttonClasses.colorError)
+    await confirmOnce(user, zhCN.transferRequests.confirm)
 
     await waitFor(() =>
       expect(rig.calls).toContainEqual(
@@ -549,7 +542,7 @@ describe('OwnerTransferRequestsPage', () => {
     await user.click(
       screen.getByRole('button', { name: zhCN.transferRequests.confirm }),
     )
-    await confirmTwice(user, zhCN.transferRequests.confirm)
+    await confirmOnce(user, zhCN.transferRequests.confirm)
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       zhCN.transferRequests.error.expired,
@@ -587,7 +580,7 @@ describe('OwnerTransferRequestsPage', () => {
       name: zhCN.transferRequests.decline,
     })
     await user.click(confirmButton)
-    await confirmTwice(user, zhCN.transferRequests.confirm)
+    await confirmOnce(user, zhCN.transferRequests.confirm)
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     await waitFor(() =>
@@ -721,7 +714,7 @@ describe('OwnerTransferRequestsPage', () => {
     await user.click(
       screen.getByRole('button', { name: zhCN.transferRequests.confirm }),
     )
-    await confirmTwice(user, zhCN.transferRequests.confirm)
+    await confirmOnce(user, zhCN.transferRequests.confirm)
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
     const back = within(
@@ -771,7 +764,7 @@ describe('OwnerTransferRequestsPage', () => {
       name: zhCN.transferRequests.decline,
     })
     await user.click(confirmButton)
-    await confirmTwice(user, zhCN.transferRequests.confirm)
+    await confirmOnce(user, zhCN.transferRequests.confirm)
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     await waitFor(() =>
       expect(confirmButton).toHaveAttribute('aria-busy', 'true'),
@@ -827,7 +820,7 @@ describe('OwnerTransferRequestsPage', () => {
     await user.click(
       screen.getByRole('button', { name: zhCN.transferRequests.confirm }),
     )
-    await confirmTwice(user, zhCN.transferRequests.confirm)
+    await confirmOnce(user, zhCN.transferRequests.confirm)
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       zhCN.transferRequests.error.unknown,
@@ -929,7 +922,7 @@ describe('OwnerTransferRequestsPage', () => {
         name: zhCN.transferRequests.confirmTitle.replace('{{tenant}}', 'G2 工作室'),
       }),
     ).toBeInTheDocument()
-    await confirmTwice(user, zhCN.transferRequests.confirm)
+    await confirmOnce(user, zhCN.transferRequests.confirm)
 
     expect(
       await screen.findByText(
