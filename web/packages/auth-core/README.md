@@ -66,7 +66,7 @@ guards".
 
 | File | Exports |
 |---|---|
-| `session.ts` | `createAuthSession(store?)`, `AuthSession`, `AuthSnapshot`, `FeatureState`, `AuthSessionListener`, `AuthDomain`, `AuthPermissionSets`, `AuthnPrincipal`, `AuthnFlowState`, `AuthnStep`, `AuthnField`, `AuthnFactorOption`, `AuthnMethodList`, `AuthnIdentifier`, `AuthnLink`, `AuthnLoginRegisterBody`, `AuthnLoginRegistration`, `PasswordResetChannel`, `OperationSupersededError`, `isOperationSuperseded` |
+| `session.ts` | `createAuthSession(store?)`, `AuthSession`, `AuthSnapshot`, `FeatureState`, `AuthSessionListener`, `AuthDomain`, `AuthPermissionSets`, `AuthnPrincipal`, `AuthnFlowState`, `AuthnStep`, `AuthnField`, `AuthnFactorOption`, `AuthnOrganization`, `AuthnMethodList`, `AuthnIdentifier`, `AuthnLink`, `AuthnLoginRegisterBody`, `AuthnLoginRegistration`, `PasswordResetChannel`, `OperationSupersededError`, `isOperationSuperseded` |
 | `hooks.ts` | `attachSession(session)`, `useAuthState()`, `usePermission(domain, permission)`, `useFeature(name)`, `useFeatureState()`, `featurePresence(state)`, `TenantProvider`, `useCurrentTenant()` |
 | `query-key.ts` | `tenantQueryKey(tenantId, ...tail)`, `useTenantQueryKey(bareKey)`, `TenantQueryKey`, `evictTenantQueries(queryClient, tenantId)` |
 | `step-up-gate.ts` | `useStepUpGate(onRetry, isShortfall?)`, `StepUpGate` |
@@ -517,12 +517,12 @@ executed by the package suite (`src/usage-example.test.tsx`).
 The authn fragments declare their 2xx response schemas, so orval emits
 the response models. This package re-exports them --
 `AuthnFlowState`, `AuthnStep`, `AuthnField`, `AuthnFactorOption`,
-`AuthnPrincipal`, `AuthnMethodList`, `AuthnLoginRegisterBody`,
-`AuthnLoginRegistration` -- rather than hand-writing a parallel copy,
-and guards every body-carrying 2xx at runtime: the guard
-checks that the body is an object and that it carries the required
-fields, and refuses anything else as a `status: 200`, `code:
-client.protocol` ApiError. The discovery document's
+`AuthnOrganization`, `AuthnPrincipal`, `AuthnMethodList`,
+`AuthnLoginRegisterBody`, `AuthnLoginRegistration` -- rather than
+hand-writing a parallel copy, and guards every body-carrying 2xx at
+runtime: the guard checks that the body is an object and that it
+carries the required fields, and refuses anything else as a
+`status: 200`, `code: client.protocol` ApiError. The discovery document's
 `password_reset.methods` are narrowed to `PasswordResetChannel`
 (`'email' | 'sms'`); a document that omits the whole section is read as
 closed, so a client newer than its server keeps working. The same guard
@@ -535,7 +535,11 @@ the first property access, so an empty 2xx never escapes as a native
 `TypeError`). `AuthnField`, `AuthnFactorOption`, `AuthnPrincipal` and
 `AuthnMethodList` are the generated types outright; the generated step
 is flat, so `AuthnStep` and `AuthnFlowState` narrow it by `kind`/`state`
-into the discriminated view a form renders.
+into the discriminated view a form renders. An `enroll` step may carry
+`organizations`: `AuthnOrganization[]` whose entries each hold a
+non-empty `name` and an optional non-empty `display_name`; the member is
+left out when the step names none, and any other shape is a protocol
+violation.
 
 ## The failure contract
 

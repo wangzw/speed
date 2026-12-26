@@ -68,6 +68,7 @@ export type {
   AuthnLoginRegistration,
   AuthnMethodDescriptor,
   AuthnMethodList,
+  AuthnOrganization,
   AuthnPrincipal,
   AuthnSessionView,
   AuthnSsoProvider,

@@ -771,6 +771,43 @@ describe('start flow', () => {
       harness,
     )
   })
+
+  it('keeps the organizations an enroll step names', async () => {
+    const received = [
+      { name: 'acme', display_name: 'Acme Org' },
+      { name: 'globex' },
+      { name: 'initech', display_name: '' },
+    ]
+    const organizations = [
+      { name: 'acme', display_name: 'Acme Org' },
+      { name: 'globex' },
+      { name: 'initech' },
+    ]
+    const harness = makeHarness({
+      [LOGIN_START]: () =>
+        openFlow({
+          state: 'enroll',
+          next: { kind: 'enroll', kinds: ['totp'], organizations: received },
+        }),
+    })
+    const state = await harness.session.startFlow({ method: 'password' })
+    if (!('seq' in state) || state.next.kind !== 'enroll') {
+      throw new Error('expected an open enroll flow')
+    }
+    expect(state.next.organizations).toEqual(organizations)
+  })
+
+  it('omits the organizations member when an enroll step names none', async () => {
+    const harness = makeHarness({
+      [LOGIN_START]: () =>
+        openFlow({ state: 'enroll', next: { kind: 'enroll', kinds: ['totp'] } }),
+    })
+    const state = await harness.session.startFlow({ method: 'password' })
+    if (!('seq' in state) || state.next.kind !== 'enroll') {
+      throw new Error('expected an open enroll flow')
+    }
+    expect('organizations' in state.next).toBe(false)
+  })
 })
 
 describe('start authenticated flow', () => {
@@ -1739,6 +1776,54 @@ describe('response guards reject a contract-violating 2xx', () => {
     [
       'an enroll kind that is not a string',
       { seq: 1, state: 'enroll', next: { kind: 'enroll', kinds: [7] } },
+    ],
+    [
+      'an enroll organization with a name that is not a string',
+      {
+        seq: 1,
+        state: 'enroll',
+        next: {
+          kind: 'enroll',
+          kinds: ['totp'],
+          organizations: [{ name: 7 }],
+        },
+      },
+    ],
+    [
+      'an enroll organization with an empty name',
+      {
+        seq: 1,
+        state: 'enroll',
+        next: {
+          kind: 'enroll',
+          kinds: ['totp'],
+          organizations: [{ name: '' }],
+        },
+      },
+    ],
+    [
+      'an enroll organization with a non-string display name',
+      {
+        seq: 1,
+        state: 'enroll',
+        next: {
+          kind: 'enroll',
+          kinds: ['totp'],
+          organizations: [{ name: 'acme', display_name: 7 }],
+        },
+      },
+    ],
+    [
+      'enroll organizations that are not an array',
+      {
+        seq: 1,
+        state: 'enroll',
+        next: {
+          kind: 'enroll',
+          kinds: ['totp'],
+          organizations: { name: 'acme' },
+        },
+      },
     ],
     [
       'a redirect step with no url',

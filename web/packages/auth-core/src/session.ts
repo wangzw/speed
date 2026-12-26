@@ -24,6 +24,7 @@ import type {
   AuthnLoginHuman,
   AuthnLoginHumanGate,
   AuthnLoginMethods,
+  AuthnLoginOrganization,
   AuthnLoginPasswordReset,
   AuthnLoginRegisterBody,
   AuthnLoginRegistration,
@@ -75,6 +76,9 @@ export type AuthnField = AuthnLoginField
 
 /** One second-factor option a factor step offers. */
 export type AuthnFactorOption = AuthnLoginFactor
+
+/** One organization whose multi-factor requirement applies to an enrollment step. */
+export type AuthnOrganization = AuthnLoginOrganization
 
 /**
  * The next step of an open flow: the generated flat step narrowed by `kind`
@@ -470,6 +474,32 @@ function parseFactor(value: unknown): AuthnFactorOption {
   return factor
 }
 
+function parseOrganization(value: unknown): AuthnOrganization {
+  const rec = asObject(value, 'organization is not an object')
+  const organization: AuthnOrganization = {
+    name: requireString(rec.name, 'organization carries no name'),
+  }
+  if (rec.display_name !== undefined) {
+    if (typeof rec.display_name !== 'string') {
+      throw protocolViolation('organization display name is not a string')
+    }
+    if (rec.display_name !== '') {
+      organization.display_name = rec.display_name
+    }
+  }
+  return organization
+}
+
+function parseOrganizations(value: unknown): AuthnOrganization[] | undefined {
+  if (value === undefined) {
+    return undefined
+  }
+  if (!Array.isArray(value)) {
+    throw protocolViolation('enroll organizations is not an array')
+  }
+  return value.map((entry) => parseOrganization(entry))
+}
+
 function parseStep(body: unknown): AuthnStep {
   const rec = asObject(body, 'flow step carries no object')
   const kind = requireString(rec.kind, 'flow step carries no kind')
@@ -517,15 +547,17 @@ function parseStep(body: unknown): AuthnStep {
           ? rec.factors.map((entry) => parseFactor(entry))
           : [],
       }
-    case 'enroll':
-      return {
-        kind: 'enroll',
-        kinds: Array.isArray(rec.kinds)
-          ? rec.kinds.map((entry) =>
-              requireString(entry, 'enroll kind is not a string'),
-            )
-          : [],
-      }
+    case 'enroll': {
+      const kinds = Array.isArray(rec.kinds)
+        ? rec.kinds.map((entry) =>
+            requireString(entry, 'enroll kind is not a string'),
+          )
+        : []
+      const organizations = parseOrganizations(rec.organizations)
+      return organizations === undefined
+        ? { kind: 'enroll', kinds }
+        : { kind: 'enroll', kinds, organizations }
+    }
     case 'complete':
       return { kind: 'complete' }
     case 'webauthn':
