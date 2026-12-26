@@ -711,9 +711,9 @@
 
 ### REQ-platform-admin-029
 
-系统必须让运营者按起始时间、结束时间、动作、结果与操作者筛选审计记录，筛选在提交时应用。
+系统必须让运营者按起始时间、结束时间、动作、结果与操作者筛选审计记录，筛选在提交时应用；动作与结果可按界面语言的名称从已知取值里选，选中一项同时匹配它早先的拼写，已知取值之外的值仍可直接输入。
 
-- **验收**：填入筛选后提交，列表只含匹配记录；未提交前继续键入不触发请求。
+- **验收**：填入筛选后提交，列表只含匹配记录；未提交前继续键入不触发请求；动作筛选列出已知动作的可读名称；选中结果“成功”后，结果记为 `success` 与 `ok` 的记录都在列表里；输入一个已知取值之外的动作名并提交，列表按该原值筛选。
 - **状态**：已实现
 - **端到端测试**：`starters/demo/web/e2e/specs/journey-impersonation-for-support.spec.ts` `impersonation-for-support: the operator acts as a member and the record and audit trail survive the end`
 
@@ -740,6 +740,14 @@
 - **验收**：收窄列表容器后，时间与动作仍可读到。
 - **状态**：已实现
 - **端到端测试**：未实现
+
+### REQ-platform-admin-124
+
+审计列表、仪表盘的最近活动与审计详情必须以界面语言的可读名称显示动作与结果，并保留记录原值；同一动作或结果早先的拼写显示为同一项，失败按结果的类别标出。
+
+- **验收**：一条 `settings.set` 记录的动作显示为“修改设置”并附 `settings.set`；结果记为 `ok` 的旧记录与记为 `success` 的新记录都显示为“成功”；切换界面语言后名称随之改变；没有可读名称的动作显示原值。
+- **状态**：已实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-operator-configuration.spec.ts` `operator-configuration: a switch is closed and reopened, and the audit trail carries both writes`（只覆盖 `settings.set` 的名称与通用结果；旧拼写与语言切换由单元测试覆盖）
 
 ### REQ-platform-admin-090
 

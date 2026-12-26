@@ -13,7 +13,8 @@ import {
   openAccountMenu,
   switchOrganization,
 } from '../helpers/account-menu'
-import { copy, paginationLabel } from '../helpers/i18n'
+import { autocompleteRoot } from '../helpers/autocomplete'
+import { copy, copyKey, paginationLabel } from '../helpers/i18n'
 import { expectNoAccountIds } from '../helpers/organization-admin'
 
 // The settings and audit tables render their low-priority columns only at desktop widths; keep the viewport wide enough for the columns this spec reads.
@@ -41,8 +42,11 @@ const OTHER_NAMESPACE = 'ratelimit'
 const OTHER_SETTING_KEY = 'ratelimit.limit'
 
 const SETTINGS_SET = 'settings.set'
+const SETTINGS_SET_TITLE = copyKey('settingsAdmin', 'settings.set.title')
 const SUCCESS = 'success'
 const FAILED = 'failed'
+const SUCCESS_TITLE = copyKey('auditAdmin', 'audit.admin.outcome.success')
+const FAILED_TITLE = copyKey('auditAdmin', 'audit.admin.outcome.failed')
 
 const FIRST_PHASE_SAVES = 3
 
@@ -243,15 +247,21 @@ async function auditColumnIndexes(
   return { time, actor }
 }
 
-async function rowRecordId(row: Locator): Promise<string> {
-  const link = row.getByRole('link', { name: SETTINGS_SET, exact: true })
-  if ((await link.count()) === 0) {
-    throw new Error('an audit row carries no settings.set detail link')
+async function rowLinkHref(row: Locator): Promise<string> {
+  const links = row.getByRole('link')
+  const count = await links.count()
+  if (count !== 1) {
+    throw new Error(`an audit row carries ${count} detail links instead of one`)
   }
-  const href = await link.getAttribute('href')
+  const href = await links.getAttribute('href')
   if (href === null || href === '') {
     throw new Error('an audit row detail link carries no href')
   }
+  return href
+}
+
+async function rowRecordId(row: Locator): Promise<string> {
+  const href = await rowLinkHref(row)
   const { pathname } = new URL(href, 'http://detail.invalid')
   return decodeURIComponent(pathname.slice(pathname.lastIndexOf('/') + 1))
 }
@@ -332,11 +342,11 @@ async function collectListedRecords(
       ).toBeVisible()
       // The narrow-container copy of a failure tag stays in the DOM, hidden, at this width; count only what the operator sees.
       const failed = await row
-        .getByText(FAILED, { exact: true })
+        .getByText(FAILED_TITLE, { exact: true })
         .filter({ visible: true })
         .count()
       const success = await row
-        .getByText(SUCCESS, { exact: true })
+        .getByText(SUCCESS_TITLE, { exact: true })
         .filter({ visible: true })
         .count()
       expect(failed + success).toBe(1)
@@ -370,10 +380,7 @@ async function collectListedRecords(
       break
     }
 
-    const firstHref = await rows
-      .first()
-      .getByRole('link', { name: SETTINGS_SET, exact: true })
-      .getAttribute('href')
+    const firstHref = await rowLinkHref(rows.first())
     await next.click()
     await expect
       .poll(
@@ -382,14 +389,11 @@ async function collectListedRecords(
           if ((await firstRow.count()) === 0) {
             return null
           }
-          const link = firstRow.getByRole('link', {
-            name: SETTINGS_SET,
-            exact: true,
-          })
-          if ((await link.count()) === 0) {
+          const links = firstRow.getByRole('link')
+          if ((await links.count()) !== 1) {
             return null
           }
-          return link.getAttribute('href')
+          return links.getAttribute('href')
         },
         { message: 'the next audit page did not arrive' },
       )
@@ -775,7 +779,16 @@ test('audit-export: the file carries the whole filtered set, and a narrowed filt
     await untilFilter(page).fill(
       minuteValue(new Date(Date.now() + day + MINUTE_MS)),
     )
-    await actionFilter(page).fill(SETTINGS_SET)
+    await actionFilter(page).click()
+    await page
+      .getByRole('option', {
+        name: `${SETTINGS_SET_TITLE} ${SETTINGS_SET}`,
+        exact: true,
+      })
+      .click()
+    await expect(
+      autocompleteRoot(actionFilter(page)).locator('.MuiChip-root'),
+    ).toContainText(SETTINGS_SET_TITLE)
     await applyButton(page).click()
     await expect(
       page.getByRole('heading', {
@@ -784,12 +797,23 @@ test('audit-export: the file carries the whole filtered set, and a narrowed filt
         exact: true,
       }),
     ).toBeVisible()
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get('action'))
+      .toBe(SETTINGS_SET)
+    await expect(
+      autocompleteRoot(actionFilter(page)).locator('.MuiChip-root'),
+    ).toContainText(SETTINGS_SET_TITLE)
 
     await sinceFilter(page).fill(since)
     await untilFilter(page).fill(until)
     await applyButton(page).click()
     await expect(auditRows(page)).toHaveCount(pageSize)
 
+    const firstRow = auditRows(page).first()
+    await expect(
+      firstRow.getByRole('link', { name: SETTINGS_SET_TITLE, exact: true }),
+    ).toBeVisible()
+    await expect(firstRow.getByText(SETTINGS_SET, { exact: true })).toBeVisible()
     await expect(nextPageButton(page)).toBeEnabled()
     firstListed = await collectListedRecords(page, pageSize, rawActors)
     expect(firstListed.length).toBeGreaterThan(pageSize)

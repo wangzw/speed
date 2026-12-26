@@ -10,7 +10,7 @@ import {
   openAccountMenu,
   switchOrganization,
 } from '../helpers/account-menu'
-import { copy } from '../helpers/i18n'
+import { copy, copyKey } from '../helpers/i18n'
 
 // The settings table renders its type column only from `lg`; keep the viewport wide enough for the key, type and current value this spec reads.
 test.use({ viewport: { width: 1920, height: 1080 } })
@@ -30,6 +30,10 @@ async function enterSystemOrganization(page: Page): Promise<void> {
 const SETTING_KEY = 'authn.account.password-signup'
 const SETTING_NAMESPACE = 'authn.account'
 const SETTING_TYPE_KEY = 'settings.type.text'
+
+const SETTINGS_SET = 'settings.set'
+const SETTINGS_SET_TITLE = copyKey('settingsAdmin', 'settings.set.title')
+const SUCCESS_TITLE = copyKey('auditAdmin', 'audit.admin.outcome.success')
 
 const OPEN = 'open'
 const CLOSED = 'closed'
@@ -440,10 +444,21 @@ test('operator-configuration: a switch is closed and reopened, and the audit tra
 
       await page
         .getByLabel(copy('adminUi', 'audit.filters.action'), { exact: true })
-        .fill('settings.set')
+        .click()
+      await page
+        .getByRole('option', {
+          name: `${SETTINGS_SET_TITLE} ${SETTINGS_SET}`,
+          exact: true,
+        })
+        .click()
       const otherAction = table
         .locator('tbody tr')
-        .filter({ hasNot: page.getByRole('link', { name: 'settings.set' }) })
+        .filter({
+          hasNot: page.getByRole('link', {
+            name: SETTINGS_SET_TITLE,
+            exact: true,
+          }),
+        })
       await expect(otherAction.first()).toBeVisible()
 
       const day = 24 * 60 * 60 * 1000
@@ -485,7 +500,7 @@ test('operator-configuration: a switch is closed and reopened, and the audit tra
       for (const index of [0, 1]) {
         const row = rows.nth(index)
         await expect(
-          row.getByRole('link', { name: 'settings.set', exact: true }),
+          row.getByRole('link', { name: SETTINGS_SET_TITLE, exact: true }),
         ).toBeVisible()
         await expect(row.getByText(SETTING_KEY, { exact: true })).toBeVisible()
         await expect(
@@ -493,21 +508,23 @@ test('operator-configuration: a switch is closed and reopened, and the audit tra
             exact: true,
           }),
         ).toBeVisible()
-        await expect(row.getByText('success', { exact: true })).toBeVisible()
+        await expect(
+          row.getByText(SUCCESS_TITLE, { exact: true }),
+        ).toBeVisible()
       }
     })
 
     await test.step('step 7: one record opens in full and returns to the query', async () => {
       const table = page.getByRole('table')
       await table
-        .getByRole('link', { name: 'settings.set', exact: true })
+        .getByRole('link', { name: SETTINGS_SET_TITLE, exact: true })
         .first()
         .click()
 
       await expect(
         page.getByRole('heading', {
           level: 1,
-          name: `settings.set ${SETTING_KEY}`,
+          name: `${SETTINGS_SET_TITLE} ${SETTING_KEY}`,
           exact: true,
         }),
       ).toBeVisible()
@@ -541,15 +558,18 @@ test('operator-configuration: a switch is closed and reopened, and the audit tra
         await expect(term(summary, copy('adminUi', field))).toBeVisible()
       }
 
-      await expect(
-        fieldValue(page, copy('adminUi', 'auditDetail.field.action')),
-      ).toHaveText('settings.set')
+      const actionValue = fieldValue(
+        page,
+        copy('adminUi', 'auditDetail.field.action'),
+      )
+      await expect(actionValue).toContainText(SETTINGS_SET_TITLE)
+      await expect(actionValue).toContainText(SETTINGS_SET)
       await expect(
         fieldValue(page, copy('adminUi', 'auditDetail.field.object')),
       ).toHaveText(SETTING_KEY)
       await expect(
         fieldValue(page, copy('adminUi', 'auditDetail.field.outcome')),
-      ).toHaveText('success')
+      ).toContainText(SUCCESS_TITLE)
       await expect(
         fieldValue(page, copy('adminUi', 'auditDetail.field.actor')),
       ).toHaveText(`${OPERATOR.displayName} (${OPERATOR.username})`)

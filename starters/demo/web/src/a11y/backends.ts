@@ -2,6 +2,7 @@ import type { RequestFn } from '@speed/api-client'
 import type {
   AuditAdminRecord,
   AuditAdminRecordPage,
+  AuditAdminVocabulary,
   AuthnAdminAccount,
   AuthnAdminAccountList,
   AuthnAdminAccountEnvelope,
@@ -475,6 +476,15 @@ export const EXACT: Readonly<Record<string, RouteAnswer>> = {
   '/api/v1/system/audit/records': answer(
     { entries: [AUDIT_RECORD], next: '' } satisfies AuditAdminRecordPage,
     { entries: [], next: '' } satisfies AuditAdminRecordPage,
+  ),
+  '/api/v1/system/audit/vocabulary': answer(
+    {
+      actions: [{ name: 'login.create', title: 'Sign in', aliases: [] }],
+      outcomes: [
+        { name: 'success', title: 'Succeeded', kind: 'success', aliases: [] },
+      ],
+    } satisfies AuditAdminVocabulary,
+    { actions: [], outcomes: [] } satisfies AuditAdminVocabulary,
   ),
   '/api/v1/system/permissions': answer(
     { permissions: [{ permission: 'example.read', description: '', group: '', dangerous: false, grantable: true }] } satisfies {

@@ -674,6 +674,10 @@
       "description": "内容没有加载出来，请稍后重试。"
     },
     "retry": "重试",
+    "vocabulary": {
+      "unavailable": "动作与结果的名称没有读出来，列表按记录里的原值显示，筛选只能输入原值。",
+      "retry": "重新读取"
+    },
     "export": {
       "label": "导出",
       "note": "导出包含匹配当前筛选条件的全部记录，不限于当前页。",
@@ -696,10 +700,14 @@
       "outcome": "结果筛选",
       "actor": "操作者筛选",
       "valuePlaceholder": "以逗号或空格分隔",
+      "termPlaceholder": "从列表里选，或输入记录里的原值",
       "timeUnavailable": "这个时间在当前时区不存在，请换一个时间。",
       "timeOutOfRange": "这个时间超出可接受范围，请检查日期和时间。",
       "apply": "应用",
-      "reset": "重置"
+      "reset": "重置",
+      "clear": "清除",
+      "open": "展开列表",
+      "close": "收起列表"
     }
   },
   "accountSelector": {

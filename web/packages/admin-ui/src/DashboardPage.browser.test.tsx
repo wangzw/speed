@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { screen } from '@testing-library/react'
 import { page } from 'vitest/browser'
+import type { AuditAdminVocabulary } from '@speed/api-sdk'
 import { DashboardPage } from './DashboardPage.js'
 import { AdminFeatureProvider } from './internal/features.js'
 import { renderWithProviders } from '../test-utils/render.js'
@@ -52,6 +53,26 @@ const RECORDS: readonly AdminAuditRecord[] = [
   }),
 ]
 
+const VOCABULARY: AuditAdminVocabulary = {
+  actions: [
+    {
+      name: 'authn.account.identity.add',
+      title: 'Add an account sign-in identifier',
+      aliases: [],
+    },
+    {
+      name: 'tenant.membership.remove',
+      title: 'Remove an organization member',
+      aliases: [],
+    },
+  ],
+  outcomes: [
+    { name: 'denied', title: '', kind: 'failure', aliases: [] },
+    { name: 'failed', title: '', kind: 'failure', aliases: ['failure'] },
+    { name: 'success', title: '', kind: 'success', aliases: ['ok'] },
+  ],
+}
+
 describe('DashboardPage horizontal overflow in Chromium', () => {
   for (const width of FLOOR_WIDTHS) {
     it(`keeps the recent-activity table inside a ${width}px viewport`, async () => {
@@ -62,6 +83,7 @@ describe('DashboardPage horizontal overflow in Chromium', () => {
           listTenants: () => Promise.resolve(TENANTS),
           listRecords: () =>
             Promise.resolve({ entries: [...RECORDS], next: '' }),
+          getVocabulary: () => Promise.resolve(VOCABULARY),
           getAccount: () =>
             Promise.resolve(accountFixture({ display_name: 'Ada Lovelace' })),
         }),
@@ -109,6 +131,7 @@ describe('DashboardPage overview at 768px in Chromium', () => {
         listTenants: () => Promise.resolve(TENANTS),
         listRecords: () =>
           Promise.resolve({ entries: [...RECORDS], next: '' }),
+        getVocabulary: () => Promise.resolve(VOCABULARY),
         getAccount: () =>
           Promise.resolve(accountFixture({ display_name: 'Ada Lovelace' })),
       }),
@@ -187,5 +210,13 @@ describe('DashboardPage overview at 768px in Chromium', () => {
     expect(visibleTags[0]!.closest('td')).not.toBe(
       screen.getByText('tenant.membership.remove').closest('td'),
     )
+    expect(screen.getByText('Remove an organization member')).toBeVisible()
+    expect(screen.getByText('tenant.membership.remove')).toBeVisible()
+    expect(
+      screen.getByTitle(
+        'Remove an organization member tenant.membership.remove',
+      ),
+    ).toBeInTheDocument()
+    await expectNoHorizontalOverflow()
   })
 })

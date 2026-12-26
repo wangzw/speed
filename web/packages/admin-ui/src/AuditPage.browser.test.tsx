@@ -8,6 +8,7 @@ import {
 import userEvent from '@testing-library/user-event'
 import { page } from 'vitest/browser'
 import { enUS as muiEnUS } from '@mui/material/locale'
+import type { AuditAdminVocabulary } from '@speed/api-sdk'
 import { AuditPage } from './AuditPage.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import {
@@ -16,7 +17,9 @@ import {
   makeAdminBackend,
   recordFixture,
 } from '../test-utils/operations.js'
+import type { AdminBackend } from '../test-utils/operations.js'
 import { expectNoHorizontalOverflow } from '../test-utils/browser-overflow.js'
+import { chipsIn } from '../test-utils/audit.js'
 import { adminUiResources } from './resources.js'
 import type { AdminAuditRecord } from './operations.js'
 import enUS from './locales/en-US.json' with { type: 'json' }
@@ -73,7 +76,10 @@ describe('AuditPage horizontal overflow in Chromium', () => {
   }
 })
 
-async function renderAuditAt(width: number) {
+async function renderAuditAt(
+  width: number,
+  overrides: Partial<AdminBackend> = {},
+) {
   await page.viewport(width, 900)
   const operations = createAdminOperations(
     makeAdminBackend({
@@ -81,6 +87,7 @@ async function renderAuditAt(width: number) {
         Promise.resolve({ entries: [...RECORDS], next: '' }),
       getAccount: () =>
         Promise.resolve(accountFixture({ display_name: 'Ada Lovelace' })),
+      ...overrides,
     }),
   )
   renderWithProviders(<AuditPage />, { operations, language: 'en-US' })
@@ -187,7 +194,12 @@ describe('AuditPage filter bar layout in Chromium', () => {
       enUS.audit.filters.outcome,
       enUS.audit.filters.actor,
     ].map((label) =>
-      Math.round(screen.getByLabelText(label).getBoundingClientRect().left),
+      Math.round(
+        screen
+          .getByLabelText(label)
+          .closest('.MuiFormControl-root')!
+          .getBoundingClientRect().left,
+      ),
     )
     expect(new Set(lefts).size).toBe(1)
     await expectNoHorizontalOverflow()
@@ -352,5 +364,141 @@ describe('AuditPage focus in Chromium', () => {
     await nextFrame()
     expect(next).toHaveFocus()
     expect(prev).not.toHaveAttribute('aria-disabled', 'true')
+  })
+})
+
+const LONG_ACTION = 'db.update.with.a.very.long.recorded.action.name'
+const LONG_TITLE = 'Update database'
+const VOCABULARY: AuditAdminVocabulary = {
+  actions: [
+    { name: LONG_ACTION, title: LONG_TITLE, aliases: ['update.long'] },
+    { name: 'settings.set', title: 'Change settings', aliases: [] },
+    { name: 'authn.login', title: '', aliases: [] },
+  ],
+  outcomes: [
+    { name: 'denied', title: '', kind: 'failure', aliases: [] },
+    { name: 'failed', title: '', kind: 'failure', aliases: ['failure'] },
+    { name: 'success', title: '', kind: 'success', aliases: ['ok'] },
+  ],
+}
+
+const LONG_RECORD = recordFixture({
+  id: 'long-action-record',
+  action: LONG_ACTION,
+  object: 'account/account-identifier-with-a-long-value-0001',
+})
+
+describe('AuditPage vocabulary layout in Chromium', () => {
+  for (const width of [390, 1184] as const) {
+    it(`keeps the readable action title whole and truncates the recorded value first at ${width}px`, async () => {
+      await renderAuditAt(width, {
+        listRecords: () =>
+          Promise.resolve({ entries: [LONG_RECORD], next: '' }),
+        getVocabulary: () => Promise.resolve(VOCABULARY),
+      })
+      await screen.findByText(LONG_TITLE)
+      const raw = screen.getByText(LONG_ACTION)
+      const line = raw.parentElement as HTMLElement
+      const titleNode = Array.from(line.childNodes).find(
+        (node) =>
+          node.nodeType === Node.TEXT_NODE &&
+          (node.textContent ?? '').includes(LONG_TITLE),
+      )
+      expect(titleNode).toBeDefined()
+      const range = document.createRange()
+      if (titleNode !== undefined) {
+        range.selectNodeContents(titleNode)
+      }
+      const titleRect = range.getBoundingClientRect()
+      const lineRect = line.getBoundingClientRect()
+      expect(titleRect.width).toBeGreaterThan(0)
+      expect(titleRect.right).toBeLessThanOrEqual(lineRect.right + 1)
+      expect(line.scrollWidth).toBeGreaterThan(line.clientWidth)
+      expect(raw).toBeVisible()
+      await expectNoHorizontalOverflow()
+    })
+  }
+
+  it('keeps the filter bar in one column at 390px and wraps three selected chips inside it', async () => {
+    await renderAuditAt(390, {
+      getVocabulary: () => Promise.resolve(VOCABULARY),
+    })
+    const user = userEvent.setup()
+    const actionLabel = enUS.audit.filters.action
+    const input = screen.getByLabelText(actionLabel)
+    for (const name of [
+      `${LONG_TITLE} ${LONG_ACTION}`,
+      'Change settings settings.set',
+      'authn.login',
+    ]) {
+      await user.click(input)
+      await user.click(await screen.findByRole('option', { name }))
+    }
+    expect(chipsIn(actionLabel)).toEqual([
+      LONG_TITLE,
+      'Change settings',
+      'authn.login',
+    ])
+    const lefts = [
+      enUS.audit.filters.since,
+      enUS.audit.filters.until,
+      enUS.audit.filters.action,
+      enUS.audit.filters.outcome,
+      enUS.audit.filters.actor,
+    ].map((label) =>
+      Math.round(
+        screen
+          .getByLabelText(label)
+          .closest('.MuiFormControl-root')!
+          .getBoundingClientRect().left,
+      ),
+    )
+    expect(new Set(lefts).size).toBe(1)
+    const group = screen
+      .getByRole('group', { name: enUS.audit.filters.label })
+      .getBoundingClientRect()
+    for (const chip of Array.from(
+      document.querySelectorAll<HTMLElement>('.MuiChip-root'),
+    )) {
+      expect(chip.getBoundingClientRect().right).toBeLessThanOrEqual(
+        group.right + 1,
+      )
+    }
+    await expectNoHorizontalOverflow()
+  })
+
+  it('reaches the open dropdown options with the keyboard', async () => {
+    await renderAuditAt(390, {
+      getVocabulary: () => Promise.resolve(VOCABULARY),
+    })
+    const user = userEvent.setup()
+    const input = screen.getByLabelText(enUS.audit.filters.action)
+    await user.click(input)
+    await user.keyboard('{ArrowDown}')
+    expect(await screen.findAllByRole('option')).toHaveLength(3)
+    await user.keyboard('{Enter}')
+    expect(chipsIn(enUS.audit.filters.action)).toEqual([LONG_TITLE])
+    await expectNoHorizontalOverflow()
+  })
+
+  it('aligns each dropdown option title and name to the option leading edge', async () => {
+    await renderAuditAt(1184, {
+      getVocabulary: () => Promise.resolve(VOCABULARY),
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByLabelText(enUS.audit.filters.action))
+    const options = await screen.findAllByRole('option')
+    expect(options).toHaveLength(3)
+    for (const option of options) {
+      const style = getComputedStyle(option)
+      expect(style.alignItems).toMatch(/^(?:flex|flow)-start$/)
+      const optionLeft = option.getBoundingClientRect().left
+      const contentLeft = optionLeft + Number.parseFloat(style.paddingLeft)
+      const spans = Array.from(option.querySelectorAll('span'))
+      expect(spans.length).toBeGreaterThan(0)
+      for (const span of spans) {
+        expect(span.getBoundingClientRect().left).toBeCloseTo(contentLeft, 1)
+      }
+    }
   })
 })

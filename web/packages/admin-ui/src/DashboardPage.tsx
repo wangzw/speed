@@ -14,6 +14,7 @@ import {
 import type { PageRefresh } from '@speed/ui-kit'
 import { AdminAsyncSection } from './internal/async-section.js'
 import { auditRecordColumns } from './internal/audit-record-columns.js'
+import { useAuditVocabulary } from './internal/audit-vocabulary.js'
 import { RefreshButton } from '@speed/ui-kit'
 import { RefreshStatus } from './internal/refresh-status.js'
 import { useAdminUiTranslation } from './internal/translation.js'
@@ -285,6 +286,7 @@ function DashboardWithAudit({
   const formatTime = useFormatInstant()
   const tenants = operations.useTenants()
   const records = operations.useAuditRecords({ limit: RECENT_LIMIT })
+  const auditVocabulary = useAuditVocabulary()
 
   const healthWindow = useHealthWindow()
   const healthActivity = operations.useAuditRecords(
@@ -324,10 +326,13 @@ function DashboardWithAudit({
       auditDetailBase === undefined
         ? undefined
         : (record) => `${auditDetailBase}/${encodeURIComponent(record.id)}`,
+    vocabulary: auditVocabulary.lookup,
   })
 
   const recordsRows = records.data?.entries
-  const recordsPending = records.isPending && recordsRows === undefined
+  const recordsPending =
+    (records.isPending && recordsRows === undefined) ||
+    auditVocabulary.status === 'pending'
 
   const activityEntries = healthActivity.data?.entries
   const loginEntries = healthLogins.data?.entries

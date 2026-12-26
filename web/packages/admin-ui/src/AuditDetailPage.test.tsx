@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { screen, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AuditDetailPage } from './AuditDetailPage.js'
 import { renderWithProviders } from '../test-utils/render.js'
@@ -10,7 +10,9 @@ import {
   makeAdminBackend,
   recordFixture,
 } from '../test-utils/operations.js'
+import type { AdminAuditRecord } from './operations.js'
 import { expectNoAxeViolations } from '../test-utils/axe.js'
+import { SPEED_MONO, VOCABULARY } from '../test-utils/audit.js'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
 
 beforeEach(() => {
@@ -599,4 +601,157 @@ describe('AuditDetailPage audit actor marker', () => {
       rendered.unmount()
     }
   })
+})
+
+describe('AuditDetailPage vocabulary', () => {
+  function renderWithVocabulary(
+    overrides: Parameters<typeof recordFixture>[0],
+  ) {
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getVocabulary: () => Promise.resolve(VOCABULARY),
+        getRecord: () => Promise.resolve(recordFixture(overrides)),
+      }),
+    )
+    return renderWithProviders(<AuditDetailPage id="rec-1" />, { operations })
+  }
+
+  it('writes the readable action title followed by the object in the heading', async () => {
+    renderWithVocabulary({ action: 'settings.set', object: 'ratelimit.limit' })
+    const heading = await screen.findByRole('heading', {
+      level: 1,
+      name: '修改设置 ratelimit.limit',
+    })
+    expect(heading).not.toHaveTextContent('settings.set')
+  })
+
+  it.each(['authn.login', 'http.get'])(
+    'writes the recorded action followed by the object when %s has no title',
+    async (action) => {
+      renderWithVocabulary({ action, object: 'acme' })
+      expect(
+        await screen.findByRole('heading', {
+          level: 1,
+          name: `${action} acme`,
+        }),
+      ).toBeInTheDocument()
+    },
+  )
+
+  it('shows the readable title and recorded value in the main action row and outcome label and value in the side row', async () => {
+    renderWithVocabulary({
+      action: 'settings.set',
+      object: 'ratelimit.limit',
+      outcome: 'ok',
+    })
+    await screen.findByRole('heading', {
+      level: 1,
+      name: '修改设置 ratelimit.limit',
+    })
+    const record = screen.getByRole('region', { name: zhCN.auditDetail.summary })
+    const actionRow = within(record).getByText(
+      zhCN.auditDetail.field.action,
+    ).parentElement as HTMLElement
+    expect(actionRow).toHaveTextContent('修改设置 settings.set')
+    const rawAction = within(actionRow).getByText('settings.set')
+    expect(rawAction).toBeVisible()
+    expect(getComputedStyle(rawAction).fontFamily.replace(/['"]/g, '')).toBe(
+      SPEED_MONO,
+    )
+
+    const side = screen.getByRole('complementary')
+    const outcomeRow = within(side).getByText(zhCN.auditDetail.field.outcome)
+      .parentElement as HTMLElement
+    expect(outcomeRow).toHaveTextContent('成功 ok')
+    const tag = within(outcomeRow).getByText('成功').closest('.MuiChip-root')
+    expect(tag?.className).toContain('MuiChip-colorSuccess')
+    expect(within(outcomeRow).getByTitle('ok')).toHaveTextContent('成功')
+  })
+
+  it('shows the generic title and skeletons while the vocabulary read has no answer', async () => {
+    let releaseRecord: ((record: AdminAuditRecord) => void) | undefined
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getVocabulary: () => new Promise(() => undefined),
+        getRecord: () =>
+          new Promise((resolve) => {
+            releaseRecord = resolve
+          }),
+      }),
+    )
+    renderWithProviders(
+      <AuditDetailPage id="rec-1" parentHref="/admin/audit" />,
+      { operations },
+    )
+    await waitFor(() => expect(releaseRecord).toBeDefined())
+    await act(async () => {
+      releaseRecord!(
+        recordFixture({ action: 'settings.set', object: 'ratelimit.limit' }),
+      )
+      await Promise.resolve()
+    })
+    expect(
+      screen.getByRole('heading', { level: 1, name: zhCN.auditDetail.title }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('status', { name: zhCN.auditDetail.loading }),
+    ).toBeInTheDocument()
+    const side = screen.getByRole('complementary')
+    expect(side.querySelectorAll('.MuiSkeleton-root')).toHaveLength(3)
+    expect(screen.queryByText('settings.set')).toBeNull()
+  })
+
+  it.each([
+    ['failed', 'MuiChip-colorError'],
+    ['ok', 'MuiChip-colorDefault'],
+  ] as const)(
+    'falls back to recorded values when the vocabulary read fails for outcome %s',
+    async (outcome, chipClass) => {
+      const operations = createAdminOperations(
+        makeAdminBackend({
+          getVocabulary: () => Promise.reject(new Error('boom')),
+          getRecord: () =>
+            Promise.resolve(
+              recordFixture({
+                action: 'settings.set',
+                object: 'ratelimit.limit',
+                outcome,
+              }),
+            ),
+        }),
+      )
+      renderWithProviders(<AuditDetailPage id="rec-1" />, { operations })
+      await waitFor(() => {
+        expect(
+          screen.queryByRole('status', { name: zhCN.auditDetail.loading }),
+        ).toBeNull()
+      })
+      expect(
+        screen.getByRole('heading', {
+          level: 1,
+          name: 'settings.set ratelimit.limit',
+        }),
+      ).toBeInTheDocument()
+      const record = screen.getByRole('region', {
+        name: zhCN.auditDetail.summary,
+      })
+      const actionRow = within(record).getByText(
+        zhCN.auditDetail.field.action,
+      ).parentElement as HTMLElement
+      expect(actionRow).toHaveTextContent('settings.set')
+      expect(actionRow).not.toHaveTextContent('修改设置')
+
+      const side = screen.getByRole('complementary')
+      const outcomeRow = within(side).getByText(zhCN.auditDetail.field.outcome)
+        .parentElement as HTMLElement
+      expect(outcomeRow).toHaveTextContent(outcome)
+      const tag = within(outcomeRow).getByText(outcome).closest('.MuiChip-root')
+      expect(tag?.className).toContain(chipClass)
+      expect(within(outcomeRow).queryByTitle(outcome)).toBeNull()
+      expect(screen.queryByText(zhCN.auditDetail.error.title)).toBeNull()
+      expect(
+        screen.queryByRole('button', { name: zhCN.auditDetail.retry }),
+      ).toBeNull()
+    },
+  )
 })

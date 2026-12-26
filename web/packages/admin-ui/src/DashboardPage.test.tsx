@@ -5,6 +5,7 @@ import { focusManager } from '@tanstack/react-query'
 import type { FeatureName } from '@speed/api-sdk/features'
 import { DashboardPage } from './DashboardPage.js'
 import type { DashboardPageProps } from './DashboardPage.js'
+import type { AdminAuditPage } from './operations.js'
 import { AdminFeatureProvider } from './internal/features.js'
 import { formatInstant } from '@speed/i18n'
 import { TEST_TIME_ZONE } from '@speed/test-utils/render'
@@ -23,6 +24,7 @@ import {
   tenantFixture,
 } from '../test-utils/operations.js'
 import { expectNoAxeViolations } from '../test-utils/axe.js'
+import { SPEED_MONO, VOCABULARY } from '../test-utils/audit.js'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
 
 const COPY = zhCN.common as {
@@ -99,6 +101,165 @@ describe('DashboardPage', () => {
     const recent = await screen.findByRole('heading', { level: 2, name: zhCN.dashboard.recent.title })
     expect(recent).toBeInTheDocument()
     expect(await screen.findByText('tenant.read')).toBeInTheDocument()
+  })
+
+  it('renders a recent action by its readable title beside the recorded value', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getVocabulary: () => Promise.resolve(VOCABULARY),
+        listRecords: () =>
+          Promise.resolve({
+            entries: [recordFixture({ id: 'rec-9', action: 'settings.set' })],
+            next: '',
+          }),
+      }),
+    )
+    renderDashboard({ operations }, { rootHref: '/admin' })
+    const link = await screen.findByRole('link', { name: '修改设置' })
+    expect(link).toHaveAttribute('href', '/admin/audit/rec-9')
+    const raw = screen.getByText('settings.set')
+    expect(raw).toBeVisible()
+    expect(raw.closest('td')).toBe(link.closest('td'))
+    expect(screen.getByTitle('修改设置 settings.set')).toBeInTheDocument()
+    expect(getComputedStyle(raw).fontFamily.replace(/['"]/g, '')).toBe(
+      SPEED_MONO,
+    )
+  })
+
+  it('renders an older spelling under its term title with its own recorded value', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getVocabulary: () => Promise.resolve(VOCABULARY),
+        listRecords: () =>
+          Promise.resolve({
+            entries: [recordFixture({ id: 'rec-9', action: 'update' })],
+            next: '',
+          }),
+      }),
+    )
+    renderDashboard({ operations })
+    expect(await screen.findByText('写入数据库：更新')).toBeInTheDocument()
+    expect(screen.getByText('update')).toBeVisible()
+    expect(screen.getByTitle('写入数据库：更新 update')).toBeInTheDocument()
+  })
+
+  it('renders only the recorded action when no title exists or the action is outside the vocabulary', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getVocabulary: () => Promise.resolve(VOCABULARY),
+        listRecords: () =>
+          Promise.resolve({
+            entries: [
+              recordFixture({ id: 'rec-1', action: 'authn.login' }),
+              recordFixture({ id: 'rec-2', action: 'http.get' }),
+            ],
+            next: '',
+          }),
+      }),
+    )
+    renderDashboard({ operations })
+    expect(await screen.findByText('authn.login')).toBeVisible()
+    expect(screen.getByText('http.get')).toBeVisible()
+    expect(screen.getByTitle('authn.login')).toBeInTheDocument()
+    expect(screen.getByTitle('http.get')).toBeInTheDocument()
+    expect(screen.queryByText('修改设置')).toBeNull()
+  })
+
+  it('repeats a failed outcome tag in the action cell by the vocabulary kind', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getVocabulary: () => Promise.resolve(VOCABULARY),
+        listRecords: () =>
+          Promise.resolve({
+            entries: [
+              recordFixture({ id: 'rec-9', action: 'settings.set', outcome: 'refused' }),
+            ],
+            next: '',
+          }),
+      }),
+    )
+    renderDashboard({ operations })
+    await screen.findByText('修改设置')
+    const actionCell = screen.getByText('修改设置').closest('td')!
+    const repeated = within(actionCell).getByText('拒绝')
+    expect(repeated.closest('.MuiChip-root')?.className).toContain(
+      'MuiChip-colorError',
+    )
+    const tags = screen.getAllByText('拒绝').map((node) =>
+      node.closest('.MuiChip-root'),
+    )
+    expect(tags).toHaveLength(2)
+    for (const tag of tags) {
+      expect(tag?.className).toContain('MuiChip-colorError')
+    }
+  })
+
+  it('keeps recent activity loading while the vocabulary read has no answer', async () => {
+    let releaseRecords: ((page: AdminAuditPage) => void) | undefined
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getVocabulary: () => new Promise(() => undefined),
+        listRecords: (params) => {
+          if (params?.since !== undefined) {
+            return Promise.resolve({ entries: [], next: '' })
+          }
+          return new Promise((resolve) => {
+            releaseRecords = resolve
+          })
+        },
+      }),
+    )
+    renderDashboard({ operations })
+    const recent = await screen.findByRole('heading', {
+      level: 2,
+      name: zhCN.dashboard.recent.title,
+    })
+    const section = recent.closest('section') as HTMLElement
+    await waitFor(() => expect(releaseRecords).toBeDefined())
+    await act(async () => {
+      releaseRecords!({
+        entries: [recordFixture({ id: 'rec-9', action: 'settings.set' })],
+        next: '',
+      })
+      await Promise.resolve()
+    })
+    expect(
+      within(section).getByRole('status', { name: zhCN.dashboard.recent.loading }),
+    ).toBeInTheDocument()
+    expect(within(section).queryByText('settings.set')).toBeNull()
+  })
+
+  it('does not re-read the vocabulary on refresh', async () => {
+    const getVocabulary = vi.fn(() => Promise.resolve(VOCABULARY))
+    let listCalls = 0
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getVocabulary,
+        listRecords: (params) => {
+          if (params?.since === undefined) {
+            listCalls += 1
+          }
+          return Promise.resolve({
+            entries:
+              params?.since === undefined
+                ? [recordFixture({ id: 'rec-9', action: 'settings.set' })]
+                : [],
+            next: '',
+          })
+        },
+      }),
+    )
+    const user = userEvent.setup()
+    renderDashboard({ operations })
+    await screen.findByText('修改设置')
+    expect(getVocabulary).toHaveBeenCalledTimes(1)
+    const readsBefore = listCalls
+
+    await user.click(
+      screen.getByRole('button', { name: zhCN.common.refresh }),
+    )
+    await waitFor(() => expect(listCalls).toBeGreaterThan(readsBefore))
+    expect(getVocabulary).toHaveBeenCalledTimes(1)
   })
 
   it('renders the recent activity actor as the account display name', async () => {

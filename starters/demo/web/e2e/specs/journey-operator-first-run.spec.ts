@@ -17,7 +17,8 @@ import {
   openAccountMenu,
   switchOrganization,
 } from '../helpers/account-menu'
-import { copy, copyPattern } from '../helpers/i18n'
+import { autocompleteRoot } from '../helpers/autocomplete'
+import { copy, copyKey, copyPattern } from '../helpers/i18n'
 
 // The settings table renders its type column only from `lg`; keep the viewport wide enough for the key, type and current value this spec reads.
 test.use({ viewport: { width: 1920, height: 1080 } })
@@ -32,6 +33,10 @@ const OPERATOR = {
 
 const SETTING_KEY = 'ratelimit.limit'
 const SETTING_TYPE_KEY = 'settings.type.integer'
+
+const SETTINGS_SET = 'settings.set'
+const SETTINGS_SET_TITLE = copyKey('settingsAdmin', 'settings.set.title')
+const SUCCESS = 'success'
 
 const SIBLING_KEYS = ['ratelimit.window', 'ratelimit.address-rate'] as const
 
@@ -96,6 +101,18 @@ function valueField(page: Page): Locator {
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function actionFilter(page: Page): Locator {
+  return page.getByLabel(copy('adminUi', 'audit.filters.action'), {
+    exact: true,
+  })
+}
+
+function outcomeFilter(page: Page): Locator {
+  return page.getByLabel(copy('adminUi', 'audit.filters.outcome'), {
+    exact: true,
+  })
 }
 
 function term(page: Page, label: string): Locator {
@@ -506,15 +523,14 @@ test('operator-first-run: the operator proves the email and lands the first sett
     ).toBeVisible()
 
     const table = page.getByRole('table')
-    const writeLink = table
-      .getByRole('link')
-      .filter({ hasText: /^settings\.set$/ })
+    const writeRow = table
+      .locator('tbody tr')
+      .filter({ has: page.getByText(SETTINGS_SET, { exact: true }) })
+      .first()
+    const writeLink = writeRow.getByRole('link')
     await expect(writeLink).toBeVisible()
-    const writeRow = writeLink.locator('xpath=ancestor::tr[1]')
 
-    await page
-      .getByLabel(copy('adminUi', 'audit.filters.action'), { exact: true })
-      .fill('authn.login')
+    await actionFilter(page).fill('authn.login')
     await page
       .getByRole('button', {
         name: copy('adminUi', 'audit.filters.apply'),
@@ -522,9 +538,9 @@ test('operator-first-run: the operator proves the email and lands the first sett
       })
       .click()
     const loginRow = table
-      .getByRole('link', { name: 'authn.login', exact: true })
+      .locator('tbody tr')
+      .filter({ has: page.getByText('authn.login', { exact: true }) })
       .first()
-      .locator('xpath=ancestor::tr[1]')
     await expect(loginRow).toBeVisible()
     await expect(
       loginRow.getByText(`${OPERATOR.displayName} (${OPERATOR.username})`, {
@@ -553,12 +569,19 @@ test('operator-first-run: the operator proves the email and lands the first sett
     ).trim()
     expect(outcome).not.toBe('')
 
+    await actionFilter(page).click()
     await page
-      .getByLabel(copy('adminUi', 'audit.filters.action'), { exact: true })
-      .fill('settings.set')
+      .getByRole('option', {
+        name: `${SETTINGS_SET_TITLE} ${SETTINGS_SET}`,
+        exact: true,
+      })
+      .click()
+    await outcomeFilter(page).click()
     await page
-      .getByLabel(copy('adminUi', 'audit.filters.outcome'), { exact: true })
-      .fill(outcome)
+      .getByRole('option', {
+        name: new RegExp(`^${escapeRegExp(outcome)}(?:\\s|$)`),
+      })
+      .click()
     expect(await table.locator('tbody tr').count()).toBeGreaterThan(1)
 
     await page
@@ -569,13 +592,14 @@ test('operator-first-run: the operator proves the email and lands the first sett
       .click()
 
     await expect(table.locator('tbody tr')).toHaveCount(1)
+    await expect(writeLink).toHaveCount(1)
     await expect(writeLink).toBeVisible()
     await writeLink.click()
 
     await expect(
       page.getByRole('heading', {
         level: 1,
-        name: `settings.set ${SETTING_KEY}`,
+        name: `${SETTINGS_SET_TITLE} ${SETTING_KEY}`,
         exact: true,
       }),
     ).toBeVisible()
@@ -602,13 +626,13 @@ test('operator-first-run: the operator proves the email and lands the first sett
 
     await expect(
       fieldValue(page, copy('adminUi', 'auditDetail.field.action')),
-    ).toHaveText('settings.set')
+    ).toContainText(SETTINGS_SET)
     await expect(
       fieldValue(page, copy('adminUi', 'auditDetail.field.object')),
     ).toHaveText(SETTING_KEY)
     await expect(
       fieldValue(page, copy('adminUi', 'auditDetail.field.outcome')),
-    ).toHaveText(outcome)
+    ).toHaveText(`${outcome} ${SUCCESS}`)
     await expect(
       fieldValue(page, copy('adminUi', 'auditDetail.field.actor')),
     ).toHaveText(`${OPERATOR.displayName} (${OPERATOR.username})`)
@@ -634,17 +658,17 @@ test('operator-first-run: the operator proves the email and lands the first sett
     ).toBeVisible()
 
     await expect(
-      page.getByLabel(copy('adminUi', 'audit.filters.action'), { exact: true }),
-    ).toHaveValue('settings.set')
+      autocompleteRoot(actionFilter(page)).locator('.MuiChip-root'),
+    ).toHaveText([SETTINGS_SET_TITLE])
     await expect(
-      page.getByLabel(copy('adminUi', 'audit.filters.outcome'), { exact: true }),
-    ).toHaveValue(outcome)
+      autocompleteRoot(outcomeFilter(page)).locator('.MuiChip-root'),
+    ).toHaveText([outcome])
     await expect(table.locator('tbody tr')).toHaveCount(1)
     await expect(writeLink).toBeVisible()
     await expect(page).toHaveURL(
       (url) =>
-        url.searchParams.get('action') === 'settings.set' &&
-        url.searchParams.get('outcome') === outcome,
+        url.searchParams.get('action') === SETTINGS_SET &&
+        url.searchParams.get('outcome') === SUCCESS,
     )
   })
 })

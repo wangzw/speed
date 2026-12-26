@@ -25,6 +25,7 @@ import type {
   AdminAuditPage,
   AdminAuditRecord,
   AdminAuditRecordQuery,
+  AdminAuditVocabulary,
   AdminBinding,
   AdminBindingRef,
   AdminClaimSsoDomainInput,
@@ -115,6 +116,7 @@ import type {
   OrganizationAdminOperations,
 } from '../src/organization-operations.js'
 import { keepPreviousPageWithinTenant } from '../src/internal/keep-previous-page.js'
+import { useAdminUiTranslation } from '../src/internal/translation.js'
 import { tenantQueryKey } from '@speed/auth-core'
 
 /** The scripted backend the operations bundle calls, grouped by surface. */
@@ -142,6 +144,7 @@ export interface AdminBackend {
   ) => Promise<AdminAuditPage>
   getRecord: (query: AdminAuditRecordQuery) => Promise<AdminAuditRecord>
   exportRecords: (params?: AuditAdminRecordsExportParams) => Promise<Blob>
+  getVocabulary: () => Promise<AdminAuditVocabulary>
 
   listPermissions: () => Promise<readonly AdminPermission[]>
   listRoles: (tenant: string) => Promise<readonly AdminRole[]>
@@ -312,6 +315,19 @@ export interface AdminBackend {
   removeSmsTemplate: (name: string) => Promise<void>
 }
 
+function defaultAuditVocabulary(): AdminAuditVocabulary {
+  return {
+    actions: [],
+    outcomes: [
+      { name: 'denied', title: '', kind: 'failure', aliases: [] },
+      { name: 'failed', title: '', kind: 'failure', aliases: ['failure'] },
+      { name: 'refused', title: '', kind: 'failure', aliases: [] },
+      { name: 'success', title: '', kind: 'success', aliases: ['ok'] },
+      { name: 'throttled', title: '', kind: 'failure', aliases: [] },
+    ],
+  }
+}
+
 /**
  * A working in-memory backend with the named behaviour overridden per test;
  * everything defaults to a settled successful answer.
@@ -459,6 +475,7 @@ export function makeAdminBackend(
     listRecords: () => Promise.resolve(emptyPage<AdminAuditRecord>()),
     getRecord: () => Promise.resolve(recordFixture()),
     exportRecords: () => Promise.resolve(new Blob([])),
+    getVocabulary: () => Promise.resolve(defaultAuditVocabulary()),
 
     listPermissions: () => Promise.resolve([]),
     listRoles: () => Promise.resolve([]),
@@ -779,6 +796,7 @@ function tenantKey(id: string) {
   return ['console-test', 'tenant', id] as const
 }
 const AUDIT_KEY = ['console-test', 'audit'] as const
+const AUDIT_VOCABULARY_KEY = ['console-test', 'audit-vocabulary'] as const
 function auditRecordKey(id: string) {
   return ['console-test', 'audit-record', id] as const
 }
@@ -993,6 +1011,14 @@ export function createAdminOperations(
         enabled: query.id !== undefined && query.id !== '',
       }),
     exportAuditRecords: (params) => backend.exportRecords(params),
+    useAuditVocabulary: () => {
+      const { i18n } = useAdminUiTranslation()
+      return useQuery({
+        queryKey: [...AUDIT_VOCABULARY_KEY, i18n.language],
+        queryFn: () => backend.getVocabulary(),
+        placeholderData: keepPreviousData,
+      })
+    },
 
     usePermissions: () =>
       useQuery({

@@ -651,9 +651,9 @@ test('personalize-interface: the chosen time zone drives times on every surface'
 
     const table = page.getByRole('table')
     const loginRow = table
-      .getByRole('link', { name: 'authn.login', exact: true })
+      .locator('tbody tr')
+      .filter({ has: page.getByText('authn.login', { exact: true }) })
       .first()
-      .locator('xpath=ancestor::tr[1]')
     await expect(loginRow).toBeVisible()
     const timeCell = loginRow.getByRole('cell').first()
     await expect(timeCell).toHaveText(/\d/)

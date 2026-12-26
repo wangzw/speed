@@ -65,6 +65,9 @@ describe('README quick start', () => {
       if (call.path === '/api/v1/system/audit/records') {
         return { entries: [], next: '' }
       }
+      if (call.path === '/api/v1/system/audit/vocabulary') {
+        return { actions: [], outcomes: [] }
+      }
       throw new Error(`unexpected request: ${call.path}`)
     })
     render(<AdminApp />)

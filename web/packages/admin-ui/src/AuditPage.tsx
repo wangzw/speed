@@ -26,6 +26,8 @@ import type { WallClockProblem as BoundProblem } from './internal/datetime.js'
 import type { WallClock } from '@speed/i18n'
 import { AdminAsyncSection } from './internal/async-section.js'
 import { auditRecordColumns } from './internal/audit-record-columns.js'
+import { AuditTermFilter, uniqueTerms } from './internal/audit-term-filter.js'
+import { useAuditVocabulary } from './internal/audit-vocabulary.js'
 import {
   countExportedRecords,
   exportFileName,
@@ -60,16 +62,12 @@ interface ExportResult {
 interface FilterDrafts {
   readonly since: string
   readonly until: string
-  readonly action: string
-  readonly outcome: string
   readonly actor: string
 }
 
 const EMPTY_FILTER_DRAFTS: FilterDrafts = {
   since: '',
   until: '',
-  action: '',
-  outcome: '',
   actor: '',
 }
 
@@ -136,10 +134,44 @@ function buildSearch(base: string, state: AddressState): string {
 }
 
 function parseSet(text: string): string[] {
-  return text
-    .split(/[\s,]+/)
-    .map((part) => part.trim())
-    .filter((part) => part !== '')
+  return uniqueTerms(
+    text
+      .split(/[\s,]+/)
+      .map((part) => part.trim())
+      .filter((part) => part !== ''),
+  )
+}
+
+function draftTerms(
+  values: readonly string[],
+  input: string,
+  normalize: (value: string) => string,
+): string[] {
+  return uniqueTerms([
+    ...values.map(normalize),
+    ...parseSet(input).map(normalize),
+  ])
+}
+
+function sameTerms(left: readonly string[], right: readonly string[]): boolean {
+  return (
+    left.length === right.length &&
+    left.every((value, index) => value === right[index])
+  )
+}
+
+function sameTermSet(left: readonly string[], right: readonly string[]): boolean {
+  const leftSet = new Set(left)
+  const rightSet = new Set(right)
+  if (leftSet.size !== rightSet.size) {
+    return false
+  }
+  for (const value of leftSet) {
+    if (!rightSet.has(value)) {
+      return false
+    }
+  }
+  return true
 }
 
 function toInstant(
@@ -236,15 +268,25 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
   const [untilInstant, setUntilInstant] = useState<string | undefined>(
     initial.until,
   )
-  const [action, setAction] = useState(initial.action)
-  const [outcome, setOutcome] = useState(initial.outcome)
+  const [actionValues, setActionValues] = useState<readonly string[]>(() =>
+    parseSet(initial.action),
+  )
+  const [outcomeValues, setOutcomeValues] = useState<readonly string[]>(() =>
+    parseSet(initial.outcome),
+  )
+  const [actionInput, setActionInput] = useState('')
+  const [outcomeInput, setOutcomeInput] = useState('')
+  const [appliedActions, setAppliedActions] = useState<readonly string[]>(() =>
+    parseSet(initial.action),
+  )
+  const [appliedOutcomes, setAppliedOutcomes] = useState<readonly string[]>(() =>
+    parseSet(initial.outcome),
+  )
   const [actor, setActor] = useState(initial.actor)
   const form = useForm<FilterDrafts>({
     defaultValues: {
       since: instantDraft(initial.since, displayTimeZone),
       until: instantDraft(initial.until, displayTimeZone),
-      action: initial.action,
-      outcome: initial.outcome,
       actor: initial.actor,
     },
   })
@@ -264,10 +306,64 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
   const [exportResult, setExportResult] = useState<ExportResult | null>(null)
   const exportInFlight = useRef(false)
 
-  const appliedActions = useMemo(() => parseSet(action), [action])
-  const appliedOutcomes = useMemo(() => parseSet(outcome), [outcome])
+  const auditVocabulary = useAuditVocabulary()
+  const vocabularyLookup = auditVocabulary.lookup
+  const vocabularyPending = auditVocabulary.status === 'pending'
+  const vocabularyFailed = auditVocabulary.status === 'failed'
+
   const appliedActors = useMemo(() => parseSet(actor), [actor])
+  const canonicalActions = useMemo(
+    () => uniqueTerms(appliedActions.map(vocabularyLookup.normalizeAction)),
+    [appliedActions, vocabularyLookup],
+  )
+  const canonicalOutcomes = useMemo(
+    () => uniqueTerms(appliedOutcomes.map(vocabularyLookup.normalizeOutcome)),
+    [appliedOutcomes, vocabularyLookup],
+  )
+  const draftActions = draftTerms(
+    actionValues,
+    actionInput,
+    vocabularyLookup.normalizeAction,
+  )
+  const draftOutcomes = draftTerms(
+    outcomeValues,
+    outcomeInput,
+    vocabularyLookup.normalizeOutcome,
+  )
   const cursor = cursors[page] ?? ''
+
+  useEffect(() => {
+    const nextActions = uniqueTerms(
+      appliedActions.map(vocabularyLookup.normalizeAction),
+    )
+    if (!sameTerms(nextActions, appliedActions)) {
+      setAppliedActions(nextActions)
+    }
+    const nextActionValues = uniqueTerms(
+      actionValues.map(vocabularyLookup.normalizeAction),
+    )
+    if (!sameTerms(nextActionValues, actionValues)) {
+      setActionValues(nextActionValues)
+    }
+    const nextOutcomes = uniqueTerms(
+      appliedOutcomes.map(vocabularyLookup.normalizeOutcome),
+    )
+    if (!sameTerms(nextOutcomes, appliedOutcomes)) {
+      setAppliedOutcomes(nextOutcomes)
+    }
+    const nextOutcomeValues = uniqueTerms(
+      outcomeValues.map(vocabularyLookup.normalizeOutcome),
+    )
+    if (!sameTerms(nextOutcomeValues, outcomeValues)) {
+      setOutcomeValues(nextOutcomeValues)
+    }
+  }, [
+    vocabularyLookup,
+    appliedActions,
+    actionValues,
+    appliedOutcomes,
+    outcomeValues,
+  ])
 
   const draftsDirty =
     !draftMatchesInstant(
@@ -282,8 +378,8 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
       displayTimeZone,
       'later',
     ) ||
-    drafts.action !== action ||
-    drafts.outcome !== outcome ||
+    !sameTermSet(draftActions, canonicalActions) ||
+    !sameTermSet(draftOutcomes, canonicalOutcomes) ||
     drafts.actor !== actor
 
   const previousTimeZone = useRef(displayTimeZone)
@@ -332,15 +428,20 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
     () => ({
       ...(sinceInstant === undefined ? {} : { since: sinceInstant }),
       ...(readUntil === undefined ? {} : { until: readUntil }),
-      ...(appliedActions.length === 0 ? {} : { action: appliedActions }),
-      ...(appliedOutcomes.length === 0 ? {} : { outcome: appliedOutcomes }),
+      ...(canonicalActions.length === 0
+        ? {}
+        : { action: vocabularyLookup.expandActions(canonicalActions) }),
+      ...(canonicalOutcomes.length === 0
+        ? {}
+        : { outcome: vocabularyLookup.expandOutcomes(canonicalOutcomes) }),
       ...(appliedActors.length === 0 ? {} : { actor: appliedActors }),
     }),
     [
       sinceInstant,
       readUntil,
-      appliedActions,
-      appliedOutcomes,
+      canonicalActions,
+      canonicalOutcomes,
+      vocabularyLookup,
       appliedActors,
     ],
   )
@@ -357,8 +458,8 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
   const addressState: AddressState = {
     since: sinceInstant,
     until: untilInstant,
-    action,
-    outcome,
+    action: canonicalActions.join(','),
+    outcome: canonicalOutcomes.join(','),
     actor,
     cursors: cursors.slice(1, page + 1),
   }
@@ -408,16 +509,18 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
         ? undefined
         : (record) =>
             `${basePath}/${encodeURIComponent(record.id)}${addressSearch}`,
+    vocabulary: vocabularyLookup,
   })
 
   const rows = pageData?.entries
   const hasNextPage = pageData?.next !== undefined && pageData.next !== ''
-  const pending = records.isPending && pageData === undefined
+  const pending =
+    (records.isPending && pageData === undefined) || vocabularyPending
   const hasAppliedFilters =
     sinceInstant !== undefined ||
     untilInstant !== undefined ||
-    appliedActions.length > 0 ||
-    appliedOutcomes.length > 0 ||
+    canonicalActions.length > 0 ||
+    canonicalOutcomes.length > 0 ||
     appliedActors.length > 0
   const settledEmpty =
     !records.isError && rows !== undefined && rows.length === 0 && page === 0
@@ -476,8 +579,8 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
       displayTimeZone,
       'later',
     ) &&
-    values.action === action &&
-    values.outcome === outcome &&
+    sameTermSet(draftActions, canonicalActions) &&
+    sameTermSet(draftOutcomes, canonicalOutcomes) &&
     values.actor === actor
 
   const applyFilters = () => {
@@ -496,14 +599,28 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
       }
       return
     }
+    const nextActions = draftTerms(
+      actionValues,
+      actionInput,
+      vocabularyLookup.normalizeAction,
+    )
+    const nextOutcomes = draftTerms(
+      outcomeValues,
+      outcomeInput,
+      vocabularyLookup.normalizeOutcome,
+    )
     setSinceInstant(
       toInstant(values.since, displayTimeZone, 'earlier', sinceInstant),
     )
     setUntilInstant(
       toInstant(values.until, displayTimeZone, 'later', untilInstant),
     )
-    setAction(values.action)
-    setOutcome(values.outcome)
+    setActionValues(nextActions)
+    setActionInput('')
+    setAppliedActions(nextActions)
+    setOutcomeValues(nextOutcomes)
+    setOutcomeInput('')
+    setAppliedOutcomes(nextOutcomes)
     setActor(values.actor)
     setCursors([''])
     setPage(0)
@@ -513,8 +630,12 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
     form.reset(EMPTY_FILTER_DRAFTS)
     setSinceInstant(undefined)
     setUntilInstant(undefined)
-    setAction('')
-    setOutcome('')
+    setActionValues([])
+    setActionInput('')
+    setAppliedActions([])
+    setOutcomeValues([])
+    setOutcomeInput('')
+    setAppliedOutcomes([])
     setActor('')
     setExportError(null)
     setExportResult(null)
@@ -531,7 +652,11 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
 
   const startExport = async () => {
     const exportRecords = operations.exportAuditRecords
-    if (exportRecords === undefined || exportInFlight.current) {
+    if (
+      vocabularyPending ||
+      exportRecords === undefined ||
+      exportInFlight.current
+    ) {
       return
     }
     setExportError(null)
@@ -637,29 +762,31 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
               />
             )}
           />
-          <FormField
-            name="action"
-            control={form.control}
-            render={({ field }) => (
-              <TextField
-                {...field}
-                size="small"
-                label={t('audit.filters.action')}
-                placeholder={t('audit.filters.valuePlaceholder')}
-              />
-            )}
+          <AuditTermFilter
+            label={t('audit.filters.action')}
+            options={vocabularyLookup.actionOptions}
+            value={actionValues}
+            onChange={setActionValues}
+            inputValue={actionInput}
+            onInputChange={setActionInput}
+            displayText={(value) =>
+              vocabularyLookup.actionDisplayName(value) ?? value
+            }
+            normalize={vocabularyLookup.normalizeAction}
+            placeholder={t('audit.filters.termPlaceholder')}
           />
-          <FormField
-            name="outcome"
-            control={form.control}
-            render={({ field }) => (
-              <TextField
-                {...field}
-                size="small"
-                label={t('audit.filters.outcome')}
-                placeholder={t('audit.filters.valuePlaceholder')}
-              />
-            )}
+          <AuditTermFilter
+            label={t('audit.filters.outcome')}
+            options={vocabularyLookup.outcomeOptions}
+            value={outcomeValues}
+            onChange={setOutcomeValues}
+            inputValue={outcomeInput}
+            onInputChange={setOutcomeInput}
+            displayText={(value) =>
+              vocabularyLookup.outcomeDisplayName(value) ?? value
+            }
+            normalize={vocabularyLookup.normalizeOutcome}
+            placeholder={t('audit.filters.termPlaceholder')}
           />
           <FormField
             name="actor"
@@ -674,6 +801,25 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
             )}
           />
         </Box>
+        {vocabularyFailed ? (
+          <Box
+            sx={{
+              mt: 2,
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              columnGap: 1,
+              rowGap: 0.5,
+            }}
+          >
+            <Typography variant="body2" color="text.secondary">
+              {t('audit.vocabulary.unavailable')}
+            </Typography>
+            <ActionButton type="button" onClick={auditVocabulary.refetch}>
+              {t('audit.vocabulary.retry')}
+            </ActionButton>
+          </Box>
+        ) : null}
         <Box
           sx={{
             mt: 2,
@@ -729,7 +875,7 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
             </Typography>
             <ActionButton
               type="button"
-              busy={exporting}
+              busy={exporting || vocabularyPending}
               unavailable={exportUnavailable}
               unavailableDescribedBy={
                 draftsDirty ? EXPORT_APPLY_FIRST_ID : EXPORT_NOTHING_ID

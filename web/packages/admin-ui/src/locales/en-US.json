@@ -674,6 +674,10 @@
       "description": "This content didn't load. Try again shortly."
     },
     "retry": "Retry",
+    "vocabulary": {
+      "unavailable": "Action and outcome names could not be loaded. The list shows recorded values, and the filters take typed values only.",
+      "retry": "Try again"
+    },
     "export": {
       "label": "Export",
       "note": "The export includes every record matching the applied filters, not just the current page.",
@@ -696,10 +700,14 @@
       "outcome": "Outcome filter",
       "actor": "Actor filter",
       "valuePlaceholder": "Comma- or space-separated",
+      "termPlaceholder": "Choose from the list or type a recorded value",
       "timeUnavailable": "This time doesn't exist in the current time zone. Choose another time.",
       "timeOutOfRange": "This time is out of the accepted range. Check the date and time.",
       "apply": "Apply",
-      "reset": "Reset"
+      "reset": "Reset",
+      "clear": "Clear",
+      "open": "Open list",
+      "close": "Close list"
     }
   },
   "accountSelector": {

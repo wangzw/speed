@@ -16,6 +16,8 @@ export type CopyBundle =
   | 'invitemail'
   | 'ownershipNotice'
   | 'authzPermissions'
+  | 'settingsAdmin'
+  | 'auditAdmin'
 
 export type CopyLocale = 'en-US' | 'zh-CN'
 
@@ -34,6 +36,8 @@ const BUNDLES: Record<CopyBundle, string> = {
   invitemail: '../../../../../pkg/authn/invitemail/locales',
   ownershipNotice: '../../../../../pkg/tenant/ownership/locales',
   authzPermissions: '../../../../../pkg/authz/policy/locales',
+  settingsAdmin: '../../../../../pkg/settings/admin/locales',
+  auditAdmin: '../../../../../pkg/audit/admin/locales',
 }
 
 const loaded = new Map<string, unknown>()

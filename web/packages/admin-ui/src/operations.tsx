@@ -54,6 +54,8 @@ import {
   authzAdminRolesPut,
   getAuditAdminRecordsGetQueryOptions,
   getAuditAdminRecordsListQueryOptions,
+  getAuditAdminVocabularyGetQueryKey,
+  getAuditAdminVocabularyGetQueryOptions,
   getAuthnAdminAccountsFactorsQueryKey,
   getAuthnAdminAccountsFactorsQueryOptions,
   getAuthnAdminAccountsGetQueryKey,
@@ -115,10 +117,13 @@ import {
   tenantAdminTenantsSetStatus,
 } from '@speed/api-sdk'
 import type {
+  AuditAdminActionTerm,
+  AuditAdminOutcomeTerm,
   AuditAdminRecord,
   AuditAdminRecordPage,
   AuditAdminRecordsExportParams,
   AuditAdminRecordsListParams,
+  AuditAdminVocabulary,
   AuthnAdminAccount,
   AuthnAdminAccountCreate,
   AuthnAdminAccountList,
@@ -201,6 +206,16 @@ export interface AdminAuditRecordQuery {
   /** The record id, or undefined to read nothing. */
   readonly id: string | undefined
 }
+
+/** The known audit actions and outcomes -- the generated answer of
+ * GET /api/v1/system/audit/vocabulary. */
+export type AdminAuditVocabulary = AuditAdminVocabulary
+
+/** One known audit action -- a generated term of the audit vocabulary. */
+export type AdminAuditActionTerm = AuditAdminActionTerm
+
+/** One known audit outcome -- a generated term of the audit vocabulary. */
+export type AdminAuditOutcomeTerm = AuditAdminOutcomeTerm
 
 /** One page of accounts: the rows and the next-page cursor. */
 export type AdminAccountPage = AuthnAdminAccountList
@@ -708,6 +723,14 @@ export interface AdminOperations {
   readonly exportAuditRecords?: (
     params?: AuditAdminRecordsExportParams,
   ) => Promise<Blob>
+  /**
+   * GET /api/v1/system/audit/vocabulary -- the known audit actions and outcomes,
+   * with readable names in the request's language and their earlier spellings.
+   */
+  readonly useAuditVocabulary: () => UseQueryResult<
+    AdminAuditVocabulary,
+    unknown
+  >
 
   /** GET /api/v1/system/permissions -- the whole permission catalog. */
   readonly usePermissions: () => UseQueryResult<
@@ -1257,6 +1280,20 @@ export const adminOperations: AdminOperations = {
     }),
 
   exportAuditRecords: (params) => auditAdminRecordsExport(params),
+
+  useAuditVocabulary: () => {
+    // The vocabulary's titles are rendered in the request's language, so the
+    // language is part of the answer and part of the key.
+    const { i18n } = useAdminUiTranslation()
+    return useQuery({
+      ...getAuditAdminVocabularyGetQueryOptions({
+        query: {
+          queryKey: [...getAuditAdminVocabularyGetQueryKey(), i18n.language],
+        },
+      }),
+      placeholderData: keepPreviousData,
+    })
+  },
 
   usePermissions: () => {
     // The catalog's descriptions are rendered in the request's language, so the

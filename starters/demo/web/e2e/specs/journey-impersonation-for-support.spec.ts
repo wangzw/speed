@@ -21,6 +21,7 @@ import {
   organizationRow,
   organizationTrigger,
 } from '../helpers/account-menu'
+import { autocompleteRoot } from '../helpers/autocomplete'
 import { copy, copyPattern } from '../helpers/i18n'
 import { chooseSelectOption } from '../helpers/select-option'
 import { totpCode } from '../helpers/totp'
@@ -303,6 +304,21 @@ function term(page: Page, label: string): Locator {
 
 function fieldValue(page: Page, label: string): Locator {
   return term(page, label).locator('xpath=following-sibling::dd[1]')
+}
+
+function headingEndingWith(page: Page, text: string): Locator {
+  return page.getByRole('heading', {
+    level: 1,
+    name: new RegExp(` ${escapeRegExp(text)}$`),
+  })
+}
+
+async function openOnlyRowDetail(table: Locator): Promise<void> {
+  const rows = table.locator('tbody tr')
+  await expect(rows).toHaveCount(1)
+  const links = rows.getByRole('link')
+  await expect(links).toHaveCount(1)
+  await links.click()
 }
 
 test('impersonation-for-support: the operator acts as a member and the record and audit trail survive the end', async ({
@@ -910,24 +926,15 @@ test('impersonation-for-support: the operator acts as a member and the record an
       })
       .click()
     await expect(auditTable.locator('tbody tr')).toHaveCount(1)
-
-    await auditTable
-      .getByRole('link', { name: ACTION_END, exact: true })
-      .click()
-    await expect(
-      page.getByRole('heading', {
-        level: 1,
-        name: `${ACTION_END} ${targetLabel()}`,
-        exact: true,
-      }),
-    ).toBeVisible()
+    await openOnlyRowDetail(auditTable)
+    await expect(headingEndingWith(page, targetLabel())).toBeVisible()
 
     await expect(
       fieldValue(page, copy('adminUi', 'auditDetail.field.action')),
-    ).toHaveText(ACTION_END)
+    ).toContainText(ACTION_END)
     await expect(
       fieldValue(page, copy('adminUi', 'auditDetail.field.outcome')),
-    ).toHaveText('success')
+    ).toContainText('success')
     await expect(
       fieldValue(page, copy('adminUi', 'auditDetail.field.actor')),
     ).toHaveText(`${OPERATOR.displayName} (${OPERATOR.username})`)
@@ -968,9 +975,20 @@ test('impersonation-for-support: the operator acts as a member and the record an
         exact: true,
       }),
     ).toBeVisible()
+    const actionField = page.getByLabel(
+      copy('adminUi', 'audit.filters.action'),
+      { exact: true },
+    )
     await page
-      .getByLabel(copy('adminUi', 'audit.filters.action'), { exact: true })
-      .fill(ACTION_START)
+      .getByRole('button', {
+        name: copy('adminUi', 'audit.filters.reset'),
+        exact: true,
+      })
+      .click()
+    await expect(
+      autocompleteRoot(actionField).locator('.MuiChip-root'),
+    ).toHaveCount(0)
+    await actionField.fill(ACTION_START)
     await page
       .getByLabel(copy('adminUi', 'audit.filters.outcome'), { exact: true })
       .fill('granted')
@@ -993,26 +1011,15 @@ test('impersonation-for-support: the operator acts as a member and the record an
     await expect(
       startRow.getByText(targetLabel(), { exact: true }),
     ).toBeVisible()
-    await expect(
-      startRow.getByText('granted', { exact: true }),
-    ).toBeVisible()
 
-    await auditTable
-      .getByRole('link', { name: ACTION_START, exact: true })
-      .click()
-    await expect(
-      page.getByRole('heading', {
-        level: 1,
-        name: `${ACTION_START} ${targetLabel()}`,
-        exact: true,
-      }),
-    ).toBeVisible()
+    await openOnlyRowDetail(auditTable)
+    await expect(headingEndingWith(page, targetLabel())).toBeVisible()
     await expect(
       fieldValue(page, copy('adminUi', 'auditDetail.field.action')),
-    ).toHaveText(ACTION_START)
+    ).toContainText(ACTION_START)
     await expect(
       fieldValue(page, copy('adminUi', 'auditDetail.field.outcome')),
-    ).toHaveText('granted')
+    ).toContainText('granted')
     await expect(
       fieldValue(page, copy('adminUi', 'auditDetail.field.purpose')),
     ).toHaveText(REASON)

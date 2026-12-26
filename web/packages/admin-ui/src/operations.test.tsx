@@ -18,6 +18,7 @@ import {
   useAdminOperations,
 } from './operations.js'
 import type {
+  AdminAuditVocabulary,
   AdminInvitation,
   AdminInvitationPage,
   AdminMember,
@@ -25,7 +26,12 @@ import type {
 } from './operations.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import { bindAdminRequest } from '../test-utils/request-rig.js'
-import { recordFixture, serviceSecretFixture } from '../test-utils/operations.js'
+import {
+  createAdminOperations,
+  makeAdminBackend,
+  recordFixture,
+  serviceSecretFixture,
+} from '../test-utils/operations.js'
 
 describe('useAdminOperations', () => {
   it('falls back to the shipped bundle when no provider is mounted', async () => {
@@ -236,6 +242,86 @@ describe('adminOperations', () => {
     })
   })
 
+  it('reads the audit vocabulary from the generated endpoint', async () => {
+    const calls = bindAdminRequest((call) => {
+      if (call.path === '/api/v1/system/audit/vocabulary') {
+        return {
+          actions: [],
+          outcomes: [
+            { name: 'success', title: '', kind: 'success', aliases: ['ok'] },
+          ],
+        }
+      }
+      throw new Error(`unexpected request: ${call.path}`)
+    })
+    function Vocabulary() {
+      const { data } = adminOperations.useAuditVocabulary()
+      return <p>{data ? `outcomes:${data.outcomes.length}` : 'loading'}</p>
+    }
+    renderWithProviders(<Vocabulary />, { operations: adminOperations })
+    expect(await screen.findByText('outcomes:1')).toBeInTheDocument()
+    expect(calls).toContainEqual({
+      method: 'GET',
+      path: '/api/v1/system/audit/vocabulary',
+    })
+  })
+
+  it('re-reads the audit vocabulary on a language switch and keeps the previous answer until the new one settles', async () => {
+    let answers = 0
+    let settleSecond: ((vocabulary: AdminAuditVocabulary) => void) | undefined
+    const calls = bindAdminRequest((call) => {
+      if (call.path !== '/api/v1/system/audit/vocabulary') {
+        throw new Error(`unexpected request: ${call.path}`)
+      }
+      answers += 1
+      if (answers === 1) {
+        return {
+          actions: [],
+          outcomes: [
+            { name: 'success', title: '成功', kind: 'success', aliases: ['ok'] },
+          ],
+        }
+      }
+      return new Promise<AdminAuditVocabulary>((resolve) => {
+        settleSecond = resolve
+      })
+    })
+    function Vocabulary() {
+      const { data } = adminOperations.useAuditVocabulary()
+      return (
+        <p>{data ? `title:${data.outcomes[0]?.title ?? ''}` : 'loading'}</p>
+      )
+    }
+    const { i18n } = renderWithProviders(<Vocabulary />, {
+      operations: adminOperations,
+    })
+    expect(await screen.findByText('title:成功')).toBeInTheDocument()
+    const reads = () =>
+      calls.filter((call) => call.path === '/api/v1/system/audit/vocabulary')
+        .length
+    expect(reads()).toBe(1)
+
+    await act(async () => {
+      await switchLanguage(i18n, 'en-US')
+    })
+    await waitFor(() => {
+      expect(reads()).toBe(2)
+    })
+    expect(screen.getByText('title:成功')).toBeInTheDocument()
+    expect(screen.queryByText('loading')).not.toBeInTheDocument()
+
+    await act(async () => {
+      settleSecond?.({
+        actions: [],
+        outcomes: [
+          { name: 'success', title: 'Succeeded', kind: 'success', aliases: ['ok'] },
+        ],
+      })
+    })
+    expect(await screen.findByText('title:Succeeded')).toBeInTheDocument()
+    expect(reads()).toBe(2)
+  })
+
   it('reads a single tenant from the generated detail endpoint', async () => {
     const calls = bindAdminRequest((call) => {
       if (call.path === '/api/v1/system/tenants/acme') {
@@ -426,6 +512,70 @@ describe('adminOperations', () => {
     await waitFor(() => {
       expect(detailReads()).toBeGreaterThan(1)
     })
+  })
+})
+
+describe('the scripted audit vocabulary backend', () => {
+  it('answers the five general outcomes with empty titles by default', async () => {
+    const operations = createAdminOperations(makeAdminBackend())
+    function Vocabulary() {
+      const { data } = operations.useAuditVocabulary()
+      if (data === undefined) {
+        return <p>loading</p>
+      }
+      return (
+        <ul>
+          {data.outcomes.map((term) => (
+            <li key={term.name}>
+              {`${term.name}|${term.kind}|${term.aliases.join(',')}|${term.title}`}
+            </li>
+          ))}
+          <li>{`actions:${data.actions.length}`}</li>
+        </ul>
+      )
+    }
+    renderWithProviders(<Vocabulary />, { operations })
+    expect(await screen.findByText('denied|failure||')).toBeInTheDocument()
+    expect(
+      screen.getAllByRole('listitem').map((item) => item.textContent),
+    ).toEqual([
+      'denied|failure||',
+      'failed|failure|failure|',
+      'refused|failure||',
+      'success|success|ok|',
+      'throttled|failure||',
+      'actions:0',
+    ])
+  })
+
+  it('answers a vocabulary override', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getVocabulary: () =>
+          Promise.resolve({
+            actions: [
+              { name: 'db.update', title: 'Update database', aliases: ['update'] },
+            ],
+            outcomes: [
+              { name: 'success', title: 'Succeeded', kind: 'success', aliases: ['ok'] },
+            ],
+          }),
+      }),
+    )
+    function Vocabulary() {
+      const { data } = operations.useAuditVocabulary()
+      return (
+        <p>
+          {data
+            ? `${data.actions[0]?.name}:${data.actions[0]?.title}:${data.actions[0]?.aliases.join(',')}/${data.outcomes[0]?.title}`
+            : 'loading'}
+        </p>
+      )
+    }
+    renderWithProviders(<Vocabulary />, { operations })
+    expect(
+      await screen.findByText('db.update:Update database:update/Succeeded'),
+    ).toBeInTheDocument()
   })
 })
 

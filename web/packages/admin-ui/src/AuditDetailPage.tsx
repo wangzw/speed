@@ -19,6 +19,7 @@ import {
   AuditObjectIdentity,
 } from './internal/account-identity.js'
 import { AuditOutcome } from './internal/audit-outcome.js'
+import { useAuditVocabulary } from './internal/audit-vocabulary.js'
 import { AdminLink } from './internal/navigation.js'
 import { DefinitionRow, DetailLayout } from './internal/layout.js'
 import { RefreshButton } from '@speed/ui-kit'
@@ -78,6 +79,7 @@ export function AuditDetailPage({ id, parentHref }: AuditDetailPageProps) {
   const operations = useAdminOperations()
   const formatTime = useFormatInstant()
   const record = operations.useAuditRecord({ id })
+  const auditVocabulary = useAuditVocabulary()
 
   const detailEntries = useMemo(() => {
     const detail = record.data?.detail
@@ -88,7 +90,9 @@ export function AuditDetailPage({ id, parentHref }: AuditDetailPageProps) {
     value === '' ? t('common.emptyValue') : value
 
   const rows = record.data
-  const pending = record.isPending && rows === undefined
+  const pending =
+    auditVocabulary.status === 'pending' ||
+    (record.isPending && rows === undefined)
   // A refusal or a not-found answer replaces the record in the main column, so
   // the title and the summary drop the record an earlier read left behind.
   const status = httpStatusOf(record.error)
@@ -97,6 +101,10 @@ export function AuditDetailPage({ id, parentHref }: AuditDetailPageProps) {
     isNotFound(record.error) ||
     (status !== null && NOT_FOUND_STATUSES.includes(status))
   const shownRecord = withdrawn ? undefined : rows
+  const shownActionTitle =
+    shownRecord === undefined
+      ? undefined
+      : auditVocabulary.lookup.actionDisplayName(shownRecord.action)
 
   const listHref =
     parentHref === undefined ? undefined : `${parentHref}${window.location.search}`
@@ -110,12 +118,33 @@ export function AuditDetailPage({ id, parentHref }: AuditDetailPageProps) {
   ]
 
   const main = (settled: AdminAuditRecord) => {
+    const actionTitle = auditVocabulary.lookup.actionDisplayName(settled.action)
     return (
       <>
         <SectionCard title={t('auditDetail.summary')}>
           <Box component="dl" sx={{ margin: 0 }}>
             <DefinitionRow label={t('auditDetail.field.id')} value={settled.id} />
-            <DefinitionRow label={t('auditDetail.field.action')} value={shown(settled.action)} />
+            <DefinitionRow
+              label={t('auditDetail.field.action')}
+              value={
+                actionTitle === undefined ? (
+                  shown(settled.action)
+                ) : (
+                  <>
+                    {actionTitle}{' '}
+                    <Box
+                      component="span"
+                      sx={(theme) => ({
+                        color: 'text.secondary',
+                        fontFamily: theme.typography.fontFamilyMono,
+                      })}
+                    >
+                      {settled.action}
+                    </Box>
+                  </>
+                )
+              }
+            />
             <DefinitionRow
               label={t('auditDetail.field.object')}
               value={
@@ -174,6 +203,10 @@ export function AuditDetailPage({ id, parentHref }: AuditDetailPageProps) {
     if (settled === undefined && !pending) {
       return backLink
     }
+    const outcomeTitle =
+      settled === undefined
+        ? undefined
+        : auditVocabulary.lookup.outcomeDisplayName(settled.outcome)
     return (
       <SectionCard title={t('auditDetail.sideTitle')}>
         {settled === undefined ? (
@@ -193,7 +226,29 @@ export function AuditDetailPage({ id, parentHref }: AuditDetailPageProps) {
             <DefinitionRow
               stacked
               label={t('auditDetail.field.outcome')}
-              value={<AuditOutcome value={settled.outcome} />}
+              value={
+                <>
+                  <AuditOutcome
+                    value={settled.outcome}
+                    vocabulary={auditVocabulary.lookup}
+                  />
+                  {outcomeTitle !== undefined &&
+                    outcomeTitle !== settled.outcome && (
+                      <>
+                        {' '}
+                        <Box
+                          component="span"
+                          sx={(theme) => ({
+                            color: 'text.secondary',
+                            fontFamily: theme.typography.fontFamilyMono,
+                          })}
+                        >
+                          {settled.outcome}
+                        </Box>
+                      </>
+                    )}
+                </>
+              }
             />
             <DefinitionRow
               stacked
@@ -225,11 +280,11 @@ export function AuditDetailPage({ id, parentHref }: AuditDetailPageProps) {
     <Box>
       <AdminPageHeader
         title={
-          shownRecord === undefined || shownRecord.action === '' ? (
+          pending || shownRecord === undefined || shownRecord.action === '' ? (
             t('auditDetail.title')
           ) : (
             <Box component="span" sx={{ overflowWrap: 'anywhere' }}>
-              {shownRecord.action}
+              {shownActionTitle ?? shownRecord.action}
               {shownRecord.object !== '' && (
                 <>
                   {' '}
@@ -292,7 +347,7 @@ export function AuditDetailPage({ id, parentHref }: AuditDetailPageProps) {
             {main}
           </AdminAsyncSection>
         }
-        side={side(shownRecord)}
+        side={side(pending ? undefined : shownRecord)}
       />
     </Box>
   )

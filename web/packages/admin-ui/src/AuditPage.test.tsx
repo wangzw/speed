@@ -3,7 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { waitForCondition } from '@speed/test-utils/wait'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { AuditAdminRecordsExportParams } from '@speed/api-sdk'
+import type {
+  AuditAdminRecordsExportParams,
+  AuditAdminVocabulary,
+} from '@speed/api-sdk'
 import { DisplayTimeZoneProvider } from '@speed/ui-kit'
 import { formatInstant } from '@speed/i18n'
 import { AuditPage } from './AuditPage.js'
@@ -21,7 +24,9 @@ import {
   createAdminOperations,
   makeAdminBackend,
 } from '../test-utils/operations.js'
+import type { AdminBackend } from '../test-utils/operations.js'
 import { expectNoAxeViolations } from '../test-utils/axe.js'
+import { VOCABULARY, chipsIn } from '../test-utils/audit.js'
 import {
   NEXT_PAGE_LABEL,
   PREVIOUS_PAGE_LABEL,
@@ -55,6 +60,34 @@ const page = (entries: readonly AdminAuditRecord[], next = '') => ({
   entries: [...entries],
   next,
 })
+
+const VOCABULARY_EN: AuditAdminVocabulary = {
+  actions: [
+    { name: 'authn.login', title: '', aliases: [] },
+    { name: 'db.update', title: 'Update database: update', aliases: ['update'] },
+    { name: 'settings.set', title: 'Change settings', aliases: [] },
+  ],
+  outcomes: [
+    { name: 'denied', title: '', kind: 'failure', aliases: [] },
+    { name: 'failed', title: 'Failed', kind: 'failure', aliases: ['failure'] },
+    { name: 'refused', title: 'Refused', kind: 'failure', aliases: [] },
+    { name: 'success', title: 'Success', kind: 'success', aliases: ['ok'] },
+  ],
+}
+
+const dbRecord: AdminAuditRecord = {
+  ...record,
+  id: '44',
+  action: 'db.update',
+  outcome: 'ok',
+}
+
+function vocabularyBackend(overrides: Partial<AdminBackend> = {}): AdminBackend {
+  return makeAdminBackend({
+    getVocabulary: () => Promise.resolve(VOCABULARY),
+    ...overrides,
+  })
+}
 
 function ZoneSwitcher({
   zones,
@@ -793,7 +826,7 @@ describe('AuditPage', () => {
     await user.type(screen.getByLabelText(zhCN.audit.filters.actor), 'acc-1')
     await user.click(screen.getByRole('button', { name: zhCN.audit.filters.apply }))
     await waitForCondition(() => {
-      expect(seen.outcome).toEqual(['ok', 'denied'])
+      expect(seen.outcome).toEqual(['success', 'ok', 'denied'])
       expect(seen.actor).toEqual(['acc-1'])
     })
   })
@@ -828,7 +861,8 @@ describe('AuditPage', () => {
         requests.some(
           (request) =>
             request.action?.[0] === 'tenant.create' &&
-            request.outcome?.[0] === 'ok' &&
+            request.outcome?.includes('success') === true &&
+            request.outcome?.includes('ok') === true &&
             request.actor?.[0] === 'acc-1',
         ),
       ).toBe(true)
@@ -1110,7 +1144,8 @@ describe('AuditPage', () => {
         }),
       )
       renderWithProviders(<AuditPage />, { operations })
-      const control = await screen.findByRole('button', {
+      await screen.findByRole('table')
+      const control = screen.getByRole('button', {
         name: zhCN.audit.export.label,
       })
       const note = screen.getByText(zhCN.audit.export.note)
@@ -1643,7 +1678,7 @@ describe('AuditPage address', () => {
       const query = new URLSearchParams(window.location.search)
       expect(query.get('since')).toBe('2026-10-15T00:30:00.000Z')
       expect(query.get('until')).toBe('2026-10-15T01:00:00.000Z')
-      expect(query.get('action')).toBe('tenant.create settings.set')
+      expect(query.get('action')).toBe('tenant.create,settings.set')
       expect(query.get('outcome')).toBe('failed')
       expect(query.get('actor')).toBe('acc-1')
       expect(query.has('cursor')).toBe(false)
@@ -1725,17 +1760,27 @@ describe('AuditPage address', () => {
       }),
     )
     renderWithProviders(<AuditPage />, { operations, timeZone: 'Asia/Tokyo' })
-    await screen.findByText('tenant.create')
+    await screen.findByRole('table')
     expect(screen.getByLabelText(zhCN.audit.filters.since)).toHaveValue('2026-10-15T09:30')
     expect(screen.getByLabelText(zhCN.audit.filters.until)).toHaveValue('2026-10-15T10:00')
-    expect(screen.getByLabelText(zhCN.audit.filters.action)).toHaveValue('tenant.create')
-    expect(screen.getByLabelText(zhCN.audit.filters.outcome)).toHaveValue('failed')
+    expect(screen.getByLabelText(zhCN.audit.filters.action)).toHaveValue('')
+    expect(screen.getByLabelText(zhCN.audit.filters.outcome)).toHaveValue('')
+    expect(chipsIn(zhCN.audit.filters.action)).toEqual(['tenant.create'])
+    expect(chipsIn(zhCN.audit.filters.outcome)).toEqual(['failed'])
     expect(screen.getByLabelText(zhCN.audit.filters.actor)).toHaveValue('acc-1')
     expect(seen[0]).toMatchObject({
       since: '2026-10-15T00:30:00.000Z',
       until: '2026-10-15T01:01:00.000Z',
       action: ['tenant.create'],
       outcome: ['failed'],
+      actor: ['acc-1'],
+      cursor: 'c1',
+    })
+    expect(seen.at(-1)).toMatchObject({
+      since: '2026-10-15T00:30:00.000Z',
+      until: '2026-10-15T01:01:00.000Z',
+      action: ['tenant.create'],
+      outcome: ['failed', 'failure'],
       actor: ['acc-1'],
       cursor: 'c1',
     })
@@ -2316,5 +2361,515 @@ describe('AuditPage filter bar, pager, empty states and export feedback', () => 
     })
     expect(await screen.findByText('tenant.disable')).toBeInTheDocument()
     expect(previous).not.toHaveAttribute('aria-disabled', 'true')
+  })
+})
+
+describe('AuditPage vocabulary', () => {
+  it('lists action titles in the filter and sends the name with its aliases while the address records only the name', async () => {
+    const user = userEvent.setup()
+    const seen: Array<readonly string[] | undefined> = []
+    const operations = createAdminOperations(
+      vocabularyBackend({
+        listRecords: (params) => {
+          seen.push(params?.action)
+          return Promise.resolve(page([dbRecord]))
+        },
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    await screen.findByRole('table')
+    const actionLabel = zhCN.audit.filters.action
+
+    await user.click(screen.getByLabelText(actionLabel))
+    expect(
+      await screen.findByRole('option', {
+        name: '写入数据库：更新 db.update',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('option', { name: '修改设置 settings.set' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('option', { name: 'authn.login' }),
+    ).toBeInTheDocument()
+
+    await user.click(
+      screen.getByRole('option', { name: '写入数据库：更新 db.update' }),
+    )
+    expect(chipsIn(actionLabel)).toEqual(['写入数据库：更新'])
+    await user.click(
+      screen.getByRole('button', { name: zhCN.audit.filters.apply }),
+    )
+    await waitForCondition(() => {
+      expect(seen.at(-1)).toEqual(['db.update', 'update'])
+    })
+    expect(
+      new URLSearchParams(window.location.search).get('action'),
+    ).toBe('db.update')
+    expect(chipsIn(actionLabel)).toEqual(['写入数据库：更新'])
+  })
+
+  it('labels both success spellings with the readable title and success tone and sends success with ok', async () => {
+    const user = userEvent.setup()
+    const seen: Array<readonly string[] | undefined> = []
+    const okRow: AdminAuditRecord = {
+      ...record,
+      id: 'ok-1',
+      action: 'tenant.create',
+      outcome: 'ok',
+    }
+    const successRow: AdminAuditRecord = {
+      ...record,
+      id: 'success-1',
+      action: 'tenant.delete',
+      outcome: 'success',
+    }
+    const operations = createAdminOperations(
+      vocabularyBackend({
+        listRecords: (params) => {
+          seen.push(params?.outcome)
+          return Promise.resolve(page([okRow, successRow]))
+        },
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    const table = await screen.findByRole('table')
+    for (const action of ['tenant.create', 'tenant.delete']) {
+      const row = within(table).getByText(action).closest('tr')!
+      const tag = within(row).getByText('成功').closest('.MuiChip-root')
+      expect(tag?.className).toContain('MuiChip-colorSuccess')
+    }
+    const okRowElement = within(table).getByText('tenant.create').closest('tr')!
+    expect(within(okRowElement).queryByText('ok')).toBeNull()
+    expect(within(okRowElement).getByTitle('ok')).toHaveTextContent('成功')
+    const successRowElement = within(table)
+      .getByText('tenant.delete')
+      .closest('tr')!
+    expect(within(successRowElement).queryByText('success')).toBeNull()
+    expect(within(successRowElement).getByTitle('success')).toHaveTextContent(
+      '成功',
+    )
+
+    const outcomeLabel = zhCN.audit.filters.outcome
+    await user.click(screen.getByLabelText(outcomeLabel))
+    await user.click(
+      await screen.findByRole('option', { name: '成功 success' }),
+    )
+    expect(chipsIn(outcomeLabel)).toEqual(['成功'])
+    await user.click(
+      screen.getByRole('button', { name: zhCN.audit.filters.apply }),
+    )
+    await waitForCondition(() => {
+      expect(seen.at(-1)).toEqual(['success', 'ok'])
+    })
+    expect(
+      new URLSearchParams(window.location.search).get('outcome'),
+    ).toBe('success')
+    const refreshed = await screen.findByRole('table')
+    for (const action of ['tenant.create', 'tenant.delete']) {
+      const row = within(refreshed).getByText(action).closest('tr')!
+      expect(
+        within(row).getByText('成功').closest('.MuiChip-root')?.className,
+      ).toContain('MuiChip-colorSuccess')
+    }
+  })
+
+  it('sends an unlisted action as typed and shows its raw value as a chip', async () => {
+    const user = userEvent.setup()
+    const seen: Array<readonly string[] | undefined> = []
+    const operations = createAdminOperations(
+      vocabularyBackend({
+        listRecords: (params) => {
+          seen.push(params?.action)
+          return Promise.resolve(page([record]))
+        },
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    await screen.findByRole('table')
+    const actionLabel = zhCN.audit.filters.action
+
+    await user.type(screen.getByLabelText(actionLabel), 'http.get')
+    await user.click(
+      screen.getByRole('button', { name: zhCN.audit.filters.apply }),
+    )
+    await waitForCondition(() => {
+      expect(seen.at(-1)).toEqual(['http.get'])
+    })
+    expect(chipsIn(actionLabel)).toEqual(['http.get'])
+    expect(
+      new URLSearchParams(window.location.search).get('action'),
+    ).toBe('http.get')
+  })
+
+  it('turns typed text into the selected term when applied without Enter and marks the export as apply-first while typing', async () => {
+    const user = userEvent.setup()
+    const seen: Array<readonly string[] | undefined> = []
+    const operations = createAdminOperations(
+      vocabularyBackend({
+        listRecords: (params) => {
+          seen.push(params?.action)
+          return Promise.resolve(page([record]))
+        },
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    await screen.findByRole('table')
+    const actionLabel = zhCN.audit.filters.action
+    const exportControl = screen.getByRole('button', {
+      name: zhCN.audit.export.label,
+    })
+
+    await user.type(screen.getByLabelText(actionLabel), 'update')
+    expect(exportControl).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByText(zhCN.audit.export.applyFirst)).toBeInTheDocument()
+
+    await user.click(
+      screen.getByRole('button', { name: zhCN.audit.filters.apply }),
+    )
+    await waitForCondition(() => {
+      expect(seen.at(-1)).toEqual(['db.update', 'update'])
+    })
+    expect(chipsIn(actionLabel)).toEqual(['写入数据库：更新'])
+    expect(screen.getByLabelText(actionLabel)).toHaveValue('')
+    expect(
+      new URLSearchParams(window.location.search).get('action'),
+    ).toBe('db.update')
+    expect(exportControl).not.toHaveAttribute('aria-disabled', 'true')
+    expect(screen.queryByText(zhCN.audit.export.applyFirst)).toBeNull()
+  })
+
+  it('reads names from the address and expands old spellings once the vocabulary answers', async () => {
+    const user = userEvent.setup()
+    window.history.replaceState(null, '', '/?action=update&outcome=success')
+    let releaseVocabulary!: (value: AuditAdminVocabulary) => void
+    let releaseRecords!: (value: ReturnType<typeof page>) => void
+    let recordCalls = 0
+    const reads: Array<Record<string, unknown>> = []
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getVocabulary: () =>
+          new Promise<AuditAdminVocabulary>((resolve) => {
+            releaseVocabulary = resolve
+          }),
+        listRecords: (params) => {
+          reads.push({ ...params })
+          recordCalls += 1
+          return recordCalls === 1
+            ? Promise.resolve(page([dbRecord]))
+            : new Promise<ReturnType<typeof page>>((resolve) => {
+                releaseRecords = resolve
+              })
+        },
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    await waitForCondition(() => expect(reads.length).toBeGreaterThan(0))
+    expect(reads[0]).toMatchObject({
+      action: ['update'],
+      outcome: ['success'],
+    })
+    expect(
+      screen.getByRole('status', { name: zhCN.audit.loading }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('table')).toBeNull()
+
+    await act(async () => {
+      releaseVocabulary(VOCABULARY)
+      await Promise.resolve()
+    })
+    await waitForCondition(() => expect(reads.length).toBeGreaterThan(1))
+    expect(reads.at(-1)).toMatchObject({
+      action: ['db.update', 'update'],
+      outcome: ['success', 'ok'],
+    })
+    expect(
+      screen.getByRole('status', { name: zhCN.audit.loading }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('table')).toBeNull()
+
+    await act(async () => {
+      releaseRecords(page([dbRecord]))
+      await Promise.resolve()
+    })
+    const table = await screen.findByRole('table')
+    expect(chipsIn(zhCN.audit.filters.action)).toEqual(['写入数据库：更新'])
+    expect(chipsIn(zhCN.audit.filters.outcome)).toEqual(['成功'])
+    expect(within(table).getByText('写入数据库：更新')).toBeInTheDocument()
+    expect(
+      within(table).getByText('成功').closest('.MuiChip-root')?.className,
+    ).toContain('MuiChip-colorSuccess')
+
+    await user.click(
+      screen.getByRole('button', { name: zhCN.audit.filters.apply }),
+    )
+    await waitForCondition(() => {
+      const query = new URLSearchParams(window.location.search)
+      expect(query.get('action')).toBe('db.update')
+      expect(query.get('outcome')).toBe('success')
+    })
+  })
+
+  it('sends the same expanded action and outcome to the list read and the export', async () => {
+    const capture = captureDownloads()
+    try {
+      const user = userEvent.setup()
+      const reads: Array<Record<string, unknown>> = []
+      const exports: AuditAdminRecordsExportParams[] = []
+      const operations = createAdminOperations(
+        vocabularyBackend({
+          listRecords: (params) => {
+            reads.push({ ...params })
+            return Promise.resolve(page([dbRecord]))
+          },
+          exportRecords: (params) => {
+            exports.push(params ?? {})
+            return Promise.resolve(new Blob([]))
+          },
+        }),
+      )
+      renderWithProviders(<AuditPage />, { operations })
+      await screen.findByRole('table')
+      const actionLabel = zhCN.audit.filters.action
+      const outcomeLabel = zhCN.audit.filters.outcome
+
+      await user.click(screen.getByLabelText(actionLabel))
+      await user.click(
+        await screen.findByRole('option', {
+          name: '写入数据库：更新 db.update',
+        }),
+      )
+      await user.click(screen.getByLabelText(outcomeLabel))
+      await user.click(
+        await screen.findByRole('option', { name: '成功 success' }),
+      )
+      await user.click(
+        screen.getByRole('button', { name: zhCN.audit.filters.apply }),
+      )
+      await waitForCondition(() => {
+        expect(reads.at(-1)).toMatchObject({
+          action: ['db.update', 'update'],
+          outcome: ['success', 'ok'],
+        })
+      })
+      await user.click(
+        screen.getByRole('button', { name: zhCN.audit.export.label }),
+      )
+      await waitForCondition(() => expect(exports).toHaveLength(1))
+      expect(exports[0]?.action).toEqual(reads.at(-1)?.action)
+      expect(exports[0]?.outcome).toEqual(reads.at(-1)?.outcome)
+    } finally {
+      capture.restore()
+    }
+  })
+
+  it('keeps the table loading and the export busy while the vocabulary has no answer, and starts no export', async () => {
+    let releaseVocabulary!: (value: AuditAdminVocabulary) => void
+    let exportCalls = 0
+    const reads: Array<Record<string, unknown>> = []
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getVocabulary: () =>
+          new Promise<AuditAdminVocabulary>((resolve) => {
+            releaseVocabulary = resolve
+          }),
+        listRecords: (params) => {
+          reads.push({ ...params })
+          return Promise.resolve(page([dbRecord]))
+        },
+        exportRecords: () => {
+          exportCalls += 1
+          return Promise.resolve(new Blob([]))
+        },
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    await waitForCondition(() => expect(reads.length).toBeGreaterThan(0))
+    expect(
+      screen.getByRole('status', { name: zhCN.audit.loading }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('table')).toBeNull()
+    const control = screen.getByRole('button', {
+      name: zhCN.audit.export.label,
+    })
+    expect(control).toHaveAttribute('aria-busy', 'true')
+    expect(control).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(control)
+    expect(exportCalls).toBe(0)
+
+    await act(async () => {
+      releaseVocabulary(VOCABULARY)
+      await Promise.resolve()
+    })
+    await screen.findByRole('table')
+    await waitForCondition(() => {
+      expect(control).not.toHaveAttribute('aria-busy')
+    })
+    expect(exportCalls).toBe(0)
+  })
+
+  it('shows the unavailable note and raw fallback, then reloads names when retried', async () => {
+    const user = userEvent.setup()
+    let vocabularyCalls = 0
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getVocabulary: () => {
+          vocabularyCalls += 1
+          return vocabularyCalls === 1
+            ? Promise.reject(new Error('boom'))
+            : Promise.resolve(VOCABULARY)
+        },
+        listRecords: () => Promise.resolve(page([dbRecord])),
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    expect(
+      await screen.findByText(zhCN.audit.vocabulary.unavailable),
+    ).toBeInTheDocument()
+    const retry = screen.getByRole('button', {
+      name: zhCN.audit.vocabulary.retry,
+    })
+    const table = await screen.findByRole('table')
+    expect(within(table).getByText('db.update')).toBeInTheDocument()
+    expect(within(table).queryByText('写入数据库：更新')).toBeNull()
+    expect(screen.queryByText('写入数据库：更新')).toBeNull()
+    expect(
+      within(table).getByText('ok').closest('.MuiChip-root')?.className,
+    ).toContain('MuiChip-colorDefault')
+
+    await user.click(retry)
+    await waitForCondition(() => {
+      expect(
+        screen.queryByText(zhCN.audit.vocabulary.unavailable),
+      ).toBeNull()
+    })
+    expect(
+      screen.queryByRole('button', { name: zhCN.audit.vocabulary.retry }),
+    ).toBeNull()
+    const refreshed = screen.getByRole('table')
+    expect(within(refreshed).getByText('写入数据库：更新')).toBeInTheDocument()
+    expect(
+      within(refreshed).getByText('成功').closest('.MuiChip-root')?.className,
+    ).toContain('MuiChip-colorSuccess')
+    expect(vocabularyCalls).toBe(2)
+  })
+
+  it('accepts typed raw values while the vocabulary read has failed', async () => {
+    const user = userEvent.setup()
+    const seen: Array<readonly string[] | undefined> = []
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getVocabulary: () => Promise.reject(new Error('boom')),
+        listRecords: (params) => {
+          seen.push(params?.action)
+          return Promise.resolve(page([record]))
+        },
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    expect(
+      await screen.findByText(zhCN.audit.vocabulary.unavailable),
+    ).toBeInTheDocument()
+    await screen.findByRole('table')
+    const actionLabel = zhCN.audit.filters.action
+
+    await user.click(screen.getByLabelText(actionLabel))
+    expect(
+      screen.queryByRole('option', { name: '修改设置 settings.set' }),
+    ).toBeNull()
+    await user.type(screen.getByLabelText(actionLabel), 'http.get')
+    await user.click(
+      screen.getByRole('button', { name: zhCN.audit.filters.apply }),
+    )
+    await waitForCondition(() => {
+      expect(seen.at(-1)).toEqual(['http.get'])
+    })
+    expect(chipsIn(actionLabel)).toEqual(['http.get'])
+    expect(
+      new URLSearchParams(window.location.search).get('action'),
+    ).toBe('http.get')
+  })
+
+  it('does not reread the vocabulary on page refresh', async () => {
+    const user = userEvent.setup()
+    let vocabularyCalls = 0
+    let recordCalls = 0
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getVocabulary: () => {
+          vocabularyCalls += 1
+          return Promise.resolve(VOCABULARY)
+        },
+        listRecords: () => {
+          recordCalls += 1
+          return Promise.resolve(page([dbRecord]))
+        },
+      }),
+    )
+    renderWithProviders(<AuditPage />, { operations })
+    const table = await screen.findByRole('table')
+    expect(within(table).getByText('写入数据库：更新')).toBeInTheDocument()
+    const vocabularyBefore = vocabularyCalls
+    const recordsBefore = recordCalls
+    const header = screen.getByRole('banner')
+
+    await user.click(
+      within(header).getByRole('button', { name: COPY.refresh }),
+    )
+    await waitForCondition(() => {
+      expect(recordCalls).toBeGreaterThan(recordsBefore)
+    })
+    await waitFor(() => {
+      expect(
+        within(header).getByRole('button', { name: COPY.refresh }),
+      ).not.toHaveAttribute('aria-busy')
+    })
+    expect(vocabularyCalls).toBe(vocabularyBefore)
+  })
+
+  it('keeps the selection and the address when the interface language changes and shows the new titles', async () => {
+    window.history.replaceState(null, '', '/?action=db.update&outcome=success')
+    let language = 'zh-CN'
+    const reads: Array<Record<string, unknown>> = []
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getVocabulary: () =>
+          Promise.resolve(
+            language === 'zh-CN' ? VOCABULARY : VOCABULARY_EN,
+          ),
+        listRecords: (params) => {
+          reads.push({ ...params })
+          return Promise.resolve(page([dbRecord]))
+        },
+      }),
+    )
+    const { i18n } = renderWithProviders(<AuditPage />, { operations })
+    const table = await screen.findByRole('table')
+    expect(within(table).getByText('写入数据库：更新')).toBeInTheDocument()
+    expect(chipsIn(zhCN.audit.filters.action)).toEqual(['写入数据库：更新'])
+    expect(chipsIn(zhCN.audit.filters.outcome)).toEqual(['成功'])
+
+    language = 'en-US'
+    await act(async () => {
+      await i18n.changeLanguage('en-US')
+    })
+    await waitForCondition(() => {
+      expect(chipsIn(enUS.audit.filters.action)).toEqual([
+        'Update database: update',
+      ])
+    })
+    expect(chipsIn(enUS.audit.filters.outcome)).toEqual(['Success'])
+    const refreshed = screen.getByRole('table')
+    expect(
+      within(refreshed).getByText('Update database: update'),
+    ).toBeInTheDocument()
+    expect(within(refreshed).getByText('Success')).toBeInTheDocument()
+    const query = new URLSearchParams(window.location.search)
+    expect(query.get('action')).toBe('db.update')
+    expect(query.get('outcome')).toBe('success')
+    expect(reads.at(-1)).toMatchObject({
+      action: ['db.update', 'update'],
+      outcome: ['success', 'ok'],
+    })
   })
 })

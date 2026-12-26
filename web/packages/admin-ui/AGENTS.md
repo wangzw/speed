@@ -389,7 +389,10 @@ What the pages reach through the bundle, grouped by surface:
 | `useSsoProviders`, `useSsoProvider`, `useCreateSsoProvider`, `useUpdateSsoProvider`, `useClaimSsoDomain`, `useDeleteSsoProvider`, `useRemoveSsoDomain`, `useVerifySsoDomain`, `useRefreshSsoMetadata`, `useReverifySsoDomains` | `/api/v1/tenants/:tenant/sso/providers`, `/api/v1/tenants/{tenant}/sso/providers/:id[/domains[/:domain[/verify]]|/metadata/refresh|/reverify-domains]` |
 | `useSettings`, `useSetSetting`, `useRemoveSetting` | `/api/v1/system/settings[/:namespace[/:key]]` |
 | `useSmsTemplates`, `useRegisterSmsTemplate`, `useOfferSmsTemplate`, `useSetSmsTemplateEnabled`, `useRemoveSmsTemplate` | `/api/v1/system/sms/templates[/submissions|/:name[/enabled]]` |
-| `useAuditRecords`, `useAuditRecord`, `exportAuditRecords` | `/api/v1/system/audit/records[/:id]`, `/api/v1/system/audit/export` |
+| `useAuditRecords`, `useAuditRecord`, `exportAuditRecords`, `useAuditVocabulary` | `/api/v1/system/audit/records[/:id]`, `/api/v1/system/audit/export`, `/api/v1/system/audit/vocabulary` |
+
+The audit vocabulary member's titles are rendered in the request's language,
+and its query key carries the interface language.
 
 The organization surface reads through `OrganizationAdminOperations`:
 `/api/v1/tenants/{tenant}/invitations` and `/members`, the tenant's SSO

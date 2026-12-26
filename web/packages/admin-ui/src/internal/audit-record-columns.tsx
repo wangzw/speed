@@ -8,7 +8,11 @@ import Typography from '@mui/material/Typography'
 import { CopyButton, LONG_TEXT_COLUMN_MAX_WIDTH, primaryColumnMaxWidthSx } from '@speed/ui-kit'
 import type { DataTableColumn } from '@speed/ui-kit'
 import { AuditActorIdentity, AuditObjectIdentity } from './account-identity.js'
-import { AuditOutcome, isFailureOutcome } from './audit-outcome.js'
+import { AuditOutcome } from './audit-outcome.js'
+import {
+  EMPTY_VOCABULARY,
+  type AuditVocabularyLookup,
+} from './audit-vocabulary.js'
 import { AdminLink } from './navigation.js'
 import type { AdminAuditRecord } from '../operations.js'
 
@@ -27,18 +31,22 @@ export interface AuditRecordColumnsOptions {
   readonly formatTime: (occurredAt: string) => string
   /** The detail link of a record; undefined renders the action as plain text. */
   readonly detailHref?: (record: AdminAuditRecord) => string | undefined
+  /** Resolves readable action titles and outcome tones; omitted resolves no terms. */
+  readonly vocabulary?: AuditVocabularyLookup
 }
 
 /**
  * Returns the time, action, actor and outcome columns. The action cell holds the
- * action line (a link when `detailHref` answers, followed by its copy control),
- * the object below it, and, in a container narrower than `sm`, the outcome tag of a
- * failed record, because the outcome column is hidden there.
+ * action line (a readable title before the recorded value when one exists, a
+ * link when `detailHref` answers, followed by its copy control), the object below
+ * it, and, in a container narrower than `sm`, the outcome tag of a failed record,
+ * because the outcome column is hidden there.
  */
 export function auditRecordColumns({
   headers,
   formatTime,
   detailHref,
+  vocabulary = EMPTY_VOCABULARY,
 }: AuditRecordColumnsOptions): DataTableColumn<AdminAuditRecord>[] {
   return [
     {
@@ -52,6 +60,32 @@ export function auditRecordColumns({
       header: headers.action,
       cell: (record) => {
         const href = detailHref?.(record)
+        const title = vocabulary.actionDisplayName(record.action)
+        const actionLine =
+          title === undefined ? (
+            href === undefined ? (
+              record.action
+            ) : (
+              <AdminLink href={href}>{record.action}</AdminLink>
+            )
+          ) : (
+            <>
+              {href === undefined ? (
+                title
+              ) : (
+                <AdminLink href={href}>{title}</AdminLink>
+              )}{' '}
+              <Box
+                component="span"
+                sx={(theme) => ({
+                  color: 'text.secondary',
+                  fontFamily: theme.typography.fontFamilyMono,
+                })}
+              >
+                {record.action}
+              </Box>
+            </>
+          )
         return (
           <Box sx={{ display: 'flex', flexDirection: 'column', rowGap: 0.25, minWidth: 0 }}>
             <Box
@@ -63,12 +97,15 @@ export function auditRecordColumns({
                 ...primaryColumnMaxWidthSx,
               }}
             >
-              <Typography variant="body2" noWrap title={record.action} sx={{ minWidth: 0 }}>
-                {href === undefined ? (
-                  record.action
-                ) : (
-                  <AdminLink href={href}>{record.action}</AdminLink>
-                )}
+              <Typography
+                variant="body2"
+                noWrap
+                title={
+                  title === undefined ? record.action : `${title} ${record.action}`
+                }
+                sx={{ minWidth: 0 }}
+              >
+                {actionLine}
               </Typography>
               <CopyButton value={record.action} pinned />
             </Box>
@@ -81,9 +118,9 @@ export function auditRecordColumns({
                 <AuditObjectIdentity object={record.object} />
               </Typography>
             )}
-            {isFailureOutcome(record.outcome) && (
+            {vocabulary.isFailureOutcome(record.outcome) && (
               <Box sx={{ display: { '@': 'block', '@sm': 'none' } }}>
-                <AuditOutcome value={record.outcome} />
+                <AuditOutcome value={record.outcome} vocabulary={vocabulary} />
               </Box>
             )}
           </Box>
@@ -108,7 +145,9 @@ export function auditRecordColumns({
       header: headers.outcome,
       priority: 'high',
       cellWrap: 'nowrap',
-      cell: (record) => <AuditOutcome value={record.outcome} />,
+      cell: (record) => (
+        <AuditOutcome value={record.outcome} vocabulary={vocabulary} />
+      ),
     },
   ]
 }
