@@ -1034,6 +1034,18 @@
       "serviceAccountDisabledNote": "服务账户不能在这里重新启用，请在所属组织的服务账户页上启用。",
       "enableAction": "启用"
     },
+    "disableConfirm": {
+      "title": "停用账户{{account}}",
+      "titleUnnamed": "停用这个账户",
+      "message": "停用后，这个账户的全部会话立即结束，重新启用之前不能登录。",
+      "confirmLabel": "停用账户"
+    },
+    "disableServiceAccountConfirm": {
+      "title": "停用服务账户{{account}}",
+      "titleUnnamed": "停用这个服务账户",
+      "message": "停用后，使用它的工具立即失去访问：它的服务密钥不能再换取访问令牌，也不能直接调用接口，此前换得的访问令牌同样失效。在这里停用之后，只能在它所属组织的服务账户页重新启用。",
+      "confirmLabel": "停用服务账户"
+    },
     "mfa": {
       "label": "MFA 要求",
       "required": "必须",
@@ -1070,7 +1082,8 @@
       "usernameInvalid": "该用户名不符合规则，请按提示修改。",
       "discardTitle": "放弃未保存的更改",
       "discardMessage": "关闭面板会丢弃已填写的内容。",
-      "discardConfirm": "放弃"
+      "discardConfirm": "放弃",
+      "discardCancel": "继续编辑"
     },
     "writes": {
       "title": "账户操作"
@@ -1114,9 +1127,11 @@
     },
     "resetMFA": "重置 MFA",
     "resetMFATitle": "重置 MFA",
+    "resetMFAConfirm": "重置 MFA",
     "resetMFAMessage": "移除该账户已注册的全部认证因子。",
     "revokeSessions": "撤销全部会话",
     "revokeSessionsTitle": "撤销全部会话",
+    "revokeSessionsConfirm": "撤销全部会话",
     "revokeSessionsMessage": "撤销该账户当前的全部会话。",
     "revokeSessionsMessageCurrent": "撤销该账户当前的全部会话。其中包括你当前的会话，撤销后你也会退出登录。",
     "factors": {
@@ -1170,6 +1185,7 @@
       "revoke": "撤销",
       "revokeAria": "撤销会话 {{id}}",
       "revokeTitle": "撤销会话",
+      "revokeConfirm": "撤销会话",
       "revokeMessage": "撤销会话「{{id}}」。",
       "revokeMessageCurrent": "撤销会话「{{id}}」。这是你当前的会话，撤销后你也会退出登录。",
       "current": "当前会话"
@@ -1179,7 +1195,8 @@
       "submit": "移除",
       "unavailable": "填写要移除的登录标识。",
       "confirmTitle": "移除登录标识",
-      "confirmMessage": "从该账户移除登录标识「{{identifier}}」。用户名不可移除。"
+      "confirmMessage": "从该账户移除登录标识「{{identifier}}」。用户名不可移除。",
+      "confirmLabel": "移除登录标识"
     }
   },
   "serviceAccounts": {
@@ -1216,7 +1233,12 @@
       "submitDisabled": "启用",
       "disableNote": "停用后，它的服务密钥立即不能再用来换取访问令牌或直接调用接口。",
       "disabledSaved": "已停用服务账户“{{name}}”，它的服务密钥不能再用",
-      "enabledSaved": "已启用服务账户“{{name}}”"
+      "enabledSaved": "已启用服务账户“{{name}}”",
+      "disableConfirm": {
+        "title": "停用服务账户“{{name}}”",
+        "message": "停用后，使用它的工具立即失去访问：它的服务密钥不能再换取访问令牌，也不能直接调用接口，此前换得的访问令牌同样失效。重新启用之后，仍然有效的服务密钥恢复可用。",
+        "confirmLabel": "停用服务账户"
+      }
     },
     "create": {
       "title": "新建服务账户",
@@ -1228,6 +1250,7 @@
       "discardTitle": "放弃未保存的更改",
       "discardMessage": "关闭面板会丢弃已填写的内容。",
       "discardConfirm": "放弃",
+      "discardCancel": "继续编辑",
       "created": "已建立服务账户“{{name}}”。接下来为它绑定角色、签发服务密钥。"
     },
     "detail": {
@@ -1299,9 +1322,11 @@
       "discardTitle": "关闭前确认已保存这把服务密钥",
       "discardMessage": "关闭后无法再次查看这把服务密钥。密钥本身仍然有效，丢掉的只是这一次查看的机会。",
       "discardConfirm": "我已保存，关闭",
+      "discardCancel": "继续查看",
       "revoke": "撤销",
       "revokeAria": "撤销密钥 {{label}}",
       "revokeTitle": "撤销服务密钥",
+      "revokeConfirm": "撤销密钥",
       "revokeMessage": "撤销服务密钥「{{label}}」。该密钥与它此前换得的访问令牌立即失效。",
       "revoked": "服务密钥「{{label}}」已撤销",
       "revokeAriaUnnamed": "撤销在 {{created}} 创建的密钥",
@@ -1340,6 +1365,7 @@
       "unbind": "解绑",
       "unbindAria": "解绑角色 {{role}}",
       "unbindTitle": "解绑角色",
+      "unbindConfirm": "解绑角色",
       "unbindMessage": "解绑后，角色「{{role}}」的权限立即停止作用于服务账户「{{account}}」及其现存的服务密钥。",
       "bindSaved": "已为服务账户「{{account}}」绑定角色「{{role}}」",
       "bindRemoved": "已解除服务账户「{{account}}」的角色「{{role}}」",
@@ -1347,7 +1373,14 @@
       "escalationBlocked": "该角色包含你无权授予的权限，不能绑定。",
       "escalationUnconfirmed": "该角色有授权缺少权限码，无法确认其权限，不能绑定。",
       "escalationFailed": "无法核实该角色的权限，暂时不能绑定。",
-      "escalationRetry": "重试"
+      "escalationRetry": "重试",
+      "dangerous": {
+        "title": "绑定含高风险权限的角色“{{role}}”",
+        "message": "绑定之后，使用服务账户“{{account}}”的工具将能做这些事：{{permissions}}。这些权限会扩大它对其他账户或权限策略的权力。",
+        "item": "{{label}}（{{permission}}）",
+        "separator": "；",
+        "confirmLabel": "绑定角色"
+      }
     },
     "marker": "服务账户"
   },
@@ -1391,6 +1424,7 @@
     "revoke": "撤销",
     "revokeAriaWithId": "撤销会话 {{id}}",
     "revokeTitle": "撤销会话",
+    "revokeConfirm": "撤销会话",
     "revokeMessage": "撤销会话「{{id}}」。",
     "revokeMessageCurrent": "撤销会话「{{id}}」。这是你当前的会话，撤销后你也会退出登录。",
     "current": "当前会话",
@@ -1772,6 +1806,7 @@
     "delete": "删除",
     "deleteAria": "删除提供方 {{name}}",
     "deleteTitle": "删除 SSO 提供方",
+    "deleteConfirm": "删除提供方",
     "deleteMessage": "删除提供方「{{name}}」及其全部域名。",
     "deleted": "已删除提供方「{{name}}」",
     "refreshMetadataSaved": "已刷新提供方「{{name}}」的元数据",
@@ -1807,6 +1842,7 @@
       "remove": "移除",
       "removeAria": "移除域名 {{domain}}",
       "removeTitle": "移除域名",
+      "removeConfirm": "移除域名",
       "removeMessage": "从该提供方移除域名「{{domain}}」。"
     },
     "provider": {
@@ -1886,6 +1922,7 @@
     "remove": "移除",
     "removeAria": "移除模板 {{name}}",
     "removeTitle": "移除模板",
+    "removeConfirm": "移除模板",
     "removeMessage": "移除短信模板「{{name}}」。",
     "removed": "模板「{{name}}」已移除",
     "enabledToast": "模板「{{name}}」已启用发送",

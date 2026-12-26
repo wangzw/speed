@@ -1034,6 +1034,18 @@
       "serviceAccountDisabledNote": "A service account cannot be re-enabled here. Enable it on the service accounts page of its owning organization.",
       "enableAction": "Enable"
     },
+    "disableConfirm": {
+      "title": "Disable account {{account}}",
+      "titleUnnamed": "Disable this account",
+      "message": "Once disabled, every session of this account ends at once, and it cannot sign in until it is enabled again.",
+      "confirmLabel": "Disable account"
+    },
+    "disableServiceAccountConfirm": {
+      "title": "Disable service account {{account}}",
+      "titleUnnamed": "Disable this service account",
+      "message": "Once disabled, the tool using it loses access at once: its service secrets can no longer be exchanged for access tokens or presented directly, and access tokens obtained earlier stop working too. Once disabled here, it can be enabled again only on the service accounts page of its organization.",
+      "confirmLabel": "Disable service account"
+    },
     "mfa": {
       "label": "MFA requirement",
       "required": "Required",
@@ -1070,7 +1082,8 @@
       "usernameInvalid": "That username doesn't meet the rules shown here.",
       "discardTitle": "Discard unsaved changes",
       "discardMessage": "Closing the panel discards what you have entered.",
-      "discardConfirm": "Discard"
+      "discardConfirm": "Discard",
+      "discardCancel": "Keep editing"
     },
     "writes": {
       "title": "Account actions"
@@ -1114,9 +1127,11 @@
     },
     "resetMFA": "Reset MFA",
     "resetMFATitle": "Reset MFA",
+    "resetMFAConfirm": "Reset MFA",
     "resetMFAMessage": "Remove every factor this account has registered.",
     "revokeSessions": "Revoke all sessions",
     "revokeSessionsTitle": "Revoke all sessions",
+    "revokeSessionsConfirm": "Revoke all sessions",
     "revokeSessionsMessage": "Revoke every session this account currently has.",
     "revokeSessionsMessageCurrent": "Revoke every session this account currently has. This includes your current session, so revoking them signs you out too.",
     "factors": {
@@ -1170,6 +1185,7 @@
       "revoke": "Revoke",
       "revokeAria": "Revoke session {{id}}",
       "revokeTitle": "Revoke session",
+      "revokeConfirm": "Revoke session",
       "revokeMessage": "Revoke the session \"{{id}}\".",
       "revokeMessageCurrent": "Revoke the session \"{{id}}\". It is your current session, so revoking it signs you out too.",
       "current": "Current session"
@@ -1179,7 +1195,8 @@
       "submit": "Remove",
       "unavailable": "Enter the login identifier to remove.",
       "confirmTitle": "Remove login identifier",
-      "confirmMessage": "Remove the login identifier \"{{identifier}}\" from this account. A username cannot be removed."
+      "confirmMessage": "Remove the login identifier \"{{identifier}}\" from this account. A username cannot be removed.",
+      "confirmLabel": "Remove sign-in identifier"
     }
   },
   "serviceAccounts": {
@@ -1216,7 +1233,12 @@
       "submitDisabled": "Enable",
       "disableNote": "Once disabled, its service secrets can no longer be exchanged for access tokens or presented directly.",
       "disabledSaved": "Service account \"{{name}}\" disabled; its service secrets can no longer be used",
-      "enabledSaved": "Service account \"{{name}}\" enabled"
+      "enabledSaved": "Service account \"{{name}}\" enabled",
+      "disableConfirm": {
+        "title": "Disable service account \"{{name}}\"",
+        "message": "Once disabled, the tool using it loses access at once: its service secrets can no longer be exchanged for access tokens or presented directly, and access tokens obtained earlier stop working too. Once enabled again, the service secrets that are still valid work again.",
+        "confirmLabel": "Disable service account"
+      }
     },
     "create": {
       "title": "New service account",
@@ -1228,6 +1250,7 @@
       "discardTitle": "Discard unsaved changes",
       "discardMessage": "Closing the panel discards what you entered.",
       "discardConfirm": "Discard",
+      "discardCancel": "Keep editing",
       "created": "Service account \"{{name}}\" created. Next, bind it roles and issue it service secrets."
     },
     "detail": {
@@ -1299,9 +1322,11 @@
       "discardTitle": "Make sure you saved this service secret",
       "discardMessage": "After closing you cannot view this service secret again. The secret itself stays valid; only this one view is lost.",
       "discardConfirm": "I saved it, close",
+      "discardCancel": "Keep viewing",
       "revoke": "Revoke",
       "revokeAria": "Revoke secret {{label}}",
       "revokeTitle": "Revoke service secret",
+      "revokeConfirm": "Revoke secret",
       "revokeMessage": "Revoke the service secret \"{{label}}\". The secret and the access tokens it exchanged for stop working immediately.",
       "revoked": "Service secret \"{{label}}\" revoked",
       "revokeAriaUnnamed": "Revoke the secret created {{created}}",
@@ -1340,6 +1365,7 @@
       "unbind": "Unbind",
       "unbindAria": "Unbind role {{role}}",
       "unbindTitle": "Unbind role",
+      "unbindConfirm": "Unbind role",
       "unbindMessage": "After unbinding, the permissions of role \"{{role}}\" stop applying to service account \"{{account}}\" and its live service secrets at once.",
       "bindSaved": "Role \"{{role}}\" bound to service account \"{{account}}\"",
       "bindRemoved": "Role \"{{role}}\" unbound from service account \"{{account}}\"",
@@ -1347,7 +1373,14 @@
       "escalationBlocked": "This role contains permissions you cannot grant, so it cannot be bound.",
       "escalationUnconfirmed": "A grant of this role carries no permission code, so its permissions cannot be confirmed and it cannot be bound.",
       "escalationFailed": "The role's permissions could not be checked, so it cannot be bound right now.",
-      "escalationRetry": "Retry"
+      "escalationRetry": "Retry",
+      "dangerous": {
+        "title": "Bind role \"{{role}}\", which carries high-risk permissions",
+        "message": "Once it is bound, the tool using service account \"{{account}}\" can do these things: {{permissions}}. These permissions widen its power over other accounts or over the permission policy.",
+        "item": "{{label}} ({{permission}})",
+        "separator": "; ",
+        "confirmLabel": "Bind role"
+      }
     },
     "marker": "Service account"
   },
@@ -1391,6 +1424,7 @@
     "revoke": "Revoke",
     "revokeAriaWithId": "Revoke session {{id}}",
     "revokeTitle": "Revoke session",
+    "revokeConfirm": "Revoke session",
     "revokeMessage": "Revoke the session \"{{id}}\".",
     "revokeMessageCurrent": "Revoke the session \"{{id}}\". It is your current session, so revoking it signs you out too.",
     "current": "Current session",
@@ -1772,6 +1806,7 @@
     "delete": "Delete",
     "deleteAria": "Delete provider {{name}}",
     "deleteTitle": "Delete SSO provider",
+    "deleteConfirm": "Delete provider",
     "deleteMessage": "Delete the provider \"{{name}}\" and all of its domains.",
     "deleted": "Provider \"{{name}}\" deleted",
     "refreshMetadataSaved": "Metadata of provider \"{{name}}\" refreshed",
@@ -1807,6 +1842,7 @@
       "remove": "Remove",
       "removeAria": "Remove domain {{domain}}",
       "removeTitle": "Remove domain",
+      "removeConfirm": "Remove domain",
       "removeMessage": "Remove the domain \"{{domain}}\" from this provider."
     },
     "provider": {
@@ -1886,6 +1922,7 @@
     "remove": "Remove",
     "removeAria": "Remove template {{name}}",
     "removeTitle": "Remove template",
+    "removeConfirm": "Remove template",
     "removeMessage": "Remove the SMS template \"{{name}}\".",
     "removed": "Template \"{{name}}\" removed",
     "enabledToast": "Sending of template \"{{name}}\" enabled",
