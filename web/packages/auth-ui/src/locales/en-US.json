@@ -330,7 +330,7 @@
   },
   "impersonation": {
     "regionLabel": "Impersonation notice",
-    "actingAs": "You are operating as {{subject}}.",
+    "actingAs": "You are operating on behalf of {{subject}}",
     "actingAsShort": "Acting as {{subject}}",
     "accountUnavailable": "Account unavailable",
     "tenant": "Organization: {{tenant}}",

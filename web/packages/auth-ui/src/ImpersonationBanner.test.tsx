@@ -457,8 +457,12 @@ describe('ImpersonationBanner', () => {
     const [before = '', after = ''] = zhCN.impersonation.actingAs.split(
       '{{subject}}',
     )
-    expect(markup.split(before)).toHaveLength(2)
-    expect(markup.split(after)).toHaveLength(2)
+    if (before !== '') {
+      expect(markup.split(before)).toHaveLength(2)
+    }
+    if (after !== '') {
+      expect(markup.split(after)).toHaveLength(2)
+    }
     expect(markup.split(`>${SUBJECT}<`)).toHaveLength(2)
   })
 

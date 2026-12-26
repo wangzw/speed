@@ -449,6 +449,58 @@ describe('ImpersonationBanner geometry in Chromium', () => {
     },
   )
 
+  it.each(['en-US', 'zh-CN'] as const)(
+    'ends the acting-as sentence with the subject so a long name truncates at the sentence end (%s)',
+    async (language) => {
+      await page.viewport(390, 844)
+      const bundle = bundles[language]
+      const subjectName = 'Alexandria Konstantinopoulos-Wellington'
+      const sentence = bundle.impersonation.actingAs.replace(
+        '{{subject}}',
+        subjectName,
+      )
+      renderWithProviders(
+        <ImpersonationBanner
+          impersonation={{
+            subject: subjectName,
+            tenant: TENANT,
+            expiresAt: futureExpiry(),
+          }}
+          onEnd={() => undefined}
+          onToggleCollapsed={() => undefined}
+        />,
+        { language },
+      )
+      await document.fonts.ready
+
+      const region = screen.getByRole('region', {
+        name: bundle.impersonation.regionLabel,
+      })
+      expect(region).toHaveTextContent(sentence)
+      await waitFor(() => {
+        expect(screen.getByRole('status')).toHaveTextContent(sentence)
+      })
+
+      const subject = screen.getByText(subjectName)
+      expect(subject).toHaveAttribute('title', subjectName)
+      expect(subject.scrollWidth).toBeGreaterThan(subject.clientWidth)
+
+      const sentenceNode = subject.parentElement as HTMLElement
+      let after = ''
+      let current: Element = subject
+      while (current !== sentenceNode) {
+        let sibling: Node | null = current.nextSibling
+        while (sibling !== null) {
+          after += sibling.textContent ?? ''
+          sibling = sibling.nextSibling
+        }
+        current = current.parentElement as Element
+      }
+      expect(after).toBe('')
+      expect(sentenceNode.textContent).toBe(sentence)
+    },
+  )
+
   it('keeps truncated long values in the expanded banner to at most two lines at 1280px', async () => {
     await page.viewport(1280, 900)
     renderBanner(

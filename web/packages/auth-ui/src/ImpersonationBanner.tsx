@@ -192,11 +192,11 @@ function ActingAs({ subject }: { readonly subject: string }): ReactElement {
   const [before, after] = parts as [string, string]
   return (
     <>
-      {before}
+      {before === '' ? null : before}
       <Box component="span" title={subject} sx={subjectSx}>
         {subject}
       </Box>
-      {after}
+      {after === '' ? null : after}
     </>
   )
 }

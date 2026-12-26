@@ -330,8 +330,8 @@
   },
   "impersonation": {
     "regionLabel": "代为操作提示",
-    "actingAs": "你正在代{{subject}}操作。",
-    "actingAsShort": "代{{subject}}操作",
+    "actingAs": "你正在代为操作：{{subject}}",
+    "actingAsShort": "代为操作：{{subject}}",
     "accountUnavailable": "账户不可用",
     "tenant": "组织：{{tenant}}",
     "expiresAt": "{{expiresAt}}到期",
