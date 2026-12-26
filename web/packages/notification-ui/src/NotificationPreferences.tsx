@@ -3,7 +3,7 @@
  * one column per served channel. Unsubscribable types are unavailable.
  */
 
-import { Fragment, useId, type ChangeEvent } from 'react'
+import { Fragment, useId, useState, type ChangeEvent } from 'react'
 import Box from '@mui/material/Box'
 import Checkbox from '@mui/material/Checkbox'
 import Skeleton from '@mui/material/Skeleton'
@@ -15,6 +15,8 @@ import TableHead from '@mui/material/TableHead'
 import TableRow from '@mui/material/TableRow'
 import Typography from '@mui/material/Typography'
 import type { NotificationPreference } from '@speed/api-sdk'
+import { isTenantAdmissionRefusal } from '@speed/auth-core'
+import { SESSION_LIFECYCLE_ERROR_CODES } from '@speed/i18n'
 import {
   SectionCard,
   WriteFeedbackRegion,
@@ -33,16 +35,26 @@ import { useNotificationUiTranslation } from './internal/translation.js'
 
 const CHANNELS = ['in_app', 'email', 'sms'] as const
 
+const SESSION_ERROR_CODES: ReadonlySet<string> = new Set(
+  SESSION_LIFECYCLE_ERROR_CODES,
+)
+
 /** Props shaping the preference matrix: a per-type label and an optional
  * group heading that enables grouped rendering. */
 export type NotificationPreferencesProps = {
   /**
-   * The visible label of one type row; defaults to the type key. The
-   * label is also the type named in each cell's accessible name.
+   * The visible label of one type row; defaults to the type's readable
+   * title from the taxonomy, falling back to the type key when it has no
+   * title. The label is also the type named in each cell's accessible
+   * name.
    */
   readonly typeLabel?: (type: {
     readonly key: string
     readonly group: string
+    /** The type's readable name from the taxonomy; empty when none. */
+    readonly title: string
+    /** The group's readable name from the taxonomy; empty when none. */
+    readonly groupTitle: string
   }) => string
   /**
    * The heading of one group of rows. Supplying it turns on grouped
@@ -123,7 +135,7 @@ function PreferenceCell({
 /** Renders the preference matrix, one row per type and one column per
  * served channel. */
 export function NotificationPreferences({
-  typeLabel = (type) => type.key,
+  typeLabel = (type) => type.title || type.key,
   groupLabel,
 }: NotificationPreferencesProps = {}) {
   const { t } = useNotificationUiTranslation()
@@ -134,11 +146,15 @@ export function NotificationPreferences({
   const feedback = useWriteFeedback()
   const resolveError = useNotificationUiErrorText()
   const noteIdBase = useId()
+  const [failureTarget, setFailureTarget] = useState<{
+    readonly label: string
+    readonly channel: (typeof CHANNELS)[number]
+  } | null>(null)
 
   const rows = preferences.data ?? []
   const pending = preferences.isPending && preferences.data === undefined
-  const unsubscribable = new Map(
-    (types.data ?? []).map((type) => [type.key, type.unsubscribable] as const),
+  const typesByKey = new Map(
+    (types.data ?? []).map((type) => [type.key, type] as const),
   )
 
   const columns = CHANNELS.filter(
@@ -148,6 +164,22 @@ export function NotificationPreferences({
   const writePending = feedback.pending
   const pendingTarget = writePending ? setPreference.variables : undefined
 
+  const resolveFeedback = (code: string): string => {
+    const reason = resolveError(code)
+    if (
+      failureTarget === null ||
+      isTenantAdmissionRefusal({ code }) ||
+      SESSION_ERROR_CODES.has(code)
+    ) {
+      return reason
+    }
+    return t('preferences.failed', {
+      type: failureTarget.label,
+      channel: t(`preferences.channel.${failureTarget.channel}`),
+      reason,
+    })
+  }
+
   const toggle = (
     preference: NotificationPreference,
     label: string,
@@ -155,6 +187,7 @@ export function NotificationPreferences({
     enabled: boolean,
   ): void => {
     const typeKey = preference.type_key
+    setFailureTarget({ label, channel })
     void feedback.run(async () => {
       await setPreference.mutateAsync({
         typeKey,
@@ -174,16 +207,19 @@ export function NotificationPreferences({
   }
 
   const renderRow = (preference: NotificationPreference) => {
-    const locked = unsubscribable.get(preference.type_key) === false
+    const type = typesByKey.get(preference.type_key)
+    const locked = type?.unsubscribable === false
     const label = typeLabel({
       key: preference.type_key,
       group: preference.group,
+      title: type?.title ?? '',
+      groupTitle: type?.group_title ?? '',
     })
     const noteId = locked
       ? `${noteIdBase}-${encodeURIComponent(preference.type_key)}`
       : undefined
     return (
-      <TableRow key={preference.type_key}>
+      <TableRow key={preference.type_key} data-type-key={preference.type_key}>
         <TableCell>
           <Typography variant="body2">{label}</Typography>
           {locked && (
@@ -288,7 +324,7 @@ export function NotificationPreferences({
             </TableContainer>
             <WriteFeedbackRegion
               outcome={feedback.outcome}
-              resolve={resolveError}
+              resolve={resolveFeedback}
               sx={{ px: 3, py: 2 }}
             />
           </Fragment>

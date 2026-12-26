@@ -1,4 +1,5 @@
 import { useCallback, useMemo } from 'react'
+import { useTranslation } from '@speed/i18n'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   getNotificationInboxGetUnreadCountQueryKey,
@@ -99,7 +100,12 @@ export function useNotificationPreferences() {
 }
 
 export function useNotificationTypes() {
-  const bareKey = useMemo(() => getNotificationPreferencesListTypesQueryKey(), [])
+  const { i18n } = useTranslation()
+  const language = i18n.language
+  const bareKey = useMemo(
+    () => [...getNotificationPreferencesListTypesQueryKey(), language] as const,
+    [language],
+  )
   const { tenantId, queryKey } = useTenantQueryKey(bareKey)
   return useNotificationPreferencesListTypes<readonly NotificationType[]>({
     query: {
@@ -146,6 +152,9 @@ export function useMarkAllNotificationsRead() {
 export function useSetNotificationPreference() {
   const invalidate = useInvalidateNotifications()
   return useNotificationPreferencesUpdatePreference({
-    mutation: { onSuccess: () => invalidate() },
+    mutation: {
+      onSuccess: () => invalidate(),
+      onError: () => invalidate(),
+    },
   })
 }

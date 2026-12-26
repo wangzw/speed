@@ -18,9 +18,10 @@ live stream through the assembled client's event-stream opener.
   generated react-query hooks wrapped in `src/internal/queries.ts` and
   keyed under the acting tenant (`@speed/auth-core`'s `tenantQueryKey`,
   via `useTenantQueryKey`); writes are generated mutations whose success
-  invalidates the tenant's notification reads. Nothing here builds a
-  client, hand-writes a query key, reads storage, navigates or touches
-  HTTP directly.
+  invalidates the tenant's notification reads, and a refused preference
+  write invalidates them too so the matrix re-reads the server's answer.
+  Nothing here builds a client, hand-writes a query key, reads storage,
+  navigates or touches HTTP directly.
 - **The live stream lives in the transport, not here.** The subscription
   opens `GET /notifications/stream` through the host-supplied opener
   (`@speed/api-client`'s `EventStreamOpener`, the assembled client's

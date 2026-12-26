@@ -71,6 +71,7 @@
     "unsubscribableNote": "Required notification, cannot be turned off",
     "channelToggleAria": "{{type}}: {{channel}}",
     "saved": "{{type}}: {{channel}} notifications are now {{state}}.",
+    "failed": "{{type}}: {{channel}} notifications were not changed. {{reason}}",
     "state": {
       "enabled": "on",
       "disabled": "off"

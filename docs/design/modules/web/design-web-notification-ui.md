@@ -83,12 +83,12 @@ interface NotificationInboxProps {
 
 ```ts
 interface NotificationPreferencesProps {
-  typeLabel?: (type: { key: string; group: string }) => string  // 缺省为 type key
+  typeLabel?: (type: { key: string; group: string; title: string; groupTitle: string }) => string  // 缺省为分类法给出的可读名，为空时回落到类型键
   groupLabel?: (group: string) => string                        // 给出即按分组渲染
 }
 ```
 
-`typeLabel` 的返回值同时用于行的可见标签与每个渠道格的 `aria-label` 中的类型名，读屏与视觉因此得到同一个名字。`groupLabel` 给出时行按 `group` 的首次出现顺序分组，每组之前渲染一行横跨全部列的组标题；不给时整张表不分组。
+`typeLabel` 的返回值同时用于行的可见标签与每个渠道格的 `aria-label` 中的类型名，读屏与视觉因此得到同一个名字。入参里的 `title` 与 `groupTitle` 取自 `GET /notifications/types` 按请求语言渲染的 `title`、`group_title`（[notification-preferences](../notification/design-notification-preferences.md)），分类法还没读到或没有这一项时为空串；缺省标签取 `title`，为空时取类型键。类型键不作为可见文字出现，每行以 `data-type-key` 携带它。`groupLabel` 给出时行按 `group` 的首次出现顺序分组，每组之前渲染一行横跨全部列的组标题；不给时整张表不分组。
 
 ### 通知界面的入参
 
@@ -256,7 +256,7 @@ graph TD
 收件箱与偏好矩阵各是一个反馈作用域，按 [ui-kit](design-web-ui-kit.md) 的“写入的反馈”组织（[ADR-web-write-feedback](../../../adr/adr-web-write-feedback.md)）。
 
 - **收件箱的标记已读与全部标记已读共用一个槽，作用域内的写入控件互锁。** 任一写入进行中，发起这次写入的控件标忙，作用域内其余写入控件（全部标记已读、各行的标记已读、可激活消息的标题与翻页）呈不可用，都保持可聚焦（见 ui-kit“写入的反馈”），与偏好矩阵一致；作用域内的尝试因此不重叠，一次全部已读的失败不会被并发的标记已读的成功替换。标记一条已读也落成功文案，不只靠行上的已读标记翻转。单行标记成功后该行的标记已读随行转为已读而卸载，焦点在同一提交内交给下一未读行的同一控件，没有则上一行，再没有则列表容器；仅当卸载使焦点落到页面主体时才移交，操作者已把焦点移开则保持不动。
-- **偏好矩阵的写入落成功文案，点明类型与渠道；失败渲染一条横幅，文本是该失败码的文本，紧贴矩阵。** 写入进行中，发起写入的单元标忙，其余单元呈不可用（都保持可聚焦）；失败的单元由矩阵回到服务端应答而可辨认，单元的 `aria-label` 给出它的类型与渠道。
+- **偏好矩阵的写入落成功文案，点明类型与渠道；失败渲染一条横幅，同样先点明没有改成的类型与渠道，再接该失败码的文本，紧贴矩阵。** 准入层拒绝与会话类错误只渲染该失败码的文本。写入进行中，发起写入的单元标忙，其余单元呈不可用（都保持可聚焦）；失败之后偏好读失效一次，失败的单元显示服务端应答，单元的 `aria-label` 给出它的类型与渠道。
 - **读的刷新失败保留旧数据并标明。** 收件箱列表与偏好矩阵在已有数据时刷新失败（标记已读或写偏好之后的失效重读、标签页重新可见的重读、实时连接重新连上后的重读）都保持旧内容，其上渲染陈旧提示与重试；勾选态因此是最近一次成功读到的服务端应答。类型分类法的刷新失败不标明：分类法只作提示，不因写入而失效，缓存值仍然正确。
 - **未读铃铛没有失败态，这是有意的。** 未读数读失败时铃铛保持最后一次读到的值（从未读到过则为零），不渲染错误与重试，也不显示实时连接的状态；未读数的读失败不在任何界面上可见，收件箱列表与偏好矩阵的读失败各在自己的界面上渲染占位。
 
@@ -298,6 +298,7 @@ graph TD
 | 未读计数供任何控件使用，含上限与可及名短语 | 已实现 | `web/packages/notification-ui/src/useNotificationUnread.ts` `useNotificationUnread`、`NotificationUnread`、`NOTIFICATION_BADGE_MAX` |
 | 收件箱界面与标记已读 | 已实现 | `web/packages/notification-ui/src/NotificationInbox.tsx` `NotificationInbox` |
 | 偏好矩阵的读写 | 已实现 | `web/packages/notification-ui/src/NotificationPreferences.tsx` `NotificationPreferences` |
+| 偏好矩阵以分类法的可读名为类型标签，为空时回落到类型键 | 已实现 | `web/packages/notification-ui/src/NotificationPreferences.tsx` `NotificationPreferences`、`NotificationPreferencesProps` |
 | 通知界面的组合 | 已实现 | `web/packages/notification-ui/src/NotificationCenter.tsx` `NotificationCenter` |
 | 实时订阅 provider | 已实现 | `web/packages/notification-ui/src/NotificationStream.tsx` `NotificationStreamProvider` |
 | 声明式路由入口 | 已实现 | `web/packages/notification-ui/src/routes.tsx` `notificationRoutes` |
