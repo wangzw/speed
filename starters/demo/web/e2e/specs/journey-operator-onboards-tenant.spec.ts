@@ -678,7 +678,7 @@ test('operator-onboards-tenant: an operator registers a tenant, invites its firs
       await expect(
         invitationSection(page)
           .getByRole('heading', {
-            name: copy('adminUi', 'invitations.empty.filteredTitle'),
+            name: copy('adminUi', 'invitations.empty.title'),
             exact: true,
           }),
       ).toBeVisible()
@@ -759,7 +759,9 @@ test('operator-onboards-tenant: an operator registers a tenant, invites its firs
         table,
         copy('adminUi', 'invitations.column.invitedBy'),
       )
-      await expect(row.getByRole('cell').nth(roleColumn)).toHaveText('')
+      await expect(row.getByRole('cell').nth(roleColumn)).toHaveText(
+        copy('adminUi', 'common.emptyValue'),
+      )
       const invitedByCell = row.getByRole('cell').nth(invitedByColumn)
       await expect(invitedByCell).toHaveText(OPERATOR.displayName)
       await expect(invitedByCell.locator('p[title]')).toHaveAttribute(
@@ -802,12 +804,35 @@ test('operator-onboards-tenant: an operator registers a tenant, invites its firs
 
       const panel = invitationLinkPanel(page, e2eInvitee.identifier)
       await expect(panel).toBeVisible()
+      await expect(
+        panel.getByText(copy('adminUi', 'invitations.issued.title'), {
+          exact: true,
+        }),
+      ).toBeVisible()
       // The delivery outcome sits beside the hand-out line, so match the panel's text as a substring, not an exact node.
       await expect(
         panel.getByText(
           copy('adminUi', 'invitations.issued.link', {
             email: e2eInvitee.identifier,
           }),
+        ),
+      ).toBeVisible()
+      await expect(
+        panel.getByText(
+          copyPattern('adminUi', 'invitations.issued.expiresAt', {
+            time: '.+',
+          }),
+        ),
+      ).toBeVisible()
+      await expect(
+        panel.getByText(copy('adminUi', 'invitations.issued.risk'), {
+          exact: true,
+        }),
+      ).toBeVisible()
+      await expect(
+        panel.getByText(
+          copy('adminUi', 'invitations.issued.delivery.not_configured'),
+          { exact: true },
         ),
       ).toBeVisible()
       await expect(
@@ -1227,7 +1252,7 @@ test('operator-onboards-tenant: an operator registers a tenant, invites its firs
         }),
       ).toBeVisible()
       await expect(
-        invited.getByText(copy('adminUi', 'members.activeYes'), {
+        invited.getByText(copy('adminUi', 'members.status.active'), {
           exact: true,
         }),
       ).toBeVisible()
