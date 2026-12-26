@@ -2,11 +2,15 @@ package preferences
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/vislake/speed/pkg/core"
+	"github.com/vislake/speed/pkg/i18n"
 	"github.com/vislake/speed/pkg/notification"
 )
 
@@ -95,6 +99,93 @@ func TestTwoModulesClaimingOneKeyFailTheStartup(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "billing") || !strings.Contains(err.Error(), "payments") {
 		t.Errorf("the failure does not name both declaring modules: %v", err)
+	}
+}
+
+func specInGroup(key, group, groupTitleKey string) notification.TypeSpec {
+	spec := aSpec(key, true)
+	spec.Group = group
+	spec.GroupTitleKey = groupTitleKey
+	return spec
+}
+
+// TestTwoModulesNamingDifferentGroupTitleKeysForOneGroupFailTheStartup holds
+// that a group carries one non-empty group title key across declarations.
+func TestTwoModulesNamingDifferentGroupTitleKeysForOneGroupFailTheStartup(t *testing.T) {
+	alpha := declaringModule("alpha", specInGroup("alpha.one", "ledger", "ledger.group.shared"))
+	beta := declaringModule("beta", specInGroup("beta.two", "ledger", "ledger.group.other"))
+	h := engines[0].on(t, harness{declare: []core.Module{alpha, beta}, depth: core.StageNew})
+	err := h.run(t, nil)
+	if !errors.Is(err, notification.ErrInvalidConfig) {
+		t.Fatalf("the drive ended with %v, want ErrInvalidConfig", err)
+	}
+	for _, want := range []string{"ledger", "alpha", "beta"} {
+		if quoted := strconv.Quote(want); !strings.Contains(err.Error(), quoted) {
+			t.Errorf("the failure %v does not name %s", err, quoted)
+		}
+	}
+}
+
+// TestAGroupTitleKeyAppliesInEitherDeclarationOrder holds that only one
+// declaration of a group needs a group title key whatever the order in which the
+// declarations arrive, and that the stored taxonomy keeps every declaration as
+// registered.
+func TestAGroupTitleKeyAppliesInEitherDeclarationOrder(t *testing.T) {
+	local := newCatalogLocalizer(t, "en-US", map[string]string{
+		"locales/en-US.json": `{"ledger.group.shared":"Ledger"}`,
+		"locales/zh-CN.json": `{"ledger.group.shared":"账本"}`,
+	})
+	withKeySpec := specInGroup("alpha.one", "ledger", "ledger.group.shared")
+	withoutKeySpec := specInGroup("beta.two", "ledger", "")
+	withKey := declaringModule("alpha", withKeySpec)
+	withoutKey := declaringModule("beta", withoutKeySpec)
+	orders := []struct {
+		name    string
+		modules []core.Module
+	}{
+		{"keyed first", []core.Module{withKey, withoutKey}},
+		{"keyless first", []core.Module{withoutKey, withKey}},
+	}
+	for _, order := range orders {
+		t.Run(order.name, func(t *testing.T) {
+			h := engines[0].on(t, harness{declare: order.modules, localizer: local})
+			h.drive(t, func(_ context.Context, reg *core.Registry) error {
+				p := productOfAssembly(t, reg)
+				rec := serveHandler(t, http.MethodGet, pathTypes, "/api/v1/notifications/types",
+					i18n.WithLocale(context.Background(), "zh-CN"), nil, listTypesOperation.Handle(p.listTypes))
+				if rec.Code != http.StatusOK {
+					t.Fatalf("GET /types answered %d, want 200: %s", rec.Code, rec.Body.String())
+				}
+				var body struct {
+					Types []NotificationType `json:"types"`
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+					t.Fatalf("decoding the body: %v", err)
+				}
+				if len(body.Types) != 2 {
+					t.Fatalf("the body carries %d types, want 2", len(body.Types))
+				}
+				for _, got := range body.Types {
+					if got.GroupTitle != "账本" {
+						t.Errorf("the type %q has group_title %q, want the keyed declaration's rendering 账本",
+							got.Key, got.GroupTitle)
+					}
+				}
+				prefs := preferencesOf(t, reg)
+				for _, declared := range []notification.TypeSpec{withKeySpec, withoutKeySpec} {
+					stored, ok := prefs.Type(declared.Key)
+					if !ok {
+						t.Fatalf("the taxonomy carries no type %q", declared.Key)
+					}
+					if stored.TitleKey != declared.TitleKey || stored.GroupTitleKey != declared.GroupTitleKey {
+						t.Errorf("the stored declaration for %q carries TitleKey %q and GroupTitleKey %q, "+
+							"want the registered %q and %q", declared.Key, stored.TitleKey, stored.GroupTitleKey,
+							declared.TitleKey, declared.GroupTitleKey)
+					}
+				}
+				return nil
+			})
+		})
 	}
 }
 

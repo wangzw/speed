@@ -62,8 +62,8 @@ var listTypesOperation = speedhttp.NewOperation[struct{}, typesBody](
 	"notification.preferences.listTypes",
 	http.MethodGet,
 	pathTypesFragment,
-	"The notification type taxonomy, one list every recipient shares",
-	"Returns every notification type collected from the registered modules, ordered by type key. The list is the same for every recipient: it comes from module declarations, not from stored preference rows, so it does not depend on the caller or the tenant. The route declares no permission gate of its own; who may call it is the host's decision. The response keys its representation by the negotiated language (Vary: Accept-Language) even though the body itself is not translated.",
+	"The notification type taxonomy, rendered in the negotiated language for every recipient",
+	"Returns every notification type collected from the registered modules, ordered by type key. The list is the same for every recipient in one language: it comes from module declarations, not from stored preference rows, so it does not depend on the caller or the tenant. Each type's title and group_title are rendered in the negotiated language, falling back to the default language and to an empty string. The route declares no permission gate of its own; who may call it is the host's decision. The response keys its representation by the negotiated language (Vary: Accept-Language).",
 	nil,
 	[]speedhttp.Response{
 		{
@@ -71,7 +71,7 @@ var listTypesOperation = speedhttp.NewOperation[struct{}, typesBody](
 			Description: "The taxonomy",
 			Headers: []speedhttp.Header{{
 				Name:        "Vary",
-				Description: "Accept-Language: the body does not vary by language, but this module's error responses do.",
+				Description: "Accept-Language: title and group_title vary by language, and this module's error responses do too.",
 				Value:       "Accept-Language",
 			}},
 			Body: &speedhttp.Body{MediaType: "application/json"},

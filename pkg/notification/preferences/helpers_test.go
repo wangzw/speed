@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/db/sqlite"
 	speedhttp "github.com/vislake/speed/pkg/http"
+	"github.com/vislake/speed/pkg/i18n"
 	"github.com/vislake/speed/pkg/log"
 	"github.com/vislake/speed/pkg/notification"
 	"github.com/vislake/speed/pkg/tenant"
@@ -59,6 +61,7 @@ type harness struct {
 	endpoints  []string
 	withRouter bool
 	router     speedhttp.Router
+	localizer  i18n.Localizer
 	depth      core.Stage
 }
 
@@ -106,6 +109,9 @@ func (h harness) run(t *testing.T, action func(ctx context.Context, reg *core.Re
 	}
 
 	modules := append([]core.Module{chosen.database, log.Module(), catalog.Module(), Module()}, h.declare...)
+	if h.localizer != nil {
+		modules = append(modules, standIn("stand-in.localizer", h.localizer, (*i18n.Localizer)(nil)))
+	}
 	if h.withRouter || h.router != nil {
 		router := h.router
 		if router == nil {
@@ -301,6 +307,53 @@ func standIn(name string, instance any, tokens ...core.Token) core.Module {
 		New:      func(context.Context, *core.Registry) (any, error) { return instance, nil },
 	}
 }
+
+// catalogLocalizer renders messages from an in-test catalog: one JSON object
+// per locale file, with the default-language and key fallbacks the engine has.
+type catalogLocalizer struct {
+	defaultLocale i18n.Locale
+	index         map[i18n.Locale]map[i18n.Key]string
+}
+
+func newCatalogLocalizer(t *testing.T, defaultLocale i18n.Locale, files map[string]string) catalogLocalizer {
+	t.Helper()
+	index := map[i18n.Locale]map[i18n.Key]string{}
+	for name, data := range files {
+		if !strings.HasPrefix(name, "locales/") || !strings.HasSuffix(name, ".json") {
+			t.Fatalf("the test catalog carries the file %q outside locales/*.json", name)
+		}
+		locale := i18n.Locale(strings.TrimSuffix(strings.TrimPrefix(name, "locales/"), ".json"))
+		entries := map[string]string{}
+		if err := json.Unmarshal([]byte(data), &entries); err != nil {
+			t.Fatalf("decoding %q: %v", name, err)
+		}
+		bucket := make(map[i18n.Key]string, len(entries))
+		for key, text := range entries {
+			bucket[i18n.Key(key)] = text
+		}
+		index[locale] = bucket
+	}
+	return catalogLocalizer{defaultLocale: defaultLocale, index: index}
+}
+
+func (c catalogLocalizer) Localize(ctx context.Context, key i18n.Key, _ i18n.Args) string {
+	if locale, ok := i18n.FromContext(ctx); ok {
+		if text, found := c.index[locale][key]; found {
+			return text
+		}
+	}
+	if text, found := c.index[c.defaultLocale][key]; found {
+		return text
+	}
+	return string(key)
+}
+
+func (c catalogLocalizer) Translate(locale i18n.Locale, key i18n.Key, _ i18n.Args) (string, bool) {
+	text, found := c.index[locale][key]
+	return text, found
+}
+
+var _ i18n.Localizer = catalogLocalizer{}
 
 // serveHandler drives one request through a gin engine that carries a
 // single route, so a case exercises a handler's decision order without an

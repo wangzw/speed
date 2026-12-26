@@ -10,13 +10,26 @@ import (
 	"github.com/vislake/speed/pkg/notification"
 )
 
-func (p *product) listTypes(_ context.Context, _ struct{}) (typesBody, error) {
+func (p *product) listTypes(ctx context.Context, _ struct{}) (typesBody, error) {
 	specs := p.taxonomy.Types()
 	views := make([]NotificationType, len(specs))
 	for i, spec := range specs {
-		views[i] = typeViewOf(spec)
+		views[i] = typeViewOf(spec, p.title(ctx, spec.TitleKey), p.title(ctx, p.taxonomy.groupTitleKey(spec.Group)))
 	}
 	return typesBody{Types: views}, nil
+}
+
+// title renders a message key in the request's language, and is empty when
+// there is no key, no localizer, or no entry for the key in either the request's
+// language or the default language.
+func (p *product) title(ctx context.Context, key string) string {
+	if key == "" || p.localizer == nil {
+		return ""
+	}
+	if rendered := p.localizer.Localize(ctx, i18n.Key(key), nil); rendered != key {
+		return rendered
+	}
+	return ""
 }
 
 func (p *product) listPreferences(ctx context.Context, _ struct{}) (preferencesBody, error) {

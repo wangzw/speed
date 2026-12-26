@@ -66,7 +66,7 @@ type Preferences interface {
 
 **不引入任何运行期可变的注册表。** 模块描述符在驱动开始前已冻结，全部声明在 `New` 那一刻都已在注册表里，“业务模块可以在 notification 之后才声明类型”因此平凡成立，不需要任何进程级的登记座。被否决的选项与各自的否决理由见 [ADR-notification-taxonomy](../../../adr/adr-notification-taxonomy.md)。
 
-**声明冲突在 `New` 报出。** 一个 `TypeSpec` 声明不自洽（`Key` 为空、`DefaultChannels` 为空、`DefaultChannels` 含未知渠道、`DefaultChannels` 内有重复、`RecipientVisibleParams` 内有重复、`InboxTTL` 为负或为正但不足一毫秒），或两个模块声明同一个 `Key`，都是 `ErrInvalidConfig`，在 `New` 终止启动并点名那个类型键与声明方；不等到一次请求才发现分类法读不起来。
+**声明冲突在 `New` 报出。** 一个 `TypeSpec` 声明不自洽（`Key` 为空、`DefaultChannels` 为空、`DefaultChannels` 含未知渠道、`DefaultChannels` 内有重复、`RecipientVisibleParams` 内有重复、`InboxTTL` 为负或为正但不足一毫秒），或两个模块声明同一个 `Key`，都是 `ErrInvalidConfig`，在 `New` 终止启动并点名那个类型键与声明方；不等到一次请求才发现分类法读不起来。两份声明的 `Group` 相同、`GroupTitleKey` 都非空且不相等时，同样以 `ErrInvalidConfig` 终止启动并点名组与两个模块；只有一份带组标题键时不算冲突，组标题取那一份。
 
 ### 路由
 
@@ -80,13 +80,15 @@ type Preferences interface {
 
 **端名清单必填，因为本模块的路由不能落在每一个端上。** 一个已被通配路由（gin 的 `/*path`，[REF-gin](../../../references.md)）独占路径空间的端不能再承载具体路由：路由引擎在同一方法树上拒绝这一对，入口模块在组装链时以路由冲突终止启动。**前端与 API 同进程**是既定拓扑之一，而前端模块正是在它拿到的那个端上挂通配路由，所以两种路由必须分端；本模块的路由落在 `notification.preferences.endpoints` 点名的那些端上。取舍见 [ADR-notification-endpoints](../../../adr/adr-notification-endpoints.md)。
 
-**`GET /types` 与 `GET /preferences` 的应答带 `Vary: Accept-Language`。** 应答体不随语言变化，但这个端点的表示按协商语言分键，使共享缓存不把一种语言下算出的表示当作另一种的：本模块为这些路由写出的错误应答按协商语言渲染，端点因此把语言计入缓存键。
+**`GET /types` 与 `GET /preferences` 的应答带 `Vary: Accept-Language`。** `GET /types` 的 `title` 与 `group_title` 按协商语言渲染；`GET /preferences` 的应答体不随语言变化，但本模块为这些路由写出的错误应答按协商语言渲染。两个端点因此都把语言计入缓存键，使共享缓存不把一种语言下算出的表示当作另一种的。
 
-**`GET /types` 报分类法本身**，一个收件人一份，人人相同：
+**`GET /types` 报分类法本身**，同一种语言下人人相同：
 
 ```json
-{ "types": [ { "key", "group", "default_channels", "unsubscribable", "recipient_visible_params" } ] }
+{ "types": [ { "key", "group", "title", "group_title", "default_channels", "unsubscribable", "recipient_visible_params" } ] }
 ```
+
+`title` 与 `group_title` 是声明的 `TitleKey` 与所属组的组标题键经可选的 `i18n.Localizer` 按请求语言渲染的文字：请求语言没有词条时取缺省语言。类型标题在声明没有标题键、或两种语言都没有词条时为空串；组标题在同组任一声明带组标题键时取那一份的词条，组内都不带键或两种语言都没有词条时为空串；装配没有本地化器时两者都是空串。键照常出现。组到组标题键的映射随分类法另存，回填不改存进分类法的 `TypeSpec`，`Preferences.Type` 返回的声明与登记时相同。类型的可读名随声明它的模块走，宿主不替别的模块的类型起名；做法与审计词汇的标题相同（[audit-admin](../audit/design-audit-admin.md)）。
 
 **`GET /preferences` 报收件人的偏好矩阵**，每个在册类型一行，渠道取**有效集**（该类型在该收件人上没有存储行时取 `DefaultChannels`）：
 
@@ -169,7 +171,7 @@ flowchart TD
 | `pkg/http` | 经登记接口挂路由（可选依赖） |
 | `pkg/feature` 根包 | 声明静态特性（`feature.Spec`）；根包只依赖标准库 |
 | `pkg/log` | 可选：启动诊断 |
-| `pkg/i18n` | 可选：`i18n.Localizer` 按请求的协商语言渲染本模块写出的 `Problem` 的标题与正文；缺席时用本模块内嵌的英文文案 |
+| `pkg/i18n` | 可选：`i18n.Localizer` 按请求的协商语言渲染本模块写出的 `Problem` 的标题与正文，以及分类法视图里类型与组的可读名；缺席时问题文案用本模块内嵌的英文，可读名为空串 |
 
 **依赖方向。** 本模块 import 数据库、租户、`pkg/config`、`pkg/i18n`、`pkg/http`、`pkg/feature` 根包与 `pkg/core`，不 import 通知能力目录内的其他实现子包：它不 import `pkg/notification/delivery` 或 `pkg/notification/inbox`，与它们只经 `pkg/notification` 根包的类型相认。它也不 import `pkg/authn` 与 `pkg/authz`：授权在宿主侧，本模块不参与判定。除 `pkg/http` 外，这些依赖都在本模块之前构造、之后停止。
 
@@ -191,6 +193,8 @@ classDiagram
     class TypeSpec {
         +string Key
         +string Group
+        +string TitleKey
+        +string GroupTitleKey
         +[]Channel DefaultChannels
         +bool Unsubscribable
         +[]string RecipientVisibleParams
@@ -245,7 +249,7 @@ classDiagram
 
 ### 分类法的收集
 
-`New` 里 `core.Resources[notification.TypeSpec](reg)` 收齐全部声明，逐份校验：一个 `TypeSpec` 声明不自洽（`Key` 为空、`DefaultChannels` 为空、`DefaultChannels` 含未知渠道、`DefaultChannels` 内有重复、`RecipientVisibleParams` 内有重复、`InboxTTL` 为负或为正但不足一毫秒），或两个模块声明同一个 `Key`，都是 `ErrInvalidConfig`，终止启动并点名那个键与声明方；校验通过的声明按类型键去重并排序，构成分类法。取值域是可用集，不做减法（见“类型分类法是资源消费点”）。
+`New` 里 `core.Resources[notification.TypeSpec](reg)` 收齐全部声明，逐份校验：一个 `TypeSpec` 声明不自洽（`Key` 为空、`DefaultChannels` 为空、`DefaultChannels` 含未知渠道、`DefaultChannels` 内有重复、`RecipientVisibleParams` 内有重复、`InboxTTL` 为负或为正但不足一毫秒），或两个模块声明同一个 `Key`，都是 `ErrInvalidConfig`，终止启动并点名那个键与声明方；校验通过的声明按类型键去重并排序，构成分类法。取值域是可用集，不做减法（见“类型分类法是资源消费点”）。两份声明的 `Group` 相同、`GroupTitleKey` 都非空且不相等时，同样以 `ErrInvalidConfig` 终止启动并点名组与两个模块；只有一份带组标题键时不算冲突，组标题取那一份。
 
 **分类法在 `New` 里定下，不读表。** `New` 早于 `Migrate`，本模块的表那时还不存在；分类法来自 `Resources`、不来自表。本模块的 `Init` 不读表：偏好矩阵按请求读，不持进程内快照。
 
@@ -316,6 +320,7 @@ classDiagram
 |---|---|---|
 | 接口 `Preferences` 与分类法资源 `TypeSpec` | 已实现 | `pkg/notification/notification.go` `Preferences`、`TypeSpec`、`ValidateTypeSpec`；`pkg/notification/preferences/preferences.go` `Module`、`ModuleName`、`product` |
 | 分类法的收集、校验与只读视图 | 已实现 | `pkg/notification/preferences/taxonomy.go` `buildTaxonomy`、`Types`、`Type`；`pkg/notification/preferences/views.go` `NotificationType`、`typeViewOf` |
+| 分类法视图按请求语言给出类型与组的可读名，同组不同组标题键启动失败 | 已实现 | `pkg/notification/preferences/routes.go` `listTypes`；`pkg/notification/preferences/views.go` `NotificationType`；`pkg/notification/preferences/taxonomy.go` `buildTaxonomy` |
 | `notification_preferences` 表与迁移 | 已实现 | `pkg/notification/preferences/preferences.go` `Module`、`ModuleName`、`tableName`；`pkg/notification/preferences/store.go` `preferenceRow`；`pkg/notification/preferences/migrations` |
 | 有效集的计算 | 已实现 | `pkg/notification/preferences/store.go` `Effective`、`canonicalChannels`；`pkg/notification/preferences/routes.go` `effectiveChannels` |
 | 偏好路由与 PUT 的判定顺序 | 已实现 | `pkg/notification/preferences/preferences.go` `routes`、`mount`；`pkg/notification/preferences/operations.go` `listTypesOperation`、`listPreferencesOperation`、`updatePreferenceOperation`；`pkg/notification/preferences/routes.go` `listTypes`、`listPreferences`、`setPreference`；`pkg/notification/preferences/store.go` `Set` |

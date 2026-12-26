@@ -34,6 +34,16 @@ type NotificationType struct {
 	Key string `json:"key" required:"true" description:"The globally unique type key; two modules declaring one key fail the process startup."`
 	// Group is the grouping label the declaring module assigns.
 	Group string `json:"group" required:"true" description:"The grouping label the declaring module assigns to the type."`
+	// Title is the type's readable name rendered in the negotiated language,
+	// falling back to the default language; empty when the declaration names no
+	// title key or no language carries an entry for it.
+	Title string `json:"title" required:"true" description:"The type's readable name rendered in the negotiated language, falling back to the default language; empty when the declaration names no title key or no language carries an entry for it."`
+	// GroupTitle is the group's readable name rendered in the negotiated language,
+	// falling back to the default language; when any declaration in the group names
+	// a group title key it renders from that declaration's entry, and it is empty
+	// when no declaration in the group names one or no language carries an entry
+	// for it.
+	GroupTitle string `json:"group_title" required:"true" description:"The group's readable name rendered in the negotiated language, falling back to the default language; when any declaration in the group names a group title key it renders from that declaration's entry, and it is empty when no declaration in the group names one or no language carries an entry for it."`
 	// DefaultChannels is the set a recipient gets when no preference row is stored.
 	DefaultChannels []Channel `json:"default_channels" required:"true" description:"The channels a recipient gets for this type when no preference row is stored. Non-empty, free of duplicates, and drawn from the channel set."`
 	// Unsubscribable reports whether a recipient may change the type's channel set;
@@ -44,10 +54,12 @@ type NotificationType struct {
 	RecipientVisibleParams []string `json:"recipient_visible_params" required:"true" description:"The parameter names the declaring module allows to be shown to the recipient. This module stores and returns the list but does not interpret it."`
 }
 
-func typeViewOf(spec notification.TypeSpec) NotificationType {
+func typeViewOf(spec notification.TypeSpec, title, groupTitle string) NotificationType {
 	return NotificationType{
 		Key:                    spec.Key,
 		Group:                  spec.Group,
+		Title:                  title,
+		GroupTitle:             groupTitle,
 		DefaultChannels:        channelNames(spec.DefaultChannels),
 		Unsubscribable:         spec.Unsubscribable,
 		RecipientVisibleParams: append([]string{}, spec.RecipientVisibleParams...),

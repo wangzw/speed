@@ -132,6 +132,8 @@ core.ProcessRegistry.Register(core.Module{
     Resources: []any{notification.TypeSpec{
         Key:                    "billing.invoice_paid",
         Group:                  "billing",
+        TitleKey:               "billing.invoice_paid.title",
+        GroupTitleKey:          "billing.group.billing",
         DefaultChannels:        []notification.Channel{notification.ChannelInApp, notification.ChannelEmail},
         Unsubscribable:         true,
         RecipientVisibleParams: []string{"invoice_id", "amount"},
@@ -148,6 +150,14 @@ _, err := dispatcher.Dispatch(ctx, notification.Dispatch{
     OccurrenceID: inv.ID, // stable identity of the logical event, for dedupe
 })
 ```
+
+`TitleKey` and `GroupTitleKey` name entries in the declaring module's own locale
+catalog, and the preferences module's `/types` route renders them in the request
+language. A type's title is empty when its declaration names no title key or
+neither language carries an entry; a group's title takes the entry of whichever
+declaration in the group names a group title key, and is empty when no declaration
+in the group names one or neither language carries an entry. The interface falls
+back to the type key on its own when a title is empty.
 
 A consumer that reads the inbox or the preferences resolves `notification.Inbox`
 or `notification.Preferences` the same way and passes the recipient explicitly.

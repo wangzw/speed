@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/vislake/speed/pkg/core"
+	"github.com/vislake/speed/pkg/i18n"
 	"github.com/vislake/speed/pkg/notification"
 )
 
@@ -93,6 +94,161 @@ func TestGetTypesReportsTheTaxonomy(t *testing.T) {
 		}
 		if len(got.RecipientVisibleParams) != 2 {
 			t.Errorf("recipient_visible_params = %v, want two entries", got.RecipientVisibleParams)
+		}
+		return nil
+	})
+}
+
+// TestGetTypesRendersTheTitlesInTheRequestLanguage holds that each type's title
+// and group_title follow the negotiated language, fall back to the default
+// language, and are empty strings where no key is declared or no language
+// carries an entry; the keys are present either way.
+func TestGetTypesRendersTheTitlesInTheRequestLanguage(t *testing.T) {
+	local := newCatalogLocalizer(t, "en-US", map[string]string{
+		"locales/en-US.json": `{
+			"billing.invoice_paid.title": "Invoice paid",
+			"billing.group.billing": "Billing",
+			"billing.receipt.title": "Receipt ready",
+			"ledger.entry.title": "Ledger entry",
+			"ledger.group.ledger": "Ledger"
+		}`,
+		"locales/zh-CN.json": `{
+			"billing.invoice_paid.title": "账单已支付",
+			"billing.group.billing": "账单",
+			"ledger.entry.title": "账目条目"
+		}`,
+	})
+	specs := []notification.TypeSpec{
+		{
+			Key: "billing.invoice_paid", Group: "billing",
+			TitleKey: "billing.invoice_paid.title", GroupTitleKey: "billing.group.billing",
+			DefaultChannels: []notification.Channel{notification.ChannelInApp}, Unsubscribable: true,
+		},
+		{
+			Key: "billing.receipt", Group: "billing",
+			TitleKey: "billing.receipt.title", GroupTitleKey: "billing.group.billing",
+			DefaultChannels: []notification.Channel{notification.ChannelInApp}, Unsubscribable: true,
+		},
+		{
+			Key: "ledger.entry", Group: "ledger",
+			TitleKey: "ledger.entry.title", GroupTitleKey: "ledger.group.ledger",
+			DefaultChannels: []notification.Channel{notification.ChannelInApp}, Unsubscribable: true,
+		},
+		{
+			Key: "silent.notice", Group: "silent",
+			TitleKey: "silent.notice.title", GroupTitleKey: "silent.group.silent",
+			DefaultChannels: []notification.Channel{notification.ChannelInApp}, Unsubscribable: true,
+		},
+		{
+			Key: "bare.notice", Group: "bare",
+			DefaultChannels: []notification.Channel{notification.ChannelInApp}, Unsubscribable: true,
+		},
+	}
+	h := engines[0].on(t, harness{
+		declare:   []core.Module{declaringModule("billing", specs...)},
+		localizer: local,
+	})
+	h.drive(t, func(_ context.Context, reg *core.Registry) error {
+		p := productOfAssembly(t, reg)
+		cases := []struct {
+			name string
+			ctx  context.Context
+			want map[string][2]string
+		}{
+			{
+				name: "en-US",
+				ctx:  i18n.WithLocale(context.Background(), "en-US"),
+				want: map[string][2]string{
+					"billing.invoice_paid": {"Invoice paid", "Billing"},
+					"billing.receipt":      {"Receipt ready", "Billing"},
+					"ledger.entry":         {"Ledger entry", "Ledger"},
+					"silent.notice":        {"", ""},
+					"bare.notice":          {"", ""},
+				},
+			},
+			{
+				name: "zh-CN",
+				ctx:  i18n.WithLocale(context.Background(), "zh-CN"),
+				want: map[string][2]string{
+					"billing.invoice_paid": {"账单已支付", "账单"},
+					"billing.receipt":      {"Receipt ready", "账单"},
+					"ledger.entry":         {"账目条目", "Ledger"},
+					"silent.notice":        {"", ""},
+					"bare.notice":          {"", ""},
+				},
+			},
+		}
+		for _, tc := range cases {
+			rec := serveHandler(t, http.MethodGet, pathTypes, "/api/v1/notifications/types",
+				tc.ctx, nil, listTypesOperation.Handle(p.listTypes))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s: GET /types answered %d: %s", tc.name, rec.Code, rec.Body.String())
+			}
+			if got := rec.Header().Get("Vary"); !strings.Contains(got, "Accept-Language") {
+				t.Errorf("%s: GET /types Vary = %q, want it to name Accept-Language", tc.name, got)
+			}
+			var body struct {
+				Types []NotificationType `json:"types"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("%s: decoding the body: %v", tc.name, err)
+			}
+			if len(body.Types) != len(specs) {
+				t.Fatalf("%s: the body carries %d types, want %d", tc.name, len(body.Types), len(specs))
+			}
+			for _, got := range body.Types {
+				want := tc.want[got.Key]
+				if got.Title != want[0] || got.GroupTitle != want[1] {
+					t.Errorf("%s: type %q has title %q and group_title %q, want %q and %q",
+						tc.name, got.Key, got.Title, got.GroupTitle, want[0], want[1])
+				}
+			}
+			var raw struct {
+				Types []map[string]json.RawMessage `json:"types"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+				t.Fatalf("%s: decoding the raw body: %v", tc.name, err)
+			}
+			for _, entry := range raw.Types {
+				for _, field := range []string{"title", "group_title"} {
+					if _, ok := entry[field]; !ok {
+						t.Errorf("%s: a type entry omits %q; both keys must always be present", tc.name, field)
+					}
+				}
+			}
+		}
+		return nil
+	})
+}
+
+// TestGetTypesAnswersEmptyTitlesWithoutALocalizer holds that an assembly with
+// no localizer still answers 200 and reports both titles as empty strings.
+func TestGetTypesAnswersEmptyTitlesWithoutALocalizer(t *testing.T) {
+	spec := notification.TypeSpec{
+		Key: "billing.invoice_paid", Group: "billing",
+		TitleKey: "billing.invoice_paid.title", GroupTitleKey: "billing.group.billing",
+		DefaultChannels: []notification.Channel{notification.ChannelInApp}, Unsubscribable: true,
+	}
+	h := engines[0].on(t, harness{declare: []core.Module{declaringModule("billing", spec)}})
+	h.drive(t, func(_ context.Context, reg *core.Registry) error {
+		p := productOfAssembly(t, reg)
+		rec := serveHandler(t, http.MethodGet, pathTypes, "/api/v1/notifications/types",
+			context.Background(), nil, listTypesOperation.Handle(p.listTypes))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /types answered %d, want 200: %s", rec.Code, rec.Body.String())
+		}
+		var body struct {
+			Types []NotificationType `json:"types"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decoding the body: %v", err)
+		}
+		if len(body.Types) != 1 {
+			t.Fatalf("the body carries %d types, want 1", len(body.Types))
+		}
+		if got := body.Types[0]; got.Title != "" || got.GroupTitle != "" {
+			t.Errorf("without a localizer the type %q has title %q and group_title %q, want both empty",
+				got.Key, got.Title, got.GroupTitle)
 		}
 		return nil
 	})

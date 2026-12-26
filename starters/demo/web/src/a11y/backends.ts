@@ -332,6 +332,8 @@ const NOTIFICATION_MESSAGE: NotificationMessage = {
 const NOTIFICATION_TYPE: NotificationType = {
   key: 'example.created',
   group: 'example',
+  title: '',
+  group_title: '',
   default_channels: ['in_app'],
   unsubscribable: false,
   recipient_visible_params: [],

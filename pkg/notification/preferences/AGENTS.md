@@ -115,12 +115,17 @@ decision.
 
 | Method | Path | Success |
 |---|---|---|
-| `GET` | `/api/v1/notifications/types` | 200, `{"types": [{key, group, default_channels, unsubscribable, recipient_visible_params}]}` |
+| `GET` | `/api/v1/notifications/types` | 200, `{"types": [{key, group, title, group_title, default_channels, unsubscribable, recipient_visible_params}]}` |
 | `GET` | `/api/v1/notifications/preferences` | 200, `{"preferences": [{type_key, group, channels, explicit}]}` |
 | `PUT` | `/api/v1/notifications/preferences/:type_key/:channel` | 200, `{"type_key", "channels"}` |
 
-The two `GET` routes carry `Vary: Accept-Language`: their bodies do not vary by
-language, but this module's error responses do, so the endpoint keys its
+The two `GET` routes carry `Vary: Accept-Language`. The taxonomy renders each
+type's `title` from its title key and its `group_title` from the group's title
+key in the negotiated language, falling back to the default language: `title` is
+empty when the declaration names no title key or neither language carries an
+entry, and `group_title` is empty when no declaration in the group names a key or
+neither language carries an entry. The preference matrix body does not vary by
+language, but this module's error responses do, so both endpoints key their
 representation by the negotiated language. `explicit` is true when the type has a
 stored row for the recipient and false when the channels are the type's defaults.
 

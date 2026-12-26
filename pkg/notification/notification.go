@@ -43,6 +43,16 @@ type TypeSpec struct {
 	// Group is free text for filtering an inbox by group. This capability does
 	// not interpret its value.
 	Group string
+	// TitleKey is the message key of the type's readable name, conventionally
+	// <type key>.title. It may be empty, in which case the type has no readable
+	// name.
+	TitleKey string
+	// GroupTitleKey is the message key of the group's readable name, conventionally
+	// <declaring module name>.group.<group>. It may be empty; when any declaration in
+	// the group names one, the group's readable name renders from that declaration's
+	// entry, and it is empty when no declaration in the group names one or no
+	// language carries an entry.
+	GroupTitleKey string
 	// DefaultChannels are the channels this type goes out under when no
 	// preference overrides them. Each is a member of the Channel set.
 	DefaultChannels []Channel

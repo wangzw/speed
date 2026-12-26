@@ -83,6 +83,8 @@ func KnownChannel(Channel) bool
 type TypeSpec struct {
     Key                    string    // 形如「<模块>.<实体>.<动作>」，如 billing.invoice_paid
     Group                  string    // 分组，供收件箱按组过滤
+    TitleKey               string    // 类型可读名的消息键，约定为“<类型键>.title”；可空
+    GroupTitleKey          string    // 组可读名的消息键，约定为“<声明模块名>.group.<组>”；可空
     DefaultChannels        []Channel // 未经偏好改写时走的渠道
     Unsubscribable         bool      // false 表示不可退订（验证码一类）
     RecipientVisibleParams []string  // 非 nil 时白名单：只有列出的参数进得了载荷
@@ -135,7 +137,7 @@ type Message struct {
 
 **`Channel` 的字段语义是承诺。** 取值恰是 `in_app`、`email`、`sms`，`KnownChannel` 是这条闭集的判定；业务模块从这条闭集里挑选类型默认渠道与偏好，**不能扩展**它。新增一个渠道是通知模块自己的变更，不是业务模块的扩展点（见“扩展点”）。
 
-**`TypeSpec.Key` 是全局唯一的类型名**，形如 `<模块>.<实体>.<动作>`；命名空间前缀是本能力对消费点的约定，用于诊断与去重，本能力不按前缀做任何判定。`Group` 是给收件箱按组过滤用的自由文本，本能力不解释它的取值。`DefaultChannels` 是未经偏好改写时这条类型走的渠道，元素是 `Channel` 闭集的子集，非空、不重复、每个取值都在闭集内。`Unsubscribable` 为 `false` 表示这条类型不可退订：验证码一类的类型把 `DefaultChannels` 定为它必须走的渠道（验证码走 `sms`），收件人改不了它；为 `true` 时收件人可以关掉某个渠道。`Unsubscribable` 只约束偏好写入：它为 `false` 的类型不落偏好行、写入以 `ErrNotUnsubscribable` 回绝；默认走哪些渠道与它无关，`DefaultChannels` 取 `in_app` 之外的渠道不构成不自洽。`RecipientVisibleParams` 非 `nil` 时是白名单：载荷里只有列出的参数名进得了最终消息，其余被拒（`ErrParamsNotAllowed`）；为 `nil` 表示不设白名单，全部参数可见。`InboxTTL` 是这个类型的站内信的寿命：大于 0 时，投递写站内信的过期时刻取写入时刻加这段时长；为 0 时不过期；为负或为正但不足一毫秒是声明不自洽。
+**`TypeSpec.Key` 是全局唯一的类型名**，形如 `<模块>.<实体>.<动作>`；命名空间前缀是本能力对消费点的约定，用于诊断与去重，本能力不按前缀做任何判定。`Group` 是给收件箱按组过滤用的自由文本，本能力不解释它的取值。`TitleKey` 与 `GroupTitleKey` 是类型与组的可读名在声明模块自己语言目录里的消息键，由偏好模块的分类法路由按请求语言渲染（见 [notification-preferences](design-notification-preferences.md)）；两者可以为空，为空时那一项没有可读名，界面回落到类型键。`DefaultChannels` 是未经偏好改写时这条类型走的渠道，元素是 `Channel` 闭集的子集，非空、不重复、每个取值都在闭集内。`Unsubscribable` 为 `false` 表示这条类型不可退订：验证码一类的类型把 `DefaultChannels` 定为它必须走的渠道（验证码走 `sms`），收件人改不了它；为 `true` 时收件人可以关掉某个渠道。`Unsubscribable` 只约束偏好写入：它为 `false` 的类型不落偏好行、写入以 `ErrNotUnsubscribable` 回绝；默认走哪些渠道与它无关，`DefaultChannels` 取 `in_app` 之外的渠道不构成不自洽。`RecipientVisibleParams` 非 `nil` 时是白名单：载荷里只有列出的参数名进得了最终消息，其余被拒（`ErrParamsNotAllowed`）；为 `nil` 表示不设白名单，全部参数可见。`InboxTTL` 是这个类型的站内信的寿命：大于 0 时，投递写站内信的过期时刻取写入时刻加这段时长；为 0 时不过期；为负或为正但不足一毫秒是声明不自洽。
 
 **`RecipientClass` 的闭集是 `user` 与 `external`。** `external` 取值留在闭集里以保证闭集稳定，但没有生产者：没有任何一条派发的收件人是 `external`，给 `external` 的派发被拒（见非职责）。`Recipient.Class` 是收件人的种类，`Recipient.UserID` 在 `user` 类下是系统账户标识。
 
@@ -263,6 +265,8 @@ classDiagram
     class TypeSpec {
         +string Key
         +string Group
+        +string TitleKey
+        +string GroupTitleKey
         +[]Channel DefaultChannels
         +bool Unsubscribable
         +[]string RecipientVisibleParams

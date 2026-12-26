@@ -1083,10 +1083,14 @@ export interface NotificationType {
   default_channels: Channel[];
   /** The grouping label the declaring module assigns to the type. */
   group: string;
+  /** The group's readable name rendered in the negotiated language, falling back to the default language; when any declaration in the group names a group title key it renders from that declaration's entry, and it is empty when no declaration in the group names one or no language carries an entry for it. */
+  group_title: string;
   /** The globally unique type key; two modules declaring one key fail the process startup. */
   key: string;
   /** The parameter names the declaring module allows to be shown to the recipient. This module stores and returns the list but does not interpret it. */
   recipient_visible_params: string[];
+  /** The type's readable name rendered in the negotiated language, falling back to the default language; empty when the declaration names no title key or no language carries an entry for it. */
+  title: string;
   /** Whether a recipient may change this type's channel set. False means writes answer 409 and the effective set is always default_channels. */
   unsubscribable: boolean;
 }
@@ -8036,8 +8040,8 @@ export function useNotificationStreamSubscribe<TData = Awaited<ReturnType<typeof
 
 
 /**
- * Returns every notification type collected from the registered modules, ordered by type key. The list is the same for every recipient: it comes from module declarations, not from stored preference rows, so it does not depend on the caller or the tenant. The route declares no permission gate of its own; who may call it is the host's decision. The response keys its representation by the negotiated language (Vary: Accept-Language) even though the body itself is not translated.
- * @summary The notification type taxonomy, one list every recipient shares
+ * Returns every notification type collected from the registered modules, ordered by type key. The list is the same for every recipient in one language: it comes from module declarations, not from stored preference rows, so it does not depend on the caller or the tenant. Each type's title and group_title are rendered in the negotiated language, falling back to the default language and to an empty string. The route declares no permission gate of its own; who may call it is the host's decision. The response keys its representation by the negotiated language (Vary: Accept-Language).
+ * @summary The notification type taxonomy, rendered in the negotiated language for every recipient
  */
 export const notificationPreferencesListTypes = (
 
@@ -8084,7 +8088,7 @@ export type NotificationPreferencesListTypesQueryError = unknown
 
 
 /**
- * @summary The notification type taxonomy, one list every recipient shares
+ * @summary The notification type taxonomy, rendered in the negotiated language for every recipient
  */
 
 export function useNotificationPreferencesListTypes<TData = Awaited<ReturnType<typeof notificationPreferencesListTypes>>, TError = unknown>(
