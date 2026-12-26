@@ -178,13 +178,51 @@ const ACTIVE_FACTOR = {
   created_at: '2026-01-01T00:00:00Z',
 }
 
-function bindFactors(factors: readonly unknown[]): ReturnType<typeof bindAdminRequest> {
+function bindFactors(
+  factors: readonly unknown[],
+  passwordSet = true,
+): ReturnType<typeof bindAdminRequest> {
   return bindAdminRequest((call) => {
     if (call.method === 'GET' && call.path === '/api/v1/auth/factors') {
       return { factors }
     }
+    if (call.method === 'GET' && call.path === '/api/v1/auth/me') {
+      return { password_set: passwordSet }
+    }
     throw new Error(`unexpected ${call.method} ${call.path}`)
   })
+}
+
+function bindFactorsWithDeferredProfile(
+  factors: readonly unknown[],
+  passwordSet: boolean,
+): {
+  readonly calls: ReturnType<typeof bindAdminRequest>
+  readonly answerProfile: () => void
+  readonly profileAnswered: () => boolean
+} {
+  let releaseProfile!: () => void
+  const profileGate = new Promise<void>((resolve) => {
+    releaseProfile = resolve
+  })
+  let answered = false
+  const calls = bindAdminRequest((call) => {
+    if (call.method === 'GET' && call.path === '/api/v1/auth/factors') {
+      return { factors }
+    }
+    if (call.method === 'GET' && call.path === '/api/v1/auth/me') {
+      return profileGate.then(() => {
+        answered = true
+        return { password_set: passwordSet }
+      })
+    }
+    throw new Error(`unexpected ${call.method} ${call.path}`)
+  })
+  return {
+    calls,
+    answerProfile: () => releaseProfile(),
+    profileAnswered: () => answered,
+  }
 }
 
 function withRecordedAbandon(session: AuthSession): {
@@ -745,7 +783,8 @@ describe('StepUpChallenge', () => {
 
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(zhCN.errors.authn.bad_request)
-    expect(screen.queryByText(zhCN.stepUp.cannotElevate)).toBeNull()
+    expect(screen.queryByText(zhCN.stepUp.cannotElevateUnsupported)).toBeNull()
+    expect(screen.queryByText(zhCN.stepUp.cannotElevateNoPassword)).toBeNull()
     expect(screen.queryByText(zhCN.stepUp.noFactor)).toBeNull()
     expect(screen.queryByRole('button', { name: zhCN.stepUp.restart })).toBeNull()
   })
@@ -1143,6 +1182,96 @@ describe('StepUpChallenge', () => {
     await expectNoAxeViolations()
   })
 
+  it('names the missing password for a refused start when the account has no password', async () => {
+    bindFactors([ACTIVE_FACTOR], false)
+    renderWithProviders(
+      <StepUpChallenge
+        open
+        session={refusingStartSession({
+          status: 401,
+          code: 'authn.insufficient_user_authentication',
+          message: 'refused',
+          auth: true,
+        })}
+        onSuccess={() => undefined}
+        onCancel={() => undefined}
+      />,
+    )
+
+    expect(
+      await screen.findByText(zhCN.stepUp.cannotElevateNoPassword),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(zhCN.stepUp.cannotElevateUnsupported),
+    ).toBeNull()
+    expect(screen.queryByText(/可能是在本次登录之后才登记的/)).toBeNull()
+    expect(
+      screen.getByRole('button', { name: zhCN.stepUp.relogin }),
+    ).toBeInTheDocument()
+  })
+
+  it('names an unsupported confirmation for a refused start when the account has a password', async () => {
+    const profile = bindFactorsWithDeferredProfile([ACTIVE_FACTOR], true)
+    let rejectStart!: (reason: unknown) => void
+    const started = vi.fn(
+      () =>
+        new Promise<AuthnFlowState>((_, reject) => {
+          rejectStart = reject
+        }),
+    )
+    const session: AuthSession = {
+      ...createStepUpSession(),
+      startAuthenticatedFlow: started,
+    }
+    renderWithProviders(
+      <StepUpChallenge
+        open
+        session={session}
+        onSuccess={() => undefined}
+        onCancel={() => undefined}
+      />,
+    )
+
+    await waitFor(() => expect(started).toHaveBeenCalledTimes(1))
+    expect(
+      profile.calls.some(
+        (call) =>
+          call.method === 'GET' && call.path === '/api/v1/auth/me',
+      ),
+    ).toBe(false)
+
+    rejectStart({
+      status: 401,
+      code: 'authn.insufficient_user_authentication',
+      message: 'refused',
+      auth: true,
+    })
+    await waitFor(() =>
+      expect(
+        profile.calls.some(
+          (call) =>
+            call.method === 'GET' && call.path === '/api/v1/auth/me',
+        ),
+      ).toBe(true),
+    )
+    profile.answerProfile()
+    await waitFor(() => expect(profile.profileAnswered()).toBe(true))
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(
+      screen.getByText(zhCN.stepUp.cannotElevateUnsupported),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(zhCN.stepUp.cannotElevateNoPassword),
+    ).toBeNull()
+    expect(screen.queryByText(/可能是在本次登录之后才登记的/)).toBeNull()
+    expect(
+      screen.getByRole('button', { name: zhCN.stepUp.relogin }),
+    ).toBeInTheDocument()
+  })
+
   it('offers a re-login when the account has factors none of which may strengthen the session', async () => {
     const user = userEvent.setup()
     bindFactors([ACTIVE_FACTOR])
@@ -1166,7 +1295,7 @@ describe('StepUpChallenge', () => {
     )
 
     expect(
-      await screen.findByText(zhCN.stepUp.cannotElevate),
+      await screen.findByText(zhCN.stepUp.cannotElevateUnsupported),
     ).toBeInTheDocument()
     expect(screen.queryByText(zhCN.stepUp.noFactor)).toBeNull()
     await user.click(screen.getByRole('button', { name: zhCN.stepUp.relogin }))

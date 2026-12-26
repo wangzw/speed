@@ -15,14 +15,21 @@ const LANGUAGES = ['zh-CN', 'en-US'] as const
 type Language = (typeof LANGUAGES)[number]
 
 const RESUME_PROMISE: Record<Language, string> = {
-  'zh-CN': '回到原处继续',
-  'en-US': 'come back here to continue',
+  'zh-CN': '回到原页面继续',
+  'en-US': 'return to this page to continue',
+}
+
+interface StepUpCopy {
+  readonly cannotElevateNoPassword?: string
+  readonly cannotElevateUnsupported?: string
 }
 
 interface Bundle {
-  readonly mfa?: { readonly stepUp?: { readonly cannotElevate?: string } }
-  readonly stepUp?: { readonly cannotElevate?: string }
+  readonly mfa?: { readonly stepUp?: StepUpCopy }
+  readonly stepUp?: StepUpCopy
 }
+
+const CAUSES = ['cannotElevateNoPassword', 'cannotElevateUnsupported'] as const
 
 function readBundle(packageName: string, language: Language): Bundle {
   return JSON.parse(
@@ -33,18 +40,18 @@ function readBundle(packageName: string, language: Language): Bundle {
   ) as Bundle
 }
 
-function accountSentence(language: Language): string {
-  const sentence = readBundle('account-ui', language).mfa?.stepUp?.cannotElevate
+function accountSentence(language: Language, cause: (typeof CAUSES)[number]): string {
+  const sentence = readBundle('account-ui', language).mfa?.stepUp?.[cause]
   if (sentence === undefined) {
-    throw new Error(`account-ui ${language} has no mfa.stepUp.cannotElevate`)
+    throw new Error(`account-ui ${language} has no mfa.stepUp.${cause}`)
   }
   return sentence
 }
 
-function adminSentence(language: Language): string {
-  const sentence = readBundle('admin-ui', language).stepUp?.cannotElevate
+function adminSentence(language: Language, cause: (typeof CAUSES)[number]): string {
+  const sentence = readBundle('admin-ui', language).stepUp?.[cause]
   if (sentence === undefined) {
-    throw new Error(`admin-ui ${language} has no stepUp.cannotElevate`)
+    throw new Error(`admin-ui ${language} has no stepUp.${cause}`)
   }
   return sentence
 }
@@ -61,20 +68,28 @@ describe('the shared unavailable explanation', () => {
   it.each(LANGUAGES)(
     'states the same causes in account-ui and admin-ui (%s)',
     (language) => {
-      expect(causeClause(accountSentence(language))).toBe(
-        causeClause(adminSentence(language)),
-      )
+      for (const cause of CAUSES) {
+        expect(causeClause(accountSentence(language, cause))).toBe(
+          causeClause(adminSentence(language, cause)),
+        )
+      }
     },
   )
 
   it.each(LANGUAGES)(
     'keeps the resume promise in account-ui alone (%s)',
     (language) => {
-      const clause = causeClause(adminSentence(language))
-      expect(accountSentence(language).startsWith(clause)).toBe(true)
-      expect(adminSentence(language).startsWith(clause)).toBe(true)
-      expect(accountSentence(language)).toContain(RESUME_PROMISE[language])
-      expect(adminSentence(language)).not.toContain(RESUME_PROMISE[language])
+      for (const cause of CAUSES) {
+        const clause = causeClause(adminSentence(language, cause))
+        expect(accountSentence(language, cause).startsWith(clause)).toBe(true)
+        expect(adminSentence(language, cause).startsWith(clause)).toBe(true)
+        expect(accountSentence(language, cause)).toContain(
+          RESUME_PROMISE[language],
+        )
+        expect(adminSentence(language, cause)).not.toContain(
+          RESUME_PROMISE[language],
+        )
+      }
     },
   )
 })

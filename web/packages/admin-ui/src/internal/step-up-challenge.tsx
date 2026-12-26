@@ -11,7 +11,9 @@ import DialogTitle from '@mui/material/DialogTitle'
 import Typography from '@mui/material/Typography'
 import {
   getAuthnMfaFactorsQueryKey,
+  getAuthnProfileGetQueryKey,
   useAuthnMfaFactors,
+  useAuthnProfileGet,
 } from '@speed/api-sdk'
 import type { AuthSession, StepUpReason } from '@speed/auth-core'
 import type { AuthnFlowAnswer } from '@speed/auth-core'
@@ -198,6 +200,11 @@ function StepUpFlow({
     humanScope,
     answer,
   } = useStepUp(session, true, elevated, undefined, returnPath)
+  // This deployment cannot raise the session at all, so offer a re-login.
+  const unavailable = phase === 'unavailable'
+  const profile = useAuthnProfileGet({
+    query: { queryKey: getAuthnProfileGetQueryKey(), enabled: unavailable },
+  })
   // The chosen second factor. The following code challenge answers under
   // `factor` and must re-name it, because a challenge reply carries only the
   // asked field.
@@ -243,8 +250,6 @@ function StepUpFlow({
   // leaves this false so the step's own confirmation renders for a retry.
   const autoCompleting =
     step !== null && step.kind === 'complete' && phase === 'step'
-  // This deployment cannot raise the session at all, so offer a re-login.
-  const unavailable = phase === 'unavailable'
   const failed = phase === 'failed'
   // A start refusal leaves no step behind; an answer refusal keeps its step.
   const startRefused = failed && step === null && !ordinaryStartRefusal(session, errorCode)
@@ -277,7 +282,11 @@ function StepUpFlow({
           </Box>
         ) : unavailable ? (
           <Typography variant="body2" color="text.secondary">
-            {t('stepUp.cannotElevate')}
+            {t(
+              profile.data?.password_set === false
+                ? 'stepUp.cannotElevateNoPassword'
+                : 'stepUp.cannotElevateUnsupported',
+            )}
           </Typography>
         ) : (
           <>
