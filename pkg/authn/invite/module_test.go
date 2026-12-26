@@ -51,6 +51,7 @@ func TestTheDescriptorNamesWhatItRequiresAndDelivers(t *testing.T) {
 	}
 	var required []core.Token
 	optionalLogger, optionalClock := false, false
+	optionalMFA, optionalTenantMFA := false, false
 	for _, r := range m.Requires {
 		if r.Optional {
 			if r.Token == (*log.Logger)(nil) {
@@ -58,6 +59,12 @@ func TestTheDescriptorNamesWhatItRequiresAndDelivers(t *testing.T) {
 			}
 			if r.Token == (*pkgclock.Clock)(nil) {
 				optionalClock = true
+			}
+			if r.Token == (*authn.MFA)(nil) {
+				optionalMFA = true
+			}
+			if r.Token == (*authn.TenantMFARequirement)(nil) {
+				optionalTenantMFA = true
 			}
 			continue
 		}
@@ -76,6 +83,12 @@ func TestTheDescriptorNamesWhatItRequiresAndDelivers(t *testing.T) {
 	}
 	if !optionalClock {
 		t.Error("the clock is not an optional requirement")
+	}
+	if !optionalMFA {
+		t.Error("authn.MFA is not an optional requirement")
+	}
+	if !optionalTenantMFA {
+		t.Error("authn.TenantMFARequirement is not an optional requirement")
 	}
 }
 

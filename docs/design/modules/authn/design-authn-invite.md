@@ -216,6 +216,8 @@ type InvitationRevoker interface {
 - **成员行的来源写 `invite`**：本模块落下的每一条新成员行，`Membership.Source` 都取 `invite`。`provisioning.MembershipWriter.PutJoiningTx` 的成员关系变更事件（`authn.membership.changed`）随带该来源，订阅方据此分清邀请加入与管理员直加（[design-authn-events](design-authn-events.md)）。
 - **令牌只能兑现一次**：条件写把行从待接受翻到已接受并写 `accepted_at`，条件是状态仍为待接受、未过期且未被后来的邀请接替；两个并发接受至多一个赢家，输者按终态报告，不写成员行。这次翻转、成员关系与角色绑定在同一个事务里提交，任一步失败整体回滚，邀请仍是待接受。
 
+**接受应答预告下次登录要先设置两步验证。** 一次接受成功之后，模块经可选的 `authn.MFA` 读账户的因素，经可选的 `authn.TenantMFARequirement` 读账户所属租户里要求多因素的那些：被接受的租户在名单里、而账户此刻没有已启用的因素时，应答的 `mfa_setup_due` 为真，宿主据此告诉访问者下次登录会先停在登记步骤。两个依赖缺一、或任何一次读失败时取假，失败记一条警告；接受已经提交，不因这句提示让应答失败。
+
 **接受不写验证渠道 `invite`。** `Verification` 的封闭集仍含 `invite`（`pkg/authn/internal/model/directory.go` `VerifiedViaInvite`），但它不再证明地址归属：`Verification.Proves` 对 `invite`、`admin`、`import-unverified` 与 `self` 都为假。令牌被送达并出示只说明持有者收到了链接，与短信验证码同类的是“一个载荷被出示”，而签发者也持有这枚载荷，所以它不足以证明邮箱属于接受人。
 
 ### 公开读取、打码与 eligibility
@@ -366,6 +368,8 @@ type InvitationRevoker interface {
 | `pkg/i18n` | 从请求上下文取通知语言；没有点名语言时 `InviteNotice.Locale` 为空 |
 | `event.Bus` | 可选：签发与生命周期事件；成员关系变更经它送达撤销订阅 |
 | `authn.TenantStateResolver`（根包） | 可选：接受判定租户是否在服务；缺席时没有租户状态可判 |
+| `authn.MFA` | 可选：接受成功后读账户有没有已启用的因素，算出 `mfa_setup_due`；缺席时它恒为假 |
+| `authn.TenantMFARequirement` | 可选：接受成功后判断被接受的租户是否要求多因素，算出 `mfa_setup_due`；缺席时它恒为假 |
 | `authn.TenantDescriptionResolver`（根包） | 必需：读租户名称、显示名与是否系统租户；签发据此拒绝系统租户，公开读取据此写组织名称与显示名；缺席即启动失败 |
 | `log.Logger` | 可选：诊断 |
 | `pkg/feature`（根包） | 以 `feature.Spec` 声明静态特性 `authn.invitations`；不取用 `feature.Board` |

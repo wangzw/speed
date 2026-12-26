@@ -140,13 +140,14 @@ func organizationLinkOf(description authn.TenantDescription) AuthnInviteLink {
 	}
 }
 
-func acceptViewOf(accepted Accepted, tenantName string) AuthnInviteAccept {
+func acceptViewOf(accepted Accepted, tenantName string, mfaSetupDue bool) AuthnInviteAccept {
 	return AuthnInviteAccept{
-		Account:   string(accepted.Account),
-		Tenant:    tenantName,
-		Active:    accepted.Active,
-		Source:    accepted.Source,
-		SSOExempt: accepted.SSOExempt,
-		Role:      accepted.Role,
+		Account:     string(accepted.Account),
+		Tenant:      tenantName,
+		Active:      accepted.Active,
+		Source:      accepted.Source,
+		SSOExempt:   accepted.SSOExempt,
+		Role:        accepted.Role,
+		MFASetupDue: mfaSetupDue,
 	}
 }

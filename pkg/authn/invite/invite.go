@@ -92,6 +92,8 @@ func Module() core.Module {
 			{Token: (*authn.SignupVerification)(nil)},
 			{Token: (*authn.Memberships)(nil)},
 			{Token: (*authn.TenantDescriptionResolver)(nil)},
+			{Token: (*authn.MFA)(nil), Optional: true},
+			{Token: (*authn.TenantMFARequirement)(nil), Optional: true},
 			{Token: (*audit.Audit)(nil)},
 			{Token: (*log.Logger)(nil), Optional: true},
 			{Token: (*pkgclock.Clock)(nil), Optional: true},
@@ -158,6 +160,8 @@ type product struct {
 	verification authn.SignupVerification
 	memberships  authn.Memberships
 	tenantDescs  authn.TenantDescriptionResolver
+	mfa          authn.MFA
+	tenantMFA    authn.TenantMFARequirement
 
 	mounter mount.Mounter
 	audit   audit.Audit
@@ -266,6 +270,12 @@ func (p *product) wire(reg *core.Registry) error {
 		return err
 	}
 	if p.rolePolicy, err = optional[authn.InviteRolePolicy](reg, "the invitation role policy"); err != nil {
+		return err
+	}
+	if p.mfa, err = optional[authn.MFA](reg, "the multi-factor module"); err != nil {
+		return err
+	}
+	if p.tenantMFA, err = optional[authn.TenantMFARequirement](reg, "the tenant multi-factor requirement"); err != nil {
 		return err
 	}
 	if writer, writerErr := optional[provisioning.MembershipWriter](reg, "the transaction-aware membership writer"); writerErr != nil {
