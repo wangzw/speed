@@ -3,22 +3,25 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { page } from 'vitest/browser'
 import { ADMIN_UI_NAMESPACE, adminUiResources } from '@speed/admin-ui'
+import type { AuthDomain, AuthSession } from '@speed/auth-core'
 import { AUTH_UI_NAMESPACE } from '@speed/auth-ui'
+import type { RequestOptions } from '@speed/api-client'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
-import {
-  NOTIFICATION_UI_NAMESPACE,
-  notificationUiResources,
-} from '@speed/notification-ui'
+import { avatarInitials } from '@speed/layout-kit'
 import { createSpeedI18n } from '@speed/product-shell/bootstrap'
+import { themePresets } from '@speed/theme-presets'
 import { createBackend } from './a11y/backends.js'
 import { setCurrentTenant, setTenantNames } from './chrome.js'
 import demoEnUS from './locales/en-US.json' with { type: 'json' }
+import demoZhCN from './locales/zh-CN.json' with { type: 'json' }
+import { PlatformPermissions } from './platform-permissions.js'
 import { renderDemoApp } from './test-utils/render.js'
 import {
   ANONYMOUS_SNAPSHOT,
   authenticatedSnapshot,
   createTestSession,
 } from './test-utils/session.js'
+import type { TestSession } from './test-utils/session.js'
 
 const i18n = createSpeedI18n({
   supportedLanguages: ['en-US'],
@@ -34,7 +37,7 @@ const tAdmin = i18n.getFixedT('en-US', ADMIN_UI_NAMESPACE)
 const tAuth = i18n.getFixedT('en-US', AUTH_UI_NAMESPACE)
 
 describe('the admin entry surface', () => {
-  it('is a menu item in the platform organization, and a real link', async () => {
+  it('is a real link in the platform organization sidebar, not an account-menu item', async () => {
     await page.viewport(1100, 900)
     setCurrentTenant('system')
     setTenantNames(new Map([['system', 'system']]))
@@ -44,15 +47,15 @@ describe('the admin entry surface', () => {
     renderDemoApp({ session, shellLayout: 'sidebar' })
     const user = userEvent.setup()
 
-    await user.click(await screen.findByTestId('account-entry-trigger'))
-    const entry = await screen.findByRole('menuitem', {
+    const entry = await screen.findByRole('link', {
       name: demoEnUS.nav.admin,
     })
-    expect(entry.tagName).toBe('A')
     expect(entry.getAttribute('href')).not.toBeNull()
 
+    await user.click(await screen.findByTestId('account-entry-trigger'))
+    const menu = await screen.findByRole('menu')
     expect(
-      screen.queryByRole('link', { name: demoEnUS.nav.admin }),
+      within(menu).queryByRole('menuitem', { name: demoEnUS.nav.admin }),
     ).toBeNull()
   })
 
@@ -80,42 +83,30 @@ describe('the admin entry surface', () => {
     )
   })
 
-  it('paints the unread count beside the trigger, fully inside its hit box', async () => {
+  it('leaves the tenant triggers without the unread badge that now belongs to the sidebar item', async () => {
     await page.viewport(1100, 900)
     bindRequestFn(createBackend('data'))
     renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
 
-    const trigger = await screen.findByTestId('user-menu-trigger')
-    const phrase = createSpeedI18n({
-      supportedLanguages: ['en-US'],
-      defaultLanguage: 'en-US',
-      storage: null,
-      urlParameterName: null,
-      navigatorLanguages: [],
-      namespaces: [
-        {
-          namespace: NOTIFICATION_UI_NAMESPACE,
-          resources: notificationUiResources,
-        },
-      ],
-    }).getFixedT('en-US', NOTIFICATION_UI_NAMESPACE)('bell.labelWithCount', {
-      n: '1',
-    })
-    await waitFor(() =>
-      expect(trigger).toHaveAccessibleName(new RegExp(phrase)),
-    )
+    expect(
+      await screen.findByRole('link', {
+        name: demoEnUS.nav.notificationsWithCount.replace('{{n}}', '1'),
+      }),
+    ).toBeInTheDocument()
 
-    const overlay = Array.from(
-      (trigger.parentElement as HTMLElement).querySelectorAll('[aria-hidden="true"]'),
-    ).find((node) => (node.textContent ?? '').trim() === '1')
-    expect(overlay).toBeDefined()
-    const triggerRect = trigger.getBoundingClientRect()
-    const overlayRect = (overlay as Element).getBoundingClientRect()
-    expect(overlayRect.left).toBeGreaterThanOrEqual(triggerRect.left - 0.5)
-    expect(overlayRect.top).toBeGreaterThanOrEqual(triggerRect.top - 0.5)
-    expect(overlayRect.right).toBeLessThanOrEqual(triggerRect.right + 0.5)
-    expect(overlayRect.bottom).toBeLessThanOrEqual(triggerRect.bottom + 0.5)
-    expect(trigger).not.toHaveTextContent('1')
+    const displayName = authenticatedSnapshot().principal?.display_name ?? ''
+    const expectedName = `${avatarInitials(displayName)} ${displayName}`
+    for (const id of ['user-menu-trigger', 'account-entry-trigger']) {
+      const trigger = await screen.findByTestId(id)
+      expect(trigger).toHaveAccessibleName(expectedName)
+      const overlay = Array.from(
+        (trigger.parentElement as HTMLElement).querySelectorAll(
+          '[aria-hidden="true"]',
+        ),
+      ).find((node) => (node.textContent ?? '').trim() === '1')
+      expect(overlay).toBeUndefined()
+      expect(trigger).not.toHaveTextContent('1')
+    }
   })
 })
 
@@ -238,4 +229,138 @@ describe('the admin session gate across a sign-in', () => {
     await waitFor(() => expect(heading).toHaveFocus())
     expect(heading.closest('main')).not.toBeNull()
   })
+})
+
+const OPERATOR_TENANT_PERMISSIONS = [
+  'authn.membership.manage',
+  'authn.idp.manage',
+  'authz.tenant.role.read',
+  'settings.tenant.read',
+  'tenant.profile.read',
+  'authn.tenant.client.manage',
+] as const
+
+const GEOMETRY_ORGANIZATION_DISPLAY_NAME = 'Acme 示例'
+
+function bindOperatorBackend(): void {
+  const base = createBackend('empty')
+  bindRequestFn(
+    <T,>(
+      path: string,
+      requestOptions?: RequestOptions,
+    ): Promise<T> => {
+      if (path === '/api/v1/authz/me/permissions') {
+        return Promise.resolve({
+          platform: ['tenant.read'],
+          tenant: [...OPERATOR_TENANT_PERMISSIONS],
+        } as T)
+      }
+      if (path === '/api/v1/auth/me/tenants') {
+        return Promise.resolve({
+          tenants: [
+            {
+              name: 'acme',
+              kind: 'business',
+              display_name: GEOMETRY_ORGANIZATION_DISPLAY_NAME,
+            },
+          ],
+        } as T)
+      }
+      return base(path, requestOptions) as Promise<T>
+    },
+  )
+}
+
+function trackPermissions(base: TestSession): AuthSession {
+  return {
+    ...base,
+    setPermissionSet: (domain: AuthDomain, perms: readonly string[] | null) => {
+      const current = base.getSnapshot()
+      base.set({
+        ...current,
+        permissionSets: { ...current.permissionSets, [domain]: perms },
+      })
+    },
+  }
+}
+
+const GEOMETRY_LANGUAGES = [
+  {
+    id: 'en-US',
+    bannerRegion: demoEnUS.verificationBanner.region,
+    organizationGroup: demoEnUS.nav.organizationGroup,
+    admin: demoEnUS.nav.admin,
+  },
+  {
+    id: 'zh-CN',
+    bannerRegion: demoZhCN.verificationBanner.region,
+    organizationGroup: demoZhCN.nav.organizationGroup,
+    admin: demoZhCN.nav.admin,
+  },
+] as const
+
+describe('the tenant sidebar entries at 1512×982', () => {
+  const MODES = ['light', 'dark'] as const
+
+  for (const preset of themePresets) {
+    for (const mode of MODES) {
+      for (const language of GEOMETRY_LANGUAGES) {
+        it(`keeps the admin entry inside the navigation under ${preset.id} / ${mode} / ${language.id}`, async () => {
+          window.history.replaceState({}, '', '/organization/admin/invitations')
+          await page.viewport(1512, 982)
+          bindOperatorBackend()
+          setCurrentTenant('acme')
+          setTenantNames(
+            new Map([['acme', GEOMETRY_ORGANIZATION_DISPLAY_NAME]]),
+          )
+          const session = trackPermissions(
+            createTestSession(authenticatedSnapshot()),
+          )
+          renderDemoApp({
+            session,
+            language: language.id,
+            shellLayout: 'sidebar',
+            theme: {
+              presets: themePresets,
+              defaultPreset: preset.id,
+              defaultMode: mode,
+              projectTokens: {},
+            },
+            wrap: (app) => (
+              <PlatformPermissions session={session}>{app}</PlatformPermissions>
+            ),
+          })
+
+          await screen.findByRole('region', {
+            name: new RegExp(language.bannerRegion),
+          })
+          const groupLabel = language.organizationGroup.replace(
+            '{{name}}',
+            GEOMETRY_ORGANIZATION_DISPLAY_NAME,
+          )
+          await screen.findByRole('button', { name: groupLabel })
+          const admin = await screen.findByRole('link', {
+            name: language.admin,
+          })
+          await document.fonts.ready
+          const nav = admin.closest('nav')
+          if (!(nav instanceof HTMLElement)) {
+            throw new Error(
+              'the admin entry is not inside the navigation landmark',
+            )
+          }
+          const navRect = nav.getBoundingClientRect()
+          const adminRect = admin.getBoundingClientRect()
+          expect(
+            nav.scrollHeight,
+            `${preset.id} / ${mode} / ${language.id}: nav scrollHeight ${nav.scrollHeight}px, clientHeight ${nav.clientHeight}px, admin bottom ${adminRect.bottom.toFixed(1)}px, nav bottom ${navRect.bottom.toFixed(1)}px`,
+          ).toBeLessThanOrEqual(nav.clientHeight)
+          expect(
+            adminRect.bottom,
+            `${preset.id} / ${mode} / ${language.id}: admin bottom ${adminRect.bottom.toFixed(1)}px, nav bottom ${navRect.bottom.toFixed(1)}px`,
+          ).toBeLessThanOrEqual(navRect.bottom + 0.5)
+        })
+      }
+    }
+  }
 })

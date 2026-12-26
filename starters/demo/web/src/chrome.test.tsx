@@ -40,10 +40,6 @@ import {
 } from './chrome.js'
 import type { AccountMenuDestination } from './chrome.js'
 import demoEnUS from './locales/en-US.json' with { type: 'json' }
-import {
-  NOTIFICATIONS_PATH,
-  TRANSFER_REQUESTS_PATH,
-} from './paths.js'
 import { PlatformPermissions } from './platform-permissions.js'
 import { DEMO_NAMESPACE, demoResources } from './resources.js'
 import { mockMatchMedia } from './test-utils/matchMedia.js'
@@ -368,25 +364,13 @@ vi.mock('./account-entry.js', () => ({
   accountEntryInNavFooter: () => true,
 }))
 
-const ACCOUNT_MENU_LABELS = [
-  demoEnUS.userMenu.messages,
-  demoEnUS.userMenu.transferRequests,
-  demoEnUS.userMenu.signOut,
-] as const
+const TENANT_MENU_LABELS = [demoEnUS.userMenu.signOut] as const
 
 const ACCOUNT_SECTION_LABELS = [
   demoEnUS.account.sections.profile,
   demoEnUS.account.sections.security,
   demoEnUS.account.sections.sessions,
   demoEnUS.userMenu.preferences,
-] as const
-
-const ACCOUNT_MENU_DESTINATIONS = [
-  { label: demoEnUS.userMenu.messages, path: NOTIFICATIONS_PATH },
-  {
-    label: demoEnUS.userMenu.transferRequests,
-    path: TRANSFER_REQUESTS_PATH,
-  },
 ] as const
 
 const ACCOUNT_MENU_SURFACES = [
@@ -418,7 +402,7 @@ describe('the account menus', () => {
     const header = await accountMenuLabels(user, 'user-menu-trigger')
     const sidebar = await accountMenuLabels(user, 'account-entry-trigger')
 
-    expect(header).toEqual([...ACCOUNT_MENU_LABELS])
+    expect(header).toEqual([...TENANT_MENU_LABELS])
     expect(new Set(header)).toEqual(new Set(sidebar))
   })
 
@@ -450,15 +434,29 @@ describe('the account menus', () => {
   })
 
   for (const surface of ACCOUNT_MENU_SURFACES) {
-    it(`navigates every entry from the ${surface.name} menu`, async () => {
+    it(`opens the tenant ${surface.name} menu with sign out only and no separator`, async () => {
       const user = userEvent.setup()
       renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
 
-      for (const { label, path } of ACCOUNT_MENU_DESTINATIONS) {
-        await user.click(screen.getByTestId(surface.trigger))
-        await user.click(screen.getByRole('menuitem', { name: label }))
-        await waitFor(() => expect(window.location.pathname).toBe(path))
-      }
+      await user.click(await screen.findByTestId(surface.trigger))
+      const menu = await screen.findByRole('menu')
+
+      expect(
+        within(menu)
+          .getAllByRole('menuitem')
+          .map((item) => item.textContent),
+      ).toEqual([demoEnUS.userMenu.signOut])
+      expect(
+        within(menu).queryByRole('menuitem', {
+          name: demoEnUS.userMenu.messages,
+        }),
+      ).toBeNull()
+      expect(
+        within(menu).queryByRole('menuitem', {
+          name: demoEnUS.userMenu.transferRequests,
+        }),
+      ).toBeNull()
+      expect(within(menu).queryAllByRole('separator')).toHaveLength(0)
     })
 
     it(`signs out from the ${surface.name} menu`, async () => {
@@ -482,12 +480,16 @@ function UserMenuHarness({
   accountSections,
   organizationGroup = true,
   destination,
+  showMessages = true,
+  notifications = false,
 }: {
   readonly closeDrawer?: () => void
   readonly target: string
   readonly accountSections?: boolean
   readonly organizationGroup?: boolean
   readonly destination?: AccountMenuDestination
+  readonly showMessages?: boolean
+  readonly notifications?: boolean
 }): ReactElement {
   const link = useRouteLinkProps(target)
   const items: readonly AppShellNavItem[] = [
@@ -504,6 +506,8 @@ function UserMenuHarness({
       organizationItems={organizationGroup ? items : undefined}
       destination={destination}
       accountSections={accountSections}
+      showMessages={showMessages}
+      notifications={notifications}
     />
   )
 }
@@ -514,6 +518,8 @@ function renderUserMenu(options: {
   readonly accountSections?: boolean
   readonly organizationGroup?: boolean
   readonly destination?: AccountMenuDestination
+  readonly showMessages?: boolean
+  readonly notifications?: boolean
 }) {
   const i18n = createSpeedI18n({
     supportedLanguages: ['zh-CN', 'en-US'],
@@ -541,6 +547,8 @@ function renderUserMenu(options: {
             accountSections={options.accountSections}
             organizationGroup={options.organizationGroup}
             destination={options.destination}
+            showMessages={options.showMessages}
+            notifications={options.notifications}
           />
         </RouteProvider>
       </AppServicesProvider>
@@ -557,36 +565,42 @@ describe('the account pages in the account menu', () => {
     await user.click(screen.getByTestId('user-menu-trigger'))
     const menu = await screen.findByRole('menu')
 
-    for (const label of ACCOUNT_SECTION_LABELS) {
-      expect(
-        within(menu).getByRole('menuitem', { name: label }),
-        label,
-      ).toBeInTheDocument()
-    }
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent),
+    ).toEqual([
+      demoEnUS.userMenu.messages,
+      demoEnUS.userMenu.transferRequests,
+      ...ACCOUNT_SECTION_LABELS,
+      'Invitations',
+      demoEnUS.userMenu.signOut,
+    ])
     expectSeparatorsBetweenSections(menu, 3)
   })
 
-  it('lists none of them when the account pages live in the sidebar, with a separator between each pair of sections only', async () => {
+  it('leaves the tenant menu with sign-out only and no separator', async () => {
     window.history.replaceState({}, '', '/')
     const user = userEvent.setup()
     renderUserMenu({
       target: '/organization/admin/invitations',
       accountSections: false,
+      organizationGroup: false,
+      showMessages: false,
     })
 
     await user.click(screen.getByTestId('user-menu-trigger'))
     const menu = await screen.findByRole('menu')
 
-    for (const label of ACCOUNT_SECTION_LABELS) {
-      expect(
-        within(menu).queryByRole('menuitem', { name: label }),
-        label,
-      ).toBeNull()
-    }
-    expectSeparatorsBetweenSections(menu, 2)
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent),
+    ).toEqual([demoEnUS.userMenu.signOut])
+    expect(within(menu).queryAllByRole('separator')).toHaveLength(0)
   })
 
-  it('keeps one separator between each pair of sections when a destination follows the notifications with no organization group', async () => {
+  it('keeps one separator between each pair of sections when a destination follows the messages section with no organization group', async () => {
     window.history.replaceState({}, '', '/')
     const user = userEvent.setup()
     renderUserMenu({
@@ -622,9 +636,35 @@ describe('the account pages in the account menu', () => {
     const menu = await screen.findByRole('menu')
 
     expect(
-      within(menu).getByRole('menuitem', { name: demoEnUS.admin.backToApp }),
-    ).toBeInTheDocument()
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent),
+    ).toEqual([
+      demoEnUS.userMenu.messages,
+      demoEnUS.userMenu.transferRequests,
+      ...ACCOUNT_SECTION_LABELS,
+      demoEnUS.admin.backToApp,
+      demoEnUS.userMenu.signOut,
+    ])
     expectSeparatorsBetweenSections(menu, 3)
+  })
+
+  it('places one separator between every section of the admin form when the organization group and the destination follow the account pages', async () => {
+    window.history.replaceState({}, '', '/')
+    const user = userEvent.setup()
+    renderUserMenu({
+      target: '/organization/admin/invitations',
+      destination: {
+        id: 'back-to-app',
+        label: demoEnUS.admin.backToApp,
+        target: '/',
+      },
+    })
+
+    await user.click(screen.getByTestId('user-menu-trigger'))
+    const menu = await screen.findByRole('menu')
+
+    expectSeparatorsBetweenSections(menu, 4)
   })
 })
 
@@ -712,13 +752,20 @@ describe('the header account menu in the temporary drawer', () => {
       screen.getByRole('button', { name: tLayout('appShell.openNav') }),
     )
 
-    await user.click(screen.getByTestId('account-entry-trigger'))
-    const menu = await screen.findByRole('menu')
-    const group = await within(menu).findByRole('group', {
-      name: demoEnUS.nav.organizationAdmin,
+    const nav = await screen.findByRole('navigation', {
+      name: tLayout('appShell.navLabel'),
     })
-    const firstEntry = within(group).getAllByRole('menuitem')[0]
-    expect(firstEntry).toBeDefined()
+    const groupButton = await within(nav).findByRole('button', {
+      name: demoEnUS.nav.organizationGroup.replace('{{name}}', 'acme'),
+    })
+    const groupEntries = document.getElementById(
+      groupButton.getAttribute('aria-controls') ?? '',
+    )
+    expect(groupEntries).not.toBeNull()
+    const firstEntry = (groupEntries as HTMLElement).querySelector(
+      'a[href="/organization/admin/invitations"]',
+    )
+    expect(firstEntry).not.toBeNull()
     await user.click(firstEntry as HTMLElement)
 
     await waitFor(() =>

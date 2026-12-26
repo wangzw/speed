@@ -63,8 +63,23 @@ describe('the route table', () => {
       expect(navIconFor(pane), pane).toBeDefined()
     }
     expect(labelled.has(ACCOUNT_CALLBACK_PATH)).toBe(false)
-    expect(labelled.has(TRANSFER_REQUESTS_PATH)).toBe(false)
+    expect(labelled.has(TRANSFER_REQUESTS_PATH)).toBe(true)
     expect(labelled.has(TRANSFER_REQUEST_PATH)).toBe(false)
+  })
+
+  it('labels the transfer request list with an icon and leaves the detail declaration unlabelled', () => {
+    const list = businessRoutes.find(
+      (route) => route.path === TRANSFER_REQUESTS_PATH,
+    )
+    const detail = businessRoutes.find(
+      (route) => route.path === TRANSFER_REQUEST_PATH,
+    )
+    expect(list?.label).toBeDefined()
+    expect(list?.icon).toBeDefined()
+    expect(navIconFor(TRANSFER_REQUESTS_PATH)).toBe(list?.icon)
+    expect(detail?.label).toBeUndefined()
+    expect(detail?.icon).toBeUndefined()
+    expect(navIconFor(TRANSFER_REQUEST_PATH)).toBeUndefined()
   })
 
   it('carries each navigation entry its icon on the declaration itself', () => {

@@ -2,13 +2,17 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { page, userEvent as browserUserEvent } from 'vitest/browser'
+import type { AuthDomain, AuthSession } from '@speed/auth-core'
 import { accountUiResources } from '@speed/account-ui'
+import { adminUiResources } from '@speed/admin-ui'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
 import { layoutKitResources } from '@speed/layout-kit'
 import { notificationUiResources } from '@speed/notification-ui'
 import { createBackend } from './a11y/backends.js'
+import { setCurrentTenant, setTenantNames } from './chrome.js'
 import demoEnUS from './locales/en-US.json' with { type: 'json' }
 import { ACCOUNT_SECTION_PATHS } from './paths.js'
+import { PlatformPermissions } from './platform-permissions.js'
 import { renderDemoApp } from './test-utils/render.js'
 import {
   authenticatedSnapshot,
@@ -17,7 +21,14 @@ import {
 } from './test-utils/session.js'
 
 const layoutEnUS = layoutKitResources['en-US'] as {
-  readonly appShell: { readonly openNav: string }
+  readonly appShell: { readonly openNav: string; readonly navLabel: string }
+}
+
+const adminEnUS = adminUiResources['en-US'] as {
+  readonly organization: {
+    readonly nav: { readonly invitations: string }
+  }
+  readonly invitations: { readonly title: string }
 }
 
 const accountEnUS = accountUiResources['en-US'] as {
@@ -80,21 +91,18 @@ describe('focus after a page change in the demo host', () => {
     })
   })
 
-  it('lands on the notifications heading when a tenant account-menu entry navigates', async () => {
+  it('lands on the notifications heading when the sidebar messages item navigates by keyboard', async () => {
     await page.viewport(1280, 900)
     const { container } = renderDemoApp({
       session: createTestSession(authenticatedSnapshot()),
     })
     const user = userEvent.setup()
 
-    const trigger = await screen.findByTestId('account-entry-trigger')
-    trigger.focus()
-    await user.keyboard('{Enter}')
-
-    await waitFor(() => expect(container).toHaveAttribute('inert'))
-
-    const entry = await screen.findByRole('menuitem', {
-      name: demoEnUS.userMenu.messages,
+    const nav = await screen.findByRole('navigation', {
+      name: layoutEnUS.appShell.navLabel,
+    })
+    const entry = within(nav).getByRole('link', {
+      name: notificationEnUS.inbox.title,
     })
     entry.focus()
     await user.keyboard('{Enter}')
@@ -106,7 +114,8 @@ describe('focus after a page change in the demo host', () => {
     await waitFor(() => {
       expect(document.activeElement).toBe(heading)
     })
-    await waitFor(() => expect(container).not.toHaveAttribute('inert'))
+    expect(container).not.toHaveAttribute('inert')
+    expect(window.location.pathname).toBe('/notifications')
   })
 
   it('lands on the home heading when the session flips to authenticated', async () => {
@@ -213,6 +222,63 @@ describe('focus after a page change in the demo host', () => {
     const heading = await screen.findByRole('heading', {
       level: 1,
       name: demoEnUS.account.sections.sessions,
+    })
+    await waitFor(() => {
+      expect(document.activeElement).toBe(heading)
+    })
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: layoutEnUS.appShell.openNav }),
+      ).toHaveAttribute('aria-expanded', 'false'),
+    )
+  })
+
+  it('lands on an organization page heading and closes the drawer when a group item is chosen there', async () => {
+    await page.viewport(375, 800)
+    bindRequestFn(createBackend('data'))
+    setCurrentTenant('acme')
+    setTenantNames(new Map([['acme', 'Acme Inc.']]))
+    const base = createTestSession(authenticatedSnapshot())
+    const session: AuthSession = {
+      ...base,
+      setPermissionSet: (
+        domain: AuthDomain,
+        perms: readonly string[] | null,
+      ) => {
+        const current = base.getSnapshot()
+        base.set({
+          ...current,
+          permissionSets: { ...current.permissionSets, [domain]: perms },
+        })
+      },
+    }
+    renderDemoApp({
+      session,
+      wrap: (app) => (
+        <PlatformPermissions session={session}>{app}</PlatformPermissions>
+      ),
+    })
+    const user = userEvent.setup()
+
+    await user.click(
+      await screen.findByRole('button', { name: layoutEnUS.appShell.openNav }),
+    )
+    const groupLabel = demoEnUS.nav.organizationGroup.replace(
+      '{{name}}',
+      'Acme Inc.',
+    )
+    expect(
+      await screen.findByRole('button', { name: groupLabel }),
+    ).toBeInTheDocument()
+    await user.click(
+      await screen.findByRole('link', {
+        name: adminEnUS.organization.nav.invitations,
+      }),
+    )
+
+    const heading = await screen.findByRole('heading', {
+      level: 1,
+      name: adminEnUS.invitations.title,
     })
     await waitFor(() => {
       expect(document.activeElement).toBe(heading)

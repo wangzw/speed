@@ -10,7 +10,10 @@
     "accountGroup": "账户",
     "home": "首页",
     "admin": "管理后台",
-    "organizationAdmin": "组织管理"
+    "organizationAdmin": "组织管理",
+    "organizationGroup": "组织管理（{{name}}）",
+    "transferRequests": "转移请求",
+    "notificationsWithCount": "通知，{{n}} 条未读"
   },
   "admin": {
     "backToApp": "返回应用",
@@ -55,7 +58,7 @@
       },
       "organizationAdmin": {
         "title": "组织管理",
-        "description": "管理当前组织的成员、邀请与企业单点登录。"
+        "description": "管理当前组织：{{pages}}。"
       },
       "notifications": {
         "title": "通知",

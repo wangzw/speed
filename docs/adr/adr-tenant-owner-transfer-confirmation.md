@@ -54,7 +54,7 @@
 
 - **一次破坏性接口变更。** `OrganizationWriter` 的方法集是 `RequestTransfer`、`CancelTransfer` 与 `PendingTransfer`；`OwnershipTarget` 的方法集是 `ConfirmTransfer`、`DeclineTransfer`、`PendingTransfersFor` 与 `TransferFor`。平台与租户两个面的转移入口是 `POST .../owner/requests`，目标面在 `/api/v1/auth/me/owner-transfer-requests` 下。宿主自实现的接口要补齐这些方法，生成物（OpenAPI 片段、合并契约、前端 SDK）按新 operation 同批重生成。
 - **多一张表与一套迁移。** `tenant.ownership` 从“不持表”变为“恰好持一张表”，SQLite 与 PostgreSQL 各有一份迁移；这张表不随租户过滤，谓词由存储方法自己保证。
-- **目标需要一个入口。** 目标页 `/transfer-requests` 是账户级路由，宿主要在账户菜单提供入口并把通知的 `link` 导航过去；收件箱行属于组织所在租户，目标在别的租户时看不到站内信，只能走目标页。
+- **目标需要一个入口。** 目标页 `/transfer-requests` 是账户级路由，宿主要在租户区侧栏的“转移请求”与管理后台区的账户菜单提供入口并把通知的 `link` 导航过去；收件箱行属于组织所在租户，目标在别的租户时看不到站内信，只能走目标页。
 - **一个固定窗口。** 七天内不确认即到期，窗口是模块常量，不可配置；需要更长的窗口要改代码。
 - **通知是 best effort。** 派发面缺席或派发失败只记 Warn，不阻止请求或确认；首版不发送到期通知。
 - **确认需要已验证账户。** 未证明邮箱的自助注册账户不能接手组织，答 403 `contact-required`；拒绝不受这条限制。
