@@ -82,7 +82,7 @@ func (r *routes) nextOf(rec record) stepView {
 	case stateSecond:
 		return stepView{Kind: nextFactor, Factors: rec.MFA.Offered}
 	case stateEnroll:
-		return stepView{Kind: nextEnroll, Kinds: r.factorKinds(), Organizations: rec.MFA.EnrollOrganizations}
+		return stepView{Kind: nextEnroll, Kinds: r.factorKinds(), Organizations: rec.MFA.EnrollOrganizations, RequiredByPlatform: rec.MFA.EnrollPlatform}
 	case stateDone:
 		return stepView{Kind: nextComplete}
 	default:

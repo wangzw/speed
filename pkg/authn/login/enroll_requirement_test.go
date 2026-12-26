@@ -45,6 +45,17 @@ func (d tenantDescriptions) TenantDescriptionOf(_ context.Context, id string) (a
 	return d.descs[id], nil
 }
 
+// countingTenantDescriptions answers descriptions and records every read.
+type countingTenantDescriptions struct {
+	descs map[string]authn.TenantDescription
+	asked []string
+}
+
+func (d *countingTenantDescriptions) TenantDescriptionOf(_ context.Context, id string) (authn.TenantDescription, error) {
+	d.asked = append(d.asked, id)
+	return d.descs[id], nil
+}
+
 func tenantEnrollmentRig(t *testing.T) *rig {
 	t.Helper()
 	m := &fakeMethod{name: "password"}
@@ -290,33 +301,61 @@ func TestAnEnrollmentNamesTheOrganizationsWhoseRequirementCalledIt(t *testing.T)
 	}}
 
 	_, rec := answerToEnrollment(t, r)
-	got := nextStep(t, rec)["organizations"]
+	next := nextStep(t, rec)
+	got := next["organizations"]
 	want := []any{map[string]any{"name": "acme", "display_name": "艾克米"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("next.organizations = %#v, want %#v", got, want)
 	}
+	if got, present := next["required_by_platform"]; present {
+		t.Errorf("next.required_by_platform = %#v, want the member omitted when only tenant settings require multi-factor", got)
+	}
 }
 
-// TestAnEnrollmentNamesEveryOrganizationUnderThePlatformFloorButNotTheSystemTenant
-// holds that every active tenant is named under the platform floor, without the
-// system tenant, and that a tenant with no display name carries only its name.
-func TestAnEnrollmentNamesEveryOrganizationUnderThePlatformFloorButNotTheSystemTenant(t *testing.T) {
+// TestAnEnrollmentUnderThePlatformFloorMarksThePlatformWithoutNamingOrganizations
+// holds that a platform-layer requirement is marked as the platform's, names no
+// organization and reads no tenant description.
+func TestAnEnrollmentUnderThePlatformFloorMarksThePlatformWithoutNamingOrganizations(t *testing.T) {
 	r := tenantEnrollmentRig(t)
-	r.p.tenantMFA = tenantSeam{tenants: []string{"t-acme", "t-system", "t-globex"}}
-	r.p.tenantDescs = tenantDescriptions{descs: map[string]authn.TenantDescription{
+	r.p.tenantMFA = tenantSeam{platform: true, tenants: []string{"t-m678a", "t-acme", "t-system"}}
+	descs := &countingTenantDescriptions{descs: map[string]authn.TenantDescription{
+		"t-m678a":  {Name: "m678a"},
 		"t-acme":   {Name: "acme", DisplayName: "艾克米"},
 		"t-system": {Name: "system", DisplayName: "平台", System: true},
-		"t-globex": {Name: "globex"},
 	}}
+	r.p.tenantDescs = descs
 
 	_, rec := answerToEnrollment(t, r)
-	got := nextStep(t, rec)["organizations"]
-	want := []any{
-		map[string]any{"name": "acme", "display_name": "艾克米"},
-		map[string]any{"name": "globex"},
+	next := nextStep(t, rec)
+	if got, ok := next["required_by_platform"].(bool); !ok || !got {
+		t.Errorf("next.required_by_platform = %#v, want true under the platform floor", next["required_by_platform"])
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("next.organizations = %#v, want %#v", got, want)
+	if got, present := next["organizations"]; present {
+		t.Errorf("next.organizations = %#v, want the member omitted under the platform floor", got)
+	}
+	if len(descs.asked) != 0 {
+		t.Errorf("the description resolver was asked %v, want no read under the platform floor", descs.asked)
+	}
+}
+
+// TestReadingTheFlowCarriesThePlatformMarkOnTheEnrollmentStep holds that the
+// current-flow read returns the same platform mark as the answer.
+func TestReadingTheFlowCarriesThePlatformMarkOnTheEnrollmentStep(t *testing.T) {
+	r := tenantEnrollmentRig(t)
+	r.p.tenantMFA = tenantSeam{platform: true, tenants: []string{"t-m678a", "t-acme"}}
+	cookie, _ := answerToEnrollment(t, r)
+
+	current := r.send(http.MethodGet, "/api/v1/auth/flows/current", "", "Cookie", cookie)
+	if current.Code != http.StatusOK {
+		t.Fatalf("GET flows/current answered %d: %s", current.Code, current.Body.String())
+	}
+	rec := decode(t, current.Body.String())
+	next := nextStep(t, rec)
+	if got, ok := next["required_by_platform"].(bool); !ok || !got {
+		t.Errorf("next.required_by_platform = %#v, want true in the current-flow read", next["required_by_platform"])
+	}
+	if got, present := next["organizations"]; present {
+		t.Errorf("next.organizations = %#v, want the member omitted under the platform floor", got)
 	}
 }
 

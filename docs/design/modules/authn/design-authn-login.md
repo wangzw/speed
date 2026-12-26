@@ -224,7 +224,7 @@ type Proof struct {
 | `challenge` | 要提交的字段、`expires_in`、`resend_after`；待建号时字段随开户路径而定 |
 | `redirect` | `url`、`method` |
 | `factor` | `factors: [{id, kind, label}]`，种类须与第一因素不同 |
-| `enroll` | `kinds`；登记由组织的多因素要求引起时另带 `organizations: [{name, display_name}]`，按显示名点名这些组织（系统租户不列），没有组织要求时省略 |
+| `enroll` | `kinds`；登记由组织的多因素要求引起时另带二者之一：要求来自平台层时带 `required_by_platform: true`，不点名任何组织；只来自各组织自己的设置时带 `organizations: [{name, display_name}]`，按显示名点名这些组织（系统租户不列，没有可点名的组织时省略）；登记不由组织要求引起时两者都省略 |
 | `complete` | 流程已就绪，客户端以 `step=complete` 取走结果 |
 | `webauthn` | 数据步：`options` 是该因素自己的 JSON 对象：通行密钥的仪式取库生成的创建或请求选项，TOTP（[REF-rfc6238](../../../references.md)）登记取 `otpauth_uri`（二维码由客户端画） |
 
@@ -355,7 +355,7 @@ type Proof struct {
 | `EmailCodeSender` | 可选 | `POST B/identifiers` 的邮箱分支经它把验证码投递到该地址；缺席时该分支答 503 `unavailable`，启动诊断写一行。验证码的产生、记录与比对在本模块的自助件里，不经它 |
 | `EmailResetCodeSender` | 可选 | 匿名口令重置的邮箱渠道经它投递重置验证码；未实现或未装配时邮箱重置渠道不发布。它的投递在有界工作池里执行，响应路径不等待 |
 | `SSOProviders` | 可选 | IdP 发起的 SAML 读提供方行的 `allow_idp_initiated` |
-| `TenantMFARequirement` | 可选 | `MFAEnroll` 时读账户所属租户里要求多因素的那些，决定登记后是否转入口令重证，并供登记步骤点名；缺席时登记完成即结束登录 |
+| `TenantMFARequirement` | 可选 | `MFAEnroll` 时读账户所属租户里要求多因素的那些，决定登记后是否转入口令重证，并供登记步骤标出平台或点名组织；缺席时登记完成即结束登录 |
 | `TenantDescriptionResolver` | 可选 | 给登记步骤点名的组织取名字与显示名；缺席时登记步骤不点名 |
 | `Provisioner` | 可选 | 首登开户之前的宿主钩子 |
 | `settings.Store` | 可选 | 本模块的设置，缺席取声明的默认值 |
@@ -528,7 +528,7 @@ kv 键是 `authn:flow:<流程令牌的 SHA-256 十六进制>`。kv 不划分命�
 | `binding` | 绑定秘密的 SHA-256；外部回跳与每次答复都以请求带来的流程令牌重算后常量时间比对 |
 | `account`、`proof` | 解析出的账户标识与方法交出的证明，解析之后才有 |
 | `pending` | 待建号的开户事实：账户解析判定要开户之后、用户名与口令取得之前，方法交出的开户所需部分（外部身份或手机标识、来源租户、`EmailVerified`、显示名、属性、`Aliases`）与开户用途；显示名在短信首登的这一步由当事人选填，在社交首登与 `user-confirm` 的企业即时开通取提供方的值，任何一条路径没有给出时建号取用户名。`claim` 策略的企业即时开通不使用它：用户名来自断言，解析直接建户。它只在 kv 的流程记录里，账户、绑定、标识与成员关系行在用户名答复之前都不存在 |
-| `mfa` | `{required, offered, challenge_ref, attempts, passed, enrolled, enroll_multi, enroll_organizations}`：`passed` 是第二因素通过的结论，形如 `{methods, user_verified}`，供完成时经 `MFA.Assurance` 合成保障等级；`enrolled` 是 `enroll` 状态里已登记的因素标识（因素行在 `MFA.Enroll` 的最后一步已置为启用，记录只留它的标识）；`enroll_multi` 为真表示这次登记由账户所属租户的 `require-mfa` 引起，登记完成不结束登录，流程转入 `reprove`；`enroll_organizations` 是登记决定时要求多因素的组织的名字与显示名，供登记步骤的应答点名，旧记录没有它时读作空 |
+| `mfa` | `{required, offered, challenge_ref, attempts, passed, enrolled, enroll_multi, enroll_organizations, enroll_platform}`：`passed` 是第二因素通过的结论，形如 `{methods, user_verified}`，供完成时经 `MFA.Assurance` 合成保障等级；`enrolled` 是 `enroll` 状态里已登记的因素标识（因素行在 `MFA.Enroll` 的最后一步已置为启用，记录只留它的标识）；`enroll_multi` 为真表示这次登记由账户所属租户的 `require-mfa` 引起，登记完成不结束登录，流程转入 `reprove`；`enroll_organizations` 是登记决定时要求多因素的组织的名字与显示名，供登记步骤的应答点名，旧记录没有它时读作空；`enroll_platform` 为真表示这次登记的组织要求来自平台层，登记步骤的应答据此带 `required_by_platform` 而不点名组织，此时 `enroll_organizations` 为空，旧记录没有它时读作假 |
 | `method_state` | 方法私有状态：OAuth 的 `state` 摘要、PKCE（[REF-rfc7636](../../../references.md)）校验串、`nonce`；SAML 的请求标识与提供方标识；WebAuthn 仪式数据 |
 | `method_step` | 方法自己的步名，`FlowState.Step` 取它：方法在 `StepPrompt` 上命名的步（如口令的 `new_password`），答复时按它分派回方法 |
 | `merged` | 恒为假；自动并入不再发生，完成时不再执行 A10。读到旧的 `merged = true` 记录按流程失效处理 |
@@ -754,7 +754,7 @@ SAML 的 SP 发起登录里，IdP 页面把断言以跨站 POST 送到 ACS `POST
 
 自动并入不再发生；旧行为下已并入的账户按写入时的方式继续工作，不回溯改写（REQ-signin-034）。显式关联（`link`）不建会话；它按 A6 撤销发起会话之外的会话，不删除口令凭据。
 
-**策略判定。** 引擎调用 `MFA.Require(账户, Proof)`。结局的判据与可用清单的计算归 [authn-mfa](design-authn-mfa.md)；引擎按结局落入流程状态：`MFANone` 落入 `ready`，`MFAFactor` 落入 `second` 并把清单存入记录的 `mfa.offered`，`MFAEnroll` 落入 `enroll`。`MFAEnroll` 时引擎再经租户多因素要求接口 `authn.TenantMFARequirement` 的 `TenantsRequiringMFA` 读一次账户所属租户里要求多因素的那些，名单非空即把 `mfa.enroll_multi` 记为真：这次登记由租户要求引起，登记完成不结束登录，见“终态动作”。名单里的租户经可选的 `authn.TenantDescriptionResolver` 取名字与显示名，跳过系统租户，记入 `mfa.enroll_organizations`，登记步骤的应答据此点名；某个租户的描述读不出时跳过它并记一条警告，不让登录失败，描述接口缺席时不点名。
+**策略判定。** 引擎调用 `MFA.Require(账户, Proof)`。结局的判据与可用清单的计算归 [authn-mfa](design-authn-mfa.md)；引擎按结局落入流程状态：`MFANone` 落入 `ready`，`MFAFactor` 落入 `second` 并把清单存入记录的 `mfa.offered`，`MFAEnroll` 落入 `enroll`。`MFAEnroll` 时引擎再经租户多因素要求接口 `authn.TenantMFARequirement` 的 `TenantsRequiringMFA` 读一次账户所属租户里要求多因素的那些，名单非空即把 `mfa.enroll_multi` 记为真：这次登记由租户要求引起，登记完成不结束登录，见“终态动作”。同一次读还交出要求是否来自平台层：来自平台层时引擎把 `mfa.enroll_platform` 记为真，不读租户描述，登记步骤的应答带 `required_by_platform` 而不点名组织，因为平台层对账户的每个 active 成员关系都成立，名单里还有账户的个人租户与系统租户，它们都不是要求它的组织。不来自平台层时，名单里的租户经可选的 `authn.TenantDescriptionResolver` 取名字与显示名，跳过系统租户，记入 `mfa.enroll_organizations`，登记步骤的应答据此点名；某个租户的描述读不出时跳过它并记一条警告，不让登录失败，描述接口缺席时不点名。
 
 `MFAFactor` 的可用清单为空，或装配里没有账户所登记因素种类的实现时，该次登录无法完成，应答 `login-failed`，运维从日志与事件发现；不得当作账户没有因素。租户级强度策略的请求期判定仍归 [tenant-admission](../tenant/design-tenant-admission.md)：它约束建立时刻不早于策略起算时刻的会话，约束的是进入该租户的请求。登录时引擎不按任何“目标租户”线索判定，口令证明已把账户确定下来，它读的是该账户自己的成员关系与这些租户的有效值（接口由准入层交付）；任一租户要求而账户没有因素时，这次登录只能登记。由租户要求引起的登记在重证口令并用新因素通过第二因素之后才完成，所以登录期间不发放任何会话，进入应用的路在因素通过之前不存在。
 

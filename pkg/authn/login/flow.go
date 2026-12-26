@@ -90,6 +90,7 @@ type mfaState struct {
 	Enrolled            string             `json:"enrolled,omitempty"`
 	EnrollMulti         bool               `json:"enroll_multi,omitempty"`
 	EnrollOrganizations []organizationView `json:"enroll_organizations,omitempty"`
+	EnrollPlatform      bool               `json:"enroll_platform,omitempty"`
 }
 
 type passState struct {

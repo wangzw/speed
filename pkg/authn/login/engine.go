@@ -430,12 +430,15 @@ func (r *routes) decidePolicy(ctx context.Context, rec *record, proof authn.Proo
 		rec.MFA.Offered = factorViews(offered)
 	case authn.MFAEnroll:
 		rec.State = stateEnroll
-		tenants, terr := r.tenantsRequiringMFA(ctx, authn.AccountID(rec.Account))
+		requirement, terr := r.tenantsRequiringMFA(ctx, authn.AccountID(rec.Account))
 		if terr != nil {
 			return fmt.Errorf("%w: %w", authn.ErrUnavailable, terr)
 		}
-		rec.MFA.EnrollMulti = len(tenants.Tenants) > 0
-		rec.MFA.EnrollOrganizations = r.enrollOrganizations(ctx, tenants.Tenants)
+		rec.MFA.EnrollMulti = len(requirement.Tenants) > 0
+		rec.MFA.EnrollPlatform = requirement.Platform
+		if !requirement.Platform {
+			rec.MFA.EnrollOrganizations = r.enrollOrganizations(ctx, requirement.Tenants)
+		}
 	default:
 		return fmt.Errorf("%w: the policy gave an outcome outside its set", authn.ErrUnavailable)
 	}
