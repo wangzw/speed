@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import { attachSession } from '@speed/auth-core'
 import type { AuthSession } from '@speed/auth-core'
+import { formatInstant } from '@speed/i18n'
 import { CONFIRM_ARM_LOCKOUT_MS } from '@speed/ui-kit'
 import { page, userEvent } from 'vitest/browser'
 import { ServiceAccountsPage } from './ServiceAccountsPage.js'
@@ -17,6 +18,7 @@ import {
   serviceAccountFixture,
   serviceSecretFixture,
 } from '../test-utils/operations.js'
+import { escapeRegExp } from '../test-utils/escape-regexp.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import {
   AUTHENTICATED_SNAPSHOT,
@@ -640,5 +642,149 @@ describe('ServiceAccountsPage focus in Chromium', () => {
     await waitFor(() => expect(unbindOps).toHaveFocus())
     resolveUnbind()
     await waitFor(() => expect(unbindAdmin).toHaveFocus())
+  })
+})
+
+const SECRET_INSTANT_VIEWPORTS = [
+  { width: 1280, height: 900, issuer: true },
+  { width: 2560, height: 1440, issuer: true },
+  { width: 390, height: 844, issuer: false },
+] as const
+
+function escapePattern(text: string): RegExp {
+  return new RegExp(escapeRegExp(text))
+}
+
+const SECRET_ROWS: readonly AdminServiceSecret[] = [
+  {
+    ...secretFixture(),
+    id: 'sec-1',
+    label: 'ci',
+    issued_by_name: 'Operator',
+    issued_by_username: 'operator',
+    created_at: '2026-10-13T09:30:00Z',
+    expires_at: null,
+    last_used_at: null,
+    status: 'active',
+  },
+  {
+    ...secretFixture(),
+    id: 'sec-2',
+    label: 'deploy',
+    issued_by_name: 'Build master',
+    created_at: '2026-10-14T08:00:00Z',
+    expires_at: '2099-01-01T00:00:00Z',
+    last_used_at: '2026-10-16T13:00:00Z',
+    status: 'expired',
+  },
+]
+
+function shownInstant(instant: string): string {
+  return formatInstant(instant, 'zh-CN', { timeZone: 'UTC' })
+}
+
+async function openSecretRowsPanel(): Promise<HTMLElement> {
+  const operations = createAdminOperations(
+    makeAdminBackend({
+      listServiceAccounts: () =>
+        Promise.resolve({ entries: [ACCOUNT], next_cursor: '' }),
+      getServiceAccount: () => Promise.resolve(ACCOUNT),
+      listServiceSecrets: () => Promise.resolve(SECRET_ROWS),
+    }),
+  )
+  renderWithProviders(<ServiceAccountsPage />, {
+    operations,
+    timeZone: 'UTC',
+  })
+  await screen.findByText(ACCOUNT.display_name)
+  const panel = await openDetail()
+  await within(panel).findByText('ci')
+  return panel
+}
+
+/** The distinct line tops the characters of `value` occupy inside `line`. */
+function linesOccupiedBy(line: HTMLElement, value: string): number {
+  const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const text = node.textContent ?? ''
+    const start = text.indexOf(value)
+    if (start < 0) {
+      continue
+    }
+    const range = document.createRange()
+    range.setStart(node, start)
+    range.setEnd(node, start + value.length)
+    const tops = new Set(
+      Array.from(range.getClientRects(), (rect) => Math.round(rect.top)),
+    )
+    return tops.size
+  }
+  throw new Error(`no text node of the line holds "${value}"`)
+}
+
+describe('ServiceAccountsPage secret instants in the detail panel', () => {
+  it.each(SECRET_INSTANT_VIEWPORTS)(
+    'shows every secret instant and status at $width x $height',
+    async ({ width, height, issuer }) => {
+      await page.viewport(width, height)
+      const panel = await openSecretRowsPanel()
+      const shown = shownInstant
+      const visible = [
+        within(panel).getByText('ci'),
+        within(panel).getByText('deploy'),
+        within(panel).getByText(escapePattern(shown('2026-10-13T09:30:00Z'))),
+        within(panel).getByText(escapePattern(shown('2026-10-14T08:00:00Z'))),
+        within(panel).getByText(
+          escapePattern(zhCN.serviceAccounts.secrets.neverExpires),
+        ),
+        within(panel).getByText(escapePattern(shown('2099-01-01T00:00:00Z'))),
+        within(panel).getByText(
+          escapePattern(zhCN.serviceAccounts.secrets.neverUsed),
+        ),
+        within(panel).getByText(escapePattern(shown('2026-10-16T13:00:00Z'))),
+        within(panel).getByText(zhCN.serviceAccounts.secrets.status.active),
+        within(panel).getByText(zhCN.serviceAccounts.secrets.status.expired),
+      ]
+      for (const element of visible) {
+        expect(element).toBeVisible()
+      }
+      if (issuer) {
+        expect(within(panel).getByText('Operator (operator)')).toBeVisible()
+        expect(within(panel).getByText('Build master')).toBeVisible()
+      }
+    },
+  )
+
+  it('keeps each instant value on one line at 390 x 844', async () => {
+    await page.viewport(390, 844)
+    const panel = await openSecretRowsPanel()
+    const lines: readonly [string, string][] = [
+      [
+        zhCN.serviceAccounts.secrets.column.created,
+        shownInstant('2026-10-13T09:30:00Z'),
+      ],
+      [
+        zhCN.serviceAccounts.secrets.column.created,
+        shownInstant('2026-10-14T08:00:00Z'),
+      ],
+      [
+        zhCN.serviceAccounts.secrets.column.expires,
+        shownInstant('2099-01-01T00:00:00Z'),
+      ],
+      [
+        zhCN.serviceAccounts.secrets.column.lastUsed,
+        shownInstant('2026-10-16T13:00:00Z'),
+      ],
+    ]
+    for (const [name, value] of lines) {
+      const text = fill(zhCN.serviceAccounts.secrets.instant, { name, value })
+      const line = Array.from(panel.querySelectorAll('div')).find(
+        (candidate) => candidate.textContent === text,
+      )
+      if (line === undefined) {
+        throw new Error(`no line reads "${text}"`)
+      }
+      expect(linesOccupiedBy(line, value), text).toBe(1)
+    }
   })
 })

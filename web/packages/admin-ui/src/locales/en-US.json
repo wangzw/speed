@@ -1232,6 +1232,7 @@
         "revoked": "Revoked",
         "other": "Unknown"
       },
+      "instant": "{{name}}: {{value}}",
       "neverExpires": "Never expires",
       "neverUsed": "Never used",
       "labelLabel": "Label",

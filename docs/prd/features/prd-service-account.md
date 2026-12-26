@@ -308,7 +308,7 @@
 
 - **验收**：一把从未用过的密钥，最近使用时间显示为从未使用；以它换取一次访问令牌或直接调用一次接口之后，列表给出最近使用时间；已撤销与已到期的密钥各自显示对应的状态。
 - **状态**：已实现
-- **端到端测试**：未实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-service-account-for-tool.spec.ts` `service-account-for-tool: a tenant administrator issues a service account secret and a tool uses it until revocation`
 
 ### REQ-service-account-029
 

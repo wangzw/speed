@@ -17,14 +17,10 @@ import {
 import { chooseSelectOption } from './select-option'
 import { nextTotpCode, type TotpWindowTracker } from './totp'
 
-export type SecretColumn =
-  | 'label'
-  | 'issuer'
-  | 'created'
-  | 'expires'
-  | 'lastUsed'
-  | 'status'
-  | 'actions'
+export type SecretColumn = 'label' | 'issuer' | 'status' | 'actions'
+
+/** The instants a secret row lists under its label. */
+export type SecretInstant = 'created' | 'expires' | 'lastUsed'
 
 /** Opens the organization admin plane's service accounts page for the current tenant. */
 export async function openOrganizationServiceAccountsPage(
@@ -495,7 +491,31 @@ export async function secretCellText(
   )
   const row = secretRow(detail, label)
   await expect(row).toHaveCount(1)
+  await expect(cell(row, index)).toBeVisible()
   return (await cell(row, index).innerText()).trim()
+}
+
+/**
+ * Reads one instant a labeled secret row lists under its label: finds the line
+ * that starts with the instant's name, requires it to be visible, and returns
+ * the value after the name's separator.
+ */
+export async function secretInstantText(
+  detail: Locator,
+  label: string,
+  instant: SecretInstant,
+): Promise<string> {
+  const row = secretRow(detail, label)
+  await expect(row).toHaveCount(1)
+  const prefix = copy('adminUi', 'serviceAccounts.secrets.instant', {
+    name: copy('adminUi', `serviceAccounts.secrets.column.${instant}`),
+    value: '',
+  })
+  const line = row.getByText(new RegExp(`^${escapeRegExp(prefix)}`))
+  await expect(line).toBeVisible()
+  const text = (await line.innerText()).trim()
+  expect(text.startsWith(prefix.trim())).toBe(true)
+  return text.slice(prefix.trim().length).trim()
 }
 
 /** Revokes a labeled secret through its row confirmation and waits for the notice. */

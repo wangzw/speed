@@ -77,6 +77,23 @@ function expiryReadingOf(local: string, timeZone: string): ExpiryReading {
   return { state: 'valid', instant: resolved.toISOString() }
 }
 
+/** One instant line of a secret row: the whole text and the value inside it. */
+type InstantLine = { readonly text: string; readonly value: string }
+
+/** Renders the line so a narrow cell wraps before the value, never inside it. */
+function InstantLineText({ line }: { readonly line: InstantLine }) {
+  const at = line.text.lastIndexOf(line.value)
+  return (
+    <>
+      {line.text.slice(0, at)}
+      <Box component="span" sx={{ whiteSpace: 'nowrap' }}>
+        {line.value}
+      </Box>
+      {line.text.slice(at + line.value.length)}
+    </>
+  )
+}
+
 function issuerLabel(
   row: AdminServiceSecret,
   emptyValue: string,
@@ -300,12 +317,57 @@ export function ServiceAccountSecretsSection({
     })
   }
 
+  const instantLines = (row: AdminServiceSecret): readonly InstantLine[] =>
+    (
+      [
+        ['created', formatTime(row.created_at)],
+        [
+          'expires',
+          row.expires_at === null
+            ? t('serviceAccounts.secrets.neverExpires')
+            : formatTime(row.expires_at),
+        ],
+        [
+          'lastUsed',
+          row.last_used_at === null
+            ? t('serviceAccounts.secrets.neverUsed')
+            : formatTime(row.last_used_at),
+        ],
+      ] as const
+    ).map(([column, value]) => ({
+      value,
+      text: t('serviceAccounts.secrets.instant', {
+        name: t(`serviceAccounts.secrets.column.${column}`),
+        value,
+      }),
+    }))
+
+  // The detail panel is at most 52rem wide, so its content never reaches the
+  // container width a low-priority column needs; the three instants are listed
+  // under the label instead of in columns of their own.
   const columns: DataTableColumn<AdminServiceSecret>[] = [
     {
       id: 'label',
       header: t('serviceAccounts.secrets.column.label'),
       cellWrap: 'nowrap',
-      cell: (row) => row.label === '' ? t('common.emptyValue') : row.label,
+      cell: (row) => (
+        <>
+          <Box component="div">
+            {row.label === '' ? t('common.emptyValue') : row.label}
+          </Box>
+          {instantLines(row).map((line) => (
+            <Typography
+              key={line.text}
+              component="div"
+              variant="caption"
+              color="text.secondary"
+              sx={{ whiteSpace: 'normal' }}
+            >
+              <InstantLineText line={line} />
+            </Typography>
+          ))}
+        </>
+      ),
     },
     {
       id: 'issuer',
@@ -315,36 +377,8 @@ export function ServiceAccountSecretsSection({
       cell: (row) => issuerLabel(row, t('common.emptyValue')),
     },
     {
-      id: 'created',
-      header: t('serviceAccounts.secrets.column.created'),
-      priority: 'low',
-      cellWrap: 'nowrap',
-      cell: (row) => formatTime(row.created_at),
-    },
-    {
-      id: 'expires',
-      header: t('serviceAccounts.secrets.column.expires'),
-      priority: 'low',
-      cellWrap: 'nowrap',
-      cell: (row) =>
-        row.expires_at === null
-          ? t('serviceAccounts.secrets.neverExpires')
-          : formatTime(row.expires_at),
-    },
-    {
-      id: 'lastUsed',
-      header: t('serviceAccounts.secrets.column.lastUsed'),
-      priority: 'low',
-      cellWrap: 'nowrap',
-      cell: (row) =>
-        row.last_used_at === null
-          ? t('serviceAccounts.secrets.neverUsed')
-          : formatTime(row.last_used_at),
-    },
-    {
       id: 'status',
       header: t('serviceAccounts.secrets.column.status'),
-      priority: 'high',
       cellWrap: 'nowrap',
       cell: (row) => secretStatusLabel(row.status, t),
     },

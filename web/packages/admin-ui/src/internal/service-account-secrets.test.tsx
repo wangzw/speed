@@ -125,46 +125,68 @@ describe('ServiceAccountSecretsSection', () => {
       { timeZone: 'UTC' },
     )
     await screen.findByText('ci')
-    for (const key of [
-      'label',
-      'issuer',
-      'created',
-      'expires',
-      'lastUsed',
-      'status',
-      'actions',
-    ] as const) {
+    for (const key of ['label', 'issuer', 'status', 'actions'] as const) {
       expect(
         screen.getByRole('columnheader', {
           name: zhCN.serviceAccounts.secrets.column[key],
         }),
       ).toBeInTheDocument()
     }
+    for (const key of ['created', 'expires', 'lastUsed'] as const) {
+      expect(
+        screen.queryByRole('columnheader', {
+          name: zhCN.serviceAccounts.secrets.column[key],
+        }),
+      ).not.toBeInTheDocument()
+    }
     expect(screen.getByText('Operator (operator)')).toBeInTheDocument()
     expect(screen.getByText('Build master')).toBeInTheDocument()
     const shown = (instant: string) =>
       formatInstant(instant, 'zh-CN', { timeZone: 'UTC' })
+    const line = (
+      name: keyof typeof zhCN.serviceAccounts.secrets.column,
+      value: string,
+    ) =>
+      fill(zhCN.serviceAccounts.secrets.instant, {
+        name: zhCN.serviceAccounts.secrets.column[name],
+        value,
+      })
+    const readingLines = (text: string) =>
+      screen.queryAllByText(
+        (_content, element) =>
+          element?.tagName === 'DIV' && element.textContent === text,
+      )
     for (const instant of [
       '2026-10-15T12:00:00Z',
       '2026-10-14T08:00:00Z',
       '2026-10-13T08:00:00Z',
-      '2099-01-01T00:00:00Z',
-      '2026-10-16T13:00:00Z',
-      '2020-01-01T00:00:00Z',
     ]) {
-      expect(screen.getAllByText(shown(instant)).length).toBeGreaterThan(0)
+      expect(readingLines(line('created', shown(instant)))).toHaveLength(1)
     }
+    expect(readingLines(line('expires', shown('2099-01-01T00:00:00Z')))).toHaveLength(1)
+    expect(readingLines(line('expires', shown('2020-01-01T00:00:00Z')))).toHaveLength(1)
+    expect(readingLines(line('lastUsed', shown('2026-10-16T13:00:00Z')))).toHaveLength(1)
     expect(
       screen.getAllByText(zhCN.common.emptyValue).length,
     ).toBeGreaterThanOrEqual(1)
     expect(screen.queryByText('hidden-user')).not.toBeInTheDocument()
     expect(screen.queryByText(ACCOUNT_ID)).not.toBeInTheDocument()
     expect(
-      screen.getAllByText(zhCN.serviceAccounts.secrets.neverExpires).length,
-    ).toBe(1)
+      readingLines(line('expires', zhCN.serviceAccounts.secrets.neverExpires)),
+    ).toHaveLength(1)
     expect(
-      screen.getAllByText(zhCN.serviceAccounts.secrets.neverUsed).length,
-    ).toBe(2)
+      readingLines(line('lastUsed', zhCN.serviceAccounts.secrets.neverUsed)),
+    ).toHaveLength(2)
+    const [expiryLine] = readingLines(
+      line('expires', shown('2099-01-01T00:00:00Z')),
+    )
+    const expiryValue = expiryLine?.querySelector('span')
+    expect(expiryValue?.textContent).toBe(shown('2099-01-01T00:00:00Z'))
+    expect(
+      expiryValue === null || expiryValue === undefined
+        ? ''
+        : getComputedStyle(expiryValue).whiteSpace,
+    ).toBe('nowrap')
     expect(
       screen.getByText(zhCN.serviceAccounts.secrets.status.active),
     ).toBeInTheDocument()

@@ -1232,6 +1232,7 @@
         "revoked": "已撤销",
         "other": "未知"
       },
+      "instant": "{{name}}：{{value}}",
       "neverExpires": "永不到期",
       "neverUsed": "从未使用",
       "labelLabel": "标签",

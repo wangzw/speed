@@ -1,5 +1,5 @@
 // @journey journey-service-account-for-tool.md
-// @covers REQ-service-account-002, REQ-service-account-006, REQ-service-account-007, REQ-service-account-008, REQ-service-account-014, REQ-service-account-017, REQ-service-account-019, REQ-service-account-022, REQ-service-account-025, REQ-service-account-026, REQ-service-account-027, REQ-service-account-038, REQ-service-account-039, REQ-service-account-040, REQ-service-account-043
+// @covers REQ-service-account-002, REQ-service-account-006, REQ-service-account-007, REQ-service-account-008, REQ-service-account-014, REQ-service-account-017, REQ-service-account-019, REQ-service-account-022, REQ-service-account-025, REQ-service-account-026, REQ-service-account-027, REQ-service-account-028, REQ-service-account-038, REQ-service-account-039, REQ-service-account-040, REQ-service-account-043
 import type { Locator, Page } from '@playwright/test'
 
 import {
@@ -55,6 +55,7 @@ import {
   requestServiceSecret,
   revokeServiceSecret,
   secretCellText,
+  secretInstantText,
   secretRow,
   serviceAccountsEmpty,
   serviceAccountsList,
@@ -504,10 +505,10 @@ test('service-account-for-tool: a tenant administrator issues a service account 
     expect(secret).not.toBe('')
     await expect(page.getByText(secret, { exact: true })).toHaveCount(0)
     await expect
-      .poll(() => secretCellText(detail, secretLabel, 'expires'))
+      .poll(() => secretInstantText(detail, secretLabel, 'expires'))
       .toBe(copy('adminUi', 'serviceAccounts.secrets.neverExpires'))
     await expect
-      .poll(() => secretCellText(detail, secretLabel, 'lastUsed'))
+      .poll(() => secretInstantText(detail, secretLabel, 'lastUsed'))
       .toBe(copy('adminUi', 'serviceAccounts.secrets.neverUsed'))
   })
 
@@ -633,11 +634,11 @@ test('service-account-for-tool: a tenant administrator issues a service account 
     detail = await openServiceAccountDetail(page, accountName)
     await expect(page.getByText(secret, { exact: true })).toHaveCount(0)
     await expect
-      .poll(() => secretCellText(detail, secretLabel, 'lastUsed'), {
+      .poll(() => secretInstantText(detail, secretLabel, 'lastUsed'), {
         timeout: scaledTimeout(15_000),
       })
       .not.toBe(copy('adminUi', 'serviceAccounts.secrets.neverUsed'))
-    const lastUsed = await secretCellText(detail, secretLabel, 'lastUsed')
+    const lastUsed = await secretInstantText(detail, secretLabel, 'lastUsed')
     const lastUsedAt = parseRenderedTime(lastUsed)
     expect(lastUsedAt).toBeGreaterThanOrEqual(
       Math.floor(directCallAt / 60_000) * 60_000,
@@ -1119,7 +1120,7 @@ test('service-account-for-tool: a platform maximum lifetime refuses an open-ende
     ).toMatchObject({ status: 200, error: '' })
     await expect(secretRow(detail, preCapLabel)).toHaveCount(1)
     await expect
-      .poll(() => secretCellText(detail, preCapLabel, 'expires'))
+      .poll(() => secretInstantText(detail, preCapLabel, 'expires'))
       .toBe(copy('adminUi', 'serviceAccounts.secrets.neverExpires'))
   })
 
@@ -1140,7 +1141,7 @@ test('service-account-for-tool: a platform maximum lifetime refuses an open-ende
     const issued = await takeOneTimeSecret(detail, accountName, secretLabel)
     expect(issued).not.toBe('')
     await expect(secretRow(detail, secretLabel)).toHaveCount(1)
-    const expires = await secretCellText(detail, secretLabel, 'expires')
+    const expires = await secretInstantText(detail, secretLabel, 'expires')
     expect(expires).not.toBe(
       copy('adminUi', 'serviceAccounts.secrets.neverExpires'),
     )

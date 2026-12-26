@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event'
 import { zhCN as muiZhCN } from '@mui/material/locale'
 import { SettingsPage } from './SettingsPage.js'
 import type { AdminSetting } from './operations.js'
+import { escapeRegExp } from '../test-utils/escape-regexp.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import { uiKitResources } from '@speed/ui-kit'
 import {
@@ -98,10 +99,6 @@ function stubScrollIntoView(): ReturnType<typeof vi.fn> {
 afterEach(() => {
   delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView
 })
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
 
 // jsdom renders no layout and evaluates no media query, so a viewport-keyed sx
 // value is only observable in the generated stylesheet.
