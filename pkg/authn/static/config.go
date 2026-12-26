@@ -172,22 +172,29 @@ func settingsSchema() settings.Schema {
 		Mounts:    []settings.Mount{{Value: &defaults}},
 		Items: map[string]settings.Item{
 			cacheTTLKey: {
-				Description: "how long a password check that held is remembered, counted from the " +
-					"derivation that vouched for it and not from the requests it served since, from 0, " +
-					"which switches the cache off, to " + password.MaxCacheTTL.String(),
+				TitleKey:       cacheTTLPath + ".title",
+				DescriptionKey: cacheTTLPath + ".description",
+				Description: "how long a password check that held is remembered, counted from the derivation that " +
+					"vouched for it and not from the requests it served since; zero switches the cache off",
 				Domain: settings.DomainOf("durations from 0 to "+password.MaxCacheTTL.String(), cacheTTLInDomain),
 			},
 			freeAttemptsKey: {
-				Description: "how many failed attempts one subject name may make before it is held back",
-				Domain:      settings.DomainOf("whole numbers from 1 to 20", freeAttemptsInDomain),
+				TitleKey:       freeAttemptsPath + ".title",
+				DescriptionKey: freeAttemptsPath + ".description",
+				Description:    "how many failed attempts one subject name may make before it is held back",
+				Domain:         settings.DomainOf("whole numbers from 1 to 20", freeAttemptsInDomain),
 			},
 			failWindowKey: {
-				Description: "how long a subject name may go without a failed attempt before its count returns to zero",
+				TitleKey:       failWindowPath + ".title",
+				DescriptionKey: failWindowPath + ".description",
+				Description:    "how long a subject name may go without a failed attempt before its count returns to zero",
 				Domain: settings.DomainOf("durations from "+password.MinWindow.String()+" to "+
 					password.MaxWindow.String(), failWindowInDomain),
 			},
 			maxBackoffKey: {
-				Description: "the longest a subject name is held back",
+				TitleKey:       maxBackoffPath + ".title",
+				DescriptionKey: maxBackoffPath + ".description",
+				Description:    "the longest a subject name is held back",
 				Domain: settings.DomainOf("durations from "+password.MinBackoff.String()+" to "+
 					password.MaxBackoff.String(), maxBackoffInDomain),
 			},

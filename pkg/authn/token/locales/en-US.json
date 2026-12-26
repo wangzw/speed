@@ -1,0 +1,12 @@
+{
+  "authn.token.access-ttl.title": "Access token lifetime",
+  "authn.token.access-ttl.description": "How long an access token is valid when the issuing call states no lifetime of its own. It applies to tokens issued afterwards.",
+  "authn.token.leeway.title": "Token clock leeway",
+  "authn.token.leeway.description": "How much clock skew is allowed when a token's issued-at, not-before and expiry times are compared.",
+  "authn.token.refresh-idle-ttl.title": "Refresh token idle lifetime",
+  "authn.token.refresh-idle-ttl.description": "How long a refresh token may go unused before it expires; every rotation starts it again, and the session decides the longest it can live. It applies to refresh tokens written afterwards.",
+  "authn.token.refresh-grace.title": "Refresh token retry grace",
+  "authn.token.refresh-grace.description": "How long after a refresh token was used a second presentation is taken as a retry rather than a reuse. Zero is strict: any second presentation is a reuse and revokes the whole token family.",
+  "authn.token.check-session.title": "Check the session when verifying a token",
+  "authn.token.check-session.description": "Whether the verifying backend checks the session a token names. On, every verification checks it; off relaxes the check that a token's session must be valid, so the tokens of a revoked session work until they expire, while the account's status is still checked."
+}

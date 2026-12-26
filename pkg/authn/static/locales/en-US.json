@@ -1,0 +1,10 @@
+{
+  "authn.static.cache-ttl.title": "Password check cache lifetime",
+  "authn.static.cache-ttl.description": "How long a password check that held is remembered, counted from the derivation that vouched for it, not from later hits. Zero turns the cache off.",
+  "authn.static.free-attempts.title": "Failed attempts before a delay",
+  "authn.static.free-attempts.description": "How many failed attempts one subject name may make before it is held back. Each process keeps its own count.",
+  "authn.static.fail-window.title": "Failure count reset time",
+  "authn.static.fail-window.description": "How long a subject name may go without a failed attempt before its count returns to zero, once any wait it earned is over.",
+  "authn.static.max-backoff.title": "Longest delay",
+  "authn.static.max-backoff.description": "The longest a subject name is held back."
+}

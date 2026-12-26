@@ -1,0 +1,18 @@
+{
+  "authn.session.idle-timeout.title": "浏览器会话的空闲超时",
+  "authn.session.idle-timeout.description": "浏览器会话多久不用就结束。会话在使用中续期，改动对新会话和下一次续期生效。",
+  "authn.session.absolute-timeout.title": "浏览器会话的最长时长",
+  "authn.session.absolute-timeout.description": "一个浏览器会话不论是否在用，最长能持续多久。只影响之后建立的会话。",
+  "authn.session.token-absolute-timeout.title": "令牌会话的最长时长",
+  "authn.session.token-absolute-timeout.description": "一个令牌会话最长能持续多久，会话到期后它的刷新令牌也不能再用。只影响之后建立的会话。",
+  "authn.session.sso-absolute-timeout.title": "企业单点登录会话的最长时长",
+  "authn.session.sso-absolute-timeout.description": "经企业单点登录建立的会话最长能持续多久，不分会话种类；它与该种会话自己的最长时长取较短的一个。只影响之后建立的会话。",
+  "authn.session.touch-interval.title": "会话续期的写入间隔",
+  "authn.session.touch-interval.description": "使用浏览器会话时，至少隔多久才把空闲期往后推一次并写入数据库。实际间隔不超过空闲超时的一半，用户一直在用时会话不会因空闲而结束。",
+  "authn.session.check-ttl.title": "会话状态的缓存时长",
+  "authn.session.check-ttl.description": "一个副本读到的会话、账户与代为操作状态在本地缓存多久再重新读取，也就是没有收到通知的副本最晚多久才发现一次撤销。authn.token 校验令牌时用的账户与代为操作缓存也按它到期。设为 0 则每个请求都读数据库。",
+  "authn.session.max-per-account.title": "每个账户的会话上限",
+  "authn.session.max-per-account.description": "一个账户最多同时持有多少个有效的浏览器会话与令牌会话，新会话建立后超出的部分从最久未用的开始撤销。",
+  "authn.session.retention.title": "会话记录的保留时长",
+  "authn.session.retention.description": "会话过了最长时长之后，它的记录还保留多久才由清理任务删除。服务账户的会话从撤销时算起，从未撤销的不按时间删除。"
+}

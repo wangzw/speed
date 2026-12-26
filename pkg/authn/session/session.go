@@ -132,7 +132,7 @@ func Module() core.Module {
 			{Token: (*authn.AccountLifecycle)(nil)},
 		},
 		Resources: []any{
-			schema(), settingsSchema(),
+			schema(), settingsSchema(), messageCatalog,
 			db.Migrations{FS: migrationsFS},
 			sessionSpec,
 			operations,

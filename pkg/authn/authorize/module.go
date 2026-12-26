@@ -91,6 +91,7 @@ func Module() core.Module {
 		Resources: []any{
 			schema(),
 			settingsSchema(),
+			messageCatalog,
 			authorizeSpec,
 			operations,
 		},

@@ -87,6 +87,7 @@ func Module() core.Module {
 		Resources: []any{
 			configSchema(),
 			settingsSchema(),
+			messageCatalog,
 			spec,
 			operations,
 			feature.Spec{Name: FeatureName, Conditional: true},
@@ -154,14 +155,18 @@ func settingsSchema() settings.Schema {
 		}}},
 		Items: map[string]settings.Item{
 			maxOrganizationsItem: {
+				TitleKey:       maxOrganizationsPath + ".title",
+				DescriptionKey: maxOrganizationsPath + ".description",
 				Description: "how many active business organizations one account may hold before a " +
 					"creation is refused; a personal tenant and a disabled tenant are not counted",
 				Domain: settings.DomainOf("the positive integers", func(limit int) bool { return limit > 0 }),
 			},
 			maxPerHourItem: {
-				Description: "how many organizations one account may create in one hour, a count " +
-					"consumed by every request that passes all preliminary checks and reaches the " +
-					"provisioner, whether the provisioner succeeds or not",
+				TitleKey:       maxPerHourPath + ".title",
+				DescriptionKey: maxPerHourPath + ".description",
+				Description: "how many organizations one account may create in one clock hour, a count " +
+					"consumed by every request that passes all preliminary checks and reaches the provisioner, " +
+					"whether the provisioner succeeds or not",
 				Domain: settings.DomainOf("the positive integers", func(limit int) bool { return limit > 0 }),
 			},
 		},

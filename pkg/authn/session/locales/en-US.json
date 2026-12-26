@@ -1,0 +1,18 @@
+{
+  "authn.session.idle-timeout.title": "Browser session idle timeout",
+  "authn.session.idle-timeout.description": "How long a browser session may go unused before it ends. Use extends it, and a change applies to new sessions and to the next extension.",
+  "authn.session.absolute-timeout.title": "Browser session maximum lifetime",
+  "authn.session.absolute-timeout.description": "How long a browser session lasts at most, whatever its use. It applies to sessions created afterwards.",
+  "authn.session.token-absolute-timeout.title": "Token session maximum lifetime",
+  "authn.session.token-absolute-timeout.description": "How long a token session lasts at most; once it ends, its refresh token no longer works. It applies to sessions created afterwards.",
+  "authn.session.sso-absolute-timeout.title": "Enterprise SSO session maximum lifetime",
+  "authn.session.sso-absolute-timeout.description": "How long a session created by an enterprise SSO login lasts at most, whatever its kind; the shorter of this and the kind's own maximum applies. It applies to sessions created afterwards.",
+  "authn.session.touch-interval.title": "Session extension interval",
+  "authn.session.touch-interval.description": "How seldom the use of a browser session extends its idle period and writes it to the database. The interval in effect never exceeds half the idle timeout, so a session in use does not end for being idle.",
+  "authn.session.check-ttl.title": "Session state cache lifetime",
+  "authn.session.check-ttl.description": "How long a replica serves what it read about a session, an account and an impersonation before reading again, which is the longest a revocation goes unseen by a replica that was not told. The account and impersonation caches authn.token verifies tokens with expire by it as well. Zero reads the database on every request.",
+  "authn.session.max-per-account.title": "Sessions per account",
+  "authn.session.max-per-account.description": "How many live browser and token sessions one account may hold; when a new session takes it past the limit, the least recently used ones are revoked.",
+  "authn.session.retention.title": "Session record retention",
+  "authn.session.retention.description": "How long a session record is kept after the session's maximum lifetime has passed, before the cleanup deletes it. A service account's session counts from its revocation, and one never revoked is not deleted by time."
+}

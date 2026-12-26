@@ -103,39 +103,57 @@ func settingsSchema() settings.Schema {
 		Mounts:    []settings.Mount{{Value: &defaults}},
 		Items: map[string]settings.Item{
 			idleTimeoutKey: {
-				Description: "how long a browser session may go unused before it ends",
-				Domain:      settings.DomainOf("durations from 1m to 24h", idleTimeoutInDomain),
+				TitleKey:       idleTimeoutPath + ".title",
+				DescriptionKey: idleTimeoutPath + ".description",
+				Description:    "how long a browser session may go unused before it ends",
+				Domain:         settings.DomainOf("durations from 1m to 24h", idleTimeoutInDomain),
 			},
 			absoluteTimeoutKey: {
-				Description: "how long a browser session lasts at most, whatever its use",
-				Domain:      settings.DomainOf("durations from 10m to 720h", absoluteTimeoutInDomain),
+				TitleKey:       absoluteTimeoutPath + ".title",
+				DescriptionKey: absoluteTimeoutPath + ".description",
+				Description:    "how long a browser session lasts at most, whatever its use",
+				Domain:         settings.DomainOf("durations from 10m to 720h", absoluteTimeoutInDomain),
 			},
 			tokenAbsoluteKey: {
-				Description: "how long a token session lasts at most, which is also how long its refresh token does",
-				Domain:      settings.DomainOf("durations from 1h to 8760h", tokenAbsoluteInDomain),
+				TitleKey:       tokenAbsolutePath + ".title",
+				DescriptionKey: tokenAbsolutePath + ".description",
+				Description:    "how long a token session lasts at most, which is also how long its refresh token does",
+				Domain:         settings.DomainOf("durations from 1h to 8760h", tokenAbsoluteInDomain),
 			},
 			ssoAbsoluteKey: {
+				TitleKey:       ssoAbsolutePath + ".title",
+				DescriptionKey: ssoAbsolutePath + ".description",
 				Description: "how long a session made by an enterprise SSO login lasts at most, whatever its kind; " +
 					"the shorter of this and the kind's own period applies",
 				Domain: settings.DomainOf("durations from 10m to 720h", ssoAbsoluteInDomain),
 			},
 			touchIntervalKey: {
-				Description: "how seldom the use of a browser session extends its idle period",
-				Domain:      settings.DomainOf("durations from 5s to 10m", touchIntervalInDomain),
+				TitleKey:       touchIntervalPath + ".title",
+				DescriptionKey: touchIntervalPath + ".description",
+				Description: "how seldom the use of a browser session extends its idle period; the interval " +
+					"in effect never exceeds half the idle timeout",
+				Domain: settings.DomainOf("durations from 5s to 10m", touchIntervalInDomain),
 			},
 			checkTTLKey: {
+				TitleKey:       checkTTLPath + ".title",
+				DescriptionKey: checkTTLPath + ".description",
 				Description: "how long a replica serves what it read about a session, an account and an impersonation " +
 					"before reading again, which is the longest a revocation goes unseen by a replica that was not told; " +
-					"0 reads the database on every request",
+					"0 reads the database on every request; authn.token's account and impersonation caches expire by it too",
 				Domain: settings.DomainOf("durations from 0 to 60s", checkTTLInDomain),
 			},
 			maxPerAccountKey: {
-				Description: "how many browser and token sessions one account may hold before the least recently used is revoked",
-				Domain:      settings.DomainOf("whole numbers from 1 to 1000", maxPerAccountInDomain),
+				TitleKey:       maxPerAccountPath + ".title",
+				DescriptionKey: maxPerAccountPath + ".description",
+				Description:    "how many browser and token sessions one account may hold before the least recently used is revoked",
+				Domain:         settings.DomainOf("whole numbers from 1 to 1000", maxPerAccountInDomain),
 			},
 			retentionKey: {
-				Description: "how long a session row is kept after it ended, for audit and for listing revoked sessions",
-				Domain:      settings.DomainOf("durations from 1h to 8760h", retentionInDomain),
+				TitleKey:       retentionPath + ".title",
+				DescriptionKey: retentionPath + ".description",
+				Description: "how long a session row is kept after its absolute period has passed before the sweep " +
+					"deletes it; a service session counts from its revocation, and one never revoked is not deleted by the clock",
+				Domain: settings.DomainOf("durations from 1h to 8760h", retentionInDomain),
 			},
 		},
 	}

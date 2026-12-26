@@ -82,7 +82,7 @@ func Module() core.Module {
 			{Token: (*bearer.Registrar)(nil), Exclusive: true},
 		},
 		Resources: []any{
-			schema(), settingsSchema(),
+			schema(), settingsSchema(), messageCatalog,
 			db.Migrations{FS: migrationsFS},
 			tokenSpec,
 		},

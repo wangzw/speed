@@ -73,7 +73,7 @@ func Module() core.Module {
 			{Token: (*pkgclock.Clock)(nil), Optional: true},
 		},
 		Provides:  []core.Provision{{Token: (*authn.Verifier)(nil)}},
-		Resources: []any{schema(), settingsSchema()},
+		Resources: []any{schema(), settingsSchema(), messageCatalog},
 
 		Prepare: func(_ context.Context, reg *core.Registry) (core.Enablement, error) {
 			reader, err := readerOf(reg)

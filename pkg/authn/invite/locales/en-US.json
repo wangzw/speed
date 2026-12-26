@@ -1,0 +1,18 @@
+{
+  "authn.invite.ttl.title": "Invitation lifetime",
+  "authn.invite.ttl.description": "How long an invitation lives from the moment it is issued, when the issue call states no deadline of its own. It applies to invitations issued afterwards.",
+  "authn.invite.issue-window.title": "Invitation sending window",
+  "authn.invite.issue-window.description": "The fixed window the three invitation sending limits count over; each new window starts from zero, and a change starts the counts over.",
+  "authn.invite.issue-address-limit.title": "Invitations per invited address",
+  "authn.invite.issue-address-limit.description": "The invitations one invited address may receive in one sending window, counted over its normalized form; a resend counts as another one.",
+  "authn.invite.issue-issuer-limit.title": "Invitations per issuer",
+  "authn.invite.issue-issuer-limit.description": "The invitations one issuing account may send in one sending window; resends and refused attempts count as well. A host command with no HTTP identity is not held to this limit.",
+  "authn.invite.issue-global-limit.title": "Invitations for the deployment",
+  "authn.invite.issue-global-limit.description": "The invitations the whole deployment may send in one sending window.",
+  "authn.invite.probe-window.title": "Invitation probe window",
+  "authn.invite.probe-window.description": "The fixed window the two acceptance probe limits count over; both checking an invitation and accepting it count. A change starts the counts over.",
+  "authn.invite.probe-token-limit.title": "Probes per invitation token",
+  "authn.invite.probe-token-limit.description": "The times one acceptance token may be presented in one probe window. The count is kept by the token's digest and never stores the token.",
+  "authn.invite.probe-client-limit.title": "Probes per client address",
+  "authn.invite.probe-client-limit.description": "The acceptance probes one client address may make in one probe window; IPv6 addresses are counted by their /64 network."
+}

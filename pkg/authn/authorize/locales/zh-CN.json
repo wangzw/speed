@@ -1,0 +1,6 @@
+{
+  "authn.authorize.client-metadata.title": "接受自述元数据的客户端程序",
+  "authn.authorize.client-metadata.description": "是否接受以 https 地址自述名字与回跳地址的客户端程序，打开后授权服务器的元数据也声明支持这种客户端。默认关闭；打开即放宽“客户端程序必须由部署者登记”这项检查。",
+  "authn.authorize.consent-path.title": "授权同意页的路径",
+  "authn.authorize.consent-path.description": "前端授权同意页在本产品内的相对路径，授权请求经它把浏览器带到同意页。读不出或不是合规的相对路径时，授权请求答“服务不可用”，不改用默认值。"
+}

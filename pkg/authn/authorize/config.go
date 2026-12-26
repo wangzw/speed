@@ -91,13 +91,19 @@ func settingsSchema() settings.Schema {
 		Mounts:    []settings.Mount{{Value: &declaredSettings}},
 		Items: map[string]settings.Item{
 			clientMetadataKey: {
-				Description: "accept clients that describe themselves in a client metadata document; a " +
-					"relaxation switch, off by default",
+				TitleKey:       clientMetadataPath + ".title",
+				DescriptionKey: clientMetadataPath + ".description",
+				Control:        settings.ControlSwitch,
+				Description: "whether clients that describe themselves in a client metadata document are accepted, " +
+					"which the authorization server metadata then announces; off by default, and turning it on " +
+					"relaxes the check that a client must be registered by the deployer",
 				Domain: settings.DomainOf("a boolean", func(bool) bool { return true }),
 			},
 			consentPathKey: {
-				Description: "the path of the front-end consent page, a relative path within the product",
-				Domain:      settings.DomainOf("a relative path within the product", mount.RelativeReturnTo),
+				TitleKey:       ConfigNamespace + "." + consentPathKey + ".title",
+				DescriptionKey: ConfigNamespace + "." + consentPathKey + ".description",
+				Description:    "the path of the front-end consent page, a relative path within the product",
+				Domain:         settings.DomainOf("a relative path within the product", mount.RelativeReturnTo),
 			},
 		},
 	}

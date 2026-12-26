@@ -1,0 +1,10 @@
+{
+  "authn.static.cache-ttl.title": "密码核对结果的缓存时长",
+  "authn.static.cache-ttl.description": "一次通过的密码核对记住多久，从推导出它的那次计算起算，期间命中不续期。设为 0 则关闭缓存。",
+  "authn.static.free-attempts.title": "免延迟的失败次数",
+  "authn.static.free-attempts.description": "同一主体名失败多少次之后才开始被延迟。每个进程各自计数。",
+  "authn.static.fail-window.title": "失败计数的清零时间",
+  "authn.static.fail-window.description": "一个主体名多久没有再失败，失败计数就回到零；已累积的等待没结束时不清零。",
+  "authn.static.max-backoff.title": "最长延迟时间",
+  "authn.static.max-backoff.description": "一个主体名被延迟时最长要等多久。"
+}
