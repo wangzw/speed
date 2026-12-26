@@ -17,7 +17,6 @@ import { waitForVerificationCode } from '../fixtures/log'
 import { scaledTimeout } from '../fixtures/time-scale'
 import { expectAccountMenuName } from '../helpers/account-menu'
 import { createAccounts, type Accounts } from '../helpers/accounts'
-import { adminEntry, openAccountMenu } from '../helpers/account-menu'
 import {
   expandAccountRows,
   openAccountSection,
@@ -25,6 +24,7 @@ import {
 } from '../helpers/account-sections'
 import { copy, copyPattern } from '../helpers/i18n'
 import { chooseSelectOption } from '../helpers/select-option'
+import { enterAdmin } from '../helpers/sidebar-destinations'
 import { approveEnterpriseSignIn } from '../helpers/social'
 import { switchToTenant } from '../helpers/switch-tenant'
 import {
@@ -148,9 +148,7 @@ const PLATFORM_TENANT = platformOrganization.displayName
 
 async function openConsole(page: Page): Promise<void> {
   await switchToTenant(page, PLATFORM_TENANT)
-  await openAccountMenu(page)
-  await expect(adminEntry(page)).toBeVisible()
-  await adminEntry(page).click()
+  await enterAdmin(page)
   await expect(adminNav(page)).toBeVisible()
 }
 

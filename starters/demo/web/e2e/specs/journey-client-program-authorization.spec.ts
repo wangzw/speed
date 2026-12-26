@@ -4,10 +4,6 @@ import type { BrowserContext, Locator, Page } from '@playwright/test'
 
 import { createAccounts, type Accounts } from '../helpers/accounts'
 import {
-  adminEntry,
-  openAccountMenu,
-} from '../helpers/account-menu'
-import {
   expandAccountRows,
   openAccountSection,
   selectAccountSection,
@@ -30,6 +26,7 @@ import {
   openOrganizationPage,
 } from '../helpers/organization-admin'
 import { chooseSelectOption } from '../helpers/select-option'
+import { enterAdmin } from '../helpers/sidebar-destinations'
 import { switchToTenant } from '../helpers/switch-tenant'
 import { approveSocialSignIn } from '../helpers/social'
 import { totpCode } from '../helpers/totp'
@@ -122,9 +119,7 @@ function adminNav(page: Page): Locator {
 
 async function openConsole(page: Page): Promise<void> {
   await switchToTenant(page, platformOrganization.displayName)
-  await openAccountMenu(page)
-  await expect(adminEntry(page)).toBeVisible()
-  await adminEntry(page).click()
+  await enterAdmin(page)
   await expect(adminNav(page)).toBeVisible()
 }
 

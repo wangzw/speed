@@ -12,12 +12,12 @@ import {
 import {
   adminEntry,
   backToApp,
-  closeAccountMenu,
   currentOrganization,
   openAccountMenu,
   switchOrganization,
 } from '../helpers/account-menu'
 import { copy, copyPattern } from '../helpers/i18n'
+import { enterAdmin } from '../helpers/sidebar-destinations'
 
 // The settings table renders its type column only from `lg`; keep the viewport wide enough for the key, type and current value this spec reads.
 test.use({ viewport: { width: 1920, height: 1080 } })
@@ -214,10 +214,8 @@ test('operator-first-run: the operator proves the email and lands the first sett
     const cardHref = await adminCard.getAttribute('href')
     expect(cardHref).not.toBeNull()
 
-    await openAccountMenu(page)
     await expect(adminEntry(page)).toBeVisible()
     expect(await adminEntry(page).getAttribute('href')).toBe(cardHref)
-    await closeAccountMenu(page)
 
     await switchOrganization(page, platformOrganization.displayName)
     await page.reload()
@@ -226,14 +224,13 @@ test('operator-first-run: the operator proves the email and lands the first sett
     )
     await expect(adminCard).toBeVisible()
 
-    await openAccountMenu(page)
     const entry = adminEntry(page)
     await expect(entry).toBeVisible()
     const entryHref = await entry.getAttribute('href')
     expect(entryHref).not.toBeNull()
     expect(entryHref).toBe(cardHref)
 
-    await entry.click()
+    await enterAdmin(page)
 
     const nav = adminNav(page)
     await expect(
@@ -431,8 +428,7 @@ test('operator-first-run: the operator proves the email and lands the first sett
   })
 
   await test.step('the same write now lands and the item reads overridden', async () => {
-    await openAccountMenu(page)
-    await adminEntry(page).click()
+    await enterAdmin(page)
     const nav = adminNav(page)
     await nav
       .getByRole('link', {

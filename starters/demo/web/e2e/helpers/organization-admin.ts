@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 
 import { copy, copyPattern } from './i18n'
+import { sidebarNavigation } from './sidebar-destinations'
 
 export function homeHeading(page: Page): Locator {
   return page.getByRole('heading', {
@@ -18,14 +19,6 @@ export function mainNavigation(page: Page): Locator {
 }
 
 export type AccountMenuSurface = 'header' | 'sidebar'
-
-async function renderedSurfaces(
-  page: Page,
-): Promise<readonly AccountMenuSurface[]> {
-  return (await page.getByTestId('user-menu-trigger').count()) > 0
-    ? ['header', 'sidebar']
-    : ['sidebar']
-}
 
 function accountMenuTrigger(
   page: Page,
@@ -113,11 +106,9 @@ const ORGANIZATION_PAGES: Record<
   },
 }
 
-// The group paints no caption; address it by its aria-label through a scoped role query.
 export function organizationGroup(page: Page): Locator {
-  return page.getByRole('menu').getByRole('group', {
-    name: copy('demo', 'nav.organizationAdmin'),
-    exact: true,
+  return sidebarNavigation(page).getByRole('button', {
+    name: copyPattern('demo', 'nav.organizationGroup', { name: '.+' }),
   })
 }
 
@@ -125,30 +116,23 @@ export function organizationMenuItem(
   page: Page,
   key: OrganizationPageKey,
 ): Locator {
-  return page.getByRole('menu').getByRole('menuitem', {
+  return sidebarNavigation(page).getByRole('link', {
     name: copy('adminUi', ORGANIZATION_PAGES[key].nav),
     exact: true,
   })
 }
 
-export async function organizationEntry(
-  page: Page,
-  surface: AccountMenuSurface = 'sidebar',
-): Promise<Locator> {
-  const menu = await openAccountMenu(page, surface)
-  return menu
-    .getByRole('group', {
-      name: copy('demo', 'nav.organizationAdmin'),
-      exact: true,
-    })
-    .getByRole('menuitem')
+// The group heading is the disclosure button; its items are the links in the enclosing list item.
+export function organizationEntry(page: Page): Locator {
+  return organizationGroup(page)
+    .locator('xpath=ancestor::li[1]')
+    .getByRole('link')
 }
 
 export async function openOrganizationPage(
   page: Page,
   key: OrganizationPageKey,
 ): Promise<void> {
-  await openAccountMenu(page)
   const target = ORGANIZATION_PAGES[key]
   await organizationMenuItem(page, key).click()
   await expect(
@@ -404,10 +388,9 @@ export async function switchTenant(
   await row.click()
 }
 
-// The sidebar and card checks run before a menu opens: an open menu's backdrop hides the rest of the app from role queries. Both account-menu surfaces are checked because they share one list.
 export async function expectOrganizationEntryAbsent(page: Page): Promise<void> {
   await expect(organizationHomeCard(page)).toHaveCount(0)
-  const navigation = mainNavigation(page)
+  const navigation = sidebarNavigation(page)
   for (const role of ['button', 'link'] as const) {
     await expect(
       navigation.getByRole(role, {
@@ -416,37 +399,21 @@ export async function expectOrganizationEntryAbsent(page: Page): Promise<void> {
       }),
     ).toHaveCount(0)
   }
+  await expect(organizationGroup(page)).toHaveCount(0)
+  await expect(organizationEntry(page)).toHaveCount(0)
   for (const key of ORGANIZATION_PAGE_KEYS) {
-    await expect(
-      navigation.getByRole('link', {
-        name: copy('adminUi', ORGANIZATION_PAGES[key].nav),
-        exact: true,
-      }),
-    ).toHaveCount(0)
-  }
-
-  for (const surface of await renderedSurfaces(page)) {
-    const entries = await organizationEntry(page, surface)
-    await expect(entries).toHaveCount(0)
-    await expect(organizationGroup(page)).toHaveCount(0)
-    for (const key of ORGANIZATION_PAGE_KEYS) {
-      await expect(organizationMenuItem(page, key)).toHaveCount(0)
-    }
-    await closeAccountMenu(page, surface)
+    await expect(organizationMenuItem(page, key)).toHaveCount(0)
   }
 }
 
-// Both surfaces are opened and closed in turn; leaving one open would make the next click hit its backdrop.
 export async function expectOrganizationEntryPresent(page: Page): Promise<void> {
   await expect(organizationHomeCard(page)).toBeVisible()
-  for (const surface of await renderedSurfaces(page)) {
-    const entries = await organizationEntry(page, surface)
-    await expect(organizationGroup(page)).toBeVisible()
-    await expect(entries).toHaveCount(ORGANIZATION_PAGE_KEYS.length)
-    for (const key of ORGANIZATION_PAGE_KEYS) {
-      await expect(organizationMenuItem(page, key)).toBeVisible()
-    }
-    await closeAccountMenu(page, surface)
+  await expect(organizationGroup(page)).toBeVisible()
+  await expect(organizationEntry(page)).toHaveCount(
+    ORGANIZATION_PAGE_KEYS.length,
+  )
+  for (const key of ORGANIZATION_PAGE_KEYS) {
+    await expect(organizationMenuItem(page, key)).toBeVisible()
   }
 }
 

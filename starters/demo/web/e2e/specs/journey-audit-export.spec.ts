@@ -8,13 +8,10 @@ import { platformOrganization } from '../fixtures/config'
 import { expect, test } from '../fixtures/demo'
 import { waitForVerificationCode } from '../fixtures/log'
 import { scaledTimeout } from '../fixtures/time-scale'
-import {
-  adminEntry,
-  openAccountMenu,
-  switchOrganization,
-} from '../helpers/account-menu'
+import { switchOrganization } from '../helpers/account-menu'
 import { copy, paginationLabel } from '../helpers/i18n'
 import { expectNoAccountIds } from '../helpers/organization-admin'
+import { enterAdmin } from '../helpers/sidebar-destinations'
 
 // The settings and audit tables render their low-priority columns only at desktop widths; keep the viewport wide enough for the columns this spec reads.
 test.use({ viewport: { width: 1920, height: 1080 } })
@@ -576,9 +573,7 @@ test('audit-export: the file carries the whole filtered set, and a narrowed filt
       .click()
     await expect(homeHeading(page)).toBeVisible()
     await switchOrganization(page, platformOrganization.displayName)
-    await openAccountMenu(page)
-    await expect(adminEntry(page)).toBeVisible()
-    await adminEntry(page).click()
+    await enterAdmin(page)
     await expect(adminNav(page)).toBeVisible()
 
     page.on('request', observeAuditList)

@@ -5,12 +5,9 @@ import type { BrowserContext, Locator, Page } from '@playwright/test'
 import { platformOrganization } from '../fixtures/config'
 import { expect, test } from '../fixtures/demo'
 import { waitForVerificationCode } from '../fixtures/log'
-import {
-  adminEntry,
-  openAccountMenu,
-  switchOrganization,
-} from '../helpers/account-menu'
+import { adminEntry, switchOrganization } from '../helpers/account-menu'
 import { copy } from '../helpers/i18n'
+import { enterAdmin } from '../helpers/sidebar-destinations'
 
 // The settings table renders its type column only from `lg`; keep the viewport wide enough for the key, type and current value this spec reads.
 test.use({ viewport: { width: 1920, height: 1080 } })
@@ -243,14 +240,13 @@ test('operator-configuration: a switch is closed and reopened, and the audit tra
       const cardHref = await adminCard.getAttribute('href')
       expect(cardHref).not.toBeNull()
 
-      await openAccountMenu(page)
       const entry = adminEntry(page)
       await expect(entry).toBeVisible()
       const entryHref = await entry.getAttribute('href')
       expect(entryHref).not.toBeNull()
       expect(entryHref).toBe(cardHref)
 
-      await entry.click()
+      await enterAdmin(page)
 
       await adminNav(page)
         .getByRole('link', {

@@ -19,7 +19,6 @@ import { waitForVerificationCode } from '../fixtures/log'
 import { expectAccountMenuName } from '../helpers/account-menu'
 import type { E2EServer } from '../fixtures/server'
 import {
-  adminEntry,
   backToApp,
   closeOrganizationMenu,
   openAccountMenu,
@@ -28,6 +27,7 @@ import {
 import { copy } from '../helpers/i18n'
 import { chooseSelectOption } from '../helpers/select-option'
 import { sessionEndedHeading } from '../helpers/session-ended'
+import { enterAdmin } from '../helpers/sidebar-destinations'
 import { approveEnterpriseSignIn } from '../helpers/social'
 import { switchToTenant } from '../helpers/switch-tenant'
 import { expectClippedAnnouncement } from '../helpers/tenant-switch'
@@ -109,9 +109,7 @@ const BUSINESS_TENANT = 'acme'
 
 async function openConsole(page: Page): Promise<void> {
   await switchToTenant(page, PLATFORM_TENANT)
-  await openAccountMenu(page)
-  await expect(adminEntry(page)).toBeVisible()
-  await adminEntry(page).click()
+  await enterAdmin(page)
   await expect(adminNav(page)).toBeVisible()
 }
 

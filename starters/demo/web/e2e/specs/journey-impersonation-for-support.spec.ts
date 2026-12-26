@@ -16,13 +16,13 @@ import {
   closeAccountMenu,
   closeOrganizationMenu,
   currentOrganization,
-  openAccountMenu,
   openOrganizationMenu,
   organizationRow,
   organizationTrigger,
 } from '../helpers/account-menu'
 import { copy, copyPattern } from '../helpers/i18n'
 import { chooseSelectOption } from '../helpers/select-option'
+import { enterAdmin, openNotifications } from '../helpers/sidebar-destinations'
 import { totpCode } from '../helpers/totp'
 
 // The admin tables render their low-priority columns only at desktop widths; keep the viewport wide enough for every column this spec reads.
@@ -335,14 +335,11 @@ test('impersonation-for-support: the operator acts as a member and the record an
     await expect(homeHeading(page)).toBeVisible()
 
     await expect(adminCard(page)).toBeVisible()
-    await openAccountMenu(page)
     await expect(adminEntry(page)).toBeVisible()
-    await closeAccountMenu(page)
   })
 
   await test.step('step 1: the operator opens the impersonation page and it reports no impersonation', async () => {
-    await openAccountMenu(page)
-    await adminEntry(page).click()
+    await enterAdmin(page)
     await expect(adminNav(page)).toBeVisible()
     await adminNav(page)
       .getByRole('link', {
@@ -586,8 +583,8 @@ test('impersonation-for-support: the operator acts as a member and the record an
       }),
     ).toBeVisible()
 
-    await expect(adminEntry(page)).toHaveCount(0)
     await closeAccountMenu(page, 'sidebar')
+    await expect(adminEntry(page)).toHaveCount(0)
     await expect(currentOrganization(page)).toHaveAccessibleName(TENANT)
     await expect(organizationTrigger(page)).toHaveCount(0)
     await expect(adminCard(page)).toHaveCount(0)
@@ -602,14 +599,7 @@ test('impersonation-for-support: the operator acts as a member and the record an
   })
 
   await test.step('step 5: the notification inbox opens under the impersonated identity', async () => {
-    await openAccountMenu(page)
-    await page
-      .getByRole('menu')
-      .getByRole('menuitem', {
-        name: copy('demo', 'userMenu.messages'),
-        exact: true,
-      })
-      .click()
+    await openNotifications(page)
     await expect(
       page.getByRole('heading', {
         name: copy('notificationUi', 'inbox.title'),
@@ -680,9 +670,7 @@ test('impersonation-for-support: the operator acts as a member and the record an
       page.getByTestId('account-entry-trigger'),
       OPERATOR.displayName,
     )
-    await openAccountMenu(page)
     await expect(adminEntry(page)).toBeVisible()
-    await closeAccountMenu(page)
     const trigger = organizationTrigger(page)
     await expect(trigger).toBeVisible()
     await expect(trigger).toHaveAccessibleName(OPERATOR_TENANT)
@@ -706,8 +694,7 @@ test('impersonation-for-support: the operator acts as a member and the record an
   })
 
   await test.step('step 7: the impersonation record and the audit trail carry the start and the end', async () => {
-    await openAccountMenu(page)
-    await adminEntry(page).click()
+    await enterAdmin(page)
     await expect(adminNav(page)).toBeVisible()
     await adminNav(page)
       .getByRole('link', {
