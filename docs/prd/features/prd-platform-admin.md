@@ -631,9 +631,9 @@
 
 ### REQ-platform-admin-081
 
-结束代为操作落定后必须撤下横幅并播报代为操作已结束。
+结束代为操作落定后必须撤下横幅，把运营者带回开始代为操作的那一页，并给出写明由运营者结束、可以关闭的提示。
 
-- **验收**：结束成功后横幅撤下，出现代为操作已结束的播报，运营者停留在租户页。
+- **验收**：从管理后台代为操作页开始的代为操作，经横幅或账户菜单结束后，横幅撤下，页面回到代为操作页并已选中那个组织，页面顶部的提示写明已结束代目标账户操作；关闭提示后它不再出现。
 - **状态**：已实现
 - **端到端测试**：`starters/demo/web/e2e/specs/journey-impersonation-for-support.spec.ts` `impersonation-for-support: the operator acts as a member and the record and audit trail survive the end`
 
@@ -703,9 +703,25 @@
 
 ### REQ-platform-admin-106
 
-代为操作横幅必须在代为操作到期时自动撤下，无需用户操作。
+代为操作达到到期时刻时，横幅必须自动撤下，运营者回到开始代为操作的那一页，并看到写明代为操作已到期的提示，与主动结束的提示不同。
 
-- **验收**：到达到期时刻后横幅自动撤下。
+- **验收**：到达到期时刻后横幅自动撤下，无需用户操作；页面回到开始代为操作的页面，提示写明已到期，可以关闭。
+- **状态**：已实现
+- **端到端测试**：未实现
+
+### REQ-platform-admin-125
+
+代为操作期间横幅不得整条隐藏：它可以收成一行，收起后仍写明代谁操作、剩余时间与结束入口。
+
+- **验收**：代为操作中收起横幅，窄条仍显示目标账户、剩余时间与结束按钮，界面上没有把横幅整条去掉的控件；展开后恢复完整说明；横幅写剩余时间，悬停可见到期时刻。
+- **状态**：已实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-impersonation-for-support.spec.ts` `impersonation-for-support: the operator acts as a member and the record and audit trail survive the end`
+
+### REQ-platform-admin-126
+
+距代为操作到期不足两分钟时，横幅必须提示即将到期。
+
+- **验收**：距到期不足两分钟时，横幅在展开与收起两种形态下都写明即将到期，读屏播报一次；不提供延长。
 - **状态**：已实现
 - **端到端测试**：未实现
 
