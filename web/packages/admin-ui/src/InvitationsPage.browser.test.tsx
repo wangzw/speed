@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { page } from 'vitest/browser'
 import { InvitationsPage } from './InvitationsPage.js'
+import { OrganizationAdminProvider } from './OrganizationAdminProvider.js'
+import { OrganizationMembersPage } from './OrganizationMembersPage.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import {
   createAdminOperations,
@@ -74,6 +76,101 @@ describe('InvitationsPage horizontal overflow in Chromium', () => {
       await expectNoHorizontalOverflow()
     })
   }
+})
+
+function memberTableOf(): HTMLElement {
+  const card = screen
+    .getByRole('heading', { name: enUS.members.title })
+    .closest('section')
+  if (card === null) {
+    throw new Error('the member card was not rendered')
+  }
+  return within(card).getByRole('table')
+}
+
+function memberHeadersOf(table: HTMLElement): readonly string[] {
+  return Array.from(table.querySelectorAll('thead th')).map(
+    (cell) => cell.textContent?.trim() ?? '',
+  )
+}
+
+describe('InvitationsPage member table parity in Chromium', () => {
+  // Checks that the platform and organization pages render the member table with the same columns and width at 1512x982.
+  it('renders the same member table width and columns as the organization page at 1512x982', async () => {
+    await page.viewport(1512, 982)
+    seedTenant('acme')
+    const backend = makeAdminBackend({
+      listTenants: () => Promise.resolve(TENANTS),
+      listInvitations: () =>
+        Promise.resolve({ invitations: [...INVITATIONS], next_cursor: '' }),
+      listMembers: () =>
+        Promise.resolve({ members: [...MEMBERS], next_cursor: '' }),
+    })
+
+    const platform = renderWithProviders(<InvitationsPage />, {
+      operations: createAdminOperations(backend),
+      language: 'en-US',
+    })
+    await screen.findByText('ada.lovelace@example.com')
+    const platformTable = memberTableOf()
+    const platformHeaders = memberHeadersOf(platformTable)
+    const platformWidth = platformTable.getBoundingClientRect().width
+    const memberCard = screen
+      .getByRole('heading', { name: enUS.members.title })
+      .closest('section') as HTMLElement
+    const addTitle = within(memberCard).getByRole('heading', {
+      name: enUS.members.add.title,
+    })
+    expect(
+      platformTable.compareDocumentPosition(addTitle) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    const tableRect = platformTable.getBoundingClientRect()
+    const addRect = addTitle.getBoundingClientRect()
+    const searchRect = within(memberCard)
+      .getByRole('textbox', { name: enUS.members.search.label })
+      .getBoundingClientRect()
+    expect(addRect.top).toBeGreaterThanOrEqual(tableRect.bottom)
+    expect(searchRect.bottom).toBeLessThanOrEqual(tableRect.top)
+    platform.unmount()
+
+    renderWithProviders(
+      <OrganizationAdminProvider
+        tenant="acme"
+        operations={createAdminOperations(backend)}
+        hasFeature={() => true}
+      >
+        <OrganizationMembersPage tenant="acme" />
+      </OrganizationAdminProvider>,
+      { language: 'en-US' },
+    )
+    await screen.findAllByText('Member With A Long Display Name')
+    const organizationTable = memberTableOf()
+    expect(platformHeaders).toEqual(memberHeadersOf(organizationTable))
+    expect(
+      Math.abs(platformWidth - organizationTable.getBoundingClientRect().width),
+    ).toBeLessThanOrEqual(1)
+  })
+
+  // Checks that the platform members and invitations page stays inside a 390x844 viewport without horizontal overflow.
+  it('keeps the page inside a 390x844 viewport', async () => {
+    await page.viewport(390, 844)
+    seedTenant('acme')
+
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenants: () => Promise.resolve(TENANTS),
+        listInvitations: () =>
+          Promise.resolve({ invitations: [...INVITATIONS], next_cursor: '' }),
+        listMembers: () =>
+          Promise.resolve({ members: [...MEMBERS], next_cursor: '' }),
+      }),
+    )
+    renderWithProviders(<InvitationsPage />, { operations, language: 'en-US' })
+
+    await screen.findByText('ada.lovelace@example.com')
+    await expectNoHorizontalOverflow()
+  })
 })
 
 describe('InvitationsPage select focus in Chromium', () => {
