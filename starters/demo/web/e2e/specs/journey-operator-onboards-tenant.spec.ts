@@ -22,6 +22,7 @@ import {
   organizationRow,
   switchOrganization,
 } from '../helpers/account-menu'
+import { createAccounts } from '../helpers/accounts'
 import type { Accounts } from '../helpers/accounts'
 import { copy, copyPattern } from '../helpers/i18n'
 import { expiryChoices, expectOneOfText } from '../helpers/invitation-expiry'
@@ -114,10 +115,7 @@ function tenantSelector(page: Page): Locator {
 }
 
 function createSection(page: Page): Locator {
-  return page.getByRole('region', {
-    name: copy('adminUi', 'tenants.create.title'),
-    exact: true,
-  })
+  return page.locator('form')
 }
 
 function rosterTable(page: Page): Locator {
@@ -131,6 +129,8 @@ function rosterColumns(): readonly string[] {
   return [
     copy('adminUi', 'tenantProfile.field.displayName'),
     copy('adminUi', 'tenants.column.name'),
+    copy('adminUi', 'tenants.column.kind'),
+    copy('adminUi', 'tenants.column.owner'),
     copy('adminUi', 'tenants.column.status'),
     copy('adminUi', 'tenants.column.actions'),
   ]
@@ -140,6 +140,8 @@ function summaryFields(): readonly string[] {
   return [
     copy('adminUi', 'tenantDetail.field.name'),
     copy('adminUi', 'tenantProfile.field.displayName'),
+    copy('adminUi', 'tenantDetail.field.kind'),
+    copy('adminUi', 'tenantDetail.field.owner'),
     copy('adminUi', 'tenantDetail.field.status'),
     copy('adminUi', 'tenantProfile.field.description'),
     copy('adminUi', 'tenantProfile.field.contactEmail'),
@@ -390,9 +392,15 @@ test('operator-onboards-tenant: an operator registers a tenant, invites its firs
       await nameField.fill(SEEDED_TENANT)
       await displayNameField.fill('Acme Name Clash')
       await submit.click()
-      await expect(page.getByText(conflict, { exact: true })).toBeVisible()
+      await expect(nameField).toBeFocused()
+      await expect(nameField).toHaveAttribute('aria-invalid', 'true')
+      await expect(nameField).toHaveAccessibleDescription(
+        copy('orgCreateUi', 'validation.nameTaken'),
+      )
+      await expect(page.getByText(conflict, { exact: true })).toHaveCount(0)
 
       await nameField.fill(TENANT_NAME)
+      await expect(nameField).not.toHaveAttribute('aria-invalid', 'true')
       await displayNameField.fill(TENANT_DISPLAY_NAME)
       await descriptionField.fill(TENANT_DESCRIPTION)
       await contactEmailField.fill(TENANT_CONTACT_EMAIL)
@@ -408,6 +416,14 @@ test('operator-onboards-tenant: an operator registers a tenant, invites its firs
       expect(new URL(page.url()).pathname.endsWith(`/tenants/${TENANT_NAME}`)).toBe(
         true,
       )
+      await expect(
+        page.getByText(
+          copy('adminUi', 'tenants.registered', {
+            name: TENANT_DISPLAY_NAME,
+          }),
+          { exact: true },
+        ),
+      ).toBeVisible()
 
       await page
         .getByRole('link', {
@@ -459,11 +475,23 @@ test('operator-onboards-tenant: an operator registers a tenant, invites its firs
       await expect(summaryValue(page, 0)).toHaveText(TENANT_NAME)
       await expect(summaryValue(page, 1)).toHaveText(TENANT_DISPLAY_NAME)
       await expect(summaryValue(page, 2)).toHaveText(
+        copy('adminUi', 'common.tenantKind.business'),
+      )
+      await expect(summaryValue(page, 3)).toContainText(OPERATOR.displayName)
+      await expect(summaryValue(page, 4)).toHaveText(
         copy('adminUi', 'tenants.status.active'),
       )
-      await expect(summaryValue(page, 3)).toHaveText(TENANT_DESCRIPTION)
-      await expect(summaryValue(page, 4)).toHaveText(TENANT_CONTACT_EMAIL)
-      await expect(summaryValue(page, 5)).toHaveText(TENANT_WEBSITE)
+      await expect(
+        page.getByRole('switch', {
+          name: copy('adminUi', 'tenants.status.switchAria', {
+            name: TENANT_NAME,
+          }),
+          exact: true,
+        }),
+      ).toBeVisible()
+      await expect(summaryValue(page, 5)).toHaveText(TENANT_DESCRIPTION)
+      await expect(summaryValue(page, 6)).toHaveText(TENANT_CONTACT_EMAIL)
+      await expect(summaryValue(page, 7)).toHaveText(TENANT_WEBSITE)
       await expect(
         page.getByLabel(
           copy('adminUi', 'tenantDetail.actions.renameLabel'),
@@ -1272,18 +1300,107 @@ async function enterAdminFromHome(page: Page): Promise<void> {
   await expect(adminNav(page)).toBeVisible()
 }
 
-function transferTenantButton(page: Page, name: string): Locator {
+function tenantActionsButton(page: Page, name: string): Locator {
   return rosterRow(page, name).getByRole('button', {
-    name: copy('adminUi', 'tenantLifecycle.transferAria', { name }),
+    name: copy('adminUi', 'tenants.actionsAria', { name }),
     exact: true,
   })
 }
 
-function deleteTenantButton(page: Page, name: string): Locator {
-  return rosterRow(page, name).getByRole('button', {
-    name: copy('adminUi', 'tenantLifecycle.deleteAria', { name }),
+async function chooseTenantAction(
+  page: Page,
+  name: string,
+  label: string,
+): Promise<void> {
+  await tenantActionsButton(page, name).click()
+  await page.getByRole('menuitem', { name: label, exact: true }).click()
+}
+
+async function transferTenant(page: Page, name: string): Promise<void> {
+  await chooseTenantAction(
+    page,
+    name,
+    copy('adminUi', 'tenantLifecycle.transferLabel'),
+  )
+}
+
+async function deleteTenant(page: Page, name: string): Promise<void> {
+  await chooseTenantAction(
+    page,
+    name,
+    copy('adminUi', 'tenantLifecycle.deleteLabel'),
+  )
+}
+
+async function confirmOwnerTransfer(
+  page: Page,
+  organizationName: string,
+): Promise<void> {
+  const menu = await openAccountMenu(page)
+  await menu
+    .getByRole('menuitem', {
+      name: copy('demo', 'userMenu.transferRequests'),
+      exact: true,
+    })
+    .click()
+  await expect(
+    page.getByRole('heading', {
+      level: 1,
+      name: copy('accountUi', 'transferRequests.title'),
+      exact: true,
+    }),
+  ).toBeVisible()
+
+  const row = page.getByRole('listitem').filter({
+    has: page.getByRole('heading', { name: organizationName, exact: true }),
+  })
+  await expect(row).toHaveCount(1)
+  await row
+    .getByRole('link', {
+      name: copy('accountUi', 'transferRequests.open'),
+      exact: true,
+    })
+    .click()
+
+  const detail = page.getByRole('group', {
+    name: organizationName,
     exact: true,
   })
+  await expect(detail).toBeVisible()
+  await detail
+    .getByRole('button', {
+      name: copy('accountUi', 'transferRequests.confirm'),
+      exact: true,
+    })
+    .click()
+
+  const confirm = page.getByRole('dialog', {
+    name: copy('accountUi', 'transferRequests.confirmTitle', {
+      tenant: organizationName,
+    }),
+    exact: true,
+  })
+  await expect(confirm).toBeVisible()
+  await confirm
+    .getByRole('button', {
+      name: copy('accountUi', 'transferRequests.confirm'),
+      exact: true,
+    })
+    .click()
+  const again = confirm.getByRole('button', {
+    name: copy('uiKit', 'confirmDialog.confirmAgainLabel'),
+    exact: true,
+  })
+  await expect(again).toBeEnabled()
+  await again.click()
+  await expect(
+    page.getByText(
+      copy('accountUi', 'transferRequests.confirmed', {
+        tenant: organizationName,
+      }),
+      { exact: true },
+    ),
+  ).toBeVisible()
 }
 
 function transferDialog(page: Page, name: string): Locator {
@@ -1339,6 +1456,7 @@ test.describe('the platform lifecycle controls', () => {
 
   test('operator-onboards-tenant: the operator transfers a tenant owner through the member selector', async ({
     demo,
+    browser,
   }) => {
     test.setTimeout(scaledTimeout(180_000))
 
@@ -1355,7 +1473,7 @@ test.describe('the platform lifecycle controls', () => {
       }),
     ).toBeVisible()
 
-    await transferTenantButton(page, SEEDED_TENANT).click()
+    await transferTenant(page, SEEDED_TENANT)
     const dialog = transferDialog(page, SEEDED_TENANT)
     await expect(dialog).toBeVisible()
     const member = dialog.getByRole('combobox', {
@@ -1393,6 +1511,43 @@ test.describe('the platform lifecycle controls', () => {
         }),
       ),
     ).toBeVisible()
+    await expect(
+      rosterRow(page, SEEDED_TENANT).getByText(
+        copy('adminUi', 'tenants.pendingTransfer'),
+        { exact: true },
+      ),
+    ).toBeVisible()
+
+    const targetContext = await browser.newContext({
+      locale: 'en-US',
+      timezoneId: 'UTC',
+      viewport: page.viewportSize(),
+    })
+    try {
+      const target = await targetContext.newPage()
+      const targetAccounts = createAccounts({ page: target, server })
+      await targetAccounts.signIn({
+        identifier: e2eOrdinaryMember.identifier,
+        password: e2eOrdinaryMember.password,
+      })
+      await expect(
+        target.getByRole('heading', {
+          level: 1,
+          name: copy('demo', 'home.heading'),
+          exact: true,
+        }),
+      ).toBeVisible()
+      await confirmOwnerTransfer(target, SEEDED_TENANT)
+    } finally {
+      await targetContext.close().catch(() => undefined)
+    }
+
+    await page
+      .getByRole('button', { name: copy('adminUi', 'common.refresh'), exact: true })
+      .click()
+    await expect(
+      rosterRow(page, SEEDED_TENANT).getByRole('cell').nth(3),
+    ).toContainText(e2eOrdinaryMember.displayName)
   })
 
   test('operator-onboards-tenant: with only tenant.manage the operator uses the account selector and a non-member is refused', async ({
@@ -1432,7 +1587,7 @@ test.describe('the platform lifecycle controls', () => {
       }),
     ).toBeVisible()
 
-    await transferTenantButton(page, SEEDED_TENANT).click()
+    await transferTenant(page, SEEDED_TENANT)
     const dialog = transferDialog(page, SEEDED_TENANT)
     await expect(dialog).toBeVisible()
 
@@ -1538,10 +1693,18 @@ test.describe('the platform lifecycle delete', () => {
     expect(
       new URL(page.url()).pathname.endsWith(`/tenants/${LIFECYCLE_TENANT_NAME}`),
     ).toBe(true)
+    await expect(
+      page.getByText(
+        copy('adminUi', 'tenants.registered', {
+          name: LIFECYCLE_TENANT_DISPLAY_NAME,
+        }),
+        { exact: true },
+      ),
+    ).toBeVisible()
     await expect(summarySection(page).locator('dt')).toHaveText([
       ...summaryFields(),
     ])
-    await expect(summaryValue(page, 3)).toHaveText(LIFECYCLE_TENANT_DESCRIPTION)
+    await expect(summaryValue(page, 5)).toHaveText(LIFECYCLE_TENANT_DESCRIPTION)
     await page
       .getByRole('link', { name: copy('adminUi', 'tenants.title'), exact: true })
       .first()
@@ -1617,22 +1780,29 @@ test.describe('the platform lifecycle delete', () => {
       }),
     ).toBeVisible()
     const lifecycleRow = rosterRow(page, LIFECYCLE_TENANT_NAME)
-    await lifecycleRow
-      .getByRole('switch', {
-        name: copy('adminUi', 'tenants.disableAria', {
+    const lifecycleSwitch = () =>
+      lifecycleRow.getByRole('switch', {
+        name: copy('adminUi', 'tenants.status.switchAria', {
           name: LIFECYCLE_TENANT_NAME,
         }),
         exact: true,
       })
-      .click()
-    await expect(
-      lifecycleRow.getByRole('switch', {
-        name: copy('adminUi', 'tenants.enableAria', {
-          name: LIFECYCLE_TENANT_NAME,
-        }),
-        exact: true,
+    await lifecycleSwitch().click()
+    const disableConfirm = page.getByRole('dialog', {
+      name: copy('adminUi', 'tenants.status.disableTitle', {
+        name: LIFECYCLE_TENANT_NAME,
       }),
-    ).toBeVisible()
+      exact: true,
+    })
+    await expect(disableConfirm).toBeVisible()
+    await disableConfirm
+      .getByRole('button', {
+        name: copy('adminUi', 'tenants.status.disableConfirm'),
+        exact: true,
+      })
+      .click()
+    await expect(disableConfirm).toHaveCount(0)
+    await expect(lifecycleSwitch()).not.toBeChecked()
 
     const visitorContext = await browser.newContext({
       locale: 'en-US',
@@ -1669,24 +1839,10 @@ test.describe('the platform lifecycle delete', () => {
       }),
     ).toHaveCount(0)
 
-    await lifecycleRow
-      .getByRole('switch', {
-        name: copy('adminUi', 'tenants.enableAria', {
-          name: LIFECYCLE_TENANT_NAME,
-        }),
-        exact: true,
-      })
-      .click()
-    await expect(
-      lifecycleRow.getByRole('switch', {
-        name: copy('adminUi', 'tenants.disableAria', {
-          name: LIFECYCLE_TENANT_NAME,
-        }),
-        exact: true,
-      }),
-    ).toBeVisible()
+    await lifecycleSwitch().click()
+    await expect(lifecycleSwitch()).toBeChecked()
 
-    await deleteTenantButton(page, LIFECYCLE_TENANT_NAME).click()
+    await deleteTenant(page, LIFECYCLE_TENANT_NAME)
     const dialog = deleteDialog(page, LIFECYCLE_TENANT_DISPLAY_NAME)
     await expect(dialog).toBeVisible()
     await confirmDelete(
@@ -1709,13 +1865,17 @@ test.describe('the platform lifecycle delete', () => {
         exact: true,
       }),
     ).toBeVisible()
+    await expect(
+      tombstone.getByText(
+        copyPattern('adminUi', 'tenants.deletedAt', { time: '.+' }),
+      ),
+    ).toBeVisible()
     await expect(tombstone.getByRole('cell')).toHaveCount(
       rosterColumns().length,
     )
     await expect(
-      transferTenantButton(page, LIFECYCLE_TENANT_NAME),
+      tenantActionsButton(page, LIFECYCLE_TENANT_NAME),
     ).toHaveCount(0)
-    await expect(deleteTenantButton(page, LIFECYCLE_TENANT_NAME)).toHaveCount(0)
 
     await visitor.goto(lifecycleLink)
     await expect(
@@ -1760,6 +1920,11 @@ test.describe('the platform lifecycle delete', () => {
     await nameField.fill(LIFECYCLE_TENANT_NAME)
     await displayNameField.fill('Initrode Second')
     await submit.click()
-    await expect(page.getByText(conflict, { exact: true })).toBeVisible()
+    await expect(nameField).toBeFocused()
+    await expect(nameField).toHaveAttribute('aria-invalid', 'true')
+    await expect(nameField).toHaveAccessibleDescription(
+      copy('orgCreateUi', 'validation.nameRetired'),
+    )
+    await expect(page.getByText(conflict, { exact: true })).toHaveCount(0)
   })
 })
