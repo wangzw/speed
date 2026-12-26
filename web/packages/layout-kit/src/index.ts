@@ -8,6 +8,7 @@ export { LAYOUT_KIT_NAMESPACE, layoutKitResources } from './resources.js'
 export { isPlainPrimaryClick } from './isPlainPrimaryClick.js'
 export {
   AppShell,
+  type AppShellNavBadge,
   type AppShellNavEntry,
   type AppShellNavGroup,
   type AppShellNavItem,

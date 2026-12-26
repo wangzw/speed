@@ -20,7 +20,7 @@ same discipline `ui-kit` established, and the workspace's
 
 | Module | Exports |
 |---|---|
-| `components/AppShell.tsx` | `AppShell`, `AppShellProps`, `AppShellShellLayout`, `AppShellNavItem`, `AppShellNavGroup`, `AppShellNavEntry`, `AppShellNavSlot`, `AppShellNavSlotState` |
+| `components/AppShell.tsx` | `AppShell`, `AppShellProps`, `AppShellShellLayout`, `AppShellNavItem`, `AppShellNavBadge`, `AppShellNavGroup`, `AppShellNavEntry`, `AppShellNavSlot`, `AppShellNavSlotState` |
 | `components/Avatar.tsx` | `Avatar`, `AvatarProps`, `avatarInitials` |
 | `components/RouteGuard.tsx` | `RouteGuard`, `RouteGuardProps`, `RouteGuardStatus` |
 | `isPlainPrimaryClick.ts` | `isPlainPrimaryClick` |
@@ -122,9 +122,15 @@ turns it into an expandable parent whose child entries render indented,
 each a real link or button; a parent with children is a disclosure, not a
 navigation row (its own `href` / `onClick` / `selected` are not
 rendered). Both levels reuse the leaf activation and the
-`selected`/`aria-current` convention. This is purely additive: an
-`AppShellNavItem[]` host that declares no groups and no children is
-byte-for-byte unchanged.
+`selected`/`aria-current` convention. An item may carry a `badge`
+(`AppShellNavBadge`, `{ text, label }`): the count is drawn at the row's
+end in the expanded sidebar and the temporary drawer, and at the icon's
+top-right in the collapsed rail, with the visible label still truncating
+before it; the badge is hidden from assistive technology and the item's
+accessible name becomes `label`, which contains the visible label. A
+group heading carries no badge. This is purely additive: an
+`AppShellNavItem[]` host that declares no groups, no children and no
+badges is byte-for-byte unchanged.
 
 ### Shell layouts
 
@@ -213,7 +219,7 @@ measurement and drawer variants this component owns.
 | Prop | Type | Notes |
 |---|---|---|
 | `shellLayout` | `'topbar' \| 'sidebar'` | the shell's chrome arrangement, chosen at assembly time; defaults to `'topbar'`, the arrangement every host had before the prop existed. `'sidebar'` moves the brand and the desktop collapse toggle to the drawer paper's top row and `headerActions`/`userMenu` to its bottom row; at `md` and up no app bar renders (see "Shell layouts") |
-| `navItems` | `readonly AppShellNavEntry[]` (required) | each element is an `AppShellNavItem` (`{ id, label, icon?, href?, onClick?, selected?, children? }`) or an `AppShellNavGroup` (`{ id, label, icon?, items, defaultCollapsed? }`); `href` renders a link, `onClick` fires regardless |
+| `navItems` | `readonly AppShellNavEntry[]` (required) | each element is an `AppShellNavItem` (`{ id, label, icon?, href?, onClick?, selected?, badge?, children? }`) or an `AppShellNavGroup` (`{ id, label, icon?, items, defaultCollapsed? }`); `href` renders a link, `onClick` fires regardless |
 | `header` | `ReactNode` | start-of-AppBar content (logo, product name). The `sidebar` layout moves it to the drawer paper's top row, and to the minimal top bar below `md` |
 | `headerActions` | `AppShellNavSlot` | end-of-AppBar content (search, notifications). The `sidebar` layout moves it to the drawer paper's bottom row; the render-function form receives the shell state, so a control too wide for the collapsed rail renders its icon form there |
 | `userMenu` | `AppShellNavSlot` | far end-of-AppBar content (account menu trigger). The `sidebar` layout moves it after `headerActions` in the bottom row, with the same slot state |

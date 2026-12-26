@@ -2102,6 +2102,98 @@ describe('AppShell', () => {
     })
   })
 
+  describe('navigation item badges', () => {
+    it('names a badged item by the badge label and keeps the badge out of the accessibility tree, leaving the visible label text unchanged', () => {
+      mockMatchMedia(true)
+      const badged: readonly AppShellNavEntry[] = [
+        {
+          id: 'home',
+          label: 'Home',
+          href: '/home',
+          badge: { text: '3', label: 'Home, 3 unread' },
+        },
+        {
+          id: 'compose',
+          label: 'Compose',
+          onClick: () => undefined,
+          badge: { text: '9', label: 'Compose, 9 unread' },
+        },
+        { id: 'reports', label: 'Reports', href: '/reports' },
+      ]
+      const { getByRole, queryByRole } = renderWithProviders(
+        <AppShell navItems={badged}>content</AppShell>,
+      )
+      const home = getByRole('link', { name: 'Home, 3 unread' })
+      expect(within(home).getByText('Home')).toHaveTextContent(/^Home$/)
+      const homeBadge = within(home).getByText('3')
+      expect(homeBadge).toHaveAttribute('aria-hidden', 'true')
+      expect(homeBadge).toHaveStyle({ pointerEvents: 'none' })
+      expect(queryByRole('link', { name: 'Home' })).not.toBeInTheDocument()
+
+      const compose = getByRole('button', { name: 'Compose, 9 unread' })
+      expect(within(compose).getByText('Compose')).toHaveTextContent(/^Compose$/)
+      expect(within(compose).getByText('9')).toHaveAttribute('aria-hidden', 'true')
+
+      const reports = getByRole('link', { name: 'Reports' })
+      expect(within(reports).queryByText('3')).not.toBeInTheDocument()
+      expect(within(reports).queryByText('9')).not.toBeInTheDocument()
+    })
+
+    it('draws a badge on a child entry while a parent disclosure stays named by its own label', () => {
+      mockMatchMedia(true)
+      const { getByRole } = renderWithProviders(
+        <AppShell
+          navItems={[
+            {
+              id: 'identity',
+              label: 'Identity',
+              children: [
+                {
+                  id: 'users',
+                  label: 'Users',
+                  href: '/users',
+                  badge: { text: '4', label: 'Users, 4 unread' },
+                },
+              ],
+            },
+          ]}
+        >
+          content
+        </AppShell>,
+      )
+      expect(getByRole('button', { name: 'Identity' })).toBeInTheDocument()
+      const users = getByRole('link', { name: 'Users, 4 unread' })
+      expect(within(users).getByText('Users')).toHaveTextContent(/^Users$/)
+      expect(within(users).getByText('4')).toHaveAttribute('aria-hidden', 'true')
+    })
+
+    it('uses the badge label for the rail tooltip and keeps the badge outside the label text', async () => {
+      mockMatchMedia(true)
+      const user = userEvent.setup()
+      const railItems: readonly AppShellNavItem[] = [
+        {
+          id: 'home',
+          label: 'Home',
+          href: '/home',
+          icon: <span data-testid="icon-home">H</span>,
+          badge: { text: '3', label: 'Home, 3 unread' },
+        },
+      ]
+      const { getByRole, findByRole } = renderWithProviders(
+        <ControlledCollapseHost
+          navItems={railItems}
+          initialCollapsed
+          onCollapseChange={() => undefined}
+        />,
+      )
+      const link = getByRole('link', { name: 'Home, 3 unread' })
+      expect(within(link).getByText('Home')).toHaveTextContent(/^Home$/)
+      expect(within(link).getByText('3')).toHaveAttribute('aria-hidden', 'true')
+      await user.hover(link)
+      expect(await findByRole('tooltip')).toHaveTextContent('Home, 3 unread')
+    })
+  })
+
   describe('accessibility', () => {
     it('has no axe violations on the desktop layout, with region enabled', async () => {
       mockMatchMedia(true)

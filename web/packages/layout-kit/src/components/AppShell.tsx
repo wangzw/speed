@@ -29,6 +29,17 @@ import {
 } from '../internal/icons.js'
 
 /**
+ * A count badge drawn beside a navigation item's label. The drawn count is
+ * hidden from assistive technology; the item's accessible name is `label`.
+ */
+export interface AppShellNavBadge {
+  /** The count as drawn, e.g. "3" or "99+"; hidden from assistive technology. */
+  readonly text: string
+  /** The item's accessible name while the badge shows; it contains the visible label. */
+  readonly label: string
+}
+
+/**
  * One navigation entry. The host owns `selected`; `href` renders a link and/or
  * `onClick` handles activation.
  */
@@ -45,6 +56,11 @@ export interface AppShellNavItem {
   readonly onClick?: MouseEventHandler<HTMLElement>
   /** Whether this is the current page/section, computed by the host. */
   readonly selected?: boolean
+  /**
+   * Count badge drawn beside the label; when set, the item's accessible name
+   * is `badge.label`.
+   */
+  readonly badge?: AppShellNavBadge
   /**
    * Second-level nesting: when set, the item becomes an expandable parent whose
    * children render indented, each a real route. The parent's own `href`,
@@ -171,6 +187,17 @@ const GROUP_CHEVRON_SIZE = 20
 
 const railIconSx = { minWidth: 0, mr: 0, justifyContent: 'center' } as const
 
+const expandedRowSx = { py: 0.25 } as const
+
+const expandedTextSx = { my: 0.5 } as const
+
+const expandedBadgeTextSx = {
+  minWidth: 0,
+  overflow: 'hidden',
+  whiteSpace: 'nowrap',
+  textOverflow: 'ellipsis',
+} as const
+
 /**
  * A rail group's rules are the borders of its own list item, so the list holds
  * only list items. Spacing on both sides of each rule keeps it on the drawer
@@ -250,6 +277,44 @@ function DisclosureChevron({
   )
 }
 
+function NavBadge({
+  text,
+  rail = false,
+}: {
+  readonly text: string
+  readonly rail?: boolean
+}): ReactElement {
+  return (
+    <Box
+      component="span"
+      aria-hidden="true"
+      sx={(theme) => ({
+        ...(rail
+          ? {
+              position: 'absolute',
+              top: 0,
+              right: 0,
+              transform: 'translate(35%, -35%)',
+            }
+          : { flex: '0 0 auto', ml: theme.spacing(1) }),
+        minWidth: theme.spacing(2.25),
+        px: theme.spacing(0.5),
+        borderRadius: 999,
+        bgcolor: 'primary.main',
+        color: 'primary.contrastText',
+        typography: 'caption',
+        fontWeight: 700,
+        lineHeight: 1.5,
+        textAlign: 'center',
+        pointerEvents: 'none',
+        whiteSpace: 'nowrap',
+      })}
+    >
+      {text}
+    </Box>
+  )
+}
+
 function NavItemRow({
   item,
   onNavigate,
@@ -270,42 +335,75 @@ function NavItemRow({
   const indentSx =
     indentLevel > 0 && !narrow ? { pl: 2 + 2 * indentLevel } : undefined
   const hasIcon = item.icon !== undefined
+  const badge = item.badge
+  const badgeInIcon = narrow && hasIcon && badge !== undefined
   const contentSx = narrow
     ? hasIcon
       ? railIconItemSx
       : railTextItemSx
-    : indentSx
-  const iconSx = narrow && hasIcon ? railIconSx : undefined
-  const textSx = narrow && hasIcon ? visuallyHiddenSx : undefined
-  const textSlotProps =
-    narrow && !hasIcon ? { primary: { sx: railTextSx } } : undefined
+    : { ...expandedRowSx, ...(indentSx ?? {}) }
+  const iconSx =
+    narrow && hasIcon
+      ? badgeInIcon
+        ? [railIconSx, { position: 'relative' } as const]
+        : railIconSx
+      : undefined
+  const textSx =
+    narrow && hasIcon
+      ? visuallyHiddenSx
+      : narrow
+        ? undefined
+        : expandedTextSx
+  const textSlotProps = narrow
+    ? !hasIcon
+      ? { primary: { sx: railTextSx } }
+      : undefined
+    : badge !== undefined
+      ? { primary: { sx: expandedBadgeTextSx } }
+      : undefined
+  const tooltipLabel = badge?.label ?? item.label
+  const ariaNameProps = badge === undefined ? {} : { 'aria-label': badge.label }
 
   const activate = (event: MouseEvent<HTMLElement>): void => {
     item.onClick?.(event)
     onNavigate?.()
   }
 
+  const iconWithBadge = (
+    <ListItemIcon sx={iconSx}>
+      {item.icon}
+      {badgeInIcon && badge !== undefined ? (
+        <NavBadge text={badge.text} rail />
+      ) : null}
+    </ListItemIcon>
+  )
+
   const hasChildren = item.children !== undefined && item.children.length > 0
   if (hasChildren) {
     return (
       <ListItem disablePadding sx={{ display: 'block' }}>
-        <RailTooltip enabled={narrow} label={item.label}>
+        <RailTooltip enabled={narrow} label={tooltipLabel}>
           <ListItemButton
             aria-expanded={expanded}
             aria-controls={contentId}
+            {...ariaNameProps}
             onClick={() => {
               setExpanded((previous) => !previous)
             }}
             sx={contentSx}
           >
-            {item.icon !== undefined && (
-              <ListItemIcon sx={iconSx}>{item.icon}</ListItemIcon>
-            )}
+            {item.icon !== undefined && iconWithBadge}
             <ListItemText
               primary={item.label}
               sx={textSx}
               slotProps={textSlotProps}
             />
+            {badge !== undefined && !badgeInIcon ? (
+              <>
+                {' '}
+                <NavBadge text={badge.text} />
+              </>
+            ) : null}
             <DisclosureChevron expanded={expanded} />
           </ListItemButton>
         </RailTooltip>
@@ -329,19 +427,23 @@ function NavItemRow({
 
   const label = (
     <>
-      {item.icon !== undefined && (
-        <ListItemIcon sx={iconSx}>{item.icon}</ListItemIcon>
-      )}
+      {item.icon !== undefined && iconWithBadge}
       <ListItemText
         primary={item.label}
         sx={textSx}
         slotProps={textSlotProps}
       />
+      {badge !== undefined && !badgeInIcon ? (
+        <>
+          {' '}
+          <NavBadge text={badge.text} />
+        </>
+      ) : null}
     </>
   )
   return (
     <ListItem disablePadding>
-      <RailTooltip enabled={narrow} label={item.label}>
+      <RailTooltip enabled={narrow} label={tooltipLabel}>
         {item.href !== undefined ? (
           <ListItemButton
             component="a"
@@ -349,6 +451,7 @@ function NavItemRow({
             onClick={activate}
             selected={item.selected ?? false}
             aria-current={item.selected === true ? 'page' : undefined}
+            {...ariaNameProps}
             sx={contentSx}
           >
             {label}
@@ -358,6 +461,7 @@ function NavItemRow({
             onClick={activate}
             selected={item.selected ?? false}
             aria-current={item.selected === true ? 'page' : undefined}
+            {...ariaNameProps}
             sx={contentSx}
           >
             {label}
@@ -403,7 +507,7 @@ function NavGroupItem({
             setExpanded((previous) => !previous)
           }}
           // In the rail a group heading with an icon becomes an icon row; without one it keeps the clipped text.
-          sx={narrow ? (hasIcon ? railIconItemSx : railTextItemSx) : undefined}
+          sx={narrow ? (hasIcon ? railIconItemSx : railTextItemSx) : expandedRowSx}
         >
           {railIcon && (
             <ListItemIcon sx={[railIconSx, { color: 'text.secondary' }]}>
@@ -412,7 +516,13 @@ function NavGroupItem({
           )}
           <ListItemText
             primary={group.label}
-            sx={railIcon ? visuallyHiddenSx : undefined}
+            sx={
+              railIcon
+                ? visuallyHiddenSx
+                : narrow
+                  ? undefined
+                  : expandedTextSx
+            }
             slotProps={{
               primary: {
                 id: headingId,
