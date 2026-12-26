@@ -63,6 +63,17 @@ rule. The public surface is `src/index.ts`; everything under
   temporary drawer is always false), and its `closeDrawer` closes an
   uncontrolled temporary drawer, reports through `onMobileOpenChange`
   when the drawer is controlled, and is a no-op for the permanent drawer.
+- **A navigation item's count badge is drawn outside its label and hidden
+  from assistive technology.** `AppShellNavItem.badge` carries the drawn
+  count (`text`) and the item's accessible name (`label`). The badge
+  element is `aria-hidden` with pointer events disabled, the item's
+  accessible name is `badge.label` (which contains the visible label), and
+  only the label truncates when the row is tight. In the expanded sidebar
+  and the narrow-viewport drawer the badge sits at the row's end; in the
+  collapsed rail it sits at the icon's top-right inside the rail width and
+  `RailTooltip` carries `badge.label`. Child items support badges, group
+  headings do not, and the colours come from `primary.main` and
+  `primary.contrastText`.
 - **`shellLayout` is an enum over built-in forms, not a free slot.**
   `AppShellShellLayout` (`'topbar' | 'sidebar'`) is the registry of
   chrome arrangements; a host selects one and nothing else. The landmark
