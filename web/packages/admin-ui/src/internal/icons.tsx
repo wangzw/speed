@@ -360,27 +360,6 @@ export function ClearIcon({ size = 24 }: IconProps) {
   )
 }
 
-export function WarningIcon({ size = 24 }: IconProps) {
-  return (
-    <svg
-      aria-hidden="true"
-      focusable="false"
-      viewBox="0 0 24 24"
-      width={size}
-      height={size}
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.7}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M12 4.2L20.2 19H3.8z" />
-      <path d="M12 10v4.2" />
-      <path d="M12 16.9h.01" />
-    </svg>
-  )
-}
-
 export function FailureMarkIcon({ size = 24 }: IconProps) {
   return (
     <svg
