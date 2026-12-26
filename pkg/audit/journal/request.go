@@ -4,6 +4,7 @@ import (
 	nethttp "net/http"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -62,7 +63,7 @@ const panicOutcome = "panic"
 func (j *journal) recordRequest(r *nethttp.Request, endpoint, route, outcome string) {
 	ctx := r.Context()
 	j.submit(ctx, assemble(ctx, audit.SourceRequest, audit.Entry{
-		Action:  r.Method,
+		Action:  "http." + strings.ToLower(r.Method),
 		Object:  route,
 		Outcome: outcome,
 		Detail: map[string]string{

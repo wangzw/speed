@@ -1,0 +1,5 @@
+{
+  "db.create.title": "Database write: create",
+  "db.update.title": "Database write: update",
+  "db.delete.title": "Database write: delete"
+}

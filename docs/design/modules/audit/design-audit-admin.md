@@ -6,7 +6,7 @@
 
 ## 职责
 
-`audit.admin` 是审计记录的 HTTP 查询接口，挂在固定基路径 `/api/v1/system/audit` 下，不交付任何功能接口，只把审计记录的检索与导出暴露成路由。列表与取一行的动作是经审计实现子包的读接口读审计表一次，导出是逐页读到游标为空；模块自己不持数据、不持规则：审计表、它的模型与它的写入归审计模块，本模块只决定谁可以问、答案长什么样。
+`audit.admin` 是审计记录的 HTTP 查询接口，挂在固定基路径 `/api/v1/system/audit` 下，不交付任何功能接口，只把审计记录的检索与导出暴露成路由。列表与取一行的动作是经审计实现子包的读接口读审计表一次，导出是逐页读到游标为空，词汇路由不读表、交出装配期合并好的取值词汇；模块自己不持数据、不持规则：审计表、它的模型与它的写入归审计模块，本模块只决定谁可以问、答案长什么样。
 
 **本模块是框架为审计查询接口提供的那个提供者。** 审计能力本身不提供查询接口，[design-audit](design-audit.md) 的两处原文是：
 
@@ -32,7 +32,7 @@
 
 ### 登记
 
-`audit.admin` 不交付任何功能接口（`Provides` 为空）。它 `Requires` 审计实现子包的读接口 `(*journal.Reader)(nil)`、handler 内判定 `(*guard.Guard)(nil)`，并可选取 `log.Logger`。读接口与 guard 各由唯一模块排他交付（读接口与审计捕获同属 `audit.journal` 模块），命令的闭合不把它们拉进来，宿主在命令树上写下它们。表态是 `StateEnabled`、永不 `StateAuto`：挂不挂这个查询接口是一个命令树上的决定，不是一个配置能推出的结论。HTTP 入口点与路由声明接口在 `Init` 里取用而非声明：一个挂路由而没有入口点的命令是要在接线期报出的故障，而声明接口的缺席是合法的：没有 gate 时路由不带声明，受守护的端把它们当未声明处理，所以挂这组路由的命令应同时点名授权模块。
+`audit.admin` 不交付任何功能接口（`Provides` 为空）。它 `Requires` 审计实现子包的读接口 `(*journal.Reader)(nil)`、handler 内判定 `(*guard.Guard)(nil)`，并可选取 `log.Logger`；渲染词汇标题的 `i18n.Localizer` 在 `Init` 里可选取用，缺席时标题为空串。读接口与 guard 各由唯一模块排他交付（读接口与审计捕获同属 `audit.journal` 模块），命令的闭合不把它们拉进来，宿主在命令树上写下它们。表态是 `StateEnabled`、永不 `StateAuto`：挂不挂这个查询接口是一个命令树上的决定，不是一个配置能推出的结论。HTTP 入口点与路由声明接口在 `Init` 里取用而非声明：一个挂路由而没有入口点的命令是要在接线期报出的故障，而声明接口的缺席是合法的：没有 gate 时路由不带声明，受守护的端把它们当未声明处理，所以挂这组路由的命令应同时点名授权模块。
 
 **本模块声明静态[特性](../../../glossary.md) `audit.admin`。** 描述符的 `Resources` 带 `feature.Spec{Name: "audit.admin"}`；这个特性在场，表示本进程挂出审计查询接口的路由（[feature](../design-feature.md)）。`audit.admin.endpoints` 必填、不接受空清单，挂路由而没有入口点是接线期故障，所以模块进入启用集且进程有路由器时这组路由无条件挂出，声明为静态特性符合架构不变量 18（[architecture](../../architecture.md#架构不变量)）。`audit.journal` 的捕获配置决定审计表里记下什么，不决定这个查询接口在不在，不进入特性的判定。
 
@@ -83,16 +83,18 @@ type Row struct {
 | `GET /api/v1/system/audit/records` | `audit.read` |
 | `GET /api/v1/system/audit/records/:id` | `audit.read` |
 | `GET /api/v1/system/audit/export` | `audit.read` |
+| `GET /api/v1/system/audit/vocabulary` | `audit.read` |
 
 **导出与取一行的路由在路径上不同层。** 导出挂在 `/api/v1/system/audit/export`，是 `/records` 的兄弟段，不经过 `/records/:id` 的路径参数段；导出的请求因而不会被当成一次“标识为 `export` 的取一行”，取一行的匹配也不会把导出请求吃掉。
 
-每条路由的动作是一次 `journal.Reader` 调用：
+列表、取一行与导出的动作是 `journal.Reader` 调用，词汇路由不读表：
 
 | 路由 | 读接口动作 |
 |---|---|
 | `GET /api/v1/system/audit/records` | `Query`，读一页审计记录 |
 | `GET /api/v1/system/audit/records/:id` | `Query`，以行标识为条件取一行（页大小为 1） |
 | `GET /api/v1/system/audit/export` | `Query`，循环读页直到游标为空（页大小取读接口的最大页大小） |
+| `GET /api/v1/system/audit/vocabulary` | 不调读接口：交出装配期合并好的取值词汇，标题按请求语言渲染 |
 
 **检索读的是审计表，跨租户。** 审计表持有每个租户的行与没有租户的行。本模块的读是平台运营的读，handler 在一个跨租户标记下调用读接口，读接口因此把租户条件留空，读到的是全部租户的行与没有租户的行。行标识在整张表里唯一，`GET /api/v1/system/audit/records/:id` 因而不需要租户，取到的是那一行，或者什么也没有。
 
@@ -116,6 +118,8 @@ type Row struct {
 
 **导出的应答是 200 加一份 NDJSON（[REF-ndjson](../../../references.md)）正文。** 正文一行一条记录视图：每行是一个 JSON 对象，字段与记录视图相同，行尾是一个换行符；没有信封、没有表头行、没有总计行。`detail` 因而是每行里的一个 JSON 对象，键值表的结构在文件里保留下来。媒体类型是 `application/x-ndjson`。应答带 `Content-Disposition: attachment`，文件名由 `mime.FormatMediaType` 从 `audit-records-<导出发起时刻>.ndjson` 生成，时刻按 UTC 写成紧凑形式（如 `20261024T101500Z`）；另带 `Cache-Control: no-store`，一份审计数据不留在任何缓存里。没有匹配行时是 200 与空正文：一个零行的文件仍是一次成功的导出。
 
+**词汇的应答是 200 加一份词汇视图。** 视图是 `{actions, outcomes}`：`actions` 的每一项是 `{name, title, aliases}`，`outcomes` 的每一项是 `{name, title, kind, aliases}`，两组各按名字排序。`title` 是词条键按请求语言渲染的可读名称，没有键、没有本地化器，或者请求语言和默认语言都没有词条时为空串，界面届时显示名字本身；`kind` 取 `success`、`failure`、`other`；`aliases` 是同一动作或结果早先写下的拼写，界面据它把旧行与新行显示成同一项，筛选一项时把名字与旧拼写一起作为 `action` 或 `outcome` 的重复参数发出。列表与导出的筛选仍是精确相等，本模块不展开旧拼写。词汇在 `Init` 合并一次：收集可用集里的全部 `audit.Vocabulary`，同名的声明结果类别必须相同、词条键都给出时必须相同，旧拼写取并集，一个旧拼写不能与别的名字或别的旧拼写重复；违反任何一条即启动失败，错误点名冲突的名字与两个声明模块。本模块自己声明通用结果 `success`（旧拼写 `ok`）、`failed`（旧拼写 `failure`）、`denied`、`refused` 与 `throttled`（[ADR-audit-vocabulary](../../../adr/adr-audit-vocabulary.md)）。
+
 ### 查询参数
 
 列表路由接受下列查询参数；不在这张表里的参数是拒绝的情形，好让一个拼错的边界报错，而不是被一条忽略它的读吞掉。
@@ -136,13 +140,15 @@ type Row struct {
 
 **导出接受同一组筛选参数，不接受 `cursor` 与 `limit`。** 导出读的是筛选匹配的全部记录，一次导出没有“当前页”：`cursor` 与 `limit` 描述的是页，给出即与越出格式的参数一样是 400。`since`、`until`、`action`、`outcome` 与 `actor` 的含义与取值的格式与列表路由相同。
 
+词汇路由不接受任何查询参数，给出即 400。
+
 ### 宿主可见的接口
 
 以下是宿主写进配置文件、或在命令树与网关上点名的接口。
 
 - **模块名**：`audit.admin`。宿主的命令树点模块名纳入，配置命名空间取同一取值。
 - **配置命名空间与输入项**：`audit.admin` 下的 `endpoints`（字符串列表，必填，无缺省，只收具体端名、不收 `*`，取主配置源）。
-- **管理端点**：`audit.admin.endpoints` 列出的端，`/api/v1/system/audit/records`、`/api/v1/system/audit/records/:id` 与 `/api/v1/system/audit/export`（路由见“路由”）。
+- **管理端点**：`audit.admin.endpoints` 列出的端，`/api/v1/system/audit/records`、`/api/v1/system/audit/records/:id`、`/api/v1/system/audit/export` 与 `/api/v1/system/audit/vocabulary`（路由见“路由”）。
 - **权限**：路由询问 `audit.read`；本模块不声明自己的权限，`audit.read` 由授权能力携带。
 - **问题应答**：`Problem.Type` 前缀 `urn:speed:audit:`，其下的码 `bad-request`。
 
@@ -151,6 +157,7 @@ type Row struct {
 - 模块名 `audit.admin`、配置键 `audit.admin.endpoints`、管理面路由的路径与它们询问的权限（`audit.read`），以及 `Problem.Type` 前缀 `urn:speed:audit:` 及其下的码（`bad-request`），是本模块对宿主的接口。改动它们是宿主可见的破坏性变更。
 - 记录视图的字段名（`id`、`tenant`、`occurred_at`、`actor`、`actor_kind`、`source`、`action`、`object`、`outcome`、`purpose`、`detail`）与列表应答的容器结构（`entries`、`next`）是应答结构：宿主与前端据此读应答。
 - 导出路由的媒体类型 `application/x-ndjson`、一行一条记录视图的正文结构、`Content-Disposition` 的文件名与 `Cache-Control: no-store` 是应答结构：一个直接取这个路由的调用方据此读文件。
+- 词汇视图的字段名（`actions`、`outcomes`，动作项的 `name`、`title`、`aliases`，结果项的 `name`、`title`、`kind`、`aliases`）与 `kind` 的封闭取值是应答结构：界面据此给出筛选选项与可读名称。
 - 特性名 `audit.admin`。前端经生成的特性名类型引用它，改名或撤去是宿主可见的破坏性变更。
 - 本模块可替换、可撤掉，不改变调用方或审计模块的代码。
 
@@ -159,6 +166,8 @@ type Row struct {
 | 依赖 | 用途 |
 |---|---|
 | `pkg/audit/journal` | 读接口 `Reader`、`Query`、`Row`；审计表名与它认可的只读模型 |
+| `pkg/audit` | 取值词汇的类型 `Vocabulary`、`ActionTerm`、`OutcomeTerm`、`OutcomeKind` |
+| `pkg/i18n` | 可选：`i18n.Localizer` 按请求语言渲染词汇的标题；本模块的目录承载通用结果的标题 |
 | `pkg/authz`、`pkg/authz/guard` | 权限 `audit.read`、平台域 `authz.PlatformDomain`、handler 内判定 `guard.Guard.RequirePermissionIn`、路由声明接口 `authz.Gate` |
 | `pkg/authn` | 读请求上的身份（`authn.FromContext`） |
 | `pkg/tenant` | 跨租户标记 `tenant.CrossTenant`（读在它之下发起） |
@@ -257,6 +266,7 @@ sequenceDiagram
 | 记录视图 | `{id, tenant, occurred_at, actor, actor_kind, source, action, object, outcome, purpose, detail}` | 从读接口的行逐字段构造；`tenant` 为空表示一行没有租户；`detail` 是键值表 |
 | 页 | `{entries, next}` | `entries` 是记录视图的列表，`next` 是下一页游标，末页为空串 |
 | 导出行 | 记录视图的 JSON 对象，一行一条，行尾换行 | 与记录视图一致；`detail` 是键值表 |
+| 词汇视图 | `{actions: [{name, title, aliases}], outcomes: [{name, title, kind, aliases}]}` | 装配期从可用集里的 `audit.Vocabulary` 合并，标题按请求语言渲染 |
 | 读接口查询 | `journal.Query` | 时间窗、动作集、结果集、操作者集、行标识、游标与页大小（见“外部接口契约”的读接口） |
 
 视图与查询都是本模块自己的类型，不是读接口的 `Row`：`Row` 是审计表上的一行（含行标识、主体、主体种类、租户、来源通路、动作、对象、结果、用途与明细），而交出去的是它的字段化视图、收进来的是解析过的查询。导出的正文也是记录视图，只是每条一行，没有页容器。
@@ -311,7 +321,7 @@ sequenceDiagram
 
 | 情形 | 表现 |
 |---|---|
-| 请求的格式不可读（路径的 `id` 不是数字、时间边界不是 RFC 3339、`limit` 越界、动作、结果或操作者取空值、出现本路由不接受的查询参数：导出路由上的 `cursor` 与 `limit` 在此列） | 400（`Problem.Type` 为 `urn:speed:audit:bad-request`），在读接口之前 |
+| 请求的格式不可读（路径的 `id` 不是数字、时间边界不是 RFC 3339、`limit` 越界、动作、结果或操作者取空值、出现本路由不接受的查询参数：导出路由上的 `cursor` 与 `limit`、词汇路由上的任何参数都在此列） | 400（`Problem.Type` 为 `urn:speed:audit:bad-request`），在读接口之前 |
 | `GET /api/v1/system/audit/records/:id` 点名一行审计表不持有 | 404，不带 `Problem.Type` |
 | 列表或取一行的读接口读表失败 | 503，不带 `Problem.Type`，成因只进日志 |
 | 导出在正文开始之前读第一页失败 | 503，不带 `Problem.Type`，成因只进日志；请求已被调用方取消时不算故障，同样答 503 但不写故障日志 |
@@ -322,6 +332,8 @@ sequenceDiagram
 **403 与 401 由别处写。** 权限不足的 403 与 guard 故障的 503 由 guard 写出（[design-authz](../design-authz.md)）；无身份的 401 由本模块写出，与准入层、授权层相同（只有状态、无 `Problem.Type`、带 realm 质询）。本模块不重写它们。
 
 **空结果不是失败。** 一次没有命中的列表读答 200 与一个空的 `entries`；一次没有命中的导出答 200 与空正文；只有取一行路由把无命中答成 404。
+
+**词汇的冲突是启动失败，不是一次应答。** 同名声明的结果类别或词条键不一致、旧拼写与别的名字重复，都在 `Init` 判出并终止启动；运行期的词汇路由没有失败路径，判定之后总是 200。
 
 ## 并发与事务边界
 
@@ -340,3 +352,4 @@ sequenceDiagram
 | 静态特性 `audit.admin` 的 `feature.Spec` 声明 | 已实现 | `pkg/audit/admin/admin.go` `Module`；`pkg/audit/admin/feature_test.go` `TestTheModuleDeclaresTheAuditAdminFeature` |
 | 审计实现子包的读接口 `journal.Reader`、`journal.Query`、`journal.Row` | 已实现 | `pkg/audit/journal/read.go` `Reader`、`Query`、`Row`；`pkg/audit/journal/journal.go` `Module` |
 | 读接口的行与记录视图带 `actor_kind` | 已实现 | `pkg/audit/journal/read.go` `Row`；`pkg/audit/admin/views.go` `recordViewOf` |
+| 词汇路由 `GET /api/v1/system/audit/vocabulary`（装配期合并与校验、按请求语言渲染标题、通用结果的声明） | 已实现 | `pkg/audit/admin/vocabulary.go` `mergeVocabulary`、`vocabularyView`；`pkg/audit/admin/admin.go` `takeUpVocabulary`；`pkg/audit/admin/messages.go` `generalOutcomes`；`pkg/audit/admin/handlers.go` `handleVocabulary`；`pkg/audit/admin/views.go` `AuditAdminVocabulary`；`pkg/audit/admin/operations.go` `vocabularyOperation`；片段 `pkg/audit/admin/openapi/audit.admin.json` |

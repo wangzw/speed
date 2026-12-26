@@ -1,6 +1,6 @@
 // Package admin is the audit capability's management module: it mounts
-// the record-query and export routes under /api/v1/system/audit/* and
-// delivers no capability of its own.
+// the record-query, export and vocabulary routes under /api/v1/system/audit/*
+// and delivers no capability of its own.
 package admin
 
 import (
@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/audit/journal"
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authz"
@@ -18,6 +19,7 @@ import (
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/feature"
 	speedhttp "github.com/vislake/speed/pkg/http"
+	"github.com/vislake/speed/pkg/i18n"
 	"github.com/vislake/speed/pkg/log"
 	"github.com/vislake/speed/pkg/tenant"
 )
@@ -71,6 +73,8 @@ func Module() core.Module {
 			schema(),
 			auditSpec,
 			feature.Spec{Name: "audit.admin"},
+			audit.Vocabulary{Outcomes: generalOutcomes},
+			messageCatalog,
 		},
 
 		Prepare: func(_ context.Context, reg *core.Registry) (core.Enablement, error) {
@@ -118,6 +122,9 @@ type product struct {
 	logger *slog.Logger
 
 	cfg resolved
+
+	localizer i18n.Localizer
+	vocab     mergedVocabulary
 }
 
 func newProduct(reg *core.Registry) (*product, error) {
@@ -163,6 +170,14 @@ func optional[T any](reg *core.Registry, what string) (T, bool, error) {
 
 // wire runs in Init, where every instance exists.
 func (p *product) wire(reg *core.Registry) error {
+	if err := p.takeUpVocabulary(reg); err != nil {
+		return err
+	}
+	if localizer, found, err := optional[i18n.Localizer](reg, "the message localizer"); err != nil {
+		return err
+	} else if found {
+		p.localizer = localizer
+	}
 	if delivered, err := core.Resolve[log.Logger](reg); err == nil {
 		p.logger = delivered.Named(ModuleName)
 	}
@@ -189,6 +204,15 @@ func (p *product) wire(reg *core.Registry) error {
 	}
 	p.declareOpen()
 	p.diagnose()
+	return nil
+}
+
+func (p *product) takeUpVocabulary(reg *core.Registry) error {
+	merged, err := mergeVocabulary(core.Resources[audit.Vocabulary](reg))
+	if err != nil {
+		return err
+	}
+	p.vocab = merged
 	return nil
 }
 

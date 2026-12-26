@@ -1931,6 +1931,15 @@ func TestTheJournalRecordsTheSeamWritesAndNoRequestRow(t *testing.T) {
 		}
 		return n
 	}
+	requestRows := func(entries []record, route string) int {
+		n := 0
+		for _, r := range entries {
+			if r.Source == "request" && r.Object == route {
+				n++
+			}
+		}
+		return n
+	}
 	var entries []record
 	for deadline := time.Now().Add(coretest.Scale(30 * time.Second)); ; {
 		entries = readJournal()
@@ -1948,15 +1957,15 @@ func TestTheJournalRecordsTheSeamWritesAndNoRequestRow(t *testing.T) {
 		{http.MethodPost, "/api/v1/objects"},
 		{http.MethodDelete, "/api/v1/objects/:id"},
 	} {
-		if n := count(entries, "request", gone[0], gone[1]); n != 0 {
+		if n := requestRows(entries, gone[1]); n != 0 {
 			t.Errorf("the journal holds %d request row(s) for the absent route %q %q, want none:\n%s",
 				n, gone[0], gone[1], readable)
 		}
 	}
-	if n := count(entries, "request", http.MethodGet, "/api/v1/auth/me"); n != 0 {
+	if n := requestRows(entries, "/api/v1/auth/me"); n != 0 {
 		t.Errorf("the journal holds %d request row(s) for GET /api/v1/auth/me, want none:\n%s", n, readable)
 	}
-	if n := count(entries, "request", http.MethodPost, "/api/v1/system/auth/accounts"); n != 0 {
+	if n := requestRows(entries, "/api/v1/system/auth/accounts"); n != 0 {
 		t.Errorf("the journal holds %d request row(s) for POST /api/v1/system/auth/accounts, "+
 			"which the seam already records:\n%s", n, readable)
 	}

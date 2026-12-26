@@ -1,10 +1,12 @@
 # pkg/audit/admin
 
-The audit capability's management module. It mounts the record-query and export
-routes under `/api/v1/system/audit/*` and delivers no capability of its own: every
-route's action is one or more reads of the audit table, reached through the audit
-implementation subpackage's read surface — `journal.Reader` — and the module holds
-no table, no rule and no data of its own.
+The audit capability's management module. It mounts the record-query, export and
+vocabulary routes under `/api/v1/system/audit/*` and delivers no capability of
+its own: each record route's action is one or more reads of the audit table,
+reached through the audit implementation subpackage's read surface —
+`journal.Reader` — and the vocabulary route reads no table. The module holds no
+table, no rule and no data of its own: the vocabulary it answers is what the
+writing modules declare.
 
 The descriptor declares the static feature `audit.admin`, present whenever the
 module is in force.
@@ -26,20 +28,23 @@ The API is the package's godoc, plus the `Reader`, `Query` and `Row` types in
 
 ## Routes and the permission they are held to
 
-Every route is mounted under the base path `/api/v1/system/audit`, on the endpoints the
-module's configuration lists. A route is addressed by a natural key — a row
-identifier — so no opaque cursor ever appears in a path. The whole surface is one
-group, `records`, and it is always mounted, because the read surface it reads
-through is required. This set is the module's whole route surface. All three
+Every route is mounted under the base path `/api/v1/system/audit`, on the
+endpoints the module's configuration lists. A route is addressed by a natural
+key — a row identifier — so no opaque cursor ever appears in a path. The surface
+is two groups, `records` and `vocabulary`, and both are always mounted, because
+the read surface the records group reads through is required and the vocabulary
+group reads nothing. This set is the module's whole route surface. All four
 routes share one permission, `audit.read`: a caller who may page through the
-table may also export the set the filters match, and the module asks no separate
-export permission.
+table may also export the set the filters match and read the vocabulary that
+names its values, and the module asks no separate export or vocabulary
+permission.
 
 | Group | Method and path | Permission |
 |---|---|---|
 | Records | `GET /api/v1/system/audit/records` | `audit.read` |
 | Records | `GET /api/v1/system/audit/records/:id` | `audit.read` |
 | Records | `GET /api/v1/system/audit/export` | `audit.read` |
+| Vocabulary | `GET /api/v1/system/audit/vocabulary` | `audit.read` |
 
 The list route answers 200 with one page of records and the cursor of the next.
 The get route answers 200 with one record, or a 404 when the table holds no such
@@ -51,6 +56,17 @@ and the caller has an incomplete download. The export is not a snapshot: a row
 appended while it runs is not in the file, and a row deleted while it runs is
 missing from it.
 
+The vocabulary route answers 200 with `{actions, outcomes}`, each group sorted
+by name. It reads no table, accepts no query parameter (any is a 400) and writes
+no diagnostic line, because the diagnostic lines record reads of the table. The
+vocabulary is merged once in `Init` from every `audit.Vocabulary` resource of
+the available set, this module's own five general outcomes included; a conflict
+between declarations ends `Init`, so the route itself has no failure path. A
+title is rendered from its message key with the optional `i18n.Localizer`, in
+the request's language or else the default language, and is the empty string
+where there is no key, no localizer, or neither the requested language nor the
+default language has a title.
+
 `audit.read` is not this module's permission: the authorization capability
 carries it, and this module only asks for it. The module therefore declares no
 permission vocabulary of its own — it carries no `authz.PermissionSpec` and no
@@ -58,9 +74,9 @@ permission vocabulary of its own — it carries no `authz.PermissionSpec` and no
 
 ## Query parameters
 
-The list route accepts this closed set of query parameters. A parameter not in
-the set is refused with a 400, so that a misspelled bound is reported rather
-than swallowed by a read that ignores it.
+The vocabulary route accepts none. The list route accepts this closed set of
+query parameters. A parameter not in the set is refused with a 400, so that a
+misspelled bound is reported rather than swallowed by a read that ignores it.
 
 | Parameter | Meaning |
 |---|---|
@@ -105,12 +121,13 @@ not choose.
   either: it reads the one row, or nothing.
 - **A read writes no audit row.** Reading the table is not an action, and a row
   per read would grow the table with its being read. Every route of this module
-  is a read, so the module requires no audit capability and writes nothing: the
-  trace of a read is a diagnostic line in the log — the route, the caller and the
-  number of rows read; an export's line also carries the filters and the rows
-  written. A host that wants these reads in the audit table itself configures the
-  audit module's own request-level capture over this surface's endpoint and
-  routes; this module adds no path of its own.
+  is a read, the vocabulary route not even of the table, so the module requires
+  no audit capability and writes nothing: the trace of a read is a diagnostic
+  line in the log — the route, the caller and the number of rows read; an
+  export's line also carries the filters and the rows written. A host that wants
+  these reads in the audit table itself configures the audit module's own
+  request-level capture over this surface's endpoint and routes; this module
+  adds no path of its own.
 - **The refusal mapping is closed and fail-closed.** A request the module cannot
   read on shape — a path that is not a row identifier, a time bound that is not
   RFC 3339, an action, outcome or actor that names nothing, a limit that is not a
@@ -144,27 +161,26 @@ not choose.
   no product another module resolves; it is taken in only to mount the routes. It
   states `StateEnabled` and never `StateAuto`: whether the query routes exist is
   a decision of the command tree, not a conclusion a configuration infers.
-- **It requires the read surface and the handler-internal guard.** A command that
-  brings this one in without the read surface to read through or the guard to
-  decide with fails the startup before any route is mounted, rather than
+- **It requires the read surface and the handler-internal guard.** A command
+  that brings this one in without the read surface to read through or the guard
+  to decide with fails the startup before any route is mounted, rather than
   answering every route with a refusal or reading nothing. The read surface is
   delivered exclusively by the audit implementation module, so a command that
   mounts these routes names it too; the HTTP entry point is taken up in `Init`
   and is required — a command that mounts the routes and has no entry point has
   nothing to mount on, which is `authz.ErrNoRouter`. The logger is the one
-  optional requirement, and the route-declaration surface is taken up optionally
-  in `Init`.
-- **The answer is a view, built field by field.** Every route answers with a view
-  assembled from a `journal.Row` and never the row as it stands, so a field added
-  to a row later does not reach a client by being there. The record view's fields
-  are `id`, `tenant`, `occurred_at`, `actor`, `actor_kind`, `source`, `action`, `object`,
-  and `tenant` is the name the optional `tenant.NameResolver` answers for the
-  row's internal identifier; an assembly with no resolver names no tenant
-  rather than exposing the identifier;
+  optional requirement; the route-declaration surface and the `i18n.Localizer`
+  that renders vocabulary titles are taken up optionally in `Init`.
+- **The answer is a view, built field by field.** Every record route answers
+  with a view assembled from a `journal.Row` and never the row as it stands, so
+  a field added to a row later does not reach a client by being there. The
+  record view's fields are `id`, `tenant`, `occurred_at`, `actor`, `actor_kind`,
+  `source`, `action`, `object`, and `tenant` is the name the optional
+  `tenant.NameResolver` answers for the row's internal identifier; an assembly
+  with no resolver names no tenant rather than exposing the identifier;
   `outcome`, `purpose` and `detail`; `actor_kind` is the acting account's kind
   recorded at write time, `user` or `service`, or empty for a row with no actor
-  or written before the column existed; the list answer is `entries` and
-  `next`.
+  or written before the column existed; the list answer is `entries` and `next`.
   These names are the module's contract with a host and a front end. An empty
   `tenant` means the row belongs to no tenant — a platform operation or a
   system-level one — and times are written as UTC ISO 8601 instants ending in

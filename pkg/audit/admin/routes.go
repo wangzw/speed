@@ -12,15 +12,16 @@ import (
 )
 
 var (
-	recordsPath = auditSpec.ResolvePath(pathRecords)
-	recordPath  = auditSpec.ResolvePath(pathRecord)
-	exportPath  = auditSpec.ResolvePath(pathExport)
+	recordsPath    = auditSpec.ResolvePath(pathRecords)
+	recordPath     = auditSpec.ResolvePath(pathRecord)
+	exportPath     = auditSpec.ResolvePath(pathExport)
+	vocabularyPath = auditSpec.ResolvePath(pathVocabulary)
 )
 
 // managementGroups names the route groups in the order the start diagnostic
-// writes them. The whole surface is one group, and it is always mounted, because
-// the read surface it reads through is required.
-var managementGroups = []string{"records"}
+// writes them. Both are always mounted, because the read surface the records
+// group reads through is required and the vocabulary group reads nothing.
+var managementGroups = []string{"records", "vocabulary"}
 
 const realmKey = "audit.admin.realm"
 
@@ -46,6 +47,7 @@ func (p *product) routes() []route {
 		{http.MethodGet, recordsPath, p.guardRoute(listParams, listShape, listOperation.Handle(p.handleRecordList))},
 		{http.MethodGet, recordPath, p.guardRoute(nil, nil, getOperation.Handle(p.handleRecordGet))},
 		{http.MethodGet, exportPath, p.guardRoute(exportParams, nil, exportOperation.Handle(p.handleRecordExport))},
+		{http.MethodGet, vocabularyPath, p.guardRoute(nil, nil, vocabularyOperation.Handle(p.handleVocabulary))},
 	}
 }
 

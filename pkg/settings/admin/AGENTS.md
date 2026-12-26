@@ -53,11 +53,11 @@ and the full key is `<namespace>.<key>`. A full key no declaration covers is a
 404; a namespace group no declared item belongs to is a 404.
 
 The permissions are not this module's own: the settings capability names them,
-and the authorization directory carries them for it — `authz.PermissionSettingsRead`
-and `authz.PermissionSettingsWrite` for the global layer,
-`authz.PermissionTenantSettingsRead` and `authz.PermissionTenantSettingsWrite`
-for the tenant layer. This module declares no catalog entry and no translation
-row.
+and the authorization directory carries them for it —
+`authz.PermissionSettingsRead` and `authz.PermissionSettingsWrite` for the
+global layer, `authz.PermissionTenantSettingsRead` and
+`authz.PermissionTenantSettingsWrite` for the tenant layer. This module declares
+no permission catalog entry and no permission translation row.
 
 ### The query string names the layer
 
@@ -186,6 +186,13 @@ changes nothing.
   `settings.delete` — one per write route, and the detail carries the action
   identifier, the key, the layer and the tenant. No value enters a row, and a read
   writes no audit row of its own.
+- **The descriptor declares the audit vocabulary of the writes and carries its
+  titles.** Its `audit.Vocabulary` names `settings.set` and `settings.delete`
+  under the title keys `settings.set.title` and `settings.delete.title`, and the
+  module's message catalog carries both titles in zh-CN and en-US.
+  `settings.tenantadmin` writes the same two actions and declares the same terms
+  and keys without the text, because the i18n engine refuses a key two catalogs
+  carry.
 - **The refusal mapping is closed and fail-closed.** A value the settings module
   cannot encode under the declared type or that lies outside its declared domain
   is a 422 carrying `urn:speed:settings:invalid-value`; a key with no declaration

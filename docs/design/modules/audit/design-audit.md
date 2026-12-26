@@ -21,7 +21,7 @@
 - **不做轮转与归档。** 审计表的容量与留存是宿主的运维职责。
 - **不捕获原生 SQL 的写语句。** 语句级捕获只作用于经模型发出的写操作，判据见语句级捕获。宿主与迁移发出的原生写语句不产生审计行；这一条写在非保证里，没有别的补救。
 - **不保证覆盖面。** 覆盖面随装配与配置变化，见错误与失败语义里的非保证。
-- **不定义动作与对象的词表。** 写进审计行的是什么动词、对象如何拼写，由调用点与检索方约定；本模块只要求它是可比的字符串。语句级通路没有调用点可约定，它按自己的判据填（见语句级捕获）。
+- **不定义动作与对象的词表。** 写进审计行的是什么动作、对象如何拼写，由调用点与检索方约定，约定经写入方声明的取值词汇交给检索方（见取值词汇）；本模块只要求动作名带命名空间、是可比的字符串。结果只有两个通用拼写由本模块定：成功写 `success`，动作失败写 `failed`，其余结果由写入方按动作自定。语句级与请求级通路没有调用点可约定，它们按自己的判据填（见语句级捕获、请求级捕获）。
 
 ## 术语表
 
@@ -34,6 +34,7 @@
 | 捕获通路 | capture path | 本模块与审计主题的决策记录 | 事实进入本模块的一条途径。划分见 [ADR-audit-capture](../../../adr/adr-audit-capture.md)。 |
 | 记录接口 | record seam | 本模块与审计主题的决策记录 | 别的模块主动交出审计行的入口，即 `Audit.Record`。 |
 | 来源通路 | source | 本模块与审计主题的决策记录 | 一条审计行由哪条捕获通路产生。 |
+| 取值词汇 | vocabulary | 本模块与审计主题的决策记录 | 写入方以资源声明的动作名与结果名，各带可读名称的词条键与旧拼写，结果另带类别；检索方据它给出筛选的选项与可读名称。 |
 
 ## 外部接口契约
 
@@ -100,6 +101,43 @@ var ErrWriteFailed = errors.New("audit: the entry was not written")
 
 // ErrNotAccepting 表示本模块不在受理期：Start 之前或 Stop 之后。只有 Record 返回它。
 var ErrNotAccepting = errors.New("audit: the module is not accepting records")
+
+// Vocabulary 是一个模块声明的审计取值词汇：它写进审计行的动作名与它自定的结果名。
+// 模块把它放进描述符的 Resources；检索方取可用集合并。
+type Vocabulary struct {
+	Actions  []ActionTerm
+	Outcomes []OutcomeTerm
+}
+
+// ActionTerm 是一个动作名。
+type ActionTerm struct {
+	Name     string   // 带命名空间的动作名，如 authn.login
+	TitleKey string   // 可读名称的词条键，约定写成 <动作名>.title
+	Aliases  []string // 同一动作早先写下的拼写
+}
+
+// OutcomeTerm 是一个结果名。
+type OutcomeTerm struct {
+	Name     string      // 结果名，如 success
+	TitleKey string      // 可读名称的词条键，约定写成 <声明模块名>.outcome.<结果名>
+	Kind     OutcomeKind // 结果的类别
+	Aliases  []string    // 同一结果早先写下的拼写
+}
+
+// OutcomeKind 是结果的类别，封闭集。
+type OutcomeKind string
+
+const (
+	OutcomeKindSuccess OutcomeKind = "success" // 动作做成了
+	OutcomeKindFailure OutcomeKind = "failure" // 动作没有做成：失败、被拒、被限流
+	OutcomeKindOther   OutcomeKind = "other"   // 既不算做成也不算没做成，如一次尝试、一次检测
+)
+
+// 两个通用结果的拼写。
+const (
+	OutcomeSuccess = "success"
+	OutcomeFailed  = "failed"
+)
 ```
 
 各哨兵出现的场合见错误与失败语义。
@@ -133,6 +171,14 @@ var ErrNotAccepting = errors.New("audit: the module is not accepting records")
 主体列在这时仍是实际操作者：审计行回答“谁动的手”，“替谁”由明细回答。这些键由本模块从上下文里的身份写入，不分来源通路，凡是补全那一刻上下文里带着冒充身份的行都带它们；各通路补全时手上的上下文不同，事件级通路里订阅回调收到的上下文不带发布方的上下文时，那条通路的行不带这些键（见非保证）。审计表的结构不变：表上没有按被冒充者索引的列，按被冒充者聚合要读明细（见非保证）。
 
 **一条审计行不因为主体或租户为空而被拒绝。** 系统级操作、豁免路由与没有凭据的可选认证路由上没有主体或租户，而它们同样是要留痕的那一类。登录发生在没有身份的豁免路由上，请求级通路为它写不出主体，由认证经接口级自己记（见 [authn-events](../authn/design-authn-events.md) 的审计）。
+
+### 取值词汇
+
+**动作名与结果名由写入方声明，检索方据它给出选项与可读名称。** 经记录接口写审计行的模块，把它写的动作名与它自定的结果名写成一份 `Vocabulary`，放进描述符的 `Resources`；检索方取可用集，与设置声明、消息目录同一口径。词条键指向声明模块自己目录里的文案：动作取 `<动作名>.title`，结果取 `<声明模块名>.outcome.<结果名>`。通用结果 `success`、`failed`、`denied`、`refused`、`throttled` 由 [audit.admin](design-audit-admin.md) 声明，写入方不必重复。本模块为语句级通路声明 `db.create`、`db.update`、`db.delete`；请求级的动作随配置的请求项而定，事件级的动作就是配置的事件类型名，两者不进词汇，检索方按原值显示。同名的声明要一致，合并规则与冲突的处置见 [audit.admin](design-audit-admin.md)（[ADR-audit-vocabulary](../../../adr/adr-audit-vocabulary.md)）。
+
+**旧拼写读时归并，不改写已有的行。** 早先写下的行保留当时的拼写：语句级的 `create`、`update`、`delete` 与结果 `ok`，`authn.login` 的失败结果 `failure`。词汇把它们登记为对应名字的 `Aliases`，检索方按同一个动作或结果呈现与筛选；审计表里的行一字不改，导出照原样交出。
+
+**词汇不是一道闸。** 本模块受理审计行时不比对词汇；写入方写了词汇里没有的名字，行照样落表，检索方按原值显示。
 
 ### 脱敏
 
@@ -196,7 +242,7 @@ var ErrNotAccepting = errors.New("audit: the module is not accepting records")
 
 ### 对外接口
 
-`Audit`、`Entry`、`Source` 与各哨兵是本模块与其他模块之间的接口，调用方以 `errors.Is` 判别哨兵，不比对错误文本。中间件在链上代表的那个功能标识与描述符里的交付标识同为 `(*Audit)(nil)`，别的模块据它排序，取值属于对外接口，改动它是破坏性变更。**审计表的表名与脱敏键名同属对外接口**：表名与语句级捕获的自指判据共用一个常量，改名要一起改；脱敏键名的增删改变每一条审计行的内容。
+`Audit`、`Entry`、`Source`、取值词汇的类型（`Vocabulary`、`ActionTerm`、`OutcomeTerm`、`OutcomeKind` 及其取值）、通用结果的常量 `OutcomeSuccess` 与 `OutcomeFailed`、各哨兵，以及语句级与请求级动作名的写法（`db.` 与 `http.` 加操作），是本模块与其他模块之间的接口，调用方以 `errors.Is` 判别哨兵，不比对错误文本。中间件在链上代表的那个功能标识与描述符里的交付标识同为 `(*Audit)(nil)`，别的模块据它排序，取值属于对外接口，改动它是破坏性变更。**审计表的表名与脱敏键名同属对外接口**：表名与语句级捕获的自指判据共用一个常量，改名要一起改；脱敏键名的增删改变每一条审计行的内容。
 
 **读审计表的宿主还可以依赖下面各条，它们同属对外接口**（[ADR-audit-table-contract](../../../adr/adr-audit-table-contract.md)）：
 
@@ -301,7 +347,7 @@ sequenceDiagram
 以一条经交付句柄发出的模型写语句为例。初始状态：审计表为空；上下文带责任键 `acct-7` 与租户 `t1`；一条 `UPDATE contacts SET name = ... WHERE id = 'c1'` 在一个事务里发出，事务尚未提交。
 
 1. GORM 在提交步之前调用本模块注册的回调，取到最终语句与结果。此时业务行已改，事务尚未提交，审计表仍为空。
-2. 回调比较语句的目标表与表名常量，不相等，继续；按语句的操作类型填动作 `update`、目标表 `contacts`，受影响行数 1 进明细。
+2. 回调比较语句的目标表与表名常量，不相等，继续；按语句的操作类型填动作 `db.update`、目标表 `contacts`、结果 `success`，受影响行数 1 进明细。
 3. 补全时间取受理时刻，主体取上下文里的责任键 `acct-7`，租户取 `t1`，来源通路取 `statement`。审计表仍未写入。
 4. 明细的键名不在 `password`、`secret`、`token`、`credential`、`authorization` 这一组里，值原样保留；本模块在语句自己的会话上向审计表写入一行，与业务语句同一件工作。
 5. 事务提交：`contacts` 的改动与审计行一起可见。业务语句失败或事务回滚时，两处都不留。
@@ -364,11 +410,11 @@ sequenceDiagram
 
 **语句级的开关是插件装没装，不是本模块的 `Start`。** 数据库模块在自己的构造期把它装到自己构造的句柄上，此后经这个句柄每一条被捕获的写语句都进审计表，包括其余模块在 `Init` 里发出的模型写操作。宿主为数据库实现预置的实例不经这次驱动里数据库模块的构造：不是数据库模块的 `New` 构造的，在数据库模块的 `Migrate` 被拒收；出自它的 `New` 的，插件在不在上面取决于造出它的那次 `New`（见非保证）。请求级、事件级与接口级则要等 `Start`。
 
-**动作与对象由本模块按判据填**：动作取语句的操作类型，对象取目标表；受影响行数进明细。主键在一对多的写语句里不可得，本模块不逐行记录（[ADR-audit-capture](../../../adr/adr-audit-capture.md)）。
+**动作与对象由本模块按判据填**：动作取 `db.` 加语句的操作类型，即 `db.create`、`db.update`、`db.delete`，对象取目标表；受影响行数进明细。主键在一对多的写语句里不可得，本模块不逐行记录（[ADR-audit-capture](../../../adr/adr-audit-capture.md)）。
 
 **审计行按语句计，不按业务动作计**（[ADR-audit-capture](../../../adr/adr-audit-capture.md)）：一次业务动作发出几条写语句就留几行。匹配不到行的更新与删除同样留一行，受影响行数为 0；GORM 的 `Save` 在主键非零而那一行不存在时，先发一条更新、受影响 0 行，再发一条插入，留下两行。
 
-**失败的语句不留行。** GORM 逐个执行一个处理器上的回调，不因前面的步骤失败而停下，所以被别的插件拒绝的语句（租户过滤拒绝一条上下文里没有租户的受约束语句即是一例）、被 GORM 自己拒绝的语句（缺少条件的整表更新与删除）与被引擎拒绝的语句（主键冲突）都会走到本模块的回调。它们什么也没改，没有写入可记；它们所在的那件工作正要回滚，行写进去也会跟着消失，而 PostgreSQL 在一条语句失败之后拒绝同一事务里的一切语句，行连写都写不进去。本模块因而跳过已经失败的语句：调用方拿到的是那条语句自己的错误，不带 `ErrWriteFailed`。语句级审计行的结果一列因此恒为成功值，改了多少由明细里的受影响行数给出。
+**失败的语句不留行。** GORM 逐个执行一个处理器上的回调，不因前面的步骤失败而停下，所以被别的插件拒绝的语句（租户过滤拒绝一条上下文里没有租户的受约束语句即是一例）、被 GORM 自己拒绝的语句（缺少条件的整表更新与删除）与被引擎拒绝的语句（主键冲突）都会走到本模块的回调。它们什么也没改，没有写入可记；它们所在的那件工作正要回滚，行写进去也会跟着消失，而 PostgreSQL 在一条语句失败之后拒绝同一事务里的一切语句，行连写都写不进去。本模块因而跳过已经失败的语句：调用方拿到的是那条语句自己的错误，不带 `ErrWriteFailed`。语句级审计行的结果一列因此恒为 `success`，改了多少由明细里的受影响行数给出。
 
 ### 请求级捕获
 
@@ -388,7 +434,7 @@ sequenceDiagram
 
 **匹配是与登记写法的逐字比对。** 路由匹配在这一层运行之前已经由 gin 完成，层读的是它的结果，比的是它登记时的写法。启动期不能与已登记的路由对照：登记接口不提供路由的枚举，写错的请求项永不命中，不报错（见配置）。
 
-**动作与对象由端名、方法与路由路径填**：动作取请求方法，对象取路由路径，即 `c.FullPath()` 给出的路径写法，与路由登记时的相同。端名与请求路径进明细，请求路径取 `c.Request.URL.Path`，它们不在 `Entry` 的字段里，而中间件确实知道自己落在哪个端上、这次请求的是哪条路径。路由路径说的是哪一类请求，请求路径说的是哪一个对象，例如路由路径 `/contacts/:id` 之下的请求路径 `/contacts/c1`。
+**动作与对象由端名、方法与路由路径填**：动作取 `http.` 加小写的请求方法（如 `http.get`），对象取路由路径，即 `c.FullPath()` 给出的路径写法，与路由登记时的相同。端名与请求路径进明细，请求路径取 `c.Request.URL.Path`，它们不在 `Entry` 的字段里，而中间件确实知道自己落在哪个端上、这次请求的是哪条路径。路由路径说的是哪一类请求，请求路径说的是哪一个对象，例如路由路径 `/contacts/:id` 之下的请求路径 `/contacts/c1`。
 
 **结果取内层写出的最终状态码**：层在 `c.Next()` 返回之后读 `c.Writer.Status()`；内层从未写状态时为 200。层不替换 `c.Writer`，写出者携带的可选接口不受它影响。gin 的写出者记下的是响应开始写出时的状态码：处理器先设 103 再设 200，客户端收不到那个 103，读到的是 200；响应开始写出之后再设置的状态码不改变它。处理器只设了 103 就写出响应体时，写出者记下的仍是 103，而调用方收到的最终状态是 200，103 只是先到的信息性响应；层把非 101 的 1xx 视为 200，与 `net/http` 对信息性状态码的划分一致。
 
@@ -565,3 +611,5 @@ sequenceDiagram
 | 失败信号 | 已实现 | `pkg/audit/journal/signal.go` `signal`、`report` |
 | 配置 | 已实现 | `pkg/audit/journal/config.go` `schema`、`readSettings` |
 | 模块登记 | 已实现 | `pkg/audit/journal/journal.go` `Module`、`ModuleName` |
+| 取值词汇的类型与通用结果的常量 | 已实现 | `pkg/audit/vocabulary.go` `Vocabulary`、`ActionTerm`、`OutcomeTerm`、`OutcomeKind`、`OutcomeSuccess`、`OutcomeFailed` |
+| 语句级通路的词汇声明与带命名空间的动作名 | 已实现 | `pkg/audit/journal/capture.go` `captureOne`；`pkg/audit/journal/request.go` `recordRequest`；`pkg/audit/journal/messages.go` `vocabulary` |

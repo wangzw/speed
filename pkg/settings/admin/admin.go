@@ -68,6 +68,8 @@ func Module() core.Module {
 		},
 		Resources: []any{
 			schema(),
+			vocabulary(),
+			messageCatalog,
 			adminSpec,
 			operations,
 			feature.Spec{Name: "settings.admin"},

@@ -1,0 +1,7 @@
+{
+  "audit.admin.outcome.success": "成功",
+  "audit.admin.outcome.failed": "失败",
+  "audit.admin.outcome.denied": "未获准",
+  "audit.admin.outcome.refused": "被拒绝",
+  "audit.admin.outcome.throttled": "被限流"
+}

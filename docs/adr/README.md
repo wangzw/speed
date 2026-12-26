@@ -352,6 +352,7 @@
 | [审计表的租户列、行键与唯一写入方属于对外接口](adr-audit-table-contract.md) |
 | [冒充的明细键只由审计模块写入，非冒充行上的同名键被剥掉](adr-audit-impersonation.md) |
 | [审计的检索接口由一个独立的 audit.admin 模块承载](adr-audit-admin.md) |
+| [审计的动作与结果由写入方声明取值词汇，旧拼写读时归并](adr-audit-vocabulary.md) |
 
 ## 设置
 

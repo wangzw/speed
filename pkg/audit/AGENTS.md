@@ -5,10 +5,13 @@ through four capture paths — the database plugin, the event bus, a layer on th
 entry point's middleware chain, and a seam other modules call — and all of them
 write into one table this module builds.
 
-The root package carries the interface, the entry type and the capture-path
-names. It registers no module and imports the standard library alone. The
-implementation is the `journal` subpackage, which registers the module
-`audit.journal` and delivers the capability exclusively.
+The root package carries the interface, the entry type, the capture-path names,
+the vocabulary types a writing module declares (`Vocabulary`, `ActionTerm`,
+`OutcomeTerm`, `OutcomeKind` and its values) and the spellings of the two
+general outcomes, `OutcomeSuccess` and `OutcomeFailed`. It registers no module
+and imports the standard library alone. The implementation is the `journal`
+subpackage, which registers the module `audit.journal` and delivers the
+capability exclusively.
 
 The API is the package's godoc, the root package's and `journal`'s.
 

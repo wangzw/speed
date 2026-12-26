@@ -13,9 +13,10 @@ const (
 )
 
 const (
-	pathRecords = "/audit/records"
-	pathRecord  = "/audit/records/:id"
-	pathExport  = "/audit/export"
+	pathRecords    = "/audit/records"
+	pathRecord     = "/audit/records/:id"
+	pathExport     = "/audit/export"
+	pathVocabulary = "/audit/vocabulary"
 )
 
 // RecordListInput is the request of the list route: the closed set of
@@ -175,4 +176,32 @@ var exportOperation = speedhttp.NewReplyOperation[RecordExportInput](
 	},
 )
 
-var operations = speedhttp.Operations{listOperation, getOperation, exportOperation}
+var vocabularyOperation = speedhttp.NewOperation[struct{}, AuditAdminVocabulary](
+	"audit.admin.vocabulary.get",
+	http.MethodGet,
+	pathVocabulary,
+	"Read the known audit actions and outcomes",
+	"Answers the action and outcome names the writing modules declare, merged into one set, "+
+		"each group sorted by name. Every term carries its readable name in the request's language "+
+		"(empty when neither the requested language nor the default language has a title), and every "+
+		"outcome its kind: success, failure or other. "+
+		"aliases are spellings the same action or outcome was written under earlier; a client treats "+
+		"rows carrying one as the same term. The route reads no audit row, takes no query "+
+		"parameter, and a vocabulary the module could not merge never reaches it, because the "+
+		"module does not start.",
+	nil,
+	[]speedhttp.Response{
+		{
+			Status:      http.StatusOK,
+			Description: "The merged vocabulary",
+			Body:        &speedhttp.Body{MediaType: "application/json"},
+		},
+		speedhttp.ProblemResponse(http.StatusBadRequest, "A query parameter is present; the route accepts none"),
+		unauthorized("The request carries no identity"),
+		speedhttp.ProblemResponse(http.StatusForbidden,
+			"The caller holds no audit.read in the platform domain"),
+		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
+	},
+)
+
+var operations = speedhttp.Operations{listOperation, getOperation, exportOperation, vocabularyOperation}

@@ -18,6 +18,7 @@ import (
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
 	speedhttp "github.com/vislake/speed/pkg/http"
+	"github.com/vislake/speed/pkg/i18n"
 	"github.com/vislake/speed/pkg/log"
 )
 
@@ -46,6 +47,8 @@ type managementAssembly struct {
 	gate              authz.Gate
 	logger            *slog.Logger
 	record            *any
+	extra             []core.Module
+	localizer         i18n.Localizer
 }
 
 func (a managementAssembly) drive(t *testing.T, depth core.Stage, action func(ctx context.Context, reg *core.Registry) error) error {
@@ -91,6 +94,14 @@ func (a managementAssembly) drive(t *testing.T, depth core.Stage, action func(ct
 		}
 		reg.Register(standIn("stand-in.router", router, (*speedhttp.Router)(nil)))
 		names = append(names, "stand-in.router")
+	}
+	if a.localizer != nil {
+		reg.Register(standIn("stand-in.localizer", a.localizer, (*i18n.Localizer)(nil)))
+		names = append(names, "stand-in.localizer")
+	}
+	for _, m := range a.extra {
+		reg.Register(m)
+		names = append(names, m.Name)
 	}
 	if a.gate != nil {
 		reg.Register(standIn("stand-in.gate", a.gate, (*authz.Gate)(nil)))
@@ -240,6 +251,7 @@ func TestARealRegistryMountsEveryRouteAndDeclaresThemOpen(t *testing.T) {
 		{http.MethodGet, "/api/v1/system/audit/records"}:     true,
 		{http.MethodGet, "/api/v1/system/audit/records/:id"}: true,
 		{http.MethodGet, "/api/v1/system/audit/export"}:      true,
+		{http.MethodGet, "/api/v1/system/audit/vocabulary"}:  true,
 	}
 	got := router.endpoint("public").registered()
 	if len(got) != len(want) {

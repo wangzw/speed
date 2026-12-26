@@ -149,14 +149,14 @@ func TestStatementCaptureRecordsAModelWrite(t *testing.T) {
 	if got.Source != string(audit.SourceStatement) {
 		t.Errorf("source is %q, want %q", got.Source, audit.SourceStatement)
 	}
-	if got.Action != "create" {
-		t.Errorf("action is %q, want %q", got.Action, "create")
+	if got.Action != "db.create" {
+		t.Errorf("action is %q, want %q", got.Action, "db.create")
 	}
 	if got.Object != "orders" {
 		t.Errorf("object is %q, want %q", got.Object, "orders")
 	}
-	if got.Outcome != "ok" {
-		t.Errorf("outcome is %q, want %q", got.Outcome, "ok")
+	if got.Outcome != "success" {
+		t.Errorf("outcome is %q, want %q", got.Outcome, "success")
 	}
 }
 
@@ -205,8 +205,8 @@ func TestStatementCaptureRidesTheStatementsTransaction(t *testing.T) {
 	if len(rows) != 1 {
 		t.Fatalf("want the committed write recorded, got %d row(s)", len(rows))
 	}
-	if rows[0].Outcome != "ok" {
-		t.Errorf("outcome is %q, want %q", rows[0].Outcome, "ok")
+	if rows[0].Outcome != "success" {
+		t.Errorf("outcome is %q, want %q", rows[0].Outcome, "success")
 	}
 }
 
@@ -502,7 +502,7 @@ func TestStatementCaptureRecordsUpdateAndDelete(t *testing.T) {
 		}
 		verbs = append(verbs, r.Action)
 	}
-	if want := "create,update,delete"; strings.Join(verbs, ",") != want {
+	if want := "db.create,db.update,db.delete"; strings.Join(verbs, ",") != want {
 		t.Fatalf("the verbs are %q, want %q", strings.Join(verbs, ","), want)
 	}
 }

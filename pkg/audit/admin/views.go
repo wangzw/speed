@@ -76,3 +76,40 @@ func recordViewOf(r journal.Row, tenantName string) AuditAdminRecord {
 		Detail:     detail,
 	}
 }
+
+// AuditAdminVocabulary is the vocabulary route's answer: the action and outcome
+// names the declaring modules write into audit rows, each group sorted by name.
+type AuditAdminVocabulary struct {
+	_ struct{} `description:"The known audit actions and outcomes, merged from what the writing modules declare, each group sorted by name."`
+
+	// Actions are the known action names.
+	Actions []AuditAdminActionTerm `json:"actions" required:"true" description:"The known action names, sorted by name"`
+	// Outcomes are the known outcome names.
+	Outcomes []AuditAdminOutcomeTerm `json:"outcomes" required:"true" description:"The known outcome names, sorted by name"`
+}
+
+// AuditAdminActionTerm is one known action name.
+type AuditAdminActionTerm struct {
+	_ struct{} `description:"One known audit action: its name, its readable name and the spellings it was written under earlier."`
+
+	// Name is the namespaced action name, as audit rows carry it.
+	Name string `json:"name" required:"true" description:"The action name, as audit rows carry it"`
+	// Title is the readable name in the request's language.
+	Title string `json:"title" required:"true" description:"The readable name in the request's language; empty when neither the requested language nor the default language has a title, in which case a client shows the name"`
+	// Aliases are the earlier spellings of the same action.
+	Aliases []string `json:"aliases" required:"true" description:"Spellings the same action was written under earlier; rows carrying one of them are the same action"`
+}
+
+// AuditAdminOutcomeTerm is one known outcome name.
+type AuditAdminOutcomeTerm struct {
+	_ struct{} `description:"One known audit outcome: its name, its readable name, its kind and the spellings it was written under earlier."`
+
+	// Name is the outcome name, as audit rows carry it.
+	Name string `json:"name" required:"true" description:"The outcome name, as audit rows carry it"`
+	// Title is the readable name in the request's language.
+	Title string `json:"title" required:"true" description:"The readable name in the request's language; empty when neither the requested language nor the default language has a title, in which case a client shows the name"`
+	// Kind classifies the outcome.
+	Kind string `json:"kind" required:"true" enum:"success,failure,other" description:"Whether the action was done (success), was not done (failure), or neither (other)"`
+	// Aliases are the earlier spellings of the same outcome.
+	Aliases []string `json:"aliases" required:"true" description:"Spellings the same outcome was written under earlier; rows carrying one of them are the same outcome"`
+}

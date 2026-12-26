@@ -153,7 +153,7 @@
 
 | 动作 | 对象 | 结果 | 档 |
 |---|---|---|---|
-| `authn.login` | 账户标识（失败时空） | `success`、`failure`、`throttled`、`refused` | 尽力 |
+| `authn.login` | 账户标识（失败时空） | `success`、`failed`、`throttled`、`refused` | 尽力 |
 | `authn.signup` | 账户标识（成功时；失败时为空） | `success`、`refused`、`throttled` | 尽力 |
 | `authn.logout`、`authn.session.revoke` | 会话标识（批量撤销时逐个会话各占一行） | `success` | 尽力；管理员撤销他人会话时强制 |
 | `authn.password.change`、`authn.factor.enroll`、`authn.factor.remove`、`authn.binding.link`、`authn.binding.unlink` | 账户标识 | `success`、`denied` | 尽力 |
@@ -177,6 +177,8 @@
 | `authn.authorize.code-reuse` | 首次兑换建立的会话标识 | `detected` | 尽力 |
 | `authn.workload.exchange` | 承接的服务账户标识（挂钩交回之前被拒时为空） | `success`、`issuer`、`token`、`rejected`、`account` | 尽力 |
 | `authn.sso.reject` | IdP 标识 | `signature`、`audience`、`time`、`replay`、`in-response-to`、`issuer`、`destination`、`other` | 尽力 |
+
+**`authn.login` 的失败结果早先写作 `failure`。** 新写的行一律是 `failed`，与其余动作的失败拼写和指标 `authn.login.completions` 一致；已经落表的 `failure` 行不改写，审计的取值词汇把它登记为 `failed` 的旧拼写（[audit](../audit/design-audit.md) 的取值词汇）。
 
 **邀请的写行都带 `action_id` 与 `tenant`，签发另带 `role`，接受另带 `role` 与 `invited_by`。** `authn.invitation.issue`、`authn.invitation.accept`、`authn.invitation.resend`、`authn.invitation.revoke` 与 `authn.invitation.deliver` 的对象都是邀请标识。签发带角色时明细写 `role`，邀请没有角色时不写这个键；接受写实际绑定角色，有就写，并写邀请人的账户标识。接受结算的三处系统撤销——接受遇到已停用的成员关系、接受遇到已删除的租户、接受时角色复核失败——各写一条尽力档撤销行，明细在 `action_id` 与 `tenant` 之外带 `reason_class`，取上表对应的 `invitation-*` 类别；这些行的 `actor` 是正在接受邀请的账户，即请求上下文的责任键，不是邀请人或管理员。强制档的成功行与通知失败的尽力档行在明细里带 `action_id` 与 `tenant`；动作失败时补写的行明细只带 `action_id`，以它关联同一次动作的成功行。明细都不带地址与令牌。
 

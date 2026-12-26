@@ -1,0 +1,7 @@
+{
+  "audit.admin.outcome.success": "Succeeded",
+  "audit.admin.outcome.failed": "Failed",
+  "audit.admin.outcome.denied": "Denied",
+  "audit.admin.outcome.refused": "Refused",
+  "audit.admin.outcome.throttled": "Throttled"
+}

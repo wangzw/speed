@@ -6565,6 +6565,85 @@
         "x-endpoint": "admin"
       }
     },
+    "/api/v1/system/audit/vocabulary": {
+      "get": {
+        "description": "Answers the action and outcome names the writing modules declare, merged into one set, each group sorted by name. Every term carries its readable name in the request's language (empty when neither the requested language nor the default language has a title), and every outcome its kind: success, failure or other. aliases are spellings the same action or outcome was written under earlier; a client treats rows carrying one as the same term. The route reads no audit row, takes no query parameter, and a vocabulary the module could not merge never reaches it, because the module does not start.",
+        "operationId": "audit.admin.vocabulary.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditAdminVocabulary"
+                }
+              }
+            },
+            "description": "The merged vocabulary"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A query parameter is present; the route accepts none"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request carries no identity",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The identity challenge, carrying the realm of the endpoint the route was mounted on.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The caller holds no audit.read in the platform domain"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A dependency could not answer"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Read the known audit actions and outcomes",
+        "tags": [
+          "audit.admin"
+        ],
+        "x-endpoint": "admin"
+      }
+    },
     "/api/v1/system/auth/accounts": {
       "get": {
         "description": "Returns one page of accounts in ascending identifier order, which for the UUIDv7 identifiers the module generates is close to creation order. Deleted accounts (tombstones) are left out unless the status filter asks for them. Every accepted filter given an empty value means no filter, and the query parameter set is closed: a parameter not declared here is refused with 400 rather than ignored. Requires the account.read action on the platform scope.",
@@ -17928,6 +18007,68 @@
   },
   "components": {
     "schemas": {
+      "AuditAdminActionTerm": {
+        "description": "One known audit action: its name, its readable name and the spellings it was written under earlier.",
+        "properties": {
+          "aliases": {
+            "description": "Spellings the same action was written under earlier; rows carrying one of them are the same action",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "The action name, as audit rows carry it",
+            "type": "string"
+          },
+          "title": {
+            "description": "The readable name in the request's language; empty when neither the requested language nor the default language has a title, in which case a client shows the name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "aliases"
+        ],
+        "type": "object"
+      },
+      "AuditAdminOutcomeTerm": {
+        "description": "One known audit outcome: its name, its readable name, its kind and the spellings it was written under earlier.",
+        "properties": {
+          "aliases": {
+            "description": "Spellings the same outcome was written under earlier; rows carrying one of them are the same outcome",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "description": "Whether the action was done (success), was not done (failure), or neither (other)",
+            "enum": [
+              "success",
+              "failure",
+              "other"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "description": "The outcome name, as audit rows carry it",
+            "type": "string"
+          },
+          "title": {
+            "description": "The readable name in the request's language; empty when neither the requested language nor the default language has a title, in which case a client shows the name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "kind",
+          "aliases"
+        ],
+        "type": "object"
+      },
       "AuditAdminRecord": {
         "description": "One audit row as the query routes render it: the recorded fact, the identity and capture path behind it, and what it acted on.",
         "properties": {
@@ -18013,6 +18154,30 @@
         "required": [
           "entries",
           "next"
+        ],
+        "type": "object"
+      },
+      "AuditAdminVocabulary": {
+        "description": "The known audit actions and outcomes, merged from what the writing modules declare, each group sorted by name.",
+        "properties": {
+          "actions": {
+            "description": "The known action names, sorted by name",
+            "items": {
+              "$ref": "#/components/schemas/AuditAdminActionTerm"
+            },
+            "type": "array"
+          },
+          "outcomes": {
+            "description": "The known outcome names, sorted by name",
+            "items": {
+              "$ref": "#/components/schemas/AuditAdminOutcomeTerm"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "actions",
+          "outcomes"
         ],
         "type": "object"
       },

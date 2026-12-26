@@ -874,8 +874,8 @@ func TestACallbackAnsweringRefusedOrUnavailableLeavesATombstone(t *testing.T) {
 				}
 				return
 			}
-			if len(rows) != 1 || rows[0].Outcome != "failure" {
-				t.Errorf("a refused callback wrote %+v, want one row with outcome failure", rows)
+			if len(rows) != 1 || rows[0].Outcome != "failed" {
+				t.Errorf("a refused callback wrote %+v, want one row with outcome failed", rows)
 			}
 		})
 	}

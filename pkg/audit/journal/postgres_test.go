@@ -70,8 +70,8 @@ func TestPostgresMigrationTakesTheStatementAndTheSeam(t *testing.T) {
 		t.Fatalf("want a statement row and a seam row, got %d", len(rows))
 	}
 	statement, seam := rows[0], rows[1]
-	if statement.Source != string(audit.SourceStatement) || statement.Action != "create" ||
-		statement.Object != "orders" || statement.Outcome != "ok" ||
+	if statement.Source != string(audit.SourceStatement) || statement.Action != "db.create" ||
+		statement.Object != "orders" || statement.Outcome != "success" ||
 		statement.Detail != `{"rows_affected":"1"}` {
 		t.Errorf("unexpected statement row: %+v", statement)
 	}

@@ -12,9 +12,18 @@ const (
 )
 
 const (
-	outcomeSuccess = "success"
-	outcomeFailed  = "failed"
+	outcomeSuccess = audit.OutcomeSuccess
+	outcomeFailed  = audit.OutcomeFailed
 )
+
+// vocabulary declares the actions this module writes. settings.admin and
+// settings.tenantadmin declare the same terms; the messages live in settings.admin.
+func vocabulary() audit.Vocabulary {
+	return audit.Vocabulary{Actions: []audit.ActionTerm{
+		{Name: actionSet, TitleKey: actionSet + ".title"},
+		{Name: actionDelete, TitleKey: actionDelete + ".title"},
+	}}
+}
 
 // The detail keys this module writes, a closed set; no value ever enters one.
 const (

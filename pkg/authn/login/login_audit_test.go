@@ -43,7 +43,7 @@ func expectEmptyActor(t *testing.T, row loginRow) {
 	}
 }
 
-// TestARefusedLoginWritesOneFailureRow holds that a refused credential writes one authn.login row with outcome failure.
+// TestARefusedLoginWritesOneFailureRow holds that a refused credential writes one authn.login row with outcome failed.
 func TestARefusedLoginWritesOneFailureRow(t *testing.T) {
 	m := &fakeMethod{name: "password"}
 	m.begin = func(authn.Start) (authn.Step, error) {
@@ -59,8 +59,8 @@ func TestARefusedLoginWritesOneFailureRow(t *testing.T) {
 	}
 
 	row := oneLoginRow(t, sink)
-	if row.entry.Outcome != "failure" {
-		t.Errorf("outcome = %q, want failure", row.entry.Outcome)
+	if row.entry.Outcome != "failed" {
+		t.Errorf("outcome = %q, want failed", row.entry.Outcome)
 	}
 	if row.entry.Object != "" {
 		t.Errorf("object = %q, want empty before an account is known", row.entry.Object)
@@ -170,8 +170,8 @@ func TestASecondFactorRefusalWritesOneRowForTheAccount(t *testing.T) {
 	}
 
 	row := oneLoginRow(t, sink)
-	if row.entry.Outcome != "failure" {
-		t.Errorf("outcome = %q, want failure", row.entry.Outcome)
+	if row.entry.Outcome != "failed" {
+		t.Errorf("outcome = %q, want failed", row.entry.Outcome)
 	}
 	if row.entry.Object != "account:acct1" {
 		t.Errorf("object = %q, want the account the first factor proved", row.entry.Object)

@@ -64,7 +64,7 @@ func Module() core.Module {
 			{Token: (*audit.Audit)(nil), Exclusive: true},
 			{Token: (*Reader)(nil), Exclusive: true},
 		},
-		Resources: []any{schema(), db.Migrations{FS: migrationsFS}, db.Plugin{Plugin: newCapture()}},
+		Resources: []any{schema(), db.Migrations{FS: migrationsFS}, db.Plugin{Plugin: newCapture()}, vocabulary(), messageCatalog},
 
 		Prepare: func(_ context.Context, reg *core.Registry) (core.Enablement, error) {
 			reader, err := readerOf(reg)

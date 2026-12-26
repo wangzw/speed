@@ -248,9 +248,9 @@ func TestARequestIsRecordedWhenItsMethodAndRoutePathEqualARequestItem(t *testing
 			return nil
 		}
 		first := rows[0]
-		if first.Source != string(audit.SourceRequest) || first.Action != "GET" ||
+		if first.Source != string(audit.SourceRequest) || first.Action != "http.get" ||
 			first.Object != "/contacts/:id" || first.Outcome != "200" {
-			t.Errorf("the first row is %+v, want a request row for GET with the object %q and the outcome 200",
+			t.Errorf("the first row is %+v, want a request row for http.get with the object %q and the outcome 200",
 				first, "/contacts/:id")
 		}
 		if detail := decodedDetail(t, first); detail["endpoint"] != requestEndpoint || detail["path"] != "/contacts/c1" {
@@ -282,7 +282,7 @@ func TestARequestItemOffByACharacterNeverMatchesAndFailsNothing(t *testing.T) {
 		s.expect(ctx, "GET", "/ping", nethttp.StatusOK)
 
 		rows := s.awaitRows(1)
-		if got := describe(rows); len(got) != 1 || got[0] != "GET /ping 200" {
+		if got := describe(rows); len(got) != 1 || got[0] != "http.get /ping 200" {
 			t.Errorf("the rows are %v, want the control request's alone", got)
 		}
 		return nil
@@ -318,7 +318,7 @@ func TestARequestWithNoMatchedRouteLeavesNoRow(t *testing.T) {
 		s.expect(ctx, "GET", "/contacts", nethttp.StatusOK)
 
 		rows := s.awaitRows(1)
-		if got := describe(rows); len(got) != 1 || got[0] != "GET /contacts 200" {
+		if got := describe(rows); len(got) != 1 || got[0] != "http.get /contacts 200" {
 			t.Errorf("the rows are %v, want the control request's alone", got)
 		}
 		return nil
@@ -385,13 +385,13 @@ func TestTheOutcomeIsTheStatusTheChainEndedWith(t *testing.T) {
 		}
 
 		want := []string{
-			"GET /created 201",
-			"GET /silent 200",
-			"GET /refused 429",
-			"GET /informational 201",
-			"GET /hinted 200",
-			"GET /late 200",
-			"GET /switching 101",
+			"http.get /created 201",
+			"http.get /silent 200",
+			"http.get /refused 429",
+			"http.get /informational 201",
+			"http.get /hinted 200",
+			"http.get /late 200",
+			"http.get /switching 101",
 		}
 		rows := s.awaitRows(len(want))
 		got := describe(rows)
@@ -447,7 +447,7 @@ func TestTheRowIsWrittenOnlyOnceTheHandlerHasReturned(t *testing.T) {
 			t.Errorf("the rest of the stream is %q (%v), want %q", rest, err, "second\n")
 		}
 		rows := s.awaitRows(1)
-		if got := describe(rows); len(got) != 1 || got[0] != "GET /stream 200" {
+		if got := describe(rows); len(got) != 1 || got[0] != "http.get /stream 200" {
 			t.Errorf("the rows are %v, want the one request recorded after it was served", got)
 		}
 		return nil
@@ -487,7 +487,7 @@ func TestARequestWhoseClientHasGoneIsStillRecorded(t *testing.T) {
 		}
 
 		rows := s.awaitRows(1)
-		if got := describe(rows); len(got) != 1 || got[0] != "DELETE /things/:id 204" {
+		if got := describe(rows); len(got) != 1 || got[0] != "http.delete /things/:id 204" {
 			t.Errorf("the rows are %v, want the request recorded after its client went away", got)
 		}
 		return nil
@@ -509,7 +509,7 @@ func TestARequestTheConfigurationDoesNotNameIsPassedThroughUnrecorded(t *testing
 		s.expect(ctx, "GET", "/named", nethttp.StatusOK)
 
 		rows := s.awaitRows(1)
-		if got := describe(rows); len(got) != 1 || got[0] != "GET /named 200" {
+		if got := describe(rows); len(got) != 1 || got[0] != "http.get /named 200" {
 			t.Errorf("the rows are %v, want the named request's alone", got)
 		}
 		return nil
@@ -537,7 +537,7 @@ func TestAPanicIsRecordedAndReachesTheEntryPointFallback(t *testing.T) {
 		}
 
 		rows := s.awaitRows(1)
-		if got := describe(rows); len(got) != 1 || got[0] != "GET /boom panic" {
+		if got := describe(rows); len(got) != 1 || got[0] != "http.get /boom panic" {
 			t.Errorf("the rows are %v, want the panicking request recorded with the outcome %q", got, "panic")
 		}
 		return nil
@@ -555,7 +555,7 @@ func TestAnAbandonedConnectionIsRecordedAsAPanic(t *testing.T) {
 		}
 
 		rows := s.awaitRows(1)
-		if got := describe(rows); len(got) != 1 || got[0] != "GET /abandon panic" {
+		if got := describe(rows); len(got) != 1 || got[0] != "http.get /abandon panic" {
 			t.Errorf("the rows are %v, want the abandoned request recorded with the outcome %q", got, "panic")
 		}
 		return nil
@@ -616,7 +616,7 @@ func TestAGoexitIsRecordedAsAPanicAndTheConnectionIsClosed(t *testing.T) {
 		}
 
 		rows := s.awaitRows(1)
-		if got := describe(rows); len(got) != 1 || got[0] != "GET /exit panic" {
+		if got := describe(rows); len(got) != 1 || got[0] != "http.get /exit panic" {
 			t.Errorf("the rows are %v, want the request recorded with the outcome %q", got, "panic")
 		}
 		return nil
@@ -659,7 +659,7 @@ func TestAHijackedRequestRecordsTheStatusTheWriterHolds(t *testing.T) {
 				}
 
 				rows := s.awaitRows(1)
-				want := "GET /takeover " + tc.want
+				want := "http.get /takeover " + tc.want
 				if got := describe(rows); len(got) != 1 || got[0] != want {
 					t.Errorf("the rows are %v, want %q", got, want)
 				}

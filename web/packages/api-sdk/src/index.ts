@@ -1178,6 +1178,54 @@ export interface AuditAdminRecordPage {
 }
 
 /**
+ * One known audit action: its name, its readable name and the spellings it was written under earlier.
+ */
+export interface AuditAdminActionTerm {
+  /** Spellings the same action was written under earlier; rows carrying one of them are the same action */
+  aliases: string[];
+  /** The action name, as audit rows carry it */
+  name: string;
+  /** The readable name in the request's language; empty when neither the requested language nor the default language has a title, in which case a client shows the name */
+  title: string;
+}
+
+/**
+ * Whether the action was done (success), was not done (failure), or neither (other)
+ */
+export type AuditAdminOutcomeTermKind = typeof AuditAdminOutcomeTermKind[keyof typeof AuditAdminOutcomeTermKind];
+
+
+export const AuditAdminOutcomeTermKind = {
+  success: 'success',
+  failure: 'failure',
+  other: 'other',
+} as const;
+
+/**
+ * One known audit outcome: its name, its readable name, its kind and the spellings it was written under earlier.
+ */
+export interface AuditAdminOutcomeTerm {
+  /** Spellings the same outcome was written under earlier; rows carrying one of them are the same outcome */
+  aliases: string[];
+  /** Whether the action was done (success), was not done (failure), or neither (other) */
+  kind: AuditAdminOutcomeTermKind;
+  /** The outcome name, as audit rows carry it */
+  name: string;
+  /** The readable name in the request's language; empty when neither the requested language nor the default language has a title, in which case a client shows the name */
+  title: string;
+}
+
+/**
+ * The known audit actions and outcomes, merged from what the writing modules declare, each group sorted by name.
+ */
+export interface AuditAdminVocabulary {
+  /** The known action names, sorted by name */
+  actions: AuditAdminActionTerm[];
+  /** The known outcome names, sorted by name */
+  outcomes: AuditAdminOutcomeTerm[];
+}
+
+/**
  * The identifier kind: username, email or phone.
  */
 export type AuthnAdminIdentifierKind = typeof AuthnAdminIdentifierKind[keyof typeof AuthnAdminIdentifierKind];
@@ -8295,6 +8343,76 @@ export function useAuditAdminRecordsGet<TData = Awaited<ReturnType<typeof auditA
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
 
   const queryOptions = getAuditAdminRecordsGetQueryOptions(id,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+/**
+ * Answers the action and outcome names the writing modules declare, merged into one set, each group sorted by name. Every term carries its readable name in the request's language (empty when neither the requested language nor the default language has a title), and every outcome its kind: success, failure or other. aliases are spellings the same action or outcome was written under earlier; a client treats rows carrying one as the same term. The route reads no audit row, takes no query parameter, and a vocabulary the module could not merge never reaches it, because the module does not start.
+ * @summary Read the known audit actions and outcomes
+ */
+export const auditAdminVocabularyGet = (
+
+ signal?: AbortSignal
+) => {
+
+
+      return speedRequest<AuditAdminVocabulary>(
+      {url: `/api/v1/system/audit/vocabulary`, method: 'GET', signal
+    },
+      );
+    }
+
+
+
+
+export const getAuditAdminVocabularyGetQueryKey = () => {
+    return [
+    `/api/v1/system/audit/vocabulary`
+    ] as const;
+    }
+
+
+export const getAuditAdminVocabularyGetQueryOptions = <TData = Awaited<ReturnType<typeof auditAdminVocabularyGet>>, TError = Problem>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof auditAdminVocabularyGet>>, TError, TData>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAuditAdminVocabularyGetQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof auditAdminVocabularyGet>>> = ({ signal }) => auditAdminVocabularyGet(signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof auditAdminVocabularyGet>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type AuditAdminVocabularyGetQueryResult = NonNullable<Awaited<ReturnType<typeof auditAdminVocabularyGet>>>
+export type AuditAdminVocabularyGetQueryError = Problem
+
+
+/**
+ * @summary Read the known audit actions and outcomes
+ */
+
+export function useAuditAdminVocabularyGet<TData = Awaited<ReturnType<typeof auditAdminVocabularyGet>>, TError = Problem>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof auditAdminVocabularyGet>>, TError, TData>, }
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getAuditAdminVocabularyGetQueryOptions(options)
 
   const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
 

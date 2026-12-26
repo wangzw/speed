@@ -70,7 +70,6 @@ func cutUTF8(s string, n int) string {
 const actionLogin = "authn.login"
 
 const (
-	auditOutcomeFailure   = "failure"
 	auditOutcomeThrottled = "throttled"
 	auditOutcomeRefused   = "refused"
 )
@@ -78,7 +77,7 @@ const (
 func loginAuditOutcome(outcome string) (string, bool) {
 	switch outcome {
 	case outcomeFailed:
-		return auditOutcomeFailure, true
+		return audit.OutcomeFailed, true
 	case outcomeThrottled:
 		return auditOutcomeThrottled, true
 	case outcomeRefused:

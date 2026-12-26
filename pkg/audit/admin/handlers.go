@@ -75,6 +75,13 @@ func (p *product) handleRecordList(ctx context.Context, in RecordListInput) (Aud
 	return AuditAdminRecordPage{Entries: entries, Next: next}, nil
 }
 
+// handleVocabulary answers GET /api/v1/system/audit/vocabulary with the
+// vocabulary merged in Init, titles rendered in the request's language. It reads
+// no table and writes no diagnostic line.
+func (p *product) handleVocabulary(ctx context.Context, _ struct{}) (AuditAdminVocabulary, error) {
+	return p.vocabularyView(ctx), nil
+}
+
 func (p *product) handleRecordGet(ctx context.Context, in RecordGetInput, _ *speedhttp.Meta) (speedhttp.Reply, error) {
 	caller, ok := authn.FromContext(ctx)
 	if !ok {

@@ -166,7 +166,7 @@ func TestAWriteOnAnOpenedConnectionIsRecordedInTheDeliveredTable(t *testing.T) {
 			return errCaseFailed
 		}
 		rows := statementRows(t, database.DB())
-		if len(rows) != 1 || rows[0].Action != "create" || rows[0].Object != "orders" {
+		if len(rows) != 1 || rows[0].Action != "db.create" || rows[0].Object != "orders" {
 			t.Errorf("the delivered table holds the statement rows %+v, want the one write on the "+
 				"second connection", rows)
 		}

@@ -38,15 +38,15 @@ func (c *capture) Initialize(handle *gorm.DB) error {
 	registered := []func(*gorm.DB) error{
 		func(h *gorm.DB) error {
 			return h.Callback().Create().Before(commitStep).
-				Register(captureCallbackName, captureOne("create"))
+				Register(captureCallbackName, captureOne(actionCreate))
 		},
 		func(h *gorm.DB) error {
 			return h.Callback().Update().Before(commitStep).
-				Register(captureCallbackName, captureOne("update"))
+				Register(captureCallbackName, captureOne(actionUpdate))
 		},
 		func(h *gorm.DB) error {
 			return h.Callback().Delete().Before(commitStep).
-				Register(captureCallbackName, captureOne("delete"))
+				Register(captureCallbackName, captureOne(actionDelete))
 		},
 	}
 	for _, register := range registered {
@@ -234,4 +234,12 @@ func targetTable(st *gorm.Statement) string {
 	return ""
 }
 
-const statementOutcome = "ok"
+// The actions of statement rows: db. and the statement's operation type.
+const (
+	actionCreate = "db.create"
+	actionUpdate = "db.update"
+	actionDelete = "db.delete"
+)
+
+// statementOutcome is the outcome of every statement row.
+const statementOutcome = audit.OutcomeSuccess
