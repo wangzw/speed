@@ -25,7 +25,7 @@ import { copy, copyPattern } from '../helpers/i18n'
 import { chooseSelectOption } from '../helpers/select-option'
 import { expectSessionEnded } from '../helpers/session-ended'
 import { switchToTenant } from '../helpers/switch-tenant'
-import { totpCode } from '../helpers/totp'
+import { nextTotpCode, newTotpWindowTracker, totpCode } from '../helpers/totp'
 
 // The admin tables render their low-priority columns only at desktop widths; keep the viewport wide enough for the status column and row controls this spec reads.
 test.use({ seedImpersonation: true, viewport: { width: 1920, height: 1080 } })
@@ -846,4 +846,285 @@ test('account-offboarding: the pager directions stay reachable at the list bound
       ).toHaveLength(readsBefore)
     })
   }
+})
+
+function homeHeading(page: Page): Locator {
+  return page.getByRole('heading', {
+    level: 1,
+    name: copy('demo', 'home.heading'),
+    exact: true,
+  })
+}
+
+function mfaSection(page: Page): Locator {
+  return page.getByRole('region', {
+    name: copy('demo', 'account.rows.label.mfa'),
+    exact: true,
+  })
+}
+
+function mfaTotpGroup(page: Page): Locator {
+  return mfaSection(page).getByRole('region', {
+    name: copy('accountUi', 'mfa.factor.kind.totp'),
+    exact: true,
+  })
+}
+
+async function completeTotpSignIn(
+  page: Page,
+  tracker: ReturnType<typeof newTotpWindowTracker>,
+  secret: string,
+): Promise<void> {
+  const panel = page.getByRole('tabpanel', {
+    name: copy('authUi', 'passwordSignIn.title'),
+    exact: true,
+  })
+  const choice = panel.getByRole('button', {
+    name: copy('authUi', 'signInFlow.factorKind.totp'),
+    exact: true,
+  })
+  await expect(choice).toBeVisible()
+  await choice.click()
+  const codeField = panel.getByRole('textbox', {
+    name: copy('authUi', 'smsSignIn.codeLabel'),
+    exact: true,
+  })
+  await expect(codeField).toBeVisible()
+  await codeField.fill(await nextTotpCode(tracker, secret))
+  await panel
+    .getByRole('button', {
+      name: copy('authUi', 'signInFlow.submit'),
+      exact: true,
+    })
+    .click()
+  await expect(homeHeading(page)).toBeVisible()
+}
+
+test.describe('the multi-factor window has elapsed before the restore', () => {
+  test.use({ recentWindow: '1m' })
+  test.describe.configure({ timeout: scaledTimeout(300_000) })
+
+  test('account-offboarding: the restore after the multi-factor window completes the step-up in place and saves once', async ({
+    demo,
+  }) => {
+    const { page, server, accounts } = demo
+    const tracker = newTotpWindowTracker()
+    const statusWrites: string[] = []
+    page.on('request', (request) => {
+      if (request.method() !== 'POST') return
+      const path = new URL(request.url()).pathname
+      if (
+        path.startsWith('/api/v1/system/auth/accounts/') &&
+        path.endsWith('/status')
+      ) {
+        statusWrites.push(path)
+      }
+    })
+
+    await test.step('precondition: the operator signs in with password and the authenticator, removes the seeded SMS factor, and proves the email', async () => {
+      await accounts.signIn({
+        identifier: OPERATOR.username,
+        password: OPERATOR.password,
+      })
+      await completeTotpSignIn(page, tracker, TOTP_SEED)
+
+      await openAccountSection(page, 'security')
+      await expandAccountRows(page)
+      const smsGroup = mfaSection(page).getByRole('region', {
+        name: copy('accountUi', 'mfa.factor.kind.sms'),
+        exact: true,
+      })
+      await smsGroup
+        .getByRole('button', {
+          name: copy('accountUi', 'mfa.remove'),
+          exact: true,
+        })
+        .click()
+      const confirm = page.getByRole('dialog', {
+        name: copy('accountUi', 'mfa.removeConfirm.title'),
+        exact: true,
+      })
+      await expect(confirm).toBeVisible()
+      await confirm
+        .getByRole('button', {
+          name: copy('accountUi', 'mfa.removeConfirm.confirmLabel'),
+          exact: true,
+        })
+        .click()
+      await expect(confirm).toHaveCount(0)
+      await expect(smsGroup.getByRole('listitem')).toHaveCount(0)
+      await expect(mfaTotpGroup(page).getByRole('listitem')).toHaveCount(1)
+
+      await proveOperatorEmail(page, server)
+    })
+
+    await test.step('step 1: the operator disables the member while the session is fresh', async () => {
+      await openConsole(page)
+      await adminNav(page)
+        .getByRole('link', {
+          name: copy('adminUi', 'accounts.title'),
+          exact: true,
+        })
+        .click()
+      await expect(
+        page.getByRole('heading', {
+          level: 1,
+          name: copy('adminUi', 'accounts.title'),
+          exact: true,
+        }),
+      ).toBeVisible()
+      const row = memberRow(page)
+      await expect(row).toHaveCount(1)
+      await manageButton(row).click()
+      const detail = page.getByRole('dialog', { name: detailTitle() })
+      await expect(detail).toBeVisible()
+      await expect(
+        statusLine(detail, copy('adminUi', 'accounts.status.active')),
+      ).toBeVisible()
+      await chooseSelectOption(
+        detail.getByRole('combobox', {
+          name: copy('adminUi', 'accounts.status.label'),
+          exact: true,
+        }),
+        page.getByRole('option', {
+          name: copy('adminUi', 'accounts.status.disabled'),
+          exact: true,
+        }),
+      )
+      await detail
+        .getByRole('button', {
+          name: copy('adminUi', 'accounts.status.submit'),
+          exact: true,
+        })
+        .click()
+      await expect(
+        detail.getByText(statusSavedNotice(), { exact: true }),
+      ).toBeVisible()
+      await detail
+        .getByRole('button', {
+          name: copy('uiKit', 'sidePanel.closeLabel'),
+          exact: true,
+        })
+        .click()
+      await expect(detail).toHaveCount(0)
+      await searchButton(page).click()
+      await expect(
+        memberRow(page).getByText(copy('adminUi', 'accounts.status.disabled'), {
+          exact: true,
+        }),
+      ).toBeVisible()
+    })
+
+    await test.step('step 2: past the window, the restore completes the step-up at the password and then the authenticator', async () => {
+      await expect(async () => {
+        const sessionResponse = page.waitForResponse(
+          (response) =>
+            response.request().method() === 'GET' &&
+            new URL(response.url()).pathname === '/api/v1/auth/session',
+        )
+        await page.reload()
+        const response = await sessionResponse
+        const body = (await response.json()) as {
+          readonly auth_time?: string
+        }
+        const authTime =
+          body.auth_time === undefined ? Number.NaN : Date.parse(body.auth_time)
+        expect(Date.now() - authTime).toBeGreaterThan(61_000)
+      }).toPass({ timeout: scaledTimeout(120_000), intervals: [2_000] })
+      const row = memberRow(page)
+      await expect(row).toHaveCount(1)
+      await manageButton(row).click()
+      const detail = page.getByRole('dialog', { name: detailTitle() })
+      await expect(detail).toBeVisible()
+      await expect(
+        statusLine(detail, copy('adminUi', 'accounts.status.disabled')),
+      ).toBeVisible()
+      await chooseSelectOption(
+        detail.getByRole('combobox', {
+          name: copy('adminUi', 'accounts.status.label'),
+          exact: true,
+        }),
+        page.getByRole('option', {
+          name: copy('adminUi', 'accounts.status.active'),
+          exact: true,
+        }),
+      )
+      await detail
+        .getByRole('button', {
+          name: copy('adminUi', 'accounts.status.submit'),
+          exact: true,
+        })
+        .click()
+
+      const dialog = page.getByRole('dialog', {
+        name: copy('adminUi', 'stepUp.title'),
+        exact: true,
+      })
+      await expect(dialog).toBeVisible()
+      const writesAtDialog = statusWrites.length
+      const passwordField = dialog.getByRole('textbox', {
+        name: 'password',
+        exact: true,
+      })
+      await expect(passwordField).toBeVisible()
+      await expect(
+        dialog.getByRole('button', {
+          name: copy('adminUi', 'stepUp.relogin'),
+          exact: true,
+        }),
+      ).toHaveCount(0)
+      await dialog
+        .getByRole('textbox', { name: 'identifier', exact: true })
+        .fill(OPERATOR.username)
+      await passwordField.fill(OPERATOR.password)
+      await dialog
+        .getByRole('button', {
+          name: copy('adminUi', 'stepUp.submit'),
+          exact: true,
+        })
+        .click()
+
+      await dialog
+        .getByRole('button', {
+          name: copy('adminUi', 'stepUp.factorKind.totp'),
+          exact: true,
+        })
+        .click()
+      const codeField = dialog.getByRole('textbox', {
+        name: 'code',
+        exact: true,
+      })
+      await expect(codeField).toBeVisible()
+      await codeField.fill(await nextTotpCode(tracker, TOTP_SEED))
+      await dialog
+        .getByRole('button', {
+          name: copy('adminUi', 'stepUp.submit'),
+          exact: true,
+        })
+        .click()
+
+      await expect(dialog).toHaveCount(0)
+      await expect(
+        detail.getByText(statusSavedNotice(), { exact: true }),
+      ).toBeVisible()
+      await expect(
+        statusLine(detail, copy('adminUi', 'accounts.status.active')),
+      ).toBeVisible()
+      expect(statusWrites).toHaveLength(writesAtDialog + 1)
+      await detail
+        .getByRole('button', {
+          name: copy('uiKit', 'sidePanel.closeLabel'),
+          exact: true,
+        })
+        .click()
+      await expect(detail).toHaveCount(0)
+
+      await searchButton(page).click()
+      await expect(
+        memberRow(page).getByText(copy('adminUi', 'accounts.status.active'), {
+          exact: true,
+        }),
+      ).toBeVisible()
+    })
+  })
 })
