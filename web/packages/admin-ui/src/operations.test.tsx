@@ -19,6 +19,8 @@ import {
 } from './operations.js'
 import type {
   AdminAuditVocabulary,
+  AdminImpersonation,
+  AdminImpersonationPage,
   AdminInvitation,
   AdminInvitationPage,
   AdminMember,
@@ -1428,6 +1430,113 @@ describe('the platform member and invitation reads keep a page within one tenant
     await act(async () => {
       globexMembers.resolve({ members: [], next_cursor: '' })
       globexInvitations.resolve({ invitations: [], next_cursor: '' })
+    })
+  })
+})
+
+describe('the impersonation record read returns one page and keeps it within one tenant', () => {
+  function impersonationRow(
+    overrides: Partial<AdminImpersonation> = {},
+  ): AdminImpersonation {
+    return {
+      id: 'imp-1',
+      actor: 'staff-1',
+      target: 'acc-1',
+      tenant: 'acme',
+      session_id: 'sess-1',
+      started_at: '2026-10-15T12:00:00Z',
+      ends_at: '2026-10-15T13:00:00Z',
+      ended_at: null,
+      ...overrides,
+    }
+  }
+
+  it('sends the page size and cursor and returns the page envelope', async () => {
+    const calls = bindAdminRequest((call) => {
+      if (call.path === '/api/v1/system/tenants/acme/impersonations') {
+        return {
+          impersonations: [impersonationRow()],
+          next_cursor: 'c2',
+        }
+      }
+      throw new Error(`unexpected request: ${call.method} ${call.path}`)
+    })
+    const { result } = renderHook(
+      () =>
+        adminOperations.useImpersonations({
+          tenant: 'acme',
+          limit: 25,
+          after: 'c1',
+        }),
+      { wrapper: pagerWrapper(freshQueryClient()) },
+    )
+    await waitFor(() => expect(result.current.data).toBeDefined())
+    expect(calls).toContainEqual({
+      method: 'GET',
+      path: '/api/v1/system/tenants/acme/impersonations',
+      query: { limit: 25, after: 'c1' },
+    })
+    expect(result.current.data?.impersonations).toEqual([impersonationRow()])
+    expect(result.current.data?.next_cursor).toBe('c2')
+  })
+
+  it('keeps the previous page while the next page of the same tenant reads, and drops it when the tenant changes', async () => {
+    const nextPage = deferred<AdminImpersonationPage>()
+    const switchedTenant = deferred<AdminImpersonationPage>()
+    const calls = bindAdminRequest((call) => {
+      if (call.path === '/api/v1/system/tenants/acme/impersonations') {
+        return call.query?.after === undefined
+          ? { impersonations: [impersonationRow()], next_cursor: 'c1' }
+          : nextPage.promise
+      }
+      if (call.path === '/api/v1/system/tenants/globex/impersonations') {
+        return switchedTenant.promise
+      }
+      throw new Error(`unexpected request: ${call.method} ${call.path}`)
+    })
+    const { result, rerender } = renderHook(
+      ({
+        tenant,
+        after,
+      }: {
+        readonly tenant: string
+        readonly after: string | undefined
+      }) =>
+        adminOperations.useImpersonations(
+          after === undefined
+            ? { tenant, limit: 25 }
+            : { tenant, limit: 25, after },
+        ),
+      {
+        initialProps: { tenant: 'acme', after: undefined as string | undefined },
+        wrapper: pagerWrapper(freshQueryClient()),
+      },
+    )
+    await waitFor(() => expect(result.current.data).toBeDefined())
+    const previousPage = result.current.data
+
+    rerender({ tenant: 'acme', after: 'c1' })
+    await waitFor(() => {
+      expect(calls.some((call) => call.query?.after === 'c1')).toBe(true)
+    })
+    expect(result.current.data).toEqual(previousPage)
+    expect(result.current.isPlaceholderData).toBe(true)
+
+    rerender({ tenant: 'globex', after: undefined })
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (call) =>
+            call.path === '/api/v1/system/tenants/globex/impersonations',
+        ),
+      ).toBe(true)
+    })
+    expect(result.current.data).toBeUndefined()
+    expect(result.current.isPlaceholderData).toBe(false)
+
+    await act(async () => {
+      nextPage.resolve({ impersonations: [], next_cursor: '' })
+      switchedTenant.resolve({ impersonations: [], next_cursor: '' })
     })
   })
 })

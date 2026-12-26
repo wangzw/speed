@@ -10,7 +10,12 @@ import { TEST_TIME_ZONE } from '@speed/test-utils/render'
 import { ImpersonationsPage } from './ImpersonationsPage.js'
 import { AdminImpersonationChangeProvider } from './internal/impersonation-change.js'
 import { AdminImpersonationStartingProvider } from './internal/impersonation-starting.js'
-import type { AdminAccount, AdminImpersonation } from './operations.js'
+import type {
+  AdminAccount,
+  AdminImpersonation,
+  AdminImpersonationListParams,
+  AdminImpersonationPage,
+} from './operations.js'
 import { renderWithProviders, createAdminUiI18n } from '../test-utils/render.js'
 import { ADMIN_UI_NAMESPACE } from './resources.js'
 import { hasCoarsePointerTouchTarget } from '@speed/test-utils/emitted-css'
@@ -42,6 +47,11 @@ import {
   settleIdentity,
   withCallerSession,
 } from '../test-utils/impersonations-page.js'
+import {
+  NEXT_PAGE_LABEL,
+  PREVIOUS_PAGE_LABEL,
+  UNKNOWN_TOTAL_LABEL,
+} from '../test-utils/accounts-page.js'
 import { expectNoAxeViolations } from '../test-utils/axe.js'
 import { createStepUpSession } from '../test-utils/session.js'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
@@ -284,7 +294,10 @@ describe('ImpersonationsPage', () => {
         await screen.findByText(zhCN.impersonations.empty.title),
       ).toBeInTheDocument()
       expect(screen.getByLabelText(zhCN.common.tenant)).toHaveTextContent('Acme')
-      expect(listImpersonations).toHaveBeenCalledWith({ tenant: 'acme' })
+      expect(listImpersonations).toHaveBeenCalledWith({
+        tenant: 'acme',
+        limit: 25,
+      })
       expect(onTenantChange).not.toHaveBeenCalled()
     } finally {
       window.history.replaceState({}, '', '/')
@@ -622,6 +635,268 @@ describe('ImpersonationsPage', () => {
     expect(
       within(actionsCell as HTMLElement).queryByRole('button'),
     ).toBeNull()
+  })
+
+  it('pages forward and back by cursor and shows the cached first page again', async () => {
+    const user = userEvent.setup()
+    const firstPage = Array.from({ length: 25 }, (_, index) =>
+      record({ id: `imp-${index + 1}`, target: 'acc-1' }),
+    )
+    const firstPageAgain = deferred<AdminImpersonationPage>()
+    let firstPageReads = 0
+    const listImpersonations = vi.fn(
+      (params: AdminImpersonationListParams): Promise<AdminImpersonationPage> => {
+        if (params.after === 'c1') {
+          return Promise.resolve({
+            impersonations: [record({ id: 'imp-26', target: 'acc-7' })],
+            next_cursor: '',
+          })
+        }
+        firstPageReads += 1
+        return firstPageReads === 1
+          ? Promise.resolve({ impersonations: firstPage, next_cursor: 'c1' })
+          : firstPageAgain.promise
+      },
+    )
+    renderWithProviders(<ImpersonationsPage />, {
+      operations: withPage({ listImpersonations }),
+    })
+    await pickTenant(user)
+
+    expect(await screen.findAllByText('Target One')).toHaveLength(25)
+    expect(document.querySelectorAll('tbody tr')).toHaveLength(25)
+    const next = screen.getByRole('button', { name: NEXT_PAGE_LABEL })
+    const previous = screen.getByRole('button', { name: PREVIOUS_PAGE_LABEL })
+    expect(next).not.toHaveAttribute('aria-disabled', 'true')
+    expect(previous).toHaveAttribute('aria-disabled', 'true')
+    expect(
+      screen.getByText(fill(UNKNOWN_TOTAL_LABEL, { from: '1', to: '25' })),
+    ).toBeInTheDocument()
+
+    await user.click(next)
+    expect(await screen.findByText('Target Seven')).toBeInTheDocument()
+    expect(listImpersonations).toHaveBeenLastCalledWith({
+      tenant: 'acme',
+      limit: 25,
+      after: 'c1',
+    })
+    expect(document.querySelectorAll('tbody tr')).toHaveLength(1)
+    expect(
+      screen.getByText(fill(UNKNOWN_TOTAL_LABEL, { from: '26', to: '26' })),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: NEXT_PAGE_LABEL }),
+    ).toHaveAttribute('aria-disabled', 'true')
+    expect(
+      screen.getByRole('button', { name: PREVIOUS_PAGE_LABEL }),
+    ).not.toHaveAttribute('aria-disabled', 'true')
+
+    await user.click(
+      screen.getByRole('button', { name: PREVIOUS_PAGE_LABEL }),
+    )
+    expect(screen.getAllByText('Target One')).toHaveLength(25)
+    expect(screen.queryByText('Target Seven')).toBeNull()
+    expect(document.querySelectorAll('tbody tr')).toHaveLength(25)
+    expect(
+      screen.getByText(fill(UNKNOWN_TOTAL_LABEL, { from: '1', to: '25' })),
+    ).toBeInTheDocument()
+
+    await act(async () => {
+      firstPageAgain.resolve({ impersonations: firstPage, next_cursor: 'c1' })
+    })
+  })
+
+  it('starts a newly chosen organization from the first page', async () => {
+    const user = userEvent.setup()
+    const listImpersonations = vi.fn(
+      (params: AdminImpersonationListParams): Promise<AdminImpersonationPage> => {
+        if (params.tenant === 'globex') {
+          return Promise.resolve({
+            impersonations: [
+              record({ id: 'imp-globex', tenant: 'globex', target: 'acc-9' }),
+            ],
+            next_cursor: '',
+          })
+        }
+        return params.after === 'c1'
+          ? Promise.resolve({
+              impersonations: [record({ id: 'imp-2', target: 'acc-7' })],
+              next_cursor: '',
+            })
+          : Promise.resolve({
+              impersonations: [record({ id: 'imp-1' })],
+              next_cursor: 'c1',
+            })
+      },
+    )
+    renderWithProviders(<ImpersonationsPage />, {
+      operations: withPage({
+        listTenants: () =>
+          Promise.resolve([
+            TENANT,
+            tenantFixture({
+              name: 'globex',
+              display_name: 'Globex',
+              status: 'active',
+            }),
+          ]),
+        listImpersonations,
+      }),
+    })
+    await pickTenant(user)
+    await screen.findByText('Target One')
+    await user.click(screen.getByRole('button', { name: NEXT_PAGE_LABEL }))
+    expect(await screen.findByText('Target Seven')).toBeInTheDocument()
+
+    await user.click(screen.getByLabelText(zhCN.common.tenant))
+    await user.click(await screen.findByRole('option', { name: 'Globex' }))
+    expect(await screen.findByText('Target Nine')).toBeInTheDocument()
+    const globexCalls = listImpersonations.mock.calls.filter(
+      ([params]) => params.tenant === 'globex',
+    )
+    expect(globexCalls[0]?.[0]).toStrictEqual({ tenant: 'globex', limit: 25 })
+    expect(globexCalls.every(([params]) => params.after === undefined)).toBe(
+      true,
+    )
+  })
+
+  it('ends an impersonation from a later page and returns to the first page', async () => {
+    const user = userEvent.setup()
+    const backend = makeCallerSessionBackend()
+    bindRequestFn(backend.fn)
+    const firstPage = Array.from({ length: 25 }, (_, index) =>
+      record({ id: `imp-${index + 1}`, target: 'acc-1' }),
+    )
+    const listImpersonations = vi.fn(
+      (params: AdminImpersonationListParams): Promise<AdminImpersonationPage> =>
+        params.after === 'c1'
+          ? Promise.resolve({
+              impersonations: [record({ id: 'imp-26', target: 'acc-7' })],
+              next_cursor: '',
+            })
+          : Promise.resolve({ impersonations: firstPage, next_cursor: 'c1' }),
+    )
+    renderWithProviders(<ImpersonationsPage />, {
+      operations: withPage({ listImpersonations }),
+    })
+    await pickTenant(user)
+    expect(await screen.findAllByText('Target One')).toHaveLength(25)
+    await user.click(screen.getByRole('button', { name: NEXT_PAGE_LABEL }))
+    expect(await screen.findByText('Target Seven')).toBeInTheDocument()
+    expect(listImpersonations).toHaveBeenLastCalledWith({
+      tenant: 'acme',
+      limit: 25,
+      after: 'c1',
+    })
+
+    backend.setGrant({
+      id: 'imp-1',
+      target: 'acc-7',
+      tenant: 'acme',
+      starts_at: '2026-10-15T12:00:00Z',
+      ends_at: '2026-10-15T13:00:00Z',
+    })
+    await user.click(
+      screen.getByRole('button', { name: zhCN.common.refresh }),
+    )
+    await user.click(
+      await screen.findByRole('button', {
+        name: zhCN.impersonations.current.end,
+      }),
+    )
+    await waitForCondition(() => expect(backend.ended).toHaveLength(1))
+
+    await waitForCondition(() => {
+      expect(listImpersonations).toHaveBeenLastCalledWith({
+        tenant: 'acme',
+        limit: 25,
+      })
+    })
+    expect(await screen.findAllByText('Target One')).toHaveLength(25)
+    expect(
+      screen.getByText(fill(UNKNOWN_TOTAL_LABEL, { from: '1', to: '25' })),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: PREVIOUS_PAGE_LABEL }),
+    ).toHaveAttribute('aria-disabled', 'true')
+  })
+
+  it('renders records in the order the server returns and states only the rows the page holds', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<ImpersonationsPage />, {
+      operations: withPage({
+        listImpersonations: () =>
+          Promise.resolve({
+            impersonations: [
+              record({ id: 'imp-3', target: 'acc-9' }),
+              record({ id: 'imp-2', target: 'acc-7' }),
+              record({ id: 'imp-1', target: 'acc-1' }),
+            ],
+            next_cursor: '',
+          }),
+      }),
+    })
+    await pickTenant(user)
+    expect(await screen.findByText('Target Nine')).toBeInTheDocument()
+    const rows = Array.from(
+      document.querySelectorAll<HTMLTableRowElement>('tbody tr'),
+    )
+    expect(rows).toHaveLength(3)
+    expect(
+      rows.map((row) => within(row).getAllByRole('cell')[1]?.textContent),
+    ).toEqual(['Target Nine', 'Target Seven', 'Target One'])
+    expect(
+      screen.getByText(fill(UNKNOWN_TOTAL_LABEL, { from: '1', to: '3' })),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(fill(UNKNOWN_TOTAL_LABEL, { from: '1', to: '25' })),
+    ).toBeNull()
+  })
+
+  it('makes both pager directions unavailable while a record termination is in flight', async () => {
+    const user = userEvent.setup()
+    const pending = deferred<void>()
+    const listImpersonations = vi.fn(
+      (params: AdminImpersonationListParams): Promise<AdminImpersonationPage> =>
+        params.after === undefined
+          ? Promise.resolve({
+              impersonations: [record({ id: 'imp-1' })],
+              next_cursor: 'c1',
+            })
+          : Promise.resolve({
+              impersonations: [record({ id: 'imp-2', target: 'acc-7' })],
+              next_cursor: 'c2',
+            }),
+    )
+    renderWithProviders(<ImpersonationsPage />, {
+      operations: withPage({
+        listImpersonations,
+        revokeImpersonation: () => pending.promise,
+      }),
+    })
+    await pickTenant(user)
+    await screen.findByText('Target One')
+    await user.click(screen.getByRole('button', { name: NEXT_PAGE_LABEL }))
+    await screen.findByText('Target Seven')
+    const previous = screen.getByRole('button', { name: PREVIOUS_PAGE_LABEL })
+    const next = screen.getByRole('button', { name: NEXT_PAGE_LABEL })
+    expect(previous).not.toHaveAttribute('aria-disabled', 'true')
+    expect(next).not.toHaveAttribute('aria-disabled', 'true')
+
+    await user.click(
+      screen.getByRole('button', { name: zhCN.impersonations.terminate }),
+    )
+    for (const direction of [previous, next]) {
+      expect(direction).toHaveAttribute('aria-disabled', 'true')
+      expect(direction).not.toBeDisabled()
+      direction.focus()
+      expect(direction).toHaveFocus()
+    }
+    expect(screen.getByText('Target Seven')).toBeInTheDocument()
+
+    await act(async () => {
+      pending.resolve()
+    })
   })
 
   it('keeps the start submit focusable while its precondition is unmet', async () => {
@@ -1011,7 +1286,10 @@ describe('ImpersonationsPage', () => {
     })
 
     expect(await screen.findByText('Staff One')).toBeInTheDocument()
-    expect(listImpersonations).toHaveBeenCalledWith({ tenant: 'acme' })
+    expect(listImpersonations).toHaveBeenCalledWith({
+      tenant: 'acme',
+      limit: 25,
+    })
     expect(screen.queryByLabelText(zhCN.common.tenant)).toBeNull()
     expect(
       screen.queryByText(zhCN.impersonations.scope.description),
@@ -1042,13 +1320,19 @@ describe('ImpersonationsPage', () => {
       )
 
       await waitForCondition(() => {
-        expect(listImpersonations).toHaveBeenCalledWith({ tenant: 'acme' })
+        expect(listImpersonations).toHaveBeenCalledWith({
+          tenant: 'acme',
+          limit: 25,
+        })
       })
       await user.click(screen.getByLabelText(zhCN.common.tenant))
       await user.click(await screen.findByRole('option', { name: 'Globex' }))
       expect(onTenantChange).toHaveBeenCalledWith('globex')
       await waitForCondition(() => {
-        expect(listImpersonations).toHaveBeenCalledWith({ tenant: 'globex' })
+        expect(listImpersonations).toHaveBeenCalledWith({
+          tenant: 'globex',
+          limit: 25,
+        })
       })
     } finally {
       window.history.replaceState({}, '', '/')

@@ -134,6 +134,7 @@ import type {
   AuthnAdminFactor,
   AuthnAdminIdentifierWrite,
   AuthnAdminImpersonation,
+  AuthnAdminImpersonationList,
   AuthnAdminMember,
   AuthnAdminMemberList,
   AuthnAdminMemberSSOExempt,
@@ -375,6 +376,9 @@ export type AdminAccountSession = AuthnAdminSession
 
 /** One impersonation record (GET /api/v1/system/tenants/{tenant}/impersonations). */
 export type AdminImpersonation = AuthnAdminImpersonation
+
+/** One page of impersonation records: the rows and the next-page cursor. */
+export type AdminImpersonationPage = AuthnAdminImpersonationList
 
 /** An account target (its detail reads and its writes). */
 export interface AdminAccountRef {
@@ -903,7 +907,7 @@ export interface AdminOperations {
   readonly useImpersonations: (
     params: AdminImpersonationListParams,
     options?: { readonly enabled?: boolean },
-  ) => UseQueryResult<readonly AdminImpersonation[], unknown>
+  ) => UseQueryResult<AdminImpersonationPage, unknown>
   /** DELETE /api/v1/system/tenants/{tenant}/impersonations/:id -- terminate an impersonation. */
   readonly useRevokeImpersonation: () => UseMutationResult<
     void,
@@ -1794,17 +1798,27 @@ export const adminOperations: AdminOperations = {
     })
   },
 
-  useImpersonations: (params, options) =>
-    useQuery({
-      ...getAuthnAdminImpersonationsListQueryOptions(
-        params.tenant,
-        { limit: params.limit, after: params.after },
-      ),
-      select: (page) => page.impersonations,
+  useImpersonations: (params, options) => {
+    const queryOptions = getAuthnAdminImpersonationsListQueryOptions(
+      params.tenant,
+      { limit: params.limit, after: params.after },
+    )
+    return useQuery({
+      ...queryOptions,
+      placeholderData: (previousData, previousQuery) =>
+        previousQuery !== undefined &&
+        JSON.stringify(previousQuery.queryKey) !==
+          JSON.stringify(queryOptions.queryKey)
+          ? keepPreviousPageWithinTenant<AdminImpersonationPage>(
+              queryOptions.queryKey,
+              0,
+            )(previousData, previousQuery)
+          : undefined,
       // The tenant is a required query parameter, so an empty one would fire a
       // request the module refuses; the read stays disabled until a tenant is named.
       enabled: params.tenant !== '' && (options?.enabled ?? true),
-    }),
+    })
+  },
 
   useRevokeImpersonation: () => {
     const queryClient = useQueryClient()

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import MenuItem from '@mui/material/MenuItem'
@@ -35,6 +35,7 @@ import {
   PRIMARY_COLUMN_MAX_WIDTH,
   RefreshButton,
   SectionCard,
+  TablePager,
   httpStatusOf,
   pageRefreshRead,
   useActivationGuard,
@@ -142,6 +143,8 @@ const END_REASON_KEYS: Readonly<Record<string, string>> = {
   'start-failed': 'startFailed',
 }
 
+const RECORDS_PAGE_SIZE = 25
+
 /** Props for ImpersonationsPage: the optional controlled tenant scope. */
 export interface ImpersonationsPageProps {
   /** A controlled tenant; given, it hides the selector. Empty string is a
@@ -172,6 +175,20 @@ export function ImpersonationsPage({
   const tenant = controlledTenant ?? innerTenant
   const tenantControlled = controlledTenant !== undefined
   const scopeDescriptionId = useId()
+  const [recordCursorState, setRecordCursorState] = useState<{
+    readonly tenant: string
+    readonly cursors: readonly string[]
+    readonly page: number
+  }>(() => ({ tenant, cursors: [''], page: 0 }))
+  const recordCursorFrame =
+    recordCursorState.tenant === tenant
+      ? recordCursorState
+      : { tenant, cursors: [''], page: 0 }
+  const recordPage = recordCursorFrame.page
+  const recordCursor = recordCursorFrame.cursors[recordPage] ?? ''
+  const resetRecordPage = useCallback(() => {
+    setRecordCursorState({ tenant, cursors: [''], page: 0 })
+  }, [tenant])
 
   const currentFeedback = useWriteFeedback()
   const recordsFeedback = useWriteFeedback()
@@ -203,10 +220,17 @@ export function ImpersonationsPage({
   const notInForce = statusPayload !== undefined && grant === undefined
   const recordsEnabled = !status.isPending && !impersonating && tenant !== ''
 
-  const impersonations = operations.useImpersonations(
-    { tenant },
-    { enabled: recordsEnabled },
+  const recordParams = useMemo(
+    () => ({
+      tenant,
+      limit: RECORDS_PAGE_SIZE,
+      ...(recordCursor === '' ? {} : { after: recordCursor }),
+    }),
+    [tenant, recordCursor],
   )
+  const impersonations = operations.useImpersonations(recordParams, {
+    enabled: recordsEnabled,
+  })
   const revokeImpersonation = operations.useRevokeImpersonation()
 
   const resetPageFeedback = useCallback(() => {
@@ -233,6 +257,7 @@ export function ImpersonationsPage({
         queryClient.removeQueries({
           queryKey: getAuthnAdminImpersonationsListQueryKey(tenant),
         })
+        resetRecordPage()
       },
     },
   })
@@ -240,6 +265,10 @@ export function ImpersonationsPage({
   useEffect(() => {
     resetPageFeedback()
   }, [tenant, resetPageFeedback])
+
+  useEffect(() => {
+    resetRecordPage()
+  }, [resetRecordPage])
 
   const markTerminating = useCallback((id: string, inFlight: boolean) => {
     setTerminatingIds((previous) => {
@@ -270,6 +299,7 @@ export function ImpersonationsPage({
         queryClient.removeQueries({
           queryKey: getAuthnAdminImpersonationsListQueryKey(tenant),
         })
+        resetRecordPage()
       }
       // Focus lands on the section's heading when the end control held it,
       // but not when the reader moved it elsewhere.
@@ -321,6 +351,40 @@ export function ImpersonationsPage({
       })
     }
     void attempt()
+  }
+
+  function changeRecordPage(nextPage: number): void {
+    if (recordsFeedback.pending) {
+      return
+    }
+    if (nextPage === recordPage - 1 && recordPage > 0) {
+      recordsFeedback.reset()
+      setRecordCursorState((previous) => {
+        const current =
+          previous.tenant === tenant
+            ? previous
+            : { tenant, cursors: [''], page: 0 }
+        return { ...current, page: nextPage }
+      })
+      return
+    }
+    if (nextPage !== recordPage + 1) {
+      return
+    }
+    const nextCursor = impersonations.data?.next_cursor ?? ''
+    if (nextCursor === '') {
+      return
+    }
+    recordsFeedback.reset()
+    setRecordCursorState((previous) => {
+      const current =
+        previous.tenant === tenant
+          ? previous
+          : { tenant, cursors: [''], page: 0 }
+      const grown = [...current.cursors]
+      grown[nextPage] = nextCursor
+      return { ...current, cursors: grown, page: nextPage }
+    })
   }
 
   const endReasonLabel = (reason: string): string => {
@@ -414,7 +478,9 @@ export function ImpersonationsPage({
     },
   ]
 
-  const rows = impersonations.data
+  const pageData = impersonations.data
+  const rows = pageData?.impersonations
+  const hasNextPage = (pageData?.next_cursor ?? '') !== ''
   const pending = impersonations.isPending && rows === undefined
 
   return (
@@ -596,6 +662,19 @@ export function ImpersonationsPage({
                   />
                 )}
               </AdminAsyncSection>
+              <TablePager
+                key={tenant}
+                count={-1}
+                page={recordPage}
+                rowsPerPage={RECORDS_PAGE_SIZE}
+                rowsPerPageOptions={[RECORDS_PAGE_SIZE]}
+                onPageChange={(nextPage) => changeRecordPage(nextPage)}
+                onRowsPerPageChange={() => undefined}
+                hasNext={hasNextPage}
+                rowsOnPage={rows?.length}
+                unavailable={recordsFeedback.pending}
+                reading={impersonations.isFetching}
+              />
               <WriteFeedbackRegion outcome={recordsFeedback.outcome} />
             </>
           )}

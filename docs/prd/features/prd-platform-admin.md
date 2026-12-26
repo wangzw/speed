@@ -655,9 +655,9 @@
 
 ### REQ-platform-admin-027
 
-系统必须让运营者查看所选租户的代为操作记录，列出操作者、被代为操作的账户、租户、开始时间、结束时间与状态。
+系统必须让运营者查看所选租户的代为操作记录，最近开始的在前，并可逐页翻看；列出操作者、被代为操作的账户、租户、开始时间、结束时间与状态。
 
-- **验收**：选定租户后，列表逐行显示操作者、被代为操作的账户、租户、开始时间、结束时间与状态。
+- **验收**：选定租户后，列表逐行显示操作者、被代为操作的账户、租户、开始时间、结束时间与状态，最近开始的一条在第一行；记录多于一页时可以翻到下一页再翻回，翻页不丢也不重复记录。
 - **状态**：已实现
 - **端到端测试**：`starters/demo/web/e2e/specs/journey-impersonation-for-support.spec.ts` `impersonation-for-support: the operator acts as a member and the record and audit trail survive the end`
 

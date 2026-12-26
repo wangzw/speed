@@ -57,6 +57,7 @@ export {
   type AdminAccountFactor,
   type AdminAccountSession,
   type AdminImpersonation,
+  type AdminImpersonationPage,
   type AdminAccountRef,
   type AdminAccountQuery,
   type AdminCreateAccountInput,

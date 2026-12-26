@@ -46,6 +46,7 @@ import type {
   AdminWriteSsoProviderInput,
   AdminGrantRef,
   AdminImpersonation,
+  AdminImpersonationPage,
   AdminInvitationPage,
   AdminInvitationRef,
   AdminIssueInvitationInput,
@@ -228,9 +229,13 @@ export interface AdminBackend {
     input: AdminTenantRevokeServiceSecretInput,
   ) => Promise<void>
 
+  /**
+   * A test may answer with the server's page envelope (to exercise the cursor) or
+   * with bare rows; the hook normalizes both.
+   */
   listImpersonations: (
     params: Parameters<AdminOperations['useImpersonations']>[0],
-  ) => Promise<readonly AdminImpersonation[]>
+  ) => Promise<AdminImpersonationPage | readonly AdminImpersonation[]>
   revokeImpersonation: (input: AdminImpersonationRef) => Promise<void>
 
   // The invitation read forwards the same page parameters production's bundle does.
@@ -1346,14 +1351,32 @@ export function createAdminOperations(
       })
     },
 
-    useImpersonations: (params, options) =>
-      useQuery({
-        // The generated key factory, because the page drops this entry directly:
-        // it must be the key production's read builds.
-        queryKey: getAuthnAdminImpersonationsListQueryKey(params.tenant, { limit: params.limit, after: params.after }),
-        queryFn: () => backend.listImpersonations(params),
+    useImpersonations: (params, options) => {
+      // The generated key factory, because the page drops this entry directly:
+      // it must be the key production's read builds.
+      const queryKey = getAuthnAdminImpersonationsListQueryKey(params.tenant, {
+        limit: params.limit,
+        after: params.after,
+      })
+      return useQuery({
+        queryKey,
+        queryFn: async (): Promise<AdminImpersonationPage> => {
+          const answer = await backend.listImpersonations(params)
+          return 'impersonations' in answer
+            ? answer
+            : { impersonations: [...answer], next_cursor: '' }
+        },
+        placeholderData: (previousData, previousQuery) =>
+          previousQuery !== undefined &&
+          JSON.stringify(previousQuery.queryKey) !== JSON.stringify(queryKey)
+            ? keepPreviousPageWithinTenant<AdminImpersonationPage>(
+                queryKey,
+                0,
+              )(previousData, previousQuery)
+            : undefined,
         enabled: params.tenant !== '' && (options?.enabled ?? true),
-      }),
+      })
+    },
     useRevokeImpersonation: () => {
       const client = useQueryClient()
       return useMutation({
