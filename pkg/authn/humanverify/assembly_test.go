@@ -43,9 +43,9 @@ func TestTheDescriptorDeliversTheHumanVerifierExclusively(t *testing.T) {
 	if !hasLog {
 		t.Error("the descriptor takes up no logging capability, so the Turnstile secret could not be redacted")
 	}
-	if len(m.Resources) != 4 {
+	if len(m.Resources) != 5 {
 		t.Errorf("Resources = %v, want the input-item schema, the proof-of-work and captcha settings "+
-			"schemas and the fragment", m.Resources)
+			"schemas, the message catalog and the fragment", m.Resources)
 	}
 }
 

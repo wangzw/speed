@@ -1,0 +1,6 @@
+{
+  "authn.serviceaccount.secret-max-ttl.title": "Longest service secret lifetime",
+  "authn.serviceaccount.secret-max-ttl.description": "How long a service secret may live at most. Zero leaves the lifetime unbounded and the expiry optional; otherwise a new secret must carry an expiry no later than this. It is checked when a secret is issued, so existing secrets are not affected.",
+  "authn.serviceaccount.secret-retention.title": "Retention of expired service secrets",
+  "authn.serviceaccount.secret-retention.description": "How long an expired or revoked service secret record is kept before the cleanup deletes it."
+}

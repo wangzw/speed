@@ -24,6 +24,8 @@ func Schema() settings.Schema {
 		Mounts:    []settings.Mount{{Value: &settingDefaults}},
 		Items: map[string]settings.Item{
 			GlobalIssueLimitKey: {
+				TitleKey:       globalIssueLimitPath + ".title",
+				DescriptionKey: globalIssueLimitPath + ".description",
 				Description: "how many captcha challenges all sources together may be issued in one " +
 					"one-minute window; a set of source addresses cannot multiply the total work " +
 					"past this bound",

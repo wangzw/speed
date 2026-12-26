@@ -1,0 +1,12 @@
+{
+  "authn.mfa.global-required.title": "要求所有账户登记第二因素",
+  "authn.mfa.global-required.description": "打开后每个账户都必须登记第二因素，还没有第二因素的账户在下次登录时先被要求登记。没有装配任何因素模块的部署打开它，进程启动会失败。",
+  "authn.mfa.recent-window.title": "近期多因素认证的时限",
+  "authn.mfa.recent-window.description": "要求近期完成本地多因素认证的操作，认证之后多长时间内仍算近期，例如删除自己的因素、自助修改密码与联系方式、管理员处理账户与因素、管理服务账户。超过就要先重新验证。",
+  "authn.mfa.max-per-kind.title": "每种因素的数量上限",
+  "authn.mfa.max-per-kind.description": "一个账户同一种因素最多能有几个，待确认的也算在内。验证器应用固定只能有一个，不受这一项约束。",
+  "authn.mfa.pending-ttl.title": "待确认因素的保留时长",
+  "authn.mfa.pending-ttl.description": "登记后一直没有确认的因素最多保留多久，过后由清理任务删除。",
+  "authn.mfa.sensitive-min-age.title": "高权限操作要求的因素启用时长",
+  "authn.mfa.sensitive-min-age.description": "发起代为操作、重置他人的因素或密码这类最高权限的操作时，操作者必须有一个启用满这么久的非短信因素。"
+}

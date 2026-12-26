@@ -1,0 +1,8 @@
+{
+  "authn.sso.assertion-max-age.title": "SAML assertion maximum age",
+  "authn.sso.assertion-max-age.description": "How long before now the IssueInstant of a SAML assertion may be and still be accepted, in a login the service provider starts. A login the identity provider starts is held to a fixed two minutes instead.",
+  "authn.sso.provider-cache-ttl.title": "Provider cache lifetime",
+  "authn.sso.provider-cache-ttl.description": "How long an OIDC provider or a SAML service provider stays in the per-process cache of its protocol module.",
+  "authn.sso.egress-timeout.title": "Identity provider call timeout",
+  "authn.sso.egress-timeout.description": "The deadline of each outbound call to an identity provider, such as OIDC discovery, the authorization code exchange and fetching SAML metadata."
+}

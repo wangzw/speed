@@ -1,0 +1,12 @@
+{
+  "authn.mfa.global-required.title": "Require a second factor for every account",
+  "authn.mfa.global-required.description": "When on, every account has to register a second factor, and an account with none is asked to register one at its next login. A deployment that assembles no factor module fails to start while it is on.",
+  "authn.mfa.recent-window.title": "Recent multi-factor authentication window",
+  "authn.mfa.recent-window.description": "How recent a local multi-factor authentication must be for the actions that require one, such as removing one's own factors, changing one's password or contact details, an administrator's actions on accounts and factors, and managing service accounts. Past it, the user has to verify again.",
+  "authn.mfa.max-per-kind.title": "Factors per kind",
+  "authn.mfa.max-per-kind.description": "The most factors of one kind an account may hold, pending ones included. An authenticator app is always limited to one and is not governed by this setting.",
+  "authn.mfa.pending-ttl.title": "Pending factor retention",
+  "authn.mfa.pending-ttl.description": "How long a factor may stay pending before the cleanup removes it.",
+  "authn.mfa.sensitive-min-age.title": "Factor age for high-privilege actions",
+  "authn.mfa.sensitive-min-age.description": "How long a factor other than SMS has to have been active for its holder to take the highest-privilege actions: starting an impersonation and resetting another account's factors or password."
+}

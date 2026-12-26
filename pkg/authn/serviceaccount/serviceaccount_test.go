@@ -19,6 +19,7 @@ import (
 	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/feature"
 	speedhttp "github.com/vislake/speed/pkg/http"
+	"github.com/vislake/speed/pkg/i18n"
 	"github.com/vislake/speed/pkg/log"
 	"github.com/vislake/speed/pkg/settings"
 )
@@ -97,6 +98,7 @@ func TestTheDescriptorDeclaresTheModuleSurface(t *testing.T) {
 			hasSettings = value.Namespace == ModuleName
 		case db.Migrations:
 			hasMigrations = value.FS != nil
+		case i18n.Catalog:
 		case []byte:
 			t.Errorf("Module() declares unexpected raw []byte resource")
 		default:

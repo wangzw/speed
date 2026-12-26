@@ -97,6 +97,7 @@ func Module() core.Module {
 		Resources: []any{
 			configSchema(),
 			settingsSchema(),
+			messageCatalog,
 			db.Migrations{FS: migrationsFS},
 			ssoSpec,
 			operations,

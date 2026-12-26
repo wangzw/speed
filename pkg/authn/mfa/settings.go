@@ -72,28 +72,42 @@ func settingsSchema() settings.Schema {
 		Mounts:    []settings.Mount{{Value: &defaults}},
 		Items: map[string]settings.Item{
 			globalRequiredKey: {
+				TitleKey:       globalRequiredPath + ".title",
+				DescriptionKey: globalRequiredPath + ".description",
+				Control:        settings.ControlSwitch,
 				Description: "whether every account has to register a second factor, which an " +
 					"account with none is asked to do at its next login",
 			},
 			recentWindowKey: {
-				Description: "how recent a local multi-factor authentication must be for an " +
-					"action on the account's own factors, from " + minRecentWindow.String() +
-					" to " + maxRecentWindow.String(),
+				TitleKey:       recentWindowPath + ".title",
+				DescriptionKey: recentWindowPath + ".description",
+				Description: "how recent a local multi-factor authentication must be for the actions " +
+					"that require one, such as removing one's own factors, changing one's password or " +
+					"contact details, an administrator's actions on accounts and factors, and managing " +
+					"service accounts",
 				Domain: settings.DomainOf("durations from "+minRecentWindow.String()+" to "+
 					maxRecentWindow.String(), recentWindowInDomain),
 			},
 			maxPerKindKey: {
-				Description: "the most factors of one kind an account may hold, pending ones included",
-				Domain:      settings.DomainOf("whole numbers from 1 to 20", maxPerKindInDomain),
+				TitleKey:       maxPerKindPath + ".title",
+				DescriptionKey: maxPerKindPath + ".description",
+				Description: "the most factors of one kind an account may hold, pending ones included; " +
+					"an authenticator app is always limited to one",
+				Domain: settings.DomainOf("whole numbers from 1 to 20", maxPerKindInDomain),
 			},
 			pendingTTLKey: {
-				Description: "how long a factor may stay pending before the sweep removes it",
+				TitleKey:       pendingTTLPath + ".title",
+				DescriptionKey: pendingTTLPath + ".description",
+				Description:    "how long a factor may stay pending before the sweep removes it",
 				Domain: settings.DomainOf("durations from "+minPendingTTL.String()+" to "+
 					maxPendingTTL.String(), pendingTTLInDomain),
 			},
 			sensitiveMinAgeKey: {
-				Description: "how long a factor has to have been active to count for the " +
-					"highest-privilege actions, impersonation and resetting another account's factors",
+				TitleKey:       sensitiveMinAgePath + ".title",
+				DescriptionKey: sensitiveMinAgePath + ".description",
+				Description: "how long a factor other than SMS has to have been active to count for the " +
+					"highest-privilege actions: starting an impersonation and resetting another account's " +
+					"factors or password",
 				Domain: settings.DomainOf("durations from "+minSensitiveMinAge.String()+" to "+
 					maxSensitiveMinAge.String(), sensitiveMinAgeInDomain),
 			},

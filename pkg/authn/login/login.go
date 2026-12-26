@@ -75,6 +75,7 @@ func Module() core.Module {
 		},
 		Resources: []any{
 			settingsSchema(),
+			messageCatalog,
 			loginSpec,
 			operations,
 			feature.Spec{Name: selfservice.FeaturePhone, Conditional: true},

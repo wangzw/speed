@@ -110,6 +110,9 @@ const (
 	assertionMaxAgeKey  = "assertion-max-age"
 	providerCacheTTLKey = "provider-cache-ttl"
 	egressTimeoutKey    = "egress-timeout"
+
+	providerCacheTTLPath = ConfigNamespace + "." + providerCacheTTLKey
+	egressTimeoutPath    = ConfigNamespace + "." + egressTimeoutKey
 )
 
 const (
@@ -151,16 +154,23 @@ func settingsSchema() settings.Schema {
 		Mounts:    []settings.Mount{{Value: &settingDefaults}},
 		Items: map[string]settings.Item{
 			assertionMaxAgeKey: {
+				TitleKey:       assertionMaxAgePath + ".title",
+				DescriptionKey: assertionMaxAgePath + ".description",
 				Description: "how long before now a SAML assertion's IssueInstant may be and still " +
-					"be accepted; a larger window widens the replay window",
+					"be accepted in a login the service provider starts; a login the identity provider " +
+					"starts is held to a fixed two minutes",
 				Domain: settings.DomainOf("durations from 1m0s to 30m0s", assertionMaxAgeInDomain),
 			},
 			providerCacheTTLKey: {
+				TitleKey:       providerCacheTTLPath + ".title",
+				DescriptionKey: providerCacheTTLPath + ".description",
 				Description: "how long an OIDC provider or a SAML service provider stays in the " +
 					"per-process cache of a protocol module",
 				Domain: settings.DomainOf("durations from 5s to 1h0m0s", providerCacheTTLInDomain),
 			},
 			egressTimeoutKey: {
+				TitleKey:       egressTimeoutPath + ".title",
+				DescriptionKey: egressTimeoutPath + ".description",
 				Description: "the deadline of an outbound call to an IdP; the client carries no total " +
 					"timeout and each call takes its deadline from its context",
 				Domain: settings.DomainOf("durations from 1s to 1m0s", egressTimeoutInDomain),

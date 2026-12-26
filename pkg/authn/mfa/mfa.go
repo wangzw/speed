@@ -87,6 +87,7 @@ func Module() core.Module {
 		},
 		Resources: []any{
 			settingsSchema(),
+			messageCatalog,
 			db.Migrations{FS: migrationsFS},
 			mfaSpec,
 			feature.Spec{Name: "authn.mfa"},

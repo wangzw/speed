@@ -76,7 +76,7 @@ func Module() core.Module {
 			{Token: (*authn.SMSCodes)(nil), Exclusive: true},
 			{Token: (*authn.AccountLifecycle)(nil)},
 		},
-		Resources: []any{schema(), settingsSchema(), db.Migrations{FS: migrationsFS}},
+		Resources: []any{schema(), settingsSchema(), messageCatalog, db.Migrations{FS: migrationsFS}},
 
 		Prepare: func(_ context.Context, reg *core.Registry) (core.Enablement, error) {
 			off, reason, err := sms.OffBySelection(reg)

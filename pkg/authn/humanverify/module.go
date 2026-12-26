@@ -56,7 +56,7 @@ func Module() core.Module {
 		Provides: []core.Provision{
 			{Token: (*authn.HumanVerifier)(nil), Exclusive: true},
 		},
-		Resources: []any{schema(), pow.Schema(), captcha.Schema(), humanverifySpec},
+		Resources: []any{schema(), pow.Schema(), captcha.Schema(), messageCatalog, humanverifySpec},
 
 		Prepare: func(_ context.Context, reg *core.Registry) (core.Enablement, error) {
 			reader, err := readerOf(reg)

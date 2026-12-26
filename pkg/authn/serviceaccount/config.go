@@ -114,11 +114,17 @@ func settingsSchema() settings.Schema {
 		Mounts:    []settings.Mount{{Value: &defaults}},
 		Items: map[string]settings.Item{
 			secretMaxTTLItem: {
-				Description: "how long a service secret may live at most, zero leaving the lifetime unbounded",
+				TitleKey:       secretMaxTTLPath + ".title",
+				DescriptionKey: secretMaxTTLPath + ".description",
+				Description: "how long a service secret may live at most, zero leaving the lifetime " +
+					"unbounded; a nonzero value requires a new secret to carry an expiry no later than " +
+					"this, and secrets already issued are not affected",
 				Domain: settings.DomainOf("0, or durations from 1h to 87600h",
 					secretMaxTTLInDomain),
 			},
 			secretRetentionItem: {
+				TitleKey:       secretRetentionPath + ".title",
+				DescriptionKey: secretRetentionPath + ".description",
 				Description: "how long an expired or revoked service-secret row is kept before the sweep " +
 					"deletes it",
 				Domain: settings.DomainOf("durations from 1h to 8760h", secretRetentionInDomain),

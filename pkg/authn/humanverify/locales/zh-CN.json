@@ -1,0 +1,10 @@
+{
+  "authn.humanverify.pow.difficulty.title": "工作量证明难度",
+  "authn.humanverify.pow.difficulty.description": "工作量证明的哈希值必须带的前导零位数，每多一位，客户端要做的计算量约增加一倍。只影响之后签发的挑战，仅在人机验证采用工作量证明时生效。",
+  "authn.humanverify.pow.challenge-ttl.title": "工作量证明挑战的有效期",
+  "authn.humanverify.pow.challenge-ttl.description": "签发的工作量证明挑战多久内有效，也就是客户端完成计算的时限。",
+  "authn.humanverify.pow.global-issue-limit.title": "工作量证明挑战每分钟的签发总量",
+  "authn.humanverify.pow.global-issue-limit.description": "所有来源合计每分钟最多签发多少个工作量证明挑战，来源地址再多也不能让总计算量越过这个上限。",
+  "authn.humanverify.captcha.global-issue-limit.title": "人机验证码每分钟的签发总量",
+  "authn.humanverify.captcha.global-issue-limit.description": "所有来源合计每分钟最多签发多少个人机验证码挑战，图片、滑块与音频三种形式共用这一个计数。仅在人机验证采用人机验证码时生效。"
+}

@@ -40,6 +40,18 @@ const (
 	ipLimitPath                = ModuleName + "." + ipLimitKey
 	passwordResetPath          = ModuleName + "." + passwordResetKey
 	passwordResetTicketTTLPath = ModuleName + "." + passwordResetTicketTTLKey
+	callBudgetPath             = ModuleName + "." + callBudgetKey
+	defaultReturnToPath        = ModuleName + "." + defaultReturnToKey
+	callbackErrorToPath        = ModuleName + "." + callbackErrorToKey
+	emailCodeTTLPath           = ModuleName + "." + emailCodeTTLKey
+	emailResendPath            = ModuleName + "." + emailResendKey
+	emailPerAddressHourlyPath  = ModuleName + "." + emailPerAddressHourlyKey
+	emailPerAddressDailyPath   = ModuleName + "." + emailPerAddressDailyKey
+	emailPerAccountHourlyPath  = ModuleName + "." + emailPerAccountHourlyKey
+	emailPerAccountDailyPath   = ModuleName + "." + emailPerAccountDailyKey
+	emailPerSourceHourlyPath   = ModuleName + "." + emailPerSourceHourlyKey
+	emailPerSourceDailyPath    = ModuleName + "." + emailPerSourceDailyKey
+	emailGlobalHourlyPath      = ModuleName + "." + emailGlobalHourlyKey
 
 	passwordSignupKey     = "password-signup"
 	signupIPLimitKey      = "signup-ip-limit"
@@ -279,114 +291,165 @@ func settingsSchema() settings.Schema {
 		Mounts:    []settings.Mount{{Value: &defaults}},
 		Items: map[string]settings.Item{
 			flowTTLKey: {
-				Description: "how long a login flow lives in the key-value store before it expires, from " +
-					minFlowTTL.String() + " to " + maxFlowTTL.String(),
+				TitleKey:       flowTTLPath + ".title",
+				DescriptionKey: flowTTLPath + ".description",
+				Description: "how long a login flow lives before it expires; the flow record and the flow " +
+					"cookie both expire with it, and a change applies to flows started afterwards",
 				Domain: settings.DomainOf("durations from "+minFlowTTL.String()+" to "+maxFlowTTL.String(),
 					flowTTLInDomain),
 			},
 			callBudgetKey: {
-				Description: "the budget of one call to a login method, covering an external provider's " +
-					"round trips, from " + minCallBudget.String() + " to " + maxCallBudget.String(),
+				TitleKey:       callBudgetPath + ".title",
+				DescriptionKey: callBudgetPath + ".description",
+				Description: "how long one call to a login method may take, covering an external " +
+					"provider's round trips; a call that runs past it is canceled",
 				Domain: settings.DomainOf("durations from "+minCallBudget.String()+" to "+maxCallBudget.String(),
 					callBudgetInDomain),
 			},
 			defaultReturnToKey: {
+				TitleKey:       defaultReturnToPath + ".title",
+				DescriptionKey: defaultReturnToPath + ".description",
 				Description: "where a callback lands the user agent when the flow recorded no return " +
 					"target: an identity-provider-initiated SAML sign-in, a login the callback completes or " +
-					"leaves needing a factor, and a callback of a purpose other than login",
+					"leaves needing a factor, and a callback of a purpose other than login; an address that " +
+					"fails the return-address check, or an empty one, gives /",
 			},
 			callbackErrorToKey: {
+				TitleKey:       callbackErrorToPath + ".title",
+				DescriptionKey: callbackErrorToPath + ".description",
 				Description: "where a failed callback lands the user agent when the callback is a top-level " +
 					"browser navigation, carrying the problem code in the URL fragment as " +
 					"authn_error; a callback of a purpose other than login lands on its own return target " +
-					"instead, and a request that is not a navigation is answered the problem document",
+					"instead, and a request that is not a navigation is answered the problem document; an " +
+					"address that fails the return-address check is not redirected to",
 			},
 			disabledMethodsKey: {
+				TitleKey:       disabledMethodsPath + ".title",
+				DescriptionKey: disabledMethodsPath + ".description",
 				Description: "the login methods turned off at run time, by name, as a JSON array of strings; " +
 					"the password method is not among them and a write naming it is refused",
 				Domain: settings.DomainOf("a JSON array of login method names other than password",
 					disabledMethodsTextInDomain),
 			},
 			deliveryModesKey: {
+				TitleKey:       deliveryModesPath + ".title",
+				DescriptionKey: deliveryModesPath + ".description",
 				Description: "the delivery modes a login may ask for, as a JSON array of a non-empty subset " +
-					"of session and token",
+					"of session and token; token also needs the token capability in the assembly",
 				Domain: settings.DomainOf("a JSON array of a non-empty subset of session and token",
 					deliveryModesTextInDomain),
 			},
 			ipLimitKey: {
+				TitleKey:       ipLimitPath + ".title",
+				DescriptionKey: ipLimitPath + ".description",
 				Description: "a coarse cap on the verification messages one source address may trigger per " +
-					"minute, zero turning the layer off",
+					"minute, zero turning the layer off, counted by clock minute",
 				Domain: settings.DomainOf("whole numbers from 0 to 10000", ipLimitInDomain),
 			},
 			passwordResetKey: {
-				Description: "whether the anonymous password reset is open: closed or open; open relaxes a " +
-					"check",
+				TitleKey:       passwordResetPath + ".title",
+				DescriptionKey: passwordResetPath + ".description",
+				Control:        settings.ControlSelect,
+				Options: []settings.Option{
+					{Value: passwordResetClosed, LabelKey: passwordResetPath + ".option." + passwordResetClosed},
+					{Value: passwordResetOpen, LabelKey: passwordResetPath + ".option." + passwordResetOpen},
+				},
+				Description: "whether a user who is not signed in may reset a password with a verification " +
+					"code, closed or open; closed refuses every anonymous reset request, and open relaxes " +
+					"the check that a user who is not signed in may not reset a password and lets such a " +
+					"user reset it with an email or SMS code",
 				Domain: settings.DomainOf("closed or open", passwordResetInDomain),
 			},
 			passwordResetTicketTTLKey: {
+				TitleKey:       passwordResetTicketTTLPath + ".title",
+				DescriptionKey: passwordResetTicketTTLPath + ".description",
 				Description: "how long a proved anonymous password reset may wait before the new password is " +
-					"written, from " + minPasswordResetTicketTTL.String() + " to " +
-					maxPasswordResetTicketTTL.String(),
+					"written; past it the reset has to start over",
 				Domain: settings.DomainOf("durations from "+minPasswordResetTicketTTL.String()+" to "+
 					maxPasswordResetTicketTTL.String(), passwordResetTicketTTLInDomain),
 			},
 			emailCodeTTLKey: {
-				Description: "how long a self-service email verification code lives, from " +
-					minEmailCodeTTL.String() + " to " + maxEmailCodeTTL.String(),
+				TitleKey:       emailCodeTTLPath + ".title",
+				DescriptionKey: emailCodeTTLPath + ".description",
+				Description: "how long an email verification code sent for adding an email address or for " +
+					"an anonymous password reset lives",
 				Domain: settings.DomainOf("durations from "+minEmailCodeTTL.String()+" to "+maxEmailCodeTTL.String(),
 					emailCodeTTLInDomain),
 			},
 			emailResendKey: {
-				Description: "how soon another self-service email verification code may be asked for, from " +
-					minEmailResend.String() + " to " + maxEmailResend.String(),
+				TitleKey:       emailResendPath + ".title",
+				DescriptionKey: emailResendPath + ".description",
+				Description: "how soon another email verification code may be asked for when adding an email " +
+					"address or resetting a password anonymously",
 				Domain: settings.DomainOf("durations from "+minEmailResend.String()+" to "+maxEmailResend.String(),
 					emailResendInDomain),
 			},
 			emailPerAddressHourlyKey: {
+				TitleKey:       emailPerAddressHourlyPath + ".title",
+				DescriptionKey: emailPerAddressHourlyPath + ".description",
 				Description: "how many email verification codes one normalized address may be sent in an hour, " +
-					"across sessions and accounts",
+					"across sessions and accounts; adding an email address and an anonymous password reset " +
+					"are counted separately, by UTC hour",
 				Domain: settings.DomainOf("whole numbers from "+
 					fmt.Sprint(minEmailPerAddressHourly)+" to "+fmt.Sprint(maxEmailPerAddressHourly),
 					emailPerAddressHourlyInDomain),
 			},
 			emailPerAddressDailyKey: {
+				TitleKey:       emailPerAddressDailyPath + ".title",
+				DescriptionKey: emailPerAddressDailyPath + ".description",
 				Description: "how many email verification codes one normalized address may be sent in a day, " +
-					"across sessions and accounts",
+					"across sessions and accounts; adding an email address and an anonymous password reset " +
+					"are counted separately, by UTC day",
 				Domain: settings.DomainOf("whole numbers from "+
 					fmt.Sprint(minEmailPerAddressDaily)+" to "+fmt.Sprint(maxEmailPerAddressDaily),
 					emailPerAddressDailyInDomain),
 			},
 			emailPerAccountHourlyKey: {
+				TitleKey:       emailPerAccountHourlyPath + ".title",
+				DescriptionKey: emailPerAccountHourlyPath + ".description",
 				Description: "how many email verification codes one account may ask for in an hour, whatever " +
-					"addresses it names",
+					"addresses it names; adding an email address and an anonymous password reset are " +
+					"counted separately, by UTC hour",
 				Domain: settings.DomainOf("whole numbers from "+
 					fmt.Sprint(minEmailPerAccountHourly)+" to "+fmt.Sprint(maxEmailPerAccountHourly),
 					emailPerAccountHourlyInDomain),
 			},
 			emailPerAccountDailyKey: {
+				TitleKey:       emailPerAccountDailyPath + ".title",
+				DescriptionKey: emailPerAccountDailyPath + ".description",
 				Description: "how many email verification codes one account may ask for in a UTC day, " +
-					"whatever addresses it names",
+					"whatever addresses it names; adding an email address and an anonymous password reset " +
+					"are counted separately",
 				Domain: settings.DomainOf("whole numbers from "+
 					fmt.Sprint(minEmailPerAccountDaily)+" to "+fmt.Sprint(maxEmailPerAccountDaily),
 					emailPerAccountDailyInDomain),
 			},
 			emailPerSourceHourlyKey: {
+				TitleKey:       emailPerSourceHourlyPath + ".title",
+				DescriptionKey: emailPerSourceHourlyPath + ".description",
 				Description: "how many email verification codes one request source address may ask for in an " +
-					"hour, whatever addresses, accounts or sessions it names",
+					"hour, whatever addresses, accounts or sessions it names; adding an email address and an " +
+					"anonymous password reset are counted separately, by UTC hour",
 				Domain: settings.DomainOf("whole numbers from "+
 					fmt.Sprint(minEmailPerSourceHourly)+" to "+fmt.Sprint(maxEmailPerSourceHourly),
 					emailPerSourceHourlyInDomain),
 			},
 			emailPerSourceDailyKey: {
+				TitleKey:       emailPerSourceDailyPath + ".title",
+				DescriptionKey: emailPerSourceDailyPath + ".description",
 				Description: "how many email verification codes one request source address may ask for in a " +
-					"UTC day, whatever addresses, accounts or sessions it names",
+					"UTC day, whatever addresses, accounts or sessions it names; adding an email address and " +
+					"an anonymous password reset are counted separately",
 				Domain: settings.DomainOf("whole numbers from "+
 					fmt.Sprint(minEmailPerSourceDaily)+" to "+fmt.Sprint(maxEmailPerSourceDaily),
 					emailPerSourceDailyInDomain),
 			},
 			emailGlobalHourlyKey: {
+				TitleKey:       emailGlobalHourlyPath + ".title",
+				DescriptionKey: emailGlobalHourlyPath + ".description",
 				Description: "how many email verification codes the whole deployment may send in an hour, " +
-					"across every account and address",
+					"across every account and address; adding an email address and an anonymous password " +
+					"reset are counted separately, by UTC hour",
 				Domain: settings.DomainOf("whole numbers from "+
 					fmt.Sprint(minEmailGlobalHourly)+" to "+fmt.Sprint(maxEmailGlobalHourly),
 					emailGlobalHourlyInDomain),

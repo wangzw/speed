@@ -107,6 +107,7 @@ func Module() core.Module {
 			feature.Spec{Name: ModuleName},
 			schema(),
 			settingsSchema(),
+			messageCatalog,
 			db.Migrations{FS: migrationsFS},
 		},
 		Prepare: func(_ context.Context, reg *core.Registry) (core.Enablement, error) {

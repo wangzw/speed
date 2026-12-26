@@ -54,12 +54,17 @@ func settingsSchema() settings.Schema {
 		Mounts:    []settings.Mount{{Value: &defaults}},
 		Items: map[string]settings.Item{
 			maxTTLKey: {
-				Description: "the longest an impersonation may last, from " + minMaxTTL.String() +
-					" to " + maxMaxTTL.String(),
+				TitleKey:       maxTTLPath + ".title",
+				DescriptionKey: maxTTLPath + ".description",
+				Description: "the longest an impersonation may last; a requested length above it, or none, " +
+					"takes this value, and it never runs past the remaining time of the administrator's " +
+					"own session",
 				Domain: settings.DomainOf("durations from "+minMaxTTL.String()+" to "+
 					maxMaxTTL.String(), maxTTLInDomain),
 			},
 			maxAuthAgeKey: {
+				TitleKey:       maxAuthAgePath + ".title",
+				DescriptionKey: maxAuthAgePath + ".description",
 				Description: "how recent the administrator's local multi-factor authentication must be to begin " +
 					"an impersonation, from " + minMaxAuthAge.String() + " to " + maxMaxAuthAge.String(),
 				Domain: settings.DomainOf("durations from "+minMaxAuthAge.String()+" to "+

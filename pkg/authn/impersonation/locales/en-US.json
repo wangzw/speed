@@ -1,0 +1,6 @@
+{
+  "authn.impersonation.max-ttl.title": "Longest impersonation",
+  "authn.impersonation.max-ttl.description": "The longest an impersonation may last. A requested length above it, or none, takes this value, and it never runs past the remaining time of the administrator's own session.",
+  "authn.impersonation.max-auth-age.title": "Authentication age to start an impersonation",
+  "authn.impersonation.max-auth-age.description": "How recent the administrator's local multi-factor authentication must be to start an impersonation. Past it, the administrator has to verify again."
+}

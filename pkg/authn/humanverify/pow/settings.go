@@ -38,16 +38,22 @@ func Schema() settings.Schema {
 		Mounts:    []settings.Mount{{Value: &settingDefaults}},
 		Items: map[string]settings.Item{
 			DifficultyKey: {
+				TitleKey:       difficultyPath + ".title",
+				DescriptionKey: difficultyPath + ".description",
 				Description: "the number of leading zero bits a proof-of-work hash must carry; " +
 					"higher values take exponentially more work",
 				Domain: settings.DomainOf("integers from 18 to 22", difficultyInDomain),
 			},
 			ChallengeTTLKey: {
+				TitleKey:       challengeTTLPath + ".title",
+				DescriptionKey: challengeTTLPath + ".description",
 				Description: "how long an issued proof-of-work challenge stays valid, which bounds the " +
 					"time a client has to solve it",
 				Domain: settings.DomainOf("durations from 1m to 15m", challengeTTLInDomain),
 			},
 			GlobalIssueLimitKey: {
+				TitleKey:       globalIssueLimitPath + ".title",
+				DescriptionKey: globalIssueLimitPath + ".description",
 				Description: "how many proof-of-work challenges all sources together may be issued in " +
 					"one one-minute window; a set of source addresses cannot multiply the total work " +
 					"past this bound",

@@ -1,0 +1,8 @@
+{
+  "authn.sso.assertion-max-age.title": "SAML 断言的最长时效",
+  "authn.sso.assertion-max-age.description": "由本站发起的 SAML 登录中，断言的签发时刻最多可以早于现在多久，超过就拒绝。由身份提供方发起的登录固定为两分钟，不受这一项影响。",
+  "authn.sso.provider-cache-ttl.title": "提供方的缓存时长",
+  "authn.sso.provider-cache-ttl.description": "OIDC 提供方与 SAML 服务提供方的配置在每个进程的缓存里保留多久。",
+  "authn.sso.egress-timeout.title": "访问身份提供方的超时",
+  "authn.sso.egress-timeout.description": "向身份提供方发出的每一次外部请求的时限，例如 OIDC 发现、授权码交换与拉取 SAML 元数据。"
+}

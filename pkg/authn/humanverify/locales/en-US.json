@@ -1,0 +1,10 @@
+{
+  "authn.humanverify.pow.difficulty.title": "Proof-of-work difficulty",
+  "authn.humanverify.pow.difficulty.description": "The number of leading zero bits a proof-of-work hash must carry; each additional bit roughly doubles the work a client does. It applies to challenges issued afterwards, and only when human verification uses proof of work.",
+  "authn.humanverify.pow.challenge-ttl.title": "Proof-of-work challenge lifetime",
+  "authn.humanverify.pow.challenge-ttl.description": "How long an issued proof-of-work challenge stays valid, which bounds the time a client has to solve it.",
+  "authn.humanverify.pow.global-issue-limit.title": "Proof-of-work challenges per minute",
+  "authn.humanverify.pow.global-issue-limit.description": "How many proof-of-work challenges all sources together may be issued in one minute, so that many source addresses cannot multiply the total work past this bound.",
+  "authn.humanverify.captcha.global-issue-limit.title": "Captcha challenges per minute",
+  "authn.humanverify.captcha.global-issue-limit.description": "How many captcha challenges all sources together may be issued in one minute; the image, slider and audio forms share this one count. It applies only when human verification uses the captcha."
+}
