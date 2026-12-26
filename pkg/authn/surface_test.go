@@ -1374,11 +1374,10 @@ func reservedClaimNamesFromDoc(t *testing.T) []string {
 	t.Helper()
 	const anchor = "The reserved claim names are a closed set: "
 	norm := strings.Join(strings.Fields(claimsContributorDoc(t)), " ")
-	start := strings.Index(norm, anchor)
-	if start < 0 {
+	_, rest, found := strings.Cut(norm, anchor)
+	if !found {
 		t.Fatalf("the ClaimsContributor doc does not state the reserved claim set; it reads:\n%s", norm)
 	}
-	rest := norm[start+len(anchor):]
 	end := strings.IndexByte(rest, '.')
 	if end < 0 {
 		t.Fatalf("the reserved claim set in the doc does not end with a period; it reads:\n%s", norm)

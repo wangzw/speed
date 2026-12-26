@@ -3,6 +3,7 @@ package admin
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -61,8 +62,8 @@ func problemType(t *testing.T, body string) string {
 }
 
 func codeOf(problemType string) string {
-	if i := strings.LastIndex(problemType, ":"); i >= 0 {
-		return problemType[i+1:]
+	if _, after, ok := strings.CutLast(problemType, ":"); ok {
+		return after
 	}
 	return problemType
 }
@@ -789,9 +790,7 @@ func TestProviderCreateRequiresItsFields(t *testing.T) {
 		t.Run("no "+drop, func(t *testing.T) {
 			r := newRig(t)
 			body := map[string]any{}
-			for k, v := range full {
-				body[k] = v
-			}
+			maps.Copy(body, full)
 			body[drop] = ""
 			rec := r.do(http.MethodPost, "/api/v1/tenants/"+tenantA+"/sso/providers", body, fresh()...)
 			if rec.Code != http.StatusBadRequest {

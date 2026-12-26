@@ -407,7 +407,7 @@ func defaultText(entry keyEntry) (string, error) {
 	if entry.kind != kindText {
 		return text, nil
 	}
-	decoder, ok := reflect.New(entry.typ).Interface().(encoding.TextUnmarshaler)
+	decoder, ok := reflect.TypeAssert[encoding.TextUnmarshaler](reflect.New(entry.typ))
 	if !ok {
 		return "", fmt.Errorf("%s does not decode itself from text", typeName(entry.typ))
 	}

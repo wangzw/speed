@@ -274,9 +274,7 @@ func TestCopiesHoldUnderConcurrentUse(t *testing.T) {
 
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range 200 {
 				m := id.Methods()
 				m[0] = model.MethodSMS
@@ -291,16 +289,14 @@ func TestCopiesHoldUnderConcurrentUse(t *testing.T) {
 					return
 				}
 			}
-		}()
+		})
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for range 200 {
 			p.Methods[0] = model.MethodSAML
 			p.Attributes["region"] = "xx"
 		}
-	}()
+	})
 	wg.Wait()
 }
 
