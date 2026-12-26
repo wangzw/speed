@@ -263,6 +263,23 @@ export async function disableServiceAccount(
   accountName: string,
 ): Promise<void> {
   await serviceAccountStatusButton(detail, 'disable').click()
+  const page = detail.page()
+  const dialog = page.getByRole('dialog', {
+    name: copy('adminUi', 'serviceAccounts.status.disableConfirm.title', {
+      name: accountName,
+    }),
+    exact: true,
+  })
+  await expect(dialog).toBeVisible()
+  await dialog
+    .getByRole('button', {
+      name: copy(
+        'adminUi',
+        'serviceAccounts.status.disableConfirm.confirmLabel',
+      ),
+      exact: true,
+    })
+    .click()
   await expect(
     detail.getByText(
       copy('adminUi', 'serviceAccounts.status.disabledSaved', {
@@ -364,7 +381,7 @@ export async function unbindServiceAccountRole(
   ).toBeVisible()
   await dialog
     .getByRole('button', {
-      name: copy('adminUi', 'common.confirm'),
+      name: copy('adminUi', 'serviceAccounts.roles.unbindConfirm'),
       exact: true,
     })
     .click()
@@ -564,7 +581,7 @@ export async function revokeServiceSecret(
   await expect(dialog).toBeVisible()
   await dialog
     .getByRole('button', {
-      name: copy('adminUi', 'common.confirm'),
+      name: copy('adminUi', 'serviceAccounts.secrets.revokeConfirm'),
       exact: true,
     })
     .click()

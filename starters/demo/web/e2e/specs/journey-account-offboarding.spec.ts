@@ -100,6 +100,15 @@ function statusSavedNotice(): string {
   })
 }
 
+function disableConfirmDialog(page: Page): Locator {
+  return page.getByRole('dialog').filter({
+    has: page.getByRole('button', {
+      name: copy('adminUi', 'accounts.disableConfirm.confirmLabel'),
+      exact: true,
+    }),
+  })
+}
+
 function statusLine(panel: Locator, status: string): Locator {
   return panel.getByText(
     copy('adminUi', 'accounts.detail.statusLine', { value: status }),
@@ -419,6 +428,13 @@ test('account-offboarding: an operator disables a member and the member returns 
           exact: true,
         })
         .click()
+      await expect(disableConfirmDialog(page)).toBeVisible()
+      await disableConfirmDialog(page)
+        .getByRole('button', {
+          name: copy('adminUi', 'accounts.disableConfirm.confirmLabel'),
+          exact: true,
+        })
+        .click()
 
       await expect(
         dialog.getByText(statusSavedNotice(), { exact: true }),
@@ -731,7 +747,20 @@ test('account-offboarding: the save control keeps keyboard focus through its wri
     })
 
     await page.keyboard.press('Enter')
-    await expect(saveStatus).toBeFocused()
+    const confirm = disableConfirmDialog(page)
+    await expect(confirm).toBeVisible()
+    await expect(
+      confirm.getByRole('button', {
+        name: copy('adminUi', 'common.cancel'),
+        exact: true,
+      }),
+    ).toBeFocused()
+    await confirm
+      .getByRole('button', {
+        name: copy('adminUi', 'accounts.disableConfirm.confirmLabel'),
+        exact: true,
+      })
+      .click()
     await sent
     await expect(saveStatus).toBeFocused()
 
@@ -1001,6 +1030,13 @@ test.describe('the multi-factor window has elapsed before the restore', () => {
       await detail
         .getByRole('button', {
           name: copy('adminUi', 'accounts.status.submit'),
+          exact: true,
+        })
+        .click()
+      await expect(disableConfirmDialog(page)).toBeVisible()
+      await disableConfirmDialog(page)
+        .getByRole('button', {
+          name: copy('adminUi', 'accounts.disableConfirm.confirmLabel'),
           exact: true,
         })
         .click()

@@ -2236,7 +2236,7 @@ test.describe('the organization SSO page', () => {
           exact: true,
         })
         .getByRole('button', {
-          name: copy('adminUi', 'common.confirm'),
+          name: copy('adminUi', 'sso.deleteConfirm'),
           exact: true,
         })
         .click()

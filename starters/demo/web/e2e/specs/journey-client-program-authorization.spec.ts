@@ -367,6 +367,19 @@ async function disableAccount(page: Page): Promise<void> {
       exact: true,
     })
     .click()
+  const disableConfirm = page.getByRole('dialog').filter({
+    has: page.getByRole('button', {
+      name: copy('adminUi', 'accounts.disableConfirm.confirmLabel'),
+      exact: true,
+    }),
+  })
+  await expect(disableConfirm).toBeVisible()
+  await disableConfirm
+    .getByRole('button', {
+      name: copy('adminUi', 'accounts.disableConfirm.confirmLabel'),
+      exact: true,
+    })
+    .click()
   await expect(
     dialog.getByText(
       copy('adminUi', 'accounts.detail.statusLine', {
