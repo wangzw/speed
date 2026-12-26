@@ -105,12 +105,13 @@ type AuthnInvitePage struct {
 type AuthnInviteAccept struct {
 	_ struct{} `description:"The membership an acceptance wrote."`
 
-	Account   string `json:"account" required:"true" description:"Identifier of the authenticated account the membership belongs to."`
-	Tenant    string `json:"tenant" required:"true" description:"The name of the tenant the membership was written in."`
-	Active    bool   `json:"active" required:"true" description:"Whether the membership is active; a suspended membership is refused rather than reactivated."`
-	Source    string `json:"source" required:"true" description:"The membership's source: invite when this acceptance created it, the source it already had when it was there."`
-	SSOExempt bool   `json:"sso_exempt" required:"true" description:"Whether the membership is exempt from SSO enforcement; an existing exemption is preserved."`
-	Role      string `json:"role,omitempty" description:"The role the acceptance bound to the account in the tenant. Absent when the invitation carried no role, never null."`
+	Account     string `json:"account" required:"true" description:"Identifier of the authenticated account the membership belongs to."`
+	Tenant      string `json:"tenant" required:"true" description:"The name of the tenant the membership was written in."`
+	Active      bool   `json:"active" required:"true" description:"Whether the membership is active; a suspended membership is refused rather than reactivated."`
+	Source      string `json:"source" required:"true" description:"The membership's source: invite when this acceptance created it, the source it already had when it was there."`
+	SSOExempt   bool   `json:"sso_exempt" required:"true" description:"Whether the membership is exempt from SSO enforcement; an existing exemption is preserved."`
+	Role        string `json:"role,omitempty" description:"The role the acceptance bound to the account in the tenant. Absent when the invitation carried no role, never null."`
+	MFASetupDue bool   `json:"mfa_setup_due" required:"true" description:"Whether the accepted organization requires multi-factor authentication and the account has no enabled factor yet, so the account's next sign-in stops at the enrollment step first; false when that cannot be determined."`
 }
 
 type issueInput struct {

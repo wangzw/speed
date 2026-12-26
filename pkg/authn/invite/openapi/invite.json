@@ -12,6 +12,10 @@
             "description": "Whether the membership is active; a suspended membership is refused rather than reactivated.",
             "type": "boolean"
           },
+          "mfa_setup_due": {
+            "description": "Whether the accepted organization requires multi-factor authentication and the account has no enabled factor yet, so the account's next sign-in stops at the enrollment step first; false when that cannot be determined.",
+            "type": "boolean"
+          },
           "role": {
             "description": "The role the acceptance bound to the account in the tenant. Absent when the invitation carried no role, never null.",
             "type": "string"
@@ -34,7 +38,8 @@
           "tenant",
           "active",
           "source",
-          "sso_exempt"
+          "sso_exempt",
+          "mfa_setup_due"
         ],
         "type": "object"
       },

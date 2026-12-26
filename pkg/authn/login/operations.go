@@ -163,7 +163,7 @@ type AuthnLoginFlow struct {
 
 // AuthnLoginStep is what the client does next.
 type AuthnLoginStep struct {
-	_ struct{} "description:\"What the client does at the flow's current step. Only the members that belong to `kind` are present: `challenge` carries `fields`; a pending signup of a social first login also carries `provided_method`, `provided_display_name` and `provided_email`; `redirect` carries `url` and `method`; `factor` carries `factors`; `enroll` carries `kinds`; `webauthn` carries `options`; `complete` carries nothing.\""
+	_ struct{} "description:\"What the client does at the flow's current step. Only the members that belong to `kind` are present: `challenge` carries `fields`; a pending signup of a social first login also carries `provided_method`, `provided_display_name` and `provided_email`; `redirect` carries `url` and `method`; `factor` carries `factors`; `enroll` carries `kinds` and, when an organization requires multi-factor, `organizations`; `webauthn` carries `options`; `complete` carries nothing.\""
 
 	// Kind decides which other members are set.
 	Kind string `json:"kind" required:"true" description:"What the client does next: challenge, redirect, factor, enroll, complete or webauthn"`
@@ -187,8 +187,21 @@ type AuthnLoginStep struct {
 	Factors []AuthnLoginFactor `json:"factors,omitempty" description:"The factors a second-factor step offers"`
 	// Kinds is set on an enroll step only.
 	Kinds []string `json:"kinds,omitempty" description:"The factor kinds an enroll step takes in"`
+	// Organizations is set on an enroll step only, when an organization requires multi-factor.
+	Organizations []AuthnLoginOrganization `json:"organizations,omitempty" description:"The organizations whose multi-factor requirement applies, named by display name; present on an enroll step only and omitted when no organization requires multi-factor"`
 	// Options is set on a webauthn step only.
 	Options any "json:\"options,omitempty\" description:\"The data a webauthn step carries: the public-key creation or request options of a WebAuthn ceremony, or, for a TOTP enrollment, an object with an `otpauth_uri` the client renders as a QR code.\""
+}
+
+// AuthnLoginOrganization is one organization whose multi-factor requirement
+// applies to the account enrolling a factor.
+type AuthnLoginOrganization struct {
+	_ struct{} `description:"One organization whose multi-factor requirement applies to the account enrolling a factor."`
+
+	// Name is the organization's name, the label a client shows when DisplayName is absent.
+	Name string `json:"name" required:"true" description:"The organization's name"`
+	// DisplayName is the name the organization is shown by, free text its administrators chose; absent when it carries none.
+	DisplayName string `json:"display_name,omitempty" description:"The organization's display name; absent when it has none, in which case the client shows the name"`
 }
 
 // AuthnLoginField is one input a method asks the client for.

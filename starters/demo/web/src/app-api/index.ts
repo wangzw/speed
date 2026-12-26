@@ -763,6 +763,8 @@ export interface AuthnInviteAccept {
   account: string;
   /** Whether the membership is active; a suspended membership is refused rather than reactivated. */
   active: boolean;
+  /** Whether the accepted organization requires multi-factor authentication and the account has no enabled factor yet, so the account's next sign-in stops at the enrollment step first; false when that cannot be determined. */
+  mfa_setup_due: boolean;
   /** The role the acceptance bound to the account in the tenant. Absent when the invitation carried no role, never null. */
   role?: string;
   /** The membership's source: invite when this acceptance created it, the source it already had when it was there. */
@@ -988,7 +990,17 @@ export interface AuthnLoginField {
 }
 
 /**
- * What the client does at the flow's current step. Only the members that belong to `kind` are present: `challenge` carries `fields`; a pending signup of a social first login also carries `provided_method`, `provided_display_name` and `provided_email`; `redirect` carries `url` and `method`; `factor` carries `factors`; `enroll` carries `kinds`; `webauthn` carries `options`; `complete` carries nothing.
+ * One organization whose multi-factor requirement applies to the account enrolling a factor.
+ */
+export interface AuthnLoginOrganization {
+  /** The organization's display name; absent when it has none, in which case the client shows the name */
+  display_name?: string;
+  /** The organization's name */
+  name: string;
+}
+
+/**
+ * What the client does at the flow's current step. Only the members that belong to `kind` are present: `challenge` carries `fields`; a pending signup of a social first login also carries `provided_method`, `provided_display_name` and `provided_email`; `redirect` carries `url` and `method`; `factor` carries `factors`; `enroll` carries `kinds` and, when an organization requires multi-factor, `organizations`; `webauthn` carries `options`; `complete` carries nothing.
  */
 export interface AuthnLoginStep {
   /** How long a challenge lives, in seconds. No handler of this fragment sets it, so the member is absent from every answer. */
@@ -1005,6 +1017,8 @@ export interface AuthnLoginStep {
   method?: string;
   /** The data a webauthn step carries: the public-key creation or request options of a WebAuthn ceremony, or, for a TOTP enrollment, an object with an `otpauth_uri` the client renders as a QR code. */
   options?: unknown;
+  /** The organizations whose multi-factor requirement applies, named by display name; present on an enroll step only and omitted when no organization requires multi-factor */
+  organizations?: AuthnLoginOrganization[];
   /** The provider's name for the person, carried by the pending signup of a social first login for the client to show read-only; absent when the provider gave none and for every other step */
   provided_display_name?: string;
   /** The address the provider declared verified, carried by the pending signup of a social first login for the client to show read-only; absent when the provider declared no verified address and for every other step */
