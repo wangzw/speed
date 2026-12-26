@@ -160,10 +160,6 @@ async function chooseTarget(page: Page): Promise<void> {
   await chooseAccount(page, TARGET.username, TARGET.displayName)
 }
 
-async function chooseOperatorAsTarget(page: Page): Promise<void> {
-  await chooseAccount(page, OPERATOR.username, OPERATOR.displayName)
-}
-
 async function accountIdFromRoster(
   page: Page,
   displayName: string,
@@ -342,15 +338,9 @@ test('impersonation-for-support: the operator acts as a member and the record an
   const dialog = stepUpDialog(page)
   const expectFormKept = async (): Promise<void> => {
     await expect(targetField(page)).toHaveValue(
-      new RegExp(escapeRegExp(OPERATOR.displayName)),
+      new RegExp(escapeRegExp(TARGET.displayName)),
     )
     await expect(reasonField(page)).toHaveValue(REASON)
-  }
-  const submitProbe = async (): Promise<void> => {
-    await chooseOperatorAsTarget(page)
-    await reasonField(page).fill(REASON)
-    await expect(startButton(page)).toBeEnabled()
-    await startButton(page).click()
   }
   let postsAtCancel = 0
 
@@ -444,6 +434,22 @@ test('impersonation-for-support: the operator acts as a member and the record an
       }),
     ).toBeVisible()
     await expect(
+      page.getByText(
+        copy('adminUi', 'impersonations.start.authAge', {
+          authAge: '1 minute',
+        }),
+        { exact: true },
+      ),
+    ).toBeVisible()
+    await expect(
+      page.getByText(
+        copy('adminUi', 'impersonations.start.ttlHelper', {
+          maxTtl: '30 minutes',
+        }),
+        { exact: true },
+      ),
+    ).toBeVisible()
+    await expect(
       page.getByText(copy('adminUi', 'impersonations.start.tenantHint'), {
         exact: true,
       }),
@@ -488,11 +494,23 @@ test('impersonation-for-support: the operator acts as a member and the record an
       tenantSelector(page),
       page.getByRole('option', { name: TENANT, exact: true }),
     )
+    const targetSearch = targetField(page)
+    await targetSearch.click()
+    await targetSearch.fill(OPERATOR.username)
+    await expect(
+      page.getByText(copy('adminUi', 'accountSelector.empty'), {
+        exact: true,
+      }),
+    ).toBeVisible()
+    await expect(page.getByRole('option')).toHaveCount(0)
+    await targetSearch.press('Escape')
     await chooseTarget(page)
     await expect(startButton(page)).toBeEnabled()
 
     await expect(ttlField(page)).toContainText(
-      copy('adminUi', 'impersonations.start.ttlOption.deploymentDefault'),
+      copy('adminUi', 'impersonations.start.ttlOption.deploymentDefault', {
+        maxTtl: '30 minutes',
+      }),
     )
 
     let startPosts = 0
@@ -521,69 +539,19 @@ test('impersonation-for-support: the operator acts as a member and the record an
     expect(startPosts).toBe(0)
     page.off('request', countStartPost)
 
-    await submitProbe()
-
-    // Either the in-window refusal appears at once or the freshness refusal opens the step-up; in the second case the step-up replays the same request, which is then refused.
-    await expect(restricted.or(dialog)).toBeVisible({
-      timeout: scaledTimeout(20_000),
-    })
-
-    if (await restricted.isVisible()) {
-      await expect(restricted).toBeVisible()
-      await expectFormKept()
-    } else {
-      const beforeSmsCode = server.log.mark()
-      await dialog
-        .getByRole('button', {
-          name: copy('adminUi', 'stepUp.factorKind.sms'),
-          exact: true,
-        })
-        .click()
-
-      const codeField = dialog.getByRole('textbox', {
-        name: copy('adminUi', 'stepUp.codeLabel'),
+    await chooseTarget(page)
+    await reasonField(page).fill(REASON)
+    await expect(
+      page.getByText(copy('adminUi', 'impersonations.start.reverifyNeeded'), {
         exact: true,
-      })
-      await expect(codeField).toBeVisible()
-      const { code } = await waitForVerificationCode(
-        server.log,
-        'sms',
-        OPERATOR_PHONE,
-        { after: beforeSmsCode },
-      )
-      await codeField.fill(code)
-      const verifiedFrom = startReasons.length
-      const verify = dialog.getByRole('button', {
-        name: copy('adminUi', 'stepUp.submit'),
-        exact: true,
-      })
-      await verify.click()
-      await expect(codeField).toHaveCount(0)
-      await expect(dialog).toHaveCount(0)
-      expect(startReasons.slice(verifiedFrom)).toEqual([REASON])
-      await expect(restricted).toBeVisible()
-    }
+      }),
+    ).toBeVisible({ timeout: scaledTimeout(120_000) })
+    await startButton(page).click()
+    await expect(dialog).toBeVisible({ timeout: scaledTimeout(8_000) })
   })
 
   await test.step('step 2b: cancelling the step-up does not replay the refused start', async () => {
-    await expect(async () => {
-      if (await dialog.isVisible()) return
-      const answered = page.waitForResponse(
-        (response) =>
-          response.request().method() === 'POST' &&
-          new URL(response.url()).pathname === '/api/v1/auth/impersonation',
-      )
-      await submitProbe()
-      await answered
-      await dialog
-        .waitFor({ state: 'visible', timeout: scaledTimeout(3_000) })
-        .catch(() => undefined)
-      if (!(await dialog.isVisible())) {
-        await expect(restricted).toBeVisible()
-        throw new Error('the start has not asked for a step-up yet')
-      }
-    }).toPass({ timeout: scaledTimeout(120_000), intervals: [1_000] })
-
+    await expect(dialog).toBeVisible({ timeout: scaledTimeout(8_000) })
     postsAtCancel = startReasons.length
     await dialog
       .getByRole('button', {
