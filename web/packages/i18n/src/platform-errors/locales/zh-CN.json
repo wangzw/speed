@@ -9,6 +9,8 @@
     "authn.authorize_tenant_invalid": "所选组织不可用，请改选后再试。",
     "authn.bad_request": "提交的信息有误，请检查后重试。",
     "authn.browser_session_required": "当前登录状态不能批准这次请求。请本人在浏览器里登录后再从程序发起。",
+    "authn.cannot_delete_self": "不能删除自己的账户。请让另一位运营者操作。",
+    "authn.cannot_disable_self": "不能停用自己的账户。请让另一位运营者操作。",
     "authn.cannot_suspend_self": "不能停用自己的成员身份。请让另一位管理员操作。",
     "authn.conflict": "账户信息可能已发生变化，请刷新页面后重试。",
     "authn.contact_required": "请先验证邮箱地址再继续。",
