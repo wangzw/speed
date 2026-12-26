@@ -10,7 +10,6 @@ import {
 import { expect, test } from '../fixtures/demo'
 import { waitForVerificationCode } from '../fixtures/log'
 import {
-  adminEntry,
   openAccountMenu,
   switchOrganization,
 } from '../helpers/account-menu'
@@ -26,6 +25,7 @@ import {
   chooseComboboxOption,
   chooseSelectOption,
 } from '../helpers/select-option'
+import { enterAdmin } from '../helpers/sidebar-destinations'
 
 test.use({ seedMember: true })
 
@@ -621,8 +621,7 @@ test('personalize-interface: the chosen time zone drives times on every surface'
 
   await test.step('the audit page renders the recorded sign-in in Asia/Tokyo', async () => {
     await switchOrganization(page, platformOrganization.displayName)
-    await openAccountMenu(page)
-    await adminEntry(page).click()
+    await enterAdmin(page)
     await expect(adminNav(page)).toBeVisible()
 
     await adminNav(page)

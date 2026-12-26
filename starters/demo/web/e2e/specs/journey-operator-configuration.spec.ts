@@ -7,12 +7,12 @@ import { expect, test } from '../fixtures/demo'
 import { waitForVerificationCode } from '../fixtures/log'
 import {
   adminEntry,
-  openAccountMenu,
   switchOrganization,
 } from '../helpers/account-menu'
 import { chooseSelectOption } from '../helpers/select-option'
 import { copy, copyKey } from '../helpers/i18n'
 import { settingControlName } from '../helpers/settings'
+import { enterAdmin } from '../helpers/sidebar-destinations'
 
 // Keep the viewport wide enough that the settings table is not stacked.
 test.use({ viewport: { width: 1920, height: 1080 } })
@@ -252,14 +252,13 @@ test('operator-configuration: a switch is closed and reopened, and the audit tra
       const cardHref = await adminCard.getAttribute('href')
       expect(cardHref).not.toBeNull()
 
-      await openAccountMenu(page)
       const entry = adminEntry(page)
       await expect(entry).toBeVisible()
       const entryHref = await entry.getAttribute('href')
       expect(entryHref).not.toBeNull()
       expect(entryHref).toBe(cardHref)
 
-      await entry.click()
+      await enterAdmin(page)
 
       await adminNav(page)
         .getByRole('link', {

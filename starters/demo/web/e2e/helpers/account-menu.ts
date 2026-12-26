@@ -30,12 +30,7 @@ export async function expectAccountMenuName(
 
 export { closeAccountMenu, openAccountMenu } from './organization-admin.js'
 export type { AccountMenuSurface } from './organization-admin.js'
-
-export function adminEntry(page: Page): Locator {
-  return page
-    .getByRole('menu')
-    .getByRole('menuitem', { name: copy('demo', 'nav.admin'), exact: true })
-}
+export { adminEntry } from './sidebar-destinations.js'
 
 export function backToApp(page: Page): Locator {
   return page

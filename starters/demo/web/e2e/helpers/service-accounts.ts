@@ -10,7 +10,6 @@ import {
   columnIndex,
   escapeRegExp,
   grantsSection,
-  openAccountMenu,
   openOrganizationPage,
   rolesSection,
 } from './organization-admin'
@@ -26,21 +25,7 @@ export type SecretInstant = 'created' | 'expires' | 'lastUsed'
 export async function openOrganizationServiceAccountsPage(
   page: Page,
 ): Promise<void> {
-  await openAccountMenu(page)
-  await page
-    .getByRole('menu')
-    .getByRole('menuitem', {
-      name: copy('adminUi', 'organization.nav.serviceAccounts'),
-      exact: true,
-    })
-    .click()
-  await expect(
-    page.getByRole('heading', {
-      level: 1,
-      name: copy('adminUi', 'serviceAccounts.title'),
-      exact: true,
-    }),
-  ).toBeVisible()
+  await openOrganizationPage(page, 'serviceAccounts')
 }
 
 /** The service accounts list region. */
