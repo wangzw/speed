@@ -14,6 +14,7 @@ import { expectNoHorizontalOverflow } from '../test-utils/browser-overflow.js'
 import { clearTenant, seedTenant } from '../test-utils/tenant-url.js'
 import type { AdminImpersonation } from './operations.js'
 import enUS from './locales/en-US.json' with { type: 'json' }
+import zhCN from './locales/zh-CN.json' with { type: 'json' }
 
 const FLOOR_WIDTHS = [600, 900, 1200] as const
 
@@ -63,6 +64,65 @@ describe('ImpersonationsPage horizontal overflow in Chromium', () => {
       await screen.findAllByText('Operator')
       expect(screen.queryByText('staff-1')).toBeNull()
       await expectNoHorizontalOverflow()
+    })
+  }
+})
+
+describe('ImpersonationsPage section order in Chromium', () => {
+  for (const { width, height } of [
+    { width: 390, height: 844 },
+    { width: 1512, height: 982 },
+  ] as const) {
+    it(`stacks the organization choice, current, start and records sections at ${width}px`, async () => {
+      await page.viewport(width, height)
+      bindRequestFn(idleCallerSession)
+      const operations = createAdminOperations(
+        makeAdminBackend({
+          listTenants: () => Promise.resolve(TENANTS),
+        }),
+      )
+      renderWithProviders(<ImpersonationsPage />, { operations })
+
+      await screen.findByText(zhCN.impersonations.current.none)
+      const sectionOf = (element: Element): HTMLElement => {
+        const section = element.closest('section')
+        expect(section).not.toBeNull()
+        return section as HTMLElement
+      }
+      const sections = [
+        sectionOf(screen.getByLabelText(zhCN.common.tenant)),
+        sectionOf(
+          screen.getByRole('heading', {
+            level: 2,
+            name: zhCN.impersonations.current.title,
+          }),
+        ),
+        sectionOf(
+          screen.getByRole('heading', {
+            level: 2,
+            name: zhCN.impersonations.start.title,
+          }),
+        ),
+        sectionOf(
+          screen.getByRole('heading', {
+            level: 2,
+            name: zhCN.impersonations.records.title,
+          }),
+        ),
+      ]
+      const rects = sections.map((section) => section.getBoundingClientRect())
+      for (let index = 1; index < rects.length; index += 1) {
+        const previous = rects[index - 1]
+        const current = rects[index]
+        if (previous === undefined || current === undefined) {
+          throw new Error('expected a rect for each section')
+        }
+        expect(current.top).toBeGreaterThanOrEqual(previous.bottom - 1)
+      }
+      await document.fonts.ready
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
+        document.documentElement.clientWidth + 1,
+      )
     })
   }
 })

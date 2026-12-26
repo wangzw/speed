@@ -70,6 +70,8 @@ export interface TenantScopeProps {
   readonly disabled?: boolean
   /** A control rendered in the selector's own row, to its right (the refresh). */
   readonly trailing?: ReactNode
+  /** The id of text that describes the selector. */
+  readonly describedBy?: string
 }
 
 /** The tenant selector, fed by the platform roster read. */
@@ -81,6 +83,7 @@ export function TenantScope({
   onSeedCleared,
   disabled = false,
   trailing,
+  describedBy,
 }: TenantScopeProps) {
   const { t } = useAdminUiTranslation()
   const operations = useAdminOperations()
@@ -150,7 +153,14 @@ export function TenantScope({
   const selector = (
     <TextField
       select
-      slotProps={{ select: tenantMenu }}
+      slotProps={{
+        select: {
+          ...tenantMenu,
+          ...(describedBy === undefined
+            ? {}
+            : { SelectDisplayProps: { 'aria-describedby': describedBy } }),
+        },
+      }}
       size="small"
       label={t('common.tenant')}
       value={value}

@@ -285,6 +285,45 @@ describe('ImpersonationsPage', () => {
     expect(screen.getByText(zhCN.impersonations.needTenant.title)).toBeInTheDocument()
   })
 
+  it('orders the organization choice, current, start and records sections and keeps the empty state inside the records card', async () => {
+    const operations = withPage()
+    renderWithProviders(<ImpersonationsPage />, { operations })
+    await screen.findByText(zhCN.impersonations.current.none)
+
+    const tenantSelector = screen.getByLabelText(zhCN.common.tenant)
+    const current = screen.getByRole('heading', {
+      level: 2,
+      name: zhCN.impersonations.current.title,
+    })
+    const start = screen.getByRole('heading', {
+      level: 2,
+      name: zhCN.impersonations.start.title,
+    })
+    const records = screen.getByRole('heading', {
+      level: 2,
+      name: zhCN.impersonations.records.title,
+    })
+    expect(screen.getByText(zhCN.impersonations.scope.description)).toBeVisible()
+    expect(tenantSelector).toHaveAccessibleDescription(
+      zhCN.impersonations.scope.description,
+    )
+
+    const precedes = (first: Element, second: Element): boolean =>
+      (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+    expect(precedes(tenantSelector, current)).toBe(true)
+    expect(precedes(current, start)).toBe(true)
+    expect(precedes(start, records)).toBe(true)
+
+    const recordsCard = records.closest('section')
+    expect(recordsCard).not.toBeNull()
+    expect(
+      within(recordsCard as HTMLElement).getByRole('heading', {
+        level: 3,
+        name: zhCN.impersonations.needTenant.title,
+      }),
+    ).toBeInTheDocument()
+  })
+
   it('opens on the tenant named by the query string', async () => {
     window.history.replaceState({}, '', '/admin/impersonations?tenant=acme')
     try {
@@ -364,12 +403,24 @@ describe('ImpersonationsPage', () => {
     expect(selector).not.toHaveTextContent('Gone')
   })
 
-  it('renders the empty state when there is no record', async () => {
+  it('renders the empty state inside the records card with a distinct title and description', async () => {
     const user = userEvent.setup()
     const operations = withPage()
     renderWithProviders(<ImpersonationsPage />, { operations })
     await pickTenant(user)
-    expect(await screen.findByText(zhCN.impersonations.empty.title)).toBeInTheDocument()
+    const recordsHeading = await screen.findByRole('heading', {
+      level: 2,
+      name: zhCN.impersonations.records.title,
+    })
+    const recordsCard = recordsHeading.closest('section')
+    expect(recordsCard).not.toBeNull()
+    const records = within(recordsCard as HTMLElement)
+    const title = await records.findByRole('heading', {
+      level: 3,
+      name: zhCN.impersonations.empty.title,
+    })
+    const description = records.getByText(zhCN.impersonations.empty.description)
+    expect(title.textContent).not.toBe(description.textContent)
   })
 
   it('lists records and marks an in-force one', async () => {
@@ -476,7 +527,7 @@ describe('ImpersonationsPage', () => {
     expect(screen.queryByText('acc-7')).toBeNull()
   })
 
-  it('marks an ended record with its reason and disables termination', async () => {
+  it('marks an ended record with its reason and renders no terminate control', async () => {
     const user = userEvent.setup()
     const operations = withPage({
       listImpersonations: () =>
@@ -493,7 +544,9 @@ describe('ImpersonationsPage', () => {
         }),
       ),
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: zhCN.impersonations.terminate })).toHaveAttribute('aria-disabled', 'true')
+    expect(
+      screen.queryByRole('button', { name: zhCN.impersonations.terminate }),
+    ).toBeNull()
   })
 
   it('shows when an ended record actually ended and not its planned expiry', async () => {
@@ -547,36 +600,37 @@ describe('ImpersonationsPage', () => {
     expect(liveEnds).toBe(zhCN.impersonations.inProgress)
   })
 
-  it('keeps the ended record’s terminate control focusable and explains why', async () => {
+  it('renders the terminate control only on in-force records', async () => {
     const user = userEvent.setup()
-    const revokeImpersonation = vi.fn(() => Promise.resolve())
     const operations = withPage({
       listImpersonations: () =>
         Promise.resolve([
-          record({ ended_at: '2026-10-15T12:30:00Z', end_reason: 'revoked' }),
+          record({ id: 'imp-live', target: 'acc-1' }),
+          record({
+            id: 'imp-done',
+            target: 'acc-7',
+            ended_at: '2026-10-15T12:30:00Z',
+            end_reason: 'revoked',
+          }),
         ]),
-      revokeImpersonation,
     })
     renderWithProviders(<ImpersonationsPage />, { operations })
     await pickTenant(user)
-    const terminate = await screen.findByRole('button', {
-      name: zhCN.impersonations.terminate,
-    })
-
-    terminate.focus()
-    expect(terminate).toHaveFocus()
-    expect(terminate).toHaveAttribute('aria-disabled', 'true')
-    expect(terminate).toHaveAccessibleDescription(
-      zhCN.impersonations.terminateEnded,
-    )
-
-    await user.click(terminate)
-    await user.keyboard('{Enter}')
-    await user.keyboard(' ')
-    await act(async () => {
-      await Promise.resolve()
-    })
-    expect(revokeImpersonation).not.toHaveBeenCalled()
+    const liveRow = (await screen.findByText('Target One')).closest('tr')
+    const endedRow = screen.getByText('Target Seven').closest('tr')
+    expect(liveRow).not.toBeNull()
+    expect(endedRow).not.toBeNull()
+    expect(
+      within(liveRow as HTMLElement).getByRole('button', {
+        name: zhCN.impersonations.terminate,
+      }),
+    ).toBeInTheDocument()
+    const endedCells = within(endedRow as HTMLElement).getAllByRole('cell')
+    const actionsCell = endedCells[endedCells.length - 1]
+    expect(actionsCell).toBeDefined()
+    expect(
+      within(actionsCell as HTMLElement).queryByRole('button'),
+    ).toBeNull()
   })
 
   it('keeps the start submit focusable while its precondition is unmet', async () => {
@@ -978,6 +1032,9 @@ describe('ImpersonationsPage', () => {
     expect(await screen.findByText('Staff One')).toBeInTheDocument()
     expect(listImpersonations).toHaveBeenCalledWith({ tenant: 'acme' })
     expect(screen.queryByLabelText(zhCN.common.tenant)).toBeNull()
+    expect(
+      screen.queryByText(zhCN.impersonations.scope.description),
+    ).toBeNull()
   })
 
   it('seeds from defaultTenant ahead of the URL and reports a re-selection', async () => {
@@ -2128,6 +2185,21 @@ describe('ImpersonationsPage', () => {
       ).toBeInTheDocument()
       expect(screen.getByText(RECORDS_UNAVAILABLE)).toBeInTheDocument()
       expect(screen.queryByLabelText(zhCN.common.tenant)).toBeNull()
+      expect(
+        screen.queryByText(zhCN.impersonations.scope.description),
+      ).toBeNull()
+      expect(
+        screen.queryByRole('heading', {
+          level: 2,
+          name: zhCN.impersonations.start.title,
+        }),
+      ).toBeNull()
+      expect(
+        screen.queryByRole('heading', {
+          level: 2,
+          name: zhCN.impersonations.records.title,
+        }),
+      ).toBeNull()
       expect(screen.queryByText(zhCN.impersonations.empty.title)).toBeNull()
       expect(screen.queryByRole('button', { name: zhCN.impersonations.terminate })).toBeNull()
       expect(listImpersonations).not.toHaveBeenCalled()

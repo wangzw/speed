@@ -65,13 +65,11 @@ function TerminateButton({
   record,
   busy,
   unavailable,
-  unavailableReason,
   onTerminate,
 }: {
   readonly record: AdminImpersonation
   readonly busy: boolean
   readonly unavailable: boolean
-  readonly unavailableReason?: string
   readonly onTerminate: (
     record: AdminImpersonation,
     identity: AccountIdentityValue,
@@ -86,7 +84,6 @@ function TerminateButton({
       tone="danger"
       busy={busy}
       unavailable={unavailable}
-      unavailableReason={unavailableReason}
       onClick={() =>
         onTerminate(record, {
           name: identity.name,
@@ -159,6 +156,7 @@ export function ImpersonationsPage({
   )
   const tenant = controlledTenant ?? innerTenant
   const tenantControlled = controlledTenant !== undefined
+  const scopeDescriptionId = useId()
 
   const currentFeedback = useWriteFeedback()
   const recordsFeedback = useWriteFeedback()
@@ -399,16 +397,15 @@ export function ImpersonationsPage({
       header: t('impersonations.column.actions'),
       cellWrap: 'nowrap',
       cell: (record) => {
-        const ended = !isNullInstant(record.ended_at)
+        if (!isNullInstant(record.ended_at)) {
+          return null
+        }
         const terminating = terminatingIds.has(record.id)
         return (
           <TerminateButton
             record={record}
             busy={terminating}
-            unavailable={ended || (recordsFeedback.pending && !terminating)}
-            unavailableReason={
-              ended ? t('impersonations.terminateEnded') : undefined
-            }
+            unavailable={recordsFeedback.pending && !terminating}
             onTerminate={terminate}
           />
         )
@@ -439,6 +436,31 @@ export function ImpersonationsPage({
         }
         sx={{ mb: 2 }}
       />
+
+      {!impersonating && !tenantControlled && (
+        <SectionCard sx={{ mb: 3 }}>
+          <TenantScope
+            value={tenant}
+            onSelect={(next) => {
+              setInnerTenant(next)
+              onTenantChange?.(next)
+            }}
+            seed={urlSeed.tenant}
+            seedPending={urlSeed.pending}
+            onSeedCleared={() => setInnerTenant('')}
+            disabled={currentFeedback.pending || recordsFeedback.pending}
+            describedBy={scopeDescriptionId}
+          />
+          <Typography
+            id={scopeDescriptionId}
+            variant="body2"
+            color="text.secondary"
+            sx={{ mt: 1 }}
+          >
+            {t('impersonations.scope.description')}
+          </Typography>
+        </SectionCard>
+      )}
 
       <SectionCard
         ref={currentSectionRef}
@@ -501,99 +523,82 @@ export function ImpersonationsPage({
           }
         </AdminAsyncSection>
 
-        {notInForce && (
-          <Box sx={{ mt: 2 }}>
-            <Typography component="h3" variant="h6" sx={{ mb: 1 }}>
-              {t('impersonations.start.title')}
-            </Typography>
-            <StartImpersonationForm
-              tenant={tenant}
-              feedback={currentFeedback}
-              gate={gate}
-              identityChange={identityChange}
-              onStarted={() => void impersonations.refetch()}
-              onStartLanded={() => setRetainedNone(false)}
-            />
-          </Box>
-        )}
-
         {/* The start form unmounts when a start lands; this region stays
             with the section, so the success message is not unmounted with
             the form that produced it. */}
         <WriteFeedbackRegion outcome={currentFeedback.outcome} />
       </SectionCard>
 
+      {notInForce && (
+        <SectionCard title={t('impersonations.start.title')} sx={{ mb: 3 }}>
+          <StartImpersonationForm
+            tenant={tenant}
+            feedback={currentFeedback}
+            gate={gate}
+            identityChange={identityChange}
+            onStarted={() => void impersonations.refetch()}
+            onStartLanded={() => setRetainedNone(false)}
+          />
+        </SectionCard>
+      )}
+
       {impersonating ? (
         <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
           {t('impersonations.recordsUnavailable')}
         </Typography>
       ) : (
-        <>
-          {!tenantControlled && (
-            <SectionCard sx={{ mb: 3 }}>
-              <TenantScope
-                value={tenant}
-                onSelect={(next) => {
-                  setInnerTenant(next)
-                  onTenantChange?.(next)
-                }}
-                seed={urlSeed.tenant}
-                seedPending={urlSeed.pending}
-                onSeedCleared={() => setInnerTenant('')}
-                disabled={currentFeedback.pending || recordsFeedback.pending}
-              />
-            </SectionCard>
-          )}
-
+        <SectionCard
+          title={t('impersonations.records.title')}
+          flushContent
+          sx={{ mb: 3 }}
+        >
           {tenant === '' ? (
             <EmptyState
-              headingLevel="h2"
+              headingLevel="h3"
               title={t('impersonations.needTenant.title')}
               description={t('impersonations.needTenant.description')}
             />
           ) : (
             <>
-              <SectionCard flushContent>
-                <AdminAsyncSection
-                  pending={pending}
-                  payload={rows}
-                  error={impersonations.error}
-                  refreshing={impersonations.isFetching}
-                  empty={rows !== undefined && rows.length === 0}
-                  headingLevel="h2"
-                  loading={
-                    <ListSkeleton
-                      label={t('impersonations.loading')}
-                      rows={[
-                        <Skeleton key="a" variant="text" width="60%" />,
-                        <Skeleton key="b" variant="text" width="44%" />,
-                      ]}
-                    />
-                  }
-                  errorState={{
-                    title: t('impersonations.error.title'),
-                    description: t('impersonations.error.description'),
-                    retryLabel: t('impersonations.retry'),
-                    onRetry: () => void impersonations.refetch(),
-                  }}
-                  emptyState={{
-                    title: t('impersonations.empty.title'),
-                    description: t('impersonations.empty.description'),
-                  }}
-                >
-                  {(settled) => (
-                    <DataTable
-                      rows={settled}
-                      columns={columns}
-                      rowKey={(record) => record.id}
-                    />
-                  )}
-                </AdminAsyncSection>
-                <WriteFeedbackRegion outcome={recordsFeedback.outcome} />
-              </SectionCard>
+              <AdminAsyncSection
+                pending={pending}
+                payload={rows}
+                error={impersonations.error}
+                refreshing={impersonations.isFetching}
+                empty={rows !== undefined && rows.length === 0}
+                headingLevel="h3"
+                loading={
+                  <ListSkeleton
+                    label={t('impersonations.loading')}
+                    rows={[
+                      <Skeleton key="a" variant="text" width="60%" />,
+                      <Skeleton key="b" variant="text" width="44%" />,
+                    ]}
+                  />
+                }
+                errorState={{
+                  title: t('impersonations.error.title'),
+                  description: t('impersonations.error.description'),
+                  retryLabel: t('impersonations.retry'),
+                  onRetry: () => void impersonations.refetch(),
+                }}
+                emptyState={{
+                  title: t('impersonations.empty.title'),
+                  description: t('impersonations.empty.description'),
+                }}
+              >
+                {(settled) => (
+                  <DataTable
+                    rows={settled}
+                    columns={columns}
+                    rowKey={(record) => record.id}
+                  />
+                )}
+              </AdminAsyncSection>
+              <WriteFeedbackRegion outcome={recordsFeedback.outcome} />
             </>
           )}
-        </>
+        </SectionCard>
       )}
 
       {session !== null && (
