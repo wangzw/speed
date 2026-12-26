@@ -109,6 +109,36 @@ describe('TenantScope', () => {
     expect(screen.queryByRole('option', { name: 'Gone' })).toBeNull()
   })
 
+  it('lists business organizations before personal ones, keeping the roster order within each group', async () => {
+    const user = userEvent.setup()
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenants: () =>
+          Promise.resolve([
+            tenantFixture({ name: 'personal-a', display_name: '个人甲', kind: 'personal' }),
+            tenantFixture({ name: 'acme', display_name: 'acme', kind: 'business' }),
+            tenantFixture({ name: 'personal-b', display_name: '个人乙', kind: 'personal' }),
+            tenantFixture({ name: 'system', display_name: 'system', kind: 'business' }),
+          ]),
+      }),
+    )
+    renderWithProviders(<Scope />, { operations })
+    await waitForCondition(() => {
+      expect(screen.queryByText(zhCN.common.tenantLoading)).toBeNull()
+    })
+    await user.click(screen.getByLabelText(TENANT_LABEL))
+    await screen.findByRole('option', { name: 'acme' })
+    expect(
+      screen.getAllByRole('option').map((option) => option.textContent),
+    ).toEqual([
+      zhCN.common.tenantNone,
+      'acme',
+      'system',
+      '个人甲',
+      '个人乙',
+    ])
+  })
+
   it('clears a tenant seeded from the URL once the roster lists it as deleted', async () => {
     const user = userEvent.setup()
     const operations = createAdminOperations(

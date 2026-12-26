@@ -87,10 +87,14 @@ export function TenantScope({
   const tenantMenu = useInertSelectMenu()
   const tenants = operations.useTenants()
   const roster = tenants.data
-  const options =
+  const visible =
     roster === undefined
       ? []
       : roster.filter((tenant) => tenant.status !== 'deleted')
+  const options = [
+    ...visible.filter((tenant) => tenant.kind === 'business'),
+    ...visible.filter((tenant) => tenant.kind !== 'business'),
+  ]
   // A value seeded from the query string shows before the roster read
   // settles (and stays shown if the roster does not list it).
   const listed = options.some((tenant) => tenant.name === value)
