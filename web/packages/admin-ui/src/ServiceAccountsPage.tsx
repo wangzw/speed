@@ -731,7 +731,6 @@ function ServiceAccountsPageContent({
   }
 
   function accountCreated(created: AdminServiceAccount): void {
-    listWrite.reset()
     createdAccount.current = created
     setCreateOpen(false)
   }

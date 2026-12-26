@@ -43,6 +43,11 @@ function roleTierOf(canRead: boolean, canManage: boolean): RoleTier {
   return canManage ? 'manage' : 'read'
 }
 
+function roleDescriptionText(description: string): string | undefined {
+  const trimmed = description.replace(/[。.]$/, '')
+  return trimmed === '' ? undefined : trimmed
+}
+
 interface BindingRow {
   readonly role: string
 }
@@ -395,9 +400,7 @@ function RolesContent({
                           sx={{ color: 'text.secondary' }}
                         >
                           {[
-                            role.description === ''
-                              ? undefined
-                              : role.description,
+                            roleDescriptionText(role.description),
                             role.permission_count === 0
                               ? t('serviceAccounts.roles.noPermission')
                               : t('serviceAccounts.roles.permissionCount', {

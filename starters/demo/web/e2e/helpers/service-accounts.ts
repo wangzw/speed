@@ -307,13 +307,14 @@ export async function bindServiceAccountRole(
   role: string,
 ): Promise<void> {
   await expect(serviceAccountRolesHeading(detail)).toBeVisible()
+  const page = detail.page()
   await chooseSelectOption(
     detail.getByRole('combobox', {
       name: copy('adminUi', 'serviceAccounts.roles.roleLabel'),
       exact: true,
     }),
-    detail.page().getByRole('option', {
-      name: new RegExp(`^${escapeRegExp(role)}\\b`),
+    page.getByRole('option').filter({
+      has: page.getByText(role, { exact: true }),
     }),
     role,
   )

@@ -26,6 +26,7 @@ import type {
 } from '../organization-operations.js'
 import type { AdminBinding, AdminRole } from '../operations.js'
 import zhCN from '../locales/zh-CN.json' with { type: 'json' }
+import enUS from '../locales/en-US.json' with { type: 'json' }
 
 const TENANT = 'acme'
 const ACCOUNT_ID = 'sa-1'
@@ -139,6 +140,7 @@ function renderTenant(
   overrides: Partial<AdminBackend>,
   tenant?: string,
   routes: typeof organizationAdminRoutes | null = organizationAdminRoutes,
+  language: 'zh-CN' | 'en-US' = 'zh-CN',
 ) {
   const operations = createAdminOperations(makeAdminBackend(overrides))
   const result = renderWithProviders(
@@ -150,7 +152,7 @@ function renderTenant(
     >
       <Harness tenant={tenant ?? TENANT} />
     </OrganizationAdminProvider>,
-    { operations },
+    { operations, language },
   )
   return { operations, ...result }
 }
@@ -750,6 +752,55 @@ describe('ServiceAccountRolesSection write-entry focus', () => {
     expect(select).not.toHaveAttribute('aria-describedby')
     expect(select).toHaveTextContent('ops')
   })
+
+  it.each([
+    {
+      language: 'zh-CN',
+      description: '运维操作。',
+      permissionCount: 0,
+      expected: `运维操作 · ${zhCN.serviceAccounts.roles.noPermission}`,
+    },
+    {
+      language: 'en-US',
+      description: 'Operates the service.',
+      permissionCount: 2,
+      expected: `Operates the service · ${enUS.serviceAccounts.roles.permissionCount_other.replace('{{count}}', '2')}`,
+    },
+  ] as const)(
+    'does not keep a full stop before the separator in a role description ($language)',
+    async ({ language, description, permissionCount, expected }) => {
+      attachPermissions({
+        tenant: ['authz.tenant.role.read', 'authz.tenant.role.manage'],
+      })
+      const user = userEvent.setup()
+      renderTenant(
+        {
+          listTenantRoles: () =>
+            Promise.resolve([
+              tenantRole('ops', {
+                description,
+                permission_count: permissionCount,
+              }),
+            ]),
+          listTenantAccountBindings: () => Promise.resolve([]),
+          listTenantGrants: () => Promise.resolve([]),
+        },
+        TENANT,
+        organizationAdminRoutes,
+        language,
+      )
+      const roleLabel =
+        language === 'zh-CN'
+          ? zhCN.serviceAccounts.roles.roleLabel
+          : enUS.serviceAccounts.roles.roleLabel
+      const select = await screen.findByRole('combobox', { name: roleLabel })
+      await user.click(select)
+      const option = await screen.findByRole('option', { name: /^ops/ })
+      expect(within(option).getByText(expected)).toBeInTheDocument()
+      expect(option.textContent).not.toContain('。 ·')
+      expect(option.textContent).not.toContain('. ·')
+    },
+  )
 
   it('shows the empty role hint without a link when the roles page route is absent', async () => {
     attachPermissions({
