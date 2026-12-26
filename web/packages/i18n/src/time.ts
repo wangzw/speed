@@ -75,26 +75,50 @@ function formatterFor(
   return formatter
 }
 
+function zoneLastParts(
+  formatter: Intl.DateTimeFormat,
+  date: Date,
+): Intl.DateTimeFormatPart[] {
+  const parts = formatter.formatToParts(date)
+  const zoneAt = parts.findIndex((part) => part.type === 'timeZoneName')
+  if (zoneAt < 0 || zoneAt === parts.length - 1) {
+    return parts
+  }
+  const following = parts[zoneAt + 1]
+  if (following?.type !== 'literal' || following.value.trim() !== '') {
+    return parts
+  }
+  const zone = parts[zoneAt]
+  if (zone === undefined) {
+    return parts
+  }
+  const rest = [...parts.slice(0, zoneAt), ...parts.slice(zoneAt + 2)].map(
+    (part) => ({ ...part }),
+  )
+  const first = rest[0]
+  if (first?.type === 'literal') {
+    first.value = first.value.trimStart()
+  }
+  const last = rest[rest.length - 1]
+  if (last?.type === 'literal') {
+    last.value = last.value.trimEnd()
+  }
+  return [
+    ...rest,
+    { type: 'literal', value: ' ' },
+    { type: zone.type, value: zone.value },
+  ]
+}
+
 /**
  * Renders `date` with the zone-name part moved to the end, separated from the
  * rest by one space. Output whose zone name is already last, or where the part
  * following it is not plain whitespace, is returned as Intl renders it.
  */
 function formatZoneLast(formatter: Intl.DateTimeFormat, date: Date): string {
-  const parts = formatter.formatToParts(date)
-  const zoneAt = parts.findIndex((part) => part.type === 'timeZoneName')
-  if (zoneAt < 0 || zoneAt === parts.length - 1) {
-    return formatter.format(date)
-  }
-  const separator = parts[zoneAt + 1]
-  if (separator?.type !== 'literal' || separator.value.trim() !== '') {
-    return formatter.format(date)
-  }
-  const rest = [...parts.slice(0, zoneAt), ...parts.slice(zoneAt + 2)]
+  return zoneLastParts(formatter, date)
     .map((part) => part.value)
     .join('')
-    .trim()
-  return `${rest} ${parts[zoneAt]?.value ?? ''}`
 }
 
 /** A localized rendering of an instant, or the empty string when the value carries no instant or the engine refuses the language. */
@@ -117,6 +141,95 @@ export function formatInstant(
     return style === 'long' ? formatZoneLast(formatter, date) : formatter.format(date)
   } catch {
     return ''
+  }
+}
+
+const TIME_PART_TYPES = new Set([
+  'hour',
+  'minute',
+  'second',
+  'fractionalSecondDigits',
+  'dayPeriod',
+  'timeZoneName',
+])
+
+const PUNCTUATION_ONLY = /^[\p{P}\p{S}]+$/u
+
+/** An instant rendered as its date text, the literal between the parts, and its clock text. */
+export interface InstantSegments {
+  readonly date: string
+  readonly separator: string
+  readonly time: string
+}
+
+function splitInstantParts(parts: Intl.DateTimeFormatPart[]): InstantSegments {
+  const firstTime = parts.findIndex((part) => TIME_PART_TYPES.has(part.type))
+  if (firstTime < 0) {
+    return {
+      date: parts
+        .map((part) => part.value)
+        .join('')
+        .trim(),
+      separator: '',
+      time: '',
+    }
+  }
+  let boundary = firstTime - 1
+  while (boundary >= 0 && parts[boundary]?.type === 'literal') {
+    boundary -= 1
+  }
+  const literal = parts
+    .slice(boundary + 1, firstTime)
+    .map((part) => part.value)
+    .join('')
+  const date = parts
+    .slice(0, boundary + 1)
+    .map((part) => part.value)
+    .join('')
+    .trim()
+  const time = parts
+    .slice(firstTime)
+    .map((part) => part.value)
+    .join('')
+    .trim()
+  const trailing = /\s*$/.exec(literal)?.[0] ?? ''
+  const prefix = literal.slice(0, literal.length - trailing.length)
+  if (prefix !== '' && !PUNCTUATION_ONLY.test(prefix)) {
+    return { date: `${date}${prefix}`, separator: trailing, time }
+  }
+  return { date, separator: literal, time }
+}
+
+/**
+ * A localized rendering of an instant split into its date text, the literal
+ * between the date and the clock, and its clock text, using the same options
+ * as formatInstant; all parts are empty when the value carries no instant or
+ * the engine refuses the language or zone. Joining the three parts yields
+ * formatInstant's output for the same arguments.
+ */
+export function formatInstantSegments(
+  value: string | number | Date,
+  language: string,
+  options: FormatInstantOptions = {},
+): InstantSegments {
+  const empty = { date: '', separator: '', time: '' }
+  if (typeof value === 'string' && value.trim() === '') {
+    return empty
+  }
+  const date = value instanceof Date ? value : new Date(value)
+  if (Number.isNaN(date.getTime())) {
+    return empty
+  }
+  try {
+    const style = options.style ?? DEFAULT_STYLE
+    const formatter = formatterFor(language, style, options.timeZone)
+    const parts =
+      style === 'long'
+        ? zoneLastParts(formatter, date)
+        : formatter.formatToParts(date)
+    return splitInstantParts(parts)
+  } catch {
+    return empty
   }
 }
 

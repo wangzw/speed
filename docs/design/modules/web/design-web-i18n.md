@@ -6,7 +6,7 @@ i18n 是前端包树的国际化层，位于依赖图的地板，被 ui-kit 与�
 
 本包为 web 包树提供国际化层，包裹 react-i18next（[REF-react-i18next](../../../references.md)）与 i18next（[REF-i18next](../../../references.md)）并加上一套纪律：每宿主一个实例，一个协商出的起始语言，按包注册的命名空间（注册时校验覆盖与键集），以及**缺键绝不静默回退到另一种语言**。
 
-它把一个宿主需要的整套 i18n 接口收在一处：实例创建（`createI18n`）、语言切换（`switchLanguage`）、命名空间注册（`registerNamespace`）、注册前的资源覆盖（`overlayResources`）、实例自身受支持语言的读取（`readSupportedLanguages`）、缺键处置（`defaultMissingKeyHandler` 与 `MissingKeyDetails`）、错误码到文本的约定（`createErrorTextResolver` 及其 `httpFamily`/`fallthrough`/`wait` 选项、共享错误码家族）、显示时区与时间格式化的纯函数（`resolveTimeZone`、`isSupportedTimeZone`、`formatInstant`、`formatTimeZoneOffset`）、[本地日期时间](#术语表)与时刻的互转（`instantToWallClock`、`wallClockToInstant` 与 `WallClock`）、语言名（`languageDisplayName`），以及 react-i18next 的绑定再导出（`I18nextProvider`、`useTranslation`）。MUI（[REF-mui](../../../references.md)）本地化辅助函数在独立子路径 `@speed/i18n/mui-locale`，平台错误文案包在 `@speed/i18n/platform-errors`。
+它把一个宿主需要的整套 i18n 接口收在一处：实例创建（`createI18n`）、语言切换（`switchLanguage`）、命名空间注册（`registerNamespace`）、注册前的资源覆盖（`overlayResources`）、实例自身受支持语言的读取（`readSupportedLanguages`）、缺键处置（`defaultMissingKeyHandler` 与 `MissingKeyDetails`）、错误码到文本的约定（`createErrorTextResolver` 及其 `httpFamily`/`fallthrough`/`wait` 选项、共享错误码家族）、显示时区与时间格式化的纯函数（`resolveTimeZone`、`isSupportedTimeZone`、`formatInstant`、`formatInstantSegments`、`formatTimeZoneOffset`）、[本地日期时间](#术语表)与时刻的互转（`instantToWallClock`、`wallClockToInstant` 与 `WallClock`）、语言名（`languageDisplayName`），以及 react-i18next 的绑定再导出（`I18nextProvider`、`useTranslation`）。MUI（[REF-mui](../../../references.md)）本地化辅助函数在独立子路径 `@speed/i18n/mui-locale`，平台错误文案包在 `@speed/i18n/platform-errors`。
 
 react 绑定只从这里再导出，组件包与宿主不直接 import `react-i18next`：版本锁步使一个树里只有一个 react-i18next 副本，`useTranslation` 在交付出去的组件里因此安全。
 
@@ -49,9 +49,16 @@ export const CLIENT_TRANSPORT_ERROR_CODES: readonly string[]
 export function resolveTimeZone(stored?: string | null): string
 export function isSupportedTimeZone(zone: string): boolean
 export function formatInstant(value: string | number | Date, language: string, options?: { timeZone?: string; style?: 'short' | 'medium' | 'long' }): string
+export function formatInstantSegments(value: string | number | Date, language: string, options?: { timeZone?: string; style?: 'short' | 'medium' | 'long' }): InstantSegments
 export function formatTimeZoneOffset(zone: string, at?: Date | number): string
 export function instantToWallClock(value: string | number | Date, timeZone: string): WallClock | null
 export function wallClockToInstant(wallClock: WallClock, timeZone: string, options?: WallClockToInstantOptions): Date | null
+
+export interface InstantSegments {
+  readonly date: string
+  readonly separator: string
+  readonly time: string
+}
 
 export interface WallClock {
   readonly year: number
@@ -84,7 +91,7 @@ export { I18nextProvider, useTranslation } from 'react-i18next'
 
 **`overlayResources` 的契约**：按语言接收部分 bundle 的覆盖层。已有语言逐叶子深合并，改写一个在 base 中不存在的叶子即抛错；base 没有的语言整份收下，其完整性（全部键与该语言所需的复数形）由 `registerNamespace` 照常校验。base 与 overlay 都不被修改。抛错是升级信号：宿主的覆盖按旧键集书写，平台包删掉或改名一个叶子后，注册要在启动时失败而不是多出一个无人使用的键。
 
-**显示辅助函数的契约**：`resolveTimeZone` 走三级链（宿主给的已存值、浏览器时区、`UTC`），每一级 Intl 构造受守卫，拒绝的值按空值跳过；`formatInstant` 只经 Intl 渲染，`short`/`medium`/`long` 三档各自映射到固定的 dateStyle/timeStyle 组合，按语言、档位与时区缓存格式化器，空串、无法解析的值与 Intl 拒绝的语言答空串；`formatTimeZoneOffset` 给出时区在给定时刻（缺省为当前时刻）相对 UTC 的偏移，写成与语言无关的 `UTC+08:00`，Intl 拒绝的时区答空串；`languageDisplayName` 经 `Intl.DisplayNames` 取第二个参数所指语言里的名字，取不到即回到原标签，第二个参数传标签本身即得到该语言的自称；名字按基础语言子标签取，只有当 `supportedLanguages` 里同一基础语言出现多个标签时才改用完整标签，使同一语言的地区变体在选项里可区分（[ADR-web-language-display-name](../../../adr/adr-web-language-display-name.md)）。`instantToWallClock` 与 `wallClockToInstant` 在指定时区里把时刻与本地日期时间读数互转，都无法表示时答 `null`。这些函数都从不抛错。
+**显示辅助函数的契约**：`resolveTimeZone` 走三级链（宿主给的已存值、浏览器时区、`UTC`），每一级 Intl 构造受守卫，拒绝的值按空值跳过；`formatInstant` 只经 Intl 渲染，`short`/`medium`/`long` 三档各自映射到固定的 dateStyle/timeStyle 组合，按语言、档位与时区缓存格式化器，空串、无法解析的值与 Intl 拒绝的语言答空串；`formatInstantSegments` 取同一套选项，从同一完整格式的片段拆出日期段、两段之间的分隔字面量与时刻段，三段连起来与 `formatInstant` 的输出相同，空串、无法解析的值与 Intl 拒绝的语言答三个空段；`formatTimeZoneOffset` 给出时区在给定时刻（缺省为当前时刻）相对 UTC 的偏移，写成与语言无关的 `UTC+08:00`，Intl 拒绝的时区答空串；`languageDisplayName` 经 `Intl.DisplayNames` 取第二个参数所指语言里的名字，取不到即回到原标签，第二个参数传标签本身即得到该语言的自称；名字按基础语言子标签取，只有当 `supportedLanguages` 里同一基础语言出现多个标签时才改用完整标签，使同一语言的地区变体在选项里可区分（[ADR-web-language-display-name](../../../adr/adr-web-language-display-name.md)）。`instantToWallClock` 与 `wallClockToInstant` 在指定时区里把时刻与本地日期时间读数互转，都无法表示时答 `null`。这些函数都从不抛错。
 
 ### 对外接口
 
@@ -249,7 +256,7 @@ sequenceDiagram
 | 注册前的资源覆盖 | 已实现 | `web/packages/i18n/src/overlay.ts` `overlayResources` |
 | 缺键纪律 | 已实现 | `web/packages/i18n/src/missing-key.ts` `defaultMissingKeyHandler`、`MissingKeyDetails` |
 | 错误码文本约定 | 已实现 | `web/packages/i18n/src/error-text.ts` `createErrorTextResolver`、`SESSION_LIFECYCLE_ERROR_CODES`、`CLIENT_TRANSPORT_ERROR_CODES` |
-| 显示时区与时间格式化 | 已实现 | `web/packages/i18n/src/time.ts` `resolveTimeZone`、`isSupportedTimeZone`、`formatInstant`、`formatTimeZoneOffset`；`web/packages/i18n/src/wall-clock.ts` `instantToWallClock`、`wallClockToInstant`、`WallClock` |
+| 显示时区与时间格式化 | 已实现 | `web/packages/i18n/src/time.ts` `resolveTimeZone`、`isSupportedTimeZone`、`formatInstant`、`formatInstantSegments`、`formatTimeZoneOffset`；`web/packages/i18n/src/wall-clock.ts` `instantToWallClock`、`wallClockToInstant`、`WallClock` |
 | 语言名 | 已实现 | `web/packages/i18n/src/language-name.ts` `languageDisplayName` |
 | 语言名按基础语言命名，同基础语言多变体时保留地区名 | 已实现 | `web/packages/i18n/src/language-name.ts` `languageDisplayName` |
 | MUI 本地化映射 | 已实现 | `web/packages/i18n/src/mui-locale.ts` `muiLocaleFor`、`MuiLocale` |

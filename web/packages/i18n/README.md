@@ -134,6 +134,7 @@ display-time-zone context provider).
 ```ts
 import {
   formatInstant,
+  formatInstantSegments,
   formatTimeZoneOffset,
   instantToWallClock,
   isSupportedTimeZone,
@@ -146,6 +147,7 @@ resolveTimeZone(storedPreference) // stored when Intl accepts it, else browser, 
 isSupportedTimeZone('Asia/Tokyo') // true; an unknown zone answers false, never throws
 formatInstant('2026-10-19T08:30:00Z', 'en-US', { timeZone: 'UTC' }) // medium date, short time
 formatInstant(Date.now(), 'en-US', { timeZone: 'UTC', style: 'long' }) // medium date, time with seconds, zone name last
+formatInstantSegments('2026-10-19T08:30:00Z', 'en-US', { timeZone: 'UTC' }) // { date: 'Oct 19, 2026', separator: ', ', time: '8:30 AM' }
 instantToWallClock('2026-10-19T08:30:00Z', 'Asia/Tokyo') // { year: 2026, month: 10, day: 19, hour: 17, minute: 30, second: 0 }
 wallClockToInstant({ year: 2026, month: 10, day: 19, hour: 17, minute: 30 }, 'Asia/Tokyo') // 2026-10-19T08:30:00.000Z
 formatTimeZoneOffset('Asia/Kolkata') // 'UTC+05:30'
@@ -169,6 +171,14 @@ already ends with the zone name, such as en-US or zh-TW's bracketed
 `[GMT+8]`, keeps the Intl output unchanged. A value that carries no
 instant (empty string, unparseable text, invalid `Date`, `NaN`) renders as
 the empty string, and so does a language the engine refuses.
+
+`formatInstantSegments(value, language, options?)` accepts the same options
+and splits the date text, the literal between the date and the clock, and the
+clock text out of the full format's `formatToParts`, so the three joined read
+as `formatInstant`. A date suffix Intl attaches to the date (zh-CN's `日`)
+stays on the date text; punctuation such as en-US's `, ` stays in the
+separator. All three parts are empty for a value with no instant or a language
+the engine refuses.
 
 `formatTimeZoneOffset(zone, at?)` reads a zone's offset from UTC at an instant
 (default: now) as the language-independent `UTC+08:00`, `UTC-05:00` or

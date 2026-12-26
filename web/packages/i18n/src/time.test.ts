@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   formatInstant,
+  formatInstantSegments,
   formatTimeZoneOffset,
   isSupportedTimeZone,
   resolveTimeZone,
@@ -269,5 +270,59 @@ describe('formatTimeZoneOffset', () => {
 
   it('defaults to the current instant', () => {
     expect(formatTimeZoneOffset('Asia/Tokyo')).toBe('UTC+09:00')
+  })
+})
+
+describe('formatInstantSegments', () => {
+  const instant = '2026-12-26T10:38:00Z'
+
+  it('splits the zh-CN medium rendering in a zone away from the runner', () => {
+    expect(
+      formatInstantSegments(instant, 'zh-CN', { timeZone: 'Asia/Shanghai' }),
+    ).toEqual({
+      date: '2026年12月26日',
+      separator: ' ',
+      time: '18:38',
+    })
+  })
+
+  it('keeps the en-US comma in the separator', () => {
+    expect(
+      formatInstantSegments(instant, 'en-US', { timeZone: 'Asia/Shanghai' }),
+    ).toEqual({
+      date: 'Dec 26, 2026',
+      separator: ', ',
+      time: '6:38 PM',
+    })
+  })
+
+  it('joins back to formatInstant for every style and language', () => {
+    for (const language of ['zh-CN', 'en-US']) {
+      for (const style of ['short', 'medium', 'long'] as const) {
+        const options = { timeZone: 'Asia/Shanghai', style }
+        const segments = formatInstantSegments(instant, language, options)
+        expect(`${segments.date}${segments.separator}${segments.time}`).toBe(
+          formatInstant(instant, language, options),
+        )
+      }
+    }
+  })
+
+  it('answers empty segments for values that carry no instant or a refused language', () => {
+    const empty = { date: '', separator: '', time: '' }
+    expect(formatInstantSegments('', 'en-US', { timeZone: 'UTC' })).toEqual(empty)
+    expect(formatInstantSegments('   ', 'en-US', { timeZone: 'UTC' })).toEqual(empty)
+    expect(
+      formatInstantSegments('not an instant', 'en-US', { timeZone: 'UTC' }),
+    ).toEqual(empty)
+    expect(formatInstantSegments(Number.NaN, 'en-US', { timeZone: 'UTC' })).toEqual(
+      empty,
+    )
+    expect(
+      formatInstantSegments(new Date(Number.NaN), 'en-US', { timeZone: 'UTC' }),
+    ).toEqual(empty)
+    expect(
+      formatInstantSegments(instant, 'not a language!', { timeZone: 'UTC' }),
+    ).toEqual(empty)
   })
 })

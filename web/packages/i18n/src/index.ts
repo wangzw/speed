@@ -20,10 +20,12 @@ export {
 } from './error-text.js'
 export {
   formatInstant,
+  formatInstantSegments,
   formatTimeZoneOffset,
   isSupportedTimeZone,
   resolveTimeZone,
   type FormatInstantOptions,
+  type InstantSegments,
 } from './time.js'
 export {
   instantToWallClock,
