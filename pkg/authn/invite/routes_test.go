@@ -153,6 +153,60 @@ func TestIssueRouteWithoutAnIdentityIs401(t *testing.T) {
 	}
 }
 
+// TestAnImpersonatingCallerCannotIssue checks that an impersonating identity is refused issuance with impersonation-restricted before any read, decision, audit, row, notice or budget charge.
+func TestAnImpersonatingCallerCannotIssue(t *testing.T) {
+	h := newHarness(t)
+	notifier := &fakeNotifier{delivery: authn.InviteSent}
+	h.p.notifier = notifier
+	h.accounts.named("acct-target", "Target Person")
+	h.mounter.As(
+		authntest.WithAccount("acct-target"),
+		authntest.WithActor(adminID),
+		authntest.WithSession("session-1"),
+		authntest.WithScope("tenant-a"),
+	)
+	w := h.request(http.MethodPost, pathAdmin, map[string]string{"email": "alice@example.com"})
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403: %s", w.Code, w.Body.String())
+	}
+	var problem struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &problem); err != nil {
+		t.Fatalf("decoding the problem: %v", err)
+	}
+	if want := typePrefix + mount.CodeImpersonationRestricted; problem.Type != want {
+		t.Errorf("problem type = %q, want %q", problem.Type, want)
+	}
+	if h.decider.count() != 0 {
+		t.Errorf("the Decider was asked %d times, want none", h.decider.count())
+	}
+	if h.rowCount() != 0 {
+		t.Errorf("an invitation row was written for a refused issuance")
+	}
+	if len(h.audit.entries()) != 0 {
+		t.Errorf("an audit row was written for a refused issuance")
+	}
+	if notifier.count() != 0 {
+		t.Errorf("the notifier was called %d times, want none", notifier.count())
+	}
+	for _, budget := range []struct{ kind, subject string }{
+		{budgetIssueIssuer, string(adminID)},
+		{budgetIssueAddress, "alice@example.com"},
+		{budgetIssueGlobal, ""},
+	} {
+		if got := h.budgetCount(budget.kind, budget.subject); got != 0 {
+			t.Errorf("the %s budget of %q = %v, want none charged", budget.kind, budget.subject, got)
+		}
+	}
+	if got := h.accounts.getCountOf(adminID); got != 0 {
+		t.Errorf("the acting account was read %d time(s), want none", got)
+	}
+	if got := h.verification.readCount(); got != 0 {
+		t.Errorf("the signup verification was read %d time(s), want none", got)
+	}
+}
+
 // TestIssueRouteRefusedByTheDeciderWritesNothing checks that an issue refused by the Decider writes nothing.
 func TestIssueRouteRefusedByTheDeciderWritesNothing(t *testing.T) {
 	h := newHarness(t)
@@ -792,29 +846,73 @@ func TestAManagementHandlerAnswersItsOwn401WithTheChallenge(t *testing.T) {
 	}
 }
 
-// TestManagementRoutesAdmitAnImpersonatingIdentity checks that an impersonating identity reaches the management face and is decided through the effective account.
+// TestManagementRoutesAdmitAnImpersonatingIdentity checks that an impersonating identity reaches the list, resend and revoke management routes and is decided through the effective account.
 func TestManagementRoutesAdmitAnImpersonatingIdentity(t *testing.T) {
 	h := newHarness(t)
+	issued := h.issue("tenant-a", "alice@example.com")
 	h.mounter.As(
 		authntest.WithAccount("acct-target"),
 		authntest.WithActor(adminID),
 		authntest.WithSession("session-1"),
 		authntest.WithScope("tenant-a"),
 	)
+	asEffective := func(dec authn.Decision) {
+		t.Helper()
+		if !dec.Actor.Impersonating() || dec.Actor.Account() != "acct-target" || dec.Actor.Actor() != adminID {
+			t.Errorf("Decision.Actor = account %q actor %q impersonating %t; want the impersonated target decided through the operator",
+				dec.Actor.Account(), dec.Actor.Actor(), dec.Actor.Impersonating())
+		}
+	}
+
 	w := h.request(http.MethodGet, pathAdmin, nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("an impersonating list answered %d, want 200: %s", w.Code, w.Body.String())
 	}
 	dec, ok := h.decider.last()
 	if !ok {
-		t.Fatal("the Decider was not asked")
+		t.Fatal("the Decider was not asked for the list")
 	}
 	if dec.Action != authn.ActionMembershipManage || dec.Tenant != "tenant-a" {
-		t.Errorf("decision = %+v, want membership.manage in tenant-a", dec)
+		t.Errorf("list decision = %+v, want membership.manage in tenant-a", dec)
 	}
-	if !dec.Actor.Impersonating() || dec.Actor.Account() != "acct-target" || dec.Actor.Actor() != adminID {
-		t.Errorf("Decision.Actor = account %q actor %q impersonating %t; want the impersonated target decided through the operator",
-			dec.Actor.Account(), dec.Actor.Actor(), dec.Actor.Impersonating())
+	asEffective(dec)
+
+	if w = h.request(http.MethodPost, pathAdmin+"/"+issued.Invitation.ID+"/resend", nil); w.Code != http.StatusOK {
+		t.Fatalf("an impersonating resend answered %d, want 200: %s", w.Code, w.Body.String())
+	}
+	dec, ok = h.decider.last()
+	if !ok {
+		t.Fatal("the Decider was not asked for the resend")
+	}
+	if dec.Action != authn.ActionMembershipManage || dec.Tenant != "tenant-a" || dec.Target != issued.Invitation.ID {
+		t.Errorf("resend decision = %+v, want membership.manage in tenant-a on the invitation", dec)
+	}
+	asEffective(dec)
+	records := h.audit.recorded()
+	if len(records) != 1 {
+		t.Fatalf("the resend wrote %d audit rows, want one", len(records))
+	}
+	if records[0].entry.Action != actionResend {
+		t.Errorf("resend audit action = %q, want %q", records[0].entry.Action, actionResend)
+	}
+	if records[0].actor != adminID || records[0].account != "acct-target" {
+		t.Errorf("resend audit actor = %q account = %q, want operator %q and effective account acct-target",
+			records[0].actor, records[0].account, adminID)
+	}
+
+	if w = h.request(http.MethodDelete, pathAdmin+"/"+issued.Invitation.ID, nil); w.Code != http.StatusNoContent {
+		t.Fatalf("an impersonating revoke answered %d, want 204: %s", w.Code, w.Body.String())
+	}
+	dec, ok = h.decider.last()
+	if !ok {
+		t.Fatal("the Decider was not asked for the revoke")
+	}
+	if dec.Action != authn.ActionMembershipManage || dec.Tenant != "tenant-a" || dec.Target != issued.Invitation.ID {
+		t.Errorf("revoke decision = %+v, want membership.manage in tenant-a on the invitation", dec)
+	}
+	asEffective(dec)
+	if got := h.row(issued.Invitation.ID).Status; got != statusRevoked {
+		t.Errorf("status after revoke = %d, want revoked", got)
 	}
 }
 

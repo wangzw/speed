@@ -12666,7 +12666,7 @@ export function useAuthnInviteList<TData = Awaited<ReturnType<typeof authnInvite
 
 
 /**
- * Normalizes the address (trimmed, lower-cased printable ASCII with exactly one @, at most 254 bytes), then issues a pending invitation. The address cannot be a service account's, cannot already be a member of the tenant (active or suspended), and cannot already hold an unexpired pending invitation; the system tenant cannot be invited into. expires_at is optional: omitted or null takes the configured lifetime (168 hours by default); the zero instant, or a deadline not later than the current time, is refused with 400, and one later than 90 days after issuance is refused. An expired pending invitation for the same tenant and address is superseded: the old row stays expired and a new invitation takes the live slot. An optional role grants that role beside the membership: it must exist in the tenant (400 invitation-role-unknown), the caller must hold authz.tenant.role.manage, and the role must be one the caller may grant (403 invitation-role-protected for platform-admin, a permission the caller does not hold, or the host write guard's refusal). When the assembly has an invitation notifier, the acceptance notice is delivered to the address and email_delivery reports sent, failed or not_configured; a failed notice does not undo the invitation, which is still answered 201, with its one-time token only when the notice was not sent. Requires the authn.membership.manage decision in the tenant; failure to write the mandatory audit row answers 503 without issuing.
+ * Normalizes the address (trimmed, lower-cased printable ASCII with exactly one @, at most 254 bytes), then issues a pending invitation. The address cannot be a service account's, cannot already be a member of the tenant (active or suspended), and cannot already hold an unexpired pending invitation; the system tenant cannot be invited into. expires_at is optional: omitted or null takes the configured lifetime (168 hours by default); the zero instant, or a deadline not later than the current time, is refused with 400, and one later than 90 days after issuance is refused. An expired pending invitation for the same tenant and address is superseded: the old row stays expired and a new invitation takes the live slot. An optional role grants that role beside the membership: it must exist in the tenant (400 invitation-role-unknown), the caller must hold authz.tenant.role.manage, and the role must be one the caller may grant (403 invitation-role-protected for platform-admin, a permission the caller does not hold, or the host write guard's refusal). When the assembly has an invitation notifier, the acceptance notice is delivered to the address and email_delivery reports sent, failed or not_configured; a failed notice does not undo the invitation, which is still answered 201, with its one-time token only when the notice was not sent. Requires the authn.membership.manage decision in the tenant; failure to write the mandatory audit row answers 503 without issuing. An impersonating caller is refused with 403 urn:speed:authn:impersonation-restricted before any read, decision, audit or budget charge.
  * @summary Issue an invitation to an address in a tenant
  */
 export const authnInviteIssue = (
@@ -12999,7 +12999,7 @@ export const useAuthnAdminMembersRemove = <TError = Problem | void,
     }
 
 /**
- * Writes one account's membership in one tenant: active true adds or resumes it and active false suspends it, and a suspended membership reads as no membership. source records how it came to exist; omitted records it as an administrator's change. The account must exist and not be a tombstone. An administrator cannot suspend their own membership: that is a 409 cannot-suspend-self, while another administrator may suspend them. A service-account target is refused 409 service-account-membership by the membership store; the membership stays unchanged, and the failed audit row follows the mandatory one. Requires membership.manage with the path's tenant.
+ * Writes one account's membership in one tenant: active true adds or resumes it and active false suspends it, and a suspended membership reads as no membership. source records how it came to exist; omitted records it as an administrator's change. The account must exist and not be a tombstone. An administrator cannot suspend their own membership: that is a 409 cannot-suspend-self, while another administrator may suspend them. A service-account target is refused 409 service-account-membership by the membership store; the membership stays unchanged, and the failed audit row follows the mandatory one. Requires membership.manage with the path's tenant. An impersonating identity is refused 403 impersonation-restricted before any object is read.
  * @summary Write an account's membership in a tenant
  */
 export const authnAdminMembersPut = (
@@ -13066,7 +13066,7 @@ export const useAuthnAdminMembersPut = <TError = Problem | void,
     }
 
 /**
- * Sets or clears a member's emergency exemption from the tenant's enforced SSO requirement. The membership must already exist: an absent one is 404, and the route changes only the exemption, leaving the rest of the membership as it is. A service-account target is refused 409 service-account-membership by the membership store; the membership stays unchanged, and the failed audit row follows the mandatory one. Requires membership.manage.
+ * Sets or clears a member's emergency exemption from the tenant's enforced SSO requirement. The membership must already exist: an absent one is 404, and the route changes only the exemption, leaving the rest of the membership as it is. A service-account target is refused 409 service-account-membership by the membership store; the membership stays unchanged, and the failed audit row follows the mandatory one. Requires membership.manage. An impersonating identity is refused 403 impersonation-restricted before any object is read.
  * @summary Set an account's exemption from a tenant's SSO requirement
  */
 export const authnAdminMembersSsoExempt = (
@@ -14915,7 +14915,7 @@ export function useAuthnAdminSsoProvidersList<TData = Awaited<ReturnType<typeof 
 
 
 /**
- * Creates an SSO provider in the tenant. The path and the body must agree on the tenant: an absent body tenant takes the path's, and a different one is 400. protocol is oidc or saml; provisioning is jit or preprovisioned and has no default. A jit provider names username_strategy, claim or user-confirm; a claim strategy names username_claim, preferred_username or email, and no other strategy carries one. A client secret is carried only by an OIDC provider. Every write raises the provider's version. Requires idp.manage.
+ * Creates an SSO provider in the tenant. The path and the body must agree on the tenant: an absent body tenant takes the path's, and a different one is 400. protocol is oidc or saml; provisioning is jit or preprovisioned and has no default. A jit provider names username_strategy, claim or user-confirm; a claim strategy names username_claim, preferred_username or email, and no other strategy carries one. A client secret is carried only by an OIDC provider. Every write raises the provider's version. Requires idp.manage. An impersonating identity is refused 403 impersonation-restricted before any object is read.
  * @summary Create an SSO provider in a tenant
  */
 export const authnAdminSsoProvidersCreate = (
@@ -15119,7 +15119,7 @@ export function useAuthnAdminSsoProvidersGet<TData = Awaited<ReturnType<typeof a
 
 
 /**
- * A full write of the provider: protocol, name, provisioning and config must be present, and the config is validated with unknown keys refused. A jit provider names username_strategy, claim or user-confirm; a claim strategy names username_claim, preferred_username or email, and no other strategy carries one. Booleans, username_strategy and username_claim left out keep their stored value, and an omitted client_secret keeps the stored one. The tenant is immutable: a body naming another tenant is 400. Requires idp.manage; each write raises version.
+ * A full write of the provider: protocol, name, provisioning and config must be present, and the config is validated with unknown keys refused. A jit provider names username_strategy, claim or user-confirm; a claim strategy names username_claim, preferred_username or email, and no other strategy carries one. Booleans, username_strategy and username_claim left out keep their stored value, and an omitted client_secret keeps the stored one. The tenant is immutable: a body naming another tenant is 400. Requires idp.manage; each write raises version. An impersonating identity is refused 403 impersonation-restricted before any object is read.
  * @summary Update an SSO provider
  */
 export const authnAdminSsoProvidersUpdate = (
@@ -15186,7 +15186,7 @@ export const useAuthnAdminSsoProvidersUpdate = <TError = Problem | void,
     }
 
 /**
- * Claims a domain for the provider and answers the verification token to publish in the domain's DNS TXT record; the claim stays unverified until the verify route finds that record. Requires idp.manage. A domain another provider has already verified is 409; an unverified claim by another provider may stand beside this one.
+ * Claims a domain for the provider and answers the verification token to publish in the domain's DNS TXT record; the claim stays unverified until the verify route finds that record. Requires idp.manage. A domain another provider has already verified is 409; an unverified claim by another provider may stand beside this one. An impersonating identity is refused 403 impersonation-restricted before any object is read.
  * @summary Claim a domain for an SSO provider
  */
 export const authnAdminSsoProvidersClaimDomain = (
@@ -15318,7 +15318,7 @@ export const useAuthnAdminSsoProvidersRemoveDomain = <TError = Problem | void,
     }
 
 /**
- * Verifies a claimed domain by looking up the TXT record that must hold the verification token and, when it does, marks the claim verified. A domain the provider holds no claim on, or a record that does not hold the token, marks nothing verified. Requires idp.manage.
+ * Verifies a claimed domain by looking up the TXT record that must hold the verification token and, when it does, marks the claim verified. A domain the provider holds no claim on, or a record that does not hold the token, marks nothing verified. Requires idp.manage. An impersonating identity is refused 403 impersonation-restricted before any object is read.
  * @summary Verify a claimed domain of an SSO provider
  */
 export const authnAdminSsoProvidersVerifyDomain = (

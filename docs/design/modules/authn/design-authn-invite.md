@@ -258,11 +258,11 @@ type InvitationRevoker interface {
 
 ### 路由
 
-本模块经 `mount.Mounter` 挂管理面与 account 侧的路由。管理面路由登记为 `Guarded`，并登记为 `Impersonable`：它们按路径里的租户域判定，目标是该租户管理员时，代为操作身份持有它在该租户的管理权限，邀请路由照常可用（[design-authn-impersonation](design-authn-impersonation.md)）。接受的读取路由登记为 `Public`：令牌是它展示邀请摘要的全部凭据。资格读取路由登记为 `Guarded`：答案是关于某个账户的，没有可用凭据即 401。接受的兑现路由登记为 `Optional`：请求带凭据时网关给出身份，处理器拒绝没有身份的请求。管理面按租户寻址且在该租户的策略域判定，因此落在 `tenants` 作用域与受租户两层守护的端上；接受与资格读取路由按令牌寻址、没有租户，落在普通路由（[ADR-http-api-path-scopes](../../../adr/adr-http-api-path-scopes.md)）。
+本模块经 `mount.Mounter` 挂管理面与 account 侧的路由。管理面路由登记为 `Guarded`，并登记为 `Impersonable`：它们按路径里的租户域判定，目标是该租户管理员时，代为操作身份持有它在该租户的管理权限，列表、撤销与重发照常可用；签发对代为操作身份答 403 `impersonation-restricted`，因为发起者能给自己的邮箱发邀请，代为操作结束之后接受即成为成员（[design-authn-impersonation](design-authn-impersonation.md)）。接受的读取路由登记为 `Public`：令牌是它展示邀请摘要的全部凭据。资格读取路由登记为 `Guarded`：答案是关于某个账户的，没有可用凭据即 401。接受的兑现路由登记为 `Optional`：请求带凭据时网关给出身份，处理器拒绝没有身份的请求。管理面按租户寻址且在该租户的策略域判定，因此落在 `tenants` 作用域与受租户两层守护的端上；接受与资格读取路由按令牌寻址、没有租户，落在普通路由（[ADR-http-api-path-scopes](../../../adr/adr-http-api-path-scopes.md)）。
 
 | 面 | 方法 路径 | 登记 | 授权 |
 |---|---|---|---|
-| 管理面 | `POST Bt/:tenant/invitations` | `Guarded`，`Impersonable` | 判定接口 + 强制档审计；签发后尽力通知，并按下述规则决定应答是否带令牌 |
+| 管理面 | `POST Bt/:tenant/invitations` | `Guarded`，`Impersonable` | 代为操作身份在身份确定之后、任何读取之前答 403 `impersonation-restricted`，不询问判定接口、不写审计、不扣预算；其余调用者经判定接口 + 强制档审计；签发后尽力通知，并按下述规则决定应答是否带令牌 |
 | 管理面 | `GET Bt/:tenant/invitations` | `Guarded`，`Impersonable` | 判定接口；读不写审计；可按 `status` 收窄 |
 | 管理面 | `DELETE Bt/:tenant/invitations/:id` | `Guarded`，`Impersonable` | 判定接口 + 强制档审计 |
 | 管理面 | `POST Bt/:tenant/invitations/:id/resend` | `Guarded`，`Impersonable` | 判定接口 + 强制档审计；重发后尽力通知，并按签发相同的规则决定应答是否带令牌 |
@@ -289,7 +289,7 @@ type InvitationRevoker interface {
 
 **判定接口由本模块取用，不由 `authn.admin` 代挂。** 邀请有独立状态机与自己的表，路由因此挂在本模块；授权依据与成员关系的写一致，所以复用同一个动作，不新增动作常量。
 
-**代为操作期间的归属按字段分别取。** 管理面路由登记为 `Impersonable`：目标是该租户管理员时，代为操作身份可以签发、重发与撤销。签发的邀请把 `invited_by` 记成生效账户（`Identity.Account()`），即被代为操作的账户，管理面与公开链接显示的邀请人都是它。审计行的 `actor` 列与发起账户这一档签发预算取 `Key()`，即开始代为操作的管理员：动作记在操作者名下，被拒绝的请求也占他的额度，不占被代为操作账户的额度。
+**代为操作期间的归属按字段分别取。** 管理面路由登记为 `Impersonable`：目标是该租户管理员时，代为操作身份可以重发与撤销，签发答 403 `impersonation-restricted`。经 Go 接口以代为操作身份签发的邀请把 `invited_by` 记成生效账户（`Identity.Account()`），即被代为操作的账户，管理面与公开链接显示的邀请人都是它。审计行的 `actor` 列与发起账户这一档预算取 `Key()`，即开始代为操作的管理员：重发记在操作者名下，被拒绝的重发也占他的额度，不占被代为操作账户的额度。
 
 ### 声明的特性
 
@@ -738,6 +738,7 @@ CREATE UNIQUE INDEX authn_invitations_one_pending ON authn_invitations (tenant_i
 | 签发资格：成员、服务账户、系统租户与在途邀请 | 已实现 | `pkg/authn/invite/eligibility.go` `(*product).refuseSystemTenant`、`(*product).refuseIneligibleAddress`、`(*product).refusePendingInvitation`；`pkg/authn/invite/issue.go` `(*product).Issue`、`maxExplicitLifetime` |
 | 撤销终态与 `revoked_at` | 已实现 | `pkg/authn/invite/query.go` `(*product).Revoke`；`pkg/authn/invite/accept.go` `(*product).revokePending`；`pkg/authn/invite/lifecycle.go` `(*product).onMembershipChanged`、`(*product).RevokeTenantInvitations` |
 | 管理面路由（判定顺序、强制审计、回绝映射） | 已实现 | `pkg/authn/invite/routes.go` `mountRoutes`；`pkg/authn/invite/admin.go` `handleIssue`、`handleList`、`handleRevoke`、`handleResend`；`pkg/authn/invite/pipeline.go` `admit`、`asks`、`callDecider`、`auditRequired`、`auditBestEffort`、`answer`、`acceptAnswerReply`；`pkg/authn/internal/mount/problem.go` `CodeInvitationTerminal`、`CodeInvitationMember`、`CodeInvitationPending`、`CodeInvitationTargetInvalid`、`CodeInvitationExpiryTooLong`、`CodeInvitationRoleUnknown`、`CodeInvitationRoleProtected`、`CodeInvitationTenantInactive` |
+| 代为操作身份签发邀请答 403 `impersonation-restricted` | 已实现 | `pkg/authn/invite/admin.go` `handleIssue`；`pkg/authn/invite/routes_test.go` `TestAnImpersonatingCallerCannotIssue`、`TestManagementRoutesAdmitAnImpersonatingIdentity` |
 | 公开读取与须登录的资格读取 | 已实现 | `pkg/authn/invite/routes.go` `mountRoutes`；`pkg/authn/invite/accept_http.go` `(*product).handleAcceptView`、`(*product).viewToken`；`pkg/authn/invite/eligibility_http.go` `(*product).handleEligibility`；`pkg/authn/invite/operations.go` `acceptViewOperation`、`eligibilityOperation`、`AuthnInviteView`、`AuthnInviteLink`、`AuthnInviteEligibility` |
 | 两条读取按组织状态报 `tenant_disabled` 与 `tenant_deleted` | 已实现 | `pkg/authn/invite/accept_http.go` `(*product).handleAcceptView`；`pkg/authn/invite/eligibility_http.go` `(*product).handleEligibility`；`pkg/authn/invite/views.go`；`pkg/authn/invite/operations.go` `AuthnInviteView`、`AuthnInviteEligibility` |
 | 打码地址与按状态返回字段 | 已实现 | `pkg/authn/invite/views.go` `maskedEmail`、`pendingLinkOf`、`acceptedLinkOf`、`readState`、`invitationViewOf` |

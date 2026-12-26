@@ -116,6 +116,7 @@ type fakeAccounts struct {
 	listErr           error
 	identifierErr     error
 	listCalls         int
+	getCalls          int
 	identifierCalls   int
 	identifierBatches int
 	identifierReads   map[authn.AccountID]int
@@ -219,6 +220,7 @@ func (a *fakeAccounts) put(id authn.AccountID, acct authn.Account) {
 func (a *fakeAccounts) Get(_ context.Context, id authn.AccountID) (authn.Account, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.getCalls++
 	acct, ok := a.accounts[id]
 	if !ok || acct.Status == authn.StatusDeleted {
 		return authn.Account{}, authn.ErrAccountNotFound
@@ -348,19 +350,20 @@ func (p *fakePasswords) Set(_ context.Context, _ authn.AccountID, _ string, o au
 
 type fakeMemberships struct {
 	authn.Memberships
-	mu           sync.Mutex
-	accounts     *fakeAccounts
-	member       map[string]authn.Membership
-	puts         []authn.Membership
-	rmd          int
-	listCalls    int
-	lastQuery    authn.MemberQuery
-	queries      []authn.MemberQuery
-	kinds        map[authn.AccountKind]int
-	err          error
-	tenantsErr   error
-	tenantsCalls int
-	tenantsReads []authn.AccountID
+	mu              sync.Mutex
+	accounts        *fakeAccounts
+	member          map[string]authn.Membership
+	puts            []authn.Membership
+	rmd             int
+	membershipReads int
+	listCalls       int
+	lastQuery       authn.MemberQuery
+	queries         []authn.MemberQuery
+	kinds           map[authn.AccountKind]int
+	err             error
+	tenantsErr      error
+	tenantsCalls    int
+	tenantsReads    []authn.AccountID
 }
 
 func newMemberships() *fakeMemberships {
@@ -391,6 +394,7 @@ func (f *fakeMemberships) put(m authn.Membership) {
 func (f *fakeMemberships) Membership(_ context.Context, tenant string, id authn.AccountID) (authn.Membership, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.membershipReads++
 	m, ok := f.member[memKey(tenant, id)]
 	return m, ok, nil
 }
@@ -616,6 +620,7 @@ type fakeProviders struct {
 	domains     []string
 	reverify    int
 	listCalls   int
+	getCalls    int
 	domainReads int
 	putErr      error
 	getErr      error
@@ -675,6 +680,7 @@ func (f *fakeProviders) put(p authn.SSOProvider) {
 func (f *fakeProviders) Get(_ context.Context, id string) (authn.SSOProvider, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.getCalls++
 	if f.getErr != nil {
 		return authn.SSOProvider{}, f.getErr
 	}

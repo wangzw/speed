@@ -57,14 +57,24 @@ type decisionDomain int
 const (
 	platformDomain decisionDomain = iota
 	tenantDomain
+	tenantGrantWriteDomain
 )
 
 func (m *product) admit(id authn.Identity, where decisionDomain) error {
-	if where == platformDomain && id.Impersonating() {
-		return authnFailure(http.StatusForbidden, mount.CodeImpersonationRestricted)
+	if where == platformDomain || where == tenantGrantWriteDomain {
+		if err := refuseImpersonation(id); err != nil {
+			return err
+		}
 	}
 	if m.decider == nil {
 		return authnFailure(http.StatusForbidden, mount.CodeForbidden)
+	}
+	return nil
+}
+
+func refuseImpersonation(id authn.Identity) error {
+	if id.Impersonating() {
+		return authnFailure(http.StatusForbidden, mount.CodeImpersonationRestricted)
 	}
 	return nil
 }

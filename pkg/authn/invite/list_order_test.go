@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/authntest"
 )
 
@@ -241,37 +240,6 @@ func TestTheManagementViewNamesTheInviterAndJudgesTheState(t *testing.T) {
 	if strings.Contains(string(encoded), `"invited_by_name":""`) ||
 		strings.Contains(string(encoded), `"invited_by_username":""`) {
 		t.Errorf("an absent name reached the answer as an empty string: %s", encoded)
-	}
-}
-
-// TestAnImpersonatedIssuanceNamesTheImpersonatedAccount checks that the view
-// names the impersonated account, not the operator.
-func TestAnImpersonatedIssuanceNamesTheImpersonatedAccount(t *testing.T) {
-	h := newHarness(t)
-	h.accounts.named("acct-target", "Target Person")
-	h.accounts.user("acct-target", "target")
-	h.mounter.As(
-		authntest.WithAccount("acct-target"),
-		authntest.WithActor("acct-operator"),
-		authntest.WithSession(authn.SessionID("session-1")),
-		authntest.WithScope(tenant),
-	)
-	w := h.request(http.MethodPost, pathAdmin, map[string]string{"email": "alice@example.com"})
-	if w.Code != http.StatusCreated {
-		t.Fatalf("status = %d, want 201: %s", w.Code, w.Body.String())
-	}
-	var answered AuthnInviteIssued
-	if err := json.Unmarshal(w.Body.Bytes(), &answered); err != nil {
-		t.Fatalf("decoding the answer: %v", err)
-	}
-	if answered.Invitation.InvitedBy != "acct-target" {
-		t.Errorf("invited_by = %q, want the impersonated account", answered.Invitation.InvitedBy)
-	}
-	if answered.Invitation.InvitedByName != "Target Person" {
-		t.Errorf("invited_by_name = %q, want the impersonated account's name", answered.Invitation.InvitedByName)
-	}
-	if answered.Invitation.InvitedByUsername != "target" {
-		t.Errorf("invited_by_username = %q, want the impersonated account's username", answered.Invitation.InvitedByUsername)
 	}
 }
 

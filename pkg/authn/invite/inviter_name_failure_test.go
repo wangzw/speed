@@ -1,6 +1,7 @@
 package invite
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -9,10 +10,23 @@ import (
 	"time"
 
 	"github.com/vislake/speed/pkg/authn"
-	"github.com/vislake/speed/pkg/authn/authntest"
 )
 
 var errInviterUnreadable = errors.New("the account store could not answer")
+
+// failingInviterAccounts lets the signup gate read the caller and fails every later account read.
+type failingInviterAccounts struct {
+	authn.Accounts
+	reads int
+}
+
+func (a *failingInviterAccounts) Get(ctx context.Context, id authn.AccountID) (authn.Account, error) {
+	a.reads++
+	if a.reads > 1 {
+		return authn.Account{}, errInviterUnreadable
+	}
+	return a.Accounts.Get(ctx, id)
+}
 
 func invitationByEmail(t *testing.T, page AuthnInvitePage, email string) AuthnInviteInvitation {
 	t.Helper()
@@ -55,13 +69,8 @@ func TestTheIssueAnswerKeepsTheTokenWhenTheInviterCannotBeRead(t *testing.T) {
 	h := newHarness(t)
 	h.accounts.named(adminID, "Ada Admin")
 	h.accounts.user(adminID, "ada")
-	h.mounter.As(
-		authntest.WithAccount(adminID),
-		authntest.WithActor("acct-operator"),
-		authntest.WithSession(authn.SessionID("session-1")),
-		authntest.WithScope(tenant),
-	)
-	h.accounts.failsFor(adminID, errInviterUnreadable)
+	h.p.accounts = &failingInviterAccounts{Accounts: h.accounts}
+	h.asAdmin()
 
 	w := h.request(http.MethodPost, pathAdmin, map[string]string{"email": "alice@example.com"})
 	if w.Code != http.StatusCreated {

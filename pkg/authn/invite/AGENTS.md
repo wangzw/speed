@@ -180,7 +180,10 @@ Every management route is decided in the handler by the `Decider` seam with the
 action `authn.membership.manage`; the module grants itself no permission. The
 routes are registered guarded and impersonable: the action is decided in the
 path's tenant, so an impersonating identity is decided by the effective
-account's permissions there. Before the decision
+account's permissions there. Issuing answers `403 impersonation-restricted`
+to an impersonating identity right after the caller, before any read,
+decision, audit or budget charge; list, revoke and resend still decide through
+the effective account. Before the decision
 and before the mandatory audit, a management write asks the signup gate: the
 acting operator's user account whose self-registration is still pending
 (`signup_state=1`) gets `403 contact-required`, asks no `Decider` and writes no
@@ -205,7 +208,7 @@ alone), and an assembly with no resolver reads no organization state.
 
 | Face | Method and path | Registration | Authorization |
 |---|---|---|---|
-| Management | `POST /api/v1/tenants/{tenant}/invitations` | Guarded, Impersonable | decision + mandatory audit |
+| Management | `POST /api/v1/tenants/{tenant}/invitations` | Guarded, Impersonable | decision + mandatory audit; an impersonating identity answers 403 `impersonation-restricted` before any read, decision, audit or budget |
 | Management | `GET /api/v1/tenants/{tenant}/invitations` | Guarded, Impersonable | decision for the read; no audit |
 | Management | `DELETE /api/v1/tenants/{tenant}/invitations/{id}` | Guarded, Impersonable | decision + mandatory audit |
 | Management | `POST /api/v1/tenants/{tenant}/invitations/{id}/resend` | Guarded, Impersonable | decision + mandatory audit |

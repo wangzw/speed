@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/mount"
 	speedhttp "github.com/vislake/speed/pkg/http"
 )
 
@@ -13,6 +14,9 @@ func (p *product) handleIssue(ctx context.Context, in issueInput) (AuthnInviteIs
 	id, err := p.caller(ctx)
 	if err != nil {
 		return AuthnInviteIssued{}, err
+	}
+	if id.Impersonating() {
+		return AuthnInviteIssued{}, inviteFailure(http.StatusForbidden, mount.CodeImpersonationRestricted)
 	}
 	if err = p.admit(); err != nil {
 		return AuthnInviteIssued{}, err

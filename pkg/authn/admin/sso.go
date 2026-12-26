@@ -178,7 +178,7 @@ func (m *product) handleProviderCreate(ctx context.Context, in providerCreateInp
 	if err != nil {
 		return nil, err
 	}
-	if err = m.admit(id, tenantDomain); err != nil {
+	if err = m.admit(id, tenantGrantWriteDomain); err != nil {
 		return nil, err
 	}
 	if in.Protocol == "" || in.Name == "" || in.Provisioning == "" {
@@ -211,7 +211,7 @@ func (m *product) handleProviderCreate(ctx context.Context, in providerCreateInp
 }
 
 func (m *product) handleProviderGet(ctx context.Context, in providerIDInput, _ *speedhttp.Meta) (speedhttp.Reply, error) {
-	id, p, err := m.providerFor(ctx, in.Tenant, in.ID)
+	id, p, err := m.providerFor(ctx, in.Tenant, in.ID, tenantDomain)
 	if err != nil {
 		return m.lookupFailure(err)
 	}
@@ -230,7 +230,7 @@ func (m *product) handleProviderGet(ctx context.Context, in providerIDInput, _ *
 }
 
 func (m *product) handleProviderUpdate(ctx context.Context, in providerUpdateInput, _ *speedhttp.Meta) (speedhttp.Reply, error) {
-	id, existing, err := m.providerFor(ctx, in.Tenant, in.ID)
+	id, existing, err := m.providerFor(ctx, in.Tenant, in.ID, tenantGrantWriteDomain)
 	if err != nil {
 		return m.lookupFailure(err)
 	}
@@ -265,7 +265,7 @@ func (m *product) handleProviderUpdate(ctx context.Context, in providerUpdateInp
 }
 
 func (m *product) handleProviderDelete(ctx context.Context, in providerIDInput, _ *speedhttp.Meta) (speedhttp.Reply, error) {
-	id, p, err := m.providerFor(ctx, in.Tenant, in.ID)
+	id, p, err := m.providerFor(ctx, in.Tenant, in.ID, tenantDomain)
 	if err != nil {
 		return m.lookupFailure(err)
 	}
@@ -292,7 +292,7 @@ func (m *product) handleProviderDelete(ctx context.Context, in providerIDInput, 
 }
 
 func (m *product) handleDomainClaim(ctx context.Context, in domainClaimInput, _ *speedhttp.Meta) (speedhttp.Reply, error) {
-	id, provider, err := m.providerFor(ctx, in.Tenant, in.ID)
+	id, provider, err := m.providerFor(ctx, in.Tenant, in.ID, tenantGrantWriteDomain)
 	if err != nil {
 		return m.lookupFailure(err)
 	}
@@ -323,19 +323,19 @@ func (m *product) handleDomainClaim(ctx context.Context, in domainClaimInput, _ 
 }
 
 func (m *product) handleDomainRemove(ctx context.Context, in domainAddressInput, _ *speedhttp.Meta) (speedhttp.Reply, error) {
-	return m.changeDomain(ctx, in, "remove", func(idpID, domain string) error {
+	return m.changeDomain(ctx, in, "remove", tenantDomain, func(idpID, domain string) error {
 		return m.ssoProviders.RemoveDomain(ctx, idpID, domain)
 	})
 }
 
 func (m *product) handleDomainVerify(ctx context.Context, in domainAddressInput, _ *speedhttp.Meta) (speedhttp.Reply, error) {
-	return m.changeDomain(ctx, in, "verify", func(idpID, domain string) error {
+	return m.changeDomain(ctx, in, "verify", tenantGrantWriteDomain, func(idpID, domain string) error {
 		return m.ssoProviders.VerifyDomain(ctx, idpID, domain)
 	})
 }
 
 func (m *product) handleReverifyDomains(ctx context.Context, in providerIDInput, _ *speedhttp.Meta) (speedhttp.Reply, error) {
-	id, provider, err := m.providerFor(ctx, in.Tenant, in.ID)
+	id, provider, err := m.providerFor(ctx, in.Tenant, in.ID, tenantDomain)
 	if err != nil {
 		return m.lookupFailure(err)
 	}
@@ -357,8 +357,8 @@ func (m *product) handleReverifyDomains(ctx context.Context, in providerIDInput,
 	return speedhttp.EmptyReply(204), nil
 }
 
-func (m *product) changeDomain(ctx context.Context, in domainAddressInput, change string, act func(idpID, domain string) error) (speedhttp.Reply, error) {
-	id, provider, err := m.providerFor(ctx, in.Tenant, in.ID)
+func (m *product) changeDomain(ctx context.Context, in domainAddressInput, change string, where decisionDomain, act func(idpID, domain string) error) (speedhttp.Reply, error) {
+	id, provider, err := m.providerFor(ctx, in.Tenant, in.ID, where)
 	if err != nil {
 		return m.lookupFailure(err)
 	}
@@ -384,12 +384,12 @@ func (m *product) changeDomain(ctx context.Context, in domainAddressInput, chang
 	return speedhttp.EmptyReply(204), nil
 }
 
-func (m *product) providerFor(ctx context.Context, tenant, providerID string) (authn.Identity, authn.SSOProvider, error) {
+func (m *product) providerFor(ctx context.Context, tenant, providerID string, where decisionDomain) (authn.Identity, authn.SSOProvider, error) {
 	id, err := m.caller(ctx)
 	if err != nil {
 		return authn.Identity{}, authn.SSOProvider{}, err
 	}
-	if err = m.admit(id, tenantDomain); err != nil {
+	if err = m.admit(id, where); err != nil {
 		return authn.Identity{}, authn.SSOProvider{}, err
 	}
 	p, err := m.ssoProviders.Get(ctx, providerID)
@@ -410,7 +410,7 @@ func (m *product) lookupFailure(err error) (speedhttp.Reply, error) {
 }
 
 func (m *product) handleMetadataRefresh(ctx context.Context, in providerIDInput, _ *speedhttp.Meta) (speedhttp.Reply, error) {
-	id, provider, err := m.providerFor(ctx, in.Tenant, in.ID)
+	id, provider, err := m.providerFor(ctx, in.Tenant, in.ID, tenantDomain)
 	if err != nil {
 		return m.lookupFailure(err)
 	}

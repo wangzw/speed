@@ -211,7 +211,8 @@ var issueOperation = speedhttp.NewOperation[issueInput, AuthnInviteIssued](
 		"email_delivery reports sent, failed or not_configured; a failed notice does not undo the "+
 		"invitation, which is still answered 201, with its one-time token only when the notice was "+
 		"not sent. Requires the authn.membership.manage decision in the tenant; failure to write the "+
-		"mandatory audit row answers 503 without issuing.",
+		"mandatory audit row answers 503 without issuing. An impersonating caller is refused with 403 "+
+		typePrefix+mount.CodeImpersonationRestricted+" before any read, decision, audit or budget charge.",
 	&speedhttp.RequestBody{
 		MediaType:   "application/json",
 		Description: "The address to invite and an optional absolute deadline. Only email is required.",
@@ -230,7 +231,8 @@ var issueOperation = speedhttp.NewOperation[issueInput, AuthnInviteIssued](
 		speedhttp.ProblemResponseOf(http.StatusForbidden,
 			descriptionForbiddenTenant+"; "+descriptionContactRequired+"; the role is platform-admin, "+
 				"carries a permission the caller does not hold, or the host write guard refuses the "+
-				"binding ("+typePrefix+mount.CodeInvitationRoleProtected+")",
+				"binding ("+typePrefix+mount.CodeInvitationRoleProtected+"); the caller is impersonating ("+
+				typePrefix+mount.CodeImpersonationRestricted+")",
 			typePrefix+mount.CodeForbidden),
 		speedhttp.ProblemResponseOf(http.StatusConflict,
 			"The address is already a member of the tenant ("+typePrefix+mount.CodeInvitationMember+"), "+

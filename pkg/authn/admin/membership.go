@@ -215,7 +215,7 @@ func (m *product) handleMemberPut(ctx context.Context, in memberWriteInput, _ *s
 	if err != nil {
 		return nil, err
 	}
-	if err := m.admit(id, tenantDomain); err != nil {
+	if err := m.admit(id, tenantGrantWriteDomain); err != nil {
 		return nil, err
 	}
 	accountID := authn.AccountID(in.Account)
@@ -294,7 +294,7 @@ func (m *product) handleMemberSSOExempt(ctx context.Context, in memberExemptInpu
 	if err != nil {
 		return nil, err
 	}
-	if err = m.admit(id, tenantDomain); err != nil {
+	if err = m.admit(id, tenantGrantWriteDomain); err != nil {
 		return nil, err
 	}
 	accountID := authn.AccountID(in.Account)

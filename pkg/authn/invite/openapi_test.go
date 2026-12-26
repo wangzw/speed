@@ -7,6 +7,7 @@ import (
 
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authn/internal/mount"
 	"github.com/vislake/speed/pkg/authn/internal/routefixture"
 	"github.com/vislake/speed/pkg/internal/openapigen"
 	"github.com/vislake/speed/pkg/internal/routecontract"
@@ -30,6 +31,36 @@ func TestTheDeclaredOperationsAreTheRoutesTheModuleRegisters(t *testing.T) {
 		Stubs:  stubs,
 		Config: config,
 	})
+}
+
+// TestTheIssueOperationPublishesTheImpersonationRefusal checks that the tenants
+// fragment's issue 403 answer names impersonation-restricted.
+func TestTheIssueOperationPublishesTheImpersonationRefusal(t *testing.T) {
+	generated, err := openapigen.Generate(fragmentTitle, fragmentVersion, tenantOperations)
+	if err != nil {
+		t.Fatalf("generating %s: %v", tenantsFragmentPath, err)
+	}
+	var document struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Description string `json:"description"`
+			} `json:"responses"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal(generated, &document); err != nil {
+		t.Fatalf("parsing %s: %v", tenantsFragmentPath, err)
+	}
+	operation, ok := document.Paths["/{tenant}/invitations"]["post"]
+	if !ok {
+		t.Fatalf("%s does not declare POST /{tenant}/invitations", tenantsFragmentPath)
+	}
+	forbidden, ok := operation.Responses["403"]
+	if !ok {
+		t.Fatalf("POST /{tenant}/invitations declares no 403 answer")
+	}
+	if !strings.Contains(forbidden.Description, mount.CodeImpersonationRestricted) {
+		t.Errorf("the 403 answer does not name %s: %s", mount.CodeImpersonationRestricted, forbidden.Description)
+	}
 }
 
 // TestTheAcceptOperationPublishesEveryConflictProblemCode checks that the public

@@ -106,6 +106,45 @@ func TestTheAccountCreateDeclaresItsIdentifierConflict(t *testing.T) {
 	}
 }
 
+// TestTheTenantGrantingWritesDeclareTheImpersonationRefusal holds that the six tenant writes that can grant login or membership declare the 403 they answer an impersonating identity.
+func TestTheTenantGrantingWritesDeclareTheImpersonationRefusal(t *testing.T) {
+	var doc struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Description string `json:"description"`
+			} `json:"responses"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal(adminTenantsFragment, &doc); err != nil {
+		t.Fatalf("the tenant fragment is not JSON: %v", err)
+	}
+	for _, c := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPut, "/{tenant}/members/{account}"},
+		{http.MethodPut, "/{tenant}/members/{account}/sso-exempt"},
+		{http.MethodPost, "/{tenant}/sso/providers"},
+		{http.MethodPut, "/{tenant}/sso/providers/{id}"},
+		{http.MethodPost, "/{tenant}/sso/providers/{id}/domains"},
+		{http.MethodPost, "/{tenant}/sso/providers/{id}/domains/{domain}/verify"},
+	} {
+		op, ok := doc.Paths[c.path][strings.ToLower(c.method)]
+		if !ok {
+			t.Errorf("the fragment declares no %s %s", c.method, c.path)
+			continue
+		}
+		refusal, ok := op.Responses["403"]
+		if !ok {
+			t.Errorf("%s %s declares no 403", c.method, c.path)
+			continue
+		}
+		if !strings.Contains(refusal.Description, "impersonation-restricted") {
+			t.Errorf("the 403 of %s %s reads %q, want it to name impersonation-restricted", c.method, c.path, refusal.Description)
+		}
+	}
+}
+
 // TestTheDeclaredOperationsAreTheRoutesTheModuleRegisters checks that the OpenAPI fragment and the registered routes agree.
 func TestTheDeclaredOperationsAreTheRoutesTheModuleRegisters(t *testing.T) {
 	stubs, config := routefixture.Assembly(t, Module())

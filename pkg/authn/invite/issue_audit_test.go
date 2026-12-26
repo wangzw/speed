@@ -5,21 +5,13 @@ import (
 	"net/http"
 	"testing"
 	"time"
-
-	"github.com/vislake/speed/pkg/authn"
-	"github.com/vislake/speed/pkg/authn/authntest"
 )
 
 // TestAnIssuedInvitationIsAuditedByItsIdentifier checks that the issue audit row
-// names the created invitation and carries the operator and account.
+// names the created invitation and carries the acting account.
 func TestAnIssuedInvitationIsAuditedByItsIdentifier(t *testing.T) {
 	h := newHarness(t)
-	h.mounter.As(
-		authntest.WithAccount("acct-target"),
-		authntest.WithActor("acct-operator"),
-		authntest.WithSession(authn.SessionID("session-1")),
-		authntest.WithScope(tenant),
-	)
+	h.asAdmin()
 
 	w := h.request(http.MethodPost, pathAdmin, map[string]string{"email": "alice@example.com"})
 	if w.Code != http.StatusCreated {
@@ -40,11 +32,11 @@ func TestAnIssuedInvitationIsAuditedByItsIdentifier(t *testing.T) {
 		if record.entry.Object != answered.Invitation.ID {
 			continue
 		}
-		if record.actor != authn.AccountID("acct-operator") {
-			t.Errorf("the issue row's actor = %q, want the operator acct-operator", record.actor)
+		if record.actor != adminID {
+			t.Errorf("the issue row's actor = %q, want the acting account %q", record.actor, adminID)
 		}
-		if record.account != authn.AccountID("acct-target") {
-			t.Errorf("the issue row's account = %q, want the impersonated account acct-target", record.account)
+		if record.account != adminID {
+			t.Errorf("the issue row's account = %q, want the acting account %q", record.account, adminID)
 		}
 		found = true
 	}

@@ -218,8 +218,7 @@ func TestTheSignupGateReadsTheOperatorsOwnState(t *testing.T) {
 		adminID: {State: authn.SignupPending},
 		userID:  {State: authn.SignupVerified},
 	}
-	rec := r.do(http.MethodPut, "/api/v1/tenants/"+tenantA+"/members/"+string(userID),
-		map[string]any{"active": true}, impersonating()...)
+	rec := r.do(http.MethodDelete, "/api/v1/tenants/"+tenantA+"/members/"+string(userID), nil, impersonating()...)
 	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "contact-required") {
 		t.Fatalf("status = %d, want 403 contact-required: %s", rec.Code, rec.Body.String())
 	}
@@ -232,8 +231,8 @@ func TestTheSignupGateReadsTheOperatorsOwnState(t *testing.T) {
 	if len(r.audit.entries()) != 0 {
 		t.Errorf("an audit row was written for a refused write: %+v", r.audit.entries())
 	}
-	if len(r.members.puts) != 0 {
-		t.Errorf("a refused write called the membership write: %+v", r.members.puts)
+	if r.members.rmd != 0 {
+		t.Errorf("a refused write called the membership removal %d time(s)", r.members.rmd)
 	}
 }
 

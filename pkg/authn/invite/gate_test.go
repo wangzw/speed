@@ -127,6 +127,7 @@ func TestServiceAccountsAreExemptFromTheGate(t *testing.T) {
 func TestTheSignupGateReadsTheOperatorsOwnState(t *testing.T) {
 	const targetID = authn.AccountID("acct-target")
 	h := newHarness(t)
+	issued := h.issue("tenant-a", "alice@example.com")
 	h.verification.states = map[authn.AccountID]authn.SignupStatus{
 		adminID:  {State: authn.SignupPending},
 		targetID: {State: authn.SignupVerified},
@@ -137,7 +138,7 @@ func TestTheSignupGateReadsTheOperatorsOwnState(t *testing.T) {
 		authntest.WithSession("sid-op"),
 		authntest.WithScope("tenant-a"),
 	)
-	w := h.request(http.MethodPost, pathAdmin, map[string]string{"email": "alice@example.com"})
+	w := h.request(http.MethodPost, pathAdmin+"/"+issued.Invitation.ID+"/resend", nil)
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("status = %d, want 403 contact-required: %s", w.Code, w.Body.String())
 	}
@@ -148,10 +149,12 @@ func TestTheSignupGateReadsTheOperatorsOwnState(t *testing.T) {
 		t.Errorf("the Decider was asked %d times, want none", h.decider.count())
 	}
 	if len(h.audit.entries()) != 0 {
-		t.Errorf("an audit row was written for a refused issue")
+		t.Errorf("an audit row was written for a refused resend")
 	}
-	if h.rowCount() != 0 {
-		t.Errorf("an invitation row was written for a refused issue")
+	row := h.row(issued.Invitation.ID)
+	if row.Status != statusPending || row.SendCount != 1 {
+		t.Errorf("the refused resend changed the row to status %d send_count %d, want pending with send_count 1",
+			row.Status, row.SendCount)
 	}
 }
 

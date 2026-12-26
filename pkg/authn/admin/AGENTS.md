@@ -38,7 +38,13 @@ The API is the package's godoc.
   refresh surfaces), where the effective account's permissions decide; both
   checks come before any read, so a deployment with no `Decider` tells a caller
   nothing about which objects exist. The tenant-domain groups' routes are
-  registered `Impersonable`; the platform-domain groups' are not.
+  registered `Impersonable`; the platform-domain groups' are not. On the
+  tenant domain, the six writes whose effect can grant login or membership
+  after an impersonation ends (the two membership `PUT` routes, provider
+  creation and update, and domain claim and verification) answer
+  `403 impersonation-restricted` at that same point, before any read,
+  asking no `Decider` and writing no audit row; their routes stay registered
+  `Impersonable`. The rule is in `design-authn-impersonation.md`.
 - **A management write by an unverified self-registration is refused.**
   `gateSignup` reads `SignupVerification.SignupStateOf` for the acting
   operator's account and answers `403 contact-required` while the state is
