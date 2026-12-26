@@ -237,6 +237,7 @@ interface RenderAccountOptions {
   readonly theme?: SpeedAppThemeOptions
   readonly wrap?: (app: ReactElement) => ReactNode
   readonly methods?: AuthnMethodList | (() => Promise<AuthnMethodList>)
+  readonly impersonating?: boolean
 }
 
 function renderAccount(
@@ -265,6 +266,9 @@ function renderAccount(
     session: createTestSession(
       authenticatedSnapshot({
         features: readyFeatures(...(options.features ?? [])),
+        ...(options.impersonating === undefined
+          ? {}
+          : { impersonating: options.impersonating }),
       }),
       options.methods,
     ),
@@ -1939,5 +1943,185 @@ describe('AccountSettingsPage block consistency', () => {
     expect(getComputedStyle(loginWaysIcon as Element).color).toBe(
       getComputedStyle(passwordIcon as Element).color,
     )
+  })
+})
+
+describe('AccountSettingsPage while impersonating', () => {
+  const PROFILE_NOTICE = demoEnUS.account.impersonation.profileNotice
+  const SECURITY_NOTICE = demoEnUS.account.impersonation.securityNotice
+  const EMAIL = {
+    id: 'id-email',
+    kind: 'email',
+    value: 'user@example.com',
+    proven: true,
+    contact: true,
+    default_contact: true,
+    sign_in: true,
+    verified_at: '2026-01-01T00:00:00Z',
+    verified_via: 'email-code',
+  } as const
+  const PHONE = {
+    id: 'id-phone',
+    kind: 'phone',
+    value: '+14155550123',
+    proven: true,
+    contact: true,
+    default_contact: false,
+    sign_in: false,
+    verified_at: '2026-01-01T00:00:00Z',
+    verified_via: 'sms-code',
+  } as const
+
+  function profileBackend(patch: Record<string, unknown>): RequestFn {
+    const backend = createBackend('data')
+    return (async (path: string, requestOptions?: RequestOptions) => {
+      const answer = await backend(path, requestOptions)
+      if (
+        path === '/api/v1/auth/me' &&
+        (requestOptions?.method ?? 'GET') === 'GET'
+      ) {
+        return { ...(answer as Record<string, unknown>), ...patch }
+      }
+      return answer
+    }) as RequestFn
+  }
+
+  it('explains read-only credentials on the security pane and drops the password row action', async () => {
+    renderAccount('?section=security', {
+      impersonating: true,
+      features: ['authn.mfa'],
+    })
+
+    expect(await screen.findByText(SECURITY_NOTICE)).toBeInTheDocument()
+    expect(screen.queryByText(PROFILE_NOTICE)).toBeNull()
+    const password = await screen.findByRole('region', {
+      name: demoEnUS.account.rows.label.password,
+    })
+    expect(
+      within(password).getByText(demoEnUS.account.rows.label.password),
+    ).toBeInTheDocument()
+    expect(within(password).queryByRole('button')).toBeNull()
+  })
+
+  it('leaves the security pane unchanged when not impersonating', async () => {
+    renderAccount('?section=security')
+
+    const password = await screen.findByRole('region', {
+      name: demoEnUS.account.rows.label.password,
+    })
+    expect(
+      await within(password).findByRole('button', {
+        name: demoEnUS.account.rows.action.change,
+      }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(SECURITY_NOTICE)).toBeNull()
+  })
+
+  it('explains the profile notice, keeps the display name editable, and hides the email and phone writes', async () => {
+    renderAccount('?section=profile', {
+      impersonating: true,
+      features: ['authn.phone', 'authn.identifiers.email'],
+      backend: profileBackend({
+        identifiers: [EMAIL, PHONE],
+        verification: { state: 'none', email: '', since: null },
+      }),
+    })
+
+    expect(await screen.findByText(PROFILE_NOTICE)).toBeInTheDocument()
+    expect(screen.queryByText(SECURITY_NOTICE)).toBeNull()
+    expect(
+      await screen.findByRole('textbox', {
+        name: accountEnUS.profile.displayName.label,
+      }),
+    ).toHaveValue('Test User')
+    const email = await screen.findByRole('region', {
+      name: demoEnUS.account.rows.label.email,
+    })
+    expect(
+      await within(email).findByText('user@example.com'),
+    ).toBeInTheDocument()
+    expect(
+      within(email).queryByRole('button', { name: demoEnUS.account.action.add }),
+    ).toBeNull()
+    expect(
+      within(email).queryByRole('button', {
+        name: accountEnUS.identifiers.addEmail.open,
+      }),
+    ).toBeNull()
+    const phone = screen.getByRole('region', {
+      name: demoEnUS.account.rows.label.phone,
+    })
+    expect(
+      await within(phone).findByText('+14155550123'),
+    ).toBeInTheDocument()
+    expect(
+      within(phone).queryByRole('button', { name: demoEnUS.account.action.add }),
+    ).toBeNull()
+    expect(
+      within(phone).queryByRole('button', {
+        name: demoEnUS.account.action.delete,
+      }),
+    ).toBeNull()
+  })
+
+  it('mounts no verification section, sends no code, and offers no phone add at verify=1', async () => {
+    renderAccount('?verify=1', {
+      impersonating: true,
+      features: ['authn.phone', 'authn.identifiers.email'],
+      backend: profileBackend({
+        identifiers: [EMAIL],
+        verification: {
+          state: 'pending',
+          email: 'user@example.com',
+          since: null,
+        },
+      }),
+    })
+
+    expect(await screen.findByText(PROFILE_NOTICE)).toBeInTheDocument()
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(
+      screen.queryByLabelText(accountEnUS.verification.codeLabel ?? ''),
+    ).toBeNull()
+    expect(
+      screen.queryByLabelText(accountEnUS.verification.changeLabel ?? ''),
+    ).toBeNull()
+    const phone = await screen.findByRole('region', {
+      name: demoEnUS.account.rows.label.phone,
+    })
+    expect(
+      within(phone).queryByRole('button', { name: demoEnUS.account.action.add }),
+    ).toBeNull()
+    expect(sends()).toHaveLength(0)
+  })
+
+  it('keeps the email add and phone delete entries when not impersonating', async () => {
+    renderAccount('?section=profile', {
+      features: ['authn.phone', 'authn.identifiers.email'],
+      backend: profileBackend({
+        identifiers: [EMAIL, PHONE],
+        verification: { state: 'none', email: '', since: null },
+      }),
+    })
+
+    const email = await screen.findByRole('region', {
+      name: demoEnUS.account.rows.label.email,
+    })
+    expect(
+      await within(email).findByRole('button', {
+        name: demoEnUS.account.action.add,
+      }),
+    ).toBeInTheDocument()
+    const phone = screen.getByRole('region', {
+      name: demoEnUS.account.rows.label.phone,
+    })
+    expect(
+      await within(phone).findByRole('button', {
+        name: demoEnUS.account.action.delete,
+      }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(PROFILE_NOTICE)).toBeNull()
   })
 })

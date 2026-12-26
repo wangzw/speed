@@ -72,6 +72,10 @@
       "sessions": "登录会话",
       "preferences": "偏好"
     },
+    "impersonation": {
+      "profileNotice": "代为操作期间可以修改显示名，邮箱和手机号只能查看。",
+      "securityNotice": "代为操作期间，密码、登录方式、两步验证和社交账号只能查看，不能更改。"
+    },
     "sectionNavLabel": "账户设置分区",
     "rows": {
       "separator": "、",

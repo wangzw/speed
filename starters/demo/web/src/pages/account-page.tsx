@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react'
 import type { Theme } from '@mui/material/styles'
+import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import Card from '@mui/material/Card'
 import Chip from '@mui/material/Chip'
@@ -476,6 +477,8 @@ export function AccountSettingsPage({
   const { session } = useAppServices()
   const { t } = useTranslation(DEMO_NAMESPACE)
   const { t: tAccount, i18n: i18nAccount } = useTranslation(ACCOUNT_UI_NAMESPACE)
+  const snapshot = useAuthState()
+  const impersonating = snapshot.impersonating
   const { path: pathname, search } = useLocationPath()
   const landing = new URLSearchParams(search)
   const changeOpen = hasAccountLanding(landing, CHANGE_EMAIL_LANDING)
@@ -535,6 +538,7 @@ export function AccountSettingsPage({
   const addLanded = useRef(false)
   const addOffered =
     section === 'profile' &&
+    !impersonating &&
     profile.data !== undefined &&
     emailIdentifierServed &&
     profile.data.verification?.state !== 'pending'
@@ -592,7 +596,6 @@ export function AccountSettingsPage({
   const emailListed = identifiers.some(
     (identifier) => identifier.kind === 'email',
   )
-  const snapshot = useAuthState()
   const displayName =
     snapshot.state === 'authenticated'
       ? (snapshot.principal?.display_name.trim() ?? '')
@@ -671,6 +674,16 @@ export function AccountSettingsPage({
       <CallbackLandingNotice namespace={ACCOUNT_UI_NAMESPACE} />
       <SectionSurfaceProvider value="plain">
         <Stack spacing={3} sx={{ '& .MuiOutlinedInput-root': { borderRadius: (theme) => theme.spacing(1) } }}>
+            {impersonating && section === 'profile' ? (
+              <Alert severity="info" role="note" sx={{ width: '100%' }}>
+                {t('account.impersonation.profileNotice')}
+              </Alert>
+            ) : null}
+            {impersonating && section === 'security' ? (
+              <Alert severity="info" role="note" sx={{ width: '100%' }}>
+                {t('account.impersonation.securityNotice')}
+              </Alert>
+            ) : null}
             {section === 'profile' ? (
               <>
                 <AccountSection
@@ -730,6 +743,7 @@ export function AccountSettingsPage({
                   icon={<MailIcon />}
                   description={t('account.blockDescriptions.email')}
                   action={
+                    !impersonating &&
                     profileRead &&
                     emailIdentifierServed &&
                     !emailPending &&
@@ -754,9 +768,10 @@ export function AccountSettingsPage({
                       openAddSignal={addEmailSignal}
                       returnPath={pathname}
                     />
-                    {profile.data?.verification?.state === 'pending' ||
-                    verifyLanding ||
-                    changeOpen ? (
+                    {!impersonating &&
+                    (profile.data?.verification?.state === 'pending' ||
+                      verifyLanding ||
+                      changeOpen) ? (
                       <ContactVerificationSection
                         key={
                           changeOpen
@@ -780,7 +795,7 @@ export function AccountSettingsPage({
                     sectionRef={phoneSection}
                     sectionTabIndex={-1}
                     action={
-                      boundPhone?.id == null ? (
+                      !impersonating && boundPhone?.id == null ? (
                         <Button
                           variant="outlined"
                           size="small"
@@ -840,7 +855,7 @@ export function AccountSettingsPage({
                               />
                             </TableCell>
                             <TableCell align="right">
-                              {boundPhone.id == null ? null : (
+                              {boundPhone.id == null || impersonating ? null : (
                                 <ActionButton
                                   ref={phoneRemoveButton}
                                   size="small"
@@ -880,7 +895,11 @@ export function AccountSettingsPage({
                     description={t('account.security.password')}
                     actionLabel={passwordSummaryAction}
                     expanded={openSecurityRow === 'password'}
-                    onToggle={() => toggleSecurityRow('password')}
+                    onToggle={
+                      impersonating
+                        ? undefined
+                        : () => toggleSecurityRow('password')
+                    }
                     testId="security-row-password"
                   >
                     <PasswordSection session={session} returnPath={pathname} />

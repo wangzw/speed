@@ -72,6 +72,10 @@
       "sessions": "Sessions",
       "preferences": "Preferences"
     },
+    "impersonation": {
+      "profileNotice": "While you act on this account's behalf, you can change the display name; email addresses and phone numbers can only be viewed.",
+      "securityNotice": "While you act on this account's behalf, the password, sign-in methods, two-step verification and social accounts can be viewed but not changed."
+    },
     "sectionNavLabel": "Account settings sections",
     "rows": {
       "separator": ", ",
