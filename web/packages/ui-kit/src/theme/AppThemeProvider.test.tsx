@@ -41,6 +41,16 @@ function ModeProbe({
   return null
 }
 
+function rootColorSchemes(): string[] {
+  const css = Array.from(document.querySelectorAll('style'))
+    .map((style) => style.textContent ?? '')
+    .join('\n')
+  return Array.from(
+    css.matchAll(/(?:^|[}\s,])html\s*\{[^}]*?color-scheme:\s*(light|dark)/g),
+    (match) => match[1] as string,
+  )
+}
+
 function stubSystemColorMode(matches: boolean): {
   readonly changeMatches: (next: boolean) => void
 } {
@@ -273,6 +283,38 @@ describe('AppThemeProvider', () => {
       control?.setPreference('light')
     })
     expect(seen?.palette.mode).toBe('light')
+  })
+
+  it('declares the document root color-scheme of the resolved mode and follows the preference', () => {
+    let control: AppThemeModeControl | undefined
+    renderWithProviders(<ModeProbe onControl={(c) => (control = c)} />)
+    expect(rootColorSchemes()).toEqual(['light'])
+
+    act(() => {
+      control?.setPreference('dark')
+    })
+    expect(rootColorSchemes()).toEqual(['dark'])
+
+    act(() => {
+      control?.setPreference('light')
+    })
+    expect(rootColorSchemes()).toEqual(['light'])
+  })
+
+  it('declares a dark color-scheme from the start when defaultMode is dark', () => {
+    renderWithProviders(<div />, { defaultMode: 'dark' })
+    expect(rootColorSchemes()).toEqual(['dark'])
+  })
+
+  it('moves the document root color-scheme with the system preference', () => {
+    const media = stubSystemColorMode(false)
+    renderWithProviders(<div />, { defaultMode: 'system' })
+    expect(rootColorSchemes()).toEqual(['light'])
+
+    act(() => {
+      media.changeMatches(true)
+    })
+    expect(rootColorSchemes()).toEqual(['dark'])
   })
 
   it('starts dark when defaultMode is dark', () => {

@@ -211,7 +211,7 @@ export function AppThemeProvider({
     <AppThemePresetContext.Provider value={presetControl}>
       <AppThemeModeContext.Provider value={modeControl}>
         <ThemeProvider theme={theme}>
-          <CssBaseline />
+          <CssBaseline enableColorScheme />
           {children}
         </ThemeProvider>
       </AppThemeModeContext.Provider>

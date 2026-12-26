@@ -108,6 +108,19 @@ describe('page baseline', () => {
     )
   })
 
+  it('emits the programmatic-landing rule and leaves the other declarations as they were', () => {
+    const { theme } = createAppTheme()
+    render(
+      <ThemeProvider theme={theme}>
+        <CssBaseline />
+      </ThemeProvider>,
+    )
+    const css = emittedStyleText().replace(/\s+/g, '')
+    expect(css).toMatch(/\[tabindex="-1"\][^{]*:focus[^{]*\{outline:none/)
+    const body = bodyStyle(theme)
+    expect(Object.keys(body).sort()).toEqual(['backgroundColor'])
+  })
+
   it('coexists with the touch floor, focus ring, surface and reduced-motion layers', () => {
     const { theme } = createAppTheme({
       typography: { textGlow: '0 0 2px #4ADE80' },

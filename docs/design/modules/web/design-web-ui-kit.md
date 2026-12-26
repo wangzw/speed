@@ -74,13 +74,15 @@ export function AppThemeProvider(props: AppThemeProviderProps): JSX.Element
 
 **返回的主题无本地化，是有意的**：MUI 的内建文本随语言变化，故本地化合并发生在渲染期：`AppThemeProvider` 把活动语言的 MUI 本地化并到基础主题上，或宿主自行 `createTheme(appTheme.theme, muiLocaleFor(i18n.language))`。
 
-**`AppThemeProvider` 的契约**：它持有主题装配（记忆化，使一组覆写加一个模式只建一次合并树与主题）、MUI 本地化联动（订阅 `languageChanged`，使 MUI 内建文本随每次切换更新；本地化合并落在 token 映射之后，使 MUI 组件默认不覆盖 token）、颜色模式状态（provider 持有偏好，起始为 `defaultMode`；`useAppThemeMode` 暴露已解析的 `mode`、偏好 `preference` 与 `setPreference`；偏好为 `'system'` 时按系统偏好解析并订阅其变化，改偏好即重建主题，子树随之重渲染），以及全局重置（渲染一次主题感知的 `CssBaseline`）。它刻意不渲染 `I18nextProvider`、不注册命名空间：两者属于宿主启动。
+**`AppThemeProvider` 的契约**：它持有主题装配（记忆化，使一组覆写加一个模式只建一次合并树与主题）、MUI 本地化联动（订阅 `languageChanged`，使 MUI 内建文本随每次切换更新；本地化合并落在 token 映射之后，使 MUI 组件默认不覆盖 token）、颜色模式状态（provider 持有偏好，起始为 `defaultMode`；`useAppThemeMode` 暴露已解析的 `mode`、偏好 `preference` 与 `setPreference`；偏好为 `'system'` 时按系统偏好解析并订阅其变化，改偏好即重建主题，子树随之重渲染），以及全局重置（渲染一次主题感知的 `CssBaseline`，并让文档根的 `color-scheme` 跟随已解析的模式，见下文“原生控件随颜色模式取深浅”）。它刻意不渲染 `I18nextProvider`、不注册命名空间：两者属于宿主启动。
 
 **主题层承载触摸目标下限。** 粗指针（`pointer: coarse`）下，基础控件的最小宽高为 44×44：`Button`、`IconButton`、`Checkbox`、`Radio`、`Switch`、`ListItemButton` 各有一项，`ButtonBase` 一项覆盖其余以它为根的控件（`Tab`、`MenuItem`、`ToggleButton`、`CardActionArea`、`TableSortLabel` 等）；`InputBase` 的根与输入槽同时取下限，使字段的视觉框与真正接收点击的输入元素都达标；可点击的 `Chip` 按 `MuiChip-clickable` 类取下限，非交互的状态标签保持紧凑。各包由此继承下限，不依赖逐处指定。所有下限声明都嵌在 `@media (pointer: coarse)` 内，细指针下不产生任何声明，桌面观感不变。`Link` 在粗指针下同时改为居中的 `inline-flex` 盒，因为 `min-height` 对非替换行内盒不生效。主题管不到的裸元素（裸 `<a>`、宿主自有的可点元素）由 `touchTargetSx` 兜底（见核心数据结构）。
 
 **主题层同时承载表面映射。** token 的 `surface` 段经工厂解析为 `theme.surface.<角色>`，再经 `theme.components` 落到具体槽位；样式与 `useTheme()` 读同一个值，不会不一致。解析按继承契约把缺省字段换成主题已有的槽：`page` 取 `background.default`，`container` 与 `overlay` 取 `background.paper`，边框取 `divider`（角色给出 `borderColorDark` 时，深色模式取它、浅色模式仍取 `borderColor`），`header` 取中性色阶（浅色 50、深色 900）。角色带 `opacity` 时，解析器把已解析的填充色按该 alpha 转成 `rgba(...)`，明暗两种模式各自转换；填充不是 `#RRGGBB` 时原样保留。`theme.surface` 与组件覆写读的是同一个解析结果，不会漂移。`SurfaceTheme` 是该值的类型。类型增强声明在主题工厂模块 `theme/createAppTheme.ts`（与等宽字体栈的增强同处），不放在内部模块 `theme/surface.ts`：按产物声明编译的宿主只加载包入口 `.d.ts` 图可达的模块，增强声明落在内部模块时对该类宿主不可见，`theme.surface` 会被读成未知属性。组件覆写为：`MuiCard` 的 `variant="outlined"` 取 container；`MuiDialog`、`MuiMenu`、`MuiPopover` 的 paper、`MuiTooltip` 的 tooltip 与 temporary `MuiDrawer` 的 paper 取 overlay；permanent 与 persistent 抽屉的 paper 取 container；`MuiTableCell.head` 取 header。`MuiPaper.root` 不设覆写，`MuiTableContainer` 不设表面。主题组件表按 `Mui*` 槽深合并：触摸目标下限、表面覆写与页面基线落在同一个组件上时，各组声明都保留。
 
 **页面基线绘制 `page` 表面、文字辉光与画布。** `MuiCssBaseline` 的 body 取 `theme.surface.page.fill` 为背景色；`typography.textGlow` 给出时取同一 body 的 `textShadow`；`color.background.canvas` 给出时按活动模式取 `light` 或 `dark` 的止色，渲染为 `linear-gradient(160deg, from, to)` 与 `background-attachment: fixed`。缺省的页填充等于 `palette.background.default`，另两项缺席时不发声明，故未设置它们的宿主逐字节不变。**绘制次序：背景图在背景色之上**，不透明的画布会盖住页填充；需要页填充参与合成时画布止色自带透明度，以画布作为页面底色的预设不设 `surface.page` 填充。三项与触摸目标、焦点环、表面覆写、分隔线一起经 `mergeThemeComponents` 按槽深合并。
+
+**原生控件随颜色模式取深浅。** `AppThemeProvider` 渲染的 `CssBaseline` 打开 `enableColorScheme`，文档根的 `color-scheme` 随已解析的模式取 `light` 或 `dark`，偏好为 `'system'` 时随系统偏好切换。日期时间框的日历图标、滚动条这类由浏览器绘制的部分因此与页面同一深浅，深色模式下不再保留浅色的原生外观。这条声明与主题预设正交，六个预设的深色由同一条声明覆盖。
 
 ### 受控组件
 
@@ -382,7 +384,9 @@ sequenceDiagram
 
 ### 焦点环与降级动效
 
-**统一焦点环。** 键盘焦点落在基础控件上时显示 2px 实线轮廓、向外偏移 2px，颜色取 `palette.primary.main`；轮廓只在键盘焦点成立时出现，指针点击不显示。实现落在文档化的 `styleOverrides` 槽里（`&.Mui-focusVisible`），不使用未文档化的 `theme.focusVisible`。以 `ButtonBase` 等基础控件为根的控件继承该环；自有的可聚焦元素若不以它们为根，需在自己的槽里加上同一规则。贴在被裁切表面边缘的控件，其焦点环由内容内边距留出的空间容纳，不被 `Card` 的 `overflow: hidden` 裁掉。
+**统一焦点环。** 键盘焦点落在基础控件上时显示 2px 实线轮廓、向外偏移 2px，颜色取 `palette.primary.main`；轮廓只在键盘焦点成立时出现，指针点击不显示。实现落在文档化的 `styleOverrides` 槽里（`&.Mui-focusVisible`），不使用未文档化的 `theme.focusVisible`。以 `ButtonBase` 等基础控件为根的控件继承该环；自有的可聚焦元素若不以它们为根，需在自己的槽里加上同一规则。贴在被裁切表面边缘的控件，其焦点环由内容内边距留出的空间容纳，不被 `Card` 的 `overflow: hidden` 裁掉。`Switch` 与 `Tab` 例外，环留在原位会被容器裁掉：`Switch` 的根盒裁切滑块按钮，开关获得键盘焦点时环改画在滑轨四周，聚焦期间滑轨的半透明改由填色承担，环不随 `opacity` 变淡；`Tabs` 的滚动容器裁切外偏的环，`Tab` 的环改为向内偏移 6px，落在标签自身之内、选中指示条之上。环的粗细与颜色不变。统一焦点环是键盘焦点唯一的指示：主题给 `MuiButton`、`MuiIconButton`、`MuiFab`、`MuiToggleButton`、`MuiTab`、`MuiCheckbox`、`MuiRadio` 与 `MuiSwitch` 的缺省属性设 `disableFocusRipple`，键盘聚焦时不再叠出 MUI 的焦点涟漪（宽而矮的按钮里只铺中间一段的浅色圆块），指针按下时的涟漪不变。`StepButton`、`BottomNavigationAction` 与折叠面包屑的省略按钮在组件内部写死了焦点涟漪，缺省属性管不到，引入它们时须另设 `disableRipple`。
+
+**程序落点不画轮廓。** 焦点由程序交给不可操作的落点时，落点不画轮廓，浏览器缺省的焦点轮廓同样压下。这类落点是带 `tabindex="-1"`、不进 Tab 序列的非交互元素：整页替换后的一级标题或 `main`，写入移除发起控件后交给的控件组容器或节标题，宿主的分支容器与确认提示。焦点交给它们是为了让读屏从这里读起，键盘用户不在这里操作；而触发导航的往往是键盘，浏览器会把随后的程序焦点也当作键盘焦点画出轮廓，看上去像渲染错误。规则落在页面基线里，只作用于非交互元素：以 `ButtonBase` 为根的控件与原生可交互元素即使带 `tabindex="-1"`（例如菜单里漫游焦点的条目），仍保留各自的焦点样式，以 `ButtonBase` 为根的照常显示统一焦点环。
 
 **不可用外观随 `aria-disabled` 出现。** 主题为 `MuiButton`、`MuiIconButton`、`MuiSwitch` 与 `MuiCheckbox` 在根元素或输入元素带 `aria-disabled="true"` 时给出与 `Mui-disabled` 相同的视觉，指针悬停不出现可点击的反馈；统一焦点环照常显示，不可用的控件被键盘聚焦时仍可见焦点位置。
 
@@ -576,6 +580,9 @@ admin-ui 已改用本包的 `RefreshButton` 与 `usePageRefresh`，不再保留 
 | 主题预设层与切换（`presets`/`defaultPreset`、`useAppThemePreset`） | 已实现 | `web/packages/ui-kit/src/theme/AppThemeProvider.tsx` `AppThemeProvider`、`AppThemePresetControl`、`useAppThemePreset` |
 | 表面填充 `opacity` 的解析 | 已实现 | `web/packages/ui-kit/src/theme/surface.ts` `resolveSurfaceTheme`、`withOpacity` |
 | 页面基线（页填充、文字辉光、画布渐变） | 已实现 | `web/packages/ui-kit/src/theme/baseline.ts` `baselineComponents`；`web/packages/ui-kit/src/theme/createAppTheme.ts` `createAppTheme` |
+| 程序落点不画轮廓 | 已实现 | `web/packages/ui-kit/src/theme/baseline.ts` `baselineComponents` |
+| 原生控件随颜色模式取深浅（文档根的 `color-scheme`） | 已实现 | `web/packages/ui-kit/src/theme/AppThemeProvider.tsx` `AppThemeProvider` |
+| 键盘焦点不叠焦点涟漪（按钮类组件的 `disableFocusRipple`） | 已实现 | `web/packages/ui-kit/src/theme/focus-ring.ts` `focusRingComponents` |
 | 页头与空态 | 已实现 | `web/packages/ui-kit/src/components/PageLayout.tsx` `PageLayout`、`PageLayoutProps`；`web/packages/ui-kit/src/components/PageHeader.tsx` `PageHeader`；`web/packages/ui-kit/src/components/EmptyState.tsx` `EmptyState` |
 | 整页替换的落点规则 `focusPageLanding` | 已实现 | `web/packages/ui-kit/src/page-landing.ts` `focusPageLanding` |
 | 确认弹窗与双次确认 | 已实现 | `web/packages/ui-kit/src/components/ConfirmDialog.tsx` `ConfirmDialog`、`CONFIRM_ARM_LOCKOUT_MS` |

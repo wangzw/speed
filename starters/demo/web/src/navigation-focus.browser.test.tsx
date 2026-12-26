@@ -20,33 +20,29 @@ beforeEach(() => {
 })
 
 describe('focus after a page change in the demo host', () => {
-  it('lands on the account page heading when an account-menu entry navigates', async () => {
+  it('lands on the home heading without an outline when a sidebar link navigates by keyboard', async () => {
+    window.history.replaceState({}, '', ACCOUNT_SECTION_PATHS.profile)
     await page.viewport(1280, 900)
     const { container } = renderDemoApp({
       session: createTestSession(authenticatedSnapshot()),
     })
     const user = userEvent.setup()
 
-    const trigger = await screen.findByTestId('account-entry-trigger')
-    trigger.focus()
-    await user.keyboard('{Enter}')
-
-    await waitFor(() => expect(container).toHaveAttribute('inert'))
-
-    const entry = await screen.findByRole('menuitem', {
-      name: demoEnUS.account.sections.profile,
+    const homeEntry = await screen.findByRole('link', {
+      name: demoEnUS.nav.home,
     })
-    entry.focus()
+    homeEntry.focus()
     await user.keyboard('{Enter}')
 
     const heading = await screen.findByRole('heading', {
       level: 1,
-      name: demoEnUS.account.sections.profile,
+      name: demoEnUS.home.heading,
     })
     await waitFor(() => {
       expect(document.activeElement).toBe(heading)
     })
-    await waitFor(() => expect(container).not.toHaveAttribute('inert'))
+    expect(getComputedStyle(heading).outlineStyle).toBe('none')
+    expect(container).not.toHaveAttribute('inert')
   })
 
   it('lands on the home heading when the session flips to authenticated', async () => {

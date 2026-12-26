@@ -70,4 +70,22 @@ describe('theme focus ring', () => {
       })
     }
   })
+
+  it('turns off the keyboard focus ripple and keeps the pointer ripple on every button-based component', () => {
+    const { theme } = createAppTheme()
+    for (const component of [
+      'MuiButton',
+      'MuiIconButton',
+      'MuiFab',
+      'MuiToggleButton',
+      'MuiTab',
+      'MuiCheckbox',
+      'MuiRadio',
+      'MuiSwitch',
+    ] as const) {
+      const defaultProps = theme.components?.[component]?.defaultProps
+      expect(defaultProps, component).toMatchObject({ disableFocusRipple: true })
+      expect(defaultProps?.disableRipple, `${component} disableRipple`).not.toBe(true)
+    }
+  })
 })

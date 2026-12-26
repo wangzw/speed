@@ -1,0 +1,104 @@
+import { screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { page } from 'vitest/browser'
+import { createAppTheme } from '@speed/ui-kit'
+import demoEnUS from '../locales/en-US.json' with { type: 'json' }
+import { renderDemoApp } from '../test-utils/render.js'
+import {
+  authenticatedSnapshot,
+  createTestSession,
+} from '../test-utils/session.js'
+
+const PRIMARY_MAIN = createAppTheme().theme.palette.primary.main
+const MAX_TABS = 40
+
+beforeEach(() => {
+  window.history.replaceState({}, '', '/')
+})
+
+function resolvedColor(color: string): string {
+  const probe = document.createElement('span')
+  probe.style.color = color
+  document.body.append(probe)
+  const resolved = getComputedStyle(probe).color
+  probe.remove()
+  return resolved
+}
+
+function parsePx(value: string): number {
+  return Number.parseFloat(value)
+}
+
+function isClipped(overflow: CSSStyleDeclaration): boolean {
+  return [overflow.overflowX, overflow.overflowY].some(
+    (value) => value !== 'visible',
+  )
+}
+
+/**
+ * The first ancestor, up to and including `stop`, whose clip box does not
+ * contain the whole outline of `target`, or null when none cuts it.
+ */
+function outlineClipper(
+  target: HTMLElement,
+  stop: HTMLElement,
+): HTMLElement | null {
+  const style = getComputedStyle(target)
+  const reach = parsePx(style.outlineWidth) + parsePx(style.outlineOffset)
+  const box = target.getBoundingClientRect()
+  for (
+    let node = target.parentElement;
+    node !== null;
+    node = node === stop ? null : node.parentElement
+  ) {
+    const ancestor = getComputedStyle(node)
+    if (isClipped(ancestor)) {
+      const clip = node.getBoundingClientRect()
+      const border = parsePx(ancestor.borderWidth)
+      if (
+        box.left - reach < clip.left + border ||
+        box.top - reach < clip.top + border ||
+        box.right + reach > clip.right - border ||
+        box.bottom + reach > clip.bottom - border
+      ) {
+        return node
+      }
+    }
+  }
+  return null
+}
+
+describe('the home page start cards', () => {
+  it('draw the theme focus ring in full when reached by keyboard', async () => {
+    await page.viewport(1280, 900)
+    renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
+    const user = userEvent.setup()
+
+    const heading = await screen.findByRole('heading', {
+      level: 2,
+      name: demoEnUS.home.cards.account.title,
+    })
+    const card = heading.closest('a')
+    expect(card).not.toBeNull()
+    const link = card as HTMLAnchorElement
+
+    for (let i = 0; i < MAX_TABS && document.activeElement !== link; i += 1) {
+      await user.tab()
+    }
+    expect(document.activeElement).toBe(link)
+
+    const style = getComputedStyle(link)
+    expect(style.outlineStyle).toBe('solid')
+    expect(style.outlineWidth).toBe('2px')
+    expect(style.outlineColor).toBe(resolvedColor(PRIMARY_MAIN))
+
+    const section = link.closest('main') ?? document.body
+    const clipper = outlineClipper(link, section)
+    const clipperLabel =
+      clipper === null
+        ? 'none'
+        : `${clipper.tagName.toLowerCase()}.${clipper.className}`
+    expect(clipperLabel, 'ancestor that clips the focus ring').toBe('none')
+  })
+})

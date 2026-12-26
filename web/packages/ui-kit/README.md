@@ -421,7 +421,8 @@ The returned theme is locale-free on purpose: MUI's built-in texts
 happens at render time. `AppThemeProvider` does it for you -- it merges
 the MUI locale of `i18n.language` over the base theme, subscribes to
 `languageChanged` so MUI texts follow every switch, and renders the
-theme-aware `CssBaseline` once. A language outside the MUI locale table
+theme-aware `CssBaseline` once, which also sets the document root's
+`color-scheme` to the active mode. A language outside the MUI locale table
 never throws mid-render: the i18n supported set is host-chosen and may
 include languages the two MUI mappings do not cover, and MUI's built-in
 texts then fall back to the en-US MUI locale while the app's own
@@ -1722,6 +1723,9 @@ clause, in `src/navigation-focus.tsx` for in-app navigation, because
 that package imports no sibling package; the two copies change together.
 A shell or host calls this function when an authentication flip replaces
 the page.
+
+The theme's page baseline draws no outline on such programmatic landings;
+the focus ring of controls is unaffected.
 
 ## Text and i18n
 
