@@ -60,6 +60,54 @@ const NARROW_LABEL = identityLabel(
   accountUsername(NARROW_ACCOUNT.identifiers),
 ) as string
 
+const MAX_IDENTITY_ACCOUNT = accountFixture({
+  id: 'account-identifier-with-a-long-value-0004',
+  display_name: 'A'.repeat(100),
+  identifiers: [
+    {
+      id: 'id-max-identity',
+      kind: 'username',
+      value: 'a'.repeat(64),
+      proven: false,
+      sign_in: true,
+      contact: false,
+      default_contact: false,
+    },
+  ],
+})
+
+const WIDE_FILTER_ACCOUNT = accountFixture({
+  id: 'acc-wide',
+  display_name: 'Demo Operator',
+  identifiers: [
+    {
+      id: 'id-operator',
+      kind: 'username',
+      value: 'operator',
+      proven: false,
+      sign_in: true,
+      contact: false,
+      default_contact: false,
+    },
+  ],
+})
+
+const SHORT_FILTER_ACCOUNT = accountFixture({
+  id: 'acc-short',
+  display_name: '丁访客',
+  identifiers: [
+    {
+      id: 'id-g4visitor',
+      kind: 'username',
+      value: 'g4visitor',
+      proven: false,
+      sign_in: true,
+      contact: false,
+      default_contact: false,
+    },
+  ],
+})
+
 const PIN_TOLERANCE = 0.5
 
 const STEP_UP_REFUSAL = {
@@ -161,6 +209,88 @@ describe('AccountsPage horizontal overflow in Chromium', () => {
       await expectNoHorizontalOverflow()
     })
   }
+
+  it('keeps the account table inside a 900px container with names at their caps', async () => {
+    await page.viewport(900, 900)
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listAccounts: () =>
+          Promise.resolve({
+            accounts: [MAX_IDENTITY_ACCOUNT],
+            next_cursor: '',
+          }),
+      }),
+    )
+    renderWithProviders(<AccountsPage />, { operations, language: 'en-US' })
+
+    await screen.findByText(MAX_IDENTITY_ACCOUNT.display_name)
+    await document.fonts.ready
+    await expectNoHorizontalOverflow()
+  })
+})
+
+describe('AccountsPage list columns in Chromium', () => {
+  it('shows the organization and MFA columns at 1512×982', async () => {
+    await page.viewport(1512, 982)
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listAccounts: () =>
+          Promise.resolve({ accounts: ACCOUNTS, next_cursor: '' }),
+      }),
+    )
+    renderWithProviders(<AccountsPage />, { operations, language: 'en-US' })
+
+    await screen.findByText('Ada Lovelace')
+    expect(
+      screen.getByRole('columnheader', {
+        name: enUS.accounts.column.organization,
+      }),
+    ).toBeVisible()
+    expect(
+      screen.getByRole('columnheader', { name: enUS.accounts.column.mfa }),
+    ).toBeVisible()
+  })
+
+  it('keeps the status column in place across a filter', async () => {
+    await page.viewport(1512, 982)
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listAccounts: (params) =>
+          Promise.resolve({
+            accounts:
+              params?.identifier_prefix === 'g4v'
+                ? [SHORT_FILTER_ACCOUNT]
+                : [WIDE_FILTER_ACCOUNT, ...ACCOUNTS],
+            next_cursor: '',
+          }),
+      }),
+    )
+    renderWithProviders(<AccountsPage />, { operations, language: 'en-US' })
+
+    await screen.findByText(WIDE_FILTER_ACCOUNT.display_name)
+    await document.fonts.ready
+    const statusLeft = (): number =>
+      screen
+        .getByRole('columnheader', { name: enUS.accounts.column.status })
+        .getBoundingClientRect().left
+    const before = statusLeft()
+
+    await userEvent.type(
+      screen.getByLabelText(enUS.accounts.identifierLabel),
+      'g4v',
+    )
+    await userEvent.click(
+      screen.getByRole('button', { name: enUS.accounts.search }),
+    )
+    await screen.findByText(SHORT_FILTER_ACCOUNT.display_name)
+    await waitFor(() =>
+      expect(screen.queryByText(WIDE_FILTER_ACCOUNT.display_name)).toBeNull(),
+    )
+    await document.fonts.ready
+    expect(Math.abs(statusLeft() - before)).toBeLessThanOrEqual(
+      PIN_TOLERANCE,
+    )
+  })
 })
 
 const LONG_ORG_SERVICE_ACCOUNT = accountFixture({
@@ -214,7 +344,8 @@ describe('AccountsPage row actions at 375 in Chromium', () => {
       { operations, language: 'en-US' },
     )
 
-    await screen.findByText(NARROW_LABEL)
+    await screen.findByText(NARROW_ACCOUNT.display_name)
+    await screen.findByText('ada.lovelace@example.com')
     await document.fonts.ready
 
     const manage = screen.getByRole('button', {

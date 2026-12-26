@@ -335,8 +335,9 @@ describe('AccountsPage', () => {
       target: { value: 'ada' },
     })
     await user.click(screen.getByRole('button', { name: zhCN.accounts.search }))
-    const identity = await screen.findByText('Ada Lovelace (ada)')
+    const identity = await screen.findByText('Ada Lovelace')
     expect(identity).toBeInTheDocument()
+    expect(screen.getByText('ada')).toBeInTheDocument()
     expect(
       screen.getByRole('columnheader', {
         name: zhCN.accounts.column.identity,

@@ -12,15 +12,13 @@ import Typography from '@mui/material/Typography'
 import { httpStatusOf } from '@speed/ui-kit'
 import { useAdminUiTranslation } from './translation.js'
 import { accountUsername, identityLabel } from './account-identity.js'
+import { MIN_IDENTIFIER_PREFIX_CHARS } from './identifier-prefix.js'
 import { useAdminOperations } from '../operations.js'
 import type { AdminAccount } from '../operations.js'
 
 const SEARCH_LIMIT = 20
 
 const SEARCH_DEBOUNCE_MS = 250
-
-/** The shortest identifier prefix the account listing accepts. */
-const MIN_IDENTIFIER_PREFIX_CHARS = 3
 
 /** The longest an email prefix may be; the listing's own bound is 254 bytes. */
 const EMAIL_PREFIX_MAX_BYTES = 254
