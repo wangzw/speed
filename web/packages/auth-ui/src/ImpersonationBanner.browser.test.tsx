@@ -21,7 +21,11 @@ function renderBanner(ui: ReactElement) {
 
 const SUBJECT = 'Ada Lovelace'
 const TENANT = 'tenant-1'
-const EXPIRES_AT = new Date('2026-10-18T12:30:00Z')
+const MINUTE_MS = 60_000
+
+function futureExpiry(): Date {
+  return new Date(Date.now() + 30 * MINUTE_MS)
+}
 
 async function scrollableRegionViolations(): Promise<readonly axe.Result[]> {
   const result = await axe.run(document, {
@@ -29,6 +33,28 @@ async function scrollableRegionViolations(): Promise<readonly axe.Result[]> {
   })
   expect(result.incomplete).toEqual([])
   return result.violations
+}
+
+function lineCountWithin(element: Element): number {
+  const style = getComputedStyle(element)
+  return element.getBoundingClientRect().height /
+    parseFloat(style.lineHeight)
+}
+
+function textGlyphEdge(element: Element, side: 'start' | 'end'): number {
+  const node = element.firstChild
+  if (node === null || node.nodeType !== Node.TEXT_NODE) {
+    throw new Error('expected an affix whose first child is text')
+  }
+  const value = node.textContent ?? ''
+  const trimmed = side === 'end' ? value.trimEnd() : value.trimStart()
+  const start = side === 'end' ? 0 : value.length - trimmed.length
+  const end = side === 'end' ? trimmed.length : value.length
+  const range = document.createRange()
+  range.setStart(node, start)
+  range.setEnd(node, end)
+  const rect = range.getBoundingClientRect()
+  return side === 'end' ? rect.right : rect.left
 }
 
 describe('ImpersonationBanner end control in Chromium', () => {
@@ -50,7 +76,7 @@ describe('ImpersonationBanner end control in Chromium', () => {
               setPending(true)
             }}
           />
-          {/* The host's own settlement control, after the banner in DOM
+          {/* The host's own failure control, after the banner in DOM
               order so the end control is the first Tab stop. */}
           <button
             type="button"
@@ -114,10 +140,10 @@ describe('ImpersonationBanner live region in Chromium', () => {
         impersonation={{
           subject: SUBJECT,
           tenant: TENANT,
-          expiresAt: EXPIRES_AT,
+          expiresAt: futureExpiry(),
         }}
         onEnd={() => undefined}
-        onDismiss={() => undefined}
+        onToggleCollapsed={() => undefined}
       />,
     )
 
@@ -134,7 +160,7 @@ describe('ImpersonationBanner live region in Chromium', () => {
     expect(document.activeElement).not.toBe(screen.getByRole('status'))
   })
 
-  it('keeps the live region mounted and quiet-looking after the impersonation disappears', async () => {
+  it('keeps the live region mounted, visually hidden and out of the Tab order after the impersonation disappears', async () => {
     await page.viewport(900, 900)
 
     function Host() {
@@ -155,31 +181,38 @@ describe('ImpersonationBanner live region in Chromium', () => {
 
     await userEvent.click(screen.getByRole('button', { name: END_LABEL }))
 
+    const status = screen.getByRole('status')
     await waitFor(() => {
-      expect(screen.getByRole('status').textContent).toBe(ENDED_TEXT)
+      expect(status.textContent).toBe(ENDED_TEXT)
     })
     expect(await scrollableRegionViolations()).toEqual([])
+    expect(document.activeElement).not.toBe(status)
+    const alert = status.closest('.MuiAlert-root') as HTMLElement
+    expect(getComputedStyle(alert.parentElement as HTMLElement).clipPath).toBe(
+      'inset(50%)',
+    )
 
     ;(document.activeElement as HTMLElement | null)?.blur()
     document.body.focus()
     await userEvent.keyboard('{Tab}')
-    expect(document.activeElement).not.toBe(screen.getByRole('status'))
+    expect(document.activeElement).not.toBe(status)
   })
 
-  it('keeps the settlement skin clipped until its text is painted', async () => {
+  it('keeps the live region visually hidden while the end statement is written', async () => {
     await page.viewport(900, 900)
-    const SETTLED = 'The session ended'
+    const ENDED_MESSAGE = 'You ended impersonating Ada Lovelace.'
     function Host() {
-      const [settled, setSettled] = useState(false)
+      const [impersonation, setImpersonation] =
+        useState<ImpersonationBannerState | null>({ subject: SUBJECT })
       return (
         <>
-          <button type="button" onClick={() => setSettled(true)}>
-            settle
+          <button type="button" onClick={() => setImpersonation(null)}>
+            clear
           </button>
           <ImpersonationBanner
-            impersonation={null}
+            impersonation={impersonation}
             onEnd={() => undefined}
-            successMessage={settled ? SETTLED : null}
+            endedMessage={ENDED_MESSAGE}
           />
         </>
       )
@@ -190,21 +223,18 @@ describe('ImpersonationBanner live region in Chromium', () => {
     const alert = status.closest('.MuiAlert-root') as HTMLElement
     expect(alert).not.toBeNull()
     const skin = alert.parentElement as HTMLElement
-    expect(status.textContent).toBe('')
     expect(getComputedStyle(skin).clipPath).toBe('inset(50%)')
 
-    fireEvent.click(screen.getByRole('button', { name: 'settle' }))
-    expect(status.textContent).toBe('')
-    expect(getComputedStyle(skin).clipPath).toBe('inset(50%)')
-
+    fireEvent.click(screen.getByRole('button', { name: 'clear' }))
     await waitFor(() => {
-      expect(status.textContent).toBe(SETTLED)
+      expect(status.textContent).toBe(ENDED_MESSAGE)
     })
-    expect(getComputedStyle(skin).clipPath).toBe('none')
+    expect(getComputedStyle(skin).clipPath).toBe('inset(50%)')
+    expect(await scrollableRegionViolations()).toEqual([])
   })
 })
 
-describe('ImpersonationBanner facts alignment in Chromium', () => {
+describe('ImpersonationBanner geometry in Chromium', () => {
   const bundles = { 'en-US': enUS, 'zh-CN': zhCN } as const
 
   it.each(['en-US', 'zh-CN'] as const)(
@@ -217,24 +247,21 @@ describe('ImpersonationBanner facts alignment in Chromium', () => {
           impersonation={{
             subject: SUBJECT,
             tenant: TENANT,
-            expiresAt: EXPIRES_AT,
+            expiresAt: futureExpiry(),
           }}
           onEnd={() => undefined}
         />,
         { language },
       )
+      await document.fonts.ready
 
       const tenant = screen.getByText(
         bundle.impersonation.tenant.replace('{{tenant}}', TENANT),
       )
       const subject = screen.getByText(SUBJECT)
       const paragraph = tenant.parentElement as HTMLElement
-      const expiryPrefix = bundle.impersonation.expiresAt
-        .split('{{')[0]!
-        .trim()
-      const expiry = Array.from(paragraph.children).find((child) =>
-        (child.textContent ?? '').startsWith(expiryPrefix),
-      ) as HTMLElement
+      const expiry = paragraph.querySelector('time') as HTMLElement
+      expect(expiry).not.toBeNull()
 
       const lineHeight = parseFloat(getComputedStyle(paragraph).lineHeight)
       expect(paragraph.getBoundingClientRect().height).toBeLessThanOrEqual(
@@ -256,4 +283,191 @@ describe('ImpersonationBanner facts alignment in Chromium', () => {
       ).toBeLessThanOrEqual(1)
     },
   )
+
+  it.each(['en-US', 'zh-CN'] as const)(
+    'keeps the acting-as spacing between each affix and the subject (%s)',
+    async (language) => {
+      await page.viewport(390, 844)
+      const bundle = bundles[language]
+      const template = bundle.impersonation.actingAsShort
+      const parts = template.split('{{subject}}')
+      const beforeTemplate = parts[0] ?? ''
+      const afterTemplate = parts[1] ?? ''
+      renderWithProviders(
+        <ImpersonationBanner
+          impersonation={{
+            subject: SUBJECT,
+            tenant: TENANT,
+            expiresAt: futureExpiry(),
+          }}
+          onEnd={() => undefined}
+          collapsed
+          onToggleCollapsed={() => undefined}
+        />,
+        { language },
+      )
+      await document.fonts.ready
+
+      const region = screen.getByRole('region', {
+        name: bundle.impersonation.regionLabel,
+      })
+      const paragraph = region.firstElementChild as HTMLElement
+      const actingAs = paragraph.firstElementChild as HTMLElement
+      const subject = screen.getByText(SUBJECT)
+      expect(actingAs.textContent).toBe(
+        template.replace('{{subject}}', SUBJECT),
+      )
+
+      const subjectRect = subject.getBoundingClientRect()
+      const before = actingAs.firstElementChild as HTMLElement
+      const beforeGap = subjectRect.left - textGlyphEdge(before, 'end')
+      if (/\s$/u.test(beforeTemplate)) {
+        expect(beforeGap).toBeGreaterThan(1)
+      } else {
+        expect(Math.abs(beforeGap)).toBeLessThanOrEqual(1)
+      }
+      if (afterTemplate !== '') {
+        const after = actingAs.lastElementChild as HTMLElement
+        const afterGap = textGlyphEdge(after, 'start') - subjectRect.right
+        if (/^\s/u.test(afterTemplate)) {
+          expect(afterGap).toBeGreaterThan(1)
+        } else {
+          expect(Math.abs(afterGap)).toBeLessThanOrEqual(1)
+        }
+      }
+    },
+  )
+
+  it.each(['en-US', 'zh-CN'] as const)(
+    'keeps the collapsed banner to one line no taller than 48px at 390px wide (%s)',
+    async (language) => {
+      await page.viewport(390, 844)
+      const bundle = bundles[language]
+      renderWithProviders(
+        <ImpersonationBanner
+          impersonation={{
+            subject: SUBJECT,
+            tenant: TENANT,
+            expiresAt: futureExpiry(),
+          }}
+          onEnd={() => undefined}
+          collapsed
+          onToggleCollapsed={() => undefined}
+        />,
+        { language },
+      )
+      await document.fonts.ready
+
+      const region = screen.getByRole('region', {
+        name: bundle.impersonation.regionLabel,
+      })
+      const rect = region.getBoundingClientRect()
+      expect(rect.height).toBeLessThanOrEqual(48)
+      expect(rect.width).toBeLessThanOrEqual(390)
+
+      const paragraph = region.firstElementChild as HTMLElement
+      expect(lineCountWithin(paragraph)).toBeLessThanOrEqual(1.5)
+      const subject = screen.getByText(SUBJECT)
+      expect(subject.getBoundingClientRect().width).toBeGreaterThan(0)
+      expect(
+        screen.getByRole('button', { name: bundle.impersonation.end }),
+      ).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: bundle.impersonation.expand }),
+      ).toBeInTheDocument()
+      expect(region).not.toHaveTextContent(
+        bundle.impersonation.tenant.replace('{{tenant}}', TENANT),
+      )
+    },
+  )
+
+  it.each(['en-US', 'zh-CN'] as const)(
+    'keeps the expanded banner within the 40 to 48px height target at 1280px with short values (%s)',
+    async (language) => {
+      await page.viewport(1280, 900)
+      const bundle = bundles[language]
+      renderWithProviders(
+        <ImpersonationBanner
+          impersonation={{
+            subject: SUBJECT,
+            tenant: TENANT,
+            expiresAt: futureExpiry(),
+          }}
+          onEnd={() => undefined}
+          onToggleCollapsed={() => undefined}
+        />,
+        { language },
+      )
+      await document.fonts.ready
+
+      const region = screen.getByRole('region', {
+        name: bundle.impersonation.regionLabel,
+      })
+      const height = region.getBoundingClientRect().height
+      expect(height).toBeGreaterThanOrEqual(40)
+      expect(height).toBeLessThanOrEqual(48)
+    },
+  )
+
+  it.each(['en-US', 'zh-CN'] as const)(
+    'keeps the collapsed expiring-soon banner to one line at 390px wide (%s)',
+    async (language) => {
+      await page.viewport(390, 844)
+      const bundle = bundles[language]
+      renderWithProviders(
+        <ImpersonationBanner
+          impersonation={{
+            subject: SUBJECT,
+            tenant: TENANT,
+            expiresAt: new Date(Date.now() + 90_000),
+          }}
+          onEnd={() => undefined}
+          collapsed
+          onToggleCollapsed={() => undefined}
+        />,
+        { language },
+      )
+      await document.fonts.ready
+
+      const region = screen.getByRole('region', {
+        name: bundle.impersonation.regionLabel,
+      })
+      const rect = region.getBoundingClientRect()
+      expect(rect.height).toBeLessThanOrEqual(48)
+      expect(rect.width).toBeLessThanOrEqual(390)
+      expect(
+        lineCountWithin(region.firstElementChild as HTMLElement),
+      ).toBeLessThanOrEqual(1.5)
+      expect(
+        screen.getByText(
+          bundle.impersonation.expiringSoon.replace('{{minutes}}', '2'),
+        ),
+      ).toBeInTheDocument()
+      expect(
+        screen.getByText(SUBJECT).getBoundingClientRect().width,
+      ).toBeGreaterThan(0)
+    },
+  )
+
+  it('keeps truncated long values in the expanded banner to at most two lines at 1280px', async () => {
+    await page.viewport(1280, 900)
+    renderBanner(
+      <ImpersonationBanner
+        impersonation={{
+          subject: 'Alexandria Konstantinopoulos',
+          tenant: 'a-very-long-tenant-identifier-that-must-not-grow',
+          expiresAt: futureExpiry(),
+        }}
+        onEnd={() => undefined}
+        onToggleCollapsed={() => undefined}
+      />,
+    )
+    await document.fonts.ready
+
+    const region = screen.getByRole('region', {
+      name: enUS.impersonation.regionLabel,
+    })
+    const paragraph = region.firstElementChild as HTMLElement
+    expect(lineCountWithin(paragraph)).toBeLessThanOrEqual(2.5)
+  })
 })
