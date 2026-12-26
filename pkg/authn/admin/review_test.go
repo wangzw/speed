@@ -613,6 +613,49 @@ func TestTheAccountListRefusesAQueryParameterItDoesNotAccept(t *testing.T) {
 	}
 }
 
+// TestTheAccountListAnswersARefusedPrefixWith400 checks that a prefix the account module refuses is a 400 that logs no error, and that a storage failure stays a 503.
+func TestTheAccountListAnswersARefusedPrefixWith400(t *testing.T) {
+	const path = "/api/v1/system/auth/accounts?identifier_prefix=ab&identifier_kind="
+	for _, tc := range []struct {
+		name     string
+		kind     string
+		err      error
+		wantCode string
+	}{
+		{"too short", "username", errors.Join(authn.ErrInvalidArgument, errors.New("an identifier prefix is at least 3 characters")), "bad-request"},
+		{"username shape", "username", authn.UsernameShape(authn.ErrInvalidIdentifier), "username-invalid"},
+		{"email shape", "email", authn.ErrInvalidIdentifier, "bad-request"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			r.accounts.listErr = tc.err
+			rec := r.do(http.MethodGet, path+tc.kind, nil, fresh()...)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400; body %s", rec.Code, rec.Body.String())
+			}
+			if got := problemCode(t, rec.Body.String()); got != tc.wantCode {
+				t.Errorf("problem code = %q, want %q", got, tc.wantCode)
+			}
+			if logs := r.logs.String(); strings.Contains(logs, "listing accounts failed") {
+				t.Errorf("a refused prefix was logged as a failure: %s", logs)
+			}
+		})
+	}
+
+	r := newRig(t)
+	r.accounts.listErr = errors.New("the account store is down")
+	rec := r.do(http.MethodGet, path+"username", nil, fresh()...)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("a storage failure: status = %d, want 503; body %s", rec.Code, rec.Body.String())
+	}
+	if got := problemCode(t, rec.Body.String()); got != "unavailable" {
+		t.Errorf("a storage failure: problem code = %q, want unavailable", got)
+	}
+	if logs := r.logs.String(); !strings.Contains(logs, "listing accounts failed") {
+		t.Errorf("a storage failure left no error line; log: %s", logs)
+	}
+}
+
 // TestTheAccountListReadsAnEmptyFilterAsNoFilter checks that an accepted filter given empty narrows nothing.
 func TestTheAccountListReadsAnEmptyFilterAsNoFilter(t *testing.T) {
 	r := newRig(t)

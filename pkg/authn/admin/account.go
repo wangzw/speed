@@ -146,7 +146,7 @@ func (m *product) handleAccountList(ctx context.Context, in accountListInput) (A
 	}
 	accounts, next, err := m.accounts.List(ctx, q)
 	if err != nil {
-		return AuthnAdminAccountList{}, m.unavailable("listing accounts", err)
+		return AuthnAdminAccountList{}, m.answer(ctx, "listing accounts", err)
 	}
 	ids := make([]authn.AccountID, 0, len(accounts))
 	for _, a := range accounts {

@@ -1498,6 +1498,26 @@ describe('transient retries (idempotent methods only)', () => {
     expect(error.cause).toBeInstanceOf(TypeError)
   })
 
+  it('sends an idempotent read once when the answer is a 400 problem', async () => {
+    const standin = scriptedStandin(
+      jsonResponse(
+        400,
+        { type: 'urn:speed:authn:bad-request', title: 'Bad Request', status: 400 },
+        { 'content-type': 'application/problem+json' },
+      ),
+      jsonResponse(200, { ok: true }),
+    )
+    const api = createClient({
+      baseUrl: BASE_URL,
+      fetch: standin.fetch,
+      retryPolicy: zeroDelay(3),
+    })
+    const error = await expectApiError(api<{ ok: boolean }>('/accounts'))
+    expect(error.status).toBe(400)
+    expect(error.attempts).toBe(1)
+    expect(standin.calls).toHaveLength(1)
+  })
+
   for (const method of ['POST', 'PUT', 'PATCH', 'DELETE'] as const) {
     it(`never transient-retries ${method}`, async () => {
       const standin = scriptedStandin(

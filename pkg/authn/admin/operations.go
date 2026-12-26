@@ -257,7 +257,7 @@ var accountListOperation = speedhttp.NewOperation[accountListInput, AuthnAdminAc
 	"Returns one page of accounts in ascending identifier order, which for the UUIDv7 identifiers the module generates is close to creation order. Deleted accounts (tombstones) are left out unless the status filter asks for them. Every accepted filter given an empty value means no filter, and the query parameter set is closed: a parameter not declared here is refused with 400 rather than ignored. Requires the account.read action on the platform scope.",
 	nil,
 	speedhttp.Failures(commonFailures(),
-		problemResponse(http.StatusBadRequest, mount.CodeBadRequest, "The list's query could not be read, or a query parameter the route does not accept"),
+		problemResponse(http.StatusBadRequest, mount.CodeBadRequest, "The list's query could not be read, a query parameter the route does not accept, or a filter value the account module refuses: an identifier prefix shorter than 3 characters or not of its kind's form (username-invalid for a username prefix, bad-request otherwise)"),
 		speedhttp.ProblemResponse(http.StatusForbidden, "The caller is impersonating or may not read accounts"),
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
 		speedhttp.Response{Status: http.StatusOK, Description: "The page of accounts and the next cursor", Body: &speedhttp.Body{MediaType: "application/json"}},

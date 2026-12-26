@@ -6725,7 +6725,7 @@
                 }
               }
             },
-            "description": "The list's query could not be read, or a query parameter the route does not accept"
+            "description": "The list's query could not be read, a query parameter the route does not accept, or a filter value the account module refuses: an identifier prefix shorter than 3 characters or not of its kind's form (username-invalid for a username prefix, bad-request otherwise)"
           },
           "401": {
             "content": {
