@@ -1,0 +1,8 @@
+{
+  "authz.role.put.title": "Save role",
+  "authz.role.delete.title": "Delete role",
+  "authz.grant.put.title": "Grant permission to role",
+  "authz.grant.delete.title": "Revoke permission from role",
+  "authz.binding.put.title": "Bind role",
+  "authz.binding.delete.title": "Unbind role"
+}

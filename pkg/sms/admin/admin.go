@@ -68,7 +68,8 @@ func Module() core.Module {
 			{Token: (*log.Logger)(nil), Optional: true},
 		},
 		Resources: []any{
-			schema(), permissionSpec(), translationSpec(), messageCatalog,
+			schema(), permissionSpec(), translationSpec(),
+			vocabulary(), messageCatalog,
 			adminSpec,
 			operations,
 			feature.Spec{Name: "sms.admin"},

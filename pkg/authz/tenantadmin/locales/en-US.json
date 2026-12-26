@@ -1,0 +1,8 @@
+{
+  "authz.tenant.role.put.title": "Save organization role",
+  "authz.tenant.role.delete.title": "Delete organization role",
+  "authz.tenant.grant.put.title": "Grant permission to organization role",
+  "authz.tenant.grant.delete.title": "Revoke permission from organization role",
+  "authz.tenant.binding.put.title": "Bind organization role",
+  "authz.tenant.binding.delete.title": "Unbind organization role"
+}

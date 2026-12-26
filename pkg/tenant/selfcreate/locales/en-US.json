@@ -2,5 +2,6 @@
   "org.create.max-organizations.title": "Organizations per account",
   "org.create.max-organizations.description": "How many active business organizations an account may be an active member of before a creation is refused. Personal organizations, disabled organizations and lapsed memberships are not counted.",
   "org.create.max-per-hour.title": "Organizations created per hour",
-  "org.create.max-per-hour.description": "How many organizations one account may create in one clock hour. Every request that passes all preliminary checks and reaches provisioning counts, whether provisioning succeeds or not."
+  "org.create.max-per-hour.description": "How many organizations one account may create in one clock hour. Every request that passes all preliminary checks and reaches provisioning counts, whether provisioning succeeds or not.",
+  "org.tenant.create.title": "Create organization (self-service)"
 }

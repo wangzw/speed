@@ -89,12 +89,20 @@ func personalAllowlist(catalog authz.Catalog, business []authz.Permission) []aut
 const (
 	personalCreateAction   = "org.personal.tenant.create"
 	personalDeleteAction   = "org.personal.tenant.delete"
-	personalOutcomeSuccess = "success"
-	personalOutcomeFailed  = "failed"
+	personalOutcomeSuccess = audit.OutcomeSuccess
+	personalOutcomeFailed  = audit.OutcomeFailed
 	personalDetailActionID = "action_id"
 	personalDetailAccount  = "account"
 	personalDetailTenant   = "tenant"
 )
+
+// vocabulary declares the actions this module writes.
+func vocabulary() audit.Vocabulary {
+	return audit.Vocabulary{Actions: []audit.ActionTerm{
+		{Name: personalCreateAction, TitleKey: personalCreateAction + ".title"},
+		{Name: personalDeleteAction, TitleKey: personalDeleteAction + ".title"},
+	}}
+}
 
 var (
 	// ErrTenantUnavailable refuses an account whose personal tenant exists and
@@ -130,6 +138,8 @@ func Module() core.Module {
 			{Token: (*tenant.KindResolver)(nil)},
 		},
 		Resources: []any{
+			vocabulary(),
+			messageCatalog,
 			feature.Spec{Name: FeatureName},
 		},
 

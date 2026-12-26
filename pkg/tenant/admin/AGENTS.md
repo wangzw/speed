@@ -101,9 +101,9 @@ permissions, and the `tenant`/`read` and `tenant`/`manage` pair each translates 
 decision on either. Without the translation the guard could not express a
 permission and every route would refuse its caller. The module also declares an
 `i18n.Catalog` resource under `locales/`, one file per locale with the same key
-set, carrying the description of each permission it declares: the management
-surface renders those texts into the request's language instead of showing a bare
-key.
+set, carrying the description of each permission it declares and the titles of
+its eight audit actions under `<action>.title`: the management surface renders
+those texts into the request's language instead of showing a bare key.
 
 ## Boundaries
 
@@ -371,6 +371,11 @@ key.
   This view is the only platform-domain place the owner is exposed
   alongside `TenantProfileView`; the member list and the self tenant view carry
   no owner field.
+- **The descriptor declares the audit vocabulary of the writes.** Its
+  `audit.Vocabulary` names the eight write actions under the title keys
+  `<action>.title`, and the module's message catalog carries the titles in
+  zh-CN and en-US. `tenant.profile` declares `tenant.profile.update` under the
+  same key; its text lives here. The general outcomes belong to `audit.admin`.
 
 ## Configuration
 

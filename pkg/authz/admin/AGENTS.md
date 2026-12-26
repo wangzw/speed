@@ -268,6 +268,10 @@ write that lands answers 204 and no body.
   The audit detail names a tenant and a row's natural key — a role, a permission,
   an account — and never a credential or a policy secret; a grant's resource and
   action are named, never the values behind them.
+- **The descriptor declares the audit vocabulary of the writes.** Its
+  `audit.Vocabulary` names the six write actions under the title keys
+  `<action>.title`, and the module's message catalog carries the titles in zh-CN
+  and en-US. The general outcomes belong to `audit.admin`.
 
 ## Configuration
 

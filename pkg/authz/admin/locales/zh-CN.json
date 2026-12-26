@@ -1,0 +1,8 @@
+{
+  "authz.role.put.title": "保存角色",
+  "authz.role.delete.title": "删除角色",
+  "authz.grant.put.title": "给角色授予权限",
+  "authz.grant.delete.title": "收回角色的权限",
+  "authz.binding.put.title": "绑定角色",
+  "authz.binding.delete.title": "解除角色绑定"
+}

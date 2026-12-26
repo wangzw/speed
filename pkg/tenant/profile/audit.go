@@ -9,9 +9,17 @@ import (
 const actionTenantProfileUpdate = "tenant.profile.update"
 
 const (
-	outcomeSuccess = "success"
-	outcomeFailed  = "failed"
+	outcomeSuccess = audit.OutcomeSuccess
+	outcomeFailed  = audit.OutcomeFailed
 )
+
+// vocabulary declares the action this module writes. tenant.admin declares it
+// under the same key and carries its title.
+func vocabulary() audit.Vocabulary {
+	return audit.Vocabulary{Actions: []audit.ActionTerm{
+		{Name: actionTenantProfileUpdate, TitleKey: actionTenantProfileUpdate + ".title"},
+	}}
+}
 
 const (
 	detailActionID = "action_id"

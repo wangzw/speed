@@ -1,4 +1,8 @@
 {
   "sms.permission.template-manage": "管理短信模板",
-  "sms.permission.template-read": "读取短信模板"
+  "sms.permission.template-read": "读取短信模板",
+  "sms.template.register.title": "登记短信模板",
+  "sms.template.offer.title": "提交短信模板",
+  "sms.template.enable.title": "启用或停用短信模板",
+  "sms.template.remove.title": "删除短信模板"
 }

@@ -8,10 +8,19 @@ import (
 )
 
 // TestTheEmbeddedCatalogCarriesOneKeySetForEveryLocale checks that every locale file
-// carries the same keys, exactly the description keys of the module's permissions.
+// carries the same keys: the description keys of the module's permissions and the
+// title keys of the audit actions it declares.
 func TestTheEmbeddedCatalogCarriesOneKeySetForEveryLocale(t *testing.T) {
 	want := map[string]bool{}
 	for _, key := range permissionSpec().DescriptionKeys {
+		want[key] = true
+	}
+	for _, key := range []string{
+		"sms.template.register.title",
+		"sms.template.offer.title",
+		"sms.template.enable.title",
+		"sms.template.remove.title",
+	} {
 		want[key] = true
 	}
 	names, err := fs.Glob(localesFS, messageCatalog.Pattern)
@@ -33,13 +42,14 @@ func TestTheEmbeddedCatalogCarriesOneKeySetForEveryLocale(t *testing.T) {
 		}
 		for key := range want {
 			if _, ok := entries[key]; !ok {
-				t.Errorf("%s carries no entry for %q, the description of a permission this module "+
-					"declares", name, key)
+				t.Errorf("%s carries no entry for %q, a permission description or an audit action title "+
+					"this module declares", name, key)
 			}
 		}
 		for key := range entries {
 			if !want[key] {
-				t.Errorf("%s carries %q, which is no permission's description here", name, key)
+				t.Errorf("%s carries %q, which is neither a permission's description nor an audit "+
+					"action's title here", name, key)
 			}
 		}
 		for key, text := range entries {

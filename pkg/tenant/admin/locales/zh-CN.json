@@ -1,4 +1,12 @@
 {
   "tenant.permission.manage": "管理租户：注册租户、转移所有者、删除组织或更改状态",
-  "tenant.permission.read": "读取租户名册：列出全部租户或读取单个租户"
+  "tenant.permission.read": "读取租户名册：列出全部租户或读取单个租户",
+  "tenant.create.title": "创建组织",
+  "tenant.status.title": "更改组织状态",
+  "tenant.profile.update.title": "修改组织资料",
+  "tenant.owner.transfer.title": "转移组织所有权",
+  "tenant.owner.transfer.request.title": "发起所有权转移",
+  "tenant.owner.transfer.cancel.title": "取消所有权转移",
+  "tenant.owner.transfer.decline.title": "拒绝所有权转移",
+  "tenant.delete.title": "删除组织"
 }

@@ -87,6 +87,7 @@ func Module() core.Module {
 		Resources: []any{
 			configSchema(),
 			settingsSchema(),
+			vocabulary(),
 			messageCatalog,
 			spec,
 			operations,

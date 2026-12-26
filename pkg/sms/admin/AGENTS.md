@@ -166,6 +166,11 @@ express a permission and every route would refuse its caller.
   carries the carrier. The record carries no template body, no vendor code and no
   credential — the operation reads none of them. The other writes keep their
   existing failure line.
+- **The descriptor declares the audit vocabulary of the writes.** Its
+  `audit.Vocabulary` names the four `sms.template.*` write actions under the
+  title keys `<action>.title`, and the module's message catalog carries the
+  titles in zh-CN and en-US alongside the permission descriptions. The general
+  outcomes belong to `audit.admin`.
 
 ## Configuration
 

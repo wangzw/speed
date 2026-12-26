@@ -122,6 +122,10 @@ The action names are `authz.tenant.role.put`, `authz.tenant.role.delete`,
 `authz.tenant.grant.put`, `authz.tenant.grant.delete`,
 `authz.tenant.binding.put` and `authz.tenant.binding.delete`.
 
+The descriptor declares these six actions in its `audit.Vocabulary` under the
+title keys `<action>.title`, and the module's message catalog carries the
+titles in zh-CN and en-US.
+
 ## Registration gate
 
 A write from an account whose self-registration has not proved an email address

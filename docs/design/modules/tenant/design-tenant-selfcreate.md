@@ -243,3 +243,4 @@ sequenceDiagram
 | 创建锁 | 已实现 | `handlers.go` `(*product).handleCreate`、`lockKeyOf` |
 | 审计行 | 已实现 | `handlers.go` `(*product).auditRequired`、`auditBestEffort` |
 | 宿主装配 | 已实现 | `starters/demo/server/main.go` `baselineServe`；`starters/demo/server/defaults.go` `org.create.enabled` |
+| 审计取值词汇的声明（`org.tenant.create` 带中英标题） | 已实现 | `pkg/tenant/selfcreate/operations.go` `vocabulary`；`pkg/tenant/selfcreate/messages.go`；`pkg/tenant/selfcreate/vocabulary_test.go` |

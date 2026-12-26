@@ -71,6 +71,7 @@ func Module() core.Module {
 		},
 		Resources: []any{
 			schema(),
+			vocabulary(),
 			tenantProfileSpec,
 			operations,
 			feature.Spec{Name: "tenant.profile"},

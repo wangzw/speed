@@ -47,6 +47,10 @@ business organization through `tenant.Provisioner`.
   internal, and appears in no request or answer.
 - **Multi-replica bounds need shared key-value storage.** Memory key-value keeps
   only one replica's lock and counter.
+- **The descriptor declares the audit vocabulary of the writes.** Its
+  `audit.Vocabulary` names `org.tenant.create` under the title key
+  `org.tenant.create.title`, and the module's message catalog carries the title
+  in zh-CN and en-US. The general outcomes belong to `audit.admin`.
 
 ## Running it
 

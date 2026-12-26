@@ -196,3 +196,4 @@ seam 的失败一律使账户事务回滚：账户与它拥有的空间要么都
 | 种类解析 | 已实现 | `pkg/tenant/personal/operations.go` `(*product).KindOf` |
 | 静态特性与装配 | 已实现 | `pkg/tenant/personal/personal.go` `Module` |
 | 允许集的排除项含服务账户管理 `authn.tenant.client.manage` | 已实现 | `pkg/tenant/personal/personal.go` `personalExcludedPermissions`、`personalAllowlist`；`pkg/tenant/personal/ensure_test.go` |
+| 审计取值词汇的声明（`org.personal.tenant.create`、`org.personal.tenant.delete` 带中英标题） | 已实现 | `pkg/tenant/personal/personal.go` `vocabulary`；`pkg/tenant/personal/messages.go`；`pkg/tenant/personal/vocabulary_test.go` |

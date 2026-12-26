@@ -55,6 +55,10 @@ of its own.
   `tenant.profile.endpoints`, defaulting to `["api"]`; the wildcard, blank name
   and duplicate are refused at startup. The module declares the static feature
   `tenant.profile`, which the frontend gates the page and navigation by.
+- **The descriptor declares `tenant.profile.update` in its audit vocabulary**
+  under the key `tenant.profile.update.title`, without the text, which
+  `tenant.admin` carries because it writes the same action; this module declares
+  no message catalog.
 
 ## Running it
 

@@ -66,6 +66,8 @@ func Module() core.Module {
 		},
 		Resources: []any{
 			schema(),
+			vocabulary(),
+			messageCatalog,
 			authzAdminSpec,
 			operations,
 			feature.Spec{Name: "authz.admin"},

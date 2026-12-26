@@ -1,0 +1,8 @@
+{
+  "authz.tenant.role.put.title": "保存组织角色",
+  "authz.tenant.role.delete.title": "删除组织角色",
+  "authz.tenant.grant.put.title": "给组织角色授予权限",
+  "authz.tenant.grant.delete.title": "收回组织角色的权限",
+  "authz.tenant.binding.put.title": "绑定组织角色",
+  "authz.tenant.binding.delete.title": "解除组织角色绑定"
+}

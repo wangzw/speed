@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"net/http"
 
+	"github.com/vislake/speed/pkg/audit"
 	speedhttp "github.com/vislake/speed/pkg/http"
 )
 
@@ -19,14 +20,20 @@ const (
 
 const (
 	auditAction     = "org.tenant.create"
-	outcomeSuccess  = "success"
-	outcomeFailed   = "failed"
+	outcomeSuccess  = audit.OutcomeSuccess
+	outcomeFailed   = audit.OutcomeFailed
 	detailActionID  = "action_id"
 	detailAccount   = "account"
 	detailTenant    = "tenant"
 	fragmentTitle   = "organization create"
 	fragmentVersion = "1.0.0"
 )
+
+func vocabulary() audit.Vocabulary {
+	return audit.Vocabulary{Actions: []audit.ActionTerm{
+		{Name: auditAction, TitleKey: auditAction + ".title"},
+	}}
+}
 
 //go:embed openapi/tenant.selfcreate.json
 var openAPIFragment []byte

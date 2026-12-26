@@ -2,5 +2,6 @@
   "org.create.max-organizations.title": "每个账户的组织数上限",
   "org.create.max-organizations.description": "一个账户作为有效成员所在的启用中业务组织达到多少个之后，再自助创建组织就被拒绝。个人组织、已停用的组织与已失效的成员关系不计入。",
   "org.create.max-per-hour.title": "每个账户每小时的创建上限",
-  "org.create.max-per-hour.description": "一个账户在一个整点小时内最多能自助创建多少个组织。通过全部前置检查、进入开通步骤的每次请求都计一次，不论开通是否成功。"
+  "org.create.max-per-hour.description": "一个账户在一个整点小时内最多能自助创建多少个组织。通过全部前置检查、进入开通步骤的每次请求都计一次，不论开通是否成功。",
+  "org.tenant.create.title": "自助创建组织"
 }

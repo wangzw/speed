@@ -58,6 +58,11 @@ The tenant capability's personal-tenant module: it implements
 - **The module holds no table and no migration.** The tenant row belongs to
   `tenant.catalog`, the membership to `authn.account`, the role, grants and
   binding to `authz.policy`, and the audit rows to `audit`.
+- **The descriptor declares the audit vocabulary of the writes.** Its
+  `audit.Vocabulary` names `org.personal.tenant.create` and
+  `org.personal.tenant.delete` under the title keys `<action>.title`, and the
+  module's message catalog carries the titles in zh-CN and en-US. The general
+  outcomes belong to `audit.admin`.
 
 ## Running it
 

@@ -698,3 +698,4 @@ type Spec[C any] struct {
 | 载体选择 `sms.carrier` 与保底 | 已实现 | `pkg/sms/selection.go` `SelectionSchema`、`ReadSelection`、`CarrierNames`、`OffBySelection`、`OffByMissingTemplates` |
 | 根包依赖守卫与 SDK 封边 | 已实现 | `pkg/sms/deps_test.go` |
 | 各 SDK 的版本固定 | 已实现 | `pkg/go.mod` |
+| 管理面 `sms.admin` 的审计取值词汇声明（`sms.template.register`、`offer`、`enable`、`remove` 带中英标题，文案与权限描述同在本模块目录） | 已实现 | `pkg/sms/admin/audit.go` `vocabulary`；`pkg/sms/admin/locales/`；`pkg/sms/admin/vocabulary_test.go`、`pkg/sms/admin/messages_test.go` |

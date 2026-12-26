@@ -16,9 +16,22 @@ const (
 )
 
 const (
-	outcomeSuccess = "success"
-	outcomeFailed  = "failed"
+	outcomeSuccess = audit.OutcomeSuccess
+	outcomeFailed  = audit.OutcomeFailed
 )
+
+// vocabulary declares the six actions this module writes under their title
+// keys; the titles live in this module's message catalog.
+func vocabulary() audit.Vocabulary {
+	return audit.Vocabulary{Actions: []audit.ActionTerm{
+		{Name: actionRolePut, TitleKey: actionRolePut + ".title"},
+		{Name: actionRoleDelete, TitleKey: actionRoleDelete + ".title"},
+		{Name: actionGrantPut, TitleKey: actionGrantPut + ".title"},
+		{Name: actionGrantDelete, TitleKey: actionGrantDelete + ".title"},
+		{Name: actionBindingPut, TitleKey: actionBindingPut + ".title"},
+		{Name: actionBindingDelete, TitleKey: actionBindingDelete + ".title"},
+	}}
+}
 
 const (
 	detailActionID   = "action_id"

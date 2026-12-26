@@ -18,9 +18,24 @@ const (
 )
 
 const (
-	outcomeSuccess = "success"
-	outcomeFailed  = "failed"
+	outcomeSuccess = audit.OutcomeSuccess
+	outcomeFailed  = audit.OutcomeFailed
 )
+
+// vocabulary declares the actions this module writes. tenant.profile declares
+// tenant.profile.update under the same key; its title lives here.
+func vocabulary() audit.Vocabulary {
+	return audit.Vocabulary{Actions: []audit.ActionTerm{
+		{Name: actionTenantCreate, TitleKey: actionTenantCreate + ".title"},
+		{Name: actionTenantStatus, TitleKey: actionTenantStatus + ".title"},
+		{Name: actionTenantProfileUpdate, TitleKey: actionTenantProfileUpdate + ".title"},
+		{Name: actionTenantOwnerTransfer, TitleKey: actionTenantOwnerTransfer + ".title"},
+		{Name: actionTenantOwnerTransferRequest, TitleKey: actionTenantOwnerTransferRequest + ".title"},
+		{Name: actionTenantOwnerTransferCancel, TitleKey: actionTenantOwnerTransferCancel + ".title"},
+		{Name: actionTenantOwnerTransferDecline, TitleKey: actionTenantOwnerTransferDecline + ".title"},
+		{Name: actionTenantDelete, TitleKey: actionTenantDelete + ".title"},
+	}}
+}
 
 const (
 	detailActionID = "action_id"

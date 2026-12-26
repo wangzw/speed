@@ -1,4 +1,12 @@
 {
   "tenant.permission.manage": "Manage tenants: register one, transfer its owner, delete it or change its status",
-  "tenant.permission.read": "Read the tenant roster: list every tenant or read one back"
+  "tenant.permission.read": "Read the tenant roster: list every tenant or read one back",
+  "tenant.create.title": "Create organization",
+  "tenant.status.title": "Change organization status",
+  "tenant.profile.update.title": "Update organization profile",
+  "tenant.owner.transfer.title": "Transfer organization ownership",
+  "tenant.owner.transfer.request.title": "Request ownership transfer",
+  "tenant.owner.transfer.cancel.title": "Cancel ownership transfer",
+  "tenant.owner.transfer.decline.title": "Decline ownership transfer",
+  "tenant.delete.title": "Delete organization"
 }

@@ -8,10 +8,23 @@ import (
 )
 
 // TestTheEmbeddedCatalogCarriesOneKeySetForEveryLocale holds that every shipped
-// locale file carries the same keys as the declared permissions' description keys.
+// locale file carries the same keys as the declared permissions' description keys
+// plus the audit title keys this module declares.
 func TestTheEmbeddedCatalogCarriesOneKeySetForEveryLocale(t *testing.T) {
 	want := map[string]bool{}
 	for _, key := range permissionSpec().DescriptionKeys {
+		want[key] = true
+	}
+	for _, key := range []string{
+		"tenant.create.title",
+		"tenant.status.title",
+		"tenant.profile.update.title",
+		"tenant.owner.transfer.title",
+		"tenant.owner.transfer.request.title",
+		"tenant.owner.transfer.cancel.title",
+		"tenant.owner.transfer.decline.title",
+		"tenant.delete.title",
+	} {
 		want[key] = true
 	}
 	names, err := fs.Glob(localesFS, messageCatalog.Pattern)
@@ -33,13 +46,13 @@ func TestTheEmbeddedCatalogCarriesOneKeySetForEveryLocale(t *testing.T) {
 		}
 		for key := range want {
 			if _, ok := entries[key]; !ok {
-				t.Errorf("%s carries no entry for %q, the description of a permission this module "+
-					"declares", name, key)
+				t.Errorf("%s carries no entry for %q, a permission description or an audit title "+
+					"this module declares", name, key)
 			}
 		}
 		for key := range entries {
 			if !want[key] {
-				t.Errorf("%s carries %q, which is no permission's description here", name, key)
+				t.Errorf("%s carries %q, which is no permission description or audit title here", name, key)
 			}
 		}
 		for key, text := range entries {

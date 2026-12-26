@@ -160,3 +160,4 @@ sequenceDiagram
 | 视图里的 `owner_account` 与成员视图边界 | 已实现 | `pkg/tenant/profile/views.go` `TenantProfileView`、`pkg/authn/admin/views.go` `AuthnAdminMember` |
 | 所有者的显示名与用户名解析，以及缺失时的中性文案 | 已实现 | `pkg/tenant/profile/views.go` `TenantProfileView`、`web/packages/admin-ui/src/TenantProfilePage.tsx` |
 | OpenAPI 片段由声明生成 | 已实现 | `pkg/tenant/profile/openapi/tenant.profile.json`、`pkg/tenant/profile/openapi_generated_test.go` |
+| 审计取值词汇的声明（`tenant.profile.update` 与 `tenant.admin` 同名同键，文案在 `tenant.admin`，本模块不带目录） | 已实现 | `pkg/tenant/profile/audit.go` `vocabulary`；`pkg/tenant/profile/vocabulary_test.go` |

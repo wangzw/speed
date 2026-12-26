@@ -14,9 +14,20 @@ const (
 )
 
 const (
-	outcomeSuccess = "success"
-	outcomeFailed  = "failed"
+	outcomeSuccess = audit.OutcomeSuccess
+	outcomeFailed  = audit.OutcomeFailed
 )
+
+// vocabulary declares the actions this module writes, under the title keys its
+// message catalog carries.
+func vocabulary() audit.Vocabulary {
+	return audit.Vocabulary{Actions: []audit.ActionTerm{
+		{Name: actionTemplateRegister, TitleKey: actionTemplateRegister + ".title"},
+		{Name: actionTemplateOffer, TitleKey: actionTemplateOffer + ".title"},
+		{Name: actionTemplateEnable, TitleKey: actionTemplateEnable + ".title"},
+		{Name: actionTemplateRemove, TitleKey: actionTemplateRemove + ".title"},
+	}}
+}
 
 // The detail keys this module writes are a closed set; no credential and no
 // template code ever enters one, and a template is named by its logical name.

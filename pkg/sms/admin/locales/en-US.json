@@ -1,4 +1,8 @@
 {
   "sms.permission.template-manage": "Manage SMS templates",
-  "sms.permission.template-read": "Read SMS templates"
+  "sms.permission.template-read": "Read SMS templates",
+  "sms.template.register.title": "Register SMS template",
+  "sms.template.offer.title": "Submit SMS template",
+  "sms.template.enable.title": "Enable or disable SMS template",
+  "sms.template.remove.title": "Remove SMS template"
 }
