@@ -24,9 +24,13 @@ import {
   useInertSelectMenu,
   useWriteFeedback,
 } from '@speed/ui-kit'
-import type { DataTableColumn, WriteFeedback } from '@speed/ui-kit'
+import type {
+  DataTableColumn,
+  PageRefreshReadHandle,
+  WriteFeedback,
+} from '@speed/ui-kit'
 import type { AdminOperations } from '../operations.js'
-import type { AdminMember } from '../operations.js'
+import type { AdminMember, AdminMemberPage } from '../operations.js'
 import type { OrganizationAdminOperations } from '../organization-operations.js'
 import { ADMIN_UI_NAMESPACE } from '../resources.js'
 import { identityLabel } from './account-identity.js'
@@ -113,8 +117,26 @@ export interface MemberInvitationSource {
   readonly callerPermissions?: readonly string[] | null
   /** Whether the member table shows the source column. */
   readonly showSourceColumn: boolean
-  /** The page's direct-add form, rendered in the member card; absent hides it. */
+  /**
+   * The page's role-read state for the member panel's role section, when the
+   * page reads roles itself; absent reads as `ready`.
+   */
+  readonly roleRead?: {
+    /** The role read's state: `ready` lets the panel pick its tier, `pending` shows the loading state and `failed` shows the retryable failure. */
+    readonly state: 'ready' | 'pending' | 'failed'
+    /** Issues the role read again. */
+    readonly retry: () => void
+  }
+  /** The page's direct-add form, rendered after the member table; absent hides it. */
   readonly addMemberForm?: (feedback: WriteFeedback) => ReactNode
+}
+
+/** The member read and write state a host page uses for its refresh action and disablement. */
+export interface MemberSectionPageState {
+  /** The member read, for a host page's refresh action. */
+  readonly read: PageRefreshReadHandle<AdminMemberPage>
+  /** Whether the member write scope has a write in flight. */
+  readonly writePending: boolean
 }
 
 /** The props of the shared member card. */
@@ -125,6 +147,8 @@ export interface MemberSectionProps {
   readonly ssoRelogin?: () => void
   /** The enrollment or re-login exit for an MFA refusal on a member read. */
   readonly mfaRelogin?: () => void
+  /** Reports the member read and write state, for a host page's refresh and disablement. */
+  readonly onStateChange?: (state: MemberSectionPageState) => void
 }
 
 /** The member panel's role tier from the caller's read and manage permissions. */
@@ -186,6 +210,7 @@ export function MemberSection({
   source,
   ssoRelogin,
   mfaRelogin,
+  onStateChange,
 }: MemberSectionProps) {
   const { t, i18n } = useAdminUiTranslation()
   const { tenant, operations } = source
@@ -258,6 +283,34 @@ export function MemberSection({
   useEffect(() => {
     membersFeedback.reset()
   }, [tenant, membersFeedback.reset])
+  const membersEnabled = members.isEnabled
+  const membersFetching = members.isFetching
+  const membersStatus = members.status
+  const membersUpdatedAt = members.dataUpdatedAt
+  const membersPlaceholder = members.isPlaceholderData
+  const membersRefetch = members.refetch
+  useEffect(() => {
+    onStateChange?.({
+      read: {
+        isEnabled: membersEnabled,
+        isFetching: membersFetching,
+        status: membersStatus,
+        dataUpdatedAt: membersUpdatedAt,
+        isPlaceholderData: membersPlaceholder,
+        refetch: membersRefetch,
+      },
+      writePending: membersFeedback.pending,
+    })
+  }, [
+    onStateChange,
+    membersEnabled,
+    membersFetching,
+    membersStatus,
+    membersUpdatedAt,
+    membersPlaceholder,
+    membersRefetch,
+    membersFeedback.pending,
+  ])
 
   const roleFilterActive = roleFilter !== ''
   const roleListed = roleOptions.some((role) => role.role === roleFilter)
@@ -527,7 +580,6 @@ export function MemberSection({
         contentAligned={false}
         sx={{ mb: 3 }}
       >
-        {source.addMemberForm?.(membersFeedback)}
         {/* The toolbar stays outside the async section, so a loading, empty or
             failed list cannot swallow its controls. */}
         <Box
@@ -699,6 +751,7 @@ export function MemberSection({
               onNext={nextMemberPage}
             />
           )}
+          {source.addMemberForm?.(membersFeedback)}
           <Box ref={membersRegionRef} sx={{ mt: 2 }}>
             <WriteFeedbackRegion
               outcome={membersFeedback.outcome}

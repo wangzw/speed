@@ -106,6 +106,8 @@ export function MemberPanel({
 
   const [selectedRole, setSelectedRole] = useState('')
   const tier = capabilities.roleTier
+  const roleRead = source.roleRead
+  const roleReadState = roleRead?.state ?? 'ready'
   const grantsEnabled = capabilities.escalationPreCheck && tier === 'manage'
   const roleSelected = selectedRole !== ''
   const grants = operations.useTenantGrants(
@@ -128,10 +130,12 @@ export function MemberPanel({
   )
   const bindings = operations.useTenantAccountBindings(
     tenant,
-    tier === 'none' ? undefined : member.account,
+    roleReadState === 'ready' && tier !== 'none' ? member.account : undefined,
   )
   // The role list exists only where the role control does.
-  const roles = operations.useTenantRoles(tier === 'manage' ? tenant : '')
+  const roles = operations.useTenantRoles(
+    roleReadState === 'ready' && tier === 'manage' ? tenant : '',
+  )
   // A held role is not offered again; the exclusion reads only a settled
   // bindings answer.
   const boundRoles = useMemo(
@@ -587,7 +591,30 @@ export function MemberPanel({
       >
         {t('members.panel.rolesLabel')}
       </Typography>
-      {tier === 'none' ? (
+      {roleReadState !== 'ready' ? (
+        <AdminAsyncSection
+          pending={roleReadState === 'pending'}
+          payload={undefined}
+          error={roleReadState === 'failed' ? { code: 'client.unknown' } : null}
+          refreshing={false}
+          empty={false}
+          headingLevel="h3"
+          loading={
+            <ListSkeleton
+              label={t('members.panel.rolesLoading')}
+              rows={[<Skeleton key="a" variant="text" width="48%" />]}
+            />
+          }
+          errorState={{
+            title: t('members.panel.rolesErrorTitle'),
+            description: t('members.panel.rolesErrorDescription'),
+            retryLabel: t('members.panel.rolesRetry'),
+            onRetry: () => roleRead?.retry(),
+          }}
+        >
+          {() => null}
+        </AdminAsyncSection>
+      ) : tier === 'none' ? (
         <Typography variant="body2" color="text.secondary">
           {t('members.panel.rolesNoRead')}
         </Typography>

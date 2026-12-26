@@ -6,27 +6,19 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Box from '@mui/material/Box'
-import Chip from '@mui/material/Chip'
-import Typography from '@mui/material/Typography'
 import { useAuthState, usePermission } from '@speed/auth-core'
 import {
   ConfirmDialog,
-  CopyButton,
   errorCodeOf,
-  LONG_TEXT_COLUMN_MAX_WIDTH,
   SectionCard,
   useFormatInstant,
   useWriteFeedback,
 } from '@speed/ui-kit'
-import type {
-  ActionButtonUnavailableExplanation,
-  DataTableColumn,
-} from '@speed/ui-kit'
+import type { ActionButtonUnavailableExplanation } from '@speed/ui-kit'
 import { AdminPageHeader } from './internal/page-header.js'
 import { useOrganizationAdminProtectedRoles } from './OrganizationAdminProvider.js'
 import { InvitationsIcon } from './internal/icons.js'
 import { PendingConfirmDialog, usePendingConfirm } from './internal/confirm.js'
-import { INVITATION_IDENTITY_MAX_WIDTH } from './internal/invitation-columns.js'
 import { useAdminInvitationLink } from './internal/invitation-link.js'
 import type { InvitationLinkPanelProps } from './internal/invitation-link-panel.js'
 import {
@@ -36,22 +28,15 @@ import {
   ISSUE_ROLE_CHECKING_ID,
   ISSUE_ROLE_FAILED_ID,
   ISSUE_ROLE_UNCONFIRMED_ID,
+  useInvitationColumns,
 } from './internal/invitation-sections.js'
-import {
-  remainingText,
-  statusLabel,
-  statusTone,
-  terminalNote,
-  type InvitationStatusFilter,
-} from './internal/invitation-status.js'
+import type { InvitationStatusFilter } from './internal/invitation-status.js'
 import {
   MemberSection,
   roleTierOf,
   type MemberInvitationSource,
 } from './internal/member-section.js'
-import { StatusTag } from './internal/status-tag.js'
 import { useRoleEscalationCheck } from './internal/role-escalation.js'
-import { RowActionMenu } from './internal/row-action-menu.js'
 import { useSectionHeadingFocus } from './internal/section-heading-focus.js'
 import { useAdminUiErrorText } from './internal/error-text.js'
 import { useAdminSession } from './internal/session.js'
@@ -446,205 +431,20 @@ export function OrganizationMembersPage({
     setFailedInvitation(null)
   }
 
-  const invitationColumns: DataTableColumn<AdminInvitation>[] = [
-    {
-      id: 'email',
-      header: t('invitations.column.email'),
-      cellWrap: 'nowrap',
-      cellFullValue: (invitation) => invitation.email,
-      contentMaxWidth: INVITATION_IDENTITY_MAX_WIDTH.email,
-      cell: (invitation) => (
-        <Typography variant="body2" noWrap>
-          {invitation.email}
-        </Typography>
-      ),
-    },
-    {
-      id: 'status',
-      header: t('invitations.column.status'),
-      priority: 'high',
-      cellWrap: 'wrap',
-      cell: (invitation) => {
-        const state = invitation.state
-        return (
-          <StatusTag
-            label={statusLabel(state, t)}
-            tone={statusTone(state)}
-            note={terminalNote(invitation, state, t, formatTime)}
-          />
-        )
-      },
-    },
-    {
-      id: 'role',
-      header: t('invitations.column.role'),
-      priority: 'medium',
-      cellWrap: 'nowrap',
-      contentMaxWidth: LONG_TEXT_COLUMN_MAX_WIDTH,
-      cell: (invitation) =>
-        invitation.role === undefined || invitation.role === '' ? (
-          <Typography variant="body2" color="text.secondary">
-            {t('common.emptyValue')}
-          </Typography>
-        ) : (
-          <Chip size="small" variant="outlined" label={invitation.role} />
-        ),
-    },
-    {
-      id: 'invitedBy',
-      header: t('invitations.column.invitedBy'),
-      priority: 'high',
-      // Only the display name shows; the username is the truncated name's hover
-      // title. Missing inviter keys show the empty-value placeholder.
-      cellWrap: 'nowrap',
-      contentMaxWidth: INVITATION_IDENTITY_MAX_WIDTH.invitedBy,
-      cell: (invitation) => {
-        const name = invitation.invited_by_name
-        if (name === undefined || name === '') {
-          return (
-            <Typography variant="body2" color="text.secondary">
-              {t('common.emptyValue')}
-            </Typography>
-          )
-        }
-        const full =
-          invitation.invited_by_username === undefined ||
-          invitation.invited_by_username === ''
-            ? name
-            : `${name} (${invitation.invited_by_username})`
-        return (
-          <Typography variant="body2" noWrap title={full}>
-            {name}
-          </Typography>
-        )
-      },
-    },
-    {
-      id: 'expires',
-      header: t('invitations.column.expires'),
-      priority: 'high',
-      cellWrap: 'wrap',
-      cell: (invitation) => {
-        if (invitation.state !== 'pending') {
-          return (
-            <Typography variant="body2" color="text.secondary">
-              {t('common.emptyValue')}
-            </Typography>
-          )
-        }
-        const remaining = remainingText(invitation.expires_at, t)
-        return (
-          <Box sx={{ display: 'flex', flexDirection: 'column' }}>
-            <span>{formatTime(invitation.expires_at)}</span>
-            {remaining !== undefined && (
-              <Typography variant="caption" color="text.secondary">
-                {remaining}
-              </Typography>
-            )}
-          </Box>
-        )
-      },
-    },
-    {
-      id: 'created',
-      header: t('invitations.column.created'),
-      // `created_at` does not move on a resend; the count and latest send sit beneath.
-      priority: 'high',
-      cellWrap: 'wrap',
-      cell: (invitation) => (
-        <Box>
-          {formatTime(invitation.created_at)}
-          {invitation.send_count > 1 && (
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              sx={{ display: 'block', mt: 0.5 }}
-            >
-              {invitation.send_count - 1 === 1
-                ? t('invitations.created.resentOnce', {
-                    time: formatTime(invitation.last_sent_at),
-                  })
-                : t('invitations.created.resent', {
-                    count: String(invitation.send_count - 1),
-                    time: formatTime(invitation.last_sent_at),
-                  })}
-            </Typography>
-          )}
-        </Box>
-      ),
-    },
-    {
-      id: 'actions',
-      align: 'right',
-      header: t('invitations.column.actions'),
-      cellWrap: 'nowrap',
-      cell: (invitation) => {
-        // A terminal invitation's link no longer works, and the server refuses
-        // both writes with 409.
-        if (invitation.state !== 'pending') {
-          return null
-        }
-        const failed = failedInvitation === invitation.id
-        const errorId = `invitation-error-${encodeURIComponent(invitation.id)}`
-        const pending = invitationWritesPending
-        const current =
-          issued !== null && issued.answer.invitation.id === invitation.id
-        return (
-          <Box>
-            <Box
-              sx={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                columnGap: 1,
-                rowGap: 0.5,
-              }}
-            >
-              <RowActionMenu
-                label={t('invitations.actionsAria', {
-                  email: invitation.email,
-                })}
-                invalid={failed}
-                describedBy={failed ? errorId : undefined}
-                actions={[
-                  {
-                    key: 'resend',
-                    label: t('invitations.resend'),
-                    onSelect: () => requestResend(invitation),
-                    disabled: pending,
-                  },
-                  {
-                    key: 'revoke',
-                    label: t('invitations.revoke'),
-                    onSelect: () => requestRevoke(invitation),
-                    disabled: pending,
-                  },
-                ]}
-              />
-              {current && (
-                <CopyButton
-                  value={issuedValue}
-                  label={t('invitations.copyLink')}
-                  visibleLabel={t('invitations.copyLink')}
-                  copiedLabel={t('invitations.issued.copied')}
-                />
-              )}
-            </Box>
-            {failed && invitationFailureText !== null && (
-              <Typography
-                id={errorId}
-                variant="caption"
-                color="error"
-                sx={{ display: 'block', mt: 0.5 }}
-              >
-                {invitationFailureText}
-              </Typography>
-            )}
-          </Box>
-        )
-      },
-    },
-  ]
+  const invitationColumns = useInvitationColumns({
+    issued:
+      issued === null
+        ? null
+        : {
+            invitationId: issued.answer.invitation.id,
+            value: issuedValue,
+          },
+    failedInvitation,
+    invitationFailureText,
+    writesPending: invitationWritesPending,
+    onResend: requestResend,
+    onRevoke: requestRevoke,
+  })
 
   const memberSource: MemberInvitationSource = {
     operations,

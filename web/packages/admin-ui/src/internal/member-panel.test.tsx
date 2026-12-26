@@ -610,6 +610,59 @@ describe('MemberPanel platform data source', () => {
     expect(sso).not.toHaveAttribute('aria-disabled', 'true')
   })
 
+  // Checks that a pending page role read shows the role loading state in the member panel without reading bindings or the roles list.
+  it('shows the role loading while the page role read is pending and reads no bindings or roles list', async () => {
+    const retry = vi.fn()
+    const { recorder, operations } = setup()
+    const source = {
+      ...sourceFor(operations, { roleTier: 'none' }),
+      roleRead: { state: 'pending' as const, retry },
+    }
+    const panel = await renderPanel(source)
+
+    expect(
+      within(panel).getByRole('status', {
+        name: zhCN.members.panel.rolesLoading,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).queryByText(zhCN.members.panel.rolesNoRead),
+    ).toBeNull()
+    expect(recorder.roleReads).toEqual([])
+    expect(recorder.accountBindingReads).toEqual([])
+    expect(retry).not.toHaveBeenCalled()
+  })
+
+  // Checks that a failed page role read shows the error and retry in the member panel without reading bindings.
+  it('shows the role read failure with a retry that re-reads the tenant roles and reads no bindings', async () => {
+    const user = userEvent.setup()
+    const retry = vi.fn()
+    const { recorder, operations } = setup()
+    const source = {
+      ...sourceFor(operations, { roleTier: 'none' }),
+      roleRead: { state: 'failed' as const, retry },
+    }
+    const panel = await renderPanel(source)
+
+    expect(
+      within(panel).getByText(zhCN.members.panel.rolesErrorTitle),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByText(zhCN.members.panel.rolesErrorDescription),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).queryByText(zhCN.members.panel.rolesNoRead),
+    ).toBeNull()
+    expect(recorder.roleReads).toEqual([])
+    expect(recorder.accountBindingReads).toEqual([])
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.members.panel.rolesRetry,
+      }),
+    )
+    expect(retry).toHaveBeenCalledTimes(1)
+  })
+
   it('marks removal unavailable without busy while the SSO write runs', async () => {
     const user = userEvent.setup()
     const pending = deferred<void>()

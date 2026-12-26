@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { restoreRealTimers } from '@speed/test-utils/timers'
 import { waitForCondition } from '@speed/test-utils/wait'
-import type { FeatureName } from '@speed/api-sdk/features'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { formatInstant } from '@speed/i18n'
+import { attachSession } from '@speed/auth-core'
 import { InvitationsPage } from './InvitationsPage.js'
 import { adminOperations } from './operations.js'
 import type {
@@ -20,17 +20,12 @@ import type {
 import type { AdminTenantRole } from './organization-operations.js'
 import type { AuthnInviteInvitation } from '@speed/api-sdk'
 import { bindAdminRequest } from '../test-utils/request-rig.js'
-import {
-  columnVisibility,
-  containerMaxWidthOf,
-} from '../test-utils/container-visibility.js'
 import { renderWithProviders, createAdminUiI18n } from '../test-utils/render.js'
 import { enableThemeExitDuration } from '../test-utils/motion.js'
 import { TEST_TIME_ZONE } from '@speed/test-utils/render'
 import { ADMIN_UI_NAMESPACE } from './resources.js'
 import { chooseAccount } from '../test-utils/account-selector.js'
 import { cellOf } from '../test-utils/table.js'
-import { hasCoarsePointerTouchTarget } from '@speed/test-utils/emitted-css'
 import { mockMatchMedia } from '@speed/test-utils/matchMedia'
 import {
   accountFixture,
@@ -42,8 +37,17 @@ import {
 } from '../test-utils/operations.js'
 import { AdminInvitationLinkProvider } from './internal/invitation-link.js'
 import { expectNoAxeViolations } from '../test-utils/axe.js'
-import { createStepUpSession } from '../test-utils/session.js'
+import {
+  confirmMemberRemoval,
+  openMemberPanel,
+  removeMemberThroughPanel,
+} from '../test-utils/member-panel.js'
+import {
+  AUTHENTICATED_SNAPSHOT,
+  createStepUpSession,
+} from '../test-utils/session.js'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
+import enUS from './locales/en-US.json' with { type: 'json' }
 
 const TENANT = tenantFixture({ name: 'acme', display_name: 'Acme', status: 'active' })
 
@@ -174,17 +178,6 @@ function section(name: string): HTMLElement {
   return element as HTMLElement
 }
 
-function removeInRow(displayName: string): HTMLElement {
-  const cell = screen.getByText(displayName)
-  const row = cell.closest('tr')
-  if (row === null) {
-    throw new Error(`no member row for ${displayName}`)
-  }
-  return within(row as HTMLElement).getByRole('button', {
-    name: zhCN.members.remove,
-  })
-}
-
 /** jsdom implements no layout; a scroll observer installs this stub. */
 function stubScrollIntoView(): ReturnType<typeof vi.fn> {
   const spy = vi.fn()
@@ -246,6 +239,15 @@ describe('InvitationsPage', () => {
     const operations = withTenant()
     renderWithProviders(<InvitationsPage />, { operations })
     expect(screen.getByText(zhCN.invitations.needTenant.title)).toBeInTheDocument()
+    expect(screen.getByLabelText(zhCN.common.tenant)).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: zhCN.common.refresh }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: zhCN.members.title })).toBeNull()
+    expect(
+      screen.queryByRole('heading', { name: zhCN.invitations.section.title }),
+    ).toBeNull()
+    expect(screen.queryByText(zhCN.members.add.title)).toBeNull()
   })
 
   it('does not read an empty tenant scope on refresh', async () => {
@@ -318,7 +320,7 @@ describe('InvitationsPage', () => {
     const operations = withTenant({
       listInvitations,
       listMembers,
-      setMemberSsoExempt: () => pending.promise,
+      writeMember: () => pending.promise,
     })
     renderWithProviders(<InvitationsPage />, { operations })
     await pickTenant(user)
@@ -326,7 +328,10 @@ describe('InvitationsPage', () => {
     const invitationReads = listInvitations.mock.calls.length
     const memberReads = listMembers.mock.calls.length
 
-    await user.click(screen.getByRole('button', { name: zhCN.members.ssoExemptSet }))
+    await chooseAccount(user, zhCN.members.add.accountLabel, 'Ada', 'Ada (ada)')
+    await user.click(
+      screen.getByRole('button', { name: zhCN.members.add.submit }),
+    )
     await expectRefreshInert(
       listInvitations,
       listMembers,
@@ -686,7 +691,7 @@ describe('InvitationsPage', () => {
     })
     const invitedByCell =
       row!.children[(invitedByHeader as HTMLTableCellElement).cellIndex]!
-    expect(invitedByCell.textContent?.trim()).toBe('')
+    expect(invitedByCell.textContent?.trim()).toBe(zhCN.common.emptyValue)
     expect(invitedByCell).not.toHaveAttribute('title')
     expect(
       within(inviteSection).queryByText(zhCN.common.accountUnavailable),
@@ -695,7 +700,8 @@ describe('InvitationsPage', () => {
     expect(getAccount).not.toHaveBeenCalled()
   })
 
-  it('leaves the role cell blank when the invitation names no role', async () => {
+  // Checks that an invitation without a role shows the shared empty-value placeholder.
+  it('writes the empty-value placeholder when the invitation names no role', async () => {
     const user = userEvent.setup()
     const operations = withTenant({
       listInvitations: () =>
@@ -717,7 +723,7 @@ describe('InvitationsPage', () => {
     })
     const roleCell =
       row!.children[(roleHeader as HTMLTableCellElement).cellIndex]!
-    expect(roleCell.textContent?.trim()).toBe('')
+    expect(roleCell.textContent?.trim()).toBe(zhCN.common.emptyValue)
     expect(
       within(inviteSection).queryByText(zhCN.invitations.issue.roleNone),
     ).toBeNull()
@@ -1320,11 +1326,10 @@ describe('InvitationsPage', () => {
         listInvitations.mock.calls.some(([tenant]) => tenant === 'globex'),
       ).toBe(true)
     })
-    for (const [tenant, params] of listInvitations.mock.calls) {
-      if (tenant === 'globex') {
-        expect(params).toEqual({ limit: 50, status: 'pending' })
-      }
-    }
+    const firstPage = listInvitations.mock.calls.find(
+      ([tenant, params]) => tenant === 'globex' && params?.limit === 50,
+    )
+    expect(firstPage?.[1]).toEqual({ limit: 50, status: 'pending' })
   })
 
   it('drops the previous mark when a tenant switch resets the invitation pager', async () => {
@@ -1753,6 +1758,9 @@ describe('InvitationsPage', () => {
 
   it('tenant mode drops the platform account picker and renders the invitation inviter names', async () => {
     const getAccount = vi.fn(() => Promise.reject(new Error('forbidden')))
+    const listAccounts = vi.fn(() =>
+      Promise.resolve({ accounts: [account()], next_cursor: '' }),
+    )
     const operations = withTenant({
       listInvitations: () =>
         Promise.resolve({
@@ -1769,6 +1777,7 @@ describe('InvitationsPage', () => {
           member({ account: 'acc-1', display_name: 'Ada Lovelace' }),
         ]),
       getAccount,
+      listAccounts,
     })
     renderWithProviders(<InvitationsPage tenant="acme" tenantMode />, {
       operations,
@@ -1781,11 +1790,14 @@ describe('InvitationsPage', () => {
     const invitationSection = section(zhCN.invitations.section.title)
     const inviter = await within(invitationSection).findByText('Ada Lovelace')
     expect(inviter).toHaveAttribute('title', 'Ada Lovelace (ada)')
-    expect(screen.queryByLabelText(zhCN.members.write.accountLabel)).toBeNull()
+    expect(screen.queryByLabelText(zhCN.members.add.accountLabel)).toBeNull()
+    expect(screen.queryByText(zhCN.members.add.title)).toBeNull()
     expect(getAccount).not.toHaveBeenCalled()
+    expect(listAccounts).not.toHaveBeenCalled()
   })
 
-  it('tenant mode leaves the inviter cell blank when the invitation names no inviter', async () => {
+  // Checks that tenant mode renders the empty-value placeholder for an invitation with no resolved inviter.
+  it('tenant mode writes the empty-value placeholder when the invitation names no inviter', async () => {
     const getAccount = vi.fn(() => Promise.reject(new Error('forbidden')))
     const operations = withTenant({
       listInvitations: () =>
@@ -1818,7 +1830,7 @@ describe('InvitationsPage', () => {
     )
     const invitedByCell =
       row!.children[(invitedByHeader as HTMLTableCellElement).cellIndex]!
-    expect(invitedByCell.textContent?.trim()).toBe('')
+    expect(invitedByCell.textContent?.trim()).toBe(zhCN.common.emptyValue)
     expect(
       within(invitationSection).queryByText(zhCN.common.accountUnavailable),
     ).toBeNull()
@@ -1881,129 +1893,64 @@ describe('InvitationsPage', () => {
     expect(getAccount).not.toHaveBeenCalled()
   })
 
-  it('declares the designed priorities and caps for invitations and members', async () => {
-    const user = userEvent.setup()
-    const email = 'very-long-address-for-a-person@example.com'
-    const invitedByName = 'A veritable paragon of administrative nomenclature'
-    const operations = withTenant({
-      listInvitations: () =>
-        Promise.resolve({
-          invitations: [
-            invitation({
-              email,
-              invited_by_name: invitedByName,
-              invited_by_username: 'operator',
-            }),
-          ],
-          next_cursor: '',
-        }),
-      listMembers: () =>
-        Promise.resolve([member({ display_name: 'Operator', username: '' })]),
-    })
-    renderWithProviders(<InvitationsPage />, { operations })
-    await pickTenant(user)
-    await screen.findByText(email)
-
-    const header = (scope: HTMLElement, label: string): Element =>
-      within(scope).getByRole('columnheader', { name: label })
-
-    const inviteSection = section(zhCN.invitations.section.title)
-    expect(columnVisibility(header(inviteSection, zhCN.invitations.column.email))).toBeNull()
-    for (const label of [
-      zhCN.invitations.column.status,
-      zhCN.invitations.column.invitedBy,
-      zhCN.invitations.column.expires,
-      zhCN.invitations.column.created,
-    ]) {
-      expect(columnVisibility(header(inviteSection, label))).toEqual({
-        hiddenAt: 0,
-        visibleFrom: 600,
-      })
-    }
-    expect(columnVisibility(header(inviteSection, zhCN.invitations.column.role))).toEqual({
-      hiddenAt: 0,
-      visibleFrom: 900,
-    })
-    expect(columnVisibility(header(inviteSection, zhCN.invitations.column.actions))).toBeNull()
-    const emailCell = screen.getByText(email).closest('td')
-    expect(emailCell).toHaveAttribute('title', email)
-    expect(containerMaxWidthOf(emailCell!.firstElementChild!)).toEqual(
-      new Map([
-        [0, 120],
-        [900, 200],
-      ]),
-    )
-    const invitedByIdentity =
-      await within(inviteSection).findByText(invitedByName)
-    const invitedByCell = invitedByIdentity.closest('td')
-    expect(invitedByCell).not.toBeNull()
-    expect(invitedByIdentity).toHaveAttribute(
-      'title',
-      `${invitedByName} (operator)`,
-    )
-    expect(
-      within(invitedByCell as HTMLElement).queryAllByRole('button'),
-    ).toHaveLength(0)
-    expect(
-      within(invitedByCell as HTMLElement).queryByText('staff-1'),
-    ).toBeNull()
-    const invitedByWrapper = invitedByCell!.firstElementChild as HTMLElement
-    expect(containerMaxWidthOf(invitedByWrapper)).toEqual(
-      new Map([
-        [0, 120],
-        [900, 160],
-      ]),
-    )
-
-    const memberSection = section(zhCN.members.title)
-    expect(columnVisibility(header(memberSection, zhCN.members.column.displayName))).toBeNull()
-    expect(columnVisibility(header(memberSection, zhCN.members.column.username))).toEqual({
-      hiddenAt: 0,
-      visibleFrom: 600,
-    })
-    expect(columnVisibility(header(memberSection, zhCN.members.column.active))).toEqual({
-      hiddenAt: 0,
-      visibleFrom: 900,
-    })
-    expect(columnVisibility(header(memberSection, zhCN.members.column.source))).toEqual({
-      hiddenAt: 0,
-      visibleFrom: 900,
-    })
-    expect(columnVisibility(header(memberSection, zhCN.members.column.ssoExempt))).toEqual({
-      hiddenAt: 0,
-      visibleFrom: 1152,
-    })
-    expect(columnVisibility(header(memberSection, zhCN.members.column.actions))).toBeNull()
-    const memberIdentity = await within(memberSection).findByText('Operator')
-    expect(containerMaxWidthOf(memberIdentity.closest('td')!.firstElementChild!)).toEqual(
-      new Map([
-        [0, 160],
-        [900, 200],
-      ]),
-    )
-  })
-
-  it('raises its compact actions to the 44px floor under a coarse pointer', async () => {
+  // Checks that the platform page orders the member card before the invitation card with the shared column sets.
+  it('puts the member card before the invitation card and uses the shared columns', async () => {
     const user = userEvent.setup()
     const operations = withTenant({
       listInvitations: () =>
         Promise.resolve({ invitations: [invitation()], next_cursor: '' }),
-      listMembers: () => Promise.resolve([member()]),
+      listMembers: () =>
+        Promise.resolve([member({ display_name: 'Member One' })]),
     })
     renderWithProviders(<InvitationsPage />, { operations })
     await pickTenant(user)
     await screen.findByText('ada@example.com')
-    const gated = [
-      screen.getByRole('button', { name: zhCN.common.refresh }),
-      screen.getByRole('button', {
-        name: fill(zhCN.invitations.actionsAria, { email: 'ada@example.com' }),
+    await screen.findByText('Member One')
+
+    const memberSection = section(zhCN.members.title)
+    const invitationSection = section(zhCN.invitations.section.title)
+    expect(
+      memberSection.compareDocumentPosition(invitationSection) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+
+    const memberTable = within(memberSection).getByRole('table')
+    expect(
+      Array.from(memberTable.querySelectorAll('thead th')).map((cell) =>
+        cell.textContent?.trim(),
+      ),
+    ).toEqual([
+      zhCN.members.column.displayName,
+      zhCN.members.column.username,
+      zhCN.members.column.roles,
+      zhCN.members.column.status,
+      zhCN.members.column.source,
+      zhCN.members.column.joinedAt,
+      zhCN.members.column.actions,
+    ])
+    expect(
+      within(memberTable).queryByRole('button', { name: zhCN.members.remove }),
+    ).toBeNull()
+    expect(
+      within(memberTable).queryByRole('button', {
+        name: zhCN.members.ssoExemptSet,
       }),
-      screen.getByRole('button', { name: zhCN.members.ssoExemptSet }),
-      screen.getByRole('button', { name: zhCN.members.remove }),
-    ]
-    for (const control of gated) {
-      expect(hasCoarsePointerTouchTarget(control)).toBe(true)
-    }
+    ).toBeNull()
+
+    const invitationTable = within(invitationSection).getByRole('table')
+    expect(
+      Array.from(invitationTable.querySelectorAll('thead th')).map((cell) =>
+        cell.textContent?.trim(),
+      ),
+    ).toEqual([
+      zhCN.invitations.column.email,
+      zhCN.invitations.column.status,
+      zhCN.invitations.column.role,
+      zhCN.invitations.column.invitedBy,
+      zhCN.invitations.column.expires,
+      zhCN.invitations.column.created,
+      zhCN.invitations.column.actions,
+    ])
   })
 
   it('issues an invitation through the bundle', async () => {
@@ -2908,201 +2855,12 @@ describe('InvitationsPage', () => {
         .closest('tr') as HTMLElement
       expect(
         cellOf(row, zhCN.invitations.column.expires).textContent?.trim(),
-      ).toBe('')
+      ).toBe(zhCN.common.emptyValue)
     }
   })
 
-  it('removes a membership through the bundle', async () => {
-    const user = userEvent.setup()
-    const removed: string[] = []
-    const operations = withTenant({
-      listMembers: () =>
-        Promise.resolve([member({ display_name: 'Member One' })]),
-      removeMember: (input) => {
-        removed.push(input.account)
-        return Promise.resolve()
-      },
-    })
-    renderWithProviders(<InvitationsPage />, { operations })
-    await pickTenant(user)
-    await screen.findByText('Member One')
-    await user.click(screen.getByRole('button', { name: zhCN.members.remove }))
-    const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: zhCN.common.confirm }))
-    await waitForCondition(() => {
-      expect(removed).toEqual(['acc-1'])
-    })
-  })
-
-  it('names the removed member by the member read and never the recorded id', async () => {
-    const user = userEvent.setup()
-    const resolving = withTenant({
-      listMembers: () =>
-        Promise.resolve([member({ display_name: 'Member One' })]),
-    })
-    const first = renderWithProviders(<InvitationsPage />, {
-      operations: resolving,
-    })
-    await pickTenant(user)
-    await screen.findByText('Member One')
-    await user.click(screen.getByRole('button', { name: zhCN.members.remove }))
-    let dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: zhCN.common.confirm }))
-    expect(
-      await screen.findByText(
-        fill(zhCN.members.removed, {
-          account: byNameAndIdentifier('Member One', 'ada'),
-        }),
-      ),
-    ).toBeInTheDocument()
-    first.unmount()
-
-    const unnamed = withTenant({
-      listMembers: () =>
-        Promise.resolve([member({ display_name: '', username: '' })]),
-    })
-    renderWithProviders(<InvitationsPage />, { operations: unnamed })
-    await pickTenant(user)
-    await screen.findByText(zhCN.common.accountUnavailable)
-    await user.click(screen.getByRole('button', { name: zhCN.members.remove }))
-    dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: zhCN.common.confirm }))
-    const notice = await screen.findByText(zhCN.members.removedUnnamed)
-    expect(notice).not.toHaveTextContent('acc-1')
-  })
-
-  const MEMBER_UUID = '01a170b2-7c4d-7e2f-9a11-6b0c2f9e4d31'
-
-  async function openRemovalConfirmation(
-    user: ReturnType<typeof userEvent.setup>,
-    options: {
-      readonly member?: Partial<AdminMember>
-      readonly hasFeature?: (name: FeatureName) => boolean
-    } = {},
-  ): Promise<HTMLElement> {
-    const operations = withTenant({
-      listMembers: () =>
-        Promise.resolve([
-          member({
-            account: MEMBER_UUID,
-            display_name: 'Ada Lovelace',
-            username: 'ada',
-            ...options.member,
-          }),
-        ]),
-    })
-    renderWithProviders(<InvitationsPage />, {
-      operations,
-      ...(options.hasFeature === undefined
-        ? {}
-        : { hasFeature: options.hasFeature }),
-    })
-    await pickTenant(user)
-    await user.click(
-      await screen.findByRole('button', { name: zhCN.members.remove }),
-    )
-    return screen.findByRole('dialog', { name: zhCN.members.removeTitle })
-  }
-
-  function expectNeutralRemovalConfirmation(dialog: HTMLElement): void {
-    expect(
-      within(dialog).getByText(zhCN.members.removeMessageUnnamed),
-    ).toBeInTheDocument()
-    expect(dialog).not.toHaveTextContent(MEMBER_UUID)
-  }
-
-  it('names the member being removed by its display name and login username', async () => {
-    const user = userEvent.setup()
-    const dialog = await openRemovalConfirmation(user)
-    expect(
-      within(dialog).getByText(
-        fill(zhCN.members.removeMessageWithIdentifier, {
-          name: 'Ada Lovelace',
-          identifier: 'ada',
-        }),
-      ),
-    ).toBeInTheDocument()
-    expect(dialog).not.toHaveTextContent(MEMBER_UUID)
-  })
-
-  it('names the member being removed by its display name when there is no username', async () => {
-    const user = userEvent.setup()
-    const dialog = await openRemovalConfirmation(user, {
-      member: { username: '' },
-    })
-    expect(
-      within(dialog).getByText(
-        fill(zhCN.members.removeMessage, { name: 'Ada Lovelace' }),
-      ),
-    ).toBeInTheDocument()
-  })
-
-  it('names the member being removed by its username when the display name is empty', async () => {
-    const user = userEvent.setup()
-    const dialog = await openRemovalConfirmation(user, {
-      member: { display_name: '' },
-    })
-    expect(
-      within(dialog).getByText(
-        fill(zhCN.members.removeMessageByIdentifier, { identifier: 'ada' }),
-      ),
-    ).toBeInTheDocument()
-    expect(dialog).not.toHaveTextContent(MEMBER_UUID)
-  })
-
-  it('keeps the member UUID out of the removal confirmation', async () => {
-    const user = userEvent.setup()
-    const dialog = await openRemovalConfirmation(user)
-    expect(dialog).not.toHaveTextContent(MEMBER_UUID)
-  })
-
-  it('uses the neutral sentence when the member has neither display name nor username', async () => {
-    const user = userEvent.setup()
-    const dialog = await openRemovalConfirmation(user, {
-      member: { display_name: '', username: '' },
-    })
-    expectNeutralRemovalConfirmation(dialog)
-  })
-
-  it('names the member from the member read without the authn.admin feature', async () => {
-    const user = userEvent.setup()
-    const getAccount = vi.fn(() =>
-      Promise.reject(new Error('the member row must not issue a read')),
-    )
-    const operations = withTenant({
-      listMembers: () =>
-        Promise.resolve([
-          member({
-            account: MEMBER_UUID,
-            display_name: 'Ada Lovelace',
-            username: 'ada',
-          }),
-        ]),
-      getAccount,
-    })
-    renderWithProviders(<InvitationsPage />, {
-      operations,
-      hasFeature: (name) => name !== 'authn.admin',
-    })
-    await pickTenant(user)
-    await user.click(
-      await screen.findByRole('button', { name: zhCN.members.remove }),
-    )
-    const dialog = await screen.findByRole('dialog', {
-      name: zhCN.members.removeTitle,
-    })
-    expect(
-      within(dialog).getByText(
-        fill(zhCN.members.removeMessageWithIdentifier, {
-          name: 'Ada Lovelace',
-          identifier: 'ada',
-        }),
-      ),
-    ).toBeInTheDocument()
-    expect(getAccount).not.toHaveBeenCalled()
-  })
-
-  it('writes the chosen account id, not the typed name', async () => {
+  // Checks that direct-add writes an active membership without a source and names the account in the saved notice.
+  it('adds a member directly without a source and names the account on success', async () => {
     const user = userEvent.setup()
     const written: AdminWriteMemberInput[] = []
     const operations = withTenant({
@@ -3113,153 +2871,179 @@ describe('InvitationsPage', () => {
     })
     renderWithProviders(<InvitationsPage />, { operations })
     await pickTenant(user)
-    expect(
-      screen.getByRole('button', { name: zhCN.members.write.submit }),
-    ).toHaveAttribute('aria-disabled', 'true')
-    await chooseAccount(user, zhCN.members.write.accountLabel, 'Ada', 'Ada (ada)')
-    await user.click(screen.getByRole('button', { name: zhCN.members.write.submit }))
+    const submit = screen.getByRole('button', { name: zhCN.members.add.submit })
+    expect(submit).toHaveAttribute('aria-disabled', 'true')
+    await chooseAccount(user, zhCN.members.add.accountLabel, 'Ada', 'Ada (ada)')
+    await user.click(submit)
     await waitForCondition(() => {
       expect(written).toEqual([
         { tenant: 'acme', account: 'acc-2', active: true, sso_exempt: false },
       ])
     })
-    expect(screen.getByLabelText(zhCN.members.write.accountLabel)).toHaveValue('')
+    expect(written[0]).not.toHaveProperty('source')
+    expect(
+      await screen.findByText('已把「Ada」（ada）添加为成员'),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText(zhCN.members.add.accountLabel)).toHaveValue('')
   })
 
-  const MEMBER_ACTIONS = [
-    {
-      action: 'remove',
-      named: zhCN.members.removed,
-      unnamed: zhCN.members.removedUnnamed,
-    },
-    {
-      action: 'sso-saved',
-      named: zhCN.members.ssoExemptSaved,
-      unnamed: zhCN.members.ssoExemptSavedUnnamed,
-    },
-    {
-      action: 'sso-cleared',
-      named: zhCN.members.ssoExemptCleared,
-      unnamed: zhCN.members.ssoExemptClearedUnnamed,
-    },
-    {
-      action: 'write',
-      named: zhCN.members.write.saved,
-      unnamed: zhCN.members.write.savedUnnamed,
-    },
-  ] as const
+  // Checks that the English saved notice places quotes on the account reference only, with no outer pair.
+  it('writes the English saved notice without outer quotes around the account', async () => {
+    const user = userEvent.setup()
+    const operations = withTenant()
+    renderWithProviders(<InvitationsPage tenant="acme" />, {
+      operations,
+      language: 'en-US',
+    })
+    await chooseAccount(
+      user,
+      enUS.members.add.accountLabel,
+      'Ada',
+      'Ada (ada)',
+    )
+    await user.click(
+      screen.getByRole('button', { name: enUS.members.add.submit }),
+    )
+    expect(
+      await screen.findByText('"Ada" (ada) added as a member'),
+    ).toBeInTheDocument()
+  })
 
-  const NOTICE_IDENTIFIERS: AdminAccount['identifiers'] = [
-    { kind: 'username', value: 'ada', proven: false, sign_in: true, contact: false, default_contact: false },
-  ]
-
-  async function driveMemberNotice(
-    user: ReturnType<typeof userEvent.setup>,
-    action: (typeof MEMBER_ACTIONS)[number]['action'],
-    displayName: string,
-    identifiers: AdminAccount['identifiers'],
-    expected: string,
-  ): Promise<HTMLElement> {
-    const username =
-      identifiers.find((identifier) => identifier.kind === 'username')?.value ??
-      ''
+  // Checks that a directly added account with no display name is named by its login identifier in the saved notice.
+  it('names the directly added member by its login identifier when the display name is empty', async () => {
+    const user = userEvent.setup()
     const operations = withTenant({
-      listMembers: () =>
-        Promise.resolve([
-          member({
-            sso_exempt: action === 'sso-cleared',
-            display_name: displayName,
-            username,
-          }),
-        ]),
       listAccounts: () =>
         Promise.resolve({
-          accounts: [account({ display_name: displayName, identifiers })],
+          accounts: [
+            account({
+              display_name: '',
+              identifiers: [
+                {
+                  kind: 'username',
+                  value: 'ada',
+                  proven: false,
+                  sign_in: true,
+                  contact: false,
+                  default_contact: false,
+                },
+              ],
+            }),
+          ],
           next_cursor: '',
         }),
-      removeMember: () => Promise.resolve(),
-      setMemberSsoExempt: () => Promise.resolve(),
       writeMember: () => Promise.resolve(),
     })
     renderWithProviders(<InvitationsPage />, { operations })
     await pickTenant(user)
+    await chooseAccount(
+      user,
+      zhCN.members.add.accountLabel,
+      'Ada',
+      'ada',
+    )
+    await user.click(
+      screen.getByRole('button', { name: zhCN.members.add.submit }),
+    )
+    expect(
+      await screen.findByText(
+        fill(zhCN.members.add.saved, { account: byIdentifier('ada') }),
+      ),
+    ).toBeInTheDocument()
+  })
 
-    if (action === 'write') {
-      const optionName =
-        displayName === '' && identifiers.length === 0
-          ? zhCN.common.accountUnavailable
-          : displayName === ''
-            ? 'ada'
-            : `${displayName} (ada)`
-      await chooseAccount(
-        user,
-        zhCN.members.write.accountLabel,
-        'Ada',
-        optionName,
-      )
-      await user.click(
-        screen.getByRole('button', { name: zhCN.members.write.submit }),
-      )
-    } else {
-      await screen.findByRole('button', { name: zhCN.members.remove })
-      if (action === 'remove') {
-        await user.click(
-          screen.getByRole('button', { name: zhCN.members.remove }),
-        )
-        const dialog = await screen.findByRole('dialog')
-        await user.click(
-          within(dialog).getByRole('button', { name: zhCN.common.confirm }),
-        )
-      } else {
-        await user.click(
-          screen.getByRole('button', {
-            name:
-              action === 'sso-saved'
-                ? zhCN.members.ssoExemptSet
-                : zhCN.members.ssoExemptClear,
-          }),
-        )
-      }
-    }
-
-    return screen.findByText(expected)
-  }
-
-  describe.each(MEMBER_ACTIONS)('members notice: $action', ({ action, named, unnamed }) => {
-    it('names the account by display name and first identifier, never the id', async () => {
-      const user = userEvent.setup()
-      const notice = await driveMemberNotice(
-        user,
-        action,
-        'Ada',
-        NOTICE_IDENTIFIERS,
-        fill(named, { account: byNameAndIdentifier('Ada', 'ada') }),
-      )
-      expect(notice).toBeInTheDocument()
-      expect(notice).not.toHaveTextContent('acc-1')
-      expect(notice).not.toHaveTextContent('acc-2')
+  // Checks that a directly added account resolving no identity uses the unnamed saved sentence.
+  it('uses the unnamed sentence when the directly added account resolves no identity', async () => {
+    const user = userEvent.setup()
+    const operations = withTenant({
+      listAccounts: () =>
+        Promise.resolve({
+          accounts: [account({ display_name: '', identifiers: [] })],
+          next_cursor: '',
+        }),
+      writeMember: () => Promise.resolve(),
     })
+    renderWithProviders(<InvitationsPage />, { operations })
+    await pickTenant(user)
+    await chooseAccount(
+      user,
+      zhCN.members.add.accountLabel,
+      'Ada',
+      zhCN.common.accountUnavailable,
+    )
+    await user.click(
+      screen.getByRole('button', { name: zhCN.members.add.submit }),
+    )
+    expect(
+      await screen.findByText(zhCN.members.add.savedUnnamed),
+    ).toBeInTheDocument()
+  })
 
-    it('names the account by its first identifier when the display name is empty, never the id', async () => {
-      const user = userEvent.setup()
-      const notice = await driveMemberNotice(
-        user,
-        action,
-        '',
-        NOTICE_IDENTIFIERS,
-        fill(named, { account: byIdentifier('ada') }),
-      )
-      expect(notice).toBeInTheDocument()
-      expect(notice).not.toHaveTextContent('acc-1')
-      expect(notice).not.toHaveTextContent('acc-2')
+  // Checks that the platform member panel drives remove, suspend and SSO exemption writes through the platform operations.
+  it('removes, suspends and toggles the SSO exemption through the member panel platform bundle', async () => {
+    const user = userEvent.setup()
+    const removed: string[] = []
+    const written: AdminWriteMemberInput[] = []
+    const toggled: AdminSetMemberSSOExemptInput[] = []
+    let rows = [
+      member({ account: 'acc-remove', display_name: 'Member One', username: 'ada' }),
+      member({ account: 'acc-act', display_name: 'Member Two', username: 'bob' }),
+    ]
+    const operations = withTenant({
+      listMembers: () => Promise.resolve([...rows]),
+      removeMember: (input) => {
+        removed.push(input.account)
+        rows = rows.filter((row) => row.account !== input.account)
+        return Promise.resolve()
+      },
+      writeMember: (input) => {
+        written.push(input)
+        return Promise.resolve()
+      },
+      setMemberSsoExempt: (input) => {
+        toggled.push(input)
+        return Promise.resolve()
+      },
     })
+    renderWithProviders(<InvitationsPage />, { operations })
+    await pickTenant(user)
+    await screen.findByText('Member One')
 
-    it('uses the neutral sentence when neither resolves, never the id', async () => {
-      const user = userEvent.setup()
-      const notice = await driveMemberNotice(user, action, '', [], unnamed)
-      expect(notice).toBeInTheDocument()
-      expect(notice).not.toHaveTextContent('acc-1')
-      expect(notice).not.toHaveTextContent('acc-2')
+    await removeMemberThroughPanel(user, {
+      display_name: 'Member One',
+      username: 'ada',
+    })
+    await waitForCondition(() => {
+      expect(removed).toEqual(['acc-remove'])
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    const activePanel = await openMemberPanel(user, {
+      display_name: 'Member Two',
+      username: 'bob',
+    })
+    await user.click(
+      within(activePanel).getByRole('button', {
+        name: zhCN.members.panel.suspend,
+      }),
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.common.confirm }),
+    )
+    await waitForCondition(() => {
+      expect(written).toEqual([
+        { tenant: 'acme', account: 'acc-act', active: false },
+      ])
+    })
+    await user.click(
+      within(activePanel).getByRole('button', {
+        name: zhCN.members.ssoExemptSet,
+      }),
+    )
+    await waitForCondition(() => {
+      expect(toggled).toEqual([
+        { tenant: 'acme', account: 'acc-act', sso_exempt: true },
+      ])
     })
   })
 
@@ -3320,11 +3104,11 @@ describe('InvitationsPage', () => {
           entry.path === '/api/v1/tenants/acme/members',
       ).length
 
-    await chooseAccount(user, zhCN.members.write.accountLabel, 'Ada', 'Ada (ada)')
-    await user.click(screen.getByRole('button', { name: zhCN.members.write.submit }))
+    await chooseAccount(user, zhCN.members.add.accountLabel, 'Ada', 'Ada (ada)')
+    await user.click(screen.getByRole('button', { name: zhCN.members.add.submit }))
     expect(
       await screen.findByText(
-        fill(zhCN.members.write.saved, {
+        fill(zhCN.members.add.saved, {
           account: byNameAndIdentifier('Ada', 'ada'),
         }),
       ),
@@ -3335,32 +3119,10 @@ describe('InvitationsPage', () => {
     expect(listReads()).toBe(2)
 
     writeFails = true
-    await chooseAccount(user, zhCN.members.write.accountLabel, 'Ada', 'Ada (ada)')
-    await user.click(screen.getByRole('button', { name: zhCN.members.write.submit }))
+    await chooseAccount(user, zhCN.members.add.accountLabel, 'Ada', 'Ada (ada)')
+    await user.click(screen.getByRole('button', { name: zhCN.members.add.submit }))
     expect(await within(section(zhCN.members.title)).findByRole('alert')).toBeInTheDocument()
     expect(listReads()).toBe(2)
-  })
-
-  it('toggles a member SSO exemption through the bundle', async () => {
-    const user = userEvent.setup()
-    const toggled: AdminSetMemberSSOExemptInput[] = []
-    const operations = withTenant({
-      listMembers: () =>
-        Promise.resolve([member({ sso_exempt: false, display_name: 'Member One' })]),
-      setMemberSsoExempt: (input) => {
-        toggled.push(input)
-        return Promise.resolve()
-      },
-    })
-    renderWithProviders(<InvitationsPage />, { operations })
-    await pickTenant(user)
-    await screen.findByText('Member One')
-    await user.click(screen.getByRole('button', { name: zhCN.members.ssoExemptSet }))
-    await waitForCondition(() => {
-      expect(toggled).toEqual([
-        { tenant: 'acme', account: 'acc-1', sso_exempt: true },
-      ])
-    })
   })
 
   it('renders the retryable error placeholder when a read fails', async () => {
@@ -3395,7 +3157,7 @@ describe('InvitationsPage', () => {
       listMembers: () =>
         Promise.resolve([member({ display_name: 'Operator' })]),
       issueInvitation: () => Promise.reject({ code: 'authn.conflict' }),
-      removeMember: () => Promise.reject({ code: 'authn.forbidden' }),
+      writeMember: () => Promise.reject({ code: 'authn.forbidden' }),
     })
     renderWithProviders(<InvitationsPage />, { operations })
     await pickTenant(user)
@@ -3406,11 +3168,8 @@ describe('InvitationsPage', () => {
       zhCN.errors.authn.conflict,
     )
 
-    await screen.findAllByText('Operator')
-    await user.click(screen.getByRole('button', { name: zhCN.members.remove }))
-    const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: zhCN.common.confirm }))
-    await waitForCondition(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await chooseAccount(user, zhCN.members.add.accountLabel, 'Ada', 'Ada (ada)')
+    await user.click(screen.getByRole('button', { name: zhCN.members.add.submit }))
     expect(await within(section(zhCN.members.title)).findByRole('alert')).toHaveTextContent(
       zhCN.errors.authn.forbidden,
     )
@@ -3519,16 +3278,14 @@ describe('InvitationsPage', () => {
     const operations = withTenant({
       listMembers: () =>
         Promise.resolve([member({ display_name: 'Operator' })]),
-      setMemberSsoExempt: () =>
+      writeMember: () =>
         Promise.reject({ status: 401, code: 'authn.sso_required' }),
     })
     renderWithProviders(<InvitationsPage />, { operations, session })
     await pickTenant(user)
     await screen.findAllByText('Operator')
-
-    await user.click(
-      screen.getByRole('button', { name: zhCN.members.ssoExemptSet }),
-    )
+    await chooseAccount(user, zhCN.members.add.accountLabel, 'Ada', 'Ada (ada)')
+    await user.click(screen.getByRole('button', { name: zhCN.members.add.submit }))
 
     const memberSection = section(zhCN.members.title)
     const alert = await within(memberSection).findByRole('alert')
@@ -3631,27 +3388,35 @@ describe('InvitationsPage', () => {
       await screen.findByText(fill(zhCN.invitations.issued.confirm, { email: 'ada@example.com' })),
     ).toBeInTheDocument()
 
-    await chooseAccount(user, zhCN.members.write.accountLabel, 'Ada', 'Ada (ada)')
-    await user.click(screen.getByRole('button', { name: zhCN.members.write.submit }))
+    await chooseAccount(user, zhCN.members.add.accountLabel, 'Ada', 'Ada (ada)')
+    await user.click(screen.getByRole('button', { name: zhCN.members.add.submit }))
     expect(
       await screen.findByText(
-        fill(zhCN.members.write.saved, {
+        fill(zhCN.members.add.saved, {
           account: byNameAndIdentifier('Ada', 'ada'),
         }),
       ),
     ).toBeInTheDocument()
 
     await screen.findAllByText('Operator')
-    await user.click(screen.getByRole('button', { name: zhCN.members.ssoExemptSet }))
+    const panel = await openMemberPanel(user, {
+      display_name: 'Operator',
+      username: '',
+    })
+    await user.click(
+      within(panel).getByRole('button', { name: zhCN.members.ssoExemptSet }),
+    )
     expect(
-      await screen.findByText(fill(zhCN.members.ssoExemptSaved, { account: byName('Operator') })),
+      await within(panel).findByText(
+        fill(zhCN.members.ssoExemptSaved, { account: byName('Operator') }),
+      ),
     ).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: zhCN.members.remove }))
-    const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: zhCN.common.confirm }))
+    await confirmMemberRemoval(user, panel)
     expect(
-      await screen.findByText(fill(zhCN.members.removed, { account: byName('Operator') })),
+      await screen.findByText(
+        fill(zhCN.members.removed, { account: 'Operator' }),
+      ),
     ).toBeInTheDocument()
   })
 
@@ -3690,15 +3455,166 @@ describe('InvitationsPage', () => {
     ).toBeInTheDocument()
 
     await screen.findAllByText('Operator')
-    await user.click(screen.getByRole('button', { name: zhCN.members.ssoExemptSet }))
+    await chooseAccount(user, zhCN.members.add.accountLabel, 'Ada', 'Ada (ada)')
+    await user.click(screen.getByRole('button', { name: zhCN.members.add.submit }))
     expect(
-      await screen.findByText(fill(zhCN.members.ssoExemptSaved, { account: byName('Operator') })),
+      await screen.findByText(
+        fill(zhCN.members.add.saved, {
+          account: byNameAndIdentifier('Ada', 'ada'),
+        }),
+      ),
     ).toBeInTheDocument()
 
     await user.click(screen.getByLabelText(zhCN.common.tenant))
     await user.click(await screen.findByRole('option', { name: 'Globex' }))
     expect(screen.queryByText(fill(zhCN.invitations.issued.confirm, { email: 'ada@example.com' }))).toBeNull()
-    expect(screen.queryByText(fill(zhCN.members.ssoExemptSaved, { account: byName('Operator') }))).toBeNull()
+    expect(
+      screen.queryByText(
+        fill(zhCN.members.add.saved, {
+          account: byNameAndIdentifier('Ada', 'ada'),
+        }),
+      ),
+    ).toBeNull()
+  })
+
+  // Checks that a resend in flight disables the tenant selector and the refresh action.
+  it('disables the tenant selector and refresh while a resend is in flight', async () => {
+    const user = userEvent.setup()
+    const pending = deferred<void>()
+    const listInvitations = vi.fn(() =>
+      Promise.resolve({ invitations: [invitation()], next_cursor: '' }),
+    )
+    const listMembers = vi.fn(() => Promise.resolve([member()]))
+    const operations = withTenant({
+      listInvitations,
+      listMembers,
+      resendInvitation: () =>
+        pending.promise.then(() => issuedInvitationFixture()),
+    })
+    enableThemeExitDuration()
+    renderWithProviders(<InvitationsPage />, { operations })
+    await pickTenant(user)
+    await screen.findByText('ada@example.com')
+    const invitationReads = listInvitations.mock.calls.length
+    const memberReads = listMembers.mock.calls.length
+
+    await chooseInvitationAction(
+      user,
+      'ada@example.com',
+      zhCN.invitations.resend,
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.common.confirm }),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByLabelText(zhCN.common.tenant)).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    await expectRefreshInert(
+      listInvitations,
+      listMembers,
+      invitationReads,
+      memberReads,
+    )
+
+    await act(async () => {
+      pending.resolve()
+      await pending.promise
+    })
+  })
+
+  // Checks that a revoke in flight disables the tenant selector and the refresh action.
+  it('disables the tenant selector and refresh while a revoke is in flight', async () => {
+    const user = userEvent.setup()
+    const pending = deferred<void>()
+    const listInvitations = vi.fn(() =>
+      Promise.resolve({ invitations: [invitation()], next_cursor: '' }),
+    )
+    const listMembers = vi.fn(() => Promise.resolve([member()]))
+    const operations = withTenant({
+      listInvitations,
+      listMembers,
+      revokeInvitation: () => pending.promise,
+    })
+    enableThemeExitDuration()
+    renderWithProviders(<InvitationsPage />, { operations })
+    await pickTenant(user)
+    await screen.findByText('ada@example.com')
+    const invitationReads = listInvitations.mock.calls.length
+    const memberReads = listMembers.mock.calls.length
+
+    await chooseInvitationAction(
+      user,
+      'ada@example.com',
+      zhCN.invitations.revoke,
+    )
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.common.confirm }),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByLabelText(zhCN.common.tenant)).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    await expectRefreshInert(
+      listInvitations,
+      listMembers,
+      invitationReads,
+      memberReads,
+    )
+
+    await act(async () => {
+      pending.resolve()
+      await pending.promise
+    })
+  })
+
+  // Checks that a direct-add member write in flight disables the tenant selector and the refresh action.
+  it('disables the tenant selector and refresh while the direct-add member write is in flight', async () => {
+    const user = userEvent.setup()
+    const pending = deferred<void>()
+    const listInvitations = vi.fn(() =>
+      Promise.resolve({ invitations: [invitation()], next_cursor: '' }),
+    )
+    const listMembers = vi.fn(() => Promise.resolve([member()]))
+    const operations = withTenant({
+      listInvitations,
+      listMembers,
+      writeMember: () => pending.promise,
+    })
+    renderWithProviders(<InvitationsPage />, { operations })
+    await pickTenant(user)
+    await screen.findByText('ada@example.com')
+    const invitationReads = listInvitations.mock.calls.length
+    const memberReads = listMembers.mock.calls.length
+
+    await chooseAccount(
+      user,
+      zhCN.members.add.accountLabel,
+      'Ada',
+      'Ada (ada)',
+    )
+    await user.click(
+      screen.getByRole('button', { name: zhCN.members.add.submit }),
+    )
+    await waitForCondition(() =>
+      expect(screen.getByLabelText(zhCN.common.tenant)).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
+    )
+    await expectRefreshInert(
+      listInvitations,
+      listMembers,
+      invitationReads,
+      memberReads,
+    )
+
+    await act(async () => {
+      pending.resolve()
+      await pending.promise
+    })
   })
 
   it('re-reads the invitation and member lists on refresh', async () => {
@@ -3818,24 +3734,29 @@ describe('InvitationsPage', () => {
     await screen.findByText('Member One')
 
     expect(
-      screen.queryByRole('columnheader', {
-        name: zhCN.members.column.ssoExempt,
-      }),
-    ).toBeNull()
-    expect(
-      screen.queryByRole('button', { name: zhCN.members.ssoExemptSet }),
-    ).toBeNull()
-    expect(
-      screen.queryByLabelText(zhCN.members.write.ssoExemptLabel),
+      screen.queryByLabelText(zhCN.members.add.ssoExemptLabel),
     ).toBeNull()
 
-    await chooseAccount(user, zhCN.members.write.accountLabel, 'Ada', 'Ada (ada)')
-    await user.click(screen.getByRole('button', { name: zhCN.members.write.submit }))
+    await chooseAccount(user, zhCN.members.add.accountLabel, 'Ada', 'Ada (ada)')
+    await user.click(screen.getByRole('button', { name: zhCN.members.add.submit }))
     await waitForCondition(() => {
       expect(written).toEqual([
         { tenant: 'acme', account: 'acc-2', active: true },
       ])
     })
+
+    const panel = await openMemberPanel(user, {
+      display_name: 'Member One',
+      username: 'ada',
+    })
+    expect(
+      within(panel).queryByRole('heading', {
+        name: zhCN.members.panel.ssoExempt,
+      }),
+    ).toBeNull()
+    expect(
+      within(panel).queryByRole('button', { name: zhCN.members.ssoExemptSet }),
+    ).toBeNull()
   })
 
   it('translates the member sources it knows and leaves an unknown one as recorded', async () => {
@@ -3874,6 +3795,401 @@ describe('InvitationsPage', () => {
     expect(screen.getByText('import')).toBeInTheDocument()
   })
 
+  // Checks that the issued invitation panel renders its shown-once heading, hand-off line, expiry, separate risk line and delivery.
+  it('shows the five-line one-time panel with the risk on its own line', async () => {
+    const user = userEvent.setup()
+    const operations = withTenant({
+      listInvitations: () =>
+        Promise.resolve({ invitations: [invitation()], next_cursor: '' }),
+      listMembers: () => Promise.resolve([]),
+    })
+    renderWithProviders(
+      <AdminInvitationLinkProvider
+        invitationLink={(token) => `/invitations/${token}`}
+      >
+        <InvitationsPage />
+      </AdminInvitationLinkProvider>,
+      { operations },
+    )
+    await pickTenant(user)
+    await user.type(
+      screen.getByLabelText(zhCN.invitations.issue.emailLabel),
+      'ada@example.com',
+    )
+    await user.click(
+      screen.getByRole('button', { name: zhCN.invitations.issue.submit }),
+    )
+    const title = await screen.findByText(zhCN.invitations.issued.title)
+    const panel = title.closest('[role="status"]') as HTMLElement
+    expect(panel).not.toBeNull()
+    expect(
+      within(panel).getByText(
+        fill(zhCN.invitations.issued.link, { email: 'ada@example.com' }),
+      ),
+    ).toBeInTheDocument()
+    const expiresAtPrefix = zhCN.invitations.issued.expiresAt.slice(
+      0,
+      zhCN.invitations.issued.expiresAt.indexOf('{{time}}'),
+    )
+    expect(
+      within(panel).getByText((content) =>
+        content.startsWith(expiresAtPrefix),
+      ),
+    ).toBeInTheDocument()
+    const risk = within(panel).getByText(zhCN.invitations.issued.risk)
+    expect(risk.parentElement?.querySelector('svg')).not.toBeNull()
+    expect(risk.parentElement).toHaveStyle({ display: 'flex' })
+    expect(
+      within(panel).getByText(zhCN.invitations.issued.delivery.not_configured),
+    ).toBeInTheDocument()
+  })
+
+  // Checks that an address conflict marks the email field and returns focus to it instead of raising a banner.
+  it('marks the email field and returns focus when an address conflict refuses the issue', async () => {
+    const user = userEvent.setup()
+    const operations = withTenant({
+      listInvitations: () =>
+        Promise.resolve({ invitations: [invitation()], next_cursor: '' }),
+      issueInvitation: () =>
+        Promise.reject({ status: 409, code: 'authn.invitation_pending' }),
+    })
+    renderWithProviders(<InvitationsPage />, { operations })
+    await pickTenant(user)
+    const emailInput = screen.getByLabelText(
+      zhCN.invitations.issue.emailLabel,
+    )
+    await user.type(emailInput, 'ada@example.com')
+    await user.click(
+      screen.getByRole('button', { name: zhCN.invitations.issue.submit }),
+    )
+    expect(
+      await screen.findByText(zhCN.errors.authn.invitation_pending),
+    ).toBeInTheDocument()
+    expect(emailInput).toHaveAttribute('aria-invalid', 'true')
+    expect(emailInput).toHaveFocus()
+  })
+
+  // Checks that the platform member panel selects the manage, read or no-read role tier from can_manage and a 403 role read.
+  it('derives the member panel role tier from the selected tenant role read', async () => {
+    const user = userEvent.setup()
+    const listMembers = () =>
+      Promise.resolve([member({ display_name: 'Member One' })])
+
+    const manageOperations = withTenant({
+      listMembers,
+      listTenantRoles: (tenant) =>
+        Promise.resolve([{ ...tenantRole(tenant, 'admin'), can_manage: true }]),
+    })
+    const manageView = renderWithProviders(<InvitationsPage />, {
+      operations: manageOperations,
+    })
+    await pickTenant(user)
+    await screen.findByText('Member One')
+    const managePanel = await openMemberPanel(user, {
+      display_name: 'Member One',
+      username: 'ada',
+    })
+    await waitFor(() =>
+      expect(
+        within(managePanel).getByRole('combobox', {
+          name: zhCN.members.panel.roleLabel,
+        }),
+      ).toBeEnabled(),
+    )
+    expect(
+      within(managePanel).getByRole('button', {
+        name: zhCN.members.panel.bind,
+      }),
+    ).toBeInTheDocument()
+    manageView.unmount()
+
+    const readOperations = withTenant({
+      listMembers,
+      listTenantRoles: (tenant) =>
+        Promise.resolve([
+          { ...tenantRole(tenant, 'admin'), can_manage: false },
+        ]),
+    })
+    const readView = renderWithProviders(<InvitationsPage />, {
+      operations: readOperations,
+    })
+    await pickTenant(user)
+    await screen.findByText('Member One')
+    const readPanel = await openMemberPanel(user, {
+      display_name: 'Member One',
+      username: 'ada',
+    })
+    expect(
+      await within(readPanel).findByText(zhCN.members.panel.rolesReadOnly),
+    ).toBeInTheDocument()
+    expect(
+      within(readPanel).queryByRole('combobox', {
+        name: zhCN.members.panel.roleLabel,
+      }),
+    ).toBeNull()
+    readView.unmount()
+
+    const rejectedOperations = withTenant({
+      listMembers,
+      listTenantRoles: () =>
+        Promise.reject({ status: 403, code: 'authz.forbidden' }),
+    })
+    const rejectedView = renderWithProviders(<InvitationsPage />, {
+      operations: rejectedOperations,
+    })
+    await pickTenant(user)
+    await screen.findByText('Member One')
+    const rejectedPanel = await openMemberPanel(user, {
+      display_name: 'Member One',
+      username: 'ada',
+    })
+    expect(
+      await within(rejectedPanel).findByText(zhCN.members.panel.rolesNoRead),
+    ).toBeInTheDocument()
+    expect(
+      within(rejectedPanel).getByRole('heading', {
+        name: zhCN.members.panel.rolesLabel,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(rejectedPanel).queryByRole('button', {
+        name: zhCN.members.panel.bind,
+      }),
+    ).toBeNull()
+    rejectedView.unmount()
+  })
+
+  // Checks that a 403 role read keeps the platform member panel from reading account bindings.
+  it('does not read account bindings when the role read is rejected', async () => {
+    const user = userEvent.setup()
+    const listAccountBindings = vi.fn(() => Promise.resolve([]))
+    const operations = withTenant({
+      listTenantRoles: () =>
+        Promise.reject({ status: 403, code: 'authz.forbidden' }),
+      listMembers: () =>
+        Promise.resolve([member({ display_name: 'Member One' })]),
+      listAccountBindings,
+    })
+    renderWithProviders(<InvitationsPage />, { operations })
+    await pickTenant(user)
+    await screen.findByText('Member One')
+    const panel = await openMemberPanel(user, {
+      display_name: 'Member One',
+      username: 'ada',
+    })
+    expect(
+      await within(panel).findByText(zhCN.members.panel.rolesNoRead),
+    ).toBeInTheDocument()
+    expect(listAccountBindings).not.toHaveBeenCalled()
+  })
+
+  // Checks that tenant mode fixes the member panel at the no-read role tier without reading or writing platform bindings.
+  it('keeps the tenant mode member panel out of the platform bindings and roles', async () => {
+    const user = userEvent.setup()
+    const listAccountBindings = vi.fn(() => Promise.resolve([]))
+    const bindRole = vi.fn(() => Promise.resolve())
+    const unbindRole = vi.fn(() => Promise.resolve())
+    const operations = withTenant({
+      listTenantRoles: (tenant) =>
+        Promise.resolve([{ ...tenantRole(tenant, 'admin'), can_manage: true }]),
+      listMembers: () =>
+        Promise.resolve([member({ display_name: 'Member One' })]),
+      listAccountBindings,
+      bindRole,
+      unbindRole,
+    })
+    renderWithProviders(<InvitationsPage tenant="acme" tenantMode />, {
+      operations,
+    })
+    await screen.findByText('Member One')
+    const panel = await openMemberPanel(user, {
+      display_name: 'Member One',
+      username: 'ada',
+    })
+    expect(
+      await within(panel).findByText(zhCN.members.panel.rolesNoRead),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).queryByRole('button', {
+        name: zhCN.members.panel.bind,
+      }),
+    ).toBeNull()
+    expect(listAccountBindings).not.toHaveBeenCalled()
+    expect(bindRole).not.toHaveBeenCalled()
+    expect(unbindRole).not.toHaveBeenCalled()
+  })
+
+  // Checks that the member panel shows the role loading placeholder while the tenant role read is pending.
+  it('shows the member panel role loading while the tenant roles read is pending', async () => {
+    const user = userEvent.setup()
+    const roles = deferred<AdminTenantRole[]>()
+    const listTenantRoles = vi.fn(() => roles.promise)
+    const operations = withTenant({
+      listMembers: () =>
+        Promise.resolve([member({ display_name: 'Member One' })]),
+      listTenantRoles,
+    })
+    renderWithProviders(<InvitationsPage />, { operations })
+    await pickTenant(user)
+    await screen.findByText('Member One')
+    const panel = await openMemberPanel(user, {
+      display_name: 'Member One',
+      username: 'ada',
+    })
+    expect(
+      within(panel).getByRole('status', {
+        name: zhCN.members.panel.rolesLoading,
+      }),
+    ).toBeInTheDocument()
+    expect(listTenantRoles).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      roles.resolve([
+        { ...tenantRole('acme', 'admin'), can_manage: true },
+      ])
+      await roles.promise
+    })
+    expect(
+      await within(panel).findByText(zhCN.members.panel.rolesEmpty),
+    ).toBeInTheDocument()
+  })
+
+  // Checks that a non-403 role read failure shows the error and retry in the member panel and re-reads the tenant roles on retry.
+  it('shows the member panel role read failure and re-reads the tenant roles on retry', async () => {
+    const user = userEvent.setup()
+    let attempts = 0
+    const listTenantRoles = vi.fn(() => {
+      attempts += 1
+      return attempts === 1
+        ? Promise.reject({ status: 500, code: 'client.http.500' })
+        : Promise.resolve([
+            { ...tenantRole('acme', 'admin'), can_manage: true },
+          ])
+    })
+    const operations = withTenant({
+      listMembers: () =>
+        Promise.resolve([member({ display_name: 'Member One' })]),
+      listTenantRoles,
+    })
+    renderWithProviders(<InvitationsPage />, { operations })
+    await pickTenant(user)
+    await screen.findByText('Member One')
+    const panel = await openMemberPanel(user, {
+      display_name: 'Member One',
+      username: 'ada',
+    })
+    expect(
+      await within(panel).findByText(zhCN.members.panel.rolesErrorTitle),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByText(zhCN.members.panel.rolesErrorDescription),
+    ).toBeInTheDocument()
+    expect(listTenantRoles).toHaveBeenCalledTimes(1)
+
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.members.panel.rolesRetry,
+      }),
+    )
+    await waitForCondition(() =>
+      expect(listTenantRoles.mock.calls.length).toBeGreaterThanOrEqual(2),
+    )
+    await waitFor(() =>
+      expect(
+        within(panel).getByRole('combobox', {
+          name: zhCN.members.panel.roleLabel,
+        }),
+      ).toBeEnabled(),
+    )
+  })
+
+  // Checks that the caller's own tenant-admin binding is pre-disabled with its reason in the platform member panel.
+  it("disables unbinding the caller's own tenant-admin binding in the member panel", async () => {
+    const user = userEvent.setup()
+    const session = createStepUpSession({
+      ...AUTHENTICATED_SNAPSHOT,
+      principal:
+        AUTHENTICATED_SNAPSHOT.principal === null
+          ? null
+          : { ...AUTHENTICATED_SNAPSHOT.principal, account_id: 'acc-1' },
+    })
+    attachSession(session)
+    const operations = withTenant({
+      listTenantRoles: (tenant) =>
+        Promise.resolve([
+          { ...tenantRole(tenant, 'tenant-admin'), can_manage: true },
+        ]),
+      listMembers: () =>
+        Promise.resolve([member({ display_name: 'Operator' })]),
+      listAccountBindings: () =>
+        Promise.resolve([
+          {
+            tenant: 'acme',
+            account: 'acc-1',
+            role: 'tenant-admin',
+            granted_at: '2026-10-15T12:00:00Z',
+          },
+        ]),
+    })
+    renderWithProviders(<InvitationsPage />, { operations, session })
+    await pickTenant(user)
+    await screen.findByText('Operator')
+    const panel = await openMemberPanel(user, {
+      display_name: 'Operator',
+      username: 'ada',
+    })
+    const unbind = await within(panel).findByRole('button', {
+      name: zhCN.members.panel.unbind,
+    })
+    expect(unbind).toHaveAttribute('aria-disabled', 'true')
+    expect(unbind).toHaveAccessibleDescription(
+      zhCN.members.panel.cannotUnbindOwnAdmin,
+    )
+  })
+
+  // Checks that tenant mode with the member panel open issues no /api/v1/system request.
+  it('issues no platform system request in tenant mode with the member panel open', async () => {
+    const user = userEvent.setup()
+    const calls = bindAdminRequest((call) => {
+      if (
+        call.method === 'GET' &&
+        call.path === '/api/v1/tenants/acme/invitations'
+      ) {
+        return { invitations: [], next_cursor: '' }
+      }
+      if (
+        call.method === 'GET' &&
+        call.path === '/api/v1/tenants/acme/members'
+      ) {
+        return {
+          members: [member({ display_name: 'Member One' })],
+          next_cursor: '',
+        }
+      }
+      if (call.method === 'GET' && call.path === '/api/v1/tenants/acme/roles') {
+        return { roles: [] }
+      }
+      throw new Error(`unexpected request: ${call.method} ${call.path}`)
+    })
+    renderWithProviders(<InvitationsPage tenant="acme" tenantMode />, {
+      operations: adminOperations,
+    })
+    await screen.findByText('Member One')
+    const panel = await openMemberPanel(user, {
+      display_name: 'Member One',
+      username: 'ada',
+    })
+    expect(
+      await within(panel).findByText(zhCN.members.panel.rolesNoRead),
+    ).toBeInTheDocument()
+    expect(
+      calls
+        .filter((call) => call.path.startsWith('/api/v1/system'))
+        .map((call) => call.path),
+    ).toEqual([])
+  })
+
+  // Checks that the platform members and invitations page has no axe violations.
   it('has no axe violations', async () => {
     const user = userEvent.setup()
     const operations = withTenant({
@@ -3889,6 +4205,7 @@ describe('InvitationsPage', () => {
 })
 
 describe('InvitationsPage write controls stay focusable', () => {
+  // Checks that the issue control stays focused and busy while the invitation is sent.
   it('keeps the issue control focused and busy while the invitation is sent', async () => {
     const user = userEvent.setup()
     const pending = deferred<void>()
@@ -3921,6 +4238,7 @@ describe('InvitationsPage write controls stay focusable', () => {
     expect(submit).toHaveFocus()
   })
 
+  // Checks that an issue control without an address stays focusable and describes the missing address.
   it('keeps the issue control focusable and names the missing address', async () => {
     const user = userEvent.setup()
     const issueInvitation = vi.fn(() =>
@@ -3947,6 +4265,7 @@ describe('InvitationsPage write controls stay focusable', () => {
     expect(issueInvitation).not.toHaveBeenCalled()
   })
 
+  // Checks that the direct-add control stays focused and busy while the membership is saved.
   it('keeps the member write control focused and busy while the membership is saved', async () => {
     const user = userEvent.setup()
     const pending = deferred<void>()
@@ -3955,12 +4274,12 @@ describe('InvitationsPage write controls stay focusable', () => {
     await pickTenant(user)
     await chooseAccount(
       user,
-      zhCN.members.write.accountLabel,
+      zhCN.members.add.accountLabel,
       'Ada',
       'Ada (ada)',
     )
     const submit = screen.getByRole('button', {
-      name: zhCN.members.write.submit,
+      name: zhCN.members.add.submit,
     })
     await user.click(submit)
 
@@ -3977,7 +4296,8 @@ describe('InvitationsPage write controls stay focusable', () => {
     expect(submit).toHaveFocus()
   })
 
-  it('keeps the member write control focusable and names the missing account', async () => {
+  // Checks that the direct-add control without an account stays focusable and describes choosing an account.
+  it('keeps the member write control focusable while no account is chosen', async () => {
     const user = userEvent.setup()
     const writeMember = vi.fn(() => Promise.resolve())
     renderWithProviders(<InvitationsPage />, {
@@ -3985,12 +4305,12 @@ describe('InvitationsPage write controls stay focusable', () => {
     })
     await pickTenant(user)
     const submit = screen.getByRole('button', {
-      name: zhCN.members.write.submit,
+      name: zhCN.members.add.submit,
     })
 
     expect(submit).toHaveAttribute('aria-disabled', 'true')
     expect(submit).toHaveAccessibleDescription(
-      zhCN.members.write.accountRequired,
+      zhCN.members.add.accountRequired,
     )
 
     submit.focus()
@@ -4001,247 +4321,6 @@ describe('InvitationsPage write controls stay focusable', () => {
     expect(writeMember).not.toHaveBeenCalled()
   })
 
-  it('keeps the SSO toggle focused and marks the remove control unavailable while it runs', async () => {
-    const user = userEvent.setup()
-    const pending = deferred<void>()
-    const operations = withTenant({
-      listMembers: () =>
-        Promise.resolve([member({ display_name: 'Member One' })]),
-      setMemberSsoExempt: () => pending.promise,
-    })
-    renderWithProviders(<InvitationsPage />, { operations })
-    await pickTenant(user)
-    await screen.findByText('Member One')
-    const toggle = screen.getByRole('button', {
-      name: zhCN.members.ssoExemptSet,
-    })
-    const remove = screen.getByRole('button', { name: zhCN.members.remove })
-    await user.click(toggle)
-
-    expect(toggle).toHaveFocus()
-    expect(toggle).toHaveAttribute('aria-busy', 'true')
-    expect(remove).toHaveAttribute('aria-disabled', 'true')
-    expect(remove).not.toHaveAttribute('aria-busy')
-    expect(remove).not.toHaveAttribute('aria-describedby')
-
-    await act(async () => {
-      pending.resolve()
-      await pending.promise
-    })
-    await waitForCondition(() =>
-      expect(remove).not.toHaveAttribute('aria-disabled', 'true'),
-    )
-  })
-
-  it('keeps the remove control focused and marks the SSO toggle unavailable while it runs', async () => {
-    const user = userEvent.setup()
-    const pending = deferred<void>()
-    const operations = withTenant({
-      listMembers: () =>
-        Promise.resolve([member({ display_name: 'Member One' })]),
-      removeMember: () => pending.promise,
-    })
-    enableThemeExitDuration()
-    renderWithProviders(<InvitationsPage />, { operations })
-    await pickTenant(user)
-    await screen.findByText('Member One')
-    await user.click(screen.getByRole('button', { name: zhCN.members.remove }))
-    const dialog = await screen.findByRole('dialog')
-    await user.click(
-      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
-    )
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-
-    const remove = screen.getByRole('button', { name: zhCN.members.remove })
-    const toggle = screen.getByRole('button', {
-      name: zhCN.members.ssoExemptSet,
-    })
-    await waitForCondition(() => expect(remove).toHaveFocus())
-    expect(remove).toHaveAttribute('aria-busy', 'true')
-    expect(toggle).toHaveAttribute('aria-disabled', 'true')
-    expect(toggle).not.toHaveAttribute('aria-busy')
-
-    await act(async () => {
-      pending.resolve()
-      await pending.promise
-    })
-    await waitForCondition(() =>
-      expect(toggle).not.toHaveAttribute('aria-disabled', 'true'),
-    )
-  })
-
-  it('moves focus to the next row after a removal lands', async () => {
-    const user = userEvent.setup()
-    let members = [
-      member({ account: 'acc-a', display_name: 'Alpha', username: 'alpha' }),
-      member({ account: 'acc-b', display_name: 'Bravo', username: 'bravo' }),
-      member({ account: 'acc-c', display_name: 'Charlie', username: 'charlie' }),
-    ]
-    const operations = withTenant({
-      listMembers: () => Promise.resolve([...members]),
-      removeMember: (input) => {
-        members = members.filter((row) => row.account !== input.account)
-        return Promise.resolve()
-      },
-    })
-    renderWithProviders(<InvitationsPage />, { operations })
-    await pickTenant(user)
-    await screen.findByText('Bravo')
-
-    await user.click(removeInRow('Bravo'))
-    const dialog = await screen.findByRole('dialog')
-    await user.click(
-      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
-    )
-
-    await waitForCondition(() => expect(screen.queryByText('Bravo')).toBeNull())
-    await waitForCondition(() => expect(removeInRow('Charlie')).toHaveFocus())
-  })
-
-  it('moves focus to the previous row after the last row is removed', async () => {
-    const user = userEvent.setup()
-    let members = [
-      member({ account: 'acc-a', display_name: 'Alpha', username: 'alpha' }),
-      member({ account: 'acc-b', display_name: 'Bravo', username: 'bravo' }),
-    ]
-    const operations = withTenant({
-      listMembers: () => Promise.resolve([...members]),
-      removeMember: (input) => {
-        members = members.filter((row) => row.account !== input.account)
-        return Promise.resolve()
-      },
-    })
-    renderWithProviders(<InvitationsPage />, { operations })
-    await pickTenant(user)
-    await screen.findByText('Bravo')
-
-    await user.click(removeInRow('Bravo'))
-    const dialog = await screen.findByRole('dialog')
-    await user.click(
-      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
-    )
-
-    await waitForCondition(() => expect(screen.queryByText('Bravo')).toBeNull())
-    await waitForCondition(() => expect(removeInRow('Alpha')).toHaveFocus())
-  })
-
-  it('moves focus to the member list container when the only row is removed', async () => {
-    const user = userEvent.setup()
-    let members = [
-      member({ account: 'acc-b', display_name: 'Bravo', username: 'bravo' }),
-    ]
-    const operations = withTenant({
-      listMembers: () => Promise.resolve([...members]),
-      removeMember: (input) => {
-        members = members.filter((row) => row.account !== input.account)
-        return Promise.resolve()
-      },
-    })
-    renderWithProviders(<InvitationsPage />, { operations })
-    await pickTenant(user)
-    await screen.findByText('Bravo')
-
-    await user.click(removeInRow('Bravo'))
-    const dialog = await screen.findByRole('dialog')
-    await user.click(
-      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
-    )
-
-    await waitForCondition(() => expect(screen.queryByText('Bravo')).toBeNull())
-    await waitForCondition(() =>
-      expect(screen.getByRole('group', { name: zhCN.members.title })).toHaveFocus(),
-    )
-  })
-})
-
-describe('InvitationsPage removal focus guards', () => {
-  it('leaves focus where the reader moved it when a removal lands', async () => {
-    const user = userEvent.setup()
-    const pending = deferred<void>()
-    let rows = [
-      member({ account: 'acc-a', display_name: 'Alpha', username: 'alpha' }),
-      member({ account: 'acc-b', display_name: 'Bravo', username: 'bravo' }),
-      member({ account: 'acc-c', display_name: 'Charlie', username: 'charlie' }),
-    ]
-    const operations = withTenant({
-      listMembers: () => Promise.resolve([...rows]),
-      removeMember: (input) =>
-        pending.promise.then(() => {
-          rows = rows.filter((row) => row.account !== input.account)
-        }),
-    })
-    renderWithProviders(<InvitationsPage />, { operations })
-    await pickTenant(user)
-    await screen.findByText('Bravo')
-
-    await user.click(removeInRow('Bravo'))
-    const dialog = await screen.findByRole('dialog')
-    await user.click(
-      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
-    )
-
-    const alpha = removeInRow('Alpha')
-    alpha.focus()
-    expect(alpha).toHaveFocus()
-
-    await act(async () => {
-      pending.resolve()
-      await pending.promise
-    })
-    await waitForCondition(() => expect(screen.queryByText('Bravo')).toBeNull())
-    expect(alpha).toHaveFocus()
-  })
-
-  it('forgets the removal when its re-read fails, so a later read leaves focus alone', async () => {
-    const user = userEvent.setup()
-    let fail = false
-    let page = 0
-    const listMembers = vi.fn(() => {
-      if (fail) {
-        return Promise.reject({ status: 500, code: 'client.http.500' })
-      }
-      return page === 0
-        ? Promise.resolve({
-            members: [
-              member({ account: 'acc-b', display_name: 'Bravo', username: 'bravo' }),
-              member({ account: 'acc-c', display_name: 'Charlie', username: 'charlie' }),
-            ],
-            next_cursor: 'c2',
-          })
-        : Promise.resolve({
-            members: [
-              member({ account: 'acc-d', display_name: 'Delta', username: 'delta' }),
-            ],
-            next_cursor: '',
-          })
-    })
-    const operations = withTenant({
-      listMembers,
-      removeMember: () => Promise.resolve(),
-    })
-    renderWithProviders(<InvitationsPage />, { operations })
-    await pickTenant(user)
-    await screen.findByText('Bravo')
-
-    await user.click(removeInRow('Bravo'))
-    const dialog = await screen.findByRole('dialog')
-    fail = true
-    await user.click(
-      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
-    )
-    await waitForCondition(() => expect(listMembers.mock.calls.length).toBeGreaterThan(1))
-    await waitForCondition(() => expect(screen.queryByRole('dialog')).toBeNull())
-    fail = false
-
-    const staleTrigger = removeInRow('Bravo')
-    staleTrigger.focus()
-    expect(staleTrigger).toHaveFocus()
-
-    page = 1
-    fireEvent.click(screen.getByRole('button', { name: zhCN.common.pager.next }))
-    await screen.findByText('Delta')
-    expect(document.activeElement).toBe(document.body)
-  })
 })
 
 describe('InvitationsPage write attribution', () => {
@@ -4300,86 +4379,4 @@ describe('InvitationsPage write attribution', () => {
     })
   })
 
-  it('marks the membership-write control unavailable, not busy, while a row write is in flight', async () => {
-    const user = userEvent.setup()
-    const pending = deferred<void>()
-    const writeMember = vi.fn(() => Promise.resolve())
-    const operations = withTenant({
-      listMembers: () =>
-        Promise.resolve([member({ display_name: 'Member One' })]),
-      setMemberSsoExempt: () => pending.promise,
-      writeMember,
-    })
-    renderWithProviders(<InvitationsPage />, { operations })
-    await pickTenant(user)
-    await screen.findByText('Member One')
-    await chooseAccount(
-      user,
-      zhCN.members.write.accountLabel,
-      'Ada',
-      'Ada (ada)',
-    )
-    await user.click(
-      screen.getByRole('button', { name: zhCN.members.ssoExemptSet }),
-    )
-
-    const submit = screen.getByRole('button', {
-      name: zhCN.members.write.submit,
-    })
-    expect(submit).toHaveAttribute('aria-disabled', 'true')
-    expect(submit).not.toHaveAttribute('aria-busy')
-    fireEvent.click(submit)
-    await act(async () => {
-      await Promise.resolve()
-    })
-    expect(writeMember).not.toHaveBeenCalled()
-
-    await act(async () => {
-      pending.resolve()
-      await pending.promise
-    })
-  })
-
-  it('marks the row controls unavailable, not busy, while the membership write is in flight', async () => {
-    const user = userEvent.setup()
-    const pending = deferred<void>()
-    const removeMember = vi.fn(() => Promise.resolve())
-    const operations = withTenant({
-      listMembers: () => Promise.resolve([member({ display_name: 'Member One' })]),
-      writeMember: () => pending.promise,
-      removeMember,
-    })
-    renderWithProviders(<InvitationsPage />, { operations })
-    await pickTenant(user)
-    await screen.findByText('Member One')
-    await chooseAccount(
-      user,
-      zhCN.members.write.accountLabel,
-      'Ada',
-      'Ada (ada)',
-    )
-    const submit = screen.getByRole('button', {
-      name: zhCN.members.write.submit,
-    })
-    await user.click(submit)
-
-    expect(submit).toHaveAttribute('aria-busy', 'true')
-    const remove = screen.getByRole('button', { name: zhCN.members.remove })
-    expect(remove).toHaveAttribute('aria-disabled', 'true')
-    expect(remove).not.toHaveAttribute('aria-busy')
-    expect(remove).not.toHaveAttribute('aria-describedby')
-    fireEvent.click(remove)
-    await act(async () => {
-      await Promise.resolve()
-    })
-    expect(removeMember).not.toHaveBeenCalled()
-    expect(
-      screen.queryByRole('dialog', { name: zhCN.members.removeTitle }),
-    ).toBeNull()
-
-    await act(async () => {
-      pending.resolve()
-      await pending.promise
-    })
-  })
 })
