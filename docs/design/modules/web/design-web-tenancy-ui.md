@@ -18,7 +18,7 @@ tenancy-ui 是[租户](../../../glossary.md)切换控件，位于 ui-kit 与 i18
 - **一次选择安静地播报。** 提交给宿主之后，一个 `role="status"` 区域报出已切换到的新租户（`tenantSwitcher.switchedTo`）。该区域从控件挂载起存在，`announcement` 决定确认文本是否在触发器旁绘制。
 - **宿主条目可以跟在列表后面。** `menuFooter` 在租户行之后、同一菜单内的分隔线下方渲染宿主条目；它收到的 `close` 关闭菜单，供跳转前调用。
 
-**宿主自有的菜单由两件组成。** 宿主自己持有菜单（示范侧栏顶部的组织切换即如此）时用 `TenantMenuItems` 与 `TenantSwitchAnnouncement`。`TenantMenuItems` 只渲染行：`currentTenantId` 相中的那一行禁用、带 `aria-current` 与勾选标记，点击守卫在任何回调之前返回，合成点击也改不动；其余行调一次 `onSelect`，`onDismiss` 先于它运行，宿主用它关闭菜单。行上不画分组标题、也不挂播报区域，分组名由宿主给在容器上。`leading` 给每行加一个宿主决定的前导标记（示范用它放组织首字块），`itemSx` 让行与菜单其余条目对齐。`TenantSwitchAnnouncement` 是播报区域本身：从首次渲染起存在、内容为空，收到切换后的租户名才填入文本；`announcement` 选 `inline`（在宿主旁边绘制）或 `visually-hidden`（缺省，始终裁切、只留在无障碍树中）。它必须挂在菜单之外：菜单在选行后关闭，一个随菜单生灭的播报区域不可靠。
+**宿主自有的菜单由两件组成。** 宿主自己持有菜单（示范侧栏顶部的组织切换即如此）时用 `TenantMenuItems` 与 `TenantSwitchAnnouncement`。`TenantMenuItems` 只渲染行：`currentTenantId` 相中的那一行禁用、带 `aria-current` 与勾选标记，点击守卫在任何回调之前返回，合成点击也改不动；其余行调一次 `onSelect`，`onDismiss` 先于它运行，宿主用它关闭菜单。行上不画分组标题、也不挂播报区域，分组名由宿主给在容器上。`leading` 给每行加一个宿主决定的前导标记（示范用它放组织首字块），`itemSx` 让行与菜单其余条目对齐。租户名放不下时在行内折行显示，不截断，行上不加提示气泡与 `title`：名字的每个字都画在行里，触屏与键盘不靠悬停就能读到，行的可及名仍是租户名本身；这一行变高，前导标记与当前行的勾选标记对齐名字的第一行，垂直中心落在第一行的行框内，勾选标记仍在行尾。`TenantSwitchAnnouncement` 是播报区域本身：从首次渲染起存在、内容为空，收到切换后的租户名才填入文本；`announcement` 选 `inline`（在宿主旁边绘制）或 `visually-hidden`（缺省，始终裁切、只留在无障碍树中）。它必须挂在菜单之外：菜单在选行后关闭，一个随菜单生灭的播报区域不可靠。
 
 ### 非职责
 

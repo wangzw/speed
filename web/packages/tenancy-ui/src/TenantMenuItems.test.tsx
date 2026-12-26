@@ -66,6 +66,17 @@ describe('TenantMenuItems', () => {
     expect(onDismiss).not.toHaveBeenCalled()
   })
 
+  it('paint a long name in full instead of cutting it with an ellipsis', () => {
+    const name = 'Demo Operator (Personal) of an Unusually Long Group'
+    renderRows({ tenants: [{ id: 'tenant-9', name }], currentTenantId: null })
+    const row = screen.getByRole('menuitem', { name })
+    const block = screen.getByText(name)
+    const style = getComputedStyle(block)
+    expect(style.whiteSpace).not.toBe('nowrap')
+    expect(style.textOverflow).not.toBe('ellipsis')
+    expect(row.textContent).toBe(name)
+  })
+
   it('contain a throwing onSelect instead of escaping it', async () => {
     const onSelect = vi.fn(() => {
       throw new Error('host failure')

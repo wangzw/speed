@@ -36,6 +36,15 @@ const currentRowSx = {
   '&.Mui-disabled': { opacity: 1, color: 'text.primary' },
 } as const
 
+/** Holds a row's mark or check in a box one text line tall, so it centres on
+ * the name's first line rather than on the whole wrapped name. */
+const firstLineSx = {
+  display: 'flex',
+  alignItems: 'center',
+  flex: '0 0 auto',
+  height: '1lh',
+} as const
+
 function CurrentGlyph() {
   return (
     <Box
@@ -50,7 +59,7 @@ function CurrentGlyph() {
       strokeWidth={2}
       strokeLinecap="round"
       strokeLinejoin="round"
-      sx={{ flex: '0 0 auto', ml: 1 }}
+      sx={{ flex: '0 0 auto' }}
     >
       <path d="m5 12.5 4.5 4.5L19 7" />
     </Box>
@@ -88,20 +97,38 @@ export function TenantMenuItems({
               }
             }}
           >
-            {leading === undefined ? null : leading(tenant)}
             <Box
               component="span"
               sx={{
+                display: 'flex',
+                alignItems: 'flex-start',
                 flex: '1 1 auto',
                 minWidth: 0,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
+                gap: 'inherit',
               }}
             >
-              {tenant.name}
+              {leading === undefined ? null : (
+                <Box component="span" sx={firstLineSx}>
+                  {leading(tenant)}
+                </Box>
+              )}
+              <Box
+                component="span"
+                sx={{
+                  flex: '1 1 auto',
+                  minWidth: 0,
+                  whiteSpace: 'normal',
+                  overflowWrap: 'anywhere',
+                }}
+              >
+                {tenant.name}
+              </Box>
+              {current ? (
+                <Box component="span" sx={[firstLineSx, { ml: 1 }]}>
+                  <CurrentGlyph />
+                </Box>
+              ) : null}
             </Box>
-            {current ? <CurrentGlyph /> : null}
           </MenuItem>
         )
       })}
