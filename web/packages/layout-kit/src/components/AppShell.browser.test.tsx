@@ -1,17 +1,22 @@
 import type { ReactElement } from 'react'
 import { describe, expect, it } from 'vitest'
-import { screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import { page, userEvent } from 'vitest/browser'
 import Button from '@mui/material/Button'
 import IconButton from '@mui/material/IconButton'
 import Typography from '@mui/material/Typography'
 import { drawerClasses } from '@mui/material/Drawer'
 import { toolbarClasses } from '@mui/material/Toolbar'
-import { SidePanel } from '@speed/ui-kit'
+import { I18nextProvider } from '@speed/i18n'
+import { themePresets } from '@speed/theme-presets'
+import { AppThemeProvider, SidePanel } from '@speed/ui-kit'
 import { AppShell } from './AppShell.js'
 import type { AppShellNavEntry, AppShellNavItem } from './AppShell.js'
 import { expectNoAxeViolations } from '../../test-utils/axe.js'
-import { renderWithProviders } from '../../test-utils/render.js'
+import {
+  createLayoutKitI18n,
+  renderWithProviders,
+} from '../../test-utils/render.js'
 import type { LayoutKitRenderOptions } from '../../test-utils/render.js'
 import enUS from '../locales/en-US.json' with { type: 'json' }
 
@@ -1273,4 +1278,200 @@ describe('AppShell navigation groups in Chromium', () => {
       within(nav).getByRole('button', { name: 'Administration' }).getBoundingClientRect(),
     )
   })
+})
+
+const BADGE_TEXT = '99+'
+const BADGE_ITEM_LABEL =
+  'Messages and organization notifications from every workspace'
+const BADGE_ACCESSIBLE_LABEL = `${BADGE_ITEM_LABEL}, ${BADGE_TEXT} unread`
+
+function BadgeIcon() {
+  return (
+    <svg
+      data-testid="nav-badge-icon"
+      width={24}
+      height={24}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect
+        x="3"
+        y="3"
+        width="18"
+        height="18"
+        rx="3"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.7"
+      />
+    </svg>
+  )
+}
+
+const BADGED_NAV: readonly AppShellNavEntry[] = [
+  { id: 'home', label: 'Home', href: '/home' },
+  {
+    id: 'messages',
+    label: BADGE_ITEM_LABEL,
+    href: '/messages',
+    icon: <BadgeIcon />,
+    badge: { text: BADGE_TEXT, label: BADGE_ACCESSIBLE_LABEL },
+  },
+]
+
+const THEME_MODES = ['light', 'dark'] as const
+
+function renderThemedShell(
+  ui: ReactElement,
+  options: { readonly preset: string; readonly mode: 'light' | 'dark' },
+) {
+  const i18n = createLayoutKitI18n('en-US')
+  return render(
+    <I18nextProvider i18n={i18n}>
+      <AppThemeProvider
+        i18n={i18n}
+        presets={themePresets}
+        defaultPreset={options.preset}
+        defaultMode={options.mode}
+      >
+        {ui}
+      </AppThemeProvider>
+    </I18nextProvider>,
+  )
+}
+
+function centerX(rect: DOMRect): number {
+  return (rect.left + rect.right) / 2
+}
+
+function centerY(rect: DOMRect): number {
+  return (rect.top + rect.bottom) / 2
+}
+
+function badgedLink(): HTMLElement {
+  return screen.getByRole('link', { name: BADGE_ACCESSIBLE_LABEL })
+}
+
+function mountedDrawerPaper(): HTMLElement {
+  const paper = document.querySelector<HTMLElement>(`.${drawerClasses.paper}`)
+  if (paper === null) {
+    throw new Error('AppShell: no drawer paper is mounted')
+  }
+  return paper
+}
+
+describe('AppShell navigation item badges in Chromium', () => {
+  for (const preset of themePresets) {
+    for (const mode of THEME_MODES) {
+      describe(`${preset.id} ${mode}`, () => {
+        it('keeps the badge inside the expanded row, clear of the label, and leaves the long label truncating', async () => {
+          await page.viewport(1280, VIEWPORT_HEIGHT)
+          renderThemedShell(
+            <AppShell shellLayout="sidebar" navItems={BADGED_NAV}>
+              <h1>Main content</h1>
+            </AppShell>,
+            { preset: preset.id, mode },
+          )
+          const link = badgedLink()
+          const label = within(link).getByText(BADGE_ITEM_LABEL)
+          const badge = within(link).getByText(BADGE_TEXT)
+          const rowRect = link.getBoundingClientRect()
+          const labelRect = label.getBoundingClientRect()
+          const badgeRect = badge.getBoundingClientRect()
+
+          expect(badgeRect.left).toBeGreaterThanOrEqual(rowRect.left - 1)
+          expect(badgeRect.right).toBeLessThanOrEqual(rowRect.right + 1)
+          expect(badgeRect.top).toBeGreaterThanOrEqual(rowRect.top - 1)
+          expect(badgeRect.bottom).toBeLessThanOrEqual(rowRect.bottom + 1)
+          expect(labelRect.right).toBeLessThanOrEqual(badgeRect.left + 0.5)
+          expect(Math.abs(centerY(labelRect) - centerY(badgeRect))).toBeLessThanOrEqual(
+            1.5,
+          )
+
+          const labelStyle = getComputedStyle(label)
+          expect(labelStyle.textOverflow).toBe('ellipsis')
+          expect(labelStyle.overflow).toBe('hidden')
+          expect(labelStyle.whiteSpace).toBe('nowrap')
+          expect(label.scrollWidth).toBeGreaterThan(label.clientWidth)
+          expect(badge.scrollWidth).toBeLessThanOrEqual(badge.clientWidth + 1)
+          expect(getComputedStyle(badge).flexShrink).toBe('0')
+
+          await expectNoAxeViolations()
+        })
+
+        it('keeps the badge in the icon’s top-right corner inside the collapsed rail’s right edge', async () => {
+          await page.viewport(1280, VIEWPORT_HEIGHT)
+          renderThemedShell(
+            <AppShell
+              shellLayout="sidebar"
+              navItems={BADGED_NAV}
+              sidebarCollapsed
+              onSidebarCollapsedChange={() => undefined}
+            >
+              <h1>Main content</h1>
+            </AppShell>,
+            { preset: preset.id, mode },
+          )
+          const link = badgedLink()
+          const badge = within(link).getByText(BADGE_TEXT)
+          const icon = within(link).getByTestId('nav-badge-icon')
+          const paper = mountedDrawerPaper()
+          const paperRect = paper.getBoundingClientRect()
+          const paperContentRight =
+            paperRect.right -
+            Number.parseFloat(getComputedStyle(paper).borderRightWidth)
+          const rowRect = link.getBoundingClientRect()
+          const badgeRect = badge.getBoundingClientRect()
+          const iconRect = icon.getBoundingClientRect()
+
+          expect(badgeRect.left).toBeGreaterThanOrEqual(paperRect.left - 1)
+          expect(badgeRect.right).toBeLessThanOrEqual(paperContentRight + 0.5)
+          expect(badgeRect.right).toBeLessThanOrEqual(rowRect.right + 1)
+          expect(paper.scrollWidth).toBeLessThanOrEqual(paper.clientWidth + 1)
+          expect(centerX(badgeRect)).toBeGreaterThan(centerX(iconRect))
+          expect(centerY(badgeRect)).toBeLessThan(centerY(iconRect))
+          expect(badgeRect.left).toBeLessThan(iconRect.right)
+          expect(badgeRect.bottom).toBeGreaterThan(iconRect.top)
+
+          await expectNoAxeViolations()
+        })
+
+        it('keeps the badge at the row end in the temporary drawer at 390×844', async () => {
+          await page.viewport(390, 844)
+          renderThemedShell(
+            <AppShell shellLayout="sidebar" navItems={BADGED_NAV}>
+              <h1>Main content</h1>
+            </AppShell>,
+            { preset: preset.id, mode },
+          )
+          await userEvent.click(screen.getByRole('button', { name: OPEN_NAV }))
+          await waitFor(() => {
+            expect(mountedDrawerPaper().getBoundingClientRect().width).toBeGreaterThan(0)
+          })
+          const link = badgedLink()
+          const label = within(link).getByText(BADGE_ITEM_LABEL)
+          const badge = within(link).getByText(BADGE_TEXT)
+          const rowRect = link.getBoundingClientRect()
+          const labelRect = label.getBoundingClientRect()
+          const badgeRect = badge.getBoundingClientRect()
+          const rowStyle = getComputedStyle(link)
+          const contentRight =
+            rowRect.right -
+            Number.parseFloat(rowStyle.paddingRight) -
+            Number.parseFloat(rowStyle.borderRightWidth)
+
+          expect(Math.abs(contentRight - badgeRect.right)).toBeLessThanOrEqual(1)
+          expect(labelRect.right).toBeLessThanOrEqual(badgeRect.left + 0.5)
+          expect(badgeRect.top).toBeGreaterThanOrEqual(rowRect.top - 1)
+          expect(badgeRect.bottom).toBeLessThanOrEqual(rowRect.bottom + 1)
+          expect(Math.abs(centerY(labelRect) - centerY(badgeRect))).toBeLessThanOrEqual(
+            1.5,
+          )
+
+          await expectNoAxeViolations()
+        })
+      })
+    }
+  }
 })
