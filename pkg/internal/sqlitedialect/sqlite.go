@@ -157,7 +157,7 @@ func (dialector Dialector) Migrator(db *gorm.DB) gorm.Migrator {
 	}}}
 }
 
-func (dialector Dialector) BindVarTo(writer clause.Writer, stmt *gorm.Statement, v interface{}) { //nolint:staticcheck // ST1016: upstream receiver names kept as copied.
+func (dialector Dialector) BindVarTo(writer clause.Writer, stmt *gorm.Statement, v any) { //nolint:staticcheck // ST1016: upstream receiver names kept as copied.
 	writer.WriteByte('?')
 }
 
@@ -209,7 +209,7 @@ func (dialector Dialector) QuoteTo(writer clause.Writer, str string) {
 	writer.WriteString("`")
 }
 
-func (dialector Dialector) Explain(sql string, vars ...interface{}) string {
+func (dialector Dialector) Explain(sql string, vars ...any) string {
 	return logger.ExplainSQL(sql, nil, `"`, vars...)
 }
 

@@ -47,6 +47,10 @@ formatters:
     - gofumpt
     - goimports
   settings:
+    gofmt:
+      rewrite-rules:
+        - pattern: 'interface{}'
+          replacement: 'any'
     goimports:
       local-prefixes:
         - github.com/vislake/speed

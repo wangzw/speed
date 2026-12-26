@@ -111,7 +111,7 @@ func (c *endpointClient) OAuth() twclient.OAuth { return c.inner.OAuth() }
 // SendRequest rewrites a request aimed at one of the public endpoints onto the
 // configured access point and hands it to the SDK's own client.
 func (c *endpointClient) SendRequest(method, rawURL string, data url.Values,
-	headers map[string]interface{}, body ...byte,
+	headers map[string]any, body ...byte,
 ) (*http.Response, error) {
 	rewritten, err := c.rewrite(rawURL)
 	if err != nil {

@@ -21,11 +21,11 @@ type traceRecorder struct {
 
 func (r *traceRecorder) LogMode(logger.LogLevel) logger.Interface { return r }
 
-func (r *traceRecorder) Info(context.Context, string, ...interface{}) {}
+func (r *traceRecorder) Info(context.Context, string, ...any) {}
 
-func (r *traceRecorder) Warn(context.Context, string, ...interface{}) {}
+func (r *traceRecorder) Warn(context.Context, string, ...any) {}
 
-func (r *traceRecorder) Error(_ context.Context, msg string, _ ...interface{}) {
+func (r *traceRecorder) Error(_ context.Context, msg string, _ ...any) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.errors = append(r.errors, msg)
@@ -54,11 +54,11 @@ type statementRecorder struct {
 
 func (r *statementRecorder) LogMode(logger.LogLevel) logger.Interface { return r }
 
-func (r *statementRecorder) Info(context.Context, string, ...interface{}) {}
+func (r *statementRecorder) Info(context.Context, string, ...any) {}
 
-func (r *statementRecorder) Warn(context.Context, string, ...interface{}) {}
+func (r *statementRecorder) Warn(context.Context, string, ...any) {}
 
-func (r *statementRecorder) Error(context.Context, string, ...interface{}) {}
+func (r *statementRecorder) Error(context.Context, string, ...any) {}
 
 func (r *statementRecorder) Trace(_ context.Context, _ time.Time, fc func() (string, int64), _ error) {
 	sql, _ := fc()

@@ -88,13 +88,13 @@ func (eventSchemaExposer) JSONSchema() (jsonschema.Schema, error) {
 	return schema, nil
 }
 
-func eventSchemaDecode(t *testing.T, v any) (map[string]interface{}, []byte) {
+func eventSchemaDecode(t *testing.T, v any) (map[string]any, []byte) {
 	t.Helper()
 	raw, err := EventSchema(v)
 	if err != nil {
 		t.Fatalf("generating the event schema: %v", err)
 	}
-	var doc map[string]interface{}
+	var doc map[string]any
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatalf("the event schema is not JSON: %v\n%s", err, raw)
 	}
@@ -125,12 +125,12 @@ func TestEventSchemaPublishesTheRootStructurePropertiesAndDescriptions(t *testin
 		"note":     "A free-form note.",
 	}
 	for name, want := range descriptions {
-		property := properties[name].(map[string]interface{})
+		property := properties[name].(map[string]any)
 		if property["description"] != want {
 			t.Errorf("the %s property's description is %v, want %q", name, property["description"], want)
 		}
 	}
-	at := properties["at"].(map[string]interface{})
+	at := properties["at"].(map[string]any)
 	if at["type"] != "string" || at["format"] != "date-time" {
 		t.Errorf("the time property is %v, want a string with format date-time", at)
 	}
@@ -149,19 +149,19 @@ func TestEventSchemaPlacesNamedNestedStructuresInDefs(t *testing.T) {
 		t.Errorf("the root description is %v", doc["description"])
 	}
 	properties := eventSchemaProperties(t, doc)
-	address := properties["address"].(map[string]interface{})
+	address := properties["address"].(map[string]any)
 	if address["$ref"] != "#/$defs/eventSchemaAddress" {
 		t.Errorf("the address property's $ref is %v, want #/$defs/eventSchemaAddress", address["$ref"])
 	}
-	billing := properties["billing"].(map[string]interface{})
+	billing := properties["billing"].(map[string]any)
 	if billing["$ref"] != "#/$defs/eventSchemaAddress" {
 		t.Errorf("the billing property's $ref is %v, want #/$defs/eventSchemaAddress", billing["$ref"])
 	}
-	defs, ok := doc["$defs"].(map[string]interface{})
+	defs, ok := doc["$defs"].(map[string]any)
 	if !ok {
 		t.Fatalf("the event schema has no $defs: %v", doc["$defs"])
 	}
-	nested, ok := defs["eventSchemaAddress"].(map[string]interface{})
+	nested, ok := defs["eventSchemaAddress"].(map[string]any)
 	if !ok {
 		t.Fatalf("$defs holds no eventSchemaAddress: %v", defs)
 	}
@@ -169,7 +169,7 @@ func TestEventSchemaPlacesNamedNestedStructuresInDefs(t *testing.T) {
 		t.Errorf("the nested schema is type %v and description %v, want an object with its description",
 			nested["type"], nested["description"])
 	}
-	city := nested["properties"].(map[string]interface{})["city"].(map[string]interface{})
+	city := nested["properties"].(map[string]any)["city"].(map[string]any)
 	if city["type"] != "string" || city["description"] != "The city." {
 		t.Errorf("the nested city property is %v", city)
 	}
@@ -195,15 +195,15 @@ func TestEventSchemaPublishesNullablePointers(t *testing.T) {
 		t.Errorf("the private nullable marker reaches the event schema:\n%s", raw)
 	}
 	properties := eventSchemaProperties(t, doc)
-	marked := properties["marked"].(map[string]interface{})
-	types, ok := marked["type"].([]interface{})
+	marked := properties["marked"].(map[string]any)
+	types, ok := marked["type"].([]any)
 	if !ok {
 		t.Fatalf("the marked property's type is %v, want the null/string union", marked["type"])
 	}
 	if !slices.Contains(types, "null") || !slices.Contains(types, "string") {
 		t.Errorf("the marked property's type is %v, want null and string", types)
 	}
-	plain := properties["plain"].(map[string]interface{})
+	plain := properties["plain"].(map[string]any)
 	if plain["type"] != "string" {
 		t.Errorf("the unmarked pointer's type is %v, want a single string", plain["type"])
 	}
@@ -267,7 +267,7 @@ func TestEventSchemaAllowsSameNamedScalarTypesFromDifferentPackages(t *testing.T
 	}
 	properties := eventSchemaProperties(t, doc)
 	for _, name := range []string{"order", "billing"} {
-		property := properties[name].(map[string]interface{})
+		property := properties[name].(map[string]any)
 		if property["type"] != "string" {
 			t.Errorf("the %s property type is %v, want string", name, property["type"])
 		}
@@ -312,7 +312,7 @@ func TestEventSchemaDoesNotEscapeHTML(t *testing.T) {
 func TestEventSchemaRefersToTheRootForARecursiveType(t *testing.T) {
 	doc, raw := eventSchemaDecode(t, eventSchemaRecursive{})
 	properties := eventSchemaProperties(t, doc)
-	next, ok := properties["next"].(map[string]interface{})
+	next, ok := properties["next"].(map[string]any)
 	if !ok {
 		t.Fatalf("the next property is %v, want an object", properties["next"])
 	}
@@ -420,18 +420,18 @@ func TestEventSchemaIsDeterministicAndEndsInANewline(t *testing.T) {
 	}
 }
 
-func eventSchemaProperties(t *testing.T, doc map[string]interface{}) map[string]interface{} {
+func eventSchemaProperties(t *testing.T, doc map[string]any) map[string]any {
 	t.Helper()
-	properties, ok := doc["properties"].(map[string]interface{})
+	properties, ok := doc["properties"].(map[string]any)
 	if !ok {
 		t.Fatalf("the event schema carries no properties: %v", doc)
 	}
 	return properties
 }
 
-func eventSchemaRequired(t *testing.T, doc map[string]interface{}) []string {
+func eventSchemaRequired(t *testing.T, doc map[string]any) []string {
 	t.Helper()
-	raw, ok := doc["required"].([]interface{})
+	raw, ok := doc["required"].([]any)
 	if !ok {
 		t.Fatalf("the event schema carries no required list: %v", doc)
 	}
@@ -442,17 +442,17 @@ func eventSchemaRequired(t *testing.T, doc map[string]interface{}) []string {
 	return required
 }
 
-func eventSchemaRefs(value interface{}) []string {
+func eventSchemaRefs(value any) []string {
 	var refs []string
 	switch node := value.(type) {
-	case map[string]interface{}:
+	case map[string]any:
 		if ref, ok := node["$ref"].(string); ok {
 			refs = append(refs, ref)
 		}
 		for _, child := range node {
 			refs = append(refs, eventSchemaRefs(child)...)
 		}
-	case []interface{}:
+	case []any:
 		for _, child := range node {
 			refs = append(refs, eventSchemaRefs(child)...)
 		}

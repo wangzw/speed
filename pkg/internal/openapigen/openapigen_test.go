@@ -204,13 +204,13 @@ func requestBody(mediaType string) *speedhttp.RequestBody {
 	return &speedhttp.RequestBody{MediaType: mediaType}
 }
 
-func generate(t *testing.T, operations speedhttp.Operations) map[string]interface{} {
+func generate(t *testing.T, operations speedhttp.Operations) map[string]any {
 	t.Helper()
 	raw, err := Generate("the.module", "1.0.0", operations)
 	if err != nil {
 		t.Fatalf("generating: %v", err)
 	}
-	var doc map[string]interface{}
+	var doc map[string]any
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatalf("the generated fragment is not JSON: %v", err)
 	}
@@ -224,7 +224,7 @@ func TestAPathParameterIsRewritten(t *testing.T) {
 		"the.module.read", http.MethodGet, "/items/:id", "", "", nil,
 		[]speedhttp.Response{{Status: 204, Description: "No content"}},
 	)})
-	paths := doc["paths"].(map[string]interface{})
+	paths := doc["paths"].(map[string]any)
 	if _, ok := paths["/items/{id}"]; !ok {
 		t.Fatalf("the document has no /items/{id} path: %v", paths)
 	}
@@ -251,7 +251,7 @@ func TestATrailingCatchAllIsPublishedWithTheRemainderMarker(t *testing.T) {
 		"the.module.files", http.MethodGet, "/files/*target", "", "", nil,
 		[]speedhttp.Response{{Status: 204, Description: "No content"}},
 	)})
-	paths := catchAll["paths"].(map[string]interface{})
+	paths := catchAll["paths"].(map[string]any)
 	if _, ok := paths["/files/{target}"]; !ok {
 		t.Fatalf("the document has no /files/{target} path: %v", paths)
 	}
@@ -280,7 +280,7 @@ func TestATrailingCatchAllUnderATenantPrefixIsPublished(t *testing.T) {
 		"the.module.files", http.MethodGet, "/:tenant/files/*target", "", "", nil,
 		[]speedhttp.Response{{Status: 204, Description: "No content"}},
 	)})
-	paths := doc["paths"].(map[string]interface{})
+	paths := doc["paths"].(map[string]any)
 	if _, ok := paths["/{tenant}/files/{target}"]; !ok {
 		t.Fatalf("the document has no /{tenant}/files/{target} path: %v", paths)
 	}
@@ -329,10 +329,10 @@ func TestParametersComeFromTheInputStruct(t *testing.T) {
 		"the.module.read", http.MethodGet, "/items/:id", "", "", nil,
 		[]speedhttp.Response{{Status: 204, Description: "No content"}},
 	)})
-	params := operationOf(t, doc)["parameters"].([]interface{})
-	byName := map[string]map[string]interface{}{}
+	params := operationOf(t, doc)["parameters"].([]any)
+	byName := map[string]map[string]any{}
 	for _, raw := range params {
-		param := raw.(map[string]interface{})
+		param := raw.(map[string]any)
 		byName[param["name"].(string)] = param
 	}
 	if byName["id"]["in"] != "path" || byName["id"]["required"] != true {
@@ -341,7 +341,7 @@ func TestParametersComeFromTheInputStruct(t *testing.T) {
 	if byName["limit"]["in"] != "query" {
 		t.Errorf("limit reads %v, want in=query", byName["limit"])
 	}
-	schema := byName["limit"]["schema"].(map[string]interface{})
+	schema := byName["limit"]["schema"].(map[string]any)
 	if _, duplicated := schema["description"]; duplicated {
 		t.Errorf("the parameter's schema repeats the description: %v", schema)
 	}
@@ -436,11 +436,11 @@ func TestAnOptionalQueryPointerParameterIsPublishedAsItsElementType(t *testing.T
 		if parameter["required"] == true {
 			t.Errorf("the %q parameter is required: %v", name, parameter)
 		}
-		schema, ok := parameter["schema"].(map[string]interface{})
+		schema, ok := parameter["schema"].(map[string]any)
 		if !ok {
 			t.Fatalf("the %q parameter schema reads %v", name, parameter["schema"])
 		}
-		if types, isArray := schema["type"].([]interface{}); isArray {
+		if types, isArray := schema["type"].([]any); isArray {
 			t.Errorf("the %q parameter schema type is the array %v, want the single type %s",
 				name, types, expected.typ)
 		} else if schema["type"] != expected.typ {
@@ -461,7 +461,7 @@ func TestAnOptionalQueryPointerParameterIsPublishedAsItsElementType(t *testing.T
 	}
 }
 
-func pointerQuerySchema[T any](t *testing.T) map[string]interface{} {
+func pointerQuerySchema[T any](t *testing.T) map[string]any {
 	t.Helper()
 	doc := generate(t, speedhttp.Operations{speedhttp.NewOperation[singleQueryPointer[T], struct{}](
 		"the.module.read", http.MethodGet, "/items", "", "", nil,
@@ -470,7 +470,7 @@ func pointerQuerySchema[T any](t *testing.T) map[string]interface{} {
 	return queryParameterSchema(t, parametersOf(t, operationOf(t, doc)))
 }
 
-func scalarQuerySchema[T any](t *testing.T) map[string]interface{} {
+func scalarQuerySchema[T any](t *testing.T) map[string]any {
 	t.Helper()
 	doc := generate(t, speedhttp.Operations{speedhttp.NewOperation[singleQueryScalar[T], struct{}](
 		"the.module.read", http.MethodGet, "/items", "", "", nil,
@@ -479,13 +479,13 @@ func scalarQuerySchema[T any](t *testing.T) map[string]interface{} {
 	return queryParameterSchema(t, parametersOf(t, operationOf(t, doc)))
 }
 
-func queryParameterSchema(t *testing.T, parameters map[string]map[string]interface{}) map[string]interface{} {
+func queryParameterSchema(t *testing.T, parameters map[string]map[string]any) map[string]any {
 	t.Helper()
 	parameter, ok := parameters["value"]
 	if !ok {
 		t.Fatalf("the operation publishes no value parameter: %v", parameters)
 	}
-	schema, ok := parameter["schema"].(map[string]interface{})
+	schema, ok := parameter["schema"].(map[string]any)
 	if !ok {
 		t.Fatalf("the value parameter schema reads %v", parameter["schema"])
 	}
@@ -549,20 +549,20 @@ func TestAPointerInARequestBodyOrResponseKeepsItsSchema(t *testing.T) {
 		"the.module.write", http.MethodPost, "/items", "", "", requestBody("application/json"),
 		[]speedhttp.Response{{Status: http.StatusOK, Description: "The item"}},
 	)})
-	requestProperties := requestContentOf(t, operationOfMethod(t, doc, "post"))["application/json"].(map[string]interface{})["schema"].(map[string]interface{})["properties"].(map[string]interface{})
-	responseProperties := component(t, doc, "pointerBodyFields")["properties"].(map[string]interface{})
-	for name, properties := range map[string]map[string]interface{}{
+	requestProperties := requestContentOf(t, operationOfMethod(t, doc, "post"))["application/json"].(map[string]any)["schema"].(map[string]any)["properties"].(map[string]any)
+	responseProperties := component(t, doc, "pointerBodyFields")["properties"].(map[string]any)
+	for name, properties := range map[string]map[string]any{
 		"request":  requestProperties,
 		"response": responseProperties,
 	} {
-		count := properties["count"].(map[string]interface{})
+		count := properties["count"].(map[string]any)
 		if count["type"] != "integer" {
 			t.Errorf("the %s count type = %v, want integer", name, count["type"])
 		}
 		if format, declared := count["format"]; declared {
 			t.Errorf("the %s count carries format %v, want none", name, format)
 		}
-		flag := properties["flag"].(map[string]interface{})
+		flag := properties["flag"].(map[string]any)
 		if flag["type"] != "boolean" {
 			t.Errorf("the %s flag type = %v, want boolean", name, flag["type"])
 		}
@@ -583,8 +583,8 @@ func TestResponseHeadersComeFromTheTags(t *testing.T) {
 			Body:    &speedhttp.Body{MediaType: "application/json"},
 		}},
 	)})
-	response := operationOf(t, doc)["responses"].(map[string]interface{})["200"].(map[string]interface{})
-	header := response["headers"].(map[string]interface{})["Cache-Control"].(map[string]interface{})
+	response := operationOf(t, doc)["responses"].(map[string]any)["200"].(map[string]any)
+	header := response["headers"].(map[string]any)["Cache-Control"].(map[string]any)
 	if header["description"] != "Always no-store." {
 		t.Errorf("the header description reads %v", header["description"])
 	}
@@ -604,8 +604,8 @@ func TestNullIsDroppedFromTypes(t *testing.T) {
 		}},
 	)})
 	schema := component(t, doc, "document")
-	items := schema["properties"].(map[string]interface{})["items"].(map[string]interface{})
-	if kind, ok := items["type"].([]interface{}); ok {
+	items := schema["properties"].(map[string]any)["items"].(map[string]any)
+	if kind, ok := items["type"].([]any); ok {
 		t.Errorf("the items type is the union %v, want a single type", kind)
 	}
 	if items["type"] != "array" {
@@ -623,9 +623,9 @@ func TestAnExplicitlyNullablePointerKeepsNull(t *testing.T) {
 			Body: &speedhttp.Body{MediaType: "application/json"},
 		}},
 	)})
-	properties := component(t, doc, "nullableFields")["properties"].(map[string]interface{})
-	marked := properties["marked"].(map[string]interface{})
-	types, ok := marked["type"].([]interface{})
+	properties := component(t, doc, "nullableFields")["properties"].(map[string]any)
+	marked := properties["marked"].(map[string]any)
+	types, ok := marked["type"].([]any)
 	if !ok {
 		t.Fatalf("the marked field's type is %v, want the [string null] union", marked["type"])
 	}
@@ -635,7 +635,7 @@ func TestAnExplicitlyNullablePointerKeepsNull(t *testing.T) {
 	if _, leaked := marked[nullableMarker]; leaked {
 		t.Errorf("the private nullable marker reaches the fragment: %v", marked)
 	}
-	plain := properties["plain"].(map[string]interface{})
+	plain := properties["plain"].(map[string]any)
 	if plain["type"] != "string" {
 		t.Errorf("the unmarked pointer's type is %v, want a single string", plain["type"])
 	}
@@ -672,19 +672,19 @@ func TestMarkingAPointerToAStructNullablePublishesAnyOf(t *testing.T) {
 			Body: &speedhttp.Body{MediaType: "application/json"},
 		}},
 	)})
-	nested := component(t, doc, "nullableStructPointer")["properties"].(map[string]interface{})["nested"].(map[string]interface{})
+	nested := component(t, doc, "nullableStructPointer")["properties"].(map[string]any)["nested"].(map[string]any)
 	if _, carried := nested["$ref"]; carried {
 		t.Fatalf("the marked structure property is still a bare $ref: %v", nested)
 	}
-	anyOf, ok := nested["anyOf"].([]interface{})
+	anyOf, ok := nested["anyOf"].([]any)
 	if !ok || len(anyOf) != 2 {
 		t.Fatalf("the marked structure property's anyOf = %v, want null and the $ref", nested["anyOf"])
 	}
-	null := anyOf[0].(map[string]interface{})
+	null := anyOf[0].(map[string]any)
 	if null["type"] != "null" {
 		t.Errorf("the anyOf's first member = %v, want the null type", null)
 	}
-	ref := anyOf[1].(map[string]interface{})
+	ref := anyOf[1].(map[string]any)
 	if ref["$ref"] != "#/components/schemas/nestedDocument" {
 		t.Errorf("the anyOf's second member = %v, want the nestedDocument $ref", ref)
 	}
@@ -736,8 +736,8 @@ func TestARequestPointerNeedsNoNullableDeclaration(t *testing.T) {
 		"the.module.write", http.MethodPost, "/items", "", "", requestBody("application/json"),
 		[]speedhttp.Response{{Status: 204, Description: "No content"}},
 	)})
-	properties := requestContentOf(t, operationOfMethod(t, doc, "post"))["application/json"].(map[string]interface{})["schema"].(map[string]interface{})["properties"].(map[string]interface{})
-	enabled := properties["enabled"].(map[string]interface{})
+	properties := requestContentOf(t, operationOfMethod(t, doc, "post"))["application/json"].(map[string]any)["schema"].(map[string]any)["properties"].(map[string]any)
+	enabled := properties["enabled"].(map[string]any)
 	if enabled["type"] != "boolean" {
 		t.Errorf("the request pointer's type = %v, want a single boolean", enabled["type"])
 	}
@@ -750,13 +750,13 @@ func TestRequestArrayItemsCarryNoNullUnion(t *testing.T) {
 		"the.module.write", http.MethodPost, "/items", "", "", requestBody("application/json"),
 		[]speedhttp.Response{{Status: 204, Description: "No content"}},
 	)})
-	properties := requestContentOf(t, operationOfMethod(t, doc, "post"))["application/json"].(map[string]interface{})["schema"].(map[string]interface{})["properties"].(map[string]interface{})
-	instants := properties["instants"].(map[string]interface{})
+	properties := requestContentOf(t, operationOfMethod(t, doc, "post"))["application/json"].(map[string]any)["schema"].(map[string]any)["properties"].(map[string]any)
+	instants := properties["instants"].(map[string]any)
 	if instants["type"] != "array" {
 		t.Errorf("the request property's type is %v, want a single array", instants["type"])
 	}
-	item := instants["items"].(map[string]interface{})
-	if types, union := item["type"].([]interface{}); union && slices.Contains(types, "null") {
+	item := instants["items"].(map[string]any)
+	if types, union := item["type"].([]any); union && slices.Contains(types, "null") {
 		t.Errorf("the request item's type is the union %v, want no null member", types)
 	}
 }
@@ -789,7 +789,7 @@ func TestAnExplicitlyNonNullableSliceStaysAnArray(t *testing.T) {
 			Body: &speedhttp.Body{MediaType: "application/json"},
 		}},
 	)})
-	items := component(t, doc, "explicitNotNull")["properties"].(map[string]interface{})["items"].(map[string]interface{})
+	items := component(t, doc, "explicitNotNull")["properties"].(map[string]any)["items"].(map[string]any)
 	if items["type"] != "array" {
 		t.Errorf("the marked slice's type is %v, want a single array", items["type"])
 	}
@@ -1001,7 +1001,7 @@ func TestAnUntaggedAnonymousStructPointerIsAcceptedInline(t *testing.T) {
 			Body: &speedhttp.Body{MediaType: "application/json"},
 		}},
 	)})
-	properties := component(t, doc, "inlineAccepted")["properties"].(map[string]interface{})
+	properties := component(t, doc, "inlineAccepted")["properties"].(map[string]any)
 	if _, ok := properties["text"]; !ok {
 		t.Errorf("the inlined field is missing from the schema: %v", properties)
 	}
@@ -1128,7 +1128,7 @@ func TestAPointerWithOmitZeroNeedsNoNullableDeclaration(t *testing.T) {
 			Body: &speedhttp.Body{MediaType: "application/json"},
 		}},
 	)})
-	value := component(t, doc, "omitZeroPointer")["properties"].(map[string]interface{})["value"].(map[string]interface{})
+	value := component(t, doc, "omitZeroPointer")["properties"].(map[string]any)["value"].(map[string]any)
 	if value["type"] != "integer" {
 		t.Errorf("the omitzero pointer's type is %v, want a single integer", value["type"])
 	}
@@ -1179,14 +1179,14 @@ func TestANestedObjectKeepsItsMarkedNullUnion(t *testing.T) {
 			Body: &speedhttp.Body{MediaType: "application/json"},
 		}},
 	)})
-	inner := component(t, doc, "outerNestedFields")["properties"].(map[string]interface{})["inner"].(map[string]interface{})
-	properties := inner["properties"].(map[string]interface{})
-	marked := properties["marked"].(map[string]interface{})
-	types, ok := marked["type"].([]interface{})
+	inner := component(t, doc, "outerNestedFields")["properties"].(map[string]any)["inner"].(map[string]any)
+	properties := inner["properties"].(map[string]any)
+	marked := properties["marked"].(map[string]any)
+	types, ok := marked["type"].([]any)
 	if !ok || !slices.Contains(types, "null") {
 		t.Errorf("the nested marked field's type is %v, want the null union kept", marked["type"])
 	}
-	plain := properties["plain"].(map[string]interface{})
+	plain := properties["plain"].(map[string]any)
 	if plain["type"] != "string" {
 		t.Errorf("the nested unmarked field's type is %v, want a single string", plain["type"])
 	}
@@ -1204,20 +1204,20 @@ func TestTheProblemDocumentIsPublishedAsProblem(t *testing.T) {
 			Body: &speedhttp.Body{MediaType: "application/problem+json", Structure: reflect.TypeFor[speedhttp.ProblemDocument]()},
 		}},
 	)})
-	schemas := doc["components"].(map[string]interface{})["schemas"].(map[string]interface{})
+	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)
 	if _, ok := schemas["Problem"]; !ok {
 		t.Fatalf("the components carry no Problem schema: %v", schemas)
 	}
 	if _, stale := schemas["ProblemDocument"]; stale {
 		t.Errorf("the components still carry ProblemDocument: %v", schemas)
 	}
-	response := operationOf(t, doc)["responses"].(map[string]interface{})["401"].(map[string]interface{})
-	body := response["content"].(map[string]interface{})["application/problem+json"].(map[string]interface{})
-	ref := body["schema"].(map[string]interface{})["$ref"]
+	response := operationOf(t, doc)["responses"].(map[string]any)["401"].(map[string]any)
+	body := response["content"].(map[string]any)["application/problem+json"].(map[string]any)
+	ref := body["schema"].(map[string]any)["$ref"]
 	if ref != "#/components/schemas/Problem" {
 		t.Errorf("the problem response references %v, want #/components/schemas/Problem", ref)
 	}
-	schema := schemas["Problem"].(map[string]interface{})
+	schema := schemas["Problem"].(map[string]any)
 	const wantDescription = "An RFC 9457 problem document. Beside the members listed here it may carry extension members, top-level members whose names and meaning the problem type defines; a client ignores those it does not know. This is the entry point's default error shape, which a host-supplied ErrorResponder may replace."
 	if schema["description"] != wantDescription {
 		t.Errorf("the Problem description reads %v, want %s", schema["description"], wantDescription)
@@ -1225,7 +1225,7 @@ func TestTheProblemDocumentIsPublishedAsProblem(t *testing.T) {
 	if open, ok := schema["additionalProperties"].(bool); !ok || !open {
 		t.Errorf("the Problem schema reads %v, want additionalProperties true", schema)
 	}
-	properties := schema["properties"].(map[string]interface{})
+	properties := schema["properties"].(map[string]any)
 	for _, name := range []string{"type", "title", "status", "detail", "instance"} {
 		if properties[name] == nil {
 			t.Errorf("the Problem schema carries no %q property: %v", name, properties)
@@ -1239,7 +1239,7 @@ func TestTheProblemDocumentIsPublishedAsProblem(t *testing.T) {
 	if len(properties) != 5 {
 		t.Errorf("the Problem schema carries %d properties, want the five reserved ones: %v", len(properties), properties)
 	}
-	required, _ := schema["required"].([]interface{})
+	required, _ := schema["required"].([]any)
 	if len(required) != 2 || required[0] != "type" || required[1] != "status" {
 		t.Errorf("the Problem required list reads %v, want [type status]", schema["required"])
 	}
@@ -1262,7 +1262,7 @@ func TestTheProblemRenameAppliesOnlyToTheDefaultShape(t *testing.T) {
 			Body: &speedhttp.Body{MediaType: "application/json"},
 		}},
 	)})
-	schemas := doc["components"].(map[string]interface{})["schemas"].(map[string]interface{})
+	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)
 	if _, ok := schemas["ProblemDocument"]; !ok {
 		t.Fatalf("the host's ProblemDocument schema is missing: %v", schemas)
 	}
@@ -1270,7 +1270,7 @@ func TestTheProblemRenameAppliesOnlyToTheDefaultShape(t *testing.T) {
 		t.Errorf("a host type was renamed to Problem: %v", schemas)
 	}
 	body := contentOf(t, operationOf(t, doc), "200", "application/json")
-	if ref := body["schema"].(map[string]interface{})["$ref"]; ref != "#/components/schemas/ProblemDocument" {
+	if ref := body["schema"].(map[string]any)["$ref"]; ref != "#/components/schemas/ProblemDocument" {
 		t.Errorf("the host answer references %v, want its own component", ref)
 	}
 }
@@ -1313,12 +1313,12 @@ func TestACustomErrorShapeIsPublishedAsDeclared(t *testing.T) {
 			speedhttp.ErrorResponse(shape, 409, "Conflict"),
 		},
 	)})
-	response := operationOf(t, doc)["responses"].(map[string]interface{})["409"].(map[string]interface{})
-	content := response["content"].(map[string]interface{})
+	response := operationOf(t, doc)["responses"].(map[string]any)["409"].(map[string]any)
+	content := response["content"].(map[string]any)
 	if _, ok := content["application/vnd.test.error+json"]; !ok {
 		t.Fatalf("the conflict carries %v, want the declared media type", content)
 	}
-	schemas := doc["components"].(map[string]interface{})["schemas"].(map[string]interface{})
+	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)
 	if _, ok := schemas["customError"]; !ok {
 		t.Errorf("the components carry no customError schema: %v", schemas)
 	}
@@ -1341,7 +1341,7 @@ func TestABodyOperationPublishesTheLimitRefusal(t *testing.T) {
 		"the.module.write", http.MethodPost, "/items/:id", "", "", requestBody("application/json"),
 		[]speedhttp.Response{{Status: 204, Description: "No content"}},
 	)})
-	responses := operationOfMethod(t, doc, "post")["responses"].(map[string]interface{})
+	responses := operationOfMethod(t, doc, "post")["responses"].(map[string]any)
 	if _, ok := responses["413"]; !ok {
 		t.Errorf("the body operation publishes no 413 response: %v", responses)
 	}
@@ -1356,23 +1356,23 @@ func TestAJSONRequestBodyPublishesOnlyJSONFields(t *testing.T) {
 	)})
 	operation := operationOfMethod(t, doc, "post")
 	content := requestContentOf(t, operation)
-	media, ok := content["application/json"].(map[string]interface{})
+	media, ok := content["application/json"].(map[string]any)
 	if !ok {
 		t.Fatalf("the request body carries %v, want application/json", content)
 	}
-	schema := media["schema"].(map[string]interface{})
-	properties := schema["properties"].(map[string]interface{})
+	schema := media["schema"].(map[string]any)
+	properties := schema["properties"].(map[string]any)
 	if properties["name"] == nil || properties["hidden"] == nil {
 		t.Errorf("the JSON schema carries %v, want the json-tagged fields", properties)
 	}
 	if properties["id"] != nil || properties["q"] != nil {
 		t.Errorf("a parameter field is published in the body schema: %v", properties)
 	}
-	required, _ := schema["required"].([]interface{})
+	required, _ := schema["required"].([]any)
 	if len(required) != 1 || required[0] != "name" {
 		t.Errorf("the required list reads %v, want [name]", schema["required"])
 	}
-	if description := properties["name"].(map[string]interface{})["description"]; description != "The name." {
+	if description := properties["name"].(map[string]any)["description"]; description != "The name." {
 		t.Errorf("the body field description reads %v", description)
 	}
 	parameters := parametersOf(t, operation)
@@ -1397,8 +1397,8 @@ func TestAJSONRequestBodyPublishesItsSchemaDescription(t *testing.T) {
 		&speedhttp.RequestBody{MediaType: "application/json", Required: true, Name: "DescribedBody"},
 		[]speedhttp.Response{{Status: 204, Description: "No content"}},
 	)})
-	schemas := doc["components"].(map[string]interface{})["schemas"].(map[string]interface{})
-	schema, ok := schemas["DescribedBody"].(map[string]interface{})
+	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)
+	schema, ok := schemas["DescribedBody"].(map[string]any)
 	if !ok {
 		t.Fatalf("the components carry no DescribedBody: %v", schemas)
 	}
@@ -1420,8 +1420,8 @@ func TestAJSONRequestBodyCanDeclareAnOpenSchema(t *testing.T) {
 		&speedhttp.RequestBody{MediaType: "application/json", Required: true, Name: "OpenBody"},
 		[]speedhttp.Response{{Status: 204, Description: "No content"}},
 	)})
-	schemas := doc["components"].(map[string]interface{})["schemas"].(map[string]interface{})
-	schema, ok := schemas["OpenBody"].(map[string]interface{})
+	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)
+	schema, ok := schemas["OpenBody"].(map[string]any)
 	if !ok {
 		t.Fatalf("the components carry no OpenBody: %v", schemas)
 	}
@@ -1447,12 +1447,12 @@ func TestANamedRequestBodyPublishesAComponent(t *testing.T) {
 		[]speedhttp.Response{{Status: 204, Description: "No content"}},
 	)})
 	content := requestContentOf(t, operationOfMethod(t, doc, "post"))
-	media := content["application/json"].(map[string]interface{})
-	schema := media["schema"].(map[string]interface{})
+	media := content["application/json"].(map[string]any)
+	schema := media["schema"].(map[string]any)
 	if schema["$ref"] != "#/components/schemas/SharedDeclaration" {
 		t.Fatalf("the request body schema reads %v, want a reference to the named component", schema)
 	}
-	schemas := doc["components"].(map[string]interface{})["schemas"].(map[string]interface{})
+	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)
 	if _, ok := schemas["SharedDeclaration"]; !ok {
 		t.Fatalf("the components carry no SharedDeclaration: %v", schemas)
 	}
@@ -1485,11 +1485,11 @@ func TestAJSONBodyIsPublishedOnEveryMethod(t *testing.T) {
 				[]speedhttp.Response{{Status: 204, Description: "No content"}},
 			)})
 			operation := operationOfMethod(t, doc, strings.ToLower(method))
-			media, ok := requestContentOf(t, operation)["application/json"].(map[string]interface{})
+			media, ok := requestContentOf(t, operation)["application/json"].(map[string]any)
 			if !ok {
 				t.Fatalf("%s publishes no application/json request body", method)
 			}
-			if media["schema"].(map[string]interface{})["properties"].(map[string]interface{})["name"] == nil {
+			if media["schema"].(map[string]any)["properties"].(map[string]any)["name"] == nil {
 				t.Errorf("the %s request body carries no json field: %v", method, media)
 			}
 		})
@@ -1530,15 +1530,15 @@ func TestAMultipartBodyPublishesFormAndFileFields(t *testing.T) {
 	if _, wrong := content["application/x-www-form-urlencoded"]; wrong {
 		t.Fatalf("the multipart body is published as form data: %v", content)
 	}
-	media, ok := content["multipart/form-data"].(map[string]interface{})
+	media, ok := content["multipart/form-data"].(map[string]any)
 	if !ok {
 		t.Fatalf("the request body carries %v, want multipart/form-data", content)
 	}
-	properties := media["schema"].(map[string]interface{})["properties"].(map[string]interface{})
+	properties := media["schema"].(map[string]any)["properties"].(map[string]any)
 	if properties["name"] == nil {
 		t.Errorf("the multipart schema carries no form field: %v", properties)
 	}
-	upload, ok := properties["upload"].(map[string]interface{})
+	upload, ok := properties["upload"].(map[string]any)
 	if !ok {
 		t.Fatalf("the multipart schema carries no file field: %v", properties)
 	}
@@ -1569,11 +1569,11 @@ func TestAMultipartBodyWithoutAFileStaysMultipart(t *testing.T) {
 		[]speedhttp.Response{{Status: 204, Description: "No content"}},
 	)})
 	content := requestContentOf(t, operationOfMethod(t, doc, "post"))
-	media, ok := content["multipart/form-data"].(map[string]interface{})
+	media, ok := content["multipart/form-data"].(map[string]any)
 	if !ok {
 		t.Fatalf("the request body carries %v, want multipart/form-data", content)
 	}
-	if media["schema"].(map[string]interface{})["properties"].(map[string]interface{})["name"] == nil {
+	if media["schema"].(map[string]any)["properties"].(map[string]any)["name"] == nil {
 		t.Errorf("the multipart schema carries no form field: %v", media)
 	}
 }
@@ -1593,11 +1593,11 @@ func TestAFormFieldIsNotPublishedAsAQueryParameter(t *testing.T) {
 	)})
 	operation := operationOfMethod(t, doc, "post")
 	content := requestContentOf(t, operation)
-	media, ok := content["application/x-www-form-urlencoded"].(map[string]interface{})
+	media, ok := content["application/x-www-form-urlencoded"].(map[string]any)
 	if !ok {
 		t.Fatalf("the request body carries %v, want application/x-www-form-urlencoded", content)
 	}
-	if media["schema"].(map[string]interface{})["properties"].(map[string]interface{})["name"] == nil {
+	if media["schema"].(map[string]any)["properties"].(map[string]any)["name"] == nil {
 		t.Errorf("the form schema carries no form field: %v", media)
 	}
 	parameters := parametersOf(t, operation)
@@ -1628,11 +1628,11 @@ func TestABinaryRequestBodyPublishesItsParameters(t *testing.T) {
 		t.Errorf("the request parameters read %v, want id and q", parameters)
 	}
 	content := requestContentOf(t, operation)
-	media, ok := content["application/octet-stream"].(map[string]interface{})
+	media, ok := content["application/octet-stream"].(map[string]any)
 	if !ok {
 		t.Fatalf("the request body carries %v, want application/octet-stream", content)
 	}
-	schema := media["schema"].(map[string]interface{})
+	schema := media["schema"].(map[string]any)
 	if schema["type"] != "string" || schema["format"] != "binary" {
 		t.Errorf("the request body schema reads %v, want a binary string", schema)
 	}
@@ -1652,7 +1652,7 @@ func TestAParameterlessBinaryRequestStaysBinary(t *testing.T) {
 	if parameters := parametersOf(t, operation); len(parameters) != 0 {
 		t.Errorf("the operation publishes parameters: %v", parameters)
 	}
-	schema := requestContentOf(t, operation)["application/octet-stream"].(map[string]interface{})["schema"].(map[string]interface{})
+	schema := requestContentOf(t, operation)["application/octet-stream"].(map[string]any)["schema"].(map[string]any)
 	if schema["type"] != "string" || schema["format"] != "binary" {
 		t.Errorf("the request body schema reads %v, want a binary string", schema)
 	}
@@ -1702,7 +1702,7 @@ func TestReplyResponsesPublishTheirBodies(t *testing.T) {
 				}},
 			)})
 			media := contentOf(t, operationOf(t, doc), "200", testCase.mediaType)
-			schema, declared := media["schema"].(map[string]interface{})
+			schema, declared := media["schema"].(map[string]any)
 			if testCase.ref != "" {
 				if !declared {
 					t.Fatalf("the %s media type carries no schema: %v", testCase.mediaType, media)
@@ -1773,7 +1773,7 @@ func TestAnOctetStreamAnswerIsBinaryWhateverItsStructureNames(t *testing.T) {
 			Body: &speedhttp.Body{MediaType: "application/octet-stream", Structure: reflect.TypeFor[document]()},
 		}},
 	)})
-	schema := contentOf(t, operationOf(t, doc), "200", "application/octet-stream")["schema"].(map[string]interface{})
+	schema := contentOf(t, operationOf(t, doc), "200", "application/octet-stream")["schema"].(map[string]any)
 	if schema["type"] != "string" || schema["format"] != "binary" {
 		t.Errorf("the octet-stream schema reads %v, want a binary string", schema)
 	}
@@ -1792,7 +1792,7 @@ func TestABinaryAnswerOfAnotherMediaTypeIsBinary(t *testing.T) {
 			Body: &speedhttp.Body{MediaType: "image/png"},
 		}},
 	)})
-	schema := contentOf(t, operationOf(t, doc), "200", "image/png")["schema"].(map[string]interface{})
+	schema := contentOf(t, operationOf(t, doc), "200", "image/png")["schema"].(map[string]any)
 	if schema["type"] != "string" || schema["format"] != "binary" {
 		t.Errorf("the image schema reads %v, want a binary string", schema)
 	}
@@ -1808,7 +1808,7 @@ func TestATextAnswerOfAnotherMediaTypeIsAString(t *testing.T) {
 			Body: &speedhttp.Body{MediaType: "text/plain"},
 		}},
 	)})
-	schema := contentOf(t, operationOf(t, doc), "200", "text/plain")["schema"].(map[string]interface{})
+	schema := contentOf(t, operationOf(t, doc), "200", "text/plain")["schema"].(map[string]any)
 	if schema["type"] != "string" {
 		t.Errorf("the text schema reads %v, want a string", schema)
 	}
@@ -1845,11 +1845,11 @@ func TestARedirectPublishesItsLocationAndNoContent(t *testing.T) {
 			Headers: []speedhttp.Header{{Name: "Location", Description: "Where the client goes next.", Value: "/new"}},
 		}},
 	)})
-	response := operationOf(t, doc)["responses"].(map[string]interface{})["303"].(map[string]interface{})
+	response := operationOf(t, doc)["responses"].(map[string]any)["303"].(map[string]any)
 	if content, ok := response["content"]; ok {
 		t.Errorf("the redirect publishes content: %v", content)
 	}
-	header := response["headers"].(map[string]interface{})["Location"].(map[string]interface{})
+	header := response["headers"].(map[string]any)["Location"].(map[string]any)
 	if header["description"] != "Where the client goes next." {
 		t.Errorf("the Location description reads %v", header["description"])
 	}
@@ -1864,7 +1864,7 @@ func TestANoBodyStatusPublishesNoContent(t *testing.T) {
 				"the.module.reply", http.MethodGet, "/items", "", "", nil,
 				[]speedhttp.Response{{Status: status, Description: "No body"}},
 			)})
-			response := operationOf(t, doc)["responses"].(map[string]interface{})[strconv.Itoa(status)].(map[string]interface{})
+			response := operationOf(t, doc)["responses"].(map[string]any)[strconv.Itoa(status)].(map[string]any)
 			if content, ok := response["content"]; ok {
 				t.Errorf("the %d response publishes content: %v", status, content)
 			}
@@ -1903,12 +1903,12 @@ func TestTheSimpleFormPublishesParametersBodyAndSuccess(t *testing.T) {
 	if parameters := parametersOf(t, operation); parameters["q"] == nil {
 		t.Errorf("the request parameters read %v, want q", parameters)
 	}
-	request := requestContentOf(t, operation)["application/json"].(map[string]interface{})
-	if request["schema"].(map[string]interface{})["properties"].(map[string]interface{})["name"] == nil {
+	request := requestContentOf(t, operation)["application/json"].(map[string]any)
+	if request["schema"].(map[string]any)["properties"].(map[string]any)["name"] == nil {
 		t.Errorf("the request body carries no json field: %v", request)
 	}
 	body := contentOf(t, operation, "200", "application/json")
-	if ref := body["schema"].(map[string]interface{})["$ref"]; ref != "#/components/schemas/document" {
+	if ref := body["schema"].(map[string]any)["$ref"]; ref != "#/components/schemas/document" {
 		t.Errorf("the success body references %v, want Out's schema", ref)
 	}
 }
@@ -1952,7 +1952,7 @@ func TestAnEmptySimpleOutPublishesTheEmptyObjectBody(t *testing.T) {
 				[]speedhttp.Response{{Status: http.StatusOK, Description: "Written", Body: testCase.body}},
 			)})
 			media := contentOf(t, operationOfMethod(t, doc, "post"), "200", "application/json")
-			schema := media["schema"].(map[string]interface{})
+			schema := media["schema"].(map[string]any)
 			if schema["type"] != "object" {
 				t.Errorf("the success body schema reads %v, want an object", schema)
 			}
@@ -2090,11 +2090,11 @@ func TestARepeatedQueryParameterPublishesItsSliceType(t *testing.T) {
 		"the.module.read", http.MethodGet, "/items", "", "", nil,
 		[]speedhttp.Response{{Status: http.StatusNoContent, Description: "No content"}},
 	)})
-	schema := parametersOf(t, operationOf(t, doc))["values"]["schema"].(map[string]interface{})
+	schema := parametersOf(t, operationOf(t, doc))["values"]["schema"].(map[string]any)
 	if schema["type"] != "array" {
 		t.Fatalf("the parameter schema reads %v, want an array", schema)
 	}
-	items := schema["items"].(map[string]interface{})
+	items := schema["items"].(map[string]any)
 	if items["type"] != "string" {
 		t.Errorf("the parameter items read %v, want strings", items)
 	}
@@ -2117,13 +2117,13 @@ func TestABusinessSchemaKeepsMembersNamedLikeAParameterOrHeader(t *testing.T) {
 			Body: &speedhttp.Body{MediaType: "application/json"},
 		}},
 	)})
-	properties := component(t, doc, "collisionDocument")["properties"].(map[string]interface{})
+	properties := component(t, doc, "collisionDocument")["properties"].(map[string]any)
 	for _, name := range []string{"in", "name", "schema", "style"} {
 		if properties[name] == nil {
 			t.Errorf("the schema drops the %q member: %v", name, properties)
 		}
 	}
-	schema, ok := properties["schema"].(map[string]interface{})
+	schema, ok := properties["schema"].(map[string]any)
 	if !ok {
 		t.Fatalf("the schema member reads %v", properties["schema"])
 	}
@@ -2139,14 +2139,14 @@ func TestABusinessRequestSchemaKeepsMembersNamedLikeAParameterOrHeader(t *testin
 		"the.module.write", http.MethodPost, "/items", "", "", requestBody(mediaTypeJSON),
 		[]speedhttp.Response{{Status: http.StatusNoContent, Description: "No content"}},
 	)})
-	media := requestContentOf(t, operationOfMethod(t, doc, "post"))[mediaTypeJSON].(map[string]interface{})
-	properties := media["schema"].(map[string]interface{})["properties"].(map[string]interface{})
+	media := requestContentOf(t, operationOfMethod(t, doc, "post"))[mediaTypeJSON].(map[string]any)
+	properties := media["schema"].(map[string]any)["properties"].(map[string]any)
 	for _, name := range []string{"in", "name", "schema", "style"} {
 		if properties[name] == nil {
 			t.Errorf("the request schema drops the %q member: %v", name, properties)
 		}
 	}
-	schema, ok := properties["schema"].(map[string]interface{})
+	schema, ok := properties["schema"].(map[string]any)
 	if !ok {
 		t.Fatalf("the schema member reads %v", properties["schema"])
 	}
@@ -2172,13 +2172,13 @@ func TestASimpleOperationsFailurePublishesItsDeclaredHeaders(t *testing.T) {
 			},
 		},
 	)})
-	responses := operationOf(t, doc)["responses"].(map[string]interface{})
-	success := responses["200"].(map[string]interface{})
-	if headers, ok := success["headers"].(map[string]interface{}); !ok || headers["ETag"] == nil {
+	responses := operationOf(t, doc)["responses"].(map[string]any)
+	success := responses["200"].(map[string]any)
+	if headers, ok := success["headers"].(map[string]any); !ok || headers["ETag"] == nil {
 		t.Errorf("the success response drops its declared header: %v", success)
 	}
-	failure := responses["429"].(map[string]interface{})
-	if headers, ok := failure["headers"].(map[string]interface{}); !ok || headers["Retry-After"] == nil {
+	failure := responses["429"].(map[string]any)
+	if headers, ok := failure["headers"].(map[string]any); !ok || headers["Retry-After"] == nil {
 		t.Errorf("the failure response drops its declared header: %v", failure)
 	}
 }
@@ -2214,8 +2214,8 @@ func TestAReplyOperationsFailurePublishesItsDeclaredHeaders(t *testing.T) {
 			},
 		},
 	)})
-	failure := operationOf(t, doc)["responses"].(map[string]interface{})["429"].(map[string]interface{})
-	headers, ok := failure["headers"].(map[string]interface{})
+	failure := operationOf(t, doc)["responses"].(map[string]any)["429"].(map[string]any)
+	headers, ok := failure["headers"].(map[string]any)
 	if !ok || headers["Retry-After"] == nil {
 		t.Errorf("the failure response drops its declared header: %v", failure)
 	}
@@ -2231,16 +2231,16 @@ func TestAnEventStreamPublishesTheNoStoreDefault(t *testing.T) {
 			Body: &speedhttp.Body{MediaType: "text/event-stream"},
 		}},
 	)})
-	response := operationOf(t, doc)["responses"].(map[string]interface{})["200"].(map[string]interface{})
-	headers, ok := response["headers"].(map[string]interface{})
+	response := operationOf(t, doc)["responses"].(map[string]any)["200"].(map[string]any)
+	headers, ok := response["headers"].(map[string]any)
 	if !ok {
 		t.Fatalf("the event stream publishes no headers: %v", response)
 	}
-	cacheControl, ok := headers["Cache-Control"].(map[string]interface{})
+	cacheControl, ok := headers["Cache-Control"].(map[string]any)
 	if !ok {
 		t.Fatalf("the event stream publishes no Cache-Control: %v", headers)
 	}
-	schema, ok := cacheControl["schema"].(map[string]interface{})
+	schema, ok := cacheControl["schema"].(map[string]any)
 	if !ok || schema["type"] != "string" {
 		t.Errorf("the Cache-Control schema reads %v, want a string", cacheControl["schema"])
 	}
@@ -2257,12 +2257,12 @@ func TestADeclaredCacheControlStandsOnAnEventStream(t *testing.T) {
 			Body:    &speedhttp.Body{MediaType: "text/event-stream"},
 		}},
 	)})
-	response := operationOf(t, doc)["responses"].(map[string]interface{})["200"].(map[string]interface{})
-	headers := response["headers"].(map[string]interface{})
+	response := operationOf(t, doc)["responses"].(map[string]any)["200"].(map[string]any)
+	headers := response["headers"].(map[string]any)
 	if len(headers) != 1 {
 		t.Errorf("the event stream publishes %d headers, want the declared one: %v", len(headers), headers)
 	}
-	cacheControl := headers["Cache-Control"].(map[string]interface{})
+	cacheControl := headers["Cache-Control"].(map[string]any)
 	if cacheControl["description"] != "No cache, but revalidate." {
 		t.Errorf("the Cache-Control reads %v, want the declared header", cacheControl)
 	}
@@ -2304,8 +2304,8 @@ func TestEveryRequestBodyObjectIsClosed(t *testing.T) {
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			doc := generate(t, speedhttp.Operations{testCase.operation})
-			media := requestContentOf(t, operationOfMethod(t, doc, "post"))[testCase.mediaType].(map[string]interface{})
-			schema := media["schema"].(map[string]interface{})
+			media := requestContentOf(t, operationOfMethod(t, doc, "post"))[testCase.mediaType].(map[string]any)
+			schema := media["schema"].(map[string]any)
 			if closed, ok := schema["additionalProperties"].(bool); !ok || closed {
 				t.Errorf("the request body schema reads %v, want additionalProperties false", schema)
 			}
@@ -2313,17 +2313,17 @@ func TestEveryRequestBodyObjectIsClosed(t *testing.T) {
 	}
 }
 
-func operationOf(t *testing.T, doc map[string]interface{}) map[string]interface{} {
+func operationOf(t *testing.T, doc map[string]any) map[string]any {
 	t.Helper()
 	return operationOfMethod(t, doc, "get")
 }
 
-func operationOfMethod(t *testing.T, doc map[string]interface{}, method string) map[string]interface{} {
+func operationOfMethod(t *testing.T, doc map[string]any, method string) map[string]any {
 	t.Helper()
-	paths := doc["paths"].(map[string]interface{})
+	paths := doc["paths"].(map[string]any)
 	for _, item := range paths {
-		operations := item.(map[string]interface{})
-		if operation, ok := operations[method].(map[string]interface{}); ok {
+		operations := item.(map[string]any)
+		if operation, ok := operations[method].(map[string]any); ok {
 			return operation
 		}
 	}
@@ -2331,54 +2331,54 @@ func operationOfMethod(t *testing.T, doc map[string]interface{}, method string) 
 	return nil
 }
 
-func component(t *testing.T, doc map[string]interface{}, name string) map[string]interface{} {
+func component(t *testing.T, doc map[string]any, name string) map[string]any {
 	t.Helper()
-	schemas := doc["components"].(map[string]interface{})["schemas"].(map[string]interface{})
-	schema, ok := schemas[name].(map[string]interface{})
+	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)
+	schema, ok := schemas[name].(map[string]any)
 	if !ok {
 		t.Fatalf("the components carry no %s schema: %v", name, schemas)
 	}
 	return schema
 }
 
-func requestContentOf(t *testing.T, operation map[string]interface{}) map[string]interface{} {
+func requestContentOf(t *testing.T, operation map[string]any) map[string]any {
 	t.Helper()
-	body, ok := operation["requestBody"].(map[string]interface{})
+	body, ok := operation["requestBody"].(map[string]any)
 	if !ok {
 		t.Fatalf("the operation carries no request body: %v", operation)
 	}
-	return body["content"].(map[string]interface{})
+	return body["content"].(map[string]any)
 }
 
-func contentOf(t *testing.T, operation map[string]interface{}, status, mediaType string) map[string]interface{} {
+func contentOf(t *testing.T, operation map[string]any, status, mediaType string) map[string]any {
 	t.Helper()
-	response := operation["responses"].(map[string]interface{})[status].(map[string]interface{})
-	content, ok := response["content"].(map[string]interface{})
+	response := operation["responses"].(map[string]any)[status].(map[string]any)
+	content, ok := response["content"].(map[string]any)
 	if !ok {
 		t.Fatalf("the %s response carries no content: %v", status, response)
 	}
-	media, ok := content[mediaType].(map[string]interface{})
+	media, ok := content[mediaType].(map[string]any)
 	if !ok {
 		t.Fatalf("the %s response carries %v, want %s", status, content, mediaType)
 	}
 	return media
 }
 
-func parametersOf(t *testing.T, operation map[string]interface{}) map[string]map[string]interface{} {
+func parametersOf(t *testing.T, operation map[string]any) map[string]map[string]any {
 	t.Helper()
-	raw, ok := operation["parameters"].([]interface{})
+	raw, ok := operation["parameters"].([]any)
 	if !ok {
 		return nil
 	}
-	parameters := make(map[string]map[string]interface{}, len(raw))
+	parameters := make(map[string]map[string]any, len(raw))
 	for _, entry := range raw {
-		parameter := entry.(map[string]interface{})
+		parameter := entry.(map[string]any)
 		parameters[parameter["name"].(string)] = parameter
 	}
 	return parameters
 }
 
-func resolveSchema(t *testing.T, doc map[string]interface{}, schema map[string]interface{}) map[string]interface{} {
+func resolveSchema(t *testing.T, doc map[string]any, schema map[string]any) map[string]any {
 	t.Helper()
 	ref, ok := schema["$ref"].(string)
 	if !ok {
@@ -2403,14 +2403,14 @@ func TestARequestBodyPublishesItsDescriptionAndRequired(t *testing.T) {
 		},
 		[]speedhttp.Response{{Status: http.StatusNoContent, Description: "No content"}},
 	)})
-	body := operationOfMethod(t, doc, "post")["requestBody"].(map[string]interface{})
+	body := operationOfMethod(t, doc, "post")["requestBody"].(map[string]any)
 	if body["description"] != "The item to write." {
 		t.Errorf("the request body description reads %v, want the declared one", body["description"])
 	}
 	if body["required"] != true {
 		t.Errorf("the request body required reads %v, want true", body["required"])
 	}
-	if _, ok := body["content"].(map[string]interface{})["application/json"]; !ok {
+	if _, ok := body["content"].(map[string]any)["application/json"]; !ok {
 		t.Errorf("the request body carries %v, want application/json", body["content"])
 	}
 }
@@ -2425,16 +2425,16 @@ func TestADynamicMediaTypeAnswerPublishesABinaryContentEntry(t *testing.T) {
 			Body: &speedhttp.Body{MediaType: "*/*"},
 		}},
 	)})
-	response := operationOf(t, doc)["responses"].(map[string]interface{})["200"].(map[string]interface{})
-	content := response["content"].(map[string]interface{})
+	response := operationOf(t, doc)["responses"].(map[string]any)["200"].(map[string]any)
+	content := response["content"].(map[string]any)
 	if len(content) != 1 {
 		t.Fatalf("the answer publishes %v, want only the dynamic media type", content)
 	}
-	media, ok := content["*/*"].(map[string]interface{})
+	media, ok := content["*/*"].(map[string]any)
 	if !ok {
 		t.Fatalf("the answer carries %v, want a */* entry", content)
 	}
-	schema := media["schema"].(map[string]interface{})
+	schema := media["schema"].(map[string]any)
 	if schema["type"] != "string" || schema["format"] != "binary" {
 		t.Errorf("the dynamic body schema reads %v, want a binary string", schema)
 	}
@@ -2453,10 +2453,10 @@ func TestEachAccessLevelIsPublishedAsItsSecurityRequirement(t *testing.T) {
 			"the.module.public", http.MethodGet, "/public", "", "", nil, answer, speedhttp.Public()),
 	})
 
-	paths := doc["paths"].(map[string]interface{})
-	security := func(path string) interface{} {
+	paths := doc["paths"].(map[string]any)
+	security := func(path string) any {
 		t.Helper()
-		operation, ok := paths[path].(map[string]interface{})["get"].(map[string]interface{})
+		operation, ok := paths[path].(map[string]any)["get"].(map[string]any)
 		if !ok {
 			t.Fatalf("the fragment carries no GET %s: %v", path, paths[path])
 		}
@@ -2492,12 +2492,12 @@ func TestAnExportedOperationCarriesTheToolExtension(t *testing.T) {
 		}),
 	)})
 	operation := operationOfMethod(t, doc, "get")
-	extension, ok := operation[speedhttp.ToolExtensionKey].(map[string]interface{})
+	extension, ok := operation[speedhttp.ToolExtensionKey].(map[string]any)
 	if !ok {
 		t.Fatalf("the operation carries no %s: %v", speedhttp.ToolExtensionKey, operation)
 	}
-	want := map[string]interface{}{
-		"servers":     []interface{}{"agent", "admin"},
+	want := map[string]any{
+		"servers":     []any{"agent", "admin"},
 		"description": "read one item",
 		"read_only":   true,
 		"destructive": false,
@@ -2517,12 +2517,12 @@ func TestAnExportedReplyOperationCarriesTheToolExtension(t *testing.T) {
 		[]speedhttp.Response{{Status: http.StatusNoContent, Description: "No content"}},
 		speedhttp.ExportTool(speedhttp.Tool{Servers: []string{"agent"}}),
 	)})
-	extension, ok := operationOfMethod(t, doc, "delete")[speedhttp.ToolExtensionKey].(map[string]interface{})
+	extension, ok := operationOfMethod(t, doc, "delete")[speedhttp.ToolExtensionKey].(map[string]any)
 	if !ok {
 		t.Fatalf("the reply operation carries no %s", speedhttp.ToolExtensionKey)
 	}
-	want := map[string]interface{}{
-		"servers":     []interface{}{"agent"},
+	want := map[string]any{
+		"servers":     []any{"agent"},
 		"read_only":   false,
 		"destructive": true,
 		"idempotent":  true,
@@ -2544,9 +2544,9 @@ func TestAnExplicitToolHintOverridesTheMethodDefault(t *testing.T) {
 			OpenWorld: boolPtr(true),
 		}),
 	)})
-	extension := operationOfMethod(t, doc, "get")[speedhttp.ToolExtensionKey].(map[string]interface{})
-	want := map[string]interface{}{
-		"servers":     []interface{}{"agent"},
+	extension := operationOfMethod(t, doc, "get")[speedhttp.ToolExtensionKey].(map[string]any)
+	want := map[string]any{
+		"servers":     []any{"agent"},
 		"read_only":   false,
 		"destructive": false,
 		"idempotent":  true,
@@ -2631,9 +2631,9 @@ func TestAFormFieldPublishedDefaultEqualsTheValueBindingApplies(t *testing.T) {
 		[]speedhttp.Response{{Status: http.StatusNoContent, Description: "No content"}},
 	)
 	doc := generate(t, speedhttp.Operations{operation})
-	media := requestContentOf(t, operationOfMethod(t, doc, "post"))["application/x-www-form-urlencoded"].(map[string]interface{})
-	schema := resolveSchema(t, doc, media["schema"].(map[string]interface{}))
-	properties, ok := schema["properties"].(map[string]interface{})
+	media := requestContentOf(t, operationOfMethod(t, doc, "post"))["application/x-www-form-urlencoded"].(map[string]any)
+	schema := resolveSchema(t, doc, media["schema"].(map[string]any))
+	properties, ok := schema["properties"].(map[string]any)
 	if !ok {
 		t.Fatalf("the form body schema carries no properties: %v", schema)
 	}
@@ -2654,7 +2654,7 @@ func TestAFormFieldPublishedDefaultEqualsTheValueBindingApplies(t *testing.T) {
 		t.Fatalf("the operation answered %d, want 204", recorder.Code)
 	}
 
-	observedByName := map[string]interface{}{}
+	observedByName := map[string]any{}
 	inputType := reflect.TypeFor[formDefaultSchemaInput]()
 	inputValue := reflect.ValueOf(observed)
 	for i := 0; i < inputType.NumField(); i++ {
@@ -2662,7 +2662,7 @@ func TestAFormFieldPublishedDefaultEqualsTheValueBindingApplies(t *testing.T) {
 		observedByName[name] = inputValue.Field(i).Interface()
 	}
 	for name, rawProperty := range properties {
-		property, ok := rawProperty.(map[string]interface{})
+		property, ok := rawProperty.(map[string]any)
 		if !ok {
 			t.Fatalf("the property %q is not a schema: %v", name, rawProperty)
 		}
@@ -2682,13 +2682,13 @@ func TestAFormFieldPublishedDefaultEqualsTheValueBindingApplies(t *testing.T) {
 	}
 }
 
-func jsonValue(t *testing.T, value interface{}) interface{} {
+func jsonValue(t *testing.T, value any) any {
 	t.Helper()
 	raw, err := json.Marshal(value)
 	if err != nil {
 		t.Fatalf("marshalling %v: %v", value, err)
 	}
-	var decoded interface{}
+	var decoded any
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatalf("unmarshalling %s: %v", raw, err)
 	}

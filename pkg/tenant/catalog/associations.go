@@ -218,10 +218,10 @@ func (k *keyHalves) in(v clause.IN) clause.IN {
 			return v
 		}
 		keyed := k.key(col)
-		values := make([]interface{}, len(v.Values))
+		values := make([]any, len(v.Values))
 		for i, x := range v.Values {
 			values[i] = x
-			tuple, ok := x.([]interface{})
+			tuple, ok := x.([]any)
 			if !ok || len(tuple) != len(col) {
 				continue
 			}
@@ -259,7 +259,7 @@ func (k *keyHalves) filled(v any) any {
 	return reflect.ValueOf(k.id).Convert(t).Interface()
 }
 
-func otherPartWritten(tuple []interface{}, halves []int) bool {
+func otherPartWritten(tuple []any, halves []int) bool {
 	for i, x := range tuple {
 		if slices.Contains(halves, i) {
 			continue
@@ -430,7 +430,7 @@ func (o *onReading) readIN(v clause.IN) {
 		}
 	case []clause.Column:
 		for _, x := range v.Values {
-			tuple, ok := x.([]interface{})
+			tuple, ok := x.([]any)
 			if !ok || len(tuple) != len(col) {
 				continue
 			}

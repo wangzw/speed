@@ -643,7 +643,7 @@ func (p parenthesized) Build(builder clause.Builder) {
 	_ = builder.WriteByte(')')
 }
 
-func rawColumn(column interface{}) bool {
+func rawColumn(column any) bool {
 	c, ok := column.(clause.Column)
 	return ok && c.Raw
 }
@@ -986,7 +986,7 @@ func leftOut(st *gorm.Statement) error {
 // refused across tenants; one that selection or omission keeps the added column
 // out of is refused either way, because the row would reach the table with no
 // tenant.
-func writeMap(st *gorm.Statement, field *gormschema.Field, m map[string]interface{},
+func writeMap(st *gorm.Statement, field *gormschema.Field, m map[string]any,
 	id string, fill bool, judge func(any) error, selected map[string]bool, restricted bool,
 ) error {
 	if m == nil {
@@ -1019,18 +1019,18 @@ func unnamedAcross(st *gorm.Statement) error {
 		tenant.ErrNoTenantInContext, st.Schema.Name)
 }
 
-func insertedMaps(dest any) ([]map[string]interface{}, bool) {
+func insertedMaps(dest any) ([]map[string]any, bool) {
 	switch v := dest.(type) {
-	case map[string]interface{}:
-		return []map[string]interface{}{v}, true
-	case *map[string]interface{}:
+	case map[string]any:
+		return []map[string]any{v}, true
+	case *map[string]any:
 		if v == nil {
 			return nil, true
 		}
-		return []map[string]interface{}{*v}, true
-	case []map[string]interface{}:
+		return []map[string]any{*v}, true
+	case []map[string]any:
 		return v, true
-	case *[]map[string]interface{}:
+	case *[]map[string]any:
 		if v == nil {
 			return nil, true
 		}
@@ -1091,7 +1091,7 @@ func destinationValues(st *gorm.Statement, field *gormschema.Field) []any {
 		return nil
 	}
 	selected, restricted := st.SelectAndOmitColumns(false, true)
-	if m, ok := updating.Interface().(map[string]interface{}); ok {
+	if m, ok := updating.Interface().(map[string]any); ok {
 		var out []any
 		for key, v := range m {
 			if keyReaches(st, key, field) && assigned(selected, restricted, keyColumn(st, key)) {

@@ -60,7 +60,7 @@ func EventSchema(v any) (json.RawMessage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("openapigen: writing the event schema of %s: %w", reflect.TypeOf(v), err)
 	}
-	var doc map[string]interface{}
+	var doc map[string]any
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, fmt.Errorf("openapigen: reading the generated event schema of %s: %w", reflect.TypeOf(v), err)
 	}
@@ -81,7 +81,7 @@ func EventSchema(v any) (json.RawMessage, error) {
 }
 
 // dropSchemaMetadata removes $schema and $id from every schema node in doc.
-func dropSchemaMetadata(schema map[string]interface{}) {
+func dropSchemaMetadata(schema map[string]any) {
 	delete(schema, "$schema")
 	delete(schema, "$id")
 	for _, key := range []string{
@@ -91,15 +91,15 @@ func dropSchemaMetadata(schema map[string]interface{}) {
 		dropSchemaMetadataChild(schema[key])
 	}
 	switch items := schema["items"].(type) {
-	case map[string]interface{}:
+	case map[string]any:
 		dropSchemaMetadata(items)
-	case []interface{}:
+	case []any:
 		for _, item := range items {
 			dropSchemaMetadataChild(item)
 		}
 	}
 	for _, key := range []string{"allOf", "anyOf", "oneOf", "prefixItems"} {
-		children, _ := schema[key].([]interface{})
+		children, _ := schema[key].([]any)
 		for _, child := range children {
 			dropSchemaMetadataChild(child)
 		}
@@ -107,15 +107,15 @@ func dropSchemaMetadata(schema map[string]interface{}) {
 	for _, key := range []string{
 		"$defs", "definitions", "properties", "patternProperties", "dependentSchemas", "dependencies",
 	} {
-		children, _ := schema[key].(map[string]interface{})
+		children, _ := schema[key].(map[string]any)
 		for _, child := range children {
 			dropSchemaMetadataChild(child)
 		}
 	}
 }
 
-func dropSchemaMetadataChild(value interface{}) {
-	if schema, ok := value.(map[string]interface{}); ok {
+func dropSchemaMetadataChild(value any) {
+	if schema, ok := value.(map[string]any); ok {
 		dropSchemaMetadata(schema)
 	}
 }

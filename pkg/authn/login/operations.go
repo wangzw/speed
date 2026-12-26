@@ -312,8 +312,8 @@ type AuthnLoginAnswer struct {
 func (a AuthnLoginAnswer) MarshalJSON() ([]byte, error) { return json.Marshal(a.value) }
 
 // JSONSchemaOneOf lists the union's members: the open flow, the cookie-session answer, the token answer and the link or enrollment result.
-func (AuthnLoginAnswer) JSONSchemaOneOf() []interface{} {
-	return []interface{}{AuthnLoginFlow{}, AuthnLoginSession{}, AuthnLoginToken{}, AuthnLoginActionResult{}}
+func (AuthnLoginAnswer) JSONSchemaOneOf() []any {
+	return []any{AuthnLoginFlow{}, AuthnLoginSession{}, AuthnLoginToken{}, AuthnLoginActionResult{}}
 }
 
 type (

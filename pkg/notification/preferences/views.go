@@ -14,8 +14,8 @@ const (
 )
 
 // Enum publishes the closed set the channel vocabulary carries.
-func (Channel) Enum() []interface{} {
-	return []interface{}{string(ChannelInApp), string(ChannelEmail), string(ChannelSMS)}
+func (Channel) Enum() []any {
+	return []any{string(ChannelInApp), string(ChannelEmail), string(ChannelSMS)}
 }
 
 // Description publishes what the channel vocabulary means, so the fragment

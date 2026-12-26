@@ -43,20 +43,20 @@ const (
 	sessionCookieName = "sessionCookie"
 )
 
-func securityFor(access speedhttp.Access) []interface{} {
+func securityFor(access speedhttp.Access) []any {
 	switch access {
 	case speedhttp.AccessPublic:
-		return []interface{}{}
+		return []any{}
 	case speedhttp.AccessOptional:
-		return []interface{}{
-			map[string]interface{}{},
-			map[string]interface{}{bearerAuthName: []interface{}{}},
-			map[string]interface{}{sessionCookieName: []interface{}{}},
+		return []any{
+			map[string]any{},
+			map[string]any{bearerAuthName: []any{}},
+			map[string]any{sessionCookieName: []any{}},
 		}
 	default:
-		return []interface{}{
-			map[string]interface{}{bearerAuthName: []interface{}{}},
-			map[string]interface{}{sessionCookieName: []interface{}{}},
+		return []any{
+			map[string]any{bearerAuthName: []any{}},
+			map[string]any{sessionCookieName: []any{}},
 		}
 	}
 }
@@ -338,7 +338,7 @@ func binaryRequestBody(mediaType string) func(openapi.ContentOrReference) {
 			return
 		}
 		body.RequestBody.Content[mediaType] = openapi31.MediaType{
-			Schema: map[string]interface{}{"type": "string", "format": "binary"},
+			Schema: map[string]any{"type": "string", "format": "binary"},
 		}
 	}
 }
@@ -801,7 +801,7 @@ func addResponse(ctx openapi.OperationContext, operation speedhttp.OperationDesc
 		description := "Always no-store: an event stream must not be cached."
 		headers["Cache-Control"] = openapi31.HeaderOrReference{Header: &openapi31.Header{
 			Description: &description,
-			Schema:      map[string]interface{}{"type": "string"},
+			Schema:      map[string]any{"type": "string"},
 		}}
 	}
 	if len(headers) > 0 || binary || eventStream || emptyObject {
@@ -814,13 +814,13 @@ func addResponse(ctx openapi.OperationContext, operation speedhttp.OperationDesc
 				resp.Response.WithHeadersItem(name, header)
 			}
 			if binary {
-				setResponseSchema(resp.Response, mediaType, map[string]interface{}{"type": "string", "format": "binary"})
+				setResponseSchema(resp.Response, mediaType, map[string]any{"type": "string", "format": "binary"})
 			}
 			if eventStream {
 				clearResponseSchema(resp.Response, mediaType)
 			}
 			if emptyObject {
-				setResponseSchema(resp.Response, mediaType, map[string]interface{}{
+				setResponseSchema(resp.Response, mediaType, map[string]any{
 					"type":                 "object",
 					"additionalProperties": false,
 				})
@@ -842,7 +842,7 @@ func addResponse(ctx openapi.OperationContext, operation speedhttp.OperationDesc
 	return nil
 }
 
-func setResponseSchema(response *openapi31.Response, mediaType string, schema map[string]interface{}) {
+func setResponseSchema(response *openapi31.Response, mediaType string, schema map[string]any) {
 	if response.Content == nil {
 		response.Content = map[string]openapi31.MediaType{}
 	}
@@ -884,7 +884,7 @@ func responseHeaders(headers []speedhttp.Header) map[string]openapi31.HeaderOrRe
 		description := header.Description
 		out[header.Name] = openapi31.HeaderOrReference{Header: &openapi31.Header{
 			Description: &description,
-			Schema:      map[string]interface{}{"type": "string"},
+			Schema:      map[string]any{"type": "string"},
 		}}
 	}
 	return out
@@ -903,7 +903,7 @@ func noBodyStatus(status int) bool {
 	return status == http.StatusNoContent || status == http.StatusNotModified
 }
 
-func instance(t reflect.Type) interface{} {
+func instance(t reflect.Type) any {
 	return reflect.New(t).Interface()
 }
 
@@ -946,7 +946,7 @@ func hasPathParameter(input reflect.Type, name string) bool {
 }
 
 func normalise(raw []byte, bodyNames map[string]string, access map[string]speedhttp.Access, tools map[string]speedhttp.Tool, remainders map[string]string) ([]byte, error) {
-	var doc map[string]interface{}
+	var doc map[string]any
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, fmt.Errorf("openapigen: reading the generated fragment: %w", err)
 	}
@@ -974,32 +974,32 @@ func normalise(raw []byte, bodyNames map[string]string, access map[string]speedh
 	return []byte(out.String()), nil
 }
 
-func walk(value interface{}) {
+func walk(value any) {
 	switch node := value.(type) {
-	case map[string]interface{}:
+	case map[string]any:
 		dropNullType(node)
 		for _, child := range node {
 			walk(child)
 		}
-	case []interface{}:
+	case []any:
 		for _, child := range node {
 			walk(child)
 		}
 	}
 }
 
-func applySecurity(doc map[string]interface{}, access map[string]speedhttp.Access) error {
-	paths, ok := doc["paths"].(map[string]interface{})
+func applySecurity(doc map[string]any, access map[string]speedhttp.Access) error {
+	paths, ok := doc["paths"].(map[string]any)
 	if !ok {
 		return nil
 	}
 	for path, rawItem := range paths {
-		item, ok := rawItem.(map[string]interface{})
+		item, ok := rawItem.(map[string]any)
 		if !ok {
 			continue
 		}
 		for _, method := range methodKeys {
-			operation, ok := item[method].(map[string]interface{})
+			operation, ok := item[method].(map[string]any)
 			if !ok {
 				continue
 			}
@@ -1014,21 +1014,21 @@ func applySecurity(doc map[string]interface{}, access map[string]speedhttp.Acces
 	return nil
 }
 
-func applyPathRemainders(doc map[string]interface{}, remainders map[string]string) error {
+func applyPathRemainders(doc map[string]any, remainders map[string]string) error {
 	if len(remainders) == 0 {
 		return nil
 	}
-	paths, ok := doc["paths"].(map[string]interface{})
+	paths, ok := doc["paths"].(map[string]any)
 	if !ok {
 		return nil
 	}
 	for path, rawItem := range paths {
-		item, ok := rawItem.(map[string]interface{})
+		item, ok := rawItem.(map[string]any)
 		if !ok {
 			continue
 		}
 		for _, method := range methodKeys {
-			operation, ok := item[method].(map[string]interface{})
+			operation, ok := item[method].(map[string]any)
 			if !ok {
 				continue
 			}
@@ -1038,9 +1038,9 @@ func applyPathRemainders(doc map[string]interface{}, remainders map[string]strin
 				continue
 			}
 			marked := false
-			parameters, _ := operation["parameters"].([]interface{})
+			parameters, _ := operation["parameters"].([]any)
 			for _, rawParameter := range parameters {
-				parameter, ok := rawParameter.(map[string]interface{})
+				parameter, ok := rawParameter.(map[string]any)
 				if !ok {
 					continue
 				}
@@ -1059,21 +1059,21 @@ func applyPathRemainders(doc map[string]interface{}, remainders map[string]strin
 
 // applyTools writes the x-speed-mcp extension of every exported operation, with
 // its hints resolved against the operation's method.
-func applyTools(doc map[string]interface{}, tools map[string]speedhttp.Tool) error {
+func applyTools(doc map[string]any, tools map[string]speedhttp.Tool) error {
 	if len(tools) == 0 {
 		return nil
 	}
-	paths, ok := doc["paths"].(map[string]interface{})
+	paths, ok := doc["paths"].(map[string]any)
 	if !ok {
 		return nil
 	}
 	for path, rawItem := range paths {
-		item, ok := rawItem.(map[string]interface{})
+		item, ok := rawItem.(map[string]any)
 		if !ok {
 			continue
 		}
 		for _, method := range methodKeys {
-			operation, ok := item[method].(map[string]interface{})
+			operation, ok := item[method].(map[string]any)
 			if !ok {
 				continue
 			}
@@ -1087,7 +1087,7 @@ func applyTools(doc map[string]interface{}, tools map[string]speedhttp.Tool) err
 				return fmt.Errorf("openapigen: writing the tool of the %s %s operation: %w",
 					strings.ToUpper(method), path, err)
 			}
-			var value interface{}
+			var value any
 			if err := json.Unmarshal(encoded, &value); err != nil {
 				return fmt.Errorf("openapigen: reading the tool of the %s %s operation: %w",
 					strings.ToUpper(method), path, err)
@@ -1098,31 +1098,31 @@ func applyTools(doc map[string]interface{}, tools map[string]speedhttp.Tool) err
 	return nil
 }
 
-func nameRequestBodies(doc map[string]interface{}, names map[string]string) error {
+func nameRequestBodies(doc map[string]any, names map[string]string) error {
 	if len(names) == 0 {
 		return nil
 	}
-	paths, ok := doc["paths"].(map[string]interface{})
+	paths, ok := doc["paths"].(map[string]any)
 	if !ok {
 		return nil
 	}
-	components, _ := doc["components"].(map[string]interface{})
+	components, _ := doc["components"].(map[string]any)
 	if components == nil {
-		components = map[string]interface{}{}
+		components = map[string]any{}
 		doc["components"] = components
 	}
-	schemas, _ := components["schemas"].(map[string]interface{})
+	schemas, _ := components["schemas"].(map[string]any)
 	if schemas == nil {
-		schemas = map[string]interface{}{}
+		schemas = map[string]any{}
 		components["schemas"] = schemas
 	}
 	for _, item := range paths {
-		operations, ok := item.(map[string]interface{})
+		operations, ok := item.(map[string]any)
 		if !ok {
 			continue
 		}
 		for _, method := range methodKeys {
-			operation, ok := operations[method].(map[string]interface{})
+			operation, ok := operations[method].(map[string]any)
 			if !ok {
 				continue
 			}
@@ -1131,14 +1131,14 @@ func nameRequestBodies(doc map[string]interface{}, names map[string]string) erro
 			if !named {
 				continue
 			}
-			body, _ := operation["requestBody"].(map[string]interface{})
-			content, _ := body["content"].(map[string]interface{})
+			body, _ := operation["requestBody"].(map[string]any)
+			content, _ := body["content"].(map[string]any)
 			for _, mediaValue := range content {
-				media, ok := mediaValue.(map[string]interface{})
+				media, ok := mediaValue.(map[string]any)
 				if !ok {
 					continue
 				}
-				schema, ok := media["schema"].(map[string]interface{})
+				schema, ok := media["schema"].(map[string]any)
 				if !ok {
 					continue
 				}
@@ -1149,14 +1149,14 @@ func nameRequestBodies(doc map[string]interface{}, names map[string]string) erro
 				} else {
 					schemas[name] = schema
 				}
-				media["schema"] = map[string]interface{}{"$ref": "#/components/schemas/" + name}
+				media["schema"] = map[string]any{"$ref": "#/components/schemas/" + name}
 			}
 		}
 	}
 	return nil
 }
 
-func equalJSON(a, b interface{}) bool {
+func equalJSON(a, b any) bool {
 	left, errLeft := json.Marshal(a)
 	right, errRight := json.Marshal(b)
 	return errLeft == nil && errRight == nil && string(left) == string(right)
@@ -1164,18 +1164,18 @@ func equalJSON(a, b interface{}) bool {
 
 var methodKeys = []string{"get", "put", "post", "delete", "options", "head", "patch", "trace"}
 
-func normaliseSurfaces(doc map[string]interface{}) {
-	paths, ok := doc["paths"].(map[string]interface{})
+func normaliseSurfaces(doc map[string]any) {
+	paths, ok := doc["paths"].(map[string]any)
 	if !ok {
 		return
 	}
 	for _, rawItem := range paths {
-		item, ok := rawItem.(map[string]interface{})
+		item, ok := rawItem.(map[string]any)
 		if !ok {
 			continue
 		}
 		for _, method := range methodKeys {
-			operation, ok := item[method].(map[string]interface{})
+			operation, ok := item[method].(map[string]any)
 			if !ok {
 				continue
 			}
@@ -1185,34 +1185,34 @@ func normaliseSurfaces(doc map[string]interface{}) {
 	}
 }
 
-func normaliseParameters(value interface{}) {
-	parameters, ok := value.([]interface{})
+func normaliseParameters(value any) {
+	parameters, ok := value.([]any)
 	if !ok {
 		return
 	}
 	for _, raw := range parameters {
-		if parameter, ok := raw.(map[string]interface{}); ok {
+		if parameter, ok := raw.(map[string]any); ok {
 			dropParameterSchemaDescription(parameter)
 		}
 	}
 }
 
-func normaliseResponseHeaders(value interface{}) {
-	responses, ok := value.(map[string]interface{})
+func normaliseResponseHeaders(value any) {
+	responses, ok := value.(map[string]any)
 	if !ok {
 		return
 	}
 	for _, rawResponse := range responses {
-		response, ok := rawResponse.(map[string]interface{})
+		response, ok := rawResponse.(map[string]any)
 		if !ok {
 			continue
 		}
-		headers, ok := response["headers"].(map[string]interface{})
+		headers, ok := response["headers"].(map[string]any)
 		if !ok {
 			continue
 		}
 		for _, rawHeader := range headers {
-			if header, ok := rawHeader.(map[string]interface{}); ok {
+			if header, ok := rawHeader.(map[string]any); ok {
 				dropHeaderStyle(header)
 			}
 		}
@@ -1318,7 +1318,7 @@ func omitsEmpty(field reflect.StructField) bool {
 
 const nullableMarker = "x-openapigen-nullable"
 
-func dropNullType(node map[string]interface{}) {
+func dropNullType(node map[string]any) {
 	keepNull := false
 	if marker, marked := node[nullableMarker]; marked {
 		delete(node, nullableMarker)
@@ -1327,11 +1327,11 @@ func dropNullType(node map[string]interface{}) {
 	if keepNull {
 		return
 	}
-	types, ok := node["type"].([]interface{})
+	types, ok := node["type"].([]any)
 	if !ok {
 		return
 	}
-	kept := make([]interface{}, 0, len(types))
+	kept := make([]any, 0, len(types))
 	for _, kind := range types {
 		if kind != "null" {
 			kept = append(kept, kind)
@@ -1347,20 +1347,20 @@ func dropNullType(node map[string]interface{}) {
 	}
 }
 
-func dropHeaderStyle(node map[string]interface{}) {
+func dropHeaderStyle(node map[string]any) {
 	if _, ok := node["schema"]; ok {
 		delete(node, "style")
 	}
 }
 
-func dropParameterSchemaDescription(node map[string]interface{}) {
+func dropParameterSchemaDescription(node map[string]any) {
 	if _, ok := node["in"]; !ok {
 		return
 	}
 	if _, ok := node["name"]; !ok {
 		return
 	}
-	schema, ok := node["schema"].(map[string]interface{})
+	schema, ok := node["schema"].(map[string]any)
 	if !ok {
 		return
 	}
