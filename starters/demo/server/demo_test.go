@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -629,9 +630,7 @@ func sameExceptDate(t *testing.T, what string, want, got rawResponse) {
 // and tenantOfPath answers the tenant a /api/v1/tenants/ path names.
 func withTenant(headers map[string]string, tenant string) map[string]string {
 	out := make(map[string]string, len(headers)+1)
-	for name, value := range headers {
-		out[name] = value
-	}
+	maps.Copy(out, headers)
 	out["X-Tenant"] = tenant
 	return out
 }
