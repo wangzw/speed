@@ -7,5 +7,10 @@
   "tenant.owner.transfer_declined.in_app.title": "Ownership transfer declined",
   "tenant.owner.transfer_declined.in_app.body": "The member you named declined the ownership of {{tenant}}. You are still its owner.",
   "tenant.owner.transfer_expired.in_app.title": "Ownership transfer expired",
-  "tenant.owner.transfer_expired.in_app.body": "The request to transfer the ownership of {{tenant}} has expired. You are still its owner."
+  "tenant.owner.transfer_expired.in_app.body": "The request to transfer the ownership of {{tenant}} has expired. You are still its owner.",
+  "tenant.owner.transfer_requested.title": "Ownership transfer request",
+  "tenant.owner.transfer_confirmed.title": "Ownership transfer confirmed",
+  "tenant.owner.transfer_declined.title": "Ownership transfer declined",
+  "tenant.owner.transfer_expired.title": "Ownership transfer expired",
+  "tenant.ownership.group.tenant": "Organization"
 }

@@ -12,7 +12,69 @@ import (
 	"github.com/vislake/speed/pkg/core"
 	"github.com/vislake/speed/pkg/i18n"
 	speedlog "github.com/vislake/speed/pkg/log"
+	"github.com/vislake/speed/pkg/notification"
+	"github.com/vislake/speed/pkg/tenant/ownership"
 )
+
+// TestTheOwnershipNotificationTypesAreTitled checks that the four declared transfer types and their
+// group carry title keys that render to the readable names in both catalogs.
+func TestTheOwnershipNotificationTypesAreTitled(t *testing.T) {
+	localizer := driveLocalizer(t)
+	const wantGroupKey = "tenant.ownership.group.tenant"
+	wantByType := map[string]struct {
+		titleKey string
+		zh, en   string
+	}{
+		"tenant.owner.transfer_requested": {"tenant.owner.transfer_requested.title", "所有权转移请求", "Ownership transfer request"},
+		"tenant.owner.transfer_confirmed": {"tenant.owner.transfer_confirmed.title", "所有权转移已确认", "Ownership transfer confirmed"},
+		"tenant.owner.transfer_declined":  {"tenant.owner.transfer_declined.title", "所有权转移已拒绝", "Ownership transfer declined"},
+		"tenant.owner.transfer_expired":   {"tenant.owner.transfer_expired.title", "所有权转移已到期", "Ownership transfer expired"},
+	}
+
+	seen := map[string]bool{}
+	declared := 0
+	for _, resource := range ownership.Module().Resources {
+		spec, ok := resource.(notification.TypeSpec)
+		if !ok {
+			continue
+		}
+		declared++
+		want, known := wantByType[spec.Key]
+		if !known {
+			t.Errorf("the module declares the type %q, wanted one of the four transfer types", spec.Key)
+			continue
+		}
+		seen[spec.Key] = true
+		if spec.TitleKey != want.titleKey {
+			t.Errorf("the type %q declares TitleKey %q, want %q", spec.Key, spec.TitleKey, want.titleKey)
+			continue
+		}
+		if spec.GroupTitleKey != wantGroupKey {
+			t.Errorf("the type %q declares GroupTitleKey %q, want %q", spec.Key, spec.GroupTitleKey, wantGroupKey)
+			continue
+		}
+		for locale, wantText := range map[i18n.Locale]string{"zh-CN": want.zh, "en-US": want.en} {
+			got := localizer.Localize(i18n.WithLocale(t.Context(), locale), i18n.Key(spec.TitleKey), nil)
+			if got != wantText {
+				t.Errorf("%s %q rendered %q, want %q", locale, spec.TitleKey, got, wantText)
+			}
+		}
+	}
+	if declared != len(wantByType) {
+		t.Errorf("the module declares %d notification types, want %d", declared, len(wantByType))
+	}
+	for key := range wantByType {
+		if !seen[key] {
+			t.Errorf("no declared type carries the key %q", key)
+		}
+	}
+	for locale, want := range map[i18n.Locale]string{"zh-CN": "组织", "en-US": "Organization"} {
+		got := localizer.Localize(i18n.WithLocale(t.Context(), locale), i18n.Key(wantGroupKey), nil)
+		if got != want {
+			t.Errorf("%s %q rendered %q, want %q", locale, wantGroupKey, got, want)
+		}
+	}
+}
 
 func (a *assembly) storedLocale(t *testing.T, who authn.Account, tag string) {
 	t.Helper()

@@ -51,6 +51,8 @@ var notificationTypes = []notification.TypeSpec{
 	{
 		Key:                    notificationTransferRequested,
 		Group:                  "tenant",
+		TitleKey:               "tenant.owner.transfer_requested.title",
+		GroupTitleKey:          "tenant.ownership.group.tenant",
 		DefaultChannels:        []notification.Channel{notification.ChannelInApp},
 		Unsubscribable:         false,
 		RecipientVisibleParams: []string{"tenant", "request", "expires_at"},
@@ -58,6 +60,8 @@ var notificationTypes = []notification.TypeSpec{
 	{
 		Key:                    notificationTransferConfirmed,
 		Group:                  "tenant",
+		TitleKey:               "tenant.owner.transfer_confirmed.title",
+		GroupTitleKey:          "tenant.ownership.group.tenant",
 		DefaultChannels:        []notification.Channel{notification.ChannelInApp},
 		Unsubscribable:         false,
 		RecipientVisibleParams: []string{"tenant"},
@@ -65,6 +69,8 @@ var notificationTypes = []notification.TypeSpec{
 	{
 		Key:                    notificationTransferDeclined,
 		Group:                  "tenant",
+		TitleKey:               "tenant.owner.transfer_declined.title",
+		GroupTitleKey:          "tenant.ownership.group.tenant",
 		DefaultChannels:        []notification.Channel{notification.ChannelInApp},
 		Unsubscribable:         false,
 		RecipientVisibleParams: []string{"tenant"},
@@ -72,6 +78,8 @@ var notificationTypes = []notification.TypeSpec{
 	{
 		Key:                    notificationTransferExpired,
 		Group:                  "tenant",
+		TitleKey:               "tenant.owner.transfer_expired.title",
+		GroupTitleKey:          "tenant.ownership.group.tenant",
 		DefaultChannels:        []notification.Channel{notification.ChannelInApp},
 		Unsubscribable:         false,
 		RecipientVisibleParams: []string{"tenant"},

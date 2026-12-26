@@ -7,5 +7,10 @@
   "tenant.owner.transfer_declined.in_app.title": "转移请求被拒绝",
   "tenant.owner.transfer_declined.in_app.body": "你指定的成员拒绝了 {{tenant}} 的所有权。你仍是该组织的所有者。",
   "tenant.owner.transfer_expired.in_app.title": "转移请求已到期",
-  "tenant.owner.transfer_expired.in_app.body": "{{tenant}} 的所有权转移请求已到期。你仍是该组织的所有者。"
+  "tenant.owner.transfer_expired.in_app.body": "{{tenant}} 的所有权转移请求已到期。你仍是该组织的所有者。",
+  "tenant.owner.transfer_requested.title": "所有权转移请求",
+  "tenant.owner.transfer_confirmed.title": "所有权转移已确认",
+  "tenant.owner.transfer_declined.title": "所有权转移已拒绝",
+  "tenant.owner.transfer_expired.title": "所有权转移已到期",
+  "tenant.ownership.group.tenant": "组织"
 }
