@@ -84,21 +84,40 @@ function usernameRefusalKey(code: string | null): string | null {
   }
 }
 
-/** How a still-parked signup step carries a refusal: the field it belongs to
- * and its text key, or null for the whole-attempt banner. */
-export function signupFieldRefusal(
+/** How a still-parked step carries a refusal: the field it belongs to and its
+ * text key, or null for the whole-attempt banner. */
+export function stepFieldRefusal(
   step: OpenFlowState,
   code: string | null,
 ): { readonly name: string; readonly key: string } | null {
-  if (step.state !== 'signup' || code === null) {
+  if (code === null) {
     return null
   }
-  const key = usernameRefusalKey(code)
-  if (key !== null) {
-    return { name: USERNAME_FIELD, key }
+  if (step.state === 'signup') {
+    const key = usernameRefusalKey(code)
+    if (key !== null) {
+      return { name: USERNAME_FIELD, key }
+    }
+    if (code === 'authn.bad_request' && asksForPassword(step)) {
+      return { name: PASSWORD_FIELD, key: 'signInFlow.signupPasswordPolicy' }
+    }
+    return null
   }
-  if (code === 'authn.bad_request' && asksForPassword(step)) {
-    return { name: PASSWORD_FIELD, key: 'signInFlow.signupPasswordPolicy' }
+  if (code !== 'authn.login_failed') {
+    return null
+  }
+  if (step.state === 'reprove') {
+    return { name: PASSWORD_FIELD, key: 'signInFlow.reproveFailed' }
+  }
+  if (step.state === 'second' && step.next.kind === 'challenge') {
+    return { name: 'code', key: 'signInFlow.codeRejected' }
+  }
+  if (
+    step.state === 'enroll' &&
+    step.next.kind === 'webauthn' &&
+    webauthnStepOf(step.next.options) === 'totp'
+  ) {
+    return { name: 'code', key: 'signInFlow.codeRejected' }
   }
   return null
 }
@@ -121,8 +140,8 @@ export interface FlowStepFieldsProps {
   readonly clientFailure?: string | null
   /** Report a ceremony failure upward, or `null` when a retry begins. */
   readonly onClientFailure?: (key: string | null) => void
-  /** The code of an answer refused while this step stayed parked; a signup
-   * step renders it under the field it names. */
+  /** The code of an answer refused while this step stayed parked; its field
+   * refusal is mapped by `stepFieldRefusal`. */
   readonly failure?: string | null
   /** Cancel the sign-in and return the channel to its first step; omitted
    * renders no cancel control. */
@@ -132,6 +151,8 @@ export interface FlowStepFieldsProps {
   /** The identifier the password channel started with, shown for the step
    * and used to prefill the re-proof identifier field read-only. */
   readonly accountIdentifier?: string
+  /** The viewer changed a field; the caller clears a field refusal it owns. */
+  readonly onFieldChange?: () => void
 }
 
 export interface HumanGatedFlowStepProps {
@@ -167,6 +188,8 @@ export interface HumanGatedFlowStepProps {
   readonly reproved?: boolean
   /** The identifier the password channel started with. */
   readonly accountIdentifier?: string
+  /** The viewer changed a field; the caller clears a field refusal it owns. */
+  readonly onFieldChange?: () => void
 }
 
 /**
@@ -190,6 +213,7 @@ export function HumanGatedFlowStep({
   enrolledKinds,
   reproved,
   accountIdentifier,
+  onFieldChange,
 }: HumanGatedFlowStepProps) {
   const { t } = useAuthUiTranslation()
   const humanScope = stepMaySend(step) ? 'phone' : 'other'
@@ -355,6 +379,7 @@ export function HumanGatedFlowStep({
                 onCancel={onCancel}
                 reproved={reproved}
                 accountIdentifier={accountIdentifier}
+                onFieldChange={onFieldChange}
               />
             ) : null}
           </>
@@ -381,6 +406,7 @@ export function FlowStepFields({
   onCancel,
   reproved = false,
   accountIdentifier,
+  onFieldChange,
 }: FlowStepFieldsProps) {
   const { t } = useAuthUiTranslation()
 
@@ -389,7 +415,7 @@ export function FlowStepFields({
 
   const kindLabel = (kind: string): string => factorKindLabel(kind, t)
 
-  const refusal = signupFieldRefusal(step, failure ?? null)
+  const refusal = stepFieldRefusal(step, failure ?? null)
   const fieldRefusal =
     refusal === null ? null : { name: refusal.name, text: t(refusal.key) }
   const challengeSubmit =
@@ -419,6 +445,7 @@ export function FlowStepFields({
             busy={busy}
             onAnswer={onAnswer}
             onCancel={onCancel}
+            onFieldChange={onFieldChange}
           />
         )
       }
@@ -434,6 +461,7 @@ export function FlowStepFields({
           prefillIdentifier={
             step.state === 'reprove' ? accountIdentifier : undefined
           }
+          onFieldChange={onFieldChange}
           fieldError={
             fieldRefusal !== null &&
             step.next.fields.some((field) => field.name === fieldRefusal.name)
@@ -515,6 +543,10 @@ export function FlowStepFields({
           submit={t('signInFlow.enrollTotpSubmit')}
           onAnswer={onAnswer}
           onCancel={onCancel}
+          codeError={
+            fieldRefusal?.name === 'code' ? fieldRefusal.text : undefined
+          }
+          onFieldChange={onFieldChange}
         />
       ) : (
         <PasskeyFields
@@ -577,15 +609,20 @@ function TotpFields({
   submit,
   onAnswer,
   onCancel,
+  codeError,
+  onFieldChange,
 }: {
   readonly options: unknown
   readonly busy: boolean
   readonly submit: string
   readonly onAnswer: (input: Record<string, string>) => void
   readonly onCancel?: () => void
+  readonly codeError?: string
+  readonly onFieldChange?: () => void
 }) {
   const { t } = useAuthUiTranslation()
   const [value, setValue] = useState('')
+  const panelRef = useRef<HTMLDivElement | null>(null)
   const uri = otpauthUriOf(options)
   const otpauth = useMemo(() => {
     if (uri === null) {
@@ -594,6 +631,13 @@ function TotpFields({
     const parsed = parseOtpauth(uri)
     return parsed.ok ? parsed.otpauth : null
   }, [uri])
+
+  useEffect(() => {
+    if (codeError === undefined || codeError === '') {
+      return
+    }
+    panelRef.current?.querySelector<HTMLInputElement>('input')?.focus()
+  }, [codeError])
 
   const parameters =
     otpauth === null
@@ -605,47 +649,57 @@ function TotpFields({
         ]
 
   return (
-    <TotpEnrollmentPanel
-      otpauthUri={otpauth === null ? undefined : (uri ?? undefined)}
-      qrLabel={t('signInFlow.totpQrLabel')}
-      manualToggleLabel={t('signInFlow.totpManualToggle')}
-      secret={
-        otpauth === null
-          ? undefined
-          : {
-              value: otpauth.secret,
-              display: formatSecretForDisplay(otpauth.secret),
-            }
-      }
-      secretLabel={t('signInFlow.totpSecretLabel')}
-      copyLabel={t('signInFlow.totpCopyLabel')}
-      copiedLabel={t('signInFlow.totpCopiedLabel')}
-      copyVisibleLabel={t('signInFlow.totpCopyVisibleLabel')}
-      parameters={parameters}
-      codeLabel={t('signInFlow.codeLabel')}
-      code={value}
-      onCodeChange={setValue}
-      busy={busy}
-      secondaryAction={
-        onCancel === undefined ? undefined : (
-          <ActionButton type="button" onClick={onCancel}>
-            {t('signInFlow.cancelSignIn')}
+    <Box ref={panelRef} sx={{ display: 'contents' }}>
+      <TotpEnrollmentPanel
+        otpauthUri={otpauth === null ? undefined : (uri ?? undefined)}
+        qrLabel={t('signInFlow.totpQrLabel')}
+        manualToggleLabel={t('signInFlow.totpManualToggle')}
+        secret={
+          otpauth === null
+            ? undefined
+            : {
+                value: otpauth.secret,
+                display: formatSecretForDisplay(otpauth.secret),
+              }
+        }
+        secretLabel={t('signInFlow.totpSecretLabel')}
+        copyLabel={t('signInFlow.totpCopyLabel')}
+        copiedLabel={t('signInFlow.totpCopiedLabel')}
+        copyVisibleLabel={t('signInFlow.totpCopyVisibleLabel')}
+        parameters={parameters}
+        codeLabel={t('signInFlow.codeLabel')}
+        code={value}
+        onCodeChange={(next) => {
+          setValue(next)
+          onFieldChange?.()
+        }}
+        codeError={codeError}
+        busy={busy}
+        secondaryAction={
+          onCancel === undefined ? undefined : (
+            <ActionButton
+              type="button"
+              unavailable={busy}
+              onClick={onCancel}
+            >
+              {t('signInFlow.cancelSignIn')}
+            </ActionButton>
+          )
+        }
+        primaryAction={
+          <ActionButton
+            type="button"
+            emphasis="primary"
+            busy={busy}
+            unavailable={value.trim() === ''}
+            unavailableReason={t('signInFlow.totpCodeRequired')}
+            onClick={() => onAnswer({ code: value.trim() })}
+          >
+            {submit}
           </ActionButton>
-        )
-      }
-      primaryAction={
-        <ActionButton
-          type="button"
-          emphasis="primary"
-          busy={busy}
-          unavailable={value.trim() === ''}
-          unavailableReason={t('signInFlow.totpCodeRequired')}
-          onClick={() => onAnswer({ code: value.trim() })}
-        >
-          {submit}
-        </ActionButton>
-      }
-    />
+        }
+      />
+    </Box>
   )
 }
 
@@ -878,6 +932,7 @@ interface ChallengeFieldsProps {
   readonly onCancel?: () => void
   /** The identifier to prefill into an `identifier` field read-only. */
   readonly prefillIdentifier?: string
+  readonly onFieldChange?: () => void
   /** The refusal to render under one of the fields; that field carries
    * `aria-invalid`, the message as its description, and takes focus. */
   readonly fieldError?: { readonly name: string; readonly text: string } | null
@@ -892,6 +947,7 @@ function ChallengeFields({
   onAnswer,
   onCancel,
   prefillIdentifier,
+  onFieldChange,
   fieldError = null,
 }: ChallengeFieldsProps) {
   const { t } = useAuthUiTranslation()
@@ -958,6 +1014,10 @@ function ChallengeFields({
             render={({ field: bound, invalid, errorText: formError }) => (
               <TextField
                 {...bound}
+                onChange={(event) => {
+                  bound.onChange(event)
+                  onFieldChange?.()
+                }}
                 inputRef={refused ? errorInputRef : undefined}
                 label={fieldLabel(field)}
                 type={field.kind === 'password' || field.secret === true ? 'password' : 'text'}
@@ -997,6 +1057,7 @@ interface SignupAccountFieldsProps {
   readonly busy: boolean
   readonly onAnswer: (input: Record<string, string>) => void
   readonly onCancel?: () => void
+  readonly onFieldChange?: () => void
 }
 
 /** The confirmation input, compared here and never sent. */
@@ -1019,6 +1080,7 @@ function SignupAccountFields({
   busy,
   onAnswer,
   onCancel,
+  onFieldChange,
 }: SignupAccountFieldsProps) {
   const { t } = useAuthUiTranslation()
   const form = useForm<SignupAccountValues>({
@@ -1155,6 +1217,10 @@ function SignupAccountFields({
                 render={({ field: bound, invalid, errorText }) => (
                   <TextField
                     {...bound}
+                    onChange={(event) => {
+                      bound.onChange(event)
+                      onFieldChange?.()
+                    }}
                     inputRef={(element) => {
                       inputRefs.current[field.name] = element
                     }}
@@ -1205,6 +1271,10 @@ function SignupAccountFields({
                   render={({ field: bound, invalid, errorText }) => (
                     <TextField
                       {...bound}
+                      onChange={(event) => {
+                        bound.onChange(event)
+                        onFieldChange?.()
+                      }}
                       label={t('register.confirmPasswordLabel')}
                       type="password"
                       autoComplete="new-password"

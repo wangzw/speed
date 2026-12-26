@@ -26,13 +26,14 @@ import {
 } from '@speed/ui-kit'
 import { humanGateNeedsProof, useHumanVerification } from '@speed/auth-core'
 import type { HumanScope } from '@speed/auth-core'
+import { webauthnStepOf } from '@speed/auth-core/webauthn'
 import { useAuthUiTranslation } from './translation.js'
 import { fieldLabel, methodLabel } from './labels.js'
 import {
   ChannelFeedbackRegion,
   useChannelFeedback,
 } from './write-feedback.js'
-import { HumanGatedFlowStep } from './flow-step.js'
+import { HumanGatedFlowStep, stepFieldRefusal } from './flow-step.js'
 import { retryWaitMs } from './retry-wait.js'
 import { firstControl, stepKey, useStepFocus } from './step-focus.js'
 import { useFlowDriver } from './use-flow-driver.js'
@@ -97,6 +98,7 @@ export function DescriptorSignInForm({
   const driver = useFlowDriver(session, {
     beforeStart,
     onFailure: (code, error) => feedback.fail(code, retryWaitMs(error)),
+    onFlowExpired: () => feedback.failLocal('signInFlow.expired'),
     onSettled: () => {
       try {
         onSignedIn?.()
@@ -209,6 +211,14 @@ export function DescriptorSignInForm({
   const surfaceRef = useStepFocus(
     driver.step === null ? 'descriptor-fields' : stepKey(driver.step),
   )
+  const parkedFailure =
+    feedback.outcome !== null && feedback.outcome.kind === 'failure'
+      ? feedback.outcome.code
+      : null
+  const fieldRefusal =
+    driver.step !== null && parkedFailure !== null
+      ? stepFieldRefusal(driver.step, parkedFailure)
+      : null
 
   if (driver.step !== null) {
     return (
@@ -230,12 +240,20 @@ export function DescriptorSignInForm({
           onCancel={cancelSignIn}
           enrolledKinds={driver.enrolledKinds}
           reproved={driver.reproved}
+          failure={parkedFailure}
+          onFieldChange={() => {
+            if (fieldRefusal !== null) {
+              feedback.reset()
+            }
+          }}
           clientFailure={feedback.localFailure}
           onClientFailure={(key) =>
             key === null ? feedback.clearLocal() : feedback.failLocal(key)
           }
         />
-        <ChannelFeedbackRegion feedback={feedback} />
+        {fieldRefusal === null ? (
+          <ChannelFeedbackRegion feedback={feedback} />
+        ) : null}
       </Box>
     )
   }
@@ -567,13 +585,20 @@ export function PasskeySignIn({
     beforeStart,
     onFailure: (code, error) => {
       // The server's uniform login_failed sentence names credentials this
-      // channel never asked for, so the channel words that code itself.
-      if (code === 'authn.login_failed') {
+      // channel never asked for, so the channel words that code itself for a
+      // refused entry or assertion; a later step's field names its own value.
+      const current = driver.currentStep()
+      const passkeyStep =
+        current === null ||
+        (current.next.kind === 'webauthn' &&
+          webauthnStepOf(current.next.options) === 'assert')
+      if (code === 'authn.login_failed' && passkeyStep) {
         feedback.failLocal('signInFlow.passkeyRefused')
         return
       }
       feedback.fail(code, retryWaitMs(error))
     },
+    onFlowExpired: () => feedback.failLocal('signInFlow.expired'),
     onSettled: () => {
       try {
         onSignedIn?.()
@@ -603,6 +628,14 @@ export function PasskeySignIn({
   const surfaceRef = useStepFocus(
     driver.step === null ? 'passkey-entry' : stepKey(driver.step),
   )
+  const parkedFailure =
+    feedback.outcome !== null && feedback.outcome.kind === 'failure'
+      ? feedback.outcome.code
+      : null
+  const fieldRefusal =
+    driver.step !== null && parkedFailure !== null
+      ? stepFieldRefusal(driver.step, parkedFailure)
+      : null
 
   return (
     <Box
@@ -639,13 +672,21 @@ export function PasskeySignIn({
           onCancel={cancelSignIn}
           enrolledKinds={driver.enrolledKinds}
           reproved={driver.reproved}
+          failure={parkedFailure}
+          onFieldChange={() => {
+            if (fieldRefusal !== null) {
+              feedback.reset()
+            }
+          }}
           clientFailure={feedback.localFailure}
           onClientFailure={(key) =>
             key === null ? feedback.clearLocal() : feedback.failLocal(key)
           }
         />
       )}
-      <ChannelFeedbackRegion feedback={feedback} />
+      {fieldRefusal === null ? (
+        <ChannelFeedbackRegion feedback={feedback} />
+      ) : null}
     </Box>
   )
 }

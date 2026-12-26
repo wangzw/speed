@@ -18,7 +18,10 @@ import {
   ChannelFeedbackRegion,
   useChannelFeedback,
 } from './internal/write-feedback.js'
-import { HumanGatedFlowStep } from './internal/flow-step.js'
+import {
+  HumanGatedFlowStep,
+  stepFieldRefusal,
+} from './internal/flow-step.js'
 import { retryWaitMs } from './internal/retry-wait.js'
 import { isPastFirstStep } from './internal/flow.js'
 import { stepKey, useStepFocus } from './internal/step-focus.js'
@@ -99,6 +102,11 @@ export function PasswordSignInForm({
       }
       feedback.fail(code, retryWaitMs(error))
     },
+    onFlowExpired: () => {
+      feedback.failLocal('signInFlow.expiredKeepPassword', {
+        action: t('passwordSignIn.submit'),
+      })
+    },
     onSettled: () => {
       try {
         onSignedIn?.()
@@ -153,6 +161,14 @@ export function PasswordSignInForm({
   const submitBusy = form.formState.isSubmitting || driver.busy
 
   const guardedSubmit = useActivationGuard(onSubmit, { busy: driver.busy })
+  const parkedFailure =
+    feedback.outcome !== null && feedback.outcome.kind === 'failure'
+      ? feedback.outcome.code
+      : null
+  const fieldRefusal =
+    driver.step !== null && parkedFailure !== null
+      ? stepFieldRefusal(driver.step, parkedFailure)
+      : null
 
   if (driver.step !== null) {
     return (
@@ -175,12 +191,20 @@ export function PasswordSignInForm({
           enrolledKinds={driver.enrolledKinds}
           reproved={driver.reproved}
           accountIdentifier={accountIdentifier}
+          failure={parkedFailure}
+          onFieldChange={() => {
+            if (fieldRefusal !== null) {
+              feedback.reset()
+            }
+          }}
           clientFailure={feedback.localFailure}
           onClientFailure={(key) =>
             key === null ? feedback.clearLocal() : feedback.failLocal(key)
           }
         />
-        <ChannelFeedbackRegion feedback={feedback} />
+        {fieldRefusal === null ? (
+          <ChannelFeedbackRegion feedback={feedback} />
+        ) : null}
       </Box>
     )
   }

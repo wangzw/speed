@@ -526,7 +526,7 @@ describe('SMSSignInForm', () => {
     expect(code).toHaveValue('0000001')
   })
 
-  it('keep the generic refusal for a step after the code', async () => {
+  it('puts a refused second-factor code on its field, not the SMS login sentence', async () => {
     const harness = makeHarness({
       [LOGIN_START]: () => codeChallenge(),
       [LOGIN_ANSWER]: (call) => {
@@ -549,18 +549,16 @@ describe('SMSSignInForm', () => {
     const user = userEvent.setup()
     await user.type(await screen.findByLabelText(zhCN.smsSignIn.codeLabel), '123456')
     await user.click(screen.getByRole('button', { name: zhCN.smsSignIn.submit }))
-    await user.type(
-      await screen.findByLabelText(zhCN.smsSignIn.codeLabel),
-      '000000',
-    )
+    const second = await screen.findByLabelText(zhCN.smsSignIn.codeLabel)
+    await user.type(second, '000000')
     await user.click(
       screen.getByRole('button', { name: zhCN.signInFlow.verifySubmit }),
     )
     await waitFor(() =>
-      expect(screen.getByRole('alert')).toHaveTextContent(
-        zhCN.errors.authn.login_failed,
-      ),
+      expect(second).toHaveAttribute('aria-invalid', 'true'),
     )
+    expect(second).toHaveAccessibleDescription(zhCN.signInFlow.codeRejected)
+    expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.queryByText(zhCN.smsSignIn.loginFailed)).toBeNull()
   })
 
@@ -768,8 +766,11 @@ describe('SMSSignInForm', () => {
     await user.click(screen.getByRole('button', { name: zhCN.smsSignIn.submit }))
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent(
-        zhCN.errors.authn.flow_invalid,
+        zhCN.signInFlow.expired,
       ),
+    )
+    expect(screen.getByRole('alert')).not.toHaveTextContent(
+      zhCN.errors.authn.flow_invalid,
     )
     expect(screen.getByLabelText(zhCN.smsSignIn.phoneLabel)).toBeInTheDocument()
     expect(
@@ -1900,7 +1901,7 @@ describe('SMSSignInForm', () => {
         }
         answers += 1
         if (answers === 1) {
-          throw apiError(401, 'authn.login_failed')
+          throw apiError(503, 'authn.unavailable')
         }
         return openFlow({
           seq: 4,
@@ -1925,7 +1926,7 @@ describe('SMSSignInForm', () => {
     await user.click(screen.getByRole('button', { name: zhCN.signInFlow.verifySubmit }))
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent(
-        zhCN.errors.authn.login_failed,
+        zhCN.errors.authn.unavailable,
       ),
     )
     await user.click(screen.getByRole('button', { name: zhCN.signInFlow.verifySubmit }))

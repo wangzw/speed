@@ -221,6 +221,47 @@ describe('useFlowDriver', () => {
     expect(result.current.step).toMatchObject({ seq: 1 })
   })
 
+  it('reports an answer to a parked step as expired while a start keeps the original code', async () => {
+    const harness = makeCookieHarness({
+      [LOGIN_START]: () => openFlow({ seq: 1, next: CODE_STEP }),
+    })
+    const onFailure = vi.fn()
+    const onFlowExpired = vi.fn()
+    const { result } = renderHook(() =>
+      useFlowDriver(harness.session, {
+        onFailure,
+        onFlowExpired,
+        onSettled: vi.fn(),
+      }),
+    )
+
+    await act(async () => {
+      await result.current.start(startRequest())
+    })
+    expect(result.current.step).not.toBeNull()
+    vi.spyOn(harness.session, 'answerFlow').mockRejectedValue(
+      apiError(401, 'authn.flow_invalid'),
+    )
+    await act(async () => {
+      await result.current.answer({ code: '123456' })
+    })
+    expect(onFlowExpired).toHaveBeenCalledTimes(1)
+    expect(onFailure).not.toHaveBeenCalled()
+    expect(result.current.step).toBeNull()
+
+    vi.spyOn(harness.session, 'startFlow').mockRejectedValue(
+      apiError(401, 'authn.flow_invalid'),
+    )
+    await act(async () => {
+      await result.current.start(startRequest())
+    })
+    expect(onFailure).toHaveBeenCalledWith(
+      'authn.flow_invalid',
+      expect.anything(),
+    )
+    expect(onFlowExpired).toHaveBeenCalledTimes(1)
+  })
+
   it('leaves no step to resend when a committed login’s profile read fails', async () => {
     const refused = apiError(503, 'client.http.503')
     let profiles = 0

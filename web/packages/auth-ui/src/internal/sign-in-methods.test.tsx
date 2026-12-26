@@ -10,6 +10,7 @@ import { renderWithProviders } from '../../test-utils/render.js'
 import {
   CAPTCHA_CHALLENGE,
   LOGIN_ABANDON,
+  LOGIN_ANSWER,
   LOGIN_START,
   SSO_DISCOVER,
   apiError,
@@ -650,4 +651,33 @@ describe('sign-in entries keep the initiating control through a write', () => {
     }
   })
 
+  it('puts a refused second-factor code on its field instead of the passkey banner', async () => {
+    const harness = makeHarness({
+      [LOGIN_START]: SECOND_FACTOR_CHALLENGE,
+      [LOGIN_ANSWER]: () => {
+        throw apiError(401, 'authn.login_failed')
+      },
+    })
+    renderWithProviders(
+      <PasskeySignIn
+        session={harness.session}
+        method={{ name: 'passkey', kind: 'webauthn', label: 'Passkey' }}
+      />,
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Passkey' }))
+    const code = await screen.findByLabelText(zhCN.smsSignIn.codeLabel)
+    await user.type(code, '000000')
+    await user.click(
+      screen.getByRole('button', { name: zhCN.signInFlow.verifySubmit }),
+    )
+
+    await waitFor(() =>
+      expect(code).toHaveAttribute('aria-invalid', 'true'),
+    )
+    expect(code).toHaveAccessibleDescription(zhCN.signInFlow.codeRejected)
+    expect(code).toHaveFocus()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText(zhCN.signInFlow.passkeyRefused)).toBeNull()
+  })
 })

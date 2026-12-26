@@ -802,6 +802,182 @@ describe('PasswordSignInForm', () => {
     )
   })
 
+  it('puts a refused re-proof password on its field without a banner', async () => {
+    const harness = makeHarness({
+      [LOGIN_START]: () =>
+        openFlow({
+          seq: 1,
+          state: 'reprove',
+          next: {
+            kind: 'challenge',
+            fields: [
+              { name: 'identifier', kind: 'text', required: true },
+              {
+                name: 'password',
+                kind: 'password',
+                required: true,
+                secret: true,
+              },
+            ],
+          },
+        }),
+      [LOGIN_ANSWER]: () => {
+        throw apiError(401, 'authn.login_failed')
+      },
+    })
+    renderWithProviders(<PasswordSignInForm session={harness.session} />)
+    await fillAndSubmit('alice@example.com', 'wrong-pass', ZH_LABELS)
+    await screen.findByRole('heading', {
+      level: 2,
+      name: zhCN.signInFlow.reproveTitle,
+    })
+    const user = userEvent.setup()
+    const password = screen.getByLabelText(
+      zhCN.passwordSignIn.passwordLabel,
+    )
+    await user.type(password, 'wrong-pass')
+    await user.click(
+      screen.getByRole('button', { name: zhCN.signInFlow.reproveSubmit }),
+    )
+
+    await waitFor(() =>
+      expect(password).toHaveAttribute('aria-invalid', 'true'),
+    )
+    expect(password).toHaveAccessibleDescription(
+      zhCN.signInFlow.reproveFailed,
+    )
+    expect(password).toHaveFocus()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText(zhCN.errors.authn.login_failed)).toBeNull()
+  })
+
+  it('puts a refused authenticator code on its field without a banner and clears it on edit', async () => {
+    const harness = makeHarness({
+      [LOGIN_START]: () =>
+        openFlow({
+          seq: 1,
+          state: 'enroll',
+          next: { kind: 'webauthn', options: { otpauth_uri: OTPAUTH_URI } },
+        }),
+      [LOGIN_ANSWER]: () => {
+        throw apiError(401, 'authn.login_failed')
+      },
+    })
+    renderWithProviders(<PasswordSignInForm session={harness.session} />)
+    await fillAndSubmit('alice@example.com', 's3cret-pass', ZH_LABELS)
+    const user = userEvent.setup()
+    const code = await screen.findByLabelText(zhCN.signInFlow.codeLabel)
+    await user.type(code, '000000')
+    await user.click(
+      screen.getByRole('button', { name: zhCN.signInFlow.enrollTotpSubmit }),
+    )
+
+    await waitFor(() =>
+      expect(code).toHaveAttribute('aria-invalid', 'true'),
+    )
+    expect(code).toHaveAccessibleDescription(zhCN.signInFlow.codeRejected)
+    expect(code).toHaveFocus()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText(zhCN.errors.authn.login_failed)).toBeNull()
+
+    await user.clear(code)
+    await waitFor(() =>
+      expect(code).not.toHaveAttribute('aria-invalid', 'true'),
+    )
+    expect(screen.queryByText(zhCN.signInFlow.codeRejected)).toBeNull()
+  })
+
+  it('puts a refused second-factor code on its field without a banner and clears it on edit', async () => {
+    const harness = makeHarness({
+      [LOGIN_START]: () =>
+        openFlow({
+          seq: 1,
+          state: 'second',
+          next: { kind: 'factor', factors: [{ id: 'f1', kind: 'totp' }] },
+        }),
+      [LOGIN_ANSWER]: (call) => {
+        const body = call.options?.body as {
+          input?: Record<string, string>
+        }
+        if (body.input?.code === undefined) {
+          return openFlow({
+            seq: 2,
+            state: 'second',
+            next: {
+              kind: 'challenge',
+              fields: [{ name: 'code', kind: 'code', required: true }],
+            },
+          })
+        }
+        throw apiError(401, 'authn.login_failed')
+      },
+    })
+    renderWithProviders(<PasswordSignInForm session={harness.session} />)
+    await fillAndSubmit('alice@example.com', 's3cret-pass', ZH_LABELS)
+    const user = userEvent.setup()
+    const code = await screen.findByLabelText(zhCN.smsSignIn.codeLabel)
+    await user.type(code, '000000')
+    await user.click(
+      screen.getByRole('button', { name: zhCN.signInFlow.verifySubmit }),
+    )
+
+    await waitFor(() =>
+      expect(code).toHaveAttribute('aria-invalid', 'true'),
+    )
+    expect(code).toHaveAccessibleDescription(zhCN.signInFlow.codeRejected)
+    expect(code).toHaveFocus()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText(zhCN.errors.authn.login_failed)).toBeNull()
+
+    await user.clear(code)
+    await waitFor(() =>
+      expect(screen.queryByText(zhCN.signInFlow.codeRejected)).toBeNull(),
+    )
+    await user.type(code, '1')
+    await waitFor(() =>
+      expect(code).not.toHaveAttribute('aria-invalid', 'true'),
+    )
+  })
+
+  it('keeps the identifier and password and explains an expired parked flow', async () => {
+    const harness = makeHarness({
+      [LOGIN_START]: () =>
+        openFlow({
+          seq: 1,
+          state: 'second',
+          next: {
+            kind: 'challenge',
+            fields: [{ name: 'code', kind: 'code', required: true }],
+          },
+        }),
+      [LOGIN_ANSWER]: () => {
+        throw apiError(401, 'authn.flow_invalid')
+      },
+    })
+    renderWithProviders(<PasswordSignInForm session={harness.session} />)
+    await fillAndSubmit('alice@example.com', 's3cret-pass', ZH_LABELS)
+    const user = userEvent.setup()
+    const code = await screen.findByLabelText(zhCN.smsSignIn.codeLabel)
+    await user.type(code, '123456')
+    await user.click(
+      screen.getByRole('button', { name: zhCN.signInFlow.verifySubmit }),
+    )
+
+    expect(
+      await screen.findByLabelText(zhCN.passwordSignIn.identifierLabel),
+    ).toHaveValue('alice@example.com')
+    expect(
+      screen.getByLabelText(zhCN.passwordSignIn.passwordLabel),
+    ).toHaveValue('s3cret-pass')
+    const alert = await screen.findByRole('alert')
+    const expected = zhCN.signInFlow.expiredKeepPassword.replace(
+      '{{action}}',
+      zhCN.passwordSignIn.submit,
+    )
+    expect(alert).toHaveTextContent(expected)
+    expect(alert).not.toHaveTextContent(zhCN.errors.authn.flow_invalid)
+  })
+
   it('cancel the parked step and clear only the password while keeping the identifier', async () => {
     const harness = makeHarness({
       [LOGIN_START]: () =>
@@ -1274,7 +1450,7 @@ describe('PasswordSignInForm', () => {
       [LOGIN_ANSWER]: () => {
         answers += 1
         if (answers === 1) {
-          throw apiError(401, 'authn.login_failed')
+          throw apiError(503, 'authn.unavailable')
         }
         return openFlow({
           seq: 3,
@@ -1294,7 +1470,7 @@ describe('PasswordSignInForm', () => {
     await user.click(screen.getByRole('button', { name: zhCN.signInFlow.verifySubmit }))
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent(
-        zhCN.errors.authn.login_failed,
+        zhCN.errors.authn.unavailable,
       ),
     )
     await user.click(screen.getByRole('button', { name: zhCN.signInFlow.verifySubmit }))

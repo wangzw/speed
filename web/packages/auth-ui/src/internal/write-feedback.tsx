@@ -13,9 +13,13 @@ import { useAuthUiTranslation } from './translation.js'
 export interface ChannelFeedback {
   readonly outcome: WriteOutcome | null
   readonly localFailure: string | null
+  readonly localFailureParams?: Record<string, string>
   readonly reset: () => void
   readonly fail: (code: string, retryAfterMs?: number) => void
-  readonly failLocal: (key: string) => void
+  readonly failLocal: (
+    key: string,
+    params?: Record<string, string>,
+  ) => void
   readonly clearLocal: () => void
 }
 
@@ -26,15 +30,20 @@ export function useChannelFeedback(): ChannelFeedback {
     fail: failSlot,
   } = useWriteFeedback()
   const [localFailure, setLocalFailure] = useState<string | null>(null)
+  const [localFailureParams, setLocalFailureParams] = useState<
+    Record<string, string> | undefined
+  >(undefined)
 
   const reset = useCallback(() => {
     setLocalFailure(null)
+    setLocalFailureParams(undefined)
     resetSlot()
   }, [resetSlot])
 
   const fail = useCallback(
     (code: string, retryAfterMs?: number) => {
       setLocalFailure(null)
+      setLocalFailureParams(undefined)
       failSlot(
         retryAfterMs === undefined ? { code } : { code, retryAfterMs },
       )
@@ -43,18 +52,28 @@ export function useChannelFeedback(): ChannelFeedback {
   )
 
   const failLocal = useCallback(
-    (key: string) => {
+    (key: string, params?: Record<string, string>) => {
       resetSlot()
       setLocalFailure(key)
+      setLocalFailureParams(params)
     },
     [resetSlot],
   )
 
   const clearLocal = useCallback(() => {
     setLocalFailure(null)
+    setLocalFailureParams(undefined)
   }, [])
 
-  return { outcome, localFailure, reset, fail, failLocal, clearLocal }
+  return {
+    outcome,
+    localFailure,
+    localFailureParams,
+    reset,
+    fail,
+    failLocal,
+    clearLocal,
+  }
 }
 
 export interface ChannelFeedbackRegionProps {
@@ -78,7 +97,9 @@ export function ChannelFeedbackRegion({
       />
       {feedback.localFailure === null ? null : (
         <Alert severity="error" role="alert" sx={{ width: '100%' }}>
-          {t(feedback.localFailure)}
+          {feedback.localFailureParams === undefined
+            ? t(feedback.localFailure)
+            : t(feedback.localFailure, feedback.localFailureParams)}
         </Alert>
       )}
     </>

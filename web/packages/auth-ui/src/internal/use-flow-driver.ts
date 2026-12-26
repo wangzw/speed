@@ -34,6 +34,10 @@ export interface FlowDriverCallbacks {
   /** A failure's code and the rejection it came from; the rejection may carry
    * facts the component reads (a 429's stated wait). */
   readonly onFailure: (code: string, error: unknown) => void
+  /** An answer to a parked step was refused because the flow is gone: the
+   * step is dropped and the channel explains the expired sign-in. Omitted,
+   * the failure goes to `onFailure` with its original code. */
+  readonly onFlowExpired?: () => void
   /** The flow settled with a completion outcome (fired once). */
   readonly onSettled: (state: SettledFlowState) => void
   /**
@@ -167,7 +171,10 @@ export function useFlowDriver(
   )
 
   const run = useCallback(
-    async (operation: () => Promise<AuthnFlowState>): Promise<boolean> => {
+    async (
+      operation: () => Promise<AuthnFlowState>,
+      parkedAnswer = false,
+    ): Promise<boolean> => {
       setBusy(true)
       try {
         await advance(await operation())
@@ -185,7 +192,15 @@ export function useFlowDriver(
           clearHistory()
           park(null)
         }
-        callbacksRef.current.onFailure(code, error)
+        if (
+          parkedAnswer &&
+          code === FLOW_INVALID &&
+          callbacksRef.current.onFlowExpired !== undefined
+        ) {
+          callbacksRef.current.onFlowExpired()
+        } else {
+          callbacksRef.current.onFailure(code, error)
+        }
         return false
       } finally {
         setBusy(false)
@@ -235,13 +250,15 @@ export function useFlowDriver(
         current.state === 'enroll' && merged.kind !== undefined
           ? merged.kind
           : null
-      const settled = run(() =>
-        session.answerFlow({
-          seq: current.seq,
-          step: answerStepFor(current),
-          input: merged,
-          ...(humanProof === undefined ? {} : { human_proof: humanProof }),
-        }),
+      const settled = run(
+        () =>
+          session.answerFlow({
+            seq: current.seq,
+            step: answerStepFor(current),
+            input: merged,
+            ...(humanProof === undefined ? {} : { human_proof: humanProof }),
+          }),
+        true,
       )
       if (enrolledKind === null) {
         return settled

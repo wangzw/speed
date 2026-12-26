@@ -29,7 +29,10 @@ import {
   ChannelFeedbackRegion,
   useChannelFeedback,
 } from './internal/write-feedback.js'
-import { HumanGatedFlowStep, signupFieldRefusal } from './internal/flow-step.js'
+import {
+  HumanGatedFlowStep,
+  stepFieldRefusal,
+} from './internal/flow-step.js'
 import { FlowExpired } from './internal/flow-expired.js'
 import { retryWaitMs } from './internal/retry-wait.js'
 import { isPastFirstStep } from './internal/flow.js'
@@ -180,6 +183,16 @@ export function SMSSignInForm({
       if (wait !== undefined) {
         holdResend(wait, true)
       }
+    },
+    onFlowExpired: () => {
+      if (answeredSignupRef.current) {
+        setSignupExpired(true)
+        setLocalNotice(null)
+        feedback.reset()
+        return
+      }
+      setLocalNotice(null)
+      feedback.failLocal('signInFlow.expired')
     },
     onSuperseded: () => {
       const code = lastCodeRef.current
@@ -513,7 +526,7 @@ export function SMSSignInForm({
       : null
   const fieldRefusal =
     driver.step !== null && parkedFailure !== null
-      ? signupFieldRefusal(driver.step, parkedFailure)
+      ? stepFieldRefusal(driver.step, parkedFailure)
       : null
 
   const humanBlock = (
@@ -554,6 +567,11 @@ export function SMSSignInForm({
           onCancel={cancelSignIn}
           enrolledKinds={driver.enrolledKinds}
           reproved={driver.reproved}
+          onFieldChange={() => {
+            if (fieldRefusal !== null) {
+              resetScope()
+            }
+          }}
           clientFailure={feedback.localFailure}
           onClientFailure={(key) =>
             key === null ? feedback.clearLocal() : feedback.failLocal(key)

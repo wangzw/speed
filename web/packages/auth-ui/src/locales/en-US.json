@@ -6,7 +6,7 @@
     "newPasswordLabel": "New password",
     "submit": "Sign in",
     "forgotPassword": "Forgot your password?",
-    "loginFailed": "The email or username and password are incorrect."
+    "loginFailed": "The email, username or password is incorrect."
   },
   "passwordReset": {
     "title": "Reset your password",
@@ -82,6 +82,10 @@
     "enrolledNotice": "{{kind}} added.",
     "reproveDescription": "To confirm it is you, enter your password once more.",
     "reproveSubmit": "Confirm password",
+    "reproveFailed": "The password is incorrect.",
+    "codeRejected": "The code is incorrect or has expired.",
+    "expiredKeepPassword": "Too much time passed between two steps, so this sign-in has expired. Your password is still filled in; select \"{{action}}\" to continue.",
+    "expired": "Too much time passed between two steps, so this sign-in has expired. Please start again.",
     "unsupportedStep": "This step cannot be completed on this page.",
     "unsupportedStepAction": "Back to the first step",
     "enrollTotpHelp": "Scan the QR code with your authenticator app, then enter the 6-digit code the app shows.",

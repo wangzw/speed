@@ -1516,6 +1516,7 @@ function renderGated(
     readonly enrolledKinds?: readonly string[]
     readonly reproved?: boolean
     readonly accountIdentifier?: string
+    readonly failure?: string | null
     readonly busy?: boolean
   } = {},
 ) {
@@ -1534,6 +1535,7 @@ function renderGated(
         enrolledKinds={options.enrolledKinds}
         reproved={options.reproved}
         accountIdentifier={options.accountIdentifier}
+        failure={options.failure}
       />
     </>,
   )
@@ -2004,6 +2006,27 @@ describe('SignInStepFrame factor switches', () => {
       screen.getByLabelText(zhCN.smsSignIn.codeLabel),
     ).toBeInTheDocument()
     expect(onAnswer).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('SignInStepFrame field refusals', () => {
+  it('maps a second-factor login failure to the code field and focuses it', () => {
+    renderGated(
+      {
+        seq: 2,
+        state: 'second',
+        next: {
+          kind: 'challenge',
+          fields: [{ name: 'code', kind: 'code', required: true }],
+        },
+      },
+      { failure: 'authn.login_failed' },
+    )
+
+    const code = screen.getByLabelText(zhCN.smsSignIn.codeLabel)
+    expect(code).toHaveAttribute('aria-invalid', 'true')
+    expect(code).toHaveAccessibleDescription(zhCN.signInFlow.codeRejected)
+    expect(code).toHaveFocus()
   })
 })
 

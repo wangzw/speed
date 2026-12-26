@@ -15,7 +15,7 @@ import {
 import { RetryAction } from './internal/retry-action.js'
 import {
   HumanGatedFlowStep,
-  signupFieldRefusal,
+  stepFieldRefusal,
 } from './internal/flow-step.js'
 import { FlowExpired } from './internal/flow-expired.js'
 import { retryWaitMs } from './internal/retry-wait.js'
@@ -262,7 +262,7 @@ export function SocialCallbackHandler({
       : feedback.outcome.code
   const fieldRefusal =
     driver.step !== null && failureCode !== null
-      ? signupFieldRefusal(driver.step, failureCode)
+      ? stepFieldRefusal(driver.step, failureCode)
       : null
   const bannerFailure =
     failureCode === null || fieldRefusal !== null ? null : failureCode
@@ -362,6 +362,11 @@ export function SocialCallbackHandler({
               }
               unsupportedLabel={t('socialCallback.retry')}
               failure={failureCode}
+              onFieldChange={() => {
+                if (fieldRefusal !== null) {
+                  resetFeedback()
+                }
+              }}
             />
             {/* A refused answer that left the flow on this step keeps its
                 banner beneath the step; a signup field refusal renders under
