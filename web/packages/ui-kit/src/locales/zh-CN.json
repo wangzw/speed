@@ -18,7 +18,7 @@
     "message": "此操作会立即生效，且无法在界面上撤销。请确认后继续。",
     "confirmLabel": "确认",
     "cancelLabel": "取消",
-    "confirmAgainLabel": "再次点击确认"
+    "acknowledgeRequired": "请先勾选上面的确认项。"
   },
   "sidePanel": {
     "closeLabel": "关闭"

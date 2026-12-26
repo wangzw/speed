@@ -111,7 +111,6 @@ const PUBLIC_EXPORTS = [
   'AsyncSectionProps',
   'AsyncSectionRefusedState',
   'AsyncSectionStaleState',
-  'CONFIRM_ARM_LOCKOUT_MS',
   'ConfirmDialog',
   'ConfirmDialogProps',
   'ConfirmDialogVariant',

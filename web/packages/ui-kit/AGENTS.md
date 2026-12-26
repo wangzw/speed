@@ -111,7 +111,7 @@ plumbing and deliberately not exported.
 - **Components are fully controlled.** No fetch, no data mutation, no
   business state, no implicit sorting, slicing or filtering of `rows` —
   every knob is a prop the host owns and a callback the component
-  fires. Interaction-only state (a confirm's arming, a tooltip's open)
+  fires. Interaction-only state (a confirm's acknowledgement tick, a tooltip's open)
   is the allowed exception and must be provably interaction-local.
   `SidePanel` follows the same contract: `open`, `busy`, `children` and
   the optional `actions` footer are host props, the close button, Escape
@@ -125,7 +125,7 @@ plumbing and deliberately not exported.
   hold host-facing state, and their state belongs to the calling host
   component.** `useInertSelectMenu` holds only the select's
   interaction-local open state, the same allowed exception as the
-  confirm's arming; it is not host state.
+  confirm's acknowledgement tick; it is not host state.
   Every component above stays controlled; `useAppThemeMode`,
   `useDisplayTimeZone` and `usePhoneCountryDefault` read provider
   context and hold no state of their own (the mode hook also exposes the
@@ -169,7 +169,7 @@ plumbing and deliberately not exported.
   `ariaLabelledBy`, `DataTableFilter.label` / `placeholder`,
   `DataTablePagination.unavailable` / `reading` (both default to false,
   the value meaning no write or page read in flight),
-  `ConfirmDialog.children` / `confirmDisabled` /
+  `ConfirmDialog.acknowledgement` / `children` / `confirmDisabled` /
   `confirmDisabledReason`, `PhoneNumberField.preferredCountries` /
   `readOnly` (`readOnly` defaults to false and leaves both inputs
   editable),
@@ -187,7 +187,10 @@ plumbing and deliberately not exported.
   it switches the control from the icon face to a text-button face, so
   there is no namespace default behind it. `ConfirmDialog.children` is rendered
   outside `aria-describedby` by contract -- the message stays the
-  description. `AsyncSection.refusedState` carries the caller's
+  description, and `acknowledgement` renders its required checkbox on
+  the same side of that line; a danger dialog opens with focus on Cancel
+  unless `initialFocus="host"` leaves it to an `autoFocus` field in
+  `children`. `AsyncSection.refusedState` carries the caller's
   refusal copy and is never derived here: ui-kit inspects no status and
   knows no permission semantics.
 

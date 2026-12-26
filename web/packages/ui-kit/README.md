@@ -51,7 +51,7 @@ reads no bundle of its own.
 | `activation-guard.ts` | `useActivationGuard`, `ActivationGuardState` |
 | `inert-background.ts` | `useInertBackground`, `useInertSelectMenu`, `InertSelectMenuProps` |
 | `components/EmptyState.tsx` | `EmptyState`, `EmptyStateProps`, `EmptyStateVariant`, `EmptyStateHeadingLevel`, `EmptyStateNoHeading` |
-| `components/ConfirmDialog.tsx` | `ConfirmDialog`, `ConfirmDialogProps`, `ConfirmDialogVariant`, `CONFIRM_ARM_LOCKOUT_MS` |
+| `components/ConfirmDialog.tsx` | `ConfirmDialog`, `ConfirmDialogProps`, `ConfirmDialogVariant` |
 | `components/SidePanel.tsx` | `SidePanel`, `SidePanelProps`, `SidePanelSize` |
 | `components/FileUploader.tsx` | `FileUploader`, `FileUploaderProps`, `FileUploaderRow`, `FileUploaderRowStatus` |
 | `components/FormField.tsx` | `FormField`, `FormFieldProps`, `FormFieldRenderState`, `REQUIRED_ERROR_KEY` |
@@ -457,7 +457,7 @@ reports up through a callback -- an upload in flight is host state,
 running in the host's own transport code, and the component never holds
 a File past the event handler that received it. The one
 interaction-local details anywhere in the family are ConfirmDialog's
-double-confirm arming (interaction state that resets whenever the
+acknowledgement tick (interaction state that resets whenever the
 dialog closes) and `useInertSelectMenu`'s open state, which a `Select`
 must be controlled by for the background hook to follow its menu;
 nothing else is local, and no component fetches or keeps business
@@ -724,19 +724,19 @@ The controlled confirmation modal. `open` shows it, `onConfirm` /
 `onCancel` report the two exits; Escape and backdrop clicks call
 `onCancel`, never `onConfirm`. `confirmLoading` renders the confirm
 button busy and freezes both exits. Variants: `'default'`, and
-`'danger'` for destructive confirmations, which paints the confirm
-button in the error palette role and -- paired with `doubleConfirm` --
-re-labels the button with the built-in "click again" text on the first
-click, firing `onConfirm` only on the second. The arming click also
-holds the confirm button inert for `CONFIRM_ARM_LOCKOUT_MS` (600ms):
-the window outlasts the platform double-click threshold, so a double
-click -- two clicks, the second one landing on the re-labelled button
-~100-200ms after the first -- cannot skip the guard, while a user who
-read the new label clicks after the window by construction. The two-step
-guard is interaction state only and resets whenever the dialog closes
-(which also cancels the lockout's pending re-enable timer); the lockout
-covers the confirm button alone -- Cancel, Escape and the backdrop stay
-live throughout it. Hosts should pass the real business content as
+`'danger'` for confirmations that take away access or data, which paints
+the confirm button in the error palette role. One click on the confirm
+button fires `onConfirm`; the dialog never re-labels itself and waits for
+a second click. A heavier action is weighted by a precondition instead:
+either the host's own field in `children` gated through
+`confirmDisabled`, or `acknowledgement`, which renders a required
+checkbox after the message and keeps the confirm button unavailable
+(focusable, with the `confirmDialog.acknowledgeRequired` reason) until it
+is ticked; every opening starts unticked, and confirming leaves it
+ticked while the host keeps the dialog open busy. A danger dialog puts
+initial focus on Cancel; `initialFocus="host"` leaves it to an
+`autoFocus` field in `children`. Hosts should pass the real business
+content as
 `title`/`message` (any ReactNode, so their own translations flow
 naturally); buttons fall back to namespace defaults.
 
@@ -744,16 +744,15 @@ The two exits render as one action row: Cancel is the secondary action on
 the left and the confirm closes the group on the right.
 
 `children` renders host content inside the dialog below the message (a
-required acknowledgement, a detail list); it is deliberately **not**
-part of `aria-describedby`, so the message stays the dialog's
+host field, a detail list); it is deliberately **not** part of
+`aria-describedby`, so the message stays the dialog's
 description. `confirmDisabled` makes the confirm button unavailable on
-its own -- a host-owned precondition independent of the busy state -- and
-leaves the double-confirm arming and lockout logic alone: the unavailable
-button cannot arm, and an arm already in progress resumes when the flag
-clears. `confirmDisabledReason` supplies the translated text the button
-carries as its description while the flag holds; without it the button
-explains nothing. Each defaults to absent and changes nothing for
-existing callers.
+its own -- a host-owned precondition independent of the busy state;
+combined with `acknowledgement`, both must be satisfied. `confirmDisabledReason`
+supplies the translated text the button carries as its description while
+the flag holds and takes priority over the acknowledgement reason; without
+it the button explains nothing. Each defaults to absent and changes
+nothing for existing callers.
 
 ### SidePanel
 
@@ -1775,7 +1774,7 @@ authenticator vocabulary. The full key set:
 | `confirmDialog.title` | generic confirm heading | host `title` overrides |
 | `confirmDialog.message` | generic caution text | host `message` overrides |
 | `confirmDialog.confirmLabel` / `cancelLabel` | button defaults | host labels override |
-| `confirmDialog.confirmAgainLabel` | danger double-confirm second click | |
+| `confirmDialog.acknowledgeRequired` | reason on the confirm button until the acknowledgement is ticked | |
 | `sidePanel.closeLabel` | close control's accessible name | `closeLabel` overrides |
 | `form.required` | required-rule message | `REQUIRED_ERROR_KEY` |
 | `form.invalid` | generic invalid-value message | |

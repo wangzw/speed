@@ -18,7 +18,7 @@
     "message": "This action takes effect immediately and cannot be undone from the interface. Continue only if you are sure.",
     "confirmLabel": "Confirm",
     "cancelLabel": "Cancel",
-    "confirmAgainLabel": "Click again to confirm"
+    "acknowledgeRequired": "Tick the acknowledgement above first."
   },
   "sidePanel": {
     "closeLabel": "Close"
