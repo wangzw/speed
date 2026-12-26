@@ -2030,13 +2030,15 @@ export const TenantAdminTenantStatus = {
 } as const;
 
 /**
- * One tenant as the management routes render it: the name, the kind, the organization profile, the owner account, the state, the creation time and who disabled it while it is disabled.
+ * One tenant as the management routes render it: the name, the kind, the platform marker, the organization profile, the owner account and the owner's names, the state, the creation time and who disabled it or when it was deleted.
  */
 export interface TenantAdminTenant {
   /** The organization's contact address. Empty when its profile names none. It is the organization's address, not a login identity. */
   contact_email: string;
   /** When the tenant was registered, as an RFC 3339 instant in UTC. */
   created_at: string;
+  /** When the tenant was written as deleted, as an RFC 3339 instant in UTC. Present only while the state is deleted. */
+  deleted_at?: string;
   /** The organization's description. Empty when its profile names none. */
   description: string;
   /** Who disabled the tenant: operator through a status change, or account through the account's own state. Present only while the state is disabled. */
@@ -2049,8 +2051,14 @@ export interface TenantAdminTenant {
   name: string;
   /** The account that owns the organization, from the roster row's owner column. Empty for a tenant that carries no owner, such as the platform's own tenant. This is a platform-domain detail; no member-facing view carries it. */
   owner_account: string;
+  /** The owner's display name, read from the account store. It is not the account identifier. Empty when the owner cannot be resolved, and never an identifier. */
+  owner_display_name: string;
+  /** The owner's account username, read from the account store: unique and user-facing, and not the account identifier. Empty when the owner cannot be resolved or the account has none, and never an identifier. */
+  owner_username: string;
   /** The tenant's state: active is served, disabled is not and may be served again, deleted is a tombstone that is never served again. */
   status: TenantAdminTenantStatus;
+  /** True for the platform's own tenant, the one carrying the platform domain. A client hides disabling, deletion and ownership transfer on it and does not branch on the name. */
+  system: boolean;
   /** The organization's absolute http or https address. Empty when its profile names none. */
   website: string;
 }

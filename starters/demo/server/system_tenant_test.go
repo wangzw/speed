@@ -92,3 +92,54 @@ func TestTheSystemTenantIsRefusedItsLifecycleWrites(t *testing.T) {
 		t.Errorf("the system tenant's status = %q, want active", current.Tenant.Status)
 	}
 }
+
+// TestTheSystemTenantIsMarkedInTheRoster holds that the demo roster marks the platform tenant
+// with the system field and leaves the business tenant unmarked.
+func TestTheSystemTenantIsMarkedInTheRoster(t *testing.T) {
+	t.Parallel()
+	dsn := filepath.Join(t.TempDir(), "demo.db")
+	config := writeConfigWith(t, freePorts(t, listenerCount), dsn)
+	if res := runCommand(t, config, "sqlite", seedCommand); res.err != nil {
+		t.Fatalf("seed failed: %v\n%s", res.err, res.combined())
+	}
+	_, ports := startServing(t, func(ports []int) *process {
+		return start(t, writeConfigWith(t, ports, dsn), "sqlite", serveCommand)
+	})
+
+	base := fmt.Sprintf("http://127.0.0.1:%d", ports[backendListener])
+	client := &http.Client{Timeout: probeTimeout()}
+	token := signIn(t, base, seedIdentifier, seedPassword)
+	auth := map[string]string{"Authorization": "Bearer " + token}
+
+	roster := send(t, client, http.MethodGet, base+"/api/v1/system/tenants", nil, auth)
+	if roster.status != http.StatusOK {
+		t.Fatalf("reading the roster answered %d:\n%s", roster.status, roster.body)
+	}
+	var listed struct {
+		Tenants []struct {
+			Name   string `json:"name"`
+			System bool   `json:"system"`
+		} `json:"tenants"`
+	}
+	if err := json.Unmarshal(roster.body, &listed); err != nil {
+		t.Fatalf("reading the roster: %v\n%s", err, roster.body)
+	}
+	marked := map[string]bool{}
+	seen := map[string]bool{}
+	for _, row := range listed.Tenants {
+		marked[row.Name] = row.System
+		seen[row.Name] = true
+	}
+	if !seen[string(authz.PlatformDomain)] {
+		t.Errorf("the roster does not carry the platform tenant: %s", roster.body)
+	}
+	if !marked[string(authz.PlatformDomain)] {
+		t.Errorf("the roster does not mark the platform tenant: %s", roster.body)
+	}
+	if !seen[demoTenant] {
+		t.Fatalf("the roster does not carry the business tenant %s: %s", demoTenant, roster.body)
+	}
+	if marked[demoTenant] {
+		t.Errorf("the roster marks the business tenant %s as the platform tenant: %s", demoTenant, roster.body)
+	}
+}

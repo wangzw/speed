@@ -1,12 +1,14 @@
 package admin
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/authntest"
 	"github.com/vislake/speed/pkg/authz"
 	"github.com/vislake/speed/pkg/tenant"
@@ -491,6 +493,7 @@ func TestAShapeRefusalReachesNeitherTheRosterNorTheAudit(t *testing.T) {
 // tenant.DisabledBy spell them, disabled_by only when disabled.
 func TestTheViewCarriesTheNamedFieldsPerState(t *testing.T) {
 	createdAt := time.Date(2026, 7, 8, 9, 10, 11, 0, time.UTC)
+	deletedAt := time.Date(2026, 7, 9, 9, 10, 11, 0, time.UTC)
 	cases := map[string]struct {
 		row        tenant.Tenant
 		wantStatus string
@@ -504,8 +507,8 @@ func TestTheViewCarriesTheNamedFieldsPerState(t *testing.T) {
 			},
 			wantStatus: "active",
 			wantKeys: []string{
-				"name", "kind", "display_name", "description", "contact_email", "website",
-				"owner_account", "status", "created_at",
+				"name", "kind", "system", "display_name", "description", "contact_email", "website",
+				"owner_account", "owner_display_name", "owner_username", "status", "created_at",
 			},
 		},
 		"disabled by an operator": {
@@ -515,8 +518,8 @@ func TestTheViewCarriesTheNamedFieldsPerState(t *testing.T) {
 			},
 			wantStatus: "disabled",
 			wantKeys: []string{
-				"name", "kind", "display_name", "description", "contact_email", "website",
-				"owner_account", "status", "created_at", "disabled_by",
+				"name", "kind", "system", "display_name", "description", "contact_email", "website",
+				"owner_account", "owner_display_name", "owner_username", "status", "created_at", "disabled_by",
 			},
 			disabledBy: "operator",
 		},
@@ -527,20 +530,29 @@ func TestTheViewCarriesTheNamedFieldsPerState(t *testing.T) {
 			},
 			wantStatus: "disabled",
 			wantKeys: []string{
-				"name", "kind", "display_name", "description", "contact_email", "website",
-				"owner_account", "status", "created_at", "disabled_by",
+				"name", "kind", "system", "display_name", "description", "contact_email", "website",
+				"owner_account", "owner_display_name", "owner_username", "status", "created_at", "disabled_by",
 			},
 			disabledBy: "account",
 		},
 		"deleted": {
-			row:        tenant.Tenant{ID: "t_acme", Name: "acme", Status: tenant.StatusDeleted, OwnerAccount: "acct-owner"},
+			row: tenant.Tenant{
+				ID: "t_acme", Name: "acme", Status: tenant.StatusDeleted,
+				OwnerAccount: "acct-owner", DeletedAt: &deletedAt,
+			},
 			wantStatus: "deleted",
-			wantKeys:   []string{"name", "kind", "display_name", "description", "contact_email", "website", "owner_account", "status", "created_at"},
+			wantKeys: []string{
+				"name", "kind", "system", "display_name", "description", "contact_email", "website",
+				"owner_account", "owner_display_name", "owner_username", "status", "created_at", "deleted_at",
+			},
 		},
 		"a tenant with no owner": {
 			row:        tenant.Tenant{ID: "t_system", Name: "system", Status: tenant.StatusActive},
 			wantStatus: "active",
-			wantKeys:   []string{"name", "kind", "display_name", "description", "contact_email", "website", "owner_account", "status", "created_at"},
+			wantKeys: []string{
+				"name", "kind", "system", "display_name", "description", "contact_email", "website",
+				"owner_account", "owner_display_name", "owner_username", "status", "created_at",
+			},
 		},
 		"a status this build does not know": {
 			row: tenant.Tenant{
@@ -549,8 +561,8 @@ func TestTheViewCarriesTheNamedFieldsPerState(t *testing.T) {
 			},
 			wantStatus: "disabled",
 			wantKeys: []string{
-				"name", "kind", "display_name", "description", "contact_email", "website",
-				"owner_account", "status", "created_at", "disabled_by",
+				"name", "kind", "system", "display_name", "description", "contact_email", "website",
+				"owner_account", "owner_display_name", "owner_username", "status", "created_at", "disabled_by",
 			},
 			disabledBy: "operator",
 		},
@@ -615,5 +627,486 @@ func TestThePlatformDetailCarriesTheOwner(t *testing.T) {
 	decode(t, w, &got)
 	if owner, _ := got.Tenant["owner_account"].(string); owner != "acct-owner" {
 		t.Errorf("owner_account = %q, want acct-owner", owner)
+	}
+}
+
+var _ authn.Accounts = (*stubAccounts)(nil)
+
+type stubAccounts struct {
+	accounts        map[authn.AccountID]authn.Account
+	identifiers     map[authn.AccountID][]authn.Identifier
+	getErr          error
+	identifiersErr  error
+	got             []authn.AccountID
+	identifiersMany [][]authn.AccountID
+}
+
+func (a *stubAccounts) Get(_ context.Context, id authn.AccountID) (authn.Account, error) {
+	a.got = append(a.got, id)
+	if a.getErr != nil {
+		return authn.Account{}, a.getErr
+	}
+	account, ok := a.accounts[id]
+	if !ok {
+		return authn.Account{}, authn.ErrAccountNotFound
+	}
+	return account, nil
+}
+
+func (a *stubAccounts) IdentifiersMany(_ context.Context, ids []authn.AccountID) (map[authn.AccountID][]authn.Identifier, error) {
+	a.identifiersMany = append(a.identifiersMany, append([]authn.AccountID(nil), ids...))
+	if a.identifiersErr != nil {
+		return nil, a.identifiersErr
+	}
+	out := make(map[authn.AccountID][]authn.Identifier, len(ids))
+	for _, id := range ids {
+		if held, ok := a.identifiers[id]; ok {
+			out[id] = append([]authn.Identifier(nil), held...)
+		}
+	}
+	return out, nil
+}
+
+func (*stubAccounts) Lookup(context.Context, authn.IdentifierKind, string) (authn.AccountID, error) {
+	return "", errors.New("tenant.admin: the owner read does not look up an identifier")
+}
+
+func (*stubAccounts) ByExternal(context.Context, string, string) (authn.AccountID, error) {
+	return "", errors.New("tenant.admin: the owner read does not look up an external identity")
+}
+
+func (*stubAccounts) Identifiers(context.Context, authn.AccountID) ([]authn.Identifier, error) {
+	return nil, errors.New("tenant.admin: the owner read lists several identifiers at once")
+}
+
+func (*stubAccounts) Externals(context.Context, authn.AccountID) ([]authn.ExternalBinding, error) {
+	return nil, errors.New("tenant.admin: the owner read does not list external identities")
+}
+
+func (*stubAccounts) List(context.Context, authn.AccountQuery) ([]authn.Account, string, error) {
+	return nil, "", errors.New("tenant.admin: the owner read does not list accounts")
+}
+
+const (
+	ownerAlexAccount = "owner-alex"
+	ownerAlexName    = "Alex Morgan"
+	ownerAlexUser    = "alex.morgan"
+	ownerSamAccount  = "owner-sam"
+	ownerSamName     = "Sam Chen"
+	ownerSamUser     = "sam.chen"
+	ownerUnknown     = "owner-ghost"
+)
+
+func ownerAccounts() *stubAccounts {
+	return &stubAccounts{
+		accounts: map[authn.AccountID]authn.Account{
+			ownerAlexAccount: {ID: ownerAlexAccount, DisplayName: ownerAlexName},
+			ownerSamAccount:  {ID: ownerSamAccount, DisplayName: ownerSamName},
+		},
+		identifiers: map[authn.AccountID][]authn.Identifier{
+			ownerAlexAccount: {
+				{Kind: authn.IdentifierEmail, Value: "alex@acme.test"},
+				{Kind: authn.IdentifierUsername, Value: ownerAlexUser},
+			},
+			ownerSamAccount: {
+				{Kind: authn.IdentifierUsername, Value: ownerSamUser},
+			},
+		},
+	}
+}
+
+// TestTheViewMarksTheSystemTenant holds that the platform marker follows the roster
+// identifier, never the name, on the list and on the single read.
+func TestTheViewMarksTheSystemTenant(t *testing.T) {
+	t.Run("list", func(t *testing.T) {
+		r := newRig(t)
+		r.p.kind = stubKind{"personal-acc-1": tenant.KindPersonal}
+		r.catalog.list = []tenant.Tenant{
+			{ID: tenant.ID(authz.PlatformDomain), Name: string(authz.PlatformDomain), Status: tenant.StatusActive},
+			{ID: "t_acme", Name: "acme", Status: tenant.StatusActive},
+			{ID: "personal-acc-1", Name: "alice", Status: tenant.StatusActive},
+			{ID: "t_other", Name: "other", Status: tenant.StatusActive},
+		}
+
+		w := r.do(http.MethodGet, pathTenants, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 (body %s)", w.Code, w.Body.String())
+		}
+		var got struct {
+			Tenants []tenantView `json:"tenants"`
+		}
+		decode(t, w, &got)
+		want := []bool{true, false, false, false}
+		if len(got.Tenants) != len(want) {
+			t.Fatalf("tenants = %+v, want %d", got.Tenants, len(want))
+		}
+		for i, view := range got.Tenants {
+			if view.System != want[i] {
+				t.Errorf("%s system = %v, want %v", view.Name, view.System, want[i])
+			}
+		}
+	})
+
+	for name, tc := range map[string]struct {
+		row        tenant.Tenant
+		kind       tenant.Kind
+		wantSystem bool
+	}{
+		"the platform tenant": {
+			row: tenant.Tenant{
+				ID: tenant.ID(authz.PlatformDomain), Name: string(authz.PlatformDomain),
+				Status: tenant.StatusActive,
+			},
+			kind:       tenant.KindBusiness,
+			wantSystem: true,
+		},
+		"a business tenant": {
+			row:        tenant.Tenant{ID: "t_acme", Name: "acme", Status: tenant.StatusActive},
+			kind:       tenant.KindBusiness,
+			wantSystem: false,
+		},
+		"a personal tenant": {
+			row:        tenant.Tenant{ID: "personal-acc-1", Name: "alice", Status: tenant.StatusActive},
+			kind:       tenant.KindPersonal,
+			wantSystem: false,
+		},
+		"a tenant named like the platform domain": {
+			row:        tenant.Tenant{ID: "t_other", Name: string(authz.PlatformDomain), Status: tenant.StatusActive},
+			kind:       tenant.KindBusiness,
+			wantSystem: false,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.p.kind = stubKind{tc.row.ID: tc.kind}
+			r.catalog.held = tc.row
+			r.catalog.found = true
+
+			w := r.do(http.MethodGet, pathTenants+"/"+string(tc.row.ID), nil)
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200 (body %s)", w.Code, w.Body.String())
+			}
+			var got struct {
+				Tenant tenantView `json:"tenant"`
+			}
+			decode(t, w, &got)
+			if got.Tenant.System != tc.wantSystem {
+				t.Errorf("system = %v, want %v", got.Tenant.System, tc.wantSystem)
+			}
+		})
+	}
+}
+
+// TestTheViewCarriesTheDeletionTimeOnlyOnATombstone holds that a tombstone carries
+// the roster's deletion time in UTC and a live tenant carries no deleted_at key.
+func TestTheViewCarriesTheDeletionTimeOnlyOnATombstone(t *testing.T) {
+	deletedAt := time.Date(2026, 7, 8, 11, 10, 11, 0, time.FixedZone("UTC+2", 2*60*60))
+	tombstone := tenant.Tenant{
+		ID: "t_old", Name: "old", Status: tenant.StatusDeleted, DeletedAt: &deletedAt,
+	}
+	live := tenant.Tenant{
+		ID: "t_live", Name: "live", Status: tenant.StatusActive, DeletedAt: &deletedAt,
+	}
+	const want = "2026-07-08T09:10:11Z"
+
+	t.Run("list", func(t *testing.T) {
+		r := newRig(t)
+		r.catalog.list = []tenant.Tenant{tombstone, live}
+
+		w := r.do(http.MethodGet, pathTenants, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 (body %s)", w.Code, w.Body.String())
+		}
+		var raw struct {
+			Tenants []map[string]any `json:"tenants"`
+		}
+		decode(t, w, &raw)
+		if len(raw.Tenants) != 2 {
+			t.Fatalf("tenants = %+v, want two", raw.Tenants)
+		}
+		if got, _ := raw.Tenants[0]["deleted_at"].(string); got != want {
+			t.Errorf("the tombstone's deleted_at = %q, want %q", got, want)
+		}
+		if _, ok := raw.Tenants[1]["deleted_at"]; ok {
+			t.Errorf("a live tenant carries deleted_at: %v", raw.Tenants[1])
+		}
+	})
+
+	t.Run("single read", func(t *testing.T) {
+		r := newRig(t)
+		r.catalog.held = tombstone
+		r.catalog.found = true
+
+		w := r.do(http.MethodGet, pathTenants+"/t_old", nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 (body %s)", w.Code, w.Body.String())
+		}
+		var raw struct {
+			Tenant map[string]any `json:"tenant"`
+		}
+		decode(t, w, &raw)
+		if got, _ := raw.Tenant["deleted_at"].(string); got != want {
+			t.Errorf("deleted_at = %q, want %q", got, want)
+		}
+	})
+}
+
+// TestTheListViewResolvesTheOwnerNames holds that the list resolves every owner's
+// display name and username from one batched identifier read and one read per
+// distinct owner, and leaves unresolvable owners' names empty.
+func TestTheListViewResolvesTheOwnerNames(t *testing.T) {
+	r := newRig(t)
+	accounts := ownerAccounts()
+	r.p.accounts = accounts
+	r.catalog.list = []tenant.Tenant{
+		{ID: "t_acme", Name: "acme", Status: tenant.StatusActive, OwnerAccount: ownerAlexAccount},
+		{ID: "t_acme_two", Name: "acme-two", Status: tenant.StatusActive, OwnerAccount: ownerAlexAccount},
+		{ID: "t_globex", Name: "globex", Status: tenant.StatusActive, OwnerAccount: ownerSamAccount},
+		{ID: "t_system", Name: "system", Status: tenant.StatusActive},
+		{ID: "t_static", Name: "static", Status: tenant.StatusActive, OwnerAccount: authn.StaticPrefix + "ops"},
+		{ID: "t_ghost", Name: "ghost", Status: tenant.StatusActive, OwnerAccount: ownerUnknown},
+		{ID: "t_bad", Name: "bad", Status: tenant.StatusActive, OwnerAccount: "not an account"},
+	}
+
+	w := r.do(http.MethodGet, pathTenants, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", w.Code, w.Body.String())
+	}
+	var got struct {
+		Tenants []tenantView `json:"tenants"`
+	}
+	decode(t, w, &got)
+	want := map[string][2]string{
+		"acme":     {ownerAlexName, ownerAlexUser},
+		"acme-two": {ownerAlexName, ownerAlexUser},
+		"globex":   {ownerSamName, ownerSamUser},
+		"system":   {"", ""},
+		"static":   {"", ""},
+		"ghost":    {"", ""},
+		"bad":      {"", ""},
+	}
+	for _, view := range got.Tenants {
+		wantNames := want[view.Name]
+		if view.OwnerDisplayName != wantNames[0] || view.OwnerUsername != wantNames[1] {
+			t.Errorf("%s owner names = (%q, %q), want (%q, %q)",
+				view.Name, view.OwnerDisplayName, view.OwnerUsername, wantNames[0], wantNames[1])
+		}
+		if view.OwnerAccount != "" &&
+			(view.OwnerDisplayName == view.OwnerAccount || view.OwnerUsername == view.OwnerAccount) {
+			t.Errorf("%s leaked its owner account as a name: %+v", view.Name, view)
+		}
+	}
+	if len(accounts.identifiersMany) != 1 {
+		t.Fatalf("IdentifiersMany was called %d time(s), want once", len(accounts.identifiersMany))
+	}
+	if ids := accounts.identifiersMany[0]; len(ids) != 3 {
+		t.Errorf("IdentifiersMany asked for %v, want the three distinct parseable owners", ids)
+	}
+	if len(accounts.got) != 3 {
+		t.Errorf("Get was called for %v, want the three distinct parseable owners", accounts.got)
+	}
+}
+
+// TestTheSingleReadRegistrationAndProfileWriteResolveTheOwnerNames holds that
+// the single read, the registration answer and the profile write answer carry
+// the owner's names, and an owner that cannot be resolved leaves them empty.
+func TestTheSingleReadRegistrationAndProfileWriteResolveTheOwnerNames(t *testing.T) {
+	t.Run("single read", func(t *testing.T) {
+		r := newRig(t)
+		r.p.accounts = ownerAccounts()
+		r.catalog.held = tenant.Tenant{
+			ID: "t_acme", Name: "acme", Status: tenant.StatusActive, OwnerAccount: ownerAlexAccount,
+		}
+		r.catalog.found = true
+
+		w := r.do(http.MethodGet, pathTenants+"/t_acme", nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 (body %s)", w.Code, w.Body.String())
+		}
+		var got struct {
+			Tenant tenantView `json:"tenant"`
+		}
+		decode(t, w, &got)
+		if got.Tenant.OwnerDisplayName != ownerAlexName || got.Tenant.OwnerUsername != ownerAlexUser {
+			t.Errorf("owner names = (%q, %q), want (%q, %q)", got.Tenant.OwnerDisplayName,
+				got.Tenant.OwnerUsername, ownerAlexName, ownerAlexUser)
+		}
+	})
+
+	t.Run("single read of a tenant with no owner", func(t *testing.T) {
+		r := newRig(t)
+		accounts := ownerAccounts()
+		r.p.accounts = accounts
+		r.catalog.held = tenant.Tenant{ID: "t_system", Name: "system", Status: tenant.StatusActive}
+		r.catalog.found = true
+
+		w := r.do(http.MethodGet, pathTenants+"/t_system", nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 (body %s)", w.Code, w.Body.String())
+		}
+		var got struct {
+			Tenant tenantView `json:"tenant"`
+		}
+		decode(t, w, &got)
+		if got.Tenant.OwnerDisplayName != "" || got.Tenant.OwnerUsername != "" {
+			t.Errorf("owner names = (%q, %q), want both empty", got.Tenant.OwnerDisplayName, got.Tenant.OwnerUsername)
+		}
+		if len(accounts.identifiersMany) != 0 || len(accounts.got) != 0 {
+			t.Errorf("accounts were read for a tenant with no owner: %v %v", accounts.identifiersMany, accounts.got)
+		}
+	})
+
+	t.Run("registration", func(t *testing.T) {
+		r := newRig(t)
+		accounts := ownerAccounts()
+		accounts.accounts[authntest.DefaultAccount] = authn.Account{
+			ID: authntest.DefaultAccount, DisplayName: "Demo Operator",
+		}
+		accounts.identifiers[authntest.DefaultAccount] = []authn.Identifier{
+			{Kind: authn.IdentifierUsername, Value: "operator"},
+		}
+		r.p.accounts = accounts
+
+		w := r.do(http.MethodPost, pathTenants, createBody{Name: "acme"})
+		if w.Code != http.StatusCreated {
+			t.Fatalf("status = %d, want 201 (body %s)", w.Code, w.Body.String())
+		}
+		var got struct {
+			Tenant tenantView `json:"tenant"`
+		}
+		decode(t, w, &got)
+		if got.Tenant.OwnerDisplayName != "Demo Operator" || got.Tenant.OwnerUsername != "operator" {
+			t.Errorf("owner names = (%q, %q), want (Demo Operator, operator)",
+				got.Tenant.OwnerDisplayName, got.Tenant.OwnerUsername)
+		}
+	})
+
+	t.Run("profile write", func(t *testing.T) {
+		r := newRig(t)
+		r.p.accounts = ownerAccounts()
+		r.catalog.held = tenant.Tenant{
+			ID: "t_acme", Name: "acme", Status: tenant.StatusActive, OwnerAccount: ownerSamAccount,
+		}
+		r.catalog.found = true
+
+		w := r.do(http.MethodPatch, pathTenants+"/t_acme/profile", fullProfile())
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 (body %s)", w.Code, w.Body.String())
+		}
+		var got struct {
+			Tenant tenantView `json:"tenant"`
+		}
+		decode(t, w, &got)
+		if got.Tenant.OwnerDisplayName != ownerSamName || got.Tenant.OwnerUsername != ownerSamUser {
+			t.Errorf("owner names = (%q, %q), want (%q, %q)", got.Tenant.OwnerDisplayName,
+				got.Tenant.OwnerUsername, ownerSamName, ownerSamUser)
+		}
+	})
+
+	t.Run("an unknown owner leaves the names empty", func(t *testing.T) {
+		r := newRig(t)
+		r.p.accounts = &stubAccounts{}
+		r.catalog.held = tenant.Tenant{
+			ID: "t_acme", Name: "acme", Status: tenant.StatusActive, OwnerAccount: ownerUnknown,
+		}
+		r.catalog.found = true
+
+		w := r.do(http.MethodGet, pathTenants+"/t_acme", nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 (body %s)", w.Code, w.Body.String())
+		}
+		var got struct {
+			Tenant tenantView `json:"tenant"`
+		}
+		decode(t, w, &got)
+		if got.Tenant.OwnerDisplayName != "" || got.Tenant.OwnerUsername != "" {
+			t.Errorf("owner names = (%q, %q), want both empty", got.Tenant.OwnerDisplayName, got.Tenant.OwnerUsername)
+		}
+	})
+}
+
+// TestAnOwnerAccountReadFailureIs503OnTheList holds that a failed account read on
+// the list answers 503 and logs the cause.
+func TestAnOwnerAccountReadFailureIs503OnTheList(t *testing.T) {
+	for name, tc := range map[string]struct {
+		setup func(*stubAccounts)
+		cause string
+	}{
+		"the identifiers read": {
+			setup: func(a *stubAccounts) { a.identifiersErr = errors.New("identifier store down") },
+			cause: "identifier store down",
+		},
+		"the account read": {
+			setup: func(a *stubAccounts) { a.getErr = errors.New("account store down") },
+			cause: "account store down",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			accounts := ownerAccounts()
+			tc.setup(accounts)
+			r.p.accounts = accounts
+			r.catalog.list = []tenant.Tenant{
+				{ID: "t_acme", Name: "acme", Status: tenant.StatusActive, OwnerAccount: ownerAlexAccount},
+			}
+
+			w := r.do(http.MethodGet, pathTenants, nil)
+			if w.Code != http.StatusServiceUnavailable {
+				t.Fatalf("status = %d, want 503 (body %s)", w.Code, w.Body.String())
+			}
+			if !strings.Contains(r.logs.String(), tc.cause) {
+				t.Errorf("the cause %q did not reach the log: %s", tc.cause, r.logs.String())
+			}
+		})
+	}
+}
+
+// TestAnOwnerNameReadFailureLeavesTheWriteViewsEmpty holds that a registration
+// or profile write whose owner-name read fails still answers its success with
+// both names empty and logs the cause.
+func TestAnOwnerNameReadFailureLeavesTheWriteViewsEmpty(t *testing.T) {
+	for name, tc := range map[string]struct {
+		method string
+		target string
+		body   any
+		status int
+	}{
+		"registration": {http.MethodPost, pathTenants, createBody{Name: "acme"}, http.StatusCreated},
+		"profile write": {
+			http.MethodPatch, pathTenants + "/t_acme/profile", fullProfile(), http.StatusOK,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			accounts := ownerAccounts()
+			accounts.getErr = errors.New("account store down")
+			if tc.method == http.MethodPost {
+				accounts.accounts[authntest.DefaultAccount] = authn.Account{
+					ID: authntest.DefaultAccount, DisplayName: "Demo Operator",
+				}
+			} else {
+				r.catalog.held = tenant.Tenant{
+					ID: "t_acme", Name: "acme", Status: tenant.StatusActive, OwnerAccount: ownerAlexAccount,
+				}
+				r.catalog.found = true
+			}
+			r.p.accounts = accounts
+
+			w := r.do(tc.method, tc.target, tc.body)
+			if w.Code != tc.status {
+				t.Fatalf("status = %d, want %d (body %s)", w.Code, tc.status, w.Body.String())
+			}
+			var got struct {
+				Tenant tenantView `json:"tenant"`
+			}
+			decode(t, w, &got)
+			if got.Tenant.OwnerDisplayName != "" || got.Tenant.OwnerUsername != "" {
+				t.Errorf("owner names = (%q, %q), want both empty after a failed account read",
+					got.Tenant.OwnerDisplayName, got.Tenant.OwnerUsername)
+			}
+			if !strings.Contains(r.logs.String(), "account store down") {
+				t.Errorf("the cause did not reach the log: %s", r.logs.String())
+			}
+		})
 	}
 }

@@ -24,12 +24,22 @@ func (p *product) handleTenantList(ctx context.Context, _ struct{}) (tenantListB
 		return tenantListBody{}, p.failureOf("listing the tenants", err)
 	}
 	views := make([]tenantView, len(tenants))
+	owners := make([]string, len(tenants))
 	for i, t := range tenants {
 		kind, kindErr := p.kindOf(ctx, t.ID)
 		if kindErr != nil {
 			return tenantListBody{}, p.failureOf("reading a tenant's kind", kindErr)
 		}
+		owners[i] = t.OwnerAccount
 		views[i] = tenantViewOf(t, kind)
+	}
+	displayNames, usernames, err := p.ownerNamesOf(ctx, owners)
+	if err != nil {
+		return tenantListBody{}, err
+	}
+	for i := range views {
+		views[i].OwnerDisplayName = displayNames[views[i].OwnerAccount]
+		views[i].OwnerUsername = usernames[views[i].OwnerAccount]
 	}
 	return tenantListBody{Tenants: views}, nil
 }
@@ -46,7 +56,11 @@ func (p *product) handleTenantGet(ctx context.Context, in getTenantInput, _ *spe
 	if kindErr != nil {
 		return p.replyFailure("reading a tenant's kind", kindErr)
 	}
-	return speedhttp.JSONReply(http.StatusOK, tenantReadBody{Tenant: tenantViewOf(got, kind)}), nil
+	view, viewErr := p.tenantViewWithOwner(ctx, got, kind)
+	if viewErr != nil {
+		return nil, viewErr
+	}
+	return speedhttp.JSONReply(http.StatusOK, tenantReadBody{Tenant: view}), nil
 }
 
 func (p *product) handleTenantCreate(ctx context.Context, in createBody) (tenantCreatedBody, error) {
@@ -103,7 +117,7 @@ func (p *product) handleTenantCreate(ctx context.Context, in createBody) (tenant
 	if kindErr != nil {
 		return tenantCreatedBody{}, p.failureOf("reading a tenant's kind", kindErr)
 	}
-	return tenantCreatedBody{Tenant: tenantViewOf(written, kind)}, nil
+	return tenantCreatedBody{Tenant: p.tenantViewAfterWrite(ctx, written, kind)}, nil
 }
 
 func (p *product) handleTenantDelete(ctx context.Context, in getTenantInput, _ *speedhttp.Meta) (speedhttp.Reply, error) {
@@ -248,7 +262,7 @@ func (p *product) handleTenantSetProfile(ctx context.Context, in setProfileInput
 	if kindErr != nil {
 		return p.replyFailure("reading a tenant's kind", kindErr)
 	}
-	return speedhttp.JSONReply(http.StatusOK, tenantReadBody{Tenant: tenantViewOf(got, kind)}), nil
+	return speedhttp.JSONReply(http.StatusOK, tenantReadBody{Tenant: p.tenantViewAfterWrite(ctx, got, kind)}), nil
 }
 
 type statusBody struct {

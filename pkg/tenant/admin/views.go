@@ -13,19 +13,23 @@ import (
 )
 
 // TenantAdminTenant is one tenant as the management routes show it: the name, the
-// kind, the organization profile, the owner account, the state, the creation time
-// and, while disabled, who disabled it. It carries no identifier.
+// kind, the platform marker, the organization profile, the owner account and the
+// owner's names, the state, the creation time and, while disabled or deleted, who
+// disabled it or when it was deleted. It carries no identifier.
 type TenantAdminTenant struct {
-	_ struct{} `description:"One tenant as the management routes render it: the name, the kind, the organization profile, the owner account, the state, the creation time and who disabled it while it is disabled."`
+	_ struct{} `description:"One tenant as the management routes render it: the name, the kind, the platform marker, the organization profile, the owner account and the owner's names, the state, the creation time and who disabled it or when it was deleted."`
 
-	Name         string `json:"name" required:"true" description:"The name the request surface addresses the tenant by, and the one every view and path uses."`
-	Kind         string `json:"kind" required:"true" enum:"business,personal" description:"The tenant's kind: business for an ordinary tenant, personal for the single-person space a host derives for an account. A client branches on this value, never on the name."`
-	DisplayName  string `json:"display_name" required:"true" description:"The organization's display name. Empty when its profile names none; a surface falls back to the name then."`
-	Description  string `json:"description" required:"true" description:"The organization's description. Empty when its profile names none."`
-	ContactEmail string `json:"contact_email" required:"true" description:"The organization's contact address. Empty when its profile names none. It is the organization's address, not a login identity."`
-	Website      string `json:"website" required:"true" description:"The organization's absolute http or https address. Empty when its profile names none."`
-	OwnerAccount string `json:"owner_account" required:"true" description:"The account that owns the organization, from the roster row's owner column. Empty for a tenant that carries no owner, such as the platform's own tenant. This is a platform-domain detail; no member-facing view carries it."`
-	Status       string `json:"status" required:"true" enum:"active,disabled,deleted" description:"The tenant's state: active is served, disabled is not and may be served again, deleted is a tombstone that is never served again."`
+	Name             string `json:"name" required:"true" description:"The name the request surface addresses the tenant by, and the one every view and path uses."`
+	Kind             string `json:"kind" required:"true" enum:"business,personal" description:"The tenant's kind: business for an ordinary tenant, personal for the single-person space a host derives for an account. A client branches on this value, never on the name."`
+	System           bool   `json:"system" required:"true" description:"True for the platform's own tenant, the one carrying the platform domain. A client hides disabling, deletion and ownership transfer on it and does not branch on the name."`
+	DisplayName      string `json:"display_name" required:"true" description:"The organization's display name. Empty when its profile names none; a surface falls back to the name then."`
+	Description      string `json:"description" required:"true" description:"The organization's description. Empty when its profile names none."`
+	ContactEmail     string `json:"contact_email" required:"true" description:"The organization's contact address. Empty when its profile names none. It is the organization's address, not a login identity."`
+	Website          string `json:"website" required:"true" description:"The organization's absolute http or https address. Empty when its profile names none."`
+	OwnerAccount     string `json:"owner_account" required:"true" description:"The account that owns the organization, from the roster row's owner column. Empty for a tenant that carries no owner, such as the platform's own tenant. This is a platform-domain detail; no member-facing view carries it."`
+	OwnerDisplayName string `json:"owner_display_name" required:"true" description:"The owner's display name, read from the account store. It is not the account identifier. Empty when the owner cannot be resolved, and never an identifier."`
+	OwnerUsername    string `json:"owner_username" required:"true" description:"The owner's account username, read from the account store: unique and user-facing, and not the account identifier. Empty when the owner cannot be resolved or the account has none, and never an identifier."`
+	Status           string `json:"status" required:"true" enum:"active,disabled,deleted" description:"The tenant's state: active is served, disabled is not and may be served again, deleted is a tombstone that is never served again."`
 	// CreatedAt is when the roster recorded the registration. Every row carries
 	// one, so the field is always present and a surface needs no fallback.
 	CreatedAt time.Time `json:"created_at" required:"true" description:"When the tenant was registered, as an RFC 3339 instant in UTC."`
@@ -33,6 +37,9 @@ type TenantAdminTenant struct {
 	// out otherwise, so a source never appears on a row whose state it does not
 	// describe.
 	DisabledBy string `json:"disabled_by,omitempty" enum:"operator,account" description:"Who disabled the tenant: operator through a status change, or account through the account's own state. Present only while the state is disabled."`
+	// DeletedAt is present only while Status is deleted, carrying the roster's
+	// deletion time in UTC.
+	DeletedAt *time.Time `json:"deleted_at,omitempty" description:"When the tenant was written as deleted, as an RFC 3339 instant in UTC. Present only while the state is deleted."`
 }
 
 type tenantView = TenantAdminTenant
@@ -41,6 +48,7 @@ func tenantViewOf(t tenant.Tenant, kind tenant.Kind) TenantAdminTenant {
 	view := TenantAdminTenant{
 		Name:         t.Name,
 		Kind:         string(kind),
+		System:       t.ID == platformTenantID,
 		DisplayName:  t.Profile.DisplayName,
 		Description:  t.Profile.Description,
 		ContactEmail: t.Profile.ContactEmail,
@@ -52,6 +60,103 @@ func tenantViewOf(t tenant.Tenant, kind tenant.Kind) TenantAdminTenant {
 	if t.Status.String() == tenant.StatusDisabled.String() {
 		view.DisabledBy = t.DisabledBy.String()
 	}
+	if t.Status == tenant.StatusDeleted && t.DeletedAt != nil {
+		deleted := t.DeletedAt.UTC()
+		view.DeletedAt = &deleted
+	}
+	return view
+}
+
+// ownerNamesOf resolves the display name and username of every owner account in
+// the list, returning one map per field keyed by the row's owner_account value.
+// Unparseable and static subjects resolve to empty strings; an account the
+// store does not hold resolves to empty strings; any other read failure is a
+// 503 logged once.
+func (p *product) ownerNamesOf(ctx context.Context, owners []string) (map[string]string, map[string]string, error) {
+	displayNames := map[string]string{}
+	usernames := map[string]string{}
+	if p.accounts == nil {
+		return displayNames, usernames, nil
+	}
+	ids := make([]authn.AccountID, 0, len(owners))
+	byID := make(map[authn.AccountID][]string, len(owners))
+	for _, owner := range owners {
+		if owner == "" {
+			continue
+		}
+		id, err := authn.ParseAccountID(owner)
+		if err != nil || id.IsStatic() {
+			continue
+		}
+		if _, seen := byID[id]; !seen {
+			ids = append(ids, id)
+		}
+		byID[id] = append(byID[id], owner)
+	}
+	if len(ids) == 0 {
+		return displayNames, usernames, nil
+	}
+	identifiers, err := p.accounts.IdentifiersMany(ctx, ids)
+	if err != nil {
+		p.logger.Error(ModuleName+": the owners' identifiers could not be read, so the usernames are unresolved",
+			slog.String("cause", err.Error()))
+		return nil, nil, speedhttp.Fault{Status: http.StatusServiceUnavailable}
+	}
+	for _, id := range ids {
+		username := ""
+		for _, identifier := range identifiers[id] {
+			if identifier.Kind == authn.IdentifierUsername {
+				username = identifier.Value
+				break
+			}
+		}
+		account, err := p.accounts.Get(ctx, id)
+		if err != nil {
+			if errors.Is(err, authn.ErrAccountNotFound) {
+				continue
+			}
+			p.logger.Error(ModuleName+": an owner's account could not be read, so the owner is unresolved",
+				slog.String("cause", err.Error()))
+			return nil, nil, speedhttp.Fault{Status: http.StatusServiceUnavailable}
+		}
+		for _, owner := range byID[id] {
+			displayNames[owner] = account.DisplayName
+			usernames[owner] = username
+		}
+	}
+	return displayNames, usernames, nil
+}
+
+func (p *product) ownerNames(ctx context.Context, owner string) (string, string, error) {
+	displayNames, usernames, err := p.ownerNamesOf(ctx, []string{owner})
+	if err != nil {
+		return "", "", err
+	}
+	return displayNames[owner], usernames[owner], nil
+}
+
+func (p *product) tenantViewWithOwner(ctx context.Context, t tenant.Tenant, kind tenant.Kind) (tenantView, error) {
+	view := tenantViewOf(t, kind)
+	displayName, username, err := p.ownerNames(ctx, t.OwnerAccount)
+	if err != nil {
+		return tenantView{}, err
+	}
+	view.OwnerDisplayName = displayName
+	view.OwnerUsername = username
+	return view, nil
+}
+
+// tenantViewAfterWrite builds the view of a tenant whose write already landed:
+// a failed owner-name read leaves the two names empty and the failure is logged
+// rather than answering 503.
+func (p *product) tenantViewAfterWrite(ctx context.Context, t tenant.Tenant, kind tenant.Kind) tenantView {
+	view := tenantViewOf(t, kind)
+	displayName, username, err := p.ownerNames(ctx, t.OwnerAccount)
+	if err != nil {
+		return view
+	}
+	view.OwnerDisplayName = displayName
+	view.OwnerUsername = username
 	return view
 }
 
