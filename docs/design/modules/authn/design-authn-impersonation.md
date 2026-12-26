@@ -468,7 +468,7 @@ WHERE id = ? AND ended_at IS NULL
 
 ### 代为操作期间的请求
 
-**代为操作本身不缩小被代为操作的账户的能力，证明账户的凭据除外。** 账户自助接口上，代为操作身份读到的与被代为操作的账户本人相同，资料、偏好、通知与会话的写也相同：判据只取被代为操作的账户的权限，读写落在同一组路由上。凭据写入不同：登记因素与关联外部身份的起始证明核验的是发起者自己的因素，代为操作身份若能写凭据，发起者就能给目标添上自己持有的验证器、邮箱或外部身份，代为操作结束之后凭它们以目标的身份登录，代为操作的期限约束不到这之后的登录（[ADR-authn-impersonation](../../../adr/adr-authn-impersonation.md)）。这些写列在下表。
+**代为操作本身不缩小被代为操作的账户的能力，证明账户的凭据与授予登录或成员资格的租户管理写入除外。** 账户自助接口上，代为操作身份读到的与被代为操作的账户本人相同，资料、偏好、通知与会话的写也相同：判据只取被代为操作的账户的权限，读写落在同一组路由上。凭据写入不同：登记因素与关联外部身份的起始证明核验的是发起者自己的因素，代为操作身份若能写凭据，发起者就能给目标添上自己持有的验证器、邮箱或外部身份，代为操作结束之后凭它们以目标的身份登录，代为操作的期限约束不到这之后的登录（[ADR-authn-impersonation](../../../adr/adr-authn-impersonation.md)）。这些写列在下表。目标是租户管理员时，效果能在代为操作结束之后授予登录或成员资格的租户管理写入同理，也列在下表。
 
 **仍被拒绝的操作**，下表是封闭集合，按操作列出，路由的权威集合在各自的文档：
 
@@ -478,14 +478,37 @@ WHERE id = ? AND ended_at IS NULL
 | 平台域管理面，含服务账户与代为操作记录接口 | 判定域为平台域的管理路由，即 `B/*` 下的那些 | 不属于目标账户的能力：目标不持平台域权限（REQ-platform-admin-108）。处理器另以 `Impersonating()` 自检，作为授权层之外的兜底。 |
 | 服务密钥的签发与撤销 | `POST Bt/:tenant/service-accounts/:id/secrets`、`DELETE Bt/:tenant/service-accounts/:id/secrets/:secret` | 签出的密钥在代为操作结束之后仍然有效，代为操作的期限约束不到它。处理器以 `Impersonating()` 自检，答 403 `impersonation-restricted`（REQ-service-account-030，[design-authn-serviceaccount](design-authn-serviceaccount.md)）。 |
 | 账户凭据的写入：改口令，添加、验证、改动与删除登录标识（含邮箱与手机号），解绑外部身份，开始 `enroll` 与 `link` 流程，删除与改名因素 | `PUT B/password`、`POST B/phone`、`POST B/phone/verify`、`POST B/identifiers`、`POST B/identifiers/verify`、`PUT B/identifiers/:id`、`DELETE B/identifiers/:id`、`DELETE B/links/:id`、`POST B/flows/authenticated`（用途 `enroll` 与 `link`）、`DELETE B/factors/:id`、`PATCH B/factors/:id` | 这些写决定谁能以这个账户登录。路由仍登记为 `Impersonable`，让请求到达处理器：不登记时网关答 401，客户端会把它当成会话结束。处理器以 `Impersonating()` 自检，在新鲜度检查与任何写入之前答 403 `impersonation-restricted`，不写审计行（[design-authn-login](design-authn-login.md)、[design-authn-mfa](design-authn-mfa.md)）。 |
+| 判定域为该租户、效果能在代为操作结束之后授予登录或成员资格的管理写入：写成员关系与 SSO 豁免，签发邀请，登记与改写 SSO 提供方，声明与验证邮箱域 | `PUT Bt/:tenant/members/:account`、`PUT Bt/:tenant/members/:account/sso-exempt`、`POST Bt/:tenant/invitations`、`POST Bt/:tenant/sso/providers`、`PUT Bt/:tenant/sso/providers/:id`、`POST Bt/:tenant/sso/providers/:id/domains`、`POST Bt/:tenant/sso/providers/:id/domains/:domain/verify` | 目标是租户管理员时，这些写按目标的权限可以放行，效果却不随代为操作结束：发起者可以把自己的账户加进租户、给自己的邮箱发邀请，或把已验证域的登录指向自己控制的身份提供方，代为操作结束之后以成员身份登录，或以该域任一成员的身份登录，代为操作的期限约束不到。路由仍登记为 `Impersonable`；处理器在身份确定之后、读取任何对象之前以 `Impersonating()` 自检，答 403 `impersonation-restricted`，不询问 `Decider`、不写审计行（[design-authn-admin](design-authn-admin.md)、[design-authn-invite](design-authn-invite.md)）。逐条的分类见下文“判定域为该租户的管理写入按效果分类”。 |
 
-**代为操作期间允许的 authn 路由**（封闭集合，登记为 `Impersonable`）：`DELETE B/impersonation`、`GET B/impersonation`、`POST B/logout`、`GET B/session`、`GET B/me`、`PATCH B/me`、`PUT B/password`、`POST B/phone`、`POST B/phone/verify`、`POST B/identifiers`、`POST B/identifiers/verify`、`PUT B/identifiers/:id`、`DELETE B/identifiers/:id`、`DELETE B/links/:id`、`POST B/flows/authenticated`（用途 `enroll`、`step-up` 与关联外部身份）、`GET B/factors`、`DELETE B/factors/:id`、`PATCH B/factors/:id`、`GET B/sessions`、`DELETE B/sessions`、`DELETE B/sessions/:id`，以及判定域为该租户的管理路由（`Bt/:tenant/*` 下的成员、邀请、SSO 提供方与服务账户；[design-authn-admin](design-authn-admin.md)、[design-authn-serviceaccount](design-authn-serviceaccount.md)、[design-authz](../design-authz.md)）：目标是租户管理员时，它在该租户的管理权限按同一判据生效。`DELETE B/impersonation` 与 `GET B/impersonation` 由本模块登记；其余路由由各自的模块经 `mount.Impersonable()` 登记，访问级别以各自的路由表为准。其中凭据写入的那些路由登记在这里，只为让代为操作身份的请求到达处理器、得到 403 而不是网关的 401，处理器仍拒绝它们，见上表。
+**代为操作期间允许的 authn 路由**（封闭集合，登记为 `Impersonable`）：`DELETE B/impersonation`、`GET B/impersonation`、`POST B/logout`、`GET B/session`、`GET B/me`、`PATCH B/me`、`PUT B/password`、`POST B/phone`、`POST B/phone/verify`、`POST B/identifiers`、`POST B/identifiers/verify`、`PUT B/identifiers/:id`、`DELETE B/identifiers/:id`、`DELETE B/links/:id`、`POST B/flows/authenticated`（用途 `enroll`、`step-up` 与关联外部身份）、`GET B/factors`、`DELETE B/factors/:id`、`PATCH B/factors/:id`、`GET B/sessions`、`DELETE B/sessions`、`DELETE B/sessions/:id`，以及判定域为该租户的管理路由（`Bt/:tenant/*` 下的成员、邀请、SSO 提供方与服务账户；[design-authn-admin](design-authn-admin.md)、[design-authn-serviceaccount](design-authn-serviceaccount.md)、[design-authz](../design-authz.md)）：目标是租户管理员时，它在该租户的管理权限按同一判据生效，上表所列授予登录或成员资格的那几条除外。`DELETE B/impersonation` 与 `GET B/impersonation` 由本模块登记；其余路由由各自的模块经 `mount.Impersonable()` 登记，访问级别以各自的路由表为准。其中凭据写入与授予登录或成员资格的租户写，路由登记在这里只为让代为操作身份的请求到达处理器、得到 403 而不是网关的 401，处理器仍拒绝它们，见上表。
 
 - `POST B/logout` 登出的是发起者自己的会话，代为操作随之结束：会话撤销使绑定的会话失效，`Active` 为假。
 - `GET B/sessions` 与 `DELETE B/sessions`、`DELETE B/sessions/:id` 读写的都是被代为操作的账户的会话，不含发起者自己的会话；`DELETE B/sessions` 的“除当前会话外”因此不排除发起者那一条，它在被代为操作的账户的会话集合之外。
 - `POST B/flows/authenticated` 在代为操作期间只受理 `step-up`：`enroll` 与 `link` 是凭据写入，起步即答 403 `impersonation-restricted`，不写流程记录。`step-up` 在发起者的会话上进行，需要证明现有因素的那几步核验发起者的因素，刷新的是发起者会话的认证时刻与保障等级；被代为操作的账户名下登记了因素时，要求的是新鲜的本地多因素，满足它的是发起者自己的多因素（[design-authn-login](design-authn-login.md) 的“在已登录身份上开始流程”）。
 
 authn 之外的模块与宿主经 `Gate.Impersonable` 登记的路由不在这个集合里，由登记方各自的文档承载。例：`feature.board` 把特性文档的读取接口 `GET /api/v1/features` 登记为 `Impersonable`，代为操作期间前端照常读到特性文档；特性文档与调用者身份无关，代为操作开始或结束都不改变它（[feature](../design-feature.md)）。
+
+**判定域为该租户的管理写入按效果分类。** 判据是写入的效果能不能在代为操作结束之后让某人登录该租户或成为它的成员：能的拒绝，见上表；不能的按目标在该租户的权限照常判定，留下的改动只靠审计事后发现。下表覆盖代为操作身份到得了的全部租户管理写入：authn 的路由登记为 `Impersonable`，其余模块的路由在准入层所守的端上，网关同样放行（见“租户范围的执行”）。
+
+| 路由 | 处置 | 依据 |
+|---|---|---|
+| `PUT Bt/:tenant/members/:account` | 拒绝 | `active=true` 把任一已存在的账户加进租户或恢复其成员资格，发起者能选自己的账户；请求体的 `sso_exempt` 同时写豁免。整条路由拒绝，停用随之不可用，移除照常。 |
+| `PUT Bt/:tenant/members/:account/sso-exempt` | 拒绝 | 豁免让该成员在要求 SSO 的租户里凭本地凭据登录，豁免谁由发起者选。 |
+| `POST Bt/:tenant/invitations` | 拒绝 | 地址与角色由发起者选：填自己的已证明邮箱，代为操作结束之后接受即成为成员，并取得邀请携带的角色。 |
+| `POST Bt/:tenant/sso/providers`、`PUT Bt/:tenant/sso/providers/:id` | 拒绝 | 提供方的配置决定租户信任谁签发的断言：即时开通的提供方为经它登录的人写下该租户的成员资格，改写还能把已验证域的登录指向发起者控制的身份提供方。 |
+| `POST Bt/:tenant/sso/providers/:id/domains`、`POST Bt/:tenant/sso/providers/:id/domains/:domain/verify` | 拒绝 | 已验证的域参与按邮箱域的登录发现，声明加验证把一个域的登录交给这个提供方。 |
+| `DELETE Bt/:tenant/members/:account` | 照常 | 收回成员资格，不授予任何人。 |
+| `DELETE Bt/:tenant/sso/providers/:id`、`DELETE Bt/:tenant/sso/providers/:id/domains/:domain`、`POST Bt/:tenant/sso/providers/:id/reverify-domains` | 照常 | 只能拿掉登录途径；重新验证只复核已验证的域，复核不过的域退出发现。 |
+| `POST Bt/:tenant/sso/providers/:id/metadata/refresh` | 照常 | 从提供方已存的元数据地址取数据，换地址要改写提供方，而改写已被拒绝。 |
+| `DELETE Bt/:tenant/invitations/:id`、`POST Bt/:tenant/invitations/:id/resend` | 照常 | 撤销只收回；重发不改地址、角色与期限，接受要求接受人持有被邀请地址的已证明邮箱，发起者拿到新令牌也兑现不了。 |
+| `POST Bt/:tenant/service-accounts`、`PATCH Bt/:tenant/service-accounts/:id`、`DELETE Bt/:tenant/service-accounts/:id`、`POST Bt/:tenant/service-accounts/:id/status` | 照常 | 新建的服务账户没有凭据，服务密钥的签发在代为操作期间已被拒绝，工作负载身份映射到哪个服务账户由宿主的 `WorkloadResolver` 决定；启用只恢复代为操作之外签出的密钥，发起者拿不到这些密钥（[design-authn-serviceaccount](design-authn-serviceaccount.md)）。 |
+| `POST Bt/:tenant/service-accounts/:id/secrets`、`DELETE Bt/:tenant/service-accounts/:id/secrets/:secret` | 拒绝 | 见上表“服务密钥的签发与撤销”。 |
+| `authz.tenantadmin` 的角色、授予与绑定写（`Bt/:tenant/roles/:role`、`Bt/:tenant/roles/:role/grants/:permission`、`Bt/:tenant/bindings/:account/:role`） | 照常 | 绑定只能给该租户的活跃成员，而成员写入与邀请签发已被拒绝；这些写改变的是已有成员的权限，不授予登录或成员资格（[design-authz](../design-authz.md)）。 |
+| `settings.tenantadmin` 的设置写（`Bt/:tenant/settings/:namespace/:key`） | 照常 | 对租户开放写入的只有准入层的 `require-mfa` 与 `require-sso`；关掉它们放宽的是成员凭自己的凭据登录时的要求，代为操作身份写不了任何凭据（见上表）。 |
+| `PATCH Bt/:tenant/profile` | 照常 | 组织资料不涉及登录与成员资格。 |
+| `POST Bt/:tenant/owner/requests`、`DELETE Bt/:tenant/owner/requests/:request`、`DELETE Bt/:tenant` | 拒绝 | 所有者守卫拿实际操作者与组织的所有者比较，代为操作期间动手的是发起者而不是所有者。 |
+
+照常的写里，角色、授予与绑定以及租户强度策略的放宽，效果同样留到代为操作结束之后：发起者若另控一个该租户的成员账户，可以借目标的权限给它绑定更高的角色。它们不授予登录或成员资格，按判据不拒，残余风险记在 [design-authn-threats](design-authn-threats.md)。
 
 **分层拒绝。** 不在允许集合内的 authn 路由，代为操作身份先被网关挡下：authn 的挂载端不被准入层守，网关对代为操作身份只放进准入层所守的端与登记为 `Impersonable` 的路由，其余 401。处理器对 `Impersonating()` 再自检一次，答 403 `impersonation-restricted`，作为路由登记出错时的后备防线；网关与准入层从不写 403（[design-authn-gate](design-authn-gate.md)）。
 
@@ -639,6 +662,7 @@ flowchart TD
 | 发起者的注册验证状态门控 | 已实现 | `pkg/authn/impersonation/start.go` `(*product).Start`、`checkActor`、`checkSignup`、`quietRefusal`；`pkg/authn/impersonation/impersonation.go` `Module`、`product.verification` |
 | 代为操作身份在资料、偏好、通知与会话接口上与被代为操作的账户等价，加强认证核验发起者的因素，认证事实取自发起者 | 已实现 | `pkg/authn/profile/write.go` `guardPatch`、`handlePatchMe`；`pkg/authn/profile/routes.go` `mountRoutes`；`pkg/authn/login/routes.go` `identityPrecheck`、`mountRoutes`；`pkg/authn/login/start.go` `startAuthenticated`；`pkg/authn/login/action.go` `review`；`pkg/authn/login/engine.go` `flowAccount`、`resolveAndDecide`；`pkg/authn/mfa/policy.go` `(*product).Require`；`pkg/authn/mfa/routes.go` `mountRoutes`；`pkg/authn/session/routes.go` `mountRoutes`、`ownSessionCaller`；`pkg/authn/session/verify.go` `impersonate`；`pkg/authn/token/verify.go` `authenticate`；`pkg/authn/token/issue.go` `assuranceText` |
 | 代为操作期间凭据写入答 403 `impersonation-restricted`：自助的口令、标识、手机号与解绑，`enroll` 与 `link` 的起步，因素的删除与改名 | 已实现 | `pkg/authn/login/internal/selfservice/guard.go` `(*routes).identify`；`pkg/authn/login/start.go` `startAuthenticated`；`pkg/authn/mfa/routes.go` `deleteFactor`、`updateFactor`；`pkg/authn/login/internal/selfservice/impersonation_test.go`、`pkg/authn/login/impersonation_test.go`、`pkg/authn/mfa/routes_test.go` |
+| 代为操作期间授予登录或成员资格的租户管理写入答 403 `impersonation-restricted`：成员关系的写入与 SSO 豁免，邀请的签发，SSO 提供方的登记与改写，邮箱域的声明与验证 | 已实现 | `pkg/authn/admin/pipeline.go` `refuseImpersonation`（经 `admit` 调用）；`pkg/authn/admin/membership.go` `handleMemberPut`、`handleMemberSSOExempt`；`pkg/authn/admin/sso.go` `handleProviderCreate`、`handleProviderUpdate`、`handleDomainClaim`、`handleDomainVerify`；`pkg/authn/invite/admin.go` `handleIssue`；`pkg/authn/admin/tenant_impersonation_test.go`、`pkg/authn/invite/routes_test.go` |
 | 审计取值词汇的声明（开始、结束、撤销三个动作与结果 `granted` 带中英标题；放宽行由 `authn.account` 声明） | 已实现 | `pkg/authn/impersonation/signal.go` `vocabulary`；`pkg/authn/impersonation/messages.go`；`pkg/authn/impersonation/vocabulary_test.go` |
 
 网关的范围规则、准入层的范围核对、会话与令牌载体的校验各自的实现状态由 [design-authn-gate](design-authn-gate.md)、[design-tenant-admission](../tenant/design-tenant-admission.md)、[design-authn-session](design-authn-session.md)、[design-authn-token](design-authn-token.md) 承载。

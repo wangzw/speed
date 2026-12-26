@@ -559,9 +559,9 @@
 
 ### REQ-platform-admin-109
 
-代为操作期间的授权判定必须以被代为操作的账户在该组织内的权限为准，开始代为操作的运营者所持的任何权限都不生效。
+代为操作期间的授权判定必须以被代为操作的账户在该组织内的权限为准，开始代为操作的运营者所持的任何权限都不生效；REQ-security-047 与 REQ-tenant-admin-069 列出的写入在代为操作期间一律拒绝，不论被代为操作的账户是否持有相应权限。
 
-- **验收**：目标持有而发起者不持有的权限，代为操作期间可执行；发起者持有而目标不持有的权限，代为操作期间被拒绝；结束代为操作后，权限集恢复为发起者自己的。
+- **验收**：除 REQ-security-047 与 REQ-tenant-admin-069 列出的写入外，目标持有而发起者不持有的权限，代为操作期间可执行；发起者持有而目标不持有的权限，代为操作期间被拒绝；结束代为操作后，权限集恢复为发起者自己的。
 - **状态**：已实现
 - **端到端测试**：`starters/demo/web/e2e/specs/journey-impersonation-for-support.spec.ts` `impersonation-for-support: the operator acts as a member and the record and audit trail survive the end`
 
