@@ -1520,6 +1520,7 @@ test.describe('the platform lifecycle delete', () => {
 
   test('operator-onboards-tenant: the operator deletes a tenant and its name cannot be reused', async ({
     demo,
+    browser,
   }) => {
     test.setTimeout(scaledTimeout(180_000))
 
@@ -1594,6 +1595,135 @@ test.describe('the platform lifecycle delete', () => {
       ...rosterColumns(),
     ])
 
+    await adminLink(page, copy('adminUi', 'invitations.title')).click()
+    await expect(
+      page.getByRole('heading', {
+        level: 1,
+        name: copy('adminUi', 'invitations.title'),
+        exact: true,
+      }),
+    ).toBeVisible()
+    await chooseSelectOption(
+      tenantSelector(page),
+      page.getByRole('option', {
+        name: LIFECYCLE_TENANT_DISPLAY_NAME,
+        exact: true,
+      }),
+    )
+    await page
+      .getByLabel(copy('adminUi', 'invitations.issue.emailLabel'), {
+        exact: true,
+      })
+      .fill(e2eInvitee.identifier)
+    await page
+      .getByRole('button', {
+        name: copy('adminUi', 'invitations.issue.submit'),
+        exact: true,
+      })
+      .click()
+    const lifecyclePanel = invitationLinkPanel(page, e2eInvitee.identifier)
+    await expect(lifecyclePanel).toBeVisible()
+    const lifecycleValue = lifecyclePanel.getByText(
+      new RegExp(`^${escapeRegExp(server.url)}/invitations/\\S+$`),
+    )
+    await expect(lifecycleValue).toBeVisible()
+    const lifecycleLink = ((await lifecycleValue.textContent()) ?? '').trim()
+    await lifecyclePanel
+      .getByRole('button', {
+        name: copy('adminUi', 'invitations.issued.closeAria', {
+          tenant: LIFECYCLE_TENANT_NAME,
+          email: e2eInvitee.identifier,
+        }),
+        exact: true,
+      })
+      .click()
+    await page
+      .getByRole('dialog')
+      .getByRole('button', {
+        name: copy('adminUi', 'invitations.issued.close'),
+        exact: true,
+      })
+      .click()
+    await expect(lifecyclePanel).toHaveCount(0)
+
+    await adminLink(page, copy('adminUi', 'tenants.title')).click()
+    await expect(
+      page.getByRole('heading', {
+        level: 1,
+        name: copy('adminUi', 'tenants.title'),
+        exact: true,
+      }),
+    ).toBeVisible()
+    const lifecycleRow = rosterRow(page, LIFECYCLE_TENANT_NAME)
+    await lifecycleRow
+      .getByRole('switch', {
+        name: copy('adminUi', 'tenants.disableAria', {
+          name: LIFECYCLE_TENANT_NAME,
+        }),
+        exact: true,
+      })
+      .click()
+    await expect(
+      lifecycleRow.getByRole('switch', {
+        name: copy('adminUi', 'tenants.enableAria', {
+          name: LIFECYCLE_TENANT_NAME,
+        }),
+        exact: true,
+      }),
+    ).toBeVisible()
+
+    const visitorContext = await browser.newContext({
+      locale: 'en-US',
+      timezoneId: 'UTC',
+      viewport: page.viewportSize(),
+    })
+    const visitor = await visitorContext.newPage()
+    await visitor.goto(lifecycleLink)
+    await expect(
+      visitor.getByRole('heading', {
+        level: 1,
+        name: copy('authUi', 'acceptInvitation.tenantDisabled.title'),
+        exact: true,
+      }),
+    ).toBeVisible()
+    await expect(
+      visitor.getByText(
+        copy('authUi', 'acceptInvitation.tenantDisabled.description', {
+          tenant: LIFECYCLE_TENANT_DISPLAY_NAME,
+        }),
+        { exact: true },
+      ),
+    ).toBeVisible()
+    await expect(
+      visitor.getByRole('heading', {
+        name: copy('authUi', 'acceptInvitation.unproved.title'),
+        exact: true,
+      }),
+    ).toHaveCount(0)
+    await expect(
+      visitor.getByRole('button', {
+        name: copy('authUi', 'acceptInvitation.createAccount'),
+        exact: true,
+      }),
+    ).toHaveCount(0)
+
+    await lifecycleRow
+      .getByRole('switch', {
+        name: copy('adminUi', 'tenants.enableAria', {
+          name: LIFECYCLE_TENANT_NAME,
+        }),
+        exact: true,
+      })
+      .click()
+    await expect(
+      lifecycleRow.getByRole('switch', {
+        name: copy('adminUi', 'tenants.disableAria', {
+          name: LIFECYCLE_TENANT_NAME,
+        }),
+        exact: true,
+      }),
+    ).toBeVisible()
+
     await deleteTenantButton(page, LIFECYCLE_TENANT_NAME).click()
     const dialog = deleteDialog(page, LIFECYCLE_TENANT_DISPLAY_NAME)
     await expect(dialog).toBeVisible()
@@ -1620,6 +1750,22 @@ test.describe('the platform lifecycle delete', () => {
       transferTenantButton(page, LIFECYCLE_TENANT_NAME),
     ).toHaveCount(0)
     await expect(deleteTenantButton(page, LIFECYCLE_TENANT_NAME)).toHaveCount(0)
+
+    await visitor.goto(lifecycleLink)
+    await expect(
+      visitor.getByRole('heading', {
+        level: 1,
+        name: copy('authUi', 'acceptInvitation.tenantDeleted.title'),
+        exact: true,
+      }),
+    ).toBeVisible()
+    await expect(
+      visitor.getByRole('heading', {
+        name: copy('authUi', 'acceptInvitation.revoked.title'),
+        exact: true,
+      }),
+    ).toHaveCount(0)
+    await visitorContext.close()
 
     await page
       .getByRole('link', { name: copy('adminUi', 'tenants.register'), exact: true })
