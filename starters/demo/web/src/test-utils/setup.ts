@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup, configure } from '@testing-library/react'
 import { afterEach, vi } from 'vitest'
 import { asyncBudgetMs, gateTimeScale } from './gate-time.js'
+import { DEVICE_SESSION_STORAGE_KEY } from '../device-session-history.js'
 
 configure({ asyncUtilTimeout: asyncBudgetMs(gateTimeScale()) })
 
@@ -46,4 +47,5 @@ if (typeof HTMLCanvasElement !== 'undefined') {
 
 afterEach(() => {
   cleanup()
+  deviceStorage.delete(DEVICE_SESSION_STORAGE_KEY)
 })

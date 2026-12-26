@@ -54,7 +54,9 @@ import {
   THEME_PRESET_STORAGE_KEY,
 } from './chrome.js'
 import { PlatformPermissions } from './platform-permissions.js'
+import { settleSignOut } from './signed-out-mark.js'
 import { clearSelfTenants, loadSelfTenants } from './tenant-self.js'
+import { DEVICE_SESSION_STORAGE_KEY } from './device-session-history.js'
 
 const displayTimeZones = vi.hoisted(() => ({
   values: [] as (string | undefined)[],
@@ -603,6 +605,270 @@ describe('signing out ends in one screen in both areas', () => {
       }),
     ).toBeInTheDocument()
     expect(window.location.pathname).toBe('/admin/tenants')
+  })
+})
+
+describe('the device session history', () => {
+  beforeEach(() => {
+    settleSignOut(createTestSession(authenticatedSnapshot()))
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('ends a full page load at a declared tenant path on the session-ended screen', () => {
+    window.history.replaceState({}, '', '/account/profile')
+    window.localStorage.setItem(DEVICE_SESSION_STORAGE_KEY, '1')
+
+    renderDemoApp()
+
+    expect(
+      screen.getByRole('heading', {
+        level: 1,
+        name: tAuth('sessionEnded.title'),
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(tAuth('sessionEnded.description')),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', {
+        level: 1,
+        name: demoEnUS.signIn.heading,
+      }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('ends a full page load at an undeclared tenant path on the session-ended screen', () => {
+    window.history.replaceState({}, '', '/no-such-page')
+    window.localStorage.setItem(DEVICE_SESSION_STORAGE_KEY, '1')
+
+    renderDemoApp()
+
+    expect(
+      screen.getByRole('heading', {
+        level: 1,
+        name: tAuth('sessionEnded.title'),
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(tAuth('sessionEnded.description')),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', {
+        level: 1,
+        name: demoEnUS.notFound.heading,
+      }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('ends a full page load in the admin area on the session-ended screen', () => {
+    window.history.replaceState({}, '', '/admin')
+    window.localStorage.setItem(DEVICE_SESSION_STORAGE_KEY, '1')
+
+    renderDemoApp()
+
+    expect(
+      screen.getByRole('heading', {
+        level: 1,
+        name: tAuth('sessionEnded.title'),
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(tAuth('sessionEnded.description')),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', {
+        level: 1,
+        name: demoEnUS.signIn.heading,
+      }),
+    ).not.toBeInTheDocument()
+  })
+
+  it.each([
+    {
+      area: 'tenant area at a declared path',
+      path: '/account/profile',
+      expectLanding: () =>
+        expect(
+          screen.getByRole('heading', {
+            level: 1,
+            name: demoEnUS.signIn.heading,
+          }),
+        ).toBeInTheDocument(),
+    },
+    {
+      area: 'tenant area at an undeclared path',
+      path: '/no-such-page',
+      expectLanding: () =>
+        expect(
+          screen.getByRole('heading', {
+            level: 1,
+            name: demoEnUS.notFound.heading,
+          }),
+        ).toBeInTheDocument(),
+    },
+    {
+      area: 'admin area',
+      path: '/admin/tenants',
+      expectLanding: () =>
+        expect(
+          screen.getByRole('heading', {
+            level: 1,
+            name: demoEnUS.signIn.heading,
+          }),
+        ).toBeInTheDocument(),
+    },
+  ])(
+    'clears the history and returns the $area to the sign-in surface from the ended screen',
+    async ({ path, expectLanding }) => {
+      window.history.replaceState({}, '', path)
+      window.localStorage.setItem(DEVICE_SESSION_STORAGE_KEY, '1')
+      const view = renderDemoApp()
+      const user = userEvent.setup()
+
+      await user.click(
+        screen.getByRole('button', {
+          name: tAuth('sessionEnded.signInAction'),
+        }),
+      )
+
+      expect(
+        window.localStorage.getItem(DEVICE_SESSION_STORAGE_KEY),
+      ).toBeNull()
+      expectLanding()
+      expect(
+        screen.queryByRole('heading', {
+          level: 1,
+          name: tAuth('sessionEnded.title'),
+        }),
+      ).not.toBeInTheDocument()
+      view.unmount()
+
+      renderDemoApp()
+
+      expectLanding()
+      expect(
+        screen.queryByRole('heading', {
+          level: 1,
+          name: tAuth('sessionEnded.title'),
+        }),
+      ).not.toBeInTheDocument()
+    },
+  )
+
+  it.each([
+    { surface: 'header menu', layout: undefined, trigger: 'user-menu-trigger' },
+    {
+      surface: 'side column account entry',
+      layout: 'sidebar' as const,
+      trigger: 'account-entry-trigger',
+    },
+  ])(
+    'writes the history when signed in and clears it on a sign-out from the $surface',
+    async ({ layout, trigger }) => {
+      const user = userEvent.setup()
+      const view = renderDemoApp({
+        shellLayout: layout,
+        session: sessionWithSignOut(authenticatedSnapshot()),
+      })
+      await user.click(await screen.findByTestId(trigger))
+      expect(
+        window.localStorage.getItem(DEVICE_SESSION_STORAGE_KEY),
+      ).not.toBeNull()
+
+      await user.click(
+        screen.getByRole('menuitem', { name: demoEnUS.userMenu.signOut }),
+      )
+
+      expect(
+        await screen.findByText(tAuth('sessionEnded.signedOutDescription')),
+      ).toBeInTheDocument()
+      expect(
+        window.localStorage.getItem(DEVICE_SESSION_STORAGE_KEY),
+      ).toBeNull()
+      view.unmount()
+
+      renderDemoApp()
+
+      expect(
+        screen.getByRole('heading', {
+          level: 1,
+          name: demoEnUS.signIn.heading,
+        }),
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByRole('heading', {
+          level: 1,
+          name: tAuth('sessionEnded.title'),
+        }),
+      ).not.toBeInTheDocument()
+    },
+  )
+
+  it('treats unavailable storage as no history and reports no error', async () => {
+    const unavailable = {
+      getItem: () => {
+        throw new Error('storage unavailable')
+      },
+      setItem: () => {
+        throw new Error('storage unavailable')
+      },
+      removeItem: () => {
+        throw new Error('storage unavailable')
+      },
+      clear: () => {
+        throw new Error('storage unavailable')
+      },
+    }
+    vi.stubGlobal('localStorage', unavailable)
+    window.history.replaceState({}, '', '/account/profile')
+    const view = renderDemoApp({
+      session: createTestSession(authenticatedSnapshot()),
+    })
+    await screen.findByTestId('user-menu-trigger')
+    view.unmount()
+
+    renderDemoApp()
+
+    expect(
+      screen.getByRole('heading', {
+        level: 1,
+        name: demoEnUS.signIn.heading,
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('clears the history when a re-login exit ends the session', async () => {
+    window.history.replaceState({}, '', '/account/security')
+    window.localStorage.setItem(DEVICE_SESSION_STORAGE_KEY, '1')
+    const session = createTestSession(
+      authenticatedSnapshot({ system: ['tenant.read'] }),
+    )
+    renderDemoApp({ session })
+    await screen.findByRole('heading', {
+      level: 1,
+      name: demoEnUS.account.sections.security,
+    })
+
+    act(() => {
+      session.set({
+        ...ANONYMOUS_SNAPSHOT,
+        signInAgain: { loginName: 'alice' },
+      })
+    })
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: demoEnUS.signIn.heading,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      window.localStorage.getItem(DEVICE_SESSION_STORAGE_KEY),
+    ).toBeNull()
   })
 })
 
