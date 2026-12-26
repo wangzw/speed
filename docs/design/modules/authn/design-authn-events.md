@@ -77,7 +77,7 @@
 
 | 字段 | 出现于 | 取值域 |
 |---|---|---|
-| `reason_class` | `authn.account.status-changed`、`authn.session.revoked`、接受结算的邀请撤销审计行、被拒的开始行，以及失败退避开始的那一行日志 | 封闭集合，见下文；被拒的开始行用下文单列的一组 |
+| `reason_class` | `authn.account.status-changed`、`authn.session.revoked`、接受结算的邀请撤销审计行、代为操作的结束行、撤销行与被拒的开始行，以及失败退避开始的那一行日志 | 封闭集合，见下文；代为操作的审计行用下文单列的一组 |
 | `from`、`to` | `authn.account.status-changed` | 账户状态的名字，状态的定义见 [design-authn-account](design-authn-account.md) |
 | `kind` | `authn.account.created` | 账户种类 `user`、`service` |
 | `kind` | `authn.identifier.changed` | 标识种类，见 [design-authn-account](design-authn-account.md) |
@@ -115,10 +115,16 @@
 
 `throttled` 是退避那一行日志专有的类别。根包给出两个判定把它与其余取值分开：`ValidReasonClass` 对闭集全部取值为真（含 `throttled`），供日志与核对“是不是一个类别名”使用；`ValidPayloadReasonClass` 排除 `throttled`，写事件载荷与审计明细的模块用后者，把 `throttled` 挡在载荷与明细之外。
 
-**被拒的开始行另用一组 `reason_class`。** 这组取值只出现在 `authn.impersonation` 写的被拒开始行（动作 `authn.impersonation.start`，结果 `denied`）的审计明细里，不进事件载荷，也不是 `SetStatus`、`Sessions.Revoke` 一类接口可传的原因，所以不并入上表，也不经根包的 `ValidReasonClass`。这一行取调用方收到的应答的类别，结构性限制三组里具体违反哪一条不写。下表是这一组的全部取值：
+**代为操作的审计行另用一组 `reason_class`。** 这组取值只出现在 `authn.impersonation` 写的审计明细里，不进事件载荷，也不是 `SetStatus`、`Sessions.Revoke` 一类接口可传的原因，所以不并入上表，也不经根包的 `ValidReasonClass`。结束行与撤销行取记录的 `end_reason`（含义见 [design-authn-impersonation](design-authn-impersonation.md) 的结束原因表，`start-failed` 不写结束行）；被拒的开始行取调用方收到的应答的类别，结构性限制三组里具体违反哪一条不写。下表是这一组的全部取值：
 
 | 取值 | 出现于 | 含义 |
 |---|---|---|
+| `explicit` | `authn.impersonation.end` | 发起者主动结束 |
+| `revoked` | `authn.impersonation.revoke` | 管理员撤销，或撤销代为操作令牌 |
+| `expired` | `authn.impersonation.end` | 到期，由求值路径落库 |
+| `session-ended` | `authn.impersonation.end` | 绑定的发起者会话已撤销或过期，由求值路径落库 |
+| `actor-disabled`、`target-disabled` | `authn.impersonation.end` | 发起者或目标不再启用，由求值路径落库 |
+| `membership-removed` | `authn.impersonation.end` | 目标不再是该租户的有效成员，由求值路径落库 |
 | `step-up-required` | `authn.impersonation.start` 的 `denied` 行 | 应答 401 `insufficient_user_authentication` |
 | `factor-not-seasoned` | 同上 | 应答 403 `factor-not-seasoned` |
 | `impersonation-restricted` | 同上 | 应答 403 `impersonation-restricted`，含没有会话可绑 |
@@ -150,6 +156,7 @@
 - `actor` 列恒取实际操作者的责任键 `Key()`。
 - 代为操作时，生效账户进 `Detail` 的 `on_behalf_of`，代为操作范围进 `impersonation_scope`，会话进 `session`。这些键只由 `audit/journal` 在代为操作行上写入，覆盖、剥掉与不改动调用方映射的规则只在 [design-audit](../audit/design-audit.md) 的审计行的补全一节。认证自己的接口级行因此不得写这些名字，记会话标识用 `sid`。审计表的结构不变。
 - 已认证路由上，`Record` 取上下文里的身份。登录引擎记登录审计行时用新认定的身份派生上下文（`internal/identity` 的 `With`，只在 authn 树内可见，登录引擎在 [design-authn](design-authn.md) 的写入方名单里，由依赖测试断言；派生的上下文只用于这一次 `Record`、不流回请求链），使 `actor` 是登录的账户而不是空串。
+- 代为操作在求值路径上落库一条失效记录时，写的结束行以记录的发起者经 `internal/identity` 的 `With` 派生上下文（`authn/impersonation` 因此也在 [design-authn](design-authn.md) 的写入方名单里），派生的上下文只交给这一次 `Record`，使 `actor` 是开始代为操作的运营者，而不是恰好触发求值的那个请求的主体；行的租户列跟随触发请求的租户作用域，它要么为空，要么就是记录自己的租户，记录的租户始终写在明细的 `tenant` 里；派生的身份不是代为操作身份，这一行不带 `on_behalf_of`、`impersonation_scope` 与 `session`，会话记在 `sid`。
 - 登录失败时 `actor` 为空；本实现不写 `identifier_mac`，同一标识的多次失败目前不经审计关联。
 - 匿名注册没有身份：成功时以新账户标识作 `actor`，与登录引擎同一做法，派生的上下文只交给这一次 `Record`；失败时 `actor` 为空。注册的审计行不带邮箱明文与验证码。
 - 匿名口令重置的 `attempted`、`success` 与 `denied` 行都以被重置的账户标识作 `actor`，派生的上下文只交给这一次 `Record`；每行的明细带 `channel` 与 `action_id`。不合格与抑制目标不写审计行。审计行不带邮箱、手机、验证码、新旧口令与重置令牌。
@@ -183,8 +190,8 @@
 | `authn.idp.put`、`authn.idp.delete`、`authn.idp.domain` | IdP 标识 | `success`、`denied`、`failed` | 强制 |
 | `authn.secret.create`、`authn.secret.revoke` | 服务账户标识 | `success`、`failed` | 强制；由 `authn.serviceaccount` 写，明细带 `secret_id` |
 | `authn.secret.exchange` | 服务账户标识（客户端标识不对应服务账户时为空） | `success`、`invalid`、`throttled`、`revoked` | 尽力；由 `authn.serviceaccount` 写 |
-| `authn.impersonation.start` | 目标账户标识 | `granted`、`denied`、`failed` | 强制；`Purpose` 是理由；`denied` 行的明细带 `reason_class`（被拒开始行的一组，见上文） |
-| `authn.impersonation.end`、`authn.impersonation.revoke` | 目标账户标识 | `success` | 尽力；结束总是允许 |
+| `authn.impersonation.start` | 目标账户标识 | `granted`、`denied`、`failed` | 强制；`Purpose` 是理由；`denied` 行的明细带 `reason_class`（代为操作的一组，见上文） |
+| `authn.impersonation.end`、`authn.impersonation.revoke` | 目标账户标识 | `success` | 尽力；结束总是允许；明细带 `reason_class`（取 `end_reason`）；求值路径落库的结束行以记录的发起者为 `actor` |
 | `authn.token.refresh-reuse` | 会话标识 | `detected` | 尽力 |
 | `authn.authorize.decide` | 客户端标识 | `approved`、`denied` | 尽力 |
 | `authn.authorize.code-reuse` | 首次兑换建立的会话标识 | `detected` | 尽力 |

@@ -164,7 +164,7 @@ type Impersonation interface {
 
 `Requires` 里只有排他功能与 `db.Database`：`Decider` 与 `Tokens` 是否在场是宿主的选择，写进 `Requires` 会让依赖闭包替宿主纳入它们（[ADR-authn-wiring](../../../adr/adr-authn-wiring.md)）。`Decider` 缺提供者（`core.ErrMissingProvider`）是合法配置，行为是全拒，所以不需要一个“默认拒绝”的模块被宿主点名。
 
-方向满足架构不变量：本模块不 import `pkg/tenant`、`pkg/feature/board`，也不 import 别的 authn 叶子包。`pkg/feature` 根包只依赖标准库，本模块为声明静态特性而以 `feature.Spec` import 它，不取用 `feature.Board`（[feature](../design-feature.md)）。`ScopeGuard` 是根包接口，tenant 目录交付它，`pkg/authn` 因此不依赖 `pkg/tenant`（[ADR-tenant-admission](../../../adr/adr-tenant-admission.md)）。`authn.session` 与 `authn.token` 反向取用 `Impersonation` 只在 `Init` 里取已构造的实例，所以与本模块对 `Sessions` 的 `Requires` 不构成构造环。
+方向满足架构不变量：本模块不 import `pkg/tenant`、`pkg/feature/board`，也不 import 别的 authn 叶子包。`pkg/feature` 根包只依赖标准库，本模块为声明静态特性而以 `feature.Spec` import 它，不取用 `feature.Board`（[feature](../design-feature.md)）。`ScopeGuard` 是根包接口，tenant 目录交付它，`pkg/authn` 因此不依赖 `pkg/tenant`（[ADR-tenant-admission](../../../adr/adr-tenant-admission.md)）。`authn.session` 与 `authn.token` 反向取用 `Impersonation` 只在 `Init` 里取已构造的实例，所以与本模块对 `Sessions` 的 `Requires` 不构成构造环。为把求值落库的结束审计记在记录的发起者名下，本模块 import `internal/identity` 派生上下文，它在 [design-authn](design-authn.md) 的写入方名单里。
 
 取用 `Impersonation` 的模块如下（宿主自写的取用者不在表内）。
 
@@ -434,7 +434,7 @@ UPDATE authn_impersonations SET ended_at = ?, ended_by = ?, end_reason = ?
 WHERE id = ? AND ended_at IS NULL
 ```
 
-影响行数为 1 的调用方赢得落库，并负责该成因对应的事件；`End` 与 `Revoke` 另写各自的审计行。影响行数为 0 说明他人已落库，不重复。下表是 `end_reason` 的全部取值（封闭集合）：
+影响行数为 1 的调用方赢得落库，并负责该成因对应的事件与审计行：`End` 与 `Revoke` 写各自的动作，求值路径的落库写一行 `authn.impersonation.end`（见下文“落库由求值路径承担”一段）。影响行数为 0 说明他人已落库，不重复。下表是 `end_reason` 的全部取值（封闭集合）：
 
 | `end_reason` | 谁写、何时写 | 事件 `ended` 的 `ended_by` |
 |---|---|---|
@@ -448,13 +448,13 @@ WHERE id = ? AND ended_at IS NULL
 
 到期没有可发事件的写入方：需要“到期”信号的宿主按 `started` 的 `expires_at` 自己计算。`Start` 的事务按“有效性判定”一节的次序对本会话上未结束的记录求值，失效者以对应原因落库，再插入新行，所以同一发起者会话在记录失效后可以再次开始代为操作；仍有效的记录则是 `ErrImpersonationActive`。
 
-**落库由求值路径承担，没有后台清扫，登出也不即时结束记录。** 求值路径是 `Active`、`Start`、`List` 与 `Revoke`，它们对同一条记录给出同一个答案（“同一判断，同一失效”）。登出撤销的是承载会话，不碰记录；记录在下一次被求值路径读到时按 `session-ended`，或次序更靠前的 `expired` 落库。有效期不超过 1 小时，所以一条悬挂的记录最迟在 `ends_at` 之后的下一次求值落为 `expired`，管理员在这之前列出它时看到的也已是落库后的状态。没有求值路径读它的记录不发 `ended` 事件，各副本的校验缓存靠 `check-ttl` 收敛，缓存期本就是权威上界。`Start` 的事务里落库先前失效的记录时，赢得条件更新的一方在事务提交之后发事件并计数，事务内不发布，事务回滚时既不发事件也不计数。`List` 求值时依赖读失败，整页以 `ErrUnavailable` 失败，已落库的行保持，重试幂等。
+**落库由求值路径承担，没有后台清扫，登出也不即时结束记录。** 求值路径是 `Active`、`Start`、`List` 与 `Revoke`，它们对同一条记录给出同一个答案（“同一判断，同一失效”）。登出撤销的是承载会话，不碰记录；记录在下一次被求值路径读到时按 `session-ended`，或次序更靠前的 `expired` 落库。有效期不超过 1 小时，所以一条悬挂的记录最迟在 `ends_at` 之后的下一次求值落为 `expired`，管理员在这之前列出它时看到的也已是落库后的状态。没有求值路径读它的记录不发 `ended` 事件，各副本的校验缓存靠 `check-ttl` 收敛，缓存期本就是权威上界。求值路径赢得落库的一方另尽力写一行 `authn.impersonation.end`，结果 `success`，`actor` 是记录的发起者，明细带 `grant_id`、`tenant`、`sid` 与 `reason_class`（取 `end_reason`）；到期同样写这一行，只是不发事件。求值发生在谁的请求里不定（发起者自己的请求、管理员的列表、另一位管理员的撤销，或网关校验时还没有身份的上下文），所以这一行的操作者是记录的发起者，不取请求上下文里的身份：写入时以记录的发起者派生上下文，只交给这一次 `Record`（[design-authn](design-authn.md) 的写入方名单）。派生身份只含发起者，行上没有 `on_behalf_of`、`impersonation_scope` 与 `session`，会话记在明细的 `sid` 里；行的租户列跟随触发请求的租户作用域，它要么为空，要么就是记录自己的租户，记录的租户始终写在明细的 `tenant` 里。审计写不成只记 Error，不改变落库与求值的答复。`Start` 的事务里落库先前失效的记录时，赢得条件更新的一方在事务提交之后发事件、计数并写这一行，事务内既不发布也不写，事务回滚时三者都不做。`List` 求值时依赖读失败，整页以 `ErrUnavailable` 失败，已落库的行保持，重试幂等。
 
 ### 结束与撤销
 
 **`End`。** 经 `authn_imp_session` 找到 `actor` 会话上未结束的记录，没有则 `ErrNotImpersonating`。条件更新写 `explicit`，写审计 `authn.impersonation.end`，发 `authn.impersonation.ended`，不碰载体。**审计失败不阻止结束**：结束是向安全方向的动作，失败写 Error 日志。`DELETE B/impersonation` 的处理器在 cookie 凭据下于 `End` 之后以 `Sessions.SetImpersonation(sid, "")` 清除会话行上的标识，不换令牌、不写 cookie，旧令牌继续有效，身份已回到发起者自己（决策见 [ADR-authn-impersonation](../../../adr/adr-authn-impersonation.md)）；撤销代为操作令牌的路径没有 cookie，不做这一步。会话行上的标识摘除失败不使记录恢复：记录已结束，校验端读到 `Active` 为假即按未代为操作处理。
 
-**`Revoke`。** 先对记录按“有效性判定”求值并落库，已失效的记录以它自己的原因结束，撤销随即是已结束的无操作，不写撤销审计、不发撤销事件。求值之后记录仍未结束，才条件更新写 `revoked`，写审计 `authn.impersonation.revoke`，发 `authn.impersonation.ended`。记录不存在返回 `ErrNotImpersonating`；已结束则无操作。求值读依赖失败时返回 `ErrUnavailable`，记录保持未结束。`Revoke` 不摘除发起者会话行上的标识，会话与令牌载体都因 `Active` 为假而一致失效。
+**`Revoke`。** 先对记录按“有效性判定”求值并落库，已失效的记录以它自己的原因结束，并按上文写那一行以发起者为操作者的结束审计；撤销随即是已结束的无操作，不写撤销审计、不发撤销事件。求值之后记录仍未结束，才条件更新写 `revoked`，写审计 `authn.impersonation.revoke`，发 `authn.impersonation.ended`。记录不存在返回 `ErrNotImpersonating`；已结束则无操作。求值读依赖失败时返回 `ErrUnavailable`，记录保持未结束。`Revoke` 不摘除发起者会话行上的标识，会话与令牌载体都因 `Active` 为假而一致失效。
 
 **同一判断，同一失效。** 记录结束的各成因（见“结束原因与写入点”）都体现为 `Active` 为假，所以会话与令牌载体一致失效。
 
@@ -545,7 +545,7 @@ flowchart TD
 |---|---|
 | 日志 | 网关绑 `account`（目标）、`actor`（发起者）、`session`、`impersonating=true`；开始与结束各一行 Info；强制档审计写失败与载体挂接失败写 Error。理由不进日志。 |
 | 审计，请求级与语句级 | `actor` 列取 `Key()`，即发起者；明细增 `on_behalf_of`（目标）、`impersonation_scope`、`session`，由审计模块在身份存在且 `Impersonating()` 为真时组装。“某账户名下被代为操作过的全部动作”可经明细查询；按列聚合由审计模块另议。 |
-| 审计，接口级 | 本模块写 `authn.impersonation.start`、`authn.impersonation.end` 与 `authn.impersonation.revoke` 三个动作。开始的强制档审计在事务之外、动作之前；被拒、补偿、结束与撤销的审计为尽力档。被拒行的明细带应答的类别。对象是目标账户标识，理由只放 `Purpose`。动作的结果取值、档位与被拒行 `reason_class` 的取值见 [design-authn-events](design-authn-events.md)。 |
+| 审计，接口级 | 本模块写 `authn.impersonation.start`、`authn.impersonation.end` 与 `authn.impersonation.revoke` 三个动作。开始的强制档审计在事务之外、动作之前；被拒、补偿、结束与撤销的审计为尽力档。结束行既由 `End` 写，也由求值路径的落库写，后者的 `actor` 是记录的发起者；结束行与撤销行的明细带 `reason_class`，取 `end_reason`，被拒行的明细带应答的类别。对象是目标账户标识，理由只放 `Purpose`。动作的结果取值、档位与 `reason_class` 的取值见 [design-authn-events](design-authn-events.md)。 |
 | 事件 | `authn.impersonation.started`、`authn.impersonation.ended`，租户在信封上；载荷不放理由。载荷表见 [design-authn-events](design-authn-events.md)。 |
 | 指标 | 记录 `authn.impersonation.sessions`：开始、被拒与结束各计一次；仪器与属性取值见 [design-authn-events](design-authn-events.md)。 |
 | 限流 | 按 `Key()` 计数，即发起者；代为操作不占用目标的额度，也不能用来耗尽别人的额度（[design-ratelimit](../design-ratelimit.md)）。 |
@@ -655,6 +655,7 @@ flowchart TD
 | Bearer 凭据下的代为操作访问令牌签发 | 已实现 | `pkg/authn/impersonation/routes.go` `issueImpersonation`（`authn.IssueToken` 的 `sub`、`act`、`imp`、`imp_tenant`、`sid`、有效期取 `min(access-ttl, 记录剩余时限)`）；令牌侧 `pkg/authn/token/issue.go` `signAccess` |
 | 接口级审计、事件、日志与指标 `authn.impersonation.sessions` | 已实现 | `pkg/authn/impersonation/signal.go` `writeAudit`、`publish`、`recordSession`；开始/结束的日志在 `routes.go` |
 | 被拒的开始带应答类别，读依赖失败的 503 不写行 | 已实现 | `pkg/authn/impersonation/start.go` `refuse`；`pkg/authn/impersonation/routes.go` `startFailure` |
+| 求值落库写结束审计（`actor` 取记录的发起者，经派生上下文），结束行与撤销行带结束原因 | 已实现 | `pkg/authn/impersonation/active.go` `settle`；`pkg/authn/impersonation/end.go` `endTrail`、`initiatorContext`；`pkg/authn/impersonation/start.go` `record` |
 | 不缓存 `Active`（订阅 `authn.impersonation.ended` 清缓存的职责由校验后端承担） | 已实现 | `pkg/authn/impersonation/active.go` `Active` 每次读记录、会话与账户；订阅在 `pkg/authn/session/lifecycle.go`、`pkg/authn/token/subscribe.go` |
 | 守住假设的测试：并发开始、SQLite 文件库上的开始、各成因的失效、强认证与范围限制、装配测试 | 已实现 | `pkg/authn/impersonation/start_test.go` `TestTwoStartsOnOneSessionRaceToOne`、`TestStartWritesTheMandatoryAuditBeforeTheTransaction`、`TestStartRefusesEachStructuralRestriction`；`pkg/authn/impersonation/active_test.go` `TestActiveLapsesForEachReason`；`pkg/authn/impersonation/guard_test.go` `TestGuardRequireRefusesAnImpersonatingIdentity`、`TestAnImpersonatingIdentityIsKeyedByItsActor`（`Identity.Key()` 取发起者）；`pkg/authn/impersonation/get_test.go` `TestListConfinesToTheQueriedTenant`；`pkg/authn/impersonation/assembly_test.go` `TestTheDriveRefusesAGuardedMountEndpoint` |
 | operation 声明与 OpenAPI（[REF-openapi](../../../references.md)）片段生成 | 已实现 | `pkg/authn/impersonation/operations.go`；`pkg/authn/impersonation/openapi_generated_test.go`；片段 `pkg/authn/impersonation/openapi/impersonation.json` |
