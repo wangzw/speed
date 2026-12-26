@@ -276,7 +276,7 @@ var myTransferRequestsOperation = speedhttp.NewReplyOperation[struct{}](
 	[]speedhttp.Response{
 		{
 			Status:      http.StatusOK,
-			Description: "The caller's pending requests",
+			Description: "The caller's pending requests, each naming the organization's display name and the display name and username of the account it is from",
 			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeFor[myTransferListBody]()},
 		},
 		speedhttp.ProblemResponse(http.StatusUnauthorized, "The request carries no identity"),
@@ -296,7 +296,7 @@ var myTransferRequestOperation = speedhttp.NewReplyOperation[myTransferInput](
 	[]speedhttp.Response{
 		{
 			Status:      http.StatusOK,
-			Description: "The request",
+			Description: "The request, naming the organization's display name and the display name and username of the account it is from",
 			Body:        &speedhttp.Body{MediaType: "application/json", Structure: reflect.TypeFor[myTransferBody]()},
 		},
 		speedhttp.ProblemResponse(http.StatusUnauthorized, "The request carries no identity"),

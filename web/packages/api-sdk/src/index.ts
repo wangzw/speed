@@ -660,6 +660,10 @@ export const MyTransferViewStatus = {
 export interface MyTransferView {
   /** When the confirmation window closes, as an RFC 3339 instant in UTC. */
   expires_at: string;
+  /** The display name of the account the request is from: the organization's owner when the request was made. Empty when the account store does not resolve it. */
+  from_display_name: string;
+  /** The username of the account the request is from. Empty when the account store does not resolve it. */
+  from_username: string;
   /** The request identifier. */
   id: string;
   /** When the request was made, as an RFC 3339 instant in UTC. */
@@ -668,6 +672,8 @@ export interface MyTransferView {
   status: MyTransferViewStatus;
   /** The organization whose ownership the request is about, by its name. */
   tenant: string;
+  /** The organization's display name. Empty when its profile names none; a surface falls back to the name then. */
+  tenant_display_name: string;
 }
 
 /**

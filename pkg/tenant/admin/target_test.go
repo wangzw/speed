@@ -1,8 +1,11 @@
 package admin
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +13,59 @@ import (
 	"github.com/vislake/speed/pkg/authn/authntest"
 	"github.com/vislake/speed/pkg/tenant"
 )
+
+var _ authn.Accounts = (*stubAccounts)(nil)
+
+type stubAccounts struct {
+	accounts       map[authn.AccountID]authn.Account
+	identifiers    map[authn.AccountID][]authn.Identifier
+	getErr         error
+	identifiersErr error
+}
+
+func (s *stubAccounts) Get(_ context.Context, id authn.AccountID) (authn.Account, error) {
+	if s.getErr != nil {
+		return authn.Account{}, s.getErr
+	}
+	account, ok := s.accounts[id]
+	if !ok {
+		return authn.Account{}, authn.ErrAccountNotFound
+	}
+	return account, nil
+}
+
+func (s *stubAccounts) Lookup(context.Context, authn.IdentifierKind, string) (authn.AccountID, error) {
+	return "", authn.ErrAccountNotFound
+}
+
+func (s *stubAccounts) ByExternal(context.Context, string, string) (authn.AccountID, error) {
+	return "", authn.ErrAccountNotFound
+}
+
+func (s *stubAccounts) Identifiers(context.Context, authn.AccountID) ([]authn.Identifier, error) {
+	return nil, nil
+}
+
+func (s *stubAccounts) IdentifiersMany(_ context.Context, ids []authn.AccountID) (map[authn.AccountID][]authn.Identifier, error) {
+	if s.identifiersErr != nil {
+		return nil, s.identifiersErr
+	}
+	out := make(map[authn.AccountID][]authn.Identifier, len(ids))
+	for _, id := range ids {
+		if _, ok := s.accounts[id]; ok {
+			out[id] = s.identifiers[id]
+		}
+	}
+	return out, nil
+}
+
+func (s *stubAccounts) Externals(context.Context, authn.AccountID) ([]authn.ExternalBinding, error) {
+	return nil, nil
+}
+
+func (s *stubAccounts) List(context.Context, authn.AccountQuery) ([]authn.Account, string, error) {
+	return nil, "", nil
+}
 
 func requestForTarget() tenant.TransferRequest {
 	return tenant.TransferRequest{
@@ -20,6 +76,207 @@ func requestForTarget() tenant.TransferRequest {
 		Status:      tenant.TransferPending,
 		RequestedAt: time.Unix(10, 0).UTC(),
 		ExpiresAt:   time.Unix(20, 0).UTC(),
+	}
+}
+
+func targetViewRig(t *testing.T, profile tenant.Profile, accounts authn.Accounts) *rig {
+	t.Helper()
+	r := newRig(t)
+	r.catalog.held = tenant.Tenant{
+		ID: "t_acme", Name: "acme", Status: tenant.StatusActive, Profile: profile,
+	}
+	r.catalog.found = true
+	r.p.accounts = accounts
+	return r
+}
+
+// readTargetRequest reads one request through the listing and the single route
+// and returns both answers and the listing's raw body.
+func readTargetRequest(t *testing.T, r *rig, request tenant.TransferRequest) (MyTransferView, MyTransferView, string) {
+	t.Helper()
+	r.target.answer(request, true, []tenant.TransferRequest{request}, nil)
+	w := r.do(http.MethodGet, pathMyRequests, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("list status = %d, want 200 (body %s)", w.Code, w.Body.String())
+	}
+	var list struct {
+		Requests []MyTransferView `json:"requests"`
+	}
+	decode(t, w, &list)
+	if len(list.Requests) != 1 {
+		t.Fatalf("the list answered %d request(s), want one", len(list.Requests))
+	}
+	listBody := w.Body.String()
+
+	path := pathMyRequest[:len(pathMyRequest)-len(":request")] + request.ID
+	w = r.do(http.MethodGet, path, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("single status = %d, want 200 (body %s)", w.Code, w.Body.String())
+	}
+	var one struct {
+		Request MyTransferView `json:"request"`
+	}
+	decode(t, w, &one)
+	if one.Request != list.Requests[0] {
+		t.Errorf("the single read is %+v, want the listing's %+v", one.Request, list.Requests[0])
+	}
+	return list.Requests[0], one.Request, listBody
+}
+
+// TestTheTargetTransferViewNamesTheOrganizationAndTheRequestOwner holds both
+// target read routes to the organization's display name and the from account's
+// display name and username, and no identifier.
+func TestTheTargetTransferViewNamesTheOrganizationAndTheRequestOwner(t *testing.T) {
+	from := authn.AccountID("acc-owner")
+	named := func() *stubAccounts {
+		return &stubAccounts{
+			accounts: map[authn.AccountID]authn.Account{
+				from: {ID: from, Kind: authn.KindUser, DisplayName: "林同事"},
+			},
+			identifiers: map[authn.AccountID][]authn.Identifier{
+				from: {{Kind: authn.IdentifierUsername, Value: "g3colleague"}},
+			},
+		}
+	}
+
+	t.Run("display names and username", func(t *testing.T) {
+		r := targetViewRig(t, tenant.Profile{DisplayName: "G2 工作室"}, named())
+		got, _, raw := readTargetRequest(t, r, requestForTarget())
+		want := MyTransferView{
+			ID: requestForTarget().ID, Tenant: "acme", TenantDisplayName: "G2 工作室",
+			FromDisplayName: "林同事", FromUsername: "g3colleague",
+			RequestedAt: requestForTarget().RequestedAt, ExpiresAt: requestForTarget().ExpiresAt,
+			Status: "pending",
+		}
+		if got != want {
+			t.Errorf("the view is %+v, want %+v", got, want)
+		}
+		for _, identifier := range []string{string(from), "t_acme"} {
+			if strings.Contains(raw, identifier) {
+				t.Errorf("the answer carries the identifier %q: %s", identifier, raw)
+			}
+		}
+	})
+
+	t.Run("the organization names no display name", func(t *testing.T) {
+		r := targetViewRig(t, tenant.Profile{}, named())
+		got, _, _ := readTargetRequest(t, r, requestForTarget())
+		if got.Tenant != "acme" || got.TenantDisplayName != "" {
+			t.Errorf("the view names tenant %q display %q, want acme with an empty display name",
+				got.Tenant, got.TenantDisplayName)
+		}
+		if got.FromDisplayName != "林同事" || got.FromUsername != "g3colleague" {
+			t.Errorf("the view names the from account %q/%q, want its display name and username",
+				got.FromDisplayName, got.FromUsername)
+		}
+	})
+
+	t.Run("the from account names no display name or username", func(t *testing.T) {
+		accounts := &stubAccounts{accounts: map[authn.AccountID]authn.Account{
+			from: {ID: from, Kind: authn.KindUser},
+		}}
+		r := targetViewRig(t, tenant.Profile{DisplayName: "G2 工作室"}, accounts)
+		got, _, _ := readTargetRequest(t, r, requestForTarget())
+		if got.FromDisplayName != "" || got.FromUsername != "" {
+			t.Errorf("the view names the from account %q/%q, want both empty",
+				got.FromDisplayName, got.FromUsername)
+		}
+		if got.TenantDisplayName != "G2 工作室" {
+			t.Errorf("the organization's display name is %q, want %q", got.TenantDisplayName, "G2 工作室")
+		}
+	})
+
+	t.Run("the from account is absent", func(t *testing.T) {
+		r := targetViewRig(t, tenant.Profile{DisplayName: "G2 工作室"},
+			&stubAccounts{accounts: map[authn.AccountID]authn.Account{}})
+		got, _, _ := readTargetRequest(t, r, requestForTarget())
+		if got.FromDisplayName != "" || got.FromUsername != "" {
+			t.Errorf("the view names the absent from account %q/%q, want both empty",
+				got.FromDisplayName, got.FromUsername)
+		}
+	})
+
+	t.Run("the from account is a static subject", func(t *testing.T) {
+		request := requestForTarget()
+		request.From = "static.owner"
+		accounts := named()
+		static := authn.AccountID(request.From)
+		accounts.accounts[static] = authn.Account{ID: static, Kind: authn.KindUser, DisplayName: "静态成员"}
+		accounts.identifiers[static] = []authn.Identifier{{Kind: authn.IdentifierUsername, Value: "staticuser"}}
+		r := targetViewRig(t, tenant.Profile{DisplayName: "G2 工作室"}, accounts)
+		got, _, _ := readTargetRequest(t, r, request)
+		if got.FromDisplayName != "" || got.FromUsername != "" {
+			t.Errorf("the view names the static from account %q/%q, want both empty",
+				got.FromDisplayName, got.FromUsername)
+		}
+	})
+
+	t.Run("no account store", func(t *testing.T) {
+		r := targetViewRig(t, tenant.Profile{}, nil)
+		got, _, _ := readTargetRequest(t, r, requestForTarget())
+		if got.FromDisplayName != "" || got.FromUsername != "" {
+			t.Errorf("the view names the from account %q/%q with no account store, want both empty",
+				got.FromDisplayName, got.FromUsername)
+		}
+	})
+}
+
+// The owner-side view names the target by display name and username.
+func TestTheOwnerSideTransferViewNamesTheTarget(t *testing.T) {
+	to := authntest.DefaultAccount
+	r := targetViewRig(t, tenant.Profile{}, &stubAccounts{
+		accounts:    map[authn.AccountID]authn.Account{to: {ID: to, Kind: authn.KindUser, DisplayName: "周成员"}},
+		identifiers: map[authn.AccountID][]authn.Identifier{to: {{Kind: authn.IdentifierUsername, Value: "zhoumember"}}},
+	})
+	r.organization.pending = tenant.TransferRequest{
+		ID: "22222222-2222-2222-2222-222222222222", To: to.String(),
+		Status: tenant.TransferPending, RequestedAt: time.Unix(10, 0), ExpiresAt: time.Unix(20, 0),
+	}
+	r.organization.pendingFound = true
+
+	w := r.do(http.MethodGet, pathTenants+"/t_acme/owner/requests/pending", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", w.Code, w.Body.String())
+	}
+	var got struct {
+		Request *TenantTransferView `json:"request"`
+	}
+	decode(t, w, &got)
+	if got.Request == nil || got.Request.TargetDisplayName != "周成员" || got.Request.TargetUsername != "zhoumember" {
+		t.Errorf("the answer is %+v, want the target's display name and username", got.Request)
+	}
+}
+
+// A failed account or roster read on the target's view answers 503.
+func TestAFailedAccountOrRosterReadOnTheTargetViewIs503(t *testing.T) {
+	cases := map[string]func(r *rig){
+		"the account read fails": func(r *rig) {
+			r.p.accounts = &stubAccounts{getErr: errors.New("the account store is down")}
+		},
+		"the identifier read fails": func(r *rig) {
+			r.p.accounts = &stubAccounts{
+				accounts:       map[authn.AccountID]authn.Account{"acc-owner": {ID: "acc-owner", DisplayName: "林同事"}},
+				identifiersErr: errors.New("the account store is down"),
+			}
+		},
+		"the roster read fails": func(r *rig) {
+			r.catalog.getErr = errors.New("the roster is down")
+		},
+	}
+	for name, breakRead := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := targetViewRig(t, tenant.Profile{DisplayName: "G2 工作室"}, nil)
+			r.target.answer(requestForTarget(), true, []tenant.TransferRequest{requestForTarget()}, nil)
+			breakRead(r)
+
+			if w := r.do(http.MethodGet, pathMyRequests, nil); w.Code != http.StatusServiceUnavailable {
+				t.Errorf("list status = %d, want 503 (body %s)", w.Code, w.Body.String())
+			}
+			path := pathMyRequest[:len(pathMyRequest)-len(":request")] + requestForTarget().ID
+			if w := r.do(http.MethodGet, path, nil); w.Code != http.StatusServiceUnavailable {
+				t.Errorf("single status = %d, want 503 (body %s)", w.Code, w.Body.String())
+			}
+		})
 	}
 }
 

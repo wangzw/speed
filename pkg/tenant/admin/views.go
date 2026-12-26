@@ -175,55 +175,71 @@ type TenantTransferView struct {
 }
 
 // MyTransferView is one owner-transfer request as the target's account-level
-// surface shows it. It names the organization by its name and carries no
+// surface shows it. It names the organization by its name and display name and
+// the account the request is from by display name and username; it carries no
 // account or tenant identifier.
 type MyTransferView struct {
 	_ struct{} `description:"One owner-transfer request addressed to the caller."`
 
-	ID          string    `json:"id" required:"true" description:"The request identifier."`
-	Tenant      string    `json:"tenant" required:"true" description:"The organization whose ownership the request is about, by its name."`
-	RequestedAt time.Time `json:"requested_at" required:"true" description:"When the request was made, as an RFC 3339 instant in UTC."`
-	ExpiresAt   time.Time `json:"expires_at" required:"true" description:"When the confirmation window closes, as an RFC 3339 instant in UTC."`
-	Status      string    `json:"status" required:"true" enum:"pending,confirmed,declined,cancelled,expired" description:"The request's state. Only pending requests can be confirmed or declined."`
+	ID                string    `json:"id" required:"true" description:"The request identifier."`
+	Tenant            string    `json:"tenant" required:"true" description:"The organization whose ownership the request is about, by its name."`
+	TenantDisplayName string    `json:"tenant_display_name" required:"true" description:"The organization's display name. Empty when its profile names none; a surface falls back to the name then."`
+	FromDisplayName   string    `json:"from_display_name" required:"true" description:"The display name of the account the request is from: the organization's owner when the request was made. Empty when the account store does not resolve it."`
+	FromUsername      string    `json:"from_username" required:"true" description:"The username of the account the request is from. Empty when the account store does not resolve it."`
+	RequestedAt       time.Time `json:"requested_at" required:"true" description:"When the request was made, as an RFC 3339 instant in UTC."`
+	ExpiresAt         time.Time `json:"expires_at" required:"true" description:"When the confirmation window closes, as an RFC 3339 instant in UTC."`
+	Status            string    `json:"status" required:"true" enum:"pending,confirmed,declined,cancelled,expired" description:"The request's state. Only pending requests can be confirmed or declined."`
 }
 
-func (p *product) transferViewOf(ctx context.Context, request tenant.TransferRequest) (TenantTransferView, error) {
-	view := TenantTransferView{
-		ID:          request.ID,
-		RequestedAt: request.RequestedAt.UTC(),
-		ExpiresAt:   request.ExpiresAt.UTC(),
-		Status:      string(request.Status),
+// accountNamesOf reads one account's display name and username for a transfer
+// view. An empty, unparsable or static identifier, an unassembled account
+// store and an account the store does not hold leave both names empty; a
+// failed read answers 503.
+func (p *product) accountNamesOf(ctx context.Context, account string) (displayName, username string, err error) {
+	if p.accounts == nil || account == "" {
+		return "", "", nil
 	}
-	if p.accounts == nil || request.To == "" {
-		return view, nil
-	}
-	id, err := authn.ParseAccountID(request.To)
+	id, err := authn.ParseAccountID(account)
 	if err != nil || id.IsStatic() {
-		return view, nil
+		return "", "", nil
 	}
-	account, err := p.accounts.Get(ctx, id)
+	held, err := p.accounts.Get(ctx, id)
 	if err != nil {
 		if errors.Is(err, authn.ErrAccountNotFound) {
-			return view, nil
+			return "", "", nil
 		}
-		p.logger.Error(ModuleName+": the transfer target's account could not be read, so the target is unresolved",
+		p.logger.Error(ModuleName+": an account on an owner-transfer request could not be read, so its names are unresolved",
 			slog.String("cause", err.Error()))
-		return TenantTransferView{}, speedhttp.Fault{Status: http.StatusServiceUnavailable}
+		return "", "", speedhttp.Fault{Status: http.StatusServiceUnavailable}
 	}
-	view.TargetDisplayName = account.DisplayName
 	identifiers, err := p.accounts.IdentifiersMany(ctx, []authn.AccountID{id})
 	if err != nil {
-		p.logger.Error(ModuleName+": the transfer target's identifiers could not be read, so the username is unresolved",
+		p.logger.Error(ModuleName+": an account's identifiers on an owner-transfer request could not be read, so the username is unresolved",
 			slog.String("cause", err.Error()))
-		return TenantTransferView{}, speedhttp.Fault{Status: http.StatusServiceUnavailable}
+		return "", "", speedhttp.Fault{Status: http.StatusServiceUnavailable}
 	}
 	for _, identifier := range identifiers[id] {
 		if identifier.Kind == authn.IdentifierUsername {
-			view.TargetUsername = identifier.Value
+			username = identifier.Value
 			break
 		}
 	}
-	return view, nil
+	return held.DisplayName, username, nil
+}
+
+func (p *product) transferViewOf(ctx context.Context, request tenant.TransferRequest) (TenantTransferView, error) {
+	displayName, username, err := p.accountNamesOf(ctx, request.To)
+	if err != nil {
+		return TenantTransferView{}, err
+	}
+	return TenantTransferView{
+		ID:                request.ID,
+		TargetDisplayName: displayName,
+		TargetUsername:    username,
+		RequestedAt:       request.RequestedAt.UTC(),
+		ExpiresAt:         request.ExpiresAt.UTC(),
+		Status:            string(request.Status),
+	}, nil
 }
 
 func (p *product) myTransferViewOf(ctx context.Context, request tenant.TransferRequest) (MyTransferView, error) {
@@ -231,11 +247,37 @@ func (p *product) myTransferViewOf(ctx context.Context, request tenant.TransferR
 	if err != nil {
 		return MyTransferView{}, err
 	}
+	displayName, err := p.organizationDisplayNameOf(ctx, request.Tenant)
+	if err != nil {
+		return MyTransferView{}, err
+	}
+	fromDisplayName, fromUsername, err := p.accountNamesOf(ctx, request.From)
+	if err != nil {
+		return MyTransferView{}, err
+	}
 	return MyTransferView{
-		ID:          request.ID,
-		Tenant:      name,
-		RequestedAt: request.RequestedAt.UTC(),
-		ExpiresAt:   request.ExpiresAt.UTC(),
-		Status:      string(request.Status),
+		ID:                request.ID,
+		Tenant:            name,
+		TenantDisplayName: displayName,
+		FromDisplayName:   fromDisplayName,
+		FromUsername:      fromUsername,
+		RequestedAt:       request.RequestedAt.UTC(),
+		ExpiresAt:         request.ExpiresAt.UTC(),
+		Status:            string(request.Status),
 	}, nil
+}
+
+// organizationDisplayNameOf reads the organization profile's display name. A
+// row the roster does not hold leaves it empty; a failed read answers 503.
+func (p *product) organizationDisplayNameOf(ctx context.Context, id tenant.ID) (string, error) {
+	held, found, err := p.catalog.Get(ctx, id)
+	if err != nil {
+		p.logger.Error(ModuleName+": the organization on an owner-transfer request could not be read, so its display name is unresolved",
+			slog.String("cause", err.Error()))
+		return "", speedhttp.Fault{Status: http.StatusServiceUnavailable}
+	}
+	if !found {
+		return "", nil
+	}
+	return held.Profile.DisplayName, nil
 }

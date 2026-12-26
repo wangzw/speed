@@ -345,6 +345,9 @@ const NOTIFICATION_TYPE: NotificationType = {
 const MY_TRANSFER: MyTransferView = {
   id: 'transfer-1',
   tenant: TENANT.name,
+  tenant_display_name: '',
+  from_display_name: '',
+  from_username: '',
   requested_at: INSTANT,
   expires_at: '2026-01-08T00:00:00Z',
   status: 'pending',

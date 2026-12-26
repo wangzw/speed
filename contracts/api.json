@@ -3326,7 +3326,7 @@
                 }
               }
             },
-            "description": "The caller's pending requests"
+            "description": "The caller's pending requests, each naming the organization's display name and the display name and username of the account it is from"
           },
           "401": {
             "content": {
@@ -3398,7 +3398,7 @@
                 }
               }
             },
-            "description": "The request"
+            "description": "The request, naming the organization's display name and the display name and username of the account it is from"
           },
           "401": {
             "content": {
@@ -21434,6 +21434,14 @@
             "format": "date-time",
             "type": "string"
           },
+          "from_display_name": {
+            "description": "The display name of the account the request is from: the organization's owner when the request was made. Empty when the account store does not resolve it.",
+            "type": "string"
+          },
+          "from_username": {
+            "description": "The username of the account the request is from. Empty when the account store does not resolve it.",
+            "type": "string"
+          },
           "id": {
             "description": "The request identifier.",
             "type": "string"
@@ -21457,11 +21465,18 @@
           "tenant": {
             "description": "The organization whose ownership the request is about, by its name.",
             "type": "string"
+          },
+          "tenant_display_name": {
+            "description": "The organization's display name. Empty when its profile names none; a surface falls back to the name then.",
+            "type": "string"
           }
         },
         "required": [
           "id",
           "tenant",
+          "tenant_display_name",
+          "from_display_name",
+          "from_username",
           "requested_at",
           "expires_at",
           "status"
