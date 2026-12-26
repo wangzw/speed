@@ -734,11 +734,25 @@ export interface AuthnImpersonationGrant {
 }
 
 /**
- * The answer of the status route.
+ * The bounds a start enforces at the moment of the read. A client states them before a start and never decides on them.
+ */
+export interface AuthnImpersonationLimits {
+  /** The maximum age, in whole seconds, of the caller's local multi-factor authentication for a start to be accepted: the authn.impersonation.max-auth-age setting Start enforces at that moment, and its declared default when the stored value cannot be read or is outside its domain. */
+  max_auth_age_seconds: number;
+  /** The maximum number of code points the reason may carry after trimming; a longer reason is refused. */
+  max_reason_chars: number;
+  /** The longest an impersonation may last, in whole seconds: the authn.impersonation.max-ttl setting Start enforces at that moment, and its declared default when the stored value cannot be read or is outside its domain. */
+  max_ttl_seconds: number;
+}
+
+/**
+ * The answer of the status route: the record in force on the session when there is one, and the bounds a start enforces.
  */
 export interface AuthnImpersonationGrantEnvelope {
-  /** The record in force on the session, including the instant it began. */
-  grant: AuthnImpersonationGrant;
+  /** The record in force on the session, including the instant it began; absent when no valid record is in force. */
+  grant?: AuthnImpersonationGrant;
+  /** The bounds a start enforces at the moment of the read. */
+  limits: AuthnImpersonationLimits;
 }
 
 /**
@@ -3434,6 +3448,10 @@ identifier_kind?: string;
  */
 display_name_prefix?: string;
 /**
+ * Filters to the active members of the organization named here. Only memberships in effect count: a suspended membership is not a member. The filter intersects with every other filter, and paging by cursor and limit works as without it. A name no organization carries selects an empty 200 page rather than failing. A name containing whitespace or control characters is 400 bad-request. An assembly with no tenant directory, or a directory read that fails, answers 503. The name is resolved only after the account.read decision, so a caller without that permission learns nothing about which names exist.
+ */
+member_of?: string;
+/**
  * The next_cursor of the previous page, or empty for the first page. The cursor is the identifier of the last account on that page, and the page is read by it rather than by an offset.
  */
 after?: string;
@@ -5360,7 +5378,7 @@ export const useAuthnImpersonationEnd = <TError = Problem | void,
     }
 
 /**
- * Answers the record still in force on the caller's session, including the instant it began. Before answering, the record is judged against the current time and the bound session, actor, target and target membership; one that has lapsed is ended and answers 404, as does a credential that carries no session.
+ * Always answers 200 with the limits a start enforces, and with the record in force on the caller's session when there is one. Before answering, the record is judged against the current time and the bound session, actor, target and target membership; a lapsed record is ended by the read and the answer carries no record, and a credential that carries no session answers likewise.
  * @summary The impersonation in force on the caller's session
  */
 export const authnImpersonationStatus = (
@@ -5385,7 +5403,7 @@ export const getAuthnImpersonationStatusQueryKey = () => {
     }
 
 
-export const getAuthnImpersonationStatusQueryOptions = <TData = Awaited<ReturnType<typeof authnImpersonationStatus>>, TError = Problem | void>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof authnImpersonationStatus>>, TError, TData>>, }
+export const getAuthnImpersonationStatusQueryOptions = <TData = Awaited<ReturnType<typeof authnImpersonationStatus>>, TError = Problem>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof authnImpersonationStatus>>, TError, TData>>, }
 ) => {
 
 const {query: queryOptions} = options ?? {};
@@ -5404,10 +5422,10 @@ const {query: queryOptions} = options ?? {};
 }
 
 export type AuthnImpersonationStatusQueryResult = NonNullable<Awaited<ReturnType<typeof authnImpersonationStatus>>>
-export type AuthnImpersonationStatusQueryError = Problem | void
+export type AuthnImpersonationStatusQueryError = Problem
 
 
-export function useAuthnImpersonationStatus<TData = Awaited<ReturnType<typeof authnImpersonationStatus>>, TError = Problem | void>(
+export function useAuthnImpersonationStatus<TData = Awaited<ReturnType<typeof authnImpersonationStatus>>, TError = Problem>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof authnImpersonationStatus>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof authnImpersonationStatus>>,
@@ -5417,7 +5435,7 @@ export function useAuthnImpersonationStatus<TData = Awaited<ReturnType<typeof au
       >, }
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useAuthnImpersonationStatus<TData = Awaited<ReturnType<typeof authnImpersonationStatus>>, TError = Problem | void>(
+export function useAuthnImpersonationStatus<TData = Awaited<ReturnType<typeof authnImpersonationStatus>>, TError = Problem>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof authnImpersonationStatus>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof authnImpersonationStatus>>,
@@ -5427,7 +5445,7 @@ export function useAuthnImpersonationStatus<TData = Awaited<ReturnType<typeof au
       >, }
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useAuthnImpersonationStatus<TData = Awaited<ReturnType<typeof authnImpersonationStatus>>, TError = Problem | void>(
+export function useAuthnImpersonationStatus<TData = Awaited<ReturnType<typeof authnImpersonationStatus>>, TError = Problem>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof authnImpersonationStatus>>, TError, TData>>, }
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
@@ -5435,7 +5453,7 @@ export function useAuthnImpersonationStatus<TData = Awaited<ReturnType<typeof au
  * @summary The impersonation in force on the caller's session
  */
 
-export function useAuthnImpersonationStatus<TData = Awaited<ReturnType<typeof authnImpersonationStatus>>, TError = Problem | void>(
+export function useAuthnImpersonationStatus<TData = Awaited<ReturnType<typeof authnImpersonationStatus>>, TError = Problem>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof authnImpersonationStatus>>, TError, TData>>, }
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
@@ -9212,7 +9230,7 @@ export function useAuditAdminVocabularyGet<TData = Awaited<ReturnType<typeof aud
 
 
 /**
- * Returns one page of accounts in ascending identifier order, which for the UUIDv7 identifiers the module generates is close to creation order. Deleted accounts (tombstones) are left out unless the status filter asks for them. Every accepted filter given an empty value means no filter, and the query parameter set is closed: a parameter not declared here is refused with 400 rather than ignored. Requires the account.read action on the platform scope.
+ * Returns one page of accounts in ascending identifier order, which for the UUIDv7 identifiers the module generates is close to creation order. Deleted accounts (tombstones) are left out unless the status filter asks for them. Every accepted filter given an empty value means no filter, and the query parameter set is closed: a parameter not declared here is refused with 400 rather than ignored. The member_of filter narrows the page to the active members of the organization it names, combined with every other filter. Requires the account.read action on the platform scope.
  * @summary List accounts, one page at a time
  */
 export const authnAdminAccountsList = (

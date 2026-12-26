@@ -157,7 +157,8 @@ func (m *product) handleStatus(ctx context.Context, _ struct{}, _ *speedhttp.Met
 	if nameErr != nil {
 		return nil, m.routeFailure("reading the tenant's name", nameErr)
 	}
-	return speedhttp.JSONReply(http.StatusOK, AuthnImpersonationGrantEnvelope{Grant: currentGrant(g, tenantName)}), nil
+	grant := currentGrant(g, tenantName)
+	return speedhttp.JSONReply(http.StatusOK, AuthnImpersonationGrantEnvelope{Grant: &grant}), nil
 }
 
 func (m *product) handleEnd(ctx context.Context, _ struct{}, _ *speedhttp.Meta) (speedhttp.Reply, error) {

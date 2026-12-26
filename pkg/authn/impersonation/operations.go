@@ -28,11 +28,23 @@ type AuthnImpersonationGrant struct {
 	EndsAt    time.Time  `json:"ends_at" required:"true" description:"RFC 3339 instant at which the record stops being valid; never more than one hour after it began."`
 }
 
+// AuthnImpersonationLimits are the bounds a start enforces at the moment of
+// the read, carried on every status answer so a client can state them and warn
+// before a start.
+type AuthnImpersonationLimits struct {
+	_ struct{} `description:"The bounds a start enforces at the moment of the read. A client states them before a start and never decides on them."`
+
+	MaxAuthAgeSeconds int64 `json:"max_auth_age_seconds" required:"true" format:"int64" description:"The maximum age, in whole seconds, of the caller's local multi-factor authentication for a start to be accepted: the authn.impersonation.max-auth-age setting Start enforces at that moment, and its declared default when the stored value cannot be read or is outside its domain."`
+	MaxTTLSeconds     int64 `json:"max_ttl_seconds" required:"true" format:"int64" description:"The longest an impersonation may last, in whole seconds: the authn.impersonation.max-ttl setting Start enforces at that moment, and its declared default when the stored value cannot be read or is outside its domain."`
+	MaxReasonChars    int   `json:"max_reason_chars" required:"true" description:"The maximum number of code points the reason may carry after trimming; a longer reason is refused."`
+}
+
 // AuthnImpersonationGrantEnvelope is the answer of the status route.
 type AuthnImpersonationGrantEnvelope struct {
-	_ struct{} `description:"The answer of the status route."`
+	_ struct{} `description:"The answer of the status route: the record in force on the session when there is one, and the bounds a start enforces."`
 
-	Grant AuthnImpersonationGrant `json:"grant" required:"true" description:"The record in force on the session, including the instant it began."`
+	Grant  *AuthnImpersonationGrant `json:"grant,omitempty" description:"The record in force on the session, including the instant it began; absent when no valid record is in force."`
+	Limits AuthnImpersonationLimits `json:"limits" required:"true" description:"The bounds a start enforces at the moment of the read."`
 }
 
 // AuthnImpersonationStart is the answer of a start: the record just created and,
@@ -68,7 +80,7 @@ var startResponse = speedhttp.Response{
 
 var grantResponse = speedhttp.Response{
 	Status:      http.StatusOK,
-	Description: "The record still valid on the session",
+	Description: "The start limits, and the record still valid on the session when there is one",
 	Body: &speedhttp.Body{
 		MediaType: "application/json",
 		Structure: reflect.TypeFor[AuthnImpersonationGrantEnvelope](),
@@ -128,15 +140,14 @@ var statusOperation = speedhttp.NewReplyOperation[struct{}](
 	http.MethodGet,
 	impersonationPath,
 	"The impersonation in force on the caller's session",
-	"Answers the record still in force on the caller's session, including the instant it began. "+
-		"Before answering, the record is judged against the current time and the bound session, actor, "+
-		"target and target membership; one that has lapsed is ended and answers 404, as does a "+
-		"credential that carries no session.",
+	"Always answers 200 with the limits a start enforces, and with the record in force on the caller's "+
+		"session when there is one. Before answering, the record is judged against the current time and "+
+		"the bound session, actor, target and target membership; a lapsed record is ended by the read and "+
+		"the answer carries no record, and a credential that carries no session answers likewise.",
 	nil,
 	[]speedhttp.Response{
 		grantResponse,
 		unauthorized("No usable credential"),
-		{Status: http.StatusNotFound, Description: "No impersonation is in force"},
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "The record could not be read"),
 	},
 )

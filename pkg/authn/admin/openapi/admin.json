@@ -589,7 +589,7 @@
   "paths": {
     "/auth/accounts": {
       "get": {
-        "description": "Returns one page of accounts in ascending identifier order, which for the UUIDv7 identifiers the module generates is close to creation order. Deleted accounts (tombstones) are left out unless the status filter asks for them. Every accepted filter given an empty value means no filter, and the query parameter set is closed: a parameter not declared here is refused with 400 rather than ignored. Requires the account.read action on the platform scope.",
+        "description": "Returns one page of accounts in ascending identifier order, which for the UUIDv7 identifiers the module generates is close to creation order. Deleted accounts (tombstones) are left out unless the status filter asks for them. Every accepted filter given an empty value means no filter, and the query parameter set is closed: a parameter not declared here is refused with 400 rather than ignored. The member_of filter narrows the page to the active members of the organization it names, combined with every other filter. Requires the account.read action on the platform scope.",
         "operationId": "authn.admin.accounts.list",
         "parameters": [
           {
@@ -628,6 +628,14 @@
             "description": "The account's display name by its leading bytes, case-sensitive; must be valid UTF-8 text; absent or empty selects every display name",
             "in": "query",
             "name": "display_name_prefix",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filters to the active members of the organization named here. Only memberships in effect count: a suspended membership is not a member. The filter intersects with every other filter, and paging by cursor and limit works as without it. A name no organization carries selects an empty 200 page rather than failing. A name containing whitespace or control characters is 400 bad-request. An assembly with no tenant directory, or a directory read that fails, answers 503. The name is resolved only after the account.read decision, so a caller without that permission learns nothing about which names exist.",
+            "in": "query",
+            "name": "member_of",
             "schema": {
               "type": "string"
             }

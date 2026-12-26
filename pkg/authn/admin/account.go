@@ -126,6 +126,7 @@ var accountListParams = map[string]bool{
 	"identifier_prefix":   true,
 	"identifier_kind":     true,
 	"display_name_prefix": true,
+	"member_of":           true,
 	"after":               true,
 	"limit":               true,
 }
