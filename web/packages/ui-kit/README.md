@@ -59,6 +59,7 @@ reads no bundle of its own.
 | `components/PhoneNumberField.tsx` | `PhoneNumberField`, `PhoneNumberFieldProps` |
 | `phone-number.ts` | `toE164`, `validatePhoneNumber`, `formatNationalPhoneNumber`, `parseInternationalPhoneNumber`, `nationalNumberDigits`, `defaultPhoneCountry`, `phoneCountries`, `phoneCountryCallingCode`, `phoneCountryName`, `isPhoneCountry`, `PhoneNumberParts`, `PhoneNumberValidation` |
 | `email-address.ts` | `parseEmailAddress`, `EMAIL_ADDRESS_MAX_BYTES` |
+| `user-agent.ts` | `summarizeUserAgent` |
 | `zod-form-resolver.ts` | `zodFormResolver`, `INVALID_ERROR_KEY` |
 | `components/DataTable.tsx` | `DataTable`, `DataTableColumn`, `DataTableColumnCellWrap`, `DataTableColumnContentMaxWidth`, `DataTableColumnPriority`, `DataTableSort`, `DataTableSortDirection`, `DataTableFilter`, `DataTablePagination`, `DataTableProps`, `PRIMARY_COLUMN_MAX_WIDTH`, `LONG_TEXT_COLUMN_MAX_WIDTH`, `primaryColumnMaxWidthSx` |
 | `components/TablePager.tsx` | `TablePager`, `TablePagerProps` |
