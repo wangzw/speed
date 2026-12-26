@@ -1411,6 +1411,8 @@
       "end": "End impersonation",
       "started": "Started impersonating account {{account}}.",
       "startedUnnamed": "Started impersonating the account.",
+      "startedShortened": "Started impersonating account {{account}}; it ends at {{ends}}. The chosen duration was over the deployment's cap and was shortened to it.",
+      "startedShortenedUnnamed": "Started impersonating the account; it ends at {{ends}}. The chosen duration was over the deployment's cap and was shortened to it.",
       "ended": "Ended impersonating account {{account}}.",
       "endedUnnamed": "Ended impersonating the account.",
       "error": {
@@ -1421,11 +1423,22 @@
     "start": {
       "title": "Start an impersonation",
       "precondition": "To start an impersonation, your own account must already have a second factor other than SMS, enabled for at least as long as this system requires. A second factor added just now does not count, and signing in again does not shorten the wait.",
+      "auditNote": "The reason is written to the audit trail with this impersonation.",
       "accountLabel": "Target account",
       "accountRequired": "Choose a target account first.",
-      "tenantHint": "Select an organization first; the target account must belong to that organization.",
+      "tenantHint": "Choose an organization above first; the target account must be a member of it.",
       "reasonLabel": "Reason",
-      "ttlLabel": "Valid for (seconds)",
+      "reasonRequired": "Enter a reason.",
+      "reasonTooLong": "The reason can be at most {{max}} characters; it is {{count}} now.",
+      "reasonControl": "The reason cannot contain control characters.",
+      "reasonCount": "{{count}} / {{max}}",
+      "ttlLabel": "Duration",
+      "ttlOption": {
+        "m15": "15 minutes",
+        "m30": "30 minutes",
+        "deploymentDefault": "Deployment default"
+      },
+      "ttlHelper": "The deployment sets the longest duration; a longer choice is cut to it.",
       "submit": "Start impersonation"
     }
   },

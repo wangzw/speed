@@ -127,6 +127,125 @@ describe('ImpersonationsPage section order in Chromium', () => {
   }
 })
 
+describe('ImpersonationsPage start form width in Chromium', () => {
+  for (const { width, height } of [
+    { width: 390, height: 844 },
+    { width: 1512, height: 982 },
+  ] as const) {
+    it(`stretches the reason field to the start card content width at ${width}px`, async () => {
+      await page.viewport(width, height)
+      bindRequestFn(idleCallerSession)
+      const operations = createAdminOperations(
+        makeAdminBackend({
+          listTenants: () => Promise.resolve(TENANTS),
+        }),
+      )
+      renderWithProviders(<ImpersonationsPage />, { operations })
+
+      await screen.findByText(zhCN.impersonations.current.none)
+      const reason = screen.getByLabelText(
+        zhCN.impersonations.start.reasonLabel,
+      )
+      const reasonControl = reason.closest('.MuiFormControl-root')
+      expect(reasonControl).not.toBeNull()
+      const startSection = screen
+        .getByRole('heading', {
+          level: 2,
+          name: zhCN.impersonations.start.title,
+        })
+        .closest('section')
+      expect(startSection).not.toBeNull()
+      const contentBoxes = (startSection as HTMLElement).querySelectorAll(
+        ':scope > div',
+      )
+      const contentBox = contentBoxes[contentBoxes.length - 1]
+      expect(contentBox).toBeDefined()
+      const contentStyle = getComputedStyle(contentBox as HTMLElement)
+      const contentWidth =
+        (contentBox as HTMLElement).getBoundingClientRect().width -
+        parseFloat(contentStyle.paddingLeft) -
+        parseFloat(contentStyle.paddingRight)
+      const reasonRect = reasonControl!.getBoundingClientRect()
+      expect(
+        Math.abs(reasonRect.width - contentWidth),
+      ).toBeLessThanOrEqual(1)
+      await document.fonts.ready
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
+        document.documentElement.clientWidth + 1,
+      )
+    })
+  }
+})
+
+describe('ImpersonationsPage start form order in Chromium', () => {
+  it('orders the target, reason and duration controls top to bottom at 1512px', async () => {
+    await page.viewport(1512, 982)
+    bindRequestFn(idleCallerSession)
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenants: () => Promise.resolve(TENANTS),
+      }),
+    )
+    renderWithProviders(<ImpersonationsPage />, { operations })
+
+    await screen.findByText(zhCN.impersonations.current.none)
+    const target = screen.getByRole('combobox', {
+      name: zhCN.impersonations.start.accountLabel,
+    })
+    const reason = screen.getByLabelText(
+      zhCN.impersonations.start.reasonLabel,
+    )
+    const ttl = screen.getByRole('combobox', {
+      name: zhCN.impersonations.start.ttlLabel,
+    })
+    const precedes = (first: Element, second: Element): boolean =>
+      (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+    expect(precedes(target, reason)).toBe(true)
+    expect(precedes(reason, ttl)).toBe(true)
+    const controlRect = (element: Element): DOMRect => {
+      const control = element.closest('.MuiFormControl-root')
+      expect(control).not.toBeNull()
+      return (control as HTMLElement).getBoundingClientRect()
+    }
+    const targetRect = controlRect(target)
+    const reasonRect = controlRect(reason)
+    const ttlRect = controlRect(ttl)
+    expect(targetRect.top).toBeLessThan(reasonRect.top)
+    expect(reasonRect.top).toBeLessThan(ttlRect.top)
+    expect(targetRect.bottom).toBeLessThanOrEqual(reasonRect.top)
+    expect(reasonRect.bottom).toBeLessThanOrEqual(ttlRect.top)
+  })
+})
+
+describe('ImpersonationsPage unselected state layout in Chromium', () => {
+  it('places the tenant hint beside the unavailable submit button at 1512px', async () => {
+    await page.viewport(1512, 982)
+    bindRequestFn(idleCallerSession)
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenants: () => Promise.resolve(TENANTS),
+      }),
+    )
+    renderWithProviders(<ImpersonationsPage />, { operations })
+
+    await screen.findByText(zhCN.impersonations.current.none)
+    const submit = screen.getByRole('button', {
+      name: zhCN.impersonations.start.submit,
+    })
+    const hint = screen.getByText(zhCN.impersonations.start.tenantHint)
+    const submitRect = submit.getBoundingClientRect()
+    const hintRect = hint.getBoundingClientRect()
+    expect(
+      Math.abs(
+        (hintRect.top + hintRect.bottom) / 2 -
+          (submitRect.top + submitRect.bottom) / 2,
+      ),
+    ).toBeLessThanOrEqual(4)
+    expect(hintRect.right).toBeLessThanOrEqual(submitRect.left + 1)
+    expect(submitRect.left - hintRect.right).toBeLessThanOrEqual(24)
+  })
+})
+
 function deferred<T>(): {
   readonly promise: Promise<T>
   readonly resolve: (value: T) => void

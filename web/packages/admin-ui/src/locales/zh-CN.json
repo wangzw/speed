@@ -1411,6 +1411,8 @@
       "end": "结束代为操作",
       "started": "已开始代账户{{account}}操作。",
       "startedUnnamed": "已开始代该账户操作。",
+      "startedShortened": "已开始代为操作账户{{account}}，将于{{ends}}结束：所选时长超过部署上限，已按上限缩短。",
+      "startedShortenedUnnamed": "已开始代为操作该账户，将于{{ends}}结束：所选时长超过部署上限，已按上限缩短。",
       "ended": "已结束代账户{{account}}操作。",
       "endedUnnamed": "已结束代该账户操作。",
       "error": {
@@ -1421,11 +1423,22 @@
     "start": {
       "title": "开始代为操作",
       "precondition": "开始代为操作前，你本人的账户必须已启用短信以外的第二因素，且启用至今已满本系统要求的时长。刚添加的第二因素不算，重新登录也不会缩短这段等待。",
+      "auditNote": "理由会写入审计记录，与这次代为操作一同保留。",
       "accountLabel": "目标账户",
       "accountRequired": "请先选择目标账户。",
-      "tenantHint": "请先选择一个组织；目标账户必须属于该组织。",
+      "tenantHint": "请先在上方选择组织；目标账户必须是该组织的成员。",
       "reasonLabel": "理由",
-      "ttlLabel": "有效期（秒）",
+      "reasonRequired": "请填写理由。",
+      "reasonTooLong": "理由最多{{max}}个字符，现在是{{count}}个。",
+      "reasonControl": "理由里不能有控制字符。",
+      "reasonCount": "{{count}} / {{max}}",
+      "ttlLabel": "有效期",
+      "ttlOption": {
+        "m15": "15 分钟",
+        "m30": "30 分钟",
+        "deploymentDefault": "部署缺省"
+      },
+      "ttlHelper": "时长上限由部署设定，选得更长时按上限计。",
       "submit": "开始代为操作"
     }
   },

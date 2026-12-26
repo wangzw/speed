@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
+import MenuItem from '@mui/material/MenuItem'
 import Skeleton from '@mui/material/Skeleton'
 import Stack from '@mui/material/Stack'
 import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
 import { useQueryClient } from '@tanstack/react-query'
+import { useForm } from 'react-hook-form'
 import {
   getAuthnAdminImpersonationsListQueryKey,
   getAuthnImpersonationStatusQueryKey,
@@ -20,6 +22,8 @@ import {
   ActionButton,
   DataTable,
   EmptyState,
+  FormField,
+  FormLayout,
   ListSkeleton,
   LONG_TEXT_COLUMN_MAX_WIDTH,
   PRIMARY_COLUMN_MAX_WIDTH,
@@ -27,7 +31,9 @@ import {
   SectionCard,
   httpStatusOf,
   pageRefreshRead,
+  useActivationGuard,
   useFormatInstant,
+  useInertSelectMenu,
   usePageRefresh,
   useWriteFeedback,
 } from '@speed/ui-kit'
@@ -614,6 +620,47 @@ export function ImpersonationsPage({
   )
 }
 
+const REASON_MAX_CHARS = 500
+
+const SHORTENED_TOLERANCE_MS = 60_000
+
+type TtlChoice = 'm15' | 'm30' | 'deploymentDefault'
+
+const TTL_SECONDS: Readonly<
+  Record<Exclude<TtlChoice, 'deploymentDefault'>, number>
+> = {
+  m15: 900,
+  m30: 1800,
+}
+
+interface StartImpersonationValues {
+  account: AdminAccount | null
+  reason: string
+  ttl: TtlChoice
+}
+
+const START_DEFAULTS: StartImpersonationValues = {
+  account: null,
+  reason: '',
+  ttl: 'deploymentDefault',
+}
+
+/** Whether the text carries a control character the server refuses. */
+function containsControlCharacter(text: string): boolean {
+  for (const character of text) {
+    const code = character.codePointAt(0) ?? 0
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) {
+      return true
+    }
+  }
+  return false
+}
+
+/** Line breaks and tabs become spaces, as the server counts them as control characters. */
+function sanitizeReason(text: string): string {
+  return text.replace(/\r\n|[\r\n\t]/g, ' ')
+}
+
 function StartImpersonationForm({
   tenant,
   feedback,
@@ -632,8 +679,10 @@ function StartImpersonationForm({
   readonly onStartLanded: () => void
 }) {
   const { t } = useAdminUiTranslation()
+  const formatTime = useFormatInstant()
   const onStarting = useAdminImpersonationStarting()
   const queryClient = useQueryClient()
+  const ttlMenu = useInertSelectMenu()
   const startImpersonation = useAuthnImpersonationStart({
     mutation: {
       onSuccess: () => {
@@ -645,11 +694,26 @@ function StartImpersonationForm({
     },
   })
 
-  const [account, setAccount] = useState<AdminAccount | null>(null)
-  const [reason, setReason] = useState('')
-  const [ttl, setTtl] = useState('')
+  const form = useForm<StartImpersonationValues>({
+    defaultValues: START_DEFAULTS,
+  })
+  const account = form.watch('account')
+  const reason = form.watch('reason')
   const identity = useAccountIdentity(account?.id)
   const tenantHintId = useId()
+  const reasonInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(
+    null,
+  )
+  const pendingReasonCaret = useRef<number | null>(null)
+
+  useEffect(() => {
+    const caret = pendingReasonCaret.current
+    if (caret === null) {
+      return
+    }
+    pendingReasonCaret.current = null
+    reasonInputRef.current?.setSelectionRange(caret, caret)
+  }, [reason])
 
   const submitExplanation =
     tenant === ''
@@ -658,23 +722,39 @@ function StartImpersonationForm({
         ? { unavailableReason: t('impersonations.start.accountRequired') }
         : {}
 
-  const ttlSeconds = ttl.trim() === '' ? undefined : Number(ttl)
+  const validateReason = (value: string): true | string => {
+    const trimmed = value.trim()
+    const count = Array.from(trimmed).length
+    if (count === 0) {
+      return t('impersonations.start.reasonRequired')
+    }
+    if (count > REASON_MAX_CHARS) {
+      return t('impersonations.start.reasonTooLong', {
+        max: REASON_MAX_CHARS,
+        count,
+      })
+    }
+    if (containsControlCharacter(trimmed)) {
+      return t('impersonations.start.reasonControl')
+    }
+    return true
+  }
 
-  const submit = (): void => {
-    // The refused write's body is captured here: a step-up replay must
-    // re-fire exactly this request, not whatever the fields hold later.
-    if (account === null) {
+  const onSubmit = (values: StartImpersonationValues): void => {
+    if (values.account === null) {
       return
     }
-    const typedAccount = account.id
+    const typedAccount = values.account.id
+    const ttlSeconds =
+      values.ttl === 'deploymentDefault' ? undefined : TTL_SECONDS[values.ttl]
+    // The refused write's body is captured here: a step-up replay must
+    // re-fire exactly this request, not whatever the fields hold later.
     const body = {
       data: {
         account: typedAccount,
         tenant,
-        ...(reason.trim() === '' ? {} : { reason }),
-        ...(ttlSeconds === undefined || Number.isNaN(ttlSeconds)
-          ? {}
-          : { ttl_seconds: ttlSeconds }),
+        reason: values.reason.trim(),
+        ...(ttlSeconds === undefined ? {} : { ttl_seconds: ttlSeconds }),
       },
     }
     const attempt = (): Promise<void> => {
@@ -682,20 +762,37 @@ function StartImpersonationForm({
       return feedback.run(async () => {
         try {
           const answer = await startImpersonation.mutateAsync(body)
-          setAccount(null)
-          setReason('')
-          setTtl('')
+          const receivedAt = Date.now()
+          const known =
+            answer.grant.target === typedAccount
+              ? { name: identity.name, username: identity.username }
+              : { name: undefined, username: undefined }
+          form.reset()
           onStarted()
           notifyIdentityChange(identityChange, 'started')
+          const endsAt = Date.parse(answer.grant.ends_at)
+          if (
+            ttlSeconds !== undefined &&
+            !Number.isNaN(endsAt) &&
+            endsAt < receivedAt + ttlSeconds * 1000 - SHORTENED_TOLERANCE_MS
+          ) {
+            return accountNotice(
+              t,
+              {
+                named: 'impersonations.current.startedShortened',
+                unnamed: 'impersonations.current.startedShortenedUnnamed',
+              },
+              known,
+              { ends: formatTime(answer.grant.ends_at) },
+            )
+          }
           return accountNotice(
             t,
             {
               named: 'impersonations.current.started',
               unnamed: 'impersonations.current.startedUnnamed',
             },
-            answer.grant.target === typedAccount
-              ? { name: identity.name, username: identity.username }
-              : { name: undefined, username: undefined },
+            known,
           )
         } catch (error) {
           if (gate.intercept(error, () => void attempt())) {
@@ -710,55 +807,138 @@ function StartImpersonationForm({
     void attempt()
   }
 
+  const guardedSubmit = useActivationGuard(onSubmit, {
+    busy: feedback.pending,
+    unavailable: account === null || tenant === '',
+  })
+
   return (
-    <Box>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-        {t('impersonations.start.precondition')}
-      </Typography>
-      <Box
-        sx={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'flex-end',
-          columnGap: 2,
-          rowGap: 1,
-        }}
+    <Box onSubmitCapture={() => feedback.reset()}>
+      <FormLayout
+        form={form}
+        onSubmit={guardedSubmit}
+        maxWidth={false}
+        actions={
+          <>
+            {tenant === '' && (
+              <Typography
+                id={tenantHintId}
+                variant="body2"
+                color="text.secondary"
+              >
+                {t('impersonations.start.tenantHint')}
+              </Typography>
+            )}
+            <ActionButton
+              type="submit"
+              emphasis="primary"
+              busy={feedback.pending}
+              unavailable={account === null || tenant === ''}
+              {...submitExplanation}
+            >
+              {t('impersonations.start.submit')}
+            </ActionButton>
+          </>
+        }
       >
-        <AccountSelector
-          label={t('impersonations.start.accountLabel')}
-          value={account}
-          onChange={setAccount}
+        <Typography variant="body2" color="text.secondary">
+          {t('impersonations.start.precondition')}
+        </Typography>
+        <Typography variant="body2" color="text.secondary">
+          {t('impersonations.start.auditNote')}
+        </Typography>
+        <FormField<StartImpersonationValues, 'account'>
+          name="account"
+          render={({ field }) => (
+            <AccountSelector
+              label={t('impersonations.start.accountLabel')}
+              value={field.value}
+              onChange={field.onChange}
+              accountKind="user"
+              accountStatus="active"
+              readOnly={feedback.pending}
+              fullWidth
+            />
+          )}
         />
-        <TextField
-          size="small"
-          value={reason}
-          onChange={(event) => setReason(event.target.value)}
-          label={t('impersonations.start.reasonLabel')}
+        <FormField<StartImpersonationValues, 'reason'>
+          name="reason"
+          rules={{ validate: validateReason }}
+          render={({ field, invalid, errorText }) => (
+            <TextField
+              {...field}
+              inputRef={reasonInputRef}
+              size="small"
+              fullWidth
+              multiline
+              minRows={3}
+              label={t('impersonations.start.reasonLabel')}
+              error={invalid}
+              slotProps={{ input: { readOnly: feedback.pending } }}
+              onChange={(event) => {
+                const raw = event.target.value
+                const caret = event.target.selectionStart
+                const clean = sanitizeReason(raw)
+                pendingReasonCaret.current =
+                  clean !== raw && caret !== null
+                    ? sanitizeReason(raw.slice(0, caret)).length
+                    : null
+                field.onChange(clean)
+              }}
+              helperText={
+                <Box
+                  component="span"
+                  sx={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'baseline',
+                    gap: 1,
+                  }}
+                >
+                  <Box component="span">{errorText ?? ''}</Box>
+                  <Box
+                    component="span"
+                    sx={{ color: 'text.secondary', whiteSpace: 'nowrap' }}
+                  >
+                    {t('impersonations.start.reasonCount', {
+                      count: Array.from(String(field.value).trim()).length,
+                      max: REASON_MAX_CHARS,
+                    })}
+                  </Box>
+                </Box>
+              }
+            />
+          )}
         />
-        <TextField
-          size="small"
-          value={ttl}
-          onChange={(event) => setTtl(event.target.value)}
-          label={t('impersonations.start.ttlLabel')}
+        <FormField<StartImpersonationValues, 'ttl'>
+          name="ttl"
+          sx={{ maxWidth: '24rem' }}
+          render={({ field }) => (
+            <TextField
+              {...field}
+              select
+              slotProps={{
+                input: { readOnly: feedback.pending },
+                select: ttlMenu,
+              }}
+              size="small"
+              fullWidth
+              label={t('impersonations.start.ttlLabel')}
+              helperText={t('impersonations.start.ttlHelper')}
+            >
+              <MenuItem value="m15">
+                {t('impersonations.start.ttlOption.m15')}
+              </MenuItem>
+              <MenuItem value="m30">
+                {t('impersonations.start.ttlOption.m30')}
+              </MenuItem>
+              <MenuItem value="deploymentDefault">
+                {t('impersonations.start.ttlOption.deploymentDefault')}
+              </MenuItem>
+            </TextField>
+          )}
         />
-        <ActionButton
-          type="button"
-          emphasis="primary"
-          busy={feedback.pending}
-          unavailable={account === null || tenant === ''}
-          {...submitExplanation}
-          onClick={submit}
-        >
-          {t('impersonations.start.submit')}
-        </ActionButton>
-      </Box>
-      {tenant === '' && (
-        <Box sx={{ mt: 1 }}>
-          <Typography id={tenantHintId} variant="body2" color="text.secondary">
-            {t('impersonations.start.tenantHint')}
-          </Typography>
-        </Box>
-      )}
+      </FormLayout>
     </Box>
   )
 }
