@@ -314,7 +314,7 @@ test('enterprise-sso-onboarding: an operator connects an OIDC provider and an em
 
       const members = memberSection(page)
       const account = members.getByRole('combobox', {
-        name: copy('adminUi', 'members.write.accountLabel'),
+        name: copy('adminUi', 'members.add.accountLabel'),
         exact: true,
       })
       await account.fill(EMPLOYEE_EMAIL)
@@ -322,7 +322,7 @@ test('enterprise-sso-onboarding: an operator connects an OIDC provider and an em
       await employeeOption(page).click()
       await members
         .getByRole('button', {
-          name: copy('adminUi', 'members.write.submit'),
+          name: copy('adminUi', 'members.add.submit'),
           exact: true,
         })
         .click()
@@ -333,7 +333,7 @@ test('enterprise-sso-onboarding: an operator connects an OIDC provider and an em
         .filter({ hasText: EMPLOYEE_DISPLAY_NAME })
       await expect(row).toHaveCount(1)
       await expect(
-        row.getByText(copy('adminUi', 'members.activeYes'), {
+        row.getByText(copy('adminUi', 'members.status.active'), {
           exact: true,
         }),
       ).toBeVisible()
