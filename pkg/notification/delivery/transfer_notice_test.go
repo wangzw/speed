@@ -57,10 +57,13 @@ func TestTheTransferRequestNoticeRendersItsExpiryAfterTheQueue(t *testing.T) {
 		t.Run(locale, func(t *testing.T) {
 			before := len(rig.queue.enqueued())
 			if _, err := rig.p.Dispatch(ctx, notification.Dispatch{
-				TypeKey:      transferRequestType,
-				Recipient:    notification.Recipient{Class: notification.RecipientUser, UserID: "u1"},
-				Locale:       locale,
-				Params:       map[string]any{"tenant": "acme", "request": "req-1", "expires_at": expires},
+				TypeKey:   transferRequestType,
+				Recipient: notification.Recipient{Class: notification.RecipientUser, UserID: "u1"},
+				Locale:    locale,
+				Params: map[string]any{
+					"tenant": "acme", "organization": "acme", "owner": "Alice",
+					"request": "req-1", "expires_at": expires,
+				},
 				OccurrenceID: "transfer-" + locale,
 			}); err != nil {
 				t.Fatalf("dispatching the transfer notice: %v", err)

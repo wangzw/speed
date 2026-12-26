@@ -53,8 +53,10 @@ func TestTheTransferRequestNoticeMarksItsExpiry(t *testing.T) {
 			i18n.TimeRenderMarked,
 		)
 		body := localizer.Localize(ctx, "tenant.owner.transfer_requested.in_app.body", i18n.Args{
-			"tenant":     i18n.String("acme"),
-			"expires_at": i18n.Time(expires),
+			"tenant":       i18n.String("acme"),
+			"organization": i18n.String("acme"),
+			"owner":        i18n.String("Alice"),
+			"expires_at":   i18n.Time(expires),
 		})
 		if want := "time:expires_at"; !strings.Contains(body, want) {
 			t.Errorf("%s body = %q, want the expiry as the marker %q", locale, body, want)
@@ -106,8 +108,10 @@ func TestTheTransferRequestNoticeRendersItsExpiry(t *testing.T) {
 	for _, locale := range []i18n.Locale{"zh-CN", "en-US"} {
 		ctx := i18n.WithLocale(t.Context(), locale)
 		body := localizer.Localize(ctx, "tenant.owner.transfer_requested.in_app.body", i18n.Args{
-			"tenant":     i18n.String("acme"),
-			"expires_at": i18n.Time(expires),
+			"tenant":       i18n.String("acme"),
+			"organization": i18n.String("acme"),
+			"owner":        i18n.String("Alice"),
+			"expires_at":   i18n.Time(expires),
 		})
 		if strings.Contains(body, "{{") {
 			t.Errorf("%s body = %q, want the expiry formatted, not the placeholder left as written", locale, body)
@@ -115,5 +119,98 @@ func TestTheTransferRequestNoticeRendersItsExpiry(t *testing.T) {
 		if !strings.Contains(body, "2026-11-20") {
 			t.Errorf("%s body = %q, want the expiry rendered as a date", locale, body)
 		}
+	}
+}
+
+// TestTheTransferNoticesRenderTheOrganizationAndThePeople holds the four in-app
+// bodies in both languages to the organization's display name and the person,
+// and checks an empty person name leaves no stray punctuation.
+func TestTheTransferNoticesRenderTheOrganizationAndThePeople(t *testing.T) {
+	localizer := driveLocalizer(t)
+	expires := time.Date(2026, 11, 20, 9, 30, 0, 0, time.UTC)
+	blank := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	cases := []struct {
+		name                               string
+		key                                i18n.Key
+		locale, organization, person, want string
+	}{
+		{
+			"zh-CN requested", "tenant.owner.transfer_requested.in_app.body", "zh-CN", "G2 工作室", "林同事",
+			"G2 工作室的所有者林同事希望把组织所有权转交给你。该请求将于2026-11-20 09:30到期。请在你的转移请求中确认或拒绝。",
+		},
+		{
+			"zh-CN requested without a person", "tenant.owner.transfer_requested.in_app.body", "zh-CN", "G2 工作室", "",
+			"G2 工作室的所有者希望把组织所有权转交给你。该请求将于2026-11-20 09:30到期。请在你的转移请求中确认或拒绝。",
+		},
+		{
+			"en-US requested", "tenant.owner.transfer_requested.in_app.body", "en-US", "G2 Studio", "Lin",
+			"G2 Studio's owner Lin wants to hand the organization to you. The request expires on 2026-11-20 09:30. Confirm or decline it in your transfer requests.",
+		},
+		{
+			"en-US requested without a person", "tenant.owner.transfer_requested.in_app.body", "en-US", "G2 Studio", "",
+			"G2 Studio's owner wants to hand the organization to you. The request expires on 2026-11-20 09:30. Confirm or decline it in your transfer requests.",
+		},
+		{
+			"zh-CN confirmed", "tenant.owner.transfer_confirmed.in_app.body", "zh-CN", "G2 工作室", "周成员",
+			"你指定的成员周成员已成为G2 工作室的所有者。",
+		},
+		{
+			"zh-CN confirmed without a person", "tenant.owner.transfer_confirmed.in_app.body", "zh-CN", "G2 工作室", "",
+			"你指定的成员已成为G2 工作室的所有者。",
+		},
+		{
+			"en-US confirmed", "tenant.owner.transfer_confirmed.in_app.body", "en-US", "G2 Studio", "Zhou",
+			"The member you named Zhou now owns G2 Studio.",
+		},
+		{
+			"en-US confirmed without a person", "tenant.owner.transfer_confirmed.in_app.body", "en-US", "G2 Studio", "",
+			"The member you named now owns G2 Studio.",
+		},
+		{
+			"zh-CN declined", "tenant.owner.transfer_declined.in_app.body", "zh-CN", "G2 工作室", "周成员",
+			"你指定的成员周成员拒绝了G2 工作室的所有权。你仍是该组织的所有者。",
+		},
+		{
+			"zh-CN declined without a person", "tenant.owner.transfer_declined.in_app.body", "zh-CN", "G2 工作室", "",
+			"你指定的成员拒绝了G2 工作室的所有权。你仍是该组织的所有者。",
+		},
+		{
+			"en-US declined", "tenant.owner.transfer_declined.in_app.body", "en-US", "G2 Studio", "Zhou",
+			"The member you named Zhou declined the ownership of G2 Studio. You are still its owner.",
+		},
+		{
+			"en-US declined without a person", "tenant.owner.transfer_declined.in_app.body", "en-US", "G2 Studio", "",
+			"The member you named declined the ownership of G2 Studio. You are still its owner.",
+		},
+		{
+			"zh-CN expired", "tenant.owner.transfer_expired.in_app.body", "zh-CN", "G2 工作室", "",
+			"G2 工作室的所有权转移请求已到期。你仍是该组织的所有者。",
+		},
+		{
+			"en-US expired", "tenant.owner.transfer_expired.in_app.body", "en-US", "G2 Studio", "",
+			"The request to transfer the ownership of G2 Studio has expired. You are still its owner.",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			args := i18n.Args{
+				"tenant":       i18n.String("acme"),
+				"organization": i18n.String(c.organization),
+				"expires_at":   i18n.Time(expires),
+			}
+			switch c.key {
+			case "tenant.owner.transfer_requested.in_app.body":
+				args["owner"] = i18n.String(c.person)
+			case "tenant.owner.transfer_confirmed.in_app.body", "tenant.owner.transfer_declined.in_app.body":
+				args["responder"] = i18n.String(c.person)
+			}
+			body := localizer.Localize(i18n.WithLocale(t.Context(), i18n.Locale(c.locale)), c.key, args)
+			if strings.Contains(body, "{{") {
+				t.Errorf("the body %q leaves a placeholder as written", body)
+			}
+			if got := blank(body); got != blank(c.want) {
+				t.Errorf("the body is %q, want %q", body, c.want)
+			}
+		})
 	}
 }

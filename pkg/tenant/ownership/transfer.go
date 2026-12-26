@@ -47,6 +47,7 @@ func (p *product) RequestTransfer(ctx context.Context, id tenant.ID, target, exp
 		ExpiresAt:   now.Add(transferRequestTTL),
 		Status:      tenant.TransferPending,
 	}
+	var rosterRow *tenant.Tenant
 	err = p.begin(ctx, func(tx *gorm.DB) error {
 		held, found, readErr := p.txRoster.GetTx(ctx, tx, id)
 		if readErr != nil {
@@ -68,6 +69,7 @@ func (p *product) RequestTransfer(ctx context.Context, id tenant.ID, target, exp
 			return fmt.Errorf("%w: identifier %q", tenant.ErrTransferTargetIsOwner, id)
 		}
 		request.From = held.OwnerAccount
+		rosterRow = &held
 
 		member, found, readErr := p.membershipWriter.MembershipTx(ctx, tx, string(id), authn.AccountID(target))
 		if readErr != nil {
@@ -102,9 +104,11 @@ func (p *product) RequestTransfer(ctx context.Context, id tenant.ID, target, exp
 		return tenant.TransferRequest{}, fmt.Errorf("%s: requesting the owner transfer of tenant %q: %w", ModuleName, id, err)
 	}
 	p.notify(ctx, id, notificationTransferRequested, target, map[string]any{
-		"tenant":     string(id),
-		"request":    request.ID,
-		"expires_at": request.ExpiresAt,
+		"tenant":       string(id),
+		"organization": p.organizationNameOf(ctx, id, rosterRow),
+		"owner":        p.personNameOf(ctx, request.From, notificationTransferRequested, id),
+		"request":      request.ID,
+		"expires_at":   request.ExpiresAt,
 	}, request.ID)
 	return request, nil
 }
@@ -223,11 +227,13 @@ func (p *product) ConfirmTransfer(ctx context.Context, requestID, target string)
 	}
 
 	var after []func(context.Context) error
+	var rosterRow tenant.Tenant
 	err = p.begin(ctx, func(tx *gorm.DB) error {
-		written, writeErr := p.confirmOwnerTx(ctx, tx, tenantID, target, row.FromAccount)
+		held, written, writeErr := p.confirmOwnerTx(ctx, tx, tenantID, target, row.FromAccount)
 		if writeErr != nil {
 			return writeErr
 		}
+		rosterRow = held
 		after = append(after, written...)
 		resolved, writeErr := resolveRequest(ctx, tx, requestID, statusConfirmed, now)
 		if writeErr != nil {
@@ -246,7 +252,9 @@ func (p *product) ConfirmTransfer(ctx context.Context, requestID, target string)
 	}
 	p.runAfter(ctx, after)
 	p.notify(ctx, tenantID, notificationTransferConfirmed, row.FromAccount, map[string]any{
-		"tenant": string(tenantID),
+		"tenant":       string(tenantID),
+		"organization": p.organizationNameOf(ctx, tenantID, &rosterRow),
+		"responder":    p.personNameOf(ctx, row.ToAccount, notificationTransferConfirmed, tenantID),
 	}, requestID+":confirmed")
 	return nil
 }
@@ -288,7 +296,9 @@ func (p *product) DeclineTransfer(ctx context.Context, requestID, target string)
 		return fmt.Errorf("%w: request %q", tenant.ErrTransferNotPending, requestID)
 	}
 	p.notify(ctx, tenantID, notificationTransferDeclined, row.FromAccount, map[string]any{
-		"tenant": string(tenantID),
+		"tenant":       string(tenantID),
+		"organization": p.organizationNameOf(ctx, tenantID, nil),
+		"responder":    p.personNameOf(ctx, row.ToAccount, notificationTransferDeclined, tenantID),
 	}, requestID+":declined")
 	return nil
 }
@@ -358,30 +368,30 @@ func refusalOf(row transferRow, now time.Time) error {
 // confirmOwnerTx is the transfer's write body: it re-reads the roster under the
 // transaction, checks the requester still owns it, checks the target's
 // membership under the account's row lock, grants tenant-admin when missing and
-// writes the owner column. It returns the after-commit work the two writes
-// queued. The caller marks the request confirmed in the same transaction.
-func (p *product) confirmOwnerTx(ctx context.Context, tx *gorm.DB, id tenant.ID, target, expectedOwner string) ([]func(context.Context) error, error) {
+// writes the owner column. It returns the roster row it read and the after-commit
+// work the writes queued. The caller marks the request confirmed in the same transaction.
+func (p *product) confirmOwnerTx(ctx context.Context, tx *gorm.DB, id tenant.ID, target, expectedOwner string) (tenant.Tenant, []func(context.Context) error, error) {
 	var after []func(context.Context) error
 	held, found, err := p.txRoster.GetTx(ctx, tx, id)
 	if err != nil {
-		return nil, err
+		return tenant.Tenant{}, nil, err
 	}
 	if !found {
-		return nil, fmt.Errorf("%w: no tenant has identifier %q", tenant.ErrInvalidTenant, id)
+		return tenant.Tenant{}, nil, fmt.Errorf("%w: no tenant has identifier %q", tenant.ErrInvalidTenant, id)
 	}
 	if held.Status == tenant.StatusDeleted {
-		return nil, fmt.Errorf("%w: identifier %q", tenant.ErrTenantDeleted, id)
+		return tenant.Tenant{}, nil, fmt.Errorf("%w: identifier %q", tenant.ErrTenantDeleted, id)
 	}
 	if held.OwnerAccount != expectedOwner {
-		return nil, fmt.Errorf("%w: identifier %q", tenant.ErrOwnerChanged, id)
+		return tenant.Tenant{}, nil, fmt.Errorf("%w: identifier %q", tenant.ErrOwnerChanged, id)
 	}
 
 	member, found, err := p.membershipWriter.MembershipTx(ctx, tx, string(id), authn.AccountID(target))
 	if err != nil {
-		return nil, fmt.Errorf("%s: reading the target's membership: %w", ModuleName, err)
+		return tenant.Tenant{}, nil, fmt.Errorf("%s: reading the target's membership: %w", ModuleName, err)
 	}
 	if !found || !member.Active {
-		return nil, fmt.Errorf("%w: account %q is not an active member of tenant %q",
+		return tenant.Tenant{}, nil, fmt.Errorf("%w: account %q is not an active member of tenant %q",
 			tenant.ErrOwnerNotMember, target, id)
 	}
 
@@ -393,17 +403,17 @@ func (p *product) confirmOwnerTx(ctx context.Context, tx *gorm.DB, id tenant.ID,
 			GrantedAt: clock.NowUTC(p.clock),
 		})
 		if writeErr != nil {
-			return nil, fmt.Errorf("granting the tenant-admin role to the new owner: %w", writeErr)
+			return tenant.Tenant{}, nil, fmt.Errorf("granting the tenant-admin role to the new owner: %w", writeErr)
 		}
 		after = append(after, granted)
 	}
 
 	owner, writeErr := p.txRoster.SetOwnerTx(ctx, tx, id, target)
 	if writeErr != nil {
-		return nil, writeErr
+		return tenant.Tenant{}, nil, writeErr
 	}
 	after = append(after, owner)
-	return after, nil
+	return held, after, nil
 }
 
 func (p *product) requireActiveAccount(ctx context.Context, target string) error {

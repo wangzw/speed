@@ -11,7 +11,7 @@
 - 删除一个组织：写名册的墓碑，并在同一条事务里清除该组织的成员关系、绑定、角色与授予，把属于它的服务账户写成墓碑，取消它的待处理请求，停用它的 SSO 提供方并释放它的域声明；标识与名称留在墓碑上，永不复用。提交之后运行这些服务账户的账户生命周期钩子，并请可选的 `authn.InvitationRevoker` 收回该组织的全部待接受邀请；钩子与收回失败只记警告，不把已经落地的删除报成失败（REQ-service-account-009）。
 - 在请求、确认、拒绝、取消与删除上取同一个按租户的锁，使它们不能交错。
 - 把跨模块事务的成功与失败如实交出：事务中的任一步失败都回滚整条事务；提交之后才运行名册与策略的快照重读。
-- 在请求、确认与拒绝时向相关账户派发站内信，正文按收件人账户存下的语言偏好渲染，不用发起人请求上下文里的语言。读取某个 Profile 的语言偏好失败时记一条 Warn 并继续问其余 Profile，其余 Profile 也没有答案时用部署的默认语言。到期不派发。派发失败只记日志，不改变已落地的事实。
+- 在请求、确认与拒绝时向相关账户派发站内信，正文按收件人账户存下的语言偏好渲染，不用发起人请求上下文里的语言。正文以组织显示名点名组织，显示名为空时用名称（参数 `organization`）；请求通知写出发起时的所有者（参数 `owner`），确认与拒绝通知写出作出回应的目标成员（参数 `responder`），人名取显示名，为空时取用户名，都取不到时为空串，模板写成人名为空时句子仍然通顺。参数 `tenant` 照旧携带内部标识，由投递流水线渲染成名称，正文不再引用它。读取某个 Profile 的语言偏好失败时记一条 Warn 并继续问其余 Profile，其余 Profile 也没有答案时用部署的默认语言。到期不派发。派发失败只记日志，不改变已落地的事实。
 
 ### 非职责
 
@@ -243,7 +243,7 @@ sequenceDiagram
 | `tenant_owner_transfers` 表与迁移 | 已实现 | `pkg/tenant/ownership/migrations/{sqlite,postgres}/0001_tenant_owner_transfers.sql`；`pkg/tenant/ownership/store.go` |
 | 惰性到期结算 | 已实现 | `pkg/tenant/ownership/store.go` `settleExpiredRequest`、`settleExpiredForTenant`、`settleExpiredForTarget` |
 | 组织删除：墓碑、核心关系清理、待处理请求取消 | 已实现 | `pkg/tenant/ownership/delete.go` `(*product).DeleteOrganization` |
-| 站内信派发（请求、确认、拒绝） | 已实现 | `pkg/tenant/ownership/notify.go`；`pkg/tenant/ownership/locales/*.json` |
+| 站内信派发（请求、确认、拒绝），正文点名组织显示名与人 | 已实现 | `pkg/tenant/ownership/notify.go`、`pkg/tenant/ownership/transfer.go`；`pkg/tenant/ownership/locales/*.json` |
 | 名册的事务内读写 | 已实现 | `pkg/tenant/catalog/tx.go` `GetTx`、`SetOwnerTx`、`DeleteTx` |
 | 策略的事务内清理与授予 | 已实现 | `pkg/authz/policy/tx.go` `DeleteTenantPolicyTx`、`PutBindingTx` |
 | 成员关系的事务内读取与删除 | 已实现 | `pkg/authn/account/memberships.go` `MembershipTx`、`RemoveTenantMembershipsTx` |

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/notification"
 	"github.com/vislake/speed/pkg/tenant"
 )
@@ -51,6 +52,68 @@ func (p *product) notify(ctx context.Context, id tenant.ID, typeKey, recipient s
 		p.logger.Warn(ModuleName+": the notice could not be dispatched; the write it describes stands",
 			"type", typeKey, "tenant", string(id), "cause", err.Error())
 	}
+}
+
+// organizationNameOf answers the organization's display name for a notice's
+// organization parameter, falling back to its name. A failed read leaves the
+// parameter empty after one warning that names no recipient.
+func (p *product) organizationNameOf(ctx context.Context, id tenant.ID, held *tenant.Tenant) string {
+	if held != nil {
+		return organizationName(*held)
+	}
+	got, found, err := p.txRoster.GetTx(ctx, p.database.DB().WithContext(ctx), id)
+	if err != nil {
+		p.logger.Warn(ModuleName+": the organization could not be read for a notice; its name is left out",
+			"tenant", string(id), "cause", err.Error())
+		return ""
+	}
+	if !found {
+		return ""
+	}
+	return organizationName(got)
+}
+
+func organizationName(t tenant.Tenant) string {
+	if t.Profile.DisplayName != "" {
+		return t.Profile.DisplayName
+	}
+	return t.Name
+}
+
+// personNameOf answers an account's display name for a notice's person
+// parameter, falling back to its username. A failed read leaves the name
+// empty after one warning that names no recipient.
+func (p *product) personNameOf(ctx context.Context, account, typeKey string, tenantID tenant.ID) string {
+	if p.accounts == nil || account == "" {
+		return ""
+	}
+	id, err := authn.ParseAccountID(account)
+	if err != nil || id.IsStatic() {
+		return ""
+	}
+	held, err := p.accounts.Get(ctx, id)
+	if err != nil {
+		if !errors.Is(err, authn.ErrAccountNotFound) {
+			p.logger.Warn(ModuleName+": the account named in a notice could not be read; the notice leaves the name out",
+				"type", typeKey, "tenant", string(tenantID), "cause", err.Error())
+		}
+		return ""
+	}
+	if held.DisplayName != "" {
+		return held.DisplayName
+	}
+	identifiers, err := p.accounts.IdentifiersMany(ctx, []authn.AccountID{id})
+	if err != nil {
+		p.logger.Warn(ModuleName+": the account's identifiers named in a notice could not be read; the notice leaves the username out",
+			"type", typeKey, "tenant", string(tenantID), "cause", err.Error())
+		return ""
+	}
+	for _, identifier := range identifiers[id] {
+		if identifier.Kind == authn.IdentifierUsername {
+			return identifier.Value
+		}
+	}
+	return ""
 }
 
 // noticeLocale answers the language a notice goes out in: the recipient's stored preference, then the
