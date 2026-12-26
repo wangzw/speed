@@ -7,6 +7,8 @@ import { useWriteFeedback } from '@speed/ui-kit'
 import { ServiceAccountRolesSection } from './service-account-roles.js'
 import { OrganizationAdminProvider } from '../OrganizationAdminProvider.js'
 import { organizationAdminRoutes } from '../organization-routes.js'
+import { adminRoutes } from '../routes.js'
+import { AdminRouteTableProvider } from './route-table.js'
 import type { AdminBackend } from '../../test-utils/operations.js'
 import {
   createAdminOperations,
@@ -39,7 +41,10 @@ function fill(
   )
 }
 
-function tenantRole(role: string): AdminTenantRole {
+function tenantRole(
+  role: string,
+  overrides: Partial<AdminTenantRole> = {},
+): AdminTenantRole {
   return {
     tenant: TENANT,
     role,
@@ -49,6 +54,7 @@ function tenantRole(role: string): AdminTenantRole {
     member_count: null,
     can_manage: true,
     created_at: '2026-01-01T00:00:00Z',
+    ...overrides,
   }
 }
 
@@ -72,7 +78,10 @@ function tenantGrant(permission: string): AdminTenantGrant {
   }
 }
 
-function platformRole(role: string): AdminRole {
+function platformRole(
+  role: string,
+  overrides: Partial<AdminRole> = {},
+): AdminRole {
   return {
     tenant: 'system',
     role,
@@ -82,6 +91,7 @@ function platformRole(role: string): AdminRole {
     member_count: null,
     can_manage: true,
     created_at: '2026-01-01T00:00:00Z',
+    ...overrides,
   }
 }
 
@@ -128,6 +138,7 @@ function Harness({ tenant }: { readonly tenant?: string }) {
 function renderTenant(
   overrides: Partial<AdminBackend>,
   tenant?: string,
+  routes: typeof organizationAdminRoutes | null = organizationAdminRoutes,
 ) {
   const operations = createAdminOperations(makeAdminBackend(overrides))
   const result = renderWithProviders(
@@ -135,7 +146,7 @@ function renderTenant(
       tenant={TENANT}
       operations={operations}
       hasFeature={() => true}
-      routes={organizationAdminRoutes}
+      routes={routes ?? undefined}
     >
       <Harness tenant={tenant ?? TENANT} />
     </OrganizationAdminProvider>,
@@ -144,9 +155,19 @@ function renderTenant(
   return { operations, ...result }
 }
 
-function renderPlatform(overrides: Partial<AdminBackend>) {
+function renderPlatform(
+  overrides: Partial<AdminBackend>,
+  routes?: typeof adminRoutes,
+) {
   const operations = createAdminOperations(makeAdminBackend(overrides))
-  const result = renderWithProviders(<Harness />, {
+  const harness = routes === undefined ? (
+    <Harness />
+  ) : (
+    <AdminRouteTableProvider routes={routes}>
+      <Harness />
+    </AdminRouteTableProvider>
+  )
+  const result = renderWithProviders(harness, {
     operations,
   })
   return { operations, ...result }
@@ -292,9 +313,9 @@ describe('ServiceAccountRolesSection binding controls', () => {
     })
     await user.click(select)
     expect(
-      await screen.findByRole('option', { name: 'admin' }),
+      await screen.findByRole('option', { name: /^admin\b/ }),
     ).toBeInTheDocument()
-    expect(screen.queryByRole('option', { name: 'ops' })).toBeNull()
+    expect(screen.queryByRole('option', { name: /^ops\b/ })).toBeNull()
     unmount()
 
     renderTenant({
@@ -334,7 +355,7 @@ describe('ServiceAccountRolesSection binding controls', () => {
       name: zhCN.serviceAccounts.roles.roleLabel,
     })
     await user.click(select)
-    await user.click(await screen.findByRole('option', { name: 'ops' }))
+    await user.click(await screen.findByRole('option', { name: /^ops\b/ }))
     expect(
       await screen.findByText(zhCN.serviceAccounts.roles.escalationBlocked),
     ).toBeInTheDocument()
@@ -364,7 +385,7 @@ describe('ServiceAccountRolesSection binding controls', () => {
       name: zhCN.serviceAccounts.roles.roleLabel,
     })
     await user.click(secondSelect)
-    await user.click(await screen.findByRole('option', { name: 'ops' }))
+    await user.click(await screen.findByRole('option', { name: /^ops\b/ }))
     expect(
       await screen.findByText(
         zhCN.serviceAccounts.roles.escalationUnconfirmed,
@@ -400,7 +421,7 @@ describe('ServiceAccountRolesSection binding controls', () => {
       name: zhCN.serviceAccounts.roles.roleLabel,
     })
     await user.click(select)
-    await user.click(await screen.findByRole('option', { name: 'ops' }))
+    await user.click(await screen.findByRole('option', { name: /^ops\b/ }))
     expect(
       await screen.findByText(zhCN.serviceAccounts.roles.escalationChecking),
     ).toBeInTheDocument()
@@ -452,7 +473,7 @@ describe('ServiceAccountRolesSection binding controls', () => {
       name: zhCN.serviceAccounts.roles.roleLabel,
     })
     await user.click(select)
-    await user.click(await screen.findByRole('option', { name: 'ops' }))
+    await user.click(await screen.findByRole('option', { name: /^ops\b/ }))
     expect(
       await screen.findByText(zhCN.serviceAccounts.roles.escalationFailed),
     ).toBeInTheDocument()
@@ -489,7 +510,7 @@ describe('ServiceAccountRolesSection binding controls', () => {
       name: zhCN.serviceAccounts.roles.roleLabel,
     })
     await user.click(select)
-    await user.click(await screen.findByRole('option', { name: 'ops' }))
+    await user.click(await screen.findByRole('option', { name: /^ops\b/ }))
     const bind = screen.getByRole('button', {
       name: zhCN.serviceAccounts.roles.bind,
     })
@@ -533,7 +554,7 @@ describe('ServiceAccountRolesSection binding controls', () => {
       name: zhCN.serviceAccounts.roles.roleLabel,
     })
     await user.click(select)
-    await user.click(await screen.findByRole('option', { name: 'ops' }))
+    await user.click(await screen.findByRole('option', { name: /^ops\b/ }))
     await user.click(
       screen.getByRole('button', { name: zhCN.serviceAccounts.roles.bind }),
     )
@@ -631,7 +652,7 @@ describe('ServiceAccountRolesSection write-entry focus', () => {
       name: zhCN.serviceAccounts.roles.roleLabel,
     })
     await user.click(select)
-    await user.click(await screen.findByRole('option', { name: 'ops' }))
+    await user.click(await screen.findByRole('option', { name: /^ops\b/ }))
     const bind = screen.getByRole('button', {
       name: zhCN.serviceAccounts.roles.bind,
     })
@@ -647,6 +668,153 @@ describe('ServiceAccountRolesSection write-entry focus', () => {
       expect(within(bind).queryByRole('progressbar')).not.toBeInTheDocument(),
     )
     await waitFor(() => expect(bind).toHaveFocus())
+  })
+
+  it('describes each role in the dropdown and warns when the selected role grants nothing', async () => {
+    attachPermissions({
+      tenant: ['authz.tenant.role.read', 'authz.tenant.role.manage'],
+    })
+    const user = userEvent.setup()
+    renderTenant({
+      listTenantRoles: () =>
+        Promise.resolve([
+          tenantRole('ops', {
+            description: '运维操作',
+            permission_count: 3,
+          }),
+          tenantRole('support', {
+            description: '支持',
+            permission_count: 0,
+            builtin: true,
+          }),
+        ]),
+      listTenantAccountBindings: () => Promise.resolve([]),
+      listTenantGrants: () => Promise.resolve([]),
+    })
+    const select = await screen.findByRole('combobox', {
+      name: zhCN.serviceAccounts.roles.roleLabel,
+    })
+    await user.click(select)
+    const opsOption = await screen.findByRole('option', { name: /^ops\b/ })
+    expect(opsOption).toHaveTextContent('运维操作')
+    expect(opsOption).toHaveTextContent(
+      zhCN.serviceAccounts.roles.permissionCount_other.replace(
+        '{{count}}',
+        '3',
+      ),
+    )
+    expect(opsOption).toHaveAccessibleName(/运维操作/)
+    const supportOption = await screen.findByRole('option', {
+      name: /^support\b/,
+    })
+    expect(supportOption).toHaveTextContent('支持')
+    expect(supportOption).toHaveTextContent(
+      zhCN.serviceAccounts.roles.noPermission,
+    )
+    expect(supportOption).toHaveTextContent(
+      zhCN.serviceAccounts.roles.builtin,
+    )
+    expect(supportOption).toHaveAccessibleName(
+      new RegExp(zhCN.serviceAccounts.roles.noPermission),
+    )
+    await user.click(supportOption)
+    expect(select).toHaveTextContent('support')
+    expect(select).not.toHaveTextContent('支持')
+    const hint = await screen.findByText(
+      new RegExp(zhCN.serviceAccounts.roles.emptyRoleHint),
+    )
+    expect(hint).toHaveTextContent(
+      fill(zhCN.serviceAccounts.roles.emptyRoleHint, {}),
+    )
+    expect(
+      (select.getAttribute('aria-describedby') ?? '').split(' '),
+    ).toContain(hint.id)
+    expect(
+      screen.getByRole('link', {
+        name: zhCN.serviceAccounts.roles.rolesPageLink,
+      }),
+    ).toHaveAttribute('href', '/roles')
+    expect(
+      screen.getByRole('button', { name: zhCN.serviceAccounts.roles.bind }),
+    ).not.toHaveAttribute('aria-disabled', 'true')
+
+    await user.click(select)
+    await user.click(await screen.findByRole('option', { name: /^ops\b/ }))
+    await waitFor(() =>
+      expect(
+        screen.queryByText(
+          new RegExp(zhCN.serviceAccounts.roles.emptyRoleHint),
+        ),
+      ).toBeNull(),
+    )
+    expect(select).not.toHaveAttribute('aria-describedby')
+    expect(select).toHaveTextContent('ops')
+  })
+
+  it('shows the empty role hint without a link when the roles page route is absent', async () => {
+    attachPermissions({
+      tenant: ['authz.tenant.role.read', 'authz.tenant.role.manage'],
+    })
+    const user = userEvent.setup()
+    renderTenant(
+      {
+        listTenantRoles: () =>
+          Promise.resolve([tenantRole('support', { permission_count: 0 })]),
+        listTenantAccountBindings: () => Promise.resolve([]),
+        listTenantGrants: () => Promise.resolve([]),
+      },
+      TENANT,
+      null,
+    )
+    const select = await screen.findByRole('combobox', {
+      name: zhCN.serviceAccounts.roles.roleLabel,
+    })
+    await user.click(select)
+    await user.click(
+      await screen.findByRole('option', { name: /^support\b/ }),
+    )
+    expect(
+      await screen.findByText(
+        new RegExp(zhCN.serviceAccounts.roles.emptyRoleHint),
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('link', {
+        name: zhCN.serviceAccounts.roles.rolesPageLink,
+      }),
+    ).toBeNull()
+  })
+
+  it('links a platform empty role hint to the platform permissions page when routed', async () => {
+    attachPermissions({
+      system: ['authz.role.read', 'authz.role.manage'],
+    })
+    const user = userEvent.setup()
+    renderPlatform(
+      {
+        listRoles: () =>
+          Promise.resolve([platformRole('support', { permission_count: 0 })]),
+        listAccountBindings: () => Promise.resolve([]),
+      },
+      adminRoutes,
+    )
+    const select = await screen.findByRole('combobox', {
+      name: zhCN.serviceAccounts.roles.roleLabel,
+    })
+    await user.click(select)
+    await user.click(
+      await screen.findByRole('option', { name: /^support\b/ }),
+    )
+    expect(
+      await screen.findByText(
+        new RegExp(zhCN.serviceAccounts.roles.emptyRoleHint),
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', {
+        name: zhCN.serviceAccounts.roles.rolesPageLink,
+      }),
+    ).toHaveAttribute('href', '/permissions')
   })
 
   it('moves focus to the next unbind control when an unbind lands', async () => {

@@ -8,6 +8,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import Chip from '@mui/material/Chip'
+import Divider from '@mui/material/Divider'
 import MenuItem from '@mui/material/MenuItem'
 import Skeleton from '@mui/material/Skeleton'
 import TextField from '@mui/material/TextField'
@@ -23,6 +24,8 @@ import { useAdminOperations } from '../operations.js'
 import { useOrganizationAdminOperations } from '../organization-operations.js'
 import { AdminAsyncSection } from './async-section.js'
 import { PendingConfirmDialog, usePendingConfirm } from './confirm.js'
+import { AdminLink } from './navigation.js'
+import { adminRouteById, useAdminRouteTable } from './route-table.js'
 import { useAdminUiTranslation } from './translation.js'
 import { WriteFeedbackRegion } from './write-feedback.js'
 import { useRoleEscalationCheck } from './role-escalation.js'
@@ -40,8 +43,14 @@ function roleTierOf(canRead: boolean, canManage: boolean): RoleTier {
   return canManage ? 'manage' : 'read'
 }
 
-interface RoleRow {
+interface BindingRow {
   readonly role: string
+}
+
+interface RoleRow extends BindingRow {
+  readonly permission_count: number
+  readonly description: string
+  readonly builtin: boolean
 }
 
 interface QueryView<T> {
@@ -77,20 +86,24 @@ function RolesContent({
   bindAction,
   unbindAction,
   escalation,
+  rolesRouteId,
 }: {
   readonly accountName: string
   readonly feedback: WriteFeedback
   readonly tier: RoleTier
-  readonly bindings: QueryView<readonly RoleRow[]>
+  readonly bindings: QueryView<readonly BindingRow[]>
   readonly roles: QueryView<readonly RoleRow[]>
   readonly selectedRole: string
   readonly onSelectRole: (role: string) => void
   readonly bindAction: (role: string) => Promise<string>
   readonly unbindAction: (role: string) => Promise<string>
   readonly escalation: EscalationView | null
+  readonly rolesRouteId: string
 }) {
   const { t } = useAdminUiTranslation()
   const roleMenu = useInertSelectMenu()
+  const routes = useAdminRouteTable()
+  const rolesRoute = adminRouteById(routes, rolesRouteId)
   const confirm = usePendingConfirm()
   const idPrefix = useId()
   const headingRef = useRef<HTMLHeadingElement | null>(null)
@@ -102,6 +115,7 @@ function RolesContent({
   const failedId = `${idPrefix}-failed`
   const unconfirmedId = `${idPrefix}-unconfirmed`
   const blockedId = `${idPrefix}-blocked`
+  const emptyRoleHintId = `${idPrefix}-empty-role-hint`
 
   const boundRoles = useMemo(
     () => new Set((bindings.data ?? []).map((binding) => binding.role)),
@@ -203,7 +217,7 @@ function RolesContent({
               ? { unavailableDescribedBy: blockedId }
               : undefined
 
-  const bindingRows = (rows: readonly RoleRow[]) =>
+  const bindingRows = (rows: readonly BindingRow[]) =>
     rows.length === 0 ? (
       <Typography variant="body2" color="text.secondary">
         {t('serviceAccounts.roles.empty')}
@@ -235,6 +249,7 @@ function RolesContent({
                   ref={unbindFocus.controlRef(binding.role)}
                   type="button"
                   size="small"
+                  tone="danger"
                   aria-label={t('serviceAccounts.roles.unbindAria', {
                     role: binding.role,
                   })}
@@ -252,14 +267,22 @@ function RolesContent({
       </Box>
     )
 
+  const selectedRoleRow = availableRoles.find(
+    (role) => role.role === selectedRole,
+  )
+
   return (
     <>
+      <Divider sx={{ my: 2 }} />
       <Typography
         ref={headingRef}
         component="h3"
         variant="subtitle1"
         tabIndex={-1}
-        sx={{ mt: 2, mb: 1 }}
+        sx={(theme) => ({
+          mb: 1,
+          fontWeight: theme.typography.fontWeightBold,
+        })}
       >
         {t('serviceAccounts.roles.title')}
       </Typography>
@@ -336,7 +359,22 @@ function RolesContent({
                   label={t('serviceAccounts.roles.roleLabel')}
                   slotProps={{
                     input: { readOnly: feedback.pending },
-                    select: roleMenu,
+                    inputLabel: { shrink: true },
+                    select: {
+                      ...roleMenu,
+                      displayEmpty: true,
+                      renderValue: (value: unknown) =>
+                        value === ''
+                          ? t('serviceAccounts.roles.roleNone')
+                          : String(value),
+                      SelectDisplayProps: {
+                        'aria-describedby':
+                          selectedRoleRow !== undefined &&
+                          selectedRoleRow.permission_count === 0
+                            ? emptyRoleHintId
+                            : undefined,
+                      },
+                    },
                   }}
                   disabled={roles.isPending || allRolesBound}
                   sx={{ minWidth: (theme) => theme.spacing(25) }}
@@ -344,7 +382,37 @@ function RolesContent({
                   <MenuItem value="">{t('serviceAccounts.roles.roleNone')}</MenuItem>
                   {availableRoles.map((role) => (
                     <MenuItem key={role.role} value={role.role}>
-                      {role.role}
+                      <Box
+                        sx={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          minWidth: 0,
+                        }}
+                      >
+                        <Typography variant="body2">{role.role}</Typography>
+                        <Typography
+                          variant="caption"
+                          sx={{ color: 'text.secondary' }}
+                        >
+                          {[
+                            role.description === ''
+                              ? undefined
+                              : role.description,
+                            role.permission_count === 0
+                              ? t('serviceAccounts.roles.noPermission')
+                              : t('serviceAccounts.roles.permissionCount', {
+                                  count: role.permission_count,
+                                }),
+                            role.builtin
+                              ? t('serviceAccounts.roles.builtin')
+                              : undefined,
+                          ]
+                            .filter(
+                              (text): text is string => text !== undefined,
+                            )
+                            .join(' · ')}
+                        </Typography>
+                      </Box>
                     </MenuItem>
                   ))}
                 </TextField>
@@ -362,6 +430,24 @@ function RolesContent({
                   {t('serviceAccounts.roles.bind')}
                 </ActionButton>
               </Box>
+              {selectedRoleRow !== undefined &&
+                selectedRoleRow.permission_count === 0 && (
+                  <Typography
+                    id={emptyRoleHintId}
+                    variant="body2"
+                    sx={{ mt: 1, color: 'warning.main' }}
+                  >
+                    {t('serviceAccounts.roles.emptyRoleHint')}
+                    {rolesRoute !== undefined && (
+                      <>
+                        {' '}
+                        <AdminLink href={rolesRoute.path}>
+                          {t('serviceAccounts.roles.rolesPageLink')}
+                        </AdminLink>
+                      </>
+                    )}
+                  </Typography>
+                )}
               {allRolesBound && (
                 <Typography
                   variant="body2"
@@ -483,6 +569,7 @@ function TenantServiceAccountRoles({
         grantPermissionUnconfirmed: check.grantPermissionUnconfirmed,
         escalationBlocked: check.escalationBlocked,
       }}
+      rolesRouteId="organization-roles"
     />
   )
 }
@@ -542,6 +629,7 @@ function PlatformServiceAccountRoles({
         })
       }}
       escalation={null}
+      rolesRouteId="permissions"
     />
   )
 }
