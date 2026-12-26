@@ -180,7 +180,7 @@
 **在下述前提与界定下，未认证请求的应答不随路由模块的装配变化。** 本记录内的术语：
 
 - **应答塑形模块**：对一个端点上的每个请求起作用、不按路由区分的模块，按交付的能力判定，不按名字：交付 `authn.Verifier`、`authn.Gate`、`http.ErrorResponder`、`i18n.Localizer`、`i18n.Resolver`、`i18n.Negotiator` 任一功能的模块，以及在网关之前登记层的模块。一个这样的模块同时登记路由时（authn.token 登记 `/api/v1/auth/jwks.json`），仍按应答塑形模块看待。
-- **未认证请求**：不带凭据的请求，以及网关没能从所带凭据得出一个通过出口检查的主体的请求；主体成立、只因冒充范围被拒的请求不在其列（[ADR-authn-unmatched-request](adr-authn-unmatched-request.md)）。
+- **未认证请求**：不带凭据的请求，以及网关没能从所带凭据得出一个通过出口检查的主体的请求；主体成立、只因代为操作范围被拒的请求不在其列（[ADR-authn-unmatched-request](adr-authn-unmatched-request.md)）。
 - **匿名路由**与命中匿名路由：按[术语表](../glossary.md)的界定。
 - **豁免请求**：至少在一次运行中命中匿名路由，且在每一次运行中要么命中匿名路由、要么不匹配任何路由的请求。
 

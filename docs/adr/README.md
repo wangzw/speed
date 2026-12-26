@@ -142,7 +142,7 @@
 | [管理后台列表页的行详情与创建改由侧边面板承载，面板是页内状态而非路由](adr-web-side-panel.md) |
 | [模态弹层打开期间背景设为 inert，由 ui-kit 的共用 hook 在 layout 阶段施加与撤除](adr-web-modal-background-inert.md) |
 | [写入的结果由每个反馈作用域的一个槽承载、同页至多一条结果，成功确认为默认；不可用的按钮形控件保持可聚焦并以 `aria-disabled` 表示](adr-web-write-feedback.md) |
-| [冒充期间由应用壳在应用栏之下显示可隐藏的横幅、外壳常驻 chrome 区里的身份指示并提供结束入口，身份变更按会话边界处理依赖身份的状态](adr-web-impersonation-shell.md) |
+| [代为操作期间由应用壳在应用栏之下显示可隐藏的横幅、外壳常驻 chrome 区里的身份指示并提供结束入口，身份变更按会话边界处理依赖身份的状态](adr-web-impersonation-shell.md) |
 | [宿主可为平台命名空间补整套语言，注册期全覆盖规则不变](adr-web-host-language-sets.md) |
 | [认证复用扩展点的归属](adr-web-auth-seams.md) |
 | [界面表面由语义角色 token、主题映射与 SectionCard 原语共同承担](adr-web-surface-system.md) |
@@ -170,7 +170,7 @@
 | [状态按丢失的方向放置：丢失会放宽校验的进 db，丢失只会让流程失败的进 kv](adr-authn-state-placement.md) |
 | [失败语义：依赖不可用时拒绝，有界放宽逐项列出](adr-authn-failure.md) |
 | [装配层面的性质写成非保证，不为它们改动别的模块](adr-authn-guarantees.md) |
-| [判定接口 Decider：管理面与冒充缺席即全拒，自助范围不过判定接口](adr-authn-decision-seam.md) |
+| [判定接口 Decider：管理面与代为操作缺席即全拒，自助范围不过判定接口](adr-authn-decision-seam.md) |
 | [配置与设置的分界、放宽开关、秘密的存放](adr-authn-settings-and-secrets.md) |
 | [事件、审计、日志与指标的契约：事件是提示，审计分强制与尽力，日志与指标不带高基数值](adr-authn-events-and-audit.md) |
 | [用户档案的自助功能与管理面分立](adr-authn-selfservice-profile.md) |
@@ -242,7 +242,7 @@
 |---|
 | [发送能力的载体由运行期选择项决定，日志载体是保底](adr-carrier-selection.md) |
 
-## 会话、令牌与冒充
+## 会话、令牌与代为操作
 
 | 记录 |
 |---|
@@ -252,7 +252,7 @@
 | [工作负载以外部签发的身份令牌换取访问令牌，签发方由部署者在配置里声明，承接的账户由宿主的挂钩决定](adr-authn-workload-identity.md) |
 | [访问令牌可以在签发时限定到一个租户，经它的请求只能进入这个租户](adr-authn-bound-tenant.md) |
 | [服务密钥有两种用法：到令牌端点换访问令牌，或作为 bearer 凭据直接出示；直接出示由令牌后端按前缀转交](adr-authn-service-secret-presentation.md) |
-| [冒充：有期限的记录、能力取自被冒充者、结构性限制、租户范围的联合执行、审计先于动作](adr-authn-impersonation.md) |
+| [代为操作：有期限的记录、能力取自被代为操作的账户、结构性限制、租户范围的联合执行、审计先于动作](adr-authn-impersonation.md) |
 
 ## 企业 SSO
 
@@ -280,7 +280,7 @@
 | [不经请求侧的路径经名册进入单个租户，标识的写入仍只在本功能目录](adr-tenant-scoping-jobs.md) |
 | [停用期间仍属于一个租户的工作，经名册的另一个进入方法进入那个租户](adr-tenant-suspension-access.md) |
 | [装配层面的性质写成非保证，租户隔离不由框架承诺](adr-tenant-guarantees.md) |
-| [租户准入层放在 tenant 目录：成员关系、租户级强度策略与冒充范围](adr-tenant-admission.md) |
+| [租户准入层放在 tenant 目录：成员关系、租户级强度策略与代为操作范围](adr-tenant-admission.md) |
 | [租户名册的管理面由框架提供一个平台域的模块](adr-admin-tenant.md) |
 | [租户的停用来源记在名册行上，账户联动只撤销它自己造成的那一次](adr-tenant-suspension.md) |
 | [管理员身份由租户成员关系承载，system 是名册中的真实租户](adr-tenant-administration.md) |
@@ -351,7 +351,7 @@
 | [审计记录的导出由检索接口的一条路由承载，判定复用检索权限](adr-audit-export.md) |
 | [事件级审计行按事件标识去重，由表上的唯一约束裁定](adr-audit-replicas.md) |
 | [审计表的租户列、行键与唯一写入方属于对外接口](adr-audit-table-contract.md) |
-| [冒充的明细键只由审计模块写入，非冒充行上的同名键被剥掉](adr-audit-impersonation.md) |
+| [代为操作的明细键只由审计模块写入，非代为操作行上的同名键被剥掉](adr-audit-impersonation.md) |
 | [审计的检索接口由一个独立的 audit.admin 模块承载](adr-audit-admin.md) |
 | [审计的动作与结果由写入方声明取值词汇，旧拼写读时归并](adr-audit-vocabulary.md) |
 

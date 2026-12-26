@@ -2,7 +2,7 @@
 
 ## 背景
 
-前端产物带着各功能目录的页面、区块与入口控件的代码；一次部署实际服务其中哪些后端接口，由装配决定：既取决于命令纳入了哪些模块，也取决于一个模块之内哪些路由组或路由内分支随可选依赖成立。例如 authn.login 有 `SMSCodes` 时才挂手机号自助路由，其邮箱添加分支在没有 `EmailCodeSender` 时答 503；authn.admin 的会话、因素、SSO、冒充记录各管理组随相应功能挂载，其中 SSO 组还要配置门 `authn.admin.sso.enabled` 打开（缺省关闭，关闭时没有 SSO 路由，`authn.admin.sso` 与 `authn.admin.sso.metadata` 都不报告）；notification.delivery 的邮件与短信渠道随相应接口兑现。
+前端产物带着各功能目录的页面、区块与入口控件的代码；一次部署实际服务其中哪些后端接口，由装配决定：既取决于命令纳入了哪些模块，也取决于一个模块之内哪些路由组或路由内分支随可选依赖成立。例如 authn.login 有 `SMSCodes` 时才挂手机号自助路由，其邮箱添加分支在没有 `EmailCodeSender` 时答 503；authn.admin 的会话、因素、SSO、代为操作记录各管理组随相应功能挂载，其中 SSO 组还要配置门 `authn.admin.sso.enabled` 打开（缺省关闭，关闭时没有 SSO 路由，`authn.admin.sso` 与 `authn.admin.sso.metadata` 都不报告）；notification.delivery 的邮件与短信渠道随相应接口兑现。
 
 前端对未启用的接口的行为是 404：导航里不出现，直接访问其链接得到与不存在的路径相同的 404。未登录者读不到这份装配信息；登录前就需要判断的事实可以匿名读取，现由 authn 的 `GET /api/v1/auth/methods` 提供。
 
@@ -115,7 +115,7 @@
 - 声明的资源类型是 `feature.Spec`，声明接口在只依赖标准库的根包 `pkg/feature`；一个特性名在可用集内只由一个模块声明。
 - 静态特性在声明模块进入启用集时计入。条件特性还须由声明模块在本次运行中报告成立，才计入；报告的时机与位置由 ADR-feature-ownership 裁定。
 - `feature.board` 在 Prepare 按可用集校验全部声明：没被本次命令纳入的模块，名字写错同样让启动失败。它在 Start 按启用集冻结本进程的特性集合；消解落选的模块不计入；宿主经带 `AllResources` 的静态级纳入点名的模块，其静态特性计入（不变量 15）。
-- 读取接口是 `GET /api/v1/features`，挂在部署方指定的、受认证网关守卫且不解析租户的端上，并登记为可冒充；进程里没有认证网关提供者时，`feature.board` 启动失败。应答不按调用者权限过滤，带 `Cache-Control: no-store`。
+- 读取接口是 `GET /api/v1/features`，挂在部署方指定的、受认证网关守卫且不解析租户的端上，并登记为可代为操作；进程里没有认证网关提供者时，`feature.board` 启动失败。应答不按调用者权限过滤，带 `Cache-Control: no-store`。
 - 登录前要用的事实只经拥有该事实的模块自己的、结构封闭的匿名发现接口发布，现有的唯一一处是 `GET /api/v1/auth/methods`；特性文档不承载匿名可读的内容。
 - 同一个源背后的全部 `serve` 副本跑同一条命令、同一份配置，这是部署前提；日志功能在场时，每个进程在 Start 写一行带集合摘要的日志，供逐副本比对。
 

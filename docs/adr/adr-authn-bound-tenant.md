@@ -6,7 +6,7 @@ MCP 服务器是协议网关：它把一次工具调用构造成接口请求，�
 
 agent 会读到它不能信任的内容，提示注入能让它在工具参数里写下任意的值。承接 agent 的用户账户可以是多个租户的成员；服务账户恰属于一个租户（[ADR-authn-service-account-tenant](adr-authn-service-account-tenant.md)）。
 
-令牌的声明集不含授权（[ADR-authn-token](adr-authn-token.md)），令牌的权能等于批准它的用户（[ADR-authn-authorization-code](adr-authn-authorization-code.md)）。身份不带租户，冒充限定的租户范围是已有的例外（[ADR-authn-identity](adr-authn-identity.md)）：准入层核对它与请求的租户一致，不一致与租户不存在答同一个 404（[ADR-tenant-admission](adr-tenant-admission.md)）。
+令牌的声明集不含授权（[ADR-authn-token](adr-authn-token.md)），令牌的权能等于批准它的用户（[ADR-authn-authorization-code](adr-authn-authorization-code.md)）。身份不带租户，代为操作限定的租户范围是已有的例外（[ADR-authn-identity](adr-authn-identity.md)）：准入层核对它与请求的租户一致，不一致与租户不存在答同一个 404（[ADR-tenant-admission](adr-tenant-admission.md)）。
 
 ## 考虑过的选项
 
@@ -36,7 +36,7 @@ agent 会读到它不能信任的内容，提示注入能让它在工具参数�
 - 它只约束租户域的请求，没有租户上下文的请求不受它约束。
 - 同意页核对账户是所选租户的有效成员。名称解析不到与账户不是成员答同一个错误，同意接口不成为探测租户是否存在的途径。服务账户的限定取自它唯一的成员关系，不由调用方或宿主的挂钩给出。
 - 本进程校验令牌时以会话行为准。令牌另带声明 `tenant`，供外部校验方读取，也供 `authn.token.check-session` 关闭、不读会话行时使用，关闭会话步骤不使限定失效。
-- 冒充令牌不带限定租户，冒充的范围由冒充记录给出。
+- 代为操作令牌不带限定租户，代为操作的范围由代为操作记录给出。
 - 直接出示的服务密钥没有访问令牌，限定租户取自该密钥的会话行，与用它换出的访问令牌相同（[ADR-authn-service-secret-presentation](adr-authn-service-secret-presentation.md)）。
 
 ## 后果
@@ -46,9 +46,9 @@ MCP 服务器所在的端点在认证之后就知道这次访问的租户，不�
 **接受的代价：**
 
 - MCP 客户端按服务器的 URL 保存令牌，同一个 URL 同一时间只对应一个租户；用户要换租户，就重新授权。
-- 限定不约束没有租户上下文的请求：限定了租户的令牌照样能调用账户级接口与平台接口，在那里的权能与批准它的用户相同。冒充的开始是这条代价的例外：身份带非空的 `BoundTenant()` 时拒绝发起冒充，答 403 `impersonation-restricted`，所以限定了租户的令牌不能经冒充离开它的租户。
+- 限定不约束没有租户上下文的请求：限定了租户的令牌照样能调用账户级接口与平台接口，在那里的权能与批准它的用户相同。代为操作的开始是这条代价的例外：身份带非空的 `BoundTenant()` 时拒绝开始代为操作，答 403 `impersonation-restricted`，所以限定了租户的令牌不能经代为操作离开它的租户。
 - 同意页多一步选择。
-- 声明 `tenant` 是租户的内部标识，持令牌的程序读得到它，与冒充令牌的 `imp_tenant` 相同。
+- 声明 `tenant` 是租户的内部标识，持令牌的程序读得到它，与代为操作令牌的 `imp_tenant` 相同。
 
 ## 失效条件
 

@@ -4,7 +4,7 @@
 
 `pkg/authn` 定义判定接口 `Decider`、值类型 `Decision` 与动作常量 `Action`，由宿主或授权模块实现（[ADR-authn-decision-seam](adr-authn-decision-seam.md)）。授权模块 import `pkg/authn` 根包并交付接口的实现，方向与 `tenant/admission` import `pkg/authn` 一致（[ADR-authn-scope](adr-authn-scope.md)）。
 
-`Decision` 的字段是 `Action`、`Actor`、`Tenant`、`Target`、`TargetAccount` 与 `Params`，其结构与逐项填法是 authn 对授权的对外接口。动作常量是闭集，归属判据是“作用于他人账户或租户级资源的管理面动作、冒充的开始与读写、非成员进入租户”；`Decision.Tenant` 为空表示平台范围、只用于账户级动作，租户级动作的 `Tenant` 一律由 `authn.admin` 解析对象归属后填入，`Decider` 不会收到租户为空的租户级动作。
+`Decision` 的字段是 `Action`、`Actor`、`Tenant`、`Target`、`TargetAccount` 与 `Params`，其结构与逐项填法是 authn 对授权的对外接口。动作常量是闭集，归属判据是“作用于他人账户或租户级资源的管理面动作、代为操作的开始与读写、非成员进入租户”；`Decision.Tenant` 为空表示平台范围、只用于账户级动作，租户级动作的 `Tenant` 一律由 `authn.admin` 解析对象归属后填入，`Decider` 不会收到租户为空的租户级动作。
 
 授权采用的模型是角色到权限、权限按（资源，动作）声明、租户即策略域（[ADR-authz-model](adr-authz-model.md)）。判定输入因此是“主体、域、资源、动作”，资源与动作要从 `Decision` 得出；`Decision` 携带这些信息里的 `Action`、`Target`、`TargetAccount` 与 `Tenant`，不携带资源的属性集或层级关系。
 
@@ -24,7 +24,7 @@ authn 为这条接口列了失效条件，“授权要求 `Decision` 携带当�
 
 采纳它意味着接口增加“一次问一组动作”的形式，授权一次回答多条判定。
 
-**否决**：调用方不存在。authn 的每个取用方（管理面的每条路由、冒充、准入层）每次只问一个动作；一次请求里需要合并多处判定的场合在授权模块内部串行判定并合并（见决策），不改接口的结构。
+**否决**：调用方不存在。authn 的每个取用方（管理面的每条路由、代为操作、准入层）每次只问一个动作；一次请求里需要合并多处判定的场合在授权模块内部串行判定并合并（见决策），不改接口的结构。
 
 ### 要求 authn.admin 在 Decider 缺席时部分开放
 

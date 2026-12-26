@@ -8,7 +8,7 @@ speed 是模块库，宿主按需装配。不需要程序凭据的宿主，不�
 
 启用分两期（[ADR-module-enablement](adr-module-enablement.md)）：未被 import 的模块不在可用集里，运行期没有途径让它启用；一项可选的能力以独立的模块存在，别的模块以可选依赖适应它的缺席。
 
-账户种类 `service` 是账户行上的事实，多个模块读它：邀请不向服务账户签发，冒充不以它为目标，个人租户不为它建立，注册验证状态的门控对它豁免，用户名的要求对它不成立。账户删除后的墓碑保留种类。
+账户种类 `service` 是账户行上的事实，多个模块读它：邀请不向服务账户签发，代为操作不以它为目标，个人租户不为它建立，注册验证状态的门控对它豁免，用户名的要求对它不成立。账户删除后的墓碑保留种类。
 
 令牌端点的 grant 经 authn 内部的登记点接入，`bearer` 凭据只有令牌后端一个认领者（[ADR-authn-token](adr-authn-token.md)、[ADR-authn-credential-dispatch](adr-authn-credential-dispatch.md)）。
 
