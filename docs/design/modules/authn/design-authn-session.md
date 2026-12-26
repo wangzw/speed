@@ -88,7 +88,7 @@ type Sessions interface {
 | `Revoke` | 幂等。置 `revoked_at` 与 `revoke_reason`，清本副本缓存，发布 `authn.session.revoked`。刷新令牌随之失效：刷新每次都核对会话行，本方法不级联写刷新令牌表。对 `service` 种的行同样置 `revoked_at`，之后 `ForCredential` 对该密钥返回 `ErrSessionRevoked`；令牌的撤销接口对 `service` 种访问令牌与服务密钥都是无操作，持有它们的人走不到这一路径。 |
 | `RevokeAccount` | 对该账户的 `browser` 与 `token` 种做一条 `UPDATE`；`except` 非空则保留那一个会话，为空则全撤；交出撤销的标识。`service` 与 `workload` 种不在其内：它们属于服务账户，随账户停用失效。 |
 | `Rotate` | 为当前会话换令牌，保留标识、等级与期限；只对 `browser` 种有内容，其余种类无事可做。它与 `RevokeAccount` 是两个动作：前者换当前会话的令牌，后者撤销其余会话。 |
-| `Elevate` | 加强认证完成后更新等级、认证时刻、方式集与 `IDPAssured`，并对 `browser` 种换令牌；保留标识与绝对期限，不建新会话。方式集与本表的 `Create` 同一条按种类的规则：`workload` 种恰为 `[workload]`，其余种类不含 `workload`；`client-secret` 只属于 `service` 种，其余种类不得含它，否则 `ErrInvalidArgument` 且行不变。`workload` 种会话不能提权，与 `service` 种一样拒绝。 |
+| `Elevate` | 加强认证完成后更新等级、认证时刻、方式集与 `IDPAssured`，并对 `browser` 种换令牌；保留标识、建立时刻与绝对期限，不建新会话。方式集与本表的 `Create` 同一条按种类的规则：`workload` 种恰为 `[workload]`，其余种类不含 `workload`；`client-secret` 只属于 `service` 种，其余种类不得含它，否则 `ErrInvalidArgument` 且行不变。`workload` 种会话不能提权，与 `service` 种一样拒绝。 |
 | `SetImpersonation` | 写入冒充记录标识，空串表示结束。写入非空标识时对 `browser` 种换令牌；空串（结束）只清除标识、不换令牌，旧令牌继续有效。保留标识与期限。`workload` 种会话不能挂接冒充记录，与 `service` 种一样以 `ErrInvalidArgument` 拒绝。 |
 | `Status` | 回答会话是否仍然有效，并交出校验后端建立身份所需的全部事实；受 `check-ttl` 缓存。库里没有该会话返回 `ErrSessionNotFound`；会话存在而失效（已撤销、过期、账户停用、会话早于账户的 `valid_after`）返回 `Active` 为假的 `SessionStatus`。 |
 | `StatusFresh` | 与 `Status` 同判据，不走缓存；刷新令牌轮换与登录流程完成时使用。 |
@@ -526,7 +526,7 @@ stateDiagram-v2
 | 账户核对 | 经账户快照缓存（`internal/acctcache`，有效期同 `check-ttl`）核对：账户非启用，或会话的 `CreatedAt` 早于账户的 `valid_after`。这与 `Sessions.Status` 里的同一判据是双重校验：停用账户时的清理钩子漏了，也不放行。 | `Denied` |
 | 冒充 | 会话行的 `ImpersonationID` 非空时，经冒充记录缓存取 `Impersonation.Active(id)` 的结果（键是记录标识，有效期 `check-ttl`，容量与淘汰同会话校验缓存，`Active` 出错不写入），未命中才询问：记录仍有效则按冒充构造 `Principal`（`Account` 为被冒充账户，`Actor` 为会话账户，`Scope` 为记录的租户；保障等级、认证时刻、方式集与 `IDPAssured` 取自会话行，不封顶）；记录已结束或过期则按未冒充处理，管理员回到自己的身份，不是 401。 | 能力缺席而 `ImpersonationID` 非空：`Denied`；`Active` 出错：`Unavailable` |
 | 续期 | 距上次续期已过 `touch-interval` 时，按 S2 条件更新 `last_seen_at` 与 `idle_expires_at`。 | 续期失败被忽略，请求照常通过，只影响空闲续期的精度 |
-| 构造身份 | 方式集、等级、`IDPAssured`、认证时刻、提供方取自会话行，冒充时同样不封顶；属性为账户快照的 `attributes` 并上会话载荷里的 `idp.*`，冒充时只取被冒充账户快照的属性、不并入发起者会话的 `idp.*`；`Session` 取 `sid`。 | — |
+| 构造身份 | 方式集、等级、`IDPAssured`、认证时刻、建立时刻、提供方取自会话行，冒充时同样不封顶；属性为账户快照的 `attributes` 并上会话载荷里的 `idp.*`，冒充时只取被冒充账户快照的属性、不并入发起者会话的 `idp.*`；`Session` 取 `sid`。 | — |
 
 `Denied` 时网关调用 `ClearCookie` 清除失效的 cookie；`Unavailable` 与超预算由网关收口为 503，不清 cookie。
 

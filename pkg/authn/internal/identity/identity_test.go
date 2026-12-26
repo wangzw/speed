@@ -183,6 +183,23 @@ func TestFieldsAreTheOnesStamped(t *testing.T) {
 	}
 }
 
+// TestEstablishedAtIsThePrincipalsAndOtherwiseTheAuthTime checks that the established time is the one the
+// principal carries, and reads as the authentication time when the principal left it zero.
+func TestEstablishedAtIsThePrincipalsAndOtherwiseTheAuthTime(t *testing.T) {
+	established := t0.Add(-time.Hour)
+	p := principal()
+	p.EstablishedAt = established
+	if got := identity.New(p, "b", "c").EstablishedAt(); !got.Equal(established) {
+		t.Errorf("EstablishedAt() = %v, want the principal's %v", got, established)
+	}
+	if got := identity.New(principal(), "b", "c").EstablishedAt(); !got.Equal(t0) {
+		t.Errorf("EstablishedAt() of a principal that left it zero = %v, want the authentication time %v", got, t0)
+	}
+	if got := (identity.Identity{}).EstablishedAt(); !got.IsZero() {
+		t.Errorf("EstablishedAt() of the zero identity = %v, want the zero time", got)
+	}
+}
+
 // Backend and challenge are the gateway's stamps.
 func TestBackendAndChallengeComeFromTheArguments(t *testing.T) {
 	a := identity.New(principal(), "one", "Bearer")

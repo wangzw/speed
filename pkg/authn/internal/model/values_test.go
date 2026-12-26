@@ -50,7 +50,8 @@ func fullPrincipal() Principal {
 	return Principal{
 		Account: "acct", Actor: "admin", Session: "sess",
 		Methods: []Method{MethodPassword, MethodTOTP}, Assurance: AssuranceMulti, IDPAssured: true,
-		AuthTime: at, Scope: "acme", BoundTenant: "tenant-a", Provider: "prov", Attributes: map[string]string{"k": "v"},
+		AuthTime: at, EstablishedAt: at.Add(-time.Hour), Scope: "acme", BoundTenant: "tenant-a", Provider: "prov",
+		Attributes: map[string]string{"k": "v"},
 	}
 }
 

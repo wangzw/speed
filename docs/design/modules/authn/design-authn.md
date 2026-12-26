@@ -141,6 +141,7 @@ func (Identity) Methods() []Method                // 副本
 func (Identity) Assurance() Assurance
 func (Identity) AssuranceFromIDP() bool           // 多因素等级是否来自 IdP 的声明
 func (Identity) AuthTime() time.Time
+func (Identity) EstablishedAt() time.Time         // 库会话的建立时刻；没有或读不到时等于 AuthTime()
 func (Identity) Backend() string                  // 取自 Verifier.Name()，网关盖章
 func (Identity) Challenge() string                // 重新认证时 WWW-Authenticate 用的方案名
 func (Identity) Scope() (string, bool)            // 冒充限定的租户
@@ -153,13 +154,15 @@ func (Identity) Satisfies(r Requirement, now time.Time) bool
 func FromContext(ctx context.Context) (Identity, bool) // 无回退
 ```
 
-**身份以账户为中心，不带归属。** 身份的字段集是封闭的：账户、实际操作者、会话、方式集、保障等级、`AssuranceFromIDP`、认证时刻、后端名、挑战方案名、提供方、冒充范围、[限定租户](../../../glossary.md)与属性集；后端名与挑战方案名由网关按校验后端与凭据载体盖章，不取自后端交出的任何值（[ADR-authn-identity](../../../adr/adr-authn-identity.md)）。没有角色；租户只以冒充范围与限定租户两种限制出现，它们收窄身份能进入的租户，不表示账户与租户的关系（[ADR-authn-bound-tenant](../../../adr/adr-authn-bound-tenant.md)）。属性集对每个校验后端都是可选的，承载宿主与 IdP 映射出的业务属性，不承载上述任何类型化事实，所以租户解析仍取自请求一侧、不从身份派生，成员关系是表而不是属性。注册验证状态也不在字段集里：它不是认证事实，请求期由 `SignupVerification.SignupStateOf` 与 `GET B/me` 活读，不复制进身份、会话或访问令牌。
+**身份以账户为中心，不带归属。** 身份的字段集是封闭的：账户、实际操作者、会话、方式集、保障等级、`AssuranceFromIDP`、认证时刻、会话的建立时刻、后端名、挑战方案名、提供方、冒充范围、[限定租户](../../../glossary.md)与属性集；后端名与挑战方案名由网关按校验后端与凭据载体盖章，不取自后端交出的任何值（[ADR-authn-identity](../../../adr/adr-authn-identity.md)）。没有角色；租户只以冒充范围与限定租户两种限制出现，它们收窄身份能进入的租户，不表示账户与租户的关系（[ADR-authn-bound-tenant](../../../adr/adr-authn-bound-tenant.md)）。属性集对每个校验后端都是可选的，承载宿主与 IdP 映射出的业务属性，不承载上述任何类型化事实，所以租户解析仍取自请求一侧、不从身份派生，成员关系是表而不是属性。注册验证状态也不在字段集里：它不是认证事实，请求期由 `SignupVerification.SignupStateOf` 与 `GET B/me` 活读，不复制进身份、会话或访问令牌。
 
 **`Account()` 与生效主体是同一个值，不设两个字段**：它是授权与审计把这次请求当作“谁的请求”的账户，冒充时就是被冒充者。`Actor()` 是实际操作者，不冒充时与 `Account()` 相同。身份是单一的，没有第二份“被冒充者身份”：下游每一层读哪一个账户由方法名显式给出。
 
 **责任键 `Key()` 的取值恒为 `string(Actor())`，这条定义只写在这里。** 限流按真正动手的人计数，冒充不占用被冒充者的额度，也借不到许多个账户的许多个桶；审计的行动者列记真正动手的人，归责不落到被冒充者头上。下游（`ratelimit`、`audit/journal`、`settings` 的 `actor` 参数）不透明地使用它，不重复这条定义、也不解析它的内部结构：值不含 `/`，零值身份的责任键是空串。`Subject()` 与 `Owner()` 不存在：后端主体空间里的名字不是身份的一部分。
 
 **`ActorKind()` 由方式集推出，不是身份的字段。** 方式集含 `client-secret` 或 `workload` 时它是 `KindService`：这样的方式集只出自服务密钥与工作负载交换，登录对任何来源都拒绝服务账户；其余非零身份是 `KindUser`，口令表主体也在此列；零值身份是空串。冒充身份的方式集取自发起者自己的会话（[design-authn-impersonation](design-authn-impersonation.md)），结果因此是实际操作者的种类。审计在受理时取它，写下实际操作者的种类（[design-audit](../audit/design-audit.md) 的审计行的补全）。
+
+**`EstablishedAt()` 与 `AuthTime()` 是两个时刻。** 认证时刻随每次交互式认证（含加强认证）前移，供新鲜度判定；建立时刻是会话行写下的时刻，加强认证不改变它，供按会话存续判定的规则使用，例如租户强度要求的豁免（[tenant 准入](../tenant/design-tenant-admission.md) 的“强度要求的起算时刻”）。没有库会话的凭据（口令表、宿主自写的后端）与关闭会话核对时的访问令牌和直接出示的服务密钥读不到建立时刻，`Principal.EstablishedAt` 留零值，方法退回认证时刻，按会话存续判定的规则因此落在收紧一侧。
 
 **`FromContext` 无回退，注入口不导出，写入方是一份封闭名单。** 这一对约定与 [log](../design-log.md) 的形态反着来（[ADR-log-context](../../../adr/adr-log-context.md)、[ADR-authn-identity](../../../adr/adr-authn-identity.md)）。
 
@@ -197,6 +200,7 @@ type Principal struct {
     Assurance  Assurance
     IDPAssured bool              // 多因素等级来自企业 IdP 的声明而不是本地验证过的因素；为真时 Assurance 必为 AssuranceMulti、Provider 必非空
     AuthTime   time.Time         // 最近一次交互式认证的时刻；口令表凭据每个请求都是一次认证，取此刻
+    EstablishedAt time.Time      // 凭据所代表的库会话的建立时刻；不用库会话或读不到会话的后端留零值
     Scope      string            // 冒充限定的租户标识；其余为空
     BoundTenant string           // 限定租户的标识；不限定时为空，冒充时必为空
     Provider   string            // 企业 SSO 提供方标识（UUID 文本）；其余为空
@@ -420,6 +424,7 @@ classDiagram
         +Assurance Assurance
         +IDPAssured bool
         +AuthTime time.Time
+        +EstablishedAt time.Time
         +Scope string
         +BoundTenant string
         +Provider string

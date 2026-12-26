@@ -20,7 +20,7 @@
 ### 非职责
 
 - **不实现第一因素，也不驱动登录流程。** 第一因素的方法、流程记录与状态机、登记与加强认证的入口路由都在登录引擎（[authn-login](design-authn-login.md)）；本模块只被引擎经 `MFA` 调用。`authn.mfa.webauthn` 同时交付的通行密钥登录方法遵守同一份方法契约。
-- **不执行请求期的租户准入判定。** 租户的 `require-mfa` 在请求期由 `tenant.admission` 执行；本模块只在登录时经接口读取同一份有效值，回答“该账户是否只能登记一个因素”。开启策略不使既有会话失效，请求期只约束认证时刻不早于起算时刻的会话，这条判定属于准入层，它读本模块经登录会话行记录的强度与认证时刻。
+- **不执行请求期的租户准入判定。** 租户的 `require-mfa` 在请求期由 `tenant.admission` 执行；本模块只在登录时经接口读取同一份有效值，回答“该账户是否只能登记一个因素”。开启策略不使既有会话失效，请求期只约束建立时刻不早于起算时刻的会话，这条判定属于准入层，它读本模块经登录会话行记录的强度与会话行的建立时刻。
 - **不做授权判定。** 管理员重置因素的授权经 `Decider`，其接口与管理面路由在 [authn-admin](design-authn-admin.md)；本模块不认识角色。本模块写出的 403 只有因素写路由上调用者账户为服务账户时的拒绝（`account-unavailable`），不判定权限或角色。
 - **不实现短信验证码引擎与发送方。** 短信因素复用 `authn.sms` 的 `SMSCodes`（[authn-sms](design-authn-sms.md)）。
 - **不持有登录会话。** 加强认证完成后更新会话的是 `Sessions.Elevate`（[authn-session](design-authn-session.md)）；`MFA.Reset` 与删除因素时的撤销、轮换只经 `Sessions` 发起。`MFA.Remove` 本身不撤销会话、也不对会话作任何承诺，删除后的撤销与轮换由用户侧 DELETE 路由编排（见“删除与重置”）。
@@ -445,7 +445,7 @@ CREATE TABLE authn_webauthn_credentials (
 - **账户级与全局级要求登记时，登记完成即完成登录，本次会话记单因素。** 登记的因素不计入本次保障等级；要得到多因素须下一次登录，或按“加强认证”再次证明口令后使用它。
 - **租户级要求登记时，登记完成不完成登录。** 登录引擎在 `MFAEnroll` 之后经同一接口再问一次，把“由租户要求引起”记入流程；这样的登记完成之后，账户重新证明口令，刚登记的因素才作为第二因素提供，通过之后会话记多因素。这个次序使“本次会话期间登记的因素须在再次证明口令后使用”对租户强制登记同样成立；登录期间不发放会话。
 - **接口读失败按“要求”处理。** `authn.TenantMFARequirement` 读不出结论时，账户按要求登记处理，登录不能在一个无法确立的要求上完成。
-- **请求期的租户准入独立执行同一份要求。** 租户的 `require-mfa` 与 `require-sso` 只约束认证时刻不早于起算时刻的会话：开启策略后既有会话继续按其强度工作，请求期判定归 [tenant.admission](../tenant/design-tenant-admission.md)。登录时的登记判定不按请求里的范围线索选择目标租户，读的是账户自己的成员关系。
+- **请求期的租户准入独立执行同一份要求。** 租户的 `require-mfa` 与 `require-sso` 只约束建立时刻不早于起算时刻的会话：开启策略后既有会话继续按其强度工作，请求期判定归 [tenant.admission](../tenant/design-tenant-admission.md)。登录时的登记判定不按请求里的范围线索选择目标租户，读的是账户自己的成员关系。
 
 ### 保障等级的合成
 
@@ -474,7 +474,7 @@ CREATE TABLE authn_webauthn_credentials (
 
 ### 请求期的租户级判定
 
-租户级 `require-mfa` 为真、会话的认证时刻不早于策略值最后写入时刻而 `Assurance` 低于多因素时，准入层应答 `401 insufficient_user_authentication`；更早建立的会话不经这条判定，开启策略不使其失效。`require-sso` 为真、会话的认证时刻不早于策略值最后写入时刻而未满足时应答 `401 sso_required`，`acr_values="sso"`；更早建立的会话不经这条判定；`IDPAssured` 的多因素只在该提供方所属的租户内计数。账户没有因素时同一应答告诉客户端去登记。`authn.mfa` 在 `Start` 里若 `core.Registry.Participating("tenant.admission")` 为假，写一行 `Warn`：租户级强制多因素无人执行。判定顺序与应答在 [tenant.admission](../tenant/design-tenant-admission.md)。登记与加强认证的端点所在的端不受租户解析守卫，所以客户端总有路可走。登录时的强制登记是同一要求的另一面：它保证开启策略之后的下一次登录不会以低于多因素的强度进入该租户；请求期的判定仍负责更早建立、仍然有效的会话。
+租户级 `require-mfa` 为真、会话的建立时刻不早于策略的起算时刻而 `Assurance` 低于多因素时，准入层应答 `401 insufficient_user_authentication`；更早建立的会话不经这条判定，开启策略不使其失效。`require-sso` 为真、会话的建立时刻不早于策略的起算时刻而未满足时应答 `401 sso_required`，`acr_values="sso"`；更早建立的会话不经这条判定；`IDPAssured` 的多因素只在该提供方所属的租户内计数。账户没有因素时同一应答告诉客户端去登记。`authn.mfa` 在 `Start` 里若 `core.Registry.Participating("tenant.admission")` 为假，写一行 `Warn`：租户级强制多因素无人执行。判定顺序与应答在 [tenant.admission](../tenant/design-tenant-admission.md)。登记与加强认证的端点所在的端不受租户解析守卫，所以客户端总有路可走。登录时的强制登记是同一要求的另一面：它保证开启策略之后的下一次登录不会以低于多因素的强度进入该租户；请求期的判定仍负责更早建立、仍然有效的会话。
 
 ### 统一收口：`Challenge`、`Verify`、`Enroll`
 

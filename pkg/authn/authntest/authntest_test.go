@@ -67,6 +67,7 @@ func attributesOf(size int) map[string]string {
 // reader the production code uses.
 func TestEachOptionIsReadBackThroughTheRootPackage(t *testing.T) {
 	authTime := time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC)
+	establishedAt := time.Date(2026, time.March, 4, 4, 0, 0, 0, time.UTC)
 	impersonation := []authntest.Option{
 		authntest.WithActor("acct-admin"), authntest.WithSession(sessionID), authntest.WithScope("tenant-a"),
 	}
@@ -113,6 +114,16 @@ func TestEachOptionIsReadBackThroughTheRootPackage(t *testing.T) {
 			"auth time",
 			[]authntest.Option{authntest.WithAuthTime(authTime)},
 			func(i authn.Identity, _ authn.Access) any { return i.AuthTime() }, authTime,
+		},
+		{
+			"established at",
+			[]authntest.Option{authntest.WithAuthTime(authTime), authntest.WithEstablishedAt(establishedAt)},
+			func(i authn.Identity, _ authn.Access) any { return i.EstablishedAt() }, establishedAt,
+		},
+		{
+			"established at unsaid follows the auth time",
+			[]authntest.Option{authntest.WithAuthTime(authTime)},
+			func(i authn.Identity, _ authn.Access) any { return i.EstablishedAt() }, authTime,
 		},
 		{
 			"backend",
@@ -214,6 +225,9 @@ func TestUnsaidFieldsTakeTheDocumentedDefaults(t *testing.T) {
 	want := time.Date(2026, time.October, 1, 8, 0, 0, 0, time.UTC)
 	if !id.AuthTime().Equal(want) || id.AuthTime().Location() != time.UTC || !authntest.DefaultAuthTime().Equal(want) {
 		t.Errorf("the default authentication time is %v, want %v in UTC", id.AuthTime(), want)
+	}
+	if !id.EstablishedAt().Equal(id.AuthTime()) {
+		t.Errorf("the default established time is %v, want the authentication time %v", id.EstablishedAt(), id.AuthTime())
 	}
 	if id.Backend() != "authntest" || id.Backend() != authntest.DefaultBackend {
 		t.Errorf("the default backend is %q, want authntest", id.Backend())

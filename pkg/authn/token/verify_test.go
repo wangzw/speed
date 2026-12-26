@@ -22,6 +22,7 @@ import (
 
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/authntest"
+	"github.com/vislake/speed/pkg/authn/internal/bearer"
 	"github.com/vislake/speed/pkg/authn/internal/grant"
 	"github.com/vislake/speed/pkg/authn/internal/verdict"
 )
@@ -1101,6 +1102,91 @@ func TestAServiceTokenCarriesItsIssueInstantAsAuthTime(t *testing.T) {
 	got := principalOf(v.verify(tok))
 	if !got.AuthTime.Equal(vfyNow) {
 		t.Errorf("a service token's auth time is %v, want its iat %v", got.AuthTime, vfyNow)
+	}
+}
+
+// TestTheEstablishedTimeIsTheCheckedSessionsAndZeroWithoutTheCheck checks that every kind of token
+// carries the creation time of the session it was checked against, and none when the session step is off.
+func TestTheEstablishedTimeIsTheCheckedSessionsAndZeroWithoutTheCheck(t *testing.T) {
+	created := vfyNow.Add(-time.Hour)
+	for _, c := range []struct {
+		name  string
+		token func(v *vfy) string
+	}{
+		{"normal", func(v *vfy) string { return v.good() }},
+		{"impersonation", func(v *vfy) string { return v.impersonationToken() }},
+		{"service", func(v *vfy) string {
+			v.sess.status.Kind = authn.SessionService
+			v.sess.status.BoundTenant = "tenant-row"
+			claims := vfyClaims()
+			claims["amr"] = []string{string(authn.MethodClientSecret)}
+			claims["tenant"] = "tenant-row"
+			return v.sign(claims, v.header())
+		}},
+		{"workload", func(v *vfy) string {
+			v.sess.status = workloadStatus()
+			return v.workloadToken()
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			checked := newVfy(t)
+			tok := c.token(checked)
+			checked.sess.status.CreatedAt = created
+			got := checked.verify(tok)
+			if outcomeOf(got) != verdict.Authenticated {
+				t.Fatalf("the token is %s (%v), want authenticated", outcomeOf(got), causeOf(got))
+			}
+			if p := principalOf(got); !p.EstablishedAt.Equal(created) {
+				t.Errorf("the established time is %v, want the session's creation %v", p.EstablishedAt, created)
+			}
+
+			unchecked := newVfy(t)
+			unchecked.st.setBool(checkSessionPath, false)
+			tok = c.token(unchecked)
+			unchecked.sess.status.CreatedAt = created
+			got = unchecked.verify(tok)
+			if outcomeOf(got) != verdict.Authenticated {
+				t.Fatalf("with the session step off the token is %s (%v), want authenticated", outcomeOf(got), causeOf(got))
+			}
+			if p := principalOf(got); !p.EstablishedAt.IsZero() {
+				t.Errorf("with the session step off the established time is %v, want none", p.EstablishedAt)
+			}
+		})
+	}
+}
+
+// TestAPresentedServiceSecretCarriesItsSessionsEstablishedTime checks that a directly presented
+// service secret carries the creation time of the service session it was checked against, and none
+// when the session step is off.
+func TestAPresentedServiceSecretCarriesItsSessionsEstablishedTime(t *testing.T) {
+	created := vfyNow.Add(-time.Hour)
+	present := func(context.Context, string, authn.ClientInfo) (bearer.Presented, error) {
+		return presentedSecret(), nil
+	}
+
+	checked := newPrefixVfy(t)
+	checked.serviceSession()
+	checked.v.sess.status.CreatedAt = created
+	checked.register(testPrefix, present)
+	got := checked.verify(testPrefix + "the-secret")
+	if outcomeOf(got) != verdict.Authenticated {
+		t.Fatalf("the presented secret is %s (%v), want authenticated", outcomeOf(got), causeOf(got))
+	}
+	if p := principalOf(got); !p.EstablishedAt.Equal(created) {
+		t.Errorf("the established time is %v, want the service session's creation %v", p.EstablishedAt, created)
+	}
+
+	unchecked := newPrefixVfy(t)
+	unchecked.serviceSession()
+	unchecked.v.sess.status.CreatedAt = created
+	unchecked.v.st.setBool(checkSessionPath, false)
+	unchecked.register(testPrefix, present)
+	got = unchecked.verify(testPrefix + "the-secret")
+	if outcomeOf(got) != verdict.Authenticated {
+		t.Fatalf("with the session step off the presented secret is %s (%v), want authenticated", outcomeOf(got), causeOf(got))
+	}
+	if p := principalOf(got); !p.EstablishedAt.IsZero() {
+		t.Errorf("with the session step off the established time is %v, want none", p.EstablishedAt)
 	}
 }
 

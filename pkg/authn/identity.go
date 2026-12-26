@@ -11,12 +11,12 @@ import (
 // An identity is centred on an account and carries no owner: its fields are the
 // account, the actor whose hands are on the request, the session, the set of
 // authentication methods, the assurance level and whether it is an IdP's
-// declaration, the time of the last interactive authentication, the name of
-// the backend that verified the credential, the scheme name a
-// re-authentication challenge uses, the impersonation scope, the bound tenant,
-// the enterprise SSO provider, and a bounded attribute set. Backend and
-// Challenge are stamped by the gateway and come from nothing a backend handed
-// over.
+// declaration, the time of the last interactive authentication, the time its
+// login session was established, the name of the backend that verified the
+// credential, the scheme name a re-authentication challenge uses, the
+// impersonation scope, the bound tenant, the enterprise SSO provider, and a
+// bounded attribute set. Backend and Challenge are stamped by the gateway and
+// come from nothing a backend handed over.
 //
 // Its methods are:
 //
@@ -30,6 +30,7 @@ import (
 //	Assurance() Assurance
 //	AssuranceFromIDP() bool           the multi-factor level is an IdP's declaration
 //	AuthTime() time.Time
+//	EstablishedAt() time.Time         the login session's establishment, AuthTime() without one
 //	Backend() string
 //	Challenge() string
 //	Scope() (string, bool)            the tenant an impersonation is confined to

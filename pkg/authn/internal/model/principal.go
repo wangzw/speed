@@ -22,7 +22,11 @@ type Principal struct {
 	// is set.
 	IDPAssured bool
 	AuthTime   time.Time // when the last interactive authentication happened
-	Scope      string    // the tenant an impersonation is confined to; empty otherwise
+	// EstablishedAt is when the login session the credential stands for was
+	// written, which a step-up does not move; zero for a backend with no login
+	// session or one that did not read it.
+	EstablishedAt time.Time
+	Scope         string // the tenant an impersonation is confined to; empty otherwise
 	// BoundTenant is the tenant an access token was restricted to at issuance;
 	// empty when unrestricted, and always empty on an impersonation.
 	BoundTenant string

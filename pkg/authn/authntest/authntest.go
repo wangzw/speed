@@ -69,6 +69,7 @@ type spec struct {
 	assurance   authn.Assurance
 	idpAssured  bool
 	authTime    time.Time
+	established time.Time
 	backend     string
 	challenge   string
 	provider    string
@@ -116,6 +117,11 @@ func WithIDPAssured(v bool) Option { return func(s *spec) { s.idpAssured = v } }
 // not be the zero time. The gateway also refuses a time more than 120 seconds
 // ahead of its clock, which this package, having no clock, does not check.
 func WithAuthTime(t time.Time) Option { return func(s *spec) { s.authTime = t } }
+
+// WithEstablishedAt sets when the identity's login session was established. It
+// is unset by default, and an identity without it reads its authentication time
+// in its place, as one from a backend with no login session does.
+func WithEstablishedAt(t time.Time) Option { return func(s *spec) { s.established = t } }
 
 // WithBackend sets the name of the backend that verified the credential,
 // [a-z0-9][a-z0-9.-]*. An account carrying the static prefix needs the backend
@@ -180,17 +186,18 @@ func Context(t testing.TB, ctx context.Context, opts ...Option) context.Context 
 	}
 
 	id := identity.New(model.Principal{
-		Account:     s.account,
-		Actor:       s.actor,
-		Session:     s.session,
-		Methods:     s.methods,
-		Assurance:   s.assurance,
-		IDPAssured:  s.idpAssured,
-		AuthTime:    s.authTime,
-		Scope:       s.scope,
-		BoundTenant: s.boundTenant,
-		Provider:    s.provider,
-		Attributes:  s.attributes,
+		Account:       s.account,
+		Actor:         s.actor,
+		Session:       s.session,
+		Methods:       s.methods,
+		Assurance:     s.assurance,
+		IDPAssured:    s.idpAssured,
+		AuthTime:      s.authTime,
+		EstablishedAt: s.established,
+		Scope:         s.scope,
+		BoundTenant:   s.boundTenant,
+		Provider:      s.provider,
+		Attributes:    s.attributes,
 	}, s.backend, s.challenge)
 	return identity.WithAccess(identity.With(ctx, id), s.access)
 }

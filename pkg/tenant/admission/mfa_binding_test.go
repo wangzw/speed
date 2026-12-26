@@ -63,6 +63,29 @@ func TestStrengthRequirementsBindFromTheNextSignIn(t *testing.T) {
 		r.onlyCounted(admitted)
 	})
 
+	t.Run("a step-up after the write leaves a session established before it exempt", func(t *testing.T) {
+		r := newRig(t)
+		r.withSettings().setAt(settings.ForTenant(acme), requireMFAKey, true, written)
+		rp := r.serve(r.as(acme, authntest.WithEstablishedAt(before), authntest.WithAuthTime(after)))
+		if !rp.reached() {
+			t.Fatalf("answered %d %q, want the single-factor session established before the write admitted "+
+				"after a step-up", rp.status, rp.body)
+		}
+		r.onlyCounted(admitted)
+	})
+
+	t.Run("require-sso leaves a session established before the write exempt after a step-up", func(t *testing.T) {
+		r := newRig(t)
+		r.withProviders()
+		r.withSettings().setAt(settings.ForTenant(acme), requireSSOKey, true, written)
+		rp := r.serve(r.as(acme, authntest.WithEstablishedAt(before), authntest.WithAuthTime(after)))
+		if !rp.reached() {
+			t.Fatalf("answered %d %q, want the password session established before the write admitted "+
+				"after a step-up", rp.status, rp.body)
+		}
+		r.onlyCounted(admitted)
+	})
+
 	t.Run("the platform row behaves the same", func(t *testing.T) {
 		r := newRig(t)
 		r.withSettings().setAt(settings.Global(), requireMFAKey, true, written)

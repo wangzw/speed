@@ -23,6 +23,7 @@ type Identity struct {
 	assurance   model.Assurance
 	fromIDP     bool
 	authTime    time.Time
+	established time.Time
 	backend     string
 	challenge   string
 	scope       string
@@ -43,6 +44,7 @@ func New(p model.Principal, backend, challenge string) Identity {
 		assurance:   p.Assurance,
 		fromIDP:     p.IDPAssured,
 		authTime:    p.AuthTime,
+		established: p.EstablishedAt,
 		backend:     backend,
 		challenge:   challenge,
 		scope:       p.Scope,
@@ -103,6 +105,16 @@ func (i Identity) AssuranceFromIDP() bool { return i.fromIDP }
 
 // AuthTime is when the last interactive authentication happened.
 func (i Identity) AuthTime() time.Time { return i.authTime }
+
+// EstablishedAt is when the login session the credential stands for was
+// written, which a step-up does not move. It is AuthTime when the backend had
+// no login session to read it from.
+func (i Identity) EstablishedAt() time.Time {
+	if i.established.IsZero() {
+		return i.authTime
+	}
+	return i.established
+}
 
 // Backend is the name of the verifier that authenticated the request, as the
 // gateway read it from the verifier itself.

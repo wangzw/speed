@@ -13,15 +13,15 @@ import "context"
 // carry the issue's values — Scope being the tenant an impersonation is confined
 // to, the same fact the imp_tenant claim is written from, and BoundTenant the
 // tenant the token is restricted to, the fact the tenant claim is written from —
-// and IDPAssured, Provider and Attributes are left at their zero value, because
-// the issuing path does not fill them. A contributor reads such a field as not
-// stated, never as a value it may trust. Claims returns a map merged into the token
-// before it is signed; a nil map adds nothing. The reserved claim names are a
-// closed set: iss, sub, aud, exp, nbf, iat, jti, sid, amr, acr, auth_time, act,
-// imp, imp_tenant, tenant, client_id, typ. Returning any of them is ErrReservedClaim,
-// which fails the issue as a whole with no token signed; returning an error
-// fails it the same way, and a caller on the issuing path answers 503. Neither
-// failure carries out a partial claim set.
+// and IDPAssured, EstablishedAt, Provider and Attributes are left at their zero
+// value, because the issuing path does not fill them. A contributor reads such a
+// field as not stated, never as a value it may trust. Claims returns a map
+// merged into the token before it is signed; a nil map adds nothing. The
+// reserved claim names are a closed set: iss, sub, aud, exp, nbf, iat, jti, sid,
+// amr, acr, auth_time, act, imp, imp_tenant, tenant, client_id, typ. Returning
+// any of them is ErrReservedClaim, which fails the issue as a whole with no token
+// signed; returning an error fails it the same way, and a caller on the issuing
+// path answers 503. Neither failure carries out a partial claim set.
 //
 // A contributor that puts a role into the token chooses to leave that role
 // unrevocable for as long as the token lives. That consequence is the host's to

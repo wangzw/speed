@@ -195,6 +195,7 @@ func (p *product) verifyPresented(ctx context.Context, c authn.Credential, h bea
 	}
 
 	boundTenant := presented.BoundTenant
+	var established time.Time
 	if p.settings.checkSession() {
 		if p.sessions == nil {
 			return p.deny(ctx, slog.LevelError, "the session check is on and no session capability is present")
@@ -219,16 +220,18 @@ func (p *product) verifyPresented(ctx context.Context, c authn.Credential, h bea
 			return p.deny(ctx, slog.LevelInfo, "the session's bound tenant differs from the presented one")
 		}
 		boundTenant = s.BoundTenant
+		established = s.CreatedAt
 	}
 
 	return authn.Authenticated(authn.Principal{
-		Account:     presented.Account,
-		Session:     presented.Session,
-		Methods:     []authn.Method{authn.MethodClientSecret},
-		Assurance:   authn.AssuranceSingle,
-		AuthTime:    p.clock.Now(),
-		BoundTenant: boundTenant,
-		Attributes:  principalAttributes(acct.Attributes, nil),
+		Account:       presented.Account,
+		Session:       presented.Session,
+		Methods:       []authn.Method{authn.MethodClientSecret},
+		Assurance:     authn.AssuranceSingle,
+		AuthTime:      p.clock.Now(),
+		EstablishedAt: established,
+		BoundTenant:   boundTenant,
+		Attributes:    principalAttributes(acct.Attributes, nil),
 	})
 }
 
@@ -402,6 +405,10 @@ func (p *product) authenticate(ctx context.Context, vc verifyClaims, sub authn.A
 			principal.BoundTenant = vc.Tenant
 			principal.Attributes = principalAttributes(acct.Attributes, nil)
 		}
+	}
+
+	if haveSession {
+		principal.EstablishedAt = status.CreatedAt
 	}
 
 	// The gateway stamps AssuranceNone as a single factor, but a principal this

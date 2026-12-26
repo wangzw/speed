@@ -59,14 +59,15 @@ func (p *product) Verify(ctx context.Context, c authn.Credential) authn.Verdict 
 	}
 
 	principal := authn.Principal{
-		Account:    st.Account,
-		Session:    e.id,
-		Methods:    st.Methods,
-		Assurance:  st.Assurance,
-		IDPAssured: st.IDPAssured,
-		AuthTime:   st.AuthTime,
-		Provider:   st.Provider,
-		Attributes: mergeAttributes(acct.Attributes, st.Attributes),
+		Account:       st.Account,
+		Session:       e.id,
+		Methods:       st.Methods,
+		Assurance:     st.Assurance,
+		IDPAssured:    st.IDPAssured,
+		AuthTime:      st.AuthTime,
+		EstablishedAt: st.CreatedAt,
+		Provider:      st.Provider,
+		Attributes:    mergeAttributes(acct.Attributes, st.Attributes),
 	}
 
 	if st.ImpersonationID != "" {

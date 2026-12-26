@@ -232,6 +232,9 @@ func TestAnImpersonationIsTheTargetActedForByTheActor(t *testing.T) {
 		if len(p.Methods) != 2 || !p.AuthTime.Equal(epoch) {
 			t.Errorf("methods %v and authentication time %s are the session's", p.Methods, p.AuthTime)
 		}
+		if created := f.row(sid).CreatedAt; !p.EstablishedAt.Equal(created) {
+			t.Errorf("the established time is %s, want the operator session's creation %s", p.EstablishedAt, created)
+		}
 
 		f.imp.end("grant-1")
 		f.bus.deliver(event.Event{ID: "ended-1", Type: authn.EventImpersonationEnded, Payload: authn.ImpersonationEnded{GrantID: "grant-1", EndedBy: "actor"}})
@@ -506,6 +509,37 @@ func TestASessionFromSSOCarriesItsProviderAndTheIdPsLevel(t *testing.T) {
 	if p.Provider != provider || !p.IDPAssured || p.Assurance != authn.AssuranceMulti || len(p.Methods) != 1 || p.Methods[0] != authn.MethodOIDC {
 		t.Errorf("the principal is %+v", p)
 	}
+}
+
+// TestTheEstablishedTimeIsTheRowsAndAStepUpLeavesIt checks that a verified session cookie carries the
+// row's creation time as the established time, and that a step-up moves the authentication time and
+// leaves the established time where it was.
+func TestTheEstablishedTimeIsTheRowsAndAStepUpLeavesIt(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, d dialectCase) {
+		f := newFixture(t, d)
+		f.accounts.add(alice, nil)
+		issued := f.create(newBrowser(alice))
+		created := f.row(issued.ID).CreatedAt
+		if created.IsZero() {
+			t.Fatal("the session row carries no creation time")
+		}
+		if p := principalOf(f.verify(issued.Token)); !p.EstablishedAt.Equal(created) {
+			t.Fatalf("the established time is %s, want the row's creation %s", p.EstablishedAt, created)
+		}
+
+		f.clock.Advance(time.Minute)
+		elevated, err := f.p.Elevate(context.Background(), issued.ID, authn.Elevation{
+			Methods: []authn.Method{authn.MethodPassword}, Assurance: authn.AssuranceSingle, AuthTime: f.clock.Now(),
+		})
+		noErr(t, err)
+		p := principalOf(f.verify(elevated.Token))
+		if !p.AuthTime.Equal(f.clock.Now()) {
+			t.Errorf("the authentication time after the step-up is %s, want the step-up's %s", p.AuthTime, f.clock.Now())
+		}
+		if !p.EstablishedAt.Equal(created) {
+			t.Errorf("the established time after the step-up is %s, want the row's creation %s", p.EstablishedAt, created)
+		}
+	})
 }
 
 // TestTheTouchIntervalIsNeverLongerThanHalfTheIdleTimeout checks that the

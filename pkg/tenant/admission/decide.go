@@ -246,9 +246,10 @@ func (j *judging) ssoBinds() (bool, error) {
 	return j.binds(requireSSOKey)
 }
 
-// binds reports whether the requirement named by key applies to this session. A session authenticated
-// before the effective value's write is exempt; the boundary is the earliest enabled layer's revision,
-// compared at whole seconds. An enabled layer whose revision cannot be read does not exempt.
+// binds reports whether the requirement named by key applies to this session. A session established
+// before the effective value's write is exempt, and a step-up during its lifetime does not end the
+// exemption; the boundary is the earliest enabled layer's revision, compared at whole seconds. An
+// enabled layer whose revision cannot be read does not exempt.
 func (j *judging) binds(key string) (bool, error) {
 	if j.store == nil {
 		return false, nil
@@ -290,13 +291,13 @@ func (j *judging) binds(key string) (bool, error) {
 	if !enabled {
 		return false, nil
 	}
-	authenticated := j.id.AuthTime()
-	if authenticated.IsZero() {
+	established := j.id.EstablishedAt()
+	if established.IsZero() {
 		// A zero time is a broken assembly; holding the session to the
 		// requirement is the safe reading.
 		return true, nil
 	}
-	return authenticated.Unix() >= boundary.Unix(), nil
+	return established.Unix() >= boundary.Unix(), nil
 }
 
 func nameableLayer(id string) bool {

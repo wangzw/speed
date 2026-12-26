@@ -105,9 +105,13 @@ type Requirement = model.Requirement
 // every entry in the closed set, no repeats and at most 8; Assurance;
 // IDPAssured, which says the multi-factor level is an enterprise IdP's
 // declaration and requires Assurance to be multi-factor and Provider to be set;
-// AuthTime, when the last interactive authentication happened; Scope, the
-// tenant an impersonation is confined to; Provider, the enterprise SSO provider
-// as UUID text; and Attributes, bounded by the gateway.
+// AuthTime, when the last interactive authentication happened; EstablishedAt,
+// when the login session the credential stands for was established, zero for a
+// backend with no login session or one that did not read it; Scope, the tenant
+// an impersonation is confined to; BoundTenant, the tenant an access token was
+// restricted to at issuance, empty when unrestricted and on an impersonation;
+// Provider, the enterprise SSO provider as UUID text; and Attributes, bounded by
+// the gateway.
 type Principal = model.Principal
 
 // Proof is everything a login method hands over when a first factor holds. The
