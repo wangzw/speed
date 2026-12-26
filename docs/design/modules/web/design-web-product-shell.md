@@ -244,7 +244,7 @@ stateDiagram-v2
 | `frame` | 快照为已认证 | 用 `AppShell` 包住业务子节点，把 `children` 放进 `main` 地标 | 人在屋里，框架围着他 |
 | `ended` | 到达过应用之后快照转匿名 | 渲染 `sessionEnded` 槽或缺省的 `SessionEndedScreen`，并把“再次登录”接成返回登录分支 | 人出来了，门还留着一条回头的路 |
 
-`reachedApp` 是组件局部记忆，是 `signIn` 与 `ended` 之间唯一的分界；分支翻转时焦点交给新分支的页面标题。
+`reachedApp` 是组件局部记忆，是 `signIn` 与 `ended` 之间唯一的分界；分支翻转时焦点交给新分支的页面标题。这条记忆不跨整页加载，页面重新加载时视图机从 `signIn` 起步，本包不读任何存储。宿主要让曾有会话的设备在整页加载后看到会话结束屏，就在自己的 `signIn` 槽里按自己记下的会话史渲染它（[starters](../design-starters.md)）；这时没有一次翻转，本包也就不播报。
 
 ## 核心算法与流程
 
