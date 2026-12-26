@@ -13,11 +13,11 @@ import {
 import { expectNoAxeViolations } from '../test-utils/axe.js'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
 
-describe('AuditDetailPage', () => {
-  beforeEach(() => {
-    window.history.replaceState(null, '', '/')
-  })
+beforeEach(() => {
+  window.history.replaceState(null, '', '/')
+})
 
+describe('AuditDetailPage', () => {
   it('renders the outcome as a tag that marks a failure with an icon', async () => {
     const operations = createAdminOperations(
       makeAdminBackend({
