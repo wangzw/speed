@@ -223,9 +223,9 @@ sequenceDiagram
 
 写成功后按“改一次就失效”失效相关查询（读档的失效档案读、改口令、添加用户名与把邮箱或手机选作登录方式再失效会话列表，因为这些路由会撤销其余会话），让视图收敛到服务端应答。
 
-### 冒充期间的凭据节
+### 代为操作期间的凭据节
 
-冒充期间服务端拒绝凭据写入（403 `impersonation-restricted`，[authn-impersonation](../authn/design-authn-impersonation.md)），本包据会话快照的 `impersonating` 把凭据节改成只读，不等写入被拒才说明。快照由各节已接收的 `session` 给出，本包订阅它的变化，不新增属性。列表类的节（`IdentifiersSection`、`MfaSection`、`SocialBindingsSection`）照常列出标识、因素与外部身份，不渲染添加、删除、改名、登录方式开关、默认联系地址、验证与解绑这些写入控件，也不渲染它们的对话框与面板；表单类的节（`PasswordSection`、`PhoneSection`、`ContactVerificationSection`）不渲染表单，只渲染一句 `impersonation.credentialsReadOnly`，`ContactVerificationSection` 也不自动发送。写入控件不渲染而不是设为不可用：这个状态贯穿整个冒充，控件在其中不会变为可用。页面一级的说明由宿主给出。`ProfileSection`、`PreferencesSection` 与 `SessionsSection` 不受影响。
+代为操作期间服务端拒绝凭据写入（403 `impersonation-restricted`，[authn-impersonation](../authn/design-authn-impersonation.md)），本包据会话快照的 `impersonating` 把凭据节改成只读，不等写入被拒才说明。快照由各节已接收的 `session` 给出，本包订阅它的变化，不新增属性。列表类的节（`IdentifiersSection`、`MfaSection`、`SocialBindingsSection`）照常列出标识、因素与外部身份，不渲染添加、删除、改名、登录方式开关、默认联系地址、验证与解绑这些写入控件，也不渲染它们的对话框与面板；表单类的节（`PasswordSection`、`PhoneSection`、`ContactVerificationSection`）不渲染表单，只渲染一句 `impersonation.credentialsReadOnly`，`ContactVerificationSection` 也不自动发送。写入控件不渲染而不是设为不可用：这个状态贯穿整个代为操作期间，控件在其中不会变为可用。页面一级的说明由宿主给出。`ProfileSection`、`PreferencesSection` 与 `SessionsSection` 不受影响。
 
 ### 联系方式与登录方式的呈现与选择
 
@@ -395,7 +395,7 @@ sequenceDiagram
 | 绑定回调的 `complete` 交换被其它原因拒绝 | 错误码文本与一个重试按钮 |
 | 绑定回调读回流程的请求失败（传输失败、5xx） | 错误码文本与一个重试按钮（重跑一次 `session.readFlow`） |
 | 绑定回调读不到流程、宿主给了 `absent`、发现读取本身失败 | 错误码文本与一个重试按钮（重跑一次发现读取） |
-| 冒充期间一次凭据写被拒为 403 `authn.impersonation_restricted`（界面已收起这些控件，只在快照翻转之前的窗口里出现） | 一条横幅渲染该码文本，与只读说明同句；不打开加强认证、不重跑那次写 |
+| 代为操作期间一次凭据写被拒为 403 `authn.impersonation_restricted`（界面已收起这些控件，只在快照翻转之前的窗口里出现） | 一条横幅渲染该码文本，与只读说明同句；不打开加强认证、不重跑那次写 |
 
 ## 并发与事务边界
 
@@ -419,7 +419,7 @@ sequenceDiagram
 | 联系方式与登录方式的呈现与选择、默认联系地址的改选 | 已实现 | `web/packages/account-ui/src/IdentifiersSection.tsx` `IdentifiersSection`；`web/packages/account-ui/src/PhoneSection.tsx` `PhoneSection`；`web/packages/account-ui/src/SocialBindingsSection.tsx` `SocialBindingsSection` |
 | 登录方式组邮箱段与手机段的开关带可见标签，标签即可及名，写设置名、不随状态变化 | 已实现 | `web/packages/account-ui/src/IdentifiersSection.tsx` `IdentifiersSection`；`web/packages/account-ui/src/locales/en-US.json`、`zh-CN.json` `identifiers.signInSwitch.email`、`identifiers.signInSwitch.phone` |
 | 安全类自助写的加强认证门控 | 已实现 | 各节使用 `@speed/auth-core` 的 `useStepUpGate` |
-| 冒充期间凭据节只读 | 已实现 | `web/packages/account-ui/src/internal/impersonating.ts` `useImpersonating`；`web/packages/account-ui/src/PasswordSection.tsx` `PasswordSection`；`web/packages/account-ui/src/PhoneSection.tsx` `PhoneSection`；`web/packages/account-ui/src/ContactVerificationSection.tsx` `ContactVerificationSection`；`web/packages/account-ui/src/IdentifiersSection.tsx` `IdentifiersSection`；`web/packages/account-ui/src/MfaSection.tsx` `MfaSection`；`web/packages/account-ui/src/SocialBindingsSection.tsx` `SocialBindingsSection` |
+| 代为操作期间凭据节只读 | 已实现 | `web/packages/account-ui/src/internal/impersonating.ts` `useImpersonating`；`web/packages/account-ui/src/PasswordSection.tsx` `PasswordSection`；`web/packages/account-ui/src/PhoneSection.tsx` `PhoneSection`；`web/packages/account-ui/src/ContactVerificationSection.tsx` `ContactVerificationSection`；`web/packages/account-ui/src/IdentifiersSection.tsx` `IdentifiersSection`；`web/packages/account-ui/src/MfaSection.tsx` `MfaSection`；`web/packages/account-ui/src/SocialBindingsSection.tsx` `SocialBindingsSection` |
 | 轮换点上的身份切换窗口 | 已实现 | `web/packages/account-ui/src/internal/identity-transition.ts` `runIdentityTransition` |
 | 偏好节 | 已实现 | `web/packages/account-ui/src/PreferencesSection.tsx` `PreferencesSection` |
 | 偏好节的语言自称与可检索的时区组合框（常用时区在前、每项带 UTC 偏移） | 已实现 | `web/packages/account-ui/src/PreferencesSection.tsx` `PreferencesSection`；`web/packages/account-ui/src/internal/time-zone-options.ts` `buildTimeZoneChoices`、`matchesTimeZoneQuery` |
