@@ -24,6 +24,12 @@ import {
   createStepUpSession,
 } from '../test-utils/session.js'
 import { expectNoHorizontalOverflow, TIER_FLOORS } from '../test-utils/browser-overflow.js'
+import {
+  contrastRatio,
+  flattenedBackground,
+  hexRgb,
+  opaqueColor,
+} from '../test-utils/color.js'
 import type {
   AdminInvitation,
   AdminMember,
@@ -271,112 +277,6 @@ function bodyCellWith(container: HTMLElement, value: string): HTMLElement {
     throw new Error(`no body cell carries "${value}"`)
   }
   return cell
-}
-
-interface Rgba {
-  readonly r: number
-  readonly g: number
-  readonly b: number
-  readonly a: number
-}
-
-function parseRgba(value: string): Rgba {
-  const match = /^rgba?\(([^)]+)\)$/.exec(value.trim())
-  if (match === null) {
-    throw new Error(`unexpected computed color "${value}"`)
-  }
-  const parts = match[1]!.split(/[\s,/]+/).filter(Boolean).map(Number)
-  if (parts.length < 3) {
-    throw new Error(`unexpected computed color "${value}"`)
-  }
-  return {
-    r: parts[0]!,
-    g: parts[1]!,
-    b: parts[2]!,
-    a: parts[3] === undefined ? 1 : parts[3],
-  }
-}
-
-function compositeLayer(front: Rgba, back: Rgba): Rgba {
-  const blend = (f: number, b: number): number =>
-    Math.round(front.a * f + (1 - front.a) * b)
-  return {
-    r: blend(front.r, back.r),
-    g: blend(front.g, back.g),
-    b: blend(front.b, back.b),
-    a: 1,
-  }
-}
-
-function flattenedBackground(element: Element): Rgba {
-  const layers: Rgba[] = []
-  for (
-    let node: Element | null = element;
-    node !== null;
-    node = node.parentElement
-  ) {
-    const color = parseRgba(getComputedStyle(node).backgroundColor)
-    if (color.a > 0) {
-      layers.push(color)
-      if (color.a >= 1) break
-    }
-  }
-  let result: Rgba = { r: 255, g: 255, b: 255, a: 1 }
-  for (let index = layers.length - 1; index >= 0; index -= 1) {
-    result = compositeLayer(layers[index]!, result)
-  }
-  return result
-}
-
-function hexRgba(value: string): Rgba {
-  const hex = value.replace(/^#/, '')
-  return {
-    r: Number.parseInt(hex.slice(0, 2), 16),
-    g: Number.parseInt(hex.slice(2, 4), 16),
-    b: Number.parseInt(hex.slice(4, 6), 16),
-    a: 1,
-  }
-}
-
-function flattenedOver(element: Element, base: Rgba): Rgba {
-  const layers: Rgba[] = []
-  for (
-    let node: Element | null = element;
-    node !== null && node !== document.body;
-    node = node.parentElement
-  ) {
-    const color = parseRgba(getComputedStyle(node).backgroundColor)
-    if (color.a > 0) {
-      layers.push(color)
-      if (color.a >= 1) break
-    }
-  }
-  let result = base
-  for (let index = layers.length - 1; index >= 0; index -= 1) {
-    result = compositeLayer(layers[index]!, result)
-  }
-  return result
-}
-
-function linearChannel(channel: number): number {
-  const value = channel / 255
-  return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
-}
-
-function luminance(color: Rgba): number {
-  return (
-    0.2126 * linearChannel(color.r) +
-    0.7152 * linearChannel(color.g) +
-    0.0722 * linearChannel(color.b)
-  )
-}
-
-function contrastRatio(first: Rgba, second: Rgba): number {
-  const a = luminance(first)
-  const b = luminance(second)
-  const lighter = Math.max(a, b)
-  const darker = Math.min(a, b)
-  return (lighter + 0.05) / (darker + 0.05)
 }
 
 function statusChip(label: string): HTMLElement {
@@ -734,11 +634,11 @@ describe('OrganizationMembersPage status tag readability in Chromium', () => {
         const backdrops =
           canvas === undefined
             ? [flattenedBackground(statusChip(enUS.invitations.status.pending))]
-            : [hexRgba(canvas.from), hexRgba(canvas.to)]
+            : [hexRgb(canvas.from), hexRgb(canvas.to)]
         if (canvas !== undefined) {
           const backgroundImage = getComputedStyle(document.body).backgroundImage
           for (const stop of [canvas.from, canvas.to]) {
-            const { r, g, b } = hexRgba(stop)
+            const [r, g, b] = hexRgb(stop)
             expect(
               backgroundImage,
               `${preset.id} ${mode}: the body paints the ${stop} stop`,
@@ -748,11 +648,17 @@ describe('OrganizationMembersPage status tag readability in Chromium', () => {
 
         for (const state of ['pending', 'expired', 'accepted', 'revoked'] as const) {
           const chip = statusChip(enUS.invitations.status[state])
-          const text = parseRgba(getComputedStyle(chip).color)
           for (const backdrop of backdrops) {
+            const surface =
+              canvas === undefined
+                ? backdrop
+                : flattenedBackground(chip, {
+                    base: backdrop,
+                    stopAt: document.body,
+                  })
             const ratio = contrastRatio(
-              text,
-              canvas === undefined ? backdrop : flattenedOver(chip, backdrop),
+              opaqueColor(getComputedStyle(chip).color, surface),
+              surface,
             )
             expect(
               ratio,

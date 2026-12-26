@@ -1,12 +1,14 @@
 /**
  * OrganizationRolesPage creates, edits and removes a tenant's roles and
  * manages a selected role's grants; it shows the role's holders read-only.
+ * The grants and usage cards exist only while a listed role is selected.
  * Binding a role to an account belongs to the members page.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Box from '@mui/material/Box'
 import Skeleton from '@mui/material/Skeleton'
+import Typography from '@mui/material/Typography'
 import { usePermission } from '@speed/auth-core'
 import {
   ListSkeleton,
@@ -16,7 +18,7 @@ import {
 } from '@speed/ui-kit'
 import { AdminPageHeader } from './internal/page-header.js'
 import { AdminAsyncSection } from './internal/async-section.js'
-import { AccountsIcon, PermissionsIcon } from './internal/icons.js'
+import { AccountsIcon, GrantsIcon, RolesIcon } from './internal/icons.js'
 import { PendingConfirmDialog, usePendingConfirm } from './internal/confirm.js'
 import { useAdminUiErrorText } from './internal/error-text.js'
 import { adminRouteById, useAdminRouteTable } from './internal/route-table.js'
@@ -439,7 +441,7 @@ export function OrganizationRolesPage({
 
       <SectionCard
         title={t('permissions.roles.title')}
-        icon={<PermissionsIcon size={24} />}
+        icon={<RolesIcon size={24} />}
         contentAligned={false}
         sx={{ mb: 3 }}
       >
@@ -494,53 +496,64 @@ export function OrganizationRolesPage({
             />
           )}
         </AdminAsyncSection>
+        {selectedRoleRow === undefined &&
+          roleRows !== undefined &&
+          roleRows.length > 0 && (
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
+              {t('permissions.roles.pickHint')}
+            </Typography>
+          )}
         <Box ref={roleRegionRef}>
           <WriteFeedbackRegion outcome={roleFeedback.outcome} />
         </Box>
       </SectionCard>
 
-      <SectionCard
-        ref={grantsSectionFocus.sectionRef}
-        title={t('permissions.grants.title')}
-        icon={<PermissionsIcon size={24} />}
-        contentAligned={false}
-        sx={{ mb: 3 }}
-      >
-        <RoleGrantsSection
-          grants={grants}
-          catalog={catalog.data ?? []}
-          selectedRole={selectedRole}
-          lockNote={roleLockNote}
-          busy={grantsFeedback.pending}
-          pendingWrite={pendingGrantWrite}
-          failureText={grantsFailureText}
-          failedGrant={failedGrant}
-          outcome={grantsFeedback.outcome}
-          regionRef={grantsRegionRef}
-          revokeControlRef={grantFocus.controlRef}
-          onGrant={grant}
-          onRevoke={revoke}
-        />
-      </SectionCard>
+      {selectedRoleRow !== undefined && (
+        <>
+          <SectionCard
+            ref={grantsSectionFocus.sectionRef}
+            title={t('permissions.grants.title')}
+            icon={<GrantsIcon size={24} />}
+            contentAligned={false}
+            sx={{ mb: 3 }}
+          >
+            <RoleGrantsSection
+              grants={grants}
+              catalog={catalog.data ?? []}
+              selectedRole={selectedRole}
+              lockNote={roleLockNote}
+              busy={grantsFeedback.pending}
+              pendingWrite={pendingGrantWrite}
+              failureText={grantsFailureText}
+              failedGrant={failedGrant}
+              outcome={grantsFeedback.outcome}
+              regionRef={grantsRegionRef}
+              revokeControlRef={grantFocus.controlRef}
+              onGrant={grant}
+              onRevoke={revoke}
+            />
+          </SectionCard>
 
-      <SectionCard
-        title={t('permissions.usage.title')}
-        icon={<AccountsIcon size={24} />}
-        contentAligned={false}
-        sx={{ mb: 3 }}
-      >
-        <RoleUsageSection
-          role={selectedRoleRow}
-          bindings={roleBindings}
-          page={usageCurrent.page}
-          busy={false}
-          memberHref={memberHref}
-          onPrevious={() => moveUsagePage(-1)}
-          onNext={() =>
-            moveUsagePage(1, roleBindings.data?.next_cursor ?? '')
-          }
-        />
-      </SectionCard>
+          <SectionCard
+            title={t('permissions.usage.title')}
+            icon={<AccountsIcon size={24} />}
+            contentAligned={false}
+            sx={{ mb: 3 }}
+          >
+            <RoleUsageSection
+              role={selectedRoleRow}
+              bindings={roleBindings}
+              page={usageCurrent.page}
+              busy={false}
+              memberHref={memberHref}
+              onPrevious={() => moveUsagePage(-1)}
+              onNext={() =>
+                moveUsagePage(1, roleBindings.data?.next_cursor ?? '')
+              }
+            />
+          </SectionCard>
+        </>
+      )}
 
       <PermissionCatalogReference
         catalog={catalog}

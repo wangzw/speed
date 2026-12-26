@@ -181,7 +181,7 @@
     }
   },
   "common": {
-    "actions": "操作",
+    "actions": "更多操作",
     "refresh": "刷新",
     "updatedAt": "更新于 {{time}}",
     "refreshed": "数据已刷新",
@@ -754,7 +754,7 @@
         "roleRequired": "请输入角色名。",
         "tooLong": "描述不能超过 {{max}} 个字符。"
       },
-      "actionsAria": "角色 {{role}} 的操作",
+      "actionsAria": "角色“{{role}}”的更多操作",
       "editDescription": "编辑描述",
       "editDescriptionAria": "编辑描述（角色 {{role}}）",
       "description": {
@@ -768,6 +768,8 @@
         "cancel": "取消",
         "saved": "角色「{{role}}」的描述已保存。"
       },
+      "pickHint": "选中一个角色后，下方列出它的授权与使用情况。",
+      "current": "已选中",
       "viewGrants": "查看授权",
       "viewGrantsAria": "查看授权（角色 {{role}}）",
       "manageGrants": "管理授权",
@@ -848,8 +850,7 @@
     },
     "usage": {
       "title": "使用情况",
-      "pickRole": "请在上方选择一个角色以查看它的使用情况。",
-      "memberCount": "active 成员数：{{count}}",
+      "memberCount": "启用成员数：{{count}}",
       "memberCountUnavailable": "成员状态不可用。",
       "viewInMembers": "在成员页查看",
       "loading": "正在加载持有该角色的成员",
@@ -1498,7 +1499,7 @@
     "revokeTitle": "撤销邀请",
     "revokeMessage": "撤销发给「{{email}}」的邀请；旧链接将立即失效。",
     "revoked": "已撤销发给「{{email}}」的邀请",
-    "actionsAria": "邀请 {{email}} 的操作",
+    "actionsAria": "邀请“{{email}}”的更多操作",
     "resend": "重发",
     "resendTitle": "重发邀请",
     "resendMessage": "重发会立即作废发给「{{email}}」的旧链接。有效期不变，邀请将于 {{time}} 到期。",
@@ -1695,7 +1696,7 @@
     "refreshProviderListAria": "刷新提供方列表",
     "refreshMetadata": "刷新元数据",
     "refreshMetadataAria": "刷新元数据（{{name}}）",
-    "actionsAria": "SSO 提供方 {{name}} 的操作",
+    "actionsAria": "SSO 提供方“{{name}}”的更多操作",
     "reverifyDomains": "重新验证",
     "reverifyDomainsAria": "重新验证域名（{{name}}）",
     "delete": "删除",
@@ -1717,7 +1718,7 @@
         "verified": "已验证",
         "unverified": "未验证"
       },
-      "actionsAria": "域名 {{domain}} 的操作",
+      "actionsAria": "域名“{{domain}}”的更多操作",
       "verify": "验证",
       "verifyAria": "验证域名 {{domain}}",
       "claim": "认领",

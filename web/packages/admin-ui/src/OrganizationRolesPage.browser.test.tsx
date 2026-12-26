@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { useTheme } from '@mui/material/styles'
 import { page } from 'vitest/browser'
 import { attachSession } from '@speed/auth-core'
+import { uiKitResources } from '@speed/ui-kit'
 import { OrganizationAdminProvider } from './OrganizationAdminProvider.js'
 import { OrganizationPermissionsPage } from './organization-pages.js'
 import { renderWithProviders } from '../test-utils/render.js'
@@ -31,6 +32,12 @@ import type {
 import enUS from './locales/en-US.json' with { type: 'json' }
 
 const TENANT = 'acme'
+
+const COPY_VALUE = (
+  uiKitResources['en-US'] as unknown as {
+    readonly dataTable: { readonly copyValue: string }
+  }
+).dataTable.copyValue
 
 const ROLE_AUDITOR: AdminTenantRole = {
   tenant: TENANT,
@@ -421,6 +428,86 @@ describe('OrganizationRolesPage write focus in Chromium', () => {
 
     written.resolve()
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+})
+
+describe('OrganizationRolesPage role name cell in Chromium', () => {
+  it('keeps the copy control on the role name line beside the lock note and the selected mark', async () => {
+    await page.viewport(1512, 982)
+    renderPage()
+    await screen.findByText(ROLE_BUILTIN.role)
+    const user = userEvent.setup()
+    await user.click(
+      await screen.findByRole('button', {
+        name: enUS.permissions.roles.actionsAria.replace(
+          '{{role}}',
+          ROLE_BUILTIN.role,
+        ),
+      }),
+    )
+    await user.click(
+      await screen.findByRole('menuitem', {
+        name: enUS.permissions.roles.viewGrants,
+      }),
+    )
+
+    const mark = await screen.findByText(enUS.permissions.roles.current)
+    const row = mark.closest('tr')
+    if (row === null) {
+      throw new Error('the selected mark sits in no table row')
+    }
+    const name = within(row).getByText(ROLE_BUILTIN.role)
+    const copy = within(row).getByRole('button', {
+      name: COPY_VALUE.replace('{{value}}', ROLE_BUILTIN.role),
+    })
+    const line = name.getBoundingClientRect()
+    const control = copy.getBoundingClientRect()
+    const centre = control.top + control.height / 2
+    expect(centre, 'the copy control centre').toBeGreaterThanOrEqual(line.top)
+    expect(centre, 'the copy control centre').toBeLessThanOrEqual(line.bottom)
+  })
+})
+
+describe('OrganizationRolesPage usage table in Chromium', () => {
+  // The console's content column at a 1512x982 viewport, beside the sidebar.
+  const DESKTOP_CONTENT_WIDTH = 1150
+
+  it('shows when each holder was granted the role at the desktop content width', async () => {
+    await page.viewport(1512, 982)
+    renderWithProviders(
+      <div style={{ width: DESKTOP_CONTENT_WIDTH }}>
+        <OrganizationAdminProvider
+          tenant={TENANT}
+          operations={createAdminOperations(backend())}
+          hasFeature={() => true}
+        >
+          <OrganizationPermissionsPage />
+        </OrganizationAdminProvider>
+      </div>,
+      { language: 'en-US' },
+    )
+    await screen.findByText(ROLE_AUDITOR.role)
+    await selectRole(ROLE_AUDITOR.role)
+    await screen.findByText('Ada Lovelace')
+
+    const usage = screen
+      .getByRole('heading', { name: enUS.permissions.usage.title })
+      .closest('section')
+    if (usage === null) {
+      throw new Error('the usage card renders no section')
+    }
+    await waitFor(() =>
+      expect(
+        within(usage as HTMLElement).getByRole('columnheader', {
+          name: enUS.permissions.usage.column.grantedAt,
+        }),
+      ).toBeVisible(),
+    )
+    const holder = screen.getByText('Ada Lovelace').closest('tr')
+    const cells = Array.from(holder?.querySelectorAll('td') ?? [])
+    const granted = cells[cells.length - 1]
+    expect(granted).toBeVisible()
+    expect(granted?.textContent ?? '').not.toBe('')
   })
 })
 

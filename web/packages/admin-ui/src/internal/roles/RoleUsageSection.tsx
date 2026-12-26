@@ -27,8 +27,8 @@ import { AdminLink } from '../navigation.js'
 import { useAdminUiTranslation } from '../translation.js'
 
 export interface RoleUsageSectionProps {
-  /** The selected role, or undefined when none is chosen. */
-  readonly role: AdminTenantRole | undefined
+  /** The selected role. */
+  readonly role: AdminTenantRole
   /** The role's holder read. */
   readonly bindings: {
     readonly isPending: boolean
@@ -110,86 +110,78 @@ export function RoleUsageSection({
     {
       id: 'grantedAt',
       header: t('permissions.usage.column.grantedAt'),
-      priority: 'low',
+      priority: 'medium',
       cellWrap: 'nowrap',
       cell: (binding) => formatTime(binding.granted_at),
     },
   ]
 
-  const memberCount = role?.member_count
+  const memberCount = role.member_count
 
   return (
     <Box>
-      {role === undefined ? (
-        <Typography variant="body2" color="text.secondary">
-          {t('permissions.usage.pickRole')}
+      <Box
+        sx={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          columnGap: 2,
+          rowGap: 1,
+          mb: 2,
+        }}
+      >
+        <Typography variant="body2">
+          {memberCount === undefined || memberCount === null
+            ? t('permissions.usage.memberCountUnavailable')
+            : t('permissions.usage.memberCount', { count: memberCount })}
         </Typography>
-      ) : (
-        <>
-          <Box
-            sx={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              columnGap: 2,
-              rowGap: 1,
-              mb: 2,
-            }}
-          >
-            <Typography variant="body2">
-              {memberCount === undefined || memberCount === null
-                ? t('permissions.usage.memberCountUnavailable')
-                : t('permissions.usage.memberCount', { count: memberCount })}
-            </Typography>
-            {memberHref !== undefined && (
-              <AdminLink href={memberHref}>
-                {t('permissions.usage.viewInMembers')}
-              </AdminLink>
-            )}
-          </Box>
-          <AdminAsyncSection
-            pending={bindings.isPending && rows === undefined}
-            payload={rows}
-            error={bindings.error}
-            refreshing={bindings.isFetching}
-            empty={rows !== undefined && rows.length === 0}
-            headingLevel="h3"
-            loading={
-              <ListSkeleton
-                label={t('permissions.usage.loading')}
-                rows={[<Skeleton key="a" variant="text" width="52%" />]}
-              />
-            }
-            errorState={{
-              title: t('permissions.usage.error.title'),
-              description: t('permissions.usage.error.description'),
-              retryLabel: t('permissions.usage.retry'),
-              onRetry: () => void bindings.refetch(),
-            }}
-            emptyState={{
-              title: t('permissions.usage.empty.title'),
-              description: t('permissions.usage.empty.description'),
-            }}
-          >
-            {(settled) => (
-              <DataTable
-                rows={settled}
-                columns={columns}
-                rowKey={(binding) => binding.account}
-              />
-            )}
-          </AdminAsyncSection>
-          <CursorPager
-            key={role.role}
-            page={page}
-            hasNext={nextCursor !== ''}
-            busy={busy}
-            reading={bindings.isFetching}
-            onPrevious={onPrevious}
-            onNext={onNext}
+        {memberHref !== undefined && (
+          <AdminLink href={memberHref}>
+            {t('permissions.usage.viewInMembers')}
+          </AdminLink>
+        )}
+      </Box>
+      <AdminAsyncSection
+        pending={bindings.isPending && rows === undefined}
+        payload={rows}
+        error={bindings.error}
+        refreshing={bindings.isFetching}
+        empty={rows !== undefined && rows.length === 0}
+        headingLevel="h3"
+        loading={
+          <ListSkeleton
+            label={t('permissions.usage.loading')}
+            rows={[<Skeleton key="a" variant="text" width="52%" />]}
           />
-        </>
-      )}
+        }
+        errorState={{
+          title: t('permissions.usage.error.title'),
+          description: t('permissions.usage.error.description'),
+          retryLabel: t('permissions.usage.retry'),
+          onRetry: () => void bindings.refetch(),
+        }}
+        emptyState={{
+          title: t('permissions.usage.empty.title'),
+          description: t('permissions.usage.empty.description'),
+        }}
+      >
+        {(settled) => (
+          <DataTable
+            rows={settled}
+            columns={columns}
+            rowKey={(binding) => binding.account}
+          />
+        )}
+      </AdminAsyncSection>
+      <CursorPager
+        key={role.role}
+        page={page}
+        hasNext={nextCursor !== ''}
+        busy={busy}
+        reading={bindings.isFetching}
+        onPrevious={onPrevious}
+        onNext={onNext}
+      />
     </Box>
   )
 }

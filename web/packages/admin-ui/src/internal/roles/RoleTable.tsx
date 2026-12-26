@@ -1,10 +1,11 @@
 /**
- * RoleTable: the role catalog. A builtin, host-protected or no-manage role is
- * read-only but keeps view-grants and says why, since disabled controls are unreachable.
+ * RoleTable: the role catalog, marking the selected role's row. Every row
+ * offers one row menu; a builtin, host-protected or no-manage role is
+ * read-only, so its menu holds only view-grants and its name cell says why,
+ * since disabled controls are unreachable.
  */
 
 import Box from '@mui/material/Box'
-import Button from '@mui/material/Button'
 import Typography from '@mui/material/Typography'
 import {
   DataTable,
@@ -14,6 +15,7 @@ import {
 import type { DataTableColumn } from '@speed/ui-kit'
 import type { AdminTenantRole } from '../../organization-operations.js'
 import { RowActionMenu } from '../row-action-menu.js'
+import type { RowAction } from '../row-action-menu.js'
 import { useAdminUiTranslation } from '../translation.js'
 
 export interface RoleTableProps {
@@ -90,6 +92,16 @@ export function RoleTable({
                     : t('permissions.roles.noManageReadOnly')}
               </Typography>
             )}
+            {/* The row's fill marks the selection too; this line keeps it off colour alone. */}
+            {selectedRole === role.role && (
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                sx={{ display: 'block' }}
+              >
+                {t('permissions.roles.current')}
+              </Typography>
+            )}
           </Box>
         )
       },
@@ -99,8 +111,6 @@ export function RoleTable({
       header: t('permissions.roles.column.description'),
       priority: 'medium',
       cellWrap: 'wrap',
-      cellFullValue: (role) =>
-        role.description === '' ? undefined : role.description,
       contentMaxWidth: LONG_TEXT_COLUMN_MAX_WIDTH,
       cell: (role) => role.description,
     },
@@ -140,7 +150,33 @@ export function RoleTable({
         const locked = lockedReason(role, protectedRoles)
         const failed = failedRole === role.role
         const errorId = `permissions-role-error-${encodeURIComponent(role.role)}`
-        const selected = selectedRole === role.role
+        const actions: readonly RowAction[] =
+          locked === null
+            ? [
+                {
+                  key: 'manage',
+                  label: t('permissions.roles.manageGrants'),
+                  onSelect: () => onSelect(role.role),
+                },
+                {
+                  key: 'description',
+                  label: t('permissions.roles.editDescription'),
+                  onSelect: () => onEditDescription(role),
+                },
+                {
+                  key: 'remove',
+                  label: t('permissions.roles.remove'),
+                  tone: 'danger',
+                  onSelect: () => onRemove(role),
+                },
+              ]
+            : [
+                {
+                  key: 'view',
+                  label: t('permissions.roles.viewGrants'),
+                  onSelect: () => onSelect(role.role),
+                },
+              ]
         return (
           <Box>
             <Box
@@ -152,46 +188,15 @@ export function RoleTable({
                 rowGap: 1,
               }}
             >
-              {locked === null ? (
-                <RowActionMenu
-                  label={t('permissions.roles.actionsAria', {
-                    role: role.role,
-                  })}
-                  disabled={busy}
-                  invalid={failed}
-                  describedBy={failed ? errorId : undefined}
-                  actions={[
-                    {
-                      key: 'manage',
-                      label: t('permissions.roles.manageGrants'),
-                      onSelect: () => onSelect(role.role),
-                    },
-                    {
-                      key: 'description',
-                      label: t('permissions.roles.editDescription'),
-                      onSelect: () => onEditDescription(role),
-                    },
-                    {
-                      key: 'remove',
-                      label: t('permissions.roles.remove'),
-                      onSelect: () => onRemove(role),
-                    },
-                  ]}
-                />
-              ) : (
-                <Button
-                  type="button"
-                  size="small"
-                  variant="outlined"
-                  aria-label={t('permissions.roles.viewGrantsAria', {
-                    role: role.role,
-                  })}
-                  aria-pressed={selected}
-                  onClick={() => onSelect(role.role)}
-                >
-                  {t('permissions.roles.viewGrants')}
-                </Button>
-              )}
+              <RowActionMenu
+                label={t('permissions.roles.actionsAria', {
+                  role: role.role,
+                })}
+                disabled={busy}
+                invalid={failed}
+                describedBy={failed ? errorId : undefined}
+                actions={actions}
+              />
             </Box>
             {failed && failureText !== null && (
               <Typography
@@ -214,6 +219,10 @@ export function RoleTable({
       rows={roles}
       columns={columns}
       rowKey={(role) => role.role}
+      currentRowKey={selectedRole === '' ? undefined : selectedRole}
+      // The name cell can stack the lock note and the selected mark under
+      // the name; top alignment keeps its copy control on the name line.
+      rowVerticalAlign="top"
       pinLastColumn
     />
   )

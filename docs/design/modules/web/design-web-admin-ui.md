@@ -329,8 +329,8 @@ export function OrganizationProfilePage(): ReactElement
 平台管理面的页面按 [layout](design-web-layout.md) 的页型组装；组织管理面复用同一组页型（列表页与设置页），只是租户来自上下文而非选择器：
 
 - **仪表盘**（`DashboardPage`）：管理后台根的路由（`/`）。一组等宽的租户指标块与一组“近 24 小时活动”指标块（成功登录与审计记录两个计数），其下是最近活动列表。指标块按自身容器取档：容器窄于 `sm` 时一列，`sm` 起两列，`md` 起租户指标四列、近 24 小时活动两列；768px 的概览上四张租户指标因而排成 2x2。租户指标由名册读拼出：名册读返回完整的租户集，租户总数即其长度，启用、停用与已删除各自的计数即其状态分布，它们相加等于总数。近 24 小时活动由审计查询读拼出，它是唯一跨租户的读，两个读都以 `since` 为窗口起点：一读数出窗口内的全部记录，另一读以 `action=authn.login` 只数其中的成功登录。`since` 取发起读取的时刻往前 24 小时，挂载、刷新动作、标签页重新可见与重新联网各取一次新的起点，使“近 24 小时”始终成立；起点是查询键的一部分，读以新键发出。页面持有最近一次两个读都落定的那一对数值及其落定时刻：新键的读进行中继续渲染这一对、不渲染加载占位，两个新键读都落定后才一起换成新值，使同屏两个计数取自同一个窗口；新键的读失败时继续渲染旧的一对并给出陈旧提示，失败是 403 时按“读的失败情形”以权限拒绝占位替换；首次尚无落定的数值时渲染加载占位。这一条不交给查询库的占位数据承担。两个计数取自窗口化读的最新一页，故应答带下一页游标时该计数按**下界**渲染（数值后带 `+`）。最近活动取审计查询读的最新一页（`useAuditRecords` 带 `limit`），其列与优先级与审计查询页同一套。平台不声明统计端点，也不声明失败登录的读，故页面不发明契约不携带的聚合值，也不把审计表不持有的失败登录计入。近 24 小时活动与最近活动只在特性 `audit.admin` 在场时渲染，见“特性在场的接收”。
-- **列表页**（`TenantRosterPage`、`AccountsPage`、`ServiceAccountsPage`、`SessionsPage`、`ImpersonationsPage`、`PermissionsPage`、`InvitationsPage`、`SsoPage`、`SmsPage`、`AuditPage`）：页头、工具栏或写入区、数据表、分页。行详情与创建表单在操作者需要参照列表时由侧边面板承载（`AccountsPage`），见“账户页的详情与创建面板”。**租户名册的列是显示名、名称、状态与停用来源；行以名称定位，详情链接按名称构造，不设内部标识列。** **状态列按名册的每一个状态取值渲染**，`active`、`disabled` 与 `deleted` 各一条文案，集合之外的值渲染同一条通用文案；已删除的行不渲染生命周期与启停控件：名册拒绝写它，摆出来的控件只能空转。停用的行在状态列里另带停用来源的文案（运营者或账户），取自视图的 `disabled_by` 字段，运营者据它判断这个租户会不会随账户恢复。租户名册不承载内联注册表单：页头给出到 `/tenants/new` 的“登记组织”链接，注册表单是独立的创建页。
-组织管理面的 `OrganizationMembersPage` 由两个列表页型分区组成：成员分区与邀请分区各自有工具栏、数据表与游标分页，页头只负责标题与面包屑。组织管理面的 `OrganizationRolesPage` 由四个带标题的分区组成：角色表、选中角色的授权表、使用情况表与底部折叠的权限目录参考区，页头同样只负责标题与面包屑。
+- **列表页**（`TenantRosterPage`、`AccountsPage`、`ServiceAccountsPage`、`SessionsPage`、`ImpersonationsPage`、`PermissionsPage`、`InvitationsPage`、`SsoPage`、`SmsPage`、`AuditPage`）：页头、工具栏或写入区、数据表、分页。一行有几个动作时收进一个行菜单：触发按钮的可见文字 zh-CN 是“更多操作”、en-US 是“More”，可及名以同一句话点名该行的对象并包含可见文字（例如“角色‘支持’的更多操作”）；en-US 的可及名（`permissions.roles.actionsAria`、`invitations.actionsAria`、`sso.actionsAria`、`sso.domains.actionsAria`）都写作“More actions for …”。英文按钮只用一个词，是因为“More actions”会让待接受邀请的行超出邀请表在 600px 容器档位内保留的宽度余量。带 `tone: 'danger'` 的菜单项标签保持正文色，其后跟一枚错误色的警示图标，深色模式下图标取深色主题的 `error.dark`（比 `error.main` 更亮的一档）；组织角色页的删除用这一色调。标签不取错误色：MUI 深色模式经 `backgroundImage` 给 elevation Paper 叠一层提亮，default、classic、modern 与 compact 预设的深色菜单上，调色板里没有一档红色对菜单表面达到正文 4.5:1（WCAG 1.4.3，[REF-wcag21](../../../references.md)）。图标作为非文字内容按 3:1 计（WCAG 1.4.11），六个主题预设的浅色与深色在静止与键盘聚焦两态下都满足。行详情与创建表单在操作者需要参照列表时由侧边面板承载（`AccountsPage`），见“账户页的详情与创建面板”。**租户名册的列是显示名、名称、状态与停用来源；行以名称定位，详情链接按名称构造，不设内部标识列。** **状态列按名册的每一个状态取值渲染**，`active`、`disabled` 与 `deleted` 各一条文案，集合之外的值渲染同一条通用文案；已删除的行不渲染生命周期与启停控件：名册拒绝写它，摆出来的控件只能空转。停用的行在状态列里另带停用来源的文案（运营者或账户），取自视图的 `disabled_by` 字段，运营者据它判断这个租户会不会随账户恢复。租户名册不承载内联注册表单：页头给出到 `/tenants/new` 的“登记组织”链接，注册表单是独立的创建页。
+组织管理面的 `OrganizationMembersPage` 由两个列表页型分区组成：成员分区与邀请分区各自有工具栏、数据表与游标分页，页头只负责标题与面包屑。组织管理面的 `OrganizationRolesPage` 由带标题的分区组成：角色表、选中角色的授权表、使用情况表与底部折叠的权限目录参考区，授权表与使用情况表只在选中角色时出现，页头同样只负责标题与面包屑。
 
 **组织生命周期入口（名册行与详情页）。** 名册的每一行与租户详情页各提供发起转移请求与删除组织入口，分别写 `POST /api/v1/system/tenants/:name/owner/requests` 与 `DELETE /api/v1/system/tenants/:name`。这些入口只在调用方的平台权限集持有 `tenant.manage` 时渲染：服务端仍是判定者，这一可见性只是不摆出对当前调用方必然失败、而删除又不可逆的控件。入口组读出待处理请求时渲染请求面板（目标、截止时刻）与取消控件，转移入口在有待处理请求期间不可用；发起只记请求，所有权不变，目标在自己的账户级转移请求页确认后才改变。个人组织（租户视图的 `kind` 为 `personal`）、`system` 租户（租户视图的 `system` 为真）与墓碑不渲染这两个入口，也不发待处理请求读：个人域不属于平台名册的管理范围，`system` 租户由服务端拒绝停用、删除与转移，删除是终态。是否为 `system` 租户只看 `system`，不按名称判断。各入口以带名称的可及名区分同表的多行。
 
@@ -504,19 +504,19 @@ graph TD
 
 ### 组织管理面的角色与权限页
 
-组织管理面的 `/roles` 是组织管理面自己的页面（`OrganizationRolesPage`），不是共享权限页的租户模式。页面由上到下分四区：角色区、授权区、使用情况与底部的权限目录参考区；四个分区各是一张 `SectionCard`，间距 `mb: 3`。页头标题与菜单同用 `organization.nav.roles`（“角色与权限”）。
+组织管理面的 `/roles` 是组织管理面自己的页面（`OrganizationRolesPage`），不是共享权限页的租户模式。页面由上到下是角色区、授权区、使用情况与底部的权限目录参考区，各是一张 `SectionCard`，间距 `mb: 3`，四张卡各用自己的图标、互不相同。授权区与使用情况只在选中了一个角色、且它在已落定的角色列表里时渲染；未选角色时两张卡都不渲染，角色表正下方一句引导说明选中角色后下方会列出它的授权与使用情况，角色列表为空、加载中或读失败时没有这句。页头标题与菜单同用 `organization.nav.roles`（“角色与权限”）。
 
-**角色区。** 创建表单只有在调用者可以管理角色时渲染：角色名加描述；角色名去掉首尾空白后为空，或与列表中已有角色同名时提交呈不可用（仍可聚焦），同名时提示改用编辑描述。角色表列为角色（主辨识列）、描述（`medium`，可换行）、权限数（`medium`）、成员数（`medium`，`null` 显示占位）、内建标记（`low`）、操作（始终显示，`pinLastColumn`）。内建角色、宿主 `protectedRoles` 里的角色与 `can_manage=false` 的行都只读：操作列保留“查看授权”，不渲染描述改写与删除，旁边是一句说明原因。描述改写用侧边面板：只读角色名、多行描述（500 字符上限与计数）、保存与取消；保存走同一个角色写入。删除经二次确认，文案说明级联撤销授权与绑定且不可恢复。
+**角色区。** 创建表单只有在调用者可以管理角色时渲染：角色名加描述；角色名去掉首尾空白后为空，或与列表中已有角色同名时提交呈不可用（仍可聚焦），同名时提示改用编辑描述。角色表列为角色（主辨识列，带复制控件）、描述（`medium`，可换行，不带复制控件）、权限数（`medium`）、成员数（`medium`，`null` 显示占位）、内建标记（`low`）、操作（始终显示，`pinLastColumn`）。选中的角色经 `DataTable` 的 `currentRowKey` 整行高亮并带 `aria-current`，主辨识格在角色名之下另写“已选中”，标记不只靠颜色。每一行的操作列都是同一个行菜单：可管理的行列出管理授权、编辑描述与删除，删除带危险标记（正文色标签加错误色警示图标，见“页型的骨架”）；内建角色、宿主 `protectedRoles` 里的角色与 `can_manage=false` 的行都只读，菜单只有“查看授权”一项，不列描述改写与删除，主辨识格里一句说明原因。描述改写用侧边面板：只读角色名、多行描述（500 字符上限与计数）、保存与取消；保存走同一个角色写入。删除经二次确认，文案说明级联撤销授权与绑定且不可恢复。
 
 **授权区。** 选中角色后列出它持有的权限。每行以目录里的可读名称为主文本、权限码为次要等宽小字；目录标为高危的权限带可见“高风险”徽标。授予选择器只列 `grantable=true` 的项并按目录分组；授予高危权限前经二次确认。撤销以服务端给出的 `permission` 为输入；`permission` 为空的历史授予保留 `resource/action` 的拼写，撤销控件呈不可用（仍可聚焦），行内说明该授权无法映射到当前权限目录。内建、受保护或 `can_manage=false` 的角色只列出授权与只读说明，不渲染授予与撤销。
 
-**使用情况。** 摘要显示角色的 active 成员数，只计用户账户；`member_count` 为 `null` 时显示成员状态不可用，不拿绑定数冒充。表列为显示名（空则账户）、账户、状态（启用／停用／不可用）与授予时间，按服务端账户游标分页，页大小 50。表里的行带服务端给出的账户种类，种类为服务账户的行在显示名旁带“服务账户”标记（REQ-service-account-025）。它是只读的：页面不渲染绑定、解绑或按账户查询的控件。调用者同时持有 `authn.membership.manage` 时，摘要旁提供“在成员页查看”入口，链接到成员与邀请页并带 URL 编码的角色名参数；只持 `authz.tenant.role.read` 的调用者看不到入口，只读列表仍渲染。
+**使用情况。** 摘要显示角色的启用成员数，只计用户账户；`member_count` 为 `null` 时显示成员状态不可用，不拿绑定数冒充。表列为显示名（空则账户）、账户、状态（启用／停用／不可用，`medium`）与授予时间（`medium`），按服务端账户游标分页，页大小 50。表里的行带服务端给出的账户种类，种类为服务账户的行在显示名旁带“服务账户”标记（REQ-service-account-025）。它是只读的：页面不渲染绑定、解绑或按账户查询的控件。调用者同时持有 `authn.membership.manage` 时，摘要旁提供“在成员页查看”入口，链接到成员与邀请页并带 URL 编码的角色名参数；只持 `authz.tenant.role.read` 的调用者看不到入口，只读列表仍渲染。
 
 **权限目录参考区。** 底部默认折叠，`SectionCard` 的标题与内容区始终挂载，展开与收起按钮带 `aria-expanded` 与 `aria-controls`。展开后按授权、成员、身份、设置、组织资料、其它分组，可按权限码或可读名称搜索；每项以可读名称为主、权限码为次，高危带可见标记，不可授予的项标出“你无权授予”。
 
-**计数口径。** 角色区的成员数只计 active 的用户账户；成员页按角色筛选列出全部持有该角色的成员（含停用）。两处数量可以不同，页面不互相校准，测试也不做跨页数量一致性断言。
+**计数口径。** 角色区的成员数只计启用的用户账户；成员页按角色筛选列出全部持有该角色的成员（含停用）。两处数量可以不同，页面不互相校准，测试也不做跨页数量一致性断言。
 
-**页面状态。** 本页移除所选角色时，写入自身清空选择，授权区回到未选角色的状态，成功确认由角色区的反馈作用域给出；角色列表读失败时保留选择，由陈旧提示承担。切租户时清空选择、描述面板与使用情况游标。
+**页面状态。** 本页移除所选角色时，写入自身清空选择，授权区与使用情况随之收起、角色表下方回到那句引导，成功确认由角色区的反馈作用域给出；角色列表读失败时保留选择，由陈旧提示承担。切租户时清空选择、描述面板与使用情况游标。
 
 ### 邀请的交付
 
@@ -608,7 +608,7 @@ graph TD
 
 ### 内建角色只读
 
-服务端在角色行上持有内建标记（`builtin`），并对内建角色的改写、删除与授权写入答 409（`authz.ErrBuiltinRole`）：其权限集固定（REQ-platform-config-025），删除还会连同其授权与绑定一并撤销；读不受限。平台权限页与组织角色页都据角色列表里的该标记，去掉内建行的描述改写、删除与“管理授权”写控件，改留一个只读的“查看授权”入口（`permissions.roles.viewGrants`，可及名为 `permissions.roles.viewGrantsAria`），旁边是一句可读说明（`permissions.roles.builtinLocked`）。选中内建角色后，授权区照常列出它持有的权限，但授予表单与撤销列都不渲染，另以一句只读说明（`permissions.grants.builtinReadOnly`）表明原因。组织角色页另把宿主 `protectedRoles` 里的角色与 `can_manage=false` 的行按同一方式处理，各自的说明见“组织管理面的角色与权限页”。写控件换掉而不是禁用，是因为禁用的按钮不可聚焦、不进 Tab 顺序，依赖焦点或悬停的 tooltip 与 `aria-describedby` 对只用键盘的使用者不可达（它仍留在无障碍树里，读屏的浏览模式仍会读到它）；换成正文文字后，原因进入每个人的阅读顺序，也不向任何人呈现一个必然失败的控件。非内建角色不受影响。内建标记不由管理后台设置：角色表单只写角色名与自由文本描述，标记由宿主的种入步骤置上。
+服务端在角色行上持有内建标记（`builtin`），并对内建角色的改写、删除与授权写入答 409（`authz.ErrBuiltinRole`）：其权限集固定（REQ-platform-config-025），删除还会连同其授权与绑定一并撤销；读不受限。平台权限页与组织角色页都据角色列表里的该标记，去掉内建行的描述改写、删除与“管理授权”写控件，改留一个只读的“查看授权”入口，旁边是一句可读说明（`permissions.roles.builtinLocked`）：平台权限页是一个按钮（`permissions.roles.viewGrants`，可及名为 `permissions.roles.viewGrantsAria`），组织角色页是行菜单里唯一的一项（`permissions.roles.viewGrants`）。选中内建角色后，授权区照常列出它持有的权限，但授予表单与撤销列都不渲染，另以一句只读说明（`permissions.grants.builtinReadOnly`）表明原因。组织角色页另把宿主 `protectedRoles` 里的角色与 `can_manage=false` 的行按同一方式处理，各自的说明见“组织管理面的角色与权限页”。写控件换掉而不是禁用，是因为禁用的按钮不可聚焦、不进 Tab 顺序，依赖焦点或悬停的 tooltip 与 `aria-describedby` 对只用键盘的使用者不可达（它仍留在无障碍树里，读屏的浏览模式仍会读到它）；换成正文文字后，原因进入每个人的阅读顺序，也不向任何人呈现一个必然失败的控件。非内建角色不受影响。内建标记不由管理后台设置：角色表单只写角色名与自由文本描述，标记由宿主的种入步骤置上。
 
 ### 与租户侧的分工
 
@@ -923,6 +923,7 @@ graph TD
 | 组织安全与访问页（两项准入策略、平台强制只读、即时保存、按声明 `danger` 的关闭确认、受保护租户只读、行内反馈） | 已实现 | `web/packages/admin-ui/src/OrganizationSecurityPage.tsx` `OrganizationSecurityPage`、`SettingSwitchRow`；`web/packages/admin-ui/src/organization-pages.tsx` `OrganizationSettingsPage` |
 | 组织设置页的设置拒绝文案（受保护、只读、平台强制、掩码写回） | 已实现 | `web/packages/admin-ui/src/internal/error-text.ts` `ERROR_TEXT_CODES`；`web/packages/admin-ui/src/locales/zh-CN.json`、`en-US.json`（`errors.settings.*`）；测试 `web/packages/admin-ui/src/internal/error-text.test.ts` |
 | 组织角色与权限页（角色区、授权区、使用情况与可折叠的权限目录参考区） | 已实现 | `web/packages/admin-ui/src/OrganizationRolesPage.tsx` `OrganizationRolesPage`、`grantsLockNote`；`web/packages/admin-ui/src/internal/roles/RoleTable.tsx` `RoleTable`、`lockedReason`；`web/packages/admin-ui/src/internal/roles/RoleCreateForm.tsx` `RoleCreateForm`；`web/packages/admin-ui/src/internal/roles/RoleDescriptionPanel.tsx` `RoleDescriptionPanel`；`web/packages/admin-ui/src/internal/roles/RoleGrantsSection.tsx` `RoleGrantsSection`、`groupGrantable`；`web/packages/admin-ui/src/internal/roles/RoleUsageSection.tsx` `RoleUsageSection`；`web/packages/admin-ui/src/internal/roles/PermissionCatalogReference.tsx` `PermissionCatalogReference`、`groupCatalog`；`web/packages/admin-ui/src/internal/roles/PermissionName.tsx` `PermissionName`、`PERMISSION_GROUPS`、`permissionGroupOf`；`web/packages/admin-ui/src/organization-pages.tsx` `OrganizationPermissionsPage` |
+| 组织角色页的选中行标记（`currentRowKey` 与“已选中”）、未选角色时以一句引导代替授权与使用情况、统一的行菜单与带危险标记的删除、使用情况的授予时间 `medium` | 已实现 | `web/packages/admin-ui/src/OrganizationRolesPage.tsx` `OrganizationRolesPage`；`web/packages/admin-ui/src/internal/roles/RoleTable.tsx` `RoleTable`；`web/packages/admin-ui/src/internal/roles/RoleUsageSection.tsx` `RoleUsageSection`；`web/packages/admin-ui/src/internal/row-action-menu.tsx` `RowActionMenu`、`RowAction`；`web/packages/admin-ui/src/internal/icons.tsx` `WarningIcon` |
 | 组织角色页的成员页入口（仅在持有 `authn.membership.manage` 时渲染） | 已实现 | `web/packages/admin-ui/src/OrganizationRolesPage.tsx` `OrganizationRolesPage`（`memberHref`、`INVITATIONS_ROUTE_ID`）；`web/packages/admin-ui/src/internal/roles/RoleUsageSection.tsx` `RoleUsageSection` |
 | 平台权限页只服务平台管理面（角色描述、服务端权限码、保留绑定与账户查询） | 已实现 | `web/packages/admin-ui/src/PermissionsPage.tsx` `PermissionsPage`、`PermissionLabel` |
 | 组织管理面的入口派生 | 已实现 | `starters/demo/web/src/organization-admin.ts` `useOrganizationAdminAdmission`、`useOrganizationAdminPermission` |

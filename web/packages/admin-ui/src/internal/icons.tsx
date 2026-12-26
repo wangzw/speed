@@ -360,3 +360,63 @@ export function FailureMarkIcon({ size = 24 }: IconProps) {
     </svg>
   )
 }
+
+export function WarningIcon({ size = 24 }: IconProps) {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M10.3 4.7L3.2 17.1a2 2 0 001.7 2.9h14.2a2 2 0 001.7-2.9L13.7 4.7a2 2 0 00-3.4 0z" />
+      <path d="M12 9.5v4.2M12 17h.01" />
+    </svg>
+  )
+}
+
+export function RolesIcon({ size = 24 }: IconProps) {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M3.8 11.9V5.3a1.5 1.5 0 011.5-1.5h6.6a1.5 1.5 0 011.06.44l7.1 7.1a1.5 1.5 0 010 2.12l-6.6 6.6a1.5 1.5 0 01-2.12 0l-7.1-7.1a1.5 1.5 0 01-.44-1.06z" />
+      <circle cx="8.3" cy="8.3" r="1.4" />
+    </svg>
+  )
+}
+
+export function GrantsIcon({ size = 24 }: IconProps) {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M4 6.5l1.6 1.6L8.5 5.2M4 12.5l1.6 1.6 2.9-2.9M4.5 18.5h3" />
+      <path d="M11.5 6.7h8.5M11.5 12.7h8.5M11.5 18.5h8.5" />
+    </svg>
+  )
+}

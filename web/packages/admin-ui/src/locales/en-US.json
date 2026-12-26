@@ -181,7 +181,7 @@
     }
   },
   "common": {
-    "actions": "Actions",
+    "actions": "More",
     "refresh": "Refresh",
     "updatedAt": "Updated {{time}}",
     "refreshed": "Data refreshed",
@@ -754,7 +754,7 @@
         "roleRequired": "Enter a role name.",
         "tooLong": "The description cannot exceed {{max}} characters."
       },
-      "actionsAria": "Actions for role {{role}}",
+      "actionsAria": "More actions for role {{role}}",
       "editDescription": "Edit description",
       "editDescriptionAria": "Edit description (role {{role}})",
       "description": {
@@ -768,6 +768,8 @@
         "cancel": "Cancel",
         "saved": "The description of role \"{{role}}\" was saved."
       },
+      "pickHint": "Select a role to see its grants and usage below.",
+      "current": "Selected",
       "viewGrants": "View grants",
       "viewGrantsAria": "View grants (role {{role}})",
       "manageGrants": "Manage grants",
@@ -848,7 +850,6 @@
     },
     "usage": {
       "title": "Usage",
-      "pickRole": "Select a role above to see how it is used.",
       "memberCount": "Active members: {{count}}",
       "memberCountUnavailable": "Member status is unavailable.",
       "viewInMembers": "View in the members page",
@@ -1498,7 +1499,7 @@
     "revokeTitle": "Revoke invitation",
     "revokeMessage": "Revoke the invitation sent to \"{{email}}\". Its link stops working immediately.",
     "revoked": "Invitation to \"{{email}}\" revoked",
-    "actionsAria": "Actions for invitation {{email}}",
+    "actionsAria": "More actions for invitation {{email}}",
     "resend": "Resend",
     "resendTitle": "Resend invitation",
     "resendMessage": "Resending immediately invalidates the previous link sent to \"{{email}}\". The deadline does not change; the invitation expires at {{time}}.",
@@ -1695,7 +1696,7 @@
     "refreshProviderListAria": "Refresh the provider list",
     "refreshMetadata": "Refresh metadata",
     "refreshMetadataAria": "Refresh metadata ({{name}})",
-    "actionsAria": "Actions for SSO provider {{name}}",
+    "actionsAria": "More actions for SSO provider {{name}}",
     "reverifyDomains": "Re-verify",
     "reverifyDomainsAria": "Re-verify domains ({{name}})",
     "delete": "Delete",
@@ -1717,7 +1718,7 @@
         "verified": "Verified",
         "unverified": "Unverified"
       },
-      "actionsAria": "Actions for domain {{domain}}",
+      "actionsAria": "More actions for domain {{domain}}",
       "verify": "Verify",
       "verifyAria": "Verify domain {{domain}}",
       "claim": "Claim",

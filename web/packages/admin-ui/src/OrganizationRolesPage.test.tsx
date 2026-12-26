@@ -332,6 +332,37 @@ async function selectRole(user: ReturnType<typeof userEvent.setup>, name: string
   await chooseRowAction(user, name, zhCN.permissions.roles.manageGrants)
 }
 
+async function rowMenuItems(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+): Promise<HTMLElement[]> {
+  await openRowActions(user, name)
+  const menu = await screen.findByRole('menu')
+  return within(menu).getAllByRole('menuitem')
+}
+
+function roleRow(name: string): HTMLElement {
+  const cell = within(
+    within(section(zhCN.permissions.roles.title)).getByRole('table'),
+  ).getByText(name)
+  const row = cell.closest('tr')
+  if (row === null) {
+    throw new Error(`no table row for ${name}`)
+  }
+  return row as HTMLElement
+}
+
+function copyValueLabel(value: string): string {
+  return text(
+    (
+      uiKitResources['zh-CN'] as unknown as {
+        readonly dataTable: { readonly copyValue: string }
+      }
+    ).dataTable.copyValue,
+    { value },
+  )
+}
+
 describe('the role catalog', () => {
   it('renders the role name, description, counts and builtin mark', async () => {
     const { backend } = scripted()
@@ -636,21 +667,12 @@ describe('the role catalog', () => {
     expect(
       screen.getByText(zhCN.permissions.roles.builtinLocked),
     ).toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', {
-        name: text(zhCN.permissions.roles.actionsAria, {
-          role: ROLE_BUILTIN.role,
-        }),
-      }),
-    ).toBeNull()
+    const items = await rowMenuItems(user, ROLE_BUILTIN.role)
+    expect(items.map((item) => item.textContent)).toEqual([
+      zhCN.permissions.roles.viewGrants,
+    ])
 
-    await user.click(
-      screen.getByRole('button', {
-        name: text(zhCN.permissions.roles.viewGrantsAria, {
-          role: ROLE_BUILTIN.role,
-        }),
-      }),
-    )
+    await user.click(items[0] as HTMLElement)
     expect(
       await screen.findByText(zhCN.permissions.grants.builtinReadOnly),
     ).toBeInTheDocument()
@@ -685,13 +707,11 @@ describe('the role catalog', () => {
     expect(
       screen.getByText(zhCN.permissions.roles.protectedReadOnly),
     ).toBeInTheDocument()
-    await user.click(
-      screen.getByRole('button', {
-        name: text(zhCN.permissions.roles.viewGrantsAria, {
-          role: ROLE_PROTECTED.role,
-        }),
-      }),
-    )
+    const items = await rowMenuItems(user, ROLE_PROTECTED.role)
+    expect(items.map((item) => item.textContent)).toEqual([
+      zhCN.permissions.roles.viewGrants,
+    ])
+    await user.click(items[0] as HTMLElement)
     expect(
       await screen.findByText(zhCN.permissions.grants.protectedReadOnly),
     ).toBeInTheDocument()
@@ -723,19 +743,14 @@ describe('the role catalog', () => {
       screen.queryByLabelText(zhCN.permissions.roles.create.roleLabel),
     ).toBeNull()
     expect(
-      screen.queryByRole('button', {
-        name: text(zhCN.permissions.roles.actionsAria, { role: 'viewer' }),
-      }),
-    ).toBeNull()
-    expect(
       screen.getByText(zhCN.permissions.roles.noManageReadOnly),
     ).toBeInTheDocument()
 
-    await user.click(
-      screen.getByRole('button', {
-        name: text(zhCN.permissions.roles.viewGrantsAria, { role: 'viewer' }),
-      }),
-    )
+    const items = await rowMenuItems(user, 'viewer')
+    expect(items.map((item) => item.textContent)).toEqual([
+      zhCN.permissions.roles.viewGrants,
+    ])
+    await user.click(items[0] as HTMLElement)
     expect(
       await screen.findByText(zhCN.permissions.grants.noManageReadOnly),
     ).toBeInTheDocument()
@@ -753,6 +768,216 @@ describe('the role catalog', () => {
         }),
       }),
     ).toBeNull()
+  })
+})
+
+describe('the role selection', () => {
+  it('shows one line of guidance in place of the grants and usage cards until a role is selected', async () => {
+    const user = userEvent.setup()
+    const { backend } = scripted()
+    renderRolesPage(backend)
+    await screen.findByText(ROLE_AUDITOR.role)
+
+    const hint = screen.getByText(zhCN.permissions.roles.pickHint)
+    const rolesSection = section(zhCN.permissions.roles.title)
+    expect(rolesSection).toContainElement(hint)
+    expect(
+      within(rolesSection)
+        .getByRole('table')
+        .compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      screen.queryByRole('heading', { name: zhCN.permissions.grants.title }),
+    ).toBeNull()
+    expect(
+      screen.queryByRole('heading', { name: zhCN.permissions.usage.title }),
+    ).toBeNull()
+
+    await selectRole(user, ROLE_AUDITOR.role)
+    expect(
+      await screen.findByRole('heading', { name: zhCN.permissions.grants.title }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: zhCN.permissions.usage.title }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(zhCN.permissions.roles.pickHint)).toBeNull()
+  })
+
+  it('shows no guidance while the role list is empty or failed to load', async () => {
+    const empty = scripted({ listTenantRoles: () => Promise.resolve([]) })
+    const { unmount } = renderRolesPage(empty.backend)
+    expect(
+      await screen.findByText(zhCN.permissions.roles.empty.title),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(zhCN.permissions.roles.pickHint)).toBeNull()
+    unmount()
+
+    const failed = scripted({
+      listTenantRoles: () => Promise.reject({ code: 'client.http.500' }),
+    })
+    renderRolesPage(failed.backend)
+    expect(
+      await screen.findByText(zhCN.permissions.roles.error.title),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(zhCN.permissions.roles.pickHint)).toBeNull()
+  })
+
+  it('returns to the guidance when the selected role is removed', async () => {
+    const user = userEvent.setup()
+    let roles: readonly AdminTenantRole[] = DEFAULT_ROLES
+    const { backend } = scripted({
+      listTenantRoles: () => Promise.resolve(roles),
+      removeTenantRole: (input) => {
+        roles = roles.filter((entry) => entry.role !== input.role)
+        return Promise.resolve()
+      },
+    })
+    renderRolesPage(backend)
+    await selectRole(user, ROLE_AUDITOR.role)
+    await screen.findByRole('heading', { name: zhCN.permissions.grants.title })
+
+    await chooseRowAction(user, ROLE_AUDITOR.role, zhCN.permissions.roles.remove)
+    const dialog = await screen.findByRole('dialog')
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: zhCN.permissions.roles.removeConfirm,
+      }),
+    )
+    await waitForArmedConfirm()
+    await user.click(
+      within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
+    )
+    expect(
+      await screen.findByText(
+        text(zhCN.permissions.roles.removed, { role: ROLE_AUDITOR.role }),
+      ),
+    ).toBeInTheDocument()
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('heading', { name: zhCN.permissions.grants.title }),
+      ).toBeNull(),
+    )
+    expect(
+      screen.queryByRole('heading', { name: zhCN.permissions.usage.title }),
+    ).toBeNull()
+    expect(
+      await screen.findByText(zhCN.permissions.roles.pickHint),
+    ).toBeInTheDocument()
+  })
+
+  it('marks a custom role selected through its manage-grants item, and no other row', async () => {
+    const user = userEvent.setup()
+    const { backend } = scripted()
+    renderRolesPage(backend)
+    await selectRole(user, ROLE_AUDITOR.role)
+
+    await waitFor(() =>
+      expect(roleRow(ROLE_AUDITOR.role)).toHaveAttribute('aria-current', 'true'),
+    )
+    expect(
+      within(roleRow(ROLE_AUDITOR.role)).getByText(
+        zhCN.permissions.roles.current,
+      ),
+    ).toBeInTheDocument()
+    for (const other of [ROLE_BUILTIN.role, ROLE_PROTECTED.role]) {
+      expect(roleRow(other)).not.toHaveAttribute('aria-current')
+      expect(
+        within(roleRow(other)).queryByText(zhCN.permissions.roles.current),
+      ).toBeNull()
+    }
+  })
+
+  it('marks a builtin role selected through its view-grants item, below its lock note', async () => {
+    const user = userEvent.setup()
+    const { backend } = scripted()
+    renderRolesPage(backend)
+    await screen.findByText(ROLE_BUILTIN.role)
+
+    const items = await rowMenuItems(user, ROLE_BUILTIN.role)
+    await user.click(items[0] as HTMLElement)
+
+    await waitFor(() =>
+      expect(roleRow(ROLE_BUILTIN.role)).toHaveAttribute('aria-current', 'true'),
+    )
+    const row = roleRow(ROLE_BUILTIN.role)
+    const note = within(row).getByText(zhCN.permissions.roles.builtinLocked)
+    const current = within(row).getByText(zhCN.permissions.roles.current)
+    expect(
+      note.compareDocumentPosition(current) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(roleRow(ROLE_AUDITOR.role)).not.toHaveAttribute('aria-current')
+  })
+
+  it('offers one row menu on every row, with the destructive item marked', async () => {
+    const user = userEvent.setup()
+    const { backend } = scripted()
+    renderRolesPage(backend)
+    await screen.findByText(ROLE_AUDITOR.role)
+
+    const items = await rowMenuItems(user, ROLE_AUDITOR.role)
+    expect(items.map((item) => item.textContent)).toEqual([
+      zhCN.permissions.roles.manageGrants,
+      zhCN.permissions.roles.editDescription,
+      zhCN.permissions.roles.remove,
+    ])
+    const marked = items.filter((item) => item.querySelector('svg') !== null)
+    expect(marked.map((item) => item.textContent)).toEqual([
+      zhCN.permissions.roles.remove,
+    ])
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+
+    expect(
+      screen.queryByRole('button', {
+        name: text(zhCN.permissions.roles.viewGrantsAria, {
+          role: ROLE_BUILTIN.role,
+        }),
+      }),
+    ).toBeNull()
+    expect(
+      screen.getByRole('button', {
+        name: text(zhCN.permissions.roles.actionsAria, {
+          role: ROLE_BUILTIN.role,
+        }),
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps the copy control on the role name and none on the description', async () => {
+    const { backend } = scripted()
+    renderRolesPage(backend)
+    await screen.findByText(ROLE_AUDITOR.role)
+
+    expect(
+      screen.getByRole('button', { name: copyValueLabel(ROLE_AUDITOR.role) }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', {
+        name: copyValueLabel(ROLE_AUDITOR.description),
+      }),
+    ).toBeNull()
+  })
+
+  it('gives each card an icon of its own', async () => {
+    const user = userEvent.setup()
+    const { backend } = scripted()
+    renderRolesPage(backend)
+    await selectRole(user, ROLE_AUDITOR.role)
+    await screen.findByRole('heading', { name: zhCN.permissions.usage.title })
+
+    const icons = [
+      zhCN.permissions.roles.title,
+      zhCN.permissions.grants.title,
+      zhCN.permissions.usage.title,
+      zhCN.permissions.catalog.title,
+    ].map((title) => {
+      const icon = section(title).querySelector('svg')
+      if (icon === null) {
+        throw new Error(`the ${title} card renders no icon`)
+      }
+      return icon.innerHTML
+    })
+    expect(new Set(icons).size).toBe(icons.length)
   })
 })
 
@@ -1060,6 +1285,18 @@ describe('the role usage section', () => {
       screen.getByText(zhCN.permissions.usage.status.suspended),
     ).toBeInTheDocument()
     expect(recorder.bindingReads[0]).toEqual({ limit: 50 })
+  })
+
+  it('writes the member summary entirely in the interface language', async () => {
+    const user = userEvent.setup()
+    const { backend } = scripted()
+    renderRolesPage(backend)
+    await selectRole(user, ROLE_AUDITOR.role)
+
+    const summary = await screen.findByText(
+      text(zhCN.permissions.usage.memberCount, { count: 2 }),
+    )
+    expect(summary.textContent).not.toMatch(/[A-Za-z]/)
   })
 
   it('says member state is unavailable when the server reports no count', async () => {

@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithProviders } from '../../test-utils/render.js'
+import zhCN from '../locales/zh-CN.json' with { type: 'json' }
+import enUS from '../locales/en-US.json' with { type: 'json' }
 import { RowActionMenu } from './row-action-menu.js'
 import type { RowAction } from './row-action-menu.js'
 
@@ -26,7 +28,78 @@ function UnavailableAfterSelect({ initiallyDisabled = false }) {
   )
 }
 
+const BUNDLES = [
+  ['zh-CN', zhCN],
+  ['en-US', enUS],
+] as const
+
 describe('RowActionMenu', () => {
+  it('names the trigger for what it holds, apart from the actions column it sits in', () => {
+    for (const [language, bundle] of BUNDLES) {
+      const { unmount } = renderWithProviders(
+        <RowActionMenu
+          label={TRIGGER}
+          actions={[{ key: 'revoke', label: 'Revoke', onSelect: () => undefined }]}
+        />,
+        { language },
+      )
+      const visible = trigger().textContent
+      expect(visible).toBe(bundle.common.actions)
+      for (const header of [
+        bundle.permissions.roles.column.actions,
+        bundle.invitations.column.actions,
+        bundle.sso.column.actions,
+      ]) {
+        expect(visible).not.toBe(header)
+      }
+      unmount()
+    }
+  })
+
+  it('keeps the visible text inside every caller accessible name', () => {
+    for (const [, bundle] of BUNDLES) {
+      const visible = bundle.common.actions.toLowerCase()
+      for (const template of [
+        bundle.permissions.roles.actionsAria,
+        bundle.invitations.actionsAria,
+        bundle.sso.actionsAria,
+        bundle.sso.domains.actionsAria,
+      ]) {
+        expect(template.toLowerCase()).toContain(visible)
+      }
+    }
+  })
+
+  it('marks a danger-toned item with an error-coloured icon and keeps its label in the body colour', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(
+      <RowActionMenu
+        label={TRIGGER}
+        actions={[
+          { key: 'edit', label: 'Edit', onSelect: () => undefined },
+          {
+            key: 'delete',
+            label: 'Delete',
+            tone: 'danger',
+            onSelect: () => undefined,
+          },
+        ]}
+      />,
+    )
+
+    await user.click(trigger())
+    const danger = await screen.findByRole('menuitem', { name: 'Delete' })
+    const ordinary = screen.getByRole('menuitem', { name: 'Edit' })
+    expect(ordinary.querySelector('svg')).toBeNull()
+    const icon = danger.querySelector('svg')
+    expect(icon).not.toBeNull()
+    expect(icon).toHaveAttribute('aria-hidden', 'true')
+    expect(getComputedStyle(danger).color).toBe(getComputedStyle(ordinary).color)
+    const iconColor = getComputedStyle(icon?.parentElement as HTMLElement).color
+    expect(iconColor).not.toBe('')
+    expect(iconColor).not.toBe(getComputedStyle(danger).color)
+  })
+
   it('keeps focus on the trigger and refuses reopening once its write starts', async () => {
     const user = userEvent.setup()
     renderWithProviders(<UnavailableAfterSelect />)

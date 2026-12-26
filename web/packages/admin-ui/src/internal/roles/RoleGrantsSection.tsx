@@ -49,7 +49,7 @@ export interface RoleGrantsSectionProps {
   }
   /** The governed permission catalog, for readable names and badges. */
   readonly catalog: readonly AdminTenantPermission[]
-  /** The selected role, or '' when none is chosen. */
+  /** The selected role. */
   readonly selectedRole: string
   /** Why the selected role's grants are read-only, or null when writable. */
   readonly lockNote: string | null
@@ -217,124 +217,116 @@ export function RoleGrantsSection({
 
   return (
     <Box>
-      {selectedRole === '' ? (
-        <Typography variant="body2" color="text.secondary">
-          {t('permissions.grants.pickRole')}
-        </Typography>
-      ) : (
-        <>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-            {t('permissions.grants.forRole', { role: selectedRole })}
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+        {t('permissions.grants.forRole', { role: selectedRole })}
+      </Typography>
+      {lockNote === null ? (
+        grouped.length === 0 ? (
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            {t('permissions.grants.noneGrantable')}
           </Typography>
-          {lockNote === null ? (
-            grouped.length === 0 ? (
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                {t('permissions.grants.noneGrantable')}
-              </Typography>
-            ) : (
-              <Box
-                sx={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  alignItems: 'flex-end',
-                  columnGap: 2,
-                  rowGap: 1,
-                  mb: 2,
-                }}
-              >
-                <TextField
-                  select
-                  size="small"
-                  value={permission}
-                  onChange={(event) => setPermission(event.target.value)}
-                  label={t('permissions.grants.permissionLabel')}
-                  sx={{ minWidth: 280 }}
-                  slotProps={{
-                    select: {
-                      ...permissionMenu,
-                      // The options carry the readable name above the code; the
-                      // closed control keeps the single-line code to avoid a height jump.
-                      renderValue: (value) => value as string,
-                    },
-                  }}
-                >
-                  {grouped.flatMap((group) => [
-                    <ListSubheader key={`group-${group.group}`}>
-                      {t(permissionGroupKey(group.group))}
-                    </ListSubheader>,
-                    ...group.entries.map((entry) => (
-                      <MenuItem key={entry.permission} value={entry.permission}>
-                        <PermissionName
-                          code={entry.permission}
-                          description={entry.description}
-                          dangerous={entry.dangerous}
-                        />
-                      </MenuItem>
-                    )),
-                  ])}
-                </TextField>
-                <ActionButton
-                  type="button"
-                  emphasis="primary"
-                  busy={pendingWrite?.kind === 'grant'}
-                  unavailable={
-                    chosen === undefined ||
-                    (busy && pendingWrite?.kind !== 'grant')
-                  }
-                  {...pickExplanation}
-                  onClick={() => {
-                    if (chosen !== undefined) {
-                      onGrant(chosen)
-                      setPermission('')
-                    }
-                  }}
-                >
-                  {t('permissions.grants.add')}
-                </ActionButton>
-              </Box>
-            )
-          ) : (
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              {lockNote}
-            </Typography>
-          )}
-          <AdminAsyncSection
-            pending={grants.isPending && grants.data === undefined}
-            payload={grants.data}
-            error={grants.error}
-            refreshing={grants.isFetching}
-            empty={grants.data !== undefined && grants.data.length === 0}
-            headingLevel="h3"
-            loading={
-              <ListSkeleton
-                label={t('permissions.grants.loading')}
-                rows={[<Skeleton key="a" variant="text" width="50%" />]}
-              />
-            }
-            errorState={{
-              title: t('permissions.grants.error.title'),
-              description: t('permissions.grants.error.description'),
-              retryLabel: t('permissions.grants.retry'),
-              onRetry: () => void grants.refetch(),
-            }}
-            emptyState={{
-              title: t('permissions.grants.empty.title'),
-              description: t('permissions.grants.empty.description'),
+        ) : (
+          <Box
+            sx={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'flex-end',
+              columnGap: 2,
+              rowGap: 1,
+              mb: 2,
             }}
           >
-            {(settled) => (
-              <DataTable
-                rows={settled}
-                columns={columns}
-                rowKey={(grant) => `${grant.resource}:${grant.action}`}
-              />
-            )}
-          </AdminAsyncSection>
-          <Box ref={regionRef}>
-            <WriteFeedbackRegion outcome={outcome} />
+            <TextField
+              select
+              size="small"
+              value={permission}
+              onChange={(event) => setPermission(event.target.value)}
+              label={t('permissions.grants.permissionLabel')}
+              sx={{ minWidth: 280 }}
+              slotProps={{
+                select: {
+                  ...permissionMenu,
+                  // The options carry the readable name above the code; the
+                  // closed control keeps the single-line code to avoid a height jump.
+                  renderValue: (value) => value as string,
+                },
+              }}
+            >
+              {grouped.flatMap((group) => [
+                <ListSubheader key={`group-${group.group}`}>
+                  {t(permissionGroupKey(group.group))}
+                </ListSubheader>,
+                ...group.entries.map((entry) => (
+                  <MenuItem key={entry.permission} value={entry.permission}>
+                    <PermissionName
+                      code={entry.permission}
+                      description={entry.description}
+                      dangerous={entry.dangerous}
+                    />
+                  </MenuItem>
+                )),
+              ])}
+            </TextField>
+            <ActionButton
+              type="button"
+              emphasis="primary"
+              busy={pendingWrite?.kind === 'grant'}
+              unavailable={
+                chosen === undefined ||
+                (busy && pendingWrite?.kind !== 'grant')
+              }
+              {...pickExplanation}
+              onClick={() => {
+                if (chosen !== undefined) {
+                  onGrant(chosen)
+                  setPermission('')
+                }
+              }}
+            >
+              {t('permissions.grants.add')}
+            </ActionButton>
           </Box>
-        </>
+        )
+      ) : (
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          {lockNote}
+        </Typography>
       )}
+      <AdminAsyncSection
+        pending={grants.isPending && grants.data === undefined}
+        payload={grants.data}
+        error={grants.error}
+        refreshing={grants.isFetching}
+        empty={grants.data !== undefined && grants.data.length === 0}
+        headingLevel="h3"
+        loading={
+          <ListSkeleton
+            label={t('permissions.grants.loading')}
+            rows={[<Skeleton key="a" variant="text" width="50%" />]}
+          />
+        }
+        errorState={{
+          title: t('permissions.grants.error.title'),
+          description: t('permissions.grants.error.description'),
+          retryLabel: t('permissions.grants.retry'),
+          onRetry: () => void grants.refetch(),
+        }}
+        emptyState={{
+          title: t('permissions.grants.empty.title'),
+          description: t('permissions.grants.empty.description'),
+        }}
+      >
+        {(settled) => (
+          <DataTable
+            rows={settled}
+            columns={columns}
+            rowKey={(grant) => `${grant.resource}:${grant.action}`}
+          />
+        )}
+      </AdminAsyncSection>
+      <Box ref={regionRef}>
+        <WriteFeedbackRegion outcome={outcome} />
+      </Box>
     </Box>
   )
 }
