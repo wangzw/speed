@@ -22,6 +22,7 @@ import type {
   AuthnServiceAccount,
   AuthnServiceAccountPage,
   AuthnSessionList,
+  AuthnSessionView,
   AuthzAdminBindingView,
   AuthzAdminGrantView,
   AuthzAdminPermissionView,
@@ -530,6 +531,17 @@ export const EXACT: Readonly<Record<string, RouteAnswer>> = {
   '/api/v1/auth/me/owner-transfer-requests': answer(
     { requests: [MY_TRANSFER] },
     { requests: [] },
+  ),
+  '/api/v1/auth/session': answer(
+    {
+      authenticated: true,
+      session_id: 'session-1',
+      account_id: 'account-1',
+      methods: ['pwd'],
+      assurance: 'single',
+      auth_time: INSTANT,
+    } satisfies AuthnSessionView,
+    { authenticated: false } satisfies AuthnSessionView,
   ),
   '/api/v1/auth/sessions': answer(
     {
