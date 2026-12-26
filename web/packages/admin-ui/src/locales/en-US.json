@@ -198,6 +198,11 @@
     "tenantLoadFailed": "The organization list could not be loaded.",
     "tenantRetry": "Retry",
     "tenantEmpty": "No organization is registered yet.",
+    "tenantKind": {
+      "business": "Business",
+      "personal": "Personal",
+      "platform": "Platform"
+    },
     "emptyValue": "—",
     "accountUnresolved": "Identity unavailable (requires permission to view accounts)",
     "accountMissing": "Not an account or deleted",
@@ -287,6 +292,8 @@
     "register": "Register an organization",
     "column": {
       "name": "Name",
+      "kind": "Type",
+      "owner": "Owner",
       "status": "Status",
       "actions": "Actions"
     },
@@ -294,8 +301,19 @@
       "active": "Active",
       "disabled": "Disabled",
       "deleted": "Deleted",
-      "other": "Unknown"
+      "other": "Unknown",
+      "switchAria": "Enable organization \"{{name}}\"",
+      "disableTitle": "Disable organization \"{{name}}\"?",
+      "disableMessage": "Once disabled, no member of \"{{name}}\" can reach it. Its data is kept and it can be enabled again at any time.",
+      "disableConfirm": "Disable organization",
+      "enabledSaved": "Organization \"{{name}}\" enabled",
+      "disabledSaved": "Organization \"{{name}}\" disabled",
+      "failed": "The state of \"{{name}}\" was not changed: {{reason}}",
+      "rowFailed": "State not changed; see the message above"
     },
+    "pendingTransfer": "Transfer pending",
+    "actionsAria": "More actions for \"{{name}}\"",
+    "deletedAt": "Deleted {{time}}",
     "disabledBy": {
       "operator": "Disabled by an operator",
       "account": "Disabled by the account's state"
@@ -314,7 +332,7 @@
     "disable": "Disable",
     "enableAria": "Enable organization {{name}}",
     "disableAria": "Disable organization {{name}}",
-    "created": "Organization \"{{name}}\" registered",
+    "registered": "Organization \"{{name}}\" registered",
     "renamed": "Name of organization \"{{name}}\" updated",
     "enabledToast": "Organization \"{{name}}\" enabled",
     "disabledToast": "Organization \"{{name}}\" disabled"
@@ -377,6 +395,7 @@
     "transferAria": "Request an owner transfer of organization {{name}}",
     "deleteLabel": "Delete organization",
     "deleteAria": "Delete organization {{name}}",
+    "failedNamed": "\"{{name}}\": {{reason}}",
     "transfer": {
       "title": "Request an ownership transfer of organization \"{{name}}\"",
       "description": "Choose the active member to ask. Ownership changes only after they confirm, and the current owner stays an active member with every role; until then the current owner keeps it.",
@@ -420,10 +439,14 @@
     },
     "retry": "Retry",
     "summary": "Summary",
+    "tombstone": "Organization \"{{name}}\" was deleted on {{time}}. Its name cannot be used again.",
     "field": {
       "name": "Name",
+      "kind": "Type",
+      "owner": "Owner",
       "status": "Status",
-      "disabledBy": "Disabled by"
+      "disabledBy": "Disabled by",
+      "deletedAt": "Deleted at"
     },
     "actions": {
       "title": "Actions",

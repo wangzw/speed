@@ -198,6 +198,11 @@
     "tenantLoadFailed": "组织名册加载失败。",
     "tenantRetry": "重试",
     "tenantEmpty": "尚未登记任何组织。",
+    "tenantKind": {
+      "business": "业务",
+      "personal": "个人",
+      "platform": "平台"
+    },
     "emptyValue": "—",
     "accountUnresolved": "身份无法显示（需要查看账户的权限）",
     "accountMissing": "非账户或已删除",
@@ -287,6 +292,8 @@
     "register": "登记组织",
     "column": {
       "name": "名称",
+      "kind": "类别",
+      "owner": "所有者",
       "status": "状态",
       "actions": "操作"
     },
@@ -294,8 +301,19 @@
       "active": "已启用",
       "disabled": "已停用",
       "deleted": "已删除",
-      "other": "未知"
+      "other": "未知",
+      "switchAria": "启用组织“{{name}}”",
+      "disableTitle": "停用组织“{{name}}”？",
+      "disableMessage": "停用后，组织“{{name}}”的全部成员立即不能再访问它。组织的数据保留，可以随时重新启用。",
+      "disableConfirm": "停用组织",
+      "enabledSaved": "组织“{{name}}”已启用",
+      "disabledSaved": "组织“{{name}}”已停用",
+      "failed": "组织“{{name}}”的状态没有改成：{{reason}}",
+      "rowFailed": "未能改变状态，原因见页面上方"
     },
+    "pendingTransfer": "转移待确认",
+    "actionsAria": "组织“{{name}}”的更多操作",
+    "deletedAt": "删除于 {{time}}",
     "disabledBy": {
       "operator": "由运营者停用",
       "account": "由账户状态停用"
@@ -314,7 +332,7 @@
     "disable": "停用",
     "enableAria": "启用组织 {{name}}",
     "disableAria": "停用组织 {{name}}",
-    "created": "组织「{{name}}」已登记",
+    "registered": "已登记组织“{{name}}”",
     "renamed": "组织「{{name}}」的名称已更新",
     "enabledToast": "组织「{{name}}」已启用",
     "disabledToast": "组织「{{name}}」已停用"
@@ -377,6 +395,7 @@
     "transferAria": "请求转移组织 {{name}} 的所有者",
     "deleteLabel": "删除组织",
     "deleteAria": "删除组织 {{name}}",
+    "failedNamed": "组织“{{name}}”：{{reason}}",
     "transfer": {
       "title": "请求转移组织「{{name}}」的所有权",
       "description": "选择要请求接管的活跃成员。对方确认后所有权才会改变，原所有者仍是活跃成员并保留全部角色；在此之前仍由当前所有者持有。",
@@ -420,10 +439,14 @@
     },
     "retry": "重试",
     "summary": "概要",
+    "tombstone": "组织“{{name}}”已于{{time}}删除，名称不能再次使用。",
     "field": {
       "name": "名称",
+      "kind": "类别",
+      "owner": "所有者",
       "status": "状态",
-      "disabledBy": "停用来源"
+      "disabledBy": "停用来源",
+      "deletedAt": "删除时间"
     },
     "actions": {
       "title": "操作",
