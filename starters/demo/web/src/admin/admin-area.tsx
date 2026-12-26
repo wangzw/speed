@@ -25,6 +25,7 @@ import { CallbackLandingNotice } from '../callback-error-notice.js'
 import { ContactVerificationBanner } from '../contact-verification-banner.js'
 import { AccountEntry, AppBrand, UserMenu } from '../chrome.js'
 import type { AccountMenuDestination } from '../chrome.js'
+import { ImpersonationEndedNoticeSlot } from '../impersonation.js'
 import {
   NotFoundHomeProvider,
   TENANT_HOME_PATH,
@@ -114,6 +115,7 @@ export function AdminArea({
       banner={<ContactVerificationBanner />}
     >
       <Box sx={{ mb: 2, maxWidth: 960, '&:empty': { display: 'none' } }}>
+        <ImpersonationEndedNoticeSlot />
         <CallbackLandingNotice namespace={ADMIN_UI_NAMESPACE} />
       </Box>
       <NotFoundHomeProvider home={ADMIN_HOME}>{children}</NotFoundHomeProvider>

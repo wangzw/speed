@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { onlineManager } from '@tanstack/react-query'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AuthDomain, AuthSession, AuthSnapshot } from '@speed/auth-core'
 import type { RequestFn, RequestOptions, SpeedClient } from '@speed/api-client'
 import { getAuthnImpersonationStatusQueryKey } from '@speed/api-sdk'
@@ -57,6 +57,23 @@ const textI18n = createSpeedI18n({
 const tAuth = textI18n.getFixedT('en-US', AUTH_UI_NAMESPACE)
 const tAdmin = textI18n.getFixedT('en-US', ADMIN_UI_NAMESPACE)
 const tLayout = textI18n.getFixedT('en-US', LAYOUT_KIT_NAMESPACE)
+
+const ORIGIN_KEY = 'demo-web.impersonation-origin'
+const TARGET_SUBJECT = 'Target One'
+
+function endedSentence(ending: 'ended' | 'expired' | 'elsewhere'): string {
+  return tAuth(`impersonation.endedNotice.${ending}`, { subject: TARGET_SUBJECT })
+}
+
+function endedNotice(): HTMLElement | null {
+  return (
+    screen
+      .queryByRole('button', {
+        name: tAuth('impersonation.endedNotice.dismiss'),
+      })
+      ?.closest<HTMLElement>('[role="note"]') ?? null
+  )
+}
 
 function announcementRegion(): HTMLElement {
   const regions = screen
@@ -293,6 +310,7 @@ function makeBackend(options: {
     readonly kind?: 'business' | 'personal'
   }[]
   readonly statusReadLimit?: number
+  readonly statusGone?: () => boolean
   readonly postGate?: Promise<void>
   readonly recordsGate?: Promise<void>
   readonly startRefused?: boolean
@@ -346,6 +364,9 @@ function makeBackend(options: {
           statusReads > options.statusReadLimit
         ) {
           return Promise.reject(new Error('the status read is looping'))
+        }
+        if (options.statusGone?.() === true) {
+          return Promise.reject({ status: 404, code: 'client.http.404' })
         }
         const answer = (): Promise<T> => {
           if (grant === undefined) {
@@ -566,12 +587,55 @@ async function pickStartAccount(
   )
 }
 
+function withPhase(
+  backend: Backend,
+  phase: { current: 'operator' | 'target' },
+): RequestFn {
+  return <T,>(path: string, options?: RequestOptions): Promise<T> => {
+    const answer = backend.fn<T>(path, options)
+    if (path === '/api/v1/auth/impersonation') {
+      if (options?.method === 'POST') {
+        phase.current = 'target'
+      } else if (options?.method === 'DELETE') {
+        phase.current = 'operator'
+      }
+    }
+    return answer
+  }
+}
+
+async function startFromAdmin(
+  user: ReturnType<typeof userEvent.setup>,
+): Promise<HTMLElement> {
+  await screen.findByText(tAdmin('impersonations.current.none'))
+  await pickStartAccount(user)
+  await user.click(
+    screen.getByRole('button', { name: tAdmin('impersonations.start.submit') }),
+  )
+  await waitFor(() => expect(window.location.pathname).toBe('/'))
+  return screen.findByRole('region', {
+    name: tAuth('impersonation.regionLabel'),
+  })
+}
+
+async function waitForGrantedTenant(
+  notice: HTMLElement,
+  tenant: string,
+): Promise<void> {
+  await within(notice).findByText(tAuth('impersonation.tenant', { tenant }))
+}
+
 beforeEach(() => {
   window.localStorage.clear()
+  window.sessionStorage.clear()
   window.history.replaceState({}, '', '/')
   setCurrentTenant(TENANT_ID)
   setTenantNames(new Map([[TENANT_ID, TENANT_ID]]))
   clearSelfTenants()
+})
+
+afterEach(() => {
+  window.sessionStorage.clear()
 })
 
 describe('the impersonation shell', () => {
@@ -865,9 +929,21 @@ describe('the impersonation shell', () => {
     )
 
     await waitFor(() => expect(banner()).toBeNull())
+    await waitFor(() => expect(endedNotice()).not.toBeNull())
+    expect(endedNotice()).toHaveTextContent(endedSentence('ended'))
+    await waitFor(() =>
+      expect(announcementRegion()).toHaveTextContent(endedSentence('ended')),
+    )
+    expect(endedNotice()).toHaveFocus()
+    const header = screen.getAllByRole('banner')[0]
+    if (header === undefined) {
+      throw new Error('expected the shell banner landmark')
+    }
     expect(
-      await screen.findByText(tAuth('impersonation.ended')),
-    ).toBeInTheDocument()
+      header.compareDocumentPosition(endedNotice()!) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(endedNotice()?.closest('main')).toBeNull()
 
     await waitFor(() =>
       expect(screen.getByTestId('user-menu-trigger')).toHaveAccessibleName(
@@ -880,9 +956,17 @@ describe('the impersonation shell', () => {
     await waitFor(() => expect(backend.rosterReads()).toBeGreaterThan(rosterBefore))
 
     expect(window.location.pathname).toBe('/')
+    expect(window.sessionStorage.getItem(ORIGIN_KEY)).toBeNull()
 
     await waitFor(() => expect(opened.length).toBeGreaterThan(openedBefore))
     expect(liveBefore?.closed).toBe(1)
+
+    await user.click(
+      screen.getByRole('button', {
+        name: tAuth('impersonation.endedNotice.dismiss'),
+      }),
+    )
+    expect(endedNotice()).toBeNull()
   })
 
   it('shows the banner for a new impersonation after an end settles normally', async () => {
@@ -922,6 +1006,8 @@ describe('the impersonation shell', () => {
       within(notice).getByRole('button', { name: tAuth('impersonation.end') }),
     )
     await waitFor(() => expect(banner()).toBeNull())
+    await waitFor(() => expect(endedNotice()).not.toBeNull())
+    expect(endedNotice()).toHaveTextContent(endedSentence('ended'))
     await waitFor(() =>
       expect(screen.getByTestId('user-menu-trigger')).toHaveAccessibleName(
         accountTriggerName('Staff One'),
@@ -937,14 +1023,13 @@ describe('the impersonation shell', () => {
     expect(again).toHaveTextContent(
       tAuth('impersonation.actingAs', { subject: 'Target One' }),
     )
+    await waitFor(() => expect(endedNotice()).toBeNull())
     await waitFor(() =>
       expect(announcementRegion()).toHaveTextContent(
         tAuth('impersonation.actingAs', { subject: 'Target One' }),
       ),
     )
-    expect(announcementRegion()).not.toHaveTextContent(
-      tAuth('impersonation.ended'),
-    )
+    expect(announcementRegion()).not.toHaveTextContent(endedSentence('ended'))
   })
 
   it('shows the banner for a new impersonation after a snapshot flip races the end write', async () => {
@@ -1228,10 +1313,9 @@ describe('the impersonation shell', () => {
       within(notice).getByRole('button', { name: tAuth('impersonation.end') }),
     )
 
-    expect(
-      await screen.findByText(tAuth('impersonation.ended')),
-    ).toBeInTheDocument()
     await waitFor(() => expect(banner()).toBeNull())
+    await waitFor(() => expect(endedNotice()).not.toBeNull())
+    expect(endedNotice()).toHaveTextContent(endedSentence('ended'))
     expect(backend.deletes()).toBe(1)
     await waitFor(() =>
       expect(screen.getByTestId('user-menu-trigger')).toHaveAccessibleName(
@@ -1261,9 +1345,10 @@ describe('the impersonation shell', () => {
 
     await waitFor(() => expect(gated.pendingRestores()).toBe(1))
     await waitFor(() => expect(banner()).toBeNull())
-    expect(
-      await screen.findByText(tAuth('impersonation.ended')),
-    ).toBeInTheDocument()
+    await waitFor(() =>
+      expect(announcementRegion()).toHaveTextContent(endedSentence('ended')),
+    )
+    expect(endedNotice()).toBeNull()
     expect(
       screen.queryByRole('button', { name: tAuth('impersonation.end') }),
     ).toBeNull()
@@ -1271,9 +1356,11 @@ describe('the impersonation shell', () => {
     await gated.releaseRestore()
     await waitFor(() => expect(gated.pendingRestores()).toBe(0))
     expect(banner()).toBeNull()
-    expect(
-      await screen.findByText(tAuth('impersonation.ended')),
-    ).toBeInTheDocument()
+    await waitFor(() => expect(endedNotice()).not.toBeNull())
+    expect(endedNotice()).toHaveTextContent(endedSentence('ended'))
+    await waitFor(() =>
+      expect(announcementRegion()).toHaveTextContent(endedSentence('ended')),
+    )
   })
 
   it('returns the banner to the snapshot once the bounded re-read spends its check-ttl bound', async () => {
@@ -1375,7 +1462,7 @@ describe('the impersonation shell', () => {
       })
       expect(banner()).toBeNull()
       expect(restores).toBe(settledRestores)
-      expect(screen.getByText(tAuth('impersonation.ended'))).toBeInTheDocument()
+      expect(endedNotice()).toHaveTextContent(endedSentence('ended'))
     } finally {
       await restoreRealTimers()
     }
@@ -2015,6 +2102,7 @@ describe('the impersonation shell', () => {
 
   it('keeps the settled permission set when an end changes no identity', async () => {
     window.history.replaceState({}, '', '/admin/impersonations?tenant=acme')
+    window.sessionStorage.setItem(ORIGIN_KEY, '/')
     const backend = makeBackend({
       grant: grantFixture(new Date(Date.now() + 3_600_000).toISOString()),
     })
@@ -2068,6 +2156,8 @@ describe('the impersonation shell', () => {
 
     await waitFor(() => expect(restoreOutcomes).toEqual(['settled']))
     expect(window.location.pathname).toBe('/admin/impersonations')
+    expect(window.location.search).toBe('?tenant=acme')
+    expect(endedNotice()).toBeNull()
     expect(
       screen.queryByRole('progressbar', {
         name: demoEnUS.admin.accessPending,
@@ -2209,10 +2299,10 @@ describe('the impersonation shell', () => {
         name: tAuth('impersonation.regionLabel'),
       }),
     ).toBeInTheDocument()
-    expect(screen.queryByText(tAuth('impersonation.ended'))).toBeNull()
+    expect(endedNotice()).toBeNull()
   })
 
-  it('closes the notice, keeps the live region, and ends from the account menu', async () => {
+  it('collapses the notice, keeps the live region, and ends from the account menu', async () => {
     window.history.replaceState({}, '', '/')
     const backend = makeBackend({
       grant: grantFixture(new Date(Date.now() + 3_600_000).toISOString()),
@@ -2226,29 +2316,47 @@ describe('the impersonation shell', () => {
     const notice = await screen.findByRole('region', {
       name: tAuth('impersonation.regionLabel'),
     })
+    expect(
+      within(notice)
+        .getAllByRole('button')
+        .map(
+          (button) => button.getAttribute('aria-label') ?? button.textContent,
+        ),
+    ).toEqual([
+      tAuth('impersonation.end'),
+      tAuth('impersonation.collapse'),
+    ])
     await user.click(
       within(notice).getByRole('button', {
-        name: tAuth('impersonation.hide'),
+        name: tAuth('impersonation.collapse'),
       }),
     )
 
-    expect(banner()).toBeNull()
+    expect(banner()).not.toBeNull()
+    expect(banner()).toHaveTextContent(
+      tAuth('impersonation.actingAsShort', { subject: TARGET_SUBJECT }),
+    )
+    expect(banner()).not.toHaveTextContent(
+      tAuth('impersonation.tenant', { tenant: 'acme' }),
+    )
+    expect(banner()).not.toHaveTextContent(
+      tAuth('impersonation.managementUnavailable'),
+    )
+    const toggle = within(banner()!).getByRole('button', {
+      name: tAuth('impersonation.expand'),
+    })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).toHaveFocus()
     expect(
-      document.querySelector(
-        `section[aria-label="${tAuth('impersonation.regionLabel')}"]`,
-      ),
-    ).toBeNull()
+      screen.getByRole('button', {
+        name: tAuth('impersonation.impersonating'),
+      }),
+    ).toHaveAttribute('aria-expanded', 'false')
     await waitFor(() =>
       expect(announcementRegion()).toHaveTextContent(
-        tAuth('impersonation.actingAs', { subject: 'Target One' }),
+        tAuth('impersonation.actingAs', { subject: TARGET_SUBJECT }),
       ),
     )
-
-    const chip = screen.getByRole('button', {
-      name: tAuth('impersonation.impersonating'),
-    })
-    expect(chip).toHaveAttribute('aria-expanded', 'false')
-    expect(chip).toHaveFocus()
 
     await user.click(screen.getByTestId('account-entry-trigger'))
     await user.click(
@@ -2261,14 +2369,19 @@ describe('the impersonation shell', () => {
         name: tAuth('impersonation.impersonating'),
       }),
     ).toBeNull()
-    const endedText = await screen.findByText(tAuth('impersonation.ended'))
-    expect(endedText.closest('[role="status"]')).toHaveTextContent(
+    await waitFor(() => expect(endedNotice()).not.toBeNull())
+    expect(endedNotice()).toHaveTextContent(endedSentence('ended'))
+    expect(endedNotice()?.querySelector('[role="status"]')).toBeNull()
+    await waitFor(() =>
+      expect(announcementRegion()).toHaveTextContent(endedSentence('ended')),
+    )
+    expect(announcementRegion()).not.toHaveTextContent(
       tAuth('impersonation.ended'),
     )
     expect(backend.deletes()).toBe(1)
   })
 
-  it('brings a dismissed notice back to show a failed end from the account menu', async () => {
+  it('expands a collapsed notice to show a failed end from the account menu', async () => {
     window.history.replaceState({}, '', '/')
     const backend = makeBackend({
       grant: grantFixture(new Date(Date.now() + 3_600_000).toISOString()),
@@ -2285,10 +2398,15 @@ describe('the impersonation shell', () => {
     })
     await user.click(
       within(notice).getByRole('button', {
-        name: tAuth('impersonation.hide'),
+        name: tAuth('impersonation.collapse'),
       }),
     )
-    expect(banner()).toBeNull()
+    expect(banner()).not.toBeNull()
+    expect(
+      screen.getByRole('button', {
+        name: tAuth('impersonation.impersonating'),
+      }),
+    ).toHaveAttribute('aria-expanded', 'false')
 
     await user.click(screen.getByTestId('account-entry-trigger'))
     await user.click(
@@ -2301,15 +2419,25 @@ describe('the impersonation shell', () => {
     expect(
       within(again).getByRole('alert'),
     ).toHaveTextContent(tAuth('errors.authn.unavailable'))
+    expect(again).toHaveTextContent(
+      tAuth('impersonation.tenant', { tenant: 'acme' }),
+    )
+    expect(again).toHaveTextContent(tAuth('impersonation.managementUnavailable'))
+    expect(
+      within(again).getByRole('button', {
+        name: tAuth('impersonation.collapse'),
+      }),
+    ).toHaveAttribute('aria-expanded', 'true')
     expect(
       screen.getByRole('button', {
         name: tAuth('impersonation.impersonating'),
       }),
     ).toHaveAttribute('aria-expanded', 'true')
+    expect(endedNotice()).toBeNull()
     expect(backend.deletes()).toBe(1)
   })
 
-  it('restores the notice from the header chip and keeps focus on it', async () => {
+  it('toggles the notice collapsed and expanded from the header chip and keeps focus on it', async () => {
     window.history.replaceState({}, '', '/')
     const backend = makeBackend({
       grant: grantFixture(new Date(Date.now() + 3_600_000).toISOString()),
@@ -2325,24 +2453,24 @@ describe('the impersonation shell', () => {
     })
     await user.click(
       within(notice).getByRole('button', {
-        name: tAuth('impersonation.hide'),
+        name: tAuth('impersonation.collapse'),
       }),
     )
     const chip = screen.getByRole('button', {
       name: tAuth('impersonation.impersonating'),
     })
+    expect(chip).toHaveAttribute('aria-expanded', 'false')
     await user.click(chip)
 
-    expect(
-      await screen.findByRole('region', {
-        name: tAuth('impersonation.regionLabel'),
-      }),
-    ).toBeInTheDocument()
+    expect(banner()).not.toBeNull()
+    expect(banner()).toHaveTextContent(
+      tAuth('impersonation.managementUnavailable'),
+    )
     expect(chip).toHaveAttribute('aria-expanded', 'true')
     expect(chip).toHaveFocus()
   })
 
-  it('keeps the notice dismissed across a tenant-area route change', async () => {
+  it('keeps the notice collapsed across a tenant-area route change', async () => {
     window.history.replaceState({}, '', '/')
     const backend = makeBackend({
       grant: grantFixture(new Date(Date.now() + 3_600_000).toISOString()),
@@ -2358,10 +2486,10 @@ describe('the impersonation shell', () => {
     })
     await user.click(
       within(notice).getByRole('button', {
-        name: tAuth('impersonation.hide'),
+        name: tAuth('impersonation.collapse'),
       }),
     )
-    expect(banner()).toBeNull()
+    expect(banner()).not.toBeNull()
 
     await user.click(
       screen.getByRole('link', {
@@ -2371,7 +2499,13 @@ describe('the impersonation shell', () => {
     await waitFor(() =>
       expect(window.location.pathname).toBe('/account/profile'),
     )
-    expect(banner()).toBeNull()
+    expect(banner()).not.toBeNull()
+    expect(banner()).toHaveTextContent(
+      tAuth('impersonation.actingAsShort', { subject: TARGET_SUBJECT }),
+    )
+    expect(banner()).not.toHaveTextContent(
+      tAuth('impersonation.managementUnavailable'),
+    )
     expect(
       screen.getByRole('button', {
         name: tAuth('impersonation.impersonating'),
@@ -2379,7 +2513,7 @@ describe('the impersonation shell', () => {
     ).toHaveAttribute('aria-expanded', 'false')
   })
 
-  it('resets the dismissal when the impersonated identity changes', async () => {
+  it('resets the collapse when the impersonated identity changes', async () => {
     window.history.replaceState({}, '', '/')
     const backend = makeBackend({
       grant: grantFixture(new Date(Date.now() + 3_600_000).toISOString()),
@@ -2395,10 +2529,10 @@ describe('the impersonation shell', () => {
     })
     await user.click(
       within(notice).getByRole('button', {
-        name: tAuth('impersonation.hide'),
+        name: tAuth('impersonation.collapse'),
       }),
     )
-    expect(banner()).toBeNull()
+    expect(banner()).not.toBeNull()
 
     const next = targetSnapshot()
     act(() => {
@@ -2421,6 +2555,14 @@ describe('the impersonation shell', () => {
       expect(announcementRegion()).toHaveTextContent(
         tAuth('impersonation.actingAs', { subject: 'Target Two' }),
       ),
+    )
+    expect(
+      screen.getByRole('button', {
+        name: tAuth('impersonation.impersonating'),
+      }),
+    ).toHaveAttribute('aria-expanded', 'true')
+    expect(banner()).toHaveTextContent(
+      tAuth('impersonation.managementUnavailable'),
     )
   })
 
@@ -2466,9 +2608,421 @@ describe('the impersonation shell', () => {
     await user.tab()
     expect(
       within(notice).getByRole('button', {
-        name: tAuth('impersonation.hide'),
+        name: tAuth('impersonation.collapse'),
       }),
     ).toHaveFocus()
+  })
+
+  it('returns to the recorded start page after ending from the banner', async () => {
+    window.history.replaceState({}, '', '/admin/impersonations?tenant=acme')
+    const backend = makeBackend({ selfTenants: [{ name: 'acme' }] })
+    const phase: { current: 'operator' | 'target' } = { current: 'operator' }
+    bindRequestFn(withPhase(backend, phase))
+    const session = scriptedSession(operatorSnapshot(), () =>
+      phase.current === 'target' ? targetSnapshot() : operatorSnapshot(),
+    )
+    const user = userEvent.setup()
+
+    renderDemoApp({ session })
+
+    const notice = await startFromAdmin(user)
+    await waitForGrantedTenant(notice, 'acme')
+    expect(window.sessionStorage.getItem(ORIGIN_KEY)).toBe(
+      '/admin/impersonations?tenant=acme',
+    )
+
+    await user.click(
+      within(notice).getByRole('button', { name: tAuth('impersonation.end') }),
+    )
+
+    await waitFor(() =>
+      expect(window.location.pathname).toBe('/admin/impersonations'),
+    )
+    expect(window.location.search).toBe('?tenant=acme')
+    const heading = await screen.findByRole('heading', {
+      level: 1,
+      name: tAdmin('impersonations.title'),
+    })
+    await waitFor(() => expect(endedNotice()).not.toBeNull())
+    expect(endedNotice()).toHaveTextContent(endedSentence('ended'))
+    expect(
+      endedNotice()!.compareDocumentPosition(heading) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    await waitFor(() => expect(heading).toHaveFocus())
+    expect(window.sessionStorage.getItem(ORIGIN_KEY)).toBeNull()
+  })
+
+  it('does not navigate while the re-read still impersonates and lands once the bounded re-read reads the operator', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      window.history.replaceState({}, '', '/admin/impersonations?tenant=acme')
+      const backend = makeBackend({ statusLags: true })
+      const phase: { current: 'operator' | 'target' } = { current: 'operator' }
+      bindRequestFn(withPhase(backend, phase))
+      let restores = 0
+      const session = scriptedSession(operatorSnapshot(), () => {
+        restores += 1
+        return restores <= 2 ? targetSnapshot() : operatorSnapshot()
+      })
+      const user = userEvent.setup({
+        advanceTimers: vi.advanceTimersByTimeAsync,
+      })
+
+      renderDemoApp({ session })
+
+      const notice = await startFromAdmin(user)
+      await waitForGrantedTenant(notice, 'acme')
+
+      await user.click(
+        within(notice).getByRole('button', {
+          name: tAuth('impersonation.end'),
+        }),
+      )
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      await waitFor(() => expect(banner()).toBeNull())
+      expect(restores).toBe(2)
+      expect(window.location.pathname).toBe('/')
+      expect(endedNotice()).toBeNull()
+      expect(window.sessionStorage.getItem(ORIGIN_KEY)).toBe(
+        '/admin/impersonations?tenant=acme',
+      )
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6_000)
+      })
+      await waitFor(() =>
+        expect(window.location.pathname).toBe('/admin/impersonations'),
+      )
+      expect(window.location.search).toBe('?tenant=acme')
+      await waitFor(() => expect(endedNotice()).not.toBeNull())
+      expect(endedNotice()).toHaveTextContent(endedSentence('ended'))
+      expect(restores).toBeGreaterThanOrEqual(4)
+      expect(window.sessionStorage.getItem(ORIGIN_KEY)).toBeNull()
+    } finally {
+      await restoreRealTimers()
+    }
+  })
+
+  it('returns to the recorded start page after ending from the account menu', async () => {
+    window.history.replaceState({}, '', '/admin/impersonations?tenant=acme')
+    const backend = makeBackend({ selfTenants: [{ name: 'acme' }] })
+    const phase: { current: 'operator' | 'target' } = { current: 'operator' }
+    bindRequestFn(withPhase(backend, phase))
+    const session = scriptedSession(operatorSnapshot(), () =>
+      phase.current === 'target' ? targetSnapshot() : operatorSnapshot(),
+    )
+    const user = userEvent.setup()
+
+    renderDemoApp({ session })
+
+    const notice = await startFromAdmin(user)
+    await waitForGrantedTenant(notice, 'acme')
+
+    await user.click(screen.getByTestId('account-entry-trigger'))
+    await user.click(
+      await screen.findByRole('menuitem', { name: tAuth('impersonation.end') }),
+    )
+
+    await waitFor(() =>
+      expect(window.location.pathname).toBe('/admin/impersonations'),
+    )
+    expect(window.location.search).toBe('?tenant=acme')
+    await waitFor(() => expect(endedNotice()).not.toBeNull())
+    expect(endedNotice()).toHaveTextContent(endedSentence('ended'))
+    expect(window.sessionStorage.getItem(ORIGIN_KEY)).toBeNull()
+  })
+
+  it('lands on the start page with the expired notice when the grant expires', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      window.history.replaceState({}, '', '/')
+      window.sessionStorage.setItem(ORIGIN_KEY, '/admin/impersonations')
+      const endsAt = new Date(Date.now() + 30_000).toISOString()
+      const backend = makeBackend({ grant: grantFixture(endsAt) })
+      bindRequestFn(backend.fn)
+      const session = scriptedSession(targetSnapshot(), () =>
+        operatorSnapshot(),
+      )
+
+      renderDemoApp({ session })
+
+      const notice = await screen.findByRole('region', {
+        name: tAuth('impersonation.regionLabel'),
+      })
+      await waitForGrantedTenant(notice, 'acme')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(31_000)
+      })
+
+      await waitFor(() =>
+        expect(window.location.pathname).toBe('/admin/impersonations'),
+      )
+      expect(window.location.search).toBe('?tenant=acme')
+      await waitFor(() => expect(endedNotice()).not.toBeNull())
+      expect(endedNotice()).toHaveTextContent(endedSentence('expired'))
+      expect(window.sessionStorage.getItem(ORIGIN_KEY)).toBeNull()
+    } finally {
+      await restoreRealTimers()
+    }
+  })
+
+  it('lands as elsewhere when the status read reports no impersonation before expiry', async () => {
+    window.history.replaceState({}, '', '/')
+    let gone = false
+    const backend = makeBackend({
+      grant: grantFixture(new Date(Date.now() + 3_600_000).toISOString()),
+      statusGone: () => gone,
+    })
+    bindRequestFn(backend.fn)
+    const session = scriptedSession(targetSnapshot(), () =>
+      operatorSnapshot(),
+    )
+
+    const renderResult = renderDemoApp({ session })
+
+    const notice = await screen.findByRole('region', {
+      name: tAuth('impersonation.regionLabel'),
+    })
+    await waitForGrantedTenant(notice, 'acme')
+    gone = true
+    await act(async () => {
+      await renderResult.queryClient.refetchQueries({
+        queryKey: getAuthnImpersonationStatusQueryKey(),
+      })
+    })
+
+    await waitFor(() => expect(endedNotice()).not.toBeNull())
+    expect(endedNotice()).toHaveTextContent(endedSentence('elsewhere'))
+    await waitFor(() =>
+      expect(announcementRegion()).toHaveTextContent(
+        endedSentence('elsewhere'),
+      ),
+    )
+    expect(window.location.pathname).toBe('/')
+    expect(window.sessionStorage.getItem(ORIGIN_KEY)).toBeNull()
+  })
+
+  it('lands as expired when the status read reports no impersonation after expiry', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      window.history.replaceState({}, '', '/')
+      window.sessionStorage.setItem(
+        ORIGIN_KEY,
+        '/admin/impersonations?tenant=acme',
+      )
+      const endsAt = new Date(Date.now() + 30_000).toISOString()
+      let gone = false
+      const backend = makeBackend({
+        grant: grantFixture(endsAt),
+        statusGone: () => gone,
+      })
+      bindRequestFn(backend.fn)
+      let restores = 0
+      const session = scriptedSession(targetSnapshot(), () => {
+        restores += 1
+        return restores === 1 ? targetSnapshot() : operatorSnapshot()
+      })
+
+      const renderResult = renderDemoApp({ session })
+
+      const notice = await screen.findByRole('region', {
+        name: tAuth('impersonation.regionLabel'),
+      })
+      await waitForGrantedTenant(notice, 'acme')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(31_000)
+      })
+      expect(restores).toBe(1)
+
+      gone = true
+      await act(async () => {
+        await renderResult.queryClient.refetchQueries({
+          queryKey: getAuthnImpersonationStatusQueryKey(),
+        })
+      })
+
+      await waitFor(() =>
+        expect(window.location.pathname).toBe('/admin/impersonations'),
+      )
+      expect(window.location.search).toBe('?tenant=acme')
+      await waitFor(() => expect(endedNotice()).not.toBeNull())
+      expect(endedNotice()).toHaveTextContent(endedSentence('expired'))
+      expect(restores).toBe(2)
+      expect(window.sessionStorage.getItem(ORIGIN_KEY)).toBeNull()
+    } finally {
+      await restoreRealTimers()
+    }
+  })
+
+  it('returns to the recorded start page after ending following a full reload', async () => {
+    window.history.replaceState({}, '', '/admin/impersonations?tenant=acme')
+    const firstBackend = makeBackend({ selfTenants: [{ name: 'acme' }] })
+    const phase: { current: 'operator' | 'target' } = { current: 'operator' }
+    bindRequestFn(withPhase(firstBackend, phase))
+    const firstSession = scriptedSession(operatorSnapshot(), () =>
+      phase.current === 'target' ? targetSnapshot() : operatorSnapshot(),
+    )
+    const user = userEvent.setup()
+    const first = renderDemoApp({ session: firstSession })
+
+    const notice = await startFromAdmin(user)
+    await waitForGrantedTenant(notice, 'acme')
+    expect(window.sessionStorage.getItem(ORIGIN_KEY)).toBe(
+      '/admin/impersonations?tenant=acme',
+    )
+    first.unmount()
+
+    const backend = makeBackend({
+      grant: grantFixture(new Date(Date.now() + 3_600_000).toISOString()),
+    })
+    bindRequestFn(backend.fn)
+    const session = scriptedSession(targetSnapshot(), () =>
+      operatorSnapshot(),
+    )
+    const reloadedUser = userEvent.setup()
+    renderDemoApp({ session })
+
+    const reloaded = await screen.findByRole('region', {
+      name: tAuth('impersonation.regionLabel'),
+    })
+    await waitForGrantedTenant(reloaded, 'acme')
+    expect(window.sessionStorage.getItem(ORIGIN_KEY)).toBe(
+      '/admin/impersonations?tenant=acme',
+    )
+
+    await reloadedUser.click(
+      within(reloaded).getByRole('button', {
+        name: tAuth('impersonation.end'),
+      }),
+    )
+
+    await waitFor(() =>
+      expect(window.location.pathname).toBe('/admin/impersonations'),
+    )
+    expect(window.location.search).toBe('?tenant=acme')
+    await waitFor(() => expect(endedNotice()).not.toBeNull())
+    expect(endedNotice()).toHaveTextContent(endedSentence('ended'))
+    expect(window.sessionStorage.getItem(ORIGIN_KEY)).toBeNull()
+  })
+
+  it('lands on the tenant home with the ended notice in the banner slot and dismisses it on a route change', async () => {
+    window.history.replaceState({}, '', '/')
+    const backend = makeBackend({
+      grant: grantFixture(new Date(Date.now() + 3_600_000).toISOString()),
+    })
+    bindRequestFn(backend.fn)
+    const session = scriptedSession(targetSnapshot(), () =>
+      operatorSnapshot(),
+    )
+    const user = userEvent.setup()
+
+    renderDemoApp({ session })
+
+    const notice = await screen.findByRole('region', {
+      name: tAuth('impersonation.regionLabel'),
+    })
+    await waitForGrantedTenant(notice, 'acme')
+    await user.click(
+      within(notice).getByRole('button', { name: tAuth('impersonation.end') }),
+    )
+
+    await waitFor(() => expect(endedNotice()).not.toBeNull())
+    expect(window.location.pathname).toBe('/')
+    expect(window.sessionStorage.getItem(ORIGIN_KEY)).toBeNull()
+    expect(endedNotice()).toHaveTextContent(endedSentence('ended'))
+    await waitFor(() =>
+      expect(announcementRegion()).toHaveTextContent(endedSentence('ended')),
+    )
+    const header = screen.getAllByRole('banner')[0]
+    if (header === undefined) {
+      throw new Error('expected the shell banner landmark')
+    }
+    expect(
+      header.compareDocumentPosition(endedNotice()!) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(endedNotice()?.closest('main')).toBeNull()
+
+    await user.click(screen.getByTestId('account-entry-trigger'))
+    await user.click(
+      await screen.findByRole('menuitem', { name: demoEnUS.userMenu.messages }),
+    )
+    await waitFor(() =>
+      expect(window.location.pathname).toBe('/notifications'),
+    )
+    expect(endedNotice()).toBeNull()
+  })
+
+  it('dismisses the landed notice when the effective identity changes', async () => {
+    window.history.replaceState({}, '', '/')
+    const backend = makeBackend({
+      grant: grantFixture(new Date(Date.now() + 3_600_000).toISOString()),
+    })
+    bindRequestFn(backend.fn)
+    const session = scriptedSession(targetSnapshot(), () =>
+      operatorSnapshot(),
+    )
+    const user = userEvent.setup()
+
+    renderDemoApp({ session })
+
+    const notice = await screen.findByRole('region', {
+      name: tAuth('impersonation.regionLabel'),
+    })
+    await waitForGrantedTenant(notice, 'acme')
+    await user.click(
+      within(notice).getByRole('button', { name: tAuth('impersonation.end') }),
+    )
+    await waitFor(() => expect(endedNotice()).not.toBeNull())
+
+    const next = operatorSnapshot()
+    act(() => {
+      session.set({
+        ...next,
+        principal: {
+          ...next.principal!,
+          account_id: 'staff-2',
+          display_name: 'Staff Two',
+        },
+      })
+    })
+
+    await waitFor(() => expect(endedNotice()).toBeNull())
+    expect(window.location.pathname).toBe('/')
+  })
+
+  it('clears the landed notice when the next impersonation starts', async () => {
+    window.history.replaceState({}, '', '/admin/impersonations?tenant=acme')
+    const backend = makeBackend({ selfTenants: [{ name: 'acme' }] })
+    const phase: { current: 'operator' | 'target' } = { current: 'operator' }
+    bindRequestFn(withPhase(backend, phase))
+    const session = scriptedSession(operatorSnapshot(), () =>
+      phase.current === 'target' ? targetSnapshot() : operatorSnapshot(),
+    )
+    const user = userEvent.setup()
+
+    renderDemoApp({ session })
+
+    const notice = await startFromAdmin(user)
+    await waitForGrantedTenant(notice, 'acme')
+    await user.click(
+      within(notice).getByRole('button', { name: tAuth('impersonation.end') }),
+    )
+    await waitFor(() =>
+      expect(window.location.pathname).toBe('/admin/impersonations'),
+    )
+    await waitFor(() => expect(endedNotice()).not.toBeNull())
+    expect(endedNotice()).toHaveTextContent(endedSentence('ended'))
+
+    const again = await startFromAdmin(user)
+    await waitFor(() => expect(endedNotice()).toBeNull())
+    expect(again).toBeInTheDocument()
+    expect(again).toHaveTextContent(
+      tAuth('impersonation.actingAs', { subject: TARGET_SUBJECT }),
+    )
   })
 })
 

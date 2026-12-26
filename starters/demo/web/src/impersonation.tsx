@@ -5,13 +5,17 @@ import { useAuthState } from '@speed/auth-core'
 import {
   AUTH_UI_NAMESPACE,
   ImpersonationBanner,
+  ImpersonationEndedNotice,
   ImpersonationIndicator,
   useImpersonationNotice,
 } from '@speed/auth-ui'
-import type { ImpersonationBannerState } from '@speed/auth-ui'
+import type {
+  ImpersonationBannerState,
+  ImpersonationEnding,
+} from '@speed/auth-ui'
 import type { AdminImpersonationStarting } from '@speed/admin-ui'
 import { useTranslation } from '@speed/i18n'
-import { useNavigate } from '@speed/route-kit'
+import { useLocationPath, useNavigate } from '@speed/route-kit'
 import { httpStatusOf, useWriteFeedback } from '@speed/ui-kit'
 import {
   getAuthnImpersonationStatusQueryKey,
@@ -20,12 +24,101 @@ import {
 } from './app-api/index.js'
 import type { AuthnImpersonationGrant } from './app-api/index.js'
 import { useAppServices } from './app-services.js'
+import { isAdminPath } from './admin-routes.js'
 import { TENANT_HOME_PATH } from './pages/not-found-page.js'
 import { clearSelfTenants } from './tenant-self.js'
 
 const CHECK_TTL_MAX_MS = 60_000
 
 const CHECK_TTL_RETRY_MS = 5_000
+
+const ORIGIN_KEY = 'demo-web.impersonation-origin'
+
+const ENDING_NOTICE_KEYS: Readonly<Record<ImpersonationEnding, string>> = {
+  ended: 'impersonation.endedNotice.ended',
+  expired: 'impersonation.endedNotice.expired',
+  elsewhere: 'impersonation.endedNotice.elsewhere',
+}
+
+function isInAppPath(path: string): boolean {
+  return path.startsWith('/') && !path.startsWith('//')
+}
+
+function splitInAppAddress(
+  address: string,
+): { readonly path: string; readonly search: string } | null {
+  if (!isInAppPath(address)) {
+    return null
+  }
+  const queryIndex = address.indexOf('?')
+  const path = queryIndex === -1 ? address : address.slice(0, queryIndex)
+  if (!isInAppPath(path)) {
+    return null
+  }
+  return { path, search: queryIndex === -1 ? '' : address.slice(queryIndex) }
+}
+
+function rememberImpersonationOrigin(path: string, search: string): void {
+  if (!isInAppPath(path)) {
+    return
+  }
+  try {
+    window.sessionStorage.setItem(ORIGIN_KEY, `${path}${search}`)
+  } catch {
+  }
+}
+
+function readImpersonationOrigin(): string | null {
+  try {
+    const stored = window.sessionStorage.getItem(ORIGIN_KEY)
+    return stored !== null && splitInAppAddress(stored) !== null
+      ? stored
+      : null
+  } catch {
+    return null
+  }
+}
+
+function forgetImpersonationOrigin(): void {
+  try {
+    window.sessionStorage.removeItem(ORIGIN_KEY)
+  } catch {
+  }
+}
+
+interface LandingAddress {
+  readonly address: string
+  readonly path: string
+  readonly search: string
+}
+
+function landingAddress(
+  origin: string | null,
+  grantedTenant: string | null,
+): LandingAddress {
+  const address = origin === null ? null : splitInAppAddress(origin)
+  if (address === null) {
+    return {
+      address: TENANT_HOME_PATH,
+      path: TENANT_HOME_PATH,
+      search: '',
+    }
+  }
+  let search = address.search
+  if (
+    isAdminPath(address.path) &&
+    grantedTenant !== null &&
+    grantedTenant !== ''
+  ) {
+    const params = new URLSearchParams(search)
+    const currentTenant = params.get('tenant')
+    if (currentTenant === null || currentTenant === '') {
+      params.set('tenant', grantedTenant)
+      search = `?${params.toString()}`
+    }
+  }
+  return { address: `${address.path}${search}`, path: address.path, search }
+}
 
 const STATUS_QUERY_KEY: readonly unknown[] = getAuthnImpersonationStatusQueryKey()
 
@@ -44,10 +137,28 @@ interface ReadHold {
 
 export type IdentityChange = 'started' | 'ended'
 
+export interface IdentityChangeLanding {
+  readonly ending: ImpersonationEnding
+}
+
+export interface EndedImpersonationNotice {
+  readonly ending: ImpersonationEnding
+  readonly subject: string
+  readonly focusOnMount: boolean
+}
+
 interface IdentityChangeContextValue {
-  readonly applyIdentityChange: (change: IdentityChange) => Promise<void>
+  readonly applyIdentityChange: (
+    change: IdentityChange,
+    landing?: IdentityChangeLanding,
+  ) => Promise<void>
   readonly generation: number
   readonly onImpersonationStarting: AdminImpersonationStarting
+  readonly endedNotice: EndedImpersonationNotice | null
+  readonly dismissEndedNotice: () => void
+  readonly endedMessage: string | null
+  readonly recordImpersonationTenant: (tenant: string) => void
+  readonly recordImpersonationSubject: (subject: string) => void
 }
 
 const IdentityChangeContext =
@@ -60,8 +171,84 @@ export function IdentityChangeProvider({
 }): ReactElement {
   const { session, queryClient } = useAppServices()
   const navigate = useNavigate()
+  const location = useLocationPath()
+  const snapshot = useAuthState()
+  const { t } = useTranslation(AUTH_UI_NAMESPACE)
   const [generation, setGeneration] = useState(0)
   const holdRef = useRef<ReadHold | null>(null)
+
+  const [endedNotice, setEndedNotice] =
+    useState<EndedImpersonationNotice | null>(null)
+  const [pendingEnding, setPendingEnding] =
+    useState<ImpersonationEnding | null>(null)
+  const [recordedSubject, setRecordedSubject] = useState<string | null>(null)
+  const recordedSubjectRef = useRef<string | null>(null)
+  const recordedTenantRef = useRef<string | null>(null)
+  const landedRef = useRef(false)
+  const landedPathRef = useRef<string | null>(null)
+  const landedFromPathRef = useRef<string | null>(null)
+  const pathWatchArmedRef = useRef(false)
+  const landingPrincipalRef = useRef<string | null>(null)
+
+  const dismissEndedNotice = useCallback((): void => {
+    setEndedNotice(null)
+  }, [])
+
+  const recordImpersonationTenant = useCallback((tenant: string): void => {
+    recordedTenantRef.current = tenant
+    if (landedRef.current) {
+      landedRef.current = false
+      setEndedNotice(null)
+      setPendingEnding(null)
+    }
+  }, [])
+
+  const recordImpersonationSubject = useCallback((subject: string): void => {
+    recordedSubjectRef.current = subject
+    setRecordedSubject((current) => (current === subject ? current : subject))
+    if (landedRef.current) {
+      landedRef.current = false
+      setEndedNotice(null)
+      setPendingEnding(null)
+    }
+  }, [])
+
+  const endedMessage =
+    pendingEnding === null || recordedSubject === null
+      ? null
+      : t(ENDING_NOTICE_KEYS[pendingEnding], { subject: recordedSubject })
+
+  useEffect(() => {
+    if (endedNotice === null) {
+      pathWatchArmedRef.current = false
+      return
+    }
+    const path = location.path
+    if (!pathWatchArmedRef.current) {
+      if (path === landedFromPathRef.current) {
+        return
+      }
+      pathWatchArmedRef.current = true
+    }
+    if (path !== landedPathRef.current) {
+      setEndedNotice(null)
+    }
+  }, [location.path, endedNotice])
+
+  const effectivePrincipalId =
+    snapshot.state === 'authenticated'
+      ? (snapshot.principal?.account_id ?? '')
+      : ''
+  useEffect(() => {
+    if (
+      endedNotice === null ||
+      snapshot.impersonating ||
+      effectivePrincipalId === landingPrincipalRef.current
+    ) {
+      return
+    }
+    setEndedNotice(null)
+  }, [endedNotice, effectivePrincipalId, snapshot.impersonating])
 
   const releaseReads = useCallback((): void => {
     const hold = holdRef.current
@@ -114,10 +301,35 @@ export function IdentityChangeProvider({
   sessionRef.current = session
   const releaseReadsRef = useRef(releaseReads)
   releaseReadsRef.current = releaseReads
+  const locationRef = useRef(location)
+  useEffect(() => {
+    locationRef.current = location
+  }, [location])
 
   const applyIdentityChange = useCallback(
-    async (change: IdentityChange): Promise<void> => {
+    async (
+      change: IdentityChange,
+      landing?: IdentityChangeLanding,
+    ): Promise<void> => {
       try {
+        if (change === 'started') {
+          rememberImpersonationOrigin(
+            locationRef.current.path,
+            locationRef.current.search,
+          )
+          landedRef.current = false
+          landedPathRef.current = null
+          landedFromPathRef.current = null
+          pathWatchArmedRef.current = false
+          landingPrincipalRef.current = null
+          recordedSubjectRef.current = null
+          recordedTenantRef.current = null
+          setRecordedSubject(null)
+          setEndedNotice(null)
+          setPendingEnding(null)
+        } else if (landing !== undefined) {
+          setPendingEnding(landing.ending)
+        }
         // Evict every cached row except the status read: evicting a live status observer would make it re-read at once.
         queryClientRef.current.removeQueries({
           predicate: (query) => !isStatusQueryKey(query.queryKey),
@@ -127,6 +339,37 @@ export function IdentityChangeProvider({
         setGeneration((current) => current + 1)
         if (change === 'started') {
           navigateRef.current(TENANT_HOME_PATH)
+        } else if (landing !== undefined) {
+          const restored = sessionRef.current.getSnapshot()
+          if (restored.impersonating || landedRef.current) {
+            return
+          }
+          landedRef.current = true
+          const current = locationRef.current
+          const destination = landingAddress(
+            readImpersonationOrigin(),
+            recordedTenantRef.current,
+          )
+          const focusOnMount = current.path === destination.path
+          landingPrincipalRef.current =
+            restored.state === 'authenticated'
+              ? (restored.principal?.account_id ?? '')
+              : ''
+          landedPathRef.current = destination.path
+          landedFromPathRef.current = current.path
+          pathWatchArmedRef.current = focusOnMount
+          setEndedNotice({
+            ending: landing.ending,
+            subject: recordedSubjectRef.current ?? '',
+            focusOnMount,
+          })
+          if (
+            current.path !== destination.path ||
+            current.search !== destination.search
+          ) {
+            navigateRef.current(destination.address)
+          }
+          forgetImpersonationOrigin()
         }
       } catch {
       } finally {
@@ -142,6 +385,11 @@ export function IdentityChangeProvider({
         applyIdentityChange,
         generation,
         onImpersonationStarting: holdReads,
+        endedNotice,
+        dismissEndedNotice,
+        endedMessage,
+        recordImpersonationTenant,
+        recordImpersonationSubject,
       }}
     >
       {children}
@@ -165,7 +413,8 @@ export function useImpersonationStatus(
   enabled: boolean,
 ): AuthnImpersonationGrant | undefined {
   const { session, queryClient } = useAppServices()
-  const { applyIdentityChange } = useIdentityChange()
+  const { applyIdentityChange, recordImpersonationTenant } =
+    useIdentityChange()
   const status = useAuthnImpersonationStatus({ query: { enabled } })
 
   useEffect(() => {
@@ -192,6 +441,14 @@ export function useImpersonationStatus(
       ? status.data.grant
       : undefined
 
+  const grantedTenant = grant?.tenant
+  useEffect(() => {
+    if (grantedTenant !== undefined) {
+      recordImpersonationTenant(grantedTenant)
+    }
+  }, [grantedTenant, recordImpersonationTenant])
+
+  const expiryAtRef = useRef<number | null>(null)
   const handledPeriod = useRef(false)
   useEffect(() => {
     if (!enabled) {
@@ -205,6 +462,10 @@ export function useImpersonationStatus(
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const deadline = Date.now() + CHECK_TTL_MAX_MS
+    const ending: ImpersonationEnding =
+      expiryAtRef.current !== null && Date.now() >= expiryAtRef.current
+        ? 'expired'
+        : 'elsewhere'
 
     const retry = async (): Promise<void> => {
       try {
@@ -212,7 +473,7 @@ export function useImpersonationStatus(
       } catch {
       }
       if (!session.getSnapshot().impersonating) {
-        await applyIdentityChange('ended')
+        await applyIdentityChange('ended', { ending })
         return
       }
       if (cancelled) {
@@ -231,7 +492,7 @@ export function useImpersonationStatus(
     }
 
     void (async (): Promise<void> => {
-      await applyIdentityChange('ended')
+      await applyIdentityChange('ended', { ending })
       if (cancelled || !session.getSnapshot().impersonating) {
         return
       }
@@ -250,6 +511,15 @@ export function useImpersonationStatus(
     grant === undefined ? null : Date.parse(grant.ends_at)
 
   const [expiryAt, setExpiryAt] = useState<number | null>(null)
+  useEffect(() => {
+    expiryAtRef.current = expiryAt
+  }, [expiryAt])
+  useEffect(() => {
+    if (!enabled) {
+      expiryAtRef.current = null
+      setExpiryAt(null)
+    }
+  }, [enabled])
   useEffect(() => {
     if (endsAt === null || Number.isNaN(endsAt)) {
       return
@@ -271,7 +541,7 @@ export function useImpersonationStatus(
       } catch {
       }
       if (!session.getSnapshot().impersonating) {
-        await applyIdentityChange('ended')
+        await applyIdentityChange('ended', { ending: 'expired' })
         return
       }
       if (cancelled) {
@@ -290,7 +560,7 @@ export function useImpersonationStatus(
     }
 
     const atExpiry = async (): Promise<void> => {
-      await applyIdentityChange('ended')
+      await applyIdentityChange('ended', { ending: 'expired' })
       if (cancelled || !session.getSnapshot().impersonating) {
         return
       }
@@ -320,7 +590,7 @@ export interface ImpersonationNoticeState {
   readonly onEnd: () => void
   readonly pending: boolean
   readonly failureCode: string | null
-  readonly successMessage: string | null
+  readonly endedMessage: string | null
 }
 
 export function useImpersonationNoticeState(
@@ -328,7 +598,12 @@ export function useImpersonationNoticeState(
 ): ImpersonationNoticeState {
   const snapshot = useAuthState()
   const { session } = useAppServices()
-  const { applyIdentityChange, generation } = useIdentityChange()
+  const {
+    applyIdentityChange,
+    generation,
+    endedMessage,
+    recordImpersonationSubject,
+  } = useIdentityChange()
   const endImpersonation = useAuthnImpersonationEnd()
   const { t } = useTranslation(AUTH_UI_NAMESPACE)
   const feedback = useWriteFeedback()
@@ -386,13 +661,13 @@ export function useImpersonationNoticeState(
         return
       }
       if (!session.getSnapshot().impersonating) {
-        await applyIdentityChange('ended')
+        await applyIdentityChange('ended', { ending: 'ended' })
         return
       }
       scheduleOrRelease()
     }
 
-    await applyIdentityChange('ended')
+    await applyIdentityChange('ended', { ending: 'ended' })
     if (cancelled || !session.getSnapshot().impersonating) {
       return
     }
@@ -418,12 +693,12 @@ export function useImpersonationNoticeState(
           setWithheld(true)
         }
         void holdUntilSettled()
-        return t('impersonation.ended')
+        return null
       })
       .finally(() => {
         inFlight.current = false
       })
-  }, [endImpersonation, feedback, holdUntilSettled, session, t])
+  }, [endImpersonation, feedback, holdUntilSettled, session])
 
   const principal = snapshot.principal
   const username =
@@ -447,6 +722,12 @@ export function useImpersonationNoticeState(
     }
   }, [impersonating, withheld, subject, resetFeedback])
 
+  useEffect(() => {
+    if (impersonating && subject !== '') {
+      recordImpersonationSubject(subject)
+    }
+  }, [impersonating, subject, recordImpersonationSubject])
+
   const outcome = feedback.outcome
 
   return {
@@ -467,7 +748,7 @@ export function useImpersonationNoticeState(
     onEnd: end,
     pending: feedback.pending,
     failureCode: outcome?.kind === 'failure' ? outcome.code : null,
-    successMessage: outcome?.kind === 'success' ? outcome.message : null,
+    endedMessage,
   }
 }
 
@@ -482,10 +763,25 @@ export function ImpersonationBannerSlot(): ReactElement | null {
       onEnd={notice.end}
       pending={notice.pending}
       failureCode={notice.failureCode}
-      successMessage={notice.successMessage}
-      dismissed={notice.dismissed}
-      onDismiss={notice.dismiss}
+      endedMessage={notice.endedMessage}
+      collapsed={notice.collapsed}
+      onToggleCollapsed={notice.toggle}
       regionId={notice.regionId}
+    />
+  )
+}
+
+export function ImpersonationEndedNoticeSlot(): ReactElement | null {
+  const value = useContext(IdentityChangeContext)
+  if (value === null || value.endedNotice === null) {
+    return null
+  }
+  return (
+    <ImpersonationEndedNotice
+      ending={value.endedNotice.ending}
+      subject={value.endedNotice.subject}
+      onDismiss={value.dismissEndedNotice}
+      focusOnMount={value.endedNotice.focusOnMount}
     />
   )
 }
@@ -502,10 +798,9 @@ export function ImpersonationChip({
   return (
     <ImpersonationIndicator
       impersonation={notice.impersonation}
-      expanded={!notice.dismissed}
+      expanded={!notice.collapsed}
       controls={notice.regionId}
       onToggle={notice.toggle}
-      ref={notice.indicatorRef}
       compact={narrow}
     />
   )
