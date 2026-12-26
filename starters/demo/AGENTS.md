@@ -11,10 +11,12 @@ the seams; this program shows one way to put them together. It ships no business
 domain: `server/modules/` is the empty slot a product's own modules land in.
 Because it seeds no business data, several surfaces open empty in the browser:
 the object store, the admin dashboard beyond the tenant counts it reads from
-the platform's own roster, the notification inbox (the baseline runs no
-notification type and dispatches nothing; the end-to-end assembly turns the
-fixture's switch on, see "The end-to-end assembly's notification fixture" below),
-and the preference matrix. An empty
+the platform's own roster, and the notification inbox (the baseline dispatches
+no periodic notice, so only an ownership transfer writes into it; the
+end-to-end assembly turns the fixture's switch on, see "The end-to-end
+assembly's notification fixture" below). The preference matrix does not open
+empty: it lists every type the available modules declare, including the
+fixture's `demo.notice` in a run that stands the fixture down. An empty
 surface is the baseline doing what it says it does, not a capability left
 unfinished — the data is the product's and its users' to produce.
 
@@ -242,9 +244,11 @@ Whether a run dispatches it is the fixture's own `Prepare` decision, stated by
 the explicit switch `demo.notification.enabled`: there is no state to infer it
 from, because the type is present in every build and the tenancy roster is data.
 With the switch absent or false the fixture states `StateDisabled` and takes no
-part; with it true the worker, its schedule and the recipient wiring run. There
-is no half-configured state: the switch is the whole of the fixture's own
-configuration.
+part; with it true the worker and its schedule run. The preference recipient is
+not the fixture's to name: the host names it in every assembly (see the
+notification surface entry under "The defaults document and the override
+documents"). There is no half-configured state: the switch is the whole of the
+fixture's own configuration.
 
 - **A type.** It declares `demo.notice` — group `demo`, default channels
   `in_app`, `email` and `sms`, unsubscribable — with its text in
@@ -257,8 +261,9 @@ configuration.
   `notification.delivery` collect the type taxonomy with `core.Resources` over
   the *available* set, not the running set, so the type is part of the
   compile-time ceiling even in a run that stands the fixture down. Disabling the
-  fixture leaves the type in the taxonomy and removes the worker, the schedule
-  and the recipient wiring from the feature set.
+  fixture leaves the type in the taxonomy and removes the worker and the
+  schedule from the feature set; a member can still turn the type's channels
+  off, because the recipient the preference write needs is the host's.
   `server/e2e_notification_isolation_test.go` holds that boundary in the
   default build.
 
@@ -287,17 +292,6 @@ configuration.
   starts receiving notices promptly; the dispatch window itself is the fixture's
   own constant. The worker's window is the member-notification journey's
   dispatch, not the SMS-template rollout journey's proof.
-
-- **The preference recipient wiring.** The preference routes read the recipient
-  from the request context (`preferences.WithRecipient`); the capability holds
-  no identity, so the host names it. The baseline does not, which is why its
-  matrix is empty and a preference write is refused. The fixture registers a
-  layer on the `api` endpoint in the recording stage — inside the
-  authentication gateway, so the identity is already on the context, and outside
-  the authorization guard — that copies the authenticated caller's effective
-  account (the impersonated one while impersonating) onto the context. A request
-  with no identity is left untouched, so an anonymous caller is still refused
-  before the preference handler runs.
 
 `TestE2ENotificationJourneyIsReachable` is the worked check: a registered
 member gets a tenant, the worker writes the type into the inbox and the email
@@ -1204,11 +1198,17 @@ names the fixed part of that wiring, and no configuration file repeats it:
   because they are scoped by the caller's identity — the inbox and the stream
   read the caller's own account — and not by anyone's permission. The preference
   routes read a recipient the host names on the request context
-  (`preferences.WithRecipient`); the baseline declares no notification type and
-  names no recipient, so the matrix is empty and that step does not arise. The
-  end-to-end assembly is the worked example of both: it declares a type and
-  names the caller as the recipient (see "The end-to-end assembly's notification
-  fixture").
+  (`preferences.WithRecipient`), and `notification.access` names it in every
+  assembly, whether or not the notification fixture runs: `wireDemoRecipient`
+  registers the layer `notification.access.recipient` on the `api` endpoint in
+  the recording stage — inside the authentication gateway, so the identity is
+  already on the context, and outside the authorization guard — that copies the
+  authenticated caller's effective account (the impersonated one while
+  impersonating) onto the context. A request with no identity is left
+  untouched, so an anonymous caller is still refused before the preference
+  handler runs. The baseline's matrix lists the ownership types and the
+  fixture's `demo.notice`, so a baseline member writes preferences too;
+  `TestTheNotificationSurfaceIsReachable` holds that write with the fixture off.
 - **The personal tenant is a platform module the host assembles**
   (`pkg/tenant/personal`, module name `org.personal`, named in
   `baselineServe` and in the `seed` command). It implements

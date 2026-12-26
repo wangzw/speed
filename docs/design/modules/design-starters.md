@@ -16,7 +16,7 @@
 - **不是第二个 `pkg/`。** 示范不交付任何可被依赖的接口，不被任何模块 import，也不登记自己的模块边界；方向是它 import `pkg/`，`pkg/` 不认识它。
 - **不承载模块机制。** 模块描述符、注册、查询、生命周期驱动与零依赖公共基础设施归 [core](design-core.md)；示范不改这些契约，只调用它们。
 - **不内建业务域。** 示范的业务目录是空位，装使用者自己的业务模块；示范自身不带一个具体的业务域。
-- **页面为空是设计使然，不是未完成。** 示范的基线不种任何业务数据，所以它在浏览器里以空态呈现：管理后台概览只有租户的统计（那几项读的是平台自己的名册）；通知的收件箱没有可展示的消息（基线不派发任何通知；端到端装配打开通知夹具的开关，夹具声明 `demo.notice` 并按周期派发，见“端到端装配”）；偏好矩阵在基线里恒为空集。看到一个页面是空的，读到的不是“这条没做完”，而是“这份基线不带业务域，数据由产品与它的用户产生”。空态与特性缺席是两回事：一个页面因装配而不存在时，它的[特性](../../glossary.md)缺席，前端不以空态呈现它，而按不存在的路径处理（见“平台基线”与“前端的组合次序”）。
+- **页面为空是设计使然，不是未完成。** 示范的基线不种任何业务数据，所以它在浏览器里以空态呈现：管理后台概览只有租户的统计（那几项读的是平台自己的名册）；通知的收件箱没有可展示的消息（基线不派发周期通知，只有所有权转移会写进收件箱；端到端装配打开通知夹具的开关，夹具按周期派发 `demo.notice`，见“端到端装配”）。偏好矩阵不在此列：它列出可用模块声明的每个通知类型，见“通知接口的授权是宿主侧的”。看到一个页面是空的，读到的不是“这条没做完”，而是“这份基线不带业务域，数据由产品与它的用户产生”。空态与特性缺席是两回事：一个页面因装配而不存在时，它的[特性](../../glossary.md)缺席，前端不以空态呈现它，而按不存在的路径处理（见“平台基线”与“前端的组合次序”）。
 
 ## 外部接口契约
 
@@ -183,7 +183,7 @@ MCP 事件的服务端用例直接以 HTTP 请求订阅，不经 MCP 的客户�
 
 端点是产品自己划的流量边界：`api`、`account`、`admin`、`ops`、`mcp`、`web`。哪个端装哪些层是配置，示范在这里说的是哪类流量属于哪个端。基线在这些端上装好网关、租户解析与准入、鉴权、限流、审计、平台管理面与特性文档，逐端的固定装法写在编译进二进制的平台默认文档 `server/defaults.go` 里，配置文件只写部署差异。分离部署下拉起前端的那条通配路由独占 `web` 端（[webui](design-webui.md)）。
 
-**通知接口的授权是宿主侧的。** 通知能力（`notification.inbox`、`notification.stream`、`notification.preferences`）按设计不声明任何权限点（[notification](notification/design-notification.md)）：它的路由不带权限闸，谁可读由宿主决定。示范作为宿主把这个决定写下来：`server/notification.go` 的 `notification.access` 模块在 `Init` 里把 `/api/v1/notifications` 下的收件箱、偏好与推送路由在 `authz.guard` 的声明接口上登记为开放：网关照常认证、授权层放行、handler 按调用方身份作答；不登记时它们落在缺省关闭的授权层下答 403。登记为开放而非挂权限点，是因为这些路由按调用方身份划界而不是按谁的权限划界：收件箱与推送读的是调用方自己的账户，偏好矩阵读的是宿主身份与授权侧给出的收件人（`preferences.WithRecipient`）。基线的示范不接线那个收件人，通知夹具的开关在基线配置里关闭，偏好矩阵因此在基线里恒为空集，收件人这一步在基线里不出现；启用了通知类型的宿主需另把调用方账户写进偏好路由的请求上下文。端到端装配正是这样的宿主：`server/notification_fixture.go` 声明通知类型 `demo.notice`（默认渠道为收件箱、邮件与短信），端到端配置模板打开 `demo.notification.enabled`，由定时任务每 10 秒按租户为可寻址的成员派发一次，`wireDemoRecipient` 在认证网关的记录阶段把调用方的有效账户写进 `preferences.WithRecipient`，偏好矩阵因此有内容可读。
+**通知接口的授权是宿主侧的。** 通知能力（`notification.inbox`、`notification.stream`、`notification.preferences`）按设计不声明任何权限点（[notification](notification/design-notification.md)）：它的路由不带权限闸，谁可读由宿主决定。示范作为宿主把这个决定写下来：`server/notification.go` 的 `notification.access` 模块在 `Init` 里把 `/api/v1/notifications` 下的收件箱、偏好与推送路由在 `authz.guard` 的声明接口上登记为开放：网关照常认证、授权层放行、handler 按调用方身份作答；不登记时它们落在缺省关闭的授权层下答 403。登记为开放而非挂权限点，是因为这些路由按调用方身份划界而不是按谁的权限划界：收件箱与推送读的是调用方自己的账户，偏好矩阵读的是宿主身份与授权侧给出的收件人（`preferences.WithRecipient`）。这个收件人同样由 `notification.access` 给出，每次 `serve` 都接线，与通知夹具的开关无关：`wireDemoRecipient` 在 `api` 端的记录阶段加一层 `notification.access.recipient`，它在认证网关之内、授权层之外，把调用方的有效账户写进 `preferences.WithRecipient`，代为操作期间写的是被代为操作的账户；没有身份的请求原样放过，匿名调用方仍在偏好 handler 之前被拒。偏好矩阵在基线里并不为空：分类法按可用模块收集，而不是按运行中的模块收集，所以基线列出所有权转移的四个必要通知，也列出 `server/notification_fixture.go` 声明的 `demo.notice`（默认渠道为收件箱、邮件与短信，可退订），夹具关闭时也不例外，成员照样能写它的渠道。端到端装配另把夹具打开：端到端配置模板打开 `demo.notification.enabled`，由定时任务每 10 秒按租户为可寻址的成员派发一次 `demo.notice`。
 
 **这些端点由一条监听承载。** 端点挂在监听上，一条监听是一个监听套接字，`pkg/http` 据此把多个端点并在一个地址上（[http](http/design-http.md)）。示范的平台默认文档把这几个端都挂在 `backend` 监听上，监听本身与它的地址由每份配置声明；部署可以把端点重新拆到多条监听上，差分用例的 split 拓扑就把 `web` 与 `ops` 拆到各自的监听。前端与 API 因而同源，浏览器直接访问 `web` 与 `api` 无需 CORS（[REF-whatwg-fetch](../../references.md)）。
 
@@ -567,7 +567,7 @@ flowchart TD
 | 冒充旅程的已满时长 TOTP 因素与 SMS 因素由端到端的种子命令写入 | 已实现 | `starters/demo/server/e2e/factorseed`；`starters/demo/web/e2e/global-setup.ts` |
 | 端到端的窄装配在驱动前登记示范程序声明迁移的全部模块 | 已实现 | `starters/demo/server/internal/demomigrations` `Declare`；`starters/demo/server/e2e/factorseed`；`starters/demo/server/e2e_assembly_test.go` `withE2EDatabase` |
 | 短信模板上线走查的审核结果取自日志载体的判定表，派发取通知夹具的周期派发 | 已实现 | `pkg/sms/log/log.go` `Approval`；`starters/demo/server/e2e/config.yaml`（`sms.log.approvals`、`sms.registry.poll-interval`、`demo.notification.enabled`）；`starters/demo/server/notification_fixture.go` `demoNotificationInterval`；`starters/demo/web/e2e/specs/journey-sms-template-rollout.spec.ts` |
-| 通知接口的宿主侧授权 | 已实现 | `starters/demo/server/notification.go` `notificationModule`、`notificationRoutes`；纳入见 `starters/demo/server/main.go` `baselineServe` |
+| 通知接口的宿主侧授权与偏好收件人 | 已实现 | `starters/demo/server/notification.go` `notificationModule`、`notificationRoutes`、`wireDemoRecipient`；纳入见 `starters/demo/server/main.go` `baselineServe`；基线写入见 `starters/demo/server/demo_test.go` `TestTheNotificationSurfaceIsReachable` |
 | `seed` 命令 | 已实现 | `starters/demo/server/seed.go` `seedModule`（`Init` 建立 system 租户）、`seedSchema`、`seedDatabase`、`seedTenant`、`seedMembers`、`seedAdministration`、`seedAdminMembership`、`seedBinding`、`seedSettings`；命令见 `starters/demo/server/main.go` `addStack` |
 | `gen` 命令 | 已实现 | `starters/demo/server/main.go` `genModule`、`genDocument`、`featureVocabulary` |
 | 已提交的 `contracts/api.json` 与本二进制合并文档的一致性测试 | 已实现 | `starters/demo/server/treecheck` `TestCommittedMergedDocument` |

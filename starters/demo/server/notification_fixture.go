@@ -8,18 +8,14 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/gin-gonic/gin"
-
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authz"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
-	speedhttp "github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/i18n"
 	"github.com/vislake/speed/pkg/jobs"
 	"github.com/vislake/speed/pkg/log"
 	"github.com/vislake/speed/pkg/notification"
-	"github.com/vislake/speed/pkg/notification/preferences"
 	"github.com/vislake/speed/pkg/sms"
 	"github.com/vislake/speed/pkg/tenant"
 )
@@ -45,8 +41,7 @@ func demoNotificationSchema() config.Schema {
 		Items: map[string]config.Item{
 			demoNotificationEnabledItem: {
 				Description: "whether this run dispatches the demo notification fixture's notice " +
-					"to each tenant's members; off, the worker, its schedule and its recipient wiring " +
-					"are absent",
+					"to each tenant's members; off, the worker and its schedule are absent",
 			},
 		},
 	}
@@ -66,11 +61,7 @@ func demoNotificationEnabled(reg *core.Registry) (bool, error) {
 	return cfg.Enabled, nil
 }
 
-const demoNotificationEndpoint = "api"
-
 const demoNotificationInterval = 10 * time.Second
-
-const demoRecipientLayerName = "demo.notification.recipient"
 
 //go:embed demo_notification_locales/*.json
 var demoNotificationLocales embed.FS
@@ -153,9 +144,6 @@ func demoNotificationModule() core.Module {
 			if err := handlers.Register(notifier); err != nil {
 				return fmt.Errorf("%s: registering the dispatch handler: %w",
 					demoNotificationModuleName, err)
-			}
-			if err := wireDemoRecipient(reg); err != nil {
-				return err
 			}
 			return nil
 		},
@@ -364,38 +352,6 @@ func (n *demoNotifier) membersOf(ctx context.Context, tenantID string) ([]authn.
 		}
 		after = string(page[len(page)-1].Account)
 	}
-}
-
-// wireDemoRecipient adds the layer naming the preference routes' recipient: the
-// caller's effective account, which an impersonation reads as the impersonated
-// one. It sits in the recording stage, inside the gateway, outside the guard.
-func wireDemoRecipient(reg *core.Registry) error {
-	router, err := core.Resolve[speedhttp.Router](reg)
-	if errors.Is(err, core.ErrMissingProvider) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("%s: taking up the HTTP entry point: %w", demoNotificationModuleName, err)
-	}
-	endpoint, err := router.Endpoint(demoNotificationEndpoint)
-	if err != nil {
-		return fmt.Errorf("%s: looking up the %q endpoint: %w",
-			demoNotificationModuleName, demoNotificationEndpoint, err)
-	}
-	endpoint.Use(speedhttp.Middleware{
-		Name:    demoRecipientLayerName,
-		Stage:   speedhttp.StageRecord,
-		Handler: demoRecipientHandler,
-	})
-	return nil
-}
-
-func demoRecipientHandler(c *gin.Context) {
-	if id, ok := authn.FromContext(c.Request.Context()); ok {
-		c.Request = c.Request.WithContext(
-			preferences.WithRecipient(c.Request.Context(), string(id.Account())))
-	}
-	c.Next()
 }
 
 type demoNoticePlan struct {

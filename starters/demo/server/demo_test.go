@@ -1800,7 +1800,8 @@ func TestRemovingASystemMembershipWithdrawsThePlatformBinding(t *testing.T) {
 }
 
 // TestTheNotificationSurfaceIsReachable holds that the notification routes answer a signed-in caller
-// rather than the guard's 403.
+// rather than the guard's 403, and that a baseline member, with the notification fixture off, can
+// write a preference.
 func TestTheNotificationSurfaceIsReachable(t *testing.T) {
 	t.Parallel()
 	dsn := filepath.Join(t.TempDir(), "demo.db")
@@ -1854,6 +1855,31 @@ func TestTheNotificationSurfaceIsReachable(t *testing.T) {
 		t.Errorf("the notification stream answered content type %q, want text/event-stream", ct)
 	}
 	cancel()
+
+	client := &http.Client{Timeout: probeTimeout()}
+	written := send(t, client, http.MethodPut,
+		base+"/api/v1/notifications/preferences/"+demoNotificationTypeKey+"/email",
+		map[string]any{"enabled": false}, headers)
+	if written.status != http.StatusOK {
+		t.Fatalf("turning the email channel off answered %d, want 200:\n%s", written.status, written.body)
+	}
+	var applied preferenceView
+	if err := json.Unmarshal(written.body, &applied); err != nil {
+		t.Fatalf("the preference write's answer is not JSON: %v\n%s", err, written.body)
+	}
+	wantChannels := []string{"in_app", "sms"}
+	if applied.TypeKey != demoNotificationTypeKey || !slices.Equal(applied.Channels, wantChannels) {
+		t.Errorf("the preference write answered %+v, want %q with channels %v",
+			applied, demoNotificationTypeKey, wantChannels)
+	}
+	var prefs struct {
+		Preferences []preferenceView `json:"preferences"`
+	}
+	readJSON(t, client, base+"/api/v1/notifications/preferences", headers, &prefs)
+	row := preferenceRow(t, prefs.Preferences)
+	if !slices.Equal(row.Channels, wantChannels) || !row.Explicit {
+		t.Errorf("the stored preference row is %+v, want channels %v and explicit true", row, wantChannels)
+	}
 }
 
 // TestTheJournalRecordsTheSeamWritesAndNoRequestRow holds that a seam write leaves one row, no request
