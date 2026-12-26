@@ -94,12 +94,15 @@ const subjectSx = {
   verticalAlign: 'bottom',
 } as const
 
+// An inline-block with `overflow: hidden` takes its bottom margin edge as its
+// baseline, so the default alignment lifts it above the surrounding text.
 const tenantSx = {
   display: 'inline-block',
   maxWidth: 'min(24ch, 100%)',
   overflow: 'hidden',
   textOverflow: 'ellipsis',
   whiteSpace: 'nowrap',
+  verticalAlign: 'bottom',
 } as const
 
 const controlsSx = (theme: Theme) => ({

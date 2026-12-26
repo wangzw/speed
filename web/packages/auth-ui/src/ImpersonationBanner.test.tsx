@@ -679,6 +679,7 @@ describe('ImpersonationBanner', () => {
       whiteSpace: 'nowrap',
       textOverflow: 'ellipsis',
       overflow: 'hidden',
+      verticalAlign: 'bottom',
     })
   })
 

@@ -9,6 +9,7 @@ import { ImpersonationBanner } from './ImpersonationBanner.js'
 import type { ImpersonationBannerState } from './ImpersonationBanner.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import enUS from './locales/en-US.json' with { type: 'json' }
+import zhCN from './locales/zh-CN.json' with { type: 'json' }
 
 const END_LABEL = enUS.impersonation.end
 const ENDING_LABEL = enUS.impersonation.ending
@@ -201,4 +202,58 @@ describe('ImpersonationBanner live region in Chromium', () => {
     })
     expect(getComputedStyle(skin).clipPath).toBe('none')
   })
+})
+
+describe('ImpersonationBanner facts alignment in Chromium', () => {
+  const bundles = { 'en-US': enUS, 'zh-CN': zhCN } as const
+
+  it.each(['en-US', 'zh-CN'] as const)(
+    'keeps the organization segment on the text line of its siblings (%s)',
+    async (language) => {
+      await page.viewport(1512, 982)
+      const bundle = bundles[language]
+      renderWithProviders(
+        <ImpersonationBanner
+          impersonation={{
+            subject: SUBJECT,
+            tenant: TENANT,
+            expiresAt: EXPIRES_AT,
+          }}
+          onEnd={() => undefined}
+        />,
+        { language },
+      )
+
+      const tenant = screen.getByText(
+        bundle.impersonation.tenant.replace('{{tenant}}', TENANT),
+      )
+      const subject = screen.getByText(SUBJECT)
+      const paragraph = tenant.parentElement as HTMLElement
+      const expiryPrefix = bundle.impersonation.expiresAt
+        .split('{{')[0]!
+        .trim()
+      const expiry = Array.from(paragraph.children).find((child) =>
+        (child.textContent ?? '').startsWith(expiryPrefix),
+      ) as HTMLElement
+
+      const lineHeight = parseFloat(getComputedStyle(paragraph).lineHeight)
+      expect(paragraph.getBoundingClientRect().height).toBeLessThanOrEqual(
+        lineHeight * 1.5,
+      )
+
+      const middle = (element: Element) => {
+        const rect = element.getBoundingClientRect()
+        return rect.top + rect.height / 2
+      }
+      expect(
+        Math.abs(middle(tenant) - middle(expiry)),
+      ).toBeLessThanOrEqual(1)
+      expect(
+        Math.abs(
+          tenant.getBoundingClientRect().bottom -
+            subject.getBoundingClientRect().bottom,
+        ),
+      ).toBeLessThanOrEqual(1)
+    },
+  )
 })
