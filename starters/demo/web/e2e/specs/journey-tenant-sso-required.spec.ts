@@ -25,7 +25,7 @@ import {
   openAccountMenu,
   openOrganizationMenu,
 } from '../helpers/account-menu'
-import { copy } from '../helpers/i18n'
+import { copy, copyPattern } from '../helpers/i18n'
 import { settingControlName } from '../helpers/settings'
 import { chooseSelectOption } from '../helpers/select-option'
 import { sessionEndedHeading } from '../helpers/session-ended'
@@ -586,12 +586,34 @@ test("tenant-sso-required: a member re-invites a colleague through the tenant's 
       ),
     ).toBeVisible()
 
-    await expect(
-      page.getByRole('status').filter({
-        hasText: copy('adminUi', 'invitations.issued.link', {
-          email: INVITEE_EMAIL,
-        }),
+    const issuedPanel = page.getByRole('status').filter({
+      hasText: copy('adminUi', 'invitations.issued.link', {
+        email: INVITEE_EMAIL,
       }),
+    })
+    await expect(issuedPanel).toBeVisible()
+    await expect(
+      issuedPanel.getByText(copy('adminUi', 'invitations.issued.title'), {
+        exact: true,
+      }),
+    ).toBeVisible()
+    await expect(
+      issuedPanel.getByText(
+        copyPattern('adminUi', 'invitations.issued.expiresAt', {
+          time: '.+',
+        }),
+      ),
+    ).toBeVisible()
+    await expect(
+      issuedPanel.getByText(copy('adminUi', 'invitations.issued.risk'), {
+        exact: true,
+      }),
+    ).toBeVisible()
+    await expect(
+      issuedPanel.getByText(
+        copy('adminUi', 'invitations.issued.delivery.not_configured'),
+        { exact: true },
+      ),
     ).toBeVisible()
     const row = section
       .getByRole('table')

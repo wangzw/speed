@@ -270,11 +270,28 @@ async function takeAcceptanceLink(
 ): Promise<string> {
   const panel = invitationLinkPanel(page, email)
   await expect(panel).toBeVisible()
+  await expect(
+    panel.getByText(copy('adminUi', 'invitations.issued.title'), {
+      exact: true,
+    }),
+  ).toBeVisible()
   // The delivery outcome sits beside the hand-out line, so match the panel's text as a substring, not an exact node.
   await expect(
     panel.getByText(
       copy('adminUi', 'invitations.issued.link', { email }),
     ),
+  ).toBeVisible()
+  await expect(
+    panel.getByText(
+      copyPattern('adminUi', 'invitations.issued.expiresAt', {
+        time: '.+',
+      }),
+    ),
+  ).toBeVisible()
+  await expect(
+    panel.getByText(copy('adminUi', 'invitations.issued.risk'), {
+      exact: true,
+    }),
   ).toBeVisible()
   await expect(
     panel.getByText(
@@ -459,7 +476,7 @@ test('invitation-to-tenant: an operator invites an address and the invitee joins
 
       await expect(
         invitationSection(page).getByRole('heading', {
-          name: copy('adminUi', 'invitations.empty.filteredTitle'),
+          name: copy('adminUi', 'invitations.empty.title'),
           exact: true,
         }),
       ).toBeVisible()
@@ -521,7 +538,17 @@ test('invitation-to-tenant: an operator invites an address and the invitee joins
       expect(answer.status()).toBe(409)
       const problem = (await answer.json()) as { type?: string }
       expect(problem.type).toBe('urn:speed:authn:invitation-pending')
-      await expect(invitationSection(page).getByRole('alert')).toBeVisible()
+      const emailInput = page.getByLabel(
+        copy('adminUi', 'invitations.issue.emailLabel'),
+        { exact: true },
+      )
+      await expect(emailInput).toHaveAttribute('aria-invalid', 'true')
+      await expect(
+        page.getByText(copy('adminUi', 'errors.authn.invitation_pending'), {
+          exact: true,
+        }),
+      ).toBeVisible()
+      await expect(invitationSection(page).getByRole('alert')).toHaveCount(0)
       await expect(
         invitationRowInStatus(page, 'invitations.status.pending'),
       ).toHaveCount(1)
@@ -800,9 +827,9 @@ test('invitation-to-tenant: an operator invites an address and the invitee joins
         members,
         copy('adminUi', 'members.column.source'),
       )
-      const activeColumn = await columnIndex(
+      const statusColumn = await columnIndex(
         members,
-        copy('adminUi', 'members.column.active'),
+        copy('adminUi', 'members.column.status'),
       )
       const invited = members
         .locator('tbody tr')
@@ -817,8 +844,8 @@ test('invitation-to-tenant: an operator invites an address and the invitee joins
       await expect(invited.locator('td').nth(sourceColumn)).toHaveText(
         copy('adminUi', 'members.source.invite'),
       )
-      await expect(invited.locator('td').nth(activeColumn)).toHaveText(
-        copy('adminUi', 'members.activeYes'),
+      await expect(invited.locator('td').nth(statusColumn)).toHaveText(
+        copy('adminUi', 'members.status.active'),
       )
 
       const ids = await accountIds.settled()
