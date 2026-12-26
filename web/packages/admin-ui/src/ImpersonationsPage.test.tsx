@@ -6,7 +6,6 @@ import userEvent from '@testing-library/user-event'
 import type { RequestFn, RequestOptions } from '@speed/api-client'
 import { formatInstant } from '@speed/i18n'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
-import { formatInstant } from '@speed/i18n'
 import { TEST_TIME_ZONE } from '@speed/test-utils/render'
 import { ImpersonationsPage } from './ImpersonationsPage.js'
 import { AdminImpersonationChangeProvider } from './internal/impersonation-change.js'
@@ -371,7 +370,10 @@ describe('ImpersonationsPage', () => {
   it('declares the designed column priorities and caps the account identities', async () => {
     const user = userEvent.setup()
     const operations = withPage({
-      listImpersonations: () => Promise.resolve([record()]),
+      listImpersonations: () =>
+        Promise.resolve([
+          record({ ended_at: '2026-10-15T12:30:00Z', end_reason: 'revoked' }),
+        ]),
     })
     renderWithProviders(<ImpersonationsPage />, { operations })
     await pickTenant(user)
