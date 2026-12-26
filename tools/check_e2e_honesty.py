@@ -90,7 +90,10 @@ ARTIFACT_PATH = re.compile(
     r"\b(outputDir|outputFolder|outputFile)\s*:\s*(['\"`])([^'\"`]*)\2"
 )
 # The harness's per-run root, which the config may compose its paths from.
-ARTIFACT_ROOT_DECL = re.compile(r"\bARTIFACT_ROOT\s*=\s*(['\"`])([^'\"`]*)\1")
+# The declaration must stay on one line: only the rest of that line is read.
+ARTIFACT_ROOT_DECL = re.compile(r"\bARTIFACT_ROOT\s*=\s*([^\n]+)")
+# A root declared under the system temporary directory, in either spelling.
+SYSTEM_TMP_ROOT = re.compile(r"join\(\s*tmpdir\(\)\s*,|`\$\{\s*tmpdir\(\)\s*\}/")
 
 SOURCE_SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs")
 
@@ -804,11 +807,17 @@ def _artifact_root_is_tmp(root: str) -> bool:
     if not os.path.isfile(path):
         return False
     match = ARTIFACT_ROOT_DECL.search(strip_comments(read_text(path)))
-    return match is not None and match.group(2).startswith("/tmp/")
+    if match is None:
+        return False
+    value = match.group(1).strip()
+    return (
+        SYSTEM_TMP_ROOT.match(value) is not None
+        or re.match(r"(['\"`])/tmp/", value) is not None
+    )
 
 
 def check_playwright_artifacts(root: str) -> list[str]:
-    """Every Playwright artifact path must resolve under /tmp."""
+    """Every Playwright artifact path must sit under the system temporary directory."""
     path = os.path.join(root, PLAYWRIGHT_CONFIG)
     if not os.path.isfile(path):
         return [f"{PLAYWRIGHT_CONFIG}: the Playwright config is missing"]
@@ -818,7 +827,7 @@ def check_playwright_artifacts(root: str) -> list[str]:
 
     if not any(match.group(1) == "outputDir" for match in matches):
         findings.append(
-            f"{PLAYWRIGHT_CONFIG}: no literal outputDir; it must be a /tmp path "
+            f"{PLAYWRIGHT_CONFIG}: no literal outputDir; it must be a temporary-directory path "
             "so a run leaves no artifact in the tree"
         )
 
@@ -830,7 +839,7 @@ def check_playwright_artifacts(root: str) -> list[str]:
         if "${ARTIFACT_ROOT}" in value and root_is_tmp:
             continue
         findings.append(
-            f"{PLAYWRIGHT_CONFIG}: {key} `{value}` is not under /tmp; a run "
+            f"{PLAYWRIGHT_CONFIG}: {key} `{value}` is not under the system temporary directory; a run "
             "must not write its artifacts into the tree"
         )
     return findings

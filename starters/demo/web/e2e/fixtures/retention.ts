@@ -2,7 +2,7 @@ import { chmod, lstat, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 
-export const RETENTION_ROOT = '/tmp'
+export const RETENTION_ROOT = tmpdir()
 
 export const PER_SPEC_ROOT = tmpdir()
 

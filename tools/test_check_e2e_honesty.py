@@ -753,7 +753,7 @@ class TestArtifactsAndEntryPoint(GateCase):
         )
         code, out, _ = self.run_gate()
         self.assertEqual(code, 1)
-        self.assertIn("not under /tmp", out)
+        self.assertIn("not under the system temporary directory", out)
 
     def test_a_missing_output_dir_is_a_finding(self) -> None:
         """Test that a missing output dir is a finding."""
@@ -778,7 +778,11 @@ class TestArtifactsAndEntryPoint(GateCase):
         )
         code, out, _ = self.run_gate()
         self.assertEqual(code, 1)
-        self.assertIn("outputFolder `./playwright-report` is not under /tmp", out)
+        self.assertIn(
+            "outputFolder `./playwright-report` is not under the system "
+            "temporary directory",
+            out,
+        )
 
     def test_a_reporter_output_file_inside_the_tree_is_a_finding(self) -> None:
         """Test that a reporter output file inside the tree is a finding."""
@@ -792,7 +796,10 @@ class TestArtifactsAndEntryPoint(GateCase):
         )
         code, out, _ = self.run_gate()
         self.assertEqual(code, 1)
-        self.assertIn("outputFile `results.xml` is not under /tmp", out)
+        self.assertIn(
+            "outputFile `results.xml` is not under the system temporary directory",
+            out,
+        )
 
     def test_artifacts_may_compose_the_harness_per_run_root(self) -> None:
         """Test that artifacts may compose the harness per run root."""
@@ -812,6 +819,27 @@ class TestArtifactsAndEntryPoint(GateCase):
         code, out, err = self.run_gate()
         self.assertEqual(code, 0, f"{out}{err}")
 
+    def test_artifact_root_declared_from_tmpdir_passes(self) -> None:
+        """Test that an ARTIFACT_ROOT declared from tmpdir() passes."""
+        config = (
+            "import { ARTIFACT_ROOT } from './fixtures/paths'\n"
+            "import { defineConfig } from '@playwright/test'\n"
+            "export default defineConfig({\n"
+            "  outputDir: `${ARTIFACT_ROOT}/artifacts`,\n"
+            "  reporter: [['html', { outputFolder: `${ARTIFACT_ROOT}/report` }]],\n"
+            "})\n"
+        )
+        declarations = (
+            "export const ARTIFACT_ROOT = join(tmpdir(), `speed-e2e-${RUN_ID}`)\n",
+            "export const ARTIFACT_ROOT = `${tmpdir()}/speed-e2e-${RUN_ID}`\n",
+        )
+        for declaration in declarations:
+            with self.subTest(declaration=declaration):
+                self.write("starters/demo/web/e2e/fixtures/paths.ts", declaration)
+                self.write("starters/demo/web/e2e/playwright.config.ts", config)
+                code, out, err = self.run_gate()
+                self.assertEqual(code, 0, f"{out}{err}")
+
     def test_a_per_run_root_outside_tmp_is_a_finding(self) -> None:
         """Test that a per run root outside tmp is a finding."""
         self.write(
@@ -828,7 +856,28 @@ class TestArtifactsAndEntryPoint(GateCase):
         )
         code, out, _ = self.run_gate()
         self.assertEqual(code, 1)
-        self.assertIn("is not under /tmp", out)
+        self.assertIn("is not under the system temporary directory", out)
+
+    def test_a_per_run_root_in_the_working_tree_is_a_finding(self) -> None:
+        """Test that a per run root built from the working directory fails."""
+        config = (
+            "import { ARTIFACT_ROOT } from './fixtures/paths'\n"
+            "import { defineConfig } from '@playwright/test'\n"
+            "export default defineConfig({\n"
+            "  outputDir: `${ARTIFACT_ROOT}/artifacts`,\n"
+            "})\n"
+        )
+        declarations = (
+            "export const ARTIFACT_ROOT = join(process.cwd(), 'artifacts')\n",
+            "export const ARTIFACT_ROOT = `${process.cwd()}/artifacts`\n",
+        )
+        for declaration in declarations:
+            with self.subTest(declaration=declaration):
+                self.write("starters/demo/web/e2e/fixtures/paths.ts", declaration)
+                self.write("starters/demo/web/e2e/playwright.config.ts", config)
+                code, out, _ = self.run_gate()
+                self.assertEqual(code, 1)
+                self.assertIn("is not under the system temporary directory", out)
 
     def test_a_missing_e2e_target_is_a_finding(self) -> None:
         """Test that a missing e2e target is a finding."""

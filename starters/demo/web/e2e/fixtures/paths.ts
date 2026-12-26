@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const RUN_ID_ENV = 'SPEED_E2E_RUN_ID'
@@ -15,7 +17,7 @@ function resolveRunId(): string {
 
 export const RUN_ID = resolveRunId()
 
-export const ARTIFACT_ROOT = `/tmp/speed-e2e-${RUN_ID}`
+export const ARTIFACT_ROOT = join(tmpdir(), `speed-e2e-${RUN_ID}`)
 
 export const HARNESS_DIR = `${ARTIFACT_ROOT}/harness`
 

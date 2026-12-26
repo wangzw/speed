@@ -427,9 +427,9 @@ evaluates script or uses a non-WebAuthn CDP domain; that a spec or helper does
 not import the process, a filesystem write or a database client, and that only
 `fixtures/log.ts` parses logfmt lines or reads `verification_code`; that every
 Playwright artifact path (`outputDir`, the HTML reporter's `outputFolder`, any
-`outputFile`) resolves under `/tmp`; and that the root Makefile has an `e2e`
-target while `check` does not reach the tier by target name, `playwright test`
-or `typecheck:e2e`. Every run also prints the covered / pending / unreachable
+`outputFile`) resolves under the system temporary directory; and that the root
+Makefile has an `e2e` target while `check` does not reach the tier by target
+name, `playwright test` or `typecheck:e2e`. Every run also prints the covered / pending / unreachable
 counts, so the journeys still unverified are visible rather than implied.
 Exit codes: 0 clean, 1 findings (each with its path, and a line for a token
 hit), 2 infrastructure error (the root is not a directory, the journeys

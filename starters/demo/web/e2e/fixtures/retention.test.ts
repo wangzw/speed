@@ -11,9 +11,9 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   RETENTION_WINDOW_MS,
@@ -258,5 +258,26 @@ describe('removeRunDirectory', () => {
     await expect(
       removeRunDirectory(join(prefixRoot, RUN_DIRECTORY), { prefixRoot }),
     ).resolves.toBe(false)
+  })
+})
+
+describe('RETENTION_ROOT', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.resetModules()
+  })
+
+  it('follows TMPDIR and is the parent of ARTIFACT_ROOT', async () => {
+    vi.stubEnv('TMPDIR', prefixRoot)
+    vi.stubEnv('SPEED_E2E_RUN_ID', '4242-m1abc2de-0a1b2c3d')
+    vi.resetModules()
+
+    const retention = await import('./retention')
+    const paths = await import('./paths')
+
+    expect(retention.RETENTION_ROOT).toBe(prefixRoot)
+    expect(dirname(paths.ARTIFACT_ROOT)).toBe(retention.RETENTION_ROOT)
+    await mkdir(paths.ARTIFACT_ROOT)
+    await expect(retention.removeRunDirectory(paths.ARTIFACT_ROOT)).resolves.toBe(true)
   })
 })

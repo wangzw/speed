@@ -68,7 +68,7 @@ async function ensureBinary(binary: string): Promise<void> {
   } catch (error) {
     throw new Error(
       `the harness manifest names the e2e binary ${binary}, but it cannot ` +
-        `be used (${String(error)}). The binary is built into /tmp by the ` +
+        `be used (${String(error)}). The binary is built in the run directory by the ` +
         `Playwright global setup; a stale manifest is rebuilt by rerunning ` +
         `the tier through \`make e2e\`, or with GATE_JOBS set, \`pnpm -C web ` +
         `--filter demo-web exec playwright test --config e2e/playwright.config.ts\`.`,

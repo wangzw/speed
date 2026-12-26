@@ -385,7 +385,9 @@ gates cannot decide for a spec.
   journey, and only for the ids listed in the fixture-type allowance above.
 - **Artifacts stay out of the tree.** Every Playwright artifact path —
   `outputDir`, the HTML reporter's `outputFolder`, any `outputFile` — is under
-  the run's own `/tmp` root, and the honesty gate rejects a path that is not.
+  the run's own root under the system temporary directory (the directory
+  `TMPDIR` names, `/tmp` when it is unset), and the honesty gate rejects a path
+  that is not.
 
 ### Registered off-UI API assertions
 
@@ -458,11 +460,11 @@ covered nor registered non-covered fails `make repo-check`.
 
 ## Where the artifacts are
 
-Each run mints an id and keeps its artifacts under `/tmp/speed-e2e-<run-id>`, so
-two runs in different worktrees never share a manifest or an output directory
-(Playwright clears `outputDir` when it starts). The id travels in
-`SPEED_E2E_RUN_ID` from the config process to the global setup and the fixture
-workers.
+Each run mints an id and keeps its artifacts under `speed-e2e-<run-id>` in the
+system temporary directory (`TMPDIR`, `/tmp` when it is unset), so two runs in
+different worktrees never share a manifest or an output directory (Playwright
+clears `outputDir` when it starts). The id travels in `SPEED_E2E_RUN_ID` from
+the config process to the global setup and the fixture workers.
 
 **At most one run per checkout at a time.** The front-end build writes
 `starters/demo/server/dist-e2e` inside the checkout (the e2e-tagged binaries
@@ -477,20 +479,25 @@ worktrees are isolated because each worktree owns its own `dist-e2e`.
 | `<root>/artifacts` | Playwright's per-test output: failure screenshot and trace (`retain-on-failure`), plus the attached process log |
 | `<root>/report` | The HTML report (`open: 'never'`); open it to read a failed run's attachments |
 
-`<root>` is `/tmp/speed-e2e-<run-id>`, computed in `fixtures/paths.ts` and used
-by the config for every artifact path. The tier leaves nothing in the
-repository except the git-ignored `starters/demo/server/dist-e2e` it builds
-into. A failed spec also keeps its server's temporary directory (under
-the system temp directory) so the sqlite file and configuration can be
-inspected; the path is attached to the failure.
+`<root>` is `speed-e2e-<run-id>` in the system temporary directory, computed in
+`fixtures/paths.ts` and used by the config for every artifact path. The tier
+leaves nothing in the repository except the git-ignored
+`starters/demo/server/dist-e2e` it builds into. A failed spec also keeps its
+server's temporary directory (under the system temporary directory) so the
+sqlite file and configuration can be inspected; the path is attached to the
+failure. A sandbox or any host where `/tmp` is not writable only has to set
+`TMPDIR` to a writable directory, which must be an absolute path: the harness
+and the reporter resolve it against the process's working directory, while
+Playwright resolves `outputDir` and `outputFolder` against `e2e/`, so a
+relative `TMPDIR` would split the artifacts between two places.
 
 The run directory is bounded. At the start of every run, global setup removes
-earlier run directories under `/tmp` whose whole name matches
-`speed-e2e-<pid>-<clock>-<nonce>` and whose modification time is older than
-one day (`RETENTION_WINDOW_MS` in `fixtures/retention.ts`). The same sweep
+earlier run directories under the system temporary directory whose whole name
+matches `speed-e2e-<pid>-<clock>-<nonce>` and whose modification time is older
+than one day (`RETENTION_WINDOW_MS` in `fixtures/retention.ts`). The same sweep
 removes the per-spec directories a failed test keeps -- the e2e server's
 `speed-e2e-server-<six>` and the deploy fixture's `speed-e2e-deploy-<six>` --
-once they age past the window, under the system temp directory the fixtures
+once they age past the window, under the system temporary directory the fixtures
 create them in. A name that does not match one of those shapes exactly is never
 a candidate, and a symbolic link is never followed. A directory that holds
 read-only files has its owner write permission restored before it is deleted,
