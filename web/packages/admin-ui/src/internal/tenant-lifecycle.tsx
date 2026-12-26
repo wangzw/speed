@@ -796,9 +796,9 @@ export function TenantLifecycleMenu({
         }}
       />
       {deleteOpen && (
-        <DeleteTenantDialog
+        <DeleteOrganizationDialog
           name={tenant.name}
-          organizationName={organizationName}
+          displayName={organizationName}
           busy={remove.isPending}
           onCancel={() => setDeleteOpen(false)}
           onConfirm={() => {
