@@ -9,6 +9,7 @@ import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import MenuItem from '@mui/material/MenuItem'
 import TextField from '@mui/material/TextField'
+import Typography from '@mui/material/Typography'
 import { useInertSelectMenu } from '@speed/ui-kit'
 import { isForbidden } from './async-section.js'
 import { SelectorRow } from './selector-row.js'
@@ -150,6 +151,16 @@ export function TenantScope({
     helperText = t('common.tenantEmpty')
   }
 
+  const selectedLabel = (selected: string): string => {
+    if (selected === '') {
+      return t('common.tenantNone')
+    }
+    const listedTenant = options.find((tenant) => tenant.name === selected)
+    return listedTenant === undefined
+      ? selected
+      : displayNameOf(listedTenant.display_name, listedTenant.name)
+  }
+
   const selector = (
     <TextField
       select
@@ -159,6 +170,7 @@ export function TenantScope({
           ...(describedBy === undefined
             ? {}
             : { SelectDisplayProps: { 'aria-describedby': describedBy } }),
+          renderValue: (selected) => selectedLabel(selected as string),
         },
       }}
       size="small"
@@ -174,11 +186,29 @@ export function TenantScope({
     >
       <MenuItem value="">{t('common.tenantNone')}</MenuItem>
       {value !== '' && !listed && <MenuItem value={value}>{value}</MenuItem>}
-      {options.map((tenant) => (
-        <MenuItem key={tenant.name} value={tenant.name}>
-          {displayNameOf(tenant.display_name, tenant.name)}
-        </MenuItem>
-      ))}
+      {options.map((tenant) => {
+        const markerKey = tenant.system
+          ? 'common.tenantKind.platform'
+          : tenant.kind === 'personal'
+            ? 'common.tenantKind.personal'
+            : null
+        return (
+          <MenuItem key={tenant.name} value={tenant.name}>
+            {displayNameOf(tenant.display_name, tenant.name)}
+            {markerKey !== null && (
+              <Typography
+                component="span"
+                variant="caption"
+                color="text.secondary"
+                sx={{ ml: 1 }}
+              >
+                {' '}
+                {t(markerKey)}
+              </Typography>
+            )}
+          </MenuItem>
+        )
+      })}
     </TextField>
   )
   if (trailing === undefined) {

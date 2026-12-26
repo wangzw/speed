@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { waitForCondition } from '@speed/test-utils/wait'
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { TenantScope } from './tenant-scope.js'
 import { renderWithProviders } from '../../test-utils/render.js'
@@ -137,6 +137,45 @@ describe('TenantScope', () => {
       '个人甲',
       '个人乙',
     ])
+  })
+
+  it('marks personal and platform organizations in the options and not in the selected value', async () => {
+    const user = userEvent.setup()
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenants: () =>
+          Promise.resolve([
+            tenantFixture({ name: 'acme', display_name: 'Acme', status: 'active' }),
+            tenantFixture({ name: 'alice', display_name: 'Alice', kind: 'personal', status: 'active' }),
+            tenantFixture({ name: 'system', display_name: 'System', system: true, status: 'active' }),
+          ]),
+      }),
+    )
+    renderWithProviders(<Scope />, { operations })
+    await waitForCondition(() => {
+      expect(screen.queryByText(zhCN.common.tenantLoading)).toBeNull()
+    })
+    await user.click(screen.getByLabelText(TENANT_LABEL))
+    const business = await screen.findByRole('option', { name: 'Acme' })
+    expect(
+      within(business).queryByText(zhCN.common.tenantKind.personal),
+    ).toBeNull()
+    expect(
+      within(business).queryByText(zhCN.common.tenantKind.platform),
+    ).toBeNull()
+    const personal = screen.getByRole('option', { name: /Alice/ })
+    expect(
+      within(personal).getByText(zhCN.common.tenantKind.personal),
+    ).toBeInTheDocument()
+    const platform = screen.getByRole('option', { name: /System/ })
+    expect(
+      within(platform).getByText(zhCN.common.tenantKind.platform),
+    ).toBeInTheDocument()
+
+    await user.click(personal)
+    const selected = screen.getByLabelText(TENANT_LABEL)
+    expect(selected).toHaveTextContent('Alice')
+    expect(selected).not.toHaveTextContent(zhCN.common.tenantKind.personal)
   })
 
   it('clears a tenant seeded from the URL once the roster lists it as deleted', async () => {
