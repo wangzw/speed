@@ -229,6 +229,16 @@ export function TablePager({
         }}
         ActionsComponent={PagerActions}
         slotProps={{ select: { disabled: unavailable } }}
+        sx={{
+          '& .MuiTablePagination-toolbar': { flexWrap: 'wrap' },
+          // MUI's spacer defaults to flex: 1 1 100%, which takes a line of
+          // its own once the toolbar wraps; give it a zero basis instead.
+          '& .MuiTablePagination-spacer': { flex: '1 1 0' },
+          '& .MuiTablePagination-displayedRows': {
+            flexShrink: 1,
+            minWidth: 0,
+          },
+        }}
       />
     </PagerActionsContext.Provider>
   )

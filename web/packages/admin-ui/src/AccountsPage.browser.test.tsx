@@ -19,7 +19,10 @@ import {
   createAdminOperations,
   makeAdminBackend,
 } from '../test-utils/operations.js'
-import { expectNoHorizontalOverflow } from '../test-utils/browser-overflow.js'
+import {
+  expectNoHorizontalOverflow,
+  expectPagerInside,
+} from '../test-utils/browser-overflow.js'
 import { expectNoAxeViolations } from '../test-utils/axe.js'
 import {
   ACKNOWLEDGE_LABEL,
@@ -693,4 +696,28 @@ describe('AccountsPage focus traps in Chromium', () => {
   })
 
 
+})
+
+describe('AccountsPage pager containment in Chromium', () => {
+  for (const language of ['en-US', 'zh-CN'] as const) {
+    it(`keeps the pager inside its column at 390×844 in ${language}`, async () => {
+      await page.viewport(390, 844)
+      const operations = createAdminOperations(
+        makeAdminBackend({
+          listAccounts: () =>
+            Promise.resolve({ accounts: ACCOUNTS, next_cursor: '' }),
+        }),
+      )
+      const { container } = renderWithProviders(<AccountsPage />, {
+        operations,
+        language,
+      })
+
+      await screen.findByText('Ada Lovelace')
+      await expectPagerInside((pager) => [
+        pager.parentElement,
+        container.firstElementChild as HTMLElement | null,
+      ])
+    })
+  }
 })

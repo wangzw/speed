@@ -19,6 +19,7 @@ import {
 } from '../test-utils/operations.js'
 import { escapeRegExp } from '../test-utils/escape-regexp.js'
 import { renderWithProviders } from '../test-utils/render.js'
+import { expectPagerInside } from '../test-utils/browser-overflow.js'
 import {
   AUTHENTICATED_SNAPSHOT,
   createStepUpSession,
@@ -992,4 +993,29 @@ describe('ServiceAccountsPage secret instants in the detail panel', () => {
       expect(linesOccupiedBy(line, value), text).toBe(1)
     }
   })
+})
+
+describe('ServiceAccountsPage pager containment in Chromium', () => {
+  for (const language of ['en-US', 'zh-CN'] as const) {
+    it(`keeps the pager inside its column at 390×844 in ${language}`, async () => {
+      await page.viewport(390, 844)
+      const operations = createAdminOperations(
+        makeAdminBackend({
+          listServiceAccounts: () =>
+            Promise.resolve({ entries: [ACCOUNT], next_cursor: '' }),
+          getServiceAccount: () => Promise.resolve(ACCOUNT),
+        }),
+      )
+      const { container } = renderWithProviders(<ServiceAccountsPage />, {
+        operations,
+        language,
+      })
+
+      await screen.findByText(ACCOUNT.display_name)
+      await expectPagerInside((pager) => [
+        pager.parentElement,
+        container.firstElementChild as HTMLElement | null,
+      ])
+    })
+  }
 })

@@ -6,7 +6,10 @@ import { page, userEvent } from 'vitest/browser'
 import { SettingsPage } from './SettingsPage.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import { createAdminOperations, makeAdminBackend } from '../test-utils/operations.js'
-import { expectNoHorizontalOverflow } from '../test-utils/browser-overflow.js'
+import {
+  expectNoHorizontalOverflow,
+  expectPagerInside,
+} from '../test-utils/browser-overflow.js'
 import { expectNoAxeViolations } from '../test-utils/axe.js'
 import { settingKeyText } from '../test-utils/settings.js'
 import { uiKitResources } from '@speed/ui-kit'
@@ -1244,6 +1247,25 @@ describe('SettingsPage value controls in Chromium', () => {
         .getByRole('combobox', { name })
         .getBoundingClientRect().left
       expect(Math.abs(after - before)).toBeLessThanOrEqual(1)
+    })
+  }
+})
+
+describe('SettingsPage pager containment in Chromium', () => {
+  for (const language of ['en-US', 'zh-CN'] as const) {
+    it(`keeps the pager inside its section card at 390×844 in ${language}`, async () => {
+      await page.viewport(390, 844)
+      const operations = createAdminOperations(
+        makeAdminBackend({
+          listSettings: () => Promise.resolve(SETTINGS),
+        }),
+      )
+      renderWithProviders(<SettingsPage />, { operations, language })
+
+      await screen.findByText(settingKeyText('mail.retry'))
+      await expectPagerInside((pager) => [
+        pager.closest<HTMLElement>('.MuiCard-root'),
+      ])
     })
   }
 })

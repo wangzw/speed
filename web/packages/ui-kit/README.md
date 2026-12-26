@@ -1072,7 +1072,11 @@ the currently rendered rows and leaves other pages' keys untouched.
 scroll) switches the counter to the no-total wording, whose range ends at
 the last row the page shows: `DataTable` passes the rows it renders, a host
 that renders `TablePager` itself passes `rowsOnPage`, and an empty page or
-an absent `rowsOnPage` states no range. The pager's two
+an absent `rowsOnPage` states no range. The toolbar wraps within its own
+width when its container cannot hold one row (a 340 px section card at
+390×844, for example) and stays a single row when there is room, with the
+two directions wrapped together in previous-then-next order and every
+control inside the pager and its container's horizontal edges. The pager's two
 directions are never natively disabled: they stay in the Tab order and
 carry `aria-disabled` when they cannot be used. `unavailable` owns the
 list's context while a write runs, making both directions unavailable and

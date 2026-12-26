@@ -143,6 +143,111 @@ export async function expectColumnsVisibleAtContainerWidths({
   }
 }
 
+async function pagerRoots(): Promise<HTMLElement[]> {
+  await waitFor(() => {
+    expect(
+      document.querySelectorAll('.MuiTablePagination-root').length,
+      'the page rendered no table pager',
+    ).toBeGreaterThan(0)
+  })
+  await document.fonts.ready
+  return Array.from(
+    document.querySelectorAll<HTMLElement>('.MuiTablePagination-root'),
+  )
+}
+
+/**
+ * Assert the table pager and each container named by `containersOf` keep
+ * their content inside their own width, and that both direction buttons lie
+ * wholly inside every container and the viewport, previous before next on
+ * one row of the actions group.
+ */
+export async function expectPagerInside(
+  containersOf: (pager: HTMLElement) => readonly (HTMLElement | null)[],
+): Promise<void> {
+  const pagers = await pagerRoots()
+  for (const pager of pagers) {
+    const containers = containersOf(pager)
+    for (const container of containers) {
+      expect(
+        container,
+        'a container around the table pager is missing',
+      ).not.toBeNull()
+    }
+    const boxes: HTMLElement[] = [pager]
+    for (const container of containers) {
+      if (container !== null) boxes.push(container)
+    }
+    for (const box of boxes) {
+      expect(
+        box.scrollWidth,
+        'the table pager overflows its box horizontally',
+      ).toBeLessThanOrEqual(box.clientWidth + TOLERANCE)
+    }
+
+    // The page may scroll vertically; bring the pager into view so the
+    // viewport check sees its horizontal edges rather than the scroll offset.
+    pager.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const buttons = Array.from(
+      pager.querySelectorAll<HTMLElement>(
+        '.MuiTablePagination-actions button',
+      ),
+    )
+    expect(
+      buttons,
+      'the pager does not render exactly two direction buttons',
+    ).toHaveLength(2)
+    const rects = buttons.map((button) => button.getBoundingClientRect())
+    expect(
+      rects[0]!.left,
+      'the previous direction should sit before the next direction',
+    ).toBeLessThanOrEqual(rects[1]!.left)
+    expect(
+      Math.abs(rects[0]!.top - rects[1]!.top),
+      'the two directions should share one row',
+    ).toBeLessThanOrEqual(TOLERANCE)
+
+    for (const rect of rects) {
+      for (const container of containers) {
+        if (container === null) continue
+        const bounds = container.getBoundingClientRect()
+        expect(
+          rect.left,
+          'a direction button crosses its container left edge',
+        ).toBeGreaterThanOrEqual(bounds.left - TOLERANCE)
+        expect(
+          rect.right,
+          'a direction button crosses its container right edge',
+        ).toBeLessThanOrEqual(bounds.right + TOLERANCE)
+        expect(
+          rect.top,
+          'a direction button crosses its container top edge',
+        ).toBeGreaterThanOrEqual(bounds.top - TOLERANCE)
+        expect(
+          rect.bottom,
+          'a direction button crosses its container bottom edge',
+        ).toBeLessThanOrEqual(bounds.bottom + TOLERANCE)
+      }
+      expect(
+        rect.left,
+        'a direction button crosses the viewport left edge',
+      ).toBeGreaterThanOrEqual(-TOLERANCE)
+      expect(
+        rect.right,
+        'a direction button crosses the viewport right edge',
+      ).toBeLessThanOrEqual(window.innerWidth + TOLERANCE)
+      expect(
+        rect.top,
+        'a direction button crosses the viewport top edge',
+      ).toBeGreaterThanOrEqual(-TOLERANCE)
+      expect(
+        rect.bottom,
+        'a direction button crosses the viewport bottom edge',
+      ).toBeLessThanOrEqual(window.innerHeight + TOLERANCE)
+    }
+  }
+}
+
 function visibleHeaders(container: HTMLElement): string[] {
   return Array.from(container.querySelectorAll('thead th'))
     .filter((cell) => getComputedStyle(cell).display !== 'none')

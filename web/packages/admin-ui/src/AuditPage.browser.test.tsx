@@ -19,7 +19,10 @@ import {
   recordFixture,
 } from '../test-utils/operations.js'
 import type { AdminBackend } from '../test-utils/operations.js'
-import { expectNoHorizontalOverflow } from '../test-utils/browser-overflow.js'
+import {
+  expectNoHorizontalOverflow,
+  expectPagerInside,
+} from '../test-utils/browser-overflow.js'
 import { chipsIn } from '../test-utils/audit.js'
 import { adminUiResources } from './resources.js'
 import type { AdminAuditRecord } from './operations.js'
@@ -557,4 +560,30 @@ describe('AuditPage vocabulary layout in Chromium', () => {
       }
     }
   })
+})
+
+describe('AuditPage pager containment in Chromium', () => {
+  for (const language of ['en-US', 'zh-CN'] as const) {
+    it(`keeps the pager inside its column at 390×844 in ${language}`, async () => {
+      await page.viewport(390, 844)
+      const operations = createAdminOperations(
+        makeAdminBackend({
+          listRecords: () =>
+            Promise.resolve({ entries: [...RECORDS], next: '' }),
+          getAccount: () =>
+            Promise.resolve(accountFixture({ display_name: 'Ada Lovelace' })),
+        }),
+      )
+      const { container } = renderWithProviders(<AuditPage />, {
+        operations,
+        language,
+      })
+
+      await screen.findAllByText('Ada Lovelace')
+      await expectPagerInside((pager) => [
+        pager.parentElement,
+        container.firstElementChild as HTMLElement | null,
+      ])
+    })
+  }
 })
