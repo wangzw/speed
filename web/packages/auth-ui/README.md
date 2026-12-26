@@ -227,6 +227,9 @@ answer it again. A list with more than one factor offers "Use another
 method" beside the code or ceremony step to return to the list and answer
 the same step number with the other factor; choosing the factor already in
 progress returns to its code field or ceremony without another request.
+After the list closes, focus lands on the code field (or the passkey
+ceremony's first control) of the factor shown: the current factor when it is
+chosen again, and the newly chosen factor once its challenge step arrives.
 After a flow that went through the re-proof step the lost-method hint is
 omitted. While an answer is in flight, cancel sign-in stays focusable but
 refuses activation, so the answer can still settle. A passkey assertion

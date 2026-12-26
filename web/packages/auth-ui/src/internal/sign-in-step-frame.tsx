@@ -10,6 +10,7 @@ import type { AuthnOrganization } from '@speed/auth-core'
 import { parseOtpauth } from '@speed/auth-core/otpauth'
 import { webauthnStepOf } from '@speed/auth-core/webauthn'
 import type { OpenFlowState } from './flow.js'
+import { firstControl } from './step-focus.js'
 import { useAuthUiTranslation } from './translation.js'
 
 /** The factor kinds the sign-in family labels; anything else is shown as given. */
@@ -218,11 +219,16 @@ export function SignInStepFrame({
   >([])
   const [chosenKind, setChosenKind] = useState<string | null>(null)
   const [chosenFactorId, setChosenFactorId] = useState<string | null>(null)
-  const [switching, setSwitching] = useState(false)
+  // The step number the list was opened on: a new step hides the list in the
+  // same render, never after an effect.
+  const [switchingSeq, setSwitchingSeq] = useState<number | null>(null)
   const [singleFallback, setSingleFallback] = useState(false)
   const answerRef = useRef(onAnswer)
   answerRef.current = onAnswer
   const autoAnswered = useRef<number | null>(null)
+  const frameRef = useRef<HTMLDivElement>(null)
+  const focusContentAfterSwitch = useRef(false)
+  const switching = switchingSeq === step.seq
 
   const kindLabel = (kind: string): string => factorKindLabel(kind, t)
 
@@ -252,9 +258,22 @@ export function SignInStepFrame({
   }, [step])
 
   useEffect(() => {
-    setSwitching(false)
+    setSwitchingSeq(null)
     setSingleFallback(false)
   }, [step.seq])
+
+  // Choosing the current factor unmounts the list with its button, so the
+  // step's first control takes the focus the button dropped.
+  useEffect(() => {
+    if (switching || !focusContentAfterSwitch.current) {
+      return
+    }
+    focusContentAfterSwitch.current = false
+    const frame = frameRef.current
+    if (frame !== null) {
+      firstControl(frame)?.focus()
+    }
+  }, [switching])
 
   useEffect(() => {
     if (singleFactor && (failure !== null || heldCanceled)) {
@@ -412,7 +431,8 @@ export function SignInStepFrame({
 
   const chooseSwitch = (id: string): void => {
     if (id === chosenFactorId) {
-      setSwitching(false)
+      focusContentAfterSwitch.current = true
+      setSwitchingSeq(null)
       return
     }
     answer({ factor: id })
@@ -420,6 +440,7 @@ export function SignInStepFrame({
 
   return (
     <Box
+      ref={frameRef}
       role={title === null ? undefined : 'group'}
       aria-labelledby={title === null ? undefined : titleId}
       sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, width: '100%' }}
@@ -469,7 +490,7 @@ export function SignInStepFrame({
           <ActionButton
             type="button"
             unavailable={busy}
-            onClick={() => setSwitching(true)}
+            onClick={() => setSwitchingSeq(step.seq)}
           >
             {t('signInFlow.otherMethod')}
           </ActionButton>

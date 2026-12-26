@@ -9,13 +9,19 @@ import {
   openFlow,
 } from '@speed/test-utils/session-harness'
 import { installFakeTurnstile } from '@speed/test-utils/turnstile'
-import type { AuthnField, AuthnHumanGate, AuthnStep } from '@speed/auth-core'
+import type {
+  AuthSession,
+  AuthnField,
+  AuthnHumanGate,
+  AuthnStep,
+} from '@speed/auth-core'
 import enUS from '../locales/en-US.json' with { type: 'json' }
 import zhCN from '../locales/zh-CN.json' with { type: 'json' }
 import { expectNoAxeViolations } from '../../test-utils/axe.js'
 import { renderWithProviders } from '../../test-utils/render.js'
 import { FlowStepFields, HumanGatedFlowStep } from './flow-step.js'
 import type { OpenFlowState } from './flow.js'
+import { stepKey, useStepFocus } from './step-focus.js'
 import { PasswordSignInForm } from '../PasswordSignInForm.js'
 
 const TOTP_URI =
@@ -604,5 +610,182 @@ describe('SignInStepFrame switch-method focus in Chromium', () => {
       name: zhCN.signInFlow.factorKind.totp,
     })
     await waitFor(() => expect(document.activeElement).toBe(first))
+  })
+
+  const gate: AuthnHumanGate = {
+    phone: { required: false, provider: 'off' },
+    other: { required: false, provider: 'off' },
+  }
+
+  function SwitchFactorFlow({
+    session,
+    onAnswer,
+    stepMarker = false,
+  }: {
+    readonly session: AuthSession
+    readonly onAnswer: (seq: number, input: Record<string, string>) => void
+    readonly stepMarker?: boolean
+  }) {
+    const [current, setCurrent] = useState<OpenFlowState>({
+      seq: 1,
+      state: 'second',
+      next: {
+        kind: 'factor',
+        factors: [
+          { id: 'f1', kind: 'totp' },
+          { id: 'f2', kind: 'sms' },
+        ],
+      },
+    })
+    const surfaceRef = useStepFocus(stepKey(current))
+    return (
+      <div ref={surfaceRef}>
+        <HumanGatedFlowStep
+          session={session}
+          humanGate={gate}
+          step={current}
+          busy={false}
+          onAnswer={(input) => {
+            onAnswer(current.seq, input)
+            if (typeof input.factor === 'string') {
+              setCurrent({
+                seq: current.seq + 1,
+                state: 'second',
+                next: {
+                  kind: 'challenge',
+                  fields: [{ name: 'code', kind: 'code', required: true }],
+                },
+              })
+            }
+          }}
+          onUnsupported={vi.fn()}
+        />
+        {stepMarker ? <span data-step-seq={current.seq} /> : null}
+      </div>
+    )
+  }
+
+  it('returns focus to the current factor’s code input when its list entry closes the list', async () => {
+    const harness = makeHarness({})
+    const onAnswer = vi.fn()
+    renderWithProviders(
+      <SwitchFactorFlow session={harness.session} onAnswer={onAnswer} />,
+    )
+    const user = userEvent.setup()
+    await user.click(
+      screen.getByRole('button', { name: zhCN.signInFlow.factorKind.totp }),
+    )
+    await screen.findByLabelText(zhCN.smsSignIn.codeLabel)
+    await user.click(
+      screen.getByRole('button', { name: zhCN.signInFlow.otherMethod }),
+    )
+    const current = screen.getByRole('button', {
+      name: zhCN.signInFlow.factorKind.totp,
+    })
+    await waitFor(() => expect(current).toHaveFocus())
+
+    await user.click(current)
+    const code = await screen.findByLabelText(zhCN.smsSignIn.codeLabel)
+    await waitFor(() =>
+      expect(
+        document.activeElement,
+        `after closing the list on the current factor; document.activeElement is ${describeActiveElement()}`,
+      ).toBe(code),
+    )
+    expect(onAnswer.mock.calls).toEqual([[1, { factor: 'f1' }]])
+    console.info(`current-factor focus snapshot: ${describeActiveElement()}`)
+  })
+
+  it('returns focus to the chosen factor’s code input and never renders the list on the new challenge step', async () => {
+    const harness = makeHarness({})
+    const onAnswer = vi.fn()
+    renderWithProviders(
+      <SwitchFactorFlow
+        session={harness.session}
+        onAnswer={onAnswer}
+        stepMarker
+      />,
+    )
+    const user = userEvent.setup()
+    await user.click(
+      screen.getByRole('button', { name: zhCN.signInFlow.factorKind.totp }),
+    )
+    await screen.findByLabelText(zhCN.smsSignIn.codeLabel)
+    await user.click(
+      screen.getByRole('button', { name: zhCN.signInFlow.otherMethod }),
+    )
+    const first = screen.getByRole('button', {
+      name: zhCN.signInFlow.factorKind.totp,
+    })
+    await waitFor(() => expect(first).toHaveFocus())
+
+    const listStep =
+      document.querySelector('[data-step-seq]')?.getAttribute('data-step-seq') ??
+      ''
+    const nextStep = String(Number(listStep) + 1)
+    const candidateLabels = [
+      zhCN.signInFlow.factorKind.totp,
+      zhCN.signInFlow.factorKind.sms,
+    ]
+    const containsCandidate = (node: Node): boolean =>
+      node instanceof Element &&
+      [node, ...node.querySelectorAll('*')].some(
+        (element) =>
+          element.tagName === 'BUTTON' &&
+          candidateLabels.includes((element.textContent ?? '').trim()),
+      )
+    const snapshots: { step: string; candidates: boolean }[] = []
+    let step = listStep
+    let candidates = true
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        if (record.type === 'attributes') {
+          step =
+            (record.target as Element).getAttribute('data-step-seq') ?? ''
+        } else if (record.type === 'childList') {
+          if (Array.from(record.removedNodes).some(containsCandidate)) {
+            candidates = false
+          }
+          if (Array.from(record.addedNodes).some(containsCandidate)) {
+            candidates = true
+          }
+        }
+        snapshots.push({ step, candidates })
+      }
+    })
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['data-step-seq'],
+    })
+    try {
+      await user.click(
+        screen.getByRole('button', { name: zhCN.signInFlow.factorKind.sms }),
+      )
+      const code = await screen.findByLabelText(zhCN.smsSignIn.codeLabel)
+      const newStepSnapshots = snapshots.filter(
+        (snapshot) => snapshot.step === nextStep,
+      )
+      expect(
+        newStepSnapshots.length > 0 &&
+          newStepSnapshots.every((snapshot) => !snapshot.candidates),
+        `candidate buttons rendered with the new challenge step; snapshots: ${JSON.stringify(snapshots)}`,
+      ).toBe(true)
+      await waitFor(() =>
+        expect(
+          document.activeElement,
+          `after choosing another factor; document.activeElement is ${describeActiveElement()}; snapshots: ${JSON.stringify(snapshots)}`,
+        ).toBe(code),
+      )
+      expect(onAnswer).toHaveBeenLastCalledWith(2, { factor: 'f2' })
+      console.info(`other-factor focus snapshot: ${describeActiveElement()}`)
+      console.info(
+        `other-factor observer snapshots: ${JSON.stringify(snapshots)}`,
+      )
+    } finally {
+      observer.disconnect()
+    }
   })
 })
