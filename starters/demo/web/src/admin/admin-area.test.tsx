@@ -1,10 +1,13 @@
 import { QueryClientProvider } from '@tanstack/react-query'
 import { toolbarClasses } from '@mui/material/Toolbar'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import type { RequestFn, RequestOptions } from '@speed/api-client'
+import { getAuthnProfileGetQueryKey } from '@speed/api-sdk'
+import { attachSession } from '@speed/auth-core'
+import type { AuthSnapshot } from '@speed/auth-core'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
 import { createI18n, I18nextProvider, registerNamespace } from '@speed/i18n'
 import {
@@ -28,7 +31,12 @@ import { DEMO_NAMESPACE, demoResources } from '../resources.js'
 import { adminShellRoutes } from '../routes.js'
 import { hasCoarsePointerTouchTarget } from '../test-utils/emitted-css.js'
 import { createHarnessClient } from '../test-utils/render.js'
-import { createTestSession } from '../test-utils/session.js'
+import { profileWithVerification } from '../test-utils/profile.js'
+import {
+  authenticatedSnapshot,
+  createTestSession,
+  readyFeatures,
+} from '../test-utils/session.js'
 import { AdminArea } from './admin-area.js'
 
 afterEach(() => {
@@ -83,6 +91,7 @@ function renderAdminArea(
   frame: {
     readonly shellLayout?: 'topbar' | 'sidebar'
     readonly sidebarCollapsed?: boolean
+    readonly snapshot?: AuthSnapshot
   } = {},
 ) {
   const i18n = createI18n({
@@ -98,12 +107,13 @@ function renderAdminArea(
   registerNamespace(i18n, DEMO_NAMESPACE, demoResources)
 
   const services: SpeedAppServices = {
-    session: createTestSession(),
+    session: createTestSession(frame.snapshot),
     api: createHarnessClient(),
     queryClient: createQueryClient(),
   }
+  attachSession(services.session)
 
-  return render(
+  const result = render(
     <I18nextProvider i18n={i18n}>
       <AppThemeProvider i18n={i18n}>
         <AppServicesProvider services={services}>
@@ -130,6 +140,25 @@ function renderAdminArea(
       </AppThemeProvider>
     </I18nextProvider>,
   )
+  return { ...result, queryClient: services.queryClient }
+}
+
+const VERIFICATION_REGION = new RegExp(demoEnUS.verificationBanner.region)
+
+function bindProfile(state: string, email: string): void {
+  const profile = profileWithVerification(state, email)
+  const requestFn = (<T,>(path: string): Promise<T> =>
+    path === '/api/v1/auth/me'
+      ? Promise.resolve(profile as T)
+      : Promise.reject(new Error(`unanswered ${path}`))) as RequestFn
+  bindRequestFn(requestFn)
+}
+
+function operator(): AuthSnapshot {
+  return authenticatedSnapshot({
+    system: ['platform:read'],
+    features: readyFeatures('authn.identifiers.email'),
+  })
 }
 
 describe('AdminArea', () => {
@@ -402,5 +431,44 @@ describe('AdminArea', () => {
         tAdmin('invitations.issued.delivery.not_configured'),
       ),
     ).toBeInTheDocument()
+  })
+
+  it('shows the verification prompt inside the admin frame while verification is pending', async () => {
+    bindProfile('pending', 'ada@x.test')
+    renderAdminArea(undefined, { snapshot: operator() })
+
+    const region = await screen.findByRole('region', {
+      name: VERIFICATION_REGION,
+    })
+    expect(region).toHaveTextContent(
+      demoEnUS.verificationBanner.pending.replace('{{email}}', 'ada@x.test'),
+    )
+    expect(
+      within(region).getByRole('link', {
+        name: demoEnUS.verificationBanner.verify,
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('reminds an operator without an email to add one inside the admin frame', async () => {
+    bindProfile('none', '')
+    renderAdminArea(undefined, { snapshot: operator() })
+
+    const region = await screen.findByRole('region', {
+      name: VERIFICATION_REGION,
+    })
+    expect(region).toHaveTextContent(demoEnUS.verificationBanner.noEmail)
+  })
+
+  it('shows no verification prompt in the admin frame once the email is verified', async () => {
+    bindProfile('verified', 'ada@x.test')
+    const { queryClient } = renderAdminArea(undefined, { snapshot: operator() })
+
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryState(getAuthnProfileGetQueryKey())?.status,
+      ).toBe('success'),
+    )
+    expect(screen.queryByRole('region', { name: VERIFICATION_REGION })).toBeNull()
   })
 })

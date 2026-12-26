@@ -258,7 +258,11 @@ program beside this directory embeds with `go:embed` and serves through
   change-address form and sends nothing, even after the form is closed. It is a
   `region`, not a live region, and it has no close control: it stays until the
   address is proved. Its predicate is `contactVerificationPending` in
-  `src/contact-verification.ts`.
+  `src/contact-verification.ts`. An operator whose account has no email
+  (`contactEmailMissing`) gets a separate add-email reminder in the same
+  banner, in the tenant frame and the admin area alike; its action lands on
+  `/account?add=email`, which opens the add form on the profile pane. A banner
+  action is not rendered while the current location is already its landing.
 - **The anonymous password reset has its own page and entry.**
   `/password-reset` (`src/pages/password-reset-page.tsx`) renders
   auth-ui's `PasswordResetScreen` outside both shells: the viewer arrives

@@ -154,7 +154,20 @@ test('first-registration: a new visitor reaches a personal organization, and occ
       ),
     ).toBeVisible()
 
-    await expect(verificationBanner(page, account.email)).toBeVisible()
+    const banner = verificationBanner(page, account.email)
+    await expect(banner).toBeVisible()
+    await expect(
+      banner.getByRole('link', {
+        name: copy('demo', 'verificationBanner.verify'),
+        exact: true,
+      }),
+    ).toHaveCount(0)
+    await expect(
+      banner.getByRole('link', {
+        name: copy('demo', 'verificationBanner.change'),
+        exact: true,
+      }),
+    ).toBeVisible()
   })
 
   await test.step('the code from the process log proves the address', async () => {

@@ -17,6 +17,7 @@ import {
 } from '../account-entry.js'
 import { useAppServices } from '../app-services.js'
 import { CallbackLandingNotice } from '../callback-error-notice.js'
+import { ContactVerificationBanner } from '../contact-verification-banner.js'
 import { AccountEntry, AppBrand, UserMenu } from '../chrome.js'
 import type { AccountMenuDestination } from '../chrome.js'
 import { TENANT_HOME_PATH } from '../pages/not-found-page.js'
@@ -95,6 +96,7 @@ export function AdminArea({
       shellLayout={shellLayout}
       sidebarCollapsed={sidebarCollapsed}
       onSidebarCollapsedChange={onSidebarCollapsedChange}
+      banner={<ContactVerificationBanner />}
     >
       <Box sx={{ mb: 2, maxWidth: 960, '&:empty': { display: 'none' } }}>
         <CallbackLandingNotice namespace={ADMIN_UI_NAMESPACE} />

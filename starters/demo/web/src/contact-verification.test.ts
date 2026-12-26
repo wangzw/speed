@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  contactEmailMissing,
   contactVerificationPending,
   type VerificationProfile,
 } from './contact-verification.js'
@@ -17,5 +18,18 @@ describe('contactVerificationPending', () => {
     expect(contactVerificationPending(verified)).toBe(false)
     expect(contactVerificationPending(none)).toBe(false)
     expect(contactVerificationPending({})).toBe(false)
+  })
+})
+
+describe('contactEmailMissing', () => {
+  it('answers true only for the none state', () => {
+    expect(contactEmailMissing({ verification: { state: 'none' } })).toBe(true)
+    expect(contactEmailMissing({ verification: { state: 'pending' } })).toBe(
+      false,
+    )
+    expect(contactEmailMissing({ verification: { state: 'verified' } })).toBe(
+      false,
+    )
+    expect(contactEmailMissing({})).toBe(false)
   })
 })

@@ -318,6 +318,7 @@ test('operator-first-run: the operator proves the email and lands the first sett
     await expect(valueField(page)).toHaveAccessibleDescription(refusal)
     await expect(valueField(page)).toHaveAttribute('aria-invalid', 'true')
 
+    await expect(verificationBanner(page, OPERATOR.identifier)).toBeVisible()
     await expect(valueField(page)).toHaveValue(NEW_VALUE)
     await expect(
       row.getByText(copy('adminUi', 'settings.state.default'), {

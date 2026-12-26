@@ -1,18 +1,28 @@
-import { act, screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { page } from 'vitest/browser'
+import { page, userEvent as browserUserEvent } from 'vitest/browser'
+import { accountUiResources } from '@speed/account-ui'
+import { bindRequestFn } from '@speed/api-sdk/runtime'
 import { layoutKitResources } from '@speed/layout-kit'
+import { createBackend } from './a11y/backends.js'
 import demoEnUS from './locales/en-US.json' with { type: 'json' }
 import { ACCOUNT_SECTION_PATHS } from './paths.js'
 import { renderDemoApp } from './test-utils/render.js'
 import {
   authenticatedSnapshot,
   createTestSession,
+  readyFeatures,
 } from './test-utils/session.js'
 
 const layoutEnUS = layoutKitResources['en-US'] as {
   readonly appShell: { readonly openNav: string }
+}
+
+const accountEnUS = accountUiResources['en-US'] as {
+  readonly identifiers: {
+    readonly add: { readonly value: { readonly labelEmail: string } }
+  }
 }
 
 beforeEach(() => {
@@ -92,5 +102,43 @@ describe('focus after a page change in the demo host', () => {
     await waitFor(() => {
       expect(document.activeElement).toBe(heading)
     })
+  })
+
+  it('lands on the profile heading with the add form open after the add-email reminder navigates', async () => {
+    await page.viewport(1280, 900)
+    bindRequestFn(createBackend('empty'))
+    renderDemoApp({
+      session: createTestSession(
+        authenticatedSnapshot({
+          system: ['tenant.read'],
+          features: readyFeatures('authn.identifiers.email'),
+        }),
+      ),
+    })
+
+    const reminderRegion = {
+      name: new RegExp(demoEnUS.verificationBanner.region),
+    }
+    const link = within(
+      await screen.findByRole('region', reminderRegion),
+    ).getByRole('link', { name: demoEnUS.verificationBanner.add })
+    await browserUserEvent.click(link)
+
+    const heading = await screen.findByRole('heading', {
+      level: 1,
+      name: demoEnUS.account.sections.profile,
+    })
+    await waitFor(() => {
+      expect(document.activeElement).toBe(heading)
+    })
+    const input = await screen.findByLabelText(
+      accountEnUS.identifiers.add.value.labelEmail,
+    )
+    expect(input).not.toHaveFocus()
+    expect(
+      within(screen.getByRole('region', reminderRegion)).queryByRole('link', {
+        name: demoEnUS.verificationBanner.add,
+      }),
+    ).toBeNull()
   })
 })

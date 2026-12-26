@@ -149,6 +149,7 @@
     "region": "Email verification",
     "pending": "Verify {{email}} to lift the restrictions on your account.",
     "pendingNoEmail": "Add an email address to lift the restrictions on your account.",
+    "noEmail": "Your account has no email address, so we cannot reach you by email.",
     "verify": "Verify now",
     "add": "Add an email address",
     "change": "Change email"

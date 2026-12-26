@@ -37,6 +37,37 @@ export const ACCOUNT_SECTION_PATHS: Record<AccountSection, string> = {
   preferences: `${ACCOUNT_PATH}/preferences`,
 }
 
+/** A query parameter the profile section acts on when the account path lands with it. */
+export interface AccountLanding {
+  readonly name: string
+  readonly value: string
+}
+
+/** Opens the verification section's change-address form. */
+export const CHANGE_EMAIL_LANDING: AccountLanding = {
+  name: 'change',
+  value: 'email',
+}
+
+/** Starts verifying the target address from the code step. */
+export const VERIFY_LANDING: AccountLanding = { name: 'verify', value: '1' }
+
+/** Opens the email card's add form. */
+export const ADD_EMAIL_LANDING: AccountLanding = { name: 'add', value: 'email' }
+
+/** The account path carrying one landing parameter. */
+export function accountLandingPath(landing: AccountLanding): string {
+  return `${ACCOUNT_PATH}?${landing.name}=${landing.value}`
+}
+
+/** Whether the query carries the landing parameter with its value. */
+export function hasAccountLanding(
+  query: URLSearchParams,
+  landing: AccountLanding,
+): boolean {
+  return query.get(landing.name) === landing.value
+}
+
 export const NOTIFICATIONS_PATH: string = notificationRoutes[0]?.path ?? '/'
 
 export const ACCOUNT_CALLBACK_PATH = '/account/callback'

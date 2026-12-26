@@ -77,6 +77,10 @@ import type { AccountSection } from '../paths.js'
 import {
   ACCOUNT_CALLBACK_PATH,
   ACCOUNT_SECTION_PATHS,
+  ADD_EMAIL_LANDING,
+  CHANGE_EMAIL_LANDING,
+  VERIFY_LANDING,
+  hasAccountLanding,
 } from '../paths.js'
 import { navigateToAuthorizationUrl } from '../sign-in-navigation.js'
 import { useCallbackLanding } from '../use-callback-landing.js'
@@ -472,8 +476,12 @@ export function AccountSettingsPage({
   const { t: tAccount, i18n: i18nAccount } = useTranslation(ACCOUNT_UI_NAMESPACE)
   const { path: pathname, search } = useLocationPath()
   const landing = new URLSearchParams(search)
-  const changeOpen = landing.get('change') === 'email'
-  const verifyLanding = landing.get('verify') === '1' && !changeOpen
+  const changeOpen = hasAccountLanding(landing, CHANGE_EMAIL_LANDING)
+  const verifyLanding = hasAccountLanding(landing, VERIFY_LANDING) && !changeOpen
+  const addLanding =
+    hasAccountLanding(landing, ADD_EMAIL_LANDING) &&
+    !changeOpen &&
+    !verifyLanding
   const navigate = useNavigate()
   const profile = useAuthnProfileGet()
   const socialMethods = useSocialMethodsAvailable(session)
@@ -507,6 +515,19 @@ export function AccountSettingsPage({
   }
   const [openSecurityRow, setOpenSecurityRow] = useState<string | null>(null)
   const [addEmailSignal, setAddEmailSignal] = useState(0)
+  const addLanded = useRef(false)
+  const addOffered =
+    section === 'profile' &&
+    profile.data !== undefined &&
+    emailIdentifierServed &&
+    profile.data.verification?.state !== 'pending'
+  useEffect(() => {
+    if (!addLanding || !addOffered || addLanded.current) {
+      return
+    }
+    addLanded.current = true
+    setAddEmailSignal((count) => count + 1)
+  }, [addLanding, addOffered])
   const [phoneFormOpen, setPhoneFormOpen] = useState(false)
   const phoneFeedback = useWriteFeedback()
   const resolvePhoneFailure = useCallback(

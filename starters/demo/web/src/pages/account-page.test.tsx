@@ -100,7 +100,10 @@ const accountEnUS = accountUiResources['en-US'] as {
       readonly email: string
       readonly phone: string
     }
-    readonly add: { readonly open: string }
+    readonly add: {
+      readonly open: string
+      readonly value: { readonly labelEmail: string }
+    }
     readonly addEmail: { readonly open: string }
     readonly emailEmpty: { readonly title: string }
     readonly axes: {
@@ -294,6 +297,92 @@ describe('AccountSettingsPage', () => {
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
     expect(sends()).toHaveLength(0)
+  })
+
+  describe('with add=email', () => {
+    const EMAIL_FEATURES = ['authn.identifiers.email']
+
+    async function settle(): Promise<void> {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+    }
+
+    it('opens the add form with focus in the email field when the account has no email', async () => {
+      renderAccount('?add=email', {
+        backend: createBackend('empty'),
+        features: EMAIL_FEATURES,
+      })
+
+      const input = await screen.findByLabelText(
+        accountEnUS.identifiers.add.value.labelEmail,
+      )
+      await waitFor(() => expect(input).toHaveFocus())
+      expect(window.location.search).toBe('?add=email')
+    })
+
+    it('opens the add form with focus in the email field once the feature document settles after the profile', async () => {
+      bindRequestFn(createBackend('empty'))
+      window.history.replaceState({}, '', `${ACCOUNT_PATH}?add=email`)
+      const signedIn = authenticatedSnapshot({ features: { state: 'pending' } })
+      const session = createTestSession(signedIn)
+      renderDemoApp({ session })
+
+      await screen.findByLabelText(accountEnUS.profile.displayName.label)
+      await settle()
+      act(() => {
+        session.set({ ...signedIn, features: readyFeatures(...EMAIL_FEATURES) })
+      })
+
+      const input = await screen.findByLabelText(
+        accountEnUS.identifiers.add.value.labelEmail,
+      )
+      await waitFor(() => expect(input).toHaveFocus())
+    })
+
+    it('leaves the add form closed while verification is pending', async () => {
+      renderAccount('?add=email', {
+        backend: createBackend('data'),
+        features: EMAIL_FEATURES,
+      })
+
+      await screen.findByText(
+        (accountEnUS.verification.target ?? '').replace(
+          '{{email}}',
+          'user@example.com',
+        ),
+      )
+      await settle()
+      expect(
+        screen.queryByLabelText(accountEnUS.identifiers.add.value.labelEmail),
+      ).toBeNull()
+    })
+
+    it('leaves the add form closed when the deployment cannot add an email', async () => {
+      renderAccount('?add=email', {
+        backend: createBackend('empty'),
+        features: [],
+      })
+
+      await screen.findByLabelText(accountEnUS.profile.displayName.label)
+      await settle()
+      expect(
+        screen.queryByLabelText(accountEnUS.identifiers.add.value.labelEmail),
+      ).toBeNull()
+    })
+
+    it('yields to change=email when both are present', async () => {
+      renderAccount('?add=email&change=email', {
+        backend: createBackend('empty'),
+        features: EMAIL_FEATURES,
+      })
+
+      await screen.findByLabelText(accountEnUS.profile.displayName.label)
+      await settle()
+      expect(
+        screen.queryByLabelText(accountEnUS.identifiers.add.value.labelEmail),
+      ).toBeNull()
+    })
   })
 
   it('keeps sending nothing after the change form is closed', async () => {
