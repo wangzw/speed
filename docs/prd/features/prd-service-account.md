@@ -128,9 +128,9 @@
 
 ### REQ-service-account-008
 
-组织管理面删除服务账户之前必须要求两次确认，并说明会一并移除它的服务密钥与角色绑定。
+组织管理面删除服务账户之前必须要求确认一次，并要求勾选已了解后果，确认文案说明会一并移除它的服务密钥与角色绑定。
 
-- **验收**：删除需两次确认后才生效，确认文案说明会一并移除服务密钥与角色绑定；任一次取消都不发出删除，服务账户保持原状。
+- **验收**：删除需勾选已了解后果并确认一次后才生效，确认文案说明会一并移除服务密钥与角色绑定；取消或不勾选都不发出删除，服务账户保持原状。
 - **状态**：已实现
 - **端到端测试**：`starters/demo/web/e2e/specs/journey-service-account-for-tool.spec.ts` `service-account-for-tool: deleting the service account stops its secret and removes it from the list`
 
