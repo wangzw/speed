@@ -482,10 +482,10 @@ test('impersonation-for-support: the operator acts as a member and the record an
     )
 
     let startPosts = 0
-    const countStartPost = (request: Request): void => {
+    const countStartPost = (outgoing: Request): void => {
       if (
-        request.method() === 'POST' &&
-        new URL(request.url()).pathname === '/api/v1/auth/impersonation'
+        outgoing.method() === 'POST' &&
+        new URL(outgoing.url()).pathname === '/api/v1/auth/impersonation'
       ) {
         startPosts += 1
       }
