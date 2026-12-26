@@ -1167,17 +1167,20 @@
     "listRegion": "Service accounts list",
     "loading": "Loading service accounts",
     "empty": {
-      "title": "No service accounts",
-      "description": "This organization has no service accounts yet."
+      "title": "No service accounts yet",
+      "description": "A service account is for a tool such as a script or CI job: bind it roles, issue it a service secret, and the tool calls this organization's APIs with that secret.",
+      "descriptionPlatform": "A platform service account is for a tool such as an operations script or CI job: bind it platform roles, issue it a service secret, and the tool calls the platform administration APIs with that secret."
     },
     "error": {
       "title": "Service accounts could not be loaded",
       "description": "This content didn't load. Try again shortly."
     },
     "retry": "Retry",
-    "createButton": "New",
+    "createButton": "New service account",
+    "platformDescription": "These service accounts belong to the platform organization \"{{organization}}\". They can be bound platform roles to hold platform permissions, and serve tools that call the platform administration APIs. Service accounts of business organizations are not listed here.",
     "column": {
       "displayName": "Display name",
+      "identifier": "Identifier",
       "status": "Status",
       "createdAt": "Created",
       "actions": "Actions"
@@ -1191,18 +1194,21 @@
       "title": "Status",
       "submitActive": "Disable",
       "submitDisabled": "Enable",
-      "disabledSaved": "Service account \"{{name}}\" disabled",
+      "disableNote": "Once disabled, its service secrets can no longer be exchanged for access tokens or presented directly.",
+      "disabledSaved": "Service account \"{{name}}\" disabled; its service secrets can no longer be used",
       "enabledSaved": "Service account \"{{name}}\" enabled"
     },
     "create": {
       "title": "New service account",
       "displayNameLabel": "Display name",
+      "hint": "After it is created you can bind it roles and issue it service secrets.",
+      "hintPlatform": "It will belong to the platform organization \"{{organization}}\". After it is created you can bind it platform roles and issue it service secrets.",
       "submit": "Create",
       "submitUnavailable": "Enter a display name.",
       "discardTitle": "Discard unsaved changes",
       "discardMessage": "Closing the panel discards what you entered.",
       "discardConfirm": "Discard",
-      "created": "Service account \"{{name}}\" created"
+      "created": "Service account \"{{name}}\" created. Next, bind it roles and issue it service secrets."
     },
     "detail": {
       "identifierLabel": "Identifier",
@@ -1245,6 +1251,7 @@
         "title": "No service secrets",
         "description": "This service account has no service secret."
       },
+      "none": "No service secrets yet.",
       "column": {
         "label": "Label",
         "issuer": "Issuer",
@@ -1270,12 +1277,13 @@
       "issued": "Service secret \"{{label}}\" issued for service account \"{{account}}\"",
       "issuedUnnamed": "A service secret was issued for service account \"{{account}}\"",
       "handedOver": "Service secret \"{{label}}\":",
+      "oneTimeTitle": "This service secret is shown only once. Copy it now.",
       "copy": "Copy service secret",
       "close": "Close",
       "closeAria": "Close the service secret \"{{label}}\" panel for service account \"{{account}}\"",
-      "discardTitle": "Discard the open service secret",
-      "discardMessage": "Closing the service account details discards this secret that is shown only once.",
-      "discardConfirm": "Discard",
+      "discardTitle": "Make sure you saved this service secret",
+      "discardMessage": "After closing you cannot view this service secret again. The secret itself stays valid; only this one view is lost.",
+      "discardConfirm": "I saved it, close",
       "revoke": "Revoke",
       "revokeAria": "Revoke secret {{label}}",
       "revokeTitle": "Revoke service secret",
@@ -1307,6 +1315,12 @@
       "roleLabel": "Role",
       "roleNone": "Choose a role",
       "allRolesBound": "There are no roles to bind.",
+      "permissionCount_one": "{{count}} permission",
+      "permissionCount_other": "{{count}} permissions",
+      "noPermission": "No permissions",
+      "builtin": "Built-in",
+      "emptyRoleHint": "This role grants no permission yet, so the tool could do nothing with it. Grant it permissions on the roles page first.",
+      "rolesPageLink": "Open Roles and permissions",
       "bind": "Bind role",
       "unbind": "Unbind",
       "unbindAria": "Unbind role {{role}}",
