@@ -475,6 +475,29 @@ describe('FlowStep labels', () => {
   })
 })
 
+describe('FlowStep autofill', () => {
+  it('asks the password manager for the current password, a username and a one-time code', () => {
+    render({
+      kind: 'challenge',
+      fields: [
+        { name: 'identifier', kind: 'text' },
+        { name: 'password', kind: 'password', secret: true },
+        { name: 'code', kind: 'code', secret: true },
+      ],
+    })
+
+    expect(
+      screen.getByLabelText(zhCN.flowStep.field.password),
+    ).toHaveAttribute('autocomplete', 'current-password')
+    expect(
+      screen.getByLabelText(zhCN.flowStep.codeLabel),
+    ).toHaveAttribute('autocomplete', 'one-time-code')
+    expect(
+      screen.getByLabelText(zhCN.flowStep.field.identifier),
+    ).toHaveAttribute('autocomplete', 'username')
+  })
+})
+
 const OTPAUTH_URI =
   'otpauth://totp/Example%20Co:alice%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=Example%20Co'
 const OTPAUTH_SECRET_GROUPED = 'JBSW Y3DP EHPK 3PXP'

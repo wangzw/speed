@@ -10,7 +10,7 @@ import Box from '@mui/material/Box'
 import CircularProgress from '@mui/material/CircularProgress'
 import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
-import type { AuthnStep } from '@speed/auth-core'
+import type { AuthnField, AuthnStep } from '@speed/auth-core'
 import { formatSecretForDisplay, parseOtpauth } from '@speed/auth-core/otpauth'
 import { WebauthnError, runWebauthn, webauthnStepOf } from '@speed/auth-core/webauthn'
 import {
@@ -41,6 +41,16 @@ const FACTOR_KIND_KEYS: Readonly<Record<string, string>> = {
 function fieldLabel(name: string, t: (key: string) => string): string {
   const key = FIELD_LABEL_KEYS[name]
   return key === undefined ? name : t(key)
+}
+
+function fieldAutoComplete(field: AuthnField): string {
+  if (field.name === 'password') {
+    return 'current-password'
+  }
+  if (field.name === 'identifier') {
+    return 'username'
+  }
+  return field.secret === true ? 'one-time-code' : 'off'
 }
 
 function factorKindLabel(kind: string, t: (key: string) => string): string {
@@ -295,7 +305,7 @@ export function FlowStep({
               }
               required={field.required === true}
               fullWidth
-              autoComplete={field.secret === true ? 'one-time-code' : 'off'}
+              autoComplete={fieldAutoComplete(field)}
             />
           )
         })}
