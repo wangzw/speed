@@ -950,7 +950,7 @@ describe('AccountsPage panel sections', () => {
     )
     await confirmDialog(user, zhCN.accounts.removeIdentifier.confirmLabel)
     await waitForCondition(() => {
-      expect(removed).toEqual(['ada@example.com'])
+      expect(removed).toEqual(['ident-ada-email'])
     })
     expect(
       await within(panel).findByText(
@@ -964,6 +964,7 @@ describe('AccountsPage panel sections', () => {
 
   it('moves focus to the next remaining identifier remove control after one is removed', async () => {
     const user = userEvent.setup()
+    const removed: string[] = []
     let identifiers: AdminAccount['identifiers'] = [
       { id: 'ident-a', kind: 'email', value: 'a@example.com', proven: true, sign_in: false, contact: false, default_contact: false },
       { id: 'ident-b', kind: 'email', value: 'b@example.com', proven: true, sign_in: false, contact: false, default_contact: false },
@@ -973,8 +974,9 @@ describe('AccountsPage panel sections', () => {
       getAccount: () =>
         Promise.resolve(accountFixture({ display_name: 'Operator', identifiers })),
       removeIdentifier: (input) => {
+        removed.push(input.identifier)
         identifiers = identifiers.filter(
-          (identifier) => identifier.value !== input.identifier,
+          (identifier) => identifier.id !== input.identifier,
         )
         return Promise.resolve()
       },
@@ -1000,6 +1002,7 @@ describe('AccountsPage panel sections', () => {
         }),
       ).toHaveFocus()
     })
+    expect(removed).toEqual(['ident-b'])
   })
 
   it('keeps focus in the identifiers section after the last identifier is removed', async () => {
@@ -1012,7 +1015,7 @@ describe('AccountsPage panel sections', () => {
         Promise.resolve(accountFixture({ display_name: 'Operator', identifiers })),
       removeIdentifier: (input) => {
         identifiers = identifiers.filter(
-          (identifier) => identifier.value !== input.identifier,
+          (identifier) => identifier.id !== input.identifier,
         )
         return Promise.resolve()
       },

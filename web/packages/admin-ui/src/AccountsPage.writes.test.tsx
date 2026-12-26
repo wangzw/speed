@@ -257,7 +257,7 @@ describe('AccountsPage', () => {
     )
     await confirmDialog(user, zhCN.accounts.removeIdentifier.confirmLabel)
     await waitForCondition(() => {
-      expect(removed).toEqual(['ada@example.com'])
+      expect(removed).toEqual(['ident-ada-email'])
     })
   })
 
