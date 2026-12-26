@@ -288,9 +288,11 @@ not a closed set -- and `SocialProviderConfig`, `SocialCallbackHandler`),
 the re-exported `PasswordResetChannel`, `AuthorizeConsentScreen` with
 `AuthorizeConsentScreenProps`, `AuthorizeOperations`,
 `AuthorizeRequestSummary` and `AuthorizeDecision`, the impersonation
-surface (`ImpersonationBanner`, the notice provider and its consumers --
-including the provider-reading `ImpersonationNoticeBanner` and
-`ImpersonationNoticeIndicator`), and the resource pair
+surface (`ImpersonationBanner`, `ImpersonationEndedNotice` with
+`ImpersonationEndedNoticeProps` and `ImpersonationEnding`, the notice
+provider and its consumers -- including the provider-reading
+`ImpersonationNoticeBanner` and `ImpersonationNoticeIndicator`), and the
+resource pair
 (`AUTH_UI_NAMESPACE`, `authUiResources`). Prop tables and behaviour live in
 the README; `tsc -p tsconfig.json` type-checks every consumer-visible
 signature.

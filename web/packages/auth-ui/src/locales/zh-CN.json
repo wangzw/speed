@@ -345,7 +345,13 @@
     "ended": "代为操作已结束。",
     "impersonating": "代为操作中",
     "collapse": "收起代为操作提示",
-    "expand": "展开代为操作提示"
+    "expand": "展开代为操作提示",
+    "endedNotice": {
+      "ended": "已结束代{{subject}}操作，你已回到自己的账户。",
+      "expired": "代{{subject}}操作已到期，你已回到自己的账户。",
+      "elsewhere": "代{{subject}}操作已结束，你已回到自己的账户。",
+      "dismiss": "关闭提示"
+    }
   },
   "throttle": {
     "retryAfter": "尝试次数过多，请在 {{seconds}} 秒后重试。",

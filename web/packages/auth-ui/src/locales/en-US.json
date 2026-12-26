@@ -345,7 +345,13 @@
     "ended": "Impersonation ended.",
     "impersonating": "Impersonating",
     "collapse": "Collapse the impersonation notice",
-    "expand": "Expand the impersonation notice"
+    "expand": "Expand the impersonation notice",
+    "endedNotice": {
+      "ended": "You ended the impersonation of {{subject}}. You are back in your own account.",
+      "expired": "The impersonation of {{subject}} expired. You are back in your own account.",
+      "elsewhere": "The impersonation of {{subject}} has ended. You are back in your own account.",
+      "dismiss": "Dismiss"
+    }
   },
   "throttle": {
     "retryAfter": "Too many attempts. Try again in {{seconds}} seconds.",

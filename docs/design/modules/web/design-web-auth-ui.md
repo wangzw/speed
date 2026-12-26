@@ -291,6 +291,15 @@ interface ImpersonationNoticeBannerProps {
 // ImpersonationNoticeIndicator：读提供者的身份指示，绑定同一收起状态与区域 id；
 // 提供者之外不渲染。无属性。
 function ImpersonationNoticeIndicator(): ReactElement | null
+
+// ImpersonationEndedNotice：代为操作结束后宿主在落点页顶部渲染的可关闭提示；不播报，不持状态。
+type ImpersonationEnding = 'ended' | 'expired' | 'elsewhere'
+interface ImpersonationEndedNoticeProps {
+  readonly ending: ImpersonationEnding   // ended 由操作者结束，expired 到期，elsewhere 在别处结束或失效
+  readonly subject: string               // 被代为操作的账户的显示文本，与横幅的 subject 同一来源
+  readonly onDismiss: () => void         // 关闭控件的激活
+  readonly focusOnMount?: boolean        // 为真时挂载后接住焦点；缺省 false
+}
 ```
 
 `SignInScreen` 的 `discovery` 缺省时经 `session.listMethods()` 读一次部署的发现文档（`useSignInDiscovery`）；给出时以注入的文档为准，不发起读取（SSR、测试）。注册入口的可见性由 `discovery.signup.enabled` 决定，并要求 `discovery.signup.password.enabled` 为真或至少一个可见方法带 `opens_account`。注册模式下屏上的登录渠道（表单渠道条、重定向类、企业类与通行密钥）都只列带 `opens_account` 的方法；`signup.password.enabled` 为真时另加入一个合成的“口令注册”渠道，它渲染 `PasswordRegisterForm` 并默认选中。合成渠道不来自方法描述符，password 描述符仍不带 `opens_account`；没有合成渠道时，表单渠道默认选中第一个。渠道选择属于做出选择的那一侧：登录模式选中的渠道切到注册模式时不沿用，注册模式落到它自己的默认渠道。说明文字因此不再对“所用的方式能否创建账户”设条件。标题、说明与切换按钮按模式命名（注册模式的标题是“选择登录方式”，切回去的按钮是“已有账户？登录”），两种模式下没有同名的按钮。登录模式下，`signup.enabled` 为真、屏上有带 `opens_account` 的短信渠道、且**当前选中的表单渠道就是短信**时，短信渠道下给一句说明：未登记的手机号会创建账户，这句话对每个号码都一样，不泄露号码是否已登记。它点名手机号，因此只在短信渠道下出现：选中的是口令或其它表单渠道时不渲染，没有这样的短信渠道时也不渲染。短信验证码步骤的拒绝用该步骤自己的文案（验证码有误或已失效，可重新输入或重新获取），不用口令渠道的通用句；手机号在本地校验不过时，焦点移到手机号字段，错误文字进入 live region，每次被拒的提交各播报一次，同一段文字重复被拒时也重新播报。`onSignedIn` 带一个 `context`：登录成功时屏幕所处的模式与走通的渠道，宿主据此区分一次注册与一次登录：注册模式下经口令注册之后宿主引导验证邮箱；经短信渠道登录之后，启用个人租户的部署落到租户区首页，未启用的落到账户页 `/account`；经社交或企业提供方开户的会话由回调路由落到租户区首页；登录屏由邀请落点就地打开时，口令注册仍由宿主带到账户页的验证节并记下邀请路径，短信注册不导航，由落点页的会话翻转重新渲染成已登录的形态。新开户的账户在建号前已取得用户名与口令（社交首登），或取得用户名、可选的显示名与口令（短信首登），或只取得用户名（企业即时开通），首个口令只在账户页设置（[starters](../design-starters.md)、[account-ui](design-web-account-ui.md)，[ADR-authn-signup](../../../adr/adr-authn-signup.md)）。屏幕自己驱动到完成的渠道（口令、短信、通行密钥与描述符表单）报出方法名，注册渠道报 `password`、模式为 `register`；重定向类与企业类渠道经回调路由完成，不经本屏，也就不带上下文；单个渠道表单与回调处理器的 `onSignedIn` 结构不变。`initialError` 是宿主从屏幕之外带回的错误码，渲染在渠道之上、走与各渠道相同的内联错误与白名单：一次被拒的社交回调由服务端以 `303` 落到应用内并在 URL 片段里带机器码（[authn-login](../authn/design-authn-login.md)），宿主读出、按 api-client 的推导归一成 `authn.<码>` 后交给它；屏幕不读 URL，也不管码从哪里来。`link-required` 不是登录成功，也不是开户：它是“用自己的登录方式登录该账户，再在账户页显式绑定提供方”的结果（REQ-signin-017、REQ-signup-049）。屏幕把这个结果与冲突地址渲染在同一条横幅里，不提供进入该账户或新建账户的路径；提供方声明的地址不作登录名（REQ-signin-038）。决策见 [ADR-authn-contact-and-login-ways](../../../adr/adr-authn-contact-and-login-ways.md)。`initialErrorEmail` 是 `link-required` 落地片段里 `authn_email` 带出的冲突地址，屏幕经 ui-kit `InlineError` 的 `detail` 在拒绝句下方渲染一行 `social.linkRequiredEmail`，文案取自 bundle 的 `social` 段、`{{email}}` 取该值；地址已由服务端掩码，屏幕按原样显示，不再次处理。只有 `link-required` 带这个 prop，其他码不渲染该行。地址行属于同一条 `role=alert` 横幅，读屏在横幅出现时把拒绝句与地址一并播报。宿主带入的错误不占住屏幕：切换模式或渠道以及任意一次起手，屏幕都把它从界面上撤下，并触发一次 `onInitialErrorDismiss`，宿主据此丢弃已呈现的落地。宿主撤下之后重新带回的落地照常呈现；这条拒绝因此不会与某渠道自己的失败横幅并列。未知 `kind` 不渲染也不崩；方法显示名先按方法名取 `auth-ui` 命名空间里区分模式的词条（同一品牌经多种方式到达部署时，`wechat.mp` 与 `wechat.web` 的专属文案彼此可辨，且就是各自按钮的可及名），没有专属词条时取描述符的 `label`，再缺失时按方法名取通用词条，最后退回方法名本身。
@@ -502,6 +511,7 @@ sequenceDiagram
 5. **横幅可收成一行，收起状态由 `ImpersonationNoticeProvider` 持有。** 给了 `onToggleCollapsed` 才渲染收起与展开控件：一个图标按钮，`aria-expanded` 为横幅是否展开，可及名随状态说明收起或展开代为操作提示；两种形态里它是同一个元素，激活后焦点留在它上面。收起的是租户、管理功能不可用两项与完整的句子，代谁操作、剩余时间与结束控件始终可见。常驻的 live region 与身份指示不受影响，开始、到期前与结束的播报照常。收起状态是提供者的内存状态，不落任何存储，整页重载复位为展开。下列时刻复位为展开：`grantId` 在两个已读到的值之间变化（同一账户被再次代为操作也算）；`identityKey` 变化；代为操作结束（`impersonation` 变为 `null`）；结束尝试失败。读到 `grantId` 之前做出的收起、随后 `grantId` 读到，不复位；同一授予内状态读的重读、标签页重新可见的重读与路由切换也不复位。横幅不提供整条隐藏：单行版式下隐藏能收回的空间很小，隐藏之后只剩身份指示，操作者容易忘记自己仍以他人身份操作（[ADR-web-impersonation-shell](../../../adr/adr-web-impersonation-shell.md)）。
 6. **身份指示在代为操作期间始终渲染。** `ImpersonationIndicator` 在 `impersonation` 非空时渲染为一个按钮，可见文字“代为操作中”，可及名取这段可见文字，颜色与图标不单独承载含义；`null` 时不渲染。它是披露控件：`aria-expanded` 为横幅是否展开，`aria-controls` 指向横幅，激活调 `onToggle` 在展开与收起之间切换，焦点留在指示上。它的提示文字随状态说明收起或展开代为操作提示。它是可点击的 Chip，触屏（粗指针）上的可点击目标由 ui-kit 主题的触控下限保证不小于 44×44（[布局](design-web-layout.md)），每套主题预设都带这条下限。
 7. **账户菜单在代为操作期间多一项“结束代为操作”。** `ImpersonationEndMenuItem` 在提供者之内且 `impersonation` 非空时渲染，项首是 `ListItemIcon` 图标位，放与身份指示紧凑形态相同的图形，文字是“结束代为操作”，在途时是“正在结束代为操作……”并呈不可用（仍可聚焦）；宿主经 `sx` 让它的内边距与图标位同自己的菜单项一致；激活调共用的 `end`，再调 `onActivate`（宿主用它关闭菜单）；提供者之外或没有代为操作时不渲染。
+8. **代为操作结束后的提示由 `ImpersonationEndedNotice` 渲染。** 它是宿主在结束后的落点页顶部渲染的一条可关闭提示：`ending` 为 `ended`（操作者从横幅或账户菜单结束）、`expired`（到期）或 `elsewhere`（在别的标签页结束、被撤销，或因会话、成员关系失效），文字据此写明结束方式与 `subject`，并说明已回到操作者自己的账户；关闭控件调 `onDismiss`，何时显示、何时撤下由宿主决定，组件不持状态。它不播报：同一句结束陈述已由横幅的常驻区域在代为操作消失时播报，宿主把这一句同时交给横幅的 `endedMessage`，落点页再播报一次就重复了。`focusOnMount` 为真时它挂载后接住焦点（`tabIndex={-1}`，程序化目标，不进 Tab 序列），宿主在结束后没有发生导航时这样用；发生了导航时焦点归导航的落点。
 
 ### 失败横幅与步骤的推进
 
@@ -614,6 +624,7 @@ sequenceDiagram
 | 登录屏的 `onSignedIn` 带模式与渠道上下文 | 已实现 | `web/packages/auth-ui/src/SignInScreen.tsx` `SignInScreen`、`SignInContext` |
 | 横幅文字行内流动，主体与租户标识限宽省略，行数按值的长短有上界 | 已实现 | `web/packages/auth-ui/src/ImpersonationBanner.tsx` `ImpersonationBanner`、`ImpersonationBannerState` |
 | 横幅写剩余时间（悬停给绝对时刻）、到期前两分钟提示并播报一次、正文字号 | 已实现 | `web/packages/auth-ui/src/ImpersonationBanner.tsx` `ImpersonationBanner` |
+| 代为操作结束后的可关闭提示 `ImpersonationEndedNotice`（三种结束方式，不播报） | 已实现 | `web/packages/auth-ui/src/ImpersonationEndedNotice.tsx` `ImpersonationEndedNotice`、`ImpersonationEndedNoticeProps`、`ImpersonationEnding` |
 | 注册模式下各渠道的收窄、标题与切换按钮，登录模式的开户说明，短信验证码步骤的拒绝文案与手机号校验失败的焦点 | 已实现 | `web/packages/auth-ui/src/SignInScreen.tsx` `SignInScreen`；`web/packages/auth-ui/src/SMSSignInForm.tsx` `SMSSignInForm` |
 | 口令注册表单 `PasswordRegisterForm`（用户名、邮箱、口令、确认口令；经 `session.register` 建号并自动登录） | 已实现 | `web/packages/auth-ui/src/PasswordRegisterForm.tsx` `PasswordRegisterForm`、`PasswordRegisterFormProps` |
 | 注册模式下 `signup.password.enabled` 的合成“口令注册”渠道与默认选中 | 已实现 | `web/packages/auth-ui/src/SignInScreen.tsx` `SignInScreen`（`PASSWORD_REGISTER_CHANNEL`、`registerVisible`、`renderForm`） |

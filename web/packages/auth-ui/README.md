@@ -52,6 +52,7 @@ storage and navigates nowhere.
 | `PasswordResetScreen.tsx` | `PasswordResetScreen`, `PasswordResetScreenProps`, `PasswordResetOperations`, `PasswordResetRequest`, `PasswordResetSent`, `PasswordResetVerified`, `PasswordResetChannel` (re-exported from `@speed/auth-core`) |
 | `AuthorizeConsentScreen.tsx` | `AuthorizeConsentScreen`, `AuthorizeConsentScreenProps`, `AuthorizeOperations`, `AuthorizeRequestSummary`, `AuthorizeDecision` |
 | `ImpersonationBanner.tsx` | `ImpersonationBanner`, `ImpersonationBannerProps`, `ImpersonationBannerState` |
+| `ImpersonationEndedNotice.tsx` | `ImpersonationEndedNotice`, `ImpersonationEndedNoticeProps`, `ImpersonationEnding` |
 | `ImpersonationNotice.tsx` | `ImpersonationNoticeProvider`, `ImpersonationNoticeProviderProps`, `ImpersonationIndicator`, `ImpersonationIndicatorProps`, `ImpersonationEndMenuItem`, `ImpersonationEndMenuItemProps`, `ImpersonationNoticeBanner`, `ImpersonationNoticeBannerProps`, `ImpersonationNoticeIndicator`, `useImpersonationNotice`, `ImpersonationNotice` |
 | `resources.ts` | `AUTH_UI_NAMESPACE`, `authUiResources` |
 
@@ -976,6 +977,28 @@ status.
 `collapsed`, `regionId`, `pending`, `failureCode`, `endedMessage` -- and the
 `end`, `expand`, `collapse` and `toggle` actions.
 
+### ImpersonationEndedNotice
+
+The dismissible notice a host renders at the top of the landing page after
+an impersonation ends. `ending` selects the sentence naming how it ended --
+`ended` by the operator, `expired` at expiry, or `elsewhere` when it ended
+or was invalidated elsewhere -- and interpolates `subject`; `ended` renders
+with the success severity and the other two with the info severity. The
+notice announces nothing: the banner's permanent live region has already
+announced the same ending, so this component renders no live region of its
+own. `focusOnMount` makes the notice a programmatic focus target after mount
+(`tabIndex={-1}`, outside the tab order), for an ending that did not
+navigate; after a navigation the route's own landing takes focus. The
+component holds no state: the host decides when the notice shows and clears
+it, and the close control's accessible name is the bundle's dismiss text.
+
+| Prop | Type | Notes |
+|---|---|---|
+| `ending` | `ImpersonationEnding` (required) | `'ended' \| 'expired' \| 'elsewhere'`: ended by the operator, at expiry, or ended or invalidated elsewhere |
+| `subject` | `string` (required) | the impersonated account's display text, the same source as the banner's `subject` |
+| `onDismiss` | `() => void` (required) | fired by the close control; the host drops the notice |
+| `focusOnMount` | `boolean` | takes focus after mount as a programmatic target; defaults to false |
+
 ## Text and i18n
 
 All built-in strings live in the bilingual `auth-ui` namespace
@@ -998,7 +1021,7 @@ enforced by registration):
 | `sessionEnded.*` | the session-ended screen: title, description, sign-in-again action |
 | `acceptInvitation.*` | the invitation landing: title, loading notice, the inviter / role / organization sentence and its inviter-only and role-only variants, the organization and masked email and expiry facts, the accept and anonymous sign-in / create-account actions, the retry action, the proof step for an unproved invited address, the accepted confirmation, the member state with its open-organization action, the disabled-organization notice, and the expired, revoked, used, not-found (with its most-recent-email hint), and no-longer-valid states |
 | `authorize.*` | the consent screen: title, loading notice, the client name and registration marker, the redirect host, the organization scope legend, hint, the choose prompt and unrestricted option, approve / deny / retry, the submitted and redirecting notices, and the terminal texts (unrecognized client, redirect mismatch, invalid request, cannot approve, generic read failure) |
-| `impersonation.*` | the impersonation notice: the region name, the expanded and short acting-as statements, the tenant statement, the remaining-time and expiring-soon statements and announcement, the absolute-expiry title, the management-unavailable notice, the end action with its ending and ended messages, the collapse and expand control names, and the header chip's visible text |
+| `impersonation.*` | the impersonation notice: the region name, the expanded and short acting-as statements, the tenant statement, the remaining-time and expiring-soon statements and announcement, the absolute-expiry title, the management-unavailable notice, the end action with its ending and ended messages, the collapse and expand control names, the header chip's visible text, and the ended notice's three ending sentences and dismiss control name |
 | `errors.*` | code-to-text answers (see below) |
 
 Hosts reword the kit at bootstrap -- never by editing component text. Two

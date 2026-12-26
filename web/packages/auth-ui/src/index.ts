@@ -81,6 +81,11 @@ export {
   type ImpersonationBannerState,
 } from './ImpersonationBanner.js'
 export {
+  ImpersonationEndedNotice,
+  type ImpersonationEndedNoticeProps,
+  type ImpersonationEnding,
+} from './ImpersonationEndedNotice.js'
+export {
   ImpersonationEndMenuItem,
   ImpersonationIndicator,
   ImpersonationNoticeBanner,
