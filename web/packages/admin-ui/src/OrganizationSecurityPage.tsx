@@ -4,7 +4,7 @@
  */
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import type { ChangeEvent } from 'react'
+import type { ChangeEvent, ReactNode } from 'react'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import Chip from '@mui/material/Chip'
@@ -16,19 +16,22 @@ import {
   ActionButton,
   ListSkeleton,
   SectionCard,
-  errorCodeOf,
   pageRefreshRead,
   useActivationGuard,
   usePageRefresh,
+  useWriteFeedback,
 } from '@speed/ui-kit'
+import { useAdminAccountHref } from './internal/account-href.js'
 import { AdminAsyncSection } from './internal/async-section.js'
 import { PendingConfirmDialog, usePendingConfirm } from './internal/confirm.js'
 import { SettingsIcon } from './internal/icons.js'
-import { useAdminUiErrorText } from './internal/error-text.js'
+import { useNoMfaFactor } from './internal/mfa-refusal.js'
+import { AdminLink } from './internal/navigation.js'
 import { AdminPageHeader } from './internal/page-header.js'
 import { useAdminHasFeature } from './internal/features.js'
 import { useAdminSession } from './internal/session.js'
 import { useAdminUiTranslation } from './internal/translation.js'
+import { WriteFeedbackRegion } from './internal/write-feedback.js'
 import {
   useOrganizationAdminOperations,
   type AdminTenantSetting,
@@ -39,9 +42,12 @@ export interface OrganizationSecurityPageProps {
   readonly tenant: string
 }
 
-type RowFeedback =
-  | { readonly kind: 'saved' }
-  | { readonly kind: 'failure'; readonly text: string }
+interface PolicyScope {
+  readonly reset: () => void
+  readonly run: (attempt: () => Promise<string | null>) => Promise<void>
+}
+
+type RegisterPolicyScope = (key: string, scope: PolicyScope | null) => void
 
 function itemTitle({
   setting,
@@ -137,9 +143,10 @@ interface SettingSwitchRowProps {
   readonly checked: boolean
   readonly saving: boolean
   readonly readOnly: boolean
-  readonly feedback: RowFeedback | null
   readonly blocked?: boolean
   readonly blockedReason?: string
+  readonly reminder?: ReactNode
+  readonly registerScope: RegisterPolicyScope
   readonly onToggle: (next: boolean) => void
 }
 
@@ -148,12 +155,18 @@ function SettingSwitchRow({
   checked,
   saving,
   readOnly,
-  feedback,
   blocked,
   blockedReason,
+  reminder,
+  registerScope,
   onToggle,
 }: SettingSwitchRowProps) {
   const { t } = useAdminUiTranslation()
+  const { outcome, reset, run } = useWriteFeedback()
+  useEffect(() => {
+    registerScope(setting.key, { reset, run })
+    return () => registerScope(setting.key, null)
+  }, [registerScope, reset, run, setting.key])
   const platformLockedId = useId()
   const blockedReasonId = useId()
   const title = itemTitle({ setting, t })
@@ -186,86 +199,30 @@ function SettingSwitchRow({
       .join(' ') || undefined
 
   return (
-    <Box
-      sx={{
-        display: 'flex',
-        flexDirection: { xs: 'column', sm: 'row' },
-        alignItems: { xs: 'stretch', sm: 'flex-start' },
-        justifyContent: 'space-between',
-        columnGap: 3,
-        rowGap: 2,
-        py: 2.5,
-      }}
-    >
-      <Box sx={{ minWidth: 0 }}>
-        <Box
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            columnGap: 1,
-            rowGap: 0.5,
-            mb: 0.5,
-          }}
-        >
-          <Typography component="h3" variant="subtitle1">
-            {title}
-          </Typography>
-          <Chip
-            size="small"
-            variant="outlined"
-            color={statusColor}
-            label={status}
-          />
-        </Box>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-          {itemDescription({ setting, t })}
-        </Typography>
-        <Typography variant="body2" color="text.secondary">
-          {t('organization.security.field.line', {
-            label: t('organization.security.field.effect'),
-            value: effect,
-          })}
-        </Typography>
-        <Typography variant="body2" color="text.secondary">
-          {t('organization.security.field.line', {
-            label: t('organization.security.field.impact'),
-            value: itemImpact({ setting, t }),
-          })}
-        </Typography>
-        {setting.locked_by_platform && (
-          <Typography
-            id={platformLockedId}
-            variant="body2"
-            color="warning.main"
-            sx={{ mt: 1 }}
-          >
-            {t('organization.security.platformLocked')}
-          </Typography>
-        )}
-        {blockedReason !== undefined && (
-          <Typography
-            id={blockedReasonId}
-            variant="body2"
-            color="warning.main"
-            sx={{ mt: 1 }}
-          >
-            {blockedReason}
-          </Typography>
-        )}
-      </Box>
+    <Box sx={{ py: 2.5 }}>
       <Box
         sx={{
           display: 'flex',
           alignItems: 'center',
+          flexWrap: 'wrap',
           columnGap: 1,
-          minHeight: 32,
-          flexShrink: 0,
+          rowGap: 0.5,
+          mb: 0.5,
         }}
       >
+        <Typography component="h3" variant="subtitle1">
+          {title}
+        </Typography>
+        <Chip
+          size="small"
+          variant="outlined"
+          color={statusColor}
+          label={status}
+        />
         {readOnly ? null : (
           <Switch
             checked={checked}
+            sx={{ flexShrink: 0 }}
             slotProps={{
               input: {
                 'aria-label': t('organization.security.switchAria', { title }),
@@ -278,28 +235,68 @@ function SettingSwitchRow({
             onChange={onChange}
           />
         )}
-        {feedback?.kind === 'saved' && (
-          <Typography
-            role="status"
-            variant="body2"
-            color="success.main"
-            sx={{ whiteSpace: 'nowrap' }}
-          >
-            {t('organization.security.saved')}
-          </Typography>
-        )}
-        {feedback?.kind === 'failure' && (
-          <Typography
-            role="alert"
-            variant="body2"
-            color="error"
-            sx={{ maxWidth: '24rem' }}
-          >
-            {feedback.text}
-          </Typography>
-        )}
       </Box>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+        {itemDescription({ setting, t })}
+      </Typography>
+      <Typography variant="body2" color="text.secondary">
+        {t('organization.security.field.line', {
+          label: t('organization.security.field.effect'),
+          value: effect,
+        })}
+      </Typography>
+      <Typography variant="body2" color="text.secondary">
+        {t('organization.security.field.line', {
+          label: t('organization.security.field.impact'),
+          value: itemImpact({ setting, t }),
+        })}
+      </Typography>
+      {reminder}
+      {setting.locked_by_platform && (
+        <Typography
+          id={platformLockedId}
+          variant="body2"
+          color="warning.main"
+          sx={{ mt: 1 }}
+        >
+          {t('organization.security.platformLocked')}
+        </Typography>
+      )}
+      {blockedReason !== undefined && (
+        <Typography
+          id={blockedReasonId}
+          variant="body2"
+          color="warning.main"
+          sx={{ mt: 1 }}
+        >
+          {blockedReason}
+        </Typography>
+      )}
+      <WriteFeedbackRegion outcome={outcome} />
     </Box>
+  )
+}
+
+function MfaFactorReminder() {
+  const { t } = useAdminUiTranslation()
+  const accountHref = useAdminAccountHref()
+  const noFactor = useNoMfaFactor(true)
+  if (!noFactor) {
+    return null
+  }
+  return (
+    <Alert role="status" severity="info" variant="outlined" sx={{ mt: 1.5 }}>
+      <Typography variant="body2">
+        {t('organization.security.mfa.noOwnFactor')}
+      </Typography>
+      {accountHref === undefined ? null : (
+        <Typography variant="body2" sx={{ mt: 0.5 }}>
+          <AdminLink href={accountHref}>
+            {t('organization.security.mfa.addFactor')}
+          </AdminLink>
+        </Typography>
+      )}
+    </Alert>
   )
 }
 
@@ -349,7 +346,6 @@ export function OrganizationSecurityPage({
   tenant,
 }: OrganizationSecurityPageProps) {
   const { t } = useAdminUiTranslation()
-  const resolveErrorText = useAdminUiErrorText()
   const operations = useOrganizationAdminOperations()
   const settings = operations.useTenantSettingsList(tenant)
   const write = operations.useTenantSettingsWrite()
@@ -362,6 +358,7 @@ export function OrganizationSecurityPage({
   }, [session])
   const hasFeature = useAdminHasFeature()
   const ssoServed = hasFeature('authn.admin.sso')
+  const mfaServed = hasFeature('authn.mfa')
 
   const [optimistic, setOptimistic] = useState<Record<string, boolean>>({})
   // A single key is not enough: switches save independently and can overlap, so
@@ -369,35 +366,28 @@ export function OrganizationSecurityPage({
   const [savingKeys, setSavingKeys] = useState<ReadonlySet<string>>(
     () => new Set(),
   )
-  const [feedback, setFeedback] = useState<Record<string, RowFeedback>>({})
-  const savedTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+  const scopes = useRef(new Map<string, PolicyScope>())
+  const registerScope = useCallback(
+    (key: string, scope: PolicyScope | null): void => {
+      if (scope === null) {
+        scopes.current.delete(key)
+      } else {
+        scopes.current.set(key, scope)
+      }
+    },
+    [],
+  )
 
   const refresh = usePageRefresh(
     [pageRefreshRead('tenant-security', settings)],
     () => {
       setOptimistic({})
       setSavingKeys(new Set())
-      setFeedback({})
+      for (const scope of scopes.current.values()) {
+        scope.reset()
+      }
       confirm.cancel()
     },
-  )
-
-  const clearSavedTimer = (key: string): void => {
-    const timer = savedTimers.current.get(key)
-    if (timer !== undefined) {
-      clearTimeout(timer)
-      savedTimers.current.delete(key)
-    }
-  }
-
-  useEffect(
-    () => () => {
-      for (const timer of savedTimers.current.values()) {
-        clearTimeout(timer)
-      }
-      savedTimers.current.clear()
-    },
-    [],
   )
 
   // The settled answer is the truth: an optimistic value it agrees with is dropped.
@@ -425,66 +415,51 @@ export function OrganizationSecurityPage({
     next: boolean,
   ): Promise<void> => {
     const { namespace, key } = settingTarget(setting.key)
-    clearSavedTimer(setting.key)
-    setFeedback((previous) => {
-      const nextFeedback = { ...previous }
-      delete nextFeedback[setting.key]
-      return nextFeedback
-    })
+    const scope = scopes.current.get(setting.key)
+    if (scope === undefined) {
+      return
+    }
     setOptimistic((previous) => ({ ...previous, [setting.key]: next }))
     setSavingKeys((previous) => {
-      const next = new Set(previous)
-      next.add(setting.key)
-      return next
+      const updated = new Set(previous)
+      updated.add(setting.key)
+      return updated
     })
-    try {
-      await write.mutateAsync({
-        tenant,
-        namespace,
-        key,
-        value: next ? 'true' : 'false',
-      })
-      setFeedback((previous) => ({
-        ...previous,
-        [setting.key]: { kind: 'saved' },
-      }))
-      savedTimers.current.set(
-        setting.key,
-        setTimeout(() => {
-          savedTimers.current.delete(setting.key)
-          setFeedback((previous) => {
-            if (previous[setting.key]?.kind !== 'saved') {
-              return previous
-            }
-            const left = { ...previous }
-            delete left[setting.key]
-            return left
-          })
-        }, 3000),
-      )
-    } catch (error) {
-      setOptimistic((previous) => {
-        const left = { ...previous }
-        delete left[setting.key]
-        return left
-      })
-      setFeedback((previous) => ({
-        ...previous,
-        [setting.key]: {
-          kind: 'failure',
-          text: resolveErrorText(errorCodeOf(error)),
-        },
-      }))
-    } finally {
-      setSavingKeys((previous) => {
-        if (!previous.has(setting.key)) {
-          return previous
-        }
-        const left = new Set(previous)
-        left.delete(setting.key)
-        return left
-      })
-    }
+    await scope.run(async () => {
+      try {
+        await write.mutateAsync({
+          tenant,
+          namespace,
+          key,
+          value: next ? 'true' : 'false',
+        })
+        return t(
+          next
+            ? 'organization.security.result.enabled'
+            : 'organization.security.result.disabled',
+          {
+            title: itemTitle({ setting, t }),
+            effect: itemEffect({ setting, t }),
+          },
+        )
+      } catch (error) {
+        setOptimistic((previous) => {
+          const left = { ...previous }
+          delete left[setting.key]
+          return left
+        })
+        throw error
+      } finally {
+        setSavingKeys((previous) => {
+          if (!previous.has(setting.key)) {
+            return previous
+          }
+          const left = new Set(previous)
+          left.delete(setting.key)
+          return left
+        })
+      }
+    })
   }
 
   const toggle = (setting: AdminTenantSetting, next: boolean): void => {
@@ -604,24 +579,32 @@ export function OrganizationSecurityPage({
                   const readOnly =
                     !settled.writable ||
                     setting.tenant_access !== 'read-write'
+                  const reminder =
+                    mfaServed &&
+                    setting.key.endsWith('.require-mfa') &&
+                    !readOnly &&
+                    !setting.locked_by_platform ? (
+                      <MfaFactorReminder />
+                    ) : undefined
                   const row = {
                     setting,
                     checked,
                     saving: savingKeys.has(setting.key),
                     readOnly,
-                    feedback: feedback[setting.key] ?? null,
+                    reminder,
+                    registerScope,
                     onToggle: (next: boolean) => toggle(setting, next),
                   }
-                return (
-                  <Box key={setting.key}>
-                    {index > 0 && <Divider />}
-                    {setting.key.endsWith('.require-sso') ? (
-                      <SsoRequiredRow tenant={tenant} {...row} />
-                    ) : (
-                      <SettingSwitchRow {...row} />
-                    )}
-                  </Box>
-                )
+                  return (
+                    <Box key={setting.key}>
+                      {index > 0 && <Divider />}
+                      {setting.key.endsWith('.require-sso') ? (
+                        <SsoRequiredRow tenant={tenant} {...row} />
+                      ) : (
+                        <SettingSwitchRow {...row} />
+                      )}
+                    </Box>
+                  )
               })}
             </SectionCard>
           </>

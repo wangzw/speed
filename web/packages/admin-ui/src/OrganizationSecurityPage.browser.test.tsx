@@ -1,7 +1,7 @@
 // The touch floor is a @media (pointer: coarse) rule a headless fine pointer never
 // activates; hasCoarsePointerTouchTarget reads the emitted rule instead.
 import { describe, expect, it } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useTheme } from '@mui/material/styles'
 import { page } from 'vitest/browser'
@@ -17,11 +17,29 @@ import {
   createAdminOperations,
   makeAdminBackend,
 } from '../test-utils/operations.js'
+import { bindAdminRequest } from '../test-utils/request-rig.js'
 import enUS from './locales/en-US.json' with { type: 'json' }
 
 const FLOOR_WIDTHS = [600, 900, 1200] as const
 const VIEWPORT_HEIGHT = 900
 const TENANT = 'acme'
+
+const ACTIVE_FACTOR = {
+  id: 'factor-1',
+  kind: 'totp',
+  label: 'Authenticator app',
+  status: 'active',
+  created_at: '2026-01-01T00:00:00Z',
+}
+
+function bindActiveFactors(): void {
+  bindAdminRequest((call) => {
+    if (call.method === 'GET' && call.path === '/api/v1/auth/factors') {
+      return { factors: [ACTIVE_FACTOR] }
+    }
+    throw new Error(`unexpected ${call.method} ${call.path}`)
+  })
+}
 
 const MFA: AdminTenantSetting = {
   key: 'tenant.admission.require-mfa',
@@ -75,6 +93,7 @@ function renderPage({
   readonly settings?: AdminTenantSettings
   readonly defaultMode?: 'light' | 'dark' | 'system'
 } = {}): void {
+  bindActiveFactors()
   const operations = createAdminOperations(
     makeAdminBackend({
       listTenantSettings: () => Promise.resolve(settings),
@@ -83,6 +102,7 @@ function renderPage({
   renderWithProviders(
     <>
       <ModeProbe />
+      <SpacingProbe />
       <OrganizationAdminOperationsProvider operations={operations}>
         <OrganizationSecurityPage tenant={TENANT} />
       </OrganizationAdminOperationsProvider>
@@ -98,6 +118,16 @@ function ModeProbe() {
       data-testid="mode-probe"
       data-mode={theme.palette.mode}
       style={{ backgroundColor: theme.palette.background.default }}
+    />
+  )
+}
+
+function SpacingProbe() {
+  const theme = useTheme()
+  return (
+    <div
+      data-testid="spacing-probe"
+      data-two-steps={theme.spacing(2)}
     />
   )
 }
@@ -179,6 +209,7 @@ describe('OrganizationSecurityPage focus in Chromium', () => {
     await page.viewport(1200, VIEWPORT_HEIGHT)
     let settle: () => void = () => undefined
     let writes = 0
+    bindActiveFactors()
     const operations = createAdminOperations(
       makeAdminBackend({
         listTenantSettings: () =>
@@ -239,5 +270,71 @@ describe('OrganizationSecurityPage dark theme in Chromium', () => {
       'the dark theme background is not painted onto the document',
     ).toBe(getComputedStyle(probe).backgroundColor)
     expectInsideBox(section)
+  })
+})
+
+describe('OrganizationSecurityPage policy row layout in Chromium', () => {
+  it('puts the switch just after the state tag on the title line at 1512×982', async () => {
+    await page.viewport(1512, 982)
+    renderPage()
+    await ready()
+
+    const mfaSwitch = screen.getByRole('switch', {
+      name: enUS.organization.security.switchAria.replace(
+        '{{title}}',
+        MFA.title,
+      ),
+    })
+    const heading = screen.getByRole('heading', {
+      level: 3,
+      name: MFA.title,
+    })
+    const chip = within(heading.parentElement as HTMLElement).getByText(
+      enUS.organization.security.status.disabled,
+    )
+    const twoSteps = Number.parseFloat(
+      screen.getByTestId('spacing-probe').dataset.twoSteps ?? '0',
+    )
+    expect(twoSteps).toBeGreaterThan(0)
+
+    const switchControl = mfaSwitch.closest('.MuiSwitch-root')
+    expect(switchControl).not.toBeNull()
+    const switchBox = (switchControl as Element).getBoundingClientRect()
+    const chipBox = chip.getBoundingClientRect()
+    const headingBox = heading.getBoundingClientRect()
+    expect(switchBox.left - chipBox.right).toBeGreaterThanOrEqual(0)
+    expect(switchBox.left - chipBox.right).toBeLessThanOrEqual(twoSteps)
+    const switchMid = (switchBox.top + switchBox.bottom) / 2
+    const headingMid = (headingBox.top + headingBox.bottom) / 2
+    expect(Math.abs(switchMid - headingMid)).toBeLessThanOrEqual(1)
+  })
+
+  it('wraps the switch below the title and above the description at 390×844', async () => {
+    await page.viewport(390, 844)
+    renderPage()
+    const section = await ready()
+    expectInsideBox(section)
+
+    const mfaSwitch = screen.getByRole('switch', {
+      name: enUS.organization.security.switchAria.replace(
+        '{{title}}',
+        MFA.title,
+      ),
+    })
+    const switchControl = mfaSwitch.closest('.MuiSwitch-root')
+    expect(switchControl).not.toBeNull()
+    const heading = screen.getByRole('heading', {
+      level: 3,
+      name: MFA.title,
+    })
+    const description = screen.getByText(MFA.description)
+    const switchBox = (switchControl as Element).getBoundingClientRect()
+    const headingBox = heading.getBoundingClientRect()
+    const descriptionBox = description.getBoundingClientRect()
+    expect(switchBox.top).toBeGreaterThanOrEqual(headingBox.bottom)
+    expect(switchBox.bottom).toBeLessThanOrEqual(descriptionBox.top)
+    expect(switchBox.right).toBeLessThanOrEqual(
+      section.getBoundingClientRect().right + 1,
+    )
   })
 })

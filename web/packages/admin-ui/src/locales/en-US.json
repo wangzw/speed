@@ -126,7 +126,9 @@
       "mfa": {
         "title": "Require multi-factor authentication",
         "description": "Members must sign in with a second factor.",
-        "impact": "Members will no longer be required to use a second factor."
+        "impact": "Members will no longer be required to use a second factor.",
+        "noOwnFactor": "You have no active second factor yourself. While this policy is on, your next sign-in will ask you to add one first. Adding one now does not end this session; you will use it from your next sign-in.",
+        "addFactor": "Add a second factor"
       },
       "sso": {
         "title": "Require enterprise single sign-on",
@@ -147,15 +149,18 @@
         "line": "{{label}}: {{value}}"
       },
       "effect": {
-        "immediate": "All members as soon as it is saved",
-        "nextSignIn": "All members, from their next sign-in"
+        "immediate": "All members as soon as it is saved.",
+        "nextSignIn": "All members, from their next sign-in."
       },
       "impact": {
         "generic": "Members of this organization will no longer be bound by this policy."
       },
+      "result": {
+        "enabled": "{{title}} turned on. Applies to: {{effect}}",
+        "disabled": "{{title}} turned off. Applies to: {{effect}}"
+      },
       "platformLocked": "The platform enforces this policy, so the organization cannot turn it off.",
       "switchAria": "Toggle {{title}}",
-      "saved": "Saved",
       "confirm": {
         "title": "Turn off {{title}}",
         "message": "{{impact}} Turn it off?",

@@ -1,6 +1,8 @@
 import { act, cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
+import { getAuthnMfaFactorsQueryKey } from '@speed/api-sdk'
+import { restoreRealTimers } from '@speed/test-utils/timers'
 import { OrganizationSecurityPage } from './OrganizationSecurityPage.js'
 import {
   OrganizationAdminOperationsProvider,
@@ -16,12 +18,43 @@ import {
   makeAdminBackend,
   providerFixture,
 } from '../test-utils/operations.js'
+import { bindAdminRequest } from '../test-utils/request-rig.js'
 import { createStepUpSession } from '../test-utils/session.js'
 import { expectNoAxeViolations } from '../test-utils/axe.js'
+import { AdminAccountHrefProvider } from './internal/account-href.js'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
 import enUS from './locales/en-US.json' with { type: 'json' }
 
 const TENANT = 'acme'
+
+const ACTIVE_FACTOR = {
+  id: 'factor-1',
+  kind: 'totp',
+  label: 'Authenticator app',
+  status: 'active',
+  created_at: '2026-01-01T00:00:00Z',
+}
+
+type FactorRead = readonly unknown[] | 'error' | 'pending'
+
+function fill(template: string, values: Readonly<Record<string, string>>): string {
+  let text = template
+  for (const [key, value] of Object.entries(values)) {
+    text = text.replace(`{{${key}}}`, value)
+  }
+  return text
+}
+
+async function awaitFactorRead(
+  queryClient: ReturnType<typeof renderWithProviders>['queryClient'],
+  status: 'pending' | 'success' | 'error' = 'success',
+): Promise<void> {
+  await waitFor(() => {
+    expect(
+      queryClient.getQueryState(getAuthnMfaFactorsQueryKey())?.status,
+    ).toBe(status)
+  })
+}
 
 const MFA: AdminTenantSetting = {
   key: 'tenant.admission.require-mfa',
@@ -78,6 +111,8 @@ function renderPage({
   session,
   language = 'zh-CN',
   hasFeature,
+  accountHref,
+  factors = [ACTIVE_FACTOR],
 }: {
   readonly settings?: AdminTenantSettings
   readonly listTenantSettings?: (
@@ -91,7 +126,21 @@ function renderPage({
   readonly session?: ReturnType<typeof createStepUpSession>
   readonly language?: string
   readonly hasFeature?: (feature: string) => boolean
+  readonly accountHref?: string
+  readonly factors?: FactorRead
 } = {}) {
+  const factorCalls = bindAdminRequest((call) => {
+    if (call.method === 'GET' && call.path === '/api/v1/auth/factors') {
+      if (factors === 'error') {
+        throw { status: 503 }
+      }
+      if (factors === 'pending') {
+        return new Promise(() => undefined)
+      }
+      return { factors }
+    }
+    throw new Error(`unexpected ${call.method} ${call.path}`)
+  })
   const operations = createAdminOperations(
     makeAdminBackend({
       listTenantSettings: () =>
@@ -103,16 +152,26 @@ function renderPage({
       ...(writeTenantSetting === undefined ? {} : { writeTenantSetting }),
     }),
   )
-  return renderWithProviders(
+  const page = (
     <OrganizationAdminOperationsProvider operations={operations}>
       <OrganizationSecurityPage tenant={TENANT} />
-    </OrganizationAdminOperationsProvider>,
+    </OrganizationAdminOperationsProvider>
+  )
+  const rendered = renderWithProviders(
+    accountHref === undefined ? (
+      page
+    ) : (
+      <AdminAccountHrefProvider accountHref={accountHref}>
+        {page}
+      </AdminAccountHrefProvider>
+    ),
     {
       language,
       ...(session === undefined ? {} : { session }),
       ...(hasFeature === undefined ? {} : { hasFeature }),
     },
   )
+  return { ...rendered, factorCalls }
 }
 
 describe('OrganizationSecurityPage', () => {
@@ -277,7 +336,12 @@ describe('OrganizationSecurityPage', () => {
       value: 'false',
     })
     expect(
-      await screen.findByText(zhCN.organization.security.saved),
+      await screen.findByText(
+        fill(zhCN.organization.security.result.disabled, {
+          title: MFA.title,
+          effect: zhCN.organization.security.effect.nextSignIn,
+        }),
+      ),
     ).toBeInTheDocument()
     expect(mfaSwitch).not.toBeChecked()
   })
@@ -319,6 +383,14 @@ describe('OrganizationSecurityPage', () => {
       key: 'require-mfa',
       value: 'false',
     })
+    expect(
+      await screen.findByText(
+        fill(zhCN.organization.security.result.disabled, {
+          title: MFA.title,
+          effect: zhCN.organization.security.effect.nextSignIn,
+        }),
+      ),
+    ).toBeInTheDocument()
   })
 
   it('asks once for a danger outside the current closed set (forward-compatible)', async () => {
@@ -393,6 +465,305 @@ describe('OrganizationSecurityPage', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(
       zhCN.errors.settings.tenant_admission_enforced,
     )
+  })
+
+  it('reports a refusal in its own policy result and leaves another result standing', async () => {
+    const user = userEvent.setup()
+    renderPage({
+      settings: envelope([MFA, SSO]),
+      ssoProviders: [providerFixture()],
+      writeTenantSetting: (input) =>
+        input.key === 'require-mfa'
+          ? Promise.reject({ code: 'settings.tenant_admission_enforced' })
+          : Promise.resolve(),
+    })
+
+    const ssoSwitch = await screen.findByRole('switch', {
+      name: zhCN.organization.security.switchAria.replace(
+        '{{title}}',
+        SSO.title,
+      ),
+    })
+    await user.click(ssoSwitch)
+    const ssoResult = fill(zhCN.organization.security.result.enabled, {
+      title: SSO.title,
+      effect: zhCN.organization.security.effect.nextSignIn,
+    })
+    expect(await screen.findByText(ssoResult)).toBeInTheDocument()
+
+    const mfaSwitch = screen.getByRole('switch', {
+      name: zhCN.organization.security.switchAria.replace(
+        '{{title}}',
+        MFA.title,
+      ),
+    })
+    await user.click(mfaSwitch)
+
+    await waitFor(() => expect(mfaSwitch).not.toBeChecked())
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      zhCN.errors.settings.tenant_admission_enforced,
+    )
+    expect(screen.getByText(ssoResult)).toBeInTheDocument()
+  })
+
+  it('names the enabled policy and effect in the result and keeps it standing', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const user = userEvent.setup({
+        advanceTimers: vi.advanceTimersByTimeAsync,
+      })
+      renderPage({
+        settings: envelope([{ ...MFA, danger: '' }]),
+      })
+
+      const mfaSwitch = await screen.findByRole('switch', {
+        name: zhCN.organization.security.switchAria.replace(
+          '{{title}}',
+          MFA.title,
+        ),
+      })
+      expect(mfaSwitch).not.toBeChecked()
+      await user.click(mfaSwitch)
+
+      const expected = fill(zhCN.organization.security.result.enabled, {
+        title: MFA.title,
+        effect: zhCN.organization.security.effect.nextSignIn,
+      })
+      expect(await screen.findByText(expected)).toBeInTheDocument()
+      expect(expected).not.toContain('。。')
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000)
+      })
+      expect(screen.getByText(expected)).toBeInTheDocument()
+    } finally {
+      await restoreRealTimers()
+    }
+  })
+
+  it('clears the standing result when the policy is toggled again', async () => {
+    const user = userEvent.setup()
+    let writes = 0
+    let settle: () => void = () => undefined
+    renderPage({
+      settings: envelope([
+        {
+          ...MFA,
+          danger: '',
+          effective_value: 'true',
+          tenant_value: 'true',
+          has_row: true,
+          source: 'tenant',
+        },
+      ]),
+      writeTenantSetting: () => {
+        writes += 1
+        if (writes === 1) {
+          return Promise.resolve()
+        }
+        return new Promise<void>((resolve) => {
+          settle = resolve
+        })
+      },
+    })
+
+    const mfaSwitch = await screen.findByRole('switch', {
+      name: zhCN.organization.security.switchAria.replace(
+        '{{title}}',
+        MFA.title,
+      ),
+    })
+    await user.click(mfaSwitch)
+    const disabled = fill(zhCN.organization.security.result.disabled, {
+      title: MFA.title,
+      effect: zhCN.organization.security.effect.nextSignIn,
+    })
+    expect(await screen.findByText(disabled)).toBeInTheDocument()
+    await waitFor(() => expect(mfaSwitch).not.toHaveAttribute('aria-busy'))
+
+    await user.click(mfaSwitch)
+    expect(writes).toBe(2)
+    expect(screen.queryByText(disabled)).toBeNull()
+
+    await act(async () => {
+      settle()
+    })
+    expect(
+      await screen.findByText(
+        fill(zhCN.organization.security.result.enabled, {
+          title: MFA.title,
+          effect: zhCN.organization.security.effect.nextSignIn,
+        }),
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('clears the standing result when the page is refreshed', async () => {
+    const user = userEvent.setup()
+    let reads = 0
+    renderPage({
+      settings: envelope([{ ...MFA, danger: '' }]),
+      listTenantSettings: (answer) => {
+        reads += 1
+        return Promise.resolve(
+          reads === 1
+            ? answer
+            : envelope([{ ...MFA, danger: '' }], false, 'unavailable'),
+        )
+      },
+    })
+
+    const mfaSwitch = await screen.findByRole('switch', {
+      name: zhCN.organization.security.switchAria.replace(
+        '{{title}}',
+        MFA.title,
+      ),
+    })
+    await user.click(mfaSwitch)
+    const enabled = fill(zhCN.organization.security.result.enabled, {
+      title: MFA.title,
+      effect: zhCN.organization.security.effect.nextSignIn,
+    })
+    expect(await screen.findByText(enabled)).toBeInTheDocument()
+    await screen.findByText(
+      zhCN.organization.security.readOnly.unavailable.title,
+    )
+    expect(screen.getByText(enabled)).toBeInTheDocument()
+
+    await user.click(
+      screen.getByRole('button', {
+        name: zhCN.organization.security.retry,
+      }),
+    )
+    expect(screen.queryByText(enabled)).toBeNull()
+  })
+
+  it('ends the effect line with a period and keeps the impact line punctuated', async () => {
+    renderPage()
+    await screen.findByRole('heading', { level: 3, name: MFA.title })
+
+    const effectLine = fill(zhCN.organization.security.field.line, {
+      label: zhCN.organization.security.field.effect,
+      value: zhCN.organization.security.effect.nextSignIn,
+    })
+    expect(effectLine).toBe('生效范围：本组织全体成员，自下次登录起生效。')
+    expect(screen.getAllByText(effectLine)).toHaveLength(2)
+
+    const impactLine = fill(zhCN.organization.security.field.line, {
+      label: zhCN.organization.security.field.impact,
+      value: zhCN.organization.security.mfa.impact,
+    })
+    expect(screen.getAllByText(impactLine)[0]).toHaveTextContent(/。$/)
+  })
+
+  it('warns a caller without a second factor and links to the account setting', async () => {
+    renderPage({ factors: [], accountHref: '/account/security' })
+
+    await screen.findByRole('heading', { level: 3, name: MFA.title })
+    const reminder = await screen.findByText(
+      zhCN.organization.security.mfa.noOwnFactor,
+    )
+    expect(reminder.closest('[role="status"]')).not.toBeNull()
+    expect(reminder.closest('[role="alert"]')).toBeNull()
+    expect(
+      screen.getByRole('link', {
+        name: zhCN.organization.security.mfa.addFactor,
+      }),
+    ).toHaveAttribute('href', '/account/security')
+  })
+
+  it('shows the missing-factor reminder as text only without a host destination', async () => {
+    renderPage({ factors: [] })
+
+    expect(
+      await screen.findByText(zhCN.organization.security.mfa.noOwnFactor),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('link', {
+        name: zhCN.organization.security.mfa.addFactor,
+      }),
+    ).toBeNull()
+  })
+
+  it('hides the missing-factor reminder when the caller has an active factor', async () => {
+    const { queryClient } = renderPage()
+
+    await screen.findByRole('heading', { level: 3, name: MFA.title })
+    await awaitFactorRead(queryClient)
+    expect(
+      screen.queryByText(zhCN.organization.security.mfa.noOwnFactor),
+    ).toBeNull()
+  })
+
+  it('does not mount the missing-factor reminder while authn.mfa is absent', async () => {
+    const { factorCalls } = renderPage({
+      factors: [],
+      hasFeature: (feature) => feature !== 'authn.mfa',
+    })
+
+    await screen.findByRole('heading', { level: 3, name: MFA.title })
+    expect(
+      screen.queryByText(zhCN.organization.security.mfa.noOwnFactor),
+    ).toBeNull()
+    expect(
+      factorCalls.filter((call) => call.path === '/api/v1/auth/factors'),
+    ).toHaveLength(0)
+  })
+
+  it('hides the missing-factor reminder for a platform-enforced or read-only policy', async () => {
+    const enforced = renderPage({
+      settings: envelope([
+        {
+          ...MFA,
+          effective_value: 'true',
+          platform_value: 'true',
+          locked_by_platform: true,
+          source: 'global',
+        },
+      ]),
+      factors: [],
+    })
+    await screen.findByRole('heading', { level: 3, name: MFA.title })
+    expect(
+      screen.queryByText(zhCN.organization.security.mfa.noOwnFactor),
+    ).toBeNull()
+    expect(
+      enforced.factorCalls.filter(
+        (call) => call.path === '/api/v1/auth/factors',
+      ),
+    ).toHaveLength(0)
+
+    cleanup()
+    const readOnly = renderPage({
+      settings: envelope([MFA], false),
+      factors: [],
+    })
+    await screen.findByRole('heading', { level: 3, name: MFA.title })
+    expect(
+      screen.queryByText(zhCN.organization.security.mfa.noOwnFactor),
+    ).toBeNull()
+    expect(
+      readOnly.factorCalls.filter(
+        (call) => call.path === '/api/v1/auth/factors',
+      ),
+    ).toHaveLength(0)
+  })
+
+  it('hides the missing-factor reminder while the read is pending or failed', async () => {
+    const pending = renderPage({ factors: 'pending' })
+    await screen.findByRole('heading', { level: 3, name: MFA.title })
+    await awaitFactorRead(pending.queryClient, 'pending')
+    expect(
+      screen.queryByText(zhCN.organization.security.mfa.noOwnFactor),
+    ).toBeNull()
+
+    cleanup()
+    const failed = renderPage({ factors: 'error' })
+    await screen.findByRole('heading', { level: 3, name: MFA.title })
+    await awaitFactorRead(failed.queryClient, 'error')
+    expect(
+      screen.queryByText(zhCN.organization.security.mfa.noOwnFactor),
+    ).toBeNull()
   })
 
   it('keeps an in-flight row disabled while another row saves', async () => {
@@ -794,6 +1165,14 @@ describe('OrganizationSecurityPage', () => {
   it('has no axe violations', async () => {
     renderPage()
     await screen.findAllByRole('switch')
+    await expectNoAxeViolations()
+  })
+
+  it('has no axe violations with the missing-second-factor reminder', async () => {
+    renderPage({ factors: [], accountHref: '/account/security' })
+    expect(
+      await screen.findByText(zhCN.organization.security.mfa.noOwnFactor),
+    ).toBeInTheDocument()
     await expectNoAxeViolations()
   })
 
