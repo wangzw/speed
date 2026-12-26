@@ -158,8 +158,8 @@ rule. The public surface is `src/index.ts`; everything under
   business state, no implicit routing decisions. `AppShell`'s mobile
   drawer open state is the one allowed interaction-local exception
   (uncontrolled by default, promotable to controlled), the same
-  carve-out `ui-kit`'s `ConfirmDialog` relies on for its double-confirm
-  arm. Two transitions hang off that carve-out and only off it: the
+  carve-out the contract allows for an interaction-local open state.
+  Two transitions hang off that carve-out and only off it: the
   uncontrolled temporary drawer closes itself when a nav item is
   activated (the host's own `onClick` still runs first, and controlled
   hosts keep the pre-existing contract -- the shell reports nothing and
