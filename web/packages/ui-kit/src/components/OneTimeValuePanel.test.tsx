@@ -2,7 +2,8 @@
 import { createRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { waitForCondition } from '@speed/test-utils/wait'
-import { screen } from '@testing-library/react'
+import { themePresets } from '@speed/theme-presets'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { OneTimeValuePanel } from './OneTimeValuePanel.js'
 import { renderWithProviders } from '../../test-utils/render.js'
@@ -60,6 +61,105 @@ describe('OneTimeValuePanel', () => {
     expect(panel).toHaveTextContent(VALUE)
   })
 
+  it('shows the default shown-once heading above the message', () => {
+    const { container } = renderWithProviders(
+      <OneTimeValuePanel
+        message={MESSAGE}
+        value={VALUE}
+        copyLabel={COPY_LABEL}
+        closeLabel={CLOSE_LABEL}
+        closeAriaLabel={CLOSE_ARIA}
+        onClose={() => undefined}
+      />,
+    )
+    const panel = container.querySelector(':scope > [role="status"]') as HTMLElement
+    const heading = within(panel).getByText(zhCN.oneTimeValuePanel.title)
+    const message = within(panel).getByText(MESSAGE)
+    expect(
+      heading.compareDocumentPosition(message) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(panel).toHaveTextContent(zhCN.oneTimeValuePanel.title)
+  })
+
+  for (const preset of themePresets) {
+    for (const mode of ['light', 'dark'] as const) {
+      it(`sets the shown-once heading in the theme semibold weight under the ${preset.id} preset in ${mode} mode`, () => {
+        const { container } = renderWithProviders(
+          <OneTimeValuePanel
+            message={MESSAGE}
+            value={VALUE}
+            copyLabel={COPY_LABEL}
+            closeLabel={CLOSE_LABEL}
+            closeAriaLabel={CLOSE_ARIA}
+            onClose={() => undefined}
+          />,
+          {
+            presets: themePresets,
+            defaultPreset: preset.id,
+            defaultMode: mode,
+          },
+        )
+        const panel = container.querySelector(
+          ':scope > [role="status"]',
+        ) as HTMLElement
+        const heading = within(panel).getByText(zhCN.oneTimeValuePanel.title)
+        expect(Number(getComputedStyle(heading).fontWeight)).toBeGreaterThanOrEqual(
+          600,
+        )
+      })
+    }
+  }
+
+  it('takes the caller title over the default heading', () => {
+    const { container } = renderWithProviders(
+      <OneTimeValuePanel
+        title="This link is shown only once"
+        message={MESSAGE}
+        value={VALUE}
+        copyLabel={COPY_LABEL}
+        closeLabel={CLOSE_LABEL}
+        closeAriaLabel={CLOSE_ARIA}
+        onClose={() => undefined}
+      />,
+    )
+    const panel = container.querySelector(':scope > [role="status"]') as HTMLElement
+    expect(within(panel).getByText('This link is shown only once')).toBeInTheDocument()
+    expect(
+      within(panel).queryByText(zhCN.oneTimeValuePanel.title),
+    ).toBeNull()
+    expect(screen.getByRole('button', { name: COPY_LABEL })).toBeInTheDocument()
+  })
+
+  it('shows the heading when only details are handed out', () => {
+    const { container } = renderWithProviders(
+      <OneTimeValuePanel
+        message={MESSAGE}
+        details={DETAILS}
+        closeLabel={CLOSE_LABEL}
+        closeAriaLabel={CLOSE_ARIA}
+        onClose={() => undefined}
+      />,
+    )
+    const panel = container.querySelector(':scope > [role="status"]') as HTMLElement
+    expect(within(panel).getByText(zhCN.oneTimeValuePanel.title)).toBeInTheDocument()
+  })
+
+  it('renders no heading when there is nothing to copy', () => {
+    const { container } = renderWithProviders(
+      <OneTimeValuePanel
+        message={MESSAGE}
+        closeLabel={CLOSE_LABEL}
+        closeAriaLabel={CLOSE_ARIA}
+        onClose={() => undefined}
+      />,
+    )
+    const panel = container.querySelector(':scope > [role="status"]') as HTMLElement
+    expect(
+      within(panel).queryByText(zhCN.oneTimeValuePanel.title),
+    ).toBeNull()
+    expect(within(panel).getByText(MESSAGE)).toBeInTheDocument()
+  })
+
   it('copies the value through the labelled control', async () => {
     const user = userEvent.setup()
     const writeText = stubClipboard()
@@ -75,10 +175,11 @@ describe('OneTimeValuePanel', () => {
     )
     await user.click(screen.getByRole('button', { name: COPY_LABEL }))
     await waitForCondition(() => expect(writeText).toHaveBeenCalledWith(VALUE))
-    expect(await screen.findByText(zhCN.oneTimeValuePanel.copied)).toHaveAttribute(
-      'role',
-      'status',
-    )
+    expect(
+      await screen.findByText(zhCN.oneTimeValuePanel.copied, {
+        selector: '[role="status"]',
+      }),
+    ).toHaveAttribute('role', 'status')
   })
 
   it('renders labelled details with their own copy controls and values', async () => {

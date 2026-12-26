@@ -2,7 +2,8 @@
 import { createRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { waitForCondition } from '@speed/test-utils/wait'
-import { screen } from '@testing-library/react'
+import { restoreRealTimers } from '@speed/test-utils/timers'
+import { act, fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { CopyButton } from './CopyButton.js'
 import { renderWithProviders } from '../../test-utils/render.js'
@@ -78,6 +79,57 @@ describe('CopyButton', () => {
     )
     const button = screen.getByRole('button', { name: 'Copy the token' })
     expect(button).toHaveTextContent('Copy')
+    expect(within(button).getByText('Copy')).toBeVisible()
+    expect(within(button).getByText(zhCN.copyButton.copied)).not.toBeVisible()
+  })
+
+  it('confirms a copy on the text button and returns to its label after two seconds', async () => {
+    vi.useFakeTimers()
+    try {
+      stubClipboard()
+      renderWithProviders(
+        <CopyButton
+          value="token-1"
+          label="Copy the token"
+          visibleLabel="Copy"
+        />,
+      )
+      const button = screen.getByRole('button', { name: 'Copy the token' })
+
+      fireEvent.click(button)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(screen.getByRole('button', { name: 'Copy the token' })).toBe(
+        button,
+      )
+      expect(within(button).getByText(zhCN.copyButton.copied)).toBeVisible()
+      expect(within(button).getByText('Copy')).not.toBeVisible()
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000)
+      })
+      expect(within(button).getByText('Copy')).toBeVisible()
+      expect(within(button).getByText(zhCN.copyButton.copied)).not.toBeVisible()
+    } finally {
+      await restoreRealTimers()
+    }
+  })
+
+  it('leaves the text button unchanged when the clipboard is unavailable', async () => {
+    const user = userEvent.setup()
+    Reflect.deleteProperty(navigator, 'clipboard')
+    renderWithProviders(
+      <CopyButton
+        value="token-1"
+        label="Copy the token"
+        visibleLabel="Copy"
+      />,
+    )
+    const button = screen.getByRole('button', { name: 'Copy the token' })
+    await user.click(button)
+    expect(within(button).getByText('Copy')).toBeVisible()
+    expect(within(button).getByText(zhCN.copyButton.copied)).not.toBeVisible()
   })
 
   it('stays silent when the Clipboard API is unavailable', async () => {

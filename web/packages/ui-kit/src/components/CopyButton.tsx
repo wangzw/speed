@@ -93,7 +93,31 @@ function CopyButtonInner(
           onClick={copy}
           sx={controlSx}
         >
-          {visibleLabel}
+          <Box
+            component="span"
+            sx={{ display: 'inline-grid', alignItems: 'center' }}
+          >
+            <Box
+              component="span"
+              sx={{
+                gridArea: '1 / 1',
+                whiteSpace: 'nowrap',
+                visibility: copied ? 'hidden' : 'visible',
+              }}
+            >
+              {visibleLabel}
+            </Box>
+            <Box
+              component="span"
+              sx={{
+                gridArea: '1 / 1',
+                whiteSpace: 'nowrap',
+                visibility: copied ? 'visible' : 'hidden',
+              }}
+            >
+              {t('copyButton.copied')}
+            </Box>
+          </Box>
         </Button>
       )}
       <Box component="span" role="status" sx={visuallyHiddenSx}>

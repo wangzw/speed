@@ -72,9 +72,11 @@
   },
   "copyButton": {
     "copyLabel": "Copy {{value}}",
-    "copiedLabel": "Copied {{value}}"
+    "copiedLabel": "Copied {{value}}",
+    "copied": "Copied"
   },
   "oneTimeValuePanel": {
+    "title": "Shown only once. It cannot be viewed again after you close it.",
     "copied": "Copied"
   },
   "dataTable": {
