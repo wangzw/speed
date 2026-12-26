@@ -3,7 +3,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import enUS from './locales/en-US.json' with { type: 'json' }
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
@@ -42,6 +42,39 @@ function mount(
     <PasswordSection session={rig.session} withoutLoginName={withoutLoginName} />,
   )
   return { rig, ...rendered }
+}
+
+/** The write-feedback region: the first status region, ahead of the cancel notice. */
+function feedbackRegion(): HTMLElement {
+  const region = screen.getAllByRole('status')[0]
+  if (region === undefined) {
+    throw new Error('no status region')
+  }
+  return region
+}
+
+/** The status regions whose text holds the given sentence. */
+function statusRegionsWith(sentence: string): HTMLElement[] {
+  return screen
+    .queryAllByRole('status')
+    .filter((region) => region.textContent?.includes(sentence) === true)
+}
+
+/** Waits out the frames an announcement region takes to write its text. */
+async function settleAnnouncements(): Promise<void> {
+  for (let frame = 0; frame < 3; frame += 1) {
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => resolve())
+      })
+    })
+  }
+}
+
+function usernameInput(container: HTMLElement): HTMLInputElement | null {
+  return container.querySelector<HTMLInputElement>(
+    'input[autocomplete="username"]',
+  )
 }
 
 function deferredResponse(): {
@@ -224,7 +257,7 @@ describe('PasswordSection', () => {
       submit.compareDocumentPosition(alert) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
-    expect(screen.getByRole('status')).toHaveTextContent('')
+    expect(feedbackRegion()).toHaveTextContent('')
     expect(enUS.password.policyFailure).toMatch(
       /neither too short nor too long/i,
     )
@@ -263,7 +296,7 @@ describe('PasswordSection', () => {
         .compareDocumentPosition(alert) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
-    expect(screen.getByRole('status')).toHaveTextContent('')
+    expect(feedbackRegion()).toHaveTextContent('')
   })
 
   it('renders the unknown fallback for a code outside the whitelist, never a raw key', async () => {
@@ -322,7 +355,7 @@ describe('PasswordSection', () => {
     )
     expect(await screen.findByText(zhCN.password.missingNew)).toBeTruthy()
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(screen.getByRole('status')).toHaveTextContent('')
+    expect(feedbackRegion()).toHaveTextContent('')
   })
 
   it('reports a first password as set and names the other devices signed out', async () => {
@@ -350,7 +383,7 @@ describe('PasswordSection', () => {
     )
 
     await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(
+      expect(feedbackRegion()).toHaveTextContent(
         zhCN.password.changedFirst,
       ),
     )
@@ -361,7 +394,7 @@ describe('PasswordSection', () => {
     expect(
       screen
         .getByRole('button', { name: zhCN.password.submit })
-        .compareDocumentPosition(screen.getByRole('status')) &
+        .compareDocumentPosition(feedbackRegion()) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
     expect(enUS.password.changedFirst).toMatch(
@@ -369,7 +402,7 @@ describe('PasswordSection', () => {
     )
     const put = rig.calls.find((call) => call.method === 'PUT')
     expect(put?.body).toEqual({ new_password: 'first-pass' })
-    expect(screen.getByRole('status')).not.toHaveTextContent(
+    expect(feedbackRegion()).not.toHaveTextContent(
       zhCN.password.changed,
     )
   })
@@ -419,13 +452,13 @@ describe('PasswordSection', () => {
     await user.click(screen.getByRole('button', { name: zhCN.password.submit }))
 
     await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(zhCN.password.changed),
+      expect(feedbackRegion()).toHaveTextContent(zhCN.password.changed),
     )
     expect(zhCN.password.changed).toContain(zhCN.password.title)
     expect(
       screen
         .getByRole('button', { name: zhCN.password.submit })
-        .compareDocumentPosition(screen.getByRole('status')) &
+        .compareDocumentPosition(feedbackRegion()) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
     const put = rig.calls.find((call) => call.method === 'PUT')
@@ -436,7 +469,7 @@ describe('PasswordSection', () => {
     expect(screen.getByLabelText(zhCN.password.new.label)).toHaveValue('')
   })
 
-  it('names a wrong current password in the section\'s own words', async () => {
+  it('names a wrong current password in the section\'s own words, on the current-password field', async () => {
     const warn = captureRefreshWarning()
     const respond: RealResponder = (call: RealCall) => {
       if (call.method === 'GET' && call.path === PROFILE_PATH) {
@@ -450,23 +483,20 @@ describe('PasswordSection', () => {
     mount(respond)
     const user = userEvent.setup()
 
-    await user.type(
-      await screen.findByLabelText(zhCN.password.current.label),
-      'wrong',
-    )
+    const current = await screen.findByLabelText(zhCN.password.current.label)
+    await user.type(current, 'wrong')
     await user.type(screen.getByLabelText(zhCN.password.new.label), 'new-pass')
     await user.type(screen.getByLabelText(zhCN.password.confirm.label), 'new-pass')
     await user.click(screen.getByRole('button', { name: zhCN.password.submit }))
 
-    const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent(zhCN.password.currentRejected)
-    expect(
-      screen
-        .getByRole('button', { name: zhCN.password.submit })
-        .compareDocumentPosition(alert) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
-    expect(alert).not.toHaveTextContent(zhCN.errors.authn.login_failed)
+    await waitFor(() => expect(current).toHaveAttribute('aria-invalid', 'true'))
+    expect(current).toHaveAccessibleDescription(zhCN.password.currentRejected)
+    expect(current).toHaveValue('wrong')
+    await waitFor(() => expect(current).toHaveFocus())
+    await settleAnnouncements()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(statusRegionsWith(zhCN.password.currentRejected)).toHaveLength(0)
+    expect(screen.queryByText(zhCN.errors.authn.login_failed)).toBeNull()
     expect(enUS.password.currentRejected).toMatch(/current password/i)
     expect(enUS.password.currentRejected).not.toMatch(/verification code/i)
     expect(enUS.password.currentRejected).not.toMatch(/is incorrect/i)
@@ -480,6 +510,173 @@ describe('PasswordSection', () => {
       }),
     )
     expect(warn).toHaveBeenCalledTimes(1)
+
+    await user.type(current, 'x')
+    expect(current).not.toHaveAttribute('aria-invalid', 'true')
+    expect(current).not.toHaveAccessibleDescription(
+      zhCN.password.currentRejected,
+    )
+  })
+
+  it('clears a refused current password when the confirmation guard refuses the next submit', async () => {
+    captureRefreshWarning()
+    const respond: RealResponder = (call: RealCall) => {
+      if (call.method === 'GET' && call.path === PROFILE_PATH) {
+        return jsonResponse(200, profileBody({ password_set: true }))
+      }
+      if (call.method === 'PUT' && call.path === PASSWORD_PATH) {
+        return errorResponse(401, 'authn.login_failed')
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    }
+    const { rig } = mount(respond)
+    const user = userEvent.setup()
+
+    const current = await screen.findByLabelText(zhCN.password.current.label)
+    const confirm = screen.getByLabelText(zhCN.password.confirm.label)
+    await user.type(current, 'wrong')
+    await user.type(screen.getByLabelText(zhCN.password.new.label), 'new-pass')
+    await user.type(confirm, 'new-pass')
+    await user.click(screen.getByRole('button', { name: zhCN.password.submit }))
+    await waitFor(() => expect(current).toHaveAttribute('aria-invalid', 'true'))
+
+    await user.type(confirm, '!')
+    expect(current).toHaveAttribute('aria-invalid', 'true')
+    await user.click(screen.getByRole('button', { name: zhCN.password.submit }))
+
+    expect(await screen.findByText(zhCN.password.mismatch)).toBeInTheDocument()
+    expect(current).not.toHaveAttribute('aria-invalid', 'true')
+    expect(current).not.toHaveAccessibleDescription(
+      zhCN.password.currentRejected,
+    )
+    expect(screen.queryByText(zhCN.password.currentRejected)).toBeNull()
+    expect(rig.calls.filter((call) => call.method === 'PUT')).toHaveLength(1)
+  })
+
+  it('keeps the banner for a refused current password when the form has no current-password field', async () => {
+    captureRefreshWarning()
+    const respond: RealResponder = (call: RealCall) => {
+      if (call.method === 'GET' && call.path === PROFILE_PATH) {
+        return jsonResponse(200, profileBody({ password_set: false }))
+      }
+      if (call.method === 'PUT' && call.path === PASSWORD_PATH) {
+        return errorResponse(401, 'authn.login_failed')
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    }
+    mount(respond)
+    const user = userEvent.setup()
+
+    await user.type(
+      await screen.findByLabelText(zhCN.password.new.label),
+      'new-pass',
+    )
+    await user.type(screen.getByLabelText(zhCN.password.confirm.label), 'new-pass')
+    await user.click(
+      screen.getByRole('button', { name: zhCN.password.submitFirst }),
+    )
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      zhCN.password.currentRejected,
+    )
+  })
+
+  it('carries a hidden username field named for the account', async () => {
+    const respond: RealResponder = (call: RealCall) => {
+      if (call.method === 'GET' && call.path === PROFILE_PATH) {
+        return jsonResponse(
+          200,
+          profileBody({
+            password_set: true,
+            identifiers: [
+              identifier({ id: 'i-1', kind: 'email', value: 'ada@example.test' }),
+              identifier({ id: 'i-2', kind: 'username', value: 'ada' }),
+            ],
+          }),
+        )
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    }
+    const { container } = mount(respond)
+    const user = userEvent.setup()
+
+    await screen.findByLabelText(zhCN.password.current.label)
+    const hidden = usernameInput(container)
+    expect(hidden).not.toBeNull()
+    expect(hidden).toHaveValue('ada')
+    expect(hidden).toHaveAttribute('hidden')
+    expect(hidden).toHaveAttribute('name', 'username')
+    expect(hidden).toHaveAttribute('readonly')
+    expect(hidden).not.toHaveAttribute('style')
+    expect(screen.queryByRole('textbox')).toBeNull()
+
+    const reached: Element[] = []
+    for (let step = 0; step < 5; step += 1) {
+      await user.tab()
+      if (document.activeElement !== null) {
+        reached.push(document.activeElement)
+      }
+    }
+    expect(reached).toContain(screen.getByLabelText(zhCN.password.current.label))
+    expect(reached).not.toContain(hidden)
+  })
+
+  it('names the sign-in email when the account has no username', async () => {
+    const respond: RealResponder = (call: RealCall) => {
+      if (call.method === 'GET' && call.path === PROFILE_PATH) {
+        return jsonResponse(
+          200,
+          profileBody({
+            password_set: true,
+            identifiers: [
+              identifier({
+                id: 'i-1',
+                kind: 'email',
+                value: 'contact@example.test',
+                sign_in: false,
+              }),
+              identifier({
+                id: 'i-2',
+                kind: 'email',
+                value: 'login@example.test',
+                sign_in: true,
+              }),
+            ],
+          }),
+        )
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    }
+    const { container } = mount(respond)
+
+    await screen.findByLabelText(zhCN.password.current.label)
+    expect(usernameInput(container)).toHaveValue('login@example.test')
+  })
+
+  it('renders no username field when the account has neither a username nor a sign-in email', async () => {
+    const respond: RealResponder = (call: RealCall) => {
+      if (call.method === 'GET' && call.path === PROFILE_PATH) {
+        return jsonResponse(
+          200,
+          profileBody({
+            password_set: true,
+            identifiers: [
+              identifier({
+                id: 'i-1',
+                kind: 'email',
+                value: 'contact@example.test',
+                sign_in: false,
+              }),
+            ],
+          }),
+        )
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    }
+    const { container } = mount(respond)
+
+    await screen.findByLabelText(zhCN.password.current.label)
+    expect(usernameInput(container)).toBeNull()
   })
 
   it('gates a step_up_required change behind the dialog and re-runs it once', async () => {
@@ -543,7 +740,7 @@ describe('PasswordSection', () => {
     )
 
     await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(zhCN.password.changed),
+      expect(feedbackRegion()).toHaveTextContent(zhCN.password.changed),
     )
     const puts = rig.calls.filter((call) => call.method === 'PUT')
     expect(puts).toHaveLength(2)
@@ -560,6 +757,147 @@ describe('PasswordSection', () => {
       }),
     )
     expect(warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('says the password was not changed when the step-up dialog is cancelled', async () => {
+    captureRefreshWarning()
+    const respond: RealResponder = (call: RealCall) => {
+      if (call.method === 'GET' && call.path === PROFILE_PATH) {
+        return jsonResponse(200, profileBody({ password_set: true }))
+      }
+      if (call.method === 'PUT' && call.path === PASSWORD_PATH) {
+        return errorResponse(401, 'authn.insufficient_user_authentication')
+      }
+      if (call.method === 'POST' && call.path === FLOW_START) {
+        return jsonResponse(200, {
+          seq: 1,
+          state: 'second',
+          next: {
+            kind: 'factor',
+            factors: [{ id: 'factor-1', kind: 'totp', label: 'App' }],
+          },
+        })
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    }
+    const { rig } = mount(respond)
+    const user = userEvent.setup()
+
+    const current = await screen.findByLabelText(zhCN.password.current.label)
+    const next = screen.getByLabelText(zhCN.password.new.label)
+    const confirm = screen.getByLabelText(zhCN.password.confirm.label)
+    await user.type(current, 'old-pass')
+    await user.type(next, 'new-pass')
+    await user.type(confirm, 'new-pass')
+    await user.click(screen.getByRole('button', { name: zhCN.password.submit }))
+
+    const dialog = await screen.findByRole('dialog')
+    await user.click(
+      within(dialog).getByRole('button', { name: zhCN.mfa.stepUp.cancelLabel }),
+    )
+
+    expect(
+      await screen.findByText(zhCN.password.notChanged),
+    ).toBeInTheDocument()
+    expect(current).toHaveValue('old-pass')
+    expect(next).toHaveValue('new-pass')
+    expect(confirm).toHaveValue('new-pass')
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: zhCN.password.submit }),
+      ).toHaveFocus(),
+    )
+    expect(rig.calls.filter((call) => call.method === 'PUT')).toHaveLength(1)
+    expect(zhCN.password.notChanged).toBe('密码未修改。')
+    expect(enUS.password.notChanged).toBe('Your password was not changed.')
+
+    await user.type(next, '!')
+    expect(screen.queryByText(zhCN.password.notChanged)).toBeNull()
+  })
+
+  it('puts a refusal of the step-up replay on the current-password field and announces it without moving focus', async () => {
+    captureRefreshWarning()
+    let elevated = false
+    const respond: RealResponder = (call: RealCall) => {
+      if (call.method === 'GET' && call.path === PROFILE_PATH) {
+        return jsonResponse(200, profileBody({ password_set: true }))
+      }
+      if (call.method === 'PUT' && call.path === PASSWORD_PATH) {
+        return elevated
+          ? errorResponse(401, 'authn.login_failed')
+          : errorResponse(401, 'authn.insufficient_user_authentication')
+      }
+      if (call.method === 'POST' && call.path === FLOW_START) {
+        return jsonResponse(200, {
+          seq: 1,
+          state: 'second',
+          next: {
+            kind: 'factor',
+            factors: [{ id: 'factor-1', kind: 'totp', label: 'App' }],
+          },
+        })
+      }
+      if (call.method === 'POST' && call.path === FLOW_ANSWER) {
+        const body = call.body as { seq: number }
+        if (body.seq === 1) {
+          return jsonResponse(200, {
+            seq: 2,
+            state: 'second',
+            next: { kind: 'challenge', fields: [{ name: 'code', kind: 'text' }] },
+          })
+        }
+        elevated = true
+        return jsonResponse(200, {
+          state: 'elevated',
+          token_type: 'Bearer',
+          access_token: 'access-2',
+          expires_in: 3600,
+        })
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    }
+    mount(respond)
+    const user = userEvent.setup()
+
+    const current = await screen.findByLabelText(zhCN.password.current.label)
+    await user.type(current, 'old-pass')
+    await user.type(screen.getByLabelText(zhCN.password.new.label), 'new-pass')
+    await user.type(screen.getByLabelText(zhCN.password.confirm.label), 'new-pass')
+    await user.click(screen.getByRole('button', { name: zhCN.password.submit }))
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.mfa.factor.kind.totp }),
+    )
+    await user.type(await screen.findByLabelText(zhCN.flowStep.codeLabel), '123456')
+    await user.click(
+      screen.getByRole('button', { name: zhCN.mfa.stepUp.confirmLabel }),
+    )
+
+    await waitFor(() => expect(current).toHaveAttribute('aria-invalid', 'true'))
+    expect(current).toHaveAccessibleDescription(zhCN.password.currentRejected)
+    expect(current).toHaveValue('old-pass')
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: zhCN.password.submit }),
+      ).toHaveFocus(),
+    )
+    expect(current).not.toHaveFocus()
+    expect(screen.queryByText(zhCN.password.notChanged)).toBeNull()
+    await waitFor(() =>
+      expect(statusRegionsWith(zhCN.password.currentRejected)).toHaveLength(1),
+    )
+    expect(statusRegionsWith(zhCN.password.currentRejected)[0]).toHaveStyle({
+      position: 'absolute',
+      width: '1px',
+      height: '1px',
+      overflow: 'hidden',
+    })
+    expect(
+      screen.getByRole('button', { name: zhCN.password.submit }),
+    ).toHaveFocus()
+
+    await user.type(current, 'x')
+    expect(current).not.toHaveAttribute('aria-invalid', 'true')
+    expect(statusRegionsWith(zhCN.password.currentRejected)).toHaveLength(0)
   })
 
   it('holds the session through the credential rotation a password change performs', async () => {
@@ -728,7 +1066,7 @@ describe('PasswordSection', () => {
       held.release(new Response(null, { status: 204 }))
     })
     await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(
+      expect(feedbackRegion()).toHaveTextContent(
         zhCN.password.changed,
       ),
     )
@@ -772,7 +1110,7 @@ describe('PasswordSection', () => {
       held.release(new Response(null, { status: 204 }))
     })
     await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(
+      expect(feedbackRegion()).toHaveTextContent(
         zhCN.password.changedFirst,
       ),
     )
@@ -817,7 +1155,7 @@ describe('PasswordSection', () => {
       held.release(new Response(null, { status: 204 }))
     })
     await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(
+      expect(feedbackRegion()).toHaveTextContent(
         zhCN.password.changedFirst,
       ),
     )

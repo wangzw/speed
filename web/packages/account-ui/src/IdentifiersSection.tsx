@@ -219,7 +219,10 @@ interface SignInSwitchProps {
   readonly onChange: () => void
 }
 
-/** `aria-disabled` rather than a native disable, so a keyboard user keeps their place. */
+/**
+ * A switch with a visible label that names the setting it controls and is its accessible name.
+ * `aria-disabled` rather than a native disable, so a keyboard user keeps their place.
+ */
 function SignInSwitch({
   checked,
   label,
@@ -230,16 +233,25 @@ function SignInSwitch({
 }: SignInSwitchProps): ReactElement {
   const guardedChange = useActivationGuard(onChange, { busy, unavailable })
   return (
-    <Switch
-      checked={checked}
+    <FormControlLabel
+      labelPlacement="start"
+      label={label}
       slotProps={{
-        input: {
-          'aria-label': label,
-          'aria-describedby': describedBy,
-          'aria-disabled': busy || unavailable ? 'true' : undefined,
-        },
+        typography: { variant: 'body2', color: 'text.secondary' },
       }}
-      onChange={guardedChange}
+      sx={{ m: 0, minWidth: 0, gap: 1 }}
+      control={
+        <Switch
+          checked={checked}
+          slotProps={{
+            input: {
+              'aria-describedby': describedBy,
+              'aria-disabled': busy || unavailable ? 'true' : undefined,
+            },
+          }}
+          onChange={guardedChange}
+        />
+      }
     />
   )
 }
@@ -1668,11 +1680,7 @@ export function IdentifiersSection({
           {kind === 'username' ? null : kind === 'email' ? (
             <SignInSwitch
               checked={emailSignInRow !== null}
-              label={
-                emailSignInRow === null
-                  ? t('identifiers.action.enable')
-                  : t('identifiers.action.disable')
-              }
+              label={t('identifiers.signInSwitch.email')}
               describedBy={
                 emailSignInRow === null ? `${headingId}-off` : undefined
               }
@@ -1725,11 +1733,7 @@ export function IdentifiersSection({
           ) : signInRow?.id != null ? (
             <SignInSwitch
               checked={signInRow.sign_in === true}
-              label={
-                signInRow.sign_in === true
-                  ? t('identifiers.action.disable')
-                  : t('identifiers.action.enable')
-              }
+              label={t('identifiers.signInSwitch.phone')}
               busy={
                 pendingUpdate?.kind === 'flags' &&
                 pendingUpdate.via === 'phoneSwitch'

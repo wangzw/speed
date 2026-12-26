@@ -412,6 +412,7 @@
     "changedFirst": "密码已设置，其他设备已被退出登录。",
     "policyFailure": "新密码不符合要求：长度需合适（不能过短，也不能过长），且不能与用户名、邮箱、手机号相同；修改密码时还不能与当前密码相同。",
     "currentRejected": "当前密码未能通过验证，请检查后重试；连续失败后请稍候再试。",
+    "notChanged": "密码未修改。",
     "missingNew": "请输入新密码。",
     "mismatch": "两次输入的密码不一致。",
     "loginNameRequired": "请先添加用户名或邮箱地址，再设置密码。",
@@ -559,9 +560,9 @@
       "label": "登录邮箱",
       "none": "不用于登录"
     },
-    "action": {
-      "enable": "启用",
-      "disable": "禁用"
+    "signInSwitch": {
+      "email": "用邮箱登录",
+      "phone": "用手机号登录"
     },
     "usage": {
       "username": "使用该用户名登录。",

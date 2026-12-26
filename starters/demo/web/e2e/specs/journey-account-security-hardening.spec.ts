@@ -287,6 +287,18 @@ test('account-security-hardening: an account enrols two factors, ends another de
         }),
       ).toContainText(account.email)
       await expect(
+        identifiers.getByRole('switch', {
+          name: copy('accountUi', 'identifiers.signInSwitch.email'),
+          exact: true,
+        }),
+      ).toBeChecked()
+      await expect(
+        identifiers.getByText(
+          copy('accountUi', 'identifiers.signInSwitch.email'),
+          { exact: true },
+        ),
+      ).toBeVisible()
+      await expect(
         identifiers.getByText(
           copy('accountUi', 'identifiers.usage.phoneNone'),
           { exact: true },
@@ -535,12 +547,11 @@ test('account-security-hardening: an account enrols two factors, ends another de
       await openAccountSection(page, 'security')
       await expandAccountRows(page)
       const password = passwordSection(page)
-      await password
-        .getByRole('textbox', {
-          name: copy('accountUi', 'password.current.label'),
-          exact: true,
-        })
-        .fill(WRONG_CURRENT_PASSWORD)
+      const currentField = password.getByRole('textbox', {
+        name: copy('accountUi', 'password.current.label'),
+        exact: true,
+      })
+      await currentField.fill(WRONG_CURRENT_PASSWORD)
       await password
         .getByRole('textbox', {
           name: copy('accountUi', 'password.new.label'),
@@ -565,6 +576,12 @@ test('account-security-hardening: an account enrols two factors, ends another de
           exact: true,
         }),
       ).toBeVisible()
+      await expect(currentField).toHaveAttribute('aria-invalid', 'true')
+      await expect(currentField).toHaveAccessibleDescription(
+        copy('accountUi', 'password.currentRejected'),
+      )
+      await expect(currentField).toBeFocused()
+      await expect(currentField).toHaveValue(WRONG_CURRENT_PASSWORD)
       await expect(
         page.getByText(copy('accountUi', 'password.changed'), {
           exact: true,

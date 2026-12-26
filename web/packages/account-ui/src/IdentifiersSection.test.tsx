@@ -2880,7 +2880,7 @@ describe('IdentifiersSection', () => {
       })
       await user.click(
         within(signInRegion).getByRole('switch', {
-          name: zhCN.identifiers.action.disable,
+          name: zhCN.identifiers.signInSwitch.email,
         }),
       )
       await waitFor(() =>
@@ -2914,9 +2914,9 @@ describe('IdentifiersSection', () => {
       await waitFor(() =>
         expect(
           within(signInRegion).getByRole('switch', {
-            name: zhCN.identifiers.action.enable,
+            name: zhCN.identifiers.signInSwitch.email,
           }),
-        ).toBeTruthy(),
+        ).not.toBeChecked(),
       )
       expect(codeField).toBeInTheDocument()
       expect(resend).toHaveAttribute('aria-disabled', 'true')
@@ -3152,7 +3152,7 @@ describe('IdentifiersSection', () => {
     ).toBeTruthy()
     await user.click(
       within(signInRegion).getByRole('switch', {
-        name: zhCN.identifiers.action.enable,
+        name: zhCN.identifiers.signInSwitch.email,
       }),
     )
 
@@ -3259,7 +3259,7 @@ describe('IdentifiersSection', () => {
     })
     await user.click(
       within(signInRegion).getByRole('switch', {
-        name: zhCN.identifiers.action.disable,
+        name: zhCN.identifiers.signInSwitch.phone,
       }),
     )
 
@@ -3613,8 +3613,8 @@ describe('IdentifiersSection', () => {
       }),
     ).toBeNull()
     expect(
-      screen.getByRole('switch', { name: zhCN.identifiers.action.enable }),
-    ).toBeTruthy()
+      screen.getByRole('switch', { name: zhCN.identifiers.signInSwitch.email }),
+    ).not.toBeChecked()
   })
 
   it('uses the username copy for an empty username group on the sign-in axis', async () => {
@@ -3683,9 +3683,9 @@ describe('IdentifiersSection', () => {
     ).toBeTruthy()
     expect(
       within(phoneGroup).getByRole('switch', {
-        name: zhCN.identifiers.action.enable,
+        name: zhCN.identifiers.signInSwitch.phone,
       }),
-    ).toBeTruthy()
+    ).not.toBeChecked()
   })
 
   it('replays a whole sign-in email selection as one gate action', async () => {
@@ -3867,8 +3867,8 @@ describe('IdentifiersSection', () => {
     expect(within(usernameRow as HTMLElement).queryByRole('switch')).toBeNull()
 
     expect(
-      screen.getByRole('switch', { name: zhCN.identifiers.action.disable }),
-    ).toBeTruthy()
+      screen.getByRole('switch', { name: zhCN.identifiers.signInSwitch.email }),
+    ).toBeChecked()
   })
 
   it('turns email sign-in off from the group switch and states that it is off', async () => {
@@ -3913,7 +3913,7 @@ describe('IdentifiersSection', () => {
     })
     expect(combo).toHaveTextContent('ada@x.test')
     await user.click(
-      screen.getByRole('switch', { name: zhCN.identifiers.action.disable }),
+      screen.getByRole('switch', { name: zhCN.identifiers.signInSwitch.email }),
     )
 
     await waitFor(() => expect(writes).toEqual([{ sign_in: false }]))
@@ -3926,8 +3926,93 @@ describe('IdentifiersSection', () => {
     )
     expect(screen.getByText(zhCN.identifiers.usage.emailNone)).toBeTruthy()
     expect(
-      screen.getByRole('switch', { name: zhCN.identifiers.action.enable }),
-    ).toBeTruthy()
+      screen.getByRole('switch', { name: zhCN.identifiers.signInSwitch.email }),
+    ).not.toBeChecked()
+  })
+
+  /** The switch carries a visible label naming its setting; the name does not follow the state. */
+  it('names the email sign-in switch by its setting, whichever way it is set', async () => {
+    let signIn = true
+    const respond: RealResponder = (call: RealCall) => {
+      if (call.method === 'GET' && call.path === PROFILE_PATH) {
+        return jsonResponse(
+          200,
+          profileBody({
+            identifiers: [
+              identifier({
+                id: 'id-email',
+                kind: 'email',
+                value: 'ada@x.test',
+                proven: true,
+                sign_in: signIn,
+              }),
+            ],
+          }),
+        )
+      }
+      if (
+        call.method === 'PUT' &&
+        call.path === '/api/v1/auth/identifiers/id-email'
+      ) {
+        signIn = (call.body as { sign_in?: boolean }).sign_in === true
+        return new Response(null, { status: 204 })
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    }
+    const rig = makeRealClientRig(respond)
+    rig.store.set('access-1')
+    renderWithProviders(
+      <IdentifiersSection session={rig.session} axis="signIn" />,
+    )
+    const user = userEvent.setup()
+
+    const emailSwitch = await screen.findByRole('switch', {
+      name: zhCN.identifiers.signInSwitch.email,
+    })
+    expect(emailSwitch).toBeChecked()
+    expect(screen.getByText(zhCN.identifiers.signInSwitch.email)).toBeVisible()
+    expect(emailSwitch).toHaveAccessibleName(zhCN.identifiers.signInSwitch.email)
+
+    await user.click(emailSwitch)
+    await waitFor(() =>
+      expect(
+        screen.getByRole('switch', { name: zhCN.identifiers.signInSwitch.email }),
+      ).not.toBeChecked(),
+    )
+    expect(screen.getAllByText(zhCN.identifiers.signInSwitch.email)).toHaveLength(1)
+  })
+
+  it('names the phone sign-in switch by its setting', async () => {
+    const respond: RealResponder = (call: RealCall) => {
+      if (call.method === 'GET' && call.path === PROFILE_PATH) {
+        return jsonResponse(
+          200,
+          profileBody({
+            identifiers: [
+              identifier({
+                id: 'id-phone',
+                kind: 'phone',
+                value: '+14155550123',
+                proven: true,
+                sign_in: true,
+              }),
+            ],
+          }),
+        )
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    }
+    const rig = makeRealClientRig(respond)
+    rig.store.set('access-1')
+    renderWithProviders(
+      <IdentifiersSection session={rig.session} axis="signIn" />,
+    )
+
+    const phoneSwitch = await screen.findByRole('switch', {
+      name: zhCN.identifiers.signInSwitch.phone,
+    })
+    expect(phoneSwitch).toBeChecked()
+    expect(screen.getByText(zhCN.identifiers.signInSwitch.phone)).toBeVisible()
   })
 
   it('turns email sign-in back on with the address the same visit switched off', async () => {
@@ -3990,14 +4075,14 @@ describe('IdentifiersSection', () => {
       }),
     ).toHaveTextContent('a@x.test')
     await user.click(
-      screen.getByRole('switch', { name: zhCN.identifiers.action.disable }),
+      screen.getByRole('switch', { name: zhCN.identifiers.signInSwitch.email }),
     )
     await waitFor(() =>
       expect(screen.queryByRole('combobox')).toBeNull(),
     )
 
     await user.click(
-      screen.getByRole('switch', { name: zhCN.identifiers.action.enable }),
+      screen.getByRole('switch', { name: zhCN.identifiers.signInSwitch.email }),
     )
 
     await waitFor(() => expect(aSignIn).toBe(true))
@@ -4087,14 +4172,14 @@ describe('IdentifiersSection', () => {
       }),
     ).toHaveTextContent('a@x.test')
     await user.click(
-      screen.getByRole('switch', { name: zhCN.identifiers.action.disable }),
+      screen.getByRole('switch', { name: zhCN.identifiers.signInSwitch.email }),
     )
     await waitFor(() =>
       expect(screen.getByText(zhCN.identifiers.usage.emailNone)).toBeTruthy(),
     )
 
     await user.click(
-      screen.getByRole('switch', { name: zhCN.identifiers.action.enable }),
+      screen.getByRole('switch', { name: zhCN.identifiers.signInSwitch.email }),
     )
 
     await waitFor(() => expect(bSignIn).toBe(true))
@@ -4437,7 +4522,7 @@ describe('IdentifiersSection', () => {
 
       await screen.findAllByText('a@x.test')
       const toggle = screen.getByRole('switch', {
-        name: zhCN.identifiers.action.disable,
+        name: zhCN.identifiers.signInSwitch.email,
       })
       await user.click(toggle)
       await waitFor(() => expect(writes).toHaveLength(1))
@@ -4494,10 +4579,11 @@ describe('IdentifiersSection', () => {
       put.resolve(new Response(null, { status: 204 }))
       await waitFor(() => {
         const ready = screen.getByRole('switch', {
-          name: zhCN.identifiers.action.enable,
+          name: zhCN.identifiers.signInSwitch.email,
         })
         expect(ready).toBeEnabled()
         expect(ready).not.toHaveAttribute('aria-disabled', 'true')
+        expect(ready).not.toBeChecked()
       })
     })
 

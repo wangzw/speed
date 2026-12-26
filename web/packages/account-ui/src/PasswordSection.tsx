@@ -2,7 +2,7 @@
  * PasswordSection: the change-password surface of the account page.
  */
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
@@ -19,11 +19,13 @@ import type { AuthSession } from '@speed/auth-core'
 import { useStepUpGate } from '@speed/auth-core'
 import {
   ActionButton,
+  AnnouncementRegion,
   errorCodeOf,
   FORM_MAX_WIDTH,
   SectionCard,
   useActivationGuard,
   useWriteFeedback,
+  visuallyHiddenSx,
 } from '@speed/ui-kit'
 import { AccountAsyncSection } from './internal/async-section.js'
 import { runIdentityTransition } from './internal/identity-transition.js'
@@ -83,15 +85,32 @@ export function PasswordSection({
   const [sectionFailure, setSectionFailure] = useState<
     'policy' | 'currentRejected' | null
   >(null)
+  // A replay's refusal settles behind the closing step-up dialog, which hands
+  // focus back to the submit button, so it is announced instead of focused.
+  const [currentRejected, setCurrentRejected] = useState<
+    'focused' | 'announced' | null
+  >(null)
+  const [notChanged, setNotChanged] = useState(false)
+  const currentInput = useRef<HTMLInputElement>(null)
+  // Focus moves once the attempt settles: the field is read-only while the
+  // write is in flight.
+  const focusCurrentPending = useRef(false)
 
   const gate = useStepUpGate<ChangeAction>((action) => {
-    void change(action)
+    void change(action, true)
   })
 
   const pending = isPending && data === undefined
   // Nothing is natively disabled: a focused control that turns unfocusable
   // drops the reader's focus.
   const busy = changePassword.isPending || feedback.pending
+  useEffect(() => {
+    if (busy || !focusCurrentPending.current) {
+      return
+    }
+    focusCurrentPending.current = false
+    currentInput.current?.focus()
+  }, [busy])
   // An answer that did not say a password is set reads as one that did; the
   // server validates the current password regardless.
   const passwordSet = data?.password_set !== false
@@ -103,6 +122,12 @@ export function PasswordSection({
           (identifier) =>
             identifier.kind === 'username' || identifier.kind === 'email',
         )
+  const accountName =
+    data?.identifiers?.find((identifier) => identifier.kind === 'username')
+      ?.value ??
+    data?.identifiers?.find(
+      (identifier) => identifier.kind === 'email' && identifier.sign_in,
+    )?.value
   const explainWithoutLoginName =
     withoutLoginName === 'explain' &&
     data !== undefined &&
@@ -115,13 +140,15 @@ export function PasswordSection({
     setConfirm('')
   }
 
-  function change(action: ChangeAction): Promise<void> {
+  function change(action: ChangeAction, replay = false): Promise<void> {
     // Read before the write: the refetch reports the password as set, but the
     // success text must still be the first-password one.
     const settingFirst = !passwordSet
     return feedback.run(async () => {
       setSectionFailure(null)
       setFieldError(null)
+      setCurrentRejected(null)
+      setNotChanged(false)
       try {
         return await runIdentityTransition(
           session,
@@ -158,7 +185,12 @@ export function PasswordSection({
         }
         if (code === 'authn.login_failed') {
           // Also answered silently during back-off, so the sentence names no cause.
-          setSectionFailure('currentRejected')
+          if (passwordSet) {
+            setCurrentRejected(replay ? 'announced' : 'focused')
+            focusCurrentPending.current = !replay
+          } else {
+            setSectionFailure('currentRejected')
+          }
           return null
         }
         throw error
@@ -168,6 +200,8 @@ export function PasswordSection({
 
   function submit(event: FormEvent): void {
     event.preventDefault()
+    setNotChanged(false)
+    setCurrentRejected(null)
     if (newPassword === '') {
       feedback.reset()
       setSectionFailure(null)
@@ -220,6 +254,17 @@ export function PasswordSection({
               maxWidth: FORM_MAX_WIDTH,
             }}
           >
+            {accountName !== undefined && (
+              <input
+                type="text"
+                hidden
+                readOnly
+                name="username"
+                autoComplete="username"
+                value={accountName}
+              />
+            )}
+
             {passwordSet && (
               <TextField
                 fullWidth
@@ -227,8 +272,19 @@ export function PasswordSection({
                 autoComplete="current-password"
                 label={t('password.current.label')}
                 value={current}
+                inputRef={currentInput}
                 slotProps={{ htmlInput: { readOnly: busy } }}
-                onChange={(event) => setCurrent(event.target.value)}
+                error={currentRejected !== null}
+                helperText={
+                  currentRejected !== null
+                    ? t('password.currentRejected')
+                    : undefined
+                }
+                onChange={(event) => {
+                  setCurrent(event.target.value)
+                  setCurrentRejected(null)
+                  setNotChanged(false)
+                }}
               />
             )}
 
@@ -250,6 +306,7 @@ export function PasswordSection({
               onChange={(event) => {
                 setNewPassword(event.target.value)
                 setFieldError(null)
+                setNotChanged(false)
               }}
             />
 
@@ -267,6 +324,7 @@ export function PasswordSection({
               onChange={(event) => {
                 setConfirm(event.target.value)
                 setFieldError(null)
+                setNotChanged(false)
               }}
             />
 
@@ -283,10 +341,21 @@ export function PasswordSection({
               </ActionButton>
             </Box>
 
-            <WriteFeedbackRegion
-              outcome={feedback.outcome}
-              sx={{ alignSelf: 'stretch' }}
-            />
+            <Box sx={{ alignSelf: 'stretch' }}>
+              <WriteFeedbackRegion outcome={feedback.outcome} />
+              <AnnouncementRegion
+                message={notChanged ? t('password.notChanged') : null}
+                sx={{ typography: 'body2', color: 'text.secondary' }}
+              />
+              <AnnouncementRegion
+                message={
+                  currentRejected === 'announced'
+                    ? t('password.currentRejected')
+                    : null
+                }
+                sx={visuallyHiddenSx}
+              />
+            </Box>
 
             {sectionFailure !== null && (
               <Alert severity="error" role="alert" sx={{ width: '100%' }}>
@@ -308,7 +377,10 @@ export function PasswordSection({
         reason={gate.reason}
         session={session}
         onSuccess={gate.succeed}
-        onCancel={gate.cancel}
+        onCancel={() => {
+          gate.cancel()
+          setNotChanged(true)
+        }}
         returnPath={returnPath}
       />
     </>

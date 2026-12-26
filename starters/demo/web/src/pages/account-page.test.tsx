@@ -115,7 +115,7 @@ const accountEnUS = accountUiResources['en-US'] as {
       readonly signIn: string
       readonly defaultContact: string
     }
-    readonly action: { readonly enable: string; readonly disable: string }
+    readonly signInSwitch: { readonly email: string; readonly phone: string }
   }
   readonly phone: {
     readonly added: string
@@ -597,9 +597,9 @@ describe('AccountSettingsPage sections', () => {
 
     expect(
       await screen.findByRole('switch', {
-        name: accountEnUS.identifiers.action.disable,
+        name: accountEnUS.identifiers.signInSwitch.email,
       }),
-    ).toBeInTheDocument()
+    ).toBeChecked()
     expect(
       screen.queryByRole('button', { name: accountEnUS.identifiers.add.open }),
     ).toBeNull()

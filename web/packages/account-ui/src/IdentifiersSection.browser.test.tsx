@@ -188,7 +188,7 @@ describe('IdentifiersSection write focus in Chromium', () => {
     mount(respond)
 
     const toggle = await screen.findByRole('switch', {
-      name: zhCN.identifiers.action.disable,
+      name: zhCN.identifiers.signInSwitch.email,
     })
     toggle.focus()
     await userEvent.keyboard(' ')
@@ -199,6 +199,68 @@ describe('IdentifiersSection write focus in Chromium', () => {
       `focus while the switch write is in flight; document.activeElement is ${describeActiveElement()}`,
     ).toHaveFocus()
     expect(toggle).toHaveAttribute('aria-disabled', 'true')
+
+    put.resolve(new Response(null, { status: 204 }))
+  })
+
+  it('sends exactly one write when the sign-in switch label is clicked', async () => {
+    await page.viewport(1200, 900)
+    const puts: unknown[] = []
+    const respond: RealResponder = (call: RealCall) => {
+      if (call.method === 'GET' && call.path === PROFILE_PATH) {
+        return jsonResponse(200, twoEmailProfile())
+      }
+      if (call.method === 'PUT') {
+        puts.push(call.body)
+        return new Response(null, { status: 204 })
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    }
+    mount(respond)
+
+    await screen.findByRole('switch', {
+      name: zhCN.identifiers.signInSwitch.email,
+    })
+    await userEvent.click(screen.getByText(zhCN.identifiers.signInSwitch.email))
+    await waitFor(() => expect(puts).toHaveLength(1))
+    await nextFrame()
+
+    expect(puts).toEqual([{ sign_in: false }])
+  })
+
+  it('refuses a click on the sign-in switch label while its write is in flight', async () => {
+    await page.viewport(1200, 900)
+    const put = deferred<Response>()
+    const puts: unknown[] = []
+    const respond: RealResponder = (call: RealCall) => {
+      if (call.method === 'GET' && call.path === PROFILE_PATH) {
+        return jsonResponse(200, twoEmailProfile())
+      }
+      if (call.method === 'PUT') {
+        puts.push(call.body)
+        return put.promise
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    }
+    mount(respond)
+
+    const toggle = await screen.findByRole('switch', {
+      name: zhCN.identifiers.signInSwitch.email,
+    })
+    await userEvent.click(screen.getByText(zhCN.identifiers.signInSwitch.email))
+    await waitFor(() => expect(puts).toHaveLength(1))
+    expect(toggle).toHaveAttribute('aria-disabled', 'true')
+
+    // Playwright reads aria-disabled as not enabled and would never click.
+    await userEvent.click(screen.getByText(zhCN.identifiers.signInSwitch.email), {
+      force: true,
+    })
+    await nextFrame()
+    await nextFrame()
+
+    expect(puts).toHaveLength(1)
+    expect(toggle).toHaveAttribute('aria-disabled', 'true')
+    expect(toggle).toBeChecked()
 
     put.resolve(new Response(null, { status: 204 }))
   })

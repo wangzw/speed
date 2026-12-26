@@ -174,7 +174,11 @@ session, and `SessionsSection`, which drives no flow, takes only its optional
   (`identifiers.usernamePermanent`). The email group's is a toggle with its picker (a proved
   address is chosen while the toggle is on, an off note takes the picker's
   place while it is off); the phone group's is a toggle of its representative
-  row. The contacts list carries no sign-in control; a proved email there
+  row. Each toggle's visible label names the setting it controls
+  (`identifiers.signInSwitch.email`, `identifiers.signInSwitch.phone`) and is
+  its accessible name; it never names the action the toggle would take and
+  does not change with the toggle's state. The contacts list carries no
+  sign-in control; a proved email there
   still offers the default-contact choice. The `axis` prop splits the
   surface: the username block -- its sentence and its permanence note --
   renders

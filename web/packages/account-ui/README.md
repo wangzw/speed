@@ -201,9 +201,19 @@ the server renders its code text, except two codes the section answers in its
 own words: a 400 `bad-request` is this route's password-policy refusal and
 renders the section's policy sentence, and a 401 `login-failed` -- a wrong
 current password, or a silent refusal while the account's back-off is in
-force -- renders the section's own sentence, which names no cause and tells
-the reader to wait after repeated failures, rather than the code's sign-in
-text, which names identifiers and verification codes that do not apply here. A
+force -- renders the section's own sentence on the current-password field,
+which is marked invalid, keeps its value and takes focus once the write
+settles, except after a write re-run through the step-up dialog, where focus
+stays on the submit button the dialog returns it to and an always-mounted,
+visually hidden status region announces the sentence; the sentence names no
+cause and tells the reader to wait after repeated failures, rather than the
+code's sign-in text, which names identifiers and verification codes that do
+not apply here. The form carries a hidden username field
+(`autocomplete="username"`): the account's username, else its sign-in email,
+and none when it has neither, so a password manager files the new password
+under the account; it is outside the tab order and the accessibility tree.
+Cancelling the step-up dialog keeps the inputs and states under the action
+row that the password was not changed. A
 successful change clears the fields, refetches the profile and the
 session list (the route rotates this session's token and revokes the
 others) and reports the change -- a first password too, whose notice
@@ -251,13 +261,16 @@ Whether an email or phone signs in is a group decision: the sign-in ways list
 is grouped by kind and each group carries its controls -- the username group's
 static statement that the name is permanent, the email group's toggle plus a
 picker of the proved addresses (an off note takes the picker's place while it
-is off), and the phone group's toggle of its representative row. The contacts
+is off), and the phone group's toggle of its representative row. Each toggle
+carries a visible label naming the setting it controls ("Sign in with email",
+"Sign in with phone"); the label is its accessible name and does not change
+with its state, which the switch reports as checked or not. The contacts
 list carries no sign-in control; a proved email there still offers the
 default-contact choice. A username is a login name with no ownership to prove,
 so its group shows no ownership state and no per-row choice. A proved phone that does
 not sign in has its group say so ("This phone number is not used to sign
-in.") instead of naming it as a sign-in way, so the sentence and the enable
-action agree. The `axis` prop narrows an
+in.") instead of naming it as a sign-in way, so the sentence and the switch
+agree. The `axis` prop narrows an
 occurrence to one grouping ('signIn' or 'contact') so a host can split the two
 across two panes, and `showAddButton`/`openAddSignal` let the host own the add
 entry. When the `contact` axis has no email to list and no verification is
