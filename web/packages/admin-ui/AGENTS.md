@@ -241,10 +241,11 @@ The `OrganizationAdminProvider` is the organization surface's counterpart and
 the one place this package accepts a current tenant. It installs the
 organization contexts — the current tenant, the organization operations bundle,
 the session, feature presence, the narrowed route table, the navigation
-callback, the breadcrumb and the protected role names — and renders no
-DOM, because the host has already rendered `@speed/product-shell`'s
-`AppShell`. `tenant` is a required prop: the package never derives the
-current tenant from the session or the URL, and it never switches it. The
+callback, the breadcrumb, the protected role names and the account settings
+destination (`accountHref`) — and renders no DOM, because the host has
+already rendered `@speed/product-shell`'s `AppShell`. `tenant` is a required
+prop: the package never derives the current tenant from the session or the
+URL, and it never switches it. The
 `OrganizationAdminBreadcrumbProvider` publishes the organization breadcrumb on
 its own, for a host that composes the organization pages without the full
 provider; the shared pages' `PageHeader` prefers that context and falls

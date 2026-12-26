@@ -11,6 +11,7 @@ import type { PageHeaderBreadcrumb } from '@speed/ui-kit'
 import type { AdminRoute } from './route.js'
 import type { AdminOperations } from './operations.js'
 import { AdminOperationsProvider } from './operations.js'
+import { AdminAccountHrefProvider } from './internal/account-href.js'
 import { AdminFeatureProvider } from './internal/features.js'
 import { AdminNavigationProvider } from './internal/navigation.js'
 import { AdminRouteTableProvider } from './internal/route-table.js'
@@ -93,6 +94,12 @@ export interface OrganizationAdminProviderProps {
   readonly breadcrumbs?: readonly PageHeaderBreadcrumb[]
   /** Builds the acceptance link for an issued token; absent, the page shows the bare token. */
   readonly invitationLink?: (token: string) => string
+  /**
+   * Where the host's account settings let the caller add a second factor (a
+   * host-relative path or an absolute URL), as on `AdminShell`. Absent, the
+   * notes that point there render as text only.
+   */
+  readonly accountHref?: string
   /** Role names the role page renders as read-only; absent, none is protected. */
   readonly protectedRoles?: readonly string[]
   /** The host's action after a profile save lands. */
@@ -115,6 +122,7 @@ export function OrganizationAdminProvider({
   onNavigate,
   breadcrumbs,
   invitationLink,
+  accountHref,
   protectedRoles,
   onTenantUpdated,
   onOrganizationLeft,
@@ -138,11 +146,13 @@ export function OrganizationAdminProvider({
           <AdminNavigationProvider onNavigate={onNavigate}>
             <AdminRouteTableProvider routes={routes}>
               <AdminSessionProvider session={session ?? null}>
-                <AdminInvitationLinkProvider invitationLink={invitationLink}>
-                  <AdminFeatureProvider hasFeature={hasFeature}>
-                    {children}
-                  </AdminFeatureProvider>
-                </AdminInvitationLinkProvider>
+                <AdminAccountHrefProvider accountHref={accountHref}>
+                  <AdminInvitationLinkProvider invitationLink={invitationLink}>
+                    <AdminFeatureProvider hasFeature={hasFeature}>
+                      {children}
+                    </AdminFeatureProvider>
+                  </AdminInvitationLinkProvider>
+                </AdminAccountHrefProvider>
               </AdminSessionProvider>
             </AdminRouteTableProvider>
           </AdminNavigationProvider>
