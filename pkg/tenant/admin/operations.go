@@ -173,7 +173,8 @@ var deleteOperation = speedhttp.NewReplyOperation[getTenantInput](
 		"removed in the same transaction. Other modules' tenant data is cleaned under the tombstone and is not "+
 		"part of this write. A mandatory audit row lands before the write; if it cannot, nothing is written "+
 		"and the request is answered 503. A tombstone is a 409: deletion is terminal. An organization's owner "+
-		"reaches the tenant surface, not this route.",
+		"reaches the tenant surface, not this route. The platform's own tenant (the platform domain) is refused "+
+		"with 403 urn:speed:tenant:protected before the write guard is asked.",
 	nil,
 	[]speedhttp.Response{
 		{
@@ -185,7 +186,8 @@ var deleteOperation = speedhttp.NewReplyOperation[getTenantInput](
 		speedhttp.ProblemResponse(http.StatusUnauthorized, "The request carries no identity"),
 		speedhttp.ProblemResponse(http.StatusForbidden,
 			"The caller holds no tenant.manage in the platform domain, the caller has not proved an "+
-				"email address (contact-required), or the tenant is protected (urn:speed:tenant:protected)"),
+				"email address (contact-required), or the tenant is protected (urn:speed:tenant:protected); "+
+				"the platform's own tenant (the platform domain) is always protected"),
 		{
 			Status:      http.StatusNotFound,
 			Description: "No tenant carries the name",
@@ -242,8 +244,10 @@ var setStatusOperation = speedhttp.NewReplyOperation[setStatusInput](
 	"Changes one tenant's state, which is one of the closed set active and disabled. This surface does not "+
 		"write the deleted state: deletion is the roster's terminal marker, written by the host that winds an "+
 		"account up, and the deleted tenant is rendered read-only here. When the write disables the tenant, "+
-		"before the audit the route asks the host's write guard whether the tenant refuses the write: a "+
-		"protected tenant answers 403 with the type urn:speed:tenant:protected and nothing is written. A "+
+		"the platform's own tenant (the platform domain) is refused with 403 urn:speed:tenant:protected before "+
+		"the write guard is asked; for any other tenant, before the audit the route asks the host's write guard "+
+		"whether the tenant refuses the write: a protected tenant answers 403 with the type "+
+		"urn:speed:tenant:protected and nothing is written. A "+
 		"name the roster does not hold "+
 		"is a 404; a tenant the roster holds as a tombstone is a 409, because deletion is terminal and no "+
 		"status change revives it. A mandatory audit row lands before the write; if it cannot, the state is "+
@@ -263,7 +267,8 @@ var setStatusOperation = speedhttp.NewReplyOperation[setStatusInput](
 		speedhttp.ProblemResponse(http.StatusUnauthorized, "The request carries no identity"),
 		speedhttp.ProblemResponse(http.StatusForbidden,
 			"The caller holds no tenant.manage in the platform domain, the caller has not proved an email "+
-				"address (contact-required), or the tenant is protected against disabling (urn:speed:tenant:protected)"),
+				"address (contact-required), or the tenant is protected against disabling (urn:speed:tenant:protected); "+
+				"the platform's own tenant (the platform domain) is always protected"),
 		{
 			Status:      http.StatusNotFound,
 			Description: "No tenant carries the name",
@@ -286,9 +291,10 @@ var tenantDeleteOperation = speedhttp.NewReplyOperation[tenantDeleteInput](
 		"owner identity: the acting account must be the row's OwnerAccount, and no platform permission is "+
 		"asked. The write is a tombstone: the identifier and the name stay and are never reusable, and the "+
 		"organization's memberships, bindings, roles and grants are removed in the same transaction, under the "+
-		"same tenant lock the platform surface takes. A protected tenant is refused by the host's write guard. "+
-		"A mandatory audit row lands before the write; if it cannot, nothing is written and the request is "+
-		"answered 503. A tombstone is a 409: deletion is terminal.",
+		"same tenant lock the platform surface takes. The platform's own tenant (the platform domain) is refused "+
+		"with 403 urn:speed:tenant:protected before the write guard is asked; any other protected tenant is "+
+		"refused by the host's write guard. A mandatory audit row lands before the write; if it cannot, nothing "+
+		"is written and the request is answered 503. A tombstone is a 409: deletion is terminal.",
 	nil,
 	[]speedhttp.Response{
 		{
@@ -300,7 +306,8 @@ var tenantDeleteOperation = speedhttp.NewReplyOperation[tenantDeleteInput](
 		speedhttp.ProblemResponse(http.StatusUnauthorized, "The request carries no identity"),
 		speedhttp.ProblemResponse(http.StatusForbidden,
 			"The caller is not the organization's owner, the caller has not proved an email address "+
-				"(contact-required), or the tenant is protected (urn:speed:tenant:protected)"),
+				"(contact-required), or the tenant is protected (urn:speed:tenant:protected); the platform's "+
+				"own tenant (the platform domain) is always protected"),
 		{
 			Status:      http.StatusNotFound,
 			Description: "No tenant carries the name, or the path tenant is not the tenant the request resolved to or is the platform domain",

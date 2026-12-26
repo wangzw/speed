@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/vislake/speed/pkg/authn/authntest"
+	"github.com/vislake/speed/pkg/authz"
 	"github.com/vislake/speed/pkg/tenant"
 )
 
@@ -325,4 +327,101 @@ func TestTheWriteGuardIsNotAskedOnAnyOtherRoute(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestTheSystemTenantIsRefusedItsWrites holds that the platform's own tenant is
+// refused the five lifecycle writes as a protected organization, before the write
+// guard, the audit and the writers are reached; an enable is not one of them and
+// still lands.
+func TestTheSystemTenantIsRefusedItsWrites(t *testing.T) {
+	const system = string(authz.PlatformDomain)
+	platformRow := func() tenant.Tenant {
+		return tenant.Tenant{ID: tenant.ID(system), Name: system, Status: tenant.StatusActive}
+	}
+	ownedPlatformRow := func() tenant.Tenant {
+		row := platformRow()
+		row.OwnerAccount = authntest.DefaultAccount.String()
+		return row
+	}
+	refused := func(t *testing.T, r *rig, w *httptest.ResponseRecorder) {
+		t.Helper()
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403 (body %s)", w.Code, w.Body.String())
+		}
+		if got := problemOf(t, w).Type; got != typePrefix+protectedCode {
+			t.Errorf("problem type = %q, want %q", got, typePrefix+protectedCode)
+		}
+		if asked := r.writeGuard.recorded(); len(asked) != 0 {
+			t.Errorf("the write guard was asked %+v, want nothing", asked)
+		}
+		if rows := r.audit.entries(); len(rows) != 0 {
+			t.Errorf("audit rows = %+v, want none", rows)
+		}
+		if calls := r.organization.recorded(); len(calls) != 0 {
+			t.Errorf("the organization writer was called %+v, want no call", calls)
+		}
+		for _, call := range r.catalog.recorded() {
+			if call.op != "Get" {
+				t.Errorf("the roster was written %+v, want only a read", call)
+			}
+		}
+	}
+
+	t.Run("platform delete", func(t *testing.T) {
+		r := newRig(t)
+		r.catalog.held = platformRow()
+		r.catalog.found = true
+		w := r.do(http.MethodDelete, pathTenants+"/"+system, nil)
+		refused(t, r, w)
+	})
+
+	t.Run("tenant delete", func(t *testing.T) {
+		r := newRig(t)
+		r.catalog.held = ownedPlatformRow()
+		r.catalog.found = true
+		w := r.doInTenant(http.MethodDelete, tenantPath(pathOrganization, system), system, nil)
+		refused(t, r, w)
+	})
+
+	t.Run("platform disable", func(t *testing.T) {
+		r := newRig(t)
+		r.catalog.held = platformRow()
+		r.catalog.found = true
+		w := r.do(http.MethodPost, pathTenants+"/"+system+"/status", statusBody{Status: "disabled"})
+		refused(t, r, w)
+	})
+
+	t.Run("platform transfer request", func(t *testing.T) {
+		r := newRig(t)
+		r.catalog.held = platformRow()
+		r.catalog.found = true
+		w := r.do(http.MethodPost, pathTenants+"/"+system+"/owner/requests", map[string]any{"account": "acc-2"})
+		refused(t, r, w)
+	})
+
+	t.Run("tenant transfer request", func(t *testing.T) {
+		r := newRig(t)
+		r.catalog.held = ownedPlatformRow()
+		r.catalog.found = true
+		w := r.doInTenant(http.MethodPost, tenantPath(pathOwnerRequests, system), system,
+			map[string]any{"account": "acc-2"})
+		refused(t, r, w)
+	})
+
+	t.Run("platform enable still lands", func(t *testing.T) {
+		r := newRig(t)
+		r.catalog.held = platformRow()
+		r.catalog.found = true
+		w := r.do(http.MethodPost, pathTenants+"/"+system+"/status", statusBody{Status: "active"})
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("status = %d, want 204 (body %s)", w.Code, w.Body.String())
+		}
+		if asked := r.writeGuard.recorded(); len(asked) != 0 {
+			t.Errorf("an enable asked the write guard %+v, want nothing", asked)
+		}
+		calls := r.catalog.recorded()
+		if len(calls) == 0 || calls[len(calls)-1].op != "SetStatus" || calls[len(calls)-1].id != tenant.ID(system) {
+			t.Fatalf("roster calls = %+v, want SetStatus of the system tenant", calls)
+		}
+	})
 }

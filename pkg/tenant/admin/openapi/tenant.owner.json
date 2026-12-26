@@ -102,7 +102,7 @@
   "paths": {
     "/{tenant}": {
       "delete": {
-        "description": "Deletes one organization, called by the organization's current owner. The tenant surface decides by owner identity: the acting account must be the row's OwnerAccount, and no platform permission is asked. The write is a tombstone: the identifier and the name stay and are never reusable, and the organization's memberships, bindings, roles and grants are removed in the same transaction, under the same tenant lock the platform surface takes. A protected tenant is refused by the host's write guard. A mandatory audit row lands before the write; if it cannot, nothing is written and the request is answered 503. A tombstone is a 409: deletion is terminal.",
+        "description": "Deletes one organization, called by the organization's current owner. The tenant surface decides by owner identity: the acting account must be the row's OwnerAccount, and no platform permission is asked. The write is a tombstone: the identifier and the name stay and are never reusable, and the organization's memberships, bindings, roles and grants are removed in the same transaction, under the same tenant lock the platform surface takes. The platform's own tenant (the platform domain) is refused with 403 urn:speed:tenant:protected before the write guard is asked; any other protected tenant is refused by the host's write guard. A mandatory audit row lands before the write; if it cannot, nothing is written and the request is answered 503. A tombstone is a 409: deletion is terminal.",
         "operationId": "tenant.admin.owner.delete",
         "parameters": [
           {
@@ -147,7 +147,7 @@
                 }
               }
             },
-            "description": "The caller is not the organization's owner, the caller has not proved an email address (contact-required), or the tenant is protected (urn:speed:tenant:protected)"
+            "description": "The caller is not the organization's owner, the caller has not proved an email address (contact-required), or the tenant is protected (urn:speed:tenant:protected); the platform's own tenant (the platform domain) is always protected"
           },
           "404": {
             "description": "No tenant carries the name, or the path tenant is not the tenant the request resolved to or is the platform domain"
@@ -186,7 +186,7 @@
     },
     "/{tenant}/owner/requests": {
       "post": {
-        "description": "Records a pending request to hand one organization's ownership to an active member, called by the organization's current owner. The tenant surface decides by owner identity: the acting account must be the row's OwnerAccount, and no platform permission is asked. Ownership does not change until the target confirms. A mandatory audit row lands before the write; if it cannot, nothing is written and the request is answered 503.",
+        "description": "Records a pending request to hand one organization's ownership to an active member, called by the organization's current owner. The tenant surface decides by owner identity: the acting account must be the row's OwnerAccount, and no platform permission is asked. Ownership does not change until the target confirms. The platform's own tenant (the platform domain) is refused with 403 urn:speed:tenant:protected before the audit. A mandatory audit row lands before the write; if it cannot, nothing is written and the request is answered 503.",
         "operationId": "tenant.admin.owner.requestTransfer",
         "parameters": [
           {
@@ -259,7 +259,7 @@
                 }
               }
             },
-            "description": "The caller is not the organization's owner, the caller has not proved an email address (contact-required), or the organization is protected"
+            "description": "The caller is not the organization's owner, the caller has not proved an email address (contact-required), or the organization is protected (urn:speed:tenant:protected); the platform's own tenant (the platform domain) is always protected"
           },
           "404": {
             "description": "No tenant carries the name, or the path tenant is not the tenant the request resolved to or is the platform domain"

@@ -314,6 +314,9 @@ func (p *product) pendingReply(ctx context.Context, request tenant.TransferReque
 }
 
 func (p *product) refuseProtectedOrganization(ctx context.Context, id tenant.ID) error {
+	if id == platformTenantID {
+		return speedhttp.Fault{Status: http.StatusForbidden, Type: typePrefix + protectedCode}
+	}
 	kind, err := p.kindOf(ctx, id)
 	if err != nil {
 		return p.failureOf("reading a tenant's kind", err)

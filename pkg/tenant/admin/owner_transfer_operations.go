@@ -83,8 +83,9 @@ var requestTransferOperation = speedhttp.NewReplyOperation[requestTransferInput]
 	"Request a tenant's ownership transfer",
 	"Records a pending request to hand one tenant's ownership to an active member. Ownership does not change "+
 		"until the target confirms. The target must be an active member whose account is active; one pending "+
-		"request per organization is accepted. A mandatory audit row lands before the write; if it cannot, "+
-		"nothing is written and the request is answered 503.",
+		"request per organization is accepted. The platform's own tenant (the platform domain) is refused with "+
+		"403 urn:speed:tenant:protected before the audit. A mandatory audit row lands before the write; if it "+
+		"cannot, nothing is written and the request is answered 503.",
 	&speedhttp.RequestBody{
 		MediaType:   "application/json",
 		Description: "The account identifier of the active member the request names as the next owner.",
@@ -101,7 +102,9 @@ var requestTransferOperation = speedhttp.NewReplyOperation[requestTransferInput]
 			"The name is outside the slug domain, the request body is not one JSON object, the account member is absent, or the target is already the owner"),
 		speedhttp.ProblemResponse(http.StatusUnauthorized, "The request carries no identity"),
 		speedhttp.ProblemResponse(http.StatusForbidden,
-			"The caller holds no tenant.manage in the platform domain, the caller has not proved an email address (contact-required), or the organization is protected"),
+			"The caller holds no tenant.manage in the platform domain, the caller has not proved an email "+
+				"address (contact-required), or the organization is protected (urn:speed:tenant:protected); "+
+				"the platform's own tenant (the platform domain) is always protected"),
 		{
 			Status:      http.StatusNotFound,
 			Description: "No tenant carries the name",
@@ -174,8 +177,9 @@ var tenantRequestTransferOperation = speedhttp.NewReplyOperation[ownerRequestTra
 	"Records a pending request to hand one organization's ownership to an active member, called by the "+
 		"organization's current owner. The tenant surface decides by owner identity: the acting account must "+
 		"be the row's OwnerAccount, and no platform permission is asked. Ownership does not change until the "+
-		"target confirms. A mandatory audit row lands before the write; if it cannot, nothing is written and "+
-		"the request is answered 503.",
+		"target confirms. The platform's own tenant (the platform domain) is refused with 403 "+
+		"urn:speed:tenant:protected before the audit. A mandatory audit row lands before the write; if it "+
+		"cannot, nothing is written and the request is answered 503.",
 	&speedhttp.RequestBody{
 		MediaType:   "application/json",
 		Description: "The account identifier of the active member the request names as the next owner.",
@@ -193,7 +197,9 @@ var tenantRequestTransferOperation = speedhttp.NewReplyOperation[ownerRequestTra
 				"is absent, or the target is already the owner"),
 		speedhttp.ProblemResponse(http.StatusUnauthorized, "The request carries no identity"),
 		speedhttp.ProblemResponse(http.StatusForbidden,
-			"The caller is not the organization's owner, the caller has not proved an email address (contact-required), or the organization is protected"),
+			"The caller is not the organization's owner, the caller has not proved an email address "+
+				"(contact-required), or the organization is protected (urn:speed:tenant:protected); the "+
+				"platform's own tenant (the platform domain) is always protected"),
 		{
 			Status:      http.StatusNotFound,
 			Description: "No tenant carries the name, or the path tenant is not the tenant the request resolved to or is the platform domain",

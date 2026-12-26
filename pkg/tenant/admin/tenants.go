@@ -8,9 +8,15 @@ import (
 	"slices"
 
 	"github.com/vislake/speed/pkg/authn"
+	"github.com/vislake/speed/pkg/authz"
 	speedhttp "github.com/vislake/speed/pkg/http"
 	"github.com/vislake/speed/pkg/tenant"
 )
+
+// platformTenantID is the roster identifier of the platform's own tenant: it
+// equals the platform domain, the same comparison the catalog's roster
+// description uses.
+const platformTenantID = tenant.ID(authz.PlatformDomain)
 
 func (p *product) handleTenantList(ctx context.Context, _ struct{}) (tenantListBody, error) {
 	tenants, err := p.catalog.List(ctx)
@@ -114,6 +120,9 @@ func (p *product) handleTenantDelete(ctx context.Context, in getTenantInput, _ *
 	if got.Status == tenant.StatusDeleted {
 		return nil, speedhttp.Fault{Status: http.StatusConflict, Type: typePrefix + conflictCode}
 	}
+	if got.ID == platformTenantID {
+		return nil, speedhttp.Fault{Status: http.StatusForbidden, Type: typePrefix + protectedCode}
+	}
 	denied, err := p.writeGuard.Denied(ctx, tenant.ID(in.ID), tenant.WriteDelete)
 	if err != nil {
 		p.logger.Error(ModuleName+": the write guard could not answer, so the deletion was not carried out",
@@ -157,6 +166,9 @@ func (p *product) handleTenantOwnerDelete(ctx context.Context, in tenantDeleteIn
 	}
 	if got.Status == tenant.StatusDeleted {
 		return nil, speedhttp.Fault{Status: http.StatusConflict, Type: typePrefix + conflictCode}
+	}
+	if tenantID == platformTenantID {
+		return nil, speedhttp.Fault{Status: http.StatusForbidden, Type: typePrefix + protectedCode}
 	}
 	denied, err := p.writeGuard.Denied(ctx, tenantID, tenant.WriteDelete)
 	if err != nil {
@@ -252,6 +264,9 @@ func (p *product) handleTenantSetStatus(ctx context.Context, in setStatusInput, 
 		return nil, badRequest()
 	}
 	if status == tenant.StatusDisabled {
+		if tenant.ID(in.ID) == platformTenantID {
+			return nil, speedhttp.Fault{Status: http.StatusForbidden, Type: typePrefix + protectedCode}
+		}
 		denied, err := p.writeGuard.Denied(ctx, tenant.ID(in.ID), tenant.WriteDisable)
 		if err != nil {
 			p.logger.Error(ModuleName+": the write guard could not answer, so the status change was not carried out",

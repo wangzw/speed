@@ -10528,7 +10528,7 @@
     },
     "/api/v1/system/tenants/{tenant}": {
       "delete": {
-        "description": "Deletes one tenant platform staff names. The write is a tombstone: the name and the internal identifier stay and are never reusable, and the organization's memberships, bindings, roles and grants are removed in the same transaction. Other modules' tenant data is cleaned under the tombstone and is not part of this write. A mandatory audit row lands before the write; if it cannot, nothing is written and the request is answered 503. A tombstone is a 409: deletion is terminal. An organization's owner reaches the tenant surface, not this route.",
+        "description": "Deletes one tenant platform staff names. The write is a tombstone: the name and the internal identifier stay and are never reusable, and the organization's memberships, bindings, roles and grants are removed in the same transaction. Other modules' tenant data is cleaned under the tombstone and is not part of this write. A mandatory audit row lands before the write; if it cannot, nothing is written and the request is answered 503. A tombstone is a 409: deletion is terminal. An organization's owner reaches the tenant surface, not this route. The platform's own tenant (the platform domain) is refused with 403 urn:speed:tenant:protected before the write guard is asked.",
         "operationId": "tenant.admin.tenants.delete",
         "parameters": [
           {
@@ -10573,7 +10573,7 @@
                 }
               }
             },
-            "description": "The caller holds no tenant.manage in the platform domain, the caller has not proved an email address (contact-required), or the tenant is protected (urn:speed:tenant:protected)"
+            "description": "The caller holds no tenant.manage in the platform domain, the caller has not proved an email address (contact-required), or the tenant is protected (urn:speed:tenant:protected); the platform's own tenant (the platform domain) is always protected"
           },
           "404": {
             "description": "No tenant carries the name"
@@ -11293,7 +11293,7 @@
     },
     "/api/v1/system/tenants/{tenant}/owner/requests": {
       "post": {
-        "description": "Records a pending request to hand one tenant's ownership to an active member. Ownership does not change until the target confirms. The target must be an active member whose account is active; one pending request per organization is accepted. A mandatory audit row lands before the write; if it cannot, nothing is written and the request is answered 503.",
+        "description": "Records a pending request to hand one tenant's ownership to an active member. Ownership does not change until the target confirms. The target must be an active member whose account is active; one pending request per organization is accepted. The platform's own tenant (the platform domain) is refused with 403 urn:speed:tenant:protected before the audit. A mandatory audit row lands before the write; if it cannot, nothing is written and the request is answered 503.",
         "operationId": "tenant.admin.tenants.requestTransfer",
         "parameters": [
           {
@@ -11366,7 +11366,7 @@
                 }
               }
             },
-            "description": "The caller holds no tenant.manage in the platform domain, the caller has not proved an email address (contact-required), or the organization is protected"
+            "description": "The caller holds no tenant.manage in the platform domain, the caller has not proved an email address (contact-required), or the organization is protected (urn:speed:tenant:protected); the platform's own tenant (the platform domain) is always protected"
           },
           "404": {
             "description": "No tenant carries the name"
@@ -12344,7 +12344,7 @@
     },
     "/api/v1/system/tenants/{tenant}/status": {
       "post": {
-        "description": "Changes one tenant's state, which is one of the closed set active and disabled. This surface does not write the deleted state: deletion is the roster's terminal marker, written by the host that winds an account up, and the deleted tenant is rendered read-only here. When the write disables the tenant, before the audit the route asks the host's write guard whether the tenant refuses the write: a protected tenant answers 403 with the type urn:speed:tenant:protected and nothing is written. A name the roster does not hold is a 404; a tenant the roster holds as a tombstone is a 409, because deletion is terminal and no status change revives it. A mandatory audit row lands before the write; if it cannot, the state is unchanged and the request is answered 503.",
+        "description": "Changes one tenant's state, which is one of the closed set active and disabled. This surface does not write the deleted state: deletion is the roster's terminal marker, written by the host that winds an account up, and the deleted tenant is rendered read-only here. When the write disables the tenant, the platform's own tenant (the platform domain) is refused with 403 urn:speed:tenant:protected before the write guard is asked; for any other tenant, before the audit the route asks the host's write guard whether the tenant refuses the write: a protected tenant answers 403 with the type urn:speed:tenant:protected and nothing is written. A name the roster does not hold is a 404; a tenant the roster holds as a tombstone is a 409, because deletion is terminal and no status change revives it. A mandatory audit row lands before the write; if it cannot, the state is unchanged and the request is answered 503.",
         "operationId": "tenant.admin.tenants.setStatus",
         "parameters": [
           {
@@ -12414,7 +12414,7 @@
                 }
               }
             },
-            "description": "The caller holds no tenant.manage in the platform domain, the caller has not proved an email address (contact-required), or the tenant is protected against disabling (urn:speed:tenant:protected)"
+            "description": "The caller holds no tenant.manage in the platform domain, the caller has not proved an email address (contact-required), or the tenant is protected against disabling (urn:speed:tenant:protected); the platform's own tenant (the platform domain) is always protected"
           },
           "404": {
             "description": "No tenant carries the name"
@@ -12467,7 +12467,7 @@
     },
     "/api/v1/tenants/{tenant}": {
       "delete": {
-        "description": "Deletes one organization, called by the organization's current owner. The tenant surface decides by owner identity: the acting account must be the row's OwnerAccount, and no platform permission is asked. The write is a tombstone: the identifier and the name stay and are never reusable, and the organization's memberships, bindings, roles and grants are removed in the same transaction, under the same tenant lock the platform surface takes. A protected tenant is refused by the host's write guard. A mandatory audit row lands before the write; if it cannot, nothing is written and the request is answered 503. A tombstone is a 409: deletion is terminal.",
+        "description": "Deletes one organization, called by the organization's current owner. The tenant surface decides by owner identity: the acting account must be the row's OwnerAccount, and no platform permission is asked. The write is a tombstone: the identifier and the name stay and are never reusable, and the organization's memberships, bindings, roles and grants are removed in the same transaction, under the same tenant lock the platform surface takes. The platform's own tenant (the platform domain) is refused with 403 urn:speed:tenant:protected before the write guard is asked; any other protected tenant is refused by the host's write guard. A mandatory audit row lands before the write; if it cannot, nothing is written and the request is answered 503. A tombstone is a 409: deletion is terminal.",
         "operationId": "tenant.admin.owner.delete",
         "parameters": [
           {
@@ -12512,7 +12512,7 @@
                 }
               }
             },
-            "description": "The caller is not the organization's owner, the caller has not proved an email address (contact-required), or the tenant is protected (urn:speed:tenant:protected)"
+            "description": "The caller is not the organization's owner, the caller has not proved an email address (contact-required), or the tenant is protected (urn:speed:tenant:protected); the platform's own tenant (the platform domain) is always protected"
           },
           "404": {
             "description": "No tenant carries the name, or the path tenant is not the tenant the request resolved to or is the platform domain"
@@ -14097,7 +14097,7 @@
     },
     "/api/v1/tenants/{tenant}/owner/requests": {
       "post": {
-        "description": "Records a pending request to hand one organization's ownership to an active member, called by the organization's current owner. The tenant surface decides by owner identity: the acting account must be the row's OwnerAccount, and no platform permission is asked. Ownership does not change until the target confirms. A mandatory audit row lands before the write; if it cannot, nothing is written and the request is answered 503.",
+        "description": "Records a pending request to hand one organization's ownership to an active member, called by the organization's current owner. The tenant surface decides by owner identity: the acting account must be the row's OwnerAccount, and no platform permission is asked. Ownership does not change until the target confirms. The platform's own tenant (the platform domain) is refused with 403 urn:speed:tenant:protected before the audit. A mandatory audit row lands before the write; if it cannot, nothing is written and the request is answered 503.",
         "operationId": "tenant.admin.owner.requestTransfer",
         "parameters": [
           {
@@ -14170,7 +14170,7 @@
                 }
               }
             },
-            "description": "The caller is not the organization's owner, the caller has not proved an email address (contact-required), or the organization is protected"
+            "description": "The caller is not the organization's owner, the caller has not proved an email address (contact-required), or the organization is protected (urn:speed:tenant:protected); the platform's own tenant (the platform domain) is always protected"
           },
           "404": {
             "description": "No tenant carries the name, or the path tenant is not the tenant the request resolved to or is the platform domain"
