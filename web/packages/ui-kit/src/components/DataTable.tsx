@@ -255,13 +255,23 @@ export const primaryColumnMaxWidthSx = {
 }
 
 /**
- * The container width each priority tier stays visible from: 'low' only from
- * `lg`, 'high` from `sm` up.
+ * The data table's own container threshold for the `low` tier: not a
+ * viewport breakpoint.
  */
-const PRIORITY_VISIBLE_FROM: Record<DataTableColumnPriority, 'sm' | 'md' | 'lg'> = {
+const LOW_PRIORITY_VISIBLE_FROM = 1152
+
+/**
+ * The container width each priority tier stays visible from: `high` and
+ * `medium` take the breakpoint scale's `sm` and `md`; `low` takes the table's
+ * own container threshold.
+ */
+const PRIORITY_VISIBLE_FROM: Record<
+  DataTableColumnPriority,
+  'sm' | 'md' | number
+> = {
   high: 'sm',
   medium: 'md',
-  low: 'lg',
+  low: LOW_PRIORITY_VISIBLE_FROM,
 }
 
 /**

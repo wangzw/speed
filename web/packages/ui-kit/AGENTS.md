@@ -478,7 +478,7 @@ container query with no ancestor container, which never fires, so this
 assertion is the guard for it — and the *queries* (`@container
 (min-width:...)` with the tier's value). DataTable's column priority
 asserts the tier's exact container query and the
-`table-cell` restore value, proves the viewport `@media (min-width:1200px)`
+`table-cell` restore value, proves the viewport `@media (min-width:1152px)`
 rule absent (so the display is keyed on the container, not the viewport),
 and proves a prioritized column stays a genuine DOM column
 rather than being conditionally rendered away (which the loading/empty

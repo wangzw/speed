@@ -1529,14 +1529,14 @@ describe('DataTable', () => {
       expect(css).toMatch(/@container \(min-width:900px\)\{[^}]*display:table-cell/)
     })
 
-    it('hides a low-priority column at the container lg', () => {
+    it('hides a low-priority column below the 1152px container threshold', () => {
       const columns: DataTableColumn<Member>[] = [
         ...BASE_COLUMNS,
         { id: 'plan', header: 'Plan', priority: 'low', cell: () => 'Pro' },
       ]
       renderTable({ columns })
       const css = emittedStyleText()
-      expect(css).toMatch(/@container \(min-width:1200px\)\{[^}]*display:table-cell/)
+      expect(css).toMatch(/@container \(min-width:1152px\)\{[^}]*display:table-cell/)
     })
 
     it('keys the column display on the container, never a viewport media query', () => {
@@ -1546,8 +1546,8 @@ describe('DataTable', () => {
       ]
       renderTable({ columns })
       const css = emittedStyleText()
-      expect(css).toContain('@container (min-width:1200px)')
-      expect(css).not.toContain('@media (min-width:1200px)')
+      expect(css).toContain('@container (min-width:1152px)')
+      expect(css).not.toContain('@media (min-width:1152px)')
     })
 
     it('keeps a prioritized column as a real DOM column (CSS-hidden, never conditionally removed)', () => {

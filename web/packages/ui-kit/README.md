@@ -1176,13 +1176,15 @@ answers to the table's own width -- how wide the host placed it -- not
 the viewport: the same table filling the content region and squeezed
 into a narrow side panel sheds its columns at their own widths. A
 column's `priority?: 'high' | 'medium' | 'low'` hides it below that
-tier's container width on the same shared scale every other responsive
-surface in this repo reads from (`@speed/tokens`' `breakpoints.values`:
-xs:0/sm:600/md:900/lg:1200/xl:1536):
+tier's container width. `high` and `medium` take the shared breakpoint
+scale every other responsive surface in this repo reads from
+(`@speed/tokens`' `breakpoints.values`: xs:0/sm:600/md:900/lg:1200/xl:1536),
+while `low` takes the table's own 1152px container threshold, not a
+breakpoint:
 
 | Priority | Visible from | Hidden below |
 |---|---|---|
-| `low` | `lg` (1200px) | `lg` -- the first column dropped as the container narrows |
+| `low` | the container's 1152px threshold | 1152px -- the first column dropped as the container narrows |
 | `medium` | `md` (900px) | `md` |
 | `high` | `sm` (600px) | `sm` -- the last column dropped, only below the narrowest panel widths |
 | unset (default) | always | never -- the exact behavior |
@@ -1239,7 +1241,7 @@ const columns: DataTableColumn<Member>[] = [
     contentMaxWidth: PRIMARY_COLUMN_MAX_WIDTH,
     cell: (row) => row.email,
   },
-  // Dropped first as the container narrows (hidden below the container `lg`).
+  // Dropped first as the container narrows (hidden below the container's 1152px threshold).
   {
     id: 'joinedAt',
     header: 'Joined',
