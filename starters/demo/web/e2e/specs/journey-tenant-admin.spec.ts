@@ -2813,6 +2813,10 @@ async function confirmOwnerTransfer(
   ).toBeVisible()
 
   const row = page
+    .getByRole('region', {
+      name: copy('accountUi', 'transferRequests.pendingTitle'),
+      exact: true,
+    })
     .getByRole('listitem')
     .filter({ hasText: organizationName })
   await expect(row).toHaveCount(1)
