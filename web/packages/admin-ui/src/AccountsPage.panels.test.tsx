@@ -23,7 +23,7 @@ import {
   fill,
   DETAIL_PANEL_NAME,
   MANAGE_ACCOUNT_NAME,
-  DELETE_ACCOUNT_NAME,
+  DELETE_ACCOUNT_BUTTON_NAME,
   REVOKE_SESSION_SESS_1_NAME,
   DISPLAY_NAME_OPERATOR,
   COPY_VALUE_TEMPLATE,
@@ -83,16 +83,12 @@ describe('AccountsPage', () => {
         screen.getByRole('button', { name: MANAGE_ACCOUNT_NAME }),
       ),
     ).toBe(true)
-    expect(
-      hasCoarsePointerTouchTarget(
-        screen.getByRole('button', { name: DELETE_ACCOUNT_NAME }),
-      ),
-    ).toBe(true)
     await user.click(screen.getByRole('button', { name: MANAGE_ACCOUNT_NAME }))
     await screen.findByText('sess-1')
     const gated = [
       screen.getByRole('button', { name: PANEL_CLOSE_LABEL }),
       screen.getByRole('button', { name: REVOKE_SESSION_SESS_1_NAME }),
+      screen.getByRole('button', { name: DELETE_ACCOUNT_BUTTON_NAME }),
     ]
     for (const control of gated) {
       expect(hasCoarsePointerTouchTarget(control)).toBe(true)
@@ -119,7 +115,9 @@ describe('AccountsPage', () => {
       within(panel).getByRole('heading', { level: 2, name: DETAIL_PANEL_NAME }),
     ).toBeInTheDocument()
     expect(
-      within(panel).getByRole('heading', { name: zhCN.accounts.writes.title }),
+      within(panel).getByRole('heading', {
+        name: zhCN.accounts.section.security,
+      }),
     ).toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: COLLAPSE_ACCOUNT_NAME }),
@@ -527,6 +525,28 @@ describe('AccountsPage', () => {
     expect(screen.queryByText('acc-1')).toBeNull()
   })
 
+  it('shows the factor kind at the panel width and names an unlabeled factor by its kind', async () => {
+    const user = userEvent.setup()
+    const operations = withAccounts({
+      listAccountFactors: () =>
+        Promise.resolve([{ kind: 'totp', label: '', status: 'active' }]),
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
+    const kindHeader = await within(panel).findByRole('columnheader', {
+      name: zhCN.accounts.factors.column.kind,
+    })
+    expect(columnVisibility(kindHeader)).toEqual({
+      hiddenAt: 0,
+      visibleFrom: 600,
+    })
+    const table = kindHeader.closest('table') as HTMLElement
+    const cells = within(table).getAllByRole('row')[1]!.querySelectorAll('td')
+    expect(cells[0]).toHaveTextContent(zhCN.accounts.factors.kind.totp)
+    expect(cells[1]).toHaveTextContent(zhCN.accounts.factors.kind.totp)
+  })
+
   it("applies the designed priorities and caps to the panel's two tables", async () => {
     const user = userEvent.setup()
     const sessionId = 'sess-0123456789abcdef'
@@ -567,6 +587,20 @@ describe('AccountsPage', () => {
     expect(
       columnVisibility(
         within(sessions).getByRole('columnheader', {
+          name: zhCN.accounts.sessions.column.kind,
+        }),
+      ),
+    ).toEqual({ hiddenAt: 0, visibleFrom: 600 })
+    expect(
+      columnVisibility(
+        within(sessions).getByRole('columnheader', {
+          name: zhCN.accounts.sessions.column.lastSeen,
+        }),
+      ),
+    ).toEqual({ hiddenAt: 0, visibleFrom: 600 })
+    expect(
+      columnVisibility(
+        within(sessions).getByRole('columnheader', {
           name: zhCN.accounts.sessions.column.state,
         }),
       ),
@@ -603,7 +637,7 @@ describe('AccountsPage', () => {
           name: zhCN.accounts.factors.column.kind,
         }),
       ),
-    ).toEqual({ hiddenAt: 0, visibleFrom: 900 })
+    ).toEqual({ hiddenAt: 0, visibleFrom: 600 })
   })
 
   it('renders the account kind and status through the namespace in the list and the detail', async () => {

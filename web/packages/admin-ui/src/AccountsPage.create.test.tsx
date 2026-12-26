@@ -12,9 +12,10 @@ import { renderWithProviders } from '../test-utils/render.js'
 import { accountFixture } from '../test-utils/operations.js'
 import {
   ACCOUNT_ID,
+  fill,
   DETAIL_PANEL_NAME,
   MANAGE_ACCOUNT_NAME,
-  DELETE_ACCOUNT_NAME,
+  DELETE_ACCOUNT_BUTTON_NAME,
   CREATED_GRACE,
   DELETED_ACC_1,
   SESSIONS_REVOKED,
@@ -216,38 +217,39 @@ describe('AccountsPage', () => {
     expect(notice.closest('[role="status"]')).not.toBeNull()
   })
 
-  it('keeps the last-settled result in the list scope when writes overlap', async () => {
+  it('keeps only the last-settled result in the list scope', async () => {
     const user = userEvent.setup()
     let finishDelete: (() => void) | undefined
-    let finishCreate: ((account: AdminAccount) => void) | undefined
+    const ada = accountFixture({ id: 'acc-1', display_name: 'Ada Lovelace' })
     const operations = withAccounts({
+      listAccounts: () =>
+        Promise.resolve({ accounts: [ada], next_cursor: '' }),
+      getAccount: () => Promise.resolve(ada),
       deleteAccount: () =>
         new Promise<void>((resolve) => {
           finishDelete = resolve
         }),
       createAccount: () =>
-        new Promise<AdminAccount>((resolve) => {
-          finishCreate = resolve
-        }),
+        Promise.resolve(accountFixture({ display_name: 'Grace' })),
     })
     renderWithProviders(<AccountsPage />, { operations })
     await search(user)
     await screen.findByText('Ada Lovelace')
 
-    await user.click(screen.getByRole('button', { name: DELETE_ACCOUNT_NAME }))
-    const dialog = await screen.findByRole('dialog')
-    await confirmDeleteDialog(user, dialog)
-    await waitFor(() => {
-      expect(screen.queryByRole('dialog')).toBeNull()
-    })
-
-    const panel = await openCreate(user)
-    await user.type(within(panel).getByLabelText(zhCN.accounts.create.displayNameLabel), 'Grace')
-    await user.type(within(panel).getByLabelText(zhCN.accounts.create.usernameLabel), 'grace')
-    await user.click(within(panel).getByRole('button', { name: zhCN.accounts.create.submit }))
-    await act(async () => {
-      finishCreate?.(accountFixture({ display_name: 'Grace' }))
-    })
+    const createPanel = await openCreate(user)
+    await user.type(
+      within(createPanel).getByLabelText(zhCN.accounts.create.displayNameLabel),
+      'Grace',
+    )
+    await user.type(
+      within(createPanel).getByLabelText(zhCN.accounts.create.usernameLabel),
+      'grace',
+    )
+    await user.click(
+      within(createPanel).getByRole('button', {
+        name: zhCN.accounts.create.submit,
+      }),
+    )
     await waitFor(() => {
       expect(
         screen.queryByRole('dialog', { name: CREATE_PANEL_NAME }),
@@ -255,8 +257,28 @@ describe('AccountsPage', () => {
     })
     expect(await screen.findByText(CREATED_GRACE)).toBeInTheDocument()
 
+    await user.click(
+      screen.getByRole('button', {
+        name: fill(zhCN.accounts.manageAria, { name: 'Ada Lovelace' }),
+      }),
+    )
+    const panel = await screen.findByRole('dialog', { name: 'Ada Lovelace' })
+    await user.click(
+      await within(panel).findByRole('button', {
+        name: DELETE_ACCOUNT_BUTTON_NAME,
+      }),
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.accounts.deleteTitle,
+    })
+    await confirmDeleteDialog(user, dialog)
     await act(async () => {
       finishDelete?.()
+    })
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('dialog', { name: 'Ada Lovelace' }),
+      ).not.toBeInTheDocument()
     })
     expect(await screen.findByText(DELETED_ACC_1)).toBeInTheDocument()
     expect(screen.queryByText(CREATED_GRACE)).toBeNull()
@@ -502,6 +524,20 @@ describe('AccountsPage', () => {
     expect(tier).toHaveValue('gold')
     expect(
       within(panel).queryByLabelText(zhCN.accounts.patch.attributesLabel),
+    ).toBeNull()
+    const profile = within(panel).getByRole('region', {
+      name: zhCN.accounts.section.profile,
+    })
+    expect(
+      within(profile).queryByRole('button', { name: zhCN.accounts.attributes.add }),
+    ).toBeNull()
+    expect(
+      within(profile).queryByRole('button', {
+        name: zhCN.accounts.attributes.advanced,
+      }),
+    ).toBeNull()
+    expect(
+      within(profile).queryByLabelText(zhCN.accounts.attributes.keyLabel),
     ).toBeNull()
 
     await user.clear(tier)

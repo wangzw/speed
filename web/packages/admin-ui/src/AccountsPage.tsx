@@ -1,9 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import Checkbox from '@mui/material/Checkbox'
 import Chip from '@mui/material/Chip'
+import Divider from '@mui/material/Divider'
 import FormControlLabel from '@mui/material/FormControlLabel'
 import MenuItem from '@mui/material/MenuItem'
 import Skeleton from '@mui/material/Skeleton'
@@ -12,7 +13,7 @@ import Typography from '@mui/material/Typography'
 import { useForm } from 'react-hook-form'
 import type { SubmitHandler, UseFormReturn } from 'react-hook-form'
 import type { UseMutationResult } from '@tanstack/react-query'
-import { useStepUpGate } from '@speed/auth-core'
+import { useAuthState, useStepUpGate } from '@speed/auth-core'
 import {
   ActionButton,
   ConfirmDialog,
@@ -40,6 +41,7 @@ import type {
   DataTableColumnPriority,
   WriteFeedback,
 } from '@speed/ui-kit'
+import { AccountAttributesEditor } from './internal/account-attributes.js'
 import { AdminAsyncSection } from './internal/async-section.js'
 import {
   accountIdentityValue,
@@ -95,6 +97,41 @@ interface AccountDetailFeedback {
   readonly patch: WriteFeedback
   readonly password: WriteFeedback
   readonly addIdentifier: WriteFeedback
+  readonly removeIdentifier: WriteFeedback
+  readonly resetMfa: WriteFeedback
+}
+
+function DetailSection({
+  title,
+  headingRef,
+  children,
+}: {
+  readonly title: string
+  readonly headingRef?: Ref<HTMLHeadingElement>
+  readonly children: ReactNode
+}) {
+  const headingId = useId()
+  return (
+    <>
+      <Divider sx={{ my: 2 }} />
+      <Box component="section" aria-labelledby={headingId}>
+        <Typography
+          id={headingId}
+          ref={headingRef}
+          component="h3"
+          variant="subtitle1"
+          {...(headingRef === undefined ? {} : { tabIndex: -1 })}
+          sx={(theme) => ({
+            mb: 1,
+            fontWeight: theme.typography.fontWeightBold,
+          })}
+        >
+          {title}
+        </Typography>
+        {children}
+      </Box>
+    </>
+  )
 }
 
 /** Focus on the body or a detached node also counts as caused by the removal. */
@@ -285,6 +322,8 @@ export function AccountsPage({
   const operations = useAdminOperations()
   const confirm = usePendingConfirm()
   const session = useAdminSession()
+  const auth = useAuthState()
+  const selfAccount = auth.principal?.account_id
   const hasFeature = useAdminHasFeature()
   const factorsPresent = hasFeature('authn.admin.factors')
   const sessionsPresent = hasFeature('authn.admin.sessions')
@@ -312,9 +351,17 @@ export function AccountsPage({
   const [selectedId, setSelectedId] = useState('')
   const [detailOpen, setDetailOpen] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
-  const [identifierToRemove, setIdentifierToRemove] = useState('')
   const [retainedAccounts, setRetainedAccounts] =
     useState<RetainedAccounts>(emptyRetainedAccounts)
+  const [removingIdentifier, setRemovingIdentifier] = useState<string | null>(
+    null,
+  )
+  const [accountSnapshot, setAccountSnapshot] = useState<
+    AdminAccount | undefined
+  >(undefined)
+  const [deleteInFlight, setDeleteInFlight] = useState(false)
+  const [deleteLanded, setDeleteLanded] = useState(false)
+  const [pendingDeleteClose, setPendingDeleteClose] = useState(false)
   const identifierInput = useRef<HTMLInputElement | null>(null)
   // A discard-confirmed close unmounts the panel's own close control with it,
   // so the page restores focus to the opener once the panel has exited.
@@ -323,18 +370,17 @@ export function AccountsPage({
   // Written after `onExited`: the page behind an open modal is aria-hidden,
   // so a notice written then would never be announced.
   const createSuccess = useRef<string | null>(null)
-  const deleteButtons = useRef(new Map<string, HTMLButtonElement>())
-  // The deleting row with its order and element: they name the neighbour that
-  // takes focus, and tell the removal's focus loss from the operator moving it.
-  const deleteFocus = useRef<{
-    readonly id: string
-    readonly order: readonly string[]
-    readonly row: HTMLElement | null
-  } | null>(null)
-  const [deletingAccountId, setDeletingAccountId] = useState<string | null>(
-    null,
-  )
+  const deleteSuccess = useRef<string | null>(null)
+  const deletedId = useRef<string | null>(null)
+  const deletedAccountIds = useRef(new Set<string>())
+  const deleteOrder = useRef<readonly string[]>([])
+  const manageButtons = useRef(new Map<string, HTMLButtonElement>())
   const listRegion = useRef<HTMLDivElement | null>(null)
+
+  function clearRetainedAccounts(): void {
+    deletedAccountIds.current.clear()
+    setRetainedAccounts(emptyRetainedAccounts())
+  }
 
   const sessionButtons = useRef(new Map<string, HTMLButtonElement>())
   const [revokingSessionId, setRevokingSessionId] = useState<string | null>(
@@ -353,9 +399,11 @@ export function AccountsPage({
   const detailPatchWrite = useWriteFeedback()
   const detailPasswordWrite = useWriteFeedback()
   const detailAddIdentifierWrite = useWriteFeedback()
-  const detailActionWrite = useWriteFeedback()
-  const detailSessionWrite = useWriteFeedback()
   const detailIdentifierRemoveWrite = useWriteFeedback()
+  const detailResetMfaWrite = useWriteFeedback()
+  const detailRevokeSessionsWrite = useWriteFeedback()
+  const detailDeleteWrite = useWriteFeedback()
+  const detailSessionWrite = useWriteFeedback()
 
   const cursor = cursors[page] ?? ''
   const accountParams = useMemo(
@@ -390,10 +438,9 @@ export function AccountsPage({
     if (listWrite.pending) {
       return
     }
-    deleteFocus.current = null
     if (nextPage === page - 1 && page > 0) {
       listWrite.reset()
-      setRetainedAccounts(emptyRetainedAccounts())
+      clearRetainedAccounts()
       setPage(nextPage)
       return
     }
@@ -405,7 +452,7 @@ export function AccountsPage({
       return
     }
     listWrite.reset()
-    setRetainedAccounts(emptyRetainedAccounts())
+    clearRetainedAccounts()
     setCursors((previous) => {
       const grown = [...previous]
       grown[page + 1] = nextCursor
@@ -426,8 +473,7 @@ export function AccountsPage({
     }
     setIdentifierInvalid(false)
     listWrite.reset()
-    deleteFocus.current = null
-    setRetainedAccounts(emptyRetainedAccounts())
+    clearRetainedAccounts()
     setIdentifier(nextIdentifier)
     setIdentifierKind(kindDraft)
     setDisplayName(displayNameDraft.trim())
@@ -439,7 +485,6 @@ export function AccountsPage({
 
   function clearFilters(): void {
     listWrite.reset()
-    deleteFocus.current = null
     identifierInput.current?.focus()
     setIdentifierInvalid(false)
     setIdentifierDraft('')
@@ -454,21 +499,27 @@ export function AccountsPage({
     setAccountKind('')
     setCursors([''])
     setPage(0)
-    setRetainedAccounts(emptyRetainedAccounts())
+    clearRetainedAccounts()
   }
 
   const account = operations.useAccount({
-    id: selectedId === '' ? undefined : selectedId,
+    id: selectedId === '' || deleteInFlight || deleteLanded ? undefined : selectedId,
   })
+  useEffect(() => {
+    if (account.data !== undefined) {
+      setAccountSnapshot(account.data)
+    }
+  }, [account.data])
+  const displayedAccount = account.data ?? accountSnapshot
   const selectedRow =
     accounts.data?.accounts.find((row) => row.id === selectedId) ??
     retainedAccounts.accounts.get(selectedId)
-  const selectedKind = account.data?.kind ?? selectedRow?.kind
+  const selectedKind = displayedAccount?.kind ?? selectedRow?.kind
   const userWritesAllowed =
     selectedKind !== undefined && selectedKind !== 'service'
   const selectedIdentity: AccountIdentityValue =
-    account.data !== undefined
-      ? accountIdentityValue(account.data)
+    displayedAccount !== undefined
+      ? accountIdentityValue(displayedAccount)
       : selectedRow !== undefined
         ? accountIdentityValue(selectedRow)
         : { name: undefined, username: undefined }
@@ -487,9 +538,8 @@ export function AccountsPage({
   const pageRefresh = usePageRefresh(
     [pageRefreshRead('accounts', accounts)],
     () => {
-      deleteFocus.current = null
       listWrite.reset()
-      setRetainedAccounts(emptyRetainedAccounts())
+      clearRetainedAccounts()
     },
   )
 
@@ -499,6 +549,8 @@ export function AccountsPage({
     patch: detailPatchWrite,
     password: detailPasswordWrite,
     addIdentifier: detailAddIdentifierWrite,
+    removeIdentifier: detailIdentifierRemoveWrite,
+    resetMfa: detailResetMfaWrite,
   }
 
   const detailBusy =
@@ -507,11 +559,32 @@ export function AccountsPage({
     detailPatchWrite.pending ||
     detailPasswordWrite.pending ||
     detailAddIdentifierWrite.pending ||
-    detailActionWrite.pending ||
-    detailSessionWrite.pending ||
-    detailIdentifierRemoveWrite.pending
+    detailIdentifierRemoveWrite.pending ||
+    detailResetMfaWrite.pending ||
+    detailRevokeSessionsWrite.pending ||
+    detailDeleteWrite.pending ||
+    detailSessionWrite.pending
+  const otherDetailWritesPending =
+    detailBusy && !detailDeleteWrite.pending
+
+  useEffect(() => {
+    if (!detailIdentifierRemoveWrite.pending) {
+      setRemovingIdentifier(null)
+    }
+  }, [detailIdentifierRemoveWrite.pending])
+
+  useEffect(() => {
+    if (pendingDeleteClose && !detailBusy) {
+      setPendingDeleteClose(false)
+      setDetailOpen(false)
+    }
+  }, [pendingDeleteClose, detailBusy])
 
   function openDetail(id: string): void {
+    setAccountSnapshot(undefined)
+    setDeleteInFlight(false)
+    setDeleteLanded(false)
+    setPendingDeleteClose(false)
     setSelectedId(id)
     setDetailOpen(true)
   }
@@ -522,19 +595,56 @@ export function AccountsPage({
 
   function detailExited(): void {
     setSelectedId('')
-    setIdentifierToRemove('')
+    setAccountSnapshot(undefined)
+    setDeleteInFlight(false)
+    setDeleteLanded(false)
+    setPendingDeleteClose(false)
     detailStatusWrite.reset()
     detailMfaWrite.reset()
     detailPatchWrite.reset()
     detailPasswordWrite.reset()
     detailAddIdentifierWrite.reset()
-    detailActionWrite.reset()
-    detailSessionWrite.reset()
     detailIdentifierRemoveWrite.reset()
+    detailResetMfaWrite.reset()
+    detailRevokeSessionsWrite.reset()
+    detailDeleteWrite.reset()
+    detailSessionWrite.reset()
+    setRemovingIdentifier(null)
     sessionRevokeFocus.current = null
     setRevokingSessionId(null)
+    const message = deleteSuccess.current
+    deleteSuccess.current = null
+    if (message !== null) {
+      listWrite.succeed(message)
+    }
+    const removed = deletedId.current
+    deletedId.current = null
     const trigger = detailTrigger.current
     detailTrigger.current = null
+    if (removed !== null) {
+      const order = deleteOrder.current
+      deleteOrder.current = []
+      const index = order.indexOf(removed)
+      const candidates =
+        index === -1
+          ? [...order]
+          : [
+              ...order.slice(index + 1),
+              ...order.slice(0, index).reverse(),
+            ]
+      for (const id of candidates) {
+        if (id === removed) {
+          continue
+        }
+        const button = manageButtons.current.get(id)
+        if (button !== undefined && button.isConnected) {
+          button.focus()
+          return
+        }
+      }
+      listRegion.current?.focus()
+      return
+    }
     if (trigger !== null && trigger.isConnected) {
       trigger.focus()
     }
@@ -562,52 +672,70 @@ export function AccountsPage({
     }
   }
 
-  function deleteOne(row: AdminAccount): Promise<void> {
-    // The order at the attempt's start names the neighbour to focus; the next
-    // render's order, already missing the row, cannot. Only the activating
-    // control reports busy; its siblings are held without a reason.
-    setDeletingAccountId(row.id)
-    deleteFocus.current = {
-      id: row.id,
-      order: (accounts.data?.accounts ?? []).map((entry) => entry.id),
-      row: deleteButtons.current.get(row.id)?.closest('tr') ?? null,
+  function deleteSelected(): Promise<void> {
+    const id = selectedId
+    const identity = selectedIdentity
+    const order = (displayRows ?? []).map((row) => row.id)
+    setDeleteInFlight(true)
+    deleteOrder.current = order
+    if (account.data !== undefined) {
+      setAccountSnapshot(account.data)
     }
-    return listWrite.run(async () => {
+    return detailDeleteWrite.run(async () => {
       try {
-        await deleteAccount.mutateAsync({ id: row.id })
+        await deleteAccount.mutateAsync({ id })
       } catch (error) {
-        deleteFocus.current = null
-        if (gate.intercept(error, () => void deleteOne(row))) {
+        setDeleteInFlight(false)
+        if (gate.intercept(error, () => void deleteSelected())) {
           return null
         }
         throw error
       }
-      if (selectedId === row.id) {
-        setSelectedId('')
-      }
+      deletedAccountIds.current.add(id)
       setRetainedAccounts((current) => {
-        if (!current.accounts.has(row.id)) {
+        if (!current.accounts.has(id)) {
           return current
         }
         const accounts = new Map(current.accounts)
-        accounts.delete(row.id)
+        accounts.delete(id)
         return { order: current.order, accounts }
       })
-      return accountNotice(
+      deletedId.current = id
+      deleteSuccess.current = accountNotice(
         t,
         { named: 'accounts.deleted', unnamed: 'accounts.deletedUnnamed' },
-        accountIdentityValue(row),
+        identity,
       )
+      setDeleteInFlight(false)
+      setDeleteLanded(true)
+      setPendingDeleteClose(true)
+      return null
     })
   }
 
-  function deleteMessageFor(row: AdminAccount): string {
-    const username = accountUsername(row.identifiers)
-    if (row.display_name !== '') {
+  function requestDelete(): void {
+    if (otherDetailWritesPending) {
+      return
+    }
+    confirm.ask({
+      title: t('accounts.deleteTitle'),
+      message: deleteMessageFor(displayedAccount ?? selectedRow),
+      confirmLabel: t('accounts.deleteConfirm'),
+      acknowledgement: t('common.acknowledgeIrreversible'),
+      run: () => void deleteSelected(),
+    })
+  }
+
+  function deleteMessageFor(accountView: AdminAccount | undefined): string {
+    if (accountView === undefined) {
+      return t('accounts.deleteMessageUnnamed')
+    }
+    const username = accountUsername(accountView.identifiers)
+    if (accountView.display_name !== '') {
       return username === undefined
-        ? t('accounts.deleteMessage', { name: row.display_name })
+        ? t('accounts.deleteMessage', { name: accountView.display_name })
         : t('accounts.deleteMessageWithIdentifier', {
-            name: row.display_name,
+            name: accountView.display_name,
             identifier: username,
           })
     }
@@ -617,7 +745,7 @@ export function AccountsPage({
   }
 
   function resetAllFactors(): Promise<void> {
-    return detailActionWrite.run(async () => {
+    return detailResetMfaWrite.run(async () => {
       try {
         await resetMFA.mutateAsync({ id: selectedId })
       } catch (error) {
@@ -635,7 +763,7 @@ export function AccountsPage({
   }
 
   function revokeAllSessions(): Promise<void> {
-    return detailActionWrite.run(async () => {
+    return detailRevokeSessionsWrite.run(async () => {
       try {
         await revokeSessions.mutateAsync({ id: selectedId })
       } catch (error) {
@@ -656,6 +784,7 @@ export function AccountsPage({
   }
 
   function removeOne(identifier: string): Promise<void> {
+    setRemovingIdentifier(identifier)
     return detailIdentifierRemoveWrite.run(async () => {
       try {
         await removeIdentifier.mutateAsync({ id: selectedId, identifier })
@@ -665,7 +794,6 @@ export function AccountsPage({
         }
         throw error
       }
-      setIdentifierToRemove('')
       return accountNotice(
         t,
         {
@@ -755,51 +883,28 @@ export function AccountsPage({
       header: t('accounts.column.actions'),
       cellWrap: 'nowrap',
       cell: (row) => (
-        <Box sx={{ display: 'flex', columnGap: 1 }}>
-          <Button
-            type="button"
-            size="small"
-            variant="outlined"
-            aria-label={t('accounts.manageAria', {
-              name: accountLabel(t, accountIdentityValue(row)),
-            })}
-            aria-haspopup="dialog"
-            onClick={(event) => {
-              detailTrigger.current = event.currentTarget
-              openDetail(row.id)
-            }}
-          >
-            {t('accounts.manage')}
-          </Button>
-          <ActionButton
-            ref={(element) => {
-              if (element === null) {
-                deleteButtons.current.delete(row.id)
-              } else {
-                deleteButtons.current.set(row.id, element)
-              }
-            }}
-            type="button"
-            size="small"
-            tone="danger"
-            aria-label={t('accounts.deleteAria', {
-              name: accountLabel(t, accountIdentityValue(row)),
-            })}
-            busy={listWrite.pending && deletingAccountId === row.id}
-            unavailable={listWrite.pending && deletingAccountId !== row.id}
-            onClick={() =>
-              confirm.ask({
-                title: t('accounts.deleteTitle'),
-                message: deleteMessageFor(row),
-                confirmLabel: t('accounts.deleteConfirm'),
-                acknowledgement: t('common.acknowledgeIrreversible'),
-                run: () => void deleteOne(row),
-              })
+        <Button
+          ref={(element) => {
+            if (element === null) {
+              manageButtons.current.delete(row.id)
+            } else {
+              manageButtons.current.set(row.id, element)
             }
-          >
-            {t('accounts.delete')}
-          </ActionButton>
-        </Box>
+          }}
+          type="button"
+          size="small"
+          variant="outlined"
+          aria-label={t('accounts.manageAria', {
+            name: accountLabel(t, accountIdentityValue(row)),
+          })}
+          aria-haspopup="dialog"
+          onClick={(event) => {
+            detailTrigger.current = event.currentTarget
+            openDetail(row.id)
+          }}
+        >
+          {t('accounts.manage')}
+        </Button>
       ),
     },
   ]
@@ -842,6 +947,33 @@ export function AccountsPage({
               />
             )}
           </Box>
+        )
+      },
+    },
+    {
+      id: 'kind',
+      header: t('accounts.sessions.column.kind'),
+      priority: 'high',
+      cellWrap: 'nowrap',
+      cell: (row) =>
+        closedSetLabel('sessions.kind', row.kind, t, i18n),
+    },
+    {
+      id: 'lastSeen',
+      header: t('accounts.sessions.column.lastSeen'),
+      priority: 'high',
+      cellWrap: 'nowrap',
+      cell: (row) => {
+        const formatted = formatTime(row.last_seen_at)
+        return (
+          <Typography
+            variant="body2"
+            noWrap
+            sx={primaryColumnMaxWidthSx}
+            title={formatted === '' ? undefined : formatted}
+          >
+            {formatted}
+          </Typography>
         )
       },
     },
@@ -898,6 +1030,9 @@ export function AccountsPage({
   ]
 
   function rememberStatusRow(written: AdminAccount): void {
+    if (deletedAccountIds.current.has(written.id)) {
+      return
+    }
     setRetainedAccounts((current) => {
       const baseOrder =
         displayRows === undefined
@@ -911,42 +1046,6 @@ export function AccountsPage({
       return { order, accounts }
     })
   }
-  // Hand focus to the adjacent row's control, else the list container, in the
-  // commit that removes the row — only when the removal took it, not when the
-  // operator moved it during the write.
-  useLayoutEffect(() => {
-    const target = deleteFocus.current
-    if (target === null) {
-      return
-    }
-    const remaining = new Set((rows ?? []).map((row) => row.id))
-    if (remaining.has(target.id)) {
-      return
-    }
-    deleteFocus.current = null
-    if (!focusFellWithRow(target.row)) {
-      return
-    }
-    const index = target.order.indexOf(target.id)
-    const candidates =
-      index === -1
-        ? [...target.order]
-        : [
-            ...target.order.slice(index + 1),
-            ...target.order.slice(0, index).reverse(),
-          ]
-    for (const id of candidates) {
-      if (!remaining.has(id)) {
-        continue
-      }
-      const button = deleteButtons.current.get(id)
-      if (button !== undefined) {
-        button.focus()
-        return
-      }
-    }
-    listRegion.current?.focus()
-  }, [rows])
   // Focus goes to the next row's revoke control, else the previous one, else
   // the section heading; a place the operator chose during the write stays.
   useLayoutEffect(() => {
@@ -987,11 +1086,6 @@ export function AccountsPage({
     sessionsHeading.current?.focus()
   }, [sessions.data])
   useEffect(() => {
-    if (!listWrite.pending) {
-      setDeletingAccountId(null)
-    }
-  }, [listWrite.pending])
-  useEffect(() => {
     if (!detailSessionWrite.pending) {
       setRevokingSessionId(null)
     }
@@ -1013,6 +1107,8 @@ export function AccountsPage({
     displayRows.length > 0
   const hasNextPage =
     accounts.data !== undefined && accounts.data.next_cursor !== ''
+  const detailIsSelf =
+    selectedId !== '' && selfAccount !== undefined && selfAccount === selectedId
 
   return (
     <Box>
@@ -1026,7 +1122,7 @@ export function AccountsPage({
           <Box sx={{ display: 'flex', gap: 1 }}>
             <RefreshButton
               busy={pageRefresh.busy}
-              writePending={listWrite.pending}
+              writePending={listWrite.pending || detailBusy}
               label={t('common.refresh')}
               onClick={pageRefresh.refresh}
             />
@@ -1137,7 +1233,7 @@ export function AccountsPage({
           <ActionButton
             type="button"
             emphasis="primary"
-            unavailable={listWrite.pending}
+            unavailable={listWrite.pending || detailBusy}
             onClick={applyFilters}
           >
             {t('accounts.search')}
@@ -1228,7 +1324,7 @@ export function AccountsPage({
           onRowsPerPageChange={() => undefined}
           hasNext={hasNextPage}
           rowsOnPage={displayRows?.length}
-          unavailable={listWrite.pending}
+          unavailable={listWrite.pending || detailBusy}
           reading={accounts.isFetching}
         />
       </Box>
@@ -1246,8 +1342,8 @@ export function AccountsPage({
         {selectedId !== '' && (
           <>
             <AdminAsyncSection
-              pending={account.isPending && account.data === undefined}
-              payload={account.data}
+              pending={account.isPending && displayedAccount === undefined}
+              payload={displayedAccount}
               error={account.error}
               refreshing={account.isFetching}
               empty={false}
@@ -1320,87 +1416,28 @@ export function AccountsPage({
               )}
             </AdminAsyncSection>
 
-            {((factorsPresent && userWritesAllowed) || sessionsPresent) && (
-              <>
-                <Box
-                  sx={{
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    columnGap: 1,
-                    rowGap: 1,
-                  }}
-                >
-                  {factorsPresent && userWritesAllowed && (
-                    <ActionButton
-                      type="button"
-                      busy={detailActionWrite.pending}
-                      onClick={() =>
-                        confirm.ask({
-                          title: t('accounts.resetMFATitle'),
-                          message: t('accounts.resetMFAMessage'),
-                          confirmLabel: t('accounts.resetMFAConfirm'),
-                          run: () => void resetAllFactors(),
-                        })
-                      }
-                    >
-                      {t('accounts.resetMFA')}
-                    </ActionButton>
-                  )}
-                  {sessionsPresent && (
-                    <ActionButton
-                      type="button"
-                      tone="danger"
-                      busy={detailActionWrite.pending}
-                      onClick={() =>
-                        confirm.ask({
-                          title: t('accounts.revokeSessionsTitle'),
-                          message: t(
-                            sessionsIncludeCurrent
-                              ? 'accounts.revokeSessionsMessageCurrent'
-                              : 'accounts.revokeSessionsMessage',
-                          ),
-                          confirmLabel: t('accounts.revokeSessionsConfirm'),
-                          run: () => void revokeAllSessions(),
-                        })
-                      }
-                    >
-                      {t('accounts.revokeSessions')}
-                    </ActionButton>
-                  )}
-                </Box>
-                <WriteFeedbackRegion
-                  outcome={detailActionWrite.outcome}
-                  sx={{ mb: 2 }}
-                />
-              </>
-            )}
+            <AccountDetailWrites
+              key={selectedId}
+              account={displayedAccount}
+              detailIsSelf={detailIsSelf}
+              userWritesAllowed={userWritesAllowed}
+              feedback={detailFeedback}
+              confirm={confirm}
+              attributeFields={attributeFields}
+              onStatusWritten={rememberStatusRow}
+              onResetMFA={() => void resetAllFactors()}
+              onRemoveIdentifier={(identifier) => void removeOne(identifier)}
+              removingIdentifier={removingIdentifier}
+            />
 
-            {account.data !== undefined && (
-              <AccountDetailWrites
-                key={selectedId}
-                account={account.data}
-                feedback={detailFeedback}
-                confirm={confirm}
-                attributeFields={attributeFields}
-                onStatusWritten={rememberStatusRow}
-              />
+            {factorsPresent && userWritesAllowed && (
+              <DetailSection title={t('accounts.factors.title')}>
+                <AccountFactorsSection accountId={selectedId} />
+              </DetailSection>
             )}
-
-            {factorsPresent && <AccountFactorsSection accountId={selectedId} />}
 
             {sessionsPresent && (
-              <>
-                <Typography
-                  ref={sessionsHeading}
-                  component="h3"
-                  variant="subtitle1"
-                  // A revoked last row focuses this heading: focusable, but
-                  // outside the tab order.
-                  tabIndex={-1}
-                  sx={{ mt: 2, mb: 1 }}
-                >
-                  {t('accounts.sessions.title')}
-                </Typography>
+              <DetailSection title={t('accounts.sessions.title')} headingRef={sessionsHeading}>
                 <AdminAsyncSection
                   pending={sessions.isPending && sessions.data === undefined}
                   payload={sessions.data}
@@ -1433,62 +1470,46 @@ export function AccountsPage({
                     />
                   )}
                 </AdminAsyncSection>
-                <WriteFeedbackRegion
-                  outcome={detailSessionWrite.outcome}
-                  sx={{ mb: 2 }}
-                />
-              </>
+                <WriteFeedbackRegion outcome={detailSessionWrite.outcome} />
+                <Box sx={{ mt: 1.5 }}>
+                  <ActionButton
+                    type="button"
+                    tone="danger"
+                    busy={detailRevokeSessionsWrite.pending}
+                    onClick={() =>
+                      confirm.ask({
+                        title: t('accounts.revokeSessionsTitle'),
+                        message: t(
+                          sessionsIncludeCurrent
+                            ? 'accounts.revokeSessionsMessageCurrent'
+                            : 'accounts.revokeSessionsMessage',
+                        ),
+                        confirmLabel: t('accounts.revokeSessionsConfirm'),
+                        run: () => void revokeAllSessions(),
+                      })
+                    }
+                  >
+                    {t('accounts.revokeSessions')}
+                  </ActionButton>
+                </Box>
+                <WriteFeedbackRegion outcome={detailRevokeSessionsWrite.outcome} />
+              </DetailSection>
             )}
 
-            {userWritesAllowed && (
-              <>
-                  <Box
-                    sx={{
-                      mt: 2,
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      alignItems: 'flex-end',
-                      columnGap: 2,
-                      rowGap: 1,
-                    }}
-                  >
-                    <TextField
-                      size="small"
-                      value={identifierToRemove}
-                      onChange={(event) =>
-                        setIdentifierToRemove(event.target.value)
-                      }
-                      label={t('accounts.removeIdentifier.label')}
-                    />
-                    <ActionButton
-                      type="button"
-                      tone="danger"
-                      busy={detailIdentifierRemoveWrite.pending}
-                      unavailable={identifierToRemove.trim() === ''}
-                      unavailableReason={t(
-                        'accounts.removeIdentifier.unavailable',
-                      )}
-                      onClick={() =>
-                        confirm.ask({
-                          title: t('accounts.removeIdentifier.confirmTitle'),
-                          message: t(
-                            'accounts.removeIdentifier.confirmMessage',
-                            { identifier: identifierToRemove },
-                          ),
-                          confirmLabel: t('accounts.removeIdentifier.confirmLabel'),
-                          run: () => void removeOne(identifierToRemove),
-                        })
-                      }
-                    >
-                      {t('accounts.removeIdentifier.submit')}
-                    </ActionButton>
-                  </Box>
-                  <WriteFeedbackRegion
-                    outcome={detailIdentifierRemoveWrite.outcome}
-                    sx={{ mb: 2 }}
-                  />
-                </>
-              )}
+            {!detailIsSelf && (
+              <DetailSection title={t('accounts.section.delete')}>
+                <ActionButton
+                  type="button"
+                  tone="danger"
+                  busy={detailDeleteWrite.pending}
+                  unavailable={otherDetailWritesPending}
+                  onClick={requestDelete}
+                >
+                  {t('accounts.deleteTitle')}
+                </ActionButton>
+                <WriteFeedbackRegion outcome={detailDeleteWrite.outcome} />
+              </DetailSection>
+            )}
           </>
         )}
       </SidePanel>
@@ -1508,6 +1529,37 @@ export function AccountsPage({
   )
 }
 
+function ResetMfaControl({
+  feedback,
+  confirm,
+  onResetMFA,
+}: {
+  readonly feedback: WriteFeedback
+  readonly confirm: PendingConfirmState
+  readonly onResetMFA: () => void
+}) {
+  const { t } = useAdminUiTranslation()
+  return (
+    <Box>
+      <ActionButton
+        type="button"
+        busy={feedback.pending}
+        onClick={() =>
+          confirm.ask({
+            title: t('accounts.resetMFATitle'),
+            message: t('accounts.resetMFAMessage'),
+            confirmLabel: t('accounts.resetMFAConfirm'),
+            run: onResetMFA,
+          })
+        }
+      >
+        {t('accounts.resetMFA')}
+      </ActionButton>
+      <WriteFeedbackRegion outcome={feedback.outcome} />
+    </Box>
+  )
+}
+
 function AccountFactorsSection({ accountId }: { readonly accountId: string }) {
   const { t, i18n } = useAdminUiTranslation()
   const operations = useAdminOperations()
@@ -1516,7 +1568,7 @@ function AccountFactorsSection({ accountId }: { readonly accountId: string }) {
     {
       id: 'kind',
       header: t('accounts.factors.column.kind'),
-      priority: 'medium',
+      priority: 'high',
       cellWrap: 'nowrap',
       cell: (row) =>
         closedSetLabel('accounts.factors.kind', row.kind, t, i18n),
@@ -1525,16 +1577,22 @@ function AccountFactorsSection({ accountId }: { readonly accountId: string }) {
       id: 'label',
       header: t('accounts.factors.column.label'),
       cellWrap: 'nowrap',
-      cell: (row) => (
-        <Typography
-          variant="body2"
-          noWrap
-          sx={primaryColumnMaxWidthSx}
-          title={row.label}
-        >
-          {row.label}
-        </Typography>
-      ),
+      cell: (row) => {
+        const name =
+          row.label === ''
+            ? closedSetLabel('accounts.factors.kind', row.kind, t, i18n)
+            : row.label
+        return (
+          <Typography
+            variant="body2"
+            noWrap
+            sx={primaryColumnMaxWidthSx}
+            title={name}
+          >
+            {name}
+          </Typography>
+        )
+      },
     },
     {
       id: 'status',
@@ -1546,43 +1604,38 @@ function AccountFactorsSection({ accountId }: { readonly accountId: string }) {
     },
   ]
   return (
-    <>
-      <Typography component="h3" variant="subtitle1" sx={{ mb: 1 }}>
-        {t('accounts.factors.title')}
-      </Typography>
-      <AdminAsyncSection
-        pending={factors.isPending && factors.data === undefined}
-        payload={factors.data}
-        error={factors.error}
-        refreshing={factors.isFetching}
-        empty={factors.data !== undefined && factors.data.length === 0}
-        headingLevel="h3"
-        loading={
-          <ListSkeleton
-            label={t('accounts.factors.loading')}
-            rows={[<Skeleton key="a" variant="text" width="48%" />]}
-          />
-        }
-        errorState={{
-          title: t('accounts.factors.error.title'),
-          description: t('accounts.factors.error.description'),
-          retryLabel: t('accounts.factors.retry'),
-          onRetry: () => void factors.refetch(),
-        }}
-        emptyState={{
-          title: t('accounts.factors.empty.title'),
-          description: t('accounts.factors.empty.description'),
-        }}
-      >
-        {(settled) => (
-          <DataTable
-            rows={settled}
-            columns={columns}
-            rowKey={(row) => `${row.kind}:${row.label}`}
-          />
-        )}
-      </AdminAsyncSection>
-    </>
+    <AdminAsyncSection
+      pending={factors.isPending && factors.data === undefined}
+      payload={factors.data}
+      error={factors.error}
+      refreshing={factors.isFetching}
+      empty={factors.data !== undefined && factors.data.length === 0}
+      headingLevel="h3"
+      loading={
+        <ListSkeleton
+          label={t('accounts.factors.loading')}
+          rows={[<Skeleton key="a" variant="text" width="48%" />]}
+        />
+      }
+      errorState={{
+        title: t('accounts.factors.error.title'),
+        description: t('accounts.factors.error.description'),
+        retryLabel: t('accounts.factors.retry'),
+        onRetry: () => void factors.refetch(),
+      }}
+      emptyState={{
+        title: t('accounts.factors.empty.title'),
+        description: t('accounts.factors.empty.description'),
+      }}
+    >
+      {(settled) => (
+        <DataTable
+          rows={settled}
+          columns={columns}
+          rowKey={(row, index) => `${row.kind}:${row.label}:${index}`}
+        />
+      )}
+    </AdminAsyncSection>
   )
 }
 
@@ -1603,6 +1656,17 @@ function parseStringMap(text: string): Record<string, string> | null {
   } catch {
     return null
   }
+}
+
+function sameAttributeMap(
+  left: Readonly<Record<string, string>>,
+  right: Readonly<Record<string, string>>,
+): boolean {
+  const keys = Object.keys(left)
+  return (
+    keys.length === Object.keys(right).length &&
+    keys.every((key) => right[key] === left[key])
+  )
 }
 
 function attributeValueOf(text: string, key: string): string {
@@ -2027,24 +2091,43 @@ function AccountCreatePanel({
   )
 }
 
+const EMPTY_IDENTIFIERS: AdminAccount['identifiers'] = []
+
 function AccountDetailWrites({
   account,
+  detailIsSelf,
+  userWritesAllowed,
   feedback,
   confirm,
   attributeFields,
   onStatusWritten,
+  onResetMFA,
+  onRemoveIdentifier,
+  removingIdentifier,
 }: {
-  readonly account: AdminAccount
+  readonly account: AdminAccount | undefined
+  readonly detailIsSelf: boolean
+  readonly userWritesAllowed: boolean
   readonly feedback: AccountDetailFeedback
   readonly confirm: PendingConfirmState
   readonly attributeFields?: readonly AccountsPageAttributeField[]
   readonly onStatusWritten: (written: AdminAccount) => void
+  readonly onResetMFA: () => void
+  readonly onRemoveIdentifier: (identifier: string) => void
+  readonly removingIdentifier: string | null
 }) {
-  const { t } = useAdminUiTranslation()
+  const { t, i18n } = useAdminUiTranslation()
   const operations = useAdminOperations()
   const hasFeature = useAdminHasFeature()
-  const serviceAccount = account.kind === 'service'
-  const factorsPresent = hasFeature('authn.admin.factors') && !serviceAccount
+  const auth = useAuthState()
+  const selfAccount = auth.principal?.account_id
+  const isSelf =
+    account === undefined
+      ? detailIsSelf
+      : selfAccount !== undefined && selfAccount === account.id
+  const serviceAccount = account?.kind === 'service'
+  const hasFactors = hasFeature('authn.admin.factors')
+  const factorsPresent = hasFactors && !serviceAccount
   const session = useAdminSession()
   const gate = useStepUpGate<() => void>(
     (retry) => retry(),
@@ -2060,42 +2143,141 @@ function AccountDetailWrites({
   const resetPassword = operations.useResetPassword()
   const addIdentifier = operations.useAddIdentifier()
 
-  const id = account.id
-  const identity = accountIdentityValue(account)
+  const id = account?.id ?? ''
+  const identity: AccountIdentityValue =
+    account === undefined
+      ? { name: undefined, username: undefined }
+      : accountIdentityValue(account)
+  const identifiers = account?.identifiers ?? EMPTY_IDENTIFIERS
   const currentStatus: 'active' | 'disabled' =
-    account.status === 'disabled' ? 'disabled' : 'active'
+    account?.status === 'disabled' ? 'disabled' : 'active'
+  const currentMfaRequired = account?.mfa_required ?? false
+  const currentDisplayName = account?.display_name ?? ''
   const currentAttributes =
-    account.attributes === undefined ? '' : JSON.stringify(account.attributes)
-  const currentProtected: 'true' | 'false' = account.protected ? 'true' : 'false'
+    account?.attributes === undefined ? '' : JSON.stringify(account.attributes)
+  const currentAttributeMap: Readonly<Record<string, string>> =
+    account?.attributes ?? {}
+  const currentProtected: 'true' | 'false' = account?.protected ? 'true' : 'false'
 
   const [statusDraft, setStatusDraft] = useState<'active' | 'disabled'>(currentStatus)
   const [mfaDraft, setMfaDraft] = useState<'true' | 'false'>(
-    account.mfa_required ? 'true' : 'false',
+    currentMfaRequired ? 'true' : 'false',
   )
-  const [displayName, setDisplayName] = useState(account.display_name)
+  const [displayName, setDisplayName] = useState(currentDisplayName)
   const [attributes, setAttributes] = useState(currentAttributes)
+  const [attributeMap, setAttributeMap] = useState<
+    Readonly<Record<string, string>> | null
+  >({ ...currentAttributeMap })
   const [protectedDraft, setProtectedDraft] = useState<'unchanged' | 'true' | 'false'>(
     currentProtected,
+  )
+  const [initializedAccountId, setInitializedAccountId] = useState<string | null>(
+    account?.id ?? null,
   )
   const [tempPassword, setTempPassword] = useState('')
   const [identifierKind, setIdentifierKind] = useState<'username' | 'email'>('username')
   const [identifierValue, setIdentifierValue] = useState('')
   const attributesFieldId = useId()
-  const attributesHelperId = `${attributesFieldId}-helper-text`
+  const attributesErrorId = `${attributesFieldId}-error`
+  const identifierButtons = useRef(new Map<string, HTMLButtonElement>())
+  const identifierRemoveFocus = useRef<{
+    readonly value: string
+    readonly order: readonly string[]
+    readonly row: HTMLElement | null
+  } | null>(null)
+  const identifiersList = useRef<HTMLElement | null>(null)
+
+  useLayoutEffect(() => {
+    if (account === undefined || initializedAccountId === account.id) {
+      return
+    }
+    setInitializedAccountId(account.id)
+    setStatusDraft(currentStatus)
+    setMfaDraft(currentMfaRequired ? 'true' : 'false')
+    setDisplayName(currentDisplayName)
+    setAttributes(currentAttributes)
+    setAttributeMap({ ...currentAttributeMap })
+    setProtectedDraft(currentProtected)
+  }, [
+    account,
+    initializedAccountId,
+    currentStatus,
+    currentMfaRequired,
+    currentDisplayName,
+    currentAttributes,
+    currentAttributeMap,
+    currentProtected,
+  ])
 
   const attributesInvalid =
-    attributeFields === undefined &&
-    attributes.trim() !== '' &&
-    parseStringMap(attributes) === null
+    attributeFields === undefined
+      ? attributeMap === null
+      : attributes.trim() !== '' && parseStringMap(attributes) === null
+  const attributesUnchanged =
+    attributeFields === undefined
+      ? attributeMap !== null && sameAttributeMap(attributeMap, currentAttributeMap)
+      : attributes === currentAttributes
   const statusUnchanged = statusDraft === currentStatus
-  const mfaUnchanged = (mfaDraft === 'true') === account.mfa_required
+  const mfaUnchanged = (mfaDraft === 'true') === currentMfaRequired
   const protectedUnchanged =
     protectedDraft === 'unchanged' || protectedDraft === currentProtected
   const patchUnchanged =
-    displayName === account.display_name &&
-    attributes === currentAttributes &&
+    displayName === currentDisplayName &&
+    attributesUnchanged &&
     protectedUnchanged
 
+  useLayoutEffect(() => {
+    const target = identifierRemoveFocus.current
+    if (target === null) {
+      return
+    }
+    const remaining = new Set(
+      identifiers.map((identifier) => identifier.value),
+    )
+    if (remaining.has(target.value)) {
+      return
+    }
+    identifierRemoveFocus.current = null
+    if (!focusFellWithRow(target.row)) {
+      return
+    }
+    const index = target.order.indexOf(target.value)
+    const candidates =
+      index === -1
+        ? [...target.order]
+        : [
+            ...target.order.slice(index + 1),
+            ...target.order.slice(0, index).reverse(),
+          ]
+    for (const value of candidates) {
+      if (value === target.value) {
+        continue
+      }
+      const button = identifierButtons.current.get(value)
+      if (button !== undefined && button.isConnected) {
+        button.focus()
+        return
+      }
+    }
+    identifiersList.current?.focus()
+  }, [identifiers])
+
+  function requestIdentifierRemove(
+    identifier: string,
+    button: HTMLElement | null,
+  ): void {
+    identifierRemoveFocus.current = {
+      value: identifier,
+      order: identifiers.map((item) => item.value),
+      row: button?.closest('li') ?? null,
+    }
+    confirm.ask({
+      title: t('accounts.removeIdentifier.confirmTitle'),
+      message: t('accounts.removeIdentifier.confirmMessage', { identifier }),
+      confirmLabel: t('accounts.removeIdentifier.confirmLabel'),
+      run: () => onRemoveIdentifier(identifier),
+    })
+  }
 
   function writeStatus(nextStatus: 'active' | 'disabled'): void {
     void feedback.status.run(async () => {
@@ -2110,7 +2292,15 @@ function AccountDetailWrites({
       }
       return accountNotice(
         t,
-        { named: 'accounts.statusSaved', unnamed: 'accounts.statusSavedUnnamed' },
+        nextStatus === 'disabled'
+          ? {
+              named: 'accounts.statusDisabled',
+              unnamed: 'accounts.statusDisabledUnnamed',
+            }
+          : {
+              named: 'accounts.statusEnabled',
+              unnamed: 'accounts.statusEnabledUnnamed',
+            },
         identity,
       )
     })
@@ -2166,15 +2356,23 @@ function AccountDetailWrites({
   }
 
   function writePatch(): void {
-    const parsed = attributes.trim() === '' ? null : parseStringMap(attributes)
+    const parsedLegacy =
+      attributeFields === undefined || attributes.trim() === ''
+        ? null
+        : parseStringMap(attributes)
     void feedback.patch.run(async () => {
       try {
         await patchAccount.mutateAsync({
           id,
-          ...(displayName === account.display_name ? {} : { display_name: displayName }),
-          ...(attributes === currentAttributes || parsed === null
-            ? {}
-            : { attributes: parsed }),
+          ...(displayName === currentDisplayName ? {} : { display_name: displayName }),
+          ...(attributeFields === undefined
+            ? attributeMap === null ||
+              sameAttributeMap(attributeMap, currentAttributeMap)
+              ? {}
+              : { attributes: { ...attributeMap } }
+            : attributes === currentAttributes || parsedLegacy === null
+              ? {}
+              : { attributes: parsedLegacy }),
           ...(protectedUnchanged ? {} : { protected: protectedDraft === 'true' }),
         })
       } catch (error) {
@@ -2246,228 +2444,397 @@ function AccountDetailWrites({
     alignItems: 'flex-end',
     columnGap: 2,
     rowGap: 1,
-    mb: 1,
   } as const
+  const stackSx = {
+    display: 'flex',
+    flexDirection: 'column',
+    rowGap: 1.5,
+  } as const
+
+  const showSecuritySection =
+    account !== undefined ||
+    (userWritesAllowed && (detailIsSelf || hasFactors))
+  const showResetMfa = hasFactors && userWritesAllowed
 
   return (
     <>
-      <Typography component="h3" variant="subtitle1" sx={{ mb: 1 }}>
-        {t('accounts.writes.title')}
-      </Typography>
+      {showSecuritySection && (
+        <DetailSection title={t('accounts.section.security')}>
+          <Box sx={stackSx}>
+            {account === undefined ? (
+              isSelf ? (
+                <Typography variant="body2">
+                  {t('accounts.selfNote')}
+                </Typography>
+              ) : null
+            ) : (
+              <>
+                {isSelf ? (
+                  <Typography variant="body2">
+                    {t('accounts.selfNote')}
+                  </Typography>
+                ) : (
+                  <Box>
+                    <Box sx={rowSx}>
+                      {serviceAccount ? (
+                        <ActionButton
+                          type="button"
+                          busy={feedback.status.pending}
+                          unavailable={currentStatus === 'disabled'}
+                          unavailableReason={
+                            currentStatus === 'disabled'
+                              ? t('accounts.status.serviceAccountDisabledNote')
+                              : undefined
+                          }
+                          onClick={() =>
+                            requestStatus(
+                              currentStatus === 'active' ? 'disabled' : 'active',
+                            )
+                          }
+                        >
+                          {currentStatus === 'active'
+                            ? t('accounts.status.disableAction')
+                            : t('accounts.status.enableAction')}
+                        </ActionButton>
+                      ) : (
+                        <>
+                          <TextField
+                            select
+                            slotProps={{ select: statusMenu }}
+                            size="small"
+                            value={statusDraft}
+                            onChange={(event) =>
+                              setStatusDraft(
+                                event.target.value as 'active' | 'disabled',
+                              )
+                            }
+                            label={t('accounts.status.label')}
+                            sx={{ minWidth: 160 }}
+                          >
+                            <MenuItem value="active">
+                              {t('accounts.status.active')}
+                            </MenuItem>
+                            <MenuItem value="disabled">
+                              {t('accounts.status.disabled')}
+                            </MenuItem>
+                          </TextField>
+                          <ActionButton
+                            type="button"
+                            busy={feedback.status.pending}
+                            unavailable={statusUnchanged}
+                            unavailableReason={t('accounts.status.unchanged')}
+                            onClick={() => requestStatus(statusDraft)}
+                          >
+                            {t('accounts.status.submit')}
+                          </ActionButton>
+                        </>
+                      )}
+                    </Box>
+                    <WriteFeedbackRegion outcome={feedback.status.outcome} />
+                  </Box>
+                )}
 
-      <Box sx={rowSx}>
-        {serviceAccount ? (
-          <ActionButton
-            type="button"
-            busy={feedback.status.pending}
-            unavailable={currentStatus === 'disabled'}
-            unavailableReason={
-              currentStatus === 'disabled'
-                ? t('accounts.status.serviceAccountDisabledNote')
-                : undefined
-            }
-            onClick={() =>
-              requestStatus(currentStatus === 'active' ? 'disabled' : 'active')
-            }
-          >
-            {currentStatus === 'active'
-              ? t('accounts.status.disableAction')
-              : t('accounts.status.enableAction')}
-          </ActionButton>
-        ) : (
-          <>
-            <TextField
-              select
-              slotProps={{ select: statusMenu }}
-              size="small"
-              value={statusDraft}
-              onChange={(event) =>
-                setStatusDraft(event.target.value as 'active' | 'disabled')
-              }
-              label={t('accounts.status.label')}
-              sx={{ minWidth: 160 }}
-            >
-              <MenuItem value="active">{t('accounts.status.active')}</MenuItem>
-              <MenuItem value="disabled">{t('accounts.status.disabled')}</MenuItem>
-            </TextField>
-            <ActionButton
-              type="button"
-              busy={feedback.status.pending}
-              unavailable={statusUnchanged}
-              unavailableReason={t('accounts.status.unchanged')}
-              onClick={() => requestStatus(statusDraft)}
-            >
-              {t('accounts.status.submit')}
-            </ActionButton>
-          </>
-        )}
-      </Box>
-      <WriteFeedbackRegion outcome={feedback.status.outcome} />
+                {factorsPresent && (
+                  <Box>
+                    <Box sx={rowSx}>
+                      <TextField
+                        select
+                        slotProps={{ select: mfaMenu }}
+                        size="small"
+                        value={mfaDraft}
+                        onChange={(event) =>
+                          setMfaDraft(event.target.value as 'true' | 'false')
+                        }
+                        label={t('accounts.mfa.label')}
+                        sx={{ minWidth: 160 }}
+                      >
+                        <MenuItem value="true">
+                          {t('accounts.mfa.required')}
+                        </MenuItem>
+                        <MenuItem value="false">
+                          {t('accounts.mfa.notRequired')}
+                        </MenuItem>
+                      </TextField>
+                      <ActionButton
+                        type="button"
+                        busy={feedback.mfa.pending}
+                        unavailable={mfaUnchanged}
+                        unavailableReason={t('accounts.mfa.unchanged')}
+                        onClick={() => writeMfa()}
+                      >
+                        {t('accounts.mfa.submit')}
+                      </ActionButton>
+                    </Box>
+                    <WriteFeedbackRegion outcome={feedback.mfa.outcome} />
+                  </Box>
+                )}
 
-      {factorsPresent && (
-        <>
-          <Box sx={{ ...rowSx, mt: 1 }}>
-            <TextField
-              select
-              slotProps={{ select: mfaMenu }}
-              size="small"
-              value={mfaDraft}
-              onChange={(event) =>
-                setMfaDraft(event.target.value as 'true' | 'false')
-              }
-              label={t('accounts.mfa.label')}
-              sx={{ minWidth: 160 }}
-            >
-              <MenuItem value="true">{t('accounts.mfa.required')}</MenuItem>
-              <MenuItem value="false">{t('accounts.mfa.notRequired')}</MenuItem>
-            </TextField>
-            <ActionButton
-              type="button"
-              busy={feedback.mfa.pending}
-              unavailable={mfaUnchanged}
-              unavailableReason={t('accounts.mfa.unchanged')}
-              onClick={() => writeMfa()}
-            >
-              {t('accounts.mfa.submit')}
-            </ActionButton>
+                {factorsPresent && (
+                  <Box>
+                    <Box sx={rowSx}>
+                      <TextField
+                        size="small"
+                        type="password"
+                        value={tempPassword}
+                        onChange={(event) => setTempPassword(event.target.value)}
+                        label={t('accounts.password.label')}
+                      />
+                      <ActionButton
+                        type="button"
+                        busy={feedback.password.pending}
+                        unavailable={tempPassword === ''}
+                        unavailableReason={t('accounts.password.unavailable')}
+                        onClick={() => writePassword()}
+                      >
+                        {t('accounts.password.submit')}
+                      </ActionButton>
+                    </Box>
+                    <WriteFeedbackRegion outcome={feedback.password.outcome} />
+                  </Box>
+                )}
+              </>
+            )}
+
+            {showResetMfa && (
+              <ResetMfaControl
+                feedback={feedback.resetMfa}
+                confirm={confirm}
+                onResetMFA={onResetMFA}
+              />
+            )}
           </Box>
-          <WriteFeedbackRegion outcome={feedback.mfa.outcome} />
-        </>
+        </DetailSection>
       )}
 
-      <Box sx={{ ...rowSx, mt: 1 }}>
-        <TextField
-          size="small"
-          value={displayName}
-          onChange={(event) => setDisplayName(event.target.value)}
-          label={t('accounts.patch.displayNameLabel')}
-        />
-        {attributeFields === undefined ? (
-          <TextField
-            id={attributesFieldId}
-            size="small"
-            value={attributes}
-            onChange={(event) => setAttributes(event.target.value)}
-            label={t('accounts.patch.attributesLabel')}
-            error={attributesInvalid}
-            helperText={t('accounts.patch.attributesHelper')}
-            multiline
-            minRows={1}
-            sx={{ minWidth: 240 }}
-          />
-        ) : (
-          attributeFields.map((declared) => (
+      {account !== undefined && (
+        <>
+      <DetailSection title={t('accounts.section.profile')}>
+        <Box sx={stackSx}>
+          <Box sx={rowSx}>
             <TextField
-              key={declared.key}
               size="small"
-              value={attributeValueOf(attributes, declared.key)}
+              value={displayName}
+              onChange={(event) => setDisplayName(event.target.value)}
+              label={t('accounts.patch.displayNameLabel')}
+            />
+            <TextField
+              select
+              slotProps={{ select: protectedMenu }}
+              size="small"
+              value={protectedDraft}
               onChange={(event) =>
-                setAttributes(
-                  withAttributeValue(
-                    attributes,
-                    declared.key,
-                    event.target.value,
-                  ),
+                setProtectedDraft(
+                  event.target.value as 'unchanged' | 'true' | 'false',
                 )
               }
-              label={declared.label}
-              sx={{ minWidth: 200 }}
-            />
-          ))
-        )}
-        <TextField
-          select
-          slotProps={{ select: protectedMenu }}
-          size="small"
-          value={protectedDraft}
-          onChange={(event) =>
-            setProtectedDraft(event.target.value as 'unchanged' | 'true' | 'false')
-          }
-          label={t('accounts.patch.protectedLabel')}
-          sx={{ minWidth: 180 }}
-        >
-          <MenuItem value="unchanged">
-            {t('accounts.patch.protected.unchanged')}
-          </MenuItem>
-          <MenuItem value="true">{t('accounts.patch.protected.true')}</MenuItem>
-          <MenuItem value="false">{t('accounts.patch.protected.false')}</MenuItem>
-        </TextField>
-        <ActionButton
-          type="button"
-          busy={feedback.patch.pending}
-          unavailable={attributesInvalid || patchUnchanged}
-          {...(attributesInvalid
-            ? { unavailableDescribedBy: attributesHelperId }
-            : { unavailableReason: t('accounts.patch.unchanged') })}
-          onClick={() => writePatch()}
-        >
-          {t('accounts.patch.submit')}
-        </ActionButton>
-      </Box>
-      <WriteFeedbackRegion outcome={feedback.patch.outcome} />
-
-      {factorsPresent && (
-        <>
-          <Box sx={{ ...rowSx, mt: 1 }}>
-            <TextField
-              size="small"
-              type="password"
-              value={tempPassword}
-              onChange={(event) => setTempPassword(event.target.value)}
-              label={t('accounts.password.label')}
-            />
-            <ActionButton
-              type="button"
-              busy={feedback.password.pending}
-              unavailable={tempPassword === ''}
-              unavailableReason={t('accounts.password.unavailable')}
-              onClick={() => writePassword()}
+              label={t('accounts.patch.protectedLabel')}
+              sx={{ minWidth: 180 }}
             >
-              {t('accounts.password.submit')}
-            </ActionButton>
-          </Box>
-          <WriteFeedbackRegion outcome={feedback.password.outcome} />
-        </>
-      )}
-
-      {!serviceAccount && (
-        <>
-          <Box sx={{ ...rowSx, mt: 1 }}>
-            <TextField
-              select
-              slotProps={{ select: identifierKindMenu }}
-              size="small"
-              value={identifierKind}
-              onChange={(event) =>
-                setIdentifierKind(event.target.value as 'username' | 'email')
-              }
-              label={t('accounts.addIdentifier.kindLabel')}
-              sx={{ minWidth: 140 }}
-            >
-              <MenuItem value="username">
-                {t('accounts.identifierKind.username')}
+              <MenuItem value="unchanged">
+                {t('accounts.patch.protected.unchanged')}
               </MenuItem>
-              <MenuItem value="email">
-                {t('accounts.identifierKind.email')}
+              <MenuItem value="true">
+                {t('accounts.patch.protected.true')}
+              </MenuItem>
+              <MenuItem value="false">
+                {t('accounts.patch.protected.false')}
               </MenuItem>
             </TextField>
-            <TextField
-              size="small"
-              value={identifierValue}
-              onChange={(event) => setIdentifierValue(event.target.value)}
-              label={t('accounts.addIdentifier.valueLabel')}
+          </Box>
+          {attributeFields === undefined ? (
+            <AccountAttributesEditor
+              value={currentAttributeMap}
+              onChange={setAttributeMap}
+              invalidId={attributesErrorId}
             />
+          ) : (
+            attributeFields.map((declared) => (
+              <TextField
+                key={declared.key}
+                size="small"
+                value={attributeValueOf(attributes, declared.key)}
+                onChange={(event) =>
+                  setAttributes(
+                    withAttributeValue(
+                      attributes,
+                      declared.key,
+                      event.target.value,
+                    ),
+                  )
+                }
+                label={declared.label}
+                sx={{ minWidth: 200, alignSelf: 'flex-start' }}
+              />
+            ))
+          )}
+          <Box>
             <ActionButton
               type="button"
-              busy={feedback.addIdentifier.pending}
-              unavailable={identifierValue === ''}
-              unavailableReason={t('accounts.addIdentifier.unavailable')}
-              onClick={() => addOne()}
+              busy={feedback.patch.pending}
+              unavailable={attributesInvalid || patchUnchanged}
+              {...(attributesInvalid
+                ? { unavailableDescribedBy: attributesErrorId }
+                : { unavailableReason: t('accounts.patch.unchanged') })}
+              onClick={() => writePatch()}
             >
-              {t('accounts.addIdentifier.submit')}
+              {t('accounts.patch.submit')}
             </ActionButton>
           </Box>
-          <WriteFeedbackRegion outcome={feedback.addIdentifier.outcome} />
+          <WriteFeedbackRegion outcome={feedback.patch.outcome} />
+        </Box>
+      </DetailSection>
+
+      {!serviceAccount && (
+        <DetailSection title={t('accounts.section.identifiers')}>
+          <Box sx={stackSx}>
+            <Box ref={identifiersList} tabIndex={-1}>
+              {identifiers.length === 0 ? (
+                <Typography variant="body2" color="text.secondary">
+                  {t('accounts.identifiers.empty')}
+                </Typography>
+              ) : (
+                <Box
+                  component="ul"
+                  sx={{
+                    listStyle: 'none',
+                    p: 0,
+                    m: 0,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    rowGap: 1,
+                  }}
+                >
+                  {identifiers.map((identifier) => (
+                    <Box
+                      component="li"
+                      key={`${identifier.kind}:${identifier.value}`}
+                      sx={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        columnGap: 1.5,
+                        rowGap: 0.5,
+                      }}
+                    >
+                      <Typography variant="body2">
+                        {closedSetLabel(
+                          'accounts.identifierKind',
+                          identifier.kind,
+                          t,
+                          i18n,
+                        )}
+                      </Typography>
+                      <Typography
+                        component="span"
+                        variant="body2"
+                        sx={(theme) => ({
+                          fontFamily: theme.typography.fontFamilyMono,
+                          wordBreak: 'break-all',
+                        })}
+                      >
+                        {identifier.value}
+                      </Typography>
+                      <StatusTag
+                        label={t(
+                          identifier.proven
+                            ? 'accounts.identifiers.proven'
+                            : 'accounts.identifiers.unproven',
+                        )}
+                        tone={identifier.proven ? 'success' : 'default'}
+                      />
+                      {identifier.sign_in && (
+                        <Chip
+                          size="small"
+                          variant="outlined"
+                          color="primary"
+                          label={t('accounts.identifiers.signIn')}
+                        />
+                      )}
+                      {identifier.kind !== 'username' && (
+                        <ActionButton
+                          ref={(element) => {
+                            if (element === null) {
+                              identifierButtons.current.delete(
+                                identifier.value,
+                              )
+                            } else {
+                              identifierButtons.current.set(
+                                identifier.value,
+                                element,
+                              )
+                            }
+                          }}
+                          type="button"
+                          size="small"
+                          tone="danger"
+                          aria-label={t('accounts.identifiers.removeAria', {
+                            identifier: identifier.value,
+                          })}
+                          busy={
+                            feedback.removeIdentifier.pending &&
+                            removingIdentifier === identifier.value
+                          }
+                          unavailable={
+                            feedback.removeIdentifier.pending &&
+                            removingIdentifier !== identifier.value
+                          }
+                          onClick={(event) =>
+                            requestIdentifierRemove(
+                              identifier.value,
+                              event.currentTarget,
+                            )
+                          }
+                        >
+                          {t('accounts.removeIdentifier.submit')}
+                        </ActionButton>
+                      )}
+                    </Box>
+                  ))}
+                </Box>
+              )}
+              <WriteFeedbackRegion
+                outcome={feedback.removeIdentifier.outcome}
+              />
+            </Box>
+            <Box sx={rowSx}>
+              <TextField
+                select
+                slotProps={{ select: identifierKindMenu }}
+                size="small"
+                value={identifierKind}
+                onChange={(event) =>
+                  setIdentifierKind(event.target.value as 'username' | 'email')
+                }
+                label={t('accounts.addIdentifier.kindLabel')}
+                sx={{ minWidth: 140 }}
+              >
+                <MenuItem value="username">
+                  {t('accounts.identifierKind.username')}
+                </MenuItem>
+                <MenuItem value="email">
+                  {t('accounts.identifierKind.email')}
+                </MenuItem>
+              </TextField>
+              <TextField
+                size="small"
+                value={identifierValue}
+                onChange={(event) => setIdentifierValue(event.target.value)}
+                label={t('accounts.addIdentifier.valueLabel')}
+              />
+              <ActionButton
+                type="button"
+                busy={feedback.addIdentifier.pending}
+                unavailable={identifierValue === ''}
+                unavailableReason={t('accounts.addIdentifier.unavailable')}
+                onClick={() => addOne()}
+              >
+                {t('accounts.addIdentifier.submit')}
+              </ActionButton>
+            </Box>
+            <WriteFeedbackRegion outcome={feedback.addIdentifier.outcome} />
+          </Box>
+        </DetailSection>
+      )}
         </>
       )}
 

@@ -968,6 +968,12 @@
       "kind": "类型",
       "all": "全部"
     },
+    "section": {
+      "security": "状态与安全",
+      "profile": "资料",
+      "identifiers": "登录标识",
+      "delete": "删除账户"
+    },
     "loading": "正在加载账户",
     "empty": {
       "title": "暂无账户",
@@ -994,9 +1000,7 @@
     "mfaYes": "是",
     "mfaNo": "否",
     "manage": "管理",
-    "delete": "删除",
     "manageAria": "管理账户 {{name}}",
-    "deleteAria": "删除账户 {{name}}",
     "deleteTitle": "删除账户",
     "deleteConfirm": "删除账户",
     "deleteMessage": "删除账户「{{name}}」会一并移除其全部登录标识、密钥与会话。",
@@ -1007,16 +1011,18 @@
     "createdUnnamed": "已创建一个账户",
     "deleted": "账户{{account}}已删除",
     "deletedUnnamed": "已删除一个账户",
-    "mfaReset": "账户{{account}}的认证因子已重置",
-    "mfaResetUnnamed": "该账户的认证因子已重置",
+    "mfaReset": "账户{{account}}的因素已重置",
+    "mfaResetUnnamed": "该账户的因素已重置",
     "sessionsRevoked": "账户{{account}}的会话已全部撤销",
     "sessionsRevokedUnnamed": "该账户的会话已全部撤销",
     "identifierRemoved": "账户{{account}}的登录标识「{{loginIdentifier}}」已移除",
     "identifierRemovedUnnamed": "该账户的登录标识「{{loginIdentifier}}」已移除",
     "sessionRevoked": "账户{{account}}的会话「{{session}}」已撤销",
     "sessionRevokedUnnamed": "该账户的会话「{{session}}」已撤销",
-    "statusSaved": "账户{{account}}的状态已保存",
-    "statusSavedUnnamed": "该账户的状态已保存",
+    "statusDisabled": "已停用账户{{account}}，它的全部登录已结束",
+    "statusDisabledUnnamed": "已停用该账户，它的全部登录已结束",
+    "statusEnabled": "已恢复账户{{account}}",
+    "statusEnabledUnnamed": "已恢复该账户",
     "mfaSaved": "账户{{account}}的 MFA 要求已保存",
     "mfaSavedUnnamed": "该账户的 MFA 要求已保存",
     "patchSaved": "账户{{account}}的资料已保存",
@@ -1088,12 +1094,9 @@
       "discardConfirm": "放弃",
       "discardCancel": "继续编辑"
     },
-    "writes": {
-      "title": "账户操作"
-    },
     "patch": {
-      "displayNameLabel": "新显示名",
-      "attributesLabel": "新属性（JSON）",
+      "displayNameLabel": "显示名",
+      "attributesLabel": "属性（JSON）",
       "attributesHelper": "一个字符串取值的 JSON 对象，或留空",
       "protectedLabel": "受保护",
       "protected": {
@@ -1110,11 +1113,32 @@
       "unavailable": "填写临时密码。"
     },
     "addIdentifier": {
-      "kindLabel": "新增标识类型",
-      "valueLabel": "取值",
+      "kindLabel": "标识类型",
+      "valueLabel": "标识",
       "submit": "新增标识",
       "unavailable": "填写要新增的标识。"
     },
+    "identifiers": {
+      "proven": "已证明",
+      "unproven": "未证明",
+      "signIn": "用于登录",
+      "removeAria": "移除登录标识 {{identifier}}",
+      "empty": "该账户没有登录标识。"
+    },
+    "attributes": {
+      "keyLabel": "属性名",
+      "valueLabel": "值",
+      "add": "添加属性",
+      "remove": "移除",
+      "removeAria": "移除属性 {{key}}",
+      "rowValueAria": "第 {{row}} 行的值",
+      "rowRemoveAria": "移除第 {{row}} 行的属性",
+      "advanced": "以 JSON 编辑",
+      "empty": "没有属性。",
+      "keyInvalid": "属性名不能为空，也不能重复。",
+      "jsonInvalid": "JSON 无效，改正后才能收起。"
+    },
+    "selfNote": "这是你自己的账户，不能在这里停用或删除。需要时请让另一位运营者操作。",
     "detail": {
       "displayNameLine": "显示名：{{value}}",
       "usernameLine": "用户名：{{value}}",
@@ -1131,27 +1155,27 @@
     "resetMFA": "重置 MFA",
     "resetMFATitle": "重置 MFA",
     "resetMFAConfirm": "重置 MFA",
-    "resetMFAMessage": "移除该账户已注册的全部认证因子。",
+    "resetMFAMessage": "移除该账户已登记的全部因素。",
     "revokeSessions": "撤销全部会话",
     "revokeSessionsTitle": "撤销全部会话",
     "revokeSessionsConfirm": "撤销全部会话",
     "revokeSessionsMessage": "撤销该账户当前的全部会话。",
     "revokeSessionsMessageCurrent": "撤销该账户当前的全部会话。其中包括你当前的会话，撤销后你也会退出登录。",
     "factors": {
-      "title": "已注册因子",
-      "loading": "正在加载因子",
+      "title": "已登记的因素",
+      "loading": "正在加载因素",
       "retry": "重试",
       "error": {
-        "title": "因子加载失败",
+        "title": "因素加载失败",
         "description": "内容没有加载出来，请稍后重试。"
       },
       "empty": {
-        "title": "暂无因子",
-        "description": "该账户尚未注册任何认证因子。"
+        "title": "还没有登记因素",
+        "description": "该账户还没有登记任何因素。"
       },
       "column": {
         "kind": "类型",
-        "label": "标签",
+        "label": "名称",
         "status": "状态"
       },
       "kind": {
@@ -1180,6 +1204,8 @@
       "column": {
         "id": "标识",
         "created": "创建时间",
+        "kind": "种类",
+        "lastSeen": "最近使用",
         "state": "状态",
         "actions": "操作"
       },
@@ -1194,9 +1220,7 @@
       "current": "当前会话"
     },
     "removeIdentifier": {
-      "label": "移除登录标识",
       "submit": "移除",
-      "unavailable": "填写要移除的登录标识。",
       "confirmTitle": "移除登录标识",
       "confirmMessage": "从该账户移除登录标识「{{identifier}}」。用户名不可移除。",
       "confirmLabel": "移除登录标识"

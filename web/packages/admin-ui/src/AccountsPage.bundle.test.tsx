@@ -21,7 +21,7 @@ import {
 import {
   fill,
   DETAIL_PANEL_NAME,
-  STATUS_SAVED,
+  STATUS_DISABLED,
   DISPLAY_NAME_OPERATOR,
   withAccounts,
   openDetail,
@@ -45,9 +45,10 @@ describe('AccountsPage', () => {
     })
     renderWithProviders(<AccountsPage />, { operations })
     await openDetail(user)
-    const save = await screen.findByRole('button', { name: zhCN.accounts.status.submit })
+    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
+    const save = await within(panel).findByRole('button', { name: zhCN.accounts.status.submit })
     expect(save).toHaveAttribute('aria-disabled', 'true')
-    await user.click(screen.getByLabelText(zhCN.accounts.status.label))
+    await user.click(within(panel).getByLabelText(zhCN.accounts.status.label))
     await user.click(await screen.findByRole('option', { name: zhCN.accounts.status.disabled }))
     await user.click(save)
     await user.click(
@@ -67,15 +68,16 @@ describe('AccountsPage', () => {
     })
     renderWithProviders(<AccountsPage />, { operations })
     await openDetail(user)
-    await user.click(screen.getByLabelText(zhCN.accounts.status.label))
+    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
+    await user.click(within(panel).getByLabelText(zhCN.accounts.status.label))
     await user.click(await screen.findByRole('option', { name: zhCN.accounts.status.disabled }))
-    await user.click(screen.getByRole('button', { name: zhCN.accounts.status.submit }))
+    await user.click(within(panel).getByRole('button', { name: zhCN.accounts.status.submit }))
     await user.click(
       await screen.findByRole('button', {
         name: zhCN.accounts.disableConfirm.confirmLabel,
       }),
     )
-    expect(await screen.findByText(STATUS_SAVED)).toBeInTheDocument()
+    expect(await screen.findByText(STATUS_DISABLED)).toBeInTheDocument()
   })
 
   it('names each account row control with its own account', async () => {
@@ -101,9 +103,12 @@ describe('AccountsPage', () => {
     ).toBeInTheDocument()
     expect(
       screen.getByRole('button', {
-        name: fill(zhCN.accounts.deleteAria, { name: 'Grace' }),
+        name: fill(zhCN.accounts.manageAria, { name: 'Grace' }),
       }),
     ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: zhCN.accounts.deleteTitle }),
+    ).toBeNull()
   })
 
   it('opens the step-up dialog on a refused write and replays it once elevated', async () => {
@@ -121,8 +126,9 @@ describe('AccountsPage', () => {
     })
     renderWithProviders(<AccountsPage />, { operations, session })
     await openDetail(user)
-    const save = await screen.findByRole('button', { name: zhCN.accounts.status.submit })
-    await user.click(screen.getByLabelText(zhCN.accounts.status.label))
+    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
+    const save = await within(panel).findByRole('button', { name: zhCN.accounts.status.submit })
+    await user.click(within(panel).getByLabelText(zhCN.accounts.status.label))
     await user.click(await screen.findByRole('option', { name: zhCN.accounts.status.disabled }))
     await user.click(save)
     await user.click(
@@ -156,8 +162,9 @@ describe('AccountsPage', () => {
     })
     renderWithProviders(<AccountsPage />, { operations, session })
     await openDetail(user)
-    const save = await screen.findByRole('button', { name: zhCN.accounts.status.submit })
-    await user.click(screen.getByLabelText(zhCN.accounts.status.label))
+    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
+    const save = await within(panel).findByRole('button', { name: zhCN.accounts.status.submit })
+    await user.click(within(panel).getByLabelText(zhCN.accounts.status.label))
     await user.click(await screen.findByRole('option', { name: zhCN.accounts.status.disabled }))
     await user.click(save)
     await user.click(
@@ -192,8 +199,9 @@ describe('AccountsPage', () => {
     })
     renderWithProviders(<AccountsPage />, { operations, session })
     await openDetail(user)
-    const save = await screen.findByRole('button', { name: zhCN.accounts.status.submit })
-    await user.click(screen.getByLabelText(zhCN.accounts.status.label))
+    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
+    const save = await within(panel).findByRole('button', { name: zhCN.accounts.status.submit })
+    await user.click(within(panel).getByLabelText(zhCN.accounts.status.label))
     await user.click(await screen.findByRole('option', { name: zhCN.accounts.status.disabled }))
     await user.click(save)
     await user.click(

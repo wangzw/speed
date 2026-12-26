@@ -7,6 +7,7 @@ import { AccountsPage } from './AccountsPage.js'
 import type {
   AdminAccount,
   AdminCreateAccountInput,
+  AdminPatchAccountInput,
   AdminResetPasswordInput,
   AdminSetAccountStatusInput,
 } from './operations.js'
@@ -74,9 +75,6 @@ describe('AccountsPage', () => {
     expect(
       submit(zhCN.accounts.addIdentifier.submit),
     ).toHaveAccessibleDescription(zhCN.accounts.addIdentifier.unavailable)
-    expect(
-      submit(zhCN.accounts.removeIdentifier.submit),
-    ).toHaveAccessibleDescription(zhCN.accounts.removeIdentifier.unavailable)
   })
 
   it('points the patch control at the field error instead of repeating it', async () => {
@@ -84,6 +82,11 @@ describe('AccountsPage', () => {
     renderWithProviders(<AccountsPage />, { operations: withAccounts() })
     await openDetail(user)
     const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.accounts.attributes.advanced,
+      }),
+    )
     const attributes = within(panel).getByLabelText(
       zhCN.accounts.patch.attributesLabel,
     )
@@ -91,7 +94,7 @@ describe('AccountsPage', () => {
     await user.type(attributes, 'not json')
     expect(
       within(panel).getByRole('button', { name: zhCN.accounts.patch.submit }),
-    ).toHaveAccessibleDescription(zhCN.accounts.patch.attributesHelper)
+    ).toHaveAccessibleDescription(zhCN.accounts.attributes.jsonInvalid)
   })
 
   it('refuses activation of an unavailable control by click, Enter and Space', async () => {
@@ -180,18 +183,33 @@ describe('AccountsPage', () => {
   it('renders a username-immutable refusal as its own text, not the generic conflict', async () => {
     const user = userEvent.setup()
     const operations = withAccounts({
+      getAccount: () =>
+        Promise.resolve(
+          accountFixture({
+            display_name: 'Operator',
+            identifiers: [
+              {
+                id: 'ident-ada-email',
+                kind: 'email',
+                value: 'ada@example.com',
+                proven: true,
+                sign_in: false,
+                contact: false,
+                default_contact: false,
+              },
+            ],
+          }),
+        ),
       removeIdentifier: () => Promise.reject(USERNAME_IMMUTABLE),
     })
     renderWithProviders(<AccountsPage />, { operations })
     await openDetail(user)
     const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
-    await user.type(
-      within(panel).getByLabelText(zhCN.accounts.removeIdentifier.label),
-      'ada',
-    )
     await user.click(
-      within(panel).getByRole('button', {
-        name: zhCN.accounts.removeIdentifier.submit,
+      await within(panel).findByRole('button', {
+        name: fill(zhCN.accounts.identifiers.removeAria, {
+          identifier: 'ada@example.com',
+        }),
       }),
     )
     await confirmDialog(user, zhCN.accounts.removeIdentifier.confirmLabel)
@@ -205,6 +223,23 @@ describe('AccountsPage', () => {
     const user = userEvent.setup()
     const removed: string[] = []
     const operations = withAccounts({
+      getAccount: () =>
+        Promise.resolve(
+          accountFixture({
+            display_name: 'Operator',
+            identifiers: [
+              {
+                id: 'ident-ada-email',
+                kind: 'email',
+                value: 'ada@example.com',
+                proven: true,
+                sign_in: false,
+                contact: false,
+                default_contact: false,
+              },
+            ],
+          }),
+        ),
       removeIdentifier: (input) => {
         removed.push(input.identifier)
         return Promise.resolve()
@@ -212,11 +247,14 @@ describe('AccountsPage', () => {
     })
     renderWithProviders(<AccountsPage />, { operations })
     await openDetail(user)
-    await user.type(
-      await screen.findByLabelText(zhCN.accounts.removeIdentifier.label),
-      'ada@example.com',
+    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
+    await user.click(
+      await within(panel).findByRole('button', {
+        name: fill(zhCN.accounts.identifiers.removeAria, {
+          identifier: 'ada@example.com',
+        }),
+      }),
     )
-    await user.click(screen.getByRole('button', { name: zhCN.accounts.removeIdentifier.submit }))
     await confirmDialog(user, zhCN.accounts.removeIdentifier.confirmLabel)
     await waitForCondition(() => {
       expect(removed).toEqual(['ada@example.com'])
@@ -246,14 +284,14 @@ describe('AccountsPage', () => {
       unnamed: zhCN.accounts.sessionRevokedUnnamed,
       values: { session: 'sess-1' },
     },
-    'remove one login identifier by name': {
+    'remove one sign-in identifier': {
       notice: zhCN.accounts.identifierRemoved,
       unnamed: zhCN.accounts.identifierRemovedUnnamed,
       values: { loginIdentifier: 'ada@example.com' },
     },
     'change the account status': {
-      notice: zhCN.accounts.statusSaved,
-      unnamed: zhCN.accounts.statusSavedUnnamed,
+      notice: zhCN.accounts.statusDisabled,
+      unnamed: zhCN.accounts.statusDisabledUnnamed,
     },
     'change the MFA requirement': {
       notice: zhCN.accounts.mfaSaved,
@@ -286,8 +324,19 @@ describe('AccountsPage', () => {
     return meta
   }
 
+  const REMOVABLE_EMAIL: AdminAccount['identifiers'][number] = {
+    id: 'ident-ada-email',
+    kind: 'email',
+    value: 'ada@example.com',
+    proven: true,
+    sign_in: false,
+    contact: false,
+    default_contact: false,
+  }
+
   const NOTICE_IDENTIFIERS: AdminAccount['identifiers'] = [
     { id: 'id-ada', kind: 'username', value: 'ada', proven: false, sign_in: true, contact: false, default_contact: false },
+    REMOVABLE_EMAIL,
   ]
 
   function identityLabelOf(
@@ -331,7 +380,9 @@ describe('AccountsPage', () => {
   async function confirmDelete(
     user: ReturnType<typeof userEvent.setup>,
   ): Promise<void> {
-    const dialog = await screen.findByRole('dialog')
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.accounts.deleteTitle,
+    })
     await confirmDeleteDialog(user, dialog)
   }
 
@@ -376,7 +427,12 @@ describe('AccountsPage', () => {
 
       it('uses the neutral sentence when neither resolves, never the id', async () => {
         const user = userEvent.setup()
-        const panel = await driveDetailNotice(user, entry, '', [])
+        const panel = await driveDetailNotice(
+          user,
+          entry,
+          '',
+          [REMOVABLE_EMAIL],
+        )
         const message = await within(panel).findByText(
           fill(meta.unnamed, meta.values ?? {}),
         )
@@ -421,7 +477,7 @@ describe('AccountsPage', () => {
 
     it('uses the neutral sentence when neither resolves, never the id', async () => {
       const user = userEvent.setup()
-      await driveListNotice(user, label, '', [])
+      await driveListNotice(user, label, '', [REMOVABLE_EMAIL])
       const message = await screen.findByText(unnamed)
       expect(message).not.toHaveTextContent(ACCOUNT_ID)
     })
@@ -464,16 +520,29 @@ describe('AccountsPage', () => {
     const operations = withAccounts({
       listAccounts: () =>
         Promise.resolve({ accounts: [view], next_cursor: '' }),
+      getAccount: () => Promise.resolve(view),
       deleteAccount: () => Promise.resolve(),
     })
     renderWithProviders(<AccountsPage />, { operations })
     await search(user)
-    const deleteName = fill(zhCN.accounts.deleteAria, {
-      name: identityLabelOf(displayName, identifiers),
-    })
-    await screen.findByRole('button', { name: deleteName })
-    await user.click(screen.getByRole('button', { name: deleteName }))
+    const identity = identityLabelOf(displayName, identifiers)
+    await user.click(
+      await screen.findByRole('button', {
+        name: fill(zhCN.accounts.manageAria, { name: identity }),
+      }),
+    )
+    const panel = await screen.findByRole('dialog', { name: identity })
+    await user.click(
+      await within(panel).findByRole('button', {
+        name: zhCN.accounts.deleteTitle,
+      }),
+    )
     await confirmDelete(user)
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: identity }),
+      ).not.toBeInTheDocument(),
+    )
   }
 
   it('keeps the detail panel busy while any of its scopes is in flight', async () => {    const user = userEvent.setup()
@@ -652,6 +721,179 @@ describe('AccountsPage', () => {
       await within(panel).findByText(MFA_SAVED),
     ).toBeInTheDocument()
     expect(within(panel).getByRole('alert')).toHaveTextContent(FORBIDDEN_TEXT)
+  })
+
+  it('edits attributes field by field and saves the complete map', async () => {
+    const user = userEvent.setup()
+    const patched: AdminPatchAccountInput[] = []
+    const operations = withAccounts({
+      getAccount: () =>
+        Promise.resolve(
+          accountFixture({ attributes: { team: 'core', region: 'eu' } }),
+        ),
+      patchAccount: (input) => {
+        patched.push(input)
+        return Promise.resolve(accountFixture())
+      },
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
+    await within(panel).findByText(
+      fill(zhCN.accounts.detail.displayNameLine, { value: 'Operator' }),
+    )
+    const profile = within(panel).getByRole('region', {
+      name: zhCN.accounts.section.profile,
+    })
+    expect(within(profile).getByText('team')).toBeInTheDocument()
+    expect(within(profile).getByText('region')).toBeInTheDocument()
+    const team = within(profile).getByRole('textbox', { name: 'team' })
+    expect(team).toHaveValue('core')
+    await user.clear(team)
+    await user.type(team, 'platform')
+    await user.click(
+      within(profile).getByRole('button', { name: zhCN.accounts.patch.submit }),
+    )
+    await waitForCondition(() => {
+      expect(patched).toEqual([
+        { id: ACCOUNT_ID, attributes: { team: 'platform', region: 'eu' } },
+      ])
+    })
+  })
+
+  it('blocks a duplicate attribute name and explains the field error', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<AccountsPage />, {
+      operations: withAccounts({
+        getAccount: () =>
+          Promise.resolve(accountFixture({ attributes: { team: 'core' } })),
+      }),
+    })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
+    await within(panel).findByText(
+      fill(zhCN.accounts.detail.displayNameLine, { value: 'Operator' }),
+    )
+    const profile = within(panel).getByRole('region', {
+      name: zhCN.accounts.section.profile,
+    })
+    await user.type(
+      within(profile).getByLabelText(zhCN.accounts.attributes.keyLabel),
+      'team',
+    )
+    await user.type(
+      within(profile).getByLabelText(zhCN.accounts.attributes.valueLabel),
+      'other',
+    )
+    await user.click(
+      within(profile).getByRole('button', { name: zhCN.accounts.attributes.add }),
+    )
+    expect(
+      within(profile).getByText(zhCN.accounts.attributes.keyInvalid),
+    ).toBeInTheDocument()
+    const save = within(profile).getByRole('button', {
+      name: zhCN.accounts.patch.submit,
+    })
+    expect(save).toHaveAttribute('aria-disabled', 'true')
+    expect(save).toHaveAccessibleDescription(
+      zhCN.accounts.attributes.keyInvalid,
+    )
+  })
+
+  it('keeps raw JSON behind the disclosure and refuses to collapse invalid JSON', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<AccountsPage />, {
+      operations: withAccounts({
+        getAccount: () =>
+          Promise.resolve(
+            accountFixture({ attributes: { team: 'core', region: 'eu' } }),
+          ),
+      }),
+    })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
+    await within(panel).findByText(
+      fill(zhCN.accounts.detail.displayNameLine, { value: 'Operator' }),
+    )
+    const profile = within(panel).getByRole('region', {
+      name: zhCN.accounts.section.profile,
+    })
+    expect(
+      within(profile).queryByLabelText(zhCN.accounts.patch.attributesLabel),
+    ).toBeNull()
+    const disclosure = within(profile).getByRole('button', {
+      name: zhCN.accounts.attributes.advanced,
+    })
+    await user.click(disclosure)
+    const jsonField = within(profile).getByLabelText(
+      zhCN.accounts.patch.attributesLabel,
+    )
+    expect(JSON.parse((jsonField as HTMLTextAreaElement).value)).toEqual({
+      team: 'core',
+      region: 'eu',
+    })
+    await user.clear(jsonField)
+    await user.type(jsonField, 'not json')
+    expect(
+      within(profile).getByText(zhCN.accounts.attributes.jsonInvalid),
+    ).toBeInTheDocument()
+    const save = within(profile).getByRole('button', {
+      name: zhCN.accounts.patch.submit,
+    })
+    expect(save).toHaveAttribute('aria-disabled', 'true')
+    expect(save).toHaveAccessibleDescription(
+      zhCN.accounts.attributes.jsonInvalid,
+    )
+    await user.click(disclosure)
+    expect(jsonField).toBeInTheDocument()
+  })
+
+  it('states the new status and the ended sign-ins in the status result', async () => {
+    const user = userEvent.setup()
+    const operations = withAccounts({
+      setAccountStatus: (input) =>
+        Promise.resolve(accountFixture({ status: input.status })),
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
+    await user.click(within(panel).getByLabelText(zhCN.accounts.status.label))
+    await user.click(
+      await screen.findByRole('option', { name: zhCN.accounts.status.disabled }),
+    )
+    await user.click(
+      within(panel).getByRole('button', { name: zhCN.accounts.status.submit }),
+    )
+    await confirmDialog(user, zhCN.accounts.disableConfirm.confirmLabel)
+    expect(
+      await within(panel).findByText(
+        fill(zhCN.accounts.statusDisabled, { account: byName('Operator') }),
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('states the restored status when an account is enabled', async () => {
+    const user = userEvent.setup()
+    const operations = withAccounts({
+      getAccount: () => Promise.resolve(accountFixture({ status: 'disabled' })),
+      setAccountStatus: () =>
+        Promise.resolve(accountFixture({ status: 'active' })),
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
+    await user.click(within(panel).getByLabelText(zhCN.accounts.status.label))
+    await user.click(
+      await screen.findByRole('option', { name: zhCN.accounts.status.active }),
+    )
+    await user.click(
+      within(panel).getByRole('button', { name: zhCN.accounts.status.submit }),
+    )
+    expect(
+      await within(panel).findByText(
+        fill(zhCN.accounts.statusEnabled, { account: byName('Operator') }),
+      ),
+    ).toBeInTheDocument()
   })
 
   it('names the self-disabling refusal in the status feedback instead of the fallback', async () => {
