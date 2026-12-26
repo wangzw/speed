@@ -1,6 +1,6 @@
 /** The console's confirmation binding. */
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ConfirmDialog } from '@speed/ui-kit'
 
 /** One action awaiting confirmation. */
@@ -50,14 +50,21 @@ export function PendingConfirmDialog({
   cancelLabel,
 }: PendingConfirmDialogProps) {
   const { pending } = state
+  const lastPending = useRef<PendingConfirm | null>(pending)
+  useEffect(() => {
+    if (pending !== null) {
+      lastPending.current = pending
+    }
+  }, [pending])
+  const shown = pending ?? lastPending.current
   return (
     <ConfirmDialog
       open={pending !== null}
-      variant={pending?.variant ?? 'danger'}
-      acknowledgement={pending?.acknowledgement}
-      title={pending?.title}
-      message={pending?.message}
-      confirmLabel={pending?.confirmLabel}
+      variant={shown?.variant ?? 'danger'}
+      acknowledgement={shown?.acknowledgement}
+      title={shown?.title}
+      message={shown?.message}
+      confirmLabel={shown?.confirmLabel}
       cancelLabel={cancelLabel}
       onConfirm={() => {
         pending?.run()

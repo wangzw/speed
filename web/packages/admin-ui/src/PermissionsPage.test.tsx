@@ -19,6 +19,7 @@ import type {
   AdminWriteRoleInput,
 } from './operations.js'
 import { renderWithProviders } from '../test-utils/render.js'
+import { enableThemeExitDuration } from '../test-utils/motion.js'
 import { containerMaxWidthOf } from '../test-utils/container-visibility.js'
 import { chooseAccount } from '../test-utils/account-selector.js'
 import { hasCoarsePointerTouchTarget } from '@speed/test-utils/emitted-css'
@@ -985,6 +986,48 @@ describe('PermissionsPage', () => {
       expect(granted).toEqual(['crm.deal.read', 'crm.deal.write'])
     })
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('keeps the grant confirmation content and default tone while the dialog exits', async () => {
+    const user = userEvent.setup()
+    const granted: string[] = []
+    const operations = withAuthz({
+      listRoles: () => Promise.resolve([role()]),
+      listPermissions: () =>
+        Promise.resolve([
+          permission('crm.deal.read', 'See deals', { dangerous: true }),
+        ]),
+      grantPermission: (input) => {
+        granted.push(input.permission)
+        return Promise.resolve()
+      },
+    })
+    enableThemeExitDuration()
+    renderWithProviders(<PermissionsPage />, { operations })
+    await pickTenant(user)
+    await user.click(
+      await screen.findByRole('button', {
+        name: text(zhCN.permissions.roles.manageGrantsAria, { role: 'editor' }),
+      }),
+    )
+    await user.click(screen.getByLabelText(zhCN.permissions.grants.permissionLabel))
+    await user.click(
+      await screen.findByRole('option', { name: contains('crm.deal.read') }),
+    )
+    await user.click(screen.getByRole('button', { name: zhCN.permissions.grants.add }))
+    const dialog = await screen.findByRole('dialog')
+    const confirm = within(dialog).getByRole('button', {
+      name: zhCN.permissions.grants.dangerousConfirm,
+    })
+    expect(confirm).toHaveClass(buttonClasses.colorPrimary)
+    await user.click(confirm)
+    const closing = screen.getByRole('dialog')
+    const closingConfirm = within(closing).getByRole('button', {
+      name: zhCN.permissions.grants.dangerousConfirm,
+    })
+    expect(closingConfirm).toHaveClass(buttonClasses.colorPrimary)
+    expect(closingConfirm).not.toHaveClass(buttonClasses.colorError)
+    await waitForCondition(() => expect(granted).toEqual(['crm.deal.read']))
   })
 
   it('falls back to the permission code when the catalog has no readable name', async () => {
