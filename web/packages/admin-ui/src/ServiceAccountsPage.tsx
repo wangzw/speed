@@ -848,6 +848,7 @@ export function ServiceAccountsPage({
           onPageChange={(nextPage) => changePage(nextPage)}
           onRowsPerPageChange={() => undefined}
           hasNext={hasNextPage}
+          rowsOnPage={rows?.length}
           unavailable={listWrite.pending}
           reading={accounts.isFetching}
         />

@@ -1070,7 +1070,10 @@ then holds `rowKey` results (index-keyed by default -- pass an id-based
 the currently rendered rows and leaves other pages' keys untouched.
 `pagination: DataTablePagination` renders the table footer through
 `TablePager` with namespace labels; `count: -1` (unknown total, infinite
-scroll) switches the counter to the no-total wording. The pager's two
+scroll) switches the counter to the no-total wording, whose range ends at
+the last row the page shows: `DataTable` passes the rows it renders, a host
+that renders `TablePager` itself passes `rowsOnPage`, and an empty page or
+an absent `rowsOnPage` states no range. The pager's two
 directions are never natively disabled: they stay in the Tab order and
 carry `aria-disabled` when they cannot be used. `unavailable` owns the
 list's context while a write runs, making both directions unavailable and

@@ -839,6 +839,7 @@ export function AuditPage({ basePath }: { readonly basePath?: string }) {
             onPageChange={changePage}
             onRowsPerPageChange={() => undefined}
             hasNext={hasNextPage}
+            rowsOnPage={rows?.length}
             reading={records.isFetching}
           />
         </Box>

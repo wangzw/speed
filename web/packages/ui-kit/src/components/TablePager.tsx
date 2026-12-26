@@ -24,6 +24,12 @@ export interface TablePagerProps extends DataTablePagination {
    * known. Defaults to true.
    */
   readonly hasNext?: boolean
+  /**
+   * With `count: -1`, the number of rows the page holds; ignored when the
+   * total is known. The range ends at the page's last row, so a page that
+   * holds no rows, or a host that does not give it, states no range.
+   */
+  readonly rowsOnPage?: number
 }
 
 type PagerDirection = 'previous' | 'next'
@@ -138,6 +144,7 @@ export function TablePager({
   unavailable = false,
   reading = false,
   hasNext = true,
+  rowsOnPage,
 }: TablePagerProps) {
   const { t } = useUiKitTranslation()
   const [startedRead, setStartedRead] = useState<StartedRead | null>(null)
@@ -209,11 +216,17 @@ export function TablePager({
           onRowsPerPageChange(Number(event.target.value))
         }
         labelRowsPerPage={t('dataTable.rowsPerPage')}
-        labelDisplayedRows={({ from, to, count: total }) =>
-          total === -1
-            ? t('dataTable.displayedRowsUnknown', { from, to })
-            : t('dataTable.displayedRows', { from, to, count: total })
-        }
+        labelDisplayedRows={({ from, to, count: total }) => {
+          if (total !== -1) {
+            return t('dataTable.displayedRows', { from, to, count: total })
+          }
+          if (rowsOnPage === undefined || rowsOnPage <= 0) return ''
+          const first = page * rowsPerPage + 1
+          return t('dataTable.displayedRowsUnknown', {
+            from: first,
+            to: first + rowsOnPage - 1,
+          })
+        }}
         ActionsComponent={PagerActions}
         slotProps={{ select: { disabled: unavailable } }}
       />

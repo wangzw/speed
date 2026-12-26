@@ -677,13 +677,20 @@ describe('DataTable', () => {
     ).toBeInTheDocument()
   })
 
-  it('uses the unknown-total wording when count is -1', () => {
+  it('uses the unknown-total wording when count is -1 and ends the range at the rendered rows', () => {
+    const rows: readonly Member[] = [
+      ...MEMBERS,
+      { id: 4, name: 'Barbara', credits: 10 },
+      { id: 5, name: 'Edsger', credits: 20 },
+      { id: 6, name: 'Margaret', credits: 30 },
+    ]
     const utils = renderTable({
+      rows,
       pagination: {
         page: 0,
-        rowsPerPage: 2,
+        rowsPerPage: 100,
         count: -1,
-        rowsPerPageOptions: [2, 5],
+        rowsPerPageOptions: [100],
         onPageChange: vi.fn(),
         onRowsPerPageChange: vi.fn(),
       },
@@ -692,10 +699,18 @@ describe('DataTable', () => {
       utils.getByText(
         renderTemplate(zhCN.dataTable.displayedRowsUnknown, {
           from: 1,
-          to: 2,
+          to: 6,
         }),
       ),
     ).toBeInTheDocument()
+    expect(
+      utils.queryByText(
+        renderTemplate(zhCN.dataTable.displayedRowsUnknown, {
+          from: 1,
+          to: 100,
+        }),
+      ),
+    ).not.toBeInTheDocument()
     expect(
       utils.queryByText(zhCN.dataTable.displayedRows.replace('{{count}}', '5')),
     ).not.toBeInTheDocument()

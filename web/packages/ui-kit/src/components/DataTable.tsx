@@ -716,7 +716,11 @@ export function DataTable<T>({
         // the scope. Leave page, rowsPerPage and reading out of the key: a
         // direction key changes page and reading, and the focused rows-per-page
         // dropdown changes rowsPerPage. Including them remounts the footer.
-        <TablePager key={pagerScopeKey(filter, sort)} {...pagination} />
+        <TablePager
+          key={pagerScopeKey(filter, sort)}
+          {...pagination}
+          rowsOnPage={rows.length}
+        />
       )}
     </Box>
   )

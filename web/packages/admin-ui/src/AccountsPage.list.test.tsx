@@ -667,7 +667,7 @@ describe('AccountsPage', () => {
     })
   })
 
-  it('shows the page range without a total count', async () => {
+  it('shows the range of the rows the page holds without a total count', async () => {
     const operations = createAdminOperations(
       makeAdminBackend({
         listAccounts: () =>
@@ -682,7 +682,7 @@ describe('AccountsPage', () => {
     renderWithProviders(<AccountsPage />, { operations })
     await screen.findByText('Ada Lovelace')
     expect(
-      screen.getByText(fill(UNKNOWN_TOTAL_LABEL, { from: '1', to: '100' })),
+      screen.getByText(fill(UNKNOWN_TOTAL_LABEL, { from: '1', to: '1' })),
     ).toBeInTheDocument()
   })
 

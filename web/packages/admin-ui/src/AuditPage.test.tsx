@@ -2261,7 +2261,7 @@ describe('AuditPage filter bar, pager, empty states and export feedback', () => 
     ).toBeInTheDocument()
   })
 
-  it('footers the list with the shared pager writing the page range without a total', async () => {
+  it('footers the list with the shared pager writing the range of the rows the page holds, without a total', async () => {
     const user = userEvent.setup()
     const operations = createAdminOperations(
       makeAdminBackend({
@@ -2276,12 +2276,12 @@ describe('AuditPage filter bar, pager, empty states and export feedback', () => 
     renderWithProviders(<AuditPage />, { operations })
     await screen.findByText('tenant.create')
     expect(
-      screen.getByText(fill(UNKNOWN_TOTAL_LABEL, { from: '1', to: '25' })),
+      screen.getByText(fill(UNKNOWN_TOTAL_LABEL, { from: '1', to: '1' })),
     ).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: NEXT_PAGE_LABEL }))
     expect(await screen.findByText('tenant.disable')).toBeInTheDocument()
     expect(
-      screen.getByText(fill(UNKNOWN_TOTAL_LABEL, { from: '26', to: '50' })),
+      screen.getByText(fill(UNKNOWN_TOTAL_LABEL, { from: '26', to: '26' })),
     ).toBeInTheDocument()
   })
 

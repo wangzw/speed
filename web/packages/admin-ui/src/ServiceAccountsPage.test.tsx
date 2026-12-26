@@ -206,6 +206,37 @@ describe('ServiceAccountsPage', () => {
     expect(listServiceAccounts).not.toHaveBeenCalled()
   })
 
+  it('states no range when the page holds no rows', async () => {
+    const listServiceAccounts = vi.fn(() =>
+      Promise.resolve({ entries: [], next_cursor: '' }),
+    )
+    const operations = createAdminOperations(
+      makeAdminBackend({ listServiceAccounts }),
+    )
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await waitFor(() => {
+      expect(listServiceAccounts).toHaveBeenCalled()
+    })
+    expect(
+      (await screen.findAllByText(zhCN.serviceAccounts.empty.title)).length,
+    ).toBeGreaterThan(0)
+    expect(screen.queryByText(/\d+–\d+/)).not.toBeInTheDocument()
+  })
+
+  it('states the range of the single row the page holds', async () => {
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listServiceAccounts: () =>
+          Promise.resolve({ entries: [ACCOUNT], next_cursor: '' }),
+      }),
+    )
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    expect(await screen.findByText(ACCOUNT.display_name)).toBeInTheDocument()
+    expect(
+      screen.getByText(fill(UNKNOWN_TOTAL_LABEL, { from: '1', to: '1' })),
+    ).toBeInTheDocument()
+  })
+
   it('pages the list with TablePager and no total count', async () => {
     const user = userEvent.setup()
     const listServiceAccounts = vi.fn(
@@ -230,7 +261,7 @@ describe('ServiceAccountsPage', () => {
     renderWithProviders(<ServiceAccountsPage />, { operations })
     expect(await screen.findByText('Ada')).toBeInTheDocument()
     expect(
-      screen.getByText(fill(UNKNOWN_TOTAL_LABEL, { from: '1', to: '100' })),
+      screen.getByText(fill(UNKNOWN_TOTAL_LABEL, { from: '1', to: '1' })),
     ).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: NEXT_PAGE_LABEL }))

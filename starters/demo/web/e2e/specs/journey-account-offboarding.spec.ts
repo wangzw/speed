@@ -814,6 +814,15 @@ test('account-offboarding: the pager directions stay reachable at the list bound
     .poll(() => listReads.length, { timeout: scaledTimeout(10_000) })
     .toBeGreaterThan(0)
 
+  await test.step('the footer range ends at the number of rows the table shows', async () => {
+    const rows = accountsTable(page).locator('tbody tr')
+    await expect(rows.first()).toBeVisible()
+    const shown = await rows.count()
+    await expect(displayedRows).toHaveText(
+      copy('uiKit', 'dataTable.displayedRowsUnknown', { from: 1, to: shown }),
+    )
+  })
+
   await test.step('both boundary directions announce themselves unavailable and stay focusable', async () => {
     await expect(previous).toHaveAttribute('aria-disabled', 'true')
     await expect(next).toHaveAttribute('aria-disabled', 'true')

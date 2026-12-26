@@ -124,14 +124,69 @@ describe('TablePager', () => {
     expect(utils.previous).toBeInTheDocument()
   })
 
-  it('uses the unknown-total wording with count: -1', () => {
-    renderPager({ count: -1 })
+  it('states the range of the rows the page holds with count: -1', () => {
+    renderPager({
+      count: -1,
+      rowsPerPage: 25,
+      rowsPerPageOptions: [25],
+      rowsOnPage: 3,
+    })
 
     expect(
       screen.getByText(
-        renderTemplate(DATA_TABLE.displayedRowsUnknown, { from: 1, to: 2 }),
+        renderTemplate(DATA_TABLE.displayedRowsUnknown, { from: 1, to: 3 }),
       ),
     ).toBeInTheDocument()
+  })
+
+  it('ends the range at the last row the final page holds, not at the page capacity', () => {
+    renderPager({
+      count: -1,
+      page: 1,
+      rowsPerPage: 25,
+      rowsPerPageOptions: [25],
+      hasNext: false,
+      rowsOnPage: 1,
+    })
+
+    expect(
+      screen.getByText(
+        renderTemplate(DATA_TABLE.displayedRowsUnknown, { from: 26, to: 26 }),
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('counts the rows the page holds when a next page exists', () => {
+    renderPager({
+      count: -1,
+      page: 1,
+      rowsPerPage: 25,
+      rowsPerPageOptions: [25],
+      hasNext: true,
+      rowsOnPage: 25,
+    })
+
+    expect(
+      screen.getByText(
+        renderTemplate(DATA_TABLE.displayedRowsUnknown, { from: 26, to: 50 }),
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('states no range with count: -1 when the page holds no rows', () => {
+    renderPager({ count: -1, rowsOnPage: 0 })
+
+    expect(
+      screen.queryByText(/\d+\s*[–-]\s*\d+/),
+    ).not.toBeInTheDocument()
+  })
+
+  it('states no range with count: -1 when the host gives no row count', () => {
+    renderPager({ count: -1 })
+
+    expect(
+      screen.queryByText(/\d+\s*[–-]\s*\d+/),
+    ).not.toBeInTheDocument()
   })
 
   it('marks both directions unavailable while a write is in flight, and swallows activation', () => {
