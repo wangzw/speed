@@ -246,9 +246,9 @@ sequenceDiagram
 
 ### 所有者转移请求的确认与拒绝
 
-列表读 `GET /api/v1/auth/me/owner-transfer-requests`，每条给出组织名称与发起、截止时刻；详情读同前缀的 `/{request}`，包含终态，深链在一次决定之后打开时据此渲染结果。待处理时详情给确认与拒绝控件：确认经 ui-kit 的危险 `ConfirmDialog` 两步守卫，因为它改变组织所有者；拒绝只经单次确认，所有权不动。确认成功后失效列表、该请求与组织资料读（资料读以租户前缀套键），页面停在原处并显示点名该组织的确认；拒绝成功后同样失效列表与请求。失败按写自身的应答解析：404 是请求不存在或不属于调用方，403 `authn.contact_required` 是确认者未证明邮箱；409 时重读该请求，到期读作到期，其余终态读作已结束，都停在详情页而不猜测具体原因。
+列表读 `GET /api/v1/auth/me/owner-transfer-requests`，每条给出组织名称与显示名、发起与截止时刻，以及请求来自的账户的显示名与用户名；详情读同前缀的 `/{request}`，带同样的字段，包含终态，深链在一次决定之后打开时据此渲染结果。待处理时详情给确认与拒绝控件：确认经 ui-kit 的危险 `ConfirmDialog` 两步守卫，因为它改变组织所有者；拒绝只经单次确认，所有权不动。确认成功后失效列表、该请求与组织资料读（资料读以租户前缀套键），页面停在原处并显示点名该组织的确认；拒绝成功后同样失效列表与请求。失败按写自身的应答解析：404 是请求不存在或不属于调用方，403 `authn.contact_required` 是确认者未证明邮箱；409 时重读该请求，到期读作到期，其余终态读作已结束，都停在详情页而不猜测具体原因。
 
-列表与详情各只有一张卡片。列表卡里每条请求是一行：组织名称、发起与截止时刻，行末是“查看请求”；行与行之间用分隔线，不给每条请求另套边框；读取中、读取失败与没有待处理请求时的空态也在这张卡里，页面副标题是列表上唯一一句说明。详情页以面包屑回到列表，页标题是组织名称；卡片先写状态与两个时刻，再写一句随状态变化的说明：待处理时说明确认的后果，确认、拒绝、撤回或到期之后只说结果；待处理时的动作按 ui-kit 的操作行靠右成组，“确认并成为所有者”在最右。卡内不另放返回列表的按钮。
+列表与详情各只有一张卡片。列表卡里每条请求是一行：组织显示名、来自的账户、发起与截止时刻，行末是“查看请求”；行与行之间用分隔线，不给每条请求另套边框；读取中、读取失败与没有待处理请求时的空态也在这张卡里，页面副标题是列表上唯一一句说明。详情页以面包屑回到列表，页标题是组织显示名；卡片先写状态，再写“来自”一行与两个时刻，再写一句随状态变化的说明：待处理时说明确认的后果，确认、拒绝、撤回或到期之后只说结果；待处理时的动作按 ui-kit 的操作行靠右成组，“确认并成为所有者”在最右。卡内不另放返回列表的按钮。组织一律以显示名点名，显示名为空时用名称；交给宿主“打开组织”的仍是名称。发起与截止时刻之前另有一行“来自”，写出请求来自的账户：显示名与用户名都有且不同时两者并列，只有一个时写那一个，都没有时不写这一行。
 
 ### 轮换点上的身份切换窗口
 
@@ -439,7 +439,7 @@ sequenceDiagram
 | 两步验证因素行的名称、最近使用时刻、行尾动作（重命名与移除） | 已实现 | `web/packages/account-ui/src/MfaSection.tsx` `MfaSection`；`web/packages/account-ui/src/locales/en-US.json`、`zh-CN.json` `mfa.rename`、`mfa.renamed`、`mfa.renameLabel`、`mfa.renameHint`、`mfa.renameSave`、`mfa.renameCancel`、`mfa.remove`、`mfa.removeConfirm`、`mfa.factor.lastUsedAt`、`mfa.factor.neverUsed`、`mfa.factor.status.disabled`、`mfa.enroll.labelField`、`mfa.enroll.labelHelp` |
 | 两步验证按种类分组，待确认行不渲染，登记面板就地展开并说明确认后果 | 已实现 | `web/packages/account-ui/src/MfaSection.tsx` `MfaSection`；`web/packages/account-ui/src/locales/en-US.json`、`zh-CN.json` `mfa.enroll.title`、`mfa.enroll.note`、`mfa.addAria`、`mfa.action.add` |
 | 两步验证的登记、重命名与移除共用一个结果槽，位于分组列表下方 | 已实现 | `web/packages/account-ui/src/MfaSection.tsx` `MfaSection`；`web/packages/ui-kit/src/write-feedback.ts` `useWriteFeedback`；`web/packages/account-ui/src/internal/write-feedback.tsx` `WriteFeedbackRegion` |
-| 账户级所有者转移请求页（列表、详情、确认与拒绝、确认后失效组织资料读、列表与详情各一张卡片、详情的面包屑与随状态变化的说明） | 已实现 | `web/packages/account-ui/src/OwnerTransferRequestsPage.tsx` `OwnerTransferRequestsPage`、`OwnerTransferRequestsPageProps`；测试 `OwnerTransferRequestsPage.test.tsx` |
+| 账户级所有者转移请求页（列表、详情、确认与拒绝、确认后失效组织资料读、列表与详情各一张卡片、详情的面包屑与随状态变化的说明、组织显示名与来自的账户） | 已实现 | `web/packages/account-ui/src/OwnerTransferRequestsPage.tsx` `OwnerTransferRequestsPage`、`OwnerTransferRequestsPageProps`；测试 `OwnerTransferRequestsPage.test.tsx` |
 | 命名空间资源 | 已实现 | `web/packages/account-ui/src/resources.ts` `ACCOUNT_UI_NAMESPACE`、`accountUiResources` |
 | 登录标识节的邮箱可用性属性 `emailAvailable` | 已实现 | `web/packages/account-ui/src/IdentifiersSection.tsx` `IdentifiersSection`、`IdentifiersSectionProps` |
 | 档案已列出用户名时，添加界面不提供用户名 kind | 已实现 | `web/packages/account-ui/src/IdentifiersSection.tsx` `IdentifiersSection` |

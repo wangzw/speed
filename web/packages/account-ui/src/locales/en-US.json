@@ -60,6 +60,8 @@
     "pendingTitle": "Waiting for your confirmation",
     "requestedAt": "Requested: {{requested}}",
     "expiresAt": "Expires: {{expires}}",
+    "from": "From: {{name}} ({{username}})",
+    "fromName": "From: {{name}}",
     "open": "Review request",
     "openOrganization": "Open organization",
     "status": "Status",

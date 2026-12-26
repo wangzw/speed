@@ -58,6 +58,9 @@ function requestFixture(
   return {
     id: 'transfer-1',
     tenant: 'acme-inc',
+    tenant_display_name: '',
+    from_display_name: '',
+    from_username: '',
     requested_at: '2026-11-01T00:00:00Z',
     expires_at: '2026-11-08T00:00:00Z',
     status: 'pending',
@@ -841,5 +844,171 @@ describe('OwnerTransferRequestsPage', () => {
       screen.getByRole('group', { name: 'acme-inc' }),
       describeActive(),
     ).not.toHaveFocus()
+  })
+
+  it('names the request in the list by its organization and owner names', async () => {
+    mountPage((call) => {
+      if (call.path === PROFILE_PATH) {
+        return jsonResponse(200, { time_zone: '' })
+      }
+      if (call.path === LIST_PATH) {
+        return jsonResponse(200, {
+          requests: [
+            requestFixture({
+              tenant: 'g2-studio',
+              tenant_display_name: 'G2 工作室',
+              from_display_name: '林同事',
+              from_username: 'g3colleague',
+            }),
+          ],
+        })
+      }
+      return jsonResponse(404, null)
+    })
+
+    expect(await screen.findByRole('heading', { level: 3, name: 'G2 工作室' })).toBeInTheDocument()
+    const from = screen.getByText(
+      zhCN.transferRequests.from
+        .replace('{{name}}', '林同事')
+        .replace('{{username}}', 'g3colleague'),
+    )
+    const requested = screen.getByText(/^请求时间：/)
+    expect(
+      from.compareDocumentPosition(requested) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(screen.queryByText('g2-studio')).toBeNull()
+  })
+
+  it('names the organization by its display name on the detail and hands the host its name', async () => {
+    const user = userEvent.setup()
+    const opened: string[] = []
+    let status = 'pending'
+    const named = {
+      tenant: 'g2-studio',
+      tenant_display_name: 'G2 工作室',
+      from_display_name: '林同事',
+      from_username: 'g3colleague',
+    }
+    mountPage(
+      (call) => {
+        if (call.path === PROFILE_PATH) {
+          return jsonResponse(200, { time_zone: '' })
+        }
+        if (call.path === DETAIL_PATH) {
+          return jsonResponse(200, { request: requestFixture({ ...named, status }) })
+        }
+        if (call.method === 'POST' && call.path === CONFIRM_PATH) {
+          status = 'confirmed'
+          return new Response(null, { status: 204 })
+        }
+        return jsonResponse(404, null)
+      },
+      <OwnerTransferRequestsPage
+        request="transfer-1"
+        listHref="/transfer-requests"
+        onOpenOrganization={(tenant) => {
+          opened.push(tenant)
+        }}
+      />,
+    )
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'G2 工作室' })).toBeInTheDocument()
+    const nav = screen.getByRole('navigation', { name: BREADCRUMB_NAV_LABEL })
+    expect(within(nav).getByText('G2 工作室')).toHaveAttribute('aria-current', 'page')
+    await screen.findByRole('group', { name: 'G2 工作室' })
+    expect(screen.getByText(new RegExp('^来自：'))).toHaveTextContent(
+      zhCN.transferRequests.from
+        .replace('{{name}}', '林同事')
+        .replace('{{username}}', 'g3colleague'),
+    )
+    expect(document.body.textContent).not.toContain('g2-studio')
+
+    await user.click(screen.getByRole('button', { name: zhCN.transferRequests.confirm }))
+    expect(
+      await screen.findByRole('dialog', {
+        name: zhCN.transferRequests.confirmTitle.replace('{{tenant}}', 'G2 工作室'),
+      }),
+    ).toBeInTheDocument()
+    await confirmTwice(user, zhCN.transferRequests.confirm)
+
+    expect(
+      await screen.findByText(
+        zhCN.transferRequests.confirmed.replace('{{tenant}}', 'G2 工作室'),
+      ),
+    ).toBeInTheDocument()
+    const open = await screen.findByRole('button', {
+      name: zhCN.transferRequests.openOrganization,
+    })
+    await user.click(open)
+    expect(opened).toEqual(['g2-studio'])
+  })
+
+  it('falls back to the organization name when it has no display name', async () => {
+    mountPage(
+      (call) => {
+        if (call.path === PROFILE_PATH) {
+          return jsonResponse(200, { time_zone: '' })
+        }
+        if (call.path === DETAIL_PATH) {
+          return jsonResponse(200, { request: requestFixture({ tenant: 'g2-studio' }) })
+        }
+        return jsonResponse(404, null)
+      },
+      <OwnerTransferRequestsPage request="transfer-1" listHref="/transfer-requests" />,
+    )
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'g2-studio' })).toBeInTheDocument()
+    const nav = screen.getByRole('navigation', { name: BREADCRUMB_NAV_LABEL })
+    expect(within(nav).getByText('g2-studio')).toHaveAttribute('aria-current', 'page')
+    expect(await screen.findByRole('group', { name: 'g2-studio' })).toBeInTheDocument()
+    expect(screen.queryByText(/^来自：/)).toBeNull()
+  })
+
+  it.each([
+    {
+      name: 'both names',
+      from_display_name: '林同事',
+      from_username: 'g3colleague',
+      want: zhCN.transferRequests.from
+        .replace('{{name}}', '林同事')
+        .replace('{{username}}', 'g3colleague'),
+    },
+    {
+      name: 'only the display name',
+      from_display_name: '林同事',
+      from_username: '',
+      want: zhCN.transferRequests.fromName.replace('{{name}}', '林同事'),
+    },
+    {
+      name: 'only the username',
+      from_display_name: '',
+      from_username: 'g3colleague',
+      want: zhCN.transferRequests.fromName.replace('{{name}}', 'g3colleague'),
+    },
+    {
+      name: 'the same display name and username',
+      from_display_name: '林同事',
+      from_username: '林同事',
+      want: zhCN.transferRequests.fromName.replace('{{name}}', '林同事'),
+    },
+  ])('writes the from row with $name', async ({ name, want, ...overrides }) => {
+    mountPage(
+      (call) => {
+        if (call.path === PROFILE_PATH) {
+          return jsonResponse(200, { time_zone: '' })
+        }
+        if (call.path === DETAIL_PATH) {
+          return jsonResponse(200, { request: requestFixture(overrides) })
+        }
+        return jsonResponse(404, null)
+      },
+      <OwnerTransferRequestsPage request="transfer-1" />,
+    )
+
+    expect(
+      await screen.findByRole('group', { name: 'acme-inc' }),
+      name,
+    ).toBeInTheDocument()
+    expect(screen.getByText(want), name).toBeInTheDocument()
   })
 })

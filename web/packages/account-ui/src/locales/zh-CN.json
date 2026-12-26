@@ -60,6 +60,8 @@
     "pendingTitle": "等待你确认",
     "requestedAt": "请求时间：{{requested}}",
     "expiresAt": "到期时间：{{expires}}",
+    "from": "来自：{{name}}（{{username}}）",
+    "fromName": "来自：{{name}}",
     "open": "查看请求",
     "openOrganization": "打开组织",
     "status": "状态",

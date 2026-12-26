@@ -107,7 +107,24 @@ function stateDescription(
 
 /** The name every place that names the request's organization shows. */
 function organizationName(request: MyTransferView): string {
-  return request.tenant
+  return request.tenant_display_name !== ''
+    ? request.tenant_display_name
+    : request.tenant
+}
+
+/** The "from" sentence naming the owner the request came from, or empty when
+ * neither the display name nor the username resolved. */
+function fromLabel(
+  t: ReturnType<typeof useAccountUiTranslation>['t'],
+  request: MyTransferView,
+): string {
+  const name = request.from_display_name
+  const username = request.from_username
+  if (name !== '' && username !== '' && name !== username) {
+    return t('transferRequests.from', { name, username })
+  }
+  const only = name !== '' ? name : username
+  return only === '' ? '' : t('transferRequests.fromName', { name: only })
 }
 
 function displayInstant(
@@ -236,8 +253,14 @@ function RequestFacts({
   readonly timeZone: string
 }): ReactElement {
   const { t } = useAccountUiTranslation()
+  const from = fromLabel(t, request)
   return (
     <Box sx={{ display: 'flex', flexWrap: 'wrap', columnGap: 3, rowGap: 0.5 }}>
+      {from !== '' ? (
+        <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+          {from}
+        </Typography>
+      ) : null}
       <Typography variant="body2">
         {t('transferRequests.requestedAt', {
           requested: displayInstant(request.requested_at, language, timeZone),
@@ -281,7 +304,11 @@ function RequestList({
               }}
             >
               <Box sx={{ flex: '1 1 20rem', minWidth: 0 }}>
-                <Typography variant="subtitle1" component="h3">
+                <Typography
+                  variant="subtitle1"
+                  component="h3"
+                  sx={{ overflowWrap: 'anywhere' }}
+                >
                   {organizationName(request)}
                 </Typography>
                 <RequestFacts
