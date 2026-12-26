@@ -9356,7 +9356,7 @@ export const useAuthnAdminAccountsCreate = <TError = Problem,
     }
 
 /**
- * Deletes the account and erases its personal data, leaving a tombstone that keeps the identifier, kind, status and creation time: identifiers, external bindings, password credential and memberships are removed. Requires account.delete and a fresh local multi-factor authentication from the caller.
+ * Deletes the account and erases its personal data, leaving a tombstone that keeps the identifier, kind, status and creation time: identifiers, external bindings, password credential and memberships are removed. An operator cannot delete their own account: that is a 409 cannot-delete-self, while another operator may delete them. Requires account.delete and a fresh local multi-factor authentication from the caller.
  * @summary Delete an account
  */
 export const authnAdminAccountsDelete = (
@@ -10155,7 +10155,7 @@ export function useAuthnAdminAccountsSessions<TData = Awaited<ReturnType<typeof 
 
 
 /**
- * Disables an account or restores a user account; status is active or disabled. The deleted state is reached only through the delete route and is refused here, and active on a service account is 400 bad-request because a service account is enabled through authn.serviceaccount. Requires account.disable and a fresh local multi-factor authentication. Sessions of a disabled account are cleaned up synchronously; a cleanup failure answers 503 while the status change stands, and retrying the same request completes the cleanup idempotently.
+ * Disables an account or restores a user account; status is active or disabled. The deleted state is reached only through the delete route and is refused here, and active on a service account is 400 bad-request because a service account is enabled through authn.serviceaccount. An operator cannot disable their own account: that is a 409 cannot-disable-self, while another operator may disable them and setting one's own status to active is no refusal. Requires account.disable and a fresh local multi-factor authentication. Sessions of a disabled account are cleaned up synchronously; a cleanup failure answers 503 while the status change stands, and retrying the same request completes the cleanup idempotently.
  * @summary Change an account's status
  */
 export const authnAdminAccountsStatus = (

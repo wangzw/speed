@@ -18,7 +18,11 @@ import (
 
 const typePrefix = "urn:speed:authn:"
 
-const codeCannotSuspendSelf = "cannot-suspend-self"
+const (
+	codeCannotSuspendSelf = "cannot-suspend-self"
+	codeCannotDeleteSelf  = "cannot-delete-self"
+	codeCannotDisableSelf = "cannot-disable-self"
+)
 
 var errNotFound = errors.New("authn.admin: no such object")
 

@@ -112,6 +112,15 @@ The API is the package's godoc.
   resuming oneself is no refusal. The last-tenant-administrator guard on removal
   is unchanged and is what keeps a business tenant governable when a removal now
   clears that tenant's bindings.
+- **An account write may not delete or disable its own caller.** `DELETE` on
+  the effective caller's account is a 409 `cannot-delete-self`, and a status
+  write of `disabled` on it a 409 `cannot-disable-self`
+  (`urn:speed:authn:cannot-delete-self`, `urn:speed:authn:cannot-disable-self`),
+  decided in the handler after the `Decider` and before the strength check and
+  the mandatory audit, so the refusal writes no row and calls no capability.
+  Another operator may delete or disable the caller, and setting one's own
+  status to `active` is no refusal. The two codes are package constants beside
+  `cannot-suspend-self`; no sentinel is exported.
 - **The member list shows user accounts only and a service account's membership
   write is refused.** Every membership read of the list carries
   `MemberQuery.Kind` set to `KindUser`, including the page-ceiling probe and a

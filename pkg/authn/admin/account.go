@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -397,6 +398,9 @@ func (m *product) handleAccountDelete(ctx context.Context, in accountIDInput, _ 
 	}); err != nil {
 		return nil, err
 	}
+	if accountID == id.Account() {
+		return nil, authnFailure(http.StatusConflict, codeCannotDeleteSelf)
+	}
 	if err := m.require(id, authn.FreshLocalMulti(m.settings.recentWindow())); err != nil {
 		return nil, err
 	}
@@ -454,6 +458,9 @@ func (m *product) handleAccountStatus(ctx context.Context, in accountStatusInput
 		Target: string(accountID), TargetAccount: string(accountID),
 	}); err != nil {
 		return nil, err
+	}
+	if status == authn.StatusDisabled && accountID == id.Account() {
+		return nil, authnFailure(http.StatusConflict, codeCannotDisableSelf)
 	}
 	if err = m.require(id, authn.FreshLocalMulti(m.settings.recentWindow())); err != nil {
 		return nil, err

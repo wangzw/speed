@@ -330,15 +330,16 @@ var accountDeleteOperation = speedhttp.NewReplyOperation[accountIDInput](
 	http.MethodDelete,
 	pathAccount,
 	"Delete an account",
-	"Deletes the account and erases its personal data, leaving a tombstone that keeps the identifier, kind, status and creation time: identifiers, external bindings, password credential and memberships are removed. Requires account.delete and a fresh local multi-factor authentication from the caller.",
+	"Deletes the account and erases its personal data, leaving a tombstone that keeps the identifier, kind, status and creation time: identifiers, external bindings, password credential and memberships are removed. An operator cannot delete their own account: that is a 409 cannot-delete-self, while another operator may delete them. Requires account.delete and a fresh local multi-factor authentication from the caller.",
 	nil,
 	speedhttp.Failures(commonFailures(),
 		speedhttp.ProblemResponse(http.StatusForbidden, "The caller is impersonating or may not delete the account"),
 		speedhttp.ProblemResponse(http.StatusConflict,
 			"The account cannot be deleted: it is the only tenant administrator held by a user account of an "+
-				"active business tenant (account-last-tenant-admin; the detail names that tenant), or it owns "+
+				"active business tenant (account-last-tenant-admin; the detail names that tenant), it owns "+
 				"an active business organization (account-organization-owner; the detail names that "+
-				"organization). The role or the organization has to be handed on first"),
+				"organization), or the caller is trying to delete their own account (cannot-delete-self). "+
+				"The role or the organization has to be handed on first"),
 		speedhttp.Response{Status: http.StatusNotFound, Description: "No such account"},
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
 		speedhttp.Response{Status: http.StatusNoContent, Description: "The account was deleted"},
@@ -350,7 +351,7 @@ var accountStatusOperation = speedhttp.NewReplyOperation[accountStatusInput](
 	http.MethodPost,
 	pathStatus,
 	"Change an account's status",
-	"Disables an account or restores a user account; status is active or disabled. The deleted state is reached only through the delete route and is refused here, and active on a service account is 400 bad-request because a service account is enabled through authn.serviceaccount. Requires account.disable and a fresh local multi-factor authentication. Sessions of a disabled account are cleaned up synchronously; a cleanup failure answers 503 while the status change stands, and retrying the same request completes the cleanup idempotently.",
+	"Disables an account or restores a user account; status is active or disabled. The deleted state is reached only through the delete route and is refused here, and active on a service account is 400 bad-request because a service account is enabled through authn.serviceaccount. An operator cannot disable their own account: that is a 409 cannot-disable-self, while another operator may disable them and setting one's own status to active is no refusal. Requires account.disable and a fresh local multi-factor authentication. Sessions of a disabled account are cleaned up synchronously; a cleanup failure answers 503 while the status change stands, and retrying the same request completes the cleanup idempotently.",
 	&speedhttp.RequestBody{
 		MediaType:   "application/json",
 		Description: "The status to set. Only active and disabled are accepted.",
@@ -360,8 +361,10 @@ var accountStatusOperation = speedhttp.NewReplyOperation[accountStatusInput](
 	speedhttp.Failures(commonFailures(),
 		problemResponse(http.StatusBadRequest, mount.CodeBadRequest, "The body could not be read, names no known status, or names active for a service account"),
 		speedhttp.ProblemResponse(http.StatusForbidden, "The caller is impersonating or may not change the status"),
-		problemResponse(http.StatusConflict, mount.CodeAccountOrganizationOwner,
-			"The account owns an active business organization and cannot be suspended; the detail names that organization, and it has to be transferred or deleted first"),
+		speedhttp.ProblemResponse(http.StatusConflict,
+			"The account owns an active business organization and cannot be suspended (account-organization-owner; "+
+				"the detail names that organization, and it has to be transferred or deleted first), or it is the "+
+				"caller's own account being disabled (cannot-disable-self)"),
 		problemResponse(http.StatusUnsupportedMediaType, mount.CodeUnsupportedMediaType, "The request body is not application/json"),
 		speedhttp.Response{Status: http.StatusNotFound, Description: "No such account"},
 		speedhttp.ProblemResponse(http.StatusServiceUnavailable, "A dependency could not answer"),
