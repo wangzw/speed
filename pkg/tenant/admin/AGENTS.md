@@ -41,7 +41,11 @@ layer this module registers resolves it through `Catalog.ByName` under
 identifier before any module's handler runs. The identifier never appears in a
 path or a view. The surface is one
 group, `tenants`, and it is always mounted, because the roster it reads and
-writes is required. This set is the module's whole route surface.
+writes is required. This set is the module's whole route surface. A request
+that disables the `system` tenant, deletes it on either surface or requests an
+ownership transfer for it on either surface is refused with 403
+`urn:speed:tenant:protected` before the write guard, the audit and the writers;
+an enable is not refused.
 
 | Surface | Method and path | Decision |
 |---|---|---|
@@ -76,14 +80,14 @@ action is one roster call, one organization write or one profile write:
 | `GET /tenants` | `List`, every tenant, in the roster's order (by name) |
 | `POST /tenants` | `Provisioner`, a tenant, its owner and its first tenant-admin |
 | `GET /tenants/:tenant` | `Get`, one tenant by the name the path layer resolved |
-| `POST /tenants/:tenant/owner/requests` | `OrganizationWriter.RequestTransfer` |
+| `POST /tenants/:tenant/owner/requests` | `OrganizationWriter.RequestTransfer`; a `system` tenant or personal organization is refused 403 `urn:speed:tenant:protected` before the write guard and owner read |
 | `GET /tenants/:tenant/owner/requests/pending` | `OrganizationWriter.PendingTransfer` |
 | `DELETE /tenants/:tenant/owner/requests/:request` | `OrganizationWriter.CancelTransfer` |
-| `DELETE /tenants/:tenant` | `OrganizationWriter.DeleteOrganization`; `WriteGuard` first |
+| `DELETE /tenants/:tenant` | `OrganizationWriter.DeleteOrganization`; a `system` tenant is refused 403 `urn:speed:tenant:protected` before `WriteGuard`, which is asked first for any other tenant |
 | `POST /auth/me/owner-transfer-requests/:request/confirm` | `OwnershipTarget.ConfirmTransfer` |
 | `POST /auth/me/owner-transfer-requests/:request/decline` | `OwnershipTarget.DeclineTransfer` |
 | `PATCH /tenants/:tenant/profile` | `SetProfile`, the four descriptive fields, and nothing else |
-| `POST /tenants/:tenant/status` | `SetStatus`, a new state; a disable asks the host's `WriteGuard` first |
+| `POST /tenants/:tenant/status` | `SetStatus`, a new state; a disable of the `system` tenant is refused 403 `urn:speed:tenant:protected` before `WriteGuard`, which is asked first for any other tenant |
 
 A read answers 200 with a view; a write that creates a record answers 201 with the
 record's view, and a write that lands without one (status) answers 204 and
@@ -132,7 +136,11 @@ key.
   from a request. The request routes take the same tenant lock; the platform
   route asks `tenant.manage` in the platform domain, the tenant route asks no
   permission and admits only the row's owner, and both pass the caller as the
-  observed owner (the platform route passes none). The target must be an active
+  observed owner (the platform route passes none). The `system` tenant (the
+  roster identifier equal to `authz.PlatformDomain`) is refused with 403
+  `urn:speed:tenant:protected` before the write guard, an owner read, the audit
+  and the writer on both request routes, and a personal organization is refused
+  with the same code. The target must be an active
   member whose account is active, one pending request per organization is
   accepted, and the target is notified. The pending read answers an explicit
   null `request` when the organization has none: the member is always present,
@@ -156,9 +164,11 @@ key.
   `ErrOwnerChanged`. An owner does not pass through the platform route unless it
   also holds `tenant.manage`; platform staff who are not the owner do not pass
   through the tenant route. There is no `tenant.delete` permission code. The
-  deletion asks `WriteGuard` for `WriteDelete`, lands the mandatory audit row
-  naming the surface, and leaves a tombstone with the core relations removed; a
-  tombstone read is still a 200 with `status=deleted`.
+  `system` tenant is refused with 403 `urn:speed:tenant:protected` before
+  `WriteGuard` is asked on both surfaces; any other tenant's deletion asks
+  `WriteGuard` for `WriteDelete`, lands the mandatory audit row naming the
+  surface, and leaves a tombstone with the core relations removed; a tombstone
+  read is still a 200 with `status=deleted`.
 - **The profile write goes through `SetProfile`, never `Put`.** The body carries
   all four descriptive fields; an empty value clears the stored one. `Put`
   writes the status and disable source too, so a profile update through it would
@@ -178,9 +188,13 @@ key.
   bullet). Then it asks the guard for the route's permission: a shortfall is the
   guard's own refusal, a 403 for a denial and a 503 for an outage. Only past the
   decision does a write parse its body, run its checks, land its audit and call
-  the roster, or a read call the roster and answer. A status write that disables
-  the tenant has its shape checked first, then asks the host's
-  `tenant.WriteGuard`, and only then lands the audit: an
+  the roster, or a read call the roster and answer. A write that disables the
+  `system` tenant, deletes it on either surface or requests an ownership
+  transfer for it on either surface is refused with 403
+  `urn:speed:tenant:protected` after the shape check and before the write guard,
+  an owner read, the audit and the roster; an enable is not refused. For any
+  other tenant, a status write that disables it has its shape checked first,
+  then asks the host's `tenant.WriteGuard`, and only then lands the audit: an
   answer the guard reads as a denial is a 403 `urn:speed:tenant:protected`, and
   an answer it cannot read is a 503; neither writes an audit row or reaches the
   roster. An enable is not a write the guard protects, so it asks nothing. The
@@ -277,9 +291,10 @@ key.
   (`tenant.ErrOwnerInactive`), and one whose target is a service account is a
   409 `urn:speed:tenant:owner-not-user` (`tenant.ErrOwnerNotUser`) on the
   registration route and the platform request, tenant request and target
-  confirm routes. The write guard's
-  refusal is a fourth code, a 403 `urn:speed:tenant:protected`: the tenant
-  exists and the host declares it off-limits to a disable by the operator.
+  confirm routes. The fourth code, 403 `urn:speed:tenant:protected`, covers the
+  `system` tenant, which the module refuses before the write guard on
+  disabling, deletion and transfer requests, and any other tenant the host's
+  write guard declares off-limits to a disable or a delete by the operator.
   `tenant.ErrTenantDisabled` and `tenant.ErrNoTenantInContext`
   are not mapped: they are the resolution and scoping paths' sentinels, and no
   roster write reached from a management route answers them, so one that arrives
@@ -334,15 +349,26 @@ key.
   assembled from a `tenant.Tenant` and never the record as it stands, so a field
   added to a record later does not reach a client by being there. The view carries
   the tenant's name, its kind (`business` or `personal`, from the optional
-  `tenant.KindResolver`, absent meaning `business`), the four profile fields, its state spelled
-  the way `tenant.Status` spells it — `active` or `disabled` — the creation time
-  and the owner account read from the roster row. The creation time is always
+  `tenant.KindResolver`, absent meaning `business`), the `system` marker (true
+  when the roster identifier equals `authz.PlatformDomain`), the four profile
+  fields, its state spelled the way `tenant.Status` spells it — `active`,
+  `disabled` or `deleted` — the creation time, the owner account read from the
+  roster row, the owner's display name and username (`owner_display_name`,
+  `owner_username`, empty without an owner or when the account cannot be
+  resolved) and `deleted_at`, present only on a tombstone. A client hides
+  disabling, deletion and ownership transfer when `system` is true and never
+  branches on the name. The creation time is always
   present: `created_at` is not null, so the view renders it as a UTC ISO 8601
   instant ending in `Z` and carries no omission branch. The owner-transfer view's
   `requested_at` and `expires_at` are UTC ISO 8601 instants ending in `Z` too, and
   both are always present (ADR-api-time-format). The owner account is always
-  present too, empty for a tenant with no owner, such as the platform's own
-  tenant. This view is the only platform-domain place the owner is exposed
+  present too, empty for a tenant with no owner, such as the `system` tenant;
+  its two owner-name fields are empty too. The list and single-read routes
+  resolve owner names from the account store and answer 503 with the cause
+  logged when that read fails; the registration and profile-write answers are
+  built after the write already landed, so a failed owner-name read leaves both
+  names empty and logs the cause while the write's success is still answered.
+  This view is the only platform-domain place the owner is exposed
   alongside `TenantProfileView`; the member list and the self tenant view carry
   no owner field.
 
