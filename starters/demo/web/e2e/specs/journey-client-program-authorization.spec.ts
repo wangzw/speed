@@ -424,9 +424,19 @@ async function setPlatformSetting(
     })
     .getByRole('button', { name: namespace, exact: true })
     .click()
-  const field = page.getByRole('textbox', { name: settingControlName(key) })
-  await expect(field).toBeVisible()
-  await field.fill(value)
+  const control = page.getByRole('switch', { name: settingControlName(key) })
+  await expect(control).toBeVisible()
+  if (value === 'true') {
+    await control.check()
+    await expect(control).toBeChecked()
+  } else if (value === 'false') {
+    await control.uncheck()
+    await expect(control).not.toBeChecked()
+  } else {
+    throw new Error(
+      `setting ${key} is a switch; expected 'true' or 'false', got '${value}'`,
+    )
+  }
   await page
     .getByRole('button', {
       name: copy('adminUi', 'settings.saveBar.save'),
@@ -438,9 +448,6 @@ async function setPlatformSetting(
       exact: true,
     }),
   ).toBeVisible()
-  await expect
-    .poll(() => field.inputValue())
-    .toBe(value)
 }
 
 // The six walkthroughs share the setup below: a registered client, a signed-in
