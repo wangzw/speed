@@ -12,6 +12,7 @@ import (
 
 type tenantRequirementStub struct {
 	required bool
+	tenants  []string
 	err      error
 	asked    []authn.AccountID
 }
@@ -19,6 +20,10 @@ type tenantRequirementStub struct {
 func (s *tenantRequirementStub) RequiresMFA(_ context.Context, id authn.AccountID) (bool, error) {
 	s.asked = append(s.asked, id)
 	return s.required, s.err
+}
+
+func (s *tenantRequirementStub) TenantsRequiringMFA(context.Context, authn.AccountID) ([]string, error) {
+	return s.tenants, s.err
 }
 
 // TestRequireAsksWhetherATenantRequiresMultiFactor checks the tenant branch: a requirement makes the account require one, an unreadable one counts as required, and no seam leaves the account and deployment policies.

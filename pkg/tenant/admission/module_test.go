@@ -297,6 +297,10 @@ func (*hostAdmission) RequiresMFA(context.Context, authn.AccountID) (bool, error
 	return false, nil
 }
 
+func (*hostAdmission) TenantsRequiringMFA(context.Context, authn.AccountID) ([]string, error) {
+	return nil, nil
+}
+
 type wrapped struct{ *layer }
 
 // TestTheMiddlewareDeclaresWhatTheDesignSays pins the registration: the name, the

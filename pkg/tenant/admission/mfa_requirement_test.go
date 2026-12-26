@@ -3,6 +3,7 @@ package admission
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/vislake/speed/pkg/authn"
@@ -80,6 +81,100 @@ func TestRequiresMFAAnswersPerActiveMembership(t *testing.T) {
 	}
 }
 
+// TestTenantsRequiringMFAListsTheRequiringTenants checks the list a login reads
+// to name the organizations behind an enrollment, and that RequiresMFA agrees
+// with it in every case.
+func TestTenantsRequiringMFAListsTheRequiringTenants(t *testing.T) {
+	cases := []struct {
+		name        string
+		platform    bool
+		tenantRows  map[string]bool
+		memberships []authn.Membership
+		want        []string
+	}{
+		{
+			name:        "no membership requires anything",
+			memberships: []authn.Membership{{Account: alice, Tenant: acme}},
+			want:        nil,
+		},
+		{
+			name: "no membership at all",
+			want: nil,
+		},
+		{
+			name:        "an active membership of a requiring tenant",
+			tenantRows:  map[string]bool{acme: true},
+			memberships: []authn.Membership{{Account: alice, Tenant: acme, Active: true}},
+			want:        []string{acme},
+		},
+		{
+			name:       "only the requiring tenants among several, in membership order",
+			tenantRows: map[string]bool{acme: true, globex: true},
+			memberships: []authn.Membership{
+				{Account: alice, Tenant: acme, Active: true},
+				{Account: alice, Tenant: globex, Active: true},
+			},
+			want: []string{acme, globex},
+		},
+		{
+			name:        "the platform floor lists every active membership and skips suspended ones",
+			platform:    true,
+			memberships: []authn.Membership{{Account: alice, Tenant: acme, Active: true}, {Account: alice, Tenant: globex}},
+			want:        []string{acme},
+		},
+		{
+			name:        "a tenant row of false does not lower the platform floor",
+			platform:    true,
+			tenantRows:  map[string]bool{acme: false},
+			memberships: []authn.Membership{{Account: alice, Tenant: acme, Active: true}},
+			want:        []string{acme},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			store := r.withSettings()
+			if c.platform {
+				store.set(settings.Global(), requireMFAKey, true)
+			}
+			for tenantID, value := range c.tenantRows {
+				store.set(settings.ForTenant(tenantID), requireMFAKey, value)
+			}
+			for _, m := range c.memberships {
+				r.members.setRow(m)
+			}
+			got, err := r.l.TenantsRequiringMFA(context.Background(), alice)
+			if err != nil {
+				t.Fatalf("TenantsRequiringMFA: %v", err)
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("TenantsRequiringMFA = %v, want %v", got, c.want)
+			}
+			required, err := r.l.RequiresMFA(context.Background(), alice)
+			if err != nil {
+				t.Fatalf("RequiresMFA: %v", err)
+			}
+			if required != (len(c.want) > 0) {
+				t.Errorf("RequiresMFA = %v, want %v for the list %v", required, len(c.want) > 0, got)
+			}
+		})
+	}
+}
+
+// tenantReadFailure fails every read of a tenant layer and leaves the global
+// layer alone, so a tenant-layer failure is reached after the platform read.
+type tenantReadFailure struct {
+	settings.Store
+	err error
+}
+
+func (s tenantReadFailure) Get(layer settings.Layer, key string, target any) error {
+	if layer != settings.Global() {
+		return s.err
+	}
+	return s.Store.Get(layer, key, target)
+}
+
 // TestRequiresMFAFailsClosed holds the failure direction: a read that fails is an
 // error the caller refuses on, never an answer of "not required".
 func TestRequiresMFAFailsClosed(t *testing.T) {
@@ -95,6 +190,34 @@ func TestRequiresMFAFailsClosed(t *testing.T) {
 		if got {
 			t.Errorf("the answer beside the error is %v, want false", got)
 		}
+		tenants, err := r.l.TenantsRequiringMFA(context.Background(), alice)
+		if err == nil {
+			t.Fatalf("TenantsRequiringMFA = %v, nil, want an error", tenants)
+		}
+		if len(tenants) != 0 {
+			t.Errorf("the list beside the error is %v, want empty", tenants)
+		}
+	})
+
+	t.Run("a tenant settings read that fails is an error", func(t *testing.T) {
+		r := newRig(t)
+		store := r.withSettings()
+		r.members.setRow(authn.Membership{Account: alice, Tenant: acme, Active: true})
+		r.l.store = tenantReadFailure{Store: store, err: errors.New("settings unavailable")}
+		got, err := r.l.RequiresMFA(context.Background(), alice)
+		if err == nil {
+			t.Fatalf("RequiresMFA = %v, nil, want an error", got)
+		}
+		if got {
+			t.Errorf("the answer beside the error is %v, want false", got)
+		}
+		tenants, err := r.l.TenantsRequiringMFA(context.Background(), alice)
+		if err == nil {
+			t.Fatalf("TenantsRequiringMFA = %v, nil, want an error", tenants)
+		}
+		if len(tenants) != 0 {
+			t.Errorf("the list beside the error is %v, want empty", tenants)
+		}
 	})
 
 	t.Run("a membership read that fails is an error", func(t *testing.T) {
@@ -108,6 +231,13 @@ func TestRequiresMFAFailsClosed(t *testing.T) {
 		if got {
 			t.Errorf("the answer beside the error is %v, want false", got)
 		}
+		tenants, err := r.l.TenantsRequiringMFA(context.Background(), alice)
+		if err == nil {
+			t.Fatalf("TenantsRequiringMFA = %v, nil, want an error", tenants)
+		}
+		if len(tenants) != 0 {
+			t.Errorf("the list beside the error is %v, want empty", tenants)
+		}
 	})
 
 	t.Run("no settings store has no requirement it could turn on", func(t *testing.T) {
@@ -116,6 +246,10 @@ func TestRequiresMFAFailsClosed(t *testing.T) {
 		got, err := r.l.RequiresMFA(context.Background(), alice)
 		if err != nil || got {
 			t.Errorf("RequiresMFA = %v, %v, want false and no error", got, err)
+		}
+		tenants, err := r.l.TenantsRequiringMFA(context.Background(), alice)
+		if err != nil || len(tenants) != 0 {
+			t.Errorf("TenantsRequiringMFA = %v, %v, want empty and no error", tenants, err)
 		}
 	})
 }

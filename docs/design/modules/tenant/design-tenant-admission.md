@@ -78,6 +78,8 @@ type ScopeGuard interface {
 type TenantMFARequirement interface {
     // RequiresMFA 报告账户是否为某个要求多因素的租户的 active 成员。
     RequiresMFA(ctx context.Context, id AccountID) (bool, error)
+    // TenantsRequiringMFA 列出账户的 active 成员关系里多因素要求生效的租户标识；RequiresMFA 为真当且仅当它非空。
+    TenantsRequiringMFA(ctx context.Context, id AccountID) ([]string, error)
 }
 ```
 
@@ -311,6 +313,8 @@ flowchart TD
 
 有效值与请求期的判定取同一个平台层 OR 租户层，因此登录时强制登记与请求期拒绝的是同一份要求。租户层写假在平台层为真时不让要求消失，与请求期的 OR 一致。这个判断只回答“是否要求”，不判断起算时刻：起算时刻约束的是既有会话，登录流程要建立的是一条新会话。
 
+`TenantsRequiringMFA` 按同一顺序读同一份有效值，交出的不是结论而是名单：平台层为真时是该账户全部 active 成员关系的租户，否则是各自租户层为真的那些，按成员关系的读出次序；任何一次读失败同样以错误返回。登录引擎在策略给出“只能登记”时读它一次，既据此判定登记完成后是否转入口令重证，也据此在登记步骤点名要求它的组织；邀请受理据它判断被接受的组织是否要求多因素。
+
 
 ### 有效保障等级
 
@@ -444,7 +448,7 @@ flowchart TD
 | 经 `Decider` 的 `authn.tenant.access` 放行 | 已实现 | `pkg/tenant/admission/decide.go`；`pkg/authn/decide.go` `Decider` |
 | 成员、豁免与放行结果的缓存，以及 `authn.membership.changed` 订阅 | 已实现 | `pkg/tenant/admission/cache.go`；`pkg/tenant/admission/admission.go` |
 | 租户设置 `require-mfa`、`require-sso` 与 `check-ttl` 的声明与读取 | 已实现 | `pkg/tenant/admission/config.go`；`pkg/tenant/admission/admission.go` |
-| `authn.TenantMFARequirement` 的交付与登录时判定 | 已实现 | `pkg/authn/tenant_mfa.go` `TenantMFARequirement`；`pkg/tenant/admission/mfa_requirement.go` `(*layer).RequiresMFA`；`pkg/tenant/admission/admission.go` `Module` 的 `Provides` |
+| `authn.TenantMFARequirement` 的交付与登录时判定，连同要求多因素的租户名单 | 已实现 | `pkg/authn/tenant_mfa.go` `TenantMFARequirement`；`pkg/tenant/admission/mfa_requirement.go` `(*layer).RequiresMFA`、`(*layer).TenantsRequiringMFA`；`pkg/tenant/admission/admission.go` `Module` 的 `Provides` |
 | 指标 `tenant.admission.decisions`、拒绝日志与启动诊断 | 已实现 | `pkg/tenant/admission/admission.go`、`pkg/tenant/admission/decide.go` |
 
 依赖的接口在代码里的现状：

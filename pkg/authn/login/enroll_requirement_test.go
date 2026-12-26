@@ -12,11 +12,16 @@ import (
 
 type tenantSeam struct {
 	required bool
+	tenants  []string
 	err      error
 }
 
 func (s tenantSeam) RequiresMFA(context.Context, authn.AccountID) (bool, error) {
 	return s.required, s.err
+}
+
+func (s tenantSeam) TenantsRequiringMFA(context.Context, authn.AccountID) ([]string, error) {
+	return s.tenants, s.err
 }
 
 func tenantEnrollmentRig(t *testing.T) *rig {

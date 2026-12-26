@@ -18,4 +18,11 @@ type TenantMFARequirement interface {
 	// has its multi-factor requirement in force. The account is the one whose
 	// factors and policy a login is deciding for.
 	RequiresMFA(ctx context.Context, id AccountID) (bool, error)
+	// TenantsRequiringMFA lists the identifiers of the tenants whose
+	// multi-factor requirement is in force for the account's active
+	// memberships, in the order the memberships were read. When the platform
+	// layer requires it, every active membership's tenant is listed. It is
+	// non-empty exactly when RequiresMFA reports true, and a read that fails
+	// is an error, never an empty list.
+	TenantsRequiringMFA(ctx context.Context, id AccountID) ([]string, error)
 }

@@ -761,6 +761,7 @@ var exportedSurface = []string{
 	"method TenantDirectory.TenantIDOf",
 	"method TenantDescriptionResolver.TenantDescriptionOf",
 	"method TenantMFARequirement.RequiresMFA",
+	"method TenantMFARequirement.TenantsRequiringMFA",
 	"method Throttle.Check",
 	"method Throttle.Fail",
 	"method Throttle.Succeed",
