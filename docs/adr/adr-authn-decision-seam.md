@@ -92,7 +92,7 @@
 - **租户级动作的 `Tenant` 由 authn 填入。** 对象属于某个租户的动作，其 `Decision.Tenant` 由挂出该路由的 authn 模块（`authn.admin`、`authn.serviceaccount`）在调用 `Decider` 之前解析对象的归属后填入，`Decider` 永远不会收到租户为空的租户级动作；账户级动作的 `Tenant` 为空，表示平台范围。字段的逐项填法、路径与请求体租户不一致时的处理、`Params` 的限制在设计文档 design-authn-admin 的“`Decision` 的填法”里给出，服务账户路由的填法在设计文档 design-authn-serviceaccount 的“管理路由”里给出。
 - **`authn.admin` 是独立模块。** 不纳入它就没有 `/api/v1/auth/admin/*` 路由，Go 接口照常可用，调用方的授权由宿主自己负责。纳入它而缺 `audit.Audit`，在构造之前启动失败。每组路由随对应能力在场、且该组声明的配置门（如有）打开才挂，能力或配置门缺席则该组路由不存在，启动诊断写出挂了哪几组。管理面处理器内各步的先后次序在 design-authn-admin 里给出。平台域的管理动作不在代为操作中执行；判定域为该租户的管理动作按生效账户的权限判定，代为操作身份照常可用。
 - **拒绝的状态码。** `Decide` 返回 `false` 回 403 `forbidden`；返回 error 回 503。403 只来自 authn 自己的处理函数，集合与判据见 [ADR-authn-scope](adr-authn-scope.md)。网关与 `tenant.admission` 不写 403。
-- **自助范围不过判定接口。** 账户对自己的会话、因素、口令、标识与外部关联的读写，只要求生效账户是身份本身、满足多因素的新鲜度要求（[ADR-authn-mfa](adr-authn-mfa.md)）。代为操作期间生效账户是被代为操作的账户，能力取自它；代为操作本身不构成拒绝理由。
+- **自助范围不过判定接口。** 账户对自己的会话、因素、口令、标识与外部关联的读写，只要求生效账户是身份本身、满足多因素的新鲜度要求（[ADR-authn-mfa](adr-authn-mfa.md)）。代为操作期间生效账户是被代为操作的账户，读与其余写的能力取自它；证明账户的凭据写入（口令、登录标识与手机号、外部关联，以及因素的登记、删除与改名）代为操作期间答 403 `impersonation-restricted`（[ADR-authn-impersonation](adr-authn-impersonation.md)）。
 - **非成员进入租户。** `tenant.admission` 对非成员且 `Identity.Scope()` 为空的身份，询问 `Decide`，动作为 `authn.tenant.access`，`Decision` 带 `Actor` 与 `Tenant`。缺省拒绝：`Decider` 缺席或返回 `false` 即按准入层的 404 处理，返回 error 即 503。放行只表示“可以进入这个租户”，不赋予任何角色，租户内能做什么仍由授权判定（[ADR-tenant-admission](adr-tenant-admission.md)）。
 - **引导。** 第一个账户、第一份成员关系、第一个 IdP，由宿主在自己的命令里经 `AccountAdmin` 与 `Memberships` 的 Go 接口创建，或由宿主实现一个简短的 `Decider` 先放行某个口令表主体。默认部署不能被远程管理，这是有意的。
 
