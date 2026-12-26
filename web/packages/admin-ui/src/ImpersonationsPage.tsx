@@ -370,7 +370,10 @@ export function ImpersonationsPage({
       header: t('impersonations.column.ends'),
       priority: 'low',
       cellWrap: 'nowrap',
-      cell: (record) => formatTime(record.ends_at),
+      cell: (record) =>
+        isNullInstant(record.ended_at)
+          ? t('impersonations.inProgress')
+          : formatTime(record.ended_at ?? ''),
     },
     {
       id: 'state',

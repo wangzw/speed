@@ -1378,6 +1378,7 @@
       "actions": "Actions"
     },
     "inForce": "In force",
+    "inProgress": "In progress",
     "ended": "Ended ({{reason}})",
     "endReason": {
       "explicit": "explicitly",

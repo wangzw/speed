@@ -5,6 +5,8 @@ import { act, fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { RequestFn, RequestOptions } from '@speed/api-client'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
+import { formatInstant } from '@speed/i18n'
+import { TEST_TIME_ZONE } from '@speed/test-utils/render'
 import { ImpersonationsPage } from './ImpersonationsPage.js'
 import { AdminImpersonationChangeProvider } from './internal/impersonation-change.js'
 import { AdminImpersonationStartingProvider } from './internal/impersonation-starting.js'
@@ -492,6 +494,57 @@ describe('ImpersonationsPage', () => {
       ),
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: zhCN.impersonations.terminate })).toHaveAttribute('aria-disabled', 'true')
+  })
+
+  it('shows when an ended record actually ended and not its planned expiry', async () => {
+    const user = userEvent.setup()
+    const shown = (instant: string): string =>
+      formatInstant(instant, 'zh-CN', { timeZone: TEST_TIME_ZONE })
+    const operations = withPage({
+      listImpersonations: () =>
+        Promise.resolve([
+          record({
+            id: 'imp-ended',
+            started_at: '2026-10-15T18:40:00Z',
+            ends_at: '2026-10-15T18:55:00Z',
+            ended_at: '2026-10-15T18:43:00Z',
+            end_reason: 'explicit',
+          }),
+          record({
+            id: 'imp-live',
+            started_at: '2026-10-15T19:00:00Z',
+            ends_at: '2026-10-15T19:30:00Z',
+            ended_at: null,
+          }),
+        ]),
+    })
+    renderWithProviders(<ImpersonationsPage />, { operations })
+    await pickTenant(user)
+    const endedState = await screen.findByText(
+      fill(zhCN.impersonations.ended, {
+        reason: zhCN.impersonations.endReason.explicit,
+      }),
+    )
+    const endsIndex = screen
+      .getAllByRole('columnheader')
+      .findIndex(
+        (header) => header.textContent === zhCN.impersonations.column.ends,
+      )
+    expect(endsIndex).toBeGreaterThanOrEqual(0)
+    const endsCell = (row: HTMLElement | null): string | null => {
+      expect(row).not.toBeNull()
+      return within(row!).getAllByRole('cell')[endsIndex]?.textContent ?? null
+    }
+
+    const endedEnds = endsCell(endedState.closest('tr'))
+    expect(endedEnds).toBe(shown('2026-10-15T18:43:00Z'))
+    expect(endedEnds).not.toBe(shown('2026-10-15T18:55:00Z'))
+
+    const liveEnds = endsCell(
+      screen.getByText(zhCN.impersonations.inForce).closest('tr'),
+    )
+    expect(liveEnds).not.toBe(shown('2026-10-15T19:30:00Z'))
+    expect(liveEnds).toBe(zhCN.impersonations.inProgress)
   })
 
   it('keeps the ended record’s terminate control focusable and explains why', async () => {

@@ -1378,6 +1378,7 @@
       "actions": "操作"
     },
     "inForce": "生效中",
+    "inProgress": "进行中",
     "ended": "已结束（{{reason}}）",
     "endReason": {
       "explicit": "主动",
