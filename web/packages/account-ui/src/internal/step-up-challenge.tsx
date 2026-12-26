@@ -87,6 +87,10 @@ export interface StepUpChallengeProps {
   readonly excludeFactorId?: string
   /** A sentence stated above the controls, already translated by the caller. */
   readonly notice?: string
+  /** The refusal asked for multi-factor assurance itself, not a fresh first
+   * factor. An account with no factor then gets the "register two-step
+   * verification first" explanation without a session read or a flow. */
+  readonly requiresMultiFactor?: boolean
 }
 
 export const StepUpChallengeFrame = forwardRef<
@@ -104,6 +108,7 @@ export const StepUpChallengeFrame = forwardRef<
     onRelogin,
     excludeFactorId,
     notice,
+    requiresMultiFactor = false,
   },
   ref,
 ) {
@@ -126,7 +131,7 @@ export const StepUpChallengeFrame = forwardRef<
   }
   // A read that fails names no method.
   useEffect(() => {
-    if (!open || !noFactor || verdict !== null) {
+    if (!open || !noFactor || requiresMultiFactor || verdict !== null) {
       return
     }
     let cancelled = false
@@ -144,10 +149,14 @@ export const StepUpChallengeFrame = forwardRef<
     return () => {
       cancelled = true
     }
-  }, [open, noFactor, verdict, readSessionView])
-  const awaitingVerdict = open && noFactor && verdict === null
+  }, [open, noFactor, requiresMultiFactor, verdict, readSessionView])
+  const awaitingVerdict =
+    open && noFactor && !requiresMultiFactor && verdict === null
   const readingSession = awaitingVerdict
-  const freshFirst = open && noFactor && verdict?.kind === 'multi-factor'
+  const freshFirst =
+    open &&
+    noFactor &&
+    (requiresMultiFactor || verdict?.kind === 'multi-factor')
   const reproofMethod =
     open && noFactor && verdict?.kind === 'fresh-first-factor'
       ? verdict.method

@@ -729,7 +729,11 @@ starts no flow; when the refusal asks for a fresh first factor, it
 starts a first-factor step-up with the session's own method; when that
 method cannot be re-proved, it offers a re-login. The re-login ends the session with
 `logout({ signInAgain: true })`, so the host shows the sign-in page directly with
-the username prefilled.
+the username prefilled. The verdict holds only
+for refusals that ask a factorless account for a fresh first factor, as
+this package's own sections do, so a host that opens the dialog for a
+multi-factor requirement (an organization's, or a write that always needs
+a second factor) passes `requiresMultiFactor`.
 
 ```tsx
 interface StepUpDialogProps {

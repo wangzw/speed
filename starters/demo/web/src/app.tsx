@@ -1316,6 +1316,7 @@ function OrganizationAccessRefused({
           <StepUpDialog
             open={challengeOpen}
             reason="mfa"
+            requiresMultiFactor
             session={session}
             accountHref={ACCOUNT_SECTION_PATHS.security}
             returnPath={returnPath}

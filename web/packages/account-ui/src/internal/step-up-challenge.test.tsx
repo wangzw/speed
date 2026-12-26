@@ -217,6 +217,7 @@ function mount(
     readonly accountHref?: string
     readonly returnPath?: string
     readonly onRelogin?: () => void
+    readonly requiresMultiFactor?: boolean
   } = {},
 ) {
   const rig = makeRealClientRig(respond)
@@ -232,6 +233,7 @@ function mount(
       accountHref={handlers.accountHref}
       returnPath={handlers.returnPath}
       onRelogin={handlers.onRelogin}
+      requiresMultiFactor={handlers.requiresMultiFactor}
     />,
   )
   return { rig, onSuccess, onCancel }
@@ -1123,6 +1125,58 @@ describe('StepUpChallenge', () => {
       name: zhCN.mfa.stepUp.accountSettingsLink,
     })
     expect(link).toHaveAttribute('href', '/account')
+  })
+
+  it('names the missing second factor for a declared multi-factor refusal without reading a stale session', async () => {
+    const { rig, onSuccess } = mount(
+      (call: RealCall) => {
+        if (call.method === 'GET' && call.path === '/api/v1/auth/factors') {
+          return jsonResponse(200, { factors: [] })
+        }
+        if (call.method === 'GET' && call.path === '/api/v1/auth/session') {
+          return jsonResponse(
+            200,
+            sessionBody({ methods: ['pwd'], ageMs: 6 * 60 * 1000 }),
+          )
+        }
+        if (call.method === 'POST' && call.path === FLOW_START) {
+          return jsonResponse(200, {
+            seq: 1,
+            state: 'first',
+            next: {
+              kind: 'challenge',
+              fields: [{ name: 'password', kind: 'password', secret: true }],
+            },
+          })
+        }
+        throw new Error(`unexpected ${call.method} ${call.path}`)
+      },
+      { accountHref: '/account/security', requiresMultiFactor: true },
+    )
+
+    expect(await screen.findByText(zhCN.mfa.stepUp.noFactor)).toBeTruthy()
+    expect(
+      screen.getByRole('link', { name: zhCN.mfa.stepUp.accountSettingsLink }),
+    ).toHaveAttribute('href', '/account/security')
+    expect(rig.calls.some((call) => call.path === FLOW_START)).toBe(false)
+    expect(
+      rig.calls.some((call) => call.path === '/api/v1/auth/session'),
+    ).toBe(false)
+    expect(onSuccess).not.toHaveBeenCalled()
+  })
+
+  it('starts the ordinary flow for a declared multi-factor refusal when the account holds a factor', async () => {
+    const { rig } = mount(makeStepUpResponder(), {
+      requiresMultiFactor: true,
+    })
+
+    expect(
+      await screen.findByRole('button', { name: zhCN.mfa.factor.kind.totp }),
+    ).toBeTruthy()
+    expect(
+      rig.calls.find((call) => call.path === FLOW_START)?.body,
+    ).toEqual({ purpose: 'step-up' })
+    expect(screen.queryByText(zhCN.mfa.stepUp.noFactor)).toBeNull()
   })
 
   it('re-proves the first factor with the session method when the window is past', async () => {

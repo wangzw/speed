@@ -1561,6 +1561,62 @@ describe('the organization admin strength refusal', () => {
     ).toHaveAttribute('href', '/account/security')
   })
 
+  it('points an account without a factor to the account security page on the first opening of a stale session', async () => {
+    const user = userEvent.setup()
+    const startAuthenticatedFlow = vi.fn(() =>
+      Promise.resolve({
+        seq: 1,
+        state: 'first',
+        next: {
+          kind: 'challenge',
+          fields: [{ name: 'password', kind: 'password', secret: true }],
+        },
+      } as AuthnFlowState),
+    )
+    const { requested } = mountApp({
+      path: '/organization/admin/invitations',
+      tenants: [ACME_CORP],
+      factors: [],
+      sessionView: {
+        authenticated: true,
+        session_id: 'session-1',
+        account_id: 'account-1',
+        methods: ['pwd'],
+        assurance: 'single',
+        auth_time: new Date(Date.now() - 6 * 60 * 1000).toISOString(),
+      },
+      permissionsFor: () =>
+        strengthRefusal('authn.insufficient_user_authentication'),
+      session: { startAuthenticatedFlow },
+    })
+    await settlePermissionRead(requested)
+    const readsBefore = requested.filter(
+      (path) => path === PERMISSIONS_PATH,
+    ).length
+    await user.click(
+      await screen.findByRole('button', {
+        name: demoEnUS.organization.refused.mfa.action,
+      }),
+    )
+
+    const dialog = await screen.findByRole('dialog', {
+      name: tAccount('mfa.stepUp.title'),
+    })
+    expect(
+      await within(dialog).findByText(tAccount('mfa.stepUp.noFactor')),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('link', {
+        name: tAccount('mfa.stepUp.accountSettingsLink'),
+      }),
+    ).toHaveAttribute('href', '/account/security')
+    expect(startAuthenticatedFlow).not.toHaveBeenCalled()
+    expect(requested).not.toContain('/api/v1/auth/session')
+    expect(requested.filter((path) => path === PERMISSIONS_PATH)).toHaveLength(
+      readsBefore,
+    )
+  })
+
   it('reads the permissions again after the step-up and opens the page it was asked for', async () => {
     const user = userEvent.setup()
     let elevated = false
