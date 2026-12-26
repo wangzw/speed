@@ -296,10 +296,34 @@ function fieldValue(page: Page, label: string): Locator {
 test('impersonation-for-support: the operator acts as a member and the record and audit trail survive the end', async ({
   demo,
 }) => {
-  test.setTimeout(scaledTimeout(180_000))
+  test.setTimeout(scaledTimeout(240_000))
 
   const { page, server, accounts } = demo
   let operatorAccountId = ''
+  const startReasons: string[] = []
+  page.on('request', (request) => {
+    if (request.method() !== 'POST') return
+    if (new URL(request.url()).pathname !== '/api/v1/auth/impersonation') return
+    const body = request.postDataJSON() as { readonly reason?: unknown } | null
+    startReasons.push(typeof body?.reason === 'string' ? body.reason : '')
+  })
+  const restricted = page.getByText(
+    copy('adminUi', 'errors.authn.impersonation_restricted'),
+    { exact: true },
+  )
+  const dialog = stepUpDialog(page)
+  const expectFormKept = async (): Promise<void> => {
+    await expect(targetField(page)).toHaveValue(
+      new RegExp(escapeRegExp(TARGET.displayName)),
+    )
+    await expect(reasonField(page)).toHaveValue(OVERLONG_REASON)
+  }
+  const submitProbe = async (): Promise<void> => {
+    await reasonField(page).fill(OVERLONG_REASON)
+    await expect(startButton(page)).toBeEnabled()
+    await startButton(page).click()
+  }
+  let postsAtCancel = 0
 
   await test.step('precondition: the operator signs in with the password and the authenticator code', async () => {
     await accounts.signIn({
@@ -433,61 +457,68 @@ test('impersonation-for-support: the operator acts as a member and the record an
     await reasonField(page).fill(OVERLONG_REASON)
     await startButton(page).click()
 
-    const restricted = page.getByText(
-      copy('adminUi', 'errors.authn.impersonation_restricted'),
-      { exact: true },
-    )
-    const dialog = stepUpDialog(page)
-
-    const expectFormKept = async (): Promise<void> => {
-      await expect(targetField(page)).toHaveValue(
-        new RegExp(escapeRegExp(TARGET.displayName)),
-      )
-      await expect(reasonField(page)).toHaveValue(OVERLONG_REASON)
-    }
-
-    const submitProbe = async (): Promise<void> => {
-      await reasonField(page).fill(OVERLONG_REASON)
-      await expect(startButton(page)).toBeEnabled()
-      await startButton(page).click()
-    }
-
-    // Wait for whichever answer the server gives first: the in-window refusal or the step-up dialog (the same rule after the window elapsed). Both are caught, so the race settles as soon as either appears.
-    await Promise.race([
-      restricted
-        .waitFor({ state: 'visible', timeout: scaledTimeout(20_000) })
-        .catch(() => undefined),
-      dialog
-        .waitFor({ state: 'visible', timeout: scaledTimeout(20_000) })
-        .catch(() => undefined),
-    ])
-
-    if (!(await dialog.isVisible()) && !(await restricted.isVisible())) {
-      await expect(async () => {
-        if (await dialog.isVisible()) return
-        if (await restricted.isVisible()) return
-        await submitProbe()
-        throw new Error('the start has answered neither outcome yet')
-      }).toPass({ timeout: scaledTimeout(120_000), intervals: [2_000] })
-    }
+    // Either the in-window reason refusal appears at once or the freshness refusal opens the step-up; in the second case the step-up replays the same overlong request, which is then refused for its reason.
+    await expect(restricted.or(dialog)).toBeVisible({
+      timeout: scaledTimeout(20_000),
+    })
 
     if (await restricted.isVisible()) {
       await expect(restricted).toBeVisible()
       await expectFormKept()
-      await expect(async () => {
-        if (await dialog.isVisible()) return
-        await submitProbe()
-        throw new Error('the step-up dialog has not opened yet')
-      }).toPass({ timeout: scaledTimeout(120_000), intervals: [2_000] })
     } else {
-      test.info().annotations.push({
-        type: 'freshness-window',
-        description:
-          'the impersonation max-auth-age window had already elapsed before ' +
-          'the first start; the in-window refusal was not asserted',
-      })
-    }
+      const beforeSmsCode = server.log.mark()
+      await dialog
+        .getByRole('button', {
+          name: copy('adminUi', 'stepUp.factorKind.sms'),
+          exact: true,
+        })
+        .click()
 
+      const codeField = dialog.getByRole('textbox', {
+        name: 'code',
+        exact: true,
+      })
+      await expect(codeField).toBeVisible()
+      const { code } = await waitForVerificationCode(
+        server.log,
+        'sms',
+        OPERATOR_PHONE,
+        { after: beforeSmsCode },
+      )
+      await codeField.fill(code)
+      const verifiedFrom = startReasons.length
+      const verify = dialog.getByRole('button', {
+        name: copy('adminUi', 'stepUp.submit'),
+        exact: true,
+      })
+      await verify.click()
+      await expect(codeField).toHaveCount(0)
+      await expect(dialog).toHaveCount(0)
+      expect(startReasons.slice(verifiedFrom)).toEqual([OVERLONG_REASON])
+      await expect(restricted).toBeVisible()
+    }
+  })
+
+  await test.step('step 2b: cancelling the step-up does not replay the refused start', async () => {
+    await expect(async () => {
+      if (await dialog.isVisible()) return
+      const answered = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'POST' &&
+          new URL(response.url()).pathname === '/api/v1/auth/impersonation',
+      )
+      await submitProbe()
+      await answered
+      await dialog
+        .waitFor({ state: 'visible', timeout: scaledTimeout(3_000) })
+        .catch(() => undefined)
+      if (!(await dialog.isVisible())) {
+        await expect(restricted).toBeVisible()
+        throw new Error('the start has not asked for a step-up yet')
+      }
+    }).toPass({ timeout: scaledTimeout(120_000), intervals: [1_000] })
+
+    postsAtCancel = startReasons.length
     await dialog
       .getByRole('button', {
         name: copy('adminUi', 'common.cancel'),
@@ -496,20 +527,24 @@ test('impersonation-for-support: the operator acts as a member and the record an
       .click()
     await expect(dialog).toHaveCount(0)
     await expectFormKept()
+    await expect(
+      page.getByRole('heading', {
+        level: 1,
+        name: copy('adminUi', 'impersonations.title'),
+        exact: true,
+      }),
+    ).toBeVisible()
+    await expect(banner(page)).toHaveCount(0)
+    expect(startReasons.slice(postsAtCancel)).toHaveLength(0)
   })
 
-  await test.step('step 3: the start is refused for freshness and the step-up replays it after SMS', async () => {
-    const dialog = stepUpDialog(page)
-    await expect(async () => {
-      if (await dialog.isVisible()) {
-        return
-      }
-      await chooseTarget(page)
-      await reasonField(page).fill(REASON)
-      await expect(startButton(page)).toBeEnabled()
-      await startButton(page).click({ timeout: scaledTimeout(3_000) })
-      await expect(dialog).toBeVisible({ timeout: scaledTimeout(8_000) })
-    }).toPass({ timeout: scaledTimeout(30_000), intervals: [1_000] })
+  await test.step('step 3: the start is refused for freshness and the step-up completes in place and replays it', async () => {
+    expect(startReasons.slice(postsAtCancel)).toHaveLength(0)
+    await chooseTarget(page)
+    await reasonField(page).fill(REASON)
+    await expect(startButton(page)).toBeEnabled()
+    await startButton(page).click()
+    await expect(dialog).toBeVisible({ timeout: scaledTimeout(8_000) })
     const beforeSmsCode = server.log.mark()
     await dialog
       .getByRole('button', {
@@ -530,6 +565,7 @@ test('impersonation-for-support: the operator acts as a member and the record an
       { after: beforeSmsCode },
     )
     await codeField.fill(code)
+    const verifiedFrom = startReasons.length
     const verify = dialog.getByRole('button', {
       name: copy('adminUi', 'stepUp.submit'),
       exact: true,
@@ -540,6 +576,7 @@ test('impersonation-for-support: the operator acts as a member and the record an
 
     await expect(homeHeading(page)).toBeVisible()
     expect(new URL(page.url()).pathname).toBe('/')
+    expect(startReasons.slice(verifiedFrom)).toEqual([REASON])
   })
 
   await test.step('step 4: the impersonation lands on the tenant home with its banner and indicators', async () => {
