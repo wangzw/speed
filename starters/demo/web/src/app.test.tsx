@@ -29,7 +29,11 @@ import { renderDemoApp } from './test-utils/render.js'
 import { createBackend } from './a11y/backends.js'
 import { hasCoarsePointerTouchTarget } from './test-utils/emitted-css.js'
 import { mockMatchMedia } from './test-utils/matchMedia.js'
-import { AUTH_CALLBACK_PATH, PASSWORD_RESET_PATH } from './routes.js'
+import {
+  ACCOUNT_CALLBACK_PATH,
+  AUTH_CALLBACK_PATH,
+  PASSWORD_RESET_PATH,
+} from './routes.js'
 import { profileWithVerification } from './test-utils/profile.js'
 import {
   ANONYMOUS_SNAPSHOT,
@@ -1156,6 +1160,43 @@ describe('the not-found fallback', () => {
     expect(container.textContent).not.toContain('&#x2F;')
     expect(container.textContent).not.toContain('&amp;')
   })
+
+  it('shows the query string with the requested path, without the fragment', async () => {
+    window.history.replaceState({}, '', '/no-such-page/abc?x=1&y=2#frag')
+    const { container } = renderDemoApp({
+      session: createTestSession(authenticatedSnapshot()),
+    })
+
+    expect(
+      await screen.findByText(
+        demoEnUS.notFound.path.replace('{{path}}', '/no-such-page/abc?x=1&y=2'),
+      ),
+    ).toBeInTheDocument()
+    expect(container.textContent).not.toContain('#frag')
+    expect(container.textContent).not.toContain('&amp;')
+  })
+
+  it.each([AUTH_CALLBACK_PATH, ACCOUNT_CALLBACK_PATH])(
+    'shows only the path when the callback route %s answers not found',
+    async (callbackPath) => {
+      window.history.replaceState(
+        {},
+        '',
+        `${callbackPath}?code=secret-code&state=secret-state`,
+      )
+      const session = createTestSession(authenticatedSnapshot())
+      session.readFlow = () => Promise.resolve(null)
+      const { container } = renderDemoApp({ session })
+
+      expect(
+        await screen.findByText(
+          demoEnUS.notFound.path.replace('{{path}}', callbackPath),
+        ),
+      ).toBeInTheDocument()
+      expect(container.textContent).not.toContain('secret-code')
+      expect(container.textContent).not.toContain('secret-state')
+    },
+  )
 })
 
 describe('the account page', () => {
