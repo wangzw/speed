@@ -25,6 +25,13 @@ var auditVocabularyLocales = []string{"zh-CN", "en-US"}
 var auditVocabularyModules = []string{
 	"audit.journal",
 	"audit.admin",
+	"authn.admin",
+	"authn.account",
+	"authn.profile",
+	"authn.serviceaccount",
+	"authn.invite",
+	"authn.impersonation",
+	"authn.session",
 	"settings.admin",
 	"settings.tenantadmin",
 }

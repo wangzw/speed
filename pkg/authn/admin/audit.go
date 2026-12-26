@@ -24,9 +24,28 @@ const (
 )
 
 const (
-	outcomeSuccess = "success"
-	outcomeFailed  = "failed"
+	outcomeSuccess = audit.OutcomeSuccess
+	outcomeFailed  = audit.OutcomeFailed
 )
+
+// vocabulary declares the actions this module writes. The message for
+// authn.session.revoke lives in authn.session.
+func vocabulary() audit.Vocabulary {
+	return audit.Vocabulary{Actions: []audit.ActionTerm{
+		{Name: actionAccountCreate, TitleKey: actionAccountCreate + ".title"},
+		{Name: actionAccountUpdate, TitleKey: actionAccountUpdate + ".title"},
+		{Name: actionAccountDisable, TitleKey: actionAccountDisable + ".title"},
+		{Name: actionAccountDelete, TitleKey: actionAccountDelete + ".title"},
+		{Name: actionAccountAuthReset, TitleKey: actionAccountAuthReset + ".title"},
+		{Name: actionMFAReset, TitleKey: actionMFAReset + ".title"},
+		{Name: actionSessionRevoke, TitleKey: actionSessionRevoke + ".title"},
+		{Name: actionMembershipSet, TitleKey: actionMembershipSet + ".title"},
+		{Name: actionMembershipRemove, TitleKey: actionMembershipRemove + ".title"},
+		{Name: actionIDPPut, TitleKey: actionIDPPut + ".title"},
+		{Name: actionIDPDelete, TitleKey: actionIDPDelete + ".title"},
+		{Name: actionIDPDomain, TitleKey: actionIDPDomain + ".title"},
+	}}
+}
 
 const (
 	detailActionID = "action_id"

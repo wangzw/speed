@@ -14,5 +14,7 @@
   "authn.session.max-per-account.title": "Sessions per account",
   "authn.session.max-per-account.description": "How many live browser and token sessions one account may hold; when a new session takes it past the limit, the least recently used ones are revoked.",
   "authn.session.retention.title": "Session record retention",
-  "authn.session.retention.description": "How long a session record is kept after the session's maximum lifetime has passed, before the cleanup deletes it. A service account's session counts from its revocation, and one never revoked is not deleted by time."
+  "authn.session.retention.description": "How long a session record is kept after the session's maximum lifetime has passed, before the cleanup deletes it. A service account's session counts from its revocation, and one never revoked is not deleted by time.",
+  "authn.logout.title": "Sign out",
+  "authn.session.revoke.title": "Revoke session"
 }

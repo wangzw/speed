@@ -2,5 +2,9 @@
   "authn.impersonation.max-ttl.title": "代为操作的最长时长",
   "authn.impersonation.max-ttl.description": "一次代为操作最多持续多久。请求的时长超过它或没有给出时取这个值，也不会超过发起者自己会话的剩余时间。",
   "authn.impersonation.max-auth-age.title": "发起代为操作前的认证时限",
-  "authn.impersonation.max-auth-age.description": "管理员发起代为操作时，最近一次本地多因素认证必须在多久之内，超过就要先重新验证。"
+  "authn.impersonation.max-auth-age.description": "管理员发起代为操作时，最近一次本地多因素认证必须在多久之内，超过就要先重新验证。",
+  "authn.impersonation.start.title": "开始代为操作",
+  "authn.impersonation.end.title": "结束代为操作",
+  "authn.impersonation.revoke.title": "撤销代为操作",
+  "authn.impersonation.outcome.granted": "已准许"
 }

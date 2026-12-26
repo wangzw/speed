@@ -1,0 +1,13 @@
+{
+  "authn.account.create.title": "创建账户",
+  "authn.account.update.title": "修改账户",
+  "authn.account.disable.title": "停用或启用账户",
+  "authn.account.delete.title": "删除账户",
+  "authn.account.password.title": "重置账户密码",
+  "authn.mfa.reset.title": "重置两步验证",
+  "authn.membership.set.title": "设置成员身份",
+  "authn.membership.remove.title": "移除成员身份",
+  "authn.idp.put.title": "保存身份提供方",
+  "authn.idp.delete.title": "删除身份提供方",
+  "authn.idp.domain.title": "管理身份提供方的域名"
+}

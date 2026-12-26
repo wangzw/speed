@@ -209,3 +209,4 @@ classDiagram
 | operation 声明与 OpenAPI（[REF-openapi](../../../references.md)）片段生成 | 已实现 | `pkg/authn/profile/operations.go`；`pkg/authn/profile/openapi_generated_test.go`；片段 `pkg/authn/profile/openapi/profile.json` |
 | `GET B/me` 的注册验证状态 `verification` 与标识的 `proven` | 已实现 | `pkg/authn/profile/read.go` `handleGetMe`；`pkg/authn/profile/views.go` `AuthnProfileVerification`、`AuthnProfileIdentifier.Proven`、`profileViewOf`、`signupStateName`；`pkg/authn/profile/profile.go` `Module`、`product.signupVerification` |
 | 联系方式、登录方式与默认联系地址的读出：`identifiers[].contact`、`identifiers[].sign_in`、`identifiers[].default_contact`、用户名不标归属，外部身份列在登录方式中 | 已实现 | `pkg/authn/account/accounts.go` `product.Identifiers` |
+| 审计取值词汇的声明（`authn.profile.update` 带中英标题） | 已实现 | `pkg/authn/profile/audit.go` `vocabulary`；`pkg/authn/profile/messages.go`；`pkg/authn/profile/vocabulary_test.go` |

@@ -32,9 +32,24 @@ const (
 	actionRevoke = "authn.impersonation.revoke"
 
 	outcomeGranted = "granted"
-	outcomeFailed  = "failed"
-	outcomeSuccess = "success"
+	outcomeFailed  = audit.OutcomeFailed
+	outcomeSuccess = audit.OutcomeSuccess
 )
+
+// vocabulary declares the actions and the granted outcome this module writes.
+// The relaxed-setting row is declared by authn.account.
+func vocabulary() audit.Vocabulary {
+	return audit.Vocabulary{
+		Actions: []audit.ActionTerm{
+			{Name: actionStart, TitleKey: actionStart + ".title"},
+			{Name: actionEnd, TitleKey: actionEnd + ".title"},
+			{Name: actionRevoke, TitleKey: actionRevoke + ".title"},
+		},
+		Outcomes: []audit.OutcomeTerm{
+			{Name: outcomeGranted, TitleKey: ModuleName + ".outcome." + outcomeGranted, Kind: audit.OutcomeKindSuccess},
+		},
+	}
+}
 
 // The audit detail keys. The session is written as sid, never session, which the
 // journal owns on an impersonating row.

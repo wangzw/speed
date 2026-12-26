@@ -15,9 +15,21 @@ const (
 )
 
 const (
-	outcomeSuccess = "success"
-	outcomeFailed  = "failed"
+	outcomeSuccess = audit.OutcomeSuccess
+	outcomeFailed  = audit.OutcomeFailed
 )
+
+// vocabulary declares the five invitation actions this module writes; the
+// relaxed-setting row it also writes is declared by authn.account.
+func vocabulary() audit.Vocabulary {
+	return audit.Vocabulary{Actions: []audit.ActionTerm{
+		{Name: actionIssue, TitleKey: actionIssue + ".title"},
+		{Name: actionAccept, TitleKey: actionAccept + ".title"},
+		{Name: actionResend, TitleKey: actionResend + ".title"},
+		{Name: actionRevoke, TitleKey: actionRevoke + ".title"},
+		{Name: actionDeliver, TitleKey: actionDeliver + ".title"},
+	}}
+}
 
 // The detail keys this module writes. No address and no token ever enters one.
 const (

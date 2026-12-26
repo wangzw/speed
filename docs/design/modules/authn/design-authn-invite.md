@@ -748,3 +748,4 @@ CREATE UNIQUE INDEX authn_invitations_one_pending ON authn_invitations (tenant_i
 | operation 声明与 OpenAPI（[REF-openapi](../../../references.md)）片段生成 | 已实现 | `pkg/authn/invite/operations.go`；`pkg/authn/invite/openapi_generated_test.go`；片段 `pkg/authn/invite/openapi/invite.json`、`pkg/authn/invite/openapi/invite.tenants.json` |
 | 静态特性 `authn.invitations` 的声明 | 已实现 | `pkg/authn/invite/invite.go` `Module`；`pkg/authn/invite/feature_test.go` `TestTheModuleDeclaresTheInvitationsFeature` |
 | 注册验证状态的门控 | 已实现 | `pkg/authn/invite/pipeline.go` `(*product).gateSignup`；`pkg/authn/invite/admin.go` `handleIssue`、`handleRevoke`、`handleResend`；`pkg/authn/invite/invite.go` `Module`、`product.verification` |
+| 审计取值词汇的声明（五个邀请动作带中英标题；放宽行由 `authn.account` 声明） | 已实现 | `pkg/authn/invite/audit.go` `vocabulary`；`pkg/authn/invite/messages.go`；`pkg/authn/invite/vocabulary_test.go` |

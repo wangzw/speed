@@ -76,6 +76,8 @@ func Module() core.Module {
 		},
 		Resources: []any{
 			configSchema(),
+			vocabulary(),
+			messageCatalog,
 			adminSpec,
 			adminTenantsSpec,
 			feature.Spec{Name: featureAdmin},

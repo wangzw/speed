@@ -128,6 +128,7 @@ The API is the package's godoc.
   direction and no value; the settings it watches are `max-ttl` and
   `max-auth-age`, each relaxing in the `increase` direction (`relax.go`,
   `TestARelaxingChangeWritesAWarnAndAnAuditRow`).
+- **The descriptor declares the audit vocabulary of the rows this module writes.** Its `audit.Vocabulary` names `authn.impersonation.start`, `authn.impersonation.end` and `authn.impersonation.revoke` under the title keys `<action>.title` and the outcome `granted` (kind `success`) under `authn.impersonation.outcome.granted`, and the module's message catalog carries their titles in zh-CN and en-US. `authn.settings.relaxed` and its outcome `relaxed` are declared by `authn.account`, not here.
 
 ## Running it
 

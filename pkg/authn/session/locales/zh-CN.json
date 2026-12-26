@@ -14,5 +14,7 @@
   "authn.session.max-per-account.title": "每个账户的会话上限",
   "authn.session.max-per-account.description": "一个账户最多同时持有多少个有效的浏览器会话与令牌会话，新会话建立后超出的部分从最久未用的开始撤销。",
   "authn.session.retention.title": "会话记录的保留时长",
-  "authn.session.retention.description": "会话过了最长时长之后，它的记录还保留多久才由清理任务删除。服务账户的会话从撤销时算起，从未撤销的不按时间删除。"
+  "authn.session.retention.description": "会话过了最长时长之后，它的记录还保留多久才由清理任务删除。服务账户的会话从撤销时算起，从未撤销的不按时间删除。",
+  "authn.logout.title": "退出登录",
+  "authn.session.revoke.title": "撤销会话"
 }

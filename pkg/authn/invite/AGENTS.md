@@ -341,6 +341,7 @@ Without the variable the same test is the drift gate; `make check` runs it.
   an assembly without it answers 503 on acceptance while the rest of the surface
   stays available. A needed capability that is absent refuses the request with
   503 — never carried out with a check skipped.
+- **The descriptor declares the audit vocabulary of the rows this module writes.** Its `audit.Vocabulary` names `authn.invitation.issue`, `authn.invitation.accept`, `authn.invitation.resend`, `authn.invitation.revoke` and `authn.invitation.deliver` under the title keys `<action>.title`, and the module's message catalog carries their titles in zh-CN and en-US. `authn.settings.relaxed` and its outcome `relaxed` are declared by `authn.account`, not here.
 
 ## Configuration
 

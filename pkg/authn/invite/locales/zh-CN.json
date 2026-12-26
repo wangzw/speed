@@ -14,5 +14,10 @@
   "authn.invite.probe-token-limit.title": "单个邀请令牌的尝试上限",
   "authn.invite.probe-token-limit.description": "同一个邀请令牌在一个计数窗口内最多被出示几次。计数按令牌的摘要记，不保存令牌本身。",
   "authn.invite.probe-client-limit.title": "单个客户端地址的尝试上限",
-  "authn.invite.probe-client-limit.description": "同一客户端地址在一个计数窗口内最多尝试多少次查询或接受邀请，IPv6 地址按 /64 网段合并计数。"
+  "authn.invite.probe-client-limit.description": "同一客户端地址在一个计数窗口内最多尝试多少次查询或接受邀请，IPv6 地址按 /64 网段合并计数。",
+  "authn.invitation.issue.title": "发出邀请",
+  "authn.invitation.accept.title": "接受邀请",
+  "authn.invitation.resend.title": "重发邀请",
+  "authn.invitation.revoke.title": "撤销邀请",
+  "authn.invitation.deliver.title": "投递邀请通知"
 }

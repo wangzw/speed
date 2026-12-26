@@ -27,8 +27,8 @@ const (
 	actionSecretCreate   = "authn.secret.create" //nolint:gosec // G101: an audit action name, not a credential.
 	actionSecretRevoke   = "authn.secret.revoke" //nolint:gosec // G101: an audit action name, not a credential.
 
-	outcomeSuccess = "success"
-	outcomeFailed  = "failed"
+	outcomeSuccess = audit.OutcomeSuccess
+	outcomeFailed  = audit.OutcomeFailed
 
 	detailActionID = "action_id"
 	detailTenant   = "tenant"
@@ -37,6 +37,27 @@ const (
 	detailChange   = "change"
 	detailSecretID = "secret_id"
 )
+
+// vocabulary declares the actions this module writes and the outcomes it
+// defines. The authn.account.* actions share their keys with authn.admin, whose
+// catalog carries their text.
+func vocabulary() audit.Vocabulary {
+	return audit.Vocabulary{
+		Actions: []audit.ActionTerm{
+			{Name: actionAccountCreate, TitleKey: actionAccountCreate + ".title"},
+			{Name: actionAccountUpdate, TitleKey: actionAccountUpdate + ".title"},
+			{Name: actionAccountDisable, TitleKey: actionAccountDisable + ".title"},
+			{Name: actionAccountDelete, TitleKey: actionAccountDelete + ".title"},
+			{Name: actionSecretCreate, TitleKey: actionSecretCreate + ".title"},
+			{Name: actionSecretRevoke, TitleKey: actionSecretRevoke + ".title"},
+			{Name: actionSecretExchange, TitleKey: actionSecretExchange + ".title"},
+		},
+		Outcomes: []audit.OutcomeTerm{
+			{Name: exchangeOutcomeInvalid, TitleKey: ModuleName + ".outcome." + exchangeOutcomeInvalid, Kind: audit.OutcomeKindFailure},
+			{Name: exchangeOutcomeRevoked, TitleKey: ModuleName + ".outcome." + exchangeOutcomeRevoked, Kind: audit.OutcomeKindFailure},
+		},
+	}
+}
 
 var errNotFound = errors.New("authn.serviceaccount: no such object")
 

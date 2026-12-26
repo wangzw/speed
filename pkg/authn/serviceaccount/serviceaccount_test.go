@@ -101,6 +101,7 @@ func TestTheDescriptorDeclaresTheModuleSurface(t *testing.T) {
 		case i18n.Catalog:
 		case []byte:
 			t.Errorf("Module() declares unexpected raw []byte resource")
+		case audit.Vocabulary:
 		default:
 			t.Errorf("Module() declares a resource of unexpected type %T", resource)
 		}

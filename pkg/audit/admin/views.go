@@ -94,7 +94,8 @@ type AuditAdminActionTerm struct {
 
 	// Name is the namespaced action name, as audit rows carry it.
 	Name string `json:"name" required:"true" description:"The action name, as audit rows carry it"`
-	// Title is the readable name in the request's language.
+	// Title is the readable name in the request's language, or in the default
+	// language when the request's language has none; empty when neither has one.
 	Title string `json:"title" required:"true" description:"The readable name in the request's language; empty when neither the requested language nor the default language has a title, in which case a client shows the name"`
 	// Aliases are the earlier spellings of the same action.
 	Aliases []string `json:"aliases" required:"true" description:"Spellings the same action was written under earlier; rows carrying one of them are the same action"`
@@ -106,7 +107,8 @@ type AuditAdminOutcomeTerm struct {
 
 	// Name is the outcome name, as audit rows carry it.
 	Name string `json:"name" required:"true" description:"The outcome name, as audit rows carry it"`
-	// Title is the readable name in the request's language.
+	// Title is the readable name in the request's language, or in the default
+	// language when the request's language has none; empty when neither has one.
 	Title string `json:"title" required:"true" description:"The readable name in the request's language; empty when neither the requested language nor the default language has a title, in which case a client shows the name"`
 	// Kind classifies the outcome.
 	Kind string `json:"kind" required:"true" enum:"success,failure,other" description:"Whether the action was done (success), was not done (failure), or neither (other)"`

@@ -203,6 +203,7 @@ The API is the package's godoc.
   no key of its own; it reads `authn.mfa.recent-window` from the global layer,
   with the multi-factor module's failure direction, and a read that cannot be
   made is the declared default.
+- **The descriptor declares the audit vocabulary of the rows this module writes.** Its `audit.Vocabulary` names the twelve actions under the title keys `<action>.title`, and the module's message catalog carries eleven of the titles in zh-CN and en-US. `authn.session.revoke` is declared under the same key without the text, which lives in `authn.session`; `authn.serviceaccount` declares the four `authn.account.*` actions under the keys whose text lives here. The general outcomes belong to `audit.admin`.
 
 ## Running it
 

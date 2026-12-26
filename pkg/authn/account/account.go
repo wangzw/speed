@@ -87,7 +87,7 @@ func Module() core.Module {
 			{Token: (*authn.UsernameReservation)(nil), Exclusive: true},
 			{Token: (*provisioning.MembershipWriter)(nil), Exclusive: true},
 		},
-		Resources: []any{schema(), settingsSchema(), messageCatalog, db.Migrations{FS: migrationsFS}},
+		Resources: []any{schema(), settingsSchema(), vocabulary(), messageCatalog, db.Migrations{FS: migrationsFS}},
 
 		Prepare: func(_ context.Context, reg *core.Registry) (core.Enablement, error) {
 			reader, err := readerOf(reg)

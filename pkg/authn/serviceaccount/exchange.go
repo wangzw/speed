@@ -17,7 +17,7 @@ const (
 	actionSecretExchange = "authn.secret.exchange" //nolint:gosec // G101: an audit action name, not a credential.
 	writeTimeout         = 5 * time.Second
 
-	exchangeOutcomeSuccess   = "success"
+	exchangeOutcomeSuccess   = audit.OutcomeSuccess
 	exchangeOutcomeInvalid   = "invalid"
 	exchangeOutcomeThrottled = "throttled"
 	exchangeOutcomeRevoked   = "revoked"

@@ -2,5 +2,10 @@
   "authn.serviceaccount.secret-max-ttl.title": "服务密钥的最长有效期",
   "authn.serviceaccount.secret-max-ttl.description": "一把服务密钥最多能用多久。设为 0 则不限，签发时可以不带到期时间；不为 0 时签发必须带到期时间，且不得晚于这个期限。只在签发时检查，已有的密钥不受影响。",
   "authn.serviceaccount.secret-retention.title": "失效服务密钥的保留时长",
-  "authn.serviceaccount.secret-retention.description": "已过期或已撤销的服务密钥记录还保留多久，过后由清理任务删除。"
+  "authn.serviceaccount.secret-retention.description": "已过期或已撤销的服务密钥记录还保留多久，过后由清理任务删除。",
+  "authn.secret.create.title": "签发服务密钥",
+  "authn.secret.revoke.title": "撤销服务密钥",
+  "authn.secret.exchange.title": "用服务密钥换取令牌",
+  "authn.serviceaccount.outcome.invalid": "凭据无效",
+  "authn.serviceaccount.outcome.revoked": "凭据已撤销"
 }

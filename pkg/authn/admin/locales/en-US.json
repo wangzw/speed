@@ -1,0 +1,13 @@
+{
+  "authn.account.create.title": "Create account",
+  "authn.account.update.title": "Update account",
+  "authn.account.disable.title": "Disable or enable account",
+  "authn.account.delete.title": "Delete account",
+  "authn.account.password.title": "Reset account password",
+  "authn.mfa.reset.title": "Reset two-step verification",
+  "authn.membership.set.title": "Set membership",
+  "authn.membership.remove.title": "Remove membership",
+  "authn.idp.put.title": "Save identity provider",
+  "authn.idp.delete.title": "Delete identity provider",
+  "authn.idp.domain.title": "Manage identity provider domains"
+}

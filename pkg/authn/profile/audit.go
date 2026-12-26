@@ -10,11 +10,18 @@ import (
 
 const (
 	actionProfileUpdate = "authn.profile.update"
-	outcomeSuccess      = "success"
+	outcomeSuccess      = audit.OutcomeSuccess
 
 	detailChange  = "change"
 	changeProfile = "profile"
 )
+
+// vocabulary declares the action this module writes.
+func vocabulary() audit.Vocabulary {
+	return audit.Vocabulary{Actions: []audit.ActionTerm{
+		{Name: actionProfileUpdate, TitleKey: actionProfileUpdate + ".title"},
+	}}
+}
 
 func (p *product) auditProfile(ctx context.Context, account authn.AccountID) {
 	if p.audit == nil {

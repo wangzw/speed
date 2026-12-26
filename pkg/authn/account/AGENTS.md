@@ -285,6 +285,7 @@ The API is the package's godoc and the interface comments in `pkg/authn`.
   direction `downgrade`; a move back to `argon2id` writes nothing. The config
   schema no longer carries the item: a config file naming it fails startup as an
   unknown key.
+- **This module is the one declaration of the relaxed-setting audit row.** Its `audit.Vocabulary` names `authn.settings.relaxed` and the outcome `relaxed` (kind `other`), with both titles in its catalog in zh-CN and en-US; the other modules that write the row do not declare it again.
 
 ## How to run it
 

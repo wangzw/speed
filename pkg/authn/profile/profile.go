@@ -51,6 +51,8 @@ func Module() core.Module {
 			{Token: (*log.Logger)(nil), Optional: true},
 		},
 		Resources: []any{
+			vocabulary(),
+			messageCatalog,
 			profileSpec,
 			operations,
 		},

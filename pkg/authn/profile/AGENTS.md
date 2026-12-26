@@ -144,6 +144,7 @@ configuration that is `/api/v1/auth`, so the two routes are `/api/v1/auth/me`.
   an RFC 3339 instant in UTC ending in `Z`; an absent time is `null`, and the
   field is declared nullable (ADR-api-time-format). The write view gives the
   self-writable fields as they stand after the write.
+- **The descriptor declares the audit vocabulary of the rows this module writes.** Its `audit.Vocabulary` names `authn.profile.update` under the title key `<action>.title`, and the module's message catalog carries its title in zh-CN and en-US.
 
 ## Running it
 

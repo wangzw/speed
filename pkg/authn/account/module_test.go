@@ -14,7 +14,7 @@ import (
 	"github.com/vislake/speed/pkg/log"
 )
 
-// The descriptor requires the database, delivers the eight capabilities exclusively, and declares its section, settings and migrations as resources.
+// The descriptor requires the database, delivers the eight capabilities exclusively, and declares its section, settings, vocabulary, message catalog and migrations as resources.
 func TestTheDescriptorStatesWhatTheDesignStates(t *testing.T) {
 	m := Module()
 	if m.Name != ModuleName || ModuleName != "authn.account" {
@@ -55,8 +55,8 @@ func TestTheDescriptorStatesWhatTheDesignStates(t *testing.T) {
 			t.Errorf("the capability %v is not one of the declared set", provision.Token)
 		}
 	}
-	if len(m.Resources) != 4 {
-		t.Errorf("Resources has %d entries, want the section, the settings, the message catalog and the migrations", len(m.Resources))
+	if len(m.Resources) != 5 {
+		t.Errorf("Resources has %d entries, want the section, the settings, the vocabulary, the message catalog and the migrations", len(m.Resources))
 	}
 }
 

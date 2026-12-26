@@ -87,6 +87,7 @@ func Module() core.Module {
 		},
 		Resources: []any{
 			settingsSchema(),
+			vocabulary(),
 			messageCatalog,
 			db.Migrations{FS: migrationsFS},
 			impersonationSpec,

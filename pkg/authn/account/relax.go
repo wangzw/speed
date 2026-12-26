@@ -59,6 +59,18 @@ const (
 	relaxedOutcome = "relaxed"
 )
 
+// vocabulary declares the relaxed-setting action and outcome this module writes.
+func vocabulary() audit.Vocabulary {
+	return audit.Vocabulary{
+		Actions: []audit.ActionTerm{
+			{Name: relaxedAction, TitleKey: relaxedAction + ".title"},
+		},
+		Outcomes: []audit.OutcomeTerm{
+			{Name: relaxedOutcome, TitleKey: "authn.account.outcome." + relaxedOutcome, Kind: audit.OutcomeKindOther},
+		},
+	}
+}
+
 func (p *product) onSettingsChanged(ctx context.Context, evt event.Event) error {
 	var change settings.Change
 	if err := event.DecodePayload(evt.Payload, &change); err != nil {

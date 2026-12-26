@@ -107,6 +107,7 @@ func Module() core.Module {
 			feature.Spec{Name: ModuleName},
 			schema(),
 			settingsSchema(),
+			vocabulary(),
 			messageCatalog,
 			db.Migrations{FS: migrationsFS},
 		},

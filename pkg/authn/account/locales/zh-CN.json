@@ -34,5 +34,7 @@
   "authn.account.signup.option.closed": "关闭",
   "authn.account.signup.option.open": "开放",
   "authn.account.password-signup.option.closed": "关闭",
-  "authn.account.password-signup.option.open": "开放"
+  "authn.account.password-signup.option.open": "开放",
+  "authn.settings.relaxed.title": "放宽安全设置",
+  "authn.account.outcome.relaxed": "已放宽"
 }

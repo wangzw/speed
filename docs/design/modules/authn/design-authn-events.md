@@ -155,20 +155,21 @@
 |---|---|---|---|
 | `authn.login` | 账户标识（失败时空） | `success`、`failed`、`throttled`、`refused` | 尽力 |
 | `authn.signup` | 账户标识（成功时；失败时为空） | `success`、`refused`、`throttled` | 尽力 |
-| `authn.logout`、`authn.session.revoke` | 会话标识（批量撤销时逐个会话各占一行） | `success` | 尽力；管理员撤销他人会话时强制 |
+| `authn.logout`、`authn.session.revoke` | 会话标识（批量撤销时逐个会话各占一行） | `success`；管理员撤销他人会话的动作失败时补 `failed` | 尽力；管理员撤销他人会话时强制 |
 | `authn.password.change`、`authn.factor.enroll`、`authn.factor.remove`、`authn.binding.link`、`authn.binding.unlink` | 账户标识 | `success`、`denied` | 尽力 |
-| `authn.mfa.reset` | 账户标识 | `success` | 强制 |
-| `authn.account.password` | 账户标识 | `success`、`denied` | 强制（管理员重置口令） |
+| `authn.mfa.reset` | 账户标识 | `success`、`failed` | 强制 |
+| `authn.account.password` | 账户标识 | `success`、`denied`、`failed` | 强制（管理员重置口令） |
 | `authn.password.reset` | 账户标识 | `attempted`、`success`、`denied` | 强制（匿名口令重置） |
 | `authn.settings.relaxed` | 设置键名 | `relaxed` | 尽力（只含键名与方向，不含值） |
-| `authn.account.create`、`authn.account.disable`、`authn.account.delete`、`authn.account.update` | 账户标识 | `success`、`denied` | 强制，删除用户账户的行除外：`authn.admin` 在删除提交之后尽力写它。服务账户的建立、改名、停用、启用与删除经 `authn.serviceaccount` 的路由时由它写；平台运营者经管理面的账户路由写服务账户时由 `authn.admin` 写，删除服务账户的行同样在动作之前写；其中账户的 `PATCH`、状态与删除路由写的行在明细里带 `tenant`，取该服务账户所属租户的标识（[design-authn-admin](design-authn-admin.md#处理器的判定顺序)） |
-| `authn.membership.set`、`authn.membership.remove` | 账户标识 | `success`、`denied` | 强制 |
+| `authn.account.create`、`authn.account.disable`、`authn.account.delete`、`authn.account.update` | 账户标识 | `success`、`denied`、`failed` | 强制，删除用户账户的行除外：`authn.admin` 在删除提交之后尽力写它。服务账户的建立、改名、停用、启用与删除经 `authn.serviceaccount` 的路由时由它写；平台运营者经管理面的账户路由写服务账户时由 `authn.admin` 写，删除服务账户的行同样在动作之前写；其中账户的 `PATCH`、状态与删除路由写的行在明细里带 `tenant`，取该服务账户所属租户的标识（[design-authn-admin](design-authn-admin.md#处理器的判定顺序)） |
+| `authn.profile.update` | 账户标识 | `success` | 尽力；由 `authn.profile` 写，明细只带 `change=profile` |
+| `authn.membership.set`、`authn.membership.remove` | 账户标识 | `success`、`denied`、`failed` | 强制 |
 | `authn.invitation.issue` | 邀请标识 | `success`、`failed` | 强制 |
 | `authn.invitation.accept` | 邀请标识 | `success`、`failed` | 强制 |
 | `authn.invitation.resend`、`authn.invitation.revoke` | 邀请标识 | `success`、`failed` | 强制（接受结算的撤销为尽力） |
 | `authn.invitation.deliver` | 邀请标识 | `failed` | 尽力 |
-| `authn.idp.put`、`authn.idp.delete`、`authn.idp.domain` | IdP 标识 | `success`、`denied` | 强制 |
-| `authn.secret.create`、`authn.secret.revoke` | 服务账户标识 | `success` | 强制；由 `authn.serviceaccount` 写，明细带 `secret_id` |
+| `authn.idp.put`、`authn.idp.delete`、`authn.idp.domain` | IdP 标识 | `success`、`denied`、`failed` | 强制 |
+| `authn.secret.create`、`authn.secret.revoke` | 服务账户标识 | `success`、`failed` | 强制；由 `authn.serviceaccount` 写，明细带 `secret_id` |
 | `authn.secret.exchange` | 服务账户标识（客户端标识不对应服务账户时为空） | `success`、`invalid`、`throttled`、`revoked` | 尽力；由 `authn.serviceaccount` 写 |
 | `authn.impersonation.start` | 目标账户标识 | `granted`、`denied`、`failed` | 强制；`Purpose` 是理由 |
 | `authn.impersonation.end`、`authn.impersonation.revoke` | 目标账户标识 | `success` | 尽力；结束总是允许 |
@@ -179,6 +180,8 @@
 | `authn.sso.reject` | IdP 标识 | `signature`、`audience`、`time`、`replay`、`in-response-to`、`issuer`、`destination`、`other` | 尽力 |
 
 **`authn.login` 的失败结果早先写作 `failure`。** 新写的行一律是 `failed`，与其余动作的失败拼写和指标 `authn.login.completions` 一致；已经落表的 `failure` 行不改写，审计的取值词汇把它登记为 `failed` 的旧拼写（[audit](../audit/design-audit.md) 的取值词汇）。
+
+**动作表里的动作与写入方自定的结果，由写它的模块以审计的取值词汇声明**（[audit](../audit/design-audit.md) 的取值词汇）。通用结果 `success`、`failed`、`denied`、`refused`、`throttled` 由 audit.admin 声明，写入方不重复。几个模块共写的名字各自声明同一个名字与同一个键，中英文案只放在其中一个模块的目录里，哪个模块承载写在各模块文档的实现状态里。`authn.settings.relaxed` 与结果 `relaxed`（类别 `other`）是例外：十余个模块写它，只由 `authn.account` 声明并承载文案，其余写入方不重复声明。它们大多取用 `authn.account` 独占交付的接口，装配里有它们就有这份声明；`authn.sso`、`authn.sms`、`authn.static` 不依赖 `authn.account`，缺它的装配里这几处写的放宽行按原名显示。
 
 **邀请的写行都带 `action_id` 与 `tenant`，签发另带 `role`，接受另带 `role` 与 `invited_by`。** `authn.invitation.issue`、`authn.invitation.accept`、`authn.invitation.resend`、`authn.invitation.revoke` 与 `authn.invitation.deliver` 的对象都是邀请标识。签发带角色时明细写 `role`，邀请没有角色时不写这个键；接受写实际绑定角色，有就写，并写邀请人的账户标识。接受结算的三处系统撤销——接受遇到已停用的成员关系、接受遇到已删除的租户、接受时角色复核失败——各写一条尽力档撤销行，明细在 `action_id` 与 `tenant` 之外带 `reason_class`，取上表对应的 `invitation-*` 类别；这些行的 `actor` 是正在接受邀请的账户，即请求上下文的责任键，不是邀请人或管理员。强制档的成功行与通知失败的尽力档行在明细里带 `action_id` 与 `tenant`；动作失败时补写的行明细只带 `action_id`，以它关联同一次动作的成功行。明细都不带地址与令牌。
 

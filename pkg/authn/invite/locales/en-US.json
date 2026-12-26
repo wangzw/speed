@@ -14,5 +14,10 @@
   "authn.invite.probe-token-limit.title": "Probes per invitation token",
   "authn.invite.probe-token-limit.description": "The times one acceptance token may be presented in one probe window. The count is kept by the token's digest and never stores the token.",
   "authn.invite.probe-client-limit.title": "Probes per client address",
-  "authn.invite.probe-client-limit.description": "The acceptance probes one client address may make in one probe window; IPv6 addresses are counted by their /64 network."
+  "authn.invite.probe-client-limit.description": "The acceptance probes one client address may make in one probe window; IPv6 addresses are counted by their /64 network.",
+  "authn.invitation.issue.title": "Send invitation",
+  "authn.invitation.accept.title": "Accept invitation",
+  "authn.invitation.resend.title": "Resend invitation",
+  "authn.invitation.revoke.title": "Revoke invitation",
+  "authn.invitation.deliver.title": "Deliver invitation notice"
 }

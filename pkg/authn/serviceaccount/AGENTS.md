@@ -81,6 +81,7 @@ mounting the platform and tenant management routes.
 - `authn.token` drops its built-in `client_credentials` grant; this module is
   its only implementation. The token module accepts a service token only while
   its sealed grant table holds this handler.
+- **The descriptor declares the audit vocabulary of the rows this module writes.** The four `authn.account.*` actions are declared under the keys `authn.admin` carries the text for; `authn.secret.create`, `authn.secret.revoke`, `authn.secret.exchange` and the exchange outcomes `invalid` and `revoked` carry their titles in this module's catalog, in zh-CN and en-US.
 
 ## Running it
 

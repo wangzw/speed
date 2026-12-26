@@ -19,8 +19,17 @@ import (
 const (
 	actionLogout        = "authn.logout"
 	actionSessionRevoke = "authn.session.revoke"
-	outcomeSuccess      = "success"
+	outcomeSuccess      = audit.OutcomeSuccess
 )
+
+// vocabulary declares the actions this module writes. authn.admin declares
+// authn.session.revoke under the same name and key; the messages live here.
+func vocabulary() audit.Vocabulary {
+	return audit.Vocabulary{Actions: []audit.ActionTerm{
+		{Name: actionLogout, TitleKey: actionLogout + ".title"},
+		{Name: actionSessionRevoke, TitleKey: actionSessionRevoke + ".title"},
+	}}
+}
 
 const typePrefix = "urn:speed:authn:"
 

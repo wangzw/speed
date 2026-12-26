@@ -130,6 +130,7 @@ The API is the package's godoc.
   `absolute-timeout`, `token-absolute-timeout`, `sso-absolute-timeout` and
   `check-ttl`, each relaxing in the `increase` direction (`relax.go`,
   `TestARelaxingChangeWritesAWarnAndAnAuditRow`).
+- **The descriptor declares the audit vocabulary of the rows this module writes.** Its `audit.Vocabulary` names `authn.logout` and `authn.session.revoke` under the title keys `<action>.title`, and the module's message catalog carries their titles in zh-CN and en-US. `authn.admin` declares `authn.session.revoke` under the same key without the text. `authn.settings.relaxed` and its outcome `relaxed` are declared by `authn.account`, not here.
 
 ## Running it
 

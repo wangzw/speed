@@ -711,5 +711,6 @@ stateDiagram-v2
 | 到期行的清扫协程 | 已实现 | `pkg/authn/session/sweep.go` |
 | `authn.session.revoked` 事件的发布与订阅、`authn.impersonation.ended` 的订阅、`authn.session.operations` 指标 | 已实现 | `pkg/authn/session/lifecycle.go`；`pkg/authn/session/status.go` |
 | operation 声明（Cookie 与 204 应答）与 OpenAPI（[REF-openapi](../../../references.md)）片段生成 | 已实现 | `pkg/authn/session/operations.go`；`pkg/authn/session/openapi_generated_test.go`；片段 `pkg/authn/session/openapi/session.json` |
+| 审计取值词汇的声明（`authn.logout` 与 `authn.session.revoke` 带中英标题，后者也由 `authn.admin` 同名同键声明；放宽行由 `authn.account` 声明） | 已实现 | `pkg/authn/session/routes.go` `vocabulary`；`pkg/authn/session/messages.go`；`pkg/authn/session/vocabulary_test.go` |
 
 浏览器自行附带的凭据下的跨源检查由网关执行，它的实现状态由 [design-authn-gate](design-authn-gate.md) 承载。

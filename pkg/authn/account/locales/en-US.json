@@ -34,5 +34,7 @@
   "authn.account.signup.option.closed": "Closed",
   "authn.account.signup.option.open": "Open",
   "authn.account.password-signup.option.closed": "Closed",
-  "authn.account.password-signup.option.open": "Open"
+  "authn.account.password-signup.option.open": "Open",
+  "authn.settings.relaxed.title": "Relax security setting",
+  "authn.account.outcome.relaxed": "Relaxed"
 }
