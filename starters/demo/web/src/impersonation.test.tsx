@@ -545,6 +545,8 @@ const PICKER_ACCOUNT = {
   created_at: '2026-10-15T12:00:00Z',
 } as const
 
+const START_REASON = 'Support case investigation'
+
 async function pickStartAccount(
   user: ReturnType<typeof userEvent.setup>,
 ): Promise<void> {
@@ -557,6 +559,10 @@ async function pickStartAccount(
     await screen.findByRole('option', {
       name: `${PICKER_ACCOUNT.display_name} (target-one)`,
     }),
+  )
+  await user.type(
+    screen.getByLabelText(tAdmin('impersonations.start.reasonLabel')),
+    START_REASON,
   )
 }
 
