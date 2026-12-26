@@ -1190,7 +1190,7 @@ test.describe('the tenant administrator manages the organization', () => {
         ).toBeVisible()
         await unbindDialog
           .getByRole('button', {
-            name: copy('adminUi', 'common.confirm'),
+            name: copy('adminUi', 'members.panel.unbindConfirm'),
             exact: true,
           })
           .click()
@@ -1262,7 +1262,7 @@ test.describe('the tenant administrator manages the organization', () => {
         ).toBeVisible()
         await suspendDialog
           .getByRole('button', {
-            name: copy('adminUi', 'common.confirm'),
+            name: copy('adminUi', 'members.suspendConfirm'),
             exact: true,
           })
           .click()
@@ -1314,7 +1314,7 @@ test.describe('the tenant administrator manages the organization', () => {
         await expect(resumeDialog).toBeVisible()
         await resumeDialog
           .getByRole('button', {
-            name: copy('adminUi', 'common.confirm'),
+            name: copy('adminUi', 'members.resumeConfirm'),
             exact: true,
           })
           .click()
@@ -1549,7 +1549,7 @@ test.describe('the tenant administrator manages the organization', () => {
         ).toBeVisible()
         await resendDialog
           .getByRole('button', {
-            name: copy('adminUi', 'common.confirm'),
+            name: copy('adminUi', 'invitations.resendConfirm'),
             exact: true,
           })
           .click()
@@ -1721,7 +1721,7 @@ test.describe('the tenant administrator manages the organization', () => {
         await expect(revokeDialog).toBeVisible()
         await revokeDialog
           .getByRole('button', {
-            name: copy('adminUi', 'common.confirm'),
+            name: copy('adminUi', 'invitations.revokeConfirm'),
             exact: true,
           })
           .click()
@@ -3813,7 +3813,7 @@ test.describe('the organization profile page belongs to its owner', () => {
           exact: true,
         })
         .getByRole('button', {
-          name: copy('adminUi', 'common.confirm'),
+          name: copy('adminUi', 'members.suspendConfirm'),
           exact: true,
         })
         .click()

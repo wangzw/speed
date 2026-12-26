@@ -886,7 +886,7 @@ test('operator-onboards-tenant: an operator registers a tenant, invites its firs
       await expect(resendDialog).toBeVisible()
       await resendDialog
         .getByRole('button', {
-          name: copy('adminUi', 'common.confirm'),
+          name: copy('adminUi', 'invitations.resendConfirm'),
           exact: true,
         })
         .click()
