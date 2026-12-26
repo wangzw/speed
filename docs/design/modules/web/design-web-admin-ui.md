@@ -691,6 +691,8 @@ graph TD
 
 **就绪的确认步自动提交。** 流程落到就绪状态、下一步是 `complete` 时，这一步没有输入：`useStepUp` 自动以 `{step: 'complete'}` 提交它（同一 `seq` 只一次），对话框在此期间显示起手文案（`stepUp.starting`）；自动提交被拒时退回该步自带的确认按钮并渲染拒绝码，由用户手动重试。
 
+**步骤表单的字段与操作。** 步骤里的字段按名称取本包自己的文案：`identifier` 读作“邮箱或用户名”，`password` 读作“密码”，`phone` 读作“手机号”，`code` 读作“6 位验证码”；名称不在这张表里的字段照原名渲染，不猜译文。口令字段的 `autocomplete` 是 `current-password`，其余带 `secret` 的字段仍是 `one-time-code`。步骤要求 `identifier` 时，对话框用会话快照里本人的用户名标识预填，并设为只读（只读而不是禁用，值仍可读、可聚焦、在 Tab 顺序里），字段下附“这是你当前登录的账户。”；本人没有用户名标识，或会话处于代为操作中时，该字段不预填，保持可编辑。步骤显示时，取消与验证（或该步自己的主要动作）排在同一个操作行里，主要动作在最右，对话框底部不再另设取消；没有步骤可显示的状态（起手中、自动提交中、无法升级、起手失败）仍由对话框底部的操作行给出取消。这与 account-ui 的加强认证对话框一致，字段标签的词汇各包自有。
+
 **前往账户设置的目的地由宿主给出。** 对话框不持有任何宿主路径：`AdminShell` 的 `accountHref` 经包内上下文交给对话框，形态同 `invitationLink`；链接经壳的页内导航接口就地路由，壳未给回调时是普通链接。
 
 **本人因素的读不经操作束。** 操作束收的是管理面的读写；本人账户的因素读是运营者对自己会话的调用，与代为操作页的自身会话区同类：对话框直接调用生成的 `useAuthnMfaFactors`，跑在宿主的查询客户端上，不进操作束，宿主因此无法经操作束替换它。
@@ -772,6 +774,7 @@ graph TD
 | 白名单外的码 | 渲染通用失败文本，不渲染裸键 |
 | 加强认证对话框读本人因素已落定且没有启用的因素 | 渲染先添加验证方式的提示，不发起流程；`accountHref` 缺省时不渲染前往入口 |
 | 加强认证对话框读本人因素失败 | 不判定为没有因素，照常发起流程，由服务端的拒绝决定 |
+| 加强认证步骤要求 `identifier`，而本人没有用户名标识或会话处于代为操作中 | 标识字段不预填、保持可编辑，由服务端对答复的判定决定 |
 | 加强认证对话框起手失败（既非 401 加强认证强度不足，也非会话仍成立时的 400），或回答被 `authn.flow_invalid` 拒绝 | 该码的失败横幅、重新起手与取消，不渲染描述正文与步骤表单 |
 | 已有数据的读刷新失败（非 403） | 内容保留，其上渲染陈旧提示与重试；重试发出后提示卸载，再次失败时重新挂载 |
 | 已有数据的读刷新答 403 | 权限拒绝占位替换内容，不给 `staleState`、不给重试 |
@@ -870,6 +873,7 @@ graph TD
 | 读的陈旧提示、刷新忙态与详情页 404 占位 | 已实现 | `web/packages/admin-ui/src/internal/async-section.tsx` `AdminAsyncSection`、`refreshing`、`notFoundState`、`isNotFound`；`web/packages/admin-ui/src/TenantDetailPage.tsx` `TenantDetailPage`；`web/packages/admin-ui/src/AuditDetailPage.tsx` `AuditDetailPage`；`web/packages/admin-ui/src/AccountsPage.tsx` `AccountsPage` |
 | 租户选择器的加载、失败与空态 | 已实现 | `web/packages/admin-ui/src/internal/tenant-scope.tsx` `TenantScope` |
 | 加强认证对话框的失败情形 | 已实现 | `web/packages/admin-ui/src/internal/step-up-challenge.tsx` `StepUpChallenge`；`web/packages/admin-ui/src/internal/flow-step.tsx` `FlowStep` |
+| 加强认证步骤的字段取本地化标签、口令字段取 `current-password`、标识预填本人用户名并只读、取消与验证同处一行 | 已实现 | `web/packages/admin-ui/src/internal/flow-step.tsx` `FlowStep`；`web/packages/admin-ui/src/internal/step-up-challenge.tsx` `lockedFieldsOf`；`web/packages/admin-ui/src/locales/zh-CN.json`、`en-US.json` `stepUp.field.*`、`stepUp.lockedIdentifierHelp` |
 | TOTP 登记步以二维码与手动密钥渲染，URI 不作文本 | 已实现 | `web/packages/admin-ui/src/internal/flow-step.tsx` `FlowStep`、`TotpEnrollStep`；`web/packages/auth-core/src/otpauth.ts` `parseOtpauth`、`formatSecretForDisplay`；`web/packages/ui-kit/src/components/TotpEnrollmentPanel.tsx` `TotpEnrollmentPanel` |
 | 通行密钥仪式失败各取自身文案（含设备已登记，通用句按登记与登录区分） | 已实现 | `web/packages/admin-ui/src/internal/flow-step.tsx` `webauthnErrorKey`；`web/packages/admin-ui/src/locales/zh-CN.json`、`en-US.json` |
 | 写入失败的裸 403 与裸 401 文案 | 已实现 | `web/packages/admin-ui/src/internal/error-text.ts` `useAdminUiErrorText`；`web/packages/admin-ui/src/locales/zh-CN.json`、`en-US.json` |

@@ -71,6 +71,61 @@ describe('StepUpChallenge actions in Chromium', () => {
     }
   })
 
+  // At the password step cancel and verify share one row with verify rightmost.
+  it('keeps cancel and verify on one row at the password step, verify rightmost', async () => {
+    await page.viewport(900, 900)
+    bindAdminRequest((call) => {
+      if (call.method === 'GET' && call.path === '/api/v1/auth/factors') {
+        return { factors: [ACTIVE_FACTOR] }
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    })
+    const session: AuthSession = {
+      ...createStepUpSession(),
+      startAuthenticatedFlow: () =>
+        Promise.resolve<AuthnFlowState>({
+          seq: 1,
+          state: 'first',
+          next: {
+            kind: 'challenge',
+            fields: [
+              { name: 'identifier', kind: 'text', required: true },
+              { name: 'password', kind: 'password', secret: true, required: true },
+            ],
+          },
+        }),
+    }
+    renderWithProviders(
+      <StepUpChallenge
+        open
+        session={session}
+        onSuccess={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+      { language: 'en-US' },
+    )
+
+    await screen.findByLabelText(enUS.stepUp.field.password, {
+      exact: false,
+    })
+    const cancel = screen.getByRole('button', { name: enUS.common.cancel })
+    const verify = screen.getByRole('button', { name: enUS.stepUp.submit })
+    const cancelBox = cancel.getBoundingClientRect()
+    const verifyBox = verify.getBoundingClientRect()
+
+    expect(Math.abs(cancelBox.top - verifyBox.top)).toBeLessThanOrEqual(1)
+    expect(verifyBox.left - cancelBox.right).toBeCloseTo(ACTION_GAP, 0)
+
+    const row = verify.closest<HTMLElement>('[data-action-row]')
+    expect(row).not.toBeNull()
+    expect(cancel.closest('[data-action-row]')).toBe(row)
+    const rowBox = (row as HTMLElement).getBoundingClientRect()
+    const contentRight =
+      rowBox.right -
+      Number.parseFloat(getComputedStyle(row as HTMLElement).paddingRight)
+    expect(Math.abs(verifyBox.right - contentRight)).toBeLessThanOrEqual(1)
+  })
+
   it('leaves a visible gap between the failure alert and the first field', async () => {
     await page.viewport(900, 900)
     bindAdminRequest((call) => {
@@ -272,7 +327,10 @@ describe('StepUpChallenge focus in Chromium', () => {
     await user.click(
       await screen.findByRole('button', { name: zhCN.stepUp.factorKind.totp }),
     )
-    await user.type(await screen.findByLabelText(/code/i), '123456')
+    await user.type(
+      await screen.findByLabelText(zhCN.stepUp.codeLabel, { exact: false }),
+      '123456',
+    )
     const submit = screen.getByRole('button', { name: zhCN.stepUp.submit })
     await user.click(submit)
     await screen.findByText(

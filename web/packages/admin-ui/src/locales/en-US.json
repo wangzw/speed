@@ -228,6 +228,12 @@
     "description": "This action asks for a stronger or more recent sign-in. Complete one verification to continue.",
     "starting": "Starting verification…",
     "submit": "Verify",
+    "field": {
+      "identifier": "Email or username",
+      "password": "Password",
+      "phone": "Phone number"
+    },
+    "lockedIdentifierHelp": "This is the account you are signed in as.",
     "factorKind": {
       "totp": "Authenticator app",
       "webauthn": "Passkey",

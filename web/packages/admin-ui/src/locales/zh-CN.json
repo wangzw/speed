@@ -228,6 +228,12 @@
     "description": "该操作要求更强或更新的身份验证，请先完成一次验证。",
     "starting": "正在开始验证…",
     "submit": "验证",
+    "field": {
+      "identifier": "邮箱或用户名",
+      "password": "密码",
+      "phone": "手机号"
+    },
+    "lockedIdentifierHelp": "这是你当前登录的账户。",
     "factorKind": {
       "totp": "身份验证器应用",
       "webauthn": "通行密钥",

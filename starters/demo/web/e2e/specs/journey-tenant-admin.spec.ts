@@ -2359,7 +2359,7 @@ test.describe('an impersonated session hides the organization', () => {
           })
           .click()
         const codeField = dialog.getByRole('textbox', {
-          name: 'code',
+          name: copy('adminUi', 'stepUp.codeLabel'),
           exact: true,
         })
         await expect(codeField).toBeVisible()

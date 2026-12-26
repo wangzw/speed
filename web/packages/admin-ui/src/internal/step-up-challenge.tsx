@@ -16,7 +16,7 @@ import {
   useAuthnProfileGet,
 } from '@speed/api-sdk'
 import type { AuthSession, StepUpReason } from '@speed/auth-core'
-import type { AuthnFlowAnswer } from '@speed/auth-core'
+import type { AuthnFlowAnswer, AuthnStep } from '@speed/auth-core'
 import { useStepUp } from '@speed/auth-core'
 import {
   ActionButton,
@@ -260,6 +260,15 @@ function StepUpFlow({
   const serverFailure = errorCode !== null && ceremonyError === null
   // A throttled answer holds the primary action until its wait elapses.
   const waiting = retryAfterSeconds !== null
+  const stepShown =
+    step !== null &&
+    !terminalFailure &&
+    !unavailable &&
+    !starting &&
+    !autoCompleting
+  const cancelButton = (
+    <ActionButton onClick={onCancel}>{t('common.cancel')}</ActionButton>
+  )
 
   // End the session -- forgetting the refused write -- so the host's gate
   // converges on its sign-in; the local state clears even if the revoke fails.
@@ -336,6 +345,8 @@ function StepUpFlow({
                       unavailableDescribedBy={waiting ? waitTextId : undefined}
                       ceremonyError={ceremonyError}
                       onCeremonyError={setCeremonyError}
+                      secondaryAction={cancelButton}
+                      lockedFields={lockedFieldsOf(step, session)}
                     />
                   </>
                 ) : null}
@@ -344,25 +355,50 @@ function StepUpFlow({
           </>
         )}
       </DialogContent>
-      <ActionRow sx={DIALOG_ACTIONS_SX}>
-        <ActionButton onClick={onCancel}>{t('common.cancel')}</ActionButton>
-        {terminalFailure ? (
-          <ActionButton
-            emphasis="primary"
-            unavailable={waiting}
-            unavailableDescribedBy={waiting ? waitTextId : undefined}
-            onClick={onRestart}
-          >
-            {t('stepUp.restart')}
-          </ActionButton>
-        ) : unavailable ? (
-          <ActionButton emphasis="primary" onClick={handleRelogin}>
-            {t('stepUp.relogin')}
-          </ActionButton>
-        ) : null}
-      </ActionRow>
+      {stepShown ? null : (
+        <ActionRow sx={DIALOG_ACTIONS_SX}>
+          {cancelButton}
+          {terminalFailure ? (
+            <ActionButton
+              emphasis="primary"
+              unavailable={waiting}
+              unavailableDescribedBy={waiting ? waitTextId : undefined}
+              onClick={onRestart}
+            >
+              {t('stepUp.restart')}
+            </ActionButton>
+          ) : unavailable ? (
+            <ActionButton emphasis="primary" onClick={handleRelogin}>
+              {t('stepUp.relogin')}
+            </ActionButton>
+          ) : null}
+        </ActionRow>
+      )}
     </>
   )
+}
+
+function lockedFieldsOf(
+  step: AuthnStep,
+  session: AuthSession,
+): Readonly<Record<string, string>> | undefined {
+  if (step.kind !== 'challenge') {
+    return undefined
+  }
+  const snapshot = session.getSnapshot()
+  if (snapshot.impersonating) {
+    return undefined
+  }
+  const username = snapshot.principal?.identifiers.find(
+    (identifier) => identifier.kind === 'username' && identifier.value !== '',
+  )?.value
+  if (
+    username === undefined ||
+    !step.fields.some((field) => field.name === 'identifier')
+  ) {
+    return undefined
+  }
+  return { identifier: username }
 }
 
 /**

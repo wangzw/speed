@@ -541,7 +541,7 @@ test('impersonation-for-support: the operator acts as a member and the record an
         .click()
 
       const codeField = dialog.getByRole('textbox', {
-        name: 'code',
+        name: copy('adminUi', 'stepUp.codeLabel'),
         exact: true,
       })
       await expect(codeField).toBeVisible()
@@ -620,7 +620,7 @@ test('impersonation-for-support: the operator acts as a member and the record an
       .click()
 
     const codeField = dialog.getByRole('textbox', {
-      name: 'code',
+      name: copy('adminUi', 'stepUp.codeLabel'),
       exact: true,
     })
     await expect(codeField).toBeVisible()

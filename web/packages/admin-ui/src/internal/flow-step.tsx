@@ -4,13 +4,13 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import CircularProgress from '@mui/material/CircularProgress'
 import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
-import type { AuthnStep } from '@speed/auth-core'
+import type { AuthnField, AuthnStep } from '@speed/auth-core'
 import type { AuthnFlowAnswer } from '@speed/auth-core'
 import { formatSecretForDisplay, parseOtpauth } from '@speed/auth-core/otpauth'
 import { WebauthnError, runWebauthn, webauthnStepOf } from '@speed/auth-core/webauthn'
@@ -22,6 +22,29 @@ import {
   useActivationGuard,
 } from '@speed/ui-kit'
 import { useAdminUiTranslation } from './translation.js'
+
+/** A name outside this map renders verbatim, never a translated guess. */
+const FIELD_LABEL_KEYS: Readonly<Record<string, string>> = {
+  identifier: 'stepUp.field.identifier',
+  password: 'stepUp.field.password',
+  phone: 'stepUp.field.phone',
+  code: 'stepUp.codeLabel',
+}
+
+function fieldLabel(name: string, t: (key: string) => string): string {
+  const key = FIELD_LABEL_KEYS[name]
+  return key === undefined ? name : t(key)
+}
+
+function fieldAutoComplete(field: AuthnField): string {
+  if (field.name === 'password') {
+    return 'current-password'
+  }
+  if (field.name === 'identifier') {
+    return 'username'
+  }
+  return field.secret === true ? 'one-time-code' : 'off'
+}
 
 /** The factor/enroll kinds the family has wording for; an unknown kind renders as given. */
 const FACTOR_KIND_KEYS: Readonly<Record<string, string>> = {
@@ -99,6 +122,10 @@ export interface FlowStepProps {
   readonly ceremonyError?: string | null
   /** Reports the ceremony's failure key, or null when a new attempt starts. */
   readonly onCeremonyError?: (errorKey: string | null) => void
+  /** The secondary action rendered before the step's primary action. */
+  readonly secondaryAction?: ReactNode
+  /** Values fixed for the named fields, shown read-only and sent with the answer. */
+  readonly lockedFields?: Readonly<Record<string, string>>
 }
 
 export function FlowStep({
@@ -112,6 +139,8 @@ export function FlowStep({
   unavailableDescribedBy,
   ceremonyError,
   onCeremonyError,
+  secondaryAction,
+  lockedFields,
 }: FlowStepProps) {
   const { t } = useAdminUiTranslation()
   // The free-text answer of a TOTP code field, and a `challenge` step's fields.
@@ -123,13 +152,14 @@ export function FlowStep({
   // field must be refused while the answer is in flight or the step is held.
   const handleSubmit = (event: FormEvent): void => {
     event.preventDefault()
-    onSubmit({ step: answerStep, input: { ...values } })
+    onSubmit({ step: answerStep, input: { ...values, ...lockedFields } })
   }
   const guardedSubmit = useActivationGuard(handleSubmit, { busy, unavailable })
 
   if (step.kind === 'complete') {
     return (
       <ActionRow sx={{ mt: 2 }}>
+        {secondaryAction}
         <ActionButton
           type="button"
           emphasis="primary"
@@ -150,6 +180,9 @@ export function FlowStep({
         <Typography variant="body2" color="text.secondary">
           {t('stepUp.redirectNotice')}
         </Typography>
+        {secondaryAction === undefined ? null : (
+          <ActionRow sx={{ mt: 1.5 }}>{secondaryAction}</ActionRow>
+        )}
       </Box>
     )
   }
@@ -180,6 +213,9 @@ export function FlowStep({
             {factorLabels[index] ?? factorKindLabel(factor.kind, t)}
           </ActionButton>
         ))}
+        {secondaryAction === undefined ? null : (
+          <Box sx={{ alignSelf: 'flex-start', mt: 0.5 }}>{secondaryAction}</Box>
+        )}
       </Box>
     )
   }
@@ -204,6 +240,9 @@ export function FlowStep({
             {factorKindLabel(kind, t)}
           </ActionButton>
         ))}
+        {secondaryAction === undefined ? null : (
+          <Box sx={{ alignSelf: 'flex-start', mt: 0.5 }}>{secondaryAction}</Box>
+        )}
       </Box>
     )
   }
@@ -221,6 +260,7 @@ export function FlowStep({
           unavailable={unavailable}
           unavailableDescribedBy={unavailableDescribedBy}
           onSubmit={(code) => onSubmit({ step: answerStep, input: { code } })}
+          secondaryAction={secondaryAction}
         />
       )
     }
@@ -236,6 +276,7 @@ export function FlowStep({
         unavailableDescribedBy={unavailableDescribedBy}
         ceremonyError={ceremonyError}
         onCeremonyError={onCeremonyError}
+        secondaryAction={secondaryAction}
       />
     )
   }
@@ -244,20 +285,32 @@ export function FlowStep({
   return (
     <Box component="form" onSubmit={guardedSubmit} sx={{ mt: 2 }}>
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-        {step.fields.map((field) => (
-          <TextField
-            key={field.name}
-            label={field.name}
-            type={field.secret === true ? 'password' : 'text'}
-            value={values[field.name] ?? ''}
-            onChange={(event) => setValues({ ...values, [field.name]: event.target.value })}
-            required={field.required === true}
-            fullWidth
-            autoComplete={field.secret === true ? 'one-time-code' : 'off'}
-          />
-        ))}
+        {step.fields.map((field) => {
+          const locked = lockedFields?.[field.name]
+          return (
+            <TextField
+              key={field.name}
+              label={fieldLabel(field.name, t)}
+              type={field.secret === true ? 'password' : 'text'}
+              value={locked ?? values[field.name] ?? ''}
+              onChange={(event) => setValues({ ...values, [field.name]: event.target.value })}
+              slotProps={{
+                input: { readOnly: locked !== undefined || busy },
+              }}
+              helperText={
+                locked !== undefined && field.name === 'identifier'
+                  ? t('stepUp.lockedIdentifierHelp')
+                  : undefined
+              }
+              required={field.required === true}
+              fullWidth
+              autoComplete={fieldAutoComplete(field)}
+            />
+          )
+        })}
       </Box>
       <ActionRow sx={{ mt: 2 }}>
+        {secondaryAction}
         <ActionButton
           type="submit"
           emphasis="primary"
@@ -286,6 +339,8 @@ interface TotpEnrollStepProps {
   readonly unavailableDescribedBy?: string
   /** Reports the trimmed code; the caller answers the flow with it. */
   readonly onSubmit: (code: string) => void
+  /** The secondary action rendered before the confirm action. */
+  readonly secondaryAction?: ReactNode
 }
 
 /**
@@ -301,6 +356,7 @@ function TotpEnrollStep({
   unavailable = false,
   unavailableDescribedBy,
   onSubmit,
+  secondaryAction,
 }: TotpEnrollStepProps) {
   const { t } = useAdminUiTranslation()
   const otpauth = useMemo(() => {
@@ -352,6 +408,7 @@ function TotpEnrollStep({
       codeLabel={t('stepUp.codeLabel')}
       code={code}
       onCodeChange={onCodeChange}
+      secondaryAction={secondaryAction}
       primaryAction={
         <ActionButton
           type="button"
@@ -383,6 +440,8 @@ interface PasskeyPromptProps {
   readonly unavailableDescribedBy?: string
   readonly ceremonyError?: string | null
   readonly onCeremonyError?: (errorKey: string | null) => void
+  /** The secondary action rendered before the start or retry action. */
+  readonly secondaryAction?: ReactNode
 }
 
 /**
@@ -400,6 +459,7 @@ function PasskeyPrompt({
   unavailableDescribedBy,
   ceremonyError,
   onCeremonyError,
+  secondaryAction,
 }: PasskeyPromptProps) {
   const { t } = useAdminUiTranslation()
   const registering = webauthnStepOf(options) === 'register'
@@ -532,6 +592,7 @@ function PasskeyPrompt({
         </>
       ) : (
         <ActionRow sx={{ mt: 2 }}>
+          {secondaryAction}
           <ActionButton
             type="button"
             emphasis="primary"

@@ -1059,7 +1059,7 @@ test.describe('the multi-factor window has elapsed before the restore', () => {
       await expect(dialog).toBeVisible()
       const writesAtDialog = statusWrites.length
       const passwordField = dialog.getByRole('textbox', {
-        name: 'password',
+        name: copy('adminUi', 'stepUp.field.password'),
         exact: true,
       })
       await expect(passwordField).toBeVisible()
@@ -1069,9 +1069,12 @@ test.describe('the multi-factor window has elapsed before the restore', () => {
           exact: true,
         }),
       ).toHaveCount(0)
-      await dialog
-        .getByRole('textbox', { name: 'identifier', exact: true })
-        .fill(OPERATOR.username)
+      const identifierField = dialog.getByRole('textbox', {
+        name: copy('adminUi', 'stepUp.field.identifier'),
+        exact: true,
+      })
+      await expect(identifierField).toHaveValue(OPERATOR.username)
+      await expect(identifierField).toHaveAttribute('readonly')
       await passwordField.fill(OPERATOR.password)
       await dialog
         .getByRole('button', {
@@ -1087,7 +1090,7 @@ test.describe('the multi-factor window has elapsed before the restore', () => {
         })
         .click()
       const codeField = dialog.getByRole('textbox', {
-        name: 'code',
+        name: copy('adminUi', 'stepUp.codeLabel'),
         exact: true,
       })
       await expect(codeField).toBeVisible()

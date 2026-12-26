@@ -4,6 +4,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { AuthnStep } from '@speed/auth-core'
 import zhCN from '../locales/zh-CN.json' with { type: 'json' }
+import enUS from '../locales/en-US.json' with { type: 'json' }
 import {
   expectNoAxeViolations,
 } from '../../test-utils/axe.js'
@@ -239,7 +240,7 @@ describe('FlowStep passkey ceremony', () => {
         .setup()
         .click(screen.getByRole('button', { name: 'different' }))
       expect(get).toHaveBeenCalledTimes(1)
-      expect(screen.getByLabelText('code')).toBeTruthy()
+      expect(screen.getByLabelText(zhCN.stepUp.codeLabel)).toBeTruthy()
     } finally {
       restore()
     }
@@ -614,7 +615,7 @@ describe('FlowStep held actions', () => {
       { unavailable: true },
     )
 
-    await user.type(screen.getByLabelText('code'), '123456{Enter}')
+    await user.type(screen.getByLabelText(zhCN.stepUp.codeLabel), '123456{Enter}')
     expect(onSubmit).not.toHaveBeenCalled()
   })
 
@@ -654,5 +655,255 @@ describe('FlowStep held actions', () => {
     )
     fireEvent.submit(document.querySelector('form') as HTMLFormElement)
     expect(onSubmit).not.toHaveBeenCalled()
+  })
+})
+
+const CHALLENGE_FIELDS_STEP: AuthnStep = {
+  kind: 'challenge',
+  fields: [
+    { name: 'identifier', kind: 'text' },
+    { name: 'password', kind: 'password', secret: true },
+  ],
+}
+
+const SECONDARY_ACTION = (
+  <button type="button">Secondary</button>
+)
+
+describe('FlowStep challenge fields', () => {
+  // The identifier and password inputs carry the zh-CN field labels.
+  it('labels the identifier and password fields in zh-CN', () => {
+    const { container } = render(CHALLENGE_FIELDS_STEP)
+    const inputs = container.querySelectorAll<HTMLInputElement>('input')
+    expect(inputs).toHaveLength(2)
+    expect(inputs[0]).toHaveAccessibleName(zhCN.stepUp.field?.identifier)
+    expect(inputs[1]).toHaveAccessibleName(zhCN.stepUp.field?.password)
+  })
+
+  // The same fields carry the en-US labels when the provider language is English.
+  it('labels the identifier and password fields in en-US', () => {
+    const { container } = renderWithProviders(
+      <FlowStep
+        step={CHALLENGE_FIELDS_STEP}
+        sequence={1}
+        answerStep="answer"
+        submitLabel="Continue"
+        onSubmit={vi.fn()}
+      />,
+      { language: 'en-US' },
+    )
+    const inputs = container.querySelectorAll<HTMLInputElement>('input')
+    expect(inputs).toHaveLength(2)
+    expect(inputs[0]).toHaveAccessibleName(enUS.stepUp.field?.identifier)
+    expect(inputs[1]).toHaveAccessibleName(enUS.stepUp.field?.password)
+  })
+
+  // A code field reads through its existing key while an unknown name stays verbatim.
+  it('labels a code field and renders an unknown field name as given', () => {
+    const { container } = render({
+      kind: 'challenge',
+      fields: [
+        { name: 'code', kind: 'code', secret: true },
+        { name: 'nonce', kind: 'text' },
+      ],
+    })
+    const inputs = container.querySelectorAll<HTMLInputElement>('input')
+    expect(inputs).toHaveLength(2)
+    expect(inputs[0]).toHaveAccessibleName(zhCN.stepUp.codeLabel)
+    expect(inputs[1]).toHaveAccessibleName('nonce')
+  })
+
+  // Each field asks for the autofill token matching its name and secrecy.
+  it('sets autocomplete by field name and secrecy', () => {
+    const { container } = render({
+      kind: 'challenge',
+      fields: [
+        { name: 'identifier', kind: 'text' },
+        { name: 'password', kind: 'password', secret: true },
+        { name: 'code', kind: 'code', secret: true },
+        { name: 'nonce', kind: 'text' },
+      ],
+    })
+    const inputs = container.querySelectorAll<HTMLInputElement>('input')
+    expect(inputs).toHaveLength(4)
+    expect(inputs[0]).toHaveAttribute('autocomplete', 'username')
+    expect(inputs[1]).toHaveAttribute('autocomplete', 'current-password')
+    expect(inputs[2]).toHaveAttribute('autocomplete', 'one-time-code')
+    expect(inputs[3]).toHaveAttribute('autocomplete', 'off')
+  })
+
+  // A locked identifier shows its value read-only with help text and answers with that value.
+  it('locks a field to its given value and submits it alongside the typed password', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    const { container } = render(CHALLENGE_FIELDS_STEP, onSubmit, {
+      lockedFields: { identifier: 'operator' },
+    })
+    const inputs = container.querySelectorAll<HTMLInputElement>('input')
+    expect(inputs).toHaveLength(2)
+    const identifier = inputs[0] as HTMLInputElement
+    const password = inputs[1] as HTMLInputElement
+    expect(identifier).toHaveValue('operator')
+    expect(identifier).toHaveAttribute('readonly')
+    expect(identifier).toHaveAccessibleName(zhCN.stepUp.field?.identifier)
+    expect(identifier).toHaveAccessibleDescription(
+      zhCN.stepUp.lockedIdentifierHelp,
+    )
+    expect(screen.getByText(zhCN.stepUp.lockedIdentifierHelp)).toBeVisible()
+
+    await user.type(identifier, 'renamed')
+    expect(identifier).toHaveValue('operator')
+    await user.type(password, 'secret')
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(onSubmit).toHaveBeenCalledWith({
+      step: 'answer',
+      input: { identifier: 'operator', password: 'secret' },
+    })
+  })
+
+  // A step whose answer is in flight keeps its fields read-only.
+  it('makes the challenge fields read-only while the answer is in flight', () => {
+    const { container } = render(
+      { kind: 'challenge', fields: [{ name: 'code', kind: 'code', secret: true }] },
+      vi.fn(),
+      { busy: true },
+    )
+    const input = container.querySelector<HTMLInputElement>('input')
+    expect(input).not.toBeNull()
+    expect(input).toHaveAttribute('readonly')
+  })
+})
+
+describe('FlowStep secondary action', () => {
+  // The challenge row keeps the secondary action before the submit control.
+  it('places the challenge secondary action in the submit row before the submit', () => {
+    render(CHALLENGE_FIELDS_STEP, vi.fn(), {
+      secondaryAction: SECONDARY_ACTION,
+    })
+    expect(
+      screen.queryAllByRole('button', { name: 'Secondary' }),
+    ).toHaveLength(1)
+    const secondary = screen.getByRole('button', { name: 'Secondary' })
+    const submit = screen.getByRole('button', { name: 'Continue' })
+    const row = submit.closest('[data-action-row]')
+    expect(row).not.toBeNull()
+    expect(row).toContainElement(secondary)
+    expect(
+      secondary.compareDocumentPosition(submit) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  // The complete step keeps the secondary action beside its primary control.
+  it('renders the secondary action once in the complete action row', () => {
+    render({ kind: 'complete' }, vi.fn(), {
+      secondaryAction: SECONDARY_ACTION,
+    })
+    expect(
+      screen.queryAllByRole('button', { name: 'Secondary' }),
+    ).toHaveLength(1)
+    const secondary = screen.getByRole('button', { name: 'Secondary' })
+    const submit = screen.getByRole('button', { name: 'Continue' })
+    const row = submit.closest('[data-action-row]')
+    expect(row).not.toBeNull()
+    expect(row).toContainElement(secondary)
+    expect(
+      secondary.compareDocumentPosition(submit) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  // The factor list ends with the secondary action after the factor choices.
+  it('renders the secondary action once after the factor choices', () => {
+    render(FACTOR_STEP, vi.fn(), { secondaryAction: SECONDARY_ACTION })
+    expect(
+      screen.queryAllByRole('button', { name: 'Secondary' }),
+    ).toHaveLength(1)
+    const buttons = screen.getAllByRole('button')
+    expect(buttons.at(-1)).toBe(
+      screen.getByRole('button', { name: 'Secondary' }),
+    )
+  })
+
+  // The enroll list ends with the secondary action after the enroll choices.
+  it('renders the secondary action once after the enroll choices', () => {
+    render({ kind: 'enroll', kinds: ['webauthn', 'magic'] }, vi.fn(), {
+      secondaryAction: SECONDARY_ACTION,
+    })
+    expect(
+      screen.queryAllByRole('button', { name: 'Secondary' }),
+    ).toHaveLength(1)
+    const buttons = screen.getAllByRole('button')
+    expect(buttons.at(-1)).toBe(
+      screen.getByRole('button', { name: 'Secondary' }),
+    )
+  })
+
+  // The TOTP enrolment block keeps the secondary action before its confirm control.
+  it('places the secondary action beside the TOTP confirm control', () => {
+    render(TOTP_STEP, vi.fn(), { secondaryAction: SECONDARY_ACTION })
+    expect(
+      screen.queryAllByRole('button', { name: 'Secondary' }),
+    ).toHaveLength(1)
+    const secondary = screen.getByRole('button', { name: 'Secondary' })
+    const submit = screen.getByRole('button', { name: 'Continue' })
+    const row = submit.closest('[data-action-row]')
+    expect(row).not.toBeNull()
+    expect(row).toContainElement(secondary)
+    expect(
+      secondary.compareDocumentPosition(submit) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  // A passkey registration step waits for a click and shows the secondary action first.
+  it('places the secondary action before the passkey start control', () => {
+    render(REGISTER_STEP, vi.fn(), { secondaryAction: SECONDARY_ACTION })
+    expect(
+      screen.queryAllByRole('button', { name: 'Secondary' }),
+    ).toHaveLength(1)
+    const secondary = screen.getByRole('button', { name: 'Secondary' })
+    const submit = screen.getByRole('button', { name: 'Continue' })
+    const row = submit.closest('[data-action-row]')
+    expect(row).not.toBeNull()
+    expect(row).toContainElement(secondary)
+    expect(
+      secondary.compareDocumentPosition(submit) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  // While a passkey ceremony waits, only the ceremony's own cancel control is present.
+  it('renders only the ceremony cancel while the passkey ceremony waits', async () => {
+    const get = vi.fn().mockReturnValue(new Promise(() => {}))
+    const restore = installCredentials({ get, create: vi.fn() })
+    try {
+      render(ASSERT_STEP, vi.fn(), { secondaryAction: SECONDARY_ACTION })
+      expect(await screen.findByText(zhCN.stepUp.passkeyWaiting)).toBeTruthy()
+      expect(screen.queryByRole('button', { name: 'Secondary' })).toBeNull()
+      expect(screen.getAllByRole('button')).toHaveLength(1)
+      expect(
+        screen.getByRole('button', { name: zhCN.stepUp.passkeyCancel }),
+      ).toBeTruthy()
+    } finally {
+      restore()
+    }
+  })
+
+  // The redirect notice keeps the secondary action in an action row.
+  it('renders the secondary action in the redirect action row', () => {
+    render(
+      { kind: 'redirect', url: 'https://example.com', method: 'GET' },
+      vi.fn(),
+      { secondaryAction: SECONDARY_ACTION },
+    )
+    expect(
+      screen.queryAllByRole('button', { name: 'Secondary' }),
+    ).toHaveLength(1)
+    expect(
+      screen
+        .getByRole('button', { name: 'Secondary' })
+        .closest('[data-action-row]'),
+    ).not.toBeNull()
   })
 })

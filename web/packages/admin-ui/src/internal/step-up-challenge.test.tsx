@@ -126,6 +126,60 @@ function firstFactorSession(): {
   return { session, answers }
 }
 
+function usernameIdentifier(value: string) {
+  return {
+    id: 'identifier-1',
+    kind: 'username',
+    value,
+    proven: true,
+    verified_at: '2026-01-01T00:00:00Z',
+    verified_via: 'admin',
+    sign_in: true,
+    contact: false,
+    default_contact: false,
+  }
+}
+
+function passwordStepSession(
+  snapshot: AuthSnapshot = AUTHENTICATED_SNAPSHOT,
+): {
+  readonly session: AuthSession
+  readonly answers: Array<{
+    readonly step?: string
+    readonly input?: Readonly<Record<string, string>>
+  }>
+} {
+  const answers: Array<{
+    readonly step?: string
+    readonly input?: Readonly<Record<string, string>>
+  }> = []
+  const session: AuthSession = {
+    ...flowSession().session,
+    getSnapshot: () => snapshot,
+    startAuthenticatedFlow: () =>
+      Promise.resolve<AuthnFlowState>({
+        seq: 1,
+        state: 'first',
+        next: {
+          kind: 'challenge',
+          fields: [
+            { name: 'identifier', kind: 'text', required: true },
+            { name: 'password', kind: 'password', secret: true, required: true },
+          ],
+        },
+      }),
+    answerFlow: (request) => {
+      answers.push(request)
+      return Promise.resolve<AuthnFlowState>({
+        seq: 2,
+        state: 'second',
+        next: { kind: 'factor', factors: [{ id: 'f1', kind: 'totp' }] },
+      })
+    },
+  }
+  return { session, answers }
+}
+
 function readySession(
   completeAnswer: () => Promise<AuthnFlowState> = () =>
     Promise.resolve<AuthnFlowState>({
@@ -418,7 +472,10 @@ describe('StepUpChallenge', () => {
     await user.click(
       await screen.findByRole('button', { name: zhCN.stepUp.factorKind.totp }),
     )
-    await user.type(await screen.findByLabelText(/code/), '123456')
+    await user.type(
+      await screen.findByLabelText(zhCN.stepUp.codeLabel, { exact: false }),
+      '123456',
+    )
     await user.click(screen.getByRole('button', { name: zhCN.stepUp.submit }))
     await waitForCondition(() => {
       expect(onSuccess).toHaveBeenCalledTimes(1)
@@ -439,7 +496,10 @@ describe('StepUpChallenge', () => {
       />,
     )
 
-    await user.type(await screen.findByLabelText(/password/), 'secret')
+    await user.type(
+      await screen.findByLabelText(zhCN.stepUp.field.password),
+      'secret',
+    )
     await user.click(screen.getByRole('button', { name: zhCN.stepUp.submit }))
 
     await waitFor(() => expect(answers).toHaveLength(1))
@@ -466,7 +526,10 @@ describe('StepUpChallenge', () => {
     await user.click(
       await screen.findByRole('button', { name: zhCN.stepUp.factorKind.totp }),
     )
-    await user.type(await screen.findByLabelText(/code/), '123456')
+    await user.type(
+      await screen.findByLabelText(zhCN.stepUp.codeLabel, { exact: false }),
+      '123456',
+    )
     await user.click(screen.getByRole('button', { name: zhCN.stepUp.submit }))
     await waitForCondition(() => expect(onSuccess).toHaveBeenCalledTimes(1))
 
@@ -508,7 +571,10 @@ describe('StepUpChallenge', () => {
     await user.click(
       await screen.findByRole('button', { name: zhCN.stepUp.factorKind.totp }),
     )
-    await user.type(await screen.findByLabelText(/code/), '123456')
+    await user.type(
+      await screen.findByLabelText(zhCN.stepUp.codeLabel, { exact: false }),
+      '123456',
+    )
     await user.click(screen.getByRole('button', { name: zhCN.stepUp.submit }))
 
     const alert = await screen.findByRole('alert')
@@ -568,7 +634,10 @@ describe('StepUpChallenge', () => {
           name: zhCN.stepUp.factorKind.totp,
         }),
       )
-      await user.type(await screen.findByLabelText(/code/), '123456')
+      await user.type(
+        await screen.findByLabelText(zhCN.stepUp.codeLabel, { exact: false }),
+        '123456',
+      )
       await user.click(
         screen.getByRole('button', { name: zhCN.stepUp.submit }),
       )
@@ -601,6 +670,9 @@ describe('StepUpChallenge', () => {
           zhCN.throttle.countdown.replace('{{seconds}}', '29'),
         ),
       )
+      const cancel = screen.getByRole('button', { name: zhCN.common.cancel })
+      expect(cancel).not.toBeDisabled()
+      expect(cancel).not.toHaveAttribute('aria-disabled', 'true')
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(30_000)
@@ -890,7 +962,10 @@ describe('StepUpChallenge', () => {
     await user.click(
       await screen.findByRole('button', { name: zhCN.stepUp.factorKind.totp }),
     )
-    await user.type(await screen.findByLabelText(/code/), '123456')
+    await user.type(
+      await screen.findByLabelText(zhCN.stepUp.codeLabel, { exact: false }),
+      '123456',
+    )
     await user.click(screen.getByRole('button', { name: zhCN.stepUp.submit }))
     await waitForCondition(() => expect(onSuccess).toHaveBeenCalledTimes(1))
 
@@ -930,7 +1005,7 @@ describe('StepUpChallenge', () => {
     }
     renderWithProviders(<Harness />)
 
-    await screen.findByLabelText(/code/)
+    await screen.findByLabelText(zhCN.stepUp.codeLabel, { exact: false })
     await user.click(screen.getByRole('button', { name: zhCN.common.cancel }))
     await waitForCondition(() => expect(screen.queryByRole('dialog')).toBeNull())
     await act(async () => {
@@ -974,7 +1049,10 @@ describe('StepUpChallenge', () => {
       />,
     )
 
-    await user.type(await screen.findByLabelText(/code/), '123456')
+    await user.type(
+      await screen.findByLabelText(zhCN.stepUp.codeLabel, { exact: false }),
+      '123456',
+    )
     await user.click(screen.getByRole('button', { name: zhCN.stepUp.submit }))
     await screen.findByRole('button', { name: zhCN.stepUp.restart })
     await user.click(screen.getByRole('button', { name: zhCN.stepUp.restart }))
@@ -1062,13 +1140,18 @@ describe('StepUpChallenge', () => {
       />,
     )
 
-    await user.type(await screen.findByLabelText(/code/), '123456')
+    await user.type(
+      await screen.findByLabelText(zhCN.stepUp.codeLabel, { exact: false }),
+      '123456',
+    )
     await user.click(screen.getByRole('button', { name: zhCN.stepUp.submit }))
 
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(zhCN.errors.authn.flow_invalid)
     expect(screen.queryByText(zhCN.stepUp.description)).toBeNull()
-    expect(screen.queryByLabelText('code')).toBeNull()
+    expect(
+      screen.queryByLabelText(zhCN.stepUp.codeLabel, { exact: false }),
+    ).toBeNull()
     expect(
       screen.getByRole('button', { name: zhCN.stepUp.restart }),
     ).toBeInTheDocument()
@@ -1322,5 +1405,223 @@ describe('StepUpChallenge', () => {
     expect(logout).toHaveBeenCalledTimes(1)
     expect(logout).toHaveBeenCalledWith({ signInAgain: true })
     expect(onCancel).toHaveBeenCalledTimes(1)
+  })
+
+  // The signed-in username is prefilled read-only with its help text and sent with the answer.
+  it('prefills the signed-in username read-only and sends it with the password', async () => {
+    bindFactors([ACTIVE_FACTOR])
+    const user = userEvent.setup()
+    const snapshot: AuthSnapshot = {
+      ...AUTHENTICATED_SNAPSHOT,
+      principal: {
+        ...AUTHENTICATED_SNAPSHOT.principal!,
+        identifiers: [usernameIdentifier('operator')],
+      },
+    }
+    const { session, answers } = passwordStepSession(snapshot)
+    renderWithProviders(
+      <StepUpChallenge
+        open
+        session={session}
+        onSuccess={vi.fn()}
+        onCancel={() => undefined}
+      />,
+    )
+
+    const identifier = await screen.findByLabelText(
+      zhCN.stepUp.field.identifier,
+      { exact: false },
+    )
+    const password = screen.getByLabelText(zhCN.stepUp.field.password, {
+      exact: false,
+    })
+    expect(identifier).toHaveValue('operator')
+    expect(identifier).toHaveAttribute('readonly')
+    expect(identifier).toHaveAccessibleDescription(
+      zhCN.stepUp.lockedIdentifierHelp,
+    )
+    expect(screen.getByText(zhCN.stepUp.lockedIdentifierHelp)).toBeVisible()
+
+    await user.type(password, 'secret')
+    await user.click(screen.getByRole('button', { name: zhCN.stepUp.submit }))
+    await waitFor(() => expect(answers).toHaveLength(1))
+    expect(answers[0]).toMatchObject({
+      step: 'answer',
+      input: { identifier: 'operator', password: 'secret' },
+    })
+  })
+
+  // Without a username identifier the field stays empty and editable, and the typed value is sent.
+  it('leaves the identifier editable when the account has no username identifier', async () => {
+    bindFactors([ACTIVE_FACTOR])
+    const user = userEvent.setup()
+    const snapshot: AuthSnapshot = {
+      ...AUTHENTICATED_SNAPSHOT,
+      principal: {
+        ...AUTHENTICATED_SNAPSHOT.principal!,
+        identifiers: [
+          { ...usernameIdentifier('ada@example.com'), kind: 'email' },
+        ],
+      },
+    }
+    const { session, answers } = passwordStepSession(snapshot)
+    renderWithProviders(
+      <StepUpChallenge
+        open
+        session={session}
+        onSuccess={vi.fn()}
+        onCancel={() => undefined}
+      />,
+    )
+
+    const identifier = await screen.findByLabelText(
+      zhCN.stepUp.field.identifier,
+      { exact: false },
+    )
+    const password = screen.getByLabelText(zhCN.stepUp.field.password, {
+      exact: false,
+    })
+    expect(identifier).toHaveValue('')
+    expect(identifier).not.toHaveAttribute('readonly')
+    expect(screen.queryByText(zhCN.stepUp.lockedIdentifierHelp)).toBeNull()
+
+    await user.type(identifier, 'operator')
+    await user.type(password, 'secret')
+    await user.click(screen.getByRole('button', { name: zhCN.stepUp.submit }))
+    await waitFor(() => expect(answers).toHaveLength(1))
+    expect(answers[0]).toMatchObject({
+      step: 'answer',
+      input: { identifier: 'operator', password: 'secret' },
+    })
+  })
+
+  // While impersonating another account the identifier is not prefilled and stays editable.
+  it('leaves the identifier editable while impersonating another account', async () => {
+    bindFactors([ACTIVE_FACTOR])
+    const user = userEvent.setup()
+    const snapshot: AuthSnapshot = {
+      ...AUTHENTICATED_SNAPSHOT,
+      impersonating: true,
+      principal: {
+        ...AUTHENTICATED_SNAPSHOT.principal!,
+        identifiers: [usernameIdentifier('target')],
+      },
+    }
+    const { session, answers } = passwordStepSession(snapshot)
+    renderWithProviders(
+      <StepUpChallenge
+        open
+        session={session}
+        onSuccess={vi.fn()}
+        onCancel={() => undefined}
+      />,
+    )
+
+    const identifier = await screen.findByLabelText(
+      zhCN.stepUp.field.identifier,
+      { exact: false },
+    )
+    const password = screen.getByLabelText(zhCN.stepUp.field.password, {
+      exact: false,
+    })
+    expect(identifier).toHaveValue('')
+    expect(identifier).not.toHaveAttribute('readonly')
+    expect(screen.queryByText(zhCN.stepUp.lockedIdentifierHelp)).toBeNull()
+
+    await user.type(identifier, 'operator')
+    await user.type(password, 'secret')
+    await user.click(screen.getByRole('button', { name: zhCN.stepUp.submit }))
+    await waitFor(() => expect(answers).toHaveLength(1))
+    expect(answers[0]).toMatchObject({
+      step: 'answer',
+      input: { identifier: 'operator', password: 'secret' },
+    })
+  })
+
+  // The step row holds one cancel beside verify, and cancelling drops the in-flight answer.
+  it('keeps one cancel beside verify in the step row and replays nothing once cancelled', async () => {
+    const user = userEvent.setup()
+    bindFactors([ACTIVE_FACTOR])
+    let settleAnswer!: (state: AuthnFlowState) => void
+    const answer = vi.fn<AuthSession['answerFlow']>(
+      () =>
+        new Promise<AuthnFlowState>((resolve) => {
+          settleAnswer = resolve
+        }),
+    )
+    const base = createStepUpSession()
+    const session: AuthSession = {
+      ...base,
+      startAuthenticatedFlow: () =>
+        Promise.resolve<AuthnFlowState>({
+          seq: 1,
+          state: 'first',
+          next: {
+            kind: 'challenge',
+            fields: [
+              { name: 'identifier', kind: 'text', required: true },
+              { name: 'password', kind: 'password', secret: true, required: true },
+            ],
+          },
+        }),
+      answerFlow: answer,
+    }
+    const onSuccess = vi.fn()
+    function Harness() {
+      const [open, setOpen] = useState(true)
+      return (
+        <StepUpChallenge
+          open={open}
+          session={session}
+          onSuccess={onSuccess}
+          onCancel={() => setOpen(false)}
+        />
+      )
+    }
+    renderWithProviders(<Harness />)
+
+    const identifier = await screen.findByLabelText(
+      zhCN.stepUp.field.identifier,
+      { exact: false },
+    )
+    const password = await screen.findByLabelText(
+      zhCN.stepUp.field.password,
+      { exact: false },
+    )
+    const submit = screen.getByRole('button', { name: zhCN.stepUp.submit })
+    const cancel = screen.getByRole('button', { name: zhCN.common.cancel })
+    expect(
+      screen.getAllByRole('button', { name: zhCN.common.cancel }),
+    ).toHaveLength(1)
+    const row = submit.closest('[data-action-row]')
+    expect(row).not.toBeNull()
+    expect(cancel.closest('[data-action-row]')).toBe(row)
+    expect(
+      cancel.compareDocumentPosition(submit) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+
+    await user.type(identifier, 'operator')
+    await user.type(password, 'secret')
+    await user.click(submit)
+    await waitFor(() => expect(answer).toHaveBeenCalledTimes(1))
+    const cancelButton = screen.getByRole('button', {
+      name: zhCN.common.cancel,
+    })
+    expect(
+      screen.getAllByRole('button', { name: zhCN.common.cancel }),
+    ).toHaveLength(1)
+    await user.click(cancelButton)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(answer).toHaveBeenCalledTimes(1)
+
+    settleAnswer({
+      state: 'authenticated',
+      session: { id: 'sess-1', expires_at: '2026-10-17T00:00:00Z' },
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(onSuccess).not.toHaveBeenCalled()
   })
 })
