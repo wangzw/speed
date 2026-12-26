@@ -46,6 +46,10 @@ export default defineConfig({
               test: /[\\/]web[\\/]packages[\\/]admin-ui[\\/]src[\\/]/,
             },
             {
+              name: 'speed-auth-locales',
+              test: /[\\/]web[\\/]packages[\\/]auth-ui[\\/]src[\\/]locales[\\/]/,
+            },
+            {
               name: 'speed-ui',
               test: /[\\/]web[\\/]packages[\\/][^\\/]+[\\/]src[\\/]/,
             },
