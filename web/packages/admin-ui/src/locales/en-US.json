@@ -1355,14 +1355,17 @@
   },
   "impersonations": {
     "title": "Impersonations",
+    "scope": {
+      "description": "Starting an impersonation and the records below both use this organization."
+    },
     "needTenant": {
       "title": "Choose an organization",
-      "description": "Impersonation records belong to an organization. Choose an organization first."
+      "description": "Impersonation records are listed per organization. They appear here once you choose one above."
     },
     "loading": "Loading impersonation records",
     "empty": {
-      "title": "No impersonation records",
-      "description": "There is no impersonation record right now."
+      "title": "No impersonation records in this organization",
+      "description": "Every impersonation started here leaves a record, kept after it ends."
     },
     "error": {
       "title": "Impersonation records could not be loaded",
@@ -1392,10 +1395,12 @@
       "startFailed": "start failed"
     },
     "terminate": "Terminate",
-    "terminateEnded": "This impersonation has already ended.",
     "terminated": "Terminated the impersonation of account {{account}}.",
     "terminatedUnnamed": "Terminated the impersonation of the account.",
     "recordsUnavailable": "While impersonating, you cannot view impersonation records or terminate the impersonation. View them after ending it.",
+    "records": {
+      "title": "Impersonation records"
+    },
     "current": {
       "title": "Current impersonation",
       "loading": "Loading the impersonation status",
