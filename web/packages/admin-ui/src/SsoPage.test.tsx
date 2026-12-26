@@ -1254,6 +1254,7 @@ describe('SsoPage', () => {
     const relogin = screen.getByRole('button', { name: zhCN.stepUp.relogin })
     await user.click(relogin)
     expect(logout).toHaveBeenCalledTimes(1)
+    expect(logout).toHaveBeenCalledWith({ signInAgain: true })
   })
 
   it('offers the enterprise re-login exit for an SSO refusal on a provider-form write', async () => {
@@ -1285,6 +1286,7 @@ describe('SsoPage', () => {
     const relogin = screen.getByRole('button', { name: zhCN.stepUp.relogin })
     await user.click(relogin)
     expect(logout).toHaveBeenCalledTimes(1)
+    expect(logout).toHaveBeenCalledWith({ signInAgain: true })
   })
 
   it('offers the enterprise re-login exit for an SSO refusal on a domain write', async () => {
@@ -1313,6 +1315,7 @@ describe('SsoPage', () => {
     const relogin = screen.getByRole('button', { name: zhCN.stepUp.relogin })
     await user.click(relogin)
     expect(logout).toHaveBeenCalledTimes(1)
+    expect(logout).toHaveBeenCalledWith({ signInAgain: true })
   })
 
   it('confirms each provider-list action with the provider it changed', async () => {

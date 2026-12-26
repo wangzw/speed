@@ -146,6 +146,8 @@ await session.abandonFlow()
 
 // End the session:
 await session.logout()
+// End it to sign in again at once (the anonymous snapshot carries `signInAgain`):
+await session.logout({ signInAgain: true })
 ```
 
 On the identity already signed in, `startAuthenticatedFlow` starts a
@@ -542,7 +544,8 @@ into the discriminated view a form renders.
   failed operation changes nothing -- **except `logout`**: a logout
   whose own request is refused still clears the local session and goes
   anonymous (a session it could not revoke is no longer trustworthy
-  here either) and then rejects the raw `ApiError`.
+  here either) and then rejects the raw `ApiError`. A refused
+  `logout({ signInAgain: true })` likewise carries `signInAgain`.
 - A session-establishing commit -- a login completion or a step-up
   completion -- has one rejection that is not an `ApiError`: when a
   concurrent commit landed while this one was in flight, the request's

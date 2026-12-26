@@ -66,6 +66,7 @@ interface SignInScreenProps {
   readonly initialErrorEmail?: string       // link-required 拒绝的掩码地址，渲染进该内联错误横幅
   readonly onInitialErrorDismiss?: () => void // 屏幕撤下 initialError 时报告，宿主据此丢弃已呈现的落地
   readonly onForgotPassword?: () => void    // 发现接口提供匿名口令重置时在口令渠道下渲染入口；宿主导航
+  readonly defaultUsername?: string         // 口令渠道用户名框的初值；宿主在当事人从重新登录出口回来时给出
 }
 
 // PasswordResetScreen：匿名重置页，操作由宿主绑定。
@@ -600,6 +601,7 @@ sequenceDiagram
 | 口令注册表单 `PasswordRegisterForm`（用户名、邮箱、口令、确认口令；经 `session.register` 建号并自动登录） | 已实现 | `web/packages/auth-ui/src/PasswordRegisterForm.tsx` `PasswordRegisterForm`、`PasswordRegisterFormProps` |
 | 注册模式下 `signup.password.enabled` 的合成“口令注册”渠道与默认选中 | 已实现 | `web/packages/auth-ui/src/SignInScreen.tsx` `SignInScreen`（`PASSWORD_REGISTER_CHANNEL`、`registerVisible`、`renderForm`） |
 | 注册成功后的自动口令登录、被拒时退回登录表单并预填用户名 | 已实现 | `web/packages/auth-ui/src/PasswordRegisterForm.tsx` `PasswordRegisterForm`（`onSignInRequired`、登录重试）；`web/packages/auth-ui/src/SignInScreen.tsx` `SignInScreen`（`prefillUsername`）；`web/packages/auth-ui/src/PasswordSignInForm.tsx` `PasswordSignInForm`（`defaultUsername`） |
+| 宿主给出的用户名初值（`defaultUsername`） | 已实现 | `web/packages/auth-ui/src/SignInScreen.tsx` `SignInScreen`、`SignInScreenProps`；`web/packages/auth-ui/src/PasswordSignInForm.tsx` `PasswordSignInForm`（`defaultUsername`） |
 | 注册表单的字段错误、焦点与先空后填的 live region | 已实现 | `web/packages/auth-ui/src/PasswordRegisterForm.tsx` `PasswordRegisterForm` |
 | 注册表单邮箱字段的服务端同规则本地校验（`register.invalidEmail`，不发请求） | 已实现 | `web/packages/auth-ui/src/PasswordRegisterForm.tsx` `PasswordRegisterForm`；`web/packages/ui-kit/src/email-address.ts` `parseEmailAddress`；`web/packages/auth-ui/src/locales/en-US.json`、`zh-CN.json` `register.invalidEmail` |
 | 注册表单的 429 `Retry-After` 等待与到点恢复、已登录态、400 走通用文案 | 已实现 | `web/packages/auth-ui/src/PasswordRegisterForm.tsx` `PasswordRegisterForm` |

@@ -328,7 +328,7 @@ export function InvitationsPage({
   }
 
   const relogin = useCallback(() => {
-    void session?.logout().catch(() => undefined)
+    void session?.logout({ signInAgain: true }).catch(() => undefined)
   }, [session])
 
   const pageRefresh = usePageRefresh(

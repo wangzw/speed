@@ -754,6 +754,72 @@ describe('the remembered organization', () => {
   })
 })
 
+describe('a re-login exit skips the end screen in both areas', () => {
+  it.each([
+    {
+      area: 'tenant',
+      path: '/account/security',
+      landed: () =>
+        screen.findByRole('heading', {
+          level: 1,
+          name: demoEnUS.account.sections.security,
+        }),
+    },
+    {
+      area: 'admin',
+      path: '/admin/tenants',
+      landed: () =>
+        screen.findByRole('navigation', { name: tAdmin('shell.navLabel') }),
+    },
+  ])(
+    'renders the $area area sign-in surface at the same path with the username filled in',
+    async ({ path, landed }) => {
+      window.history.replaceState({}, '', path)
+      const session = createTestSession(
+        authenticatedSnapshot({ system: ['tenant.read'] }),
+      )
+      renderDemoApp({ session })
+      await landed()
+
+      act(() => {
+        session.set({
+          ...ANONYMOUS_SNAPSHOT,
+          signInAgain: { loginName: 'alice' },
+        })
+      })
+
+      expect(
+        await screen.findByRole('heading', {
+          level: 1,
+          name: demoEnUS.signIn.heading,
+        }),
+      ).toBeInTheDocument()
+      expect(
+        screen.getByLabelText(tAuth('passwordSignIn.identifierLabel')),
+      ).toHaveValue('alice')
+      expect(
+        screen.queryByRole('heading', { name: tAuth('sessionEnded.title') }),
+      ).not.toBeInTheDocument()
+      expect(window.location.pathname).toBe(path)
+
+      act(() => {
+        session.set(ANONYMOUS_SNAPSHOT)
+      })
+
+      expect(
+        screen.getByRole('heading', { level: 1, name: demoEnUS.signIn.heading }),
+      ).toBeInTheDocument()
+      expect(
+        screen.getByLabelText(tAuth('passwordSignIn.identifierLabel')),
+      ).toHaveValue('alice')
+      expect(
+        screen.queryByRole('heading', { name: tAuth('sessionEnded.title') }),
+      ).not.toBeInTheDocument()
+      expect(window.location.pathname).toBe(path)
+    },
+  )
+})
+
 describe('the admin area', () => {
   it('follows a session that ends to the session-ended screen', async () => {
     window.history.replaceState({}, '', '/admin/tenants')

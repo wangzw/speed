@@ -727,7 +727,9 @@ already satisfies a fresh first factor, the dialog renders the text
 explaining that two-step verification must be registered first and
 starts no flow; when the refusal asks for a fresh first factor, it
 starts a first-factor step-up with the session's own method; when that
-method cannot be re-proved, it offers a re-login.
+method cannot be re-proved, it offers a re-login. The re-login ends the session with
+`logout({ signInAgain: true })`, so the host shows the sign-in page directly with
+the username prefilled.
 
 ```tsx
 interface StepUpDialogProps {

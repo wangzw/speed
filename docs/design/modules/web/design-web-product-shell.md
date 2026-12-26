@@ -218,7 +218,8 @@ peer（必需）：`react`、`react-dom`、`@mui/material`（[REF-mui](../../../
 stateDiagram-v2
     [*] --> signIn
     signIn --> frame : 快照转已认证
-    frame --> ended : 快照转匿名（reachedApp 为真）
+    frame --> ended : 快照转匿名（reachedApp 为真，不带 signInAgain）
+    frame --> signIn : 快照转匿名且带 signInAgain（登录槽存在）
     ended --> frame : 再次登录
     ended --> signIn : 缺省结束屏动作返回登录分支
 ```
@@ -239,7 +240,7 @@ stateDiagram-v2
 
 | 状态 | 一句话含义 | 当前动作（视图机） | 直觉画面 |
 |---|---|---|---|
-| `signIn` | 从未到达过应用，或尚未接上会话 | 渲染登录槽，槽缺席时渲染空，不渲染框架 | 门口，还没进去 |
+| `signIn` | 从未到达过应用，或尚未接上会话，或当事人在重新登录出口上结束了会话 | 渲染登录槽，槽缺席时渲染空，不渲染框架 | 门口，还没进去 |
 | `frame` | 快照为已认证 | 用 `AppShell` 包住业务子节点，把 `children` 放进 `main` 地标 | 人在屋里，框架围着他 |
 | `ended` | 到达过应用之后快照转匿名 | 渲染 `sessionEnded` 槽或缺省的 `SessionEndedScreen`，并把“再次登录”接成返回登录分支 | 人出来了，门还留着一条回头的路 |
 
@@ -261,7 +262,7 @@ stateDiagram-v2
 ### 视图机的分支判定
 
 1. 读 `useAuthState()` 取会话快照。
-2. 一个副作用按 `snapshot.state` 键控：快照为已认证时把 `reachedApp` 置真。**这条记忆在登出时故意不复位**，那是缺省结束屏动作或宿主自己结束视图的职责。
+2. 一个副作用按 `snapshot.state` 键控：快照为已认证时把 `reachedApp` 置真。**这条记忆在登出时故意不复位**，那是缺省结束屏动作或宿主自己结束视图的职责。例外是带 `signInAgain` 的匿名快照（[auth-core](design-web-auth-core.md) 的 `logout({ signInAgain: true })`，当事人在重新登录出口上结束会话）：登录槽存在时，视图机在渲染这次翻转时就把 `reachedApp` 复位为假，翻转直接落到 `signIn`，结束屏不闪现；之后不再带它的匿名快照也留在 `signIn`。登录槽缺席时不复位，理由与第 4 步相同。
 3. 分支按顺序判定：已认证即 `frame`；否则 `reachedApp` 为真即 `ended`；否则 `signIn`。
 4. `ended` 分支在 `signIn` 槽存在时，其缺省结束屏的“再次登录”动作把 `reachedApp` 复位为假（回到登录分支）；`signIn` 槽缺席时该动作什么都不做，访问者停在结束屏。
 
@@ -270,7 +271,7 @@ stateDiagram-v2
 ### 翻转的无障碍契约
 
 - **每次分支翻转把焦点交给新分支的页面标题**：分支内 `main` 地标里第一个一级标题，没有时交给该 `main`；分支内没有 `main` 时交给分支里第一个一级标题；都没有时交给分支自己的包装（可聚焦、非 Tab 停靠）。规则是 ui-kit 的 `focusPageLanding`，与 route-kit 的导航落点同一条规则（[ADR-web-navigation-focus](../../../adr/adr-web-navigation-focus.md)）。翻转时焦点已被新分支的内容放在分支内某处（例如注册后账户页聚焦验证码输入框）时不移；首次渲染不移焦点（页面加载的焦点归宿主），分支未变的重渲染也不移。翻转与一次导航同次提交时，本包先落点，route-kit 看到焦点已在新页面的 `main` 里而不再移。
-- **进入会话结束分支的翻转额外经 `role="status"` 区域播报**：服务端会话死亡与显式登出是同一个快照翻转，本包区分不了成因，所以本包自己的播报与缺省结束屏的文案对两者都成立，不陈述成因（[auth-ui](design-web-auth-ui.md) 的 `SessionEndedScreen`）。登出由宿主发起，宿主知道这次是用户主动退出：它经 `sessionEnded` 槽渲染 `SessionEndedScreen` 并传 `signedOut`，屏上只说已退出登录，本包的播报不变。播报文字由翻转副作用在结束分支以空区域提交之后再置入，使文字作为一次插入进入已在树中的实时区域（可靠播报的形态）。
+- **进入会话结束分支的翻转额外经 `role="status"` 区域播报**：服务端会话死亡与显式登出是同一个快照翻转，本包区分不了成因，所以本包自己的播报与缺省结束屏的文案对两者都成立，不陈述成因（[auth-ui](design-web-auth-ui.md) 的 `SessionEndedScreen`）。登出由宿主发起，宿主知道这次是用户主动退出：它经 `sessionEnded` 槽渲染 `SessionEndedScreen` 并传 `signedOut`，屏上只说已退出登录，本包的播报不变。快照带 `signInAgain` 的翻转不进结束分支，也就没有这条播报：当事人自己选了重新登录，焦点按上一条交给登录分支的页面标题。播报文字由翻转副作用在结束分支以空区域提交之后再置入，使文字作为一次插入进入已在树中的实时区域（可靠播报的形态）。
 - **未注册 `product-shell` 命名空间的宿主得到焦点转移与不出现的原始键文本**：播报区域只在命名空间已注册时渲染，命名空间未注册是配置状态而非缺键，缺键噪声不得进入视野。
 
 ### 入口装配的接线次序
@@ -325,6 +326,7 @@ stateDiagram-v2
 | 能力 | 状态 | 代码 |
 |---|---|---|
 | `ProductShell` 三支视图机 | 已实现 | `web/packages/product-shell/src/components/ProductShell.tsx` `ProductShell`、`ProductShellProps` |
+| 重新登录出口的翻转直接落到登录分支（快照带 `signInAgain`） | 已实现 | `web/packages/product-shell/src/components/ProductShell.tsx` `ProductShell` |
 | `banner` 槽的透传 | 已实现 | `web/packages/product-shell/src/components/ProductShell.tsx` `ProductShell`、`ProductShellProps` |
 | `shellLayout` 外壳形态的透传 | 已实现 | `web/packages/product-shell/src/components/ProductShell.tsx` `ProductShell`、`ProductShellProps` |
 | 主题预设选项的透传（`presets`/`defaultPreset`） | 已实现 | `web/packages/product-shell/src/bootstrap.tsx` `SpeedAppThemeOptions`、`SpeedAppProviders` |

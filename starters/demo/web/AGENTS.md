@@ -308,6 +308,10 @@ program beside this directory embeds with `go:embed` and serves through
   through the `sessionEnded` slot for a session that turned anonymous after
   having been authenticated; the admin area's session gate renders it for a
   session that turned anonymous after the gate saw it authenticated. A
+  re-login exit (a step-up or enterprise sign-in requirement that ends the
+  session with `logout({ signInAgain: true })`) skips the end screen in both
+  areas: the sign-in surface appears at the same path with the account's
+  username filled in. A
   never-authenticated visitor meets the sign-in surface first at any path
   under `/admin` and at a declared path that reaches the tenant frame; an
   undeclared tenant-area path shows the anonymous not-found page with its

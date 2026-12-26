@@ -3457,6 +3457,7 @@ describe('InvitationsPage', () => {
 
     await user.click(relogin)
     expect(logout).toHaveBeenCalledTimes(1)
+    expect(logout).toHaveBeenCalledWith({ signInAgain: true })
   })
 
   it("keeps a plain invitation refusal's own text and offers no SSO exit", async () => {
@@ -3509,6 +3510,7 @@ describe('InvitationsPage', () => {
 
     await user.click(relogin)
     expect(logout).toHaveBeenCalledTimes(1)
+    expect(logout).toHaveBeenCalledWith({ signInAgain: true })
   })
 
   it('shows one banner with the re-login exit for an SSO refusal on a member write', async () => {

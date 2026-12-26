@@ -22,6 +22,7 @@ branches from the authenticated snapshot:
 | authenticated | The `AppShell` frame around your app `children`, in either chrome form (`banner` + nav `drawer` + `main`, or the sidebar arrangement selected by `shellLayout`) |
 | anonymous, app never reached | The host's `signIn` slot (pair it with `@speed/auth-ui`'s `SignInScreen`) |
 | anonymous, app was reached | The `sessionEnded` slot, or the default `SessionEndedScreen` if none |
+| anonymous after a `logout({ signInAgain: true })` | The `signIn` slot (the default ended screen when no slot is given) |
 
 That third branch is the reason the shell exists as a component rather than
 as two lines of hooks in every app: a signed-out user who was inside the app

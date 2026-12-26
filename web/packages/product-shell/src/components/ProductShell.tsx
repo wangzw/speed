@@ -101,6 +101,18 @@ export function ProductShell({
     }
   }, [snapshot.state])
 
+  // Reset while rendering so React discards this render and the ended branch
+  // never commits. Without a sign-in slot the reset would land on the blank
+  // first-visit branch.
+  if (
+    reachedApp &&
+    snapshot.state !== 'authenticated' &&
+    snapshot.signInAgain !== undefined &&
+    signIn !== undefined
+  ) {
+    setReachedApp(false)
+  }
+
   const branch: Branch =
     snapshot.state === 'authenticated'
       ? 'frame'

@@ -55,7 +55,11 @@ not fire for it).
    default sign-in surface: the channel mix is a host product decision).
 
 Branch 2 must stay ahead of branch 3: a signed-out user who was inside the
-app must never fall back to a fresh-visitor sign-in. `reachedApp` is
+app must never fall back to a fresh-visitor sign-in. The one exception is an
+anonymous snapshot carrying `signInAgain` (the session ended through
+`logout({ signInAgain: true })`): while rendering that flip the machine
+resets `reachedApp`, so the flip lands on branch 3 and the ended screen never
+commits, unless the `signIn` slot is absent. `reachedApp` is
 component-local state — it resets on unmount and is not a persistence
 layer; the *session's* authenticated state lives in `@speed/auth-core` and
 is the only authority the machine reads.

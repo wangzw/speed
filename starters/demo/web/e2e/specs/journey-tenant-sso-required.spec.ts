@@ -512,7 +512,7 @@ test("tenant-sso-required: a member re-invites a colleague through the tenant's 
     }
   })
 
-  await test.step('step 3: the re-login action ends the session, the session-ended screen appears and its sign-in action reaches the sign-in surface', async () => {
+  await test.step('step 3: the re-login action ends the session and the sign-in surface appears', async () => {
     await invitationSection(page)
       .getByRole('button', {
         name: copy('adminUi', 'stepUp.relogin'),
@@ -520,14 +520,15 @@ test("tenant-sso-required: a member re-invites a colleague through the tenant's 
       })
       .first()
       .click()
-    await expect(sessionEndedHeading(page)).toBeVisible()
-    await page
-      .getByRole('button', {
-        name: copy('authUi', 'sessionEnded.signInAction'),
-        exact: true,
-      })
-      .click()
     await expect(signInHeading(page)).toBeVisible()
+    await expect(sessionEndedHeading(page)).toHaveCount(0)
+    await expect(
+      page.getByRole('textbox', {
+        name: copy('authUi', 'passwordSignIn.identifierLabel'),
+        exact: true,
+      }),
+    ).toHaveValue(tenantSSOAdmin.username)
+    await expect(page).toHaveURL(/\/admin\/invitations(?:\?.*)?$/)
   })
 
   await test.step('step 4: the administrator signs in through the tenant provider and keeps the account', async () => {

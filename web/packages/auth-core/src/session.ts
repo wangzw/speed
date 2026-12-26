@@ -144,6 +144,13 @@ export interface AuthSnapshot {
   permissionSets: AuthPermissionSets
   /** The feature document this process serves, as read for this session. */
   features: FeatureState
+  /**
+   * Present only on the anonymous snapshot a `logout({ signInAgain: true })`
+   * commits; `loginName` is the departed account's username identifier, absent
+   * when it has none or when the session impersonated another account. Later
+   * snapshots never carry it, so a reader remembers it at the flip.
+   */
+  signInAgain?: { readonly loginName?: string }
 }
 
 /**
@@ -195,8 +202,13 @@ export interface AuthSession {
   readFlow(): Promise<AuthnFlowState | null>
   /** Abandons the bound flow; a 401 (no binding or already gone) resolves. */
   abandonFlow(): Promise<void>
-  /** Ends the session; a refused logout still clears locally and rejects the raw ApiError. */
-  logout(): Promise<void>
+  /**
+   * Ends the session; a refused logout still clears locally and rejects the raw ApiError.
+   * Pass `{ signInAgain: true }` when the session ends so the user can sign in
+   * again at once: the committed anonymous snapshot carries `signInAgain`, so a
+   * host skips its session-ended screen and shows the sign-in page directly.
+   */
+  logout(options?: { readonly signInAgain?: boolean }): Promise<void>
   /**
    * Restores the session the request's cookie names: true when signed in, false
    * when nobody is, and a transport/server failure rethrows. An anonymous answer
@@ -964,7 +976,13 @@ export function createAuthSession(store?: AccessTokenStore): AuthSession {
       refreshToken = issued.refreshToken
     }
     if (snapshot.state !== 'authenticated') {
-      snapshot = { ...snapshot, state: 'authenticated' }
+      snapshot = {
+        state: 'authenticated',
+        principal: snapshot.principal,
+        impersonating: snapshot.impersonating,
+        permissionSets: snapshot.permissionSets,
+        features: snapshot.features,
+      }
     }
   }
 
@@ -1227,7 +1245,14 @@ export function createAuthSession(store?: AccessTokenStore): AuthSession {
       }
     },
 
-    async logout(): Promise<void> {
+    async logout(options?: {
+      readonly signInAgain?: boolean
+    }): Promise<void> {
+      const loginName = snapshot.impersonating
+        ? undefined
+        : snapshot.principal?.identifiers.find(
+            (identifier) => identifier.kind === 'username',
+          )?.value
       const opGeneration = generation
       const revokedSessionToken = refreshToken
       let failure: unknown
@@ -1243,6 +1268,12 @@ export function createAuthSession(store?: AccessTokenStore): AuthSession {
         (revokedSessionToken === null || refreshToken !== revokedSessionToken)
       if (!replaced) {
         clearLocal()
+        if (options?.signInAgain === true) {
+          snapshot = {
+            ...snapshot,
+            signInAgain: loginName === undefined ? {} : { loginName },
+          }
+        }
         generation += 1
         notify()
       }
@@ -1449,8 +1480,12 @@ export function createAuthSession(store?: AccessTokenStore): AuthSession {
     ): void {
       const copy: readonly string[] | null = perms === null ? null : [...perms]
       const current = snapshot.permissionSets
+      // Built field by field so a signInAgain left by a logout is not carried on.
       snapshot = {
-        ...snapshot,
+        state: snapshot.state,
+        principal: snapshot.principal,
+        impersonating: snapshot.impersonating,
+        features: snapshot.features,
         permissionSets:
           domain === 'tenant'
             ? { tenant: copy, system: current.system }

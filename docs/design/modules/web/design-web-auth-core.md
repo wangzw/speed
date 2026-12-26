@@ -44,6 +44,7 @@ export interface AuthSnapshot {
   impersonating: boolean                                        // 当前会话挂着一条有效冒充；匿名时恒为 false
   permissionSets: AuthPermissionSets
   features: FeatureState
+  signInAgain?: { readonly loginName?: string }                 // 只在重新登录出口的登出提交的匿名快照上出现；loginName 是刚离开的账户的用户名，代为操作期间缺省
 }
 
 export type FeatureState =
@@ -71,7 +72,7 @@ export interface AuthSession {
   answerFlow(request: AuthnLoginAnswerBody): Promise<AuthnFlowState>
   readFlow(): Promise<AuthnFlowState | null>
   abandonFlow(): Promise<void>
-  logout(): Promise<void>
+  logout(options?: { readonly signInAgain?: boolean }): Promise<void>
   restore(issue?: RequestFn): Promise<boolean>
   beginIdentityTransition(): () => void
   refresh(): Promise<boolean>
@@ -88,7 +89,7 @@ export interface AuthSession {
 - **`listMethods` 读部署在场的登录方式发现文档。** 它转发 `GET /api/v1/auth/methods` 并解析成方法描述符文档（每个方法自报渲染类别、线协议、品牌标签、首步字段、是否可开户与绑定提供方，连同注册开关 `signup.enabled` 与 `signup.password.enabled`、部署级因素种类，以及匿名口令重置能力 `password_reset.enabled` 与可用渠道 `password_reset.methods`），随部署的 `authn.login.disabled-methods` 设置、`authn.login.password-reset` 开关与在场模块而变，前端不写死。口令方式不受 `authn.login.disabled-methods` 影响：该设置不接受 `password`，库里的原生值含它时读侧过滤掉它，口令方式照常可用；装配是否包含口令模块仍归宿主。使用方视图用它渲染渠道与“忘记口令”入口（[ADR-web-auth-channel-discovery](../../../adr/adr-web-auth-channel-discovery.md)、[ADR-authn-login-method-discovery](../../../adr/adr-authn-login-method-discovery.md)）。
 - **`register` 建号，不开启会话。** 它转发匿名注册操作 `POST /api/v1/auth/register`，请求体要求用户名、邮箱与口令，另可带显示名、语言与时区；交回 `AuthnLoginRegistration`（`state: 'registered'`、账户标识与未证明预留 `{state: 'pending', email}`）。快照、权限表与特性态都不变：注册不是登录，会话仍由随后的 `startFlow`／`answerFlow` 建立。自动登录被拒时账户已经建成，调用方退回登录表单。
 - **`discoverSso` 读一个邮箱域映射的企业提供方。** 它转发 `POST /api/v1/auth/sso/discover`，交回 `{id, name, protocol}` 列表；应答的形态与长度恒定，无匹配时为空列表，故“无匹配”是一次成功的空读而非错误。企业提供方清单不多进发现文档：它按域发现，不泄露账户存在性（[authn-sso](../authn/design-authn-sso.md)）。
-- **`logout` 结束会话。** 它调 `POST /api/v1/auth/logout`（服务端撤销请求带来的会话并清 cookie），清本地令牌与主体、抬升世代、转匿名。
+- **`logout` 结束会话。** 它调 `POST /api/v1/auth/logout`（服务端撤销请求带来的会话并清 cookie），清本地令牌与主体、抬升世代、转匿名。调用方传 `{ signInAgain: true }` 表示当事人结束会话是为了马上重新登录（加强认证与企业单点登录要求下的重新登录出口）：这次登出提交的匿名快照带 `signInAgain`，其中的 `loginName` 取刚离开的账户的用户名标识，账户没有用户名时缺省，会话正在代为操作另一个账户时也缺省（重新登录要证明的是发起代为操作的本人，不是被代的账户）；登出请求被拒时照样清本地，同样带它。本包不延续它：此后由本地清空重建、宿主写入权限集或转为已认证的快照都不带它，读它的宿主在已认证翻成匿名的那一刻读取并自己记住。这次登出没有清本地（期间另一次会话建立已经提交）时快照不变，也就不带它。
 - **`setPermissionSet` 存防御性副本。** 传入的数组事后被改动不影响快照；`null` 清空该域。列表由宿主从它自己的来源取得（`GET /api/v1/auth/me` 的主体不带权限）；宿主应在每次登录与主体变更后重取并重附，而不是复用更早提交时取的列表。**平台发布读取调用方自身所持权限的接口**（`GET /api/v1/authz/me/permissions`，[design-authz](../design-authz.md)）：应答按平台域与请求解析到的租户域各交一份权限名，宿主按登录、主体变更与当前租户变更重取（租户域那一份是在请求解析到的租户里持有的集合），并分别以 `setPermissionSet('system', …)` 与 `setPermissionSet('tenant', …)` 附上；本包的接口不变。
 - **`setDisplayName` 把显示名同步成本地镜像，不发请求。** 已认证时它把快照的 `principal.display_name` 换成传入的名字并通知订阅者，主体的其余字段、两域权限表、特性态与 `impersonating` 都不动；它不校验名字、不写服务端，也不抬升世代。传入的名字是宿主已经写到服务端的结果，本接口只把它同步进当前会话，供每个读主体的消费者更新：外壳的账户入口读的就是这个字段。匿名时它是空操作：快照引用不变，也不通知任何订阅者。一次在途的会话提交照常按自己捕获的世代落地，落定后以服务端读到的主体覆盖这次本地写入。
 - **`retryFeatures()` 是特性态读取失败后的显式重试。** 它只在已认证时生效，规则见“特性态”。
@@ -327,7 +328,7 @@ export function evictTenantQueries(
 
 **`evictTenantQueries` 逐出离任租户的整棵子树**：按 `tenantQueryKey(tenantId)` 得到的键前缀移除。调用时机是宿主完成一次租户切换之后，用切换之前读到的离任租户 id，不用新租户 id（它什么都不命名）。
 
-**对外接口。** `createAuthSession`、`AuthSession`、`AuthSnapshot`、`AuthSessionListener`、`AuthDomain`、`AuthPermissionSets`、`OperationSupersededError`、`isOperationSuperseded`、`AuthnFlowState`、`AuthnStep`、`AuthnPrincipal`、`AuthnMethodList`、`AuthnMethodDescriptor`、`AuthnSsoProvider`、`AuthnLoginRegistration`、`PasswordResetChannel`、`TenantProvider`、`FeatureState`、`featurePresence`、`StepUpState`、`StepUpPhase`、`AuthnFlowAnswer`、`useStepUpGate`、`StepUpGate`、`isTenantAdmissionRefusal` 与各 hook（`attachSession`、`useAuthState`、`usePermission`、`useCurrentTenant`、`useFeature`、`useFeatureState`、`useStepUp`）的名称与签名，以及本项的 `tenantQueryKey`、`useTenantQueryKey`、`evictTenantQueries`，是主入口的宿主可见的接口。`./webauthn` 子路径的 `runWebauthn`、`webauthnStepOf`、`WebauthnError`、`WebauthnStep`、`WebauthnFailure` 是同一层的另一处宿主可见的接口，只经该子路径取用。变更按 TypeScript 的源码语义分类：新增导出、新增可选字段是源码兼容的；删除导出或字段、改既有导出或字段的含义或名、改签名（参数或返回类型），是不兼容变更。把必选与可选互转按位置判：输入位（宿主提供的 prop 或参数）放宽兼容、收紧不兼容；输出位（宿主读取的返回类型或结果字段）相反：放宽为可选使读出的值成为 `T | undefined`，strictNullChecks 下只有在要求 `T` 处使用它的消费者无法编译（对可能为 undefined 的值做成员访问报 TS18048，赋给 `T` 或传入要求 `T` 的形参报 TS2322/TS2345），仅转发或在宽松处使用（模板串、比较、`??`、可选链）的消费者仍编译，故可能破坏消费者、是不兼容变更。`AuthSnapshot` 新增必选字段 `impersonating`：宿主构造的快照字面量与会话替身必须补上它，按本条是不兼容变更。`AuthSession` 新增方法 `beginIdentityTransition(): () => void`：宿主自行构造的会话替身必须补上它，同样是源码不兼容变更；不打开窗口的宿主返回一个空释放即可。`AuthSession` 还新增 `register(request: AuthnLoginRegisterBody): Promise<AuthnLoginRegistration>`，生成模型 `AuthnLoginRegistration` 随本包再导出：宿主自行构造的会话替身必须补上 `register`，同属源码不兼容变更；注册不改变会话快照，替身转发给真实会话或返回一次成功应答即可。`AuthSession` 还新增 `setDisplayName(name: string): void`：宿主自行构造的会话替身必须补上它，同属源码不兼容变更；不镜像主体显示的替身实现一个空方法即可。
+**对外接口。** `createAuthSession`、`AuthSession`、`AuthSnapshot`、`AuthSessionListener`、`AuthDomain`、`AuthPermissionSets`、`OperationSupersededError`、`isOperationSuperseded`、`AuthnFlowState`、`AuthnStep`、`AuthnPrincipal`、`AuthnMethodList`、`AuthnMethodDescriptor`、`AuthnSsoProvider`、`AuthnLoginRegistration`、`PasswordResetChannel`、`TenantProvider`、`FeatureState`、`featurePresence`、`StepUpState`、`StepUpPhase`、`AuthnFlowAnswer`、`useStepUpGate`、`StepUpGate`、`isTenantAdmissionRefusal` 与各 hook（`attachSession`、`useAuthState`、`usePermission`、`useCurrentTenant`、`useFeature`、`useFeatureState`、`useStepUp`）的名称与签名，以及本项的 `tenantQueryKey`、`useTenantQueryKey`、`evictTenantQueries`，是主入口的宿主可见的接口。`./webauthn` 子路径的 `runWebauthn`、`webauthnStepOf`、`WebauthnError`、`WebauthnStep`、`WebauthnFailure` 是同一层的另一处宿主可见的接口，只经该子路径取用。变更按 TypeScript 的源码语义分类：新增导出、新增可选字段是源码兼容的；删除导出或字段、改既有导出或字段的含义或名、改签名（参数或返回类型），是不兼容变更。把必选与可选互转按位置判：输入位（宿主提供的 prop 或参数）放宽兼容、收紧不兼容；输出位（宿主读取的返回类型或结果字段）相反：放宽为可选使读出的值成为 `T | undefined`，strictNullChecks 下只有在要求 `T` 处使用它的消费者无法编译（对可能为 undefined 的值做成员访问报 TS18048，赋给 `T` 或传入要求 `T` 的形参报 TS2322/TS2345），仅转发或在宽松处使用（模板串、比较、`??`、可选链）的消费者仍编译，故可能破坏消费者、是不兼容变更。`AuthSnapshot` 新增必选字段 `impersonating`：宿主构造的快照字面量与会话替身必须补上它，按本条是不兼容变更。`AuthSession` 新增方法 `beginIdentityTransition(): () => void`：宿主自行构造的会话替身必须补上它，同样是源码不兼容变更；不打开窗口的宿主返回一个空释放即可。`AuthSession` 还新增 `register(request: AuthnLoginRegisterBody): Promise<AuthnLoginRegistration>`，生成模型 `AuthnLoginRegistration` 随本包再导出：宿主自行构造的会话替身必须补上 `register`，同属源码不兼容变更；注册不改变会话快照，替身转发给真实会话或返回一次成功应答即可。`AuthSession` 还新增 `setDisplayName(name: string): void`：宿主自行构造的会话替身必须补上它，同属源码不兼容变更；不镜像主体显示的替身实现一个空方法即可。`logout` 新增可选参数 `options`、`AuthSnapshot` 新增可选字段 `signInAgain`：宿主自行构造的会话替身的 `logout()` 仍可赋给新签名，快照字面量不必补这个字段。
 
 ## 依赖
 
@@ -372,7 +373,7 @@ stateDiagram-v2
 
 | 概念 | 类型 | 说明 |
 |---|---|---|
-| 快照 | `AuthSnapshot` | `state`、`principal`、`impersonating`、按域权限表、特性态；按约定不可变 |
+| 快照 | `AuthSnapshot` | `state`、`principal`、`impersonating`、按域权限表、特性态，以及只在重新登录出口的登出上出现的 `signInAgain`；按约定不可变 |
 | 特性态 | `FeatureState` | `none`／`pending`／`failed`（带错误）／`ready`（带特性名集合） |
 | 权限表 | `AuthPermissionSets` | 每域一份 `readonly string[] \| null`，null 表示未知（对该域 fail-closed） |
 | 流程态 | `AuthnFlowState` | 生成的流程应答按 `state` 收窄：开放流程带 `seq` 与 `next`，或三类完成 |
@@ -520,6 +521,7 @@ stateDiagram-v2
 | 会话 hook 与通知桥（含 `useFeature`、`useFeatureState` 与 `featurePresence`） | 已实现 | `web/packages/auth-core/src/hooks.ts` `attachSession`、`useAuthState`、`usePermission`、`useFeature`、`useFeatureState`、`featurePresence` |
 | 快照的 `impersonating` 字段与 `restore()` 对它的写入 | 已实现 | `web/packages/auth-core/src/session.ts` `AuthSnapshot`、`restore` |
 | 主体的本地显示名更新 | 已实现 | `web/packages/auth-core/src/session.ts` `AuthSession.setDisplayName` |
+| 重新登录出口的登出（`logout({ signInAgain: true })`）与快照的 `signInAgain` | 已实现 | `web/packages/auth-core/src/session.ts` `AuthSession.logout`、`AuthSnapshot` |
 | 身份过渡窗口（`beginIdentityTransition()`）与其期间无人登录应答的丢弃 | 已实现 | `web/packages/auth-core/src/session.ts` `beginIdentityTransition`、`restore` |
 | 加强认证的 hook | 已实现 | `web/packages/auth-core/src/step-up.ts` `useStepUp` |
 | 按面的人机验证客户端（发现文档的 `human` 按面读取、旧平铺形态映射到两面、`pow` 求解与 `captcha` 挑战、证明的一次性消费） | 已实现 | `web/packages/auth-core/src/human.ts` `useHumanVerification`、`humanSurfaceGate`、`humanGateNeedsProof`、`parseCaptchaChallenge`、`requestPowProof`、`powProofFromChallenge`、`UseHumanVerificationOptions` |

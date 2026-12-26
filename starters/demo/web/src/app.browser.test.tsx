@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { act, screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { page } from 'vitest/browser'
 import { ADMIN_UI_NAMESPACE, adminUiResources } from '@speed/admin-ui'
@@ -204,6 +204,36 @@ describe('the admin session gate across a sign-in', () => {
     const heading = await screen.findByRole('heading', {
       level: 1,
       name: tAuth('sessionEnded.title'),
+    })
+    await waitFor(() => expect(heading).toHaveFocus())
+    expect(heading.closest('main')).not.toBeNull()
+  })
+
+  it('lands focus on the sign-in heading after a re-login exit ends the session', async () => {
+    await page.viewport(1100, 900)
+    window.history.replaceState({}, '', '/admin/tenants')
+    bindRequestFn(createBackend('data'))
+    const session = createTestSession(
+      authenticatedSnapshot({ system: ['tenant.read'] }),
+    )
+    renderDemoApp({ session })
+    const nav = await screen.findByRole('navigation', {
+      name: tAdmin('shell.navLabel'),
+    })
+    const exit = within(nav).getAllByRole('link')[0] as HTMLElement
+    exit.focus()
+    expect(exit).toHaveFocus()
+
+    act(() => {
+      session.set({
+        ...ANONYMOUS_SNAPSHOT,
+        signInAgain: { loginName: 'alice' },
+      })
+    })
+
+    const heading = await screen.findByRole('heading', {
+      level: 1,
+      name: demoEnUS.signIn.heading,
     })
     await waitFor(() => expect(heading).toHaveFocus())
     expect(heading.closest('main')).not.toBeNull()

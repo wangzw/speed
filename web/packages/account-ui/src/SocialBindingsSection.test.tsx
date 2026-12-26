@@ -1043,6 +1043,7 @@ describe('SocialBindingsSection', () => {
     )
 
     expect(logout).toHaveBeenCalledTimes(1)
+    expect(logout).toHaveBeenCalledWith({ signInAgain: true })
     expect(pendingStepUpResume('user-1')).toEqual({
       account: 'user-1',
       scope: 'social-bindings',

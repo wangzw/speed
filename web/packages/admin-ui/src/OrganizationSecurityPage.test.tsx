@@ -659,6 +659,7 @@ describe('OrganizationSecurityPage', () => {
     })
     await user.click(relogin)
     expect(logout).toHaveBeenCalledTimes(1)
+    expect(logout).toHaveBeenCalledWith({ signInAgain: true })
   })
 
   it('renders a protected tenant read-only with no switches', async () => {

@@ -1052,6 +1052,144 @@ describe('logout', () => {
     expect(harness.store.get()).toBeNull()
     expect(harness.session.getSnapshot()).toEqual(ANONYMOUS)
   })
+
+  describe('with the sign-in-again signal', () => {
+    const usernameIdentifier = {
+      id: 'ident-1',
+      kind: 'username',
+      value: 'alice',
+      proven: true,
+      verified_at: '',
+      verified_via: '',
+      sign_in: true,
+      contact: false,
+      default_contact: false,
+    }
+
+    it('commits an anonymous snapshot carrying the departed username', async () => {
+      const harness = makeHarness({
+        [LOGIN_START]: () => completeFlow(),
+        [LOGIN_ANSWER]: () => authenticatedCompletion(),
+        [PROFILE_GET]: () =>
+          principal({
+            identifiers: [
+              { ...usernameIdentifier, id: 'ident-0', kind: 'email', value: 'a@example.test' },
+              usernameIdentifier,
+            ],
+          }),
+        [LOGOUT]: () => undefined,
+      })
+      await signIn(harness)
+      const seen: unknown[] = []
+      harness.session.subscribe((snapshot) => seen.push(snapshot))
+      await harness.session.logout({ signInAgain: true })
+      expect(seen).toEqual([
+        { ...ANONYMOUS, signInAgain: { loginName: 'alice' } },
+      ])
+      expect(harness.session.getSnapshot()).toEqual({
+        ...ANONYMOUS,
+        signInAgain: { loginName: 'alice' },
+      })
+      expect(harness.store.get()).toBeNull()
+    })
+
+    it('omits loginName when the principal has no username identifier', async () => {
+      const harness = makeHarness({
+        [LOGIN_START]: () => completeFlow(),
+        [LOGIN_ANSWER]: () => authenticatedCompletion(),
+        [PROFILE_GET]: () => principal(),
+        [LOGOUT]: () => undefined,
+      })
+      await signIn(harness)
+      await harness.session.logout({ signInAgain: true })
+      expect(harness.session.getSnapshot()).toEqual({
+        ...ANONYMOUS,
+        signInAgain: {},
+      })
+    })
+
+    it('does not carry it without the option or with it false', async () => {
+      const harness = makeHarness({
+        [LOGIN_START]: () => completeFlow(),
+        [LOGIN_ANSWER]: () => authenticatedCompletion(),
+        [PROFILE_GET]: () => principal({ identifiers: [usernameIdentifier] }),
+        [LOGOUT]: () => undefined,
+      })
+      await signIn(harness)
+      await harness.session.logout()
+      expect(harness.session.getSnapshot()).toEqual(ANONYMOUS)
+      await signIn(harness)
+      await harness.session.logout({ signInAgain: false })
+      expect(harness.session.getSnapshot()).toEqual(ANONYMOUS)
+    })
+
+    it('still clears locally, carries it and rejects raw when the revocation is refused', async () => {
+      const refused = apiError(503, 'authn.unavailable')
+      const harness = makeHarness({
+        [LOGIN_START]: () => completeFlow(),
+        [LOGIN_ANSWER]: () => authenticatedCompletion(),
+        [PROFILE_GET]: () => principal({ identifiers: [usernameIdentifier] }),
+        [LOGOUT]: () => {
+          throw refused
+        },
+      })
+      await signIn(harness)
+      const error = await captureRejection(
+        harness.session.logout({ signInAgain: true }),
+      )
+      expect(error).toBe(refused)
+      expect(harness.store.get()).toBeNull()
+      expect(harness.session.getSnapshot()).toEqual({
+        ...ANONYMOUS,
+        signInAgain: { loginName: 'alice' },
+      })
+    })
+
+    it('is not carried by a later authenticated snapshot', async () => {
+      const harness = makeHarness({
+        [LOGIN_START]: () => completeFlow(),
+        [LOGIN_ANSWER]: () => authenticatedCompletion(),
+        [PROFILE_GET]: () => principal({ identifiers: [usernameIdentifier] }),
+        [LOGOUT]: () => undefined,
+      })
+      await signIn(harness)
+      await harness.session.logout({ signInAgain: true })
+      await signIn(harness)
+      const snapshot = harness.session.getSnapshot()
+      expect(snapshot.state).toBe('authenticated')
+      expect(snapshot).not.toHaveProperty('signInAgain')
+    })
+
+    it('is not carried by the anonymous snapshot a later permission write commits', async () => {
+      const harness = makeHarness({
+        [LOGIN_START]: () => completeFlow(),
+        [LOGIN_ANSWER]: () => authenticatedCompletion(),
+        [PROFILE_GET]: () => principal({ identifiers: [usernameIdentifier] }),
+        [LOGOUT]: () => undefined,
+      })
+      await signIn(harness)
+      await harness.session.logout({ signInAgain: true })
+      harness.session.setPermissionSet('tenant', null)
+      expect(harness.session.getSnapshot()).not.toHaveProperty('signInAgain')
+      expect(harness.session.getSnapshot()).toEqual(ANONYMOUS)
+    })
+
+    it('omits loginName while the session impersonates another account', async () => {
+      const harness = makeCookieHarness({
+        [SESSION_GET]: () =>
+          sessionView({ authenticated: true, impersonating: true }),
+        [PROFILE_GET]: () => principal({ identifiers: [usernameIdentifier] }),
+        [LOGOUT]: () => undefined,
+      })
+      await expect(harness.session.restore()).resolves.toBe(true)
+      expect(harness.session.getSnapshot().impersonating).toBe(true)
+      await harness.session.logout({ signInAgain: true })
+      expect(harness.session.getSnapshot()).toEqual({
+        ...ANONYMOUS,
+        signInAgain: {},
+      })
+    })
+  })
 })
 
 describe('operation supersession', () => {

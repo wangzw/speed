@@ -166,6 +166,14 @@ export interface SignInScreenProps {
    * an anonymous password reset, and only in sign-in mode.
    */
   readonly onForgotPassword?: () => void
+  /**
+   * Initial value of the password channel's username box, given by the host
+   * when the person comes back from a re-login exit. It only seeds the field
+   * at mount; a later change does not overwrite what the person typed. A
+   * username the screen prefills after a refused post-registration sign-in
+   * takes precedence. Other channels ignore it.
+   */
+  readonly defaultUsername?: string
 }
 
 /**
@@ -190,6 +198,7 @@ export function SignInScreen({
   initialErrorEmail,
   onInitialErrorDismiss,
   onForgotPassword,
+  defaultUsername,
 }: SignInScreenProps) {
   const { t } = useAuthUiTranslation()
   const [attempt, setAttempt] = useState(0)
@@ -508,7 +517,7 @@ export function SignInScreen({
           <PasswordSignInForm
             session={session}
             beforeStart={startGate}
-            defaultUsername={prefillUsername}
+            defaultUsername={prefillUsername ?? defaultUsername}
             humanGate={doc.human}
             actionsLeading={forgotPasswordEntry}
             onSignedIn={() => completed('password')}

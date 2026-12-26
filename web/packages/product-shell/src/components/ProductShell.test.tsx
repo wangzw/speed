@@ -163,6 +163,80 @@ describe('ProductShell view machine', () => {
     expect(utils.queryByText(authUiZhCN.sessionEnded.title)).not.toBeInTheDocument()
   })
 
+  it('goes straight to the sign-in view when the session ends through the sign-in-again exit, without the ended screen or its announcement', async () => {
+    const rig = makeJourneyRig()
+    attachSession(rig.session)
+    const utils = renderWithProviders(
+      <ProductShell navItems={NAV_ITEMS} header="My App" signIn={<p>sign-in view</p>}>
+        <p>app content</p>
+      </ProductShell>,
+    )
+    await signInTo(rig.session)
+    expect(utils.getByText('app content')).toBeInTheDocument()
+    await act(async () => {
+      await rig.session.logout({ signInAgain: true })
+    })
+    expect(utils.getByText('sign-in view')).toBeInTheDocument()
+    expect(utils.queryByText(authUiZhCN.sessionEnded.title)).not.toBeInTheDocument()
+    expect(utils.queryByRole('status')).not.toBeInTheDocument()
+    expect(utils.queryByRole('banner')).not.toBeInTheDocument()
+  })
+
+  it('stays on the sign-in view when a later anonymous snapshot no longer carries the sign-in-again signal', async () => {
+    const rig = makeJourneyRig()
+    const anonymous = rig.session.getSnapshot()
+    await signInTo(rig.session)
+    const authenticated = rig.session.getSnapshot()
+    let current = authenticated
+    const listeners = new Set<() => void>()
+    const controlled = {
+      ...rig.session,
+      getSnapshot: () => current,
+      subscribe: (listener: () => void) => {
+        listeners.add(listener)
+        return () => {
+          listeners.delete(listener)
+        }
+      },
+    } as AuthSession
+    const set = (next: typeof current): void => {
+      act(() => {
+        current = next
+        for (const listener of listeners) {
+          listener()
+        }
+      })
+    }
+    attachSession(controlled)
+    const utils = renderWithProviders(
+      <ProductShell navItems={NAV_ITEMS} header="My App" signIn={<p>sign-in view</p>}>
+        <p>app content</p>
+      </ProductShell>,
+    )
+    expect(utils.getByText('app content')).toBeInTheDocument()
+    set({ ...anonymous, signInAgain: { loginName: 'alice' } })
+    expect(utils.getByText('sign-in view')).toBeInTheDocument()
+    set({ ...anonymous })
+    expect(utils.getByText('sign-in view')).toBeInTheDocument()
+    expect(utils.queryByText(authUiZhCN.sessionEnded.title)).not.toBeInTheDocument()
+  })
+
+  it('keeps a host without a sign-in view on the ended screen after the sign-in-again exit', async () => {
+    const rig = makeJourneyRig()
+    attachSession(rig.session)
+    const utils = renderWithProviders(
+      <ProductShell navItems={NAV_ITEMS} header="My App">
+        <p>app content</p>
+      </ProductShell>,
+    )
+    await signInTo(rig.session)
+    expect(utils.getByText('app content')).toBeInTheDocument()
+    await act(async () => {
+      await rig.session.logout({ signInAgain: true })
+    })
+    expect(utils.getByText(authUiZhCN.sessionEnded.title)).toBeInTheDocument()
+  })
+
   it('renders a host sessionEnded override as-is, and still returns to the frame on the next sign-in', async () => {
     const rig = makeJourneyRig()
     attachSession(rig.session)

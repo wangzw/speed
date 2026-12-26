@@ -2695,6 +2695,7 @@ describe('the invitation section', () => {
       screen.getByRole('button', { name: zhCN.stepUp.relogin }),
     )
     expect(logout).toHaveBeenCalledTimes(1)
+    expect(logout).toHaveBeenCalledWith({ signInAgain: true })
   })
 
   it('marks a deadline within a day with the time left', async () => {

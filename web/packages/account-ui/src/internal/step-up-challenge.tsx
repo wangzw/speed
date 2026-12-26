@@ -174,7 +174,7 @@ export const StepUpChallengeFrame = forwardRef<
   function handleRelogin(): void {
     onRelogin?.()
     onCancel()
-    void session.logout().catch(() => undefined)
+    void session.logout({ signInAgain: true }).catch(() => undefined)
   }
 
   return (
@@ -362,7 +362,7 @@ function StepUpFlow({
   function handleRelogin(): void {
     onRelogin?.()
     onCancel()
-    void session.logout().catch(() => undefined)
+    void session.logout({ signInAgain: true }).catch(() => undefined)
   }
 
   return (

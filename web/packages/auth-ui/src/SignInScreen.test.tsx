@@ -161,6 +161,30 @@ describe('SignInScreen', () => {
     expect(harness.calls).toHaveLength(0)
   })
 
+  it('fill the password channel username box with the host-given initial value', () => {
+    const harness = makeHarness({})
+    renderWithProviders(
+      <SignInScreen
+        session={harness.session}
+        discovery={BOTH_FORMS}
+        defaultUsername="alice"
+      />,
+    )
+    expect(
+      screen.getByLabelText(zhCN.passwordSignIn.identifierLabel),
+    ).toHaveValue('alice')
+  })
+
+  it('leave the password channel username box empty without a host-given value', () => {
+    const harness = makeHarness({})
+    renderWithProviders(
+      <SignInScreen session={harness.session} discovery={BOTH_FORMS} />,
+    )
+    expect(
+      screen.getByLabelText(zhCN.passwordSignIn.identifierLabel),
+    ).toHaveValue('')
+  })
+
   it('render the code a failed social callback landed with', () => {
     const harness = makeHarness({})
     renderWithProviders(

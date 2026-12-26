@@ -92,7 +92,7 @@ export function StepUpChallenge({
   // End the session so the host's session gate converges on its sign-in.
   const relogin = (): void => {
     onCancel()
-    void session.logout().catch(() => undefined)
+    void session.logout({ signInAgain: true }).catch(() => undefined)
   }
 
   return (
@@ -260,7 +260,7 @@ function StepUpFlow({
   // converges on its sign-in; the local state clears even if the revoke fails.
   function handleRelogin(): void {
     onCancel()
-    void session.logout().catch(() => undefined)
+    void session.logout({ signInAgain: true }).catch(() => undefined)
   }
 
   return (

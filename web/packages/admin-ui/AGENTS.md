@@ -476,8 +476,11 @@ request body.
   subpath). The session is the `session` prop of `AdminShell` (and of
   `OrganizationAdminProvider`), published to the pages through
   `AdminSessionProvider`, with `session.isStepUpShortfall` as the gate's
-  discriminator and `session.logout` for the challenge's re-login when
-  this deployment cannot raise the session; the gate itself is auth-core's
+  discriminator. Every re-login exit in this package ends the session with
+  `session.logout({ signInAgain: true })`: the challenge's exit when this
+  deployment cannot raise the session, and the exits the invitations,
+  members, SSO and organization security pages give under an enterprise
+  sign-in requirement. The gate itself is auth-core's
   `useStepUpGate`, and the flow-step renderer runs the ceremony through
   the subpath. That is session and ceremony, not a tenant read;
   `useCurrentTenant` stays unused.

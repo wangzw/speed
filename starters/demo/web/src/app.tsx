@@ -575,15 +575,13 @@ function TenantFrame({
   useEffect(() => {
     const previous = previousTenantForSwitch.current
     previousTenantForSwitch.current = tenantName
+    // Only a switch while signed in leaves the page: a session ending clears the tenant without switching it.
     if (
+      authenticated &&
       previous !== null &&
       previous !== tenantName &&
       isOrganizationAdminPath(pathname) &&
-      !(
-        tenantName === null &&
-        authenticated &&
-        !featuresReady
-      )
+      !(tenantName === null && !featuresReady)
     ) {
       navigate(TENANT_HOME_PATH)
     }
@@ -908,6 +906,11 @@ function SessionGate({
   const ended = useRef<HTMLElement | null>(null)
   const { t } = useTranslation(DEMO_NAMESPACE)
   const [reachedAdmin, setReachedAdmin] = useState(authenticated)
+  const authenticatedBefore = useRef(authenticated)
+  // Reset during render: React re-renders before committing, so a re-login exit never commits the ended branch.
+  if (reachedAdmin && !authenticated && snapshot.signInAgain !== undefined) {
+    setReachedAdmin(false)
+  }
 
   useEffect(() => {
     if (authenticated) {
@@ -924,6 +927,17 @@ function SessionGate({
       if (focusPageLanding(container) === null) {
         container.focus()
       }
+    }
+  }, [authenticated, reachedAdmin])
+
+  useLayoutEffect(() => {
+    const wasAuthenticated = authenticatedBefore.current
+    authenticatedBefore.current = authenticated
+    if (authenticated || reachedAdmin || !wasAuthenticated) {
+      return
+    }
+    if (focusFellWithPageSwap(null)) {
+      focusPageLanding(document.body)
     }
   }, [authenticated, reachedAdmin])
 

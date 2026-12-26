@@ -1171,6 +1171,27 @@ describe('StepUpChallenge', () => {
     expect(screen.queryByText(zhCN.stepUp.noFactor)).toBeNull()
     await user.click(screen.getByRole('button', { name: zhCN.stepUp.relogin }))
     expect(logout).toHaveBeenCalledTimes(1)
+    expect(logout).toHaveBeenCalledWith({ signInAgain: true })
+    expect(onCancel).toHaveBeenCalledTimes(1)
+  })
+
+  it('ends the session for a sign-in again when the refusal asks for the enterprise sign-in', async () => {
+    const user = userEvent.setup()
+    const logout = vi.fn(() => Promise.resolve())
+    const onCancel = vi.fn()
+    renderWithProviders(
+      <StepUpChallenge
+        open
+        reason="sso"
+        session={{ ...createStepUpSession(), logout }}
+        onSuccess={() => undefined}
+        onCancel={onCancel}
+      />,
+    )
+
+    await user.click(screen.getByRole('button', { name: zhCN.stepUp.relogin }))
+    expect(logout).toHaveBeenCalledTimes(1)
+    expect(logout).toHaveBeenCalledWith({ signInAgain: true })
     expect(onCancel).toHaveBeenCalledTimes(1)
   })
 })

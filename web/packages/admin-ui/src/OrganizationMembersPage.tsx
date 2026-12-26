@@ -180,7 +180,7 @@ export function OrganizationMembersPage({
   // The MFA refusal cannot be cleared locally: ending the session returns the
   // host's session gate to its sign-in surface.
   const relogin = useCallback(() => {
-    void session?.logout().catch(() => undefined)
+    void session?.logout({ signInAgain: true }).catch(() => undefined)
   }, [session])
   const roleFilterMenu = useInertSelectMenu()
   const expiryMenu = useInertSelectMenu()

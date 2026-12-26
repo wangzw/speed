@@ -1445,6 +1445,7 @@ describe('StepUpChallenge', () => {
     )
     expect(order).toEqual(['relogin', 'cancel', 'logout'])
     expect(logout).toHaveBeenCalledTimes(1)
+    expect(logout).toHaveBeenCalledWith({ signInAgain: true })
   })
 
   it('records the operation before ending the session on the SSO re-login exit', async () => {
@@ -1466,6 +1467,7 @@ describe('StepUpChallenge', () => {
     )
     expect(order).toEqual(['relogin', 'cancel', 'logout'])
     expect(logout).toHaveBeenCalledTimes(1)
+    expect(logout).toHaveBeenCalledWith({ signInAgain: true })
   })
 
   it('renders a start failure that is not a refusal as an ordinary banner', async () => {

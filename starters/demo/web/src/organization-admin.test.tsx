@@ -8,6 +8,7 @@ import type { AuthzTenantAdminRoleView } from './app-api/index.js'
 import { ACCOUNT_UI_NAMESPACE, accountUiResources } from '@speed/account-ui'
 import { ADMIN_UI_NAMESPACE, adminUiResources } from '@speed/admin-ui'
 import type { AuthSession, AuthnFlowState } from '@speed/auth-core'
+import { AUTH_UI_NAMESPACE } from '@speed/auth-ui'
 import { createSpeedI18n } from '@speed/product-shell/bootstrap'
 import demoEnUS from './locales/en-US.json' with { type: 'json' }
 import { PlatformPermissions } from './platform-permissions.js'
@@ -20,6 +21,7 @@ import {
 import { clearSelfTenants } from './tenant-self.js'
 import { renderDemoApp } from './test-utils/render.js'
 import {
+  ANONYMOUS_SNAPSHOT,
   authenticatedSnapshot,
   createTestSession,
   readyFeatures,
@@ -44,6 +46,8 @@ const textI18n = createSpeedI18n({
 const tAdmin = textI18n.getFixedT('en-US', ADMIN_UI_NAMESPACE)
 
 const tAccount = textI18n.getFixedT('en-US', ACCOUNT_UI_NAMESPACE)
+
+const tAuth = textI18n.getFixedT('en-US', AUTH_UI_NAMESPACE)
 
 const ORGANIZATION_FEATURES = readyFeatures(
   'authn.admin',
@@ -977,19 +981,123 @@ describe('the organization admin route admission', () => {
   })
 
   it('still denies an anonymous direct visit', async () => {
+    setCurrentTenant(null)
     mountApp({
       path: '/organization/admin/invitations',
       tenants: [],
       permissionsFor: () => ({ platform: [], tenant: [] }),
       anonymous: true,
     })
-    await waitFor(() => expect(window.location.pathname).toBe('/'))
     expect(
       await screen.findByRole('heading', { name: demoEnUS.signIn.heading }),
     ).toBeInTheDocument()
+    await flushReads()
+    expect(window.location.pathname).toBe('/organization/admin/invitations')
     expect(
       screen.queryByRole('heading', { name: tAdmin('invitations.title') }),
     ).toBeNull()
+  })
+
+  it('keeps the organization path when a re-login exit ends the session', async () => {
+    const { session } = mountApp({
+      path: '/organization/admin/service-accounts',
+      tenants: [{ id: 'acme', name: 'acme', kind: 'business' }],
+      permissionsFor: () => ({
+        platform: [],
+        tenant: ['authn.tenant.client.manage'],
+      }),
+    })
+    await screen.findByRole('heading', {
+      level: 1,
+      name: tAdmin('serviceAccounts.title'),
+    })
+
+    act(() => {
+      session.set({
+        ...ANONYMOUS_SNAPSHOT,
+        signInAgain: { loginName: 'alice' },
+      })
+    })
+    await flushReads()
+
+    expect(window.location.pathname).toBe(
+      '/organization/admin/service-accounts',
+    )
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: demoEnUS.signIn.heading,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByLabelText(tAuth('passwordSignIn.identifierLabel')),
+    ).toHaveValue('alice')
+    expect(
+      screen.queryByRole('heading', { name: tAuth('sessionEnded.title') }),
+    ).toBeNull()
+
+    act(() => {
+      session.set(ANONYMOUS_SNAPSHOT)
+    })
+    await flushReads()
+
+    expect(window.location.pathname).toBe(
+      '/organization/admin/service-accounts',
+    )
+    expect(
+      screen.getByRole('heading', { level: 1, name: demoEnUS.signIn.heading }),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps the organization path when the viewer signs out from the account menu', async () => {
+    const user = userEvent.setup()
+    const { session } = mountApp({
+      path: '/organization/admin/service-accounts',
+      tenants: [{ id: 'acme', name: 'acme', kind: 'business' }],
+      permissionsFor: () => ({
+        platform: [],
+        tenant: ['authn.tenant.client.manage'],
+      }),
+    })
+    Object.assign(session, {
+      logout: (): Promise<void> => {
+        session.set(ANONYMOUS_SNAPSHOT)
+        return Promise.resolve()
+      },
+    })
+    await screen.findByRole('heading', {
+      level: 1,
+      name: tAdmin('serviceAccounts.title'),
+    })
+
+    await user.click(screen.getByTestId('user-menu-trigger'))
+    await user.click(
+      await screen.findByRole('menuitem', { name: demoEnUS.userMenu.signOut }),
+    )
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: tAuth('sessionEnded.title'),
+      }),
+    ).toBeInTheDocument()
+    await flushReads()
+    expect(window.location.pathname).toBe(
+      '/organization/admin/service-accounts',
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: tAuth('sessionEnded.signInAction') }),
+    )
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: demoEnUS.signIn.heading,
+      }),
+    ).toBeInTheDocument()
+    expect(window.location.pathname).toBe(
+      '/organization/admin/service-accounts',
+    )
   })
 
   it('denies an ordinary member with no organization permission', async () => {

@@ -51,6 +51,9 @@ export function SignInView({
   const returnTo = `${pathname}${search}`
   const social = useMemo(() => socialSignIn(returnTo), [returnTo])
   const [mode, setMode] = useState<SignInMode>(initialMode)
+  const [defaultUsername] = useState(
+    () => session.getSnapshot().signInAgain?.loginName,
+  )
   const { landing, dismiss } = useCallbackLanding()
   const initialError = landing?.code
   const initialErrorEmail = landing?.email
@@ -124,6 +127,7 @@ export function SignInView({
           onForgotPassword={
             keepLanding ? undefined : () => navigate(PASSWORD_RESET_PATH)
           }
+          defaultUsername={defaultUsername}
         />
       </AuthCard>
     </Box>
