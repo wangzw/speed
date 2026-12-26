@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest'
 import { render } from '@testing-library/react'
 import { ThemeProvider } from '@mui/material/styles'
 import Button from '@mui/material/Button'
+import { switchClasses } from '@mui/material/Switch'
 import TextField from '@mui/material/TextField'
+import { alpha } from '@mui/material/styles'
 import type { Theme } from '@mui/material/styles'
 import { themePresets } from '@speed/theme-presets'
 import { emittedStyleText } from '@speed/test-utils/emitted-css'
@@ -70,6 +72,54 @@ function ruleBodiesFor(button: Element): string[] {
 function topLevelBorderColors(body: string): string[] {
   return Array.from(body.matchAll(/border-color:([^;{}]+)/g)).map((match) =>
     (match[1] ?? '').trim(),
+  )
+}
+
+interface SwitchRuleEntry {
+  readonly selector: string
+  readonly declarations: Record<string, unknown>
+}
+
+function flattenStyleObjects(value: unknown): Record<string, unknown>[] {
+  if (Array.isArray(value)) {
+    return value.flatMap(flattenStyleObjects)
+  }
+  if (typeof value === 'object' && value !== null) {
+    return [value as Record<string, unknown>]
+  }
+  return []
+}
+
+function switchRuleEntries(theme: Theme): SwitchRuleEntry[] {
+  const styleOverrides = theme.components?.MuiSwitch?.styleOverrides
+  const root = styleOverrides?.root
+  if (typeof root !== 'function') {
+    throw new Error('MuiSwitch.styleOverrides.root is not a theme callback')
+  }
+  const resolve = root as unknown as (props: {
+    theme: Theme
+    ownerState: Record<string, unknown>
+  }) => unknown
+  return flattenStyleObjects(resolve({ theme, ownerState: {} })).flatMap(
+    (style) =>
+      Object.entries(style).map(([selector, declarations]) => ({
+        selector,
+        declarations:
+          typeof declarations === 'object' && declarations !== null
+            ? (declarations as Record<string, unknown>)
+            : {},
+      })),
+  )
+}
+
+function switchBoundaryRule(
+  theme: Theme,
+  part: string,
+): SwitchRuleEntry | undefined {
+  return switchRuleEntries(theme).find(
+    (entry) =>
+      entry.selector.includes(`.${part}`) &&
+      typeof entry.declarations.boxShadow === 'string',
   )
 }
 
@@ -194,6 +244,52 @@ describe('theme control boundaries', () => {
         )
         expect(borderColors[borderColors.length - 1]).toBe('currentColor')
         expect(outlinedOverride(theme).borderColor).toBe('currentColor')
+      })
+    }
+  }
+
+  for (const preset of themePresets) {
+    for (const mode of ['light', 'dark'] as const) {
+      it(`gives an unchecked available switch a text.secondary boundary at the ${preset.id} preset (${mode})`, () => {
+        const { theme } = createAppTheme(preset.tokens, undefined, mode)
+        const color = theme.palette.text.secondary
+        const light = mode === 'light'
+        const ring = `0 0 0 1px ${color}`
+        const baseShadow = theme.shadows[1] as string
+
+        const thumb = switchBoundaryRule(theme, switchClasses.thumb)
+        expect(thumb, 'MuiSwitch thumb boundary rule').toBeDefined()
+        expect(thumb?.selector).toContain(`.${switchClasses.switchBase}`)
+        expect(thumb?.selector).toContain(`:not(.${switchClasses.checked})`)
+        expect(thumb?.selector).toContain(`:not(.${switchClasses.disabled})`)
+        expect(thumb?.selector).toContain('aria-disabled')
+        expect(thumb?.declarations.boxShadow).toBe(
+          baseShadow === 'none' ? ring : `${baseShadow}, ${ring}`,
+        )
+        expect(Object.keys(thumb?.declarations ?? {})).toEqual(['boxShadow'])
+        if (preset.id === 'ascii') {
+          expect(thumb?.declarations.boxShadow).not.toContain('none')
+        }
+
+        const track = switchBoundaryRule(theme, switchClasses.track)
+        expect(track, 'MuiSwitch track boundary rule').toBeDefined()
+        expect(track?.selector).toContain(`.${switchClasses.switchBase}`)
+        expect(track?.selector).toContain(`:not(.${switchClasses.checked})`)
+        expect(track?.selector).toContain(`:not(.${switchClasses.disabled})`)
+        expect(track?.selector).toContain('aria-disabled')
+        expect(track?.declarations.opacity).toBe(1)
+        expect(track?.declarations.backgroundColor).toBe(
+          alpha(
+            light ? theme.palette.common.black : theme.palette.common.white,
+            light ? 0.38 : 0.3,
+          ),
+        )
+        expect(track?.declarations.boxShadow).toBe(`inset 0 0 0 1px ${color}`)
+        expect(Object.keys(track?.declarations ?? {}).sort()).toEqual([
+          'backgroundColor',
+          'boxShadow',
+          'opacity',
+        ])
       })
     }
   }
