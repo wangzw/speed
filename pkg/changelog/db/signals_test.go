@@ -105,8 +105,8 @@ func (*failingNotifications) Wait(context.Context) (string, error) {
 func (*failingNotifications) Close(context.Context) error { return nil }
 
 // TestListenerWaitsAPollIntervalBetweenReopens checks a lost connection and a failed open each wait
-// one poll interval before the next open: with a 50ms poll interval listen is called at most three
-// times in 100ms.
+// one poll interval before the next open: the three recorded opens are each at least one poll
+// interval after the previous one.
 func TestListenerWaitsAPollIntervalBetweenReopens(t *testing.T) {
 	for _, c := range []struct {
 		name   string
@@ -125,24 +125,27 @@ func TestListenerWaitsAPollIntervalBetweenReopens(t *testing.T) {
 				sig:    newSignaler(),
 				set:    construction{pollInterval: coretest.Scale(50 * time.Millisecond)},
 			}
-			var calls atomic.Int32
+			ctx, cancel := context.WithTimeout(t.Context(), coretest.Scale(5*time.Second))
+			defer cancel()
+			var opens []time.Time
 			r.listen = func(ctx context.Context, database speeddb.Database,
 				channel string,
 			) (speeddb.Notifications, error) {
-				calls.Add(1)
+				opens = append(opens, time.Now())
+				if len(opens) == 3 {
+					cancel()
+				}
 				return c.listen(ctx, database, channel)
 			}
-			window := coretest.Scale(100 * time.Millisecond)
-			ctx, cancel := context.WithTimeout(t.Context(), window)
-			defer cancel()
-			started := time.Now()
 			r.listenLoop(ctx)
-			if elapsed := time.Since(started); elapsed < window {
-				t.Errorf("listenLoop ended after %v, before the %v window ran out", elapsed, window)
+			if len(opens) != 3 {
+				t.Fatalf("listen was called %d times, want 3 to compare two waits between opens", len(opens))
 			}
-			if got := calls.Load(); got > 3 {
-				t.Errorf("listen was called %d times in %v at a %v poll interval, want at most 3", got,
-					window, r.set.pollInterval)
+			for i := 1; i < len(opens); i++ {
+				if gap := opens[i].Sub(opens[i-1]); gap < r.set.pollInterval {
+					t.Errorf("open %d came %v after open %d, want at least the %v poll interval after a "+
+						"failed open or a lost connection", i+1, gap, i, r.set.pollInterval)
+				}
 			}
 		})
 	}
