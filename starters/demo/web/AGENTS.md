@@ -203,7 +203,11 @@ program beside this directory embeds with `go:embed` and serves through
   account's display name (its username when no display name is set) as
   plain text -- the panes are the user's own pages, and there is no account
   home page above them to link to -- and every block inside a pane is its
-  own outlined card. The four panes are entries of the account entry's menu, each with its
+  own outlined card. The pane's frame is no wider than `FORM_MAX_WIDTH` plus
+  a card's title-rail inset, padding and border, all read from the active
+  theme, and sits at the content area's left edge: a card's body text column
+  is then exactly the form reading width, so a form's action row and the
+  card's header action share one right edge. The four panes are entries of the account entry's menu, each with its
   own glyph. The appearance section is `account-ui`'s controlled
   `AppearanceSection`: the page maps the shipped preset shelf to this
   bundle's names and passes the provider's active preset and setter

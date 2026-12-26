@@ -23,7 +23,10 @@ const accountEnUS = accountUiResources['en-US'] as {
     readonly kind: { readonly username: string }
     readonly verified: string
   }
-  readonly password: { readonly current: { readonly label: string } }
+  readonly password: {
+    readonly current: { readonly label: string }
+    readonly submit: string
+  }
   readonly preferences: { readonly timezone: { readonly label: string } }
   readonly profile: {
     readonly displayName: { readonly label: string }
@@ -113,6 +116,82 @@ describe('account page block rail in Chromium', () => {
         railEdges(passwordRow, PASSWORD_TITLE),
       )
     })
+  }
+})
+
+interface FrameCase {
+  readonly width: number
+  readonly height: number
+  readonly presets: readonly string[]
+}
+
+const FRAME_CASES: readonly FrameCase[] = [
+  {
+    width: 1512,
+    height: 982,
+    presets: themePresets.map((preset) => preset.id),
+  },
+  { width: 2560, height: 1440, presets: ['default', 'compact'] },
+  { width: 390, height: 844, presets: ['default', 'compact'] },
+]
+
+describe('account page frame width in Chromium', () => {
+  for (const { width, height, presets } of FRAME_CASES) {
+    for (const presetId of presets) {
+      it(`lines the password form action up with the card header action at ${width}x${height} under the ${presetId} preset`, async () => {
+        await page.viewport(width, height)
+        bindRequestFn(createBackend('data'))
+        window.history.replaceState({}, '', ACCOUNT_SECTION_PATHS.security)
+        renderDemoApp({
+          session: createTestSession(
+            authenticatedSnapshot({ features: readyFeatures() }),
+          ),
+          theme: { presets: themePresets, defaultPreset: presetId },
+        })
+
+        const passwordRow = await screen.findByRole('region', {
+          name: PASSWORD_TITLE,
+        })
+        const toggle = within(passwordRow).getByTestId('security-row-password')
+        await userEvent.setup().click(toggle)
+        const body = await screen.findByTestId('security-row-password-body')
+        await within(body).findByLabelText(accountEnUS.password.current.label)
+        const submit = within(body).getByRole('button', {
+          name: accountEnUS.password.submit,
+        })
+
+        const submitRight = submit.getBoundingClientRect().right
+        const toggleRight = toggle.getBoundingClientRect().right
+        expect(
+          Math.abs(submitRight - toggleRight),
+          `${presetId} at ${width}x${height}: submit right edge ${submitRight}px, header action right edge ${toggleRight}px`,
+        ).toBeLessThanOrEqual(1)
+
+        const frame = screen
+          .getByRole('heading', { level: 1 })
+          .closest('section') as HTMLElement
+        const frameWidth = frame.getBoundingClientRect().width
+        if (width === 2560) {
+          const main = screen.getByRole('main')
+          const mainStyle = window.getComputedStyle(main)
+          const contentWidth =
+            main.clientWidth -
+            parseFloat(mainStyle.paddingLeft) -
+            parseFloat(mainStyle.paddingRight)
+          expect(
+            frameWidth,
+            `${presetId} at ${width}x${height}: frame ${frameWidth}px, content area ${contentWidth}px`,
+          ).toBeLessThanOrEqual(contentWidth / 2)
+        }
+        if (width === 390) {
+          const root = document.documentElement
+          expect(
+            root.scrollWidth,
+            `${presetId} at ${width}x${height}: scrollWidth ${root.scrollWidth}px, clientWidth ${root.clientWidth}px`,
+          ).toBeLessThanOrEqual(root.clientWidth)
+        }
+      })
+    }
   }
 })
 
