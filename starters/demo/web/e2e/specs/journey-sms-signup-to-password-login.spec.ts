@@ -6,9 +6,9 @@ import { expect, test } from '../fixtures/demo'
 import { waitForVerificationCode } from '../fixtures/log'
 import type { Accounts } from '../helpers/accounts'
 import {
-  closeAccountMenu,
+  currentOrganization,
   expectAccountMenuName,
-  openAccountMenu,
+  organizationTrigger,
 } from '../helpers/account-menu'
 import {
   expandAccountRows,
@@ -272,12 +272,12 @@ test('sms-signup: a phone-code first sign-in becomes a username-and-password log
       SIGNUP_DISPLAY_NAME,
     )
 
-    const menu = await openAccountMenu(page)
-    await expect(
-      menu.getByText(SIGNUP_DISPLAY_NAME, { exact: true }),
-    ).toBeVisible()
-    await expect(menu.getByRole('menuitem', { name: SIGNUP_DISPLAY_NAME })).toHaveCount(0)
-    await closeAccountMenu(page)
+    await expect(currentOrganization(page)).toHaveAccessibleName(
+      copy('demo', 'organization.personalMarked', {
+        name: SIGNUP_DISPLAY_NAME,
+      }),
+    )
+    await expect(organizationTrigger(page)).toHaveCount(0)
   })
 
   await test.step('the account lists the phone as a contact and both the phone and the username as sign-in ways', async () => {
@@ -296,11 +296,12 @@ test('sms-signup: a phone-code first sign-in becomes a username-and-password log
     await expect(homeHeading(page)).toBeVisible()
     await expect(homeHeading(page)).toBeFocused()
 
-    const menu = await openAccountMenu(page)
-    await expect(
-      menu.getByText(SIGNUP_DISPLAY_NAME, { exact: true }),
-    ).toBeVisible()
-    await closeAccountMenu(page)
+    await expect(currentOrganization(page)).toHaveAccessibleName(
+      copy('demo', 'organization.personalMarked', {
+        name: SIGNUP_DISPLAY_NAME,
+      }),
+    )
+    await expect(organizationTrigger(page)).toHaveCount(0)
   })
 })
 

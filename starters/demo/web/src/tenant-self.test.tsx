@@ -1,6 +1,5 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import MenuList from '@mui/material/MenuList'
 import type { ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { RequestFn } from '@speed/api-client'
@@ -18,10 +17,10 @@ import {
   getCurrentTenant,
   setCurrentTenant,
   setTenantNames,
-  OrganizationMenuEntry,
 } from './chrome.js'
 import type { DemoTenant } from './chrome.js'
 import demoEnUS from './locales/en-US.json' with { type: 'json' }
+import { OrganizationSwitcher } from './organization-switcher.js'
 import { DEMO_NAMESPACE, demoResources } from './resources.js'
 import {
   clearSelfTenants,
@@ -47,6 +46,7 @@ function bindSelf(read: () => unknown): void {
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   clearSelfTenants()
   setTenantNames(new Map())
   setCurrentTenant(null)
@@ -231,16 +231,11 @@ function renderTenantMenu(props: {
     queryClient,
   }
   const view: ReactElement = (
-    <MenuList>
-      <OrganizationMenuEntry
-        organizations={{
-          tenants: props.tenants,
-          tenantName: props.tenantName,
-          onSelect: () => undefined,
-        }}
-        onClose={() => undefined}
-      />
-    </MenuList>
+    <OrganizationSwitcher
+      tenants={props.tenants}
+      tenantName={props.tenantName}
+      onSelect={() => undefined}
+    />
   )
   render(
     <SpeedAppProviders i18n={i18n} queryClient={queryClient}>
@@ -258,7 +253,7 @@ describe('the tenant switcher over the self list', () => {
 
     await userEvent
       .setup()
-      .click(await screen.findByRole('menuitem', { name: 'acme' }))
+      .click(await screen.findByTestId('organization-switcher-trigger'))
 
     expect(
       await screen.findByRole('menuitem', {
@@ -268,20 +263,21 @@ describe('the tenant switcher over the self list', () => {
     expect(
       screen.getByRole('menuitem', { name: 'other-space' }),
     ).toBeInTheDocument()
-    expect(screen.getAllByRole('menuitem', { name: 'acme' })).toHaveLength(1)
+    expect(screen.queryByRole('menuitem', { name: 'acme' })).toBeNull()
   })
 
-  it('leaves the current tenant in the list but not selectable', async () => {
+  it('keeps the current tenant out of the menu, so it cannot be selected', async () => {
     renderTenantMenu({
       tenants: OFFERED,
       tenantName: 'acme',
     })
 
     const user = userEvent.setup()
-    const current = await screen.findByRole('menuitem', { name: 'acme' })
-    await user.click(current)
-    expect(current).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getAllByRole('menuitem', { name: 'acme' })).toHaveLength(1)
+    const trigger = await screen.findByTestId('organization-switcher-trigger')
+    await user.click(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.queryByRole('menuitem', { name: 'acme' })).toBeNull()
+    expect(screen.getAllByRole('menuitem')).toHaveLength(2)
   })
 
   it('adds a current tenant the list does not hold, named from the roster cache', async () => {
@@ -310,10 +306,8 @@ describe('the tenant switcher over the self list', () => {
       session: createTestSession(authenticatedSnapshot({ system: ['tenant.read'] })),
     })
 
-    const user = userEvent.setup()
-    await user.click(await screen.findByTestId('user-menu-trigger'))
     expect(
-      within(await screen.findByRole('menu')).getByText('Globex Renamed'),
+      await screen.findByRole('group', { name: 'Globex Renamed' }),
     ).toBeInTheDocument()
     expect(getCurrentTenant()).toBe('globex-renamed')
   })

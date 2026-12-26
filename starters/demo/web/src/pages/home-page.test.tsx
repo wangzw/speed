@@ -65,6 +65,47 @@ describe('the start page', () => {
     )
   })
 
+  it.each(['acme', 'personal-g2visitor'])(
+    'offers the admin card to a platform administrator whose current organization is %s',
+    (organization) => {
+      setCurrentTenant(organization)
+      setTenantNames(new Map([[organization, organization]]))
+      renderDemoApp({
+        session: createTestSession(
+          authenticatedSnapshot({ system: ['tenant.read'] }),
+        ),
+      })
+
+      expect(cardFor(demoEnUS.home.cards.admin.title)).toHaveAttribute(
+        'href',
+        ADMIN_PREFIX,
+      )
+    },
+  )
+
+  it('hides the admin card from a member whose current organization is a business organization', () => {
+    setCurrentTenant('acme')
+    setTenantNames(new Map([['acme', 'acme']]))
+    renderDemoApp({
+      session: createTestSession(authenticatedSnapshot({ system: [] })),
+    })
+
+    expect(hasCard(demoEnUS.home.cards.admin.title)).toBe(false)
+  })
+
+  it('hides the admin card from an impersonating identity in a business organization', () => {
+    setCurrentTenant('acme')
+    setTenantNames(new Map([['acme', 'acme']]))
+    renderDemoApp({
+      session: createTestSession({
+        ...authenticatedSnapshot({ system: ['tenant.read'] }),
+        impersonating: true,
+      }),
+    })
+
+    expect(hasCard(demoEnUS.home.cards.admin.title)).toBe(false)
+  })
+
   it('hides the admin card from a member, keeping the member-facing cards', () => {
     renderDemoApp({
       session: createTestSession(authenticatedSnapshot({ system: [] })),

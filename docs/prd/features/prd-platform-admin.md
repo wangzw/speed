@@ -23,11 +23,11 @@
 
 ### REQ-platform-admin-001
 
-系统必须只让持有平台管理权限的运营者看到账户菜单中的管理后台入口与首页的管理后台卡片，且两者只在当前组织是平台自身的 `system` 租户、生效账户的平台权限集非空、至少一条管理后台页面在该部署在场时出现。
+系统必须只让持有平台管理权限的运营者看到账户菜单中的管理后台入口与首页的管理后台卡片：两者在生效账户的平台权限集非空、且至少一条管理后台页面在该部署在场时出现，与当前组织是哪个组织无关。
 
-- **验收**：当前组织不是 `system` 时，即便运营者持有平台管理权限，账户菜单也没有管理后台入口、首页也没有管理后台卡片；当前组织是 `system` 的运营者登录后，管理后台入口与首页的管理后台卡片都出现；普通成员登录后账户菜单没有管理后台入口、首页没有管理后台卡片；同一会话进入冒充后管理后台入口与首页的管理后台卡片同时消失。
+- **验收**：持有平台管理权限的运营者登录后，不论当前组织是业务组织、个人组织还是平台组织，账户菜单都有管理后台入口，首页都有管理后台卡片；整页刷新后两者仍在；普通成员登录后账户菜单没有管理后台入口、首页没有管理后台卡片；同一会话进入冒充后管理后台入口与首页的管理后台卡片同时消失。
 - **状态**：已实现
-- **端到端测试**：`starters/demo/web/e2e/specs/journey-deploy-and-operate.spec.ts` `deploy-and-operate: a deployment serves, seeds, and refuses an unproved operator write`
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-deploy-and-operate.spec.ts` `deploy-and-operate: a deployment serves, seeds, and refuses an unproved operator write`；`starters/demo/web/e2e/specs/journey-operator-first-run.spec.ts` `operator-first-run: the operator proves the email and lands the first settings write`（覆盖当前组织是业务组织时入口与卡片都出现）
 
 ### REQ-platform-admin-034
 
@@ -65,7 +65,7 @@
 
 系统必须在冒充期间让管理后台不可达：管理后台入口不出现，任一管理后台路径重定向到租户区首页且不加说明，即使发起者自己持有平台管理权限。
 
-- **验收**：持有平台管理权限的运营者发起冒充后，管理后台入口不出现，访问管理后台根与任一子路径都落在租户区首页且无管理后台内容、无重定向说明；结束冒充并把当前组织切到 `system` 后管理后台重新可达。
+- **验收**：持有平台管理权限的运营者发起冒充后，管理后台入口不出现，访问管理后台根与任一子路径都落在租户区首页且无管理后台内容、无重定向说明；结束冒充后管理后台重新可达，不需要切换组织。
 - **状态**：已实现
 - **端到端测试**：`starters/demo/web/e2e/specs/journey-impersonation-for-support.spec.ts` `impersonation-for-support: the operator acts as a member and the record and audit trail survive the end`
 

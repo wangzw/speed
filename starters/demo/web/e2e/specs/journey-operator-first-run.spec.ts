@@ -1,7 +1,8 @@
 // @journey journey-operator-first-run.md
-// @covers REQ-signin-006, REQ-account-010, REQ-account-015, REQ-account-016, REQ-account-017, REQ-account-019, REQ-account-020, REQ-platform-admin-001, REQ-platform-admin-017, REQ-platform-admin-029, REQ-platform-admin-031, REQ-platform-config-001, REQ-platform-config-003, REQ-presentation-027, REQ-presentation-028
+// @covers REQ-signin-006, REQ-account-010, REQ-account-015, REQ-account-016, REQ-account-017, REQ-account-019, REQ-account-020, REQ-platform-admin-001, REQ-platform-admin-017, REQ-platform-admin-029, REQ-platform-admin-031, REQ-platform-config-001, REQ-platform-config-003, REQ-presentation-027, REQ-presentation-028, REQ-tenancy-084
 import type { Locator, Page } from '@playwright/test'
 
+import { platformOrganization } from '../fixtures/config'
 import { expect, test } from '../fixtures/demo'
 import { waitForVerificationCode } from '../fixtures/log'
 import {
@@ -11,8 +12,10 @@ import {
 import {
   adminEntry,
   backToApp,
+  closeAccountMenu,
+  currentOrganization,
   openAccountMenu,
-  organizationRow,
+  switchOrganization,
 } from '../helpers/account-menu'
 import { copy, copyPattern } from '../helpers/i18n'
 
@@ -26,28 +29,6 @@ const OPERATOR = {
   displayName: 'Demo Operator',
   organization: 'acme',
 } as const
-
-const SYSTEM_ORGANIZATION = 'system'
-
-async function enterSystemOrganization(page: Page): Promise<void> {
-  await openAccountMenu(page)
-  const currentRow = organizationRow(page, OPERATOR.organization)
-  await expect(currentRow).toBeVisible()
-  await currentRow.click()
-  const row = page
-    .getByRole('menu')
-    .getByRole('menuitem', { name: SYSTEM_ORGANIZATION, exact: true })
-  await expect(row).toBeVisible()
-  await row.click()
-  await expect(page.getByRole('menu')).toHaveCount(0)
-  await expect(
-    page.getByRole('status').filter({
-      hasText: copy('tenancyUi', 'tenantSwitcher.switchedTo', {
-        tenant: SYSTEM_ORGANIZATION,
-      }),
-    }),
-  ).toBeVisible()
-}
 
 const SETTING_KEY = 'ratelimit.limit'
 const SETTING_TYPE_KEY = 'settings.type.integer'
@@ -219,7 +200,9 @@ test('operator-first-run: the operator proves the email and lands the first sett
   })
 
   await test.step('the admin opens from the account menu entry, and the settings page lists the declared items', async () => {
-    await enterSystemOrganization(page)
+    await expect(currentOrganization(page)).toHaveAccessibleName(
+      OPERATOR.organization,
+    )
     const adminCard = page
       .getByRole('heading', {
         level: 2,
@@ -230,6 +213,18 @@ test('operator-first-run: the operator proves the email and lands the first sett
     await expect(adminCard).toBeVisible()
     const cardHref = await adminCard.getAttribute('href')
     expect(cardHref).not.toBeNull()
+
+    await openAccountMenu(page)
+    await expect(adminEntry(page)).toBeVisible()
+    expect(await adminEntry(page).getAttribute('href')).toBe(cardHref)
+    await closeAccountMenu(page)
+
+    await switchOrganization(page, platformOrganization.displayName)
+    await page.reload()
+    await expect(currentOrganization(page)).toHaveAccessibleName(
+      platformOrganization.displayName,
+    )
+    await expect(adminCard).toBeVisible()
 
     await openAccountMenu(page)
     const entry = adminEntry(page)
@@ -340,6 +335,9 @@ test('operator-first-run: the operator proves the email and lands the first sett
   await test.step('the verify entry sends a code and holds the resend control', async () => {
     await openAccountMenu(page)
     await backToApp(page).click()
+    await expect(currentOrganization(page)).toHaveAccessibleName(
+      platformOrganization.displayName,
+    )
     const banner = verificationBanner(page, OPERATOR.identifier)
     await expect(banner).toBeVisible()
 

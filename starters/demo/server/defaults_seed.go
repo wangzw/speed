@@ -1,5 +1,9 @@
 package main
 
+// demoSystemDisplayName is the display name the compiled defaults register the
+// system tenant with.
+const demoSystemDisplayName = "Platform"
+
 func demoSeedTenants() []any {
 	return []any{
 		map[string]any{

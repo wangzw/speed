@@ -2,7 +2,11 @@
 // @covers REQ-notifications-023, REQ-platform-config-010, REQ-platform-config-012, REQ-platform-config-013, REQ-platform-config-014, REQ-platform-config-015, REQ-platform-config-034, REQ-platform-config-036, REQ-presentation-027, REQ-presentation-028
 import type { Locator, Page } from '@playwright/test'
 
-import { e2eOrdinaryMember, smsRolloutOperator } from '../fixtures/config'
+import {
+  e2eOrdinaryMember,
+  platformOrganization,
+  smsRolloutOperator,
+} from '../fixtures/config'
 import { expect, test } from '../fixtures/demo'
 import { waitForVerificationCode } from '../fixtures/log'
 import { NOTIFICATION_INTERVAL_MS } from '../fixtures/notification-fixture'
@@ -11,7 +15,6 @@ import { scaledTimeout } from '../fixtures/time-scale'
 import { createAccounts } from '../helpers/accounts'
 import {
   adminEntry,
-  closeAccountMenu,
   openAccountMenu,
 } from '../helpers/account-menu'
 import {
@@ -19,7 +22,7 @@ import {
   selectAccountSection,
 } from '../helpers/account-sections'
 import { copy } from '../helpers/i18n'
-import { expectClippedAnnouncement } from '../helpers/tenant-switch'
+import { switchToTenant } from '../helpers/switch-tenant'
 
 const TEMPLATE = 'demo-notice'
 
@@ -81,43 +84,7 @@ function templateRow(page: Page, name: string): Locator {
   return page.getByRole('row').filter({ hasText: name })
 }
 
-const ADMIN_TENANT = 'system'
-
-function currentOrganizationRow(page: Page): ReturnType<Page['getByRole']> {
-  return page
-    .getByRole('menu')
-    .getByRole('menuitem', { expanded: false })
-    .first()
-}
-
-async function switchToTenant(page: Page, target: string): Promise<void> {
-  const menu = await openAccountMenu(page)
-  const current = currentOrganizationRow(page)
-  await expect(current).toBeVisible()
-  await current.click()
-  const others = menu.getByRole('group', {
-    name: copy('demo', 'userMenu.organizations'),
-    exact: true,
-  })
-  await expect(others).toBeVisible()
-  const row = others.getByRole('menuitem', { name: target, exact: true })
-  if ((await row.count()) === 0) {
-    await closeAccountMenu(page)
-    return
-  }
-  await row.click()
-  await expectClippedAnnouncement(
-    page,
-    copy('tenancyUi', 'tenantSwitcher.switchedTo', { tenant: target }),
-  )
-  // The pick closes the menu; wait for it to leave so the next open matches exactly one menu.
-  await closeAccountMenu(page)
-  await openAccountMenu(page)
-  await expect(
-    page.getByRole('menu').getByRole('menuitem', { name: target, exact: true }),
-  ).toBeVisible()
-  await closeAccountMenu(page)
-}
+const ADMIN_TENANT = platformOrganization.displayName
 
 async function openSmsPage(page: Page): Promise<void> {
   await switchToTenant(page, ADMIN_TENANT)

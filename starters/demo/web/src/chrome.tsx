@@ -2,12 +2,11 @@ import { useCallback, useId, useRef, useState, useSyncExternalStore } from 'reac
 import type { ReactElement, ReactNode } from 'react'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
-import Collapse from '@mui/material/Collapse'
 import Divider from '@mui/material/Divider'
 import IconButton from '@mui/material/IconButton'
 import Menu from '@mui/material/Menu'
 import MenuItem from '@mui/material/MenuItem'
-import type { SxProps, Theme } from '@mui/material/styles'
+import type { Theme } from '@mui/material/styles'
 import Typography from '@mui/material/Typography'
 import { evictTenantQueries, useAuthState } from '@speed/auth-core'
 import { ImpersonationEndMenuItem } from '@speed/auth-ui'
@@ -17,10 +16,6 @@ import type { NotificationUnread } from '@speed/notification-ui'
 import { Avatar, avatarInitials } from '@speed/layout-kit'
 import type { AppShellNavItem } from '@speed/layout-kit'
 import { useNavigate, useRouteLinkProps } from '@speed/route-kit'
-import {
-  TenantMenuItems,
-  TenantSwitchAnnouncement,
-} from '@speed/tenancy-ui'
 import type { TenantOption } from '@speed/tenancy-ui'
 import { themePresets } from '@speed/theme-presets'
 import { useInertBackground } from '@speed/ui-kit'
@@ -40,6 +35,7 @@ import {
   NOTIFICATIONS_PATH,
   TRANSFER_REQUESTS_PATH,
 } from './paths.js'
+import { rememberOrganization } from './organization-memory.js'
 import { DEMO_NAMESPACE } from './resources.js'
 import type { SelfTenantKind } from './tenant-self.js'
 
@@ -148,6 +144,18 @@ export function useTenantSelection(
       committed.current = nextTenantName
       setCurrentTenant(nextTenantName)
       setSelected(nextTenantName)
+      const snapshot = session.getSnapshot()
+      if (
+        nextTenantName !== null &&
+        nextTenantName !== '' &&
+        snapshot.state === 'authenticated' &&
+        !snapshot.impersonating
+      ) {
+        rememberOrganization(
+          snapshot.principal?.account_id ?? '',
+          nextTenantName,
+        )
+      }
     },
     [queryClient, session],
   )
@@ -169,14 +177,6 @@ export function AppBrand(): ReactElement {
   )
 }
 
-export interface AccountMenuOrganizations {
-  readonly tenants: readonly DemoTenant[]
-  readonly tenantName: string | null
-  readonly onSelect: (tenantName: string) => void
-  readonly notice?: ReactNode
-  readonly createHref?: string
-}
-
 export function tenantDisplayName(
   tenant: DemoTenant,
   personalLabel: string,
@@ -188,16 +188,28 @@ export function tenantDisplayName(
   return displayName === '' ? tenant.id : displayName
 }
 
-export function usePersonalOrganizationName(): string {
+export interface PersonalOrganizationName {
+  readonly name: string
+  readonly marker: string
+  readonly full: string
+}
+
+export function usePersonalOrganization(): PersonalOrganizationName {
   const { t } = useTranslation(DEMO_NAMESPACE)
   const snapshot = useAuthState()
   const displayName =
     snapshot.state === 'authenticated'
       ? snapshot.principal?.display_name.trim()
       : undefined
-  return displayName === undefined || displayName === ''
-    ? t('organization.personal')
-    : displayName
+  if (displayName === undefined || displayName === '') {
+    const name = t('organization.personal')
+    return { name, marker: '', full: name }
+  }
+  return {
+    name: displayName,
+    marker: t('organization.personalMarked', { name: '' }),
+    full: t('organization.personalMarked', { name: displayName }),
+  }
 }
 
 export interface AccountMenuDestination {
@@ -335,7 +347,6 @@ export function UserMenu({
   narrow = false,
   closeDrawer,
   organizationItems,
-  organizations,
   destination,
   notifications = false,
   accountSections = true,
@@ -343,7 +354,6 @@ export function UserMenu({
   readonly narrow?: boolean
   readonly closeDrawer?: () => void
   readonly organizationItems?: readonly AppShellNavItem[]
-  readonly organizations?: AccountMenuOrganizations
   readonly destination?: AccountMenuDestination
   readonly notifications?: boolean
   readonly accountSections?: boolean
@@ -357,22 +367,6 @@ export function UserMenu({
   const menuOpen = anchorEl !== null
   const menuRef = useRef<HTMLDivElement>(null)
   useInertBackground(menuOpen, menuRef)
-  const [switchedTenant, setSwitchedTenant] = useState<string | null>(null)
-  const personalOrganizationName = usePersonalOrganizationName()
-  const selectTenant = (tenantName: string): void => {
-    if (organizations === undefined) {
-      return
-    }
-    const picked = organizations.tenants.find(
-      (tenant) => tenant.id === tenantName,
-    )
-    organizations.onSelect(tenantName)
-    setSwitchedTenant(
-      picked === undefined
-        ? null
-        : tenantDisplayName(picked, personalOrganizationName),
-    )
-  }
 
   const displayName =
     snapshot.state === 'authenticated'
@@ -428,7 +422,6 @@ export function UserMenu({
         text={unread.badgeText}
         placement={narrow ? 'header-narrow' : 'header'}
       />
-      <TenantSwitchAnnouncement tenantName={switchedTenant} />
       <Menu
         ref={menuRef}
         id={menuId}
@@ -445,11 +438,6 @@ export function UserMenu({
           onClose={closeMenu}
           onDismiss={dismissSurface}
           organizationItems={organizationItems}
-          organizations={
-            organizations === undefined
-              ? undefined
-              : { ...organizations, onSelect: selectTenant }
-          }
           destination={destination}
           unread={unread}
           accountSections={accountSections}
@@ -492,40 +480,6 @@ const accountMenuItemIconSx = {
 } as const
 
 const accountMenuItemSx = { pl: '6px' } as const
-
-const nonInteractiveRowSx = {
-  display: 'flex',
-  alignItems: 'center',
-  py: 0.75,
-  pr: 2,
-  pl: 2,
-  typography: 'body1',
-} as const
-
-function OrganizationTile({ name }: { readonly name: string }): ReactElement {
-  const initial = (Array.from(name.trim())[0] ?? '').toUpperCase()
-  return (
-    <Box
-      component="span"
-      aria-hidden="true"
-      sx={(theme) => ({
-        display: 'inline-flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        width: theme.spacing(3),
-        height: theme.spacing(3),
-        borderRadius: 0.75,
-        bgcolor: 'action.hover',
-        color: 'text.secondary',
-        typography: 'caption',
-        fontWeight: 600,
-        lineHeight: 1,
-      })}
-    >
-      {initial}
-    </Box>
-  )
-}
 
 function AccountUnreadOverlay({
   text,
@@ -596,7 +550,6 @@ function AccountMenuItems({
   onDismiss,
   itemSx,
   organizationItems,
-  organizations,
   destination,
   unread,
   accountSections = true,
@@ -607,7 +560,6 @@ function AccountMenuItems({
   readonly onDismiss?: () => void
   readonly itemSx?: typeof accountMenuItemSx
   readonly organizationItems?: readonly AppShellNavItem[]
-  readonly organizations?: AccountMenuOrganizations
   readonly destination?: AccountMenuDestination
   readonly unread?: NotificationUnread
   readonly accountSections?: boolean
@@ -626,16 +578,6 @@ function AccountMenuItems({
   return (
     <>
       <ImpersonationEndMenuItem divider onActivate={onClose} />
-      {organizations === undefined ? null : (
-        <>
-          <OrganizationMenuEntry
-            organizations={organizations}
-            onClose={onClose}
-            itemSx={itemSx}
-          />
-          <Divider sx={{ my: 1 }} />
-        </>
-      )}
       <MenuItem
         onClick={() => onNavigate(NOTIFICATIONS_PATH)}
         sx={itemSx}
@@ -749,163 +691,6 @@ function AccountMenuItems({
   )
 }
 
-function CreateOrganizationMenuItem({
-  href,
-  onDismiss,
-  itemSx,
-}: {
-  readonly href: string
-  readonly onDismiss: () => void
-  readonly itemSx?: typeof accountMenuItemSx
-}): ReactElement {
-  const { t } = useTranslation(DEMO_NAMESPACE)
-  const link = useRouteLinkProps(href)
-  return (
-    <MenuItem
-      component="a"
-      href={link.href}
-      onClick={(event) => {
-        link.onClick(event)
-        onDismiss()
-      }}
-      sx={itemSx}
-    >
-      <Box component="span" sx={accountMenuItemIconSx} aria-hidden="true">
-        <Box
-          component="svg"
-          viewBox="0 0 24 24"
-          width={24}
-          height={24}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={2}
-          strokeLinecap="round"
-        >
-          <path d="M12 5v14M5 12h14" />
-        </Box>
-      </Box>
-      {t('organization.create')}
-    </MenuItem>
-  )
-}
-
-export function OrganizationMenuEntry({
-  organizations,
-  onClose,
-  itemSx,
-}: {
-  readonly organizations: AccountMenuOrganizations
-  readonly onClose: () => void
-  readonly itemSx?: typeof accountMenuItemSx
-}): ReactElement {
-  const { t } = useTranslation(DEMO_NAMESPACE)
-  const [expanded, setExpanded] = useState(false)
-  const personalOrganizationName = usePersonalOrganizationName()
-  const options: readonly TenantOption[] = organizations.tenants.map(
-    (tenant) => ({
-      id: tenant.id,
-      name: tenantDisplayName(tenant, personalOrganizationName),
-    }),
-  )
-  const current =
-    options.find((tenant) => tenant.id === organizations.tenantName) ?? null
-  const others = options.filter(
-    (tenant) => tenant.id !== organizations.tenantName,
-  )
-  const rowContent = (
-    <>
-      <Box component="span" sx={accountMenuItemIconSx}>
-        <OrganizationTile name={current?.name ?? ''} />
-      </Box>
-      <Box
-        component="span"
-        sx={{
-          flex: '1 1 auto',
-          minWidth: 0,
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap',
-          fontWeight: 600,
-        }}
-      >
-        {current === null ? t('userMenu.organizations') : current.name}
-      </Box>
-    </>
-  )
-  if (others.length === 0) {
-    return (
-      <>
-        <Box
-          role="group"
-          aria-label={current?.name ?? t('userMenu.organizations')}
-          sx={[nonInteractiveRowSx, itemSx ?? {}] as SxProps<Theme>}
-        >
-          {rowContent}
-        </Box>
-        {organizations.notice}
-      </>
-    )
-  }
-  return (
-    <>
-      <MenuItem
-        aria-expanded={expanded}
-        onClick={() => setExpanded((open) => !open)}
-        sx={itemSx}
-      >
-        {rowContent}
-        <Box
-          component="svg"
-          aria-hidden="true"
-          focusable="false"
-          viewBox="0 0 24 24"
-          width={18}
-          height={18}
-          fill="currentColor"
-          sx={(theme) => ({
-            flex: '0 0 auto',
-            color: 'text.secondary',
-            transform: expanded ? 'rotate(90deg)' : 'none',
-            transition: theme.transitions.create('transform'),
-          })}
-        >
-          <path d="M9 6.5 14.5 12 9 17.5z" />
-        </Box>
-      </MenuItem>
-      <Collapse in={expanded} timeout="auto" unmountOnExit>
-        <Box role="group" aria-label={t('userMenu.organizations')}>
-          <TenantMenuItems
-            tenants={others}
-            currentTenantId={organizations.tenantName}
-            onSelect={organizations.onSelect}
-            onDismiss={() => {
-              setExpanded(false)
-              onClose()
-            }}
-            itemSx={itemSx}
-            leading={(tenant) => (
-              <Box component="span" sx={accountMenuItemIconSx}>
-                <OrganizationTile name={tenant.name} />
-              </Box>
-            )}
-          />
-          {organizations.createHref === undefined ? null : (
-            <CreateOrganizationMenuItem
-              href={organizations.createHref}
-              onDismiss={() => {
-                setExpanded(false)
-                onClose()
-              }}
-              itemSx={itemSx}
-            />
-          )}
-        </Box>
-      </Collapse>
-      {organizations.notice}
-    </>
-  )
-}
-
 function AccountMenuDestinationItem({
   destination,
   onDismiss,
@@ -940,7 +725,6 @@ export function AccountEntry({
   narrow = false,
   closeDrawer,
   organizationItems,
-  organizations,
   destination,
   notifications = false,
   accountSections = true,
@@ -948,7 +732,6 @@ export function AccountEntry({
   readonly narrow?: boolean
   readonly closeDrawer?: () => void
   readonly organizationItems?: readonly AppShellNavItem[]
-  readonly organizations?: AccountMenuOrganizations
   readonly destination?: AccountMenuDestination
   readonly notifications?: boolean
   readonly accountSections?: boolean
@@ -962,22 +745,6 @@ export function AccountEntry({
   const menuOpen = anchorEl !== null
   const menuRef = useRef<HTMLDivElement>(null)
   useInertBackground(menuOpen, menuRef)
-  const [switchedTenant, setSwitchedTenant] = useState<string | null>(null)
-  const personalOrganizationName = usePersonalOrganizationName()
-  const selectTenant = (tenantName: string): void => {
-    if (organizations === undefined) {
-      return
-    }
-    const picked = organizations.tenants.find(
-      (tenant) => tenant.id === tenantName,
-    )
-    organizations.onSelect(tenantName)
-    setSwitchedTenant(
-      picked === undefined
-        ? null
-        : tenantDisplayName(picked, personalOrganizationName),
-    )
-  }
 
   const displayName =
     snapshot.state === 'authenticated'
@@ -1018,7 +785,6 @@ export function AccountEntry({
   return (
     <Box data-testid="account-entry" sx={{ width: '100%' }}>
       <Divider />
-      <TenantSwitchAnnouncement tenantName={switchedTenant} />
       <Box sx={{ pt: '12px', pb: '12px', position: 'relative' }}>
         <Button
           fullWidth
@@ -1112,11 +878,6 @@ export function AccountEntry({
           onDismiss={dismissSurface}
           itemSx={accountMenuItemSx}
           organizationItems={organizationItems}
-          organizations={
-            organizations === undefined
-              ? undefined
-              : { ...organizations, onSelect: selectTenant }
-          }
           destination={destination}
           unread={unread}
           accountSections={accountSections}

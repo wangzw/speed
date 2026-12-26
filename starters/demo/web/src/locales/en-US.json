@@ -182,7 +182,9 @@
     "retry": "Try again"
   },
   "organization": {
-    "personal": "Organization",
+    "personal": "Personal organization",
+    "personalMarked": "{{name}} (Personal)",
+    "switch": "Switch organization",
     "create": "Create an organization",
     "created": "Organization \"{{name}}\" was created and is now your current organization.",
     "accessPending": "Checking organization access",

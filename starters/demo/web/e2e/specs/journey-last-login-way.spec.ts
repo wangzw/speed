@@ -2,6 +2,7 @@
 // @covers REQ-security-040, REQ-security-013, REQ-account-023, REQ-account-061, REQ-account-067, REQ-signup-018, REQ-signin-022
 import type { BrowserContext, Locator, Page } from '@playwright/test'
 
+import { platformOrganization } from '../fixtures/config'
 import { expect, test } from '../fixtures/demo'
 import type { DemoTarget } from '../fixtures/demo'
 import type { DNSStub } from '../fixtures/dns-stub'
@@ -143,7 +144,7 @@ function adminLink(page: Page, label: string): Locator {
   return adminNav(page).getByRole('link', { name: label, exact: true })
 }
 
-const PLATFORM_TENANT = 'system'
+const PLATFORM_TENANT = platformOrganization.displayName
 
 async function openConsole(page: Page): Promise<void> {
   await switchToTenant(page, PLATFORM_TENANT)

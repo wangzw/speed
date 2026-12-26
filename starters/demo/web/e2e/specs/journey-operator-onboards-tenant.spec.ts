@@ -2,7 +2,11 @@
 // @covers REQ-platform-admin-001, REQ-platform-admin-006, REQ-platform-admin-010, REQ-platform-admin-011, REQ-platform-admin-032, REQ-platform-admin-033, REQ-platform-admin-050, REQ-platform-admin-051, REQ-platform-admin-055, REQ-platform-admin-118, REQ-platform-admin-119, REQ-platform-admin-120, REQ-tenancy-001, REQ-tenancy-002, REQ-tenancy-005, REQ-tenancy-008, REQ-tenancy-011, REQ-tenancy-013, REQ-tenancy-016, REQ-tenancy-020, REQ-tenancy-021, REQ-tenancy-022, REQ-tenancy-058, REQ-tenancy-061, REQ-tenancy-062, REQ-tenancy-064
 import type { BrowserContext, Locator, Page } from '@playwright/test'
 
-import { e2eInvitee, e2eOrdinaryMember } from '../fixtures/config'
+import {
+  e2eInvitee,
+  e2eOrdinaryMember,
+  platformOrganization,
+} from '../fixtures/config'
 import { expect, test } from '../fixtures/demo'
 import { waitForVerificationCode } from '../fixtures/log'
 import type { E2EServer } from '../fixtures/server'
@@ -11,7 +15,10 @@ import {
   adminEntry,
   backToApp,
   closeAccountMenu,
+  closeOrganizationMenu,
+  currentOrganization,
   openAccountMenu,
+  openOrganizationMenu,
   organizationRow,
   switchOrganization,
 } from '../helpers/account-menu'
@@ -268,7 +275,7 @@ test('operator-onboards-tenant: an operator registers a tenant, invites its firs
         }),
       ).toBeVisible()
 
-      await switchOrganization(page, 'system')
+      await switchOrganization(page, platformOrganization.displayName)
       await expect(adminCard(page)).toBeVisible()
       await openAccountMenu(page)
       await expect(adminEntry(page)).toBeVisible()
@@ -1071,40 +1078,31 @@ test('operator-onboards-tenant: an operator registers a tenant, invites its firs
         }),
       ).toBeVisible()
 
-      await openAccountMenu(invitee)
-      await expect(organizationRow(invitee, TENANT_DISPLAY_NAME)).toBeVisible()
-      await expect(organizationRow(invitee, TENANT_DISPLAY_NAME)).toBeEnabled()
-      await closeAccountMenu(invitee)
+      await expect(currentOrganization(invitee)).toHaveAccessibleName(
+        TENANT_DISPLAY_NAME,
+      )
     })
 
-    await test.step('step 10: the organization row names the current organization and its list offers only the others', async () => {
+    await test.step('step 10: the sidebar names the current organization and its menu offers only the others', async () => {
       if (inviteePage === undefined) {
         throw new Error('the invitee page was never opened')
       }
       const invitee = inviteePage
 
-      const menu = await openAccountMenu(invitee)
-      const row = organizationRow(invitee, TENANT_DISPLAY_NAME)
-      await expect(row).toBeVisible()
-      await row.click()
-      const others = menu.getByRole('group', {
-        name: copy('demo', 'userMenu.organizations'),
-        exact: true,
-      })
-      await expect(others).toBeVisible()
+      await expect(currentOrganization(invitee)).toHaveAccessibleName(
+        TENANT_DISPLAY_NAME,
+      )
+      await openOrganizationMenu(invitee)
+      await expect(organizationRow(invitee, TENANT_DISPLAY_NAME)).toHaveCount(0)
       await expect(
-        others.getByRole('menuitem', {
-          name: TENANT_DISPLAY_NAME,
-          exact: true,
-        }),
-      ).toHaveCount(0)
-      await expect(
-        others.getByRole('menuitem', {
-          name: e2eInvitee.displayName,
-          exact: true,
-        }),
+        organizationRow(
+          invitee,
+          copy('demo', 'organization.personalMarked', {
+            name: e2eInvitee.displayName,
+          }),
+        ),
       ).toBeVisible()
-      await closeAccountMenu(invitee)
+      await closeOrganizationMenu(invitee)
 
       await invitee.goto(acceptanceLink)
       await expect(
@@ -1264,7 +1262,7 @@ async function enterAdminFromHome(page: Page): Promise<void> {
       exact: true,
     }),
   ).toBeVisible()
-  await switchOrganization(page, 'system')
+  await switchOrganization(page, platformOrganization.displayName)
   await openAccountMenu(page)
   await adminEntry(page).click()
   await expect(adminNav(page)).toBeVisible()
@@ -1432,7 +1430,12 @@ test.describe('the platform lifecycle controls', () => {
         exact: true,
       }),
     ).toBeVisible()
-    await switchOrganization(page, OPERATOR.displayName)
+    await switchOrganization(
+      page,
+      copy('demo', 'organization.personalMarked', {
+        name: OPERATOR.displayName,
+      }),
+    )
     await page.goBack()
     await expect(adminNav(page)).toBeVisible()
 

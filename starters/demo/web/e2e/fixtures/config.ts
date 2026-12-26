@@ -106,6 +106,11 @@ export const e2eUnprovedTenantAdmin = {
   displayName: 'Unproved Tenant Administrator',
 } as const
 
+export const platformOrganization = {
+  name: 'system',
+  displayName: 'Platform',
+} as const
+
 export const e2eSystemTenantAdmin = {
   tenant: 'system',
   identifier: 'system-admin-e2e',

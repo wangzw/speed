@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 
+import { platformOrganization } from '../fixtures/config'
 import { expect } from '../fixtures/demo'
 import type { DemoTarget } from '../fixtures/demo'
 import type { DNSStub } from '../fixtures/dns-stub'
@@ -24,8 +25,7 @@ export const EXISTING_TENANT = 'acme'
 
 export const TARGET_TENANT = 'globex'
 
-// The admin entry is offered only while the platform organization is current.
-export const PLATFORM_TENANT = 'system'
+export const PLATFORM_TENANT = platformOrganization.displayName
 
 export function signInHeading(page: Page): Locator {
   return page.getByRole('heading', {

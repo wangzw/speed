@@ -8,9 +8,8 @@ import {
 } from '../helpers/accounts'
 import {
   adminEntry,
-  closeAccountMenu,
+  expectOrganizationOnlyAsCurrent,
   openAccountMenu,
-  organizationRow,
 } from '../helpers/account-menu'
 import {
   expandAccountRows,
@@ -18,7 +17,7 @@ import {
   selectAccountSection,
 } from '../helpers/account-sections'
 import { expect, test } from '../fixtures/demo'
-import { e2eImpersonationFactors } from '../fixtures/config'
+import { e2eImpersonationFactors, platformOrganization } from '../fixtures/config'
 import { waitForVerificationCode } from '../fixtures/log'
 import type { E2EServer } from '../fixtures/server'
 import { scaledTimeout } from '../fixtures/time-scale'
@@ -51,7 +50,7 @@ const WRONG_PASSWORD = 'not-the-member-password'
 
 const ACCOUNT_PROFILE_PATH = '/account/profile'
 
-const PLATFORM_TENANT = 'system'
+const PLATFORM_TENANT = platformOrganization.displayName
 
 function adminNav(page: Page): Locator {
   return page.getByRole('navigation', {
@@ -585,7 +584,7 @@ test('account-offboarding: an operator disables a member and the member returns 
       expect(new URL(memberB.url()).pathname).toBe(ACCOUNT_PROFILE_PATH)
     })
 
-    await test.step('alternate path: the session list holds only the new device, and the account menu names the organization', async () => {
+    await test.step('alternate path: the session list holds only the new device, and the sidebar names the current organization', async () => {
       if (memberBPage === undefined) {
         throw new Error('the member page was never opened')
       }
@@ -601,20 +600,7 @@ test('account-offboarding: an operator disables a member and the member returns 
       ).toHaveCount(1)
 
       await switchToTenant(memberB, TENANT)
-      const menu = await openAccountMenu(memberB)
-      await expect(menu.getByText(TENANT, { exact: true })).toBeVisible()
-      if ((await organizationRow(memberB, TENANT).count()) > 0) {
-        await organizationRow(memberB, TENANT).click()
-        await expect(
-          menu
-            .getByRole('group', {
-              name: copy('demo', 'userMenu.organizations'),
-              exact: true,
-            })
-            .getByRole('menuitem', { name: TENANT, exact: true }),
-        ).toHaveCount(0)
-      }
-      await closeAccountMenu(memberB)
+      await expectOrganizationOnlyAsCurrent(memberB, TENANT)
     })
   } finally {
     await memberAContext?.close().catch(() => undefined)

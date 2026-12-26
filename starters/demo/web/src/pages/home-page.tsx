@@ -14,7 +14,6 @@ import {
   adminShellRoutes,
   useAdminTarget,
 } from '../admin-routes.js'
-import { useCurrentTenant } from '../chrome.js'
 import { useOrganizationAdminAdmission } from '../organization-admin.js'
 import { ACCOUNT_PATH, NOTIFICATIONS_PATH, ORGANIZATIONS_NEW_PATH } from '../paths.js'
 import { DEMO_NAMESPACE } from '../resources.js'
@@ -101,11 +100,10 @@ function RouteStartCard({
 
 function AdminStartCard(): ReactElement | null {
   const presence = featurePresence(useFeatureState())
-  const tenantName = useCurrentTenant()
   const target = useAdminTarget(
     presentDeclarations(adminShellRoutes, presence),
   )
-  if (target === null || tenantName !== 'system') {
+  if (target === null) {
     return null
   }
   return <StartCardView card={{ key: 'admin', path: target }} />

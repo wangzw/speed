@@ -2,7 +2,7 @@
 // @covers REQ-platform-admin-001, REQ-platform-admin-003, REQ-platform-admin-021, REQ-platform-admin-022, REQ-platform-admin-023, REQ-platform-admin-024, REQ-platform-admin-027, REQ-platform-admin-029, REQ-platform-admin-078, REQ-platform-admin-081, REQ-platform-admin-082, REQ-platform-admin-084, REQ-platform-admin-109, REQ-platform-admin-110, REQ-security-014, REQ-security-015, REQ-tenancy-024, REQ-tenancy-038
 import type { Locator, Page } from '@playwright/test'
 
-import { e2eImpersonationFactors } from '../fixtures/config'
+import { e2eImpersonationFactors, platformOrganization } from '../fixtures/config'
 import { expect, test } from '../fixtures/demo'
 import { waitForVerificationCode } from '../fixtures/log'
 import type { E2EServer } from '../fixtures/server'
@@ -14,8 +14,12 @@ import {
 import {
   adminEntry,
   closeAccountMenu,
+  closeOrganizationMenu,
+  currentOrganization,
   openAccountMenu,
+  openOrganizationMenu,
   organizationRow,
+  organizationTrigger,
 } from '../helpers/account-menu'
 import { copy, copyPattern } from '../helpers/i18n'
 import { chooseSelectOption } from '../helpers/select-option'
@@ -35,7 +39,7 @@ const TARGET = { displayName: 'Demo Member', username: 'member' } as const
 
 const TENANT = 'acme'
 
-const OPERATOR_TENANT = 'system'
+const OPERATOR_TENANT = platformOrganization.displayName
 
 const OPERATOR_PHONE = '+8613900139000'
 
@@ -583,8 +587,9 @@ test('impersonation-for-support: the operator acts as a member and the record an
     ).toBeVisible()
 
     await expect(adminEntry(page)).toHaveCount(0)
-    await expect(organizationRow(page, TENANT)).toHaveCount(0)
     await closeAccountMenu(page, 'sidebar')
+    await expect(currentOrganization(page)).toHaveAccessibleName(TENANT)
+    await expect(organizationTrigger(page)).toHaveCount(0)
     await expect(adminCard(page)).toHaveCount(0)
 
     await page.goto(
@@ -677,8 +682,20 @@ test('impersonation-for-support: the operator acts as a member and the record an
     )
     await openAccountMenu(page)
     await expect(adminEntry(page)).toBeVisible()
-    await expect(organizationRow(page, OPERATOR_TENANT)).toBeVisible()
     await closeAccountMenu(page)
+    const trigger = organizationTrigger(page)
+    await expect(trigger).toBeVisible()
+    await expect(trigger).toHaveAccessibleName(OPERATOR_TENANT)
+    await openOrganizationMenu(page)
+    await expect(
+      organizationRow(
+        page,
+        copy('demo', 'organization.personalMarked', {
+          name: OPERATOR.displayName,
+        }),
+      ),
+    ).toBeVisible()
+    await closeOrganizationMenu(page)
 
     await expect(
       page.getByRole('heading', {

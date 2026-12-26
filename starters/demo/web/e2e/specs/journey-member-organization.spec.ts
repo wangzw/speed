@@ -5,9 +5,9 @@ import type { BrowserContext, Locator, Page } from '@playwright/test'
 import { e2eMember, e2eTenantAdmin } from '../fixtures/config'
 import { expect, test } from '../fixtures/demo'
 import {
-  closeAccountMenu,
+  expectOrganizationOnlyAsCurrent,
   openAccountMenu,
-  organizationRow,
+  switchOrganization,
 } from '../helpers/account-menu'
 import { createAccounts } from '../helpers/accounts'
 import { copy, copyKey, copyPattern, type CopyLocale } from '../helpers/i18n'
@@ -16,7 +16,6 @@ import {
   openOrganizationPage,
 } from '../helpers/organization-admin'
 import { requestOwnerTransfer } from '../helpers/ownership-transfer'
-import { expectClippedAnnouncement } from '../helpers/tenant-switch'
 
 test.use({ seedMember: true })
 
@@ -29,30 +28,7 @@ function escapeRegExp(text: string): string {
 }
 
 async function switchToTenant(page: Page): Promise<void> {
-  const menu = await openAccountMenu(page)
-  const current = menu.getByRole('menuitem', { expanded: false }).first()
-  await expect(current).toBeVisible()
-  await current.click()
-  const others = menu.getByRole('group', {
-    name: copy('demo', 'userMenu.organizations'),
-    exact: true,
-  })
-  await expect(others).toBeVisible()
-  const row = others.getByRole('menuitem', { name: TENANT_NAME, exact: true })
-  if ((await row.count()) === 0) {
-    await closeAccountMenu(page)
-    return
-  }
-  await row.click()
-  await expectClippedAnnouncement(
-    page,
-    copy('tenancyUi', 'tenantSwitcher.switchedTo', { tenant: TENANT_NAME }),
-  )
-  // The pick closes the menu; wait for it to leave so the next open matches exactly one menu.
-  await closeAccountMenu(page)
-  await openAccountMenu(page)
-  await expect(organizationRow(page, TENANT_NAME)).toBeVisible()
-  await closeAccountMenu(page)
+  await switchOrganization(page, TENANT_NAME)
 }
 
 const NOTICE_LOCALE: CopyLocale = 'en-US'
@@ -154,20 +130,7 @@ test('member-organization: a member receives, reads and configures notifications
 
     await switchToTenant(page)
 
-    const menu = await openAccountMenu(page)
-    const current = organizationRow(page, TENANT_NAME)
-    await expect(current).toBeVisible()
-    await expect(current).toBeEnabled()
-    await current.click()
-    const others = menu.getByRole('group', {
-      name: copy('demo', 'userMenu.organizations'),
-      exact: true,
-    })
-    await expect(others).toBeVisible()
-    await expect(
-      others.getByRole('menuitem', { name: TENANT_NAME, exact: true }),
-    ).toHaveCount(0)
-    await closeAccountMenu(page)
+    await expectOrganizationOnlyAsCurrent(page, TENANT_NAME)
   })
 
   await test.step("the inbox's precondition: it already holds an unread notice", async () => {

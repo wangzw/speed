@@ -505,15 +505,19 @@ async function closeAccountMenu(
   await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
 }
 
-function organizationEntry(
-  menu: HTMLElement,
-  currentName: string,
-): HTMLElement | null {
-  return (
-    within(menu).queryByRole('menuitem', { name: currentName }) ??
-    within(menu).queryByText(currentName) ??
-    within(menu).queryByText(demoEnUS.userMenu.organizations)
-  )
+function organizationSwitcher(): HTMLElement | null {
+  return screen.queryByTestId('organization-switcher')
+}
+
+function organizationContext(name: string): HTMLElement | null {
+  const switcher = organizationSwitcher()
+  return switcher === null
+    ? null
+    : within(switcher).queryByRole('group', { name })
+}
+
+function organizationTrigger(): HTMLElement | null {
+  return screen.queryByTestId('organization-switcher-trigger')
 }
 
 const TENANT_ID = 'acme'
@@ -557,6 +561,7 @@ async function pickStartAccount(
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   window.history.replaceState({}, '', '/')
   setCurrentTenant(TENANT_ID)
   setTenantNames(new Map([[TENANT_ID, TENANT_ID]]))
@@ -642,13 +647,13 @@ describe('the impersonation shell', () => {
     ).toBeInTheDocument()
   })
 
-  it('does not mount the tenant switcher while impersonating', async () => {
+  it('states the granted organization at the top of the sidebar while impersonating, with no switch', async () => {
     window.history.replaceState({}, '', '/')
     const backend = makeBackend({
       grant: grantFixture(new Date(Date.now() + 3_600_000).toISOString()),
+      selfTenants: [{ name: 'acme' }],
     })
     bindRequestFn(backend.fn)
-    const user = userEvent.setup()
 
     renderDemoApp({
       session: scriptedSession(targetSnapshot(), () => targetSnapshot()),
@@ -661,9 +666,9 @@ describe('the impersonation shell', () => {
       expect(backend.statusReadsWithGrant()).toBeGreaterThan(0),
     )
 
-    const menu = await openAccountMenu(user)
-    expect(organizationEntry(menu, 'acme')).toBeNull()
-    await closeAccountMenu(user)
+    await waitFor(() => expect(organizationContext('acme')).not.toBeNull())
+    expect(organizationTrigger()).toBeNull()
+    expect(screen.queryByText(demoEnUS.organization.create)).toBeNull()
     const menus = screen
       .getAllByRole('button')
       .filter((button) => button.getAttribute('aria-haspopup') === 'menu')
@@ -682,11 +687,11 @@ describe('the impersonation shell', () => {
     )
   })
 
-  it('remounts the tenant switcher once the impersonation ends', async () => {
+  it('restores the organization switch once the impersonation ends', async () => {
     window.history.replaceState({}, '', '/')
     const backend = makeBackend({
       grant: grantFixture(new Date(Date.now() + 3_600_000).toISOString()),
-      selfTenants: [{ name: 'acme' }],
+      selfTenants: [{ name: 'acme' }, { name: 'globex' }],
     })
     bindRequestFn(backend.fn)
     const session = scriptedSession(targetSnapshot(), () => operatorSnapshot())
@@ -697,9 +702,8 @@ describe('the impersonation shell', () => {
     const notice = await screen.findByRole('region', {
       name: tAuth('impersonation.regionLabel'),
     })
-    const menu = await openAccountMenu(user)
-    expect(organizationEntry(menu, 'acme')).toBeNull()
-    await closeAccountMenu(user)
+    await waitFor(() => expect(organizationContext('acme')).not.toBeNull())
+    expect(organizationTrigger()).toBeNull()
     const rosterBefore = backend.rosterReads()
 
     await user.click(
@@ -710,14 +714,12 @@ describe('the impersonation shell', () => {
     await waitFor(() =>
       expect(backend.rosterReads()).toBeGreaterThan(rosterBefore),
     )
-    const reopened = await openAccountMenu(user)
-    await waitFor(() =>
-      expect(organizationEntry(reopened, 'acme')).not.toBeNull(),
-    )
+    await waitFor(() => expect(organizationTrigger()).not.toBeNull())
+    expect(organizationTrigger()).toHaveAccessibleName('acme')
     expect(getCurrentTenant()).toBe('acme')
   })
 
-  it('keeps the switcher out of the bar while the caller tenant read settles after an impersonation ends', async () => {
+  it('keeps the sidebar organization out while the caller tenant read settles after an impersonation ends', async () => {
     window.history.replaceState({}, '', '/')
     const self = deferred()
     const backend = makeBackend({
@@ -737,9 +739,7 @@ describe('the impersonation shell', () => {
     await waitFor(() =>
       expect(backend.statusReadsWithGrant()).toBeGreaterThan(0),
     )
-    const menu = await openAccountMenu(user)
-    expect(organizationEntry(menu, 'acme')).toBeNull()
-    await closeAccountMenu(user)
+    await waitFor(() => expect(organizationContext('acme')).not.toBeNull())
 
     await user.click(
       within(notice).getByRole('button', { name: tAuth('impersonation.end') }),
@@ -747,22 +747,16 @@ describe('the impersonation shell', () => {
 
     await waitFor(() => expect(banner()).toBeNull())
     await waitFor(() => expect(backend.selfReads()).toBe(2))
-    const gapMenu = await openAccountMenu(user)
-    expect(organizationEntry(gapMenu, 'acme')).toBeNull()
-    expect(
-      within(gapMenu).queryByText(demoEnUS.userMenu.organizations),
-    ).toBeNull()
+    expect(organizationSwitcher()).toBeNull()
 
     await act(async () => {
       self.resolve()
     })
-    await waitFor(() =>
-      expect(organizationEntry(gapMenu, 'acme')).not.toBeNull(),
-    )
+    await waitFor(() => expect(organizationContext('acme')).not.toBeNull())
     expect(getCurrentTenant()).toBe('acme')
   })
 
-  it('keeps the switcher out of the bar until the caller tenant read settles after an impersonation ends', async () => {
+  it('keeps the sidebar organization out until the caller tenant read settles after an impersonation ends', async () => {
     window.history.replaceState({}, '', '/')
     const roster = deferred()
     const self = deferred()
@@ -794,21 +788,15 @@ describe('the impersonation shell', () => {
     await waitFor(() => expect(backend.rosterReads()).toBe(1))
     await waitFor(() => expect(backend.selfReads()).toBe(2))
 
-    const menu = await openAccountMenu(user)
     await act(async () => {
       roster.resolve()
     })
-    expect(organizationEntry(menu, 'acme')).toBeNull()
-    expect(
-      within(menu).queryByText(demoEnUS.userMenu.organizations),
-    ).toBeNull()
+    expect(organizationSwitcher()).toBeNull()
 
     await act(async () => {
       self.resolve()
     })
-    await waitFor(() =>
-      expect(organizationEntry(menu, 'acme')).not.toBeNull(),
-    )
+    await waitFor(() => expect(organizationContext('acme')).not.toBeNull())
     expect(getCurrentTenant()).toBe('acme')
   })
 
@@ -817,33 +805,29 @@ describe('the impersonation shell', () => {
     setCurrentTenant(null)
     const backend = makeBackend()
     bindRequestFn(backend.fn)
-    const user = userEvent.setup()
 
     renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
 
     await waitFor(() => expect(backend.selfReads()).toBeGreaterThan(0))
     expect(backend.rosterReads()).toBe(0)
-    const menu = await openAccountMenu(user)
     expect(
-      organizationEntry(menu, demoEnUS.userMenu.organizations),
-    ).not.toBeNull()
+      await screen.findByRole('group', {
+        name: demoEnUS.userMenu.organizations,
+      }),
+    ).toBeInTheDocument()
   })
 
-  it('leaves the top bar unchanged for a member who is not impersonating', async () => {
+  it('shows a member who is not impersonating the current organization with no banner', async () => {
     window.history.replaceState({}, '', '/')
     const backend = makeBackend({
       selfTenants: [{ name: 'acme' }],
     })
     bindRequestFn(backend.fn)
-    const user = userEvent.setup()
 
     renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
 
     await waitFor(() => expect(backend.selfReads()).toBeGreaterThan(0))
-    const menu = await openAccountMenu(user)
-    await waitFor(() =>
-      expect(organizationEntry(menu, 'acme')).not.toBeNull(),
-    )
+    await waitFor(() => expect(organizationContext('acme')).not.toBeNull())
     expect(banner()).toBeNull()
     expect(backend.statusReads()).toBe(0)
     expect(backend.rosterReads()).toBe(0)

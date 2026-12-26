@@ -2,7 +2,11 @@
 // @covers REQ-security-038, REQ-signin-020, REQ-signin-021, REQ-tenancy-008, REQ-tenancy-011, REQ-tenancy-015
 import type { Locator, Page } from '@playwright/test'
 
-import { tenantSSOAdmin, tenantSSOTenant } from '../fixtures/config'
+import {
+  platformOrganization,
+  tenantSSOAdmin,
+  tenantSSOTenant,
+} from '../fixtures/config'
 import { expect, test } from '../fixtures/demo'
 import type { DNSStub } from '../fixtures/dns-stub'
 import {
@@ -17,7 +21,9 @@ import type { E2EServer } from '../fixtures/server'
 import {
   adminEntry,
   backToApp,
+  closeOrganizationMenu,
   openAccountMenu,
+  openOrganizationMenu,
 } from '../helpers/account-menu'
 import { copy } from '../helpers/i18n'
 import { chooseSelectOption } from '../helpers/select-option'
@@ -97,7 +103,7 @@ async function selectTenant(page: Page, tenant: string): Promise<void> {
   )
 }
 
-const PLATFORM_TENANT = 'system'
+const PLATFORM_TENANT = platformOrganization.displayName
 
 const BUSINESS_TENANT = 'acme'
 
@@ -606,7 +612,7 @@ test("tenant-sso-required: a member re-invites a colleague through the tenant's 
   })
 })
 
-test('tenant-sso-required: the account menu switches from a business organization to the platform one', async ({
+test('tenant-sso-required: the sidebar switches from a business organization to the platform one', async ({
   demo,
 }) => {
   const { page, accounts } = demo
@@ -621,14 +627,14 @@ test('tenant-sso-required: the account menu switches from a business organizatio
 
   await switchToTenant(page, BUSINESS_TENANT)
 
-  const menu = await openAccountMenu(page)
-  await menu.locator('[role="menuitem"][aria-expanded]').click()
+  const menu = await openOrganizationMenu(page)
   await expect(
     menu.getByRole('group', {
       name: copy('demo', 'userMenu.organizations'),
       exact: true,
     }),
   ).toBeVisible()
+  await closeOrganizationMenu(page)
 
   await switchToTenant(page, PLATFORM_TENANT)
   await expectClippedAnnouncement(

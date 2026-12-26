@@ -182,7 +182,9 @@
     "retry": "重试"
   },
   "organization": {
-    "personal": "组织",
+    "personal": "个人组织",
+    "personalMarked": "{{name}}（个人）",
+    "switch": "切换组织",
     "create": "创建组织",
     "created": "组织“{{name}}”已创建，并已切换为当前组织。",
     "accessPending": "正在检查组织访问权限",

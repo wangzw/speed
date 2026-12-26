@@ -33,6 +33,8 @@ const membersItem = "members"
 
 const systemAdminsItem = "system-admins"
 
+const systemDisplayNameItem = "system-display-name"
+
 const seedMemberSource = authn.ReasonAdmin
 
 const platformAdminRole = authz.Role("platform-admin")
@@ -54,6 +56,8 @@ type seedInput struct {
 	Settings     []seedSetting     `config:"settings"`
 	Members      []seedMember      `config:"members"`
 	SystemAdmins []string          `config:"system-admins"`
+
+	SystemDisplayName string `config:"system-display-name"`
 }
 
 type seedMember struct {
@@ -319,6 +323,12 @@ func seedSchema() config.Schema {
 					"platform-administrator role, each named by a login name under seed.accounts; " +
 					"each gets a membership in the system tenant and its tenant-admin binding",
 			},
+			systemDisplayNameItem: {
+				Origins: config.OriginPrimary | config.OriginEnv,
+				Description: "the display name the system tenant is registered with; it is also " +
+					"written into a registered system tenant whose display name is empty, and a " +
+					"display name already set is left alone; empty writes none",
+			},
 		},
 	}
 }
@@ -349,7 +359,7 @@ func seedModule() core.Module {
 			if err != nil {
 				return err
 			}
-			return seedTenant(ctx, roster, string(authz.PlatformDomain), "")
+			return seedTenant(ctx, roster, string(authz.PlatformDomain), "", in.SystemDisplayName)
 		},
 	}
 }
@@ -419,7 +429,7 @@ func seedDatabase(ctx context.Context, reg *core.Registry) error {
 		return err
 	}
 
-	if err := seedTenant(ctx, roster, string(authz.PlatformDomain), ""); err != nil {
+	if err := seedTenant(ctx, roster, string(authz.PlatformDomain), "", in.SystemDisplayName); err != nil {
 		return err
 	}
 
@@ -458,7 +468,7 @@ func seedDatabase(ctx context.Context, reg *core.Registry) error {
 				owner = string(id)
 			}
 		}
-		if err := seedTenant(ctx, roster, t.Name, owner); err != nil {
+		if err := seedTenant(ctx, roster, t.Name, owner, ""); err != nil {
 			return err
 		}
 		tombstone, err := tenantHoldsTombstone(ctx, roster, t.Name)
@@ -605,8 +615,12 @@ func seedSystemTenantAdmins(ctx context.Context, memberships authn.Memberships, 
 
 // seedTenant registers one tenant unless the roster already holds it. A create
 // that loses the identifier to another run is a skip; a name conflict held by
-// another tenant is an error.
-func seedTenant(ctx context.Context, roster tenant.Catalog, id, owner string) error {
+// another tenant is an error. A non-empty displayName is the registered
+// profile's display name, and is filled into a standing row that is not
+// deleted when the read finds its display name empty. Unlike the owner repair,
+// the fill is not conditional in the statement: a profile written between the
+// read and the write is replaced by the profile read with the display name set.
+func seedTenant(ctx context.Context, roster tenant.Catalog, id, owner, displayName string) error {
 	got, found, err := roster.Get(ctx, tenant.ID(id))
 	if err != nil {
 		return fmt.Errorf("seed: reading the tenant %s: %w", id, err)
@@ -627,10 +641,22 @@ func seedTenant(ctx context.Context, roster tenant.Catalog, id, owner string) er
 			}
 			return nil
 		}
+		if displayName != "" && got.Profile.DisplayName == "" && got.Status != tenant.StatusDeleted {
+			profile := got.Profile
+			profile.DisplayName = displayName
+			if err := roster.SetProfile(ctx, tenant.ID(id), profile); err != nil {
+				return fmt.Errorf("seed: setting the display name of %s: %w", id, err)
+			}
+			fmt.Printf("seeded: tenant %s display name\n", id)
+			return nil
+		}
 		fmt.Printf("skipped: tenant %s (exists)\n", id)
 		return nil
 	}
-	record := tenant.Tenant{ID: tenant.ID(id), Name: id, OwnerAccount: owner, Status: tenant.StatusActive}
+	record := tenant.Tenant{
+		ID: tenant.ID(id), Name: id, OwnerAccount: owner, Status: tenant.StatusActive,
+		Profile: tenant.Profile{DisplayName: displayName},
+	}
 	if err := roster.Create(ctx, record); err != nil {
 		if errors.Is(err, tenant.ErrTenantExists) {
 			fmt.Printf("skipped: tenant %s (exists)\n", id)

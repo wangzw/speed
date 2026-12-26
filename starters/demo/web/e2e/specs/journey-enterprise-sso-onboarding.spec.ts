@@ -12,8 +12,9 @@ import {
 import type { EnterpriseIdentityProvider } from '../fixtures/identity-provider'
 import { expectAccountMenuName } from '../helpers/account-menu'
 import {
-  closeAccountMenu,
-  openAccountMenu,
+  closeOrganizationMenu,
+  currentOrganization,
+  openOrganizationMenu,
   organizationRow,
 } from '../helpers/account-menu'
 import {
@@ -424,28 +425,12 @@ test('enterprise-sso-onboarding: an operator connects an OIDC provider and an em
   await test.step('step 7: the employee switches from the current organization into the tenant', async () => {
     await switchToTenant(page, EXISTING_TENANT)
 
-    // The menu's first entry names the current organization; expanding it lists the others.
-    const menu = await openAccountMenu(page)
-    await expect(menu.getByRole('menuitem').first()).toHaveAccessibleName(
+    await expect(currentOrganization(page)).toHaveAccessibleName(
       EXISTING_TENANT,
     )
-    await organizationRow(page, EXISTING_TENANT).click()
-    const choices = menu.getByRole('group', {
-      name: copy('demo', 'userMenu.organizations'),
-      exact: true,
-    })
-    await expect(
-      choices.getByRole('menuitem', {
-        name: EXISTING_TENANT,
-        exact: true,
-      }),
-    ).toHaveCount(0)
-    await expect(
-      choices.getByRole('menuitem', {
-        name: TARGET_TENANT,
-        exact: true,
-      }),
-    ).toBeVisible()
+    await openOrganizationMenu(page)
+    await expect(organizationRow(page, EXISTING_TENANT)).toHaveCount(0)
+    await expect(organizationRow(page, TARGET_TENANT)).toBeVisible()
 
     await organizationRow(page, TARGET_TENANT).click()
     await expectClippedAnnouncement(
@@ -456,11 +441,7 @@ test('enterprise-sso-onboarding: an operator connects an OIDC provider and an em
     )
 
     await expect(page.getByRole('menu')).toHaveCount(0)
-    const switched = await openAccountMenu(page)
-    await expect(switched.getByRole('menuitem').first()).toHaveAccessibleName(
-      TARGET_TENANT,
-    )
-    await closeAccountMenu(page)
+    await expect(currentOrganization(page)).toHaveAccessibleName(TARGET_TENANT)
   })
 })
 
@@ -608,9 +589,7 @@ test('enterprise-sso-onboarding: a just-in-time provider asks for a username bef
 
   await test.step('step 6: the account belongs to the tenant the provider serves', async () => {
     await switchToTenant(page, TARGET_TENANT)
-    const menu = await openAccountMenu(page)
-    await expect(menu.getByText(TARGET_TENANT, { exact: true })).toBeVisible()
-    await closeAccountMenu(page)
+    await expect(currentOrganization(page)).toHaveAccessibleName(TARGET_TENANT)
   })
 })
 
@@ -743,22 +722,17 @@ test('enterprise-sso-onboarding: a claim-strategy provider opens the account wit
     const userMenu = page.getByTestId('account-entry-trigger')
     await expectAccountMenuName(userMenu, CLAIM_DISPLAY_NAME)
 
-    const menu = await openAccountMenu(page)
-    await expect(menu.getByRole('menuitem').first()).toHaveAccessibleName(
-      TARGET_TENANT,
-    )
-    await menu.getByRole('menuitem').first().click()
-    const choices = menu.getByRole('group', {
-      name: copy('demo', 'userMenu.organizations'),
-      exact: true,
-    })
+    await expect(currentOrganization(page)).toHaveAccessibleName(TARGET_TENANT)
+    await openOrganizationMenu(page)
     await expect(
-      choices.getByRole('menuitem', {
-        name: CLAIM_DISPLAY_NAME,
-        exact: true,
-      }),
+      organizationRow(
+        page,
+        copy('demo', 'organization.personalMarked', {
+          name: CLAIM_DISPLAY_NAME,
+        }),
+      ),
     ).toBeVisible()
-    await closeAccountMenu(page)
+    await closeOrganizationMenu(page)
   })
 
   await test.step('step 8: the account and its personal tenant carry the asserted username', async () => {

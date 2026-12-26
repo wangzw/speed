@@ -18,7 +18,7 @@ tenancy-ui 是[租户](../../../glossary.md)切换控件，位于 ui-kit 与 i18
 - **一次选择安静地播报。** 提交给宿主之后，一个 `role="status"` 区域报出已切换到的新租户（`tenantSwitcher.switchedTo`）。该区域从控件挂载起存在，`announcement` 决定确认文本是否在触发器旁绘制。
 - **宿主条目可以跟在列表后面。** `menuFooter` 在租户行之后、同一菜单内的分隔线下方渲染宿主条目；它收到的 `close` 关闭菜单，供跳转前调用。
 
-**宿主自有的菜单由两件组成。** 宿主把租户行嵌进一个已经存在的菜单（示范的账户菜单即如此）时用 `TenantMenuItems` 与 `TenantSwitchAnnouncement`。`TenantMenuItems` 只渲染行：`currentTenantId` 相中的那一行禁用、带 `aria-current` 与勾选标记，点击守卫在任何回调之前返回，合成点击也改不动；其余行调一次 `onSelect`，`onDismiss` 先于它运行，宿主用它关闭菜单。行上不画分组标题、也不挂播报区域，分组名由宿主给在容器上。`leading` 给每行加一个宿主决定的前导标记（示范用它放组织首字块），`itemSx` 让行与菜单其余条目对齐。`TenantSwitchAnnouncement` 是播报区域本身：从首次渲染起存在、内容为空，收到切换后的租户名才填入文本；`announcement` 选 `inline`（在宿主旁边绘制）或 `visually-hidden`（缺省，始终裁切、只留在无障碍树中）。它必须挂在菜单之外：菜单在选行后关闭，一个随菜单生灭的播报区域不可靠。
+**宿主自有的菜单由两件组成。** 宿主自己持有菜单（示范侧栏顶部的组织切换即如此）时用 `TenantMenuItems` 与 `TenantSwitchAnnouncement`。`TenantMenuItems` 只渲染行：`currentTenantId` 相中的那一行禁用、带 `aria-current` 与勾选标记，点击守卫在任何回调之前返回，合成点击也改不动；其余行调一次 `onSelect`，`onDismiss` 先于它运行，宿主用它关闭菜单。行上不画分组标题、也不挂播报区域，分组名由宿主给在容器上。`leading` 给每行加一个宿主决定的前导标记（示范用它放组织首字块），`itemSx` 让行与菜单其余条目对齐。`TenantSwitchAnnouncement` 是播报区域本身：从首次渲染起存在、内容为空，收到切换后的租户名才填入文本；`announcement` 选 `inline`（在宿主旁边绘制）或 `visually-hidden`（缺省，始终裁切、只留在无障碍树中）。它必须挂在菜单之外：菜单在选行后关闭，一个随菜单生灭的播报区域不可靠。
 
 ### 非职责
 
@@ -118,7 +118,7 @@ sequenceDiagram
 
 1. 用户在列表里点一个非当前租户的行；行的点击守卫先确认它不是当前租户，再把菜单关掉、调 `onSelect(id)`。
 2. 宿主接手：把路由切到那个租户，更新它交给 `TenantProvider` 的租户标识，并用切换之前读到的离任租户 id 逐出该租户的查询子树。
-3. 控件报出已切换的租户（`role="status"`）。该区域在控件挂载时就已存在、内容为空，选择时才填入文本，使第一次选择也被播报；`announcement` 为 `visually-hidden` 时该区域始终裁切、只留在无障碍树中。示范的账户菜单不用 `TenantSwitcher`：它用 `TenantMenuItems` 把行嵌进自己的菜单，并把 `TenantSwitchAnnouncement` 挂在菜单之外：菜单在选行后关闭，播报区域须比它活得久。运行期只依赖 `@speed/i18n`、`@speed/ui-kit`（仅取共享的裁切配方 `visuallyHiddenSx`）与 MUI，区域是本包自己的，遵守与 `InlineSuccess` 同一套先挂空区域、再填文本的做法；租户切换是宿主回调，不是写入，不在 `useWriteFeedback` 的作用域之内。
+3. 控件报出已切换的租户（`role="status"`）。该区域在控件挂载时就已存在、内容为空，选择时才填入文本，使第一次选择也被播报；`announcement` 为 `visually-hidden` 时该区域始终裁切、只留在无障碍树中。示范侧栏顶部的组织切换不用 `TenantSwitcher`：只有一个组织时它退为不可点的上下文行，菜单不列当前组织，菜单底部另有创建组织的入口，触发处下方给出名册读失败的说明，这些都不是 `TenantSwitcher` 的结构；它因此用 `TenantMenuItems` 把行嵌进自己的菜单，并把 `TenantSwitchAnnouncement` 挂在菜单之外：菜单在选行后关闭，播报区域须比它活得久。运行期只依赖 `@speed/i18n`、`@speed/ui-kit`（仅取共享的裁切配方 `visuallyHiddenSx`）与 MUI，区域是本包自己的，遵守与 `InlineSuccess` 同一套先挂空区域、再填文本的做法；租户切换是宿主回调，不是写入，不在 `useWriteFeedback` 的作用域之内。
 
 ### 当前租户收敛
 

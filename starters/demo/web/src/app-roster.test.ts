@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { RequestFn } from '@speed/api-client'
@@ -178,13 +178,15 @@ describe('a failed roster read', () => {
     await waitFor(() => expect(getCurrentTenant()).toBe('acme'))
 
     const user = userEvent.setup()
-    await user.click(await screen.findByTestId('user-menu-trigger'))
+    const switcher = await screen.findByTestId('organization-switcher')
     expect(
-      await screen.findByText(demoEnUS.tenantRoster.failed),
+      await within(switcher).findByText(demoEnUS.tenantRoster.failed),
     ).toBeInTheDocument()
 
     await user.click(
-      screen.getByRole('button', { name: demoEnUS.tenantRoster.retry }),
+      within(switcher).getByRole('button', {
+        name: demoEnUS.tenantRoster.retry,
+      }),
     )
 
     await waitFor(() =>
@@ -216,12 +218,17 @@ describe('a failed roster read', () => {
     })
 
     await waitFor(() => expect(getCurrentTenant()).toBe('acme'))
-    await userEvent.click(await screen.findByTestId('user-menu-trigger'))
+    const switcher = await screen.findByTestId('organization-switcher')
     expect(
-      await screen.findByText(demoEnUS.tenantRoster.failed),
+      await within(switcher).findByText(demoEnUS.tenantRoster.failed),
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: demoEnUS.tenantRoster.retry }),
+      within(switcher).getByRole('button', {
+        name: demoEnUS.tenantRoster.retry,
+      }),
     ).toBeInTheDocument()
+    expect(
+      within(switcher).queryByTestId('organization-switcher-trigger'),
+    ).toBeNull()
   })
 })
