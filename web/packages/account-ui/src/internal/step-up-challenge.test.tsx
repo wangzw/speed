@@ -54,13 +54,57 @@ function sessionBody(
   }
 }
 
-function bindFactors(factors: readonly unknown[]): void {
+function bindFactors(
+  factors: readonly unknown[],
+  passwordSet = true,
+): string[] {
+  const calls: string[] = []
   bindRequestFn((async (path: string, options?: RequestOptions) => {
-    if ((options?.method ?? 'GET') === 'GET' && path === '/api/v1/auth/factors') {
+    const method = options?.method ?? 'GET'
+    calls.push(`${method} ${path}`)
+    if (method === 'GET' && path === '/api/v1/auth/factors') {
       return { factors }
     }
-    throw new Error(`unexpected ${options?.method ?? 'GET'} ${path}`)
+    if (method === 'GET' && path === '/api/v1/auth/me') {
+      return { password_set: passwordSet }
+    }
+    throw new Error(`unexpected ${method} ${path}`)
   }) as RequestFn)
+  return calls
+}
+
+function bindFactorsWithDeferredProfile(
+  factors: readonly unknown[],
+  passwordSet: boolean,
+): {
+  readonly calls: string[]
+  readonly answerProfile: () => void
+  readonly profileAnswered: () => boolean
+} {
+  const calls: string[] = []
+  let releaseProfile!: () => void
+  const profileGate = new Promise<void>((resolve) => {
+    releaseProfile = resolve
+  })
+  let answered = false
+  bindRequestFn((async (path: string, options?: RequestOptions) => {
+    const method = options?.method ?? 'GET'
+    calls.push(`${method} ${path}`)
+    if (method === 'GET' && path === '/api/v1/auth/factors') {
+      return { factors }
+    }
+    if (method === 'GET' && path === '/api/v1/auth/me') {
+      await profileGate
+      answered = true
+      return { password_set: passwordSet }
+    }
+    throw new Error(`unexpected ${method} ${path}`)
+  }) as RequestFn)
+  return {
+    calls,
+    answerProfile: () => releaseProfile(),
+    profileAnswered: () => answered,
+  }
 }
 
 function makeStepUpResponder(overrides: {
@@ -344,14 +388,15 @@ function unused(): never {
 function refusingStartSession(
   refusal: unknown,
   logout: () => Promise<void> = () => Promise.resolve(),
+  snapshot: AuthSnapshot = AUTHENTICATED_SNAPSHOT,
 ): AuthSession {
   return {
-    getSnapshot: () => AUTHENTICATED_SNAPSHOT,
+    getSnapshot: () => snapshot,
     subscribe: () => () => undefined,
     isStepUpShortfall: (error) =>
       isApiError(error) &&
       error.status === 401 &&
-      AUTHENTICATED_SNAPSHOT.state === 'authenticated',
+      snapshot.state === 'authenticated',
     listMethods: unused,
     discoverSso: unused,
     register: unused,
@@ -1445,8 +1490,109 @@ describe('StepUpChallenge', () => {
 
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(zhCN.errors.authn.bad_request)
-    expect(screen.queryByText(zhCN.mfa.stepUp.cannotElevate)).toBeNull()
+    expect(
+      screen.queryByText(zhCN.mfa.stepUp.cannotElevateUnsupported),
+    ).toBeNull()
+    expect(
+      screen.queryByText(zhCN.mfa.stepUp.cannotElevateNoPassword),
+    ).toBeNull()
     expect(screen.queryByText(zhCN.mfa.stepUp.noFactor)).toBeNull()
+  })
+
+  it('names the missing password for a refused start when the account has no password', async () => {
+    bindFactors([ACTIVE_FACTOR], false)
+    mountSession(
+      refusingStartSession({
+        status: 401,
+        code: 'authn.insufficient_user_authentication',
+        message: 'refused',
+        auth: true,
+      }),
+    )
+
+    expect(
+      await screen.findByText(zhCN.mfa.stepUp.cannotElevateNoPassword),
+    ).toBeTruthy()
+    expect(
+      screen.queryByText(zhCN.mfa.stepUp.cannotElevateUnsupported),
+    ).toBeNull()
+    expect(screen.queryByText(/可能是在本次登录之后才登记的/)).toBeNull()
+    expect(
+      screen.getByRole('button', { name: zhCN.mfa.stepUp.relogin }),
+    ).toBeTruthy()
+  })
+
+  it('names an unsupported confirmation for a refused start when the account has a password', async () => {
+    const profile = bindFactorsWithDeferredProfile([ACTIVE_FACTOR], true)
+    let rejectStart!: (reason: unknown) => void
+    const started = vi.fn(
+      () =>
+        new Promise<AuthnFlowState>((_, reject) => {
+          rejectStart = reject
+        }),
+    )
+    const session: AuthSession = {
+      ...refusingStartSession('unused'),
+      startAuthenticatedFlow: started,
+    }
+    mountSession(session)
+
+    await waitFor(() => expect(started).toHaveBeenCalledTimes(1))
+    expect(profile.calls).not.toContain('GET /api/v1/auth/me')
+
+    rejectStart({
+      status: 401,
+      code: 'authn.insufficient_user_authentication',
+      message: 'refused',
+      auth: true,
+    })
+    await waitFor(() => expect(profile.calls).toContain('GET /api/v1/auth/me'))
+    profile.answerProfile()
+    await waitFor(() => expect(profile.profileAnswered()).toBe(true))
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(
+      screen.getByText(zhCN.mfa.stepUp.cannotElevateUnsupported),
+    ).toBeTruthy()
+    expect(
+      screen.queryByText(zhCN.mfa.stepUp.cannotElevateNoPassword),
+    ).toBeNull()
+    expect(screen.queryByText(/可能是在本次登录之后才登记的/)).toBeNull()
+    expect(
+      screen.getByRole('button', { name: zhCN.mfa.stepUp.relogin }),
+    ).toBeTruthy()
+  })
+
+  it('names an unsupported confirmation while impersonating without reading the impersonated profile', async () => {
+    const profile = bindFactors([ACTIVE_FACTOR], false)
+    mountSession(
+      refusingStartSession(
+        {
+          status: 401,
+          code: 'authn.insufficient_user_authentication',
+          message: 'refused',
+          auth: true,
+        },
+        undefined,
+        { ...AUTHENTICATED_SNAPSHOT, impersonating: true },
+      ),
+    )
+
+    expect(
+      await screen.findByText(zhCN.mfa.stepUp.cannotElevateUnsupported),
+    ).toBeTruthy()
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(profile).not.toContain('GET /api/v1/auth/me')
+    expect(
+      screen.queryByText(zhCN.mfa.stepUp.cannotElevateNoPassword),
+    ).toBeNull()
+    expect(
+      screen.getByRole('button', { name: zhCN.mfa.stepUp.relogin }),
+    ).toBeTruthy()
   })
 
   it('treats a 401 start refusal on an established session as unavailable', async () => {
@@ -1460,7 +1606,9 @@ describe('StepUpChallenge', () => {
       }),
     )
 
-    expect(await screen.findByText(zhCN.mfa.stepUp.cannotElevate)).toBeTruthy()
+    expect(
+      await screen.findByText(zhCN.mfa.stepUp.cannotElevateUnsupported),
+    ).toBeTruthy()
     expect(
       screen.queryByText(zhCN.errors.authn.insufficient_user_authentication),
     ).toBeNull()
@@ -1493,7 +1641,9 @@ describe('StepUpChallenge', () => {
     )
     const user = userEvent.setup()
 
-    expect(await screen.findByText(zhCN.mfa.stepUp.cannotElevate)).toBeTruthy()
+    expect(
+      await screen.findByText(zhCN.mfa.stepUp.cannotElevateUnsupported),
+    ).toBeTruthy()
     await user.click(
       screen.getByRole('button', { name: zhCN.mfa.stepUp.relogin }),
     )
@@ -1537,7 +1687,12 @@ describe('StepUpChallenge', () => {
 
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(zhCN.errors.authn.unavailable)
-    expect(screen.queryByText(zhCN.mfa.stepUp.cannotElevate)).toBeNull()
+    expect(
+      screen.queryByText(zhCN.mfa.stepUp.cannotElevateUnsupported),
+    ).toBeNull()
+    expect(
+      screen.queryByText(zhCN.mfa.stepUp.cannotElevateNoPassword),
+    ).toBeNull()
     expect(
       screen.queryByRole('button', { name: zhCN.mfa.stepUp.relogin }),
     ).toBeNull()

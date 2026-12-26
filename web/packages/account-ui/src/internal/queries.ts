@@ -49,11 +49,12 @@ export function useFactorsQuery(enabled = true) {
   })
 }
 
-export function useProfileQuery() {
+export function useProfileQuery(enabled = true) {
   return useAuthnProfileGet<AccountProfile>({
     query: {
       queryKey: getAuthnProfileGetQueryKey(),
       select: asProfile,
+      enabled,
     },
   })
 }

@@ -35,7 +35,11 @@ import {
 } from '@speed/ui-kit'
 import { InlineError } from './inline-error.js'
 import { FlowStep } from './flow-step.js'
-import { useFactorsQuery, useSessionViewQuery } from './queries.js'
+import {
+  useFactorsQuery,
+  useProfileQuery,
+  useSessionViewQuery,
+} from './queries.js'
 import { useAccountUiTranslation } from './translation.js'
 
 // Mirrors the server's fixed FreshFirstFactor window (authn.FreshFirstFactor).
@@ -296,6 +300,9 @@ function StepUpFlow({
       returnPath,
       excludeFactorId,
     )
+  const unavailable = phase === 'unavailable'
+  const impersonating = session.getSnapshot().impersonating
+  const profile = useProfileQuery(unavailable && !impersonating)
   // A challenge reply carries only the field the factor asks for, so the chosen
   // factor is re-named beside the following step's field.
   const chosenFactor = useRef<string | null>(null)
@@ -344,7 +351,6 @@ function StepUpFlow({
   const waiting = retryAfterSeconds !== null
   const autoCompleting =
     step !== null && step.kind === 'complete' && phase === 'step'
-  const unavailable = phase === 'unavailable'
   const flowInvalid =
     phase === 'failed' && step !== null && errorCode === 'authn.flow_invalid'
   // A challenge before any second factor is chosen travels under `answer`;
@@ -410,7 +416,11 @@ function StepUpFlow({
           </Typography>
         ) : unavailable ? (
           <Typography variant="body2" color="text.secondary">
-            {t('mfa.stepUp.cannotElevate')}
+            {t(
+              !impersonating && profile.data?.password_set === false
+                ? 'mfa.stepUp.cannotElevateNoPassword'
+                : 'mfa.stepUp.cannotElevateUnsupported',
+            )}
           </Typography>
         ) : (
           <>

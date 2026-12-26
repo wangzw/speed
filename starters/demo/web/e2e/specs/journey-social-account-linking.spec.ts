@@ -321,9 +321,16 @@ test.describe('a passkey enrolled in this session', () => {
         await expect(identifierField).toBeVisible()
         await expect(passwordField).toBeVisible()
         await expect(
-          dialog.getByText(copy('accountUi', 'mfa.stepUp.cannotElevate'), {
-            exact: true,
-          }),
+          dialog.getByText(
+            copy('accountUi', 'mfa.stepUp.cannotElevateNoPassword'),
+            { exact: true },
+          ),
+        ).toHaveCount(0)
+        await expect(
+          dialog.getByText(
+            copy('accountUi', 'mfa.stepUp.cannotElevateUnsupported'),
+            { exact: true },
+          ),
         ).toHaveCount(0)
         await expect(
           dialog.getByRole('button', {

@@ -1037,7 +1037,7 @@ describe('SocialBindingsSection', () => {
 
     await user.click(await findBindButton('WeChat'))
     expect(
-      await screen.findByText(zhCN.mfa.stepUp.cannotElevate),
+      await screen.findByText(zhCN.mfa.stepUp.cannotElevateUnsupported),
     ).toBeTruthy()
     await user.click(
       screen.getByRole('button', { name: zhCN.mfa.stepUp.relogin }),
