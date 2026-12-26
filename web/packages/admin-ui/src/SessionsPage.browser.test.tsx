@@ -31,6 +31,9 @@ const SESSIONS: readonly AdminAccountSession[] = [
   {
     id: 'session-identifier-with-a-long-value-0001',
     kind: 'workload',
+    client_ip: '203.0.113.7',
+    user_agent:
+      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
     assurance: 1,
     auth_time: '2026-09-28T16:38:00Z',
     created_at: '2026-09-28T16:38:00Z',
@@ -42,6 +45,9 @@ const SESSIONS: readonly AdminAccountSession[] = [
   {
     id: 'session-identifier-with-a-long-value-0002',
     kind: 'workload',
+    client_ip: '203.0.113.7',
+    user_agent:
+      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
     assurance: 1,
     auth_time: '2026-09-28T16:38:00Z',
     created_at: '2026-09-28T16:38:00Z',
@@ -67,6 +73,9 @@ function sessionRow(id: string): AdminAccountSession {
   return {
     id,
     kind: 'refresh',
+    client_ip: '203.0.113.7',
+    user_agent:
+      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
     assurance: 2,
     auth_time: '2026-09-28T16:38:00Z',
     created_at: '2026-09-28T16:38:00Z',

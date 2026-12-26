@@ -112,6 +112,9 @@ export function sessionFixture(id: string): AdminAccountSession {
   return {
     id,
     kind: 'refresh',
+    client_ip: '203.0.113.7',
+    user_agent:
+      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
     assurance: 1,
     auth_time: '2026-10-15T12:00:00Z',
     created_at: '2026-10-15T12:00:00Z',
@@ -368,6 +371,9 @@ export const USERNAME_IMMUTABLE_TEXT = zhCN.errors.authn.username_immutable
 export const SESSION_ROW = {
   id: 'sess-1',
   kind: 'refresh',
+  client_ip: '203.0.113.7',
+  user_agent:
+    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
   assurance: 1,
   auth_time: '2026-10-15T12:00:00Z',
   created_at: '2026-10-15T12:00:00Z',

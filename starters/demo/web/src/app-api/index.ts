@@ -631,6 +631,8 @@ export interface AuthnAdminSession {
   assurance: number;
   /** When the session last authenticated, as an RFC 3339 instant in UTC. */
   auth_time: string;
+  /** The source address recorded when the session was created, the same as client_ip on the caller's own session list: empty when the session carries none; for display only. */
+  client_ip: string;
   /** When the session was created, as an RFC 3339 instant in UTC. */
   created_at: string;
   /** True when the row is the caller's own session */
@@ -647,6 +649,8 @@ export interface AuthnAdminSession {
   last_seen_at: string;
   /** True when the session has been revoked. */
   revoked: boolean;
+  /** The user agent recorded when the session was created, the same as user_agent on the caller's own session list: empty when the session carries none; for display only. */
+  user_agent: string;
 }
 
 /**

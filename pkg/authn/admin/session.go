@@ -11,6 +11,8 @@ func sessionViewOf(s authn.SessionInfo, current authn.SessionID) AuthnAdminSessi
 	return AuthnAdminSession{
 		ID:              string(s.ID),
 		Kind:            string(s.Kind),
+		ClientIP:        s.Client.IP,
+		UserAgent:       s.Client.UserAgent,
 		Assurance:       uint8(s.Assurance),
 		AuthTime:        s.AuthTime.UTC(),
 		ImpersonationID: s.ImpersonationID,
