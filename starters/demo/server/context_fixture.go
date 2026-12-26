@@ -54,6 +54,13 @@ var demoContextCatalog = i18n.Catalog{
 	Pattern: "demo_context_locales/*.json",
 }
 
+// demoContextVocabulary declares the action name and title key the fixture writes.
+func demoContextVocabulary() audit.Vocabulary {
+	return audit.Vocabulary{Actions: []audit.ActionTerm{
+		{Name: demoContextAuditAction, TitleKey: demoContextAuditAction + ".title"},
+	}}
+}
+
 var demoContextSpec = speedhttp.Spec{
 	Endpoint: demoContextEndpoint,
 	Prefix:   "api",
@@ -157,6 +164,7 @@ func demoContextModule() core.Module {
 			demoContextPermissionSpec(),
 			demoContextTranslationSpec(),
 			demoContextCatalog,
+			demoContextVocabulary(),
 		},
 
 		Prepare: func(_ context.Context, reg *core.Registry) (core.Enablement, error) {
@@ -296,7 +304,7 @@ func (p *demoContextProduct) handleGet(ctx context.Context, _ demoContextInput, 
 	if err = p.audit.Record(ctx, audit.Entry{
 		Action:  demoContextAuditAction,
 		Object:  string(id),
-		Outcome: "success",
+		Outcome: audit.OutcomeSuccess,
 	}); err != nil {
 		p.logger.Error(demoContextModuleName+": the audit row could not be written, so the answer was not given",
 			slog.String("tenant", string(id)), slog.String("cause", err.Error()))

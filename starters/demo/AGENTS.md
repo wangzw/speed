@@ -318,7 +318,9 @@ that call.
 `demo.context.get` (`GET /api/v1/tenants/{tenant}/demo/context`) on the `api`
 endpoint in the `tenants` scope, requiring the tenant-governed permission
 `demo.context.read` and writing an audit row with that action on each successful
-call. Its reply names the resolved tenant, the acting account and the identity's
+call. The module declares that action in its audit vocabulary, titled in
+`server/demo_context_locales/`. Its reply names the resolved tenant, the acting
+account and the identity's
 `authn.workload.*` attributes. The operation exports itself to the MCP server
 `agent` through `http.ExportTool`, read-only, and the module runs only while
 `demo.context.enabled` is true: the baseline and the Fly deployment leave it
@@ -659,7 +661,10 @@ not a state the command can produce. The account creation hook then converges
 what the seam wrote. The run has no HTTP
 entry point: the audit journal skips its request-level layer, while the
 account lifecycle hooks and the statement-level audit rows keep working.
-Routes belong to the serve command. The tenant-admin role the seed writes in a
+Converging a builtin tenant-admin role first writes a mandatory
+`seed.authz.tenant-admin.reconcile` row; the `seed` module declares that action
+in its audit vocabulary, titled in `server/seed_locales/`. Routes belong to the
+serve command. The tenant-admin role the seed writes in a
 business tenant is builtin; the personal tenant's tenant-admin is not, because
 the host adds its grants with the seeding surface and revokes the ones outside
 the allowlist with the manager.

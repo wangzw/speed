@@ -1,3 +1,4 @@
 {
-  "demo.context.read": "读取调用方的工作负载上下文"
+  "demo.context.read": "读取调用方的工作负载上下文",
+  "demo.context.read.title": "读取调用方的工作负载上下文"
 }

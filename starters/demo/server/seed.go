@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"embed"
 	"errors"
 	"fmt"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/vislake/speed/pkg/authz"
 	"github.com/vislake/speed/pkg/config"
 	"github.com/vislake/speed/pkg/core"
+	"github.com/vislake/speed/pkg/i18n"
 	"github.com/vislake/speed/pkg/settings"
 	"github.com/vislake/speed/pkg/tenant"
 	tenantpersonal "github.com/vislake/speed/pkg/tenant/personal"
@@ -47,7 +49,7 @@ const tenantAdminDescriptionKey = "authz.role.tenantAdmin"
 
 const (
 	seedReconcileAction  = "seed.authz.tenant-admin.reconcile"
-	seedReconcileOutcome = "success"
+	seedReconcileOutcome = audit.OutcomeSuccess
 )
 
 type seedInput struct {
@@ -333,6 +335,21 @@ func seedSchema() config.Schema {
 	}
 }
 
+//go:embed seed_locales/*.json
+var seedLocales embed.FS
+
+var seedCatalog = i18n.Catalog{
+	FS:      seedLocales,
+	Pattern: "seed_locales/*.json",
+}
+
+// seedVocabulary declares the action name and title key the seed writes.
+func seedVocabulary() audit.Vocabulary {
+	return audit.Vocabulary{Actions: []audit.ActionTerm{
+		{Name: seedReconcileAction, TitleKey: seedReconcileAction + ".title"},
+	}}
+}
+
 func init() { core.ProcessRegistry.Register(seedModule()) }
 
 func seedModule() core.Module {
@@ -342,7 +359,7 @@ func seedModule() core.Module {
 		// requires the roster to carry the platform domain, and Requiring the roster
 		// orders this callback after the roster's own Init.
 		Requires:  []core.Requirement{{Token: (*tenant.Catalog)(nil)}},
-		Resources: []any{seedSchema()},
+		Resources: []any{seedSchema(), seedVocabulary(), seedCatalog},
 		Init: func(ctx context.Context, reg *core.Registry, _ any) error {
 			reader, err := core.Resolve[config.Reader](reg)
 			if err != nil {

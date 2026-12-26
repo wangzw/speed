@@ -34,6 +34,15 @@ var auditVocabularyModules = []string{
 	"authn.session",
 	"settings.admin",
 	"settings.tenantadmin",
+	"authz.admin",
+	"authz.tenantadmin",
+	"sms.admin",
+	"tenant.admin",
+	"tenant.profile",
+	"org.personal",
+	"org.create",
+	"seed",
+	"demo.context",
 }
 
 // TestTheAssembledAuditVocabularyIsNamedAndTranslated holds every audit vocabulary declared in the

@@ -1,3 +1,4 @@
 {
-  "demo.context.read": "Read the caller's workload context"
+  "demo.context.read": "Read the caller's workload context",
+  "demo.context.read.title": "Read the caller's workload context"
 }
