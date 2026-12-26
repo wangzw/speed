@@ -142,7 +142,7 @@
 | [管理后台列表页的行详情与创建改由侧边面板承载，面板是页内状态而非路由](adr-web-side-panel.md) |
 | [模态弹层打开期间背景设为 inert，由 ui-kit 的共用 hook 在 layout 阶段施加与撤除](adr-web-modal-background-inert.md) |
 | [写入的结果由每个反馈作用域的一个槽承载、同页至多一条结果，成功确认为默认；不可用的按钮形控件保持可聚焦并以 `aria-disabled` 表示](adr-web-write-feedback.md) |
-| [代为操作期间由应用壳在应用栏之下显示可隐藏的横幅、外壳常驻 chrome 区里的身份指示并提供结束入口，身份变更按会话边界处理依赖身份的状态](adr-web-impersonation-shell.md) |
+| [代为操作期间由应用壳在应用栏之下显示不可整条隐藏、可收成一行的横幅、外壳常驻 chrome 区里的身份指示并提供结束入口，结束后回到发起页，身份变更按会话边界处理依赖身份的状态](adr-web-impersonation-shell.md) |
 | [宿主可为平台命名空间补整套语言，注册期全覆盖规则不变](adr-web-host-language-sets.md) |
 | [认证复用扩展点的归属](adr-web-auth-seams.md) |
 | [界面表面由语义角色 token、主题映射与 SectionCard 原语共同承担](adr-web-surface-system.md) |
