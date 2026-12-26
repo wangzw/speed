@@ -1003,6 +1003,46 @@ func TestSetImpersonationAttachesAndEndsARecord(t *testing.T) {
 	})
 }
 
+// TestGetAndListCarryTheClientTheSessionWasOpenedFrom checks that get and list
+// return the client recorded when the session was created, with the user agent
+// cut to its stored bound.
+func TestGetAndListCarryTheClientTheSessionWasOpenedFrom(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, d dialectCase) {
+		f := newFixture(t, d)
+		f.accounts.add(alice, nil)
+		ctx := context.Background()
+
+		in := newBrowser(alice)
+		in.Client = authn.ClientInfo{IP: "198.51.100.4", UserAgent: "Mozilla/5.0 Chrome/120.0.0.0"}
+		issued := f.create(in)
+		long := newBrowser(alice)
+		long.Client = authn.ClientInfo{IP: "2001:db8::1", UserAgent: strings.Repeat("a", maxUserAgent+5)}
+		other := f.create(long)
+
+		want := map[authn.SessionID]authn.ClientInfo{
+			issued.ID: in.Client,
+			other.ID:  {IP: long.Client.IP, UserAgent: strings.Repeat("a", maxUserAgent)},
+		}
+		for id, client := range want {
+			info, err := f.p.Get(ctx, id)
+			noErr(t, err)
+			if info.Client != client {
+				t.Errorf("Get carries the client %+v, want %+v", info.Client, client)
+			}
+		}
+		list, err := f.p.List(ctx, alice)
+		noErr(t, err)
+		if len(list) != len(want) {
+			t.Fatalf("List holds %d sessions, want %d", len(list), len(want))
+		}
+		for _, it := range list {
+			if it.Client != want[it.ID] {
+				t.Errorf("List carries the client %+v for %s, want %+v", it.Client, it.ID, want[it.ID])
+			}
+		}
+	})
+}
+
 // TestGetAndListSayWhichSessionsAreThere checks that get and list say which
 // sessions are there.
 func TestGetAndListSayWhichSessionsAreThere(t *testing.T) {

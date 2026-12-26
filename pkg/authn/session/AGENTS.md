@@ -123,6 +123,11 @@ The API is the package's godoc.
   fill `SessionStatus.OAuthClientID` from it; an inactive status carries it
   empty; `SessionInfo` carries the whole value; a stored row without the key
   decodes with a zero client.
+- **The client is a fact of the session row.** `Create` stores
+  `NewSession.Client` in `client_ip` and `user_agent`, cut to 64 and 200
+  characters respectively. `Get` and `List` return it as `SessionInfo.Client`;
+  the self-service listing returns it as `client_ip` and `user_agent`. It is
+  for showing only, no ground for a judgement or a binding.
 - **A setting moved toward more lenient is visible after the fact, never
   blocked.** The subscription to `settings.changed` writes a `Warn` and a
   best-effort `authn.settings.relaxed` audit row naming the key and the

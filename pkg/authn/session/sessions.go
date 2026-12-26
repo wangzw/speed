@@ -306,6 +306,8 @@ func (p *product) info(r sessionRow) authn.SessionInfo {
 		LastSeenAt:      r.LastSeenAt,
 		Revoked:         r.RevokedAt.Valid,
 	}
+	info.Client.IP = r.ClientIP
+	info.Client.UserAgent = r.UserAgent
 	if r.ExpiresAt.Valid {
 		info.ExpiresAt = r.ExpiresAt.Time
 	}
