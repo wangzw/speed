@@ -135,10 +135,10 @@ func (s *store) list(ctx context.Context, q authn.GrantQuery) ([]authn.Impersona
 		tx = tx.Where("target_id = ?", string(q.Target))
 	}
 	if q.After != "" {
-		tx = tx.Where("id > ?", q.After)
+		tx = tx.Where("id < ?", q.After)
 	}
 	var rows []grantRow
-	if err := tx.Order("id").Limit(limit + 1).Scan(&rows).Error; err != nil {
+	if err := tx.Order("id DESC").Limit(limit + 1).Scan(&rows).Error; err != nil {
 		return nil, "", fmt.Errorf("listing impersonation records: %w", err)
 	}
 	next := ""

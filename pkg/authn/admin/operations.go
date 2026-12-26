@@ -205,7 +205,7 @@ type sessionRevokeInput struct {
 type impersonationListInput struct {
 	Tenant string `path:"tenant" description:"The tenant whose records the page holds, as the tenant name; it scopes the read and fills the decision's tenant."`
 	Limit  int    `query:"limit" description:"The page size. Absent or 0 takes the default of 100; a value above 1000 is capped at 1000 rather than refused; a negative or non-integer value is 400."`
-	After  string `query:"after" description:"The next_cursor of the previous page, or empty for the first page; the cursor is the identifier of the last record on that page."`
+	After  string `query:"after" description:"The next_cursor of the previous page, or empty for the first page; the cursor is the identifier of the last record on that page, and the next page holds the records with smaller identifiers, which started earlier."`
 }
 
 type impersonationIDInput struct {
@@ -816,7 +816,7 @@ var impersonationListOperation = speedhttp.NewOperation[impersonationListInput, 
 	http.MethodGet,
 	pathImpersonations,
 	"List impersonation records, one page at a time",
-	"Lists the impersonation records of the tenant named by the path, one page at a time, in ascending record-identifier order. The tenant scopes the read and fills the decision's tenant, so the page holds only that tenant's records and the cursor counts them. Records are never deleted, and a record still in force whose deadline has passed is evaluated and stored as ended before it is returned. Requires impersonation.read.",
+	"Lists the impersonation records of the tenant named by the path, one page at a time, newest first: records are ordered by descending record identifier, which increases with the start instant, so a record started later comes earlier in the page. The tenant scopes the read and fills the decision's tenant, so the page holds only that tenant's records and the cursor counts them. Records are never deleted, and a record still in force whose deadline has passed is evaluated and stored as ended before it is returned. Requires impersonation.read.",
 	nil,
 	speedhttp.Failures(commonFailures(),
 		problemResponse(http.StatusBadRequest, mount.CodeBadRequest, "The page query could not be read"),

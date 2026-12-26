@@ -242,7 +242,7 @@ func TestRevokeByTheStatelessTokenLeavesNoInitiator(t *testing.T) {
 	})
 }
 
-// TestListPagesByCursorAndFilters checks that List returns records in identifier order, pages by cursor and applies the actor and target filters.
+// TestListPagesByCursorAndFilters checks that List returns records newest first, pages backwards by cursor and applies the actor and target filters.
 func TestListPagesByCursorAndFilters(t *testing.T) {
 	onEachDialect(t, func(t *testing.T, r *rig) {
 		ctx := context.Background()
@@ -257,15 +257,15 @@ func TestListPagesByCursorAndFilters(t *testing.T) {
 		if len(page) != 2 || next != "rec-2" {
 			t.Fatalf("the first page is %d records with cursor %q, want 2 and rec-2", len(page), next)
 		}
-		if page[0].ID != "rec-1" || page[1].ID != "rec-2" {
-			t.Errorf("the first page is %v, want rec-1 and rec-2", page)
+		if page[0].ID != "rec-3" || page[1].ID != "rec-2" {
+			t.Errorf("the first page is %v, want rec-3 and rec-2", page)
 		}
 		page2, next2, err := r.p.List(ctx, authn.GrantQuery{Limit: 2, After: next})
 		if err != nil {
 			t.Fatalf("the second List: %v", err)
 		}
-		if len(page2) != 1 || page2[0].ID != "rec-3" || next2 != "" {
-			t.Errorf("the second page is %v with cursor %q, want rec-3 and none", page2, next2)
+		if len(page2) != 1 || page2[0].ID != "rec-1" || next2 != "" {
+			t.Errorf("the second page is %v with cursor %q, want rec-1 and none", page2, next2)
 		}
 
 		byActor, _, err := r.p.List(ctx, authn.GrantQuery{Actor: actorID})
@@ -285,6 +285,68 @@ func TestListPagesByCursorAndFilters(t *testing.T) {
 		for _, rec := range byTarget {
 			if rec.Target != targetID {
 				t.Errorf("the target filter returned %v, want only records of the queried target", rec)
+			}
+		}
+	})
+}
+
+// TestListOrdersNewestFirstAndPagesBackwardsByCursor checks that three records started in order come back newest first and the cursor pages backwards to the oldest.
+func TestListOrdersNewestFirstAndPagesBackwardsByCursor(t *testing.T) {
+	onEachDialect(t, func(t *testing.T, r *rig) {
+		ctx := context.Background()
+		r.insertRecordAt("rec-1", base, actorID, targetID, tenantA)
+		r.insertRecordAt("rec-2", base.Add(time.Minute), actorID, targetID, tenantA)
+		r.insertRecordAt("rec-3", base.Add(2*time.Minute), actorID, targetID, tenantA)
+
+		page, next, err := r.p.List(ctx, authn.GrantQuery{Limit: 2})
+		if err != nil {
+			t.Fatalf("List: %v", err)
+		}
+		if len(page) != 2 || next != "rec-2" {
+			t.Fatalf("the first page is %d records with cursor %q, want 2 and rec-2", len(page), next)
+		}
+		if page[0].ID != "rec-3" || page[1].ID != "rec-2" {
+			t.Errorf("the first page is %v, want rec-3 and rec-2", page)
+		}
+		page2, next2, err := r.p.List(ctx, authn.GrantQuery{Limit: 2, After: next})
+		if err != nil {
+			t.Fatalf("the second List: %v", err)
+		}
+		if len(page2) != 1 || page2[0].ID != "rec-1" || next2 != "" {
+			t.Errorf("the second page is %v with cursor %q, want rec-1 and none", page2, next2)
+		}
+	})
+}
+
+// TestListOrdersATenantFilteredPageNewestFirstAndExcludesOtherTenants checks that a tenant-filtered page is ordered newest first, pages backwards by cursor and holds no other tenant's record.
+func TestListOrdersATenantFilteredPageNewestFirstAndExcludesOtherTenants(t *testing.T) {
+	onEachDialect(t, func(t *testing.T, r *rig) {
+		ctx := context.Background()
+		r.insertRecordAt("rec-1", base, actorID, targetID, tenantA)
+		r.insertRecordAt("rec-2", base.Add(time.Minute), actorID, targetID, tenantB)
+		r.insertRecordAt("rec-3", base.Add(2*time.Minute), actorID, targetID, tenantA)
+		r.insertRecordAt("rec-4", base.Add(3*time.Minute), actorID, targetID, tenantA)
+
+		page, next, err := r.p.List(ctx, authn.GrantQuery{Tenant: tenantA, Limit: 2})
+		if err != nil {
+			t.Fatalf("List: %v", err)
+		}
+		if len(page) != 2 || next != "rec-3" {
+			t.Fatalf("the first page is %d records with cursor %q, want 2 and rec-3", len(page), next)
+		}
+		if page[0].ID != "rec-4" || page[1].ID != "rec-3" {
+			t.Errorf("the first page is %v, want rec-4 and rec-3", page)
+		}
+		page2, next2, err := r.p.List(ctx, authn.GrantQuery{Tenant: tenantA, Limit: 2, After: next})
+		if err != nil {
+			t.Fatalf("the second List: %v", err)
+		}
+		if len(page2) != 1 || page2[0].ID != "rec-1" || next2 != "" {
+			t.Errorf("the second page is %v with cursor %q, want rec-1 and none", page2, next2)
+		}
+		for _, g := range append(page, page2...) {
+			if g.Tenant != tenantA {
+				t.Errorf("a tenant-filtered page returned a record of tenant %q", g.Tenant)
 			}
 		}
 	})
@@ -887,10 +949,10 @@ func TestListKeepsTheRowsItAlreadySettledWhenALaterRowFails(t *testing.T) {
 		ctx := context.Background()
 		r.accounts.put(target2ID, authn.Account{Kind: authn.KindUser, Status: authn.StatusActive})
 		r.memberships.set(target2ID, tenantA, true)
-		r.insertRecord("rec-1", actorID, targetID, tenantA)
-		r.insertRecord("rec-2", actorID, target2ID, tenantA)
-		sessions := newPerSessionSessions("sess-rec-2")
-		sessions.setActive("sess-rec-1", false)
+		r.insertRecord("rec-1", actorID, target2ID, tenantA)
+		r.insertRecord("rec-2", actorID, targetID, tenantA)
+		sessions := newPerSessionSessions("sess-rec-1")
+		sessions.setActive("sess-rec-2", false)
 		r.p.sessions = sessions
 		r.accounts.failFor(target2ID, errFromStore)
 
@@ -901,10 +963,10 @@ func TestListKeepsTheRowsItAlreadySettledWhenALaterRowFails(t *testing.T) {
 		if page != nil {
 			t.Errorf("a failed page returned %v, want none", page)
 		}
-		if _, _, reason := r.stored("rec-1"); reason == nil || *reason != authn.EndSessionEnded {
+		if _, _, reason := r.stored("rec-2"); reason == nil || *reason != authn.EndSessionEnded {
 			t.Errorf("the row the page settled before the failure is %q, want session-ended", reasonText(reason))
 		}
-		if endedAt, _, _ := r.stored("rec-2"); endedAt != nil {
+		if endedAt, _, _ := r.stored("rec-1"); endedAt != nil {
 			t.Errorf("the failing row was ended: %v", *endedAt)
 		}
 		if got := r.counter(outcomeEnded); got != 1 {
@@ -1226,9 +1288,14 @@ func TestTheEndIsWrittenAtTheInstantItIsJudged(t *testing.T) {
 
 func (r *rig) insertRecord(id string, actor, target authn.AccountID, tenant string) {
 	r.t.Helper()
+	r.insertRecordAt(id, base, actor, target, tenant)
+}
+
+func (r *rig) insertRecordAt(id string, startedAt time.Time, actor, target authn.AccountID, tenant string) {
+	r.t.Helper()
 	err := r.h.Exec("INSERT INTO "+grantTable+
 		" (id, actor_id, target_id, tenant_id, session_id, reason, started_at, ends_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-		id, string(actor), string(target), tenant, "sess-"+id, "r", base.UTC(), base.Add(time.Minute).UTC()).Error
+		id, string(actor), string(target), tenant, "sess-"+id, "r", startedAt.UTC(), startedAt.Add(time.Minute).UTC()).Error
 	if err != nil {
 		r.t.Fatalf("inserting a record: %v", err)
 	}

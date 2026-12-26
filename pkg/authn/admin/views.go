@@ -203,7 +203,7 @@ type AuthnAdminImpersonation struct {
 
 // AuthnAdminImpersonationList is one page of impersonation records.
 type AuthnAdminImpersonationList struct {
-	_ struct{} `description:"One page of impersonation records of one tenant, in ascending record-identifier order, and the cursor of the next page."`
+	_ struct{} `description:"One page of impersonation records of one tenant, newest first in descending record-identifier order, and the cursor of the next page."`
 
 	Impersonations []AuthnAdminImpersonation `json:"impersonations" required:"true" description:"The records on this page; the empty array when the tenant has none."`
 	NextCursor     string                    `json:"next_cursor" required:"true" description:"The cursor of the next page, empty on the last page"`

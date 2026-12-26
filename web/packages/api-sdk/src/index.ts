@@ -2161,7 +2161,7 @@ export interface AuthnAdminImpersonation {
 }
 
 /**
- * One page of impersonation records of one tenant, in ascending record-identifier order, and the cursor of the next page.
+ * One page of impersonation records of one tenant, newest first in descending record-identifier order, and the cursor of the next page.
  */
 export interface AuthnAdminImpersonationList {
   /** The records on this page; the empty array when the tenant has none. */
@@ -3626,7 +3626,7 @@ export type AuthnAdminImpersonationsListParams = {
  */
 limit?: number;
 /**
- * The next_cursor of the previous page, or empty for the first page; the cursor is the identifier of the last record on that page.
+ * The next_cursor of the previous page, or empty for the first page; the cursor is the identifier of the last record on that page, and the next page holds the records with smaller identifiers, which started earlier.
  */
 after?: string;
 };
@@ -11396,7 +11396,7 @@ export const useAuthzAdminBindingsPut = <TError = Problem,
     }
 
 /**
- * Lists the impersonation records of the tenant named by the path, one page at a time, in ascending record-identifier order. The tenant scopes the read and fills the decision's tenant, so the page holds only that tenant's records and the cursor counts them. Records are never deleted, and a record still in force whose deadline has passed is evaluated and stored as ended before it is returned. Requires impersonation.read.
+ * Lists the impersonation records of the tenant named by the path, one page at a time, newest first: records are ordered by descending record identifier, which increases with the start instant, so a record started later comes earlier in the page. The tenant scopes the read and fills the decision's tenant, so the page holds only that tenant's records and the cursor counts them. Records are never deleted, and a record still in force whose deadline has passed is evaluated and stored as ended before it is returned. Requires impersonation.read.
  * @summary List impersonation records, one page at a time
  */
 export const authnAdminImpersonationsList = (

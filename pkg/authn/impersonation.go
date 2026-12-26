@@ -44,15 +44,16 @@ type Impersonation interface {
 	// record that has not ended is written back. With an error the caller refuses
 	// and does not read the record as valid.
 	Active(ctx context.Context, id string) (ImpersonationGrant, bool, error)
-	// List returns one page of the records the query selects, keyed by cursor: the
-	// second result is the cursor of the next page, empty when there is none.
-	// Before it returns, it judges every unended record on the page by the validity
-	// conditions and writes a lapse back, and the page it returns is the page as
-	// persisted. It therefore has write side effects, and each lapse it writes
-	// counts an end and may publish an ended event. The judgement reads the
-	// dependency state from the store and not through the check-ttl cache. A
-	// dependency read that cannot answer fails the whole page with ErrUnavailable;
-	// no partial page is returned. Records are never deleted, so a query by target
-	// is the complete answer to who impersonated whom.
+	// List returns one page of the records the query selects, newest first,
+	// descending by record identifier, keyed by cursor: the second result is the
+	// identifier of the last record on the page and the cursor of the next page,
+	// empty when there is none. Before it returns, it judges every unended record
+	// on the page by the validity conditions and writes a lapse back, and the page
+	// it returns is the page as persisted. It therefore has write side effects,
+	// and each lapse it writes counts an end and may publish an ended event. The
+	// judgement reads the dependency state from the store and not through the
+	// check-ttl cache. A dependency read that cannot answer fails the whole page
+	// with ErrUnavailable; no partial page is returned. Records are never deleted,
+	// so a query by target is the complete answer to who impersonated whom.
 	List(ctx context.Context, q GrantQuery) ([]ImpersonationGrant, string, error)
 }
