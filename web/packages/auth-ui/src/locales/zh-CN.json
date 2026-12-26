@@ -236,6 +236,14 @@
       "title": "邀请已失效",
       "description": "这条邀请已无法再接受。"
     },
+    "tenantDisabled": {
+      "title": "组织暂停服务",
+      "description": "“{{tenant}}”目前暂停服务，这条邀请暂时不能接受。组织恢复服务后，可以用同一个链接再次打开。"
+    },
+    "tenantDeleted": {
+      "title": "组织已不存在",
+      "description": "这条邀请所属的组织已被删除，链接不再有效。"
+    },
     "error": {
       "title": "邀请读取失败"
     },

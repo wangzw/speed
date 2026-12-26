@@ -355,6 +355,204 @@ describe('AcceptInvitationScreen', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('renders the disabled-organization terminal state with its display name', async () => {
+    const onHome = vi.fn()
+    renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({
+          readInvitation: () =>
+            Promise.resolve({
+              ...INVITATION,
+              tenant: 'g2',
+              tenantDisplayName: 'G2 工作室',
+              status: 'tenant_disabled',
+              invitedByName: 'Demo Operator',
+              email: 'i***@demo.test',
+              role: 'editor',
+            }),
+        })}
+        signedIn={true}
+        onHome={onHome}
+      />,
+    )
+    expect(
+      await screen.findByRole('heading', {
+        name: zhCN.acceptInvitation.tenantDisabled.title,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        zhCN.acceptInvitation.tenantDisabled.description.replace(
+          '{{tenant}}',
+          'G2 工作室',
+        ),
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(zhCN.acceptInvitation.unproved.title),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: zhCN.acceptInvitation.accept }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(
+        zhCN.acceptInvitation.invitedBy.replace('{{inviter}}', 'Demo Operator'),
+      ),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(
+        zhCN.acceptInvitation.email.replace('{{email}}', 'i***@demo.test'),
+      ),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(zhCN.acceptInvitation.role.replace('{{role}}', 'editor')),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getAllByRole('button').map((button) => button.textContent),
+    ).toEqual([zhCN.acceptInvitation.home])
+  })
+
+  it('renders the disabled-organization terminal state when the eligibility read judges it', async () => {
+    renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({
+          readInvitation: () =>
+            Promise.resolve({
+              ...INVITATION,
+              tenant: 'g2',
+              tenantDisplayName: 'G2 工作室',
+            }),
+          readEligibility: () =>
+            Promise.resolve({ state: 'tenant_disabled', emailProved: false }),
+        })}
+        signedIn={true}
+      />,
+    )
+    expect(
+      await screen.findByRole('heading', {
+        name: zhCN.acceptInvitation.tenantDisabled.title,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        zhCN.acceptInvitation.tenantDisabled.description.replace(
+          '{{tenant}}',
+          'G2 工作室',
+        ),
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(zhCN.acceptInvitation.unproved.title),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: zhCN.acceptInvitation.accept }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('renders the deleted-organization terminal state when the eligibility read judges it', async () => {
+    renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({
+          readInvitation: () =>
+            Promise.resolve({
+              ...INVITATION,
+              tenant: 'g2',
+              tenantDisplayName: 'G2 工作室',
+            }),
+          readEligibility: () =>
+            Promise.resolve({ state: 'tenant_deleted', emailProved: false }),
+        })}
+        signedIn={true}
+      />,
+    )
+    expect(
+      await screen.findByRole('heading', {
+        name: zhCN.acceptInvitation.tenantDeleted.title,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(zhCN.acceptInvitation.tenantDeleted.description),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(zhCN.acceptInvitation.unproved.title),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: zhCN.acceptInvitation.accept }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('renders the deleted-organization terminal state without pointing to an inviter', async () => {
+    renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({
+          readInvitation: () =>
+            Promise.resolve({
+              ...INVITATION,
+              tenant: '',
+              tenantDisplayName: '',
+              email: '',
+              expiresAt: '',
+              status: 'tenant_deleted',
+            }),
+        })}
+        signedIn={true}
+        onHome={vi.fn()}
+      />,
+    )
+    expect(
+      await screen.findByRole('heading', {
+        name: zhCN.acceptInvitation.tenantDeleted.title,
+      }),
+    ).toBeInTheDocument()
+    const description = screen.getByText(
+      zhCN.acceptInvitation.tenantDeleted.description,
+    )
+    expect(description).not.toHaveTextContent('邀请人')
+    expect(
+      screen.queryByRole('heading', {
+        name: zhCN.acceptInvitation.revoked.title,
+      }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(zhCN.acceptInvitation.unproved.title),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: zhCN.acceptInvitation.accept }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getAllByRole('button').map((button) => button.textContent),
+    ).toEqual([zhCN.acceptInvitation.home])
+  })
+
+  it('names the organization name when a disabled organization set no display name', async () => {
+    renderWithProviders(
+      <AcceptInvitationScreen
+        token="tok-1"
+        invitations={operations({
+          readInvitation: () =>
+            Promise.resolve({
+              ...INVITATION,
+              tenant: 'g576-paused',
+              tenantDisplayName: '',
+              status: 'tenant_disabled',
+            }),
+        })}
+      />,
+    )
+    expect(
+      await screen.findByText(
+        zhCN.acceptInvitation.tenantDisabled.description.replace(
+          '{{tenant}}',
+          'g576-paused',
+        ),
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('trusts the server state instead of judging expiry from the local clock', async () => {
     const past = new Date(Date.now() - 60 * 1000).toISOString()
     renderWithProviders(
@@ -2317,6 +2515,18 @@ describe('AcceptInvitationScreen', () => {
         kind: 'used',
         title: zhCN.acceptInvitation.used.title,
         read: () => Promise.resolve({ ...INVITATION, status: 'accepted' }),
+      },
+      {
+        kind: 'tenant disabled',
+        title: zhCN.acceptInvitation.tenantDisabled.title,
+        read: () =>
+          Promise.resolve({ ...INVITATION, status: 'tenant_disabled' }),
+      },
+      {
+        kind: 'tenant deleted',
+        title: zhCN.acceptInvitation.tenantDeleted.title,
+        read: () =>
+          Promise.resolve({ ...INVITATION, status: 'tenant_deleted' }),
       },
     ] as const
 

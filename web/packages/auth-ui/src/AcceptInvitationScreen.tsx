@@ -29,7 +29,10 @@ export interface InvitationSummary {
   readonly tenantDisplayName?: string
   /** The invited address, masked on the server. */
   readonly email: string
-  /** The server-judged state: pending, expired, accepted or revoked. */
+  /**
+   * The server-judged state: pending, expired, accepted, revoked,
+   * tenant_disabled or tenant_deleted.
+   */
   readonly status: string
   /** The RFC 3339 deadline; empty when the state carries none. */
   readonly expiresAt: string
@@ -48,7 +51,10 @@ export interface InvitationSummary {
  * never carries the address, the inviter or the organization.
  */
 export interface InvitationEligibility {
-  /** The server-judged state: pending, expired, accepted or revoked. */
+  /**
+   * The server-judged state: pending, expired, accepted, revoked,
+   * tenant_disabled or tenant_deleted.
+   */
   readonly state: string
   /** Whether the signed-in account has proved the invited address. */
   readonly emailProved: boolean
@@ -203,7 +209,14 @@ function organizationName(invitation: InvitationSummary): string {
   return displayName === '' ? invitation.tenant : displayName
 }
 
-type TerminalKind = 'missing' | 'unavailable' | 'expired' | 'revoked' | 'used'
+type TerminalKind =
+  | 'missing'
+  | 'unavailable'
+  | 'expired'
+  | 'revoked'
+  | 'used'
+  | 'tenantDisabled'
+  | 'tenantDeleted'
 
 /** Every link that can no longer be accepted renders from this table through
  * one block, so each kind gets the same way on. */
@@ -214,6 +227,7 @@ const TERMINAL_TEXT: Readonly<
       readonly title: string
       readonly description: string
       readonly hint?: string
+      readonly namesOrganization?: boolean
     }
   >
 > = {
@@ -237,6 +251,15 @@ const TERMINAL_TEXT: Readonly<
   used: {
     title: 'acceptInvitation.used.title',
     description: 'acceptInvitation.used.description',
+  },
+  tenantDisabled: {
+    title: 'acceptInvitation.tenantDisabled.title',
+    description: 'acceptInvitation.tenantDisabled.description',
+    namesOrganization: true,
+  },
+  tenantDeleted: {
+    title: 'acceptInvitation.tenantDeleted.title',
+    description: 'acceptInvitation.tenantDeleted.description',
   },
 }
 
@@ -581,7 +604,7 @@ export function AcceptInvitationScreen({
     return retryFace(state.code, true)
   }
 
-  const terminal = (kind: TerminalKind) => (
+  const terminal = (kind: TerminalKind, organization = '') => (
     <TerminalBlock
       kind={kind}
       headingLevel={headingLevel}
@@ -590,6 +613,7 @@ export function AcceptInvitationScreen({
       account={
         kind === 'used' && signedIn ? accountText(t, account) : ''
       }
+      organization={organization}
       onHome={onHome}
       onSignIn={onSignIn}
       onSwitchAccount={kind === 'used' ? onSwitchAccount : undefined}
@@ -612,6 +636,12 @@ export function AcceptInvitationScreen({
   if (!accepted) {
     if (judgedState === 'expired' || judgedState === 'revoked') {
       return terminal(judgedState)
+    }
+    if (judgedState === 'tenant_disabled') {
+      return terminal('tenantDisabled', organizationName(invitation))
+    }
+    if (judgedState === 'tenant_deleted') {
+      return terminal('tenantDeleted')
     }
     if (judgedState === 'accepted') {
       const member = isMemberOf?.(invitation.tenant)
@@ -959,6 +989,7 @@ function TerminalBlock({
   titleRef,
   signedIn,
   account,
+  organization,
   onHome,
   onSignIn,
   onSwitchAccount,
@@ -968,6 +999,7 @@ function TerminalBlock({
   readonly titleRef?: Ref<HTMLHeadingElement>
   readonly signedIn: boolean
   readonly account: string
+  readonly organization: string
   readonly onHome?: () => void
   readonly onSignIn?: () => void
   readonly onSwitchAccount?: () => void
@@ -986,7 +1018,11 @@ function TerminalBlock({
       >
         {t(text.title)}
       </Typography>
-      <Typography color="text.secondary">{t(text.description)}</Typography>
+      <Typography color="text.secondary">
+        {text.namesOrganization === true
+          ? t(text.description, { tenant: organization })
+          : t(text.description)}
+      </Typography>
       {text.hint !== undefined ? (
         <Typography color="text.secondary">{t(text.hint)}</Typography>
       ) : null}

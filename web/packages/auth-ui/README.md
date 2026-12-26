@@ -693,26 +693,29 @@ or makes the address a sign-in identifier.
 
 Terminal links get their own words: an expired invitation asks the viewer to
 contact the inviter for a new one, a revoked invitation says it was revoked,
-and an accepted link either says the session is already a member of the
-organization -- offering the way in through `onOpenTenant` when `isMemberOf`
-answers true, saying it was used when the answer is false, and waiting while
-the host has not settled the fact (the answer is `undefined`), so a loading
-tenant list cannot make a member's own link read as used. The four states are
-the server's answer; the screen renders the state it is given and never
-derives "expired" from the deadline on the local clock. A bare 404 renders
-the invalid-link text with the "if you received more than one invitation
-link, use the most recent one" hint, and a 409 read renders the no-longer-valid
-text. Every link that can no longer be accepted -- not found, no longer valid,
-expired, revoked, used -- ends with a way on: `onHome` ("go to the home page")
-when the host reports `signedIn`, `onSignIn` otherwise; an action whose
-callback the host did not supply is not rendered. A used link also says that
-whoever accepted it signs in with the account they accepted it with, and for a
-signed-in viewer it names the current account and offers `onSwitchAccount`
-after the way home. The member's own accepted link keeps its single "open
-organization" action. A read failure that is not a terminal answer
-renders the code's banner and a retry; the retry stays in the document and
-reports busy while it reads again, and focus moves to the screen's heading
-when that read succeeds, since the retry held it as it left the document.
+an invitation whose organization is disabled says the organization is paused
+and names it, one whose organization was deleted says the organization no
+longer exists, and an accepted link either says the session is already a
+member of the organization -- offering the way in through `onOpenTenant` when
+`isMemberOf` answers true, saying it was used when the answer is false, and
+waiting while the host has not settled the fact (the answer is `undefined`),
+so a loading tenant list cannot make a member's own link read as used. The
+states are the server's answer; the screen renders the state it is given and
+never derives "expired" from the deadline on the local clock. A bare 404
+renders the invalid-link text with the "if you received more than one
+invitation link, use the most recent one" hint, and a 409 read renders the
+no-longer-valid text. Every link that can no longer be accepted -- not found,
+no longer valid, expired, revoked, used, disabled, deleted -- ends with a
+way on: `onHome` ("go to the home page") when the host reports `signedIn`,
+`onSignIn` otherwise; an action whose callback the host did not supply is not
+rendered. A used link also says that whoever accepted it signs in with the
+account they accepted it with, and for a signed-in viewer it names the current
+account and offers `onSwitchAccount` after the way home. The member's own
+accepted link keeps its single "open organization" action. A read failure that
+is not a terminal answer renders the code's banner and a retry; the retry
+stays in the document and reports busy while it reads again, and focus moves
+to the screen's heading when that read succeeds, since the retry held it as
+it left the document.
 
 When `signedIn` is true the screen also reads the caller's eligibility
 (`readEligibility`, the guarded eligibility endpoint), so an account that has

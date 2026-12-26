@@ -236,6 +236,14 @@
       "title": "Invitation no longer valid",
       "description": "This invitation can no longer be accepted."
     },
+    "tenantDisabled": {
+      "title": "This organization is paused",
+      "description": "\"{{tenant}}\" is not in service right now, so this invitation cannot be accepted yet. Open the same link again when the organization is back in service."
+    },
+    "tenantDeleted": {
+      "title": "This organization no longer exists",
+      "description": "The organization this invitation belongs to has been deleted, so the link no longer works."
+    },
     "error": {
       "title": "The invitation could not be loaded"
     },
