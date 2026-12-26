@@ -5,7 +5,7 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 
 import { copy } from './i18n'
-import { chooseSelectOption } from './select-option'
+import { chooseComboboxOption } from './select-option'
 
 /** The ownership section of the organization profile. */
 export function ownershipSection(page: Page): Locator {
@@ -34,31 +34,34 @@ export async function requestOwnerTransfer(
 ): Promise<void> {
   await transferOwnerButton(page).click()
   const dialog = page.getByRole('dialog', {
-    name: copy('adminUi', 'tenantProfile.ownership.transfer.title', {
+    name: copy('adminUi', 'ownershipTransfer.title', {
       name: organizationDisplayName,
     }),
     exact: true,
   })
   await expect(dialog).toBeVisible()
-  await chooseSelectOption(
+  const query = targetLabel.replace(/\s+\([^()]*\)$/, '')
+  await chooseComboboxOption(
     dialog.getByRole('combobox', {
-      name: copy('adminUi', 'tenantProfile.ownership.transfer.targetLabel'),
+      name: copy('adminUi', 'ownershipTransfer.memberLabel'),
       exact: true,
     }),
+    query,
     page.getByRole('option', { name: targetLabel, exact: true }),
   )
 
   await dialog
     .getByRole('button', {
-      name: copy('adminUi', 'tenantProfile.ownership.transfer.confirmLabel'),
+      name: copy('adminUi', 'ownershipTransfer.submit'),
       exact: true,
     })
     .click()
 
   await expect(
     ownershipSection(page).getByText(
-      copy('adminUi', 'tenantProfile.ownership.transfer.requested', {
-        account: targetLabel,
+      copy('adminUi', 'ownershipTransfer.success', {
+        name: organizationDisplayName,
+        target: targetLabel,
       }),
       { exact: true },
     ),

@@ -74,7 +74,10 @@ import {
   requestOwnerTransfer,
   transferOwnerButton,
 } from '../helpers/ownership-transfer'
-import { chooseSelectOption } from '../helpers/select-option'
+import {
+  chooseComboboxOption,
+  chooseSelectOption,
+} from '../helpers/select-option'
 
 const TENANT = 'acme'
 
@@ -3759,17 +3762,18 @@ test.describe('the organization profile page belongs to its owner', () => {
       await openOrganizationPage(page, 'profile')
       await transferOwnerButton(page).click()
       const dialog = page.getByRole('dialog', {
-        name: copy('adminUi', 'tenantProfile.ownership.transfer.title', {
+        name: copy('adminUi', 'ownershipTransfer.title', {
           name: OWNED_DISPLAY_NAME,
         }),
         exact: true,
       })
       await expect(dialog).toBeVisible()
-      await chooseSelectOption(
+      await chooseComboboxOption(
         dialog.getByRole('combobox', {
-          name: copy('adminUi', 'tenantProfile.ownership.transfer.targetLabel'),
+          name: copy('adminUi', 'ownershipTransfer.memberLabel'),
           exact: true,
         }),
+        e2eInvitee.displayName,
         page.getByRole('option', {
           name: new RegExp(
             `^${escapeRegExp(e2eInvitee.displayName)} \\(.+\\)$`,
@@ -3822,12 +3826,13 @@ test.describe('the organization profile page belongs to its owner', () => {
 
       await dialog
         .getByRole('button', {
-          name: copy('adminUi', 'tenantProfile.ownership.transfer.confirmLabel'),
+          name: copy('adminUi', 'ownershipTransfer.submit'),
           exact: true,
         })
         .click()
+      await expect(dialog).toBeVisible()
       await expect(
-        ownershipSection(page).getByText(
+        dialog.getByText(
           copy('adminUi', 'tenantProfile.ownership.error.conflict'),
           { exact: true },
         ),

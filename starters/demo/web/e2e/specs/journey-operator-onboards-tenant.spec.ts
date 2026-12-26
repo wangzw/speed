@@ -1387,12 +1387,6 @@ async function confirmOwnerTransfer(
       exact: true,
     })
     .click()
-  const again = confirm.getByRole('button', {
-    name: copy('uiKit', 'confirmDialog.confirmAgainLabel'),
-    exact: true,
-  })
-  await expect(again).toBeEnabled()
-  await again.click()
   await expect(
     page.getByText(
       copy('accountUi', 'transferRequests.confirmed', {
@@ -1405,7 +1399,7 @@ async function confirmOwnerTransfer(
 
 function transferDialog(page: Page, name: string): Locator {
   return page.getByRole('dialog', {
-    name: copy('adminUi', 'tenantLifecycle.transfer.title', { name }),
+    name: copy('adminUi', 'ownershipTransfer.title', { name }),
     exact: true,
   })
 }
@@ -1477,7 +1471,7 @@ test.describe('the platform lifecycle controls', () => {
     const dialog = transferDialog(page, SEEDED_TENANT)
     await expect(dialog).toBeVisible()
     const member = dialog.getByRole('combobox', {
-      name: copy('adminUi', 'tenantLifecycle.transfer.memberLabel'),
+      name: copy('adminUi', 'ownershipTransfer.memberLabel'),
       exact: true,
     })
     await expect(member).toBeVisible()
@@ -1498,14 +1492,14 @@ test.describe('the platform lifecycle controls', () => {
       .click()
     await dialog
       .getByRole('button', {
-        name: copy('adminUi', 'tenantLifecycle.transfer.submit'),
+        name: copy('adminUi', 'ownershipTransfer.submit'),
         exact: true,
       })
       .click()
 
     await expect(
       page.getByText(
-        copyPattern('adminUi', 'tenantLifecycle.transfer.success', {
+        copyPattern('adminUi', 'ownershipTransfer.success', {
           name: escapeRegExp(SEEDED_TENANT),
           target: '.+',
         }),
@@ -1592,7 +1586,7 @@ test.describe('the platform lifecycle controls', () => {
     await expect(dialog).toBeVisible()
 
     const accountField = dialog.getByRole('combobox', {
-      name: copy('adminUi', 'tenantLifecycle.transfer.accountLabel'),
+      name: copy('adminUi', 'ownershipTransfer.accountLabel'),
       exact: true,
     })
     await expect(accountField).toBeVisible()
@@ -1613,14 +1607,14 @@ test.describe('the platform lifecycle controls', () => {
       .click()
     await dialog
       .getByRole('button', {
-        name: copy('adminUi', 'tenantLifecycle.transfer.submit'),
+        name: copy('adminUi', 'ownershipTransfer.submit'),
         exact: true,
       })
       .click()
 
     await expect(
       dialog.getByText(
-        copy('adminUi', 'tenantLifecycle.transfer.failedConflict'),
+        copy('adminUi', 'ownershipTransfer.failedConflict'),
         { exact: true },
       ),
     ).toBeVisible()
