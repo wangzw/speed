@@ -330,12 +330,8 @@
     },
     "enable": "启用",
     "disable": "停用",
-    "enableAria": "启用组织 {{name}}",
-    "disableAria": "停用组织 {{name}}",
     "registered": "已登记组织“{{name}}”",
-    "renamed": "组织「{{name}}」的名称已更新",
-    "enabledToast": "组织「{{name}}」已启用",
-    "disabledToast": "组织「{{name}}」已停用"
+    "renamed": "组织「{{name}}」的名称已更新"
   },
   "forbidden": {
     "title": "权限不足",
@@ -449,14 +445,9 @@
       "deletedAt": "删除时间"
     },
     "actions": {
-      "title": "操作",
       "renameLabel": "新名称",
       "renameSubmit": "改名",
-      "enable": "启用",
-      "disable": "停用",
-      "renamed": "组织「{{name}}」的名称已更新",
-      "enabled": "组织「{{name}}」已启用",
-      "disabled": "组织「{{name}}」已停用"
+      "renamed": "组织「{{name}}」的名称已更新"
     },
     "related": {
       "title": "相关页面",

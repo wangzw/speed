@@ -1,27 +1,31 @@
 /**
  * TenantDetailPage shows one tenant in full: its profile and status in a main
- * column with the status and profile writes, and its metadata and a back link
- * in a side column. A deleted tenant is a tombstone with no write control.
+ * column with the status and profile writes, and its related pages, host
+ * content and back link in a side column. A deleted tenant is a tombstone with
+ * a notice and no write control.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import Skeleton from '@mui/material/Skeleton'
-import Switch from '@mui/material/Switch'
-import Typography from '@mui/material/Typography'
 import { usePermission } from '@speed/auth-core'
 import {
   ListSkeleton,
+  RefreshButton,
   SectionCard,
-  useActivationGuard,
+  pageRefreshRead,
   useFormatInstant,
+  usePageRefresh,
   useWriteFeedback,
 } from '@speed/ui-kit'
 import { AdminAsyncSection } from './internal/async-section.js'
+import { identityLabel } from './internal/account-identity.js'
+import { useAdminUiErrorText } from './internal/error-text.js'
+import { takeLandingNotice } from './internal/landing-notice.js'
 import { AdminLink } from './internal/navigation.js'
 import { DefinitionRow, DetailLayout } from './internal/layout.js'
-import { RefreshButton } from '@speed/ui-kit'
 import { useAdminHasFeature } from './internal/features.js'
 import {
   adminRouteById,
@@ -29,11 +33,11 @@ import {
 } from './internal/route-table.js'
 import { TENANT_QUERY_PARAM } from './internal/tenant-scope.js'
 import { useSectionHeadingFocus, removedControlHeldFocus } from './internal/section-heading-focus.js'
-import { useAdminUiTranslation } from './internal/translation.js'
 import {
-  pageRefreshRead,
-  usePageRefresh,
-} from '@speed/ui-kit'
+  TenantStatusControl,
+  tenantKindLabel,
+} from './internal/tenant-status-control.js'
+import { useAdminUiTranslation } from './internal/translation.js'
 import {
   useFailureScroll,
   WriteFeedbackRegion,
@@ -53,6 +57,10 @@ import {
 import type { TenantProfileFields } from './TenantProfileFields.js'
 
 const KNOWN_STATUSES = new Set<string>(['active', 'disabled', 'deleted'])
+
+const TENANT_FEEDBACK_ID = 'tenant-write-feedback'
+
+const LIFECYCLE_FAILURE_CODE = 'tenantLifecycle.failure'
 
 function statusLabel(status: string, t: (key: string) => string): string {
   return KNOWN_STATUSES.has(status)
@@ -134,7 +142,7 @@ export interface TenantDetailPageProps {
 
 /**
  * TenantDetailPage reads the tenant by name and renders its summary, status
- * control, profile form, lifecycle controls and sibling links.
+ * control, profile form, lifecycle controls and related pages.
  */
 export function TenantDetailPage({
   name,
@@ -147,36 +155,51 @@ export function TenantDetailPage({
   const { t } = useAdminUiTranslation()
   const operations = useAdminOperations()
   const formatTime = useFormatInstant()
+  const resolveErrorText = useAdminUiErrorText()
   const tenant = operations.useTenant({ name })
-  const setStatus = operations.useSetTenantStatus()
-  const statusFeedback = useWriteFeedback()
-  const statusRegionRef = useFailureScroll(statusFeedback.outcome)
-  // The switch stays focusable while its write is in flight: a natively disabled
-  // control would drop the focus the activation gave it.
-  const onChangeStatus = useActivationGuard(
-    () => {
-      const settled = tenant.data
-      if (settled === undefined) {
-        return
-      }
-      const disabled = settled.status === 'disabled'
-      void statusFeedback.run(async () => {
-        await setStatus.mutateAsync({
-          name: settled.name,
-          status: disabled ? 'active' : 'disabled',
-        })
-        return t(
-          disabled
-            ? 'tenantDetail.actions.enabled'
-            : 'tenantDetail.actions.disabled',
-          { name: settled.name },
-        )
-      })
+  const feedback = useWriteFeedback()
+  const feedbackSucceed = feedback.succeed
+  const feedbackFail = feedback.fail
+  const feedbackReset = feedback.reset
+  const regionRef = useFailureScroll(feedback.outcome)
+  const [lifecycleFailure, setLifecycleFailure] = useState<string | null>(null)
+  const [statusFailed, setStatusFailed] = useState(false)
+  const [statusPending, setStatusPending] = useState(false)
+  const reportStatusPending = useCallback(
+    (_name: string, pending: boolean) => {
+      setStatusPending(pending)
     },
-    { busy: statusFeedback.pending },
+    [],
   )
-  // A deletion withdraws the lifecycle group, so its confirmation lives at page level.
-  const lifecycleFeedback = useWriteFeedback()
+  const handleWriteStart = useCallback(() => {
+    feedbackReset()
+    setStatusFailed(false)
+    setLifecycleFailure(null)
+  }, [feedbackReset])
+  const handleSuccess = useCallback(
+    (message: string) => {
+      setStatusFailed(false)
+      setLifecycleFailure(null)
+      feedbackSucceed(message)
+    },
+    [feedbackSucceed],
+  )
+  const handleStatusFailure = useCallback(
+    (error: unknown) => {
+      setStatusFailed(true)
+      setLifecycleFailure(null)
+      feedbackFail(error)
+    },
+    [feedbackFail],
+  )
+  const handleLifecycleFailure = useCallback(
+    (message: string) => {
+      setStatusFailed(false)
+      setLifecycleFailure(message)
+      feedbackFail({ code: LIFECYCLE_FAILURE_CODE })
+    },
+    [feedbackFail],
+  )
   // The card exists only when the group will render inside it: tenant.manage on
   // a live business organization.
   const canManageTenant = usePermission('system', 'tenant.manage')
@@ -185,7 +208,9 @@ export function TenantDetailPage({
   // A landed deletion withdraws the lifecycle card; the summary heading takes focus.
   const summaryFocus = useSectionHeadingFocus()
   const deletionLanded = useRef(false)
+  const landingTaken = useRef<string | null>(null)
   const tenantStatus = tenant.data?.status
+  const settledName = tenant.data?.name
   useEffect(() => {
     if (!deletionLanded.current) {
       return
@@ -199,11 +224,28 @@ export function TenantDetailPage({
     }
   }, [tenantStatus, summaryFocus.focusHeading])
 
+  useEffect(() => {
+    if (settledName === undefined || settledName !== name) {
+      return
+    }
+    if (landingTaken.current === name) {
+      return
+    }
+    landingTaken.current = name
+    const message = takeLandingNotice(name)
+    if (message !== null) {
+      setStatusFailed(false)
+      setLifecycleFailure(null)
+      feedbackSucceed(message)
+    }
+  }, [settledName, name, feedbackSucceed])
+
   const pageRefresh = usePageRefresh(
     [pageRefreshRead('tenant-detail', tenant)],
     () => {
-      statusFeedback.reset()
-      lifecycleFeedback.reset()
+      feedbackReset()
+      setStatusFailed(false)
+      setLifecycleFailure(null)
       setProfileEpoch((epoch) => epoch + 1)
     },
   )
@@ -250,8 +292,19 @@ export function TenantDetailPage({
     // A tombstone is terminal: no write control at all.
     const deleted = settled.status === 'deleted'
     const lifecycle = canManageTenant && !isPersonalTenant(settled.kind)
+    const owner =
+      identityLabel(settled.owner_display_name, settled.owner_username) ??
+      t('common.emptyValue')
     return (
       <>
+        {deleted && (
+          <Alert severity="info" sx={{ mb: 3 }}>
+            {t('tenantDetail.tombstone', {
+              name: displayNameOf(settled.display_name, settled.name),
+              time: formatTime(settled.deleted_at ?? ''),
+            })}
+          </Alert>
+        )}
         <SectionCard
           ref={summaryFocus.sectionRef}
           title={t('tenantDetail.summary')}
@@ -264,13 +317,52 @@ export function TenantDetailPage({
               value={displayNameOf(settled.display_name, settled.name)}
             />
             <DefinitionRow
+              label={t('tenantDetail.field.kind')}
+              value={tenantKindLabel(settled, t)}
+            />
+            <DefinitionRow
+              label={t('tenantDetail.field.owner')}
+              value={owner}
+            />
+            <DefinitionRow
               label={t('tenantDetail.field.status')}
-              value={statusLabel(settled.status, t)}
+              alignItems="center"
+              value={
+                <Box
+                  component="span"
+                  sx={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    columnGap: 1,
+                  }}
+                >
+                  <span>{statusLabel(settled.status, t)}</span>
+                  <TenantStatusControl
+                    tenant={settled}
+                    onSuccess={handleSuccess}
+                    onFailure={handleStatusFailure}
+                    onWriteStart={handleWriteStart}
+                    failureId={TENANT_FEEDBACK_ID}
+                    onWritePendingChange={reportStatusPending}
+                    invalid={statusFailed}
+                  />
+                </Box>
+              }
             />
             {disabled && (
               <DefinitionRow
                 label={t('tenantDetail.field.disabledBy')}
                 value={disabledByLabel(settled.disabled_by, t)}
+              />
+            )}
+            {deleted && (
+              <DefinitionRow
+                label={t('tenantDetail.field.deletedAt')}
+                value={
+                  settled.deleted_at !== undefined && settled.deleted_at !== ''
+                    ? formatTime(settled.deleted_at)
+                    : t('common.emptyValue')
+                }
               />
             )}
             <DefinitionRow
@@ -292,41 +384,12 @@ export function TenantDetailPage({
           </Box>
         </SectionCard>
 
-        {!deleted && (
-        <SectionCard title={t('tenantDetail.actions.title')} sx={{ mb: 3 }}>
-          <Box
-            sx={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'flex-start',
-              columnGap: 2,
-              rowGap: 1,
-            }}
-          >
-            <Switch
-              checked={!disabled}
-              slotProps={{
-                input: {
-                  'aria-label': disabled
-                    ? t('tenantDetail.actions.enable')
-                    : t('tenantDetail.actions.disable'),
-                  'aria-busy': statusFeedback.pending ? 'true' : undefined,
-                  'aria-disabled': statusFeedback.pending ? 'true' : undefined,
-                },
-              }}
-              onChange={onChangeStatus}
-            />
-          </Box>
-          <Box ref={statusRegionRef}>
-            <WriteFeedbackRegion outcome={statusFeedback.outcome} />
-          </Box>
-        </SectionCard>
-        )}
-
         {!deleted && !settled.system && lifecycle && (
           <TenantLifecycleCard
             tenant={settled}
-            onSuccess={lifecycleFeedback.succeed}
+            onSuccess={handleSuccess}
+            onFailure={handleLifecycleFailure}
+            onWriteStart={handleWriteStart}
             onDeleted={() => {
               deletionLanded.current = true
             }}
@@ -340,28 +403,6 @@ export function TenantDetailPage({
           />
         )}
 
-        {related.length > 0 && (
-          <SectionCard title={t('tenantDetail.related.title')}>
-            <Box
-              component="ul"
-              sx={{
-                listStyle: 'none',
-                margin: 0,
-                padding: 0,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 1,
-              }}
-            >
-              {related.map((link) => (
-                <Box component="li" key={link.href}>
-                  <AdminLink href={link.href}>{link.label}</AdminLink>
-                </Box>
-              ))}
-            </Box>
-          </SectionCard>
-        )}
-
         {sections?.(settled)}
       </>
     )
@@ -369,6 +410,59 @@ export function TenantDetailPage({
 
   const rows = tenant.data
   const pending = tenant.isPending && rows === undefined
+  const outcome = feedback.outcome
+  let codeTexts: Readonly<Record<string, string>> | undefined
+  if (outcome?.kind === 'failure') {
+    if (outcome.code === LIFECYCLE_FAILURE_CODE && lifecycleFailure !== null) {
+      codeTexts = { [LIFECYCLE_FAILURE_CODE]: lifecycleFailure }
+    } else {
+      codeTexts = {
+        [outcome.code]: t('tenants.status.failed', {
+          name: rows?.name ?? name,
+          reason: resolveErrorText(outcome.code, outcome.retryAfterSeconds),
+        }),
+      }
+    }
+  }
+
+  const relatedCard =
+    rows !== undefined && rows.status !== 'deleted' && related.length > 0 ? (
+      <SectionCard title={t('tenantDetail.related.title')}>
+        <Box
+          component="ul"
+          sx={{
+            listStyle: 'none',
+            margin: 0,
+            padding: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 1,
+          }}
+        >
+          {related.map((link) => (
+            <Box component="li" key={link.href}>
+              <AdminLink href={link.href}>{link.label}</AdminLink>
+            </Box>
+          ))}
+        </Box>
+      </SectionCard>
+    ) : null
+  const hasHostSide = rows !== undefined && aside !== undefined
+  const side = (
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+      {relatedCard}
+      {(hasHostSide || parentHref !== undefined) && (
+        <SectionCard>
+          {rows !== undefined && aside !== undefined ? aside(rows) : null}
+          {parentHref !== undefined && (
+            <Box sx={{ mt: hasHostSide ? 2 : 0 }}>
+              <AdminLink href={parentHref}>{t('tenantDetail.back')}</AdminLink>
+            </Box>
+          )}
+        </SectionCard>
+      )}
+    </Box>
+  )
 
   return (
     <Box>
@@ -378,7 +472,7 @@ export function TenantDetailPage({
         actions={
           <RefreshButton
             busy={pageRefresh.busy}
-            writePending={statusFeedback.pending}
+            writePending={statusPending}
             label={t('common.refresh')}
             onClick={pageRefresh.refresh}
           />
@@ -386,8 +480,9 @@ export function TenantDetailPage({
         sx={{ mb: 2 }}
       />
 
-      {/* A deletion withdraws the group, so its confirmation lives at page level. */}
-      <WriteFeedbackRegion outcome={lifecycleFeedback.outcome} />
+      <Box id={TENANT_FEEDBACK_ID} ref={regionRef}>
+        <WriteFeedbackRegion outcome={outcome} codeTexts={codeTexts} />
+      </Box>
 
       <DetailLayout
         main={
@@ -424,33 +519,23 @@ export function TenantDetailPage({
             {main}
           </AdminAsyncSection>
         }
-        side={
-          <SectionCard title={t('tenantDetail.field.name')}>
-            <Typography variant="body2" sx={{ wordBreak: 'break-all' }}>
-              {name}
-            </Typography>
-            {rows !== undefined && aside?.(rows)}
-            {parentHref !== undefined && (
-              <Box sx={{ mt: 2 }}>
-                <AdminLink href={parentHref}>{t('tenantDetail.back')}</AdminLink>
-              </Box>
-            )}
-          </SectionCard>
-        }
+        side={side}
       />
     </Box>
   )
 }
 
-// Its own section, so the lifecycle result never shares a region with the status
-// control; a refusal stays inside the group.
 function TenantLifecycleCard({
   tenant,
   onSuccess,
+  onFailure,
+  onWriteStart,
   onDeleted,
 }: {
   readonly tenant: AdminTenant
   readonly onSuccess: (message: string) => void
+  readonly onFailure: (message: string) => void
+  readonly onWriteStart: (name: string) => void
   readonly onDeleted: (name: string) => void
 }) {
   const { t } = useAdminUiTranslation()
@@ -463,6 +548,8 @@ function TenantLifecycleCard({
       <TenantLifecycleActions
         tenant={tenant}
         onSuccess={onSuccess}
+        onFailure={onFailure}
+        onWriteStart={onWriteStart}
         onDeleted={onDeleted}
       />
     </SectionCard>

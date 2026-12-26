@@ -33,7 +33,10 @@ import { FailureMarkIcon } from './internal/icons.js'
 import { AdminLink, useAdminNavigate } from './internal/navigation.js'
 import { StatusTag } from './internal/status-tag.js'
 import { TenantLifecycleMenu } from './internal/tenant-lifecycle.js'
-import { TenantStatusControl } from './internal/tenant-status-control.js'
+import {
+  TenantStatusControl,
+  tenantKindLabel,
+} from './internal/tenant-status-control.js'
 import { useAdminUiTranslation } from './internal/translation.js'
 import {
   useFailureScroll,
@@ -69,20 +72,6 @@ function disabledByLabel(
   return source === 'account'
     ? t('tenants.disabledBy.account')
     : t('tenants.disabledBy.operator')
-}
-
-function kindLabel(
-  tenant: AdminTenant,
-  t: (key: string) => string,
-): string {
-  if (tenant.system) {
-    return t('common.tenantKind.platform')
-  }
-  return t(
-    tenant.kind === 'personal'
-      ? 'common.tenantKind.personal'
-      : 'common.tenantKind.business',
-  )
 }
 
 /** Props of TenantRosterPage: the roster path and optional host columns. */
@@ -303,7 +292,7 @@ export function TenantRosterPage({
               : undefined
           }
         >
-          {kindLabel(tenant, t)}
+          {tenantKindLabel(tenant, t)}
         </Typography>
       ),
     },

@@ -1,5 +1,5 @@
-// jsdom cannot tell a natively disabled control from an aria-disabled one, so
-// these focus cases run in Chromium.
+// jsdom cannot measure layout or tell a natively disabled control from an
+// aria-disabled one, so these cases run in Chromium.
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
@@ -12,6 +12,7 @@ import {
   createAdminOperations,
   makeAdminBackend,
   tenantFixture,
+  transferFixture,
 } from '../test-utils/operations.js'
 import {
   AUTHENTICATED_SNAPSHOT,
@@ -37,6 +38,16 @@ function text(
   return template.replace(/\{\{(\w+)\}\}/g, (match, key: string) =>
     values[key] ?? match,
   )
+}
+
+function switchName(name = 'acme'): string {
+  return text(zhCN.tenants.status.switchAria, { name })
+}
+
+function textRectOf(element: Element): DOMRect {
+  const range = document.createRange()
+  range.selectNodeContents(element)
+  return range.getBoundingClientRect()
 }
 
 async function confirmDelete(
@@ -73,13 +84,17 @@ describe('TenantDetailPage status write focus in Chromium', () => {
     const user = userEvent.setup()
     await screen.findByText(zhCN.tenants.status.active)
 
-    const toggle = screen.getByRole('switch', {
-      name: zhCN.tenantDetail.actions.disable,
-    })
+    const toggle = screen.getByRole('switch', { name: switchName('acme') })
     await user.click(toggle)
+    const dialog = await screen.findByRole('dialog')
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: zhCN.tenants.status.disableConfirm,
+      }),
+    )
 
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-busy', 'true'))
     expect(document.activeElement).toBe(toggle)
-    expect(toggle).toHaveAttribute('aria-busy', 'true')
     expect(toggle).toHaveAttribute('aria-disabled', 'true')
     expect(toggle).toBeChecked()
 
@@ -88,6 +103,116 @@ describe('TenantDetailPage status write focus in Chromium', () => {
     })
     await waitFor(() => expect(toggle).not.toHaveAttribute('aria-busy'))
     expect(document.activeElement).toBe(toggle)
+  })
+})
+
+describe('TenantDetailPage layout in Chromium', () => {
+  for (const viewport of [
+    { width: 1512, height: 982 },
+    { width: 390, height: 844 },
+  ] as const) {
+    it(`keeps the side column and the main column apart at ${viewport.width}x${viewport.height}`, async () => {
+      await page.viewport(viewport.width, viewport.height)
+      const operations = createAdminOperations(
+        makeAdminBackend({
+          getTenant: () =>
+            Promise.resolve(
+              tenantFixture({ name: 'acme', display_name: 'Acme' }),
+            ),
+        }),
+      )
+      renderWithProviders(
+        <TenantDetailPage
+          name="acme"
+          parentHref="/admin/tenants"
+          aside={() => <p>Aside acme</p>}
+        />,
+        { operations, language: 'zh-CN' },
+      )
+      await screen.findAllByText('Acme')
+      const summary = screen.getByRole('region', {
+        name: zhCN.tenantDetail.summary,
+      })
+      const aside = screen.getByRole('complementary')
+      const a = summary.getBoundingClientRect()
+      const b = aside.getBoundingClientRect()
+      const overlaps =
+        a.left < b.right &&
+        b.left < a.right &&
+        a.top < b.bottom &&
+        b.top < a.bottom
+      expect(overlaps).toBe(false)
+    })
+  }
+
+  it('puts the summary status text and its switch on one line at 1512x982', async () => {
+    await page.viewport(1512, 982)
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getTenant: () =>
+          Promise.resolve(
+            tenantFixture({ name: 'acme', display_name: 'Acme', status: 'active' }),
+          ),
+      }),
+    )
+    renderWithProviders(<TenantDetailPage name="acme" />, {
+      operations,
+      language: 'zh-CN',
+    })
+    await screen.findAllByText('Acme')
+    const summary = screen.getByRole('region', {
+      name: zhCN.tenantDetail.summary,
+    })
+    const statusText = within(summary).getByText(zhCN.tenants.status.active)
+    const toggle = within(summary).getByRole('switch', {
+      name: switchName('acme'),
+    })
+    const textRect = statusText.getBoundingClientRect()
+    const toggleRect = toggle.getBoundingClientRect()
+    const textCenter = textRect.top + textRect.height / 2
+    const toggleCenter = toggleRect.top + toggleRect.height / 2
+    expect(Math.abs(textCenter - toggleCenter)).toBeLessThanOrEqual(4)
+    const label = within(summary).getByText(zhCN.tenantDetail.field.status)
+    const labelRect = textRectOf(label)
+    const statusTextRect = textRectOf(statusText)
+    expect(
+      Math.abs(
+        labelRect.top +
+          labelRect.height / 2 -
+          (statusTextRect.top + statusTextRect.height / 2),
+      ),
+    ).toBeLessThanOrEqual(2)
+  })
+
+  it('centres the summary status label with the status text at 390x844', async () => {
+    await page.viewport(390, 844)
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getTenant: () =>
+          Promise.resolve(
+            tenantFixture({ name: 'acme', display_name: 'Acme', status: 'active' }),
+          ),
+      }),
+    )
+    renderWithProviders(<TenantDetailPage name="acme" />, {
+      operations,
+      language: 'zh-CN',
+    })
+    await screen.findAllByText('Acme')
+    const summary = screen.getByRole('region', {
+      name: zhCN.tenantDetail.summary,
+    })
+    const label = within(summary).getByText(zhCN.tenantDetail.field.status)
+    const statusText = within(summary).getByText(zhCN.tenants.status.active)
+    const labelRect = textRectOf(label)
+    const textRect = textRectOf(statusText)
+    expect(
+      Math.abs(
+        labelRect.top +
+          labelRect.height / 2 -
+          (textRect.top + textRect.height / 2),
+      ),
+    ).toBeLessThanOrEqual(2)
   })
 })
 
@@ -134,5 +259,63 @@ describe('TenantDetailPage lifecycle focus in Chromium', () => {
       name: zhCN.tenantDetail.summary,
     })
     await waitFor(() => expect(summary).toHaveFocus())
+  })
+
+  it('lands focus on the lifecycle group when the pending request is cancelled', async () => {
+    await page.viewport(1200, 900)
+    attachSession(
+      createStepUpSession({
+        ...AUTHENTICATED_SNAPSHOT,
+        permissionSets: { system: ['tenant.manage'], tenant: null },
+      }),
+    )
+    let pending: ReturnType<typeof transferFixture> | null = transferFixture({
+      target_display_name: 'Ada Lovelace',
+      target_username: 'ada',
+    })
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        getTenant: () =>
+          Promise.resolve(
+            tenantFixture({ name: 'acme', display_name: 'Acme', status: 'active' }),
+          ),
+        getPendingTenantOwner: () => Promise.resolve(pending),
+        cancelTenantOwner: () => {
+          pending = null
+          return Promise.resolve()
+        },
+      }),
+    )
+    renderWithProviders(<TenantDetailPage name="acme" />, {
+      operations,
+      language: 'zh-CN',
+    })
+    const user = userEvent.setup()
+    await screen.findAllByText('Acme')
+
+    await user.click(
+      await screen.findByRole('button', {
+        name: zhCN.tenantLifecycle.transfer.pendingCancel,
+      }),
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.tenantLifecycle.transfer.pendingCancelTitle,
+    })
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: zhCN.tenantLifecycle.transfer.pendingCancel,
+      }),
+    )
+
+    await waitFor(() =>
+      expect(
+        screen.queryByText(zhCN.tenantLifecycle.transfer.pendingTitle),
+      ).toBeNull(),
+    )
+    const group = await screen.findByRole('group', {
+      name: zhCN.tenantLifecycle.sectionTitle,
+    })
+    await waitFor(() => expect(group).toHaveFocus())
+    expect(document.activeElement).toBe(group)
   })
 })
