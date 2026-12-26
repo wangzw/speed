@@ -29,6 +29,10 @@ export interface TenantStatusControlProps {
   readonly failureId: string
   /** A change clears the refusal mark, as the page's refresh does. */
   readonly refreshGeneration?: number
+  /** Reports whether this organization's status write is in flight. */
+  readonly onWritePendingChange?: (name: string, pending: boolean) => void
+  /** The page's failure mark for this row; overrides the control's own refusal mark when given. */
+  readonly invalid?: boolean
 }
 
 /** The enable/disable switch for a live business organization. */
@@ -39,6 +43,8 @@ export function TenantStatusControl({
   onWriteStart,
   failureId,
   refreshGeneration = 0,
+  onWritePendingChange,
+  invalid: pageInvalid,
 }: TenantStatusControlProps) {
   const { t } = useAdminUiTranslation()
   const operations = useAdminOperations()
@@ -59,6 +65,11 @@ export function TenantStatusControl({
   const name = tenant.name
   const disabled = tenant.status === 'disabled'
   const busy = setStatus.isPending
+  const invalid = pageInvalid ?? failed
+  useEffect(() => {
+    onWritePendingChange?.(name, busy)
+    return () => onWritePendingChange?.(name, false)
+  }, [busy, name, onWritePendingChange])
 
   const runWrite = (status: 'active' | 'disabled') => {
     setFailed(false)
@@ -104,8 +115,8 @@ export function TenantStatusControl({
         slotProps={{
           input: {
             'aria-label': t('tenants.status.switchAria', { name }),
-            'aria-invalid': failed ? true : undefined,
-            'aria-describedby': failed ? failureId : undefined,
+            'aria-invalid': invalid ? true : undefined,
+            'aria-describedby': invalid ? failureId : undefined,
             'aria-busy': busy ? 'true' : undefined,
             'aria-disabled': busy ? 'true' : undefined,
           },

@@ -1,20 +1,27 @@
 // Container queries, column priorities and real font metrics are only
 // measurable in a browser, as are the browser's own focus rules.
-import { describe, expect, it } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { page } from 'vitest/browser'
+import { attachSession } from '@speed/auth-core'
 import { TenantRosterPage } from './TenantRosterPage.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import {
   createAdminOperations,
   makeAdminBackend,
   tenantFixture,
+  transferFixture,
 } from '../test-utils/operations.js'
+import {
+  AUTHENTICATED_SNAPSHOT,
+  createStepUpSession,
+} from '../test-utils/session.js'
 import { expectNoHorizontalOverflow } from '../test-utils/browser-overflow.js'
 import enUS from './locales/en-US.json' with { type: 'json' }
+import zhCN from './locales/zh-CN.json' with { type: 'json' }
 
-const FLOOR_WIDTHS = [600, 900, 1200] as const
+const FLOOR_WIDTHS = [390, 600, 900, 1200] as const
 
 function deferred<T>(): {
   readonly promise: Promise<T>
@@ -50,6 +57,8 @@ const TENANTS = [
     name: 'acme-corporation',
     display_name: 'Acme Corporation',
     status: 'active',
+    owner_display_name: 'Ada Lovelace',
+    owner_username: 'ada',
   }),
   tenantFixture({
     name: 'beta-industries',
@@ -58,6 +67,15 @@ const TENANTS = [
     disabled_by: 'operator',
   }),
 ]
+
+beforeEach(() => {
+  attachSession(
+    createStepUpSession({
+      ...AUTHENTICATED_SNAPSHOT,
+      permissionSets: { system: ['tenant.manage'], tenant: null },
+    }),
+  )
+})
 
 describe('TenantRosterPage horizontal overflow in Chromium', () => {
   for (const width of FLOOR_WIDTHS) {
@@ -71,7 +89,208 @@ describe('TenantRosterPage horizontal overflow in Chromium', () => {
       renderWithProviders(<TenantRosterPage />, { operations, language: 'en-US' })
 
       await screen.findByText('Acme Corporation')
+      if (width === 390) {
+        expect(
+          screen
+            .getByRole('columnheader', {
+              name: enUS.tenants.column.status,
+            })
+            .getClientRects().length,
+        ).toBeGreaterThan(0)
+        expect(
+          screen
+            .getByRole('switch', {
+              name: enUS.tenants.status.switchAria.replace(
+                '{{name}}',
+                'acme-corporation',
+              ),
+            })
+            .getClientRects().length,
+        ).toBeGreaterThan(0)
+      }
       await expectNoHorizontalOverflow()
+    })
+  }
+})
+
+describe('TenantRosterPage columns and row heights in Chromium', () => {
+  it('shows the kind and owner columns beside the status and actions at 1512x982', async () => {
+    await page.viewport(1512, 982)
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenants: () =>
+          Promise.resolve([
+            tenantFixture({
+              name: 'acme',
+              display_name: 'Acme',
+              status: 'active',
+              owner_display_name: 'Ada Lovelace',
+              owner_username: 'ada',
+            }),
+          ]),
+      }),
+    )
+    renderWithProviders(<TenantRosterPage />, {
+      operations,
+      language: 'zh-CN',
+    })
+    await screen.findByText('Acme')
+
+    for (const header of [
+      '显示名',
+      '名称',
+      '类别',
+      '所有者',
+      '状态',
+      '操作',
+    ]) {
+      const cell = screen.getByRole('columnheader', { name: header })
+      expect(cell.getClientRects().length).toBeGreaterThan(0)
+    }
+    expect(screen.getByText('Ada Lovelace (ada)')).toBeVisible()
+    expect(screen.getByText('业务')).toBeVisible()
+  })
+
+  it('keeps business, personal and platform rows the same height', async () => {
+    await page.viewport(1512, 982)
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenants: () =>
+          Promise.resolve([
+            tenantFixture({
+              name: 'acme',
+              display_name: 'Acme',
+              kind: 'business',
+              status: 'active',
+              owner_display_name: 'Ada Lovelace',
+              owner_username: 'ada',
+            }),
+            tenantFixture({
+              name: 'alice',
+              display_name: 'Alice',
+              kind: 'personal',
+              status: 'active',
+            }),
+            tenantFixture({
+              name: 'system',
+              display_name: 'System',
+              system: true,
+              status: 'active',
+            }),
+          ]),
+      }),
+    )
+    renderWithProviders(<TenantRosterPage />, {
+      operations,
+      language: 'zh-CN',
+    })
+    await screen.findByText('Acme')
+
+    const rows = [
+      { shown: 'Acme', name: 'acme' },
+      { shown: 'Alice', name: 'alice' },
+      { shown: 'System', name: 'system' },
+    ]
+    const heights = rows.map(
+      (entry) =>
+        screen.getByText(entry.shown).closest('tr')?.getBoundingClientRect()
+          .height ?? -1,
+    )
+    expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(1)
+
+    for (const entry of rows) {
+      const row = screen.getByText(entry.shown).closest('tr')
+      if (row === null) {
+        throw new Error(`no row for ${entry.shown}`)
+      }
+      const statusText = within(row).getByText(zhCN.tenants.status.active)
+      const nameCell = within(row).getByText(entry.name)
+      const statusRect = statusText.getBoundingClientRect()
+      const nameRect = nameCell.getBoundingClientRect()
+      expect(
+        Math.abs(
+          statusRect.top +
+            statusRect.height / 2 -
+            (nameRect.top + nameRect.height / 2),
+        ),
+        `${entry.shown} status and name centres`,
+      ).toBeLessThanOrEqual(2)
+    }
+  })
+
+  for (const [width, height] of [
+    [1512, 982],
+    [2560, 1440],
+  ] as const) {
+    it(`keeps the pending transfer tag on the status line and every row the same height at ${width}x${height}`, async () => {
+      await page.viewport(width, height)
+      const operations = createAdminOperations(
+        makeAdminBackend({
+          listTenants: () =>
+            Promise.resolve([
+              tenantFixture({
+                name: 'acme',
+                display_name: 'Acme',
+                status: 'active',
+              }),
+              tenantFixture({
+                name: 'globex',
+                display_name: 'Globex',
+                status: 'active',
+              }),
+              tenantFixture({
+                name: 'alice',
+                display_name: 'Alice',
+                kind: 'personal',
+                status: 'active',
+              }),
+              tenantFixture({
+                name: 'system',
+                display_name: 'System',
+                system: true,
+                status: 'active',
+              }),
+            ]),
+          getPendingTenantOwner: (name) =>
+            Promise.resolve(
+              name === 'acme'
+                ? transferFixture({
+                    target_display_name: 'Ada Lovelace',
+                    target_username: 'ada',
+                  })
+                : null,
+            ),
+        }),
+      )
+      renderWithProviders(<TenantRosterPage />, {
+        operations,
+        language: 'zh-CN',
+      })
+      await screen.findByText('Acme')
+      const tag = await screen.findByText(zhCN.tenants.pendingTransfer)
+      const acmeRow = screen.getByText('Acme').closest('tr')
+      if (acmeRow === null) {
+        throw new Error('no acme row')
+      }
+      const statusText = within(acmeRow).getByText(
+        zhCN.tenants.status.active,
+      )
+      const tagRect = tag.getBoundingClientRect()
+      const statusRect = statusText.getBoundingClientRect()
+      expect(
+        Math.abs(
+          tagRect.top +
+            tagRect.height / 2 -
+            (statusRect.top + statusRect.height / 2),
+        ),
+      ).toBeLessThanOrEqual(2)
+
+      const heights = ['Acme', 'Globex', 'Alice', 'System'].map(
+        (shown) =>
+          screen.getByText(shown).closest('tr')?.getBoundingClientRect()
+            .height ?? -1,
+      )
+      expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(1)
     })
   }
 })
@@ -101,9 +320,15 @@ describe('TenantRosterPage write focus in Chromium', () => {
 
     const user = userEvent.setup()
     const toggle = screen.getByRole('switch', {
-      name: enUS.tenants.disableAria.replace('{{name}}', 'acme-corporation'),
+      name: enUS.tenants.status.switchAria.replace('{{name}}', 'acme-corporation'),
     })
     await user.click(toggle)
+    const dialog = await screen.findByRole('dialog')
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: enUS.tenants.status.disableConfirm,
+      }),
+    )
 
     await nextFrame()
     expect(
