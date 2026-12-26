@@ -201,8 +201,6 @@ export const UNKNOWN_TOTAL_LABEL = (
   }
 ).dataTable.displayedRowsUnknown
 
-export const CONFIRM_LABEL = zhCN.common.confirm
-
 export const CREATE_PANEL_NAME = zhCN.accounts.create.title
 
 export const DISCARD_DIALOG_NAME = zhCN.accounts.create.discardTitle
@@ -266,26 +264,26 @@ export function elementDeclarations(css: string, element: Element): string {
 }
 
 /** Confirms the open danger dialog, then waits for it to leave the tree. */
-export async function confirmDialog(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+export async function confirmDialog(
+  user: ReturnType<typeof userEvent.setup>,
+  confirmLabel: string,
+): Promise<void> {
   // The page may carry an open side panel (itself a dialog), so the
   // confirmation is picked out by its own confirm button rather than by
   // being the only dialog in the tree.
   const dialog = await waitFor(() => {
     const candidate = screen
       .getAllByRole('dialog')
-      .find(
+      .filter(
         (entry) =>
-          within(entry).queryByRole('button', { name: CONFIRM_LABEL }) !== null,
+          within(entry).queryByRole('button', { name: confirmLabel }) !== null,
       )
+      .pop()
     expect(candidate).toBeDefined()
     return candidate as HTMLElement
   })
-  await user.click(within(dialog).getByRole('button', { name: CONFIRM_LABEL }))
-  await waitFor(() => {
-    expect(
-      screen.queryByRole('button', { name: CONFIRM_LABEL }),
-    ).not.toBeInTheDocument()
-  })
+  await user.click(within(dialog).getByRole('button', { name: confirmLabel }))
+  await waitFor(() => expect(dialog).not.toBeInTheDocument())
 }
 
 /** A 401 step-up refusal as the api-client delivers it (`client.http.401`). */
@@ -406,7 +404,7 @@ export const DETAIL_WRITES: readonly {
       await user.click(
         within(panel).getByRole('button', { name: zhCN.accounts.resetMFA }),
       )
-      await confirmDialog(user)
+      await confirmDialog(user, zhCN.accounts.resetMFAConfirm)
     },
   },
   {
@@ -422,7 +420,7 @@ export const DETAIL_WRITES: readonly {
           name: zhCN.accounts.revokeSessions,
         }),
       )
-      await confirmDialog(user)
+      await confirmDialog(user, zhCN.accounts.revokeSessionsConfirm)
     },
   },
   {
@@ -442,7 +440,7 @@ export const DETAIL_WRITES: readonly {
           name: REVOKE_SESSION_SESS_1_NAME,
         }),
       )
-      await confirmDialog(user)
+      await confirmDialog(user, zhCN.accounts.sessions.revokeConfirm)
     },
   },
   {
@@ -465,7 +463,7 @@ export const DETAIL_WRITES: readonly {
           name: zhCN.accounts.removeIdentifier.submit,
         }),
       )
-      await confirmDialog(user)
+      await confirmDialog(user, zhCN.accounts.removeIdentifier.confirmLabel)
     },
   },
 ]
@@ -496,6 +494,7 @@ export const FIELD_WRITES: readonly {
           name: zhCN.accounts.status.submit,
         }),
       )
+      await confirmDialog(user, zhCN.accounts.disableConfirm.confirmLabel)
     },
   },
   {

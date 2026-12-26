@@ -480,6 +480,11 @@ describe('AccountsPage focus traps in Chromium', () => {
 
   async function saveAndHold(save: HTMLElement): Promise<void> {
     await userEvent.click(save)
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: enUS.accounts.disableConfirm.confirmLabel,
+      }),
+    )
     await waitFor(() => {
       expect(within(save).getByRole('progressbar')).toBeInTheDocument()
     })
@@ -531,6 +536,11 @@ describe('AccountsPage focus traps in Chromium', () => {
       name: enUS.accounts.status.disableAction,
     })
     await userEvent.click(disable)
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: enUS.accounts.disableServiceAccountConfirm.confirmLabel,
+      }),
+    )
     await waitFor(() =>
       expect(within(disable).getByRole('progressbar')).toBeInTheDocument(),
     )
@@ -610,7 +620,9 @@ describe('AccountsPage focus traps in Chromium', () => {
       name: enUS.accounts.sessions.revokeTitle,
     })
     await userEvent.click(
-      within(confirm).getByRole('button', { name: enUS.common.confirm }),
+      within(confirm).getByRole('button', {
+        name: enUS.accounts.sessions.revokeConfirm,
+      }),
     )
     await waitFor(() =>
       expect(
@@ -666,7 +678,9 @@ describe('AccountsPage focus traps in Chromium', () => {
       name: enUS.accounts.sessions.revokeTitle,
     })
     await userEvent.click(
-      within(confirm).getByRole('button', { name: enUS.common.confirm }),
+      within(confirm).getByRole('button', {
+        name: enUS.accounts.sessions.revokeConfirm,
+      }),
     )
     await waitFor(() =>
       expect(

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { buttonClasses } from '@mui/material/Button'
 import {
   emittedStyleText,
   hasCoarsePointerTouchTarget,
@@ -190,7 +191,17 @@ describe('AccountsPage', () => {
     const confirm = await screen.findByRole('dialog', {
       name: DISCARD_DIALOG_NAME,
     })
-    await user.click(within(confirm).getByRole('button', { name: zhCN.common.cancel }))
+    const keepEditing = within(confirm).getByRole('button', {
+      name: zhCN.accounts.create.discardCancel,
+    })
+    const discard = within(confirm).getByRole('button', {
+      name: zhCN.accounts.create.discardConfirm,
+    })
+    expect(discard).toHaveClass(buttonClasses.colorError)
+    expect(discard).not.toHaveClass(buttonClasses.colorPrimary)
+    expect(keepEditing).not.toHaveClass(buttonClasses.colorError)
+    await waitFor(() => expect(keepEditing).toHaveFocus())
+    await user.click(keepEditing)
     await waitFor(() => {
       expect(
         screen.queryByRole('dialog', { name: DISCARD_DIALOG_NAME }),
@@ -314,6 +325,11 @@ describe('AccountsPage', () => {
     const save = within(panel).getByRole('button', { name: zhCN.accounts.status.submit })
 
     await user.click(save)
+    await user.click(
+      await screen.findByRole('button', {
+        name: zhCN.accounts.disableConfirm.confirmLabel,
+      }),
+    )
     const challenge = await screen.findByRole('dialog', {
       name: zhCN.stepUp.title,
     })

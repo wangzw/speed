@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { waitForCondition } from '@speed/test-utils/wait'
 import { act, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { buttonClasses } from '@mui/material/Button'
 import { SsoPage, ssoProviderWriteBody } from './SsoPage.js'
 import type { SsoProviderWriteDraft } from './SsoPage.js'
 import type {
@@ -16,7 +17,6 @@ import {
   containerMaxWidthOf,
 } from '../test-utils/container-visibility.js'
 import { hasCoarsePointerTouchTarget } from '@speed/test-utils/emitted-css'
-import { uiKitResources } from '@speed/ui-kit'
 import {
   createAdminOperations,
   makeAdminBackend,
@@ -35,12 +35,6 @@ function text(template: string, values: Record<string, string>): string {
     values[key] ?? match,
   )
 }
-
-const CONFIRM_LABEL = (
-  uiKitResources['zh-CN'] as unknown as {
-    readonly confirmDialog: { readonly confirmLabel: string }
-  }
-).confirmDialog.confirmLabel
 
 async function pickTenant(user: ReturnType<typeof userEvent.setup>): Promise<void> {
   await user.click(screen.getByLabelText(zhCN.common.tenant))
@@ -426,7 +420,12 @@ describe('SsoPage', () => {
     await screen.findByText('Acme IdP')
     await chooseProviderAction(user, zhCN.sso.delete)
     const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: CONFIRM_LABEL }))
+    const confirm = within(dialog).getByRole('button', {
+      name: zhCN.sso.deleteConfirm,
+    })
+    expect(confirm).toHaveClass(buttonClasses.colorError)
+    expect(confirm).not.toHaveClass(buttonClasses.colorPrimary)
+    await user.click(confirm)
     await waitForCondition(() => {
       expect(deleted).toEqual(['idp-1'])
     })
@@ -626,7 +625,12 @@ describe('SsoPage', () => {
     })
     await chooseDomainAction(user, 'acme.example', zhCN.sso.domains.remove)
     const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: CONFIRM_LABEL }))
+    const confirm = within(dialog).getByRole('button', {
+      name: zhCN.sso.domains.removeConfirm,
+    })
+    expect(confirm).toHaveClass(buttonClasses.colorError)
+    expect(confirm).not.toHaveClass(buttonClasses.colorPrimary)
+    await user.click(confirm)
     await waitForCondition(() => {
       expect(removed).toEqual(['acme.example'])
     })
@@ -1341,7 +1345,9 @@ describe('SsoPage', () => {
 
     await chooseProviderAction(user, zhCN.sso.delete)
     const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: CONFIRM_LABEL }))
+    await user.click(
+      within(dialog).getByRole('button', { name: zhCN.sso.deleteConfirm }),
+    )
     expect(await screen.findByText(text(zhCN.sso.deleted, { name: 'Acme IdP' }))).toBeInTheDocument()
   })
 
@@ -1449,7 +1455,11 @@ describe('SsoPage', () => {
 
     await chooseDomainAction(user, 'acme.com', zhCN.sso.domains.remove)
     const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: CONFIRM_LABEL }))
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: zhCN.sso.domains.removeConfirm,
+      }),
+    )
     expect(
       await screen.findByText(text(zhCN.sso.domains.removed, { name: 'Acme IdP', domain: 'acme.com' })),
     ).toBeInTheDocument()

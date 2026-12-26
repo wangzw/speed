@@ -59,7 +59,7 @@ async function removeRow(
   await user.click(screen.getByRole('button', { name: removeName(target) }))
   const dialog = await screen.findByRole('dialog')
   await user.click(
-    within(dialog).getByRole('button', { name: enUS.common.confirm }),
+    within(dialog).getByRole('button', { name: enUS.sms.removeConfirm }),
   )
 }
 

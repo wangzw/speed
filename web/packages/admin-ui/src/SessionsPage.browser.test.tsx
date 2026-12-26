@@ -105,7 +105,7 @@ async function revokeRow(
   await user.click(screen.getByRole('button', { name: revokeName(target) }))
   const dialog = await screen.findByRole('dialog')
   await user.click(
-    within(dialog).getByRole('button', { name: enUS.common.confirm }),
+    within(dialog).getByRole('button', { name: enUS.sessions.revokeConfirm }),
   )
   await waitFor(() => {
     expect(screen.queryByRole('dialog')).toBeNull()

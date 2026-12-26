@@ -50,6 +50,11 @@ describe('AccountsPage', () => {
     await user.click(screen.getByLabelText(zhCN.accounts.status.label))
     await user.click(await screen.findByRole('option', { name: zhCN.accounts.status.disabled }))
     await user.click(save)
+    await user.click(
+      await screen.findByRole('button', {
+        name: zhCN.accounts.disableConfirm.confirmLabel,
+      }),
+    )
     await waitForCondition(() => {
       expect(calls).toEqual([{ id: 'acc-1', status: 'disabled' }])
     })
@@ -65,6 +70,11 @@ describe('AccountsPage', () => {
     await user.click(screen.getByLabelText(zhCN.accounts.status.label))
     await user.click(await screen.findByRole('option', { name: zhCN.accounts.status.disabled }))
     await user.click(screen.getByRole('button', { name: zhCN.accounts.status.submit }))
+    await user.click(
+      await screen.findByRole('button', {
+        name: zhCN.accounts.disableConfirm.confirmLabel,
+      }),
+    )
     expect(await screen.findByText(STATUS_SAVED)).toBeInTheDocument()
   })
 
@@ -115,6 +125,11 @@ describe('AccountsPage', () => {
     await user.click(screen.getByLabelText(zhCN.accounts.status.label))
     await user.click(await screen.findByRole('option', { name: zhCN.accounts.status.disabled }))
     await user.click(save)
+    await user.click(
+      await screen.findByRole('button', {
+        name: zhCN.accounts.disableConfirm.confirmLabel,
+      }),
+    )
     await waitForCondition(() => {
       expect(startFlow).toHaveBeenCalled()
     })
@@ -124,6 +139,11 @@ describe('AccountsPage', () => {
         { id: 'acc-1', status: 'disabled' },
       ])
     })
+    expect(
+      screen.queryByRole('button', {
+        name: zhCN.accounts.disableConfirm.confirmLabel,
+      }),
+    ).not.toBeInTheDocument()
     expect(session.getSnapshot().state).toBe('authenticated')
   })
 
@@ -140,6 +160,11 @@ describe('AccountsPage', () => {
     await user.click(screen.getByLabelText(zhCN.accounts.status.label))
     await user.click(await screen.findByRole('option', { name: zhCN.accounts.status.disabled }))
     await user.click(save)
+    await user.click(
+      await screen.findByRole('button', {
+        name: zhCN.accounts.disableConfirm.confirmLabel,
+      }),
+    )
 
     expect(await screen.findByText(zhCN.stepUp.ssoRequired)).toBeInTheDocument()
     expect(
@@ -171,6 +196,11 @@ describe('AccountsPage', () => {
     await user.click(screen.getByLabelText(zhCN.accounts.status.label))
     await user.click(await screen.findByRole('option', { name: zhCN.accounts.status.disabled }))
     await user.click(save)
+    await user.click(
+      await screen.findByRole('button', {
+        name: zhCN.accounts.disableConfirm.confirmLabel,
+      }),
+    )
     await waitForCondition(() => {
       expect(calls.length).toBe(1)
     })

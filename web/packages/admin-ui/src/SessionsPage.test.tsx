@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { waitForCondition } from '@speed/test-utils/wait'
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { buttonClasses } from '@mui/material/Button'
 import { uiKitResources } from '@speed/ui-kit'
 import { SessionsPage } from './SessionsPage.js'
 import type {
@@ -105,9 +106,12 @@ async function confirmRevoke(
 ): Promise<void> {
   await user.click(screen.getByRole('button', { name: revokeName(id) }))
   const dialog = await screen.findByRole('dialog')
-  await user.click(
-    within(dialog).getByRole('button', { name: zhCN.common.confirm }),
-  )
+  const confirm = within(dialog).getByRole('button', {
+    name: zhCN.sessions.revokeConfirm,
+  })
+  expect(confirm).toHaveClass(buttonClasses.colorError)
+  expect(confirm).not.toHaveClass(buttonClasses.colorPrimary)
+  await user.click(confirm)
   await waitForCondition(() => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
@@ -250,7 +254,7 @@ describe('SessionsPage', () => {
     )
     const dialog = await screen.findByRole('dialog')
     await user.click(
-      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
+      within(dialog).getByRole('button', { name: zhCN.sessions.revokeConfirm }),
     )
     await waitForCondition(() => {
       expect(screen.queryByRole('dialog')).toBeNull()
@@ -307,7 +311,7 @@ describe('SessionsPage', () => {
     )
     const dialog = await screen.findByRole('dialog')
     await user.click(
-      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
+      within(dialog).getByRole('button', { name: zhCN.sessions.revokeConfirm }),
     )
     await waitForCondition(() => {
       expect(screen.queryByRole('dialog')).toBeNull()
@@ -480,7 +484,7 @@ describe('SessionsPage', () => {
     )
     const dialog = await screen.findByRole('dialog')
     await user.click(
-      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
+      within(dialog).getByRole('button', { name: zhCN.sessions.revokeConfirm }),
     )
     await waitForCondition(() => {
       expect(revoked).toEqual(['sess-1'])
@@ -573,7 +577,7 @@ describe('SessionsPage', () => {
     )
     const dialog = await screen.findByRole('dialog')
     await user.click(
-      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
+      within(dialog).getByRole('button', { name: zhCN.sessions.revokeConfirm }),
     )
 
     expect(
@@ -608,7 +612,7 @@ describe('SessionsPage', () => {
     )
     const dialog = await screen.findByRole('dialog')
     await user.click(
-      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
+      within(dialog).getByRole('button', { name: zhCN.sessions.revokeConfirm }),
     )
 
     const alert = await screen.findByRole('alert')
@@ -656,7 +660,7 @@ describe('SessionsPage', () => {
     )
     const dialog = await screen.findByRole('dialog')
     await user.click(
-      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
+      within(dialog).getByRole('button', { name: zhCN.sessions.revokeConfirm }),
     )
     expect(
       await screen.findByText(zhCN.sessions.revokedNotice),

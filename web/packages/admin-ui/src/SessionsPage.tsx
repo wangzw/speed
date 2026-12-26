@@ -238,7 +238,7 @@ export function SessionsPage() {
                     : 'sessions.revokeMessage',
                   { id: session.id },
                 ),
-                confirmLabel: t('common.confirm'),
+                confirmLabel: t('sessions.revokeConfirm'),
                 run: () => {
                   setRevokingId(session.id)
                   void feedback.run(async () => {

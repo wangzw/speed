@@ -272,7 +272,7 @@ export function SmsPage() {
     confirm.ask({
       title: t('sms.removeTitle'),
       message: t('sms.removeMessage', { name: template.name }),
-      confirmLabel: t('common.confirm'),
+      confirmLabel: t('sms.removeConfirm'),
       run: () => {
         setFailedTemplate(null)
         setPendingRow({ name: template.name, action: 'remove' })

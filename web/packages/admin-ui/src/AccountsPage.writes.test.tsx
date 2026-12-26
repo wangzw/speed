@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { waitForCondition } from '@speed/test-utils/wait'
+import { buttonClasses } from '@mui/material/Button'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AccountsPage } from './AccountsPage.js'
@@ -7,11 +8,13 @@ import type {
   AdminAccount,
   AdminCreateAccountInput,
   AdminResetPasswordInput,
+  AdminSetAccountStatusInput,
 } from './operations.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import { accountFixture } from '../test-utils/operations.js'
 import {
   fill,
+  byName,
   byIdentifier,
   byNameAndIdentifier,
   ACCOUNT_ID,
@@ -32,6 +35,7 @@ import {
   ALL_DETAIL_WRITES,
 } from '../test-utils/accounts-page.js'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
+import enUS from './locales/en-US.json' with { type: 'json' }
 
 describe('AccountsPage', () => {
   it('marks the detail panel behind its open status menu inert', async () => {
@@ -190,7 +194,7 @@ describe('AccountsPage', () => {
         name: zhCN.accounts.removeIdentifier.submit,
       }),
     )
-    await confirmDialog(user)
+    await confirmDialog(user, zhCN.accounts.removeIdentifier.confirmLabel)
 
     const alert = await within(panel).findByRole('alert')
     expect(alert).toHaveTextContent(USERNAME_IMMUTABLE_TEXT)
@@ -213,7 +217,7 @@ describe('AccountsPage', () => {
       'ada@example.com',
     )
     await user.click(screen.getByRole('button', { name: zhCN.accounts.removeIdentifier.submit }))
-    await confirmDialog(user)
+    await confirmDialog(user, zhCN.accounts.removeIdentifier.confirmLabel)
     await waitForCondition(() => {
       expect(removed).toEqual(['ada@example.com'])
     })
@@ -512,6 +516,115 @@ describe('AccountsPage', () => {
     })
   })
 
+  it('confirms disabling a user account once, naming the immediate session end', async () => {
+    const user = userEvent.setup()
+    const calls: AdminSetAccountStatusInput[] = []
+    const operations = withAccounts({
+      setAccountStatus: (input) => {
+        calls.push(input)
+        return Promise.resolve(accountFixture({ status: 'disabled' }))
+      },
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
+    await user.click(within(panel).getByLabelText(zhCN.accounts.status.label))
+    await user.click(await screen.findByRole('option', { name: zhCN.accounts.status.disabled }))
+    await user.click(within(panel).getByRole('button', { name: zhCN.accounts.status.submit }))
+    const title = fill(zhCN.accounts.disableConfirm.title, {
+      account: byName('Operator'),
+    })
+    expect(title).toContain('「Operator」')
+    expect(title).not.toContain('“「')
+    expect(title).not.toContain('"「')
+    const dialog = await screen.findByRole('dialog', { name: title })
+    expect(within(dialog).getByText(zhCN.accounts.disableConfirm.message)).toBeInTheDocument()
+    expect(zhCN.accounts.disableConfirm.message).toContain('全部会话立即结束')
+    const confirm = within(dialog).getByRole('button', {
+      name: zhCN.accounts.disableConfirm.confirmLabel,
+    })
+    expect(confirm).toHaveClass(buttonClasses.colorError)
+    expect(confirm).not.toHaveClass(buttonClasses.colorPrimary)
+    await user.click(within(dialog).getByRole('button', { name: zhCN.common.cancel }))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: title })).not.toBeInTheDocument(),
+    )
+    expect(calls).toEqual([])
+    await user.click(within(panel).getByRole('button', { name: zhCN.accounts.status.submit }))
+    const again = await screen.findByRole('dialog', { name: title })
+    await user.click(
+      within(again).getByRole('button', {
+        name: zhCN.accounts.disableConfirm.confirmLabel,
+      }),
+    )
+    await waitForCondition(() => {
+      expect(calls).toEqual([{ id: ACCOUNT_ID, status: 'disabled' }])
+    })
+  })
+
+  it('names the user-account disable confirmation in en-US with one pair of quotes', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<AccountsPage />, {
+      operations: withAccounts(),
+      language: 'en-US',
+    })
+    await user.type(
+      screen.getByLabelText(enUS.accounts.identifierLabel),
+      'ada',
+    )
+    await user.click(screen.getByRole('button', { name: enUS.accounts.search }))
+    await screen.findByText('Ada Lovelace')
+    await user.click(
+      screen.getByRole('button', {
+        name: fill(enUS.accounts.manageAria, { name: 'Ada Lovelace' }),
+      }),
+    )
+    const panel = await screen.findByRole('dialog', { name: 'Operator' })
+    await user.click(within(panel).getByLabelText(enUS.accounts.status.label))
+    await user.click(
+      await screen.findByRole('option', { name: enUS.accounts.status.disabled }),
+    )
+    await user.click(
+      within(panel).getByRole('button', { name: enUS.accounts.status.submit }),
+    )
+    const title = fill(enUS.accounts.disableConfirm.title, {
+      account: fill(enUS.common.accountReference.name, { name: 'Operator' }),
+    })
+    expect(title).toBe('Disable account "Operator"')
+    const dialog = await screen.findByRole('dialog', { name: title })
+    expect(
+      within(dialog).getByRole('button', {
+        name: enUS.accounts.disableConfirm.confirmLabel,
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('enables a user account without a confirmation', async () => {
+    const user = userEvent.setup()
+    const calls: AdminSetAccountStatusInput[] = []
+    const operations = withAccounts({
+      getAccount: () => Promise.resolve(accountFixture({ status: 'disabled' })),
+      setAccountStatus: (input) => {
+        calls.push(input)
+        return Promise.resolve(accountFixture({ status: 'active' }))
+      },
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await openDetail(user)
+    const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
+    await user.click(within(panel).getByLabelText(zhCN.accounts.status.label))
+    await user.click(await screen.findByRole('option', { name: zhCN.accounts.status.active }))
+    await user.click(within(panel).getByRole('button', { name: zhCN.accounts.status.submit }))
+    await waitForCondition(() => {
+      expect(calls).toEqual([{ id: ACCOUNT_ID, status: 'active' }])
+    })
+    expect(
+      screen.queryByRole('button', {
+        name: zhCN.accounts.disableConfirm.confirmLabel,
+      }),
+    ).not.toBeInTheDocument()
+  })
+
   it('keeps each control group\'s outcome in its own region', async () => {
     const user = userEvent.setup()
     const operations = withAccounts({
@@ -525,6 +638,11 @@ describe('AccountsPage', () => {
     await user.click(within(panel).getByLabelText(zhCN.accounts.status.label))
     await user.click(await screen.findByRole('option', { name: zhCN.accounts.status.disabled }))
     await user.click(within(panel).getByRole('button', { name: zhCN.accounts.status.submit }))
+    await user.click(
+      await screen.findByRole('button', {
+        name: zhCN.accounts.disableConfirm.confirmLabel,
+      }),
+    )
     expect(await within(panel).findByRole('alert')).toHaveTextContent(FORBIDDEN_TEXT)
 
     await user.click(within(panel).getByLabelText(zhCN.accounts.mfa.label))
@@ -556,6 +674,11 @@ describe('AccountsPage', () => {
     )
     await user.click(
       within(panel).getByRole('button', { name: zhCN.accounts.status.submit }),
+    )
+    await user.click(
+      await screen.findByRole('button', {
+        name: zhCN.accounts.disableConfirm.confirmLabel,
+      }),
     )
 
     expect(zhCN.errors.authn.cannot_disable_self).toBeTypeOf('string')

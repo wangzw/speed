@@ -294,7 +294,7 @@ describe('AccountsPage', () => {
     await openDetail(user)
     const panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
     await user.click(within(panel).getByRole('button', { name: zhCN.accounts.revokeSessions }))
-    await confirmDialog(user)
+    await confirmDialog(user, zhCN.accounts.revokeSessionsConfirm)
 
     await waitFor(() => {
       expect(container).toHaveAttribute('aria-hidden', 'true')
@@ -318,7 +318,7 @@ describe('AccountsPage', () => {
     await openDetail(user)
     let panel = await screen.findByRole('dialog', { name: DETAIL_PANEL_NAME })
     await user.click(within(panel).getByRole('button', { name: zhCN.accounts.revokeSessions }))
-    await confirmDialog(user)
+    await confirmDialog(user, zhCN.accounts.revokeSessionsConfirm)
     expect(
       await within(panel).findByText(SESSIONS_REVOKED),
     ).toBeInTheDocument()

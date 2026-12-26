@@ -230,7 +230,7 @@ export function SsoPage({
     confirm.ask({
       title: t('sso.deleteTitle'),
       message: t('sso.deleteMessage', { name: provider.name }),
-      confirmLabel: t('common.confirm'),
+      confirmLabel: t('sso.deleteConfirm'),
       run: () => {
         runProviderAction(provider, 'delete', async () => {
           await deleteProvider.mutateAsync({ id: provider.id, tenant })
@@ -280,7 +280,7 @@ export function SsoPage({
     confirm.ask({
       title: t('sso.domains.removeTitle'),
       message: t('sso.domains.removeMessage', { domain: domainToRemove }),
-      confirmLabel: t('common.confirm'),
+      confirmLabel: t('sso.domains.removeConfirm'),
       run: () => {
         runDomainAction('remove', domainToRemove, async () => {
           await removeDomain.mutateAsync({

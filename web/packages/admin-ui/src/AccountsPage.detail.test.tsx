@@ -3,6 +3,7 @@ import { waitForCondition } from '@speed/test-utils/wait'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { chipClasses } from '@mui/material/Chip'
+import { buttonClasses } from '@mui/material/Button'
 import { AccountsPage } from './AccountsPage.js'
 import type { AdminAccount } from './operations.js'
 import { renderWithProviders } from '../test-utils/render.js'
@@ -32,6 +33,7 @@ import {
   ALL_DETAIL_WRITES,
 } from '../test-utils/accounts-page.js'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
+import enUS from './locales/en-US.json' with { type: 'json' }
 
 describe('AccountsPage', () => {
   it('opens the account detail with its factors and sessions', async () => {
@@ -254,9 +256,9 @@ describe('AccountsPage', () => {
     renderWithProviders(<AccountsPage />, { operations })
     await openDetail(user)
     await user.click(await screen.findByRole('button', { name: zhCN.accounts.resetMFA }))
-    await confirmDialog(user)
+    await confirmDialog(user, zhCN.accounts.resetMFAConfirm)
     await user.click(screen.getByRole('button', { name: zhCN.accounts.revokeSessions }))
-    await confirmDialog(user)
+    await confirmDialog(user, zhCN.accounts.revokeSessionsConfirm)
     await waitForCondition(() => {
       expect(reset).toEqual(['acc-1'])
       expect(revoked).toEqual(['acc-1'])
@@ -359,7 +361,7 @@ describe('AccountsPage', () => {
     renderWithProviders(<AccountsPage />, { operations })
     await openDetail(user)
     await user.click(screen.getByRole('button', { name: REVOKE_SESSION_SESS_1_NAME }))
-    await confirmDialog(user)
+    await confirmDialog(user, zhCN.accounts.sessions.revokeConfirm)
     await waitForCondition(() => {
       expect(session).toEqual(['sess-1'])
     })
@@ -389,7 +391,7 @@ describe('AccountsPage', () => {
     })
 
     await user.click(active)
-    await confirmDialog(user)
+    await confirmDialog(user, zhCN.accounts.sessions.revokeConfirm)
 
     await waitFor(() => expect(active).toHaveAttribute('aria-busy', 'true'))
     expect(sibling).toHaveAttribute('aria-disabled', 'true')
@@ -621,7 +623,7 @@ describe('AccountsPage', () => {
     await user.click(
       screen.getByRole('button', { name: revokeSessionName('sess-b') }),
     )
-    await confirmDialog(user)
+    await confirmDialog(user, zhCN.accounts.sessions.revokeConfirm)
 
     await waitFor(() => expect(next).toHaveFocus())
   })
@@ -646,7 +648,7 @@ describe('AccountsPage', () => {
     await user.click(
       screen.getByRole('button', { name: revokeSessionName('sess-b') }),
     )
-    await confirmDialog(user)
+    await confirmDialog(user, zhCN.accounts.sessions.revokeConfirm)
 
     await waitFor(() => expect(previous).toHaveFocus())
   })
@@ -671,7 +673,7 @@ describe('AccountsPage', () => {
     await user.click(
       screen.getByRole('button', { name: revokeSessionName('sess-a') }),
     )
-    await confirmDialog(user)
+    await confirmDialog(user, zhCN.accounts.sessions.revokeConfirm)
 
     await waitFor(() => expect(heading).toHaveFocus())
     expect(heading).toHaveAttribute('tabindex', '-1')
@@ -698,7 +700,7 @@ describe('AccountsPage', () => {
     await user.click(
       screen.getByRole('button', { name: revokeSessionName('sess-a') }),
     )
-    await confirmDialog(user)
+    await confirmDialog(user, zhCN.accounts.sessions.revokeConfirm)
     const elsewhere = screen.getByLabelText(
       zhCN.accounts.patch.displayNameLabel,
     )
@@ -809,7 +811,84 @@ describe('AccountsPage service-account detail', () => {
       name: zhCN.accounts.status.disableAction,
     })
     await user.click(disable)
+    const title = fill(zhCN.accounts.disableServiceAccountConfirm.title, {
+      account: fill(zhCN.common.accountReference.name, {
+        name: 'Ada Lovelace',
+      }),
+    })
+    expect(title).toContain('「Ada Lovelace」')
+    expect(title).not.toContain('“「')
+    expect(title).not.toContain('"「')
+    const dialog = await screen.findByRole('dialog', { name: title })
+    expect(
+      within(dialog).getByText(zhCN.accounts.disableServiceAccountConfirm.message),
+    ).toBeInTheDocument()
+    expect(zhCN.accounts.disableServiceAccountConfirm.message).toContain(
+      '只能在它所属组织的服务账户页重新启用',
+    )
+    const confirm = within(dialog).getByRole('button', {
+      name: zhCN.accounts.disableServiceAccountConfirm.confirmLabel,
+    })
+    expect(confirm).toHaveClass(buttonClasses.colorError)
+    expect(confirm).not.toHaveClass(buttonClasses.colorPrimary)
+    await user.click(within(dialog).getByRole('button', { name: zhCN.common.cancel }))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: title })).not.toBeInTheDocument(),
+    )
+    expect(calls).toEqual([])
+    await user.click(disable)
+    const again = await screen.findByRole('dialog', { name: title })
+    await user.click(
+      within(again).getByRole('button', {
+        name: zhCN.accounts.disableServiceAccountConfirm.confirmLabel,
+      }),
+    )
     await waitForCondition(() => expect(calls).toEqual(['disabled']))
+  })
+
+  it('names the service-account disable confirmation in en-US with one pair of quotes', async () => {
+    const user = userEvent.setup()
+    const row = serviceAccount()
+    const operations = withAccounts({
+      listAccounts: () =>
+        Promise.resolve({ accounts: [row], next_cursor: '' }),
+      getAccount: () => Promise.resolve(row),
+    })
+    renderWithProviders(<AccountsPage />, {
+      operations,
+      language: 'en-US',
+    })
+    await user.type(
+      screen.getByLabelText(enUS.accounts.identifierLabel),
+      'ada',
+    )
+    await user.click(screen.getByRole('button', { name: enUS.accounts.search }))
+    await screen.findByText('Ada Lovelace')
+    await user.click(
+      screen.getByRole('button', {
+        name: fill(enUS.accounts.manageAria, { name: 'Ada Lovelace' }),
+      }),
+    )
+    const panel = await screen.findByRole('dialog', {
+      name: 'Ada Lovelace',
+    })
+    await user.click(
+      within(panel).getByRole('button', {
+        name: enUS.accounts.status.disableAction,
+      }),
+    )
+    const title = fill(enUS.accounts.disableServiceAccountConfirm.title, {
+      account: fill(enUS.common.accountReference.name, {
+        name: 'Ada Lovelace',
+      }),
+    })
+    expect(title).toBe('Disable service account "Ada Lovelace"')
+    const dialog = await screen.findByRole('dialog', { name: title })
+    expect(
+      within(dialog).getByRole('button', {
+        name: enUS.accounts.disableServiceAccountConfirm.confirmLabel,
+      }),
+    ).toBeInTheDocument()
   })
 
   it('keeps the status control unavailable with the corrected note for a disabled service account', async () => {
@@ -981,6 +1060,11 @@ describe('AccountsPage fix-round blocking cases', () => {
       name: zhCN.accounts.status.disableAction,
     })
     await user.click(disable)
+    await user.click(
+      await screen.findByRole('button', {
+        name: zhCN.accounts.disableServiceAccountConfirm.confirmLabel,
+      }),
+    )
     const after = await within(panel).findByRole('button', {
       name: zhCN.accounts.status.enableAction,
     })

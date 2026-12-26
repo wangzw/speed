@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { waitForCondition } from '@speed/test-utils/wait'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { buttonClasses } from '@mui/material/Button'
 import { mockMatchMedia } from '@speed/test-utils/matchMedia'
 import { createClient } from '@speed/api-client'
 import { SmsPage } from './SmsPage.js'
@@ -334,9 +335,12 @@ describe('SmsPage', () => {
       }),
     )
     const dialog = await screen.findByRole('dialog')
-    await user.click(
-      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
-    )
+    const confirm = within(dialog).getByRole('button', {
+      name: zhCN.sms.removeConfirm,
+    })
+    expect(confirm).toHaveClass(buttonClasses.colorError)
+    expect(confirm).not.toHaveClass(buttonClasses.colorPrimary)
+    await user.click(confirm)
     await waitForCondition(() => expect(removed).toEqual(['bravo']))
 
     const active = screen.getByRole('button', {
@@ -627,7 +631,7 @@ describe('SmsPage', () => {
     await user.click(screen.getByRole('switch', { name: text(zhCN.sms.disableAria, { name: 'login-code' }) }))
     await user.click(screen.getByRole('button', { name: text(zhCN.sms.removeAria, { name: 'login-code' }) }))
     const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: zhCN.common.confirm }))
+    await user.click(within(dialog).getByRole('button', { name: zhCN.sms.removeConfirm }))
     await waitForCondition(() => {
       expect(toggles).toEqual([false])
       expect(removed).toEqual(['login-code'])
@@ -811,7 +815,7 @@ describe('SmsPage', () => {
 
     await user.click(screen.getByRole('button', { name: text(zhCN.sms.removeAria, { name: 'login-code' }) }))
     const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: zhCN.common.confirm }))
+    await user.click(within(dialog).getByRole('button', { name: zhCN.sms.removeConfirm }))
     expect(
       await screen.findByText(text(zhCN.sms.removed, { name: 'login-code' })),
     ).toBeInTheDocument()

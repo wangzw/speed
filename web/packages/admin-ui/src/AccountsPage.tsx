@@ -51,6 +51,7 @@ import {
 import {
   PendingConfirmDialog,
   usePendingConfirm,
+  type PendingConfirmState,
 } from './internal/confirm.js'
 import { useAdminHasFeature } from './internal/features.js'
 import { identifierPrefix } from './internal/identifier-prefix.js'
@@ -688,7 +689,7 @@ export function AccountsPage({
                   : 'accounts.sessions.revokeMessage',
                 { id: row.id },
               ),
-              confirmLabel: t('common.confirm'),
+              confirmLabel: t('accounts.sessions.revokeConfirm'),
               run: () => void revokeOneSession(row),
             })
           }
@@ -1095,7 +1096,7 @@ export function AccountsPage({
                         confirm.ask({
                           title: t('accounts.resetMFATitle'),
                           message: t('accounts.resetMFAMessage'),
-                          confirmLabel: t('common.confirm'),
+                          confirmLabel: t('accounts.resetMFAConfirm'),
                           run: () => void resetAllFactors(),
                         })
                       }
@@ -1116,7 +1117,7 @@ export function AccountsPage({
                               ? 'accounts.revokeSessionsMessageCurrent'
                               : 'accounts.revokeSessionsMessage',
                           ),
-                          confirmLabel: t('common.confirm'),
+                          confirmLabel: t('accounts.revokeSessionsConfirm'),
                           run: () => void revokeAllSessions(),
                         })
                       }
@@ -1137,6 +1138,7 @@ export function AccountsPage({
                 key={selectedId}
                 account={account.data}
                 feedback={detailFeedback}
+                confirm={confirm}
                 attributeFields={attributeFields}
               />
             )}
@@ -1230,7 +1232,7 @@ export function AccountsPage({
                             'accounts.removeIdentifier.confirmMessage',
                             { identifier: identifierToRemove },
                           ),
-                          confirmLabel: t('common.confirm'),
+                          confirmLabel: t('accounts.removeIdentifier.confirmLabel'),
                           run: () => void removeOne(identifierToRemove),
                         })
                       }
@@ -1767,10 +1769,11 @@ function AccountCreatePanel({
       </SidePanel>
       <ConfirmDialog
         open={discardOpen}
+        variant="danger"
         title={t('accounts.create.discardTitle')}
         message={t('accounts.create.discardMessage')}
         confirmLabel={t('accounts.create.discardConfirm')}
-        cancelLabel={t('common.cancel')}
+        cancelLabel={t('accounts.create.discardCancel')}
         onConfirm={() => {
           setDiscardOpen(false)
           onClose()
@@ -1784,10 +1787,12 @@ function AccountCreatePanel({
 function AccountDetailWrites({
   account,
   feedback,
+  confirm,
   attributeFields,
 }: {
   readonly account: AdminAccount
   readonly feedback: AccountDetailFeedback
+  readonly confirm: PendingConfirmState
   readonly attributeFields?: readonly AccountsPageAttributeField[]
 }) {
   const { t } = useAdminUiTranslation()
@@ -1862,6 +1867,37 @@ function AccountDetailWrites({
         { named: 'accounts.statusSaved', unnamed: 'accounts.statusSavedUnnamed' },
         identity,
       )
+    })
+  }
+
+  function requestStatus(nextStatus: 'active' | 'disabled'): void {
+    if (nextStatus === 'active') {
+      writeStatus(nextStatus)
+      return
+    }
+    const keys = serviceAccount
+      ? {
+          named: 'accounts.disableServiceAccountConfirm.title',
+          unnamed: 'accounts.disableServiceAccountConfirm.titleUnnamed',
+          message: 'accounts.disableServiceAccountConfirm.message',
+          confirmLabel: 'accounts.disableServiceAccountConfirm.confirmLabel',
+        }
+      : {
+          named: 'accounts.disableConfirm.title',
+          unnamed: 'accounts.disableConfirm.titleUnnamed',
+          message: 'accounts.disableConfirm.message',
+          confirmLabel: 'accounts.disableConfirm.confirmLabel',
+        }
+    confirm.ask({
+      title: accountNotice(
+        t,
+        { named: keys.named, unnamed: keys.unnamed },
+        identity,
+      ),
+      message: t(keys.message),
+      confirmLabel: t(keys.confirmLabel),
+      variant: 'danger',
+      run: () => writeStatus('disabled'),
     })
   }
 
@@ -1984,7 +2020,9 @@ function AccountDetailWrites({
                 ? t('accounts.status.serviceAccountDisabledNote')
                 : undefined
             }
-            onClick={() => void writeStatus(currentStatus === 'active' ? 'disabled' : 'active')}
+            onClick={() =>
+              requestStatus(currentStatus === 'active' ? 'disabled' : 'active')
+            }
           >
             {currentStatus === 'active'
               ? t('accounts.status.disableAction')
@@ -2011,7 +2049,7 @@ function AccountDetailWrites({
               busy={feedback.status.pending}
               unavailable={statusUnchanged}
               unavailableReason={t('accounts.status.unchanged')}
-              onClick={() => writeStatus(statusDraft)}
+              onClick={() => requestStatus(statusDraft)}
             >
               {t('accounts.status.submit')}
             </ActionButton>
