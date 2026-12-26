@@ -230,14 +230,14 @@ async function removeAcmeMember(
     exact: true,
   })
   await dialog
-    .getByRole('button', {
-      name: copy('adminUi', 'common.confirm'),
+    .getByRole('checkbox', {
+      name: copy('adminUi', 'common.acknowledgeIrreversible'),
       exact: true,
     })
-    .click()
+    .check()
   await dialog
     .getByRole('button', {
-      name: copy('uiKit', 'confirmDialog.confirmAgainLabel'),
+      name: copy('adminUi', 'members.removeConfirm'),
       exact: true,
     })
     .click()

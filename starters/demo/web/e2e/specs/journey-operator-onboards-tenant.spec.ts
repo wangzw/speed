@@ -571,12 +571,6 @@ test('operator-onboards-tenant: an operator registers a tenant, invites its firs
           exact: true,
         })
         .click()
-      const armAgain = dangerousDialog.getByRole('button', {
-        name: copy('uiKit', 'confirmDialog.confirmAgainLabel'),
-        exact: true,
-      })
-      await expect(armAgain).toBeEnabled()
-      await armAgain.click()
       await expect(
         page.getByText(
           copy('adminUi', 'permissions.grants.granted', {
@@ -1301,36 +1295,31 @@ function transferDialog(page: Page, name: string): Locator {
 
 function deleteDialog(page: Page, name: string): Locator {
   return page.getByRole('dialog', {
-    name: copy('adminUi', 'tenantLifecycle.deleteConfirm.title', { name }),
+    name: copy('adminUi', 'organizationDelete.title', { name }),
     exact: true,
   })
 }
 
-async function confirmTwice(dialog: Locator, confirmLabel: string): Promise<void> {
-  await dialog
-    .getByRole('button', { name: confirmLabel, exact: true })
-    .click()
-  const again = dialog.getByRole('button', {
-    name: copy('uiKit', 'confirmDialog.confirmAgainLabel'),
-    exact: true,
-  })
-  await expect(again).toBeEnabled()
-  await again.click()
-}
-
-async function confirmDelete(dialog: Locator, name: string): Promise<void> {
+async function confirmDelete(
+  dialog: Locator,
+  name: string,
+  displayName: string,
+): Promise<void> {
   const field = dialog.getByLabel(
-    copy('adminUi', 'tenantLifecycle.deleteConfirm.nameLabel'),
+    copy('adminUi', 'organizationDelete.nameLabel'),
     { exact: true },
   )
   await expect(
     dialog.getByText(
-      copy('adminUi', 'tenantLifecycle.deleteConfirm.nameHint', { name }),
+      copy('adminUi', 'organizationDelete.nameHintWithDisplayName', {
+        name,
+        displayName,
+      }),
       { exact: true },
     ),
   ).toBeVisible()
   const confirm = dialog.getByRole('button', {
-    name: copy('adminUi', 'tenantLifecycle.deleteConfirm.confirmLabel'),
+    name: copy('adminUi', 'organizationDelete.confirmLabel'),
     exact: true,
   })
   await expect(confirm).toBeDisabled()
@@ -1338,10 +1327,7 @@ async function confirmDelete(dialog: Locator, name: string): Promise<void> {
   await expect(confirm).toBeDisabled()
   await field.fill(name)
   await expect(confirm).toBeEnabled()
-  await confirmTwice(
-    dialog,
-    copy('adminUi', 'tenantLifecycle.deleteConfirm.confirmLabel'),
-  )
+  await confirm.click()
 }
 
 test.describe('the platform lifecycle controls', () => {
@@ -1398,18 +1384,6 @@ test.describe('the platform lifecycle controls', () => {
         exact: true,
       })
       .click()
-
-    const confirm = page.getByRole('dialog', {
-      name: copy('adminUi', 'tenantLifecycle.transfer.confirmTitle', {
-        name: SEEDED_TENANT,
-      }),
-      exact: true,
-    })
-    await expect(confirm).toBeVisible()
-    await confirmTwice(
-      confirm,
-      copy('adminUi', 'tenantLifecycle.transfer.confirmLabel'),
-    )
 
     await expect(
       page.getByText(
@@ -1488,18 +1462,6 @@ test.describe('the platform lifecycle controls', () => {
         exact: true,
       })
       .click()
-
-    const confirm = page.getByRole('dialog', {
-      name: copy('adminUi', 'tenantLifecycle.transfer.confirmTitle', {
-        name: SEEDED_TENANT,
-      }),
-      exact: true,
-    })
-    await expect(confirm).toBeVisible()
-    await confirmTwice(
-      confirm,
-      copy('adminUi', 'tenantLifecycle.transfer.confirmLabel'),
-    )
 
     await expect(
       dialog.getByText(
@@ -1727,7 +1689,11 @@ test.describe('the platform lifecycle delete', () => {
     await deleteTenantButton(page, LIFECYCLE_TENANT_NAME).click()
     const dialog = deleteDialog(page, LIFECYCLE_TENANT_DISPLAY_NAME)
     await expect(dialog).toBeVisible()
-    await confirmDelete(dialog, LIFECYCLE_TENANT_NAME)
+    await confirmDelete(
+      dialog,
+      LIFECYCLE_TENANT_NAME,
+      LIFECYCLE_TENANT_DISPLAY_NAME,
+    )
     await expect(
       page.getByText(
         copy('adminUi', 'tenantLifecycle.deleteConfirm.success', {

@@ -54,12 +54,6 @@ export async function requestOwnerTransfer(
       exact: true,
     })
     .click()
-  const again = dialog.getByRole('button', {
-    name: copy('uiKit', 'confirmDialog.confirmAgainLabel'),
-    exact: true,
-  })
-  await expect(again).toBeEnabled()
-  await again.click()
 
   await expect(
     ownershipSection(page).getByText(
