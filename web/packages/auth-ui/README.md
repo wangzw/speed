@@ -210,7 +210,9 @@ step one button per registerable kind, and a `webauthn` step renders
 whichever factor its options name. The sign-in card wraps each step with a
 step frame (`src/internal/sign-in-step-frame.tsx`) that gives it a level-two
 heading and a sentence above the content -- "set up two-step verification"
-for the enrollment choice, one titled step for each enrollment, a
+for the enrollment choice, whose sentence says this site requires it when
+the step carries `required_by_platform` and otherwise names the
+organizations the step carries, one titled step for each enrollment, a
 confirmation line and "confirm your password" for the re-proof step, and
 "two-step verification" for the factor choice and code steps. Where the step
 itself asked for a value and the server refused it (the re-proof password,

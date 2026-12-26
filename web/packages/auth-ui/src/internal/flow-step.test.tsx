@@ -1687,6 +1687,37 @@ describe('SignInStepFrame step copy', () => {
     ).toBeInTheDocument()
   })
 
+  it('says this site requires two-step verification when the step is required by the platform', () => {
+    renderGated({
+      seq: 1,
+      state: 'enroll',
+      next: { kind: 'enroll', kinds: ['totp'], required_by_platform: true },
+    })
+
+    expect(
+      screen.getByText(zhCN.signInFlow.enrollRequiredBySite),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(zhCN.signInFlow.enrollDescription)).toBeNull()
+  })
+
+  it('prefers the platform sentence over organizations when both are carried', () => {
+    renderGated({
+      seq: 1,
+      state: 'enroll',
+      next: {
+        kind: 'enroll',
+        kinds: ['totp'],
+        required_by_platform: true,
+        organizations: [{ name: 'acme', display_name: '艾克米' }],
+      },
+    })
+
+    expect(
+      screen.getByText(zhCN.signInFlow.enrollRequiredBySite),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/艾克米/u)).toBeNull()
+  })
+
   it('names the authenticator enrollment step and its action', () => {
     renderGated({
       seq: 1,

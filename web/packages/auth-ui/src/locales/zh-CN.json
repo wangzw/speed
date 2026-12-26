@@ -70,6 +70,7 @@
     "enrollTitle": "设置两步验证",
     "enrollDescription": "登录前需要先为账户添加一种验证方式，以后登录时都要用到它。",
     "enrollRequiredBy": "{{organizations}}要求成员使用两步验证，设置完成后即可登录。",
+    "enrollRequiredBySite": "本站要求账户使用两步验证，设置完成后即可登录。",
     "organizationSeparator": "、",
     "enrollKindHint": {
       "totp": "用手机上的验证器应用生成 6 位验证码。",

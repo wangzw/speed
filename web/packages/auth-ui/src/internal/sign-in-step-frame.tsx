@@ -334,14 +334,17 @@ export function SignInStepFrame({
   } else if (isEnroll && step.next.kind === 'enroll') {
     title = t('signInFlow.enrollTitle')
     const organizations = step.next.organizations ?? []
-    description =
-      organizations.length === 0
-        ? t('signInFlow.enrollDescription')
-        : t('signInFlow.enrollRequiredBy', {
-            organizations: organizations
-              .map((organization) => organizationLabel(organization))
-              .join(t('signInFlow.organizationSeparator')),
-          })
+    if (step.next.required_by_platform === true) {
+      description = t('signInFlow.enrollRequiredBySite')
+    } else if (organizations.length > 0) {
+      description = t('signInFlow.enrollRequiredBy', {
+        organizations: organizations
+          .map((organization) => organizationLabel(organization))
+          .join(t('signInFlow.organizationSeparator')),
+      })
+    } else {
+      description = t('signInFlow.enrollDescription')
+    }
   } else if (isSecond && step.next.kind === 'factor') {
     title = t('signInFlow.factorTitle')
     description = singleFactor ? null : t('signInFlow.factorDescription')
