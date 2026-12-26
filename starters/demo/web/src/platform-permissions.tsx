@@ -8,8 +8,13 @@ import {
   useState,
 } from 'react'
 import type { ReactElement, ReactNode } from 'react'
-import { useAuthState, useFeatureState } from '@speed/auth-core'
-import type { AuthPermissionSets, AuthSession } from '@speed/auth-core'
+import { stepUpReasonOf, useAuthState, useFeatureState } from '@speed/auth-core'
+import type {
+  AuthPermissionSets,
+  AuthSession,
+  StepUpReason,
+} from '@speed/auth-core'
+import { errorCodeOf, httpStatusOf } from '@speed/ui-kit'
 import { authzSelfPermissions } from './app-api/index.js'
 import { getCurrentTenant, useCurrentTenant } from './chrome.js'
 
@@ -21,6 +26,7 @@ export interface PermissionReadState {
   readonly perms: AuthPermissionSets | null
   readonly pending: boolean
   readonly failed: boolean
+  readonly refusal: StepUpReason | null
   readonly retry: () => void
 }
 
@@ -29,6 +35,7 @@ interface PermissionOutcome {
   readonly perms: AuthPermissionSets | null
   readonly pending: boolean
   readonly failed: boolean
+  readonly refusal: StepUpReason | null
 }
 
 const NO_READ_OUTCOME: PermissionOutcome = {
@@ -36,6 +43,7 @@ const NO_READ_OUTCOME: PermissionOutcome = {
   perms: null,
   pending: false,
   failed: false,
+  refusal: null,
 }
 
 const NO_PERMISSION_READ: PermissionReadState = {
@@ -77,6 +85,7 @@ export function PlatformPermissions({
       perms: outcome.perms,
       pending: outcome.pending,
       failed: outcome.failed,
+      refusal: outcome.refusal,
       retry,
     }),
     [outcome, retry],
@@ -108,7 +117,13 @@ function usePlatformPermissions(
     const issuedSequence = sequence.current + 1
     sequence.current = issuedSequence
     if (!authenticated || !ready || tenantName === null) {
-      publish({ tenantName, perms: null, pending: false, failed: false })
+      publish({
+        tenantName,
+        perms: null,
+        pending: false,
+        failed: false,
+        refusal: null,
+      })
       return undefined
     }
     const issuedName = tenantName
@@ -122,6 +137,7 @@ function usePlatformPermissions(
       perms: null,
       pending: true,
       failed: false,
+      refusal: null,
     })
     void Promise.resolve()
       .then(() => authzSelfPermissions())
@@ -136,17 +152,20 @@ function usePlatformPermissions(
           perms: { system: answer.platform, tenant: answer.tenant },
           pending: false,
           failed: false,
+          refusal: null,
         })
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (!applies()) {
           return
         }
+        const refusal = strengthRefusalOf(error)
         publish({
           tenantName: issuedName,
           perms: null,
           pending: false,
-          failed: true,
+          failed: refusal === null,
+          refusal,
         })
       })
     return () => {
@@ -162,4 +181,8 @@ function usePlatformPermissions(
     attempt,
     publish,
   ])
+}
+
+function strengthRefusalOf(error: unknown): StepUpReason | null {
+  return httpStatusOf(error) === 401 ? stepUpReasonOf(errorCodeOf(error)) : null
 }

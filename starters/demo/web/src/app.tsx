@@ -18,8 +18,8 @@ import {
   usePermission,
 } from '@speed/auth-core'
 import { featurePresence } from '@speed/auth-core'
-import type { AuthSnapshot } from '@speed/auth-core'
-import { ACCOUNT_UI_NAMESPACE } from '@speed/account-ui'
+import type { AuthSnapshot, StepUpReason } from '@speed/auth-core'
+import { ACCOUNT_UI_NAMESPACE, StepUpDialog } from '@speed/account-ui'
 import { ImpersonationNoticeProvider } from '@speed/auth-ui'
 import { useTranslation } from '@speed/i18n'
 import { RouteGuard } from '@speed/layout-kit'
@@ -43,10 +43,12 @@ import {
   AnnouncementRegion,
   DisplayTimeZoneProvider,
   focusPageLanding,
+  PageHeader,
   useAppThemeMode,
   visuallyHiddenSx,
   WriteFeedbackPageProvider,
 } from '@speed/ui-kit'
+import type { PageHeaderBreadcrumb } from '@speed/ui-kit'
 import {
   presentDeclarations,
   RouteProvider,
@@ -287,6 +289,10 @@ function AppFrame({
       }
     })
   }, [organizationRetryInFlight, permissionRead, session])
+  const resumeOrganizationAccess = useCallback((): void => {
+    organizationRetryReturn.current = true
+    permissionRead.retry()
+  }, [permissionRead])
   useLayoutEffect(() => {
     if (
       organizationAdmission.status !== 'allowed' ||
@@ -374,23 +380,28 @@ function AppFrame({
     const hasFeature =
       presence.state === 'ready' ? presence.has : (): boolean => false
     const matchedLabel = match?.declaration.label
+    const organizationTenant =
+      organizationAdmission.status === 'allowed' ||
+      organizationAdmission.status === 'refused'
+        ? organizationAdmission.tenantName
+        : null
     const organizationRow =
-      organizationAdmission.status === 'allowed'
-        ? selfTenants.tenants.find(
-            (tenant) => tenant.name === organizationAdmission.tenantName,
+      organizationTenant === null
+        ? undefined
+        : selfTenants.tenants.find(
+            (tenant) => tenant.name === organizationTenant,
           )
-        : undefined
     const organizationName =
-      organizationAdmission.status === 'allowed'
-        ? (organizationRow === undefined
+      organizationTenant === null
+        ? ''
+        : (organizationRow === undefined
             ? null
             : (organizationRow.displayName.trim() === ''
                 ? organizationRow.name
                 : organizationRow.displayName)) ??
-          getRecordedTenantDisplayName(organizationAdmission.tenantName) ??
-          getRecordedTenantName(organizationAdmission.tenantName) ??
-          organizationAdmission.tenantName
-        : ''
+          getRecordedTenantDisplayName(organizationTenant) ??
+          getRecordedTenantName(organizationTenant) ??
+          organizationTenant
     const breadcrumbs = [
       { label: organizationName },
       ...(matchedLabel === undefined ? [] : [{ label: matchedLabel }]),
@@ -433,6 +444,15 @@ function AppFrame({
                 takeFocus={organizationRetryInFlight}
               />
             }
+          />
+        ) : organizationAdmission.status === 'refused' ? (
+          <OrganizationAccessRefused
+            reason={organizationAdmission.reason}
+            organizationName={organizationName}
+            breadcrumbs={breadcrumbs}
+            returnPath={pathname}
+            onResume={resumeOrganizationAccess}
+            returnFocus={organizationRetryReturn}
           />
         ) : organizationAdmission.status === 'failed' ? (
           <OrganizationAccessFailed
@@ -1047,7 +1067,11 @@ function AdminAreaGate({
   ) {
     return <ContactVerificationRedirect />
   }
-  if (permissionRead.failed || profile.isError) {
+  if (
+    permissionRead.failed ||
+    permissionRead.refusal !== null ||
+    profile.isError
+  ) {
     return (
       <AdminAccessFailed
         onRetry={() => {
@@ -1211,6 +1235,93 @@ function OrganizationAccessFailed({
       <ActionButton ref={retryControl} onClick={onRetry} busy={busy}>
         {t('organization.accessFailed.retry')}
       </ActionButton>
+    </Box>
+  )
+}
+
+function OrganizationAccessRefused({
+  reason,
+  organizationName,
+  breadcrumbs,
+  returnPath,
+  onResume,
+  returnFocus,
+}: {
+  readonly reason: StepUpReason
+  readonly organizationName: string
+  readonly breadcrumbs: readonly PageHeaderBreadcrumb[]
+  readonly returnPath: string
+  readonly onResume: () => void
+  readonly returnFocus: { current: boolean }
+}): ReactElement {
+  const { t } = useTranslation(DEMO_NAMESPACE)
+  const { session } = useAppServices()
+  const action = useRef<HTMLButtonElement | null>(null)
+  const [challengeOpen, setChallengeOpen] = useState(false)
+  const [leaving, setLeaving] = useState(false)
+  useLayoutEffect(() => {
+    if (!returnFocus.current) {
+      return
+    }
+    returnFocus.current = false
+    if (document.activeElement !== document.body) {
+      return
+    }
+    action.current?.focus()
+  }, [returnFocus])
+  const signInAgain = (): void => {
+    setLeaving(true)
+    void session.logout().catch(() => setLeaving(false))
+  }
+  return (
+    <Box
+      sx={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'flex-start',
+        gap: 2,
+        maxWidth: 640,
+      }}
+    >
+      <PageHeader
+        breadcrumbs={breadcrumbs}
+        title={t(`organization.refused.${reason}.title`, {
+          organization: organizationName,
+        })}
+        description={t(`organization.refused.${reason}.description`)}
+      />
+      {reason === 'mfa' ? (
+        <>
+          <ActionButton
+            ref={action}
+            emphasis="primary"
+            onClick={() => setChallengeOpen(true)}
+          >
+            {t('organization.refused.mfa.action')}
+          </ActionButton>
+          <StepUpDialog
+            open={challengeOpen}
+            reason="mfa"
+            session={session}
+            accountHref={ACCOUNT_SECTION_PATHS.security}
+            returnPath={returnPath}
+            onSuccess={() => {
+              setChallengeOpen(false)
+              onResume()
+            }}
+            onCancel={() => setChallengeOpen(false)}
+          />
+        </>
+      ) : (
+        <ActionButton
+          ref={action}
+          emphasis="primary"
+          busy={leaving}
+          onClick={signInAgain}
+        >
+          {t('organization.refused.sso.action')}
+        </ActionButton>
+      )}
     </Box>
   )
 }

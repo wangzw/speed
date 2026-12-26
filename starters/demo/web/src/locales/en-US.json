@@ -192,6 +192,18 @@
       "title": "Could not check organization access",
       "description": "We could not load what we need to open this organization. Please try again.",
       "retry": "Try again"
+    },
+    "refused": {
+      "mfa": {
+        "title": "{{organization}} requires two-step verification",
+        "description": "This organization requires members to use two-step verification. Verify once to continue; if you have no verification method yet, the dialog shows you where to add one.",
+        "action": "Verify"
+      },
+      "sso": {
+        "title": "{{organization}} requires enterprise single sign-on",
+        "description": "This organization accepts only sessions signed in through its enterprise identity provider. Sign in again with your enterprise account.",
+        "action": "Sign in again"
+      }
     }
   },
   "notFound": {

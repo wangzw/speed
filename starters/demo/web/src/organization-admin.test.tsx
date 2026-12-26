@@ -1,10 +1,13 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
+import { ApiError } from '@speed/api-client'
 import type { RequestFn } from '@speed/api-client'
 import type { AuthzTenantAdminRoleView } from './app-api/index.js'
+import { ACCOUNT_UI_NAMESPACE, accountUiResources } from '@speed/account-ui'
 import { ADMIN_UI_NAMESPACE, adminUiResources } from '@speed/admin-ui'
+import type { AuthSession, AuthnFlowState } from '@speed/auth-core'
 import { createSpeedI18n } from '@speed/product-shell/bootstrap'
 import demoEnUS from './locales/en-US.json' with { type: 'json' }
 import { PlatformPermissions } from './platform-permissions.js'
@@ -26,14 +29,21 @@ import type { TestSession } from './test-utils/session.js'
 const SELF_TENANTS_PATH = '/api/v1/auth/me/tenants'
 const PERMISSIONS_PATH = '/api/v1/authz/me/permissions'
 
-const tAdmin = createSpeedI18n({
+const textI18n = createSpeedI18n({
   supportedLanguages: ['en-US', 'zh-CN'],
   defaultLanguage: 'en-US',
   storage: null,
   urlParameterName: null,
   navigatorLanguages: [],
-  namespaces: [{ namespace: ADMIN_UI_NAMESPACE, resources: adminUiResources }],
-}).getFixedT('en-US', ADMIN_UI_NAMESPACE)
+  namespaces: [
+    { namespace: ADMIN_UI_NAMESPACE, resources: adminUiResources },
+    { namespace: ACCOUNT_UI_NAMESPACE, resources: accountUiResources },
+  ],
+})
+
+const tAdmin = textI18n.getFixedT('en-US', ADMIN_UI_NAMESPACE)
+
+const tAccount = textI18n.getFixedT('en-US', ACCOUNT_UI_NAMESPACE)
 
 const ORGANIZATION_FEATURES = readyFeatures(
   'authn.admin',
@@ -49,6 +59,7 @@ interface TenantRow {
   readonly id: string
   readonly name: string
   readonly kind: 'business' | 'personal'
+  readonly display_name?: string
 }
 
 interface PermissionAnswer {
@@ -82,6 +93,8 @@ function scriptReads(options: {
   readonly permissionsFor: PermissionsFor
   readonly roles?: readonly TenantRoleRow[]
   readonly impersonationGrant?: boolean
+  readonly factors?: readonly unknown[]
+  readonly sessionView?: Readonly<Record<string, unknown>>
 }): { readonly requested: string[] } {
   const requested: string[] = []
   const request: RequestFn = <T,>(path: string): Promise<T> => {
@@ -98,6 +111,12 @@ function scriptReads(options: {
       return Promise.resolve(
         options.permissionsFor(getCurrentTenantName()),
       ).then((answer) => answer as T)
+    }
+    if (path === '/api/v1/auth/factors' && options.factors !== undefined) {
+      return Promise.resolve({ factors: options.factors } as T)
+    }
+    if (path === '/api/v1/auth/session' && options.sessionView !== undefined) {
+      return Promise.resolve(options.sessionView as T)
     }
     if (path === '/api/v1/auth/impersonation') {
       return options.impersonationGrant === true
@@ -186,6 +205,14 @@ function mountApp(options: {
   readonly featureRetry?: () => Promise<
     ReturnType<typeof authenticatedSnapshot>['features']
   >
+  readonly factors?: readonly unknown[]
+  readonly sessionView?: Readonly<Record<string, unknown>>
+  readonly session?: Partial<
+    Pick<
+      AuthSession,
+      'startAuthenticatedFlow' | 'answerFlow' | 'abandonFlow' | 'logout'
+    >
+  >
 }): { readonly requested: string[]; readonly session: TestSession } {
   const target = options.path ?? '/'
   window.history.replaceState({}, '', target)
@@ -203,6 +230,7 @@ function mountApp(options: {
           undefined,
           options.featureRetry,
         )
+  Object.assign(session, options.session)
   renderDemoApp({
     session,
     wrap: (app) => (
@@ -1174,5 +1202,463 @@ describe('the organization admin route admission', () => {
       trail.queryByRole('link', { name: organizationName }),
     ).toBeNull()
     expect(trail.getByText(organizationName)).not.toHaveAttribute('aria-current')
+  })
+})
+
+const ACTIVE_FACTOR = {
+  id: 'factor-1',
+  kind: 'totp',
+  label: 'Authenticator app',
+  status: 'active',
+  created_at: '2026-01-01T00:00:00Z',
+}
+
+function strengthRefusal(code: string): Promise<never> {
+  return Promise.reject(new ApiError({ status: 401, code, attempts: 1 }))
+}
+
+function refusedTitle(reason: 'mfa' | 'sso', organization: string): string {
+  return demoEnUS.organization.refused[reason].title.replace(
+    '{{organization}}',
+    organization,
+  )
+}
+
+async function settlePermissionRead(requested: readonly string[]): Promise<void> {
+  await waitFor(() => expect(requested).toContain(PERMISSIONS_PATH))
+  await flushReads()
+}
+
+function scriptedStepUp(
+  onElevated: () => void,
+): Pick<AuthSession, 'startAuthenticatedFlow' | 'answerFlow' | 'abandonFlow'> {
+  return {
+    startAuthenticatedFlow: () =>
+      Promise.resolve({
+        seq: 1,
+        state: 'second',
+        next: {
+          kind: 'factor',
+          factors: [
+            { id: 'factor-1', kind: 'totp', label: 'Authenticator app' },
+          ],
+        },
+      } as AuthnFlowState),
+    answerFlow: (request) => {
+      if (request.seq === 1) {
+        return Promise.resolve({
+          seq: 2,
+          state: 'second',
+          next: {
+            kind: 'challenge',
+            fields: [{ name: 'code', kind: 'text' }],
+          },
+        } as AuthnFlowState)
+      }
+      onElevated()
+      return Promise.resolve({
+        state: 'elevated',
+        token_type: 'Bearer',
+        access_token: 'access-2',
+        expires_in: 3600,
+      } as AuthnFlowState)
+    },
+    abandonFlow: () => Promise.resolve(),
+  }
+}
+
+async function openStepUpAtCode(
+  user: ReturnType<typeof userEvent.setup>,
+): Promise<HTMLElement> {
+  await user.click(
+    await screen.findByRole('button', {
+      name: demoEnUS.organization.refused.mfa.action,
+    }),
+  )
+  const dialog = await screen.findByRole('dialog', {
+    name: tAccount('mfa.stepUp.title'),
+  })
+  await user.click(
+    await within(dialog).findByRole('button', {
+      name: tAccount('mfa.factor.kind.totp'),
+    }),
+  )
+  await user.type(
+    await within(dialog).findByLabelText(tAccount('flowStep.codeLabel')),
+    '123456',
+  )
+  return dialog
+}
+
+function expectNoFailurePage(): void {
+  expect(
+    screen.queryByRole('heading', {
+      level: 1,
+      name: demoEnUS.organization.accessFailed.title,
+    }),
+  ).toBeNull()
+  expect(
+    screen.queryByRole('button', {
+      name: demoEnUS.organization.accessFailed.retry,
+    }),
+  ).toBeNull()
+}
+
+const ACME_CORP: TenantRow = {
+  id: 'acme',
+  name: 'acme',
+  kind: 'business',
+  display_name: 'Acme Corp',
+}
+
+describe('the organization admin strength refusal', () => {
+  it('names the two-step verification refusal instead of the failure page', async () => {
+    const user = userEvent.setup()
+    const { requested } = mountApp({
+      path: '/organization/admin/invitations',
+      tenants: [ACME_CORP],
+      permissionsFor: () =>
+        strengthRefusal('authn.insufficient_user_authentication'),
+    })
+    await settlePermissionRead(requested)
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: refusedTitle('mfa', 'Acme Corp'),
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(demoEnUS.organization.refused.mfa.description),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', {
+        name: demoEnUS.organization.refused.mfa.action,
+      }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+    const trail = within(
+      screen.getByRole('navigation', { name: 'Breadcrumb' }),
+    )
+    expect(trail.getAllByRole('listitem')[0]).toHaveTextContent('Acme Corp')
+    expectNoFailurePage()
+    expect(window.location.pathname).toBe('/organization/admin/invitations')
+
+    expectOrganizationAbsent(await organizationEntry(user))
+  })
+
+  it('names the enterprise sign-in refusal instead of the failure page', async () => {
+    const user = userEvent.setup()
+    const { requested } = mountApp({
+      path: '/organization/admin/invitations',
+      tenants: [ACME_CORP],
+      permissionsFor: () => strengthRefusal('authn.sso_required'),
+    })
+    await settlePermissionRead(requested)
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: refusedTitle('sso', 'Acme Corp'),
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(demoEnUS.organization.refused.sso.description),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', {
+        name: demoEnUS.organization.refused.sso.action,
+      }),
+    ).toBeInTheDocument()
+    expectNoFailurePage()
+    expect(window.location.pathname).toBe('/organization/admin/invitations')
+
+    expectOrganizationAbsent(await organizationEntry(user))
+  })
+
+  it('opens the step-up dialog and returns focus to the action on cancel', async () => {
+    const user = userEvent.setup()
+    mountApp({
+      path: '/organization/admin/invitations',
+      tenants: [ACME_CORP],
+      factors: [ACTIVE_FACTOR],
+      permissionsFor: () =>
+        strengthRefusal('authn.insufficient_user_authentication'),
+      session: {
+        startAuthenticatedFlow: () =>
+          Promise.resolve({
+            seq: 1,
+            state: 'second',
+            next: {
+              kind: 'factor',
+              factors: [
+                { id: 'factor-1', kind: 'totp', label: 'Authenticator app' },
+              ],
+            },
+          } as AuthnFlowState),
+        abandonFlow: () => Promise.resolve(),
+      },
+    })
+    const action = await screen.findByRole('button', {
+      name: demoEnUS.organization.refused.mfa.action,
+    })
+
+    await user.click(action)
+    const dialog = await screen.findByRole('dialog', {
+      name: tAccount('mfa.stepUp.title'),
+    })
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: tAccount('mfa.stepUp.cancelLabel'),
+      }),
+    )
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(action).toHaveFocus())
+  })
+
+  it('points an account without a factor to the account security page', async () => {
+    const user = userEvent.setup()
+    mountApp({
+      path: '/organization/admin/invitations',
+      tenants: [ACME_CORP],
+      factors: [],
+      sessionView: {
+        authenticated: true,
+        session_id: 'session-1',
+        account_id: 'account-1',
+        methods: ['pwd'],
+        assurance: 'single',
+        auth_time: new Date().toISOString(),
+      },
+      permissionsFor: () =>
+        strengthRefusal('authn.insufficient_user_authentication'),
+    })
+    await user.click(
+      await screen.findByRole('button', {
+        name: demoEnUS.organization.refused.mfa.action,
+      }),
+    )
+
+    const dialog = await screen.findByRole('dialog', {
+      name: tAccount('mfa.stepUp.title'),
+    })
+    expect(
+      await within(dialog).findByText(tAccount('mfa.stepUp.noFactor')),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('link', {
+        name: tAccount('mfa.stepUp.accountSettingsLink'),
+      }),
+    ).toHaveAttribute('href', '/account/security')
+  })
+
+  it('reads the permissions again after the step-up and opens the page it was asked for', async () => {
+    const user = userEvent.setup()
+    let elevated = false
+    const { requested } = mountApp({
+      path: '/organization/admin/invitations',
+      tenants: [ACME_CORP],
+      factors: [ACTIVE_FACTOR],
+      permissionsFor: () =>
+        elevated
+          ? { platform: [], tenant: ['authn.membership.manage'] }
+          : strengthRefusal('authn.insufficient_user_authentication'),
+      session: scriptedStepUp(() => {
+        elevated = true
+      }),
+    })
+    const dialog = await openStepUpAtCode(user)
+    const readsBefore = requested.filter(
+      (path) => path === PERMISSIONS_PATH,
+    ).length
+
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: tAccount('mfa.stepUp.confirmLabel'),
+      }),
+    )
+
+    const heading = await screen.findByRole('heading', {
+      level: 1,
+      name: tAdmin('invitations.title'),
+    })
+    await waitFor(() => expect(heading).toHaveFocus())
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(
+      requested.filter((path) => path === PERMISSIONS_PATH).length,
+    ).toBeGreaterThan(readsBefore)
+    expect(window.location.pathname).toBe('/organization/admin/invitations')
+  })
+
+  it('returns focus to the action when the permissions are still refused after the step-up', async () => {
+    const user = userEvent.setup()
+    const { requested } = mountApp({
+      path: '/organization/admin/invitations',
+      tenants: [ACME_CORP],
+      factors: [ACTIVE_FACTOR],
+      permissionsFor: () =>
+        strengthRefusal('authn.insufficient_user_authentication'),
+      session: scriptedStepUp(() => undefined),
+    })
+    const dialog = await openStepUpAtCode(user)
+    const readsBefore = requested.filter(
+      (path) => path === PERMISSIONS_PATH,
+    ).length
+
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: tAccount('mfa.stepUp.confirmLabel'),
+      }),
+    )
+
+    await waitFor(() =>
+      expect(
+        requested.filter((path) => path === PERMISSIONS_PATH).length,
+      ).toBeGreaterThan(readsBefore),
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', {
+          name: demoEnUS.organization.refused.mfa.action,
+        }),
+      ).toHaveFocus(),
+    )
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(
+      screen.getByRole('heading', {
+        level: 1,
+        name: refusedTitle('mfa', 'Acme Corp'),
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps the re-login action focused and busy while the session ends', async () => {
+    const user = userEvent.setup()
+    mountApp({
+      path: '/organization/admin/invitations',
+      tenants: [ACME_CORP],
+      permissionsFor: () => strengthRefusal('authn.sso_required'),
+      session: { logout: () => new Promise<void>(() => undefined) },
+    })
+    const action = await screen.findByRole('button', {
+      name: demoEnUS.organization.refused.sso.action,
+    })
+
+    await user.click(action)
+
+    expect(action).toHaveAttribute('aria-busy', 'true')
+    expect(action).toHaveAttribute('aria-disabled', 'true')
+    expect(document.activeElement).toBe(action)
+  })
+
+  it('keeps the failure page for a 401 that names no strength requirement', async () => {
+    const { requested } = mountApp({
+      path: '/organization/admin/invitations',
+      tenants: [ACME_CORP],
+      permissionsFor: () =>
+        Promise.reject(
+          new ApiError({ status: 401, code: 'client.http.401', attempts: 1 }),
+        ),
+    })
+    await settlePermissionRead(requested)
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: demoEnUS.organization.accessFailed.title,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', {
+        name: demoEnUS.organization.accessFailed.retry,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', { name: refusedTitle('mfa', 'Acme Corp') }),
+    ).toBeNull()
+    expect(
+      screen.queryByRole('heading', { name: refusedTitle('sso', 'Acme Corp') }),
+    ).toBeNull()
+  })
+
+  it('ends the session for the enterprise sign-in without a local challenge', async () => {
+    const user = userEvent.setup()
+    const logout = vi.fn(() => Promise.resolve())
+    mountApp({
+      path: '/organization/admin/invitations',
+      tenants: [ACME_CORP],
+      factors: [ACTIVE_FACTOR],
+      permissionsFor: () => strengthRefusal('authn.sso_required'),
+      session: { logout },
+    })
+
+    await user.click(
+      await screen.findByRole('button', {
+        name: demoEnUS.organization.refused.sso.action,
+      }),
+    )
+
+    expect(logout).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByText(tAccount('mfa.stepUp.title'))).toBeNull()
+    expect(screen.queryByText(tAccount('mfa.factor.kind.totp'))).toBeNull()
+  })
+
+  it('keeps the home card under a two-step verification refusal and leads it to the refusal page', async () => {
+    const user = userEvent.setup()
+    const { requested } = mountApp({
+      tenants: [ACME_CORP],
+      permissionsFor: () =>
+        strengthRefusal('authn.insufficient_user_authentication'),
+    })
+    await screen.findByText(demoEnUS.home.heading)
+    await settlePermissionRead(requested)
+
+    const card = within(screen.getByRole('main')).queryByText(
+      demoEnUS.home.cards.organizationAdmin.title,
+    )
+    expect(card).toBeInTheDocument()
+    const anchor = card?.closest('a') ?? null
+    expect(anchor).toHaveAttribute('href', '/organization/admin/profile')
+
+    await user.click(anchor as HTMLElement)
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: refusedTitle('mfa', 'Acme Corp'),
+      }),
+    ).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/organization/admin/profile')
+  })
+
+  it('keeps the home card under an enterprise sign-in refusal', async () => {
+    const { requested } = mountApp({
+      tenants: [ACME_CORP],
+      permissionsFor: () => strengthRefusal('authn.sso_required'),
+    })
+    await screen.findByText(demoEnUS.home.heading)
+    await settlePermissionRead(requested)
+
+    expect(
+      within(screen.getByRole('main'))
+        .queryByText(demoEnUS.home.cards.organizationAdmin.title)
+        ?.closest('a'),
+    ).toHaveAttribute('href', '/organization/admin/profile')
+  })
+
+  it('drops the home card when the permission read fails for another reason', async () => {
+    const user = userEvent.setup()
+    const { requested } = mountApp({
+      tenants: [ACME_CORP],
+      permissionsFor: () =>
+        Promise.reject(
+          new ApiError({ status: 503, code: 'client.http.503', attempts: 1 }),
+        ),
+    })
+    await screen.findByText(demoEnUS.home.heading)
+    await settlePermissionRead(requested)
+
+    expectOrganizationAbsent(await organizationEntry(user))
   })
 })
