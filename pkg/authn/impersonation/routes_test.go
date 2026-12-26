@@ -273,8 +273,30 @@ func TestCarrierFailureCompensates(t *testing.T) {
 	})
 }
 
-// TestStatusReturnsTheRecordInForceAndNotFoundWithout checks that the status route answers the record in force and 404 without one.
-func TestStatusReturnsTheRecordInForceAndNotFoundWithout(t *testing.T) {
+type statusAnswer struct {
+	Grant  *AuthnImpersonationGrant `json:"grant"`
+	Limits AuthnImpersonationLimits `json:"limits"`
+}
+
+func decodeStatus(t *testing.T, w *httptest.ResponseRecorder) (statusAnswer, map[string]json.RawMessage) {
+	t.Helper()
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("the status body %q is not JSON: %v", w.Body.String(), err)
+	}
+	var body statusAnswer
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("the status body %q is not the envelope: %v", w.Body.String(), err)
+	}
+	return body, raw
+}
+
+func defaultLimits() AuthnImpersonationLimits {
+	return AuthnImpersonationLimits{MaxAuthAgeSeconds: 300, MaxTTLSeconds: 1800, MaxReasonChars: 500}
+}
+
+// TestStatusReturnsTheRecordInForceAndTheLimitsWithout checks that the status route answers 200 with the limits, with the record in force and without one.
+func TestStatusReturnsTheRecordInForceAndTheLimitsWithout(t *testing.T) {
 	onEachDialect(t, func(t *testing.T, r *rig) {
 		r.mounter.As(adminOpts()...)
 		r.p.mountRoutes()
@@ -287,19 +309,89 @@ func TestStatusReturnsTheRecordInForceAndNotFoundWithout(t *testing.T) {
 		if w.Code != http.StatusOK {
 			t.Fatalf("the status answered %d, want 200: %s", w.Code, w.Body.String())
 		}
-		var body struct {
-			Grant AuthnImpersonationGrant `json:"grant"`
+		body, raw := decodeStatus(t, w)
+		if _, present := raw["grant"]; !present || body.Grant == nil {
+			t.Fatalf("the status reads %s, want a grant", w.Body.String())
 		}
-		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
-			t.Fatalf("the status body is not the grant: %v", err)
+		if body.Grant.Target != string(targetID) || body.Grant.Tenant != tenantA || body.Grant.StartedAt == nil {
+			t.Errorf("the status grant reads %+v, want the target, the tenant and the start instant", *body.Grant)
 		}
-		if body.Grant.Target != string(targetID) {
-			t.Errorf("the status reads %+v, want the target", body.Grant)
+		if body.Limits != defaultLimits() {
+			t.Errorf("the status limits read %+v, want the declared defaults %+v", body.Limits, defaultLimits())
 		}
 
 		r.mounter.As(adminOpts(authntest.WithSession("no-record-session"))...)
-		if w := r.mounter.Do(httptest.NewRequest(http.MethodGet, "/api/v1/auth/impersonation", nil)); w.Code != http.StatusNotFound {
-			t.Errorf("the status of a session with no record answered %d, want 404", w.Code)
+		w = r.mounter.Do(httptest.NewRequest(http.MethodGet, "/api/v1/auth/impersonation", nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("the status of a session with no record answered %d, want 200: %s", w.Code, w.Body.String())
+		}
+		body, raw = decodeStatus(t, w)
+		if _, present := raw["grant"]; present || body.Grant != nil {
+			t.Errorf("the status of a session with no record carries a grant: %s", w.Body.String())
+		}
+		if body.Limits != defaultLimits() {
+			t.Errorf("the status limits read %+v, want the declared defaults %+v", body.Limits, defaultLimits())
+		}
+	})
+}
+
+// TestStatusLimitsFollowTheSettings checks that the status limits carry the tuned settings and fall back to the declared defaults outside their domain.
+func TestStatusLimitsFollowTheSettings(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		set    func(r *rig)
+		limits AuthnImpersonationLimits
+	}{
+		{
+			name: "tuned settings",
+			set: func(r *rig) {
+				r.store.set(maxTTLPath, 20*time.Minute)
+				r.store.set(maxAuthAgePath, 2*time.Minute)
+			},
+			limits: AuthnImpersonationLimits{MaxAuthAgeSeconds: 120, MaxTTLSeconds: 1200, MaxReasonChars: 500},
+		},
+		{
+			name: "settings outside their domain",
+			set: func(r *rig) {
+				r.store.set(maxTTLPath, 2*time.Hour)
+				r.store.set(maxAuthAgePath, time.Hour)
+			},
+			limits: defaultLimits(),
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			onEachDialect(t, func(t *testing.T, r *rig) {
+				c.set(r)
+				r.mounter.As(adminOpts()...)
+				r.p.mountRoutes()
+				w := r.mounter.Do(httptest.NewRequest(http.MethodGet, "/api/v1/auth/impersonation", nil))
+				if w.Code != http.StatusOK {
+					t.Fatalf("the status answered %d, want 200: %s", w.Code, w.Body.String())
+				}
+				body, _ := decodeStatus(t, w)
+				if body.Limits != c.limits {
+					t.Errorf("the status limits read %+v, want %+v", body.Limits, c.limits)
+				}
+			})
+		})
+	}
+}
+
+// TestStatusWithoutASessionAnswersTheLimits checks that a credential carrying no session answers 200 without a grant.
+func TestStatusWithoutASessionAnswersTheLimits(t *testing.T) {
+	onEachDialect(t, func(t *testing.T, r *rig) {
+		r.mounter.As(adminOpts(authntest.WithSession(""))...)
+		r.p.mountRoutes()
+		w := r.mounter.Do(httptest.NewRequest(http.MethodGet, "/api/v1/auth/impersonation", nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("the status of a credential with no session answered %d, want 200: %s", w.Code, w.Body.String())
+		}
+		body, raw := decodeStatus(t, w)
+		if _, present := raw["grant"]; present || body.Grant != nil {
+			t.Errorf("the status of a credential with no session carries a grant: %s", w.Body.String())
+		}
+		if body.Limits != defaultLimits() {
+			t.Errorf("the status limits read %+v, want the declared defaults %+v", body.Limits, defaultLimits())
 		}
 	})
 }
@@ -406,8 +498,8 @@ func TestStartOverCookiePublishesTheStartedPayload(t *testing.T) {
 	})
 }
 
-// TestStatusAnswersNotFoundForALapsedRecord checks that the status route answers 404 for a lapsed record and writes the lapse back.
-func TestStatusAnswersNotFoundForALapsedRecord(t *testing.T) {
+// TestStatusAnswersTheLimitsForALapsedRecord checks that the status route answers 200 without a grant for a lapsed record and writes the lapse back.
+func TestStatusAnswersTheLimitsForALapsedRecord(t *testing.T) {
 	onEachDialect(t, func(t *testing.T, r *rig) {
 		r.mounter.As(adminOpts()...)
 		r.p.mountRoutes()
@@ -425,8 +517,15 @@ func TestStatusAnswersNotFoundForALapsedRecord(t *testing.T) {
 		r.clock.advance(31 * time.Minute)
 		r.mounter.As(impersonatingOpts(sessionBackend)...)
 		w := r.mounter.Do(httptest.NewRequest(http.MethodGet, "/api/v1/auth/impersonation", nil))
-		if w.Code != http.StatusNotFound {
-			t.Fatalf("the status of a lapsed record answered %d, want 404: %s", w.Code, w.Body.String())
+		if w.Code != http.StatusOK {
+			t.Fatalf("the status of a lapsed record answered %d, want 200: %s", w.Code, w.Body.String())
+		}
+		answer, raw := decodeStatus(t, w)
+		if _, present := raw["grant"]; present || answer.Grant != nil {
+			t.Errorf("the status of a lapsed record carries a grant: %s", w.Body.String())
+		}
+		if answer.Limits != defaultLimits() {
+			t.Errorf("the status limits read %+v, want the declared defaults %+v", answer.Limits, defaultLimits())
 		}
 		if ended, _, _ := r.stored(body.Grant.ID); ended == nil {
 			t.Error("the status read left the lapsed record unended")

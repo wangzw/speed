@@ -127,7 +127,7 @@ type Impersonation interface {
 | 方法与路径 | 访问 | 要求与应答 |
 |---|---|---|
 | `POST B/impersonation` | Required | CSRF；请求体 `{"account","tenant","reason","ttl_seconds"}`，其中 `tenant` 是租户名称；处理器经可选的 `authn.TenantDirectory` 把它换成内部标识后调用 `Start`，解析不到或目录缺席时按目标不在该租户拒绝，绝不把名字当标识。`Start` 成功后由处理器挂接载体并发事件（见“开始的顺序”）。cookie 凭据下应答带 `{grant:{id, target, tenant, ends_at}}`，换出的会话令牌经 `Sessions.SetCookie` 写出；Bearer（[REF-rfc6750](../../../references.md)）凭据下应答另带一枚代为操作访问令牌。 |
-| `GET B/impersonation` | Required，`Impersonable` | 返回当前会话上的代为操作状态；会话上没有有效的记录时 404（裸 404，不带问题码）。 |
+| `GET B/impersonation` | Required，`Impersonable` | 返回当前会话上的代为操作状态，总是 200。会话上有有效的记录时带 `grant`（字段同开始应答，另带 `started_at`）；没有有效的记录时不带 `grant`，包括记录在这次读里判为失效而结束、凭据没有会话可读。两种情形都带 `limits`：`max_auth_age_seconds` 与 `max_ttl_seconds` 是 `Start` 此刻执行的 `authn.impersonation.max-auth-age` 与 `authn.impersonation.max-ttl`，经同一个设置读取，读不出或越界时同为声明的缺省值；`max_reason_chars` 是理由去首尾空白后按码点计的上限 500。客户端据 `limits` 在发起之前说明与提示，不据它放行。 |
 | `DELETE B/impersonation` | Required，`Impersonable` | CSRF；调用 `End`，代为操作身份下允许；cookie 凭据下处理器随后清除会话上的记录标识，不换令牌、不写 cookie；Bearer 凭据下只结束记录。 |
 
 `GET` 与 `DELETE` 登记为 `Impersonable`，使代为操作中的管理员总能查看并结束代为操作。本模块的挂载端（普通作用域的 `authn.gate.mount.endpoints.default`）不得是准入层所守的端：准入层对“代为操作身份且无租户上下文”答 404，会让结束代为操作都做不到。本模块在自己的 `Start` 里核对 `ScopeGuard.Covers(mount.endpoints.default)` 为假，为真即 `ErrInvalidConfig`（这既是所需依赖的用武之地，也使一段只被挂错端的装配当场失败）；网关在启动阶段的校验里对同一规则再核一次（[design-authn-gate](design-authn-gate.md)）。
@@ -137,7 +137,7 @@ type Impersonation interface {
 **本模块以[静态特性](../../../glossary.md) `authn.impersonation` 声明 `B/impersonation` 这组路由。** 描述符的 `Resources` 带 `feature.Spec{Name: "authn.impersonation"}`（[feature](../design-feature.md)）。这个特性在场，表示本进程挂出“路由”一节的全部路由。路由无条件挂出：`mount.Mounter` 在 `Requires` 里，模块进入启用集即挂出它们，挂与不挂不另取决于配置或装配，所以声明为静态特性符合架构不变量 18（[architecture](../../architecture.md#架构不变量)）。
 
 - **`Decider` 与 `Tokens` 缺席不改变路由集，不另立特性名。** 它们只改变路由的应答：`Decider` 缺席即全拒，`Tokens` 缺席时只有 cookie 凭据下的开始可用。
-- **代为操作的设置不发布。** `authn.impersonation.max-ttl` 与 `authn.impersonation.max-auth-age` 是参数，由 `Start` 逐次执行（“结构性限制”）。
+- **代为操作的设置不发布为特性。** `authn.impersonation.max-ttl` 与 `authn.impersonation.max-auth-age` 是参数，由 `Start` 逐次执行（“结构性限制”）。它们此刻的取值经 `GET B/impersonation` 的 `limits` 交给客户端，供发起之前的说明与提示，不进特性文档。
 - **记录的管理面不由本特性代表。** 列出与撤销记录的路由归 `authn.admin`，以它的条件特性 `authn.admin.impersonations` 声明（[design-authn-admin](design-authn-admin.md)）。
 - **特性名属于对外接口。** 前端经生成的特性名类型引用 `authn.impersonation`，改名、撤去或改变它所指的路由组是宿主可见的破坏性变更。
 
@@ -560,7 +560,7 @@ flowchart TD
 |---|---|---|---|
 | `ErrImpersonationRestricted` | 开始时违反发起者、目标、参数三组的条件，强认证类条件、`Seasoned` 与没有会话可绑除外（不区分是哪一条）；代为操作期间 authn 的处理器自检被拒 | 403 `impersonation-restricted` | 拒 |
 | `ErrImpersonationActive` | 同一发起者会话上已有未结束的有效记录：并发组的先检，或部分唯一索引冲突 | 409 | 拒 |
-| `ErrNotImpersonating` | 结束时会话上没有未结束的记录；撤销的记录不存在；查询时会话上没有有效记录 | 404（裸 404，不带问题码） | 拒 |
+| `ErrNotImpersonating` | 结束时会话上没有未结束的记录；撤销的记录不存在 | 404（裸 404，不带问题码） | 拒 |
 | `ErrImpersonationNeedsSession` | 调用方没有会话可绑 | 403 `impersonation-restricted`，与 `ErrImpersonationRestricted` 对外不区分 | 拒 |
 | `ErrStepUpRequired` | 发起者的保障等级、新鲜度、`Local` 或认证方式集不满足 | 401 `insufficient_user_authentication` | 拒 |
 | `ErrFactorNotSeasoned` | 发起者名下没有启用已满 `sensitive-min-age` 的非短信因素（`Seasoned` 为假），在上一行的各项都满足之后判定 | 403 `factor-not-seasoned` | 拒 |

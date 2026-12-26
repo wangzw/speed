@@ -62,6 +62,14 @@ func currentGrant(g authn.ImpersonationGrant, tenantName string) AuthnImpersonat
 	}
 }
 
+func (m *product) statusLimits() AuthnImpersonationLimits {
+	return AuthnImpersonationLimits{
+		MaxAuthAgeSeconds: int64(m.settings.maxAuthAge() / time.Second),
+		MaxTTLSeconds:     int64(m.settings.maxTTL() / time.Second),
+		MaxReasonChars:    maxReasonRunes,
+	}
+}
+
 func (m *product) handleStart(ctx context.Context, in startInput, _ *speedhttp.Meta) (speedhttp.Reply, error) {
 	id, ok := authn.FromContext(ctx)
 	if !ok {
@@ -136,29 +144,30 @@ func (m *product) handleStatus(ctx context.Context, _ struct{}, _ *speedhttp.Met
 	if !ok {
 		return nil, m.unauthorized()
 	}
+	limits := m.statusLimits()
 	if id.Session() == "" {
-		return speedhttp.EmptyReply(http.StatusNotFound), nil
+		return speedhttp.JSONReply(http.StatusOK, AuthnImpersonationGrantEnvelope{Limits: limits}), nil
 	}
 	g, found, err := m.store.unendedForSession(ctx, id.Session())
 	if err != nil {
 		return nil, m.routeFailure("reading the impersonation of a session", err)
 	}
 	if !found {
-		return speedhttp.EmptyReply(http.StatusNotFound), nil
+		return speedhttp.JSONReply(http.StatusOK, AuthnImpersonationGrantEnvelope{Limits: limits}), nil
 	}
 	g, active, err := m.Active(ctx, g.ID)
 	if err != nil {
 		return nil, m.routeFailure("reading an impersonation record", err)
 	}
 	if !active {
-		return speedhttp.EmptyReply(http.StatusNotFound), nil
+		return speedhttp.JSONReply(http.StatusOK, AuthnImpersonationGrantEnvelope{Limits: limits}), nil
 	}
 	tenantName, nameErr := m.nameOf(ctx, g.Tenant)
 	if nameErr != nil {
 		return nil, m.routeFailure("reading the tenant's name", nameErr)
 	}
 	grant := currentGrant(g, tenantName)
-	return speedhttp.JSONReply(http.StatusOK, AuthnImpersonationGrantEnvelope{Grant: &grant}), nil
+	return speedhttp.JSONReply(http.StatusOK, AuthnImpersonationGrantEnvelope{Grant: &grant, Limits: limits}), nil
 }
 
 func (m *product) handleEnd(ctx context.Context, _ struct{}, _ *speedhttp.Meta) (speedhttp.Reply, error) {

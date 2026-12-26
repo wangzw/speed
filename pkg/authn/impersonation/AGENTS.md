@@ -102,6 +102,11 @@ The API is the package's godoc.
   The ordinary scope's mount endpoint (`authn.gate.mount.endpoints.default`)
   may not be one the admission layer guards, which the module's `Start` refuses
   with `ErrInvalidConfig`.
+- **The status route always answers 200.** `GET /impersonation` carries `grant`
+  only while a record is in force on the session, and carries `limits` either
+  way: the `max-auth-age` and `max-ttl` values `Start` enforces at that moment,
+  read through the same settings reader, and the reason's 500 code-point bound.
+  A client states them before a start and never decides on them.
 - **An unverified self-registration cannot start an impersonation.** The first
   condition of the actor's group reads `SignupVerification.SignupStateOf` and
   answers `ErrContactRequired` (`403 contact-required`) when the state is
