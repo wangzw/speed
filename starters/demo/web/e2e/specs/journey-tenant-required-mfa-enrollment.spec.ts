@@ -222,3 +222,35 @@ test('tenant-required-mfa-enrollment: a required factor is enrolled, the passwor
     await expect(homeHeading(page)).toBeVisible()
   })
 })
+
+test.describe('a platform-wide requirement', () => {
+  test.use({ tenantRequireMFA: false, platformRequireMFA: true })
+
+  test("tenant-required-mfa-enrollment: a platform-wide requirement is explained as this site's and names no organization", async ({
+    demo,
+  }) => {
+    test.setTimeout(scaledTimeout(180_000))
+    const { page, accounts } = demo
+
+    await accounts.signIn({
+      identifier: MEMBER.username,
+      password: MEMBER.password,
+    })
+
+    const enroll = stepGroup(page, copy('authUi', 'signInFlow.enrollTitle'))
+    await expect(enroll).toBeVisible()
+    await expect(
+      enroll.getByText(copy('authUi', 'signInFlow.enrollRequiredBySite'), {
+        exact: true,
+      }),
+    ).toBeVisible()
+    await expect(
+      enroll.getByText(
+        copy('authUi', 'signInFlow.enrollRequiredBy', {
+          organizations: TENANT,
+        }),
+        { exact: true },
+      ),
+    ).toHaveCount(0)
+  })
+})
