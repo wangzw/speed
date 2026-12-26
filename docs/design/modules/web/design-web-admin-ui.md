@@ -656,26 +656,26 @@ graph TD
 | | 平台模式 | 租户模式 |
 |---|---|---|
 | 挂载 | 声明 `service-accounts` 的视图直接挂载 | 包装页 `OrganizationServiceAccountsPage` 把当前租户按租户模式交给它 |
-| 归属 | 恒为 `system` 组织；不渲染租户选择器，不读平台名册 | 宿主给出的当前租户 |
+| 归属 | 恒为 `system` 组织；不渲染租户选择器；调用方持有平台的名册读权限时读 `system` 的名册记录取显示名，用于页头说明、创建面板与详情的所属组织 | 宿主给出的当前租户 |
 | 读写路径 | `/api/v1/system/auth/service-accounts` | `/api/v1/tenants/{tenant}/service-accounts` |
 | 权限码（数据） | `authn.account.read` | `authn.tenant.client.manage` |
 | 角色绑定 | 平台侧的绑定读写（平台权限页所用的同一批） | 租户侧的绑定读写（成员管理面板所用的同一批） |
 | 查询键 | 不带租户段 | 以当前租户为最外层段 |
 
-**列表。** 页型是列表页：页头以 `AdminPageHeader` 开篇，页头操作有“新建”，数据表列为显示名（主辨识列，不设优先级）、状态（`high`）与建立时间，经 `TablePager` 游标分页（`count` 取 -1，规则同账户页的列表）。列表只列归属租户的服务账户：平台模式只列 `system` 组织的，业务组织的服务账户由平台管理面的账户页按类型筛选查看。平台模式的页头带刷新动作，位置与范围照“页的刷新动作”；租户模式不设。“新建”只收显示名，去掉首尾空白后为空时提交呈不可用（仍可聚焦）并说明原因；它打开创建面板，面板的打开、未保存守卫与成功文案在 `onExited` 之后写入的规则同账户创建面板。
+**列表。** 页型是列表页：页头以 `AdminPageHeader` 开篇，页头操作有“新建服务账户”，数据表列为显示名（主辨识列，不设优先级）、标识（只显示前 8 个字符，完整值经 `cellFullValue` 给出悬停标题与复制控件；设 `medium`，是“标识符列设 `low`”的例外，因为工具要用的正是它）、状态（`high`）与建立时间，经 `TablePager` 游标分页（`count` 取 -1，规则同账户页的列表）。没有服务账户时，空态用一句话说明服务账户的用途，并给出“新建服务账户”，与页头按钮打开同一个创建面板：租户模式说它给脚本、CI 这类工具调用本组织的接口，平台模式说它给运维脚本这类工具调用平台管理接口。平台模式的页头另有一句说明：这些服务账户属于平台组织（写 `system` 的显示名，取法同详情里的所属组织），可以绑定平台角色、取得平台权限，业务组织的服务账户不在这里列出；租户模式不设这句，当前组织已写在侧栏顶部。列表写入的结果区在页头之下、表格之上。列表只列归属租户的服务账户：平台模式只列 `system` 组织的，业务组织的服务账户由平台管理面的账户页按类型筛选查看。平台模式的页头带刷新动作，位置与范围照“页的刷新动作”；租户模式不设。“新建服务账户”只收显示名，去掉首尾空白后为空时提交呈不可用（仍可聚焦）并说明原因；它打开 `medium` 档的创建面板，面板里说明建立之后可以绑定角色、签发服务密钥，平台模式另写明它将属于平台组织，未保存守卫同账户创建面板。创建成功后创建面板关闭，在它的 `onExited` 之后打开新账户的详情面板，成功文案写在详情面板顶部的结果区，不写进列表；之后关闭详情时焦点回到这一行的“管理”。
 
-**详情面板。** 行的“管理”打开侧边面板，面板的打开、所选账户的存续、反馈随发起处与 `busy` 的规则同账户详情面板（见“账户页的详情与创建面板”）。标题是服务账户的显示名，不含标识。面板按节划分作用域，各节如下。
+**详情面板。** 行的“管理”打开侧边面板，面板的打开、所选账户的存续、反馈随发起处与 `busy` 的规则同账户详情面板（见“账户页的详情与创建面板”）。标题是服务账户的显示名，不含标识。面板按节划分作用域，各节如下。节标题是 `h3`，加粗，字号比面板标题小，节与节之间以分隔线隔开；按钮只有三种外形：实心（每节至多一个主操作）、文字（普通操作）与描边（复制控件，以及红色描边的危险操作：停用、解绑、撤销、删除）。
 
-- **只读字段。** 标识、所属组织与建立时间。标识带复制控件：工具以它作客户端标识换取访问令牌（[authn-serviceaccount](../authn/design-authn-serviceaccount.md#两种用法)）。所属组织在两种模式下都显示，租户模式下恒为当前组织。
+- **只读字段。** 标识、所属组织与建立时间，三行都用 `DefinitionRow` 呈现，标签是 `dt`、值是 `dd`。标识用等宽字体并带复制控件：工具以它作客户端标识换取访问令牌（[authn-serviceaccount](../authn/design-authn-serviceaccount.md#两种用法)）。所属组织在两种模式下都显示，写组织的显示名：租户模式在调用方持有 `tenant.profile.read` 时读组织资料，平台模式在调用方持有名册读权限时读 `system` 的名册记录；读在途、失败、无权或显示名为空时写名称。
 - **显示名。** 可改，保存只改显示名。
-- **状态。** 启用与停用的切换。
-- **角色。** 列出服务账户持有的角色，可绑定与解绑。控件的三档权限规则、角色下拉与解绑确认同成员管理面板的角色部分；三档所看的权限码，租户模式是 `authz.tenant.role.read` 与 `authz.tenant.role.manage`，平台模式是 `authz.role.read` 与 `authz.role.manage`。绑定与解绑的判定由服务端按该作用域对用户账户的同一套规则做出。租户模式的规则含子集规则，绑定前的防提权预检同成员管理面板的角色部分，比较当前租户的权限集（REQ-service-account-024、REQ-service-account-025）；平台模式按平台绑定路由的规则判定，那里没有子集规则，页面也不做这条预检，服务密钥能做什么仍由签发时的防提权判定约束（REQ-service-account-026）。
-- **服务密钥。** 表列为标签、签发者与状态（REQ-service-account-028）。标签是主辨识列，不设优先级；标签之下逐行写建立时间、到期时间与最近使用时间，每行以名称起头（“到期时间：永不到期”），三项因此在详情面板的任何宽度都可见：面板最宽 52rem，内容区到不了 `low` 列显示所需的 1152px。签发者设 `high`，面板内容区窄于 `sm`（窄屏下面板占满视口）时先让出；状态与操作不设优先级。签发者列渲染 `issued_by_name`，视图带 `issued_by_username` 时其后插入用户名，`issued_by_name` 缺席时渲染空值占位，不渲染账户标识；`expires_at` 为 `null` 读作“永不到期”，`last_used_at` 为 `null` 读作“从未使用”，不把空值渲染成时刻；状态渲染服务端判定的 `status`（`active`、`expired`、`revoked`），不用浏览器时钟推算到期。签发表单收标签与可选的到期时间；到期时间是本地日期时间读数，按显示时区经 `wallClockToInstant` 换算成时刻送出，换算不出时刻时不发请求，规则同审计筛选的时间字段。页面不读密钥最长有效期的设置，不预判到期时间是否合规，由服务端拒绝。撤销经单次确认，确认文案说明该密钥与它此前换得的访问令牌立即失效；已撤销的行不渲染撤销控件。
-- **删除。** 经一次确认，对话框带一个必须勾选的“我了解上述后果，这项操作不能撤销”，确认文案说明一并移除服务账户的服务密钥与角色绑定，且不可撤销（REQ-service-account-008）。删除落地后面板关闭，成功文案作为页面级作用域的写入，在面板 `onExited` 之后落在列表之下。
+- **状态。** 启用与停用的切换。停用是危险样式，旁边写明停用后它的服务密钥立即不能再用来换取访问令牌或直接调用接口；结果句写出新状态。
+- **角色。** 列出服务账户持有的角色，可绑定与解绑。控件的三档权限规则、角色下拉与解绑确认同成员管理面板的角色部分；三档所看的权限码，租户模式是 `authz.tenant.role.read` 与 `authz.tenant.role.manage`，平台模式是 `authz.role.read` 与 `authz.role.manage`。绑定与解绑的判定由服务端按该作用域对用户账户的同一套规则做出。租户模式的规则含子集规则，绑定前的防提权预检同成员管理面板的角色部分，比较当前租户的权限集（REQ-service-account-024、REQ-service-account-025）；平台模式按平台绑定路由的规则判定，那里没有子集规则，页面也不做这条预检，服务密钥能做什么仍由签发时的防提权判定约束（REQ-service-account-026）。角色下拉的每一项以角色名为首行，次行是角色的说明与权限数，内建角色另带标记；选中的角色没有任何权限时，下拉之下提示绑定后工具什么也做不了，绑定仍可进行。
+- **服务密钥。** 表列为标签、签发者与状态（REQ-service-account-028）。标签是主辨识列，不设优先级；标签之下逐行写建立时间、到期时间与最近使用时间，每行以名称起头（“到期时间：永不到期”），三项因此在详情面板的任何宽度都可见：面板最宽 52rem，内容区到不了 `low` 列显示所需的 1152px。签发者设 `high`，面板内容区窄于 `sm`（窄屏下面板占满视口）时先让出；状态与操作不设优先级。签发者列渲染 `issued_by_name`，视图带 `issued_by_username` 时其后插入用户名，`issued_by_name` 缺席时渲染空值占位，不渲染账户标识；`expires_at` 为 `null` 读作“永不到期”，`last_used_at` 为 `null` 读作“从未使用”，不把空值渲染成时刻；状态渲染服务端判定的 `status`（`active`、`expired`、`revoked`），不用浏览器时钟推算到期。本节依次是签发表单、签发的结果区、一次性密钥面板、表格与撤销的结果区；没有密钥时表格的位置只写一行“还没有服务密钥”。已撤销与已过期的行，除状态格外都降为次要文字色。签发表单收标签与可选的到期时间；到期时间是本地日期时间读数，按显示时区经 `wallClockToInstant` 换算成时刻送出，换算不出时刻时不发请求，规则同审计筛选的时间字段。页面不读密钥最长有效期的设置，不预判到期时间是否合规，由服务端拒绝。撤销经单次确认，确认文案说明该密钥与它此前换得的访问令牌立即失效；已撤销的行不渲染撤销控件。
+- **删除。** 经一次确认，对话框带一个必须勾选的“我了解上述后果，这项操作不能撤销”，确认文案说明一并移除服务账户的服务密钥与角色绑定，且不可撤销（REQ-service-account-008）。删除落地后面板关闭，成功文案作为页面级作用域的写入，在面板 `onExited` 之后落在页头之下的列表结果区。
 
 **加强认证。** 签发密钥、撤销密钥、停用与删除经加强认证门控：写被答 401 要求加强认证时打开加强认证对话框，挑战成功后重放该写恰好一次（REQ-service-account-029）。启用与停用共用一条状态写入，同经门控；改显示名不经门控。
 
-**新签发的服务密钥值由页面自持。** 签发成功的应答带一次性的密钥值，用 [ui-kit](design-web-ui-kit.md) 的 `OneTimeValuePanel` 展示，面板的状态由 `ServiceAccountsPage` 持有，不在 `useWriteFeedback` 的槽里，也不放在随关闭卸载的面板内容里；它渲染在服务密钥一节的控件组之下，提示该值只显示一次（REQ-service-account-014）。面板保留到操作者显式关闭或离开页面，再次签发时新值替换旧值。详情面板内展示着未关闭的密钥值时，关闭请求（按钮、Escape、遮罩点击）先经 `ConfirmDialog`（默认变体）确认放弃：确认则关闭并丢弃，取消则面板保持，密钥值仍在（REQ-service-account-015）。
+**新签发的服务密钥值由页面自持。** 签发成功的应答带一次性的密钥值，用 [ui-kit](design-web-ui-kit.md) 的 `OneTimeValuePanel` 展示，面板的状态由 `ServiceAccountsPage` 持有，不在 `useWriteFeedback` 的槽里，也不放在随关闭卸载的面板内容里；它紧跟在签发表单与签发的结果区之下、表格之前，首行（`OneTimeValuePanel` 的 `title`）写明这把密钥只显示这一次（REQ-service-account-014）。面板保留到操作者显式关闭或离开页面，再次签发时新值替换旧值。详情面板内展示着未关闭的密钥值时，关闭请求（按钮、Escape、遮罩点击）与密钥面板自己的“关闭”都先经同一个 `ConfirmDialog`（默认变体）确认：确认框写明关闭后无法再次查看这把密钥，而密钥本身仍然有效；确认则丢弃密钥值，由关闭详情发起的那一次同时关闭面板；取消则一切保持，密钥值仍在（REQ-service-account-015）。
 
 **写入失败的呈现。** 服务密钥与服务账户写入被拒的问题码，其呈现见“写入的反馈与读的刷新”的写入失败文案与“错误与失败语义”。
 
@@ -843,6 +843,7 @@ graph TD
 | 服务账户页签发、撤销、停用与删除经加强认证门控重放 | 已实现 | `web/packages/admin-ui/src/ServiceAccountsPage.tsx` `ServiceAccountDetailWrites`；`web/packages/admin-ui/src/internal/service-account-secrets.tsx` `ServiceAccountSecretsSection`；测试 `web/packages/admin-ui/src/ServiceAccountsPage.test.tsx`、`internal/service-account-secrets.test.tsx` |
 | 平台管理面的服务账户声明 `serviceAccountsAdminRoutes` 与导航项 | 已实现 | `web/packages/admin-ui/src/routes.tsx` `serviceAccountsAdminRoutes`；`web/packages/admin-ui/src/internal/icons.tsx` `ServiceAccountsIcon`；测试 `web/packages/admin-ui/src/routes.test.tsx` |
 | 组织管理面的服务账户声明、包装页 `OrganizationServiceAccountsPage` 与组织操作束的服务账户成员 | 已实现 | `web/packages/admin-ui/src/organization-routes.tsx` `organizationAdminRoutes`；`web/packages/admin-ui/src/organization-pages.tsx` `OrganizationServiceAccountsPage`；`web/packages/admin-ui/src/organization-operations.tsx` `OrganizationAdminOperations`、`organizationAdminOperations`；`web/packages/admin-ui/src/operations.tsx` `AdminOperations`、`adminOperations`；测试 `web/packages/admin-ui/src/organization-surface.test.tsx`、`organization-operations.test.tsx`、`internal/service-account-operations.test.tsx` |
+| 服务账户页：空态说明与新建入口、`medium` 档创建面板与建成后打开详情、标识列、详情顶部“标签：值”与组织显示名、节标题与三种按钮外形、停用的危险样式、角色下拉的说明与权限数、一次性密钥紧跟签发表单并与关面板同一个确认、空密钥一行字、终态行降色、平台模式的页头说明与按模式的空态和创建说明 | 已实现 | `web/packages/admin-ui/src/ServiceAccountsPage.tsx` `ServiceAccountsPage`；`web/packages/admin-ui/src/internal/service-account-roles.tsx`；`web/packages/admin-ui/src/internal/service-account-secrets.tsx` `ServiceAccountSecretsSection` |
 | `secret-expiry-required`、`secret-expiry-too-long`、`secret-escalation`、`service-account-membership` 与 `service-account-no-login` 的失败文案 | 已实现 | `web/packages/admin-ui/src/internal/error-text.ts` `ERROR_TEXT_CODES`；`web/packages/admin-ui/src/locales/zh-CN.json`、`en-US.json` `errors.authn.*` |
 | 409 `owner-not-user` 的失败文案（平台转移对话框按 `tenant.owner_not_user` 识别） | 已实现 | `web/packages/admin-ui/src/internal/tenant-lifecycle.tsx` `transferFailureText`；`web/packages/admin-ui/src/internal/error-text.ts` `ERROR_TEXT_CODES`；`web/packages/admin-ui/src/locales/zh-CN.json`、`en-US.json` `errors.tenant.owner_not_user` |
 | 角色页使用情况的服务账户标记与成员数只计用户账户 | 已实现 | `pkg/authz/admin/role.go` `(*product).roleMemberCounts`；`pkg/authz/tenantadmin/views.go` `(*product).roleMemberCounts`；`pkg/authz/admin/role_counts_test.go`；`pkg/authz/tenantadmin/role_bindings_test.go`；`web/packages/admin-ui/src/internal/roles/RoleUsageSection.tsx` `RoleUsageSection`；`web/packages/admin-ui/src/internal/service-account-marker.tsx` `ServiceAccountMarker`；`web/packages/admin-ui/src/locales/zh-CN.json`、`en-US.json` `serviceAccounts.marker`；测试 `web/packages/admin-ui/src/OrganizationRolesPage.test.tsx` |
