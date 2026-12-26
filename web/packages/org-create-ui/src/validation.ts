@@ -28,11 +28,12 @@ export const EMPTY_ORGANIZATION_CREATE_VALUES: OrganizationCreateValues = {
 export type OrganizationCreateField = keyof OrganizationCreateValues
 
 /** A violation shown on a field, keyed to a validation message leaf.
- * `nameTaken` only ever comes from the server's answer. */
+ * `nameTaken` and `nameRetired` only ever come from the server's answer. */
 export type OrganizationCreateViolation =
   | 'required'
   | 'nameShape'
   | 'nameTaken'
+  | 'nameRetired'
   | 'nameReserved'
   | 'displayNameTooLong'
   | 'descriptionTooLong'

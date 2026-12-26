@@ -20,6 +20,7 @@
     "required": "此项为必填。",
     "nameShape": "请使用 3\u2060～\u206063 个小写字母、数字或连字符，并以字母或数字开头。",
     "nameTaken": "该名称已被其他组织占用，请换一个。",
+    "nameRetired": "这个名称属于一个已删除的组织，不能再次使用。",
     "nameReserved": "该名称已被系统保留，请换一个。",
     "displayNameTooLong": "显示名请控制在 100 个字符以内。",
     "descriptionTooLong": "描述请控制在 500 个字符以内。",

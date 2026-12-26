@@ -154,6 +154,30 @@ describe('OrganizationCreateForm', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('renders the retired-name violation in both languages', () => {
+    const props = {
+      mode: 'platform' as const,
+      values: { ...EMPTY_ORGANIZATION_CREATE_VALUES, name: 'gone' },
+      onChange: () => undefined,
+      violations: { name: 'nameRetired' as const },
+      submitLabel: 'Create organization',
+      onSubmit: () => undefined,
+    }
+    const first = renderWithProviders(<OrganizationCreateForm {...props} />, {
+      language: 'zh-CN',
+    })
+    expect(
+      screen.getByLabelText(zhCN.fields.name),
+    ).toHaveAccessibleDescription(zhCN.validation.nameRetired)
+    first.unmount()
+    renderWithProviders(<OrganizationCreateForm {...props} />, {
+      language: 'en-US',
+    })
+    expect(
+      screen.getByLabelText(enUS.fields.name),
+    ).toHaveAccessibleDescription(enUS.validation.nameRetired)
+  })
+
   it('renders the standing hint when the field carries no violation', () => {
     renderWithProviders(<ControlledForm mode="self-service" />, {
       language: 'zh-CN',
