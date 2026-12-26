@@ -487,6 +487,7 @@ var exportedSurface = []string{
 	"field SessionInfo.Account",
 	"field SessionInfo.Assurance",
 	"field SessionInfo.AuthTime",
+	"field SessionInfo.Client",
 	"field SessionInfo.CreatedAt",
 	"field SessionInfo.CredentialID",
 	"field SessionInfo.ExpiresAt",

@@ -83,7 +83,7 @@ type Sessions interface {
 |---|---|
 | `Create` | 建一个 `browser`、`token` 或 `workload` 种会话；`service` 种被拒绝，只经 `ForCredential` 建。方式集须是该种会话能承载的：`workload` 种恰为 `[workload]`，其余种类不含 `workload`；`client-secret` 只属于 `service` 种，其余种类不得含它，否则 `ErrInvalidArgument`。`Issued.Token` 是秘密，只此一次交出：`browser` 种是 cookie 的值，其余种类为空。期限由 `Create` 统一计算（见“期限的计算”）。属性集越过根包规定的界限，或载荷超过 8 KiB，或 `browser` 种带了限定租户，或 `workload` 种没有限定租户，以 `ErrInvalidArgument` 拒绝写入。账户的 `browser` 与 `token` 种会话数超过 `max-per-account` 时，撤销该账户最久未使用的会话；建 `workload` 种会话不占名额，也不撤销任何会话。 |
 | `Get` | 按公开标识读一行，含已撤销与已过期的行；没有则 `ErrSessionNotFound`。 |
-| `List` | 只含该账户活的 `browser` 与 `token` 种；`service` 与 `workload` 种不列出。 |
+| `List` | 只含该账户活的 `browser` 与 `token` 种；`service` 与 `workload` 种不列出。每行与 `Get` 读出的一样带 `Client`，即建会话时记下的来源地址与用户代理，供本人会话列表与管理面列出他人会话时展示。 |
 | `RevocableSessions` | 交出该账户未撤销的 `browser` 与 `token` 行，条件是 `RevokeAccount` 的那一条。`except` 为空时读到的集合就是那条语句改动的集合，管理面的批量撤销读它正是为此；`except` 非空时它不扣掉那一个，读到的集合大于被改动的集合。已过期而未撤销的行在其中：那条语句会结束它，按行写审计的调用方因此得点名它。`service` 与 `workload` 种不在其内。 |
 | `Revoke` | 幂等。置 `revoked_at` 与 `revoke_reason`，清本副本缓存，发布 `authn.session.revoked`。刷新令牌随之失效：刷新每次都核对会话行，本方法不级联写刷新令牌表。对 `service` 种的行同样置 `revoked_at`，之后 `ForCredential` 对该密钥返回 `ErrSessionRevoked`；令牌的撤销接口对 `service` 种访问令牌与服务密钥都是无操作，持有它们的人走不到这一路径。 |
 | `RevokeAccount` | 对该账户的 `browser` 与 `token` 种做一条 `UPDATE`；`except` 非空则保留那一个会话，为空则全撤；交出撤销的标识。`service` 与 `workload` 种不在其内：它们属于服务账户，随账户停用失效。 |
@@ -344,6 +344,7 @@ type SessionInfo struct {
 	ImpersonationID string
 	CredentialID    string    // service 种：对应的服务密钥标识
 	OAuthClient     OAuthClient
+	Client          ClientInfo // 建会话时记下的来源地址与用户代理，仅供展示
 	CreatedAt       time.Time
 	LastSeenAt      time.Time
 	ExpiresAt       time.Time // service 种可为零值，表示随密钥
@@ -649,7 +650,7 @@ stateDiagram-v2
 
 - **会话令牌没有设备或网络绑定。** 令牌在 `HttpOnly` cookie 里，脚本读不到，但注入的脚本能借浏览器发出同源请求；窃取者可在会话有效期内使用它。缩短期限与 `same-site=strict` 是缓解，不是保证。
 - **实际空闲超时可能比 `idle-timeout` 长至多一个 `touch-interval`。**
-- **`ClientInfo.IP` 在未配置可信代理而位于代理之后时是代理地址。** 入口模块默认不信任任何代理，`c.ClientIP()` 只在端或它继承的模块级默认列出可信代理时才从转发头取地址；列出会话时的来源地址仅供展示。
+- **`ClientInfo.IP` 在未配置可信代理而位于代理之后时是代理地址。** 入口模块默认不信任任何代理，`c.ClientIP()` 只在端或它继承的模块级默认列出可信代理时才从转发头取地址；列出会话时的来源地址仅供展示，本人会话列表与管理面列出他人会话时都是如此。
 - **跨源检查对既无 `Sec-Fetch-Site` 又无 `Origin` 的请求放行。** 不发送它们的浏览器与非浏览器客户端落在这一档；兄弟子域按跨源处理，除非把它的来源加进可信来源。
 - **同源脚本注入不在防护内。** 它靠宿主前端的内容安全策略。
 - **`cookie-domain` 非空时，`__Host-` 前缀的保证失去。** 启动诊断写 Warn。
@@ -701,6 +702,7 @@ stateDiagram-v2
 | `workload` 种会话：`Create` 的规则、期限、载荷属性的分项检查与按 `expires_at` 的清扫 | 已实现 | `pkg/authn/session/sessions.go`（`Create`、`checkNew`、`period`）；`pkg/authn/session/status.go`（`rowPayload`）；`pkg/authn/session/store.go`（`live`）；`pkg/authn/session/sweep.go`（`sweepOnce`）；`pkg/authn/session/migrations/{postgres,sqlite}/0002_workload_kind.sql` |
 | 授权码会话记下的客户端（`OAuthClient`） | 已实现 | `pkg/authn/internal/model/session.go` `OAuthClient`、`NewSession.OAuthClient`、`SessionInfo.OAuthClient`、`SessionStatus.OAuthClientID`；`pkg/authn/ids.go` `OAuthClient`；`pkg/authn/session/payload.go`（`payload.OAuthClient`）；`pkg/authn/session/sessions.go`（`Create`、`checkNew`、`info`）；`pkg/authn/session/status.go`（`entryOf`、`inactive`）；`pkg/authn/session/sessions_test.go` |
 | 列表里的客户端字段 | 已实现 | `pkg/authn/session/operations.go` `AuthnSessionItem.Client`、`AuthnSessionClient`；`pkg/authn/session/routes.go`（`handleSessions`）；`pkg/authn/session/openapi/session.json`；`contracts/api.json`；`web/packages/api-sdk/src/index.ts`；`starters/demo/web/src/app-api/index.ts`；`pkg/authn/session/routes_test.go` |
+| 读取与列出带出建会话时记下的来源地址与用户代理（`SessionInfo.Client`） | 已实现 | `pkg/authn/internal/model/session.go` `SessionInfo`；`pkg/authn/session/sessions.go`（`info`）；`pkg/authn/session/sessions_test.go` |
 | 会话的限定租户：`NewSession.BoundTenant`、`SessionStatus.BoundTenant` 与载荷 | 已实现 | `pkg/authn/session/payload.go`（`payload.BoundTenant`）；`pkg/authn/session/sessions.go`（`Create`、`checkNew`）；`pkg/authn/session/status.go`（`entryOf`、`rowPayload`）；`pkg/authn/session/sessions_test.go`、`pkg/authn/session/verify_test.go`、`pkg/authn/session/routes_test.go` |
 | `workload` 种会话必须带限定租户：`Create` 拒绝空的 `BoundTenant` | 已实现 | `pkg/authn/session/sessions.go`（`checkNew`）；`pkg/authn/session/sessions_test.go`（`TestCreateRefusesWhatAWorkloadSessionIsNotMadeFrom`） |
 | `service` 种：`ForCredential` 的取或建、到期时刻与恢复，`RevokeCredential` | 已实现 | `pkg/authn/session/sessions.go` `ForCredential`、`RevokeCredential` |

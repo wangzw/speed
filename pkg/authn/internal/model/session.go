@@ -102,6 +102,9 @@ type SessionInfo struct {
 	CredentialID    string // a service session: the secret it stands for
 	// OAuthClient is the client the session was approved for, zero when none.
 	OAuthClient OAuthClient
+	// Client is the address and user agent recorded when the session was
+	// created, for showing only.
+	Client ClientInfo
 	// CreatedAt is when the session was created.
 	CreatedAt time.Time
 	// LastSeenAt is the last activity the row was written for.
