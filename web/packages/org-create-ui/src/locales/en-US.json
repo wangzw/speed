@@ -20,6 +20,7 @@
     "required": "This field is required.",
     "nameShape": "Use 3\u2060–\u206063 lowercase letters, digits or dashes, starting with a letter or digit.",
     "nameTaken": "That name is already taken by another organization. Choose another one.",
+    "nameRetired": "This name belongs to a deleted organization and cannot be used again.",
     "nameReserved": "That name is reserved. Choose another one.",
     "displayNameTooLong": "Keep the display name to 100 characters or fewer.",
     "descriptionTooLong": "Keep the description to 500 characters or fewer.",
