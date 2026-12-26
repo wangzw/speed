@@ -955,6 +955,8 @@
     "identifierLabel": "Login identifier",
     "identifierKindLabel": "Identifier kind",
     "displayNamePrefixLabel": "Display name prefix",
+    "identifierHelper": "At least 3 characters",
+    "identifierTooShort": "Enter at least 3 characters.",
     "identifierKind": {
       "username": "Username",
       "email": "Email",
@@ -962,8 +964,8 @@
     },
     "search": "Search",
     "filter": {
-      "status": "Status filter",
-      "kind": "Kind filter",
+      "status": "Status",
+      "kind": "Kind",
       "all": "All"
     },
     "loading": "Loading accounts",
@@ -971,13 +973,17 @@
       "title": "No accounts",
       "description": "No account matches the query."
     },
+    "emptyFiltered": {
+      "title": "No matching accounts",
+      "description": "No account matches the current filters."
+    },
+    "clearFilters": "Clear filters",
     "error": {
       "title": "Accounts could not be loaded",
       "description": "This content didn't load. Try again shortly."
     },
     "retry": "Retry",
     "column": {
-      "kind": "Kind",
       "displayName": "Display name",
       "identity": "Identity",
       "status": "Status",

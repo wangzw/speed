@@ -20,6 +20,7 @@ import {
   FormField,
   FormLayout,
   ListSkeleton,
+  LONG_TEXT_COLUMN_MAX_WIDTH,
   PRIMARY_COLUMN_MAX_WIDTH,
   RefreshButton,
   SectionCard,
@@ -45,7 +46,6 @@ import {
   accountLabel,
   accountNotice,
   accountUsername,
-  identityLabel,
   type AccountIdentityValue,
 } from './internal/account-identity.js'
 import {
@@ -54,8 +54,13 @@ import {
   type PendingConfirmState,
 } from './internal/confirm.js'
 import { useAdminHasFeature } from './internal/features.js'
-import { identifierPrefix } from './internal/identifier-prefix.js'
+import {
+  identifierPrefix,
+  MIN_IDENTIFIER_PREFIX_CHARS,
+} from './internal/identifier-prefix.js'
+import { MarkedIdentity } from './internal/service-account-marker.js'
 import { useAdminSession } from './internal/session.js'
+import { StatusTag } from './internal/status-tag.js'
 import { StepUpChallenge } from './internal/step-up-challenge.js'
 import { useAdminUiTranslation } from './internal/translation.js'
 import { WriteFeedbackRegion } from './internal/write-feedback.js'
@@ -79,6 +84,10 @@ const ACCOUNT_KINDS = ['user', 'service'] as const
 const FILTER_STATUSES = ['active', 'disabled', 'deleted'] as const
 
 const ACCOUNTS_PAGE_SIZE = 100
+
+// The identity cell's cap plus the cell's horizontal padding: a fixed width
+// keeps a shorter name from narrowing the column and moving the status column.
+const IDENTITY_COLUMN_WIDTH = PRIMARY_COLUMN_MAX_WIDTH.fromMd + 32
 
 interface AccountDetailFeedback {
   readonly status: WriteFeedback
@@ -114,6 +123,132 @@ function closedSetLabel(
 ): string {
   const key = `${prefix}.${value}`
   return i18n.exists(key, { ns: ADMIN_UI_NAMESPACE }) ? t(key) : value
+}
+
+interface RetainedAccounts {
+  readonly order: readonly string[]
+  readonly accounts: ReadonlyMap<string, AdminAccount>
+}
+
+function emptyRetainedAccounts(): RetainedAccounts {
+  return { order: [], accounts: new Map() }
+}
+
+function withRetainedAccounts(
+  rows: readonly AdminAccount[],
+  retained: RetainedAccounts,
+): readonly AdminAccount[] {
+  if (retained.accounts.size === 0) {
+    return rows
+  }
+  const result = [...rows]
+  const present = new Set(result.map((row) => row.id))
+  for (const id of retained.order) {
+    if (present.has(id)) {
+      continue
+    }
+    const account = retained.accounts.get(id)
+    if (account === undefined) {
+      continue
+    }
+    const orderIndex = retained.order.indexOf(id)
+    let inserted = false
+    for (let index = orderIndex + 1; index < retained.order.length; index += 1) {
+      const neighbour = retained.order[index]
+      if (neighbour === undefined || !present.has(neighbour)) {
+        continue
+      }
+      const nextIndex = result.findIndex((row) => row.id === neighbour)
+      if (nextIndex !== -1) {
+        result.splice(nextIndex, 0, account)
+        present.add(id)
+        inserted = true
+        break
+      }
+    }
+    if (inserted) {
+      continue
+    }
+    for (let index = orderIndex - 1; index >= 0; index -= 1) {
+      const neighbour = retained.order[index]
+      if (neighbour === undefined || !present.has(neighbour)) {
+        continue
+      }
+      const previousIndex = result.findIndex((row) => row.id === neighbour)
+      if (previousIndex !== -1) {
+        result.splice(previousIndex + 1, 0, account)
+        present.add(id)
+        inserted = true
+        break
+      }
+    }
+    if (inserted) {
+      continue
+    }
+    const insertAt =
+      orderIndex < 0 ? result.length : Math.min(orderIndex, result.length)
+    result.splice(insertAt, 0, account)
+    present.add(id)
+  }
+  return result
+}
+
+function AccountIdentityCell({ account }: { readonly account: AdminAccount }) {
+  const { t } = useAdminUiTranslation()
+  const displayName =
+    account.display_name === '' ? undefined : account.display_name
+  const username = accountUsername(account.identifiers)
+  const primary = displayName ?? username
+  const secondary =
+    displayName !== undefined && username !== undefined ? username : undefined
+  const inactive =
+    account.status === 'disabled' || account.status === 'deleted'
+  return (
+    <Box
+      sx={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'stretch',
+        minWidth: 0,
+        '& > span': { minWidth: 0, maxWidth: '100%' },
+        '& > span > span:not(.MuiChip-root)': { minWidth: 0 },
+      }}
+    >
+      <MarkedIdentity
+        marked={account.kind === 'service'}
+        content={
+          <Typography
+            component="span"
+            variant="body2"
+            noWrap
+            title={primary}
+            sx={{
+              display: 'block',
+              minWidth: 0,
+              ...(inactive ? { color: 'text.secondary' } : {}),
+            }}
+          >
+            {primary ?? t('common.accountUnavailable')}
+          </Typography>
+        }
+      />
+      {secondary !== undefined && (
+        <Typography
+          component="span"
+          variant="caption"
+          noWrap
+          title={secondary}
+          sx={{
+            display: 'block',
+            minWidth: 0,
+            color: 'text.secondary',
+          }}
+        >
+          {secondary}
+        </Typography>
+      )}
+    </Box>
+  )
 }
 
 /** A host-supplied list column inserted before the row-actions column; its
@@ -163,6 +298,7 @@ export function AccountsPage({
   const accountKindFilterMenu = useInertSelectMenu()
   const [identifierDraft, setIdentifierDraft] = useState('')
   const [identifier, setIdentifier] = useState('')
+  const [identifierInvalid, setIdentifierInvalid] = useState(false)
   const [kindDraft, setKindDraft] = useState<IdentifierKind>('username')
   const [identifierKind, setIdentifierKind] = useState<IdentifierKind>('username')
   const [displayNameDraft, setDisplayNameDraft] = useState('')
@@ -177,6 +313,9 @@ export function AccountsPage({
   const [detailOpen, setDetailOpen] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
   const [identifierToRemove, setIdentifierToRemove] = useState('')
+  const [retainedAccounts, setRetainedAccounts] =
+    useState<RetainedAccounts>(emptyRetainedAccounts)
+  const identifierInput = useRef<HTMLInputElement | null>(null)
   // A discard-confirmed close unmounts the panel's own close control with it,
   // so the page restores focus to the opener once the panel has exited.
   const createTrigger = useRef<HTMLButtonElement | null>(null)
@@ -233,6 +372,14 @@ export function AccountsPage({
     [identifier, identifierKind, displayName, status, accountKind, cursor],
   )
   const accounts = operations.useAccounts(accountParams)
+  const rows = accounts.data?.accounts
+  const displayRows = useMemo(
+    () =>
+      rows === undefined
+        ? undefined
+        : withRetainedAccounts(rows, retainedAccounts),
+    [rows, retainedAccounts],
+  )
   // Keyed by the applied filters so a filter change drops the recorded
   // direction; the cursor and page size stay out of the key.
   const pagerScope = JSON.stringify(accountParams, (field, value) =>
@@ -246,6 +393,7 @@ export function AccountsPage({
     deleteFocus.current = null
     if (nextPage === page - 1 && page > 0) {
       listWrite.reset()
+      setRetainedAccounts(emptyRetainedAccounts())
       setPage(nextPage)
       return
     }
@@ -257,6 +405,7 @@ export function AccountsPage({
       return
     }
     listWrite.reset()
+    setRetainedAccounts(emptyRetainedAccounts())
     setCursors((previous) => {
       const grown = [...previous]
       grown[page + 1] = nextCursor
@@ -264,10 +413,56 @@ export function AccountsPage({
     })
     setPage(nextPage)
   }
+
+  function applyFilters(): void {
+    const nextIdentifier = identifierDraft.trim()
+    if (
+      nextIdentifier !== '' &&
+      nextIdentifier.length < MIN_IDENTIFIER_PREFIX_CHARS
+    ) {
+      setIdentifierInvalid(true)
+      identifierInput.current?.focus()
+      return
+    }
+    setIdentifierInvalid(false)
+    listWrite.reset()
+    deleteFocus.current = null
+    setRetainedAccounts(emptyRetainedAccounts())
+    setIdentifier(nextIdentifier)
+    setIdentifierKind(kindDraft)
+    setDisplayName(displayNameDraft.trim())
+    setStatus(statusDraft)
+    setAccountKind(accountKindDraft)
+    setCursors([''])
+    setPage(0)
+  }
+
+  function clearFilters(): void {
+    listWrite.reset()
+    deleteFocus.current = null
+    identifierInput.current?.focus()
+    setIdentifierInvalid(false)
+    setIdentifierDraft('')
+    setIdentifier('')
+    setKindDraft('username')
+    setIdentifierKind('username')
+    setDisplayNameDraft('')
+    setDisplayName('')
+    setStatusDraft('')
+    setStatus('')
+    setAccountKindDraft('')
+    setAccountKind('')
+    setCursors([''])
+    setPage(0)
+    setRetainedAccounts(emptyRetainedAccounts())
+  }
+
   const account = operations.useAccount({
     id: selectedId === '' ? undefined : selectedId,
   })
-  const selectedRow = accounts.data?.accounts.find((row) => row.id === selectedId)
+  const selectedRow =
+    accounts.data?.accounts.find((row) => row.id === selectedId) ??
+    retainedAccounts.accounts.get(selectedId)
   const selectedKind = account.data?.kind ?? selectedRow?.kind
   const userWritesAllowed =
     selectedKind !== undefined && selectedKind !== 'service'
@@ -294,6 +489,7 @@ export function AccountsPage({
     () => {
       deleteFocus.current = null
       listWrite.reset()
+      setRetainedAccounts(emptyRetainedAccounts())
     },
   )
 
@@ -389,6 +585,14 @@ export function AccountsPage({
       if (selectedId === row.id) {
         setSelectedId('')
       }
+      setRetainedAccounts((current) => {
+        if (!current.accounts.has(row.id)) {
+          return current
+        }
+        const accounts = new Map(current.accounts)
+        accounts.delete(row.id)
+        return { order: current.order, accounts }
+      })
       return accountNotice(
         t,
         { named: 'accounts.deleted', unnamed: 'accounts.deletedUnnamed' },
@@ -508,45 +712,38 @@ export function AccountsPage({
 
   const columns: DataTableColumn<AdminAccount>[] = [
     {
-      id: 'kind',
-      header: t('accounts.column.kind'),
-      priority: 'low',
-      cellWrap: 'nowrap',
-      cell: (row) =>
-        closedSetLabel('accounts.create.kind', row.kind, t, i18n),
-    },
-    {
       id: 'identity',
       header: t('accounts.column.identity'),
+      width: IDENTITY_COLUMN_WIDTH,
       cellWrap: 'nowrap',
-      cellFullValue: (row) =>
-        identityLabel(row.display_name, accountUsername(row.identifiers)),
+      cellFullValue: (row) => accountUsername(row.identifiers),
       contentMaxWidth: PRIMARY_COLUMN_MAX_WIDTH,
-      cell: (row) => (
-        <Typography variant="body2" noWrap>
-          {identityLabel(row.display_name, accountUsername(row.identifiers)) ??
-            t('common.accountUnavailable')}
-        </Typography>
-      ),
+      cell: (row) => <AccountIdentityCell account={row} />,
     },
     {
       id: 'status',
       header: t('accounts.column.status'),
       priority: 'high',
       cellWrap: 'nowrap',
-      cell: (row) => statusLabel(row.status, t),
+      cell: (row) => (
+        <StatusTag
+          label={statusLabel(row.status, t)}
+          tone={row.status === 'active' ? 'success' : 'default'}
+        />
+      ),
     },
     {
       id: 'organization',
       header: t('accounts.column.organization'),
-      priority: 'low',
-      cellWrap: 'nowrap',
+      priority: 'medium',
+      cellWrap: 'wrap',
+      contentMaxWidth: LONG_TEXT_COLUMN_MAX_WIDTH,
       cell: (row) => row.tenant,
     },
     {
       id: 'mfa',
       header: t('accounts.column.mfa'),
-      priority: 'low',
+      priority: 'medium',
       cellWrap: 'nowrap',
       cell: (row) =>
         row.mfa_required ? t('accounts.mfaYes') : t('accounts.mfaNo'),
@@ -700,7 +897,20 @@ export function AccountsPage({
     },
   ]
 
-  const rows = accounts.data?.accounts
+  function rememberStatusRow(written: AdminAccount): void {
+    setRetainedAccounts((current) => {
+      const baseOrder =
+        displayRows === undefined
+          ? current.order
+          : displayRows.map((row) => row.id)
+      const order = baseOrder.includes(written.id)
+        ? baseOrder
+        : [...baseOrder, written.id]
+      const accounts = new Map(current.accounts)
+      accounts.set(written.id, written)
+      return { order, accounts }
+    })
+  }
   // Hand focus to the adjacent row's control, else the list container, in the
   // commit that removes the row — only when the removal took it, not when the
   // operator moved it during the write.
@@ -787,6 +997,20 @@ export function AccountsPage({
     }
   }, [detailSessionWrite.pending])
   const pending = accounts.isPending && rows === undefined
+  const hasAppliedFilters =
+    identifier !== '' ||
+    displayName !== '' ||
+    status !== '' ||
+    accountKind !== ''
+  const listEmpty =
+    displayRows !== undefined && displayRows.length === 0 && page === 0
+  const showFilteredEmpty = listEmpty && hasAppliedFilters
+  const retainedOnlyEmpty =
+    hasAppliedFilters &&
+    rows !== undefined &&
+    rows.length === 0 &&
+    displayRows !== undefined &&
+    displayRows.length > 0
   const hasNextPage =
     accounts.data !== undefined && accounts.data.next_cursor !== ''
 
@@ -858,9 +1082,19 @@ export function AccountsPage({
           </TextField>
           <TextField
             size="small"
+            inputRef={identifierInput}
             value={identifierDraft}
-            onChange={(event) => setIdentifierDraft(event.target.value)}
+            onChange={(event) => {
+              setIdentifierDraft(event.target.value)
+              setIdentifierInvalid(false)
+            }}
             label={t('accounts.identifierLabel')}
+            error={identifierInvalid}
+            helperText={
+              identifierInvalid
+                ? t('accounts.identifierTooShort')
+                : t('accounts.identifierHelper')
+            }
           />
           <TextField
             size="small"
@@ -904,20 +1138,15 @@ export function AccountsPage({
             type="button"
             emphasis="primary"
             unavailable={listWrite.pending}
-            onClick={() => {
-              listWrite.reset()
-              deleteFocus.current = null
-              setIdentifier(identifierDraft.trim())
-              setIdentifierKind(kindDraft)
-              setDisplayName(displayNameDraft.trim())
-              setStatus(statusDraft)
-              setAccountKind(accountKindDraft)
-              setCursors([''])
-              setPage(0)
-            }}
+            onClick={applyFilters}
           >
             {t('accounts.search')}
           </ActionButton>
+          {retainedOnlyEmpty && (
+            <ActionButton type="button" onClick={clearFilters}>
+              {t('accounts.clearFilters')}
+            </ActionButton>
+          )}
         </Box>
       </SectionCard>
 
@@ -930,12 +1159,10 @@ export function AccountsPage({
         >
           <AdminAsyncSection
             pending={pending}
-            payload={rows}
+            payload={displayRows}
             error={accounts.error}
             refreshing={accounts.isFetching}
-            empty={
-              rows !== undefined && rows.length === 0 && page === 0
-            }
+            empty={listEmpty && !hasAppliedFilters}
             headingLevel="h2"
             loading={
               <ListSkeleton
@@ -964,8 +1191,23 @@ export function AccountsPage({
                 rowKey={(row) => row.id}
                 pinLastColumn
                 rowVerticalAlign="top"
-                emptyTitle={t('accounts.empty.title')}
-                emptyDescription={t('accounts.empty.description')}
+                emptyTitle={
+                  showFilteredEmpty
+                    ? t('accounts.emptyFiltered.title')
+                    : t('accounts.empty.title')
+                }
+                emptyDescription={
+                  showFilteredEmpty
+                    ? t('accounts.emptyFiltered.description')
+                    : t('accounts.empty.description')
+                }
+                emptyAction={
+                  showFilteredEmpty ? (
+                    <ActionButton type="button" onClick={clearFilters}>
+                      {t('accounts.clearFilters')}
+                    </ActionButton>
+                  ) : undefined
+                }
                 emptyHeadingLevel="h2"
               />
             )}
@@ -985,7 +1227,7 @@ export function AccountsPage({
           onPageChange={(nextPage) => changePage(nextPage)}
           onRowsPerPageChange={() => undefined}
           hasNext={hasNextPage}
-          rowsOnPage={rows?.length}
+          rowsOnPage={displayRows?.length}
           unavailable={listWrite.pending}
           reading={accounts.isFetching}
         />
@@ -1140,6 +1382,7 @@ export function AccountsPage({
                 feedback={detailFeedback}
                 confirm={confirm}
                 attributeFields={attributeFields}
+                onStatusWritten={rememberStatusRow}
               />
             )}
 
@@ -1789,11 +2032,13 @@ function AccountDetailWrites({
   feedback,
   confirm,
   attributeFields,
+  onStatusWritten,
 }: {
   readonly account: AdminAccount
   readonly feedback: AccountDetailFeedback
   readonly confirm: PendingConfirmState
   readonly attributeFields?: readonly AccountsPageAttributeField[]
+  readonly onStatusWritten: (written: AdminAccount) => void
 }) {
   const { t } = useAdminUiTranslation()
   const operations = useAdminOperations()
@@ -1855,7 +2100,8 @@ function AccountDetailWrites({
   function writeStatus(nextStatus: 'active' | 'disabled'): void {
     void feedback.status.run(async () => {
       try {
-        await setStatus.mutateAsync({ id, status: nextStatus })
+        const written = await setStatus.mutateAsync({ id, status: nextStatus })
+        onStatusWritten(written)
       } catch (error) {
         if (gate.intercept(error, () => writeStatus(nextStatus))) {
           return null

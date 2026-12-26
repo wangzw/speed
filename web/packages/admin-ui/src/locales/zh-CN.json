@@ -955,6 +955,8 @@
     "identifierLabel": "登录标识",
     "identifierKindLabel": "标识类型",
     "displayNamePrefixLabel": "显示名前缀",
+    "identifierHelper": "至少 3 个字符",
+    "identifierTooShort": "请至少输入 3 个字符。",
     "identifierKind": {
       "username": "用户名",
       "email": "邮箱",
@@ -962,8 +964,8 @@
     },
     "search": "查询",
     "filter": {
-      "status": "状态筛选",
-      "kind": "类型筛选",
+      "status": "状态",
+      "kind": "类型",
       "all": "全部"
     },
     "loading": "正在加载账户",
@@ -971,13 +973,17 @@
       "title": "暂无账户",
       "description": "没有匹配该查询的账户。"
     },
+    "emptyFiltered": {
+      "title": "没有匹配的账户",
+      "description": "当前筛选下没有账户。"
+    },
+    "clearFilters": "清除筛选",
     "error": {
       "title": "账户加载失败",
       "description": "内容没有加载出来，请稍后重试。"
     },
     "retry": "重试",
     "column": {
-      "kind": "类型",
       "displayName": "显示名",
       "identity": "身份",
       "status": "状态",

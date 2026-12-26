@@ -389,15 +389,24 @@ describe('AccountsPage', () => {
 
     const header = (label: string): Element =>
       screen.getByRole('columnheader', { name: label })
-    const kind = columnVisibility(header(zhCN.accounts.column.kind))
+    expect(
+      screen.getAllByRole('columnheader').map((cell) => cell.textContent),
+    ).toEqual([
+      zhCN.accounts.column.identity,
+      zhCN.accounts.column.status,
+      zhCN.accounts.column.organization,
+      zhCN.accounts.column.mfa,
+      zhCN.accounts.column.actions,
+    ])
     const status = columnVisibility(header(zhCN.accounts.column.status))
-    expect(kind).toEqual({ hiddenAt: 0, visibleFrom: 1152 })
     expect(status).toEqual({ hiddenAt: 0, visibleFrom: 600 })
-    expect(kind!.visibleFrom).toBeGreaterThan(status!.visibleFrom)
     expect(columnVisibility(header(zhCN.accounts.column.identity))).toBeNull()
+    expect(
+      columnVisibility(header(zhCN.accounts.column.organization)),
+    ).toEqual({ hiddenAt: 0, visibleFrom: 900 })
     expect(columnVisibility(header(zhCN.accounts.column.mfa))).toEqual({
       hiddenAt: 0,
-      visibleFrom: 1152,
+      visibleFrom: 900,
     })
     expect(columnVisibility(header(zhCN.accounts.column.actions))).toBeNull()
 
@@ -435,19 +444,27 @@ describe('AccountsPage', () => {
     )
     renderWithProviders(<AccountsPage />, { operations })
     await search(user)
-    const identity = await screen.findByText('Ada Lovelace (ada)')
-    const cell = identity.closest('td')
+    const displayName = await screen.findByText('Ada Lovelace')
+    const cell = displayName.closest('td')
     expect(cell).not.toBeNull()
+    const username = within(cell as HTMLElement).getByText('ada')
+    expect(username).toHaveAttribute('title', 'ada')
 
     expect(
       within(cell as HTMLElement).queryByText('ada@example.com'),
     ).toBeNull()
-    expect(cell).toHaveAttribute('title', 'Ada Lovelace (ada)')
+    expect(displayName).toHaveAttribute('title', 'Ada Lovelace')
+    expect(cell).toHaveAttribute('title', 'ada')
     expect(
       within(cell as HTMLElement).getByRole('button', {
-        name: fill(COPY_VALUE_TEMPLATE, { value: 'Ada Lovelace (ada)' }),
+        name: fill(COPY_VALUE_TEMPLATE, { value: 'ada' }),
       }),
     ).toBeInTheDocument()
+    expect(
+      within(cell as HTMLElement).queryByRole('button', {
+        name: fill(COPY_VALUE_TEMPLATE, { value: 'Ada Lovelace (ada)' }),
+      }),
+    ).toBeNull()
   })
 
   it('falls back to the display name when there is no username, never an email', async () => {
@@ -476,12 +493,11 @@ describe('AccountsPage', () => {
     expect(
       within(cell as HTMLElement).queryByText('ada@example.com'),
     ).toBeNull()
-    expect(cell).toHaveAttribute('title', 'Ada Lovelace')
+    expect(identity).toHaveAttribute('title', 'Ada Lovelace')
+    expect(cell).not.toHaveAttribute('title')
     expect(
-      within(cell as HTMLElement).getByRole('button', {
-        name: fill(COPY_VALUE_TEMPLATE, { value: 'Ada Lovelace' }),
-      }),
-    ).toBeInTheDocument()
+      within(cell as HTMLElement).queryByRole('button'),
+    ).toBeNull()
   })
 
   it('renders the neutral copy for an account with neither name nor username', async () => {
@@ -598,8 +614,8 @@ describe('AccountsPage', () => {
     const row = (await screen.findByText('Ada Lovelace')).closest('tr')
     expect(row).not.toBeNull()
     expect(
-      within(row as HTMLElement).getByText(zhCN.accounts.create.kind.user),
-    ).toBeInTheDocument()
+      within(row as HTMLElement).queryByText(zhCN.accounts.create.kind.user),
+    ).toBeNull()
     expect(
       within(row as HTMLElement).getByText(zhCN.accounts.status.active),
     ).toBeInTheDocument()

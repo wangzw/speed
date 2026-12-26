@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { waitForCondition } from '@speed/test-utils/wait'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import Typography from '@mui/material/Typography'
 import { AccountsPage } from './AccountsPage.js'
 import { adminOperations } from './operations.js'
 import type { AdminAccount, AdminAccountPage } from './operations.js'
@@ -15,8 +16,12 @@ import {
 } from '../test-utils/operations.js'
 import { expectNoAxeViolations } from '../test-utils/axe.js'
 import {
+  byName,
+  confirmDialog,
+  COPY_VALUE_TEMPLATE,
   fill,
   NEXT_PAGE_LABEL,
+  PANEL_CLOSE_LABEL,
   PREVIOUS_PAGE_LABEL,
   withAccounts,
   search,
@@ -36,6 +41,26 @@ function deferred<T>(): {
     resolve = settle
   })
   return { promise, resolve }
+}
+
+function usernameIdentifier(value: string): AdminAccount['identifiers'][number] {
+  return {
+    id: `id-${value}`,
+    kind: 'username',
+    value,
+    proven: false,
+    sign_in: true,
+    contact: false,
+    default_contact: false,
+  }
+}
+
+function SecondaryColorProbe() {
+  return (
+    <Typography data-testid="secondary-color-probe" sx={{ color: 'text.secondary' }}>
+      {zhCN.accounts.listRegion}
+    </Typography>
+  )
 }
 
 describe('AccountsPage', () => {
@@ -65,6 +90,1240 @@ describe('AccountsPage', () => {
     await search(user)
     expect(await screen.findByText('Ada Lovelace')).toBeInTheDocument()
     expect(screen.getByText(zhCN.accounts.status.active)).toBeInTheDocument()
+  })
+
+  it('renders the display name and username on separate lines with a service-account marker', async () => {
+    const user = userEvent.setup()
+    const operations = withAccounts({
+      listAccounts: () =>
+        Promise.resolve({
+          accounts: [
+            accountFixture({
+              id: 'acc-user',
+              display_name: 'Ada Lovelace',
+              identifiers: [usernameIdentifier('ada')],
+            }),
+            accountFixture({
+              id: 'acc-service',
+              kind: 'service',
+              display_name: 'Deploy bot',
+              tenant: 'system',
+              identifiers: [],
+            }),
+            accountFixture({
+              id: 'acc-username-only',
+              display_name: '',
+              identifiers: [usernameIdentifier('solo')],
+            }),
+          ],
+          next_cursor: '',
+        }),
+    })
+    renderWithProviders(<AccountsPage />, { operations })
+    await search(user)
+
+    const userRow = (
+      await screen.findByText('Ada Lovelace')
+    ).closest('tr') as HTMLElement
+    const displayName = within(userRow).getByText('Ada Lovelace')
+    const username = within(userRow).getByText('ada')
+    expect(displayName).not.toBe(username)
+    expect(displayName).toHaveAttribute('title', 'Ada Lovelace')
+    expect(username).toHaveAttribute('title', 'ada')
+    expect(
+      within(userRow).queryByText(zhCN.serviceAccounts.marker),
+    ).toBeNull()
+    expect(
+      within(userRow).getByRole('button', {
+        name: fill(COPY_VALUE_TEMPLATE, { value: 'ada' }),
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(userRow).queryByRole('button', {
+        name: fill(COPY_VALUE_TEMPLATE, {
+          value: 'Ada Lovelace (ada)',
+        }),
+      }),
+    ).toBeNull()
+
+    const serviceRow = screen
+      .getByText('Deploy bot')
+      .closest('tr') as HTMLElement
+    expect(
+      within(serviceRow).getByText(zhCN.serviceAccounts.marker),
+    ).toBeInTheDocument()
+    expect(
+      within(serviceRow).queryByRole('button', {
+        name: fill(COPY_VALUE_TEMPLATE, { value: 'Deploy bot' }),
+      }),
+    ).toBeNull()
+
+    const usernameRow = screen
+      .getByText('solo')
+      .closest('tr') as HTMLElement
+    expect(within(usernameRow).getByText('solo')).toHaveAttribute(
+      'title',
+      'solo',
+    )
+    expect(
+      within(usernameRow).getByRole('button', {
+        name: fill(COPY_VALUE_TEMPLATE, { value: 'solo' }),
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('renders statuses as tagged labels and dims the identity of inactive rows', async () => {
+    const user = userEvent.setup()
+    const operations = withAccounts({
+      listAccounts: () =>
+        Promise.resolve({
+          accounts: [
+            accountFixture({
+              id: 'acc-active',
+              display_name: 'Active Person',
+              status: 'active',
+              identifiers: [usernameIdentifier('active')],
+            }),
+            accountFixture({
+              id: 'acc-disabled',
+              display_name: 'Disabled Person',
+              status: 'disabled',
+              identifiers: [usernameIdentifier('disabled')],
+            }),
+            accountFixture({
+              id: 'acc-deleted',
+              display_name: 'Deleted Person',
+              status: 'deleted',
+              identifiers: [usernameIdentifier('deleted')],
+            }),
+          ],
+          next_cursor: '',
+        }),
+    })
+    renderWithProviders(
+      <>
+        <AccountsPage />
+        <SecondaryColorProbe />
+      </>,
+      { operations },
+    )
+    await search(user)
+    const secondary = getComputedStyle(
+      screen.getByTestId('secondary-color-probe'),
+    ).color
+    const rowOf = (name: string): HTMLElement =>
+      screen.getByText(name).closest('tr') as HTMLElement
+
+    const activeRow = rowOf('Active Person')
+    const activeChip = within(activeRow)
+      .getByText(zhCN.accounts.status.active)
+      .closest('.MuiChip-root')
+    expect(activeChip?.className).toContain('MuiChip-colorSuccess')
+    expect(
+      getComputedStyle(within(activeRow).getByText('Active Person')).color,
+    ).not.toBe(secondary)
+    expect(
+      getComputedStyle(within(activeRow).getByText('active')).color,
+    ).toBe(secondary)
+
+    for (const [name, username, status] of [
+      ['Disabled Person', 'disabled', zhCN.accounts.status.disabled],
+      ['Deleted Person', 'deleted', zhCN.accounts.status.deleted],
+    ] as const) {
+      const row = rowOf(name)
+      const chip = within(row).getByText(status).closest('.MuiChip-root')
+      expect(chip?.className).toContain('MuiChip-colorDefault')
+      expect(getComputedStyle(within(row).getByText(name)).color).toBe(
+        secondary,
+      )
+      expect(getComputedStyle(within(row).getByText(username)).color).toBe(
+        secondary,
+      )
+    }
+  })
+
+  it('refuses a short identifier prefix without reading and clears the error on edit', async () => {
+    const user = userEvent.setup()
+    const listAccounts = vi.fn<AdminBackend['listAccounts']>(() =>
+      Promise.resolve({ accounts: [], next_cursor: '' }),
+    )
+    const operations = withAccounts({ listAccounts })
+    renderWithProviders(<AccountsPage />, { operations })
+    await screen.findByText(zhCN.accounts.empty.title)
+    const readsBefore = listAccounts.mock.calls.length
+    const input = screen.getByLabelText(zhCN.accounts.identifierLabel)
+    await user.type(input, 'ab')
+    await user.click(screen.getByRole('button', { name: zhCN.accounts.search }))
+
+    expect(listAccounts.mock.calls.length).toBe(readsBefore)
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(
+      screen.getByText(zhCN.accounts.identifierTooShort),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(zhCN.accounts.identifierHelper)).toBeNull()
+    expect(document.activeElement).toBe(input)
+
+    await user.type(input, 'c')
+    expect(input).toHaveAttribute('aria-invalid', 'false')
+    expect(
+      screen.getByText(zhCN.accounts.identifierHelper),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(zhCN.accounts.identifierTooShort),
+    ).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: zhCN.accounts.search }))
+    await waitForCondition(() => {
+      expect(listAccounts.mock.calls.length).toBe(readsBefore + 1)
+    })
+    expect(listAccounts.mock.calls.at(-1)?.[0]).toEqual({
+      identifier_prefix: 'abc',
+      identifier_kind: 'username',
+      limit: 100,
+    })
+  })
+
+  it('clears both drafts and applied filters from a filtered empty page', async () => {
+    const user = userEvent.setup()
+    const listAccounts = vi.fn<AdminBackend['listAccounts']>(() =>
+      Promise.resolve({ accounts: [], next_cursor: '' }),
+    )
+    const operations = withAccounts({ listAccounts })
+    renderWithProviders(<AccountsPage />, { operations })
+    await screen.findByText(zhCN.accounts.empty.title)
+    expect(
+      screen.queryByRole('button', { name: zhCN.accounts.clearFilters }),
+    ).toBeNull()
+    await user.type(
+      screen.getByLabelText(zhCN.accounts.displayNamePrefixLabel),
+      'Ada',
+    )
+    await user.type(screen.getByLabelText(zhCN.accounts.identifierLabel), 'ada')
+    await user.click(screen.getByLabelText(zhCN.accounts.filter.status))
+    await user.click(
+      await screen.findByRole('option', { name: zhCN.accounts.status.disabled }),
+    )
+    await user.click(screen.getByLabelText(zhCN.accounts.filter.kind))
+    await user.click(
+      await screen.findByRole('option', {
+        name: zhCN.accounts.create.kind.service,
+      }),
+    )
+    await user.click(screen.getByRole('button', { name: zhCN.accounts.search }))
+    expect(
+      await screen.findByText(zhCN.accounts.emptyFiltered.title),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(zhCN.accounts.emptyFiltered.description),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(zhCN.accounts.empty.title)).toBeNull()
+    await waitForCondition(() => {
+      expect(listAccounts.mock.calls.at(-1)?.[0]).toEqual({
+        identifier_prefix: 'ada',
+        identifier_kind: 'username',
+        display_name_prefix: 'Ada',
+        status: 'disabled',
+        kind: 'service',
+        limit: 100,
+      })
+    })
+
+    const identifierInput = screen.getByLabelText(
+      zhCN.accounts.identifierLabel,
+    )
+    await user.click(
+      screen.getByRole('button', { name: zhCN.accounts.clearFilters }),
+    )
+
+    expect(identifierInput).toHaveValue('')
+    expect(
+      screen.getByLabelText(zhCN.accounts.displayNamePrefixLabel),
+    ).toHaveValue('')
+    expect(
+      screen.getByRole('combobox', { name: zhCN.accounts.identifierKindLabel }),
+    ).toHaveTextContent(zhCN.accounts.identifierKind.username)
+    const selectedValue = (label: string): string | null =>
+      screen
+        .getByRole('combobox', { name: label })
+        .parentElement?.querySelector('input')
+        ?.getAttribute('value') ?? null
+    expect(selectedValue(zhCN.accounts.filter.status)).toBe('')
+    expect(selectedValue(zhCN.accounts.filter.kind)).toBe('')
+    expect(identifierInput).toHaveFocus()
+    await waitForCondition(() => {
+      expect(listAccounts.mock.calls.at(-1)?.[0]).toEqual({ limit: 100 })
+    })
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: zhCN.accounts.clearFilters }),
+      ).toBeNull(),
+    )
+    expect(
+      await screen.findByText(zhCN.accounts.empty.title),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps a disabled row in view until the next search', async () => {
+    const user = userEvent.setup()
+    const ada = accountFixture({ id: 'acc-ada', display_name: 'Ada Lovelace' })
+    const grace = accountFixture({
+      id: 'acc-grace',
+      display_name: 'Grace Hopper',
+    })
+    const katherine = accountFixture({
+      id: 'acc-katherine',
+      display_name: 'Katherine Johnson',
+    })
+    let accounts: AdminAccount[] = [ada, grace, katherine]
+    let disabled = false
+    let refetch: ReturnType<typeof deferred<AdminAccountPage>> | null = null
+    const findAccount = (id: string | undefined): AdminAccount => {
+      const found = accounts.find((row) => row.id === id)
+      if (found === undefined) {
+        throw new Error(`unknown account ${id}`)
+      }
+      return found
+    }
+    const listAccounts = vi.fn(
+      (params?: Parameters<AdminBackend['listAccounts']>[0]) => {
+        if (params?.status === 'active') {
+          if (disabled) {
+            refetch = deferred<AdminAccountPage>()
+            return refetch.promise
+          }
+          return Promise.resolve({
+            accounts: accounts.filter((row) => row.status === 'active'),
+            next_cursor: '',
+          })
+        }
+        return Promise.resolve({ accounts, next_cursor: '' })
+      },
+    )
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listAccounts,
+        getAccount: ({ id }) => Promise.resolve(findAccount(id)),
+        setAccountStatus: ({ id, status }) => {
+          accounts = accounts.map((row) =>
+            row.id === id ? { ...row, status } : row,
+          )
+          disabled = true
+          return Promise.resolve(findAccount(id))
+        },
+      }),
+    )
+    renderWithProviders(<AccountsPage />, { operations })
+    await screen.findByText('Ada Lovelace')
+    await user.click(screen.getByLabelText(zhCN.accounts.filter.status))
+    await user.click(
+      await screen.findByRole('option', { name: zhCN.accounts.status.active }),
+    )
+    await user.click(screen.getByRole('button', { name: zhCN.accounts.search }))
+    await waitForCondition(() => {
+      expect(
+        listAccounts.mock.calls.some((call) => call[0]?.status === 'active'),
+      ).toBe(true)
+    })
+    await screen.findByText('Grace Hopper')
+
+    await user.click(
+      screen.getByRole('button', {
+        name: fill(zhCN.accounts.manageAria, { name: 'Grace Hopper' }),
+      }),
+    )
+    const panel = await screen.findByRole('dialog', { name: 'Grace Hopper' })
+    await user.click(within(panel).getByLabelText(zhCN.accounts.status.label))
+    await user.click(
+      await screen.findByRole('option', { name: zhCN.accounts.status.disabled }),
+    )
+    await user.click(
+      within(panel).getByRole('button', { name: zhCN.accounts.status.submit }),
+    )
+    await confirmDialog(user, zhCN.accounts.disableConfirm.confirmLabel)
+    await within(panel).findByText(
+      fill(zhCN.accounts.statusSaved, {
+        account: byName('Grace Hopper'),
+      }),
+    )
+    await waitForCondition(() => {
+      expect(refetch).not.toBeNull()
+    })
+    await act(async () => {
+      refetch?.resolve({
+        accounts: [ada, katherine],
+        next_cursor: '',
+      })
+    })
+
+    await user.click(
+      within(panel).getByRole('button', { name: PANEL_CLOSE_LABEL }),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    const adaRow = screen.getByText('Ada Lovelace').closest('tr') as HTMLElement
+    const graceRow = screen
+      .getByText('Grace Hopper')
+      .closest('tr') as HTMLElement
+    const katherineRow = screen
+      .getByText('Katherine Johnson')
+      .closest('tr') as HTMLElement
+    expect(
+      adaRow.compareDocumentPosition(graceRow) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      graceRow.compareDocumentPosition(katherineRow) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      within(graceRow).getByText(zhCN.accounts.status.disabled),
+    ).toBeInTheDocument()
+
+    await user.click(
+      within(graceRow).getByRole('button', {
+        name: fill(zhCN.accounts.manageAria, { name: 'Grace Hopper' }),
+      }),
+    )
+    const reopened = await screen.findByRole('dialog', {
+      name: 'Grace Hopper',
+    })
+    await user.click(
+      within(reopened).getByRole('button', { name: PANEL_CLOSE_LABEL }),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    await user.click(screen.getByRole('button', { name: zhCN.accounts.search }))
+    await waitFor(() => expect(screen.queryByText('Grace Hopper')).toBeNull())
+    expect(screen.getByText('Ada Lovelace')).toBeInTheDocument()
+    expect(screen.getByText('Katherine Johnson')).toBeInTheDocument()
+  })
+
+  it('shows the refetched row when the retained row is still in the result', async () => {
+    const user = userEvent.setup()
+    const ada = accountFixture({ id: 'acc-ada', display_name: 'Ada Lovelace' })
+    const grace = accountFixture({
+      id: 'acc-grace',
+      display_name: 'Grace Hopper',
+    })
+    const renamedGrace = accountFixture({
+      id: 'acc-grace',
+      display_name: 'Grace Hopper-Smith',
+      status: 'disabled',
+    })
+    let accounts: AdminAccount[] = [ada, grace]
+    let disabled = false
+    const findAccount = (id: string | undefined): AdminAccount => {
+      const found = accounts.find((row) => row.id === id)
+      if (found === undefined) {
+        throw new Error(`unknown account ${id}`)
+      }
+      return found
+    }
+    const listAccounts = vi.fn(
+      (params?: Parameters<AdminBackend['listAccounts']>[0]) => {
+        if (params?.display_name_prefix === 'Grace') {
+          return Promise.resolve({
+            accounts: [disabled ? renamedGrace : grace],
+            next_cursor: '',
+          })
+        }
+        return Promise.resolve({ accounts, next_cursor: '' })
+      },
+    )
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listAccounts,
+        getAccount: ({ id }) => Promise.resolve(findAccount(id)),
+        setAccountStatus: ({ id, status }) => {
+          accounts = accounts.map((row) =>
+            row.id === id ? { ...row, status } : row,
+          )
+          disabled = true
+          return Promise.resolve(findAccount(id))
+        },
+      }),
+    )
+    renderWithProviders(<AccountsPage />, { operations })
+    await screen.findByText('Ada Lovelace')
+    await user.type(
+      screen.getByLabelText(zhCN.accounts.displayNamePrefixLabel),
+      'Grace',
+    )
+    await user.click(screen.getByRole('button', { name: zhCN.accounts.search }))
+    await screen.findByText('Grace Hopper')
+    await user.click(
+      screen.getByRole('button', {
+        name: fill(zhCN.accounts.manageAria, { name: 'Grace Hopper' }),
+      }),
+    )
+    const panel = await screen.findByRole('dialog', { name: 'Grace Hopper' })
+    await user.click(within(panel).getByLabelText(zhCN.accounts.status.label))
+    await user.click(
+      await screen.findByRole('option', { name: zhCN.accounts.status.disabled }),
+    )
+    await user.click(
+      within(panel).getByRole('button', { name: zhCN.accounts.status.submit }),
+    )
+    await confirmDialog(user, zhCN.accounts.disableConfirm.confirmLabel)
+    await within(panel).findByText(
+      fill(zhCN.accounts.statusDisabled, {
+        account: byName('Grace Hopper'),
+      }),
+    )
+    await waitForCondition(() => {
+      expect(
+        listAccounts.mock.calls.some(
+          (call) => call[0]?.display_name_prefix === 'Grace',
+        ),
+      ).toBe(true)
+      expect(screen.getByText('Grace Hopper-Smith')).toBeInTheDocument()
+    })
+  })
+
+  it('keeps multiple changed rows in their displayed positions until the next search', async () => {
+    const user = userEvent.setup()
+    const ada = accountFixture({ id: 'acc-ada', display_name: 'Ada Lovelace' })
+    const grace = accountFixture({ id: 'acc-grace', display_name: 'Grace Hopper' })
+    const katherine = accountFixture({
+      id: 'acc-katherine',
+      display_name: 'Katherine Johnson',
+    })
+    let accounts: AdminAccount[] = [ada, grace, katherine]
+    let activeResult: readonly AdminAccount[] = []
+    const findAccount = (id: string | undefined): AdminAccount => {
+      const found = accounts.find((row) => row.id === id)
+      if (found === undefined) {
+        throw new Error(`unknown account ${id}`)
+      }
+      return found
+    }
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listAccounts: (params) => {
+          const result =
+            params?.status === 'active'
+              ? accounts.filter((row) => row.status === 'active')
+              : accounts
+          if (params?.status === 'active') {
+            activeResult = result
+          }
+          return Promise.resolve({ accounts: result, next_cursor: '' })
+        },
+        getAccount: ({ id }) => Promise.resolve(findAccount(id)),
+        setAccountStatus: ({ id, status }) => {
+          accounts = accounts.map((row) =>
+            row.id === id ? { ...row, status } : row,
+          )
+          return Promise.resolve(findAccount(id))
+        },
+      }),
+    )
+    renderWithProviders(<AccountsPage />, { operations })
+    await screen.findByText('Ada Lovelace')
+    await user.click(screen.getByLabelText(zhCN.accounts.filter.status))
+    await user.click(
+      await screen.findByRole('option', { name: zhCN.accounts.status.active }),
+    )
+    await user.click(screen.getByRole('button', { name: zhCN.accounts.search }))
+    await screen.findByText('Grace Hopper')
+
+    const disableRow = async (name: string): Promise<void> => {
+      await user.click(
+        screen.getByRole('button', {
+          name: fill(zhCN.accounts.manageAria, { name }),
+        }),
+      )
+      const panel = await screen.findByRole('dialog', { name })
+      await user.click(within(panel).getByLabelText(zhCN.accounts.status.label))
+      await user.click(
+        await screen.findByRole('option', {
+          name: zhCN.accounts.status.disabled,
+        }),
+      )
+      await user.click(
+        within(panel).getByRole('button', {
+          name: zhCN.accounts.status.submit,
+        }),
+      )
+      await confirmDialog(user, zhCN.accounts.disableConfirm.confirmLabel)
+      await within(panel).findByText(
+        fill(zhCN.accounts.statusDisabled, { account: byName(name) }),
+      )
+      await user.click(
+        within(panel).getByRole('button', { name: PANEL_CLOSE_LABEL }),
+      )
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    }
+
+    await disableRow('Grace Hopper')
+    await waitForCondition(() => {
+      expect(activeResult.map((row) => row.id)).toEqual([
+        'acc-ada',
+        'acc-katherine',
+      ])
+    })
+    await disableRow('Katherine Johnson')
+    await waitForCondition(() => {
+      expect(activeResult.map((row) => row.id)).toEqual(['acc-ada'])
+    })
+
+    const adaRow = screen.getByText('Ada Lovelace').closest('tr') as HTMLElement
+    const graceRow = screen
+      .getByText('Grace Hopper')
+      .closest('tr') as HTMLElement
+    const katherineRow = screen
+      .getByText('Katherine Johnson')
+      .closest('tr') as HTMLElement
+    expect(
+      adaRow.compareDocumentPosition(graceRow) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      graceRow.compareDocumentPosition(katherineRow) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      within(graceRow).getByText(zhCN.accounts.status.disabled),
+    ).toBeInTheDocument()
+    expect(
+      within(katherineRow).getByText(zhCN.accounts.status.disabled),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps a retained row in its displayed position when its status is written again', async () => {
+    const user = userEvent.setup()
+    const ada = accountFixture({ id: 'acc-ada', display_name: 'Ada Lovelace' })
+    const grace = accountFixture({
+      id: 'acc-grace',
+      display_name: 'Grace Hopper',
+    })
+    const katherine = accountFixture({
+      id: 'acc-katherine',
+      display_name: 'Katherine Johnson',
+    })
+    let accounts: AdminAccount[] = [ada, grace, katherine]
+    let activeResult: readonly AdminAccount[] = []
+    let holdActiveRead = false
+    let pendingActive:
+      | ReturnType<typeof deferred<AdminAccountPage>>
+      | null = null
+    const findAccount = (id: string | undefined): AdminAccount => {
+      const found = accounts.find((row) => row.id === id)
+      if (found === undefined) {
+        throw new Error(`unknown account ${id}`)
+      }
+      return found
+    }
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listAccounts: (params) => {
+          const result =
+            params?.status === 'active'
+              ? accounts.filter((row) => row.status === 'active')
+              : accounts
+          if (params?.status === 'active') {
+            if (holdActiveRead) {
+              pendingActive = deferred<AdminAccountPage>()
+              return pendingActive.promise
+            }
+            activeResult = result
+          }
+          return Promise.resolve({ accounts: result, next_cursor: '' })
+        },
+        getAccount: ({ id }) => Promise.resolve(findAccount(id)),
+        setAccountStatus: ({ id, status }) => {
+          accounts = accounts.map((row) =>
+            row.id === id ? { ...row, status } : row,
+          )
+          return Promise.resolve(findAccount(id))
+        },
+      }),
+    )
+    renderWithProviders(<AccountsPage />, { operations })
+    await screen.findByText('Ada Lovelace')
+    await user.click(screen.getByLabelText(zhCN.accounts.filter.status))
+    await user.click(
+      await screen.findByRole('option', { name: zhCN.accounts.status.active }),
+    )
+    await user.click(screen.getByRole('button', { name: zhCN.accounts.search }))
+    await screen.findByText('Grace Hopper')
+
+    await user.click(
+      screen.getByRole('button', {
+        name: fill(zhCN.accounts.manageAria, { name: 'Grace Hopper' }),
+      }),
+    )
+    let panel = await screen.findByRole('dialog', { name: 'Grace Hopper' })
+    await user.click(within(panel).getByLabelText(zhCN.accounts.status.label))
+    await user.click(
+      await screen.findByRole('option', { name: zhCN.accounts.status.disabled }),
+    )
+    await user.click(
+      within(panel).getByRole('button', { name: zhCN.accounts.status.submit }),
+    )
+    await confirmDialog(user, zhCN.accounts.disableConfirm.confirmLabel)
+    await within(panel).findByText(
+      fill(zhCN.accounts.statusDisabled, { account: byName('Grace Hopper') }),
+    )
+    await user.click(
+      within(panel).getByRole('button', { name: PANEL_CLOSE_LABEL }),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitForCondition(() => {
+      expect(activeResult.map((row) => row.id)).toEqual([
+        'acc-ada',
+        'acc-katherine',
+      ])
+    })
+
+    await user.click(
+      screen.getByRole('button', {
+        name: fill(zhCN.accounts.manageAria, { name: 'Grace Hopper' }),
+      }),
+    )
+    panel = await screen.findByRole('dialog', { name: 'Grace Hopper' })
+    await user.click(within(panel).getByLabelText(zhCN.accounts.status.label))
+    await user.click(
+      await screen.findByRole('option', { name: zhCN.accounts.status.active }),
+    )
+    holdActiveRead = true
+    await user.click(
+      within(panel).getByRole('button', { name: zhCN.accounts.status.submit }),
+    )
+    await waitForCondition(() => {
+      expect(pendingActive).not.toBeNull()
+    })
+    await within(panel).findByText(
+      fill(zhCN.accounts.statusEnabled, { account: byName('Grace Hopper') }),
+    )
+    await user.click(
+      within(panel).getByRole('button', { name: PANEL_CLOSE_LABEL }),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    const adaRow = screen.getByText('Ada Lovelace').closest('tr') as HTMLElement
+    const graceRow = screen
+      .getByText('Grace Hopper')
+      .closest('tr') as HTMLElement
+    const katherineRow = screen
+      .getByText('Katherine Johnson')
+      .closest('tr') as HTMLElement
+    await waitFor(() => {
+      expect(
+        within(graceRow).getByText(zhCN.accounts.status.active),
+      ).toBeInTheDocument()
+    })
+    expect(
+      adaRow.compareDocumentPosition(graceRow) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      graceRow.compareDocumentPosition(katherineRow) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+
+    await act(async () => {
+      pendingActive?.resolve({
+        accounts: [ada, { ...grace, status: 'active' }, katherine],
+        next_cursor: '',
+      })
+    })
+  })
+
+  it('clears the retained rows when the page changes', async () => {
+    const user = userEvent.setup()
+    const ada = accountFixture({ id: 'acc-ada', display_name: 'Ada Lovelace' })
+    const grace = accountFixture({
+      id: 'acc-grace',
+      display_name: 'Grace Hopper',
+    })
+    const katherine = accountFixture({
+      id: 'acc-katherine',
+      display_name: 'Katherine Johnson',
+    })
+    let accounts: AdminAccount[] = [ada, grace, katherine]
+    let page0Result: readonly AdminAccount[] = []
+    const findAccount = (id: string | undefined): AdminAccount => {
+      const found = accounts.find((row) => row.id === id)
+      if (found === undefined) {
+        throw new Error(`unknown account ${id}`)
+      }
+      return found
+    }
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listAccounts: (params) => {
+          const pool =
+            params?.status === 'active'
+              ? accounts.filter((row) => row.status === 'active')
+              : accounts
+          if (params?.after === 'cursor-1') {
+            return Promise.resolve({
+              accounts: pool.filter((row) => row.id === 'acc-katherine'),
+              next_cursor: '',
+            })
+          }
+          const result = pool.filter((row) => row.id !== 'acc-katherine')
+          if (params?.status === 'active') {
+            page0Result = result
+          }
+          return Promise.resolve({ accounts: result, next_cursor: 'cursor-1' })
+        },
+        getAccount: ({ id }) => Promise.resolve(findAccount(id)),
+        setAccountStatus: ({ id, status }) => {
+          accounts = accounts.map((row) =>
+            row.id === id ? { ...row, status } : row,
+          )
+          return Promise.resolve(findAccount(id))
+        },
+      }),
+    )
+    renderWithProviders(<AccountsPage />, { operations })
+    await screen.findByText('Ada Lovelace')
+    await user.click(screen.getByLabelText(zhCN.accounts.filter.status))
+    await user.click(
+      await screen.findByRole('option', { name: zhCN.accounts.status.active }),
+    )
+    await user.click(screen.getByRole('button', { name: zhCN.accounts.search }))
+    await screen.findByText('Grace Hopper')
+    await user.click(
+      screen.getByRole('button', {
+        name: fill(zhCN.accounts.manageAria, { name: 'Grace Hopper' }),
+      }),
+    )
+    const panel = await screen.findByRole('dialog', { name: 'Grace Hopper' })
+    await user.click(within(panel).getByLabelText(zhCN.accounts.status.label))
+    await user.click(
+      await screen.findByRole('option', { name: zhCN.accounts.status.disabled }),
+    )
+    await user.click(
+      within(panel).getByRole('button', { name: zhCN.accounts.status.submit }),
+    )
+    await confirmDialog(user, zhCN.accounts.disableConfirm.confirmLabel)
+    await within(panel).findByText(
+      fill(zhCN.accounts.statusDisabled, { account: byName('Grace Hopper') }),
+    )
+    await user.click(
+      within(panel).getByRole('button', { name: PANEL_CLOSE_LABEL }),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitForCondition(() => {
+      expect(page0Result.map((row) => row.id)).toEqual(['acc-ada'])
+    })
+    expect(screen.getByText('Grace Hopper')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: NEXT_PAGE_LABEL }))
+    expect(
+      await screen.findByText('Katherine Johnson'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Grace Hopper')).toBeNull()
+    await user.click(screen.getByRole('button', { name: PREVIOUS_PAGE_LABEL }))
+    expect(await screen.findByText('Ada Lovelace')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('Grace Hopper')).toBeNull())
+  })
+
+  it('clears the retained rows when the filters are cleared', async () => {
+    const user = userEvent.setup()
+    const ada = accountFixture({
+      id: 'acc-ada',
+      display_name: 'Ada Lovelace',
+      status: 'disabled',
+    })
+    const grace = accountFixture({
+      id: 'acc-grace',
+      display_name: 'Grace Hopper',
+    })
+    let accounts: AdminAccount[] = [ada, grace]
+    let activeResult: readonly AdminAccount[] = []
+    let omitGrace = false
+    const findAccount = (id: string | undefined): AdminAccount => {
+      const found = accounts.find((row) => row.id === id)
+      if (found === undefined) {
+        throw new Error(`unknown account ${id}`)
+      }
+      return found
+    }
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listAccounts: (params) => {
+          if (params?.status === 'active') {
+            const result = accounts.filter((row) => row.status === 'active')
+            activeResult = result
+            return Promise.resolve({ accounts: result, next_cursor: '' })
+          }
+          return Promise.resolve({
+            accounts: omitGrace
+              ? accounts.filter((row) => row.id !== 'acc-grace')
+              : accounts,
+            next_cursor: '',
+          })
+        },
+        getAccount: ({ id }) => Promise.resolve(findAccount(id)),
+        setAccountStatus: ({ id, status }) => {
+          accounts = accounts.map((row) =>
+            row.id === id ? { ...row, status } : row,
+          )
+          return Promise.resolve(findAccount(id))
+        },
+      }),
+    )
+    renderWithProviders(<AccountsPage />, { operations })
+    await screen.findByText('Grace Hopper')
+    expect(
+      screen.queryByRole('button', { name: zhCN.accounts.clearFilters }),
+    ).toBeNull()
+    await user.click(screen.getByLabelText(zhCN.accounts.filter.status))
+    await user.click(
+      await screen.findByRole('option', { name: zhCN.accounts.status.active }),
+    )
+    const searchButton = screen.getByRole('button', {
+      name: zhCN.accounts.search,
+    })
+    await user.click(searchButton)
+    await screen.findByText('Grace Hopper')
+    await waitForCondition(() => {
+      expect(activeResult.map((row) => row.id)).toEqual(['acc-grace'])
+    })
+    expect(
+      screen.queryByRole('button', { name: zhCN.accounts.clearFilters }),
+    ).toBeNull()
+    await user.click(
+      screen.getByRole('button', {
+        name: fill(zhCN.accounts.manageAria, { name: 'Grace Hopper' }),
+      }),
+    )
+    const panel = await screen.findByRole('dialog', { name: 'Grace Hopper' })
+    await user.click(within(panel).getByLabelText(zhCN.accounts.status.label))
+    await user.click(
+      await screen.findByRole('option', { name: zhCN.accounts.status.disabled }),
+    )
+    await user.click(
+      within(panel).getByRole('button', { name: zhCN.accounts.status.submit }),
+    )
+    await confirmDialog(user, zhCN.accounts.disableConfirm.confirmLabel)
+    await within(panel).findByText(
+      fill(zhCN.accounts.statusDisabled, { account: byName('Grace Hopper') }),
+    )
+    await user.click(
+      within(panel).getByRole('button', { name: PANEL_CLOSE_LABEL }),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitForCondition(() => {
+      expect(activeResult).toEqual([])
+    })
+    const clear = await screen.findByRole('button', {
+      name: zhCN.accounts.clearFilters,
+    })
+    expect(screen.getByText('Grace Hopper')).toBeInTheDocument()
+    const relation = searchButton.compareDocumentPosition(clear)
+    expect(relation & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(relation & Node.DOCUMENT_POSITION_CONTAINED_BY).toBeFalsy()
+    expect(searchButton.parentElement).toBe(clear.parentElement)
+
+    omitGrace = true
+    await user.click(clear)
+
+    expect(
+      screen.getByLabelText(zhCN.accounts.identifierLabel),
+    ).toHaveFocus()
+    await waitFor(() => {
+      expect(screen.queryByText('Grace Hopper')).toBeNull()
+    })
+    expect(screen.getByText('Ada Lovelace')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: zhCN.accounts.clearFilters }),
+    ).toBeNull()
+  })
+
+  it('offers clearing the filters on a later page when retained rows keep the list non-empty', async () => {
+    const user = userEvent.setup()
+    const ada = accountFixture({ id: 'acc-ada', display_name: 'Ada Lovelace' })
+    const grace = accountFixture({
+      id: 'acc-grace',
+      display_name: 'Grace Hopper',
+    })
+    let accounts: AdminAccount[] = [ada, grace]
+    let pageTwoActive: AdminAccount[] = []
+    let omitGrace = false
+    const findAccount = (id: string | undefined): AdminAccount => {
+      const found = accounts.find((row) => row.id === id)
+      if (found === undefined) {
+        throw new Error(`unknown account ${id}`)
+      }
+      return found
+    }
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listAccounts: (params) => {
+          if (params?.status === 'active') {
+            const active = accounts.filter((row) => row.status === 'active')
+            if (params?.after === 'cursor-1') {
+              pageTwoActive = active.filter((row) => row.id === 'acc-grace')
+              return Promise.resolve({
+                accounts: pageTwoActive,
+                next_cursor: '',
+              })
+            }
+            return Promise.resolve({
+              accounts: active.filter((row) => row.id === 'acc-ada'),
+              next_cursor: 'cursor-1',
+            })
+          }
+          return Promise.resolve({
+            accounts: omitGrace
+              ? accounts.filter((row) => row.id !== 'acc-grace')
+              : accounts,
+            next_cursor: '',
+          })
+        },
+        getAccount: ({ id }) => Promise.resolve(findAccount(id)),
+        setAccountStatus: ({ id, status }) => {
+          accounts = accounts.map((row) =>
+            row.id === id ? { ...row, status } : row,
+          )
+          return Promise.resolve(findAccount(id))
+        },
+      }),
+    )
+    renderWithProviders(<AccountsPage />, { operations })
+    await screen.findByText('Ada Lovelace')
+    await user.click(screen.getByLabelText(zhCN.accounts.filter.status))
+    await user.click(
+      await screen.findByRole('option', { name: zhCN.accounts.status.active }),
+    )
+    await user.click(screen.getByRole('button', { name: zhCN.accounts.search }))
+    await waitForCondition(() => {
+      expect(
+        screen.getByRole('button', { name: NEXT_PAGE_LABEL }),
+      ).not.toHaveAttribute('aria-disabled')
+    })
+    await user.click(screen.getByRole('button', { name: NEXT_PAGE_LABEL }))
+    expect(await screen.findByText('Grace Hopper')).toBeInTheDocument()
+    await user.click(
+      screen.getByRole('button', {
+        name: fill(zhCN.accounts.manageAria, { name: 'Grace Hopper' }),
+      }),
+    )
+    const panel = await screen.findByRole('dialog', { name: 'Grace Hopper' })
+    await user.click(within(panel).getByLabelText(zhCN.accounts.status.label))
+    await user.click(
+      await screen.findByRole('option', { name: zhCN.accounts.status.disabled }),
+    )
+    await user.click(
+      within(panel).getByRole('button', { name: zhCN.accounts.status.submit }),
+    )
+    await confirmDialog(user, zhCN.accounts.disableConfirm.confirmLabel)
+    await within(panel).findByText(
+      fill(zhCN.accounts.statusDisabled, { account: byName('Grace Hopper') }),
+    )
+    await user.click(
+      within(panel).getByRole('button', { name: PANEL_CLOSE_LABEL }),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitForCondition(() => {
+      expect(pageTwoActive).toEqual([])
+    })
+    expect(screen.getByText('Grace Hopper')).toBeInTheDocument()
+
+    const clear = await screen.findByRole('button', {
+      name: zhCN.accounts.clearFilters,
+    })
+    const searchButton = screen.getByRole('button', {
+      name: zhCN.accounts.search,
+    })
+    const relation = searchButton.compareDocumentPosition(clear)
+    expect(relation & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(relation & Node.DOCUMENT_POSITION_CONTAINED_BY).toBeFalsy()
+    expect(searchButton.parentElement).toBe(clear.parentElement)
+
+    omitGrace = true
+    await user.click(clear)
+    expect(
+      screen.getByLabelText(zhCN.accounts.identifierLabel),
+    ).toHaveFocus()
+    await waitFor(() => {
+      expect(screen.queryByText('Grace Hopper')).toBeNull()
+    })
+    expect(screen.getByText('Ada Lovelace')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: zhCN.accounts.clearFilters }),
+    ).toBeNull()
+  })
+
+  it('clears the retained rows when the page refreshes', async () => {
+    const user = userEvent.setup()
+    const ada = accountFixture({ id: 'acc-ada', display_name: 'Ada Lovelace' })
+    const grace = accountFixture({
+      id: 'acc-grace',
+      display_name: 'Grace Hopper',
+    })
+    let accounts: AdminAccount[] = [ada, grace]
+    let activeResult: readonly AdminAccount[] = []
+    const findAccount = (id: string | undefined): AdminAccount => {
+      const found = accounts.find((row) => row.id === id)
+      if (found === undefined) {
+        throw new Error(`unknown account ${id}`)
+      }
+      return found
+    }
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listAccounts: (params) => {
+          const result =
+            params?.status === 'active'
+              ? accounts.filter((row) => row.status === 'active')
+              : accounts
+          if (params?.status === 'active') {
+            activeResult = result
+          }
+          return Promise.resolve({ accounts: result, next_cursor: '' })
+        },
+        getAccount: ({ id }) => Promise.resolve(findAccount(id)),
+        setAccountStatus: ({ id, status }) => {
+          accounts = accounts.map((row) =>
+            row.id === id ? { ...row, status } : row,
+          )
+          return Promise.resolve(findAccount(id))
+        },
+      }),
+    )
+    renderWithProviders(<AccountsPage />, { operations })
+    await screen.findByText('Ada Lovelace')
+    await user.click(screen.getByLabelText(zhCN.accounts.filter.status))
+    await user.click(
+      await screen.findByRole('option', { name: zhCN.accounts.status.active }),
+    )
+    await user.click(screen.getByRole('button', { name: zhCN.accounts.search }))
+    await screen.findByText('Grace Hopper')
+    await user.click(
+      screen.getByRole('button', {
+        name: fill(zhCN.accounts.manageAria, { name: 'Grace Hopper' }),
+      }),
+    )
+    const panel = await screen.findByRole('dialog', { name: 'Grace Hopper' })
+    await user.click(within(panel).getByLabelText(zhCN.accounts.status.label))
+    await user.click(
+      await screen.findByRole('option', { name: zhCN.accounts.status.disabled }),
+    )
+    await user.click(
+      within(panel).getByRole('button', { name: zhCN.accounts.status.submit }),
+    )
+    await confirmDialog(user, zhCN.accounts.disableConfirm.confirmLabel)
+    await within(panel).findByText(
+      fill(zhCN.accounts.statusDisabled, { account: byName('Grace Hopper') }),
+    )
+    await user.click(
+      within(panel).getByRole('button', { name: PANEL_CLOSE_LABEL }),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitForCondition(() => {
+      expect(activeResult.map((row) => row.id)).toEqual(['acc-ada'])
+    })
+    expect(screen.getByText('Grace Hopper')).toBeInTheDocument()
+
+    await user.click(
+      screen.getByRole('button', { name: zhCN.common.refresh }),
+    )
+    await waitFor(() => expect(screen.queryByText('Grace Hopper')).toBeNull())
+    expect(screen.getByText('Ada Lovelace')).toBeInTheDocument()
+  })
+
+  it('clears a retained account when that account is deleted', async () => {
+    const user = userEvent.setup()
+    const ada = accountFixture({ id: 'acc-ada', display_name: 'Ada Lovelace' })
+    const grace = accountFixture({
+      id: 'acc-grace',
+      display_name: 'Grace Hopper',
+    })
+    let accounts: AdminAccount[] = [ada, grace]
+    let activeResult: readonly AdminAccount[] = []
+    const findAccount = (id: string | undefined): AdminAccount => {
+      const found = accounts.find((row) => row.id === id)
+      if (found === undefined) {
+        throw new Error(`unknown account ${id}`)
+      }
+      return found
+    }
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listAccounts: (params) => {
+          const result =
+            params?.status === 'active'
+              ? accounts.filter((row) => row.status === 'active')
+              : accounts
+          if (params?.status === 'active') {
+            activeResult = result
+          }
+          return Promise.resolve({ accounts: result, next_cursor: '' })
+        },
+        getAccount: ({ id }) => Promise.resolve(findAccount(id)),
+        setAccountStatus: ({ id, status }) => {
+          accounts = accounts.map((row) =>
+            row.id === id ? { ...row, status } : row,
+          )
+          return Promise.resolve(findAccount(id))
+        },
+        deleteAccount: ({ id }) => {
+          accounts = accounts.filter((row) => row.id !== id)
+          return Promise.resolve()
+        },
+      }),
+    )
+    renderWithProviders(<AccountsPage />, { operations })
+    await screen.findByText('Ada Lovelace')
+    await user.click(screen.getByLabelText(zhCN.accounts.filter.status))
+    await user.click(
+      await screen.findByRole('option', { name: zhCN.accounts.status.active }),
+    )
+    await user.click(screen.getByRole('button', { name: zhCN.accounts.search }))
+    await screen.findByText('Grace Hopper')
+    await user.click(
+      screen.getByRole('button', {
+        name: fill(zhCN.accounts.manageAria, { name: 'Grace Hopper' }),
+      }),
+    )
+    let panel = await screen.findByRole('dialog', { name: 'Grace Hopper' })
+    await user.click(within(panel).getByLabelText(zhCN.accounts.status.label))
+    await user.click(
+      await screen.findByRole('option', { name: zhCN.accounts.status.disabled }),
+    )
+    await user.click(
+      within(panel).getByRole('button', { name: zhCN.accounts.status.submit }),
+    )
+    await confirmDialog(user, zhCN.accounts.disableConfirm.confirmLabel)
+    await within(panel).findByText(
+      fill(zhCN.accounts.statusDisabled, { account: byName('Grace Hopper') }),
+    )
+    await user.click(
+      within(panel).getByRole('button', { name: PANEL_CLOSE_LABEL }),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitForCondition(() => {
+      expect(activeResult.map((row) => row.id)).toEqual(['acc-ada'])
+    })
+
+    await user.click(
+      screen.getByRole('button', {
+        name: fill(zhCN.accounts.manageAria, { name: 'Grace Hopper' }),
+      }),
+    )
+    panel = await screen.findByRole('dialog', { name: 'Grace Hopper' })
+    await user.click(
+      await within(panel).findByRole('button', {
+        name: zhCN.accounts.deleteTitle,
+      }),
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.accounts.deleteTitle,
+    })
+    await confirmDeleteDialog(user, dialog)
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Grace Hopper' }),
+      ).not.toBeInTheDocument(),
+    )
+    await waitFor(() => expect(screen.queryByText('Grace Hopper')).toBeNull())
+    expect(screen.getByText('Ada Lovelace')).toBeInTheDocument()
   })
 
   it('keeps its short-value and identity columns on one line', async () => {
