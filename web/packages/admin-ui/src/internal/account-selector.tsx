@@ -115,6 +115,8 @@ export interface AccountSelectorProps {
   readonly fullWidth?: boolean
   /** When set, every account search carries this kind filter. */
   readonly accountKind?: AdminAccount['kind']
+  /** When set, every account search carries this status filter. */
+  readonly accountStatus?: 'active' | 'disabled'
 }
 
 export function AccountSelector({
@@ -124,6 +126,7 @@ export function AccountSelector({
   disabled = false,
   fullWidth = false,
   accountKind,
+  accountStatus,
 }: AccountSelectorProps) {
   const { t } = useAdminUiTranslation()
   const [input, setInput] = useState('')
@@ -239,6 +242,7 @@ export function AccountSelector({
         <AccountSearch
           query={query}
           accountKind={accountKind}
+          accountStatus={accountStatus}
           onState={applySearch}
         />
       )}
@@ -253,26 +257,31 @@ export function AccountSelector({
 function AccountSearch({
   query,
   accountKind,
+  accountStatus,
   onState,
 }: {
   readonly query: string
   readonly accountKind?: AdminAccount['kind']
+  readonly accountStatus?: 'active' | 'disabled'
   readonly onState: (state: AccountSearchState) => void
 }) {
   const operations = useAdminOperations()
   const identifierReads = identifierReadsFor(query)
-  const kindFilter = accountKind === undefined ? {} : { kind: accountKind }
+  const filter = {
+    ...(accountKind === undefined ? {} : { kind: accountKind }),
+    ...(accountStatus === undefined ? {} : { status: accountStatus }),
+  }
   const byName = operations.useAccounts({
     limit: SEARCH_LIMIT,
     display_name_prefix: query,
-    ...kindFilter,
+    ...filter,
   })
   const byUsername = operations.useAccounts(
     {
       limit: SEARCH_LIMIT,
       identifier_prefix: query,
       identifier_kind: 'username',
-      ...kindFilter,
+      ...filter,
     },
     { enabled: identifierReads.username },
   )
@@ -281,7 +290,7 @@ function AccountSearch({
       limit: SEARCH_LIMIT,
       identifier_prefix: query,
       identifier_kind: 'email',
-      ...kindFilter,
+      ...filter,
     },
     { enabled: identifierReads.email },
   )
@@ -290,7 +299,7 @@ function AccountSearch({
       limit: SEARCH_LIMIT,
       identifier_prefix: query,
       identifier_kind: 'phone',
-      ...kindFilter,
+      ...filter,
     },
     { enabled: identifierReads.phone },
   )
