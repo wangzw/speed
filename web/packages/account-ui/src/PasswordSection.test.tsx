@@ -11,6 +11,7 @@ import { identifier, profileBody } from '../test-utils/fixtures.js'
 import {
   errorResponse,
   jsonResponse,
+  makeCookieSessionRig,
   makeRealClientRig,
   sessionReads,
   unauthorizedResponse,
@@ -1157,5 +1158,44 @@ describe('PasswordSection', () => {
       ),
     )
     expect(submit).toHaveFocus()
+  })
+
+  it('shows only the read-only notice while impersonating and brings the form back when the snapshot ends', async () => {
+    const READ_ONLY = zhCN.impersonation.credentialsReadOnly
+    let impersonating = true
+    const { session } = makeCookieSessionRig((call: RealCall) => {
+      if (call.method === 'GET' && call.path === SESSION_PATH) {
+        return jsonResponse(200, { ...AUTHENTICATED_SESSION, impersonating })
+      }
+      if (call.method === 'GET' && call.path === FEATURES_PATH) {
+        return jsonResponse(200, EMPTY_FEATURES)
+      }
+      if (call.method === 'GET' && call.path === PROFILE_PATH) {
+        return jsonResponse(200, profileBody({ password_set: true }))
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    })
+    await session.restore()
+    renderWithProviders(<PasswordSection session={session} />)
+
+    expect(await screen.findByText(READ_ONLY)).toBeTruthy()
+    expect(screen.queryByLabelText(zhCN.password.current.label)).toBeNull()
+    expect(screen.queryByLabelText(zhCN.password.new.label)).toBeNull()
+    expect(screen.queryByLabelText(zhCN.password.confirm.label)).toBeNull()
+    expect(
+      screen.queryByRole('button', { name: zhCN.password.submit }),
+    ).toBeNull()
+
+    impersonating = false
+    await act(async () => {
+      await session.restore()
+    })
+    expect(
+      await screen.findByLabelText(zhCN.password.current.label),
+    ).toBeTruthy()
+    expect(
+      screen.getByRole('button', { name: zhCN.password.submit }),
+    ).toBeTruthy()
+    expect(screen.queryByText(READ_ONLY)).toBeNull()
   })
 })

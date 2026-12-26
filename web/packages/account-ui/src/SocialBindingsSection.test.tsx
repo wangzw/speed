@@ -9,6 +9,7 @@ import zhCN from './locales/zh-CN.json' with { type: 'json' }
 import {
   errorResponse,
   jsonResponse,
+  makeCookieSessionRig,
   makeRealClientRig,
   unauthorizedResponse,
   type RealCall,
@@ -2154,5 +2155,72 @@ describe('SocialBindingsSection', () => {
         )
       })
     })
+  })
+
+  it('lists bound links without bind or unbind controls while impersonating and restores them when the snapshot ends', async () => {
+    let impersonating = true
+    const { session } = makeCookieSessionRig((call: RealCall) => {
+      if (call.method === 'GET' && call.path === SESSION_PATH) {
+        return jsonResponse(200, { ...AUTHENTICATED_SESSION, impersonating })
+      }
+      if (call.method === 'GET' && call.path === FEATURES_PATH) {
+        return jsonResponse(200, EMPTY_FEATURES)
+      }
+      if (call.method === 'GET' && call.path === PROFILE_PATH) {
+        return jsonResponse(
+          200,
+          profile([
+            { id: 'github-1', provider: 'github', email: 'ada@example.test' },
+          ]),
+        )
+      }
+      if (call.method === 'GET' && call.path === METHODS_PATH) {
+        return jsonResponse(
+          200,
+          methodsDoc([
+            {
+              name: 'github',
+              label: 'GitHub Workspace',
+              bindingProviders: ['github'],
+            },
+            { name: 'wechat', label: 'WeChat' },
+            { name: 'google', label: 'Google' },
+          ]),
+        )
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    })
+    await session.restore()
+    renderWithProviders(
+      <SocialBindingsSection session={session} returnTo={ACCOUNT_CALLBACK} />,
+    )
+
+    expect(await screen.findByText('ada@example.test')).toBeTruthy()
+    expect(await screen.findByText('GitHub Workspace')).toBeTruthy()
+    expect(
+      screen.queryByRole('button', {
+        name: zhCN.bindings.unbindAriaWithProvider.replace(
+          '{{provider}}',
+          'GitHub Workspace',
+        ),
+      }),
+    ).toBeNull()
+    expect(screen.queryByTestId('bind-wechat')).toBeNull()
+    expect(screen.queryByTestId('bind-google')).toBeNull()
+
+    impersonating = false
+    await act(async () => {
+      await session.restore()
+    })
+    expect(await screen.findByTestId('bind-wechat')).toBeTruthy()
+    expect(screen.getByTestId('bind-google')).toBeTruthy()
+    expect(
+      screen.getByRole('button', {
+        name: zhCN.bindings.unbindAriaWithProvider.replace(
+          '{{provider}}',
+          'GitHub Workspace',
+        ),
+      }),
+    ).toBeTruthy()
   })
 })

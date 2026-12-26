@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import Box from '@mui/material/Box'
 import TextField from '@mui/material/TextField'
+import Typography from '@mui/material/Typography'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   getAuthnProfileGetQueryKey,
@@ -33,6 +34,7 @@ import {
   usePhoneCountryDefault,
   useWriteFeedback,
 } from '@speed/ui-kit'
+import { useImpersonating } from './internal/impersonating.js'
 import { StepUpChallenge } from './internal/step-up-challenge.js'
 import { useAccountUiTranslation } from './internal/translation.js'
 import { WriteFeedbackRegion } from './internal/write-feedback.js'
@@ -72,6 +74,7 @@ export function PhoneSection({
   onAdded,
 }: PhoneSectionProps) {
   const { t } = useAccountUiTranslation()
+  const impersonating = useImpersonating(session)
   const queryClient = useQueryClient()
   const startPhone = useAuthnLoginStartPhone()
   const verifyPhone = useAuthnLoginVerifyPhone()
@@ -281,6 +284,16 @@ export function PhoneSection({
       ? { busy: sendBusy, unavailable: nationalNumber === '' || busy }
       : { busy: verifyBusy, unavailable: code.trim() === '' },
   )
+
+  if (impersonating) {
+    return (
+      <SectionCard title={t('phone.title')}>
+        <Typography variant="body2" color="text.secondary">
+          {t('impersonation.credentialsReadOnly')}
+        </Typography>
+      </SectionCard>
+    )
+  }
 
   return (
     <>

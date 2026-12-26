@@ -4,6 +4,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { restoreRealTimers } from '@speed/test-utils/timers'
+import { getAuthnProfileGetQueryKey } from '@speed/api-sdk'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import enUS from './locales/en-US.json' with { type: 'json' }
@@ -12,6 +13,7 @@ import { profileBody } from '../test-utils/fixtures.js'
 import {
   errorResponse,
   jsonResponse,
+  makeCookieSessionRig,
   makeRealClientRig,
   unauthorizedResponse,
   type RealCall,
@@ -32,6 +34,7 @@ import { ContactVerificationSection } from './ContactVerificationSection.js'
 import { SessionsSection } from './SessionsSection.js'
 
 const PROFILE_PATH = '/api/v1/auth/me'
+const METHODS_PATH = '/api/v1/auth/methods'
 const SESSIONS_PATH = '/api/v1/auth/sessions'
 const ADD_PATH = '/api/v1/auth/identifiers'
 const VERIFY_PATH = '/api/v1/auth/identifiers/verify'
@@ -1908,5 +1911,75 @@ describe('ContactVerificationSection', () => {
       name: zhCN.verification.verifiedTitle,
     })
     expect(elsewhere).toHaveFocus()
+  })
+
+  it('shows only the read-only notice while impersonating, sends nothing, and restores the pending form when the snapshot ends', async () => {
+    const READ_ONLY = zhCN.impersonation.credentialsReadOnly
+    let impersonating = true
+    const { session, calls } = makeCookieSessionRig((call: RealCall) => {
+      if (call.method === 'GET' && call.path === SESSION_PATH) {
+        return jsonResponse(200, { ...AUTHENTICATED_SESSION, impersonating })
+      }
+      if (call.method === 'GET' && call.path === FEATURES_PATH) {
+        return jsonResponse(200, EMPTY_FEATURES)
+      }
+      if (call.method === 'GET' && call.path === PROFILE_PATH) {
+        return jsonResponse(200, profileVerification('pending', 'ada@x.test'))
+      }
+      if (call.method === 'POST' && call.path === ADD_PATH) {
+        return jsonResponse(200, {
+          state: 'pending',
+          expires_in: 600,
+          resend_after: 60,
+        })
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    })
+    await session.restore()
+    const rendered = renderWithProviders(
+      <ContactVerificationSection session={session} autoSend />,
+    )
+
+    expect(await screen.findByText(READ_ONLY)).toBeTruthy()
+    expect(screen.queryByLabelText(zhCN.verification.codeLabel)).toBeNull()
+    expect(
+      screen.queryByRole('button', { name: zhCN.verification.verify }),
+    ).toBeNull()
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (call) => call.method === 'GET' && call.path === PROFILE_PATH,
+        ),
+      ).toBe(true),
+    )
+    await waitFor(() =>
+      expect(
+        rendered.queryClient.getQueryState(getAuthnProfileGetQueryKey())
+          ?.status,
+      ).toBe('success'),
+    )
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    // Impersonating blocks autoSend before the human-verification gate reads the methods.
+    expect(
+      calls.filter(
+        (call) => call.method === 'GET' && call.path === METHODS_PATH,
+      ),
+    ).toHaveLength(0)
+    expect(
+      calls.filter(
+        (call) => call.method === 'POST' && call.path === ADD_PATH,
+      ),
+    ).toHaveLength(0)
+
+    impersonating = false
+    await act(async () => {
+      await session.restore()
+    })
+    expect(
+      await screen.findByLabelText(zhCN.verification.codeLabel),
+    ).toBeTruthy()
+    expect(screen.queryByText(READ_ONLY)).toBeNull()
   })
 })

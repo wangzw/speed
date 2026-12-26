@@ -59,6 +59,7 @@ import {
 } from '@speed/ui-kit'
 import { AccountAsyncSection } from './internal/async-section.js'
 import { runIdentityTransition } from './internal/identity-transition.js'
+import { useImpersonating } from './internal/impersonating.js'
 import { useProfileQuery } from './internal/queries.js'
 import { retryAfterMsOf } from './internal/retry-after.js'
 import {
@@ -550,6 +551,7 @@ export function IdentifiersSection({
   openAddSignal,
 }: IdentifiersSectionProps) {
   const { t } = useAccountUiTranslation()
+  const impersonating = useImpersonating(session)
   const queryClient = useQueryClient()
   const { data, isPending, isFetching, error, refetch } = useProfileQuery()
   const removeIdentifier = useAuthnLoginRemoveIdentifier()
@@ -560,9 +562,11 @@ export function IdentifiersSection({
       openAddSignal !== lastAddSignal.current
     ) {
       lastAddSignal.current = openAddSignal
-      openAdd()
+      if (!impersonating) {
+        openAdd()
+      }
     }
-  }, [openAddSignal])
+  }, [openAddSignal, impersonating])
   const addIdentifier = useAuthnLoginAddIdentifier()
   const verifyIdentifier = useAuthnLoginVerifyIdentifier()
   const updateIdentifier = useAuthnLoginUpdateIdentifier()
@@ -793,14 +797,14 @@ export function IdentifiersSection({
     ? addKind
     : (addKinds[0] ?? 'username')
   const addFaceReplacesList =
-    axis === 'contact' && addOpen && addKinds.length > 0
+    !impersonating && axis === 'contact' && addOpen && addKinds.length > 0
   const emailEmpty =
     axis === 'contact' &&
     rows !== undefined &&
     !rows.some((row) => (row.kind ?? '') === 'email') &&
     !verificationPending
   const emptyStateAction =
-    emailEmpty && showAddButton && addKinds.includes('email')
+    !impersonating && emailEmpty && showAddButton && addKinds.includes('email')
   const showHeader = pending || (rows !== undefined && rows.length > 0)
 
   function visibleIds(all: readonly AuthnProfileIdentifier[]): string[] {
@@ -1647,6 +1651,26 @@ export function IdentifiersSection({
           )
         : []
     const named = axis === 'signIn'
+    const loginAsSentence = (value: string): ReactElement => {
+      const marker = '__VALUE__'
+      const sentence = t('identifiers.usage.loginAs', {
+        kind: t(spec.title),
+        value: marker,
+      })
+      const [before, after = ''] = sentence.split(marker)
+      return (
+        <>
+          {before}
+          <Box
+            component="span"
+            sx={{ color: 'text.primary', fontWeight: 600 }}
+          >
+            {value}
+          </Box>
+          {after}
+        </>
+      )
+    }
     return (
       <Box
         key={kind}
@@ -1677,7 +1701,7 @@ export function IdentifiersSection({
               {t(spec.title)}
             </Typography>
           ) : null}
-          {kind === 'username' ? null : kind === 'email' ? (
+          {impersonating || kind === 'username' ? null : kind === 'email' ? (
             <SignInSwitch
               checked={emailSignInRow !== null}
               label={t('identifiers.signInSwitch.email')}
@@ -1751,7 +1775,26 @@ export function IdentifiersSection({
           ) : null}
         </Box>
         {kind === 'email' ? (
-          emailSignInRow !== null ? (
+          impersonating || emailSignInRow === null ? (
+            <Box
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 1.5,
+                mt: 0.5,
+              }}
+            >
+              <Typography
+                id={emailSignInRow === null ? `${headingId}-off` : undefined}
+                variant="body2"
+                color="text.secondary"
+              >
+                {emailSignInRow === null
+                  ? t('identifiers.usage.emailNone')
+                  : loginAsSentence(emailSignInRow.value ?? '')}
+              </Typography>
+            </Box>
+          ) : (
             <EmailSignInSelect
               value={emailSignInRow.value ?? ''}
               readOnly={scopeBlocked}
@@ -1778,15 +1821,6 @@ export function IdentifiersSection({
                 }
               }}
             />
-          ) : (
-            <Typography
-              id={`${headingId}-off`}
-              variant="body2"
-              color="text.secondary"
-              sx={{ mt: 0.5 }}
-            >
-              {t('identifiers.usage.emailNone')}
-            </Typography>
           )
         ) : (
           <Box
@@ -1805,26 +1839,7 @@ export function IdentifiersSection({
                     : 'identifiers.usage.phoneNone',
                 )
               ) : kind === 'username' || signInRow.sign_in === true ? (
-                (() => {
-                  const marker = '__VALUE__'
-                  const sentence = t('identifiers.usage.loginAs', {
-                    kind: t(spec.title),
-                    value: marker,
-                  })
-                  const [before, after = ''] = sentence.split(marker)
-                  return (
-                    <>
-                      {before}
-                      <Box
-                        component="span"
-                        sx={{ color: 'text.primary', fontWeight: 600 }}
-                      >
-                        {signInRow.value}
-                      </Box>
-                      {after}
-                    </>
-                  )
-                })()
+                loginAsSentence(signInRow.value)
               ) : (
                 t('identifiers.usage.phoneNotSignIn')
               )}
@@ -1989,7 +2004,8 @@ export function IdentifiersSection({
     const showChip = kind !== 'username'
     const axes = axesOf(identifier)
     const rowKey = `contact:${id ?? index}`
-    const canVerifyRow = rowVerifyAvailable && kind === 'email' && !verified
+    const canVerifyRow =
+      !impersonating && rowVerifyAvailable && kind === 'email' && !verified
     const rowFlowOpen = canVerifyRow && rowVerify?.key === rowKey
     const lastLoginName =
       passwordSet &&
@@ -1997,7 +2013,7 @@ export function IdentifiersSection({
       kind === 'email' &&
       axes.signIn
     const canRemoveRow = id !== null && !lastLoginName
-    const showActionsMenu = canVerifyRow || canRemoveRow
+    const showActionsMenu = !impersonating && (canVerifyRow || canRemoveRow)
     const scopeUnavailable = scopeBlocked
     const busyAction: RowActionKey | undefined =
       id !== null && pendingRemoveId === id ? 'remove' : undefined
@@ -2079,7 +2095,7 @@ export function IdentifiersSection({
             ) : null}
           </Box>
         </Box>
-        {kind === 'email' && verified ? (
+        {!impersonating && kind === 'email' && verified ? (
           <DefaultContactChoice
             checked={axes.defaultContact}
             label={t('identifiers.axes.defaultContact')}
@@ -2198,7 +2214,7 @@ export function IdentifiersSection({
                             </Stack>
                           </TableCell>
                           <TableCell align="right">
-                            {id !== null ? (
+                            {id !== null && !impersonating ? (
                               <ContactActions
                                 canVerify={
                                   kind === 'email' &&
@@ -2256,7 +2272,9 @@ export function IdentifiersSection({
                     })}
                 </TableBody>
               </Table>
-              {rowVerify !== null && rowVerify.key.startsWith('contact:')
+              {!impersonating &&
+              rowVerify !== null &&
+              rowVerify.key.startsWith('contact:')
                 ? renderRowVerifyForm(rowVerify.value)
                 : null}
               </>
@@ -2344,6 +2362,7 @@ export function IdentifiersSection({
       </AccountAsyncSection>
         )}
 
+      {impersonating ? null : (
       <Box
         ref={addRegion}
         tabIndex={-1}
@@ -2527,6 +2546,7 @@ export function IdentifiersSection({
           </>
         )}
       </Box>
+      )}
 
       {/* Outside AsyncSection, so an empty list still shows it. */}
       <WriteFeedbackRegion outcome={feedback.outcome} sx={{ mt: 1 }} />
@@ -2537,31 +2557,35 @@ export function IdentifiersSection({
       )}
       </SectionCard>
 
-      <ConfirmDialog
-        open={removeTarget !== null}
-        title={t('identifiers.confirmTitle')}
-        message={t('identifiers.confirmMessage')}
-        variant="danger"
-        confirmLabel={t('identifiers.confirmLabel')}
-        onCancel={() => setRemoveTarget(null)}
-        onConfirm={() => {
-          const id = removeTarget
-          setRemoveTarget(null)
-          if (id !== null) {
-            void remove(id)
-          }
-        }}
-      />
+      {impersonating ? null : (
+        <>
+          <ConfirmDialog
+            open={removeTarget !== null}
+            title={t('identifiers.confirmTitle')}
+            message={t('identifiers.confirmMessage')}
+            variant="danger"
+            confirmLabel={t('identifiers.confirmLabel')}
+            onCancel={() => setRemoveTarget(null)}
+            onConfirm={() => {
+              const id = removeTarget
+              setRemoveTarget(null)
+              if (id !== null) {
+                void remove(id)
+              }
+            }}
+          />
 
-      <StepUpChallenge
-        open={gate.open}
-        reason={gate.reason}
-        session={session}
-        onSuccess={gate.succeed}
-        onCancel={gate.cancel}
-        returnPath={returnPath}
-        onRelogin={rememberRelogin}
-      />
+          <StepUpChallenge
+            open={gate.open}
+            reason={gate.reason}
+            session={session}
+            onSuccess={gate.succeed}
+            onCancel={gate.cancel}
+            returnPath={returnPath}
+            onRelogin={rememberRelogin}
+          />
+        </>
+      )}
     </>
   )
 }

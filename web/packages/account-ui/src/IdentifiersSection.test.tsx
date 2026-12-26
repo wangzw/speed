@@ -15,6 +15,7 @@ import { identifier, profileBody } from '../test-utils/fixtures.js'
 import {
   errorResponse,
   jsonResponse,
+  makeCookieSessionRig,
   makeRealClientRig,
   sessionReads,
   unauthorizedResponse,
@@ -6158,6 +6159,114 @@ describe('IdentifiersSection', () => {
         screen.getByRole('button', { name: zhCN.identifiers.add.open }),
       ).toBeTruthy()
     })
+  })
+
+  it('lists identifiers without write controls while impersonating, ignores the add signal, and restores the controls when the snapshot ends', async () => {
+    let impersonating = true
+    const body = profileBody({
+      identifiers: [
+        identifier({ id: 'id-user', kind: 'username', value: 'ada' }),
+        identifier({
+          id: 'id-unproved',
+          kind: 'email',
+          value: 'new@x.test',
+          proven: false,
+          verified_via: 'admin',
+          sign_in: false,
+        }),
+        identifier({
+          id: 'id-email',
+          kind: 'email',
+          value: 'ada@x.test',
+          proven: true,
+          sign_in: true,
+          default_contact: true,
+        }),
+        identifier({
+          id: 'id-phone',
+          kind: 'phone',
+          value: '+14155552671',
+          proven: true,
+          sign_in: true,
+        }),
+      ],
+    })
+    const { session } = makeCookieSessionRig((call: RealCall) => {
+      if (call.method === 'GET' && call.path === SESSION_PATH) {
+        return jsonResponse(200, { ...AUTHENTICATED_SESSION, impersonating })
+      }
+      if (call.method === 'GET' && call.path === FEATURES_PATH) {
+        return jsonResponse(200, EMPTY_FEATURES)
+      }
+      if (call.method === 'GET' && call.path === PROFILE_PATH) {
+        return jsonResponse(200, body)
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    })
+    await session.restore()
+    let bump: () => void = () => {}
+    function Host(): ReactElement {
+      const [signal, setSignal] = useState(0)
+      bump = () => setSignal((n) => n + 1)
+      return (
+        <IdentifiersSection
+          session={session}
+          showAddButton
+          openAddSignal={signal}
+        />
+      )
+    }
+    renderWithProviders(<Host />)
+
+    expect((await screen.findAllByText('ada@x.test')).length).toBeGreaterThan(0)
+    expect((await screen.findAllByText('new@x.test')).length).toBeGreaterThan(0)
+    expect(
+      (await screen.findAllByText('+14155552671')).length,
+    ).toBeGreaterThan(0)
+    expect(
+      screen.queryByRole('button', { name: zhCN.identifiers.add.open }),
+    ).toBeNull()
+    expect(
+      screen.queryByRole('button', { name: zhCN.identifiers.addEmail.open }),
+    ).toBeNull()
+    expect(
+      screen.queryByRole('button', { name: zhCN.identifiers.remove }),
+    ).toBeNull()
+    expect(
+      screen.queryByRole('button', { name: zhCN.identifiers.verify }),
+    ).toBeNull()
+    expect(screen.queryByRole('switch')).toBeNull()
+    expect(screen.queryByRole('radio')).toBeNull()
+    expect(screen.queryByRole('combobox')).toBeNull()
+
+    act(() => bump())
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(screen.queryByText(zhCN.identifiers.add.title)).toBeNull()
+    expect(
+      screen.queryByLabelText(zhCN.identifiers.add.value.labelEmail),
+    ).toBeNull()
+
+    impersonating = false
+    await act(async () => {
+      await session.restore()
+    })
+    expect(
+      await screen.findByRole('button', { name: zhCN.identifiers.add.open }),
+    ).toBeTruthy()
+    expect(
+      await screen.findByRole('switch', {
+        name: zhCN.identifiers.signInSwitch.email,
+      }),
+    ).toBeTruthy()
+    expect(
+      screen.getAllByRole('button', { name: zhCN.identifiers.remove }).length,
+    ).toBeGreaterThan(0)
+    expect(screen.getByRole('radio')).toBeTruthy()
+    expect(
+      screen.getByRole('button', { name: zhCN.identifiers.verify }),
+    ).toBeTruthy()
   })
 })
 

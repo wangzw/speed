@@ -29,6 +29,7 @@ import {
 } from '@speed/ui-kit'
 import { AccountAsyncSection } from './internal/async-section.js'
 import { runIdentityTransition } from './internal/identity-transition.js'
+import { useImpersonating } from './internal/impersonating.js'
 import { useProfileQuery } from './internal/queries.js'
 import { StepUpChallenge } from './internal/step-up-challenge.js'
 import { useAccountUiTranslation } from './internal/translation.js'
@@ -71,6 +72,7 @@ export function PasswordSection({
   returnPath,
 }: PasswordSectionProps) {
   const { t } = useAccountUiTranslation()
+  const impersonating = useImpersonating(session)
   const queryClient = useQueryClient()
   const { data, isPending, isFetching, error, refetch } = useProfileQuery()
   const changePassword = useAuthnLoginChangePassword()
@@ -218,6 +220,16 @@ export function PasswordSection({
   }
 
   const guardedSubmit = useActivationGuard(submit, { busy })
+
+  if (impersonating) {
+    return (
+      <SectionCard title={t('password.title')}>
+        <Typography variant="body2" color="text.secondary">
+          {t('impersonation.credentialsReadOnly')}
+        </Typography>
+      </SectionCard>
+    )
+  }
 
   return (
     <>

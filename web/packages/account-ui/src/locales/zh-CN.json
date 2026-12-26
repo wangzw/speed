@@ -5,6 +5,9 @@
     "countdown": "请在 {{seconds}} 秒后重试。",
     "countdownLong": "请在约 {{minutes}} 分钟后重试。"
   },
+  "impersonation": {
+    "credentialsReadOnly": "代为操作期间不能更改这个账户的登录凭据。"
+  },
   "errors": {
     "authn": {
       "bad_request": "提交的信息有误，请检查后重试。",
@@ -16,7 +19,7 @@
       "sso_required": "本次操作要求通过企业单点登录重新认证，请重新登录。",
       "method_disabled": "该登录方式已停用，请选择其他登录方式。",
       "account_unavailable": "该账户当前不可用，请联系管理员。",
-      "impersonation_restricted": "正在以其他账户身份查看时无法执行此操作。",
+      "impersonation_restricted": "代为操作期间不能更改这个账户的登录凭据。",
       "forbidden": "你没有执行该操作的权限。",
       "contact_required": "请先验证邮箱地址再继续。",
       "phone_required": "短信验证需要账户已验证的手机号。请先添加并验证一个手机号。",

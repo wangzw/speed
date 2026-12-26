@@ -36,6 +36,7 @@ import {
   type ActionButtonUnavailableExplanation,
 } from '@speed/ui-kit'
 import { AccountAsyncSection } from './internal/async-section.js'
+import { useImpersonating } from './internal/impersonating.js'
 import { useProfileQuery } from './internal/queries.js'
 import { retryAfterMsOf } from './internal/retry-after.js'
 import { StepUpChallenge } from './internal/step-up-challenge.js'
@@ -91,6 +92,7 @@ export function ContactVerificationSection({
   humanGate,
 }: ContactVerificationSectionProps) {
   const { t } = useAccountUiTranslation()
+  const impersonating = useImpersonating(session)
   const queryClient = useQueryClient()
   const { data, isPending, isFetching, error, refetch } = useProfileQuery()
   const addIdentifier = useAuthnLoginAddIdentifier()
@@ -415,6 +417,7 @@ export function ContactVerificationSection({
 
   useEffect(() => {
     if (
+      impersonating ||
       !autoSend ||
       autoSent.current ||
       autoSendSuppressed.current ||
@@ -427,7 +430,17 @@ export function ContactVerificationSection({
     }
     autoSent.current = true
     askToSendRef.current(targetEmail, { action: null, automatic: true })
-  }, [autoSend, entryOpen, state, targetEmail])
+  }, [impersonating, autoSend, entryOpen, state, targetEmail])
+
+  if (impersonating) {
+    return (
+      <SectionCard title={t('verification.title')}>
+        <Typography variant="body2" color="text.secondary">
+          {t('impersonation.credentialsReadOnly')}
+        </Typography>
+      </SectionCard>
+    )
+  }
 
   // An absent body must reach the error variant, never read as "nothing to
   // verify"; a settled answer that carries no verification renders nothing.

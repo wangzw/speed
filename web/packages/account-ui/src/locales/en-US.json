@@ -5,6 +5,9 @@
     "countdown": "Try again in {{seconds}} seconds.",
     "countdownLong": "Try again in about {{minutes}} minutes."
   },
+  "impersonation": {
+    "credentialsReadOnly": "This account's sign-in credentials can't be changed while you act on its behalf."
+  },
   "errors": {
     "authn": {
       "bad_request": "Some of the information you entered isn't valid. Check it and try again.",
@@ -16,7 +19,7 @@
       "sso_required": "This action requires re-authentication through enterprise single sign-on. Sign in again.",
       "method_disabled": "This sign-in method is turned off. Choose another one.",
       "account_unavailable": "This account is unavailable. Contact an administrator for help.",
-      "impersonation_restricted": "This action is not available while you are viewing as another account.",
+      "impersonation_restricted": "This account's sign-in credentials can't be changed while you act on its behalf.",
       "forbidden": "You do not have permission to do that.",
       "contact_required": "Verify your email address first to continue.",
       "phone_required": "Text-message verification needs a verified phone number on your account. Add and verify one first.",

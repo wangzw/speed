@@ -69,6 +69,15 @@ session, and `SessionsSection`, which drives no flow, takes only its optional
   bindings add area, the enrollment panel and the step-up dialog, and
   `session.readFlow` in the callback handler. A surface with no flow to
   drive takes no session prop.
+- **The credential sections are read-only while impersonating.** When the
+  session snapshot's `impersonating` is true, the credential sections
+  (`PasswordSection`, `PhoneSection`, `ContactVerificationSection`,
+  `IdentifiersSection`, `MfaSection`, `SocialBindingsSection`) are
+  read-only: the list sections still list what the account holds and render
+  no write controls, and the form sections render only one notice
+  (`impersonation.credentialsReadOnly`). Each section reads the snapshot of
+  the `session` prop it already receives and adds no exported prop; the
+  server answers these writes `403 impersonation-restricted`.
 - **Every form puts its action row beneath its fields.** The row spans
   the form's content width and closes on its right edge, primary action
   last, secondary controls to its left. Text fields fill their

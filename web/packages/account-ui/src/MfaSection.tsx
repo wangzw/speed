@@ -41,6 +41,7 @@ import { AccountAsyncSection } from './internal/async-section.js'
 import { FlowStep } from './internal/flow-step.js'
 import type { FlowStepAnswer } from './internal/flow-step.js'
 import { runIdentityTransition } from './internal/identity-transition.js'
+import { useImpersonating } from './internal/impersonating.js'
 import { asFactorList } from './internal/models.js'
 import { useFactorsQuery, useProfileQuery } from './internal/queries.js'
 import { StepUpChallengeFrame } from './internal/step-up-challenge.js'
@@ -306,6 +307,7 @@ function EnrollmentFeedback({
  */
 export function MfaSection({ session, returnPath }: MfaSectionProps) {
   const { t, i18n } = useAccountUiTranslation()
+  const impersonating = useImpersonating(session)
   // A plain surface's accessible name must differ from the host block's.
   const surface = useContext(SectionSurfaceContext)
   const queryClient = useQueryClient()
@@ -705,6 +707,9 @@ export function MfaSection({ session, returnPath }: MfaSectionProps) {
   }
 
   function openEnroll(factorKind: string): void {
+    if (impersonating) {
+      return
+    }
     releaseEnrollFlow()
     knownIdsRef.current = new Set(
       (factors ?? []).flatMap((factor) =>
@@ -1087,7 +1092,9 @@ export function MfaSection({ session, returnPath }: MfaSectionProps) {
           const orderedKinds = [...allKinds].sort((a, b) => rank(a) - rank(b))
           return (
             <Box>
-              {enabledFactorCount === 1 && enrollEntries.length > 0 && (
+              {!impersonating &&
+                enabledFactorCount === 1 &&
+                enrollEntries.length > 0 && (
                 <Alert
                   severity="info"
                   role="note"
@@ -1127,7 +1134,9 @@ export function MfaSection({ session, returnPath }: MfaSectionProps) {
                       : t('mfa.factor.kind.other')
                     const help = METHOD_HELP_KEYS[kind]
                     const open =
-                      panel !== null && panel.kind === kind ? panel : null
+                      !impersonating && panel !== null && panel.kind === kind
+                        ? panel
+                        : null
                     const headingText =
                       open === null ? kindLabel : enrollTitle(kind)
                     const replace =
@@ -1160,7 +1169,7 @@ export function MfaSection({ session, returnPath }: MfaSectionProps) {
                           >
                             {headingText}
                           </Typography>
-                          {open !== null || !enrollable ? null : (
+                          {open !== null || !enrollable || impersonating ? null : (
                             <ActionButton
                               ref={addRefFor(kind)}
                               size="small"
@@ -1387,7 +1396,8 @@ export function MfaSection({ session, returnPath }: MfaSectionProps) {
                                                 },
                                               })}
                                         </Typography>
-                                        {renameDraft !== null &&
+                                        {!impersonating &&
+                                          renameDraft !== null &&
                                           renameDraft.id === id && (
                                             <FactorRenameForm
                                               label={renameDraft.label}
@@ -1412,7 +1422,7 @@ export function MfaSection({ session, returnPath }: MfaSectionProps) {
                                             />
                                           )}
                                       </Box>
-                                      {id !== null ? (
+                                      {id !== null && !impersonating ? (
                                         <FactorActions
                                           canRename={
                                             !disabled && takesName(kind)
@@ -1452,56 +1462,60 @@ export function MfaSection({ session, returnPath }: MfaSectionProps) {
       </AccountAsyncSection>
       </SectionCard>
 
-      <ConfirmDialog
-        ref={confirmDialog}
-        open={removeTarget !== null}
-        title={t('mfa.removeConfirm.title')}
-        message={t('mfa.removeConfirm.message')}
-        variant="danger"
-        confirmLabel={t('mfa.removeConfirm.confirmLabel')}
-        confirmLoading={removeMutation.isPending}
-        onCancel={() => setRemoveTarget(null)}
-        onConfirm={() => {
-          if (removeTarget !== null) {
-            void removeFactor(removeTarget)
-          }
-        }}
-      />
+      {impersonating ? null : (
+        <>
+          <ConfirmDialog
+            ref={confirmDialog}
+            open={removeTarget !== null}
+            title={t('mfa.removeConfirm.title')}
+            message={t('mfa.removeConfirm.message')}
+            variant="danger"
+            confirmLabel={t('mfa.removeConfirm.confirmLabel')}
+            confirmLoading={removeMutation.isPending}
+            onCancel={() => setRemoveTarget(null)}
+            onConfirm={() => {
+              if (removeTarget !== null) {
+                void removeFactor(removeTarget)
+              }
+            }}
+          />
 
-      <StepUpChallengeFrame
-        ref={stepUpDialog}
-        open={gate !== null}
-        reason={gate?.reason}
-        session={session}
-        onSuccess={handleStepUpSuccess}
-        onCancel={() => {
-          if (gate?.kind === 'enroll') {
-            enrollLanding.current = { kind: gate.factorKind }
-          } else if (gate?.kind === 'remove') {
-            const removed = factors?.find(
-              (factor) => factor.id === gate.factorId,
-            )
-            const kind = removed?.kind ?? ''
-            removedLanding.current = {
-              id: gate.factorId,
-              kind,
-              siblings: siblingIdsOf(kind),
-              control: removeButtons.current.get(gate.factorId) ?? null,
-              outcome: 'refused',
+          <StepUpChallengeFrame
+            ref={stepUpDialog}
+            open={gate !== null}
+            reason={gate?.reason}
+            session={session}
+            onSuccess={handleStepUpSuccess}
+            onCancel={() => {
+              if (gate?.kind === 'enroll') {
+                enrollLanding.current = { kind: gate.factorKind }
+              } else if (gate?.kind === 'remove') {
+                const removed = factors?.find(
+                  (factor) => factor.id === gate.factorId,
+                )
+                const kind = removed?.kind ?? ''
+                removedLanding.current = {
+                  id: gate.factorId,
+                  kind,
+                  siblings: siblingIdsOf(kind),
+                  control: removeButtons.current.get(gate.factorId) ?? null,
+                  outcome: 'refused',
+                }
+              }
+              setGate(null)
+            }}
+            returnPath={returnPath}
+            excludeFactorId={
+              gate?.kind === 'remove' ? gate.factorId : undefined
             }
-          }
-          setGate(null)
-        }}
-        returnPath={returnPath}
-        excludeFactorId={
-          gate?.kind === 'remove' ? gate.factorId : undefined
-        }
-        notice={
-          gate?.kind === 'remove' && isLastActiveFactor(gate.factorId)
-            ? t('mfa.stepUpDeleteLastNote')
-            : undefined
-        }
-      />
+            notice={
+              gate?.kind === 'remove' && isLastActiveFactor(gate.factorId)
+                ? t('mfa.stepUpDeleteLastNote')
+                : undefined
+            }
+          />
+        </>
+      )}
     </>
   )
 }

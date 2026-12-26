@@ -12,6 +12,7 @@ import zhCN from './locales/zh-CN.json' with { type: 'json' }
 import {
   errorResponse,
   jsonResponse,
+  makeCookieSessionRig,
   makeRealClientRig,
   unauthorizedResponse,
   type RealCall,
@@ -3944,5 +3945,81 @@ describe('MfaSection', () => {
       ),
     ).toBeTruthy()
     expect(addWebauthn).toHaveFocus()
+  })
+
+  it('lists factors without add, remove, rename or single-factor controls while impersonating and restores them when the snapshot ends', async () => {
+    let impersonating = true
+    const { session, calls } = makeCookieSessionRig((call: RealCall) => {
+      if (call.method === 'GET' && call.path === SESSION_PATH) {
+        return jsonResponse(200, { ...AUTHENTICATED_SESSION, impersonating })
+      }
+      if (call.method === 'GET' && call.path === FEATURES_PATH) {
+        return jsonResponse(200, EMPTY_FEATURES)
+      }
+      if (call.method === 'GET' && call.path === PROFILE_PATH) {
+        return jsonResponse(200, profileBody())
+      }
+      if (call.method === 'GET' && call.path === FACTORS_PATH) {
+        return jsonResponse(200, {
+          factors: [passkey({ id: 'factor-2', label: 'Passkey' })],
+        })
+      }
+      if (call.method === 'GET' && call.path === METHODS_PATH) {
+        return jsonResponse(200, methodsDoc(['totp', 'webauthn']))
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    })
+    await session.restore()
+    const rendered = renderWithProviders(<MfaSection session={session} />)
+
+    expect(await screen.findByText('Passkey')).toBeTruthy()
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (call) => call.method === 'GET' && call.path === PROFILE_PATH,
+        ),
+      ).toBe(true),
+    )
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (call) => call.method === 'GET' && call.path === METHODS_PATH,
+        ),
+      ).toBe(true),
+    )
+    await waitFor(() =>
+      expect(
+        rendered.queryClient.getQueryState(getAuthnProfileGetQueryKey())
+          ?.status,
+      ).toBe('success'),
+    )
+    expect(
+      (await screen.findAllByText(zhCN.mfa.factor.kind.totp)).length,
+    ).toBeGreaterThan(0)
+    expect(screen.queryByText(zhCN.mfa.singleFactor)).toBeNull()
+    expect(screen.queryByTestId('mfa-add-totp')).toBeNull()
+    expect(screen.queryByTestId('mfa-add-webauthn')).toBeNull()
+    expect(
+      screen.queryByRole('button', { name: zhCN.mfa.remove }),
+    ).toBeNull()
+    expect(
+      screen.queryByRole('button', { name: zhCN.mfa.rename }),
+    ).toBeNull()
+
+    impersonating = false
+    await act(async () => {
+      await session.restore()
+    })
+    expect(await screen.findByText(zhCN.mfa.singleFactor)).toBeTruthy()
+    expect(await screen.findByTestId('mfa-add-totp')).toBeTruthy()
+    expect(
+      screen.getByTestId('mfa-add-webauthn'),
+    ).toBeTruthy()
+    expect(
+      screen.getAllByRole('button', { name: zhCN.mfa.remove }),
+    ).toHaveLength(1)
+    expect(
+      screen.getAllByRole('button', { name: zhCN.mfa.rename }),
+    ).toHaveLength(1)
   })
 })

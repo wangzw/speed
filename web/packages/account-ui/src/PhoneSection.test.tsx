@@ -15,6 +15,7 @@ import zhCN from './locales/zh-CN.json' with { type: 'json' }
 import {
   errorResponse,
   jsonResponse,
+  makeCookieSessionRig,
   makeRealClientRig,
   unauthorizedResponse,
   type RealCall,
@@ -1283,5 +1284,42 @@ describe('PhoneSection', () => {
     } finally {
       fake.restore()
     }
+  })
+
+  it('shows only the read-only notice while impersonating and brings the form back when the snapshot ends', async () => {
+    const READ_ONLY = zhCN.impersonation.credentialsReadOnly
+    let impersonating = true
+    const { session } = makeCookieSessionRig((call: RealCall) => {
+      if (call.method === 'GET' && call.path === SESSION_PATH) {
+        return jsonResponse(200, { ...AUTHENTICATED_SESSION, impersonating })
+      }
+      if (call.method === 'GET' && call.path === FEATURES_PATH) {
+        return jsonResponse(200, EMPTY_FEATURES)
+      }
+      if (call.method === 'GET' && call.path === PROFILE_PATH) {
+        return jsonResponse(200, profileBody())
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    })
+    await session.restore()
+    renderWithProviders(<PhoneSection session={session} />)
+
+    expect(await screen.findByText(READ_ONLY)).toBeTruthy()
+    expect(
+      screen.queryByLabelText(zhCN.phone.phone.label, { selector: 'input' }),
+    ).toBeNull()
+    expect(screen.queryByRole('button', { name: zhCN.phone.send })).toBeNull()
+
+    impersonating = false
+    await act(async () => {
+      await session.restore()
+    })
+    expect(
+      await screen.findByLabelText(zhCN.phone.phone.label, {
+        selector: 'input',
+      }),
+    ).toBeTruthy()
+    expect(screen.getByRole('button', { name: zhCN.phone.send })).toBeTruthy()
+    expect(screen.queryByText(READ_ONLY)).toBeNull()
   })
 })

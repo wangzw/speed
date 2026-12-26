@@ -26,6 +26,7 @@ import {
 import { AccountAsyncSection } from './internal/async-section.js'
 import { withBindingReturn } from './internal/binding-return.js'
 import { runIdentityTransition } from './internal/identity-transition.js'
+import { useImpersonating } from './internal/impersonating.js'
 import { useProfileQuery } from './internal/queries.js'
 import {
   rememberStepUpResume,
@@ -212,6 +213,7 @@ export function SocialBindingsSection({
   returnPath,
 }: SocialBindingsSectionProps) {
   const { t } = useAccountUiTranslation()
+  const impersonating = useImpersonating(session)
   const queryClient = useQueryClient()
   const { data, isPending, isFetching, error, refetch } = useProfileQuery()
   const unbindMutation = useMutation({
@@ -363,12 +365,15 @@ export function SocialBindingsSection({
         methodOwnsProvider(method, provider),
       ),
   )
-  const hasAddArea = rows !== undefined && available.length > 0
+  const hasAddArea = !impersonating && rows !== undefined && available.length > 0
   const showEmptyState = rows !== undefined && rows.length === 0 && !hasAddArea
   const showHeader =
     pending || (rows !== undefined && (rows.length > 0 || hasAddArea))
 
   function handleUnbind(linkId: string, providerLabel: string): Promise<void> {
+    if (impersonating) {
+      return Promise.resolve()
+    }
     setUnbindRowId(linkId)
     unbindLanding.current = {
       id: linkId,
@@ -460,7 +465,7 @@ export function SocialBindingsSection({
   }, [rows, unbindRowId])
 
   function handleAuthorize(method: AuthnMethodDescriptor): Promise<void> {
-    if (busyProvider !== null || unbindRowId !== null) {
+    if (impersonating || busyProvider !== null || unbindRowId !== null) {
       return Promise.resolve()
     }
     setBusyProvider(method.name)
@@ -597,7 +602,7 @@ export function SocialBindingsSection({
                         {reference ?? t('bindings.description')}
                       </Typography>
                     </Box>
-                    {id !== null && (
+                    {id !== null && !impersonating && (
                       <ActionButton
                         ref={(element) => {
                           if (element === null) {
@@ -624,7 +629,7 @@ export function SocialBindingsSection({
                   </Box>
                 )
               })}
-              {available.map((method) => {
+              {impersonating ? null : available.map((method) => {
                 const label = methodLabel(method, t)
                 const icon =
                   providerIcon !== undefined
@@ -703,30 +708,34 @@ export function SocialBindingsSection({
       </Box>
       </SectionCard>
 
-      <ConfirmDialog
-        open={unbindTarget !== null}
-        title={t('bindings.confirmTitle')}
-        message={t('bindings.confirmMessage')}
-        variant="danger"
-        confirmLabel={t('bindings.confirmLabel')}
-        confirmLoading={unbindMutation.isPending}
-        onCancel={() => setUnbindTarget(null)}
-        onConfirm={() => {
-          if (unbindTarget !== null) {
-            void handleUnbind(unbindTarget.id, unbindTarget.label)
-          }
-        }}
-      />
+      {impersonating ? null : (
+        <>
+          <ConfirmDialog
+            open={unbindTarget !== null}
+            title={t('bindings.confirmTitle')}
+            message={t('bindings.confirmMessage')}
+            variant="danger"
+            confirmLabel={t('bindings.confirmLabel')}
+            confirmLoading={unbindMutation.isPending}
+            onCancel={() => setUnbindTarget(null)}
+            onConfirm={() => {
+              if (unbindTarget !== null) {
+                void handleUnbind(unbindTarget.id, unbindTarget.label)
+              }
+            }}
+          />
 
-      <StepUpChallenge
-        open={gate.open}
-        reason={gate.reason}
-        session={session}
-        onSuccess={gate.succeed}
-        onCancel={gate.cancel}
-        returnPath={returnPath}
-        onRelogin={rememberRelogin}
-      />
+          <StepUpChallenge
+            open={gate.open}
+            reason={gate.reason}
+            session={session}
+            onSuccess={gate.succeed}
+            onCancel={gate.cancel}
+            returnPath={returnPath}
+            onRelogin={rememberRelogin}
+          />
+        </>
+      )}
     </>
   )
 }
