@@ -1,6 +1,7 @@
 import { createRef } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { DataTableColumn } from '@speed/ui-kit'
 import type { AdminInvitation } from '../operations.js'
 import { renderWithProviders } from '../../test-utils/render.js'
@@ -8,6 +9,7 @@ import type { InvitationLinkPanelProps } from './invitation-link-panel.js'
 import {
   IssueInvitationSection,
   InvitationRecordsSection,
+  useInvitationColumns,
 } from './invitation-sections.js'
 import zhCN from '../locales/zh-CN.json' with { type: 'json' }
 
@@ -170,5 +172,60 @@ describe('InvitationSections', () => {
     expect(
       screen.queryByText(zhCN.invitations.empty.filteredTitle),
     ).toBeNull()
+  })
+
+  it('marks revoke as a danger-toned menu item and leaves resend plain', async () => {
+    const user = userEvent.setup()
+    function RecordsWithActions() {
+      const columns = useInvitationColumns({
+        issued: null,
+        failedInvitation: null,
+        invitationFailureText: null,
+        writesPending: false,
+        onResend: () => undefined,
+        onRevoke: () => undefined,
+      })
+      return (
+        <InvitationRecordsSection
+          statusFilter="pending"
+          onStatusFilterChange={() => undefined}
+          pending={false}
+          payload={[PENDING_INVITATION]}
+          error={null}
+          refreshing={false}
+          noInvitations={false}
+          onRetry={() => undefined}
+          columns={columns}
+          pagerKey="acme"
+          pager={{
+            page: 0,
+            hasNext: false,
+            busy: false,
+            reading: false,
+            onPrevious: () => undefined,
+            onNext: () => undefined,
+          }}
+          outcome={null}
+        />
+      )
+    }
+    renderWithProviders(<RecordsWithActions />)
+
+    await user.click(
+      screen.getByRole('button', {
+        name: zhCN.invitations.actionsAria.replace(
+          '{{email}}',
+          PENDING_INVITATION.email,
+        ),
+      }),
+    )
+    const revoke = await screen.findByRole('menuitem', {
+      name: zhCN.invitations.revoke,
+    })
+    const resend = screen.getByRole('menuitem', {
+      name: zhCN.invitations.resend,
+    })
+    expect(revoke.querySelector('svg')).not.toBeNull()
+    expect(resend.querySelector('svg')).toBeNull()
   })
 })

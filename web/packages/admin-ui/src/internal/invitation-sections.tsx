@@ -484,6 +484,7 @@ export function useInvitationColumns({
                   {
                     key: 'revoke',
                     label: t('invitations.revoke'),
+                    tone: 'danger',
                     onSelect: () => onRevoke(invitation),
                     disabled: writesPending,
                   },

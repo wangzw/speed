@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { buttonClasses } from '@mui/material/Button'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { attachSession } from '@speed/auth-core'
@@ -698,5 +699,76 @@ describe('MemberPanel platform data source', () => {
     expect(recorder.ssoExempt).toEqual([
       { tenant: TENANT, account: ADA.account, sso_exempt: true },
     ])
+  })
+})
+
+describe('MemberPanel confirmation labels and tones', () => {
+  it('resumes a member through a primary-toned confirmation named for the action', async () => {
+    const user = userEvent.setup()
+    const { operations } = setup()
+    const panel = await renderPanel(
+      sourceFor(operations, { roleTier: 'none' }),
+      { ...ADA, active: false },
+    )
+
+    await user.click(
+      within(panel).getByRole('button', { name: zhCN.members.panel.resume }),
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.members.resumeTitle,
+    })
+    const confirm = within(dialog).getByRole('button', {
+      name: zhCN.members.resumeConfirm,
+    })
+    expect(confirm).toHaveClass(buttonClasses.colorPrimary)
+    expect(confirm).not.toHaveClass(buttonClasses.colorError)
+    expect(
+      within(dialog).queryByRole('button', { name: zhCN.common.confirm }),
+    ).toBeNull()
+  })
+
+  it('suspends a member through a danger-toned confirmation named for the action', async () => {
+    const user = userEvent.setup()
+    const { operations } = setup()
+    const panel = await renderPanel(
+      sourceFor(operations, { roleTier: 'none' }),
+    )
+
+    await user.click(
+      within(panel).getByRole('button', { name: zhCN.members.panel.suspend }),
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.members.suspendTitle,
+    })
+    const confirm = within(dialog).getByRole('button', {
+      name: zhCN.members.suspendConfirm,
+    })
+    expect(confirm).toHaveClass(buttonClasses.colorError)
+    expect(confirm).not.toHaveClass(buttonClasses.colorPrimary)
+    expect(
+      within(dialog).queryByRole('button', { name: zhCN.common.confirm }),
+    ).toBeNull()
+  })
+
+  it('unbinds a role through a danger-toned confirmation named for the action', async () => {
+    const user = userEvent.setup()
+    const { operations } = setup()
+    const panel = await renderPanel(sourceFor(operations, { roleTier: 'manage' }))
+    await within(panel).findByText(OPERATOR_BINDING.role)
+
+    await user.click(
+      within(panel).getByRole('button', { name: zhCN.members.panel.unbind }),
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.members.panel.unbindTitle,
+    })
+    const confirm = within(dialog).getByRole('button', {
+      name: zhCN.members.panel.unbindConfirm,
+    })
+    expect(confirm).toHaveClass(buttonClasses.colorError)
+    expect(confirm).not.toHaveClass(buttonClasses.colorPrimary)
+    expect(
+      within(dialog).queryByRole('button', { name: zhCN.common.confirm }),
+    ).toBeNull()
   })
 })

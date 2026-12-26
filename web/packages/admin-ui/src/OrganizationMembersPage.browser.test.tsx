@@ -1435,7 +1435,9 @@ describe('OrganizationMembersPage write focus in Chromium', () => {
     await user.click(unbinds[0]!)
 
     await user.click(
-      await screen.findByRole('button', { name: enUS.common.confirm }),
+      await screen.findByRole('button', {
+        name: enUS.members.panel.unbindConfirm,
+      }),
     )
 
     await waitFor(() =>
@@ -1488,7 +1490,9 @@ describe('OrganizationMembersPage write focus in Chromium', () => {
     expect(unbinds).toHaveLength(2)
     await user.click(unbinds[0]!)
     await user.click(
-      await screen.findByRole('button', { name: enUS.common.confirm }),
+      await screen.findByRole('button', {
+        name: enUS.members.panel.unbindConfirm,
+      }),
     )
 
     await waitFor(() =>

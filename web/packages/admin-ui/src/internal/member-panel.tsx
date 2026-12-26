@@ -345,7 +345,7 @@ export function MemberPanel({
     confirm.ask({
       title: t('members.panel.unbindTitle'),
       message: t('members.panel.unbindMessage', { role }),
-      confirmLabel: t('common.confirm'),
+      confirmLabel: t('members.panel.unbindConfirm'),
       run: () => unbind(role),
     })
   }
@@ -361,7 +361,10 @@ export function MemberPanel({
           : active
             ? t('members.resumeMessage', { name: displayName })
             : t('members.suspendMessage', { name: displayName }),
-      confirmLabel: t('common.confirm'),
+      confirmLabel: active
+        ? t('members.resumeConfirm')
+        : t('members.suspendConfirm'),
+      variant: active ? 'default' : 'danger',
       run: () => {
         startWrite(null)
         setPendingWrite({ kind: active ? 'resume' : 'suspend' })

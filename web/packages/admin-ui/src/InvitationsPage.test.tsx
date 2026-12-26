@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { buttonClasses } from '@mui/material/Button'
 import { restoreRealTimers } from '@speed/test-utils/timers'
 import { waitForCondition } from '@speed/test-utils/wait'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -2457,7 +2458,11 @@ describe('InvitationsPage', () => {
       zhCN.invitations.revoke,
     )
     const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: zhCN.common.confirm }))
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: zhCN.invitations.revokeConfirm,
+      }),
+    )
     await waitForCondition(() => {
       expect(revoked).toEqual(['inv-1'])
     })
@@ -2473,6 +2478,62 @@ describe('InvitationsPage', () => {
         .getByText(fill(zhCN.invitations.revoked, { email: 'ada@example.com' }))
         .closest('[role="status"]'),
     ).not.toBeNull()
+  })
+
+  it('names the resend confirmation for the action and tones it as default', async () => {
+    const user = userEvent.setup()
+    const operations = withTenant({
+      listInvitations: () =>
+        Promise.resolve({ invitations: [invitation()], next_cursor: '' }),
+    })
+    renderWithProviders(<InvitationsPage />, { operations })
+    await pickTenant(user)
+    await screen.findByText('ada@example.com')
+    await chooseInvitationAction(
+      user,
+      'ada@example.com',
+      zhCN.invitations.resend,
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.invitations.resendTitle,
+    })
+    const confirm = within(dialog).getByRole('button', {
+      name: zhCN.invitations.resendConfirm,
+    })
+    expect(confirm).toHaveClass(buttonClasses.colorPrimary)
+    expect(confirm).not.toHaveClass(buttonClasses.colorError)
+    await user.click(
+      within(dialog).getByRole('button', { name: zhCN.common.cancel }),
+    )
+    await waitForCondition(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('names the revoke confirmation for the action and tones it as danger', async () => {
+    const user = userEvent.setup()
+    const operations = withTenant({
+      listInvitations: () =>
+        Promise.resolve({ invitations: [invitation()], next_cursor: '' }),
+    })
+    renderWithProviders(<InvitationsPage />, { operations })
+    await pickTenant(user)
+    await screen.findByText('ada@example.com')
+    await chooseInvitationAction(
+      user,
+      'ada@example.com',
+      zhCN.invitations.revoke,
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.invitations.revokeTitle,
+    })
+    const confirm = within(dialog).getByRole('button', {
+      name: zhCN.invitations.revokeConfirm,
+    })
+    expect(confirm).toHaveClass(buttonClasses.colorError)
+    expect(confirm).not.toHaveClass(buttonClasses.colorPrimary)
+    await user.click(
+      within(dialog).getByRole('button', { name: zhCN.common.cancel }),
+    )
+    await waitForCondition(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
   it('re-reads the list when a revoke answers invitation-terminal', async () => {
@@ -2526,7 +2587,11 @@ describe('InvitationsPage', () => {
       zhCN.invitations.revoke,
     )
     const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: zhCN.common.confirm }))
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: zhCN.invitations.revokeConfirm,
+      }),
+    )
     await waitForCondition(() =>
       expect(
         within(section(zhCN.invitations.section.title)).getByText(
@@ -2586,7 +2651,11 @@ describe('InvitationsPage', () => {
       zhCN.invitations.revoke,
     )
     const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: zhCN.common.confirm }))
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: zhCN.invitations.revokeConfirm,
+      }),
+    )
     await waitForCondition(() => expect(screen.queryByRole('dialog')).toBeNull())
     const heading = within(section(zhCN.invitations.section.title)).getByRole(
       'heading',
@@ -2643,7 +2712,9 @@ describe('InvitationsPage', () => {
       }),
     )
     await user.click(
-      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
+      within(dialog).getByRole('button', {
+        name: zhCN.invitations.resendConfirm,
+      }),
     )
     await waitForCondition(() => {
       expect(resent).toEqual(['acme:inv-1'])
@@ -2723,7 +2794,11 @@ describe('InvitationsPage', () => {
       zhCN.invitations.resend,
     )
     const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: zhCN.common.confirm }))
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: zhCN.invitations.resendConfirm,
+      }),
+    )
     await waitForCondition(() =>
       expect(
         within(section(zhCN.invitations.section.title)).getByText(
@@ -2979,6 +3054,54 @@ describe('InvitationsPage', () => {
     ).toBeInTheDocument()
   })
 
+  it('removes a platform member only after the acknowledgement is ticked', async () => {
+    const user = userEvent.setup()
+    const removed: string[] = []
+    const operations = withTenant({
+      listMembers: () =>
+        Promise.resolve([
+          member({
+            account: 'acc-remove',
+            display_name: 'Member One',
+            username: 'ada',
+          }),
+        ]),
+      removeMember: (input) => {
+        removed.push(input.account)
+        return Promise.resolve()
+      },
+    })
+    renderWithProviders(<InvitationsPage />, { operations })
+    await pickTenant(user)
+    await screen.findByText('Member One')
+
+    const panel = await openMemberPanel(user, {
+      display_name: 'Member One',
+      username: 'ada',
+    })
+    await user.click(
+      within(panel).getByRole('button', { name: zhCN.members.remove }),
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.members.removeTitle,
+    })
+    const confirm = within(dialog).getByRole('button', {
+      name: zhCN.members.removeConfirm,
+    })
+    expect(confirm).toHaveAttribute('aria-disabled', 'true')
+    await user.click(confirm)
+    expect(removed).toEqual([])
+
+    await user.click(
+      within(dialog).getByRole('checkbox', {
+        name: zhCN.common.acknowledgeIrreversible,
+      }),
+    )
+    expect(confirm).not.toHaveAttribute('aria-disabled', 'true')
+    await user.click(confirm)
+    await waitForCondition(() => expect(removed).toEqual(['acc-remove']))
+  })
+
   // Checks that the platform member panel drives remove, suspend and SSO exemption writes through the platform operations.
   it('removes, suspends and toggles the SSO exemption through the member panel platform bundle', async () => {
     const user = userEvent.setup()
@@ -3028,7 +3151,9 @@ describe('InvitationsPage', () => {
       }),
     )
     await user.click(
-      await screen.findByRole('button', { name: zhCN.common.confirm }),
+      await screen.findByRole('button', {
+        name: zhCN.members.suspendConfirm,
+      }),
     )
     await waitForCondition(() => {
       expect(written).toEqual([
@@ -3314,7 +3439,11 @@ describe('InvitationsPage', () => {
       zhCN.invitations.revoke,
     )
     const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: zhCN.common.confirm }))
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: zhCN.invitations.revokeConfirm,
+      }),
+    )
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       zhCN.errors.authn.forbidden,
@@ -3349,7 +3478,9 @@ describe('InvitationsPage', () => {
     )
     const dialog = await screen.findByRole('dialog')
     await user.click(
-      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
+      within(dialog).getByRole('button', {
+        name: zhCN.invitations.revokeConfirm,
+      }),
     )
     expect(await screen.findByRole('alert')).toHaveTextContent(
       zhCN.errors.authn.forbidden,
@@ -3504,7 +3635,9 @@ describe('InvitationsPage', () => {
       zhCN.invitations.resend,
     )
     await user.click(
-      await screen.findByRole('button', { name: zhCN.common.confirm }),
+      await screen.findByRole('button', {
+        name: zhCN.invitations.resendConfirm,
+      }),
     )
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(screen.getByLabelText(zhCN.common.tenant)).toHaveAttribute(
@@ -3550,7 +3683,9 @@ describe('InvitationsPage', () => {
       zhCN.invitations.revoke,
     )
     await user.click(
-      await screen.findByRole('button', { name: zhCN.common.confirm }),
+      await screen.findByRole('button', {
+        name: zhCN.invitations.revokeConfirm,
+      }),
     )
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(screen.getByLabelText(zhCN.common.tenant)).toHaveAttribute(
@@ -4355,7 +4490,9 @@ describe('InvitationsPage write attribution', () => {
       zhCN.invitations.resend,
     )
     await user.click(
-      await screen.findByRole('button', { name: zhCN.common.confirm }),
+      await screen.findByRole('button', {
+        name: zhCN.invitations.resendConfirm,
+      }),
     )
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 

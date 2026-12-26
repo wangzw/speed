@@ -328,7 +328,8 @@ export function OrganizationMembersPage({
         email: invitation.email,
         time: formatTime(invitation.expires_at),
       }),
-      confirmLabel: t('common.confirm'),
+      confirmLabel: t('invitations.resendConfirm'),
+      variant: 'default',
       run: () => {
         setFailedInvitation(null)
         setPendingInvitationWrite({ kind: 'resend', id: invitation.id })
@@ -359,7 +360,7 @@ export function OrganizationMembersPage({
     confirm.ask({
       title: t('invitations.revokeTitle'),
       message: t('invitations.revokeMessage', { email: invitation.email }),
-      confirmLabel: t('common.confirm'),
+      confirmLabel: t('invitations.revokeConfirm'),
       run: () => {
         setFailedInvitation(null)
         setPendingInvitationWrite({ kind: 'revoke', id: invitation.id })

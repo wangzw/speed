@@ -1,6 +1,7 @@
 
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { buttonClasses } from '@mui/material/Button'
 import { restoreRealTimers } from '@speed/test-utils/timers'
 import { waitForCondition } from '@speed/test-utils/wait'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -1404,7 +1405,9 @@ describe('the member management panel', () => {
       name: zhCN.members.panel.unbindTitle,
     })
     await user.click(
-      within(again).getByRole('button', { name: zhCN.common.confirm }),
+      within(again).getByRole('button', {
+        name: zhCN.members.panel.unbindConfirm,
+      }),
     )
     await waitFor(() =>
       expect(recorder.unbinds).toEqual([
@@ -1510,7 +1513,9 @@ describe('the member management panel', () => {
       }),
     )
     await user.click(
-      await screen.findByRole('button', { name: zhCN.common.confirm }),
+      await screen.findByRole('button', {
+        name: zhCN.members.suspendConfirm,
+      }),
     )
     await waitFor(() =>
       expect(recorder.writes).toContainEqual({
@@ -1545,7 +1550,9 @@ describe('the member management panel', () => {
       }),
     )
     await user.click(
-      await screen.findByRole('button', { name: zhCN.common.confirm }),
+      await screen.findByRole('button', {
+        name: zhCN.members.resumeConfirm,
+      }),
     )
     await waitFor(() =>
       expect(recorder.writes).toContainEqual({
@@ -1582,7 +1589,9 @@ describe('the member management panel', () => {
       }),
     )
     await user.click(
-      await screen.findByRole('button', { name: zhCN.common.confirm }),
+      await screen.findByRole('button', {
+        name: zhCN.members.suspendConfirm,
+      }),
     )
     await waitFor(() =>
       expect(recorder.writes).toContainEqual({
@@ -1979,7 +1988,9 @@ describe('the member management panel', () => {
       within(panel).getByRole('button', { name: zhCN.members.panel.unbind }),
     )
     await user.click(
-      await screen.findByRole('button', { name: zhCN.common.confirm }),
+      await screen.findByRole('button', {
+        name: zhCN.members.panel.unbindConfirm,
+      }),
     )
 
     const unbind = within(panel).getByRole('button', {
@@ -2283,7 +2294,9 @@ describe('the bind escalation check', () => {
     expect(unbind).not.toHaveAttribute('aria-disabled', 'true')
     await user.click(unbind)
     await user.click(
-      await screen.findByRole('button', { name: zhCN.common.confirm }),
+      await screen.findByRole('button', {
+        name: zhCN.members.panel.unbindConfirm,
+      }),
     )
     await waitFor(() =>
       expect(recorder.unbinds).toEqual([
@@ -3217,7 +3230,9 @@ describe('the invitation section', () => {
       zhCN.invitations.resend,
     )
     await user.click(
-      await screen.findByRole('button', { name: zhCN.common.confirm }),
+      await screen.findByRole('button', {
+        name: zhCN.invitations.resendConfirm,
+      }),
     )
     const records = recordsSection()
     const message = await within(records).findByText(
@@ -3230,6 +3245,54 @@ describe('the invitation section', () => {
       table.compareDocumentPosition(message) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
+  })
+
+  it('names the resend confirmation for the action and tones it as default', async () => {
+    const user = userEvent.setup()
+    const { backend } = scripted()
+    renderPage(backend)
+    await screen.findByText(PENDING_INVITATION.email)
+    await chooseInvitationAction(
+      user,
+      PENDING_INVITATION.email,
+      zhCN.invitations.resend,
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.invitations.resendTitle,
+    })
+    const confirm = within(dialog).getByRole('button', {
+      name: zhCN.invitations.resendConfirm,
+    })
+    expect(confirm).toHaveClass(buttonClasses.colorPrimary)
+    expect(confirm).not.toHaveClass(buttonClasses.colorError)
+    await user.click(
+      within(dialog).getByRole('button', { name: zhCN.common.cancel }),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('names the revoke confirmation for the action and tones it as danger', async () => {
+    const user = userEvent.setup()
+    const { backend } = scripted()
+    renderPage(backend)
+    await screen.findByText(PENDING_INVITATION.email)
+    await chooseInvitationAction(
+      user,
+      PENDING_INVITATION.email,
+      zhCN.invitations.revoke,
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.invitations.revokeTitle,
+    })
+    const confirm = within(dialog).getByRole('button', {
+      name: zhCN.invitations.revokeConfirm,
+    })
+    expect(confirm).toHaveClass(buttonClasses.colorError)
+    expect(confirm).not.toHaveClass(buttonClasses.colorPrimary)
+    await user.click(
+      within(dialog).getByRole('button', { name: zhCN.common.cancel }),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
   it('resends the same invitation and exposes the new one-time link', async () => {
@@ -3254,7 +3317,9 @@ describe('the invitation section', () => {
       zhCN.invitations.resend,
     )
     await user.click(
-      await screen.findByRole('button', { name: zhCN.common.confirm }),
+      await screen.findByRole('button', {
+        name: zhCN.invitations.resendConfirm,
+      }),
     )
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     await waitFor(() =>
@@ -3316,7 +3381,9 @@ describe('the invitation section', () => {
       zhCN.invitations.resend,
     )
     await user.click(
-      await screen.findByRole('button', { name: zhCN.common.confirm }),
+      await screen.findByRole('button', {
+        name: zhCN.invitations.resendConfirm,
+      }),
     )
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     const failedMarker = await waitFor(() => {
@@ -3353,7 +3420,9 @@ describe('the invitation section', () => {
       zhCN.invitations.resend,
     )
     await user.click(
-      await screen.findByRole('button', { name: zhCN.common.confirm }),
+      await screen.findByRole('button', {
+        name: zhCN.invitations.resendConfirm,
+      }),
     )
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     const failedMarker = await waitFor(() => {
@@ -3386,7 +3455,9 @@ describe('the invitation section', () => {
       zhCN.invitations.revoke,
     )
     await user.click(
-      await screen.findByRole('button', { name: zhCN.common.confirm }),
+      await screen.findByRole('button', {
+        name: zhCN.invitations.revokeConfirm,
+      }),
     )
     await waitFor(() =>
       expect(recorder.revokes).toEqual([
@@ -3479,7 +3550,9 @@ describe('the invitation section', () => {
       zhCN.invitations.revoke,
     )
     await user.click(
-      await screen.findByRole('button', { name: zhCN.common.confirm }),
+      await screen.findByRole('button', {
+        name: zhCN.invitations.revokeConfirm,
+      }),
     )
     await waitFor(() =>
       expect(
@@ -3551,7 +3624,9 @@ describe('the invitation section', () => {
       zhCN.invitations.revoke,
     )
     await user.click(
-      await screen.findByRole('button', { name: zhCN.common.confirm }),
+      await screen.findByRole('button', {
+        name: zhCN.invitations.revokeConfirm,
+      }),
     )
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     const heading = screen.getByRole('heading', {
@@ -3897,7 +3972,9 @@ describe('the invitation issue control write attribution', () => {
       zhCN.invitations.resend,
     )
     await user.click(
-      await screen.findByRole('button', { name: zhCN.common.confirm }),
+      await screen.findByRole('button', {
+        name: zhCN.invitations.resendConfirm,
+      }),
     )
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
