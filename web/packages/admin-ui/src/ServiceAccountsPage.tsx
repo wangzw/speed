@@ -7,13 +7,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import Box from '@mui/material/Box'
+import Divider from '@mui/material/Divider'
 import Skeleton from '@mui/material/Skeleton'
 import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
 import { useForm } from 'react-hook-form'
 import type { SubmitHandler } from 'react-hook-form'
 import type { UseMutationResult } from '@tanstack/react-query'
-import { useStepUpGate } from '@speed/auth-core'
+import { usePermission, useStepUpGate } from '@speed/auth-core'
 import {
   ActionButton,
   ConfirmDialog,
@@ -38,6 +39,8 @@ import type { DataTableColumn, WriteFeedback } from '@speed/ui-kit'
 import { AdminAsyncSection } from './internal/async-section.js'
 import { PendingConfirmDialog, usePendingConfirm } from './internal/confirm.js'
 import type { PendingConfirmState } from './internal/confirm.js'
+import { identifierPrefix } from './internal/identifier-prefix.js'
+import { DefinitionRow } from './internal/layout.js'
 import { AdminPageHeader } from './internal/page-header.js'
 import { useAdminHasFeature } from './internal/features.js'
 import { useAdminSession } from './internal/session.js'
@@ -48,10 +51,12 @@ import { useServiceAccountOperations } from './internal/service-account-operatio
 import { ServiceAccountRolesSection } from './internal/service-account-roles.js'
 import { ServiceAccountSecretsSection } from './internal/service-account-secrets.js'
 import type { ServiceAccountSecretNotice } from './internal/service-account-secrets.js'
+import { useAdminOperations } from './operations.js'
 import type {
   AdminCreateServiceAccountInput,
   AdminServiceAccount,
 } from './operations.js'
+import { useOrganizationAdminOperations } from './organization-operations.js'
 
 const PAGE_SIZE = 100
 
@@ -94,6 +99,7 @@ function ServiceAccountCreateForm({
   feedback,
   createAccount,
   onCreated,
+  hint,
 }: {
   readonly form: ReturnType<typeof useForm<CreateFields>>
   readonly feedback: WriteFeedback
@@ -103,6 +109,7 @@ function ServiceAccountCreateForm({
     AdminCreateServiceAccountInput
   >
   readonly onCreated: (created: AdminServiceAccount) => void
+  readonly hint: string
 }) {
   const { t } = useAdminUiTranslation()
   const watched = form.watch()
@@ -164,6 +171,9 @@ function ServiceAccountCreateForm({
             />
           )}
         />
+        <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+          {hint}
+        </Typography>
       </FormLayout>
       <WriteFeedbackRegion outcome={feedback.outcome} />
     </>
@@ -176,6 +186,7 @@ function ServiceAccountCreatePanel({
   onClose,
   onCreated,
   onExited,
+  hint,
 }: {
   readonly open: boolean
   readonly createAccount: UseMutationResult<
@@ -186,6 +197,7 @@ function ServiceAccountCreatePanel({
   readonly onClose: () => void
   readonly onCreated: (created: AdminServiceAccount) => void
   readonly onExited: () => void
+  readonly hint: string
 }) {
   const { t } = useAdminUiTranslation()
   const feedback = useWriteFeedback()
@@ -221,7 +233,7 @@ function ServiceAccountCreatePanel({
       <SidePanel
         open={open}
         title={t('serviceAccounts.create.title')}
-        size="wide"
+        size="medium"
         busy={feedback.pending}
         onClose={requestClose}
         onExited={() => {
@@ -235,6 +247,7 @@ function ServiceAccountCreatePanel({
           feedback={feedback}
           createAccount={createAccount}
           onCreated={onCreated}
+          hint={hint}
         />
       </SidePanel>
       <ConfirmDialog
@@ -357,8 +370,15 @@ function ServiceAccountDetailWrites({
 
   return (
     <>
-      <Box sx={{ mt: 2 }}>
-        <Typography component="h3" variant="subtitle1" sx={{ mb: 1 }}>
+      <Box>
+        <Typography
+          component="h3"
+          variant="subtitle1"
+          sx={(theme) => ({
+            mb: 1,
+            fontWeight: theme.typography.fontWeightBold,
+          })}
+        >
           {t('serviceAccounts.name.title')}
         </Typography>
         <Box
@@ -390,8 +410,17 @@ function ServiceAccountDetailWrites({
         <WriteFeedbackRegion outcome={feedback.name.outcome} />
       </Box>
 
-      <Box sx={{ mt: 2 }}>
-        <Typography component="h3" variant="subtitle1" sx={{ mb: 1 }}>
+      <Divider sx={{ my: 2 }} />
+
+      <Box>
+        <Typography
+          component="h3"
+          variant="subtitle1"
+          sx={(theme) => ({
+            mb: 1,
+            fontWeight: theme.typography.fontWeightBold,
+          })}
+        >
           {t('serviceAccounts.status.title')}
         </Typography>
         <Box
@@ -408,19 +437,37 @@ function ServiceAccountDetailWrites({
           </Typography>
           <ActionButton
             type="button"
+            tone={nextStatus === 'disabled' ? 'danger' : 'default'}
             busy={feedback.status.pending}
             onClick={() => void writeStatus(nextStatus)}
           >
             {statusSubmitLabel}
           </ActionButton>
         </Box>
+        {nextStatus === 'disabled' && (
+          <Typography
+            variant="body2"
+            sx={{ mt: 1, color: 'text.secondary' }}
+          >
+            {t('serviceAccounts.status.disableNote')}
+          </Typography>
+        )}
         <WriteFeedbackRegion outcome={feedback.status.outcome} />
       </Box>
 
       {children}
 
-      <Box sx={{ mt: 2 }}>
-        <Typography component="h3" variant="subtitle1" sx={{ mb: 1 }}>
+      <Divider sx={{ my: 2 }} />
+
+      <Box>
+        <Typography
+          component="h3"
+          variant="subtitle1"
+          sx={(theme) => ({
+            mb: 1,
+            fontWeight: theme.typography.fontWeightBold,
+          })}
+        >
           {t('serviceAccounts.delete.title')}
         </Typography>
         <ActionButton
@@ -458,9 +505,47 @@ function ServiceAccountDetailWrites({
 }
 
 /** The shared service accounts page; absent `tenant` is platform mode, present is tenant mode for it. */
-export function ServiceAccountsPage({
+export function ServiceAccountsPage({ tenant }: ServiceAccountsPageProps = {}) {
+  if (tenant !== undefined) {
+    return <TenantServiceAccountsPage tenant={tenant} />
+  }
+  return <PlatformServiceAccountsPage />
+}
+
+function TenantServiceAccountsPage({ tenant }: { readonly tenant: string }) {
+  const canReadProfile = usePermission('tenant', 'tenant.profile.read')
+  const operations = useOrganizationAdminOperations()
+  const profile = operations.useTenantProfile(canReadProfile ? tenant : '')
+  const displayName = profile.data?.display_name ?? ''
+  return (
+    <ServiceAccountsPageContent
+      tenant={tenant}
+      organizationName={displayName === '' ? tenant : displayName}
+    />
+  )
+}
+
+function PlatformServiceAccountsPage() {
+  const canReadRoster = usePermission('system', 'tenant.read')
+  const operations = useAdminOperations()
+  const tenant = operations.useTenant({
+    name: canReadRoster ? 'system' : undefined,
+  })
+  const displayName = tenant.data?.display_name ?? ''
+  return (
+    <ServiceAccountsPageContent
+      organizationName={displayName === '' ? 'system' : displayName}
+    />
+  )
+}
+
+function ServiceAccountsPageContent({
   tenant,
-}: ServiceAccountsPageProps = {}) {
+  organizationName,
+}: {
+  readonly tenant?: string
+  readonly organizationName: string
+}) {
   const { t } = useAdminUiTranslation()
   const formatTime = useFormatInstant()
   const confirm = usePendingConfirm()
@@ -475,21 +560,30 @@ export function ServiceAccountsPage({
   const [detailOpen, setDetailOpen] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
   const [oneTimeSecret, setOneTimeSecret] = useState<ServiceAccountSecretNotice | null>(null)
-  const [discardSecretOpen, setDiscardSecretOpen] = useState(false)
+  const [discardSecretSource, setDiscardSecretSource] = useState<
+    'detail' | 'panel' | null
+  >(null)
   const [accountSnapshot, setAccountSnapshot] = useState<AdminServiceAccount | null>(null)
   const [deleteInFlight, setDeleteInFlight] = useState(false)
   const [deleteLanded, setDeleteLanded] = useState(false)
   const [pendingDeleteClose, setPendingDeleteClose] = useState(false)
+  const [createdResult, setCreatedResult] = useState<string | null>(null)
+  const [focusSecretsAfterDiscard, setFocusSecretsAfterDiscard] =
+    useState(false)
   const createTrigger = useRef<HTMLButtonElement | null>(null)
+  const headerCreateTrigger = useRef<HTMLButtonElement | null>(null)
   const detailTrigger = useRef<HTMLButtonElement | null>(null)
   const detailOrder = useRef<readonly string[]>([])
   const deletedId = useRef<string | null>(null)
+  const createdAccount = useRef<AdminServiceAccount | null>(null)
+  const createdDetailId = useRef<string | null>(null)
   const manageButtons = useRef(new Map<string, HTMLButtonElement>())
   const listRegion = useRef<HTMLDivElement | null>(null)
-  const createSuccess = useRef<string | null>(null)
+  const secretsSectionRef = useRef<HTMLDivElement | null>(null)
   const deleteSuccess = useRef<string | null>(null)
 
   const listWrite = useWriteFeedback()
+  const detailNotice = useWriteFeedback()
   const nameWrite = useWriteFeedback()
   const statusWrite = useWriteFeedback()
   const rolesWrite = useWriteFeedback()
@@ -543,6 +637,30 @@ export function ServiceAccountsPage({
     }
   }, [pendingDeleteClose, detailBusy])
 
+  const succeedDetailNotice = detailNotice.succeed
+
+  useEffect(() => {
+    if (createdResult === null || selectedId === '' || !detailOpen) {
+      return undefined
+    }
+    const message = createdResult
+    const timer = window.setTimeout(() => {
+      setCreatedResult(null)
+      succeedDetailNotice(message)
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [createdResult, selectedId, detailOpen, succeedDetailNotice])
+
+  useEffect(() => {
+    if (!focusSecretsAfterDiscard || oneTimeSecret !== null || !detailOpen) {
+      return
+    }
+    setFocusSecretsAfterDiscard(false)
+    secretsSectionRef.current
+      ?.querySelector<HTMLElement>('h3')
+      ?.focus()
+  }, [focusSecretsAfterDiscard, oneTimeSecret, detailOpen])
+
   function changePage(nextPage: number): void {
     if (listWrite.pending) {
       return
@@ -568,38 +686,65 @@ export function ServiceAccountsPage({
     setPage(nextPage)
   }
 
-  function openDetail(id: string, trigger: HTMLButtonElement): void {
-    detailTrigger.current = trigger
+  function resetDetailWrites(): void {
     setOneTimeSecret(null)
     setAccountSnapshot(null)
     setDeleteInFlight(false)
     setDeleteLanded(false)
     setPendingDeleteClose(false)
+    setDiscardSecretSource(null)
+    setCreatedResult(null)
+    setFocusSecretsAfterDiscard(false)
     nameWrite.reset()
     statusWrite.reset()
     rolesWrite.reset()
     secretsWrite.reset()
     deleteWrite.reset()
+    detailNotice.reset()
+  }
+
+  function openDetail(id: string, trigger: HTMLButtonElement): void {
+    detailTrigger.current = trigger
+    createdDetailId.current = null
+    resetDetailWrites()
     detailOrder.current = (accounts.data?.entries ?? []).map((row) => row.id)
     setSelectedId(id)
     setDetailOpen(true)
   }
 
+  function openCreatePanel(trigger: HTMLButtonElement): void {
+    listWrite.reset()
+    createTrigger.current = trigger
+    setCreateOpen(true)
+  }
+
+  function openCreatedDetail(created: AdminServiceAccount): void {
+    detailTrigger.current = null
+    createdDetailId.current = created.id
+    resetDetailWrites()
+    setCreatedResult(
+      t('serviceAccounts.create.created', { name: created.display_name }),
+    )
+    detailOrder.current = (accounts.data?.entries ?? []).map((row) => row.id)
+    setSelectedId(created.id)
+    setDetailOpen(true)
+  }
+
   function accountCreated(created: AdminServiceAccount): void {
-    createSuccess.current = t('serviceAccounts.create.created', {
-      name: created.display_name,
-    })
+    listWrite.reset()
+    createdAccount.current = created
     setCreateOpen(false)
   }
 
   function createPanelExited(): void {
-    const message = createSuccess.current
-    createSuccess.current = null
-    if (message !== null) {
-      listWrite.succeed(message)
-    }
     const trigger = createTrigger.current
     createTrigger.current = null
+    const created = createdAccount.current
+    createdAccount.current = null
+    if (created !== null) {
+      openCreatedDetail(created)
+      return
+    }
     if (trigger !== null && trigger.isConnected) {
       trigger.focus()
     }
@@ -607,15 +752,23 @@ export function ServiceAccountsPage({
 
   function requestDetailClose(): void {
     if (oneTimeSecret !== null) {
-      setDiscardSecretOpen(true)
+      setDiscardSecretSource('detail')
       return
     }
     setDetailOpen(false)
   }
 
+  function requestOneTimeClose(): void {
+    if (oneTimeSecret === null) {
+      return
+    }
+    setDiscardSecretSource('panel')
+  }
+
   function accountDeleted(name: string): void {
     deleteSuccess.current = t('serviceAccounts.delete.saved', { name })
     deletedId.current = selectedId
+    createdDetailId.current = null
     setOneTimeSecret(null)
     setDeleteInFlight(false)
     setDeleteLanded(true)
@@ -624,16 +777,9 @@ export function ServiceAccountsPage({
 
   function detailExited(): void {
     setSelectedId('')
-    nameWrite.reset()
-    statusWrite.reset()
-    rolesWrite.reset()
-    secretsWrite.reset()
-    deleteWrite.reset()
-    setOneTimeSecret(null)
-    setAccountSnapshot(null)
-    setDeleteInFlight(false)
-    setDeleteLanded(false)
-    setPendingDeleteClose(false)
+    const createdId = createdDetailId.current
+    createdDetailId.current = null
+    resetDetailWrites()
     const message = deleteSuccess.current
     deleteSuccess.current = null
     if (message !== null) {
@@ -643,9 +789,18 @@ export function ServiceAccountsPage({
     deletedId.current = null
     const trigger = detailTrigger.current
     detailTrigger.current = null
-    if (removed === null && trigger !== null && trigger.isConnected) {
-      trigger.focus()
-    } else if (removed !== null) {
+    if (removed === null) {
+      if (createdId !== null) {
+        const button = manageButtons.current.get(createdId)
+        if (button !== undefined && button.isConnected) {
+          button.focus()
+        } else {
+          headerCreateTrigger.current?.focus()
+        }
+      } else if (trigger !== null && trigger.isConnected) {
+        trigger.focus()
+      }
+    } else {
       const order = detailOrder.current
       const index = order.indexOf(removed)
       const candidates =
@@ -684,12 +839,18 @@ export function ServiceAccountsPage({
     t,
   )
 
+  const createHint =
+    tenant === undefined
+      ? t('serviceAccounts.create.hintPlatform', {
+          organization: organizationName,
+        })
+      : t('serviceAccounts.create.hint')
+
   const columns: DataTableColumn<AdminServiceAccount>[] = [
     {
       id: 'displayName',
       header: t('serviceAccounts.column.displayName'),
       cellWrap: 'nowrap',
-      cellFullValue: (row) => row.display_name,
       contentMaxWidth: PRIMARY_COLUMN_MAX_WIDTH,
       cell: (row) => (
         <Typography
@@ -702,6 +863,16 @@ export function ServiceAccountsPage({
             ? t('common.emptyValue')
             : row.display_name}
         </Typography>
+      ),
+    },
+    {
+      id: 'identifier',
+      header: t('serviceAccounts.column.identifier'),
+      priority: 'medium',
+      cellWrap: 'nowrap',
+      cellFullValue: (row) => row.id,
+      cell: (row) => (
+        <Typography variant="body2">{identifierPrefix(row.id)}</Typography>
       ),
     },
     {
@@ -750,6 +921,13 @@ export function ServiceAccountsPage({
     <Box>
       <AdminPageHeader
         title={t('serviceAccounts.title')}
+        description={
+          tenant === undefined
+            ? t('serviceAccounts.platformDescription', {
+                organization: organizationName,
+              })
+            : undefined
+        }
         breadcrumbs={[
           { label: t('shell.title') },
           { label: t('serviceAccounts.title') },
@@ -765,14 +943,12 @@ export function ServiceAccountsPage({
               />
             )}
             <ActionButton
+              ref={headerCreateTrigger}
               type="button"
               emphasis="primary"
               size="small"
               aria-haspopup="dialog"
-              onClick={(event) => {
-                createTrigger.current = event.currentTarget
-                setCreateOpen(true)
-              }}
+              onClick={(event) => openCreatePanel(event.currentTarget)}
             >
               {t('serviceAccounts.createButton')}
             </ActionButton>
@@ -781,12 +957,15 @@ export function ServiceAccountsPage({
         sx={{ mb: 2 }}
       />
 
+      <WriteFeedbackRegion outcome={listWrite.outcome} sx={{ mb: 2 }} />
+
       <ServiceAccountCreatePanel
         open={createOpen}
         createAccount={createAccount}
         onClose={() => setCreateOpen(false)}
         onCreated={accountCreated}
         onExited={createPanelExited}
+        hint={createHint}
       />
 
       <SectionCard flushContent>
@@ -801,7 +980,7 @@ export function ServiceAccountsPage({
             payload={rows}
             error={accounts.error}
             refreshing={accounts.isFetching}
-            empty={rows !== undefined && rows.length === 0}
+            empty={false}
             headingLevel="h2"
             loading={
               <ListSkeleton
@@ -818,10 +997,6 @@ export function ServiceAccountsPage({
               retryLabel: t('serviceAccounts.retry'),
               onRetry: () => void accounts.refetch(),
             }}
-            emptyState={{
-              title: t('serviceAccounts.empty.title'),
-              description: t('serviceAccounts.empty.description'),
-            }}
           >
             {(settled) => (
               <DataTable
@@ -831,8 +1006,22 @@ export function ServiceAccountsPage({
                 pinLastColumn
                 rowVerticalAlign="top"
                 emptyTitle={t('serviceAccounts.empty.title')}
-                emptyDescription={t('serviceAccounts.empty.description')}
+                emptyDescription={
+                  tenant === undefined
+                    ? t('serviceAccounts.empty.descriptionPlatform')
+                    : t('serviceAccounts.empty.description')
+                }
                 emptyHeadingLevel="h2"
+                emptyAction={
+                  <ActionButton
+                    type="button"
+                    emphasis="primary"
+                    aria-haspopup="dialog"
+                    onClick={(event) => openCreatePanel(event.currentTarget)}
+                  >
+                    {t('serviceAccounts.createButton')}
+                  </ActionButton>
+                }
               />
             )}
           </AdminAsyncSection>
@@ -854,8 +1043,6 @@ export function ServiceAccountsPage({
         />
       </Box>
 
-      <WriteFeedbackRegion outcome={listWrite.outcome} sx={{ mb: 2 }} />
-
       <SidePanel
         open={detailOpen}
         size="wide"
@@ -867,6 +1054,8 @@ export function ServiceAccountsPage({
       >
         {selectedId !== '' && (
           <>
+            <WriteFeedbackRegion outcome={detailNotice.outcome} sx={{ mb: 2 }} />
+
             <AdminAsyncSection
               pending={account.isPending && displayedAccount === undefined}
               payload={displayedAccount}
@@ -896,54 +1085,49 @@ export function ServiceAccountsPage({
                 onRetry: () => void account.refetch(),
               }}
             >
-              {(settled) => {
-                const organization =
-                  tenant ?? (settled.tenant === '' ? t('common.emptyValue') : settled.tenant)
-                return (
-                  <Box sx={{ mb: 2 }}>
-                    <Box
-                      sx={{
-                        display: 'flex',
-                        flexWrap: 'wrap',
-                        alignItems: 'center',
-                        columnGap: 1,
-                        rowGap: 0.5,
-                        mb: 0.5,
-                      }}
-                    >
-                      <Typography variant="body2">
-                        {t('serviceAccounts.detail.identifierLabel')}
-                      </Typography>
-                      <Typography
-                        variant="body2"
-                        sx={(theme) => ({
-                          fontFamily: theme.typography.fontFamilyMono,
-                          wordBreak: 'break-all',
-                        })}
+              {(settled) => (
+                <Box component="dl" sx={{ margin: 0, mb: 2 }}>
+                  <DefinitionRow
+                    label={t('serviceAccounts.detail.identifierLabel')}
+                    value={
+                      <Box
+                        component="span"
+                        sx={{
+                          display: 'inline-flex',
+                          flexWrap: 'wrap',
+                          alignItems: 'center',
+                          columnGap: 1,
+                          rowGap: 0.5,
+                          minWidth: 0,
+                        }}
                       >
-                        {settled.id}
-                      </Typography>
-                      <CopyButton
-                        value={settled.id}
-                        label={t('serviceAccounts.detail.copyIdentifier')}
-                        visibleLabel={t('serviceAccounts.detail.copyIdentifier')}
-                      />
-                    </Box>
-                    <Typography variant="body2">
-                      {t('serviceAccounts.detail.line', {
-                        label: t('serviceAccounts.detail.organizationLabel'),
-                        value: organization,
-                      })}
-                    </Typography>
-                    <Typography variant="body2">
-                      {t('serviceAccounts.detail.line', {
-                        label: t('serviceAccounts.detail.createdAtLabel'),
-                        value: formatTime(settled.created_at),
-                      })}
-                    </Typography>
-                  </Box>
-                )
-              }}
+                        <Box
+                          component="span"
+                          sx={(theme) => ({
+                            fontFamily: theme.typography.fontFamilyMono,
+                            wordBreak: 'break-all',
+                          })}
+                        >
+                          {settled.id}
+                        </Box>
+                        <CopyButton
+                          value={settled.id}
+                          label={t('serviceAccounts.detail.copyIdentifier')}
+                          visibleLabel={t('serviceAccounts.detail.copyIdentifier')}
+                        />
+                      </Box>
+                    }
+                  />
+                  <DefinitionRow
+                    label={t('serviceAccounts.detail.organizationLabel')}
+                    value={organizationName}
+                  />
+                  <DefinitionRow
+                    label={t('serviceAccounts.detail.createdAtLabel')}
+                    value={formatTime(settled.created_at)}
+                  />
+                </Box>
+              )}
             </AdminAsyncSection>
 
             {displayedAccount !== undefined && (
@@ -970,16 +1154,18 @@ export function ServiceAccountsPage({
                     feedback={rolesWrite}
                   />
                 )}
-                <ServiceAccountSecretsSection
-                  operations={operations}
-                  accountId={selectedId}
-                  accountName={displayNameOfAccount(displayedAccount, '', t)}
-                  feedback={secretsWrite}
-                  oneTimeSecret={oneTimeSecret}
-                  onIssued={setOneTimeSecret}
-                  onCloseOneTime={() => setOneTimeSecret(null)}
-                  readEnabled={!deleteInFlight && !deleteLanded}
-                />
+                <Box ref={secretsSectionRef}>
+                  <ServiceAccountSecretsSection
+                    operations={operations}
+                    accountId={selectedId}
+                    accountName={displayNameOfAccount(displayedAccount, '', t)}
+                    feedback={secretsWrite}
+                    oneTimeSecret={oneTimeSecret}
+                    onIssued={setOneTimeSecret}
+                    onCloseOneTime={requestOneTimeClose}
+                    readEnabled={!deleteInFlight && !deleteLanded}
+                  />
+                </Box>
               </ServiceAccountDetailWrites>
             )}
           </>
@@ -989,17 +1175,22 @@ export function ServiceAccountsPage({
       <PendingConfirmDialog state={confirm} cancelLabel={t('common.cancel')} />
 
       <ConfirmDialog
-        open={discardSecretOpen}
+        open={discardSecretSource !== null}
         title={t('serviceAccounts.secrets.discardTitle')}
         message={t('serviceAccounts.secrets.discardMessage')}
         confirmLabel={t('serviceAccounts.secrets.discardConfirm')}
         cancelLabel={t('common.cancel')}
         onConfirm={() => {
-          setDiscardSecretOpen(false)
+          const fromDetail = discardSecretSource === 'detail'
+          setDiscardSecretSource(null)
           setOneTimeSecret(null)
-          setDetailOpen(false)
+          if (fromDetail) {
+            setDetailOpen(false)
+          } else {
+            setFocusSecretsAfterDiscard(true)
+          }
         }}
-        onCancel={() => setDiscardSecretOpen(false)}
+        onCancel={() => setDiscardSecretSource(null)}
       />
     </Box>
   )

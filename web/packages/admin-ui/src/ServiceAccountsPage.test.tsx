@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { waitForCondition } from '@speed/test-utils/wait'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { buttonClasses } from '@mui/material/Button'
 import { attachSession } from '@speed/auth-core'
 import { ServiceAccountsPage } from './ServiceAccountsPage.js'
 import type {
@@ -13,8 +14,10 @@ import type { AdminBackend } from '../test-utils/operations.js'
 import {
   createAdminOperations,
   makeAdminBackend,
+  profileFixture,
   serviceAccountFixture,
   serviceSecretFixture,
+  tenantFixture,
 } from '../test-utils/operations.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import { OrganizationAdminProvider } from './OrganizationAdminProvider.js'
@@ -26,6 +29,7 @@ import {
 import { expectNoAxeViolations } from '../test-utils/axe.js'
 import { enableThemeExitDuration } from '../test-utils/motion.js'
 import {
+  COPY_VALUE_TEMPLATE,
   NEXT_PAGE_LABEL,
   PANEL_CLOSE_LABEL,
   UNKNOWN_TOTAL_LABEL,
@@ -88,6 +92,24 @@ async function openDetail(
   return screen.findByRole('dialog', { name })
 }
 
+function headerCreateButton(): HTMLElement {
+  return within(screen.getByRole('banner')).getByRole('button', {
+    name: zhCN.serviceAccounts.createButton,
+  })
+}
+
+function listRegion(): HTMLElement {
+  return screen.getByRole('group', {
+    name: zhCN.serviceAccounts.listRegion,
+  })
+}
+
+function emptyCreateButton(): HTMLElement {
+  return within(listRegion()).getByRole('button', {
+    name: zhCN.serviceAccounts.createButton,
+  })
+}
+
 async function confirmOnce(
   user: ReturnType<typeof userEvent.setup>,
 ): Promise<void> {
@@ -131,6 +153,66 @@ function watchSuccessDuringPanel(successText: string, panelName: string) {
   })
   check()
   return { stop: () => observer.disconnect(), appeared: () => appeared }
+}
+
+function watchCreateFollowUp(
+  panelName: string,
+  detailName: string,
+  successText: string,
+) {
+  let appeared = false
+  const check = () => {
+    const panel = screen.queryByRole('dialog', {
+      name: panelName,
+      hidden: true,
+    })
+    if (panel === null) {
+      return
+    }
+    const detail = screen.queryByRole('dialog', {
+      name: detailName,
+      hidden: true,
+    })
+    if (detail !== null || screen.queryByText(successText) !== null) {
+      appeared = true
+    }
+  }
+  const observer = new MutationObserver(check)
+  observer.observe(document.body, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+  })
+  check()
+  return { stop: () => observer.disconnect(), appeared: () => appeared }
+}
+
+function watchDetailResultFrames(detailName: string, successText: string) {
+  const frames: boolean[] = []
+  const check = () => {
+    const detail = screen.queryByRole('dialog', {
+      name: detailName,
+      hidden: true,
+    })
+    if (detail === null) {
+      return
+    }
+    const hasSuccess = (detail.textContent ?? '').includes(successText)
+    if (
+      frames.length === 0 ||
+      frames[frames.length - 1] !== hasSuccess
+    ) {
+      frames.push(hasSuccess)
+    }
+  }
+  const observer = new MutationObserver(check)
+  observer.observe(document.body, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+  })
+  check()
+  return { stop: () => observer.disconnect(), frames }
 }
 
 describe('ServiceAccountsPage', () => {
@@ -267,33 +349,123 @@ describe('ServiceAccountsPage', () => {
     })
   })
 
-  it('creates an account from a display name only and announces it under the list after exit', async () => {
-    enableThemeExitDuration()
+  it('explains what a service account is for and opens creation from the empty state', async () => {
     const user = userEvent.setup()
-    const createdInputs: unknown[] = []
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenantServiceAccounts: () =>
+          Promise.resolve({ entries: [], next_cursor: '' }),
+      }),
+    )
+    renderWithProviders(
+      <OrganizationAdminProvider
+        tenant="acme"
+        operations={operations}
+        hasFeature={() => true}
+        routes={organizationAdminRoutes}
+      >
+        <ServiceAccountsPage tenant="acme" />
+      </OrganizationAdminProvider>,
+      { operations },
+    )
+    expect(
+      await screen.findByText(zhCN.serviceAccounts.empty.title),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(zhCN.serviceAccounts.empty.description),
+    ).toBeInTheDocument()
+    expect(headerCreateButton()).toBeInTheDocument()
+    const emptyCreate = emptyCreateButton()
+    await user.click(emptyCreate)
+    const panel = await screen.findByRole('dialog', {
+      name: zhCN.serviceAccounts.create.title,
+    })
+    expect(
+      within(panel).getByText(zhCN.serviceAccounts.create.hint),
+    ).toBeInTheDocument()
+    await user.click(
+      within(panel).getByRole('button', { name: PANEL_CLOSE_LABEL }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', {
+          name: zhCN.serviceAccounts.create.title,
+        }),
+      ).toBeNull(),
+    )
+    await waitFor(() => expect(emptyCreate).toHaveFocus())
+  })
+
+  it('shows an identifier column whose copy control carries the full identifier', async () => {
+    const user = userEvent.setup()
+    const fullId = 'sa-abcdef123456'
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
     const operations = createAdminOperations(
       makeAdminBackend({
         listServiceAccounts: () =>
-          Promise.resolve({ entries: [], next_cursor: '' }),
-        createServiceAccount: async (input) => {
-          createdInputs.push(input)
-          return serviceAccountFixture({
-            id: 'sa-9',
-            display_name: input.display_name,
-          })
-        },
+          Promise.resolve({
+            entries: [
+              serviceAccountFixture({ id: fullId, display_name: 'Build agent' }),
+            ],
+            next_cursor: '',
+          }),
       }),
     )
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    const displayName = await screen.findByText('Build agent')
+    const table = screen.getByRole('table')
+    expect(
+      within(table).getByRole('columnheader', {
+        name: zhCN.serviceAccounts.column.identifier,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(table).getByText(fullId.slice(0, 8)),
+    ).toBeInTheDocument()
+    const displayCell = displayName.closest('td')
+    expect(displayCell).not.toBeNull()
+    expect(
+      within(displayCell as HTMLElement).queryByRole('button'),
+    ).toBeNull()
+    await user.click(
+      within(table).getByRole('button', {
+        name: fill(COPY_VALUE_TEMPLATE, { value: fullId }),
+      }),
+    )
+    expect(writeText).toHaveBeenCalledWith(fullId)
+  })
+
+  it('creates an account from a display name, opens its detail with the result and focuses its row on close', async () => {
+    enableThemeExitDuration()
+    const user = userEvent.setup()
+    const createdInputs: unknown[] = []
+    const base = makeAdminBackend()
+    const operations = createAdminOperations({
+      ...base,
+      createServiceAccount: async (input) => {
+        createdInputs.push(input)
+        return base.createServiceAccount(input)
+      },
+    })
     renderWithProviders(<ServiceAccountsPage />, { operations })
     expect(
       await screen.findByText(zhCN.serviceAccounts.empty.title),
     ).toBeInTheDocument()
-    await user.click(
-      screen.getByRole('button', { name: zhCN.serviceAccounts.createButton }),
-    )
+    await user.click(emptyCreateButton())
     const panel = await screen.findByRole('dialog', {
       name: zhCN.serviceAccounts.create.title,
     })
+    expect(
+      within(panel).getByText(
+        fill(zhCN.serviceAccounts.create.hintPlatform, {
+          organization: 'system',
+        }),
+      ),
+    ).toBeInTheDocument()
     const submit = within(panel).getByRole('button', {
       name: zhCN.serviceAccounts.create.submit,
     })
@@ -316,14 +488,21 @@ describe('ServiceAccountsPage', () => {
     const success = fill(zhCN.serviceAccounts.create.created, {
       name: 'Build agent',
     })
-    const watcher = watchSuccessDuringPanel(
-      success,
+    const followUp = watchCreateFollowUp(
       zhCN.serviceAccounts.create.title,
+      'Build agent',
+      success,
     )
+    const resultFrames = watchDetailResultFrames('Build agent', success)
     await user.click(submit)
     expect(
-      screen.getByRole('dialog', { name: zhCN.serviceAccounts.create.title }),
+      screen.getByRole('dialog', {
+        name: zhCN.serviceAccounts.create.title,
+      }),
     ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('dialog', { name: 'Build agent', hidden: true }),
+    ).toBeNull()
     expect(screen.queryByText(success)).toBeNull()
     await waitFor(() =>
       expect(
@@ -332,10 +511,158 @@ describe('ServiceAccountsPage', () => {
         }),
       ).toBeNull(),
     )
-    watcher.stop()
-    expect(watcher.appeared()).toBe(false)
+    followUp.stop()
+    expect(followUp.appeared()).toBe(false)
     expect(createdInputs).toEqual([{ display_name: 'Build agent' }])
-    expect(await screen.findByText(success)).toBeInTheDocument()
+    const detail = await screen.findByRole('dialog', { name: 'Build agent' })
+    expect(await within(detail).findByText(success)).toBeInTheDocument()
+    resultFrames.stop()
+    expect(resultFrames.frames[0]).toBe(false)
+    expect(resultFrames.frames.at(-1)).toBe(true)
+    expect(screen.getAllByText(success)).toHaveLength(1)
+    expect(
+      document.querySelector('[role="group"]')?.textContent ?? '',
+    ).not.toContain(success)
+    const manage = await screen.findByRole('button', {
+      name: fill(zhCN.serviceAccounts.manageAria, { name: 'Build agent' }),
+      hidden: true,
+    })
+    await user.click(
+      within(detail).getByRole('button', {
+        name: fill(zhCN.serviceAccounts.detail.closeAria, {
+          name: 'Build agent',
+        }),
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Build agent' }),
+      ).toBeNull(),
+    )
+    await waitFor(() => expect(manage).toHaveFocus())
+  })
+
+  it('returns focus to the header create button when the created row is absent from the list', async () => {
+    const user = userEvent.setup()
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listServiceAccounts: () =>
+          Promise.resolve({ entries: [], next_cursor: '' }),
+      }),
+    )
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    expect(
+      await screen.findByText(zhCN.serviceAccounts.empty.title),
+    ).toBeInTheDocument()
+    await user.click(emptyCreateButton())
+    const panel = await screen.findByRole('dialog', {
+      name: zhCN.serviceAccounts.create.title,
+    })
+    await user.type(
+      within(panel).getByLabelText(zhCN.serviceAccounts.create.displayNameLabel),
+      'Build agent',
+    )
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.create.submit,
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', {
+          name: zhCN.serviceAccounts.create.title,
+        }),
+      ).toBeNull(),
+    )
+    const detail = await screen.findByRole('dialog', { name: 'Build agent' })
+    await user.click(
+      within(detail).getByRole('button', {
+        name: fill(zhCN.serviceAccounts.detail.closeAria, {
+          name: 'Build agent',
+        }),
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Build agent' }),
+      ).toBeNull(),
+    )
+    await waitFor(() => expect(headerCreateButton()).toHaveFocus())
+  })
+
+  it('clears an earlier list result when the create panel opens and after a create succeeds', async () => {
+    enableThemeExitDuration()
+    const user = userEvent.setup()
+    const { operations } = await seeded()
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.delete.button,
+      }),
+    )
+    await confirmOnce(user)
+    const deleted = fill(zhCN.serviceAccounts.delete.saved, {
+      name: ACCOUNT.display_name,
+    })
+    expect(await screen.findByText(deleted)).toBeInTheDocument()
+
+    await user.click(headerCreateButton())
+    const createPanel = await screen.findByRole('dialog', {
+      name: zhCN.serviceAccounts.create.title,
+    })
+    expect(screen.queryByText(deleted)).toBeNull()
+    await user.click(
+      within(createPanel).getByRole('button', { name: PANEL_CLOSE_LABEL }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', {
+          name: zhCN.serviceAccounts.create.title,
+        }),
+      ).toBeNull(),
+    )
+
+    await user.click(headerCreateButton())
+    const secondPanel = await screen.findByRole('dialog', {
+      name: zhCN.serviceAccounts.create.title,
+    })
+    await user.type(
+      within(secondPanel).getByLabelText(
+        zhCN.serviceAccounts.create.displayNameLabel,
+      ),
+      'New Bot',
+    )
+    await user.click(
+      within(secondPanel).getByRole('button', {
+        name: zhCN.serviceAccounts.create.submit,
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', {
+          name: zhCN.serviceAccounts.create.title,
+        }),
+      ).toBeNull(),
+    )
+    const detail = await screen.findByRole('dialog', { name: 'New Bot' })
+    expect(screen.queryByText(deleted)).toBeNull()
+    const success = fill(zhCN.serviceAccounts.create.created, {
+      name: 'New Bot',
+    })
+    expect(await within(detail).findByText(success)).toBeInTheDocument()
+    await user.click(
+      within(detail).getByRole('button', {
+        name: fill(zhCN.serviceAccounts.detail.closeAria, { name: 'New Bot' }),
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'New Bot' }),
+      ).toBeNull(),
+    )
+    expect(screen.queryByText(deleted)).toBeNull()
   })
 
   it('guards the create panel against unsaved changes', async () => {
@@ -352,9 +679,7 @@ describe('ServiceAccountsPage', () => {
     )
     renderWithProviders(<ServiceAccountsPage />, { operations })
     await screen.findByText(zhCN.serviceAccounts.empty.title)
-    await user.click(
-      screen.getByRole('button', { name: zhCN.serviceAccounts.createButton }),
-    )
+    await user.click(headerCreateButton())
     let panel = await screen.findByRole('dialog', {
       name: zhCN.serviceAccounts.create.title,
     })
@@ -395,9 +720,7 @@ describe('ServiceAccountsPage', () => {
     )
     expect(createServiceAccount).not.toHaveBeenCalled()
 
-    await user.click(
-      screen.getByRole('button', { name: zhCN.serviceAccounts.createButton }),
-    )
+    await user.click(headerCreateButton())
     panel = await screen.findByRole('dialog', {
       name: zhCN.serviceAccounts.create.title,
     })
@@ -406,7 +729,7 @@ describe('ServiceAccountsPage', () => {
     ).toHaveValue('')
   })
 
-  it('shows the display name title, the copyable identifier and the owning organization', async () => {
+  it('shows the display name title, definition rows and the copyable identifier', async () => {
     const user = userEvent.setup()
     const { operations } = await seeded()
     renderWithProviders(<ServiceAccountsPage />, { operations })
@@ -415,26 +738,67 @@ describe('ServiceAccountsPage', () => {
     expect(within(panel).getByRole('heading', { level: 2 })).toHaveTextContent(
       ACCOUNT.display_name,
     )
-    expect(within(panel).getAllByText('sa-1')).toHaveLength(1)
+    const terms = Array.from(panel.querySelectorAll('dt'))
+    const definitions = Array.from(panel.querySelectorAll('dd'))
+    expect(terms.map((term) => term.textContent)).toEqual([
+      zhCN.serviceAccounts.detail.identifierLabel,
+      zhCN.serviceAccounts.detail.organizationLabel,
+      zhCN.serviceAccounts.detail.createdAtLabel,
+    ])
+    expect(definitions).toHaveLength(3)
+    expect(definitions[0]).toHaveTextContent('sa-1')
+    expect(definitions[1]).toHaveTextContent('system')
+    expect(definitions[2]?.textContent).not.toBe('')
     expect(
       within(panel).getByRole('button', {
         name: zhCN.serviceAccounts.detail.copyIdentifier,
       }),
     ).toBeInTheDocument()
-    expect(
-      within(panel).getByText(
-        fill(zhCN.serviceAccounts.detail.line, {
-          label: zhCN.serviceAccounts.detail.organizationLabel,
-          value: 'system',
-        }),
-      ),
-    ).toBeInTheDocument()
     expect(within(panel).queryByText('sa-2')).toBeNull()
   })
 
-  it('shows the current organization in tenant mode', async () => {
+  it('shows the current organization name in tenant mode without profile permission', async () => {
     const user = userEvent.setup()
-    const { operations } = await seeded(() => ({}), 'acme')
+    const getTenantProfile = vi.fn(() => Promise.resolve(profileFixture()))
+    const { operations } = await seeded(
+      () => ({ getTenantProfile }),
+      'acme',
+    )
+    renderWithProviders(
+      <OrganizationAdminProvider
+        tenant="acme"
+        operations={operations}
+        hasFeature={() => true}
+        routes={organizationAdminRoutes}
+      >
+        <ServiceAccountsPage tenant="acme" />
+      </OrganizationAdminProvider>,
+      { operations },
+    )
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    const definitions = Array.from(panel.querySelectorAll('dd'))
+    expect(definitions[1]).toHaveTextContent('acme')
+    expect(getTenantProfile).not.toHaveBeenCalled()
+  })
+
+  it('shows the tenant profile display name when the caller can read the profile', async () => {
+    attachSession(
+      createStepUpSession({
+        ...AUTHENTICATED_SNAPSHOT,
+        permissionSets: { system: null, tenant: ['tenant.profile.read'] },
+      }),
+    )
+    const user = userEvent.setup()
+    const getTenantProfile = vi.fn(() =>
+      Promise.resolve(
+        profileFixture({ name: 'acme', display_name: 'Acme Corp' }),
+      ),
+    )
+    const { operations } = await seeded(
+      () => ({ getTenantProfile }),
+      'acme',
+    )
     renderWithProviders(
       <OrganizationAdminProvider
         tenant="acme"
@@ -449,13 +813,217 @@ describe('ServiceAccountsPage', () => {
     await screen.findByText(ACCOUNT.display_name)
     const panel = await openDetail(user)
     expect(
-      within(panel).getByText(
-        fill(zhCN.serviceAccounts.detail.line, {
-          label: zhCN.serviceAccounts.detail.organizationLabel,
-          value: 'acme',
+      await within(panel).findByText('Acme Corp'),
+    ).toBeInTheDocument()
+    expect(getTenantProfile).toHaveBeenCalledWith('acme')
+    expect(getTenantProfile).toHaveBeenCalledTimes(1)
+    expect(
+      within(screen.getByRole('banner', { hidden: true })).queryByText(
+        /平台组织/,
+      ),
+    ).toBeNull()
+  })
+
+  it('falls back to the tenant name when the tenant profile read fails', async () => {
+    attachSession(
+      createStepUpSession({
+        ...AUTHENTICATED_SNAPSHOT,
+        permissionSets: { system: null, tenant: ['tenant.profile.read'] },
+      }),
+    )
+    const user = userEvent.setup()
+    const getTenantProfile = vi.fn(() =>
+      Promise.reject({ status: 503, code: 'client.http.503' }),
+    )
+    const { operations } = await seeded(
+      () => ({ getTenantProfile }),
+      'acme',
+    )
+    renderWithProviders(
+      <OrganizationAdminProvider
+        tenant="acme"
+        operations={operations}
+        hasFeature={() => true}
+        routes={organizationAdminRoutes}
+      >
+        <ServiceAccountsPage tenant="acme" />
+      </OrganizationAdminProvider>,
+      { operations },
+    )
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    const definitions = Array.from(panel.querySelectorAll('dd'))
+    expect(definitions[1]).toHaveTextContent('acme')
+  })
+
+  it('names the platform organization in the header, empty state and create hint', async () => {
+    attachSession(
+      createStepUpSession({
+        ...AUTHENTICATED_SNAPSHOT,
+        permissionSets: { system: ['tenant.read'], tenant: null },
+      }),
+    )
+    const user = userEvent.setup()
+    const getTenant = vi.fn(() =>
+      Promise.resolve(tenantFixture({ name: 'system', display_name: 'Platform' })),
+    )
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listServiceAccounts: () =>
+          Promise.resolve({ entries: [], next_cursor: '' }),
+        getTenant,
+      }),
+    )
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    expect(
+      await screen.findByText(
+        fill(zhCN.serviceAccounts.platformDescription, {
+          organization: 'Platform',
         }),
       ),
     ).toBeInTheDocument()
+    expect(
+      screen.getByText(zhCN.serviceAccounts.empty.descriptionPlatform),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(zhCN.serviceAccounts.empty.description),
+    ).toBeNull()
+    await user.click(headerCreateButton())
+    const panel = await screen.findByRole('dialog', {
+      name: zhCN.serviceAccounts.create.title,
+    })
+    expect(
+      within(panel).getByText(
+        fill(zhCN.serviceAccounts.create.hintPlatform, {
+          organization: 'Platform',
+        }),
+      ),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).queryByText(zhCN.serviceAccounts.create.hint),
+    ).toBeNull()
+    expect(getTenant).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the platform organization display name in the detail without reading the roster again', async () => {
+    attachSession(
+      createStepUpSession({
+        ...AUTHENTICATED_SNAPSHOT,
+        permissionSets: { system: ['tenant.read'], tenant: null },
+      }),
+    )
+    const user = userEvent.setup()
+    const getTenant = vi.fn(() =>
+      Promise.resolve(tenantFixture({ name: 'system', display_name: 'Platform' })),
+    )
+    const { operations } = await seeded(() => ({ getTenant }))
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    expect(await within(panel).findByText('Platform')).toBeInTheDocument()
+    expect(getTenant).toHaveBeenCalledTimes(1)
+  })
+
+  it('falls back to the system name without roster permission and on a failed roster read', async () => {
+    const user = userEvent.setup()
+    const getTenant = vi.fn(() =>
+      Promise.resolve(tenantFixture({ name: 'system', display_name: 'Platform' })),
+    )
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listServiceAccounts: () =>
+          Promise.resolve({ entries: [], next_cursor: '' }),
+        getTenant,
+      }),
+    )
+    const first = renderWithProviders(<ServiceAccountsPage />, { operations })
+    expect(
+      await screen.findByText(
+        fill(zhCN.serviceAccounts.platformDescription, {
+          organization: 'system',
+        }),
+      ),
+    ).toBeInTheDocument()
+    await user.click(headerCreateButton())
+    const panel = await screen.findByRole('dialog', {
+      name: zhCN.serviceAccounts.create.title,
+    })
+    expect(
+      within(panel).getByText(
+        fill(zhCN.serviceAccounts.create.hintPlatform, {
+          organization: 'system',
+        }),
+      ),
+    ).toBeInTheDocument()
+    expect(getTenant).not.toHaveBeenCalled()
+    first.unmount()
+
+    attachSession(
+      createStepUpSession({
+        ...AUTHENTICATED_SNAPSHOT,
+        permissionSets: { system: ['tenant.read'], tenant: null },
+      }),
+    )
+    const failing = vi.fn(() =>
+      Promise.reject({ status: 503, code: 'client.http.503' }),
+    )
+    const failed = createAdminOperations(
+      makeAdminBackend({
+        listServiceAccounts: () =>
+          Promise.resolve({ entries: [ACCOUNT], next_cursor: '' }),
+        getServiceAccount: () => Promise.resolve(ACCOUNT),
+        getTenant: failing,
+      }),
+    )
+    const second = renderWithProviders(<ServiceAccountsPage />, {
+      operations: failed,
+    })
+    await screen.findByText(ACCOUNT.display_name)
+    const detail = await openDetail(user)
+    const organization = await within(detail).findByText(
+      zhCN.serviceAccounts.detail.organizationLabel,
+    )
+    expect(organization.nextElementSibling).toHaveTextContent('system')
+    second.unmount()
+  })
+
+  it('keeps tenant-mode empty and create copy without a platform header description', async () => {
+    const user = userEvent.setup()
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenantServiceAccounts: () =>
+          Promise.resolve({ entries: [], next_cursor: '' }),
+      }),
+    )
+    renderWithProviders(
+      <OrganizationAdminProvider
+        tenant="acme"
+        operations={operations}
+        hasFeature={() => true}
+        routes={organizationAdminRoutes}
+      >
+        <ServiceAccountsPage tenant="acme" />
+      </OrganizationAdminProvider>,
+      { operations },
+    )
+    expect(
+      await screen.findByText(zhCN.serviceAccounts.empty.title),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(zhCN.serviceAccounts.empty.description),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(zhCN.serviceAccounts.empty.descriptionPlatform),
+    ).toBeNull()
+    expect(within(screen.getByRole('banner')).queryByText(/平台组织/)).toBeNull()
+    await user.click(emptyCreateButton())
+    const panel = await screen.findByRole('dialog', {
+      name: zhCN.serviceAccounts.create.title,
+    })
+    expect(
+      within(panel).getByText(zhCN.serviceAccounts.create.hint),
+    ).toBeInTheDocument()
+    expect(within(panel).queryByText(/平台组织/)).toBeNull()
   })
 
   it('saves a changed display name only', async () => {
@@ -517,22 +1085,30 @@ describe('ServiceAccountsPage', () => {
     })
     await screen.findByText(ACCOUNT.display_name)
     const panel = await openDetail(user)
-    await user.click(
-      within(panel).getByRole('button', {
-        name: zhCN.serviceAccounts.status.submitActive,
-      }),
-    )
+    const disable = within(panel).getByRole('button', {
+      name: zhCN.serviceAccounts.status.submitActive,
+    })
+    expect(disable).toHaveClass(buttonClasses.outlined)
+    expect(disable).toHaveClass(buttonClasses.colorError)
+    expect(
+      within(panel).getByText(zhCN.serviceAccounts.status.disableNote),
+    ).toBeInTheDocument()
+    await user.click(disable)
     await waitForCondition(() => expect(calls).toHaveLength(2))
     expect(calls).toEqual([
       { id: 'sa-1', status: 'disabled' },
       { id: 'sa-1', status: 'disabled' },
     ])
     expect(startFlow).toHaveBeenCalled()
+    const enable = await screen.findByRole('button', {
+      name: zhCN.serviceAccounts.status.submitDisabled,
+    })
+    expect(enable).toBeInTheDocument()
+    expect(enable).toHaveClass(buttonClasses.text)
+    expect(enable).not.toHaveClass(buttonClasses.colorError)
     expect(
-      await screen.findByRole('button', {
-        name: zhCN.serviceAccounts.status.submitDisabled,
-      }),
-    ).toBeInTheDocument()
+      screen.queryByText(zhCN.serviceAccounts.status.disableNote),
+    ).toBeNull()
     expect(calls).toHaveLength(2)
   })
 
@@ -570,7 +1146,7 @@ describe('ServiceAccountsPage', () => {
     expect(calls).toHaveLength(1)
   })
 
-  it('deletes after ticking the acknowledgement and lands the success under the list after exit', async () => {
+  it('deletes after ticking the acknowledgement and lands the success above the list after exit', async () => {
     enableThemeExitDuration()
     const user = userEvent.setup()
     const calls: unknown[] = []
@@ -619,7 +1195,11 @@ describe('ServiceAccountsPage', () => {
     )
     watcher.stop()
     expect(watcher.appeared()).toBe(false)
-    expect(await screen.findByText(success)).toBeInTheDocument()
+    const successElement = await screen.findByText(success)
+    expect(
+      successElement.compareDocumentPosition(screen.getByRole('table')) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
   })
 
   it('replays a step-up-refused delete once and closes the panel on success', async () => {
@@ -749,6 +1329,65 @@ describe('ServiceAccountsPage', () => {
     expect(screen.queryByText('one-time-secret-value')).toBeNull()
   })
 
+  it('asks the same confirmation from the one-time panel close and keeps the detail after confirming', async () => {
+    const user = userEvent.setup()
+    const { operations } = await seeded()
+    renderWithProviders(<ServiceAccountsPage />, { operations })
+    await screen.findByText(ACCOUNT.display_name)
+    const panel = await openDetail(user)
+    await user.type(
+      within(panel).getByLabelText(zhCN.serviceAccounts.secrets.labelLabel),
+      'ci',
+    )
+    await user.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.secrets.issue,
+      }),
+    )
+    expect(
+      await within(panel).findByText('one-time-secret-value'),
+    ).toBeInTheDocument()
+    const panelClose = within(panel).getByRole('button', {
+      name: fill(zhCN.serviceAccounts.secrets.closeAria, {
+        account: ACCOUNT.display_name,
+        label: 'ci',
+      }),
+    })
+    await user.click(panelClose)
+    const discard = await screen.findByRole('dialog', {
+      name: zhCN.serviceAccounts.secrets.discardTitle,
+    })
+    expect(discard).toHaveTextContent(
+      zhCN.serviceAccounts.secrets.discardMessage,
+    )
+    await user.click(
+      within(discard).getByRole('button', { name: zhCN.common.cancel }),
+    )
+    expect(
+      screen.getByRole('dialog', { name: ACCOUNT.display_name }),
+    ).toBeInTheDocument()
+    expect(
+      within(panel).getByText('one-time-secret-value'),
+    ).toBeInTheDocument()
+    await waitFor(() => expect(panelClose).toHaveFocus())
+
+    await user.click(panelClose)
+    const discardAgain = await screen.findByRole('dialog', {
+      name: zhCN.serviceAccounts.secrets.discardTitle,
+    })
+    await user.click(
+      within(discardAgain).getByRole('button', {
+        name: zhCN.serviceAccounts.secrets.discardConfirm,
+      }),
+    )
+    await waitFor(() =>
+      expect(screen.queryByText('one-time-secret-value')).toBeNull(),
+    )
+    expect(
+      screen.getByRole('dialog', { name: ACCOUNT.display_name }),
+    ).toBeInTheDocument()
+  })
+
   it('has no axe violations', async () => {
     const { operations } = await seeded()
     renderWithProviders(<ServiceAccountsPage />, { operations })
@@ -826,7 +1465,7 @@ describe('ServiceAccountsPage fix-round blocking cases', () => {
     renderWithProviders(<ServiceAccountsPage />, { operations })
     await screen.findByText(ACCOUNT.display_name)
     const panel = await openDetail(user)
-    await within(panel).findByText(zhCN.serviceAccounts.secrets.empty.title)
+    await within(panel).findByText(zhCN.serviceAccounts.secrets.none)
     const seen = new Set<string>()
     const observer = new MutationObserver(() => {
       const text = panel.textContent ?? ''
@@ -1237,7 +1876,7 @@ describe('ServiceAccountsPage fix-round test gaps', () => {
       name: zhCN.serviceAccounts.roles.roleLabel,
     })
     await user.click(select)
-    await user.click(await screen.findByRole('option', { name: 'ops' }))
+    await user.click(await screen.findByRole('option', { name: /^ops\b/ }))
     await user.click(
       within(panel).getByRole('button', {
         name: zhCN.serviceAccounts.roles.bind,

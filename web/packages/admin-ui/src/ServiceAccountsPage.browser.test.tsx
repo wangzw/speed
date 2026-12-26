@@ -24,6 +24,7 @@ import {
   createStepUpSession,
 } from '../test-utils/session.js'
 import {
+  COPY_VALUE_TEMPLATE,
   PANEL_CLOSE_LABEL,
   fill,
   stepUpRefusal,
@@ -316,6 +317,50 @@ describe('ServiceAccountsPage focus in Chromium', () => {
     })
   })
 
+  it('moves focus to the secrets heading after confirming the one-time panel close', async () => {
+    await page.viewport(1280, 900)
+    await openPage()
+    const panel = await openDetail()
+    await userEvent.type(
+      within(panel).getByLabelText(zhCN.serviceAccounts.secrets.labelLabel),
+      'ci',
+    )
+    await userEvent.click(
+      within(panel).getByRole('button', {
+        name: zhCN.serviceAccounts.secrets.issue,
+      }),
+    )
+    await within(panel).findByText('one-time-secret-value')
+    await userEvent.click(
+      within(panel).getByRole('button', {
+        name: fill(zhCN.serviceAccounts.secrets.closeAria, {
+          account: ACCOUNT.display_name,
+          label: 'ci',
+        }),
+      }),
+    )
+    const discard = await screen.findByRole('dialog', {
+      name: zhCN.serviceAccounts.secrets.discardTitle,
+    })
+    await userEvent.click(
+      within(discard).getByRole('button', {
+        name: zhCN.serviceAccounts.secrets.discardConfirm,
+      }),
+    )
+    await waitFor(() => {
+      expect(
+        document.activeElement,
+        `document.activeElement is ${describeActiveElement()}`,
+      ).toBe(
+        within(panel).getByRole('heading', {
+          level: 3,
+          name: zhCN.serviceAccounts.secrets.title,
+        }),
+      )
+    })
+    expect(panel).toBeVisible()
+  })
+
   it('keeps focus on the delete button through its write after ticking the acknowledgement', async () => {
     await page.viewport(1280, 900)
     const written = deferred<void>()
@@ -587,7 +632,7 @@ describe('ServiceAccountsPage focus in Chromium', () => {
       name: zhCN.serviceAccounts.roles.roleLabel,
     })
     await userEvent.click(select)
-    await userEvent.click(await screen.findByRole('option', { name: 'ops' }))
+    await userEvent.click(await screen.findByRole('option', { name: /^ops\b/ }))
     const bind = within(panel).getByRole('button', {
       name: zhCN.serviceAccounts.roles.bind,
     })
@@ -604,7 +649,7 @@ describe('ServiceAccountsPage focus in Chromium', () => {
 
     // Bind admin as well, then unbind ops and expect focus on admin's control.
     await userEvent.click(select)
-    await userEvent.click(await screen.findByRole('option', { name: 'admin' }))
+    await userEvent.click(await screen.findByRole('option', { name: /^admin\b/ }))
     await userEvent.click(bind)
     await waitFor(() => expect(resolveBind).toBeDefined())
     resolveBind()
@@ -634,6 +679,174 @@ describe('ServiceAccountsPage focus in Chromium', () => {
     await waitFor(() => expect(unbindOps).toHaveFocus())
     resolveUnbind()
     await waitFor(() => expect(unbindAdmin).toHaveFocus())
+  })
+})
+
+describe('ServiceAccountsPage layout in Chromium', () => {
+  it('shows the identifier column and its full-value copy control at 1512 x 982', async () => {
+    await page.viewport(1512, 982)
+    const fullId = 'sa-abcdef123456'
+    await openPage({
+      listServiceAccounts: () =>
+        Promise.resolve({
+          entries: [
+            serviceAccountFixture({
+              id: fullId,
+              display_name: ACCOUNT.display_name,
+            }),
+          ],
+          next_cursor: '',
+        }),
+    })
+    expect(
+      screen.getByRole('columnheader', {
+        name: zhCN.serviceAccounts.column.identifier,
+      }),
+    ).toBeVisible()
+    const cell = screen.getByText(fullId.slice(0, 8))
+    expect(cell).toBeVisible()
+    expect(cell.closest('td')).toHaveAttribute('title', fullId)
+    expect(
+      screen.getByRole('button', {
+        name: fill(COPY_VALUE_TEMPLATE, { value: fullId }),
+      }),
+    ).toBeVisible()
+  })
+
+  it('opens the create panel at the 36rem width tier', async () => {
+    await page.viewport(1200, 900)
+    await openPage()
+    await userEvent.click(
+      screen.getByRole('button', { name: zhCN.serviceAccounts.createButton }),
+    )
+    const panel = await screen.findByRole('dialog', {
+      name: zhCN.serviceAccounts.create.title,
+    })
+    await waitFor(() =>
+      expect(panel.getBoundingClientRect().width).toBeGreaterThan(0),
+    )
+    const width = panel.getBoundingClientRect().width
+    expect(width).toBeGreaterThanOrEqual(560)
+    expect(width).toBeLessThanOrEqual(592)
+    expect(width).toBeLessThan(document.documentElement.clientWidth)
+  })
+
+  it('gives every detail section a bold h3 heading and divides the sections', async () => {
+    await page.viewport(1512, 982)
+    await openPage()
+    const panel = await openDetail()
+    const headings = [
+      zhCN.serviceAccounts.name.title,
+      zhCN.serviceAccounts.status.title,
+      zhCN.serviceAccounts.roles.title,
+      zhCN.serviceAccounts.secrets.title,
+      zhCN.serviceAccounts.delete.title,
+    ]
+    const bodyWeight = Number(
+      getComputedStyle(
+        within(panel).getByText(zhCN.serviceAccounts.status.active),
+      ).fontWeight,
+    )
+    for (const name of headings) {
+      const heading = within(panel).getByRole('heading', {
+        level: 3,
+        name,
+      })
+      expect(heading).toBeVisible()
+      expect(Number(getComputedStyle(heading).fontWeight)).toBeGreaterThan(
+        bodyWeight,
+      )
+    }
+    expect(panel.querySelectorAll('hr')).toHaveLength(headings.length - 1)
+  })
+
+  it('keeps the unselected role label clear of the placeholder text', async () => {
+    await page.viewport(1280, 900)
+    const session = createStepUpSession({
+      ...AUTHENTICATED_SNAPSHOT,
+      permissionSets: {
+        system: ['authz.role.read', 'authz.role.manage'],
+        tenant: null,
+      },
+    })
+    attachSession(session)
+    await openPage(
+      {
+        listRoles: () =>
+          Promise.resolve([
+            {
+              tenant: 'system',
+              role: 'ops',
+              builtin: false,
+              description: '',
+              permission_count: 0,
+              member_count: null,
+              can_manage: true,
+              created_at: '2026-01-01T00:00:00Z',
+            },
+          ]),
+        listAccountBindings: () => Promise.resolve([]),
+      },
+      session,
+    )
+    const panel = await openDetail()
+    const combobox = await within(panel).findByRole('combobox', {
+      name: zhCN.serviceAccounts.roles.roleLabel,
+    })
+    const roleLabel = combobox
+      .closest('.MuiFormControl-root')
+      ?.querySelector<HTMLElement>('.MuiInputLabel-root')
+    if (roleLabel === null || roleLabel === undefined) {
+      throw new Error('the role select rendered no label')
+    }
+    const placeholder = within(combobox).getByText(
+      zhCN.serviceAccounts.roles.roleNone,
+    )
+    const labelRect = roleLabel.getBoundingClientRect()
+    const range = document.createRange()
+    range.selectNodeContents(placeholder)
+    const placeholderRect = range.getBoundingClientRect()
+    expect(placeholderRect.width).toBeGreaterThan(0)
+    expect(
+      labelRect.bottom <= placeholderRect.top ||
+        labelRect.top >= placeholderRect.bottom ||
+        labelRect.right <= placeholderRect.left ||
+        labelRect.left >= placeholderRect.right,
+      `the role label and placeholder overlap: label ${JSON.stringify(labelRect)}, placeholder ${JSON.stringify(placeholderRect)}`,
+    ).toBe(true)
+  })
+
+  it('keeps the detail header rows and buttons inside the panel at 390 x 844', async () => {
+    await page.viewport(390, 844)
+    await openPage()
+    const panel = await openDetail()
+    await waitFor(() =>
+      expect(panel.getBoundingClientRect().width).toBeGreaterThan(0),
+    )
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
+      document.documentElement.clientWidth + 1,
+    )
+    const panelRect = panel.getBoundingClientRect()
+    const controls = [
+      ...panel.querySelectorAll('dt'),
+      ...panel.querySelectorAll('dd'),
+      ...panel.querySelectorAll('button'),
+    ]
+    expect(controls.length).toBeGreaterThan(0)
+    for (const element of controls) {
+      const rect = element.getBoundingClientRect()
+      if (rect.width === 0 && rect.height === 0) {
+        continue
+      }
+      expect(
+        rect.left,
+        `${element.tagName} "${element.textContent ?? ''}" starts left of the panel`,
+      ).toBeGreaterThanOrEqual(panelRect.left - 1)
+      expect(
+        rect.right,
+        `${element.tagName} "${element.textContent ?? ''}" ends right of the panel`,
+      ).toBeLessThanOrEqual(panelRect.right + 1)
+    }
   })
 })
 

@@ -25,6 +25,12 @@ export const WRITE_FEEDBACK_REGION_EXEMPTIONS = [
       'The display name, status and delete sections are separate control groups, each with its own scope and its region under its own controls.',
   },
   {
+    file: 'packages/admin-ui/src/ServiceAccountsPage.tsx',
+    component: 'ServiceAccountsPageContent',
+    reason:
+      "The list result under the page header and the detail panel's top result are separate control groups with their own feedback scopes.",
+  },
+  {
     file: 'packages/admin-ui/src/PermissionsPage.tsx',
     component: 'PermissionsPageBody',
     reason:
