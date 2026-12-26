@@ -85,12 +85,19 @@ export function serviceAccountsEmpty(page: Page): Locator {
   )
 }
 
-/** The button opening the service account create form. */
+/** The page header's button opening the service account create form. */
 export function newServiceAccountButton(page: Page): Locator {
-  return page.getByRole('button', {
-    name: copy('adminUi', 'serviceAccounts.createButton'),
-    exact: true,
-  })
+  return page
+    .getByRole('heading', {
+      level: 1,
+      name: copy('adminUi', 'serviceAccounts.title'),
+      exact: true,
+    })
+    .locator('xpath=ancestor::header[1]')
+    .getByRole('button', {
+      name: copy('adminUi', 'serviceAccounts.createButton'),
+      exact: true,
+    })
 }
 
 /** The service account create panel. */
@@ -121,12 +128,15 @@ export async function createServiceAccount(
     })
     .click()
   await expect(panel).toHaveCount(0)
+  const detail = serviceAccountDetailPanel(page, displayName)
+  await expect(detail).toBeVisible()
   await expect(
-    page.getByText(
+    detail.getByText(
       copy('adminUi', 'serviceAccounts.create.created', { name: displayName }),
       { exact: true },
     ),
   ).toBeVisible()
+  await closeServiceAccountDetail(page, displayName)
 }
 
 /** The service account detail panel, named after the account. */
@@ -175,9 +185,10 @@ export async function readServiceAccountIdentifier(
     { exact: true },
   )
   await expect(label).toBeVisible()
-  const value = (
-    await label.locator('xpath=following-sibling::*[1]').innerText()
-  ).trim()
+  const infoText = await label
+    .locator('xpath=following-sibling::dd[1]')
+    .innerText()
+  const value = (infoText.split(/\r?\n/)[0] ?? '').trim()
   if (value === '') {
     throw new Error('the service account detail shows no identifier')
   }
@@ -301,7 +312,10 @@ export async function bindServiceAccountRole(
       name: copy('adminUi', 'serviceAccounts.roles.roleLabel'),
       exact: true,
     }),
-    detail.page().getByRole('option', { name: role, exact: true }),
+    detail.page().getByRole('option', {
+      name: new RegExp(`^${escapeRegExp(role)}\\b`),
+    }),
+    role,
   )
   await detail
     .getByRole('button', {
@@ -465,6 +479,18 @@ export async function takeOneTimeSecret(
       exact: true,
     })
     .click()
+  const discard = detail.page().getByRole('dialog', {
+    name: copy('adminUi', 'serviceAccounts.secrets.discardTitle'),
+    exact: true,
+  })
+  await expect(discard).toBeVisible()
+  await discard
+    .getByRole('button', {
+      name: copy('adminUi', 'serviceAccounts.secrets.discardConfirm'),
+      exact: true,
+    })
+    .click()
+  await expect(discard).toHaveCount(0)
   await expect(panel).toHaveCount(0)
   return value
 }

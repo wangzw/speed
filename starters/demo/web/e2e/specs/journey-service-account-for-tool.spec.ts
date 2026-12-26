@@ -755,7 +755,7 @@ test.describe('the multi-factor window has elapsed before issuance', () => {
         .click()
       await expect(dialog).toHaveCount(0)
       await expect(
-        detail.getByText(copy('adminUi', 'serviceAccounts.secrets.empty.title'), {
+        detail.getByText(copy('adminUi', 'serviceAccounts.secrets.none'), {
           exact: true,
         }),
       ).toBeVisible()
@@ -824,7 +824,7 @@ test.describe('the second administrator cannot cover the account permissions', (
         const detail = await openServiceAccountDetail(memberPage, accountName)
         await expect(
           detail.getByText(
-            copy('adminUi', 'serviceAccounts.secrets.empty.title'),
+            copy('adminUi', 'serviceAccounts.secrets.none'),
             { exact: true },
           ),
         ).toBeVisible()
@@ -837,7 +837,7 @@ test.describe('the second administrator cannot cover the account permissions', (
         await expect(stepUpDialog(memberPage)).toHaveCount(0)
         await expect(
           detail.getByText(
-            copy('adminUi', 'serviceAccounts.secrets.empty.title'),
+            copy('adminUi', 'serviceAccounts.secrets.none'),
             { exact: true },
           ),
         ).toBeVisible()

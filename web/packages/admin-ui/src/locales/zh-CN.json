@@ -1221,8 +1221,7 @@
         "title": "服务账户详情加载失败",
         "description": "内容没有加载出来，请稍后重试。"
       },
-      "closeAria": "关闭「{{name}}」的服务账户详情面板",
-      "line": "{{label}}：{{value}}"
+      "closeAria": "关闭「{{name}}」的服务账户详情面板"
     },
     "name": {
       "title": "显示名",
@@ -1246,10 +1245,6 @@
       "error": {
         "title": "服务密钥加载失败",
         "description": "内容没有加载出来，请稍后重试。"
-      },
-      "empty": {
-        "title": "暂无服务密钥",
-        "description": "该服务账户没有服务密钥。"
       },
       "none": "还没有服务密钥。",
       "column": {

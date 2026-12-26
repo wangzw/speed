@@ -892,12 +892,7 @@ describe('ServiceAccountSecretsSection fix-round blocking cases', () => {
     expect(
       await screen.findByText(zhCN.serviceAccounts.secrets.none),
     ).toBeInTheDocument()
-    expect(
-      screen.queryByText(zhCN.serviceAccounts.secrets.empty.title),
-    ).toBeNull()
-    expect(
-      screen.queryByText(zhCN.serviceAccounts.secrets.empty.description),
-    ).toBeNull()
+    expect(screen.queryByRole('table')).toBeNull()
     const headings = screen.getAllByRole('heading')
     expect(headings).toHaveLength(1)
     expect(headings[0]).toHaveTextContent(zhCN.serviceAccounts.secrets.title)

@@ -1221,8 +1221,7 @@
         "title": "Service account details could not be loaded",
         "description": "This content didn't load. Try again shortly."
       },
-      "closeAria": "Close the details panel for \"{{name}}\"",
-      "line": "{{label}}: {{value}}"
+      "closeAria": "Close the details panel for \"{{name}}\""
     },
     "name": {
       "title": "Display name",
@@ -1246,10 +1245,6 @@
       "error": {
         "title": "Service secrets could not be loaded",
         "description": "This content didn't load. Try again shortly."
-      },
-      "empty": {
-        "title": "No service secrets",
-        "description": "This service account has no service secret."
       },
       "none": "No service secrets yet.",
       "column": {
