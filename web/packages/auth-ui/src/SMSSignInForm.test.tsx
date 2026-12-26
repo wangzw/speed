@@ -554,7 +554,7 @@ describe('SMSSignInForm', () => {
       '000000',
     )
     await user.click(
-      screen.getByRole('button', { name: zhCN.signInFlow.submit }),
+      screen.getByRole('button', { name: zhCN.signInFlow.verifySubmit }),
     )
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent(
@@ -1710,7 +1710,7 @@ describe('SMSSignInForm', () => {
       await settleMicrotasks()
       expect(starts).toBe(1)
       expect(
-        screen.getByRole('button', { name: zhCN.signInFlow.submit }),
+        screen.getByRole('button', { name: zhCN.signInFlow.verifySubmit }),
       ).toBeInTheDocument()
       expect(
         screen.queryByRole('button', { name: zhCN.smsSignIn.resendCode }),
@@ -1922,13 +1922,13 @@ describe('SMSSignInForm', () => {
     await user.click(screen.getByRole('button', { name: zhCN.smsSignIn.submit }))
     const second = await screen.findByLabelText(zhCN.smsSignIn.codeLabel)
     await user.type(second, '000000')
-    await user.click(screen.getByRole('button', { name: zhCN.signInFlow.submit }))
+    await user.click(screen.getByRole('button', { name: zhCN.signInFlow.verifySubmit }))
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent(
         zhCN.errors.authn.login_failed,
       ),
     )
-    await user.click(screen.getByRole('button', { name: zhCN.signInFlow.submit }))
+    await user.click(screen.getByRole('button', { name: zhCN.signInFlow.verifySubmit }))
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
     expect(screen.getByLabelText(zhCN.smsSignIn.codeLabel)).toBeInTheDocument()
   })
@@ -1988,13 +1988,6 @@ describe('SMSSignInForm', () => {
       const code = await screen.findByLabelText(zhCN.smsSignIn.codeLabel)
       await user.type(code, '123456')
       await user.click(screen.getByRole('button', { name: zhCN.smsSignIn.submit }))
-      const smsFactor = zhCN.signInFlow.factorKind.sms
-      await waitFor(() =>
-        expect(
-          screen.getByRole('button', { name: smsFactor }),
-        ).toBeInTheDocument(),
-      )
-      await user.click(screen.getByRole('button', { name: smsFactor }))
       await waitFor(() => expect(fake.widgets).toHaveLength(2))
       act(() => {
         fake.token('token-2')

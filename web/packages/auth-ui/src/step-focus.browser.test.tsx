@@ -37,7 +37,10 @@ function factorStep(seq: number, label: string): AuthnFlowState {
     state: 'second',
     next: {
       kind: 'factor',
-      factors: [{ id: 'mfa-1', kind: 'totp', label }],
+      factors: [
+        { id: 'mfa-1', kind: 'totp', label },
+        { id: 'mfa-2', kind: 'sms' },
+      ],
     },
   })
 }

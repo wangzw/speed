@@ -552,6 +552,8 @@ export function SMSSignInForm({
           onAnswer={(input, proof) => void answerFurther(input, proof)}
           onUnsupported={editPhone}
           onCancel={cancelSignIn}
+          enrolledKinds={driver.enrolledKinds}
+          reproved={driver.reproved}
           clientFailure={feedback.localFailure}
           onClientFailure={(key) =>
             key === null ? feedback.clearLocal() : feedback.failLocal(key)

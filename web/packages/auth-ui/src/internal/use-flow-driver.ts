@@ -53,6 +53,10 @@ export interface FlowDriver {
   readonly currentStep: () => OpenFlowState | null
   /** A request is in flight. */
   readonly busy: boolean
+  /** The factors enrolled during this flow, in answer order. */
+  readonly enrolledKinds: readonly string[]
+  /** Whether this flow passed through the password re-proof step. */
+  readonly reproved: boolean
   /** Begin a login flow and drive its first reply. Resolves true when the
    * reply advanced, false when a failure or lost race was reported instead. */
   start(request: Parameters<AuthSession['startFlow']>[0]): Promise<boolean>
@@ -76,6 +80,8 @@ export function useFlowDriver(
 ): FlowDriver {
   const [step, setStep] = useState<OpenFlowState | null>(null)
   const [busy, setBusy] = useState(false)
+  const [enrolledKinds, setEnrolledKinds] = useState<readonly string[]>([])
+  const [reproved, setReproved] = useState(false)
   // The step a click will answer, read synchronously so a render that parked
   // it and a handler that consumes it do not race through state.
   const stepRef = useRef<OpenFlowState | null>(null)
@@ -88,6 +94,11 @@ export function useFlowDriver(
   const park = useCallback((value: OpenFlowState | null): void => {
     stepRef.current = value
     setStep(value)
+  }, [])
+
+  const clearHistory = useCallback((): void => {
+    setEnrolledKinds([])
+    setReproved(false)
   }, [])
 
   const advance = useCallback(
@@ -145,6 +156,9 @@ export function useFlowDriver(
           }
           continue
         }
+        if (current.state === 'reprove') {
+          setReproved(true)
+        }
         park(current)
         return
       }
@@ -168,6 +182,7 @@ export function useFlowDriver(
           // Drop the parked step so the channel's own first step renders again
           // and the viewer starts a fresh flow.
           carryRef.current = {}
+          clearHistory()
           park(null)
         }
         callbacksRef.current.onFailure(code, error)
@@ -176,7 +191,7 @@ export function useFlowDriver(
         setBusy(false)
       }
     },
-    [advance, park],
+    [advance, clearHistory, park],
   )
 
   const start = useCallback(
@@ -197,9 +212,10 @@ export function useFlowDriver(
       while (abandoningRef.current !== null) {
         await abandoningRef.current
       }
+      clearHistory()
       return run(() => session.startFlow(request))
     },
-    [run, session],
+    [clearHistory, run, session],
   )
 
   const absorb = useCallback(
@@ -215,7 +231,11 @@ export function useFlowDriver(
       }
       const merged = { ...carryRef.current, ...input }
       carryRef.current = pickCarry(merged)
-      return run(() =>
+      const enrolledKind =
+        current.state === 'enroll' && merged.kind !== undefined
+          ? merged.kind
+          : null
+      const settled = run(() =>
         session.answerFlow({
           seq: current.seq,
           step: answerStepFor(current),
@@ -223,20 +243,33 @@ export function useFlowDriver(
           ...(humanProof === undefined ? {} : { human_proof: humanProof }),
         }),
       )
+      if (enrolledKind === null) {
+        return settled
+      }
+      return settled.then((advanced) => {
+        if (advanced) {
+          setEnrolledKinds((kinds) =>
+            kinds.includes(enrolledKind) ? kinds : [...kinds, enrolledKind],
+          )
+        }
+        return advanced
+      })
     },
     [run, session],
   )
 
   const reset = useCallback((): void => {
     carryRef.current = {}
+    clearHistory()
     park(null)
-  }, [park])
+  }, [clearHistory, park])
 
   const abandon = useCallback((): Promise<void> => {
     if (abandoningRef.current !== null) {
       return abandoningRef.current
     }
     carryRef.current = {}
+    clearHistory()
     park(null)
     const pending = (async () => {
       try {
@@ -249,9 +282,20 @@ export function useFlowDriver(
     })()
     abandoningRef.current = pending
     return pending
-  }, [park, session])
+  }, [clearHistory, park, session])
 
   const currentStep = useCallback((): OpenFlowState | null => stepRef.current, [])
 
-  return { step, currentStep, busy, start, absorb, answer, reset, abandon }
+  return {
+    step,
+    currentStep,
+    busy,
+    enrolledKinds,
+    reproved,
+    start,
+    absorb,
+    answer,
+    reset,
+    abandon,
+  }
 }

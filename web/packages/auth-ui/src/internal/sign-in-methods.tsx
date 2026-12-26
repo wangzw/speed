@@ -228,6 +228,8 @@ export function DescriptorSignInForm({
             driver.reset()
           }}
           onCancel={cancelSignIn}
+          enrolledKinds={driver.enrolledKinds}
+          reproved={driver.reproved}
           clientFailure={feedback.localFailure}
           onClientFailure={(key) =>
             key === null ? feedback.clearLocal() : feedback.failLocal(key)
@@ -635,6 +637,8 @@ export function PasskeySignIn({
             driver.reset()
           }}
           onCancel={cancelSignIn}
+          enrolledKinds={driver.enrolledKinds}
+          reproved={driver.reproved}
           clientFailure={feedback.localFailure}
           onClientFailure={(key) =>
             key === null ? feedback.clearLocal() : feedback.failLocal(key)

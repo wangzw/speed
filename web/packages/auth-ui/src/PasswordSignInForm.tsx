@@ -1,6 +1,6 @@
 /** The password channel of the sign-in family. */
 
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import Box from '@mui/material/Box'
 import TextField from '@mui/material/TextField'
@@ -76,6 +76,9 @@ export function PasswordSignInForm({
   const form = useForm<PasswordFields>({
     defaultValues: { identifier: defaultUsername ?? '', password: '' },
   })
+  const [accountIdentifier, setAccountIdentifier] = useState(
+    defaultUsername ?? '',
+  )
   const feedback = useChannelFeedback()
   // False once a parked step replaces these fields: its refusals have no
   // password field to attach to and render through the banner instead.
@@ -136,6 +139,7 @@ export function PasswordSignInForm({
   }) => {
     feedback.reset()
     form.clearErrors('password')
+    setAccountIdentifier(identifier)
     await driver.start({
       method: 'password',
       binding: 'cookie',
@@ -168,6 +172,9 @@ export function PasswordSignInForm({
             driver.reset()
           }}
           onCancel={cancelSignIn}
+          enrolledKinds={driver.enrolledKinds}
+          reproved={driver.reproved}
+          accountIdentifier={accountIdentifier}
           clientFailure={feedback.localFailure}
           onClientFailure={(key) =>
             key === null ? feedback.clearLocal() : feedback.failLocal(key)

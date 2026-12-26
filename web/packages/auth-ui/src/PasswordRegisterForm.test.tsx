@@ -456,6 +456,26 @@ describe('PasswordRegisterForm', () => {
     expect(retry).not.toHaveAttribute('aria-disabled', 'true')
   })
 
+  it('lands focus on the retry action when a refused auto-login leaves every field read-only', async () => {
+    const harness = makeHarness({
+      [REGISTER]: () => registration(),
+      [LOGIN_START]: () => {
+        throw apiError(401, 'authn.login_failed')
+      },
+    })
+    renderWithProviders(<PasswordRegisterForm session={harness.session} />)
+    await fillAndSubmit()
+    const retry = await screen.findByRole('button', {
+      name: zhCN.register.retrySignIn,
+    })
+    for (const label of Object.values(LABELS)) {
+      const field = screen.getByLabelText(label)
+      expect(field).toHaveAttribute('readonly')
+      expect(field).not.toBeDisabled()
+    }
+    expect(retry).toHaveFocus()
+  })
+
   it('keep the retry action busy and refuse a second activation while its login is in flight', async () => {
     let releaseRetry: (value: unknown) => void = () => {}
     const retryGate = new Promise((resolve) => {

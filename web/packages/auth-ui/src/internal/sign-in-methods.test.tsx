@@ -607,4 +607,47 @@ describe('sign-in entries keep the initiating control through a write', () => {
     expect(entry).not.toHaveAttribute('aria-disabled')
     expect(entry).not.toHaveAttribute('aria-busy')
   })
+
+  it('shows the passkey prompt when the entry opens a first-step assertion', async () => {
+    const harness = makeHarness({
+      [LOGIN_START]: () =>
+        openFlow({
+          seq: 1,
+          state: 'first',
+          next: {
+            kind: 'webauthn',
+            options: { challenge: 'abc', rpId: 'x' },
+          },
+        }),
+    })
+    const original = Object.getOwnPropertyDescriptor(
+      window.navigator,
+      'credentials',
+    )
+    Object.defineProperty(window.navigator, 'credentials', {
+      value: { get: vi.fn().mockReturnValue(new Promise(() => {})), create: vi.fn() },
+      configurable: true,
+    })
+    try {
+      renderWithProviders(
+        <PasskeySignIn
+          session={harness.session}
+          method={{ name: 'passkey', kind: 'webauthn', label: 'Passkey' }}
+        />,
+      )
+      const user = userEvent.setup()
+      await user.click(screen.getByRole('button', { name: 'Passkey' }))
+
+      expect(
+        await screen.findByText(zhCN.signInFlow.passkeyPrompt),
+      ).toBeInTheDocument()
+    } finally {
+      if (original === undefined) {
+        delete (window.navigator as { credentials?: unknown }).credentials
+      } else {
+        Object.defineProperty(window.navigator, 'credentials', original)
+      }
+    }
+  })
+
 })

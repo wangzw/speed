@@ -3,7 +3,11 @@ import { describe, expect, it, vi } from 'vitest'
 import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { page, userEvent as browserUserEvent } from 'vitest/browser'
-import { makeHarness } from '@speed/test-utils/session-harness'
+import {
+  LOGIN_START,
+  makeHarness,
+  openFlow,
+} from '@speed/test-utils/session-harness'
 import { installFakeTurnstile } from '@speed/test-utils/turnstile'
 import type { AuthnField, AuthnHumanGate, AuthnStep } from '@speed/auth-core'
 import enUS from '../locales/en-US.json' with { type: 'json' }
@@ -12,6 +16,7 @@ import { expectNoAxeViolations } from '../../test-utils/axe.js'
 import { renderWithProviders } from '../../test-utils/render.js'
 import { FlowStepFields, HumanGatedFlowStep } from './flow-step.js'
 import type { OpenFlowState } from './flow.js'
+import { PasswordSignInForm } from '../PasswordSignInForm.js'
 
 const TOTP_URI =
   'otpauth://totp/Example%20Co:alice%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=Example%20Co'
@@ -200,7 +205,7 @@ describe('FlowStepFields focus retention in Chromium', () => {
     renderWithProviders(<Harness />)
     const user = userEvent.setup()
     await user.type(screen.getByLabelText(zhCN.smsSignIn.codeLabel), '123456')
-    const submit = screen.getByRole('button', { name: zhCN.signInFlow.submit })
+    const submit = screen.getByRole('button', { name: zhCN.signInFlow.verifySubmit })
 
     await user.click(submit)
     await waitFor(() => expect(submit).toHaveAttribute('aria-busy', 'true'))
@@ -291,7 +296,7 @@ describe('FlowStepFields focus retention in Chromium', () => {
     }
     renderWithProviders(<Harness />)
     const user = userEvent.setup()
-    const confirm = screen.getByRole('button', { name: zhCN.signInFlow.submit })
+    const confirm = screen.getByRole('button', { name: zhCN.signInFlow.enrollTotpSubmit })
     expect(confirm).toHaveAttribute('aria-disabled', 'true')
 
     confirm.focus()
@@ -384,7 +389,7 @@ describe('FlowStepFields focus retention in Chromium', () => {
       renderWithProviders(<Harness />)
       const user = userEvent.setup()
       await user.click(
-        screen.getByRole('button', { name: zhCN.signInFlow.submit }),
+        screen.getByRole('button', { name: zhCN.signInFlow.enrollPasskeySubmit }),
       )
       const cancel = await screen.findByRole('button', {
         name: zhCN.signInFlow.passkeyCancel,
@@ -421,7 +426,9 @@ describe('FlowStepFields focus retention in Chromium', () => {
           onUnsupported={vi.fn()}
         />,
       )
-      const start = screen.getByRole('button', { name: zhCN.signInFlow.submit })
+      const start = screen.getByRole('button', {
+        name: zhCN.signInFlow.enrollPasskeySubmit,
+      })
       expect(start).toHaveAttribute('aria-busy', 'true')
       start.focus()
       await nextFrame()
@@ -440,8 +447,56 @@ const PHONE_TURNSTILE: AuthnHumanGate = {
   other: { required: false, provider: 'off' },
 }
 
+describe('SignInStepFrame re-proof focus in Chromium', () => {
+  it('lands focus on the password field, not the read-only identifier, when the reprove step arrives', async () => {
+    const harness = makeHarness({
+      [LOGIN_START]: () =>
+        openFlow({
+          seq: 1,
+          state: 'reprove',
+          next: {
+            kind: 'challenge',
+            fields: [
+              { name: 'identifier', kind: 'text', required: true },
+              {
+                name: 'password',
+                kind: 'password',
+                required: true,
+                secret: true,
+              },
+            ],
+          },
+        }),
+    })
+    renderWithProviders(<PasswordSignInForm session={harness.session} />)
+    const user = userEvent.setup()
+    await user.type(
+      screen.getByLabelText(zhCN.passwordSignIn.identifierLabel),
+      'alice@example.com',
+    )
+    await user.type(
+      screen.getByLabelText(zhCN.passwordSignIn.passwordLabel),
+      's3cret-pass',
+    )
+    await user.click(
+      screen.getByRole('button', { name: zhCN.passwordSignIn.submit }),
+    )
+    await screen.findByRole('heading', { name: zhCN.signInFlow.reproveTitle })
+
+    const identifier = screen.getByLabelText(
+      zhCN.passwordSignIn.identifierLabel,
+    )
+    const password = screen.getByLabelText(zhCN.passwordSignIn.passwordLabel)
+    expect(identifier).toHaveAttribute('readonly')
+    expect(identifier).toHaveValue('alice@example.com')
+    expect(password).toHaveValue('')
+    await waitFor(() => expect(password).toHaveFocus())
+    expect(identifier).not.toHaveFocus()
+  })
+})
+
 describe('HumanGatedFlowStep held-answer focus in Chromium', () => {
-  it('returns focus to the answer control when the held answer is cancelled', async () => {
+  it('returns focus to the sole factor answer control when the held answer is cancelled', async () => {
     const fake = installFakeTurnstile()
     try {
       const onAnswer = vi.fn()
@@ -467,12 +522,6 @@ describe('HumanGatedFlowStep held-answer focus in Chromium', () => {
           />
         </>,
       )
-      const smsChoice = screen.getByRole('button', {
-        name: zhCN.signInFlow.factorKind.sms,
-      })
-      smsChoice.focus()
-      expect(document.activeElement).toBe(smsChoice)
-      await browserUserEvent.keyboard('{Enter}')
       await waitFor(() => expect(fake.widgets).toHaveLength(1))
       expect(onAnswer).not.toHaveBeenCalled()
 
@@ -482,13 +531,78 @@ describe('HumanGatedFlowStep held-answer focus in Chromium', () => {
       cancel.focus()
       expect(document.activeElement).toBe(cancel)
       await browserUserEvent.keyboard('{Enter}')
+      const smsChoice = await screen.findByRole('button', {
+        name: zhCN.signInFlow.factorKind.sms,
+      })
       await waitFor(() => expect(document.activeElement).toBe(smsChoice))
       expect(onAnswer).not.toHaveBeenCalled()
       expect(
         screen.queryByRole('button', { name: zhCN.signInFlow.passkeyCancel }),
       ).toBeNull()
+
+      await browserUserEvent.keyboard('{Enter}')
+      await waitFor(() => expect(fake.widgets).toHaveLength(2))
+      expect(onAnswer).not.toHaveBeenCalled()
     } finally {
       fake.restore()
     }
+  })
+})
+
+describe('SignInStepFrame switch-method focus in Chromium', () => {
+  it('lands focus on the first choice when the other-method list opens', async () => {
+    const harness = makeHarness({})
+    const gate: AuthnHumanGate = {
+      phone: { required: false, provider: 'off' },
+      other: { required: false, provider: 'off' },
+    }
+    function Harness() {
+      const [current, setCurrent] = useState<OpenFlowState>({
+        seq: 1,
+        state: 'second',
+        next: {
+          kind: 'factor',
+          factors: [
+            { id: 'f1', kind: 'totp' },
+            { id: 'f2', kind: 'sms' },
+          ],
+        },
+      })
+      return (
+        <HumanGatedFlowStep
+          session={harness.session}
+          humanGate={gate}
+          step={current}
+          busy={false}
+          onAnswer={(input) => {
+            if (typeof input.factor === 'string') {
+              setCurrent({
+                seq: current.seq + 1,
+                state: 'second',
+                next: {
+                  kind: 'challenge',
+                  fields: [{ name: 'code', kind: 'code', required: true }],
+                },
+              })
+            }
+          }}
+          onUnsupported={vi.fn()}
+        />
+      )
+    }
+    renderWithProviders(<Harness />)
+    const user = userEvent.setup()
+    await user.click(
+      screen.getByRole('button', { name: zhCN.signInFlow.factorKind.totp }),
+    )
+    await screen.findByLabelText(zhCN.smsSignIn.codeLabel)
+    await user.click(
+      screen.getByRole('button', { name: zhCN.signInFlow.otherMethod }),
+    )
+
+    const first = screen.getByRole('button', {
+      name: zhCN.signInFlow.factorKind.totp,
+    })
+    await waitFor(() => expect(document.activeElement).toBe(first))
   })
 })

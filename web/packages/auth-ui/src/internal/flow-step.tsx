@@ -32,41 +32,14 @@ import { WebauthnError, runWebauthn, webauthnStepOf } from '@speed/auth-core/web
 import type { OpenFlowState } from './flow.js'
 import { answerSends, stepMaySend } from './flow.js'
 import { firstControl } from './step-focus.js'
+import {
+  Choices,
+  factorChoiceLabels,
+  factorKindLabel,
+  SignInStepFrame,
+} from './sign-in-step-frame.js'
 
-const FACTOR_KINDS = ['totp', 'sms', 'webauthn'] as const
-
-interface FactorChoice {
-  readonly kind: string
-  readonly label?: string
-}
-
-/** One label per offered factor: the kind alone unless one kind repeats, then
- * "Kind · Name" or an ordinal ("Kind (2)") so two entries never read the same. */
-function factorChoiceLabels(
-  factors: readonly FactorChoice[],
-  kindLabel: (kind: string) => string,
-  named: (kind: string, name: string) => string,
-  ordinal: (kind: string, position: number) => string,
-): string[] {
-  const counts = new Map<string, number>()
-  for (const factor of factors) {
-    counts.set(factor.kind, (counts.get(factor.kind) ?? 0) + 1)
-  }
-  const positions = new Map<string, number>()
-  return factors.map((factor) => {
-    const kind = kindLabel(factor.kind)
-    const position = (positions.get(factor.kind) ?? 0) + 1
-    positions.set(factor.kind, position)
-    if ((counts.get(factor.kind) ?? 0) <= 1) {
-      return kind
-    }
-    const name = factor.label ?? ''
-    if (name.trim() !== '') {
-      return named(kind, name)
-    }
-    return position === 1 ? kind : ordinal(kind, position)
-  })
-}
+const ENROLL_HINT_KINDS = ['totp', 'webauthn', 'sms'] as const
 
 /** Where the identity sentence splits around the provider's name. */
 const IDENTITY_MARKER = '\u0000'
@@ -154,6 +127,11 @@ export interface FlowStepFieldsProps {
   /** Cancel the sign-in and return the channel to its first step; omitted
    * renders no cancel control. */
   readonly onCancel?: () => void
+  /** Whether this flow went through the password re-proof step. */
+  readonly reproved?: boolean
+  /** The identifier the password channel started with, shown for the step
+   * and used to prefill the re-proof identifier field read-only. */
+  readonly accountIdentifier?: string
 }
 
 export interface HumanGatedFlowStepProps {
@@ -183,6 +161,12 @@ export interface HumanGatedFlowStepProps {
   /** Cancel the sign-in and return the channel to its first step; omitted
    * renders no cancel control. */
   readonly onCancel?: () => void
+  /** The factors enrolled during this flow, in answer order. */
+  readonly enrolledKinds?: readonly string[]
+  /** Whether this flow went through the password re-proof step. */
+  readonly reproved?: boolean
+  /** The identifier the password channel started with. */
+  readonly accountIdentifier?: string
 }
 
 /**
@@ -203,11 +187,17 @@ export function HumanGatedFlowStep({
   failure,
   onAttemptStart,
   onCancel,
+  enrolledKinds,
+  reproved,
+  accountIdentifier,
 }: HumanGatedFlowStepProps) {
   const { t } = useAuthUiTranslation()
   const humanScope = stepMaySend(step) ? 'phone' : 'other'
   // The chosen answer, held while the gate is read and its proof obtained.
   const [pending, setPending] = useState<Record<string, string> | null>(null)
+  // The step whose held answer the viewer cancelled: a sole factor then falls
+  // back to its list, while a multi-factor step keeps its normal choice list.
+  const [heldCanceledSeq, setHeldCanceledSeq] = useState<number | null>(null)
   const human = useHumanVerification(session, {
     scope: humanScope,
     enabled: pending !== null,
@@ -229,6 +219,7 @@ export function HumanGatedFlowStep({
       return
     }
     onAttemptStart?.()
+    setHeldCanceledSeq(null)
     const sending = answerSends(step, input)
     const gateKnown = !human.pending && gateDocument !== null
     if (sending && (!gateKnown || (needsProof && human.proof === null))) {
@@ -239,8 +230,10 @@ export function HumanGatedFlowStep({
       return
     }
     const presented = sending && needsProof ? human.proof : null
-    onAnswerRef.current(input, presented ?? undefined)
-    if (presented !== null) {
+    if (presented === null) {
+      onAnswerRef.current(input)
+    } else {
+      onAnswerRef.current(input, presented)
       human.consume()
     }
   }
@@ -261,8 +254,10 @@ export function HumanGatedFlowStep({
     const input = pending
     setPending(null)
     const presented = answerSends(step, input) && needsProof ? human.proof : null
-    onAnswerRef.current(input, presented ?? undefined)
-    if (presented !== null) {
+    if (presented === null) {
+      onAnswerRef.current(input)
+    } else {
+      onAnswerRef.current(input, presented)
       human.consume()
     }
   }, [
@@ -287,6 +282,8 @@ export function HumanGatedFlowStep({
     answerOriginRef.current = null
     const originFocusable =
       origin !== null &&
+      origin !== document.body &&
+      origin !== document.documentElement &&
       origin.isConnected &&
       !origin.hasAttribute('disabled') &&
       origin.getAttribute('aria-hidden') !== 'true' &&
@@ -302,46 +299,67 @@ export function HumanGatedFlowStep({
 
   const cancelHeld = (): void => {
     focusAfterCancel.current = true
+    setHeldCanceledSeq(step.seq)
     setPending(null)
   }
 
   return (
     <Box ref={stepContainerRef} sx={{ display: 'contents' }}>
-      {pending !== null ? (
-        <>
-          <HumanVerificationBlock
-            scope={humanScope}
-            gate={human.gate ?? humanGate}
-            proof={human.proof}
-            status={human.status}
-            captcha={human.captcha}
-            onToken={human.adoptToken}
-            onRetry={human.retry}
-            onRefreshCaptcha={human.refreshCaptcha}
-            onRequestAudio={human.requestAudio}
-            audioRetryAfterSeconds={human.audioRetryAfterSeconds}
-            disabled={busy}
-          />
-          {/* The way back when no proof can be obtained: dropping the held
-              answer re-enables the step. */}
-          <ActionRow>
-            <ActionButton type="button" onClick={cancelHeld}>
-              {t('signInFlow.passkeyCancel')}
-            </ActionButton>
-          </ActionRow>
-        </>
-      ) : null}
-      <FlowStepFields
+      <SignInStepFrame
         step={step}
         busy={busy || pending !== null}
         onAnswer={answer}
-        onUnsupported={onUnsupported}
-        unsupportedLabel={unsupportedLabel}
-        clientFailure={clientFailure}
-        onClientFailure={onClientFailure}
-        failure={failure}
         onCancel={onCancel}
-      />
+        enrolledKinds={enrolledKinds}
+        accountIdentifier={accountIdentifier}
+        failure={failure}
+        heldCanceled={heldCanceledSeq === step.seq}
+        answerHeld={pending !== null}
+      >
+        {(frameAnswer, showContent) => (
+          <>
+            {pending !== null ? (
+              <>
+                <HumanVerificationBlock
+                  scope={humanScope}
+                  gate={human.gate ?? humanGate}
+                  proof={human.proof}
+                  status={human.status}
+                  captcha={human.captcha}
+                  onToken={human.adoptToken}
+                  onRetry={human.retry}
+                  onRefreshCaptcha={human.refreshCaptcha}
+                  onRequestAudio={human.requestAudio}
+                  audioRetryAfterSeconds={human.audioRetryAfterSeconds}
+                  disabled={busy}
+                />
+                {/* The way back when no proof can be obtained: dropping the held
+                    answer re-enables the step. */}
+                <ActionRow>
+                  <ActionButton type="button" onClick={cancelHeld}>
+                    {t('signInFlow.passkeyCancel')}
+                  </ActionButton>
+                </ActionRow>
+              </>
+            ) : null}
+            {showContent ? (
+              <FlowStepFields
+                step={step}
+                busy={busy || pending !== null}
+                onAnswer={frameAnswer}
+                onUnsupported={onUnsupported}
+                unsupportedLabel={unsupportedLabel}
+                clientFailure={clientFailure}
+                onClientFailure={onClientFailure}
+                failure={failure}
+                onCancel={onCancel}
+                reproved={reproved}
+                accountIdentifier={accountIdentifier}
+              />
+            ) : null}
+          </>
+        )}
+      </SignInStepFrame>
     </Box>
   )
 }
@@ -361,21 +379,29 @@ export function FlowStepFields({
   onClientFailure,
   failure,
   onCancel,
+  reproved = false,
+  accountIdentifier,
 }: FlowStepFieldsProps) {
   const { t } = useAuthUiTranslation()
-  const labelId = useId()
 
   const labelOf = (field: AuthnField): string => fieldLabel(field, t)
   const helpOf = (field: AuthnField): string | null => fieldHelp(field, t)
 
-  const kindLabel = (kind: string): string =>
-    (FACTOR_KINDS as readonly string[]).includes(kind)
-      ? t(`signInFlow.factorKind.${kind}`)
-      : kind
+  const kindLabel = (kind: string): string => factorKindLabel(kind, t)
 
   const refusal = signupFieldRefusal(step, failure ?? null)
   const fieldRefusal =
     refusal === null ? null : { name: refusal.name, text: t(refusal.key) }
+  const challengeSubmit =
+    step.state === 'reprove'
+      ? t('signInFlow.reproveSubmit')
+      : step.state === 'second'
+        ? t('signInFlow.verifySubmit')
+        : t('signInFlow.submit')
+  const enrollHint = (kind: string): string | undefined =>
+    (ENROLL_HINT_KINDS as readonly string[]).includes(kind)
+      ? t(`signInFlow.enrollKindHint.${kind}`)
+      : undefined
 
   switch (step.next.kind) {
     case 'challenge': {
@@ -401,10 +427,13 @@ export function FlowStepFields({
           fields={step.next.fields}
           fieldLabel={labelOf}
           fieldHelp={helpOf}
-          submit={t('signInFlow.submit')}
+          submit={challengeSubmit}
           busy={busy}
           onAnswer={onAnswer}
           onCancel={onCancel}
+          prefillIdentifier={
+            step.state === 'reprove' ? accountIdentifier : undefined
+          }
           fieldError={
             fieldRefusal !== null &&
             step.next.fields.some((field) => field.name === fieldRefusal.name)
@@ -445,42 +474,34 @@ export function FlowStepFields({
         (kind, position) =>
           t('signInFlow.factorOptionOrdinal', { kind, position }),
       )
+      // `reproved` is true only after this flow enrolled a factor itself.
+      const lostFactorHint =
+        step.next.factors.length > 0 && !reproved ? (
+          <Typography variant="body2" color="text.secondary">
+            {t('signInFlow.lostFactorHint')}
+          </Typography>
+        ) : undefined
       return (
-        <Box>
-          <Choices
-            labelId={labelId}
-            title={t('signInFlow.factorTitle')}
-            busy={busy}
-            choices={step.next.factors.map((factor, index) => ({
-              key: factor.id,
-              label: factorLabels[index] ?? kindLabel(factor.kind),
-            }))}
-            onChoose={(id) => onAnswer({ factor: id })}
-            onCancel={onCancel}
-          />
-          {/* No self-service recovery: an operator reset. Not shown when the
-              step offers nothing to choose. */}
-          {step.next.factors.length > 0 ? (
-            <Typography
-              variant="body2"
-              color="text.secondary"
-              sx={{ mt: 1.5 }}
-            >
-              {t('signInFlow.lostFactorHint')}
-            </Typography>
-          ) : null}
-        </Box>
+        <Choices
+          busy={busy}
+          choices={step.next.factors.map((factor, index) => ({
+            key: factor.id,
+            label: factorLabels[index] ?? kindLabel(factor.kind),
+          }))}
+          onChoose={(id) => onAnswer({ factor: id })}
+          onCancel={onCancel}
+          footer={lostFactorHint}
+        />
       )
     }
     case 'enroll':
       return (
         <Choices
-          labelId={labelId}
-          title={t('signInFlow.enrollTitle')}
           busy={busy}
           choices={step.next.kinds.map((kind) => ({
             key: kind,
             label: kindLabel(kind),
+            hint: enrollHint(kind),
           }))}
           onChoose={(kind) => onAnswer({ kind })}
           onCancel={onCancel}
@@ -491,7 +512,7 @@ export function FlowStepFields({
         <TotpFields
           options={step.next.options}
           busy={busy}
-          submit={t('signInFlow.submit')}
+          submit={t('signInFlow.enrollTotpSubmit')}
           onAnswer={onAnswer}
           onCancel={onCancel}
         />
@@ -500,7 +521,11 @@ export function FlowStepFields({
           options={step.next.options}
           sequence={step.seq}
           busy={busy}
-          submit={t('signInFlow.submit')}
+          submit={
+            webauthnStepOf(step.next.options) === 'register'
+              ? t('signInFlow.enrollPasskeySubmit')
+              : t('signInFlow.verifySubmit')
+          }
           onAnswer={onAnswer}
           clientFailure={clientFailure ?? null}
           onClientFailure={onClientFailure}
@@ -583,7 +608,6 @@ function TotpFields({
     <TotpEnrollmentPanel
       otpauthUri={otpauth === null ? undefined : (uri ?? undefined)}
       qrLabel={t('signInFlow.totpQrLabel')}
-      guidance={otpauth === null ? undefined : t('signInFlow.enrollTotpHelp')}
       manualToggleLabel={t('signInFlow.totpManualToggle')}
       secret={
         otpauth === null
@@ -745,11 +769,6 @@ function PasskeyFields({
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, width: '100%' }}>
-      <Typography variant="body2" color="text.secondary">
-        {registering
-          ? t('signInFlow.passkeyRegisterPrompt')
-          : t('signInFlow.passkeyPrompt')}
-      </Typography>
       {working ? (
         <>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
@@ -857,6 +876,8 @@ interface ChallengeFieldsProps {
   readonly busy: boolean
   readonly onAnswer: (input: Record<string, string>) => void
   readonly onCancel?: () => void
+  /** The identifier to prefill into an `identifier` field read-only. */
+  readonly prefillIdentifier?: string
   /** The refusal to render under one of the fields; that field carries
    * `aria-invalid`, the message as its description, and takes focus. */
   readonly fieldError?: { readonly name: string; readonly text: string } | null
@@ -870,12 +891,16 @@ function ChallengeFields({
   busy,
   onAnswer,
   onCancel,
+  prefillIdentifier,
   fieldError = null,
 }: ChallengeFieldsProps) {
   const { t } = useAuthUiTranslation()
   const defaults: Record<string, string> = {}
   for (const field of fields) {
-    defaults[field.name] = ''
+    defaults[field.name] =
+      field.name === 'identifier' && prefillIdentifier !== undefined
+        ? prefillIdentifier
+        : ''
   }
   const form = useForm<Record<string, string>>({ defaultValues: defaults })
   const errorInputRef = useRef<HTMLInputElement | null>(null)
@@ -923,6 +948,8 @@ function ChallengeFields({
       {fields.map((field) => {
         const refused = fieldError !== null && fieldError.name === field.name
         const refusal = refused && fieldError !== null ? fieldError.text : null
+        const readOnly =
+          field.name === 'identifier' && prefillIdentifier !== undefined
         return (
           <FormField
             key={field.name}
@@ -936,7 +963,12 @@ function ChallengeFields({
                 type={field.kind === 'password' || field.secret === true ? 'password' : 'text'}
                 inputMode={field.kind === 'code' ? 'numeric' : undefined}
                 autoComplete={fieldAutoComplete(field)}
-                slotProps={{ htmlInput: { maxLength: fieldMaxLength(field) } }}
+                slotProps={{
+                  htmlInput: {
+                    maxLength: fieldMaxLength(field),
+                    ...(readOnly ? { readOnly: true } : {}),
+                  },
+                }}
                 fullWidth
                 error={invalid || refused}
                 helperText={formError ?? refusal ?? fieldHelp(field) ?? undefined}
@@ -1271,60 +1303,3 @@ function SignupProvidedEmail({
   )
 }
 
-interface Choice {
-  readonly key: string
-  readonly label: string
-}
-
-interface ChoicesProps {
-  readonly labelId: string
-  readonly title: string
-  readonly busy: boolean
-  readonly choices: readonly Choice[]
-  readonly onChoose: (key: string) => void
-  readonly onCancel?: () => void
-}
-
-/** A titled stack of buttons, one per choice: the chosen one reports busy, its
- * siblings unavailable. */
-function Choices({
-  labelId,
-  title,
-  busy,
-  choices,
-  onChoose,
-  onCancel,
-}: ChoicesProps) {
-  const { t } = useAuthUiTranslation()
-  const [chosen, setChosen] = useState<string | null>(null)
-  return (
-    <Box
-      sx={{ display: 'flex', flexDirection: 'column', gap: 1, width: '100%' }}
-    >
-      <Alert severity="info" role="status" id={labelId} sx={{ width: '100%' }}>
-        {title}
-      </Alert>
-      {choices.map((choice) => (
-        <ActionButton
-          key={choice.key}
-          fullWidth
-          busy={busy && chosen === choice.key}
-          unavailable={busy && chosen !== choice.key}
-          onClick={() => {
-            setChosen(choice.key)
-            onChoose(choice.key)
-          }}
-        >
-          {choice.label}
-        </ActionButton>
-      ))}
-      {onCancel === undefined ? null : (
-        <ActionRow>
-          <ActionButton type="button" onClick={onCancel}>
-            {t('signInFlow.cancelSignIn')}
-          </ActionButton>
-        </ActionRow>
-      )}
-    </Box>
-  )
-}

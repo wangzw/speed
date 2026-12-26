@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, configure, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { AuthnField, AuthnHumanGate, AuthnStep } from '@speed/auth-core'
 import { createAppTheme } from '@speed/ui-kit'
@@ -1070,13 +1070,17 @@ describe('FlowStepFields passkey arrival', () => {
         },
       })
       expect(
-        screen.getByRole('button', { name: zhCN.signInFlow.submit }),
+        screen.getByRole('button', { name: zhCN.signInFlow.enrollPasskeySubmit }),
       ).toBeTruthy()
       expect(create).not.toHaveBeenCalled()
 
       await userEvent
         .setup()
-        .click(screen.getByRole('button', { name: zhCN.signInFlow.submit }))
+        .click(
+          screen.getByRole('button', {
+            name: zhCN.signInFlow.enrollPasskeySubmit,
+          }),
+        )
       await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
     } finally {
       restore()
@@ -1112,7 +1116,7 @@ describe('FlowStepFields passkey controls', () => {
       renderWithProviders(<Harness />)
 
       await user.click(
-        screen.getByRole('button', { name: zhCN.signInFlow.submit }),
+        screen.getByRole('button', { name: zhCN.signInFlow.enrollPasskeySubmit }),
       )
       const cancel = await screen.findByRole('button', {
         name: zhCN.signInFlow.passkeyCancel,
@@ -1150,7 +1154,7 @@ describe('FlowStepFields passkey controls', () => {
         />,
       )
       const start = screen.getByRole('button', {
-        name: zhCN.signInFlow.submit,
+        name: zhCN.signInFlow.enrollPasskeySubmit,
       })
       expect(start).toHaveAttribute('aria-busy', 'true')
       expect(start).toHaveAttribute('aria-disabled', 'true')
@@ -1183,7 +1187,11 @@ describe('FlowStepFields TOTP enrolment', () => {
   }
 
   it('renders the otpauth URI as a QR symbol, never as text', () => {
-    renderTotp()
+    renderGated({
+      seq: 1,
+      state: 'enroll',
+      next: { kind: 'webauthn', options: { otpauth_uri: TOTP_URI } },
+    })
 
     expect(
       screen.getByRole('img', { name: zhCN.signInFlow.totpQrLabel }),
@@ -1231,7 +1239,9 @@ describe('FlowStepFields TOTP enrolment', () => {
       screen.getByRole('button', { name: zhCN.signInFlow.totpManualToggle }),
     )
     expect(screen.getByText(zhCN.signInFlow.totpSecretLabel)).toBeInTheDocument()
-    expect(screen.getByText(TOTP_SECRET_DISPLAY)).toBeInTheDocument()
+    const secretCode = document.querySelector('code')
+    expect(secretCode).not.toBeNull()
+    expect(secretCode).toHaveTextContent(TOTP_SECRET_DISPLAY)
     expect(
       screen.getByRole('button', { name: zhCN.signInFlow.totpCopyLabel }),
     ).toBeInTheDocument()
@@ -1277,7 +1287,7 @@ describe('FlowStepFields TOTP enrolment', () => {
       '123456',
     )
     await user.click(
-      screen.getByRole('button', { name: zhCN.signInFlow.submit }),
+      screen.getByRole('button', { name: zhCN.signInFlow.enrollTotpSubmit }),
     )
 
     expect(onAnswer).toHaveBeenCalledWith({ code: '123456' })
@@ -1289,7 +1299,7 @@ describe('FlowStepFields TOTP enrolment', () => {
     renderTotp(onAnswer)
 
     const confirm = screen.getByRole('button', {
-      name: zhCN.signInFlow.submit,
+      name: zhCN.signInFlow.enrollTotpSubmit,
     })
     expect(confirm).toHaveAttribute('aria-disabled', 'true')
     expect(confirm).not.toBeDisabled()
@@ -1319,7 +1329,7 @@ describe('FlowStepFields TOTP enrolment', () => {
     )
 
     const confirm = screen.getByRole('button', {
-      name: zhCN.signInFlow.submit,
+      name: zhCN.signInFlow.enrollTotpSubmit,
     })
     expect(confirm).toHaveAttribute('aria-busy', 'true')
     expect(confirm).toHaveAttribute('aria-disabled', 'true')
@@ -1387,7 +1397,11 @@ describe('FlowStepFields passkey failure wording', () => {
 
       await userEvent
         .setup()
-        .click(screen.getByRole('button', { name: zhCN.signInFlow.submit }))
+        .click(
+          screen.getByRole('button', {
+            name: zhCN.signInFlow.enrollPasskeySubmit,
+          }),
+        )
 
       await waitFor(() =>
         expect(onClientFailure).toHaveBeenCalledWith(
@@ -1434,7 +1448,11 @@ describe('FlowStepFields passkey failure wording', () => {
       )
       await userEvent
         .setup()
-        .click(screen.getByRole('button', { name: zhCN.signInFlow.submit }))
+        .click(
+          screen.getByRole('button', {
+            name: zhCN.signInFlow.enrollPasskeySubmit,
+          }),
+        )
       await waitFor(() =>
         expect(registerFailure).toHaveBeenCalledWith(
           'signInFlow.passkeyFailedRegister',
@@ -1485,8 +1503,512 @@ const PHONE_TURNSTILE: AuthnHumanGate = {
   other: { required: false, provider: 'off' },
 }
 
+const OFF_GATE: AuthnHumanGate = {
+  phone: { required: false, provider: 'off' },
+  other: { required: false, provider: 'off' },
+}
+
+function renderGated(
+  gatedStep: OpenFlowState,
+  options: {
+    readonly onAnswer?: (input: Record<string, string>) => void
+    readonly onCancel?: () => void
+    readonly enrolledKinds?: readonly string[]
+    readonly reproved?: boolean
+    readonly accountIdentifier?: string
+    readonly busy?: boolean
+  } = {},
+) {
+  const harness = makeHarness({})
+  return renderWithProviders(
+    <>
+      <h1>Sign in</h1>
+      <HumanGatedFlowStep
+        session={harness.session}
+        humanGate={OFF_GATE}
+        step={gatedStep}
+        busy={options.busy ?? false}
+        onAnswer={options.onAnswer ?? vi.fn()}
+        onUnsupported={vi.fn()}
+        onCancel={options.onCancel}
+        enrolledKinds={options.enrolledKinds}
+        reproved={options.reproved}
+        accountIdentifier={options.accountIdentifier}
+      />
+    </>,
+  )
+}
+
+describe('SignInStepFrame step copy', () => {
+  it('names the enrollment choice step and explains every offered kind under its button', () => {
+    renderGated({
+      seq: 1,
+      state: 'enroll',
+      next: { kind: 'enroll', kinds: ['totp', 'webauthn', 'sms'] },
+    })
+
+    expect(
+      screen.getByRole('heading', {
+        level: 2,
+        name: zhCN.signInFlow.enrollTitle,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(zhCN.signInFlow.enrollDescription),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('group', { name: zhCN.signInFlow.enrollTitle }),
+    ).toBeInTheDocument()
+    for (const kind of ['totp', 'webauthn', 'sms'] as const) {
+      expect(
+        screen.getByRole('button', {
+          name: zhCN.signInFlow.factorKind[kind],
+        }),
+      ).toBeInTheDocument()
+      expect(
+        screen.getByText(zhCN.signInFlow.enrollKindHint[kind]),
+      ).toBeInTheDocument()
+    }
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('names the authenticator enrollment step and its action', () => {
+    renderGated({
+      seq: 1,
+      state: 'enroll',
+      next: { kind: 'webauthn', options: { otpauth_uri: TOTP_URI } },
+    })
+
+    expect(
+      screen.getByRole('heading', {
+        level: 2,
+        name: zhCN.signInFlow.enrollTotpTitle,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(zhCN.signInFlow.enrollTotpHelp),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: zhCN.signInFlow.enrollTotpSubmit }),
+    ).toBeInTheDocument()
+  })
+
+  it('omits the authenticator help when the enrollment URI cannot be parsed', () => {
+    renderGated({
+      seq: 1,
+      state: 'enroll',
+      next: {
+        kind: 'webauthn',
+        options: { otpauth_uri: 'otpauth://hotp/acme?secret=abc' },
+      },
+    })
+
+    expect(
+      screen.queryByText(zhCN.signInFlow.enrollTotpHelp),
+    ).toBeNull()
+    expect(
+      screen.getByLabelText(zhCN.signInFlow.codeLabel),
+    ).toBeInTheDocument()
+  })
+
+  it('names the passkey enrollment step and its action', () => {
+    renderGated({
+      seq: 1,
+      state: 'enroll',
+      next: {
+        kind: 'webauthn',
+        options: {
+          challenge: 'Y2hhbGxlbmdl',
+          user: { id: 'AQID', name: 'ada' },
+        },
+      },
+    })
+
+    expect(
+      screen.getByRole('heading', {
+        level: 2,
+        name: zhCN.signInFlow.enrollPasskeyTitle,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(zhCN.signInFlow.passkeyRegisterPrompt),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: zhCN.signInFlow.enrollPasskeySubmit }),
+    ).toBeInTheDocument()
+  })
+
+  it('announces the enrolled factor and asks to confirm the password on the reprove step', async () => {
+    renderGated(
+      {
+        seq: 2,
+        state: 'reprove',
+        next: {
+          kind: 'challenge',
+          fields: [
+            { name: 'identifier', kind: 'text', required: true },
+            {
+              name: 'password',
+              kind: 'password',
+              required: true,
+              secret: true,
+            },
+          ],
+        },
+      },
+      { enrolledKinds: ['totp'], accountIdentifier: 'alice@example.com' },
+    )
+
+    expect(
+      screen.getByRole('heading', {
+        level: 2,
+        name: zhCN.signInFlow.reproveTitle,
+      }),
+    ).toBeInTheDocument()
+    const region = screen.getByRole('status')
+    expect(region.textContent).toBe('')
+    const notice = zhCN.signInFlow.enrolledNotice.replace(
+      '{{kind}}',
+      zhCN.signInFlow.factorKind.totp,
+    )
+    await waitFor(() => expect(region).toHaveTextContent(notice))
+    expect(
+      screen.getByText(zhCN.signInFlow.reproveDescription),
+    ).toBeInTheDocument()
+    const identifier = screen.getByLabelText(
+      zhCN.passwordSignIn.identifierLabel,
+    )
+    expect(identifier).toHaveValue('alice@example.com')
+    expect(identifier).toHaveAttribute('readonly')
+    expect(identifier).not.toBeDisabled()
+    expect(
+      screen.getByRole('button', { name: zhCN.signInFlow.reproveSubmit }),
+    ).toBeInTheDocument()
+  })
+
+  it('shows the account identifier under the title on a password account step', () => {
+    renderGated(
+      {
+        seq: 2,
+        state: 'second',
+        next: {
+          kind: 'factor',
+          factors: [
+            { id: 'f1', kind: 'totp' },
+            { id: 'f2', kind: 'sms' },
+          ],
+        },
+      },
+      { accountIdentifier: 'alice@example.com' },
+    )
+
+    expect(screen.getByText('alice@example.com')).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', {
+        level: 2,
+        name: zhCN.signInFlow.factorTitle,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(zhCN.signInFlow.factorDescription),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps the lost-method hint on an ordinary factor step and omits it after a re-proof', () => {
+    const factorStep: OpenFlowState = {
+      seq: 2,
+      state: 'second',
+      next: {
+        kind: 'factor',
+        factors: [
+          { id: 'f1', kind: 'totp' },
+          { id: 'f2', kind: 'sms' },
+        ],
+      },
+    }
+    const first = renderGated(factorStep, { onCancel: vi.fn() })
+    const hint = screen.getByText(zhCN.signInFlow.lostFactorHint)
+    expect(hint).toBeInTheDocument()
+    const cancel = screen.getByRole('button', {
+      name: zhCN.signInFlow.cancelSignIn,
+    })
+    expect(hint.compareDocumentPosition(cancel)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+    first.unmount()
+
+    renderGated(factorStep, { reproved: true })
+    expect(screen.queryByText(zhCN.signInFlow.lostFactorHint)).toBeNull()
+  })
+})
+
+describe('SignInStepFrame single factor', () => {
+  it('answers a sole factor once and renders neither choices nor the switch method', async () => {
+    const onAnswer = vi.fn()
+    renderGated(
+      {
+        seq: 3,
+        state: 'second',
+        next: { kind: 'factor', factors: [{ id: 'f1', kind: 'totp' }] },
+      },
+      { onAnswer },
+    )
+
+    await waitFor(() => expect(onAnswer).toHaveBeenCalledWith({ factor: 'f1' }))
+    expect(onAnswer).toHaveBeenCalledTimes(1)
+    expect(
+      screen.queryByRole('button', { name: zhCN.signInFlow.factorKind.totp }),
+    ).toBeNull()
+    expect(
+      screen.queryByRole('button', { name: zhCN.signInFlow.otherMethod }),
+    ).toBeNull()
+    expect(screen.queryByText(zhCN.signInFlow.factorDescription)).toBeNull()
+  })
+
+  it('answers a sole factor once under StrictMode', async () => {
+    configure({ reactStrictMode: true })
+    try {
+      const onAnswer = vi.fn()
+      renderGated(
+        {
+          seq: 3,
+          state: 'second',
+          next: { kind: 'factor', factors: [{ id: 'f1', kind: 'totp' }] },
+        },
+        { onAnswer },
+      )
+      await waitFor(() => expect(onAnswer).toHaveBeenCalled())
+      expect(onAnswer).toHaveBeenCalledTimes(1)
+      expect(onAnswer).toHaveBeenCalledWith({ factor: 'f1' })
+    } finally {
+      configure({ reactStrictMode: false })
+    }
+  })
+
+  it('falls back to the sole factor and cancel action when its automatic answer is refused', async () => {
+    const user = userEvent.setup()
+    const onAnswer = vi.fn()
+    const onCancel = vi.fn()
+    renderGated(
+      {
+        seq: 3,
+        state: 'second',
+        next: { kind: 'factor', factors: [{ id: 'f1', kind: 'sms' }] },
+      },
+      { onAnswer, onCancel, failure: 'authn.phone_required' },
+    )
+
+    await waitFor(() =>
+      expect(onAnswer).toHaveBeenCalledWith({ factor: 'f1' }),
+    )
+    const sms = screen.getByRole('button', {
+      name: zhCN.signInFlow.factorKind.sms,
+    })
+    expect(
+      screen.getByRole('button', { name: zhCN.signInFlow.cancelSignIn }),
+    ).toBeInTheDocument()
+    await user.click(sms)
+    await waitFor(() => expect(onAnswer).toHaveBeenCalledTimes(2))
+    expect(onAnswer).toHaveBeenLastCalledWith({ factor: 'f1' })
+  })
+})
+
+describe('SignInStepFrame factor switches', () => {
+  it('offers the way back to the list, answers with the current sequence, and explains the chosen kind', async () => {
+    const user = userEvent.setup()
+    const onAnswer = vi.fn()
+    const harness = makeHarness({})
+    function Harness() {
+      const [current, setCurrent] = useState<OpenFlowState>({
+        seq: 1,
+        state: 'second',
+        next: {
+          kind: 'factor',
+          factors: [
+            { id: 'f1', kind: 'totp' },
+            { id: 'f2', kind: 'sms' },
+          ],
+        },
+      })
+      return (
+        <HumanGatedFlowStep
+          session={harness.session}
+          humanGate={OFF_GATE}
+          step={current}
+          busy={false}
+          onAnswer={(input) => {
+            onAnswer(current.seq, input)
+            if (typeof input.factor === 'string') {
+              setCurrent({
+                seq: current.seq + 1,
+                state: 'second',
+                next: {
+                  kind: 'challenge',
+                  fields: [{ name: 'code', kind: 'code', required: true }],
+                },
+              })
+            }
+          }}
+          onUnsupported={vi.fn()}
+        />
+      )
+    }
+    renderWithProviders(<Harness />)
+
+    await user.click(
+      screen.getByRole('button', { name: zhCN.signInFlow.factorKind.totp }),
+    )
+    expect(
+      await screen.findByText(zhCN.signInFlow.codeHint.totp),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: zhCN.signInFlow.verifySubmit }),
+    ).toBeInTheDocument()
+
+    await user.click(
+      screen.getByRole('button', { name: zhCN.signInFlow.otherMethod }),
+    )
+    await user.click(
+      screen.getByRole('button', { name: zhCN.signInFlow.factorKind.sms }),
+    )
+
+    await waitFor(() =>
+      expect(onAnswer).toHaveBeenLastCalledWith(2, { factor: 'f2' }),
+    )
+    expect(
+      await screen.findByText(zhCN.signInFlow.codeHint.sms),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: zhCN.signInFlow.verifySubmit }),
+    ).toBeInTheDocument()
+  })
+
+  it('returns to the current factor without answering again when its list entry is clicked', async () => {
+    const user = userEvent.setup()
+    const onAnswer = vi.fn()
+    const harness = makeHarness({})
+    function Harness() {
+      const [current, setCurrent] = useState<OpenFlowState>({
+        seq: 1,
+        state: 'second',
+        next: {
+          kind: 'factor',
+          factors: [
+            { id: 'f1', kind: 'totp' },
+            { id: 'f2', kind: 'sms' },
+          ],
+        },
+      })
+      return (
+        <HumanGatedFlowStep
+          session={harness.session}
+          humanGate={OFF_GATE}
+          step={current}
+          busy={false}
+          onAnswer={(input) => {
+            onAnswer(current.seq, input)
+            if (typeof input.factor === 'string') {
+              setCurrent({
+                seq: current.seq + 1,
+                state: 'second',
+                next: {
+                  kind: 'challenge',
+                  fields: [{ name: 'code', kind: 'code', required: true }],
+                },
+              })
+            }
+          }}
+          onUnsupported={vi.fn()}
+        />
+      )
+    }
+    renderWithProviders(<Harness />)
+
+    await user.click(
+      screen.getByRole('button', { name: zhCN.signInFlow.factorKind.totp }),
+    )
+    expect(
+      await screen.findByLabelText(zhCN.smsSignIn.codeLabel),
+    ).toBeInTheDocument()
+    await user.click(
+      screen.getByRole('button', { name: zhCN.signInFlow.otherMethod }),
+    )
+    await user.click(
+      screen.getByRole('button', { name: zhCN.signInFlow.factorKind.totp }),
+    )
+
+    expect(onAnswer).toHaveBeenCalledTimes(1)
+    expect(
+      screen.getByLabelText(zhCN.smsSignIn.codeLabel),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: zhCN.signInFlow.verifySubmit }),
+    ).toBeInTheDocument()
+  })
+
+  it('marks the switch-method control unavailable while the answer is in flight and keeps the code field', async () => {
+    const user = userEvent.setup()
+    const onAnswer = vi.fn()
+    const harness = makeHarness({})
+    function Harness() {
+      const [current, setCurrent] = useState<OpenFlowState>({
+        seq: 1,
+        state: 'second',
+        next: {
+          kind: 'factor',
+          factors: [
+            { id: 'f1', kind: 'totp' },
+            { id: 'f2', kind: 'sms' },
+          ],
+        },
+      })
+      const [busy, setBusy] = useState(false)
+      return (
+        <HumanGatedFlowStep
+          session={harness.session}
+          humanGate={OFF_GATE}
+          step={current}
+          busy={busy}
+          onAnswer={(input) => {
+            onAnswer(current.seq, input)
+            if (typeof input.factor === 'string') {
+              setCurrent({
+                seq: current.seq + 1,
+                state: 'second',
+                next: {
+                  kind: 'challenge',
+                  fields: [{ name: 'code', kind: 'code', required: true }],
+                },
+              })
+              setBusy(true)
+            }
+          }}
+          onUnsupported={vi.fn()}
+        />
+      )
+    }
+    renderWithProviders(<Harness />)
+
+    await user.click(
+      screen.getByRole('button', { name: zhCN.signInFlow.factorKind.totp }),
+    )
+    expect(
+      await screen.findByLabelText(zhCN.smsSignIn.codeLabel),
+    ).toBeInTheDocument()
+    const otherMethod = screen.getByRole('button', {
+      name: zhCN.signInFlow.otherMethod,
+    })
+    expect(otherMethod).toHaveAttribute('aria-disabled', 'true')
+    await user.click(otherMethod)
+    expect(
+      screen.getByLabelText(zhCN.smsSignIn.codeLabel),
+    ).toBeInTheDocument()
+    expect(onAnswer).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('HumanGatedFlowStep held answer', () => {
-  it('cancel the held answer and leave the step answerable', async () => {
+  it('cancel the held answer and leave the sole factor answerable', async () => {
     const fake = installFakeTurnstile()
     try {
       const onAnswer = vi.fn()
@@ -1513,24 +2035,16 @@ describe('HumanGatedFlowStep held answer', () => {
         </>,
       )
       const user = userEvent.setup()
-      const smsChoice = screen.getByRole('button', {
-        name: zhCN.signInFlow.factorKind.sms,
-      })
 
-      await user.click(smsChoice)
-      await waitFor(() =>
-        expect(smsChoice).toHaveAttribute('aria-disabled', 'true'),
-      )
-      expect(smsChoice).toHaveAttribute('aria-busy', 'true')
-      expect(fake.widgets).toHaveLength(1)
+      await waitFor(() => expect(fake.widgets).toHaveLength(1))
       expect(onAnswer).not.toHaveBeenCalled()
 
       await user.click(
         screen.getByRole('button', { name: zhCN.signInFlow.passkeyCancel }),
       )
-      await waitFor(() =>
-        expect(smsChoice).not.toHaveAttribute('aria-disabled', 'true'),
-      )
+      const smsChoice = await screen.findByRole('button', {
+        name: zhCN.signInFlow.factorKind.sms,
+      })
       expect(smsChoice).toHaveFocus()
       expect(
         screen.queryByRole('button', { name: zhCN.signInFlow.passkeyCancel }),
@@ -1608,5 +2122,87 @@ describe('HumanGatedFlowStep held answer', () => {
     } finally {
       fake.restore()
     }
+  })
+})
+
+describe('SignInStepFrame cancel sign-in while busy', () => {
+  it.each([
+    [
+      'a second-factor code challenge',
+      {
+        seq: 2,
+        state: 'second',
+        next: {
+          kind: 'challenge',
+          fields: [{ name: 'code', kind: 'code', required: true }],
+        },
+      },
+    ],
+    [
+      'a factor list',
+      {
+        seq: 2,
+        state: 'second',
+        next: {
+          kind: 'factor',
+          factors: [
+            { id: 'f1', kind: 'totp' },
+            { id: 'f2', kind: 'sms' },
+          ],
+        },
+      },
+    ],
+    [
+      'an enrollment list',
+      {
+        seq: 1,
+        state: 'enroll',
+        next: { kind: 'enroll', kinds: ['totp', 'sms'] },
+      },
+    ],
+    [
+      'an authenticator code field',
+      {
+        seq: 1,
+        state: 'enroll',
+        next: { kind: 'webauthn', options: { otpauth_uri: TOTP_URI } },
+      },
+    ],
+    [
+      'a passkey registration',
+      {
+        seq: 1,
+        state: 'enroll',
+        next: {
+          kind: 'webauthn',
+          options: { challenge: 'abc', user: { id: 'dXNlcg' } },
+        },
+      },
+    ],
+    [
+      'an unsupported step',
+      {
+        seq: 1,
+        state: 'first',
+        next: {
+          kind: 'redirect',
+          url: 'https://idp.example/auth',
+          method: 'oidc',
+        },
+      },
+    ],
+  ] as const)('refuses cancel sign-in on %s while an answer is in flight', async (_name, gatedStep) => {
+    const user = userEvent.setup()
+    const onCancel = vi.fn()
+    renderGated(gatedStep as OpenFlowState, { busy: true, onCancel })
+
+    const cancel = screen.getByRole('button', {
+      name: zhCN.signInFlow.cancelSignIn,
+    })
+    expect(cancel).toHaveAttribute('aria-disabled', 'true')
+    await user.click(cancel)
+    cancel.focus()
+    await user.keyboard('{Enter}')
+    expect(onCancel).not.toHaveBeenCalled()
   })
 })

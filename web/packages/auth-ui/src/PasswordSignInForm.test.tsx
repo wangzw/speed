@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, configure, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { PasswordSignInForm } from './PasswordSignInForm.js'
 import { renderWithProviders } from '../test-utils/render.js'
@@ -401,43 +401,82 @@ describe('PasswordSignInForm', () => {
     const user = userEvent.setup()
     await fillAndSubmit('alice@example.com', 's3cret-pass', ZH_LABELS)
 
+    expect(
+      await screen.findByRole('heading', {
+        level: 2,
+        name: zhCN.signInFlow.enrollTitle,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(zhCN.signInFlow.enrollDescription),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(zhCN.signInFlow.enrollKindHint.totp),
+    ).toBeInTheDocument()
     await user.click(
       await screen.findByRole('button', {
         name: zhCN.signInFlow.factorKind.totp,
       }),
     )
+    expect(
+      await screen.findByRole('heading', {
+        level: 2,
+        name: zhCN.signInFlow.enrollTotpTitle,
+      }),
+    ).toBeInTheDocument()
     await user.type(
       await screen.findByLabelText(zhCN.signInFlow.codeLabel),
       '123456',
     )
     await user.click(
-      screen.getByRole('button', { name: zhCN.signInFlow.submit }),
+      screen.getByRole('button', { name: zhCN.signInFlow.enrollTotpSubmit }),
     )
 
-    await screen.findByLabelText(zhCN.passwordSignIn.identifierLabel)
-    await user.type(
-      screen.getByLabelText(zhCN.passwordSignIn.identifierLabel),
-      'alice@example.com',
+    expect(
+      await screen.findByRole('heading', {
+        level: 2,
+        name: zhCN.signInFlow.reproveTitle,
+      }),
+    ).toBeInTheDocument()
+    const enrolledNotice = await screen.findByText(
+      zhCN.signInFlow.enrolledNotice.replace(
+        '{{kind}}',
+        zhCN.signInFlow.factorKind.totp,
+      ),
     )
+    expect(enrolledNotice.closest('[role="status"]')).not.toBeNull()
+    expect(
+      screen.getByText(zhCN.signInFlow.reproveDescription),
+    ).toBeInTheDocument()
+    const identifier = screen.getByLabelText(
+      zhCN.passwordSignIn.identifierLabel,
+    )
+    expect(identifier).toHaveValue('alice@example.com')
+    expect(identifier).toHaveAttribute('readonly')
+    expect(identifier).not.toBeDisabled()
+    expect(
+      screen.getByLabelText(zhCN.passwordSignIn.passwordLabel),
+    ).toHaveValue('')
     await user.type(
       screen.getByLabelText(zhCN.passwordSignIn.passwordLabel),
       's3cret-pass',
     )
     await user.click(
-      screen.getByRole('button', { name: zhCN.signInFlow.submit }),
+      screen.getByRole('button', { name: zhCN.signInFlow.reproveSubmit }),
     )
 
-    await user.click(
-      await screen.findByRole('button', {
-        name: zhCN.signInFlow.factorKind.totp,
-      }),
-    )
-    await user.type(
+    expect(
       await screen.findByLabelText(zhCN.smsSignIn.codeLabel),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(zhCN.signInFlow.codeHint.totp),
+    ).toBeInTheDocument()
+    await user.type(
+      screen.getByLabelText(zhCN.smsSignIn.codeLabel),
       '654321',
     )
     await user.click(
-      screen.getByRole('button', { name: zhCN.signInFlow.submit }),
+      screen.getByRole('button', { name: zhCN.signInFlow.verifySubmit }),
     )
 
     await waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1))
@@ -469,6 +508,298 @@ describe('PasswordSignInForm', () => {
       step: 'factor',
       input: { factor: 'f1', code: '654321' },
     })
+  })
+
+  it('omits the lost-method hint from the factor step after a re-proof', async () => {
+    const harness = makeHarness({
+      [LOGIN_START]: () =>
+        openFlow({
+          seq: 1,
+          state: 'enroll',
+          next: { kind: 'webauthn', options: { otpauth_uri: OTPAUTH_URI } },
+        }),
+      [LOGIN_ANSWER]: (call) => {
+        const body = call.options?.body as {
+          step?: string
+          input?: Record<string, string>
+        }
+        if (body.step === 'enroll') {
+          return openFlow({
+            seq: 2,
+            state: 'reprove',
+            next: {
+              kind: 'challenge',
+              fields: [
+                { name: 'identifier', kind: 'text', required: true },
+                {
+                  name: 'password',
+                  kind: 'password',
+                  required: true,
+                  secret: true,
+                },
+              ],
+            },
+          })
+        }
+        if (body.step === 'answer') {
+          return openFlow({
+            seq: 3,
+            state: 'second',
+            next: {
+              kind: 'factor',
+              factors: [
+                { id: 'f1', kind: 'totp' },
+                { id: 'f2', kind: 'sms' },
+              ],
+            },
+          })
+        }
+        throw new Error(`unexpected step ${String(body.step)}`)
+      },
+    })
+    renderWithProviders(<PasswordSignInForm session={harness.session} />)
+    const user = userEvent.setup()
+    await fillAndSubmit('alice@example.com', 's3cret-pass', ZH_LABELS)
+    await user.type(
+      await screen.findByLabelText(zhCN.signInFlow.codeLabel),
+      '123456',
+    )
+    await user.click(
+      screen.getByRole('button', { name: zhCN.signInFlow.enrollTotpSubmit }),
+    )
+    await user.type(
+      await screen.findByLabelText(zhCN.passwordSignIn.passwordLabel),
+      's3cret-pass',
+    )
+    await user.click(
+      screen.getByRole('button', { name: zhCN.signInFlow.reproveSubmit }),
+    )
+
+    expect(
+      await screen.findByRole('button', {
+        name: zhCN.signInFlow.factorKind.totp,
+      }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(zhCN.signInFlow.lostFactorHint)).toBeNull()
+  })
+
+  it('keeps the lost-method hint on an ordinary factor step', async () => {
+    const harness = makeHarness({
+      [LOGIN_START]: () =>
+        openFlow({
+          seq: 1,
+          state: 'second',
+          next: {
+            kind: 'factor',
+            factors: [
+              { id: 'f1', kind: 'totp' },
+              { id: 'f2', kind: 'sms' },
+            ],
+          },
+        }),
+    })
+    renderWithProviders(<PasswordSignInForm session={harness.session} />)
+    await fillAndSubmit('alice@example.com', 's3cret-pass', ZH_LABELS)
+
+    expect(
+      await screen.findByText(zhCN.signInFlow.lostFactorHint),
+    ).toBeInTheDocument()
+  })
+
+  it('answers a sole factor with the step sequence and shows the code field directly', async () => {
+    let release: (value: unknown) => void = () => {}
+    const held = new Promise((resolve) => {
+      release = resolve
+    })
+    const harness = makeHarness({
+      [LOGIN_START]: () =>
+        openFlow({
+          seq: 1,
+          state: 'second',
+          next: { kind: 'factor', factors: [{ id: 'f1', kind: 'totp' }] },
+        }),
+      [LOGIN_ANSWER]: (call) => {
+        const body = call.options?.body as {
+          input?: Record<string, string>
+        }
+        return body.input?.code === undefined ? held : completeFlow(3)
+      },
+      [PROFILE_GET]: () => principal(),
+    })
+    renderWithProviders(<PasswordSignInForm session={harness.session} />)
+    await fillAndSubmit('alice@example.com', 's3cret-pass', ZH_LABELS)
+
+    await waitFor(() =>
+      expect(
+        harness.calls.filter(
+          (call) => call.path === '/api/v1/auth/flows/answer',
+        ),
+      ).toHaveLength(1),
+    )
+    const answerBody = harness.calls.find(
+      (call) => call.path === '/api/v1/auth/flows/answer',
+    )?.options?.body
+    expect(answerBody).toMatchObject({
+      seq: 1,
+      step: 'factor',
+      input: { factor: 'f1' },
+    })
+    expect(
+      screen.queryByRole('button', { name: zhCN.signInFlow.factorKind.totp }),
+    ).toBeNull()
+    expect(
+      screen.queryByRole('button', { name: zhCN.signInFlow.otherMethod }),
+    ).toBeNull()
+
+    await act(async () => {
+      release(
+        openFlow({
+          seq: 2,
+          state: 'second',
+          next: {
+            kind: 'challenge',
+            fields: [{ name: 'code', kind: 'code', required: true }],
+          },
+        }),
+      )
+    })
+    expect(
+      await screen.findByLabelText(zhCN.smsSignIn.codeLabel),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: zhCN.signInFlow.verifySubmit }),
+    ).toBeInTheDocument()
+  })
+
+  it('answers a sole factor once under StrictMode', async () => {
+    configure({ reactStrictMode: true })
+    try {
+      const harness = makeHarness({
+        [LOGIN_START]: () =>
+          openFlow({
+            seq: 1,
+            state: 'second',
+            next: { kind: 'factor', factors: [{ id: 'f1', kind: 'totp' }] },
+          }),
+        [LOGIN_ANSWER]: () =>
+          openFlow({
+            seq: 2,
+            state: 'second',
+            next: {
+              kind: 'challenge',
+              fields: [{ name: 'code', kind: 'code', required: true }],
+            },
+          }),
+      })
+      renderWithProviders(<PasswordSignInForm session={harness.session} />)
+      await fillAndSubmit('alice@example.com', 's3cret-pass', ZH_LABELS)
+      expect(
+        await screen.findByLabelText(zhCN.smsSignIn.codeLabel),
+      ).toBeInTheDocument()
+      const factorAnswers = harness.calls
+        .filter((call) => call.path === '/api/v1/auth/flows/answer')
+        .map(
+          (call) =>
+            call.options?.body as { input?: Record<string, string> },
+        )
+        .filter((body) => body.input?.factor !== undefined)
+      expect(factorAnswers).toHaveLength(1)
+      expect(factorAnswers[0]).toMatchObject({ input: { factor: 'f1' } })
+    } finally {
+      configure({ reactStrictMode: false })
+    }
+  })
+
+  it('offers the way back to the factor list and answers the other factor with the current sequence', async () => {
+    const harness = makeHarness({
+      [LOGIN_START]: () =>
+        openFlow({
+          seq: 1,
+          state: 'second',
+          next: {
+            kind: 'factor',
+            factors: [
+              { id: 'f1', kind: 'totp' },
+              { id: 'f2', kind: 'sms' },
+            ],
+          },
+        }),
+      [LOGIN_ANSWER]: (call) => {
+        const body = call.options?.body as {
+          input?: Record<string, string>
+        }
+        if (body.input?.code !== undefined) {
+          return completeFlow(4)
+        }
+        return openFlow({
+          seq: body.input?.factor === 'f2' ? 3 : 2,
+          state: 'second',
+          next: {
+            kind: 'challenge',
+            fields: [{ name: 'code', kind: 'code', required: true }],
+          },
+        })
+      },
+      [PROFILE_GET]: () => principal(),
+    })
+    renderWithProviders(<PasswordSignInForm session={harness.session} />)
+    await fillAndSubmit('alice@example.com', 's3cret-pass', ZH_LABELS)
+    const user = userEvent.setup()
+
+    await user.click(
+      await screen.findByRole('button', {
+        name: zhCN.signInFlow.factorKind.totp,
+      }),
+    )
+    expect(
+      await screen.findByText(zhCN.signInFlow.codeHint.totp),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: zhCN.signInFlow.verifySubmit }),
+    ).toBeInTheDocument()
+
+    await user.click(
+      screen.getByRole('button', { name: zhCN.signInFlow.otherMethod }),
+    )
+    await user.click(
+      await screen.findByRole('button', {
+        name: zhCN.signInFlow.factorKind.sms,
+      }),
+    )
+    await waitFor(() => {
+      const answers = harness.calls
+        .filter((call) => call.path === '/api/v1/auth/flows/answer')
+        .map(
+          (call) =>
+            call.options?.body as {
+              seq?: number
+              step?: string
+              input?: Record<string, string>
+            },
+        )
+      expect(answers[1]).toMatchObject({
+        seq: 2,
+        step: 'factor',
+        input: { factor: 'f2' },
+      })
+    })
+    expect(
+      await screen.findByText(zhCN.signInFlow.codeHint.sms),
+    ).toBeInTheDocument()
+    const verify = screen.getByRole('button', {
+      name: zhCN.signInFlow.verifySubmit,
+    })
+    await user.type(screen.getByLabelText(zhCN.smsSignIn.codeLabel), '654321')
+    await user.click(verify)
+    await waitFor(() =>
+      expect(
+        harness.calls.some(
+          (call) =>
+            call.path === '/api/v1/auth/flows/answer' &&
+            (call.options?.body as { step?: string }).step === 'complete',
+        ),
+      ).toBe(true),
+    )
   })
 
   it('cancel the parked step and clear only the password while keeping the identifier', async () => {
@@ -778,9 +1109,6 @@ describe('PasswordSignInForm', () => {
         's3cret-pass',
       )
       await user.click(screen.getByRole('button', { name: SUBMIT_ZH }))
-      await user.click(
-        screen.getByRole('button', { name: zhCN.signInFlow.factorKind.sms }),
-      )
       await waitFor(() => expect(fake.widgets).toHaveLength(1))
       expect(fake.widgets[0]?.siteKey).toBe('site-1')
       act(() => {
@@ -826,15 +1154,109 @@ describe('PasswordSignInForm', () => {
     })
     renderWithProviders(<PasswordSignInForm session={harness.session} />)
     await fillAndSubmit('alice@example.com', 's3cret-pass', ZH_LABELS)
-    const user = userEvent.setup()
-    await user.click(
-      await screen.findByRole('button', {
-        name: zhCN.signInFlow.factorKind.sms,
-      }),
-    )
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(zhCN.errors.authn.phone_required)
     expect(alert).not.toHaveTextContent(zhCN.errors.unknown)
+    expect(
+      screen.getByRole('button', { name: zhCN.signInFlow.factorKind.sms }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: zhCN.signInFlow.cancelSignIn }),
+    ).toBeInTheDocument()
+  })
+
+  it('offers cancel sign-in after a sole factor auto-answer is refused and returns to the first step', async () => {
+    const harness = makeHarness({
+      [LOGIN_START]: () =>
+        openFlow({
+          seq: 1,
+          state: 'second',
+          next: {
+            kind: 'factor',
+            factors: [{ id: 'mfa-1', kind: 'sms' }],
+          },
+        }),
+      [LOGIN_ANSWER]: () => {
+        throw apiError(503, 'authn.unavailable')
+      },
+      [LOGIN_ABANDON]: () => ({}),
+    })
+    renderWithProviders(<PasswordSignInForm session={harness.session} />)
+    await fillAndSubmit('alice@example.com', 's3cret-pass', ZH_LABELS)
+    const user = userEvent.setup()
+    expect(
+      await screen.findByRole('button', {
+        name: zhCN.signInFlow.factorKind.sms,
+      }),
+    ).toBeInTheDocument()
+    const cancel = screen.getByRole('button', {
+      name: zhCN.signInFlow.cancelSignIn,
+    })
+    await user.click(cancel)
+
+    expect(
+      await screen.findByLabelText(zhCN.passwordSignIn.identifierLabel),
+    ).toHaveValue('alice@example.com')
+    expect(
+      screen.getByLabelText(zhCN.passwordSignIn.passwordLabel),
+    ).toHaveValue('')
+  })
+
+  it('returns to the current factor without another answer when the switch list chooses it', async () => {
+    const harness = makeHarness({
+      [LOGIN_START]: () =>
+        openFlow({
+          seq: 1,
+          state: 'second',
+          next: {
+            kind: 'factor',
+            factors: [
+              { id: 'f1', kind: 'totp' },
+              { id: 'f2', kind: 'sms' },
+            ],
+          },
+        }),
+      [LOGIN_ANSWER]: () =>
+        openFlow({
+          seq: 2,
+          state: 'second',
+          next: {
+            kind: 'challenge',
+            fields: [{ name: 'code', kind: 'code', required: true }],
+          },
+        }),
+    })
+    renderWithProviders(<PasswordSignInForm session={harness.session} />)
+    await fillAndSubmit('alice@example.com', 's3cret-pass', ZH_LABELS)
+    const user = userEvent.setup()
+    await user.click(
+      await screen.findByRole('button', {
+        name: zhCN.signInFlow.factorKind.totp,
+      }),
+    )
+    expect(
+      await screen.findByLabelText(zhCN.smsSignIn.codeLabel),
+    ).toBeInTheDocument()
+    const answers = () =>
+      harness.calls.filter(
+        (call) => call.path === '/api/v1/auth/flows/answer',
+      ).length
+    const before = answers()
+
+    await user.click(
+      screen.getByRole('button', { name: zhCN.signInFlow.otherMethod }),
+    )
+    await user.click(
+      screen.getByRole('button', { name: zhCN.signInFlow.factorKind.totp }),
+    )
+
+    expect(answers()).toBe(before)
+    expect(
+      screen.getByLabelText(zhCN.smsSignIn.codeLabel),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: zhCN.signInFlow.verifySubmit }),
+    ).toBeInTheDocument()
   })
 
   it('clear the failure banner when a parked step is answered again', async () => {
@@ -869,13 +1291,13 @@ describe('PasswordSignInForm', () => {
     const user = userEvent.setup()
     const code = await screen.findByLabelText(zhCN.smsSignIn.codeLabel)
     await user.type(code, '000000')
-    await user.click(screen.getByRole('button', { name: zhCN.signInFlow.submit }))
+    await user.click(screen.getByRole('button', { name: zhCN.signInFlow.verifySubmit }))
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent(
         zhCN.errors.authn.login_failed,
       ),
     )
-    await user.click(screen.getByRole('button', { name: zhCN.signInFlow.submit }))
+    await user.click(screen.getByRole('button', { name: zhCN.signInFlow.verifySubmit }))
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
     expect(screen.getByLabelText(zhCN.smsSignIn.codeLabel)).toBeInTheDocument()
   })
@@ -933,7 +1355,11 @@ describe('PasswordSignInForm', () => {
       await fillAndSubmit('alice@example.com', 's3cret-pass', ZH_LABELS)
       await userEvent
         .setup()
-        .click(screen.getByRole('button', { name: zhCN.signInFlow.submit }))
+        .click(
+          screen.getByRole('button', {
+            name: zhCN.signInFlow.enrollPasskeySubmit,
+          }),
+        )
 
       expect(await screen.findByRole('alert')).toHaveTextContent(
         zhCN.signInFlow.passkeyAlreadyRegistered,
@@ -970,7 +1396,11 @@ describe('PasswordSignInForm', () => {
       await fillAndSubmit('alice@example.com', 's3cret-pass', ZH_LABELS)
       await userEvent
         .setup()
-        .click(screen.getByRole('button', { name: zhCN.signInFlow.submit }))
+        .click(
+          screen.getByRole('button', {
+            name: zhCN.signInFlow.enrollPasskeySubmit,
+          }),
+        )
       expect(await screen.findByRole('alert')).toHaveTextContent(
         zhCN.signInFlow.passkeyFailedRegister,
       )

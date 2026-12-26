@@ -58,9 +58,30 @@
   "signInFlow": {
     "submit": "Continue",
     "cancelSignIn": "Cancel sign-in",
-    "factorTitle": "Choose how to verify",
+    "factorTitle": "Two-step verification",
+    "factorDescription": "Choose a method to finish signing in.",
+    "codeHint": {
+      "totp": "Enter the 6-digit code shown in your authenticator app.",
+      "sms": "Enter the code from the text message."
+    },
+    "otherMethod": "Use another method",
+    "verifySubmit": "Verify and sign in",
     "lostFactorHint": "Lost these verification methods? Contact your administrator to reset two-step verification.",
-    "enrollTitle": "Choose a factor to register",
+    "enrollTitle": "Set up two-step verification",
+    "enrollDescription": "Add a verification method to your account before you sign in. You will use it every time you sign in.",
+    "enrollKindHint": {
+      "totp": "Generate a 6-digit code with an authenticator app on your phone.",
+      "webauthn": "Confirm with this device's fingerprint, face or screen lock.",
+      "sms": "Use a code sent to your phone by text message."
+    },
+    "enrollTotpTitle": "Add an authenticator app",
+    "enrollTotpSubmit": "Add authenticator",
+    "enrollPasskeyTitle": "Register a passkey",
+    "enrollPasskeySubmit": "Register passkey",
+    "reproveTitle": "Confirm your password",
+    "enrolledNotice": "{{kind}} added.",
+    "reproveDescription": "To confirm it is you, enter your password once more.",
+    "reproveSubmit": "Confirm password",
     "unsupportedStep": "This step cannot be completed on this page.",
     "unsupportedStepAction": "Back to the first step",
     "enrollTotpHelp": "Scan the QR code with your authenticator app, then enter the 6-digit code the app shows.",
