@@ -330,17 +330,22 @@
   "impersonation": {
     "regionLabel": "代为操作提示",
     "actingAs": "你正在代{{subject}}操作。",
+    "actingAsShort": "代{{subject}}操作",
     "accountUnavailable": "账户不可用",
     "tenant": "组织：{{tenant}}",
-    "expiresAt": "代为操作将在{{expiresAt}}到期。",
+    "expiresAt": "{{expiresAt}}到期",
+    "remaining_one": "剩余{{count}}分钟",
+    "remaining_other": "剩余{{count}}分钟",
+    "remainingUnderMinute": "剩余不到1分钟",
+    "expiringSoon": "将在{{minutes}}分钟内到期",
+    "expiringSoonAnnouncement": "代为操作将在{{minutes}}分钟内到期，到期后回到你自己的账户。",
     "managementUnavailable": "代为操作期间管理功能不可用。",
     "end": "结束代为操作",
     "ending": "正在结束代为操作……",
     "ended": "代为操作已结束。",
-    "hide": "隐藏代为操作提示",
     "impersonating": "代为操作中",
-    "hideHint": "隐藏代为操作提示",
-    "showHint": "显示代为操作提示"
+    "collapse": "收起代为操作提示",
+    "expand": "展开代为操作提示"
   },
   "throttle": {
     "retryAfter": "尝试次数过多，请在 {{seconds}} 秒后重试。",

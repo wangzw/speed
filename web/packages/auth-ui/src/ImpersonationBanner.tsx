@@ -1,7 +1,7 @@
 /** The notice a host mounts in its app frame while the session is
  * impersonating: a presentational banner over host-supplied state. */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
@@ -28,15 +28,15 @@ export interface ImpersonationBannerState {
   readonly tenant?: string
   /** When the impersonation ends, when known. */
   readonly expiresAt?: Date
-  /** The grant's stable identity: a new grant is a new impersonation, which a
-   * dismissal resets on, unlike the subject, whose text may change within a
+  /** The grant's stable identity: a new grant is a new impersonation, which the
+   * collapse state resets on, unlike the subject, whose text may change within a
    * grant. */
   readonly grantId?: string
 }
 
 /** The host owns the impersonation status, the shared end attempt and the
- * dismissal; the banner owns the settlement it announces and the focus it
- * hands over when the impersonation ends. */
+ * collapse state; the banner renders the notice and announces the shared
+ * live region. */
 export interface ImpersonationBannerProps {
   /** The current impersonation, or null when none is active. */
   readonly impersonation: ImpersonationBannerState | null
@@ -48,19 +48,25 @@ export interface ImpersonationBannerProps {
   readonly pending?: boolean
   /** The attempt's failure code, rendered inside the banner. */
   readonly failureCode?: string | null
-  /** The attempt's success message, announced in the permanent live
-   * region (and shown while the banner is still mounted). */
-  readonly successMessage?: string | null
-  /** Whether the viewer has hidden the visible notice. The live region
-   * stays mounted and keeps announcing; the visible region is unmounted. */
-  readonly dismissed?: boolean
-  /** Hides the visible notice. The close control renders only when it is
-   * supplied. */
-  readonly onDismiss?: () => void
+  /** The end statement announced in the permanent live region when the
+   * impersonation disappears; omitted or null falls back to the generic
+   * ended sentence. */
+  readonly endedMessage?: string | null
+  /** Whether the banner renders its one-line collapsed form. Defaults to
+   * false. */
+  readonly collapsed?: boolean
+  /** Toggles the banner between expanded and collapsed. The collapse/expand
+   * control renders only when it is supplied. */
+  readonly onToggleCollapsed?: () => void
   /** The visible region's id, named by the header indicator's
    * `aria-controls`. */
   readonly regionId?: string
 }
+
+const MINUTE_MS = 60_000
+const EXPIRING_SOON_MINUTES = 2
+const EXPIRING_SOON_MS = EXPIRING_SOON_MINUTES * MINUTE_MS
+const MAX_TIMER_DELAY_MS = 2_147_483_647
 
 const bannerSx = {
   display: 'flex',
@@ -77,12 +83,27 @@ const bannerSx = {
   color: 'warning.contrastText',
 } as const
 
+const collapsedBannerSx = {
+  ...bannerSx,
+  flexWrap: 'nowrap',
+  px: 0.5,
+  columnGap: 0.25,
+} as const
+
 const detailsSx = {
   flexGrow: 1,
   flexBasis: 0,
   minWidth: 0,
   overflow: 'hidden',
   margin: 0,
+} as const
+
+const collapsedDetailsSx = {
+  ...detailsSx,
+  display: 'flex',
+  alignItems: 'center',
+  columnGap: 0.25,
+  whiteSpace: 'nowrap',
 } as const
 
 const subjectSx = {
@@ -105,6 +126,29 @@ const tenantSx = {
   verticalAlign: 'bottom',
 } as const
 
+const shortAffixSx = {
+  flexShrink: 0,
+  whiteSpace: 'nowrap',
+} as const
+
+const shortSubjectSx = {
+  display: 'inline-block',
+  maxWidth: 'min(8ch, 100%)',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+  verticalAlign: 'bottom',
+  flexShrink: 1,
+  minWidth: 0,
+} as const
+
+const shortActingAsSx = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  fontWeight: 600,
+  minWidth: 0,
+} as const
+
 const controlsSx = (theme: Theme) => ({
   display: 'flex',
   alignItems: 'center',
@@ -115,6 +159,12 @@ const controlsSx = (theme: Theme) => ({
     justifyContent: 'flex-end',
   },
 })
+
+const collapsedControlsSx = {
+  display: 'flex',
+  alignItems: 'center',
+  flexShrink: 0,
+} as const
 
 /** Stands in for the subject while the acting-as template is split, so
  * the subject alone can carry the bounded style. A private-use character,
@@ -144,13 +194,48 @@ function ActingAs({ subject }: { readonly subject: string }): ReactElement {
   )
 }
 
-function FactSeparator(): ReactElement {
+/** The collapsed acting-as line, with a narrower bound on the subject. */
+function ShortActingAs({
+  subject,
+}: {
+  readonly subject: string
+}): ReactElement {
+  const { t } = useAuthUiTranslation()
+  const parts = t('impersonation.actingAsShort', {
+    subject: SUBJECT_SLOT,
+  }).split(SUBJECT_SLOT)
+  if (parts.length !== 2) {
+    return <>{t('impersonation.actingAsShort', { subject })}</>
+  }
+  const [before, after] = parts as [string, string]
+  return (
+    <>
+      <Box component="span" sx={shortAffixSx}>
+        {before}
+      </Box>
+      <Box component="span" title={subject} sx={shortSubjectSx}>
+        {subject}
+      </Box>
+      {after === '' ? null : (
+        <Box component="span" sx={shortAffixSx}>
+          {after}
+        </Box>
+      )}
+    </>
+  )
+}
+
+function FactSeparator({
+  compact = false,
+}: {
+  readonly compact?: boolean
+}): ReactElement {
   return (
     <Box
       component="span"
       aria-hidden="true"
       sx={{
-        mx: 0.25,
+        mx: compact ? 0 : 0.25,
         opacity: 0.75,
         '&::before': { content: '"·"' },
       }}
@@ -158,9 +243,9 @@ function FactSeparator(): ReactElement {
   )
 }
 
-/** The close glyph, decorative: the IconButton carries the accessible
+/** The collapse/expand glyph, decorative: the IconButton carries the accessible
  * name. */
-function HideIcon(): ReactElement {
+function FoldIcon({ expanded }: { readonly expanded: boolean }): ReactElement {
   return (
     <svg
       aria-hidden="true"
@@ -172,38 +257,55 @@ function HideIcon(): ReactElement {
       stroke="currentColor"
       strokeWidth={1.8}
       strokeLinecap="round"
+      strokeLinejoin="round"
     >
-      <path d="M6 6l12 12M18 6L6 18" />
+      <path d={expanded ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6'} />
     </svg>
   )
 }
 
-/** The expiry line's text, or null when there is neither an instant nor a
- * formatted value; the formatter names the display zone. */
-function expiryText(
+/** The absolute instant for an expiry, or null when the value is absent,
+ * malformed or formats to nothing. */
+function usableExpiry(
   formatTime: ReturnType<typeof useFormatInstant>,
   expiresAt: Date | null | undefined,
-): string | null {
+): { readonly date: Date; readonly formatted: string } | null {
   if (expiresAt === undefined || expiresAt === null) {
     return null
   }
-  const text = formatTime(expiresAt, { style: 'long' })
-  return text === '' ? null : text
+  if (Number.isNaN(expiresAt.getTime())) {
+    return null
+  }
+  const formatted = formatTime(expiresAt, { style: 'long' })
+  return formatted === '' ? null : { date: expiresAt, formatted }
+}
+
+/** Milliseconds until the remaining-time display next changes, or null when
+ * it is already at its last state. */
+function nextRefreshDelay(remainingMs: number): number | null {
+  if (remainingMs <= MINUTE_MS) {
+    return null
+  }
+  if (remainingMs <= EXPIRING_SOON_MS) {
+    return remainingMs - MINUTE_MS
+  }
+  const minutes = Math.ceil(remainingMs / MINUTE_MS)
+  return remainingMs - (minutes - 1) * MINUTE_MS
 }
 
 /**
  * Renders the banner and its permanent live region from host-supplied state,
- * and starts the host's one end attempt; it never reads the session or counts
- * down to `expiresAt`.
+ * and starts the host's one end attempt; it never reads the session or changes
+ * the impersonation at expiry.
  */
 export function ImpersonationBanner({
   impersonation,
   onEnd,
   pending = false,
   failureCode = null,
-  successMessage = null,
-  dismissed = false,
-  onDismiss,
+  endedMessage = null,
+  collapsed = false,
+  onToggleCollapsed,
   regionId,
 }: ImpersonationBannerProps) {
   const { t } = useAuthUiTranslation()
@@ -212,38 +314,47 @@ export function ImpersonationBanner({
   // focused end control keeps focus while its attempt runs.
   const guardedEnd = useActivationGuard(onEnd, { busy: pending })
 
-  // React calls a ref callback with null before the node leaves the document,
-  // so the active element still names the end control there; remember whether
-  // it held focus when the impersonation cleared.
-  const settlementRef = useRef<HTMLDivElement | null>(null)
-  const endControl = useRef<HTMLButtonElement | null>(null)
-  const endHeldFocus = useRef(false)
-  const setEndControl = useCallback((node: HTMLButtonElement | null) => {
-    if (node !== null) {
-      endControl.current = node
-      endHeldFocus.current = false
-      return
-    }
-    if (
-      endControl.current !== null &&
-      endControl.current === document.activeElement
-    ) {
-      endHeldFocus.current = true
-    }
-    endControl.current = null
-  }, [])
-
-  // Hand focus to the settlement section only when the end control left with
-  // it; an end from the account menu or focus the operator moved stays put.
+  const expiry = usableExpiry(formatTime, impersonation?.expiresAt)
+  const expiryMs = expiry?.date.getTime() ?? null
+  const [clock, setClock] = useState(() => ({ expiryMs, now: Date.now() }))
+  if (clock.expiryMs !== expiryMs) {
+    setClock({ expiryMs, now: Date.now() })
+  }
+  const now = clock.expiryMs === expiryMs ? clock.now : Date.now()
   useEffect(() => {
-    if (impersonation !== null || !endHeldFocus.current) {
+    if (expiryMs === null) {
       return
     }
-    endHeldFocus.current = false
-    if (document.activeElement === document.body) {
-      settlementRef.current?.focus()
+    const delay = nextRefreshDelay(expiryMs - now)
+    if (delay === null) {
+      return
     }
-  }, [impersonation])
+    const timer = window.setTimeout(
+      () => setClock({ expiryMs, now: Date.now() }),
+      Math.min(delay, MAX_TIMER_DELAY_MS),
+    )
+    return () => window.clearTimeout(timer)
+  }, [expiryMs, now])
+
+  const remainingMs = expiryMs === null ? null : expiryMs - now
+  const inExpiringWindow =
+    remainingMs !== null && remainingMs <= EXPIRING_SOON_MS
+  const underMinute = remainingMs !== null && remainingMs <= MINUTE_MS
+  let expiryText: string | null = null
+  if (remainingMs !== null) {
+    if (underMinute) {
+      expiryText = t('impersonation.remainingUnderMinute')
+    } else if (inExpiringWindow) {
+      expiryText = t('impersonation.expiringSoon', {
+        minutes: EXPIRING_SOON_MINUTES,
+      })
+    } else {
+      expiryText = t('impersonation.remaining', {
+        count: Math.ceil(remainingMs / MINUTE_MS),
+      })
+    }
+  }
+  const emphasized = inExpiringWindow
 
   // The region lives for the component's whole life and writes each message
   // empty first, so a first mount that already impersonates is announced; the
@@ -262,37 +373,41 @@ export function ImpersonationBanner({
     displayedSubject === null
       ? null
       : t('impersonation.actingAs', { subject: displayedSubject })
-  const settlement = successMessage ?? (ended ? t('impersonation.ended') : null)
-  const liveText = settlement ?? announcement
+  const endedText = ended
+    ? (endedMessage ?? t('impersonation.ended'))
+    : null
+  const expiringAnnouncement =
+    inExpiringWindow && displayedSubject !== null
+      ? t('impersonation.expiringSoonAnnouncement', {
+          minutes: EXPIRING_SOON_MINUTES,
+        })
+      : null
+  const liveText = endedText ?? expiringAnnouncement ?? announcement
 
-  const expiry = expiryText(formatTime, impersonation?.expiresAt)
+  const timeSx = emphasized
+    ? { fontWeight: 600 }
+    : undefined
+  const timeAttributes =
+    expiry === null
+      ? null
+      : {
+          dateTime: expiry.date.toISOString(),
+          title: t('impersonation.expiresAt', {
+            expiresAt: expiry.formatted,
+          }),
+        }
 
   return (
     <>
       {/* The one live region, mounted for the component's whole life. The
-          hidden branch keeps MUI's `overflow: auto` message slot from becoming
-          a scroll container, which Chromium treats as a keyboard focus stop. */}
+          always-hidden box keeps MUI's `overflow: auto` message slot from
+          becoming a scroll container, which Chromium treats as a keyboard
+          focus stop. */}
       <Box
-        ref={settlementRef}
-        // The focus target when the end control leaves with focus: a
-        // programmatic target, not a Tab stop.
-        tabIndex={-1}
-        sx={
-          settlement !== null
-            ? {
-                width: '100%',
-                // The written marker appears with the text, so the skin stays
-                // clipped through the empty frames instead of painting a box.
-                '&:not(:has([data-announcement-written]))': {
-                  ...visuallyHiddenSx,
-                  '& .MuiAlert-message': { overflow: 'hidden' },
-                },
-              }
-            : {
-                ...visuallyHiddenSx,
-                '& .MuiAlert-message': { overflow: 'hidden' },
-              }
-        }
+        sx={{
+          ...visuallyHiddenSx,
+          '& .MuiAlert-message': { overflow: 'hidden' },
+        }}
       >
         {/* The live role and the empty-first write belong to the shared region
             inside; the Alert carries no role, so the announcement is made
@@ -301,55 +416,84 @@ export function ImpersonationBanner({
           <AnnouncementRegion message={liveText} />
         </Alert>
       </Box>
-      {impersonation !== null && !dismissed && (
+      {impersonation !== null && (
         <Box
           component="section"
           id={regionId}
           aria-label={t('impersonation.regionLabel')}
-          sx={bannerSx}
+          sx={collapsed ? collapsedBannerSx : bannerSx}
         >
-          <Typography component="p" variant="caption" sx={detailsSx}>
-            <Box component="span" sx={{ fontWeight: 600 }}>
-              <ActingAs subject={impersonation.subject} />
-            </Box>
-            {impersonation.tenant !== undefined && (
-              <>
-                <FactSeparator />
-                <Box
-                  component="span"
-                  title={impersonation.tenant}
-                  sx={tenantSx}
-                >
-                  {t('impersonation.tenant', {
-                    tenant: impersonation.tenant,
-                  })}
-                </Box>
-              </>
-            )}
-            {expiry !== null && (
-              <>
-                <FactSeparator />
-                <Box component="span">
-                  {t('impersonation.expiresAt', { expiresAt: expiry })}
-                </Box>
-              </>
-            )}
-            <FactSeparator />
-            <Box component="span">
-              {t('impersonation.managementUnavailable')}
-            </Box>
-          </Typography>
-          <Box sx={controlsSx}>
+          {collapsed ? (
+            <Typography
+              component="p"
+              variant="body2"
+              sx={{
+                ...collapsedDetailsSx,
+                '& time': {
+                  flexShrink: 0,
+                  whiteSpace: 'nowrap',
+                  ...(timeSx ?? {}),
+                },
+              }}
+            >
+              <Box component="span" sx={shortActingAsSx}>
+                <ShortActingAs subject={impersonation.subject} />
+              </Box>
+              {expiryText !== null && timeAttributes !== null && (
+                <>
+                  <FactSeparator compact />
+                  <time {...timeAttributes}>{expiryText}</time>
+                </>
+              )}
+            </Typography>
+          ) : (
+            <Typography
+              component="p"
+              variant="body2"
+              sx={{
+                ...detailsSx,
+                ...(timeSx === undefined ? {} : { '& time': timeSx }),
+              }}
+            >
+              <Box component="span" sx={{ fontWeight: 600 }}>
+                <ActingAs subject={impersonation.subject} />
+              </Box>
+              {impersonation.tenant !== undefined && (
+                <>
+                  <FactSeparator />
+                  <Box
+                    component="span"
+                    title={impersonation.tenant}
+                    sx={tenantSx}
+                  >
+                    {t('impersonation.tenant', {
+                      tenant: impersonation.tenant,
+                    })}
+                  </Box>
+                </>
+              )}
+              {expiryText !== null && timeAttributes !== null && (
+                <>
+                  <FactSeparator />
+                  <time {...timeAttributes}>{expiryText}</time>
+                </>
+              )}
+              <FactSeparator />
+              <Box component="span">
+                {t('impersonation.managementUnavailable')}
+              </Box>
+            </Typography>
+          )}
+          <Box sx={collapsed ? collapsedControlsSx : controlsSx}>
             <Button
-              ref={setEndControl}
               type="button"
               size="small"
-              variant="outlined"
+              variant={collapsed ? 'text' : 'outlined'}
               color="inherit"
               aria-disabled={pending || undefined}
               aria-busy={pending || undefined}
               onClick={guardedEnd}
-              sx={{ px: 0.75 }}
+              sx={{ px: collapsed ? 0.25 : 0.75 }}
             >
               {t(
                 pending
@@ -357,14 +501,20 @@ export function ImpersonationBanner({
                   : 'impersonation.end',
               )}
             </Button>
-            {onDismiss !== undefined && (
+            {onToggleCollapsed !== undefined && (
               <IconButton
                 size="small"
                 color="inherit"
-                aria-label={t('impersonation.hide')}
-                onClick={onDismiss}
+                aria-label={t(
+                  collapsed
+                    ? 'impersonation.expand'
+                    : 'impersonation.collapse',
+                )}
+                aria-expanded={!collapsed}
+                onClick={onToggleCollapsed}
+                sx={collapsed ? { p: 0.25 } : undefined}
               >
-                <HideIcon />
+                <FoldIcon expanded={!collapsed} />
               </IconButton>
             )}
           </Box>

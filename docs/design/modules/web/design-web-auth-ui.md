@@ -21,7 +21,7 @@ auth-ui 是登录组件族，位于 ui-kit 与 auth-core 之上，由[宿主](..
 - `AcceptInvitationScreen` 渲染邀请受理页：读取令牌指向的邀请（acceptView）；宿主报告会话已登录时再读当前账户的资格（eligibility），让未证明受邀地址的访问者在打开页面时就见到证明步骤；受理走 accept。它驱动的不是会话操作，而是宿主交给它的三个邀请操作。落地页对匿名访客公开：先是邀请人与组织，再是受邀角色与打码地址，期限在最后，加宿主给的两个入口，不落成通用登录页。宿主报告已登录时，屏幕写明宿主给出的当前账户并可换一个账户；每种失效的链接都给一条去路。
 - `PasswordResetScreen` 渲染匿名口令重置页：用户选择部署提供的邮箱或短信渠道，提交该渠道的标识，取得验证码后提交验证码与新口令。它驱动的不是会话操作，而是宿主交给它的重置操作；成功不建立会话，屏幕只报告完成，由宿主导航回登录页。**短信渠道的标识用与登录页相同的两部分控件**：国家/地区由选择器选定、本地号码单独输入，提交时组装为 E.164（[REF-itu-t-e164](../../../references.md)）（[ui-kit](design-web-ui-kit.md) 的 `PhoneNumberField` 与 `toE164`）；邮箱渠道是普通邮箱字段。两者都不要求用户自己敲国际区号。“返回登录”在表单阶段（选择渠道、提交标识、验证码与新口令以及“已发送”的等待态）与提交键**同一行**，紧邻提交键左侧，与登录页的“忘记口令”一致；完成态它是唯一的主操作，不可用态它是唯一的次要操作。完成写入落地、宿主未绑 `onDone` 时，这次提交随表单卸载：焦点原在提交键上就交给完成标题（`tabIndex={-1}`，程序化目标，不进 Tab 序列），“返回登录”是它之后的下一站。宿主绑了 `onDone` 由导航后的新页面接手焦点，本屏不移；操作者在写入期间把焦点移到别的仍挂载的控件上，那处停留不抢。发送把 `request` 换成 `sent` 时，标识字段随请求面卸载，焦点交给 `sent` 面的首个控件（验证码框）；只有提交时的焦点仍在原处或已落回文档主体时才移交。“返回登录”与提交键在两段都常驻，操作者在发送在途时把焦点移到它们上，那处停留不抢。
 - `AuthorizeConsentScreen` 渲染授权同意页：客户端程序请求代表当前用户访问时，读出待批准的请求，展示客户端的名字、回跳地址的主机，以及客户端是部署者登记的还是自述的，由用户批准或拒绝，批准时可以把访问限定到本人所属的一个组织（REQ-programmatic-access-001）。它驱动的不是会话操作，而是宿主交给它的两个授权操作；决定落地后把服务端给出的回跳地址交给宿主导航。
-- `ImpersonationBanner` 渲染代为操作期间应用壳顶部栏之下的横幅：谁被代为操作、租户、到期时刻与“结束代为操作”，并带一个隐藏控件。`ImpersonationIndicator` 是顶部栏里的身份指示，代为操作期间始终渲染，同时是横幅的显示开关。`ImpersonationEndMenuItem` 是宿主账户菜单里的“结束代为操作”项。`ImpersonationNoticeProvider` 把 `ImpersonationBanner`、`ImpersonationIndicator` 与 `ImpersonationEndMenuItem` 连到同一个隐藏状态与宿主的同一次结束尝试。`ImpersonationNoticeBanner` 与 `ImpersonationNoticeIndicator` 是读提供者的同名绑定：宿主不必手工把受控属性逐项接上。这些部件都不驱动会话，也不发请求，结束操作由宿主交给提供者。
+- `ImpersonationBanner` 渲染代为操作期间应用壳顶部栏之下的横幅：谁被代为操作、租户、剩余时间与“结束代为操作”，不能整条隐藏，只能收成一行。`ImpersonationIndicator` 是顶部栏里的身份指示，代为操作期间始终渲染，同时是横幅的展开与收起开关。`ImpersonationEndMenuItem` 是宿主账户菜单里的“结束代为操作”项。`ImpersonationNoticeProvider` 把 `ImpersonationBanner`、`ImpersonationIndicator` 与 `ImpersonationEndMenuItem` 连到同一个收起状态与宿主的同一次结束尝试。`ImpersonationNoticeBanner` 与 `ImpersonationNoticeIndicator` 是读提供者的同名绑定：宿主不必手工把受控属性逐项接上。`ImpersonationEndedNotice` 是代为操作结束后宿主在落点页顶部渲染的提示，写明结束方式，可以关闭。这些部件都不驱动会话，也不发请求，结束操作由宿主交给提供者。
 
 驱动会话的组件各持有一个 `session` 属性，会话由宿主传入；`AcceptInvitationScreen` 不驱动会话，它的三个操作经属性的 `invitations` 取用；`PasswordResetScreen` 也不驱动会话，它的重置操作经属性的 `operations` 取用，`session` 只用于取得人机证明；`AuthorizeConsentScreen` 不持 `session`，它的两个操作经属性的 `operations` 取用（见“外部接口契约”）。组件不消费 auth-core 的**钩子**（`useAuthState`、`usePermission`），只经属性调用会话的**操作**：发现读取（`listMethods`、`discoverSso`）即在其列（见“非职责”）。内建文案一律取自 `auth-ui` 命名空间；品牌名（提供方自己的名字）由发现文档带，不进命名空间。
 
@@ -220,15 +220,15 @@ interface SignOutMenuItemProps {
 
 // ImpersonationBanner：代为操作期间应用壳顶部栏之下的横幅。宿主始终挂载它，经
 // `impersonation` 告诉它当前有没有代为操作；结束尝试的状态与操作由宿主持有，经
-// `onEnd`、`pending`、`failureCode`、`successMessage` 交给它。
+// `onEnd`、`pending`、`failureCode` 交给它，结束陈述经 `endedMessage` 交给它。
 interface ImpersonationBannerProps {
   readonly impersonation: ImpersonationBannerState | null // null 即当前没有代为操作
   readonly onEnd: () => void                               // 发起宿主的那一次结束尝试
   readonly pending?: boolean                               // 该尝试在途：结束控件呈不可用并标忙，保持可聚焦
   readonly failureCode?: string | null                     // 该尝试的失败码，渲染在横幅内
-  readonly successMessage?: string | null                  // 该尝试的成功文案，落在常驻 live region
-  readonly dismissed?: boolean                             // 为真时不渲染横幅本体，常驻 live region 不受影响；缺省 false
-  readonly onDismiss?: () => void                          // 给出时横幅渲染「隐藏」控件，缺省则没有该控件
+  readonly endedMessage?: string | null                    // 代为操作消失时落在常驻 live region 的结束陈述；缺省时落通用的结束句
+  readonly collapsed?: boolean                             // 为真时渲染一行的收起形态；缺省 false
+  readonly onToggleCollapsed?: () => void                  // 给出时横幅渲染收起与展开控件，缺省则没有该控件
   readonly regionId?: string                               // 横幅本体的 id，供身份指示的 aria-controls 引用
 }
 
@@ -236,42 +236,41 @@ interface ImpersonationBannerState {
   readonly subject: string     // 被代为操作的账户的显示名，宿主已解析成文本
   readonly tenant?: string     // 代为操作所在租户的展示文本，示范宿主传租户标识；读不到时缺省
   readonly expiresAt?: Date    // 代为操作到期时刻，读不到时缺省
-  readonly grantId?: string    // 代为操作授予的稳定标识，隐藏状态据它判定是否新一次代为操作；读不到时缺省
+  readonly grantId?: string    // 代为操作授予的稳定标识，收起状态据它判定是否新一次代为操作；读不到时缺省
 }
 
-// ImpersonationNoticeProvider：把横幅、身份指示与账户菜单项连到同一个隐藏状态与
+// ImpersonationNoticeProvider：把横幅、身份指示与账户菜单项连到同一个收起状态与
 // 宿主的同一次结束尝试，三个部件都从它读。宿主把它挂在外壳之外。
 interface ImpersonationNoticeProviderProps {
   readonly impersonation: ImpersonationBannerState | null
-  readonly identityKey?: string          // 生效身份的稳定值；变化即复位隐藏
+  readonly identityKey?: string          // 生效身份的稳定值；变化即复位为展开
   readonly onEnd: () => void
   readonly pending?: boolean
   readonly failureCode?: string | null
-  readonly successMessage?: string | null
+  readonly endedMessage?: string | null
   readonly children: ReactNode
 }
 
 // useImpersonationNotice()：在提供者之内返回下面的值，之外返回 null（从不代为操作的外壳）。
 interface ImpersonationNotice {
   readonly impersonation: ImpersonationBannerState | null
-  readonly dismissed: boolean
+  readonly collapsed: boolean
   readonly regionId: string
   readonly pending: boolean
   readonly failureCode: string | null
-  readonly successMessage: string | null
+  readonly endedMessage: string | null
   readonly end: () => void               // 发起共用的结束尝试
-  readonly show: () => void
-  readonly dismiss: () => void           // 隐藏横幅并把焦点移到身份指示
-  readonly toggle: () => void
-  readonly indicatorRef: RefObject<HTMLDivElement | null> // 隐藏时焦点的去处
+  readonly expand: () => void
+  readonly collapse: () => void
+  readonly toggle: () => void            // 在展开与收起之间切换，横幅的控件与身份指示都调它
 }
 
-// ImpersonationIndicator：顶部栏里的身份指示，也是横幅的显示开关。
+// ImpersonationIndicator：顶部栏里的身份指示，也是横幅的展开与收起开关。
 interface ImpersonationIndicatorProps {
   readonly impersonation: ImpersonationBannerState | null // null 时不渲染
-  readonly expanded: boolean                               // 横幅当前是否显示
-  readonly controls?: string                               // 横幅本体的 id，显示时作 aria-controls
-  readonly onToggle: () => void                            // 显示或隐藏横幅，焦点留在指示上
+  readonly expanded: boolean                               // 横幅当前是否展开
+  readonly controls?: string                               // 横幅本体的 id，作 aria-controls
+  readonly onToggle: () => void                            // 展开或收起横幅，焦点留在指示上
   readonly ref?: Ref<HTMLDivElement>
   readonly compact?: boolean                               // 仅图标形态，供窄 chrome（收起侧栏）用；可及名仍为代为操作标签
 }
@@ -283,13 +282,13 @@ interface ImpersonationEndMenuItemProps {
   readonly sx?: SxProps<Theme>           // 并到菜单项根上，宿主用它让内边距与图标位同自己的菜单项一致
 }
 
-// ImpersonationNoticeBanner：读提供者的横幅。隐藏控件由 dismissible 控制（缺省 true）；
+// ImpersonationNoticeBanner：读提供者的横幅。收起与展开控件由 collapsible 控制（缺省 true）；
 // 提供者之外不渲染。
 interface ImpersonationNoticeBannerProps {
-  readonly dismissible?: boolean
+  readonly collapsible?: boolean
 }
 
-// ImpersonationNoticeIndicator：读提供者的身份指示，绑定同一隐藏状态、区域 id 与焦点目标；
+// ImpersonationNoticeIndicator：读提供者的身份指示，绑定同一收起状态与区域 id；
 // 提供者之外不渲染。无属性。
 function ImpersonationNoticeIndicator(): ReactElement | null
 ```
@@ -324,7 +323,7 @@ function ImpersonationNoticeIndicator(): ReactElement | null
 | `SignOutMenuItem` | `session.logout` |
 | `SessionEndedScreen` | 无 |
 
-`AcceptInvitationScreen`、`PasswordResetScreen` 与 `AuthorizeConsentScreen` 不在上表：它们驱动的不是会话操作，而是宿主交给它们的操作，即邀请页的 `invitations.readInvitation` 与 `invitations.acceptInvitation`，重置页的 `PasswordResetOperations`，同意页的 `AuthorizeOperations`。代为操作通告的部件（`ImpersonationBanner`、`ImpersonationIndicator`、`ImpersonationEndMenuItem`、`ImpersonationNoticeBanner`、`ImpersonationNoticeIndicator`、`ImpersonationNoticeProvider`）同样不在上表：它们不持 `session`，状态与操作都由宿主经属性交给提供者（`impersonation`、`identityKey`、`onEnd`、`pending`、`failureCode`、`successMessage`），结束代为操作的 HTTP 在宿主绑定的那次尝试里。
+`AcceptInvitationScreen`、`PasswordResetScreen` 与 `AuthorizeConsentScreen` 不在上表：它们驱动的不是会话操作，而是宿主交给它们的操作，即邀请页的 `invitations.readInvitation` 与 `invitations.acceptInvitation`，重置页的 `PasswordResetOperations`，同意页的 `AuthorizeOperations`。代为操作通告的部件（`ImpersonationBanner`、`ImpersonationIndicator`、`ImpersonationEndMenuItem`、`ImpersonationNoticeBanner`、`ImpersonationNoticeIndicator`、`ImpersonationNoticeProvider`）同样不在上表：它们不持 `session`，状态与操作都由宿主经属性交给提供者（`impersonation`、`identityKey`、`onEnd`、`pending`、`failureCode`、`endedMessage`），结束代为操作的 HTTP 在宿主绑定的那次尝试里。
 
 每个渠道的表单只驱动它那一个方法：`startFlow` 起流程，后续每一步（第二因素、改口令、登记因素、通行密钥仪式）由步进渲染器按 `next.kind` 渲染并交 `session.answerFlow`，直到流程落到完成。一次登录的落地由 auth-core 在同一会话上提交，视图不自己持有登录态。注册表单多一步建号：它先驱动 `session.register`，该操作只返回注册应答、不改变会话快照；随后以同一凭据起一条口令登录流程，登录的推进与落地仍走上面这条管线。因此注册与登录不是同一个操作，注册渠道也不在登录模式的渠道集合里。
 
@@ -496,12 +495,12 @@ sequenceDiagram
 
 决策见 [ADR-web-impersonation-shell](../../../adr/adr-web-impersonation-shell.md)。
 
-1. **宿主始终挂载它，`impersonation` 为 `null` 时只留一个空的 live region。** 没有代为操作时不渲染横幅，不占高度；区域先挂空、代为操作出现时再填入文本，刚结束代为操作的成功文案也留在这个仍挂载的区域里，不随横幅卸载。播报状态下这个区域视觉隐藏，且不得成为可聚焦的滚动区域：键盘用户在横幅槽里的第一次 Tab 落在“结束代为操作”上，不落在看不见的节点上。组件首次挂载时 `impersonation` 已非空（开始代为操作后租户框架新挂载，或代为操作中整页重载）同样先挂空区域、下一 tick 再填入文本，所以这两种情形都播报一次；代为操作中重载时的这次播报是对仍处于代为操作中的提醒，不抑制。结束若发生在别的入口、使横幅所展示的代为操作消失，组件自己在这个区域里落“代为操作已结束”；宿主那次结束尝试自己的成功文案同样落在这里。
-2. **`impersonation` 非空且 `dismissed` 不为真时渲染横幅。** 横幅是带可及名的 `region` 地标，文字说明正在以 `subject` 的身份操作，给出了 `tenant` 与 `expiresAt` 就一并陈述，`tenant` 按原样陈述，它可能是租户标识而不是可读名，并说明代为操作期间管理功能不可用。观看者就是发起者，横幅不陈述发起者。组件不倒计时，也不在到期时自行动作；到期后的重读由宿主负责。版式压低占用的高度：这几句事实作为同一段文字行内流动，不按句分行；结束与隐藏控件及文字同排并靠右，仅在 `xs` 以下另起一行；纵向内边距与正文字号取最小的一档。主体与租户标识各取限宽（主体约 16 个字符宽，租户标识约 24 个字符宽），超出时单行省略，完整值作为 `title`，使值的长短不把控件挤出栏外，也使文字的行数有上界。高度目标按值的长短分两档：主体与租户标识都不被省略时，视口 1280px 的文字单行，高度 40 到 48px，800px 至多两行；值被限宽省略时，1280px 至多两行，800px 至多三行。固定的几句事实不为凑单行而删减：到期时刻与管理功能不可用是操作者在代为操作期间要知道的内容，目标服从内容。
+1. **宿主始终挂载它，`impersonation` 为 `null` 时只留一个空的 live region。** 没有代为操作时不渲染横幅，不占高度；区域先挂空、代为操作出现时再填入文本，代为操作结束时的结束陈述也落在这个仍挂载的区域里，不随横幅卸载。这个区域在任何状态下都视觉隐藏，且不得成为可聚焦的滚动区域：键盘用户在横幅槽里的第一次 Tab 落在“结束代为操作”上，不落在看不见的节点上。组件首次挂载时 `impersonation` 已非空（开始代为操作后租户框架新挂载，或代为操作中整页重载）同样先挂空区域、下一 tick 再填入文本，所以这两种情形都播报一次；代为操作中重载时的这次播报是对仍处于代为操作中的提醒，不抑制。横幅所展示的代为操作消失时（任一入口结束、到期或在别处结束），组件在这个区域里落宿主给出的 `endedMessage`，宿主没有给出时落通用的“代为操作已结束”。距到期不足两分钟时，组件在这里播报一次即将到期（第 2 条）。结束的可见陈述不在横幅里，由宿主在落点页渲染 `ImpersonationEndedNotice`（第 8 条）。
+2. **`impersonation` 非空时渲染横幅，横幅不能整条隐藏，只在展开与收起两种形态之间切换。** 横幅是带可及名的 `region` 地标，文字说明正在以 `subject` 的身份操作，给出了 `tenant` 与 `expiresAt` 就一并陈述，`tenant` 按原样陈述，它可能是租户标识而不是可读名，并说明代为操作期间管理功能不可用。观看者就是发起者，横幅不陈述发起者。给出 `expiresAt` 时横幅陈述剩余时间而不是绝对时刻：按分钟向上取整，不足 1 分钟时写不到 1 分钟，组件在每个分钟边界刷新这一项；绝对时刻作为这一项的 `title`，悬停可见。距到期不足两分钟时，这一项换成即将到期的提示并加粗，常驻区域就此播报一次，同一 `grantId` 只播报一次；两种形态都这样，收起的横幅不因此自动展开。组件不在到期时自行动作，也不提供延长；到期后的重读与结束由宿主负责。版式压低占用的高度：这几句事实作为同一段文字行内流动，不按句分行；结束与收起控件及文字同排并靠右，仅在 `xs` 以下另起一行；纵向内边距取最小的一档，文字用正文字号（`body2`），不用说明文字的字号。主体与租户标识各取限宽（主体约 16 个字符宽，租户标识约 24 个字符宽），超出时单行省略，完整值作为 `title`，使值的长短不把控件挤出栏外，也使文字的行数有上界。高度目标按值的长短分两档：主体与租户标识都不被省略时，视口 1280px 的文字单行，高度 40 到 48px，800px 至多两行；值被限宽省略时，1280px 至多两行，800px 至多三行。固定的几句事实不为凑单行而删减：剩余时间与管理功能不可用是操作者在代为操作期间要知道的内容，目标服从内容。收起形态只占一行：写代谁操作、剩余时间（或即将到期的提示）、结束控件与展开控件，不写租户与管理功能不可用；主体在这一形态的限宽更窄，使 390px 宽的视口里仍是一行。
 3. **“结束代为操作”不依赖 `tenant` 与 `expiresAt`。** 这两项是宿主读状态得来的，读不到时缺省，结束控件照常渲染、照常可用。
-4. **结束是宿主持有的一次写入尝试，所有入口共用它。** 宿主以 ui-kit 的 `useWriteFeedback` 持有这次尝试，横幅的结束控件与账户菜单里的“结束代为操作”项都只调同一个 `onEnd`；`pending`、`failureCode`、`successMessage` 由该尝试派生，经提供者交给两处。在途时两处同时呈不可用并标忙，横幅的结束控件保持可聚焦，不发第二次；兑现即成功，成功文案“代为操作已结束”落在组件自己的常驻区域，与横幅是否被隐藏无关；成功使 `impersonation` 清空、结束控件随之卸载，控件此刻持有焦点就把焦点交给常驻区域里承载这次结束播报的那一段（`tabIndex={-1}`，程序化目标，不进 Tab 序列），控件未持焦点（从账户菜单结束，焦点留在菜单触发件上）或操作者在尝试期间已移开焦点时不抢；抛出即失败，失败码文本只落在横幅内，控件保持可重试，横幅此刻被隐藏时提供者在 `failureCode` 由空变为有值的那一刻复位隐藏状态，使它出现。“当前已无代为操作可结束”（服务端的裸 404）由宿主的尝试当成兑现，组件不认识 HTTP 状态。
-5. **横幅可隐藏，隐藏的是横幅本体；隐藏状态由 `ImpersonationNoticeProvider` 持有。** 给了 `onDismiss` 才渲染“隐藏”控件（图标按钮，可及名“隐藏代为操作提示”）。点击调 `dismiss`，横幅本体卸载，**焦点移到应用栏里的 `ImpersonationIndicator`**，不留在已卸载的控件上。常驻的 live region 与身份指示不受影响，开始与结束的播报照常。隐藏状态是提供者的内存状态，不落任何存储，整页重载复位。下列时刻复位为显示：`grantId` 在两个已读到的值之间变化（同一账户被再次代为操作也算）；`identityKey` 变化；代为操作结束（`impersonation` 变为 `null`）；结束尝试失败。读到 `grantId` 之前做出的隐藏、随后 `grantId` 读到，不复位；同一授予内状态读的重读、标签页重新可见的重读与路由切换也不复位；到期临近不自动再显示。
-6. **身份指示在代为操作期间始终渲染。** `ImpersonationIndicator` 在 `impersonation` 非空时渲染为一个按钮，可见文字“代为操作中”，可及名取这段可见文字，颜色与图标不单独承载含义；`null` 时不渲染。它是披露控件：`aria-expanded` 为横幅是否显示，`aria-controls` 指向横幅，激活调 `onToggle`，焦点留在指示上。它的提示文字随状态在“隐藏代为操作提示”与“显示代为操作提示”之间切换。触屏上的可点击目标不小于 44×44（[布局](design-web-layout.md)）。
+4. **结束是宿主持有的一次写入尝试，所有入口共用它。** 宿主以 ui-kit 的 `useWriteFeedback` 持有这次尝试，横幅的结束控件与账户菜单里的“结束代为操作”项都只调同一个 `onEnd`；`pending`、`failureCode` 由该尝试派生，经提供者交给两处。在途时两处同时呈不可用并标忙，横幅的结束控件保持可聚焦，不发第二次；兑现即成功；成功使 `impersonation` 清空、结束控件随之卸载，宿主给出的结束陈述落在常驻区域（第 1 条）。焦点不由横幅安排：宿主随后把页面带回发起页，焦点按应用内导航的落点规则落定（[route-kit](design-web-route-kit.md)），没有发生导航时由 `ImpersonationEndedNotice` 接住（第 8 条）；抛出即失败，失败码文本只落在横幅内，控件保持可重试，横幅此刻收起时提供者在 `failureCode` 由空变为有值的那一刻把它展开。“当前已无代为操作可结束”（服务端的裸 404）由宿主的尝试当成兑现，组件不认识 HTTP 状态。
+5. **横幅可收成一行，收起状态由 `ImpersonationNoticeProvider` 持有。** 给了 `onToggleCollapsed` 才渲染收起与展开控件：一个图标按钮，`aria-expanded` 为横幅是否展开，可及名随状态说明收起或展开代为操作提示；两种形态里它是同一个元素，激活后焦点留在它上面。收起的是租户、管理功能不可用两项与完整的句子，代谁操作、剩余时间与结束控件始终可见。常驻的 live region 与身份指示不受影响，开始、到期前与结束的播报照常。收起状态是提供者的内存状态，不落任何存储，整页重载复位为展开。下列时刻复位为展开：`grantId` 在两个已读到的值之间变化（同一账户被再次代为操作也算）；`identityKey` 变化；代为操作结束（`impersonation` 变为 `null`）；结束尝试失败。读到 `grantId` 之前做出的收起、随后 `grantId` 读到，不复位；同一授予内状态读的重读、标签页重新可见的重读与路由切换也不复位。横幅不提供整条隐藏：单行版式下隐藏能收回的空间很小，隐藏之后只剩身份指示，操作者容易忘记自己仍以他人身份操作（[ADR-web-impersonation-shell](../../../adr/adr-web-impersonation-shell.md)）。
+6. **身份指示在代为操作期间始终渲染。** `ImpersonationIndicator` 在 `impersonation` 非空时渲染为一个按钮，可见文字“代为操作中”，可及名取这段可见文字，颜色与图标不单独承载含义；`null` 时不渲染。它是披露控件：`aria-expanded` 为横幅是否展开，`aria-controls` 指向横幅，激活调 `onToggle` 在展开与收起之间切换，焦点留在指示上。它的提示文字随状态说明收起或展开代为操作提示。它是可点击的 Chip，触屏（粗指针）上的可点击目标由 ui-kit 主题的触控下限保证不小于 44×44（[布局](design-web-layout.md)），每套主题预设都带这条下限。
 7. **账户菜单在代为操作期间多一项“结束代为操作”。** `ImpersonationEndMenuItem` 在提供者之内且 `impersonation` 非空时渲染，项首是 `ListItemIcon` 图标位，放与身份指示紧凑形态相同的图形，文字是“结束代为操作”，在途时是“正在结束代为操作……”并呈不可用（仍可聚焦）；宿主经 `sx` 让它的内边距与图标位同自己的菜单项一致；激活调共用的 `end`，再调 `onActivate`（宿主用它关闭菜单）；提供者之外或没有代为操作时不渲染。
 
 ### 失败横幅与步骤的推进
@@ -566,9 +565,9 @@ sequenceDiagram
 | 授权请求读取或决定答 401 或 403，或答码 `authn.client_unknown`、`authn.redirect_uri_mismatch` | 结束屏幕，批准与拒绝都不渲染。读取答 401（代为操作身份由门禁答出）与决定答 401（登录状态已不在，重试无济于事）都说明当前登录状态不能批准，需要本人登录后再从程序发起；令牌换来的身份答 403 与决定答 403 同此。`authn.client_unknown` 说明程序无法识别，`authn.redirect_uri_mismatch` 说明回跳地址不在其登记或自述之列，两者在读取或决定任一路答出都请用户回到程序重新发起 |
 | 批准答 400 `authorize-tenant-invalid` | 一条 `role="alert"` 横幅说明所选组织不可用、请改选；选择与批准、拒绝恢复可用，选择保持原样 |
 | 授权请求读取或决定的其它失败 | 一条 `role="alert"` 横幅渲染应答的错误码文本，加一个重试按钮：读取失败时重读，决定失败时批准与拒绝恢复可用 |
-| 代为操作的结束被拒或传输失败（任一结束入口发起） | 横幅内一条 `role="alert"` 渲染应答的错误码文本，结束控件保持可重试；横幅此刻被隐藏时先复位隐藏状态使它出现 |
-| 代为操作的结束尝试兑现 | 渲染“代为操作已结束”的成功文案；横幅随宿主把 `impersonation` 置空而消失，文案留在仍挂载的区域里 |
-| 隐藏横幅 | 横幅本体卸载，焦点移到顶部栏的身份指示；常驻 live region 与身份指示保留 |
+| 代为操作的结束被拒或传输失败（任一结束入口发起） | 横幅内一条 `role="alert"` 渲染应答的错误码文本，结束控件保持可重试；横幅此刻收起时先把它展开 |
+| 代为操作的结束尝试兑现 | 横幅随宿主把 `impersonation` 置空而消失，常驻区域播报宿主给出的结束陈述；可见、可关闭的结束提示由宿主在落点页以 `ImpersonationEndedNotice` 渲染 |
+| 收起横幅 | 横幅收成一行，代谁操作、剩余时间与结束控件保留；焦点留在收起与展开控件上；常驻 live region 与身份指示保留 |
 | 一步答复被拒后，下一次答复成功而流程停在新步骤 | 旧的失败横幅被清掉，不留在新步骤旁 |
 | 通行密钥仪式失败与服务端失败横幅先后出现 | 互斥：出现一条时清掉另一条 |
 | 通行密钥仪式不受支持、被取消、设备已登记或失败 | 一条 `role="alert"` 横幅渲染本包 bundle 里对应情形的文本，不经错误码白名单；通用失败句按登记或登录区分 |
@@ -610,10 +609,11 @@ sequenceDiagram
 | 通行密钥仪式由 `@speed/auth-core/webauthn` 驱动；TOTP 登记 URI 由 `@speed/auth-core/otpauth` 解析并经 ui-kit 的 `TotpEnrollmentPanel` 渲染 | 已实现 | `web/packages/auth-ui/src/internal/flow-step.tsx`；`web/packages/auth-core/src/webauthn.ts`；`web/packages/auth-core/src/otpauth.ts`；`web/packages/ui-kit/src/components/TotpEnrollmentPanel.tsx` |
 | 错误码文本经 i18n 共享解析器（含 `client.http.<status>` 一类） | 已实现 | `web/packages/auth-ui/src/internal/error-text.ts` |
 | 代为操作横幅 `ImpersonationBanner` | 部分实现 | `web/packages/auth-ui/src/ImpersonationBanner.tsx` `ImpersonationBanner`、`ImpersonationBannerProps`、`ImpersonationBannerState` |
-| 横幅的隐藏控件、顶部栏的 `ImpersonationIndicator`、与账户菜单项共用结束尝试 | 部分实现 | `web/packages/auth-ui/src/ImpersonationBanner.tsx` `ImpersonationBanner`、`ImpersonationBannerProps`、`ImpersonationBannerState`；`web/packages/auth-ui/src/ImpersonationNotice.tsx` `ImpersonationNoticeProvider`、`ImpersonationIndicator`、`ImpersonationEndMenuItem`、`useImpersonationNotice` |
+| 横幅的收起控件、顶部栏的 `ImpersonationIndicator`、与账户菜单项共用结束尝试 | 部分实现 | `web/packages/auth-ui/src/ImpersonationBanner.tsx` `ImpersonationBanner`、`ImpersonationBannerProps`、`ImpersonationBannerState`；`web/packages/auth-ui/src/ImpersonationNotice.tsx` `ImpersonationNoticeProvider`、`ImpersonationIndicator`、`ImpersonationEndMenuItem`、`useImpersonationNotice` |
 | 读提供者的横幅与身份指示 | 已实现 | `web/packages/auth-ui/src/ImpersonationNotice.tsx` `ImpersonationNoticeBanner`、`ImpersonationNoticeIndicator`、`ImpersonationNoticeBannerProps` |
 | 登录屏的 `onSignedIn` 带模式与渠道上下文 | 已实现 | `web/packages/auth-ui/src/SignInScreen.tsx` `SignInScreen`、`SignInContext` |
 | 横幅文字行内流动，主体与租户标识限宽省略，行数按值的长短有上界 | 已实现 | `web/packages/auth-ui/src/ImpersonationBanner.tsx` `ImpersonationBanner`、`ImpersonationBannerState` |
+| 横幅写剩余时间（悬停给绝对时刻）、到期前两分钟提示并播报一次、正文字号 | 已实现 | `web/packages/auth-ui/src/ImpersonationBanner.tsx` `ImpersonationBanner` |
 | 注册模式下各渠道的收窄、标题与切换按钮，登录模式的开户说明，短信验证码步骤的拒绝文案与手机号校验失败的焦点 | 已实现 | `web/packages/auth-ui/src/SignInScreen.tsx` `SignInScreen`；`web/packages/auth-ui/src/SMSSignInForm.tsx` `SMSSignInForm` |
 | 口令注册表单 `PasswordRegisterForm`（用户名、邮箱、口令、确认口令；经 `session.register` 建号并自动登录） | 已实现 | `web/packages/auth-ui/src/PasswordRegisterForm.tsx` `PasswordRegisterForm`、`PasswordRegisterFormProps` |
 | 注册模式下 `signup.password.enabled` 的合成“口令注册”渠道与默认选中 | 已实现 | `web/packages/auth-ui/src/SignInScreen.tsx` `SignInScreen`（`PASSWORD_REGISTER_CHANNEL`、`registerVisible`、`renderForm`） |

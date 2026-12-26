@@ -896,72 +896,85 @@ while the decision is in flight, and stay unavailable once it lands.
 ## Impersonation notice
 
 Six pieces over one host-owned state: the visible banner, the provider
-that holds its dismissal, the header chip that toggles it, the
+that holds its collapse state, the header chip that toggles it, the
 account-menu item that ends the impersonation, and the two
 provider-reading bindings -- `ImpersonationNoticeBanner` and
 `ImpersonationNoticeIndicator` -- that wire the banner and the chip to the
-provider's own state, region id and focus target. All of them are pure
-presentation: no session, no hook, no request. The host says whether an
-impersonation is current (`impersonation`, or `null`), starts its one
-end write attempt (`onEnd`), and reports that attempt's state
-(`pending`, `failureCode`, `successMessage`). The banner, the chip and
-the menu item are the same attempt's entry points: while `pending`, the
-banner's control stays focusable, reports `aria-disabled` and `aria-busy`,
-refuses a second activation and is labelled busy, while the menu item is
-disabled and labelled busy.
+provider's own state and region id. All of them are pure presentation: no
+session, no hook, no request. The host says whether an impersonation is
+current (`impersonation`, or `null`), starts its one end write attempt
+(`onEnd`), and reports that attempt's state (`pending`, `failureCode`,
+`endedMessage`). The banner, the chip and the menu item are the same
+attempt's entry points: while `pending`, the banner's control stays
+focusable, reports `aria-disabled` and `aria-busy`, refuses a second
+activation and is labelled busy, while the menu item is disabled and
+labelled busy.
 
 One polite live region is mounted for the banner's whole life, never
-conditionally: empty while idle, filled with the "acting as" announcement
-when the impersonation appears, and with the end confirmation once the
-attempt settles -- so the confirmation outlives the visible banner when
-the host clears `impersonation` after re-reading the session. A visible
-impersonation renders a named `region` landmark stating who the operator
-is acting as, the tenant and expiry when the host read them, and that
-management features are unavailable. The banner adds no live region of
-its own, so the failure alert inside it is announced once.
+conditionally, and always visually hidden: empty while idle, filled with
+the "acting as" announcement when the impersonation appears, with the
+expiring-soon announcement once when the remaining time enters the last two
+minutes, and with the end statement once the impersonation disappears --
+`endedMessage` when the host supplied one, otherwise the generic ended
+sentence. The region never becomes a keyboard stop or a visible bar. A
+visible impersonation renders a named `region` landmark whose text uses the
+body text variant: expanded, it states who the operator is acting as, the
+tenant and the time left when the host read them, and that management
+features are unavailable; collapsed, it is one line naming who the operator
+is acting as, the time left and the end and expand controls, with no tenant
+or management notice. The banner cannot be hidden entirely.
 
-When the end succeeds and the host clears `impersonation`, the end control
-leaves the document. If it held focus at that moment, the banner hands
-focus to the settlement section that stays in the banner slot and carries
-the end announcement -- a programmatic target outside the tab order --
-instead of letting focus fall to the document body. A control that did not
-hold focus (an end from the account menu keeps focus on the menu's
-trigger) or a viewer who moved focus elsewhere during the attempt leaves
-focus where it is.
+When the host supplies `expiresAt`, the banner writes the remaining
+minutes, rounded up, or "less than a minute left" in the final minute, and
+refreshes the value at each minute boundary. The value is a `<time>`
+element carrying the ISO instant in `dateTime` and the exact formatted
+instant in `title`, visible on hover. Within the last two minutes the item
+is a bold expiring-soon warning (the final minute states that less than a
+minute is left), in both forms without expanding a collapsed banner, and
+the live region announces the expiry once for that grant (or that expiry
+instant when no `grantId` is supplied). The component does not act at
+expiry and offers no extension; the host owns expiry and the re-read.
 
-`dismissed` unmounts the visible region but not the live region: the
-host holds the dismissal, and `onDismiss` (the close control, named
-"Hide impersonation notice") reports the click. `ImpersonationIndicator`
-is the compact chip the host mounts in the header's user-menu slot: it
-renders for the whole impersonation, exposes `aria-expanded` and
-`aria-controls`, and toggles the banner; the host moves focus to it when
-the banner is dismissed. `ImpersonationEndMenuItem` is the account menu's
-end entry, reading the same provider state.
+`collapsed` renders the one-line form (default false). Giving
+`onToggleCollapsed` renders the one collapse/expand icon button shared by
+both forms: its `aria-expanded` states whether the banner is expanded, its
+accessible name changes between "collapse" and "expand", and activating it
+keeps focus on the same element. `ImpersonationIndicator` is the compact
+chip the host mounts in the header's user-menu slot: it renders for the
+whole impersonation, exposes `aria-expanded` and `aria-controls`, and
+toggles the banner between expanded and collapsed while focus stays on it.
+`ImpersonationEndMenuItem` is the account menu's end entry, reading the
+same provider state.
 
 The visible notice does not depend on `tenant` or `expiresAt`: those are
-optional, and the end control renders and works without them. A bare 404
+optional, the expiry item is omitted when the host did not read a usable
+instant, and the end control renders and works without them. A bare 404
 meaning "there is no impersonation to end" is the host's concern -- its
 attempt treats that as settled -- and these components inspect no HTTP
 status.
 
 | Prop | Type | Notes |
 |---|---|---|
-| `impersonation` | `ImpersonationBannerState \| null` (required) | `{ subject, tenant?, expiresAt?, grantId? }`; `subject` is the impersonated account's display name, the rest come from the host's status read. A new `grantId` is a new impersonation, which resets a dismissal |
+| `impersonation` | `ImpersonationBannerState \| null` (required) | `{ subject, tenant?, expiresAt?, grantId? }`; `subject` is the impersonated account's display name, the rest come from the host's status read. A new `grantId` is a new impersonation, which resets the collapse state to expanded |
 | `onEnd` | `() => void` (required) | starts the host's one end-impersonation write attempt; its result arrives through the three props below |
 | `pending` | `boolean` | whether the shared attempt is in flight; the end control stays focusable, reports `aria-disabled` and `aria-busy`, refuses activation and is labelled busy |
 | `failureCode` | `string \| null` | the attempt's failure code, rendered inside the banner |
-| `successMessage` | `string \| null` | the attempt's success message, announced in the permanent live region |
-| `dismissed` | `boolean` | unmounts the visible region; the live region stays mounted and keeps announcing |
-| `onDismiss` | `() => void` | renders the close control and reports its activation |
+| `endedMessage` | `string \| null` | the end statement announced in the permanent live region when the impersonation disappears; omitted falls back to the generic ended sentence |
+| `collapsed` | `boolean` | renders the one-line collapsed form; defaults to false |
+| `onToggleCollapsed` | `() => void` | renders the collapse/expand control and toggles the form; omitted removes the control |
 | `regionId` | `string` | the visible region's id, named by the indicator's `aria-controls` |
 
 | Provider / consumer | Props | Notes |
 |---|---|---|
-| `ImpersonationNoticeProvider` | `impersonation`, `identityKey?`, `onEnd`, `pending?`, `failureCode?`, `successMessage?`, `children` | holds the dismissal and the region id; a new grant id between two known values, an identity change, an end or a failed attempt resets the dismissal |
-| `ImpersonationIndicator` | `impersonation`, `expanded`, `controls?`, `onToggle`, `ref?`, `compact?` | the header chip; its visible "Impersonating" text is its accessible name (the tooltip is a description). `compact` renders it icon-only for narrow chrome and moves the label onto `aria-label` |
+| `ImpersonationNoticeProvider` | `impersonation`, `identityKey?`, `onEnd`, `pending?`, `failureCode?`, `endedMessage?`, `children` | holds the collapse state and the region id; a new grant id between two known values, an identity change, an end or a failed attempt resets the collapse to expanded |
+| `ImpersonationIndicator` | `impersonation`, `expanded`, `controls?`, `onToggle`, `ref?`, `compact?` | the header chip; its visible "Impersonating" text is its accessible name (the tooltip is a description) and toggles between expanded and collapsed with focus staying on the chip. `compact` renders it icon-only for narrow chrome and moves the label onto `aria-label` |
 | `ImpersonationEndMenuItem` | `onActivate?`, `divider?`, `sx?` | the account menu's end entry, led by an icon slot; `sx` lets the host align its padding and icon slot with its own items; renders nothing outside an impersonation or the provider |
-| `ImpersonationNoticeBanner` | `dismissible?` | the banner bound to the provider: its impersonation, shared attempt, dismissal state and region id. `dismissible` defaults to true and renders the close control; renders nothing outside the provider |
-| `ImpersonationNoticeIndicator` | — | the header chip bound to the provider's disclosure state, region id and focus ref; renders nothing outside the provider |
+| `ImpersonationNoticeBanner` | `collapsible?` | the banner bound to the provider: its impersonation, shared attempt, collapse state, ended message and region id. `collapsible` defaults to true and renders the collapse/expand control; false removes that control only, while the indicator can still toggle the collapse state; renders nothing outside the provider |
+| `ImpersonationNoticeIndicator` | — | the header chip bound to the provider's collapse state and region id; renders nothing outside the provider |
+
+`useImpersonationNotice()` exposes the same shared state -- `impersonation`,
+`collapsed`, `regionId`, `pending`, `failureCode`, `endedMessage` -- and the
+`end`, `expand`, `collapse` and `toggle` actions.
 
 ## Text and i18n
 
@@ -985,7 +998,7 @@ enforced by registration):
 | `sessionEnded.*` | the session-ended screen: title, description, sign-in-again action |
 | `acceptInvitation.*` | the invitation landing: title, loading notice, the inviter / role / organization sentence and its inviter-only and role-only variants, the organization and masked email and expiry facts, the accept and anonymous sign-in / create-account actions, the retry action, the proof step for an unproved invited address, the accepted confirmation, the member state with its open-organization action, the disabled-organization notice, and the expired, revoked, used, not-found (with its most-recent-email hint), and no-longer-valid states |
 | `authorize.*` | the consent screen: title, loading notice, the client name and registration marker, the redirect host, the organization scope legend, hint, the choose prompt and unrestricted option, approve / deny / retry, the submitted and redirecting notices, and the terminal texts (unrecognized client, redirect mismatch, invalid request, cannot approve, generic read failure) |
-| `impersonation.*` | the impersonation notice: the region name, the acting-as / tenant / expiry statements, the management-unavailable notice, the end action with its ending and ended messages, the hide control's name, and the header chip's visible text with its hide/show hints |
+| `impersonation.*` | the impersonation notice: the region name, the expanded and short acting-as statements, the tenant statement, the remaining-time and expiring-soon statements and announcement, the absolute-expiry title, the management-unavailable notice, the end action with its ending and ended messages, the collapse and expand control names, and the header chip's visible text |
 | `errors.*` | code-to-text answers (see below) |
 
 Hosts reword the kit at bootstrap -- never by editing component text. Two

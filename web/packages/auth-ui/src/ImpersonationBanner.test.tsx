@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { alertClasses } from '@mui/material/Alert'
 import { I18nextProvider, formatInstant } from '@speed/i18n'
@@ -12,6 +12,7 @@ import {
 } from '@speed/ui-kit'
 import { emittedStyleText } from '@speed/test-utils/emitted-css'
 import { TEST_TIME_ZONE } from '@speed/test-utils/render'
+import { restoreRealTimers } from '@speed/test-utils/timers'
 import {
   ImpersonationBanner,
   type ImpersonationBannerState,
@@ -25,25 +26,47 @@ import zhCN from './locales/zh-CN.json' with { type: 'json' }
 
 const SUBJECT = 'Ada Lovelace'
 const TENANT = 'tenant-1'
-const EXPIRES_AT = new Date('2026-10-18T12:30:00Z')
+const EXPIRES_AT = new Date('2099-10-18T12:30:00Z')
+const CLOCK = new Date('2026-10-18T12:00:00Z')
+const MINUTE_MS = 60_000
+const EXPIRING_SOON_MINUTES = '2'
 
 const ACTING_AS_ZH = zhCN.impersonation.actingAs.replace(
   '{{subject}}',
   SUBJECT,
 )
+const ACTING_AS_SHORT_ZH = zhCN.impersonation.actingAsShort.replace(
+  '{{subject}}',
+  SUBJECT,
+)
 const TENANT_ZH = zhCN.impersonation.tenant.replace('{{tenant}}', TENANT)
-const EXPIRY_ZH = zhCN.impersonation.expiresAt.replace(
+const EXPIRING_SOON_ZH = zhCN.impersonation.expiringSoon.replace(
+  '{{minutes}}',
+  EXPIRING_SOON_MINUTES,
+)
+const EXPIRING_ANNOUNCEMENT_ZH =
+  zhCN.impersonation.expiringSoonAnnouncement.replace(
+    '{{minutes}}',
+    EXPIRING_SOON_MINUTES,
+  )
+const EXPIRY_TITLE_ZH = zhCN.impersonation.expiresAt.replace(
   '{{expiresAt}}',
-  formatInstant(EXPIRES_AT, 'zh-CN', { timeZone: TEST_TIME_ZONE, style: 'long' }),
+  formatInstant(EXPIRES_AT, 'zh-CN', {
+    timeZone: TEST_TIME_ZONE,
+    style: 'long',
+  }),
 )
 
-function labelBeforeValue(template: string): string {
-  const placeholder = template.indexOf('{{')
-  return placeholder < 0 ? template : template.slice(0, placeholder)
+function remainingZh(count: number): string {
+  return zhCN.impersonation.remaining_other.replace(
+    '{{count}}',
+    String(count),
+  )
 }
 
-const TENANT_LABEL_ZH = labelBeforeValue(zhCN.impersonation.tenant)
-const EXPIRY_LABEL_ZH = labelBeforeValue(zhCN.impersonation.expiresAt)
+function timeOf(container: HTMLElement): HTMLElement | null {
+  return container.querySelector<HTMLElement>('time')
+}
 
 function isVisuallyHidden(element: Element): boolean {
   for (
@@ -95,8 +118,10 @@ function messageSlotDeclaration(
   return null
 }
 
-function region(container: HTMLElement): HTMLElement | null {
-  return container.querySelector<HTMLElement>('section[aria-label]')
+async function flushFrames(): Promise<void> {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(50)
+  })
 }
 
 describe('ImpersonationBanner', () => {
@@ -111,7 +136,7 @@ describe('ImpersonationBanner', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 
-  it('announces the impersonation and states subject, tenant, expiry and the management notice', async () => {
+  it('announces the impersonation and states subject, tenant, time left and the management notice', async () => {
     renderWithProviders(
       <ImpersonationBanner
         impersonation={{
@@ -131,7 +156,8 @@ describe('ImpersonationBanner', () => {
     })
     expect(notice).toHaveTextContent(ACTING_AS_ZH)
     expect(notice).toHaveTextContent(TENANT_ZH)
-    expect(notice).toHaveTextContent(EXPIRY_ZH)
+    expect(timeOf(notice)).not.toBeNull()
+    expect(timeOf(notice)).toHaveAttribute('title', EXPIRY_TITLE_ZH)
     expect(notice).toHaveTextContent(
       zhCN.impersonation.managementUnavailable,
     )
@@ -157,7 +183,170 @@ describe('ImpersonationBanner', () => {
     })
   })
 
-  it('render the expiry in the host’s display time zone', () => {
+  it('states the remaining minutes rounded up under a time element carrying the absolute instant', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(CLOCK)
+    try {
+      const expiresAt = new Date(CLOCK.getTime() + 5 * MINUTE_MS + 20_000)
+      const { container } = renderWithProviders(
+        <ImpersonationBanner
+          impersonation={{ subject: SUBJECT, expiresAt }}
+          onEnd={() => {}}
+        />,
+      )
+      const time = timeOf(container)
+      expect(time).not.toBeNull()
+      expect(time).toHaveTextContent(remainingZh(6))
+      expect(time).toHaveAttribute('dateTime', expiresAt.toISOString())
+      expect(time).toHaveAttribute(
+        'title',
+        zhCN.impersonation.expiresAt.replace(
+          '{{expiresAt}}',
+          formatInstant(expiresAt, 'zh-CN', {
+            timeZone: TEST_TIME_ZONE,
+            style: 'long',
+          }),
+        ),
+      )
+    } finally {
+      await restoreRealTimers()
+    }
+  })
+
+  it('writes the under-a-minute form when less than a minute remains', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(CLOCK)
+    try {
+      const expiresAt = new Date(CLOCK.getTime() + 59_000)
+      const { container } = renderWithProviders(
+        <ImpersonationBanner
+          impersonation={{ subject: SUBJECT, expiresAt }}
+          onEnd={() => {}}
+        />,
+      )
+      const time = timeOf(container)
+      expect(time).toHaveTextContent(zhCN.impersonation.remainingUnderMinute)
+      expect(time).toHaveAttribute('dateTime', expiresAt.toISOString())
+    } finally {
+      await restoreRealTimers()
+    }
+  })
+
+  it('refreshes the remaining time at each minute boundary', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(CLOCK)
+    try {
+      const expiresAt = new Date(CLOCK.getTime() + 5 * MINUTE_MS)
+      const { container } = renderWithProviders(
+        <ImpersonationBanner
+          impersonation={{ subject: SUBJECT, expiresAt }}
+          onEnd={() => {}}
+        />,
+      )
+      expect(timeOf(container)).toHaveTextContent(remainingZh(5))
+      act(() => {
+        vi.advanceTimersByTime(MINUTE_MS)
+      })
+      expect(timeOf(container)).toHaveTextContent(remainingZh(4))
+      act(() => {
+        vi.advanceTimersByTime(MINUTE_MS)
+      })
+      expect(timeOf(container)).toHaveTextContent(remainingZh(3))
+    } finally {
+      await restoreRealTimers()
+    }
+  })
+
+  it('replaces the remaining time with a bold expiring-soon warning in both forms and does not expand a collapsed banner', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(CLOCK)
+    try {
+      const expiresAt = new Date(CLOCK.getTime() + 3 * MINUTE_MS)
+      const { container, rerender } = renderWithProviders(
+        <ImpersonationBanner
+          impersonation={{ subject: SUBJECT, expiresAt, grantId: 'grant-1' }}
+          onEnd={() => {}}
+          onToggleCollapsed={() => {}}
+        />,
+      )
+      expect(timeOf(container)).toHaveTextContent(remainingZh(3))
+      act(() => {
+        vi.advanceTimersByTime(MINUTE_MS)
+      })
+      expect(timeOf(container)).toHaveTextContent(EXPIRING_SOON_ZH)
+      expect(getComputedStyle(timeOf(container) as HTMLElement).fontWeight).toBe(
+        '600',
+      )
+
+      rerender(
+        <ImpersonationBanner
+          impersonation={{ subject: SUBJECT, expiresAt, grantId: 'grant-1' }}
+          onEnd={() => {}}
+          onToggleCollapsed={() => {}}
+          collapsed
+        />,
+      )
+      const collapsed = screen.getByRole('region', {
+        name: zhCN.impersonation.regionLabel,
+      })
+      expect(timeOf(collapsed)).toHaveTextContent(EXPIRING_SOON_ZH)
+      expect(
+        screen.getByRole('button', { name: zhCN.impersonation.expand }),
+      ).toHaveAttribute('aria-expanded', 'false')
+    } finally {
+      await restoreRealTimers()
+    }
+  })
+
+  it.each([
+    ['with a grant id', 'grant-1'],
+    ['without a grant id', undefined],
+  ] as const)(
+    'announces the expiring-soon warning once on entering the last two minutes %s',
+    async (_label, grantId) => {
+      vi.useFakeTimers()
+      vi.setSystemTime(CLOCK)
+      try {
+        const expiresAt = new Date(CLOCK.getTime() + 3 * MINUTE_MS)
+        const { rerender } = renderWithProviders(
+          <ImpersonationBanner
+            impersonation={{ subject: SUBJECT, expiresAt, grantId }}
+            onEnd={() => {}}
+          />,
+        )
+        await flushFrames()
+        const status = screen.getByRole('status')
+        expect(status).toHaveTextContent(ACTING_AS_ZH)
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(MINUTE_MS)
+        })
+        await flushFrames()
+        expect(status).toHaveTextContent(EXPIRING_ANNOUNCEMENT_ZH)
+        const written = status.querySelector('span')
+
+        rerender(
+          <ImpersonationBanner
+            impersonation={{ subject: SUBJECT, expiresAt, grantId }}
+            onEnd={() => {}}
+          />,
+        )
+        expect(status).toHaveTextContent(EXPIRING_ANNOUNCEMENT_ZH)
+        expect(status.querySelector('span')).toBe(written)
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(MINUTE_MS)
+        })
+        await flushFrames()
+        expect(status).toHaveTextContent(EXPIRING_ANNOUNCEMENT_ZH)
+        expect(status.querySelector('span')).toBe(written)
+      } finally {
+        await restoreRealTimers()
+      }
+    },
+  )
+
+  it('places the absolute expiry, formatted in the host display time zone, in the time element title', () => {
     const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone
     const formatter = (timeZone: string): string =>
       formatInstant(EXPIRES_AT, 'zh-CN', { timeZone, style: 'long' })
@@ -173,13 +362,15 @@ describe('ImpersonationBanner', () => {
     const notice = screen.getByRole('region', {
       name: zhCN.impersonation.regionLabel,
     })
-    expect(notice).toHaveTextContent(
+    expect(timeOf(notice)).toHaveAttribute(
+      'title',
       zhCN.impersonation.expiresAt.replace(
         '{{expiresAt}}',
         formatter('Asia/Tokyo'),
       ),
     )
-    expect(notice).not.toHaveTextContent(
+    expect(timeOf(notice)).not.toHaveAttribute(
+      'title',
       zhCN.impersonation.expiresAt.replace(
         '{{expiresAt}}',
         formatter(browserZone),
@@ -187,7 +378,7 @@ describe('ImpersonationBanner', () => {
     )
   })
 
-  it('names the zone on the operator authorization expiry', () => {
+  it('names the zone on the absolute expiry title', () => {
     const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone
     const longFormatter = (timeZone: string): string =>
       formatInstant(EXPIRES_AT, 'zh-CN', { timeZone, style: 'long' })
@@ -205,13 +396,15 @@ describe('ImpersonationBanner', () => {
     const notice = screen.getByRole('region', {
       name: zhCN.impersonation.regionLabel,
     })
-    expect(notice).toHaveTextContent(
+    expect(timeOf(notice)).toHaveAttribute(
+      'title',
       zhCN.impersonation.expiresAt.replace(
         '{{expiresAt}}',
         longFormatter('Europe/Berlin'),
       ),
     )
-    expect(notice).not.toHaveTextContent(
+    expect(timeOf(notice)).not.toHaveAttribute(
+      'title',
       zhCN.impersonation.expiresAt.replace(
         '{{expiresAt}}',
         longFormatter(browserZone),
@@ -290,8 +483,8 @@ describe('ImpersonationBanner', () => {
     const notice = screen.getByRole('region', {
       name: zhCN.impersonation.regionLabel,
     })
-    expect(notice).not.toHaveTextContent(TENANT_LABEL_ZH)
-    expect(notice).not.toHaveTextContent(EXPIRY_LABEL_ZH)
+    expect(notice).not.toHaveTextContent(TENANT_ZH)
+    expect(timeOf(notice)).toBeNull()
     expect(notice).toHaveTextContent(ACTING_AS_ZH)
 
     await userEvent
@@ -311,7 +504,7 @@ describe('ImpersonationBanner', () => {
       name: zhCN.impersonation.regionLabel,
     })
     expect(notice).toHaveTextContent(ACTING_AS_ZH)
-    expect(notice).not.toHaveTextContent(EXPIRY_LABEL_ZH)
+    expect(timeOf(notice)).toBeNull()
     const end = screen.getByRole('button', { name: zhCN.impersonation.end })
     expect(end).not.toHaveAttribute('aria-disabled', 'true')
     expect(end).toBeEnabled()
@@ -336,7 +529,8 @@ describe('ImpersonationBanner', () => {
       name: zhCN.impersonation.regionLabel,
     })
     expect(notice).toHaveTextContent(ACTING_AS_ZH)
-    expect(notice).toHaveTextContent(
+    expect(timeOf(notice)).toHaveAttribute(
+      'title',
       zhCN.impersonation.expiresAt.replace('{{expiresAt}}', browserExpiry),
     )
     const end = screen.getByRole('button', { name: zhCN.impersonation.end })
@@ -386,37 +580,37 @@ describe('ImpersonationBanner', () => {
     expect(onEnd).toHaveBeenCalledTimes(1)
   })
 
-  it('announces and shows the shared attempt success, and the text outlives the banner', async () => {
+  it('announces endedMessage when the impersonation disappears and keeps the region visually hidden', async () => {
+    const endedMessage = 'You ended impersonating Ada Lovelace.'
     const { rerender } = renderWithProviders(
       <ImpersonationBanner
         impersonation={{ subject: SUBJECT }}
         onEnd={() => {}}
-        successMessage={zhCN.impersonation.ended}
+        endedMessage={endedMessage}
       />,
     )
     const status = screen.getByRole('status')
     expect(status).toHaveTextContent('')
-    await waitFor(() =>
-      expect(status).toHaveTextContent(zhCN.impersonation.ended),
-    )
-    expect(isVisuallyHidden(status)).toBe(false)
+    await waitFor(() => expect(status).toHaveTextContent(ACTING_AS_ZH))
+    expect(status).not.toHaveTextContent(endedMessage)
+    expect(isVisuallyHidden(status)).toBe(true)
 
     rerender(
       <ImpersonationBanner
         impersonation={null}
         onEnd={() => {}}
-        successMessage={zhCN.impersonation.ended}
+        endedMessage={endedMessage}
       />,
     )
     expect(screen.queryByRole('region')).not.toBeInTheDocument()
     await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(
-        zhCN.impersonation.ended,
-      ),
+      expect(screen.getByRole('status')).toHaveTextContent(endedMessage),
     )
+    expect(isVisuallyHidden(screen.getByRole('status'))).toBe(true)
+    expect(screen.getAllByText(endedMessage)).toHaveLength(1)
   })
 
-  it('announces an end that settles outside the banner, without a success message', async () => {
+  it('announces the generic end sentence when no endedMessage is given', async () => {
     function Host() {
       const [impersonation, setImpersonation] =
         useState<ImpersonationBannerState | null>({ subject: SUBJECT })
@@ -443,9 +637,10 @@ describe('ImpersonationBanner', () => {
         zhCN.impersonation.ended,
       ),
     )
+    expect(isVisuallyHidden(screen.getByRole('status'))).toBe(true)
   })
 
-  it('lands focus on the settlement when the end control that started it unmounts', async () => {
+  it('does not move focus to the live region when the end control that started it unmounts', async () => {
     function Host() {
       const [impersonation, setImpersonation] =
         useState<ImpersonationBannerState | null>({ subject: SUBJECT })
@@ -470,10 +665,11 @@ describe('ImpersonationBanner', () => {
       }),
     ).not.toBeInTheDocument()
     const status = screen.getByRole('status')
-    const settlement = status.closest('.MuiAlert-root')?.parentElement
-    expect(settlement).not.toBeNull()
-    await waitFor(() => expect(settlement).toHaveFocus())
-    expect(document.activeElement).not.toBe(document.body)
+    await waitFor(() =>
+      expect(status).toHaveTextContent(zhCN.impersonation.ended),
+    )
+    expect(document.activeElement).not.toBe(status)
+    expect(status).not.toContainElement(document.activeElement as HTMLElement)
   })
 
   it('leaves focus alone when the operator moved it before the impersonation ended', async () => {
@@ -582,85 +778,145 @@ describe('ImpersonationBanner', () => {
     expect(isVisuallyHidden(status)).toBe(true)
   })
 
-  it('unmounts the visible notice on dismissal while the live region stays', async () => {
+  it('keeps the banner mounted when collapsed, showing only the short acting-as line, time left and controls', async () => {
     const { container } = renderWithProviders(
       <ImpersonationBanner
-        impersonation={{ subject: SUBJECT }}
+        impersonation={{
+          subject: SUBJECT,
+          tenant: TENANT,
+          expiresAt: EXPIRES_AT,
+        }}
         onEnd={() => {}}
-        dismissed
-        onDismiss={() => {}}
+        collapsed
+        onToggleCollapsed={() => {}}
         regionId="impersonation-notice"
       />,
     )
-    expect(region(container)).toBeNull()
-    expect(document.getElementById('impersonation-notice')).toBeNull()
-    expect(
-      screen.queryByRole('region', {
-        name: zhCN.impersonation.regionLabel,
-      }),
-    ).not.toBeInTheDocument()
-    await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(ACTING_AS_ZH),
-    )
-  })
-
-  it('announces the end of a dismissed notice too', async () => {
-    function Host() {
-      const [impersonation, setImpersonation] =
-        useState<ImpersonationBannerState | null>({ subject: SUBJECT })
-      return (
-        <>
-          <button type="button" onClick={() => setImpersonation(null)}>
-            end elsewhere
-          </button>
-          <ImpersonationBanner
-            impersonation={impersonation}
-            onEnd={() => {}}
-            dismissed
-            onDismiss={() => {}}
-          />
-        </>
-      )
-    }
-    const user = userEvent.setup()
-    renderWithProviders(<Host />)
-    await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(ACTING_AS_ZH),
-    )
-    await user.click(screen.getByRole('button', { name: 'end elsewhere' }))
-    await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(
-        zhCN.impersonation.ended,
-      ),
-    )
-  })
-
-  it('names the close control and reports its activation', async () => {
-    const onDismiss = vi.fn()
-    renderWithProviders(
-      <ImpersonationBanner
-        impersonation={{ subject: SUBJECT }}
-        onEnd={() => {}}
-        onDismiss={onDismiss}
-      />,
-    )
-    const close = screen.getByRole('button', {
-      name: zhCN.impersonation.hide,
+    const notice = screen.getByRole('region', {
+      name: zhCN.impersonation.regionLabel,
     })
-    await userEvent.setup().click(close)
-    expect(onDismiss).toHaveBeenCalledTimes(1)
+    expect(notice).toBeInTheDocument()
+    expect(document.getElementById('impersonation-notice')).toBe(notice)
+    expect(notice).toHaveTextContent(ACTING_AS_SHORT_ZH)
+    expect(notice).not.toHaveTextContent(ACTING_AS_ZH)
+    expect(notice).not.toHaveTextContent(TENANT_ZH)
+    expect(notice).not.toHaveTextContent(
+      zhCN.impersonation.managementUnavailable,
+    )
+    expect(timeOf(container)).not.toBeNull()
+    expect(
+      screen.getByRole('button', { name: zhCN.impersonation.end }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: zhCN.impersonation.expand }),
+    ).toHaveAttribute('aria-expanded', 'false')
+    expect(notice.firstElementChild).toHaveClass('MuiTypography-body2')
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent(ACTING_AS_ZH),
+    )
   })
 
-  it('renders no close control when the host does not bind a dismissal', () => {
+  it('narrows the bounded subject in the collapsed form', () => {
+    const longSubject = 'Alexandria Konstantinopoulos'
+    renderWithProviders(
+      <ImpersonationBanner
+        impersonation={{ subject: longSubject, tenant: TENANT }}
+        onEnd={() => {}}
+        collapsed
+        onToggleCollapsed={() => {}}
+      />,
+    )
+    const subject = screen.getByText(longSubject)
+    expect(subject).toHaveAttribute('title', longSubject)
+    expect(getComputedStyle(subject)).toMatchObject({
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+      whiteSpace: 'nowrap',
+      verticalAlign: 'bottom',
+    })
+    expect(emittedStyleText()).toMatch(/max-width:\s*min\(8ch,\s*100%\)/)
+  })
+
+  it('uses one collapse control for both forms, with aria-expanded and the matching accessible name, keeping focus on it', async () => {
+    const onToggleCollapsed = vi.fn()
+    const { rerender } = renderWithProviders(
+      <ImpersonationBanner
+        impersonation={{ subject: SUBJECT }}
+        onEnd={() => {}}
+        onToggleCollapsed={onToggleCollapsed}
+      />,
+    )
+    const collapse = screen.getByRole('button', {
+      name: zhCN.impersonation.collapse,
+    })
+    expect(collapse).toHaveAttribute('aria-expanded', 'true')
+    collapse.focus()
+    await userEvent.setup().click(collapse)
+    expect(onToggleCollapsed).toHaveBeenCalledTimes(1)
+    expect(collapse).toHaveFocus()
+
+    rerender(
+      <ImpersonationBanner
+        impersonation={{ subject: SUBJECT }}
+        onEnd={() => {}}
+        onToggleCollapsed={onToggleCollapsed}
+        collapsed
+      />,
+    )
+    const expand = screen.getByRole('button', {
+      name: zhCN.impersonation.expand,
+    })
+    expect(expand).toBe(collapse)
+    expect(expand).toHaveAttribute('aria-expanded', 'false')
+    expect(expand).toHaveFocus()
+  })
+
+  it('renders no control that hides the whole banner', () => {
+    renderWithProviders(
+      <ImpersonationBanner
+        impersonation={{ subject: SUBJECT }}
+        onEnd={() => {}}
+        onToggleCollapsed={() => {}}
+      />,
+    )
+    const buttons = screen.getAllByRole('button')
+    expect(buttons).toHaveLength(2)
+    expect(buttons[0]).toHaveTextContent(zhCN.impersonation.end)
+    expect(buttons[1]).toHaveAttribute(
+      'aria-label',
+      zhCN.impersonation.collapse,
+    )
+  })
+
+  it('renders no collapse control when the host supplies no toggle', () => {
     renderWithProviders(
       <ImpersonationBanner
         impersonation={{ subject: SUBJECT }}
         onEnd={() => {}}
       />,
     )
+    expect(screen.getAllByRole('button')).toHaveLength(1)
     expect(
-      screen.queryByRole('button', { name: zhCN.impersonation.hide }),
+      screen.queryByRole('button', { name: zhCN.impersonation.collapse }),
     ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: zhCN.impersonation.expand }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('sets the banner text in the body text variant instead of caption', () => {
+    renderWithProviders(
+      <ImpersonationBanner
+        impersonation={{ subject: SUBJECT, expiresAt: EXPIRES_AT }}
+        onEnd={() => {}}
+      />,
+    )
+    const notice = screen.getByRole('region', {
+      name: zhCN.impersonation.regionLabel,
+    })
+    const facts = notice.firstElementChild as HTMLElement
+    expect(facts).toHaveClass('MuiTypography-body2')
+    expect(facts).not.toHaveClass('MuiTypography-caption')
   })
 
   it('caps a long tenant identifier on one line, carrying the full value as a title', () => {
@@ -693,7 +949,7 @@ describe('ImpersonationBanner', () => {
           expiresAt: EXPIRES_AT,
         }}
         onEnd={() => {}}
-        onDismiss={() => {}}
+        onToggleCollapsed={() => {}}
       />,
     )
     expect(
@@ -728,7 +984,7 @@ describe('ImpersonationBanner', () => {
           expiresAt: EXPIRES_AT,
         }}
         onEnd={() => {}}
-        onDismiss={() => {}}
+        onToggleCollapsed={() => {}}
       />,
     )
     const notice = screen.getByRole('region', {
@@ -744,15 +1000,18 @@ describe('ImpersonationBanner', () => {
     expect(getComputedStyle(facts as HTMLElement).flexBasis).toBe('0px')
     expect(getComputedStyle(facts as HTMLElement).flexGrow).toBe('1')
     const statements = within(facts as HTMLElement)
+    const time = facts?.querySelector('time') as HTMLElement
+    expect(time).not.toBeNull()
+    expect(time.tagName).toBe('TIME')
     const statementTexts = [
       TENANT_ZH,
-      EXPIRY_ZH,
       zhCN.impersonation.managementUnavailable,
     ]
     for (const text of statementTexts) {
       const node = statements.getByText(text)
       expect(getComputedStyle(node).display).not.toBe('block')
     }
+    expect(getComputedStyle(time).display).not.toBe('block')
     const subject = statements.getByText(SUBJECT)
     expect(getComputedStyle(subject).display).toBe('inline-block')
     expect(
@@ -763,8 +1022,10 @@ describe('ImpersonationBanner', () => {
     )
 
     const end = screen.getByRole('button', { name: zhCN.impersonation.end })
-    const close = screen.getByRole('button', { name: zhCN.impersonation.hide })
-    expect(end.parentElement).toBe(close.parentElement)
+    const collapse = screen.getByRole('button', {
+      name: zhCN.impersonation.collapse,
+    })
+    expect(end.parentElement).toBe(collapse.parentElement)
     const controls = end.parentElement as HTMLElement
     expect(controls.parentElement).toBe(notice)
     expect(getComputedStyle(controls).marginLeft).not.toBe('auto')
@@ -783,35 +1044,7 @@ describe('ImpersonationBanner', () => {
     expect(belowXs?.[1]).toContain('flex-basis:100%')
   })
 
-  function ClearableHost() {
-    const [impersonation, setImpersonation] =
-      useState<ImpersonationBannerState | null>({ subject: SUBJECT })
-    return (
-      <>
-        <button type="button" onClick={() => setImpersonation(null)}>
-          clear
-        </button>
-        <ImpersonationBanner
-          impersonation={impersonation}
-          onEnd={async () => {}}
-        />
-      </>
-    )
-  }
-
-  it('confirms the end while the banner is still mounted, and the confirmation outlives an explicit clear', async () => {
-    const user = userEvent.setup()
-    renderWithProviders(<ClearableHost />)
-    await user.click(screen.getByRole('button', { name: 'clear' }))
-    await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(
-        zhCN.impersonation.ended,
-      ),
-    )
-    expect(screen.queryByRole('region')).not.toBeInTheDocument()
-  })
-
-  it('passes axe with no violations while the banner is shown', async () => {
+  it('passes axe with no violations while the banner is expanded', async () => {
     renderWithProviders(
       <div>
         <h1>Page</h1>
@@ -822,7 +1055,7 @@ describe('ImpersonationBanner', () => {
             expiresAt: EXPIRES_AT,
           }}
           onEnd={() => {}}
-          onDismiss={() => {}}
+          onToggleCollapsed={() => {}}
           regionId="impersonation-notice"
         />
       </div>,
@@ -830,15 +1063,19 @@ describe('ImpersonationBanner', () => {
     await expectNoAxeViolations()
   })
 
-  it('passes axe with no violations while the notice is dismissed', async () => {
+  it('passes axe with no violations while the notice is collapsed', async () => {
     renderWithProviders(
       <div>
         <h1>Page</h1>
         <ImpersonationBanner
-          impersonation={{ subject: SUBJECT }}
+          impersonation={{
+            subject: SUBJECT,
+            tenant: TENANT,
+            expiresAt: EXPIRES_AT,
+          }}
           onEnd={() => {}}
-          dismissed
-          onDismiss={() => {}}
+          collapsed
+          onToggleCollapsed={() => {}}
           regionId="impersonation-notice"
         />
       </div>,

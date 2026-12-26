@@ -330,17 +330,22 @@
   "impersonation": {
     "regionLabel": "Impersonation notice",
     "actingAs": "You are operating as {{subject}}.",
+    "actingAsShort": "Acting as {{subject}}",
     "accountUnavailable": "Account unavailable",
     "tenant": "Organization: {{tenant}}",
-    "expiresAt": "This impersonation ends at {{expiresAt}}.",
+    "expiresAt": "Ends at {{expiresAt}}",
+    "remaining_one": "{{count}} minute left",
+    "remaining_other": "{{count}} minutes left",
+    "remainingUnderMinute": "Less than a minute left",
+    "expiringSoon": "Ends within {{minutes}} minutes",
+    "expiringSoonAnnouncement": "This impersonation ends within {{minutes}} minutes, and you will then be back in your own account.",
     "managementUnavailable": "Management features are unavailable while you are impersonating.",
     "end": "End impersonation",
     "ending": "Ending impersonation…",
     "ended": "Impersonation ended.",
-    "hide": "Hide impersonation notice",
     "impersonating": "Impersonating",
-    "hideHint": "Hide the impersonation notice",
-    "showHint": "Show the impersonation notice"
+    "collapse": "Collapse the impersonation notice",
+    "expand": "Expand the impersonation notice"
   },
   "throttle": {
     "retryAfter": "Too many attempts. Try again in {{seconds}} seconds.",

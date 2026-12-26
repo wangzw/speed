@@ -5,7 +5,8 @@ import userEvent from '@testing-library/user-event'
 import MenuList from '@mui/material/MenuList'
 import type { SxProps, Theme } from '@mui/material/styles'
 import { I18nextProvider } from '@speed/i18n'
-import { AppThemeProvider } from '@speed/ui-kit'
+import { themePresets } from '@speed/theme-presets'
+import { AppThemeProvider, createAppTheme } from '@speed/ui-kit'
 import {
   ImpersonationEndMenuItem,
   ImpersonationIndicator,
@@ -20,11 +21,12 @@ import type { ImpersonationBannerState } from './ImpersonationBanner.js'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
 
 const SUBJECT = 'Ada Lovelace'
+const TENANT = 'tenant-1'
 const GRANT_ID = 'grant-1'
 
 const IMPERSONATION: ImpersonationBannerState = {
   subject: SUBJECT,
-  tenant: 'tenant-1',
+  tenant: TENANT,
   grantId: GRANT_ID,
 }
 
@@ -33,6 +35,7 @@ interface HostProps {
   readonly identityKey?: string
   readonly pending?: boolean
   readonly failureCode?: string | null
+  readonly endedMessage?: string | null
   readonly onEnd?: () => void
   readonly compact?: boolean
   readonly endItemSx?: SxProps<Theme>
@@ -46,8 +49,12 @@ function Probe(): ReactElement {
   return (
     <>
       <div id={notice.regionId}>notice</div>
-      <button type="button" onClick={notice.dismiss}>
-        dismiss
+      <span data-testid="collapsed">{String(notice.collapsed)}</span>
+      <button type="button" onClick={notice.collapse}>
+        collapse
+      </button>
+      <button type="button" onClick={notice.expand}>
+        expand
       </button>
     </>
   )
@@ -65,10 +72,9 @@ function Chip({
   return (
     <ImpersonationIndicator
       impersonation={notice.impersonation}
-      expanded={!notice.dismissed}
+      expanded={!notice.collapsed}
       controls={notice.regionId}
       onToggle={notice.toggle}
-      ref={notice.indicatorRef}
       compact={compact}
     />
   )
@@ -79,6 +85,7 @@ function Host({
   identityKey,
   pending,
   failureCode = null,
+  endedMessage = null,
   onEnd = () => {},
   compact = false,
   endItemSx,
@@ -89,6 +96,7 @@ function Host({
       identityKey={identityKey}
       pending={pending}
       failureCode={failureCode}
+      endedMessage={endedMessage}
       onEnd={onEnd}
     >
       <h1>Page</h1>
@@ -140,7 +148,7 @@ describe('ImpersonationIndicator', () => {
     expect(chip).toHaveAttribute('aria-controls')
   })
 
-  it('toggles the notice on activation and keeps focus on the chip', async () => {
+  it('toggles between expanded and collapsed on activation and keeps focus on the chip', async () => {
     const user = userEvent.setup()
     renderHost({ impersonation: IMPERSONATION })
     const chip = screen.getByRole('button', {
@@ -157,7 +165,7 @@ describe('ImpersonationIndicator', () => {
     expect(chip).toHaveFocus()
   })
 
-  it('describes the chip with the hide hint while expanded and the show hint while collapsed', async () => {
+  it('describes the chip with the collapse hint while expanded and the expand hint while collapsed', async () => {
     const user = userEvent.setup()
     renderHost({ impersonation: IMPERSONATION })
     const chip = screen.getByRole('button', {
@@ -166,7 +174,7 @@ describe('ImpersonationIndicator', () => {
     await user.hover(chip)
     expect(
       await screen.findByRole('tooltip', {
-        name: zhCN.impersonation.hideHint,
+        name: zhCN.impersonation.collapse,
       }),
     ).toBeInTheDocument()
 
@@ -178,20 +186,9 @@ describe('ImpersonationIndicator', () => {
     await user.hover(chip)
     expect(
       await screen.findByRole('tooltip', {
-        name: zhCN.impersonation.showHint,
+        name: zhCN.impersonation.expand,
       }),
     ).toBeInTheDocument()
-  })
-
-  it('is the focus target a dismissal moves to', async () => {
-    const user = userEvent.setup()
-    renderHost({ impersonation: IMPERSONATION })
-    await user.click(screen.getByRole('button', { name: 'dismiss' }))
-    expect(
-      screen.getByRole('button', {
-        name: zhCN.impersonation.impersonating,
-      }),
-    ).toHaveFocus()
   })
 
   it('renders nothing while no impersonation is active', () => {
@@ -276,13 +273,13 @@ describe('provider-reading consumers', () => {
   interface BoundProps {
     readonly impersonation: ImpersonationBannerState | null
     readonly onEnd?: () => void
-    readonly dismissible?: boolean
+    readonly collapsible?: boolean
   }
 
   function renderBound({
     impersonation,
     onEnd = () => {},
-    dismissible,
+    collapsible,
   }: BoundProps) {
     const i18n = createAuthUiI18n()
     return render(
@@ -294,7 +291,7 @@ describe('provider-reading consumers', () => {
           >
             <h1>Page</h1>
             <ImpersonationNoticeIndicator />
-            <ImpersonationNoticeBanner dismissible={dismissible} />
+            <ImpersonationNoticeBanner collapsible={collapsible} />
           </ImpersonationNoticeProvider>
         </AppThemeProvider>
       </I18nextProvider>,
@@ -314,27 +311,52 @@ describe('provider-reading consumers', () => {
     expect(chip()).toHaveAttribute('aria-controls', region.id)
   })
 
-  it('dismiss the banner from its close control and move focus to the chip', async () => {
+  it('collapse the banner from its control, keeping it on screen and focus on the control', async () => {
     const user = userEvent.setup()
     renderBound({ impersonation: IMPERSONATION })
-    await user.click(
-      screen.getByRole('button', { name: zhCN.impersonation.hide }),
+    const collapse = screen.getByRole('button', {
+      name: zhCN.impersonation.collapse,
+    })
+    await user.click(collapse)
+    const region = screen.getByRole('region', {
+      name: zhCN.impersonation.regionLabel,
+    })
+    expect(region).toBeInTheDocument()
+    expect(region).not.toHaveTextContent(
+      zhCN.impersonation.tenant.replace('{{tenant}}', TENANT),
     )
-    expect(
-      screen.queryByRole('region', { name: zhCN.impersonation.regionLabel }),
-    ).not.toBeInTheDocument()
+    expect(region).toHaveTextContent(
+      zhCN.impersonation.actingAsShort.replace('{{subject}}', SUBJECT),
+    )
     expect(chip()).toHaveAttribute('aria-expanded', 'false')
-    expect(chip()).toHaveFocus()
+    expect(chip()).not.toHaveAttribute('aria-controls')
+    const expand = screen.getByRole('button', {
+      name: zhCN.impersonation.expand,
+    })
+    expect(expand).toBe(collapse)
+    expect(expand).toHaveFocus()
   })
 
-  it('omit the close control when the host makes the notice non-dismissible', () => {
-    renderBound({ impersonation: IMPERSONATION, dismissible: false })
+  it('omit the collapse control when the host makes the notice non-collapsible', async () => {
+    const user = userEvent.setup()
+    renderBound({ impersonation: IMPERSONATION, collapsible: false })
     expect(
-      screen.queryByRole('button', { name: zhCN.impersonation.hide }),
+      screen.queryByRole('button', { name: zhCN.impersonation.collapse }),
     ).not.toBeInTheDocument()
     expect(
+      screen.queryByRole('button', { name: zhCN.impersonation.expand }),
+    ).not.toBeInTheDocument()
+    const region = screen.getByRole('region', {
+      name: zhCN.impersonation.regionLabel,
+    })
+    expect(region).toBeInTheDocument()
+    await user.click(chip())
+    expect(chip()).toHaveAttribute('aria-expanded', 'false')
+    expect(
       screen.getByRole('region', { name: zhCN.impersonation.regionLabel }),
-    ).toBeInTheDocument()
+    ).not.toHaveTextContent(
+      zhCN.impersonation.tenant.replace('{{tenant}}', TENANT),
+    )
   })
 
   it('start the shared end attempt from the banner', async () => {
@@ -361,11 +383,11 @@ describe('provider-reading consumers', () => {
   })
 })
 
-describe('dismissal reset', () => {
-  const dismiss = async (): Promise<void> => {
+describe('collapse reset', () => {
+  const collapse = async (): Promise<void> => {
     await userEvent
       .setup()
-      .click(screen.getByRole('button', { name: 'dismiss' }))
+      .click(screen.getByRole('button', { name: 'collapse' }))
   }
 
   const chip = (): HTMLElement =>
@@ -376,7 +398,7 @@ describe('dismissal reset', () => {
       impersonation: IMPERSONATION,
       identityKey: 'account-1',
     })
-    await dismiss()
+    await collapse()
     expect(chip()).toHaveAttribute('aria-expanded', 'false')
 
     rerenderHost({
@@ -391,7 +413,7 @@ describe('dismissal reset', () => {
       impersonation: IMPERSONATION,
       identityKey: 'account-1',
     })
-    await dismiss()
+    await collapse()
     expect(chip()).toHaveAttribute('aria-expanded', 'false')
 
     rerenderHost({
@@ -401,12 +423,12 @@ describe('dismissal reset', () => {
     expect(chip()).toHaveAttribute('aria-expanded', 'true')
   })
 
-  it('resets when the impersonation ends, so the next one starts visible', async () => {
+  it('resets when the impersonation ends, so the next one starts expanded', async () => {
     const { rerenderHost } = renderHost({
       impersonation: IMPERSONATION,
       identityKey: 'account-1',
     })
-    await dismiss()
+    await collapse()
     rerenderHost({ impersonation: null, identityKey: 'account-1' })
     expect(
       screen.queryByRole('button', {
@@ -423,7 +445,7 @@ describe('dismissal reset', () => {
 
   it('resets when the shared attempt reports a failure', async () => {
     const { rerenderHost } = renderHost({ impersonation: IMPERSONATION })
-    await dismiss()
+    await collapse()
     expect(chip()).toHaveAttribute('aria-expanded', 'false')
 
     rerenderHost({
@@ -433,17 +455,31 @@ describe('dismissal reset', () => {
     expect(chip()).toHaveAttribute('aria-expanded', 'true')
   })
 
+  it('collapses without moving focus', async () => {
+    const user = userEvent.setup()
+    renderHost({ impersonation: IMPERSONATION })
+    const control = screen.getByRole('button', { name: 'collapse' })
+    control.focus()
+    expect(control).toHaveFocus()
+    await user.click(control)
+    expect(chip()).toHaveAttribute('aria-expanded', 'false')
+    expect(control).toHaveFocus()
+    expect(
+      screen.getByTestId('collapsed'),
+    ).toHaveTextContent('true')
+  })
+
   it('has no axe violations with the chip and the account-menu item', async () => {
     renderHost({ impersonation: IMPERSONATION })
     await expectNoAxeViolations()
   })
 
-  it('keeps the dismissal through a re-read of the same grant', async () => {
+  it('keeps the collapse through a re-read of the same grant', async () => {
     const { rerenderHost } = renderHost({
       impersonation: IMPERSONATION,
       identityKey: 'account-1',
     })
-    await dismiss()
+    await collapse()
     rerenderHost({
       impersonation: { ...IMPERSONATION },
       identityKey: 'account-1',
@@ -451,12 +487,12 @@ describe('dismissal reset', () => {
     expect(chip()).toHaveAttribute('aria-expanded', 'false')
   })
 
-  it('does not reset when the grant id arrives after the dismissal', async () => {
+  it('does not reset when the grant id arrives after the collapse', async () => {
     const { rerenderHost } = renderHost({
       impersonation: { subject: SUBJECT },
       identityKey: 'account-1',
     })
-    await dismiss()
+    await collapse()
     expect(chip()).toHaveAttribute('aria-expanded', 'false')
 
     rerenderHost({
@@ -465,4 +501,22 @@ describe('dismissal reset', () => {
     })
     expect(chip()).toHaveAttribute('aria-expanded', 'false')
   })
+})
+
+describe('indicator chip touch target across theme presets', () => {
+  for (const preset of themePresets) {
+    it(`keeps the clickable chip's coarse-pointer touch floor in the ${preset.id} preset`, () => {
+      const { theme } = createAppTheme(preset.tokens)
+      const root = theme.components?.MuiChip?.styleOverrides?.root as
+        | Record<string, unknown>
+        | undefined
+      const coarse = root?.['@media (pointer: coarse)'] as
+        | Record<string, unknown>
+        | undefined
+      expect(coarse?.['&.MuiChip-clickable']).toMatchObject({
+        minWidth: 44,
+        minHeight: 44,
+      })
+    })
+  }
 })
