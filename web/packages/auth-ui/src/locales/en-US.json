@@ -336,6 +336,7 @@
     "tenant": "Organization: {{tenant}}",
     "expiresAt": "Ends at {{expiresAt}}",
     "remaining_one": "{{count}} minute left",
+    "remaining_many": "{{count}} minutes left",
     "remaining_other": "{{count}} minutes left",
     "remainingUnderMinute": "Less than a minute left",
     "expiringSoon": "Ends within {{minutes}} minutes",

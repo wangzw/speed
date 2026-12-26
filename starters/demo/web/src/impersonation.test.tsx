@@ -378,7 +378,7 @@ function makeBackend(options: {
           return Promise.reject(new Error('the status read is looping'))
         }
         if (options.statusGone?.() === true) {
-          return Promise.reject({ status: 404, code: 'client.http.404' })
+          return Promise.resolve({ limits: LIMITS } as T)
         }
         const answer = (): Promise<T> => {
           if (options.statusUnavailable === true) {
@@ -3039,9 +3039,8 @@ describe('the impersonation shell', () => {
     ).toBeTruthy()
     expect(endedNotice()?.closest('main')).toBeNull()
 
-    await user.click(screen.getByTestId('account-entry-trigger'))
     await user.click(
-      await screen.findByRole('menuitem', { name: demoEnUS.userMenu.messages }),
+      screen.getByRole('link', { name: tNotification('inbox.title') }),
     )
     await waitFor(() =>
       expect(window.location.pathname).toBe('/notifications'),

@@ -336,6 +336,7 @@
     "tenant": "组织：{{tenant}}",
     "expiresAt": "{{expiresAt}}到期",
     "remaining_one": "剩余{{count}}分钟",
+    "remaining_many": "剩余{{count}}分钟",
     "remaining_other": "剩余{{count}}分钟",
     "remainingUnderMinute": "剩余不到1分钟",
     "expiringSoon": "将在{{minutes}}分钟内到期",
