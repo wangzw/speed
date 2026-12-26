@@ -748,6 +748,7 @@ graph TD
 | 组织管理面的写被 403 `authz.protected` 拒绝（受保护的域，或调用方删除自己的租户管理员绑定） | 渲染受保护文案 `errors.authz.protected`，不渲染为权限不足；文案不区分原因：受保护的域与调用方删除自己的租户管理员绑定这两类拒绝共用同一条文案，界面不指明是哪一种 |
 | 组织管理面的设置写被 403 `settings.protected` 拒绝（宿主拒绝该租户的设置写） | 渲染受保护文案 `errors.settings.protected`，不渲染为权限不足；该拒绝说明租户的设置写受宿主保护，不是调用方少一个权限 |
 | 成员写要停用调用者自己的成员关系 | 页面在确认前就让停用控件呈不可用（仍可聚焦）并说明原因；服务端兜底的 409 `cannot-suspend-self` 渲染 `errors.authn.cannot_suspend_self`，成员状态不变 |
+| 账户写要删除或停用调用者自己的账户 | 服务端答 409 `cannot-delete-self`、`cannot-disable-self`，页面在发起处的结果区渲染 `errors.authn.cannot_delete_self`、`errors.authn.cannot_disable_self`，不渲染为通用失败，账户不变 |
 | 移除成员被 409 `authn.conflict` 拒绝（会让租户不再有租户管理员） | 面板渲染“本组织至少保留一名管理员”的文案（`members.lastAdminConflict`），不渲染成权限不足；成员与绑定不变 |
 | 签发邀请的邮件投递为 `failed` 或 `not_configured` | 不是写入失败：一次性面板仍显示链接与令牌，投递三态说明邮件未发出或未配置，邀请已成立 |
 | 撤销或重发邀请答 409 `authn.invitation_terminal`（邀请已离开待接受） | 写入未生效；页面重读邀请列表，用服务端判定的状态替换这条陈旧的行；撤销时若该行因此离开当前筛选，重读后焦点移到邀请区标题 |
@@ -944,4 +945,5 @@ graph TD
 | 共享状态标签（成员表与邀请表同一组件，终态可带时间脚注；待接受 `info`、已接受 `success`、已过期与已撤销 `default`） | 已实现 | `web/packages/admin-ui/src/internal/status-tag.tsx` `StatusTag`、`StatusTone`；`web/packages/admin-ui/src/OrganizationMembersPage.tsx` `OrganizationMembersPage`；`web/packages/admin-ui/src/InvitationsPage.tsx` `InvitationsPage` |
 | 邀请邮件投递三态与一次性链接关闭确认（只有持有链接的面板关闭才确认；两个邀请页面） | 已实现 | `web/packages/admin-ui/src/OrganizationMembersPage.tsx` `OrganizationMembersPage`；`web/packages/admin-ui/src/InvitationsPage.tsx` `InvitationLinkNotice`；`web/packages/admin-ui/src/locales/zh-CN.json`、`en-US.json` `invitations.issued.delivery.*` |
 | `authn.cannot_suspend_self` 与最后一名管理员冲突的失败文案 | 已实现 | `web/packages/admin-ui/src/internal/error-text.ts` `ERROR_TEXT_CODES`；`web/packages/admin-ui/src/locales/zh-CN.json`、`en-US.json` `errors.authn.cannot_suspend_self`、`members.cannotSuspendSelf`、`members.lastAdminConflict`；`web/packages/i18n/src/platform-errors/locales/zh-CN.json`、`en-US.json` |
+| `authn.cannot_delete_self`、`authn.cannot_disable_self` 的失败文案 | 已实现 | `web/packages/admin-ui/src/internal/error-text.ts` `ERROR_TEXT_CODES`；`web/packages/admin-ui/src/locales/zh-CN.json`、`en-US.json` `errors.authn.cannot_delete_self`、`errors.authn.cannot_disable_self`；`web/packages/i18n/src/platform-errors/locales/zh-CN.json`、`en-US.json` |
 | 绑定／解绑成功后同时失效成员读（角色列与面板不互相落后），成员读保留上一页直到新页落定 | 已实现 | `web/packages/admin-ui/src/organization-operations.tsx` `organizationAdminOperations`、`invalidateTenantMembers`；`web/packages/admin-ui/src/operations.tsx` `useMembers`（`keepPreviousPageWithinTenant`，`src/internal/keep-previous-page.ts`） |

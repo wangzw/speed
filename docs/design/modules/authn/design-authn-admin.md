@@ -177,10 +177,10 @@ type ScopeGuard interface {
 | 组 | 方法 路径 | 动作 | 额外要求 |
 |---|---|---|---|
 | 账户 | `GET\|POST B/accounts` | `account.read`、`account.create` | 列表键集分页（`Accounts.List`），可按状态、种类、标识前缀、显示名前缀过滤，标识前缀精确到一种标识类型；列表的查询参数是封闭集，出现集合外的参数即 400，已接受的过滤给空值即不过滤（显示名前缀按字节前缀、大小写敏感，不是合法 UTF-8 即 400；标识前缀按该类标识的存储形式规范化，不足 3 个字符或不合该类前缀的形状即 400，用户名前缀形状不合答 `username-invalid`，其余答 `bad-request`，都不记 `Error`）；创建只建用户账户，`kind` 给出 `service` 答 400 `bad-request`，服务账户经 `authn.serviceaccount` 的路由建立；创建的账户必须带一个合法用户名；没有用户名的请求在写入之前 400，不留下无法以口令登录的账户；邮箱已被别的账户预留或持有答 409 `email-taken`；服务账户以服务密钥认证，不带用户名、邮箱、手机号、`mfa_required`、口令、口令哈希与外部绑定，`AccountAdmin.Create` 对种类 `service` 带其中任何一项同答 `authn.ErrInvalidArgument`，管理路由答 400 `bad-request`，在写入之前拒绝且不写任何账户、标识或联系方式预留行；强制审计 |
-| 账户 | `GET\|PATCH\|DELETE B/accounts/:id` | `account.read`、`account.update`、`account.delete` | `PATCH` 改显示名、属性与 `protected`（`SetDisplayName`、`SetAttributes`、`SetProtected`）；删除要新鲜的本地多因素；删除用户账户时审计在提交之后尽力写，事务失败补一条 `failed` 行；删除 `service` 种账户时与其余写一样在动作之前写强制档审计，写不成答 503，账户不删（REQ-service-account-034）；账户拥有活跃业务组织时删除答 409 `account-organization-owner`；其余写强制审计 |
+| 账户 | `GET\|PATCH\|DELETE B/accounts/:id` | `account.read`、`account.update`、`account.delete` | `PATCH` 改显示名、属性与 `protected`（`SetDisplayName`、`SetAttributes`、`SetProtected`）；删除要新鲜的本地多因素；删除用户账户时审计在提交之后尽力写，事务失败补一条 `failed` 行；删除 `service` 种账户时与其余写一样在动作之前写强制档审计，写不成答 503，账户不删（REQ-service-account-034）；账户拥有活跃业务组织时删除答 409 `account-organization-owner`；删除的对象就是生效调用者时答 409 `cannot-delete-self`，不写审计、不删账户，另一位运营者删除他不受这条限制；其余写强制审计 |
 | 因素与口令 | `POST B/accounts/:id/password` | `account.update` | 管理员提交临时口令，放在请求体里，从不回显、不进日志与审计，缺省置 `must_change`；不要求账户已有口令，账户没有口令时它就是首个口令；发起者新鲜的本地多因素且 `MFA.Seasoned`；目标为服务账户时在强度核验之后、强制审计与写入之前答 409 `service-account-no-login`，不改变任何事实；强制审计；成功后撤销该账户的全部会话 |
 | 账户 | `POST B/accounts/:id/identifiers`、`DELETE B/accounts/:id/identifiers/:identifier` | `account.update` | 添加用户名（登录名）与管理员断言的邮箱；邮箱是新的或尚未证明时 `verified_via` 写 `admin`，已有证明的同值行保留原证明；管理员断言的邮箱登记为联系方式，不使它成为登录方式，也不在证明之前作默认联系地址；归属视为未证明直到本人以证明渠道证明，登录方式仍由持有人另选；邮箱已被别的账户预留或持有答 409 `email-taken`；删除用户名答 409 `username-immutable`（`ErrUsernameImmutable`），删除不生效，这条规则先于下一条；删除带口令凭据账户的最后一个被选作登录方式的已验证邮箱答 409 `login-identifier-required`；删除任何标识后账户若不再持有口令凭据、被选作登录方式的已验证手机号与外部身份中的任何一种，答 409 `last-login-method`（`ErrLastLoginMethod`），通行密钥不算，未验证的手机号也不算；目标为服务账户时在 `Decider` 之后、强制审计与写入之前答 409 `service-account-no-login`，不改变任何事实；强制审计 |
-| 账户 | `POST B/accounts/:id/status` | `account.disable` | 新鲜的本地多因素；强制审计；目标是服务账户而取值为 `active` 时，在强制审计之前答 400 `bad-request`，状态不变，服务账户的启用经 `authn.serviceaccount` 的路由（REQ-service-account-045）；账户拥有活跃业务组织时停用答 409 `account-organization-owner`；停用后同步清理会话（`AccountLifecycle`），清理失败 503，重试幂等 |
+| 账户 | `POST B/accounts/:id/status` | `account.disable` | 新鲜的本地多因素；强制审计；目标是服务账户而取值为 `active` 时，在强制审计之前答 400 `bad-request`，状态不变，服务账户的启用经 `authn.serviceaccount` 的路由（REQ-service-account-045）；账户拥有活跃业务组织时停用答 409 `account-organization-owner`；取值为 `disabled` 而对象就是生效调用者时答 409 `cannot-disable-self`，不写审计、状态不变，另一位运营者停用他、或调用者把自己写成 `active` 都不受这条限制；停用后同步清理会话（`AccountLifecycle`），清理失败 503，重试幂等 |
 | 会话 | `GET B/accounts/:id/sessions`、`POST B/accounts/:id/revoke-sessions`、`DELETE B/sessions/:id` | `session.read`、`session.revoke` | `GET B/accounts/:id/sessions` 的每一行带 `current` 标记：该行是调用方自己的会话时为真，取自调用方身份的会话标识，其余为假，与自助路由 `GET B/sessions` 的同名标记同义；`DELETE B/sessions/:id` 先 `Sessions.Get` 解析会话所属账户，`Decision.Target` 填会话标识、`TargetAccount` 填账户；强制审计 |
 | 因素与口令 | `GET B/accounts/:id/factors`、`POST B/accounts/:id/mfa-required`、`POST B/accounts/:id/mfa-reset` | `account.read`、`account.update`、`mfa.reset` | 清单只交回种类、标签、状态；重置要新鲜的本地非短信多因素与 `MFA.Seasoned`；重置前核对目标账户持有口令凭据、被选作登录方式的已验证手机号与外部身份中的至少一种（`AccountAdmin.HasLoginWayOtherThanPasskey`），一种都没有（只剩因素，例如只有通行密钥，或只有未被选作登录方式的手机号）答 409 `last-login-method`（`ErrLastLoginMethod`），不调 `MFA.Reset`，补一条 `failed` 审计行；`mfa-required` 与 `mfa-reset` 的目标为服务账户时在 `Decider`（重置还有强度核验）之后、强制审计与写入之前答 409 `service-account-no-login`，不改变任何事实；清单读不受影响；强制审计 |
 | 成员关系 | `GET Bt/:tenant/members`、`PUT\|DELETE Bt/:tenant/members/:account`、`PUT Bt/:tenant/members/:account/sso-exempt` | `membership.manage` | `Decision.Tenant` 取路径里的租户标识，不是名称，所以 `authn.admin` 不依赖租户名册；强制审计。列表只列用户账户（`MemberQuery.Kind` 取 `KindUser`，REQ-service-account-004），每行带显示名、角色名、加入时刻，应答带下一页游标；`role` 查询把本页收窄到持有该角色名的成员。`PUT`、`DELETE` 与 `sso-exempt` 以服务账户为对象时答 409 `service-account-membership`（`ErrServiceAccountMembership`，REQ-service-account-003），成员关系不变。`PUT` 写 `active=false` 而目标就是调用者自己时答 409 `cannot-suspend-self`（`ErrCannotSuspendSelf`），不写审计、不调成员存储；另一位管理员停用他则不受这条限制。`DELETE` 先取该租户的成员删除锁，再问每个 `MembershipGuard`，把检查与删除的提交一起持在锁里：若会让该租户不再有任何由用户账户持有的租户管理员绑定，答 409 `conflict`（`ErrLastTenantAdmin`，REQ-service-account-032），成员关系不删；锁取不到答 503，删除不执行。移除成员同时清除该账户在本租户的全部角色绑定；停用保留绑定，恢复后角色原样生效 |
@@ -225,7 +225,7 @@ type ScopeGuard interface {
 - `Decider`、`Decision`、`ScopeGuard` 的签名，以及 `Decision` 各字段的填法（见“`Decision` 的填法”），属于对外接口。
 - 动作常量的值：新增常量是兼容的；删除、改名或改变既有常量的值是破坏性变更。
 - “`Decider` 永远不会收到租户为空的租户级动作”是接口的行为语义。
-- 路由路径与其询问的动作属于对外接口；路由集随装配变化，不在其中。成员列表的视图字段（`display_name`、`roles`、`joined_at`、`next_cursor`）、`query` 与 `role` 查询参数，以及“停用自己的成员关系答 409 `cannot-suspend-self`”同属接口：前端与生成的客户端按它们渲染与分支。
+- 路由路径与其询问的动作属于对外接口；路由集随装配变化，不在其中。成员列表的视图字段（`display_name`、`roles`、`joined_at`、`next_cursor`）、`query` 与 `role` 查询参数，以及“停用自己的成员关系答 409 `cannot-suspend-self`”“删除自己的账户答 409 `cannot-delete-self`”“停用自己的账户答 409 `cannot-disable-self`”同属接口：前端与生成的客户端按它们渲染与分支。
 - 成员列表的角色读是可选取用：普通列表在实现缺席或读失败时仍答 200、`roles` 为空数组；带 `role` 的列表在同样情形答 503。这两种回答属于接口的行为语义，前端据此把角色列的空值与一次读失败分开呈现。
 - 声明的特性名与各名所指的路由组：前端经生成的特性名类型引用它们，改名、撤去或改变所指的组是宿主可见的破坏性变更；哪些名字在特性文档里随装配变化，不在接口内。
 - 403 的位置集合是封闭集，新增一种要有新的决定。
@@ -334,8 +334,8 @@ flowchart TD
     G2 -- 否 --> G{"Decide"}
     G -- "返回 error 或 panic" --> R5["503"]
     G -- "false" --> R2
-    G -- "true" --> S{"这是停用自己的<br/>成员关系?"}
-    S -- 是 --> R10["409 cannot-suspend-self"]
+    G -- "true" --> S{"这是针对调用者自己的<br/>成员停用、账户删除或账户停用?"}
+    S -- 是 --> R10["409 cannot-suspend-self<br/>cannot-delete-self<br/>cannot-disable-self"]
     S -- 否 --> H{"发起者满足强度要求?"}
     H -- 否 --> R6["401 insufficient_user_authentication"]
     H -- 是 --> T{"这是口令、标识或因素写<br/>且目标是服务账户?"}
@@ -356,6 +356,7 @@ flowchart TD
 - **归属解析先于 `Decide`。** `Decision` 要带归属，所以解析必须在询问之前（见“`Decision` 的填法”）。
 - **注册验证状态的门控在身份确定之后、`Decide` 与强度核验之前。** 发起者视为未验证（`SignupPending`：有邮箱而没有一条已证明的）时，管理面人类写答 403 `contact-required`，不询问 `Decider`、不询问强度、不写审计；门控只收紧不放行。读路由、服务账户与没有邮箱的账户不受影响。发起代为操作的路由在 `authn.impersonation`，按同一判据拒绝（见“注册验证状态的门控”）。
 - **停用自己的成员关系在 `Decide` 之后、强度核验与强制审计之前拒绝。** 只有 `PUT` 写 `active=false` 且路径上的账户就是生效调用者时成立，答 409 `cannot-suspend-self`，不写审计行、不调 `Memberships`；另一位管理员停用他、或调用者恢复自己都不受这条限制。判定在 handler 里，所以成员存储的 `Put` 仍是普通的幂等写。这条拒绝与“最后一名租户管理员不能移除”一起，使一个仍在服务的租户始终有至少一名能治理它的管理员。
+- **删除与停用自己的账户同样在 `Decide` 之后、强度核验与强制审计之前拒绝。** `DELETE B/accounts/:id` 的对象、或 `POST B/accounts/:id/status` 写 `disabled` 的对象就是生效调用者时，分别答 409 `cannot-delete-self` 与 `cannot-disable-self`，不写审计行、不调 `AccountAdmin`；另一位运营者删除或停用他、调用者把自己写成 `active` 都不受限制。两个码是本模块的问题码，不对外导出哨兵。这条拒绝使只有一名运营者的部署不会因一次误操作失去管理入口。
 - **强度核验在 `Decide` 之后、审计之前。** 强度要求按路由表的“额外要求”列，核验失败答 401 加强认证挑战，不写审计，不执行动作。
 - **管理账户写拒绝服务账户在强度核验之后、强制审计与写之前。** `POST B/accounts/:id/password`、`POST B/accounts/:id/identifiers` 与 `DELETE B/accounts/:id/identifiers/:identifier`、`POST B/accounts/:id/mfa-required` 与 `POST B/accounts/:id/mfa-reset` 的目标为服务账户时答 409 `service-account-no-login`，不写审计行、不调能力接口。判定在 `Decide` 与该路由的强度核验之后，被拒的发起者因此学不到账户的种类；读路由不经过这条判定。
 - **强制审计在事务之外、动作之前。** 管理面路由里有两个例外。撤销代为操作记录的审计是尽力档，由 `Impersonation.Revoke` 自己写，处理器跳过强制审计与补行（路由表）。用户账户删除的审计跟随提交：墓碑与抹除是那条事务的产物，提交之前写下的行会描述一次可能回滚的动作；处理器在 `Delete` 返回之后尽力写成功行，事务失败时补一条 `failed` 行并照常返回拒绝。删除 `service` 种账户不在此例：处理器解析对象时读出账户种类，在 `Delete` 之前写强制档审计，写不成答 503 且不删除，`Delete` 失败时补 `failed` 行，与其余写相同（REQ-service-account-034）。接口级的审计写入另占一条连接、不加入调用方的事务；在调用方事务开着时调用它，SQLite 上写入在开启处等调用方占着的写锁，调用方的上下文结束会以它的错误结束这段等待，令 `Record` 以 `ErrWriteFailed` 失败，事务不开启；没有会结束的上下文时等待超时后失败；单连接库上等调用方占着的那条连接，等待超时后 `Record` 以 `ErrWriteFailed` 失败。处理器因此不在任何事务里调用 `audit.Record`，事务内只暂存发件箱事件，不调 `Bus.Publish`。
@@ -437,6 +438,7 @@ flowchart TD
 | 验证的域在该提供方上没有声明（`ErrDomainClaimNotFound`） | 裸 404，与提供方不存在相同，不带问题码，不记 `Error` | 拒 |
 | 域的验证查询解析成功而没有一条记录持有该声明的令牌，解析器答该名字或它的 TXT 数据不存在也算（`ErrDomainVerificationFailed`） | 409 `domain-verification-failed`，域保持未验证，不记 `Error` | 拒 |
 | 管理员停用自己的成员关系 | 409 `cannot-suspend-self`（`ErrCannotSuspendSelf`），不写审计、不调成员存储 | 拒 |
+| 运营者删除或停用自己的账户 | 409 `cannot-delete-self` 或 `cannot-disable-self`，不写审计、不调账户写 | 拒 |
 | 成员关系的写以服务账户为对象 | 409 `service-account-membership`（`ErrServiceAccountMembership`），成员关系不变 | 拒 |
 | `role` 筛选而装配没有成员角色读，或角色读失败 | 503 `urn:speed:authn:unavailable`（`ErrUnavailable`），不返回未过滤的一页 | 拒 |
 | 普通成员列表的角色读失败 | 列表照常 200，角色为空数组，记一行 `Warn` | 降级 |
@@ -532,6 +534,7 @@ flowchart TD
 | 成员视图的角色、加入时刻与下一页游标，以及多读一行的分页探测 | 已实现 | `pkg/authn/admin/views.go` `AuthnAdminMember`、`AuthnAdminMemberList`；`pkg/authn/admin/membership.go` `memberViewOf`、`roleNames`、`memberPage`、`handleMemberList` |
 | 成员列表按角色收窄，角色名一次批量读出，读失败时普通列表降级、角色筛选答 503 | 已实现 | `pkg/authn/admin/membership.go` `memberPageByRole`、`rolesByAccount`、`handleMemberList`；`pkg/authn/membership.go` `MemberRoleReader`；`pkg/authz/policy/member_roles.go` `(*product).MemberRoles`；`pkg/authz/policy/policy.go` `Module` |
 | 管理员停用自己的成员关系答 409 `cannot-suspend-self` | 已实现 | `pkg/authn/admin/membership.go` `handleMemberPut`；`pkg/authn/admin/pipeline.go` `codeCannotSuspendSelf`、`(*product).answer`；`pkg/authn/errors.go` `ErrCannotSuspendSelf` |
+| 运营者删除或停用自己的账户答 409 `cannot-delete-self`、`cannot-disable-self` | 已实现 | `pkg/authn/admin/account.go` `handleAccountDelete`、`handleAccountStatus`；`pkg/authn/admin/pipeline.go` `codeCannotDeleteSelf`、`codeCannotDisableSelf` |
 | 移除成员时清除该账户在本租户的全部角色绑定 | 已实现 | `pkg/authz/policy/lifecycle.go` `(*product).MembershipRemoved`、`onMembershipChanged`；`pkg/authz/policy/manager.go` `(*product).ClearAccountBindings` |
 | 管理面删除用户名标识答 409 `username-immutable`，最后一个登录名保护只约束邮箱 | 已实现 | `pkg/authn/admin/pipeline.go` `(*product).answer`（`authn.ErrUsernameImmutable` 映射到 `mount.CodeUsernameImmutable`）；`pkg/authn/account/admin.go` `(*product).RemoveIdentifier`、`loginNameCount`；`pkg/authn/admin/account.go` `handleIdentifierRemove` |
 | 会话组、因素与口令组路由 | 已实现 | `pkg/authn/admin/session.go` `handleAccountSessions`、`handleRevokeAccountSessions`、`handleSessionRevoke`；`pkg/authn/admin/factor.go` `handleFactorList`、`handleMFARequired`、`handleMFAReset`、`handlePasswordReset`；`pkg/authn/admin/routes.go` `mountSessionRoutes` |
