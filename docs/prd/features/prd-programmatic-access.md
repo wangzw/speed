@@ -29,9 +29,9 @@
 
 ### REQ-programmatic-access-001
 
-系统必须让客户端程序在用户的浏览器里请求代表该用户的访问：已登录的用户看到客户端的名字、回跳地址的主机，以及该客户端是部署者登记的还是自述的，由用户批准或拒绝；批准时用户可以把这次访问限定到本人所属的一个组织。未登录的用户先登录，再回到同一个请求。冒充中的运营者不能批准。
+系统必须让客户端程序在用户的浏览器里请求代表该用户的访问：已登录的用户看到客户端的名字、回跳地址的主机，以及该客户端是部署者登记的还是自述的，由用户批准或拒绝；批准时用户可以把这次访问限定到本人所属的一个组织。未登录的用户先登录，再回到同一个请求。代为操作中的运营者不能批准。
 
-- **验收**：客户端发起请求后，已登录的用户看到上述三项与本人所属的组织，批准后客户端取得访问令牌与刷新令牌；拒绝后客户端得到拒绝的结果，取不到令牌；未登录的用户登录之后回到这次请求；以冒充身份提交批准被拒绝，客户端取不到令牌。
+- **验收**：客户端发起请求后，已登录的用户看到上述三项与本人所属的组织，批准后客户端取得访问令牌与刷新令牌；拒绝后客户端得到拒绝的结果，取不到令牌；未登录的用户登录之后回到这次请求；以代为操作身份提交批准被拒绝，客户端取不到令牌。
 - **状态**：已实现
 - **端到端测试**：`starters/demo/web/e2e/specs/journey-client-program-authorization.spec.ts` `client-program-authorization: a user approves a registered tool for one organization and revokes it`、`client-program-authorization: a redirect sign-in returns to the same request`、`client-program-authorization: a denial leaves the tool without access`；`starters/demo/server/e2e_authorize_test.go` `TestE2EAnImpersonatedSessionCannotDecide`
 

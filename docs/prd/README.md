@@ -29,7 +29,7 @@
 | 为租户接入企业身份提供方 | [为租户接入企业身份提供方](journeys/journey-enterprise-sso-onboarding.md) |
 | 租户要求多因素认证时的登录内登记 | [租户要求多因素认证时的登录内登记](journeys/journey-tenant-required-mfa-enrollment.md) |
 | 租户要求单点登录时的重新认证 | [租户要求单点登录时的重新认证](journeys/journey-tenant-sso-required.md) |
-| 冒充一位成员排障后结束冒充 | [冒充一位成员排障后结束冒充](journeys/journey-impersonation-for-support.md) |
+| 代一位成员操作排障，再结束代为操作 | [代一位成员操作排障，再结束代为操作](journeys/journey-impersonation-for-support.md) |
 | 运营者首次登录并解除管理写入的限制 | [运营者首次登录并解除管理写入的限制](journeys/journey-operator-first-run.md) |
 | 调整运行期设置并在出错时回退 | [调整运行期设置并在出错时回退](journeys/journey-operator-configuration.md) |
 | 导出一批变更的审计记录 | [导出一批变更的审计记录](journeys/journey-audit-export.md) |

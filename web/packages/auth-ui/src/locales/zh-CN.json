@@ -288,19 +288,19 @@
     }
   },
   "impersonation": {
-    "regionLabel": "冒充提示",
-    "actingAs": "你正在以 {{subject}} 的身份操作。",
+    "regionLabel": "代为操作提示",
+    "actingAs": "你正在代{{subject}}操作。",
     "accountUnavailable": "账户不可用",
     "tenant": "组织：{{tenant}}",
-    "expiresAt": "冒充将在 {{expiresAt}} 到期。",
-    "managementUnavailable": "冒充期间管理功能不可用。",
-    "end": "结束冒充",
-    "ending": "正在结束冒充…",
-    "ended": "冒充已结束。",
-    "hide": "隐藏冒充提示",
-    "impersonating": "冒充中",
-    "hideHint": "隐藏冒充提示",
-    "showHint": "显示冒充提示"
+    "expiresAt": "代为操作将在{{expiresAt}}到期。",
+    "managementUnavailable": "代为操作期间管理功能不可用。",
+    "end": "结束代为操作",
+    "ending": "正在结束代为操作……",
+    "ended": "代为操作已结束。",
+    "hide": "隐藏代为操作提示",
+    "impersonating": "代为操作中",
+    "hideHint": "隐藏代为操作提示",
+    "showHint": "显示代为操作提示"
   },
   "throttle": {
     "retryAfter": "尝试次数过多，请在 {{seconds}} 秒后重试。",

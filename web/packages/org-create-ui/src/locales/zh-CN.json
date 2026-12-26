@@ -55,7 +55,7 @@
       "refresh_token_invalid": "登录已失效，请重新登录。",
       "refresh_token_reused": "检测到异常活动，请重新登录。",
       "contact_required": "请先验证邮箱地址，再创建组织。",
-      "forbidden": "当前账户暂时不能创建组织。请以本人身份登录，并确认没有在冒充其他账户。",
+      "forbidden": "当前账户暂时不能创建组织。请以本人身份登录，并确认没有在代其他账户操作。",
       "bad_request": "提交的内容有误，请检查表单后重试。"
     },
     "tenant": {
