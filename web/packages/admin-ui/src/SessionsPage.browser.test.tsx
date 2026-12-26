@@ -10,7 +10,10 @@ import {
   createAdminOperations,
   makeAdminBackend,
 } from '../test-utils/operations.js'
-import { expectNoHorizontalOverflow } from '../test-utils/browser-overflow.js'
+import {
+  expectColumnsVisibleAtContainerWidths,
+  expectNoHorizontalOverflow,
+} from '../test-utils/browser-overflow.js'
 import type {
   AdminAccountSession,
   AdminRevokeSessionInput,
@@ -27,14 +30,25 @@ const ACCOUNT = accountFixture({
 const SESSIONS: readonly AdminAccountSession[] = [
   {
     id: 'session-identifier-with-a-long-value-0001',
-    kind: 'refresh',
-    assurance: 2,
-    auth_time: '2026-10-15T12:00:00Z',
-    created_at: '2026-10-15T12:00:00Z',
-    last_seen_at: '2026-10-15T12:30:00Z',
-    expires_at: '2026-10-16T12:00:00Z',
-    revoked: false,
+    kind: 'workload',
+    assurance: 1,
+    auth_time: '2026-09-28T16:38:00Z',
+    created_at: '2026-09-28T16:38:00Z',
+    last_seen_at: '2026-09-28T16:38:00Z',
+    expires_at: '2026-09-29T16:38:00Z',
+    revoked: true,
     current: false,
+  },
+  {
+    id: 'session-identifier-with-a-long-value-0002',
+    kind: 'workload',
+    assurance: 1,
+    auth_time: '2026-09-28T16:38:00Z',
+    created_at: '2026-09-28T16:38:00Z',
+    last_seen_at: '2026-09-28T16:38:00Z',
+    expires_at: '2026-09-29T16:38:00Z',
+    revoked: false,
+    current: true,
   },
 ]
 
@@ -54,10 +68,10 @@ function sessionRow(id: string): AdminAccountSession {
     id,
     kind: 'refresh',
     assurance: 2,
-    auth_time: '2026-10-15T12:00:00Z',
-    created_at: '2026-10-15T12:00:00Z',
-    last_seen_at: '2026-10-15T12:30:00Z',
-    expires_at: '2026-10-16T12:00:00Z',
+    auth_time: '2026-09-28T16:38:00Z',
+    created_at: '2026-09-28T16:38:00Z',
+    last_seen_at: '2026-09-28T16:38:00Z',
+    expires_at: '2026-09-29T16:38:00Z',
     revoked: false,
     current: false,
   }
@@ -165,4 +179,34 @@ describe('SessionsPage horizontal overflow in Chromium', () => {
       await expectNoHorizontalOverflow()
     })
   }
+})
+
+describe('SessionsPage columns at laptop width in Chromium', () => {
+  it('shows every column the requirements name at the laptop container widths', async () => {
+    await page.viewport(1512, 982)
+
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listAccounts: () =>
+          Promise.resolve({ accounts: [ACCOUNT], next_cursor: '' }),
+        listAccountSessions: () => Promise.resolve(SESSIONS),
+      }),
+    )
+    renderWithProviders(<SessionsPage />, { operations, language: 'en-US' })
+
+    const user = userEvent.setup()
+    await chooseAccount(user, enUS.sessions.accountLabel, 'Ada', 'Ada')
+
+    await expectColumnsVisibleAtContainerWidths({
+      widths: [1161, 1182],
+      columns: [
+        enUS.sessions.column.kind,
+        enUS.sessions.column.assurance,
+        enUS.sessions.column.created,
+        enUS.sessions.column.lastSeen,
+        enUS.sessions.column.expires,
+        enUS.sessions.column.state,
+      ],
+    })
+  })
 })

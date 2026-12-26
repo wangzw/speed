@@ -25,6 +25,7 @@ import { AccountSelector } from './internal/account-selector.js'
 import { AdminAsyncSection } from './internal/async-section.js'
 import { PendingConfirmDialog, usePendingConfirm } from './internal/confirm.js'
 import { identifierPrefix } from './internal/identifier-prefix.js'
+import { InstantCell } from './internal/instant-cell.js'
 import { useSectionHeadingFocus } from './internal/section-heading-focus.js'
 import { RefreshButton } from '@speed/ui-kit'
 import { SelectorRow } from './internal/selector-row.js'
@@ -194,14 +195,14 @@ export function SessionsPage() {
       header: t('sessions.column.lastSeen'),
       priority: 'low',
       cellWrap: 'nowrap',
-      cell: (session) => formatTime(session.last_seen_at),
+      cell: (session) => <InstantCell value={session.last_seen_at} />,
     },
     {
       id: 'expires',
       header: t('sessions.column.expires'),
       priority: 'low',
       cellWrap: 'nowrap',
-      cell: (session) => formatTime(session.expires_at),
+      cell: (session) => <InstantCell value={session.expires_at} />,
     },
     {
       id: 'state',

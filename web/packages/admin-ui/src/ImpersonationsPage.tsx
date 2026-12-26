@@ -47,6 +47,7 @@ import {
 import { AccountSelector } from './internal/account-selector.js'
 import { AdminAsyncSection } from './internal/async-section.js'
 import { isNullInstant } from './internal/datetime.js'
+import { InstantCell } from './internal/instant-cell.js'
 import {
   useAdminImpersonationChange,
   type AdminImpersonationChange,
@@ -367,7 +368,7 @@ export function ImpersonationsPage({
       id: 'started',
       header: t('impersonations.column.started'),
       cellWrap: 'nowrap',
-      cell: (record) => formatTime(record.started_at),
+      cell: (record) => <InstantCell value={record.started_at} />,
     },
     {
       id: 'ends',
@@ -375,9 +376,11 @@ export function ImpersonationsPage({
       priority: 'low',
       cellWrap: 'nowrap',
       cell: (record) =>
-        isNullInstant(record.ended_at)
-          ? t('impersonations.inProgress')
-          : formatTime(record.ended_at ?? ''),
+        isNullInstant(record.ended_at) ? (
+          t('impersonations.inProgress')
+        ) : (
+          <InstantCell value={record.ended_at ?? ''} />
+        ),
     },
     {
       id: 'state',

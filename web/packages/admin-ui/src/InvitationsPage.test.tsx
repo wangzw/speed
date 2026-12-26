@@ -1971,7 +1971,7 @@ describe('InvitationsPage', () => {
     })
     expect(columnVisibility(header(memberSection, zhCN.members.column.ssoExempt))).toEqual({
       hiddenAt: 0,
-      visibleFrom: 1200,
+      visibleFrom: 1152,
     })
     expect(columnVisibility(header(memberSection, zhCN.members.column.actions))).toBeNull()
     const memberIdentity = await within(memberSection).findByText('Operator')

@@ -713,11 +713,11 @@ describe('SessionsPage', () => {
       screen.getByRole('columnheader', { name: label })
     expect(columnVisibility(header(zhCN.sessions.column.id))).toEqual({
       hiddenAt: 0,
-      visibleFrom: 1200,
+      visibleFrom: 1152,
     })
     expect(columnVisibility(header(zhCN.sessions.column.kind))).toEqual({
       hiddenAt: 0,
-      visibleFrom: 1200,
+      visibleFrom: 1152,
     })
     expect(columnVisibility(header(zhCN.sessions.column.assurance))).toEqual({
       hiddenAt: 0,
@@ -726,11 +726,11 @@ describe('SessionsPage', () => {
     expect(columnVisibility(header(zhCN.sessions.column.created))).toBeNull()
     expect(columnVisibility(header(zhCN.sessions.column.lastSeen))).toEqual({
       hiddenAt: 0,
-      visibleFrom: 1200,
+      visibleFrom: 1152,
     })
     expect(columnVisibility(header(zhCN.sessions.column.expires))).toEqual({
       hiddenAt: 0,
-      visibleFrom: 1200,
+      visibleFrom: 1152,
     })
     expect(columnVisibility(header(zhCN.sessions.column.state))).toEqual({
       hiddenAt: 0,
@@ -776,6 +776,24 @@ describe('SessionsPage', () => {
         [900, 200],
       ]),
     )
+
+    const rowCells = within(row as HTMLElement).getAllByRole('cell')
+    for (const label of [
+      zhCN.sessions.column.lastSeen,
+      zhCN.sessions.column.expires,
+    ]) {
+      const index = headerLabels.indexOf(label)
+      expect(index).toBeGreaterThanOrEqual(0)
+      expect(header(label)).toHaveStyle({ whiteSpace: 'nowrap' })
+      const wrapper = rowCells[index]?.firstElementChild
+      expect(wrapper).not.toBeNull()
+      expect(wrapper).toHaveStyle({ whiteSpace: 'normal' })
+      const segments = Array.from(wrapper?.children ?? [])
+      expect(segments).toHaveLength(2)
+      for (const segment of segments) {
+        expect(segment).toHaveStyle({ whiteSpace: 'nowrap' })
+      }
+    }
   })
 
   it('re-reads the chosen account sessions on refresh', async () => {

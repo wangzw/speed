@@ -10,7 +10,10 @@ import {
   makeAdminBackend,
   tenantFixture,
 } from '../test-utils/operations.js'
-import { expectNoHorizontalOverflow } from '../test-utils/browser-overflow.js'
+import {
+  expectColumnsVisibleAtContainerWidths,
+  expectNoHorizontalOverflow,
+} from '../test-utils/browser-overflow.js'
 import { clearTenant, seedTenant } from '../test-utils/tenant-url.js'
 import type { AdminImpersonation } from './operations.js'
 import enUS from './locales/en-US.json' with { type: 'json' }
@@ -20,16 +23,29 @@ const FLOOR_WIDTHS = [600, 900, 1200] as const
 
 const TENANTS = [tenantFixture({ name: 'acme', display_name: 'Acme', status: 'active' })]
 
+const IN_FORCE_RECORD: AdminImpersonation = {
+  id: 'imp-1',
+  actor: 'staff-1',
+  target: 'account-identifier-with-a-long-value-0001',
+  tenant: 'acme',
+  session_id: 'session-identifier-with-a-long-value-0001',
+  started_at: '2026-09-28T16:38:00Z',
+  ends_at: '2026-09-29T16:38:00Z',
+  ended_at: null,
+}
+
 const RECORDS: readonly AdminImpersonation[] = [
+  IN_FORCE_RECORD,
   {
-    id: 'imp-1',
-    actor: 'staff-1',
-    target: 'account-identifier-with-a-long-value-0001',
+    id: 'imp-2',
+    actor: 'staff-2',
+    target: 'account-identifier-with-a-long-value-0002',
     tenant: 'acme',
-    session_id: 'session-identifier-with-a-long-value-0001',
-    started_at: '2026-10-15T12:00:00Z',
-    ends_at: '2026-10-15T13:00:00Z',
-    ended_at: null,
+    session_id: 'session-identifier-with-a-long-value-0002',
+    started_at: '2026-09-28T16:38:00Z',
+    ends_at: '2026-09-29T16:38:00Z',
+    ended_at: '2026-09-28T16:38:00Z',
+    end_reason: 'membership-removed',
   },
 ]
 
@@ -246,6 +262,35 @@ describe('ImpersonationsPage unselected state layout in Chromium', () => {
   })
 })
 
+describe('ImpersonationsPage columns at laptop width in Chromium', () => {
+  it('shows every column the requirements name at the laptop container widths', async () => {
+    await page.viewport(1512, 982)
+    seedTenant('acme')
+    bindRequestFn(idleCallerSession)
+
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listTenants: () => Promise.resolve(TENANTS),
+        listImpersonations: () => Promise.resolve(RECORDS),
+      }),
+    )
+    renderWithProviders(<ImpersonationsPage />, { operations, language: 'en-US' })
+
+    await screen.findAllByText('Operator')
+    await expectColumnsVisibleAtContainerWidths({
+      widths: [1161, 1182],
+      columns: [
+        enUS.impersonations.column.actor,
+        enUS.impersonations.column.target,
+        enUS.impersonations.column.tenant,
+        enUS.impersonations.column.started,
+        enUS.impersonations.column.ends,
+        enUS.impersonations.column.state,
+      ],
+    })
+  })
+})
+
 function deferred<T>(): {
   readonly promise: Promise<T>
   readonly resolve: (value: T) => void
@@ -287,7 +332,7 @@ describe('ImpersonationsPage focus in Chromium', () => {
     bindRequestFn(idleCallerSession)
     const operations = createAdminOperations(
       makeAdminBackend({
-        listImpersonations: () => Promise.resolve(RECORDS),
+        listImpersonations: () => Promise.resolve([IN_FORCE_RECORD]),
         revokeImpersonation: () => pending.promise,
       }),
     )
@@ -332,8 +377,8 @@ describe('ImpersonationsPage focus in Chromium', () => {
       id: 'imp-1',
       target: 'acc-1',
       tenant: 'acme',
-      starts_at: '2026-10-15T12:00:00Z',
-      ends_at: '2026-10-15T13:00:00Z',
+      starts_at: '2026-09-28T16:38:00Z',
+      ends_at: '2026-09-29T16:38:00Z',
     }
     const caller: RequestFn = <T,>(path: string, options?: RequestOptions) => {
       const method = options?.method ?? 'GET'
@@ -397,8 +442,8 @@ describe('ImpersonationsPage focus in Chromium', () => {
       id: 'imp-1',
       target: 'acc-1',
       tenant: 'acme',
-      starts_at: '2026-10-15T12:00:00Z',
-      ends_at: '2026-10-15T13:00:00Z',
+      starts_at: '2026-09-28T16:38:00Z',
+      ends_at: '2026-09-29T16:38:00Z',
     }
     const caller: RequestFn = <T,>(path: string, options?: RequestOptions) => {
       const method = options?.method ?? 'GET'

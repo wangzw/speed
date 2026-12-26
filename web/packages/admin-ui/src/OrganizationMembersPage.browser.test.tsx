@@ -23,7 +23,12 @@ import {
   AUTHENTICATED_SNAPSHOT,
   createStepUpSession,
 } from '../test-utils/session.js'
-import { expectNoHorizontalOverflow, TIER_FLOORS } from '../test-utils/browser-overflow.js'
+import {
+  atContainerWidth,
+  expectNoHorizontalOverflow,
+  headerDisplay,
+  TIER_FLOORS,
+} from '../test-utils/browser-overflow.js'
 import {
   contrastRatio,
   flattenedBackground,
@@ -239,16 +244,6 @@ function tableFor(header: string): {
   return { container, containment }
 }
 
-function headerDisplay(container: HTMLElement, header: string): string {
-  const cell = Array.from(container.querySelectorAll('thead th')).find(
-    (candidate) => candidate.textContent?.trim() === header,
-  )
-  if (cell === undefined) {
-    throw new Error(`the table has no "${header}" column header`)
-  }
-  return getComputedStyle(cell).display
-}
-
 function columnIndexIn(container: HTMLElement, header: string): number {
   const headers = Array.from(container.querySelectorAll('thead th'))
   const index = headers.findIndex(
@@ -351,22 +346,6 @@ function lineBoxCount(cell: HTMLElement, value: string): number {
     return tops.size
   }
   throw new Error(`no text node reads exactly "${value}"`)
-}
-
-function atContainerWidth(
-  containment: HTMLElement,
-  width: number,
-  check: () => void,
-): void {
-  const original = containment.style.width
-  containment.style.width = `${width}px`
-  // Force layout before the query resolves.
-  void containment.offsetWidth
-  try {
-    check()
-  } finally {
-    containment.style.width = original
-  }
 }
 
 const SM_FLOOR = 600
@@ -1014,7 +993,7 @@ describe('OrganizationMembersPage column priorities in Chromium', () => {
       enUS.invitations.column.created,
     ]
 
-    for (const width of [600, 900, 1200] as const) {
+    for (const width of TIER_FLOORS) {
       atContainerWidth(members.containment, width, () => {
         for (const header of memberHeaders) {
           expect(

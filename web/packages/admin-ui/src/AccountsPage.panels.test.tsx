@@ -372,13 +372,13 @@ describe('AccountsPage', () => {
       screen.getByRole('columnheader', { name: label })
     const kind = columnVisibility(header(zhCN.accounts.column.kind))
     const status = columnVisibility(header(zhCN.accounts.column.status))
-    expect(kind).toEqual({ hiddenAt: 0, visibleFrom: 1200 })
+    expect(kind).toEqual({ hiddenAt: 0, visibleFrom: 1152 })
     expect(status).toEqual({ hiddenAt: 0, visibleFrom: 600 })
     expect(kind!.visibleFrom).toBeGreaterThan(status!.visibleFrom)
     expect(columnVisibility(header(zhCN.accounts.column.identity))).toBeNull()
     expect(columnVisibility(header(zhCN.accounts.column.mfa))).toEqual({
       hiddenAt: 0,
-      visibleFrom: 1200,
+      visibleFrom: 1152,
     })
     expect(columnVisibility(header(zhCN.accounts.column.actions))).toBeNull()
 
@@ -521,7 +521,7 @@ describe('AccountsPage', () => {
           name: zhCN.accounts.sessions.column.id,
         }),
       ),
-    ).toEqual({ hiddenAt: 0, visibleFrom: 1200 })
+    ).toEqual({ hiddenAt: 0, visibleFrom: 1152 })
     expect(
       columnVisibility(
         within(sessions).getByRole('columnheader', {
@@ -623,7 +623,7 @@ describe('AccountsPage', () => {
     expect(plan).toBe(headers.indexOf(zhCN.accounts.column.actions) - 1)
     expect(
       columnVisibility(screen.getByRole('columnheader', { name: 'Plan' })),
-    ).toEqual({ hiddenAt: 0, visibleFrom: 1200 })
+    ).toEqual({ hiddenAt: 0, visibleFrom: 1152 })
   })
 
   it('has no axe violations', async () => {

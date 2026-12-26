@@ -369,7 +369,7 @@ describe('SsoPage', () => {
     })
     expect(columnVisibility(header(zhCN.sso.column.version))).toEqual({
       hiddenAt: 0,
-      visibleFrom: 1200,
+      visibleFrom: 1152,
     })
     expect(columnVisibility(header(zhCN.sso.column.actions))).toBeNull()
 

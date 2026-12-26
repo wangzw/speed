@@ -491,7 +491,8 @@ request body.
   from `@speed/auth-core/webauthn` and the `otpauth://` parser from
   `@speed/auth-core/otpauth`; the step-up gate from `@speed/auth-core`
   (called with `session.isStepUpShortfall` as the discriminator); instant
-  formatting from `@speed/ui-kit`'s `useFormatInstant`, which resolves the
+  formatting from `@speed/ui-kit`'s `useFormatInstant` (or
+  `useFormatInstantSegments` for a date/clock split cell), which resolves the
   display time zone (host provider, then browser zone, then UTC) and the
   active language, never a literal zone at the call site. The
   `src/internal/display-time-zone-guard.test.ts` suite scans every

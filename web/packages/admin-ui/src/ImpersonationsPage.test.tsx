@@ -4,6 +4,7 @@ import { waitForCondition } from '@speed/test-utils/wait'
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { RequestFn, RequestOptions } from '@speed/api-client'
+import { formatInstant } from '@speed/i18n'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
 import { formatInstant } from '@speed/i18n'
 import { TEST_TIME_ZONE } from '@speed/test-utils/render'
@@ -385,18 +386,41 @@ describe('ImpersonationsPage', () => {
     expect(columnVisibility(header(zhCN.impersonations.column.target))).toBeNull()
     expect(columnVisibility(header(zhCN.impersonations.column.tenant))).toEqual({
       hiddenAt: 0,
-      visibleFrom: 1200,
+      visibleFrom: 1152,
     })
     expect(columnVisibility(header(zhCN.impersonations.column.started))).toBeNull()
     expect(columnVisibility(header(zhCN.impersonations.column.ends))).toEqual({
       hiddenAt: 0,
-      visibleFrom: 1200,
+      visibleFrom: 1152,
     })
     expect(columnVisibility(header(zhCN.impersonations.column.state))).toEqual({
       hiddenAt: 0,
       visibleFrom: 900,
     })
     expect(columnVisibility(header(zhCN.impersonations.column.actions))).toBeNull()
+
+    const headers = screen
+      .getAllByRole('columnheader')
+      .map((cell) => cell.textContent)
+    const row = screen.getByText('Target One').closest('tr')
+    expect(row).not.toBeNull()
+    const cells = within(row as HTMLElement).getAllByRole('cell')
+    for (const label of [
+      zhCN.impersonations.column.started,
+      zhCN.impersonations.column.ends,
+    ]) {
+      const index = headers.indexOf(label)
+      expect(index).toBeGreaterThanOrEqual(0)
+      expect(header(label)).toHaveStyle({ whiteSpace: 'nowrap' })
+      const wrapper = cells[index]?.firstElementChild
+      expect(wrapper).not.toBeNull()
+      expect(wrapper).toHaveStyle({ whiteSpace: 'normal' })
+      const segments = Array.from(wrapper?.children ?? [])
+      expect(segments).toHaveLength(2)
+      for (const segment of segments) {
+        expect(segment).toHaveStyle({ whiteSpace: 'nowrap' })
+      }
+    }
 
     const targetCell = screen.getByText('Target One').closest('td')
     expect(targetCell).not.toBeNull()
@@ -412,6 +436,37 @@ describe('ImpersonationsPage', () => {
     expect(
       within(actorCell as HTMLElement).queryByRole('button'),
     ).toBeNull()
+  })
+
+  it('renders an instant cell whose text matches the full formatted instant', async () => {
+    const user = userEvent.setup()
+    const started = '2026-12-26T10:38:00Z'
+    const operations = withPage({
+      listImpersonations: () =>
+        Promise.resolve([record({ started_at: started })]),
+    })
+    renderWithProviders(<ImpersonationsPage />, {
+      operations,
+      language: 'en-US',
+      timeZone: 'Asia/Shanghai',
+    })
+    await user.click(screen.getByLabelText(enUS.common.tenant))
+    await user.click(await screen.findByRole('option', { name: 'Acme' }))
+    await screen.findByText('Target One')
+
+    const headers = screen
+      .getAllByRole('columnheader')
+      .map((cell) => cell.textContent)
+    const row = screen.getByText('Target One').closest('tr')
+    expect(row).not.toBeNull()
+    const cell = within(row as HTMLElement).getAllByRole('cell')[
+      headers.indexOf(enUS.impersonations.column.started)
+    ]
+    const text = (cell?.textContent ?? '').replace(/\s+/g, ' ').trim()
+    expect(text).toBe('Dec 26, 2026, 6:38 PM')
+    expect(text).toBe(
+      formatInstant(started, 'en-US', { timeZone: 'Asia/Shanghai' }),
+    )
   })
 
   it('keeps the recorded ids marked unresolved when the account read is refused', async () => {
