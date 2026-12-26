@@ -84,6 +84,7 @@ export type OrganizationPageKey =
   | 'roles'
   | 'settings'
   | 'profile'
+  | 'serviceAccounts'
 
 export const ORGANIZATION_PAGE_KEYS: readonly OrganizationPageKey[] = [
   'invitations',
@@ -91,6 +92,7 @@ export const ORGANIZATION_PAGE_KEYS: readonly OrganizationPageKey[] = [
   'roles',
   'settings',
   'profile',
+  'serviceAccounts',
 ]
 
 const ORGANIZATION_PAGES: Record<
@@ -105,6 +107,10 @@ const ORGANIZATION_PAGES: Record<
   roles: { nav: 'organization.nav.roles', title: 'organization.nav.roles' },
   settings: { nav: 'organization.nav.settings', title: 'organization.nav.settings' },
   profile: { nav: 'organization.nav.profile', title: 'organization.nav.profile' },
+  serviceAccounts: {
+    nav: 'organization.nav.serviceAccounts',
+    title: 'serviceAccounts.title',
+  },
 }
 
 // The group paints no caption; address it by its aria-label through a scoped role query.
