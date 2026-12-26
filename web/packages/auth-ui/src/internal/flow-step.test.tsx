@@ -83,6 +83,58 @@ describe('FlowStepFields challenge fields', () => {
   })
 })
 
+describe('FlowStepFields challenge autofill', () => {
+  it('asks the password manager for the current password, a username and a one-time code', () => {
+    renderWithProviders(
+      <FlowStepFields
+        step={{
+          seq: 2,
+          state: 'reprove',
+          next: {
+            kind: 'challenge',
+            fields: [
+              { name: 'identifier', kind: 'text', required: true },
+              { name: 'username', kind: 'text', required: true },
+              { name: 'display_name', kind: 'text' },
+              { name: 'employee_id', kind: 'text', required: true },
+              {
+                name: 'password',
+                kind: 'password',
+                secret: true,
+                required: true,
+              },
+              { name: 'code', kind: 'code', required: true },
+            ],
+          },
+        }}
+        busy={false}
+        onAnswer={vi.fn()}
+        onUnsupported={vi.fn()}
+      />,
+    )
+
+    expect(
+      screen.getByLabelText(zhCN.passwordSignIn.passwordLabel),
+    ).toHaveAttribute('autocomplete', 'current-password')
+    expect(
+      screen.getByLabelText(zhCN.passwordSignIn.identifierLabel),
+    ).toHaveAttribute('autocomplete', 'username')
+    expect(
+      screen.getByLabelText(zhCN.signInFlow.usernameLabel),
+    ).toHaveAttribute('autocomplete', 'username')
+    expect(
+      screen.getByLabelText(zhCN.register.displayNameLabel),
+    ).toHaveAttribute('autocomplete', 'name')
+    expect(screen.getByLabelText('employee_id')).toHaveAttribute(
+      'autocomplete',
+      'off',
+    )
+    expect(
+      screen.getByLabelText(zhCN.smsSignIn.codeLabel),
+    ).toHaveAttribute('autocomplete', 'one-time-code')
+  })
+})
+
 describe('FlowStepFields challenge submit', () => {
   it('keeps the submit focusable and busy while the answer is in flight, swallowing click and form submits', async () => {
     const onAnswer = vi.fn()

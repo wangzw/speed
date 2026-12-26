@@ -46,6 +46,8 @@ const IDENTITY_MARKER = '\u0000'
 
 const USERNAME_FIELD = 'username'
 
+const IDENTIFIER_FIELD = 'identifier'
+
 const PASSWORD_FIELD = 'password'
 
 const DISPLAY_NAME_FIELD = 'display_name'
@@ -56,6 +58,12 @@ const DISPLAY_NAME_MAX_LENGTH = 100
 function fieldAutoComplete(field: AuthnField): string {
   if (field.name === DISPLAY_NAME_FIELD) {
     return 'name'
+  }
+  if (field.name === PASSWORD_FIELD) {
+    return 'current-password'
+  }
+  if (field.name === USERNAME_FIELD || field.name === IDENTIFIER_FIELD) {
+    return 'username'
   }
   return field.kind === 'code' ? 'one-time-code' : 'off'
 }
