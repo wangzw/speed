@@ -6,6 +6,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react'
 import Box from '@mui/material/Box'
+import Divider from '@mui/material/Divider'
 import Skeleton from '@mui/material/Skeleton'
 import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
@@ -350,31 +351,50 @@ export function ServiceAccountSecretsSection({
       id: 'label',
       header: t('serviceAccounts.secrets.column.label'),
       cellWrap: 'nowrap',
-      cell: (row) => (
-        <>
-          <Box component="div">
-            {row.label === '' ? t('common.emptyValue') : row.label}
-          </Box>
-          {instantLines(row).map((line) => (
+      cell: (row) => {
+        const terminal = row.status === 'revoked' || row.status === 'expired'
+        return (
+          <>
             <Typography
-              key={line.text}
               component="div"
-              variant="caption"
-              color="text.secondary"
-              sx={{ whiteSpace: 'normal' }}
+              variant="body2"
+              sx={{ color: terminal ? 'text.secondary' : 'text.primary' }}
             >
-              <InstantLineText line={line} />
+              {row.label === '' ? t('common.emptyValue') : row.label}
             </Typography>
-          ))}
-        </>
-      ),
+            {instantLines(row).map((line) => (
+              <Typography
+                key={line.text}
+                component="div"
+                variant="caption"
+                sx={{ whiteSpace: 'normal', color: 'text.secondary' }}
+              >
+                <InstantLineText line={line} />
+              </Typography>
+            ))}
+          </>
+        )
+      },
     },
     {
       id: 'issuer',
       header: t('serviceAccounts.secrets.column.issuer'),
       priority: 'high',
       cellWrap: 'nowrap',
-      cell: (row) => issuerLabel(row, t('common.emptyValue')),
+      cell: (row) => (
+        <Typography
+          component="span"
+          variant="body2"
+          sx={{
+            color:
+              row.status === 'revoked' || row.status === 'expired'
+                ? 'text.secondary'
+                : 'text.primary',
+          }}
+        >
+          {issuerLabel(row, t('common.emptyValue'))}
+        </Typography>
+      ),
     },
     {
       id: 'status',
@@ -432,12 +452,16 @@ export function ServiceAccountSecretsSection({
 
   return (
     <>
+      <Divider sx={{ my: 2 }} />
       <Typography
         ref={headingRef}
         component="h3"
         variant="subtitle1"
         tabIndex={-1}
-        sx={{ mt: 2, mb: 1 }}
+        sx={(theme) => ({
+          mb: 1,
+          fontWeight: theme.typography.fontWeightBold,
+        })}
       >
         {t('serviceAccounts.secrets.title')}
       </Typography>
@@ -492,53 +516,22 @@ export function ServiceAccountSecretsSection({
         </ActionButton>
       </Box>
 
-      <AdminAsyncSection
-        pending={visiblePending}
-        payload={visibleSecrets}
-        error={visibleError}
-        refreshing={readEnabled && secrets.isFetching}
-        empty={visibleSecrets !== undefined && visibleSecrets.length === 0}
-        headingLevel="h3"
-        loading={
-          <ListSkeleton
-            label={t('serviceAccounts.secrets.loading')}
-            rows={[<Skeleton key="a" variant="text" width="48%" />]}
-          />
-        }
-        errorState={{
-          title: t('serviceAccounts.secrets.error.title'),
-          description: t('serviceAccounts.secrets.error.description'),
-          retryLabel: t('serviceAccounts.secrets.retry'),
-          onRetry: () => void secrets.refetch(),
-        }}
-        emptyState={{
-          title: t('serviceAccounts.secrets.empty.title'),
-          description: t('serviceAccounts.secrets.empty.description'),
-        }}
-      >
-        {(settled) => (
-          <DataTable
-            rows={settled}
-            columns={columns}
-            rowKey={(row) => row.id}
-            pinLastColumn
-          />
-        )}
-      </AdminAsyncSection>
-      <WriteFeedbackRegion
-        outcome={feedback.outcome}
-        sx={{ mb: 1 }}
-        codeTexts={{
-          'authn.impersonation_restricted':
-            lastAction === 'issue'
-              ? t('serviceAccounts.secrets.impersonationRestrictedIssue')
-              : t('serviceAccounts.secrets.impersonationRestrictedRevoke'),
-        }}
-      />
+      {lastAction === 'issue' && (
+        <WriteFeedbackRegion
+          outcome={feedback.outcome}
+          sx={{ mb: 1 }}
+          codeTexts={{
+            'authn.impersonation_restricted': t(
+              'serviceAccounts.secrets.impersonationRestrictedIssue',
+            ),
+          }}
+        />
+      )}
 
       {oneTimeSecret !== null && oneTimeSecret.accountId === accountId && (
-        <Box sx={{ mt: 1 }}>
+        <Box sx={{ mb: 2 }}>
           <OneTimeValuePanel
+            title={t('serviceAccounts.secrets.oneTimeTitle')}
             message={
               oneTimeSecret.label === ''
                 ? t('serviceAccounts.secrets.handedOverUnnamed')
@@ -563,6 +556,57 @@ export function ServiceAccountSecretsSection({
             onClose={onCloseOneTime}
           />
         </Box>
+      )}
+
+      <AdminAsyncSection
+        pending={visiblePending}
+        payload={visibleSecrets}
+        error={visibleError}
+        refreshing={readEnabled && secrets.isFetching}
+        empty={false}
+        headingLevel="h3"
+        loading={
+          <ListSkeleton
+            label={t('serviceAccounts.secrets.loading')}
+            rows={[<Skeleton key="a" variant="text" width="48%" />]}
+          />
+        }
+        errorState={{
+          title: t('serviceAccounts.secrets.error.title'),
+          description: t('serviceAccounts.secrets.error.description'),
+          retryLabel: t('serviceAccounts.secrets.retry'),
+          onRetry: () => void secrets.refetch(),
+        }}
+      >
+        {(settled) =>
+          settled.length === 0 ? (
+            <Typography
+              variant="body2"
+              sx={{ color: 'text.secondary' }}
+            >
+              {t('serviceAccounts.secrets.none')}
+            </Typography>
+          ) : (
+            <DataTable
+              rows={settled}
+              columns={columns}
+              rowKey={(row) => row.id}
+              pinLastColumn
+            />
+          )
+        }
+      </AdminAsyncSection>
+
+      {lastAction === 'revoke' && (
+        <WriteFeedbackRegion
+          outcome={feedback.outcome}
+          sx={{ mb: 1 }}
+          codeTexts={{
+            'authn.impersonation_restricted': t(
+              'serviceAccounts.secrets.impersonationRestrictedRevoke',
+            ),
+          }}
+        />
       )}
 
       <PendingConfirmDialog state={confirm} cancelLabel={t('common.cancel')} />

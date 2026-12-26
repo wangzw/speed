@@ -31,6 +31,12 @@ export const WRITE_FEEDBACK_REGION_EXEMPTIONS = [
       "The list result under the page header and the detail panel's top result are separate control groups with their own feedback scopes.",
   },
   {
+    file: 'packages/admin-ui/src/internal/service-account-secrets.tsx',
+    component: 'ServiceAccountSecretsSection',
+    reason:
+      'Issue and revoke share one feedback scope but place its single region below the control group that started the action (the issue form or the secrets table); only one region is mounted at a time.',
+  },
+  {
     file: 'packages/admin-ui/src/PermissionsPage.tsx',
     component: 'PermissionsPageBody',
     reason:

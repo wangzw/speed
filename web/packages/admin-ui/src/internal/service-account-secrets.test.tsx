@@ -821,6 +821,129 @@ describe('ServiceAccountSecretsSection fix-round blocking cases', () => {
     ).toBeInTheDocument()
   })
 
+  it('places the issue result and the one-time panel between the form and the table', async () => {
+    const user = userEvent.setup()
+    renderSection({
+      listServiceSecrets: () =>
+        Promise.resolve([secretRow({ id: 'sec-existing', label: 'existing' })]),
+      createServiceSecret: () =>
+        Promise.resolve(
+          serviceSecretFixture({
+            id: 'secret-1',
+            label: 'ci',
+            secret: 'one-time-value',
+          }),
+        ),
+    })
+    await screen.findByText('existing')
+    const issueButton = screen.getByRole('button', {
+      name: zhCN.serviceAccounts.secrets.issue,
+    })
+    await user.click(issueButton)
+    const result = await screen.findByText(
+      fill(zhCN.serviceAccounts.secrets.issued, {
+        account: ACCOUNT_NAME,
+        label: 'ci',
+      }),
+    )
+    const title = await screen.findByText(
+      zhCN.serviceAccounts.secrets.oneTimeTitle,
+    )
+    const panel = title.closest('[role="status"]')
+    expect(panel).not.toBeNull()
+    const table = screen.getByRole('table')
+    const before = (first: Node, second: Node) =>
+      first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING
+    expect(before(issueButton, result)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(before(result, panel as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(before(panel as Node, table)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  })
+
+  it('places the revoke result below the table', async () => {
+    const user = userEvent.setup()
+    renderSection({
+      listServiceSecrets: () =>
+        Promise.resolve([secretRow({ id: 'sec-1', label: 'ci' })]),
+      revokeServiceSecret: () => Promise.resolve(),
+    })
+    await screen.findByText('ci')
+    const table = screen.getByRole('table')
+    await user.click(
+      screen.getByRole('button', {
+        name: fill(zhCN.serviceAccounts.secrets.revokeAria, { label: 'ci' }),
+      }),
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: zhCN.serviceAccounts.secrets.revokeTitle,
+    })
+    await user.click(
+      within(dialog).getByRole('button', { name: zhCN.common.confirm }),
+    )
+    const result = await screen.findByText(
+      fill(zhCN.serviceAccounts.secrets.revoked, { label: 'ci' }),
+    )
+    expect(
+      table.compareDocumentPosition(result) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  })
+
+  it('renders one plain line and no empty-state heading when there are no secrets', async () => {
+    renderSection({ listServiceSecrets: () => Promise.resolve([]) })
+    expect(
+      await screen.findByText(zhCN.serviceAccounts.secrets.none),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(zhCN.serviceAccounts.secrets.empty.title),
+    ).toBeNull()
+    expect(
+      screen.queryByText(zhCN.serviceAccounts.secrets.empty.description),
+    ).toBeNull()
+    const headings = screen.getAllByRole('heading')
+    expect(headings).toHaveLength(1)
+    expect(headings[0]).toHaveTextContent(zhCN.serviceAccounts.secrets.title)
+  })
+
+  it('downgrades revoked and expired row labels and issuers to secondary text', async () => {
+    renderSection({
+      listServiceSecrets: () =>
+        Promise.resolve([
+          secretRow({ id: 'sec-1', label: 'ci', status: 'active' }),
+          secretRow({ id: 'sec-2', label: 'retired', status: 'revoked' }),
+          secretRow({ id: 'sec-3', label: 'old', status: 'expired' }),
+        ]),
+    })
+    const activeLabel = await screen.findByText('ci')
+    const revokedLabel = screen.getByText('retired')
+    const expiredLabel = screen.getByText('old')
+    const activeColor = getComputedStyle(activeLabel).color
+    expect(getComputedStyle(revokedLabel).color).not.toBe(activeColor)
+    expect(getComputedStyle(expiredLabel).color).not.toBe(activeColor)
+    const revokedCell = revokedLabel.closest('td')
+    const expiredCell = expiredLabel.closest('td')
+    if (revokedCell === null || expiredCell === null) {
+      throw new Error('terminal label cells did not render')
+    }
+    const revokedInstant = revokedCell.querySelectorAll('div')[1]
+    const expiredInstant = expiredCell.querySelectorAll('div')[1]
+    if (revokedInstant === undefined || expiredInstant === undefined) {
+      throw new Error('terminal instant lines did not render')
+    }
+    expect(getComputedStyle(revokedLabel).color).toBe(
+      getComputedStyle(revokedInstant).color,
+    )
+    expect(getComputedStyle(expiredLabel).color).toBe(
+      getComputedStyle(expiredInstant).color,
+    )
+    const activeIssuer = screen.getAllByText('Operator (operator)')[0]
+    const revokedIssuer = screen.getAllByText('Operator (operator)')[1]
+    if (activeIssuer === undefined || revokedIssuer === undefined) {
+      throw new Error('issuer cells did not render')
+    }
+    expect(getComputedStyle(revokedIssuer).color).not.toBe(
+      getComputedStyle(activeIssuer).color,
+    )
+  })
+
   it('uses a datetime-local expiry input with distinct out-of-range and gap messages', async () => {
     const user = userEvent.setup()
     const first = renderSection(
