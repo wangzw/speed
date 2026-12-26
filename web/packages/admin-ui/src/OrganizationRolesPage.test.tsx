@@ -837,13 +837,14 @@ describe('the role selection', () => {
     await chooseRowAction(user, ROLE_AUDITOR.role, zhCN.permissions.roles.remove)
     const dialog = await screen.findByRole('dialog')
     await user.click(
+      within(dialog).getByRole('checkbox', {
+        name: zhCN.common.acknowledgeIrreversible,
+      }),
+    )
+    await user.click(
       within(dialog).getByRole('button', {
         name: zhCN.permissions.roles.removeConfirm,
       }),
-    )
-    await waitForArmedConfirm()
-    await user.click(
-      within(dialog).getByRole('button', { name: CONFIRM_AGAIN_LABEL }),
     )
     expect(
       await screen.findByText(
