@@ -7,7 +7,9 @@ import type { RequestFn, RequestOptions } from '@speed/api-client'
 import { getNotificationInboxGetUnreadCountQueryKey } from '@speed/api-sdk'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
 import { tenantQueryKey } from '@speed/auth-core'
+import { authUiResources } from '@speed/auth-ui'
 import { setCurrentTenant, setTenantName, setTenantNames } from '../chrome.js'
+import demoEnUS from '../locales/en-US.json' with { type: 'json' }
 import { clearSelfTenants } from '../tenant-self.js'
 import { PlatformPermissions } from '../platform-permissions.js'
 import { renderDemoApp } from '../test-utils/render.js'
@@ -26,6 +28,12 @@ const RULE = 'label-content-name-mismatch'
 const UNREAD_PATH = '/api/v1/notifications/messages/unread-count'
 
 const BADGE_MAX = 99
+
+const END_IMPERSONATION_LABEL = (
+  authUiResources['en-US'] as unknown as {
+    readonly impersonation: { readonly end: string }
+  }
+).impersonation.end
 
 async function labelInName(
   scope: Element,
@@ -152,29 +160,50 @@ describe('route-level Label in Name in Chromium', () => {
     await expectLabelInName('route / [anonymous]')
   })
 
-  it('scans the account menu opened over the page', async () => {
-    bindRequestFn(createBackend('data'))
-    window.history.replaceState({}, '', '/')
-    renderDemoApp({ session: staffSession() })
-    await settle()
-    const user = userEvent.setup()
-    await user.click(screen.getByTestId('account-entry-trigger'))
-    const menu = await screen.findByRole('menu')
-    const paper = menu.parentElement as HTMLElement
-    await waitFor(() => {
-      expect(getComputedStyle(paper).opacity).toBe('1')
-    })
-    const { flagged, evaluated } = await labelInName(menu)
-    evaluatedNodes += evaluated
-    if (flagged.length > 0) {
-      expect.fail(
-        `the account menu has ${flagged.length} Label in Name finding(s):\n` +
-          describeFindings(flagged),
+  for (const impersonating of [false, true] as const) {
+    it(`scans the account menu opened over the page${impersonating ? ' while impersonating' : ''}`, async () => {
+      bindRequestFn(createBackend('data'))
+      window.history.replaceState({}, '', '/')
+      const session = staffSession()
+      if (impersonating) {
+        session.set({ ...session.getSnapshot(), impersonating: true })
+      }
+      renderDemoApp({ session })
+      await settle()
+      const user = userEvent.setup()
+      const trigger = screen.getByTestId('account-entry-trigger')
+      const triggerResult = await labelInName(trigger)
+      await user.click(trigger)
+      const menu = await screen.findByRole('menu')
+      const paper = menu.parentElement as HTMLElement
+      await waitFor(() => {
+        expect(getComputedStyle(paper).opacity).toBe('1')
+      })
+      const menuResult = await labelInName(menu)
+      const flagged = [...triggerResult.flagged, ...menuResult.flagged]
+      const evaluated = triggerResult.evaluated + menuResult.evaluated
+      evaluatedNodes += evaluated
+      if (flagged.length > 0) {
+        expect.fail(
+          `the account menu has ${flagged.length} Label in Name finding(s):\n` +
+            describeFindings(flagged),
+        )
+      }
+      expect(
+        within(menu)
+          .getAllByRole('menuitem')
+          .map((item) => item.textContent),
+      ).toEqual(
+        impersonating
+          ? [END_IMPERSONATION_LABEL, demoEnUS.userMenu.signOut]
+          : [demoEnUS.userMenu.signOut],
       )
-    }
-    expect(within(menu).getAllByRole('menuitem').length).toBeGreaterThan(0)
-    expect(evaluated, 'the rule judged no node in the open menu').toBeGreaterThan(0)
-  })
+      expect(
+        evaluated,
+        'the rule judged no control of the account menu',
+      ).toBeGreaterThan(0)
+    })
+  }
 
   for (const unread of [1, 0, BADGE_MAX + 1] as const) {
     it(`scans the shell bell at ${unread} unread`, async () => {
