@@ -315,8 +315,14 @@ program beside this directory embeds with `go:embed` and serves through
   never-authenticated visitor meets the sign-in surface first at any path
   under `/admin` and at a declared path that reaches the tenant frame; an
   undeclared tenant-area path shows the anonymous not-found page with its
-  sign-in link instead. The invitation landing, the OAuth consent page and
-  `/password-reset` are dispatched before either area and render their own
+  sign-in link instead. The device also records that it has held a session
+  (with no account information), so a full page load whose session has ended
+  shows the same end screen; signing out from the account menu, the end
+  screen's sign-in action and the re-login exit clear that record, and on
+  in-app navigation the host reads `GET /api/v1/auth/session` once and falls
+  to the same end screen when the session is gone. The invitation landing,
+  the OAuth consent page and `/password-reset` are dispatched before either
+  area and render their own
   pages. The account menu records the viewer's own sign-out
   (`signed-out-mark.ts`, in memory) so the screen then says only that the
   viewer signed out; any other end keeps the default description. The screen
