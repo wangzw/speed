@@ -23,7 +23,10 @@ import type { E2EServer } from '../fixtures/server'
 import { scaledTimeout } from '../fixtures/time-scale'
 import { copy, copyPattern } from '../helpers/i18n'
 import { chooseSelectOption } from '../helpers/select-option'
-import { expectSessionEnded } from '../helpers/session-ended'
+import {
+  expectSessionEnded,
+  sessionEndedHeading,
+} from '../helpers/session-ended'
 import { switchToTenant } from '../helpers/switch-tenant'
 import { nextTotpCode, newTotpWindowTracker, totpCode } from '../helpers/totp'
 
@@ -47,8 +50,6 @@ const TENANT = 'acme'
 const TOTP_SEED = e2eImpersonationFactors.totpSeed
 
 const WRONG_PASSWORD = 'not-the-member-password'
-
-const ACCOUNT_PROFILE_PATH = '/account/profile'
 
 const PLATFORM_TENANT = platformOrganization.displayName
 
@@ -457,6 +458,10 @@ test('account-offboarding: an operator disables a member and the member returns 
         throw new Error('the member page was never opened')
       }
       const memberB = memberBPage
+      await memberB
+        .getByRole('link', { name: copy('demo', 'nav.home'), exact: true })
+        .click()
+      await expect(sessionEndedHeading(memberB)).toBeVisible()
       await expectSessionEnded(memberB)
       await expect(
         memberB.getByText(copy('authUi', 'sessionEnded.description'), {
@@ -578,8 +583,14 @@ test('account-offboarding: an operator disables a member and the member returns 
       await identifierField(memberB).fill(MEMBER.identifier)
       await passwordField(memberB).fill(MEMBER.password)
       await signInButton(memberB).click()
-      await expect(profileHeading(memberB)).toBeVisible()
-      expect(new URL(memberB.url()).pathname).toBe(ACCOUNT_PROFILE_PATH)
+      await expect(
+        memberB.getByRole('heading', {
+          level: 1,
+          name: copy('demo', 'home.heading'),
+          exact: true,
+        }),
+      ).toBeVisible()
+      expect(new URL(memberB.url()).pathname).toBe('/')
     })
 
     await test.step('alternate path: the session list holds only the new device, and the sidebar names the current organization', async () => {
