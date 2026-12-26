@@ -1000,7 +1000,7 @@ export interface AuthnLoginOrganization {
 }
 
 /**
- * What the client does at the flow's current step. Only the members that belong to `kind` are present: `challenge` carries `fields`; a pending signup of a social first login also carries `provided_method`, `provided_display_name` and `provided_email`; `redirect` carries `url` and `method`; `factor` carries `factors`; `enroll` carries `kinds` and, when an organization requires multi-factor, `organizations`; `webauthn` carries `options`; `complete` carries nothing.
+ * What the client does at the flow's current step. Only the members that belong to `kind` are present: `challenge` carries `fields`; a pending signup of a social first login also carries `provided_method`, `provided_display_name` and `provided_email`; `redirect` carries `url` and `method`; `factor` carries `factors`; `enroll` carries `kinds` and, when organizations require multi-factor, one of `required_by_platform` (when the platform layer requires it) or `organizations` (when the organizations' own settings require it), never both; `webauthn` carries `options`; `complete` carries nothing.
  */
 export interface AuthnLoginStep {
   /** How long a challenge lives, in seconds. No handler of this fragment sets it, so the member is absent from every answer. */
@@ -1025,6 +1025,8 @@ export interface AuthnLoginStep {
   provided_email?: string;
   /** The stable name of the login method that started this flow, in the same vocabulary as methods[].name in the discovery document, such as github, google, wechat.mp or wechat.web; carried by the pending signup of a social first login so the client can name the provider; absent for every other step */
   provided_method?: string;
+  /** Present on an enroll step only and only as true: the organizations' multi-factor requirement comes from the platform layer, so every organization of the account is covered, organizations is omitted, and the client says this site requires it rather than naming organizations. Omitted when the requirement comes from the organizations' own settings, in which case organizations is carried instead; both are omitted when the enrollment comes from the account's own requirement or the deployment's multi-factor setting. */
+  required_by_platform?: boolean;
   /** How soon a challenge may be asked for again, in seconds. No handler of this fragment sets it, so the member is absent from every answer. */
   resend_after?: number;
   /** Where a redirect step sends the user agent */

@@ -163,7 +163,7 @@ type AuthnLoginFlow struct {
 
 // AuthnLoginStep is what the client does next.
 type AuthnLoginStep struct {
-	_ struct{} "description:\"What the client does at the flow's current step. Only the members that belong to `kind` are present: `challenge` carries `fields`; a pending signup of a social first login also carries `provided_method`, `provided_display_name` and `provided_email`; `redirect` carries `url` and `method`; `factor` carries `factors`; `enroll` carries `kinds` and, when an organization requires multi-factor, `organizations`; `webauthn` carries `options`; `complete` carries nothing.\""
+	_ struct{} "description:\"What the client does at the flow's current step. Only the members that belong to `kind` are present: `challenge` carries `fields`; a pending signup of a social first login also carries `provided_method`, `provided_display_name` and `provided_email`; `redirect` carries `url` and `method`; `factor` carries `factors`; `enroll` carries `kinds` and, when organizations require multi-factor, one of `required_by_platform` (when the platform layer requires it) or `organizations` (when the organizations' own settings require it), never both; `webauthn` carries `options`; `complete` carries nothing.\""
 
 	// Kind decides which other members are set.
 	Kind string `json:"kind" required:"true" description:"What the client does next: challenge, redirect, factor, enroll, complete or webauthn"`
@@ -189,6 +189,8 @@ type AuthnLoginStep struct {
 	Kinds []string `json:"kinds,omitempty" description:"The factor kinds an enroll step takes in"`
 	// Organizations is set on an enroll step only, when an organization requires multi-factor.
 	Organizations []AuthnLoginOrganization `json:"organizations,omitempty" description:"The organizations whose multi-factor requirement applies, named by display name; present on an enroll step only and omitted when no organization requires multi-factor"`
+	// RequiredByPlatform is set on an enroll step only, and only as true.
+	RequiredByPlatform bool `json:"required_by_platform,omitempty" description:"Present on an enroll step only and only as true: the organizations' multi-factor requirement comes from the platform layer, so every organization of the account is covered, organizations is omitted, and the client says this site requires it rather than naming organizations. Omitted when the requirement comes from the organizations' own settings, in which case organizations is carried instead; both are omitted when the enrollment comes from the account's own requirement or the deployment's multi-factor setting."`
 	// Options is set on a webauthn step only.
 	Options any "json:\"options,omitempty\" description:\"The data a webauthn step carries: the public-key creation or request options of a WebAuthn ceremony, or, for a TOTP enrollment, an object with an `otpauth_uri` the client renders as a QR code.\""
 }
