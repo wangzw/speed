@@ -22,7 +22,7 @@ admin-ui 是平台侧与租户侧的管理面在浏览器里的页面家族，�
 - **读写短信模板**：读写运行期短信模板，经 `/api/v1/system/sms`。
 - **查询审计**：检索与导出审计记录，经 `/api/v1/system/audit`（[audit.admin](../audit/design-audit-admin.md)、[ADR-audit-admin](../../../adr/adr-audit-admin.md)）。
 
-**组织管理面**是租户侧的管理面：挂在 `/organization/admin`，渲染在 [product-shell](design-web-product-shell.md) 之内，作用于宿主给出的当前租户。它经 `/api/v1/tenants/{tenant}/...` 寻址该租户的邀请与成员、SSO 提供方、服务账户、运行期设置、角色权限与组织资料，不读 `/api/v1/system` 下的任何接口。它复用平台管理面的页面组件，但成员与邀请是组织管理面自己的页面（`OrganizationMembersPage`）：租户是请求的路径段，页面不持租户选择器，不读平台账户检索。平台管理面的邀请与成员页仍使用共享的 `InvitationsPage`。组织管理面的入口（账户菜单里的组织分组与首页卡片）由宿主从收窄后的声明与排除条件派生，见“入口的派生”与 [design-web](design-web.md) 的“管理面”。
+**组织管理面**是租户侧的管理面：挂在 `/organization/admin`，渲染在 [product-shell](design-web-product-shell.md) 之内，作用于宿主给出的当前租户。它经 `/api/v1/tenants/{tenant}/...` 寻址该租户的邀请与成员、SSO 提供方、服务账户、运行期设置、角色权限与组织资料，不读 `/api/v1/system` 下的任何接口。它复用平台管理面的页面组件，但成员与邀请是组织管理面自己的页面（`OrganizationMembersPage`）：租户是请求的路径段，页面不持租户选择器，不读平台账户检索。平台管理面的邀请与成员页是 `InvitationsPage`。两页的成员卡、成员面板、邀请的“发出邀请”与“邀请记录”两个小节与一次性链接面板是同一套包内组件，顺序同为成员在前、邀请在后；两页只在数据来源上不同：组织页按当前租户与当前租户的权限集接线，平台页按所选组织与平台操作束的读结果接线，另有组织选择器与直接添加成员的表单。组织管理面的入口（账户菜单里的组织分组与首页卡片）由宿主从收窄后的声明与排除条件派生，见“入口的派生”与 [design-web](design-web.md) 的“管理面”。
 
 **平台管理面的根（`/`）渲染仪表盘**，其指标与最近活动由名册读与审计读拼出；各管理面的列表页可链入其详情页。
 
@@ -284,7 +284,7 @@ export function OrganizationProfilePage(): ReactElement
 
 ### 租户模式的页面行为
 
-组织管理面的包装页把页面按租户模式渲染。租户模式改变数据的来源与选择器，不改变页面布局与写入反馈。SSO 与服务账户的共享页面组件接受租户模式选项；权限页没有租户模式：组织角色与权限包装页直接挂载 `OrganizationRolesPage`，平台 `PermissionsPage` 只服务平台管理面（见“组织管理面的角色与权限页”）。设置页不是平台设置页的租户分支：组织侧的设置包装页渲染独立的“安全与访问”页，平台设置页只保留平台管理面。成员与邀请同样不走共享页的租户模式：包装页直接挂载组织管理面自己的 `OrganizationMembersPage`（见“组织管理面的成员与邀请页”）。
+组织管理面的包装页把页面按租户模式渲染。租户模式改变数据的来源与选择器，不改变页面布局与写入反馈。SSO 与服务账户的共享页面组件接受租户模式选项；权限页没有租户模式：组织角色与权限包装页直接挂载 `OrganizationRolesPage`，平台 `PermissionsPage` 只服务平台管理面（见“组织管理面的角色与权限页”）。设置页不是平台设置页的租户分支：组织侧的设置包装页渲染独立的“安全与访问”页，平台设置页只保留平台管理面。成员与邀请同样不走共享页的租户模式：包装页直接挂载组织管理面自己的 `OrganizationMembersPage`（见“组织管理面的成员与邀请页”），它与平台的 `InvitationsPage` 共用成员与邀请的包内组件，见上文“组织管理面”一段。
 
 - **服务账户。** 当前租户受控给出，页面不渲染租户选择器；页面的读写全部落在该租户的服务账户与服务密钥上，读写 `/api/v1/tenants/{tenant}/service-accounts`，不发出任何 `/api/v1/system` 读。平台模式的差别与页面构成见“服务账户页”。
 - **成员与邀请。** 当前租户由上下文给出，页面不渲染租户选择器，不发出任何 `/api/v1/system` 读。成员读逐行携带 `display_name` 与 `roles`；邀请行自带邀请人的 `invited_by_name` 与 `invited_by_username`，邀请人列因此不依赖成员读，也不经平台账户读。成员表的姓名列取成员记录的 `display_name`，第二列显示成员记录的 `username`；账户标识不出现在表格、面板或复制目标里。邀请行缺邀请人键时（宿主命令签发、账户不存在或显示名为空）单元格写空值占位，不渲染账户标识。签发、重发、撤销邀请与成员的停用、恢复、移除、角色绑定都在这个页面上完成。
@@ -370,8 +370,8 @@ export function OrganizationProfilePage(): ReactElement
 | 账户详情的因素列表、重置 MFA 与 MFA 要求控件、口令重置 | `authn.admin.factors` | 不渲染，不发因素读 |
 | 账户详情的会话（列出、撤销全部会话） | `authn.admin.sessions` | 不渲染，不发会话读 |
 | SSO 页的元数据刷新控件 | `authn.admin.sso.metadata` | 不渲染 |
-| 平台管理面的邀请与成员页成员表的 SSO 豁免列与切换控件 | `authn.admin.sso` | 不渲染 |
-| 平台管理面的邀请与成员页成员写入表单的 SSO 豁免复选框 | `authn.admin.sso` | 不渲染，写入请求不带 `sso_exempt` |
+| 平台管理面的邀请与成员页成员面板的企业单点登录小节 | `authn.admin.sso` | 不渲染 |
+| 平台管理面的邀请与成员页直接添加成员表单的 SSO 豁免复选框 | `authn.admin.sso` | 不渲染，写入请求不带 `sso_exempt` |
 | 组织管理面安全与访问页的“要求企业单点登录”策略与它的提供方检查 | `authn.admin.sso` | 不渲染，不发 SSO 提供方读 |
 
 口令重置随因素组门控：它的路由挂在因素组的挂载分支之内（[authn-admin](../authn/design-authn-admin.md)）。组织管理面的邀请人身份不在上表：邀请行自带 `invited_by_name` 与 `invited_by_username`，页面直接渲染。成员管理区的绑定账户身份也不在上表：成员读逐行携带 `display_name`，页面据它解析；只有该读无法解析的账户显示中性的“账户不可用”并标注身份未解析，不渲染账户标识。角色页的使用情况行也不在上表：显示名、用户名与活动状态由服务端身份接口给出。成员表的姓名列取记录的 `display_name`，第二列不解析：它直接显示成员记录里的用户名。组织管理面的成员与邀请页不渲染 SSO 豁免列、切换控件或复选框，因此不受 `authn.admin.sso` 门控。服务账户页整页由路由声明的 `requires` 门控；页内另受特性门控的只有角色一节，见上表。
@@ -503,6 +503,8 @@ graph TD
 邮箱与邀请人列设内容宽度上限（邮箱取主辨识上限，邀请人取长文本上限）：邀请表在 `md` 以下把这两个共享上限都收紧到 120px，`md` 起分别沿用共享的 200px 与 160px。上限作用于任意长度的值：邮箱与邀请人都在上限内单行截断。邀请人是逐行辨识邀请的标识，折行会把一个词拆开，故该列与邮箱一样不折行；单行截断使上限同时成为该列的最小宽度。状态列不设内容宽度上限，其宽度随文案增长。角色列取 `medium`，在 `sm` 档下限让出位置，`md` 起显示。浏览器层按两张表各自的实际列宽实测 `sm` 档下限的余量，超长邮箱不把表格撑破，也不以横向滚动规避。
 
 **600px 视口是移动端的已知限制。** 视口宽 600px 时，内容区约 504px，低于 `sm` 容器档的下限，两张表只剩主辨识列（显示名或邮箱）与操作列：成员的角色、状态、加入时间，以及邀请的状态、角色、邀请人、有效期至与发出时间都不显示。这是窄屏的已知限制：成员的其余事实在管理面板里查看，邀请的其余事实由状态筛选与操作承担；1024px 桌面视口扣掉 280px 侧栏后内容区仍在 `sm` 档之上，除 `medium` 档的邀请角色列外全部可见。
+
+**平台管理面的成员与邀请页。** `InvitationsPage` 用同一套成员卡、成员面板、邀请小节与一次性面板，只是数据来源不同。成员面板的角色一节按所选组织的角色读定：读到一条 `can_manage` 为真的角色时可以绑定与解绑，读成功而没有可管理的角色时只读，只有读被拒（403）时落到无读权限档，这时只说明没有查看权限，也不读绑定；角色读在途时角色一节显示加载，非 403 失败时显示读失败说明与重试。`tenantMode` 为真时角色一节固定为无读权限档。平台页拿不到调用方在所选组织的权限集，不做客户端的防提权预检，绑定被服务端以 403 `protected` 拒绝时渲染拒绝文案；受保护角色为 `tenant-admin`，调用方自己那一行的 `tenant-admin` 绑定预先不可解绑。特性 `authn.admin.sso` 在场时面板多一个企业单点登录小节，设置或清除该成员的豁免；组织页目前不提供这一项。成员卡里另有“直接添加成员”的小表单：账户选择、企业单点登录豁免（特性在场时）与“添加成员”，请求不带来源，服务端记为管理员添加，新成员是启用的；表单放在成员表之后。`tenantMode` 为真时不渲染这个表单，页面不发 `/api/v1/system` 请求。
 
 ### 组织管理面的角色与权限页
 
@@ -861,7 +863,7 @@ graph TD
 | 加强认证对话框对 429 等待期的提交呈不可用（仍可聚焦）与倒计时 | 已实现 | `web/packages/admin-ui/src/internal/step-up-challenge.tsx` `StepUpChallenge`；`web/packages/admin-ui/src/internal/inline-error.tsx` `InlineError`；`web/packages/i18n/src/error-text.ts` `waitCountdownText`；`web/packages/auth-core/src/step-up.ts` `useStepUp` |
 | 前往账户设置的入口由宿主经 `accountHref` 给出 | 已实现 | `web/packages/admin-ui/src/AdminShell.tsx` `AdminShellProps.accountHref`；`web/packages/admin-ui/src/internal/account-href.tsx` `AdminAccountHrefProvider`、`useAdminAccountHref`；`web/packages/admin-ui/src/internal/step-up-challenge.tsx` `StepUpChallenge` |
 | 各页的反馈作用域与成功确认 | 已实现 | `web/packages/admin-ui/src/internal/write-feedback.tsx` `WriteFeedbackRegion`、`failureTextOf`、`useFailureScroll`；`web/packages/admin-ui/src/AccountsPage.tsx` `AccountsPage`；`web/packages/admin-ui/src/PermissionsPage.tsx` `PermissionsPage`；`web/packages/admin-ui/src/SettingsPage.tsx` `SettingsPage`；`web/packages/admin-ui/src/InvitationsPage.tsx` `InvitationsPage`；`web/packages/admin-ui/src/SmsPage.tsx` `SmsPage`；`web/packages/admin-ui/src/TenantRosterPage.tsx` `TenantRosterPage`；`web/packages/admin-ui/src/ImpersonationsPage.tsx` `ImpersonationsPage`；`web/packages/admin-ui/src/SsoPage.tsx` `SsoPage`、`SsoProviderWriteForm` |
-| 一次性值的展示面板（邀请链接、SSO 认领令牌含记录名与完整记录值） | 已实现 | `web/packages/ui-kit/src/components/OneTimeValuePanel.tsx` `OneTimeValuePanel`、`OneTimeValuePanelDetail`；`web/packages/admin-ui/src/InvitationsPage.tsx` `InvitationLinkNotice`；`web/packages/admin-ui/src/SsoPage.tsx` `ClaimTokenNotice` |
+| 一次性值的展示面板（邀请链接、SSO 认领令牌含记录名与完整记录值） | 已实现 | `web/packages/ui-kit/src/components/OneTimeValuePanel.tsx` `OneTimeValuePanel`、`OneTimeValuePanelDetail`；`web/packages/admin-ui/src/internal/invitation-link-panel.tsx` `InvitationLinkPanel`；`web/packages/admin-ui/src/SsoPage.tsx` `ClaimTokenNotice` |
 | 平台邀请页的邀请生命周期列表（默认待接受、状态筛选、游标分页、重发与撤销、终态时刻、状态标签、角色门控与固定有效期选项） | 已实现 | `web/packages/admin-ui/src/InvitationsPage.tsx` `InvitationsPage`；`web/packages/admin-ui/src/internal/invitation-status.ts` `InvitationStatus`、`statusLabel`、`statusTone`、`terminalNote`；`web/packages/admin-ui/src/internal/status-tag.tsx` `StatusTag`；`web/packages/admin-ui/src/operations.tsx` `useResendInvitation`；测试 `InvitationsPage.test.tsx` |
 | 设置页的批量保存按一次尝试 | 已实现 | `web/packages/admin-ui/src/SettingsPage.tsx` `SettingsPage`；测试 `SettingsPage.test.tsx` |
 | 设置页键行在点号处折行、类型与取值规则写在值框下、未保存行标记 | 已实现 | `web/packages/admin-ui/src/SettingsPage.tsx` `SettingsPage`；`web/packages/admin-ui/src/internal/setting-type.ts` `settingTypeKey`；测试 `SettingsPage.test.tsx`、`SettingsPage.browser.test.tsx`、`internal/setting-type.test.ts` |
@@ -914,7 +916,7 @@ graph TD
 | 账户选择器（按显示名或登录标识检索，交出账户 id） | 已实现 | `web/packages/admin-ui/src/internal/account-selector.tsx` `AccountSelector` |
 | 账户的创建、改动、状态变更、MFA 要求、口令重置、标识新增 | 已实现 | `web/packages/admin-ui/src/AccountsPage.tsx` `AccountCreateForm`、`AccountDetailWrites`；`web/packages/admin-ui/src/operations.tsx` `useCreateAccount`、`usePatchAccount`、`useSetAccountStatus`、`useSetMFARequired`、`useResetPassword`、`useAddIdentifier` |
 | SSO 提供方的创建与改动、域名的认领、验证、移除与重新验证 | 已实现 | `web/packages/admin-ui/src/SsoPage.tsx` `SsoProviderWriteForm`、`ClaimTokenNotice`；`web/packages/admin-ui/src/operations.tsx` `useCreateSsoProvider`、`useUpdateSsoProvider`、`useClaimSsoDomain`、`useVerifySsoDomain`、`useRemoveSsoDomain`、`useReverifySsoDomains` |
-| 成员的写入与 SSO 豁免 | 已实现 | `web/packages/admin-ui/src/InvitationsPage.tsx` `MemberWriteForm`；`web/packages/admin-ui/src/operations.tsx` `useWriteMember`、`useSetMemberSsoExempt` |
+| 成员的写入与 SSO 豁免 | 已实现 | `web/packages/admin-ui/src/InvitationsPage.tsx` `AddMemberForm`；`web/packages/admin-ui/src/internal/member-panel.tsx` `MemberPanel`；`web/packages/admin-ui/src/operations.tsx` `useWriteMember`、`useSetMemberSsoExempt` |
 | 页头、双语资源与错误码白名单 | 已实现 | `web/packages/admin-ui/src/locales/zh-CN.json`、`en-US.json`；`web/packages/admin-ui/src/internal/error-text.ts` |
 | 页面声明的 `requires`（每条声明非空，元素类型 `FeatureName`） | 已实现 | `web/packages/admin-ui/src/routes.tsx` `adminRoutes`；`web/packages/admin-ui/src/route.ts` `AdminRoute` |
 | 详情声明的权限码（`/tenants/:id` 带 `tenant.read`，`/audit/:id` 带 `audit.read`） | 已实现 | `web/packages/admin-ui/src/routes.tsx` `tenantAdminRoutes`、`auditAdminRoutes` |
@@ -946,10 +948,11 @@ graph TD
 | 组织管理面的入口派生 | 已实现 | `starters/demo/web/src/organization-admin.ts` `useOrganizationAdminAdmission`、`useOrganizationAdminPermission` |
 | 组织管理面的成员与邀请页（单路由、成员在前、成员搜索防抖、角色筛选写入 URL、两表游标分页、邀请默认筛选待接受、服务端 state、终态时间与无终态操作、邀请角色下拉与越权预检、按邀请 id 重发、只有持有链接的面板关闭才确认） | 部分实现 | `web/packages/admin-ui/src/OrganizationMembersPage.tsx` `OrganizationMembersPage`；`web/packages/admin-ui/src/internal/use-debounced-value.ts` `useDebouncedValue`；`web/packages/admin-ui/src/internal/cursor-pager.tsx` `CursorPager`；`web/packages/admin-ui/src/internal/status-tag.tsx` `StatusTag`；`web/packages/admin-ui/src/organization-pages.tsx` `OrganizationInvitationsPage` |
 | 组织成员与邀请页：邀请区分“发出邀请”与“邀请记录”两个小节与两个反馈作用域、新组织的空态探测读、地址冲突标在邮箱字段、一次性面板的首行与单独成行的风险提示、成员面板以成员名为标题、来源列 `medium`、框内清除按钮 | 已实现 | `web/packages/admin-ui/src/OrganizationMembersPage.tsx` `OrganizationMembersPage`；`web/packages/admin-ui/src/internal/invitation-link-panel.tsx`；`web/packages/admin-ui/src/internal/member-panel.tsx` `MemberPanel` |
+| 平台成员与邀请页改用共享的成员卡、成员面板、邀请小节与一次性面板，成员在前、邀请在后；平台模式的成员面板按角色读定档、带企业单点登录豁免；直接添加成员不再手写来源 | 已实现 | `web/packages/admin-ui/src/InvitationsPage.tsx` `InvitationsPage`；`web/packages/admin-ui/src/internal/member-section.tsx`；`web/packages/admin-ui/src/internal/invitation-sections.tsx`；`web/packages/admin-ui/src/internal/member-panel.tsx` `MemberPanel` |
 | 成员管理面板（三档角色权限、绑定前防提权、停用／恢复、移除的一次确认与勾选、面板内统一反馈） | 部分实现 | `web/packages/admin-ui/src/internal/member-panel.tsx` `MemberPanel`；`web/packages/admin-ui/src/internal/member-section.tsx` `roleTierOf`；`web/packages/admin-ui/src/organization-operations.tsx` `useTenantAccountBindings`、`useTenantRoles`、`useTenantGrants`、`useTenantBindRole`、`useTenantUnbindRole`、`useWriteMember`、`useRemoveMember` |
 | 邀请状态与状态筛选（两页都读服务端 `state`，不按本机时钟派生；筛选值原样交给服务端） | 已实现 | `web/packages/admin-ui/src/internal/invitation-status.ts` `InvitationStatus`、`InvitationStatusFilter`、`INVITATION_STATUS_FILTERS`、`statusLabel`、`statusTone`、`terminalNote`、`remainingText`；`web/packages/admin-ui/src/InvitationsPage.tsx` `InvitationsPage`；`web/packages/admin-ui/src/OrganizationMembersPage.tsx` `OrganizationMembersPage` |
 | 共享状态标签（成员表与邀请表同一组件，终态可带时间脚注；待接受 `info`、已接受 `success`、已过期与已撤销 `default`） | 已实现 | `web/packages/admin-ui/src/internal/status-tag.tsx` `StatusTag`、`StatusTone`；`web/packages/admin-ui/src/OrganizationMembersPage.tsx` `OrganizationMembersPage`；`web/packages/admin-ui/src/InvitationsPage.tsx` `InvitationsPage` |
-| 邀请邮件投递三态与一次性链接关闭确认（只有持有链接的面板关闭才确认；两个邀请页面） | 已实现 | `web/packages/admin-ui/src/OrganizationMembersPage.tsx` `OrganizationMembersPage`；`web/packages/admin-ui/src/InvitationsPage.tsx` `InvitationLinkNotice`；`web/packages/admin-ui/src/locales/zh-CN.json`、`en-US.json` `invitations.issued.delivery.*` |
+| 邀请邮件投递三态与一次性链接关闭确认（只有持有链接的面板关闭才确认；两个邀请页面） | 已实现 | `web/packages/admin-ui/src/OrganizationMembersPage.tsx` `OrganizationMembersPage`；`web/packages/admin-ui/src/internal/invitation-link-panel.tsx` `InvitationLinkPanel`；`web/packages/admin-ui/src/locales/zh-CN.json`、`en-US.json` `invitations.issued.delivery.*` |
 | `authn.cannot_suspend_self` 与最后一名管理员冲突的失败文案 | 已实现 | `web/packages/admin-ui/src/internal/error-text.ts` `ERROR_TEXT_CODES`；`web/packages/admin-ui/src/locales/zh-CN.json`、`en-US.json` `errors.authn.cannot_suspend_self`、`members.cannotSuspendSelf`、`members.lastAdminConflict`；`web/packages/i18n/src/platform-errors/locales/zh-CN.json`、`en-US.json` |
 | `authn.cannot_delete_self`、`authn.cannot_disable_self` 的失败文案 | 已实现 | `web/packages/admin-ui/src/internal/error-text.ts` `ERROR_TEXT_CODES`；`web/packages/admin-ui/src/locales/zh-CN.json`、`en-US.json` `errors.authn.cannot_delete_self`、`errors.authn.cannot_disable_self`；`web/packages/i18n/src/platform-errors/locales/zh-CN.json`、`en-US.json` |
 | 绑定／解绑成功后同时失效成员读（角色列与面板不互相落后），成员读保留上一页直到新页落定 | 已实现 | `web/packages/admin-ui/src/organization-operations.tsx` `organizationAdminOperations`、`invalidateTenantMembers`；`web/packages/admin-ui/src/operations.tsx` `useMembers`（`keepPreviousPageWithinTenant`，`src/internal/keep-previous-page.ts`） |
