@@ -1,4 +1,4 @@
-import { useCallback, useId, useRef, useState, useSyncExternalStore } from 'react'
+import { Fragment, useCallback, useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactElement, ReactNode } from 'react'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
@@ -9,7 +9,10 @@ import MenuItem from '@mui/material/MenuItem'
 import type { Theme } from '@mui/material/styles'
 import Typography from '@mui/material/Typography'
 import { evictTenantQueries, useAuthState } from '@speed/auth-core'
-import { ImpersonationEndMenuItem } from '@speed/auth-ui'
+import {
+  ImpersonationEndMenuItem,
+  useImpersonationNotice,
+} from '@speed/auth-ui'
 import { useTranslation } from '@speed/i18n'
 import { useNotificationUnread } from '@speed/notification-ui'
 import type { NotificationUnread } from '@speed/notification-ui'
@@ -351,6 +354,7 @@ export function UserMenu({
   destination,
   notifications = false,
   accountSections = true,
+  showMessages = true,
 }: {
   readonly narrow?: boolean
   readonly closeDrawer?: () => void
@@ -358,6 +362,7 @@ export function UserMenu({
   readonly destination?: AccountMenuDestination
   readonly notifications?: boolean
   readonly accountSections?: boolean
+  readonly showMessages?: boolean
 } = {}): ReactElement {
   const { session } = useAppServices()
   const navigate = useNavigate()
@@ -380,9 +385,10 @@ export function UserMenu({
       : initials === ''
         ? displayName
         : `${initials} ${displayName}`
-  const unread = useNotificationUnread(notifications)
+  const unreadQuery = useNotificationUnread(notifications)
+  const unread = notifications ? unreadQuery : undefined
   const triggerLabel =
-    unread.phrase === null
+    unread?.phrase == null
       ? accountName
       : t('userMenu.triggerWithNotifications', {
           account: accountName,
@@ -421,7 +427,7 @@ export function UserMenu({
         <Avatar name={displayName} decorative size={narrow ? 28 : 32} />
       </IconButton>
       <AccountUnreadOverlay
-        text={unread.badgeText}
+        text={unread?.badgeText ?? null}
         placement={narrow ? 'header-narrow' : 'header'}
       />
       <Menu
@@ -443,6 +449,7 @@ export function UserMenu({
           destination={destination}
           unread={unread}
           accountSections={accountSections}
+          showMessages={showMessages}
         />
       </Menu>
     </Box>
@@ -555,6 +562,7 @@ function AccountMenuItems({
   destination,
   unread,
   accountSections = true,
+  showMessages = true,
 }: {
   readonly onNavigate: (path: string) => void
   readonly onSignOut: () => void
@@ -565,16 +573,15 @@ function AccountMenuItems({
   readonly destination?: AccountMenuDestination
   readonly unread?: NotificationUnread
   readonly accountSections?: boolean
+  readonly showMessages?: boolean
 }): ReactElement {
   const { t } = useTranslation(DEMO_NAMESPACE)
+  const notice = useImpersonationNotice()
+  const impersonating = notice !== null && notice.impersonation !== null
   const organizationGroup =
     organizationItems !== undefined && organizationItems.length > 0
       ? organizationItems
       : undefined
-  const dividerBeforeDestination =
-    accountSections || organizationGroup !== undefined
-  const dividerBeforeSignOut =
-    dividerBeforeDestination || destination !== undefined
   const notificationsShown =
     unread !== undefined && unread.badgeText !== null
   const impersonationEndSx = {
@@ -587,122 +594,154 @@ function AccountMenuItems({
       '& svg': { width: 24, height: 24 },
     },
   }
-  return (
-    <>
-      <ImpersonationEndMenuItem
-        divider
-        onActivate={onClose}
-        sx={impersonationEndSx}
-      />
-      <MenuItem
-        onClick={() => onNavigate(NOTIFICATIONS_PATH)}
-        sx={itemSx}
-        aria-label={
-          notificationsShown
-            // Keep a separator between label and count: joined without one the accessible name reads as one word.
-            ? t('userMenu.messagesWithCount', { n: unread?.badgeText })
-            : undefined
-        }
-      >
-        <Box component="span" sx={accountMenuItemIconSx}>
-          <NotificationsNavIcon size={24} />
-        </Box>
-        <Box component="span" sx={{ flex: '1 1 auto', minWidth: 0 }}>
-          {t('userMenu.messages')}
-        </Box>
-        {notificationsShown ? ' ' : null}
-        {notificationsShown ? (
-          <Box
-            component="span"
-            aria-hidden="true"
-            sx={(theme) => ({
-              flex: '0 0 auto',
-              ml: 2,
-              minWidth: theme.spacing(2.5),
-              px: theme.spacing(0.75),
-              py: theme.spacing(0.125),
-              borderRadius: 999,
-              bgcolor: 'error.light',
-              color: 'grey.900',
-              typography: 'caption',
-              fontWeight: 700,
-              lineHeight: 1.5,
-              textAlign: 'center',
-            })}
+  const sections: { readonly key: string; readonly content: ReactNode }[] = []
+  if (impersonating) {
+    sections.push({
+      key: 'impersonation',
+      content: (
+        <ImpersonationEndMenuItem
+          onActivate={onClose}
+          sx={impersonationEndSx}
+        />
+      ),
+    })
+  }
+  if (showMessages) {
+    sections.push({
+      key: 'messages',
+      content: (
+        <>
+          <MenuItem
+            onClick={() => onNavigate(NOTIFICATIONS_PATH)}
+            sx={itemSx}
+            aria-label={
+              notificationsShown
+                // Keep a separator between label and count: joined without one the accessible name reads as one word.
+                ? t('userMenu.messagesWithCount', { n: unread?.badgeText })
+                : undefined
+            }
           >
-            {unread?.badgeText}
+            <Box component="span" sx={accountMenuItemIconSx}>
+              <NotificationsNavIcon size={24} />
+            </Box>
+            <Box component="span" sx={{ flex: '1 1 auto', minWidth: 0 }}>
+              {t('userMenu.messages')}
+            </Box>
+            {notificationsShown ? ' ' : null}
+            {notificationsShown ? (
+              <Box
+                component="span"
+                aria-hidden="true"
+                sx={(theme) => ({
+                  flex: '0 0 auto',
+                  ml: 2,
+                  minWidth: theme.spacing(2.5),
+                  px: theme.spacing(0.75),
+                  py: theme.spacing(0.125),
+                  borderRadius: 999,
+                  bgcolor: 'error.light',
+                  color: 'grey.900',
+                  typography: 'caption',
+                  fontWeight: 700,
+                  lineHeight: 1.5,
+                  textAlign: 'center',
+                })}
+              >
+                {unread?.badgeText}
+              </Box>
+            ) : null}
+          </MenuItem>
+          <MenuItem
+            onClick={() => onNavigate(TRANSFER_REQUESTS_PATH)}
+            sx={itemSx}
+          >
+            <Box component="span" sx={accountMenuItemIconSx}>
+              <TransferRequestsNavIcon size={24} />
+            </Box>
+            <Box component="span" sx={{ flex: '1 1 auto', minWidth: 0 }}>
+              {t('userMenu.transferRequests')}
+            </Box>
+          </MenuItem>
+        </>
+      ),
+    })
+  }
+  if (accountSections) {
+    sections.push({
+      key: 'account',
+      content: ACCOUNT_MENU_PANES.map(({ section, key, icon }) => (
+        <MenuItem
+          key={section}
+          onClick={() => onNavigate(ACCOUNT_SECTION_PATHS[section])}
+          sx={itemSx}
+        >
+          <Box component="span" sx={accountMenuItemIconSx}>
+            {icon}
           </Box>
-        ) : null}
-      </MenuItem>
-      <MenuItem
-        onClick={() => onNavigate(TRANSFER_REQUESTS_PATH)}
-        sx={itemSx}
-      >
-        <Box component="span" sx={accountMenuItemIconSx}>
-          <TransferRequestsNavIcon size={24} />
-        </Box>
-        <Box component="span" sx={{ flex: '1 1 auto', minWidth: 0 }}>
-          {t('userMenu.transferRequests')}
-        </Box>
-      </MenuItem>
-      <Divider sx={{ my: 1 }} />
-      {accountSections
-        ? ACCOUNT_MENU_PANES.map(({ section, key, icon }) => (
+          {t(key)}
+        </MenuItem>
+      )),
+    })
+  }
+  if (organizationGroup !== undefined) {
+    sections.push({
+      key: 'organization',
+      content: (
+        <Box role="group" aria-label={t('nav.organizationAdmin')}>
+          {organizationGroup.map((item) => (
             <MenuItem
-              key={section}
-              onClick={() => onNavigate(ACCOUNT_SECTION_PATHS[section])}
+              key={item.id}
+              component="a"
+              href={item.href}
+              onClick={(event) => {
+                item.onClick?.(event)
+                onDismiss?.()
+              }}
               sx={itemSx}
             >
-              <Box component="span" sx={accountMenuItemIconSx}>
-                {icon}
-              </Box>
-              {t(key)}
+              {item.icon === undefined ? null : (
+                <Box component="span" sx={accountMenuItemIconSx}>
+                  {item.icon}
+                </Box>
+              )}
+              {item.label}
             </MenuItem>
-          ))
-        : null}
-      {organizationGroup !== undefined ? (
-        <>
-          {accountSections ? <Divider sx={{ my: 1 }} /> : null}
-          <Box role="group" aria-label={t('nav.organizationAdmin')}>
-            {organizationGroup.map((item) => (
-              <MenuItem
-                key={item.id}
-                component="a"
-                href={item.href}
-                onClick={(event) => {
-                  item.onClick?.(event)
-                  onDismiss?.()
-                }}
-                sx={itemSx}
-              >
-                {item.icon === undefined ? null : (
-                  <Box component="span" sx={accountMenuItemIconSx}>
-                    {item.icon}
-                  </Box>
-                )}
-                {item.label}
-              </MenuItem>
-            ))}
-          </Box>
-        </>
-      ) : null}
-      {destination === undefined ? null : (
-        <>
-          {dividerBeforeDestination ? <Divider sx={{ my: 1 }} /> : null}
-          <AccountMenuDestinationItem
-            destination={destination}
-            onDismiss={onDismiss}
-            itemSx={itemSx}
-          />
-        </>
-      )}
-      {dividerBeforeSignOut ? <Divider sx={{ my: 1 }} /> : null}
+          ))}
+        </Box>
+      ),
+    })
+  }
+  if (destination !== undefined) {
+    sections.push({
+      key: 'destination',
+      content: (
+        <AccountMenuDestinationItem
+          destination={destination}
+          onDismiss={onDismiss}
+          itemSx={itemSx}
+        />
+      ),
+    })
+  }
+  sections.push({
+    key: 'signOut',
+    content: (
       <MenuItem onClick={onSignOut} sx={itemSx}>
         <Box component="span" sx={accountMenuItemIconSx}>
           <SignOutIcon />
         </Box>
         {t('userMenu.signOut')}
       </MenuItem>
+    ),
+  })
+  return (
+    <>
+      {sections.map((section, index) => (
+        <Fragment key={section.key}>
+          {index > 0 ? <Divider sx={{ my: 1 }} /> : null}
+          {section.content}
+        </Fragment>
+      ))}
     </>
   )
 }
@@ -744,6 +783,7 @@ export function AccountEntry({
   destination,
   notifications = false,
   accountSections = true,
+  showMessages = true,
 }: {
   readonly narrow?: boolean
   readonly closeDrawer?: () => void
@@ -751,6 +791,7 @@ export function AccountEntry({
   readonly destination?: AccountMenuDestination
   readonly notifications?: boolean
   readonly accountSections?: boolean
+  readonly showMessages?: boolean
 }): ReactElement {
   const { session } = useAppServices()
   const navigate = useNavigate()
@@ -773,9 +814,10 @@ export function AccountEntry({
       : initials === ''
         ? displayName
         : `${initials} ${displayName}`
-  const unread = useNotificationUnread(notifications)
+  const unreadQuery = useNotificationUnread(notifications)
+  const unread = notifications ? unreadQuery : undefined
   const triggerLabel =
-    unread.phrase === null
+    unread?.phrase == null
       ? accountName
       : t('userMenu.triggerWithNotifications', {
           account: accountName,
@@ -866,7 +908,7 @@ export function AccountEntry({
           )}
         </Button>
         <AccountUnreadOverlay
-          text={unread.badgeText}
+          text={unread?.badgeText ?? null}
           placement={narrow ? 'row-narrow' : 'row'}
         />
       </Box>
@@ -898,6 +940,7 @@ export function AccountEntry({
           destination={destination}
           unread={unread}
           accountSections={accountSections}
+          showMessages={showMessages}
         />
       </Menu>
     </Box>

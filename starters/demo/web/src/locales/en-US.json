@@ -10,7 +10,10 @@
     "accountGroup": "Account",
     "home": "Home",
     "admin": "Admin",
-    "organizationAdmin": "Organization admin"
+    "organizationAdmin": "Organization admin",
+    "organizationGroup": "Manage {{name}}",
+    "transferRequests": "Transfer requests",
+    "notificationsWithCount": "Notifications, {{n}} unread"
   },
   "admin": {
     "backToApp": "Back to app",
@@ -57,7 +60,7 @@
       },
       "organizationAdmin": {
         "title": "Organization admin",
-        "description": "Manage this organization's members, invitations and enterprise single sign-on."
+        "description": "Manage the current organization: {{pages}}."
       },
       "notifications": {
         "title": "Notifications",

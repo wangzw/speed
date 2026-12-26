@@ -26,12 +26,14 @@ import { RouteGuard } from '@speed/layout-kit'
 import type {
   AppShellNavEntry,
   AppShellNavItem,
+  AppShellNavSlot,
   AppShellShellLayout,
   RouteGuardStatus,
 } from '@speed/layout-kit'
 import {
   NotificationPresenceProvider,
   NotificationStreamProvider,
+  useNotificationUnread,
 } from '@speed/notification-ui'
 import {
   OrganizationAdminProvider,
@@ -59,6 +61,7 @@ import {
   useNavigate,
   useNavItems,
   useRedirect,
+  useRouteLinkProps,
 } from '@speed/route-kit'
 import type { RouteContext, RoutePresence } from '@speed/route-kit'
 import type { ReactElement, ReactNode } from 'react'
@@ -83,15 +86,14 @@ import {
   persistColorModePreference,
   setCurrentTenant,
   setTenantNames,
+  tenantDisplayName,
   UserMenu,
   AccountEntry,
   useCurrentTenant,
+  usePersonalOrganization,
   useTenantSelection,
 } from './chrome.js'
-import type {
-  AccountMenuDestination,
-  DemoTenant,
-} from './chrome.js'
+import type { DemoTenant } from './chrome.js'
 import {
   accountEntryInNavFooter,
   accountEntryInUserSlot,
@@ -120,7 +122,7 @@ import {
   organizationAdminProtectedRoles,
 } from './organization-admin.js'
 import { clearCallbackFragment, readCallbackError } from './sign-in-landing.js'
-import { AdminNavIcon } from './nav-icons.js'
+import { AdminNavIcon, OrganizationNavIcon } from './nav-icons.js'
 import { AppNoticeBanner, AppNoticeHost, useAppNotice } from './app-notice.js'
 import { AcceptInvitationPage } from './pages/accept-invitation-page.js'
 import { AuthCallbackPage } from './pages/auth-callback-page.js'
@@ -145,6 +147,7 @@ import {
   ACCOUNT_SECTIONS,
   invitationPath,
   isOrganizationAdminPath,
+  ORGANIZATION_ADMIN_PREFIX,
   ORGANIZATIONS_NEW_PATH,
   PASSWORD_RESET_PATH,
 } from './paths.js'
@@ -162,6 +165,7 @@ import {
   navIconFor,
   NOTIFICATIONS_PATH,
   routes,
+  TRANSFER_REQUESTS_PATH,
 } from './routes.js'
 
 /** The platform-staff permission domain; auth-core names it 'system'. */
@@ -555,7 +559,6 @@ function TenantFrame({
   const navigate = useNavigate()
   const { api } = useAppServices()
   const { path: pathname } = useLocationPath()
-  const inboxServed = useFeature('notification.inbox')
   const streamServed = useFeature('notification.stream')
   const notificationPreferencesServed = useFeature('notification.preferences')
   const emailChannelServed = useFeature('notification.channel.email')
@@ -751,24 +754,122 @@ function TenantFrame({
     }
   }
 
+  const personal = usePersonalOrganization()
+  const currentTenantRow = menuTenants.find((row) => row.id === tenantName)
+  const organizationDisplayName =
+    currentTenantRow === undefined
+      ? null
+      : tenantDisplayName(currentTenantRow, personal.full)
+
+  return (
+    <TenantProvider tenantId={tenantName}>
+      <NotificationStreamProvider
+        openStream={api.openEventStream}
+        enabled={authenticated && streamServed && tenantSettled}
+        identityGeneration={generation}
+      >
+        <ImpersonationNoticeProvider
+          impersonation={notice.impersonation}
+          identityKey={notice.identityKey}
+          onEnd={notice.onEnd}
+          pending={notice.pending}
+          failureCode={notice.failureCode}
+          successMessage={notice.successMessage}
+        >
+          <TenantFrameShell
+            presence={presence}
+            shellLayout={shellLayout}
+            sidebarCollapsed={sidebarCollapsed}
+            onSidebarCollapsedChange={onSidebarCollapsedChange}
+            impersonating={impersonating}
+            organizationDisplayName={organizationDisplayName}
+            banner={
+              <>
+                <ImpersonationBannerSlot />
+                {callbackError === null ? null : (
+                  <CallbackErrorAlert
+                    code={callbackError}
+                    namespace={ACCOUNT_UI_NAMESPACE}
+                    onClose={() => setCallbackError(null)}
+                  />
+                )}
+                <ContactVerificationBanner />
+              </>
+            }
+            navHeader={(rail) =>
+              identitySettling ? null : (
+                <OrganizationSwitcher
+                  tenants={menuTenants}
+                  tenantName={tenantName}
+                  onSelect={selectTenantName}
+                  narrow={rail.narrow}
+                  closeDrawer={rail.closeDrawer}
+                  createHref={
+                    orgCreateServed && !impersonating
+                      ? ORGANIZATIONS_NEW_PATH
+                      : undefined
+                  }
+                  onRetryRoster={
+                    rosterFailed
+                      ? () => setRosterAttempt((current) => current + 1)
+                      : undefined
+                  }
+                  impersonating={impersonating}
+                />
+              )
+            }
+          >
+            <NotificationPresenceProvider
+              key={`${principalId}:${generation}`}
+              preferences={notificationPreferencesServed}
+              channels={notificationChannels}
+            >
+              <Box sx={{ p: 3 }}>
+                <AppNoticeBanner />
+                {children}
+              </Box>
+            </NotificationPresenceProvider>
+          </TenantFrameShell>
+        </ImpersonationNoticeProvider>
+      </NotificationStreamProvider>
+    </TenantProvider>
+  )
+}
+
+interface TenantFrameShellProps {
+  readonly presence: RoutePresence
+  readonly shellLayout?: AppShellShellLayout
+  readonly sidebarCollapsed: boolean
+  readonly onSidebarCollapsedChange: (collapsed: boolean) => void
+  readonly impersonating: boolean
+  readonly organizationDisplayName: string | null
+  readonly navHeader: AppShellNavSlot
+  readonly banner: ReactNode
+  readonly children: ReactNode
+}
+
+/** Renders the tenant chrome under the tenant context, where the sidebar's unread count keys on the current organization. */
+function TenantFrameShell({
+  presence,
+  shellLayout,
+  sidebarCollapsed,
+  onSidebarCollapsedChange,
+  impersonating,
+  organizationDisplayName,
+  navHeader,
+  banner,
+  children,
+}: TenantFrameShellProps): ReactElement {
+  const { path: pathname } = useLocationPath()
+  const inboxServed = useFeature('notification.inbox')
+  const { t } = useTranslation(DEMO_NAMESPACE)
   const items = useNavItems()
   const adminRoutes = presentDeclarations(adminShellRoutes, presence)
   const organizationAdmission = useOrganizationAdminAdmission()
-  const organizationItems: readonly AppShellNavItem[] | undefined =
-    organizationAdmission.status === 'allowed'
-      ? organizationAdmission.children
-      : undefined
-  const { t } = useTranslation(DEMO_NAMESPACE)
   const adminTarget = useAdminTarget(adminRoutes)
-  const adminDestination: AccountMenuDestination | undefined =
-    adminTarget === null
-      ? undefined
-      : {
-          id: 'admin',
-          label: t('nav.admin'),
-          target: adminTarget,
-          icon: <AdminNavIcon size={24} />,
-        }
+  const adminLink = useRouteLinkProps(adminTarget ?? TENANT_HOME_PATH)
+  const organizationAdminLink = useRouteLinkProps(ORGANIZATION_ADMIN_PREFIX)
+  const unread = useNotificationUnread(inboxServed)
 
   const accountSectionPaths: ReadonlySet<string> = new Set(
     Object.values(ACCOUNT_SECTION_PATHS),
@@ -787,15 +888,92 @@ function TenantFrame({
     )
     return item === undefined ? [] : [toShellItem(item)]
   })
+  const notificationItem = items.find((item) => item.id === NOTIFICATIONS_PATH)
+  const transferRequestItem = items.find(
+    (item) => item.id === TRANSFER_REQUESTS_PATH,
+  )
+  const notificationEntries: readonly AppShellNavEntry[] =
+    inboxServed && notificationItem !== undefined
+      ? [
+          {
+            ...toShellItem(notificationItem),
+            ...(unread.badgeText === null
+              ? {}
+              : {
+                  badge: {
+                    text: unread.badgeText,
+                    label: t('nav.notificationsWithCount', {
+                      n: unread.badgeText,
+                    }),
+                  },
+                }),
+          },
+        ]
+      : []
+  const transferRequestEntries: readonly AppShellNavEntry[] =
+    transferRequestItem === undefined
+      ? []
+      : [toShellItem(transferRequestItem)]
+  const organizationGroup = (
+    name: string,
+    entries: readonly AppShellNavItem[],
+  ): AppShellNavEntry => ({
+    id: 'organization-admin',
+    label: t('nav.organizationGroup', { name }),
+    icon: <OrganizationNavIcon />,
+    items: entries,
+  })
+  const organizationGroupEntries: readonly AppShellNavEntry[] =
+    organizationAdmission.status === 'allowed'
+      ? [
+          organizationGroup(
+            organizationDisplayName ?? organizationAdmission.tenantName,
+            organizationAdmission.children,
+          ),
+        ]
+      : organizationAdmission.status === 'refused'
+        ? [
+            organizationGroup(
+              organizationDisplayName ?? organizationAdmission.tenantName,
+              [
+                {
+                  id: ORGANIZATION_ADMIN_PREFIX,
+                  label: t('nav.organizationAdmin'),
+                  icon: <OrganizationNavIcon />,
+                  href: organizationAdminLink.href,
+                  onClick: organizationAdminLink.onClick,
+                  selected: isOrganizationAdminPath(pathname),
+                },
+              ],
+            ),
+          ]
+        : []
+  const adminEntries: readonly AppShellNavEntry[] =
+    adminTarget === null
+      ? []
+      : [
+          {
+            id: 'admin',
+            label: t('nav.admin'),
+            icon: <AdminNavIcon />,
+            href: adminLink.href,
+            onClick: adminLink.onClick,
+          },
+        ]
   const navItems: readonly AppShellNavEntry[] = [
     ...items
       .filter((item) => !isAdminPath(item.id))
       .filter((item) => !isOrganizationAdminPath(item.id))
       .filter(
-        (item) => item.id !== NOTIFICATIONS_PATH && item.id !== ACCOUNT_PATH,
+        (item) =>
+          item.id !== NOTIFICATIONS_PATH &&
+          item.id !== TRANSFER_REQUESTS_PATH &&
+          item.id !== ACCOUNT_PATH,
       )
       .filter((item) => !accountSectionPaths.has(item.id))
       .map(toShellItem),
+    ...notificationEntries,
+    ...transferRequestEntries,
     ...(accountGroupItems.length === 0
       ? []
       : [
@@ -805,120 +983,59 @@ function TenantFrame({
             items: accountGroupItems,
           },
         ]),
+    ...organizationGroupEntries,
+    ...adminEntries,
   ]
 
   return (
-    <TenantProvider tenantId={tenantName}>
-      <NotificationStreamProvider
-        openStream={api.openEventStream}
-        enabled={authenticated && streamServed && tenantSettled}
-        identityGeneration={generation}
-      >
-        <ImpersonationNoticeProvider
-          impersonation={notice.impersonation}
-          identityKey={notice.identityKey}
-          onEnd={notice.onEnd}
-          pending={notice.pending}
-          failureCode={notice.failureCode}
-          successMessage={notice.successMessage}
-        >
-        <ProductShell
-          navItems={navItems}
-          shellLayout={shellLayout}
-          header={<AppBrand />}
-          banner={
-            <>
-              <ImpersonationBannerSlot />
-              {callbackError === null ? null : (
-                <CallbackErrorAlert
-                  code={callbackError}
-                  namespace={ACCOUNT_UI_NAMESPACE}
-                  onClose={() => setCallbackError(null)}
-                />
-              )}
-              <ContactVerificationBanner />
-            </>
-          }
-          sidebarCollapsed={sidebarCollapsed}
-          onSidebarCollapsedChange={onSidebarCollapsedChange}
-          navHeader={(rail) =>
-            identitySettling ? null : (
-              <OrganizationSwitcher
-                tenants={menuTenants}
-                tenantName={tenantName}
-                onSelect={selectTenantName}
-                narrow={rail.narrow}
-                closeDrawer={rail.closeDrawer}
-                createHref={
-                  orgCreateServed && !impersonating
-                    ? ORGANIZATIONS_NEW_PATH
-                    : undefined
-                }
-                onRetryRoster={
-                  rosterFailed
-                    ? () => setRosterAttempt((current) => current + 1)
-                    : undefined
-                }
-                impersonating={impersonating}
-              />
+    <ProductShell
+      navItems={navItems}
+      shellLayout={shellLayout}
+      header={<AppBrand />}
+      banner={banner}
+      sidebarCollapsed={sidebarCollapsed}
+      onSidebarCollapsedChange={onSidebarCollapsedChange}
+      navHeader={navHeader}
+      navFooter={(rail) =>
+        !accountEntryInNavFooter(shellLayout) ? null : (
+          <AccountEntry
+            narrow={rail.narrow}
+            closeDrawer={rail.closeDrawer}
+            accountSections={false}
+            showMessages={false}
+          />
+        )
+      }
+      // Pass this slot only when it holds something: an empty slot still makes the sidebar shape reserve its bottom row.
+      userMenu={
+        accountEntryInUserSlot(shellLayout) || impersonating
+          ? (rail) => (
+              <>
+                <ImpersonationChip narrow={rail.narrow} />
+                {accountEntryInUserSlot(shellLayout) ? (
+                  <UserMenu
+                    narrow={rail.narrow}
+                    closeDrawer={rail.closeDrawer}
+                    accountSections={false}
+                    showMessages={false}
+                  />
+                ) : null}
+              </>
             )
-          }
-          navFooter={(rail) =>
-            !accountEntryInNavFooter(shellLayout) ? null : (
-              <AccountEntry
-                narrow={rail.narrow}
-                closeDrawer={rail.closeDrawer}
-                organizationItems={organizationItems}
-                destination={adminDestination}
-                notifications={inboxServed}
-                accountSections={false}
-              />
-            )
-          }
-          // Pass this slot only when it holds something: an empty slot still makes the sidebar shape reserve its bottom row.
-          userMenu={
-            accountEntryInUserSlot(shellLayout) || impersonating
-              ? (rail) => (
-                  <>
-                    <ImpersonationChip narrow={rail.narrow} />
-                    {accountEntryInUserSlot(shellLayout) ? (
-                      <UserMenu
-                        narrow={rail.narrow}
-                        closeDrawer={rail.closeDrawer}
-                        organizationItems={organizationItems}
-                        destination={adminDestination}
-                        notifications={inboxServed}
-                        accountSections={false}
-                      />
-                    ) : null}
-                  </>
-                )
-              : undefined
-          }
-          signIn={<SignedOutEntry />}
-          sessionEnded={({ returnToSignIn }) => (
-            <SessionEndedView
-              onSignIn={() => {
-                forgetDeviceSession()
-                returnToSignIn()
-              }}
-            />
-          )}
-        >
-          <NotificationPresenceProvider
-            key={`${principalId}:${generation}`}
-            preferences={notificationPreferencesServed}
-            channels={notificationChannels}
-          >
-            <Box sx={{ p: 3 }}>
-              <AppNoticeBanner />
-              {children}
-            </Box>
-          </NotificationPresenceProvider>
-        </ProductShell>
-        </ImpersonationNoticeProvider>
-      </NotificationStreamProvider>
-    </TenantProvider>
+          : undefined
+      }
+      signIn={<SignedOutEntry />}
+      sessionEnded={({ returnToSignIn }) => (
+        <SessionEndedView
+          onSignIn={() => {
+            forgetDeviceSession()
+            returnToSignIn()
+          }}
+        />
+      )}
+    >
+      {children}
+    </ProductShell>
   )
 }
 

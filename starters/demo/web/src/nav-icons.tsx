@@ -85,6 +85,28 @@ export function AccountNavIcon({ size = 24 }: IconProps) {
   )
 }
 
+export function OrganizationNavIcon({ size = 24 }: IconProps) {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <rect x="9" y="3.5" width="6" height="4" rx="1" />
+      <rect x="3.5" y="16.5" width="6" height="4" rx="1" />
+      <rect x="14.5" y="16.5" width="6" height="4" rx="1" />
+      <path d="M12 7.5V12M6.5 16.5V12h11v4.5" />
+    </svg>
+  )
+}
+
 export function AdminNavIcon({ size = 24 }: IconProps) {
   return (
     <svg

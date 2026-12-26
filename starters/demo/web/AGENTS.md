@@ -146,9 +146,10 @@ program beside this directory embeds with `go:embed` and serves through
   navigation dead end.
 - **The app composes its own chrome.** `src/chrome.tsx` holds the shared top-bar
   pieces the tenant frame and the admin frame render: the brand and the avatar
-  account menu (the notification centre, sign out and, in the admin area only,
-  the account panes). Neither frame carries a color-mode toggle: the choice is
-  the account page's
+  account menu (in the tenant area, only identity, ending impersonation and sign
+  out; in the admin area, the notification centre, transfer requests, the four
+  account panes, the way back to the app and sign out). Neither frame carries a
+  color-mode toggle: the choice is the account page's
   `ColorModeSection`.
   The tenant frame renders the organization switcher, `OrganizationSwitcher`
   in `src/organization-switcher.tsx`, in AppShell's `navHeader` slot at the
@@ -180,22 +181,25 @@ program beside this directory embeds with `go:embed` and serves through
   cell, MUI's `ListItemIcon` reserve of `theme.spacing(4.5)` (36px at the
   default 8px spacing base). The cell scales with the spacing base exactly as
   the navigation's does, so in every preset an entry's icon cell and label
-  start where a navigation item's do: the notification centre, sign out and,
-  in the admin area only, the four account panes; an impersonation adds its
-  end entry above them.
+  start where a navigation item's do: sign out and, in the admin area, the
+  notification centre, transfer requests, the four account panes and the way
+  back to the app; ending impersonation adds its end entry at the top of the
+  tenant menu.
   The menu paper keeps the preset's fill and gains only a 1px divider-coloured
   border and the theme's elevation-12 shadow; it is 238px wide and sits 9px in
-  from the column's edge. In the tenant area the navigation column lists the
-  home entry and, under it, an Account group holding the four account panes in
-  order: profile, security, sessions and preferences. Their route declarations
-  carry a label and an icon, route-kit's `useNavItems` derives the items, and
-  the selection falls on the open pane by longest match; the group is
-  layout-kit's `AppShellNavGroup`, titled by the host text `nav.accountGroup`.
-  The `/account` declaration keeps its label but stays out of the navigation.
-  The tenant account menu therefore lists none of the four panes, and the
-  notification centre stays a menu destination, not a navigation item. The
-  admin area's column carries the admin navigation alone, so the four panes
-  stay in its account menu.
+  from the column's edge. In the tenant area the navigation column lists, in
+  order, the home entry, notifications (with an unread count badge), transfer
+  requests, an Account group, the organization admin group and the admin
+  entry. The Account group holds the four account panes in order: profile,
+  security, sessions and preferences. Their route declarations carry a label
+  and an icon, route-kit's `useNavItems` derives the items, and the selection
+  falls on the open pane by longest match; the group is layout-kit's
+  `AppShellNavGroup`, titled by the host text `nav.accountGroup`. The
+  `/account` declaration keeps its label but stays out of the navigation. The
+  tenant account menu therefore holds only identity, ending impersonation and
+  sign out. The admin area's column carries the admin navigation alone, so the
+  notification centre, transfer requests, the four account panes and the way
+  back to the app stay in its account menu.
 - **The account settings is one pane per route.** `src/pages/account-page.tsx`
   composes `@speed/account-ui`'s sections into four panes, one route each:
   `/account/profile` (profile, identifiers and the registration contact's

@@ -148,7 +148,7 @@ function OrganizationName({
 }): ReactElement {
   return (
     <ListItemText
-      sx={{ minWidth: 0 }}
+      sx={{ minWidth: 0, my: 0.5 }}
       slotProps={{ primary: { variant: 'body2', component: 'div' } }}
       primary={
         <Box component="span" sx={{ display: 'flex', minWidth: 0 }}>
@@ -268,6 +268,7 @@ export function OrganizationSwitcher({
   }
   const rowSx = {
     px: narrow ? 1 : undefined,
+    py: narrow ? undefined : 0.25,
     justifyContent: narrow ? 'center' : undefined,
   } as const
   const rowContent = (

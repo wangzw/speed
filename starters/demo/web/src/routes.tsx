@@ -15,6 +15,7 @@ import {
   ProfileNavIcon,
   SecurityNavIcon,
   SessionsNavIcon,
+  TransferRequestsNavIcon,
 } from './nav-icons.js'
 import {
   AccountBindingCallbackPage,
@@ -128,6 +129,8 @@ export const businessRoutes: readonly HostRouteDeclaration[] = [
   {
     path: TRANSFER_REQUESTS_PATH,
     view: () => <TransferRequestsPage />,
+    label: <DemoNavLabel labelKey="nav.transferRequests" />,
+    icon: <TransferRequestsNavIcon />,
   },
   {
     path: TRANSFER_REQUEST_PATH,
