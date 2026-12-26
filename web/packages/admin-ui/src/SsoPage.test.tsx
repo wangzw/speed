@@ -406,6 +406,58 @@ describe('SsoPage', () => {
     }
   })
 
+  it('marks the provider delete action danger and keeps the other actions ordinary', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<SsoPage />, { operations: withProviders() })
+    await pickTenant(user)
+    await screen.findByText('Acme IdP')
+    await openProviderActions(user)
+    const deleteItem = await screen.findByRole('menuitem', {
+      name: zhCN.sso.delete,
+    })
+    expect(deleteItem.querySelector('svg')).not.toBeNull()
+    for (const label of [
+      zhCN.sso.refreshMetadata,
+      zhCN.sso.reverifyDomains,
+    ]) {
+      expect(
+        screen.getByRole('menuitem', { name: label }).querySelector('svg'),
+      ).toBeNull()
+    }
+  })
+
+  it('marks the domain remove action danger and leaves verify ordinary', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<SsoPage />, {
+      operations: withProviders({
+        listSsoProviders: () =>
+          Promise.resolve([
+            providerFixture({
+              name: 'Acme IdP',
+              domains: [{ domain: 'acme.example', verified: false }],
+            }),
+          ]),
+      }),
+    })
+    await pickTenant(user)
+    await screen.findByText('Acme IdP')
+    await pickProvider(user)
+    await screen.findByRole('list', { name: zhCN.sso.domains.listLabel })
+    await user.click(
+      screen.getByRole('button', {
+        name: text(zhCN.sso.domains.actionsAria, { domain: 'acme.example' }),
+      }),
+    )
+    const remove = await screen.findByRole('menuitem', {
+      name: zhCN.sso.domains.remove,
+    })
+    const verify = screen.getByRole('menuitem', {
+      name: zhCN.sso.domains.verify,
+    })
+    expect(remove.querySelector('svg')).not.toBeNull()
+    expect(verify.querySelector('svg')).toBeNull()
+  })
+
   it('deletes a provider through the bundle', async () => {
     const user = userEvent.setup()
     const deleted: string[] = []

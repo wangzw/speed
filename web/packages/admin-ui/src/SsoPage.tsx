@@ -364,6 +364,7 @@ export function SsoPage({
                 {
                   key: 'delete',
                   label: t('sso.delete'),
+                  tone: 'danger',
                   onSelect: () => requestDelete(provider),
                 },
               ]}
@@ -627,6 +628,7 @@ export function SsoPage({
                             {
                               key: 'remove',
                               label: t('sso.domains.remove'),
+                              tone: 'danger',
                               onSelect: () =>
                                 requestRemoveDomain(declared.domain),
                             },
