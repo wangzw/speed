@@ -38,6 +38,8 @@
     "notice": {
       "region": "Confirmation",
       "membershipTitle": "You joined {{organization}}.",
+      "mfaSetupDue": "This organization requires two-step verification. You will be asked to set up a verification method the next time you sign in.",
+      "membershipWithMFASetupDue": "{{joined}} {{due}}",
       "dismiss": "Dismiss confirmation"
     },
     "cards": {

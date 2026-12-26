@@ -423,6 +423,7 @@ describe('route-level accessibility (WCAG 2.1 AA)', () => {
       active: true,
       source: 'invite',
       sso_exempt: false,
+      mfa_setup_due: false,
     }
     const invitationPath = '/api/v1/auth/invitations/sample'
     const unscripted: string[] = []

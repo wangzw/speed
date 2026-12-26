@@ -38,6 +38,8 @@
     "notice": {
       "region": "确认提示",
       "membershipTitle": "你已加入{{organization}}。",
+      "mfaSetupDue": "该组织要求成员使用两步验证，下次登录时需要先设置一种验证方式。",
+      "membershipWithMFASetupDue": "{{joined}}{{due}}",
       "dismiss": "关闭确认提示"
     },
     "cards": {

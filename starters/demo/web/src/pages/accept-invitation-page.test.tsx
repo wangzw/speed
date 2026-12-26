@@ -20,6 +20,7 @@ import {
   principal,
 } from '../test-utils/session-harness.js'
 import demoEnUS from '../locales/en-US.json' with { type: 'json' }
+import demoZhCN from '../locales/zh-CN.json' with { type: 'json' }
 import {
   getCurrentTenantName,
   getCurrentTenant,
@@ -83,6 +84,8 @@ const accountEn = accountUiResources['en-US'] as unknown as {
   }
 }
 
+const authZh = authUiResources['zh-CN'] as unknown as typeof authEn
+
 const REGISTER = 'POST /api/v1/auth/register'
 
 const TOKEN = 'tok-123'
@@ -135,6 +138,7 @@ function makeInvitationBackend(
     readonly view?: unknown
     readonly viewError?: unknown
     readonly eligibility?: () => unknown
+    readonly mfaSetupDue?: boolean
   } = {},
 ) {
   const accepted: string[] = []
@@ -174,6 +178,7 @@ function makeInvitationBackend(
         active: true,
         source: 'invite',
         sso_exempt: false,
+        mfa_setup_due: options.mfaSetupDue ?? false,
       } as T)
     }
     if (path === '/api/v1/auth/me' && method === 'GET') {
@@ -535,6 +540,81 @@ describe('the invitation landing', () => {
     expect(getCurrentTenantName()).toBeNull()
   })
 
+  it('tells a member joining a tenant that requires MFA to set up verification next time', async () => {
+    const backend = makeInvitationBackend({ mfaSetupDue: true })
+    bindRequestFn(backend.fn)
+    const user = userEvent.setup()
+    renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
+
+    await user.click(
+      await screen.findByRole('button', { name: authEn.acceptInvitation.accept }),
+    )
+    await waitFor(() => expect(backend.accepted).toEqual([TOKEN]))
+
+    await screen.findByRole('heading', {
+      level: 1,
+      name: demoEnUS.home.heading,
+    })
+    expect(
+      await within(screen.getByRole('main')).findByText(
+        `${JOINED} ${demoEnUS.home.notice.mfaSetupDue}`,
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('joins the Chinese membership confirmation and MFA sentence without a space', async () => {
+    const backend = makeInvitationBackend({ mfaSetupDue: true })
+    bindRequestFn(backend.fn)
+    const user = userEvent.setup()
+    renderDemoApp({
+      language: 'zh-CN',
+      session: createTestSession(authenticatedSnapshot()),
+    })
+    const joined = demoZhCN.home.notice.membershipTitle.replace(
+      '{{organization}}',
+      INVITED_TENANT_NAME,
+    )
+
+    await user.click(
+      await screen.findByRole('button', { name: authZh.acceptInvitation.accept }),
+    )
+    await waitFor(() => expect(backend.accepted).toEqual([TOKEN]))
+
+    await screen.findByRole('heading', {
+      level: 1,
+      name: demoZhCN.home.heading,
+    })
+    expect(
+      await within(screen.getByRole('main')).findByText(
+        `${joined}${demoZhCN.home.notice.mfaSetupDue}`,
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps the confirmation to one sentence when no MFA setup is due', async () => {
+    const backend = makeInvitationBackend({ mfaSetupDue: false })
+    bindRequestFn(backend.fn)
+    const user = userEvent.setup()
+    renderDemoApp({ session: createTestSession(authenticatedSnapshot()) })
+
+    await user.click(
+      await screen.findByRole('button', { name: authEn.acceptInvitation.accept }),
+    )
+    await waitFor(() => expect(backend.accepted).toEqual([TOKEN]))
+
+    await screen.findByRole('heading', {
+      level: 1,
+      name: demoEnUS.home.heading,
+    })
+    const confirmation = await within(screen.getByRole('main')).findByText(
+      JOINED,
+    )
+    expect(confirmation).toBeInTheDocument()
+    expect(
+      screen.queryByText(demoEnUS.home.notice.mfaSetupDue),
+    ).not.toBeInTheDocument()
+  })
+
   it('confirms the new membership on the tenant home and dismisses once', async () => {
     const backend = makeInvitationBackend()
     bindRequestFn(backend.fn)
@@ -731,6 +811,7 @@ describe('the invitation landing', () => {
         active: true,
         source: 'invite',
         sso_exempt: false,
+        mfa_setup_due: false,
       }),
       ['GET /api/v1/auth/me/tenants']: () => ({
         tenants: [{ name: INVITED_TENANT_NAME }],

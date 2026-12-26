@@ -60,6 +60,7 @@ export function AcceptInvitationPage({
   const landing = useRef<HTMLDivElement | null>(null)
   const restoreLandingFocus = useRef(false)
   const acceptedTenantName = useRef<string | null>(null)
+  const acceptedMFASetupDue = useRef(false)
 
   const closeSignIn = useCallback((): void => {
     // Record whether the swap took the focus before closing; a place the operator chose keeps it.
@@ -114,6 +115,7 @@ export function AcceptInvitationPage({
       acceptInvitation: (value) =>
         authnInviteAccept(value, {}).then((answer) => {
           acceptedTenantName.current = answer.tenant
+          acceptedMFASetupDue.current = answer.mfa_setup_due
           return undefined
         }),
     }),
@@ -127,8 +129,14 @@ export function AcceptInvitationPage({
         (tenantName === null ? null : selfTenantDisplayName(tenantName)) ??
         invited ??
         ''
+      const joined = t('home.notice.membershipTitle', { organization })
       notice.announce(
-        t('home.notice.membershipTitle', { organization }),
+        acceptedMFASetupDue.current
+          ? t('home.notice.membershipWithMFASetupDue', {
+              joined,
+              due: t('home.notice.mfaSetupDue'),
+            })
+          : joined,
         TENANT_HOME_PATH,
       )
       const previous = getCurrentTenant()
