@@ -3,6 +3,8 @@ import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { orgCreateUiResources } from '@speed/org-create-ui'
 import type { AdminCreateTenantInput } from './operations.js'
+import { AdminProvider } from './AdminProvider.js'
+import { takeLandingNotice } from './internal/landing-notice.js'
 import { TenantCreatePage } from './TenantCreatePage.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import {
@@ -21,8 +23,23 @@ const orgZh = orgCreateUiResources['zh-CN'] as unknown as {
     readonly contactEmail: string
     readonly website: string
   }
-  readonly validation: { readonly required: string; readonly nameReserved: string }
+  readonly helpers: { readonly name: string }
+  readonly validation: {
+    readonly required: string
+    readonly nameReserved: string
+    readonly nameTaken: string
+    readonly nameRetired: string
+  }
   readonly submit: string
+}
+
+function text(
+  template: string,
+  values: Record<string, string>,
+): string {
+  return template.replace(/\{\{(\w+)\}\}/g, (match, key: string) =>
+    values[key] ?? match,
+  )
 }
 
 async function fill(
@@ -126,13 +143,25 @@ describe('TenantCreatePage', () => {
       name: 'acme',
       display_name: 'Acme Ltd',
     })
+    expect(takeLandingNotice('acme')).toBeNull()
   })
 
-  it('keeps the draft and renders the conflict text when refused', async () => {
+  it('shows the registration title only in the page header', async () => {
+    const operations = createAdminOperations(makeAdminBackend())
+    renderWithProviders(<TenantCreatePage onCreated={vi.fn()} />, {
+      operations,
+    })
+    expect(
+      screen.getAllByRole('heading', { name: zhCN.tenants.create.title }),
+    ).toHaveLength(1)
+  })
+
+  it('keeps the draft and renders the refusal at the bottom for other failures', async () => {
     const user = userEvent.setup()
     const operations = createAdminOperations(
       makeAdminBackend({
-        createTenant: () => Promise.reject({ code: 'tenant.conflict' }),
+        createTenant: () =>
+          Promise.reject({ status: 429, code: 'org.organization_limit' }),
       }),
     )
     renderWithProviders(<TenantCreatePage onCreated={vi.fn()} />, {
@@ -143,12 +172,157 @@ describe('TenantCreatePage', () => {
     await user.click(screen.getByRole('button', { name: zhCN.tenants.create.submit }))
 
     expect(
-      await screen.findByText(zhCN.errors.tenant.conflict),
+      await screen.findByText(zhCN.errors.org.organization_limit),
     ).toBeInTheDocument()
     expect(screen.getByLabelText(orgZh.fields.name)).toHaveValue('acme')
     expect(screen.getByLabelText(orgZh.fields.displayName)).toHaveValue(
       'Acme Ltd',
     )
+  })
+
+  it('puts a conflict with a deleted name on the name field and focuses it', async () => {
+    const user = userEvent.setup()
+    const getTenant = vi.fn(() =>
+      Promise.resolve(
+        tenantFixture({
+          name: 'g4demo',
+          display_name: '演示组织',
+          status: 'deleted',
+          deleted_at: '2026-12-01T00:00:00Z',
+        }),
+      ),
+    )
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        createTenant: () =>
+          Promise.reject({ status: 409, code: 'tenant.conflict' }),
+        getTenant,
+      }),
+    )
+    renderWithProviders(<TenantCreatePage onCreated={vi.fn()} />, {
+      operations,
+    })
+
+    await fill(user, { name: 'g4demo', displayName: '演示组织' })
+    await user.click(screen.getByRole('button', { name: zhCN.tenants.create.submit }))
+
+    const name = screen.getByLabelText(orgZh.fields.name)
+    await waitFor(() => {
+      expect(name).toHaveAttribute('aria-invalid', 'true')
+    })
+    expect(name).toHaveAccessibleDescription(orgZh.validation.nameRetired)
+    await waitFor(() => expect(name).toHaveFocus())
+    expect(getTenant).toHaveBeenCalledWith({ name: 'g4demo' })
+    expect(screen.queryByText(zhCN.errors.tenant.conflict)).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('puts a conflict with a live name on the name field as taken', async () => {
+    const user = userEvent.setup()
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        createTenant: () =>
+          Promise.reject({ status: 409, code: 'tenant.conflict' }),
+      }),
+    )
+    renderWithProviders(<TenantCreatePage onCreated={vi.fn()} />, {
+      operations,
+    })
+
+    await fill(user)
+    await user.click(screen.getByRole('button', { name: zhCN.tenants.create.submit }))
+
+    const name = screen.getByLabelText(orgZh.fields.name)
+    await waitFor(() => {
+      expect(name).toHaveAttribute('aria-invalid', 'true')
+    })
+    expect(name).toHaveAccessibleDescription(orgZh.validation.nameTaken)
+    await waitFor(() => expect(name).toHaveFocus())
+    expect(screen.queryByText(zhCN.errors.tenant.conflict)).toBeNull()
+  })
+
+  it('treats a forbidden roster read as a taken name', async () => {
+    const user = userEvent.setup()
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        createTenant: () =>
+          Promise.reject({ status: 409, code: 'tenant.conflict' }),
+        getTenant: () =>
+          Promise.reject({ status: 403, code: 'client.http.403' }),
+      }),
+    )
+    renderWithProviders(<TenantCreatePage onCreated={vi.fn()} />, {
+      operations,
+    })
+
+    await fill(user)
+    await user.click(screen.getByRole('button', { name: zhCN.tenants.create.submit }))
+
+    const name = screen.getByLabelText(orgZh.fields.name)
+    await waitFor(() => {
+      expect(name).toHaveAttribute('aria-invalid', 'true')
+    })
+    expect(name).toHaveAccessibleDescription(orgZh.validation.nameTaken)
+  })
+
+  it('clears the name conflict when the name is edited', async () => {
+    const user = userEvent.setup()
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        createTenant: () =>
+          Promise.reject({ status: 409, code: 'tenant.conflict' }),
+      }),
+    )
+    renderWithProviders(<TenantCreatePage onCreated={vi.fn()} />, {
+      operations,
+    })
+
+    await fill(user)
+    await user.click(screen.getByRole('button', { name: zhCN.tenants.create.submit }))
+    const name = screen.getByLabelText(orgZh.fields.name)
+    await waitFor(() => {
+      expect(name).toHaveAttribute('aria-invalid', 'true')
+    })
+
+    await user.type(name, 'x')
+    await waitFor(() => {
+      expect(name).not.toHaveAttribute('aria-invalid', 'true')
+    })
+    expect(name).toHaveAccessibleDescription(orgZh.helpers.name)
+  })
+
+  it('writes the landing notice and navigates to the new tenant', async () => {
+    const user = userEvent.setup()
+    const onNavigate = vi.fn()
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        createTenant: (input) =>
+          Promise.resolve(
+            tenantFixture({
+              name: input.name,
+              display_name: input.displayName,
+              status: 'active',
+            }),
+          ),
+      }),
+    )
+    renderWithProviders(
+      <AdminProvider hasFeature={() => true} onNavigate={onNavigate}>
+        <TenantCreatePage basePath="/admin/tenants" />
+      </AdminProvider>,
+      { operations },
+    )
+
+    await fill(user, { name: 'newco', displayName: 'New Co' })
+    await user.click(screen.getByRole('button', { name: zhCN.tenants.create.submit }))
+
+    await waitFor(() => {
+      expect(onNavigate).toHaveBeenCalledWith('/admin/tenants/newco')
+    })
+    expect(takeLandingNotice('newco')).toBe(
+      text(zhCN.tenants.registered, { name: 'New Co' }),
+    )
+    expect(takeLandingNotice('newco')).toBeNull()
   })
 
   it('passes blank optional profile fields through to the operation', async () => {
@@ -227,10 +401,10 @@ describe('TenantCreatePage', () => {
       expect(initiating).toHaveFocus()
 
       await act(async () => {
-        rejectWrite({ code: 'tenant.conflict' })
+        rejectWrite({ status: 429, code: 'org.organization_limit' })
       })
       expect(
-        await screen.findByText(zhCN.errors.tenant.conflict),
+        await screen.findByText(zhCN.errors.org.organization_limit),
       ).toBeInTheDocument()
       expect(submit).not.toHaveAttribute('aria-busy')
       expect(name).not.toHaveAttribute('readonly')
