@@ -592,7 +592,6 @@
     "title": "Settings",
     "column": {
       "key": "Key",
-      "type": "Type",
       "value": "Current value",
       "state": "State",
       "source": "Source",
@@ -615,22 +614,39 @@
     "retry": "Retry",
     "field": {
       "sensitive": "Sensitive value masked",
-      "defaultValue": "Default value: {{value}}"
+      "defaultValue": "Default value: {{value}}",
+      "allowedValues": "Allowed values: {{rule}}"
+    },
+    "type": {
+      "text": "Text",
+      "integer": "Integer",
+      "unsigned": "Non-negative integer",
+      "decimal": "Decimal",
+      "switch": "Switch (true or false)",
+      "duration": "Duration (e.g. 90s, 5m, 1h30m)"
     },
     "saveBar": {
       "save": "Save changes",
       "pending": "{{count}} pending",
-      "unchanged": "No changes to save"
+      "unchanged": "No changes to save",
+      "invalidValue": "The value of {{key}} was rejected. See the message on its row."
     },
-    "remove": "Remove",
-    "removeTitle": "Remove setting",
-    "removeMessage": "Remove the current value of the setting \"{{key}}\".",
-    "removeAria": "Remove setting {{key}}",
-    "saved": "Setting saved",
-    "removed": "Setting {{key}} removed",
+    "restore": "Restore default",
+    "restoreTitle": "Restore default value",
+    "restoreMessage": "{{key}} will be restored to its default value \"{{default}}\".",
+    "restoreMessageNoDefault": "{{key}} will be restored to its default value.",
+    "restoreAria": "Restore default {{key}}",
+    "restoreConfirm": "Restore default",
+    "savedOne": "Saved {{key}}",
+    "savedFew": "Saved {{count}} settings: {{keys}}",
+    "savedMany": "Saved {{count}} settings, including {{keys}} and more",
+    "listSeparator": ", ",
+    "restored": "{{key}} restored to its default value \"{{default}}\"",
+    "restoredNoDefault": "{{key}} restored to its default value",
     "state": {
       "default": "Default",
-      "overridden": "Overridden"
+      "overridden": "Overridden",
+      "unsaved": "Unsaved"
     },
     "source": {
       "tenant": "Organization",

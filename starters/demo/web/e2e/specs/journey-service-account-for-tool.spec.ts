@@ -395,7 +395,9 @@ async function setPlatformSetting(
     })
     .click()
   await expect(
-    page.getByText(copy('adminUi', 'settings.saved'), { exact: true }),
+    page.getByText(copy('adminUi', 'settings.savedOne', { key }), {
+      exact: true,
+    }),
   ).toBeVisible()
 }
 

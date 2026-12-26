@@ -140,7 +140,10 @@ async function enableTenantSSORequirement(page: Page): Promise<void> {
     })
     .click()
   await expect(
-    page.getByText(copy('adminUi', 'settings.saved'), { exact: true }),
+    page.getByText(
+      copy('adminUi', 'settings.savedOne', { key: REQUIRE_SSO_KEY }),
+      { exact: true },
+    ),
   ).toBeVisible()
 }
 

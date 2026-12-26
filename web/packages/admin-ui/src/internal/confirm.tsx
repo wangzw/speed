@@ -8,6 +8,8 @@ export interface PendingConfirm {
   readonly title: string
   readonly message: string
   readonly confirmLabel: string
+  /** The confirm button's role; `danger` when omitted. */
+  readonly variant?: 'default' | 'danger'
   /** The heavier two-step guard: the first confirming click only arms the button. */
   readonly doubleConfirm?: boolean
   /** Fires on the confirming click (the second click under doubleConfirm). */
@@ -51,7 +53,7 @@ export function PendingConfirmDialog({
   return (
     <ConfirmDialog
       open={pending !== null}
-      variant="danger"
+      variant={pending?.variant ?? 'danger'}
       doubleConfirm={pending?.doubleConfirm ?? false}
       title={pending?.title}
       message={pending?.message}

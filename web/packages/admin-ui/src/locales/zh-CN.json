@@ -592,7 +592,6 @@
     "title": "设置",
     "column": {
       "key": "键",
-      "type": "类型",
       "value": "当前值",
       "state": "状态",
       "source": "来源",
@@ -615,22 +614,39 @@
     "retry": "重试",
     "field": {
       "sensitive": "敏感值已遮蔽",
-      "defaultValue": "默认值：{{value}}"
+      "defaultValue": "默认值：{{value}}",
+      "allowedValues": "允许的取值：{{rule}}"
+    },
+    "type": {
+      "text": "文本",
+      "integer": "整数",
+      "unsigned": "非负整数",
+      "decimal": "小数",
+      "switch": "开关（true 或 false）",
+      "duration": "时长（如 90s、5m、1h30m）"
     },
     "saveBar": {
       "save": "保存改动",
       "pending": "{{count}} 项待保存",
-      "unchanged": "没有需要保存的改动"
+      "unchanged": "没有需要保存的改动",
+      "invalidValue": "{{key}} 的取值被拒绝，原因见该行的说明。"
     },
-    "remove": "移除",
-    "removeTitle": "移除设置项",
-    "removeMessage": "移除设置项「{{key}}」的当前取值。",
-    "removeAria": "移除设置项 {{key}}",
-    "saved": "设置已保存",
-    "removed": "设置项「{{key}}」已移除",
+    "restore": "恢复默认",
+    "restoreTitle": "恢复默认值",
+    "restoreMessage": "{{key}} 将恢复为默认值“{{default}}”。",
+    "restoreMessageNoDefault": "{{key}} 将恢复为默认值。",
+    "restoreAria": "恢复默认 {{key}}",
+    "restoreConfirm": "恢复默认",
+    "savedOne": "已保存 {{key}}",
+    "savedFew": "已保存{{count}}项：{{keys}}",
+    "savedMany": "已保存{{count}}项：{{keys}}等",
+    "listSeparator": "、",
+    "restored": "{{key}} 已恢复为默认值“{{default}}”",
+    "restoredNoDefault": "{{key}} 已恢复为默认值",
     "state": {
       "default": "默认",
-      "overridden": "已覆盖"
+      "overridden": "已覆盖",
+      "unsaved": "待保存"
     },
     "source": {
       "tenant": "组织",

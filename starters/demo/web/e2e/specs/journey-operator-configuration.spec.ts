@@ -46,7 +46,7 @@ async function enterSystemOrganization(page: Page): Promise<void> {
 
 const SETTING_KEY = 'authn.account.password-signup'
 const SETTING_NAMESPACE = 'authn.account'
-const SETTING_TYPE = 'string'
+const SETTING_TYPE_KEY = 'settings.type.text'
 
 const OPEN = 'open'
 const CLOSED = 'closed'
@@ -302,7 +302,9 @@ test('operator-configuration: a switch is closed and reopened, and the audit tra
 
       const row = settingRow(page)
       await expect(row.getByText(SETTING_KEY, { exact: true })).toBeVisible()
-      await expect(row.getByText(SETTING_TYPE, { exact: true })).toBeVisible()
+      await expect(
+        row.getByText(copy('adminUi', SETTING_TYPE_KEY), { exact: true }),
+      ).toBeVisible()
       await expect(valueField(page)).toHaveValue(OPEN)
       await expect(
         row.getByText(copy('adminUi', 'settings.state.overridden'), {
@@ -319,7 +321,10 @@ test('operator-configuration: a switch is closed and reopened, and the audit tra
       await saveButton(page).click()
 
       await expect(
-        page.getByText(copy('adminUi', 'settings.saved'), { exact: true }),
+        page.getByText(
+          copy('adminUi', 'settings.savedOne', { key: SETTING_KEY }),
+          { exact: true },
+        ),
       ).toBeVisible()
       await expect(
         row.getByText(copy('adminUi', 'settings.state.overridden'), {
@@ -389,7 +394,10 @@ test('operator-configuration: a switch is closed and reopened, and the audit tra
       await saveButton(page).click()
 
       await expect(
-        page.getByText(copy('adminUi', 'settings.saved'), { exact: true }),
+        page.getByText(
+          copy('adminUi', 'settings.savedOne', { key: SETTING_KEY }),
+          { exact: true },
+        ),
       ).toBeVisible()
       await expect(
         row.getByText(copy('adminUi', 'settings.state.overridden'), {

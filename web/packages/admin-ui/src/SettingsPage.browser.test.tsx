@@ -7,7 +7,10 @@ import { SettingsPage } from './SettingsPage.js'
 import { renderWithProviders } from '../test-utils/render.js'
 import { createAdminOperations, makeAdminBackend } from '../test-utils/operations.js'
 import { expectNoHorizontalOverflow } from '../test-utils/browser-overflow.js'
+import { expectNoAxeViolations } from '../test-utils/axe.js'
+import { settingKeyText } from '../test-utils/settings.js'
 import { uiKitResources } from '@speed/ui-kit'
+import { themePresets } from '@speed/theme-presets'
 import type { AdminSetting } from './operations.js'
 import enUS from './locales/en-US.json' with { type: 'json' }
 
@@ -43,17 +46,19 @@ const SETTINGS: readonly AdminSetting[] = [
 ]
 
 describe('SettingsPage horizontal overflow in Chromium', () => {
-  for (const width of FLOOR_WIDTHS) {
-    it(`keeps the settings table inside a ${width}px viewport`, async () => {
+  for (const [language, width] of FLOOR_WIDTHS.flatMap((floor) =>
+    (['en-US', 'zh-CN'] as const).map((tag) => [tag, floor] as const),
+  )) {
+    it(`keeps the settings table inside a ${width}px viewport in ${language}`, async () => {
       await page.viewport(width, 900)
       const operations = createAdminOperations(
         makeAdminBackend({
           listSettings: () => Promise.resolve(SETTINGS),
         }),
       )
-      renderWithProviders(<SettingsPage />, { operations, language: 'en-US' })
+      renderWithProviders(<SettingsPage />, { operations, language })
 
-      await screen.findByText('mail.retry')
+      await screen.findByText(settingKeyText('mail.retry'))
       await expectNoHorizontalOverflow()
     })
   }
@@ -76,11 +81,20 @@ const LONG_DESCRIPTION_ITEM: AdminSetting = {
   value: 'true',
 }
 
-const COPY_LABEL = (
-  uiKitResources['en-US'] as unknown as {
-    readonly dataTable: { readonly copyValue: string }
-  }
-).dataTable.copyValue.replace('{{value}}', LONG_DESCRIPTION_ITEM.key)
+function copyLabelOf(key: string): string {
+  return (
+    uiKitResources['en-US'] as unknown as {
+      readonly dataTable: { readonly copyValue: string }
+    }
+  ).dataTable.copyValue.replace('{{value}}', key)
+}
+
+const COPY_LABEL = copyLabelOf(LONG_DESCRIPTION_ITEM.key)
+
+// A row is stacked when the table's container is narrower than its `md` tier.
+function isStacked(row: HTMLElement): boolean {
+  return getComputedStyle(row).display === 'grid'
+}
 
 function centreY(element: Element): number {
   const rect = element.getBoundingClientRect()
@@ -116,25 +130,387 @@ describe('SettingsPage declaration layout in Chromium', () => {
         300,
       )
 
-      const keyLine = screen.getByText(LONG_DESCRIPTION_ITEM.key)
+      const keyLine = screen.getByText(settingKeyText(LONG_DESCRIPTION_ITEM.key))
       const copy = screen.getByRole('button', { name: COPY_LABEL })
       expect(Math.abs(centreY(copy) - centreY(keyLine))).toBeLessThan(12)
 
       const input = screen.getByRole('textbox', {
         name: LONG_DESCRIPTION_ITEM.key,
       })
+      const inputTop =
+        input.getBoundingClientRect().top - keyLine.getBoundingClientRect().top
+      if (isStacked(row as HTMLElement)) {
+        expect(inputTop, 'the value box sits below the key').toBeGreaterThan(0)
+      } else {
+        expect(Math.abs(inputTop)).toBeLessThan(24)
+      }
+    })
+  }
+})
+
+const LONG_KEY = 'authn.account.password-argon2-memory-kib'
+
+function valued(
+  key: string,
+  type: string,
+  value: string,
+  description: string,
+): AdminSetting {
+  return {
+    key,
+    namespace: key.slice(0, key.indexOf('.')),
+    type,
+    description,
+    domain: '',
+    sensitive: false,
+    default: value,
+    written: '',
+    has_row: false,
+    value,
+  }
+}
+
+const KEY_AND_VALUE_SETTINGS: readonly AdminSetting[] = [
+  valued(LONG_KEY, 'uint32', '600000', 'Memory cost'),
+  valued('authn.account.password-hash', 'string', 'argon2id', 'Hash'),
+  valued('authn.account.password-pbkdf2', 'string', 'pbkdf2-sha256', 'Prf'),
+  valued('authn.session.absolute-lifetime', 'time.Duration', '720h0m0s', 'Life'),
+]
+
+// The phone width stacks each row; the tier floors keep the table.
+const PHONE_WIDTH = 390
+
+describe('SettingsPage key and value cells in Chromium', () => {
+  for (const width of [PHONE_WIDTH, ...FLOOR_WIDTHS]) {
+    it(`wraps long keys inside the container and shows values whole in a ${width}px viewport`, async () => {
+      await page.viewport(width, 900)
+      const operations = createAdminOperations(
+        makeAdminBackend({
+          listSettings: () => Promise.resolve(KEY_AND_VALUE_SETTINGS),
+        }),
+      )
+      renderWithProviders(<SettingsPage />, { operations, language: 'en-US' })
+
+      await screen.findByRole('textbox', { name: LONG_KEY })
+      await expectNoHorizontalOverflow()
+
+      for (const [name, value] of [
+        [LONG_KEY, '600000'],
+        ['authn.account.password-hash', 'argon2id'],
+        ['authn.account.password-pbkdf2', 'pbkdf2-sha256'],
+        ['authn.session.absolute-lifetime', '720h0m0s'],
+      ] as const) {
+        const input = screen.getByRole<HTMLInputElement>('textbox', { name })
+        expect(input.value).toBe(value)
+        expect(
+          input.scrollWidth,
+          `${value} is cut off in its box`,
+        ).toBeLessThanOrEqual(input.clientWidth)
+      }
+
+      const key = keyBox(LONG_KEY).querySelector<HTMLElement>('[data-setting-key-text]') as HTMLElement
+
+      const rect = key.getBoundingClientRect()
+      const lineHeight = parseFloat(getComputedStyle(key).lineHeight)
+      if (!isStacked(key.closest('tr') as HTMLElement)) {
+        expect(rect.height, 'the long key wraps onto several lines').toBeGreaterThan(
+          lineHeight * 1.5,
+        )
+      }
+      expect(keyLines(key).right, 'the key text stays inside its box').toBeLessThanOrEqual(
+        rect.right + 1,
+      )
+      const cell = key.closest('td') as HTMLElement
+      expect(rect.right).toBeLessThanOrEqual(cell.getBoundingClientRect().right + 1)
+      const copy = within(cell).getByRole('button', {
+        name: copyLabelOf(LONG_KEY),
+      })
       expect(
-        Math.abs(
-          input.getBoundingClientRect().top -
-            keyLine.getBoundingClientRect().top,
-        ),
-      ).toBeLessThan(24)
+        copy.getBoundingClientRect().right,
+        'the copy control stays inside the key cell',
+      ).toBeLessThanOrEqual(cell.getBoundingClientRect().right + 1)
+    })
+  }
+})
+
+function keyBox(key: string): HTMLElement {
+  const box = document.querySelector<HTMLElement>(`[data-setting-key="${key}"]`)
+  expect(box, `no key cell for ${key}`).not.toBeNull()
+  return box as HTMLElement
+}
+
+// A hyphenated segment must stay on one line box while it fits, however many
+// text nodes it spans.
+function hyphenatedRuns(box: HTMLElement): {
+  count: number
+  broken: readonly string[]
+} {
+  const broken: string[] = []
+  const runs = Array.from(box.querySelectorAll<HTMLElement>('span')).filter(
+    (span) =>
+      getComputedStyle(span).display === 'inline-block' &&
+      (span.textContent ?? '').includes('-'),
+  )
+  for (const run of runs) {
+    const tops = new Set<number>()
+    const walker = document.createTreeWalker(run, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      if ((node.parentElement?.closest('button, [role="status"]') ?? null) !== null) {
+        continue
+      }
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      for (const rect of range.getClientRects()) tops.add(Math.round(rect.top))
+    }
+    if (tops.size > 1) broken.push(run.textContent ?? '')
+  }
+  return { count: runs.length, broken }
+}
+
+describe('SettingsPage key line breaks in Chromium', () => {
+  for (const width of [PHONE_WIDTH, ...FLOOR_WIDTHS]) {
+    it(`breaks the key after its dots, not at a hyphen, in a ${width}px viewport`, async () => {
+      await page.viewport(width, 900)
+      const operations = createAdminOperations(
+        makeAdminBackend({
+          listSettings: () => Promise.resolve(KEY_AND_VALUE_SETTINGS),
+        }),
+      )
+      renderWithProviders(<SettingsPage />, { operations, language: 'en-US' })
+      await screen.findByRole('textbox', { name: LONG_KEY })
+
+      const runs = hyphenatedRuns(keyBox(LONG_KEY))
+      expect(runs.count, 'no hyphenated segment renders as an inline block').toBeGreaterThan(0)
+      expect(runs.broken).toEqual([])
+      expect(keyBox(LONG_KEY).textContent).toContain(LONG_KEY)
+    })
+  }
+})
+
+// Each wraps in this shell at both widths: a plain last segment, and a
+// hyphenated last segment wider than a line.
+const WRAPPING_KEYS = [
+  'notify.webhook.delivery.retry.backoff.ceiling.per.destination.seconds',
+  'authn.account.password-argon2-memory-kib-per-tenant-ceiling',
+] as const
+
+const COPY_PLACEMENT_KEYS = [LONG_KEY, ...WRAPPING_KEYS] as const
+
+const COPY_PLACEMENT_PRESETS = themePresets.filter((preset) =>
+  ['default', 'glass', 'ascii'].includes(preset.id),
+)
+
+function SpacingProbe() {
+  const theme = useTheme()
+  return <div data-testid="spacing-probe" data-gap={theme.spacing(0.5)} />
+}
+
+// The key text's line count, its last line box (the last client rect of the
+// last text node) and its rightmost edge, leaving out the copy control.
+function keyLines(keyText: HTMLElement): {
+  lines: number
+  last: DOMRect
+  right: number
+} {
+  const walker = document.createTreeWalker(keyText, NodeFilter.SHOW_TEXT, {
+    acceptNode: (node) =>
+      (node.parentElement?.closest('button, [role="status"]') ?? null) === null &&
+      (node.textContent ?? '') !== ''
+        ? NodeFilter.FILTER_ACCEPT
+        : NodeFilter.FILTER_REJECT,
+  })
+  const tops = new Set<number>()
+  let last: DOMRect | undefined
+  let right = -Infinity
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    const rects = Array.from(range.getClientRects())
+    for (const rect of rects) {
+      tops.add(Math.round(rect.top))
+      right = Math.max(right, rect.right)
+    }
+    last = rects.at(-1) ?? last
+  }
+  expect(last, 'the key text has no line box').toBeDefined()
+  return { lines: tops.size, last: last as DOMRect, right }
+}
+
+describe('SettingsPage copy control placement in Chromium', () => {
+  for (const preset of COPY_PLACEMENT_PRESETS) {
+    for (const width of [PHONE_WIDTH, 1512]) {
+      it(`keeps the copy control on the last line of a wrapped key under the ${preset.id} preset in a ${width}px viewport`, async () => {
+        await page.viewport(width, 900)
+        const operations = createAdminOperations(
+          makeAdminBackend({
+            listSettings: () =>
+              Promise.resolve(
+                COPY_PLACEMENT_KEYS.map((key) => valued(key, 'int', '3', 'Count')),
+              ),
+          }),
+        )
+        renderWithProviders(
+          <>
+            <SpacingProbe />
+            <SettingsPage />
+          </>,
+          {
+            operations,
+            language: 'en-US',
+            presets: themePresets,
+            defaultPreset: preset.id,
+          },
+        )
+        await screen.findByRole('textbox', { name: LONG_KEY })
+        await document.fonts.ready
+        const gap = parseFloat(
+          screen.getByTestId('spacing-probe').dataset.gap ?? '',
+        )
+        expect(gap).toBeGreaterThan(0)
+
+        for (const key of COPY_PLACEMENT_KEYS) {
+          const keyText = keyBox(key).querySelector<HTMLElement>(
+            '[data-setting-key-text]',
+          ) as HTMLElement
+          const { lines, last } = keyLines(keyText)
+          if ((WRAPPING_KEYS as readonly string[]).includes(key)) {
+            expect(lines, `${key} does not wrap in this shell`).toBeGreaterThan(1)
+          }
+          const copy = within(keyText.closest('td') as HTMLElement)
+            .getByRole('button', { name: copyLabelOf(key) })
+            .getBoundingClientRect()
+          const offset = copy.left - last.right
+          expect(
+            offset,
+            `${key}: the copy control's left edge against the last line's right edge`,
+          ).toBeGreaterThanOrEqual(-1)
+          expect(
+            offset,
+            `${key}: the copy control's left edge against the last line's right edge`,
+          ).toBeLessThanOrEqual(gap + 1)
+          expect(
+            copy.top < last.bottom && copy.bottom > last.top,
+            `${key}: the copy control leaves the last line (${copy.top}-${copy.bottom} against ${last.top}-${last.bottom})`,
+          ).toBe(true)
+        }
+      })
+    }
+  }
+})
+
+const COLUMN_HEADERS = [
+  enUS.settings.column.key,
+  enUS.settings.column.value,
+  enUS.settings.column.state,
+  enUS.settings.column.actions,
+] as const
+
+function bodyCells(row: HTMLElement): HTMLElement[] {
+  return Array.from(row.querySelectorAll<HTMLElement>(':scope > td'))
+}
+
+describe('SettingsPage stacked row labels in Chromium', () => {
+  it('labels every stacked cell for sight only and keeps the column headers in the accessibility tree in a 390px viewport', async () => {
+    await page.viewport(PHONE_WIDTH, 844)
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listSettings: () => Promise.resolve([overridden('mail.retry')]),
+      }),
+    )
+    renderWithProviders(<SettingsPage />, { operations, language: 'en-US' })
+    const input = await screen.findByRole('textbox', { name: 'mail.retry' })
+    const row = input.closest('tr') as HTMLElement
+    expect(isStacked(row), 'the row is not stacked').toBe(true)
+
+    expect(
+      screen.getAllByRole('columnheader').map((header) => header.textContent),
+    ).toEqual([...COLUMN_HEADERS])
+    const head = row.closest('table')?.querySelector('thead') as HTMLElement
+    const headBox = head.getBoundingClientRect()
+    expect(
+      headBox.width <= 1 && headBox.height <= 1,
+      `the header row is painted (${headBox.width}x${headBox.height})`,
+    ).toBe(true)
+
+    const cells = bodyCells(row)
+    expect(cells).toHaveLength(COLUMN_HEADERS.length)
+    cells.forEach((cell, index) => {
+      const header = COLUMN_HEADERS[index]
+      const labelled = cell.querySelector<HTMLElement>('[data-label]')
+      expect(labelled, `the ${header} cell carries no label`).not.toBeNull()
+      expect(labelled?.dataset.label).toBe(header)
+      const label = getComputedStyle(labelled as HTMLElement, '::before')
+      expect(label.display, `the ${header} label is not shown`).toBe('block')
+      expect(
+        label.content,
+        `the ${header} label is not hidden from assistive technology`,
+      ).toBe(`"${header}" / ""`)
+    })
+
+    await expectNoAxeViolations()
+  })
+
+  it('shows the header row and no cell labels in a 1512px viewport', async () => {
+    await page.viewport(1512, 982)
+    const operations = createAdminOperations(
+      makeAdminBackend({
+        listSettings: () => Promise.resolve([overridden('mail.retry')]),
+      }),
+    )
+    renderWithProviders(<SettingsPage />, { operations, language: 'en-US' })
+    const input = await screen.findByRole('textbox', { name: 'mail.retry' })
+    const row = input.closest('tr') as HTMLElement
+    expect(isStacked(row), 'the row is stacked').toBe(false)
+
+    const head = row.closest('table')?.querySelector('thead') as HTMLElement
+    expect(head.getBoundingClientRect().height).toBeGreaterThan(1)
+    for (const labelled of row.querySelectorAll<HTMLElement>('[data-label]')) {
+      expect(getComputedStyle(labelled, '::before').content).toBe('none')
+    }
+  })
+})
+
+describe('SettingsPage value column stays put after a save in Chromium', () => {
+  for (const width of [PHONE_WIDTH, 900, 1512]) {
+    it(`keeps the value column's left edge when the restore control appears in a ${width}px viewport`, async () => {
+      await page.viewport(width, 900)
+      let saved = false
+      const operations = createAdminOperations(
+        makeAdminBackend({
+          listSettings: () =>
+            Promise.resolve([
+              {
+                ...valued('mail.retry', 'int', '3', 'Retry count'),
+                ...(saved ? { has_row: true, written: '9', value: '9' } : {}),
+              },
+            ]),
+          setSetting: () => {
+            saved = true
+            return Promise.resolve()
+          },
+        }),
+      )
+      renderWithProviders(<SettingsPage />, { operations, language: 'en-US' })
+
+      const input = await screen.findByRole('textbox', { name: 'mail.retry' })
+      await document.fonts.ready
+      const before = input.getBoundingClientRect().left
+      await userEvent.clear(input)
+      await userEvent.type(input, '9')
+      await userEvent.click(
+        screen.getByRole('button', { name: enUS.settings.saveBar.save }),
+      )
+      await screen.findByRole('button', { name: removeLabel('mail.retry') })
+      const after = screen
+        .getByRole('textbox', { name: 'mail.retry' })
+        .getBoundingClientRect().left
+      expect(Math.abs(after - before)).toBeLessThanOrEqual(1)
     })
   }
 })
 
 const REMOVE_KEY = 'mail.retry'
-const REMOVE_LABEL = enUS.settings.removeAria.replace('{{key}}', REMOVE_KEY)
+const REMOVE_LABEL = enUS.settings.restoreAria.replace('{{key}}', REMOVE_KEY)
 
 function ContainerSurfaceProbe() {
   const theme = useTheme()
@@ -169,7 +545,7 @@ describe('SettingsPage content surfaces in Chromium', () => {
       { operations, language: 'en-US' },
     )
 
-    const key = await screen.findByText(FIRST_SETTING_KEY)
+    const key = await screen.findByText(settingKeyText(FIRST_SETTING_KEY))
     const table = key.closest('table')
     expect(table).not.toBeNull()
     const register = table?.closest('section')
@@ -221,7 +597,7 @@ function overridden(key: string): AdminSetting {
 }
 
 function removeLabel(key: string): string {
-  return enUS.settings.removeAria.replace('{{key}}', key)
+  return enUS.settings.restoreAria.replace('{{key}}', key)
 }
 
 function deferred<T>(): {
@@ -267,7 +643,7 @@ async function confirmRemove(key: string): Promise<HTMLElement> {
   await userEvent.click(remove)
   const dialog = await screen.findByRole('dialog')
   await userEvent.click(
-    within(dialog).getByRole('button', { name: enUS.common.confirm }),
+    within(dialog).getByRole('button', { name: enUS.settings.restoreConfirm }),
   )
   return remove
 }
@@ -540,4 +916,41 @@ describe('SettingsPage row Remove Label in Name in Chromium', () => {
     expect(result.incomplete).toEqual([])
     expect(result.violations).toEqual([])
   })
+})
+
+describe('SettingsPage save bar result in Chromium', () => {
+  for (const [width, height] of [
+    [390, 844],
+    [1512, 982],
+  ] as const) {
+    it(`shows the saved settings inside the ${width}px viewport, the region above the save action when narrow`, async () => {
+      await page.viewport(width, height)
+      const operations = createAdminOperations(
+        makeAdminBackend({
+          listSettings: () => Promise.resolve([overridden('mail.retry')]),
+          setSetting: () => Promise.resolve(),
+        }),
+      )
+      renderWithProviders(<SettingsPage />, { operations, language: 'en-US' })
+      const input = await screen.findByDisplayValue('5')
+      await userEvent.clear(input)
+      await userEvent.type(input, '9')
+      const save = screen.getByRole('button', {
+        name: enUS.settings.saveBar.save,
+      })
+      await userEvent.click(save)
+
+      const message = await screen.findByText('Saved mail.retry')
+      const box = message.getBoundingClientRect()
+      expect(box.top).toBeGreaterThanOrEqual(0)
+      expect(box.bottom).toBeLessThanOrEqual(window.innerHeight)
+      expect(box.right).toBeLessThanOrEqual(window.innerWidth)
+      if (width < 600) {
+        expect(box.bottom).toBeLessThanOrEqual(
+          save.getBoundingClientRect().top,
+        )
+      }
+      await expectNoHorizontalOverflow()
+    })
+  }
 })

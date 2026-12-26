@@ -34,6 +34,7 @@ const OPEN = 'open'
 const CLOSED = 'closed'
 
 const INVALID_VALUE = 'sometimes'
+const SETTING_RULE = 'closed or open'
 
 const OTHER_NAMESPACE = 'ratelimit'
 const OTHER_SETTING_KEY = 'ratelimit.limit'
@@ -672,7 +673,10 @@ test('audit-export: the file carries the whole filtered set, and a narrowed filt
     lastSavedValue = value
 
     await expect(
-      page.getByText(copy('adminUi', 'settings.saved'), { exact: true }),
+      page.getByText(
+        copy('adminUi', 'settings.savedOne', { key: SETTING_KEY }),
+        { exact: true },
+      ),
     ).toBeVisible()
     await page
       .getByRole('button', {
@@ -697,16 +701,32 @@ test('audit-export: the file carries the whole filtered set, and a narrowed filt
     await expect(pendingCount(page)).toBeVisible()
     await saveButton(page).click()
 
-    await expect(
-      page.getByRole('alert').filter({ hasText: invalidCopy }),
-    ).toBeVisible()
+    const pointer = copy('adminUi', 'settings.saveBar.invalidValue', {
+      key: SETTING_KEY,
+    })
+    const allowedValues = copy('adminUi', 'settings.field.allowedValues', {
+      rule: SETTING_RULE,
+    })
+
+    const alert = page.getByRole('alert').filter({ hasText: pointer })
+    await expect(alert).toBeVisible()
+    await expect(alert).not.toContainText(invalidCopy)
     const row = settingsTable(page)
       .getByRole('row')
       .filter({
         has: page.getByRole('textbox', { name: SETTING_KEY, exact: true }),
       })
     await expect(row.getByText(invalidCopy, { exact: true })).toBeVisible()
+    // The rule is written under the value box and again under the error.
+    await expect(row.getByText(allowedValues, { exact: true })).toHaveCount(2)
     await expect(valueField(page)).toHaveAttribute('aria-invalid', 'true')
+
+    // Any edit of the refused row clears its error, even to a legal value.
+    await valueField(page).fill(lastSavedValue === OPEN ? CLOSED : OPEN)
+    await expect(valueField(page)).not.toHaveAttribute('aria-invalid', 'true')
+    await expect(row.getByText(invalidCopy, { exact: true })).toHaveCount(0)
+    await expect(row.getByText(allowedValues, { exact: true })).toHaveCount(1)
+    await expect(alert).toHaveCount(0)
 
     await namespaceNav(page)
       .getByRole('button', { name: OTHER_NAMESPACE, exact: true })

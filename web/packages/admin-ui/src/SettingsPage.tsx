@@ -4,7 +4,8 @@
  * and a sticky save bar that writes every changed item in one batch.
  */
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import Box from '@mui/material/Box'
 import List from '@mui/material/List'
 import ListItem from '@mui/material/ListItem'
@@ -15,17 +16,21 @@ import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
 import {
   ActionButton,
+  CopyButton,
   DataTable,
   ListSkeleton,
   SectionCard,
   primaryColumnMaxWidthSx,
   useActivationGuard,
   useWriteFeedback,
+  visuallyHiddenSx,
 } from '@speed/ui-kit'
 import type { DataTableColumn } from '@speed/ui-kit'
+import type { Theme } from '@mui/material/styles'
 import { AdminAsyncSection, isForbidden } from './internal/async-section.js'
 import { PendingConfirmDialog, usePendingConfirm } from './internal/confirm.js'
 import { useAdminUiErrorText } from './internal/error-text.js'
+import { settingTypeKey } from './internal/setting-type.js'
 import { RefreshButton } from '@speed/ui-kit'
 import { useAdminUiTranslation } from './internal/translation.js'
 import {
@@ -46,6 +51,150 @@ import type { UseMutationResult, UseQueryResult } from '@tanstack/react-query'
 const ALL = ''
 
 const DEFAULT_ROWS_PER_PAGE = 10
+
+const VALUE_COLUMN_WIDTH = '12rem'
+
+// Fixed so a row gaining its restore control, or a state label changing, does
+// not move the value column.
+const STATE_COLUMN_WIDTH = '8rem'
+
+const ACTIONS_COLUMN_WIDTH = '10rem'
+
+const INVALID_VALUE_CODE = 'settings.invalid_value'
+
+const SAVE_STATUS_ID = 'settings-save-status'
+
+const FEEDBACK_ID = 'settings-feedback'
+
+const NAMED_KEY_LIMIT = 3
+
+// The copy control's width plus its leading margin: change it with ui-kit's
+// CopyButton size (a small IconButton around a 16px icon).
+const COPY_CONTROL_ALLOWANCE = '2rem'
+
+function narrowContainer(theme: Theme): string {
+  return theme.containerQueries.down('md')
+}
+
+function NoBreak({ children }: { readonly children: ReactNode }) {
+  return (
+    <Box component="span" sx={{ whiteSpace: 'nowrap' }}>
+      {children}
+    </Box>
+  )
+}
+
+// An inline block, so the segment wraps whole rather than at a hyphen.
+function HyphenatedRun({
+  children,
+  carriesCopy = false,
+}: {
+  readonly children: ReactNode
+  readonly carriesCopy?: boolean
+}) {
+  return (
+    <Box
+      component="span"
+      sx={(theme) => ({
+        display: 'inline-block',
+        width: 'max-content',
+        maxWidth: '100%',
+        whiteSpace: 'normal',
+        overflowWrap: 'break-word',
+        ...(carriesCopy
+          ? {
+              // Room for the copy control past the key cap, so a segment that
+              // fits the cap is not split at a hyphen for it.
+              [theme.containerQueries.up('md')]: {
+                maxWidth: `calc(100% + ${COPY_CONTROL_ALLOWANCE})`,
+              },
+            }
+          : {}),
+      })}
+    >
+      {children}
+    </Box>
+  )
+}
+
+// Browsers offer no break after a dot, and only the last text and the copy
+// control are nowrap: WebKit ignores `<wbr>` inside nowrap.
+function keyLine(key: string, copy: ReactNode): ReactNode {
+  const parts = key.split('.')
+  const lastIndex = parts.length - 1
+  return parts.map((part, index) => {
+    if (index < lastIndex) {
+      const text = `${part}.`
+      return (
+        <Fragment key={index}>
+          {part.includes('-') ? <HyphenatedRun>{text}</HyphenatedRun> : text}
+          <wbr />
+        </Fragment>
+      )
+    }
+    const cut = part.lastIndexOf('-') + 1
+    if (cut === 0) {
+      return (
+        <NoBreak key={index}>
+          {part}
+          {copy}
+        </NoBreak>
+      )
+    }
+    return (
+      <HyphenatedRun key={index} carriesCopy>
+        {part.slice(0, cut)}
+        <NoBreak>
+          {part.slice(cut)}
+          {copy}
+        </NoBreak>
+      </HyphenatedRun>
+    )
+  })
+}
+
+function stackedRowsSx(theme: Theme) {
+  return {
+    // Anchors the clipped header row.
+    position: 'relative',
+    [narrowContainer(theme)]: {
+      '& thead': visuallyHiddenSx,
+      '& table, & tbody': { display: 'block' },
+      '& tbody tr': {
+        display: 'grid',
+        gridTemplateColumns: 'minmax(0, 1fr) auto',
+        columnGap: theme.spacing(2),
+        alignItems: 'start',
+        paddingBlock: theme.spacing(1),
+        borderBottom: `1px solid ${theme.palette.divider}`,
+      },
+      '& tbody td': {
+        display: 'block',
+        width: 'auto',
+        minWidth: 0,
+        paddingBlock: theme.spacing(0.5),
+        borderBottom: 'none',
+      },
+      '& tbody td:nth-of-type(-n+2)': { gridColumn: '1 / -1' },
+    },
+  }
+}
+
+// The empty alternative text keeps the label out of the accessibility tree,
+// where the clipped header row already names the column.
+function stackedLabelSx(theme: Theme) {
+  return {
+    [narrowContainer(theme)]: {
+      '&::before': {
+        content: 'attr(data-label) / ""',
+        display: 'block',
+        ...theme.typography.caption,
+        color: theme.palette.text.secondary,
+        marginBottom: theme.spacing(0.5),
+      },
+    },
+  }
+}
 
 type SettingState = 'default' | 'overridden'
 
@@ -136,9 +285,6 @@ function SettingsPageBody({
   }, [rowsPerPage])
   const [failedKey, setFailedKey] = useState<string | null>(null)
   const feedback = useWriteFeedback()
-  const feedbackRef = useRef<HTMLDivElement | null>(null)
-  // The failed row's hint and the region resolve the one code through the same
-  // whitelist, so they never carry different copy.
   const resolveErrorText = useAdminUiErrorText()
   const failureCode =
     feedback.outcome !== null && feedback.outcome.kind === 'failure'
@@ -182,19 +328,22 @@ function SettingsPageBody({
     feedback.reset()
   }, [selected, feedback.reset])
 
-  // A settled failure scrolls its region into view: block 'center' clears the
-  // sticky save bar, and reduced motion jumps instead of animating.
+  // A settled failure scrolls the failed row into view: block 'center' clears
+  // the sticky save bar, and reduced motion jumps instead of animating.
   useEffect(() => {
-    if (feedback.outcome?.kind !== 'failure') {
+    if (feedback.outcome?.kind !== 'failure' || failedKey === null) {
       return
     }
-    const region = feedbackRef.current
-    if (region === null) {
+    const row = Array.from(
+      tableContainer.current?.querySelectorAll<HTMLElement>('[data-setting-key]') ??
+        [],
+    ).find((element) => element.dataset.settingKey === failedKey)
+    if (row === undefined) {
       return
     }
     const reduceMotion =
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
-    region.scrollIntoView?.({
+    row.scrollIntoView?.({
       behavior: reduceMotion ? 'auto' : 'smooth',
       block: 'center',
     })
@@ -236,11 +385,10 @@ function SettingsPageBody({
     items !== undefined && items.length > 0 && !isForbidden(settings.error)
       ? items
       : undefined
+  const isUnsaved = (setting: SettingsRow): boolean =>
+    drafts[setting.key] !== undefined && drafts[setting.key] !== setting.value
   const changedItems = (settled: readonly SettingsRow[]): readonly SettingsRow[] =>
-    settled.filter(
-      (setting) =>
-        drafts[setting.key] !== undefined && drafts[setting.key] !== setting.value,
-    )
+    settled.filter(isUnsaved)
   const changedRows =
     registerItems === undefined ? [] : changedItems(registerItems)
   // The slice is taken here so a removal's landing place is chosen among the
@@ -257,6 +405,24 @@ function SettingsPageBody({
     (namespace: string) => setSelected(namespace),
     { busy: false, unavailable: feedback.pending },
   )
+
+  const savedMessage = (keys: readonly string[]): string => {
+    const [only] = keys
+    if (keys.length === 1 && only !== undefined) {
+      return t('settings.savedOne', { key: only })
+    }
+    const separator = t('settings.listSeparator')
+    if (keys.length <= NAMED_KEY_LIMIT) {
+      return t('settings.savedFew', {
+        count: keys.length,
+        keys: keys.join(separator),
+      })
+    }
+    return t('settings.savedMany', {
+      count: keys.length,
+      keys: keys.slice(0, NAMED_KEY_LIMIT).join(separator),
+    })
+  }
 
   const save = (settled: readonly SettingsRow[]) => {
     const changed = changedItems(settled)
@@ -290,7 +456,7 @@ function SettingsPageBody({
         (result) => result.status === 'rejected',
       )
       if (failedIndex === -1) {
-        return t('settings.saved')
+        return savedMessage(changed.map((setting) => setting.key))
       }
       const failedSetting = changed[failedIndex]
       if (failedSetting !== undefined) {
@@ -302,11 +468,15 @@ function SettingsPageBody({
     })
   }
 
-  const remove = (setting: SettingsRow) => {
+  const restoreDefault = (setting: SettingsRow) => {
+    const hasDefault = setting.default !== '' && !setting.sensitive
     confirm.ask({
-      title: t('settings.removeTitle'),
-      message: t('settings.removeMessage', { key: setting.key }),
-      confirmLabel: t('common.confirm'),
+      title: t('settings.restoreTitle'),
+      message: hasDefault
+        ? t('settings.restoreMessage', { key: setting.key, default: setting.default })
+        : t('settings.restoreMessageNoDefault', { key: setting.key }),
+      confirmLabel: t('settings.restoreConfirm'),
+      variant: 'default',
       run: () => {
         setFailedKey(null)
         pendingRemoval.current = {
@@ -326,138 +496,232 @@ function SettingsPageBody({
           } finally {
             setRemovingKey(null)
           }
-          return t('settings.removed', { key: setting.key })
+          return hasDefault
+            ? t('settings.restored', { key: setting.key, default: setting.default })
+            : t('settings.restoredNoDefault', { key: setting.key })
         })
       },
     })
+  }
+
+  const inlineError = (setting: SettingsRow): boolean =>
+    failedKey === setting.key && failureCode === INVALID_VALUE_CODE
+
+  const typeAndRule = (setting: SettingsRow): ReactNode => {
+    const typeKey = settingTypeKey(setting.type)
+    return (
+      <>
+        <span>{typeKey === null ? setting.type : t(typeKey)}</span>
+        {setting.domain !== '' && (
+          <span>{t('settings.field.allowedValues', { rule: setting.domain })}</span>
+        )}
+      </>
+    )
   }
 
   const columns: DataTableColumn<SettingsRow>[] = [
     {
       id: 'key',
       header: t('settings.column.key'),
-      cellWrap: 'nowrap',
-      cellFullValue: (setting) => setting.key,
-      // The key line keeps the shared cap; the declaration is prose and wraps,
-      // so the column sets no contentMaxWidth, which would bound the whole cell.
-      cell: (setting) => (
-        <Box
-          sx={{
-            display: 'flex',
-            flexDirection: 'column',
-            rowGap: 0.25,
-            minWidth: 0,
-          }}
-        >
+      // The key line breaks after its dots and the declaration is prose, so the
+      // column sets no contentMaxWidth, which would bound the whole cell.
+      cell: (setting) => {
+        const unsaved = isUnsaved(setting)
+        return (
           <Box
-            sx={{ display: 'flex', alignItems: 'baseline', columnGap: 1, minWidth: 0 }}
+            data-setting-key={setting.key}
+            data-unsaved={unsaved ? 'true' : undefined}
+            data-label={t('settings.column.key')}
+            sx={[
+              {
+                display: 'flex',
+                flexDirection: 'column',
+                rowGap: 0.25,
+                minWidth: 0,
+                ...(unsaved
+                  ? {
+                      borderLeft: 4,
+                      borderColor: 'primary.main',
+                      paddingLeft: 1,
+                      marginLeft: -1.5,
+                    }
+                  : {}),
+              },
+              stackedLabelSx,
+            ]}
           >
             <Typography
               variant="body2"
-              noWrap
-              sx={{ ...primaryColumnMaxWidthSx, minWidth: 0 }}
+              data-setting-key-text=""
+              sx={(theme) => ({
+                ...primaryColumnMaxWidthSx,
+                minWidth: 0,
+                whiteSpace: 'normal',
+                [narrowContainer(theme)]: { '&&': { maxWidth: 'none' } },
+              })}
             >
-              {setting.key}
+              {keyLine(
+                setting.key,
+                <CopyButton value={setting.key} sx={{ marginLeft: 0.5, marginBlock: -0.5 }} />,
+              )}
             </Typography>
             {setting.sensitive && (
-              <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>
+              <Typography variant="caption" color="text.secondary">
                 {t('settings.field.sensitive')}
               </Typography>
             )}
+            {setting.description !== '' && (
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                sx={{ whiteSpace: 'normal', wordBreak: 'break-word' }}
+              >
+                {setting.description}
+              </Typography>
+            )}
+            {setting.default !== '' && (
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                sx={{ whiteSpace: 'normal', wordBreak: 'break-word' }}
+              >
+                {t('settings.field.defaultValue', { value: setting.default })}
+              </Typography>
+            )}
+            {inlineError(setting) && (
+              <Box
+                id={`settings-error-${setting.key}`}
+                sx={{ display: 'flex', flexDirection: 'column', rowGap: 0.25 }}
+              >
+                <Typography variant="caption" color="error">
+                  {failureText}
+                </Typography>
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  sx={{ display: 'flex', flexWrap: 'wrap', columnGap: 1 }}
+                >
+                  {typeAndRule(setting)}
+                </Typography>
+              </Box>
+            )}
           </Box>
-          {setting.description !== '' && (
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              sx={{ whiteSpace: 'normal', wordBreak: 'break-word' }}
-            >
-              {setting.description}
-            </Typography>
-          )}
-          {setting.default !== '' && (
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              sx={{ whiteSpace: 'normal', wordBreak: 'break-word' }}
-            >
-              {t('settings.field.defaultValue', { value: setting.default })}
-            </Typography>
-          )}
-        </Box>
-      ),
-    },
-    {
-      id: 'type',
-      header: t('settings.column.type'),
-      priority: 'low',
-      cellWrap: 'nowrap',
-      cell: (setting) => (
-        <Typography variant="body2" color="text.secondary">
-          {setting.type}
-        </Typography>
-      ),
+        )
+      },
     },
     {
       id: 'value',
       header: t('settings.column.value'),
+      width: VALUE_COLUMN_WIDTH,
       cell: (setting) => {
-        // MUI's helper text wires aria-invalid and aria-describedby, the form
-        // family's error contract.
         const failed = failedKey !== null && setting.key === failedKey
+        const inputId = `settings-value-${setting.key}`
+        const hintId = `settings-hint-${setting.key}`
+        const describedBy = !failed
+          ? hintId
+          : inlineError(setting)
+            ? `settings-error-${setting.key}`
+            : FEEDBACK_ID
         return (
-          <TextField
-            size="small"
-            fullWidth
-            value={drafts[setting.key] ?? setting.value}
-            onChange={(event) =>
-              setDrafts((previous) => ({
-                ...previous,
-                [setting.key]: event.target.value,
-              }))
-            }
-            error={failed}
-            helperText={failed ? failureText ?? undefined : undefined}
-            slotProps={{ htmlInput: { 'aria-label': setting.key } }}
-          />
+          <Box
+            data-label={t('settings.column.value')}
+            sx={[
+              { display: 'flex', flexDirection: 'column', rowGap: 0.5 },
+              stackedLabelSx,
+            ]}
+          >
+            <TextField
+              id={inputId}
+              size="small"
+              fullWidth
+              value={drafts[setting.key] ?? setting.value}
+              onChange={(event) => {
+                if (failed) {
+                  setFailedKey(null)
+                  feedback.reset()
+                }
+                setDrafts((previous) => ({
+                  ...previous,
+                  [setting.key]: event.target.value,
+                }))
+              }}
+              error={failed}
+              slotProps={{
+                htmlInput: {
+                  'aria-label': setting.key,
+                  'aria-describedby': describedBy,
+                },
+              }}
+            />
+            <Typography
+              id={hintId}
+              variant="caption"
+              color="text.secondary"
+              sx={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                columnGap: 1,
+                overflowWrap: 'anywhere',
+              }}
+            >
+              {typeAndRule(setting)}
+            </Typography>
+          </Box>
         )
       },
     },
     {
       id: 'state',
       header: t('settings.column.state'),
+      width: STATE_COLUMN_WIDTH,
       cellWrap: 'nowrap',
       cell: (setting) => (
-        <Typography variant="body2" color="text.secondary">
-          {t(`settings.state.${settingState(setting)}`)}
-        </Typography>
+        <Box data-label={t('settings.column.state')} sx={stackedLabelSx}>
+          <Typography variant="body2" color="text.secondary">
+            {t(`settings.state.${settingState(setting)}`)}
+          </Typography>
+          {isUnsaved(setting) && (
+            <Typography variant="caption" color="primary">
+              {t('settings.state.unsaved')}
+            </Typography>
+          )}
+        </Box>
       ),
     },
     {
       id: 'actions',
       align: 'right',
       header: t('settings.column.actions'),
+      width: ACTIONS_COLUMN_WIDTH,
       cellWrap: 'nowrap',
-      // A declared default has no row to take back, so no remove control.
+      // A declared default has no row to take back, so no restore control.
       cell: (setting) =>
         setting.has_row ? (
-          <ActionButton
-            ref={(element) => {
-              if (element === null) {
-                removeButtons.current.delete(setting.key)
-              } else {
-                removeButtons.current.set(setting.key, element)
-              }
-            }}
-            type="button"
-            size="small"
-            tone="danger"
-            aria-label={t('settings.removeAria', { key: setting.key })}
-            busy={removingKey === setting.key}
-            unavailable={removingKey !== setting.key && feedback.pending}
-            onClick={() => remove(setting)}
+          <Box
+            data-label={t('settings.column.actions')}
+            sx={[
+              { display: 'flex', flexDirection: 'column', alignItems: 'flex-end' },
+              stackedLabelSx,
+            ]}
           >
-            {t('settings.remove')}
-          </ActionButton>
+            <ActionButton
+              ref={(element) => {
+                if (element === null) {
+                  removeButtons.current.delete(setting.key)
+                } else {
+                  removeButtons.current.set(setting.key, element)
+                }
+              }}
+              type="button"
+              size="small"
+              aria-label={t('settings.restoreAria', { key: setting.key })}
+              busy={removingKey === setting.key}
+              unavailable={removingKey !== setting.key && feedback.pending}
+              onClick={() => restoreDefault(setting)}
+            >
+              {t('settings.restore')}
+            </ActionButton>
+          </Box>
         ) : null,
     },
   ]
@@ -562,84 +826,98 @@ function SettingsPageBody({
                   role="group"
                   aria-label={t('settings.tableLabel')}
                 >
-                  <DataTable
-                    rows={pageRows}
-                    columns={columns}
-                    rowKey={(setting) => `${setting.namespace}.${setting.key}`}
-                    rowVerticalAlign="top"
-                    pagination={{
-                      page,
-                      rowsPerPage,
-                      count: settled.length,
-                      // Paging and sizing change the slice the batch's
-                      // result is read against. The handler checks stay as
-                      // the layer under the pager's unavailable state.
-                      unavailable: feedback.pending,
-                      onPageChange: (value) => {
-                        if (feedback.pending) return
-                        setPage(value)
-                      },
-                      onRowsPerPageChange: (value) => {
-                        if (feedback.pending) return
-                        setRowsPerPage(value)
-                        setPage(0)
-                      },
-                    }}
-                  />
+                  <Box sx={stackedRowsSx}>
+                    <DataTable
+                      rows={pageRows}
+                      columns={columns}
+                      rowKey={(setting) => `${setting.namespace}.${setting.key}`}
+                      rowVerticalAlign="top"
+                      pagination={{
+                        page,
+                        rowsPerPage,
+                        count: settled.length,
+                        // Paging and sizing change the slice the batch's
+                        // result is read against. The handler checks stay as
+                        // the layer under the pager's unavailable state.
+                        unavailable: feedback.pending,
+                        onPageChange: (value) => {
+                          if (feedback.pending) return
+                          setPage(value)
+                        },
+                        onRowsPerPageChange: (value) => {
+                          if (feedback.pending) return
+                          setRowsPerPage(value)
+                          setPage(0)
+                        },
+                      }}
+                    />
+                  </Box>
                 </Box>
               )}
             </AdminAsyncSection>
           </SectionCard>
 
           {registerItems !== undefined && (
-            <>
-              <Box
-                component="div"
-                sx={{
-                  position: 'sticky',
-                  bottom: 0,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'flex-end',
-                  gap: 2,
-                  paddingY: 2,
-                  paddingX: 3,
-                  borderTop: 1,
-                  borderColor: 'divider',
-                  backgroundColor: (theme) => theme.surface.container.fill,
-                  backdropFilter: (theme) =>
-                    theme.surface.container.backdropFilter ?? 'none',
-                  WebkitBackdropFilter: (theme) =>
-                    theme.surface.container.backdropFilter ?? 'none',
-                }}
-              >
-                {changedRows.length > 0 && (
-                  <Typography variant="body2" color="text.secondary">
-                    {t('settings.saveBar.pending', { count: changedRows.length })}
-                  </Typography>
-                )}
-                <ActionButton
-                  type="button"
-                  emphasis="primary"
-                  // A row removal shares this scope but must not borrow the save
-                  // action's progress.
-                  busy={feedback.pending && removingKey === null}
-                  unavailable={feedback.pending || changedRows.length === 0}
-                  unavailableReason={
-                    feedback.pending
+            <Box
+              component="div"
+              sx={{
+                position: 'sticky',
+                bottom: 0,
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'flex-end',
+                gap: 2,
+                paddingY: 2,
+                paddingX: 3,
+                borderTop: 1,
+                borderColor: 'divider',
+                backgroundColor: (theme) => theme.surface.container.fill,
+                backdropFilter: (theme) =>
+                  theme.surface.container.backdropFilter ?? 'none',
+                WebkitBackdropFilter: (theme) =>
+                  theme.surface.container.backdropFilter ?? 'none',
+              }}
+            >
+              <Box id={FEEDBACK_ID} sx={{ flex: '1 1 20rem', minWidth: 0 }}>
+                <WriteFeedbackRegion
+                  outcome={feedback.outcome}
+                  sx={{ marginTop: 0 }}
+                  codeTexts={
+                    failedKey === null
                       ? undefined
-                      : t('settings.saveBar.unchanged')
+                      : {
+                          [INVALID_VALUE_CODE]: t('settings.saveBar.invalidValue', {
+                            key: failedKey,
+                          }),
+                        }
                   }
-                  onClick={() => save(registerItems)}
-                >
-                  {t('settings.saveBar.save')}
-                </ActionButton>
+                />
               </Box>
-
-              <Box ref={feedbackRef}>
-                <WriteFeedbackRegion outcome={feedback.outcome} />
-              </Box>
-            </>
+              <Typography
+                id={SAVE_STATUS_ID}
+                variant="body2"
+                color="text.secondary"
+              >
+                {changedRows.length > 0
+                  ? t('settings.saveBar.pending', { count: changedRows.length })
+                  : t('settings.saveBar.unchanged')}
+              </Typography>
+              <ActionButton
+                type="button"
+                emphasis="primary"
+                // A row removal shares this scope but must not borrow the save
+                // action's progress.
+                busy={feedback.pending && removingKey === null}
+                unavailable={feedback.pending || changedRows.length === 0}
+                unavailableDescribedBy={
+                  feedback.pending ? undefined : SAVE_STATUS_ID
+                }
+                onClick={() => save(registerItems)}
+              >
+                {t('settings.saveBar.save')}
+              </ActionButton>
+            </Box>
           )}
         </Box>
       </Box>

@@ -23,7 +23,7 @@ const OPERATOR = deployOperator
 const ENTRY_DOCUMENT_MARKER = '<div id="root"></div>'
 
 const SETTING_KEY = 'ratelimit.limit'
-const SETTING_TYPE = 'int'
+const SETTING_TYPE_KEY = 'settings.type.integer'
 
 const NEW_VALUE = '150'
 
@@ -339,7 +339,9 @@ test('deploy-and-operate: a deployment serves, seeds, and refuses an unproved op
     await expect(valueField(page)).toBeVisible()
 
     const row = settingRow(page)
-    await expect(row.getByText(SETTING_TYPE, { exact: true })).toBeVisible()
+    await expect(
+      row.getByText(copy('adminUi', SETTING_TYPE_KEY), { exact: true }),
+    ).toBeVisible()
     await expect(
       row.getByText(copy('adminUi', 'settings.state.default'), {
         exact: true,

@@ -50,7 +50,7 @@ async function enterSystemOrganization(page: Page): Promise<void> {
 }
 
 const SETTING_KEY = 'ratelimit.limit'
-const SETTING_TYPE = 'int'
+const SETTING_TYPE_KEY = 'settings.type.integer'
 
 const SIBLING_KEYS = ['ratelimit.window', 'ratelimit.address-rate'] as const
 
@@ -283,7 +283,9 @@ test('operator-first-run: the operator proves the email and lands the first sett
 
     const row = settingRow(page)
     await expect(row.getByText(SETTING_KEY, { exact: true })).toBeVisible()
-    await expect(row.getByText(SETTING_TYPE, { exact: true })).toBeVisible()
+    await expect(
+      row.getByText(copy('adminUi', SETTING_TYPE_KEY), { exact: true }),
+    ).toBeVisible()
     const declaredValue = await valueField(page).inputValue()
     await expect(
       row.getByText(
@@ -454,7 +456,7 @@ test('operator-first-run: the operator proves the email and lands the first sett
       })
       .click()
 
-    const saved = copy('adminUi', 'settings.saved')
+    const saved = copy('adminUi', 'settings.savedOne', { key: SETTING_KEY })
     await expect(page.getByText(saved, { exact: true })).toBeVisible()
     await expect(
       page.getByText(copy('adminUi', 'errors.authn.contact_required'), {
