@@ -12,6 +12,19 @@ import {
   type ThemePresetChoice,
 } from './AppearanceSection.js'
 
+const swatchPresets: readonly ThemePresetChoice[] = [
+  {
+    id: 'default',
+    label: 'Default',
+    swatch: { primary: '#112233', surface: '#ffffff', border: '#cccccc' },
+  },
+  {
+    id: 'glass',
+    label: 'Glass',
+    swatch: { primary: '#445566', surface: '#000000', border: '#333333' },
+  },
+]
+
 const presets: readonly ThemePresetChoice[] = [
   { id: 'default', label: 'Default' },
   { id: 'classic', label: 'Classic' },
@@ -146,5 +159,79 @@ describe('AppearanceSection', () => {
     fireEvent.mouseDown(select)
     expect(screen.queryAllByRole('option')).toHaveLength(0)
     expect(select).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('draws a decorative swatch before every option and the current value, leaves names unchanged, and passes axe while open', async () => {
+    const { container } = renderWithProviders(
+      <AppearanceSection
+        presets={swatchPresets}
+        value="glass"
+        onChange={() => {}}
+      />,
+    )
+
+    const collapsed = container.querySelectorAll('[data-testid="theme-preset-swatch"]')
+    expect(collapsed).toHaveLength(1)
+    expect(presetSelect()).toHaveTextContent('Glass')
+
+    fireEvent.mouseDown(presetSelect())
+
+    for (const preset of swatchPresets) {
+      const option = screen.getByRole('option', { name: preset.label })
+      const swatch = option.querySelector('[data-testid="theme-preset-swatch"]')
+      expect(swatch).not.toBeNull()
+      expect(swatch).toHaveAttribute('aria-hidden', 'true')
+    }
+
+    await expectNoAxeViolations()
+  })
+
+  it('fills the swatch with its surface color, outlines it with its border color and rounds it by a fixed share of its width of at most a quarter', () => {
+    renderWithProviders(
+      <AppearanceSection
+        presets={swatchPresets}
+        value="glass"
+        onChange={() => {}}
+      />,
+    )
+
+    fireEvent.mouseDown(presetSelect())
+
+    for (const preset of swatchPresets) {
+      const option = screen.getByRole('option', { name: preset.label })
+      const swatch = option.querySelector<HTMLElement>(
+        '[data-testid="theme-preset-swatch"]',
+      )
+      expect(swatch).not.toBeNull()
+      expect(swatch).toHaveStyle({
+        backgroundColor: preset.swatch!.surface,
+        borderTopColor: preset.swatch!.border,
+      })
+      const radius = getComputedStyle(swatch!).borderTopLeftRadius
+      expect(radius).toMatch(/^\d+(?:\.\d+)?%$/)
+      expect(Number.parseFloat(radius)).toBeGreaterThan(0)
+      expect(Number.parseFloat(radius)).toBeLessThanOrEqual(25)
+    }
+  })
+
+  it('renders no swatch element for presets without one', () => {
+    const { container } = renderWithProviders(
+      <AppearanceSection presets={presets} value="glass" onChange={() => {}} />,
+    )
+
+    fireEvent.mouseDown(presetSelect())
+    expect(
+      container.ownerDocument.querySelector('[data-testid="theme-preset-swatch"]'),
+    ).toBeNull()
+  })
+
+  it('states in the helper text that the choice is kept on this device only', () => {
+    renderWithProviders(
+      <AppearanceSection presets={presets} value="glass" onChange={() => {}} />,
+    )
+
+    expect(presetSelect()).toHaveAccessibleDescription(
+      '界面的整体外观：配色、圆角与排版密度。只保存在这台设备上。',
+    )
   })
 })

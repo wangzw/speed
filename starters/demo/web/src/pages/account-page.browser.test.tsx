@@ -378,11 +378,10 @@ async function waitForSettledPane(
       return
     case 'preferences':
       await waitFor(() => {
-        expect(
-          screen.getByRole('combobox', {
-            name: accountEnUS.preferences.timezone.label,
-          }),
-        ).toHaveTextContent('UTC')
+        const timezone = screen.getByRole<HTMLInputElement>('combobox', {
+          name: accountEnUS.preferences.timezone.label,
+        })
+        expect(timezone.value).toContain('UTC')
       })
   }
 }

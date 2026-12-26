@@ -4,6 +4,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react'
@@ -48,6 +49,7 @@ import type { AppThemeModePreference } from '@speed/ui-kit'
 import {
   ActionButton,
   ConfirmDialog,
+  createAppTheme,
   FORM_MAX_WIDTH,
   PageHeader,
   PageLayout,
@@ -500,15 +502,30 @@ export function AccountSettingsPage({
   const mfaServed = useFeature('authn.mfa')
   const emailIdentifierServed = useFeature('authn.identifiers.email')
   const { preset, setPreset } = useAppThemePreset()
-  const presetChoices = themePresets.map((option) => ({
-    id: option.id,
-    label: t(`themePreset.${option.id}`),
-  }))
+  const { mode, preference, setPreference } = useAppThemeMode()
+  const presetChoices = useMemo(
+    () =>
+      themePresets.map((option) => {
+        const { tokens, theme } = createAppTheme(option.tokens, undefined, mode)
+        const { palette } = theme
+        return {
+          id: option.id,
+          label: t(`themePreset.${option.id}`),
+          swatch: {
+            primary: palette.primary.main,
+            surface:
+              tokens.color.background.canvas?.[mode].from ??
+              palette.background.default,
+            border: palette.text.secondary,
+          },
+        }
+      }),
+    [mode, t],
+  )
   const choosePreset = (id: string): void => {
     setPreset(id)
     persistThemePreset(id)
   }
-  const { preference, setPreference } = useAppThemeMode()
   const applyColorMode = (value: AppThemeModePreference): void => {
     setPreference(value)
     persistColorModePreference(value)

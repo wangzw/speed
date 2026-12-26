@@ -119,3 +119,48 @@ export function formatInstant(
     return ''
   }
 }
+
+const offsetFormatters = new Map<string, Intl.DateTimeFormat>()
+
+function offsetFormatterFor(zone: string): Intl.DateTimeFormat {
+  const cached = offsetFormatters.get(zone)
+  if (cached !== undefined) {
+    return cached
+  }
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone,
+    timeZoneName: 'longOffset',
+  })
+  offsetFormatters.set(zone, formatter)
+  return formatter
+}
+
+const LONG_OFFSET = /^GMT(?:([+\-\u2212])(\d{1,2})(?::(\d{2}))?)?$/
+
+/**
+ * The offset of `zone` from UTC at `at` (default: now), written as `UTC+08:00`
+ * with an ASCII hyphen for negative offsets and `UTC+00:00` for zero. Answers
+ * the empty string for a zone Intl rejects or an invalid instant; never throws.
+ */
+export function formatTimeZoneOffset(zone: string, at: Date | number = new Date()): string {
+  const date = at instanceof Date ? at : new Date(at)
+  if (Number.isNaN(date.getTime())) {
+    return ''
+  }
+  try {
+    const name = offsetFormatterFor(zone)
+      .formatToParts(date)
+      .find((part) => part.type === 'timeZoneName')?.value
+    const match = name === undefined ? null : LONG_OFFSET.exec(name)
+    if (match === null) {
+      return ''
+    }
+    const [, sign, hours, minutes] = match
+    if (sign === undefined || hours === undefined) {
+      return 'UTC+00:00'
+    }
+    return `UTC${sign === '+' ? '+' : '-'}${hours.padStart(2, '0')}:${minutes ?? '00'}`
+  } catch {
+    return ''
+  }
+}

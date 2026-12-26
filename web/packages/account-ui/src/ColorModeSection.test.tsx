@@ -90,9 +90,9 @@ describe('ColorModeSection', () => {
 
     fireEvent.mouseDown(select)
     expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+      zhCN.appearance.colorMode.options.system,
       zhCN.appearance.colorMode.options.dark,
       zhCN.appearance.colorMode.options.light,
-      zhCN.appearance.colorMode.options.system,
     ])
     expect(
       screen.getByRole('option', {

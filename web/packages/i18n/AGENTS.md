@@ -17,7 +17,7 @@ convention the error surfaces resolve through (`createErrorTextResolver`
 plus the shared code families `SESSION_LIFECYCLE_ERROR_CODES` and
 `CLIENT_TRANSPORT_ERROR_CODES`), and the Intl-only display helpers
 (`resolveTimeZone`, `isSupportedTimeZone`, `formatInstant`,
-`instantToWallClock`, `wallClockToInstant`,
+`formatTimeZoneOffset`, `instantToWallClock`, `wallClockToInstant`,
 `languageDisplayName`, which names a tag by its base language subtag
 unless the optional supported-set argument shows two regional variants of
 the same language).

@@ -33,7 +33,7 @@ export interface ColorModeSectionProps {
   readonly hideLabel?: boolean
 }
 
-const COLOR_MODES = ['dark', 'light', 'system'] as const
+const COLOR_MODES = ['system', 'dark', 'light'] as const
 
 const OPTION_LABEL_KEYS: Readonly<Record<AppThemeModePreference, string>> = {
   dark: 'appearance.colorMode.options.dark',

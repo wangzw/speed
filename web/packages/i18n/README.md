@@ -134,6 +134,7 @@ display-time-zone context provider).
 ```ts
 import {
   formatInstant,
+  formatTimeZoneOffset,
   instantToWallClock,
   isSupportedTimeZone,
   languageDisplayName,
@@ -147,7 +148,9 @@ formatInstant('2026-10-19T08:30:00Z', 'en-US', { timeZone: 'UTC' }) // medium da
 formatInstant(Date.now(), 'en-US', { timeZone: 'UTC', style: 'long' }) // medium date, time with seconds, zone name last
 instantToWallClock('2026-10-19T08:30:00Z', 'Asia/Tokyo') // { year: 2026, month: 10, day: 19, hour: 17, minute: 30, second: 0 }
 wallClockToInstant({ year: 2026, month: 10, day: 19, hour: 17, minute: 30 }, 'Asia/Tokyo') // 2026-10-19T08:30:00.000Z
-languageDisplayName('zh-CN', 'en-US') // the language's name in the UI language
+formatTimeZoneOffset('Asia/Kolkata') // 'UTC+05:30'
+languageDisplayName('zh-CN', 'en-US') // the language's name in English
+languageDisplayName('zh-CN', 'zh-CN') // the language's own name
 languageDisplayName('en-US', 'en-US', ['zh-CN', 'en-US']) // 'English' -- no region name for a lone variant
 ```
 
@@ -167,6 +170,12 @@ already ends with the zone name, such as en-US or zh-TW's bracketed
 instant (empty string, unparseable text, invalid `Date`, `NaN`) renders as
 the empty string, and so does a language the engine refuses.
 
+`formatTimeZoneOffset(zone, at?)` reads a zone's offset from UTC at an instant
+(default: now) as the language-independent `UTC+08:00`, `UTC-05:00` or
+`UTC+00:00`, so the same zone reads differently across daylight saving. It
+uses an ASCII hyphen as the minus sign, answers the empty string for a zone
+Intl rejects or an invalid instant, and caches one formatter per zone.
+
 `instantToWallClock` and `wallClockToInstant` convert between a zone's wall
 clock and an instant, the pair a date-time input needs: the input carries a
 calendar-and-clock reading with no zone of its own, and the API carries an
@@ -178,7 +187,9 @@ deliberate: a reading inside a spring-forward gap never happens and answers
 resolves to the earlier one, so the answer is deterministic. Resolution is
 whole-second, and a `WallClock`'s absent `second` reads as 0.
 
-`languageDisplayName` resolves through `Intl.DisplayNames` and falls back
+`languageDisplayName(tag, language, supported?)` names `tag` in the language
+`language`; passing the tag itself as `language` yields the language's own
+name. It resolves through `Intl.DisplayNames` and falls back
 to the raw tag when the engine cannot name it, so a language picker never
 renders an empty label. It names a tag by its base language subtag, so
 `en-US` reads `English` and not `American English`; the optional third

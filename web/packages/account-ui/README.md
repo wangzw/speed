@@ -25,7 +25,7 @@ generated read or write on the shared access token.
 | `src/IdentifiersSection.tsx` | `IdentifiersSection`, `IdentifiersSectionProps` |
 | `src/ContactVerificationSection.tsx` | `ContactVerificationSection`, `ContactVerificationSectionProps` |
 | `src/PreferencesSection.tsx` | `PreferencesSection` |
-| `src/AppearanceSection.tsx` | `AppearanceSection`, `AppearanceSectionProps`, `ThemePresetChoice` |
+| `src/AppearanceSection.tsx` | `AppearanceSection`, `AppearanceSectionProps`, `ThemePresetChoice`, `ThemePresetSwatch` |
 | `src/ColorModeSection.tsx` | `ColorModeSection`, `ColorModeSectionProps` |
 | `src/SessionsSection.tsx` | `SessionsSection`, `SessionsSectionProps` |
 | `src/SocialBindingsSection.tsx` | `SocialBindingsSection`, `SocialBindingsSectionProps` |
@@ -403,22 +403,29 @@ interface ContactVerificationSectionProps {
 
 ## PreferencesSection
 
-The language and time zone selects, editing the account's own stored
+The language select and the time zone combobox, editing the account's own stored
 values through the profile self-write route: it reads `GET /api/v1/auth/me` for
 the stored `locale` and `time_zone` and writes `PATCH /api/v1/auth/me` with a
 one-field body.
 
 - Language options are the i18n instance's own supported set
-  (`readSupportedLanguages`); option labels are the language names in the
-  current UI language (`languageDisplayName`, the raw tag as fallback). A
+  (`readSupportedLanguages`); each option is named in its own language
+  (`languageDisplayName` with the tag itself as the naming language, the
+  raw tag as fallback), so the names do not change with the UI language. A
   choice writes the account first and, only on success, runs the
   persisting `switchLanguage`; clearing the preference writes the empty
   string to the account alone (the empty string is not a language to
   switch the device to).
-- Time zone options are the engine's IANA list plus an explicit "not
-  chosen" (the empty string). A stored zone the engine's list omits is
-  added as its own option, so the select never silently displays another
-  zone.
+- The time zone is a searchable combobox: "not chosen" (the empty string)
+  first, then a fixed group of common zones, then the engine's other IANA
+  zones, each group ordered by UTC offset. Every option reads as a city name
+  plus its UTC offset (`formatTimeZoneOffset`), and a zone the engine still
+  lists under a city's former name reads by the current one (`Asia/Calcutta`
+  as Kolkata); the typed text matches the city name, the English city name,
+  the identifier or the offset, whose hours match exactly ("+1" does not find
+  UTC+10:00). A stored zone found in neither group, a common zone with no
+  offset included, is added to the other zones, so the control never
+  silently displays another zone.
 
 Both writes are immediate and PATCH-first: a refusal leaves the controls
 on the stored values and renders a two-line failure alert (the save line
@@ -436,9 +443,16 @@ presets come from the shipped package or from the application's own
 tokens.
 
 ```tsx
+interface ThemePresetSwatch {
+  readonly primary: string // the preset's primary color in the current color mode
+  readonly surface: string // the page background color, drawn as the fill
+  readonly border: string // the outline color, at least 3:1 against surface
+}
+
 interface ThemePresetChoice {
   readonly id: string
   readonly label: string
+  readonly swatch?: ThemePresetSwatch // drawn before the name; omitted means name only
 }
 
 interface AppearanceSectionProps {
@@ -452,7 +466,7 @@ interface AppearanceSectionProps {
 ## ColorModeSection
 
 The color-mode picker: one select over the fixed three-valued set --
-dark, light, and follow-device. Unlike `AppearanceSection`, the section
+follow-device, dark, and light, in that order. Unlike `AppearanceSection`, the section
 owns its read and write. It reads the account's `color_mode` from
 `GET /api/v1/auth/me` and writes it back with `PATCH /api/v1/auth/me`,
 PATCH-first like `PreferencesSection`: a refusal leaves the control on the

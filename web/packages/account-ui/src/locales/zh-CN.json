@@ -312,7 +312,7 @@
     "description": "选择界面的视觉主题。",
     "theme": {
       "label": "主题",
-      "helper": "界面的整体外观：配色、圆角与排版密度。"
+      "helper": "界面的整体外观：配色、圆角与排版密度。只保存在这台设备上。"
     },
     "colorMode": {
       "title": "颜色模式",
@@ -333,16 +333,43 @@
     "language": {
       "label": "语言",
       "notChosen": "未选择（跟随设备语言）",
-      "helper": "我们发给你的邮件及其他消息使用的语言。",
-      "saved": "语言已设为 {{value}}。",
+      "helper": "界面、邮件和消息使用的语言。",
+      "saved": "语言已设为{{value}}。",
       "followsDevice": "语言已设为跟随设备语言。"
     },
     "timezone": {
       "label": "时区",
       "notChosen": "未选择（跟随浏览器时区）",
-      "helper": "所有页面显示的时间使用该时区。",
-      "saved": "时区已设为 {{value}}。",
-      "followsDevice": "时区已设为跟随浏览器时区。"
+      "helper": "所有页面显示的时间使用该时区。输入城市名可以检索。",
+      "saved": "时区已设为{{value}}。",
+      "followsDevice": "时区已设为跟随浏览器时区。",
+      "option": "{{city}}（{{offset}}）",
+      "groups": {
+        "common": "常用时区",
+        "other": "其他时区"
+      },
+      "noMatch": "没有匹配的时区",
+      "cities": {
+        "losAngeles": "洛杉矶",
+        "denver": "丹佛",
+        "chicago": "芝加哥",
+        "newYork": "纽约",
+        "saoPaulo": "圣保罗",
+        "utc": "协调世界时",
+        "london": "伦敦",
+        "paris": "巴黎",
+        "berlin": "柏林",
+        "moscow": "莫斯科",
+        "dubai": "迪拜",
+        "singapore": "新加坡",
+        "shanghai": "上海",
+        "hongKong": "香港",
+        "taipei": "台北",
+        "tokyo": "东京",
+        "seoul": "首尔",
+        "sydney": "悉尼",
+        "auckland": "奥克兰"
+      }
     },
     "error": {
       "title": "无法加载偏好设置",

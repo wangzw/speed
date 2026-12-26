@@ -20,6 +20,7 @@ export {
 } from './error-text.js'
 export {
   formatInstant,
+  formatTimeZoneOffset,
   isSupportedTimeZone,
   resolveTimeZone,
   type FormatInstantOptions,

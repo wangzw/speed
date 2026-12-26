@@ -22,6 +22,7 @@ export {
   AppearanceSection,
   type AppearanceSectionProps,
   type ThemePresetChoice,
+  type ThemePresetSwatch,
 } from './AppearanceSection.js'
 export { PreferencesSection } from './PreferencesSection.js'
 export {

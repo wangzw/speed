@@ -1,5 +1,5 @@
 /**
- * PreferencesSection checks the language and timezone selects and their PATCH bodies.
+ * PreferencesSection checks the language select, the time zone combobox and their PATCH bodies.
  */
 
 import { describe, expect, it, vi } from 'vitest'
@@ -7,7 +7,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { formControlClasses } from '@mui/material/FormControl'
 import { inputLabelClasses } from '@mui/material/InputLabel'
-import { languageDisplayName } from '@speed/i18n'
+import { formatTimeZoneOffset } from '@speed/i18n'
 import zhCN from './locales/zh-CN.json' with { type: 'json' }
 import enUS from './locales/en-US.json' with { type: 'json' }
 import {
@@ -24,8 +24,19 @@ import { PreferencesSection } from './PreferencesSection.js'
 
 const PROFILE_PATH = '/api/v1/auth/me'
 
-function languageLabel(tag: string, ui: string): string {
-  return languageDisplayName(tag, ui, ['zh-CN', 'en-US'])
+function ownName(tag: string): string {
+  const base = tag.split('-')[0] ?? tag
+  return new Intl.DisplayNames([tag], { type: 'language' }).of(base) ?? tag
+}
+
+function zoneText(
+  resource: typeof zhCN | typeof enUS,
+  city: string,
+  zone: string,
+): string {
+  return resource.preferences.timezone.option
+    .replace('{{city}}', city)
+    .replace('{{offset}}', formatTimeZoneOffset(zone))
 }
 
 function makeProfileResponder(initial: { locale?: string; time_zone?: string }) {
@@ -60,22 +71,38 @@ function chooseOption(combobox: HTMLElement, optionName: string): void {
   fireEvent.click(screen.getByRole('option', { name: optionName }))
 }
 
-function groupOf(combobox: HTMLElement): HTMLElement {
-  const root = combobox.closest(`.${formControlClasses.root}`)
-  if (root?.parentElement == null) {
-    throw new Error('the select is not inside a control group')
+async function chooseTimeZone(
+  combobox: HTMLElement,
+  optionName: string,
+  query?: string,
+): Promise<void> {
+  const user = userEvent.setup()
+  await user.click(combobox)
+  if (query !== undefined) {
+    fireEvent.change(combobox, { target: { value: query } })
   }
-  return root.parentElement
+  await user.click(await screen.findByRole('option', { name: optionName }))
+}
+
+function groupOf(combobox: HTMLElement): HTMLElement {
+  let node: HTMLElement | null = combobox.closest(`.${formControlClasses.root}`)
+  while (node !== null && within(node).queryByRole('status') === null) {
+    node = node.parentElement
+  }
+  if (node === null) {
+    throw new Error('the control is not inside a control group')
+  }
+  return node
 }
 
 function regionOf(group: HTMLElement): HTMLElement {
   return within(group).getByRole('status')
 }
 
-function mountSection(respond: RealResponder) {
+function mountSection(respond: RealResponder, language: string = 'zh-CN') {
   const rig = makeRealClientRigWithoutSession(respond)
   rig.store.set('access-1')
-  const rendered = renderWithProviders(<PreferencesSection />)
+  const rendered = renderWithProviders(<PreferencesSection />, { language })
   return { rig, ...rendered }
 }
 
@@ -94,11 +121,13 @@ describe('PreferencesSection', () => {
     const language = await screen.findByRole('combobox', {
       name: zhCN.preferences.language.label,
     })
-    expect(language).toHaveTextContent(languageLabel('en-US', 'zh-CN'))
+    expect(language).toHaveTextContent(ownName('en-US'))
     const timezone = screen.getByRole('combobox', {
       name: zhCN.preferences.timezone.label,
     })
-    expect(timezone).toHaveTextContent('Asia/Tokyo')
+    expect(timezone).toHaveValue(
+      zoneText(zhCN, zhCN.preferences.timezone.cities.tokyo, 'Asia/Tokyo'),
+    )
 
     expect(
       rig.calls.filter((call) => call.path === PROFILE_PATH),
@@ -121,21 +150,7 @@ describe('PreferencesSection', () => {
     expect(container).toHaveAttribute('inert')
   })
 
-  it('marks the page behind an open timezone menu inert', async () => {
-    const { respond } = makeProfileResponder({})
-    const { container } = mountSection(respond)
-
-    const timezone = await screen.findByRole('combobox', {
-      name: zhCN.preferences.timezone.label,
-    })
-    expect(container).not.toHaveAttribute('inert')
-
-    fireEvent.mouseDown(timezone)
-    expect(screen.getAllByRole('option').length).toBeGreaterThan(1)
-    expect(container).toHaveAttribute('inert')
-  })
-
-  it('caps the preference selects so they do not span the whole content width', async () => {
+  it('caps the preference controls so they do not span the whole content width', async () => {
     const { respond } = makeProfileResponder({})
     mountSection(respond)
 
@@ -152,7 +167,7 @@ describe('PreferencesSection', () => {
     }
   })
 
-  it('names each label-less select by its row title above the not-chosen placeholder', async () => {
+  it('names each label-less control by its row title above the not-chosen placeholder', async () => {
     const { respond } = makeProfileResponder({})
     mountSection(respond)
 
@@ -163,7 +178,7 @@ describe('PreferencesSection', () => {
       name: zhCN.preferences.timezone.label,
     })
     expect(language).toHaveTextContent(zhCN.preferences.language.notChosen)
-    expect(timezone).toHaveTextContent(zhCN.preferences.timezone.notChosen)
+    expect(timezone).toHaveValue(zhCN.preferences.timezone.notChosen)
 
     for (const [control, title] of [
       [language, zhCN.preferences.language.label],
@@ -180,6 +195,47 @@ describe('PreferencesSection', () => {
     }
   })
 
+  it('names every language by its own name in an English interface', async () => {
+    const { respond } = makeProfileResponder({})
+    mountSection(respond, 'en-US')
+
+    const language = await screen.findByRole('combobox', {
+      name: enUS.preferences.language.label,
+    })
+    fireEvent.mouseDown(language)
+    const names = screen
+      .getAllByRole('option')
+      .map((option) => option.textContent)
+    expect(names).toEqual([
+      enUS.preferences.language.notChosen,
+      ownName('zh-CN'),
+      ownName('en-US'),
+    ])
+    expect(ownName('zh-CN')).not.toBe(
+      new Intl.DisplayNames(['en-US'], { type: 'language' }).of('zh'),
+    )
+  })
+
+  it('states the language preference covers the interface in both interface languages', async () => {
+    const { respond } = makeProfileResponder({})
+    const zh = mountSection(respond)
+    const zhLanguage = await screen.findByRole('combobox', {
+      name: zhCN.preferences.language.label,
+    })
+    expect(groupOf(zhLanguage)).toHaveTextContent(
+      '界面、邮件和消息使用的语言。',
+    )
+    zh.unmount()
+
+    mountSection(respond, 'en-US')
+    const enLanguage = await screen.findByRole('combobox', {
+      name: enUS.preferences.language.label,
+    })
+    expect(groupOf(enLanguage)).toHaveTextContent(
+      'The language used for the interface, emails and messages.',
+    )
+  })
+
   it('PATCHes the language first, then switches the instance (manual slot and account move together)', async () => {
     const { respond, stored } = makeProfileResponder({})
     const { rig, i18n } = mountSection(respond)
@@ -189,7 +245,7 @@ describe('PreferencesSection', () => {
     })
     expect(language).toHaveTextContent(zhCN.preferences.language.notChosen)
 
-    chooseOption(language, languageLabel('en-US', 'zh-CN'))
+    chooseOption(language, ownName('en-US'))
 
     await waitFor(() => expect(i18n.language).toBe('en-US'))
     expect(stored.locale).toBe('en-US')
@@ -209,7 +265,7 @@ describe('PreferencesSection', () => {
       expect(languageStatus).toHaveTextContent(
         enUS.preferences.language.saved.replace(
           '{{value}}',
-          languageLabel('en-US', 'en-US'),
+          ownName('en-US'),
         ),
       ),
     )
@@ -222,6 +278,36 @@ describe('PreferencesSection', () => {
     ).toBeTruthy()
   })
 
+  it('writes the saved notices of a Chinese interface without spaces around the value', async () => {
+    const { respond } = makeProfileResponder({ locale: 'en-US' })
+    mountSection(respond)
+
+    const language = await screen.findByRole('combobox', {
+      name: zhCN.preferences.language.label,
+    })
+    chooseOption(language, ownName('zh-CN'))
+    const languageText = `语言已设为${ownName('zh-CN')}。`
+    await waitFor(() =>
+      expect(regionOf(groupOf(language))).toHaveTextContent(languageText),
+    )
+    expect(regionOf(groupOf(language)).textContent).not.toMatch(/设为\s|\s。/)
+
+    const timezone = screen.getByRole('combobox', {
+      name: zhCN.preferences.timezone.label,
+    })
+    const dubai = zoneText(
+      zhCN,
+      zhCN.preferences.timezone.cities.dubai,
+      'Asia/Dubai',
+    )
+    await chooseTimeZone(timezone, dubai)
+    const zoneSaved = `时区已设为${dubai}。`
+    await waitFor(() =>
+      expect(regionOf(groupOf(timezone))).toHaveTextContent(zoneSaved),
+    )
+    expect(regionOf(groupOf(timezone)).textContent).not.toMatch(/设为\s/)
+  })
+
   it('keeps one control scope outcome when the other control settles later', async () => {
     const { respond } = makeProfileResponder({})
     mountSection(respond)
@@ -229,11 +315,11 @@ describe('PreferencesSection', () => {
     const language = await screen.findByRole('combobox', {
       name: zhCN.preferences.language.label,
     })
-    chooseOption(language, languageLabel('en-US', 'zh-CN'))
+    chooseOption(language, ownName('en-US'))
 
     const languageSaved = enUS.preferences.language.saved.replace(
       '{{value}}',
-      languageLabel('en-US', 'en-US'),
+      ownName('en-US'),
     )
     await waitFor(() =>
       expect(
@@ -250,10 +336,15 @@ describe('PreferencesSection', () => {
     const timezone = screen.getByRole('combobox', {
       name: enUS.preferences.timezone.label,
     })
-    chooseOption(timezone, 'Europe/Berlin')
+    const dubai = zoneText(
+      enUS,
+      enUS.preferences.timezone.cities.dubai,
+      'Asia/Dubai',
+    )
+    await chooseTimeZone(timezone, dubai)
     await waitFor(() =>
       expect(regionOf(groupOf(timezone))).toHaveTextContent(
-        enUS.preferences.timezone.saved.replace('{{value}}', 'Europe/Berlin'),
+        enUS.preferences.timezone.saved.replace('{{value}}', dubai),
       ),
     )
     expect(
@@ -275,7 +366,7 @@ describe('PreferencesSection', () => {
     const language = await screen.findByRole('combobox', {
       name: zhCN.preferences.language.label,
     })
-    expect(language).toHaveTextContent(languageLabel('en-US', 'zh-CN'))
+    expect(language).toHaveTextContent(ownName('en-US'))
 
     chooseOption(language, zhCN.preferences.language.notChosen)
 
@@ -319,7 +410,7 @@ describe('PreferencesSection', () => {
     const language = await screen.findByRole('combobox', {
       name: zhCN.preferences.language.label,
     })
-    chooseOption(language, languageLabel('en-US', 'zh-CN'))
+    chooseOption(language, ownName('en-US'))
 
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(zhCN.errors.authn.bad_request)
@@ -335,7 +426,120 @@ describe('PreferencesSection', () => {
     expect(i18n.language).toBe('zh-CN')
   })
 
-  it('PATCHes a timezone choice under time_zone', async () => {
+  it('finds Tokyo by its English name and by its Chinese name, each option carrying its UTC offset', async () => {
+    const { respond } = makeProfileResponder({})
+    mountSection(respond)
+
+    const timezone = await screen.findByRole('combobox', {
+      name: zhCN.preferences.timezone.label,
+    })
+    const tokyo = zoneText(
+      zhCN,
+      zhCN.preferences.timezone.cities.tokyo,
+      'Asia/Tokyo',
+    )
+    expect(tokyo).toContain('UTC+09:00')
+
+    const user = userEvent.setup()
+    await user.click(timezone)
+    fireEvent.change(timezone, { target: { value: 'tokyo' } })
+    expect(
+      await screen.findByRole('option', { name: tokyo }),
+    ).toBeTruthy()
+
+    fireEvent.change(timezone, { target: { value: '东京' } })
+    expect(
+      await screen.findByRole('option', { name: tokyo }),
+    ).toBeTruthy()
+    expect(screen.getAllByRole('option')).toHaveLength(1)
+  })
+
+  it('offers the not-chosen option first and the common group before the other zones when the query is empty', async () => {
+    const { respond } = makeProfileResponder({})
+    mountSection(respond)
+
+    const timezone = await screen.findByRole('combobox', {
+      name: zhCN.preferences.timezone.label,
+    })
+    const user = userEvent.setup()
+    await user.click(timezone)
+    const listbox = await screen.findByRole('listbox')
+    const options = within(listbox).getAllByRole('option')
+    expect(options[0]).toHaveTextContent(zhCN.preferences.timezone.notChosen)
+
+    const common = within(listbox).getByText(
+      zhCN.preferences.timezone.groups.common,
+    )
+    const other = within(listbox).getByText(
+      zhCN.preferences.timezone.groups.other,
+    )
+    expect(
+      common.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    const tokyo = within(listbox).getByRole('option', {
+      name: zoneText(
+        zhCN,
+        zhCN.preferences.timezone.cities.tokyo,
+        'Asia/Tokyo',
+      ),
+    })
+    expect(
+      common.compareDocumentPosition(tokyo) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      tokyo.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  it('passes axe with the grouped time zone list open on an empty query', async () => {
+    const { respond } = makeProfileResponder({})
+    mountSection(respond)
+
+    const timezone = await screen.findByRole('combobox', {
+      name: zhCN.preferences.timezone.label,
+    })
+    const user = userEvent.setup()
+    await user.click(timezone)
+    const listbox = await screen.findByRole('listbox')
+    expect(
+      within(listbox).getByText(zhCN.preferences.timezone.groups.common),
+    ).toBeTruthy()
+    expect(
+      within(listbox).getByText(zhCN.preferences.timezone.groups.other),
+    ).toBeTruthy()
+
+    await expectNoAxeViolations()
+    expect(listbox).toHaveAccessibleName(zhCN.preferences.timezone.label)
+
+    for (const [title, member] of [
+      [zhCN.preferences.timezone.groups.common, zhCN.preferences.timezone.notChosen],
+      [
+        zhCN.preferences.timezone.groups.other,
+        zoneText(zhCN, 'Abidjan', 'Africa/Abidjan'),
+      ],
+    ] as const) {
+      const group = within(listbox).getByRole('group', { name: title })
+      expect(within(group).getByRole('option', { name: member })).toBeTruthy()
+    }
+  })
+
+  it('leaves the not-chosen option out of the results while a query is typed and reports no match', async () => {
+    const { respond } = makeProfileResponder({})
+    mountSection(respond)
+
+    const timezone = await screen.findByRole('combobox', {
+      name: zhCN.preferences.timezone.label,
+    })
+    const user = userEvent.setup()
+    await user.click(timezone)
+    fireEvent.change(timezone, { target: { value: 'zzz' } })
+    expect(
+      await screen.findByText(zhCN.preferences.timezone.noMatch),
+    ).toBeTruthy()
+    expect(screen.queryAllByRole('option')).toHaveLength(0)
+  })
+
+  it('PATCHes the IANA identifier of a chosen zone and names its city and offset in the notice', async () => {
     const { respond, stored } = makeProfileResponder({
       time_zone: 'Asia/Tokyo',
     })
@@ -344,24 +548,25 @@ describe('PreferencesSection', () => {
     const timezone = await screen.findByRole('combobox', {
       name: zhCN.preferences.timezone.label,
     })
-    expect(timezone).toHaveTextContent('Asia/Tokyo')
-
-    chooseOption(timezone, 'Europe/Berlin')
-    await waitFor(() => expect(stored.time_zone).toBe('Europe/Berlin'))
+    const dubai = zoneText(
+      zhCN,
+      zhCN.preferences.timezone.cities.dubai,
+      'Asia/Dubai',
+    )
+    await chooseTimeZone(timezone, dubai, '迪拜')
+    await waitFor(() => expect(stored.time_zone).toBe('Asia/Dubai'))
     await waitFor(() =>
       expect(regionOf(groupOf(timezone))).toHaveTextContent(
-        zhCN.preferences.timezone.saved.replace('{{value}}', 'Europe/Berlin'),
+        zhCN.preferences.timezone.saved.replace('{{value}}', dubai),
       ),
     )
-    expect(zhCN.preferences.timezone.saved).toContain(
-      zhCN.preferences.timezone.label,
-    )
+    expect(timezone).toHaveValue(dubai)
     const patches = rig.calls.filter((call) => call.method === 'PATCH')
     expect(patches).toHaveLength(1)
-    expect(patches[0]?.body).toEqual({ time_zone: 'Europe/Berlin' })
+    expect(patches[0]?.body).toEqual({ time_zone: 'Asia/Dubai' })
   })
 
-  it('keeps the timezone select focused and read-only while its write is in flight', async () => {
+  it('keeps the timezone input focused and read-only while its write is in flight', async () => {
     let releaseWrite: () => void = () => {}
     const writeGate = new Promise<void>((resolve) => {
       releaseWrite = resolve
@@ -380,7 +585,15 @@ describe('PreferencesSection', () => {
     const timezone = await screen.findByRole('combobox', {
       name: zhCN.preferences.timezone.label,
     })
-    chooseOption(timezone, 'Europe/Berlin')
+    const tokyo = zoneText(
+      zhCN,
+      zhCN.preferences.timezone.cities.tokyo,
+      'Asia/Tokyo',
+    )
+    await chooseTimeZone(
+      timezone,
+      zoneText(zhCN, zhCN.preferences.timezone.cities.dubai, 'Asia/Dubai'),
+    )
     await waitFor(() =>
       expect(
         rig.calls.filter((call) => call.method === 'PATCH'),
@@ -388,12 +601,13 @@ describe('PreferencesSection', () => {
     )
 
     expect(document.activeElement).toBe(timezone)
-    expect(timezone).toHaveAttribute('aria-readonly', 'true')
-    expect(timezone).toHaveAttribute('tabindex', '0')
+    expect(timezone).toHaveAttribute('readonly')
     expect(timezone).not.toHaveAttribute('aria-disabled', 'true')
+    expect(timezone).toHaveValue(tokyo)
 
-    expect(timezone).toHaveTextContent('Asia/Tokyo')
-    fireEvent.mouseDown(timezone)
+    const user = userEvent.setup()
+    await user.click(timezone)
+    await user.keyboard('{ArrowDown}')
     expect(screen.queryByRole('listbox')).toBeNull()
     expect(
       rig.calls.filter((call) => call.method === 'PATCH'),
@@ -415,10 +629,8 @@ describe('PreferencesSection', () => {
     await act(async () => {
       releaseWrite()
     })
-    await waitFor(() => expect(stored.time_zone).toBe('Europe/Berlin'))
-    await waitFor(() =>
-      expect(timezone).not.toHaveAttribute('aria-readonly'),
-    )
+    await waitFor(() => expect(stored.time_zone).toBe('Asia/Dubai'))
+    await waitFor(() => expect(timezone).not.toHaveAttribute('readonly'))
     expect(document.activeElement).toBe(timezone)
   })
 
@@ -439,7 +651,7 @@ describe('PreferencesSection', () => {
     const language = await screen.findByRole('combobox', {
       name: zhCN.preferences.language.label,
     })
-    chooseOption(language, languageLabel('en-US', 'zh-CN'))
+    chooseOption(language, ownName('en-US'))
     await waitFor(() =>
       expect(
         rig.calls.filter((call) => call.method === 'PATCH'),
@@ -471,21 +683,54 @@ describe('PreferencesSection', () => {
     const timezone = await screen.findByRole('combobox', {
       name: zhCN.preferences.timezone.label,
     })
-    expect(timezone).toHaveTextContent('Asia/Tokyo')
+    expect(timezone).toHaveValue(
+      zoneText(zhCN, zhCN.preferences.timezone.cities.tokyo, 'Asia/Tokyo'),
+    )
 
-    chooseOption(timezone, zhCN.preferences.timezone.notChosen)
+    await chooseTimeZone(timezone, zhCN.preferences.timezone.notChosen)
     await waitFor(() => expect(stored.time_zone).toBe(''))
     await waitFor(() =>
       expect(regionOf(groupOf(timezone))).toHaveTextContent(
         zhCN.preferences.timezone.followsDevice,
       ),
     )
+    expect(timezone).toHaveValue(zhCN.preferences.timezone.notChosen)
     const patches = rig.calls.filter((call) => call.method === 'PATCH')
     expect(patches).toHaveLength(1)
     expect(patches[0]?.body).toEqual({ time_zone: '' })
   })
 
-  it('adds a stored timezone the engine list omits as its own option', async () => {
+  it('returns the timezone input to the stored value when the write is refused', async () => {
+    const respond: RealResponder = async (call) => {
+      if (call.method === 'GET' && call.path === PROFILE_PATH) {
+        return jsonResponse(200, profileBody({ time_zone: 'Asia/Tokyo' }))
+      }
+      if (call.method === 'PATCH' && call.path === PROFILE_PATH) {
+        return errorResponse(400, 'authn.bad_request')
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`)
+    }
+    mountSection(respond)
+
+    const timezone = await screen.findByRole('combobox', {
+      name: zhCN.preferences.timezone.label,
+    })
+    const tokyo = zoneText(
+      zhCN,
+      zhCN.preferences.timezone.cities.tokyo,
+      'Asia/Tokyo',
+    )
+    await chooseTimeZone(
+      timezone,
+      zoneText(zhCN, zhCN.preferences.timezone.cities.dubai, 'Asia/Dubai'),
+    )
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      zhCN.errors.authn.bad_request,
+    )
+    await waitFor(() => expect(timezone).toHaveValue(tokyo))
+  })
+
+  it('shows a stored timezone the engine list omits as the current value', async () => {
     const supportedValues = vi
       .spyOn(Intl, 'supportedValuesOf')
       .mockReturnValue(['UTC'])
@@ -496,11 +741,11 @@ describe('PreferencesSection', () => {
       const timezone = await screen.findByRole('combobox', {
         name: zhCN.preferences.timezone.label,
       })
-      expect(timezone).toHaveTextContent('Legacy/Zone')
+      expect(timezone).toHaveValue('Zone')
 
-      fireEvent.mouseDown(timezone)
-      expect(screen.getByRole('option', { name: 'Legacy/Zone' })).toBeTruthy()
-      expect(screen.getByRole('option', { name: 'UTC' })).toBeTruthy()
+      const user = userEvent.setup()
+      await user.click(timezone)
+      expect(await screen.findByRole('option', { name: 'Zone' })).toBeTruthy()
     } finally {
       supportedValues.mockRestore()
     }
@@ -538,10 +783,12 @@ describe('PreferencesSection', () => {
       await screen.findByRole('combobox', {
         name: zhCN.preferences.timezone.label,
       }),
-    ).toHaveTextContent('Asia/Tokyo')
+    ).toHaveValue(
+      zoneText(zhCN, zhCN.preferences.timezone.cities.tokyo, 'Asia/Tokyo'),
+    )
   })
 
-  it('keeps the selects and marks them stale when a refresh fails', async () => {
+  it('keeps the controls and marks them stale when a refresh fails', async () => {
     const user = userEvent.setup()
     let reads = 0
     const respond: RealResponder = (call: RealCall) => {
@@ -558,11 +805,16 @@ describe('PreferencesSection', () => {
     }
     const { queryClient } = mountSection(respond)
 
+    const tokyo = zoneText(
+      zhCN,
+      zhCN.preferences.timezone.cities.tokyo,
+      'Asia/Tokyo',
+    )
     expect(
       await screen.findByRole('combobox', {
         name: zhCN.preferences.timezone.label,
       }),
-    ).toHaveTextContent('Asia/Tokyo')
+    ).toHaveValue(tokyo)
 
     await act(async () => {
       await queryClient.invalidateQueries()
@@ -572,7 +824,7 @@ describe('PreferencesSection', () => {
       screen.getByRole('combobox', {
         name: zhCN.preferences.timezone.label,
       }),
-    ).toHaveTextContent('Asia/Tokyo')
+    ).toHaveValue(tokyo)
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(zhCN.stale.description)
     expect(screen.queryByText(zhCN.preferences.error.title)).toBeNull()

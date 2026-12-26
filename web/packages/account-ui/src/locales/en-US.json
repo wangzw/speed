@@ -312,7 +312,7 @@
     "description": "Choose the visual theme for the interface.",
     "theme": {
       "label": "Theme",
-      "helper": "The interface's overall look: palette, corners and density."
+      "helper": "The interface's overall look: palette, corners and density. Saved on this device only."
     },
     "colorMode": {
       "title": "Color mode",
@@ -333,16 +333,43 @@
     "language": {
       "label": "Language",
       "notChosen": "Not chosen (use your device's language)",
-      "helper": "The language for emails and other messages we send you.",
+      "helper": "The language used for the interface, emails and messages.",
       "saved": "Language set to {{value}}.",
       "followsDevice": "Language now follows your device's language."
     },
     "timezone": {
       "label": "Time zone",
-      "notChosen": "Not chosen (use your browser's time zone)",
-      "helper": "Times shown on every page use this time zone.",
+      "notChosen": "Not chosen (browser's time zone)",
+      "helper": "Times shown on every page use this time zone. Type a city name to search.",
       "saved": "Time zone set to {{value}}.",
-      "followsDevice": "Time zone now follows your browser's time zone."
+      "followsDevice": "Time zone now follows your browser's time zone.",
+      "option": "{{city}} ({{offset}})",
+      "groups": {
+        "common": "Common time zones",
+        "other": "Other time zones"
+      },
+      "noMatch": "No matching time zone",
+      "cities": {
+        "losAngeles": "Los Angeles",
+        "denver": "Denver",
+        "chicago": "Chicago",
+        "newYork": "New York",
+        "saoPaulo": "São Paulo",
+        "utc": "Coordinated Universal Time",
+        "london": "London",
+        "paris": "Paris",
+        "berlin": "Berlin",
+        "moscow": "Moscow",
+        "dubai": "Dubai",
+        "singapore": "Singapore",
+        "shanghai": "Shanghai",
+        "hongKong": "Hong Kong",
+        "taipei": "Taipei",
+        "tokyo": "Tokyo",
+        "seoul": "Seoul",
+        "sydney": "Sydney",
+        "auckland": "Auckland"
+      }
     },
     "error": {
       "title": "Could not load preferences",

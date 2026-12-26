@@ -1,9 +1,11 @@
 /**
- * PreferencesSection: the language-and-timezone surface of the account page.
+ * PreferencesSection: the language select and time zone combobox of the account page.
  */
 
-import { useMemo } from 'react'
+import { useId, useMemo, useState } from 'react'
+import Autocomplete, { autocompleteClasses } from '@mui/material/Autocomplete'
 import Box from '@mui/material/Box'
+import ListSubheader from '@mui/material/ListSubheader'
 import MenuItem from '@mui/material/MenuItem'
 import Skeleton from '@mui/material/Skeleton'
 import TextField from '@mui/material/TextField'
@@ -14,6 +16,7 @@ import {
   useAuthnProfilePatch,
 } from '@speed/api-sdk'
 import {
+  formatTimeZoneOffset,
   languageDisplayName,
   readSupportedLanguages,
   switchLanguage,
@@ -25,12 +28,17 @@ import {
 } from '@speed/ui-kit'
 import { AccountAsyncSection } from './internal/async-section.js'
 import { useProfileQuery } from './internal/queries.js'
+import {
+  buildTimeZoneChoices,
+  matchesTimeZoneQuery,
+  type TimeZoneChoice,
+} from './internal/time-zone-options.js'
 import { useAccountUiTranslation } from './internal/translation.js'
 import { WriteFeedbackRegion } from './internal/write-feedback.js'
 import { ACCOUNT_UI_NAMESPACE } from './resources.js'
 
-// [] when the engine cannot produce a list; the select then offers "not
-// chosen" plus the stored value, never a fabricated list.
+// [] when the engine cannot produce a list; the combobox then offers "not
+// chosen", the common zones and the stored value, never a fabricated list.
 function supportedTimeZones(): readonly string[] {
   try {
     const values = Intl.supportedValuesOf('timeZone')
@@ -40,7 +48,10 @@ function supportedTimeZones(): readonly string[] {
   }
 }
 
-/** The language and time-zone selects over the profile's own PATCH. */
+/** The zone '' stands for the "not chosen" entry. */
+const NOT_CHOSEN_ZONE = ''
+
+/** The language select and time-zone combobox over the profile's own PATCH. */
 export function PreferencesSection() {
   const { t, i18n } = useAccountUiTranslation()
   const queryClient = useQueryClient()
@@ -49,13 +60,15 @@ export function PreferencesSection() {
   const languageFeedback = useWriteFeedback()
   const timezoneFeedback = useWriteFeedback()
   const languageMenu = useInertSelectMenu()
-  const timezoneMenu = useInertSelectMenu()
+  const timeZoneTitleId = useId()
+  const timeZoneGroupId = useId()
 
   const languageOptions = useMemo(
     () => readSupportedLanguages(i18n),
     [i18n],
   )
   const timeZoneOptions = useMemo(() => supportedTimeZones(), [])
+  const [mountedAt] = useState(() => new Date())
 
   const pending = isPending && data === undefined
   // Read-only rather than disabled: a select keeps focus while the write runs.
@@ -65,14 +78,43 @@ export function PreferencesSection() {
   const storedLocale = data?.locale ?? ''
   const storedTimezone = data?.time_zone ?? ''
 
-  // A select whose value matches no option displays the wrong one, so a stored
-  // zone the engine omits is added as its own option.
   const timeZoneChoices = useMemo(() => {
-    if (storedTimezone !== '' && !timeZoneOptions.includes(storedTimezone)) {
-      return [storedTimezone, ...timeZoneOptions]
+    const notChosen: TimeZoneChoice = {
+      zone: NOT_CHOSEN_ZONE,
+      city: t('preferences.timezone.notChosen'),
+      offset: '',
+      common: true,
     }
-    return timeZoneOptions
-  }, [storedTimezone, timeZoneOptions])
+    return [
+      notChosen,
+      ...buildTimeZoneChoices({
+        zones: timeZoneOptions,
+        stored: storedTimezone,
+        language: i18n.language,
+        offsetOf: (zone) => formatTimeZoneOffset(zone, mountedAt),
+        commonCity: (key) => t(`preferences.timezone.cities.${key}`),
+      }),
+    ]
+  }, [t, i18n.language, timeZoneOptions, storedTimezone, mountedAt])
+
+  function timeZoneText(choice: TimeZoneChoice): string {
+    if (choice.zone === NOT_CHOSEN_ZONE || choice.offset === '') {
+      return choice.city
+    }
+    return t('preferences.timezone.option', {
+      city: choice.city,
+      offset: choice.offset,
+      interpolation: { escapeValue: false },
+    })
+  }
+
+  const selectedTimeZone =
+    timeZoneChoices.find((choice) => choice.zone === storedTimezone) ??
+    timeZoneChoices[0]!
+
+  const [timeZoneInput, setTimeZoneInput] = useState(() =>
+    timeZoneText(selectedTimeZone),
+  )
 
   function saveLocale(locale: string): Promise<void> {
     return languageFeedback.run(async () => {
@@ -96,7 +138,8 @@ export function PreferencesSection() {
     })
   }
 
-  function saveTimezone(timezone: string): Promise<void> {
+  function saveTimezone(choice: TimeZoneChoice): Promise<void> {
+    const timezone = choice.zone
     return timezoneFeedback.run(async () => {
       await patchProfile.mutateAsync({ data: { time_zone: timezone } })
       await queryClient.invalidateQueries({
@@ -106,7 +149,7 @@ export function PreferencesSection() {
         return t('preferences.timezone.followsDevice')
       }
       return t('preferences.timezone.saved', {
-        value: timezone,
+        value: timeZoneText(choice),
         interpolation: { escapeValue: false },
       })
     })
@@ -172,7 +215,7 @@ export function PreferencesSection() {
                 </MenuItem>
                 {languageOptions.map((option) => (
                   <MenuItem key={option} value={option}>
-                    {languageDisplayName(option, i18n.language, languageOptions)}
+                    {languageDisplayName(option, option, languageOptions)}
                   </MenuItem>
                 ))}
               </TextField>
@@ -180,40 +223,131 @@ export function PreferencesSection() {
             </Box>
 
             <Box sx={{ display: 'flex', flexDirection: 'column' }}>
-              <Typography variant="body1" sx={{ fontWeight: 600 }}>
+              <Typography
+                id={timeZoneTitleId}
+                variant="body1"
+                sx={{ fontWeight: 600 }}
+              >
                 {t('preferences.timezone.label')}
               </Typography>
-              <TextField
-                select
-                fullWidth
-                sx={{ mt: 0.5, maxWidth: '24rem' }}
+              <Autocomplete<TimeZoneChoice, false, true, false>
+                // The input carries no label of its own, so the listbox's
+                // default reference to one would point at nothing.
                 slotProps={{
-                  input: { readOnly: saving },
-                  select: {
-                    ...timezoneMenu,
-                    displayEmpty: true,
-                    slotProps: {
-                      input: {
+                  listbox: { 'aria-labelledby': timeZoneTitleId },
+                }}
+                options={timeZoneChoices}
+                value={selectedTimeZone}
+                // A picked option is not echoed into the input: the input keeps
+                // the stored zone until the write lands, so a refused write
+                // leaves it on the stored value.
+                inputValue={timeZoneInput}
+                onInputChange={(_event, text, reason) => {
+                  setTimeZoneInput(
+                    reason === 'selectOption'
+                      ? timeZoneText(selectedTimeZone)
+                      : text,
+                  )
+                }}
+                onChange={(_event, choice) => {
+                  void saveTimezone(choice)
+                }}
+                groupBy={(choice) =>
+                  choice.common
+                    ? t('preferences.timezone.groups.common')
+                    : t('preferences.timezone.groups.other')
+                }
+                // MUI's default group is a bare <li> holding a <ul> inside the
+                // listbox, which axe reports as list and listitem violations.
+                renderGroup={(params) => {
+                  const labelId = `${timeZoneGroupId}-group-${params.key}`
+                  return (
+                    <li key={params.key} role="presentation">
+                      <ListSubheader
+                        id={labelId}
+                        component="div"
+                        className={autocompleteClasses.groupLabel}
+                        // -8 cancels the listbox's fixed 8px top padding, which
+                        // is not a theme spacing step, so a stuck title sits flush.
+                        sx={{ bgcolor: 'background.paper', top: -8 }}
+                      >
+                        {params.group}
+                      </ListSubheader>
+                      <Box
+                        component="ul"
+                        role="group"
+                        aria-labelledby={labelId}
+                        className={autocompleteClasses.groupUl}
+                        sx={{
+                          p: 0,
+                          [`& .${autocompleteClasses.option}`]: { pl: 3 },
+                        }}
+                      >
+                        {params.children}
+                      </Box>
+                    </li>
+                  )
+                }}
+                getOptionLabel={timeZoneText}
+                isOptionEqualToValue={(option, value) =>
+                  option.zone === value.zone
+                }
+                filterOptions={(choices, state) => {
+                  const query = state.inputValue.trim()
+                  if (query === '') {
+                    return choices
+                  }
+                  return choices.filter(
+                    (choice) =>
+                      choice.zone !== NOT_CHOSEN_ZONE &&
+                      matchesTimeZoneQuery(choice, query),
+                  )
+                }}
+                noOptionsText={t('preferences.timezone.noMatch')}
+                renderOption={(props, choice) => {
+                  const { key, ...optionProps } = props
+                  return (
+                    <Box
+                      component="li"
+                      key={key}
+                      {...optionProps}
+                      aria-label={timeZoneText(choice)}
+                      sx={{ display: 'flex', alignItems: 'center', gap: 1 }}
+                    >
+                      <Box component="span" sx={{ flex: 1, minWidth: 0 }}>
+                        {choice.city}
+                      </Box>
+                      {choice.offset === '' ? null : (
+                        <Box
+                          component="span"
+                          sx={{
+                            color: 'text.secondary',
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          {choice.offset}
+                        </Box>
+                      )}
+                    </Box>
+                  )
+                }}
+                renderInput={(params) => (
+                  <TextField
+                    {...params}
+                    sx={{ mt: 0.5, maxWidth: '24rem' }}
+                    helperText={t('preferences.timezone.helper')}
+                    slotProps={{
+                      ...params.slotProps,
+                      htmlInput: {
+                        ...params.slotProps.htmlInput,
                         'aria-label': t('preferences.timezone.label'),
                       },
-                    },
-                  },
-                }}
-                value={storedTimezone}
-                onChange={(event) => {
-                  void saveTimezone(event.target.value)
-                }}
-                helperText={t('preferences.timezone.helper')}
-              >
-                <MenuItem value="">
-                  {t('preferences.timezone.notChosen')}
-                </MenuItem>
-                {timeZoneChoices.map((option) => (
-                  <MenuItem key={option} value={option}>
-                    {option}
-                  </MenuItem>
-                ))}
-              </TextField>
+                    }}
+                  />
+                )}
+                disableClearable
+                readOnly={saving}
+              />
               <WriteFeedbackRegion outcome={timezoneFeedback.outcome} />
             </Box>
           </Box>

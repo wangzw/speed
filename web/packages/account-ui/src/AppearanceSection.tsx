@@ -2,18 +2,67 @@
  * AppearanceSection: the controlled theme-preset picker on the account page.
  */
 
+import Box from '@mui/material/Box'
 import MenuItem from '@mui/material/MenuItem'
 import TextField from '@mui/material/TextField'
 import { SectionCard, useInertSelectMenu } from '@speed/ui-kit'
 import { useAccountUiTranslation } from './internal/translation.js'
 
-/** One preset the host offers: its id and its host-translated label. */
+/** The colors a preset's swatch is drawn from, resolved by the host for the
+ * color mode currently in effect. */
+export interface ThemePresetSwatch {
+  /** The preset's primary color, drawn as the dot. */
+  readonly primary: string
+  /** The page background color, drawn as the square's fill. */
+  readonly surface: string
+  /** The outline color of the square, at least 3:1 against `surface`. */
+  readonly border: string
+}
+
+/** One preset the host offers: its id, its host-translated label and an
+ * optional swatch. */
 export interface ThemePresetChoice {
   /** The preset's id, matched against the section's selected value and
    * reported by `onChange`. */
   readonly id: string
   /** The choice's visible name, translated by the host. */
   readonly label: string
+  /** The preset's colors in the current color mode; without it the choice
+   * renders its name only. */
+  readonly swatch?: ThemePresetSwatch
+}
+
+function PresetSwatch({ swatch }: { readonly swatch: ThemePresetSwatch }) {
+  return (
+    <Box
+      aria-hidden="true"
+      data-testid="theme-preset-swatch"
+      sx={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexShrink: 0,
+        boxSizing: 'border-box',
+        width: '1.25em',
+        height: '1.25em',
+        marginInlineEnd: 1,
+        border: 1,
+        borderColor: swatch.border,
+        // A share of the square's own width, so no preset's radius turns it into a circle.
+        borderRadius: '20%',
+        bgcolor: swatch.surface,
+      }}
+    >
+      <Box
+        sx={{
+          width: '50%',
+          height: '50%',
+          borderRadius: '50%',
+          bgcolor: swatch.primary,
+        }}
+      />
+    </Box>
+  )
 }
 
 /**
@@ -70,6 +119,9 @@ export function AppearanceSection({
       >
         {presets.map((preset) => (
           <MenuItem key={preset.id} value={preset.id}>
+            {preset.swatch !== undefined && (
+              <PresetSwatch swatch={preset.swatch} />
+            )}
             {preset.label}
           </MenuItem>
         ))}

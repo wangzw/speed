@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   formatInstant,
+  formatTimeZoneOffset,
   isSupportedTimeZone,
   resolveTimeZone,
 } from './time.js'
@@ -241,5 +242,32 @@ describe('formatInstant', () => {
     } finally {
       spy.mockRestore()
     }
+  })
+})
+
+describe('formatTimeZoneOffset', () => {
+  it('writes the offset of a zone as UTC plus or minus hours and minutes', () => {
+    const at = new Date('2026-01-15T12:00:00Z')
+    expect(formatTimeZoneOffset('Asia/Tokyo', at)).toBe('UTC+09:00')
+    expect(formatTimeZoneOffset('Asia/Kolkata', at)).toBe('UTC+05:30')
+    expect(formatTimeZoneOffset('UTC', at)).toBe('UTC+00:00')
+  })
+
+  it('follows daylight saving at the given instant', () => {
+    expect(formatTimeZoneOffset('America/New_York', new Date('2026-01-15T12:00:00Z'))).toBe(
+      'UTC-05:00',
+    )
+    expect(formatTimeZoneOffset('America/New_York', Date.parse('2026-07-15T12:00:00Z'))).toBe(
+      'UTC-04:00',
+    )
+  })
+
+  it('answers the empty string for an unknown zone or an invalid instant', () => {
+    expect(formatTimeZoneOffset('Mars/Olympus', new Date('2026-01-15T12:00:00Z'))).toBe('')
+    expect(formatTimeZoneOffset('Asia/Tokyo', Number.NaN)).toBe('')
+  })
+
+  it('defaults to the current instant', () => {
+    expect(formatTimeZoneOffset('Asia/Tokyo')).toBe('UTC+09:00')
   })
 })

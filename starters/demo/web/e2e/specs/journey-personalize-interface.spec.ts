@@ -16,13 +16,18 @@ import {
   selectAccountSection,
 } from '../helpers/account-sections'
 import { copy, type CopyLocale } from '../helpers/i18n'
-import { chooseSelectOption } from '../helpers/select-option'
+import {
+  chooseComboboxOption,
+  chooseSelectOption,
+} from '../helpers/select-option'
 
 test.use({ seedMember: true })
 
 const CHOSEN_LOCALE: CopyLocale = 'zh-CN'
 
 const CHOSEN_ZONE = 'Asia/Tokyo'
+
+const CHOSEN_ZONE_OFFSET = 'UTC+09:00'
 
 const CLOCK_SKEW_MS = 2_000
 
@@ -45,6 +50,22 @@ function timeZoneSelect(page: Page, locale: CopyLocale): Locator {
     name: copy('accountUi', 'preferences.timezone.label', {}, locale),
     exact: true,
   })
+}
+
+function timeZoneOptionName(
+  zone: 'tokyo',
+  offset: string,
+  locale: CopyLocale,
+): string {
+  return copy(
+    'accountUi',
+    'preferences.timezone.option',
+    {
+      city: copy('accountUi', `preferences.timezone.cities.${zone}`, {}, locale),
+      offset,
+    },
+    locale,
+  )
 }
 
 function colorModeSelect(page: Page, locale: CopyLocale): Locator {
@@ -225,21 +246,26 @@ test('personalize-interface: the chosen language and time zone take effect and s
     await expect(languageSelect(page, 'en-US')).toHaveText(
       copy('accountUi', 'preferences.language.notChosen'),
     )
-    await expect(timeZoneSelect(page, 'en-US')).toHaveText(
+    await expect(timeZoneSelect(page, 'en-US')).toHaveValue(
       copy('accountUi', 'preferences.timezone.notChosen'),
     )
 
     await timeZoneSelect(page, 'en-US').click()
+    await expect(page.getByRole('option').first()).toHaveAccessibleName(
+      copy('accountUi', 'preferences.timezone.notChosen'),
+    )
     await expect(
       page.getByRole('option', {
-        name: copy('accountUi', 'preferences.timezone.notChosen'),
+        name: timeZoneOptionName('tokyo', CHOSEN_ZONE_OFFSET, 'en-US'),
         exact: true,
       }),
     ).toBeVisible()
-    await expect(
-      page.getByRole('option', { name: CHOSEN_ZONE, exact: true }),
-    ).toBeVisible()
     await page.keyboard.press('Escape')
+
+    // The language name is the language's own, whatever the interface language.
+    expect(await languageOptionLabel(page, 'en-US', CHOSEN_LOCALE)).toBe(
+      new Intl.DisplayNames([CHOSEN_LOCALE], { type: 'language' }).of('zh'),
+    )
   })
 
   await test.step('step 2: choosing a language saves it and switches the interface at once', async () => {
@@ -294,13 +320,20 @@ test('personalize-interface: the chosen language and time zone take effect and s
   await test.step('step 3: choosing a time zone saves it and confirms the zone by name', async () => {
     const section = preferencesSection(page, CHOSEN_LOCALE)
     const timeZone = timeZoneSelect(page, CHOSEN_LOCALE)
-    await expect(timeZone).toHaveText(
+    const chosenZoneText = timeZoneOptionName(
+      'tokyo',
+      CHOSEN_ZONE_OFFSET,
+      CHOSEN_LOCALE,
+    )
+    await expect(timeZone).toHaveValue(
       copy('accountUi', 'preferences.timezone.notChosen', {}, CHOSEN_LOCALE),
     )
 
-    await chooseSelectOption(
+    await chooseComboboxOption(
       timeZone,
-      page.getByRole('option', { name: CHOSEN_ZONE, exact: true }),
+      copy('accountUi', 'preferences.timezone.cities.tokyo', {}, CHOSEN_LOCALE),
+      page.getByRole('option', { name: chosenZoneText, exact: true }),
+      chosenZoneText,
     )
 
     await expect(
@@ -308,13 +341,13 @@ test('personalize-interface: the chosen language and time zone take effect and s
         copy(
           'accountUi',
           'preferences.timezone.saved',
-          { value: CHOSEN_ZONE },
+          { value: chosenZoneText },
           CHOSEN_LOCALE,
         ),
         { exact: true },
       ),
     ).toBeVisible()
-    await expect(timeZone).toHaveText(CHOSEN_ZONE)
+    await expect(timeZone).toHaveValue(chosenZoneText)
 
     await timeZone.click()
     await expect(
@@ -378,8 +411,8 @@ test('personalize-interface: the chosen language and time zone take effect and s
     await expect(languageSelect(page, CHOSEN_LOCALE)).toHaveText(
       chosenLanguageLabel,
     )
-    await expect(timeZoneSelect(page, CHOSEN_LOCALE)).toHaveText(
-      CHOSEN_ZONE,
+    await expect(timeZoneSelect(page, CHOSEN_LOCALE)).toHaveValue(
+      timeZoneOptionName('tokyo', CHOSEN_ZONE_OFFSET, CHOSEN_LOCALE),
     )
 
     await selectAccountSection(page, 'sessions', CHOSEN_LOCALE)
@@ -556,22 +589,29 @@ test('personalize-interface: the chosen time zone drives times on every surface'
     await expandAccountRows(page)
     const preferences = preferencesSection(page, 'en-US')
     const timeZone = timeZoneSelect(page, 'en-US')
-    await chooseSelectOption(
+    const chosenZoneText = timeZoneOptionName(
+      'tokyo',
+      CHOSEN_ZONE_OFFSET,
+      'en-US',
+    )
+    await chooseComboboxOption(
       timeZone,
-      page.getByRole('option', { name: CHOSEN_ZONE, exact: true }),
+      'tokyo',
+      page.getByRole('option', { name: chosenZoneText, exact: true }),
+      chosenZoneText,
     )
     await expect(
       preferences.getByText(
         copy(
           'accountUi',
           'preferences.timezone.saved',
-          { value: CHOSEN_ZONE },
+          { value: chosenZoneText },
           'en-US',
         ),
         { exact: true },
       ),
     ).toBeVisible()
-    await expect(timeZone).toHaveText(CHOSEN_ZONE)
+    await expect(timeZone).toHaveValue(chosenZoneText)
   })
 
   await test.step('the audit page renders the recorded sign-in in Asia/Tokyo', async () => {

@@ -12,9 +12,14 @@ import { accountUiResources } from '@speed/account-ui'
 import { bindRequestFn } from '@speed/api-sdk/runtime'
 import type { RequestFn, RequestOptions } from '@speed/api-client'
 import type { SpeedAppThemeOptions } from '@speed/product-shell/bootstrap'
-import { languageDisplayName } from '@speed/i18n'
+import { formatTimeZoneOffset, languageDisplayName } from '@speed/i18n'
 import type { AuthnMethodList } from '@speed/auth-core'
-import { uiKitResources, useAppThemeMode } from '@speed/ui-kit'
+import { themePresets } from '@speed/theme-presets'
+import {
+  createAppTheme,
+  uiKitResources,
+  useAppThemeMode,
+} from '@speed/ui-kit'
 import { createBackend } from '../a11y/backends.js'
 import {
   COLOR_MODE_STORAGE_KEY,
@@ -127,6 +132,58 @@ const CANCEL_LABEL = (
     readonly confirmDialog: { readonly cancelLabel: string }
   }
 ).confirmDialog.cancelLabel
+
+type Rgba = readonly [number, number, number, number]
+
+function parseColor(value: string): Rgba {
+  const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(value)
+  if (hex !== null) {
+    return [
+      Number.parseInt(hex[1]!, 16),
+      Number.parseInt(hex[2]!, 16),
+      Number.parseInt(hex[3]!, 16),
+      1,
+    ]
+  }
+  const rgb =
+    /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+))?\s*\)$/.exec(
+      value,
+    )
+  if (rgb === null) {
+    throw new Error(`unparsed color ${value}`)
+  }
+  return [
+    Number(rgb[1]),
+    Number(rgb[2]),
+    Number(rgb[3]),
+    rgb[4] === undefined ? 1 : Number(rgb[4]),
+  ]
+}
+
+function relativeLuminance(color: Rgba): number {
+  const linear = (channel: number): number => {
+    const value = channel / 255
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+  }
+  return (
+    0.2126 * linear(color[0]) +
+    0.7152 * linear(color[1]) +
+    0.0722 * linear(color[2])
+  )
+}
+
+function contrastRatio(front: Rgba, back: Rgba): number {
+  const alpha = front[3]
+  const shown: Rgba = [
+    alpha * front[0] + (1 - alpha) * back[0],
+    alpha * front[1] + (1 - alpha) * back[1],
+    alpha * front[2] + (1 - alpha) * back[2],
+    1,
+  ]
+  const a = relativeLuminance(shown)
+  const b = relativeLuminance(back)
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+}
 
 let calls: {
   readonly method: string
@@ -613,14 +670,19 @@ describe('AccountSettingsPage sections', () => {
     const zh = accountUiResources['zh-CN'] as {
       readonly preferences: {
         readonly language: { readonly label: string; readonly saved: string }
-        readonly timezone: { readonly label: string; readonly saved: string }
+        readonly timezone: {
+          readonly label: string
+          readonly saved: string
+          readonly option: string
+          readonly cities: { readonly dubai: string }
+        }
       }
     }
 
     const language = await screen.findByRole('combobox', {
       name: accountEnUS.preferences.language.label,
     })
-    const chinese = languageDisplayName('zh-CN', 'en-US', ['zh-CN', 'en-US'])
+    const chinese = languageDisplayName('zh-CN', 'zh-CN', ['zh-CN', 'en-US'])
     fireEvent.mouseDown(language)
     fireEvent.click(screen.getByRole('option', { name: chinese }))
 
@@ -633,14 +695,97 @@ describe('AccountSettingsPage sections', () => {
     const timezone = screen.getByRole('combobox', {
       name: zh.preferences.timezone.label,
     })
-    fireEvent.mouseDown(timezone)
-    fireEvent.click(screen.getByRole('option', { name: 'Europe/Berlin' }))
+    const dubai = zh.preferences.timezone.option
+      .replace('{{city}}', zh.preferences.timezone.cities.dubai)
+      .replace('{{offset}}', formatTimeZoneOffset('Asia/Dubai'))
+    await userEvent.setup().click(timezone)
+    fireEvent.change(timezone, {
+      target: { value: zh.preferences.timezone.cities.dubai },
+    })
+    fireEvent.click(await screen.findByRole('option', { name: dubai }))
 
     await screen.findByText(
-      zh.preferences.timezone.saved.replace('{{value}}', 'Europe/Berlin'),
+      zh.preferences.timezone.saved.replace('{{value}}', dubai),
       { exact: true },
     )
     expect(screen.queryByText(languageSaved, { exact: true })).toBeNull()
+  })
+
+  it('draws a swatch on every theme option, filled with the canvas start color where the preset declares a canvas and the page background otherwise, outlined at 3:1 or more, and redraws it in the dark palette', async () => {
+    window.localStorage.removeItem(COLOR_MODE_STORAGE_KEY)
+    renderAccount('?section=preferences', { wrap: withThemeModeProbe })
+    const user = userEvent.setup()
+    const readSwatches = async (mode: 'light' | 'dark'): Promise<string[]> => {
+      await user.click(
+        await screen.findByRole('combobox', {
+          name: accountEnUS.appearance.theme.label,
+        }),
+      )
+      const listbox = await screen.findByRole('listbox')
+      const swatches = within(listbox).getAllByTestId('theme-preset-swatch')
+      const options = within(listbox).getAllByRole('option')
+      expect(swatches).toHaveLength(options.length)
+      expect(swatches).toHaveLength(themePresets.length)
+      let canvasFills = 0
+      const read = swatches.map((swatch, index) => {
+        const style = getComputedStyle(swatch)
+        const dot = getComputedStyle(swatch.firstElementChild as Element)
+        const { palette } = createAppTheme(
+          themePresets[index]!.tokens,
+          undefined,
+          mode,
+        ).theme
+        const canvasFrom =
+          themePresets[index]!.tokens.color?.background?.canvas?.[mode]?.from
+        if (canvasFrom !== undefined) {
+          canvasFills += 1
+        }
+        const preset = `${themePresets[index]!.id} ${mode}`
+        const fill = parseColor(style.backgroundColor)
+        const border = parseColor(style.borderTopColor)
+        expect
+          .soft(fill.slice(0, 3), `${preset} fill`)
+          .toEqual(
+            parseColor(canvasFrom ?? palette.background.default).slice(0, 3),
+          )
+        expect
+          .soft(
+            contrastRatio(border, fill),
+            `${preset} outline ${style.borderTopColor} on ${style.backgroundColor}`,
+          )
+          .toBeGreaterThanOrEqual(3)
+        expect
+          .soft(parseColor(dot.backgroundColor), `${preset} dot`)
+          .toEqual(parseColor(palette.primary.main))
+        return [
+          style.backgroundColor,
+          style.borderTopColor,
+          dot.backgroundColor,
+        ].join('|')
+      })
+      expect(canvasFills, `presets with a ${mode} canvas`).toBeGreaterThan(0)
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+      return read
+    }
+    await waitFor(() => expect(themeProbe.mode).toBe('light'))
+    const light = await readSwatches('light')
+
+    await user.click(
+      screen.getByRole('combobox', {
+        name: accountEnUS.appearance.colorMode.label,
+      }),
+    )
+    await user.click(
+      await screen.findByRole('option', {
+        name: accountEnUS.appearance.colorMode.options.dark,
+      }),
+    )
+    await waitFor(() => expect(themeProbe.mode).toBe('dark'))
+    const dark = await readSwatches('dark')
+
+    expect(light.length).toBeGreaterThan(1)
+    expect(dark).not.toEqual(light)
   })
 
   it('applies a color-mode choice at once, writes the device key and sends only color_mode', async () => {

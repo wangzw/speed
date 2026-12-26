@@ -11,12 +11,12 @@ identifiers, its add face's `POST /api/v1/auth/identifiers` and
 `ContactVerificationSection` (the self-registration email verification state
 read from the profile's `verification`, over the same identifier write pair),
 `PreferencesSection`
-(the language-and-timezone selects over the profile's own `PATCH
+(the language select and time-zone combobox over the profile's own `PATCH
 /api/v1/auth/me`), `AppearanceSection` (the controlled theme-preset
-picker: the host supplies the shelf and the labels, the section reports
-the pick and reads no theme provider), `ColorModeSection` (the
-dark/light/not-chosen (follow the device's appearance) select over the
-profile's own `color_mode`: it
+picker: the host supplies the shelf, the labels and each preset's optional
+swatch colors, the section reports the pick and reads no theme provider),
+`ColorModeSection` (the not-chosen (follow the device's appearance)/dark/light
+select over the profile's own `color_mode`: it
 reads and writes that field itself, shows the host's `effective`
 preference when the account has none, and reports every successful write
 through `onApplied` -- applying it is the host's half),
