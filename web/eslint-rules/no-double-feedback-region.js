@@ -66,12 +66,6 @@ export const WRITE_FEEDBACK_REGION_EXEMPTIONS = [
     reason:
       "The start form and the records table with its row actions are separate control groups; the start form's region stays mounted when its form unmounts.",
   },
-  {
-    file: 'packages/admin-ui/src/InvitationsPage.tsx',
-    component: 'InvitationsPage',
-    reason:
-      'The invitations table and the members table are separate control groups, each with its region under its own table.',
-  },
 ]
 
 export function displayFile(filename) {
