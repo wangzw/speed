@@ -230,8 +230,13 @@ program beside this directory embeds with `go:embed` and serves through
   preference as `effective` and, in `onApplied`, calls the provider's
   `setPreference` and `persistColorModePreference`, so the account is the
   source of truth and `demo-web.color-mode` is only the first-paint mirror.
-  A `ColorModeSync` in the tenant frame applies a stored account value that
-  differs from the current preference once the profile read lands. A
+  A `ColorModeSync` at the root of `DemoApp`, mounted while the session is
+  authenticated and not impersonating, applies a stored account value that
+  differs from the current preference once the profile read lands, so the
+  admin frame follows the account's color mode as the tenant frame does. It
+  applies only a profile whose `account_id` is the session principal's, and
+  while impersonating it is not mounted, so the impersonated account's value
+  reaches neither the theme nor `demo-web.color-mode`. A
   `DisplayTimeZoneProvider` at the root of `DemoApp` passes the account's
   stored `time_zone` to every page, so the admin frame and the tenant frame
   share one clock; before the profile read lands, or when it fails, the

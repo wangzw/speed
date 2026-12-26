@@ -4,7 +4,7 @@
 
 终端用户：已登录的账户持有人，使用本人的账户设置，不持有平台管理权限。
 
-平台运营者：持有平台域权限、可以进入管理后台的账户，出现在备选路径的审计页一段。
+平台运营者：持有平台域权限、可以进入管理后台的账户，出现在备选路径的审计页与换一台设备进入管理后台两段。
 
 ## 前置条件
 
@@ -46,6 +46,10 @@ flowchart TD
 
 **换一台设备登录**。 参与者保存语言之后，在另一台没有语言选择、浏览器语言与所选语言不同的设备上登录。登录后界面以账户保存的语言呈现，刷新后仍是；地址带着另一种语言的语言参数时，以地址的语言为准。参与者在这台设备上退出登录后，会话结束页回到这台设备的浏览器语言，刷新后的登录页也是，账户的语言没有记到这台设备上。
 
+**颜色模式**。 参与者在“偏好”页把颜色模式从“未选择”改成“深色”，界面立即以深色呈现，不需要整页刷新。再改回“未选择”，界面跟随操作系统的明暗偏好，操作系统切换明暗时界面随之切换。刷新后颜色模式仍显示为保存的值。
+
+**换一台设备进入管理后台**。 平台运营者证明账户邮箱、把颜色模式保存为“深色”之后，在另一台没有颜色模式记录、操作系统为浅色的设备上直接打开管理后台。登录页是浅色；运营者在那里登录后，管理后台以深色呈现，刷新后仍是深色。
+
 **平台运营者的审计页**。 管理后台只对持有平台域权限的运营者开放，终端用户无法进入，因此这条路径以运营者身份执行。运营者证明账户邮箱，把账户时区保存为与浏览器时区不同的值，再进入当前平台组织的管理后台审计页；审计记录中的本次登录时间按保存的时区显示。
 
 ## 覆盖的需求
@@ -64,9 +68,12 @@ flowchart TD
 - `REQ-presentation-008`
 - `REQ-presentation-009`
 - `REQ-presentation-010`
+- `REQ-presentation-015`
+- `REQ-presentation-016`
 - `REQ-presentation-030`
+- `REQ-presentation-039`
 - `REQ-presentation-044`
 
 ## 端到端测试
 
-`starters/demo/web/e2e/specs/journey-personalize-interface.spec.ts` `personalize-interface: the chosen language and time zone take effect and survive a reload`；`personalize-interface: the chosen time zone drives times on every surface` 覆盖备选路径中运营者审计页的时间显示；`personalize-interface: another device shows the account language after sign-in and its own after sign-out` 覆盖备选路径中的换一台设备登录。
+`starters/demo/web/e2e/specs/journey-personalize-interface.spec.ts` `personalize-interface: the chosen language and time zone take effect and survive a reload`；`personalize-interface: the chosen time zone drives times on every surface` 覆盖备选路径中运营者审计页的时间显示；`personalize-interface: another device shows the account language after sign-in and its own after sign-out` 覆盖备选路径中的换一台设备登录；`personalize-interface: the color mode applies at once, follows the device and survives a reload` 覆盖备选路径中的颜色模式；`personalize-interface: another device shows the account color mode in the admin area after sign-in` 覆盖备选路径中的换一台设备进入管理后台。

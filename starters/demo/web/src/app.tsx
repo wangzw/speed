@@ -211,6 +211,9 @@ export function DemoApp({
   return (
     <DisplayTimeZoneProvider timeZone={displayTimeZone}>
       <ProfileLanguageSync />
+      {authenticated && !impersonating ? (
+        <ColorModeSync accountId={principalId} />
+      ) : null}
       <WriteFeedbackPageProvider>
         <RouteProvider
           table={routes}
@@ -445,11 +448,16 @@ function AppFrame({
   )
 }
 
-function ColorModeSync(): null {
+function ColorModeSync({
+  accountId,
+}: {
+  readonly accountId: string
+}): null {
   const { data } = useAuthnProfileGet()
   const { preference, setPreference } = useAppThemeMode()
   const applied = useRef<string | null>(null)
-  const storedMode = data?.color_mode ?? ''
+  const storedMode =
+    accountId !== '' && data?.account_id === accountId ? data.color_mode : ''
   useEffect(() => {
     if (
       storedMode !== 'light' &&
@@ -762,7 +770,6 @@ function TenantFrame({
 
   return (
     <TenantProvider tenantId={tenantName}>
-      {authenticated ? <ColorModeSync /> : null}
       <NotificationStreamProvider
         openStream={api.openEventStream}
         enabled={authenticated && streamServed && tenantSettled}

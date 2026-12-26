@@ -149,24 +149,24 @@
 颜色模式必须三选一：深色、浅色与跟随设备；选择独立于主题预设，并立即生效。
 
 - **验收**：在任一预设下选深色或浅色，配色按该预设的深色或浅色取值呈现；选跟随设备后界面随操作系统的明暗偏好变化，系统变化时不需要刷新；选择不改变已选预设。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-personalize-interface.spec.ts` `personalize-interface: the color mode applies at once, follows the device and survives a reload`
 
 ### REQ-presentation-016
 
 颜色模式的选择必须保存为本人账户偏好，换用另一台设备进入后仍然生效。
 
 - **验收**：在一个设备上选深色后，换用另一设备进入已登录界面，颜色模式为深色；清空原设备的存储后重新进入，颜色模式仍为深色。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **状态**：已实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-personalize-interface.spec.ts` `personalize-interface: another device shows the account color mode in the admin area after sign-in`
 
 ### REQ-presentation-039
 
-已登录界面的颜色模式必须先按设备最近一次选择、系统偏好、浅色的次序呈现，并在读到账户保存的值后以账户值为准。
+已登录界面的颜色模式必须先按设备最近一次选择、系统偏好、浅色的次序呈现，并在读到账户保存的值后以账户值为准，租户区与管理后台都是如此。代为操作期间，界面的颜色模式不随被代的账户改变，设备上的记录也不改写。
 
-- **验收**：设备上有本地记录时首屏即为该模式；本地无记录时按系统偏好呈现，系统也无偏好时为浅色；账户保存了另一模式时，界面在读到账户值后改为该模式。
-- **状态**：未实现
-- **端到端测试**：未实现
+- **验收**：设备上有本地记录时首屏即为该模式；本地无记录时按系统偏好呈现，系统也无偏好时为浅色；账户保存了另一模式时，界面在读到账户值后改为该模式，在一台没有本地记录的设备上直接打开管理后台并在那里登录时也是如此。运营者在一台记着深色的设备上代为操作一个保存了浅色的账户，界面始终是深色，其间整页刷新也是；代为操作结束后，设备上的记录仍是深色。
+- **状态**：已实现
+- **端到端测试**：`starters/demo/web/e2e/specs/journey-personalize-interface.spec.ts` `personalize-interface: another device shows the account color mode in the admin area after sign-in`
 
 ### REQ-presentation-031
 

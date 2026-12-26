@@ -1,5 +1,5 @@
 // @journey journey-personalize-interface.md
-// @covers REQ-account-003, REQ-account-033, REQ-presentation-003, REQ-presentation-004, REQ-presentation-007, REQ-presentation-008, REQ-presentation-009, REQ-presentation-010, REQ-presentation-030, REQ-presentation-044, REQ-security-022
+// @covers REQ-account-003, REQ-account-033, REQ-presentation-003, REQ-presentation-004, REQ-presentation-007, REQ-presentation-008, REQ-presentation-009, REQ-presentation-010, REQ-presentation-015, REQ-presentation-016, REQ-presentation-030, REQ-presentation-039, REQ-presentation-044, REQ-security-022
 import type { BrowserContext, Locator, Page } from '@playwright/test'
 
 import { e2eMember, smsRolloutOperator } from '../fixtures/config'
@@ -15,6 +15,7 @@ import {
   openAccountSection,
   selectAccountSection,
 } from '../helpers/account-sections'
+import type { E2EServer } from '../fixtures/server'
 import { createAccounts } from '../helpers/accounts'
 import { copy, type CopyLocale } from '../helpers/i18n'
 import {
@@ -749,6 +750,122 @@ test('personalize-interface: another device shows the account language after sig
           exact: true,
         }),
       ).toBeVisible()
+    })
+  } finally {
+    await deviceBContext?.close().catch(() => undefined)
+  }
+})
+
+async function proveOperatorEmail(page: Page, server: E2EServer): Promise<void> {
+  const banner = verificationBanner(page, smsRolloutOperator.identifier)
+  await expect(banner).toBeVisible()
+  const beforeCode = server.log.mark()
+  await banner
+    .getByRole('link', {
+      name: copy('demo', 'verificationBanner.verify'),
+      exact: true,
+    })
+    .click()
+  const section = verificationSection(page)
+  await expect(section).toBeVisible()
+  const { code } = await waitForVerificationCode(
+    server.log,
+    'mail',
+    smsRolloutOperator.identifier,
+    { after: beforeCode },
+  )
+  await section
+    .getByLabel(copy('accountUi', 'verification.codeLabel'), { exact: true })
+    .fill(code)
+  await section
+    .getByRole('button', {
+      name: copy('accountUi', 'verification.verify'),
+      exact: true,
+    })
+    .click()
+  await expect(
+    page.getByRole('region', {
+      name: copy('accountUi', 'verification.verifiedTitle'),
+      exact: true,
+    }),
+  ).toBeVisible()
+  await expect(banner).toHaveCount(0)
+}
+
+test('personalize-interface: another device shows the account color mode in the admin area after sign-in', async ({
+  demo,
+  browser,
+}) => {
+  const { page, server, accounts } = demo
+
+  let deviceBContext: BrowserContext | undefined
+  try {
+    await test.step('step 1: the operator proves the account email and saves dark on the first device', async () => {
+      await accounts.signIn({
+        identifier: smsRolloutOperator.username,
+        password: smsRolloutOperator.password,
+      })
+      await proveOperatorEmail(page, server)
+
+      await openAccountSection(page, 'preferences')
+      await expandAccountRows(page)
+      await chooseSelectOption(
+        colorModeSelect(page, 'en-US'),
+        page.getByRole('option', {
+          name: colorModeOptionLabel('dark', 'en-US'),
+          exact: true,
+        }),
+      )
+      await expect(page.locator('body')).toHaveCSS(
+        'background-color',
+        DARK_PAGE_BACKGROUND,
+      )
+    })
+
+    deviceBContext = await browser.newContext({
+      locale: 'en-US',
+      timezoneId: 'UTC',
+      colorScheme: 'light',
+      viewport: page.viewportSize(),
+    })
+    const deviceBPage = await deviceBContext.newPage()
+    const deviceB = createAccounts({ page: deviceBPage, server })
+    const deviceBBody = deviceBPage.locator('body')
+
+    await test.step('step 2: the admin sign-in page on a second light device is light', async () => {
+      await deviceB.openSignIn('/admin')
+      await expect(
+        deviceBPage.getByRole('heading', {
+          name: copy('demo', 'signIn.heading'),
+          exact: true,
+        }),
+      ).toBeVisible()
+      await expect(deviceBBody).toHaveCSS(
+        'background-color',
+        LIGHT_PAGE_BACKGROUND,
+      )
+    })
+
+    await test.step('step 3: signing in there shows the admin area in the account color mode', async () => {
+      await deviceB.signIn({
+        identifier: smsRolloutOperator.username,
+        password: smsRolloutOperator.password,
+        path: '/admin',
+      })
+      await expect(adminNav(deviceBPage)).toBeVisible()
+      await expect(deviceBBody).toHaveCSS(
+        'background-color',
+        DARK_PAGE_BACKGROUND,
+      )
+    })
+
+    await test.step('step 4: a reload on the second device keeps the admin area dark', async () => {
+      await deviceBPage.reload()
+      await expect(adminNav(deviceBPage)).toBeVisible()
+      await expect(deviceBBody).toHaveCSS(
+        'background-color',
+        DARK_PAGE_BACKGROUND,
+      )
     })
   } finally {
     await deviceBContext?.close().catch(() => undefined)
