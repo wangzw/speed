@@ -19,8 +19,6 @@ import { requestOwnerTransfer } from '../helpers/ownership-transfer'
 
 test.use({ seedMember: true })
 
-const TYPE_KEY = 'demo.notice'
-
 const TENANT_NAME = e2eMember.tenant
 
 function escapeRegExp(text: string): string {
@@ -32,6 +30,8 @@ async function switchToTenant(page: Page): Promise<void> {
 }
 
 const NOTICE_LOCALE: CopyLocale = 'en-US'
+
+const TYPE_TITLE = copyKey('demoNotice', 'demo.notice.title')
 
 const NOTICE_TITLE = copyKey(
   'demoNotice',
@@ -76,7 +76,7 @@ function matrix(page: Page): Locator {
 function preferenceRow(page: Page): Locator {
   return matrix(page)
     .getByRole('row')
-    .filter({ hasText: TYPE_KEY })
+    .filter({ hasText: TYPE_TITLE })
 }
 
 function channelToggle(
@@ -85,7 +85,7 @@ function channelToggle(
 ): Locator {
   return preferenceRow(page).getByRole('checkbox', {
     name: copy('notificationUi', 'preferences.channelToggleAria', {
-      type: TYPE_KEY,
+      type: TYPE_TITLE,
       channel: copy('notificationUi', `preferences.channel.${channel}`),
     }),
   })
@@ -242,7 +242,7 @@ test('member-organization: a member receives, reads and configures notifications
 
   await test.step('the preference matrix shows the type with its default channels', async () => {
     const table = matrix(page)
-    await expect(table.getByRole('row').filter({ hasText: TYPE_KEY }))
+    await expect(table.getByRole('row').filter({ hasText: TYPE_TITLE }))
       .toHaveCount(1)
 
     await expect(table.getByRole('columnheader')).toHaveText([
@@ -264,7 +264,7 @@ test('member-organization: a member receives, reads and configures notifications
     await expect(
       page.getByText(
         copy('notificationUi', 'preferences.saved', {
-          type: TYPE_KEY,
+          type: TYPE_TITLE,
           channel: copy('notificationUi', 'preferences.channel.email'),
           state: copy('notificationUi', 'preferences.state.disabled'),
         }),
