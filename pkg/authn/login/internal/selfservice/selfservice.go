@@ -126,7 +126,7 @@ const (
 func (s *Service) Mount(m mount.Mounter, rel func(string) string, post func(name string)) {
 	r := &routes{Service: s, endpoint: m.Endpoint()}
 	mount.Declared(m, passwordOperation, rel(pathPassword),
-		withWriter(r.guardedBody(actionPasswordChange, passwordOperation.Handle(r.changePassword))), mount.Impersonable())
+		withWriter(r.guardedBody(ActionPasswordChange, passwordOperation.Handle(r.changePassword))), mount.Impersonable())
 	if s.deps.SMSCodes != nil {
 		mount.Declared(m, startPhoneOperation, rel(pathPhone),
 			withWriter(r.guardedIdentity(startPhoneOperation.Handle(r.startPhone))), mount.Impersonable())

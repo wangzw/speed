@@ -731,5 +731,6 @@ service 种访问令牌的撤销是无操作：该会话行由同一密钥签出
 | service 种令牌的限定租户：构造 `Principal` 时取自会话行，`check-session` 为假时取声明 `tenant` | 已实现 | `pkg/authn/token/verify.go` `authenticate`；`pkg/authn/token/client_test.go` `TestServiceTokenVerifyTakesBoundTenantFromRowOrClaim` |
 | `client_credentials` 没有登记时拒绝 service 种令牌 | 已实现 | `pkg/authn/token/verify.go` `serviceTokensAllowed`、`authenticate`；`pkg/authn/token/client_test.go` `TestServiceTokenIsDeniedWithoutAClientCredentialsGrant`；`pkg/authn/serviceaccount/assembly_test.go` `TestAssemblyWithSecretUsesEmptyRefusesEveryUseAndEarlierTokens` |
 | operation 声明与 OpenAPI（[REF-openapi](../../../references.md)）片段生成 | 已实现 | `pkg/authn/token/operations.go`；`pkg/authn/token/openapi_generated_test.go`；片段 `pkg/authn/token/openapi/token.json` |
+| 审计取值词汇的声明（`authn.token.refresh-reuse` 与结果 `detected`（类别 `other`）带中英标题；`authn.authorize` 以同一个键声明 `detected`） | 已实现 | `pkg/authn/token/refresh.go` `vocabulary`；`messages.go` |
 
 指标、事件与审计的名字、属性与档位由 [design-authn-events](design-authn-events.md) 承载；配置键与设置键的取值域由 [design-authn-config](design-authn-config.md) 承载。

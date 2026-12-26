@@ -176,6 +176,13 @@ The API is the package's godoc.
   direction and no value; the settings it watches are `access-ttl`, `leeway`,
   `refresh-idle-ttl` and `refresh-grace`, each relaxing in the `increase`
   direction (`relax.go`, `TestEachWatchedSettingThatRelaxesWritesAWarnAndAnAuditRow`).
+- **The descriptor declares the audit vocabulary of the refresh-token reuse
+  rows this module writes.** Its `audit.Vocabulary` names
+  `authn.token.refresh-reuse` under `<action>.title` and the outcome
+  `detected` (kind `other`) under `authn.token.outcome.detected`, which this
+  module's catalog carries in zh-CN and en-US; `authn.authorize` declares
+  `detected` under the same key. `authn.settings.relaxed` and its outcome
+  `relaxed` are declared by `authn.account`, not here.
 
 ## Running it
 

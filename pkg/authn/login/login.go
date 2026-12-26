@@ -75,6 +75,7 @@ func Module() core.Module {
 		},
 		Resources: []any{
 			settingsSchema(),
+			vocabulary(),
 			messageCatalog,
 			loginSpec,
 			operations,

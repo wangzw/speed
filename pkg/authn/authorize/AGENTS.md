@@ -68,6 +68,15 @@ The API is the package's godoc.
 - **No package of this directory imports `pkg/tenant`.** Tenant identifiers and
   names move through the root package's `TenantNameResolver` and
   `TenantDirectory` seams.
+- **The descriptor declares the audit vocabulary of the authorization rows
+  this module writes.** Its `audit.Vocabulary` names
+  `authn.authorize.decide` and `authn.authorize.code-reuse` under
+  `<action>.title`, and the outcomes `approved` (kind `success`) under
+  `authn.authorize.outcome.approved` and `detected` (kind `other`) under
+  `authn.token.outcome.detected`, borrowed from `authn.token`, which carries
+  its title; the module's catalog carries the titles it owns in zh-CN and
+  en-US. `authn.settings.relaxed` and its outcome `relaxed` are declared by
+  `authn.account`, not here.
 
 ## How to run it
 

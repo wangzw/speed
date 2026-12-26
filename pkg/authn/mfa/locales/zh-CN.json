@@ -8,5 +8,7 @@
   "authn.mfa.pending-ttl.title": "待确认因素的保留时长",
   "authn.mfa.pending-ttl.description": "登记后一直没有确认的因素最多保留多久，过后由清理任务删除。",
   "authn.mfa.sensitive-min-age.title": "高权限操作要求的因素启用时长",
-  "authn.mfa.sensitive-min-age.description": "发起代为操作、重置他人的因素或密码这类最高权限的操作时，操作者必须有一个启用满这么久的非短信因素。"
+  "authn.mfa.sensitive-min-age.description": "发起代为操作、重置他人的因素或密码这类最高权限的操作时，操作者必须有一个启用满这么久的非短信因素。",
+  "authn.factor.enroll.title": "添加验证方式",
+  "authn.factor.remove.title": "移除验证方式"
 }

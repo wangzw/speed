@@ -73,6 +73,7 @@ func Module() core.Module {
 		},
 		Resources: []any{
 			configSchema(),
+			vocabulary(),
 			samlSpec,
 			operations,
 		},

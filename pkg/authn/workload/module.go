@@ -53,7 +53,7 @@ func Module() core.Module {
 			{Token: (*log.Logger)(nil), Optional: true},
 			{Token: (*pkgclock.Clock)(nil), Optional: true},
 		},
-		Resources: []any{schema()},
+		Resources: []any{schema(), vocabulary(), messageCatalog},
 
 		Prepare: func(_ context.Context, reg *core.Registry) (core.Enablement, error) {
 			reader, err := readerOf(reg)

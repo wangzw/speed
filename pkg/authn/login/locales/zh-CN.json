@@ -36,5 +36,12 @@
   "authn.login.email-per-source-daily.title": "单个来源地址每天的邮箱验证码上限",
   "authn.login.email-per-source-daily.description": "同一来源地址每天最多索取多少封验证码邮件，不论涉及哪些邮箱、账户或会话；请求没有来源地址时不计。两种用途各自计数，按 UTC 自然日计。",
   "authn.login.email-global-hourly.title": "全部署每小时的邮箱验证码上限",
-  "authn.login.email-global-hourly.description": "整个部署每小时最多发出多少封验证码邮件。自助添加邮箱与匿名重置密码各自计数，按 UTC 整点小时计。"
+  "authn.login.email-global-hourly.description": "整个部署每小时最多发出多少封验证码邮件。自助添加邮箱与匿名重置密码各自计数，按 UTC 整点小时计。",
+  "authn.login.title": "登录",
+  "authn.signup.title": "注册",
+  "authn.password.change.title": "修改密码",
+  "authn.password.reset.title": "重置密码",
+  "authn.binding.link.title": "绑定外部账号",
+  "authn.binding.unlink.title": "解绑外部账号",
+  "authn.login.outcome.attempted": "已尝试"
 }

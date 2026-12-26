@@ -720,3 +720,4 @@ SSO 不做单点登出：IdP 一侧的登出与停用都不终止 speed 的会�
 | goxmldsig 版本下限与依赖的 `pkg/go.mod` 条目 | 已实现 | `pkg/go.mod`（gosaml2、goxmldsig、go-oidc、x/oauth2）；`pkg/authn/deps_test.go` `TestEachBridgeLibraryIsConfinedToItsLeaf`、`TestTheMultiLeafBridgesAreConfinedToTheirLeaves`（import 封边） |
 | operation 声明与对外契约片段生成：`openapi/sso.json` | 已实现 | `pkg/authn/sso/operations.go`；`pkg/authn/sso/openapi_generated_test.go`；片段 `pkg/authn/sso/openapi/sso.json` |
 | `authn.sso.saml` 的 operation 声明与对外契约片段生成：`openapi/saml.json` | 已实现 | `pkg/authn/sso/saml/operations.go`；`pkg/authn/sso/saml/openapi_generated_test.go`；片段 `pkg/authn/sso/saml/openapi/saml.json` |
+| 审计取值词汇的声明（`authn.sso` 声明 `authn.sso.reject` 与八个被拒类别并承载中英标题，类别都是 `failure`；`authn.sso.oidc` 与 `authn.sso.saml` 各自声明写出的类别，键相同、不带文案；结果 `issuer` 也由 `authn.workload` 以同一个键声明） | 已实现 | `pkg/authn/sso/module.go` `vocabulary` 与 `messages.go`；`pkg/authn/sso/oidc/oidc.go`；`pkg/authn/sso/saml/reject.go` `vocabulary` |

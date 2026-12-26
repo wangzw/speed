@@ -320,6 +320,15 @@ does.
   method filtered out of both sides, since no deployment turns it off),
   `delivery-modes` in `add-member` and `ip-limit` in `to-zero` (`relax.go`,
   `TestARelaxingChangeWritesAWarnAndAnAuditRow`).
+- **The descriptor declares the audit vocabulary of the rows this module
+  writes.** Its `audit.Vocabulary` names `authn.login`, `authn.signup`,
+  `authn.password.reset`, `authn.binding.link` and the two actions the
+  self-service package writes (`authn.password.change`,
+  `authn.binding.unlink`), each under `<action>.title`, and the outcome
+  `attempted` (kind `other`); the module's catalog carries the titles in
+  zh-CN and en-US. Audit calls use `audit.OutcomeSuccess` and the
+  audit-side constants, never the metric ones. `authn.settings.relaxed` and
+  its outcome `relaxed` are declared by `authn.account`, not here.
 
 ## How to run it
 

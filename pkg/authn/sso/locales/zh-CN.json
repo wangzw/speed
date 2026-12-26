@@ -4,5 +4,14 @@
   "authn.sso.provider-cache-ttl.title": "提供方的缓存时长",
   "authn.sso.provider-cache-ttl.description": "OIDC 提供方与 SAML 服务提供方的配置在每个进程的缓存里保留多久。",
   "authn.sso.egress-timeout.title": "访问身份提供方的超时",
-  "authn.sso.egress-timeout.description": "向身份提供方发出的每一次外部请求的时限，例如 OIDC 发现、授权码交换与拉取 SAML 元数据。"
+  "authn.sso.egress-timeout.description": "向身份提供方发出的每一次外部请求的时限，例如 OIDC 发现、授权码交换与拉取 SAML 元数据。",
+  "authn.sso.reject.title": "拒绝单点登录",
+  "authn.sso.outcome.signature": "签名无效",
+  "authn.sso.outcome.audience": "受众不符",
+  "authn.sso.outcome.time": "不在有效期内",
+  "authn.sso.outcome.replay": "断言重放",
+  "authn.sso.outcome.in-response-to": "与请求不对应",
+  "authn.sso.outcome.issuer": "签发方不受信任",
+  "authn.sso.outcome.destination": "目的地址不符",
+  "authn.sso.outcome.other": "其他原因"
 }

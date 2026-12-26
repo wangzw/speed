@@ -109,7 +109,7 @@ func (r *routes) updateIdentifier(ctx context.Context, in updateIdentifierInput,
 
 func (r *routes) unlink(ctx context.Context, in linkPathInput, meta *speedhttp.Meta) (speedhttp.Reply, error) {
 	c := r.call(ctx, meta)
-	who, ok := r.authorize(c, actionBindingUnlink)
+	who, ok := r.authorize(c, ActionBindingUnlink)
 	if !ok {
 		return c.result()
 	}
@@ -142,7 +142,7 @@ func (r *routes) unlink(ctx context.Context, in linkPathInput, meta *speedhttp.M
 			Source:        "explicit",
 		})
 	}
-	r.record(c.ctx, actionBindingUnlink, outcomeSuccess, who.account, detail)
+	r.record(c.ctx, ActionBindingUnlink, outcomeSuccess, who.account, detail)
 	if r.settle(c, who, authn.ReasonSelf) {
 		c.empty(http.StatusNoContent)
 	}

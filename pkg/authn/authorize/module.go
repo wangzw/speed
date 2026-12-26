@@ -91,6 +91,7 @@ func Module() core.Module {
 		Resources: []any{
 			schema(),
 			settingsSchema(),
+			vocabulary(),
 			messageCatalog,
 			authorizeSpec,
 			operations,
@@ -124,6 +125,22 @@ func Module() core.Module {
 			p.subscribe()
 			p.diagnose()
 			return nil
+		},
+	}
+}
+
+// vocabulary declares the actions and outcomes this module writes. The title of
+// the shared detected outcome lives in authn.token; the relaxed-setting row is
+// declared by authn.account.
+func vocabulary() audit.Vocabulary {
+	return audit.Vocabulary{
+		Actions: []audit.ActionTerm{
+			{Name: actionDecide, TitleKey: actionDecide + ".title"},
+			{Name: actionCodeReuse, TitleKey: actionCodeReuse + ".title"},
+		},
+		Outcomes: []audit.OutcomeTerm{
+			{Name: outcomeApproved, TitleKey: "authn.authorize.outcome.approved", Kind: audit.OutcomeKindSuccess},
+			{Name: outcomeDetected, TitleKey: "authn.token.outcome.detected", Kind: audit.OutcomeKindOther},
 		},
 	}
 }

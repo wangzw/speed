@@ -123,8 +123,8 @@ func TestTheDescriptorDeliversTheLoginMethodWithoutClaimingIt(t *testing.T) {
 	if !required[core.Token((*authn.SSOProviders)(nil))] || !required[core.Token((*authn.Accounts)(nil))] {
 		t.Errorf("required capabilities = %+v, want the provider register and the account module", m.Requires)
 	}
-	if len(m.Resources) != 1 {
-		t.Errorf("Resources = %v, want the one enable-switch schema", m.Resources)
+	if len(m.Resources) != 2 {
+		t.Errorf("Resources = %v, want the enable-switch schema and the audit vocabulary", m.Resources)
 	}
 }
 

@@ -16,10 +16,12 @@ import (
 const moduleName = "authn.login"
 
 const (
-	actionPasswordChange = "authn.password.change"
-	actionBindingUnlink  = "authn.binding.unlink"
+	// ActionPasswordChange is the audit action of the self-service password change.
+	ActionPasswordChange = "authn.password.change"
+	// ActionBindingUnlink is the audit action of unlinking an external account.
+	ActionBindingUnlink = "authn.binding.unlink"
 
-	outcomeSuccess = "success"
+	outcomeSuccess = audit.OutcomeSuccess
 	outcomeDenied  = "denied"
 )
 

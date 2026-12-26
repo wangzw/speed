@@ -28,6 +28,19 @@ const (
 	publishTimeout     = 5 * time.Second
 )
 
+// vocabulary declares the refresh-token reuse action and detection outcome this
+// module writes. The authn.settings.relaxed row is declared by authn.account.
+func vocabulary() audit.Vocabulary {
+	return audit.Vocabulary{
+		Actions: []audit.ActionTerm{
+			{Name: actionRefreshReuse, TitleKey: actionRefreshReuse + ".title"},
+		},
+		Outcomes: []audit.OutcomeTerm{
+			{Name: outcomeDetected, TitleKey: "authn.token.outcome.detected", Kind: audit.OutcomeKindOther},
+		},
+	}
+}
+
 type refreshRow struct {
 	ID            string         `gorm:"column:id"`
 	SessionID     string         `gorm:"column:session_id"`

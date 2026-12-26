@@ -9,6 +9,7 @@ import (
 	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/internal/identity"
+	"github.com/vislake/speed/pkg/authn/login/internal/selfservice"
 	"github.com/vislake/speed/pkg/event"
 	"github.com/vislake/speed/pkg/log"
 )
@@ -74,6 +75,24 @@ const (
 	auditOutcomeRefused   = "refused"
 )
 
+// vocabulary declares the actions and outcomes the login and self-service routes
+// write; authn.settings.relaxed is declared by authn.account.
+func vocabulary() audit.Vocabulary {
+	return audit.Vocabulary{
+		Actions: []audit.ActionTerm{
+			{Name: actionLogin, TitleKey: actionLogin + ".title"},
+			{Name: actionSignup, TitleKey: actionSignup + ".title"},
+			{Name: actionPasswordReset, TitleKey: actionPasswordReset + ".title"},
+			{Name: actionBindingLink, TitleKey: actionBindingLink + ".title"},
+			{Name: selfservice.ActionPasswordChange, TitleKey: selfservice.ActionPasswordChange + ".title"},
+			{Name: selfservice.ActionBindingUnlink, TitleKey: selfservice.ActionBindingUnlink + ".title"},
+		},
+		Outcomes: []audit.OutcomeTerm{
+			{Name: outcomeAttempted, TitleKey: "authn.login.outcome." + outcomeAttempted, Kind: audit.OutcomeKindOther},
+		},
+	}
+}
+
 func loginAuditOutcome(outcome string) (string, bool) {
 	switch outcome {
 	case outcomeFailed:
@@ -122,7 +141,7 @@ func (r *routes) auditLogin(c *call, rec record, account authn.AccountID, sessio
 	err := r.audit.Record(actx, audit.Entry{
 		Action:  actionLogin,
 		Object:  audit.AccountObject(string(account)),
-		Outcome: "success",
+		Outcome: audit.OutcomeSuccess,
 		Detail:  map[string]string{"method": rec.Method, "delivery": rec.Delivery},
 	})
 	if err != nil {
@@ -185,7 +204,7 @@ func (r *routes) auditBindingLink(c *call, rec record, provider string) {
 	err := r.audit.Record(r.flowAuditContext(base, rec), audit.Entry{
 		Action:  actionBindingLink,
 		Object:  audit.AccountObject(string(account)),
-		Outcome: outcomeSuccess,
+		Outcome: audit.OutcomeSuccess,
 		Detail:  detail,
 	})
 	if err != nil {

@@ -48,7 +48,7 @@ func Module() core.Module {
 			{Token: (*pkgclock.Clock)(nil), Optional: true},
 		},
 		Provides:  []core.Provision{{Token: (*authn.LoginMethod)(nil)}},
-		Resources: []any{schema()},
+		Resources: []any{schema(), vocabulary()},
 
 		Prepare: func(_ context.Context, reg *core.Registry) (core.Enablement, error) {
 			reader, err := readerOf(reg)
@@ -68,6 +68,23 @@ func Module() core.Module {
 				return nil
 			}
 			return p.wire(reg)
+		},
+	}
+}
+
+// vocabulary declares the SSO rejection action and outcomes this method writes.
+// authn.sso declares the same terms; the messages live in authn.sso.
+func vocabulary() audit.Vocabulary {
+	return audit.Vocabulary{
+		Actions: []audit.ActionTerm{
+			{Name: actionReject, TitleKey: actionReject + ".title"},
+		},
+		Outcomes: []audit.OutcomeTerm{
+			{Name: outcomeSignature, TitleKey: "authn.sso.outcome." + outcomeSignature, Kind: audit.OutcomeKindFailure},
+			{Name: outcomeAudience, TitleKey: "authn.sso.outcome." + outcomeAudience, Kind: audit.OutcomeKindFailure},
+			{Name: outcomeTime, TitleKey: "authn.sso.outcome." + outcomeTime, Kind: audit.OutcomeKindFailure},
+			{Name: outcomeIssuer, TitleKey: "authn.sso.outcome." + outcomeIssuer, Kind: audit.OutcomeKindFailure},
+			{Name: outcomeOther, TitleKey: "authn.sso.outcome." + outcomeOther, Kind: audit.OutcomeKindFailure},
 		},
 	}
 }

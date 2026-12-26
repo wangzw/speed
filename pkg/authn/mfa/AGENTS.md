@@ -266,6 +266,12 @@ dashboard or an audit query written against it.
   direction and no value; the settings it watches are `global-required` in the
   `to-false` direction, `recent-window` in `increase` and `sensitive-min-age` in
   `decrease` (`relax.go`, `TestARelaxingChangeWritesAWarnAndAnAuditRow`).
+- **The descriptor declares the audit vocabulary of the factor rows this
+  module writes.** Its `audit.Vocabulary` names `authn.factor.enroll` and
+  `authn.factor.remove`, each under `<action>.title`; the module's catalog
+  carries the titles in zh-CN and en-US. Audit calls use `audit.OutcomeSuccess`,
+  never the metric constants. `authn.settings.relaxed` and its outcome
+  `relaxed` are declared by `authn.account`, not here.
 
 ## Test-support package
 

@@ -109,6 +109,11 @@ The API is the package's godoc, and the `LoginMethod`, `Start`, `FlowState`,
   address and the egress items are validated, and a missing or illegal one fails
   the startup. There is no half-configured state beyond that pair: the providers
   are data and the register's contents are not a startup decision.
+- **The descriptor declares the audit vocabulary of the rejection rows this
+  method writes.** Its `audit.Vocabulary` names `authn.sso.reject` and the
+  outcomes `signature`, `audience`, `time`, `issuer` and `other` (kind
+  `failure`) under the same keys `authn.sso` uses. The messages live in
+  `authn.sso`; this package carries no catalog.
 
 ## How to run it
 

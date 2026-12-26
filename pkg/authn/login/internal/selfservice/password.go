@@ -14,7 +14,7 @@ import (
 // account's other sessions, and a failed Set revokes nothing.
 func (r *routes) changePassword(ctx context.Context, in changePasswordInput, meta *speedhttp.Meta) (speedhttp.Reply, error) {
 	c := r.call(ctx, meta)
-	who, ok := r.authorize(c, actionPasswordChange)
+	who, ok := r.authorize(c, ActionPasswordChange)
 	if !ok {
 		return c.result()
 	}
@@ -26,7 +26,7 @@ func (r *routes) changePassword(ctx context.Context, in changePasswordInput, met
 		r.fail(c, err)
 		return c.result()
 	}
-	r.record(c.ctx, actionPasswordChange, outcomeSuccess, who.account, nil)
+	r.record(c.ctx, ActionPasswordChange, outcomeSuccess, who.account, nil)
 	if r.settle(c, who, authn.ReasonPasswordChange) {
 		c.empty(http.StatusNoContent)
 	}

@@ -62,6 +62,12 @@ The API is the package's godoc. Read the `LoginMethod` comments in
   identifier and the ACS address come from `public-url` and the base path, never
   from the `Host` header or a forwarded header, so a provider's IdP sees a stable
   service provider.
+- **The descriptor declares the audit vocabulary of the rejection rows this
+  method writes.** Its `audit.Vocabulary` names `authn.sso.reject` and the
+  eight rejection outcomes `signature`, `audience`, `time`, `replay`,
+  `in-response-to`, `issuer`, `destination` and `other` (kind `failure`)
+  under the same keys `authn.sso` uses. The messages live in `authn.sso`;
+  this package carries no catalog.
 
 **The metadata route is declared as an HTTP operation, and the fragment is
 generated.** `operations.go` declares the route with its input and answer types;

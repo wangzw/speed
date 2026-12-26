@@ -168,6 +168,13 @@ The API is the package's godoc. Read the `SSOProviders` comments in
   direction and no value; the one setting it watches is `assertion-max-age`,
   relaxing in the `increase` direction (`relax.go`,
   `TestARelaxingChangeWritesAWarnAndAnAuditRow`).
+- **This module carries the vocabulary of the SSO rejection rows.** It
+  declares `authn.sso.reject` and the eight rejection outcomes (kind
+  `failure`) with their titles in zh-CN and en-US, although the rows are
+  written by `authn.sso.oidc` and `authn.sso.saml`, which declare the
+  outcomes they write under the same keys. `authn.workload` declares `issuer`
+  under the same key too. `authn.settings.relaxed` is declared by
+  `authn.account`, not here.
 
 ## Running it
 

@@ -34,6 +34,26 @@ const (
 
 const actionSSOReject = "authn.sso.reject"
 
+// vocabulary declares the SSO rejection action and outcomes this method writes.
+// authn.sso declares the same terms; the messages live in authn.sso.
+func vocabulary() audit.Vocabulary {
+	return audit.Vocabulary{
+		Actions: []audit.ActionTerm{
+			{Name: actionSSOReject, TitleKey: actionSSOReject + ".title"},
+		},
+		Outcomes: []audit.OutcomeTerm{
+			{Name: outcomeSignature, TitleKey: "authn.sso.outcome." + outcomeSignature, Kind: audit.OutcomeKindFailure},
+			{Name: outcomeAudience, TitleKey: "authn.sso.outcome." + outcomeAudience, Kind: audit.OutcomeKindFailure},
+			{Name: outcomeTime, TitleKey: "authn.sso.outcome." + outcomeTime, Kind: audit.OutcomeKindFailure},
+			{Name: outcomeReplay, TitleKey: "authn.sso.outcome." + outcomeReplay, Kind: audit.OutcomeKindFailure},
+			{Name: outcomeInResponse, TitleKey: "authn.sso.outcome." + outcomeInResponse, Kind: audit.OutcomeKindFailure},
+			{Name: outcomeIssuer, TitleKey: "authn.sso.outcome." + outcomeIssuer, Kind: audit.OutcomeKindFailure},
+			{Name: outcomeDestination, TitleKey: "authn.sso.outcome." + outcomeDestination, Kind: audit.OutcomeKindFailure},
+			{Name: outcomeOther, TitleKey: "authn.sso.outcome." + outcomeOther, Kind: audit.OutcomeKindFailure},
+		},
+	}
+}
+
 type meters struct {
 	assertions metric.Int64Counter
 }

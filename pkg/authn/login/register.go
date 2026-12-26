@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/vislake/speed/pkg/audit"
 	"github.com/vislake/speed/pkg/authn"
 	"github.com/vislake/speed/pkg/authn/internal/mount"
 	speedhttp "github.com/vislake/speed/pkg/http"
@@ -32,7 +33,7 @@ const (
 func (r *routes) register(ctx context.Context, in registerInput, meta *speedhttp.Meta) (speedhttp.Reply, error) {
 	c := r.call(ctx, meta)
 	if !r.passwordSignupEnabled() {
-		r.auditSignup(c, "", outcomeRefused)
+		r.auditSignup(c, "", auditOutcomeRefused)
 		c.forbidden(mount.CodeSignupClosed)
 		return c.result()
 	}
@@ -40,7 +41,7 @@ func (r *routes) register(ctx context.Context, in registerInput, meta *speedhttp
 		return c.result()
 	}
 	if in.Username == "" || in.Email == "" || in.Password == "" {
-		r.auditSignup(c, "", outcomeRefused)
+		r.auditSignup(c, "", auditOutcomeRefused)
 		c.fail(mount.CodeBadRequest)
 		return c.result()
 	}
@@ -56,7 +57,7 @@ func (r *routes) register(ctx context.Context, in registerInput, meta *speedhttp
 		r.failRegister(c, err)
 		return c.result()
 	}
-	r.auditSignup(c, acct.ID, outcomeSuccess)
+	r.auditSignup(c, acct.ID, audit.OutcomeSuccess)
 	c.json(http.StatusCreated, registrationReply{
 		State:     stateRegistered,
 		AccountID: string(acct.ID),
@@ -83,7 +84,7 @@ func (r *routes) signupSourceAllow(c *call) bool {
 		return true
 	}
 	if count > float64(limit) {
-		r.auditSignup(c, "", outcomeThrottled)
+		r.auditSignup(c, "", auditOutcomeThrottled)
 		c.throttled(untilNextBucket(now, signupSourceBucket))
 		return false
 	}
@@ -103,7 +104,7 @@ func (r *routes) signupGlobalAllow(c *call) bool {
 		return false
 	}
 	if count > float64(limit) {
-		r.auditSignup(c, "", outcomeThrottled)
+		r.auditSignup(c, "", auditOutcomeThrottled)
 		c.throttled(untilNextBucket(now, signupGlobalBucket))
 		return false
 	}

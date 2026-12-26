@@ -52,3 +52,10 @@ The API is the package's godoc.
   token endpoint answers `unsupported_grant_type`. A non-empty list makes
   `WorkloadResolver` and `ServiceAccounts` required, and an assembly without
   either fails before any instance is constructed with `core.ErrMissingProvider`.
+- **The descriptor declares the audit vocabulary of the exchange rows this
+  module writes.** Its `audit.Vocabulary` names `authn.workload.exchange`
+  under `<action>.title`, and the outcomes `token`, `rejected` and `account`
+  (kind `failure`) under `authn.workload.outcome.<outcome>`, which the
+  module's catalog carries in zh-CN and en-US; `issuer` (kind `failure`) is
+  declared under `authn.sso.outcome.issuer`, borrowed from `authn.sso`, which
+  carries its title. Audit calls use `audit.OutcomeSuccess`.

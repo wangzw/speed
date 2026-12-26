@@ -12,12 +12,28 @@ import (
 const (
 	actionExchange = "authn.workload.exchange"
 
-	outcomeSuccess  = "success"
+	outcomeSuccess  = audit.OutcomeSuccess
 	outcomeIssuer   = "issuer"
 	outcomeToken    = "token"
 	outcomeRejected = "rejected"
 	outcomeAccount  = "account"
 )
+
+// vocabulary declares the action and outcomes an exchange writes. The title of
+// issuer lives in authn.sso, which declares it under the same key.
+func vocabulary() audit.Vocabulary {
+	return audit.Vocabulary{
+		Actions: []audit.ActionTerm{
+			{Name: actionExchange, TitleKey: actionExchange + ".title"},
+		},
+		Outcomes: []audit.OutcomeTerm{
+			{Name: outcomeIssuer, TitleKey: "authn.sso.outcome.issuer", Kind: audit.OutcomeKindFailure},
+			{Name: outcomeToken, TitleKey: ModuleName + ".outcome." + outcomeToken, Kind: audit.OutcomeKindFailure},
+			{Name: outcomeRejected, TitleKey: ModuleName + ".outcome." + outcomeRejected, Kind: audit.OutcomeKindFailure},
+			{Name: outcomeAccount, TitleKey: ModuleName + ".outcome." + outcomeAccount, Kind: audit.OutcomeKindFailure},
+		},
+	}
+}
 
 const (
 	auditDetailIssuer  = "issuer"

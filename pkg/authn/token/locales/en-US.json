@@ -8,5 +8,7 @@
   "authn.token.refresh-grace.title": "Refresh token retry grace",
   "authn.token.refresh-grace.description": "How long after a refresh token was used a second presentation is taken as a retry rather than a reuse. Zero is strict: any second presentation is a reuse and revokes the whole token family.",
   "authn.token.check-session.title": "Check the session when verifying a token",
-  "authn.token.check-session.description": "Whether the verifying backend checks the session a token names. On, every verification checks it; off relaxes the check that a token's session must be valid, so the tokens of a revoked session work until they expire, while the account's status is still checked."
+  "authn.token.check-session.description": "Whether the verifying backend checks the session a token names. On, every verification checks it; off relaxes the check that a token's session must be valid, so the tokens of a revoked session work until they expire, while the account's status is still checked.",
+  "authn.token.refresh-reuse.title": "Refresh token reuse",
+  "authn.token.outcome.detected": "Detected"
 }

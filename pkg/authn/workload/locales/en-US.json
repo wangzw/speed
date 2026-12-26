@@ -1,0 +1,6 @@
+{
+  "authn.workload.exchange.title": "Workload token exchange",
+  "authn.workload.outcome.token": "Invalid token",
+  "authn.workload.outcome.rejected": "Rejected by host",
+  "authn.workload.outcome.account": "Not an enabled service account"
+}

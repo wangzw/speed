@@ -949,7 +949,7 @@ func (r *routes) passwordResetComplete(ctx context.Context, in passwordResetComp
 		return c.result()
 	}
 
-	r.resetAudit(c, account, rec.Channel, outcomeSuccess, actionID)
+	r.resetAudit(c, account, rec.Channel, audit.OutcomeSuccess, actionID)
 	if _, revErr := r.sessions.RevokeAccount(c.ctx, account, "", authn.ReasonPasswordChange); revErr != nil {
 		log.FromContext(c.ctx).Error(ModuleName+": the sessions of a reset account could not be revoked",
 			"cause", revErr.Error())

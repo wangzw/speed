@@ -2,5 +2,8 @@
   "authn.authorize.client-metadata.title": "Accept self-describing client applications",
   "authn.authorize.client-metadata.description": "Whether client applications that describe themselves at an https address, with their name and redirect addresses, are accepted; when on, the authorization server metadata also announces support for them. Off by default; turning it on relaxes the check that a client application must be registered by the deployer.",
   "authn.authorize.consent-path.title": "Consent page path",
-  "authn.authorize.consent-path.description": "The path of the front-end consent page within the product, where an authorization request sends the browser. When it cannot be read or is not a valid relative path, authorization requests are answered as unavailable rather than using the default."
+  "authn.authorize.consent-path.description": "The path of the front-end consent page within the product, where an authorization request sends the browser. When it cannot be read or is not a valid relative path, authorization requests are answered as unavailable rather than using the default.",
+  "authn.authorize.decide.title": "Authorize client application",
+  "authn.authorize.code-reuse.title": "Authorization code reuse",
+  "authn.authorize.outcome.approved": "Approved"
 }

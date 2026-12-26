@@ -8,5 +8,7 @@
   "authn.token.refresh-grace.title": "刷新令牌的重试宽限",
   "authn.token.refresh-grace.description": "刷新令牌用过之后，多长时间内再次出示仍当作重试，而不当作重复使用。设为 0 则从严：任何再次出示都当作重复使用，整组令牌随之撤销。",
   "authn.token.check-session.title": "校验令牌时核对会话",
-  "authn.token.check-session.description": "校验令牌的后端是否核对令牌所属的会话。打开时每次校验都核对；关闭即放宽“令牌所属的会话必须有效”这项检查，会话撤销后令牌要到过期才失效，账户状态仍照常核对。"
+  "authn.token.check-session.description": "校验令牌的后端是否核对令牌所属的会话。打开时每次校验都核对；关闭即放宽“令牌所属的会话必须有效”这项检查，会话撤销后令牌要到过期才失效，账户状态仍照常核对。",
+  "authn.token.refresh-reuse.title": "刷新令牌重复使用",
+  "authn.token.outcome.detected": "已检测到"
 }

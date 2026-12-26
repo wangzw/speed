@@ -8,5 +8,7 @@
   "authn.mfa.pending-ttl.title": "Pending factor retention",
   "authn.mfa.pending-ttl.description": "How long a factor may stay pending before the cleanup removes it.",
   "authn.mfa.sensitive-min-age.title": "Factor age for high-privilege actions",
-  "authn.mfa.sensitive-min-age.description": "How long a factor other than SMS has to have been active for its holder to take the highest-privilege actions: starting an impersonation and resetting another account's factors or password."
+  "authn.mfa.sensitive-min-age.description": "How long a factor other than SMS has to have been active for its holder to take the highest-privilege actions: starting an impersonation and resetting another account's factors or password.",
+  "authn.factor.enroll.title": "Add verification method",
+  "authn.factor.remove.title": "Remove verification method"
 }

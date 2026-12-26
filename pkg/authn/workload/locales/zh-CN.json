@@ -1,0 +1,6 @@
+{
+  "authn.workload.exchange.title": "工作负载换取令牌",
+  "authn.workload.outcome.token": "令牌无效",
+  "authn.workload.outcome.rejected": "宿主拒绝",
+  "authn.workload.outcome.account": "不是可用的服务账户"
+}

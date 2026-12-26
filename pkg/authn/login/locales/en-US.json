@@ -36,5 +36,12 @@
   "authn.login.email-per-source-daily.title": "Email codes per source address per day",
   "authn.login.email-per-source-daily.description": "How many email verification codes one source address may ask for per day, whatever addresses, accounts or sessions it names; a request with no source address is not counted. The two purposes are counted separately, by UTC day.",
   "authn.login.email-global-hourly.title": "Email codes per hour for the deployment",
-  "authn.login.email-global-hourly.description": "How many email verification codes the whole deployment may send per hour. Adding an email address and an anonymous password reset are counted separately, by UTC clock hour."
+  "authn.login.email-global-hourly.description": "How many email verification codes the whole deployment may send per hour. Adding an email address and an anonymous password reset are counted separately, by UTC clock hour.",
+  "authn.login.title": "Sign in",
+  "authn.signup.title": "Sign up",
+  "authn.password.change.title": "Change password",
+  "authn.password.reset.title": "Reset password",
+  "authn.binding.link.title": "Link external account",
+  "authn.binding.unlink.title": "Unlink external account",
+  "authn.login.outcome.attempted": "Attempted"
 }

@@ -35,7 +35,7 @@ const (
 const (
 	actionEnroll   = "authn.factor.enroll"
 	actionRemove   = "authn.factor.remove"
-	outcomeSuccess = "success"
+	outcomeSuccess = audit.OutcomeSuccess
 	outcomeDenied  = "denied"
 
 	changeEnrolled = "enrolled"
@@ -53,6 +53,15 @@ const (
 	detailKind     = "kind"
 	detailBy       = "by"
 )
+
+// vocabulary declares the actions this module writes; the relaxing setting
+// row's action and outcome are declared by authn.account.
+func vocabulary() audit.Vocabulary {
+	return audit.Vocabulary{Actions: []audit.ActionTerm{
+		{Name: actionEnroll, TitleKey: actionEnroll + ".title"},
+		{Name: actionRemove, TitleKey: actionRemove + ".title"},
+	}}
+}
 
 const throttleScopeFactor = string(authn.ScopeFactor)
 

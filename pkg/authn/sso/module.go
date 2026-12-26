@@ -97,6 +97,7 @@ func Module() core.Module {
 		Resources: []any{
 			configSchema(),
 			settingsSchema(),
+			vocabulary(),
 			messageCatalog,
 			db.Migrations{FS: migrationsFS},
 			ssoSpec,
@@ -142,6 +143,27 @@ func Module() core.Module {
 		},
 
 		Close: func(context.Context, *core.Registry, any) error { return nil },
+	}
+}
+
+// vocabulary declares the SSO rejection action and outcomes. authn.sso.oidc and
+// authn.sso.saml write the rows and declare the terms they write under the same
+// keys; the messages live here.
+func vocabulary() audit.Vocabulary {
+	return audit.Vocabulary{
+		Actions: []audit.ActionTerm{
+			{Name: "authn.sso.reject", TitleKey: "authn.sso.reject.title"},
+		},
+		Outcomes: []audit.OutcomeTerm{
+			{Name: "signature", TitleKey: "authn.sso.outcome.signature", Kind: audit.OutcomeKindFailure},
+			{Name: "audience", TitleKey: "authn.sso.outcome.audience", Kind: audit.OutcomeKindFailure},
+			{Name: "time", TitleKey: "authn.sso.outcome.time", Kind: audit.OutcomeKindFailure},
+			{Name: "replay", TitleKey: "authn.sso.outcome.replay", Kind: audit.OutcomeKindFailure},
+			{Name: "in-response-to", TitleKey: "authn.sso.outcome.in-response-to", Kind: audit.OutcomeKindFailure},
+			{Name: "issuer", TitleKey: "authn.sso.outcome.issuer", Kind: audit.OutcomeKindFailure},
+			{Name: "destination", TitleKey: "authn.sso.outcome.destination", Kind: audit.OutcomeKindFailure},
+			{Name: "other", TitleKey: "authn.sso.outcome.other", Kind: audit.OutcomeKindFailure},
+		},
 	}
 }
 
